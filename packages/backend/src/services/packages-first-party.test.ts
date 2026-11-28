@@ -4,7 +4,6 @@ import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FIRST_PARTY_PACKAGES } from "@drone/shared";
 import { expect, it, vi } from "vitest";
 import { PackageAdmin } from "../packages/admin";
 import {
@@ -15,11 +14,9 @@ import { SessionRegistry } from "../session/registry";
 import type { PackageReplacementHost } from "./package-replacement";
 import { PackageService } from "./packages";
 
-const offered = FIRST_PARTY_PACKAGES.find(({ builtIn }) => !builtIn);
-const builtin = FIRST_PARTY_PACKAGES.find(({ builtIn }) => builtIn);
-if (!offered || !builtin) throw new Error("Expected optional and built-in packages");
-const { name } = offered;
-const builtinName = builtin.name;
+const name = "@gyoungwe/sample-plugin";
+const builtinName = "@gyoungwe/shipped-plugin";
+const isBuiltinPackage = (candidate: string) => candidate === builtinName;
 const source = `npm:${name}`;
 const prior = { source, autoload: false, extensions: ["+extension.mjs"] };
 const catalogUrl = "https://api.github.com/repos/Gyoungwe/drone-plugins/releases";
@@ -260,14 +257,18 @@ testPackages(
 			registry: new SessionRegistry(),
 			packageManagerFactory,
 			firstPartyReleaseResolver: state.firstPartyReleaseResolver,
-		});
-		await expect(service.installPackage("@gyoungwe/not-in-the-inventory")).resolves.toMatchObject({
-			error: { code: "unavailable" },
+			isBuiltinPackage,
 		});
 		await expect(service.updatePackage("@GYOUNGWE/not-in-the-inventory")).resolves.toMatchObject({
 			error: { code: "unavailable" },
 		});
-		await expect(service.installPackage(builtinName)).resolves.toMatchObject({ error: { code: "builtin" } });
+		for (const operation of [
+			() => service.installPackage(builtinName),
+			() => service.updatePackage(builtinName),
+			() => service.rollbackPackage(builtinName, "1.0.0"),
+			() => service.removePackage(`npm:${builtinName}`, "user"),
+		])
+			await expect(operation()).resolves.toMatchObject({ error: { code: "builtin" } });
 		await expect(service.installPackage(`${name}@2.0.0`)).resolves.toMatchObject({
 			error: { code: "invalid-source" },
 		});
@@ -276,6 +277,9 @@ testPackages(
 		});
 		expect(state.fetcher).not.toHaveBeenCalled();
 		await expect(service.rollbackPackage(name, "3.0.0")).resolves.toMatchObject({
+			error: { code: "unavailable" },
+		});
+		await expect(service.installPackage("@gyoungwe/not-yet-released")).resolves.toMatchObject({
 			error: { code: "unavailable" },
 		});
 		expect(packageManagerFactory).not.toHaveBeenCalled();

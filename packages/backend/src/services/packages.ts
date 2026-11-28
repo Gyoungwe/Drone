@@ -71,6 +71,8 @@ export interface PackageServiceDependencies {
 	packageVersions?: SessionPackageVersions;
 	packageManagerFactory: PackageManagerFactory;
 	firstPartyReleaseResolver?: FirstPartyReleaseResolver;
+	/** Read-only packages the host ships; they cannot be installed, updated or removed. */
+	isBuiltinPackage?: (name: string) => boolean;
 }
 
 export interface PackageServicePort {
@@ -144,7 +146,7 @@ export class PackageService implements PackageServicePort {
 	}
 
 	private assertNotBuiltin(name: string): void {
-		if (DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES.includes(name))
+		if (this.deps.isBuiltinPackage?.(name) || DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES.includes(name))
 			throw Object.assign(new Error(`Built-in package cannot be changed: ${name}`), { code: "builtin" });
 	}
 

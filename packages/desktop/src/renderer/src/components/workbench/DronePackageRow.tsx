@@ -16,7 +16,7 @@ import {
 } from "../settings/extensions/PackageLifecycleDetails";
 import { Switch } from "../ui/Switch";
 
-export function isBuiltinDronePackage(packageName: string): boolean {
+function isBuiltinDronePackage(packageName: string): boolean {
 	return DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES.some((name) => name === packageName);
 }
 

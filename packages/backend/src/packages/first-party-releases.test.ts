@@ -5,15 +5,16 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { DRONE_PLUGIN_PACKAGE_NAMES } from "@drone/shared";
 import { expect, it, vi } from "vitest";
-import { createFirstPartyReleaseResolver, type FirstPartyReleaseFetcher } from "./first-party-releases";
+import {
+	createFirstPartyReleaseResolver,
+	type FirstPartyReleaseFetcher,
+	isFirstPartyPackageName,
+} from "./first-party-releases";
 
 const catalogUrl = "https://api.github.com/repos/Gyoungwe/drone-plugins/releases";
-const [first, second] = DRONE_PLUGIN_PACKAGE_NAMES;
-if (!first || !second) throw new Error("Expected two catalog packages");
-const name = first;
-const other = second;
+const name = "@gyoungwe/sample-plugin";
+const other = "@gyoungwe/peer-plugin";
 
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
@@ -216,13 +217,23 @@ testRelease("bounds announced and streamed asset sizes", async (state) => {
 	await expect(state.resolve(name)).rejects.toMatchObject(overflow);
 });
 
+it("treats every @gyoungwe package except the plugin API as first-party", () => {
+	expect([name, other, "@gyoungwe/not-yet-released"].every(isFirstPartyPackageName)).toBe(true);
+	for (const outside of ["@gyoungwe/plugin-api", "@other/not-first-party", "@GYOUNGWE/upper", "plain"])
+		expect(isFirstPartyPackageName(outside)).toBe(false);
+});
+
 testRelease(
 	"fails closed for unoffered names, rate limits, missing releases and hung requests",
 	async (state) => {
-		await expect(state.resolve("@gyoungwe/not-in-the-inventory")).rejects.toMatchObject({
+		for (const outside of ["@other/not-first-party", "@gyoungwe/plugin-api"])
+			await expect(state.resolve(outside)).rejects.toMatchObject({ code: "unavailable" });
+		expect(state.fetcher).not.toHaveBeenCalled();
+		await state.publish(other, "1.0.0");
+		await expect(state.resolve("@gyoungwe/not-yet-released")).rejects.toMatchObject({
 			code: "unavailable",
 		});
-		expect(state.fetcher).not.toHaveBeenCalled();
+		expect(state.fetcher.mock.calls.map(([url]) => url)).toEqual([catalogUrl]);
 		for (const status of [404, 429]) {
 			state.routes.set(catalogUrl, () => new Response(null, { status }));
 			const resolve = createFirstPartyReleaseResolver(state.agentDir, { fetcher: state.fetcher });

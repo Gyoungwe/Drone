@@ -1,4 +1,4 @@
-import type { McpServerStatus, McpStatus, ResearchConnectorDescriptor } from "@drone/shared";
+import type { McpServerStatus, McpStatus } from "@drone/shared";
 import type { useT } from "../../i18n";
 import type { CapabilityDrawer } from "../../stores/ui";
 import { ListIcon, TaskBoardIcon, ZoteroIcon } from "../icons";
@@ -23,25 +23,20 @@ export interface CapabilityRow {
 	status: CapabilityStatus;
 	version?: string;
 	action?: string;
-	connectorId?: string;
 	source?: string;
 }
 
 interface RowActionsProps {
 	row: CapabilityRow;
-	connector?: ResearchConnectorDescriptor;
 	server?: McpServerStatus;
-	connectorPending: string | null;
 	pendingMcp: string | null;
-	toggleConnector: (connector: ResearchConnectorDescriptor) => Promise<void>;
 	toggleMcp: (serverName: string, enabled: boolean) => void;
 	openSettings: (category: CapabilityDrawer) => void;
 	t: ReturnType<typeof useT>;
 }
 
-interface CapabilityListRowProps extends Omit<RowActionsProps, "connector" | "server"> {
+interface CapabilityListRowProps extends Omit<RowActionsProps, "server"> {
 	mcp: McpStatus | null;
-	connectors: readonly ResearchConnectorDescriptor[];
 }
 
 export function statusTone(status: CapabilityStatus): string {
@@ -57,13 +52,13 @@ function IconForKind({ kind }: { kind: CapabilityRow["kind"] }) {
 	return <TaskBoardIcon size={17} />;
 }
 
-function RowActions({ row, connector, server, t, ...actions }: RowActionsProps) {
-	const { connectorPending, pendingMcp, toggleConnector, toggleMcp, openSettings } = actions;
-	const action = !connector && server ? "mcp" : (row.action as CapabilityDrawer);
+/** MCP rows carry a switch; host connector rows (Zotero, institutional access) only open their drawer. */
+function RowActions({ row, server, pendingMcp, toggleMcp, openSettings, t }: RowActionsProps) {
+	const action = server ? "mcp" : (row.action as CapabilityDrawer);
 	const label =
-		row.status === "configure" || (connector && row.status === "permission")
+		row.status === "configure"
 			? t("skillsConnections.configure")
-			: !connector && !server && row.status === "error"
+			: !server && row.status === "error"
 				? t("skillsConnections.viewReason")
 				: t("skillsConnections.view");
 	const button = (
@@ -75,17 +70,14 @@ function RowActions({ row, connector, server, t, ...actions }: RowActionsProps) 
 			{label}
 		</button>
 	);
-	if (!connector && !server) return button;
-	const checked = connector ? connector.enabled : !server?.disabled;
+	if (!server) return button;
+	const checked = !server.disabled;
 	return (
 		<div className="flex items-center gap-2">
 			<Switch
 				checked={checked}
-				disabled={connector ? connectorPending === connector.id : pendingMcp === server?.name}
-				onCheckedChange={(enabled) => {
-					if (connector) void toggleConnector(connector);
-					else if (server) toggleMcp(server.name, enabled);
-				}}
+				disabled={pendingMcp === server.name}
+				onCheckedChange={(enabled) => toggleMcp(server.name, enabled)}
 				aria-label={checked ? t("skillsConnections.disable") : t("skillsConnections.enable")}
 			/>
 			{button}
@@ -93,9 +85,8 @@ function RowActions({ row, connector, server, t, ...actions }: RowActionsProps) 
 	);
 }
 
-export function CapabilityListRow({ row, mcp, connectors, ...actions }: CapabilityListRowProps) {
+export function CapabilityListRow({ row, mcp, ...actions }: CapabilityListRowProps) {
 	const server = row.kind === "mcp" ? mcp?.servers.find((item) => item.name === row.action) : undefined;
-	const connector = row.connectorId ? connectors.find((item) => item.id === row.connectorId) : undefined;
 	return (
 		<div className="grid gap-3 px-4 py-4 md:grid-cols-[minmax(0,2fr)_minmax(140px,1fr)_120px_136px] md:items-center">
 			<div className="flex min-w-0 items-start gap-3">
@@ -126,7 +117,7 @@ export function CapabilityListRow({ row, mcp, connectors, ...actions }: Capabili
 				</div>
 			)}
 			<div className="flex justify-end">
-				<RowActions row={row} connector={connector} server={server} {...actions} />
+				<RowActions row={row} server={server} {...actions} />
 			</div>
 		</div>
 	);
