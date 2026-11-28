@@ -12,6 +12,9 @@ it("loads the same first-party extensions and skills in all desktop projects", (
 	expect(paths.additionalSkillPaths).toContain(join(root, "skills/research-workflow/SKILL.md"));
 	expect(paths.additionalSkillPaths).toContain(join(root, "skills/research-show-me/SKILL.md"));
 	expect(paths.additionalExtensionPaths.length).toBe(new Set(paths.additionalExtensionPaths).size);
+	// Without a packages directory the host resolves the MCP runtime through mcp-runtime.ts.
+	expect(paths).not.toHaveProperty("mcpRuntimePath");
+	expect(paths.warnings).toEqual([]);
 });
 it("refuses escaping or invalid manifest paths", () => {
 	const root = mkdtempSync(join(tmpdir(), "drone-manifest-"));

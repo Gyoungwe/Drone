@@ -1,5 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { resolveBundledMcpRuntime } from "./mcp-runtime";
 
 interface BundledPackage {
 	package: string;
@@ -10,7 +11,7 @@ interface BundledPackage {
 export interface ResearchBundlePaths {
 	additionalExtensionPaths: string[];
 	additionalSkillPaths: string[];
-	/** Entry of the bundled MCP runtime extension (pi-mcp-adapter), when staged next to the app. */
+	/** Entry of the bundled MCP runtime extension, resolved only when `packagesRoot` is given. */
 	mcpRuntimePath?: string;
 	/** Bundled packages that are declared but missing/stale; the host logs them and keeps starting. */
 	warnings: string[];
@@ -49,11 +50,11 @@ export function researchBundlePaths(root: string, packagesRoot?: string): Resear
 	const warnings: string[] = [];
 	let mcpRuntimePath: string | undefined;
 	for (const item of bundled) {
-		if (item.role !== "mcp-runtime") continue;
-		const entry = packagesRoot ? bundledExtensionEntry(packagesRoot, item, warnings) : undefined;
-		if (entry) mcpRuntimePath = entry;
-		else if (!packagesRoot)
-			warnings.push(`MCP runtime ${item.package}@${item.version} has no packages directory`);
+		// Without a packages directory the host resolves the runtime itself (mcp-runtime.ts).
+		if (item.role !== "mcp-runtime" || !packagesRoot) continue;
+		const runtime = resolveBundledMcpRuntime(packagesRoot, { name: item.package, version: item.version });
+		warnings.push(...runtime.warnings);
+		mcpRuntimePath = runtime.mcpRuntimePath ?? mcpRuntimePath;
 	}
 	return {
 		additionalExtensionPaths: manifest.extensions.map((name) => join(root, "extensions", name)),
@@ -61,44 +62,4 @@ export function researchBundlePaths(root: string, packagesRoot?: string): Resear
 		...(mcpRuntimePath ? { mcpRuntimePath } : {}),
 		warnings,
 	};
-}
-
-function bundledExtensionEntry(
-	packagesRoot: string,
-	item: BundledPackage,
-	warnings: string[],
-): string | undefined {
-	const dir = join(packagesRoot, item.package);
-	const pkgPath = join(dir, "package.json");
-	if (!existsSync(pkgPath)) {
-		warnings.push(
-			`MCP runtime ${item.package}@${item.version} is not installed at ${dir} (run npm run stage:pi-packages); mcp.json servers will not load`,
-		);
-		return undefined;
-	}
-	try {
-		const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
-			version?: string;
-			pi?: { extensions?: unknown };
-		};
-		if (pkg.version !== item.version) {
-			warnings.push(`MCP runtime ${item.package} is ${pkg.version}, expected ${item.version}`);
-			return undefined;
-		}
-		const entries = Array.isArray(pkg.pi?.extensions) ? pkg.pi.extensions : [];
-		const first = entries.find(
-			(value): value is string => typeof value === "string" && !value.includes(".."),
-		);
-		const entry = first ? join(dir, first) : undefined;
-		if (!entry || !existsSync(entry)) {
-			warnings.push(`MCP runtime ${item.package} has no pi extension entry`);
-			return undefined;
-		}
-		return entry;
-	} catch (error) {
-		warnings.push(
-			`MCP runtime ${item.package} is unreadable: ${error instanceof Error ? error.message : String(error)}`,
-		);
-		return undefined;
-	}
 }

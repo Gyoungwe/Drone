@@ -1,3 +1,5 @@
+import { resolveBundledMcpRuntime } from "./mcp-runtime";
+import { bundledPresetDir, installBundledPresetOnFirstRun } from "./preset-installer";
 import { researchBundlePaths } from "./research-bundle";
 import { researchSkillPackPaths } from "./research-skill-packs";
 import { configureResearchSkillUpdater, readResearchSkillPackInstall } from "./research-skill-updater";
@@ -274,15 +276,14 @@ app.whenReady().then(async () => {
 		: join(__dirname, "../../../../.pi");
 	configureResearchSkillUpdater(app.getPath("userData"));
 	configureSkillRepositoryManager(app.getPath("userData"));
-	// Bundled pi packages (MCP runtime pi-mcp-adapter), staged by scripts/stage-pi-packages.mjs.
-	const researchBundle = researchBundlePaths(
-		process.env.DRONE_RESEARCH_WORKBENCH_ROOT,
-		app.isPackaged
-			? join(process.resourcesPath, "pi-packages", "node_modules")
-			: join(__dirname, "../../pi-packages/node_modules"),
-	);
-	for (const warning of researchBundle.warnings) log.warn(warning);
-	if (researchBundle.mcpRuntimePath) log.info("MCP runtime bundled", researchBundle.mcpRuntimePath);
+	// Bundled pi packages (the MCP runtime), staged by scripts/stage-pi-packages.mjs.
+	const piPackagesRoot = app.isPackaged
+		? join(process.resourcesPath, "pi-packages", "node_modules")
+		: join(__dirname, "../../pi-packages/node_modules");
+	const researchBundle = researchBundlePaths(process.env.DRONE_RESEARCH_WORKBENCH_ROOT);
+	const { mcpRuntimePath, warnings: mcpWarnings } = resolveBundledMcpRuntime(piPackagesRoot);
+	for (const warning of [...researchBundle.warnings, ...mcpWarnings]) log.warn(warning);
+	if (mcpRuntimePath) log.info("MCP runtime bundled", mcpRuntimePath);
 	const installedResearchSkills = readResearchSkillPackInstall(app.getPath("userData"));
 	for (const warning of installedResearchSkills.warnings) log.warn(warning);
 	const researchSkillPacks = researchSkillPackPaths(
@@ -296,13 +297,13 @@ app.whenReady().then(async () => {
 		},
 	);
 	for (const warning of researchSkillPacks.warnings) log.warn(warning);
-	const pluginPackageRoots = [
-		join(process.env.PI_CODING_AGENT_DIR || join(app.getPath("home"), ".pi", "agent"), "npm", "node_modules"),
-		app.isPackaged
-			? join(process.resourcesPath, "pi-packages", "node_modules")
-			: join(__dirname, "../../pi-packages/node_modules"),
-		join(app.getAppPath(), "node_modules"),
-	];
+	const agentDir = process.env.PI_CODING_AGENT_DIR || join(app.getPath("home"), ".pi", "agent");
+	const presetDir = bundledPresetDir(app.isPackaged, process.resourcesPath);
+	await installBundledPresetOnFirstRun({ presetDir, userDataDir: app.getPath("userData"), agentDir }).catch(
+		(error) => log.error("Bundled preset install failed", error),
+	);
+	const agentModules = join(agentDir, "npm", "node_modules");
+	const pluginPackageRoots = [agentModules, piPackagesRoot, join(app.getAppPath(), "node_modules")];
 	// Tasks run in pi-core's managed runtime from the read-only built-in root (ui-plugins/managed-roots.ts).
 	const analysisHost = await discoverPluginHostLoader<import("@gyoungwe/plugin-api").AnalysisHostLoader>({
 		packageRoots: pluginPackageRoots,
@@ -342,6 +343,9 @@ app.whenReady().then(async () => {
 		typeof researchConnectorHost?.module.createResearchConnectorHostLoader === "function"
 			? (researchConnectorHost.module.createResearchConnectorHostLoader as ResearchConnectorHostLoaderFactory)
 			: undefined;
+	const pluginRuntimeDirectory = app.isPackaged
+		? join(process.resourcesPath, "plugin-runtime")
+		: join(__dirname, `../../plugin-runtime/${process.platform}-${process.arch}`);
 	backendServices = createBackend({
 		userDataDir: app.getPath("userData"),
 		...(analysisHost ? { analysisHostLoader: analysisHost.loader } : {}),
@@ -373,9 +377,7 @@ app.whenReady().then(async () => {
 					return pluginRuntime;
 				},
 			),
-			pluginRuntimeDirectory: app.isPackaged
-				? join(process.resourcesPath, "plugin-runtime")
-				: join(__dirname, `../../plugin-runtime/${process.platform}-${process.arch}`),
+			pluginRuntimeDirectory,
 			additionalSkillPaths: [
 				join(uiPluginsResourcesDir(), "skills"),
 				// 内置协作 skill（channel-pickup/design-handoff）：语义上与 UI 插件无关，独立目录分发
@@ -387,7 +389,7 @@ app.whenReady().then(async () => {
 			additionalExtensionPaths: researchBundle.additionalExtensionPaths,
 			additionalPromptTemplatePaths: researchSkillPacks.promptPaths,
 			academicPiRoot: researchSkillPacks.academicPiRoot,
-			...(researchBundle.mcpRuntimePath ? { mcpRuntimePath: researchBundle.mcpRuntimePath } : {}),
+			...(mcpRuntimePath ? { mcpRuntimePath } : {}),
 		},
 	});
 	await backendServices.sessions.init();
@@ -416,9 +418,7 @@ app.whenReady().then(async () => {
 	await uiPluginsManager.init();
 	pluginRuntime = createDesktopRuntime(
 		uiPluginsManager,
-		app.isPackaged
-			? join(process.resourcesPath, "plugin-runtime")
-			: join(__dirname, `../../plugin-runtime/${process.platform}-${process.arch}`),
+		pluginRuntimeDirectory,
 		backendServices.sessions,
 		(owner) => createSessionQuestionTransport(owner.id),
 	);
