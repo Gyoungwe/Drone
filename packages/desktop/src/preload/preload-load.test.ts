@@ -62,10 +62,11 @@ describe("preload", () => {
 		{ method: "onUpdateEvent", channel: "app:updateEvent", payload: { phase: "checking" } },
 		{
 			method: "onResearchSkillUpdateEvent",
-			channel: "researchSkills:updateEvent",
+			channel: "skillPacks:updateEvent",
 			payload: { phase: "checking" },
 		},
 		{ method: "onDesktopCommand", channel: "app:desktopCommand", payload: "new-task" },
+		{ method: "onKnowledgeEvent", channel: "pluginRoutes:event", payload: { kind: "invalidate" } },
 	] as const)(
 		"$method subscribes to $channel and removes its listener",
 		async ({ method, channel, payload }) => {
@@ -83,6 +84,44 @@ describe("preload", () => {
 			expect(ipc.removeListener).toHaveBeenLastCalledWith(channel, listener);
 		},
 	);
+});
+
+it("keeps the plugin-api route methods on the neutral plugin route and app channels", async () => {
+	await import("./index");
+	const pi = exposed.pi as PiApi;
+	ipc.invoke.mockClear();
+	await pi.invokeKnowledge({ operation: "overview", input: { cwd: "/vault" } });
+	await pi.invokeDaily({ operation: "state" });
+	await pi.invokeZotero({ operation: "localWrite.clear" });
+	await pi.getZoteroStatus();
+	await pi.getZoteroLocalWrite();
+	await pi.formalKnowledgeVault();
+	await pi.checkResearchSkills();
+	await pi.updateResearchSkills();
+	await pi.restartForResearchSkills();
+	expect(ipc.invoke.mock.calls).toEqual([
+		["pluginRoutes:invoke", { domain: "knowledge", operation: "overview", input: { cwd: "/vault" } }],
+		["pluginRoutes:invoke", { domain: "daily", operation: "state" }],
+		["pluginRoutes:invoke", { domain: "zotero", operation: "localWrite.clear" }],
+		["pluginRoutes:invoke", { domain: "zotero", operation: "status" }],
+		["pluginRoutes:invoke", { domain: "zotero", operation: "localWrite.get" }],
+		["app:managedVaultRoot"],
+		["skillPacks:check"],
+		["skillPacks:update"],
+		["skillPacks:restart"],
+	]);
+});
+
+it("pins the bound route domain so callers cannot spoof another domain via spread", async () => {
+	await import("./index");
+	const pi = exposed.pi as PiApi;
+	ipc.invoke.mockClear();
+	const spoofed = Object.assign({ operation: "localWrite.authorize" }, { domain: "zotero" });
+	await pi.invokeKnowledge(spoofed);
+	expect(ipc.invoke).toHaveBeenCalledExactlyOnceWith("pluginRoutes:invoke", {
+		domain: "knowledge",
+		operation: "localWrite.authorize",
+	});
 });
 
 it("forwards config events with and without a package receipt through the existing listener", async () => {

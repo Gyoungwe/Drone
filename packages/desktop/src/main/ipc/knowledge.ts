@@ -1,10 +1,10 @@
 import type { BackendServices, SessionServicePort } from "@drone/backend";
-import { channelOf, KnowledgeContract } from "@drone/shared";
+import { channelOf, PluginRoutesContract } from "@drone/shared";
 import { BrowserWindow } from "electron";
 import { bindKnowledgeRoutes } from "./knowledge-routes";
 
 /**
- * Register the routed knowledge contracts.
+ * Register the routed knowledge, daily and Zotero groups.
  *
  * The operation tables live in `knowledge-routes.ts`; this module only resolves
  * the services the host actually has and forwards knowledge events to every
@@ -143,7 +143,7 @@ export function registerKnowledgeIpc(
 	);
 	knowledge.subscribe((event) => {
 		for (const window of BrowserWindow.getAllWindows()) {
-			if (!window.isDestroyed()) window.webContents.send(channelOf(KnowledgeContract, "event"), event);
+			if (!window.isDestroyed()) window.webContents.send(channelOf(PluginRoutesContract, "event"), event);
 		}
 	});
 }

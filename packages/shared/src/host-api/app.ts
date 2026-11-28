@@ -283,11 +283,11 @@ export const AppContract = defineDomain("app", {
 		desktopCommand: Type.Union(DESKTOP_COMMANDS.map(({ command }) => Type.Literal(command))),
 	},
 	channels: {
-		formalKnowledgeVault: "knowledge:formalVault",
-		checkResearchSkills: "researchSkills:check",
-		updateResearchSkills: "researchSkills:update",
-		restartForResearchSkills: "researchSkills:restart",
-		researchSkillUpdateEvent: "researchSkills:updateEvent",
+		formalKnowledgeVault: "app:managedVaultRoot",
+		checkResearchSkills: "skillPacks:check",
+		updateResearchSkills: "skillPacks:update",
+		restartForResearchSkills: "skillPacks:restart",
+		researchSkillUpdateEvent: "skillPacks:updateEvent",
 	},
 });
 

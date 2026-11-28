@@ -2,17 +2,18 @@ import { collectDeliveries, deriveProcessLaneTurns } from "@drone/shared";
 import { useMemo, useState } from "react";
 import { useT } from "../../i18n";
 import { ArtifactContributions } from "../../plugins/ArtifactContributions";
-import { useSessionsStore } from "../../stores/sessions";
 import { summarizeRuns, useSubagentsStore } from "../../stores/subagents";
 import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
 import { DeliveryCards } from "../chat/DeliveryCards";
 import { ContextUsageMeter } from "./ContextUsageMeter";
-import { EvidencePane } from "./EvidencePane";
 import { ProcessPane } from "./ProcessPane";
 import { ReviewerCard } from "./ReviewerCard";
 import { SessionOverviewSections } from "./SessionOverviewSections";
 import { SessionPackageVersionsCard } from "./SessionPackageVersionsCard";
 import { SubagentsPane } from "./SubagentsPane";
+
+/** Plugins own the evidence surface; the host renders nothing before their contributions. */
+const renderNoDefault = () => null;
 
 /**
  * The default right rail view. Every section is derived from the active session
@@ -20,7 +21,6 @@ import { SubagentsPane } from "./SubagentsPane";
  */
 export function OverviewPane({ sessionId }: { sessionId: string | null }) {
 	const t = useT();
-	const cwd = useSessionsStore((state) => state.cwd);
 	const transcript = useTranscriptStore((state) => selectTranscript(state, sessionId));
 	const messages = transcript.messages;
 	const runsRecord = useSubagentsStore((state) => (sessionId ? state.runsBySession[sessionId] : undefined));
@@ -100,7 +100,7 @@ export function OverviewPane({ sessionId }: { sessionId: string | null }) {
 				capabilityId={null}
 				sessionId={sessionId}
 				workspaceId={null}
-				renderDefault={() => <EvidencePane defaultRoot={cwd} hideWhenEmpty />}
+				renderDefault={renderNoDefault}
 			/>
 
 			{transcript.reviewerFindings.length > 0 && (

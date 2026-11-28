@@ -43,16 +43,16 @@ describe("AppContract", () => {
 		).toBe(true);
 	});
 
-	it("declares the app events and retains the five domain channels", () => {
+	it("declares the app events and keeps neutral channels for the vault root and skill packs", () => {
 		expect(Object.keys(AppContract.events)).toEqual([
 			"updateEvent",
 			"researchSkillUpdateEvent",
 			"desktopCommand",
 		]);
-		expect(channelOf(AppContract, "formalKnowledgeVault")).toBe("knowledge:formalVault");
-		expect(channelOf(AppContract, "checkResearchSkills")).toBe("researchSkills:check");
-		expect(channelOf(AppContract, "updateResearchSkills")).toBe("researchSkills:update");
-		expect(channelOf(AppContract, "restartForResearchSkills")).toBe("researchSkills:restart");
-		expect(channelOf(AppContract, "researchSkillUpdateEvent")).toBe("researchSkills:updateEvent");
+		expect(channelOf(AppContract, "formalKnowledgeVault")).toBe("app:managedVaultRoot");
+		expect(channelOf(AppContract, "checkResearchSkills")).toBe("skillPacks:check");
+		expect(channelOf(AppContract, "updateResearchSkills")).toBe("skillPacks:update");
+		expect(channelOf(AppContract, "restartForResearchSkills")).toBe("skillPacks:restart");
+		expect(channelOf(AppContract, "researchSkillUpdateEvent")).toBe("skillPacks:updateEvent");
 	});
 });

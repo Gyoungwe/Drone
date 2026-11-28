@@ -9,8 +9,10 @@ import { useUiPluginsStore } from "../../stores/ui-plugins";
 import { DeliveryCards } from "../chat/DeliveryCards";
 import { ObsidianIcon } from "../icons";
 import { KnowledgeFlowCard } from "../knowledge/KnowledgeFlowCard";
-import { EvidencePane } from "./EvidencePane";
 import { FlowCards } from "./FlowCards";
+
+/** Plugins own the evidence surface; the host renders nothing before their contributions. */
+const renderNoDefault = () => null;
 
 /**
  * 「文件」页签：知识流状态卡（原聊天区顶部横条 KnowledgeFlowCard，含阶段/产物/继续检查/管理）
@@ -69,7 +71,7 @@ export function ArtifactsPane({ sessionId }: { sessionId: string | null }) {
 				capabilityId={null}
 				sessionId={sessionId}
 				workspaceId={null}
-				renderDefault={() => <EvidencePane defaultRoot={cwd} />}
+				renderDefault={renderNoDefault}
 			/>
 			<div className="panel-flow">
 				<KnowledgeFlowCard sessionId={sessionId} />

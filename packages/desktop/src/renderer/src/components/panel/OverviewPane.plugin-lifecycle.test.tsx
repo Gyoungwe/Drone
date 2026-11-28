@@ -10,7 +10,6 @@ import { useSettingsStore } from "../../stores/settings";
 import { OverviewPane } from "./OverviewPane";
 
 vi.mock("./ContextUsageMeter", () => ({ ContextUsageMeter: () => null }));
-vi.mock("./EvidencePane", () => ({ EvidencePane: () => null }));
 vi.mock("../chat/DeliveryCards", () => ({ DeliveryCards: () => null }));
 vi.mock("./ProcessPane", () => ({ ProcessPane: () => null }));
 vi.mock("./SubagentsPane", () => ({ SubagentsPane: () => null }));

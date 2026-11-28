@@ -1,15 +1,15 @@
 import type { BackendServices } from "@drone/backend";
-import { DailyContract, KnowledgeContract, ZoteroContract } from "@drone/shared";
+import { type PluginRouteDomain, PluginRoutesContract } from "@drone/shared";
 import { shell } from "electron";
-import { bindContract, type ContractImplementation } from "./bind-contract";
+import { bindContract } from "./bind-contract";
 
 /**
  * Host-coordinated knowledge routing.
  *
  * The desktop main process is the host's coordination layer: it knows a domain
- * group and an operation name, never a business method.  Each domain group
- * keeps one channel, and the operation name inside the envelope selects the
- * implementation.
+ * group and an operation name, never a business method.  All groups share the
+ * neutral `pluginRoutes:invoke` channel; the group and the operation name inside
+ * the envelope select the implementation.
  *
  * Two kinds of implementation sit behind a route:
  *
@@ -74,11 +74,9 @@ export interface KnowledgeRouteServices {
  * a domain operation is one line in this file plus the implementation it names
  * — no new IPC channel, preload entry or generated projection.
  */
-export function buildKnowledgeRouteTables(services: KnowledgeRouteServices): {
-	knowledge: RouteTable;
-	daily: RouteTable;
-	zotero: RouteTable;
-} {
+export function buildKnowledgeRouteTables(
+	services: KnowledgeRouteServices,
+): Readonly<Record<PluginRouteDomain, RouteTable>> {
 	return {
 		knowledge: buildKnowledgeRoutes(services),
 		daily: buildDailyRoutes(services),
@@ -252,7 +250,7 @@ function buildZoteroRoutes(services: KnowledgeRouteServices): RouteTable {
 }
 
 /**
- * Bind the three routed contracts to the main process.
+ * Bind the routed contract to the main process.
  *
  * The main-frame guard runs before argument validation, so a child frame can
  * never probe the route table.
@@ -262,20 +260,9 @@ export function bindKnowledgeRoutes(
 	options: { readonly beforeInvoke?: (event: unknown) => void } = {},
 ): void {
 	const tables = buildKnowledgeRouteTables(services);
-	const implementation = <TContract extends typeof KnowledgeContract>(
-		table: RouteTable,
-	): ContractImplementation<TContract> =>
-		({
-			invoke: (route: { operation: string; input?: unknown }) =>
-				runRoute(table, route.operation, route.input),
-		}) as unknown as ContractImplementation<TContract>;
-	bindContract(KnowledgeContract, implementation(tables.knowledge), {
-		beforeInvoke: options.beforeInvoke,
-	});
-	bindContract(DailyContract, implementation(tables.daily), {
-		beforeInvoke: options.beforeInvoke,
-	});
-	bindContract(ZoteroContract, implementation(tables.zotero), {
-		beforeInvoke: options.beforeInvoke,
-	});
+	bindContract(
+		PluginRoutesContract,
+		{ invoke: ({ domain, operation, input }) => runRoute(tables[domain], operation, input) },
+		{ beforeInvoke: options.beforeInvoke },
+	);
 }
