@@ -1,14 +1,7 @@
 import { create } from "zustand";
 
 /** 主区视图：聊天 / 空间（项目）/ 知识库（全屏视图，不再是弹窗）/ 插件贡献的全屏视图（rail.view，挂钩 4） */
-export type AppView =
-	| "chat"
-	| "projects"
-	| "research"
-	| "knowledge"
-	| "skills"
-	| "hosts"
-	| `plugin:${string}`;
+export type AppView = "chat" | "projects" | "knowledge" | "skills" | "hosts" | `plugin:${string}`;
 
 /** Knowledge view tabs are owned by the full-screen page (there is no nested tab bar). */
 export type KnowledgeTab = "overview" | "network" | "reviews" | "settings";

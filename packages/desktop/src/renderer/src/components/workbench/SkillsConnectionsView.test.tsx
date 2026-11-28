@@ -5,7 +5,6 @@ import type {
 	McpStatus,
 	PackageLifecycleReceipt,
 	PiApi,
-	ResearchConnectorDescriptor,
 	ZoteroStatus,
 } from "@drone/shared";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -18,7 +17,6 @@ import { useUiPluginsStore } from "../../stores/ui-plugins";
 import {
 	capabilitySectionKind,
 	cloudCapabilityStatus,
-	connectorCatalogEntries,
 	mcpCapabilityStatus,
 	SkillsConnectionsView,
 	skillSource,
@@ -71,12 +69,6 @@ function mcpStatus(disabled: boolean): McpStatus {
 }
 
 function installRowBridge() {
-	const connector: ResearchConnectorDescriptor = {
-		id: "zotero",
-		label: "Zotero",
-		kind: "citation",
-		enabled: false,
-	};
 	let finishToggle: () => void = () => {
 		throw new Error("Toggle promise not initialized");
 	};
@@ -100,11 +92,6 @@ function installRowBridge() {
 			.fn<PiApi["getInstitutionalStatus"]>()
 			.mockRejectedValue(new Error("Unavailable")),
 		onMcpEvent: vi.fn(() => vi.fn()),
-		listConnectors: vi.fn(async () => ({ connectors: [connector] })),
-		setConnectorEnabled: vi.fn<PiApi["setConnectorEnabled"]>(async ({ enabled }) => {
-			await pending;
-			return { ...connector, enabled };
-		}),
 	} satisfies Partial<PiApi>;
 	vi.stubGlobal("pi", bridge);
 	return { bridge, finishToggle };
@@ -169,10 +156,27 @@ it("finds the project outcome after a pinned-source refresh and localizes its bo
 	expect(row.outerHTML).not.toMatch(/private-session|private \/fixture/);
 });
 
-it.each([
-	["Connectors", "connector-catalog"],
-	["MCP", "mcp-servers"],
-] as const)("preserves disabled, pending and settled row states in %s", async (section, testId) => {
+it("keeps the host Zotero row as a drawer entry without legacy connector IPC", async () => {
+	vi.stubGlobal("React", React);
+	useI18nStore.setState({ language: "en" });
+	vi.spyOn(useSettingsStore.getState(), "refresh").mockResolvedValue(undefined);
+	vi.spyOn(useUiPluginsStore.getState(), "loadAll").mockResolvedValue(undefined);
+	const { bridge } = installRowBridge();
+	render(<SkillsConnectionsView />);
+	fireEvent.click(screen.getByRole("button", { name: "Connectors" }));
+	const panel = within(screen.getByTestId("connector-catalog"));
+	expect(await panel.findByText("Zotero")).toBeTruthy();
+	expect(panel.getByText("Running")).toBeTruthy();
+	expect(panel.getByRole("button", { name: "View" })).toHaveProperty("disabled", false);
+	expect(panel.queryByRole("switch")).toBeNull();
+	expect(bridge.getZoteroStatus).toHaveBeenCalled();
+	expect(bridge).not.toHaveProperty("listConnectors");
+	expect(bridge).not.toHaveProperty("setConnectorEnabled");
+});
+
+it("preserves disabled, pending and settled MCP row states", async () => {
+	const section = "MCP";
+	const testId = "mcp-servers";
 	vi.stubGlobal("React", React);
 	useI18nStore.setState({ language: "en" });
 	vi.spyOn(useSettingsStore.getState(), "refresh").mockResolvedValue(undefined);
@@ -192,11 +196,7 @@ it.each([
 	expect(toggle).toHaveProperty("disabled", true);
 	expect(toggle.getAttribute("aria-checked")).toBe("false");
 	expect(panel.getByText("Disabled")).toBeTruthy();
-	if (section === "Connectors") {
-		expect(bridge.setConnectorEnabled).toHaveBeenCalledExactlyOnceWith({ id: "zotero", enabled: true });
-	} else {
-		expect(bridge.setMcpServerEnabled).toHaveBeenCalledExactlyOnceWith("Zotero", true, undefined);
-	}
+	expect(bridge.setMcpServerEnabled).toHaveBeenCalledExactlyOnceWith("Zotero", true, undefined);
 
 	finishToggle();
 	await waitFor(() => {
@@ -244,15 +244,6 @@ describe("SkillsConnectionsView capability state", () => {
 		expect(capabilitySectionKind("skills")).toBeNull();
 		expect(capabilitySectionKind("connectors")).toBe("connector");
 		expect(capabilitySectionKind("mcp")).toBe("mcp");
-	});
-
-	it("keeps Zotero in its combined status row instead of duplicating the catalog entry", () => {
-		const descriptors = [
-			{ id: "zotero", kind: "citation", label: "Zotero", enabled: true },
-			{ id: "crossref", kind: "literature", label: "Crossref", enabled: true },
-			{ id: "institutional", kind: "institutional", label: "Institutional access", enabled: true },
-		] as const;
-		expect(connectorCatalogEntries(descriptors)).toEqual([descriptors[1]]);
 	});
 
 	it("leaves non-catalogue skills on the loader source", () => {

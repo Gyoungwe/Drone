@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { UiPluginInfo } from "@drone/shared";
 import type { ArtifactContributionProps } from "@gyoungwe/plugin-api/ui";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useUiPluginRegistry } from "../../plugins/registry";
@@ -27,19 +27,6 @@ vi.mock("../../stores/transcript", () => ({
 	useTranscriptStore: (selector: (state: object) => unknown) => selector({}),
 }));
 vi.mock("../../stores/ui", () => ({ useUiStore: () => ({ openResourcePreview: vi.fn() }) }));
-vi.mock("../../api", () => ({
-	getPi: () => ({
-		getEvidenceOverview: async () => ({
-			analyses: [
-				{ id: "overview-analysis", question: "fixture", assay: "fixture", stage: "design", artifactCount: 0 },
-			],
-			capabilities: [],
-			checkpoints: [],
-			branches: [],
-			replays: [],
-		}),
-	}),
-}));
 vi.mock("../knowledge/KnowledgeFlowCard", () => ({ KnowledgeFlowCard: () => null }));
 vi.mock("./FlowCards", () => ({ FlowCards: () => null }));
 vi.mock("./ContextUsageMeter", () => ({ ContextUsageMeter: () => null }));
@@ -71,7 +58,7 @@ beforeEach(() => {
 	useUiPluginsStore.setState({ config: { enabled: true, plugins: {}, assignments: {} }, plugins: [] });
 });
 
-it("mounts the evidence.pane contribution once with its surface and host IDs", async () => {
+it("mounts the evidence.pane contribution once with its surface and host IDs and no host default", async () => {
 	const Panel = vi.fn((props: ArtifactContributionProps) => (
 		<p data-testid="artifact-contribution">{`${props.surface}:${props.artifactId}`}</p>
 	));
@@ -86,7 +73,8 @@ it("mounts the evidence.pane contribution once with its surface and host IDs", a
 		[],
 	);
 	render(<ArtifactsPane sessionId="host-session" />);
-	expect(await screen.findByTestId("evidence-panel")).toBeTruthy();
+	expect(await screen.findByTestId("artifact-contribution")).toBeTruthy();
+	expect(screen.queryByTestId("evidence-panel")).toBeNull();
 	expect(screen.getAllByTestId("artifact-contribution").map((element) => element.textContent)).toEqual([
 		"evidence.pane:null",
 	]);
@@ -99,11 +87,9 @@ it("mounts the evidence.pane contribution once with its surface and host IDs", a
 		workspaceId: null,
 		renderDefault: expect.any(Function),
 	};
-	expect(Panel.mock.calls.find(([props]) => props.surface === "evidence.pane")?.[0]).toEqual(evidenceProps);
-	fireEvent.change(screen.getByPlaceholderText("panel.evidence.analysisId"), {
-		target: { value: "draft-analysis" },
-	});
-	expect(Panel.mock.lastCall?.[0]).toEqual(evidenceProps);
+	const mounted = Panel.mock.calls.find(([props]) => props.surface === "evidence.pane")?.[0];
+	expect(mounted).toEqual(evidenceProps);
+	expect(mounted?.renderDefault()).toBeNull();
 });
 
 it("mounts the Overview contribution exactly once on evidence.overview", async () => {
@@ -121,7 +107,8 @@ it("mounts the Overview contribution exactly once on evidence.overview", async (
 		[],
 	);
 	render(<OverviewPane sessionId="overview-session" />);
-	expect(await screen.findByTestId("evidence-panel")).toBeTruthy();
+	expect(await screen.findByTestId("artifact-contribution")).toBeTruthy();
+	expect(screen.queryByTestId("evidence-panel")).toBeNull();
 	expect(screen.getAllByTestId("artifact-contribution")).toHaveLength(1);
 	expect(screen.getByTestId("artifact-contribution").textContent).toBe("evidence.overview");
 	const expected = {
@@ -133,7 +120,10 @@ it("mounts the Overview contribution exactly once on evidence.overview", async (
 		workspaceId: null,
 		renderDefault: expect.any(Function),
 	};
-	for (const [props] of Panel.mock.calls) expect(props).toEqual(expected);
+	for (const [props] of Panel.mock.calls) {
+		expect(props).toEqual(expected);
+		expect(props.renderDefault()).toBeNull();
+	}
 });
 
 it("shows the Inquiry plugin available hint when a valid built Inquiry panel.tab plugin is enabled", () => {

@@ -28,8 +28,6 @@ import { onUpdateState } from "../updater";
 import { registerAppIpc } from "./app";
 import { registerBackgroundJobsIpc } from "./background-jobs";
 import { registerComputeIpc } from "./compute";
-import { registerDiscoveryIpc } from "./discovery";
-import { registerEvidenceIpc } from "./evidence";
 import { registerInstitutionalIpc } from "./institutional";
 import { registerKnowledgeIpc } from "./knowledge";
 import { registerMcpIpc } from "./mcp";
@@ -38,7 +36,6 @@ import { packageMutationHost, registerPackagesIpc } from "./packages";
 import { registerPermissionSettingsIpc } from "./permissions";
 import { registerPluginCredentialsIpc } from "./plugin-credentials";
 import { registerPluginRuntimeIpc } from "./plugin-runtime";
-import { registerResearchIpc } from "./research";
 import { registerSessionsIpc } from "./sessions";
 import { registerSettingsIpc } from "./settings";
 import { registerSubagentsIpc } from "./subagents";
@@ -135,8 +132,6 @@ export function registerIpc(
 	registerSubagentsIpc(backendServices);
 	registerKnowledgeIpc(backendServices);
 	registerComputeIpc(backendServices, sendToRenderer);
-	registerDiscoveryIpc(backendServices);
-	registerEvidenceIpc(backendServices.analysisEvidence);
 	registerPackageMutationIpc(backendServices, uiPluginsManager, runtime, bootLoaders, askPolicies);
 	registerAppIpc(backendServices.diagnostics, getIncidentSnapshot);
 	registerInstitutionalIpc(backendServices);
@@ -148,7 +143,6 @@ export function registerIpc(
 	});
 	registerMemoryIpc(backendServices);
 	registerBackgroundJobsIpc(backendServices);
-	registerResearchIpc(backendServices);
 	// 热重载 watcher：插件源码变更 → 重建 → 推 changed 事件（renderer 经 loader reloadPlugin 热替换）
 	uiPluginsManager.startWatcher((name) => {
 		void runtime

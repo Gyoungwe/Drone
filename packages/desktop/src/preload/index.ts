@@ -1,26 +1,21 @@
-import type { ZoteroLocalWriteStatus, ZoteroStatus } from "@drone/shared";
+import type { PluginRouteCall, PluginRouteDomain, ZoteroLocalWriteStatus, ZoteroStatus } from "@drone/shared";
 import {
 	AppContract,
 	BackgroundJobsContract,
 	ComputeContract,
-	DailyContract,
-	DiscoveryContract,
-	EvidenceContract,
 	InstitutionalContract,
-	KnowledgeContract,
 	McpContract,
 	MemoryContract,
 	PackagesContract,
 	PermissionsContract,
 	type PiApi,
 	PluginCredentialsContract,
+	PluginRoutesContract,
 	PluginRuntimeContract,
-	ResearchContract,
 	SessionsContract,
 	SettingsContract,
 	SubagentsContract,
 	UiPluginsContract,
-	ZoteroContract,
 } from "@drone/shared";
 import { contextBridge } from "electron";
 import { exposeContract } from "./expose-contract";
@@ -30,10 +25,7 @@ const invoke = (client: Record<string, unknown>, method: string): InvokeFn =>
 	((...args: any[]) => (client[method] as InvokeFn)(...args)) as InvokeFn;
 
 const { getInfo: getAppInfo, filePreview, resourceOpenExternal, ...appClient } = exposeContract(AppContract);
-const knowledgeClient = exposeContract(KnowledgeContract);
-const dailyClient = exposeContract(DailyContract);
-const zoteroClient = exposeContract(ZoteroContract);
-const researchClient = exposeContract(ResearchContract);
+const pluginRoutesClient = exposeContract(PluginRoutesContract);
 const settingsClient = exposeContract(SettingsContract);
 const { onLoginEvent: onProviderLoginEvent, ...settingsMethods } = settingsClient;
 const permissionsClient = exposeContract(PermissionsContract);
@@ -48,27 +40,24 @@ const pluginCredentialsClient = exposeContract(PluginCredentialsContract);
 const backgroundJobsClient = exposeContract(BackgroundJobsContract);
 const uiPluginsClient = exposeContract(UiPluginsContract);
 const computeClient = exposeContract(ComputeContract);
-const evidenceClient = exposeContract(EvidenceContract);
-const discoveryClient = exposeContract(DiscoveryContract);
 /**
- * 中性路由客户端：域由通道承载，域内操作名由载荷承载。
+ * 中性路由客户端：路由组与域内操作名都由载荷承载，通道只有一条。
  * 宿主只保留操作名清单作为授权边界；域内的 schema 与校验归插件所有。
  */
-const knowledgeApi = {
-	invokeKnowledge: (route: { operation: string; input?: unknown }) => knowledgeClient.invoke(route),
-	invokeDaily: (route: { operation: string; input?: unknown }) => dailyClient.invoke(route),
-	invokeZotero: (route: { operation: string; input?: unknown }) => zoteroClient.invoke(route),
+const routeTo = (domain: PluginRouteDomain) => (route: PluginRouteCall) =>
+	pluginRoutesClient.invoke({ ...route, domain });
+const pluginRoutesApi = {
+	invokeKnowledge: routeTo("knowledge"),
+	invokeDaily: routeTo("daily"),
+	invokeZotero: routeTo("zotero"),
 	/** 宿主自己的技能设置面板直接读 Zotero 状态；插件侧走 invokeZotero 路由。 */
-	getZoteroStatus: () => zoteroClient.invoke({ operation: "status" }) as Promise<ZoteroStatus>,
+	getZoteroStatus: () => routeTo("zotero")({ operation: "status" }) as Promise<ZoteroStatus>,
 	getZoteroLocalWrite: () =>
-		zoteroClient.invoke({ operation: "localWrite.get" }) as Promise<ZoteroLocalWriteStatus>,
+		routeTo("zotero")({ operation: "localWrite.get" }) as Promise<ZoteroLocalWriteStatus>,
 };
 const invokeApi = {
 	...computeClient,
-	...discoveryClient,
-	...evidenceClient,
-	...knowledgeApi,
-	...researchClient,
+	...pluginRoutesApi,
 	listSessionSubagents: invoke(subagentsClient, "list"),
 	dispatchSubagents: invoke(subagentsClient, "dispatch"),
 	abortSubagentRun: invoke(subagentsClient, "abort"),
@@ -136,7 +125,7 @@ const api: PiApi = {
 	getFigureAnnotations: appClient.getFigureAnnotations as PiApi["getFigureAnnotations"],
 	// platform：同步值，preload 注入供 renderer 按平台分流 UI
 	platform: process.platform,
-	onKnowledgeEvent: knowledgeClient.onEvent,
+	onKnowledgeEvent: pluginRoutesClient.onEvent,
 	onMcpEvent: mcpClient.onEvent,
 	onProviderLoginEvent,
 	onAskRequest: permissionsClient.onAskRequest,

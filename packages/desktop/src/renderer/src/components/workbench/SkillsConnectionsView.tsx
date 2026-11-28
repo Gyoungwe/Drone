@@ -4,7 +4,6 @@ import type {
 	LoadedSkill,
 	McpServerRuntimeStatus,
 	McpStatus,
-	ResearchConnectorDescriptor,
 	SkillRepositoryAddInput,
 	SkillRepositoryRecord,
 	ZoteroLocalWriteStatus,
@@ -97,52 +96,6 @@ function sourceLabel(source: string, scope: string, t: (key: any) => string): st
 	return source;
 }
 
-const CONNECTOR_DESCRIPTION_KEYS: Record<string, string> = {
-	crossref: "crossref",
-	doi: "doi",
-	"europe-pmc": "europePmc",
-	ena: "ena",
-	openalex: "openalex",
-	pubmed: "pubmed",
-	zenodo: "zenodo",
-	osf: "osf",
-	sra: "sra",
-	zotero: "zotero",
-	protocols: "protocols",
-	institutional: "institutional",
-	"project-storage": "projectStorage",
-};
-
-const CONNECTOR_KINDS = [
-	"literature",
-	"citation",
-	"dataset",
-	"protocol",
-	"project-storage",
-	"institutional",
-] as const;
-
-/** Chinese/English category for a connector instead of the raw `kind · id` engineering line. */
-function connectorKindLabel(
-	kind: ResearchConnectorDescriptor["kind"],
-	t: (key: any, params?: Record<string, string | number>) => string,
-): string {
-	return (CONNECTOR_KINDS as readonly string[]).includes(kind)
-		? t(`skillsConnections.connectorKind.${kind}`)
-		: String(kind);
-}
-
-function connectorDescription(
-	id: string,
-	kind: ResearchConnectorDescriptor["kind"],
-	t: (key: any, params?: Record<string, string | number>) => string,
-): string {
-	const key = CONNECTOR_DESCRIPTION_KEYS[id];
-	return key
-		? t(`skillsConnections.connectorDescription.${key}`)
-		: t("skillsConnections.connectorDescription.generic", { kind });
-}
-
 export function skillSource(
 	skillName: string,
 	source: string,
@@ -184,13 +137,12 @@ export function capabilitySectionKind(section: CapabilitySection): CapabilityRow
 	return null;
 }
 
-/** Zotero is rendered in the status row so its read toggle and write drawer stay together. */
-export function connectorCatalogEntries(
-	connectors: readonly ResearchConnectorDescriptor[],
-): ResearchConnectorDescriptor[] {
-	// Zotero and institutional access each keep one combined row (switch + configure drawer).
-	return connectors.filter((connector) => connector.id !== "zotero" && connector.id !== "institutional");
-}
+/**
+ * Research connector switches are owned by the research plugin's `skills.section`
+ * panel; the host's Zotero and institutional rows only open their drawers.
+ */
+const NO_CONNECTORS = [] as const;
+const noConnectorToggle = async () => undefined;
 
 export function SkillsConnectionsView() {
 	const t = useT();
@@ -204,9 +156,6 @@ export function SkillsConnectionsView() {
 	const requestedDrawer = useUiStore((state) => state.capabilityDrawer);
 	const clearRequestedDrawer = useUiStore((state) => state.setCapabilityDrawer);
 	const [mcp, setMcp] = useState<McpStatus | null>(null);
-	const [connectors, setConnectors] = useState<ResearchConnectorDescriptor[]>([]);
-	const [connectorLoading, setConnectorLoading] = useState(false);
-	const [connectorPending, setConnectorPending] = useState<string | null>(null);
 	const [zotero, setZotero] = useState<ZoteroStatus | null>(null);
 	const [zoteroLocal, setZoteroLocal] = useState<ZoteroLocalWriteStatus | null>(null);
 	const [institutional, setInstitutional] = useState<InstitutionalStatus | null>(null);
@@ -272,27 +221,6 @@ export function SkillsConnectionsView() {
 			if (event.cwd === cwd) setMcp(event.status);
 		});
 	}, [cwd, refresh]);
-	useEffect(() => {
-		if (section !== "connectors") return;
-		setConnectorLoading(true);
-		void getPi()
-			.listConnectors()
-			.then((result) => setConnectors(result.connectors))
-			.catch((reason) => setError(reason instanceof Error ? reason.message : String(reason)))
-			.finally(() => setConnectorLoading(false));
-	}, [section]);
-	const toggleConnector = async (connector: ResearchConnectorDescriptor) => {
-		setConnectorPending(connector.id);
-		setError(null);
-		try {
-			const next = await getPi().setConnectorEnabled({ id: connector.id, enabled: !connector.enabled });
-			setConnectors((current) => current.map((item) => (item.id === next.id ? next : item)));
-		} catch (reason) {
-			setError(reason instanceof Error ? reason.message : String(reason));
-		} finally {
-			setConnectorPending(null);
-		}
-	};
 
 	const rows = useMemo<CapabilityRow[]>(() => {
 		const next: CapabilityRow[] = [];
@@ -308,10 +236,9 @@ export function SkillsConnectionsView() {
 				action: server.name,
 			});
 		}
-		const zoteroConnector = connectors.find((connector) => connector.id === "zotero");
-		if (zotero || zoteroConnector) {
+		if (zotero) {
 			// The `connector:webdav` route is intentionally owned by Knowledge settings;
-			// this page keeps only the Zotero read switch and its write drawer together.
+			// this page keeps only the Zotero status row and its write drawer together.
 			const detail = zoteroLocal?.authorized
 				? t("skillsConnections.zoteroLocalAuthorized")
 				: t("skillsConnections.zoteroDescription");
@@ -321,12 +248,10 @@ export function SkillsConnectionsView() {
 				name: "Zotero",
 				description: detail,
 				scope: t("skillsConnections.readOnlyScope"),
-				status: zoteroCapabilityStatus(zotero, zoteroConnector?.enabled ?? true),
+				status: zoteroCapabilityStatus(zotero),
 				action: "zotero",
-				connectorId: zoteroConnector?.id,
 			});
 		}
-		const institutionalConnector = connectors.find((connector) => connector.id === "institutional");
 		if (institutional) {
 			next.push({
 				id: "connector:institutional",
@@ -336,27 +261,22 @@ export function SkillsConnectionsView() {
 					? t("skillsConnections.institutionalLoggedIn")
 					: t("skillsConnections.institutionalDescription"),
 				scope: institutional.config.institutionName ?? t("skillsConnections.readOnlyScope"),
-				status:
-					institutionalConnector && !institutionalConnector.enabled
-						? "disabled"
-						: institutional.loggedIn
-							? "available"
-							: institutional.config.configured
-								? "permission"
-								: "configure",
+				status: institutional.loggedIn
+					? "available"
+					: institutional.config.configured
+						? "permission"
+						: "configure",
 				action: "institutional",
-				connectorId: institutionalConnector?.id,
 			});
 		}
 		return next;
-	}, [connectors, institutional, mcp, t, zotero, zoteroLocal]);
+	}, [institutional, mcp, t, zotero, zoteroLocal]);
 
 	const visibleRows = useMemo(() => {
 		const kind = capabilitySectionKind(section);
 		if (!kind) return [];
 		return rows.filter((row) => row.kind === kind);
 	}, [rows, section]);
-	const catalogConnectors = useMemo(() => connectorCatalogEntries(connectors), [connectors]);
 	const skillGroups = useMemo(() => {
 		type GroupedSkill = {
 			skill: NonNullable<typeof settingsSkills>[number];
@@ -422,10 +342,10 @@ export function SkillsConnectionsView() {
 			key={row.id}
 			row={row}
 			mcp={mcp}
-			connectors={connectors}
-			connectorPending={connectorPending}
+			connectors={NO_CONNECTORS}
+			connectorPending={null}
 			pendingMcp={pendingMcp}
-			toggleConnector={toggleConnector}
+			toggleConnector={noConnectorToggle}
 			toggleMcp={toggleMcp}
 			openSettings={openSettings}
 			t={t}
@@ -935,58 +855,14 @@ export function SkillsConnectionsView() {
 						)}
 						{section === "connectors" ? (
 							<section
-								className="rounded-2xl border border-border bg-surface px-4 py-4"
+								className="rounded-2xl border border-border bg-surface"
 								data-testid="connector-catalog"
 							>
-								<div className="flex items-baseline justify-between gap-3">
-									<div>
-										<h2 className="text-sm font-medium text-ink">
-											{t("skillsConnections.connectorCatalog")}
-										</h2>
-										<p className="mt-1 text-xs text-ink-dim">{t("skillsConnections.connectorCatalogHint")}</p>
-									</div>
-								</div>
-								{connectorLoading ? (
-									<p className="py-8 text-center text-xs text-ink-faint">{t("skillsConnections.loading")}</p>
-								) : catalogConnectors.length === 0 ? (
+								{visibleRows.length === 0 ? (
 									<p className="py-8 text-center text-xs text-ink-faint">{t("skillsConnections.empty")}</p>
 								) : (
-									<ul className="mt-3 divide-y divide-border">
-										{catalogConnectors.map((connector) => (
-											<li
-												key={connector.id}
-												className="grid items-center gap-3 py-3 md:grid-cols-[minmax(0,2fr)_minmax(140px,1fr)_120px_136px]"
-											>
-												<div className="min-w-0">
-													<p className="truncate text-sm font-medium text-ink">{connector.label}</p>
-													<p className="mt-1 line-clamp-2 text-xs leading-relaxed text-ink-dim">
-														{connectorDescription(connector.id, connector.kind, t)}
-													</p>
-												</div>
-												<p className="text-xs text-ink-faint">{connectorKindLabel(connector.kind, t)}</p>
-												<span className="text-xs text-ink-faint">
-													{connector.enabled ? "" : t("skillsConnections.disabled")}
-												</span>
-												<span className="flex justify-end">
-													<Switch
-														checked={connector.enabled}
-														disabled={connectorPending === connector.id}
-														onCheckedChange={() => void toggleConnector(connector)}
-														aria-label={
-															connector.enabled
-																? t("skillsConnections.disable")
-																: t("skillsConnections.enable")
-														}
-													/>
-												</span>
-											</li>
-										))}
-									</ul>
+									<div className="divide-y divide-border">{visibleRows.map(renderCapabilityRow)}</div>
 								)}
-								{/* Zotero and institutional access live in the same card as the other connectors. */}
-								<div className="-mx-4 mt-1 divide-y divide-border border-t border-border">
-									{visibleRows.map(renderCapabilityRow)}
-								</div>
 							</section>
 						) : null}
 						{section === "mcp" && loading && rows.length === 0 ? (

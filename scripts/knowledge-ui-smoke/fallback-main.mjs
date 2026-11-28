@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { app, BrowserWindow, ipcMain } from "electron";
 import { AppContract } from "../../packages/shared/src/host-api/app.ts";
 import { channelOf } from "../../packages/shared/src/host-api/define.ts";
-import { KnowledgeContract } from "../../packages/shared/src/host-api/knowledge.ts";
+import { PluginRoutesContract } from "../../packages/shared/src/host-api/plugin-routes.ts";
 
 const root = process.env.DRONE_UI_FIXTURE;
 app.setPath("userData", join(root, "electron-profile"));
@@ -23,7 +23,8 @@ app
 		await mkdir(vault);
 		app.dock?.hide();
 		ipcMain.handle("knowledge-fixture:info", () => ({ cwd }));
-		ipcMain.handle(channelOf(KnowledgeContract, "invoke"), (_event, { operation, input }) => {
+		ipcMain.handle(channelOf(PluginRoutesContract, "invoke"), (_event, { domain, operation, input }) => {
+			assert.equal(domain, "knowledge");
 			if (operation === "overview") return { binding: { vault, revision: 1 } };
 			assert.equal(operation, "openTarget");
 			opens.push(input);

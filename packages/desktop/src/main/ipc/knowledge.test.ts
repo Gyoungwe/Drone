@@ -13,11 +13,10 @@ vi.mock("electron", () => ({
 	shell: { openPath: mocks.openPath, openExternal: mocks.openExternal },
 }));
 
-import { channelOf, DailyContract, KnowledgeContract, ZoteroContract } from "@drone/shared";
+import { channelOf, type PluginRouteDomain, PluginRoutesContract } from "@drone/shared";
 import { registerKnowledgeIpc } from "./knowledge";
 
-const knowledgeChannel = channelOf(KnowledgeContract, "invoke");
-const zoteroChannel = channelOf(ZoteroContract, "invoke");
+const routeChannel = channelOf(PluginRoutesContract, "invoke");
 
 const mainFrame = () => {
 	const frame = {};
@@ -30,8 +29,8 @@ function handlerFor(channel: string) {
 	return handler;
 }
 
-const invoke = (channel: string, route: { operation: string; input?: unknown }) =>
-	handlerFor(channel)(mainFrame(), route);
+const invoke = (domain: PluginRouteDomain, route: { operation: string; input?: unknown }) =>
+	handlerFor(routeChannel)(mainFrame(), { domain, ...route });
 
 let backend: any;
 beforeEach(() => {
@@ -66,39 +65,56 @@ beforeEach(() => {
 	registerKnowledgeIpc(backend);
 });
 
-it("binds one neutral channel per domain group", () => {
-	expect(mocks.handlers.has(knowledgeChannel)).toBe(true);
-	expect(mocks.handlers.has(channelOf(DailyContract, "invoke"))).toBe(true);
-	expect(mocks.handlers.has(zoteroChannel)).toBe(true);
+it("binds one neutral channel for every route group", () => {
+	expect([...mocks.handlers.keys()]).toEqual(["pluginRoutes:invoke"]);
+});
+
+it("routes the daily group to the daily table and rejects groups outside the allowlist", async () => {
+	await expect(invoke("daily", { operation: "state" })).resolves.toEqual({
+		enabled: false,
+		lastRunAt: null,
+		ideas: [],
+		radar: [],
+	});
+	await expect(
+		handlerFor(routeChannel)(mainFrame(), { domain: "research", operation: "overview" }),
+	).resolves.toMatchObject({ code: "invalid_arguments" });
+	expect(backend.knowledge.overview).not.toHaveBeenCalled();
 });
 
 it("rejects requests from child frames and non-application windows", async () => {
 	const frame = {};
-	const handler = handlerFor(knowledgeChannel);
+	const handler = handlerFor(routeChannel);
 	await expect(
-		handler({ sender: { mainFrame: frame }, senderFrame: {} }, { operation: "reviews.decide" }),
+		handler(
+			{ sender: { mainFrame: frame }, senderFrame: {} },
+			{ domain: "knowledge", operation: "reviews.decide" },
+		),
 	).rejects.toThrow("main frame");
 	mocks.from.mockReturnValue(null);
 	await expect(
-		handler({ sender: { mainFrame: frame }, senderFrame: frame }, { operation: "reviews.decide" }),
+		handler(
+			{ sender: { mainFrame: frame }, senderFrame: frame },
+			{ domain: "knowledge", operation: "reviews.decide" },
+		),
 	).rejects.toThrow("main frame");
 	expect(backend.knowledge.decide).not.toHaveBeenCalled();
 });
 
 it("rejects an operation name outside the host allowlist", async () => {
-	await expect(invoke(knowledgeChannel, { operation: "not.allowed" })).rejects.toThrow(
+	await expect(invoke("knowledge", { operation: "not.allowed" })).rejects.toThrow(
 		"Unknown knowledge operation: not.allowed",
 	);
 });
 
 it("passes the exact payload of a routed call to its implementation", async () => {
 	const input = { cwd: "/fixture", token: "exact-preview", decision: "apply" };
-	await invoke(knowledgeChannel, { operation: "reviews.decide", input });
+	await invoke("knowledge", { operation: "reviews.decide", input });
 	expect(backend.knowledge.decide).toHaveBeenCalledWith(input);
 });
 
 it("opens only backend-resolved knowledge paths", async () => {
-	await invoke(knowledgeChannel, {
+	await invoke("knowledge", {
 		operation: "openTarget",
 		input: { path: "note.md", revision: 1 },
 	});
@@ -106,7 +122,7 @@ it("opens only backend-resolved knowledge paths", async () => {
 });
 
 it("returns an unconfigured Zotero Web API status without key material", async () => {
-	await expect(invoke(zoteroChannel, { operation: "webApi.get" })).resolves.toEqual({
+	await expect(invoke("zotero", { operation: "webApi.get" })).resolves.toEqual({
 		configured: false,
 		source: null,
 		libraryType: "users",
@@ -120,7 +136,7 @@ it("returns an unconfigured Zotero Web API status without key material", async (
 it.each(["webApi.save", "webApi.clear"])(
 	"redirects retired Zotero credential writes through %s to plugin credentials",
 	async (operation) => {
-		await expect(invoke(zoteroChannel, { operation })).rejects.toThrow(
+		await expect(invoke("zotero", { operation })).rejects.toThrow(
 			new Error("Zotero Web API keys are now saved under Settings → Plugins → pi-research → credentials"),
 		);
 	},
@@ -128,23 +144,23 @@ it.each(["webApi.save", "webApi.clear"])(
 
 it("passes explicit specialist settings and both versions to the human host API", async () => {
 	const input = { mode: "off", revision: 0, bindingRevision: 1 };
-	await invoke(knowledgeChannel, { operation: "specialist.settings", input });
+	await invoke("knowledge", { operation: "specialist.settings", input });
 	expect(backend.knowledge.specialistSettings).toHaveBeenCalledWith(input);
 });
 
 it("guards and forwards semantic and topic human actions exactly", async () => {
 	const input = { cwd: "/fixture", bindingRevision: 4, requestId: "r-1", limit: 8 };
-	await invoke(knowledgeChannel, { operation: "semantic.index", input });
+	await invoke("knowledge", { operation: "semantic.index", input });
 	expect(backend.knowledge.indexSemantic).toHaveBeenCalledWith(input);
 	const frame = {};
 	await expect(
-		handlerFor(knowledgeChannel)(
+		handlerFor(routeChannel)(
 			{ sender: { mainFrame: frame }, senderFrame: {} },
-			{ operation: "topics.list", input },
+			{ domain: "knowledge", operation: "topics.list", input },
 		),
 	).rejects.toThrow("main frame");
 	const topicInput = { cwd: "/fixture", bindingRevision: 4, id: "topic-1", expectedRevision: 9 };
-	await invoke(knowledgeChannel, { operation: "topics.archive", input: topicInput });
+	await invoke("knowledge", { operation: "topics.archive", input: topicInput });
 	expect(backend.knowledge.archiveTopic).toHaveBeenCalledWith(topicInput);
 });
 
@@ -170,16 +186,16 @@ it("binds session-bound actions from BackendServices when provided", async () =>
 		acknowledged: true,
 		autoApply: false,
 	};
-	await invoke(knowledgeChannel, {
+	await invoke("knowledge", {
 		operation: "setup.start",
 		input: { sessionId: "s", path: "/fixture/Vault" },
 	});
-	await invoke(knowledgeChannel, { operation: "reviews.withModel", input: reviewInput });
-	await invoke(knowledgeChannel, {
+	await invoke("knowledge", { operation: "reviews.withModel", input: reviewInput });
+	await invoke("knowledge", {
 		operation: "reviews.cancelModel",
 		input: { sessionId: "s", requestId: "id" },
 	});
-	await invoke(knowledgeChannel, { operation: "setup.resume", input: "s" });
+	await invoke("knowledge", { operation: "setup.resume", input: "s" });
 	expect(knowledgeSession.startSetup).toHaveBeenCalledWith({ sessionId: "s", path: "/fixture/Vault" });
 	expect(knowledgeSession.reviewWithModel).toHaveBeenCalledWith(reviewInput);
 	expect(knowledgeSession.cancelModelReview).toHaveBeenCalledWith({ sessionId: "s", requestId: "id" });
@@ -190,7 +206,7 @@ it("forwards knowledge events to every open window", () => {
 	expect(backend.knowledge.subscribe).toHaveBeenCalled();
 	const listener = backend.knowledge.subscribe.mock.calls[0]![0] as (event: unknown) => void;
 	listener({ kind: "invalidate" });
-	expect(mocks.window.webContents.send).toHaveBeenCalledWith(channelOf(KnowledgeContract, "event"), {
+	expect(mocks.window.webContents.send).toHaveBeenCalledWith(channelOf(PluginRoutesContract, "event"), {
 		kind: "invalidate",
 	});
 });

@@ -21,7 +21,6 @@ vi.mock("../../stores/subagents", () => ({
 }));
 vi.mock("../chat/DeliveryCards", () => ({ DeliveryCards: () => null }));
 vi.mock("./ContextUsageMeter", () => ({ ContextUsageMeter: () => <div data-testid="context-usage" /> }));
-vi.mock("./EvidencePane", () => ({ EvidencePane: () => null }));
 vi.mock("./ProcessPane", () => ({ ProcessPane: () => null }));
 vi.mock("./ReviewerCard", () => ({ ReviewerCard: () => null }));
 vi.mock("./SubagentsPane", () => ({ SubagentsPane: () => null }));
