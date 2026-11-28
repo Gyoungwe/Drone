@@ -1,13 +1,15 @@
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
-import { compareVersions, DRONE_PLUGIN_PACKAGE_NAMES } from "@drone/shared";
+import { compareVersions } from "@drone/shared";
 import { describe, expect, it, vi } from "vitest";
 import { latestPackageVersions, registryPluginMetadata } from "./package-versions";
 
 const catalogUrl = "https://api.github.com/repos/Gyoungwe/drone-plugins/releases";
-const [firstParty, peer] = DRONE_PLUGIN_PACKAGE_NAMES;
-if (!firstParty || !peer) throw new Error("Expected two first-party packages");
-const internal = "@gyoungwe/not-in-the-inventory";
+const firstParty = "@gyoungwe/sample-plugin";
+const peer = "@gyoungwe/peer-plugin";
+/** First-party by scope but never released: the Release index decides, and it has nothing. */
+const internal = "@gyoungwe/not-yet-released";
+const pluginApi = "@gyoungwe/plugin-api";
 
 function tarArchive(entries: Record<string, string>): ArrayBuffer {
 	const blocks: Buffer[] = [];
@@ -77,10 +79,13 @@ describe("latestPackageVersions", () => {
 		const tampered = publish(peer, "2.0.0");
 		routes.set(tampered.browser_download_url, () => new Response("bad data"));
 		routes.set("https://registry.npmjs.org/community/latest", () => Response.json({ version: "3.0.0" }));
-		await expect(latestPackageVersions([firstParty, peer, internal, "community"], fetcher)).resolves.toEqual({
+		await expect(
+			latestPackageVersions([firstParty, peer, internal, pluginApi, "community"], fetcher),
+		).resolves.toEqual({
 			[firstParty]: "1.10.0",
 			[peer]: null,
 			[internal]: null,
+			[pluginApi]: null,
 			community: "3.0.0",
 		});
 		const seen = fetcher.mock.calls.map(([url]) => url);
@@ -135,9 +140,10 @@ describe("registryPluginMetadata", () => {
 
 	it("returns null for rate-limited releases and unoffered internal names", async () => {
 		const fetcher = vi.fn(async () => new Response(null, { status: 429 }));
-		await expect(registryPluginMetadata([firstParty, internal], fetcher)).resolves.toEqual({
+		await expect(registryPluginMetadata([firstParty, internal, pluginApi], fetcher)).resolves.toEqual({
 			[firstParty]: null,
 			[internal]: null,
+			[pluginApi]: null,
 		});
 		expect(fetcher).toHaveBeenCalledExactlyOnceWith(catalogUrl, expect.anything());
 	});

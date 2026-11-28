@@ -1,64 +1,60 @@
-import {
-	DRONE_PLUGIN_METADATA,
-	dronePluginSource,
-	FIRST_PARTY_PACKAGES,
-	type HostPluginPackage,
-} from "@drone/shared";
+import { dronePluginSource, type HostPluginPackage } from "@drone/shared";
 import type { KnowledgeWorkerLifecycleSnapshot } from "../knowledge/ui";
+import { isFirstPartyPackageName } from "../packages/first-party-releases";
 import { declaresWorker, type ScannedPackage } from "./installed-package-scan";
 
 /**
- * Derive the host's package rows from the packages that are actually installed.
+ * Derive the host's package rows from the first-party packages that are actually installed.
  *
- * The inventory the host ships is data; what an installed package declares
- * about itself is read from the package. The host names no package here: a
- * catalog entry that is not installed is still listed, as unavailable.
+ * The host keeps no inventory: every `@gyoungwe/*` package found in the install
+ * roots is a row, and everything about it — version, host, description,
+ * declaration — is read from the package itself. A package that is not
+ * installed is not listed; the Release index offers it instead.
  */
 export function deriveHostPluginPackages(
 	installed: Map<string, ScannedPackage>,
 	workerLifecycles: Map<string, KnowledgeWorkerLifecycleSnapshot> = new Map(),
 ): HostPluginPackage[] {
-	return FIRST_PARTY_PACKAGES.map((entry) => {
-		const metadata = DRONE_PLUGIN_METADATA[entry.name];
-		const scanned = installed.get(entry.name);
-		const manifest = scanned?.manifest;
-		const source = scanned?.packageJson ? dronePluginSource(scanned.packageJson, manifest) : undefined;
-		const lifecycle = workerLifecycles.get(entry.name);
-		return {
-			name: entry.name,
-			host: entry.host,
-			version: scanned?.version ?? metadata?.version ?? "unknown",
-			status: scanned ? "available" : "unavailable",
-			...(lifecycle
-				? {
-						currentVersion: lifecycle.currentVersion,
-						nextSessionVersion: lifecycle.nextSessionVersion,
-						lifecycleState: lifecycle.state,
-						...(lifecycle.lastError ? { lastLifecycleError: lifecycle.lastError } : {}),
-					}
-				: {}),
-			description: metadata?.description,
-			...(metadata?.packageKind ? { packageKind: metadata.packageKind } : {}),
-			...(metadata?.capabilities ? { capabilities: [...metadata.capabilities] } : {}),
-			...(metadata?.tools ? { tools: [...metadata.tools] } : {}),
-			...(metadata?.permissions ? { permissions: metadata.permissions } : {}),
-			source: source ? "drone" : "unknown",
-			...(source
-				? {
-						packageKind: source.packageKind,
-						description: source.description,
-						capabilities: [...source.capabilities],
-						piApiVersion: source.piApiVersion,
-						pluginApi: source.pluginApi,
-						minHostVersion: source.minHostVersion,
-						hosts: [...source.hosts],
-						tools: [...source.tools],
-						permissions: source.permissions,
-						manifestDeclared: Boolean(manifest),
-					}
-				: {}),
-		};
-	});
+	return [...installed.values()]
+		.filter(({ name }) => isFirstPartyPackageName(name))
+		.sort((left, right) => left.name.localeCompare(right.name))
+		.map((scanned) => {
+			const { name, manifest } = scanned;
+			const entrypoints: Record<string, unknown> = { ...manifest?.entrypoints };
+			const desktop = typeof entrypoints.ui === "string" || typeof entrypoints.desktopRuntime === "string";
+			const source = scanned.packageJson ? dronePluginSource(scanned.packageJson, manifest) : undefined;
+			const lifecycle = workerLifecycles.get(name);
+			return {
+				name,
+				host: desktop ? "desktop" : "pi",
+				version: scanned.version,
+				status: "available",
+				...(lifecycle
+					? {
+							currentVersion: lifecycle.currentVersion,
+							nextSessionVersion: lifecycle.nextSessionVersion,
+							lifecycleState: lifecycle.state,
+							...(lifecycle.lastError ? { lastLifecycleError: lifecycle.lastError } : {}),
+						}
+					: {}),
+				...(scanned.description ? { description: scanned.description } : {}),
+				source: source ? "drone" : "unknown",
+				...(source
+					? {
+							packageKind: source.packageKind,
+							description: source.description,
+							capabilities: [...source.capabilities],
+							piApiVersion: source.piApiVersion,
+							pluginApi: source.pluginApi,
+							minHostVersion: source.minHostVersion,
+							hosts: [...source.hosts],
+							tools: [...source.tools],
+							permissions: source.permissions,
+							manifestDeclared: Boolean(manifest),
+						}
+					: {}),
+			};
+		});
 }
 
 /**

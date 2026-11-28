@@ -4,7 +4,7 @@ import { lstat, mkdir, mkdtemp, open, realpath, rename, rm, writeFile } from "no
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gunzipSync } from "node:zlib";
-import { compareVersions, DRONE_PLUGIN_PACKAGE_NAMES } from "@drone/shared";
+import { compareVersions } from "@drone/shared";
 
 const CATALOG_URL = "https://api.github.com/repos/Gyoungwe/drone-plugins/releases";
 const RELEASE_HOSTS = new Set([
@@ -37,8 +37,9 @@ export type FirstPartyReleaseResolver = (
 	version?: string,
 ) => Promise<Archive & { tarballPath: string; installSource: string }>;
 
+/** A first-party package is any `@gyoungwe/*` package except the plugin API; its Release decides availability. */
 export function isFirstPartyPackageName(name: string): boolean {
-	return DRONE_PLUGIN_PACKAGE_NAMES.includes(name);
+	return /^@gyoungwe\/[a-z0-9][a-z0-9-]*$/u.test(name) && name !== "@gyoungwe/plugin-api";
 }
 
 export function isInternalDroneScope(name: string): boolean {

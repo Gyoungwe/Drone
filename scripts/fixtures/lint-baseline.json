@@ -294,7 +294,6 @@
 	"complexity/noExcessiveLinesPerFunction\tpackages/shared/src/evolution.test.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/shared/src/harness.test.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/shared/src/host-api/packages.test.ts": 1,
-	"complexity/noExcessiveLinesPerFunction\tpackages/shared/src/plugin-sources.test.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/shared/src/process-lanes.test.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/shared/src/process-lanes/events.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/shared/src/process-lanes/reducer.ts": 1,

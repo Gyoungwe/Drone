@@ -39,14 +39,7 @@
     "packages/extensions/src/zotero-literature.ts:@gyoungwe/pi-knowledge",
     "packages/extensions/src/zotero-literature.ts:@gyoungwe/pi-research"
   ],
-  "hostCatalogEntries": [
-    "@gyoungwe/pi-analysis",
-    "@gyoungwe/pi-core",
-    "@gyoungwe/pi-evidence",
-    "@gyoungwe/pi-knowledge",
-    "@gyoungwe/pi-research",
-    "@gyoungwe/research-suite"
-  ],
+  "hostCatalogEntries": [],
   "builderResources": [
     "../../.pi/extensions",
     "../../.pi/skills/research-show-me",

@@ -58,3 +58,6 @@ vendor/plugins/
 
 # Jev harness local state (decision log, output chunks, per-session context marks)
 .claude/jev-state/
+
+# Offline bundled preset staged by scripts/stage-preset.mjs; local build input, never committed.
+packages/desktop/bundled-preset/

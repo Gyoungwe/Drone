@@ -25,25 +25,25 @@ export interface FirstPartyPackage extends FirstPartyPackageMetadata {
 }
 
 /**
- * The host's own inventory of the first-party packages it offers.
+ * The host's static first-party inventory, kept empty (P6 `hostCatalogEntries: 0`).
  *
- * The inventory is data, not code: the host is the party that ships these
- * packages, so it owns the list. Each package still declares what it does in
- * its own manifest, so a package that joins the inventory has not yet said
- * anything about its capabilities.
+ * The host names no first-party package: an `@gyoungwe/*` package is offered when
+ * its GitHub Release resolves, and listed once it is installed, from what the
+ * package declares about itself. The data file and the derived exports stay as
+ * the public shape until the next breaking version.
  */
 export const FIRST_PARTY_PACKAGES: readonly FirstPartyPackage[] =
 	firstPartyPackages.packages as readonly FirstPartyPackage[];
 
-/** Public Drone package names. Manifest details are read from the host or npm registry. */
+/** Always empty: Drone package names come from installed packages and the Release index. */
 export const DRONE_PLUGIN_PACKAGE_NAMES: readonly string[] = FIRST_PARTY_PACKAGES.map((entry) => entry.name);
 
-/** Packages whose capabilities are part of the Drone host rather than an optional install. */
+/** Always empty: built-in packages are reported by the host that ships them (e.g. `UiPluginInfo.builtin`). */
 export const DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES: readonly string[] = FIRST_PARTY_PACKAGES.filter(
 	(entry) => entry.builtIn === true,
 ).map((entry) => entry.name);
 
-/** Last-known fallback metadata used while the registry request is pending or unavailable. */
+/** Always empty: package metadata is read from the installed package or its Release archive. */
 export const DRONE_PLUGIN_METADATA: Readonly<Record<string, FirstPartyPackageMetadata>> = Object.fromEntries(
 	FIRST_PARTY_PACKAGES.map((entry) => [
 		entry.name,

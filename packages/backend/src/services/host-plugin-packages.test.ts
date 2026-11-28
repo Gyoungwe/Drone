@@ -2,7 +2,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FIRST_PARTY_PACKAGES } from "@drone/shared";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { attributeWorkerLifecycles, deriveHostPluginPackages } from "./host-plugin-packages";
 import { scanInstalledPackages } from "./installed-package-scan";
@@ -34,24 +33,38 @@ async function writePackage(
 	return dir;
 }
 
-it("lists every catalog entry, marking the ones that are not installed unavailable", async () => {
+it("lists only the installed first-party packages, sorted, with the host each one declares", async () => {
 	const root = temp.root ?? "";
 	const modules = join(root, "node_modules");
-	await writePackage(modules, "@gyoungwe/pi-core", { version: "1.2.3" });
+	await writePackage(modules, "@gyoungwe/zeta-plugin", { version: "1.2.3" });
+	await writePackage(modules, "@gyoungwe/ui-plugin", {
+		manifest: { entrypoints: { ui: "./ui/plugin.json" } },
+	});
+	await writePackage(modules, "@gyoungwe/runtime-plugin", {
+		manifest: { entrypoints: { desktopRuntime: "./dist/runtime.mjs" } },
+	});
+	await writePackage(modules, "@gyoungwe/plugin-api", { version: "2.1.0" });
+	await writePackage(modules, "react", { version: "19.0.0" });
+	await writePackage(modules, "@other/plugin", { version: "1.0.0" });
 
 	const packages = deriveHostPluginPackages(scanInstalledPackages([modules]));
 
-	expect(packages.map((entry) => entry.name)).toEqual(FIRST_PARTY_PACKAGES.map((entry) => entry.name));
-	const core = packages.find((entry) => entry.name === "@gyoungwe/pi-core");
-	expect(core).toMatchObject({ host: "desktop", version: "1.2.3", status: "available" });
-	const evidence = packages.find((entry) => entry.name === "@gyoungwe/pi-evidence");
-	expect(evidence?.status).toBe("unavailable");
+	expect(packages.map(({ name, host, status }) => ({ name, host, status }))).toEqual([
+		{ name: "@gyoungwe/runtime-plugin", host: "desktop", status: "available" },
+		{ name: "@gyoungwe/ui-plugin", host: "desktop", status: "available" },
+		{ name: "@gyoungwe/zeta-plugin", host: "pi", status: "available" },
+	]);
+	expect(packages.find(({ name }) => name === "@gyoungwe/zeta-plugin")?.version).toBe("1.2.3");
 });
 
-it("takes the installed version and the package's own manifest instead of the catalog fallback", async () => {
+it("lists nothing when no first-party package is installed", () => {
+	expect(deriveHostPluginPackages(scanInstalledPackages([join(temp.root ?? "", "missing")]))).toEqual([]);
+});
+
+it("takes the installed version and the package's own manifest", async () => {
 	const root = temp.root ?? "";
 	const modules = join(root, "node_modules");
-	await writePackage(modules, "@gyoungwe/pi-research", {
+	await writePackage(modules, "@gyoungwe/sample-plugin", {
 		version: "9.9.9",
 		manifest: {
 			schemaVersion: 1,
@@ -62,10 +75,10 @@ it("takes the installed version and the package's own manifest instead of the ca
 		},
 	});
 
-	const research = deriveHostPluginPackages(scanInstalledPackages([modules])).find(
-		(entry) => entry.name === "@gyoungwe/pi-research",
-	);
+	const [research] = deriveHostPluginPackages(scanInstalledPackages([modules]));
 
+	expect(research?.name).toBe("@gyoungwe/sample-plugin");
+	expect(research?.host).toBe("pi");
 	expect(research?.version).toBe("9.9.9");
 	expect(research?.source).toBe("drone");
 	expect(research?.manifestDeclared).toBe(true);
@@ -77,14 +90,14 @@ it("takes the installed version and the package's own manifest instead of the ca
 it("reports a package with no declaration of its own as unknown rather than drone", async () => {
 	const root = temp.root ?? "";
 	const modules = join(root, "node_modules");
-	const name = "@gyoungwe/pi-analysis";
-	await writePackage(modules, name, { version: "2.0.0" });
+	const name = "@gyoungwe/undeclared-plugin";
+	await writePackage(modules, name, { version: "2.0.0", packageJson: { description: "No manifest" } });
 
 	const plugin = deriveHostPluginPackages(scanInstalledPackages([modules])).find(
 		(entry) => entry.name === name,
 	);
 
-	expect(plugin).toMatchObject({ status: "available", source: "unknown" });
+	expect(plugin).toMatchObject({ status: "available", source: "unknown", description: "No manifest" });
 	expect(plugin?.manifestDeclared).toBeUndefined();
 });
 

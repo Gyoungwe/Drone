@@ -16,7 +16,11 @@ import {
 	writePiPackage,
 } from "./package-lifecycle-fixture";
 
-function harness(options: { manager: PackageManager; streaming?: boolean }) {
+function harness(options: {
+	manager: PackageManager;
+	streaming?: boolean;
+	isBuiltinPackage?: (name: string) => boolean;
+}) {
 	const registry = new SessionRegistry();
 	const reload = vi.fn(async () => {});
 	registry.add({
@@ -27,6 +31,7 @@ function harness(options: { manager: PackageManager; streaming?: boolean }) {
 	const service = new PackageService({
 		registry,
 		packageManagerFactory: () => options.manager,
+		isBuiltinPackage: options.isBuiltinPackage,
 	});
 	return { service, reload };
 }
@@ -101,7 +106,7 @@ describe("PackageService lifecycle receipts", () => {
 
 	it("protects built-in Drone packages from update and removal", async () => {
 		const manager = managerFixture([{ source: "npm:@gyoungwe/pi-core", scope: "user" }]);
-		const { service } = harness({ manager });
+		const { service } = harness({ manager, isBuiltinPackage: (name) => name === "@gyoungwe/pi-core" });
 
 		const update = await service.updatePackage("@gyoungwe/pi-core");
 		const remove = await service.removePackage("npm:@gyoungwe/pi-core", "user");

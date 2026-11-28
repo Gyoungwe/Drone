@@ -1,7 +1,5 @@
 import {
 	type ConfiguredPackageInfo,
-	DRONE_PLUGIN_METADATA,
-	DRONE_PLUGIN_PACKAGE_NAMES,
 	type HostPluginPackage,
 	npmPackageName,
 	type PiPluginSourceEntry,
@@ -17,24 +15,22 @@ import { BrowseSection } from "../settings/extensions/BrowseSection";
 import { LoadedSection } from "../settings/extensions/LoadedSection";
 import { PackageLifecycleDetails } from "../settings/extensions/PackageLifecycleDetails";
 import { Switch } from "../ui/Switch";
-import { DronePackageRow, isBuiltinDronePackage, packageState } from "./DronePackageRow";
+import { DronePackageRow, packageState } from "./DronePackageRow";
 
-const packageNames = [...DRONE_PLUGIN_PACKAGE_NAMES];
 const emptyConfigured: ConfiguredPackageInfo[] = [];
 const emptyHosts: HostPluginPackage[] = [];
 
 function packageEntry(
-	packageName: (typeof DRONE_PLUGIN_PACKAGE_NAMES)[number],
+	packageName: string,
 	host?: HostPluginPackage,
 	registry?: RegistryPluginMetadata | null,
 ): PiPluginSourceEntry {
-	const metadata = DRONE_PLUGIN_METADATA[packageName as keyof typeof DRONE_PLUGIN_METADATA];
 	const declared = host ? (host.manifestDeclared ? host : undefined) : (registry ?? undefined);
-	const packageKind = host?.packageKind ?? registry?.packageKind ?? metadata?.packageKind ?? "pi";
+	const packageKind = host?.packageKind ?? registry?.packageKind ?? "pi";
 	return {
 		packageName,
-		version: host?.version ?? registry?.version ?? metadata?.version,
-		description: host?.description ?? registry?.description ?? metadata?.description,
+		version: host?.version ?? registry?.version,
+		description: host?.description ?? registry?.description,
 		sources: ["drone"],
 		packageKind,
 		capabilities: declared?.capabilities ?? [],
@@ -57,6 +53,25 @@ function configuredName(item: ConfiguredPackageInfo) {
 	return npmPackageName(item.source) ?? item.source;
 }
 
+/**
+ * The Drone packages this page manages: the host's live first-party rows and the
+ * user's configured `@gyoungwe/*` packages. The host names no package, so an
+ * empty install shows an empty list rather than a static catalog.
+ */
+function useManagedPackageNames(): string[] {
+	const configured = useCatalogStore((state) => state.configuredPackages) ?? emptyConfigured;
+	const hosts = useSettingsStore((state) => state.hostPlugins) ?? emptyHosts;
+	const key = [
+		...new Set([
+			...hosts.filter(({ status }) => status !== "unavailable").map(({ name }) => name),
+			...configured.map(configuredName).filter((name) => name.startsWith("@gyoungwe/")),
+		]),
+	]
+		.sort()
+		.join("|");
+	return useMemo(() => (key ? key.split("|") : []), [key]);
+}
+
 function usePluginInventory() {
 	const configured = useCatalogStore((state) => state.configuredPackages) ?? emptyConfigured;
 	const hosts = useSettingsStore((state) => state.hostPlugins) ?? emptyHosts;
@@ -64,57 +79,38 @@ function usePluginInventory() {
 	const metadata = useCatalogStore((state) => state.pluginMetadata);
 	const checkLatestVersions = useCatalogStore((state) => state.checkLatestVersions);
 	const loadPluginMetadata = useCatalogStore((state) => state.loadPluginMetadata);
-	const entries = useMemo(
-		() =>
-			packageNames.map((name) =>
-				packageEntry(
-					name,
-					hosts.find((item) => item.name === name),
-					metadata[name],
-				),
-			),
-		[hosts, metadata],
+	const packageNames = useManagedPackageNames();
+	const stateOf = (name: string) =>
+		packageState(
+			name,
+			configured,
+			hosts.find((host) => host.name === name),
+			uiPlugins,
+		);
+	const entries = packageNames.map((name) =>
+		packageEntry(
+			name,
+			hosts.find((item) => item.name === name),
+			metadata[name],
+		),
 	);
-	const otherConfigured = configured.filter(
-		(item) => !packageNames.some((name) => name === configuredName(item)),
-	);
-	const otherHosts = hosts.filter(
-		(host) =>
-			host.status !== "unavailable" &&
-			!packageNames.some((name) => name === host.name) &&
-			!configured.some((item) => configuredName(item) === host.name),
-	);
-	const installedNames = [
-		...new Set<string>([
-			...packageNames,
-			...configured.map(configuredName),
-			...otherHosts.map(({ name }) => name),
-		]),
-	]
-		.filter((name) => !isBuiltinDronePackage(name))
+	const otherConfigured = configured.filter((item) => !packageNames.includes(configuredName(item)));
+	const installedNames = [...new Set([...packageNames, ...configured.map(configuredName)])]
+		.filter((name) => !stateOf(name).builtin)
 		.sort()
 		.join("|");
 	useEffect(() => {
 		if (installedNames) void checkLatestVersions(installedNames.split("|"));
 	}, [checkLatestVersions, installedNames]);
 	useEffect(() => {
-		void loadPluginMetadata(packageNames);
-	}, [loadPluginMetadata]);
-	const orderedEntries = [...entries].sort((left, right) => {
-		const rank = ({ packageName }: PiPluginSourceEntry) =>
-			isBuiltinDronePackage(packageName)
-				? 0
-				: packageState(
-							packageName,
-							configured,
-							hosts.find(({ name }) => name === packageName),
-							uiPlugins,
-						).installed
-					? 1
-					: 2;
-		return rank(left) - rank(right);
-	});
-	return { orderedEntries, hosts, otherConfigured, otherHosts, uiPlugins };
+		if (packageNames.length) void loadPluginMetadata(packageNames);
+	}, [loadPluginMetadata, packageNames]);
+	const rank = ({ packageName }: PiPluginSourceEntry) => {
+		const state = stateOf(packageName);
+		return state.builtin ? 0 : state.installed ? 1 : 2;
+	};
+	const orderedEntries = [...entries].sort((left, right) => rank(left) - rank(right));
+	return { orderedEntries, hosts, otherConfigured, uiPlugins };
 }
 
 function ConfiguredRow({ configured }: { configured: ConfiguredPackageInfo }) {
@@ -129,23 +125,6 @@ function ConfiguredRow({ configured }: { configured: ConfiguredPackageInfo }) {
 			</div>
 			<span className="shrink-0 text-xs text-ink-faint">
 				{t("skillsConnections.installed")} · {configured.scope}
-			</span>
-		</li>
-	);
-}
-
-function HostRow({ plugin }: { plugin: HostPluginPackage }) {
-	const t = useT();
-	return (
-		<li className="flex items-center gap-3 py-3">
-			<p className="min-w-0 flex-1 truncate text-sm font-medium text-ink">{plugin.name}</p>
-			<span className={`shrink-0 text-xs ${plugin.status === "available" ? "text-ok" : "text-warn"}`}>
-				{plugin.version} ·{" "}
-				{t(
-					plugin.status === "available"
-						? "skillsConnections.pluginStatusAvailable"
-						: "skillsConnections.pluginStatusConfigure",
-				)}
 			</span>
 		</li>
 	);
@@ -172,7 +151,7 @@ function DesktopUiRow({ plugin }: { plugin: UiPluginInfo }) {
 
 function PluginsCard() {
 	const t = useT();
-	const { orderedEntries, hosts, otherConfigured, otherHosts, uiPlugins } = usePluginInventory();
+	const { orderedEntries, hosts, otherConfigured, uiPlugins } = usePluginInventory();
 	return (
 		<section className="rounded-2xl border border-border bg-surface px-4 py-4" data-testid="plugins-card">
 			<h2 className="text-sm font-semibold text-ink">{t("skillsConnections.pluginsCardTitle")}</h2>
@@ -188,9 +167,6 @@ function PluginsCard() {
 				{otherConfigured.map((item) => (
 					<ConfiguredRow key={`${item.source}:${item.scope}`} configured={item} />
 				))}
-				{otherHosts.map((plugin) => (
-					<HostRow key={`host:${plugin.name}`} plugin={plugin} />
-				))}
 				{uiPlugins.map((plugin) => (
 					<DesktopUiRow key={`ui:${plugin.name}`} plugin={plugin} />
 				))}
@@ -201,6 +177,7 @@ function PluginsCard() {
 
 export function PluginSourcesSection() {
 	const t = useT();
+	const packageNames = useManagedPackageNames();
 	return (
 		<div className="space-y-5" data-testid="plugin-sources-section">
 			<PluginsCard />

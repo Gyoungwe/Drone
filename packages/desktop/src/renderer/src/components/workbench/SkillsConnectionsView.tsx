@@ -137,13 +137,6 @@ export function capabilitySectionKind(section: CapabilitySection): CapabilityRow
 	return null;
 }
 
-/**
- * Research connector switches are owned by the research plugin's `skills.section`
- * panel; the host's Zotero and institutional rows only open their drawers.
- */
-const NO_CONNECTORS = [] as const;
-const noConnectorToggle = async () => undefined;
-
 export function SkillsConnectionsView() {
 	const t = useT();
 	const pluginSections = usePluginEntries(UI_REGIONS.SkillsSection);
@@ -342,10 +335,7 @@ export function SkillsConnectionsView() {
 			key={row.id}
 			row={row}
 			mcp={mcp}
-			connectors={NO_CONNECTORS}
-			connectorPending={null}
 			pendingMcp={pendingMcp}
-			toggleConnector={noConnectorToggle}
 			toggleMcp={toggleMcp}
 			openSettings={openSettings}
 			t={t}
