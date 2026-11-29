@@ -193,7 +193,7 @@ export const unavailableKnowledgeCompatibility: KnowledgeCompatibilityPort = {
 		isConflict: () => false,
 	},
 	uiState: {
-		subscribe: () => unavailable("UI events"),
+		subscribe: () => () => undefined,
 		notify: () => unavailable("UI events"),
 	},
 	reviewWikiWithModel: async () => unavailable("Wiki review"),

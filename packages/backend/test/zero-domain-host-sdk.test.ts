@@ -31,7 +31,7 @@ async function createZeroDomainFixture() {
 		mkdir(cwd, { recursive: true }),
 	]);
 	vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
-	vi.stubEnv("DRONE_KNOWLEDGE_DIR", undefined);
+	vi.stubEnv("DRONE_KNOWLEDGE_DIR", join(userDataDir, "knowledge"));
 	vi.stubEnv("DRONE_RESEARCH_WORKBENCH_ROOT", undefined);
 	expect(scanInstalledPackages([agentNodeModules]).size).toBe(0);
 
@@ -77,6 +77,7 @@ describe("Wave D zero-domain host end-to-end smoke", () => {
 		});
 
 		try {
+			await backend.sessions.init();
 			const meta = await backend.sessions.createSession({
 				cwd,
 				provider: faux.provider.id,
@@ -100,6 +101,12 @@ describe("Wave D zero-domain host end-to-end smoke", () => {
 			expect(faux.state.callCount).toBe(1);
 			expect(streamedText.join("")).toContain("Zero-domain host chat turn succeeded.");
 			expect(assistantText).toContain("Zero-domain host chat turn succeeded.");
+			await expect(backend.knowledge.overview({ cwd })).rejects.toThrow(
+				"Knowledge overview is unavailable: install the knowledge plugin",
+			);
+			await expect(backend.knowledge.notify("notice")).rejects.toThrow(
+				"Knowledge UI events is unavailable: install the knowledge plugin",
+			);
 		} finally {
 			unsubscribe();
 			await backend.dispose();
