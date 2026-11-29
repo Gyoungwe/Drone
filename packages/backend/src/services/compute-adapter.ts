@@ -693,7 +693,6 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 		const modelReady = await pathReady(process.env.PI_CODING_AGENT_DIR);
 		const projectReady = await pathReady(process.cwd());
 		const knowledgeReady = await pathReady(process.env.DRONE_KNOWLEDGE_DIR);
-		const literatureReady = await pathReady(process.env.DRONE_RESEARCH_WORKBENCH_ROOT);
 		const remote =
 			hosts.length === 0
 				? { state: "not_configured" as const, summary: "No compute host has been configured." }
@@ -722,10 +721,8 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 			},
 			{
 				step: "literature",
-				state: literatureReady ? "ready" : "needs_action",
-				summary: literatureReady
-					? "The research workbench is available."
-					: "Install the research workbench before using literature tasks.",
+				state: "not_configured",
+				summary: "Literature tasks are provided by installed research plugins.",
 			},
 			{ step: "mcp", state: "ready", summary: "MCP configuration is managed by the host." },
 			{ step: "remote-host", ...remote },

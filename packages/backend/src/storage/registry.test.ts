@@ -116,6 +116,12 @@ describe("StorageRegistry", () => {
 			path: "/tmp/drone-user-data/research-skills/repositories.json",
 			owner: "desktop/research-skill-repositories",
 		});
+		expect(entries.get("desktop-preset-install")).toMatchObject({
+			path: "/tmp/drone-user-data/preset-install.json",
+			owner: "desktop/preset-installer",
+			schema: 1,
+			sensitivity: "config",
+		});
 		expect(entries.get("agent-mcp")).toMatchObject({
 			path: "/tmp/drone-agent/mcp.json",
 			owner: "mcp/service",

@@ -32,7 +32,7 @@
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { TextDecoder, TextEncoder } from "node:util";
 import type { UiPluginManifest } from "@drone/shared";
@@ -72,29 +72,6 @@ import { ArtifactContributions } from "../src/renderer/src/plugins/ArtifactContr
 import { useUiPluginRegistry } from "../src/renderer/src/plugins/registry";
 import { UI_REGIONS } from "../src/renderer/src/plugins/slots";
 import { useUiPluginsStore } from "../src/renderer/src/stores/ui-plugins";
-
-const repo = resolve(import.meta.dirname, "../../..");
-const shipped = join(repo, "packages/desktop/plugin-packages/node_modules/@gyoungwe/pi-core");
-
-/**
- * The real built-in package must exist: the acceptance is about a really
- * installed package, and a fixture would not close this gate.
- */
-function requireRealArtifacts(): string {
-	if (!existsSync(shipped)) throw new Error(`NOT_RUN: the real artifact is missing at ${shipped}`);
-	return shipped;
-}
-
-/**
- * The guard above has to be load-bearing even when the artifact happens to be
- * present, so it is also asserted against a path that cannot exist.
- */
-it("reports NOT_RUN instead of passing when a real artifact is missing", () => {
-	const missing = join(repo, "packages/desktop/plugin-packages/node_modules/does-not-exist");
-	expect(() => {
-		if (!existsSync(missing)) throw new Error(`NOT_RUN: the real artifact is missing at ${missing}`);
-	}).toThrow("NOT_RUN");
-});
 
 /** The installed package's own UI entrypoint: a real plugin.json + source. */
 const PACKAGE = {
@@ -274,7 +251,7 @@ function readOnlyAuthority() {
  * The really installed package, discovered by the real manager from its own
  * manifest, then built by the real builder.
  */
-async function installAndBuild(root: string, userData: string): Promise<UiPluginManager> {
+async function installAndBuild(root: string): Promise<UiPluginManager> {
 	const installedRoot = join(root, "npm");
 	await mkdir(installedRoot, { recursive: true });
 	await installPackage(installedRoot);
@@ -339,7 +316,6 @@ async function switchBehavior(manager: UiPluginManager, userData: string): Promi
 }
 
 it("mounts a really installed package at both Evidence mounts and coexists with Inquiry", async () => {
-	requireRealArtifacts();
 	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-p5-mounted-")));
 	const userData = join(root, "user-data");
 	await mkdir(userData, { recursive: true });
@@ -354,7 +330,7 @@ it("mounts a really installed package at both Evidence mounts and coexists with 
 		writable: true,
 	});
 	try {
-		const manager = await installAndBuild(root, userData);
+		const manager = await installAndBuild(root);
 		const manifest = await readManifest(manager);
 		installHostShim();
 

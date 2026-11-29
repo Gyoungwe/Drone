@@ -2,13 +2,59 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { setImmediate as waitImmediate } from "node:timers/promises";
-import { knowledgeHostLoader } from "@gyoungwe/pi-knowledge/host";
 import { describe, expect, it, vi } from "vitest";
-import { createKnowledgeMaintenanceOperations } from "../knowledge/ui";
-import { KnowledgeMaintenanceService } from "./knowledge-maintenance";
+import {
+	type KnowledgeMaintenanceItem,
+	type KnowledgeMaintenanceOperations,
+	KnowledgeMaintenanceService,
+} from "./knowledge-maintenance";
 
 const HOUR = 60 * 60 * 1000;
 const MINUTE = 60 * 1000;
+
+function syntheticMaintenance(): KnowledgeMaintenanceOperations {
+	return {
+		planMaintenance(_status, graph, settings) {
+			const nodes = (graph as { nodes?: Array<{ path: string; title?: string }> } | undefined)?.nodes ?? [];
+			return nodes.slice(0, settings.maxItems).map((node, index) => ({
+				id: `item-${index}`,
+				kind: "missing-topic" as const,
+				path: node.path,
+				title: node.title,
+			}));
+		},
+		async runMaintenance(items: readonly KnowledgeMaintenanceItem[], ports) {
+			let remaining = ports.budget?.modelCalls ?? items.length;
+			let processed = 0;
+			let modelCalls = 0;
+			const results: Array<{ id: string; kind: string; status: string; reason?: string }> = [];
+			for (const item of items) {
+				if (remaining <= 0) {
+					results.push({ id: item.id, kind: item.kind, status: "skipped", reason: "daily-budget-exhausted" });
+					continue;
+				}
+				const note = await ports.readNote(item.path);
+				const response = await ports.complete(`Classify topic for ${note.markdown}`, ports.model);
+				remaining -= 1;
+				modelCalls += 1;
+				const parsed = JSON.parse(response) as { topic?: string };
+				if (parsed.topic) {
+					await ports.setTopic(item.path, parsed.topic);
+					processed += 1;
+					results.push({ id: item.id, kind: item.kind, status: "applied" });
+				} else {
+					results.push({ id: item.id, kind: item.kind, status: "skipped" });
+				}
+			}
+			return {
+				startedAt: new Date().toISOString(),
+				processed,
+				modelCalls,
+				items: results,
+			};
+		},
+	};
+}
 
 async function waitForRuns(service: KnowledgeMaintenanceService, count: number): Promise<void> {
 	for (let attempt = 0; attempt < 100; attempt++) {
@@ -23,10 +69,9 @@ async function fixture(problems: Array<{ path: string; kind?: string; message?: 
 	const cwd = join(root, "workspace");
 	await mkdir(cwd);
 	const calls: string[] = [];
-	const maintenance = createKnowledgeMaintenanceOperations(knowledgeHostLoader.load());
 	const service = new KnowledgeMaintenanceService({
 		path: join(root, "state.json"),
-		maintenance,
+		maintenance: syntheticMaintenance(),
 		readOverview: async () => ({ binding: { revision: 1 }, index: { revision: 1, problems: [] } }),
 		readGraph: async () => ({
 			nodes: problems.map((problem, index) => ({
@@ -103,7 +148,7 @@ describe("KnowledgeMaintenanceService scheduling", () => {
 			}
 			const service = new KnowledgeMaintenanceService({
 				path: join(root, "state.json"),
-				maintenance: createKnowledgeMaintenanceOperations(knowledgeHostLoader.load()),
+				maintenance: syntheticMaintenance(),
 				readOverview: async () => ({ binding: { revision: 1 }, index: { revision: 1, problems: [] } }),
 				readGraph: async () => ({
 					nodes: problems.map((problem, index) => ({

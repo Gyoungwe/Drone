@@ -1,6 +1,4 @@
-// How a managed task asks the user to go on, through a real SDK session, a real restricted worker
-// and the installed @gyoungwe/pi-core runtime (docs/handoff-2026-10-29-p4.md §5.2 item 5).
-// The model is the offline faux provider; everything between it and the plugin is production code.
+// How a managed task asks the user to go on, through a real SDK session and restricted worker.
 import { execFileSync } from "node:child_process";
 import { cp, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -9,12 +7,14 @@ import { dirname, join, resolve } from "node:path";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it as rawIt, vi } from "vitest";
 import { discoverInstalledPackages } from "../../desktop/src/main/ui-plugins/installed-package-sources";
 import { createBackend } from "../src/create-backend";
 import { PluginRuntimeBridge } from "../src/plugins/coordinator";
 import { createProcessPluginRuntime } from "../src/plugins/process-runtime";
+import { isInstalledPackageAvailable } from "./fixtures/builtin-core.mjs";
 
+const it = rawIt.skipIf(!isInstalledPackageAvailable("@gyoungwe/pi-core"));
 let root, backend, bridge;
 afterEach(async () => {
 	await bridge?.close();

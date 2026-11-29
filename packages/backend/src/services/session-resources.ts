@@ -115,12 +115,12 @@ export class SessionResourceService {
 	}
 
 	/**
-	 * The host's own inventory of first-party packages.
+	 * Plugin-page rows for the first-party packages that are actually installed.
 	 *
 	 * Pi's resource loader exposes the extension path, but not the package that
-	 * owns a bundled extension. The host therefore reads the inventory it
-	 * ships (data, not code) and pairs each entry with what the installed
-	 * package declares about itself.
+	 * owns it. The host therefore scans the install roots, describes each package
+	 * from its own manifest and pairs worker lifecycles with the package that
+	 * owns the worker path; it ships no package inventory of its own.
 	 */
 	private hostPluginPackages(): HostPluginPackage[] {
 		const installed = scanInstalledPackages(this.packageInstallRoots());

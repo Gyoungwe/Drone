@@ -13,13 +13,14 @@ import { createBackend } from "../src/create-backend";
 import { PluginRuntimeBridge } from "../src/plugins/coordinator";
 import { fileCapabilityHandlers, PluginFileCapabilities } from "../src/plugins/file-capabilities";
 import { createProcessPluginRuntime } from "../src/plugins/process-runtime";
+import { isInstalledPackageAvailable } from "./fixtures/builtin-core.mjs";
 
+const test = it.skipIf(!isInstalledPackageAvailable("@gyoungwe/pi-core"));
 let root, backend, bridge;
 afterEach(async () => {
 	if (bridge) await bridge.close();
 	if (backend) await backend.dispose();
-	bridge = undefined;
-	backend = undefined;
+	bridge = backend = undefined;
 	vi.restoreAllMocks();
 	vi.unstubAllEnvs();
 	if (root) await rm(root, { recursive: true, force: true });
@@ -1014,7 +1015,7 @@ const taskPlan = {
 		},
 	],
 };
-it("canonical managed task state is unavailable without an actual native attachment", async () => {
+test("canonical managed task state is unavailable without an actual native attachment", async () => {
 	const { invoke, owner, binding, faux } = await setup({ taskData: true, native: false });
 	await expect(invoke("read", { operation: "status", input: null })).rejects.toThrow(
 		/no native attachment for this SDK session/,
@@ -1025,7 +1026,7 @@ it("canonical managed task state is unavailable without an actual native attachm
 	).rejects.toThrow(/requires an actual attached SDK session/);
 	expect(faux.state.callCount).toBe(0);
 }, 20000);
-it("a real packed managed adapter owns one canonical TaskSession and serves status/actions through its actual SDK entry", async () => {
+test("a real packed managed adapter owns one canonical TaskSession and serves status/actions through its actual SDK entry", async () => {
 	const { invoke, entry, converse } = await setup({ taskData: true });
 	expect(await invoke("read", { operation: "status", input: null })).toMatchObject({
 		snapshot: null,
@@ -1065,7 +1066,7 @@ it("a real packed managed adapter owns one canonical TaskSession and serves stat
 	});
 	expect(await invoke("write", { operation: "takeReport", input: null })).toMatchObject({ report: null });
 }, 20000);
-it("two real managed TaskSessions share an application but never expose another session's task", async () => {
+test("two real managed TaskSessions share an application but never expose another session's task", async () => {
 	const { invoke, service, entry, faux, owner, binding, converse, meta } = await setup({ taskData: true });
 	await converse();
 	const first = await invoke("write", { operation: "fixturePlan", input: taskPlan });
@@ -1095,7 +1096,7 @@ it("two real managed TaskSessions share an application but never expose another 
 		await bridge.invoke(owner, binding, "read", { operation: "status", input: null }, restoredSelection),
 	).toMatchObject({ snapshot: { id: first.snapshot.id, goal: taskPlan.goal } });
 }, 20000);
-it("an actual SDK append failure fences the managed owner through reload and status retains only its last committed task", async () => {
+test("an actual SDK append failure fences the managed owner through reload and status retains only its last committed task", async () => {
 	const { entry, invoke, converse } = await setup({ taskData: true });
 	await converse();
 	const planned = await invoke("write", { operation: "fixturePlan", input: taskPlan });
@@ -1127,7 +1128,7 @@ it("an actual SDK append failure fences the managed owner through reload and sta
 	});
 }, 20000);
 
-it("a normal actual SDK reload restores the source-owned task checkpoint without exposing execution authority", async () => {
+test("a normal actual SDK reload restores the source-owned task checkpoint without exposing execution authority", async () => {
 	const { entry, invoke, converse } = await setup({ taskData: true });
 	await converse();
 	const planned = await invoke("write", { operation: "fixturePlan", input: taskPlan });
@@ -1142,7 +1143,7 @@ it("a normal actual SDK reload restores the source-owned task checkpoint without
 		invoke("read", { operation: "pause", input: { reason: "cannot-upgrade-status-read" } }),
 	).rejects.toThrow(/Read-only provider call/);
 }, 20000);
-it("actual UI cancellation at the managed checkpoint's operation permission waits for cleanup and cannot turn its late answer into a save", async () => {
+test("actual UI cancellation at the managed checkpoint's operation permission waits for cleanup and cannot turn its late answer into a save", async () => {
 	const { entry, invoke, converse, approve, owner, binding, selection } = await setup({ taskData: true });
 	await converse();
 	const planned = await invoke("write", { operation: "fixturePlan", input: taskPlan });
@@ -1175,8 +1176,7 @@ it("actual UI cancellation at the managed checkpoint's operation permission wait
 		storage: { state: "durable" },
 	});
 }, 20000);
-
-it("a real installed restricted worker receives complete multi-MiB binary bytes through actual approved file-root RPC", async () => {
+test("a real installed restricted worker receives complete multi-MiB binary bytes through actual approved file-root RPC", async () => {
 	const { entry, invoke, faux } = await setup({ binaryFiles: true });
 	const bytes = Buffer.alloc(2 * 1024 * 1024 + 17, 255);
 	bytes.writeUInt32LE(0, 0);
@@ -1201,7 +1201,7 @@ it("a real installed restricted worker receives complete multi-MiB binary bytes 
 	).rejects.toThrow(/8 MiB/);
 }, 20000);
 
-it("actual binary RPC bytes feed the canonical PDF magic/hash algorithm without claiming identity extraction", async () => {
+test("actual binary RPC bytes feed the canonical PDF magic/hash algorithm without claiming identity extraction", async () => {
 	const { entry, invoke } = await setup({ binaryFiles: true });
 	const pdf = Buffer.from("%PDF-1.4\nSynthetic magic/hash boundary only; not a valid parsed PDF.");
 	await writeFile(join(entry.cwd, "artifact.pdf"), pdf);
@@ -1223,7 +1223,7 @@ it("actual binary RPC bytes feed the canonical PDF magic/hash algorithm without 
 	await writeFile(join(entry.cwd, "artifact.pdf"), "<html>Not PDF bytes</html>");
 	await expect(inspect({ kind: "pdf" })).rejects.toThrow(/Not a PDF/);
 }, 20000);
-it("actual scoped cancellation drains a held binary RPC and never delivers the late snapshot", async () => {
+test("actual scoped cancellation drains a held binary RPC and never delivers the late snapshot", async () => {
 	const { entry, invoke, owner, binding, selection, beforeBinaryRead } = await setup({ binaryFiles: true });
 	const bytes = Buffer.alloc(2 * 1024 * 1024, 127);
 	await writeFile(join(entry.cwd, "artifact.bin"), bytes);

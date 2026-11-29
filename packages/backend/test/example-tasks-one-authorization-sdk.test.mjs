@@ -9,7 +9,12 @@ import { afterEach, expect, it, vi } from "vitest";
 const environment = vi.hoisted(() => ({ userData: "" }));
 vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => environment.userData } }));
 
-import { startBuiltinCore } from "./fixtures/builtin-core.mjs";
+import {
+	builtinCoreAvailable,
+	researchPluginAvailable,
+	researchPluginDir,
+	startBuiltinCore,
+} from "./fixtures/builtin-core.mjs";
 import { taskSdkExtensionPath } from "./fixtures/extension-paths.mjs";
 
 /** The running scenario's built-in pi-core host. */
@@ -121,11 +126,7 @@ function zoteroConnector() {
 }
 
 async function installResearch(host) {
-	await cp(
-		join(import.meta.dirname, "../../desktop/plugin-packages/node_modules/@gyoungwe/pi-research"),
-		join(host.builtinRoot, "@gyoungwe/pi-research"),
-		{ recursive: true },
-	);
+	await cp(researchPluginDir, join(host.builtinRoot, "@gyoungwe/pi-research"), { recursive: true });
 	await host.manager.scanAll();
 	// The user approves the package's policy at install, so the host's Zotero key may stand in.
 	for (const source of host.manager.pendingPolicyApprovals())
@@ -305,7 +306,9 @@ async function latestTask(s) {
 	return (await s.status()).snapshot;
 }
 
-it.each(SCENARIOS.map((s) => ({ ...s, label: s.label || s.id })))(
+it
+	.skipIf(!builtinCoreAvailable || !researchPluginAvailable)
+	.each(SCENARIOS.map((s) => ({ ...s, label: s.label || s.id })))(
 	"$label: one authorization, then the task completes without further interruptions",
 	async (scenario) => {
 		const task = exampleTask(scenario.id);

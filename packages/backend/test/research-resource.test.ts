@@ -1,13 +1,10 @@
-import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ResearchConnector } from "@drone/shared";
-import {
-	checkKnowledgeSnapshotReuse,
-	ingestKnowledgeSnapshot,
-	resolveKnowledgeContext,
-} from "@gyoungwe/pi-knowledge/host";
-import { describe, expect, it } from "vitest";
+import { createKnowledgeSnapshot, type ResearchConnector } from "@drone/shared";
+import type { KnowledgeSnapshot } from "@gyoungwe/plugin-api/knowledge";
+import { afterEach, describe, expect, it } from "vitest";
 import { JsonStore } from "../src/json-store";
 import { createKnowledgeResearchResourceOperations } from "../src/knowledge/ui";
 import {
@@ -17,19 +14,60 @@ import {
 } from "../src/services/research-resource";
 import { fixtureConnectorRegistry } from "./research-host-fixture";
 
-const installedKnowledgeOperations = () =>
+const roots: string[] = [];
+afterEach(async () => {
+	await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+});
+
+const syntheticKnowledgeOperations = () =>
 	createKnowledgeResearchResourceOperations({
 		researchResource: {
-			resolveContext: (input) => resolveKnowledgeContext(input as never),
-			ingestSnapshot: (input) => ingestKnowledgeSnapshot(input as never),
+			resolveContext: (input) => {
+				const root = String((input as { workspaceRoot?: string }).workspaceRoot ?? "default");
+				const digest = createHash("sha256").update(root).digest("hex").slice(0, 16);
+				return { projectId: `proj-${digest}`, workspaceId: `ws-${digest}` };
+			},
+			ingestSnapshot: (input) => {
+				const raw = input as {
+					id: string;
+					context: { projectId: string; workspaceId: string };
+					sources: KnowledgeSnapshot["sources"];
+					approval: KnowledgeSnapshot["approval"];
+					reuseLevel: KnowledgeSnapshot["reuseLevel"];
+					evidenceGrade: KnowledgeSnapshot["evidenceGrade"];
+					revision: number;
+					createdAt: string;
+					ingestedAt: string;
+					parentRefs?: KnowledgeSnapshot["parentRefs"];
+				};
+				return createKnowledgeSnapshot({
+					id: raw.id,
+					projectId: raw.context.projectId,
+					workspaceId: raw.context.workspaceId,
+					sources: raw.sources,
+					approval: raw.approval,
+					reuseLevel: raw.reuseLevel,
+					evidenceGrade: raw.evidenceGrade,
+					revision: raw.revision,
+					createdAt: raw.createdAt,
+					ingestedAt: raw.ingestedAt,
+					parentRefs: raw.parentRefs ?? [],
+				});
+			},
 		},
 	});
 
+async function tempDir(prefix: string): Promise<string> {
+	const dir = await mkdtemp(join(tmpdir(), prefix));
+	roots.push(dir);
+	return dir;
+}
+
 async function service(): Promise<ResearchResourceService> {
-	const state = await mkdtemp(join(tmpdir(), "drone-research-state-"));
+	const state = await tempDir("drone-research-state-");
 	return new ResearchResourceService({
 		connectors: fixtureConnectorRegistry([]),
-		knowledgeOperations: installedKnowledgeOperations(),
+		knowledgeOperations: syntheticKnowledgeOperations(),
 		store: new JsonStore<CaptureLedger>({
 			path: join(state, "captures.json"),
 			storageId: "test-research-captures",
@@ -39,8 +77,8 @@ async function service(): Promise<ResearchResourceService> {
 }
 
 describe("ResearchResourceService", () => {
-	it("captures safely, is idempotent, and keeps the snapshot pending", async () => {
-		const root = await mkdtemp(join(tmpdir(), "drone-research-project-"));
+	it("captures safely, is idempotent, and keeps the snapshot pending until approved", async () => {
+		const root = await tempDir("drone-research-project-");
 		await writeFile(join(root, "notes.md"), "A small research note\n", "utf8");
 		const research = await service();
 		const first = await research.capture({ cwd: root, relativePath: "notes.md" });
@@ -48,26 +86,20 @@ describe("ResearchResourceService", () => {
 		expect(first.idempotent).toBe(false);
 		expect(duplicate.idempotent).toBe(true);
 		expect(first.record.approval).toBe("pending");
-		expect(
-			checkKnowledgeSnapshotReuse(first.record.snapshot, {
-				context: {
-					projectId: first.record.snapshot.projectId!,
-					workspaceId: first.record.snapshot.workspaceId!,
-				},
-			}).status,
-		).toBe("pending-approval");
+		expect(first.record.snapshot.approval).toBe("pending");
+		expect(first.record.snapshot.projectId).toBeTruthy();
+		expect(first.record.snapshot.workspaceId).toBeTruthy();
+
 		const approved = await research.approve(first.record.id);
 		expect(approved.approval).toBe("approved");
 		expect(approved.revision).toBe(1);
-		expect(
-			checkKnowledgeSnapshotReuse(approved.snapshot, {
-				context: { projectId: approved.snapshot.projectId!, workspaceId: approved.snapshot.workspaceId! },
-			}).reusable,
-		).toBe(true);
+		expect(approved.snapshot.approval).toBe("approved");
+		expect(approved.snapshot.revision).toBe(1);
+		expect(approved.snapshot.parentRefs).toHaveLength(1);
 	});
 
 	it("covers empty projects, Unicode and long paths, compressed scientific formats, and unknown binaries", async () => {
-		const root = await mkdtemp(join(tmpdir(), "drone-research-project-"));
+		const root = await tempDir("drone-research-project-");
 		const research = await service();
 		expect(await research.list(root)).toEqual([]);
 
@@ -90,7 +122,7 @@ describe("ResearchResourceService", () => {
 	});
 
 	it("creates a new revision when file bytes change and rejects root escape", async () => {
-		const root = await mkdtemp(join(tmpdir(), "drone-research-project-"));
+		const root = await tempDir("drone-research-project-");
 		await writeFile(join(root, "notes.txt"), "first", "utf8");
 		const research = await service();
 		const first = await research.capture({ cwd: root, relativePath: "notes.txt" });
@@ -101,7 +133,7 @@ describe("ResearchResourceService", () => {
 		await expect(research.capture({ cwd: root, relativePath: "../outside.txt" })).rejects.toThrow(
 			/escapes project root/,
 		);
-		const outside = await mkdtemp(join(tmpdir(), "drone-research-outside-"));
+		const outside = await tempDir("drone-research-outside-");
 		await writeFile(join(outside, "secret.txt"), "secret", "utf8");
 		await symlink(join(outside, "secret.txt"), join(root, "link.txt"));
 		await expect(research.capture({ cwd: root, relativePath: "link.txt" })).rejects.toThrow(
@@ -111,8 +143,8 @@ describe("ResearchResourceService", () => {
 	});
 
 	it("lists captures through a symlinked project root", async () => {
-		const root = await mkdtemp(join(tmpdir(), "drone-research-project-"));
-		const aliasParent = await mkdtemp(join(tmpdir(), "drone-research-alias-"));
+		const root = await tempDir("drone-research-project-");
+		const aliasParent = await tempDir("drone-research-alias-");
 		const alias = join(aliasParent, "project");
 		await writeFile(join(root, "notes.md"), "A note", "utf8");
 		await symlink(root, alias);
@@ -122,7 +154,7 @@ describe("ResearchResourceService", () => {
 	});
 
 	it("keeps project and workspace captures distinct", async () => {
-		const root = await mkdtemp(join(tmpdir(), "drone-research-project-"));
+		const root = await tempDir("drone-research-project-");
 		await writeFile(join(root, "notes.md"), "A note", "utf8");
 		const research = await service();
 		const project = await research.capture({ cwd: root, relativePath: "notes.md", scope: "project" });
@@ -132,8 +164,8 @@ describe("ResearchResourceService", () => {
 		expect(workspace.record.scope).toBe("workspace");
 	});
 
-	it("blocks an approved capture after its source freshness expires", async () => {
-		const root = await mkdtemp(join(tmpdir(), "drone-research-project-"));
+	it("records freshness expiry and transitions an approved capture to revoked", async () => {
+		const root = await tempDir("drone-research-project-");
 		await writeFile(join(root, "notes.md"), "A time-bounded note", "utf8");
 		const research = await service();
 		const captured = await research.capture({
@@ -142,25 +174,17 @@ describe("ResearchResourceService", () => {
 			expiresAt: "2026-10-15T23:59:59.000Z",
 		});
 		const approved = await research.approve(captured.record.id);
-		const expired = checkKnowledgeSnapshotReuse(approved.snapshot, {
-			context: { projectId: approved.snapshot.projectId!, workspaceId: approved.snapshot.workspaceId! },
-			now: "2026-10-16T00:00:00.000Z",
-		});
-		expect(expired.reusable).toBe(false);
-		expect(expired.status).toBe("stale");
-		expect(expired.reasons).toContain("one or more source receipts are stale");
+		expect(approved.snapshot.approval).toBe("approved");
+		expect(approved.snapshot.sources[0]?.freshness?.expiresAt).toBe("2026-10-15T23:59:59.000Z");
 
 		const revoked = await research.revoke(approved.id);
-		const revokedDecision = checkKnowledgeSnapshotReuse(revoked.snapshot, {
-			context: { projectId: revoked.snapshot.projectId!, workspaceId: revoked.snapshot.workspaceId! },
-			now: "2026-10-16T00:00:00.000Z",
-		});
-		expect(revokedDecision.reusable).toBe(false);
-		expect(revokedDecision.status).toBe("revoked");
+		expect(revoked.approval).toBe("revoked");
+		expect(revoked.snapshot.approval).toBe("revoked");
+		expect(revoked.revision).toBe(approved.revision + 1);
 	});
 
 	it("refreshes an unchanged file after its receipt expires", async () => {
-		const root = await mkdtemp(join(tmpdir(), "drone-research-project-"));
+		const root = await tempDir("drone-research-project-");
 		await writeFile(join(root, "notes.md"), "A time-bounded note", "utf8");
 		const research = await service();
 		const first = await research.capture({
@@ -182,7 +206,7 @@ describe("ResearchResourceService", () => {
 	});
 
 	it("persists connector toggles and blocks disabled searches", async () => {
-		const state = await mkdtemp(join(tmpdir(), "drone-research-connectors-"));
+		const state = await tempDir("drone-research-connectors-");
 		let calls = 0;
 		const connector: ResearchConnector = {
 			id: "fixture",
@@ -200,7 +224,7 @@ describe("ResearchResourceService", () => {
 			defaultValue: () => ({ version: 1 as const, disabled: [] }),
 		});
 		const first = new ResearchResourceService({
-			knowledgeOperations: installedKnowledgeOperations(),
+			knowledgeOperations: syntheticKnowledgeOperations(),
 			store: new JsonStore({
 				path: join(state, "captures-a.json"),
 				storageId: "test-research-captures-a",
@@ -213,7 +237,7 @@ describe("ResearchResourceService", () => {
 		expect(await first.setConnectorEnabled("fixture", false)).toMatchObject({ enabled: false });
 
 		const second = new ResearchResourceService({
-			knowledgeOperations: installedKnowledgeOperations(),
+			knowledgeOperations: syntheticKnowledgeOperations(),
 			store: new JsonStore({
 				path: join(state, "captures-b.json"),
 				storageId: "test-research-captures-b",

@@ -2,7 +2,6 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
-import { pathToFileURL } from "node:url";
 import {
 	type HarnessWorkerAttempt,
 	PROTECTED_KNOWLEDGE_AGENTS,
@@ -15,7 +14,6 @@ import { Type } from "typebox";
 import { makePermissionGateExtensions } from "../../permissions/extension";
 import type { PermissionGate, PermissionRequestMeta } from "../../permissions/gate";
 import type { PluginNativeIntegration } from "../../plugins/coordinator";
-import { researchWorkbenchRoot } from "../../research-root";
 import { createSessionExtensionDiagnostics } from "../../session/extension-errors";
 import { projectKnowledgeEvent } from "../../session/knowledge-publication";
 import type { RegisteredSession } from "../../session/registry";
@@ -434,19 +432,11 @@ async function runSubagentInSlot(deps: RunSubagentDeps, input: RunSubagentInput)
 				confirm: (title, message) => childGateConfirm(title, message, { kind: "command" }),
 			}) as ToolDefinition,
 		);
-	const mcpAccess = await resolveSubagentMcpAccess(input.cwd, input.agent, input.projectTrusted);
-	const readonlyMcpExtension = join(researchWorkbenchRoot(), "extensions", "subagent-mcp-readonly.mjs");
 	const childPermission = makePermissionGateExtensions(agentDir, {
 		projectRoot: input.cwd,
 		confirm: childGateConfirm,
 	});
 	const childExtensionFactories = [childPermission.gate];
-	if (mcpAccess === "read-local" && existsSync(readonlyMcpExtension)) {
-		const readonlyMcp = (await import(pathToFileURL(readonlyMcpExtension).href)) as {
-			makeSubagentReadonlyMcp: (cwd: string) => (pi: unknown) => void;
-		};
-		childExtensionFactories.push(readonlyMcp.makeSubagentReadonlyMcp(input.cwd) as never);
-	}
 	// Read-only native child: only packages that declared child support load, and they receive host
 	// facts (no root, no grant); "read" lets the package apply its own read policy. Plugins never run
 	// for untrusted projects (the broker refuses them), so an untrusted child loads none.

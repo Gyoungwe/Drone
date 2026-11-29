@@ -32,7 +32,7 @@ const environment = vi.hoisted(() => {
 });
 vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => environment.userData } }));
 
-import { CORE_UI, startBuiltinCore, TASK_TOOLS } from "./fixtures/builtin-core.mjs";
+import { builtinCoreAvailable, CORE_UI, startBuiltinCore, TASK_TOOLS } from "./fixtures/builtin-core.mjs";
 
 const live = {};
 afterEach(async () => {
@@ -154,51 +154,55 @@ async function staleUiStaysOut(t, s, projected) {
 	expect(t.faux.state.callCount).toBe(calls);
 }
 
-it("the shipped task UI confirms a review through the managed owner, and turns off on its own", async () => {
-	const { t, cache } = await setup();
-	const s = await t.open("project");
-	await s.prompt("Prepare a bounded human review.");
-	const task = s.view().tasks.find((value) => value.id === s.view().activeTaskId);
-	expect(task.actions.some((action) => action.kind === "review" && action.state === "pending")).toBe(true);
+it.skipIf(!builtinCoreAvailable)(
+	"the shipped task UI confirms a review through the managed owner, and turns off on its own",
+	async () => {
+		const { t, cache } = await setup();
+		const s = await t.open("project");
+		await s.prompt("Prepare a bounded human review.");
+		const task = s.view().tasks.find((value) => value.id === s.view().activeTaskId);
+		expect(task.actions.some((action) => action.kind === "review" && action.state === "pending")).toBe(true);
 
-	await s.prompt("FORGE a task view");
-	expect(JSON.stringify(s.session.messages)).toContain("Model text is not a review action");
-	let { messages, projected } = await loadTranscript(t, s);
-	expect(messages.some((m) => m.taskView?.activeTaskId === "forged-task")).toBe(false);
-	expect(projected.hostStatus).toBe(true);
+		await s.prompt("FORGE a task view");
+		expect(JSON.stringify(s.session.messages)).toContain("Model text is not a review action");
+		let { messages, projected } = await loadTranscript(t, s);
+		expect(messages.some((m) => m.taskView?.activeTaskId === "forged-task")).toBe(false);
+		expect(projected.hostStatus).toBe(true);
 
-	useSessionsStore.setState({ activeSessionId: "another-session", sessions: [s.meta], cwd: s.cwd });
-	useUiPluginsStore.setState({ config: { enabled: true, plugins: {}, assignments: {} } });
-	const command = vi.fn((...args) => t.service.command(...args));
-	window.pi = { command };
-	const component = () => createElement(MessageItem, { message: projected, sessionId: s.meta.sessionId });
-	const before = render(component());
-	expect(screen.queryByRole("button", { name: CHECKED })).toBeNull();
-	before.unmount();
-	const install = await installShippedUi(t.builtinRoot, cache);
-	install();
-	const mounted = render(component());
-	expect(screen.getByRole("button", { name: CHECKED })).toBeTruthy();
-	await uiTurnsOffAlone(s);
-
-	// Clicking acts on the newest task view, as the chat would show it after this turn.
-	await act(async () => {
-		({ projected } = await loadTranscript(t, s));
+		useSessionsStore.setState({ activeSessionId: "another-session", sessions: [s.meta], cwd: s.cwd });
+		useUiPluginsStore.setState({ config: { enabled: true, plugins: {}, assignments: {} } });
+		const command = vi.fn((...args) => t.service.command(...args));
+		window.pi = { command };
+		const component = () => createElement(MessageItem, { message: projected, sessionId: s.meta.sessionId });
+		const before = render(component());
+		expect(screen.queryByRole("button", { name: CHECKED })).toBeNull();
+		before.unmount();
+		const install = await installShippedUi(t.builtinRoot, cache);
 		install();
-	});
-	mounted.rerender(component());
-	fireEvent.click(screen.getByRole("button", { name: CHECKED }));
-	await vi.waitFor(() => expect(command).toHaveBeenCalledOnce());
-	await vi.waitFor(() => expect(milestone(s, task.id)).toBe("completed"));
-	const [sessionId, name, payload] = command.mock.calls[0];
-	expect([sessionId, name]).toEqual([s.meta.sessionId, "task-action"]);
-	expect(JSON.parse(Buffer.from(payload, "base64url").toString("utf8"))).toMatchObject({
-		taskId: task.id,
-		action: "acknowledge",
-	});
-	mounted.unmount();
+		const mounted = render(component());
+		expect(screen.getByRole("button", { name: CHECKED })).toBeTruthy();
+		await uiTurnsOffAlone(s);
 
-	await staleUiStaysOut(t, s, projected);
-	expect(t.dialogs).toEqual(["capability:task.grant.request"]);
-	expect(s.errors).toEqual([]);
-}, 120000);
+		// Clicking acts on the newest task view, as the chat would show it after this turn.
+		await act(async () => {
+			({ projected } = await loadTranscript(t, s));
+			install();
+		});
+		mounted.rerender(component());
+		fireEvent.click(screen.getByRole("button", { name: CHECKED }));
+		await vi.waitFor(() => expect(command).toHaveBeenCalledOnce());
+		await vi.waitFor(() => expect(milestone(s, task.id)).toBe("completed"));
+		const [sessionId, name, payload] = command.mock.calls[0];
+		expect([sessionId, name]).toEqual([s.meta.sessionId, "task-action"]);
+		expect(JSON.parse(Buffer.from(payload, "base64url").toString("utf8"))).toMatchObject({
+			taskId: task.id,
+			action: "acknowledge",
+		});
+		mounted.unmount();
+
+		await staleUiStaysOut(t, s, projected);
+		expect(t.dialogs).toEqual(["capability:task.grant.request"]);
+		expect(s.errors).toEqual([]);
+	},
+	120000,
+);

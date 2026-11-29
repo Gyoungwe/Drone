@@ -11,13 +11,23 @@ import { dirname, join, resolve } from "node:path";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { beginKnowledgeFlow, flowFor, noteKnowledgeOperation } from "@gyoungwe/pi-knowledge/host";
 import { afterEach, expect, it, vi } from "vitest";
 import { discoverInstalledPackages } from "../../desktop/src/main/ui-plugins/installed-package-sources";
 import { createBackend } from "../src/create-backend";
 import { PluginRuntimeBridge } from "../src/plugins/coordinator";
 import { networkCapabilityHandlers } from "../src/plugins/network-capabilities";
 import { createProcessPluginRuntime } from "../src/plugins/process-runtime";
+import {
+	isInstalledPackageAvailable,
+	researchPluginAvailable,
+	researchPluginDir,
+} from "./fixtures/builtin-core.mjs";
+
+const acceptanceRoleAvailable =
+	isInstalledPackageAvailable("@gyoungwe/pi-core") &&
+	isInstalledPackageAvailable("@gyoungwe/pi-knowledge/host") &&
+	researchPluginAvailable;
+const acceptanceIt = it.skipIf(!acceptanceRoleAvailable);
 
 let root, backend, bridge;
 afterEach(async () => {
@@ -108,11 +118,7 @@ async function install() {
 	const taskPackage = join(nodeModules, "@fixture", "tasks");
 	await mkdir(taskPackage, { recursive: true });
 	execFileSync("tar", ["-xzf", await pack(tasks), "-C", taskPackage, "--strip-components=1"]);
-	await cp(
-		resolve(import.meta.dirname, "../../desktop/plugin-packages/node_modules/@gyoungwe/pi-research"),
-		join(nodeModules, "@gyoungwe", "pi-research"),
-		{ recursive: true },
-	);
+	await cp(researchPluginDir, join(nodeModules, "@gyoungwe", "pi-research"), { recursive: true });
 	return (await discoverInstalledPackages(nodeModules)).map((item) => {
 		if ("error" in item || !item.runtime) throw new Error(JSON.stringify(item));
 		return { name: `package:${item.packageRoot}`, source: item.runtime, state: "enabled" };
@@ -289,49 +295,61 @@ async function setup() {
 	};
 }
 
-it("one save binds a DOI-less Zotero milestone from the actual tool event and the research package verifies it", async () => {
-	const t = await setup();
-	await t.run();
-	expect(t.errors).toEqual([]);
-	expect(t.saveResult()?.details).toMatchObject({ status: "saved", zoteroKey: "ABCD2345" });
-	const task = await t.view();
-	const result = t.saveResult();
-	expect(result.details.cards).toEqual([
-		expect.objectContaining({ key: `doi:${DOI}`, kind: "literature", status: "saved" }),
-	]);
-	const ctx = { sessionManager: { getSessionId: () => "managed-zotero-flow" } };
-	beginKnowledgeFlow(ctx, { vaultId: "fixture", revision: 1, vault: "/vault" });
-	noteKnowledgeOperation(ctx, { toolName: "research_zotero_save", toolCallId: result.toolCallId, result });
-	expect(flowFor("managed-zotero-flow").cards).toEqual(
-		result.details.cards.map((card) => ({ ...card, at: expect.any(Number) })),
-	);
-	expect(task.milestones).toEqual([
-		expect.objectContaining({
-			id: "z",
-			state: "completed",
-			bound: expect.objectContaining({ fields: { doi: DOI }, via: "research_zotero_save" }),
-			evidence: expect.objectContaining({
-				state: "found",
-				itemId: "ABCD2345",
-				kind: "zotero-read-only-item-identity",
+acceptanceIt(
+	"one save binds a DOI-less Zotero milestone from the actual tool event and the research package verifies it",
+	async () => {
+		const knowledgeHostId = "@gyoungwe/pi-knowledge/host";
+		const { beginKnowledgeFlow, flowFor, noteKnowledgeOperation } = await import(
+			/* @vite-ignore */ knowledgeHostId
+		);
+		const t = await setup();
+		await t.run();
+		expect(t.errors).toEqual([]);
+		expect(t.saveResult()?.details).toMatchObject({ status: "saved", zoteroKey: "ABCD2345" });
+		const task = await t.view();
+		const result = t.saveResult();
+		expect(result.details.cards).toEqual([
+			expect.objectContaining({ key: `doi:${DOI}`, kind: "literature", status: "saved" }),
+		]);
+		const ctx = { sessionManager: { getSessionId: () => "managed-zotero-flow" } };
+		beginKnowledgeFlow(ctx, { vaultId: "fixture", revision: 1, vault: "/vault" });
+		noteKnowledgeOperation(ctx, { toolName: "research_zotero_save", toolCallId: result.toolCallId, result });
+		expect(flowFor("managed-zotero-flow").cards).toEqual(
+			result.details.cards.map((card) => ({ ...card, at: expect.any(Number) })),
+		);
+		expect(task.milestones).toEqual([
+			expect.objectContaining({
+				id: "z",
+				state: "completed",
+				bound: expect.objectContaining({ fields: { doi: DOI }, via: "research_zotero_save" }),
+				evidence: expect.objectContaining({
+					state: "found",
+					itemId: "ABCD2345",
+					kind: "zotero-read-only-item-identity",
+				}),
 			}),
-		}),
-	]);
-	// The authorization names the Zotero write and the package that makes it, so the save itself asks nothing.
-	const grant = t.dialogs.indexOf("capability:task.grant.request");
-	expect(t.details[grant]).toContain("@gyoungwe/pi-research");
-	expect(t.dialogs).not.toContain("capability:network.write");
-	expect(t.zotero.received.filter((r) => r === "POST /connector/saveItems")).toHaveLength(1);
-}, 120000);
+		]);
+		// The authorization names the Zotero write and the package that makes it, so the save itself asks nothing.
+		const grant = t.dialogs.indexOf("capability:task.grant.request");
+		expect(t.details[grant]).toContain("@gyoungwe/pi-research");
+		expect(t.dialogs).not.toContain("capability:network.write");
+		expect(t.zotero.received.filter((r) => r === "POST /connector/saveItems")).toHaveLength(1);
+	},
+	120000,
+);
 
-it("a declined authorization leaves the write asking, and declining it binds nothing", async () => {
-	const t = await setup();
-	t.decline();
-	await t.run();
-	expect(t.dialogs).toContain("capability:network.write");
-	expect(t.saveResult()?.details).toMatchObject({ status: "cancelled", reason: "user-declined" });
-	expect(t.zotero.received).not.toContain("POST /connector/saveItems");
-	const [milestone] = (await t.view()).milestones;
-	expect(milestone.bound).toBeUndefined();
-	expect(milestone.state).not.toBe("completed");
-}, 120000);
+acceptanceIt(
+	"a declined authorization leaves the write asking, and declining it binds nothing",
+	async () => {
+		const t = await setup();
+		t.decline();
+		await t.run();
+		expect(t.dialogs).toContain("capability:network.write");
+		expect(t.saveResult()?.details).toMatchObject({ status: "cancelled", reason: "user-declined" });
+		expect(t.zotero.received).not.toContain("POST /connector/saveItems");
+		const [milestone] = (await t.view()).milestones;
+		expect(milestone.bound).toBeUndefined();
+		expect(milestone.state).not.toBe("completed");
+	},
+	120000,
+);

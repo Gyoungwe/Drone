@@ -1,5 +1,6 @@
-import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { normalizeAlwaysWith } from "../src/capabilities/skill-frontmatter";
@@ -65,32 +66,36 @@ describe("owned aliases are folded, not deleted or guessed", () => {
 	});
 });
 
-it("both first-party skills have parseable frontmatter and distinct responsibilities", async () => {
-	for (const name of ["research-vault", "research-workflow"]) {
-		const text = await readFile(
-			resolve(import.meta.dirname, "../../../.pi/skills", name, "SKILL.md"),
-			"utf8",
-		);
-		const frontmatter = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-		expect(frontmatter).not.toBeNull();
-		if (!frontmatter?.[1]) throw new Error(`Missing frontmatter: ${name}`);
-		const metadata = parse(frontmatter[1]);
-		expect(metadata.name).toBe(name);
-		expect(typeof metadata.description).toBe("string");
-		// 挂钩 5：第一方技能通过 frontmatter 声明随 research 常驻
-		expect(normalizeAlwaysWith(metadata.alwaysWith).has("research")).toBe(true);
-		expect(text).toContain("/obsidian-setup");
+it("parses skill frontmatter alwaysWith declarations from installed skill files", async () => {
+	const root = await mkdtemp(join(tmpdir(), "drone-command-catalog-skills-"));
+	try {
+		const fixtures = [
+			{
+				name: "synthetic-vault",
+				frontmatter: "name: synthetic-vault\ndescription: Manage local vault\nalwaysWith:\n  - research\n",
+				body: "Use /vault-setup to initialize.",
+			},
+			{
+				name: "synthetic-workflow",
+				frontmatter: "name: synthetic-workflow\ndescription: Research loop\nalwaysWith: research\n",
+				body: "Use /workflow-setup to start.",
+			},
+		];
+		for (const item of fixtures) {
+			const dir = join(root, item.name);
+			await mkdir(dir, { recursive: true });
+			const path = join(dir, "SKILL.md");
+			await writeFile(path, `---\n${item.frontmatter}---\n\n${item.body}\n`, "utf8");
+			const text = await readFile(path, "utf8");
+			const frontmatter = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+			expect(frontmatter).not.toBeNull();
+			if (!frontmatter?.[1]) throw new Error(`Missing frontmatter: ${item.name}`);
+			const metadata = parse(frontmatter[1]) as { name?: string; description?: string; alwaysWith?: unknown };
+			expect(metadata.name).toBe(item.name);
+			expect(typeof metadata.description).toBe("string");
+			expect(normalizeAlwaysWith(metadata.alwaysWith).has("research")).toBe(true);
+		}
+	} finally {
+		await rm(root, { recursive: true, force: true });
 	}
-});
-it("zotero-literature is a literature skill, not a second Vault initializer", async () => {
-	const text = await readFile(
-		resolve(import.meta.dirname, "../../../.pi/skills/zotero-literature/SKILL.md"),
-		"utf8",
-	);
-	const metadata = parse(text.match(/^---\r?\n([\s\S]*?)\r?\n---/)[1]);
-	expect(metadata.name).toBe("zotero-literature");
-	expect(normalizeAlwaysWith(metadata.alwaysWith).has("research")).toBe(true);
-	expect(text).toContain("/zotero-setup");
-	expect(text).toContain("research-vault");
-	expect(text).toContain("still own the Vault");
 });

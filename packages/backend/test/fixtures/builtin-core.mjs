@@ -4,6 +4,7 @@
 // The calling test file must mock "electron" so the manager's app.getPath returns `userData`.
 import { existsSync } from "node:fs";
 import { cp, mkdir, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fauxProvider } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
@@ -14,7 +15,26 @@ import { PluginRuntimeBridge } from "../../src/plugins/coordinator";
 import { createProcessPluginRuntime } from "../../src/plugins/process-runtime";
 
 const repo = resolve(import.meta.dirname, "../../../..");
-const shipped = join(repo, "packages/desktop/plugin-packages/node_modules/@gyoungwe/pi-core");
+export const builtinCoreDir =
+	process.env.DRONE_BUILTIN_CORE_DIR ??
+	join(repo, "packages/desktop/plugin-packages/node_modules/@gyoungwe/pi-core");
+export const builtinCoreAvailable = existsSync(builtinCoreDir);
+export const researchPluginDir =
+	process.env.DRONE_RESEARCH_PLUGIN_DIR ??
+	join(repo, "packages/desktop/plugin-packages/node_modules/@gyoungwe/pi-research");
+export const researchPluginAvailable = existsSync(researchPluginDir);
+export const knowledgeVendorDir =
+	process.env.DRONE_KNOWLEDGE_PLUGIN_DIR ?? join(repo, "vendor/plugins/pi-knowledge");
+export const knowledgeVendorAvailable = existsSync(knowledgeVendorDir);
+export function isInstalledPackageAvailable(specifier) {
+	try {
+		createRequire(import.meta.url).resolve(specifier);
+		return true;
+	} catch {
+		return false;
+	}
+}
+const shipped = builtinCoreDir;
 const runtimeDirectory = join(repo, `packages/desktop/plugin-runtime/${process.platform}-${process.arch}`);
 export const CORE_UI = "drone-task-ui";
 export const TASK_TOOLS = [

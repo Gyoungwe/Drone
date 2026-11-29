@@ -306,6 +306,13 @@ export function createDefaultStorageRegistry(options: DefaultStorageRegistryOpti
 				owner: "desktop/research-skill-repositories",
 				schema: 1,
 				sensitivity: "config",
+			})
+			.register({
+				id: "desktop-preset-install",
+				path: `${userDataDir}/preset-install.json`,
+				owner: "desktop/preset-installer",
+				schema: 1,
+				sensitivity: "config",
 			});
 	}
 	return registry;

@@ -12,7 +12,9 @@ import { afterEach, expect, it, vi } from "vitest";
 const environment = vi.hoisted(() => ({ userData: "" }));
 vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => environment.userData } }));
 
-import { startBuiltinCore, TASK_TOOLS } from "./fixtures/builtin-core.mjs";
+import { builtinCoreAvailable, startBuiltinCore, TASK_TOOLS } from "./fixtures/builtin-core.mjs";
+
+const coreIt = it.skipIf(!builtinCoreAvailable);
 
 const live = {};
 afterEach(async () => {
@@ -87,52 +89,64 @@ const fileTask = (answerPath) => {
 	return { asked, respond, answer };
 };
 
-it("a task waiting for a file goes on once the user submits it", async () => {
-	let input;
-	const f = fileTask(() => input);
-	const t = await setup(f.respond, f.answer);
-	const s = await t.open("project");
-	input = join(s.cwd, "input.csv");
-	await writeFile(input, "id,value\na,1\n");
-	await s.prompt("Create a report file from my input.");
-	expect((await s.status()).snapshot).toMatchObject({ state: "waiting_user" });
-	expect(f.asked).toEqual([]);
+coreIt(
+	"a task waiting for a file goes on once the user submits it",
+	async () => {
+		let input;
+		const f = fileTask(() => input);
+		const t = await setup(f.respond, f.answer);
+		const s = await t.open("project");
+		input = join(s.cwd, "input.csv");
+		await writeFile(input, "id,value\na,1\n");
+		await s.prompt("Create a report file from my input.");
+		expect((await s.status()).snapshot).toMatchObject({ state: "waiting_user" });
+		expect(f.asked).toEqual([]);
 
-	await progress(s);
-	expect(f.asked).toEqual([[expect.any(String), expect.any(String), SUBMIT_FILE], "input"]);
-	expect((await s.status()).snapshot).toMatchObject({ state: "completed" });
-	expect(await readFile(join(s.cwd, "result.md"), "utf8")).toContain("Delivered");
-	expect(t.dialogs).toEqual(["capability:task.grant.request"]);
-	expect(s.errors).toEqual([]);
-}, 120000);
+		await progress(s);
+		expect(f.asked).toEqual([[expect.any(String), expect.any(String), SUBMIT_FILE], "input"]);
+		expect((await s.status()).snapshot).toMatchObject({ state: "completed" });
+		expect(await readFile(join(s.cwd, "result.md"), "utf8")).toContain("Delivered");
+		expect(t.dialogs).toEqual(["capability:task.grant.request"]);
+		expect(s.errors).toEqual([]);
+	},
+	120000,
+);
 
-it("cancelling the file question leaves the task waiting and writes nothing", async () => {
-	const f = fileTask(() => undefined);
-	const t = await setup(f.respond, f.answer);
-	const s = await t.open("project");
-	await s.prompt("Create a report file from my input.");
-	await progress(s);
-	expect(f.asked).toEqual([[expect.any(String), expect.any(String), SUBMIT_FILE], "input"]);
-	expect((await s.status()).snapshot).toMatchObject({ state: "waiting_user" });
-	await expect(readFile(join(s.cwd, "result.md"))).rejects.toMatchObject({ code: "ENOENT" });
-	expect(s.errors).toEqual([]);
-}, 120000);
+coreIt(
+	"cancelling the file question leaves the task waiting and writes nothing",
+	async () => {
+		const f = fileTask(() => undefined);
+		const t = await setup(f.respond, f.answer);
+		const s = await t.open("project");
+		await s.prompt("Create a report file from my input.");
+		await progress(s);
+		expect(f.asked).toEqual([[expect.any(String), expect.any(String), SUBMIT_FILE], "input"]);
+		expect((await s.status()).snapshot).toMatchObject({ state: "waiting_user" });
+		await expect(readFile(join(s.cwd, "result.md"))).rejects.toMatchObject({ code: "ENOENT" });
+		expect(s.errors).toEqual([]);
+	},
+	120000,
+);
 
-it("confirming a human review completes its milestone", async () => {
-	const respond = script(
-		{ id: "review", title: "Review output", acceptance: { kind: "human_review" } },
-		{
-			kind: "review",
-			title: "Check recorded output",
-			reason: "Human acceptance required",
-			milestoneId: "review",
-		},
-	);
-	const t = await setup(respond, () => REVIEWED);
-	const s = await t.open("project");
-	await s.prompt("Prepare a bounded human review.");
-	expect((await s.status()).snapshot).toMatchObject({ state: "waiting_user" });
-	await progress(s);
-	expect((await s.status()).snapshot).toMatchObject({ state: "completed" });
-	expect(s.errors).toEqual([]);
-}, 120000);
+coreIt(
+	"confirming a human review completes its milestone",
+	async () => {
+		const respond = script(
+			{ id: "review", title: "Review output", acceptance: { kind: "human_review" } },
+			{
+				kind: "review",
+				title: "Check recorded output",
+				reason: "Human acceptance required",
+				milestoneId: "review",
+			},
+		);
+		const t = await setup(respond, () => REVIEWED);
+		const s = await t.open("project");
+		await s.prompt("Prepare a bounded human review.");
+		expect((await s.status()).snapshot).toMatchObject({ state: "waiting_user" });
+		await progress(s);
+		expect((await s.status()).snapshot).toMatchObject({ state: "completed" });
+		expect(s.errors).toEqual([]);
+	},
+	120000,
+);

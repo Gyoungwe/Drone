@@ -36,8 +36,9 @@ export function installedUiPackageRoot(): string {
 }
 
 /**
- * Read-only built-in plugin packages shipped with Drone (plugins.lock.json `builtin: true`,
- * staged by scripts/fetch-plugins.mjs). Nothing here is written at runtime.
+ * Optional read-only built-in package root shipped next to the app. Drone stages no
+ * built-ins (plugins.lock.json is empty, D-P6-2), so the root is normally absent; the
+ * manager scans it when present and never writes to it.
  */
 export function builtinPackageRoot(): string {
 	return app.isPackaged

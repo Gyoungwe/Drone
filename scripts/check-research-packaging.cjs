@@ -16,7 +16,7 @@ async function main() {
 		"research-skills/nature",
 		"research-skills/scientific",
 	]);
-	await require("./verify-research-release.cjs")();
+	await require("./verify-desktop-release.cjs")();
 	const temporary = fs.mkdtempSync(path.join(tmpdir(), "research-release-copy-"));
 	try {
 		const matchers = entries.map(

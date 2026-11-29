@@ -13,8 +13,8 @@ concurrency:
 jobs:
   # Classifies the PR diff. Dev-environment-only PRs (Claude Code hooks, agent skills,
   # git hooks, docs, root-level Markdown) skip the heavy suites; static checks still run
-  # because lint and test:arch cover the scripts. Markdown under packages/ or .pi/ ships
-  # as runtime skills, so only root-level *.md counts as dev-only. push and
+  # because lint and test:arch cover the scripts. Markdown under packages/ ships as
+  # runtime skills, so only root-level *.md counts as dev-only. push and
   # workflow_dispatch always run everything.
   changes:
     name: Classify changes
@@ -44,25 +44,6 @@ jobs:
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
 
-  plugins:
-    name: Locked plugin Release assets (download and verify)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-      # Download and verify locked Release bytes once; consumers rehash before npm ci.
-      - run: npm run fetch:plugins -- --prefetch
-      - run: node --test scripts/fetch-plugins-release.test.mjs scripts/host-plugin-lock.test.mjs scripts/plugin-api-dependency-policy.test.mjs
-      - uses: actions/upload-artifact@v4
-        with:
-          name: locked-plugin-tarballs
-          path: vendor/plugins/.tarballs/
-          # upload-artifact v4 skips dot-directories unless asked.
-          include-hidden-files: true
-          if-no-files-found: error
-
   static:
     name: Static checks (${{ matrix.os }})
     strategy:
@@ -70,7 +51,7 @@ jobs:
       matrix:
         # Dev-env-only PRs skip the Windows leg; the required check is the macOS one.
         os: ${{ fromJSON(needs.changes.outputs.code == 'true' && '["windows-latest","macos-latest"]' || '["macos-latest"]') }}
-    needs: [changes, plugins]
+    needs: [changes]
     # Releases ship macOS only. Windows runs for visibility until its known failures
     # (plugin build spawns, path aliases, file modes) are fixed; see docs/PITFALLS.md.
     continue-on-error: ${{ matrix.os == 'windows-latest' }}
@@ -81,26 +62,14 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - uses: actions/download-artifact@v4
-        with:
-          name: locked-plugin-tarballs
-          path: vendor/plugins/.tarballs/
-      - run: npm run fetch:plugins -- --prefetch --offline
       - run: npm ci
-      - name: Checkout bound plugin workspace
-        uses: actions/checkout@v6
-        with:
-          repository: Gyoungwe/drone-plugins
-          ref: be87fdca3141d0c16b4df0fb74220dc9f5c944d9
-          path: drone-plugins
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run check:arch
       - run: npm run test:arch
       - name: Report unused files and exports
         run: npm run knip
-      - run: npm run check:plugin-api -- --plugins-dir "${{ github.workspace }}/drone-plugins"
-      - run: npm run check:extensions
+      - run: npm run check:plugin-api
       - run: npm run test:research-packaging
 
   unit:
@@ -109,7 +78,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
-    needs: [changes, plugins]
+    needs: [changes]
     if: needs.changes.outputs.code == 'true'
     # Releases ship macOS only. Windows runs for visibility until its known failures
     # (plugin build spawns, path aliases, file modes) are fixed; see docs/PITFALLS.md.
@@ -121,15 +90,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - uses: actions/download-artifact@v4
-        with:
-          name: locked-plugin-tarballs
-          path: vendor/plugins/.tarballs/
-      - run: npm run fetch:plugins -- --prefetch --offline
       - run: npm ci
-      # Same as the root pretest: build the workspace Plugin API, unpack the plugin artifacts
-      # pinned in plugins.lock.json (node_modules/@gyoungwe/* and the gitignored
-      # .pi/extensions/knowledge-worker.mjs) and stage the bundled plugin runtime.
       - run: npm run prepare:test
       - run: npm run test:unit
 
@@ -139,7 +100,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
-    needs: [changes, plugins]
+    needs: [changes]
     if: needs.changes.outputs.code == 'true'
     # Releases ship macOS only. Windows runs for visibility until its known failures
     # (plugin build spawns, path aliases, file modes) are fixed; see docs/PITFALLS.md.
@@ -151,15 +112,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - uses: actions/download-artifact@v4
-        with:
-          name: locked-plugin-tarballs
-          path: vendor/plugins/.tarballs/
-      - run: npm run fetch:plugins -- --prefetch --offline
       - run: npm ci
-      # Same as the root pretest: build the workspace Plugin API, unpack the plugin artifacts
-      # pinned in plugins.lock.json (node_modules/@gyoungwe/* and the gitignored
-      # .pi/extensions/knowledge-worker.mjs) and stage the bundled plugin runtime.
       - run: npm run prepare:test
       # Bundled MCP runtime (pinned pi-mcp-adapter); the SDK suite loads it like the packaged app.
       - run: npm run stage:pi-packages
@@ -171,7 +124,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
-    needs: [changes, plugins]
+    needs: [changes]
     if: needs.changes.outputs.code == 'true'
     # Releases ship macOS only. Windows runs for visibility until its known failures
     # (plugin build spawns, path aliases, file modes) are fixed; see docs/PITFALLS.md.
@@ -186,55 +139,55 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - uses: actions/download-artifact@v4
-        with:
-          name: locked-plugin-tarballs
-          path: vendor/plugins/.tarballs/
-      - run: npm run fetch:plugins -- --prefetch --offline
       - run: npm ci
-      # Same as the root pretest: build the workspace Plugin API, unpack the plugin artifacts
-      # pinned in plugins.lock.json (node_modules/@gyoungwe/* and the gitignored
-      # .pi/extensions/knowledge-worker.mjs) and stage the bundled plugin runtime.
       - run: npm run prepare:test
       # Backend is covered by the parallel unit/sdk jobs. Keep the other
-      # workspace suites and the root upgrade/build gates in this job. Knowledge
-      # and tasks moved to drone-plugins and are tested by its CI.
+      # workspace suites and the root upgrade/build gates in this job.
       - name: Preload real-load (required)
         run: npm run test:preload
       - run: npm test -w @drone/shared
       - run: npm test -w @drone/desktop
-      - run: npm test -w @drone/extensions
       - run: npm test -w @drone/compute
-      - run: npm run check:knowledge-runtime
       - run: npm run check:tasks-runtime
       - run: npm run test:upgrade
       # The installer ships pi-packages/node_modules; verify the mapping, pins and that the adapter loads.
       - run: npm run stage:pi-packages
       - run: npm run check:pi-packages
-      - run: npm run check:builtin-plugins
       - run: npm run build
 
-  pi-package-format:
-    name: Official Pi package format (locked knowledge)
-    needs: [changes, plugins]
+  zero-domain:
+    name: Zero-domain host
+    needs: [changes]
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    env:
+      NODE_OPTIONS: --max-old-space-size=8192
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: npm
-      - uses: actions/download-artifact@v4
-        with:
-          name: locked-plugin-tarballs
-          path: vendor/plugins/.tarballs/
-      - run: npm run fetch:plugins -- --prefetch --offline
       - run: npm ci
-      - run: npm run fetch:plugins
-      # Pi's own package manager resolves the locked package as a source and loads it
-      # without Drone; native Pi closed loops are out of scope (2026-10-29 revision).
-      - run: npm run check:pi-package-format
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run check:arch
+      - name: Assert zero-domain status and zero counts
+        run: |
+          node -e '
+            const { execFileSync } = require("node:child_process");
+            const raw = execFileSync("node", ["scripts/check-zero-domain.mjs"], { encoding: "utf8" }).trim();
+            const report = JSON.parse(raw.split(/\r?\n/).at(-1));
+            const nonZero = Object.entries(report.counts ?? {}).filter(([, count]) => count !== 0);
+            if (report.status !== "ZERO" || nonZero.length > 0) {
+              throw new Error(`Expected ZERO domain status with all counts 0, got: ${raw}`);
+            }
+            console.log("Verified zero-domain status:", raw);
+          '
+      - run: npm run prepare:test
+      - run: npm run build
+      - name: Zero-domain host startup, 1-turn chat, and clean shutdown smoke
+        run: npm run test:sdk -- test/zero-domain-host-sdk.test.ts
 
   # The single required check for branch protection. Skipped jobs (dev-env-only PRs) pass;
   # a failed or cancelled required job fails the gate. Matrix legs with continue-on-error
@@ -242,7 +195,7 @@ jobs:
   gate:
     name: CI gate
     if: always()
-    needs: [changes, plugins, static, unit, sdk, desktop, pi-package-format]
+    needs: [changes, static, unit, sdk, desktop, zero-domain]
     runs-on: ubuntu-latest
     steps:
       - name: Check required job results

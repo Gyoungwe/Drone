@@ -20,14 +20,14 @@ import { SessionEngine } from "../src/session-engine/engine";
 const environment = vi.hoisted(() => ({ userData: "" }));
 vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => environment.userData } }));
 
-import { startBuiltinCore } from "./fixtures/builtin-core.mjs";
+import { builtinCoreAvailable, startBuiltinCore } from "./fixtures/builtin-core.mjs";
 
+const test = it.skipIf(!builtinCoreAvailable);
 const runtimeDirectory = resolve(
 	import.meta.dirname,
 	`../../desktop/plugin-runtime/${process.platform}-${process.arch}`,
 );
-
-it.each(["native-first", "host-first", "approval-window-closed"])(
+test.each(["native-first", "host-first", "approval-window-closed"])(
 	"real SDK sessions share a desktop owner and support %s shutdown",
 	async (shutdownOrder) => {
 		const root = await realpath(await mkdtemp(join(tmpdir(), "drone-shared-native-")));
@@ -251,7 +251,7 @@ it.each(["native-first", "host-first", "approval-window-closed"])(
 	20000,
 );
 
-it("chains managed before-start option mutations without replacing the SDK options object", async () => {
+test("chains managed before-start option mutations without replacing the SDK options object", async () => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-native-prompt-options-")));
 	const entrypoint = join(root, "runtime.mjs");
 	await writeFile(

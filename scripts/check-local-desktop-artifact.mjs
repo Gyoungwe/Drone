@@ -14,8 +14,6 @@ import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { verifyCoreMemoryArtifact } from "./build-pi-core.mjs";
-
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
 const getArg = (name) => {
@@ -261,51 +259,10 @@ async function run() {
 		{ pluginNames, sourcePaths: pluginSourcePaths, markers: pluginMarkers.concat(pluginCompiledMarkers) },
 	);
 
-	const workbenchManifestPath = ".pi/extensions/workbench-manifest.json";
-	const workbenchManifest = JSON.parse(await readText(sourcePath(repoRoot, workbenchManifestPath)));
-	const knowledgeWorkerPath = sourcePath(
-		repoRoot,
-		"vendor/plugins/pi-knowledge/lib/knowledge/runtime/worker.mjs",
-	);
-	const knowledgeWorkerManifestPath = sourcePath(
-		repoRoot,
-		"vendor/plugins/pi-knowledge/lib/knowledge/runtime/.knowledge-worker-manifest.json",
-	);
-	let knowledgeWorkerOk = false;
-	let knowledgeWorkerEvidence = {};
-	try {
-		const [workerBytes, workerManifest] = await Promise.all([
-			readFile(knowledgeWorkerPath),
-			readText(knowledgeWorkerManifestPath).then(JSON.parse),
-		]);
-		const actualHash = createHash("sha256").update(workerBytes).digest("hex");
-		knowledgeWorkerOk = actualHash === workerManifest.outputSha256;
-		knowledgeWorkerEvidence = {
-			paths: [
-				"vendor/plugins/pi-knowledge/lib/knowledge/runtime/worker.mjs",
-				"vendor/plugins/pi-knowledge/lib/knowledge/runtime/.knowledge-worker-manifest.json",
-			],
-			outputSha256: workerManifest.outputSha256,
-			actualSha256: actualHash,
-		};
-	} catch (error) {
-		knowledgeWorkerEvidence = { error: String(error?.message || error) };
-	}
-	addCheck(
-		"knowledge-worker-resource",
-		knowledgeWorkerOk ? "PASS" : "FAIL",
-		knowledgeWorkerOk
-			? "installed pi-knowledge worker and hash manifest are present for the desktop build"
-			: "generated knowledge worker resource, manifest or desktop reference is missing",
-		knowledgeWorkerEvidence,
-	);
 	const skillPaths = [
 		"packages/desktop/resources/skills/channel-pickup/SKILL.md",
 		"packages/desktop/resources/skills/design-handoff/SKILL.md",
 		"packages/desktop/resources/ui-plugins/skills/drone-ui-plugin/SKILL.md",
-		...(Array.isArray(workbenchManifest.skills)
-			? workbenchManifest.skills.map((name) => `.pi/skills/${name}/SKILL.md`)
-			: []),
 	];
 	const skillExistence = (
 		await Promise.all(skillPaths.map((rel) => exists(sourcePath(repoRoot, rel))))
@@ -326,18 +283,17 @@ async function run() {
 		skillOk
 			? `verified ${skillPaths.length} shipped skill files and loaded-resource projection`
 			: "skill resource or loaded-resource contract is incomplete",
-		{ paths: skillPaths, sourcePaths: skillSourcePaths, manifest: workbenchManifestPath },
+		{ paths: skillPaths, sourcePaths: skillSourcePaths },
 	);
 
 	const bundleManifestPath = "packages/desktop/pi-packages/package.json";
 	const bundleManifest = JSON.parse(await readText(sourcePath(repoRoot, bundleManifestPath)));
 	const bundleSourcePaths = [
-		"packages/desktop/src/main/research-bundle.ts",
+		"packages/desktop/src/main/mcp-runtime.ts",
 		"packages/desktop/src/main/index.ts",
-		workbenchManifestPath,
 	];
 	const bundleSource = (await Promise.all(bundleSourcePaths.map(sourceText))).join("\n");
-	const mcpVersion = workbenchManifest.bundledPackages?.find((item) => item.role === "mcp-runtime")?.version;
+	const mcpVersion = bundleSource.match(/BUNDLED_MCP_RUNTIME[^=]*=\s*\{[^}]*version:\s*"([^"]+)"/u)?.[1];
 	const mcpContractOk =
 		bundleManifest.dependencies?.["pi-mcp-adapter"] === mcpVersion &&
 		bundleSource.includes("mcpRuntimePath") &&
@@ -393,6 +349,7 @@ async function run() {
 		"packages/desktop/src/renderer/src/components/chat/MemoryCitationRow.tsx",
 		"packages/backend/src/memory/store.ts",
 		"packages/backend/src/memory/promote.ts",
+		"packages/backend/src/tools/memory-save.ts",
 		"packages/desktop/src/main/ipc/memory.ts",
 	];
 	const memorySource = (await Promise.all(memorySourcePaths.map(sourceText))).join("\n");
@@ -401,19 +358,14 @@ async function run() {
 		["memoryGetStatus", "memoryList", "memoryPromote", "memory-settings", "memory-citations"].every(
 			(marker) => memorySource.includes(marker) || compiledText.includes(marker),
 		);
-	try {
-		const core = await verifyCoreMemoryArtifact(repoRoot);
-		addCheck(
-			"memory-resource-contract",
-			memoryOk ? "PASS" : "FAIL",
-			memoryOk
-				? "memory settings, citations, backend store and verified pi-core save tool are represented in the build"
-				: "memory UI/backend contract is incomplete",
-			{ sourcePaths: memorySourcePaths, ...core },
-		);
-	} catch (error) {
-		addCheck("memory-resource-contract", "FAIL", error.message, { sourcePaths: memorySourcePaths });
-	}
+	addCheck(
+		"memory-resource-contract",
+		memoryOk ? "PASS" : "FAIL",
+		memoryOk
+			? "memory settings, citations, backend store and host memory_save tool are represented in the build"
+			: "memory UI/backend contract is incomplete",
+		{ sourcePaths: memorySourcePaths },
+	);
 
 	const redlineSourcePaths = [
 		"packages/desktop/src/renderer/src/components/chat/RunInspector.tsx",

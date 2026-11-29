@@ -17,6 +17,9 @@ import { discoverInstalledPackages } from "../../desktop/src/main/ui-plugins/ins
 import { createBackend } from "../src/create-backend";
 import { PluginRuntimeBridge } from "../src/plugins/coordinator";
 import { createProcessPluginRuntime } from "../src/plugins/process-runtime";
+import { isInstalledPackageAvailable } from "./fixtures/builtin-core.mjs";
+
+const coreIt = it.skipIf(!isInstalledPackageAvailable("@gyoungwe/pi-core"));
 
 /** Per-test resources: temp root, backend, plugin bridge and the offline model. */
 const live = {};
@@ -290,23 +293,31 @@ async function handOver(t, pdf) {
 	return (await t.view()).tasks[0].actions.find((item) => item.id === action.id);
 }
 
-it("the host's isolated parser identifies the downloaded PDF for the managed task", async () => {
-	const t = await setup();
-	const pdf = pdfWith(`${TITLE} doi:${DOI}`);
-	const action = await handOver(t, pdf);
-	expect(t.parsed).toEqual([createHash("sha256").update(pdf).digest("hex")]);
-	expect(action.file).toMatchObject({
-		kind: "pdf",
-		identity: "metadata-matched",
-		sha256: createHash("sha256").update(pdf).digest("hex"),
-		extraction: { pages: 1, partial: false },
-	});
-	expect(t.errors).toEqual([]);
-}, 120000);
+coreIt(
+	"the host's isolated parser identifies the downloaded PDF for the managed task",
+	async () => {
+		const t = await setup();
+		const pdf = pdfWith(`${TITLE} doi:${DOI}`);
+		const action = await handOver(t, pdf);
+		expect(t.parsed).toEqual([createHash("sha256").update(pdf).digest("hex")]);
+		expect(action.file).toMatchObject({
+			kind: "pdf",
+			identity: "metadata-matched",
+			sha256: createHash("sha256").update(pdf).digest("hex"),
+			extraction: { pages: 1, partial: false },
+		});
+		expect(t.errors).toEqual([]);
+	},
+	120000,
+);
 
-it("a PDF of another paper is refused and the action keeps waiting", async () => {
-	const t = await setup();
-	const action = await handOver(t, pdfWith(`${TITLE} doi:10.1000/other.2020.009`));
-	expect(t.parsed).toHaveLength(1);
-	expect(action).toMatchObject({ state: "pending", file: null });
-}, 120000);
+coreIt(
+	"a PDF of another paper is refused and the action keeps waiting",
+	async () => {
+		const t = await setup();
+		const action = await handOver(t, pdfWith(`${TITLE} doi:10.1000/other.2020.009`));
+		expect(t.parsed).toHaveLength(1);
+		expect(action).toMatchObject({ state: "pending", file: null });
+	},
+	120000,
+);
