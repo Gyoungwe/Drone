@@ -30,16 +30,10 @@ function builderMapping() {
 		/join\(process\.resourcesPath, "pi-packages", "node_modules"\)/,
 		"main must resolve the shipped path",
 	);
-	const manifest = JSON.parse(readFileSync(join(root, ".pi/extensions/workbench-manifest.json"), "utf8"));
-	const declared = manifest.bundledPackages?.find((item) => item.package === RUNTIME);
 	const pinned = JSON.parse(readFileSync(join(PI_PACKAGES_DIR, "package.json"), "utf8")).dependencies[
 		RUNTIME
 	];
-	assert.equal(
-		declared?.version,
-		pinned,
-		"workbench-manifest bundledPackages must match pi-packages/package.json",
-	);
+	assert.match(pinned ?? "", /^\d+\.\d+\.\d+$/u, `pi-packages/package.json must pin ${RUNTIME} exactly`);
 	const shared = readFileSync(join(root, "packages/shared/src/mcp.ts"), "utf8");
 	assert(
 		shared.includes(`MCP_RUNTIME_VERSION = "${pinned}"`),

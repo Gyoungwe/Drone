@@ -53,6 +53,8 @@ export interface SessionServiceOptions {
 	legacyInquiryDir?: string;
 	/** Host-owned permission settings service; omitted for direct compatibility construction. */
 	permissions?: PermissionSettingsService;
+	/** Read-only built-in packages the composition root ships; package changes to them are refused. */
+	isBuiltinPackage?: (name: string) => boolean;
 	/**
 	 * 桌面端集成（Electron 专用；纯 CLI 环境不传）：
 	 * appendSystemPrompt = 追加进每次会话系统提示词的段落（如「你运行在 Drone 桌面端，界面可被 UI 插件定制」）；

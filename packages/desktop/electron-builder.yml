@@ -1,6 +1,6 @@
 appId: io.github.gyoungwe.drone
 productName: Drone
-beforePack: "../../scripts/verify-research-release.cjs"
+beforePack: "../../scripts/verify-desktop-release.cjs"
 directories:
   output: dist
 files:
@@ -54,37 +54,14 @@ extraResources:
   # Bundled pi packages (exact pins in pi-packages/package.json + package-lock.json), staged by
   # scripts/stage-pi-packages.mjs; beforePack fails closed when they are missing or stale.
   # pi-mcp-adapter is the MCP runtime: main loads <resources>/pi-packages/node_modules/pi-mcp-adapter/index.ts.
-  # Kept outside research-workbench/ because that tree is audited to contain no node_modules.
   - from: "pi-packages/node_modules"
     to: "pi-packages/node_modules"
     filter: ["**/*", "!.drone-staged.json", "!.package-lock.json"]
-  # Read-only built-in plugin packages (plugins.lock.json `builtin: true`), staged by
-  # scripts/fetch-plugins.mjs. The UI plugin manager scans this second managed root: built-ins
-  # follow the Drone version, cannot be uninstalled and can be disabled. beforePack verifies them.
-  - from: "plugin-packages/node_modules"
-    to: "plugin-packages/node_modules"
+  # Optional bundled preset staged by scripts/stage-preset.mjs (D-P6-1=A).
+  # Empty directory when unconfigured; preset-installer treats absent preset.json as a no-op.
+  - from: "bundled-preset"
+    to: "bundled-preset"
     filter: ["**/*"]
-  # All first-party research capabilities, loaded from one versioned manifest.
-  # Never package local settings, sessions, downloaded papers, credentials or the user skill directory.
-  - from: "../../.pi/extensions"
-    to: "research-workbench/extensions"
-    filter: ["*.mjs", "workbench-manifest.json"]
-  # The knowledge worker is fetched from the pinned external plugin package.
-  # The plugin's native entry is loaded through the managed Pi package root;
-  # copying an unused duplicate into the workbench made the host look as if it
-  # owned the plugin and was never consumed by a runtime loader.
-  - from: "../../vendor/plugins/pi-knowledge/lib/knowledge/runtime/worker.mjs"
-    to: "research-workbench/extensions/knowledge-worker.mjs"
-  - from: "../../vendor/plugins/pi-knowledge/lib/knowledge/runtime/.knowledge-worker-manifest.json"
-    to: "research-workbench/extensions/.knowledge-worker-manifest.json"
-  - from: "../../.pi/skills/research-vault"
-    to: "research-workbench/skills/research-vault"
-  - from: "../../.pi/skills/research-workflow"
-    to: "research-workbench/skills/research-workflow"
-  - from: "../../.pi/skills/research-show-me"
-    to: "research-workbench/skills/research-show-me"
-  - from: "../../.pi/skills/zotero-literature"
-    to: "research-workbench/skills/zotero-literature"
 mac:
   extraResources:
     - from: "plugin-runtime/darwin-${arch}"

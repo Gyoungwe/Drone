@@ -279,6 +279,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		onSessionReloaded: (sessionId) => service.reapplyCapabilities(sessionId),
 		traces: service.traces,
 		packageVersions,
+		...(options.isBuiltinPackage ? { isBuiltinPackage: options.isBuiltinPackage } : {}),
 	});
 	service.projectLoader = new ProjectResourceLoader({
 		trustStore: service.projectTrust.store,

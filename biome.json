@@ -69,51 +69,6 @@
 			}
 		},
 		{
-			"includes": [".pi/extensions/*.mjs"],
-			"formatter": {
-				"enabled": false
-			},
-			"linter": {
-				"enabled": false
-			},
-			"assist": {
-				"actions": {
-					"source": {
-						"organizeImports": "off"
-					}
-				}
-			}
-		},
-		{
-			"includes": [
-				"packages/extensions/src/internal/**/*.ts",
-				"packages/extensions/src/institutional-access.ts",
-				"packages/extensions/src/knowledge-extension.ts"
-			],
-			"formatter": {
-				"enabled": false
-			},
-			"assist": {
-				"actions": {
-					"source": {
-						"organizeImports": "off"
-					}
-				}
-			},
-			"linter": {
-				"rules": {
-					"suspicious": {
-						"noImplicitAnyLet": "off",
-						"noControlCharactersInRegex": "off"
-					},
-					"correctness": {
-						"noUnusedFunctionParameters": "off",
-						"noUnusedImports": "off"
-					}
-				}
-			}
-		},
-		{
 			"includes": ["scripts/ui-parity/harness/**"],
 			"linter": {
 				"enabled": false

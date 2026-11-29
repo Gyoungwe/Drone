@@ -1,6 +1,5 @@
 import { resolveBundledMcpRuntime } from "./mcp-runtime";
 import { bundledPresetDir, installBundledPresetOnFirstRun } from "./preset-installer";
-import { researchBundlePaths } from "./research-bundle";
 import { researchSkillPackPaths } from "./research-skill-packs";
 import { configureResearchSkillUpdater, readResearchSkillPackInstall } from "./research-skill-updater";
 import { configureSkillRepositoryManager } from "./skill-repositories";
@@ -271,18 +270,14 @@ app.whenReady().then(async () => {
 		process.env.PYTHONUTF8 ||= "1";
 		process.env.PYTHONIOENCODING ||= "utf-8";
 	}
-	process.env.DRONE_RESEARCH_WORKBENCH_ROOT = app.isPackaged
-		? join(process.resourcesPath, "research-workbench")
-		: join(__dirname, "../../../../.pi");
 	configureResearchSkillUpdater(app.getPath("userData"));
 	configureSkillRepositoryManager(app.getPath("userData"));
 	// Bundled pi packages (the MCP runtime), staged by scripts/stage-pi-packages.mjs.
 	const piPackagesRoot = app.isPackaged
 		? join(process.resourcesPath, "pi-packages", "node_modules")
 		: join(__dirname, "../../pi-packages/node_modules");
-	const researchBundle = researchBundlePaths(process.env.DRONE_RESEARCH_WORKBENCH_ROOT);
 	const { mcpRuntimePath, warnings: mcpWarnings } = resolveBundledMcpRuntime(piPackagesRoot);
-	for (const warning of [...researchBundle.warnings, ...mcpWarnings]) log.warn(warning);
+	for (const warning of mcpWarnings) log.warn(warning);
 	if (mcpRuntimePath) log.info("MCP runtime bundled", mcpRuntimePath);
 	const installedResearchSkills = readResearchSkillPackInstall(app.getPath("userData"));
 	for (const warning of installedResearchSkills.warnings) log.warn(warning);
@@ -382,11 +377,9 @@ app.whenReady().then(async () => {
 				join(uiPluginsResourcesDir(), "skills"),
 				// 内置协作 skill（channel-pickup/design-handoff）：语义上与 UI 插件无关，独立目录分发
 				app.isPackaged ? join(process.resourcesPath, "skills") : join(__dirname, "../../resources/skills"),
-				...researchBundle.additionalSkillPaths,
 				...researchSkillPacks.paths,
 				...installedResearchSkills.additionalSkillPaths,
 			],
-			additionalExtensionPaths: researchBundle.additionalExtensionPaths,
 			additionalPromptTemplatePaths: researchSkillPacks.promptPaths,
 			academicPiRoot: researchSkillPacks.academicPiRoot,
 			...(mcpRuntimePath ? { mcpRuntimePath } : {}),

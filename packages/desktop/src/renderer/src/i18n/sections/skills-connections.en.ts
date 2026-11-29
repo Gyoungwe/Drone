@@ -171,8 +171,6 @@ export const enSkillsConnections: typeof zhSkillsConnections = {
 	noInstalledPlugins: "No installed plugin packages",
 	installed: "Installed",
 	builtinEnabled: "Built in · Enabled",
-	pluginStatusAvailable: "Available",
-	pluginStatusConfigure: "Needs setup",
 	notInstalled: "Not installed",
 	install: "Install",
 	installConfirm: "Install {name}? Review the declared permissions and tools below first.",

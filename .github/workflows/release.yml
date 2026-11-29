@@ -14,7 +14,7 @@ on:
     paths:
       - packages/desktop/package.json
       - packages/desktop/electron-builder.yml
-      - scripts/verify-research-release.cjs
+      - scripts/verify-desktop-release.cjs
       - scripts/sync-research-skills.py
       - scripts/check-research-packaging.cjs
       - .github/workflows/release.yml
@@ -91,8 +91,8 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             packages/desktop/pi-packages/package-lock.json
-      - run: npm run fetch:plugins -- --prefetch
       - run: npm ci --prefer-offline --no-audit --no-fund
+      - run: npm run prepare:test
       - run: npm run stage:pi-packages
       # 发版前必跑：用假 electron 真实加载 preload（v0.29.0 白屏回归），失败即阻断发布
       - name: Preload real-load (required)
@@ -104,15 +104,7 @@ jobs:
       # green build cannot publish stale generated/runtime resources.
       - run: npm run check:arch
       - run: npm run test:arch
-      - name: Checkout bound plugin workspace
-        uses: actions/checkout@v6
-        with:
-          repository: Gyoungwe/drone-plugins
-          ref: be87fdca3141d0c16b4df0fb74220dc9f5c944d9
-          path: drone-plugins
-      - run: npm run check:plugin-api -- --plugins-dir "${{ github.workspace }}/drone-plugins"
-      - run: npm run check:extensions
-      - run: npm run check:knowledge-runtime
+      - run: npm run check:plugin-api
       - run: npm run check:tasks-runtime
       - run: npm run test:research-packaging
       - run: npm test
@@ -215,11 +207,15 @@ jobs:
           key: eb-${{ runner.os }}-${{ matrix.platform }}-${{ hashFiles('package-lock.json', 'packages/desktop/package.json', 'packages/desktop/pi-packages/package-lock.json') }}
           restore-keys: |
             eb-${{ runner.os }}-${{ matrix.platform }}-
-      - run: npm run fetch:plugins -- --prefetch
       - run: npm ci --prefer-offline --no-audit --no-fund
       - run: npm run stage:pi-packages
-      # Locked plugins: knowledge worker resources and the read-only built-in plugin packages.
-      - run: npm run fetch:plugins
+      - name: Prepare optional bundled preset directory
+        shell: bash
+        run: |
+          mkdir -p packages/desktop/bundled-preset
+          if [ -n "${DRONE_PRESET_MANIFEST:-}" ]; then
+            node scripts/stage-preset.mjs "$DRONE_PRESET_MANIFEST" --out packages/desktop/bundled-preset
+          fi
       - name: Acquire pinned research skill packs
         shell: bash
         run: |
@@ -237,8 +233,6 @@ jobs:
           echo "Unsigned release artifacts are intentional; OS trust prompts remain expected."
       - name: Verify bundled MCP runtime in packaged app
         run: node scripts/check-pi-packages.mjs --packaged packages/desktop/dist
-      - name: Verify built-in plugin packages in packaged app
-        run: node scripts/check-builtin-plugins.mjs --packaged packages/desktop/dist
       - name: Collect release assets
         shell: bash
         run: |

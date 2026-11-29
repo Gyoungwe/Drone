@@ -31,10 +31,16 @@ const steps = args.has("--fixtures-only")
 			["typecheck", npm, ["run", "typecheck"], 120_000],
 			["tests", npm, ["test"], 240_000],
 		];
+// Knowledge fixtures moved to drone-plugins with the domain code; the host gate
+// covers the zero-domain inventory and one offline chat turn with no plugin installed.
 steps.push(
-	["orchestration-stress", process.execPath, ["scripts/stress-knowledge.mjs"], 60_000],
-	["hybrid-fixture", process.execPath, ["scripts/benchmark-semantic.mjs"], 120_000],
-	["packaged-resources", process.execPath, ["scripts/check-knowledge-package.mjs"], 90_000],
+	["zero-domain-inventory", process.execPath, ["scripts/check-zero-domain.mjs"], 60_000],
+	[
+		"zero-domain-host",
+		npm,
+		["run", "test:sdk", "-w", "@drone/backend", "--", "test/zero-domain-host-sdk.test.ts"],
+		180_000,
+	],
 );
 if (!args.has("--fixtures-only")) steps.push(["build", npm, ["run", "build"], 180_000]);
 if (args.has("--ui"))

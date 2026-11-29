@@ -362,9 +362,9 @@ export interface LoadedExtension {
 }
 
 /**
- * First-party Pi packages owned by the host.  These are separate from the
- * session's `.pi/extensions` rows: a package can contribute a bundled
- * extension without exposing its npm package identity through Pi's loader.
+ * Installed first-party Pi packages, as the host found them.  These are separate
+ * from the session's loaded extension rows: a package can contribute an extension
+ * without exposing its npm package identity through Pi's loader.
  */
 export interface HostPluginPackage {
 	name: string;

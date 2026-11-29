@@ -157,8 +157,6 @@ export const zhSkillsConnections = {
 	noInstalledPlugins: "暂无已安装插件包",
 	installed: "已安装",
 	builtinEnabled: "内置 · 已启用",
-	pluginStatusAvailable: "可用",
-	pluginStatusConfigure: "需要配置",
 	notInstalled: "未安装",
 	install: "安装",
 	installConfirm: "安装 {name}？安装前请确认下方声明的权限和工具。",

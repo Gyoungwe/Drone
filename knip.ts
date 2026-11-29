@@ -26,11 +26,6 @@ const config: KnipConfig = {
 			],
 			project: ["src/**/*.{ts,tsx}", "scripts/**/*.{mjs,ts,tsx}"],
 		},
-		"packages/extensions": {
-			// scripts/build-extensions.mjs bundles every top-level src/*.ts.
-			entry: ["src/*.ts"],
-			project: ["src/**/*.ts", "test/**/*.{ts,mts,mjs}"],
-		},
 		"packages/plugin-api": {
 			entry: pluginApiEntries,
 			project: ["src/**/*.ts", "test/**/*.{ts,mts,mjs}"],
@@ -41,7 +36,7 @@ const config: KnipConfig = {
 	},
 	// Agent-invoked CLIs/libraries with no static import in the repo.
 	ignoreDependencies: ["@ast-grep/cli", "ts-morph"],
-	ignore: [".pi/**", "**/out/**", "**/dist/**", "packages/*/src/runtime-compiled/**"],
+	ignore: ["**/out/**", "**/dist/**", "packages/*/src/runtime-compiled/**"],
 };
 
 export default config;
