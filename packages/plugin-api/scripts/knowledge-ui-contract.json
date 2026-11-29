@@ -36,7 +36,7 @@
 		},
 		{
 			"file": "ui-wire-review.ts",
-			"types": ["WikiModelReviewResult", "WikiReviewPreview"]
+			"types": ["WikiReviewPreview", "WikiReviewResult"]
 		},
 		{
 			"file": "ui-wire-daily.ts",

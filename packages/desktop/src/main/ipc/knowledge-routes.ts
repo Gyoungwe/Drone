@@ -104,11 +104,6 @@ function buildKnowledgeRoutes(services: KnowledgeRouteServices): RouteTable {
 		{ operation: "jobs", run: (input) => knowledge.jobs(input as never) },
 		{ operation: "reviews.list", run: (input) => knowledge.reviews(input as never) },
 		{ operation: "reviews.preview", run: (input) => knowledge.preview(input as never) },
-		{ operation: "reviews.withModel", run: (input) => knowledgeSession.reviewWithModel(input as never) },
-		{
-			operation: "reviews.cancelModel",
-			run: (input) => knowledgeSession.cancelModelReview(input as never),
-		},
 		{ operation: "reviews.decide", run: (input) => knowledge.decide(input as never) },
 		{ operation: "read", run: (input) => knowledge.read(input as never) },
 		{ operation: "maintain", run: (input) => knowledge.maintain(input as never) },

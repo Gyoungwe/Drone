@@ -13,8 +13,6 @@ import type {
 	SessionStats,
 	TodoItem,
 	TrustAnswer,
-	WikiModelReviewInput,
-	WikiModelReviewResult,
 } from "@drone/shared";
 import type { PluginRecordAdoptions } from "@gyoungwe/plugin-api/runtime";
 import { createLogger } from "../log";
@@ -119,7 +117,6 @@ export class SessionServiceApi extends SessionSettingsApi {
 	async closeSession(sessionId: string): Promise<void> {
 		this.host.registry.revoke(sessionId);
 		this.host.modelWait.cleanup(sessionId);
-		this.host.knowledgeSession.disposeSession(sessionId);
 		await this.host.lifecycle.close(sessionId, {
 			// 面板派发的子会话随父会话关闭一起中止（登记表清空，不再推送事件）
 			beforeDispose: (id: string) => this.host.subagentPanel.disposeSession(id),
@@ -150,25 +147,6 @@ export class SessionServiceApi extends SessionSettingsApi {
 		await unlink(file);
 		if (sessionDir) await TraceRecorder.removeAll(sessionDir, sessionId);
 		log.info("session deleted", sessionId);
-	}
-
-	/** @deprecated 通过 BackendServices.knowledgeSession.reviewWithModel 使用。 */
-	async reviewKnowledgeWithModel(input: WikiModelReviewInput): Promise<WikiModelReviewResult> {
-		return this.host.knowledgeSession.reviewWithModel(input);
-	}
-
-	/** @deprecated 通过 BackendServices.knowledgeSession.cancelModelReview 使用。 */
-	async cancelKnowledgeModelReview({
-		sessionId,
-		requestId,
-	}: {
-		sessionId: string;
-		requestId: string;
-	}): Promise<void> {
-		await this.host.knowledgeSession.cancelModelReview({
-			sessionId,
-			requestId,
-		});
 	}
 
 	/** @deprecated 通过 BackendServices.knowledgeSession.startSetup 使用。 */
@@ -369,8 +347,6 @@ export class SessionServiceApi extends SessionSettingsApi {
 
 	async dispose(): Promise<void> {
 		this.host.modelWait.dispose();
-		for (const sessionId of this.host.registry.list().map((entry) => entry.session.sessionId))
-			this.host.knowledgeSession.disposeSession(sessionId);
 		await this.host.registry.disposeAll((session) => this.host.sessionEngine.dispose(session));
 		this.host.knowledge.dispose();
 		this.host.getEventService().clear();

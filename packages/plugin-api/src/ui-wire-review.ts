@@ -3,40 +3,6 @@
 
 import type { KnowledgeReadRecord } from "./ui-wire.js";
 
-export interface WikiModelReviewResult {
-	auditId: string;
-	proposalId: string;
-	proposalHash: string;
-	path: string;
-	model: string;
-	startedAt: number;
-	completedAt: number;
-	verdict: "approve" | "needs-human" | "reject";
-	summary: string;
-	cautions: string[];
-	checks: Record<string, boolean>;
-	autoApplyAuthorized: boolean;
-	canAutoApply: boolean;
-	applied: boolean;
-	humanReviewed: false;
-	scientificallyVerified: false;
-	usage?: {
-		inputTokens: number;
-		outputTokens: number;
-		cost: number;
-	};
-	applyError?: string;
-	auditSaveError?: string;
-	partial?: boolean;
-	writeResult?: WikiReviewResult;
-	sources?: {
-		path: string;
-		hash: string;
-		startLine: number;
-		endLine: number;
-	}[];
-}
-
 export interface WikiReviewPreview {
 	id: string;
 	path: string;
@@ -52,7 +18,6 @@ export interface WikiReviewPreview {
 	expired: boolean;
 	targetChanged: boolean;
 	canApply: boolean;
-	modelReview?: WikiModelReviewResult | null;
 	reviewToken: string;
 	tokenExpiresAt: number;
 	vault: string;

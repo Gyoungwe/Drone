@@ -61,8 +61,6 @@ export interface KnowledgeHostPort {
 		subscribe(listener: (event: KnowledgeUiEvent) => void): () => void;
 		notify(text: string, severity?: "info" | "warning" | "error", sessionId?: string | null): void;
 	};
-	/** Optional foreground Wiki review operation supplied by an installed knowledge host. */
-	reviewWikiWithModel?: (input: unknown, options: unknown) => Promise<unknown>;
 	/** Optional background deliverable reviewer factory supplied by an installed knowledge host. */
 	backgroundReviewer?: (options: unknown) => unknown;
 	/** Optional publication registration supplied by an installed knowledge host. */
@@ -137,7 +135,6 @@ export interface KnowledgeCompatibilityPort {
 	readonly publication: KnowledgePublicationRegistrar;
 	readonly vault: KnowledgeWebDavVault;
 	readonly uiState: NonNullable<KnowledgeHostPort["uiState"]>;
-	readonly reviewWikiWithModel: NonNullable<KnowledgeHostPort["reviewWikiWithModel"]>;
 	readonly call: (name: string, input: unknown) => unknown;
 	readonly backgroundReviewer: (options: unknown) => BackgroundReviewerPort;
 }
@@ -196,7 +193,6 @@ export const unavailableKnowledgeCompatibility: KnowledgeCompatibilityPort = {
 		subscribe: () => () => undefined,
 		notify: () => unavailable("UI events"),
 	},
-	reviewWikiWithModel: async () => unavailable("Wiki review"),
 	call: (name) => unavailable(name),
 	backgroundReviewer: unavailableBackgroundReviewer,
 };
@@ -300,17 +296,6 @@ export function createKnowledgePublicationOperation(
 	compatibility: KnowledgeCompatibilityPort = unavailableKnowledgeCompatibility,
 ): KnowledgePublicationRegistrar {
 	return host?.registerAnswerPublication ?? compatibility.publication;
-}
-
-/** Keep foreground Wiki model review behind the discovered knowledge host seam. */
-export function createKnowledgeReviewWithModelOperation(
-	host?: Pick<KnowledgeHostPort, "reviewWikiWithModel">,
-	compatibility: KnowledgeCompatibilityPort = unavailableKnowledgeCompatibility,
-): (input: unknown, options: unknown) => Promise<unknown> {
-	return (
-		host?.reviewWikiWithModel ??
-		(compatibility.reviewWikiWithModel as unknown as (input: unknown, options: unknown) => Promise<unknown>)
-	);
 }
 
 /** Keep WebDAV's local read/write operations behind the discovered knowledge host seam. */
@@ -464,10 +449,6 @@ export interface KnowledgeUiServicePort {
 	specialistSettings(
 		input: Parameters<KnowledgeApi["setKnowledgeSpecialistSettings"]>[0],
 	): ReturnType<KnowledgeApi["setKnowledgeSpecialistSettings"]>;
-	reviewWithModel(
-		input: Parameters<KnowledgeApi["reviewKnowledgeWithModel"]>[0],
-		options: unknown,
-	): ReturnType<KnowledgeApi["reviewKnowledgeWithModel"]>;
 	overview(
 		input: Parameters<KnowledgeApi["getKnowledgeOverview"]>[0],
 	): ReturnType<KnowledgeApi["getKnowledgeOverview"]>;
@@ -581,7 +562,6 @@ export class KnowledgeUiService implements KnowledgeUiServicePort {
 			KnowledgeHostPort,
 			| "vault"
 			| "uiState"
-			| "reviewWikiWithModel"
 			| "semantic"
 			| "topics"
 			| "maintenanceTopic"
@@ -604,7 +584,6 @@ export class KnowledgeUiService implements KnowledgeUiServicePort {
 					KnowledgeHostPort,
 					| "vault"
 					| "uiState"
-					| "reviewWikiWithModel"
 					| "semantic"
 					| "topics"
 					| "maintenanceTopic"
@@ -691,13 +670,6 @@ export class KnowledgeUiService implements KnowledgeUiServicePort {
 		input: Parameters<KnowledgeApi["setKnowledgeSpecialistSettings"]>[0],
 	): ReturnType<KnowledgeApi["setKnowledgeSpecialistSettings"]> {
 		return this.call("knowledgeSpecialistSettings", input);
-	}
-	async reviewWithModel(
-		input: Parameters<KnowledgeApi["reviewKnowledgeWithModel"]>[0],
-		options: unknown,
-	): ReturnType<KnowledgeApi["reviewKnowledgeWithModel"]> {
-		const review = createKnowledgeReviewWithModelOperation(this.writeProvider, this.compatibility);
-		return (await review(input, options)) as Awaited<ReturnType<KnowledgeApi["reviewKnowledgeWithModel"]>>;
 	}
 	overview(
 		input: Parameters<KnowledgeApi["getKnowledgeOverview"]>[0],

@@ -8,8 +8,6 @@ import type {
 	SessionEvent,
 	SessionMeta,
 	TrustRequest,
-	WikiModelReviewInput,
-	WikiModelReviewResult,
 } from "@drone/shared";
 import type { CapabilityRuntime } from "../capabilities/runtime";
 import type { KnowledgeUiServicePort } from "../knowledge/ui";
@@ -30,7 +28,7 @@ import type { SettingsService } from "../settings/settings";
 import type { StorageRegistry } from "../storage/registry";
 import type { SubagentPanelService } from "../tools/subagent";
 import type { ApprovalDecision, ApprovalService } from "./approvals";
-import type { KnowledgeReviewControl, KnowledgeSessionService } from "./knowledge-session";
+import type { KnowledgeSessionService } from "./knowledge-session";
 import type { PackageService } from "./packages";
 import type { PermissionSettingsService } from "./permissions";
 import type { ProjectTrustService } from "./project-trust";
@@ -126,8 +124,4 @@ export interface SessionHost {
 	persistPermissionDecision(decision: ApprovalDecision): void;
 	reapplyCapabilities(sessionId: string): void;
 	setMcpStatus(cwd: string, status: McpStatus): void;
-	evaluateKnowledgeReview(
-		input: WikiModelReviewInput,
-		control: KnowledgeReviewControl,
-	): Promise<WikiModelReviewResult>;
 }

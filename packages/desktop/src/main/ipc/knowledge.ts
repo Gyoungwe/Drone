@@ -17,8 +17,6 @@ type LegacySessionServices = SessionServicePort & {
 	knowledgeSession?: BackendServices["knowledgeSession"];
 	zotero?: BackendServices["zotero"];
 	startKnowledgeSetup?: BackendServices["knowledgeSession"]["startSetup"];
-	reviewKnowledgeWithModel?: BackendServices["knowledgeSession"]["reviewWithModel"];
-	cancelKnowledgeModelReview?: BackendServices["knowledgeSession"]["cancelModelReview"];
 	resumeKnowledgeCheck?: BackendServices["knowledgeSession"]["resumeCheck"];
 	getZoteroStatus?: BackendServices["zotero"]["getStatus"];
 };
@@ -88,18 +86,9 @@ function resolveKnowledgeSession(
 		startSetup: (input) =>
 			legacy.startKnowledgeSetup?.(input) ??
 			Promise.reject(new Error("Knowledge session service unavailable")),
-		reviewWithModel: (input) =>
-			legacy.reviewKnowledgeWithModel?.(input) ??
-			Promise.reject(new Error("Knowledge session service unavailable")),
-		cancelModelReview: (input) =>
-			legacy.cancelKnowledgeModelReview?.(input) ??
-			Promise.reject(new Error("Knowledge session service unavailable")),
 		resumeCheck: (sessionId) =>
 			legacy.resumeKnowledgeCheck?.(sessionId) ??
 			Promise.reject(new Error("Knowledge session service unavailable")),
-		disposeSession: () => {
-			// The legacy session surface owns no knowledge session state.
-		},
 	};
 }
 

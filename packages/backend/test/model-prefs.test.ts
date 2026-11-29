@@ -13,6 +13,23 @@ async function makeService() {
 	};
 }
 
+it("读取含已退役 Wiki 模型审核员键的旧文件不报错，且不迁移用户数据", async () => {
+	const { path, service } = await makeService();
+	const retired = "knowledge-wiki-reviewer";
+	await writeFile(
+		path,
+		JSON.stringify({
+			subagentModels: { [retired]: "deepseek/v4-flash", "knowledge-navigator": "deepseek/v4-pro" },
+			subagentThinking: { [retired]: "high" },
+		}),
+		"utf8",
+	);
+	expect(await service.getSubagentModel("knowledge-navigator")).toBe("deepseek/v4-pro");
+	await service.setSubagentModel("knowledge-evidence", "deepseek/v4-flash");
+	expect((await service.getPrefs()).subagentModels).toMatchObject({ [retired]: "deepseek/v4-flash" });
+	expect((await service.getPrefs()).subagentThinking).toEqual({ [retired]: "high" });
+});
+
 describe("ModelPrefsService", () => {
 	it("读写隐藏模型与子代理模型，删除配置后回到继承", async () => {
 		const { service } = await makeService();

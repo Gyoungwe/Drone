@@ -1,10 +1,12 @@
-import { describe, expect, it, vi } from "vitest";
+import { PROTECTED_KNOWLEDGE_AGENTS } from "@drone/shared";
+import type { KnowledgeSpecialistRole as ContractRole } from "@gyoungwe/plugin-api/knowledge";
+import type { KnowledgeSpecialistRole as WireRole } from "@gyoungwe/plugin-api/ui";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import {
 	createKnowledgeDailyDiscoveryOperations,
 	createKnowledgeExperienceOperation,
 	createKnowledgePublicationOperation,
 	createKnowledgeResearchResourceOperations,
-	createKnowledgeReviewWithModelOperation,
 	type KnowledgeHostPort,
 } from "./ui";
 
@@ -82,23 +84,20 @@ describe("knowledge host operations", () => {
 		expect(await recordExperience({} as never, {} as never)).toBe(experience);
 	});
 
-	it("routes foreground model review through the installed host", async () => {
-		const review = vi.fn(async () => ({ verdict: "needs-human" }));
-		const host: KnowledgeHostPort = {
-			contractVersion: 1,
-			overview: async () => undefined,
-			search: async () => undefined,
-			read: async () => undefined,
-			noteLinks: async () => undefined,
-			graph: async () => undefined,
-			reviewWikiWithModel: review,
-		};
-		const operation = createKnowledgeReviewWithModelOperation(host);
-
-		await expect(operation({ token: "preview" }, { signal: undefined })).resolves.toEqual({
-			verdict: "needs-human",
-		});
-		expect(review).toHaveBeenCalledWith({ token: "preview" }, { signal: undefined });
+	it("publishes one specialist role set without the retired Wiki model reviewer", () => {
+		const roleSetsAgree: [ContractRole] extends [WireRole]
+			? [WireRole] extends [ContractRole]
+				? true
+				: false
+			: false = true;
+		expectTypeOf<ContractRole>().toEqualTypeOf<"navigator" | "evidence" | "wiki" | "explainer">();
+		expect(roleSetsAgree).toBe(true);
+		expect(PROTECTED_KNOWLEDGE_AGENTS.map((agent) => agent.role)).toEqual([
+			"navigator",
+			"evidence",
+			"wiki",
+			"explainer",
+		]);
 	});
 
 	it("fails closed for research capture when no knowledge plugin is installed", () => {

@@ -82,14 +82,6 @@ export interface KnowledgePageRequest {
 	limit?: number;
 	revision?: number;
 }
-export interface WikiModelReviewInput {
-	cwd: string;
-	sessionId: string;
-	token: string;
-	requestId: string;
-	acknowledged: true;
-	autoApply: boolean;
-}
 /** 知识库视图搜索框：共享知识 + 当前项目的只读检索 */
 export interface KnowledgeSearchRequest {
 	cwd?: string | null;

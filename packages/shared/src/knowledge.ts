@@ -30,7 +30,6 @@ import type {
 	KnowledgeSearchRequest,
 	ResearchRunRequest,
 	ResearchRunsRequest,
-	WikiModelReviewInput,
 } from "@gyoungwe/plugin-api/knowledge-ui-api";
 import type {
 	KnowledgeSpecialistMode,
@@ -66,7 +65,6 @@ export type {
 	KnowledgeSearchRequest,
 	ResearchRunRequest,
 	ResearchRunsRequest,
-	WikiModelReviewInput,
 } from "@gyoungwe/plugin-api/knowledge-ui-api";
 export type {
 	KnowledgeSemanticConfig,
@@ -319,7 +317,6 @@ export interface WikiReviewPreview {
 	expired: boolean;
 	targetChanged: boolean;
 	canApply: boolean;
-	modelReview?: WikiModelReviewResult | null;
 	reviewToken: string;
 	tokenExpiresAt: number;
 	vault: string;
@@ -367,30 +364,6 @@ export interface KnowledgeDirectory {
 	exists: boolean;
 	truncated: boolean;
 	entries: { path: string; type: string }[];
-}
-export interface WikiModelReviewResult {
-	auditId: string;
-	proposalId: string;
-	proposalHash: string;
-	path: string;
-	model: string;
-	startedAt: number;
-	completedAt: number;
-	verdict: "approve" | "needs-human" | "reject";
-	summary: string;
-	cautions: string[];
-	checks: Record<string, boolean>;
-	autoApplyAuthorized: boolean;
-	canAutoApply: boolean;
-	applied: boolean;
-	humanReviewed: false;
-	scientificallyVerified: false;
-	usage?: { inputTokens: number; outputTokens: number; cost: number };
-	applyError?: string;
-	auditSaveError?: string;
-	partial?: boolean;
-	writeResult?: WikiReviewResult;
-	sources?: { path: string; hash: string; startLine: number; endLine: number }[];
 }
 /** 每日发现（新旧对照）提出的一条想法 */
 export interface DailyDiscoveryIdea {
@@ -511,8 +484,6 @@ export interface KnowledgeApi {
 	): Promise<KnowledgeMaintenanceSettings>;
 	runKnowledgeMaintenance(input: { cwd: string }): Promise<KnowledgeMaintenanceRun>;
 	getKnowledgeMaintenanceRuns(): Promise<KnowledgeMaintenanceRun[]>;
-	reviewKnowledgeWithModel(input: WikiModelReviewInput): Promise<WikiModelReviewResult>;
-	cancelKnowledgeModelReview(input: { sessionId: string; requestId: string }): Promise<void>;
 	setKnowledgeSpecialistSettings(input: {
 		mode: KnowledgeSpecialistMode;
 		revision: number;

@@ -291,7 +291,6 @@ export {
 } from "./services/execution-route";
 export { InstitutionalService, type InstitutionalServicePort } from "./services/institutional";
 export {
-	type KnowledgeReviewControl,
 	type KnowledgeSessionContext,
 	KnowledgeSessionService,
 	type KnowledgeSessionServiceDependencies,
