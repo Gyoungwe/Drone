@@ -44,7 +44,7 @@
 	"file-lines\tpackages/backend/test/packed-discovery-real-container-sdk.test.ts": 455,
 	"file-lines\tpackages/backend/test/permission-extension.test.ts": 544,
 	"file-lines\tpackages/backend/test/plugin-model-capabilities-sdk.test.mjs": 657,
-	"file-lines\tpackages/backend/test/plugin-provider-sdk.test.mjs": 1253,
+	"file-lines\tpackages/backend/test/plugin-provider-sdk.test.mjs": 1252,
 	"file-lines\tpackages/backend/test/reversible-write-adapters.test.ts": 441,
 	"file-lines\tpackages/backend/test/subagent-panel.test.ts": 520,
 	"file-lines\tpackages/backend/test/webfetch.test.ts": 465,

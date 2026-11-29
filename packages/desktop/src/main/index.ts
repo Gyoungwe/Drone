@@ -19,7 +19,7 @@ import {
 	setReplyLanguage,
 } from "@drone/backend";
 import { app, BrowserWindow, dialog, Menu, nativeTheme, net, protocol } from "electron";
-import { registerAppLifecycle } from "./app-lifecycle";
+import { closePluginRuntime, registerAppLifecycle } from "./app-lifecycle";
 import { backgroundsDir } from "./background";
 import { consoleDedupLogLine, consoleSignature, createConsoleDeduper } from "./console-dedup";
 import { electronDesktopHost, launchedHidden } from "./desktop-host";
@@ -454,7 +454,7 @@ const appLifecycle = registerAppLifecycle(app, {
 	log,
 	cleanup: async () => {
 		log.info("app shutdown: closing plugin runtimes");
-		await pluginRuntime?.close();
+		await closePluginRuntime(pluginRuntime, log);
 		log.info("app shutdown: plugin runtimes closed; disposing backend services");
 		await backendServices?.dispose();
 		log.info("app shutdown: backend services disposed");
