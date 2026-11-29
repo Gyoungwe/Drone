@@ -3,6 +3,7 @@ import { once } from "node:events";
 import type { PluginRuntimeEvent } from "@drone/shared";
 import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import type { PluginNativeSessionFacts, PluginProviderInvocationInput } from "@gyoungwe/plugin-api/runtime";
+import { type PluginDisposalFailure, settleClose } from "./coordinator-close";
 import { type Binding, beginNativeBootstrap, type Runtime } from "./coordinator-native";
 import type { PluginRuntimeBridgeOptions } from "./coordinator-options";
 import type { NativeSessionDelivery } from "./native-delivery";
@@ -614,10 +615,9 @@ export class PluginRuntimeBridge {
 		return this.createRuntime(source.pluginId, source, owner, current).registry;
 	}
 
-	async close(): Promise<void> {
+	async close(): Promise<readonly PluginDisposalFailure[] | undefined> {
 		this.closing = true;
-		const results = await Promise.allSettled([this.revoke(), this.transition]);
-		throwFailures(results, "Plugin runtime shutdown failed");
+		return settleClose(this.stopping, () => Promise.allSettled([this.revoke(), this.transition]));
 	}
 
 	/** Revoke callers immediately. The final caller also drains and disposes the shared owner. */

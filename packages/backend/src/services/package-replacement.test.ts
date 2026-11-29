@@ -298,6 +298,8 @@ testReplacement(
 		expect(state.host.probe).not.toHaveBeenCalled();
 		expect(state.read()).toEqual(previous);
 		expect(dispose).toHaveBeenCalledOnce();
-		await expect(bridge.close()).rejects.toThrow("shutdown failed");
+		const closed = await bridge.close();
+		expect(closed).toEqual([{ plugin: "@example/worker", error: expect.any(AggregateError) }]);
+		expect(closed?.[0]?.error).toMatchObject({ errors: [{ message: "worker shutdown timed out" }] });
 	},
 );
