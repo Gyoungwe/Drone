@@ -7,11 +7,23 @@ import { describe, expect, it } from "vitest";
 import { makeCapabilityExtension } from "../src/capabilities/extension";
 import { CapabilityResourceLoader, SkillVisibility } from "../src/capabilities/resource-loader";
 import { CapabilityRuntime, detectCapabilities } from "../src/capabilities/runtime";
+import { TOOL_MANIFEST_EVENT } from "../src/tools/manifest";
 import { makeLoader, makeSession } from "./capability-runtime-fixture";
-// 测试夹具：让真实扩展把 drone 元数据（libraryMode / readOnly）登记进工具清单（挂钩 1）
-import { registerResearchToolMeta } from "./tool-manifest-fixture.mjs";
 
-registerResearchToolMeta();
+for (const [name, meta] of [
+	[
+		"research_prepare_knowledge",
+		{ capabilities: ["knowledge", "research"], readOnly: true, libraryMode: true },
+	],
+	[
+		"research_search_knowledge",
+		{ capabilities: ["knowledge", "research"], readOnly: true, libraryMode: true },
+	],
+	["research_archive_source", { capabilities: ["research"], readOnly: false }],
+	["research_loop", { capabilities: ["research"], readOnly: true, libraryMode: true }],
+] as const) {
+	process.emit(TOOL_MANIFEST_EVENT as never, { version: 1, name, meta } as never);
+}
 
 describe("lazy capability runtime", () => {
 	it("resets idle-turn capability scope over 50 topic switches while keeping in-turn loads additive", () => {

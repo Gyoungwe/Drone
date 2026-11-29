@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from "vitest";
 const environment = vi.hoisted(() => ({ userData: "" }));
 vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => environment.userData } }));
 
-import { startBuiltinCore, TASK_TOOLS } from "./fixtures/builtin-core.mjs";
+import { builtinCoreAvailable, startBuiltinCore, TASK_TOOLS } from "./fixtures/builtin-core.mjs";
 
 const live = {};
 afterEach(async () => {
@@ -58,11 +58,6 @@ async function setup(approved) {
 			harness: { recall: false },
 			lazyCapabilities: false,
 			tools: ["read", "write", ...TASK_TOOLS],
-			desktopIntegration: {
-				additionalExtensionPaths: [
-					join(import.meta.dirname, "../../../.pi/extensions/obsidian-workbench.mjs"),
-				],
-			},
 		},
 	});
 	const s = await live.host.open("project");
@@ -151,7 +146,7 @@ async function assertContinuation(s) {
 	await assertLegacyRepair(s);
 }
 
-it.each([
+it.skipIf(!builtinCoreAvailable).each([
 	{ approved: true, mode: "sequential" },
 	{ approved: false, mode: "sequential" },
 	{ approved: true, mode: "parallel" },

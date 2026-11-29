@@ -1,17 +1,8 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { JobRecord } from "@drone/compute";
-import { createExperienceStore, recordTerminalJobExperience } from "@gyoungwe/pi-knowledge/host";
-import { afterEach, describe, expect, it } from "vitest";
+import type { ExperienceStorePort, TerminalJobExperienceInput } from "@gyoungwe/plugin-api/knowledge";
+import { describe, expect, it } from "vitest";
 import type { ComputeEvent } from "./compute";
 import { createComputeExperienceRecorder } from "./compute-experience";
-
-const roots: string[] = [];
-
-afterEach(async () => {
-	await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
 
 function job(status: JobRecord["status"] = "succeeded"): JobRecord {
 	return {
@@ -29,16 +20,26 @@ function job(status: JobRecord["status"] = "succeeded"): JobRecord {
 	};
 }
 
+function syntheticStore() {
+	const records: Array<TerminalJobExperienceInput & { status: "observed" }> = [];
+	const store: ExperienceStorePort = {
+		record: async () => {
+			throw new Error("Synthetic store is passed through to recordTerminalJobExperience");
+		},
+	};
+	const recordTerminalJobExperience = async (
+		target: ExperienceStorePort,
+		input: TerminalJobExperienceInput,
+	) => {
+		expect(target).toBe(store);
+		records.push({ ...input, status: "observed" });
+	};
+	return { store, records, recordTerminalJobExperience };
+}
+
 describe("compute experience bridge", () => {
 	it("adapts terminal observations through the knowledge store port", async () => {
-		const root = await mkdtemp(join(tmpdir(), "drone-compute-experience-"));
-		roots.push(root);
-		const store = createExperienceStore({
-			binding: { vaultId: "0123456789abcdef01234567" },
-			project: "project-a",
-			hostId: "local",
-			directory: root,
-		});
+		const { store, records, recordTerminalJobExperience } = syntheticStore();
 		const recorder = createComputeExperienceRecorder({
 			store,
 			recordTerminalJobExperience,
@@ -54,9 +55,8 @@ describe("compute experience bridge", () => {
 
 		await recorder.record(event, job());
 
-		const document = await store.read();
-		expect(document.records).toHaveLength(1);
-		expect(document.records[0]).toMatchObject({
+		expect(records).toHaveLength(1);
+		expect(records[0]).toMatchObject({
 			jobId: "compute-1",
 			featureKey: "nf-core:rnaseq",
 			workflow: "nf-core/rnaseq",
@@ -68,14 +68,7 @@ describe("compute experience bridge", () => {
 	});
 
 	it("records verified artifact references from collection events", async () => {
-		const root = await mkdtemp(join(tmpdir(), "drone-compute-experience-"));
-		roots.push(root);
-		const store = createExperienceStore({
-			binding: { vaultId: "0123456789abcdef01234567" },
-			project: "project-a",
-			hostId: "local",
-			directory: root,
-		});
+		const { store, records, recordTerminalJobExperience } = syntheticStore();
 		const recorder = createComputeExperienceRecorder({ store, recordTerminalJobExperience });
 		await recorder.record(
 			{
@@ -89,10 +82,10 @@ describe("compute experience bridge", () => {
 			job(),
 		);
 
-		const [record] = (await store.read()).records;
+		const [record] = records;
 		expect(record?.artifactRefs).toEqual([
 			{ path: "results/report.json", bytes: 12, sha256: "a".repeat(64) },
 		]);
-		expect(record?.provenance.observationId).toBe("observation-2");
+		expect(record?.provenance?.observationId).toBe("observation-2");
 	});
 });

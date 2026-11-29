@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const environment = vi.hoisted(() => ({ userData: "" }));
@@ -86,29 +86,50 @@ it("keeps the user's choice when a new Drone ships a different built-in generati
 	expect(upgraded.builtinExtensionPaths()).toEqual([join(core, "native.mjs")]);
 });
 
-it("lets the user disable and re-enable the shipped research package", async () => {
-	const manager = new UiPluginManager({
-		installedPackageRoot: roots().user,
-		builtinPackageRoot: resolve(import.meta.dirname, "../../../plugin-packages/node_modules"),
-	});
+it("lets the user approve, disable, and re-enable a built-in package declaring host custody", async () => {
+	const { user, builtin } = roots();
+	const pkgDir = await writePackage(builtin, "@example/custody-builtin", "custody-ui");
+	await writeFile(
+		join(pkgDir, "plugin.manifest.json"),
+		JSON.stringify({
+			hosts: ["drone-desktop"],
+			entrypoints: { ui: "./ui/plugin.json", desktopRuntime: "./runtime.mjs", extension: "./native.mjs" },
+			permissions: { filesystem: [], network: ["127.0.0.1:23119"], subprocess: [] },
+			drone: {
+				credentials: [
+					{
+						slot: "zotero-local",
+						label: { zh: "Zotero 本机写入", en: "Zotero local writes" },
+						hosts: ["127.0.0.1:23119"],
+						header: "Zotero-API-Key",
+						fields: ["serverId"],
+						custody: "host-environment",
+					},
+				],
+			},
+		}),
+	);
+	const manager = new UiPluginManager({ installedPackageRoot: user, builtinPackageRoot: builtin });
 	await manager.scanAll();
-	const research = manager.runtimeSources().find(({ source }) => source.pluginId === "@gyoungwe/pi-research");
-	if (!research) throw new Error("The shipped research package was not discovered");
+	const plugin = manager
+		.runtimeSources()
+		.find(({ source }) => source.pluginId === "@example/custody-builtin");
+	if (!plugin) throw new Error("The built-in custody package was not discovered");
 	// The package declares a host-kept secret, so it waits for the user's approval before it runs.
-	expect(manager.info("drone-research-ui")?.enabled).toBe(false);
+	expect(manager.info("custody-ui")?.enabled).toBe(false);
 	for (const source of manager.pendingPolicyApprovals()) await manager.recordPolicyDecision(source, true);
-	expect(manager.info("drone-research-ui")).toMatchObject({ enabled: true, trusted: true, builtin: true });
-	const entry = research.source.nativeDeclaredPath;
+	expect(manager.info("custody-ui")).toMatchObject({ enabled: true, trusted: true, builtin: true });
+	const entry = plugin.source.nativeDeclaredPath;
 	expect(manager.builtinExtensionPaths()).toContain(entry);
 
-	await manager.updateConfig({ plugins: { "drone-research-ui": { enabled: false, trusted: true } } });
-	expect(manager.info("drone-research-ui")?.enabled).toBe(false);
+	await manager.updateConfig({ plugins: { "custody-ui": { enabled: false, trusted: true } } });
+	expect(manager.info("custody-ui")?.enabled).toBe(false);
 	expect(manager.builtinExtensionPaths()).not.toContain(entry);
-	expect(manager.isNativeSourceAvailable(research.name)).toBe(false);
+	expect(manager.isNativeSourceAvailable(plugin.name)).toBe(false);
 
-	await manager.updateConfig({ plugins: { "drone-research-ui": { enabled: true, trusted: true } } });
+	await manager.updateConfig({ plugins: { "custody-ui": { enabled: true, trusted: true } } });
 	expect(manager.builtinExtensionPaths()).toContain(entry);
-	expect(manager.isNativeSourceAvailable(research.name)).toBe(true);
+	expect(manager.isNativeSourceAvailable(plugin.name)).toBe(true);
 });
 
 it("a user-installed copy of a built-in never shadows it, and ordinary packages are not built-in", async () => {

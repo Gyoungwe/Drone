@@ -1,24 +1,47 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { SessionService } from "../src/session-service";
 
 afterEach(() => vi.unstubAllEnvs());
 
-it("global Obsidian setup has one visible owner in an unrelated project", async () => {
+it("global extension setup commands fold aliases under one visible owner in an unrelated project", async () => {
 	vi.stubEnv("PI_SUBAGENT_CHILD", undefined);
-	const cwd = await mkdtemp(join(tmpdir(), "drone-global-setup-"));
-	const agentDir = await mkdtemp(join(tmpdir(), "drone-global-agent-"));
-	const workbench = resolve(dirname(fileURLToPath(import.meta.url)), "../../../.pi");
+	const root = await mkdtemp(join(tmpdir(), "drone-global-setup-"));
+	const cwd = join(root, "project");
+	const agentDir = join(root, "agent");
+	const skillDir = join(root, "skills", "research-vault");
+	const extPath = join(root, "synthetic-workbench.mjs");
+	await Promise.all([
+		mkdir(cwd, { recursive: true }),
+		mkdir(agentDir, { recursive: true }),
+		mkdir(skillDir, { recursive: true }),
+	]);
+	const skillPath = join(skillDir, "SKILL.md");
+	await writeFile(
+		skillPath,
+		"---\nname: research-vault\ndescription: Synthetic vault setup skill\n---\n\n# Synthetic Vault\n",
+		"utf8",
+	);
+	await writeFile(
+		extPath,
+		`export default function (pi) {
+	const menu = (role) => ({ version: 1, canonical: "obsidian-setup", skill: "research-vault", role });
+	pi.registerCommand("obsidian-setup", { description: "Setup research-vault", droneMenu: menu("primary"), handler: async () => {} });
+	pi.registerCommand("setup", { description: "Alias for research-vault", droneMenu: menu("alias"), handler: async () => {} });
+	pi.registerCommand("research-setup", { description: "Alias for research-vault", droneMenu: menu("alias"), handler: async () => {} });
+}
+`,
+		"utf8",
+	);
 	vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
 	const backend = new SessionService({
 		projectTrust: false,
 		desktopIntegration: {
 			appendSystemPrompt: [],
-			additionalSkillPaths: [join(workbench, "skills/research-vault/SKILL.md")],
-			additionalExtensionPaths: [join(workbench, "extensions/obsidian-workbench.mjs")],
+			additionalSkillPaths: [skillPath],
+			additionalExtensionPaths: [extPath],
 		},
 	});
 	try {
@@ -36,7 +59,6 @@ it("global Obsidian setup has one visible owner in an unrelated project", async 
 		expect(commands.filter((command) => command.name === "skill:research-vault")).toHaveLength(1);
 	} finally {
 		backend.dispose();
-		await rm(cwd, { recursive: true, force: true });
-		await rm(agentDir, { recursive: true, force: true });
+		await rm(root, { recursive: true, force: true });
 	}
 });

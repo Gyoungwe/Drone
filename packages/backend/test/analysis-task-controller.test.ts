@@ -10,7 +10,6 @@ import {
 	sampleSheetSchemaHash,
 } from "@drone/compute";
 import type { ComputeAnalysisPlan, ComputeSampleSheet } from "@drone/shared";
-import { createAnalysisAdapterRegistry } from "@gyoungwe/pi-analysis/host";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SkillVisibility } from "../src/capabilities/resource-loader";
 import { CapabilityRuntime } from "../src/capabilities/runtime";
@@ -22,6 +21,7 @@ import {
 	AnalysisTaskGateError,
 } from "../src/services/analysis-task-controller";
 import { ComputePreflightError, type ComputePreflightJobSpec } from "../src/services/compute-preflight";
+import { createSyntheticAnalysisAdapterRegistry as createAnalysisAdapterRegistry } from "./analysis-adapter-fixture";
 
 const evidence = {
 	method: { id: "DESeq2/fixed-dispersion-diagnostic", version: "1.48.2" },

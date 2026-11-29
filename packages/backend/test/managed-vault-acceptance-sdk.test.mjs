@@ -18,6 +18,13 @@ import { createBackend } from "../src/create-backend";
 import { PluginRuntimeBridge } from "../src/plugins/coordinator";
 import { fileCapabilityHandlers, PluginFileCapabilities } from "../src/plugins/file-capabilities";
 import { createProcessPluginRuntime } from "../src/plugins/process-runtime";
+import {
+	isInstalledPackageAvailable,
+	knowledgeVendorAvailable,
+	knowledgeVendorDir,
+} from "./fixtures/builtin-core.mjs";
+
+const vaultIt = it.skipIf(!isInstalledPackageAvailable("@gyoungwe/pi-core") || !knowledgeVendorAvailable);
 
 /** Per-test resources: temp root, backend, plugin bridge and the offline model. */
 const live = {};
@@ -104,11 +111,7 @@ async function installPackages() {
 		encoding: "utf8",
 	});
 	// The locked knowledge package as the app ships it: bundled, so its own files are all it needs.
-	await cp(
-		resolve(import.meta.dirname, "../../../vendor/plugins/pi-knowledge"),
-		join(prefix, "node_modules/@gyoungwe/pi-knowledge"),
-		{ recursive: true },
-	);
+	await cp(knowledgeVendorDir, join(prefix, "node_modules/@gyoungwe/pi-knowledge"), { recursive: true });
 	return (await discoverInstalledPackages(join(prefix, "node_modules"))).map((item) => {
 		if ("error" in item || !item.runtime) throw new Error(JSON.stringify(item));
 		return { name: `package:${item.packageRoot}`, source: item.runtime, state: "enabled" };
@@ -285,27 +288,35 @@ async function setup() {
 	return { ...paths, errors, prompt, refresh };
 }
 
-it("a note in the Vault the knowledge plugin names completes the managed task's Vault milestone", async () => {
-	const t = await setup();
-	await t.prompt("Keep a summary note in my Vault");
-	await writeFile(join(t.vault, "notes/summary.md"), "# Summary");
-	const milestone = await t.refresh();
-	expect(milestone).toMatchObject({
-		state: "completed",
-		evidence: {
-			rootKind: "vault",
-			path: "notes/summary.md",
-			absolutePath: join(t.vault, "notes/summary.md"),
-		},
-	});
-	expect(t.errors).toEqual([]);
-}, 120000);
+vaultIt(
+	"a note in the Vault the knowledge plugin names completes the managed task's Vault milestone",
+	async () => {
+		const t = await setup();
+		await t.prompt("Keep a summary note in my Vault");
+		await writeFile(join(t.vault, "notes/summary.md"), "# Summary");
+		const milestone = await t.refresh();
+		expect(milestone).toMatchObject({
+			state: "completed",
+			evidence: {
+				rootKind: "vault",
+				path: "notes/summary.md",
+				absolutePath: join(t.vault, "notes/summary.md"),
+			},
+		});
+		expect(t.errors).toEqual([]);
+	},
+	120000,
+);
 
-it("after the Vault is rebound, the note accepted under the old binding is no longer accepted", async () => {
-	const t = await setup();
-	await t.prompt("Keep a summary note in my Vault");
-	await writeFile(join(t.vault, "notes/summary.md"), "# Summary");
-	expect((await t.refresh()).state).toBe("completed");
-	await bindVault(t.state, t.vault, 2);
-	expect(await t.refresh()).toMatchObject({ state: "blocked", evidence: { code: "file-unavailable" } });
-}, 120000);
+vaultIt(
+	"after the Vault is rebound, the note accepted under the old binding is no longer accepted",
+	async () => {
+		const t = await setup();
+		await t.prompt("Keep a summary note in my Vault");
+		await writeFile(join(t.vault, "notes/summary.md"), "# Summary");
+		expect((await t.refresh()).state).toBe("completed");
+		await bindVault(t.state, t.vault, 2);
+		expect(await t.refresh()).toMatchObject({ state: "blocked", evidence: { code: "file-unavailable" } });
+	},
+	120000,
+);

@@ -5,7 +5,6 @@ import {
 	TOOL_MANIFEST_EVENT,
 	TOOL_MANIFEST_REQUEST_EVENT,
 } from "../src/tools/manifest";
-import { sourceArchive } from "./tool-manifest-fixture.mjs";
 
 function eventBus() {
 	const listeners = new Map();
@@ -21,8 +20,10 @@ function eventBus() {
 	};
 }
 
-function pi(events) {
-	return { events, registerTool() {}, on() {} };
+function registerSyntheticTool(events, name, meta) {
+	const publish = () => events.emit(TOOL_MANIFEST_EVENT, { version: 1, name, meta });
+	publish();
+	events.on(TOOL_MANIFEST_REQUEST_EVENT, publish);
 }
 
 describe("tool manifest pi.events bridge", () => {
@@ -31,8 +32,8 @@ describe("tool manifest pi.events bridge", () => {
 		const seen = [];
 		events.on(TOOL_MANIFEST_EVENT, (payload) => seen.push(payload));
 		bindToolManifestEvents(events);
-		const name = "research_archive_source";
-		sourceArchive(pi(events));
+		const name = "synthetic_archive_source";
+		registerSyntheticTool(events, name, { capabilities: ["research"] });
 
 		expect(seen).toEqual(
 			expect.arrayContaining([
@@ -48,8 +49,8 @@ describe("tool manifest pi.events bridge", () => {
 
 	it("replays declarations when the host collector is attached after extension load", () => {
 		const events = eventBus();
-		const name = "research_archive_source";
-		sourceArchive(pi(events));
+		const name = "synthetic_replay_tool";
+		registerSyntheticTool(events, name, { capabilities: ["research"] });
 
 		const replayed = [];
 		events.on(TOOL_MANIFEST_EVENT, (payload) => replayed.push(payload));
@@ -66,8 +67,8 @@ describe("tool manifest pi.events bridge", () => {
 		second.on(TOOL_MANIFEST_EVENT, (payload) => secondEvents.push(payload));
 		bindToolManifestEvents(first);
 		bindToolManifestEvents(second);
-		const name = "research_archive_source";
-		sourceArchive(pi(first));
+		const name = "synthetic_isolated_tool";
+		registerSyntheticTool(first, name, { capabilities: ["research"] });
 		second.emit(TOOL_MANIFEST_EVENT, { version: 2, name: `${name}_old`, meta: { readOnly: false } });
 
 		expect(secondEvents).toEqual([{ version: 2, name: `${name}_old`, meta: { readOnly: false } }]);

@@ -10,7 +10,6 @@ import {
 	sampleSheetSchemaHash,
 } from "@drone/compute";
 import type { ComputeAnalysisPlan, ComputeSampleSheet } from "@drone/shared";
-import { AnalysisAdapterRegistry, AssemblyAdapter } from "@gyoungwe/pi-analysis/host";
 import type { AnalysisAdapter } from "@gyoungwe/plugin-api";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SkillVisibility } from "../src/capabilities/resource-loader";
@@ -19,6 +18,10 @@ import { JsonStore } from "../src/json-store";
 import { AnalysisOrchestrationService, emptyAnalysisLedger } from "../src/services/analysis-orchestration";
 import { AnalysisTaskController } from "../src/services/analysis-task-controller";
 import type { ComputePreflightJobSpec } from "../src/services/compute-preflight";
+import {
+	SyntheticAnalysisAdapterRegistry as AnalysisAdapterRegistry,
+	SyntheticAssemblyAdapter as AssemblyAdapter,
+} from "./analysis-adapter-fixture";
 
 const roots: string[] = [];
 afterEach(async () => {

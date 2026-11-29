@@ -17,6 +17,9 @@ import { PluginRuntimeBridge } from "../src/plugins/coordinator";
 import { PluginCredentialStore } from "../src/plugins/plugin-credentials";
 import { consentForSource } from "../src/plugins/policy-consent";
 import { createProcessPluginRuntime } from "../src/plugins/process-runtime";
+import { researchPluginAvailable, researchPluginDir } from "./fixtures/builtin-core.mjs";
+
+const researchIt = it.skipIf(!researchPluginAvailable);
 
 const live = {};
 afterEach(async () => {
@@ -41,11 +44,7 @@ const SERVER_ID = "TESTSERVER1";
 
 async function installResearch() {
 	const nodeModules = join(live.root, "builtin", "node_modules");
-	await cp(
-		resolve(import.meta.dirname, "../../desktop/plugin-packages/node_modules/@gyoungwe/pi-research"),
-		join(nodeModules, "@gyoungwe", "pi-research"),
-		{ recursive: true },
-	);
+	await cp(researchPluginDir, join(nodeModules, "@gyoungwe", "pi-research"), { recursive: true });
 	return (await discoverInstalledPackages(nodeModules)).map((item) => {
 		if ("error" in item || !item.runtime) throw new Error(JSON.stringify(item));
 		// The user approved the package's policy at install, so the host's Zotero key may stand in.
@@ -224,72 +223,90 @@ async function setup(allowWrite = true) {
 
 const web = (received) => received.filter((r) => r.request.includes(" api.zotero.org/"));
 
-it("the research package files an item through the Web API with the key the host attaches", async () => {
-	const t = await setup();
-	await t.save();
-	await t.run();
-	expect(t.errors).toEqual([]);
-	expect(t.result()?.details).toMatchObject({
-		channel: "web",
-		zoteroKey: ITEM,
-		changes: { addCollection: { key: COLLECTION, httpStatus: 204, error: null, verified: true } },
-		readBack: { collections: [COLLECTION] },
-	});
-	expect(web(t.zotero.received).map((r) => r.request)).toEqual([
-		"GET api.zotero.org/keys/current",
-		`GET api.zotero.org/users/42/items/${ITEM}`,
-		"GET api.zotero.org/users/42/collections",
-		`PATCH api.zotero.org/users/42/items/${ITEM}`,
-		`GET api.zotero.org/users/42/items/${ITEM}`,
-		`GET api.zotero.org/users/42/items/${ITEM}/children`,
-	]);
-	// Every request carries the saved key, never the plugin's stand-in; the key itself stays with the host.
-	expect(web(t.zotero.received).every((r) => r.key === SECRET)).toBe(true);
-	expect(t.zotero.received.some((r) => r.request.includes("/api/"))).toBe(false);
-	expect(t.dialogs.filter((d) => d === "capability:network.write")).toHaveLength(1);
-	expect(t.transcript()).not.toContain(SECRET);
-}, 120000);
+researchIt(
+	"the research package files an item through the Web API with the key the host attaches",
+	async () => {
+		const t = await setup();
+		await t.save();
+		await t.run();
+		expect(t.errors).toEqual([]);
+		expect(t.result()?.details).toMatchObject({
+			channel: "web",
+			zoteroKey: ITEM,
+			changes: { addCollection: { key: COLLECTION, httpStatus: 204, error: null, verified: true } },
+			readBack: { collections: [COLLECTION] },
+		});
+		expect(web(t.zotero.received).map((r) => r.request)).toEqual([
+			"GET api.zotero.org/keys/current",
+			`GET api.zotero.org/users/42/items/${ITEM}`,
+			"GET api.zotero.org/users/42/collections",
+			`PATCH api.zotero.org/users/42/items/${ITEM}`,
+			`GET api.zotero.org/users/42/items/${ITEM}`,
+			`GET api.zotero.org/users/42/items/${ITEM}/children`,
+		]);
+		// Every request carries the saved key, never the plugin's stand-in; the key itself stays with the host.
+		expect(web(t.zotero.received).every((r) => r.key === SECRET)).toBe(true);
+		expect(t.zotero.received.some((r) => r.request.includes("/api/"))).toBe(false);
+		expect(t.dialogs.filter((d) => d === "capability:network.write")).toHaveLength(1);
+		expect(t.transcript()).not.toContain(SECRET);
+	},
+	120000,
+);
 
-it("without a saved key the update is blocked and nothing reaches the Web API", async () => {
-	const t = await setup();
-	await t.run();
-	expect(t.errors).toEqual([]);
-	expect(t.result()?.details).toMatchObject({ status: "blocked", channel: "web" });
-	expect(web(t.zotero.received)).toEqual([]);
-	expect(t.zotero.received.filter((r) => r.request.startsWith("PATCH"))).toEqual([]);
-	expect(t.dialogs).not.toContain("capability:network.write");
-}, 120000);
+researchIt(
+	"without a saved key the update is blocked and nothing reaches the Web API",
+	async () => {
+		const t = await setup();
+		await t.run();
+		expect(t.errors).toEqual([]);
+		expect(t.result()?.details).toMatchObject({ status: "blocked", channel: "web" });
+		expect(web(t.zotero.received)).toEqual([]);
+		expect(t.zotero.received.filter((r) => r.request.startsWith("PATCH"))).toEqual([]);
+		expect(t.dialogs).not.toContain("capability:network.write");
+	},
+	120000,
+);
 
-it("a declined managed update returns a cancelled receipt and writes nothing", async () => {
-	const t = await setup(false);
-	await t.save();
-	await t.run();
-	expect(t.errors).toEqual([]);
-	expect(t.result()?.isError).toBeFalsy();
-	expect(t.result()?.details).toMatchObject({ status: "cancelled", reason: "user-declined" });
-	expect(t.zotero.received.filter((r) => r.request.startsWith("PATCH"))).toEqual([]);
-	expect(t.dialogs.filter((d) => d === "capability:network.write")).toHaveLength(1);
-}, 120000);
+researchIt(
+	"a declined managed update returns a cancelled receipt and writes nothing",
+	async () => {
+		const t = await setup(false);
+		await t.save();
+		await t.run();
+		expect(t.errors).toEqual([]);
+		expect(t.result()?.isError).toBeFalsy();
+		expect(t.result()?.details).toMatchObject({ status: "cancelled", reason: "user-declined" });
+		expect(t.zotero.received.filter((r) => r.request.startsWith("PATCH"))).toEqual([]);
+		expect(t.dialogs.filter((d) => d === "capability:network.write")).toHaveLength(1);
+	},
+	120000,
+);
 
-it("the research package files an item through Zotero 10's local API with the key Settings authorized", async () => {
-	const t = await setup();
-	vi.stubEnv("ZOTERO_LOCAL_API_KEY", LOCAL_SECRET);
-	vi.stubEnv("ZOTERO_LOCAL_SERVER_ID", SERVER_ID);
-	await t.run();
-	expect(t.errors).toEqual([]);
-	expect(t.result()?.details).toMatchObject({
-		status: "updated",
-		channel: "local",
-		zoteroKey: ITEM,
-		library: { type: "users", id: "0", local: true },
-		changes: { addCollection: { key: COLLECTION, httpStatus: 204, error: null, verified: true } },
-		readBack: { collections: [COLLECTION] },
-	});
-	expect(web(t.zotero.received)).toEqual([]);
-	// Only the write carries the key, filled in by the host; reads and the plugin never see it.
-	const writes = t.zotero.received.filter((r) => r.request.startsWith("PATCH"));
-	expect(writes).toEqual([{ request: `PATCH 127.0.0.1:23119/api/users/0/items/${ITEM}`, key: LOCAL_SECRET }]);
-	expect(t.zotero.received.filter((r) => r.key !== null)).toEqual(writes);
-	expect(t.dialogs.filter((d) => d === "capability:network.write")).toHaveLength(1);
-	expect(t.transcript()).not.toContain(LOCAL_SECRET);
-}, 120000);
+researchIt(
+	"the research package files an item through Zotero 10's local API with the key Settings authorized",
+	async () => {
+		const t = await setup();
+		vi.stubEnv("ZOTERO_LOCAL_API_KEY", LOCAL_SECRET);
+		vi.stubEnv("ZOTERO_LOCAL_SERVER_ID", SERVER_ID);
+		await t.run();
+		expect(t.errors).toEqual([]);
+		expect(t.result()?.details).toMatchObject({
+			status: "updated",
+			channel: "local",
+			zoteroKey: ITEM,
+			library: { type: "users", id: "0", local: true },
+			changes: { addCollection: { key: COLLECTION, httpStatus: 204, error: null, verified: true } },
+			readBack: { collections: [COLLECTION] },
+		});
+		expect(web(t.zotero.received)).toEqual([]);
+		// Only the write carries the key, filled in by the host; reads and the plugin never see it.
+		const writes = t.zotero.received.filter((r) => r.request.startsWith("PATCH"));
+		expect(writes).toEqual([
+			{ request: `PATCH 127.0.0.1:23119/api/users/0/items/${ITEM}`, key: LOCAL_SECRET },
+		]);
+		expect(t.zotero.received.filter((r) => r.key !== null)).toEqual(writes);
+		expect(t.dialogs.filter((d) => d === "capability:network.write")).toHaveLength(1);
+		expect(t.transcript()).not.toContain(LOCAL_SECRET);
+	},
+	120000,
+);

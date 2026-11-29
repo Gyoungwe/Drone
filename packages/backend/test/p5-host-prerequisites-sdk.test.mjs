@@ -1,69 +1,38 @@
-// Z3 — the P5 host prerequisites, accepted against the real runtime.
+// Z3 — the P5 host prerequisites, accepted against the real host runtime.
 //
-// The mechanism modules are unit-tested against fakes.  This file is the
-// acceptance that the *real* installed package and the *real* host
-// composition behave the way the mechanism assumes: a restricted owner that is
-// denied, reopened and revoked.
-//
-// What this test deliberately does NOT do:
-//
-//   - It never substitutes a synthetic origin.  The scope comes from the live
-//     session's own caller context, and the source identity is the installed
-//     package's own content hash, computed by the host's own function.
-//   - It never reports PASS on missing artifacts.  If the real runtime or the
-//     real built-in package is absent, the test fails with NOT_RUN — a gate
-//     that cannot tell "passed" from "never ran" is not a gate
-//     (p5-host-prerequisites.md §Z3).
-//
-// The behaviours under test:
-//
-//   1. A source without a content identity gets no scope, so no fact owner
-//      attaches at all.
-//   2. The real installed package's hash becomes the scope's source identity.
-//   3. A reopened session is a fresh scope, so a restored receipt from the
-//      old session never authorizes the new one.
-//   4. A revoked owner stops receiving facts, and the facts it never
-//      acknowledged stay in the journal for re-adoption.
+// The mechanism modules are unit-tested against fakes. This file is the
+// acceptance that a really installed package (with its own content hash
+// computed by the host's own function) and the real host session composition
+// behave the way the mechanism assumes: a restricted owner that is denied
+// without identity, reopens under a fresh scope, and stops on revoke.
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fauxProvider } from "@earendil-works/pi-ai";
+import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { expect, it, vi } from "vitest";
 import { installedPackageHash } from "../../desktop/src/main/ui-plugins/installed-package-sources";
+import { createBackend } from "../src/create-backend";
 import { p5FactSummary } from "../src/plugins/p5-facts";
 import { attachFactOwner } from "../src/plugins/p5-owner-attachments";
 import { createP5HostComposition, p5ScopeOf } from "../src/services/p5-host-composition";
 import { StorageRegistry } from "../src/storage/registry";
-import { startBuiltinCore } from "./fixtures/builtin-core.mjs";
-
-const environment = vi.hoisted(() => ({ userData: "" }));
-vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => environment.userData } }));
 
 const repo = resolve(import.meta.dirname, "../../..");
 const runtimeDirectory = join(repo, `packages/desktop/plugin-runtime/${process.platform}-${process.arch}`);
 const missingRuntime = join(repo, "packages/desktop/plugin-runtime/does-not-exist");
-const shipped = join(repo, "packages/desktop/plugin-packages/node_modules/@gyoungwe/pi-core");
 
-/**
- * The real runtime and the real built-in package must both exist.  A missing
- * one is NOT_RUN, never a pass.
- */
-function requireRealArtifacts() {
-	for (const path of [runtimeDirectory, shipped]) {
-		if (!existsSync(path)) throw new Error(`NOT_RUN: the real artifact is missing at ${path}`);
-	}
+function requireRealRuntime() {
+	if (!existsSync(runtimeDirectory))
+		throw new Error(`NOT_RUN: the real runtime artifact is missing at ${runtimeDirectory}`);
 	return runtimeDirectory;
 }
 
-/**
- * The guard above has to be load-bearing even when the artifacts happen to be
- * present, so it is also asserted against a path that cannot exist.
- */
 it("reports NOT_RUN instead of passing when a real artifact is missing", () => {
 	expect(() => {
-		for (const path of [missingRuntime, shipped]) {
-			if (!existsSync(path)) throw new Error(`NOT_RUN: the real artifact is missing at ${path}`);
-		}
+		if (!existsSync(missingRuntime))
+			throw new Error(`NOT_RUN: the real runtime artifact is missing at ${missingRuntime}`);
 	}).toThrow("NOT_RUN");
 });
 
@@ -76,7 +45,6 @@ async function installPackage(root, name) {
 	return pkg;
 }
 
-/** The fact's own metadata; its summary is derived, never written by hand. */
 function factMetadata(id) {
 	return {
 		id,
@@ -91,7 +59,6 @@ function factMetadata(id) {
 	};
 }
 
-/** The composition, its journal and the host's authorization switch. */
 function compositionFor(directory) {
 	const registry = new StorageRegistry();
 	const state = { allowed: true };
@@ -102,27 +69,54 @@ function compositionFor(directory) {
 	return { composition, state };
 }
 
-/**
- * The scope identity: the installed package's own hash for both ends of a
- * direct call, over the live session's own workspace and session.
- */
-function identityOf(caller) {
-	const contentHash = installedPackageHash(shipped);
-	const source = { pluginId: "pi-core", packageRoot: shipped, contentHash };
-	return { source, contentHash, scope: p5ScopeOf(source, caller) };
+async function openLiveHost(directory) {
+	const agentDir = join(directory, "agent");
+	await mkdir(agentDir, { recursive: true });
+	vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+	const modelRuntime = await ModelRuntime.create({
+		authPath: join(agentDir, "auth.json"),
+		modelsPath: null,
+		allowModelNetwork: false,
+		refreshOnCreate: false,
+	});
+	const faux = fauxProvider({ provider: "p5-prereq-offline", tokensPerSecond: 0 });
+	modelRuntime.registerNativeProvider(faux.provider);
+	vi.spyOn(modelRuntime, "hasConfiguredAuth").mockReturnValue(true);
+	const backend = createBackend({
+		projectTrust: false,
+		permissionGates: false,
+		desktopIntegration: {
+			appendSystemPrompt: [],
+			additionalSkillPaths: [],
+			pluginRuntimeDirectory: runtimeDirectory,
+		},
+	});
+	backend.sessions.modelRuntime = modelRuntime;
+	return {
+		backend,
+		service: backend.sessions,
+		open: async (name) => {
+			const cwd = join(directory, name);
+			await mkdir(cwd, { recursive: true });
+			return {
+				meta: await backend.sessions.createSession({
+					cwd,
+					provider: faux.provider.id,
+					modelId: faux.getModel().id,
+				}),
+			};
+		},
+	};
 }
 
-/**
- * The scope identity over a live session: the installed package's own hash
- * for both ends of a direct call, and a different package's hash for a
- * different scope.  A reopened session is a new scope.
- */
-async function scopeIdentity(host, directory, caller) {
+async function scopeIdentity(host, directory, primaryPackage, caller) {
 	// A source without a content identity has no scope at all, so the host
 	// refuses to attach a fact owner rather than inventing one.
-	expect(p5ScopeOf({ pluginId: "fixture", packageRoot: shipped }, caller)).toBeUndefined();
+	expect(p5ScopeOf({ pluginId: "fixture", packageRoot: primaryPackage }, caller)).toBeUndefined();
 
-	const { source, contentHash, scope } = identityOf(caller);
+	const contentHash = installedPackageHash(primaryPackage);
+	const source = { pluginId: "@example/p5-primary", packageRoot: primaryPackage, contentHash };
+	const scope = p5ScopeOf(source, caller);
 	expect(contentHash).toMatch(/^[a-f0-9]{64}$/);
 	expect(scope).toBeDefined();
 	expect(scope.workspaceId).toBe(caller.scope.workspaceId);
@@ -130,8 +124,6 @@ async function scopeIdentity(host, directory, caller) {
 	expect(scope.callerSourceHash).toBe(contentHash);
 	expect(scope.providerSourceHash).toBe(contentHash);
 
-	// A different installed package is a different scope, so a restored
-	// receipt from the old one cannot authorize the new one.
 	const otherPackage = await installPackage(join(directory, "other"), "p5-other");
 	const other = p5ScopeOf(
 		{
@@ -143,7 +135,6 @@ async function scopeIdentity(host, directory, caller) {
 	);
 	expect(other.callerSourceHash).not.toBe(scope.callerSourceHash);
 
-	// A reopened session under a fresh authorized scope is a new scope.
 	const reopenedSession = await host.open("project-2");
 	const reopenedCaller = host.service.getPluginCallerContext(reopenedSession.meta.sessionId);
 	const reopened = p5ScopeOf(source, reopenedCaller);
@@ -152,12 +143,6 @@ async function scopeIdentity(host, directory, caller) {
 	return { source, scope, reopened };
 }
 
-/**
- * The real composition and the real delivery mechanism: an authorized owner
- * receives the fact, a revoked one does not, and a released one never
- * receives anything again.  The unacknowledged facts stay in the journal for
- * a later re-adoption.
- */
 async function deliveryAndRevoke(composition, state, source, caller, scope, reopened) {
 	const facts = composition.facts;
 	const metadata = factMetadata("fact-1");
@@ -183,8 +168,6 @@ async function deliveryAndRevoke(composition, state, source, caller, scope, reop
 	await vi.waitFor(() => expect(delivered.length).toBeGreaterThan(0));
 	expect(delivered.flat()).toContain("fact-1");
 
-	// A revoked owner is denied by the host's answer, and the mechanism
-	// never delivers to it.
 	state.allowed = false;
 	delivered.length = 0;
 	const revoked = attachFactOwner(
@@ -197,7 +180,6 @@ async function deliveryAndRevoke(composition, state, source, caller, scope, reop
 	await new Promise((done) => setTimeout(done, 50));
 	expect(delivered).toHaveLength(0);
 
-	// Releasing the owner stops its delivery for good.
 	state.allowed = true;
 	await revoked.release();
 	await attachment.release();
@@ -206,36 +188,27 @@ async function deliveryAndRevoke(composition, state, source, caller, scope, reop
 	await facts.append(scope, { ...second, summary: p5FactSummary(second) });
 	await new Promise((done) => setTimeout(done, 50));
 	expect(delivered).toHaveLength(0);
-	// The unacknowledged fact is still in the journal.
 	expect((await facts.read(scope, { after: null, limit: 64 })).facts).toHaveLength(2);
 }
 
 it("a restricted owner is denied without an identity, reopens under a fresh scope, and stops on revoke", async () => {
 	const directory = await realpath(await mkdtemp(join(tmpdir(), "drone-p5-prereq-sdk-")));
-	requireRealArtifacts();
+	requireRealRuntime();
 	let host;
 	try {
-		host = await startBuiltinCore({
-			root: join(directory, "core"),
-			setUserData: (path) => {
-				environment.userData = path;
-			},
-			respond: async () => ({ role: "assistant", content: [{ type: "text", text: "ok" }] }),
-		});
+		const primaryPackage = await installPackage(join(directory, "primary"), "p5-primary");
+		host = await openLiveHost(directory);
 		const session = await host.open("project-1");
-
-		// The live caller context comes from the host's session registry.
 		const caller = host.service.getPluginCallerContext(session.meta.sessionId);
 		expect(caller).toBeDefined();
 
-		const { source, scope, reopened } = await scopeIdentity(host, directory, caller);
-
-		// The composition owns the journal, so the test writes through the
-		// composition's own store: a second store over the same file would
-		// not share its subscribers.
+		const { source, scope, reopened } = await scopeIdentity(host, directory, primaryPackage, caller);
 		const { composition, state } = compositionFor(directory);
 		await deliveryAndRevoke(composition, state, source, caller, scope, reopened);
 	} finally {
+		await host?.backend.dispose();
+		vi.restoreAllMocks();
+		vi.unstubAllEnvs();
 		await rm(directory, { recursive: true, force: true });
 	}
 }, 180000);

@@ -16,6 +16,9 @@ import { discoverInstalledPackages } from "../../desktop/src/main/ui-plugins/ins
 import { createBackend } from "../src/create-backend";
 import { PluginRuntimeBridge } from "../src/plugins/coordinator";
 import { createProcessPluginRuntime } from "../src/plugins/process-runtime";
+import { isInstalledPackageAvailable } from "./fixtures/builtin-core.mjs";
+
+const coreIt = it.skipIf(!isInstalledPackageAvailable("@gyoungwe/pi-core"));
 
 /** Per-test resources: temp root, backend and plugin bridge. */
 const live = {};
@@ -247,55 +250,63 @@ async function setup() {
 	};
 }
 
-it("the task keeps the host checkpoint, and authorizing it from the panel records the decision", async () => {
-	const t = await setup();
-	t.session.sessionManager.appendCustomEntry("drone-capability-checkpoint-v1", {
-		capabilities: ["literature"],
-	});
-	t.grants.allow = false;
-	await t.prompt("Summarize data.txt");
-	// Declining the authorization records nothing.
-	expect(t.decisions).toEqual([]);
-	const before = await t.view();
-	const task = before.tasks[0];
-	expect(task.capabilities).toEqual(["literature"]);
-	t.grants.allow = true;
-	await t.panel({ action: "authorize-task", taskId: task.id, revision: before.revision });
-	expect(t.decisions).toEqual([
-		{
-			id: `@fixture/tasks:task-authorization:${task.id}:${before.revision}`,
-			kind: "task-authorization",
-			summary: "One summary of data.txt",
-			basis: [`task:${task.id}`, `revision:${before.revision}`],
-			at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
-			projectId: t.cwd,
-		},
-	]);
-	// The decision record raises no dialog of its own: activation, then the two authorization requests.
-	expect(t.grants.dialogs).toEqual([
-		undefined,
-		"capability:task.grant.request",
-		"capability:task.grant.request",
-	]);
-	expect(t.errors).toEqual([]);
-}, 120000);
+coreIt(
+	"the task keeps the host checkpoint, and authorizing it from the panel records the decision",
+	async () => {
+		const t = await setup();
+		t.session.sessionManager.appendCustomEntry("drone-capability-checkpoint-v1", {
+			capabilities: ["literature"],
+		});
+		t.grants.allow = false;
+		await t.prompt("Summarize data.txt");
+		// Declining the authorization records nothing.
+		expect(t.decisions).toEqual([]);
+		const before = await t.view();
+		const task = before.tasks[0];
+		expect(task.capabilities).toEqual(["literature"]);
+		t.grants.allow = true;
+		await t.panel({ action: "authorize-task", taskId: task.id, revision: before.revision });
+		expect(t.decisions).toEqual([
+			{
+				id: `@fixture/tasks:task-authorization:${task.id}:${before.revision}`,
+				kind: "task-authorization",
+				summary: "One summary of data.txt",
+				basis: [`task:${task.id}`, `revision:${before.revision}`],
+				at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+				projectId: t.cwd,
+			},
+		]);
+		// The decision record raises no dialog of its own: activation, then the two authorization requests.
+		expect(t.grants.dialogs).toEqual([
+			undefined,
+			"capability:task.grant.request",
+			"capability:task.grant.request",
+		]);
+		expect(t.errors).toEqual([]);
+	},
+	120000,
+);
 
-it("a context eviction the session reports makes the task's read window recoverable", async () => {
-	const t = await setup();
-	live.read = true;
-	await t.prompt("Summarize data.txt");
-	// Only a window the host reports evicted is recoverable. Asking before the eviction would fail,
-	// and the host's repeated-failure guard would then block the identical retry, so the eviction
-	// comes first; without it this restore fails (mutation-checked).
-	t.session.resourceLoader.eventBus.emit("drone:context-evicted", {
-		sessionId: t.session.sessionId,
-		toolCallIds: ["read-1"],
-	});
-	await new Promise((done) => setTimeout(done, 300));
-	live.restore = true;
-	await t.prompt("Restore the read window");
-	const result = t.session.messages.findLast((m) => m.toolName === "task_evidence_restore");
-	expect(result.isError).toBe(false);
-	expect(JSON.parse(textOf(result))).toMatchObject({ status: "restored", path: "data.txt", text: "two" });
-	expect(t.errors).toEqual([]);
-}, 120000);
+coreIt(
+	"a context eviction the session reports makes the task's read window recoverable",
+	async () => {
+		const t = await setup();
+		live.read = true;
+		await t.prompt("Summarize data.txt");
+		// Only a window the host reports evicted is recoverable. Asking before the eviction would fail,
+		// and the host's repeated-failure guard would then block the identical retry, so the eviction
+		// comes first; without it this restore fails (mutation-checked).
+		t.session.resourceLoader.eventBus.emit("drone:context-evicted", {
+			sessionId: t.session.sessionId,
+			toolCallIds: ["read-1"],
+		});
+		await new Promise((done) => setTimeout(done, 300));
+		live.restore = true;
+		await t.prompt("Restore the read window");
+		const result = t.session.messages.findLast((m) => m.toolName === "task_evidence_restore");
+		expect(result.isError).toBe(false);
+		expect(JSON.parse(textOf(result))).toMatchObject({ status: "restored", path: "data.txt", text: "two" });
+		expect(t.errors).toEqual([]);
+	},
+	120000,
+);

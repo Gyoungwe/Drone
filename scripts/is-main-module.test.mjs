@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import process from "node:process";
@@ -95,7 +103,8 @@ test("scripts decide whether they are main through the helper", () => {
 	const scripts = execFileSync("git", ["ls-files", "scripts"], { cwd: ROOT, encoding: "utf8" })
 		.split("\n")
 		.filter((file) => /\.[cm]?js$/.test(file) && !/\.test\.[cm]?js$/.test(file))
-		.filter((file) => !file.endsWith("/is-main-module.mjs"));
+		.filter((file) => !file.endsWith("/is-main-module.mjs"))
+		.filter((file) => existsSync(join(ROOT, file)));
 	assert.deepEqual(
 		scripts.filter((file) => /process\.argv\[1\]/.test(readFileSync(join(ROOT, file), "utf8"))),
 		[],

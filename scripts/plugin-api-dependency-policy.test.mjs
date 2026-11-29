@@ -5,6 +5,8 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { gzipSync } from "node:zlib";
+import { verifyPackageTarball } from "./fetch-plugins-release.mjs";
 import { checkPluginDependency } from "./plugin-api-dependency-policy.mjs";
 
 const candidate = "vendor/gyoungwe-plugin-api-2.0.0-deadbeef.tgz";
@@ -327,4 +329,47 @@ test("rejects another package disguised as the private API artifact", async () =
 		);
 	}
 	assert.throws(() => checkPluginDependency(`file:${candidate}`, location), /package identity/u);
+});
+
+function tarEntry(path, content, type = "0", link = "") {
+	const bytes = Buffer.from(content);
+	const header = Buffer.alloc(512);
+	header.write(path, 0, 100);
+	header.write("0000644\0", 100);
+	header.write("0000000\0", 108);
+	header.write("0000000\0", 116);
+	header.write(`${bytes.length.toString(8).padStart(11, "0")}\0`, 124);
+	header.write("00000000000\0", 136);
+	header.fill(32, 148, 156);
+	header.write(type, 156);
+	header.write(link, 157, 100);
+	header.write("ustar\0", 257);
+	header.write("00", 263);
+	const sum = header.reduce((total, byte) => total + byte, 0);
+	header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148);
+	return [header, bytes, Buffer.alloc((512 - (bytes.length % 512)) % 512)];
+}
+
+function packageTarball(...entries) {
+	return gzipSync(
+		Buffer.concat([
+			...tarEntry("package/package.json", JSON.stringify({ name: apiName, version: "2.0.0" })),
+			...entries.flatMap((entry) => tarEntry(...entry)),
+			Buffer.alloc(1024),
+		]),
+	);
+}
+
+test("verified tarballs reject a different identity, traversal, absolute paths and links", () => {
+	const identity = { name: apiName, version: "2.0.0" };
+	assert.doesNotThrow(() => verifyPackageTarball(packageTarball(), identity));
+	assert.throws(() => verifyPackageTarball(packageTarball(), { ...identity, version: "2.0.1" }), /identity/u);
+	for (const entry of [
+		["package/../outside", "bad"],
+		["/outside", "bad"],
+		["package/link", "", "2", "../../outside"],
+		["package/link", "", "1", "../../outside"],
+	]) {
+		assert.throws(() => verifyPackageTarball(packageTarball(entry), identity), /unsafe tar entry/u);
+	}
 });

@@ -119,7 +119,8 @@ it("packages only the two built-in research sources and enforces release preflig
 	expect(config).toContain('from: "resources/research-skills/nature"');
 	expect(config).toContain('from: "resources/research-skills/scientific"');
 	expect(config).not.toContain('from: "resources/research-skills/academic"');
-	expect(config).toContain('beforePack: "../../scripts/verify-research-release.cjs"');
+	expect(config).toContain('beforePack: "../../scripts/verify-desktop-release.cjs"');
+	expect(config).toContain('from: "bundled-preset"');
 	const main = readFileSync(new URL("./index.ts", import.meta.url), "utf8");
 	expect(main).toContain("includeAcademic: false");
 });

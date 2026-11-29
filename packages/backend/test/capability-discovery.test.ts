@@ -5,13 +5,13 @@ import {
 	createCapabilitySourceReceipt,
 	createCapabilityValidationGate,
 } from "@drone/shared";
-import {
-	AnalysisAdapterRegistry,
-	AssemblyAdapter,
-	createAnalysisAdapterRegistry,
-} from "@gyoungwe/pi-analysis/host";
 import { describe, expect, it } from "vitest";
 import { CapabilityDiscoveryService } from "../src";
+import {
+	SyntheticAnalysisAdapterRegistry as AnalysisAdapterRegistry,
+	SyntheticAssemblyAdapter as AssemblyAdapter,
+	createSyntheticAnalysisAdapterRegistry as createAnalysisAdapterRegistry,
+} from "./analysis-adapter-fixture";
 
 const now = "2026-10-12T00:00:00.000Z";
 const caseRef = { kind: "research-case", id: "case-1" };

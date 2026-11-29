@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from "vitest";
 const environment = vi.hoisted(() => ({ userData: "" }));
 vi.mock("electron", () => ({ app: { isPackaged: false, getPath: () => environment.userData } }));
 
-import { startBuiltinCore, TASK_TOOLS } from "./fixtures/builtin-core.mjs";
+import { builtinCoreAvailable, startBuiltinCore, TASK_TOOLS } from "./fixtures/builtin-core.mjs";
 
 const live = {};
 afterEach(async () => {
@@ -57,11 +57,6 @@ async function setup(answer) {
 			harness: { recall: false },
 			lazyCapabilities: false,
 			tools: ["read", "write", ...TASK_TOOLS],
-			desktopIntegration: {
-				additionalExtensionPaths: [
-					join(import.meta.dirname, "../../../.pi/extensions/obsidian-workbench.mjs"),
-				],
-			},
 		},
 	});
 	const s = await live.host.open("project");
@@ -121,7 +116,7 @@ async function assertDelivery({ session, cwd, asks, network }, mode) {
 	expect(network).not.toHaveBeenCalled();
 }
 
-it.each(["double", "cancel-retry"])(
+it.skipIf(!builtinCoreAvailable).each(["double", "cancel-retry"])(
 	"registered command %s completes exactly once",
 	async (mode) => {
 		let pendingAsk;

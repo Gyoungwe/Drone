@@ -10,7 +10,6 @@ import {
 	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
-import { zoteroMcpSpec } from "@gyoungwe/pi-research/host";
 import { describe, expect, it, vi } from "vitest";
 import { McpService } from "../src/mcp/service";
 import type { PermissionGate } from "../src/permissions/gate";
@@ -71,22 +70,31 @@ describe("enabled-state as pi-mcp-adapter 5.1.0 reads Pi's mcp.json", () => {
 		expect(typeof translate("docs", { disabled: false })).toBe("string");
 	});
 
-	it("/zotero-setup's entry uses only translated fields: hidden delete tools, singular library type, off by default", async () => {
+	it("translates command, env, hidden tools, and enabled state without dropping fields", async () => {
 		if (!staged()) return;
 		const translate = await adapterTranslate();
-		const result = translate("zotero", zoteroMcpSpec("C:\\Users\\me\\.local\\bin\\zotero-mcp.exe"));
+		const syntheticSpec = (command: string, options?: { enabled?: boolean }) => ({
+			command,
+			args: ["serve"],
+			env: { SAMPLE_LOCAL: "true", SAMPLE_MODE: "readonly" },
+			enabled: options?.enabled ?? false,
+			toolExposure: {
+				sample_delete_item: "hidden",
+				sample_delete_collection: "hidden",
+			},
+		});
+		const result = translate("sample", syntheticSpec("C:\\Users\\me\\.local\\bin\\sample-mcp.exe"));
 		expect(typeof result).not.toBe("string");
 		const { entry, ignored } = result as Exclude<ReturnType<Translate>, string>;
 		expect(ignored).toEqual([]);
 		expect(entry).toMatchObject({
-			command: "C:\\Users\\me\\.local\\bin\\zotero-mcp.exe",
+			command: "C:\\Users\\me\\.local\\bin\\sample-mcp.exe",
 			args: ["serve"],
-			env: { ZOTERO_LOCAL: "true", ZOTERO_LIBRARY_TYPE: "user", ZOTERO_MCP_TOOLSETS: "none" },
+			env: { SAMPLE_LOCAL: "true", SAMPLE_MODE: "readonly" },
 			disabled: true,
-			requestTimeoutMs: 120_000,
-			excludeTools: ["zotero_delete_item", "zotero_delete_collection", "zotero_delete_annotation"],
+			excludeTools: ["sample_delete_item", "sample_delete_collection"],
 		});
-		const enabled = translate("zotero", zoteroMcpSpec("zotero-mcp", { enabled: true })) as Exclude<
+		const enabled = translate("sample", syntheticSpec("sample-mcp", { enabled: true })) as Exclude<
 			ReturnType<Translate>,
 			string
 		>;

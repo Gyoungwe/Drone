@@ -4,10 +4,50 @@ import type {
 	ReviewerProviderSelection,
 } from "@gyoungwe/plugin-api/knowledge";
 import { describe, expect, it, vi } from "vitest";
-import { defaultKnowledgeCompatibility } from "../../test/knowledge-compat-fixture";
-import { DeliverableReviewerService, isDeliverableWriter } from "./deliverable-reviewer";
+import {
+	type BackgroundReviewerFactory,
+	DeliverableReviewerService,
+	isDeliverableWriter,
+} from "./deliverable-reviewer";
 
 const waitForReview = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+const syntheticReviewerFactory: BackgroundReviewerFactory = (options) => {
+	const findingsBySession = new Map<string, DeliverableReviewFinding[]>();
+	let disposed = false;
+	return {
+		schedule(request) {
+			if (disposed) return;
+			void (async () => {
+				let findings: DeliverableReviewFinding[] = [];
+				if (await options.useModel?.()) {
+					const providers = (await options.getProviders?.()) ?? [];
+					const chosen = providers.find((item) => item.provider !== request.mainProvider) ?? providers[0];
+					if (chosen && options.modelReview) {
+						const selection: ReviewerProviderSelection = {
+							provider: chosen.provider,
+							model: chosen.model,
+							independent: chosen.provider !== request.mainProvider,
+						};
+						findings = [...(await options.modelReview(request.snapshot, selection))];
+					}
+				}
+				if (disposed) return;
+				findingsBySession.set(request.sessionId, findings);
+				options.onResult?.(request.sessionId, { contentHash: "synthetic-hash", findings }, request.trigger);
+			})();
+		},
+		getCached: () => undefined,
+		getFindings: (sessionId) => findingsBySession.get(sessionId) ?? [],
+		clearSession: (sessionId) => {
+			findingsBySession.delete(sessionId);
+		},
+		dispose: () => {
+			disposed = true;
+			findingsBySession.clear();
+		},
+	};
+};
 
 function toolEvent(type: "tool_execution_start" | "tool_execution_end", toolName: string) {
 	return type === "tool_execution_start"
@@ -26,7 +66,7 @@ describe("DeliverableReviewerService", () => {
 		const getCwd = vi.fn(() => undefined);
 		const onResult = vi.fn();
 		const service = new DeliverableReviewerService({
-			reviewerFactory: defaultKnowledgeCompatibility.backgroundReviewer,
+			reviewerFactory: syntheticReviewerFactory,
 			getCwd,
 			onResult,
 		});
@@ -37,10 +77,11 @@ describe("DeliverableReviewerService", () => {
 		expect(onResult).not.toHaveBeenCalled();
 		service.dispose();
 	});
+
 	it("只对白名单写入工具触发，归档/下载类工具不触发", () => {
 		const scheduled: unknown[] = [];
 		const service = new DeliverableReviewerService({
-			reviewerFactory: defaultKnowledgeCompatibility.backgroundReviewer,
+			reviewerFactory: syntheticReviewerFactory,
 			getCwd: () => undefined,
 			onSchedule: (request) => scheduled.push(request),
 			onResult: () => {},
@@ -66,7 +107,7 @@ describe("DeliverableReviewerService", () => {
 			): DeliverableReviewFinding[] => [],
 		);
 		const enabled = new DeliverableReviewerService({
-			reviewerFactory: defaultKnowledgeCompatibility.backgroundReviewer,
+			reviewerFactory: syntheticReviewerFactory,
 			getCwd: () => undefined,
 			getProviders: () => [{ provider: "reviewer", model: "review-model" }],
 			getMainProvider: () => "main",
@@ -93,7 +134,7 @@ describe("DeliverableReviewerService", () => {
 			): DeliverableReviewFinding[] => [],
 		);
 		const disabled = new DeliverableReviewerService({
-			reviewerFactory: defaultKnowledgeCompatibility.backgroundReviewer,
+			reviewerFactory: syntheticReviewerFactory,
 			getCwd: () => undefined,
 			getProviders: () => [{ provider: "reviewer", model: "review-model" }],
 			getMainProvider: () => "main",
