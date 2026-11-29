@@ -22,7 +22,10 @@ export function registerAppLifecycle(app: LifecycleApp, options: LifecycleOption
 				() => {
 					state = "closed";
 					options.log.info("app cleanup complete; requesting final quit");
-					app.quit();
+					// A native quit (SIGTERM, Cmd+Q) drains microtasks inside Electron's
+					// before-quit dispatch. Quitting re-entrantly there is overwritten as
+					// prevented, so the app idles after its window closes; use a new task.
+					setImmediate(() => app.quit());
 				},
 				(error: unknown) => {
 					// Cleanup may already have closed part of the host. Keep activation

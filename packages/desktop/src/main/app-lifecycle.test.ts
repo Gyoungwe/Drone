@@ -3,16 +3,31 @@ import { setImmediate } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import { registerAppLifecycle } from "./app-lifecycle";
 
+/**
+ * Mirrors Electron's Browser::Quit: `is_quitting_` is stored only after the
+ * before-quit dispatch returns, and an open window closes asynchronously before
+ * Browser::OnWindowAllClosed picks will-quit or window-all-closed.
+ */
 class App extends EventEmitter {
-	quit = vi.fn(() => {
+	private quitting = false;
+	quit = vi.fn(() => void this.browserQuit(false));
+	/** SIGTERM / Cmd+Q: the native callback scope drains microtasks before the store. */
+	nativeQuit(): Promise<void> {
+		return this.browserQuit(true);
+	}
+	private async browserQuit(native: boolean): Promise<void> {
+		if (this.quitting) return;
 		let prevented = false;
 		this.emit("before-quit", {
 			preventDefault: () => {
 				prevented = true;
 			},
 		});
-		if (!prevented) this.emit("will-quit");
-	});
+		if (native) await setImmediate();
+		this.quitting = !prevented;
+		if (!this.quitting) return;
+		globalThis.setImmediate(() => this.emit(this.quitting ? "will-quit" : "window-all-closed"));
+	}
 }
 
 function deferred() {
@@ -23,6 +38,14 @@ function deferred() {
 		reject = no;
 	});
 	return { promise, resolve, reject };
+}
+
+/** Resolves once the fake has closed its window and chosen its next event. */
+function quitSettled(app: App): Promise<void> {
+	return new Promise((resolve) => {
+		app.once("will-quit", () => resolve());
+		app.once("window-all-closed", () => resolve());
+	});
 }
 
 function setup(cleanup: () => Promise<void>) {
@@ -51,8 +74,9 @@ describe("Electron app lifecycle", () => {
 		expect(cleanup).toHaveBeenCalledTimes(1);
 		expect(willQuit).not.toHaveBeenCalled();
 		expect(createWindow).toHaveBeenCalledTimes(1);
+		const settled = quitSettled(app);
 		pending.resolve();
-		await setImmediate();
+		await settled;
 		expect(app.quit).toHaveBeenCalledTimes(3);
 		expect(willQuit).toHaveBeenCalledTimes(1);
 		app.emit("activate");
@@ -87,11 +111,30 @@ describe("Electron app lifecycle", () => {
 			await setImmediate();
 			expect(cleanup).toHaveBeenCalledTimes(2);
 			expect(willQuit).not.toHaveBeenCalled();
+			const settled = quitSettled(app);
 			next.resolve();
-			await setImmediate();
+			await settled;
 			expect(willQuit).toHaveBeenCalledTimes(1);
 			app.emit("activate");
 			expect(createWindow).not.toHaveBeenCalled();
 		},
 	);
+});
+
+describe("Electron native quit", () => {
+	it("reaches will-quit when a native quit's cleanup settles inside the before-quit dispatch", async () => {
+		const cleanup = vi.fn(() => Promise.resolve());
+		const { app, log } = setup(cleanup);
+		const willQuit = vi.fn();
+		const allClosed = vi.fn();
+		app.on("will-quit", willQuit);
+		app.on("window-all-closed", allClosed);
+		const settled = quitSettled(app);
+		await app.nativeQuit();
+		await settled;
+		expect(cleanup).toHaveBeenCalledTimes(1);
+		expect(allClosed).not.toHaveBeenCalled();
+		expect(willQuit).toHaveBeenCalledTimes(1);
+		expect(log.info).toHaveBeenCalledWith("app will-quit", { state: "closed" });
+	});
 });

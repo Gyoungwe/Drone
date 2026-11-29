@@ -2,6 +2,8 @@ import { join } from "node:path";
 import {
 	createP5FactStore,
 	createP5ReceiptStore,
+	P5_FACT_STORAGE,
+	P5_RECEIPT_STORAGE,
 	type PluginCapabilityContext,
 	type PluginCapabilityHandler,
 	type PluginRuntimeCapabilitiesProvider,
@@ -40,16 +42,22 @@ export function requireSession(
 	return selected;
 }
 
-/** Profile path, host inventory and live session resolver are host inputs; pass a canonical installed source per provider. */
+/**
+ * The host's storage ledger owns both store paths (agentDir in the desktop). The
+ * profile path is used only when the host registered nothing, so a store never
+ * gets a second, competing path. Pass a canonical installed source per provider.
+ */
 export function createP5RuntimeCapabilities(
 	options: P5RuntimeOptions,
 ): (source: PluginRuntimeSource) => PluginRuntimeCapabilitiesProvider {
+	const ledgerPath = (id: string, file: string) =>
+		options.storageRegistry.get(id)?.path ?? join(options.userDataDir, file);
 	const receipts = createP5ReceiptStore({
-		path: join(options.userDataDir, "p5-receipts.json"),
+		path: ledgerPath(P5_RECEIPT_STORAGE.id, "p5-receipts.json"),
 		registry: options.storageRegistry,
 	});
 	const facts = createP5FactStore({
-		path: join(options.userDataDir, "p5-facts.json"),
+		path: ledgerPath(P5_FACT_STORAGE.id, "p5-facts.json"),
 		registry: options.storageRegistry,
 	});
 	return (source) => (activation) => {
