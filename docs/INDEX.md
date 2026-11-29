@@ -187,9 +187,7 @@ Paper2Agent 生成的 MCP 服务器接入方式和证据边界见 [paper2agent.m
 
 主机页的 SSH 配置发现、主机选择器和科研计算卡片设计见 [host-picker-ui-plan.md](host-picker-ui-plan.md)；实现位于 `packages/desktop/src/main/ssh-config.ts`、`packages/shared/src/host-api/compute.ts` 和 `packages/desktop/src/renderer/src/components/panel/ComputePane.tsx`。
 
-`.pi/tsconfig.json` 对生成的 `.pi/extensions/*.mjs` 保持可检查的资源边界；知识、任务、研究运行时由领域包 TypeScript 源码和 checked-in package-owned artifacts 负责，根 `npm run typecheck` 会串接 `npm run check:pi`。`.pi/lib` 兼容树已删除。
-
-`.pi/skills/research-workflow/SKILL.md` 是常驻索引（AGENTS.md 红线 5 要求 ≤3 KiB），只保留「Always in force」的硬规则，其余细则按需拆分到 `.pi/skills/research-workflow/references/*.md`，索引逐条链接并注明「read this when …」。子卡与索引一起随 skill 目录打包；`packages/backend/test/research-skill-index.test.ts` 钉住索引体积、frontmatter 不变、子卡全链接和安全概念不丢。
+P6 Wave C2 + Wave D 零领域宿主终结（T636）：已退役 `packages/extensions/`、`.pi/{extensions,skills,settings.json,tsconfig.json}`、`packages/desktop/src/main/research-bundle.ts`、`scripts/verify-research-release.cjs` 与所有锁定领域包依赖；`plugins.lock.json` 清空（`D-P6-2`），`node scripts/check-zero-domain.mjs` 全部 8 项为 `0`（`status: "ZERO"`）；打包前置检查切换至中性 `scripts/verify-desktop-release.cjs`（支持可选 `bundled-preset`），CI 新增 `zero-domain` job 并在干净 0 插件检出下验证 `packages/backend/test/zero-domain-host-sdk.test.ts` 一轮对话与干净退出。
 
 只读复用既有文献模式下，宿主放行 `read` 读取技能索引与子卡：`packages/backend/src/capabilities/skill-frontmatter.ts` 的 `isSkillResourcePath` 只承认 `skills/<name>/SKILL.md` 与 `skills/<name>/references/*.md`，拒绝 `..` 逃逸、绝对路径、`~` 展开、`@` 前缀、Windows 盘符、嵌套子目录和非 Markdown 文件。`packages/backend/test/capability-runtime.test.ts` 的放行与拒绝断言各成对存在，`makeLoader`/`makeSession` 夹具移到 `packages/backend/test/capability-runtime-fixture.ts`。
 
@@ -253,18 +251,15 @@ Windows PowerShell 调试桌面 dev：在 `packages/desktop` 中运行 `npx elec
 
 ## 总览
 
-npm workspaces monorepo，9 个 workspace 包；知识、原生研究与完整知识 UI 的源码归外部插件仓库：
+npm workspaces monorepo，6 个宿主 workspace 包（`shared` / `plugin-api` / `backend` / `compute` / `inquiry` / `desktop`）；领域插件包与扩展源码均归外部插件仓库 `drone-plugins`：
 
 ```
 packages/
 ├── shared/     IPC 契约层（纯类型 + 通道常量，三方共享）
 ├── plugin-api/ 插件公开合同（HostPort、能力协商、结果/回执、analysis 与知识 UI 合同）
 ├── backend/    纯 Node；pi SDK 适配层
-├── research/   文献回执与来源交付合约（TS 包，迁移中）
 ├── compute/    远程计算与声明式工作流领域包（TS 包，B3 垂直切片）
 ├── inquiry/    研究状态层领域包（TS 包，B5a 五本账与工作区合同）
-├── discovery/  研究发现领域包（TS 包，B5d–B5f 内核、批评、多路径与评测）
-├── extensions/ 扩展入口的构建源（迁移中）
 └── desktop/    Electron 应用（main / preload / renderer）
 ```
 
@@ -274,14 +269,13 @@ packages/
 | Desktop SDK live 基线 | 同一脚本用 `--mode live-sdk --provider ... --model ... --thinking off --base-url http://127.0.0.1:<port>/v1`；只允许本机网关，`DRONE_BASELINE_API_KEY` 仅在运行时提供。 |
 | `scripts/check-lint-baseline.mjs` / `check-structure.mjs` | `npm run lint` 的棘轮检查：`any`、非空断言、空块、超 60 行函数，以及超 400 行文件、非 Error 继承、模块级 `let`；基线在 `scripts/fixtures/{lint,structure}-baseline.json`，只降不升（`--update` 只记录下降，遇上升或新条目列出并失败；已有代码原样搬动时用 `--update --allow-moves`，须在 PR 描述里说明） |
 | `scripts/check-architecture.mjs` | `npm run check:arch` 的分层规则棘轮检查；基线在 `scripts/fixtures/architecture-baseline.json`，只减不增（`--update-baseline` 只移除已修复条目，遇新违规列出并失败；已有代码原样搬动时用 `--update-baseline --allow-moves`，须在 PR 描述里说明） |
-| `scripts/check-zero-domain.mjs` | `npm run check:arch` 的 P6 零领域棘轮；按类别记录宿主领域耦合，`--update` 只缩减 `scripts/fixtures/zero-domain-baseline.json`，有新增则失败且不写入；`ZERO` 只表示静态清单为空。宿主源文件的 import 监视**全部**第一方包（`pi-*`、`desktop-ui-pack`、`research-suite`），IPC 通道监视 `researchSkills:` 等以 `research` 之外的前缀出现的领域通道 |。`hostCatalogEntries` 类别监视 `packages/shared/resources/first-party-packages.json`：清单搬进数据后耦合不会消失，只是不再以字面量散落在代码里，新增一个包同样要让棘轮失败（T635 起该清单为空，计数 0） |
+| `scripts/check-zero-domain.mjs` | `npm run check:arch` 的 P6 零领域棘轮；按类别记录宿主领域耦合，`--update` 只缩减 `scripts/fixtures/zero-domain-baseline.json`，有新增则失败且不写入；T636 起全部 8 项计数为 `0`（`status: "ZERO"`），CI `zero-domain` job 显式校验该状态并跑 `packages/backend/test/zero-domain-host-sdk.test.ts` 一轮零插件聊天冒烟 |
+| `scripts/verify-desktop-release.cjs` | `electron-builder.yml` 的中性 `beforePack` 钩子：stage `plugin-runtime`、校验 `pi-packages`、就绪可选 `packages/desktop/bundled-preset`（若设置 `DRONE_PRESET_MANIFEST` 则校验）、校验 `research-skills/{nature,scientific}` |
 | `scripts/stage-preset.mjs` | 离线预设舞台：读一份 JSON manifest + 本地 `npm pack` tarball，校验 `package/package.json` 的 name/version、可选 SHA-256 与 tar 路径/类型，生成 `packages/desktop/bundled-preset/`（`preset.json` + 归档，已 gitignore）；`--check` 只校验既有输出不写入。不登记根 `scripts`，不点名任何包 |
 | `scripts/check-bloat.mjs` | 双仓独立运行的防膨胀棘轮：旧路径禁增、新源码/文档/Skill 体积、生成物及纯瘦身净减；参见 [drone-slimming](../.agents/skills/drone-slimming/SKILL.md) |
 | `.githooks/pre-commit` + `scripts/check-staged.mjs` | 防膨胀检查读取暂存区；保留生成物混提、skip、测试超时和结构检查；`prepare` 设置 `core.hooksPath` |
 | `scripts/is-main-module.mjs` | 脚本判断“自己是否被直接运行”的唯一入口，按真实路径比较；`is-main-module.test.mjs` 经符号链接实际运行检查脚本，并禁止脚本再自己比较 `process.argv[1]` |
 | `.claude/hooks/stop-check.mjs` | Claude Code Stop hook：先跑含未跟踪文件的防膨胀检查，再跑差异 Biome、结构检查和 workspace typecheck |
-| `scripts/build-extensions.mjs` | 将 `packages/extensions/src/*.ts` 打包到 `.pi/extensions/*.mjs`（默认保护已有产物，并写入 `.build-manifest.json` 记录源/产物哈希） |
-| `scripts/check-native-pi.mjs` | 静态扫描一方工具注册，按 fixture 映射原生 Pi 可用性、源码位置和目标插件包（不读取生成的 `.pi` 产物） |
 | `scripts/smoke-backend.mts` | 真实 SDK 冒烟（需 `AI_OPS_API_KEY`） |
 | `scripts/smoke-error-events.mts` | 报错系统冒烟：本地 HTTP 伪造 provider（401/429）驱动 SessionService，零凭证离线 |
 | `scripts/smoke-subagent.mts` | subagent 冒烟 |
@@ -409,11 +403,9 @@ B7 的数据集、样本表、分析计划、功效/MDE、公共数据校验和�
 `@drone/discovery` 已删除；内核、探索、批评、多路径和评测的领域实现由 `@gyoungwe/pi-discovery` 拥有。宿主保留执行与持久化端口，未装配插件时不回退到旧实现。评测数据与外部缺口说明见 [research-evaluation.md](research-evaluation.md)。
 
 
-## packages/extensions — Pi 扩展适配层（迁移中）
+## packages/extensions — 已退役（P6 Wave C2，T636）
 
-`src/*.ts` 是可打包的扩展入口：当前 generated entries 包括 `institutional-access`、`knowledge-extension`、`research-loop`、`research-wikiloop`、`research-wikiskill`、`subagent-research`、`workspace-config`；`scripts/build-extensions.mjs` 将它们生成到 `.pi/extensions/`。上述扩展均由源码重新生成；`check:extensions --strict` 校验 12 个生成入口及传递依赖的源/产物哈希，不把研究兼容产物排除在漂移检查之外。
-
-`src/internal/research-summary-review.ts` 使用当前真实 SDK 模型、隔离 packet 与既有研究 validator 审阅摘要；`summary-write-transaction.ts` 负责批准文件的写后回读与乐观 CAS 回滚。`research-loop.ts` 消费已安装 research delivery handle，`workspace-config.ts` 只提供迁移期本地 FS writer，不能用手写 metadata 代替正式回执。
+`packages/extensions/**`、`.pi/extensions/**`、`.pi/skills/**` 与 `packages/desktop/src/main/research-bundle.ts` 已全部退役删除，相关领域能力均由外部 `drone-plugins` 插件包通过受管运行时或可选随包预设提供。
 
 ## 外部 `pi-knowledge` 包 — 原生 Pi 知识插件（PR-3 / PR-4）
 
@@ -558,7 +550,7 @@ src/
 | `src/main/fix-path.ts` | GUI 启动 PATH 修复：Finder/Dock 启动 PATH 无 Homebrew，spawn npm 会 ENOENT；同步追加常见 bin 目录 + 异步 `$SHELL -ilc` 合并（须在 spawn 任何子进程前 import） |
 | `src/main/pi-package-dir.ts` | 打包态 `PI_PACKAGE_DIR = resources/pi-package`（SDK `getPackageDir()` 最优先读它，不缓存）：pi 官方 docs/examples 经 extraResources 装入 |
 | `src/main/preset-installer.ts` | `D-P6-1=A` 随包可卸载预设首启安装器：打包态读 `resources/bundled-preset/preset.json`，开发态只认 `DRONE_BUNDLED_PRESET_DIR`，缺失即静默 no-op。全部归档先在内存校验（纯文件名、`O_NOFOLLOW`、SHA-256、tar 校验和/体积、拒绝 `..`/绝对路径/链接与 pax、`package.json` 身份）再写入；包与自带 `plugin.manifest.json` 或 `bundleDependencies` 子包平铺装到 `<agentDir>/npm/node_modules`，不覆盖用户同名包，按 `PackageAdmin` 格式登记 `settings.json` 与 `npm/package.json`。`<userData>/preset-install.json` 记录过的 presetId 永不重装（卸载与升级后均不复活）；`index.ts` 在插件发现前调用，失败只记日志 |
-| `src/main/mcp-runtime.ts` | `resolveBundledMcpRuntime`：直接从 `pi-packages/node_modules/pi-mcp-adapter/package.json` 解析 MCP 运行时扩展入口（固定期望版本 `BUNDLED_MCP_RUNTIME`，与 `pi-packages/package.json` 由测试对齐；拒绝 `..`），缺失/版本不符只告警，不读 `.pi/extensions/workbench-manifest.json`；`research-bundle.ts` 复用它 |
+| `src/main/mcp-runtime.ts` | `resolveBundledMcpRuntime`：直接从 `pi-packages/node_modules/pi-mcp-adapter/package.json` 解析 MCP 运行时扩展入口（固定期望版本 `BUNDLED_MCP_RUNTIME`，与 `pi-packages/package.json` 由测试对齐；拒绝 `..`），缺失/版本不符只告警 |
 | `src/main/dev-agent-dir.ts` | dev/预览态数据隔离：userData 重定向 `*-dev` 后缀 + `PI_CODING_AGENT_DIR = ~/.pi/agent-dev` + 五配置一次性种子拷贝（正式目录零写入） |
 | `src/main/daily.ts` | 日常空间工作台目录（`~/.drone/daily`，全部日常会话的固定 cwd）+ 懒创建；信任链无资源自动信任不弹窗；dev/正式共享工作区（会话列表按 agent dir 天然隔离） |
 | `src/main/ipc/index.ts` | `registerIpc` 组合入口 + backend 事件/updater 状态转发 + UI 插件热重载 watcher 启动。**新增 handler 改对应域文件，不在 index.ts 堆** |
