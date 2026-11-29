@@ -11,7 +11,7 @@ import {
 	type KnowledgeWorkerMetadata,
 	type ResearchKnowledgeOperations,
 } from "@drone/shared";
-import type { KnowledgeHostWorkerSetup } from "@gyoungwe/plugin-api";
+import type { KnowledgeHostWorkerSetup, LegacyKnowledgeSpecialistLoop } from "@gyoungwe/plugin-api";
 import type {
 	DailyIdea,
 	ExperienceStorePort,
@@ -28,7 +28,7 @@ import type { KnowledgeWebDavVault } from "./webdav-sync";
 type Handler = (event: KnowledgeUiEvent) => void;
 
 export interface KnowledgeHostPort {
-	runSpecialistModelLoop?: import("@gyoungwe/plugin-api").LegacyKnowledgeSpecialistLoop;
+	runSpecialistModelLoop?: LegacyKnowledgeSpecialistLoop;
 	readonly contractVersion: 1;
 	overview(input: unknown): Promise<unknown>;
 	search(input: unknown): Promise<unknown>;

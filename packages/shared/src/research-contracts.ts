@@ -1,3 +1,25 @@
+import {
+	type CapabilityCandidateStatus,
+	type CapabilityRequestStatus,
+	type CapabilityValidationKind,
+	type CapabilityValidationStatus,
+	type CapabilityVersionStatus,
+	type ContractMigration,
+	computeResearchContractHash,
+	type DecisionAuthorizationAction,
+	type DecisionAuthorizationScope,
+	type DecisionCandidate,
+	type DecisionFinding,
+	type DecisionFromProposalInput,
+	type DecisionProposalFreshness,
+	type DecisionProposalStatus,
+	type DecisionQuestion,
+	type DecisionStatus,
+	decisionAuthorizationScopeHash,
+	type EnvironmentReadiness,
+	type ResearchCaseStatus,
+	type RunAttemptStatus,
+} from "@gyoungwe/plugin-api/research-contracts";
 import type { AnalysisContext } from "./analysis-orchestration";
 import { assertCausalEnvelope, type CausalEnvelope } from "./causality";
 import { sha256 } from "./contract-hash";
@@ -10,6 +32,32 @@ import type {
 	ResearchValidationScope,
 } from "./research-status";
 import { assertResearchStatus, statusForValidationCapsule } from "./research-status";
+
+export {
+	type CapabilityAvailability,
+	type CapabilityCandidateStatus,
+	type CapabilityRequestStatus,
+	type CapabilityValidationKind,
+	type CapabilityValidationStatus,
+	type CapabilityVersionStatus,
+	type ContractMigration,
+	computeResearchContractHash,
+	type DecisionAuthorizationAction,
+	type DecisionAuthorizationScope,
+	type DecisionCandidate,
+	type DecisionFinding,
+	type DecisionFromProposalInput,
+	type DecisionProposalFreshness,
+	type DecisionProposalStatus,
+	type DecisionQuestion,
+	type DecisionSelection,
+	type DecisionStatus,
+	decisionAuthorizationScopeHash,
+	decisionChoiceHash,
+	type EnvironmentReadiness,
+	type ResearchCaseStatus,
+	type RunAttemptStatus,
+} from "@gyoungwe/plugin-api/research-contracts";
 
 /**
  * Versioned records shared by the research, capability, decision and execution
@@ -28,13 +76,6 @@ export type ContractParentRef =
 			readonly contentHash?: string;
 	  };
 
-export interface ContractMigration {
-	readonly fromSchemaVersion: number;
-	readonly toSchemaVersion: number;
-	readonly migrationId: string;
-	readonly migratedAt: string;
-}
-
 export interface VersionedRecord {
 	readonly schemaVersion: number;
 	readonly revision: number;
@@ -46,8 +87,6 @@ export interface VersionedRecord {
 }
 
 export type VersionedResearchContract = VersionedRecord;
-
-export type ResearchCaseStatus = "active" | "paused" | "blocked" | "completed" | "archived";
 
 export interface ResearchCase extends VersionedResearchContract {
 	/** Original analysis snapshot retained during additive migration. */
@@ -137,15 +176,6 @@ export interface KnowledgeSnapshot extends VersionedResearchContract {
 	readonly ingestedAt?: string;
 }
 
-export type CapabilityRequestStatus = "open" | "researching" | "resolved" | "blocked" | "cancelled";
-
-/** A capability can be recommended before it is registered or enabled. */
-export interface CapabilityAvailability {
-	readonly recommendedVersionRef?: ContractParentRef;
-	readonly registeredVersionRef?: ContractParentRef;
-	readonly enabledVersionRef?: ContractParentRef;
-}
-
 export interface CapabilityRequest extends VersionedResearchContract {
 	readonly kind: "capability-request";
 	readonly id: string;
@@ -165,8 +195,6 @@ export interface CapabilityRequest extends VersionedResearchContract {
 	readonly updatedAt: string;
 }
 
-export type CapabilityVersionStatus = "candidate" | "recommended" | "enabled" | "retired";
-
 export interface CapabilityVersion extends VersionedResearchContract {
 	readonly kind: "capability-version";
 	readonly id: string;
@@ -181,8 +209,6 @@ export interface CapabilityVersion extends VersionedResearchContract {
 	readonly validationRefs: readonly ContractParentRef[];
 	readonly createdAt: string;
 }
-
-export type CapabilityCandidateStatus = "described" | "recommended" | "registered" | "enabled" | "rejected";
 
 /** Candidate adapter/workflow description. It is never executable by itself. */
 export interface CapabilityCandidate extends VersionedResearchContract {
@@ -225,8 +251,6 @@ export interface CapabilitySourceReceipt extends VersionedResearchContract {
 	readonly readOnly: true;
 }
 
-export type EnvironmentReadiness = "unknown" | "ready" | "not-ready";
-
 export interface CapabilityEnvironmentProbe extends VersionedResearchContract {
 	readonly kind: "capability-environment-probe";
 	readonly id: string;
@@ -237,9 +261,6 @@ export interface CapabilityEnvironmentProbe extends VersionedResearchContract {
 	readonly fingerprint?: string;
 	readonly probedAt: string;
 }
-
-export type CapabilityValidationKind = "static" | "fixture" | "scientific";
-export type CapabilityValidationStatus = "passed" | "failed" | "blocked" | "not-run";
 
 export interface CapabilityValidationGate extends VersionedResearchContract {
 	readonly kind: "capability-validation-gate";
@@ -271,55 +292,6 @@ export interface ValidationEvidenceCapsule extends VersionedResearchContract {
 	readonly createdAt: string;
 }
 
-export interface DecisionFinding {
-	readonly id: string;
-	readonly text: string;
-	readonly parentRefs: readonly ContractParentRef[];
-}
-
-export interface DecisionCandidate {
-	readonly id: string;
-	readonly title: string;
-	readonly method?: string;
-	readonly expectedBenefit?: string;
-	readonly tradeoffs: readonly string[];
-	readonly resources: readonly string[];
-	readonly risks: readonly string[];
-	readonly authorizationActions: readonly string[];
-	readonly parentRefs: readonly ContractParentRef[];
-}
-
-/** A bounded action shown in a decision card. Authorization is explicit per action. */
-export interface DecisionAuthorizationAction {
-	readonly id: string;
-	readonly label: string;
-	readonly description?: string;
-	readonly risk?: "low" | "high";
-	readonly scope?: readonly string[];
-}
-
-export interface DecisionAuthorizationScope {
-	readonly actions: readonly DecisionAuthorizationAction[];
-	readonly writeRoots?: readonly string[];
-	readonly hosts?: readonly string[];
-	readonly workflows?: readonly string[];
-	readonly capabilityVersionRef?: ContractParentRef;
-	readonly workflowRef?: ContractParentRef;
-}
-
-export interface DecisionQuestion {
-	readonly id: string;
-	readonly question: string;
-	readonly options?: readonly string[];
-	readonly type?: "single" | "multi" | "text";
-	readonly required?: boolean;
-	readonly allowCustomText?: boolean;
-	/** A recommendation is optional and is never treated as a submitted answer. */
-	readonly recommendation?: string;
-}
-
-export type DecisionProposalStatus = "draft" | "pending" | "accepted" | "rejected" | "expired";
-
 export interface DecisionProposal extends VersionedResearchContract {
 	readonly legacyProposal?: unknown;
 	readonly kind: "decision-proposal";
@@ -348,8 +320,6 @@ export interface DecisionProposal extends VersionedResearchContract {
 	readonly createdAt: string;
 }
 
-export type DecisionStatus = "accepted" | "rejected" | "revoked" | "superseded";
-
 export interface Decision extends VersionedResearchContract {
 	readonly kind: "decision";
 	readonly id: string;
@@ -363,17 +333,6 @@ export interface Decision extends VersionedResearchContract {
 	readonly status: DecisionStatus;
 	readonly decidedAt: string;
 }
-
-export type RunAttemptStatus =
-	| "queued"
-	| "running"
-	| "succeeded"
-	| "failed"
-	| "blocked"
-	| "cancelled"
-	| "unknown"
-	| "delivery_failed"
-	| "replay-failed";
 
 export interface RunAttempt extends VersionedResearchContract {
 	readonly kind: "run-attempt";
@@ -426,51 +385,8 @@ export function contractContentHash(value: unknown): string {
 	return sha256(canonicalContractJson(value));
 }
 
-/** Hash a contract without trusting a persisted contentHash field. */
-export function computeResearchContractHash<T extends VersionedResearchContract>(value: T): string {
-	const {
-		contentHash: _contentHash,
-		decisionHash: _decisionHash,
-		lineage: _lineage,
-		...body
-	} = value as T & {
-		decisionHash?: unknown;
-	};
-	return contractContentHash(body);
-}
-
-/** Stable hash for the decision payload selected by a user. */
-export function decisionChoiceHash(input: {
-	readonly proposalHash: string;
-	readonly choice?: string;
-	readonly choices?: readonly string[];
-	readonly customText?: string;
-	readonly notes?: string;
-}): string {
-	return contractContentHash({
-		proposalHash: input.proposalHash,
-		choice: input.choice,
-		choices: input.choices ? [...input.choices] : undefined,
-		customText: input.customText,
-		notes: input.notes,
-	});
-}
-
-/** Scope hash deliberately includes moving capability/workflow references. */
-export function decisionAuthorizationScopeHash(scope: DecisionAuthorizationScope | undefined): string {
-	return contractContentHash(scope ?? { actions: [] });
-}
-
 function refHash(ref: ContractParentRef | undefined): string | undefined {
 	return typeof ref === "object" && typeof ref.contentHash === "string" ? ref.contentHash : undefined;
-}
-
-export interface DecisionProposalFreshness {
-	readonly proposalHash?: string;
-	readonly contextHash?: string;
-	readonly capabilityHash?: string;
-	readonly workflowHash?: string;
-	readonly now?: string;
 }
 
 /** Throws when a proposal no longer describes the context/capability/workflow being authorized. */
@@ -720,21 +636,6 @@ export function createDecision(
 ): Decision {
 	const result = base({ ...input, kind: "decision" as const }, input) as Decision;
 	return { ...result, decisionHash: result.contentHash };
-}
-
-export interface DecisionSelection {
-	readonly choice?: string;
-	readonly choices?: readonly string[];
-	readonly customText?: string;
-	readonly notes?: string;
-	readonly authorizedActionIds?: readonly string[];
-	readonly authorizationScopeHash?: string;
-}
-
-export interface DecisionFromProposalInput extends DecisionSelection, DecisionProposalFreshness {
-	readonly id: string;
-	readonly status?: Extract<DecisionStatus, "accepted" | "rejected">;
-	readonly decidedAt?: string;
 }
 
 /** Convert one current proposal and one explicit user selection into an auditable decision. */
