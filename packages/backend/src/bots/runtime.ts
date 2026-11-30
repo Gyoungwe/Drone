@@ -47,6 +47,7 @@ export class BotRuntime {
 	/** 交接记录（任务书与回报）：派发、回报、代记、查询都经它。 */
 	readonly handoffs: HandoffRecorder;
 	private readonly indexes = new Map<string, BotRunIndexPort>();
+	private readonly confirmListeners = new Set<() => void>();
 	private readonly handoffStores = new Map<string, HandoffStore>();
 	/** 宿主签名密钥（交接记录签名；以后「跨启动记住确认」复用同一把）。 */
 	readonly signingKey: HostSigningKey;
@@ -93,6 +94,13 @@ export class BotRuntime {
 	async confirm(path: string, digest: string): Promise<void> {
 		this.confirmations.add(path, digest);
 		await new BotApprovalStore(this.agentDir()).remember(path, digest);
+		for (const listener of this.confirmListeners) listener();
+	}
+
+	/** 用户确认之后（宿主分派器据此重新判定「等你确认」的任务）。 */
+	onConfirmed(listener: () => void): () => void {
+		this.confirmListeners.add(listener);
+		return () => this.confirmListeners.delete(listener);
 	}
 
 	/** 运行索引（按当前 agentDir 惰性创建）。 */

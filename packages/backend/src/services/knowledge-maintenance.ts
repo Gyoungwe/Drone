@@ -1,4 +1,5 @@
 import type { KnowledgeMaintenanceRun, KnowledgeMaintenanceSettings } from "@drone/shared";
+import { type ScheduleInterval, scheduleInterval } from "../dispatch/ticker";
 import { JsonStore } from "../json-store";
 import { createLogger } from "../log";
 
@@ -81,7 +82,7 @@ export interface KnowledgeMaintenanceOptions {
 
 export class KnowledgeMaintenanceService {
 	private readonly store: JsonStore<StoredState>;
-	private timer: ReturnType<typeof setInterval> | null = null;
+	private cancelTimer: (() => void) | null = null;
 	private contentTimer: ReturnType<typeof setTimeout> | null = null;
 	private running: Promise<KnowledgeMaintenanceRun> | null = null;
 	private readonly triggered = new Set<Promise<void>>();
@@ -113,11 +114,11 @@ export class KnowledgeMaintenanceService {
 	async getRuns(): Promise<KnowledgeMaintenanceRun[]> {
 		return (await this.store.read()).runs;
 	}
-	start(cwd: string): void {
-		if (this.timer) return;
+	/** 每小时检查一次，满 24 小时才运行（计时器由宿主分派服务持有）。 */
+	start(cwd: string, schedule: ScheduleInterval = scheduleInterval): void {
+		if (this.cancelTimer) return;
 		const tick = () => this.track(this.runIfDue(cwd), "scheduled maintenance failed");
-		this.timer = setInterval(tick, CHECK_INTERVAL_MS);
-		this.timer.unref?.();
+		this.cancelTimer = schedule({ intervalMs: CHECK_INTERVAL_MS, tick });
 	}
 	notifyContentChanged(cwd: string): void {
 		if (this.contentTimer) clearTimeout(this.contentTimer);
@@ -128,9 +129,9 @@ export class KnowledgeMaintenanceService {
 		this.contentTimer.unref?.();
 	}
 	dispose(): void {
-		if (this.timer) clearInterval(this.timer);
+		this.cancelTimer?.();
 		if (this.contentTimer) clearTimeout(this.contentTimer);
-		this.timer = null;
+		this.cancelTimer = null;
 		this.contentTimer = null;
 	}
 	/** Settles once every timer-triggered run started so far has finished; their failures are logged, not rethrown. */

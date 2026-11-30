@@ -5,9 +5,12 @@ import { join, resolve } from "node:path";
 /** One application ceiling shared by generic native agents and knowledge specialists. */
 const MAX_ACTIVE = 3,
 	MAX_QUEUED = 32;
+/** Host-dispatched (background) work never takes the last slot: one always stays for the user. */
+export const BACKGROUND_SLOT_LIMIT = MAX_ACTIVE - 1;
 interface Waiter {
 	key: string;
 	limit: number;
+	background: boolean;
 	signal?: AbortSignal;
 	resolve: () => void;
 	reject: (e: Error) => void;
@@ -17,6 +20,23 @@ let active = 0;
 const byProject = new Map<string, number>(),
 	queue: Waiter[] = [];
 const nativeRuns = new AsyncLocalStorage<{ key: string; held: boolean }>();
+const backgroundWork = new AsyncLocalStorage<true>(),
+	background = { active: 0 },
+	releaseListeners = new Set<() => void>();
+
+/** Runs work as host-dispatched background work: its slot waits count against the background limit. */
+export function runAsBackground<T>(work: () => Promise<T>): Promise<T> {
+	return backgroundWork.run(true, work);
+}
+/** Whether a background run could take a slot right now (it still waits in the queue if it races). */
+export function backgroundSlotFree(): boolean {
+	return active < MAX_ACTIVE && background.active < BACKGROUND_SLOT_LIMIT;
+}
+/** Called after any slot is released (the dispatcher re-checks its queue). */
+export function onNativeSlotReleased(listener: () => void): () => void {
+	releaseListeners.add(listener);
+	return () => releaseListeners.delete(listener);
+}
 
 export function nativeSubagentSlotCounts(cwd: string): { active: number; project: number } {
 	return { active, project: byProject.get(resolve(cwd)) ?? 0 };
@@ -41,13 +61,17 @@ function drain() {
 	for (let i = 0; i < queue.length && active < MAX_ACTIVE; ) {
 		const item = queue[i];
 		if (!item) break;
-		if ((byProject.get(item.key) || 0) >= item.limit) {
+		if (
+			(byProject.get(item.key) || 0) >= item.limit ||
+			(item.background && background.active >= BACKGROUND_SLOT_LIMIT)
+		) {
 			i++;
 			continue;
 		}
 		queue.splice(i, 1);
 		item.signal?.removeEventListener("abort", item.abort);
 		active++;
+		if (item.background) background.active++;
 		byProject.set(item.key, (byProject.get(item.key) || 0) + 1);
 		item.resolve();
 	}
@@ -59,6 +83,7 @@ export async function acquireNativeSubagentSlot(
 ): Promise<() => void> {
 	signal?.throwIfAborted();
 	const key = resolve(cwd),
+		isBackground = backgroundWork.getStore() === true,
 		limit = await nativeSubagentProjectLimit(cwd);
 	signal?.throwIfAborted();
 	if (queue.length >= MAX_QUEUED) throw new Error("Native subagent queue is full");
@@ -66,6 +91,7 @@ export async function acquireNativeSubagentSlot(
 		const item: Waiter = {
 			key,
 			limit,
+			background: isBackground,
 			signal,
 			resolve: resolveSlot,
 			reject,
@@ -87,10 +113,12 @@ export async function acquireNativeSubagentSlot(
 		if (released) return;
 		released = true;
 		active--;
+		if (isBackground) background.active--;
 		const count = (byProject.get(key) || 1) - 1;
 		if (count) byProject.set(key, count);
 		else byProject.delete(key);
 		drain();
+		for (const listener of releaseListeners) listener();
 	};
 }
 export async function withNativeSubagentSlot<T>(

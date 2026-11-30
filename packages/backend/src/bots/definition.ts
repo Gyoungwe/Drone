@@ -1,3 +1,4 @@
+import { isAbsolute } from "node:path";
 import {
 	BOT_INTERVAL_HOURS,
 	BOT_WEEKDAYS,
@@ -124,6 +125,15 @@ function scheduleEntry(raw: unknown): BotScheduleEntry | string {
 	const enabled = item.enabled === undefined ? true : item.enabled;
 	if (typeof enabled !== "boolean") return "enabled";
 	const entry: BotScheduleEntry = { name, task, frequency, time, enabled };
+	if (item.project !== undefined) {
+		const project = scalarText(item.project);
+		if (!project || !isAbsolute(project) || project.length > 1000) return "project";
+		entry.project = project;
+	}
+	if (item.catchUp !== undefined) {
+		if (typeof item.catchUp !== "boolean") return "catchUp";
+		entry.catchUp = item.catchUp;
+	}
 	if (frequency === "weekly") {
 		const days = listOf(item.weekdays);
 		if (!days?.length || !days.every((day) => (BOT_WEEKDAYS as readonly string[]).includes(day)))

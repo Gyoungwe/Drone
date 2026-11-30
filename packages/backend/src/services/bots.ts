@@ -7,6 +7,7 @@ import {
 	type BotDraft,
 	type BotRunPage,
 	type BotRunQuery,
+	type BotScheduleEntry,
 	type BotScope,
 	type BotSummary,
 	type BotTarget,
@@ -17,6 +18,7 @@ import { type BotEntry, loadBundledBots, userBotsDir } from "../bots/catalog";
 import { serializeDefinition, writeDefinitionFile } from "../bots/definition-file";
 import { BOT_ID_PATTERN, definitionDigest, generateBotId } from "../bots/identity";
 import type { BotRuntime } from "../bots/runtime";
+import type { DispatchServicePort } from "../dispatch/service";
 import type { HandoffServicePort } from "../handoffs/recorder";
 import type { ModelSettingsServicePort } from "../settings/models";
 
@@ -31,6 +33,8 @@ export interface BotServicePort {
 	runs(query: BotRunQuery): Promise<BotRunPage>;
 	/** 交接记录（任务书与回报）：按运行 id 取、分页列出、标记闸门引用、变化订阅。 */
 	readonly handoffs: HandoffServicePort;
+	/** 宿主分派器（T663）：留痕、追赶摘要、日程、睡醒核对。 */
+	readonly dispatch: DispatchServicePort;
 }
 
 type ModelOverrides = Pick<
@@ -44,6 +48,7 @@ export class BotService implements BotServicePort {
 	constructor(
 		private readonly bots: BotRuntime,
 		private readonly models: ModelOverrides,
+		readonly dispatch: DispatchServicePort,
 	) {
 		this.handoffs = bots.handoffs;
 	}
@@ -72,6 +77,7 @@ export class BotService implements BotServicePort {
 		const path = user?.path ?? this.newPath(id);
 		const content = serializeDefinition({
 			...draft,
+			...(draft.schedule ? { schedule: keepRoutineExtras(draft.schedule, user?.bot.schedule) } : {}),
 			id,
 			name,
 			...(user?.mcpAccess ? { mcpAccess: user.mcpAccess } : {}),
@@ -200,4 +206,19 @@ export class BotService implements BotServicePort {
 	private detail(entry: BotEntry): BotDetail {
 		return { ...this.summary(entry), prompt: entry.systemPrompt };
 	}
+}
+
+/**
+ * 界面的例行任务编辑器还不认识 `project` / `catchUp`（T663 新增）：保存时按例行任务名字把文件里
+ * 原有的值带上，不让一次保存悄悄清掉。界面单能编辑这两项后删掉这一步。
+ */
+function keepRoutineExtras(next: BotScheduleEntry[], previous: readonly BotScheduleEntry[] = []) {
+	return next.map((entry) => {
+		const old = previous.find((candidate) => candidate.name === entry.name);
+		return {
+			...entry,
+			...(!("project" in entry) && old?.project ? { project: old.project } : {}),
+			...(!("catchUp" in entry) && old?.catchUp !== undefined ? { catchUp: old.catchUp } : {}),
+		};
+	});
 }
