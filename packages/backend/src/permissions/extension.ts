@@ -2,6 +2,7 @@ import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { PermissionMode } from "@drone/shared";
 import type { ExtensionContext, InlineExtension, ToolCallEvent } from "@earendil-works/pi-coding-agent";
+import type { ToolRiskReview } from "../decisions/tool-risk";
 import { createLogger } from "../log";
 import { createWorkspacesLoader, suggestRootCandidate } from "../project/workspace-store";
 import {
@@ -50,6 +51,8 @@ export interface PermissionGateOptions {
 	registerReadCheck?: (sessionId: string, check: (path: string) => Promise<boolean>) => () => void;
 	/** Extra bot definition folders (the bundled one) whose writes are always asked. */
 	botDefinitionDirs?: () => readonly string[];
+	/** Decision-model review of allowed side-effect calls; may only turn allow into ask (never in fullAccess). */
+	reviewRisk?: ToolRiskReview;
 }
 
 /** 按会话权限模式的可变引用（PiBackend 持有 map，随扩展工厂闭包注入求值链） */
@@ -232,7 +235,9 @@ export function makePermissionGateExtensions(
 					});
 					return;
 				}
-				if (action === "allow") return;
+				const risk =
+					action === "allow" && !fullAccess ? await options?.reviewRisk?.(event.toolName, input) : undefined;
+				if (action === "allow" && !risk) return;
 
 				// 项目级记忆（allowAlways 持久化）：ask 可被覆盖，deny 已在上面返回；
 				// 无匹配文本的自定义工具也可命中工具名级记忆（patternMatchesToolCall 对 null 宽容）
@@ -287,11 +292,11 @@ export function makePermissionGateExtensions(
 				// 标题 = 记忆模式键。bash 用命中危险段（allowAlways 按标题记忆 = 会话白名单，
 				// 直接拿整串会导致 cd* 之类前缀入白名单，后续链式命令被误放行）
 				const title = bashResult
-					? suggestPattern("bash", { command: bashResult.segment })
+					? `${risk ? "risk-review " : ""}${suggestPattern("bash", { command: bashResult.segment })}`
 					: isPath && patternText
 						? suggestPattern(event.toolName, { path: patternText })
 						: suggestPattern(event.toolName, input);
-				const detail = matchText ?? JSON.stringify(input).slice(0, 500);
+				const detail = [risk, matchText ?? JSON.stringify(input).slice(0, 500)].filter(Boolean).join("\n\n");
 				const meta = {
 					kind: isPath ? ("path" as const) : ("command" as const),
 					// 「允许此目录」候选根：仅越界路径类有意义（git 根启发式，home 安全守卫在内）

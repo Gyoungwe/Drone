@@ -17,6 +17,7 @@ import type {
 } from "@gyoungwe/plugin-api";
 import type { ExperienceStorePort } from "@gyoungwe/plugin-api/knowledge";
 import { createDefaultComputeExecutor } from "./compute/default-executor";
+import type { DecisionModelServicePort } from "./decisions/decision-point";
 import type { DiagnosticsServicePort } from "./diagnostics";
 import type { ControlledKernelRunner } from "./discovery/contracts";
 import {
@@ -173,6 +174,7 @@ export interface BackendServices {
 	memory: MemoryServicePort;
 	/** Per-workspace background jobs settings and daily usage. */
 	backgroundJobs: BackgroundJobsServicePort;
+	decisionModel: DecisionModelServicePort;
 	/** Provenance-aware project capture and read-only connector search. */
 	research: ResearchResourceService;
 	/** Explicitly authorized, auditable research write adapters. */
@@ -719,13 +721,10 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 	};
 	process.on("drone:knowledge-deposited/v1", forwardLegacyKnowledgeDeposited);
 	if (options.dailyDiscovery !== false) knowledgeMaintenance.start(options.defaultCwd ?? process.cwd());
-	const diagnostics: DiagnosticsServicePort = {
-		getDiagnostics: (diagnosticsOptions) => sessions.getDiagnostics(diagnosticsOptions),
-	};
 	return {
 		domainCapabilities,
 		runtime,
-		diagnostics,
+		diagnostics: { getDiagnostics: (diagnosticsOptions) => sessions.getDiagnostics(diagnosticsOptions) },
 		sessions,
 		sessionEngine: sessions.sessionEngine,
 		lifecycle: sessions.lifecycle,
@@ -746,6 +745,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		projectTrust: sessions.projectTrust,
 		compute,
 		backgroundJobs,
+		decisionModel: sessions.decisionModel,
 		memory: createMemoryServicePort(memory, sessions.knowledge),
 		computeAdapter,
 		research,

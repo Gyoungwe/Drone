@@ -7,8 +7,19 @@
  * dependency boundary.
  */
 
-export type { Context, Message, Model, ModelThinkingLevel, Tool } from "@earendil-works/pi-ai";
+export type {
+	ClassifierContext,
+	ClassifierModel,
+	ClassifierQuestion,
+	ClassifierResult,
+	Context,
+	Message,
+	Model,
+	ModelThinkingLevel,
+	Tool,
+} from "@earendil-works/pi-ai";
 export { getSupportedThinkingLevels, validateToolArguments } from "@earendil-works/pi-ai";
+export { classify as classifySystemOne } from "@earendil-works/pi-ai/api/typesafe-system-one";
 export { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 export type {
 	AgentSession,

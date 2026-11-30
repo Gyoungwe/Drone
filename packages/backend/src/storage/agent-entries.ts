@@ -31,6 +31,8 @@ export const AGENT_DIR_ENTRIES: readonly (readonly [string, string, string, Stor
 	["agent-model-prefs", "model-prefs.json", "settings/model-prefs", "config"],
 	["agent-bot-approvals", "bot-approvals.json", "bots/approvals", "private"],
 	["agent-bot-runs", "bot-runs.json", "bots/run-index", "private"],
+	["agent-decision-model", "decision-model.json", "decisions/store", "config"],
+	["agent-decision-trail", "decision-trail.json", "decisions/store", "private"],
 	["agent-bot-handoffs", "bot-handoffs", "handoffs/store", "private"],
 	["agent-permissions", "permissions.json", "permissions/settings", "config"],
 	["agent-permission-audit", "permission-audit.jsonl", "permissions/audit", "private"],

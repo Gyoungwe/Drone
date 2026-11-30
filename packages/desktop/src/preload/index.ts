@@ -4,6 +4,7 @@ import {
 	BackgroundJobsContract,
 	BotsContract,
 	ComputeContract,
+	DecisionModelContract,
 	HandoffsContract,
 	InstitutionalContract,
 	McpContract,
@@ -42,6 +43,7 @@ const mcpClient = exposeContract(McpContract);
 const pluginRuntimeClient = exposeContract(PluginRuntimeContract);
 const pluginCredentialsClient = exposeContract(PluginCredentialsContract);
 const backgroundJobsClient = exposeContract(BackgroundJobsContract);
+const decisionModelClient = exposeContract(DecisionModelContract);
 const uiPluginsClient = exposeContract(UiPluginsContract);
 const computeClient = exposeContract(ComputeContract);
 /**
@@ -137,6 +139,7 @@ const api: PiApi = {
 	...sessionsClient,
 	...pluginCredentialsClient,
 	...backgroundJobsClient,
+	...decisionModelClient,
 	getAppInfo,
 	previewFile: filePreview as PiApi["previewFile"],
 	openResourceExternal: resourceOpenExternal as PiApi["openResourceExternal"],
