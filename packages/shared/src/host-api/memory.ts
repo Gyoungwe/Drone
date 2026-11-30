@@ -79,7 +79,10 @@ export const MemoryEntryViewSchema = Type.Object(
 		reviewAs: ClaimSchema,
 		externallyModified: Type.Boolean(),
 		userEdited: Type.Boolean(),
+		/** 观察：写入时间。文件型（T669）：最近一次「新建」改动记录的时间；没有记录就不给。 */
 		createdAt: Type.Optional(Type.Integer({ minimum: 0 })),
+		/** 文件型（T669）：最近一次改动记录（删除除外）的时间；没有记录就不给。 */
+		updatedAt: Type.Optional(Type.Integer({ minimum: 0 })),
 		sessionId: Type.Optional(Type.String()),
 		promotedTo: Type.Optional(Type.Union([Type.String(), Type.Null()])),
 	},
@@ -159,6 +162,8 @@ export const MemoryRevisionViewSchema = Type.Object(
 		/** 「清空」等汇总：JSON，例如 {"cleared":12}。 */
 		summary: Type.Union([Type.String(), Type.Null()]),
 		undoOf: Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]),
+		/** T669：改动时条目标题的快照（被删掉的条目也能显示名字）；更早的记录与「清空」为 null。 */
+		title: Type.Optional(Type.Union([Type.String(), Type.Null()])),
 	},
 	{ additionalProperties: false },
 );
@@ -217,7 +222,10 @@ export const MemoryContract = defineDomain("memory", {
 		/** 用户删除任何一条（含系统自动记录）。只认主窗口主框架。 */
 		delete: {
 			args: Type.Tuple([cwdArg, MemoryEntryRefSchema]),
-			result: Type.Object({ removed: Type.Boolean() }, { additionalProperties: false }),
+			result: Type.Object(
+				{ removed: Type.Boolean(), revisionId: Type.Optional(Type.Integer({ minimum: 1 })) },
+				{ additionalProperties: false },
+			),
 			access: "desktop",
 		},
 		/** 改动记录分页（本项目与全局层，新的在前）。 */
@@ -256,6 +264,20 @@ export const MemoryContract = defineDomain("memory", {
 	},
 });
 
+/** 记忆错误文本的前缀码（`<码>: <说明>`）。界面按前缀认，后端抛错时用这里的常量。 */
+export const MEMORY_ERROR_CODES = {
+	notYours: "memory-not-yours",
+	undoUserOnly: "memory-undo-user-only",
+	revisionNotFound: "memory-revision-not-found",
+	notUndoable: "memory-not-undoable",
+	changedSince: "memory-changed-since",
+	clearUserOnly: "memory-clear-user-only",
+	clearNeedsConfirm: "memory-clear-needs-confirm",
+	projectLayerUnavailable: "project-layer-unavailable",
+	globalLayerUnavailable: "global-layer-unavailable",
+} as const;
+export type MemoryErrorCode = (typeof MEMORY_ERROR_CODES)[keyof typeof MEMORY_ERROR_CODES];
+
 /** 改动类方法（只认主窗口主框架，同 bots 领域的做法）。 */
 export const MEMORY_USER_MUTATIONS = ["create", "edit", "delete", "undo", "clearProject"] as const;
 
@@ -288,7 +310,7 @@ export interface MemoryApi {
 		patch: MemoryEditPatch,
 	): Promise<{ revisionId?: number }>;
 	/** 用户删除任何一条。 */
-	memoryDelete(cwd: string | null, ref: MemoryEntryRef): Promise<{ removed: boolean }>;
+	memoryDelete(cwd: string | null, ref: MemoryEntryRef): Promise<{ removed: boolean; revisionId?: number }>;
 	/** 改动记录分页。 */
 	memoryRevisions(cwd: string | null, page: { offset?: number; limit?: number }): Promise<MemoryRevisionPage>;
 	/** 撤销一条改动。 */

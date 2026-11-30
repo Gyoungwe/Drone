@@ -58,6 +58,7 @@ import { ModelSettingsService } from "./settings/models";
 import { SettingsService } from "./settings/settings";
 import type { StorageRegistry } from "./storage/registry";
 import { SubagentPanelService } from "./tools/subagent";
+import { createChildRiskReview } from "./tools/subagent/child-gate";
 
 const _log = createLogger("backend");
 
@@ -115,6 +116,9 @@ export class SessionService extends SessionServiceApi {
 	readonly institutional = new InstitutionalService();
 	/** Per-session permission mode boundary; modes stay in memory and reset on close/restart. */
 	readonly sessionPermissions = new SessionPermissionService();
+	private readonly reviewChildRisk = createChildRiskReview(createToolRiskReview(this.decisionModel), (id) =>
+		this.sessionPermissions.getMode(id),
+	);
 	/** 项目信任决策记录（~/.pi/agent/trust.json，与 CLI 共享）+ 信任请求门控 */
 	readonly projectTrust!: ProjectTrustService;
 	/** Durable-state inventory used by the metadata-only diagnostics endpoint. */
@@ -137,6 +141,7 @@ export class SessionService extends SessionServiceApi {
 		discover: (cwd, options) => this.bots.discover(cwd, options),
 		runner: {
 			bots: this.bots,
+			reviewChildRisk: this.reviewChildRisk,
 			nativeChildren: () => {
 				const integration = this.options.desktopIntegration?.nativeRuntime;
 				return integration
@@ -277,6 +282,7 @@ export class SessionService extends SessionServiceApi {
 			relatedKnowledge: (cwd, query) => this.knowledge.relatedForMemory(cwd, query, 4),
 			onDecision: (sessionId, event) => this.decisions.publish(event, this.registry.get(sessionId)?.cwd),
 			reviewToolRisk: createToolRiskReview(this.decisionModel),
+			reviewChildRisk: this.reviewChildRisk,
 		};
 	}
 

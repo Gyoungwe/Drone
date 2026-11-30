@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { createLogger } from "../log";
+import { parseMemory } from "../project/project-memory";
 import { contentHash, type MemoryActor, type MemoryLayer } from "./author";
 
 const log = createLogger("memory");
@@ -49,6 +50,8 @@ export interface RevisionRow {
 	summary: string | null;
 	undoOf: number | null;
 	at: number;
+	/** 条目标题快照；T669 之前的记录与「清空」为 null。 */
+	title: string | null;
 }
 
 export interface RevisionLimits {
@@ -97,6 +100,10 @@ export class MemoryRevisions {
 			);
 			CREATE INDEX IF NOT EXISTS mem_revisions_scope ON mem_revisions (project_id, id);
 		`);
+		// T669：标题快照列，只加列、不写旧行（旧记录读出来是 null）。
+		const columns = db.prepare("PRAGMA table_info(mem_revisions)").all() as Array<{ name: string }>;
+		if (!columns.some((column) => column.name === "title"))
+			db.exec("ALTER TABLE mem_revisions ADD COLUMN title TEXT");
 	}
 
 	/**
@@ -119,7 +126,7 @@ export class MemoryRevisions {
 		const reason = input.notUndoable ?? (tooLarge ? BEFORE_TOO_LARGE : null);
 		const result = this.db
 			.prepare(
-				"INSERT INTO mem_revisions (layer, project_id, entry_kind, entry_ref, actor, action, before, before_hash, after_hash, size, undoable, reason, summary, undo_of, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+				"INSERT INTO mem_revisions (layer, project_id, entry_kind, entry_ref, actor, action, before, before_hash, after_hash, size, undoable, reason, summary, undo_of, at, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 			)
 			.run(
 				input.layer,
@@ -137,6 +144,8 @@ export class MemoryRevisions {
 				input.summary ?? null,
 				input.undoOf ?? null,
 				now,
+				// T669: title snapshot from the content after the change, or before it for a delete.
+				titleSnapshot(input.entryKind, input.after ?? input.before),
 			);
 		this.evict();
 		return Number(result.lastInsertRowid);
@@ -171,6 +180,26 @@ export class MemoryRevisions {
 		return new Set(rows.map((row) => `${row.entry_kind}:${row.entry_ref}`));
 	}
 
+	/** 一个分区里文件型条目的时间（T669）：最近一次新建、最近一次改动（删除不算）。 */
+	fileTimes(projectId: string): Map<string, { createdAt?: number; updatedAt?: number }> {
+		const rows = this.db
+			.prepare(
+				"SELECT entry_ref, action, at FROM mem_revisions WHERE project_id = ? AND entry_kind = 'file' AND action != 'delete' ORDER BY id",
+			)
+			.all(projectId) as Array<{ entry_ref: string; action: RevisionAction; at: number }>;
+		const times = new Map<string, { createdAt?: number; updatedAt?: number }>();
+		for (const row of rows) {
+			const at = Number(row.at);
+			const current = times.get(row.entry_ref) ?? {};
+			times.set(row.entry_ref, {
+				...current,
+				...(row.action === "create" ? { createdAt: at } : {}),
+				updatedAt: at,
+			});
+		}
+		return times;
+	}
+
 	get(id: number): RevisionRow | undefined {
 		const row = this.db.prepare(`${SELECT} WHERE id = ?`).get(id) as RawRow | undefined;
 		return row ? fromRaw(row) : undefined;
@@ -195,7 +224,7 @@ export class MemoryRevisions {
 }
 
 const SELECT =
-	"SELECT id, layer, project_id, entry_kind, entry_ref, actor, action, before, before_hash, after_hash, undoable, reason, summary, undo_of, at FROM mem_revisions";
+	"SELECT id, layer, project_id, entry_kind, entry_ref, actor, action, before, before_hash, after_hash, undoable, reason, summary, undo_of, at, title FROM mem_revisions";
 
 type RawRow = {
 	id: number;
@@ -213,6 +242,7 @@ type RawRow = {
 	summary: string | null;
 	undo_of: number | null;
 	at: number;
+	title: string | null;
 };
 
 function fromRaw(row: RawRow): RevisionRow {
@@ -232,5 +262,15 @@ function fromRaw(row: RawRow): RevisionRow {
 		summary: row.summary,
 		undoOf: row.undo_of === null ? null : Number(row.undo_of),
 		at: Number(row.at),
+		title: row.title ?? null,
 	};
+}
+
+/** 从文件原文或观察行快照里取标题；取不到为 null。 */
+function titleSnapshot(entryKind: RevisionEntryKind, text: string | null): string | null {
+	if (text === null || entryKind === "project") return null;
+	if (entryKind === "file") return parseMemory(text)?.name ?? null;
+	// Observation snapshots are this module's own JSON (integrity.ts snapshotObservation).
+	const title = (JSON.parse(text) as { title?: unknown }).title;
+	return typeof title === "string" ? title : null;
 }

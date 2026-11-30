@@ -16,11 +16,14 @@ import {
 import { BotApprovalStore } from "../bots/approvals";
 import { type BotEntry, loadBundledBots, userBotsDir } from "../bots/catalog";
 import { serializeDefinition, writeDefinitionFile } from "../bots/definition-file";
-import { BOT_ID_PATTERN, definitionDigest, generateBotId } from "../bots/identity";
+import { BOT_ID_PATTERN, definitionDigest, generateBotId, SCOUT_BOT_ID } from "../bots/identity";
 import type { BotRuntime } from "../bots/runtime";
 import type { DispatchServicePort } from "../dispatch/service";
 import type { HandoffServicePort } from "../handoffs/recorder";
 import type { ModelSettingsServicePort } from "../settings/models";
+
+/** 原因码：经名册保存的定义不能用宿主保留的编号（今天只有 scout）。 */
+export const BOT_ID_RESERVED = "bot-id-reserved";
 
 /** 渲染端 Bot 页的宿主边界（只经主进程 IPC 到达；没有任何模型工具或插件能力指向它）。 */
 export interface BotServicePort {
@@ -70,6 +73,8 @@ export class BotService implements BotServicePort {
 			throw new Error(`bot-name-reserved: "${name}" is a protected knowledge identity`);
 		if (draft.id !== undefined && !BOT_ID_PATTERN.test(draft.id))
 			throw new Error(`bot-id-invalid: ${draft.id}`);
+		if (draft.id === SCOUT_BOT_ID)
+			throw new Error(`${BOT_ID_RESERVED}: "${SCOUT_BOT_ID}" is the host's built-in scout`);
 		const catalog = await this.bots.catalog(undefined, false);
 		const current = draft.id ? catalog.find((entry) => entry.bot.id === draft.id) : undefined;
 		const user = current?.source === "user" ? current : undefined;

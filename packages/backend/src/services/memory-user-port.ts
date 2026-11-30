@@ -21,7 +21,7 @@ export interface MemoryUserPort {
 	entries(cwd: string | null): MemoryEntries;
 	create(cwd: string | null, input: MemoryCreateInput): { ref: MemoryEntryRef; revisionId?: number };
 	edit(cwd: string | null, ref: MemoryEntryRef, patch: MemoryEditPatch): { revisionId?: number };
-	delete(cwd: string | null, ref: MemoryEntryRef): { removed: boolean };
+	delete(cwd: string | null, ref: MemoryEntryRef): { removed: boolean; revisionId?: number };
 	revisions(cwd: string | null, page: { offset?: number; limit?: number }): MemoryRevisionPage;
 	undo(cwd: string | null, revisionId: number): { revisionId?: number };
 	clearProject(cwd: string, options: { confirm: true }): { cleared: number; revisionId?: number };
@@ -40,7 +40,12 @@ function provenance(author: MemoryAuthor, claim: MemoryClaim | null | undefined)
 	};
 }
 
-function fileView(entry: MemoryFileView, userEdited: boolean): MemoryEntryView {
+/** 文件头没有时间字段，时间取自改动记录（T669）；没有记录的条目不给时间。 */
+function fileView(
+	entry: MemoryFileView,
+	userEdited: boolean,
+	times: { createdAt?: number; updatedAt?: number } = {},
+): MemoryEntryView {
 	return {
 		ref: { layer: entry.layer, kind: "file", file: entry.file },
 		layer: entry.layer,
@@ -52,6 +57,7 @@ function fileView(entry: MemoryFileView, userEdited: boolean): MemoryEntryView {
 		...provenance(entry.author ?? null, entry.claim),
 		externallyModified: entry.externallyModified,
 		userEdited,
+		...times,
 	};
 }
 
@@ -123,16 +129,19 @@ function revisionViews(
 			notUndoableReason: row.reason,
 			summary: row.summary,
 			undoOf: row.undoOf,
+			title: row.title,
 		})),
 	};
 }
 
 export function createMemoryUserPort(ledger: MemoryLedger): MemoryUserPort {
 	const layerViews = (layer: "project" | "global", cwd: string | null): MemoryEntryView[] => {
-		const edited = ledger.revisions.userEdited(ledger.projectIdFor(layer, cwd));
+		const projectId = ledger.projectIdFor(layer, cwd);
+		const edited = ledger.revisions.userEdited(projectId);
+		const times = ledger.revisions.fileTimes(projectId);
 		const { files, observations } = ledger.entries(layer, cwd);
 		return [
-			...files.map((entry) => fileView(entry, edited.has(`file:${entry.file}`))),
+			...files.map((entry) => fileView(entry, edited.has(`file:${entry.file}`), times.get(entry.file))),
 			...observations.map((hit) => observationView(hit, edited.has(`observation:${hit.id}`))),
 		];
 	};
@@ -155,12 +164,10 @@ export function createMemoryUserPort(ledger: MemoryLedger): MemoryUserPort {
 						...(patch.claim !== undefined ? { claim: patch.claim } : {}),
 					})
 				: ledger.editObservation(USER_AUTHOR, ref.layer, cwd, ref.id, patch),
-		delete: (cwd, ref) => ({
-			removed:
-				ref.kind === "file"
-					? ledger.removeFile(USER_AUTHOR, ref.layer, cwd, ref.file)
-					: ledger.removeObservation(USER_AUTHOR, ref.layer, cwd, ref.id),
-		}),
+		delete: (cwd, ref) =>
+			ref.kind === "file"
+				? ledger.deleteFile(USER_AUTHOR, ref.layer, cwd, ref.file)
+				: ledger.deleteObservation(USER_AUTHOR, ref.layer, cwd, ref.id),
 		revisions: (cwd, page) => revisionViews(ledger, cwd, page),
 		undo: (cwd, revisionId) => undoRevision(ledger, USER_AUTHOR, cwd, revisionId),
 		clearProject: (cwd, options) => clearProjectMemory(ledger, USER_AUTHOR, cwd, options?.confirm),

@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { MEMORY_ERROR_CODES } from "@drone/shared";
 import { canModify, isClaim, type MemoryActor, type MemoryClaim } from "../memory/author";
 
 /**
@@ -204,7 +205,7 @@ export function removeMemoryEntry(
 	if (!existing) return undefined;
 	if (!canRemove(existing))
 		throw new Error(
-			`memory-not-yours: ${file} belongs to ${existing.author ?? "an early record"}; only its author or the user can remove it.`,
+			`${MEMORY_ERROR_CODES.notYours}: ${file} belongs to ${existing.author ?? "an early record"}; only its author or the user can remove it.`,
 		);
 	rmSync(join(dir, file));
 	rebuildMemoryIndex(dir);

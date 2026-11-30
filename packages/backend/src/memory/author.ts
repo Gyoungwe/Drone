@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { MEMORY_ERROR_CODES } from "@drone/shared";
 
 /**
  * 记忆的作者、类型与层（T661）。作者由宿主从会话身份得到，绝不作为工具参数；落盘用一个字符串：
@@ -59,7 +60,7 @@ export function assertCanModify(
 		? "was changed outside Drone"
 		: `belongs to ${author ?? "an early record"}`;
 	throw new Error(
-		`memory-not-yours: ${what} ${owner}; only its author or the user can change it. Write a new entry that refers to it instead.`,
+		`${MEMORY_ERROR_CODES.notYours}: ${what} ${owner}; only its author or the user can change it. Write a new entry that refers to it instead.`,
 	);
 }
 

@@ -10,10 +10,9 @@ import {
 } from "@drone/shared";
 import type { Model } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { assertBotDispatchable, botMemory, childGateRoots, childToolAllowlist } from "../../bots/dispatch";
+import { assertBotDispatchable, botMemory, childToolAllowlist } from "../../bots/dispatch";
 import type { BotRunDeps, BotRunInputContext } from "../../bots/run-tracker";
 import { handoffChildTools, promptWithHandoff } from "../../handoffs/child";
-import { makePermissionGateExtensions } from "../../permissions/extension";
 import type { PermissionGate, PermissionRequestMeta } from "../../permissions/gate";
 import type { PluginNativeIntegration } from "../../plugins/coordinator";
 import { createSessionExtensionDiagnostics } from "../../session/extension-errors";
@@ -41,6 +40,7 @@ import { makeSshTool } from "../ssh";
 import { makeStatusTool } from "../status";
 import { makeWebFetchTool } from "../webfetch";
 import type { SubagentDefinition, SubagentMcpAccess } from "./agents";
+import { type ChildGateDeps, makeChildPermissionGate } from "./child-gate";
 import { withNativeSubagentSlot } from "./slots";
 
 export interface SubagentUsage {
@@ -103,7 +103,7 @@ export interface NativeChildSessions {
 	register(entry: RegisteredSession): () => void;
 }
 
-export interface RunSubagentDeps extends BotRunDeps {
+export interface RunSubagentDeps extends ChildGateDeps {
 	/** Installed packages that declared read-only child support, resolved through the child-only registry. */
 	nativeChildren?: () => NativeChildSessions | undefined;
 	getModelRuntime: () => Promise<ModelRuntime>;
@@ -422,11 +422,7 @@ async function runSubagentInSlot(deps: RunSubagentDeps, input: RunSubagentInput)
 				confirm: (title, message) => childGateConfirm(title, message, { kind: "command" }),
 			}) as ToolDefinition,
 		);
-	const childPermission = makePermissionGateExtensions(agentDir, {
-		projectRoot: input.cwd,
-		confirm: childGateConfirm,
-		...childGateRoots(deps.bots),
-	});
+	const childPermission = makeChildPermissionGate(deps, agentDir, input, childGateConfirm);
 	// Read-only native child: only packages that declared child support load, and they receive host
 	// facts (no root, no grant); "read" lets the package apply its own read policy. Plugins never run
 	// for untrusted projects (the broker refuses them), so an untrusted child loads none.
