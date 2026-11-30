@@ -37,6 +37,7 @@ export * from "./plugin-routes";
 export * from "./plugin-runtime";
 export * from "./sessions";
 export * from "./settings";
+export * from "./signing";
 export * from "./subagents";
 export * from "./ui-plugins";
 

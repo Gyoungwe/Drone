@@ -30,6 +30,35 @@ function HostNote({ report }: { report: HandoffReport }) {
 	);
 }
 
+/** 「我已处理」：宿主写进这份记录；失败时说明原因，按钮留着可以再点。 */
+function HandledButton({ record }: { record: HandoffRecord }) {
+	const t = useT();
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	const mark = () => {
+		setBusy(true);
+		setError(null);
+		useHandoffAttentionStore
+			.getState()
+			.markHandled(record)
+			.catch((failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)))
+			.finally(() => setBusy(false));
+	};
+	return (
+		<div className="mt-2 flex flex-wrap items-center gap-2">
+			<Button size="sm" disabled={busy} onClick={mark}>
+				{t("handoffs.waiting.handled")}
+			</Button>
+			<span className="text-[11px] text-ink-faint">{t("handoffs.waiting.handledHint")}</span>
+			{error && (
+				<span className="w-full text-[11px] text-err" role="alert">
+					{t("handoffs.waiting.handledFailed", { detail: error })}
+				</span>
+			)}
+		</div>
+	);
+}
+
 function Questions({ record }: { record: HandoffRecord }) {
 	const t = useT();
 	const waiting = useHandoffAttentionStore((s) => record.handoffId in s.waiting);
@@ -55,14 +84,11 @@ function Questions({ record }: { record: HandoffRecord }) {
 				))}
 			</ol>
 			{waiting ? (
-				<div className="mt-2 flex items-center gap-2">
-					<Button size="sm" onClick={() => useHandoffAttentionStore.getState().markHandled(record)}>
-						{t("handoffs.waiting.handled")}
-					</Button>
-					<span className="text-[11px] text-ink-faint">{t("handoffs.waiting.handledHint")}</span>
-				</div>
+				<HandledButton record={record} />
 			) : (
-				<p className="mt-1 text-[11px] text-ink-faint">{t("handoffs.waiting.handledDone")}</p>
+				record.handled && (
+					<p className="mt-1 text-[11px] text-ink-faint">{t("handoffs.waiting.handledDone")}</p>
+				)
 			)}
 		</section>
 	);

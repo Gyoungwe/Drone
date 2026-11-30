@@ -1,5 +1,6 @@
 import { zhAsk } from "./sections/ask.zh";
 import { zhBots } from "./sections/bots.zh";
+import { zhCatchUp } from "./sections/catch-up.zh";
 import { zhComposer } from "./sections/composer.zh";
 import { zhError } from "./sections/error.zh";
 import { zhExamples } from "./sections/examples.zh";
@@ -11,6 +12,7 @@ import { zhMemoryPage } from "./sections/memory-page.zh";
 import { zhMessage } from "./sections/message.zh";
 import { zhPanel } from "./sections/panel.zh";
 import { zhResource } from "./sections/resource.zh";
+import { zhSchedule } from "./sections/schedule.zh";
 import { zhSettings } from "./sections/settings.zh";
 import { zhSkillsCatalog } from "./sections/skills-catalog.zh";
 import { zhSkillsConnections } from "./sections/skills-connections.zh";
@@ -103,6 +105,8 @@ export const zh = {
 	workbench: zhWorkbench,
 	bots: zhBots,
 	handoffs: zhHandoffs,
+	schedule: zhSchedule,
+	catchUp: zhCatchUp,
 	memoryPage: zhMemoryPage,
 
 	skillsConnections: zhSkillsConnections,

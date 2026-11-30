@@ -26,6 +26,9 @@ interface BotsState {
 	seq: number;
 	load: (cwd: string | null) => Promise<void>;
 	select: (key: string | null) => void;
+	/** 别的页面（日程）要求打开某个 bot 的编辑表单：Bot 页读到后选中它并打开表单，再清掉。 */
+	pendingEdit: string | null;
+	requestEdit: (botId: string | null) => void;
 }
 
 /** 全局名册 + 项目名册里 source=project 的行（同 id 也分开显示）。 */
@@ -77,4 +80,6 @@ export const useBotsStore = create<BotsState>((set, get) => ({
 	},
 
 	select: (key) => set({ selectedKey: key }),
+	pendingEdit: null,
+	requestEdit: (botId) => set({ pendingEdit: botId }),
 }));

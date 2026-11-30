@@ -48,6 +48,11 @@ function HandoffBody({ record, running }: { record: HandoffRecord; running: bool
 					{from ? t("handoffs.card.from", { name: from }) : t("handoffs.card.fromUnknown")}
 				</span>
 			</header>
+			{record.signatureValid === false && (
+				<p className="mt-1 rounded border border-err/40 bg-err/5 px-2 py-1 text-err" role="note">
+					{t("handoffs.signature.invalid")}
+				</p>
+			)}
 			<dl className="mt-1">
 				{HANDOFF_BRIEF_FIELDS.map((field) => (
 					<div key={field} className="grid grid-cols-[6rem_1fr] gap-2 py-0.5">

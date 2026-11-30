@@ -163,3 +163,27 @@ it("an unconfirmed user bot waits without any prompt (full-access session open) 
 	]);
 	expect(requests).toEqual([]);
 }, 60_000);
+
+it("a message the user sends from the bot page is host-signed and runs the bot; no model tool can send one", async () => {
+	const { agentDir, backend, service, faux, requests, events, nextKind } = await setup();
+	faux.setResponses([fauxAssistantMessage(REPORT), fauxAssistantMessage("done")]);
+	const completed = nextKind("completed");
+	await service.postUserMessage({ botId: "literature", text: "看看今天有没有 scATAC 批次校正的新预印本" });
+	const done = await completed;
+	const written = await readFile(join(agentDir, "channel", "inbox", "MESSAGES.md"), "utf8");
+	expect(written).toMatch(/^## \S+ · host · sig=[0-9a-f]{64}\n\n@literature\n/u);
+	expect((await events()).map((e) => e.kind)).toEqual(["received", "started", "completed"]);
+	const handoff = await backend.bots.handoffs.get(done.handoffId);
+	expect(handoff).toMatchObject({
+		trigger: { source: "channel", triggerId: "inbox#1" },
+		report: { author: "bot" },
+	});
+	expect(requests).toEqual([]);
+	// The open main session's tools: none of them reaches the user's send method or the global channel.
+	const [entry] = backend.registry.list();
+	const names = entry.session.getAllTools().map((tool) => tool.name);
+	expect(names.length).toBeGreaterThan(5);
+	expect(names.filter((name) => /post_?channel|channel_?message|user_?message|inbox/iu.test(name))).toEqual(
+		[],
+	);
+}, 60_000);

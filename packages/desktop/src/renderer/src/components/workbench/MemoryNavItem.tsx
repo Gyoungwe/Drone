@@ -2,7 +2,7 @@ import { useT } from "../../i18n";
 import { useKnowledgeStore } from "../../stores/knowledge";
 import { useSettingsStore } from "../../stores/settings";
 import { useUiStore } from "../../stores/ui";
-import { MemoryIcon } from "../icons";
+import { CalendarIcon, MemoryIcon } from "../icons";
 
 /** 打开记忆页（导航入口与设置页「去记忆页清空」共用）。 */
 export function openMemoryPage(): void {
@@ -28,5 +28,39 @@ export function MemoryNavItem() {
 			<MemoryIcon size={17} />
 			<span>{t("memoryPage.nav")}</span>
 		</button>
+	);
+}
+
+/** 左侧导航的「日程」入口：各 bot 定期任务的周历。 */
+export function ScheduleNavItem() {
+	const t = useT();
+	const onPage = useUiStore((s) => s.view === "schedule");
+	const settingsOpen = useSettingsStore((s) => s.open);
+	const active = onPage && !settingsOpen;
+	return (
+		<button
+			type="button"
+			className={`workbench-nav-item${active ? " is-active" : ""}`}
+			onClick={() => {
+				useKnowledgeStore.getState().close();
+				useUiStore.getState().setView("schedule");
+			}}
+			aria-current={active ? "page" : undefined}
+			title={t("schedule.nav")}
+			aria-label={t("schedule.nav")}
+		>
+			<CalendarIcon size={17} />
+			<span>{t("schedule.nav")}</span>
+		</button>
+	);
+}
+
+/** bot 模式在一级入口之后的两项：日程、记忆。 */
+export function BotModeNavItems() {
+	return (
+		<>
+			<ScheduleNavItem />
+			<MemoryNavItem />
+		</>
 	);
 }

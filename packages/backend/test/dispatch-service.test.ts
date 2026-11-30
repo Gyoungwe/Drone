@@ -84,6 +84,7 @@ async function setup(reports: Array<Partial<NonNullable<HandoffRecord["report"]>
 	await mkdir(agentDir);
 	const now = { value: Date.parse("2026-11-30T20:00:00Z") };
 	const runs: DispatchRunInput[] = [];
+	const records = new Map<string, HandoffRecord>();
 	const bots = new Map([
 		["literature", bot("literature")],
 		["mine", bot("mine", "user")],
@@ -97,8 +98,9 @@ async function setup(reports: Array<Partial<NonNullable<HandoffRecord["report"]>
 		dailyDir: join(root, "daily"),
 		run: async (input) => {
 			runs.push(input);
-			const report = reports[runs.length - 1];
-			return { exitCode: 0, handoff: handoff(`run-${runs.length}`, report) };
+			const record = handoff(`run-${runs.length}`, reports[runs.length - 1]);
+			records.set(record.handoffId, record);
+			return { exitCode: 0, handoff: record };
 		},
 	};
 	const schedule = [
@@ -118,6 +120,16 @@ async function setup(reports: Array<Partial<NonNullable<HandoffRecord["report"]>
 		now: () => now.value,
 		timezone: "UTC",
 		channelIntervalMs: 50,
+		handoffs: {
+			get: async (id) => records.get(id) ?? null,
+			markHandled: async (id) => {
+				const record = records.get(id);
+				if (!record?.report) throw new Error(`handoff-no-report: ${id}`);
+				const next = { ...record, handled: { at: now.value, submittedAt: record.report.submittedAt } };
+				records.set(id, next);
+				return next;
+			},
+		},
 	});
 	cleanups.push(async () => {
 		await service.stop();
@@ -129,7 +141,7 @@ async function setup(reports: Array<Partial<NonNullable<HandoffRecord["report"]>
 			expect(state.tasks.every((task) => !["pending", "started"].includes(task.state))).toBe(true);
 			return state;
 		});
-	return { root, agentDir, now, runs, service, idle };
+	return { root, agentDir, now, runs, records, service, idle };
 }
 
 /** Completion signal: resolves on the first logged row that matches (subscribe before triggering). */
@@ -242,6 +254,34 @@ it("catch-up after a night: what waits for the user first, the rest after; 'seen
 	expect(afterResolve.waiting.map((item) => item.kind).sort()).toEqual(["awaiting-confirmation", "issue"]);
 	const awaiting = seen.waiting.find((item) => item.kind === "awaiting-confirmation");
 	await expect(service.resolve(awaiting?.taskId ?? "")).rejects.toThrow(/dispatch-task-needs-confirmation/);
+});
+
+it("T671: one handled mark per handoff, shared by the catch-up card and the brief card", async () => {
+	const questions = [{ id: "q1", question: "Which tool?", reason: "r" }];
+	const { service, idle, records } = await setup([
+		{ verdict: "blocked", summary: "stuck", questions },
+		{ verdict: "issue", summary: "odd" },
+	]);
+	await service.start();
+	await post(service, "n", "@literature one");
+	await post(service, "n", "@literature two");
+	await service.channel.scan();
+	await idle();
+	const before = await service.catchUp();
+	const blocked = before.waiting.find((item) => item.kind === "blocked");
+	const issue = before.waiting.find((item) => item.kind === "issue");
+	// Catch-up card → the mark lands in the handoff record (what the brief card reads).
+	await service.resolve(blocked?.taskId ?? "");
+	expect(records.get(blocked?.handoffId ?? "")?.handled?.submittedAt).toBe(1);
+	// Brief card → the same mark hides the item from the catch-up card; resolving it again is refused.
+	const marked = records.get(issue?.handoffId ?? "");
+	if (!marked?.report) throw new Error("issue handoff missing");
+	records.set(marked.handoffId, { ...marked, handled: { at: 2, submittedAt: marked.report.submittedAt } });
+	expect((await service.catchUp()).waiting).toEqual([]);
+	await expect(service.resolve(issue?.taskId ?? "")).rejects.toThrow(/dispatch-task-not-waiting/);
+	// A newer report on that handoff no longer matches the mark: it waits for the user again.
+	records.set(marked.handoffId, { ...marked, handled: { at: 2, submittedAt: 0 } });
+	expect((await service.catchUp()).waiting.map((item) => item.kind)).toEqual(["issue"]);
 });
 
 it("pages the log newest first and filters by bot", async () => {

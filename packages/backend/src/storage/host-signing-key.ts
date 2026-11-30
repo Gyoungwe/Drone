@@ -41,8 +41,9 @@ export interface HostSigningKeyOptions {
 export class HostSigningKey {
 	// JS 私有字段：实例上没有任何属性或方法能拿到密钥本身。
 	readonly #options: HostSigningKeyOptions;
-	#loading: Promise<Buffer | undefined> | undefined;
+	#loading: Promise<Loaded> | undefined;
 	#key: Buffer | undefined;
+	#resetting: Promise<SigningKeyState> | undefined;
 
 	constructor(options: HostSigningKeyOptions) {
 		this.#options = options;
@@ -50,11 +51,46 @@ export class HostSigningKey {
 
 	/** 签名是否可用（第一次调用时读取或生成密钥；不可用时整体关闭，不退化成不签名）。 */
 	async available(): Promise<boolean> {
-		this.#loading ??= loadKey(this.#options).then((key) => {
-			this.#key = key;
-			return key;
+		return (await this.status()) === "ok";
+	}
+
+	/** 可用，或不可用的原因：没有可用的系统钥匙串 / 钥匙串可用但密钥文件解不开。 */
+	async status(): Promise<SigningKeyState> {
+		this.#loading ??= loadKey(this.#options).then((loaded) => {
+			this.#key = loaded.key;
+			return loaded;
 		});
-		return !!(await this.#loading);
+		return (await this.#loading).state;
+	}
+
+	/**
+	 * 重置（用户在界面上二次确认后）：只在钥匙串可用、而密钥文件打不开时做，删掉旧密钥文件、生成新密钥；
+	 * 密钥好好的或没有钥匙串时什么都不做、只回报状态。同时到达的几次重置合成一次。
+	 * 用旧密钥签的记录随之全部核对不过（这是重置的代价，界面的确认框写明）。
+	 * 进程在删掉旧文件之后、新文件改名到位之前被杀：下次启动没有密钥文件，照常生成新的（新文件是先写临时文件再改名）。
+	 */
+	reset(): Promise<SigningKeyState> {
+		this.#resetting ??= this.#replaceUnreadable().finally(() => {
+			this.#resetting = undefined;
+		});
+		return this.#resetting;
+	}
+
+	async #replaceUnreadable(): Promise<SigningKeyState> {
+		const current = await this.status();
+		if (current !== "key-unreadable") return current;
+		const protector = this.#options.protector();
+		if (!protector || !usable(protector, this.#options.platform ?? process.platform))
+			return "keychain-unavailable";
+		const file = this.#options.file();
+		await rm(file, { force: true });
+		this.#key = undefined;
+		this.#loading = loadKey(this.#options).then((loaded) => {
+			this.#key = loaded.key;
+			return loaded;
+		});
+		log.info("host signing key reset by the user");
+		return (await this.#loading).state;
 	}
 
 	/** HMAC-SHA256（十六进制）。还没就绪或不可用时返回 undefined；调用方先 await available()。 */
@@ -78,11 +114,18 @@ function usable(protector: KeyProtector, platform: NodeJS.Platform): boolean {
 	return backend !== "basic_text" && backend !== "unknown";
 }
 
-async function loadKey(options: HostSigningKeyOptions): Promise<Buffer | undefined> {
+/** ok；没有可用的系统钥匙串；钥匙串可用但密钥文件读不了、解不开或写不进。 */
+export type SigningKeyState = "ok" | "keychain-unavailable" | "key-unreadable";
+interface Loaded {
+	key: Buffer | undefined;
+	state: SigningKeyState;
+}
+
+async function loadKey(options: HostSigningKeyOptions): Promise<Loaded> {
 	const protector = options.protector();
 	if (!protector || !usable(protector, options.platform ?? process.platform)) {
 		log.warn("host signing unavailable: no usable system keychain");
-		return undefined;
+		return { key: undefined, state: "keychain-unavailable" };
 	}
 	const file = options.file();
 	try {
@@ -90,16 +133,16 @@ async function loadKey(options: HostSigningKeyOptions): Promise<Buffer | undefin
 			if (error.code === "ENOENT") return undefined;
 			throw error;
 		});
-		if (!stored) return await createKey(protector, file);
+		if (!stored) return { key: await createKey(protector, file), state: "ok" };
 		const key = Buffer.from(protector.decryptString(stored), "base64");
 		if (key.length !== KEY_BYTES) throw new Error("unexpected key length");
-		return key;
+		return { key, state: "ok" };
 	} catch (error) {
 		// 读不了、解不开（钥匙串里的条目被删或换了、文件被改）或写不进：签名整体关闭，不覆盖已有文件。
 		log.warn("host signing unavailable: the key file could not be opened or created", {
 			error: error instanceof Error ? error.name : "error",
 		});
-		return undefined;
+		return { key: undefined, state: "key-unreadable" };
 	}
 }
 

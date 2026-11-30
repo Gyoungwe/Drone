@@ -227,6 +227,7 @@ describe("任务书卡：改过结论、没被采纳的意见、打开依据", (
 			href: "meta/samples.tsv",
 			cwd: "/work/rice-drought",
 			label: "meta/samples.tsv",
+			confineToCwd: true,
 		});
 		expect(card.textContent).toContain("表格第 7 行");
 	});

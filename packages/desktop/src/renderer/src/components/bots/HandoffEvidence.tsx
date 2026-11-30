@@ -48,7 +48,7 @@ function FileItem({ item, cwd }: { item: FileEvidence; cwd: string | null }) {
 					type="button"
 					className={`${pathClass} text-left text-accent hover:underline`}
 					title={t("handoffs.evidence.open", { path })}
-					onClick={() => open({ href, cwd, label: path })}
+					onClick={() => open({ href, cwd, label: path, confineToCwd: true })}
 				>
 					{path}
 				</button>

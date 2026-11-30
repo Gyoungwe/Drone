@@ -12,6 +12,32 @@ interface BotEditorState {
 	detail: BotDetail | null;
 }
 
+/** 日程页要求打开某个 bot 的表单：名册读到这个 bot 后选中它并打开（自带的打开只读设定，可复制成自己的再改）。 */
+function useEditRequest(
+	open: (next: BotEditorState, from: HTMLElement | null) => void,
+	setError: (error: string | null) => void,
+	t: ReturnType<typeof useT>,
+) {
+	const pending = useBotsStore((s) => s.pendingEdit);
+	const rows = useBotsStore((s) => s.rows);
+	const loaded = useBotsStore((s) => s.loaded && !s.loading);
+	useEffect(() => {
+		if (!pending) return;
+		const row = rows.find((candidate) => candidate.key === pending);
+		if (!row) {
+			if (loaded) useBotsStore.getState().requestEdit(null);
+			return;
+		}
+		const store = useBotsStore.getState();
+		store.requestEdit(null);
+		store.select(row.key);
+		getPi()
+			.getBot({ id: row.bot.id })
+			.then((detail) => detail && open({ mode: row.bot.source === "user" ? "edit" : "view", detail }, null))
+			.catch((err: unknown) => setError(botErrorText(t, err)));
+	}, [pending, rows, loaded, open, setError, t]);
+}
+
 /**
  * Bot 页的编辑流程：打开表单时记下触发按钮，关闭（取消 / Esc / 保存 / 删除）后把焦点还给它；
  * 保存、复制、删除后刷新名册并选中对应的 bot。
@@ -73,6 +99,7 @@ export function useBotEditor(cwd: string | null) {
 		await reload();
 		close();
 	}, [reload, close]);
+	useEditRequest(open, setError, t);
 
 	return { editor, error, open, close, copy, onAction, onSaved, onDeleted, reload };
 }

@@ -9,6 +9,7 @@ import { PageHeader, PageShell } from "../ui/PageHeader";
 import { BotDetailPane } from "./BotDetailPane";
 import { BotEditForm } from "./BotEditForm";
 import { BotRoster } from "./BotRoster";
+import { SigningNotice } from "./SigningNotice";
 import { useBotWaitingCounts } from "./use-bot-attention";
 import { useBotEditor } from "./use-bot-editor";
 
@@ -87,6 +88,7 @@ export function BotsView() {
 	return (
 		<PageShell testId="bots-view">
 			<PageHeader title={t("bots.page.title")} description={t("bots.page.subtitle")} />
+			<SigningNotice onReset={() => void editor.reload()} />
 			<div className="mt-4 flex rounded-xl border border-border bg-surface">
 				<RosterColumn
 					rows={rows}

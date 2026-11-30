@@ -135,6 +135,9 @@ describe("早晨场景：等你的一件事 → 卡住的任务书 → 记忆页
 describe("导航上的「等你」数字算上卡住了且带问题的交接", () => {
 	it("adds one for a stuck report with questions and drops back once handled", async () => {
 		const { bridge } = morning();
+		// T671：「已处理」只在宿主的记录里，浏览器本地存储不再被读写。
+		const getItem = vi.spyOn(Storage.prototype, "getItem");
+		const setItem = vi.spyOn(Storage.prototype, "setItem");
 		render(<Shell />);
 		const history = await openAnalysisHistory();
 		// 名册上只有分析 bot 那一行带数字，与导航的 1 一致
@@ -147,13 +150,18 @@ describe("导航上的「等你」数字算上卡住了且带问题的交接", (
 		fireEvent.click(await within(today).findByRole("button", { name: "我已处理" }));
 		await screen.findByRole("button", { name: "Bot" });
 		expect(within(today).getByTestId("handoff-badges").textContent).toBe("卡住了");
-		expect(JSON.parse(localStorage.getItem("drone.handoffs.handled") ?? "[]")).toHaveLength(1);
+		expect(bridge.markHandoffHandled).toHaveBeenCalledWith("r-today");
+		const touched = [...getItem.mock.calls, ...setItem.mock.calls].map(([key]) => key);
+		expect(touched.filter((key) => /handoff|handled/iu.test(key))).toEqual([]);
 
+		// The bot reports again: the "handled" mark in the record is for the earlier report, so it waits again.
+		const handledRecord = bridge.handoffState.records.find((record) => record.runId === "r-today");
 		const asksAgain = report("blocked", {
 			questions: [{ id: "q9", question: "再问一次", reason: "" }],
 			submittedAt: Date.UTC(2026, 10, 30, 5),
 		});
-		act(() => bridge.emit({ ...blockedWithQuestions("r-today"), report: asksAgain }));
+		expect(handledRecord?.handled).toBeDefined();
+		act(() => handledRecord && bridge.emit({ ...handledRecord, report: asksAgain }));
 		await screen.findByRole("button", { name: "Bot，有 1 件事等你定" });
 	});
 

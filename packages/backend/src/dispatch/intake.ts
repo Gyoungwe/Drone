@@ -1,4 +1,4 @@
-import type { BotScheduleEntry } from "@drone/shared";
+import { type BotScheduleEntry, CHANNEL_MESSAGE_MAX } from "@drone/shared";
 import { createLogger } from "../log";
 import type { ChannelMessage } from "./channel";
 import type { HostDispatcher } from "./dispatcher";
@@ -7,11 +7,11 @@ import { nextDue, planRoutine, routineIds } from "./routines";
 const log = createLogger("dispatch-intake");
 
 /** 频道正文进任务书前：去掉控制符与双向控制符（保留换行与制表），最长与任务书一项相同。 */
-const MAX_GOAL = 4000;
-const cleanGoal = (body: string) =>
-	body
-		.replace(/(?![\n\t])[\p{Cc}\p{Zl}\p{Zp}\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, "")
-		.slice(0, MAX_GOAL);
+const MAX_GOAL = CHANNEL_MESSAGE_MAX;
+/** 去掉控制符与双向控制符（保留换行与制表）；用户从界面发的消息也按这一条清洗。 */
+export const stripChannelControls = (body: string) =>
+	body.replace(/(?![\n\t])[\p{Cc}\p{Zl}\p{Zp}\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, "");
+const cleanGoal = (body: string) => stripChannelControls(body).slice(0, MAX_GOAL);
 
 /**
  * 频道消息进分派器：只收宿主签名的消息，每条消息里点名的每个 bot 一个任务，幂等键 = 来源 + 主题 +

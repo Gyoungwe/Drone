@@ -9,13 +9,16 @@ import type {
 	UpcomingQuery,
 	UpcomingRun,
 } from "@drone/shared";
+import { CHANNEL_MESSAGE_MAX, type ChannelMessageInput, USER_CHANNEL_TOPIC } from "@drone/shared";
+import { BOT_ID_PATTERN } from "../bots/identity";
+import type { HandoffServicePort } from "../handoffs/recorder";
 import { createLogger } from "../log";
 import { validateTopic } from "../tools/channel-watch/init";
 import { MESSAGES_FILE } from "../tools/channel-watch/post";
 import { buildCatchUp } from "./catch-up";
 import { GlobalChannelWatcher, globalChannelRoot, hostEntry } from "./channel";
 import { type DispatchHost, HostDispatcher } from "./dispatcher";
-import { type RoutineBot, RoutineClock, takeChannelMessages } from "./intake";
+import { type RoutineBot, RoutineClock, stripChannelControls, takeChannelMessages } from "./intake";
 import { dueBetween, routineIds } from "./routines";
 import { DispatchStore, waitsForUser } from "./store";
 import { HostIntervals } from "./ticker";
@@ -34,6 +37,8 @@ export interface DispatchServicePort {
 	resume(): Promise<void>;
 	/** 用户确认了某个 bot：等确认的任务重新判定。 */
 	confirmed(): Promise<void>;
+	/** 用户从界面给某个 bot 发一条频道消息（只经主窗口主框架的 IPC 到达；没有模型工具指向它）。 */
+	postUserMessage(input: ChannelMessageInput): Promise<void>;
 }
 
 export interface DispatchServiceOptions {
@@ -44,6 +49,11 @@ export interface DispatchServiceOptions {
 	timezone?: string;
 	/** 频道对账间隔（缺省 1 秒）。 */
 	channelIntervalMs?: number;
+	/**
+	 * 交接记录（T671）：回报类等你定的事以交接记录里的「已处理」为准——晨间简报与任务书卡共用这一个标记，
+	 * 哪边标了两边都不再算等你定。
+	 */
+	handoffs: Pick<HandoffServicePort, "get" | "markHandled">;
 }
 
 /** 宿主持有一份：随应用启停（start / stop），不随会话开关。 */
@@ -107,6 +117,19 @@ export class DispatchService implements DispatchServicePort {
 		await this.channel.scan();
 	}
 
+	/**
+	 * 用户的消息：正文按分派器同一规则去掉控制符与双向控制符，去掉后为空或超过上限就拒绝（不悄悄截断）；
+	 * 第一行只写 `@bot编号`，正文另起一行，所以正文里的 `@别的bot` 不算点名。宿主签名后写进 inbox 主题。
+	 */
+	async postUserMessage(input: ChannelMessageInput): Promise<void> {
+		if (!BOT_ID_PATTERN.test(input.botId)) throw new Error(`channel-bot-invalid: ${input.botId}`);
+		const text = stripChannelControls(input.text).trim();
+		if (!text) throw new Error("channel-message-empty: the message has no text");
+		if (text.length > CHANNEL_MESSAGE_MAX)
+			throw new Error(`channel-message-too-long: at most ${CHANNEL_MESSAGE_MAX} characters`);
+		await this.post(USER_CHANNEL_TOPIC, `@${input.botId}\n${text}`);
+	}
+
 	async listEvents(query: DispatchEventQuery): Promise<DispatchEventPage> {
 		const offset = query.offset ?? 0;
 		const limit = query.limit ?? 50;
@@ -119,7 +142,15 @@ export class DispatchService implements DispatchServicePort {
 
 	async catchUp(): Promise<CatchUp> {
 		const state = await this.store.read();
-		return buildCatchUp(state, state.seenAt);
+		const catchUp = buildCatchUp(state, state.seenAt);
+		const handled = await Promise.all(catchUp.waiting.map((item) => this.reportHandled(item.handoffId)));
+		return { ...catchUp, waiting: catchUp.waiting.filter((_, index) => !handled[index]) };
+	}
+
+	/** 交接记录里的「已处理」对得上它当前那份回报（bot 重交后不算）。 */
+	private async reportHandled(handoffId: string | undefined): Promise<boolean> {
+		const record = handoffId ? await this.options.handoffs.get(handoffId) : null;
+		return !!record?.report && record.handled?.submittedAt === record.report.submittedAt;
 	}
 
 	async markSeen(): Promise<CatchUp> {
@@ -130,13 +161,21 @@ export class DispatchService implements DispatchServicePort {
 		return this.catchUp();
 	}
 
-	/** 处理掉一件等你定的回报；等确认的任务不在这里处理（要经确认 bot 才会起）。 */
+	/**
+	 * 处理掉一件等你定的回报；等确认的任务不在这里处理（要经确认 bot 才会起）。有交接记录时标记写进记录
+	 * （与任务书卡同一个标记）；任务行的 resolved 只用于留存清理，以及交接记录已被清掉时。
+	 */
 	async resolve(taskId: string): Promise<CatchUp> {
+		const before = (await this.store.read()).tasks.find((candidate) => candidate.taskId === taskId);
+		if (!before || !waitsForUser(before) || (await this.reportHandled(before.handoffId)))
+			throw new Error(`dispatch-task-not-waiting: ${taskId}`);
+		if (before.state === "awaiting-confirmation")
+			throw new Error(`dispatch-task-needs-confirmation: confirm the bot to start ${taskId}`);
+		const record = before.handoffId ? await this.options.handoffs.get(before.handoffId) : null;
+		if (record?.report) await this.options.handoffs.markHandled(record.handoffId);
 		await this.dispatcher.apply((txn) => {
 			const task = txn.state.tasks.find((candidate) => candidate.taskId === taskId);
-			if (!task || !waitsForUser(task)) throw new Error(`dispatch-task-not-waiting: ${taskId}`);
-			if (task.state === "awaiting-confirmation")
-				throw new Error(`dispatch-task-needs-confirmation: confirm the bot to start ${taskId}`);
+			if (!task || task.resolved) return;
 			txn.setTask(taskId, { resolved: true });
 			txn.event({
 				taskId,

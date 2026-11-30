@@ -10,9 +10,11 @@ const SERVICE = join(__dirname, "../../../../../../backend/src/services/bots.ts"
 describe("save / copy / confirm errors in plain words", () => {
 	it("covers every stable error code the bot service throws, none missing", () => {
 		const thrown = new Set(
-			[...readFileSync(SERVICE, "utf8").matchAll(/new Error\(\s*`?"?(bot-[a-z-]+):/gu)].map(
-				(match) => match[1],
-			),
+			[
+				...readFileSync(SERVICE, "utf8").matchAll(
+					/(?:new Error\(\s*`?"?|export const BOT_[A-Z_]+ = ")(bot-[a-z-]+)/gu,
+				),
+			].map((match) => match[1]),
 		);
 		expect(thrown.size).toBeGreaterThan(5);
 		expect([...thrown].sort()).toEqual([...BOT_ERROR_CODES].sort());
@@ -39,5 +41,16 @@ describe("save / copy / confirm errors in plain words", () => {
 		);
 		expect(botErrorText(zh, new Error("bot-id-invalid: Bad Id"))).toBe("没保存：编号的写法不对（Bad）。");
 		expect(botErrorText(zh, new Error("disk full"))).toBe("没成功：disk full");
+	});
+
+	it("explains the reserved scout ID in plain words (T669 code)", () => {
+		const wrapped = new Error(
+			`Error invoking remote method 'bots:save': Error: bot-id-reserved: "scout" is the host's built-in scout`,
+		);
+		expect(parseBotError(wrapped)).toEqual({ code: "bot-id-reserved", detail: "scout" });
+		const zh = botErrorText((key, params) => translate("zh", key, params), wrapped);
+		const en = botErrorText((key, params) => translate("en", key, params), wrapped);
+		expect(zh).toBe("没保存：「scout」这个编号留给 Drone 自带的探路助手，换一个编号。");
+		expect(en).not.toMatch(/bot-id-reserved|invoking|Error/u);
 	});
 });

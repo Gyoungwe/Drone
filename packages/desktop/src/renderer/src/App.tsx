@@ -1,10 +1,9 @@
 import { type AskRequest, type AskResponse, isInlineAsk, type TrustRequest } from "@drone/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getPi } from "./api";
-import { BotModeView } from "./components/bots/BotModeView";
-import { EmptyState } from "./components/chat/EmptyState";
+import { BotModeView, isBotModeView } from "./components/bots/BotModeView";
+import { ChatMain } from "./components/chat/ChatMain";
 import { InlineAskCard } from "./components/chat/InlineAskCard";
-import { MessageList } from "./components/chat/MessageList";
 import { ComposerStatusBar } from "./components/composer/ComposerStatusBar";
 import { PageResourcePreview } from "./components/diff/PageResourcePreview";
 import { KnowledgeUiRoot } from "./components/knowledge/KnowledgeUiRoot";
@@ -184,7 +183,7 @@ export default function App() {
 						</div>
 					) : view === "skills" ? (
 						<SkillsConnectionsView />
-					) : view === "bots" || view === "memory" ? (
+					) : isBotModeView(view) ? (
 						<BotModeView view={view} />
 					) : view === "hosts" ? (
 						<PageShell testId="hosts-view">
@@ -199,7 +198,7 @@ export default function App() {
 							{/* U2：主区浮卡包住消息区 + 输入框（浅/深统一），外层为 --sidebar 底 */}
 							<div className="main-float page-fade relative flex min-w-0 flex-1 flex-col">
 								<main className="relative min-h-0 flex-1">
-									{showEmpty ? <EmptyState /> : <MessageList />}
+									<ChatMain showEmpty={showEmpty} />
 									{/* 聊天区四角贡献层（TodoPanel 悬浮胶囊已并入右侧面板「任务」页签） */}
 									<RegionHost region={UI_REGIONS.CornerTopLeft} />
 									<RegionHost region={UI_REGIONS.CornerTopRight} />

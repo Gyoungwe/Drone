@@ -69,8 +69,13 @@ export const enHandoffs: typeof zhHandoffs = {
 		badge: "Waiting for you",
 		handled: "I've handled it",
 		handledHint:
-			"Kept on this computer only, to take one off the waiting count; the bot is not told and nothing is synced elsewhere.",
-		handledDone: "Marked as handled on this computer",
+			"Takes one off the waiting count and is kept in this record; the bot is not told. If it reports again, it counts as waiting again.",
+		handledDone: "Marked as handled",
+		handledFailed: "Not marked: {detail}",
+	},
+	signature: {
+		invalid:
+			"This record cannot be checked; it may have been changed outside Drone. The pre-delivery review does not accept it.",
 	},
 	text: {
 		more: "Show all",

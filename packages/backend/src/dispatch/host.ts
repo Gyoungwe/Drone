@@ -122,7 +122,12 @@ export function startHostDispatch(
 		trustDecision: (dir) => sessions.projectTrust.store.get(dir),
 		screen: createRoutineScreen(sessions.decisionModel),
 	});
-	const service = new DispatchService({ agentDir, host, routineBots: () => routineBots(sessions.bots) });
+	const service = new DispatchService({
+		agentDir,
+		host,
+		routineBots: () => routineBots(sessions.bots),
+		handoffs: sessions.bots.handoffs,
+	});
 	const unsubscribe = sessions.bots.onConfirmed(() => void service.confirmed());
 	runtime.registerDisposable?.({
 		dispose: async () => {

@@ -118,6 +118,15 @@ export function handoffBridge(records: HandoffRecord[]) {
 			const all = state.records.filter((record) => "botId" in query && record.toBotId === query.botId);
 			return { handoffs: all, total: all.length, offset: 0 };
 		}),
+		// T671：「已处理」由宿主写进记录（记下被标记那份回报的提交时间）并推一条变化。
+		markHandoffHandled: vi.fn<PiApi["markHandoffHandled"]>(async (runId) => {
+			const record = state.records.find((item) => item.runId === runId);
+			if (!record?.report) throw new Error(`handoff-no-report: ${runId}`);
+			const next = { ...record, handled: { at: Date.now(), submittedAt: record.report.submittedAt } };
+			state.records = state.records.map((item) => (item.runId === runId ? next : item));
+			for (const listener of listeners) listener({ handoff: next });
+			return next;
+		}),
 		onHandoffChanged: vi.fn<PiApi["onHandoffChanged"]>((cb) => {
 			listeners.add(cb);
 			return () => listeners.delete(cb);

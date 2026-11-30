@@ -65,9 +65,13 @@ it("offers sign and verify only: no method or field hands out the key", async ()
 	const methods = Object.getOwnPropertyNames(HostSigningKey.prototype).filter(
 		(name) => name !== "constructor",
 	);
-	expect(methods.sort()).toEqual(["available", "sign", "verify"]);
+	// T671 adds status() and reset(): both return only the state word, never the key.
+	expect(methods.sort()).toEqual(["available", "reset", "sign", "status", "verify"]);
 	expect(Object.keys(key)).toEqual([]);
 	expect(JSON.stringify(key)).toBe("{}");
+	expect(await key.status()).toBe("ok");
+	expect(await key.reset()).toBe("ok");
+	expect(await key.status()).toBe("ok");
 });
 
 it("is unavailable without a keychain, when the keychain says so, or on Linux's plain-text store", async () => {
@@ -109,4 +113,34 @@ it("makes a new key when the key file was deleted: old signatures no longer veri
 	expect(await fresh.available()).toBe(true);
 	expect(keychain.sealed).toHaveLength(2);
 	expect(fresh.verify("handoff", "a", signature)).toBe(false);
+});
+
+it("T671 reset: leaves a working key alone, merges concurrent resets, and survives a kill mid-reset", async () => {
+	const file = await keyFile();
+	const keychain = testKeychain();
+	const working = keyOn(file, keychain);
+	const signature = (await working.available()) ? working.sign("handoff", "a") : undefined;
+	const before = await readFile(file);
+	expect(await working.reset()).toBe("ok");
+	expect(await readFile(file)).toEqual(before);
+	expect(working.verify("handoff", "a", signature)).toBe(true);
+	// An unreadable key: two resets at once (a double click) make one new key, sealed once.
+	await writeFile(file, "garbage");
+	const other = testKeychain();
+	const broken = keyOn(file, other);
+	expect(await broken.status()).toBe("key-unreadable");
+	const states = await Promise.all([broken.reset(), broken.reset()]);
+	expect(states).toEqual(["ok", "ok"]);
+	expect(other.sealed).toHaveLength(1);
+	const sealed = await readFile(file);
+	const reopened = keyOn(file, other);
+	expect(await reopened.available()).toBe(true);
+	expect(reopened.verify("handoff", "a", broken.sign("handoff", "a"))).toBe(true);
+	// Killed after the old file was removed and before the new one was renamed into place: only a
+	// leftover temp file; the next start makes a fresh key instead of reporting a half state.
+	await rm(file);
+	await writeFile(`${file}.99999.tmp`, "half");
+	const next = keyOn(file, other);
+	expect(await next.status()).toBe("ok");
+	expect(await readFile(file)).not.toEqual(sealed);
 });

@@ -3,8 +3,8 @@ import { channelOf, DispatchContract } from "@drone/shared";
 import { BrowserWindow, powerMonitor } from "electron";
 import { bindContract, type ContractImplementation } from "./bind-contract";
 
-/** 「看过了」与「处理掉一件等你定的事」只认应用主窗口主框架（插件框架与其它 webContents 被拒）。 */
-const USER_ACTIONS = new Set(["markCatchUpSeen", "resolveDispatchTask"]);
+/** 「看过了」「处理掉一件等你定的事」「给 bot 发消息」只认应用主窗口主框架（插件框架与其它 webContents 被拒）。 */
+const USER_ACTIONS = new Set(["markCatchUpSeen", "resolveDispatchTask", "postChannelMessage"]);
 
 function assertMainFrame(event: unknown, method: string): void {
 	const invokeEvent = event as { sender?: Electron.WebContents; senderFrame?: Electron.WebFrameMain | null };
@@ -32,6 +32,10 @@ export function registerDispatchIpc(
 		markCatchUpSeen: () => dispatch.markSeen(),
 		resolveDispatchTask: (taskId) => dispatch.resolve(taskId),
 		listUpcomingRuns: (query) => dispatch.upcoming(query),
+		postChannelMessage: async (input) => {
+			await dispatch.postUserMessage(input);
+			return null;
+		},
 	};
 	const unbind = bindContract(DispatchContract, implementation, {
 		beforeInvoke: (event, _contract, method) => {
