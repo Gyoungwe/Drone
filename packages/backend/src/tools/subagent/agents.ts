@@ -30,6 +30,8 @@ export interface DiscoverAgentsOptions {
 	bundled?: BundledBots;
 	/** 本进程内用户确认过的（路径, 摘要）；缺省 = 没有确认。 */
 	isConfirmed?: (path: string, digest: string) => boolean;
+	/** 没有可用的系统钥匙串：分析与审核两个 bot 当草稿（BotRuntime 按签名能力填）。 */
+	keychainUnavailable?: boolean;
 }
 
 export const BUILTIN_SCOUT: SubagentDefinition = {
@@ -83,6 +85,7 @@ export async function discoverAgents(
 		bundled: options.bundled,
 		isConfirmed: options.isConfirmed,
 		includeProject: options.projectTrusted,
+		keychainUnavailable: options.keychainUnavailable,
 	});
 	const byName = new Map<string, SubagentDefinition>();
 	for (const agent of catalog)

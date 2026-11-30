@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { BotRuntime } from "../src/bots/runtime";
 import { SHIPPED_BOTS } from "./fixtures/bundled-bots";
+import { testKeychain } from "./fixtures/test-keychain";
 
 // T657 round 2 (review A4): a file is a bundled bot only when the manifest compiled into the main
 // process lists it with the same digest. Anything else in the bundled folder is not trusted.
@@ -77,7 +78,13 @@ it("lists the base set of subagents plus exactly the analysis and review bots wh
 	await mkdir(join(cwd, ".pi", "agents"), { recursive: true });
 	await writeFile(join(agentDir, "agents", "helper.md"), "---\nname: helper\ntools: read\n---\nh\n");
 	await writeFile(join(cwd, ".pi", "agents", "proj.md"), "---\nname: proj\n---\np\n");
-	const bots = new BotRuntime({ agentDir: () => agentDir, bundled: () => SHIPPED_BOTS });
+	// T666: the two bots are only dispatchable where the host can sign handoff records (a working keychain).
+	const bots = new BotRuntime({
+		agentDir: () => agentDir,
+		bundled: () => SHIPPED_BOTS,
+		keyProtector: () => testKeychain(),
+		keyDir: () => root,
+	});
 	const { SubagentService } = await import("../src/services/subagents");
 	for (const projectTrusted of [false, true]) {
 		const before = (await baseDiscover(cwd, { projectTrusted, agentDir })).map((agent) => [

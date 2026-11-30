@@ -1,10 +1,11 @@
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { HandoffRecorder } from "../handoffs/recorder";
 import { HandoffStore } from "../handoffs/store";
 import { createLogger } from "../log";
 import type { MemoryStore } from "../memory/store";
 import { loadWorkspaces } from "../project/workspace-store";
 import { getAgentDir } from "../session-engine/sdk";
+import { HOST_SIGNING_KEY_FILE, HostSigningKey, type KeyProtector } from "../storage/host-signing-key";
 import {
 	type DiscoverAgentsOptions,
 	discoverAgents,
@@ -29,6 +30,10 @@ export interface BotRuntimeOptions {
 	maxRuns?: number;
 	/** 观察记忆库（组合根注入）：子 bot 的记忆读写与主 bot 的全局索引用。 */
 	memory?: () => MemoryStore | undefined;
+	/** 系统钥匙串（组合根注入 Electron safeStorage）；没有 = 签名不可用，分析与审核两个 bot 当草稿。 */
+	keyProtector?: () => KeyProtector | undefined;
+	/** 宿主签名密钥文件所在的程序数据目录（缺省用 agentDir）。 */
+	keyDir?: () => string | undefined;
 }
 
 /**
@@ -43,8 +48,14 @@ export class BotRuntime {
 	readonly handoffs: HandoffRecorder;
 	private readonly indexes = new Map<string, BotRunIndexPort>();
 	private readonly handoffStores = new Map<string, HandoffStore>();
+	/** 宿主签名密钥（交接记录签名；以后「跨启动记住确认」复用同一把）。 */
+	readonly signingKey: HostSigningKey;
 
 	constructor(private readonly options: BotRuntimeOptions = {}) {
+		this.signingKey = new HostSigningKey({
+			file: () => join(options.keyDir?.() ?? this.agentDir(), HOST_SIGNING_KEY_FILE),
+			protector: () => options.keyProtector?.(),
+		});
 		this.handoffs = new HandoffRecorder(
 			() => this.handoffStore(),
 			() => this.index(),
@@ -96,7 +107,10 @@ export class BotRuntime {
 					// 运行索引淘汰的记录：交接按保留策略一起删（被闸门引用过的留下）。
 					onEvict: async (runs) => {
 						const ids = runs.flatMap((run) => (run.handoffId ? [run.handoffId] : []));
-						if (ids.length) await this.handoffStore().retire(ids);
+						const held = ids.length ? await this.handoffStore().retire(ids) : [];
+						return runs
+							.filter((run) => run.handoffId && held.includes(run.handoffId))
+							.map((run) => run.runId);
 					},
 				});
 			this.indexes.set(agentDir, index);
@@ -109,28 +123,30 @@ export class BotRuntime {
 		const agentDir = this.agentDir();
 		let store = this.handoffStores.get(agentDir);
 		if (!store) {
-			store = new HandoffStore(agentDir);
+			store = new HandoffStore(agentDir, this.signingKey);
 			this.handoffStores.set(agentDir, store);
 		}
 		return store;
 	}
 
 	/** 给 subagent 工具、面板与设置页用的发现（自带 bot 随包目录注入）。 */
-	readonly discover = (cwd: string, options: DiscoverAgentsOptions): Promise<SubagentDefinition[]> =>
+	readonly discover = async (cwd: string, options: DiscoverAgentsOptions): Promise<SubagentDefinition[]> =>
 		discoverAgents(cwd, {
 			...options,
 			agentDir: options.agentDir ?? this.agentDir(),
 			bundled: options.bundled ?? this.bundled(),
 			isConfirmed: (path, digest) => this.confirmations.has(path, digest),
+			keychainUnavailable: !(await this.signingKey.available()),
 		});
 
-	catalog(cwd: string | undefined, includeProject: boolean): Promise<BotEntry[]> {
+	async catalog(cwd: string | undefined, includeProject: boolean): Promise<BotEntry[]> {
 		return loadBotCatalog({
 			cwd,
 			agentDir: this.agentDir(),
 			bundled: this.bundled(),
 			isConfirmed: (path, digest) => this.confirmations.has(path, digest),
 			includeProject,
+			keychainUnavailable: !(await this.signingKey.available()),
 		});
 	}
 

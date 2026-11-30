@@ -27,6 +27,7 @@
 | LAN 对话页正文重复出现在末尾、run 结束又恢复正常 | 二 · 流式增量帧不可重放（healing 兜底差量） |
 | 流式输出时整个 Markdown 区域随 token 节奏闪烁、尾部文字半透明往上爬 | 四 · markstream fade 的临时合成层（已修：组件 API 关闭 fade） |
 | 代码块顶部两行无法拖选、标点偶发橙色框 | 四 · 悬浮 header 命中层 + Monaco Unicode 高亮（Monaco 已于 2026-11 下线，橙框成因随之消失） |
+| 测试里分析 / 审核 bot 不在列表、派活报 `bot-keychain-unavailable`、分析结果交付报「no usable system keychain」 | 2026-11-30 · 交接签名要注入钥匙串 |
 | 产物里莫名出现几十 MB 的编辑器资源 / 删了代码包体却不降 | 三 · optional peer 只约束运行期，不约束构建期（vite 会把 optional peer 的整棵依赖树打进产物） |
 | 流式代码块期间 renderer 内存冲到几百 MB，settle 后回落 | 四 · 流式代码块每次追加都整段重高亮 = O(n²)（用 `node.loading` 的未闭合标记去抖） |
 | 门禁显示 `same as last run` 的 exit 0，其实早就挂了 | 三 · 门禁输出阶梯会缓存（「same as last run」不是重跑） |
@@ -1178,3 +1179,11 @@ backend 类型在桌面端的 `typecheck` 里看不见，报的是
 ## 2026-11-26 · 扩展重建的字节增长与行数棘轮
 
 `check-bloat` 将本次变更中已追踪的顶层 `.pi/extensions/*.mjs` 视为一批，按所选快照相对 `HEAD` 汇总物理行差与字节差。整批无二进制内容、总行差 ≤ 0 且总字节净增 ≤ 50 KiB 时，允许个别 bundle 增加行数或字节数；超限时门禁逐个报告批次成员（包括缩小或删除的文件）。已删除的产物在所选快照中按零行零字节计算。`--staged` 按 index 核算整批。新增扩展产物一律拦截，`dist/`、`ui/bundle.js`、`ui/styles/generated.ts` 与子目录产物继续执行 50 KiB 字节棘轮。业务净减只计算业务源码，因此仅改门禁会在 `--require-net-decrease` 下报 `[业务净减未达标]`。
+
+
+## 2026-11-30 · 交接签名要注入钥匙串；交付闸门是流程闸门（T666）
+
+**测试**：宿主签名密钥由组合根注入 `safeStorage` 形状的 protector（`hostKeyProtector` / `BotRuntime.keyProtector`）。纯 Node、CLI 和测试里不注入就等于没有钥匙串：分析与审核两个 bot 被当成草稿（不进子智能体列表，派活报 `bot-keychain-unavailable`），分析结果一律不交付。测试要用这两个 bot 时注入 `test/fixtures/test-keychain.ts`，并给 `keyDir` 一个临时目录；不要为了让测试过而放宽「没有钥匙串就拒绝」。
+
+**口径**：签名挡得住在 Drone 之外随手改交接记录（改结论、作者、摘要、删历史、抄签名、删签名、整份删记录、把别的记录复制成这份的文件名、在本进程运行期间换回旧版本）。它挡不住会先解出密钥再重签的进程：未加固的安装包上，同一用户的进程能借 Drone 的可执行文件调用钥匙串解密（T666 第 0 步实测），Windows 的 DPAPI 对同一用户的进程不设防；重启之后把同一份记录较早的有效版本换回来也挡不住（重放锚只在内存里）。注释和文案不要写成「模型无法伪造」。
+

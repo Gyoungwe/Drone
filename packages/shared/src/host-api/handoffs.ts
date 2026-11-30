@@ -240,7 +240,9 @@ export type HandoffIndependence = Static<typeof HandoffIndependenceSchema>;
  * 交付闸门拒绝一份分析结果的原因（界面按它出文案）。归成三类给人看：
  * 没有复核记录（no-review / not-in-scope / not-review-bot / review-pending）、
  * 复核结论是有疑点或卡住了（review-issue / review-blocked / review-host-recorded）、
- * 复核之后文件被改过（changed-after-review）。
+ * 复核之后文件被改过（changed-after-review）。T666 加了无法核对的四种：复核记录或分析记录的签名无效
+ * （review-unverifiable / analysis-unverifiable）、结果目录里的文件找不到登记它的分析记录（analysis-unrecorded）、
+ * 这台电脑没有可用的系统钥匙串（signing-unavailable）。
  */
 export const DELIVERY_GATE_REASONS = [
 	"no-review",
@@ -251,6 +253,10 @@ export const DELIVERY_GATE_REASONS = [
 	"review-blocked",
 	"review-host-recorded",
 	"changed-after-review",
+	"review-unverifiable",
+	"analysis-unverifiable",
+	"analysis-unrecorded",
+	"signing-unavailable",
 ] as const;
 export type DeliveryGateReason = (typeof DELIVERY_GATE_REASONS)[number];
 
@@ -297,6 +303,10 @@ export const HandoffRecordSchema = Type.Object(
 		reviewRuns: Type.Optional(
 			Type.Array(Type.String({ minLength: 1 }), { maxItems: HANDOFF_REVIEW_LINKS_MAX }),
 		),
+		/** 宿主签名（只在磁盘上；读出时去掉，不经 IPC 给界面）。 */
+		signature: Type.Optional(Type.String({ pattern: "^[0-9a-f]{64}$" })),
+		/** 读出时宿主核对签名的结果；false = 可能在 Drone 之外被改过，交付闸门不认它（界面可据此标出）。 */
+		signatureValid: Type.Optional(Type.Boolean()),
 	},
 	{ additionalProperties: false },
 );

@@ -130,6 +130,8 @@ export class SessionService extends SessionServiceApi {
 		bundled: () => this.options.bundledBots,
 		isPrimarySession: (sessionId) => this.registry.has(sessionId) && !this.registry.get(sessionId)?.readOnly,
 		memory: () => this.options.memory,
+		keyProtector: () => this.options.hostKeyProtector,
+		keyDir: () => this.options.userDataDir,
 	});
 	readonly subagentPanel = new SubagentPanelService({
 		discover: (cwd, options) => this.bots.discover(cwd, options),

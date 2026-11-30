@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +10,7 @@ import { playbookSteps } from "../src/handoffs/playbooks";
 import { MemoryStore } from "../src/memory/store";
 import { SessionService } from "../src/session-service";
 import { SHIPPED_BOTS, SHIPPED_BOTS_DIR } from "./fixtures/bundled-bots";
+import { testKeychain } from "./fixtures/test-keychain";
 
 // T664 acceptance 5, 7, 9, 10, 11 and 20 on the real SDK, main session in full-access mode, scripted
 // model: analysis bot writes a result → delivery refused → review bot reports an issue → still refused →
@@ -54,6 +56,9 @@ async function host() {
 		lazyCapabilities: false,
 		bundledBots: SHIPPED_BOTS,
 		memory,
+		// T666: analysis and review are dispatchable only with a working keychain to sign handoff records.
+		hostKeyProtector: testKeychain(),
+		userDataDir: join(root, "user-data"),
 	});
 	backend.modelRuntime = modelRuntime;
 	cleanups.push(async () => {
@@ -259,3 +264,32 @@ it("refuses the analysis work when its results folder cannot be created; the bot
 	// The next model turn after the dispatch is the main session's own: the child was never prompted.
 	expect(seen).toEqual(["Analyse"]);
 }, 60_000);
+
+it("refuses the delivered result again once its review record is changed outside Drone (T666)", async () => {
+	const { backend, faux, session } = await host();
+	const state = { seen: {}, file: "" };
+	state.evidence = () => ({ kind: "file", path: state.file, label: "result table" });
+	const handoffsDir = join(backend.bots.agentDir(), "bot-handoffs");
+	/** Break the signature of the passing review record with plain file operations, then deliver again. */
+	const breakThenDeliver = () => {
+		for (const name of readdirSync(handoffsDir)) {
+			const path = join(handoffsDir, name);
+			const record = JSON.parse(readFileSync(path, "utf8"));
+			if (record.toBotId !== "review" || record.report?.verdict !== "pass") continue;
+			record.signature = `${record.signature.startsWith("0") ? "1" : "0"}${record.signature.slice(1)}`;
+			writeFileSync(path, JSON.stringify(record));
+		}
+		return call("deliver_files", { files: [{ path: state.file }] });
+	};
+	faux.setResponses([...script(state).slice(0, -1), breakThenDeliver, say("all done")]);
+	await session.prompt("Analyse and deliver");
+	await session.waitForIdle();
+	const deliveries = session.messages.filter(
+		(message) => message.role === "toolResult" && message.toolName === "deliver_files",
+	);
+	expect(deliveries.map((message) => message.isError)).toEqual([true, true, false, true]);
+	expect(text(deliveries[3])).toContain(
+		"the review record cannot be verified (it may have been changed outside Drone)",
+	);
+	expect(text(deliveries[3])).toContain("have it reviewed again");
+}, 120_000);

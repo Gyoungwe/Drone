@@ -47,8 +47,8 @@ export interface BotRunIndexPort {
 
 export interface BotRunIndexOptions {
 	maxRuns?: number;
-	/** 超出上限被淘汰的记录（写入后调用；交接随之按保留策略删）。 */
-	onEvict?: (runs: BotRunRecord[]) => Promise<void>;
+	/** 超出上限被淘汰的记录（写入后调用；交接随之按保留策略删）。返回仍要留在索引里的运行编号（下次淘汰时再看）。 */
+	onEvict?: (runs: BotRunRecord[]) => Promise<readonly string[] | undefined>;
 }
 
 export class BotRunIndex implements BotRunIndexPort {
@@ -77,7 +77,17 @@ export class BotRunIndex implements BotRunIndexPort {
 			file.runs = runs.slice(-max);
 			return file;
 		});
-		if (evicted.length) await this.options.onEvict?.(evicted);
+		if (!evicted.length) return;
+		const keep = new Set((await this.options.onEvict?.(evicted)) ?? []);
+		const kept = evicted.filter((run) => keep.has(run.runId));
+		if (kept.length)
+			await this.store.update((draft) => {
+				const file = normalize(draft);
+				file.runs = [...kept, ...file.runs.filter((run) => !keep.has(run.runId))].sort(
+					(a, b) => a.startedAt - b.startedAt,
+				);
+				return file;
+			});
 	}
 
 	async finish(

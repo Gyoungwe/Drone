@@ -60,6 +60,8 @@ export interface SessionServiceOptions {
 	 * 随包自带的 bot 定义（bot 模式）：目录 + 主进程代码里编入的摘要清单；只有清单相符的文件算自带。
 	 */
 	bundledBots?: import("./bots/catalog").BundledBots;
+	/** 系统钥匙串（桌面端注入 Electron safeStorage）：宿主签名密钥用它加密存盘；不传 = 签名不可用。 */
+	hostKeyProtector?: import("./storage/host-signing-key").KeyProtector;
 	/**
 	 * 桌面端集成（Electron 专用；纯 CLI 环境不传）：
 	 * appendSystemPrompt = 追加进每次会话系统提示词的段落（如「你运行在 Drone 桌面端，界面可被 UI 插件定制」）；
