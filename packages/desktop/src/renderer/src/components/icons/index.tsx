@@ -5,6 +5,7 @@ import {
 	ArrowDown01Icon,
 	ArrowRight01Icon,
 	ArrowUp01Icon,
+	Brain02Icon,
 	Cancel01Icon,
 	CheckmarkCircle02Icon,
 	CircleIcon,
@@ -151,6 +152,11 @@ export function GearIcon({ size = 14, className }: IconProps) {
 /** Bot（左侧导航的 Bot 名册入口） */
 export function BotIcon({ size = 14, className }: IconProps) {
 	return <Hi icon={Robot01Icon} size={size} className={className} />;
+}
+
+/** 记忆（左侧导航的记忆页入口） */
+export function MemoryIcon({ size = 14, className }: IconProps) {
+	return <Hi icon={Brain02Icon} size={size} className={className} />;
 }
 
 /** 帮助（问号圆圈） */

@@ -19,6 +19,7 @@ import {
 	TaskBoardIcon,
 	TestIcon,
 } from "../icons";
+import { MemoryNavItem } from "./MemoryNavItem";
 import { SidebarSessions } from "./SidebarSessions";
 
 type PrimaryNavKey = "newTask" | "bots" | "knowledge" | "skills" | "hosts";
@@ -97,6 +98,7 @@ export function WorkbenchNav() {
 	const hostCount = useComputeStore(selectHosts).length;
 	const skillAttentionCount = useSettingsStore((s) => s.skillDiagnostics.length);
 	const botCount = useBotAttentionCount();
+	const badges = { newTask: 0, bots: botCount, knowledge: 0, skills: skillAttentionCount, hosts: 0 };
 	// 插件贡献的全屏视图（rail.view 区域，挂钩 4）
 	const pluginViews = usePluginEntries(UI_REGIONS.RailView);
 
@@ -173,14 +175,9 @@ export function WorkbenchNav() {
 						>
 							<Icon size={17} />
 							<span>{t(`workbench.nav.${label}`)}</span>
-							{key === "skills" && skillAttentionCount > 0 && (
+							{badges[key] > 0 && (
 								<span className="workbench-nav-badge" aria-hidden="true">
-									{skillAttentionCount}
-								</span>
-							)}
-							{key === "bots" && botCount > 0 && (
-								<span className="workbench-nav-badge" aria-hidden="true">
-									{botCount}
+									{badges[key]}
 								</span>
 							)}
 							{key === "hosts" && hostCount > 0 && (
@@ -191,6 +188,7 @@ export function WorkbenchNav() {
 						</button>
 					);
 				})}
+				<MemoryNavItem />
 				{pluginViews.map((entry) => (
 					<button
 						key={entry.id}

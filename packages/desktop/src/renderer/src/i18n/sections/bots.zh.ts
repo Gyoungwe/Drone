@@ -113,6 +113,8 @@ export const zhBots = {
 		reload: "重新查看",
 		confirmedBefore: "你以前确认过同样的内容。",
 		done: "已经确认（本次打开 Drone 期间有效）",
+		sharedId:
+			"它和已有的 bot「{name}」用的是同一个编号，它会沿用那个 bot 的记忆权限：能改、删那个 bot 记下的要点。",
 	},
 	preview: {
 		title: "岗位说明正文",

@@ -2,7 +2,9 @@ import type { MemoryListItem, MemoryProjectStatus } from "@drone/shared";
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
+import { useSettingsStore } from "../../stores/settings";
 import { Switch } from "../ui/Switch";
+import { openMemoryPage } from "../workbench/MemoryNavItem";
 import { SettingsRow } from "./SettingsRow";
 
 const BTN =
@@ -154,7 +156,11 @@ export function MemorySettingsRow() {
 			status={status}
 			items={items}
 			onToggle={(enabled) => void window.pi.memorySetEnabled(cwd, enabled).then(setStatus)}
-			onClear={() => void window.pi.memoryClear(cwd).then(refresh)}
+			onClear={() => {
+				// 清空只在记忆页做（写明条数、不能撤销、要再点一次确认）
+				useSettingsStore.getState().setOpen(false);
+				openMemoryPage();
+			}}
 			onToggleList={() =>
 				items ? setItems(null) : void window.pi.memoryList(cwd).then((list) => setItems(list))
 			}

@@ -1,3 +1,4 @@
+import type { BotSummary } from "@drone/shared";
 import { useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
@@ -7,9 +8,20 @@ import type { BotConfirmTarget } from "./bot-confirm";
 
 type Preview =
 	| { state: "loading" }
-	| { state: "ready"; prompt: string }
+	| { state: "ready"; prompt: string; sharedWith: string | null }
 	| { state: "changed" }
 	| { state: "unavailable"; reason: string };
+
+/**
+ * 这份定义和某个已有 bot 用同一个编号（覆盖自带的，或项目里的与全局名册里的同编号）时，返回那个 bot 的名字：
+ * 同编号就是同一个记忆作者，它会沿用那个 bot 的记忆权限。
+ */
+async function sharedIdWith(entry: BotSummary, cwd: string | undefined): Promise<string | null> {
+	if (entry.overridesBuiltin) return entry.name;
+	if (!cwd) return null;
+	const other = (await getPi().listBots({})).find((bot) => bot.id === entry.id && bot.path !== entry.path);
+	return other ? other.name : null;
+}
 
 /** 按路径在名册里找到这份定义，读正文；摘要和确认请求里的不一致就不显示正文（那不是要确认的内容）。 */
 async function loadPreview(
@@ -25,7 +37,8 @@ async function loadPreview(
 	if (!entry) return { state: "unavailable", reason: missing };
 	const detail = await getPi().getBot({ id: entry.id, ...scope });
 	if (!detail) return { state: "unavailable", reason: missing };
-	return detail.digest === target.digest ? { state: "ready", prompt: detail.prompt } : { state: "changed" };
+	if (detail.digest !== target.digest) return { state: "changed" };
+	return { state: "ready", prompt: detail.prompt, sharedWith: await sharedIdWith(entry, cwd) };
 }
 
 /**
@@ -64,6 +77,11 @@ export function BotConfirmPreview({ sessionId, path, digest }: { sessionId: stri
 						: preview.state === "changed"
 							? t("bots.preview.changed")
 							: t("bots.preview.unavailable", { reason: preview.reason })}
+				</p>
+			)}
+			{preview.state === "ready" && preview.sharedWith && (
+				<p className="mt-2 text-[12px] text-warn" role="note">
+					{t("bots.approve.sharedId", { name: preview.sharedWith })}
 				</p>
 			)}
 			<p className="mt-2 text-[11px] text-ink-faint">{t("bots.approve.session")}</p>

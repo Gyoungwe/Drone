@@ -166,7 +166,7 @@ export const enSettings: typeof zhSettings = {
 			note: "Observations can be promoted to project memory, which can be deposited into the knowledge base; further right is more durable and more selective.",
 		},
 		hint: "{count} entries · Notes changed files, commands and failures (summaries only, <private> skipped); new sessions load the most relevant few (≤600 tokens). Local only.",
-		clear: "Clear",
+		clear: "Clear on the Memory page",
 		view: "View",
 		hide: "Hide",
 		remove: "Delete",
