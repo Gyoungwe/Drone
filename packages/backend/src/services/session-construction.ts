@@ -5,7 +5,7 @@ import type {
 	CreateAgentSessionOptions,
 	CreateAgentSessionResult,
 } from "@earendil-works/pi-coding-agent";
-import { type MainBotSource, mainBotModel, mainBotPrompt } from "../bots/main-bot";
+import { type MainBotSource, mainBotLayers, mainBotModel } from "../bots/main-bot";
 import { CapabilityResourceLoader, SkillVisibility } from "../capabilities/resource-loader";
 import { CapabilityRuntime } from "../capabilities/runtime";
 import { createLogger } from "../log";
@@ -157,7 +157,7 @@ export class SessionConstructionService {
 			const { settingsManager, resourceLoader: baseLoader } = await this.host.projectLoader.load(cwd, {
 				...prepared,
 				packageSources,
-				appendSystemPrompt: readOnly ? [] : await mainBotPrompt(this.host.bots),
+				...(readOnly ? {} : await mainBotLayers(this.host.bots)),
 			});
 			const packageVersions = capturedPackageVersions(baseLoader, agentDir);
 			packageSources.retainSkills(baseLoader);

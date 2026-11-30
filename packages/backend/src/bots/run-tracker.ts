@@ -21,6 +21,8 @@ export interface BotIdentity {
 	role: "main" | "child";
 	runId?: string;
 	definitionPath?: string;
+	/** 运行中的子会话的父会话（只在内存里，不写进会话记录）：落点按父会话的权限模式判断。 */
+	parentSessionId?: string;
 }
 
 /** 运行器额外接受的输入：面板派发只为索引记下父会话（不写父会话 harness 追踪）。 */
@@ -121,9 +123,9 @@ export class BotRunTracker {
 		} catch (error) {
 			log.warn("bot identity entry not persisted", session.sessionId, { error: String(error) });
 		}
-		this.live.set(session.sessionId, identity);
-		this.working.set(bot.id, (this.working.get(bot.id) ?? 0) + 1);
 		const parentSessionId = input.parentSessionId ?? input.indexParentSessionId;
+		this.live.set(session.sessionId, parentSessionId ? { ...identity, parentSessionId } : identity);
+		this.working.set(bot.id, (this.working.get(bot.id) ?? 0) + 1);
 		const record: BotRunRecord = {
 			runId,
 			botId: bot.id,

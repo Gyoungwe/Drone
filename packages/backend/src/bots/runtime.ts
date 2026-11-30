@@ -2,6 +2,7 @@ import { join, resolve } from "node:path";
 import { HandoffRecorder } from "../handoffs/recorder";
 import { HandoffStore } from "../handoffs/store";
 import { createLogger } from "../log";
+import type { MemoryPlacementJudge } from "../memory/placement";
 import type { MemoryStore } from "../memory/store";
 import { loadWorkspaces } from "../project/workspace-store";
 import { getAgentDir } from "../session-engine/sdk";
@@ -34,6 +35,8 @@ export interface BotRuntimeOptions {
 	keyProtector?: () => KeyProtector | undefined;
 	/** 宿主签名密钥文件所在的程序数据目录（缺省用 agentDir）。 */
 	keyDir?: () => string | undefined;
+	/** 记忆归属的决策模型落点（组合根注入；缺省用确定性规则）。 */
+	memoryPlacement?: () => MemoryPlacementJudge | undefined;
 }
 
 /**
@@ -82,6 +85,10 @@ export class BotRuntime {
 
 	memoryStore(): MemoryStore | undefined {
 		return this.options.memory?.();
+	}
+
+	memoryPlacement(): MemoryPlacementJudge | undefined {
+		return this.options.memoryPlacement?.();
 	}
 
 	/** 写入闸门额外保护的定义目录（随包目录；用户级与项目级由闸门自己认）。 */
@@ -221,5 +228,6 @@ export type SessionBotHost = Pick<
 	| "identityForSession"
 	| "mainBot"
 	| "memoryStore"
+	| "memoryPlacement"
 	| "handoffs"
 >;

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { egressFingerprint } from "../src/decisions/egress";
+import { decisionEgress, egressFingerprint } from "../src/decisions/egress";
 import { createToolRiskReview } from "../src/decisions/tool-risk";
 import {
 	confidentAnswers,
@@ -103,5 +103,19 @@ describe("decision egress scrubbing (loopback fake service)", () => {
 		expect(reason).toBe("Decision model check failed; asking by rule.");
 		expect(fake.requests).toHaveLength(0);
 		expect(input.command).toContain(BEARER);
+	});
+});
+
+describe("T672 landings: every declared text field goes through the same scrubbing", () => {
+	const key = "sk-live-9f8e7d6c5b4a39281706f5e4";
+	it.each([
+		["bot-dispatch.v1", { request: `use ${key}`, candidates: `x --password=${key}` }],
+		["memory-layer.v1", { kind: "user", title: `Lab login ${key}` }],
+		["memory-sensitive.v1", { kind: "user", title: `Lab login ${key}` }],
+		["routine-screening.v1", { bot: "literature", routine: "weekly", goal: `Check papers with ${key}` }],
+	] as const)("%s", (question, input) => {
+		const sent = JSON.stringify(decisionEgress(question, input).context.state);
+		expect(sent).not.toContain(key);
+		expect(sent).toContain("[REDACTED]");
 	});
 });

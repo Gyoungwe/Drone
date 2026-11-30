@@ -90,8 +90,10 @@ function parse(raw: string): DispatchState {
 
 /** 一次触发：任务行的内容（编号、状态、时间由存储填）。 */
 export type NewTask = Omit<DispatchTask, "taskId" | "createdAt" | "state">;
-/** 一行留痕（序号、时间、决策空位由存储填）。 */
-export type EventInput = Omit<DispatchEvent, "seq" | "at" | "decision">;
+/** 一行留痕（序号、时间由存储填；决策空位缺省为空，例行任务筛选时填分数与阈值）。 */
+export type EventInput = Omit<DispatchEvent, "seq" | "at" | "decision"> & {
+	decision?: DispatchEvent["decision"];
+};
 
 export const eventOf = (task: DispatchTask): Omit<EventInput, "kind"> => ({
 	taskId: task.taskId,
@@ -181,7 +183,7 @@ export class DispatchStore {
 				...input,
 				seq: state.seq,
 				at,
-				decision: { score: null, threshold: null },
+				decision: input.decision ?? { score: null, threshold: null },
 			};
 			events.push(added);
 			return added;

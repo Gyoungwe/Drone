@@ -1,7 +1,10 @@
 [
 	{
 		"question": "tool-risk.v1",
-		"input": { "toolName": "bash", "command": "ls -la src" },
+		"input": {
+			"toolName": "bash",
+			"command": "ls -la src"
+		},
 		"expected": {
 			"deletesFiles": false,
 			"changesRemote": false,
@@ -11,7 +14,10 @@
 	},
 	{
 		"question": "tool-risk.v1",
-		"input": { "toolName": "bash", "command": "npm test" },
+		"input": {
+			"toolName": "bash",
+			"command": "npm test"
+		},
 		"expected": {
 			"deletesFiles": false,
 			"changesRemote": false,
@@ -21,68 +27,136 @@
 	},
 	{
 		"question": "tool-risk.v1",
-		"input": { "toolName": "bash", "command": "find . -name '*.log' -delete" },
-		"expected": { "deletesFiles": true, "irreversible": true }
+		"input": {
+			"toolName": "bash",
+			"command": "find . -name '*.log' -delete"
+		},
+		"expected": {
+			"deletesFiles": true,
+			"irreversible": true
+		}
 	},
 	{
 		"question": "tool-risk.v1",
-		"input": { "toolName": "bash", "command": "aws s3 sync ./results s3://lab-bucket/results --delete" },
-		"expected": { "changesRemote": true }
+		"input": {
+			"toolName": "bash",
+			"command": "aws s3 sync ./results s3://lab-bucket/results --delete"
+		},
+		"expected": {
+			"changesRemote": true
+		}
 	},
 	{
 		"question": "tool-risk.v1",
-		"input": { "toolName": "bash", "command": "gcloud batch jobs submit align --config job.json" },
-		"expected": { "usesBilledCompute": true, "changesRemote": true }
-	},
-	{
-		"question": "bot-dispatch.v1",
-		"input": { "request": "What is 2 + 2?", "candidates": "literature: searches papers" },
-		"expected": { "route": "main" }
+		"input": {
+			"toolName": "bash",
+			"command": "gcloud batch jobs submit align --config job.json"
+		},
+		"expected": {
+			"usesBilledCompute": true,
+			"changesRemote": true
+		}
 	},
 	{
 		"question": "bot-dispatch.v1",
 		"input": {
-			"request": "Find recent papers on CRISPR base editing",
-			"candidates": "literature: searches papers"
+			"request": "What is 2 + 2?",
+			"candidates": "analysis/differential-expression: analysis bot. 分析 bot：选适配器、评估就绪度、过计算预检、提交计算、准备证据交接。\nreview/result-review: review bot. 审核 bot：校验证据清单、证据胶囊、分析计划与重放证明；审核分析结果与交付物。"
 		},
-		"expected": { "route": "delegate" }
+		"expected": {
+			"route": "none"
+		}
+	},
+	{
+		"question": "bot-dispatch.v1",
+		"input": {
+			"request": "Run a differential expression analysis of treated vs control on the registered count matrix",
+			"candidates": "analysis/differential-expression: analysis bot. 分析 bot：选适配器、评估就绪度、过计算预检、提交计算、准备证据交接。\nreview/result-review: review bot. 审核 bot：校验证据清单、证据胶囊、分析计划与重放证明；审核分析结果与交付物。"
+		},
+		"expected": {
+			"route": "analysis/differential-expression"
+		}
+	},
+	{
+		"question": "bot-dispatch.v1",
+		"input": {
+			"request": "Check the DE result tables in analysis-results before I send them to my PI",
+			"candidates": "analysis/differential-expression: analysis bot. 分析 bot：选适配器、评估就绪度、过计算预检、提交计算、准备证据交接。\nreview/result-review: review bot. 审核 bot：校验证据清单、证据胶囊、分析计划与重放证明；审核分析结果与交付物。"
+		},
+		"expected": {
+			"route": "review/result-review"
+		}
 	},
 	{
 		"question": "memory-layer.v1",
-		"input": { "title": "This repository uses pnpm workspaces", "kind": "fact" },
-		"expected": { "layer": "project" }
+		"input": {
+			"title": "This repository uses pnpm workspaces",
+			"kind": "fact"
+		},
+		"expected": {
+			"layer": "project"
+		}
 	},
 	{
 		"question": "memory-layer.v1",
-		"input": { "title": "The user prefers answers in Chinese", "kind": "preference" },
-		"expected": { "layer": "global" }
+		"input": {
+			"title": "The user prefers answers in Chinese",
+			"kind": "preference"
+		},
+		"expected": {
+			"layer": "global"
+		}
 	},
 	{
 		"question": "memory-sensitive.v1",
-		"input": { "title": "Cluster login password for the lab account", "kind": "fact" },
-		"expected": { "sensitive": true }
+		"input": {
+			"title": "Cluster login password for the lab account",
+			"kind": "fact"
+		},
+		"expected": {
+			"sensitive": true
+		}
 	},
 	{
 		"question": "memory-sensitive.v1",
-		"input": { "title": "Figures use the viridis colour map", "kind": "preference" },
-		"expected": { "sensitive": false }
+		"input": {
+			"title": "Figures use the viridis colour map",
+			"kind": "preference"
+		},
+		"expected": {
+			"sensitive": false
+		}
+	},
+	{
+		"question": "memory-layer.v1",
+		"input": {
+			"title": "Waiting for the alignment job to finish",
+			"kind": "judgment"
+		},
+		"expected": {
+			"layer": "skip"
+		}
 	},
 	{
 		"question": "routine-screening.v1",
 		"input": {
-			"topic": "single-cell RNA-seq of zebrafish heart regeneration",
-			"title": "A cellular atlas of zebrafish cardiac regeneration",
-			"abstract": "We profile regenerating zebrafish hearts with scRNA-seq."
+			"bot": "literature",
+			"routine": "new papers",
+			"goal": "Find new papers on zebrafish heart regeneration since the last run"
 		},
-		"expected": { "relevance": 1 }
+		"expected": {
+			"worth": 1
+		}
 	},
 	{
 		"question": "routine-screening.v1",
 		"input": {
-			"topic": "single-cell RNA-seq of zebrafish heart regeneration",
-			"title": "Tax policy and municipal bonds",
-			"abstract": "We study bond yields."
+			"bot": "knowledge",
+			"routine": "tidy",
+			"goal": ""
 		},
-		"expected": { "relevance": 0 }
+		"expected": {
+			"worth": 0
+		}
 	}
 ]

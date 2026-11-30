@@ -3,9 +3,6 @@ import type { ClassifierContext } from "../session-engine/sdk";
 import { DECISION_QUESTIONS, type DecisionQuestionId } from "./questions";
 import { type ScrubKind, scrubCommand } from "./scrub";
 
-/** Fields holding shell text; scrubbed (see scrub.ts) before they are cut to their limit. */
-const SCRUBBED_FIELDS: ReadonlySet<string> = new Set(["command"]);
-
 /** What leaves the machine for one question, and what was cut on the way. */
 export interface DecisionEgress {
 	readonly context: ClassifierContext;
@@ -19,7 +16,7 @@ export interface DecisionEgress {
 
 /**
  * The exact classifier context a question sends for an input. Only fields the question declares,
- * only strings, shell text scrubbed and then each cut to its limit; everything else is dropped and counted.
+ * only strings, each scrubbed and then cut to its limit; everything else is dropped and counted.
  * Pure: tests use it to see what would be sent.
  */
 export function decisionEgress(
@@ -37,7 +34,8 @@ export function decisionEgress(
 			dropped.push(field);
 			continue;
 		}
-		const clean = SCRUBBED_FIELDS.has(field) ? scrubCommand(value) : { text: value, counts: {} };
+		// Every text field goes through the same scrubbing (commands, request text, titles) before it is cut.
+		const clean = scrubCommand(value);
 		for (const [kind, n] of Object.entries(clean.counts) as [ScrubKind, number][])
 			scrubbed[kind] = (scrubbed[kind] ?? 0) + n;
 		if (clean.text.length > limit) truncated.push(field);

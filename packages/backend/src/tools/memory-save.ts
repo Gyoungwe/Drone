@@ -2,7 +2,7 @@ import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-
 import { Type } from "typebox";
 import { canModify, type MemoryActor, type MemoryLayer } from "../memory/author";
 import { memoryLedger } from "../memory/ledger";
-import { decideMemoryPlacement, projectLayerAvailable } from "../memory/placement";
+import { decideMemoryPlacement, type MemoryPlacementJudge, projectLayerAvailable } from "../memory/placement";
 import type { MemoryStore } from "../memory/store";
 import { forgetMemory, memoryDir, readMemoryFile, writeMemoryEntry } from "../project/project-memory";
 
@@ -67,6 +67,8 @@ export interface MemoryWriter {
 export interface MemoryToolHost {
 	store: () => MemoryStore | undefined;
 	writer: (sessionId: string) => Promise<MemoryWriter | undefined>;
+	/** 记忆归属（决策模型落点，只会更严）；缺省用确定性规则。 */
+	place?: MemoryPlacementJudge;
 }
 
 type Ctx = { cwd: string; isProjectTrusted(): boolean; sessionManager?: { getSessionId(): string } };
@@ -140,12 +142,15 @@ export function makeOwnedMemorySaveTool(host?: MemoryToolHost): ToolDefinition<t
 			if (type !== "feedback" && type !== "user") throw new Error('type must be "feedback" or "user"');
 			if (!name || !body) throw new Error("`name` and `body` are required");
 			const projectAvailable = projectLayerAvailable(ctx.cwd);
-			const placed = decideMemoryPlacement({
+			const placement = {
 				text: body,
 				...(params.layer ? { requested: params.layer } : {}),
 				...(writer?.botDefault ? { botDefault: writer.botDefault } : {}),
 				projectAvailable,
-			});
+			};
+			const placed = host?.place
+				? await host.place(placement, { sessionId, kind: type, title: name })
+				: decideMemoryPlacement(placement);
 			if (placed.layer === "skip") throw new Error(`memory not saved: ${placed.reason}`);
 			const entry = {
 				type,

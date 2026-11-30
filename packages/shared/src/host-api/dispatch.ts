@@ -46,7 +46,7 @@ export type DispatchEventKind = (typeof DISPATCH_EVENT_KINDS)[number];
 /** 回报的三态（与交接记录同名：通过 / 有疑点 / 卡住了）。 */
 const VerdictSchema = Type.Union([Type.Literal("pass"), Type.Literal("issue"), Type.Literal("blocked")]);
 
-/** 决策模型留的空位：本单不接决策模型，恒为 null。 */
+/** 决策模型的分数与当时的阈值：例行任务筛选（T672）在「起」与「被筛掉」两行填，其余为 null。 */
 export const DispatchDecisionSchema = Type.Object(
 	{ score: Type.Union([Type.Number(), Type.Null()]), threshold: Type.Union([Type.Number(), Type.Null()]) },
 	{ additionalProperties: false },

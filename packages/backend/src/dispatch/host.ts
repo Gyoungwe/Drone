@@ -2,6 +2,7 @@ import { realpathSync } from "node:fs";
 import type { DroneRuntime } from "@drone/shared";
 import type { BotEntry } from "../bots/catalog";
 import type { BotRuntime } from "../bots/runtime";
+import { createRoutineScreen, type RoutineScreen } from "../decisions/routine-screening";
 import { createLogger } from "../log";
 import { dailyWorkspaceDir } from "../memory/placement";
 import { PermissionGate } from "../permissions/gate";
@@ -53,6 +54,8 @@ export interface HostDispatchDeps {
 	/** 项目信任决定（trust.json）；没有需要信任的资源的目录天然受信任。 */
 	trustDecision: (realDir: string) => boolean | null;
 	dailyDir?: string;
+	/** 例行任务筛选（决策模型落点）；缺省不筛。 */
+	screen?: RoutineScreen;
 }
 
 /** 宿主能力：名册、本进程内的确认（只读）、后台开关与用量、信任、日常空间、运行器与交接回读。 */
@@ -67,6 +70,7 @@ export function createHostDispatchHost(deps: HostDispatchDeps): DispatchHost {
 		projectTrusted: (dir) =>
 			!hasTrustRequiringProjectResources(dir) || deps.trustDecision(realpathSync(dir)) === true,
 		dailyDir: deps.dailyDir ?? dailyWorkspaceDir(),
+		...(deps.screen ? { screen: deps.screen } : {}),
 		run: async (input: DispatchRunInput): Promise<DispatchRunResult> => {
 			const result = await runSubagent(
 				{ ...deps.runner, bots: deps.bots, gate },
@@ -116,6 +120,7 @@ export function startHostDispatch(
 			traces: sessions.traces,
 		},
 		trustDecision: (dir) => sessions.projectTrust.store.get(dir),
+		screen: createRoutineScreen(sessions.decisionModel),
 	});
 	const service = new DispatchService({ agentDir, host, routineBots: () => routineBots(sessions.bots) });
 	const unsubscribe = sessions.bots.onConfirmed(() => void service.confirmed());
