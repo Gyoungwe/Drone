@@ -2,26 +2,13 @@ import type { zhComposer } from "./composer.zh";
 
 export const enComposer: typeof zhComposer = {
 	config: {
-		mode: "Mode",
 		model: "Model",
 		effort: "Effort",
 		permission: "Permissions",
 		runConfig: "Run config",
-		modeHint: "Decides available tools and subagent concurrency",
 		modelHint: "Model used by this session",
 		effortHint: "Reasoning depth; higher is slower and costlier",
 		permissionHint: "When tool calls need your confirmation",
-	},
-	mode: {
-		title: "Mode (decides available tools)",
-		single: "Solo",
-		singleHint: "Own tools only, no subagents",
-		lead: "Lead",
-		leadHint: "Dispatch one subagent at a time",
-		swarm: "Swarm",
-		swarmHint: "Dispatch up to 4 subagents in parallel",
-		changed: "Switched to {mode}",
-		cacheReset: "tool changes reset the prompt cache",
 	},
 	status: { extension: "Extension status", local: "Local", memoryLoaded: "{count} memories loaded" },
 	placeholder:

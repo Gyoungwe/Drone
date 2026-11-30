@@ -15,7 +15,6 @@ import {
 	workflowProfile,
 } from "@drone/shared";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
-import { type AgentMode, toolAllowedInMode } from "../tools/agent-mode";
 import { globalToolManifest, ToolManifest } from "../tools/manifest";
 import {
 	changesResearchWorkflow,
@@ -229,8 +228,6 @@ export class CapabilityRuntime {
 	private readonly excludedTools = new Set<string>();
 	private readonly extraAlwaysOn = new Set<string>();
 	private readonly toolUsage = new Map<string, { lastUsedAt: number; invocations: number }>();
-	/** P12：模式即工具白名单；默认主从（保持既有行为：subagent 可用） */
-	private mode: AgentMode = "lead";
 	/** P12：技能清单预算的上下文窗口（token），未知时按默认窗口算 */
 	private contextWindow: number | undefined;
 	private skillBudgetDropped: string[] = [];
@@ -249,13 +246,6 @@ export class CapabilityRuntime {
 		return this.apply();
 	}
 
-	agentMode(): AgentMode {
-		return this.mode;
-	}
-	setAgentMode(mode: AgentMode): CapabilityChange {
-		this.mode = mode;
-		return this.apply();
-	}
 	/** Toggle a source group without introducing a persisted settings format. */
 	setSkillNamesEnabled(names: Iterable<string>, enabled: boolean): CapabilityChange {
 		this.skillVisibility.setEnabled(names, enabled);
@@ -722,7 +712,6 @@ export class CapabilityRuntime {
 			[...selected].filter(
 				(name) =>
 					!this.excludedTools.has(name) &&
-					toolAllowedInMode(this.mode, name) &&
 					(!this.readOnlyLibrary || this.manifest.allowedInLibraryMode(name)),
 			),
 		);
