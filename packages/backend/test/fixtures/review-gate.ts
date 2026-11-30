@@ -76,7 +76,7 @@ export async function gateHost(options: { maxRuns?: number; keychain?: TestKeych
 			sessionId: session.sessionId,
 			record: async () => bots.handoffs.get(runId),
 			submit: (input: ReportInput) => bots.handoffs.submit(runId, input),
-			finish: () => handle?.finish({ exitCode: 0, artifactPaths: {} }, false),
+			finish: (aborted = false) => handle?.finish({ exitCode: 0, artifactPaths: {} }, aborted),
 		};
 	};
 	const deliverTool = makeDeliverFilesTool(new DeliveryGate(bots.handoffs));

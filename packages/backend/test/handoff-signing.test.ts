@@ -126,7 +126,7 @@ describe("more changes made outside Drone", () => {
 	});
 
 	it("refuses when another record's signature is copied over", async () => {
-		const { review, tamper, refusal, raw } = await setup();
+		const { review, tamper, refusal, raw, bots } = await setup();
 		const issue = await review("issue");
 		const other = await review("none");
 		const borrowed = (await raw(other.runId)).signature;
@@ -134,7 +134,9 @@ describe("more changes made outside Drone", () => {
 			if (record.report) record.report.verdict = "pass";
 			record.signature = borrowed;
 		});
-		expect(await refusal()).toContain(UNVERIFIABLE);
+		// T670: the tampered record does not count; the latest valid review (host-recorded) decides.
+		expect((await bots.handoffs.get(issue.runId))?.signatureValid).toBe(false);
+		expect(await refusal()).toContain("the review bot never reported a conclusion");
 	});
 
 	it("refuses when the signature field is deleted", async () => {
