@@ -56,3 +56,17 @@ export function placeByRules(input: PlacementInput, sensitive: boolean): Placeme
 		return { layer: "global", sensitive, reason: "no-project" };
 	return { layer: wanted, sensitive, reason };
 }
+
+/** 出境的只有这两样（加上会话编号用来查权限模式）；记忆正文不出境。 */
+export interface PlacementMeta {
+	sessionId?: string;
+	/** 记忆的类型（memory_save 的 type，memory_note 的 claim）。 */
+	kind: string;
+	title: string;
+}
+
+/**
+ * 记忆归属的异步实现（决策模型那一版见 decisions/memory-placement.ts）：只会比 decideMemoryPlacement 更严，
+ * 失败时就是它。没有注入时记忆工具直接用 decideMemoryPlacement。
+ */
+export type MemoryPlacementJudge = (input: PlacementInput, meta: PlacementMeta) => Promise<PlacementDecision>;

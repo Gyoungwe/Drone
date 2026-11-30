@@ -49,6 +49,7 @@ export {
 	DefaultResourceLoader,
 	getAgentDir,
 	hasTrustRequiringProjectResources,
+	loadSkills,
 	parseFrontmatter,
 	parseSessionEntries,
 	SessionManager,

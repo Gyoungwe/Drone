@@ -38,6 +38,9 @@ it("keeps the compiled bundled bot manifest in step with resources/bots", () => 
 		"literature.md",
 		"main.md",
 		"playbooks/differential-expression/SKILL.md",
+		"playbooks/main-catch-up/SKILL.md",
+		"playbooks/main-delegate/SKILL.md",
+		"playbooks/main-deliver/SKILL.md",
 		"playbooks/result-review/SKILL.md",
 		"review.md",
 	]);

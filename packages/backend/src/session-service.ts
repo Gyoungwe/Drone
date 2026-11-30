@@ -11,6 +11,7 @@ import type { Model } from "@earendil-works/pi-ai";
 import { BotRuntime } from "./bots/runtime";
 import type { CapabilityRuntime } from "./capabilities/runtime";
 import { createDecisionPoint } from "./decisions/decision-point";
+import { createDecisionLandings, type DecisionLandings } from "./decisions/landings";
 import { createToolRiskReview } from "./decisions/tool-risk";
 import { KnowledgeUiService, type KnowledgeUiServicePort } from "./knowledge/ui";
 import { createLogger } from "./log";
@@ -98,6 +99,7 @@ export class SessionService extends SessionServiceApi {
 	readonly decisions = new DecisionFanout();
 	/** Decision point (small model judgments with deterministic fallbacks); settings via BackendServices. */
 	readonly decisionModel = createDecisionPoint({ agentDir: () => getAgentDir() });
+	readonly landings: DecisionLandings = createDecisionLandings(this.decisionModel, this);
 	readonly liveSubagents = new Map<
 		string,
 		{
@@ -136,6 +138,7 @@ export class SessionService extends SessionServiceApi {
 		memory: () => this.options.memory,
 		keyProtector: () => this.options.hostKeyProtector,
 		keyDir: () => this.options.userDataDir,
+		memoryPlacement: () => this.landings.memoryPlacement,
 	});
 	readonly subagentPanel = new SubagentPanelService({
 		discover: (cwd, options) => this.bots.discover(cwd, options),
@@ -283,6 +286,7 @@ export class SessionService extends SessionServiceApi {
 			onDecision: (sessionId, event) => this.decisions.publish(event, this.registry.get(sessionId)?.cwd),
 			reviewToolRisk: createToolRiskReview(this.decisionModel),
 			reviewChildRisk: this.reviewChildRisk,
+			suggestDispatch: this.landings.suggestDispatch,
 		};
 	}
 

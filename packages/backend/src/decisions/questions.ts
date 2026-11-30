@@ -20,7 +20,7 @@ export interface DecisionQuestionSpec {
 	readonly egress: Readonly<Record<string, number>>;
 	/** Minimum confidence for every answer; anything below falls back as a whole. */
 	readonly threshold: number;
-	/** Deterministic answers used when the model is off, fails or is unsure. At least as strict as the model. */
+	/** Deterministic answers used when the model is off, fails or is unsure; never looser than the host's rule without the model. */
 	readonly fallback: (defaults: DecisionDefaults) => Readonly<Record<string, DecisionValue>>;
 }
 
@@ -60,45 +60,68 @@ const TOOL_RISK: DecisionQuestionSpec = {
 	fallback: () => ({ deletesFiles: true, changesRemote: true, usesBilledCompute: true, irreversible: true }),
 };
 
+/**
+ * Main bot delegation: the bots and playbooks a request may be handed to. A fixed set, so callers
+ * cannot compose options; the landing only suggests a route that is dispatchable right now.
+ */
+export const DISPATCH_ROUTES = {
+	"analysis/differential-expression": { botId: "analysis", playbook: "differential-expression" },
+	"review/result-review": { botId: "review", playbook: "result-review" },
+} as const satisfies Record<string, { botId: string; playbook: string }>;
+export type DispatchRoute = keyof typeof DISPATCH_ROUTES;
+/** The "do not delegate" answer; also the fallback (no suggestion, as without the model). */
+export const NO_DISPATCH = "none";
+
 const BOT_DISPATCH: DecisionQuestionSpec = {
 	kind: "choice",
-	purpose: "Main bot: should a request be handed to one of the listed specialist bots? (not wired yet)",
+	purpose:
+		"Main bot: which bot's playbook a user request should be handed to, if any; only shown to the main bot as a suggestion",
 	questions: {
 		route: {
 			type: "choice",
-			instructions: "Decide who should handle the user's request.",
+			instructions:
+				"Decide whether the user's request should be handed to one of the candidate bot playbooks, and to which one. Only choose a candidate that is listed as available.",
 			criteria: {
-				main: "The main bot handles the request itself",
-				delegate: "A specialist bot from the candidate list is clearly better suited",
+				[NO_DISPATCH]: "No delegation: the main bot answers or handles it itself",
+				"analysis/differential-expression":
+					"The analysis bot's differential-expression playbook: a two-group differential expression analysis on registered count data",
+				"review/result-review":
+					"The review bot's result-review playbook: checking analysis result files before they are delivered",
 			},
 		},
 	},
 	egress: { request: 1000, candidates: 1000 },
 	threshold: 0.7,
-	fallback: () => ({ route: "main" }),
+	fallback: () => ({ route: NO_DISPATCH }),
 };
 
 const MEMORY_LAYER: DecisionQuestionSpec = {
 	kind: "choice",
-	purpose: "Memory save: which layer a memory belongs to, judged from its title only (not wired yet)",
+	purpose:
+		"Memory save: which layer a memory belongs to, or none, judged from its type and title only (the body never leaves)",
 	questions: {
 		layer: {
 			type: "choice",
-			instructions: "Decide where this memory should be kept.",
+			instructions: "Decide where this memory should be kept, or whether it should not be kept at all.",
 			criteria: {
 				project: "Only useful inside the current project",
 				global: "Useful across all of the user's projects",
+				skip: "Not worth keeping as a durable memory",
 			},
 		},
 	},
 	egress: { title: 200, kind: 64 },
 	threshold: 0.7,
-	fallback: (defaults) => ({ layer: defaults.defaultLayer === "global" ? "global" : "project" }),
+	// The deterministic placement the caller computed (decideMemoryPlacement); the landing keeps it.
+	fallback: (defaults) => ({
+		layer: defaults.layer === "global" || defaults.layer === "skip" ? defaults.layer : "project",
+	}),
 };
 
 const MEMORY_SENSITIVE: DecisionQuestionSpec = {
 	kind: "bool",
-	purpose: "Memory save: does the memory look sensitive, judged from its title only (not wired yet)",
+	purpose:
+		"Memory save: does the memory look sensitive, judged from its type and title only (the body never leaves)",
 	questions: {
 		sensitive: {
 			type: "bool",
@@ -109,23 +132,29 @@ const MEMORY_SENSITIVE: DecisionQuestionSpec = {
 	},
 	egress: { title: 200, kind: 64 },
 	threshold: 0.8,
-	fallback: () => ({ sensitive: true }),
+	// The deterministic rule never flags a memory; only a confident model answer may add the flag.
+	fallback: () => ({ sensitive: false }),
 };
+
+/** Routine screening: a score below this is not run (the score and this threshold go into the dispatch log). */
+export const ROUTINE_RUN_MIN_SCORE = 0.4;
 
 const ROUTINE_SCREENING: DecisionQuestionSpec = {
 	kind: "score",
 	purpose:
-		"Routine task: how relevant a paper is to the project topic; low scores are not pushed (not wired yet)",
+		"Host dispatcher: is a scheduled routine worth running and pushing now; a low score skips this run",
 	questions: {
-		relevance: {
+		worth: {
 			type: "score",
-			instructions: "Score how relevant the paper is to the research topic.",
-			criteria: ["unrelated", "loosely related", "directly relevant"],
+			instructions:
+				"Score whether this scheduled routine is worth running now and pushing its results to the user.",
+			criteria: ["not worth running", "unclear", "worth running"],
 		},
 	},
-	egress: { topic: 300, title: 300, abstract: 2000 },
+	egress: { bot: 64, routine: 80, goal: 400 },
 	threshold: 0.6,
-	fallback: () => ({ relevance: 0 }),
+	// Fallback = the rule without the model: run as scheduled.
+	fallback: () => ({ worth: 1 }),
 };
 
 export const DECISION_QUESTIONS = {

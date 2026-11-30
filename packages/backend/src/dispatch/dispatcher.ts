@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { DispatchEvent, HandoffBrief, HandoffRecord, HandoffTrigger } from "@drone/shared";
 import type { BotEntry } from "../bots/catalog";
+import type { RoutineScreen, RoutineScreening } from "../decisions/routine-screening";
 import { isNumberedBot } from "../handoffs/brief";
 import { createLogger } from "../log";
 import type { SubagentUsage } from "../tools/subagent/runner";
@@ -49,11 +50,17 @@ export interface DispatchHost {
 	/** 日常空间（没有项目时的工作目录）。 */
 	dailyDir: string;
 	run(input: DispatchRunInput): Promise<DispatchRunResult>;
+	/** 例行任务起之前的决策模型筛选（只会少跑，不会多跑）；缺省不筛。 */
+	screen?: RoutineScreen;
 }
 
 type Outcome = Partial<DispatchTask> & { state: DispatchTask["state"] };
-/** 不起工作的决定落到的状态（各写一行同名事件）。 */
-type Held = Partial<DispatchTask> & { state: "rejected" | "skipped" | "awaiting-confirmation" | "queued" };
+/** 不起工作的决定落到的状态（各写一行同名事件；筛掉的例行任务在事件里带分数与阈值）。 */
+type Held = Partial<DispatchTask> & {
+	state: "rejected" | "skipped" | "awaiting-confirmation" | "queued";
+	decision?: DispatchEvent["decision"];
+};
+type Start = { start: true; bot: BotEntry; cwd: string; screened?: RoutineScreening };
 
 /** 不起工作的原因（原因码 + 一句英文；界面按原因码出文案）。 */
 const REASONS = {
@@ -162,12 +169,12 @@ export class HostDispatcher {
 		for (const task of open) {
 			if (this.running.has(task.taskId)) continue;
 			const decision = await this.decide(task);
-			if ("start" in decision) await this.begin(task, decision.bot, decision.cwd);
+			if ("start" in decision) await this.begin(task, decision);
 			else if (decision.state !== task.state) await this.settle(task, decision);
 		}
 	}
 
-	private async decide(task: DispatchTask): Promise<Held | { start: true; bot: BotEntry; cwd: string }> {
+	private async decide(task: DispatchTask): Promise<Held | Start> {
 		const bot = await this.host.findBot(task.botId);
 		if (!bot) return { state: "rejected", reason: REASONS.notFound };
 		if (bot.bot.main) return { state: "rejected", reason: REASONS.main };
@@ -188,28 +195,43 @@ export class HostDispatcher {
 			return { state: "awaiting-confirmation", reason: REASONS.confirm };
 		if (this.running.size >= BACKGROUND_SLOT_LIMIT || !backgroundSlotFree())
 			return { state: "queued", reason: REASONS.slots };
-		return { start: true, bot, cwd };
+		// 决策模型留的空位：只筛例行任务，在真要起的那一刻问一次；分数与阈值进事件。
+		const screened = task.source === "schedule" ? await this.host.screen?.(task) : undefined;
+		if (screened && !screened.run)
+			return {
+				state: "skipped",
+				decision: screened.decision,
+				...(screened.reason ? { reason: screened.reason } : {}),
+			};
+		return { start: true, bot, cwd, ...(screened ? { screened } : {}) };
 	}
 
 	/** 不起工作的决定：改任务状态并写一行（排队、等确认只在状态变化时写一次）。 */
 	private settle(task: DispatchTask, outcome: Held): Promise<void> {
+		const { decision, ...change } = outcome;
 		return this.apply((txn) => {
-			txn.setTask(task.taskId, outcome);
+			txn.setTask(task.taskId, change);
 			txn.event({
 				...eventOf(task),
 				kind: outcome.state,
 				...(outcome.reason ? { reason: outcome.reason } : {}),
+				...(decision ? { decision } : {}),
 			});
 		});
 	}
 
 	/** 先落「已起」再起工作：进程在两者之间没了，重启时它会被标成中断而不是再起一次。 */
-	private async begin(task: DispatchTask, bot: BotEntry, cwd: string): Promise<void> {
+	private async begin(task: DispatchTask, { bot, cwd, screened }: Start): Promise<void> {
 		this.running.add(task.taskId);
 		try {
 			await this.apply((txn) => {
 				txn.setTask(task.taskId, { state: "started", botName: bot.name });
-				txn.event({ ...eventOf({ ...task, botName: bot.name }), kind: "started" });
+				txn.event({
+					...eventOf({ ...task, botName: bot.name }),
+					kind: "started",
+					...(screened ? { decision: screened.decision } : {}),
+					...(screened?.reason ? { reason: screened.reason } : {}),
+				});
 			});
 		} catch (error) {
 			this.running.delete(task.taskId);

@@ -13,6 +13,7 @@ import { sessionMemoryTools } from "../bots/bot-memory";
 import type { SessionBotHost } from "../bots/runtime";
 import { makeCapabilityExtension } from "../capabilities/extension";
 import type { CapabilityRuntime } from "../capabilities/runtime";
+import { type DispatchSuggest, dispatchSuggestionExtension } from "../decisions/bot-dispatch";
 import type { ToolRiskReview } from "../decisions/tool-risk";
 import { DeliveryGate } from "../handoffs/delivery-gate";
 import { makeKnowledgeSpecialistBridge } from "../knowledge/specialist-bridge";
@@ -120,6 +121,8 @@ export interface SessionExtensionDependencies {
 	reviewToolRisk?: ToolRiskReview;
 	/** The same review for subagent children, judged against the parent session's mode. */
 	reviewChildRisk?: ChildRiskReview;
+	/** Decision-model delegation suggestion put into the main session's context (decisions/bot-dispatch.ts). */
+	suggestDispatch?: DispatchSuggest;
 }
 
 /** Build host-owned tools once per session. This module is the only place where
@@ -242,6 +245,10 @@ export function buildSessionExtensionFactories(
 				})
 			: undefined;
 	if (permission) factories.push(permission.gate);
+	if (deps.suggestDispatch)
+		factories.push(
+			dispatchSuggestionExtension(deps.suggestDispatch, cwd, () => modeRef?.current ?? "default"),
+		);
 	if (deps.subagentPreferBuiltin !== false)
 		factories.push(
 			makeKnowledgeSpecialistBridge({

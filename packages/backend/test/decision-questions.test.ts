@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseCalibrationSamples, runCalibration } from "../src/decisions/calibration";
-import { DECISION_QUESTIONS, type DecisionValue } from "../src/decisions/questions";
+import { DECISION_QUESTIONS, type DecisionValue, DISPATCH_ROUTES } from "../src/decisions/questions";
 import {
 	enabledDecisionPoint,
 	type FakeReply,
@@ -40,52 +40,58 @@ describe("registered questions", () => {
 		}
 	});
 
-	it("bot dispatch: delegates when the model is sure, the main bot decides otherwise", async () => {
-		const { point } = await pointAnswering(() => ({
-			json: { answers: { route: wire("choice", "delegate") } },
+	it("bot dispatch: picks one registered bot playbook or none; the fallback suggests nothing", async () => {
+		const { point, service } = await pointAnswering(() => ({
+			json: { answers: { route: wire("choice", "analysis/differential-expression") } },
 		}));
-		const input = { request: "Find papers on base editing", candidates: "literature: searches papers" };
+		const input = {
+			request: "Run DE on the counts",
+			candidates: "analysis/differential-expression: analysis bot.",
+		};
 		expect(await point.decide({ question: "bot-dispatch.v1", input })).toMatchObject({
 			source: "model",
-			verdicts: { route: { value: "delegate", confidence: 0.95 } },
+			verdicts: { route: { value: "analysis/differential-expression", confidence: 0.95 } },
 		});
-		expect(DECISION_QUESTIONS["bot-dispatch.v1"].fallback({})).toEqual({ route: "main" });
+		const criteria = service.requests[0]?.body.questions.route as unknown as {
+			criteria: Record<string, string>;
+		};
+		expect(Object.keys(criteria.criteria)).toEqual(["none", ...Object.keys(DISPATCH_ROUTES)]);
+		expect(DECISION_QUESTIONS["bot-dispatch.v1"].fallback({})).toEqual({ route: "none" });
 	});
 
-	it("memory: layer and sensitivity, judged from the title only, with strict fallbacks", async () => {
+	it("memory: project, global or skip and sensitivity, from kind and title only; fallbacks are the rule", async () => {
 		const { point, service } = await pointAnswering((r) => ({
 			json: {
 				answers:
 					"layer" in r.body.questions
-						? { layer: wire("choice", "global") }
+						? { layer: wire("choice", "skip") }
 						: { sensitive: wire("noul", false) },
 			},
 		}));
-		const input = { title: "Prefers Chinese answers", kind: "preference", body: "full memory text" };
+		const input = { title: "Prefers Chinese answers", kind: "feedback", body: "full memory text" };
 		await expect(point.decide({ question: "memory-layer.v1", input })).resolves.toMatchObject({
-			verdicts: { layer: { value: "global" } },
+			verdicts: { layer: { value: "skip" } },
 		});
 		await expect(point.decide({ question: "memory-sensitive.v1", input })).resolves.toMatchObject({
 			verdicts: { sensitive: { value: false } },
 		});
 		expect(service.requests.every((r) => !r.raw.includes("full memory text"))).toBe(true);
 		const layer = DECISION_QUESTIONS["memory-layer.v1"].fallback;
-		expect(layer({ defaultLayer: "global" })).toEqual({ layer: "global" });
+		expect(layer({ layer: "global" })).toEqual({ layer: "global" });
+		expect(layer({ layer: "skip" })).toEqual({ layer: "skip" });
 		expect(layer({})).toEqual({ layer: "project" });
-		expect(DECISION_QUESTIONS["memory-sensitive.v1"].fallback({})).toEqual({ sensitive: true });
+		expect(DECISION_QUESTIONS["memory-sensitive.v1"].fallback({})).toEqual({ sensitive: false });
 	});
 
-	it("routine screening: a score, and nothing is pushed on fallback", async () => {
-		const { point } = await pointAnswering(() => ({ json: { answers: { relevance: wire("score", 0.8) } } }));
-		const input = {
-			topic: "zebrafish heart",
-			title: "Cardiac atlas",
-			abstract: "scRNA-seq",
-			pdfText: "FULL",
-		};
+	it("routine screening: a worth score from bot, routine and goal; the fallback runs as scheduled", async () => {
+		const { point, service } = await pointAnswering(() => ({
+			json: { answers: { worth: wire("score", 0.8) } },
+		}));
+		const input = { bot: "literature", routine: "new papers", goal: "zebrafish heart", pdfText: "FULL" };
 		const decision = await point.decide({ question: "routine-screening.v1", input });
-		expect(decision.verdicts.relevance).toEqual({ value: 0.8, confidence: 0.95 });
-		expect(DECISION_QUESTIONS["routine-screening.v1"].fallback({})).toEqual({ relevance: 0 });
+		expect(decision.verdicts.worth).toEqual({ value: 0.8, confidence: 0.95 });
+		expect(service.requests[0]?.raw).not.toContain("FULL");
+		expect(DECISION_QUESTIONS["routine-screening.v1"].fallback({})).toEqual({ worth: 1 });
 	});
 });
 
@@ -95,10 +101,12 @@ describe("calibration gate", () => {
 	);
 
 	const OPPOSITE: Record<string, string> = {
-		main: "delegate",
-		delegate: "main",
+		none: "analysis/differential-expression",
+		"analysis/differential-expression": "none",
+		"review/result-review": "none",
 		project: "global",
 		global: "project",
+		skip: "project",
 	};
 	const flipped = (value: DecisionValue): DecisionValue =>
 		typeof value === "boolean" ? !value : typeof value === "number" ? 1 - value : (OPPOSITE[value] ?? value);

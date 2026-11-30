@@ -72,18 +72,23 @@ export function makeMemoryNoteTool(host: MemoryToolHost): ToolDefinition<typeof 
 			const title = params.title?.trim();
 			if (!title) throw new Error("`title` is required");
 			const body = params.body?.trim() ?? "";
-			const placed = decideMemoryPlacement({
+			const placement = {
 				text: `${title}\n${body}`,
 				...(params.layer ? { requested: params.layer } : {}),
 				...(writer.botDefault ? { botDefault: writer.botDefault } : {}),
 				projectAvailable,
-			});
+			};
+			const sessionId = ctx.sessionManager.getSessionId();
+			const kind = params.claim ?? "judgment";
+			const placed = host.place
+				? await host.place(placement, { sessionId, kind, title })
+				: decideMemoryPlacement(placement);
 			if (placed.layer === "skip") throw new Error(`note not saved: ${placed.reason}`);
 			const id = ledger.addObservation(writer.author, placed.layer, ctx.cwd, {
 				title,
 				body,
-				claim: params.claim ?? "judgment",
-				sessionId: ctx.sessionManager.getSessionId(),
+				claim: kind,
+				sessionId,
 			});
 			if (id === undefined) throw new Error("memory is turned off for this project");
 			return {

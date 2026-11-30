@@ -1,6 +1,6 @@
 import { botAuthor, MEMORY_TOOL_NAMES, type MemoryLayer, USER_AUTHOR } from "../memory/author";
 import { memoryLedger } from "../memory/ledger";
-import { projectLayerAvailable } from "../memory/placement";
+import { type MemoryPlacementJudge, projectLayerAvailable } from "../memory/placement";
 import type { MemoryStore } from "../memory/store";
 import { MAX_GLOBAL_INDEX_LINES, MEMORY_TYPES, memoryIndexPrompt } from "../project/project-memory";
 import type { ToolDefinition } from "../session-engine/sdk";
@@ -46,12 +46,15 @@ export function mainGlobalMemoryIndex(store: MemoryStore | undefined): string[] 
 type MainBotIdentity = {
 	identityForSession(sessionId: string): Promise<BotIdentity | undefined>;
 	mainBot(): Promise<{ bot: { memory?: MemoryLayer } } | undefined>;
+	memoryPlacement?(): MemoryPlacementJudge | undefined;
 };
 
 /** 主会话的记忆写入工具：作者 = 会话身份（主会话是主 bot），默认层 = 主 bot 定义的。 */
 export function sessionMemoryTools(store: MemoryStore | undefined, bots?: MainBotIdentity): ToolDefinition[] {
+	const place = bots?.memoryPlacement?.();
 	const host: MemoryToolHost = {
 		store: () => store,
+		...(place ? { place } : {}),
 		writer: async (sessionId): Promise<MemoryWriter | undefined> => {
 			const identity = await bots?.identityForSession(sessionId);
 			if (!identity) return undefined;

@@ -15,7 +15,7 @@ import type {
 	InlineExtension,
 	ProjectTrustStore,
 } from "../session-engine/sdk";
-import { DefaultResourceLoader, getAgentDir, SettingsManager } from "../session-engine/sdk";
+import { DefaultResourceLoader, getAgentDir, loadSkills, SettingsManager } from "../session-engine/sdk";
 import { memoryIndexPrompt } from "./project-memory";
 import { resolveProjectTrust, type TrustOptionInternal } from "./trust";
 
@@ -37,6 +37,27 @@ type DesktopIntegration = NonNullable<
 	ConstructorParameters<typeof ProjectResourceLoader>[0]["desktopIntegration"]
 >;
 type LoadedExtensions = ReturnType<DefaultResourceLoader["getExtensions"]>;
+type SkillsOverride = NonNullable<ConstructorParameters<typeof DefaultResourceLoader>[0]["skillsOverride"]>;
+
+/**
+ * The session's own skill files (the main bot's verified playbooks) keep their names: a user or
+ * project skill with the same name is dropped instead of replacing them (the SDK keeps the first).
+ */
+function ownSkillsWin(cwd: string, agentDir: string, own: readonly string[]): SkillsOverride {
+	return (base) => {
+		const mine = loadSkills({ cwd, agentDir, skillPaths: [...own], includeDefaults: false }).skills;
+		const names = new Set(mine.map((skill) => skill.name));
+		const shadowed = base.skills.filter((skill) => names.has(skill.name) && !own.includes(skill.filePath));
+		if (shadowed.length)
+			log.warn("same-name skills ignored for the main bot playbooks", {
+				paths: shadowed.map((s) => s.filePath),
+			});
+		return {
+			skills: [...base.skills.filter((skill) => !names.has(skill.name)), ...mine],
+			diagnostics: base.diagnostics.filter((d) => !(d.collision && names.has(d.collision.name))),
+		};
+	};
+}
 
 const MCP_RUNTIME_SEGMENT = /[\\/]pi-mcp-adapter[\\/]/;
 
@@ -198,6 +219,8 @@ export class ProjectResourceLoader {
 			packageSources?: SessionPackageSources;
 			/** Appended after every other system prompt section (main bot role). */
 			appendSystemPrompt?: readonly string[];
+			/** Extra skill files for this session only (the main bot's verified playbooks). */
+			skillPaths?: readonly string[];
 		},
 	): Promise<{
 		settingsManager: SettingsManager;
@@ -222,6 +245,15 @@ export class ProjectResourceLoader {
 				? { extensionFactoryForPath: async (path: string) => packageSources.retainPath(path) }
 				: {}),
 			...desktop,
+			...(options?.skillPaths?.length
+				? {
+						additionalSkillPaths: [
+							...((desktop as { additionalSkillPaths?: string[] }).additionalSkillPaths ?? []),
+							...options.skillPaths,
+						],
+						skillsOverride: ownSkillsWin(cwd, agentDir, options.skillPaths),
+					}
+				: {}),
 			// Order: SDK base, desktop notes, reply language, project memory index, global memory index
 			// (trusted only), main bot role. Evaluated after trust resolves; identical bytes while unchanged.
 			appendSystemPromptOverride: (base: string[]) => [
