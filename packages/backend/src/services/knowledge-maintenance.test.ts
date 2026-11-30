@@ -1,7 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { setImmediate as waitImmediate } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import {
 	type KnowledgeMaintenanceItem,
@@ -56,14 +55,6 @@ function syntheticMaintenance(): KnowledgeMaintenanceOperations {
 	};
 }
 
-async function waitForRuns(service: KnowledgeMaintenanceService, count: number): Promise<void> {
-	for (let attempt = 0; attempt < 100; attempt++) {
-		if ((await service.getRuns()).length === count) return;
-		await waitImmediate();
-	}
-	expect(await service.getRuns()).toHaveLength(count);
-}
-
 async function fixture(problems: Array<{ path: string; kind?: string; message?: string }>) {
 	const root = await mkdtemp(join(tmpdir(), "knowledge-maintenance-service-"));
 	const cwd = join(root, "workspace");
@@ -99,16 +90,18 @@ describe("KnowledgeMaintenanceService scheduling", () => {
 		try {
 			service.start(cwd);
 			await vi.advanceTimersByTimeAsync(HOUR);
-			await waitImmediate();
+			await service.whenIdle();
 			expect(await service.getRuns()).toHaveLength(0);
 			await service.saveSettings({ enabled: true, maxItems: 5, dailyLimit: 20 });
 			await vi.advanceTimersByTimeAsync(HOUR);
-			await waitForRuns(service, 1);
+			await service.whenIdle();
+			expect(await service.getRuns()).toHaveLength(1);
 			await vi.advanceTimersByTimeAsync(21 * HOUR);
-			await waitImmediate();
+			await service.whenIdle();
 			expect(await service.getRuns()).toHaveLength(1);
 		} finally {
 			service.dispose();
+			await service.whenIdle();
 			await rm(root, { recursive: true, force: true });
 			vi.useRealTimers();
 		}
@@ -121,12 +114,14 @@ describe("KnowledgeMaintenanceService scheduling", () => {
 			await service.saveSettings({ enabled: true, maxItems: 5, dailyLimit: 20 });
 			service.notifyContentChanged(cwd);
 			await vi.advanceTimersByTimeAsync(9 * MINUTE);
-			await waitImmediate();
+			await service.whenIdle();
 			expect(await service.getRuns()).toHaveLength(0);
 			await vi.advanceTimersByTimeAsync(MINUTE);
-			await waitForRuns(service, 1);
+			await service.whenIdle();
+			expect(await service.getRuns()).toHaveLength(1);
 		} finally {
 			service.dispose();
+			await service.whenIdle();
 			await rm(root, { recursive: true, force: true });
 			vi.useRealTimers();
 		}
@@ -199,6 +194,7 @@ describe("KnowledgeMaintenanceService scheduling", () => {
 			expect(second.items.every((item) => item.reason === "daily-budget-exhausted")).toBe(true);
 		} finally {
 			service.dispose();
+			await service.whenIdle();
 			await rm(root, { recursive: true, force: true });
 		}
 	});
