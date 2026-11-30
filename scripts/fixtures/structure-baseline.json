@@ -122,7 +122,6 @@
 	"module-let\tpackages/backend/test/bio-execution.test.ts": 1,
 	"module-let\tpackages/backend/test/channel-watch-extension.test.ts": 2,
 	"module-let\tpackages/backend/test/channel-watch-init.test.ts": 1,
-	"module-let\tpackages/backend/test/channel-watch-watcher.test.ts": 1,
 	"module-let\tpackages/backend/test/context-evaporation-config.test.ts": 1,
 	"module-let\tpackages/backend/test/daily-discovery.test.ts": 1,
 	"module-let\tpackages/backend/test/json-store.test.ts": 2,

@@ -1,21 +1,90 @@
+import { EventEmitter } from "node:events";
+import { watch } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// Real macOS FSEvents can block FSWatcher.close() synchronously for seconds under load, so the native
+// stream is replaced by a hint source the test drives; snapshots still scan the real filesystem.
+const native = vi.hoisted(() => ({
+	hint: (_name: string): void => undefined,
+	closed: 0,
+	pendingIo: new Set<Promise<unknown>>(),
+}));
+vi.mock("node:fs", async (original) => {
+	const fs = await original<typeof import("node:fs")>();
+	return {
+		...fs,
+		watch: vi.fn((root: string, _options: unknown, callback: (event: string, name: string) => void) => {
+			if (!fs.existsSync(root)) throw Object.assign(new Error(`ENOENT: watch '${root}'`), { code: "ENOENT" });
+			native.hint = (name) => callback("change", name);
+			return Object.assign(new EventEmitter(), { close: () => native.closed++ });
+		}),
+	};
+});
+// Track snapshot IO so tests wait for the scans they triggered instead of sleeping.
+vi.mock("node:fs/promises", async (original) => {
+	const fs = await original<typeof import("node:fs/promises")>();
+	const track =
+		<A extends unknown[], R>(fn: (...args: A) => Promise<R>) =>
+		(...args: A): Promise<R> => {
+			const pending = fn(...args);
+			native.pendingIo.add(pending);
+			const forget = () => native.pendingIo.delete(pending);
+			pending.then(forget, forget);
+			return pending;
+		};
+	return { ...fs, readdir: track(fs.readdir), lstat: track(fs.lstat) };
+});
+
 import { ChannelWatcher, parseWatchFilename } from "../src/tools/channel-watch/watcher";
 
-let testRoot: string;
+const roots: string[] = [];
+const watchers: ChannelWatcher[] = [];
 
-beforeAll(async () => {
-	testRoot = await mkdtemp(join(tmpdir(), "cw-watcher-"));
+beforeEach(() => {
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
 });
 
-afterAll(async () => {
-	await rm(testRoot, { recursive: true, force: true });
+afterEach(async () => {
+	for (const watcher of watchers.splice(0)) watcher.stop();
+	vi.useRealTimers();
+	await settleScans();
+	for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
 
-function sleep(ms: number): Promise<void> {
-	return new Promise((r) => setTimeout(r, ms));
+/** Returns once no snapshot IO is in flight and every continuation it queued has run. */
+async function settleScans(): Promise<void> {
+	for (;;) {
+		// setImmediate is real: it runs only after the microtask queue that may start the next IO has drained.
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		if (native.pendingIo.size === 0) return;
+		await Promise.allSettled([...native.pendingIo]);
+	}
+}
+
+async function startWatcher(options: { exists?: boolean; pollIntervalMs?: number } = {}) {
+	const parent = await mkdtemp(join(tmpdir(), "cw-watcher-"));
+	roots.push(parent);
+	const root = join(parent, "channel");
+	if (options.exists !== false) await mkdir(join(root, "t1"), { recursive: true });
+	const events: string[] = [];
+	const watcher = new ChannelWatcher({
+		channelRoot: root,
+		onEvent: (event) => events.push(event.relPath),
+		debounceMs: 150,
+		pollIntervalMs: options.pollIntervalMs ?? 60_000,
+	});
+	watchers.push(watcher);
+	const mode = await watcher.start();
+	const write = async (relPath: string, content: string, hint = true) => {
+		await mkdir(join(root, relPath, ".."), { recursive: true });
+		await writeFile(join(root, relPath), content);
+		if (hint) native.hint(relPath);
+		await settleScans();
+	};
+	return { root, events, watcher, mode, write };
 }
 
 describe("parseWatchFilename", () => {
@@ -33,103 +102,99 @@ describe("parseWatchFilename", () => {
 	});
 });
 
-describe("ChannelWatcher（fs.watch 模式）", () => {
+describe("ChannelWatcher（原生监听提示 + 快照对账）", () => {
 	it("子树写入 → 防抖合并 → 单事件；.DS_Store 类噪音不触发", async () => {
-		const root = join(testRoot, "w1");
-		await mkdir(root, { recursive: true });
-		const events: Array<{ topic: string; relPath: string }> = [];
-		const w = new ChannelWatcher({
-			channelRoot: root,
-			onEvent: (e) => events.push(e),
-			debounceMs: 150,
-			pollIntervalMs: 120,
-		});
-		const mode = await w.start();
+		const { events, mode, write } = await startWatcher();
 		expect(mode).toBe("watch");
-		try {
-			await mkdir(join(root, "t1"), { recursive: true });
-			// 同文件连写 3 次（防抖窗口内合并）
-			await writeFile(join(root, "t1/IMPL-NOTES.md"), "v1\n", { flag: "w" });
-			await sleep(50);
-			await writeFile(join(root, "t1/IMPL-NOTES.md"), "v2\n", { flag: "w" });
-			await sleep(50);
-			await writeFile(join(root, "t1/IMPL-NOTES.md"), "v3\n", { flag: "w" });
-			// 噪音文件
-			await writeFile(join(root, "t1/.DS_Store"), "junk", { flag: "w" });
-			await sleep(500);
-			expect(events.filter((e) => e.relPath === "t1/IMPL-NOTES.md")).toHaveLength(1);
-			expect(events.some((e) => e.relPath.includes(".DS_Store"))).toBe(false);
-		} finally {
-			w.stop();
-		}
+		await write("t1/IMPL-NOTES.md", "v1\n");
+		await vi.advanceTimersByTimeAsync(50);
+		await write("t1/IMPL-NOTES.md", "v2-longer\n");
+		await vi.advanceTimersByTimeAsync(50);
+		await write("t1/IMPL-NOTES.md", "v3-longest\n");
+		await write("t1/.DS_Store", "junk");
+		await vi.advanceTimersByTimeAsync(149);
+		expect(events).toEqual([]);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(events).toEqual(["t1/IMPL-NOTES.md"]);
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(events).toEqual(["t1/IMPL-NOTES.md"]);
 	});
 
-	it("两文件互不干扰防抖；stop 后不再触发", async () => {
-		const root = join(testRoot, "w2");
-		await mkdir(root, { recursive: true });
-		// This case tests independent file debounce; create the topic before fs.watch attaches.
-		await mkdir(join(root, "t2"), { recursive: true });
-		const events: string[] = [];
-		const w = new ChannelWatcher({
-			channelRoot: root,
-			onEvent: (e) => events.push(e.relPath),
-			debounceMs: 150,
-			pollIntervalMs: 120,
-		});
-		await w.start();
-		// Let the native watcher finish attaching before the first file mutation.
-		await sleep(10);
-		try {
-			await writeFile(join(root, "t2/A.md"), "a", { flag: "w" });
-			// Wait for the actual debounced event rather than assuming fs.watch latency under concurrent builds.
-			await vi.waitFor(() => expect(events.filter((x) => x === "t2/A.md")).toHaveLength(1), {
-				timeout: 2000,
-			});
-			await writeFile(join(root, "t2/B.md"), "b", { flag: "w" });
-			await vi.waitFor(() => expect(events.filter((x) => x === "t2/B.md")).toHaveLength(1), {
-				timeout: 2000,
-			});
-			expect(events.filter((x) => x === "t2/A.md")).toHaveLength(1);
-			w.stop();
-			await writeFile(join(root, "t2/C.md"), "c", { flag: "w" });
-			await sleep(400);
-			expect(events.some((x) => x === "t2/C.md")).toBe(false);
-		} finally {
-			w.stop();
-		}
+	it("两文件互不干扰防抖", async () => {
+		const { events, write } = await startWatcher();
+		await write("t1/A.md", "a");
+		await vi.advanceTimersByTimeAsync(100);
+		await write("t1/B.md", "b");
+		await vi.advanceTimersByTimeAsync(50);
+		expect(events).toEqual(["t1/A.md"]);
+		await vi.advanceTimersByTimeAsync(100);
+		expect(events).toEqual(["t1/A.md", "t1/B.md"]);
+	});
+
+	it("stop 后不再触发：待发防抖、在途扫描与迟到的原生提示都被丢弃", async () => {
+		const { events, watcher, write } = await startWatcher({ pollIntervalMs: 120 });
+		await write("t1/C.md", "pending debounce");
+		const closedBefore = native.closed;
+		watcher.stop();
+		expect(native.closed).toBe(closedBefore + 1);
+		await write("t1/D.md", "late native hint");
+		await vi.advanceTimersByTimeAsync(1_000);
+		await settleScans();
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(events).toEqual([]);
+	});
+
+	it("stop 时在途的快照扫描完成后不投递", async () => {
+		const { root, events, watcher } = await startWatcher();
+		await writeFile(join(root, "t1/E.md"), "scan in flight");
+		native.hint("t1/E.md");
+		expect(native.pendingIo.size).toBeGreaterThan(0);
+		watcher.stop();
+		await settleScans();
+		await vi.advanceTimersByTimeAsync(1_000);
+		expect(events).toEqual([]);
+	});
+
+	it("start 返回后立即写入、原生提示未到时，周期对账仍投递", async () => {
+		const { events, write } = await startWatcher({ pollIntervalMs: 120 });
+		await write("t1/F.md", "written before native stream attached", false);
+		await vi.advanceTimersByTimeAsync(119);
+		await settleScans();
+		expect(events).toEqual([]);
+		await vi.advanceTimersByTimeAsync(1);
+		await settleScans();
+		await vi.advanceTimersByTimeAsync(150);
+		expect(events).toEqual(["t1/F.md"]);
 	});
 });
 
 describe("ChannelWatcher（降级轮询模式）", () => {
 	it("root 缺失时降级轮询仍能发现后续变更", async () => {
-		const root = join(testRoot, "w3"); // 不存在
-		const events: string[] = [];
-		const w = new ChannelWatcher({
-			channelRoot: root,
-			onEvent: (e) => events.push(e.relPath),
-			debounceMs: 10,
-			pollIntervalMs: 120,
-		});
-		// 手动构造降级：start 里 fs.watch 对不存在 root 会 throw（macOS 上 recursive watch
-		// 不存在目录报错），落到 poll 分支
-		const mode = await w.start();
-		expect(mode === "poll" || mode === "watch").toBe(true);
-		if (mode === "watch") {
-			// 某些平台对缺失目录不 throw：关闭后跳过（该平台不覆盖 poll 路径）
-			w.stop();
-			return;
-		}
-		try {
-			await mkdir(join(root, "t3"), { recursive: true });
-			await writeFile(join(root, "t3/F.md"), "v1", { flag: "w" });
-			await sleep(600);
-			expect(events).toContain("t3/F.md");
-			// 内容变化（mtime/size）再触发
-			await writeFile(join(root, "t3/F.md"), "v2-longer", { flag: "w" });
-			await sleep(600);
-			expect(events.filter((x) => x === "t3/F.md").length).toBeGreaterThanOrEqual(2);
-		} finally {
-			w.stop();
-		}
+		const { events, mode, write } = await startWatcher({ exists: false, pollIntervalMs: 120 });
+		expect(mode).toBe("poll");
+		await write("t3/F.md", "v1", false);
+		await vi.advanceTimersByTimeAsync(120);
+		await settleScans();
+		await vi.advanceTimersByTimeAsync(150);
+		expect(events).toEqual(["t3/F.md"]);
+		// 内容变化（mtime/size）再触发
+		await write("t3/F.md", "v2-longer", false);
+		await vi.advanceTimersByTimeAsync(120);
+		await settleScans();
+		await vi.advanceTimersByTimeAsync(150);
+		expect(events).toEqual(["t3/F.md", "t3/F.md"]);
+	});
+
+	it("原生监听报错后关闭它并转为轮询，后续变更仍被发现", async () => {
+		const { events, watcher, write } = await startWatcher({ pollIntervalMs: 120 });
+		const closedBefore = native.closed;
+		vi.mocked(watch).mock.results.at(-1)?.value.emit("error", new Error("FSEvents dropped"));
+		expect(watcher.mode).toBe("poll");
+		expect(native.closed).toBe(closedBefore + 1);
+		await write("t1/G.md", "after native error", false);
+		await vi.advanceTimersByTimeAsync(120);
+		await settleScans();
+		await vi.advanceTimersByTimeAsync(150);
+		expect(events).toEqual(["t1/G.md"]);
 	});
 });
