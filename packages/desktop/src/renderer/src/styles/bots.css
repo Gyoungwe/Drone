@@ -1,0 +1,86 @@
+/* ======== Bot 页：昆虫形象 + 状态外圈 ========
+ * 形象自带的底色按主题切换（暗色下换成同色相的深底，不出现浅色方块）。
+ * 外圈：working = 蓝色呼吸，waiting = 琥珀，failed = 红；prefers-reduced-motion 下静止（同 subagents.css）。 */
+.bot-av {
+	position: relative;
+	flex: none;
+	display: inline-block;
+	border-radius: 22%;
+	vertical-align: middle;
+}
+.bot-av > svg {
+	display: block;
+	border-radius: inherit;
+	overflow: hidden;
+}
+.bot-av-bg {
+	fill: var(--bot-bg-light);
+}
+[data-theme="dark"] .bot-av-bg {
+	fill: var(--bot-bg-dark);
+}
+.bot-av[data-ring="working"] {
+	animation: bot-ring-breathe 1.8s ease-in-out infinite;
+	box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 70%, transparent);
+}
+.bot-av[data-ring="waiting"] {
+	box-shadow: 0 0 0 2.5px var(--color-warn);
+}
+.bot-av[data-ring="failed"] {
+	box-shadow: 0 0 0 2.5px var(--color-err);
+}
+@keyframes bot-ring-breathe {
+	0%,
+	100% {
+		box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent) 70%, transparent);
+	}
+	50% {
+		box-shadow: 0 0 0 5px color-mix(in srgb, var(--color-accent) 22%, transparent);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.bot-av,
+	.bot-av[data-ring] {
+		animation: none;
+	}
+}
+.bot-av-badge {
+	position: absolute;
+	right: -3px;
+	bottom: -3px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 14px;
+	height: 14px;
+	padding: 0 2px;
+	border: 1px solid var(--color-border);
+	border-radius: 4px;
+	background: var(--color-surface);
+	color: var(--color-ink-dim);
+	font-size: 9px;
+	font-weight: 600;
+	line-height: 1;
+}
+
+/* 名册行：选中 / 焦点 */
+.bot-roster-row {
+	display: flex;
+	width: 100%;
+	align-items: flex-start;
+	gap: 12px;
+	border-radius: var(--radius-md);
+	padding: 8px;
+	text-align: left;
+	outline: none;
+}
+.bot-roster-row:hover {
+	background: var(--color-hover);
+}
+.bot-roster-row[aria-selected="true"] {
+	background: var(--color-hover);
+	box-shadow: inset 2px 0 0 var(--color-ink);
+}
+.bot-roster-row:focus-visible {
+	box-shadow: 0 0 0 2px var(--color-accent);
+}

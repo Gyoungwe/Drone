@@ -1,5 +1,5 @@
-import type { PermissionRequest } from "@drone/shared";
-import { useCallback, useEffect, useRef, useState } from "react";
+import type { PermissionAnswer, PermissionRequest } from "@drone/shared";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { APPROVAL_FOCUS_EVENT, useApprovalRun, useSubagentsStore } from "../../stores/subagents";
@@ -7,8 +7,9 @@ import { useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
 import { SubagentAvatar } from "../chat/SubagentAvatar";
 import { Composer } from "../composer/Composer";
-import { Button } from "../ui/Button";
-import { Tooltip } from "../ui/Tooltip";
+import { ApprovalActions } from "./ApprovalActions";
+import { BotConfirmPreview } from "./BotConfirmPreview";
+import { approvalShortcut, parseBotConfirmRequest } from "./bot-confirm";
 
 /** 退出动画时长，与 globals.css 的 approval-exit 同步 */
 const EXIT_MS = 150;
@@ -76,7 +77,7 @@ export function ApprovalDock({
 
 	// 应答链：await IPC 成功才移除 UI（失败保留请求，agent 不丢审批）；按钮与快捷键共用
 	const respond = useCallback(
-		async (answer: "allow" | "deny" | "allowAlways" | "allowDir" | "allowRun") => {
+		async (answer: PermissionAnswer) => {
 			if (!shown || leaving || !sessionId || sending) return;
 			setSending(true);
 			setError(null);
@@ -92,29 +93,19 @@ export function ApprovalDock({
 		[shown, leaving, sessionId, sending, resolvePermission],
 	);
 
-	// 键盘快捷键：Enter=允许一次，T=本次任务全部允许，A=本项目总是允许，D=允许此目录（仅越界路径类有），Esc=拒绝
+	// 键盘快捷键（见 approvalShortcut）；bot 定义确认不响应回车，只能点按钮
+	const botConfirm = useMemo(() => (shown ? parseBotConfirmRequest(shown) : null), [shown]);
 	useEffect(() => {
 		if (!shown || leaving || !sessionId) return;
 		const onKeyDown = (e: KeyboardEvent) => {
-			const answer =
-				e.key === "Enter"
-					? "allow"
-					: e.key === "Escape"
-						? "deny"
-						: e.key === "a" || e.key === "A"
-							? "allowAlways"
-							: e.key === "t" || e.key === "T"
-								? "allowRun"
-								: (e.key === "d" || e.key === "D") && shown.suggestDir
-									? "allowDir"
-									: null;
+			const answer = approvalShortcut(e.key, shown, !!botConfirm);
 			if (!answer) return;
 			e.preventDefault();
 			void respond(answer);
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [shown, leaving, sessionId, respond]);
+	}, [shown, leaving, sessionId, respond, botConfirm]);
 
 	if (!shown) {
 		return hideComposer ? null : (
@@ -163,49 +154,22 @@ export function ApprovalDock({
 					<p className="mt-2 max-h-24 scroll-fade overflow-y-auto rounded-lg bg-hover p-2 font-mono text-[11px] leading-relaxed break-all whitespace-pre-wrap text-ink-2 select-text">
 						{shown.message}
 					</p>
+					{botConfirm && sessionId && <BotConfirmPreview sessionId={sessionId} {...botConfirm} />}
 					{error && (
 						<p className="mt-2 rounded-lg bg-err/10 px-3 py-2 text-[12px] break-all text-err">{error}</p>
 					)}
-					<div className="mt-2 flex flex-wrap items-center justify-end gap-2">
-						{sourceRun && (
-							<Button
-								className="mr-auto"
-								onClick={() => {
-									openPanel("subagents");
-									focusRun(sourceRun.runId);
-								}}
-								data-testid="approval-view-run"
-							>
-								{t("permission.viewRun")}
-							</Button>
-						)}
-						<Button onClick={() => respond("deny")}>
-							{t("permission.deny")}
-							<kbd className="ml-2 rounded bg-hover px-1 py-0.5 text-[11px] text-ink-faint">Esc</kbd>
-						</Button>
-						{shown.suggestDir && (
-							<Tooltip label={t("permission.allowDirHint", { dir: shown.suggestDir })}>
-								<Button onClick={() => respond("allowDir")}>
-									{t("permission.allowDir")}
-									<kbd className="ml-2 rounded bg-hover px-1 py-0.5 text-[11px] text-ink-faint">D</kbd>
-								</Button>
-							</Tooltip>
-						)}
-						<Button onClick={() => respond("allowAlways")}>
-							{t("permission.allowAlways")}
-							<kbd className="ml-2 rounded bg-hover px-1 py-0.5 text-[11px] text-ink-faint">A</kbd>
-						</Button>
-						<Tooltip label={t("permission.allowRunHint")}>
-							<Button onClick={() => respond("allowRun")} data-testid="permission-allow-run">
-								{t("permission.allowRun")}
-								<kbd className="ml-2 rounded bg-hover px-1 py-0.5 text-[11px] text-ink-faint">T</kbd>
-							</Button>
-						</Tooltip>
-						<Button variant="primary" onClick={() => respond("allow")}>
-							{t("permission.allowOnce")}
-							<kbd className="ml-2 rounded bg-on-ink/15 px-1 py-0.5 text-xs text-on-ink/80">Enter</kbd>
-						</Button>
-					</div>
+					<ApprovalActions
+						request={shown}
+						botConfirm={!!botConfirm}
+						onRespond={(answer) => void respond(answer)}
+						onViewRun={
+							sourceRun &&
+							(() => {
+								openPanel("subagents");
+								focusRun(sourceRun.runId);
+							})
+						}
+					/>
 				</div>
 			</div>
 		</div>

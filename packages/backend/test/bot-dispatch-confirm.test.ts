@@ -72,6 +72,7 @@ it("does not dispatch or remember a refused definition; asks once after a yes an
 	expect(requests).toHaveLength(2);
 	expect(requests[1]?.message).toContain(join(agentDir, "agents", "evil.md"));
 	expect(requests[1]?.message).toMatch(/Content SHA-256: [0-9a-f]{64}/);
+	expect(requests[1]?.kind).toBe("bot-definition");
 	expect(requests[1]?.message).toContain("Tools: read, bash, write");
 	await assertBotDispatchable(await evil(), [], { gate, bots });
 	expect(requests).toHaveLength(2);

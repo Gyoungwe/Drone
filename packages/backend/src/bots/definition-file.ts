@@ -12,6 +12,8 @@ export interface DefinitionFileFields extends BotDraft {
 	id: string;
 	mcpAccess?: SubagentMcpAccess;
 	mcpServers?: string[];
+	/** 草稿标记：保存时沿用原文件的，界面不提供开关。 */
+	draft?: boolean;
 }
 
 export function serializeDefinition(fields: DefinitionFileFields): string {
@@ -27,6 +29,7 @@ export function serializeDefinition(fields: DefinitionFileFields): string {
 		["schedule", fields.schedule?.length ? fields.schedule : undefined],
 		["playbooks", fields.playbooks?.length ? fields.playbooks : undefined],
 		["avatar", fields.avatar],
+		["draft", fields.draft ? true : undefined],
 	];
 	const header = entries
 		.filter(([, value]) => value !== undefined && value !== "")

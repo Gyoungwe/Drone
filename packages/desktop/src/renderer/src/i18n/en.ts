@@ -1,4 +1,5 @@
 import { enAsk } from "./sections/ask.en";
+import { enBots } from "./sections/bots.en";
 import { enComposer } from "./sections/composer.en";
 import { enError } from "./sections/error.en";
 import { enExamples } from "./sections/examples.en";
@@ -104,6 +105,7 @@ export const en: Messages = {
 		outputAverage: "This turn avg {rate} output tok/s (includes tool wait)",
 	},
 	workbench: enWorkbench,
+	bots: enBots,
 
 	skillsConnections: enSkillsConnections,
 	researchBrowser: {
