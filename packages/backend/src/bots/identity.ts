@@ -11,6 +11,8 @@ export const SCOUT_BOT_ID = "scout";
 /** 随包的分析 bot 与审核 bot（交付闸门、结果目录、只读记忆都按编号认，不按名字）。 */
 export const ANALYSIS_BOT_ID = "analysis";
 export const REVIEW_BOT_ID = "review";
+/** 草稿问题的参数：因为没有可用的系统钥匙串，分析与审核两个 bot 才是草稿（派发拒绝的原因码按它区分）。 */
+export const KEYCHAIN_DRAFT_REASON = "keychain-unavailable";
 
 /** 用户新建的 bot：宿主生成并写进文件。 */
 export function generateBotId(): string {

@@ -1,0 +1,120 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { createLogger } from "../log";
+
+const log = createLogger("host-key");
+
+/** 宿主签名密钥文件（程序数据目录下；内容是系统钥匙串保护的密文）。 */
+export const HOST_SIGNING_KEY_FILE = "host-signing-key.bin";
+const KEY_BYTES = 32;
+const SIGNATURE = /^[0-9a-f]{64}$/;
+
+/**
+ * 系统钥匙串保护的加解密（Electron `safeStorage` 的子集，组合根注入；后端不依赖 Electron）。
+ * Linux 上 `getSelectedStorageBackend()` 为 basic_text / unknown 时等于没有保护，按不可用处理。
+ */
+export interface KeyProtector {
+	isEncryptionAvailable(): boolean;
+	encryptString(plainText: string): Buffer;
+	decryptString(encrypted: Buffer): string;
+	getSelectedStorageBackend?(): string;
+}
+
+export interface HostSigningKeyOptions {
+	/** 密钥文件的位置（按需求值：组合根的程序数据目录）。 */
+	file: () => string;
+	/** 没有注入（纯 Node 宿主、测试）= 没有系统钥匙串，签名不可用。 */
+	protector: () => KeyProtector | undefined;
+	platform?: NodeJS.Platform;
+}
+
+/**
+ * 宿主签名密钥（T666）：第一次需要时生成 32 字节随机密钥，经系统钥匙串加密存进程序数据目录；
+ * 运行期间只在本进程内存里。对外只有「签名」与「核对」（以及是否可用），不提供取出密钥的方法，
+ * 不写日志、不经 IPC。用途按 `domain` 区分（交接记录、以后的跨启动确认各用各的前缀）。
+ *
+ * 安全口径：签名挡住在 Drone 之外随手改记录；挡不住能先解出密钥再重签的进程（未加固的安装包上，
+ * 同一用户的进程可以借 Drone 的可执行文件调用钥匙串；Windows 的 DPAPI 对同一用户的进程不设防）。
+ * 那要靠安装包加固（fuses 与正式签名），不在这里。
+ */
+export class HostSigningKey {
+	// JS 私有字段：实例上没有任何属性或方法能拿到密钥本身。
+	readonly #options: HostSigningKeyOptions;
+	#loading: Promise<Buffer | undefined> | undefined;
+	#key: Buffer | undefined;
+
+	constructor(options: HostSigningKeyOptions) {
+		this.#options = options;
+	}
+
+	/** 签名是否可用（第一次调用时读取或生成密钥；不可用时整体关闭，不退化成不签名）。 */
+	async available(): Promise<boolean> {
+		this.#loading ??= loadKey(this.#options).then((key) => {
+			this.#key = key;
+			return key;
+		});
+		return !!(await this.#loading);
+	}
+
+	/** HMAC-SHA256（十六进制）。还没就绪或不可用时返回 undefined；调用方先 await available()。 */
+	sign(domain: string, payload: string): string | undefined {
+		const key = this.#key;
+		return key ? createHmac("sha256", key).update(`${domain}\n${payload}`, "utf8").digest("hex") : undefined;
+	}
+
+	/** 核对签名：缺失、格式不对、不符或不可用都返回 false。 */
+	verify(domain: string, payload: string, signature: unknown): boolean {
+		const expected = this.sign(domain, payload);
+		if (!expected || typeof signature !== "string" || !SIGNATURE.test(signature)) return false;
+		return timingSafeEqual(Buffer.from(expected, "hex"), Buffer.from(signature, "hex"));
+	}
+}
+
+function usable(protector: KeyProtector, platform: NodeJS.Platform): boolean {
+	if (!protector.isEncryptionAvailable()) return false;
+	if (platform !== "linux") return true;
+	const backend = protector.getSelectedStorageBackend?.();
+	return backend !== "basic_text" && backend !== "unknown";
+}
+
+async function loadKey(options: HostSigningKeyOptions): Promise<Buffer | undefined> {
+	const protector = options.protector();
+	if (!protector || !usable(protector, options.platform ?? process.platform)) {
+		log.warn("host signing unavailable: no usable system keychain");
+		return undefined;
+	}
+	const file = options.file();
+	try {
+		const stored = await readFile(file).catch((error: NodeJS.ErrnoException) => {
+			if (error.code === "ENOENT") return undefined;
+			throw error;
+		});
+		if (!stored) return await createKey(protector, file);
+		const key = Buffer.from(protector.decryptString(stored), "base64");
+		if (key.length !== KEY_BYTES) throw new Error("unexpected key length");
+		return key;
+	} catch (error) {
+		// 读不了、解不开（钥匙串里的条目被删或换了、文件被改）或写不进：签名整体关闭，不覆盖已有文件。
+		log.warn("host signing unavailable: the key file could not be opened or created", {
+			error: error instanceof Error ? error.name : "error",
+		});
+		return undefined;
+	}
+}
+
+/** 生成新密钥并原子写入（文件被删后也走这里：旧记录随之全部核对不过，这是预期行为）。 */
+async function createKey(protector: KeyProtector, file: string): Promise<Buffer> {
+	const key = randomBytes(KEY_BYTES);
+	const sealed = protector.encryptString(key.toString("base64"));
+	await mkdir(dirname(file), { recursive: true });
+	const temp = `${file}.${process.pid}.tmp`;
+	try {
+		await writeFile(temp, sealed, { mode: 0o600, flag: "wx" });
+		await rename(temp, file);
+	} finally {
+		await rm(temp, { force: true });
+	}
+	log.info("host signing key created");
+	return key;
+}

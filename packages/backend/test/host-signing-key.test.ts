@@ -1,0 +1,112 @@
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it } from "vitest";
+import { HOST_SIGNING_KEY_FILE, HostSigningKey, type KeyProtector } from "../src/storage/host-signing-key";
+import { testKeychain } from "./fixtures/test-keychain";
+
+// T666: the host signing key — generated once, sealed by the system keychain, only sign and verify.
+
+const roots: string[] = [];
+afterEach(async () => {
+	for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
+});
+
+async function keyFile() {
+	const root = await mkdtemp(join(tmpdir(), "drone-host-key-"));
+	roots.push(root);
+	return join(root, "user-data", HOST_SIGNING_KEY_FILE);
+}
+
+const keyOn = (file: string, protector: KeyProtector | undefined, platform?: NodeJS.Platform) =>
+	new HostSigningKey({ file: () => file, protector: () => protector, ...(platform ? { platform } : {}) });
+
+it("generates a 32-byte key on first use, seals it with the keychain, and reuses it after a restart", async () => {
+	const file = await keyFile();
+	const keychain = testKeychain();
+	const first = keyOn(file, keychain);
+	expect(await first.available()).toBe(true);
+	expect(keychain.sealed).toHaveLength(1);
+	expect(Buffer.from(keychain.sealed[0] ?? "", "base64")).toHaveLength(32);
+	// On disk only the sealed bytes, owner-only.
+	const onDisk = await readFile(file);
+	expect(onDisk.toString("utf8")).not.toContain(keychain.sealed[0]);
+	if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o600);
+	const signature = first.sign("test", "payload");
+	expect(signature).toMatch(/^[0-9a-f]{64}$/);
+	// A restarted host opens the same file with the same keychain: same key, no new key sealed.
+	const restarted = keyOn(file, keychain);
+	expect(await restarted.available()).toBe(true);
+	expect(keychain.sealed).toHaveLength(1);
+	expect(restarted.verify("test", "payload", signature)).toBe(true);
+});
+
+it("verifies only an exact signature over the same domain and payload", async () => {
+	const key = keyOn(await keyFile(), testKeychain());
+	await key.available();
+	const signature = key.sign("handoff", "a") ?? "";
+	expect(key.verify("handoff", "a", signature)).toBe(true);
+	expect(key.verify("handoff", "b", signature)).toBe(false);
+	expect(key.verify("other", "a", signature)).toBe(false);
+	expect(
+		key.verify(
+			"handoff",
+			"a",
+			signature.replace(/^./, (c) => (c === "0" ? "1" : "0")),
+		),
+	).toBe(false);
+	for (const bad of [undefined, "", "xyz", 42, signature.toUpperCase()])
+		expect(key.verify("handoff", "a", bad)).toBe(false);
+});
+
+it("offers sign and verify only: no method or field hands out the key", async () => {
+	const key = keyOn(await keyFile(), testKeychain());
+	await key.available();
+	const methods = Object.getOwnPropertyNames(HostSigningKey.prototype).filter(
+		(name) => name !== "constructor",
+	);
+	expect(methods.sort()).toEqual(["available", "sign", "verify"]);
+	expect(Object.keys(key)).toEqual([]);
+	expect(JSON.stringify(key)).toBe("{}");
+});
+
+it("is unavailable without a keychain, when the keychain says so, or on Linux's plain-text store", async () => {
+	const file = await keyFile();
+	expect(await keyOn(file, undefined).available()).toBe(false);
+	expect(await keyOn(file, testKeychain({ available: false })).available()).toBe(false);
+	for (const backend of ["basic_text", "unknown"])
+		expect(await keyOn(file, testKeychain({ available: true, backend }), "linux").available()).toBe(false);
+	expect(await keyOn(file, testKeychain({ available: true, backend: "kwallet5" }), "linux").available()).toBe(
+		true,
+	);
+	// Unavailable means no signature at all, and nothing verifies.
+	const none = keyOn(await keyFile(), undefined);
+	await none.available();
+	expect(none.sign("handoff", "a")).toBeUndefined();
+	expect(none.verify("handoff", "a", "0".repeat(64))).toBe(false);
+});
+
+it("turns signing off when the key file cannot be opened, and leaves the file alone", async () => {
+	const file = await keyFile();
+	expect(await keyOn(file, testKeychain()).available()).toBe(true);
+	const before = await readFile(file);
+	// Another keychain (the entry was replaced) cannot open it.
+	expect(await keyOn(file, testKeychain()).available()).toBe(false);
+	await writeFile(file, "garbage");
+	expect(await keyOn(file, testKeychain()).available()).toBe(false);
+	expect((await readFile(file)).toString()).toBe("garbage");
+	expect(before.length).toBeGreaterThan(28);
+});
+
+it("makes a new key when the key file was deleted: old signatures no longer verify", async () => {
+	const file = await keyFile();
+	const keychain = testKeychain();
+	const old = keyOn(file, keychain);
+	await old.available();
+	const signature = old.sign("handoff", "a");
+	await rm(file);
+	const fresh = keyOn(file, keychain);
+	expect(await fresh.available()).toBe(true);
+	expect(keychain.sealed).toHaveLength(2);
+	expect(fresh.verify("handoff", "a", signature)).toBe(false);
+});

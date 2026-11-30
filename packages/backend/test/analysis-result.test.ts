@@ -22,7 +22,7 @@ async function setup() {
 	return { ...host, analysis, resultDir };
 }
 
-it("creates the results folder for the built-in analysis bot only and records its absolute path", async () => {
+it("creates the results folder for the analysis bot (by id) only and records its absolute path", async () => {
 	const { cwd, analysis, resultDir, work, find, agents } = await setup();
 	expect(resultDir).toBe(join(cwd, "analysis-results", analysis.runId));
 	expect(existsSync(resultDir)).toBe(true);
@@ -30,7 +30,8 @@ it("creates the results folder for the built-in analysis bot only and records it
 		const other = await work(find(name));
 		expect((await other.record())?.resultDir).toBeUndefined();
 	}
-	// A user's copy of the analysis bot (same id, user source) is not the built-in one.
+	// T666 decision 6: a user's copy of the analysis bot (same id, user source) is an analysis bot too
+	// and gets its own folder; a user bot with a new id does not.
 	const analysisDef = find("analysis");
 	if (!analysisDef.bot) throw new Error("the shipped analysis bot has an identity");
 	const copy = {
@@ -38,9 +39,14 @@ it("creates the results folder for the built-in analysis bot only and records it
 		source: "user" as const,
 		bot: { ...analysisDef.bot, approval: "approved" as const },
 	};
-	expect((await (await work(copy)).record())?.resultDir).toBeUndefined();
+	const copied = await work(copy);
+	expect((await copied.record())?.resultDir).toBe(join(cwd, "analysis-results", copied.runId));
+	const renamed = { ...copy, bot: { ...copy.bot, id: "bot-0123456789abcdef" } };
+	expect((await (await work(renamed)).record())?.resultDir).toBeUndefined();
 	expect(agents.length).toBeGreaterThan(0);
-	expect(await readdir(join(cwd, "analysis-results"))).toEqual([analysis.runId]);
+	expect((await readdir(join(cwd, "analysis-results"))).sort()).toEqual(
+		[analysis.runId, copied.runId].sort(),
+	);
 });
 
 it("ignores anything the model passes: the folder is always <working dir>/analysis-results/<host run id>", async () => {
@@ -85,7 +91,10 @@ it("judges files inside the registered folder, links into it, case and .. forms 
 	await writeFile(join(resultDir, "figures", "volcano.svg"), "<svg/>");
 	await symlink(table, join(cwd, "linked-de.tsv"));
 	const port = bots.handoffs;
-	const id = (path: string) => analysisResultOf(path, port).then((record) => record?.handoffId);
+	const id = (path: string) =>
+		analysisResultOf(path, port).then((match) =>
+			match && "record" in match ? match.record.handoffId : match,
+		);
 	expect(await id(table)).toBe(analysis.runId);
 	expect(await id(join(resultDir, "figures", "volcano.svg"))).toBe(analysis.runId);
 	expect(await id(join(cwd, "linked-de.tsv"))).toBe(analysis.runId);
@@ -97,26 +106,36 @@ it("judges files inside the registered folder, links into it, case and .. forms 
 });
 
 it("does not judge notes, papers, the user's documents or a same-named file outside the folder", async () => {
-	const { cwd, resultDir, bots, analysis } = await setup();
+	const { cwd, resultDir, bots } = await setup();
 	await writeFile(join(resultDir, "de.tsv"), "gene\n");
-	const elsewhere = join(cwd, "other", "analysis-results", analysis.runId);
-	await mkdir(elsewhere, { recursive: true });
+	// The user's own folder under the same name, but not named like a host run id.
+	await mkdir(join(cwd, "analysis-results", "2024"));
 	const files = {
 		note: join(cwd, "notes.md"),
 		paper: join(cwd, "paper.pdf"),
 		doc: join(cwd, "draft.docx"),
 		sameName: join(cwd, "de.tsv"),
-		sameFolderName: join(elsewhere, "de.tsv"),
 		parent: join(resultDir, "..", "..", "notes.md"),
+		ownFolder: join(cwd, "analysis-results", "2024", "de.tsv"),
 	};
 	for (const path of Object.values(files)) if (!existsSync(path)) await writeFile(path, "x");
 	for (const path of Object.values(files))
 		expect(await analysisResultOf(path, bots.handoffs)).toBeUndefined();
-	// A folder named like a results folder but with an id that has no record is not registered either.
+});
+
+it("refuses a results-shaped folder with no record that registers it (T666 manager decision 1: fail closed)", async () => {
+	const { cwd, bots, analysis } = await setup();
+	// Named like a host run id but no record (deleted, or the model made the folder itself); a copy of a
+	// real results folder somewhere else (the record registers a different folder).
 	const unregistered = join(cwd, "analysis-results", "00000000-0000-0000-0000-000000000000");
-	await mkdir(unregistered);
-	await writeFile(join(unregistered, "de.tsv"), "x");
-	expect(await analysisResultOf(join(unregistered, "de.tsv"), bots.handoffs)).toBeUndefined();
+	const elsewhere = join(cwd, "other", "analysis-results", analysis.runId);
+	for (const dir of [unregistered, elsewhere]) {
+		await mkdir(dir, { recursive: true });
+		await writeFile(join(dir, "de.tsv"), "x");
+		expect(await analysisResultOf(join(dir, "de.tsv"), bots.handoffs)).toEqual({
+			refused: "analysis-unrecorded",
+		});
+	}
 });
 
 it("resolves a relative path through the delivery tool and refuses the unreviewed result", async () => {

@@ -5,7 +5,16 @@ import { createLogger } from "../log";
 import { BUILTIN_SCOUT, type SubagentDefinition } from "../tools/subagent/agents";
 import { type BotApprovalRecord, BotApprovalStore } from "./approvals";
 import { type BotMeta, botIssue, parseBotFile } from "./definition";
-import { bundledDigest, definitionDigest, legacyBotId, MAIN_BOT_ID, SCOUT_BOT_ID } from "./identity";
+import {
+	ANALYSIS_BOT_ID,
+	bundledDigest,
+	definitionDigest,
+	KEYCHAIN_DRAFT_REASON,
+	legacyBotId,
+	MAIN_BOT_ID,
+	REVIEW_BOT_ID,
+	SCOUT_BOT_ID,
+} from "./identity";
 
 const log = createLogger("bot-catalog");
 
@@ -29,6 +38,27 @@ export interface BotCatalogOptions {
 	isConfirmed?: (path: string, digest: string) => boolean;
 	/** 读项目里带的定义（`<cwd>/.pi/agents`）；调用方按项目信任或「只为看见」决定。 */
 	includeProject: boolean;
+	/** 这台电脑没有可用的系统钥匙串（交接记录签不了名）：分析与审核两个 bot 当草稿。 */
+	keychainUnavailable?: boolean;
+}
+
+/**
+ * 分析结果的复核要靠交接记录签名才核对得了（T666）：签名不可用时，分析与审核两个 bot
+ * （按编号认，含用户的同编号复制件）当草稿，不可派发、不进子智能体列表。
+ */
+function draftWithoutKeychain(entry: BotEntry): BotEntry {
+	const { bot } = entry;
+	if (bot.idDerived || (bot.id !== ANALYSIS_BOT_ID && bot.id !== REVIEW_BOT_ID)) return entry;
+	if (bot.state !== "ready" && bot.state !== "unapproved") return entry;
+	const issues = bot.issues.filter((issue) => issue.code !== "needs-approval");
+	return {
+		...entry,
+		bot: {
+			...bot,
+			state: "draft",
+			issues: [...issues, botIssue("draft", { reason: KEYCHAIN_DRAFT_REASON })],
+		},
+	};
 }
 
 export const userBotsDir = (agentDir: string) => join(agentDir, "agents");
@@ -247,7 +277,8 @@ export async function loadBotCatalog(options: BotCatalogOptions): Promise<BotEnt
 			? [await layer(projectBotsDir(options.cwd), "project", options.cwd)]
 			: []),
 	];
-	return [...mergeBotLayers(layers), ...unverified];
+	const merged = [...mergeBotLayers(layers), ...unverified];
+	return options.keychainUnavailable ? merged.map(draftWithoutKeychain) : merged;
 }
 
 /** 只读随包自带、清单核对通过的那一层（复制自带定义、主 bot 回落时用）。 */

@@ -215,6 +215,11 @@ export class HandoffRecorder implements HandoffServicePort {
 		);
 	}
 
+	/** 签名是否可用（交付闸门用；不可用时分析结果一律不交付）。 */
+	signingAvailable(): Promise<boolean> {
+		return this.store().signingAvailable();
+	}
+
 	async get(runId: string): Promise<HandoffRecord | null> {
 		return (await this.store().read(runId)) ?? null;
 	}
@@ -239,7 +244,7 @@ export class HandoffRecorder implements HandoffServicePort {
 		const analyses = new Set<string>();
 		for (const file of review.reviewFiles ?? []) {
 			const analysis = await analysisResultOf(file.path, { get: (id) => this.get(id) });
-			if (analysis) analyses.add(analysis.handoffId);
+			if (analysis && "record" in analysis) analyses.add(analysis.record.handoffId);
 		}
 		for (const id of analyses)
 			await this.update(id, (record) => ({

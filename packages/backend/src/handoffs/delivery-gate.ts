@@ -1,22 +1,25 @@
 import { realpath } from "node:fs/promises";
 import { relative } from "node:path";
 import type { DeliveryGateReason, HandoffRecord } from "@drone/shared";
-import { analysisResultOf } from "./analysis-result";
+import { type AnalysisResult, analysisResultOf } from "./analysis-result";
 import { within } from "./evidence";
 import type { HandoffGateMark } from "./recorder";
 import { sha256File } from "./review-scope";
 import { REVIEW_BOT_ID } from "./work-extras";
 
-/** 闸门要读的交接：按编号取一份、标记被闸门引用。 */
+/** 闸门要读的交接：按编号取一份（附签名核对结果）、标记被闸门引用、签名是否可用。 */
 export interface DeliveryGatePort {
 	get(runId: string): Promise<HandoffRecord | null>;
 	markGateReference(mark: HandoffGateMark): Promise<HandoffRecord>;
+	signingAvailable(): Promise<boolean>;
 }
 
 type Verdict = { pass: HandoffRecord } | { reason: DeliveryGateReason };
 
 /** 一份复核交接对这份文件（当前内容哈希）的判定。 */
 function judge(record: HandoffRecord, sha256: string, expected: string): Verdict {
+	// 签名无效（可能在 Drone 之外被改过）的复核记录对闸门等于不存在，只留下「无法核对」这个原因。
+	if (record.signatureValid !== true) return { reason: "review-unverifiable" };
 	if (record.toBotId !== REVIEW_BOT_ID || record.toBotSource !== "builtin")
 		return { reason: "not-review-bot" };
 	const report = record.report;
@@ -29,6 +32,7 @@ function judge(record: HandoffRecord, sha256: string, expected: string): Verdict
 
 /** 多份记录都没过时，挑最能说明问题的一条原因。 */
 const PRIORITY: readonly DeliveryGateReason[] = [
+	"review-unverifiable",
 	"changed-after-review",
 	"review-issue",
 	"review-blocked",
@@ -40,7 +44,7 @@ const PRIORITY: readonly DeliveryGateReason[] = [
 export interface GatedFile {
 	path: string;
 	verdict: Verdict;
-	analysis: HandoffRecord;
+	analysis?: HandoffRecord;
 }
 
 /** 一份分析结果：找复核过它的交接，任何一份满足全部条件就通过。 */
@@ -64,6 +68,7 @@ export async function judgeFile(
 	const resultDir = analysis.resultDir ?? "";
 	const sibling = reviews.some(
 		(record) =>
+			record.signatureValid === true &&
 			record.toBotId === REVIEW_BOT_ID &&
 			record.toBotSource === "builtin" &&
 			(record.reviewFiles ?? []).some((file) => within(resultDir, file.path)),
@@ -83,18 +88,52 @@ const REASON_TEXT: Record<DeliveryGateReason, string> = {
 	"review-blocked": "the review of this file got stuck and reached no conclusion",
 	"review-host-recorded": "the review of this file got stuck: the review bot never reported a conclusion",
 	"changed-after-review": "the file was changed after it was reviewed",
+	"review-unverifiable":
+		"the review record cannot be verified (it may have been changed outside Drone), so it does not count",
+	"analysis-unverifiable":
+		"the record of the analysis work that produced this file cannot be verified (it may have been changed outside Drone)",
+	"analysis-unrecorded":
+		"this file is in an analysis results folder, but Drone has no record of the analysis work for that folder (the record may have been deleted, or the folder was moved or not made by Drone)",
+	"signing-unavailable":
+		"this computer has no usable system keychain, so Drone cannot verify the review of analysis results",
 };
+
+const NEXT_STEP = {
+	review:
+		'Next step: hand these files to the review bot for review (subagent with agent "review", a full brief, and review_files listing them). Deliver again after it reports pass; if a file changed after review or its review record cannot be verified, have it reviewed again.',
+	analysis:
+		"For a file whose analysis record cannot be verified or is missing, a new review cannot fix that record: have the analysis bot produce the result again (it gets a new results folder), then have the new result reviewed.",
+	keychain:
+		"Analysis results cannot be delivered on this computer until a system keychain is available; the user can still open the files from their folder.",
+};
+
+/** 重新复核解决不了的原因（下一步不是「交给审核 bot」）。 */
+const NOT_FIXED_BY_REVIEW: ReadonlySet<DeliveryGateReason> = new Set([
+	"signing-unavailable",
+	"analysis-unverifiable",
+	"analysis-unrecorded",
+]);
 
 /** 拒绝说明：哪几份没过、各自原因、下一步。 */
 export function refusalText(failed: ReadonlyArray<{ display: string; reason: DeliveryGateReason }>): string {
+	const reasons = new Set(failed.map((item) => item.reason));
+	const reproduce = reasons.has("analysis-unverifiable") || reasons.has("analysis-unrecorded");
+	const review = [...reasons].some((reason) => !NOT_FIXED_BY_REVIEW.has(reason));
 	return [
 		"deliver_files refused: analysis results can only be delivered after Drone's review bot has reviewed them and reported pass. Nothing was delivered.",
 		...failed.map((item) => `- ${item.display}: ${REASON_TEXT[item.reason]}`),
-		'Next step: hand these files to the review bot for review (subagent with agent "review", a full brief, and review_files listing them). Deliver again after it reports pass; if a file changed after review, have it reviewed again.',
+		...(review ? [NEXT_STEP.review] : []),
+		...(reproduce ? [NEXT_STEP.analysis] : []),
+		...(reasons.has("signing-unavailable") ? [NEXT_STEP.keychain] : []),
 	].join("\n");
 }
 
-/** 交付闸门：同一次调用里任何一份分析结果没过就整次拒绝（不做部分交付）。 */
+/**
+ * 交付闸门：同一次调用里任何一份分析结果没过就整次拒绝（不做部分交付）。只认签名有效的交接记录。
+ * 这是流程闸门：管的是结果目录里的文件，不管被挪走或复制出去（不再在 `analysis-results/<编号>` 形状目录里）
+ * 的副本；结果目录里的文件找不到有效记录（被删、被改、被换）一律拒绝。签名挡得住在 Drone 之外改记录，
+ * 挡不住先解出宿主密钥再重签的进程，也挡不住重启后把同一份记录较早的版本换回来。
+ */
 export class DeliveryGate {
 	constructor(private readonly port: DeliveryGatePort) {}
 
@@ -102,6 +141,13 @@ export class DeliveryGate {
 	private async reviewsOf(analysis: HandoffRecord): Promise<HandoffRecord[]> {
 		const records = await Promise.all((analysis.reviewRuns ?? []).map((id) => this.port.get(id)));
 		return records.filter((record): record is HandoffRecord => !!record);
+	}
+
+	/** 签名不可用时一律拒绝（不退化成不核对）；分析记录核对不过或找不到时同样拒绝。 */
+	private async judgeAnalysis(realFile: string, match: AnalysisResult, signing: boolean): Promise<GatedFile> {
+		if (!signing) return { path: realFile, verdict: { reason: "signing-unavailable" } };
+		if ("refused" in match) return { path: realFile, verdict: { reason: match.refused } };
+		return judgeFile(realFile, match.record, await this.reviewsOf(match.record));
 	}
 
 	/**
@@ -113,16 +159,17 @@ export class DeliveryGate {
 		ref: string,
 		cwd: string,
 	): Promise<Map<string, { independent: boolean }>> {
-		const gated: Array<{ path: string; analysis: HandoffRecord }> = [];
+		const gated: Array<{ path: string; match: AnalysisResult }> = [];
 		for (const path of paths) {
-			const analysis = await analysisResultOf(path, this.port);
-			if (analysis) gated.push({ path, analysis });
+			const match = await analysisResultOf(path, this.port);
+			if (match) gated.push({ path, match });
 		}
 		const outcome = new Map<string, { independent: boolean }>();
 		if (!gated.length) return outcome;
+		const signing = await this.port.signingAvailable();
 		const judged = await Promise.all(
-			gated.map(async ({ path, analysis }) => ({
-				...(await judgeFile(await realpath(path), analysis, await this.reviewsOf(analysis))),
+			gated.map(async ({ path, match }) => ({
+				...(await this.judgeAnalysis(await realpath(path), match, signing)),
 				path,
 			})),
 		);
@@ -131,7 +178,7 @@ export class DeliveryGate {
 		);
 		if (failed.length) throw new Error(refusalText(failed));
 		for (const { path, verdict, analysis } of judged) {
-			if (!("pass" in verdict)) continue;
+			if (!("pass" in verdict) || !analysis) continue;
 			// 用到的复核交接与登记结果目录的分析交接都标记为被闸门引用（永久保留）。
 			await this.port.markGateReference({ runId: verdict.pass.handoffId, ref });
 			await this.port.markGateReference({ runId: analysis.handoffId, ref });

@@ -21,7 +21,7 @@ import {
 import { app, BrowserWindow, dialog, Menu, nativeTheme, net, protocol } from "electron";
 import { closePluginRuntime, registerAppLifecycle } from "./app-lifecycle";
 import { backgroundsDir } from "./background";
-import { bundledBots, bundledResourcePath } from "./bundled-resources";
+import { botHostOptions, bundledResourcePath } from "./bundled-resources";
 import { consoleDedupLogLine, consoleSignature, createConsoleDeduper } from "./console-dedup";
 import { electronDesktopHost, launchedHidden } from "./desktop-host";
 import { applyDesktopPrefs } from "./desktop-prefs";
@@ -339,8 +339,8 @@ app.whenReady().then(async () => {
 		: join(__dirname, `../../plugin-runtime/${process.platform}-${process.arch}`);
 	backendServices = createBackend({
 		userDataDir: app.getPath("userData"),
-		// Bot mode: read-only bundled bot definitions (upgrades replace them; user copies override by id).
-		bundledBots: bundledBots(),
+		// Bot mode: read-only bundled bot definitions and the keychain that seals the host signing key (T666).
+		...botHostOptions(),
 		...(analysisHost ? { analysisHostLoader: analysisHost.loader } : {}),
 		...(discoveryHost ? { discoveryHostLoader: discoveryHost.loader } : {}),
 		...(evidenceHost ? { analysisEvidenceHost: evidenceHost.loader.load() } : {}),

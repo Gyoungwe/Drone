@@ -9,6 +9,7 @@ import type { ReportInput } from "../../src/handoffs/evidence";
 import { makeDeliverFilesTool } from "../../src/tools/deliver-files";
 import type { SubagentDefinition } from "../../src/tools/subagent/agents";
 import { SHIPPED_BOTS } from "./bundled-bots";
+import { type TestKeychain, testKeychain } from "./test-keychain";
 
 /** T664 unit fixture: a real BotRuntime over the shipped bots, runs started the way the runner starts them. */
 
@@ -30,15 +31,19 @@ export interface WorkOptions {
 	task?: string;
 }
 
-export async function gateHost(options: { maxRuns?: number } = {}) {
+export async function gateHost(options: { maxRuns?: number; keychain?: TestKeychain | null } = {}) {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-review-gate-")));
 	const agentDir = join(root, "agent");
 	const cwd = join(root, "project");
 	await mkdir(agentDir);
 	await mkdir(cwd);
+	// T666: a working system keychain unless a test passes its own (or null = none).
+	const keychain = options.keychain === undefined ? testKeychain() : options.keychain;
 	const bots = new BotRuntime({
 		agentDir: () => agentDir,
 		bundled: () => SHIPPED_BOTS,
+		keyProtector: () => keychain ?? undefined,
+		keyDir: () => join(root, "user-data"),
 		...(options.maxRuns ? { maxRuns: options.maxRuns } : {}),
 	});
 	const agents = await bots.discover(cwd, { projectTrusted: false });
@@ -81,6 +86,7 @@ export async function gateHost(options: { maxRuns?: number } = {}) {
 		} as never);
 	return {
 		root,
+		keychain,
 		agentDir,
 		cwd,
 		bots,

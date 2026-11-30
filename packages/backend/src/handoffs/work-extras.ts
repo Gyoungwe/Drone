@@ -29,6 +29,14 @@ export function builtinRole(agent: AgentLike): "analysis" | "review" | undefined
 	return bot.id === REVIEW_BOT_ID ? "review" : undefined;
 }
 
+/**
+ * 分析 bot 按编号认（T666）：用户把它复制成自己的（同编号覆盖自带）后派活，同样建结果目录、
+ * 同样受交付闸门管；编号写在文件里才算，新编号的用户 bot 不是分析 bot。
+ */
+export function isAnalysisBot(agent: AgentLike): boolean {
+	return agent.bot?.id === ANALYSIS_BOT_ID && !agent.bot.idDerived;
+}
+
 /** 宿主为一次工作准备的附加项：进交接记录的字段 + 只在运行中用的工作方案。 */
 export interface WorkExtras {
 	record: Pick<HandoffRecord, "toBotSource" | "resultDir" | "reviewFiles" | "independence">;
@@ -87,7 +95,7 @@ export async function workExtras(
 	const role = builtinRole(input.agent);
 	const record: WorkExtras["record"] = { toBotSource: input.agent.source };
 	let resultDirError: string | undefined;
-	if (role === "analysis") {
+	if (isAnalysisBot(input.agent)) {
 		try {
 			record.resultDir = await createResultDir(input.cwd, handoffId);
 		} catch (error) {
@@ -111,11 +119,11 @@ export async function workExtras(
 }
 
 /**
- * 自带分析 bot 没有宿主登记好的结果目录就不开工：否则它的产物不在任何登记目录里，交付时静默绕过闸门。
+ * 分析 bot（按编号，含用户的同编号复制件）没有宿主登记好的结果目录就不开工：否则它的产物不在任何登记目录里，交付时静默绕过闸门。
  * 在首条消息之前调用（模型还没跑）；交接没记下来时同样拒绝。
  */
 export function assertResultDir(agent: AgentLike, work: WorkExtras | undefined): void {
-	if (builtinRole(agent) !== "analysis" || work?.record.resultDir) return;
+	if (!isAnalysisBot(agent) || work?.record.resultDir) return;
 	const cause = work?.resultDirError ?? "the work record could not be saved";
 	throw new Error(
 		`${RESULT_DIR_UNAVAILABLE}: Drone could not set up the results folder for this analysis work (${cause}), so the analysis bot was not started; its results would not be covered by the review before delivery. Make sure the working directory is writable, then dispatch again.`,

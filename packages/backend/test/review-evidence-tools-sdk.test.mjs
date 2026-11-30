@@ -13,6 +13,7 @@ import { SessionRegistry } from "../src/session/registry";
 import { SessionTraces } from "../src/session/traces";
 import { runSubagent } from "../src/tools/subagent/runner";
 import { SHIPPED_BOTS } from "./fixtures/bundled-bots";
+import { testKeychain } from "./fixtures/test-keychain";
 
 // T664 decision 3: the shipped review bot keeps the evidence tool names. When a package provides one
 // (here a fake managed native package, as the real pi-evidence does not yet declare child support) the
@@ -113,7 +114,12 @@ async function setup(withTool) {
 	});
 	const { runtime, faux } = await offlineRuntime(agentDir);
 	const sessions = new SessionRegistry();
-	const bots = new BotRuntime({ agentDir: () => agentDir, bundled: () => SHIPPED_BOTS });
+	// T666: the review bot is dispatchable only where handoff records can be signed.
+	const bots = new BotRuntime({
+		agentDir: () => agentDir,
+		bundled: () => SHIPPED_BOTS,
+		keyProtector: () => testKeychain(),
+	});
 	const review = (await bots.discover(cwd, { projectTrusted: true })).find(
 		(agent) => agent.name === "review",
 	);

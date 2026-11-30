@@ -137,10 +137,12 @@ describe("storage failures and retention", () => {
 	});
 
 	it("evicts handoffs with their runs except those a delivery gate referenced", async () => {
-		const { agentDir, bots, start } = await setup({ maxRuns: 2 });
+		const { agentDir, cwd, bots, start } = await setup({ maxRuns: 2 });
 		const first = await start();
 		const second = await start();
 		await bots.handoffs.markGateReference({ runId: first.runId, ref: "delivery-1" });
+		// T666: this fixture is the analysis bot, so its handoffs stay while their results folders exist.
+		await rm(join(cwd, "analysis-results"), { recursive: true, force: true });
 		await start();
 		await start();
 		expect((await bots.index().select(() => true)).length).toBe(2);

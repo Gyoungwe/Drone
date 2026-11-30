@@ -308,6 +308,13 @@ export function createDefaultStorageRegistry(options: DefaultStorageRegistryOpti
 				sensitivity: "config",
 			})
 			.register({
+				id: "host-signing-key",
+				path: `${userDataDir}/host-signing-key.bin`,
+				owner: "storage/host-signing-key",
+				schema: 1,
+				sensitivity: "secret",
+			})
+			.register({
 				id: "desktop-preset-install",
 				path: `${userDataDir}/preset-install.json`,
 				owner: "desktop/preset-installer",

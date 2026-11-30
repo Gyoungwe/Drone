@@ -9,7 +9,7 @@ import { makeMemoryNoteTool } from "../tools/memory-note";
 import { type MemoryToolHost, makeOwnedMemorySaveTool } from "../tools/memory-save";
 import type { SubagentDefinition } from "../tools/subagent/agents";
 import { CHILD_MEMORY_TOOLS, childIndex, memoryUsable } from "./bot-memory";
-import { REVIEW_BOT_ID, SCOUT_BOT_ID } from "./identity";
+import { KEYCHAIN_DRAFT_REASON, REVIEW_BOT_ID, SCOUT_BOT_ID } from "./identity";
 import type { BotDispatchHost, BotIdentity, BotRunDeps } from "./run-tracker";
 
 /** 子智能体所需工具预检：缺失或要求嵌套派发时整体拒绝，不扩权。 */
@@ -101,6 +101,7 @@ const BOT_DISPATCH_REFUSALS = {
 	invalid: "bot-definition-invalid",
 	conflict: "bot-definition-conflict",
 	draft: "bot-draft",
+	keychain: "bot-keychain-unavailable",
 	main: "bot-main-not-dispatchable",
 } as const;
 
@@ -110,6 +111,8 @@ function refusal(agent: SubagentDefinition): string | undefined {
 	const codes = bot.issues.map((issue) => issue.code).join(", ");
 	if (bot.main)
 		return `${BOT_DISPATCH_REFUSALS.main}: "${agent.name}" is the main bot (the conversation itself).`;
+	if (bot.state === "draft" && bot.issues.some((issue) => issue.params?.reason === KEYCHAIN_DRAFT_REASON))
+		return `${BOT_DISPATCH_REFUSALS.keychain}: "${agent.name}" (${bot.id}) cannot run: this computer has no usable system keychain, so Drone cannot verify the review records of analysis results.`;
 	if (bot.state === "draft")
 		return `${BOT_DISPATCH_REFUSALS.draft}: "${agent.name}" (${bot.id}) is a draft and cannot run yet.`;
 	if (bot.state === "invalid")
