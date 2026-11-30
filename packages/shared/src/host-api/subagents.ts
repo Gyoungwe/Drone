@@ -7,6 +7,7 @@ import type {
 	SubagentPanelSnapshot,
 } from "../subagent";
 import { defineDomain } from "./define";
+import { HandoffBriefInputSchema } from "./handoffs";
 
 const SubagentPanelSourceSchema = Type.Union([
 	Type.Literal("builtin"),
@@ -77,6 +78,7 @@ const SubagentDispatchTaskSchema = Type.Object(
 		agent: Type.String({ minLength: 1 }),
 		task: Type.String({ minLength: 1 }),
 		requiredTools: Type.Optional(Type.Array(Type.String({ minLength: 1 }))),
+		brief: Type.Optional(HandoffBriefInputSchema),
 	},
 	{ additionalProperties: false },
 );

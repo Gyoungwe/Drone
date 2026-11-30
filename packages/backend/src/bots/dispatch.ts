@@ -14,10 +14,13 @@ export function assertSubagentTools(available: readonly string[], required: read
 		);
 }
 
-/** 运行器总会交给子会话的宿主工具（提示词要求它们用）；定义的 `tools:` 不列也加上。 */
-const ALWAYS_CHILD_TOOLS = ["set_status", "contact_supervisor"] as const;
+/**
+ * 运行器总会交给子会话的宿主工具（提示词要求它们用）；定义的 `tools:` 不列也加上。
+ * handoff_report 只在有 bot 身份的子会话里有定义（scout 等没有这个工具，名字在白名单里也拿不到）。
+ */
+const ALWAYS_CHILD_TOOLS = ["set_status", "contact_supervisor", "handoff_report"] as const;
 
-/** 交给 SDK 的子会话工具白名单：剔除嵌套派发（subagent / subagent_*），再无条件补上上面两个，不重复。 */
+/** 交给 SDK 的子会话工具白名单：剔除嵌套派发（subagent / subagent_*），再无条件补上上面几个，不重复。 */
 export function childToolAllowlist(tools: readonly string[]): string[] {
 	const allowed = tools.filter((name) => name !== "subagent" && !name.startsWith("subagent_"));
 	return [...new Set([...allowed, ...ALWAYS_CHILD_TOOLS])];

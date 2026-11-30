@@ -12,6 +12,7 @@ import type { Model } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { assertBotDispatchable, childToolAllowlist } from "../../bots/dispatch";
 import type { BotRunDeps, BotRunInputContext } from "../../bots/run-tracker";
+import { handoffChildTools, promptWithHandoff } from "../../handoffs/child";
 import { makePermissionGateExtensions } from "../../permissions/extension";
 import type { PermissionGate, PermissionRequestMeta } from "../../permissions/gate";
 import type { PluginNativeIntegration } from "../../plugins/coordinator";
@@ -412,7 +413,7 @@ async function runSubagentInSlot(deps: RunSubagentDeps, input: RunSubagentInput)
 			};
 		},
 	};
-	const customTools: ToolDefinition[] = [contactSupervisorTool];
+	const customTools: ToolDefinition[] = [contactSupervisorTool, ...handoffChildTools(deps, input)];
 	customTools.unshift(makeStatusTool() as ToolDefinition);
 	if (safeTools.includes("webfetch")) customTools.push(makeWebFetchTool());
 	if (safeTools.includes("ssh"))
@@ -683,10 +684,9 @@ async function runSubagentInSlot(deps: RunSubagentDeps, input: RunSubagentInput)
 		session.setSessionName(subagentSessionName(input.agent.name, input.task));
 		// sessionFile 已在创建时落盘；先通知父工具/UI，用户即可在首个模型事件前进入实时子会话。
 		input.onProgress?.(result);
-		// expandPromptTemplates: false——子会话无任何模板/命令，任务文本以 "/" 开头也不触发命令解析
-		await session.prompt(input.task, { expandPromptTemplates: false });
-		if (!settled) await endPromise;
-		result.content = assistantText(session);
+		// 首条消息（bot 的任务书或原样任务文字）；交接没有回报时提醒一次（handoffs/child.ts）
+		const kept = await promptWithHandoff(deps, session, input, () => (settled ? undefined : endPromise));
+		result.content = kept ?? assistantText(session);
 		result.exitCode = input.signal?.aborted ? 1 : 0;
 		// 子会话 LLM 错误不一定 throw（stopReason "error" 体现在最后一条 assistant 消息上）
 		const lastAssistant = [...session.messages]

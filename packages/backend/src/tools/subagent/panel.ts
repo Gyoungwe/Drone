@@ -16,10 +16,10 @@ import {
 	type SubagentResultRecord,
 	subagentResultRecordFromUnknown,
 } from "@drone/shared";
-import { assertBotDispatchable } from "../../bots/dispatch";
+import { type BriefedTask, briefedPanelTask } from "../../handoffs/brief";
 import { PermissionGate, type PermissionRequestMeta } from "../../permissions/gate";
 import { type AgentSession, getAgentDir } from "../../session-engine/sdk";
-import { discoverAgents as discoverAgentsDefault, type SubagentDefinition } from "./agents";
+import { discoverAgents as discoverAgentsDefault } from "./agents";
 import {
 	type RunSubagentDeps,
 	type RunSubagentInput,
@@ -199,7 +199,7 @@ export class SubagentPanelService {
 		const cwd = typeof input.cwd === "string" && input.cwd.trim() ? input.cwd.trim() : ctx.cwd;
 		const agentDir = this.options.agentDir ?? getAgentDir();
 		const trustedAgents = await this.discover(cwd, { projectTrusted: ctx.projectTrusted, agentDir });
-		const definitions: Array<{ agent: SubagentDefinition; task: string; requiredTools: string[] }> = [];
+		const definitions: BriefedTask[] = [];
 		for (const [index, item] of tasks.entries()) {
 			const name = typeof item.agent === "string" ? item.agent.trim() : "";
 			const task = typeof item.task === "string" ? item.task.trim() : "";
@@ -231,11 +231,11 @@ export class SubagentPanelService {
 				? item.requiredTools.filter((tool): tool is string => typeof tool === "string" && tool.length > 0)
 				: [];
 			try {
-				await assertBotDispatchable(agent, requiredTools, { ...this.options.runner, gate: ctx.gate });
+				const deps = { ...this.options.runner, gate: ctx.gate };
+				definitions.push(await briefedPanelTask(agent, task, requiredTools, item.brief, deps));
 			} catch (error) {
 				throw new Error(`Task ${index + 1}: ${error instanceof Error ? error.message : String(error)}`);
 			}
-			definitions.push({ agent, task, requiredTools });
 		}
 
 		const dispatchId = randomUUID();
@@ -275,7 +275,7 @@ export class SubagentPanelService {
 		for (const run of runs) this.emitRun(run.runId, true);
 		for (const [index, run] of runs.entries()) {
 			const definition = definitions[index];
-			if (definition) void this.execute(run.runId, definition.agent, ctx);
+			if (definition) void this.execute(run.runId, definition, ctx);
 		}
 		return { dispatchId, runs: runs.map((run) => ({ ...run })) };
 	}
@@ -317,11 +317,7 @@ export class SubagentPanelService {
 		return ctx;
 	}
 
-	private async execute(
-		runId: string,
-		agent: SubagentDefinition,
-		ctx: SubagentPanelSessionContext,
-	): Promise<void> {
+	private async execute(runId: string, { agent, brief }: BriefedTask, ctx: SubagentPanelSessionContext) {
 		const record = this.records.get(runId);
 		if (!record) return;
 		const gate = new RunScopedGate(ctx.gate, (ids) => {
@@ -338,6 +334,7 @@ export class SubagentPanelService {
 				{ ...this.options.runner, gate },
 				{
 					agent,
+					...(brief ? { brief } : {}),
 					task: record.run.task,
 					requiredTools: record.run.requiredTools,
 					cwd: record.run.cwd,

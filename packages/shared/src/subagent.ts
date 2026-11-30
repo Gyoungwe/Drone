@@ -325,8 +325,8 @@ export interface SubagentPanelSnapshot {
 export interface SubagentDispatchTask {
 	agent: string;
 	task: string;
-	/** 必需工具（须落在 agent 工具集内；后端复用 required_tools 校验） */
-	requiredTools?: string[];
+	requiredTools?: string[]; // 必需工具（须落在 agent 工具集内；后端复用 required_tools 校验）
+	brief?: import("./host-api/handoffs").HandoffBriefInput; // 任务书：派给有编号的 bot 时五项必填
 }
 
 export interface SubagentDispatchInput {

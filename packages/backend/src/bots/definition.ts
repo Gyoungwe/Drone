@@ -41,6 +41,8 @@ export interface BotMeta extends BotFields {
 	/** 主 bot（id main）：主会话读它，不作为子智能体派发。 */
 	main: boolean;
 	overridesBuiltin: boolean;
+	/** 编号由宿主按文件名推导（文件里没写 `id:` 的旧定义）；写在文件里的编号没有这个标记。 */
+	idDerived?: true;
 }
 
 /** 解析结果里与旧格式共有的字段（语义与旧逐行解析器一致）。 */

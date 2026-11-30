@@ -28,6 +28,7 @@ import { registerAppIpc } from "./app";
 import { registerBackgroundJobsIpc } from "./background-jobs";
 import { registerBotsIpc } from "./bots";
 import { registerComputeIpc } from "./compute";
+import { registerHandoffsIpc } from "./handoffs";
 import { registerInstitutionalIpc } from "./institutional";
 import { registerKnowledgeIpc } from "./knowledge";
 import { registerMcpIpc } from "./mcp";
@@ -128,6 +129,7 @@ export function registerIpc(
 	registerPermissionSettingsIpc(backendServices);
 	registerSubagentsIpc(backendServices);
 	registerBotsIpc(backendServices);
+	registerHandoffsIpc(backendServices, sendToRenderer);
 	registerKnowledgeIpc(backendServices);
 	registerComputeIpc(backendServices, sendToRenderer);
 	registerPackageMutationIpc(backendServices, uiPluginsManager, runtime, bootLoaders, askPolicies);

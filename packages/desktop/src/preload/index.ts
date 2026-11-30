@@ -4,6 +4,7 @@ import {
 	BackgroundJobsContract,
 	BotsContract,
 	ComputeContract,
+	HandoffsContract,
 	InstitutionalContract,
 	McpContract,
 	MemoryContract,
@@ -33,6 +34,7 @@ const permissionsClient = exposeContract(PermissionsContract);
 const sessionsClient = exposeContract(SessionsContract);
 const subagentsClient = exposeContract(SubagentsContract);
 const botsClient = exposeContract(BotsContract);
+const handoffsClient = exposeContract(HandoffsContract);
 const packagesClient = exposeContract(PackagesContract);
 const institutionalClient = exposeContract(InstitutionalContract);
 const memoryClient = exposeContract(MemoryContract);
@@ -71,6 +73,8 @@ const invokeApi = {
 	deleteBot: botsClient.remove,
 	approveBot: botsClient.approve,
 	listBotRuns: botsClient.runs,
+	getHandoff: handoffsClient.get,
+	listHandoffs: handoffsClient.list,
 	...packagesClient,
 	getInstitutionalStatus: invoke(institutionalClient, "getStatus"),
 	saveInstitutionalConfig: invoke(institutionalClient, "saveConfig"),
@@ -136,6 +140,7 @@ const api: PiApi = {
 	platform: process.platform,
 	onKnowledgeEvent: pluginRoutesClient.onEvent,
 	onMcpEvent: mcpClient.onEvent,
+	onHandoffChanged: handoffsClient.onChanged,
 	onProviderLoginEvent,
 	onAskRequest: permissionsClient.onAskRequest,
 	onAskResolved: permissionsClient.onAskResolved,

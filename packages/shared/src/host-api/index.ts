@@ -2,6 +2,7 @@ import type { AppApi } from "./app";
 import type { BackgroundJobsApi } from "./background-jobs";
 import type { BotsApi } from "./bots";
 import type { ComputeApi } from "./compute";
+import type { HandoffsApi } from "./handoffs";
 import type { InstitutionalApi } from "./institutional";
 import type { McpApi } from "./mcp";
 import type { MemoryApi } from "./memory";
@@ -21,6 +22,7 @@ export * from "./bots";
 export * from "./compute";
 export * from "./define";
 export * from "./evidence";
+export * from "./handoffs";
 export * from "./institutional";
 export * from "./mcp";
 export * from "./memory";
@@ -43,6 +45,7 @@ export interface PiApi
 		PluginRoutesApi,
 		SubagentsApi,
 		BotsApi,
+		HandoffsApi,
 		InstitutionalApi,
 		MemoryApi,
 		McpApi,
