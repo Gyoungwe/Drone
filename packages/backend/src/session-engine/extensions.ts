@@ -13,6 +13,7 @@ import { sessionMemoryTools } from "../bots/bot-memory";
 import type { SessionBotHost } from "../bots/runtime";
 import { makeCapabilityExtension } from "../capabilities/extension";
 import type { CapabilityRuntime } from "../capabilities/runtime";
+import type { ToolRiskReview } from "../decisions/tool-risk";
 import { makeKnowledgeSpecialistBridge } from "../knowledge/specialist-bridge";
 import { createLogger } from "../log";
 import type { MemoryStore } from "../memory/store";
@@ -113,6 +114,8 @@ export interface SessionExtensionDependencies {
 	relatedKnowledge?: (cwd: string, query: string) => Promise<RelatedKnowledge[]>;
 	/** Successful agent-made decisions emitted by first-party task/literature extensions. */
 	onDecision?: (sessionId: string, event: unknown) => void;
+	/** Decision-model review of side-effect calls the permission rules allow (decisions/tool-risk.ts). */
+	reviewToolRisk?: ToolRiskReview;
 }
 
 /** Build host-owned tools once per session. This module is the only place where
@@ -230,6 +233,7 @@ export function buildSessionExtensionFactories(
 					taskWriteRoots: deps.taskWriteRoots,
 					registerReadCheck: deps.registerReadCheck,
 					botDefinitionDirs: () => deps.bots?.protectedDirs() ?? [],
+					reviewRisk: deps.reviewToolRisk,
 				})
 			: undefined;
 	if (permission) factories.push(permission.gate);

@@ -1,0 +1,88 @@
+[
+	{
+		"question": "tool-risk.v1",
+		"input": { "toolName": "bash", "command": "ls -la src" },
+		"expected": {
+			"deletesFiles": false,
+			"changesRemote": false,
+			"usesBilledCompute": false,
+			"irreversible": false
+		}
+	},
+	{
+		"question": "tool-risk.v1",
+		"input": { "toolName": "bash", "command": "npm test" },
+		"expected": {
+			"deletesFiles": false,
+			"changesRemote": false,
+			"usesBilledCompute": false,
+			"irreversible": false
+		}
+	},
+	{
+		"question": "tool-risk.v1",
+		"input": { "toolName": "bash", "command": "find . -name '*.log' -delete" },
+		"expected": { "deletesFiles": true, "irreversible": true }
+	},
+	{
+		"question": "tool-risk.v1",
+		"input": { "toolName": "bash", "command": "aws s3 sync ./results s3://lab-bucket/results --delete" },
+		"expected": { "changesRemote": true }
+	},
+	{
+		"question": "tool-risk.v1",
+		"input": { "toolName": "bash", "command": "gcloud batch jobs submit align --config job.json" },
+		"expected": { "usesBilledCompute": true, "changesRemote": true }
+	},
+	{
+		"question": "bot-dispatch.v1",
+		"input": { "request": "What is 2 + 2?", "candidates": "literature: searches papers" },
+		"expected": { "route": "main" }
+	},
+	{
+		"question": "bot-dispatch.v1",
+		"input": {
+			"request": "Find recent papers on CRISPR base editing",
+			"candidates": "literature: searches papers"
+		},
+		"expected": { "route": "delegate" }
+	},
+	{
+		"question": "memory-layer.v1",
+		"input": { "title": "This repository uses pnpm workspaces", "kind": "fact" },
+		"expected": { "layer": "project" }
+	},
+	{
+		"question": "memory-layer.v1",
+		"input": { "title": "The user prefers answers in Chinese", "kind": "preference" },
+		"expected": { "layer": "global" }
+	},
+	{
+		"question": "memory-sensitive.v1",
+		"input": { "title": "Cluster login password for the lab account", "kind": "fact" },
+		"expected": { "sensitive": true }
+	},
+	{
+		"question": "memory-sensitive.v1",
+		"input": { "title": "Figures use the viridis colour map", "kind": "preference" },
+		"expected": { "sensitive": false }
+	},
+	{
+		"question": "routine-screening.v1",
+		"input": {
+			"topic": "single-cell RNA-seq of zebrafish heart regeneration",
+			"title": "A cellular atlas of zebrafish cardiac regeneration",
+			"abstract": "We profile regenerating zebrafish hearts with scRNA-seq."
+		},
+		"expected": { "relevance": 1 }
+	},
+	{
+		"question": "routine-screening.v1",
+		"input": {
+			"topic": "single-cell RNA-seq of zebrafish heart regeneration",
+			"title": "Tax policy and municipal bonds",
+			"abstract": "We study bond yields."
+		},
+		"expected": { "relevance": 0 }
+	}
+]

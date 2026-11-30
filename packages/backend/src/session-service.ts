@@ -10,6 +10,8 @@ import type {
 import type { Model } from "@earendil-works/pi-ai";
 import { BotRuntime } from "./bots/runtime";
 import type { CapabilityRuntime } from "./capabilities/runtime";
+import { createDecisionPoint } from "./decisions/decision-point";
+import { createToolRiskReview } from "./decisions/tool-risk";
 import { KnowledgeUiService, type KnowledgeUiServicePort } from "./knowledge/ui";
 import { createLogger } from "./log";
 import type { McpService } from "./mcp/service";
@@ -93,6 +95,8 @@ export class SessionService extends SessionServiceApi {
 	readonly loginHandlers = new Set<LoginHandler>();
 	readonly mcpHandlers = new Set<(cwd: string, status: McpStatus) => void>();
 	readonly decisions = new DecisionFanout();
+	/** Decision point (small model judgments with deterministic fallbacks); settings via BackendServices. */
+	readonly decisionModel = createDecisionPoint({ agentDir: () => getAgentDir() });
 	readonly liveSubagents = new Map<
 		string,
 		{
@@ -270,6 +274,7 @@ export class SessionService extends SessionServiceApi {
 			...(this.options.memory ? { memory: this.options.memory } : {}),
 			relatedKnowledge: (cwd, query) => this.knowledge.relatedForMemory(cwd, query, 4),
 			onDecision: (sessionId, event) => this.decisions.publish(event, this.registry.get(sessionId)?.cwd),
+			reviewToolRisk: createToolRiskReview(this.decisionModel),
 		};
 	}
 

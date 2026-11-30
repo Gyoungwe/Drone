@@ -154,3 +154,22 @@ it("forwards config events with and without a package receipt through the existi
 	off();
 	expect(ipc.removeListener).toHaveBeenCalledWith(channel, listener);
 });
+
+describe("preload decision model", () => {
+	it("exposes the decision model settings methods on window.pi", async () => {
+		await import("./index");
+		const pi = exposed.pi as PiApi;
+		for (const name of [
+			"getDecisionModelSettings",
+			"saveDecisionModelSettings",
+			"setDecisionModelApiKey",
+			"clearDecisionModelApiKey",
+			"testDecisionModelConnection",
+		] as const)
+			expect(typeof pi[name]).toBe("function");
+		ipc.invoke.mockClear();
+		await pi.setDecisionModelApiKey("sk-1");
+		expect(ipc.invoke.mock.calls).toEqual([["decisionModel:setDecisionModelApiKey", "sk-1"]]);
+		ipc.invoke.mockClear();
+	});
+});
