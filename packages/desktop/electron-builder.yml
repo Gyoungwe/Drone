@@ -1,6 +1,21 @@
 appId: io.github.gyoungwe.drone
 productName: Drone
 beforePack: "../../scripts/verify-desktop-release.cjs"
+# Reads every packaged app's fuse wire back and fails the build when it differs from electronFuses.
+afterAllArtifactBuild: "../../scripts/verify-desktop-fuses.cjs"
+# Packaged apps refuse code injection through env vars and debug flags (T668). Plugin and PDF workers
+# run on the staged plugin-runtime Node binary, so the host never needs ELECTRON_RUN_AS_NODE.
+# Cookie encryption stays off (keychain prompt after every unsigned update; one-way), the browser-only
+# V8 snapshot is not shipped, and the renderer loads from file://, which keeps its extra privileges.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  # Releases run with CSC_IDENTITY_AUTO_DISCOVERY=false, so nothing re-signs after the flip; re-apply the
+  # ad-hoc signature or arm64 macOS refuses the modified Electron Framework.
+  resetAdHocDarwinSignature: true
 directories:
   output: dist
 files:

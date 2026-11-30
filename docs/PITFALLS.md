@@ -48,6 +48,18 @@
 | Ordinary native delivery exposes unchecked knowledge drafts or provider protocol | 2026-11-12 · Ordinary native delivery bypassed the legacy publication owner |
 | Research host smoke reports `2 !== 1` for `receipt_journal.buffered` | 2026-11-27 · The research receipt journal counts the run-opening call |
 | Packed SDK fixtures fail with `sessions.getTaskGrants is not a function` | 2026-11-27 · Packed session substitutes drift from SessionServicePort |
+| 安装包里 `ELECTRON_RUN_AS_NODE`、`NODE_OPTIONS`、`--inspect` 不起作用，或 `SIGUSR1` 让应用直接退出 | 2026-11-30 · 安装包开了 Electron fuses |
+
+## 2026-11-30 · 安装包开了 Electron fuses
+
+`electron-builder.yml` 的 `electronFuses` 关了 `runAsNode`、`enableNodeOptionsEnvironmentVariable` 和 `enableNodeCliInspectArguments`，开了 asar 完整性校验和 `onlyLoadAppFromAsar`（T668）。打包后的 Drone 因此有以下表现：
+
+- 不能把 Drone 本体当 Node 用：`ELECTRON_RUN_AS_NODE=1 Drone -e …` 会启动一个普通窗口。宿主的子进程必须用 `pluginRuntimeExecutable(runtimeDirectory)` 返回的 `Resources/plugin-runtime/node`，不能用 `process.execPath`，否则只在开发态能跑。
+- 忽略 `NODE_OPTIONS` 和 `NODE_EXTRA_CA_CERTS`，启动时还会把这两个变量从自身环境里删掉，所以它起的子进程（agent 的 bash、npm、MCP 服务）也拿不到。给打包态加代理 CA 的做法（例如 P7 验收的 `P7_PROXY_CA`）因此不再生效。
+- 不开 Node 调试器：`--inspect` 不生效，`SIGUSR1` 按默认动作直接结束进程。Chromium 的 `--remote-debugging-port` 不受 fuse 管，打包验收仍然可以用它。
+- 改动 `app.asar` 的任何一个字节，启动时会报 `ASAR Integrity Violation` 并退出；asar 外的文件不在校验范围内。
+
+`afterAllArtifactBuild` 钩子 `scripts/verify-desktop-fuses.cjs` 会读回 fuse，与配置不符时让打包失败。在工作区打包前，要把软链到主检出的 `node_modules` 换成复制品（见下文「软链 node_modules」一节），否则 electron-builder 找不到传递依赖，asar 会缺包，应用启动时停在主进程报错的弹框上。还要设 `CSC_IDENTITY_AUTO_DISCOVERY=false`，否则它会自动选中本机钥匙串里的开发者证书去签名。
 
 ## 2026-11-27: Packed session substitutes drift from SessionServicePort
 
