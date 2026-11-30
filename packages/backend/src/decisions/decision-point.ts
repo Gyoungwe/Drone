@@ -138,6 +138,7 @@ async function judge(
 		sent: egressFingerprint(egress.context),
 		dropped: egress.dropped.length,
 		truncated: egress.truncated.length,
+		scrubbed: egress.scrubbed,
 	});
 	return { decision, latencyMs };
 }

@@ -30,6 +30,8 @@ export interface DecisionRecord {
 	readonly sent: { readonly sha256: string; readonly chars: number };
 	readonly dropped: number;
 	readonly truncated: number;
+	/** Scrubbed replacements by kind (see scrub.ts); counts only, never the text. */
+	readonly scrubbed: Readonly<Record<string, number>>;
 }
 
 type JsonObject = Record<string, unknown>;
