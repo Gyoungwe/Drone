@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import { type BackendServices, createLogger } from "@drone/backend";
 import type {
 	AskRequest,
@@ -75,9 +74,6 @@ function registerPackageMutationIpc(
 	bootLoaders: readonly PluginHostLoaderDiscovery[],
 	askPolicies: () => void,
 ): void {
-	const runtimeDirectory = app.isPackaged
-		? join(process.resourcesPath, "plugin-runtime")
-		: join(__dirname, `../../plugin-runtime/${process.platform}-${process.arch}`);
 	const publish = (event: UiPluginsEventPayload) =>
 		sendToRenderer(channelOf(UiPluginsContract, "event"), event);
 	registerPackagesIpc(
@@ -89,7 +85,7 @@ function registerPackageMutationIpc(
 			askPolicies();
 		},
 		({ sender }) => ({
-			...packageMutationHost(manager, runtime, sender, runtimeDirectory, bootLoaders),
+			...packageMutationHost(manager, runtime, sender, bootLoaders),
 			onCandidatePending: () => publish({ kind: "config", reloadUi: false }),
 		}),
 	);

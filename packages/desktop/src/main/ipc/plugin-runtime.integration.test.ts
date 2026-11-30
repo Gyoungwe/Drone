@@ -113,13 +113,11 @@ async function writeRuntimePackage(target: string, version: string, resource?: s
 
 async function wirePackageUpdate(mode: "healthy" | "unready") {
 	const staged = join(root, "candidate");
-	await writeRuntimePackage(
-		staged,
-		"2.0.0",
-		mode === "healthy"
-			? "export default async () => ({ invoke: async () => ({ ready: true }), dispose: async () => {} });"
-			: "export default async () => ({ invoke: async () => { throw new Error('guest-readiness-sentinel'); }, dispose: async () => {} });",
-	);
+	const resource =
+		"export default async () => ({ invoke: async () => ({ ready: true }), dispose: async () => {} });";
+	await writeRuntimePackage(staged, "2.0.0", resource);
+	if (mode === "unready")
+		await writeFile(join(staged, "runtime.mjs"), "throw new Error('guest-readiness-sentinel');");
 	const installer = join(root, "offline-install.mjs");
 	await writeFile(
 		installer,
@@ -136,7 +134,7 @@ await mkdir(dirname(target),{recursive:true});await cp(${JSON.stringify(staged)}
 	vi.stubEnv("PI_CODING_AGENT_DIR", dirname(settings));
 	const backend = createBackend({ defaultCwd: root, userDataDir: transport.userData, dailyDiscovery: false });
 	registerPackagesIpc(backend, undefined, undefined, ({ sender }) =>
-		packageMutationHost(manager, bridge, sender, runtimeDirectory),
+		packageMutationHost(manager, bridge, sender),
 	);
 	return { backend, settings, configured };
 }

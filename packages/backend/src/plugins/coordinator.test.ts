@@ -212,7 +212,9 @@ it("delivers own state writes through the coordinator without a task grant or ap
 			dispose: async () => undefined,
 		}),
 	});
-	onTestFinished(() => bridge.close());
+	onTestFinished(async () => {
+		await bridge.close();
+	});
 	const bootstrap = bridge.beginNative(owner, () => "example");
 	await bootstrap.factoryForPath("/example/extension.mjs");
 	bootstrap.bindSession(session.scope.sessionId);

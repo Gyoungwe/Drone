@@ -22,7 +22,10 @@ export function registerAppLifecycle(app: LifecycleApp, options: LifecycleOption
 				() => {
 					state = "closed";
 					options.log.info("app cleanup complete; requesting final quit");
-					app.quit();
+					// A native quit (SIGTERM, Cmd+Q) drains microtasks inside Electron's
+					// before-quit dispatch. Quitting re-entrantly there is overwritten as
+					// prevented, so the app idles after its window closes; use a new task.
+					setImmediate(() => app.quit());
 				},
 				(error: unknown) => {
 					// Cleanup may already have closed part of the host. Keep activation
@@ -45,4 +48,21 @@ export function registerAppLifecycle(app: LifecycleApp, options: LifecycleOption
 			});
 		},
 	};
+}
+
+/** The logger prints an Error's stack but JSON-encodes objects, and an AggregateError's stack omits its causes. */
+const withCauses = (error: unknown): unknown[] =>
+	error instanceof AggregateError ? [error, ...error.errors.flatMap(withCauses)] : [error];
+
+/**
+ * Plugin runtimes close first; their workers have all exited once this settles. A plugin
+ * disposal failure resolves close: log each with its plugin and original errors, and keep
+ * quitting. No dialog here, since a modal error box would hold the quit until dismissed.
+ */
+export async function closePluginRuntime(
+	runtime: { close(): Promise<readonly { plugin: string; error: unknown }[] | undefined> } | undefined,
+	log: { error(message: string, ...details: unknown[]): void },
+): Promise<void> {
+	for (const { plugin, error } of (await runtime?.close()) ?? [])
+		log.error("Plugin runtime disposal failed; quitting anyway", { plugin }, ...withCauses(error));
 }

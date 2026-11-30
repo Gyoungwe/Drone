@@ -1,7 +1,7 @@
-import { createHash, randomUUID } from "node:crypto";
-import { mkdtemp, readFile, realpath, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, sep } from "node:path";
-import { type BackendServices, createProcessPluginRuntime, type SessionServicePort } from "@drone/backend";
+import type { BackendServices, SessionServicePort } from "@drone/backend";
 import { type PackageLifecycleReceipt, PackagesContract } from "@drone/shared";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { IpcMainInvokeEvent } from "electron";
@@ -101,7 +101,6 @@ export function packageMutationHost(
 	manager: UiPluginManager,
 	runtime: DesktopRuntimeBridge,
 	owner: DesktopRuntimeOwner,
-	runtimeDirectory: string,
 	bootLoaders: readonly PluginHostLoaderDiscovery[] = [],
 ): MutationHost {
 	return {
@@ -115,23 +114,12 @@ export function packageMutationHost(
 				owner,
 				action,
 			),
-		probe: async (sources, directory, occupiedTools, quarantine) => {
+		probe: async (sources, _directory, occupiedTools, quarantine) => {
 			const names = new Set(occupiedTools);
 			for (const source of sources) {
 				const current = () => manager.runtimeSourceCurrent(source);
 				const registry = runtime.packageProbeRegistry(source, owner, current);
-				await verifyCandidateWorker(
-					registry,
-					source,
-					names,
-					async () => {
-						for (const entrypoint of Object.values(source.resources ?? {})) {
-							if (!current()) throw new Error("Candidate source changed");
-							await probeResource(source, entrypoint, directory, runtimeDirectory, quarantine);
-						}
-					},
-					quarantine,
-				);
+				await verifyCandidateWorker(registry, source, names, current, quarantine);
 			}
 		},
 		rescan: async ({ scope, modules }) => {
@@ -144,7 +132,7 @@ async function verifyCandidateWorker(
 	registry: ReturnType<DesktopRuntimeBridge["packageProbeRegistry"]>,
 	source: DesktopRuntimeSource,
 	names: Set<string>,
-	readiness: () => Promise<void>,
+	current: () => boolean,
 	quarantine: () => void,
 ): Promise<void> {
 	const { pluginId } = source;
@@ -162,7 +150,7 @@ async function verifyCandidateWorker(
 			});
 			await native.extension(nativeRegistrationProbe(names));
 		}
-		await readiness();
+		if (!current()) throw new Error("Candidate source changed");
 	} finally {
 		await registry.deactivate(pluginId).catch((error: unknown) => {
 			quarantine();
@@ -183,63 +171,6 @@ function nativeRegistrationProbe(names: Set<string>): ExtensionAPI {
 		events: { emit: () => undefined, on: () => () => undefined },
 	};
 	return probe as ExtensionAPI;
-}
-
-async function probeResource(
-	source: DesktopRuntimeSource,
-	entrypoint: string,
-	directory: string,
-	runtimeDirectory: string,
-	quarantine: () => void,
-): Promise<void> {
-	const storageDirectory = await mkdtemp(join(directory, "readiness-"));
-	const abort = new AbortController();
-	const capabilities = {
-		call: async () => {
-			throw new Error("Candidate probe has no data grants");
-		},
-	};
-	const instance = await createProcessPluginRuntime({
-		pluginId: source.pluginId,
-		entrypoint,
-		packageRoot: source.packageRoot,
-		runtimeDirectory,
-		resource: { storageDirectory, parameters: {} },
-	})({
-		applicationId: randomUUID(),
-		signal: abort.signal,
-		capabilities,
-		resources: [],
-		events: { changed: () => undefined },
-	});
-	const timeout = setTimeout(() => abort.abort(new Error("Candidate resource readiness timed out")), 3000);
-	try {
-		const request = instance.operations.request;
-		if (request?.effect !== "read") throw new Error("Candidate resource has no readback operation");
-		const result = await request.execute(
-			{ operation: "status", input: {} },
-			{
-				scope: { kind: "application" },
-				signal: abort.signal,
-				capabilities,
-			},
-		);
-		abort.signal.throwIfAborted();
-		if (
-			!result ||
-			typeof result !== "object" ||
-			Array.isArray(result) ||
-			("ready" in result && result.ready === false)
-		)
-			throw new Error("Candidate resource did not return a status record");
-	} finally {
-		clearTimeout(timeout);
-		abort.abort();
-		await instance.dispose().catch((error: unknown) => {
-			quarantine();
-			throw error;
-		});
-	}
 }
 
 function resolvePackageService(backend: PackageServices | SessionServicePort, services?: PackageServices) {

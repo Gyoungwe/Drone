@@ -548,7 +548,7 @@ describe("DesktopRuntimeBridge", () => {
 		const { bridge, dispose } = setup();
 		await bridge.bind("ui", owner);
 		dispose.mockRejectedValueOnce(new Error("cannot confirm cleanup"));
-		await expect(bridge.close()).rejects.toThrow("shutdown failed");
+		await expect(bridge.close()).resolves.toEqual([{ plugin: "example", error: expect.any(AggregateError) }]);
 		await expect(bridge.bind("ui", owner)).rejects.toThrow("unavailable");
 	});
 });

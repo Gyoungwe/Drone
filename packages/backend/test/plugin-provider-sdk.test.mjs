@@ -592,8 +592,7 @@ it("a real short-lease provider cleanup failure rejects its receipt and retains 
 	expect(failure.message).toMatch(/Plugin runtime disposal failed/);
 	expect(blocked).toBeInstanceOf(Error);
 	expect(after).toBe(count);
-	expect(stopped).toBeInstanceOf(AggregateError);
-	expect(stopped.message).toBe("Plugin runtime shutdown failed");
+	expect(stopped).toEqual([{ plugin: "@fixture/provider", error: expect.any(AggregateError) }]);
 }, 20000);
 
 const inspectLegacy = (invoke) =>

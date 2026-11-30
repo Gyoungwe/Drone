@@ -2,6 +2,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	createDefaultStorageRegistry,
 	createP5FactStore,
 	createP5ReceiptStore,
 	P5_FACT_STORAGE,
@@ -150,6 +151,20 @@ it("registers only the two read handlers over private profile stores", async () 
 		{ ...P5_FACT_STORAGE, path: join(fixture.directory, "p5-facts.json") },
 		{ ...P5_RECEIPT_STORAGE, path: join(fixture.directory, "p5-receipts.json") },
 	]);
+});
+
+it("activates over the host's default storage ledger, which places both P5 stores under agentDir", async () => {
+	const agentDir = join(fixture.directory, "agent");
+	fixture.registry = createDefaultStorageRegistry({ agentDir, userDataDir: fixture.directory });
+	const ports = await open()(source)(activation());
+	const { receipt, fact } = await seed();
+	const caller = context();
+	expect(await read(ports, "receipts.read", caller)).toEqual(ok(receipt));
+	expect(await read(ports, "facts.read", caller)).toEqual(ok({ cursor: fact.id, facts: [fact] }));
+	expect(fixture.registry.assertRegistered(P5_RECEIPT_STORAGE.id).path).toBe(
+		join(agentDir, "p5-receipts.json"),
+	);
+	expect(fixture.registry.assertRegistered(P5_FACT_STORAGE.id).path).toBe(join(agentDir, "p5-facts.json"));
 });
 
 it("isolates stored receipts and facts by the live workspace and session", async () => {

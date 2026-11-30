@@ -4,9 +4,12 @@ import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { PluginResourceReservations } from "@gyoungwe/plugin-api/node/reservations";
 import type { PluginRuntimeInstance } from "@gyoungwe/plugin-api/runtime";
 import { type Static, Type } from "typebox";
+import { createLogger } from "../log";
 import type { PluginFileCapabilities } from "./file-capabilities";
 import { createProcessPluginRuntime } from "./process-runtime";
 import type { PluginCapabilityContext, PluginCapabilityHandler } from "./runtime-capabilities";
+
+const log = createLogger("plugin-resources");
 
 const label = Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,63}$" });
 const createSchema = Type.Object(
@@ -161,7 +164,12 @@ export class PluginResourceManager {
 			await entry.ready;
 		} catch (error) {
 			this.forget(entry);
-			this.handles.delete(entry.handle);
+			if (this.handles.delete(entry.handle))
+				log.warn(
+					"Plugin resource failed to start",
+					{ pluginId: this.options.pluginId, resource: input.resource },
+					error,
+				);
 			throw error;
 		}
 		this.check(context);

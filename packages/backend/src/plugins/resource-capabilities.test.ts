@@ -2,12 +2,21 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fileCapabilityHandlers, PluginFileCapabilities } from "./file-capabilities";
 import { createProcessPluginRuntime } from "./process-runtime";
 import { PluginResourceManager } from "./resource-capabilities";
 import { PluginRuntimeRegistry } from "./runtime";
 import { hostCapabilityPort, type PluginCapabilityContext } from "./runtime-capabilities";
+
+const resourceLog = vi.hoisted(() => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
+vi.mock("../log", async (actual) => {
+	const log = await actual<typeof import("../log")>();
+	return {
+		...log,
+		createLogger: (tag: string) => (tag === "plugin-resources" ? resourceLog : log.createLogger(tag)),
+	};
+});
 
 const runtimeDirectory = resolve(
 	import.meta.dirname,
@@ -176,7 +185,14 @@ describe.skipIf(!available)("actual isolated resource process", () => {
 
 	it("confirms a failed startup process has exited before retrying the same resource", async () => {
 		const owner = manager();
+		resourceLog.warn.mockClear();
 		await expect(owner.create(input("later.md"), context)).rejects.toThrow("ENOENT");
+		expect(resourceLog.warn).toHaveBeenCalledOnce();
+		expect(resourceLog.warn).toHaveBeenCalledWith(
+			"Plugin resource failed to start",
+			{ pluginId: "example", resource: "index" },
+			expect.objectContaining({ message: expect.stringContaining("ENOENT") }),
+		);
 		const directories = await readdir(cache);
 		const pid = Number(await readFile(join(cache, directories[0]!, "pid.txt"), "utf8"));
 		expect(exited(pid)).toBe(true);
