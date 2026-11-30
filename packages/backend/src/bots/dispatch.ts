@@ -103,7 +103,7 @@ export async function confirmBotIfNeeded(
 	if (!digest || !agent.path || !deps.bots || !deps.gate)
 		throw new Error(`${reason}; no confirmation channel is available.`);
 	const { title, message } = confirmationText(agent, digest, extra);
-	const allowed = await deps.gate.confirm(title, message, { kind: "other", explicit: true });
+	const allowed = await deps.gate.confirm(title, message, { kind: "bot-definition", explicit: true });
 	if (!allowed) throw new Error(`${reason}; the user did not confirm it. Do not retry another way.`);
 	await deps.bots.confirm(agent.path, digest);
 	return true;

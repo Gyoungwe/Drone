@@ -123,6 +123,16 @@ it("copies a bundled bot to a same-id user bot and returns to the bundled one af
 	await expect(service.copyBuiltin("nope")).rejects.toThrow(/bot-not-builtin/);
 });
 
+it("keeps the draft mark when a copied draft bot is edited and saved", async () => {
+	const { service } = await setup();
+	const copy = await service.copyBuiltin("analysis");
+	expect(copy).toMatchObject({ source: "user", state: "draft" });
+	await service.save(draft({ id: "analysis", name: copy.name, prompt: "Edited role." }));
+	const back = must((await service.list({})).find((bot) => bot.id === "analysis"));
+	expect(back).toMatchObject({ source: "user", state: "draft", issues: [{ code: "draft" }] });
+	expect(await service.get({ id: "analysis" })).toMatchObject({ prompt: "Edited role.", state: "draft" });
+});
+
 it("confirms exactly the content the user saw", async () => {
 	const { agentDir, service } = await setup();
 	await mkdir(agentDir, { recursive: true });

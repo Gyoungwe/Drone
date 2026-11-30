@@ -69,6 +69,7 @@ export class BotService implements BotServicePort {
 			name,
 			...(user?.mcpAccess ? { mcpAccess: user.mcpAccess } : {}),
 			...(user?.mcpServers ? { mcpServers: user.mcpServers } : {}),
+			...(user?.bot.draft ? { draft: true } : {}),
 		});
 		await writeDefinitionFile(path, content);
 		await this.bots.confirm(path, definitionDigest(content));

@@ -225,8 +225,8 @@ export interface CreateSessionOptions {
 }
 
 /** 权限确认请求（由 backend 的 uiContext.confirm 桥接产生） */
-/** 请求类别：path=路径类工具（可提供「允许此目录」建议根），command=命令类，other=其余 */
-export type PermissionRequestKind = "path" | "command" | "other";
+/** 请求类别：path=路径类工具（可提供「允许此目录」建议根），command=命令类，bot-definition=非自带 bot 定义的启动确认（只由宿主填，界面不响应回车并显示正文），other=其余 */
+export type PermissionRequestKind = "path" | "command" | "bot-definition" | "other";
 
 export interface PermissionRequest {
 	id: string;
