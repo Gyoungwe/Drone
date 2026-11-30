@@ -1,0 +1,99 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { HandoffReviewFile } from "@drone/shared";
+import { BotRuntime } from "../../src/bots/runtime";
+import { DeliveryGate } from "../../src/handoffs/delivery-gate";
+import type { ReportInput } from "../../src/handoffs/evidence";
+import { makeDeliverFilesTool } from "../../src/tools/deliver-files";
+import type { SubagentDefinition } from "../../src/tools/subagent/agents";
+import { SHIPPED_BOTS } from "./bundled-bots";
+
+/** T664 unit fixture: a real BotRuntime over the shipped bots, runs started the way the runner starts them. */
+
+export const BRIEF = {
+	goal: "Which genes change between treated and control?",
+	scope: "Only the registered counts v3",
+	acceptance: "Result table with direction declared",
+	verification: "Review bot passes it",
+	deliverables: "Result table path",
+};
+
+type ModelRef = { provider: string; id: string };
+const SAME: ModelRef = { provider: "prov-a", id: "m1" };
+
+export interface WorkOptions {
+	reviewFiles?: HandoffReviewFile[];
+	requester?: ModelRef;
+	reviewer?: ModelRef;
+	task?: string;
+}
+
+export async function gateHost(options: { maxRuns?: number } = {}) {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-review-gate-")));
+	const agentDir = join(root, "agent");
+	const cwd = join(root, "project");
+	await mkdir(agentDir);
+	await mkdir(cwd);
+	const bots = new BotRuntime({
+		agentDir: () => agentDir,
+		bundled: () => SHIPPED_BOTS,
+		...(options.maxRuns ? { maxRuns: options.maxRuns } : {}),
+	});
+	const agents = await bots.discover(cwd, { projectTrusted: false });
+	const find = (name: string) => {
+		const agent = agents.find((item) => item.name === name);
+		if (!agent) throw new Error(`no ${name}`);
+		return agent;
+	};
+	const work = async (agent: SubagentDefinition, opts: WorkOptions = {}) => {
+		const session = {
+			sessionId: randomUUID(),
+			model: opts.reviewer ?? SAME,
+			sessionManager: { appendCustomEntry: () => undefined },
+		};
+		const handle = await bots.runs.start(
+			{
+				agent,
+				task: opts.task ?? "Run the work",
+				cwd,
+				parentSessionId: "main-session",
+				brief: BRIEF,
+				model: opts.requester ?? SAME,
+				...(opts.reviewFiles ? { reviewFiles: opts.reviewFiles } : {}),
+			},
+			session,
+		);
+		const runId = bots.runs.liveIdentity(session.sessionId)?.runId ?? "";
+		return {
+			runId,
+			sessionId: session.sessionId,
+			record: async () => bots.handoffs.get(runId),
+			submit: (input: ReportInput) => bots.handoffs.submit(runId, input),
+			finish: () => handle?.finish({ exitCode: 0, artifactPaths: {} }, false),
+		};
+	};
+	const deliverTool = makeDeliverFilesTool(new DeliveryGate(bots.handoffs));
+	const deliver = (files: Array<{ path: string }>, extra: Record<string, unknown> = {}) =>
+		deliverTool.execute(`call-${randomUUID()}`, { files, ...extra } as never, undefined, undefined, {
+			cwd,
+		} as never);
+	return {
+		root,
+		agentDir,
+		cwd,
+		bots,
+		agents,
+		find,
+		work,
+		deliver,
+		cleanup: () => rm(root, { recursive: true, force: true }),
+	};
+}
+
+export const passReport = (path: string, verdict: ReportInput["verdict"] = "pass"): ReportInput => ({
+	verdict,
+	summary: `Reviewed: ${verdict}`,
+	evidence: [{ kind: "file", path, label: "reviewed file" }],
+});

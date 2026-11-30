@@ -9,8 +9,8 @@ import { makeMemoryNoteTool } from "../tools/memory-note";
 import { type MemoryToolHost, makeOwnedMemorySaveTool } from "../tools/memory-save";
 import type { SubagentDefinition } from "../tools/subagent/agents";
 import { CHILD_MEMORY_TOOLS, childIndex, memoryUsable } from "./bot-memory";
-import { SCOUT_BOT_ID } from "./identity";
-import type { BotIdentity, BotRunDeps } from "./run-tracker";
+import { REVIEW_BOT_ID, SCOUT_BOT_ID } from "./identity";
+import type { BotDispatchHost, BotIdentity, BotRunDeps } from "./run-tracker";
 
 /** 子智能体所需工具预检：缺失或要求嵌套派发时整体拒绝，不扩权。 */
 export function assertSubagentTools(available: readonly string[], required: readonly string[] = []): void {
@@ -32,13 +32,21 @@ const ALWAYS_CHILD_TOOLS = ["set_status", "contact_supervisor", "handoff_report"
 /** 有 bot 身份的子会话（scout 除外）总能拿到记忆读写工具（T661）；定义的 `tools:` 不列也加上。 */
 const hasBotMemory = (bot: SubagentDefinition["bot"]) => !!bot && bot.id !== SCOUT_BOT_ID;
 
+/** 审核 bot（按编号认）只读记忆：结论只走回报，不写进项目记忆（定稿「独立性」）。 */
+const childMemoryTools = (bot: SubagentDefinition["bot"]) =>
+	bot?.id === REVIEW_BOT_ID
+		? CHILD_MEMORY_TOOLS.filter((name) => name !== "memory_save" && name !== "memory_note")
+		: CHILD_MEMORY_TOOLS;
+
 /**
  * 交给 SDK 的子会话工具白名单：剔除嵌套派发（subagent / subagent_*），再无条件补上上面几个，不重复；
  * 有 bot 身份的定义再补上记忆工具（scout 与没有身份的定义白名单不变）。
  */
 export function childToolAllowlist(tools: readonly string[], bot?: SubagentDefinition["bot"]): string[] {
 	const allowed = tools.filter((name) => name !== "subagent" && !name.startsWith("subagent_"));
-	return [...new Set([...allowed, ...ALWAYS_CHILD_TOOLS, ...(hasBotMemory(bot) ? CHILD_MEMORY_TOOLS : [])])];
+	return [
+		...new Set([...allowed, ...ALWAYS_CHILD_TOOLS, ...(hasBotMemory(bot) ? childMemoryTools(bot) : [])]),
+	];
 }
 
 /** 运行器能给子会话记忆的宿主能力（BotRuntime 的一部分；都可缺省）。 */
@@ -222,4 +230,15 @@ export async function confirmBotsForDispatch(
 		if (await confirmBotIfNeeded(agent, deps, agent.source === "project" ? PROJECT_NOTE : undefined))
 			asked.add(agent);
 	return asked;
+}
+
+/**
+ * 子会话权限闸门的两个宿主根：总要询问的定义目录，和这次工作唯一免询问的写入根
+ * （分析 bot 的结果目录，只对 write / edit 生效，bash 照常；见 permissions/extension 的任务目录授权）。
+ */
+export function childGateRoots(bots: BotDispatchHost | undefined) {
+	return {
+		botDefinitionDirs: () => bots?.protectedDirs() ?? [],
+		taskWriteRoots: (sessionId: string | undefined) => bots?.runs.resultDirs(sessionId),
+	};
 }

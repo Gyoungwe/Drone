@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { BotRunRecord, BotSource, HandoffBrief } from "@drone/shared";
+import type { BotRunRecord, BotSource, HandoffBrief, HandoffReviewFile } from "@drone/shared";
 import type { HandoffRecorder } from "../handoffs/recorder";
+import { workExtras } from "../handoffs/work-extras";
 import { createLogger } from "../log";
 import type { MemoryStore } from "../memory/store";
 import type { SubagentDefinition } from "../tools/subagent/agents";
+import type { BundledBots } from "./catalog";
 import { type BotRunIndexPort, recordQuietly } from "./run-index";
 
 const log = createLogger("bot-runs");
@@ -26,6 +28,8 @@ export interface BotRunInputContext {
 	indexParentSessionId?: string;
 	/** 任务书：派给有编号的 bot 时由派发入口校验后带上；有它才开一份交接。 */
 	brief?: HandoffBrief;
+	/** 派给审核 bot 时宿主核对并算好哈希的「要复核的文件」。 */
+	reviewFiles?: HandoffReviewFile[];
 }
 
 /** 派发与运行要用到的宿主 bot 能力（BotRuntime 的一部分）。 */
@@ -46,8 +50,12 @@ export interface BotRunDeps {
 	bots?: BotDispatchHost;
 }
 
+type ModelRef = { provider: string; id: string };
+
 interface ChildSessionLike {
 	sessionId: string;
+	/** 子会话实际用的模型（独立性记录用）。 */
+	model?: ModelRef;
 	sessionFile?: string;
 	sessionManager: { appendCustomEntry(customType: string, data?: unknown): unknown };
 }
@@ -74,6 +82,8 @@ export class BotRunTracker {
 		readonly index: () => BotRunIndexPort,
 		/** 交接记录（任务书与回报）；缺省时不记交接。 */
 		readonly handoffs?: HandoffRecorder,
+		/** 随包自带定义（工作方案的清单核对用）。 */
+		private readonly bundled: () => BundledBots | undefined = () => undefined,
 	) {}
 
 	async start(
@@ -82,6 +92,8 @@ export class BotRunTracker {
 			task: string;
 			cwd: string;
 			parentSessionId?: string;
+			/** 父会话（请求方）的模型。 */
+			model?: ModelRef;
 		} & BotRunInputContext,
 		session: ChildSessionLike,
 	): Promise<BotRunHandle | undefined> {
@@ -120,8 +132,10 @@ export class BotRunTracker {
 			status: "running",
 			...(session.sessionFile ? { sessionFile: session.sessionFile } : {}),
 		};
+		// 结果目录、要复核的文件、独立性与工作方案都在开交接前由宿主备好（工作方案核对不过就不派）。
+		const extras = input.brief ? await workExtras(input, runId, session.model, this.bundled()) : undefined;
 		const handoffId = input.brief
-			? await this.handoffs?.open(record, { ...input, brief: input.brief })
+			? await this.handoffs?.open(record, { ...input, brief: input.brief, extras })
 			: undefined;
 		if (handoffId) record.handoffId = handoffId;
 		await recordQuietly("begin", () => this.index().begin(record));
@@ -144,6 +158,13 @@ export class BotRunTracker {
 				...(result.artifactPaths.jsonlPath ? { sessionFile: result.artifactPaths.jsonlPath } : {}),
 			}),
 		);
+	}
+
+	/** 运行中的子会话这次工作的结果目录（子会话权限闸门里唯一免询问的写入根）。 */
+	resultDirs(sessionId: string | undefined): string[] | undefined {
+		const runId = sessionId ? this.live.get(sessionId)?.runId : undefined;
+		const dir = runId ? this.handoffs?.liveExtras(runId)?.record.resultDir : undefined;
+		return dir ? [dir] : undefined;
 	}
 
 	/** 运行中的子会话 → bot 身份。 */

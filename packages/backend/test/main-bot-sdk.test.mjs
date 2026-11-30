@@ -91,9 +91,12 @@ it("ships a main bot whose role prompt reaches the main session", async () => {
 	const session = await open(true);
 	const shipped = (await readFile(join(BUNDLED, "main.md"), "utf8")).split("---").at(-1).trim();
 	expect(session.systemPrompt).toContain(shipped.split("\n")[0]);
-	// The shipped role does not steer work to the four draft bots (the main session's use is unchanged).
-	for (const bot of ["literature", "knowledge", "analysis", "review", "hand"])
-		expect(shipped).not.toContain(bot);
+	// The shipped role still does not steer work to the two draft bots; it only adds the one line about
+	// reviewing analysis results before delivery (T664).
+	for (const bot of ["literature", "knowledge"]) expect(shipped).not.toContain(bot);
+	expect(shipped).toBe(
+		"You are the main bot: the conversation the user has directly with Drone.\nBefore delivering analysis results, hand them to the review bot for review.",
+	);
 });
 
 it.each([

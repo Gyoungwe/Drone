@@ -67,7 +67,7 @@ it("keeps the shipped main bot when a file with id: main is planted next to it",
 	]);
 });
 
-it("lists exactly the base set of subagents where the existing UI and tools look (scout + the user's own)", async () => {
+it("lists the base set of subagents plus exactly the analysis and review bots where the existing UI and tools look", async () => {
 	const { discoverAgents: baseDiscover } = await import("./fixtures/base-agents-0ca0fa40");
 	const root = await mkdtemp(join(tmpdir(), "drone-bot-sameset-"));
 	roots.push(root);
@@ -85,11 +85,15 @@ it("lists exactly the base set of subagents where the existing UI and tools look
 			agent.source,
 		]);
 		const after = (await bots.discover(cwd, { projectTrusted })).map((agent) => [agent.name, agent.source]);
-		expect(after).toEqual(before);
+		// T664 放开两个自带 bot：恰好多出 analysis 与 review（literature、knowledge 仍是草稿，不出现）。
+		const [scout, ...rest] = before;
+		expect(after).toEqual([scout, ["analysis", "builtin"], ["review", "builtin"], ...rest]);
 	}
 	const settings = new SubagentService({} as never, cwd, bots.discover);
 	expect((await settings.listAvailable()).map((agent) => agent.name)).toEqual([
 		"scout",
+		"analysis",
+		"review",
 		"helper",
 		...["knowledge-navigator", "knowledge-evidence-curator", "knowledge-wiki-editor", "knowledge-explainer"],
 	]);

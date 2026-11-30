@@ -9,6 +9,7 @@ import { type Static, Type } from "typebox";
 import { confirmBotsForDispatch } from "../../bots/dispatch";
 import type { BotRunDeps } from "../../bots/run-tracker";
 import { launchTasks, requireBriefs } from "../../handoffs/brief";
+import { reviewFilesForAll, reviewFilesParam } from "../../handoffs/review-scope";
 import type { PermissionGate } from "../../permissions/gate";
 import type { SessionTraces } from "../../session/traces";
 import { discoverAgents, findAgent } from "./agents";
@@ -39,6 +40,7 @@ const taskSchema = Type.Object({
 		}),
 	),
 	brief: briefParam,
+	review_files: reviewFilesParam,
 });
 
 /**
@@ -71,6 +73,7 @@ export const subagentParams = Type.Object({
 		}),
 	),
 	brief: briefParam,
+	review_files: reviewFilesParam,
 	confirmProjectAgents: Type.Optional(Type.Boolean()),
 });
 
@@ -193,7 +196,7 @@ export function makeSubagentTool(deps: MakeSubagentToolDeps): ToolDefinition {
 		name: "subagent",
 		label: "Subagent",
 		description:
-			"Delegate a self-contained read-only or project-scoped task to an isolated subagent session. Use {agent, task} for one run or {tasks:[{agent, task}, ...]} for batched exploration (up to 8 tasks, run one at a time). Built-in scout is read-only and has no shell: do not assign CLI, installation or data-processing commands to it. Declare required_tools for executable tasks; the host rejects unavailable requirements without starting a model. Numbered bots also need a brief {goal, scope, acceptance, verification, deliverables}, all non-empty, and hand back a handoff_report. Knowledge specialist identities use research_delegate_knowledge and its scoped broker instead of this tool. More agents may be defined in ~/.pi/agent/agents/. The subagent returns only its final conclusion while its full session remains available from the result card.",
+			"Delegate a self-contained read-only or project-scoped task to an isolated subagent session. Use {agent, task} for one run or {tasks:[{agent, task}, ...]} for batched exploration (up to 8 tasks, run one at a time). Built-in scout is read-only and has no shell: do not assign CLI, installation or data-processing commands to it. Declare required_tools for executable tasks; the host rejects unavailable requirements without starting a model. Numbered bots also need a brief {goal, scope, acceptance, verification, deliverables}, all non-empty, and hand back a handoff_report. To have analysis results reviewed, give the review bot their paths in review_files. Knowledge specialist identities use research_delegate_knowledge and its scoped broker instead of this tool. More agents may be defined in ~/.pi/agent/agents/. The subagent returns only its final conclusion while its full session remains available from the result card.",
 		parameters: subagentParams,
 		execute: async (
 			toolCallId,
@@ -221,6 +224,7 @@ export function makeSubagentTool(deps: MakeSubagentToolDeps): ToolDefinition {
 			// Before any model starts: numbered bots need a full brief; invalid / draft / conflicting bots are
 			// refused and unconfirmed ones confirmed.
 			const briefs = requireBriefs(definitions);
+			const reviewFiles = await reviewFilesForAll(definitions, deps.bots?.runs.handoffs);
 			const confirmed = await confirmBotsForDispatch(
 				definitions.map(({ agent }) => agent),
 				deps,
@@ -245,6 +249,7 @@ export function makeSubagentTool(deps: MakeSubagentToolDeps): ToolDefinition {
 						agent,
 						task: task.task,
 						...(briefs[index] ? { brief: briefs[index] } : {}),
+						...(reviewFiles[index] ? { reviewFiles: reviewFiles[index] } : {}),
 						requiredTools: task.required_tools,
 						cwd,
 						projectTrusted,

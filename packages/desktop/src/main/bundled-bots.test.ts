@@ -7,17 +7,16 @@ import { BUNDLED_BOT_DIGESTS } from "./bundled-bots-manifest";
 const BOTS = resolve(import.meta.dirname, "../../resources/bots");
 const MANIFEST = resolve(import.meta.dirname, "bundled-bots-manifest.ts");
 
+/** 自带定义（`*.md`）与随包工作方案（`playbooks/<名字>/SKILL.md`）用同一份清单。 */
 function actualDigests(): Record<string, string> {
+	const playbooks = readdirSync(join(BOTS, "playbooks")).map((name) => `playbooks/${name}/SKILL.md`);
 	return Object.fromEntries(
-		readdirSync(BOTS)
-			.filter((name) => name.endsWith(".md"))
-			.sort()
-			.map((name) => [
-				name,
-				createHash("sha256")
-					.update(readFileSync(join(BOTS, name), "utf8").replace(/\r\n/g, "\n"))
-					.digest("hex"),
-			]),
+		[...readdirSync(BOTS).filter((name) => name.endsWith(".md")), ...playbooks].sort().map((name) => [
+			name,
+			createHash("sha256")
+				.update(readFileSync(join(BOTS, name), "utf8").replace(/\r\n/g, "\n"))
+				.digest("hex"),
+		]),
 	);
 }
 
@@ -38,6 +37,8 @@ it("keeps the compiled bundled bot manifest in step with resources/bots", () => 
 		"knowledge.md",
 		"literature.md",
 		"main.md",
+		"playbooks/differential-expression/SKILL.md",
+		"playbooks/result-review/SKILL.md",
 		"review.md",
 	]);
 });

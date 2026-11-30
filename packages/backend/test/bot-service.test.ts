@@ -125,12 +125,12 @@ it("copies a bundled bot to a same-id user bot and returns to the bundled one af
 
 it("keeps the draft mark when a copied draft bot is edited and saved", async () => {
 	const { service } = await setup();
-	const copy = await service.copyBuiltin("analysis");
+	const copy = await service.copyBuiltin("knowledge");
 	expect(copy).toMatchObject({ source: "user", state: "draft" });
-	await service.save(draft({ id: "analysis", name: copy.name, prompt: "Edited role." }));
-	const back = must((await service.list({})).find((bot) => bot.id === "analysis"));
+	await service.save(draft({ id: "knowledge", name: copy.name, prompt: "Edited role." }));
+	const back = must((await service.list({})).find((bot) => bot.id === "knowledge"));
 	expect(back).toMatchObject({ source: "user", state: "draft", issues: [{ code: "draft" }] });
-	expect(await service.get({ id: "analysis" })).toMatchObject({ prompt: "Edited role.", state: "draft" });
+	expect(await service.get({ id: "knowledge" })).toMatchObject({ prompt: "Edited role.", state: "draft" });
 });
 
 it("confirms exactly the content the user saw", async () => {

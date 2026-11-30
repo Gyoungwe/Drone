@@ -7,11 +7,14 @@ import type {
 	HandoffRecord,
 	HandoffReport,
 } from "@drone/shared";
+import { HANDOFF_REVIEW_LINKS_MAX } from "@drone/shared";
 import type { BotRunIndexPort } from "../bots/run-index";
 import { createLogger } from "../log";
+import { analysisResultOf } from "./analysis-result";
 import { type EvaluatedReport, evaluateReport, type ReportInput } from "./evidence";
 import { appendReport } from "./history";
 import type { HandoffStore } from "./store";
+import type { WorkExtras } from "./work-extras";
 
 const log = createLogger("handoffs");
 
@@ -34,6 +37,8 @@ export interface HandoffOpenInput {
 	/** 子会话的工作目录：文件类依据的相对路径按它解析。 */
 	cwd: string;
 	brief: HandoffBrief;
+	/** 宿主为这次工作准备的附加项（结果目录、要复核的文件、独立性、工作方案）。 */
+	extras?: WorkExtras;
 }
 
 export type SubmitOutcome =
@@ -75,6 +80,7 @@ interface LiveHandoff {
 	/** 已授权的根目录（权限层 workspaces.json 里这个项目的额外根）：文件类依据也可以落在这里。 */
 	roots: string[];
 	reported: boolean;
+	extras?: WorkExtras;
 }
 
 /**
@@ -116,9 +122,16 @@ export class HandoffRecorder implements HandoffServicePort {
 				verdictChanged: false,
 				everFlagged: false,
 				gateRefs: [],
+				...input.extras?.record,
 			});
 			this.emit(record);
-			this.live.set(run.runId, { cwd: input.cwd, roots: this.authorizedRoots(input.cwd), reported: false });
+			await this.linkReviews(record);
+			this.live.set(run.runId, {
+				cwd: input.cwd,
+				roots: this.authorizedRoots(input.cwd),
+				reported: false,
+				...(input.extras ? { extras: input.extras } : {}),
+			});
 			return run.runId;
 		} catch (error) {
 			log.warn("handoff not recorded", run.runId, { error: String(error) });
@@ -128,6 +141,16 @@ export class HandoffRecorder implements HandoffServicePort {
 
 	isOpen(runId: string): boolean {
 		return this.live.has(runId);
+	}
+
+	/** 这个工作目录的已授权根目录（与文件类依据同一口径；派给审核 bot 的文件也按它核对）。 */
+	rootsFor(cwd: string): string[] {
+		return this.authorizedRoots(cwd);
+	}
+
+	/** 运行中的这次工作的附加项（首条消息与写入范围用）。 */
+	liveExtras(runId: string): WorkExtras | undefined {
+		return this.live.get(runId)?.extras;
 	}
 
 	hasReport(runId: string): boolean {
@@ -209,6 +232,20 @@ export class HandoffRecorder implements HandoffServicePort {
 			if (record) handoffs.push(record);
 		}
 		return { handoffs, total: runs.length, offset };
+	}
+
+	/** 派给审核 bot 的文件落在哪次分析的结果目录里，就在那份分析交接上记下这次复核（闸门按它找）。 */
+	private async linkReviews(review: HandoffRecord): Promise<void> {
+		const analyses = new Set<string>();
+		for (const file of review.reviewFiles ?? []) {
+			const analysis = await analysisResultOf(file.path, { get: (id) => this.get(id) });
+			if (analysis) analyses.add(analysis.handoffId);
+		}
+		for (const id of analyses)
+			await this.update(id, (record) => ({
+				...record,
+				reviewRuns: [...(record.reviewRuns ?? []), review.handoffId].slice(-HANDOFF_REVIEW_LINKS_MAX),
+			}));
 	}
 
 	async markGateReference(mark: HandoffGateMark): Promise<HandoffRecord> {

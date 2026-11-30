@@ -7,6 +7,7 @@ import {
 import { assertBotDispatchable, type BotConfirmDeps } from "../bots/dispatch";
 import { SCOUT_BOT_ID } from "../bots/identity";
 import type { SubagentDefinition } from "../tools/subagent/agents";
+import type { WorkExtras } from "./work-extras";
 
 /** 原因码：派给有编号的 bot 而任务书缺项或为空白（文本以它开头，后跟缺哪几项）。 */
 export const BRIEF_INCOMPLETE = "handoff-brief-incomplete";
@@ -52,8 +53,34 @@ const HEADINGS: Record<(typeof HANDOFF_BRIEF_FIELDS)[number], string> = {
 	deliverables: "Deliverables — what to hand back",
 };
 
-/** 子会话第一条消息：固定的小标题顺序 + 交回报的要求。没有任务书时就是原来的任务文字。 */
-export function firstChildMessage(input: { task: string; brief?: HandoffBrief }): string {
+/** 宿主为这次工作写进首条消息的几节：结果目录、要复核的文件（带宿主算的哈希）、工作方案步骤原文。 */
+export function workSections(work: WorkExtras | undefined): string[] {
+	const { resultDir, reviewFiles } = work?.record ?? {};
+	const playbook = work?.playbook;
+	return [
+		...(resultDir
+			? [
+					"## Results folder",
+					`Put every result file of this work in this folder and nowhere else: ${resultDir}\nWriting inside it needs no confirmation. Only files in this folder count as this work's analysis results, and they cannot be delivered to the user until the review bot has passed them.`,
+				]
+			: []),
+		...(reviewFiles?.length
+			? [
+					"## Files under review",
+					`Review exactly these files. The host computed each sha256 when it handed you this work; if a file no longer matches, report it.\n${reviewFiles.map((file) => `- ${file.path} (sha256 ${file.sha256}, ${file.bytes} bytes)`).join("\n")}`,
+				]
+			: []),
+		...(playbook
+			? [
+					`## Playbook: ${playbook.name}`,
+					`Follow these steps in order. In the handoff_report summary, go through them by number and say for each one whether you did it.\n${playbook.steps.join("\n")}`,
+				]
+			: []),
+	];
+}
+
+/** 子会话第一条消息：固定的小标题顺序 + 宿主写的几节 + 交回报的要求。没有任务书时就是原来的任务文字。 */
+export function firstChildMessage(input: { task: string; brief?: HandoffBrief; work?: WorkExtras }): string {
 	const brief = input.brief;
 	if (!brief) return input.task;
 	return [
@@ -61,6 +88,7 @@ export function firstChildMessage(input: { task: string; brief?: HandoffBrief })
 		"## Request",
 		input.task,
 		...HANDOFF_BRIEF_FIELDS.flatMap((field) => [`## ${HEADINGS[field]}`, brief[field]]),
+		...workSections(input.work),
 		"## Hand back",
 		"When you are done you must call `handoff_report` once with a verdict that is exactly one of pass, issue or blocked, a short summary, and evidence. Every conclusion needs at least one evidence item (a file, a contract object, a check result, a reading receipt or a command output excerpt); each finding needs its own evidence, and findings without evidence are discarded and counted.",
 	].join("\n\n");
@@ -73,12 +101,19 @@ export interface LaunchTask {
 	cwd?: string;
 	required_tools?: string[];
 	brief?: HandoffBriefInput;
+	review_files?: string[];
 }
 
-type RawLaunch = { agent?: unknown; task?: unknown; cwd?: unknown; brief?: HandoffBriefInput };
+type RawLaunch = {
+	agent?: unknown;
+	task?: unknown;
+	cwd?: unknown;
+	brief?: HandoffBriefInput;
+	review_files?: string[];
+};
 
 /**
- * 规范化 subagent 工具参数（单个 / 并行 / 合并），并把每条的任务书接回去
+ * 规范化 subagent 工具参数（单个 / 并行 / 合并），并把每条的任务书与要复核的文件接回去
  * （共享的规范化函数只认旧字段）。缺 agent / task 时抛原来的错误文本。
  */
 export function launchTasks(params: RawLaunch & { tasks?: RawLaunch[] }): LaunchTask[] {
@@ -92,7 +127,12 @@ export function launchTasks(params: RawLaunch & { tasks?: RawLaunch[] }): Launch
 		const source = sources.find(
 			(raw) => raw.agent === item.agent && raw.task === item.task && (raw.cwd ?? undefined) === item.cwd,
 		);
-		return { ...item, task: item.task ?? "", ...(source?.brief ? { brief: source.brief } : {}) };
+		return {
+			...item,
+			task: item.task ?? "",
+			...(source?.brief ? { brief: source.brief } : {}),
+			...(source?.review_files ? { review_files: source.review_files } : {}),
+		};
 	});
 }
 
