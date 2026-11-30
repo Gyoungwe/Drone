@@ -84,6 +84,7 @@ export class KnowledgeMaintenanceService {
 	private timer: ReturnType<typeof setInterval> | null = null;
 	private contentTimer: ReturnType<typeof setTimeout> | null = null;
 	private running: Promise<KnowledgeMaintenanceRun> | null = null;
+	private readonly triggered = new Set<Promise<void>>();
 
 	constructor(private readonly options: KnowledgeMaintenanceOptions) {
 		this.store = new JsonStore<StoredState>({
@@ -114,8 +115,7 @@ export class KnowledgeMaintenanceService {
 	}
 	start(cwd: string): void {
 		if (this.timer) return;
-		const tick = () =>
-			void this.runIfDue(cwd).catch((error) => log.warn("scheduled maintenance failed", error));
+		const tick = () => this.track(this.runIfDue(cwd), "scheduled maintenance failed");
 		this.timer = setInterval(tick, CHECK_INTERVAL_MS);
 		this.timer.unref?.();
 	}
@@ -123,7 +123,7 @@ export class KnowledgeMaintenanceService {
 		if (this.contentTimer) clearTimeout(this.contentTimer);
 		this.contentTimer = setTimeout(() => {
 			this.contentTimer = null;
-			void this.runIfEnabled(cwd).catch((error) => log.warn("content-triggered maintenance failed", error));
+			this.track(this.runIfEnabled(cwd), "content-triggered maintenance failed");
 		}, CONTENT_DEBOUNCE_MS);
 		this.contentTimer.unref?.();
 	}
@@ -132,6 +132,16 @@ export class KnowledgeMaintenanceService {
 		if (this.contentTimer) clearTimeout(this.contentTimer);
 		this.timer = null;
 		this.contentTimer = null;
+	}
+	/** Settles once every timer-triggered run started so far has finished; their failures are logged, not rethrown. */
+	async whenIdle(): Promise<void> {
+		await Promise.all(this.triggered);
+	}
+	private track(work: Promise<void>, failure: string): void {
+		const settled: Promise<void> = work
+			.catch((error: unknown) => log.warn(failure, error))
+			.finally(() => this.triggered.delete(settled));
+		this.triggered.add(settled);
 	}
 	private async runIfDue(cwd: string): Promise<void> {
 		const state = await this.store.read();
