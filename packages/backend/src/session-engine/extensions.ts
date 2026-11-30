@@ -14,6 +14,7 @@ import type { SessionBotHost } from "../bots/runtime";
 import { makeCapabilityExtension } from "../capabilities/extension";
 import type { CapabilityRuntime } from "../capabilities/runtime";
 import type { ToolRiskReview } from "../decisions/tool-risk";
+import { DeliveryGate } from "../handoffs/delivery-gate";
 import { makeKnowledgeSpecialistBridge } from "../knowledge/specialist-bridge";
 import { createLogger } from "../log";
 import type { MemoryStore } from "../memory/store";
@@ -136,7 +137,7 @@ export function buildSessionCustomTools(
 	// submission remains behind the desktop approval and compute preflight gates.
 	tools.push(makeComputeRouteTool());
 	tools.push(makeShowImageTool());
-	tools.push(makeDeliverFilesTool() as ToolDefinition);
+	tools.push(makeDeliverFilesTool(deps.bots && new DeliveryGate(deps.bots.handoffs)) as ToolDefinition);
 	tools.push(
 		makeSshTool({
 			confirm: (title, message) => gate.confirm(title, message, { kind: "command" }),

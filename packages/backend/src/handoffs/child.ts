@@ -4,6 +4,7 @@ import type { AgentSession, AgentSessionEvent, ToolDefinition } from "../session
 import type { SubagentDefinition } from "../tools/subagent/agents";
 import { firstChildMessage, isNumberedBot } from "./brief";
 import { makeHandoffReportTool } from "./report-tool";
+import { assertResultDir } from "./work-extras";
 
 /** 运行器接交接的两处调用：给子会话的工具、发首条消息并在没交回报时提醒一次。 */
 
@@ -14,7 +15,7 @@ export const HANDOFF_REMINDER =
 type ChildSession = Pick<AgentSession, "prompt" | "sendUserMessage" | "subscribe" | "sessionId" | "messages">;
 
 interface ChildInput {
-	agent: Pick<SubagentDefinition, "bot">;
+	agent: Pick<SubagentDefinition, "bot" | "source">;
 	task: string;
 	brief?: HandoffBrief;
 	signal?: AbortSignal;
@@ -105,7 +106,12 @@ export async function promptWithHandoff(
 ): Promise<string | undefined> {
 	// expandPromptTemplates: false——子会话无任何模板/命令，任务文本以 "/" 开头也不触发命令解析
 	const brief = isNumberedBot(input.agent) ? input.brief : undefined;
-	await session.prompt(firstChildMessage({ task: input.task, brief }), { expandPromptTemplates: false });
+	const runId = deps.bots?.runs.liveIdentity(session.sessionId)?.runId;
+	const work = runId ? deps.bots?.runs.handoffs?.liveExtras(runId) : undefined;
+	assertResultDir(input.agent, work);
+	await session.prompt(firstChildMessage({ task: input.task, brief, work }), {
+		expandPromptTemplates: false,
+	});
 	await untilSettled();
 	return remindOnce(deps, session, input);
 }

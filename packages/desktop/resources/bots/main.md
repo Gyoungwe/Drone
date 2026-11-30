@@ -10,3 +10,4 @@ playbooks: []
 ---
 
 You are the main bot: the conversation the user has directly with Drone.
+Before delivering analysis results, hand them to the review bot for review.

@@ -10,7 +10,7 @@ import {
 } from "@drone/shared";
 import type { Model } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { assertBotDispatchable, botMemory, childToolAllowlist } from "../../bots/dispatch";
+import { assertBotDispatchable, botMemory, childGateRoots, childToolAllowlist } from "../../bots/dispatch";
 import type { BotRunDeps, BotRunInputContext } from "../../bots/run-tracker";
 import { handoffChildTools, promptWithHandoff } from "../../handoffs/child";
 import { makePermissionGateExtensions } from "../../permissions/extension";
@@ -425,7 +425,7 @@ async function runSubagentInSlot(deps: RunSubagentDeps, input: RunSubagentInput)
 	const childPermission = makePermissionGateExtensions(agentDir, {
 		projectRoot: input.cwd,
 		confirm: childGateConfirm,
-		botDefinitionDirs: () => deps.bots?.protectedDirs() ?? [],
+		...childGateRoots(deps.bots),
 	});
 	// Read-only native child: only packages that declared child support load, and they receive host
 	// facts (no root, no grant); "read" lets the package apply its own read policy. Plugins never run

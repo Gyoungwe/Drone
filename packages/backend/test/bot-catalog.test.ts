@@ -56,14 +56,14 @@ it("lists the five bundled bots plus scout, all confirmed without asking", async
 		expect(entry.source).toBe("builtin");
 		expect(entry.bot.approval).toBe("builtin");
 	}
-	// The four skeleton bots are drafts: listed, never dispatchable; main and scout are ready.
+	// literature and knowledge are still drafts (listed, never dispatchable); analysis and review ship with playbooks (T664).
 	expect(entries.map((entry) => [entry.bot.id, entry.bot.state])).toEqual([
 		["scout", "ready"],
-		["analysis", "draft"],
+		["analysis", "ready"],
 		["knowledge", "draft"],
 		["literature", "draft"],
 		["main", "ready"],
-		["review", "draft"],
+		["review", "ready"],
 	]);
 	expect(entries.find((entry) => entry.bot.id === "main")?.bot.main).toBe(true);
 	expect(entries.find((entry) => entry.bot.id === "scout")?.tools).toEqual([
@@ -218,6 +218,8 @@ it("keeps the main bot out of subagent discovery and keeps the old override sema
 	// Drafts and the main bot never show up among subagents.
 	expect(trusted.map((agent) => agent.name)).toEqual([
 		"scout",
+		"analysis",
+		"review",
 		"knowledge-navigator",
 		"knowledge-evidence-curator",
 		"knowledge-wiki-editor",

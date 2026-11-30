@@ -8,6 +8,9 @@ export const BOT_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /** 自带 bot 的固定 id（随包定义文件里写死：main、literature、knowledge、analysis、review；scout 是宿主内置的只读侦察）。 */
 export const MAIN_BOT_ID = "main";
 export const SCOUT_BOT_ID = "scout";
+/** 随包的分析 bot 与审核 bot（交付闸门、结果目录、只读记忆都按编号认，不按名字）。 */
+export const ANALYSIS_BOT_ID = "analysis";
+export const REVIEW_BOT_ID = "review";
 
 /** 用户新建的 bot：宿主生成并写进文件。 */
 export function generateBotId(): string {

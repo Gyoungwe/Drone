@@ -1,4 +1,5 @@
 import { type Static, Type } from "typebox";
+import { BotSourceSchema } from "./bots";
 import { defineDomain } from "./define";
 
 /**
@@ -205,6 +206,54 @@ export const HandoffGateRefSchema = Type.Object(
 );
 export type HandoffGateRef = Static<typeof HandoffGateRefSchema>;
 
+/** 派给审核 bot 的「要复核的文件」：路径与内容哈希都由宿主在派活时算好写进来，模型填不了。 */
+export const HandoffReviewFileSchema = Type.Object(
+	{
+		/** 解析符号链接后的绝对路径。 */
+		path: Type.String({ minLength: 1 }),
+		sha256: Type.String({ pattern: "^[0-9a-f]{64}$" }),
+		bytes: Type.Integer({ minimum: 0 }),
+	},
+	{ additionalProperties: false },
+);
+export type HandoffReviewFile = Static<typeof HandoffReviewFileSchema>;
+/** 一次派活最多复核几份文件。 */
+export const HANDOFF_REVIEW_FILES_MAX = 32;
+/** 一份分析交接最多记住多少次复核（超出时丢最早的）。 */
+export const HANDOFF_REVIEW_LINKS_MAX = 64;
+
+/**
+ * 复核的独立性（派给审核 bot 时宿主记下）：请求方与审核方的模型是否同一提供方。
+ * 同一提供方时不拦，只标明「不是独立复核」；取不到请求方模型时也算不独立。
+ */
+export const HandoffIndependenceSchema = Type.Object(
+	{
+		requesterModel: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
+		reviewerModel: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
+		independent: Type.Boolean(),
+	},
+	{ additionalProperties: false },
+);
+export type HandoffIndependence = Static<typeof HandoffIndependenceSchema>;
+
+/**
+ * 交付闸门拒绝一份分析结果的原因（界面按它出文案）。归成三类给人看：
+ * 没有复核记录（no-review / not-in-scope / not-review-bot / review-pending）、
+ * 复核结论是有疑点或卡住了（review-issue / review-blocked / review-host-recorded）、
+ * 复核之后文件被改过（changed-after-review）。
+ */
+export const DELIVERY_GATE_REASONS = [
+	"no-review",
+	"not-in-scope",
+	"not-review-bot",
+	"review-pending",
+	"review-issue",
+	"review-blocked",
+	"review-host-recorded",
+	"changed-after-review",
+] as const;
+export type DeliveryGateReason = (typeof DELIVERY_GATE_REASONS)[number];
+
 /** 一份交接（每次派发一份文件）。handoffId 与运行索引的 runId 相同。 */
 export const HandoffRecordSchema = Type.Object(
 	{
@@ -236,6 +285,18 @@ export const HandoffRecordSchema = Type.Object(
 		everFlagged: Type.Boolean(),
 		/** 被交付闸门引用过（非空则永久保留，不随运行索引淘汰）。 */
 		gateRefs: Type.Array(HandoffGateRefSchema),
+		/** 接收方定义的来源（审核 bot 只认随包自带的那份）；旧记录没有。 */
+		toBotSource: Type.Optional(BotSourceSchema),
+		/** 分析 bot 这次工作的结果目录（宿主建、宿主登记的绝对路径）；交付闸门按它认分析结果。 */
+		resultDir: Type.Optional(Type.String({ minLength: 1 })),
+		/** 派给审核 bot 时宿主写进任务书范围的文件与哈希。 */
+		reviewFiles: Type.Optional(Type.Array(HandoffReviewFileSchema, { maxItems: HANDOFF_REVIEW_FILES_MAX })),
+		/** 派给审核 bot 时：是否独立复核。 */
+		independence: Type.Optional(HandoffIndependenceSchema),
+		/** 分析交接：复核过这次结果的交接编号（派给审核 bot 时宿主追加，旧到新，最多 HANDOFF_REVIEW_LINKS_MAX 个）。 */
+		reviewRuns: Type.Optional(
+			Type.Array(Type.String({ minLength: 1 }), { maxItems: HANDOFF_REVIEW_LINKS_MAX }),
+		),
 	},
 	{ additionalProperties: false },
 );

@@ -53,7 +53,11 @@ export class BotRuntime {
 			// 已授权的根目录：权限层路径边界用的同一份 workspaces.json（项目根 → 额外根）。
 			(cwd) => loadWorkspaces(this.agentDir()).projects[resolve(cwd)]?.roots ?? [],
 		);
-		this.runs = new BotRunTracker(() => this.index(), this.handoffs);
+		this.runs = new BotRunTracker(
+			() => this.index(),
+			this.handoffs,
+			() => this.bundled(),
+		);
 	}
 
 	agentDir(): string {
@@ -193,4 +197,5 @@ export type SessionBotHost = Pick<
 	| "identityForSession"
 	| "mainBot"
 	| "memoryStore"
+	| "handoffs"
 >;

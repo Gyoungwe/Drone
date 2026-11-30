@@ -68,13 +68,13 @@ const fileRefused = (raw: string): Normalized => ({
 	error: `file not available inside this run's working directory or authorized roots: ${raw}`,
 });
 
-const within = (root: string, path: string) => {
+export const within = (root: string, path: string) => {
 	const rel = relative(root, path);
 	return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 };
 
 /** 解析符号链接后落在范围内的文件 → 相对工作目录的路径；否则 undefined（不区分原因）。 */
-async function scopedFile(raw: string, scope: EvidenceScope): Promise<string | undefined> {
+export async function scopedFile(raw: string, scope: EvidenceScope): Promise<string | undefined> {
 	const real = await realpath(resolveShowImagePath(raw, scope.cwd)).catch(() => undefined);
 	const cwd = await realpath(scope.cwd).catch(() => undefined);
 	if (!real || !cwd) return undefined;

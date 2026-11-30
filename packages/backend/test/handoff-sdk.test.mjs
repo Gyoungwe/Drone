@@ -114,6 +114,18 @@ async function transcript(file) {
 
 const reportCall = (args) => fauxToolCall("handoff_report", args);
 
+/** The built-in analysis bot also gets its host-made results folder in the first message (T664). */
+async function expectedFirstMessage(bots) {
+	const [run] = (await bots.index().list("analysis")).runs;
+	const resultDir = (await bots.handoffs.get(run?.handoffId ?? ""))?.resultDir;
+	expect(resultDir).toMatch(/analysis-results/);
+	return firstChildMessage({
+		task: "Run differential expression",
+		brief: BRIEF,
+		work: { record: { resultDir } },
+	});
+}
+
 it("gives a numbered bot handoff_report and the brief; its report is stored and no reminder is sent", async () => {
 	const { bots, run, sent } = await setup();
 	const { result, transcript: t } = await run(
@@ -121,7 +133,7 @@ it("gives a numbered bot handoff_report and the brief; its report is stored and 
 		[reportCall({ verdict: "pass", summary: "Done as briefed", evidence: EVIDENCE }), "done"],
 		{ brief: BRIEF },
 	);
-	expect(t.users).toEqual([firstChildMessage({ task: "Run differential expression", brief: BRIEF })]);
+	expect(t.users).toEqual([await expectedFirstMessage(bots)]);
 	expect(t.tools).toEqual([
 		{ tool: "handoff_report", isError: false, text: expect.stringContaining("verdict: pass") },
 	]);
@@ -236,7 +248,7 @@ it("carries the brief from the subagent tool to the child session", async () => 
 	expect(result.isError).toBeUndefined();
 	const child = result.details.results[0];
 	const t = await transcript(child.artifactPaths.jsonlPath);
-	expect(t.users).toEqual([firstChildMessage({ task: "Run differential expression", brief: BRIEF })]);
+	expect(t.users).toEqual([await expectedFirstMessage(bots)]);
 	expect(sent).not.toHaveBeenCalled();
 	const [record] = (await bots.index().list("analysis")).runs;
 	expect((await bots.handoffs.get(record?.handoffId ?? ""))?.report?.verdict).toBe("pass");
