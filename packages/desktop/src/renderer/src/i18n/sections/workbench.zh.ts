@@ -2,6 +2,7 @@ export const zhWorkbench = {
 	nav: {
 		title: "研究工作台导航",
 		newTask: "新任务",
+		bots: "Bot",
 		chat: "聊天",
 		projects: "项目",
 		research: "材料",

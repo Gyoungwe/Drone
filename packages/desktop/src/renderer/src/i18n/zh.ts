@@ -1,4 +1,5 @@
 import { zhAsk } from "./sections/ask.zh";
+import { zhBots } from "./sections/bots.zh";
 import { zhComposer } from "./sections/composer.zh";
 import { zhError } from "./sections/error.zh";
 import { zhExamples } from "./sections/examples.zh";
@@ -98,6 +99,7 @@ export const zh = {
 		outputAverage: "本轮平均 {rate} 输出 tok/s（含工具等待）",
 	},
 	workbench: zhWorkbench,
+	bots: zhBots,
 
 	skillsConnections: zhSkillsConnections,
 	researchBrowser: {

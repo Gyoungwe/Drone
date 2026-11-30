@@ -10,7 +10,7 @@ export const enSettingsConnections: typeof zhSettingsConnections = {
 			"Off by default. When enabled, model review runs after rule checks and may incur cost.",
 		inherit: "Inherit parent session model",
 		subagentHint:
-			"Choose a model for each built-in or user-level collaborating assistant. Unconfigured assistants inherit the parent session model.",
+			"Choose a model for each of the four internal knowledge-base steps. Unconfigured steps inherit the parent session model.",
 		subagentsEmpty: "No configurable collaborating assistants found",
 		agentModel: "Model",
 		agentThinking: "Thinking",

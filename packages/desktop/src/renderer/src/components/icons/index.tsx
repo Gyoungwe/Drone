@@ -26,6 +26,7 @@ import {
 	Menu01Icon,
 	PencilEdit02Icon,
 	Refresh01Icon,
+	Robot01Icon,
 	Search01Icon,
 	SentIcon,
 	Settings01Icon,
@@ -145,6 +146,11 @@ export function PlusIcon({ size = 14, className }: IconProps) {
 /** 齿轮（设置） */
 export function GearIcon({ size = 14, className }: IconProps) {
 	return <Hi icon={Settings01Icon} size={size} className={className} />;
+}
+
+/** Bot（左侧导航的 Bot 名册入口） */
+export function BotIcon({ size = 14, className }: IconProps) {
+	return <Hi icon={Robot01Icon} size={size} className={className} />;
 }
 
 /** 帮助（问号圆圈） */

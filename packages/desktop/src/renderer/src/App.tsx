@@ -1,6 +1,7 @@
 import { type AskRequest, type AskResponse, isInlineAsk, type TrustRequest } from "@drone/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getPi } from "./api";
+import { BotsView } from "./components/bots/BotsView";
 import { EmptyState } from "./components/chat/EmptyState";
 import { InlineAskCard } from "./components/chat/InlineAskCard";
 import { MessageList } from "./components/chat/MessageList";
@@ -183,6 +184,8 @@ export default function App() {
 						</div>
 					) : view === "skills" ? (
 						<SkillsConnectionsView />
+					) : view === "bots" ? (
+						<BotsView />
 					) : view === "hosts" ? (
 						<PageShell testId="hosts-view">
 							<ComputePane page />

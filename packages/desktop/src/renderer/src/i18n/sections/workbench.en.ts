@@ -4,6 +4,7 @@ export const enWorkbench: typeof zhWorkbench = {
 	nav: {
 		title: "Research workbench navigation",
 		newTask: "New task",
+		bots: "Bots",
 		chat: "Chat",
 		projects: "Projects",
 		research: "Materials",

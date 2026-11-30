@@ -3,8 +3,20 @@ import { describe, expect, it } from "vitest";
 import { isPrimaryNavActive, WORKBENCH_NAV_ORDER } from "./WorkbenchNav";
 
 describe("pluginized workbench navigation", () => {
-	it("keeps the four primary entries before the project and recent groups", () => {
-		expect(WORKBENCH_NAV_ORDER).toEqual(["newTask", "knowledge", "skills", "hosts"]);
+	it("keeps the primary entries (with Bots after New task) before the project and recent groups", () => {
+		expect(WORKBENCH_NAV_ORDER).toEqual(["newTask", "bots", "knowledge", "skills", "hosts"]);
+	});
+
+	it("highlights Bots only on the Bots page", () => {
+		expect(
+			isPrimaryNavActive("bots", { view: "bots", settingsOpen: false, settingsCategory: "models" }),
+		).toBe(true);
+		expect(isPrimaryNavActive("bots", { view: "bots", settingsOpen: true, settingsCategory: "models" })).toBe(
+			false,
+		);
+		expect(
+			isPrimaryNavActive("newTask", { view: "bots", settingsOpen: false, settingsCategory: "models" }),
+		).toBe(false);
 	});
 
 	it("keeps the four primary entries aligned with their real destination", () => {

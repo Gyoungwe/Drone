@@ -6,16 +6,38 @@ import {
 import { useT } from "../../../i18n";
 import { useSessionsStore } from "../../../stores/sessions";
 import { useSettingsStore } from "../../../stores/settings";
+import { useUiStore } from "../../../stores/ui";
 
 const PROTECTED = new Map<string, (typeof PROTECTED_KNOWLEDGE_AGENTS)[number]>(
 	PROTECTED_KNOWLEDGE_AGENTS.map((agent) => [agent.name, agent]),
 );
 
+/** 设置页只留知识库的四个内部工序；bot 的模型在 Bot 页各自的设定里改（同一份按名字存的偏好）。 */
+function BotsPointer() {
+	const t = useT();
+	return (
+		<p className="mb-3 text-[11px] leading-relaxed text-ink-faint">
+			{t("bots.settings.pointer")}{" "}
+			<button
+				type="button"
+				className="text-accent underline-offset-2 hover:underline"
+				onClick={() => {
+					useSettingsStore.getState().setOpen(false);
+					useUiStore.getState().setView("bots");
+				}}
+			>
+				{t("bots.settings.open")}
+			</button>
+		</p>
+	);
+}
+
 /** User-controlled model/thinking policy. Protected identities keep immutable host-owned permissions. */
 export function SubagentPanel() {
 	const t = useT();
 	const loading = useSettingsStore((s) => s.loading);
-	const subagents = useSettingsStore((s) => s.subagents);
+	const allSubagents = useSettingsStore((s) => s.subagents);
+	const subagents = allSubagents.filter((agent) => PROTECTED.has(agent.name));
 	const prefs = useSettingsStore((s) => s.modelPrefs);
 	const setSubagentModel = useSettingsStore((s) => s.setSubagentModel);
 	const setSubagentThinking = useSettingsStore((s) => s.setSubagentThinking);
@@ -30,6 +52,7 @@ export function SubagentPanel() {
 
 	return (
 		<div>
+			<BotsPointer />
 			<p className="mb-3 text-[11px] leading-relaxed text-ink-faint">{t("settings.models.subagentHint")}</p>
 			<div className="grid gap-3" data-testid="subagent-settings-cards">
 				{subagents.map((agent) => {
