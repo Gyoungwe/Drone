@@ -250,7 +250,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		sessionPermissions: service.sessionPermissions,
 		log,
 	});
-	service.subagents = new SubagentService(service.subagentPanel, options.defaultCwd);
+	service.subagents = new SubagentService(service.subagentPanel, options.defaultCwd, service.bots.discover);
 	service.storage = createDefaultStorageRegistry({
 		agentDir: getAgentDir(),
 		userDataDir: options.userDataDir,
@@ -295,6 +295,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		storage: service.storage,
 		projectLoader: service.projectLoader,
 		packageVersions,
+		bots: service.bots,
 		getModelRuntime: () => service.getModelRuntime(),
 		sessionExtensionDependencies: () => service.sessionExtensionDependencies(),
 		registerAskGate: (id, gate) => service.registerAskGate(id, gate),

@@ -14,6 +14,7 @@ import {
 	suggestPattern,
 } from ".";
 import { type PermissionAuditEntry, PermissionAuditLog, permissionAuditPath } from "./audit";
+import { guardBotToolCall } from "./bot-guard";
 import type { PermissionRequestMeta } from "./gate";
 import { taskWriteAllowed } from "./task-consent";
 import { isRmSegment, isTemporaryPath, rmSegmentExempt } from "./tmp-zone";
@@ -47,6 +48,8 @@ export interface PermissionGateOptions {
 	 * any confirmation) for host capabilities that read workspace files on a plugin's behalf.
 	 */
 	registerReadCheck?: (sessionId: string, check: (path: string) => Promise<boolean>) => () => void;
+	/** Extra bot definition folders (the bundled one) whose writes are always asked. */
+	botDefinitionDirs?: () => readonly string[];
 }
 
 /** 按会话权限模式的可变引用（PiBackend 持有 map，随扩展工厂闭包注入求值链） */
@@ -116,6 +119,9 @@ export function makePermissionGateExtensions(
 			const loadWorkspaces = createWorkspacesLoader(agentDir);
 			const audit = new PermissionAuditLog(permissionAuditPath(agentDir));
 			const check = async (event: ToolCallEvent, ctx: ExtensionContext) => {
+				// Bot definitions: asked in every mode (fullAccess included); the approval record is never writable.
+				const bot = await guardBotToolCall(event, ctx, agentDir, projectRoot, options);
+				if (bot) return bot === "allowed" ? undefined : bot;
 				const config = loadConfig();
 				if (!config.enabled) return;
 				// fullAccess：一切放行 + 高危留痕（每次 tool_call 实时读，切换即时生效）

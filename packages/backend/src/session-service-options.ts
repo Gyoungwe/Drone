@@ -57,6 +57,10 @@ export interface SessionServiceOptions {
 	/** Read-only built-in packages the composition root ships; package changes to them are refused. */
 	isBuiltinPackage?: (name: string) => boolean;
 	/**
+	 * 随包自带的 bot 定义（bot 模式）：目录 + 主进程代码里编入的摘要清单；只有清单相符的文件算自带。
+	 */
+	bundledBots?: import("./bots/catalog").BundledBots;
+	/**
 	 * 桌面端集成（Electron 专用；纯 CLI 环境不传）：
 	 * appendSystemPrompt = 追加进每次会话系统提示词的段落（如「你运行在 Drone 桌面端，界面可被 UI 插件定制」）；
 	 * additionalSkillPaths = 额外技能目录（如随包分发的 drone-ui-plugin skill，描述原生进可用技能清单）。

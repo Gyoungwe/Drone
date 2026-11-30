@@ -41,6 +41,7 @@ export class ApprovalService {
 		return new PermissionGate(
 			(request) => this.dispatchRequest(request),
 			(result) => this.dispatchResolved(result),
+			() => this.requestHandlers.size > 0,
 		);
 	}
 
@@ -106,7 +107,13 @@ export class ApprovalService {
 
 		for (const gate of this.gates.values()) {
 			if (!gate.getRequest(requestId)) continue;
-			const drained = answer === "allowRun" ? gate.listPending().map((request) => request.id) : [requestId];
+			const drained =
+				answer === "allowRun"
+					? gate
+							.listPending()
+							.filter((request) => request.id === requestId || !gate.getRequest(request.id)?.meta?.explicit)
+							.map((request) => request.id)
+					: [requestId];
 			gate.respond(requestId, answer);
 			for (const id of drained) {
 				this.dispatchResolved({

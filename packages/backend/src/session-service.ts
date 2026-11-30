@@ -8,6 +8,7 @@ import type {
 	TrustRequest,
 } from "@drone/shared";
 import type { Model } from "@earendil-works/pi-ai";
+import { BotRuntime } from "./bots/runtime";
 import type { CapabilityRuntime } from "./capabilities/runtime";
 import { KnowledgeUiService, type KnowledgeUiServicePort } from "./knowledge/ui";
 import { createLogger } from "./log";
@@ -120,8 +121,15 @@ export class SessionService extends SessionServiceApi {
 	readonly capabilityRuntimes = new Map<string, CapabilityRuntime>();
 	readonly askGates = new Map<string, Set<AskGate>>();
 	readonly traces = new SessionTraces();
+	/** Bot catalog (bundled + user + project definitions), main bot, run index and session identity. */
+	readonly bots = new BotRuntime({
+		bundled: () => this.options.bundledBots,
+		isPrimarySession: (sessionId) => this.registry.has(sessionId) && !this.registry.get(sessionId)?.readOnly,
+	});
 	readonly subagentPanel = new SubagentPanelService({
+		discover: (cwd, options) => this.bots.discover(cwd, options),
 		runner: {
+			bots: this.bots,
 			nativeChildren: () => {
 				const integration = this.options.desktopIntegration?.nativeRuntime;
 				return integration
@@ -234,6 +242,7 @@ export class SessionService extends SessionServiceApi {
 			customTools: this.options.customTools,
 			desktopIntegration: this.options.desktopIntegration,
 			getModelRuntime: () => this.getModelRuntime(),
+			bots: this.bots,
 			getSubagentModel: (agentName) => this.modelSettings.getSubagentModel(agentName),
 			getSubagentThinking: (agentName) => this.modelSettings.getSubagentThinking(agentName),
 			knowledgeSpecialistModelLoop: this.options.knowledgeSpecialistModelLoop,

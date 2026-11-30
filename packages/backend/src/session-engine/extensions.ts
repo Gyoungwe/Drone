@@ -9,6 +9,7 @@ import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { InlineExtension, ModelRuntime, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { LegacyKnowledgeSpecialistLoop } from "@gyoungwe/plugin-api";
+import type { BotRuntime } from "../bots/runtime";
 import { makeCapabilityExtension } from "../capabilities/extension";
 import type { CapabilityRuntime } from "../capabilities/runtime";
 import { makeKnowledgeSpecialistBridge } from "../knowledge/specialist-bridge";
@@ -91,6 +92,8 @@ export interface SessionExtensionDependencies {
 	};
 	getModelRuntime: () => Promise<ModelRuntime>;
 	getSubagentModel: (agentName: string) => Promise<string | undefined>;
+	/** Bot catalog and run index for the subagent tool (bundled definitions, confirmation, identity). */
+	bots?: Pick<BotRuntime, "discover" | "runs" | "confirmations" | "confirm" | "protectedDirs">;
 	getSubagentThinking?: (agentName: string) => Promise<ModelThinkingLevel | undefined>;
 	traces: SessionTraces;
 	onEvent: (sessionId: string, event: SessionEvent) => void;
@@ -177,6 +180,7 @@ export function buildSessionCustomTools(
 				},
 				getModelRuntime: deps.getModelRuntime,
 				getSubagentModel: deps.getSubagentModel,
+				...(deps.bots ? { discover: deps.bots.discover, bots: deps.bots } : {}),
 				gate,
 				traces: deps.traces,
 				onEvent: deps.onEvent,
@@ -225,6 +229,7 @@ export function buildSessionExtensionFactories(
 					getMode: () => modeRef?.current ?? "default",
 					taskWriteRoots: deps.taskWriteRoots,
 					registerReadCheck: deps.registerReadCheck,
+					botDefinitionDirs: () => deps.bots?.protectedDirs() ?? [],
 				})
 			: undefined;
 	if (permission) factories.push(permission.gate);

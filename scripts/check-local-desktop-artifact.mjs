@@ -259,11 +259,11 @@ async function run() {
 		{ pluginNames, sourcePaths: pluginSourcePaths, markers: pluginMarkers.concat(pluginCompiledMarkers) },
 	);
 
-	const skillPaths = [
-		"packages/desktop/resources/skills/channel-pickup/SKILL.md",
-		"packages/desktop/resources/skills/design-handoff/SKILL.md",
-		"packages/desktop/resources/ui-plugins/skills/drone-ui-plugin/SKILL.md",
-	];
+	// Shipped skills plus the bundled bot definitions (extraResources bots → <resources>/bots).
+	const skillPaths = ["skills/channel-pickup/SKILL.md", "skills/design-handoff/SKILL.md"]
+		.concat("ui-plugins/skills/drone-ui-plugin/SKILL.md")
+		.concat(["main", "literature", "knowledge", "analysis", "review"].map((id) => `bots/${id}.md`))
+		.map((rel) => `packages/desktop/resources/${rel}`);
 	const skillExistence = (
 		await Promise.all(skillPaths.map((rel) => exists(sourcePath(repoRoot, rel))))
 	).every(Boolean);
@@ -281,7 +281,7 @@ async function run() {
 		"skills-resource-contract",
 		skillOk ? "PASS" : "FAIL",
 		skillOk
-			? `verified ${skillPaths.length} shipped skill files and loaded-resource projection`
+			? `verified ${skillPaths.length} shipped skill / bot definition files and loaded-resource projection`
 			: "skill resource or loaded-resource contract is incomplete",
 		{ paths: skillPaths, sourcePaths: skillSourcePaths },
 	);

@@ -16,12 +16,11 @@ import {
 	type SubagentResultRecord,
 	subagentResultRecordFromUnknown,
 } from "@drone/shared";
+import { assertBotDispatchable } from "../../bots/dispatch";
 import { PermissionGate, type PermissionRequestMeta } from "../../permissions/gate";
-import type { AgentSession } from "../../session-engine/sdk";
-import { getAgentDir } from "../../session-engine/sdk";
+import { type AgentSession, getAgentDir } from "../../session-engine/sdk";
 import { discoverAgents as discoverAgentsDefault, type SubagentDefinition } from "./agents";
 import {
-	assertSubagentTools,
 	type RunSubagentDeps,
 	type RunSubagentInput,
 	resolveSubagentMcpAccess,
@@ -232,7 +231,7 @@ export class SubagentPanelService {
 				? item.requiredTools.filter((tool): tool is string => typeof tool === "string" && tool.length > 0)
 				: [];
 			try {
-				assertSubagentTools(agent.tools, requiredTools);
+				await assertBotDispatchable(agent, requiredTools, { ...this.options.runner, gate: ctx.gate });
 			} catch (error) {
 				throw new Error(`Task ${index + 1}: ${error instanceof Error ? error.message : String(error)}`);
 			}
@@ -344,6 +343,7 @@ export class SubagentPanelService {
 					cwd: record.run.cwd,
 					projectTrusted: ctx.projectTrusted,
 					model: ctx.session.model ?? undefined,
+					indexParentSessionId: record.run.parentSessionId,
 					signal: record.controller.signal,
 					onProgress: (progress) => this.progress(runId, progress),
 				},

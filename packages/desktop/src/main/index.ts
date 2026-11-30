@@ -21,6 +21,7 @@ import {
 import { app, BrowserWindow, dialog, Menu, nativeTheme, net, protocol } from "electron";
 import { closePluginRuntime, registerAppLifecycle } from "./app-lifecycle";
 import { backgroundsDir } from "./background";
+import { bundledBots, bundledResourcePath } from "./bundled-resources";
 import { consoleDedupLogLine, consoleSignature, createConsoleDeduper } from "./console-dedup";
 import { electronDesktopHost, launchedHidden } from "./desktop-host";
 import { applyDesktopPrefs } from "./desktop-prefs";
@@ -281,16 +282,11 @@ app.whenReady().then(async () => {
 	if (mcpRuntimePath) log.info("MCP runtime bundled", mcpRuntimePath);
 	const installedResearchSkills = readResearchSkillPackInstall(app.getPath("userData"));
 	for (const warning of installedResearchSkills.warnings) log.warn(warning);
-	const researchSkillPacks = researchSkillPackPaths(
-		app.isPackaged
-			? join(process.resourcesPath, "research-skills")
-			: join(__dirname, "../../resources/research-skills"),
-		{
-			includeAcademic: false,
-			sourceRoots: installedResearchSkills.sourceRoots,
-			sourcePins: installedResearchSkills.sourcePins,
-		},
-	);
+	const researchSkillPacks = researchSkillPackPaths(bundledResourcePath("research-skills"), {
+		includeAcademic: false,
+		sourceRoots: installedResearchSkills.sourceRoots,
+		sourcePins: installedResearchSkills.sourcePins,
+	});
 	for (const warning of researchSkillPacks.warnings) log.warn(warning);
 	const agentDir = process.env.PI_CODING_AGENT_DIR || join(app.getPath("home"), ".pi", "agent");
 	const presetDir = bundledPresetDir(app.isPackaged, process.resourcesPath);
@@ -343,6 +339,8 @@ app.whenReady().then(async () => {
 		: join(__dirname, `../../plugin-runtime/${process.platform}-${process.arch}`);
 	backendServices = createBackend({
 		userDataDir: app.getPath("userData"),
+		// Bot mode: read-only bundled bot definitions (upgrades replace them; user copies override by id).
+		bundledBots: bundledBots(),
 		...(analysisHost ? { analysisHostLoader: analysisHost.loader } : {}),
 		...(discoveryHost ? { discoveryHostLoader: discoveryHost.loader } : {}),
 		...(evidenceHost ? { analysisEvidenceHost: evidenceHost.loader.load() } : {}),
@@ -376,7 +374,7 @@ app.whenReady().then(async () => {
 			additionalSkillPaths: [
 				join(uiPluginsResourcesDir(), "skills"),
 				// 内置协作 skill（channel-pickup/design-handoff）：语义上与 UI 插件无关，独立目录分发
-				app.isPackaged ? join(process.resourcesPath, "skills") : join(__dirname, "../../resources/skills"),
+				bundledResourcePath("skills"),
 				...researchSkillPacks.paths,
 				...installedResearchSkills.additionalSkillPaths,
 			],

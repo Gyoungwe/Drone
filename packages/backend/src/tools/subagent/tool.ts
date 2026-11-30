@@ -6,6 +6,8 @@ import type {
 	ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { type Static, Type } from "typebox";
+import { confirmBotsForDispatch } from "../../bots/dispatch";
+import type { BotRunDeps } from "../../bots/run-tracker";
 import type { PermissionGate } from "../../permissions/gate";
 import type { SessionTraces } from "../../session/traces";
 import { discoverAgents, findAgent } from "./agents";
@@ -61,7 +63,9 @@ export const subagentParams = Type.Object({
 	confirmProjectAgents: Type.Optional(Type.Boolean()),
 });
 
-export interface MakeSubagentToolDeps {
+export interface MakeSubagentToolDeps extends BotRunDeps {
+	/** 宿主的名册发现（含随包自带 bot）；缺省只读 scout + 用户级 + 项目级。 */
+	discover?: typeof discoverAgents;
 	nativeChildren?: () => NativeChildSessions | undefined;
 	getModelRuntime: () => Promise<ModelRuntime>;
 	getSubagentModel: (agentName: string) => Promise<string | undefined>;
@@ -205,14 +209,19 @@ export function makeSubagentTool(deps: MakeSubagentToolDeps): ToolDefinition {
 			const definitions = await Promise.all(
 				tasks.map(async (task) => {
 					const cwd = task.cwd ?? ctx.cwd;
-					const agents = await discoverAgents(cwd, { projectTrusted });
+					const agents = await (deps.discover ?? discoverAgents)(cwd, { projectTrusted });
 					return { task, cwd, agents, agent: findAgent(agents, task.agent) };
 				}),
+			);
+			// Invalid / draft / conflicting bots are refused and unconfirmed ones confirmed before any model starts.
+			const confirmed = await confirmBotsForDispatch(
+				definitions.map(({ agent }) => agent),
+				deps,
 			);
 			await confirmProjectAgents(
 				ctx,
 				shouldConfirm,
-				definitions.map(({ agent }) => agent),
+				definitions.map(({ agent }) => agent).filter((agent) => !confirmed.has(agent)),
 			);
 
 			// 固定槽位：结果按请求顺序归位（完成顺序不定），模型看到的结果顺序与请求一致

@@ -4,13 +4,14 @@ import { readFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import {
 	type HarnessWorkerAttempt,
-	PROTECTED_KNOWLEDGE_AGENTS,
 	renderHarnessPromptLayer,
 	resolveHarnessModelFamily,
 	type SessionEvent,
 } from "@drone/shared";
 import type { Model } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
+import { assertBotDispatchable, childToolAllowlist } from "../../bots/dispatch";
+import type { BotRunDeps, BotRunInputContext } from "../../bots/run-tracker";
 import { makePermissionGateExtensions } from "../../permissions/extension";
 import type { PermissionGate, PermissionRequestMeta } from "../../permissions/gate";
 import type { PluginNativeIntegration } from "../../plugins/coordinator";
@@ -81,7 +82,7 @@ export interface SingleResult {
 	} | null;
 }
 
-export interface RunSubagentInput {
+export interface RunSubagentInput extends BotRunInputContext {
 	requiredTools?: string[];
 	agent: SubagentDefinition;
 	task: string;
@@ -101,7 +102,7 @@ export interface NativeChildSessions {
 	register(entry: RegisteredSession): () => void;
 }
 
-export interface RunSubagentDeps {
+export interface RunSubagentDeps extends BotRunDeps {
 	/** Installed packages that declared read-only child support, resolved through the child-only registry. */
 	nativeChildren?: () => NativeChildSessions | undefined;
 	getModelRuntime: () => Promise<ModelRuntime>;
@@ -307,16 +308,8 @@ export async function resolveSubagentMcpAccess(
 	return agent.mcpAccess === "read-local" || agent.mcpAccess === undefined ? "read-local" : "none";
 }
 
+export { assertSubagentTools } from "../../bots/dispatch";
 /** 在共享 ModelRuntime 上运行一个隔离的、深度固定为 1 的子会话。 */
-export function assertSubagentTools(available: readonly string[], required: readonly string[] = []): void {
-	const missing = required.filter(
-		(name) => !available.includes(name) || name === "subagent" || name.startsWith("subagent_"),
-	);
-	if (missing.length)
-		throw new Error(
-			`subagent-capability-mismatch: missing required tools: ${missing.join(", ")}. Select a suitable existing agent or collect data in the parent; no permissions were expanded.`,
-		);
-}
 export async function runSubagent(deps: RunSubagentDeps, input: RunSubagentInput): Promise<SingleResult> {
 	const report = (status: HarnessWorkerAttempt["status"], extra: Record<string, unknown> = {}) => {
 		if (!input.parentSessionId) return;
@@ -334,11 +327,7 @@ export async function runSubagent(deps: RunSubagentDeps, input: RunSubagentInput
 	};
 	report("started");
 	try {
-		assertSubagentTools(input.agent.tools, input.requiredTools);
-		if (PROTECTED_KNOWLEDGE_AGENTS.some((agent) => agent.name === input.agent.name))
-			throw new Error(
-				"Knowledge specialists use research_delegate_knowledge and its capability broker, not the generic subagent runner",
-			);
+		await assertBotDispatchable(input.agent, input.requiredTools, deps);
 		const result = await withNativeSubagentSlot(input.cwd, input.signal, () =>
 			runSubagentInSlot(deps, input),
 		);
@@ -373,7 +362,7 @@ async function runSubagentInSlot(deps: RunSubagentDeps, input: RunSubagentInput)
 	const childSettings = SettingsManager.create(input.cwd, agentDir, {
 		projectTrusted: input.projectTrusted,
 	});
-	const safeTools = input.agent.tools.filter((name) => name !== "subagent" && !name.startsWith("subagent_"));
+	const safeTools = childToolAllowlist(input.agent.tools);
 	const pendingSupervisor = new Map<
 		string,
 		{ resolve: (message: string) => void; reject: (error: Error) => void }
@@ -435,8 +424,8 @@ async function runSubagentInSlot(deps: RunSubagentDeps, input: RunSubagentInput)
 	const childPermission = makePermissionGateExtensions(agentDir, {
 		projectRoot: input.cwd,
 		confirm: childGateConfirm,
+		botDefinitionDirs: () => deps.bots?.protectedDirs() ?? [],
 	});
-	const childExtensionFactories = [childPermission.gate];
 	// Read-only native child: only packages that declared child support load, and they receive host
 	// facts (no root, no grant); "read" lets the package apply its own read policy. Plugins never run
 	// for untrusted projects (the broker refuses them), so an untrusted child loads none.
@@ -492,7 +481,7 @@ async function runSubagentInSlot(deps: RunSubagentDeps, input: RunSubagentInput)
 				"For multi-step work, use set_status when the current activity meaningfully changes. Keep status short, concrete, present-tense, and user-visible; never include hidden reasoning, conclusions, confidence, or percentages.",
 				"You have a live supervisor channel. Use contact_supervisor(reason=progress_update) only for meaningful discoveries that change the plan. Use need_decision when blocked and interview_request when structured clarification is required. Do not wait silently when a decision is required.",
 			],
-			extensionFactories: [...childExtensionFactories, childPermission.finalCheck],
+			extensionFactories: [childPermission.gate, childPermission.finalCheck],
 		});
 		await resourceLoader.reload();
 
@@ -554,6 +543,7 @@ async function runSubagentInSlot(deps: RunSubagentDeps, input: RunSubagentInput)
 		startedAt: Date.now(),
 	};
 	resultRef = result;
+	const botRun = await deps.bots?.runs.start(input, session);
 	if (input.parentSessionId) {
 		try {
 			deps.traces.recordCustom(input.parentSessionId, "harness_worker_attempt", {
@@ -713,6 +703,7 @@ async function runSubagentInSlot(deps: RunSubagentDeps, input: RunSubagentInput)
 		result.exitCode = 1;
 		result.error = failure;
 	} finally {
+		await botRun?.finish(result, input.signal?.aborted === true);
 		deps.onEvent?.(session.sessionId, { type: "extension_status", key: null, text: null });
 		diagnostics.dispose();
 		unsubscribeEvents?.();
