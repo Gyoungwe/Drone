@@ -44,6 +44,7 @@ import { makeShowImageTool } from "../tools/show-image";
 import { makeSshHostsTool, makeSshTool, type SshHostEntry } from "../tools/ssh";
 import { makeStatusTool } from "../tools/status";
 import { makeSubagentTool } from "../tools/subagent";
+import type { ChildRiskReview } from "../tools/subagent/child-gate";
 import { makeTodoTool } from "../tools/todo";
 import { makeTodoReminderExtension } from "../tools/todo-reminder";
 import { makeWebFetchTool } from "../tools/webfetch";
@@ -117,6 +118,8 @@ export interface SessionExtensionDependencies {
 	onDecision?: (sessionId: string, event: unknown) => void;
 	/** Decision-model review of side-effect calls the permission rules allow (decisions/tool-risk.ts). */
 	reviewToolRisk?: ToolRiskReview;
+	/** The same review for subagent children, judged against the parent session's mode. */
+	reviewChildRisk?: ChildRiskReview;
 }
 
 /** Build host-owned tools once per session. This module is the only place where
@@ -189,6 +192,7 @@ export function buildSessionCustomTools(
 				traces: deps.traces,
 				onEvent: deps.onEvent,
 				registerLiveChild: deps.registerLiveChild,
+				reviewChildRisk: deps.reviewChildRisk,
 			}),
 		);
 	}

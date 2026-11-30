@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { MEMORY_ERROR_CODES } from "@drone/shared";
 import {
 	listMemoryDir,
 	type MemoryEntry,
@@ -39,6 +40,11 @@ export interface MemoryLayerEntries {
 	observations: MemoryHit[];
 }
 
+export interface MemoryRemoval {
+	removed: boolean;
+	revisionId?: number;
+}
+
 export interface ObservationInput {
 	title: string;
 	body: string;
@@ -67,18 +73,22 @@ export class MemoryLedger {
 	dirFor(layer: MemoryLayer, cwd: string | null): string {
 		if (layer === "global") {
 			if (!this.store.globalDir)
-				throw new Error("global-layer-unavailable: this memory store has no global folder.");
+				throw new Error(
+					`${MEMORY_ERROR_CODES.globalLayerUnavailable}: this memory store has no global folder.`,
+				);
 			return this.store.globalDir;
 		}
 		if (!projectLayerAvailable(cwd))
-			throw new Error("project-layer-unavailable: no project is open; use the global layer.");
+			throw new Error(
+				`${MEMORY_ERROR_CODES.projectLayerUnavailable}: no project is open; use the global layer.`,
+			);
 		return memoryDir(cwd);
 	}
 
 	/** 观察的分区：全局层固定值；项目层按工作目录（日常空间的观察照旧按它的目录分区）。 */
 	projectIdFor(layer: MemoryLayer, cwd: string | null): string {
 		if (layer === "global") return GLOBAL_PROJECT_ID;
-		if (!cwd) throw new Error("project-layer-unavailable: no project is open.");
+		if (!cwd) throw new Error(`${MEMORY_ERROR_CODES.projectLayerUnavailable}: no project is open.`);
 		return canonicalProjectId(cwd);
 	}
 
@@ -181,20 +191,25 @@ export class MemoryLedger {
 	}
 
 	removeFile(actor: MemoryActor, layer: MemoryLayer, cwd: string | null, file: string): boolean {
+		return this.deleteFile(actor, layer, cwd, file).removed;
+	}
+
+	/** 删一条文件型条目，并给出这次改动的记录编号（记忆页的撤销用）。 */
+	deleteFile(actor: MemoryActor, layer: MemoryLayer, cwd: string | null, file: string): MemoryRemoval {
 		const dir = this.dirFor(layer, cwd);
 		const current = this.listFiles(layer, cwd).find((item) => item.file === file);
 		if (current) assertCanModify(actor, current.author ?? null, current.externallyModified, file);
 		const before = removeMemoryEntry(dir, file, actor, this.canTouch(actor, layer, cwd));
-		if (before === undefined) return false;
+		if (before === undefined) return { removed: false };
 		this.digests.remember(this.rootOf(dir), file, null);
-		this.revisions.record({
+		const revisionId = this.revisions.record({
 			...this.scope(layer, cwd, "file", file),
 			actor,
 			action: "delete",
 			before,
 			after: null,
 		});
-		return true;
+		return { removed: true, ...(revisionId ? { revisionId } : {}) };
 	}
 
 	/** bot 主动写一条观察（memory_note）或用户自己记一条。 */
@@ -250,17 +265,21 @@ export class MemoryLedger {
 	}
 
 	removeObservation(actor: MemoryActor, layer: MemoryLayer, cwd: string | null, id: number): boolean {
+		return this.deleteObservation(actor, layer, cwd, id).removed;
+	}
+
+	deleteObservation(actor: MemoryActor, layer: MemoryLayer, cwd: string | null, id: number): MemoryRemoval {
 		const projectId = this.projectIdFor(layer, cwd);
 		const before = snapshotObservation(this.store.database, id);
-		if (!this.store.remove(projectId, id, actor)) return false;
-		this.revisions.record({
+		if (!this.store.remove(projectId, id, actor)) return { removed: false };
+		const revisionId = this.revisions.record({
 			...this.scope(layer, cwd, "observation", String(id)),
 			actor,
 			action: "delete",
 			before,
 			after: null,
 		});
-		return true;
+		return { removed: true, ...(revisionId ? { revisionId } : {}) };
 	}
 
 	/** 外部已改过一条观察（例如标记沉淀）后补记一条改动。 */

@@ -1,3 +1,4 @@
+import { MEMORY_ERROR_CODES } from "@drone/shared";
 import { readMemoryFile, restoreMemoryFile } from "../project/project-memory";
 import { canonicalProjectId } from "../project-id";
 import { contentHash, GLOBAL_PROJECT_ID, type MemoryActor, USER_AUTHOR } from "./author";
@@ -46,15 +47,17 @@ export function undoRevision(
 	cwd: string | null,
 	revisionId: number,
 ): { revisionId?: number } {
-	if (actor !== USER_AUTHOR) throw new Error("memory-undo-user-only: only the user can undo memory changes.");
+	if (actor !== USER_AUTHOR)
+		throw new Error(`${MEMORY_ERROR_CODES.undoUserOnly}: only the user can undo memory changes.`);
 	const revision = ledger.revisions.get(revisionId);
 	if (!revision || !scopesFor(cwd).includes(revision.projectId))
-		throw new Error(`memory-revision-not-found: ${revisionId}`);
-	if (!revision.undoable) throw new Error(`memory-not-undoable: ${revision.reason ?? "unknown"}`);
+		throw new Error(`${MEMORY_ERROR_CODES.revisionNotFound}: ${revisionId}`);
+	if (!revision.undoable)
+		throw new Error(`${MEMORY_ERROR_CODES.notUndoable}: ${revision.reason ?? "unknown"}`);
 	const current = currentState(ledger, revision, cwd);
 	if ((current === null ? null : contentHash(current)) !== revision.afterHash)
 		throw new Error(
-			"memory-changed-since: the entry changed after this revision; undo the later change first.",
+			`${MEMORY_ERROR_CODES.changedSince}: the entry changed after this revision; undo the later change first.`,
 		);
 	applyState(ledger, revision, cwd, revision.before);
 	const id = ledger.revisions.record({
@@ -96,8 +99,10 @@ export function clearProjectMemory(
 	cwd: string,
 	confirm: unknown,
 ): { cleared: number; revisionId?: number } {
-	if (actor !== USER_AUTHOR) throw new Error("memory-clear-user-only: only the user can clear memory.");
-	if (confirm !== true) throw new Error("memory-clear-needs-confirm: pass confirm: true to clear.");
+	if (actor !== USER_AUTHOR)
+		throw new Error(`${MEMORY_ERROR_CODES.clearUserOnly}: only the user can clear memory.`);
+	if (confirm !== true)
+		throw new Error(`${MEMORY_ERROR_CODES.clearNeedsConfirm}: pass confirm: true to clear.`);
 	const projectId = ledger.projectIdFor("project", cwd);
 	const cleared = ledger.store.status(projectId).count;
 	ledger.store.clear(projectId);

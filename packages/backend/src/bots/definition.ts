@@ -10,7 +10,7 @@ import {
 	type BotWeekday,
 } from "@drone/shared";
 import { parseFrontmatter } from "../session-engine/sdk";
-import { BOT_ID_PATTERN } from "./identity";
+import { BOT_ID_PATTERN, SCOUT_BOT_ID } from "./identity";
 import {
 	type LegacyHeader,
 	legacyDefinitionFields,
@@ -198,11 +198,11 @@ function yamlFrontmatter(
 	}
 }
 
-/** 宿主写出的定义总带有效 `id:`；只有这种文件整份按 YAML 读。 */
+/** 宿主写出的定义总带有效 `id:`；只有这种文件整份按 YAML 读。`scout` 是宿主保留的，文件里写了也不算。 */
 function declaredId(header: LegacyHeader | undefined): string | undefined {
 	const raw = header?.metadata.get("id");
 	const id = raw === undefined ? undefined : parseLegacyScalar(raw);
-	return id && BOT_ID_PATTERN.test(id) ? id : undefined;
+	return id && id !== SCOUT_BOT_ID && BOT_ID_PATTERN.test(id) ? id : undefined;
 }
 
 function parseYamlDocument(content: string): ParsedBotFile {

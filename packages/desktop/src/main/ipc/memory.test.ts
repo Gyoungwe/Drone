@@ -89,3 +89,60 @@ describe("registerMemoryIpc", () => {
 		expect(memory.clearProject).not.toHaveBeenCalled();
 	});
 });
+
+const FILE_ENTRY = {
+	ref,
+	layer: "project",
+	kind: "file",
+	title: "t",
+	description: "d",
+	body: "b",
+	type: "feedback",
+	author: "user",
+	authorKind: "user",
+	claim: "fact",
+	legacy: false,
+	reviewAs: "fact",
+	externallyModified: false,
+	userEdited: false,
+	createdAt: 1,
+	updatedAt: 2,
+};
+const REVISION = {
+	id: 7,
+	layer: "project",
+	entryKind: "file",
+	entryRef: "feedback_x.md",
+	actor: "user",
+	actorKind: "user",
+	action: "delete",
+	at: 3,
+	undoable: true,
+	notUndoableReason: null,
+	summary: null,
+	undoOf: null,
+	title: "t",
+};
+
+describe("registerMemoryIpc results (T669)", () => {
+	beforeEach(() => {
+		mocks.handlers.clear();
+		mocks.windows.clear();
+	});
+
+	it("passes the T669 additions through result validation: delete revision, file times, revision title", async () => {
+		const memory = {
+			...service(),
+			delete: vi.fn(() => ({ removed: true, revisionId: 7 })),
+			entries: vi.fn(() => ({ projectAvailable: true, project: [FILE_ENTRY], global: [] })),
+			revisions: vi.fn(() => ({ total: 1, items: [REVISION] })),
+		};
+		registerMemoryIpc({ memory } as unknown as Pick<BackendServices, "memory">);
+		const event = mainFrameEvent();
+		await expect(call("delete", event, "/p", ref)).resolves.toEqual({ removed: true, revisionId: 7 });
+		await expect(call("entries", event, "/p")).resolves.toMatchObject({ project: [FILE_ENTRY] });
+		await expect(call("revisions", event, "/p", {})).resolves.toMatchObject({ items: [REVISION] });
+		memory.delete.mockReturnValue({ removed: true, revisionId: 0 });
+		await expect(call("delete", event, "/p", ref)).resolves.toMatchObject({ code: "invalid_result" });
+	});
+});

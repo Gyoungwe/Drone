@@ -7,12 +7,12 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { type Static, Type } from "typebox";
 import { confirmBotsForDispatch } from "../../bots/dispatch";
-import type { BotRunDeps } from "../../bots/run-tracker";
 import { launchTasks, requireBriefs } from "../../handoffs/brief";
 import { reviewFilesForAll, reviewFilesParam } from "../../handoffs/review-scope";
 import type { PermissionGate } from "../../permissions/gate";
 import type { SessionTraces } from "../../session/traces";
 import { discoverAgents, findAgent } from "./agents";
+import type { ChildGateDeps } from "./child-gate";
 import { type NativeChildSessions, runSubagent, type SingleResult } from "./runner";
 
 const MAX_TASKS = 8;
@@ -77,7 +77,7 @@ export const subagentParams = Type.Object({
 	confirmProjectAgents: Type.Optional(Type.Boolean()),
 });
 
-export interface MakeSubagentToolDeps extends BotRunDeps {
+export interface MakeSubagentToolDeps extends ChildGateDeps {
 	/** 宿主的名册发现（含随包自带 bot）；缺省只读 scout + 用户级 + 项目级。 */
 	discover?: typeof discoverAgents;
 	nativeChildren?: () => NativeChildSessions | undefined;
