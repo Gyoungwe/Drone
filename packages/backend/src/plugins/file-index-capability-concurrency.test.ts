@@ -90,7 +90,30 @@ test.for(["create", "replace"] as const)(
 	},
 );
 
-test("an aborted queued activation rejects while the active write is held", async ({ fixture }) => {
+/** Resolves once a queued writer has registered its abort listener, i.e. it is waiting for its index turn. */
+function abortListenerAdded(signal: AbortSignal): Promise<void> {
+	return new Promise((resolve) => {
+		const add = signal.addEventListener.bind(signal);
+		signal.addEventListener = (...args: Parameters<AbortSignal["addEventListener"]>) => {
+			add(...args);
+			if (args[0] === "abort") resolve();
+		};
+	});
+}
+
+/** Settles with the outcome if `promise` settles within the current microtask drain, otherwise "pending". */
+function outcomeBeforeNextMacrotask(promise: Promise<unknown>): Promise<unknown> {
+	const pending = new Promise((resolve) => setImmediate(() => resolve("pending")));
+	return Promise.race([
+		promise.then(
+			() => "fulfilled",
+			(error: unknown) => error,
+		),
+		pending,
+	]);
+}
+
+async function holdActiveWrite(fixture: Awaited<ReturnType<typeof createFixture>>) {
 	const root = {
 		handle: "data",
 		kind: "files",
@@ -99,6 +122,7 @@ test("an aborted queued activation rejects while the active write is held", asyn
 		scope: { kind: "application" },
 		identity: await fs.lstat(fixture.data),
 	} as Parameters<typeof writeIndexWithinRoot>[0];
+	const target = join(fixture.data, "results/index.json");
 	let signalReadStarted: () => void = () => undefined;
 	const readStarted = new Promise<void>((resolve) => {
 		signalReadStarted = resolve;
@@ -107,11 +131,10 @@ test("an aborted queued activation rejects while the active write is held", asyn
 	const readGate = new Promise<void>((resolve) => {
 		releaseRead = resolve;
 	});
-	let shouldHold = true;
-	const target = join(fixture.data, "results/index.json");
+	let held = false;
 	const readCurrent = async () => {
-		if (shouldHold) {
-			shouldHold = false;
+		if (!held) {
+			held = true;
 			signalReadStarted();
 			await readGate;
 		}
@@ -125,30 +148,76 @@ test("an aborted queued activation rejects while the active write is held", asyn
 	const input = { root: "data", entries: [entry("active")], expectedHash: null };
 	const active = writeIndexWithinRoot(root, input, fixture.call(), readCurrent, () => undefined);
 	await readStarted;
-	const controller = new AbortController();
-	const queued = writeIndexWithinRoot(
-		root,
-		{ ...input, entries: [entry("cancelled")] },
-		fixture.call(controller.signal),
-		async () => null,
-		() => undefined,
-	);
-	const queueResult: { error?: unknown } = {};
-	const observedQueue = queued.then(
-		() => undefined,
-		(error: unknown) => {
-			queueResult.error = error;
-		},
-	);
-	await new Promise<void>((resolve) => setTimeout(resolve, 0));
-	controller.abort(new Error("cancelled while queued"));
-	await new Promise<void>((resolve) => setTimeout(resolve, 0));
-	const rejectedWhileActive =
-		queueResult.error instanceof Error && queueResult.error.message === "cancelled while queued";
-	releaseRead();
-	await observedQueue;
-	expect(rejectedWhileActive).toBe(true);
-	expect(queueResult.error).toMatchObject({ message: "cancelled while queued" });
-	await expect(active).resolves.toMatchObject({ written: true, entries: 1 });
+	const queue = (signal: AbortSignal) =>
+		writeIndexWithinRoot(
+			root,
+			{ ...input, entries: [entry("cancelled")] },
+			fixture.call(signal),
+			async () => null,
+			() => undefined,
+		);
+	return { active, queue, target, releaseRead, root, readCurrent, call: fixture.call };
+}
+
+test("an aborted queued activation rejects while the active write is held", async ({ fixture }) => {
+	const held = await holdActiveWrite(fixture);
+	try {
+		const controller = new AbortController();
+		const queuedTurn = abortListenerAdded(controller.signal);
+		const queued = held.queue(controller.signal);
+		await queuedTurn;
+		controller.abort(new Error("cancelled while queued"));
+		// Abort -> listener -> race rejection -> caller is a pure microtask chain; no IO or lock release is involved.
+		expect(await outcomeBeforeNextMacrotask(queued)).toMatchObject({ message: "cancelled while queued" });
+	} finally {
+		held.releaseRead();
+		await Promise.allSettled([held.active]);
+	}
+	await expect(held.active).resolves.toMatchObject({ written: true, entries: 1 });
+	expect(JSON.parse(await fs.readFile(held.target, "utf8"))).toEqual([entry("active")]);
+	expect(indexWriterCount()).toBe(0);
+});
+
+test("an activation aborted before it reaches the queue never takes the write turn", async ({ fixture }) => {
+	const held = await holdActiveWrite(fixture);
+	try {
+		const controller = new AbortController();
+		const queued = held.queue(controller.signal);
+		// Still resolving the index directory: the abort lands before any queue listener exists.
+		controller.abort(new Error("cancelled before queueing"));
+		await expect(queued).rejects.toThrow("cancelled before queueing");
+	} finally {
+		held.releaseRead();
+		await Promise.allSettled([held.active]);
+	}
+	await expect(held.active).resolves.toMatchObject({ written: true, entries: 1 });
+	expect(JSON.parse(await fs.readFile(held.target, "utf8"))).toEqual([entry("active")]);
+	expect(indexWriterCount()).toBe(0);
+});
+
+test("writers queued behind an active write run in arrival order", async ({ fixture }) => {
+	const held = await holdActiveWrite(fixture);
+	// Starts a writer and resolves once it waits in the queue; enqueueing follows index-directory IO, not call order.
+	const enqueue = async (id: string, after: string) => {
+		const signal = new AbortController().signal;
+		const waiting = abortListenerAdded(signal);
+		const { root, call, readCurrent } = held;
+		const input = { root: "data", entries: [entry(id)], expectedHash: digest(after) };
+		const result = writeIndexWithinRoot(root, input, call(signal), readCurrent, () => undefined);
+		await waiting;
+		return { result };
+	};
+	const serialized = (id: string) => `${JSON.stringify([entry(id)], null, 2)}\n`;
+	// Each writer expects the previous one's content, so only first-in-first-out order lets every write succeed.
+	const queued: Promise<unknown>[] = [];
+	try {
+		queued.push((await enqueue("second", serialized("active"))).result);
+		queued.push((await enqueue("third", serialized("second"))).result);
+	} finally {
+		held.releaseRead();
+	}
+	const settled = await Promise.allSettled([held.active, ...queued]);
+	expect(settled.map((result) => result.status)).toEqual(["fulfilled", "fulfilled", "fulfilled"]);
+	expect(JSON.parse(await fs.readFile(held.target, "utf8"))).toEqual([entry("third")]);
 	expect(indexWriterCount()).toBe(0);
 });
