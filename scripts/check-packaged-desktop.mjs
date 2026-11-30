@@ -377,22 +377,21 @@ try {
 			`packaged lifecycle ${report.lifecycleAcceptance.status.toLowerCase()} for ${lifecyclePackage}`,
 		);
 	}
-	const overview = await evaluate(`window.pi.getKnowledgeOverview({cwd:${JSON.stringify(cwd)}})`);
-	assert.equal(overview.enabled, true);
-	assert.equal(overview.bound, false);
-	report.checks.push("fresh application knowledge enabled but unbound; no inherited Vault");
-	const methods = await evaluate(
-		"['getKnowledgeSemanticStatus','saveKnowledgeSemanticSettings','testKnowledgeSemanticProvider','indexKnowledgeSemantic','cancelKnowledgeSemanticIndex','getKnowledgeTopics','archiveKnowledgeTopic'].filter(name=>typeof window.pi[name]==='function')",
+	const hostMethods = ["invokeKnowledge", "invokeDaily", "invokeZotero", "installPackage", "updatePackage"]
+		.concat(["rollbackPackage", "removePackage", "listConfiguredPackages", "pluginRuntimeInvoke"])
+		.concat("uiPluginsSetPluginEnabled");
+	const retiredMethods = [
+		"getKnowledgeOverview",
+		"getKnowledgeSemanticStatus",
+		"saveKnowledgeSemanticSettings",
+	];
+	const surface = await evaluate(
+		`({missing:${JSON.stringify(hostMethods)}.filter(name=>typeof window.pi[name]!=='function'),retired:${JSON.stringify(retiredMethods)}.filter(name=>window.pi[name]!==undefined)})`,
 	);
-	assert.equal(methods.length, 7);
-	report.checks.push("new semantic/topic IPC surface shipped in actual preload");
-	const commands = await evaluate(`window.pi.listSlashCommandsForCwd(${JSON.stringify(cwd)})`);
-	const names = commands.map((item) => item.name);
-	assert(names.some((name) => name.includes("obsidian-setup")));
-	assert(names.some((name) => name.includes("research-vault")));
-	report.commands = names.filter((name) => /obsidian|research/.test(name));
+	assert.deepEqual(surface, { missing: [], retired: [] }, JSON.stringify(surface));
+	report.hostSurface = { methods: hostMethods, retired: retiredMethods };
 	report.checks.push(
-		"packaged first-party research/Obsidian commands available in an unrelated empty project",
+		"zero-domain preload ships neutral routes, package and runtime methods; retired IPC absent",
 	);
 	const session = await evaluate(`window.pi.createSession({cwd:${JSON.stringify(cwd)}})`);
 	assert(typeof session?.sessionId === "string" && session.sessionId.length > 0);
