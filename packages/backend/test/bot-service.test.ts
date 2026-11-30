@@ -191,3 +191,36 @@ it("is wired into the composition root and nowhere a tool, plugin capability or 
 	// ... which only the host dialog (after the user answered) and the Bots service call.
 	expect(await grep(/bots\.confirm\(/)).toEqual(["bots/dispatch.ts", "services/bots.ts"]);
 });
+
+it("a save from the bot page (no project / catchUp keys yet) keeps the routine's hand-written values", async () => {
+	const { agentDir, service } = await setup();
+	const path = join(agentDir, "agents", "mine.md");
+	await writeFile(
+		path,
+		'---\nid: mine\nname: mine\ndescription: d\ntools: [read]\nschedule:\n  - {name: "nightly", task: "scan", frequency: daily, time: "07:30", enabled: true, project: "/tmp/p", catchUp: true}\n  - {name: "other", task: "x", frequency: daily, time: "09:00", enabled: true, catchUp: true}\n---\nAnswer.\n',
+	);
+	const saved = await service.save(
+		draft({
+			id: "mine",
+			name: "mine",
+			schedule: [
+				{ name: "nightly", task: "scan", frequency: "daily", time: "07:45", enabled: true },
+				{ name: "other", task: "x", frequency: "daily", time: "09:00", enabled: true, catchUp: false },
+				{ name: "new", task: "y", frequency: "daily", time: "10:00", enabled: true },
+			],
+		}),
+	);
+	expect(saved.schedule).toEqual([
+		{
+			name: "nightly",
+			task: "scan",
+			frequency: "daily",
+			time: "07:45",
+			enabled: true,
+			project: "/tmp/p",
+			catchUp: true,
+		},
+		{ name: "other", task: "x", frequency: "daily", time: "09:00", enabled: true, catchUp: false },
+		{ name: "new", task: "y", frequency: "daily", time: "10:00", enabled: true },
+	]);
+});

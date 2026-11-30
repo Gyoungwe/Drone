@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { BotRunRecord, BotSource, HandoffBrief, HandoffReviewFile } from "@drone/shared";
+import type { BotRunRecord, BotSource, HandoffBrief, HandoffReviewFile, HandoffTrigger } from "@drone/shared";
 import type { HandoffRecorder } from "../handoffs/recorder";
 import { workExtras } from "../handoffs/work-extras";
 import { createLogger } from "../log";
@@ -30,6 +30,10 @@ export interface BotRunInputContext {
 	brief?: HandoffBrief;
 	/** 派给审核 bot 时宿主核对并算好哈希的「要复核的文件」。 */
 	reviewFiles?: HandoffReviewFile[];
+	/** 宿主分派器起的工作：来源与触发编号（记进交接）。 */
+	trigger?: HandoffTrigger;
+	/** 没有项目（日常空间）：索引与交接里的项目一栏为空。 */
+	noProject?: boolean;
 }
 
 /** 派发与运行要用到的宿主 bot 能力（BotRuntime 的一部分）。 */
@@ -127,7 +131,7 @@ export class BotRunTracker {
 			source: input.agent.source,
 			...(parentSessionId ? { parentSessionId } : {}),
 			childSessionId: session.sessionId,
-			projectDir: input.cwd || null,
+			projectDir: input.noProject ? null : input.cwd || null,
 			startedAt: Date.now(),
 			status: "running",
 			...(session.sessionFile ? { sessionFile: session.sessionFile } : {}),

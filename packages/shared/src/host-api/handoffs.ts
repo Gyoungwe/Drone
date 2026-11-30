@@ -1,6 +1,7 @@
 import { type Static, Type } from "typebox";
 import { BotSourceSchema } from "./bots";
 import { defineDomain } from "./define";
+import { DispatchSourceSchema } from "./dispatch";
 
 /**
  * 交接记录（B3）：派给有编号的 bot 时写一份任务书，bot 干完用 `handoff_report` 交一份回报。
@@ -259,6 +260,16 @@ export const DELIVERY_GATE_REASONS = [
 	"signing-unavailable",
 ] as const;
 export type DeliveryGateReason = (typeof DELIVERY_GATE_REASONS)[number];
+export const HandoffTriggerSchema = Type.Object(
+	{
+		by: Type.Literal("host"),
+		source: DispatchSourceSchema,
+		triggerId: Type.String({ minLength: 1, maxLength: 400 }),
+		taskId: Type.String({ minLength: 1, maxLength: 80 }),
+	},
+	{ additionalProperties: false },
+);
+export type HandoffTrigger = Static<typeof HandoffTriggerSchema>;
 
 /** 一份交接（每次派发一份文件）。handoffId 与运行索引的 runId 相同。 */
 export const HandoffRecordSchema = Type.Object(
@@ -307,6 +318,8 @@ export const HandoffRecordSchema = Type.Object(
 		signature: Type.Optional(Type.String({ pattern: "^[0-9a-f]{64}$" })),
 		/** 读出时宿主核对签名的结果；false = 可能在 Drone 之外被改过，交付闸门不认它（界面可据此标出）。 */
 		signatureValid: Type.Optional(Type.Boolean()),
+		/** 宿主分派器起的工作（T663）：派活方是宿主（fromBotId 为 null），标明来源与触发编号。 */
+		trigger: Type.Optional(HandoffTriggerSchema),
 	},
 	{ additionalProperties: false },
 );

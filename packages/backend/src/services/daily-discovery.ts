@@ -7,6 +7,7 @@ import type {
 	ResearchConnectorHit,
 	ResearchSearchResponse,
 } from "@drone/shared";
+import { type ScheduleInterval, scheduleInterval } from "../dispatch/ticker";
 import { JsonStore } from "../json-store";
 import { createLogger } from "../log";
 
@@ -118,7 +119,7 @@ export interface DailyDiscoveryOptions {
  */
 export class DailyDiscoveryService {
 	private readonly store: JsonStore<StoredState>;
-	private timer: ReturnType<typeof setInterval> | null = null;
+	private cancelTimer: (() => void) | null = null;
 	private running: Promise<DailyDiscoveryState> | null = null;
 	/** 最近一次运行失败的原因（只在内存里，给「现在看看」按钮反馈；成功或跳过后清空） */
 	private lastError: string | null = null;
@@ -133,18 +134,16 @@ export class DailyDiscoveryService {
 		this.now = options.now ?? Date.now;
 	}
 
-	/** 启动后一分钟检查一次，之后每小时检查；满 24 小时才真正运行 */
-	start(): void {
-		if (this.timer) return;
+	/** 启动后一分钟检查一次，之后每小时检查；满 24 小时才真正运行（计时器由宿主分派服务持有） */
+	start(schedule: ScheduleInterval = scheduleInterval): void {
+		if (this.cancelTimer) return;
 		const tick = () => void this.runIfDue().catch((error) => log.warn("daily discovery failed", error));
-		setTimeout(tick, 60_000).unref?.();
-		this.timer = setInterval(tick, CHECK_INTERVAL_MS);
-		this.timer.unref?.();
+		this.cancelTimer = schedule({ firstDelayMs: 60_000, intervalMs: CHECK_INTERVAL_MS, tick });
 	}
 
 	dispose(): void {
-		if (this.timer) clearInterval(this.timer);
-		this.timer = null;
+		this.cancelTimer?.();
+		this.cancelTimer = null;
 	}
 
 	async getState(): Promise<DailyDiscoveryState> {

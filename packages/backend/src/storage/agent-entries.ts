@@ -34,6 +34,8 @@ export const AGENT_DIR_ENTRIES: readonly (readonly [string, string, string, Stor
 	["agent-decision-model", "decision-model.json", "decisions/store", "config"],
 	["agent-decision-trail", "decision-trail.json", "decisions/store", "private"],
 	["agent-bot-handoffs", "bot-handoffs", "handoffs/store", "private"],
+	["agent-bot-dispatch", "bot-dispatch.json", "dispatch/store", "private"],
+	["agent-global-channel", "channel", "dispatch/channel", "private"],
 	["agent-permissions", "permissions.json", "permissions/settings", "config"],
 	["agent-permission-audit", "permission-audit.jsonl", "permissions/audit", "private"],
 	["agent-institutional", "institutional.json", "institutional/config", "private"],

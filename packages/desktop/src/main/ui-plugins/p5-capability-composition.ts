@@ -1,9 +1,9 @@
-import {
-	type PluginRuntimeCapabilitiesOptions,
-	type PluginRuntimeCapabilitiesProvider,
-	type PluginRuntimeSource,
-	type PluginSessionCallerContext,
-	type StorageRegistry,
+import type {
+	PluginRuntimeCapabilitiesOptions,
+	PluginRuntimeCapabilitiesProvider,
+	PluginRuntimeSource,
+	PluginSessionCallerContext,
+	StorageRegistry,
 } from "@drone/backend";
 import { createP5ByteRuntimeCapabilities } from "./p5-byte-runtime-capabilities";
 import { createP5RuntimeCapabilities } from "./p5-runtime-capabilities";

@@ -6,6 +6,7 @@ import type {
 	HandoffQuery,
 	HandoffRecord,
 	HandoffReport,
+	HandoffTrigger,
 } from "@drone/shared";
 import { HANDOFF_REVIEW_LINKS_MAX } from "@drone/shared";
 import type { BotRunIndexPort } from "../bots/run-index";
@@ -39,6 +40,8 @@ export interface HandoffOpenInput {
 	brief: HandoffBrief;
 	/** 宿主为这次工作准备的附加项（结果目录、要复核的文件、独立性、工作方案）。 */
 	extras?: WorkExtras;
+	/** 宿主分派器起的工作（派活方是宿主）。 */
+	trigger?: HandoffTrigger;
 }
 
 export type SubmitOutcome =
@@ -123,6 +126,7 @@ export class HandoffRecorder implements HandoffServicePort {
 				everFlagged: false,
 				gateRefs: [],
 				...input.extras?.record,
+				...(input.trigger ? { trigger: input.trigger } : {}),
 			});
 			this.emit(record);
 			await this.linkReviews(record);

@@ -30,7 +30,7 @@ export const BotWeekdaySchema = Type.Union([
 export type BotWeekday = (typeof BOT_WEEKDAYS)[number];
 
 /**
- * 定期任务（只解析不执行；调度归 B9）。固定选项，不用 cron：
+ * 定期任务（T663 起由宿主分派器按 croner 到点触发）。固定选项，不用 cron：
  * daily = 每天 time；weekly = 每周 weekdays 的 time；hourly = 自 time 起每隔 everyHours 小时。
  */
 export const BotScheduleEntrySchema = Type.Object(
@@ -52,6 +52,10 @@ export const BotScheduleEntrySchema = Type.Object(
 			]),
 		),
 		enabled: Type.Boolean(),
+		/** 在哪个项目里做（绝对路径）；不写 = 日常空间（不属于任何项目）。 */
+		project: Type.Optional(Type.String({ minLength: 1, maxLength: 1000 })),
+		/** 错过的到点醒来后是否补最近一次（缺省不补，只记「错过了几次」）。 */
+		catchUp: Type.Optional(Type.Boolean()),
 	},
 	{ additionalProperties: false },
 );

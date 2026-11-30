@@ -25,6 +25,7 @@ import {
 	type DiscoveryAuthorization,
 	type DiscoveryServicePort,
 } from "./discovery/service";
+import { startHostDispatch } from "./dispatch/host";
 import { attachInquiryHostComposition, attachLocalExecutionRecorder } from "./inquiry-host-composition";
 import { JsonStore } from "./json-store";
 import {
@@ -486,7 +487,6 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		},
 		options.discoveryHostLoader,
 	);
-
 	const dataDesign =
 		options.computeDataDesign ??
 		createComputeDataDesignService({
@@ -647,7 +647,6 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 	const dailyDiscovery = options.dailyDiscoveryFactory
 		? options.dailyDiscoveryFactory(dailyDiscoveryOptions)
 		: new DailyDiscoveryService(dailyDiscoveryOptions);
-	if (options.dailyDiscovery !== false) dailyDiscovery.start();
 	const knowledgeMaintenanceOptions: KnowledgeMaintenanceOptions = {
 		path: join(getAgentDir(), "knowledge-maintenance.json"),
 		maintenance: createKnowledgeMaintenanceOperations(knowledgeHost, knowledgeCompatibility),
@@ -720,7 +719,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		if (boundToBackend) runtime.events.emit("drone:knowledge-deposited/v1", payload);
 	};
 	process.on("drone:knowledge-deposited/v1", forwardLegacyKnowledgeDeposited);
-	if (options.dailyDiscovery !== false) knowledgeMaintenance.start(options.defaultCwd ?? process.cwd());
+	const dispatch = startHostDispatch(sessions, runtime, options, { dailyDiscovery, knowledgeMaintenance });
 	return {
 		domainCapabilities,
 		runtime,
@@ -741,7 +740,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		zotero: sessions.zotero,
 		institutional: sessions.institutional,
 		subagents: sessions.subagents,
-		bots: new BotService(sessions.bots, sessions.models),
+		bots: new BotService(sessions.bots, sessions.models, dispatch),
 		projectTrust: sessions.projectTrust,
 		compute,
 		backgroundJobs,
