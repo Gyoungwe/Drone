@@ -6,7 +6,7 @@ function protectedPath(path: string): boolean {
 	const name = parts.at(-1) || "";
 	return (
 		parts.some((p) => [".git", ".ssh", ".gnupg", ".aws", ".azure"].includes(p)) ||
-		parts.some((p, i) => p === ".pi" && ["agent", "agent-dev"].includes(parts[i + 1] || "")) ||
+		parts.some((p, i) => p === ".pi" && ["agent", "agent-dev", "agents"].includes(parts[i + 1] || "")) ||
 		/^(?:\.env(?:\..*)?|\.npmrc|\.netrc|\.git-credentials|auth\.json|review-policy\.json|permissions\.json|workspaces\.json|trust\.json|models\.json|.*credentials.*|.*secrets?.*|\.?mcp.*\.json|id_(?:rsa|ed25519).*)$/i.test(
 			name,
 		) ||
@@ -17,7 +17,7 @@ function protectedPath(path: string): boolean {
 	);
 }
 /** Resolve existing ancestors. A dangling link is NOT treated as a missing ordinary file. */
-async function canonicalTarget(path: string): Promise<string> {
+export async function canonicalTarget(path: string): Promise<string> {
 	let cursor = resolve(path);
 	const suffix: string[] = [];
 	for (;;) {

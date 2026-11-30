@@ -1,0 +1,161 @@
+import { PROTECTED_KNOWLEDGE_AGENTS } from "@drone/shared";
+import type { PermissionRequestMeta } from "../permissions/gate";
+import type { SubagentDefinition } from "../tools/subagent/agents";
+import type { BotRunDeps } from "./run-tracker";
+
+/** 子智能体所需工具预检：缺失或要求嵌套派发时整体拒绝，不扩权。 */
+export function assertSubagentTools(available: readonly string[], required: readonly string[] = []): void {
+	const missing = required.filter(
+		(name) => !available.includes(name) || name === "subagent" || name.startsWith("subagent_"),
+	);
+	if (missing.length)
+		throw new Error(
+			`subagent-capability-mismatch: missing required tools: ${missing.join(", ")}. Select a suitable existing agent or collect data in the parent; no permissions were expanded.`,
+		);
+}
+
+/** 运行器总会交给子会话的宿主工具（提示词要求它们用）；定义的 `tools:` 不列也加上。 */
+const ALWAYS_CHILD_TOOLS = ["set_status", "contact_supervisor"] as const;
+
+/** 交给 SDK 的子会话工具白名单：剔除嵌套派发（subagent / subagent_*），再无条件补上上面两个，不重复。 */
+export function childToolAllowlist(tools: readonly string[]): string[] {
+	const allowed = tools.filter((name) => name !== "subagent" && !name.startsWith("subagent_"));
+	return [...new Set([...allowed, ...ALWAYS_CHILD_TOOLS])];
+}
+
+/** 派发拒绝的稳定原因码（错误文本以它开头）。 */
+const BOT_DISPATCH_REFUSALS = {
+	unapproved: "bot-needs-approval",
+	invalid: "bot-definition-invalid",
+	conflict: "bot-definition-conflict",
+	draft: "bot-draft",
+	main: "bot-main-not-dispatchable",
+} as const;
+
+function refusal(agent: SubagentDefinition): string | undefined {
+	const bot = agent.bot;
+	if (!bot) return undefined;
+	const codes = bot.issues.map((issue) => issue.code).join(", ");
+	if (bot.main)
+		return `${BOT_DISPATCH_REFUSALS.main}: "${agent.name}" is the main bot (the conversation itself).`;
+	if (bot.state === "draft")
+		return `${BOT_DISPATCH_REFUSALS.draft}: "${agent.name}" (${bot.id}) is a draft and cannot run yet.`;
+	if (bot.state === "invalid")
+		return `${BOT_DISPATCH_REFUSALS.invalid}: "${agent.name}" (${bot.id}) has errors: ${codes}.`;
+	if (bot.state === "conflict")
+		return `${BOT_DISPATCH_REFUSALS.conflict}: "${agent.name}" (${bot.id}) clashes with another definition: ${codes}.`;
+	return undefined;
+}
+
+/** 宿主到界面的确认通道（会话的权限审批坞）；`explicit` 让它不走任何「总是允许」捷径。 */
+export interface BotConfirmChannel {
+	confirm(title: string, message: string, meta?: PermissionRequestMeta): Promise<boolean>;
+}
+
+export interface BotConfirmDeps extends BotRunDeps {
+	gate?: BotConfirmChannel;
+}
+
+function needsConfirmation(agent: SubagentDefinition, deps: BotConfirmDeps): boolean {
+	const bot = agent.bot;
+	if (!bot || bot.approval === "builtin") return false;
+	return !deps.bots?.confirmations.has(agent.path, bot.digest);
+}
+
+/** 定义里的文本进确认窗前压成一行：换行、控制符与双向控制符能在窗里伪造「来源」等行。 */
+const oneLine = (text: string, max = 200) => {
+	const flat = text.replace(/[\p{Cc}\p{Zl}\p{Zp}\u200e\u200f\u202a-\u202e\u2066-\u2069]+/gu, " ").trim();
+	return flat.length > max ? `${flat.slice(0, max)}…` : flat;
+};
+
+function confirmationText(agent: SubagentDefinition, digest: string, extra: string | undefined) {
+	const bot = agent.bot;
+	const name = oneLine(agent.name, 80);
+	const lines = [
+		`Name: ${name}`,
+		`Source: ${agent.source === "project" ? "this project's .pi/agents" : "your user-level agents folder"}`,
+		`File: ${oneLine(agent.path ?? "(unknown)", 1000)}`,
+		`Content SHA-256: ${digest}`,
+		`Tools: ${oneLine(agent.tools.join(", "), 2000) || "(none)"}`,
+		...(bot?.confirmedBefore ? ["You confirmed this exact content before."] : []),
+		...(extra ? [extra] : []),
+		"Only confirm a bot you created or trust. Drone asks once per app start and again whenever the file changes.",
+	];
+	return {
+		title: `Run bot "${name}" from its definition file? (${digest.slice(0, 12)})`,
+		message: lines.join("\n"),
+	};
+}
+
+/**
+ * 非自带定义在本进程内第一次派发某个（路径, 摘要）时，经宿主确认通道当场问用户（不受权限模式影响；
+ * 模型与插件都答不了）。同意 → 记入本进程的已确认集合；拒绝、没有通道、没有确认集合 → bot-needs-approval。
+ * 返回这次是否真的问过用户。
+ */
+export async function confirmBotIfNeeded(
+	agent: SubagentDefinition,
+	deps: BotConfirmDeps,
+	extra?: string,
+): Promise<boolean> {
+	if (!needsConfirmation(agent, deps)) return false;
+	const digest = agent.bot?.digest;
+	const reason = `${BOT_DISPATCH_REFUSALS.unapproved}: "${agent.name}" (${agent.bot?.id}) has not been confirmed by the user in this app session`;
+	if (!digest || !agent.path || !deps.bots || !deps.gate)
+		throw new Error(`${reason}; no confirmation channel is available.`);
+	const { title, message } = confirmationText(agent, digest, extra);
+	const allowed = await deps.gate.confirm(title, message, { kind: "other", explicit: true });
+	if (!allowed) throw new Error(`${reason}; the user did not confirm it. Do not retry another way.`);
+	await deps.bots.confirm(agent.path, digest);
+	return true;
+}
+
+/**
+ * 运行器、模型派发（subagent 工具）与面板派发共用的派发前判定：工具预检、受保护身份、
+ * 定义状态（有错 / 冲突 / 草稿 / 主 bot 拒绝并给原因码），以及非自带定义的当场确认。
+ */
+export async function assertBotDispatchable(
+	agent: SubagentDefinition,
+	requiredTools: readonly string[] = [],
+	deps: BotConfirmDeps = {},
+): Promise<SubagentDefinition> {
+	assertSubagentTools(agent.tools, requiredTools);
+	if (PROTECTED_KNOWLEDGE_AGENTS.some((item) => item.name === agent.name))
+		throw new Error(
+			"Knowledge specialists use research_delegate_knowledge and its capability broker, not the generic subagent runner",
+		);
+	return assertBotReady(agent, deps);
+}
+
+/** 只查定义状态并在需要时当场确认（不查工具与受保护身份）。 */
+export async function assertBotReady(
+	agent: SubagentDefinition,
+	deps: BotConfirmDeps = {},
+	extra?: string,
+): Promise<SubagentDefinition> {
+	const reason = refusal(agent);
+	if (reason) throw new Error(reason);
+	await confirmBotIfNeeded(agent, deps, extra);
+	return agent;
+}
+
+const PROJECT_NOTE =
+	"It comes from this project's .pi/agents: its instructions will run in an isolated session. Confirming also allows this project's definition for this request.";
+
+/**
+ * 模型派发（subagent 工具）在启动任何模型前整批判定：状态不可派发的整批拒绝；需要确认的逐个当场确认
+ * （项目级定义的「本次确认」并进同一个窗）。返回这次已经问过的定义，调用方不再为它们二次询问。
+ */
+export async function confirmBotsForDispatch(
+	agents: readonly SubagentDefinition[],
+	deps: BotConfirmDeps,
+): Promise<Set<SubagentDefinition>> {
+	for (const agent of agents) {
+		const reason = refusal(agent);
+		if (reason) throw new Error(reason);
+	}
+	const asked = new Set<SubagentDefinition>();
+	for (const agent of agents)
+		if (await confirmBotIfNeeded(agent, deps, agent.source === "project" ? PROJECT_NOTE : undefined))
+			asked.add(agent);
+	return asked;
+}

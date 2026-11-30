@@ -12,6 +12,11 @@ export interface PermissionRequestMeta {
 	kind: PermissionRequestKind;
 	/** path 类越界时建议加入工作区的根目录（git 根候选） */
 	suggestDir?: string;
+	/**
+	 * 必须让用户当场看到并回答（bot 定义确认）：不走「总是允许 / 本次全放行」的捷径，
+	 * 也不被 allowRun 连带放行；没有可弹窗的界面时直接拒绝。
+	 */
+	explicit?: boolean;
 }
 
 let nextId = 0;
@@ -35,6 +40,8 @@ export class PermissionGate {
 	constructor(
 		private readonly onRequest: PermissionResponder,
 		private readonly onCanceled?: (result: PermissionResolved) => void,
+		/** 是否有界面在接收确认请求（缺省视为有）。 */
+		private readonly canAsk?: () => boolean,
 	) {}
 
 	/** 会话创建后才能确定 sessionId，创建后绑定 */
@@ -50,7 +57,8 @@ export class PermissionGate {
 		signal?: AbortSignal,
 	): Promise<boolean> {
 		if (signal?.aborted) return Promise.resolve(false);
-		if (this.runAllowed || this.alwaysAllowed.has(title)) {
+		if (meta?.explicit && this.canAsk && !this.canAsk()) return Promise.resolve(false);
+		if (!meta?.explicit && (this.runAllowed || this.alwaysAllowed.has(title))) {
 			return Promise.resolve(true);
 		}
 		const id = `perm-${this.sessionId}-${nextId++}`;
@@ -116,6 +124,7 @@ export class PermissionGate {
 			// 本次 run 内后续确认直接通过；已排队的请求一并放行（用户语义：这一趟别再问了）
 			this.runAllowed = true;
 			for (const [id, queued] of this.pending) {
+				if (queued.meta?.explicit) continue;
 				this.pending.delete(id);
 				this.titles.delete(id);
 				queued.cleanup();

@@ -194,6 +194,8 @@ export class ProjectResourceLoader {
 			modeRef?: PermissionModeRef;
 			extensionFactories?: InlineExtension[];
 			packageSources?: SessionPackageSources;
+			/** Appended after every other system prompt section (main bot role). */
+			appendSystemPrompt?: readonly string[];
 		},
 	): Promise<{
 		settingsManager: SettingsManager;
@@ -218,6 +220,9 @@ export class ProjectResourceLoader {
 				? { extensionFactoryForPath: async (path: string) => packageSources.retainPath(path) }
 				: {}),
 			...desktop,
+			...(options?.appendSystemPrompt?.length
+				? { appendSystemPromptOverride: (base: string[]) => [...base, ...(options.appendSystemPrompt ?? [])] }
+				: {}),
 			// Sandboxed proxies join the built-in list instead of replacing it, and the
 			// permission re-check stays the last tool_call handler of the session.
 			extensionFactories: placeFinalPermissionCheckLast([

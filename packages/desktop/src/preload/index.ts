@@ -2,6 +2,7 @@ import type { PluginRouteCall, PluginRouteDomain, ZoteroLocalWriteStatus, Zotero
 import {
 	AppContract,
 	BackgroundJobsContract,
+	BotsContract,
 	ComputeContract,
 	InstitutionalContract,
 	McpContract,
@@ -31,6 +32,7 @@ const { onLoginEvent: onProviderLoginEvent, ...settingsMethods } = settingsClien
 const permissionsClient = exposeContract(PermissionsContract);
 const sessionsClient = exposeContract(SessionsContract);
 const subagentsClient = exposeContract(SubagentsContract);
+const botsClient = exposeContract(BotsContract);
 const packagesClient = exposeContract(PackagesContract);
 const institutionalClient = exposeContract(InstitutionalContract);
 const memoryClient = exposeContract(MemoryContract);
@@ -62,6 +64,13 @@ const invokeApi = {
 	dispatchSubagents: invoke(subagentsClient, "dispatch"),
 	abortSubagentRun: invoke(subagentsClient, "abort"),
 	listSubagentRuns: invoke(subagentsClient, "runs"),
+	listBots: botsClient.list,
+	getBot: botsClient.get,
+	saveBot: botsClient.save,
+	copyBuiltinBot: botsClient.copyBuiltin,
+	deleteBot: botsClient.remove,
+	approveBot: botsClient.approve,
+	listBotRuns: botsClient.runs,
 	...packagesClient,
 	getInstitutionalStatus: invoke(institutionalClient, "getStatus"),
 	saveInstitutionalConfig: invoke(institutionalClient, "saveConfig"),

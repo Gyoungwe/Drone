@@ -26,6 +26,7 @@ import type { DesktopRuntimeBridge } from "../ui-plugins/runtime-bridge";
 import { onUpdateState } from "../updater";
 import { registerAppIpc } from "./app";
 import { registerBackgroundJobsIpc } from "./background-jobs";
+import { registerBotsIpc } from "./bots";
 import { registerComputeIpc } from "./compute";
 import { registerInstitutionalIpc } from "./institutional";
 import { registerKnowledgeIpc } from "./knowledge";
@@ -126,6 +127,7 @@ export function registerIpc(
 	registerMcpIpc(backendServices);
 	registerPermissionSettingsIpc(backendServices);
 	registerSubagentsIpc(backendServices);
+	registerBotsIpc(backendServices);
 	registerKnowledgeIpc(backendServices);
 	registerComputeIpc(backendServices, sendToRenderer);
 	registerPackageMutationIpc(backendServices, uiPluginsManager, runtime, bootLoaders, askPolicies);

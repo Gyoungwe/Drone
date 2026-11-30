@@ -28,11 +28,12 @@ export class SubagentService implements SubagentServicePort {
 	constructor(
 		private readonly panel: SubagentPanelService,
 		private readonly defaultCwd?: string,
+		private readonly discover: typeof discoverAgents = discoverAgents,
 	) {}
 
 	/** User-visible agents for the settings picker (project agents stay hidden). */
 	async listAvailable(): Promise<SubagentInfo[]> {
-		const agents = await discoverAgents(this.defaultCwd ?? process.cwd(), { projectTrusted: false });
+		const agents = await this.discover(this.defaultCwd ?? process.cwd(), { projectTrusted: false });
 		return agents
 			.filter((agent) => agent.source !== "project")
 			.map(({ name, description, source }) => ({

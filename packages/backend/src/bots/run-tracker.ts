@@ -1,0 +1,136 @@
+import { randomUUID } from "node:crypto";
+import type { BotRunRecord, BotSource } from "@drone/shared";
+import { createLogger } from "../log";
+import type { SubagentDefinition } from "../tools/subagent/agents";
+import { type BotRunIndexPort, recordQuietly } from "./run-index";
+
+const log = createLogger("bot-runs");
+
+/** 子会话文件里那条身份记录（模型不可见的 custom entry），让历史子会话自身可解释。 */
+export const BOT_IDENTITY_CUSTOM_TYPE = "drone-bot-identity";
+
+export interface BotIdentity {
+	botId: string;
+	/** 运行当时的名字（之后改名不影响 id）。 */
+	name: string;
+	source: BotSource;
+	role: "main" | "child";
+	runId?: string;
+	definitionPath?: string;
+}
+
+/** 运行器额外接受的输入：面板派发只为索引记下父会话（不写父会话 harness 追踪）。 */
+export interface BotRunInputContext {
+	indexParentSessionId?: string;
+}
+
+/** 派发与运行要用到的宿主 bot 能力（BotRuntime 的一部分）。 */
+export interface BotDispatchHost {
+	readonly runs: BotRunTracker;
+	readonly confirmations: { has(path: string | undefined, digest: string | undefined): boolean };
+	confirm(path: string, digest: string): Promise<void>;
+	protectedDirs(): string[];
+}
+
+/**
+ * 运行器额外接受的依赖：缺省时不记索引，也没有地方记录确认（需要确认的定义一律拒绝；
+ * 宿主进程内构造、不带 bot 身份的定义不受影响）。
+ */
+export interface BotRunDeps {
+	bots?: BotDispatchHost;
+}
+
+interface ChildSessionLike {
+	sessionId: string;
+	sessionFile?: string;
+	sessionManager: { appendCustomEntry(customType: string, data?: unknown): unknown };
+}
+
+interface RunOutcome {
+	exitCode: number;
+	error?: string;
+	artifactPaths: { jsonlPath?: string };
+}
+
+export interface BotRunHandle {
+	finish(result: RunOutcome, aborted: boolean): Promise<void>;
+}
+
+/**
+ * 运行身份与索引：每次运行（仍然新起会话、跑完销毁）在子会话里落一条身份记录、在跨会话索引里记一条，
+ * 并在运行期间把子会话 id 映射到 bot 身份。写入失败只记日志。
+ */
+export class BotRunTracker {
+	private readonly live = new Map<string, BotIdentity>();
+	private readonly working = new Map<string, number>();
+
+	constructor(readonly index: () => BotRunIndexPort) {}
+
+	async start(
+		input: { agent: SubagentDefinition; cwd: string; parentSessionId?: string } & BotRunInputContext,
+		session: ChildSessionLike,
+	): Promise<BotRunHandle | undefined> {
+		const bot = input.agent.bot;
+		if (!bot) return undefined;
+		const runId = randomUUID();
+		const identity: BotIdentity = {
+			botId: bot.id,
+			name: input.agent.name,
+			source: input.agent.source,
+			role: "child",
+			runId,
+			...(input.agent.path ? { definitionPath: input.agent.path } : {}),
+		};
+		try {
+			session.sessionManager.appendCustomEntry(BOT_IDENTITY_CUSTOM_TYPE, {
+				v: 1,
+				...identity,
+				digest: bot.digest,
+			});
+		} catch (error) {
+			log.warn("bot identity entry not persisted", session.sessionId, { error: String(error) });
+		}
+		this.live.set(session.sessionId, identity);
+		this.working.set(bot.id, (this.working.get(bot.id) ?? 0) + 1);
+		const parentSessionId = input.parentSessionId ?? input.indexParentSessionId;
+		const record: BotRunRecord = {
+			runId,
+			botId: bot.id,
+			botName: input.agent.name,
+			source: input.agent.source,
+			...(parentSessionId ? { parentSessionId } : {}),
+			childSessionId: session.sessionId,
+			projectDir: input.cwd || null,
+			startedAt: Date.now(),
+			status: "running",
+			...(session.sessionFile ? { sessionFile: session.sessionFile } : {}),
+		};
+		await recordQuietly("begin", () => this.index().begin(record));
+		return { finish: (result, aborted) => this.finish(session.sessionId, record, result, aborted) };
+	}
+
+	private async finish(sessionId: string, record: BotRunRecord, result: RunOutcome, aborted: boolean) {
+		this.live.delete(sessionId);
+		const count = (this.working.get(record.botId) ?? 1) - 1;
+		if (count > 0) this.working.set(record.botId, count);
+		else this.working.delete(record.botId);
+		const status = aborted ? "aborted" : result.exitCode === 0 && !result.error ? "done" : "error";
+		await recordQuietly("finish", () =>
+			this.index().finish(record.runId, {
+				status,
+				endedAt: Date.now(),
+				...(result.error ? { error: result.error.slice(0, 2000) } : {}),
+				...(result.artifactPaths.jsonlPath ? { sessionFile: result.artifactPaths.jsonlPath } : {}),
+			}),
+		);
+	}
+
+	/** 运行中的子会话 → bot 身份。 */
+	liveIdentity(sessionId: string): BotIdentity | undefined {
+		return this.live.get(sessionId);
+	}
+
+	isWorking(botId: string): boolean {
+		return (this.working.get(botId) ?? 0) > 0;
+	}
+}

@@ -73,6 +73,8 @@ export interface SessionHost {
 	readonly loginHandlers: Set<(payload: LoginEventPayload) => void>;
 	readonly mcpHandlers: Set<(cwd: string, status: McpStatus) => void>;
 	readonly liveSubagents: Map<string, LiveSubagentControl>;
+	/** Bot catalog, main bot, run index and session → bot identity. */
+	readonly bots: import("../bots/runtime").BotRuntime;
 	mcp: McpService;
 	permissions: PermissionSettingsService;
 	approvals: ApprovalService;

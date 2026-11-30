@@ -5,6 +5,7 @@ import type {
 	CreateAgentSessionOptions,
 	CreateAgentSessionResult,
 } from "@earendil-works/pi-coding-agent";
+import { type MainBotSource, mainBotModel, mainBotPrompt } from "../bots/main-bot";
 import { CapabilityResourceLoader, SkillVisibility } from "../capabilities/resource-loader";
 import { CapabilityRuntime } from "../capabilities/runtime";
 import { createLogger } from "../log";
@@ -56,6 +57,7 @@ export interface SessionConstructionHost {
 	readonly storage: Pick<StorageRegistry, "registerDiscoveredRoot">;
 	readonly projectLoader: ProjectResourceLoader;
 	readonly packageVersions: SessionPackageVersions;
+	readonly bots?: MainBotSource;
 	getModelRuntime(): Promise<ModelRuntime>;
 	sessionExtensionDependencies(): SessionExtensionDependencies;
 	registerAskGate(sessionId: string, gate: AskGate): void;
@@ -71,8 +73,7 @@ export class SessionConstructionService {
 	async createSession(options: CreateSessionOptions): Promise<SessionMeta> {
 		const runtime = await this.host.getModelRuntime();
 		const cwd = options.cwd || this.host.options.defaultCwd || process.cwd();
-		const model =
-			options.provider && options.modelId ? runtime.getModel(options.provider, options.modelId) : undefined;
+		const model = await mainBotModel(this.host.bots, runtime, options);
 		return this.host.packageVersions.withSelection(async () => {
 			const session = await this.construct(cwd, false, (shared) =>
 				this.host.sessionEngine.create(
@@ -156,6 +157,7 @@ export class SessionConstructionService {
 			const { settingsManager, resourceLoader: baseLoader } = await this.host.projectLoader.load(cwd, {
 				...prepared,
 				packageSources,
+				appendSystemPrompt: readOnly ? [] : await mainBotPrompt(this.host.bots),
 			});
 			const packageVersions = capturedPackageVersions(baseLoader, agentDir);
 			packageSources.retainSkills(baseLoader);

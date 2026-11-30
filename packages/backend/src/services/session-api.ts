@@ -52,6 +52,8 @@ export class SessionServiceApi extends SessionSettingsApi {
 	private inquiryRerunPort?: InquiryRerunPort;
 	readonly hostEvents = new HostEventBridge();
 	async init(): Promise<void> {
+		// Runs left `running` by the previous process are marked interrupted (kept, not deleted).
+		await this.host.bots.recoverInterruptedRuns();
 		await this.host.knowledge.connect();
 		await this.host.getModelRuntime();
 	}
