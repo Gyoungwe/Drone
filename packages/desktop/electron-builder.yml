@@ -44,6 +44,10 @@ extraResources:
   # 内置协作 skill（channel-pickup/design-handoff）：additionalSkillPaths 扫描，与 UI 插件目录分列
   - from: "resources/skills"
     to: "skills"
+  # Bundled bot definitions (read-only): main reads them via process.resourcesPath/bots; upgrades replace
+  # them, and a user-level definition with the same id overrides one until the user deletes it.
+  - from: "resources/bots"
+    to: "bots"
   # Reviewed built-in research sources. Each pack is pinned and receipt-verified before packaging.
   - from: "resources/research-skills/nature"
     to: "research-skills/nature"
