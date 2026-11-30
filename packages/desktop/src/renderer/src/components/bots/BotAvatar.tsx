@@ -5,8 +5,8 @@ import { BOT_AVATAR_KINDS, type BotAvatarKind, INSECT_ART, INSECT_BACKGROUND } f
 
 /** 状态外圈：正在工作（蓝色呼吸）/ 在等你（琥珀）/ 没做成（红）。状态不画进图里。 */
 export type BotRing = "none" | "working" | "waiting" | "failed";
-/** 定稿尺寸：名册 40、详情抬头 54、职责卡 132、自选预览 168。 */
-export type BotAvatarSize = 40 | 54 | 132 | 168;
+/** 定稿尺寸：记忆页作者 24、名册 40、详情抬头 54、职责卡 132、自选预览 168。 */
+export type BotAvatarSize = 24 | 40 | 54 | 132 | 168;
 
 /** 定义里的 `avatar` 取值 → 形象；缺省或不认识时按名字稳定地取五种之一（scout 等）。 */
 export function resolveBotAvatar(avatar: string | undefined, name: string): BotAvatarKind {

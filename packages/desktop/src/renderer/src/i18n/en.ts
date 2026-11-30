@@ -5,7 +5,9 @@ import { enError } from "./sections/error.en";
 import { enExamples } from "./sections/examples.en";
 import { enFirstRun } from "./sections/first-run.en";
 import { enFlow } from "./sections/flow.en";
+import { enHandoffs } from "./sections/handoffs.en";
 import { enHome } from "./sections/home.en";
+import { enMemoryPage } from "./sections/memory-page.en";
 import { enMessage } from "./sections/message.en";
 import { enPanel } from "./sections/panel.en";
 import { enResource } from "./sections/resource.en";
@@ -106,6 +108,8 @@ export const en: Messages = {
 	},
 	workbench: enWorkbench,
 	bots: enBots,
+	handoffs: enHandoffs,
+	memoryPage: enMemoryPage,
 
 	skillsConnections: enSkillsConnections,
 	researchBrowser: {

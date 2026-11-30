@@ -5,7 +5,9 @@ import { zhError } from "./sections/error.zh";
 import { zhExamples } from "./sections/examples.zh";
 import { zhFirstRun } from "./sections/first-run.zh";
 import { zhFlow } from "./sections/flow.zh";
+import { zhHandoffs } from "./sections/handoffs.zh";
 import { zhHome } from "./sections/home.zh";
+import { zhMemoryPage } from "./sections/memory-page.zh";
 import { zhMessage } from "./sections/message.zh";
 import { zhPanel } from "./sections/panel.zh";
 import { zhResource } from "./sections/resource.zh";
@@ -100,6 +102,8 @@ export const zh = {
 	},
 	workbench: zhWorkbench,
 	bots: zhBots,
+	handoffs: zhHandoffs,
+	memoryPage: zhMemoryPage,
 
 	skillsConnections: zhSkillsConnections,
 	researchBrowser: {

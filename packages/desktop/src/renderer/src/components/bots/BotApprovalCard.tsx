@@ -2,7 +2,7 @@ import type { BotDetail } from "@drone/shared";
 import { useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
-import type { BotRow } from "../../stores/bots";
+import { type BotRow, useBotsStore } from "../../stores/bots";
 import { Button } from "../ui/Button";
 import { BotPromptPreview } from "./BotPromptPreview";
 import { botErrorText, parseBotError } from "./bot-errors";
@@ -25,6 +25,12 @@ export function BotApprovalCard({
 	const [error, setError] = useState<string | null>(null);
 	const digest = row.bot.digest;
 	const stale = !digest || detail.digest !== digest;
+	// 同编号 = 同一个记忆作者：覆盖自带的，或项目里的与全局名册里的同编号
+	const sharedWith = useBotsStore((s) =>
+		row.bot.overridesBuiltin
+			? row.bot.name
+			: s.rows.find((other) => other.key !== row.key && other.bot.id === row.bot.id)?.bot.name,
+	);
 
 	const confirm = async () => {
 		if (!digest) return;
@@ -52,6 +58,11 @@ export function BotApprovalCard({
 				<p className="mt-1 text-[11px] text-ink-faint">{t("bots.approve.confirmedBefore")}</p>
 			)}
 			<BotPromptPreview text={detail.prompt} warning={t("bots.approve.warning")} />
+			{sharedWith && (
+				<p className="mt-2 text-[12px] text-warn" role="note">
+					{t("bots.approve.sharedId", { name: sharedWith })}
+				</p>
+			)}
 			<p className="mt-2 text-[11px] text-ink-dim">{t("bots.approve.session")}</p>
 			{(stale || error) && (
 				<p className="mt-2 rounded-lg bg-err/10 px-2 py-2 text-[12px] text-err" role="alert">

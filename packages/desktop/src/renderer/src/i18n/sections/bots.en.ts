@@ -118,6 +118,8 @@ export const enBots: typeof zhBots = {
 		reload: "Review again",
 		confirmedBefore: "You confirmed this same content before.",
 		done: "Confirmed (while Drone stays open)",
+		sharedId:
+			"It uses the same number as the existing bot “{name}”, so it will take over that bot's memory rights: it can change and delete notes that bot kept.",
 	},
 	preview: {
 		title: "Role description text",
