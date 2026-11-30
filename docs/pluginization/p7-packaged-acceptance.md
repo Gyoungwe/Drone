@@ -72,3 +72,19 @@ A1b：目录面板经负责人许可用前台接管处理（前往文件夹 → 
 - 产品层面的发现：宿主安装 `@gyoungwe/*` 只能匿名访问 GitHub Releases（每小时 60 次，按出口共享）。上一轮实测一次启动加一次安装最多约 29 次，共享出口下用户可能长时间装不上自家插件。Orca 拒发后台 Cmd+Q 时，改发一次 SIGTERM，回执里注明。
 - 已知、未修的现象：装过包后退出时关闭插件文件监视较慢（A1b 约 4 s、A1c 首次 11.3 s；评审复跑 A2 时有一次 14.3 s），都是一次请求即退出；目录面板开着时退出请求会等面板关闭（本轮面板都在退出前答完，没有复测）；A2 每次退出在 `will-quit` 前还会再记一条 `Plugin runtime window cleanup failed`。
 - [执行计划](native-plugin-implementation-plan.md)保留的四项外部验收（含其他平台真实桌面）不在本轮范围。
+
+## 插件版本更新（T654，2026-11-30，未重跑）
+
+以上全部结果取自 Candidate `154e5fbd` 与当时的插件 Release：随包预设 `research-suite@0.4.0`，A1b 装到 `pi-knowledge@0.3.1`，A3b 为 `pi-research` 0.4.1 ↔ 0.4.0。上文不随本节改动。
+
+自 T654 起，`scripts/check-p7-packaged-acceptance.mjs` 里钉的版本改为插件仓 `fcd83841`（plugin-api 3.0.0）的新 Release：
+
+| 包 | 旧 | 新 | 新资产 SHA-256 |
+| --- | --- | --- | --- |
+| `@gyoungwe/research-suite`（随包预设，tag `research-suite-v0.5.0`） | 0.4.0 | 0.5.0 | `cfa2f24def680792937ebcb7d0e685df7ec8aa53155392f83f101be943bfcf7a` |
+| `@gyoungwe/pi-knowledge`（A1b 装最高正式版；脚本只改注释） | 0.3.1 | 0.4.0 | `eab12de963d8f2d971eb92eaac69ed08dea125a71882db70dcaf9880fb34539b` |
+
+- pi-knowledge 0.4.0 与 0.3.1 的 `src/core/config.ts`（`binding.json` 读写与校验）blob 相同，界面仍只显示 `bindingEditingUnavailable`，所以 A1b 按插件格式写 `binding.json` 的做法不变。
+- `pi-research` 未重发，A3b 的 0.4.1 ↔ 0.4.0 不变。
+- 脚本运行时从 `--releases` 目录读取 tarball 并现算 SHA-256，没有写死哈希；下次验收前须先按上表核对放入的资产。
+- **尚未**在主干构建的安装包上用新版本重跑本验收，上表新版本没有任何 PASS 证据。

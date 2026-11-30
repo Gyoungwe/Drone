@@ -119,7 +119,7 @@ async function withSheets(app, label, call, decide = () => "允许") {
 }
 const install = (app, name, decide) => withSheets(app, name, app.api("installPackage", name), decide);
 
-/** The plugin's own binding.json shape (0.3.1 has no binding editor): the activation's state grant points at its file grant. */
+/** The plugin's own binding.json shape (0.4.0 has no binding editor): the activation's state grant points at its file grant. */
 async function bindIsolatedVault(dialogs) {
 	const grant = (label) => dialogs.filter((d) => d.panel?.includes(label)).at(-1)?.dir;
 	const vault = await realpath(grant("文本"));
@@ -196,13 +196,13 @@ async function a1b() {
 	await registry.close();
 }
 
-/** Copy a bundle and stage the verified research-suite@0.4.0 preset beside (not inside) its asar. */
+/** Copy a bundle and stage the verified research-suite@0.5.0 preset beside (not inside) its asar. */
 async function presetBundle(source, bundle) {
-	const tarball = release("research-suite-v0.4.0", "gyoungwe-research-suite-0.4.0.tgz");
+	const tarball = release("research-suite-v0.5.0", "gyoungwe-research-suite-0.5.0.tgz");
 	const manifest = join(options.work, "preset-manifest.json");
 	const sha256 = await h.sha256(tarball);
-	const packages = [{ name: "@gyoungwe/research-suite", version: "0.4.0", tarball, sha256 }];
-	await h.writeJson(manifest, { presetId: "research-suite", presetVersion: "0.4.0", packages });
+	const packages = [{ name: "@gyoungwe/research-suite", version: "0.5.0", tarball, sha256 }];
+	await h.writeJson(manifest, { presetId: "research-suite", presetVersion: "0.5.0", packages });
 	await access(bundle).catch(() => cp(source, bundle, { recursive: true, verbatimSymlinks: true }));
 	execFileSync("node", [
 		"scripts/stage-preset.mjs",
