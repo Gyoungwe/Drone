@@ -5,8 +5,6 @@ import type {
 	ComputeHost,
 	ComputeSshConfigHost,
 	DroneRuntime,
-	MemoryListItem,
-	MemoryProjectStatus,
 	ResearchProjectStoragePort,
 	ResearchWriteAdapterRegistryPort,
 } from "@drone/shared";
@@ -42,11 +40,9 @@ import {
 	unavailableKnowledgeCompatibility,
 } from "./knowledge/ui";
 import type { McpServicePort } from "./mcp/service";
-import { promoteObservation, promoteToKnowledge } from "./memory/promote";
 import { MemoryStore } from "./memory/store";
 import { DomainCapabilityRegistry, type DomainCapabilityRegistryPort } from "./plugins/domain-capabilities";
 import { walkProjectFiles } from "./project/files";
-import { writeMemory } from "./project/project-memory";
 import { canonicalProjectId } from "./project-id";
 import type { ResearchHostLoader } from "./research-host";
 import { createDroneRuntime } from "./runtime";
@@ -60,6 +56,7 @@ import {
 	AnalysisTaskController,
 } from "./services/analysis-task-controller";
 import type { ApprovalService } from "./services/approvals";
+import { BotService, type BotServicePort } from "./services/bots";
 import { type ComputeExecutor, ComputeService, type ComputeServicePort } from "./services/compute";
 import {
 	type ComputeHostAdapter,
@@ -86,6 +83,7 @@ import {
 	KnowledgeMaintenanceService,
 } from "./services/knowledge-maintenance";
 import type { KnowledgeSessionServicePort } from "./services/knowledge-session";
+import { createMemoryServicePort, type MemoryServicePort } from "./services/memory-port";
 import {
 	type BackgroundJobsServicePort,
 	createBackgroundJobsService,
@@ -123,17 +121,8 @@ import type { SettingsServicePort } from "./settings/settings";
 import type { SshHostEntry } from "./tools/ssh";
 import { applyStoredZoteroLocalKey } from "./zotero/local-write";
 
+export type { MemoryServicePort } from "./services/memory-port";
 export type { SessionServicePort } from "./session-service-port";
-
-export interface MemoryServicePort {
-	getStatus(cwd: string): MemoryProjectStatus;
-	setEnabled(cwd: string, enabled: boolean): MemoryProjectStatus;
-	clear(cwd: string): MemoryProjectStatus;
-	list(cwd: string): MemoryListItem[];
-	remove(cwd: string, id: number): MemoryProjectStatus;
-	promote(cwd: string, id: number): MemoryProjectStatus;
-	promoteToKnowledge(cwd: string, id: number): Promise<{ path: string }>;
-}
 
 export interface BackendServices {
 	/** Read-only domain availability view; providers can move to optional plugins without new IPC. */
@@ -174,6 +163,8 @@ export interface BackendServices {
 	institutional: InstitutionalServicePort;
 	/** Session-scoped subagent panel and settings discovery boundary. */
 	subagents: SubagentServicePort;
+	/** Bot roster, definitions, confirmation and run index (renderer Bots page only). */
+	bots: BotServicePort;
 	/** Project trust store and interactive trust gate. */
 	projectTrust: ProjectTrustService;
 	/** Long-running remote compute jobs, persisted independently from sessions. */
@@ -751,31 +742,11 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		zotero: sessions.zotero,
 		institutional: sessions.institutional,
 		subagents: sessions.subagents,
+		bots: new BotService(sessions.bots, sessions.models),
 		projectTrust: sessions.projectTrust,
 		compute,
 		backgroundJobs,
-		memory: {
-			getStatus: (cwd) => memory.status(canonicalProjectId(cwd)),
-			setEnabled: (cwd, enabled) => {
-				memory.setEnabled(canonicalProjectId(cwd), enabled);
-				return memory.status(canonicalProjectId(cwd));
-			},
-			clear: (cwd) => {
-				memory.clear(canonicalProjectId(cwd));
-				return memory.status(canonicalProjectId(cwd));
-			},
-			list: (cwd) => memory.list(canonicalProjectId(cwd)),
-			remove: (cwd, id) => {
-				memory.remove(canonicalProjectId(cwd), id);
-				return memory.status(canonicalProjectId(cwd));
-			},
-			promote: (cwd, id) => {
-				promoteObservation(memory, cwd, canonicalProjectId(cwd), id, writeMemory);
-				return memory.status(canonicalProjectId(cwd));
-			},
-			promoteToKnowledge: (cwd, id) =>
-				promoteToKnowledge(memory, sessions.knowledge, cwd, canonicalProjectId(cwd), id),
-		},
+		memory: createMemoryServicePort(memory, sessions.knowledge),
 		computeAdapter,
 		research,
 		researchWrites,
