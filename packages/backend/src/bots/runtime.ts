@@ -1,4 +1,8 @@
+import { resolve } from "node:path";
+import { HandoffRecorder } from "../handoffs/recorder";
+import { HandoffStore } from "../handoffs/store";
 import { createLogger } from "../log";
+import { loadWorkspaces } from "../project/workspace-store";
 import { getAgentDir } from "../session-engine/sdk";
 import {
 	type DiscoverAgentsOptions,
@@ -20,6 +24,8 @@ export interface BotRuntimeOptions {
 	isPrimarySession?: (sessionId: string) => boolean;
 	agentDir?: () => string;
 	runIndex?: (agentDir: string) => BotRunIndexPort;
+	/** 运行索引保留的条数（缺省 2 万；测试用小值验证淘汰）。 */
+	maxRuns?: number;
 }
 
 /**
@@ -30,10 +36,21 @@ export class BotRuntime {
 	readonly runs: BotRunTracker;
 	/** 本进程内用户确认过的（路径, 摘要）；只在内存里，重启即清空。 */
 	readonly confirmations = new BotConfirmations();
+	/** 交接记录（任务书与回报）：派发、回报、代记、查询都经它。 */
+	readonly handoffs: HandoffRecorder;
 	private readonly indexes = new Map<string, BotRunIndexPort>();
+	private readonly handoffStores = new Map<string, HandoffStore>();
 
 	constructor(private readonly options: BotRuntimeOptions = {}) {
-		this.runs = new BotRunTracker(() => this.index());
+		this.handoffs = new HandoffRecorder(
+			() => this.handoffStore(),
+			() => this.index(),
+			async (parentSessionId) =>
+				parentSessionId ? ((await this.identityForSession(parentSessionId))?.botId ?? null) : null,
+			// 已授权的根目录：权限层路径边界用的同一份 workspaces.json（项目根 → 额外根）。
+			(cwd) => loadWorkspaces(this.agentDir()).projects[resolve(cwd)]?.roots ?? [],
+		);
+		this.runs = new BotRunTracker(() => this.index(), this.handoffs);
 	}
 
 	agentDir(): string {
@@ -61,10 +78,30 @@ export class BotRuntime {
 		const agentDir = this.agentDir();
 		let index = this.indexes.get(agentDir);
 		if (!index) {
-			index = this.options.runIndex?.(agentDir) ?? new BotRunIndex(agentDir);
+			index =
+				this.options.runIndex?.(agentDir) ??
+				new BotRunIndex(agentDir, {
+					maxRuns: this.options.maxRuns,
+					// 运行索引淘汰的记录：交接按保留策略一起删（被闸门引用过的留下）。
+					onEvict: async (runs) => {
+						const ids = runs.flatMap((run) => (run.handoffId ? [run.handoffId] : []));
+						if (ids.length) await this.handoffStore().retire(ids);
+					},
+				});
 			this.indexes.set(agentDir, index);
 		}
 		return index;
+	}
+
+	/** 交接存储（按当前 agentDir 惰性创建）。 */
+	handoffStore(): HandoffStore {
+		const agentDir = this.agentDir();
+		let store = this.handoffStores.get(agentDir);
+		if (!store) {
+			store = new HandoffStore(agentDir);
+			this.handoffStores.set(agentDir, store);
+		}
+		return store;
 	}
 
 	/** 给 subagent 工具、面板与设置页用的发现（自带 bot 随包目录注入）。 */
@@ -105,9 +142,14 @@ export class BotRuntime {
 		}
 	}
 
-	/** 启动时把上次进程留下的 running 记录标成 interrupted（不删）。 */
-	recoverInterruptedRuns(): Promise<number> {
-		return this.index().markInterrupted();
+	/**
+	 * 启动时把上次进程留下的 running 记录标成 interrupted（不删），再给已中断 / 失败而交接没有回报的
+	 * 补写宿主的「卡住了」。返回标成 interrupted 的条数。
+	 */
+	async recoverInterruptedRuns(): Promise<number> {
+		const marked = await this.index().markInterrupted();
+		await this.handoffs.repair();
+		return marked;
 	}
 
 	/**

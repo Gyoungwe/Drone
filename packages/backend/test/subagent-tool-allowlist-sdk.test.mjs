@@ -179,14 +179,16 @@ it("(b) always gives set_status and contact_supervisor, even when the definition
 	]);
 }, 60_000);
 
-it("(c) adds the two host tools once and still strips nested dispatch", () => {
+// T660: handoff_report joined the always-given names; only numbered bots' children define it.
+it("(c) adds the host tools once and still strips nested dispatch", () => {
 	expect(childToolAllowlist(["read", "webfetch"])).toEqual([
 		"read",
 		"webfetch",
 		"set_status",
 		"contact_supervisor",
+		"handoff_report",
 	]);
 	expect(
 		childToolAllowlist(["contact_supervisor", "read", "set_status", "subagent", "subagent_status"]),
-	).toEqual(["contact_supervisor", "read", "set_status"]);
+	).toEqual(["contact_supervisor", "read", "set_status", "handoff_report"]);
 });

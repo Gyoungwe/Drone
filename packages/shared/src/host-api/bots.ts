@@ -200,6 +200,8 @@ export const BotRunRecordSchema = Type.Object(
 		status: BotRunStatusSchema,
 		sessionFile: Type.Optional(Type.String({ minLength: 1 })),
 		error: Type.Optional(Type.String()),
+		/** 这次运行的交接（任务书与回报）编号；没有任务书的运行没有（旧记录也没有）。 */
+		handoffId: Type.Optional(Type.String({ minLength: 1 })),
 	},
 	{ additionalProperties: false },
 );

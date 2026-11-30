@@ -17,6 +17,7 @@ import { type BotEntry, loadBundledBots, userBotsDir } from "../bots/catalog";
 import { serializeDefinition, writeDefinitionFile } from "../bots/definition-file";
 import { BOT_ID_PATTERN, definitionDigest, generateBotId } from "../bots/identity";
 import type { BotRuntime } from "../bots/runtime";
+import type { HandoffServicePort } from "../handoffs/recorder";
 import type { ModelSettingsServicePort } from "../settings/models";
 
 /** 渲染端 Bot 页的宿主边界（只经主进程 IPC 到达；没有任何模型工具或插件能力指向它）。 */
@@ -28,6 +29,8 @@ export interface BotServicePort {
 	remove(id: string): Promise<boolean>;
 	approve(input: BotApproveInput): Promise<BotSummary>;
 	runs(query: BotRunQuery): Promise<BotRunPage>;
+	/** 交接记录（任务书与回报）：按运行 id 取、分页列出、标记闸门引用、变化订阅。 */
+	readonly handoffs: HandoffServicePort;
 }
 
 type ModelOverrides = Pick<
@@ -36,10 +39,14 @@ type ModelOverrides = Pick<
 >;
 
 export class BotService implements BotServicePort {
+	readonly handoffs: HandoffServicePort;
+
 	constructor(
 		private readonly bots: BotRuntime,
 		private readonly models: ModelOverrides,
-	) {}
+	) {
+		this.handoffs = bots.handoffs;
+	}
 
 	async list(scope: BotScope): Promise<BotSummary[]> {
 		return (await this.bots.catalog(scope.cwd, !!scope.cwd)).map((entry) => this.summary(entry));

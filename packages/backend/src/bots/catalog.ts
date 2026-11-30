@@ -95,6 +95,7 @@ function entryFromFile(file: DefinitionFile, source: BotSource, context: EntryCo
 		path: file.path,
 		bot: {
 			id: botId,
+			...(id ? {} : { idDerived: true as const }),
 			...(memory ? { memory } : {}),
 			...(schedule ? { schedule } : {}),
 			...(playbooks ? { playbooks } : {}),

@@ -1,0 +1,249 @@
+import type {
+	BotRunRecord,
+	HandoffBrief,
+	HandoffHostReason,
+	HandoffPage,
+	HandoffQuery,
+	HandoffRecord,
+	HandoffReport,
+} from "@drone/shared";
+import type { BotRunIndexPort } from "../bots/run-index";
+import { createLogger } from "../log";
+import { type EvaluatedReport, evaluateReport, type ReportInput } from "./evidence";
+import { appendReport } from "./history";
+import type { HandoffStore } from "./store";
+
+const log = createLogger("handoffs");
+
+/** 渲染端经 IPC 用的交接查询面（只读）；标记闸门引用只在后端经 HandoffRecorder 做。 */
+export interface HandoffServicePort {
+	get(runId: string): Promise<HandoffRecord | null>;
+	list(query: HandoffQuery): Promise<HandoffPage>;
+	onChanged(listener: (record: HandoffRecord) => void): () => void;
+}
+
+/** 交付闸门引用一份交接（后端内部；B4 闸门调用）。 */
+export interface HandoffGateMark {
+	runId: string;
+	ref: string;
+}
+
+export interface HandoffOpenInput {
+	agent: { name: string };
+	task: string;
+	/** 子会话的工作目录：文件类依据的相对路径按它解析。 */
+	cwd: string;
+	brief: HandoffBrief;
+}
+
+export type SubmitOutcome =
+	| { stored: true; record: HandoffRecord; evaluated: EvaluatedReport }
+	| { stored: false; evaluated: EvaluatedReport };
+
+/** 宿主代记的摘要（不是 bot 的结论；界面按 hostReason 出文案）。 */
+const HOST_SUMMARY: Record<HandoffHostReason, string> = {
+	"no-report": "The bot finished without submitting a handoff report.",
+	"run-interrupted": "The run was interrupted before a handoff report was submitted.",
+	"run-failed": "The run failed before a handoff report was submitted.",
+	"run-aborted": "The run was stopped before a handoff report was submitted.",
+};
+
+const REPAIRABLE: Partial<Record<BotRunRecord["status"], HandoffHostReason>> = {
+	interrupted: "run-interrupted",
+	error: "run-failed",
+	aborted: "run-aborted",
+};
+
+function hostReport(reason: HandoffHostReason, now: number): HandoffReport {
+	return {
+		verdict: "blocked",
+		author: "host",
+		hostReason: reason,
+		summary: HOST_SUMMARY[reason],
+		evidence: [],
+		findings: [],
+		questions: [],
+		droppedFindings: 0,
+		dropped: [],
+		submissions: 0,
+		submittedAt: now,
+	};
+}
+
+interface LiveHandoff {
+	cwd: string;
+	/** 已授权的根目录（权限层 workspaces.json 里这个项目的额外根）：文件类依据也可以落在这里。 */
+	roots: string[];
+	reported: boolean;
+}
+
+/**
+ * 交接的宿主侧：派发时开一份（任务书）、子 bot 交回报、运行结束时没交就代记「卡住了」、
+ * 启动时补写中断 / 失败的、运行索引淘汰时按保留策略删。写入失败只记日志，不让运行失败。
+ */
+export class HandoffRecorder implements HandoffServicePort {
+	private readonly live = new Map<string, LiveHandoff>();
+	private readonly listeners = new Set<(record: HandoffRecord) => void>();
+
+	constructor(
+		private readonly store: () => HandoffStore,
+		private readonly index: () => BotRunIndexPort,
+		private readonly fromBot: (parentSessionId: string | undefined) => Promise<string | null>,
+		private readonly authorizedRoots: (cwd: string) => string[] = () => [],
+	) {}
+
+	/** 开一份交接（handoffId = runId）；写不进去返回 undefined，运行照常。 */
+	async open(run: BotRunRecord, input: HandoffOpenInput): Promise<string | undefined> {
+		try {
+			const now = Date.now();
+			const record = await this.store().create({
+				v: 1,
+				handoffId: run.runId,
+				runId: run.runId,
+				taskId: null,
+				fromBotId: await this.fromBot(run.parentSessionId),
+				toBotId: run.botId,
+				toBotName: input.agent.name,
+				...(run.parentSessionId ? { parentSessionId: run.parentSessionId } : {}),
+				...(run.childSessionId ? { childSessionId: run.childSessionId } : {}),
+				projectDir: run.projectDir,
+				task: input.task,
+				brief: input.brief,
+				createdAt: now,
+				updatedAt: now,
+				reminded: false,
+				history: [],
+				verdictChanged: false,
+				everFlagged: false,
+				gateRefs: [],
+			});
+			this.emit(record);
+			this.live.set(run.runId, { cwd: input.cwd, roots: this.authorizedRoots(input.cwd), reported: false });
+			return run.runId;
+		} catch (error) {
+			log.warn("handoff not recorded", run.runId, { error: String(error) });
+			return undefined;
+		}
+	}
+
+	isOpen(runId: string): boolean {
+		return this.live.has(runId);
+	}
+
+	hasReport(runId: string): boolean {
+		return this.live.get(runId)?.reported === true;
+	}
+
+	/**
+	 * 子 bot 交回报：逐条校验依据；整份没有合格依据时不入库。重复提交以最后一次合格的为准，
+	 * 每次合格的都追加进历史；历史满了拒绝（抛 handoff-report-limit）。
+	 */
+	async submit(runId: string, input: ReportInput): Promise<SubmitOutcome> {
+		const live = this.live.get(runId);
+		if (!live) throw new Error("handoff-missing: this run has no task brief to report against");
+		const evaluated = await evaluateReport(input, { cwd: live.cwd, roots: live.roots });
+		if (!evaluated.accepted) return { stored: false, evaluated };
+		const { accepted: _accepted, rejectedEvidence: _rejected, ...report } = evaluated;
+		const record = await this.update(runId, (current) =>
+			appendReport(current, {
+				...report,
+				verdict: input.verdict,
+				author: "bot",
+				submissions: current.report?.author === "bot" ? current.report.submissions + 1 : 1,
+				submittedAt: Date.now(),
+			}),
+		);
+		if (!record) throw new Error("handoff-missing: the handoff record is gone");
+		live.reported = true;
+		return { stored: true, record, evaluated };
+	}
+
+	async markReminded(runId: string): Promise<void> {
+		await this.quietly("remind", () => this.update(runId, (record) => ({ ...record, reminded: true })));
+	}
+
+	/** 运行结束：没有 bot 的回报就由宿主代记「卡住了」（标明作者是宿主）。 */
+	async close(runId: string, status: "done" | "error" | "aborted"): Promise<void> {
+		const live = this.live.get(runId);
+		this.live.delete(runId);
+		if (!live || live.reported) return;
+		const reason = status === "done" ? "no-report" : status === "error" ? "run-failed" : "run-aborted";
+		await this.writeHostReport(runId, reason);
+	}
+
+	/** 启动时：运行已中断 / 失败 / 中止而交接没有回报的，宿主补写；已有回报的不动。返回补了几份。 */
+	async repair(): Promise<number> {
+		let repaired = 0;
+		const runs = await this.index().select((run) => !!run.handoffId && !!REPAIRABLE[run.status]);
+		for (const run of runs) {
+			const reason = REPAIRABLE[run.status];
+			const record = run.handoffId ? await this.store().read(run.handoffId) : undefined;
+			if (!reason || !record || record.report) continue;
+			if (await this.writeHostReport(record.handoffId, reason)) repaired += 1;
+		}
+		return repaired;
+	}
+
+	private async writeHostReport(id: string, reason: HandoffHostReason): Promise<boolean> {
+		return this.quietly("host report", () =>
+			this.update(id, (record) =>
+				record.report ? record : appendReport(record, hostReport(reason, Date.now())),
+			),
+		);
+	}
+
+	async get(runId: string): Promise<HandoffRecord | null> {
+		return (await this.store().read(runId)) ?? null;
+	}
+
+	/** 按 bot 或按父会话列出（新到旧）：从运行索引取有交接编号的记录再读文件。 */
+	async list(query: HandoffQuery): Promise<HandoffPage> {
+		const offset = query.offset ?? 0;
+		const limit = query.limit ?? 50;
+		const matches = (run: BotRunRecord) =>
+			"botId" in query ? run.botId === query.botId : run.parentSessionId === query.parentSessionId;
+		const runs = (await this.index().select((run) => !!run.handoffId && matches(run))).reverse();
+		const handoffs: HandoffRecord[] = [];
+		for (const run of runs.slice(offset, offset + limit)) {
+			const record = run.handoffId ? await this.store().read(run.handoffId) : undefined;
+			if (record) handoffs.push(record);
+		}
+		return { handoffs, total: runs.length, offset };
+	}
+
+	async markGateReference(mark: HandoffGateMark): Promise<HandoffRecord> {
+		const record = await this.update(mark.runId, (current) =>
+			current.gateRefs.some((entry) => entry.ref === mark.ref)
+				? current
+				: { ...current, gateRefs: [...current.gateRefs, { ref: mark.ref, at: Date.now() }] },
+		);
+		if (!record) throw new Error(`handoff-not-found: ${mark.runId}`);
+		return record;
+	}
+
+	onChanged(listener: (record: HandoffRecord) => void): () => void {
+		this.listeners.add(listener);
+		return () => this.listeners.delete(listener);
+	}
+
+	/** 读改写一份并推送变化；不存在返回 undefined。 */
+	private async update(id: string, mutate: (record: HandoffRecord) => HandoffRecord) {
+		const record = await this.store().update(id, mutate);
+		if (record) this.emit(record);
+		return record;
+	}
+
+	private emit(record: HandoffRecord): void {
+		for (const listener of this.listeners) listener(record);
+	}
+
+	private async quietly(action: string, write: () => Promise<unknown>): Promise<boolean> {
+		try {
+			await write();
+			return true;
+		} catch (error) {
+			log.warn(`handoff ${action} failed`, { error: String(error) });
+			return false;
+		}
+	}
+}

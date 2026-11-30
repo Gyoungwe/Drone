@@ -41,12 +41,23 @@ export interface BotRunIndexPort {
 	findByChildSession(childSessionId: string): Promise<BotRunRecord | undefined>;
 	/** 上次进程留下的 running 记录标成 interrupted（不删）；返回改了几条。 */
 	markInterrupted(): Promise<number>;
+	/** 按条件取记录（旧到新）；交接按 bot / 父会话列出与启动补写用。 */
+	select(filter: (run: BotRunRecord) => boolean): Promise<BotRunRecord[]>;
+}
+
+export interface BotRunIndexOptions {
+	maxRuns?: number;
+	/** 超出上限被淘汰的记录（写入后调用；交接随之按保留策略删）。 */
+	onEvict?: (runs: BotRunRecord[]) => Promise<void>;
 }
 
 export class BotRunIndex implements BotRunIndexPort {
 	private readonly store: JsonStore<BotRunFile>;
 
-	constructor(agentDir: string) {
+	constructor(
+		agentDir: string,
+		private readonly options: BotRunIndexOptions = {},
+	) {
 		this.store = new JsonStore<BotRunFile>({
 			path: join(agentDir, BOT_RUNS_FILE),
 			storageId: "agent-bot-runs",
@@ -55,13 +66,18 @@ export class BotRunIndex implements BotRunIndexPort {
 	}
 
 	async begin(record: BotRunRecord): Promise<void> {
+		const max = this.options.maxRuns ?? MAX_RUNS;
+		let evicted: BotRunRecord[] = [];
 		await this.store.update((draft) => {
 			const file = normalize(draft);
-			file.runs = [...file.runs.filter((run) => run.runId !== record.runId), record]
-				.sort((a, b) => a.startedAt - b.startedAt)
-				.slice(-MAX_RUNS);
+			const runs = [...file.runs.filter((run) => run.runId !== record.runId), record].sort(
+				(a, b) => a.startedAt - b.startedAt,
+			);
+			evicted = runs.slice(0, Math.max(0, runs.length - max));
+			file.runs = runs.slice(-max);
 			return file;
 		});
+		if (evicted.length) await this.options.onEvict?.(evicted);
 	}
 
 	async finish(
@@ -85,6 +101,10 @@ export class BotRunIndex implements BotRunIndexPort {
 
 	async findByChildSession(childSessionId: string): Promise<BotRunRecord | undefined> {
 		return normalize(await this.store.read()).runs.find((run) => run.childSessionId === childSessionId);
+	}
+
+	async select(filter: (run: BotRunRecord) => boolean): Promise<BotRunRecord[]> {
+		return normalize(await this.store.read()).runs.filter(filter);
 	}
 
 	async markInterrupted(): Promise<number> {

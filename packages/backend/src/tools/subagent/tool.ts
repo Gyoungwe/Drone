@@ -1,4 +1,4 @@
-import { normalizeSubagentLaunchInputs, type SessionEvent } from "@drone/shared";
+import { HandoffBriefInputSchema, type SessionEvent } from "@drone/shared";
 import type {
 	AgentToolResult,
 	ExtensionContext,
@@ -8,6 +8,7 @@ import type {
 import { type Static, Type } from "typebox";
 import { confirmBotsForDispatch } from "../../bots/dispatch";
 import type { BotRunDeps } from "../../bots/run-tracker";
+import { launchTasks, requireBriefs } from "../../handoffs/brief";
 import type { PermissionGate } from "../../permissions/gate";
 import type { SessionTraces } from "../../session/traces";
 import { discoverAgents, findAgent } from "./agents";
@@ -17,6 +18,14 @@ const MAX_TASKS = 8;
 /** 同时在跑的子智能体上限（每个父会话一次派发内）。 */
 const SUBAGENT_CONCURRENCY = 1;
 const MAX_CONTENT = 50_000;
+/** 任务书（派给有编号的 bot 时五项必填非空；scout 与无身份定义不用）。 */
+const briefParam = Type.Optional(
+	Type.Object(HandoffBriefInputSchema.properties, {
+		additionalProperties: false,
+		description:
+			"Task brief. Required with all five fields non-empty when the agent is a numbered bot; ignored for scout and plain agents.",
+	}),
+);
 
 const taskSchema = Type.Object({
 	agent: Type.String({ minLength: 1, description: "Agent definition name, e.g. scout" }),
@@ -29,6 +38,7 @@ const taskSchema = Type.Object({
 				"Required native tools. Checked against the selected agent before a model starts; never grants missing tools or permissions.",
 		}),
 	),
+	brief: briefParam,
 });
 
 /**
@@ -60,6 +70,7 @@ export const subagentParams = Type.Object({
 			description: `Parallel runs (up to ${MAX_TASKS} tasks); mutually exclusive with agent/task`,
 		}),
 	),
+	brief: briefParam,
 	confirmProjectAgents: Type.Optional(Type.Boolean()),
 });
 
@@ -182,7 +193,7 @@ export function makeSubagentTool(deps: MakeSubagentToolDeps): ToolDefinition {
 		name: "subagent",
 		label: "Subagent",
 		description:
-			"Delegate a self-contained read-only or project-scoped task to an isolated subagent session. Use {agent, task} for one run or {tasks:[{agent, task}, ...]} for batched exploration (up to 8 tasks, run one at a time). Built-in scout is read-only and has no shell: do not assign CLI, installation or data-processing commands to it. Declare required_tools for executable tasks; the host rejects unavailable requirements without starting a model. Knowledge specialist identities use research_delegate_knowledge and its scoped broker instead of this tool. More agents may be defined in ~/.pi/agent/agents/. The subagent returns only its final conclusion while its full session remains available from the result card.",
+			"Delegate a self-contained read-only or project-scoped task to an isolated subagent session. Use {agent, task} for one run or {tasks:[{agent, task}, ...]} for batched exploration (up to 8 tasks, run one at a time). Built-in scout is read-only and has no shell: do not assign CLI, installation or data-processing commands to it. Declare required_tools for executable tasks; the host rejects unavailable requirements without starting a model. Numbered bots also need a brief {goal, scope, acceptance, verification, deliverables}, all non-empty, and hand back a handoff_report. Knowledge specialist identities use research_delegate_knowledge and its scoped broker instead of this tool. More agents may be defined in ~/.pi/agent/agents/. The subagent returns only its final conclusion while its full session remains available from the result card.",
 		parameters: subagentParams,
 		execute: async (
 			toolCallId,
@@ -193,14 +204,8 @@ export function makeSubagentTool(deps: MakeSubagentToolDeps): ToolDefinition {
 		): Promise<AgentToolResult<SubagentDetails>> => {
 			void toolCallId;
 			const params = rawParams as Static<typeof subagentParams>;
-			// 原 Union 的互斥约束运行时兜底：tasks 非空 → parallel，否则 agent+task 必填
-			const normalized = normalizeSubagentLaunchInputs(params);
-			if (normalized.length === 0 || normalized.some((item) => !item.task)) {
-				throw new Error(
-					'Missing "agent"/"task": pass { agent, task }, { tasks: [...] }, or both for merged fanout',
-				);
-			}
-			const tasks = normalized as Array<Static<typeof taskSchema>>;
+			// 原 Union 的互斥约束运行时兜底：tasks 非空 → parallel，否则 agent+task 必填；任务书随各条带回
+			const tasks = launchTasks(params);
 			const mode: SubagentDetails["mode"] = tasks.length > 1 ? "parallel" : "single";
 			const shouldConfirm = params.confirmProjectAgents !== false;
 			const projectTrusted = ctx.isProjectTrusted();
@@ -213,7 +218,9 @@ export function makeSubagentTool(deps: MakeSubagentToolDeps): ToolDefinition {
 					return { task, cwd, agents, agent: findAgent(agents, task.agent) };
 				}),
 			);
-			// Invalid / draft / conflicting bots are refused and unconfirmed ones confirmed before any model starts.
+			// Before any model starts: numbered bots need a full brief; invalid / draft / conflicting bots are
+			// refused and unconfirmed ones confirmed.
+			const briefs = requireBriefs(definitions);
 			const confirmed = await confirmBotsForDispatch(
 				definitions.map(({ agent }) => agent),
 				deps,
@@ -237,6 +244,7 @@ export function makeSubagentTool(deps: MakeSubagentToolDeps): ToolDefinition {
 					result = await runSubagent(deps, {
 						agent,
 						task: task.task,
+						...(briefs[index] ? { brief: briefs[index] } : {}),
 						requiredTools: task.required_tools,
 						cwd,
 						projectTrusted,

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { BotRunRecord, BotSource } from "@drone/shared";
+import type { BotRunRecord, BotSource, HandoffBrief } from "@drone/shared";
+import type { HandoffRecorder } from "../handoffs/recorder";
 import { createLogger } from "../log";
 import type { SubagentDefinition } from "../tools/subagent/agents";
 import { type BotRunIndexPort, recordQuietly } from "./run-index";
@@ -22,6 +23,8 @@ export interface BotIdentity {
 /** 运行器额外接受的输入：面板派发只为索引记下父会话（不写父会话 harness 追踪）。 */
 export interface BotRunInputContext {
 	indexParentSessionId?: string;
+	/** 任务书：派给有编号的 bot 时由派发入口校验后带上；有它才开一份交接。 */
+	brief?: HandoffBrief;
 }
 
 /** 派发与运行要用到的宿主 bot 能力（BotRuntime 的一部分）。 */
@@ -64,10 +67,19 @@ export class BotRunTracker {
 	private readonly live = new Map<string, BotIdentity>();
 	private readonly working = new Map<string, number>();
 
-	constructor(readonly index: () => BotRunIndexPort) {}
+	constructor(
+		readonly index: () => BotRunIndexPort,
+		/** 交接记录（任务书与回报）；缺省时不记交接。 */
+		readonly handoffs?: HandoffRecorder,
+	) {}
 
 	async start(
-		input: { agent: SubagentDefinition; cwd: string; parentSessionId?: string } & BotRunInputContext,
+		input: {
+			agent: SubagentDefinition;
+			task: string;
+			cwd: string;
+			parentSessionId?: string;
+		} & BotRunInputContext,
 		session: ChildSessionLike,
 	): Promise<BotRunHandle | undefined> {
 		const bot = input.agent.bot;
@@ -105,6 +117,10 @@ export class BotRunTracker {
 			status: "running",
 			...(session.sessionFile ? { sessionFile: session.sessionFile } : {}),
 		};
+		const handoffId = input.brief
+			? await this.handoffs?.open(record, { ...input, brief: input.brief })
+			: undefined;
+		if (handoffId) record.handoffId = handoffId;
 		await recordQuietly("begin", () => this.index().begin(record));
 		return { finish: (result, aborted) => this.finish(session.sessionId, record, result, aborted) };
 	}
@@ -115,6 +131,8 @@ export class BotRunTracker {
 		if (count > 0) this.working.set(record.botId, count);
 		else this.working.delete(record.botId);
 		const status = aborted ? "aborted" : result.exitCode === 0 && !result.error ? "done" : "error";
+		// 先给交接落下结论，再把运行标成结束：中途进程没了，运行还是 running，启动时会补写。
+		if (record.handoffId) await this.handoffs?.close(record.runId, status);
 		await recordQuietly("finish", () =>
 			this.index().finish(record.runId, {
 				status,
