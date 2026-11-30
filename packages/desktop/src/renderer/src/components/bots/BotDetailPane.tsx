@@ -7,6 +7,7 @@ import { useSettingsStore } from "../../stores/settings";
 import { Button } from "../ui/Button";
 import { BotApprovalCard } from "./BotApprovalCard";
 import { BotAvatar, resolveBotAvatar } from "./BotAvatar";
+import { BotMessageBox } from "./BotMessageBox";
 import { BotRunHistory } from "./BotRunHistory";
 import { scheduleSummary } from "./bot-format";
 import { botRing, botStatuses, statusText } from "./bot-status";
@@ -162,6 +163,7 @@ export function BotDetailPane({
 					{t("bots.detail.file")}：{bot.path}
 				</p>
 			)}
+			<BotMessageBox row={row} />
 			<BotRunHistory botId={bot.id} />
 		</article>
 	);

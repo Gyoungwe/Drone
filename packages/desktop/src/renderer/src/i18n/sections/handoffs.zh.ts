@@ -67,8 +67,12 @@ export const zhHandoffs = {
 	waiting: {
 		badge: "等你定",
 		handled: "我已处理",
-		handledHint: "只记在这台电脑上，让「等你」的数字减一；不会告诉 bot，也不会同步到别处。",
-		handledDone: "已在这台电脑上标为处理过",
+		handledHint: "让「等你」的数字减一，记在这份记录里；不会告诉 bot。它再交一次回报，就会重新算作等你定。",
+		handledDone: "已标为处理过",
+		handledFailed: "没标上：{detail}",
+	},
+	signature: {
+		invalid: "这份记录无法核对，可能在 Drone 之外被改过。交付前复核不认它。",
 	},
 	text: {
 		more: "展开全文",

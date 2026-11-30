@@ -2,6 +2,7 @@ import { type Static, Type } from "typebox";
 import { BotSourceSchema } from "./bots";
 import { defineDomain } from "./define";
 import { DispatchSourceSchema } from "./dispatch";
+import { type SigningStatus, SigningStatusSchema } from "./signing";
 
 /**
  * 交接记录（B3）：派给有编号的 bot 时写一份任务书，bot 干完用 `handoff_report` 交一份回报。
@@ -271,6 +272,12 @@ export const HandoffTriggerSchema = Type.Object(
 );
 export type HandoffTrigger = Static<typeof HandoffTriggerSchema>;
 
+export const HandoffHandledSchema = Type.Object(
+	{ at: Type.Number(), submittedAt: Type.Number() },
+	{ additionalProperties: false },
+);
+export type HandoffHandled = Static<typeof HandoffHandledSchema>;
+
 /** 一份交接（每次派发一份文件）。handoffId 与运行索引的 runId 相同。 */
 export const HandoffRecordSchema = Type.Object(
 	{
@@ -320,6 +327,8 @@ export const HandoffRecordSchema = Type.Object(
 		signatureValid: Type.Optional(Type.Boolean()),
 		/** 宿主分派器起的工作（T663）：派活方是宿主（fromBotId 为 null），标明来源与触发编号。 */
 		trigger: Type.Optional(HandoffTriggerSchema),
+		/** 用户标为「已处理」（T671）：只对提交时间为 submittedAt 的那份回报有效，bot 重交后重新算等你定。 */
+		handled: Type.Optional(HandoffHandledSchema),
 	},
 	{ additionalProperties: false },
 );
@@ -358,6 +367,17 @@ export const HandoffsContract = defineDomain("handoffs", {
 	methods: {
 		get: { args: Type.Tuple([RUN_ID]), result: Type.Union([HandoffRecordSchema, Type.Null()]) },
 		list: { args: Type.Tuple([HandoffQuerySchema]), result: HandoffPageSchema },
+		/** 用户把一份回报标为已处理（只认主窗口主框架）；宿主重签整份记录。 */
+		markHandled: { args: Type.Tuple([RUN_ID]), result: HandoffRecordSchema },
+		signingStatus: { args: Type.Tuple([]), result: SigningStatusSchema },
+		/**
+		 * 重置签名密钥（只认主窗口主框架，必须带 confirm）：删掉解不开的密钥文件、生成新密钥。
+		 * 所有已有交接记录随之无法核对（交付闸门不再认它们）。
+		 */
+		resetSigningKey: {
+			args: Type.Tuple([Type.Object({ confirm: Type.Literal(true) }, { additionalProperties: false })]),
+			result: SigningStatusSchema,
+		},
 	},
 	events: { changed: HandoffChangedSchema },
 });
@@ -368,4 +388,10 @@ export interface HandoffsApi {
 	/** 按 bot 或按父会话分页列出（新到旧）。 */
 	listHandoffs(query: HandoffQuery): Promise<HandoffPage>;
 	onHandoffChanged(cb: (event: HandoffChanged) => void): () => void;
+	/** 把一份回报标为已处理（只认主窗口主框架）。 */
+	markHandoffHandled(runId: string): Promise<HandoffRecord>;
+	/** 宿主签名是否可用、不可用的原因。 */
+	getSigningStatus(): Promise<SigningStatus>;
+	/** 重置签名密钥（二次确认后才调用）：已有交接记录全部变为无法核对。 */
+	resetSigningKey(input: { confirm: true }): Promise<SigningStatus>;
 }

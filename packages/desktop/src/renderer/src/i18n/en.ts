@@ -1,5 +1,6 @@
 import { enAsk } from "./sections/ask.en";
 import { enBots } from "./sections/bots.en";
+import { enCatchUp } from "./sections/catch-up.en";
 import { enComposer } from "./sections/composer.en";
 import { enError } from "./sections/error.en";
 import { enExamples } from "./sections/examples.en";
@@ -11,6 +12,7 @@ import { enMemoryPage } from "./sections/memory-page.en";
 import { enMessage } from "./sections/message.en";
 import { enPanel } from "./sections/panel.en";
 import { enResource } from "./sections/resource.en";
+import { enSchedule } from "./sections/schedule.en";
 import { enSettings } from "./sections/settings.en";
 import { enSkillsCatalog } from "./sections/skills-catalog.en";
 import { enSkillsConnections } from "./sections/skills-connections.en";
@@ -109,6 +111,8 @@ export const en: Messages = {
 	workbench: enWorkbench,
 	bots: enBots,
 	handoffs: enHandoffs,
+	schedule: enSchedule,
+	catchUp: enCatchUp,
 	memoryPage: enMemoryPage,
 
 	skillsConnections: enSkillsConnections,

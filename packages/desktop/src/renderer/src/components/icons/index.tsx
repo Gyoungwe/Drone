@@ -6,6 +6,7 @@ import {
 	ArrowRight01Icon,
 	ArrowUp01Icon,
 	Brain02Icon,
+	Calendar03Icon,
 	Cancel01Icon,
 	CheckmarkCircle02Icon,
 	CircleIcon,
@@ -157,6 +158,11 @@ export function BotIcon({ size = 14, className }: IconProps) {
 /** 记忆（左侧导航的记忆页入口） */
 export function MemoryIcon({ size = 14, className }: IconProps) {
 	return <Hi icon={Brain02Icon} size={size} className={className} />;
+}
+
+/** 日程（bot 的定期任务周历） */
+export function CalendarIcon({ size = 14, className }: IconProps) {
+	return <Hi icon={Calendar03Icon} size={size} className={className} />;
 }
 
 /** 帮助（问号圆圈） */

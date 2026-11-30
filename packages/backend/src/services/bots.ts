@@ -7,11 +7,11 @@ import {
 	type BotDraft,
 	type BotRunPage,
 	type BotRunQuery,
-	type BotScheduleEntry,
 	type BotScope,
 	type BotSummary,
 	type BotTarget,
 	PROTECTED_KNOWLEDGE_AGENTS,
+	type SigningStatus,
 } from "@drone/shared";
 import { BotApprovalStore } from "../bots/approvals";
 import { type BotEntry, loadBundledBots, userBotsDir } from "../bots/catalog";
@@ -38,6 +38,10 @@ export interface BotServicePort {
 	readonly handoffs: HandoffServicePort;
 	/** 宿主分派器（T663）：留痕、追赶摘要、日程、睡醒核对。 */
 	readonly dispatch: DispatchServicePort;
+	/** 宿主签名是否可用及原因（T671：界面据此说明钥匙串或密钥文件的问题）。 */
+	signingStatus(): Promise<SigningStatus>;
+	/** 用户二次确认后重置签名密钥：已有交接记录全部无法核对。 */
+	resetSigningKey(): Promise<SigningStatus>;
 }
 
 type ModelOverrides = Pick<
@@ -82,7 +86,6 @@ export class BotService implements BotServicePort {
 		const path = user?.path ?? this.newPath(id);
 		const content = serializeDefinition({
 			...draft,
-			...(draft.schedule ? { schedule: keepRoutineExtras(draft.schedule, user?.bot.schedule) } : {}),
 			id,
 			name,
 			...(user?.mcpAccess ? { mcpAccess: user.mcpAccess } : {}),
@@ -139,6 +142,14 @@ export class BotService implements BotServicePort {
 		);
 		if (!after) throw new Error(`bot-not-found: ${input.id}`);
 		return this.summary(after);
+	}
+
+	async signingStatus(): Promise<SigningStatus> {
+		return { state: await this.bots.signingKey.status() };
+	}
+
+	async resetSigningKey(): Promise<SigningStatus> {
+		return { state: await this.bots.signingKey.reset() };
 	}
 
 	runs(query: BotRunQuery): Promise<BotRunPage> {
@@ -211,19 +222,4 @@ export class BotService implements BotServicePort {
 	private detail(entry: BotEntry): BotDetail {
 		return { ...this.summary(entry), prompt: entry.systemPrompt };
 	}
-}
-
-/**
- * 界面的例行任务编辑器还不认识 `project` / `catchUp`（T663 新增）：保存时按例行任务名字把文件里
- * 原有的值带上，不让一次保存悄悄清掉。界面单能编辑这两项后删掉这一步。
- */
-function keepRoutineExtras(next: BotScheduleEntry[], previous: readonly BotScheduleEntry[] = []) {
-	return next.map((entry) => {
-		const old = previous.find((candidate) => candidate.name === entry.name);
-		return {
-			...entry,
-			...(!("project" in entry) && old?.project ? { project: old.project } : {}),
-			...(!("catchUp" in entry) && old?.catchUp !== undefined ? { catchUp: old.catchUp } : {}),
-		};
-	});
 }

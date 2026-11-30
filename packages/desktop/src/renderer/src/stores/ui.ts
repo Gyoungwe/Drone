@@ -9,6 +9,7 @@ export type AppView =
 	| "hosts"
 	| "bots"
 	| "memory"
+	| "schedule"
 	| `plugin:${string}`;
 
 /** Knowledge view tabs are owned by the full-screen page (there is no nested tab bar). */
@@ -51,6 +52,8 @@ export interface ResourcePreviewTarget {
 	fragment?: string;
 	label?: string;
 	cwd?: string;
+	/** 只在 cwd 里打开（来自 bot 文字的路径一律带上；主进程按真实路径核对，不出工作目录）。 */
+	confineToCwd?: boolean;
 }
 
 export interface DiffFocus {

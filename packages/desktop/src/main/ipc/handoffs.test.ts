@@ -44,6 +44,7 @@ function service() {
 		listeners,
 		get: vi.fn(async () => record),
 		list: vi.fn(async () => ({ handoffs: [record], total: 1, offset: 0 })),
+		markHandled: vi.fn(async () => ({ ...record, handled: { at: 5, submittedAt: 4 } })),
 		onChanged: vi.fn((listener: (handoff: HandoffRecord) => void) => {
 			listeners.add(listener);
 			return () => listeners.delete(listener);
@@ -87,7 +88,37 @@ describe("registerHandoffsIpc", () => {
 			{ bots: { handoffs: service() } } as unknown as Pick<BackendServices, "bots">,
 			vi.fn(),
 		);
-		expect([...mocks.handlers.keys()].sort()).toEqual(["handoffs:get", "handoffs:list"]);
+		expect([...mocks.handlers.keys()].sort()).toEqual([
+			"handoffs:get",
+			"handoffs:list",
+			"handoffs:markHandled",
+			"handoffs:resetSigningKey",
+			"handoffs:signingStatus",
+		]);
+	});
+
+	it("marks handled and resets the signing key only from the main window's main frame", async () => {
+		const handoffs = service();
+		const bots = {
+			handoffs,
+			signingStatus: vi.fn(async () => ({ state: "key-unreadable" })),
+			resetSigningKey: vi.fn(async () => ({ state: "ok" })),
+		};
+		registerHandoffsIpc({ bots } as unknown as Pick<BackendServices, "bots">, vi.fn());
+		const pluginFrame = { sender: mainFrameEvent().sender, senderFrame: {} };
+		const stranger = { sender: { mainFrame: {} }, senderFrame: {} };
+		for (const event of [pluginFrame, stranger]) {
+			await expect(call("markHandled", event, "run-1")).rejects.toThrow(/main frame/);
+			await expect(call("resetSigningKey", event, { confirm: true })).rejects.toThrow(/main frame/);
+		}
+		expect(handoffs.markHandled).not.toHaveBeenCalled();
+		expect(bots.resetSigningKey).not.toHaveBeenCalled();
+		const event = mainFrameEvent();
+		await expect(call("signingStatus", stranger)).resolves.toEqual({ state: "key-unreadable" });
+		await expect(call("markHandled", event, "run-1")).resolves.toMatchObject({ handled: { submittedAt: 4 } });
+		await expect(call("resetSigningKey", event, {})).resolves.toMatchObject({ code: "invalid_arguments" });
+		expect(bots.resetSigningKey).not.toHaveBeenCalled();
+		await expect(call("resetSigningKey", event, { confirm: true })).resolves.toEqual({ state: "ok" });
 	});
 
 	it("forwards changes to the renderer and stops after unregistering", () => {

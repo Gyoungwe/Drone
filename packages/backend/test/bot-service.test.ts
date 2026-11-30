@@ -192,21 +192,29 @@ it("is wired into the composition root and nowhere a tool, plugin capability or 
 	expect(await grep(/bots\.confirm\(/)).toEqual(["bots/dispatch.ts", "services/bots.ts"]);
 });
 
-it("a save from the bot page (no project / catchUp keys yet) keeps the routine's hand-written values", async () => {
+it("a save writes the routine's project and catch-up as the page sends them (and can clear them)", async () => {
 	const { agentDir, service } = await setup();
 	const path = join(agentDir, "agents", "mine.md");
 	await writeFile(
 		path,
 		'---\nid: mine\nname: mine\ndescription: d\ntools: [read]\nschedule:\n  - {name: "nightly", task: "scan", frequency: daily, time: "07:30", enabled: true, project: "/tmp/p", catchUp: true}\n  - {name: "other", task: "x", frequency: daily, time: "09:00", enabled: true, catchUp: true}\n---\nAnswer.\n',
 	);
+	// The schedule editor (T671) round-trips both fields: an untouched routine keeps them, a cleared one loses them.
 	const saved = await service.save(
 		draft({
 			id: "mine",
 			name: "mine",
 			schedule: [
-				{ name: "nightly", task: "scan", frequency: "daily", time: "07:45", enabled: true },
-				{ name: "other", task: "x", frequency: "daily", time: "09:00", enabled: true, catchUp: false },
-				{ name: "new", task: "y", frequency: "daily", time: "10:00", enabled: true },
+				{
+					name: "nightly",
+					task: "scan",
+					frequency: "daily",
+					time: "07:45",
+					enabled: true,
+					project: "/tmp/p",
+					catchUp: true,
+				},
+				{ name: "other", task: "x", frequency: "daily", time: "09:00", enabled: true },
 			],
 		}),
 	);
@@ -220,7 +228,7 @@ it("a save from the bot page (no project / catchUp keys yet) keeps the routine's
 			project: "/tmp/p",
 			catchUp: true,
 		},
-		{ name: "other", task: "x", frequency: "daily", time: "09:00", enabled: true, catchUp: false },
-		{ name: "new", task: "y", frequency: "daily", time: "10:00", enabled: true },
+		{ name: "other", task: "x", frequency: "daily", time: "09:00", enabled: true },
 	]);
+	expect((await service.get({ id: "mine" }))?.schedule).toEqual(saved.schedule);
 });

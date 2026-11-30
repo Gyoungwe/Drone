@@ -191,7 +191,7 @@ export const enBots: typeof zhBots = {
 	schedule: {
 		add: "Add a recurring task",
 		empty: "No recurring tasks yet.",
-		note: "This version only saves these; they do not run on time until the schedule feature ships.",
+		note: "When the time comes Drone starts the work for it (background work must be switched on); see the week on the Schedule page.",
 		name: "Name",
 		task: "What to do",
 		frequency: "How often",
@@ -211,6 +211,12 @@ export const enBots: typeof zhBots = {
 		summaryWeekly: "Every {days} at {time}",
 		summaryHourly: "Every {n} hours from {time}",
 		disabled: "(off)",
+		project: "Which project to work in",
+		projectNone: "Daily space (no project)",
+		projectMissing: "{name} (not in the project list)",
+		catchUp: "Make up the latest missed time",
+		catchUpHint:
+			"If the computer was off or asleep, only the latest missed time is made up after it wakes; otherwise Drone only notes how many were missed.",
 	},
 	errors: {
 		"bot-name-missing": "Not saved: enter a name first.",
@@ -223,7 +229,42 @@ export const enBots: typeof zhBots = {
 		"bot-bundled-unverified":
 			"Cannot confirm: this file poses as a built-in definition but differs from the installed copy.",
 		"bot-definition-changed": "The content has changed. Please review it again.",
+		"bot-id-reserved":
+			"Not saved: the ID “{detail}” is reserved for Drone's built-in scout. Pick another ID.",
 		unknown: "Did not work: {detail}",
+	},
+	message: {
+		title: "Send it a message",
+		placeholder: "Write what it should do, e.g. check for new scATAC batch-correction preprints today",
+		send: "Send",
+		sending: "Sending…",
+		sent: "Sent. It will start in the background; see the work record below and the morning briefing.",
+		sentNeedsConfirm:
+			"Sent. You have not confirmed this bot yet, so the request waits under “waiting for your confirmation” and starts after you confirm.",
+		hint: "Drone writes the message to the bot's inbox for you; it can only start while background work is switched on.",
+		count: "{n} / {max} characters",
+		tooLong: "At most {max} characters.",
+		failed: "Not sent: {detail}",
+		empty: "The message has no text to send.",
+		mainBot: "The main bot is your conversation with Drone itself; just say it there.",
+	},
+	signing: {
+		keychainTitle: "This computer has no usable system keychain",
+		keychainBody:
+			"Drone checks the records of briefs and reports with a key kept in the system keychain. Without it the analysis and review bots cannot be used for now and analysis results cannot be delivered; other bots are not affected.",
+		keyTitle: "The key used to check records cannot be opened",
+		keyBody:
+			"The key file may be damaged, or the keychain entry was replaced. Until this is fixed the analysis and review bots cannot be used and analysis results cannot be delivered.",
+		reset: "Reset the record-checking key…",
+		confirmTitle: "Reset the record-checking key?",
+		confirmBody:
+			"Drone will switch to a new key, and every existing record will become impossible to check: earlier briefs and reports will show “cannot be checked”, and the pre-delivery review will no longer accept them; analysis results to deliver must be produced and reviewed again.",
+		confirmIrreversible: "This cannot be undone.",
+		noEnter: "Pressing Enter does not reset; click the button.",
+		cancel: "Cancel",
+		confirm: "Reset",
+		done: "A new key is in place. Earlier records can no longer be checked.",
+		failed: "Not reset: {detail}",
 	},
 	settings: {
 		pointer:

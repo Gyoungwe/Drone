@@ -2,35 +2,22 @@ import type { HandoffRecord } from "@drone/shared";
 import { create } from "zustand";
 import { getPi } from "../api";
 
-/** 用户点过「我已处理」的回报（交接编号 + 提交时间；bot 重交一次就又算等你定）。 */
-const HANDLED_KEY = "drone.handoffs.handled";
 /** 每个 bot 启动时读最近几份交接来数「等你定」。 */
 const RECENT_PER_BOT = 50;
 
-/** 卡住了且带问题、由 bot 自己交的回报：要用户来定。宿主代记的「卡住了」没有问题，不算。 */
+/**
+ * 卡住了且带问题、由 bot 自己交的回报：要用户来定。宿主代记的「卡住了」没有问题，不算。
+ * 用户对这一份回报标过「已处理」（记录里的 handled 对得上它的提交时间）就不算；bot 重交后重新算。
+ */
 export function handoffAsksUser(record: HandoffRecord): boolean {
 	const report = record.report;
-	return report?.author === "bot" && report.verdict === "blocked" && report.questions.length > 0;
-}
-
-export function handledKey(record: HandoffRecord): string {
-	return `${record.handoffId}:${record.report?.submittedAt ?? 0}`;
-}
-
-/** 本机存的「已处理」清单；内容不是字符串数组（被手改、损坏）就当作空清单。 */
-function readHandled(): string[] {
-	try {
-		const parsed: unknown = JSON.parse(localStorage.getItem(HANDLED_KEY) ?? "[]");
-		return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
-	} catch {
-		return [];
-	}
+	if (report?.author !== "bot" || report.verdict !== "blocked" || report.questions.length === 0) return false;
+	return record.handled?.submittedAt !== report.submittedAt;
 }
 
 interface HandoffAttentionState {
 	/** 等你定的交接：交接编号 → 交给的 bot 编号。 */
 	waiting: Record<string, string>;
-	handled: string[];
 	started: boolean;
 	/** 已经读过最近交接的 bot 编号。 */
 	scanned: string[];
@@ -38,12 +25,12 @@ interface HandoffAttentionState {
 	/** 订阅变化（应用生命周期内一次），并读全局与当前项目名册里还没读过的 bot 的最近交接。 */
 	start: (cwd: string | null) => Promise<void>;
 	apply: (record: HandoffRecord) => void;
-	markHandled: (record: HandoffRecord) => void;
+	/** 标为已处理：宿主写进这份记录（重签），之后按记录里的标记算。 */
+	markHandled: (record: HandoffRecord) => Promise<void>;
 }
 
 export const useHandoffAttentionStore = create<HandoffAttentionState>((set, get) => ({
 	waiting: {},
-	handled: [],
 	started: false,
 	scanned: [],
 	error: null,
@@ -52,7 +39,7 @@ export const useHandoffAttentionStore = create<HandoffAttentionState>((set, get)
 		try {
 			const pi = getPi();
 			if (!get().started) {
-				set({ started: true, handled: readHandled() });
+				set({ started: true });
 				pi.onHandoffChanged(({ handoff }) => get().apply(handoff));
 			}
 			const bots = [...(await pi.listBots({})), ...(cwd ? await pi.listBots({ cwd }) : [])];
@@ -69,7 +56,7 @@ export const useHandoffAttentionStore = create<HandoffAttentionState>((set, get)
 
 	apply: (record) =>
 		set((state) => {
-			const asks = handoffAsksUser(record) && !state.handled.includes(handledKey(record));
+			const asks = handoffAsksUser(record);
 			if (asks === record.handoffId in state.waiting) return state;
 			const waiting = { ...state.waiting };
 			if (asks) waiting[record.handoffId] = record.toBotId;
@@ -77,11 +64,8 @@ export const useHandoffAttentionStore = create<HandoffAttentionState>((set, get)
 			return { waiting };
 		}),
 
-	markHandled: (record) => {
-		const handled = [...get().handled, handledKey(record)];
-		localStorage.setItem(HANDLED_KEY, JSON.stringify(handled));
-		set({ handled });
-		get().apply(record);
+	markHandled: async (record) => {
+		get().apply(await getPi().markHandoffHandled(record.handoffId));
 	},
 }));
 

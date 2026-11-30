@@ -185,6 +185,19 @@ export type DispatchChanged = Static<typeof DispatchChangedSchema>;
 
 const TASK_ID = Type.String({ minLength: 1, maxLength: 80, pattern: "^[A-Za-z0-9_-]+$" });
 
+/** 用户发给某个 bot 的频道消息：正文上限与分派器收进任务书的上限相同（去掉控制符之后计）。 */
+export const CHANNEL_MESSAGE_MAX = 4000;
+/** 用户从界面发的消息写进全局频道的这个主题。 */
+export const USER_CHANNEL_TOPIC = "inbox";
+export const ChannelMessageInputSchema = Type.Object(
+	{
+		botId: Type.String({ minLength: 1, maxLength: 80, pattern: "^[A-Za-z0-9_-]+$" }),
+		text: Type.String({ minLength: 1, maxLength: CHANNEL_MESSAGE_MAX * 2 }),
+	},
+	{ additionalProperties: false },
+);
+export type ChannelMessageInput = Static<typeof ChannelMessageInputSchema>;
+
 export const DispatchContract = defineDomain("dispatch", {
 	methods: {
 		/** 留痕分页（新到旧），可按 bot 过滤。 */
@@ -197,6 +210,11 @@ export const DispatchContract = defineDomain("dispatch", {
 		resolveDispatchTask: { args: Type.Tuple([TASK_ID]), result: CatchUpSchema },
 		/** 日程：时间窗里各 bot 的例行任务应触发时刻（croner 计算）。 */
 		listUpcomingRuns: { args: Type.Tuple([UpcomingQuerySchema]), result: Type.Array(UpcomingRunSchema) },
+		/**
+		 * 用户给某个 bot 发一条频道消息（只认主窗口主框架）：宿主签名后写进全局频道，唤醒走分派器的正常规则
+		 * （未确认的非自带 bot 进「等你确认」）。模型工具与插件没有通往这里的路径。
+		 */
+		postChannelMessage: { args: Type.Tuple([ChannelMessageInputSchema]), result: Type.Null() },
 	},
 	events: { dispatchChanged: DispatchChangedSchema },
 });

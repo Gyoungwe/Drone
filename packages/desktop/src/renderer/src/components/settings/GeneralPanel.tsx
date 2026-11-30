@@ -2,6 +2,7 @@ import type { ContextManagerMode } from "@drone/shared";
 import type { Language } from "../../i18n";
 import { useI18nStore, useT } from "../../i18n";
 import { useSettingsStore } from "../../stores/settings";
+import { SigningNotice } from "../bots/SigningNotice";
 import { Switch } from "../ui/Switch";
 import { BackgroundJobsSettingsRow } from "./BackgroundJobsSettingsRow";
 import { DesktopSettings } from "./DesktopSettings";
@@ -71,6 +72,7 @@ export function GeneralPanel() {
 			</SettingsRow>
 			<MemorySettingsRow />
 			<BackgroundJobsSettingsRow />
+			<SigningNotice />
 			<DesktopSettings />
 			<details className="settings-disclosure" data-testid="ssh-guard-card" aria-labelledby="ssh-guard-title">
 				<summary className="settings-disclosure-summary">

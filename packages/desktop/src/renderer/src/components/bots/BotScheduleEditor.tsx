@@ -1,6 +1,7 @@
 import { BOT_INTERVAL_HOURS, BOT_WEEKDAYS, type BotScheduleEntry, type BotWeekday } from "@drone/shared";
 import { useT } from "../../i18n";
 import { inputClass } from "./form-style";
+import { ScheduleWhereFields } from "./ScheduleWhereFields";
 
 type Frequency = BotScheduleEntry["frequency"];
 type Hours = (typeof BOT_INTERVAL_HOURS)[number];
@@ -13,7 +14,7 @@ const NEW_SCHEDULE: BotScheduleEntry = {
 	enabled: true,
 };
 
-/** 只保留当前频率需要的字段（契约不收多余字段）。 */
+/** 只保留当前频率需要的字段（契约不收多余字段）；在哪个项目里做、错过时补做原样带上（不改就不丢）。 */
 export function cleanSchedule(entry: BotScheduleEntry): BotScheduleEntry {
 	const base = {
 		name: entry.name.trim(),
@@ -21,6 +22,8 @@ export function cleanSchedule(entry: BotScheduleEntry): BotScheduleEntry {
 		frequency: entry.frequency,
 		time: entry.time,
 		enabled: entry.enabled,
+		...(entry.project ? { project: entry.project } : {}),
+		...(entry.catchUp !== undefined ? { catchUp: entry.catchUp } : {}),
 	};
 	if (entry.frequency === "weekly")
 		return { ...base, weekdays: entry.weekdays?.length ? entry.weekdays : ["mon"] };
@@ -128,6 +131,7 @@ function ScheduleRow({
 					</fieldset>
 				)}
 			</div>
+			<ScheduleWhereFields entry={entry} onChange={patch} />
 			<div className="mt-2 flex items-center gap-3 text-[12px]">
 				<label className="flex items-center gap-1 text-ink-2">
 					<input
@@ -151,7 +155,7 @@ function ScheduleRow({
 	);
 }
 
-/** 定期任务：固定选项（每天 / 每周几 / 每隔几小时，加时刻），不用 cron。本版只编辑和保存，不执行。 */
+/** 定期任务：固定选项（每天 / 每周几 / 每隔几小时，加时刻），不用 cron；到点由宿主替 bot 开始工作。 */
 export function BotScheduleEditor({
 	value,
 	onChange,

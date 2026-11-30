@@ -19,7 +19,7 @@ import {
 	TaskBoardIcon,
 	TestIcon,
 } from "../icons";
-import { MemoryNavItem } from "./MemoryNavItem";
+import { BotModeNavItems } from "./MemoryNavItem";
 import { SidebarSessions } from "./SidebarSessions";
 
 type PrimaryNavKey = "newTask" | "bots" | "knowledge" | "skills" | "hosts";
@@ -188,7 +188,7 @@ export function WorkbenchNav() {
 						</button>
 					);
 				})}
-				<MemoryNavItem />
+				<BotModeNavItems />
 				{pluginViews.map((entry) => (
 					<button
 						key={entry.id}

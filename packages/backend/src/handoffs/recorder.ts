@@ -23,6 +23,8 @@ const log = createLogger("handoffs");
 export interface HandoffServicePort {
 	get(runId: string): Promise<HandoffRecord | null>;
 	list(query: HandoffQuery): Promise<HandoffPage>;
+	/** 用户把当前回报标为已处理（只经主窗口主框架的 IPC 到达）。 */
+	markHandled(runId: string): Promise<HandoffRecord>;
 	onChanged(listener: (record: HandoffRecord) => void): () => void;
 }
 
@@ -270,6 +272,16 @@ export class HandoffRecorder implements HandoffServicePort {
 				: { ...current, gateRefs: [...current.gateRefs, { ref: mark.ref, at: Date.now() }] },
 		);
 		if (!record) throw new Error(`handoff-not-found: ${mark.runId}`);
+		return record;
+	}
+
+	/** 已处理只对这一份回报有效（记下它的提交时间）；bot 重交后界面重新算等你定。 */
+	async markHandled(runId: string): Promise<HandoffRecord> {
+		const record = await this.update(runId, (current) => {
+			if (!current.report) throw new Error(`handoff-no-report: ${runId} has no report to mark`);
+			return { ...current, handled: { at: Date.now(), submittedAt: current.report.submittedAt } };
+		});
+		if (!record) throw new Error(`handoff-not-found: ${runId}`);
 		return record;
 	}
 

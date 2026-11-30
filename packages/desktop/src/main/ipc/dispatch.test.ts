@@ -49,6 +49,7 @@ function service() {
 		upcoming: vi.fn(async () => []),
 		resume: vi.fn(async () => undefined),
 		confirmed: vi.fn(async () => undefined),
+		postUserMessage: vi.fn(async () => undefined),
 		onEvent: vi.fn((listener: (event: DispatchEvent) => void) => {
 			listeners.add(listener);
 			return () => listeners.delete(listener);
@@ -107,6 +108,21 @@ describe("dispatch IPC", () => {
 		await call("resolveDispatchTask", mainFrameEvent(), "t1");
 		expect(dispatch.markSeen).toHaveBeenCalledTimes(1);
 		expect(dispatch.resolve).toHaveBeenCalledWith("t1");
+	});
+
+	it("sends a user's channel message only from the main window's main frame", async () => {
+		const { dispatch } = register();
+		const frame = { sender: { mainFrame: {} }, senderFrame: {} };
+		mocks.windows.add(frame.sender);
+		const input = { botId: "literature", text: "看看今天的新预印本" };
+		await expect(call("postChannelMessage", frame, input)).rejects.toThrow(/main frame/);
+		await expect(call("postChannelMessage", { sender: {} }, input)).rejects.toThrow(/main frame/);
+		expect(dispatch.postUserMessage).not.toHaveBeenCalled();
+		await expect(call("postChannelMessage", mainFrameEvent(), input)).resolves.toBeNull();
+		expect(dispatch.postUserMessage).toHaveBeenCalledWith(input);
+		await expect(
+			call("postChannelMessage", mainFrameEvent(), { botId: "../x", text: "t" }),
+		).resolves.toMatchObject({ code: "invalid_arguments" });
 	});
 
 	it("pushes each new log row and forwards power resume; unregister removes both", () => {

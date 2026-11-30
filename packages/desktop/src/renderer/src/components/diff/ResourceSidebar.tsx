@@ -60,7 +60,7 @@ export function ResourceSidebar({ target }: { target: ResourcePreviewTarget }) {
 		if (web || externalProtocol) return;
 		let cancelled = false;
 		void getPi()
-			.previewFile(target.href, target.cwd)
+			.previewFile(target.href, target.cwd, target.confineToCwd)
 			.then((next) => {
 				if (!cancelled) setResult(next);
 			})
@@ -70,7 +70,7 @@ export function ResourceSidebar({ target }: { target: ResourcePreviewTarget }) {
 		return () => {
 			cancelled = true;
 		};
-	}, [target.href, target.cwd, web, externalProtocol]);
+	}, [target.href, target.cwd, target.confineToCwd, web, externalProtocol]);
 
 	useEffect(() => {
 		if (!result || !target.fragment || mode !== "preview") return;
@@ -79,7 +79,7 @@ export function ResourceSidebar({ target }: { target: ResourcePreviewTarget }) {
 
 	const openExternal = () =>
 		void getPi()
-			.openResourceExternal(target.href, target.cwd)
+			.openResourceExternal(target.href, target.cwd, target.confineToCwd)
 			.catch((e) => setNavigationError(String(e.message || e)));
 	const navigate = (href: string, label?: string) => {
 		if (!href || (!isLocalResourceTarget(href) && !/^(?:https?|mailto|obsidian|zotero):/i.test(href))) {
@@ -87,7 +87,12 @@ export function ResourceSidebar({ target }: { target: ResourcePreviewTarget }) {
 			return;
 		}
 		const destination = isLocalResourceTarget(href) ? splitResourceLink(href) : { href };
-		openPreview({ ...destination, label, cwd: result ? filePreviewDirectory(result.path) : target.cwd });
+		// 受限的预览里点开的链接仍限在原来的工作目录内（相对链接按工作目录解析，不出这个目录）。
+		openPreview(
+			target.confineToCwd
+				? { ...destination, label, cwd: target.cwd, confineToCwd: true }
+				: { ...destination, label, cwd: result ? filePreviewDirectory(result.path) : target.cwd },
+		);
 	};
 	const title = target.label || result?.name || target.href;
 	const src = result ? dataUrl(result) : null;
