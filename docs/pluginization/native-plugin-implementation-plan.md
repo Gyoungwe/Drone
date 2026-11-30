@@ -26,8 +26,8 @@
 | P3 | research、来源连接器、引用/Zotero 的领域 API 与页面迁移 | 安装 host fail-closed；真实生产 summary review→delivery→回读→receipt；4 个隔离 specialist 与单独摘要 reviewer、拒绝/rollback/CAS/路径回归 | 仍有迁移期宿主 FS writer；完整 Zotero/研究 owner 与页面归属；本候选连接器/写入正式 GUI；上述测试不覆盖全部 protected Wiki reviewer | P2 |
 | P4 | tasks、编排、领域记忆及 UI 迁移 | knowledge 停止隐式任务 guard；真实 SDK 无 core 的基础 read/write/bash 与权限拒绝、两种安装加载顺序及 24 项任务回归；typed core 与 milestone 规则；canonical 状态机/guard/owner 已归插件，宿主 tasks 与反向 workbench port 删除，真实多会话/registry 隔离与恢复；验收卡/任务页同包 UI、显式 command、取消后无迟到写入与 UI 移除/恢复同 owner | 动态 native 包启停、科研示例/引导与领域记忆、正式 GUI | P2 |
 | P5 | analysis/evidence 与 discovery 的可卸载实现；依赖经显式合同管理 | discovery 算法/状态归插件，宿主注入机制；无插件不构造旧实现/登记存储；同 tarball 共享 native/UI owner、显式状态绑定与独立/旧 writer CAS 交接；实际 SDK+已安装 UI/独立 Pi→本机 Docker 执行与回执、五种容器清理；新候选 Inquiry 原格式 SQLite/WASM、标准 Pi/安装后 UI/SDK 共享与原库恢复 | critic/multipath/eval/export、Inquiry 自动事件/rerun 与旧宿主接缝删除、B5 正式 GUI；完整分析/证据控制器与 UI 迁移、同候选工作流验收 | P3/P4 |
-| P6 | 科研能力成为可卸载预设；删除构建/锁文件必需依赖与旧路径 | 四包同提交候选已独立重建；core 与 tasks 旧源码删除，任务不再生成宿主 runtime；discovery runtime 依赖下移；`trackedRuntimeDependencies=[]` | 4 个必需领域源码锁及 hoisted/dev/build/resource 闭包删除；旧 bundled 装配、领域 schema/IPC 与预设卸载；零领域独立构建 | P2–P5 |
-| P7 | 双仓库最终门禁、同 tarball 原生会话、正式包零插件及升级/停用/回滚 | 当前 bb918979/1707f6c 标准门禁通过，opt-in packed core/knowledge/discovery 与私有 API 1.3 tarball 已启用；真实 knowledge 审核写入与双进程完整退出 | 全领域最终候选、正式安装包 GUI、销毁失败/公开跨版本回滚、真正无领域资源宿主；本轮未新建正式安装包 | P6 |
+| P6 | 科研能力成为可卸载预设；删除构建/锁文件必需依赖与旧路径 | 已由 PR #471/#472/#473 合入 `main` `a285a5d4`：`check-zero-domain` `ZERO`（8 项全 0），`Zero-domain host` CI 上线；随包预设首启安装、卸载不回装（D-P6-1=A） | — | P2–P5 |
+| P7 | 双仓库最终门禁、同 tarball 原生会话、正式包零插件及升级/停用/回滚 | macOS arm64 未签名候选 `154e5fbd`（0.33.4，含 T646、T649）实测：零领域首启聊天、随包预设、T643/T646 修复（销毁失败后一次退出、同次运行内再启用被拒、重启后可启用）、dispose 抛错/500 ms 超时强杀 worker ESRCH、已发布 pi-evidence 与 pi-knowledge 安装（拒绝/允许、隔离 worker、绑定隔离知识库后 index 资源首次创建与只读检索、停用、卸载）、升级读旧会话与回滚读新会话、`--lifecycle-fixture`、已发布 pi-research 0.4.1↔0.4.0 回滚（[P7 正式安装包验收](p7-packaged-acceptance.md)） | 已发布插件两项经驱动代理加 gh 登录身份完成（匿名 GitHub 额度被共享出口占满，宿主只能匿名访问）；前序 0.33.3 包的回复与退出按新口径只记录；四项外部验收不在本轮 | P6 |
 
 ## 当前未完成项
 

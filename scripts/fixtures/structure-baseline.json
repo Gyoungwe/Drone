@@ -84,7 +84,7 @@
 	"file-lines\tpackages/shared/src/turn-route.ts": 601,
 	"file-lines\tpackages/shared/src/workflow-catalog.ts": 536,
 	"file-lines\tscripts/check-local-desktop-artifact.mjs": 406,
-	"file-lines\tscripts/check-packaged-desktop.mjs": 448,
+	"file-lines\tscripts/check-packaged-desktop.mjs": 447,
 	"file-lines\tscripts/check-release-artifacts.mjs": 442,
 	"file-lines\tscripts/replay-evaporation.mts": 1497,
 	"file-lines\tscripts/rnaseq-local-demo.ts": 420,
