@@ -7,7 +7,7 @@
 	"class-extends\tpackages/desktop/src/main/app-lifecycle.test.ts": 1,
 	"class-extends\tpackages/desktop/src/renderer/src/components/AppErrorBoundary.tsx": 2,
 	"class-extends\tpackages/desktop/src/renderer/src/plugins/PluginBoundary.tsx": 1,
-	"file-lines\tpackages/backend/src/capabilities/runtime.ts": 724,
+	"file-lines\tpackages/backend/src/capabilities/runtime.ts": 723,
 	"file-lines\tpackages/backend/src/create-backend.test.ts": 994,
 	"file-lines\tpackages/backend/src/create-backend.ts": 831,
 	"file-lines\tpackages/backend/src/discovery/service.test.ts": 417,

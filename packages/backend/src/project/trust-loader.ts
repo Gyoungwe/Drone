@@ -178,6 +178,8 @@ export class ProjectResourceLoader {
 				academicPiRoot?: string;
 				mcpRuntimePath?: string;
 			};
+			/** 主 bot 的全局记忆索引（T661）：只在受信任时叠在项目记忆索引之后，与它分开标注。 */
+			globalMemoryIndex?: () => string[];
 		},
 	) {}
 
@@ -220,9 +222,13 @@ export class ProjectResourceLoader {
 				? { extensionFactoryForPath: async (path: string) => packageSources.retainPath(path) }
 				: {}),
 			...desktop,
-			...(options?.appendSystemPrompt?.length
-				? { appendSystemPromptOverride: (base: string[]) => [...base, ...(options.appendSystemPrompt ?? [])] }
-				: {}),
+			// Order: SDK base, desktop notes, reply language, project memory index, global memory index
+			// (trusted only), main bot role. Evaluated after trust resolves; identical bytes while unchanged.
+			appendSystemPromptOverride: (base: string[]) => [
+				...base,
+				...(settingsManager.isProjectTrusted() ? (this.deps.globalMemoryIndex?.() ?? []) : []),
+				...(options?.appendSystemPrompt ?? []),
+			],
 			// Sandboxed proxies join the built-in list instead of replacing it, and the
 			// permission re-check stays the last tool_call handler of the session.
 			extensionFactories: placeFinalPermissionCheckLast([

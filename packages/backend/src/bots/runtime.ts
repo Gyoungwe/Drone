@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import { HandoffRecorder } from "../handoffs/recorder";
 import { HandoffStore } from "../handoffs/store";
 import { createLogger } from "../log";
+import type { MemoryStore } from "../memory/store";
 import { loadWorkspaces } from "../project/workspace-store";
 import { getAgentDir } from "../session-engine/sdk";
 import {
@@ -26,6 +27,8 @@ export interface BotRuntimeOptions {
 	runIndex?: (agentDir: string) => BotRunIndexPort;
 	/** 运行索引保留的条数（缺省 2 万；测试用小值验证淘汰）。 */
 	maxRuns?: number;
+	/** 观察记忆库（组合根注入）：子 bot 的记忆读写与主 bot 的全局索引用。 */
+	memory?: () => MemoryStore | undefined;
 }
 
 /**
@@ -59,6 +62,10 @@ export class BotRuntime {
 
 	bundled(): BundledBots | undefined {
 		return this.options.bundled?.();
+	}
+
+	memoryStore(): MemoryStore | undefined {
+		return this.options.memory?.();
 	}
 
 	/** 写入闸门额外保护的定义目录（随包目录；用户级与项目级由闸门自己认）。 */
@@ -174,3 +181,16 @@ export class BotRuntime {
 			: undefined;
 	}
 }
+
+/** 会话拿到的 bot 能力：subagent 工具（名册、确认、运行索引）与记忆工具（会话身份、主 bot、观察库）。 */
+export type SessionBotHost = Pick<
+	BotRuntime,
+	| "discover"
+	| "runs"
+	| "confirmations"
+	| "confirm"
+	| "protectedDirs"
+	| "identityForSession"
+	| "mainBot"
+	| "memoryStore"
+>;

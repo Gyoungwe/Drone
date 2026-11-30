@@ -9,7 +9,8 @@ import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { InlineExtension, ModelRuntime, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { LegacyKnowledgeSpecialistLoop } from "@gyoungwe/plugin-api";
-import type { BotRuntime } from "../bots/runtime";
+import { sessionMemoryTools } from "../bots/bot-memory";
+import type { SessionBotHost } from "../bots/runtime";
 import { makeCapabilityExtension } from "../capabilities/extension";
 import type { CapabilityRuntime } from "../capabilities/runtime";
 import { makeKnowledgeSpecialistBridge } from "../knowledge/specialist-bridge";
@@ -37,7 +38,6 @@ import { makeComputeRouteTool } from "../tools/compute-route";
 import { makeEvapExtension, reportEvapBatch } from "../tools/context-evaporation";
 import { makeDeliverFilesTool } from "../tools/deliver-files";
 import { bindToolManifestEvents } from "../tools/manifest";
-import { makeMemorySaveTool } from "../tools/memory-save";
 import { makeShowImageTool } from "../tools/show-image";
 import { makeSshHostsTool, makeSshTool, type SshHostEntry } from "../tools/ssh";
 import { makeStatusTool } from "../tools/status";
@@ -93,7 +93,7 @@ export interface SessionExtensionDependencies {
 	getModelRuntime: () => Promise<ModelRuntime>;
 	getSubagentModel: (agentName: string) => Promise<string | undefined>;
 	/** Bot catalog and run index for the subagent tool (bundled definitions, confirmation, identity). */
-	bots?: Pick<BotRuntime, "discover" | "runs" | "confirmations" | "confirm" | "protectedDirs">;
+	bots?: SessionBotHost;
 	getSubagentThinking?: (agentName: string) => Promise<ModelThinkingLevel | undefined>;
 	traces: SessionTraces;
 	onEvent: (sessionId: string, event: SessionEvent) => void;
@@ -160,7 +160,7 @@ export function buildSessionCustomTools(
 	tools.push(
 		makeStatusTool() as ToolDefinition,
 		makeTodoTool() as ToolDefinition,
-		makeMemorySaveTool() as ToolDefinition,
+		...sessionMemoryTools(deps.memory, deps.bots),
 	);
 	if (harness.recall) {
 		tools.push(

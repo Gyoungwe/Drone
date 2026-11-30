@@ -50,6 +50,27 @@ async function isDefinitionPath(
 }
 
 /**
+ * 记忆文件夹（T661）：任一项目的 `.pi/memory`，以及程序数据目录下的 `<agentDir>/memory`（全局记忆与观察库）。
+ * 与定义目录同口径：write / edit 落在这里一律问用户。挡不住 bash 拼路径、直接用 sqlite3 改库；
+ * 这些改动靠内容摘要在读取时标成「被外部改过」（memory/integrity.ts），不是靠这道闸门。
+ */
+const folded = process.platform === "darwin" || process.platform === "win32";
+const fold = (path: string) => (folded ? path.toLowerCase() : path);
+
+function isProjectMemoryPath(path: string): boolean {
+	const parts = path.replaceAll("\\", "/").toLowerCase().split("/");
+	return parts.some((part, index) => part === ".pi" && parts[index + 1] === "memory");
+}
+
+async function isMemoryPath(agentDir: string, path: string): Promise<boolean> {
+	const target = await canonical(path);
+	const roots = [join(resolve(agentDir), "memory"), join(await canonical(agentDir), "memory")];
+	if (roots.some((root) => [target, resolve(path)].some((candidate) => inside(fold(root), fold(candidate)))))
+		return true;
+	return isProjectMemoryPath(resolve(path)) || isProjectMemoryPath(target);
+}
+
+/**
  * 工具调用里任何位置提到确认提示文件即拦下。只是提示性的：变量拼名、通配符等都能绕过；
  * 这个文件也不决定能否派发（见 bots/approvals.ts），所以绕过它不能让定义变得可派发。
  */
@@ -99,20 +120,23 @@ export async function guardBotDefinitions(
 	const raw = typeof input.path === "string" ? input.path : "";
 	if (!raw) return undefined;
 	const path = isAbsolute(raw) ? raw : base ? resolve(base, raw) : resolve(raw);
-	if (!(await isDefinitionPath(agentDir, path, extraDirs))) return undefined;
+	const definition = await isDefinitionPath(agentDir, path, extraDirs);
+	if (!definition && !(await isMemoryPath(agentDir, path))) return undefined;
+	const what = definition ? "a bot definition" : "a memory file";
+	const message = definition
+		? `This ${toolName} changes a bot definition (${path}). Only you can create or change bots. Even if you allow it, Drone asks you again before the bot first runs.`
+		: `This ${toolName} writes a memory file directly (${path}), bypassing the memory tools: it would not record an author or a revision and cannot be undone from the memory page. Drone will mark the entry as changed outside Drone.`;
 	let allowed = false;
 	try {
-		allowed = await confirm(
-			`${toolName}: bot definition ${path}`,
-			`This ${toolName} changes a bot definition (${path}). Only you can create or change bots. Even if you allow it, Drone asks you again before the bot first runs.`,
-			{ kind: "path" },
-		);
+		allowed = await confirm(`${toolName}: ${what} ${path}`, message, { kind: "path" });
 	} catch {
 		allowed = false;
 	}
 	if (allowed) return "allowed";
 	return {
 		block: true,
-		reason: `User denied this ${toolName} of a bot definition (${path}). Only the user creates or changes bots; do not retry another way.`,
+		reason: definition
+			? `User denied this ${toolName} of a bot definition (${path}). Only the user creates or changes bots; do not retry another way.`
+			: `User denied this ${toolName} of a memory file (${path}). Use memory_save / memory_note instead; do not retry another way.`,
 	};
 }

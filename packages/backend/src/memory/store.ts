@@ -1,7 +1,16 @@
 import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { MemoryProjectStatus } from "@drone/shared";
+import {
+	assertCanModify,
+	contentHash,
+	type MemoryActor,
+	type MemoryAuthor,
+	type MemoryClaim,
+	type MemoryLayer,
+	SYSTEM_AUTHOR,
+} from "./author";
 
 /** 一条自动捕获的观察（首批：只存规则化摘要，不存工具原始输出）。 */
 export interface MemoryObservation {
@@ -9,9 +18,15 @@ export interface MemoryObservation {
 	sessionId: string;
 	/** 去重键：同一会话里的同一来源（如工具调用 id）只记一次。 */
 	sourceKey: string;
-	kind: "prompt" | "change" | "command" | "error" | "summary";
+	/** note = bot 主动写的（memory_note）或用户自己记的。 */
+	kind: "prompt" | "change" | "command" | "error" | "summary" | "note";
 	title: string;
 	body: string;
+	/** 缺省 = 系统自动记录（钩子写入）；bot 主动写的由宿主填 `bot:<id>`。 */
+	author?: MemoryAuthor;
+	claim?: MemoryClaim | null;
+	/** 缺省 = 项目层；全局层的 projectId 用 GLOBAL_PROJECT_ID。 */
+	layer?: MemoryLayer;
 }
 
 export interface MemoryHit {
@@ -23,6 +38,43 @@ export interface MemoryHit {
 	title: string;
 	body: string;
 	createdAt: number;
+	/** null = 早期记录（迁移前写入，不猜作者）。 */
+	author?: MemoryAuthor;
+	claim?: MemoryClaim | null;
+	layer?: MemoryLayer;
+	/** 写入时存的内容摘要与现在的内容不符（有人绕过接口改了库）。 */
+	externallyModified?: boolean;
+}
+
+/** 观察的内容摘要：作者、类型与正文一起算，直接改库里任何一项都能被发现。 */
+export function observationHash(row: {
+	author?: MemoryAuthor;
+	claim?: MemoryClaim | null;
+	kind: string;
+	title: string;
+	body: string;
+}): string {
+	return contentHash(JSON.stringify([row.author ?? null, row.claim ?? null, row.kind, row.title, row.body]));
+}
+
+/** 迁移只加列、不写数据：旧行的作者、类型、层、摘要都留空（读出来即早期记录、项目层）。 */
+const ADDED_COLUMNS = ["promoted_to", "author", "claim", "layer", "content_hash"] as const;
+const COLUMNS =
+	"o.id, o.session_id AS sessionId, o.kind, o.title, o.body, o.created_at AS createdAt, o.promoted_to AS promotedTo, o.author, o.claim, o.layer, o.content_hash AS contentHash";
+type Row = MemoryHit & { contentHash?: string | null; layer?: MemoryLayer | null };
+
+/**
+ * 行 → 命中：补上层与「被外部改过」，不带出摘要本身。经接口写的行都有摘要：有摘要就比对；
+ * 没摘要却有作者、类型或层的不是经接口写的（同文件型的规则），也算被外部改过。三样都没有的是早期记录。
+ */
+export function toHit(row: Row): MemoryHit {
+	const { contentHash: hash, ...hit } = row;
+	const stamped = row.author != null || row.claim != null || row.layer != null;
+	return {
+		...hit,
+		layer: row.layer ?? "project",
+		externallyModified: typeof hash === "string" ? hash !== observationHash(row) : stamped,
+	};
 }
 
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
@@ -45,7 +97,11 @@ export class MemoryStore {
 	private readonly db: DatabaseSync;
 	private readonly loaded = new Map<string, number>();
 
-	constructor(path: string) {
+	/** 全局文件型记忆目录（与库同在程序数据目录下的 memory/ 里）；内存库不给就没有全局文件层。 */
+	readonly globalDir: string | undefined;
+
+	constructor(path: string, options: { globalDir?: string } = {}) {
+		this.globalDir = options.globalDir ?? (path === ":memory:" ? undefined : join(dirname(path), "global"));
 		if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
 		this.db = new DatabaseSync(path);
 		this.db.exec(`
@@ -65,8 +121,14 @@ export class MemoryStore {
 			CREATE TABLE IF NOT EXISTS mem_settings (project_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL);
 		`);
 		const columns = this.db.prepare("PRAGMA table_info(mem_observations)").all() as Array<{ name: string }>;
-		if (!columns.some((column) => column.name === "promoted_to"))
-			this.db.exec("ALTER TABLE mem_observations ADD COLUMN promoted_to TEXT");
+		const have = new Set(columns.map((column) => column.name));
+		for (const column of ADDED_COLUMNS)
+			if (!have.has(column)) this.db.exec(`ALTER TABLE mem_observations ADD COLUMN ${column} TEXT`);
+	}
+
+	/** 同一个库（改动记录、文件摘要与快照在 memory/ 内部共用；不对外）。 */
+	get database(): DatabaseSync {
+		return this.db;
 	}
 
 	isEnabled(projectId: string): boolean {
@@ -86,17 +148,37 @@ export class MemoryStore {
 
 	/** 写入一条观察；重复来源被唯一约束忽略。返回是否新增。 */
 	add(obs: MemoryObservation, now = Date.now()): boolean {
-		if (!this.isEnabled(obs.projectId)) return false;
+		return this.insert(obs, now) !== undefined;
+	}
+
+	/** 写入一条观察并返回 id（重复来源返回 undefined）。作者缺省为系统自动记录。 */
+	insert(obs: MemoryObservation, now = Date.now()): number | undefined {
+		if (!this.isEnabled(obs.projectId)) return undefined;
+		const author = obs.author === undefined ? SYSTEM_AUTHOR : obs.author;
+		const claim = obs.claim ?? null;
+		const hash = observationHash({ ...obs, author, claim });
 		const result = this.db
 			.prepare(
-				"INSERT OR IGNORE INTO mem_observations (project_id, session_id, source_key, kind, title, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+				"INSERT OR IGNORE INTO mem_observations (project_id, session_id, source_key, kind, title, body, created_at, author, claim, layer, content_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 			)
-			.run(obs.projectId, obs.sessionId, obs.sourceKey, obs.kind, obs.title, obs.body, now);
-		if (result.changes === 0) return false;
+			.run(
+				obs.projectId,
+				obs.sessionId,
+				obs.sourceKey,
+				obs.kind,
+				obs.title,
+				obs.body,
+				now,
+				author,
+				claim,
+				obs.layer ?? "project",
+				hash,
+			);
+		if (result.changes === 0) return undefined;
 		this.db
 			.prepare("INSERT INTO mem_fts (rowid, grams) VALUES (?, ?)")
 			.run(result.lastInsertRowid, searchGrams(`${obs.title} ${obs.body}`).join(" "));
-		return true;
+		return Number(result.lastInsertRowid);
 	}
 
 	/** 会话摘要：每个会话只保留最新一条（每轮结束覆盖）。 */
@@ -129,33 +211,36 @@ export class MemoryStore {
 	): MemoryHit[] {
 		const limit = options.limit ?? 8;
 		const exclude = options.excludeSession ?? "";
-		const select = "SELECT o.id, o.kind, o.title, o.body, o.created_at AS createdAt FROM mem_observations o";
+		const select = `SELECT ${COLUMNS} FROM mem_observations o`;
+		const scope = "(o.project_id = ? OR o.layer = 'global')";
 		const terms = searchGrams(query).map((g) => `"${g.replaceAll('"', '""')}"`);
 		const matched = terms.length
 			? (this.db
 					.prepare(
-						`${select} JOIN mem_fts f ON f.rowid = o.id WHERE mem_fts MATCH ? AND o.project_id = ? AND o.session_id != ? AND o.promoted_to IS NULL ORDER BY bm25(mem_fts), o.created_at DESC LIMIT ?`,
+						`${select} JOIN mem_fts f ON f.rowid = o.id WHERE mem_fts MATCH ? AND ${scope} AND o.session_id != ? AND o.promoted_to IS NULL ORDER BY bm25(mem_fts), o.created_at DESC LIMIT ?`,
 					)
-					.all(terms.join(" OR "), projectId, exclude, limit) as unknown as MemoryHit[])
+					.all(terms.join(" OR "), projectId, exclude, limit) as unknown as Row[])
 			: [];
 		const recent = this.db
 			.prepare(
-				`${select} WHERE o.project_id = ? AND o.session_id != ? AND o.promoted_to IS NULL ORDER BY o.created_at DESC, o.id DESC LIMIT ?`,
+				`${select} WHERE ${scope} AND o.session_id != ? AND o.promoted_to IS NULL ORDER BY o.created_at DESC, o.id DESC LIMIT ?`,
 			)
-			.all(projectId, exclude, limit) as unknown as MemoryHit[];
+			.all(projectId, exclude, limit) as unknown as Row[];
 		const seen = new Set(matched.map((hit) => hit.id));
-		return [...matched, ...recent.filter((hit) => !seen.has(hit.id))].slice(0, limit);
+		return [...matched, ...recent.filter((hit) => !seen.has(hit.id))].slice(0, limit).map(toHit);
 	}
 
-	/** 按 id 取本项目观察详情（memory_get）；跨项目 id 一律不返回。 */
+	/** 按 id 取本项目（与全局层）观察详情（memory_get）；其他项目的 id 一律不返回。 */
 	get(projectId: string, ids: number[]): MemoryHit[] {
 		const wanted = [...new Set(ids.filter((id) => Number.isInteger(id) && id > 0))].slice(0, 20);
 		if (!wanted.length) return [];
-		return this.db
-			.prepare(
-				`SELECT id, session_id AS sessionId, kind, title, body, created_at AS createdAt FROM mem_observations WHERE project_id = ? AND id IN (${wanted.map(() => "?").join(", ")}) ORDER BY created_at DESC, id DESC`,
-			)
-			.all(projectId, ...wanted) as unknown as MemoryHit[];
+		return (
+			this.db
+				.prepare(
+					`SELECT ${COLUMNS} FROM mem_observations o WHERE (o.project_id = ? OR o.layer = 'global') AND o.id IN (${wanted.map(() => "?").join(", ")}) ORDER BY o.created_at DESC, o.id DESC`,
+				)
+				.all(projectId, ...wanted) as unknown as Row[]
+		).map(toHit);
 	}
 
 	markLoaded(projectId: string, count: number): void {
@@ -175,30 +260,31 @@ export class MemoryStore {
 		};
 	}
 
-	/** 本项目最近的观察（设置列表用）。 */
+	/** 本项目（或全局层，projectId = GLOBAL_PROJECT_ID）最近的观察（设置与记忆页列表用）。 */
 	list(projectId: string, limit = 50): MemoryHit[] {
-		return this.db
-			.prepare(
-				"SELECT id, session_id AS sessionId, kind, title, body, created_at AS createdAt, promoted_to AS promotedTo FROM mem_observations WHERE project_id = ? ORDER BY created_at DESC, id DESC LIMIT ?",
-			)
-			.all(projectId, limit) as unknown as MemoryHit[];
+		return (
+			this.db
+				.prepare(
+					`SELECT ${COLUMNS} FROM mem_observations o WHERE o.project_id = ? ORDER BY o.created_at DESC, o.id DESC LIMIT ?`,
+				)
+				.all(projectId, limit) as unknown as Row[]
+		).map(toHit);
 	}
 
 	/** 取本项目的一条观察；不属于本项目返回 undefined。 */
 	find(projectId: string, id: number): MemoryHit | undefined {
-		return this.db
-			.prepare(
-				"SELECT id, session_id AS sessionId, kind, title, body, created_at AS createdAt, promoted_to AS promotedTo FROM mem_observations WHERE project_id = ? AND id = ?",
-			)
-			.get(projectId, id) as unknown as MemoryHit | undefined;
+		const row = this.db
+			.prepare(`SELECT ${COLUMNS} FROM mem_observations o WHERE o.project_id = ? AND o.id = ?`)
+			.get(projectId, id) as unknown as Row | undefined;
+		return row ? toHit(row) : undefined;
 	}
 
-	/** 删除本项目的一条观察（含 FTS 行）。返回是否删除。 */
-	remove(projectId: string, id: number): boolean {
-		const result = this.db
-			.prepare("DELETE FROM mem_observations WHERE project_id = ? AND id = ?")
-			.run(projectId, id);
-		if (result.changes === 0) return false;
+	/** 删除本项目的一条观察（含 FTS 行）：操作者不是作者（用户除外）就拒绝。返回是否删除。 */
+	remove(projectId: string, id: number, actor: MemoryActor): boolean {
+		const hit = this.find(projectId, id);
+		if (!hit) return false;
+		assertCanModify(actor, hit.author ?? null, hit.externallyModified === true, `observation m:${id}`);
+		this.db.prepare("DELETE FROM mem_observations WHERE project_id = ? AND id = ?").run(projectId, id);
 		this.db.prepare("DELETE FROM mem_fts WHERE rowid = ?").run(id);
 		return true;
 	}

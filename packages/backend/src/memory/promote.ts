@@ -1,4 +1,5 @@
 import type { KnowledgeUiServicePort } from "../knowledge/ui";
+import { type MemoryClaim, USER_AUTHOR } from "./author";
 import type { MemoryStore } from "./store";
 
 export interface ProjectMemoryEntry {
@@ -6,6 +7,9 @@ export interface ProjectMemoryEntry {
 	description: string;
 	type: "project";
 	body: string;
+	/** 原观察的作者与类型（T661：提升后照旧说得清是谁记的、事实还是判断；早期记录不填）。 */
+	author?: string;
+	claim?: MemoryClaim;
 }
 
 /** Host-owned project-memory writer. The compatibility implementation is supplied by the composition root. */
@@ -21,6 +25,8 @@ export function promoteObservation(
 	projectId: string,
 	id: number,
 	writeProjectMemory: ProjectMemoryWriter,
+	removeObservation: (projectId: string, id: number) => unknown = (pid, oid) =>
+		store.remove(pid, oid, USER_AUTHOR),
 ): string {
 	const hit = store.find(projectId, id);
 	if (!hit) throw new Error(`memory ${id} not found in this project`);
@@ -30,8 +36,10 @@ export function promoteObservation(
 		description: hit.title,
 		type: "project",
 		body: [hit.title, hit.body, `（由观察记忆提升：${day} ${hit.kind}）`].filter(Boolean).join("\n\n"),
+		...(hit.author ? { author: hit.author } : {}),
+		...(hit.claim ? { claim: hit.claim } : {}),
 	});
-	store.remove(projectId, id);
+	removeObservation(projectId, id);
 	return file;
 }
 

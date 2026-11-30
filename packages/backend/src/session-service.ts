@@ -125,6 +125,7 @@ export class SessionService extends SessionServiceApi {
 	readonly bots = new BotRuntime({
 		bundled: () => this.options.bundledBots,
 		isPrimarySession: (sessionId) => this.registry.has(sessionId) && !this.registry.get(sessionId)?.readOnly,
+		memory: () => this.options.memory,
 	});
 	readonly subagentPanel = new SubagentPanelService({
 		discover: (cwd, options) => this.bots.discover(cwd, options),
