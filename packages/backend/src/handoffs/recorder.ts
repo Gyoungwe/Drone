@@ -224,6 +224,12 @@ export class HandoffRecorder implements HandoffServicePort {
 		return this.store().signingAvailable();
 	}
 
+	/** 运行索引里这些运行（交付闸门按它看复核工作是否已结束、何时结束）。 */
+	async runs(runIds: readonly string[]): Promise<BotRunRecord[]> {
+		const wanted = new Set(runIds);
+		return wanted.size ? this.index().select((run) => wanted.has(run.runId)) : [];
+	}
+
 	async get(runId: string): Promise<HandoffRecord | null> {
 		return (await this.store().read(runId)) ?? null;
 	}
