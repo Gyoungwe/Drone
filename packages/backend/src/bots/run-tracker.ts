@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { BotRunRecord, BotSource, HandoffBrief } from "@drone/shared";
 import type { HandoffRecorder } from "../handoffs/recorder";
 import { createLogger } from "../log";
+import type { MemoryStore } from "../memory/store";
 import type { SubagentDefinition } from "../tools/subagent/agents";
 import { type BotRunIndexPort, recordQuietly } from "./run-index";
 
@@ -33,6 +34,8 @@ export interface BotDispatchHost {
 	readonly confirmations: { has(path: string | undefined, digest: string | undefined): boolean };
 	confirm(path: string, digest: string): Promise<void>;
 	protectedDirs(): string[];
+	/** 观察记忆库（子 bot 的记忆读写，T661）；缺省时子会话没有记忆，与原来相同。 */
+	memoryStore?(): MemoryStore | undefined;
 }
 
 /**

@@ -15,6 +15,7 @@ import {
 	workflowProfile,
 } from "@drone/shared";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import { MEMORY_TOOL_NAMES } from "../memory/author";
 import { globalToolManifest, ToolManifest } from "../tools/manifest";
 import {
 	changesResearchWorkflow,
@@ -42,9 +43,7 @@ const ALWAYS_ON = new Set([
 	"task_wait",
 	"task_reconcile",
 	"task_evidence_restore",
-	"memory_search",
-	"memory_get",
-	"memory_save",
+	...MEMORY_TOOL_NAMES,
 ]);
 
 /** 只读文献复用模式下可用的工具：由工具清单（drone.readOnly / drone.libraryMode）决定，核心不再枚举。 */

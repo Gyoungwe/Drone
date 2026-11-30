@@ -3,6 +3,7 @@ import type {
 	DeliverableReviewSnapshot,
 	ReviewerProviderSelection,
 } from "@gyoungwe/plugin-api/knowledge";
+import { mainGlobalMemoryIndex } from "../bots/bot-memory";
 import { createKnowledgeBackgroundReviewer, createKnowledgePublicationOperation } from "../knowledge/ui";
 import { createLogger } from "../log";
 import { McpService } from "../mcp/service";
@@ -283,6 +284,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 			buildSessionExtensionFactories(service.sessionExtensionDependencies(), cwd, confirm, modeRef),
 		projectTrust: options.projectTrust,
 		desktopIntegration: options.desktopIntegration,
+		globalMemoryIndex: () => mainGlobalMemoryIndex(options.memory),
 	});
 	service.construction = new SessionConstructionService({
 		options: service.options,

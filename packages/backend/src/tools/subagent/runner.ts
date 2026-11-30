@@ -10,7 +10,7 @@ import {
 } from "@drone/shared";
 import type { Model } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { assertBotDispatchable, childToolAllowlist } from "../../bots/dispatch";
+import { assertBotDispatchable, botMemory, childToolAllowlist } from "../../bots/dispatch";
 import type { BotRunDeps, BotRunInputContext } from "../../bots/run-tracker";
 import { handoffChildTools, promptWithHandoff } from "../../handoffs/child";
 import { makePermissionGateExtensions } from "../../permissions/extension";
@@ -363,7 +363,7 @@ async function runSubagentInSlot(deps: RunSubagentDeps, input: RunSubagentInput)
 	const childSettings = SettingsManager.create(input.cwd, agentDir, {
 		projectTrusted: input.projectTrusted,
 	});
-	const safeTools = childToolAllowlist(input.agent.tools);
+	const safeTools = childToolAllowlist(input.agent.tools, input.agent.bot);
 	const pendingSupervisor = new Map<
 		string,
 		{ resolve: (message: string) => void; reject: (error: Error) => void }
@@ -482,7 +482,7 @@ async function runSubagentInSlot(deps: RunSubagentDeps, input: RunSubagentInput)
 				"For multi-step work, use set_status when the current activity meaningfully changes. Keep status short, concrete, present-tense, and user-visible; never include hidden reasoning, conclusions, confidence, or percentages.",
 				"You have a live supervisor channel. Use contact_supervisor(reason=progress_update) only for meaningful discoveries that change the plan. Use need_decision when blocked and interview_request when structured clarification is required. Do not wait silently when a decision is required.",
 			],
-			extensionFactories: [childPermission.gate, childPermission.finalCheck],
+			extensionFactories: [...botMemory(deps.bots, input), childPermission.gate, childPermission.finalCheck],
 		});
 		await resourceLoader.reload();
 

@@ -36,8 +36,8 @@ it("refuses ids from another project and remove only touches this project", () =
 	add("p2", "c1", "other");
 	const other = store.list("p2")[0]!;
 	expect(() => promoteObservation(store, dir, "p1", other.id, writeMemory)).toThrow();
-	expect(store.remove("p1", other.id)).toBe(false);
-	expect(store.remove("p2", other.id)).toBe(true);
+	expect(store.remove("p1", other.id, "user")).toBe(false);
+	expect(store.remove("p2", other.id, "user")).toBe(true);
 	expect(store.status("p2").count).toBe(0);
 });
 

@@ -1,11 +1,16 @@
 import type { MemoryListItem, MemoryProjectStatus } from "@drone/shared";
 import type { KnowledgeUiServicePort } from "../knowledge/ui";
+import { USER_AUTHOR } from "../memory/author";
+import { snapshotObservation } from "../memory/integrity";
+import { memoryLedger } from "../memory/ledger";
+import { projectLayerAvailable } from "../memory/placement";
 import { promoteObservation, promoteToKnowledge } from "../memory/promote";
 import type { MemoryStore } from "../memory/store";
-import { writeMemory } from "../project/project-memory";
+import { recordClear } from "../memory/undo";
 import { canonicalProjectId } from "../project-id";
+import { createMemoryUserPort, type MemoryUserPort } from "./memory-user-port";
 
-export interface MemoryServicePort {
+export interface MemoryServicePort extends MemoryUserPort {
 	getStatus(cwd: string): MemoryProjectStatus;
 	setEnabled(cwd: string, enabled: boolean): MemoryProjectStatus;
 	clear(cwd: string): MemoryProjectStatus;
@@ -15,30 +20,71 @@ export interface MemoryServicePort {
 	promoteToKnowledge(cwd: string, id: number): Promise<{ path: string }>;
 }
 
-/** 观察记忆的宿主端口：按项目目录读状态、开关、清空、列表、删除、提升（从 create-backend 原样移出）。 */
+/** 设置列表只带契约里的字段（摘要、内部列不出宿主）。 */
+function listItem(hit: ReturnType<MemoryStore["list"]>[number]): MemoryListItem {
+	return {
+		id: hit.id,
+		kind: hit.kind,
+		title: hit.title,
+		body: hit.body,
+		createdAt: hit.createdAt,
+		...(hit.sessionId ? { sessionId: hit.sessionId } : {}),
+		...(hit.promotedTo !== undefined ? { promotedTo: hit.promotedTo } : {}),
+		author: hit.author ?? null,
+		claim: hit.claim ?? null,
+		layer: hit.layer ?? "project",
+		externallyModified: hit.externallyModified === true,
+	};
+}
+
+/**
+ * 观察记忆的宿主端口：按项目目录读状态、开关、清空、列表、删除、提升（七个方法的行为与原来相同；
+ * T661 起这些改动以用户身份记进改动记录），加上记忆页用的用户操作（见 memory-user-port）。
+ */
 export function createMemoryServicePort(
 	memory: MemoryStore,
 	knowledge: KnowledgeUiServicePort,
 ): MemoryServicePort {
+	const ledger = memoryLedger(memory);
+	const status = (cwd: string) => memory.status(canonicalProjectId(cwd));
 	return {
-		getStatus: (cwd) => memory.status(canonicalProjectId(cwd)),
+		...createMemoryUserPort(ledger),
+		getStatus: status,
 		setEnabled: (cwd, enabled) => {
 			memory.setEnabled(canonicalProjectId(cwd), enabled);
-			return memory.status(canonicalProjectId(cwd));
+			return status(cwd);
 		},
 		clear: (cwd) => {
-			memory.clear(canonicalProjectId(cwd));
-			return memory.status(canonicalProjectId(cwd));
+			const projectId = canonicalProjectId(cwd);
+			const cleared = memory.status(projectId).count;
+			memory.clear(projectId);
+			recordClear(ledger, USER_AUTHOR, projectId, cleared);
+			return status(cwd);
 		},
-		list: (cwd) => memory.list(canonicalProjectId(cwd)),
+		list: (cwd) => memory.list(canonicalProjectId(cwd)).map(listItem),
 		remove: (cwd, id) => {
-			memory.remove(canonicalProjectId(cwd), id);
-			return memory.status(canonicalProjectId(cwd));
+			ledger.removeObservation(USER_AUTHOR, "project", cwd, id);
+			return status(cwd);
 		},
 		promote: (cwd, id) => {
-			promoteObservation(memory, cwd, canonicalProjectId(cwd), id, writeMemory);
-			return memory.status(canonicalProjectId(cwd));
+			// 日常空间约定不放 .pi：没有项目层时提升到全局层。
+			const layer = projectLayerAvailable(cwd) ? "project" : "global";
+			promoteObservation(
+				memory,
+				cwd,
+				canonicalProjectId(cwd),
+				id,
+				(dir, { author, ...entry }) => ledger.saveFile(USER_AUTHOR, layer, dir, entry, author ?? null).file,
+				(_projectId, oid) => ledger.removeObservation(USER_AUTHOR, "project", cwd, oid),
+			);
+			return status(cwd);
 		},
-		promoteToKnowledge: (cwd, id) => promoteToKnowledge(memory, knowledge, cwd, canonicalProjectId(cwd), id),
+		promoteToKnowledge: async (cwd, id) => {
+			const before = snapshotObservation(memory.database, id);
+			const saved = await promoteToKnowledge(memory, knowledge, cwd, canonicalProjectId(cwd), id);
+			if (before !== snapshotObservation(memory.database, id))
+				ledger.recordObservationChange(USER_AUTHOR, cwd, id, before, "edit");
+			return saved;
+		},
 	};
 }
