@@ -22,7 +22,6 @@ import type { ComponentType } from "react";
 import { DeliveryCards } from "../../../packages/desktop/src/renderer/src/components/chat/DeliveryCards";
 import { InlineAskCard } from "../../../packages/desktop/src/renderer/src/components/chat/InlineAskCard";
 import { ComposerStatusView } from "../../../packages/desktop/src/renderer/src/components/composer/ComposerStatusBar";
-import { ModePicker } from "../../../packages/desktop/src/renderer/src/components/composer/ModePicker";
 import { RunStatusView } from "../../../packages/desktop/src/renderer/src/components/composer/RunStatusStrip";
 import { ContextUsageView } from "../../../packages/desktop/src/renderer/src/components/panel/ContextUsageMeter";
 import {
@@ -31,7 +30,6 @@ import {
 } from "../../../packages/desktop/src/renderer/src/components/panel/HostEnvironmentCard";
 import { DesktopSettings } from "../../../packages/desktop/src/renderer/src/components/settings/DesktopSettings";
 import { StatesGallery } from "../../../packages/desktop/src/renderer/src/dev/StatesGallery";
-import { useAgentModeStore } from "../../../packages/desktop/src/renderer/src/stores/agent-mode";
 import { useDesktopPrefsStore } from "../../../packages/desktop/src/renderer/src/stores/desktop-prefs";
 import { mrcBytes, niftiBytes, tiffBytes } from "../../../packages/shared/src/p4-fixtures";
 import { fixtures, stubPreview } from "./fixtures";
@@ -459,29 +457,6 @@ function P14More() {
 		</div>
 	);
 }
-function ModeScene() {
-	useSessionsStore.setState({ activeSessionId: "s1" } as never);
-	useAgentModeStore.setState({
-		bySession: { s1: "single" },
-		lastChange: { sessionId: "s1", mode: "single", added: [], removed: ["subagent"] },
-	});
-	return (
-		<div style={{ padding: "90px 24px 24px", width: 760 }}>
-			<ComposerStatusView host="本机" project="rnaseq-2026" dir="~/projects/rnaseq-2026" />
-			<div
-				className="composer-model-group"
-				style={{
-					display: "inline-flex",
-					border: "1px solid var(--color-border)",
-					borderRadius: 10,
-					marginTop: 8,
-				}}
-			>
-				<ModePicker />
-			</div>
-		</div>
-	);
-}
 function Memory() {
 	useI18nStore.setState({ language: "zh" } as never);
 	return (
@@ -739,7 +714,7 @@ function RightPanel({ fresh }: { fresh?: boolean }) {
 		</div>
 	);
 }
-function ComposerScene({ openMode, note }: { openMode?: boolean; note?: boolean }) {
+function ComposerScene({ openMode }: { openMode?: boolean }) {
 	useI18nStore.setState({ language: "zh" } as never);
 	const stats = {
 		inputTokens: 210000,
@@ -762,12 +737,6 @@ function ComposerScene({ openMode, note }: { openMode?: boolean; note?: boolean 
 		cwd: "/proj/rnaseq-2026",
 		sessions: [{ sessionId: "s1", cwd: "/proj/rnaseq-2026" }],
 	} as never);
-	useAgentModeStore.setState({
-		bySession: { s1: note ? "single" : "lead" },
-		lastChange: note
-			? { sessionId: "s1", mode: "single", added: [], removed: ["subagent", "delegate"] }
-			: null,
-	} as never);
 	useTS.setState({
 		bySession: {
 			s1: {
@@ -780,14 +749,7 @@ function ComposerScene({ openMode, note }: { openMode?: boolean; note?: boolean 
 	} as never);
 	if (openMode)
 		setTimeout(() => {
-			const rc = document.querySelector("[data-testid=run-config-picker] > button") as HTMLElement | null;
-			if (rc) {
-				rc.click();
-				setTimeout(
-					() => (document.querySelector("[data-testid=mode-picker]") as HTMLElement | null)?.click(),
-					300,
-				);
-			} else (document.querySelector("[data-testid=mode-picker]") as HTMLElement | null)?.click();
+			(document.querySelector("[data-testid=run-config-picker] > button") as HTMLElement | null)?.click();
 		}, 800);
 	else
 		setTimeout(
@@ -888,7 +850,6 @@ export const scenes: Record<string, ComponentType> = {
 	),
 	"ui-composer": () => <ComposerScene />,
 	"ui-composer-mode": () => <ComposerScene openMode />,
-	"ui-composer-note": () => <ComposerScene note />,
 	"ui-right-panel": () => <RightPanel />,
 	"ui-fresh-panel": () => <RightPanel fresh />,
 	"ui-timeline": () => <Timeline />,
@@ -898,7 +859,6 @@ export const scenes: Record<string, ComponentType> = {
 	"ui-thinking": () => <ThinkingScene />,
 	memory: () => <Memory />,
 	"p13-gallery": () => <StatesGallery />,
-	"p18-mode": () => <ModeScene />,
 	"p14-run-states": () => <RunStates />,
 	"p14-stopped-sidebar": () => <P14More />,
 	"p4-tiff": () => <P4Tiff />,

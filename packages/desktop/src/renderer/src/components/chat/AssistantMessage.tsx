@@ -1,7 +1,6 @@
 import type { TurnTiming } from "@drone/shared";
 import { useT } from "../../i18n";
 import { formatDuration } from "../../lib/format";
-import type { AgentModeId } from "../../stores/agent-mode";
 import { useSessionsStore } from "../../stores/sessions";
 import type { UIToolCall } from "../../stores/transcript";
 import { Markdown } from "./Markdown";
@@ -16,7 +15,6 @@ export function AssistantMessage({
 	tools,
 	streaming,
 	metaInGroup = false,
-	mode = "lead",
 	turnTiming,
 	turnStepCount,
 }: {
@@ -26,8 +24,6 @@ export function AssistantMessage({
 	streaming?: boolean;
 	/** 思考/工具已并入上方合并组（MessageList 合并模式），不再自行包裹 */
 	metaInGroup?: boolean;
-	/** Current run mode, sourced from the session mode store (never inferred from copy). */
-	mode?: AgentModeId;
 	/** Real turn timing derived from transcript boundaries. */
 	turnTiming?: TurnTiming;
 	/** Total tool steps observed in this turn, including tools rendered in a neighbouring meta group. */
@@ -56,10 +52,6 @@ export function AssistantMessage({
 					✦
 				</span>
 				<span className="font-medium text-ink-2">{model?.modelId ?? t("message.assistant")}</span>
-				<span aria-hidden="true">·</span>
-				<span className="rounded-full bg-hover px-2 py-0.5 text-[10px] text-ink-dim">
-					{t(`composer.mode.${mode}`)}
-				</span>
 			</div>
 			{(turnTiming || tools.length > 0 || thinking) && (
 				<div className="assistant-run-summary" data-testid="assistant-run-summary">

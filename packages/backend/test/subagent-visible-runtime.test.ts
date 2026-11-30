@@ -2,20 +2,11 @@ import { describe, expect, it } from "vitest";
 import { CapabilityResourceLoader, SkillVisibility } from "../src/capabilities/resource-loader";
 import { CapabilityRuntime } from "../src/capabilities/runtime";
 
-// P12 / P18：模式切换联动工具白名单（single 去掉 subagent，切回主从再加上）
-function loader(skills: Array<{ name: string; description: string }> = []) {
+// T651：智能体模式退役后，subagent 不再被任何模式白名单隐藏。
+function loader() {
 	return {
 		getExtensions: () => ({ extensions: [], errors: [], runtime: { flagValues: new Map() } }),
-		getSkills: () => ({
-			skills: skills.map((s) => ({
-				...s,
-				filePath: `/skills/${s.name}/SKILL.md`,
-				baseDir: `/skills/${s.name}`,
-				disableModelInvocation: false,
-				sourceInfo: { source: "test", scope: "temporary" },
-			})),
-			diagnostics: [],
-		}),
+		getSkills: () => ({ skills: [], diagnostics: [] }),
 		getPrompts: () => ({ prompts: [], diagnostics: [] }),
 		getThemes: () => ({ themes: [], diagnostics: [] }),
 		getAgentsFiles: () => ({ agentsFiles: [] }),
@@ -34,7 +25,7 @@ function session(resourceLoader: unknown) {
 		description: name,
 		parameters: { type: "object", properties: {} },
 	}));
-	let active = tools.map((t) => t.name);
+	let active: string[] = [];
 	return {
 		resourceLoader,
 		getAllTools: () => tools,
@@ -45,18 +36,15 @@ function session(resourceLoader: unknown) {
 	} as never;
 }
 
-describe("agent mode ↔ tool whitelist", () => {
-	it("single hides subagent; lead / swarm restore it", () => {
+describe("subagent tool visibility without agent modes", () => {
+	it("keeps subagent in the active tool set after bind and later re-applies", () => {
 		const visibility = new SkillVisibility();
-		const s = session(new CapabilityResourceLoader(loader(), visibility));
 		const runtime = new CapabilityRuntime(visibility);
-		runtime.bind(s, { extraAlwaysOn: ["subagent", "read", "bash"] });
-		expect(runtime.agentMode()).toBe("lead");
+		runtime.bind(session(new CapabilityResourceLoader(loader(), visibility)), {
+			extraAlwaysOn: ["subagent", "read", "bash"],
+		});
 		expect(runtime.state().activeTools).toContain("subagent");
-		runtime.setAgentMode("single");
-		expect(runtime.state().activeTools).not.toContain("subagent");
-		expect(runtime.state().activeTools).toContain("read");
-		runtime.setAgentMode("swarm");
+		runtime.setContextWindow(8_000);
 		expect(runtime.state().activeTools).toContain("subagent");
 	});
 });

@@ -4,7 +4,6 @@ import { memo, useState } from "react";
 import { useT } from "../../i18n";
 import { Slot } from "../../plugins/Slot";
 import { UI_SLOTS } from "../../plugins/slots";
-import { useAgentModeStore } from "../../stores/agent-mode";
 import { useSessionsStore } from "../../stores/sessions";
 import type { UIMessage } from "../../stores/transcript";
 import { useAgentActive } from "../session/session-status";
@@ -73,7 +72,6 @@ function DefaultMessageItem({
 }) {
 	const t = useT();
 	const [previewIndex, setPreviewIndex] = useState<number | null>(null);
-	const mode = useAgentModeStore((state) => (sessionId ? (state.bySession[sessionId] ?? "lead") : "lead"));
 
 	if (message.kind === "user") {
 		return <UserMessage message={message} />;
@@ -142,7 +140,6 @@ function DefaultMessageItem({
 				tools={message.tools}
 				streaming={streaming}
 				metaInGroup={metaInGroup}
-				mode={mode}
 				turnTiming={turnTiming}
 				turnStepCount={turnStepCount}
 			/>

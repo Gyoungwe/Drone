@@ -15,7 +15,6 @@ const methodNames = [
 	"retry",
 	"setModel",
 	"setThinkingLevel",
-	"setAgentMode",
 	"setSkillNamesEnabled",
 	"compact",
 	"getStats",
