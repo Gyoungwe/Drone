@@ -1,6 +1,6 @@
 {
 	"name": "@gyoungwe/plugin-api",
-	"version": "2.1.0",
+	"version": "3.0.0",
 	"description": "Stable host contracts for Drone capability plugins",
 	"license": "MIT",
 	"publishConfig": {
@@ -104,6 +104,16 @@
 			"types": "./dist/p5-discovery.d.ts",
 			"import": "./dist/p5-discovery.js",
 			"default": "./dist/p5-discovery.js"
+		},
+		"./knowledge-ui-api": {
+			"types": "./dist/knowledge-ui-api.d.ts",
+			"import": "./dist/knowledge-ui-api.js",
+			"default": "./dist/knowledge-ui-api.js"
+		},
+		"./research-contracts": {
+			"types": "./dist/research-contracts.d.ts",
+			"import": "./dist/research-contracts.js",
+			"default": "./dist/research-contracts.js"
 		}
 	},
 	"files": [

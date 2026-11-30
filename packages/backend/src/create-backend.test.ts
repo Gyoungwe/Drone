@@ -97,7 +97,7 @@ describe("createBackend", () => {
 		expect(services.knowledge).toBeDefined();
 		expect(services.knowledge.overview).toBeTypeOf("function");
 		expect(services.knowledgeSession).toBeDefined();
-		expect(services.knowledgeSession.reviewWithModel).toBeTypeOf("function");
+		expect(services.knowledgeSession.startSetup).toBeTypeOf("function");
 		expect(services.packages).toBeDefined();
 		expect(services.settings).toBeDefined();
 		expect(services.settings.listProviders).toBeTypeOf("function");
@@ -734,7 +734,7 @@ describe("createBackend", () => {
 		service.dispose();
 	});
 
-	it("routes UI events and model review through the installed host", async () => {
+	it("routes UI events through the installed host", async () => {
 		const previousDir = process.env.DRONE_KNOWLEDGE_DIR;
 		process.env.DRONE_KNOWLEDGE_DIR = "/tmp/drone-knowledge-ui-host";
 		const events: KnowledgeUiEvent[] = [];
@@ -752,17 +752,14 @@ describe("createBackend", () => {
 						},
 						notify: (text) => notifications.push(text),
 					},
-					reviewWikiWithModel: async () => ({ verdict: "accepted" }),
 				},
 			});
 			service.subscribe((event) => events.push(event));
 			await service.connect();
 			subscribed?.({ kind: "invalidate" });
 			await service.notify("host notice", "warning", "session-1");
-			const review = await service.reviewWithModel({} as never, {});
 			expect(events).toEqual([{ kind: "invalidate" }]);
 			expect(notifications).toEqual(["host notice"]);
-			expect(review).toEqual({ verdict: "accepted" });
 			service.dispose();
 		} finally {
 			if (previousDir === undefined) delete process.env.DRONE_KNOWLEDGE_DIR;

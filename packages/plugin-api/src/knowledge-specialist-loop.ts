@@ -1,5 +1,6 @@
 /** Temporary 0.3 host adapter for genuine published 1.x callers. Remove the host bridge after native cutover.
  * Function-valued tools execute in the providing package owner; this is never a JSON provider protocol. */
+import type { KnowledgeSpecialistRole } from "./knowledge.js";
 import type {
 	PluginModelSelection,
 	PluginModelToolDeclaration,
@@ -10,7 +11,7 @@ export interface LegacyKnowledgeSpecialistCapability extends PluginModelToolDecl
 	execute(args: Record<string, unknown>, signal: AbortSignal): Promise<unknown>;
 }
 export interface LegacyKnowledgeSpecialistRequest {
-	role: import("./knowledge.js").KnowledgeSpecialistRole;
+	role: KnowledgeSpecialistRole;
 	task: string;
 	packet: string;
 	skillText?: string;

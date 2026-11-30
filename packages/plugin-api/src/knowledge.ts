@@ -534,7 +534,7 @@ export interface KnowledgeSpecialistSettings {
 	maxCostPerSession: number;
 }
 
-export type KnowledgeSpecialistRole = "navigator" | "evidence" | "wiki" | "explainer" | "reviewer";
+export type KnowledgeSpecialistRole = "navigator" | "evidence" | "wiki" | "explainer";
 export interface KnowledgeSpecialistRun {
 	id: string;
 	role: KnowledgeSpecialistRole;

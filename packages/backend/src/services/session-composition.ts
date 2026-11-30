@@ -145,17 +145,11 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 			const entry = service.registry.get(sessionId);
 			if (!entry) return undefined;
 			return {
-				sessionId,
-				identity: entry,
-				cwd: entry.cwd,
 				readOnly: entry.readOnly === true,
 				streaming: entry.session.isStreaming,
-				hasModel: Boolean(entry.session.model),
-				projectTrusted: entry.session.settingsManager.isProjectTrusted(),
 			};
 		},
 		prompt: (sessionId, text) => service.prompt(sessionId, text),
-		evaluateReview: (input, control) => service.evaluateKnowledgeReview(input, control),
 	});
 	service.approvals = new ApprovalService({
 		onDecision: (decision) => service.persistPermissionDecision(decision),

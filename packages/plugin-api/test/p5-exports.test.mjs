@@ -125,8 +125,8 @@ test("every published export target exists after build", () => {
 	}
 });
 
-test("the 2.1.0 package adds host events and has no runtime dependencies", () => {
-	assert.equal(manifest.version, "2.1.0");
+test("the 3.0.0 package keeps host events and has no runtime dependencies", () => {
+	assert.equal(manifest.version, "3.0.0");
 	assert.deepEqual(manifest.dependencies ?? {}, {});
 	assert.deepEqual(manifest.exports["./host-events"], {
 		types: "./dist/host-events.d.ts",

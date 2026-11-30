@@ -217,15 +217,6 @@ export type KnowledgeSpecialistRole = (readonly [
 		readonly maxTurns: 3;
 		readonly maxTokens: 12000;
 	},
-	{
-		readonly role: "reviewer";
-		readonly name: "knowledge-wiki-reviewer";
-		readonly label: "Wiki 模型审核员";
-		readonly description: "独立核对选中的候选和来源，仅返回审核意见；自动应用须由用户单独授权。";
-		readonly permissions: readonly ["knowledge_submit"];
-		readonly maxTurns: 1;
-		readonly maxTokens: 2800;
-	},
 ])[number]["role"];
 
 export interface KnowledgeSpecialistRun {

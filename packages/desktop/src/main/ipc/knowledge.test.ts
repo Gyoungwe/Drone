@@ -167,10 +167,7 @@ it("guards and forwards semantic and topic human actions exactly", async () => {
 it("binds session-bound actions from BackendServices when provided", async () => {
 	const knowledgeSession = {
 		startSetup: vi.fn(async () => undefined),
-		reviewWithModel: vi.fn(async () => ({ applied: false })),
-		cancelModelReview: vi.fn(async () => undefined),
 		resumeCheck: vi.fn(async () => undefined),
-		disposeSession: vi.fn(),
 	};
 	registerKnowledgeIpc({
 		sessions: backend,
@@ -178,27 +175,12 @@ it("binds session-bound actions from BackendServices when provided", async () =>
 		knowledgeSession,
 		zotero: { getStatus: vi.fn() },
 	} as any);
-	const reviewInput = {
-		cwd: "/fixture",
-		token: "exact",
-		sessionId: "s",
-		requestId: "id",
-		acknowledged: true,
-		autoApply: false,
-	};
 	await invoke("knowledge", {
 		operation: "setup.start",
 		input: { sessionId: "s", path: "/fixture/Vault" },
 	});
-	await invoke("knowledge", { operation: "reviews.withModel", input: reviewInput });
-	await invoke("knowledge", {
-		operation: "reviews.cancelModel",
-		input: { sessionId: "s", requestId: "id" },
-	});
 	await invoke("knowledge", { operation: "setup.resume", input: "s" });
 	expect(knowledgeSession.startSetup).toHaveBeenCalledWith({ sessionId: "s", path: "/fixture/Vault" });
-	expect(knowledgeSession.reviewWithModel).toHaveBeenCalledWith(reviewInput);
-	expect(knowledgeSession.cancelModelReview).toHaveBeenCalledWith({ sessionId: "s", requestId: "id" });
 	expect(knowledgeSession.resumeCheck).toHaveBeenCalledWith("s");
 });
 

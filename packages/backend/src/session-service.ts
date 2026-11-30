@@ -6,12 +6,9 @@ import type {
 	McpStatus,
 	SessionEvent,
 	TrustRequest,
-	WikiModelReviewInput,
-	WikiModelReviewResult,
 } from "@drone/shared";
 import type { Model } from "@earendil-works/pi-ai";
 import type { CapabilityRuntime } from "./capabilities/runtime";
-import { runKnowledgeSpecialist, type SpecialistRequest } from "./knowledge/specialist-runner";
 import { KnowledgeUiService, type KnowledgeUiServicePort } from "./knowledge/ui";
 import { createLogger } from "./log";
 import type { McpService } from "./mcp/service";
@@ -21,7 +18,7 @@ import { addAllowedPattern, addWorkspaceRoot } from "./project/workspace-store";
 import type { ApprovalDecision, ApprovalService } from "./services/approvals";
 import { DecisionFanout } from "./services/decision-fanout";
 import { InstitutionalService } from "./services/institutional";
-import type { KnowledgeReviewControl, KnowledgeSessionService } from "./services/knowledge-session";
+import type { KnowledgeSessionService } from "./services/knowledge-session";
 import type { PackageService } from "./services/packages";
 import type { PermissionSettingsService } from "./services/permissions";
 import type { ProjectTrustService } from "./services/project-trust";
@@ -58,7 +55,6 @@ import { ModelSettingsService } from "./settings/models";
 import { SettingsService } from "./settings/settings";
 import type { StorageRegistry } from "./storage/registry";
 import { SubagentPanelService } from "./tools/subagent";
-import { withNativeSubagentSlot } from "./tools/subagent/slots";
 
 const _log = createLogger("backend");
 
@@ -363,34 +359,6 @@ export class SessionService extends SessionServiceApi {
 	/** Runtime status flows through the resource service, which owns the onMcpStatus subscribers. */
 	setMcpStatus(cwd: string, status: McpStatus): void {
 		this.resources.setMcpStatus(cwd, status);
-	}
-
-	async evaluateKnowledgeReview(
-		input: WikiModelReviewInput,
-		control: KnowledgeReviewControl,
-	): Promise<WikiModelReviewResult> {
-		const entry = this.requireSession(input.sessionId);
-		return this.knowledge.reviewWithModel(input, {
-			signal: control.signal,
-			check: control.check,
-			evaluate: (request: SpecialistRequest) =>
-				withNativeSubagentSlot(entry.cwd, control.signal, () =>
-					runKnowledgeSpecialist(
-						{
-							getRuntime: () => this.getModelRuntime(),
-							getModelPreference: (name) => this.modelSettings.getSubagentModel(name),
-							getThinkingPreference: (name) => this.modelSettings.getSubagentThinking(name),
-							runModelLoop: this.options.knowledgeSpecialistModelLoop,
-						},
-						{
-							...request,
-							parentModel: entry.session.model,
-							parentThinkingLevel: entry.session.thinkingLevel,
-							signal: control.signal,
-						},
-					),
-				),
-		});
 	}
 }
 

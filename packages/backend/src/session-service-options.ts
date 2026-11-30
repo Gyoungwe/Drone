@@ -1,5 +1,6 @@
 import type { DroneRuntime, HarnessUnit } from "@drone/shared";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { LegacyKnowledgeSpecialistLoop } from "@gyoungwe/plugin-api";
 import type { KnowledgeUiServicePort } from "./knowledge/ui";
 import type { PluginSandboxPolicy } from "./plugin-sandbox";
 import type { PluginNativeIntegration } from "./plugins/coordinator";
@@ -42,7 +43,7 @@ export interface SessionServiceOptions {
 	/** Optional knowledge domain provider; the default remains the host compatibility adapter. */
 	knowledgeFactory?: () => KnowledgeUiServicePort;
 	/** Temporary explicit 0.3 host adapter; no default optional-package import. */
-	knowledgeSpecialistModelLoop?: import("@gyoungwe/plugin-api").LegacyKnowledgeSpecialistLoop;
+	knowledgeSpecialistModelLoop?: LegacyKnowledgeSpecialistLoop;
 	/** Optional background reviewer factory supplied by an installed knowledge plugin. */
 	knowledgeBackgroundReviewerFactory?: BackgroundReviewerFactory;
 	/** Optional project research-state root registered for the inquiry adapter. */

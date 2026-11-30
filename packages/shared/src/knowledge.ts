@@ -18,6 +18,20 @@ import type {
 	WikiReviewItem,
 } from "@gyoungwe/plugin-api/knowledge";
 import type {
+	KnowledgeCloudConflictResolution,
+	KnowledgeCloudNote,
+	KnowledgeCloudStatus,
+	KnowledgeCloudSyncPreview,
+	KnowledgeCloudSyncResult,
+	KnowledgeCloudWriteResult,
+	KnowledgeMaintenanceRun,
+	KnowledgeMaintenanceSettings,
+	KnowledgePageRequest,
+	KnowledgeSearchRequest,
+	ResearchRunRequest,
+	ResearchRunsRequest,
+} from "@gyoungwe/plugin-api/knowledge-ui-api";
+import type {
 	KnowledgeSpecialistMode,
 	KnowledgeSpecialistRun,
 	KnowledgeSpecialistSettings,
@@ -36,6 +50,22 @@ import type {
 	KnowledgeTopicsRequest,
 } from "./knowledge-upgrade";
 
+export type {
+	KnowledgeCloudConflictResolution,
+	KnowledgeCloudMode,
+	KnowledgeCloudNote,
+	KnowledgeCloudStatus,
+	KnowledgeCloudSyncItem,
+	KnowledgeCloudSyncPreview,
+	KnowledgeCloudSyncResult,
+	KnowledgeCloudWriteResult,
+	KnowledgeMaintenanceRun,
+	KnowledgeMaintenanceSettings,
+	KnowledgePageRequest,
+	KnowledgeSearchRequest,
+	ResearchRunRequest,
+	ResearchRunsRequest,
+} from "@gyoungwe/plugin-api/knowledge-ui-api";
 export type {
 	KnowledgeSemanticConfig,
 	KnowledgeSemanticIndexCancelRequest,
@@ -184,73 +214,6 @@ export type KnowledgeUiEvent = (
 			text: string;
 	  }
 ) & { sequence?: number };
-export type KnowledgeCloudMode =
-	| "disabled"
-	| "unchecked"
-	| "offline"
-	| "unauthorized"
-	| "read-only"
-	| "ready"
-	| "error";
-
-/** Cloud status is a transport projection; it never contains credentials or note content. */
-export interface KnowledgeCloudStatus {
-	configured: boolean;
-	/** 密码来源：环境变量优先于界面保存；仅标识来源，不含密码本身 */
-	passwordSource: "env" | "saved" | null;
-	endpoint: string;
-	folder: string;
-	mode: KnowledgeCloudMode;
-	reachable: boolean;
-	authenticated: boolean;
-	initialized: boolean;
-	writable: boolean | null;
-	lastCheckedAt: string | null;
-	message: string | null;
-	warnings: string[];
-}
-
-export interface KnowledgeCloudNote {
-	path: string;
-	text: string;
-	hash: string;
-	/** 仅强 ETag 可用于条件写入；缺省时只读。 */
-	version: string | null;
-	bytes: number;
-	lastModified: string | null;
-}
-
-export interface KnowledgeCloudWriteResult {
-	path: string;
-	status: "created" | "updated" | "conflict" | "offline" | "forbidden" | "unknown";
-	version: string | null;
-	hash: string;
-	message: string | null;
-}
-
-export interface KnowledgeCloudSyncItem {
-	path: string;
-	status: "unchanged" | "pulled" | "pushed" | "conflict" | "skipped" | "failed";
-	localHash: string | null;
-	remoteVersion: string | null;
-	message: string | null;
-}
-
-/** Versions shown in the cloud sync preview and accepted as the write baseline. */
-export interface KnowledgeCloudSyncPreview {
-	path: string;
-	localHash: string | null;
-	remoteHash: string | null;
-	remoteVersion: string | null;
-}
-
-export interface KnowledgeCloudSyncResult {
-	mode: "pull" | "push";
-	completed: boolean;
-	items: KnowledgeCloudSyncItem[];
-	warnings: string[];
-}
-export type KnowledgeCloudConflictResolution = "local" | "remote";
 export type ResearchRunRouteState = "pending" | "active" | "complete" | "blocked";
 export interface ResearchRunRouteNode {
 	key: string;
@@ -334,16 +297,6 @@ export interface ResearchRunDetail extends ResearchRunListItem {
 		unavailableSources: string[];
 	};
 }
-export interface ResearchRunsRequest {
-	cwd?: string | null;
-	project?: string | null;
-	limit?: number;
-}
-export interface ResearchRunRequest {
-	cwd?: string | null;
-	runDir?: string | null;
-	runId?: string | null;
-}
 export interface WikiSource extends KnowledgeReadRecord {
 	currentHash: string | null;
 	changed: boolean;
@@ -364,7 +317,6 @@ export interface WikiReviewPreview {
 	expired: boolean;
 	targetChanged: boolean;
 	canApply: boolean;
-	modelReview?: WikiModelReviewResult | null;
 	reviewToken: string;
 	tokenExpiresAt: number;
 	vault: string;
@@ -412,44 +364,6 @@ export interface KnowledgeDirectory {
 	exists: boolean;
 	truncated: boolean;
 	entries: { path: string; type: string }[];
-}
-export interface KnowledgePageRequest {
-	cwd?: string | null;
-	offset?: number;
-	limit?: number;
-	revision?: number;
-}
-export interface WikiModelReviewInput {
-	cwd: string;
-	sessionId: string;
-	token: string;
-	requestId: string;
-	acknowledged: true;
-	autoApply: boolean;
-}
-export interface WikiModelReviewResult {
-	auditId: string;
-	proposalId: string;
-	proposalHash: string;
-	path: string;
-	model: string;
-	startedAt: number;
-	completedAt: number;
-	verdict: "approve" | "needs-human" | "reject";
-	summary: string;
-	cautions: string[];
-	checks: Record<string, boolean>;
-	autoApplyAuthorized: boolean;
-	canAutoApply: boolean;
-	applied: boolean;
-	humanReviewed: false;
-	scientificallyVerified: false;
-	usage?: { inputTokens: number; outputTokens: number; cost: number };
-	applyError?: string;
-	auditSaveError?: string;
-	partial?: boolean;
-	writeResult?: WikiReviewResult;
-	sources?: { path: string; hash: string; startLine: number; endLine: number }[];
 }
 /** 每日发现（新旧对照）提出的一条想法 */
 export interface DailyDiscoveryIdea {
@@ -502,13 +416,6 @@ export interface DailyDiscoveryState {
 	/** 外部文献线索；未读原文前不得作为证据或引用。 */
 	radar: DailyDiscoveryRadarPaper[];
 }
-/** 知识库视图搜索框：共享知识 + 当前项目的只读检索 */
-export interface KnowledgeSearchRequest {
-	cwd?: string | null;
-	bindingRevision: number;
-	query: string;
-	limit?: number;
-}
 export interface KnowledgeSearchHit {
 	path: string;
 	title: string;
@@ -521,19 +428,6 @@ export interface KnowledgeSearchResult {
 	/** false = 索引仍在核对，零结果不代表没有相关知识 */
 	complete: boolean;
 	warning: string | null;
-}
-export interface KnowledgeMaintenanceSettings {
-	enabled: boolean;
-	maxItems: number;
-	dailyLimit: number;
-	/** Optional provider/model key (`provider/id`); null uses the first configured model. */
-	model?: string | null;
-}
-export interface KnowledgeMaintenanceRun {
-	startedAt: string;
-	processed: number;
-	modelCalls: number;
-	items: Array<{ id: string; kind: string; status: string; reason?: string }>;
 }
 export interface KnowledgeApi {
 	getKnowledgeCloudStatus(): Promise<KnowledgeCloudStatus>;
@@ -590,8 +484,6 @@ export interface KnowledgeApi {
 	): Promise<KnowledgeMaintenanceSettings>;
 	runKnowledgeMaintenance(input: { cwd: string }): Promise<KnowledgeMaintenanceRun>;
 	getKnowledgeMaintenanceRuns(): Promise<KnowledgeMaintenanceRun[]>;
-	reviewKnowledgeWithModel(input: WikiModelReviewInput): Promise<WikiModelReviewResult>;
-	cancelKnowledgeModelReview(input: { sessionId: string; requestId: string }): Promise<void>;
 	setKnowledgeSpecialistSettings(input: {
 		mode: KnowledgeSpecialistMode;
 		revision: number;
