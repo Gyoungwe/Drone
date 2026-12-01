@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { dirname, sep } from "node:path";
-import { collectBashCandidates } from "./bash-chain";
+import { collectBashCandidates, collectBashSegments } from "./bash-chain";
 
 /**
  * 逐工具权限规则求值 + 模式匹配 + 模式键建议（opencode 风格
@@ -95,12 +95,7 @@ export function evaluateBashCommand(
 	let action: PermissionAction = "allow";
 	let segment = command;
 	for (const candidate of collectBashCandidates(command)) {
-		let a = evaluateSingle(rules, "bash", candidate, fallback);
-		if (segmentOverride) {
-			const override = segmentOverride(candidate);
-			// deny 地板：改写只体现 temporary 分区动作，原 deny 永不被覆盖
-			if (override !== null && a !== "deny") a = override;
-		}
+		const a = evaluateBashSegment(rules, candidate, fallback, segmentOverride);
 		const priority = ACTION_PRIORITY[a];
 		if (priority > ACTION_PRIORITY[action] || (segmentOverride && priority === ACTION_PRIORITY[action])) {
 			action = a;
@@ -108,6 +103,18 @@ export function evaluateBashCommand(
 		}
 	}
 	return { action, segment };
+}
+
+/** bash 单个候选求值（不切链）+ 段改写钩子；deny 地板：改写只体现 temporary 分区动作，原 deny 永不被覆盖 */
+export function evaluateBashSegment(
+	rules: PermissionRules,
+	segment: string,
+	fallback: PermissionAction = "ask",
+	segmentOverride?: (segment: string) => PermissionAction | null,
+): PermissionAction {
+	const action = evaluateSingle(rules, "bash", segment, fallback);
+	const override = segmentOverride?.(segment) ?? null;
+	return override !== null && action !== "deny" ? override : action;
 }
 
 /** 单段求值（不切命令链）：设置页试算逐段展示用；语义与 evaluateSingle 完全一致 */
@@ -212,20 +219,65 @@ export function suggestPattern(toolName: string, input: Record<string, unknown>)
 	return toolName;
 }
 
-/**
- * 项目级记忆匹配（workspaces.json 的 allowed[] 模式键 vs 本次工具调用）。
- * 键格式同 suggestPattern："bash: git push*" / "write: /dir/*" / "my_tool"（无匹配文本）。
- * bash 与命令链求值同构：任一切段/替换/包装候选命中即算命中（`cd x && git push` 命中 `bash: git push*`）。
- */
-export function patternMatchesToolCall(pattern: string, toolName: string, matchText: string | null): boolean {
+/** 单条记忆键 vs 单段文本（不切链）；键格式同 suggestPattern，无文本部分 = 工具名级记忆 */
+function patternMatchesText(pattern: string, toolName: string, text: string | null): boolean {
 	const idx = pattern.indexOf(": ");
 	const pTool = idx > 0 ? pattern.slice(0, idx) : pattern;
 	const pText = idx > 0 ? pattern.slice(idx + 2) : null;
 	if (pTool !== toolName) return false;
 	if (pText === null) return true;
-	if (matchText === null) return false;
-	if (toolName === "bash") {
-		return collectBashCandidates(matchText).some((c) => matchPattern(pText, c));
+	return text !== null && matchPattern(pText, text);
+}
+
+/**
+ * 项目级记忆匹配（workspaces.json 的 allowed[] 模式键 vs 本次工具调用）。
+ * 键格式同 suggestPattern："bash: git push*" / "write: /dir/*" / "my_tool"（无匹配文本）。
+ * bash 逐段：每个会执行的段（collectBashSegments）都须命中这一条键，切不开不算命中
+ * （`npm test && rm x` 不命中 `bash: npm test*`）。与规则、其他记忆的组合判定见 bashMemoryVerdict。
+ */
+export function patternMatchesToolCall(pattern: string, toolName: string, matchText: string | null): boolean {
+	if (toolName !== "bash" || matchText === null) return patternMatchesText(pattern, toolName, matchText);
+	const segments = collectBashSegments(matchText);
+	return segments?.every((segment) => patternMatchesText(pattern, "bash", segment)) === true;
+}
+
+/**
+ * 项目记忆判定（allowed = workspaces.json 的模式键）。非 bash：任一键命中（patternMatchesToolCall）。
+ * bash 逐段：每个会执行的段都须被规则放行（ruleAllows）或命中某条记忆，且至少一段靠记忆命中
+ * （询问只来自整串规则时，记忆不顶替）。pending = 仍需确认的 bash 段，切不开为 null（整条询问）。
+ */
+export function memoryVerdict(
+	toolName: string,
+	text: string | null,
+	allowed: readonly string[],
+	ruleAllows: (segment: string) => boolean,
+): { remembered: boolean; pending: string[] | null } {
+	if (toolName !== "bash" || text === null) {
+		return {
+			remembered: allowed.some((pattern) => patternMatchesToolCall(pattern, toolName, text)),
+			pending: null,
+		};
 	}
-	return matchPattern(pText, matchText);
+	const segments = collectBashSegments(text);
+	if (segments === null) return { remembered: false, pending: null };
+	const byMemory = (segment: string) =>
+		allowed.some((pattern) => patternMatchesText(pattern, "bash", segment));
+	const pending = segments.filter((segment) => !ruleAllows(segment) && !byMemory(segment));
+	return { remembered: pending.length === 0 && segments.some(byMemory), pending };
+}
+
+/**
+ * bash 询问标题（= 会话「总是允许」与项目记忆的键）：待确认段只对应一个模式键时用它；
+ * 多个键或切不开时用整条命令且只在本会话记住，免得一个键顺带放行链里其余的段。
+ * 没有待确认段（询问来自整串规则或风险复核）时沿用命中段的模式键。
+ */
+export function bashAskTitle(
+	command: string,
+	pending: readonly string[] | null,
+	segment: string,
+): { title: string; sessionOnly: boolean } {
+	const keys = new Set((pending ?? []).map((text) => suggestPattern("bash", { command: text })));
+	if (pending === null || keys.size > 1) return { title: `bash: ${command}`, sessionOnly: true };
+	const [key] = keys;
+	return { title: key ?? suggestPattern("bash", { command: segment }), sessionOnly: false };
 }

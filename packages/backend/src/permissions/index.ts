@@ -10,6 +10,7 @@
 export { type PermissionAuditEntry, PermissionAuditLog, permissionAuditPath } from "./audit";
 export {
 	collectBashCandidates,
+	collectBashSegments,
 	extractShellExecArg,
 	extractSubstitutions,
 	splitShellSegments,
@@ -27,11 +28,14 @@ export {
 	validateConfig,
 } from "./config";
 export {
+	bashAskTitle,
 	evaluateBashCommand,
+	evaluateBashSegment,
 	evaluateRules,
 	evaluateSegment,
 	matchPattern,
 	matchTextFor,
+	memoryVerdict,
 	type PermissionAction,
 	type PermissionOutside,
 	type PermissionRule,
