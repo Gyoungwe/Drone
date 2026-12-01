@@ -2,7 +2,12 @@ import type { Stats } from "node:fs";
 import { link, lstat, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { type TObject, Type } from "typebox";
-import type { PluginFileCapabilities, PluginFileInput, PluginFileVersion } from "./file-capabilities";
+import type {
+	PluginFileCall,
+	PluginFileCapabilities,
+	PluginFileInput,
+	PluginFileVersion,
+} from "./file-capabilities";
 import { resolveRootPath, sameFile, version } from "./plugin-root-checks";
 import type { PluginCapabilityHandler } from "./runtime-capabilities";
 
@@ -108,6 +113,20 @@ export async function moveFileWithinRoot(
 	return { moved: true, version: result };
 }
 
+/**
+ * A text write or new directory that stays inside a granted writable files root is an "edit" (no prompt
+ * while the host auto-approves project edits); anything else keeps asking. Execution re-resolves the
+ * path against the granted root, so a symlink escape still fails after this lexical check.
+ */
+async function editApproval(ports: PluginFileCapabilities, raw: unknown, call: PluginFileCall) {
+	const input = raw as PluginFileInput;
+	const parts = input.path.split("/");
+	if (parts.some((part) => part === "" || part === "." || part === "..")) return "always";
+	const roots = await ports.describeRoots(call);
+	const root = roots.find((item) => item.handle === input.root);
+	return root?.kind === "files" && root.access === "read-write" ? "edit" : "always";
+}
+
 export function fileMutationHandlers(ports: PluginFileCapabilities, fileVersion: TObject) {
 	const expectedHash = Type.Union([Type.Null(), Type.String({ pattern: "^[a-f0-9]{64}$" })]);
 	return {
@@ -144,6 +163,7 @@ export function fileMutationHandlers(ports: PluginFileCapabilities, fileVersion:
 			}),
 			effect: "write",
 			approval: "always",
+			approvalFor: (input, call) => editApproval(ports, input, call),
 			execute: (input, call) =>
 				ports.writeText(input as PluginFileInput & { text: string; expectedHash: string | null }, call),
 		},
@@ -169,6 +189,7 @@ export function fileMutationHandlers(ports: PluginFileCapabilities, fileVersion:
 			resultSchema: Type.Object({ created: Type.Boolean() }),
 			effect: "write",
 			approval: "always",
+			approvalFor: (input, call) => editApproval(ports, input, call),
 			execute: (input, call) => ports.ensureFileDirectory(input as PluginFileInput, call),
 		},
 	} satisfies Record<string, PluginCapabilityHandler>;

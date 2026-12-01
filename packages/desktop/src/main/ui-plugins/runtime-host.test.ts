@@ -769,7 +769,6 @@ it("exposes eight generic session handlers without a model declaration, then gat
 		getPluginSourceCapabilities: (s: { requestsTaskGrant?: boolean }) =>
 			s.requestsTaskGrant ? { "task.grant.request": handler } : {},
 		getTaskGrants: () => taskGrants,
-		getEventAllowances: () => undefined,
 		getPluginWorkspaceCapabilities: () => ({ "workspace.readFile": handler }),
 		getStorageRegistry: () => new StorageRegistry(),
 	};

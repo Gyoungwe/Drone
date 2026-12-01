@@ -28,7 +28,11 @@ export interface PluginNativeSession {
 	readonly toolEffects?: Readonly<Record<string, "read" | "write">>;
 	/** Explicit user commands use the same per-invocation capability policy; unknown effects require write approval. */
 	readonly commandEffects?: Readonly<Record<string, "read" | "write">>;
-	/** Session start is read-only; other hooks default to write unless declared here. */
+	/**
+	 * Capability ceiling for each hook: session start is read-only; other hooks default to write unless
+	 * declared here. A hook event never prompts by itself; the writes, model calls and external sends it
+	 * makes are approved by the host capability layer.
+	 */
 	readonly eventEffects?: Readonly<Record<string, "read" | "write">>;
 	/** Same-owner service callbacks for a host-proven native event; ordinary operations cannot invoke these. */
 	readonly nativeOperations?: Readonly<Record<string, PluginNativeOperation>>;
@@ -37,7 +41,10 @@ export interface PluginNativeSession {
 	readonly projection?: {
 		/** Runs once after every official SDK hook and before public delivery or append. */
 		finalize?(event: unknown, context: PluginRuntimeContext): unknown | Promise<unknown>;
-		/** Unknown finalizers require write approval; pure projection itself grants no IO. */
+		/**
+		 * Capability ceiling for the finalizer (unknown means write); finalizing never prompts by itself,
+		 * the capabilities it calls keep their own approval. Pure projection itself grants no IO.
+		 */
 		readonly finalizeEffect?: "read" | "write";
 		event(event: unknown, signal?: AbortSignal): unknown | Promise<unknown>;
 		snapshot(messages: unknown[], persisted: unknown[], signal?: AbortSignal): unknown[] | Promise<unknown[]>;

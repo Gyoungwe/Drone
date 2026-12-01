@@ -42,6 +42,8 @@ export interface PluginRuntimeSource {
 	readonly requestsFileRead?: boolean;
 	readonly requestsFileWrite?: boolean;
 	readonly requestsModel?: boolean;
+	/** Manifest `permissions.model: ["background-model-spend"]`; covered only by the install approval. */
+	readonly requestsModelSpend?: boolean;
 	readonly requestsExecution?: boolean;
 	/** Manifest `drone.taskGrants: "request"`: may ask the host for a task authorization. */
 	readonly requestsTaskGrant?: boolean;
@@ -98,6 +100,7 @@ export function sameSource(a: PluginRuntimeSource, b: PluginRuntimeSource | unde
 		a.requestsFileRead === b.requestsFileRead &&
 		a.requestsFileWrite === b.requestsFileWrite &&
 		a.requestsModel === b.requestsModel &&
+		a.requestsModelSpend === b.requestsModelSpend &&
 		a.requestsExecution === b.requestsExecution &&
 		a.requestsTaskGrant === b.requestsTaskGrant &&
 		a.requestsWorkspaceRead === b.requestsWorkspaceRead &&

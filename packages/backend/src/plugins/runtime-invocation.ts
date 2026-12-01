@@ -25,10 +25,11 @@ export interface PluginRuntimeInvocation extends PluginRuntimeActivation {
 	/** The host-authored review the user is shown; the desktop renders it with approved copy. */
 	readonly approvalReview?: P5ApprovalReview;
 	/** Host capability approval policy; absent for plugin operations. */
-	readonly approval?: "own" | "always" | "allowance";
-	/** Host-only SDK event name set only by native-session-facade; plugin operations cannot claim it. */
-	readonly nativeEvent?: string;
+	readonly approval?: PluginCapabilityApproval;
 }
+
+/** See `PluginCapabilityHandler.approval`. */
+export type PluginCapabilityApproval = "own" | "always" | "allowance" | "edit" | "spend";
 
 /** Reject plugin-exported operation names that collide with host-reserved native/capability prefixes. */
 export function resolvePluginOperation<T>(operations: Record<string, T>, name: string): T | undefined {
@@ -38,12 +39,11 @@ export function resolvePluginOperation<T>(operations: Record<string, T>, name: s
 
 /** Copy host-only invocation metadata exclusively from a host-constructed operation override. */
 export function overrideInvocationMeta(
-	override?: Pick<PluginRuntimeInvocation, "approval" | "approvalDetail" | "nativeEvent">,
-): Pick<PluginRuntimeInvocation, "approval" | "approvalDetail" | "nativeEvent"> {
+	override?: Pick<PluginRuntimeInvocation, "approval" | "approvalDetail">,
+): Pick<PluginRuntimeInvocation, "approval" | "approvalDetail"> {
 	return {
 		...(override?.approvalDetail ? { approvalDetail: override.approvalDetail } : {}),
 		...(override?.approval ? { approval: override.approval } : {}),
-		...(override?.nativeEvent ? { nativeEvent: override.nativeEvent } : {}),
 	};
 }
 

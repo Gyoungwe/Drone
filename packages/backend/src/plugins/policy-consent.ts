@@ -50,14 +50,15 @@ export function custodyGrants(
 	});
 }
 
-/** Whether a source declares a host-kept secret, runtime endpoint, or host event read. */
+/** Whether a source declares a host-kept secret, runtime endpoint, host event read or model spend. */
 export function needsPolicyApproval(
-	source: Pick<PluginRuntimeSource, "credentials" | "networkPolicy" | "hostEvents">,
+	source: Pick<PluginRuntimeSource, "credentials" | "networkPolicy" | "hostEvents" | "requestsModelSpend">,
 ): boolean {
 	return (
 		custodyGrants(source.credentials).length > 0 ||
 		source.networkPolicy?.runtimeEndpoint !== undefined ||
-		(source.hostEvents?.length ?? 0) > 0
+		(source.hostEvents?.length ?? 0) > 0 ||
+		source.requestsModelSpend === true
 	);
 }
 
@@ -73,12 +74,15 @@ export function needsPolicyApproval(
  * The custody kind comes from the host's own table, so a host that starts
  * keeping a secret for a shape it did not keep before changes the fingerprint,
  * and the user is asked before the new secret is handed over.
- * A nonempty host event declaration is also hashed as the third policy element.
+ * A nonempty host event declaration is also hashed as the third policy element, and a declared
+ * background model spend as the fourth. Both are hashed only when declared, so a package that
+ * declares neither keeps the fingerprint it was approved with.
  */
 export function policyFingerprint(
 	credentials: readonly PluginCredentialSlot[] | undefined,
 	networkPolicy: PluginNetworkPolicy | undefined,
 	hostEvents?: readonly string[],
+	modelSpend?: boolean,
 ): string {
 	const slots = (credentials ?? [])
 		.map((slot) => {
@@ -101,21 +105,36 @@ export function policyFingerprint(
 				credentials: slots,
 				...(endpoint ? { runtimeEndpoint: { allowed: true, credentialSlot: endpoint.credentialSlot } } : {}),
 				...(hostEvents?.length ? { hostSessionEventsRead: [...hostEvents].sort() } : {}),
+				...(modelSpend ? { backgroundModelSpend: true } : {}),
 			}),
 		)
 		.digest("hex");
 }
 
+function sourceFingerprint(
+	source: Pick<PluginRuntimeSource, "credentials" | "networkPolicy" | "hostEvents" | "requestsModelSpend">,
+): string {
+	return policyFingerprint(
+		source.credentials,
+		source.networkPolicy,
+		source.hostEvents,
+		source.requestsModelSpend,
+	);
+}
+
 /** The consent the user gives by approving this source's policy: bound to its package and its content. */
 export function consentForSource(
-	source: Pick<PluginRuntimeSource, "pluginId" | "credentials" | "networkPolicy" | "hostEvents"> & {
+	source: Pick<
+		PluginRuntimeSource,
+		"pluginId" | "credentials" | "networkPolicy" | "hostEvents" | "requestsModelSpend"
+	> & {
 		readonly contentHash: string;
 	},
 ): PluginPolicyConsent {
 	return {
 		pluginId: source.pluginId,
 		contentHash: source.contentHash,
-		fingerprint: policyFingerprint(source.credentials, source.networkPolicy, source.hostEvents),
+		fingerprint: sourceFingerprint(source),
 		custodySlots: custodyGrants(source.credentials).map((grant) => grant.slot),
 		runtimeEndpoint: source.networkPolicy?.runtimeEndpoint !== undefined,
 	};
@@ -133,7 +152,7 @@ export function consentCovers(
 	consent: Pick<PluginPolicyConsent, "pluginId" | "contentHash" | "fingerprint"> | undefined,
 	source: Pick<
 		PluginRuntimeSource,
-		"pluginId" | "contentHash" | "credentials" | "networkPolicy" | "hostEvents"
+		"pluginId" | "contentHash" | "credentials" | "networkPolicy" | "hostEvents" | "requestsModelSpend"
 	>,
 ): boolean {
 	return (
@@ -141,7 +160,7 @@ export function consentCovers(
 		source.contentHash !== undefined &&
 		consent.pluginId === source.pluginId &&
 		consent.contentHash === source.contentHash &&
-		consent.fingerprint === policyFingerprint(source.credentials, source.networkPolicy, source.hostEvents)
+		consent.fingerprint === sourceFingerprint(source)
 	);
 }
 
@@ -161,4 +180,9 @@ export function hostEventsApproved(
 	source: PluginRuntimeSource,
 ): source is PluginRuntimeSource & { readonly hostEvents: readonly [HostEventTopic, ...HostEventTopic[]] } {
 	return (source.hostEvents?.length ?? 0) > 0 && sourcePolicyApproved(source);
+}
+
+/** Whether the user approved, at install, this source's declared background model spend. */
+export function modelSpendApproved(source: PluginRuntimeSource): boolean {
+	return source.requestsModelSpend === true && sourcePolicyApproved(source);
 }

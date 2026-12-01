@@ -4,7 +4,7 @@ Base: `b39f25997f793846d68998abad5d445e906da16f`. This is a plan, not runtime ac
 
 ## 1. Inventory: what the mechanisms actually expose
 
-`—` means no handler setting/category, not an exemption for writes. S = `application-state-write`, C = compute preflight/effect consent (`compute-preflight` in receipts), M = `background-model-spend`. A handler has an `approval` mode, **not** a category field (`packages/backend/src/plugins/runtime-capabilities.ts:44`). Reads and `own` bypass the prompt after caller checks; an unset write can reuse the current task grant; `always` on a write cannot (`packages/backend/src/plugins/coordinator.ts:397`).
+`—` means no handler setting/category, not an exemption for writes. S = `application-state-write`, C = compute preflight/effect consent (`compute-preflight` in receipts), M = `background-model-spend`. A handler has an `approval` mode, **not** a category field (`packages/backend/src/plugins/runtime-capabilities.ts:44`). Reads and `own` bypass the prompt after caller checks; an unset write can reuse the current task grant; `always` on a write cannot; `edit` (text/directory writes inside a granted writable root) skips the prompt while `autoApproveProjectEdits` is on and otherwise acts like `always`; `spend` (model calls) skips it when the install approval covers a declared `background-model-spend` (`packages/backend/src/plugins/coordinator.ts:397`).
 
 | Factory or constructor and its ports | Capability name(s): effect / approval / category |
 | --- | --- |

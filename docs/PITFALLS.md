@@ -612,7 +612,7 @@ Node 会解析主模块的符号链接并对 `import.meta.url` 做百分号编�
 
 ## 受管插件的写审批与任务授权
 
-受管插件的写调用默认每次弹原生对话框。不要为了让任务编排“能用”去缓存审批或让插件自报授权：插件自己的簿记（会话记录、私有状态）在能力上标 `approval: "own"`；一次任务授权只能由宿主 `task.grant.request` 签发（宿主解析目录、宿主渲染对话框、绑定 live 会话条目与当前安装来源），授权下仍需逐项确认的能力标 `approval: "always"`。新增写能力时必须决定它属于哪一类，缺省即“授权覆盖”。授权从不由插件返回值、JSON 记录或恢复数据产生，会话关闭、插件停用/升级即失效。详见[宿主任务授权](superpowers/specs/2026-10-29-host-task-grant-design.md)。
+受管插件的写调用默认每次弹原生对话框。不要为了让任务编排“能用”去缓存审批或让插件自报授权：插件自己的簿记（会话记录、私有状态）在能力上标 `approval: "own"`；一次任务授权只能由宿主 `task.grant.request` 签发（宿主解析目录、宿主渲染对话框、绑定 live 会话条目与当前安装来源），授权下仍需逐项确认的能力标 `approval: "always"`。写到已授权可写目录内的文本与新目录标 `"edit"`（宿主开着 `autoApproveProjectEdits` 时不问，关了照问；删除、移动仍是 `"always"`）；模型调用标 `"spend"`（插件在安装批准里声明并获批 `permissions.model: ["background-model-spend"]` 时不问）。插件的钩子事件（`native:event:*`）与结果收尾（`native:projection:finalize`）本身不问（宿主以 `approval: "own"` 调用，`eventEffects`/`finalizeEffect` 只定能力上限），真实动作由能力层把关；只读会话、未信任项目照旧拒写。新增写能力时必须决定它属于哪一类，缺省即“授权覆盖”。授权从不由插件返回值、JSON 记录或恢复数据产生，会话关闭、插件停用/升级即失效。详见[宿主任务授权](superpowers/specs/2026-10-29-host-task-grant-design.md)。
 
 ## Desktop `deep_research` token budget (2026-11-27)
 

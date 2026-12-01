@@ -4,7 +4,7 @@
 
 支持 `session_start`、`session_shutdown`、`session_tree`、`context`、`before_agent_start`、`agent_start`、`agent_end`、`message_start`、`message_end`、`tool_execution_start`、`tool_execution_end`、`tool_result` 的 JSON 事件边界。每次 `pi.on` 注册保留独立 handler 标识，宿主分别向真实 SDK 注册回调；context、工具结果和最终消息的多处理器合并由 SDK 执行，不在 worker 自行合并成最后一个返回值。原地修改 context 消息列表或最终 message 的处理器会返回其实际修改供 SDK 接续及持久化。取消注册后该处理器不再执行。
 
-`PluginNativeSession.eventEffects` 明确声明每种事件的 read/write；既有 `session_start` 默认为 read，新增未声明事件按 write 处理。逐调用身份、scope、撤销与 capability broker 和工具/UI 相同。`session_shutdown` 仅释放会话，不签发新的能力授权；每个关闭回调结算后仍等待 attachment disposal，失败不报告成功。
+`PluginNativeSession.eventEffects` 明确声明每种事件的 read/write；既有 `session_start` 默认为 read，新增未声明事件按 write 处理；这只是能力上限，事件调用本身不弹询问（`approval: "own"`），事件里的写文件、调模型、对外发送由能力层各自把关。逐调用身份、scope、撤销与 capability broker 和工具/UI 相同。`session_shutdown` 仅释放会话，不签发新的能力授权；每个关闭回调结算后仍等待 attachment disposal，失败不报告成功。
 
 真实 SDK 1.1.0 回归覆盖两个同时存活会话共用独立后台、各自 context 身份、同事件两次注册的顺序转换、取消注册、多 `tool_result` 结果串联、最终 `message_end` 转换，以及 native-first / host-first / 原批准窗口关闭后的关闭顺序。回归同时加载真正任务守卫，模型实际调用工具。相关 26 项测试通过；额外事件名仅属于所列运输支持，不把它们逐项宣称为已完成业务验收。
 

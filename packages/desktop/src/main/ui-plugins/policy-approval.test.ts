@@ -62,6 +62,15 @@ describe("the policy lines", () => {
 		expect(policySentences({})).toEqual([]);
 	});
 
+	it("shows one localized sentence for a declared background model spend", () => {
+		expect(policySentences({ requestsModelSpend: true })).toEqual([
+			{
+				zh: "• 允许该插件在会话中调用你配置的模型（会产生费用），之后不再逐次询问。",
+				en: "• Let this plugin call your configured models during sessions (this may incur charges) without asking each time.",
+			},
+		]);
+	});
+
 	it("names the package and says the approval lasts for this version only", () => {
 		const message = policyApprovalMessage({ pluginId: "@fixture/research", credentials: [zoteroLocal] });
 		expect(

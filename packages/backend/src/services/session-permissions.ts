@@ -1,6 +1,5 @@
 import type { PermissionMode } from "@drone/shared";
 import type { PermissionModeRef } from "../permissions/extension";
-import { NativeEventAllowances } from "../plugins/native-event-allowances";
 
 /**
  * Owns the in-memory permission mode attached to each live session.
@@ -20,8 +19,6 @@ export interface SessionPermissionServicePort {
 
 export class SessionPermissionService implements SessionPermissionServicePort {
 	private readonly modes = new Map<string, PermissionModeRef>();
-	/** 插件原生事件的「本会话允许」：随会话关闭、切权限模式清空。 */
-	readonly eventAllowances = new NativeEventAllowances();
 
 	createMode(): PermissionModeRef {
 		return { current: "default" };
@@ -33,7 +30,6 @@ export class SessionPermissionService implements SessionPermissionServicePort {
 
 	remove(sessionId: string): void {
 		this.modes.delete(sessionId);
-		this.eventAllowances.clearSession(sessionId);
 	}
 
 	getMode(sessionId: string): PermissionMode {
@@ -44,7 +40,6 @@ export class SessionPermissionService implements SessionPermissionServicePort {
 		const ref = this.modes.get(sessionId);
 		if (!ref) throw new Error(`Session not found: ${sessionId}`);
 		ref.current = mode;
-		this.eventAllowances.clearSession(sessionId);
 	}
 
 	dispose(): void {
