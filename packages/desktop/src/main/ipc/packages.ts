@@ -11,8 +11,10 @@ import {
 	requiresPluginHostRestart,
 } from "../optional-plugin-hosts";
 import { latestPackageVersions, registryPluginMetadata } from "../package-versions";
+import { CandidateGrantSettlement } from "../ui-plugins/candidate-grants";
 import { discoverInstalledPackages } from "../ui-plugins/installed-package-sources";
 import type { UiPluginManager } from "../ui-plugins/manager";
+import type { PluginGrantStore } from "../ui-plugins/plugin-grant-store";
 import type {
 	DesktopRuntimeBridge,
 	DesktopRuntimeOwner,
@@ -21,6 +23,10 @@ import type {
 import { bindContract, type ContractImplementation } from "./bind-contract";
 
 type MutationHost = NonNullable<Parameters<BackendServices["packages"]["updatePackage"]>[1]>;
+/** A mutation host that settles what its candidate probe recorded once the operation's receipt is known. */
+export type DesktopMutationHost = MutationHost & {
+	settle(receipt: PackageLifecycleReceipt | undefined): Promise<void>;
+};
 type PackageDeclaration = PluginHostDeclaration & {
 	entrypoints?: { host?: string; worker?: string; desktopRuntime?: string };
 };
@@ -101,22 +107,30 @@ export function packageMutationHost(
 	manager: UiPluginManager,
 	runtime: DesktopRuntimeBridge,
 	owner: DesktopRuntimeOwner,
+	grants: PluginGrantStore,
 	bootLoaders: readonly PluginHostLoaderDiscovery[] = [],
-): MutationHost {
+): DesktopMutationHost {
+	const candidateGrants = new CandidateGrantSettlement(grants);
 	return {
-		inspect: (location, candidate) => inspectPackage(location, bootLoaders, candidate),
-		transition: ({ path }, previous, action) =>
-			runtime.withPackageTransition(
-				path,
+		inspect: (location, candidate) => {
+			if (candidate) candidateGrants.stagedAt(location.modules);
+			return inspectPackage(location, bootLoaders, candidate);
+		},
+		transition: (location, previous, action) => {
+			candidateGrants.publishesTo(location.modules);
+			return runtime.withPackageTransition(
+				location.path,
 				(source) =>
-					contains(path, source.packageRoot) ||
+					contains(location.path, source.packageRoot) ||
 					previous.some((item) => item.packageRoot === source.packageRoot),
 				owner,
 				action,
-			),
+			);
+		},
 		probe: async (sources, _directory, occupiedTools, quarantine) => {
 			const names = new Set(occupiedTools);
 			for (const source of sources) {
+				await candidateGrants.probing(source);
 				const current = () => manager.runtimeSourceCurrent(source);
 				const registry = runtime.packageProbeRegistry(source, owner, current);
 				await verifyCandidateWorker(registry, source, names, current, quarantine);
@@ -125,6 +139,7 @@ export function packageMutationHost(
 		rescan: async ({ scope, modules }) => {
 			await manager.scanAll(scope === "project" ? modules : undefined);
 		},
+		settle: (receipt) => candidateGrants.settle(receipt?.status === "succeeded"),
 	};
 }
 
@@ -200,11 +215,19 @@ export function registerPackagesIpc(
 	backend: PackageServices | SessionServicePort,
 	services?: PackageServices,
 	onPackagesChanged?: (receipt: PackageLifecycleReceipt) => Promise<void> | void,
-	mutationHost?: (event: IpcMainInvokeEvent) => MutationHost,
+	mutationHost?: (event: IpcMainInvokeEvent) => DesktopMutationHost,
 ): void {
 	const packages = resolvePackageService(backend, services);
-	const notifyAfterMutation = async (operation: Promise<PackageLifecycleReceipt>) => {
-		const receipt = await operation;
+	const notifyAfterMutation = async (
+		event: IpcMainInvokeEvent,
+		mutate: (host: DesktopMutationHost | undefined) => Promise<PackageLifecycleReceipt>,
+	) => {
+		const host = mutationHost?.(event);
+		const receipt = await mutate(host).catch(async (error: unknown) => {
+			await host?.settle(undefined);
+			throw error;
+		});
+		await host?.settle(receipt);
 		await onPackagesChanged?.(receipt);
 		return receipt;
 	};
@@ -213,14 +236,15 @@ export function registerPackagesIpc(
 			const [query, type, page] = args;
 			return packages.searchPackages(query, type, page);
 		},
-		installPackage: (name) => notifyAfterMutation(packages.installPackage(name, mutationHost?.(event))),
-		updatePackage: (name) => notifyAfterMutation(packages.updatePackage(name, mutationHost?.(event))),
+		installPackage: (name) => notifyAfterMutation(event, (host) => packages.installPackage(name, host)),
+		updatePackage: (name) => notifyAfterMutation(event, (host) => packages.updatePackage(name, host)),
 		rollbackPackage: (name, version) => {
-			if (!packages.rollbackPackage) throw new Error("Package rollback is unavailable in this host");
-			return notifyAfterMutation(packages.rollbackPackage(name, version, mutationHost?.(event)));
+			const rollback = packages.rollbackPackage;
+			if (!rollback) throw new Error("Package rollback is unavailable in this host");
+			return notifyAfterMutation(event, (host) => rollback(name, version, host));
 		},
 		removePackage: (source, scope) =>
-			notifyAfterMutation(packages.removePackage(source, scope, mutationHost?.(event))),
+			notifyAfterMutation(event, (host) => packages.removePackage(source, scope, host)),
 		listConfiguredPackages: () => packages.listConfiguredPackages(),
 		latestPackageVersions: (names) => latestPackageVersions(names),
 		pluginPackageMetadata: (names) => registryPluginMetadata(names),

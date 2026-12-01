@@ -14,6 +14,7 @@ import {
 	PackageLifecycleDetails,
 	PackageOperationProgress,
 } from "../settings/extensions/PackageLifecycleDetails";
+import { PluginDirectoryGrantsSection } from "../settings/PluginDirectoryGrantsSection";
 import { Switch } from "../ui/Switch";
 
 function isBuiltinDronePackage(packageName: string): boolean {
@@ -247,6 +248,7 @@ export function DronePackageRow({ entry, host }: { entry: PiPluginSourceEntry; h
 				)}
 				<PackageLifecycleDetails receipt={lifecycle} context="skillsConnections" />
 				<WorkerVersions host={host} version={entry.version} />
+				{state.installed && <PluginDirectoryGrantsSection pluginId={entry.packageName} />}
 				{(installing || updating || removing) && (
 					<PackageOperationProgress
 						label={t(

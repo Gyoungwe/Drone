@@ -224,6 +224,20 @@ export class PluginGrantStore {
 		});
 	}
 
+	/**
+	 * Settle what the user answered while a candidate package ran from its
+	 * staging root: carried to the root the same content was published at, or
+	 * dropped.  A record already bound elsewhere is left alone.
+	 */
+	async settleCandidate(pluginId: string, candidateRoot: string, publishedRoot?: string): Promise<void> {
+		await this.change((file) => {
+			const record = file.plugins[pluginId];
+			if (record?.sourceRoot !== candidateRoot) return;
+			if (publishedRoot && isAbsolute(publishedRoot)) record.sourceRoot = publishedRoot;
+			else delete file.plugins[pluginId];
+		});
+	}
+
 	/** Uninstalling a plugin forgets everything the user granted it. */
 	async forget(pluginId: string): Promise<void> {
 		await this.change((file) => {

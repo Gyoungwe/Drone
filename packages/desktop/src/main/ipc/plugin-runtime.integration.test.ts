@@ -26,6 +26,7 @@ vi.mock("./index", () => ({ sendToRenderer: vi.fn() }));
 
 import { exposeContract } from "../../preload/expose-contract";
 import { UiPluginManager } from "../ui-plugins/manager";
+import { PluginGrantStore } from "../ui-plugins/plugin-grant-store";
 import {
 	DesktopRuntimeBridge,
 	type DesktopRuntimeOwner,
@@ -134,7 +135,12 @@ await mkdir(dirname(target),{recursive:true});await cp(${JSON.stringify(staged)}
 	vi.stubEnv("PI_CODING_AGENT_DIR", dirname(settings));
 	const backend = createBackend({ defaultCwd: root, userDataDir: transport.userData, dailyDiscovery: false });
 	registerPackagesIpc(backend, undefined, undefined, ({ sender }) =>
-		packageMutationHost(manager, bridge, sender),
+		packageMutationHost(
+			manager,
+			bridge,
+			sender,
+			new PluginGrantStore(join(transport.userData, "plugin-grants.json")),
+		),
 	);
 	return { backend, settings, configured };
 }

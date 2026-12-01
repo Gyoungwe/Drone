@@ -16,6 +16,7 @@ vi.mock("electron", () => ({
 vi.mock("./index", () => ({ sendToRenderer: vi.fn() }));
 
 import { UiPluginManager } from "../ui-plugins/manager";
+import { PluginGrantStore, startupPreapproved } from "../ui-plugins/plugin-grant-store";
 import { DesktopRuntimeBridge, type DesktopRuntimeSource } from "../ui-plugins/runtime-bridge";
 import { packageMutationHost } from "./packages";
 
@@ -90,6 +91,26 @@ async function writeCandidate(target: string, runtime: string, { resource, nativ
 	await Promise.all(Object.entries(files).map(([name, bytes]) => writeFile(join(target, name), bytes)));
 }
 
+/** The user allows the candidate's startup when the install probe asks, recorded as the desktop host records it. */
+function approvingGrants() {
+	const grants = new PluginGrantStore(join(electron.userData, "plugin-grants.json"));
+	const approve = async (_owner: unknown, source: DesktopRuntimeSource, operation?: string) => {
+		if (operation === undefined && source.contentHash)
+			await grants.rememberStartup(source.pluginId, source.contentHash, source.packageRoot);
+		return true;
+	};
+	return { grants, approve };
+}
+
+/** Whether the published package starts without asking again. */
+async function publishedStartupRemembered(manager: UiPluginManager, grants: PluginGrantStore) {
+	await manager.scanAll();
+	const installed = manager
+		.runtimeSources()
+		.find(({ source }) => source.pluginId === "@example/probe-candidate")?.source;
+	return installed ? startupPreapproved(grants, installed) : false;
+}
+
 /** Installs the staged candidate through the real backend transaction and the real desktop probe. */
 async function install(runtime: string, options: InstallOptions = {}) {
 	const { root } = electron;
@@ -119,16 +140,17 @@ await mkdir(dirname(target),{recursive:true});await cp(${JSON.stringify(staged)}
 			return instance;
 		};
 	});
+	const { grants, approve } = approvingGrants();
 	const bridge = new DesktopRuntimeBridge({
 		source: (name) => manager.runtimeSource(name),
 		enabled: (name) => manager.isEnabled(name),
 		factory: launch,
-		approve: async () => true,
+		approve,
 		getSessionContext: () => undefined,
 	});
 	const backend = createBackend({ defaultCwd: root, userDataDir: electron.userData, dailyDiscovery: false });
 	try {
-		const host = packageMutationHost(manager, bridge, owner);
+		const host = packageMutationHost(manager, bridge, owner, grants);
 		const occupied = options.occupiedTools;
 		const receipt = await backend.packages.installPackage(
 			"@example/probe-candidate",
@@ -140,6 +162,7 @@ await mkdir(dirname(target),{recursive:true});await cp(${JSON.stringify(staged)}
 					}
 				: host,
 		);
+		await host.settle(receipt);
 		const configured = JSON.parse(await readFile(settings, "utf8")) as { packages: unknown[] };
 		const installed = existsSync(join(root, "agent", "npm", "node_modules", "@example", "probe-candidate"));
 		return {
@@ -148,6 +171,8 @@ await mkdir(dirname(target),{recursive:true});await cp(${JSON.stringify(staged)}
 			installed,
 			children: runtimeChildren(),
 			launches: launch.mock.calls.length,
+			startupRemembered: await publishedStartupRemembered(manager, grants),
+			grantRoots: await readGrantRoots(),
 		};
 	} finally {
 		await bridge.revoke();
@@ -155,7 +180,17 @@ await mkdir(dirname(target),{recursive:true});await cp(${JSON.stringify(staged)}
 	}
 }
 
-describe.skipIf(!hasRuntime)("package install readiness probe", () => {
+async function readGrantRoots(): Promise<string[]> {
+	const file = join(electron.userData, "plugin-grants.json");
+	if (!existsSync(file)) return [];
+	const { plugins } = JSON.parse(await readFile(file, "utf8")) as {
+		plugins: Record<string, { sourceRoot: string }>;
+	};
+	return Object.values(plugins).map(({ sourceRoot }) => sourceRoot);
+}
+
+/** A fresh install root and host profile per test. */
+function useInstallRoot() {
 	beforeEach(async () => {
 		electron.root = await realpath(await mkdtemp(join(tmpdir(), "drone-install-probe-")));
 		electron.userData = join(electron.root, "profile");
@@ -166,6 +201,10 @@ describe.skipIf(!hasRuntime)("package install readiness probe", () => {
 		vi.unstubAllEnvs();
 		await rm(electron.root, { recursive: true, force: true });
 	});
+}
+
+describe.skipIf(!hasRuntime)("package install readiness probe", () => {
+	useInstallRoot();
 
 	it("installs a candidate whose resource needs plugin-assembled parameters", async () => {
 		const { receipt, configured, launches } = await install(healthyRuntime, {
@@ -221,7 +260,21 @@ describe.skipIf(!hasRuntime)("package install readiness probe", () => {
 		]);
 		expect(result.configured.packages).toEqual([]);
 		expect(result.installed).toBe(false);
+		expect(result.grantRoots).toEqual([]);
 		expect(result.children).toEqual([]);
 		expect(result.launches).toBe(1);
+	});
+});
+
+describe.skipIf(!hasRuntime)("grants answered during the install probe", () => {
+	useInstallRoot();
+
+	it("carries the startup the user allowed during the install probe to the published package", async () => {
+		const { receipt, startupRemembered, grantRoots } = await install(healthyRuntime);
+		expect(receipt.status).toBe("succeeded");
+		expect(startupRemembered).toBe(true);
+		expect(grantRoots).toEqual([
+			join(electron.root, "agent", "npm", "node_modules", "@example", "probe-candidate"),
+		]);
 	});
 });
