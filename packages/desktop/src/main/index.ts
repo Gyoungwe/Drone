@@ -276,7 +276,7 @@ app.whenReady().then(async () => {
 	// Bundled pi packages (the MCP runtime), staged by scripts/stage-pi-packages.mjs.
 	const piPackagesRoot = app.isPackaged
 		? join(process.resourcesPath, "pi-packages", "node_modules")
-		: join(__dirname, "../../pi-packages/node_modules");
+		: join(import.meta.dirname, "../../pi-packages/node_modules");
 	const { mcpRuntimePath, warnings: mcpWarnings } = resolveBundledMcpRuntime(piPackagesRoot);
 	for (const warning of mcpWarnings) log.warn(warning);
 	if (mcpRuntimePath) log.info("MCP runtime bundled", mcpRuntimePath);
@@ -336,7 +336,7 @@ app.whenReady().then(async () => {
 			: undefined;
 	const pluginRuntimeDirectory = app.isPackaged
 		? join(process.resourcesPath, "plugin-runtime")
-		: join(__dirname, `../../plugin-runtime/${process.platform}-${process.arch}`);
+		: join(import.meta.dirname, `../../plugin-runtime/${process.platform}-${process.arch}`);
 	backendServices = createBackend({
 		userDataDir: app.getPath("userData"),
 		// Bot mode: read-only bundled bot definitions and the keychain that seals the host signing key (T666).

@@ -13,7 +13,7 @@ import {
 	type SessionServicePort,
 } from "@drone/backend";
 import type { ExecutionIdentity } from "@gyoungwe/plugin-api/node/execution";
-import { app, BrowserWindow, dialog, webContents } from "electron";
+import { app, BrowserWindow, webContents } from "electron";
 import { createDesktopResourceCapabilities } from "./desktop-resource-capabilities";
 import type { UiPluginManager } from "./manager";
 import { composeP5Capabilities } from "./p5-capability-composition";
@@ -25,6 +25,7 @@ import {
 	type DesktopRuntimeBridgeOptions,
 	type DesktopRuntimeOwner,
 } from "./runtime-bridge";
+import { showMessageBoxSheet, showOpenDialogSheet } from "./window-sheets";
 
 export { createDesktopResourceCapabilities };
 
@@ -85,7 +86,8 @@ export function createDesktopRuntime(
 					if (!window) throw new Error("Plugin directory selection requires its approving window");
 					if (kind === "binary-state" || kind === "binary-state-write") {
 						const writable = kind === "binary-state-write";
-						const result = await dialog.showOpenDialog(window, {
+						const result = await showOpenDialogSheet(window, {
+							signal: activation.signal,
 							title: writable
 								? hostText("授权插件二进制状态读写目录", "Authorize plugin binary state writes")
 								: hostText("选择插件只读二进制状态目录", "Select read-only binary state directory"),
@@ -107,7 +109,8 @@ export function createDesktopRuntime(
 							throw new Error("Plugin approving window closed during directory selection");
 						return result.canceled ? [] : result.filePaths;
 					}
-					const result = await dialog.showOpenDialog(window, {
+					const result = await showOpenDialogSheet(window, {
+						signal: activation.signal,
 						title:
 							kind === "files-write"
 								? hostText(
@@ -285,7 +288,7 @@ export async function approveDesktopRuntime(
 	const window = BrowserWindow.fromWebContents(contents);
 	if (!window) return false;
 	const content = review === undefined ? undefined : buildP5ApprovalReviewContent(review, hostText);
-	const response = await dialog.showMessageBox(window, {
+	const response = await showMessageBoxSheet(window, {
 		type: "question",
 		signal,
 		title: content?.title ?? hostText("插件后台权限", "Plugin runtime permission"),
@@ -332,7 +335,8 @@ export async function selectStagedOutputDirectory(
 	if (!contents || contents.isDestroyed()) throw new Error("Plugin approving window is unavailable");
 	const window = BrowserWindow.fromWebContents(contents);
 	if (!window) throw new Error("Plugin directory selection requires its approving window");
-	const result = await dialog.showOpenDialog(window, {
+	const result = await showOpenDialogSheet(window, {
+		signal,
 		title: hostText("授权插件写入暂存输出的目录", "Authorize a directory for plugin staged output"),
 		message: hostText(
 			`${pluginId} 申请通过宿主把分块上传的文件写入所选目录（单次上传最多 64 MiB）。仅授权本次启用；每次开始上传和每次写入仍需批准，并显示路径、大小和 SHA-256。不会授权状态 JSON、笔记或其他目录。取消将终止启用。`,
