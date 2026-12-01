@@ -171,7 +171,6 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 			eventRates: service.eventRates,
 			modelWait: service.modelWait,
 			traces: service.traces,
-			approvals: service.approvals,
 			capabilityRuntimes: service.capabilityRuntimes,
 			subagentPanel: service.subagentPanel,
 			hasSession: (sessionId) => service.registry.has(sessionId),

@@ -150,7 +150,6 @@ it("calls real SDK select/input and AskGate-only confirm, targets the original w
 	service.respondAsk(requests[2].request.id, answer(requests[2].request.questions[0].options[0].value), 1);
 	await expect(pending).resolves.toEqual({ kind: "confirmed", value: true });
 	const gate = backend.approvals.getGate(entry.session.sessionId);
-	expect(gate.isRunAllowed()).toBe(false);
 	const actualPermission = gate.confirm("Confirm proposal", "A real execution permission");
 	expect(permissions).toHaveLength(1);
 	backend.approvals.respond(permissions[0].id, "deny");
@@ -206,27 +205,36 @@ it("keeps concurrent same-session windows isolated; cancellation removes the sam
 	).toBe(false);
 	expect(accepted).toEqual(["select"]);
 });
-it("cannot borrow PermissionGate allowRun or allowAlways for ordinary confirmations", async () => {
+it("cannot borrow PermissionGate allowSession or allowAlways for ordinary confirmations", async () => {
 	const { service, entry, requests, invoke } = await setup();
 	const permissions = [];
 	backend.approvals.onRequest((request) => permissions.push(request));
 	const gate = backend.approvals.getGate(entry.session.sessionId);
 	let permission = gate.confirm("Repeated title", "Real permission");
-	backend.approvals.respond(permissions[0].id, "allowRun");
+	backend.approvals.respond(permissions[0].id, "allowSession");
 	await permission;
 	let pending = invoke(0, "confirm", { title: "Repeated title", message: "Still a question" });
 	await vi.waitFor(() => expect(requests).toHaveLength(1));
 	service.respondAsk(requests[0].request.id, { kind: "cancel" }, 1);
 	await expect(pending).resolves.toEqual({ kind: "cancelled" });
-	gate.endRun();
-	permission = gate.confirm("Repeated title", "Real permission");
+	permission = gate.confirm("Repeated always title", "Real permission");
 	backend.approvals.respond(permissions[1].id, "allowAlways");
 	await permission;
-	pending = invoke(0, "confirm", { title: "Repeated title", message: "Still not authorization" });
+	pending = invoke(0, "confirm", { title: "Repeated always title", message: "Still not authorization" });
 	await vi.waitFor(() => expect(requests).toHaveLength(2));
 	service.respondAsk(requests[1].request.id, answer(requests[1].request.questions[0].options[1].value), 1);
 	await expect(pending).resolves.toEqual({ kind: "confirmed", value: false });
 	expect(permissions).toHaveLength(2);
+	// This session lets the same title through only, and closing the session forgets it.
+	await expect(gate.confirm("Repeated title", "Same title")).resolves.toBe(true);
+	const other = gate.confirm("Other title", "Different title");
+	backend.approvals.respond(permissions[2].id, "deny");
+	await expect(other).resolves.toBe(false);
+	await backend.sessions.closeSession(entry.session.sessionId);
+	const afterClose = gate.confirm("Repeated title", "Closed session");
+	gate.respond(permissions[3].id, "deny");
+	await expect(afterClose).resolves.toBe(false);
+	expect(permissions.map((request) => request.title).slice(2)).toEqual(["Other title", "Repeated title"]);
 });
 it("rejects readonly and untrusted callers, revokes a waiting readonly answer, and rejects application scope", async () => {
 	const { entry, requests, clients, invoke } = await setup();

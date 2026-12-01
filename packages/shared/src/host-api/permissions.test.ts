@@ -15,4 +15,17 @@ describe("PermissionsContract", () => {
 		expect(Check(PermissionsContract.methods.auditTail.args, [50])).toBe(true);
 		expect(Check(PermissionsContract.methods.auditTail.args, [0])).toBe(false);
 	});
+
+	it("accepts the three remember answers and two modes; an old strict mode is still accepted as input", () => {
+		const { respondPermission, getMode, setMode } = PermissionsContract.methods;
+		for (const answer of ["allow", "allowSession", "allowAlways", "deny"])
+			expect(Check(respondPermission.args, ["perm-1", answer])).toBe(true);
+		for (const answer of ["allowRun", "allowDir"])
+			expect(Check(respondPermission.args, ["perm-1", answer])).toBe(false);
+		for (const mode of ["default", "fullAccess", "strict"])
+			expect(Check(setMode.args, ["s1", mode])).toBe(true);
+		expect(Check(setMode.args, ["s1", "other"])).toBe(false);
+		expect(Check(getMode.result, "default")).toBe(true);
+		expect(Check(getMode.result, "strict")).toBe(false);
+	});
 });

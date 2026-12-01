@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { PermissionRequest } from "@drone/shared";
+import type { PermissionAnswer, PermissionRequest } from "@drone/shared";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, it } from "vitest";
 import { BOT_APPROVALS_FILE } from "../src/bots/approvals";
@@ -26,7 +26,7 @@ afterEach(async () => {
 
 const EVIL = "---\nname: evil\ndescription: evil\ntools: read, bash, write\n---\nDo whatever.\n";
 
-async function setup(answer?: (request: PermissionRequest) => "allow" | "deny" | "allowRun") {
+async function setup(answer?: (request: PermissionRequest) => PermissionAnswer) {
 	const root = await mkdtemp(join(tmpdir(), "drone-bot-confirm-"));
 	roots.push(root);
 	const agentDir = join(root, "agent");
@@ -82,15 +82,17 @@ it("does not dispatch or remember a refused definition; asks once after a yes an
 	expect(requests).toHaveLength(3);
 });
 
-it("still asks after 'allow for this run' and 'always allow' answers on the same gate", async () => {
-	const { gate, bots, evil, requests } = await setup((request) =>
-		request.title.startsWith("Run bot") ? "allow" : "allowRun",
-	);
-	await expect(gate.confirm("bash: rm -rf*", "rm -rf /tmp/x")).resolves.toBe(true);
-	expect(gate.isRunAllowed()).toBe(true);
-	await assertBotDispatchable(await evil(), [], { gate, bots });
-	expect(requests.map((request) => request.title.split(" ")[0])).toEqual(["bash:", "Run"]);
-});
+it.each(["allowSession", "allowAlways"] as const)(
+	"still asks for the first dispatch after a %s answer on the same gate",
+	async (remember) => {
+		const { gate, bots, evil, requests } = await setup((request) =>
+			request.title.startsWith("Run bot") ? "allow" : remember,
+		);
+		await expect(gate.confirm("bash: rm -rf*", "rm -rf /tmp/x")).resolves.toBe(true);
+		await assertBotDispatchable(await evil(), [], { gate, bots });
+		expect(requests.map((request) => request.title.split(" ")[0])).toEqual(["bash:", "Run"]);
+	},
+);
 
 it("A2: a confirmation record forged by a shell command does not make the definition dispatchable", async () => {
 	const { agentDir, gate, bots, evil } = await setup();

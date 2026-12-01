@@ -6,8 +6,8 @@ import { Tooltip } from "../ui/Tooltip";
 const KBD = "ml-2 rounded bg-hover px-1 py-0.5 text-[11px] text-ink-faint";
 
 /**
- * 审批坞的按钮行（自 ApprovalDock 原样移出）。bot 定义确认只给「不用」和「确认并使用（本次打开期间）」：
- * 「本项目总是允许」「本次任务全部允许」对它不成立（宿主每次启动都要再确认），也不标回车快捷键。
+ * 审批坞的按钮行：拒绝 + 三种记法（只这一次 / 本会话 / 本项目总是；不可逆命令等 sessionOnly 请求没有「本项目总是」）。
+ * bot 定义确认只给「不用」和「确认并使用（本次打开期间）」：记法对它不成立（宿主每次启动都要再确认），也不标回车快捷键。
  */
 export function ApprovalActions({
 	request,
@@ -44,22 +44,18 @@ export function ApprovalActions({
 				{t("permission.deny")}
 				<kbd className={KBD}>Esc</kbd>
 			</Button>
-			{request.suggestDir && (
-				<Tooltip label={t("permission.allowDirHint", { dir: request.suggestDir })}>
-					<Button onClick={() => onRespond("allowDir")}>
-						{t("permission.allowDir")}
-						<kbd className={KBD}>D</kbd>
+			{!request.sessionOnly && (
+				<Tooltip label={t("permission.allowAlwaysHint")}>
+					<Button onClick={() => onRespond("allowAlways")} data-testid="permission-allow-always">
+						{t("permission.allowAlways")}
+						<kbd className={KBD}>A</kbd>
 					</Button>
 				</Tooltip>
 			)}
-			<Button onClick={() => onRespond("allowAlways")}>
-				{t("permission.allowAlways")}
-				<kbd className={KBD}>A</kbd>
-			</Button>
-			<Tooltip label={t("permission.allowRunHint")}>
-				<Button onClick={() => onRespond("allowRun")} data-testid="permission-allow-run">
-					{t("permission.allowRun")}
-					<kbd className={KBD}>T</kbd>
+			<Tooltip label={t("permission.allowSessionHint")}>
+				<Button onClick={() => onRespond("allowSession")} data-testid="permission-allow-session">
+					{t("permission.allowSession")}
+					<kbd className={KBD}>S</kbd>
 				</Button>
 			</Tooltip>
 			<Button variant="primary" onClick={() => onRespond("allow")}>

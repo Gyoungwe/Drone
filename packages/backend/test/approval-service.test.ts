@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApprovalService } from "../src/services/approvals";
+import type { PermissionRequestMeta } from "../src/permissions/gate";
+import { type ApprovalDecision, ApprovalService, projectMemoryPattern } from "../src/services/approvals";
 
 describe("ApprovalService", () => {
 	it("owns a session gate and preserves request/resolution callbacks", async () => {
@@ -17,7 +18,6 @@ describe("ApprovalService", () => {
 		service.register("session-1", gate);
 		const answer = gate.confirm("Write outside project", "Needs approval", {
 			kind: "path",
-			suggestDir: "/tmp/project",
 		});
 
 		expect(requests).toHaveLength(1);
@@ -31,24 +31,45 @@ describe("ApprovalService", () => {
 		service.dispose();
 	});
 
-	it("allowRun resolves queued requests and removes the session on dispose", async () => {
-		const service = new ApprovalService();
+	it("this-session answer releases queued same-title requests only, never persists, and ends with the session", async () => {
+		const decisions = vi.fn();
+		const service = new ApprovalService({ onDecision: decisions });
 		const resolved: string[] = [];
 		service.onResolved((result) => resolved.push(result.requestId));
 		const gate = service.createGate();
 		gate.bindSession("session-2");
 		service.register("session-2", gate);
-		const first = gate.confirm("first", "one");
-		const second = gate.confirm("second", "two");
-		const requestIds = service.listPending().map((request) => request.id);
-		const requestId = requestIds[0];
+		const first = gate.confirm("bash: git push*", "one");
+		const same = gate.confirm("bash: git push*", "two");
+		void gate.confirm("edit: /x/*", "three");
+		const [a, b, c] = service.listPending().map((request) => request.id);
 
-		expect(service.respond(requestId, "allowRun")).toBe("session-2");
+		expect(service.respond(a, "allowSession")).toBe("session-2");
 		expect(await first).toBe(true);
-		expect(await second).toBe(true);
-		expect(resolved).toEqual(requestIds);
+		expect(await same).toBe(true);
+		expect(resolved).toEqual([a, b]);
+		expect(service.listPending().map((request) => request.id)).toEqual([c]);
+		expect(decisions).not.toHaveBeenCalled();
 		service.remove("session-2");
 		expect(service.listPending()).toEqual([]);
+	});
+
+	it("project-always reaches the project memory only for ordinary requests", () => {
+		const decisions: ApprovalDecision[] = [];
+		const service = new ApprovalService({ onDecision: (decision) => decisions.push(decision) });
+		service.onRequest(() => undefined);
+		const gate = service.createGate();
+		gate.bindSession("s3");
+		service.register("s3", gate);
+		const ask = (title: string, meta: PermissionRequestMeta) => {
+			void gate.confirm(title, "body", meta);
+			service.respond(service.listPending()[0].id, "allowAlways");
+		};
+		ask("bash: git push*", { kind: "command" });
+		ask("bash: rm -rf build", { kind: "command", sessionOnly: true });
+		ask("Run bot x", { kind: "bot-definition", explicit: true });
+		expect(decisions.map(projectMemoryPattern)).toEqual(["bash: git push*", undefined, undefined]);
+		expect(projectMemoryPattern({ ...decisions[0], answer: "allowSession" })).toBeUndefined();
 	});
 });
 

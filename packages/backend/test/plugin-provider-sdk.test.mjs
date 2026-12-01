@@ -649,18 +649,14 @@ it("verified installed legacy declarations require two write approvals, retain u
 		{ id: adopted.id, type: "recovery", data: transformed },
 	]);
 	expect(await inspectLegacy(invoke)).toMatchObject({ state: "already-adopted", candidate: null });
-	const inspectApprovals = approvals.filter(
-		(args) => args[2] === "capability:session.records.adoption.inspect",
-	);
-	expect(inspectApprovals.length).toBeGreaterThan(0);
-	expect(
-		inspectApprovals.every(
-			(args) =>
-				args[0].id === 71 && args[3].includes("legacy-session-checkpoint") && args[3].includes("unknown"),
-		),
-	).toBe(true);
-	expect(approvals.some((args) => args[2] === "capability:session.records.adoption.commit")).toBe(true);
-	expect(backend.approvals.getGate(meta.sessionId).isRunAllowed()).toBe(false);
+	const inspect = approvals.filter((a) => a[2] === "capability:session.records.adoption.inspect");
+	expect(inspect.length).toBeGreaterThan(0);
+	expect(inspect.every((a) => a[0].id === 71 && a[3].includes("legacy-session-checkpoint"))).toBe(true);
+	expect(inspect.every((a) => a[3].includes("unknown"))).toBe(true);
+	expect(approvals.some((a) => a[2] === "capability:session.records.adoption.commit")).toBe(true);
+	const check = backend.approvals.getGate(meta.sessionId).confirm("bash: git push*", "post-adoption");
+	backend.approvals.respond(backend.approvals.listPending()[0].id, "deny");
+	await expect(check).resolves.toBe(false);
 	expect(faux.state.callCount).toBe(modelCalls);
 }, 20000);
 it("legacy commit rechecks actual branch/id/hash, and an ordinary own-source checkpoint closes the temporary read path", async () => {

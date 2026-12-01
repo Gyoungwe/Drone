@@ -4,7 +4,7 @@ import type { PermissionMode } from "@drone/shared";
 import type { ExtensionContext, InlineExtension, ToolCallEvent } from "@earendil-works/pi-coding-agent";
 import type { ToolRiskReview } from "../decisions/tool-risk";
 import { createLogger } from "../log";
-import { createWorkspacesLoader, suggestRootCandidate } from "../project/workspace-store";
+import { createWorkspacesLoader } from "../project/workspace-store";
 import {
 	bashAskTitle,
 	createPermissionConfigLoader,
@@ -31,7 +31,7 @@ const READ_TOOLS = new Set(["read", "ls", "show_image", "deliver_files"]);
 const WRITE_TOOLS = new Set(["edit", "write"]);
 const PATH_TOOLS = new Set([...READ_TOOLS, ...WRITE_TOOLS]);
 
-/** 确认通道：携带 kind/suggestDir 元数据（PiBackend 桥到 PermissionGate.confirm） */
+/** 确认通道：携带 kind/sessionOnly 元数据（PiBackend 桥到 PermissionGate.confirm） */
 export type PermissionConfirm = (
 	title: string,
 	message: string,
@@ -41,10 +41,12 @@ export type PermissionConfirm = (
 export interface PermissionGateOptions {
 	/** 会话项目根：路径工具解析后落在全部工作区根之外时，读写分离处置 */
 	projectRoot?: string;
-	/** 直接确认通道（携带元数据）；缺省回退 ctx.ui.confirm（无元数据，弹窗无第四按钮） */
+	/** 直接确认通道（携带元数据）；缺省回退 ctx.ui.confirm（无元数据） */
 	confirm?: PermissionConfirm;
 	/** 会话权限模式实时读取（每次 tool_call 调，切换即时生效）；缺省恒 default（与现状行为一致） */
 	getMode?: () => PermissionMode;
+	/** 本会话关掉项目内编辑自动放行（旧「严格」档的兼容；设置页开关 autoApproveProjectEdits 管全局） */
+	manualProjectEdits?: () => boolean;
 	/** Host task grant (task-grants.ts): directories the user approved for this session's task. */
 	taskWriteRoots?: (sessionId: string | undefined) => readonly string[] | undefined;
 	/**
@@ -61,7 +63,7 @@ export interface PermissionGateOptions {
 }
 
 /** 按会话权限模式的可变引用（PiBackend 持有 map，随扩展工厂闭包注入求值链） */
-export type PermissionModeRef = { current: PermissionMode };
+export type PermissionModeRef = { current: PermissionMode; manualProjectEdits?: boolean };
 
 /**
  * 门控与链尾复核：同一会话的两个扩展共用一份求值。
@@ -99,7 +101,7 @@ function evaluatedText(toolName: string, input: Record<string, unknown>): string
  *      可覆盖 ask，永不可覆盖 deny；仅改写 allow，不放松显式 ask）
  *  ② 路径边界（多根：projectRoot ∪ workspaces.json roots）—— 界外读放行/界外写确认（读写分离）
  *  ③ 项目记忆 workspaces.json allowed[]（allowAlways 持久化）—— 命中放行（可覆盖 ask，不可覆盖 deny）
- *  ④ ask → confirm（带 kind/suggestDir 元数据 → ApprovalDock 第四按钮「允许此目录」）
+ *  ④ ask → confirm（带 kind/sessionOnly 元数据 → 审批栏：只这一次 / 本会话 / 本项目总是）
  * enabled=false 时整体放行（用户换用自己的扩展时关闭本扩展）。
  * mode=fullAccess（spec permission-mode D2/D4）：求值链照跑，default 档下会被 deny/ask
  * 的调用降级为「写审计 + 放行」（项目记忆命中的不记，与 default 档口径一致）；deny 与
@@ -226,7 +228,8 @@ export function makePermissionGateExtensions(
 				if (
 					action === "ask" &&
 					config.autoApproveProjectEdits &&
-					options?.getMode?.() !== "strict" &&
+					!options?.manualProjectEdits?.() &&
+					(options?.getMode?.() as string) !== "strict" &&
 					projectRoot &&
 					!outside &&
 					WRITE_TOOLS.has(event.toolName) &&
@@ -262,6 +265,7 @@ export function makePermissionGateExtensions(
 				const verdict = memoryVerdict(event.toolName, patternText, remembered, ruleAllows);
 				if (verdict.remembered) return;
 
+				// 「本会话（限该目录）」：宿主颁发的任务目录授权，随任务、会话结束失效。
 				// Only replace the default whole-tool write/edit ask with an explicit task directory grant.
 				// Pattern-specific asks, denies, commands, credentials and other tools retain their existing gates.
 				if (
@@ -322,8 +326,6 @@ export function makePermissionGateExtensions(
 				const meta = {
 					kind: isPath ? ("path" as const) : ("command" as const),
 					...(irreversible || bashAsk?.sessionOnly ? { sessionOnly: true } : {}),
-					// 「允许此目录」候选根：仅越界路径类有意义（git 根启发式，home 安全守卫在内）
-					suggestDir: outside ? (suggestRootCandidate(patternText ?? "") ?? undefined) : undefined,
 				};
 				let allowed = false;
 				try {

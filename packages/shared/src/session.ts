@@ -225,7 +225,7 @@ export interface CreateSessionOptions {
 }
 
 /** 权限确认请求（由 backend 的 uiContext.confirm 桥接产生） */
-/** 请求类别：path=路径类工具（可提供「允许此目录」建议根），command=命令类，bot-definition=非自带 bot 定义的启动确认（只由宿主填，界面不响应回车并显示正文），other=其余 */
+/** 请求类别：path=路径类工具，command=命令类，bot-definition=非自带 bot 定义的启动确认（只由宿主填，界面不响应回车并显示正文），other=其余 */
 export type PermissionRequestKind = "path" | "command" | "bot-definition" | "other";
 
 export interface PermissionRequest {
@@ -234,16 +234,12 @@ export interface PermissionRequest {
 	title: string;
 	message: string;
 	kind: PermissionRequestKind;
-	/** path 类越界时建议加入工作区的根目录（git 根候选；无安全候选时缺省） */
-	suggestDir?: string;
+	/** 最多记到本会话（不可逆命令、下载后执行、切不开的链式命令）：界面不给「本项目总是」 */
+	sessionOnly?: boolean;
 }
 
-/**
- * allow=仅本次调用；allowAlways=本项目持久记忆（按标题）；allowDir=把建议根加入工作区；
- * allowRun=本次运行（本条用户消息触发的 agent run）内全部放行：会话内存态，agent_end 自动失效，
- * 不落盘、不跨 run 继承——「一次授权跑到底」而不放松长期边界。
- */
-export type PermissionAnswer = "allow" | "deny" | "allowAlways" | "allowDir" | "allowRun";
+/** 三种记法：allow=只这一次；allowSession=本会话同标题（内存，关会话失效）；allowAlways=本项目总是（workspaces.json，sessionOnly 时只记本会话）。 */
+export type PermissionAnswer = "allow" | "deny" | "allowSession" | "allowAlways";
 
 /** 权限请求已裁决（answered=true 为批准/拒绝，false 为取消/过期）。 */
 export interface PermissionResolved {
@@ -257,8 +253,9 @@ export interface PermissionConfigInfo {
 	enabled: boolean;
 }
 
-/** 会话权限模式：default = 按规则审批；fullAccess = 一切放行 + 高危调用写审计。按会话内存态，不落盘、不跨会话继承、重启归零。 */
-export type PermissionMode = "default" | "strict" | "fullAccess";
+/** 会话权限模式：default = 按规则审批；fullAccess = 一切放行 + 高危调用写审计。按会话内存态，不落盘、不跨会话继承、重启归零。
+ * 已删的「严格」档仍可作为 setMode 输入，按 default + 本会话关掉项目内编辑自动放行处理。 */
+export type PermissionMode = "default" | "fullAccess";
 
 /** 上下文管理模式（二态；缺省 evaporation。
  * 物理存储 = settings.json 单一决策 key contextEvaporation.enabled

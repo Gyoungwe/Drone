@@ -10,14 +10,12 @@ export type PermissionResponder = (req: PermissionRequest) => void;
 /** 权限请求附加元数据（内置权限门控扩展专用；其余扩展 confirm 不带） */
 export interface PermissionRequestMeta {
 	kind: PermissionRequestKind;
-	/** path 类越界时建议加入工作区的根目录（git 根候选） */
-	suggestDir?: string;
 	/**
-	 * 必须让用户当场看到并回答（bot 定义确认）：不走「总是允许 / 本次全放行」的捷径，
-	 * 也不被 allowRun 连带放行；没有可弹窗的界面时直接拒绝。
+	 * 必须让用户当场看到并回答（bot 定义确认）：不走任何「记住」捷径，也不被同标题的记忆连带放行；
+	 * 没有可弹窗的界面时直接拒绝。
 	 */
 	explicit?: boolean;
-	/** 「总是允许」只在本会话内放行这一条完整命令（标题即整条命令），不写进项目记忆（T674 固定清单；T677 待确认段对应多个键或切不开的链式命令）。 */
+	/** 最多记到本会话：「本项目总是」也只在本会话内放行这一条完整命令，不写进项目记忆（T674 固定清单；T677 待确认段对应多个键或切不开的链式命令）。 */
 	sessionOnly?: boolean;
 }
 
@@ -25,7 +23,8 @@ let nextId = 0;
 
 /**
  * 权限确认门控：将 pi 扩展的 uiContext.confirm 桥接为 permission_request 事件。
- * 会话内「总是允许」（同 title 自动通过）+ 项目级持久化（由 PiBackend 落 workspaces.json）。
+ * 三种记法：只这一次；本会话（同 title 自动通过，内存，dispose 即关会话时失效）；
+ * 本项目总是（会话内同本会话 + 由宿主落 workspaces.json，sessionOnly 时不落盘）。
  */
 export class PermissionGate {
 	private readonly pending = new Map<
@@ -33,9 +32,7 @@ export class PermissionGate {
 		{ resolve: (answer: boolean) => void; cleanup: () => void; message: string; meta?: PermissionRequestMeta }
 	>();
 	private readonly titles = new Map<string, string>();
-	private readonly alwaysAllowed = new Set<string>();
-	/** 本次 run 全放行（allowRun）：endRun（agent_end）归零 */
-	private runAllowed = false;
+	private readonly sessionAllowed = new Set<string>();
 
 	private sessionId = "";
 
@@ -51,7 +48,7 @@ export class PermissionGate {
 		this.sessionId = sessionId;
 	}
 
-	/** 实现 ExtensionUIContext.confirm 的语义；meta 由内置权限扩展携带（kind/suggestDir） */
+	/** 实现 ExtensionUIContext.confirm 的语义；meta 由内置权限扩展携带（kind/sessionOnly） */
 	confirm(
 		title: string,
 		message: string,
@@ -60,7 +57,7 @@ export class PermissionGate {
 	): Promise<boolean> {
 		if (signal?.aborted) return Promise.resolve(false);
 		if (meta?.explicit && this.canAsk && !this.canAsk()) return Promise.resolve(false);
-		if (!meta?.explicit && (this.runAllowed || this.alwaysAllowed.has(title))) {
+		if (!meta?.explicit && this.sessionAllowed.has(title)) {
 			return Promise.resolve(true);
 		}
 		const id = `perm-${this.sessionId}-${nextId++}`;
@@ -83,12 +80,12 @@ export class PermissionGate {
 				title,
 				message,
 				kind: meta?.kind ?? "other",
-				suggestDir: meta?.suggestDir,
+				...(meta?.sessionOnly ? { sessionOnly: true } : {}),
 			});
 		});
 	}
 
-	/** 未决请求信息（PiBackend 处理 allowDir/allowAlways 持久化用） */
+	/** 未决请求信息（宿主处理 allowAlways 持久化用） */
 	getRequest(requestId: string): { title: string; meta?: PermissionRequestMeta } | undefined {
 		if (!this.pending.has(requestId)) return undefined;
 		return { title: this.titles.get(requestId) ?? "", meta: this.pending.get(requestId)?.meta };
@@ -102,7 +99,7 @@ export class PermissionGate {
 			title: this.titles.get(id) ?? "",
 			message: entry.message,
 			kind: entry.meta?.kind ?? "other",
-			suggestDir: entry.meta?.suggestDir,
+			...(entry.meta?.sessionOnly ? { sessionOnly: true } : {}),
 		}));
 	}
 
@@ -111,42 +108,28 @@ export class PermissionGate {
 		return this.sessionId;
 	}
 
+	/** 回答一条请求；本会话/本项目总是会记住标题，并放行排队中的同标题请求（bot 定义确认不记）。 */
 	respond(requestId: string, answer: PermissionAnswer): void {
 		const entry = this.pending.get(requestId);
 		if (!entry) return;
 		const title = this.titles.get(requestId) ?? "";
 		this.pending.delete(requestId);
 		this.titles.delete(requestId);
-		if (answer === "allowAlways" && title) {
-			this.alwaysAllowed.add(title);
-		}
 		entry.cleanup();
 		entry.resolve(answer !== "deny");
-		if (answer === "allowRun") {
-			// 本次 run 内后续确认直接通过；已排队的请求一并放行（用户语义：这一趟别再问了）
-			this.runAllowed = true;
-			for (const [id, queued] of this.pending) {
-				if (queued.meta?.explicit) continue;
-				this.pending.delete(id);
-				this.titles.delete(id);
-				queued.cleanup();
-				queued.resolve(true);
-			}
+		if ((answer !== "allowSession" && answer !== "allowAlways") || !title || entry.meta?.explicit) return;
+		this.sessionAllowed.add(title);
+		for (const [id, queued] of this.pending) {
+			if (queued.meta?.explicit || this.titles.get(id) !== title) continue;
+			this.pending.delete(id);
+			this.titles.delete(id);
+			queued.cleanup();
+			queued.resolve(true);
 		}
-	}
-
-	/** 本次 run 是否处于全放行态 */
-	isRunAllowed(): boolean {
-		return this.runAllowed;
-	}
-
-	/** run 结束（agent_end）：allowRun 失效，下一条用户消息重新按规则审批 */
-	endRun(): void {
-		this.runAllowed = false;
 	}
 
 	dispose(): void {
-		this.runAllowed = false;
+		this.sessionAllowed.clear();
 		for (const { resolve, cleanup } of this.pending.values()) {
 			cleanup();
 			resolve(false);

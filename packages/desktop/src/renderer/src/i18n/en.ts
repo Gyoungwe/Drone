@@ -253,13 +253,11 @@ export const en: Messages = {
 	permission: {
 		deny: "Deny",
 		allowAlways: "Always allow (this project)",
-		allowOnce: "Allow once",
-		allowRun: "Allow all for this task",
-		allowRunHint:
-			"No more prompts for the rest of this run; expires automatically when the task finishes (before your next message) and writes no long-term rule",
-		allowDir: "Allow this directory",
-		allowDirHint:
-			"Add {dir} to this project's workspace: reads and writes inside it no longer prompt (persisted to workspaces.json)",
+		allowAlwaysHint: "The same kind of action no longer asks in this project (saved in workspaces.json)",
+		allowOnce: "Just this once",
+		allowSession: "Allow for this session",
+		allowSessionHint:
+			"The same kind of action no longer asks in this session; ends when the session closes and writes no long-term rule",
 		queued: "{count} more requests queued",
 		fromSubagent: "From subagent {agent}",
 		viewRun: "View this run",
