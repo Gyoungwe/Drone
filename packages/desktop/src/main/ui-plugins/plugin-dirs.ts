@@ -43,7 +43,7 @@ export function installedUiPackageRoot(): string {
 export function builtinPackageRoot(): string {
 	return app.isPackaged
 		? join(process.resourcesPath, "plugin-packages", "node_modules")
-		: join(__dirname, "../../plugin-packages/node_modules");
+		: join(import.meta.dirname, "../../plugin-packages/node_modules");
 }
 
 export function packageDiagnosticName(packageName: string): string {
@@ -119,7 +119,7 @@ export async function seedBuiltinPlugins(): Promise<void> {
 export function uiPluginsResourcesDir(): string {
 	return app.isPackaged
 		? join(process.resourcesPath, "ui-plugins")
-		: join(__dirname, "../../resources/ui-plugins");
+		: join(import.meta.dirname, "../../resources/ui-plugins");
 }
 
 /**

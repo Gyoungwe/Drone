@@ -7,6 +7,7 @@ import {
 	type PluginNetworkPolicy,
 } from "@drone/backend";
 import { type BrowserWindow, dialog, type MessageBoxOptions } from "electron";
+import { showMessageBoxSheet } from "./window-sheets";
 
 /** Install-time policy approval (`install-credential-network-policy`); the user approves policy shape, never secrets or endpoint values. */
 export interface PolicyApprovalRequest {
@@ -103,7 +104,7 @@ export async function requestPolicyApproval(
 		cancelId: 1,
 	};
 	const { response } = parent
-		? await dialog.showMessageBox(parent, options)
+		? await showMessageBoxSheet(parent, options)
 		: await dialog.showMessageBox(options);
 	return response === 0;
 }
