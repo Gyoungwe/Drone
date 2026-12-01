@@ -3,8 +3,13 @@ import { constants, type Stats } from "node:fs";
 import { lstat, mkdir, mkdtemp, open, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { gunzipSync } from "node:zlib";
 import { compareVersions } from "@drone/shared";
+import {
+	archiveManifests,
+	hostIncompatibility,
+	incompatibilityMessage,
+	type Refusal,
+} from "./release-compatibility";
 
 const CATALOG_URL = "https://api.github.com/repos/Gyoungwe/drone-plugins/releases";
 const RELEASE_HOSTS = new Set([
@@ -16,9 +21,13 @@ const RELEASE_HOSTS = new Set([
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const CATALOG_TTL_MS = 60_000;
 const CATALOG_LIMIT = 8 * 1024 * 1024;
+/** GitHub lists releases newest first, 30 per page; older pages past this bound are not read. */
+const CATALOG_PAGES = 10;
+const CATALOG_PAGE_PATH = /^\/(?:repos\/Gyoungwe\/drone-plugins|repositories\/\d+)\/releases$/u;
+/** At most this many stable releases, newest first, are downloaded to find one this host can run. */
+const COMPATIBLE_ATTEMPTS = 5;
 const CHECKSUM_LIMIT = 8 * 1024;
 const ARCHIVE_LIMIT = 64 * 1024 * 1024;
-const EXPANDED_LIMIT = 256 * 1024 * 1024;
 const STABLE_VERSION = /^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/u;
 
 type ReleaseResponse = Pick<Response, "ok"> &
@@ -31,7 +40,10 @@ type ReleaseOptions = { fetcher?: FirstPartyReleaseFetcher; timeoutMs?: number }
 type Asset = { url: URL; digest?: string };
 type ReleaseIdentity = { name: string; version: string; sha256: string };
 type Archive = ReleaseIdentity & { bytes: Buffer };
+/** Integrity-checked bytes and, when this Drone cannot run them, why. */
+type Verified = { bytes: Buffer; incompatibility: string | undefined };
 type Release = ReleaseIdentity & { slug: string; download(): Promise<Buffer> };
+type Candidate = { version: string; assets: unknown };
 export type FirstPartyReleaseResolver = (
 	name: string,
 	version?: string,
@@ -150,17 +162,54 @@ function releaseClient({ fetcher = fetch, timeoutMs = 6000 }: ReleaseOptions) {
 	};
 }
 
-async function readCatalog(response: ReleaseResponse): Promise<unknown[]> {
+type ReleaseRequest = ReturnType<typeof releaseClient>;
+
+/** The `rel="next"` page GitHub links to, which must stay on this repository's release index. */
+function nextCatalogPage(response: ReleaseResponse): URL | undefined {
+	const link = response.headers?.get("link") ?? "";
+	const next = link
+		.split(",")
+		.map((part) => /^\s*<([^>]+)>\s*;\s*rel="next"\s*$/u.exec(part)?.[1])
+		.find((url) => url !== undefined);
+	if (next === undefined) return undefined;
+	const url = releaseUrl(next);
+	if (url.hostname !== "api.github.com" || !CATALOG_PAGE_PATH.test(url.pathname))
+		throw integrityError("Invalid GitHub release index page");
+	return url;
+}
+
+type CatalogPage = { releases: unknown[]; next?: URL };
+
+async function readCatalog(response: ReleaseResponse): Promise<CatalogPage> {
 	const value: unknown = response.body
 		? JSON.parse((await readBytes(response, CATALOG_LIMIT)).toString("utf8"))
 		: await response.json?.();
 	if (!Array.isArray(value)) throw integrityError("Invalid GitHub release index");
-	return value;
+	return { releases: value, next: nextCatalogPage(response) };
 }
 
-function selectRelease(releases: unknown[], slug: string, expectedVersion?: string) {
+/** The release index; `truncated` when GitHub still linked a page past the page bound. */
+type Catalog = { releases: unknown[]; truncated: boolean };
+
+async function loadCatalog(request: ReleaseRequest): Promise<Catalog> {
+	const releases: unknown[] = [];
+	let page: URL | undefined = new URL(CATALOG_URL);
+	for (let count = 0; page && count < CATALOG_PAGES; count++) {
+		const result: CatalogPage = await request(page, "application/json", readCatalog);
+		releases.push(...result.releases);
+		page = result.next;
+	}
+	return { releases, truncated: page !== undefined };
+}
+
+/** Stable releases of one package, newest first; a requested version narrows them to that one. */
+function stableReleases(
+	{ releases, truncated }: Catalog,
+	slug: string,
+	expectedVersion?: string,
+): Candidate[] {
 	const prefix = `${slug}-v`;
-	let selected: { version: string; assets: unknown } | undefined;
+	const matches = new Map<string, Candidate>();
 	for (const value of releases) {
 		const entry = record(value);
 		if (entry?.draft !== false || entry.prerelease !== false || typeof entry.tag_name !== "string") continue;
@@ -172,11 +221,16 @@ function selectRelease(releases: unknown[], slug: string, expectedVersion?: stri
 		)
 			continue;
 		if (expectedVersion !== undefined && version !== expectedVersion) continue;
-		if (!selected || compareVersions(version, selected.version) > 0)
-			selected = { version, assets: entry.assets };
+		if (!matches.has(version)) matches.set(version, { version, assets: entry.assets });
 	}
-	if (!selected) throw releaseError("unavailable", "No matching stable first-party release is available");
-	return selected;
+	if (!matches.size)
+		throw releaseError(
+			"unavailable",
+			truncated
+				? `No matching stable first-party release is among the newest ${CATALOG_PAGES} pages of GitHub releases`
+				: "No matching stable first-party release is available",
+		);
+	return [...matches.values()].sort((left, right) => compareVersions(right.version, left.version));
 }
 
 function releaseAsset(assets: unknown, filename: string): Asset {
@@ -209,69 +263,55 @@ function checksumDigest(bytes: Buffer, filename: string, tarball: Asset, checksu
 	return digest;
 }
 
-function tarField(header: Buffer, start: number, end: number): string {
-	return header.toString("utf8", start, end).split("\0", 1)[0] ?? "";
-}
-
-function packageManifest(bytes: Buffer): unknown {
-	const tar = gunzipSync(bytes, { maxOutputLength: EXPANDED_LIMIT });
-	let manifest: unknown;
-	for (let offset = 0; offset + 512 <= tar.length; ) {
-		const header = tar.subarray(offset, offset + 512);
-		if (header.every((byte) => byte === 0)) break;
-		const checksum = header.reduce((sum, byte, index) => sum + (index < 148 || index >= 156 ? byte : 32), 0);
-		if (checksum !== Number.parseInt(tarField(header, 148, 156).trim(), 8))
-			throw integrityError("Invalid release archive header checksum");
-		const sizeField = tarField(header, 124, 136).trim();
-		if (!/^[0-7]+$/u.test(sizeField)) throw integrityError("Invalid release archive header");
-		const size = Number.parseInt(sizeField, 8);
-		const start = offset + 512;
-		const end = start + size;
-		if (end > tar.length) throw integrityError("Truncated release archive entry");
-		const name = tarField(header, 0, 100);
-		if (name === "package/package.json" && !tarField(header, 345, 500)) {
-			if (manifest !== undefined || (header[156] !== 0 && header[156] !== 48))
-				throw integrityError("Ambiguous release archive package manifest");
-			manifest = JSON.parse(tar.toString("utf8", start, end));
-		}
-		offset = start + Math.ceil(size / 512) * 512;
-	}
-	return manifest;
-}
-
-function verifyArchive(bytes: Buffer, release: ReleaseIdentity): Buffer {
+function verifyArchive(bytes: Buffer, release: ReleaseIdentity): Verified {
 	if (bytes.length > ARCHIVE_LIMIT || sha256(bytes) !== release.sha256)
 		throw integrityError("Release archive SHA-256 did not match");
-	let identity: Record<string, unknown> | undefined;
+	let manifests: ReturnType<typeof archiveManifests>;
 	try {
-		identity = record(packageManifest(bytes));
+		manifests = archiveManifests(bytes);
 	} catch {
 		throw integrityError("Release archive package manifest could not be read");
 	}
+	const identity = record(manifests.packageJson);
 	if (identity?.name !== release.name || identity.version !== release.version)
 		throw integrityError("Release archive package identity did not match");
-	return bytes;
+	return { bytes, incompatibility: hostIncompatibility(manifests) };
 }
 
 function createReleaseLookup(options: ReleaseOptions) {
 	const request = releaseClient(options);
 	const download = ({ url }: Asset, limit: number) =>
 		request(url, "application/octet-stream", (response) => readBytes(response, limit));
-	const index: { expiresAt: number; releases?: Promise<unknown[]> } = { expiresAt: 0 };
-	return async (name: string, expectedVersion?: string): Promise<Release> => {
-		const slug = name.split("/")[1];
-		if (!slug || !isFirstPartyPackageName(name))
-			throw releaseError("unavailable", "No first-party release source is offered for this package");
-		if (!index.releases || Date.now() >= index.expiresAt) {
-			index.expiresAt = Date.now() + CATALOG_TTL_MS;
-			index.releases = request(new URL(CATALOG_URL), "application/json", readCatalog);
-		}
-		const { version, assets } = selectRelease(await index.releases, slug, expectedVersion);
+	const index: { expiresAt: number; releases?: Promise<Catalog> } = { expiresAt: 0 };
+	const describe = async (name: string, slug: string, { version, assets }: Candidate): Promise<Release> => {
 		const filename = `gyoungwe-${slug}-${version}.tgz`;
 		const tarball = releaseAsset(assets, filename);
 		const checksum = releaseAsset(assets, "SHA256SUMS");
 		const sha256 = checksumDigest(await download(checksum, CHECKSUM_LIMIT), filename, tarball, checksum);
 		return { name, version, sha256, slug, download: () => download(tarball, ARCHIVE_LIMIT) };
+	};
+	/** The newest stable release this host can run; `obtain` returns its verified archive bytes. */
+	return async <Bytes extends Verified>(
+		name: string,
+		obtain: (release: Release) => Promise<Bytes>,
+		expectedVersion?: string,
+	): Promise<Release & Bytes> => {
+		const slug = name.split("/")[1];
+		if (!slug || !isFirstPartyPackageName(name))
+			throw releaseError("unavailable", "No first-party release source is offered for this package");
+		if (!index.releases || Date.now() >= index.expiresAt) {
+			index.expiresAt = Date.now() + CATALOG_TTL_MS;
+			index.releases = loadCatalog(request);
+		}
+		const candidates = stableReleases(await index.releases, slug, expectedVersion);
+		const refused: Refusal[] = [];
+		for (const candidate of candidates.slice(0, COMPATIBLE_ATTEMPTS)) {
+			const release = await describe(name, slug, candidate);
+			const archive = await obtain(release);
+			if (archive.incompatibility === undefined) return { ...release, ...archive };
+			refused.push({ version: release.version, reason: archive.incompatibility });
+		}
+		throw releaseError("unavailable", incompatibilityMessage(name, refused, expectedVersion !== undefined));
 	};
 }
 
@@ -279,7 +319,7 @@ function isPrivate(stat: Stats): boolean {
 	return process.platform === "win32" || ((stat.mode & 0o077) === 0 && stat.uid === process.getuid?.());
 }
 
-async function cachedArchive(path: string, release: ReleaseIdentity): Promise<Buffer | undefined> {
+async function cachedArchive(path: string, release: ReleaseIdentity): Promise<Verified | undefined> {
 	const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(
 		(error: NodeJS.ErrnoException) => {
 			if (error.code === "ENOENT") return undefined;
@@ -297,7 +337,7 @@ async function cachedArchive(path: string, release: ReleaseIdentity): Promise<Bu
 	}
 }
 
-async function stageArchive(directory: string, path: string, release: Release): Promise<Buffer> {
+async function stageArchive(directory: string, path: string, release: Release): Promise<Verified> {
 	const bytes = await release.download();
 	const staging = await mkdtemp(join(directory, ".stage-"));
 	const temporary = join(staging, "archive.tgz");
@@ -305,19 +345,31 @@ async function stageArchive(directory: string, path: string, release: Release): 
 		await writeFile(temporary, bytes, { flag: "wx", mode: 0o600 });
 		const verified = await cachedArchive(temporary, release);
 		if (!verified) throw integrityError("Staged release archive could not be verified");
-		await rename(temporary, path);
+		// A release this Drone refuses is not kept: its staged copy goes with the staging directory.
+		if (verified.incompatibility === undefined) await rename(temporary, path);
 		return verified;
 	} finally {
 		await rm(staging, { recursive: true, force: true });
 	}
 }
 
+async function releaseCache(agentDir: string): Promise<string> {
+	await mkdir(agentDir, { recursive: true, mode: 0o700 });
+	const directory = join(await realpath(agentDir), "release-cache");
+	await mkdir(directory, { recursive: true, mode: 0o700 });
+	const stat = await lstat(directory);
+	if (!stat.isDirectory() || !isPrivate(stat))
+		throw integrityError("Release cache is not a private directory");
+	return directory;
+}
+
 export function createFirstPartyReleaseDiscovery(options: ReleaseOptions = {}) {
 	const lookup = createReleaseLookup(options);
 	return async (name: string): Promise<Archive> => {
-		const release = await lookup(name);
-		const { version, sha256 } = release;
-		return { name, version, sha256, bytes: verifyArchive(await release.download(), release) };
+		const { version, sha256, bytes } = await lookup(name, async (release) =>
+			verifyArchive(await release.download(), release),
+		);
+		return { name, version, sha256, bytes };
 	};
 }
 
@@ -326,18 +378,15 @@ export function createFirstPartyReleaseResolver(
 	options: ReleaseOptions = {},
 ): FirstPartyReleaseResolver {
 	const lookup = createReleaseLookup(options);
-	return async (name, expectedVersion) => {
-		const release = await lookup(name, expectedVersion);
-		await mkdir(agentDir, { recursive: true, mode: 0o700 });
-		const directory = join(await realpath(agentDir), "release-cache");
-		await mkdir(directory, { recursive: true, mode: 0o700 });
-		const stat = await lstat(directory);
-		if (!stat.isDirectory() || !isPrivate(stat))
-			throw integrityError("Release cache is not a private directory");
-		const { slug, version, sha256 } = release;
-		const tarballPath = join(directory, `${slug}-${version}-${sha256}.tgz`);
-		const bytes =
+	const obtain = async (release: Release) => {
+		const directory = await releaseCache(agentDir);
+		const tarballPath = join(directory, `${release.slug}-${release.version}-${release.sha256}.tgz`);
+		const verified =
 			(await cachedArchive(tarballPath, release)) ?? (await stageArchive(directory, tarballPath, release));
+		return { ...verified, tarballPath };
+	};
+	return async (name, expectedVersion) => {
+		const { version, sha256, bytes, tarballPath } = await lookup(name, obtain, expectedVersion);
 		return {
 			name,
 			version,

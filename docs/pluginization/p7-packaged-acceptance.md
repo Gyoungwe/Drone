@@ -88,3 +88,12 @@ A1b：目录面板经负责人许可用前台接管处理（前往文件夹 → 
 - `pi-research` 未重发，A3b 的 0.4.1 ↔ 0.4.0 不变。
 - 脚本运行时从 `--releases` 目录读取 tarball 并现算 SHA-256，没有写死哈希；下次验收前须先按上表核对放入的资产。
 - **尚未**在主干构建的安装包上用新版本重跑本验收，上表新版本没有任何 PASS 证据。
+
+## 不再钉插件版本（T681，2026-12-01，未重跑）
+
+宿主装 `@gyoungwe/*` 时按版本从高到低取本宿主能运行的第一个正式版（包内 `dependencies["@gyoungwe/plugin-api"]` 的 Release 地址版本须与宿主同主版本、次版本不高于宿主，读不出按不兼容；再看 `drone.pluginApi`、`pi.minHostVersion`、`hosts`；最多下载校验 5 个候选，被拒的不进 release-cache），Release 列表跟随 GitHub 分页（最多 10 页，超出时报错写明）。依赖 plugin-api 2.x 的旧版（如 pi-research 0.4.x）在 3.x 宿主上会被拒，`--rollback-to` 须选依赖同主版本的旧版。脚本相应改为：
+
+- 随包预设：先让 Candidate 在隔离目录里装 `@gyoungwe/research-suite`，用宿主校验过的 release-cache 包作预设；`--releases` 选项删除。
+- A1b、A3b 与预设的每次安装都在报告 `installed[]` 里记下实际版本、release-cache 包路径和现算 SHA-256；`presetApp`/`previous` 带 `preset` 版本与哈希。
+- A3b 回滚目标改为显式 `--rollback-to=<较旧的 pi-research 正式版>`；不给时该步记 BLOCKED，步骤名按回执里的实际版本生成。
+- 上一节的版本表只是 T654 的历史记录；**尚未**用新脚本在安装包上重跑，没有 PASS 证据。
