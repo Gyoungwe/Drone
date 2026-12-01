@@ -18,6 +18,8 @@ export type ChildRiskReview = (
 export interface ChildGateDeps extends BotRunDeps {
 	/** Same review as the main session's gate; absent means the child gate behaves as before. */
 	reviewChildRisk?: ChildRiskReview;
+	/** The parent session's mode: full access switches the fixed irreversible-command list off for its children. */
+	parentMode?: (parentSessionId: string) => PermissionMode;
 }
 
 /**
@@ -34,7 +36,10 @@ export function createChildRiskReview(
 			: review(toolName, input);
 }
 
-/** Permission gate for a child session: the parent's rules plus the shared risk review. */
+/**
+ * Permission gate for a child session: the parent's rules plus the shared risk review. The fixed
+ * irreversible list follows the parent's mode; a child without a parent (background work) is default.
+ */
 export function makeChildPermissionGate(
 	deps: ChildGateDeps,
 	agentDir: string,
@@ -46,6 +51,8 @@ export function makeChildPermissionGate(
 		projectRoot: child.cwd,
 		confirm,
 		...childGateRoots(deps.bots),
+		irreversibleMode: () =>
+			child.parentSessionId && deps.parentMode ? deps.parentMode(child.parentSessionId) : "default",
 		...(review ? { reviewRisk: (toolName, input) => review(child.parentSessionId, toolName, input) } : {}),
 	});
 }

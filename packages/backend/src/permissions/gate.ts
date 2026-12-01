@@ -17,6 +17,8 @@ export interface PermissionRequestMeta {
 	 * 也不被 allowRun 连带放行；没有可弹窗的界面时直接拒绝。
 	 */
 	explicit?: boolean;
+	/** 「总是允许」只在本会话内放行这一条完整命令（标题即整条命令），不写进项目记忆（T674 固定清单）。 */
+	sessionOnly?: boolean;
 }
 
 let nextId = 0;

@@ -2,6 +2,7 @@ import {
 	type DroneRuntime,
 	type HarnessUnit,
 	type McpStatus,
+	type PermissionMode,
 	resolveHarnessUnits,
 	type SessionEvent,
 } from "@drone/shared";
@@ -121,6 +122,8 @@ export interface SessionExtensionDependencies {
 	reviewToolRisk?: ToolRiskReview;
 	/** The same review for subagent children, judged against the parent session's mode. */
 	reviewChildRisk?: ChildRiskReview;
+	/** The parent session's mode for its children's fixed irreversible-command list (child-gate.ts). */
+	parentMode?: (parentSessionId: string) => PermissionMode;
 	/** Decision-model delegation suggestion put into the main session's context (decisions/bot-dispatch.ts). */
 	suggestDispatch?: DispatchSuggest;
 }
@@ -196,6 +199,7 @@ export function buildSessionCustomTools(
 				onEvent: deps.onEvent,
 				registerLiveChild: deps.registerLiveChild,
 				reviewChildRisk: deps.reviewChildRisk,
+				parentMode: deps.parentMode,
 			}),
 		);
 	}

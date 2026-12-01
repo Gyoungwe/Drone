@@ -1,15 +1,15 @@
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { confidentAnswers } from "./decision-fake-server";
 import { BRIEF, botModeHost, call, say } from "./fixtures/bot-mode-host.mjs";
 
 // T673 scenario 7 (rule 7: ask "can this be undone?"). The main session runs `rm -rf` on one folder and
-// the analysis bot's child session runs `rm -rf` on another. With the decision feature on (a local fake
-// service that says "deletes files"), both are tightened to a question for the user (who says no, so both
-// folders survive). With the feature saved but switched off, the outcome is the same as with no decision
-// service configured at all. In full-access mode the decision service gets zero requests.
+// the analysis bot's child session runs `rm -rf` on another. Since T674 the fixed irreversible list asks
+// for both in default mode before any decision review (the user says no, so both folders survive) — with
+// the decision feature on, saved but switched off, or not configured at all. In full-access mode nothing
+// is asked and the decision service gets zero requests.
 
 const hosts = [];
 afterEach(async () => {
@@ -36,6 +36,7 @@ async function run(options) {
 	const asked = host.approvals.map((request) => ({
 		child: request.title.startsWith("[analysis]"),
 		decision: /Decision model/u.test(request.message ?? ""),
+		plain: (request.message ?? "").startsWith("这条命令会删除整个目录，删除后无法恢复。"),
 	}));
 	return {
 		host,
@@ -46,14 +47,16 @@ async function run(options) {
 	};
 }
 
-it("feature on: rm -rf is tightened to a question in the main session and in the child session", async () => {
+const ASKED_BOTH = [
+	{ child: false, decision: false, plain: true },
+	{ child: true, decision: false, plain: true },
+];
+
+it("feature on: the fixed list asks for rm -rf in the main and the child session before any review", async () => {
 	const on = await run({ decision: deletes, mode: "default" });
 	const bashRequests = on.requests.filter((request) => request.body.state.toolName === "bash");
-	expect(bashRequests.map((request) => request.body.state.command)).toEqual([
-		"rm -rf scratch-main",
-		"rm -rf scratch-child",
-	]);
-	expect(on.asked.filter((a) => a.decision).map((a) => a.child)).toEqual([false, true]);
+	expect(bashRequests).toEqual([]);
+	expect(on.asked).toEqual(ASKED_BOTH);
 	expect(on.mainGone).toBe(false);
 	expect(on.childGone).toBe(false);
 	console.info(
@@ -61,13 +64,14 @@ it("feature on: rm -rf is tightened to a question in the main session and in the
 	);
 });
 
-it("feature off behaves exactly like no decision point at all", async () => {
+it("feature off behaves exactly like no decision point at all: both ask", async () => {
 	const off = await run({ decision: deletes, decisionEnabled: false, mode: "default" });
 	const none = await run({ mode: "default" });
 	expect(off.requests).toHaveLength(0);
-	expect(off.asked).toEqual(none.asked);
-	expect(off.asked.some((a) => a.decision)).toBe(false);
-	expect([off.mainGone, off.childGone]).toEqual([none.mainGone, none.childGone]);
+	expect(off.asked).toEqual(ASKED_BOTH);
+	expect(none.asked).toEqual(ASKED_BOTH);
+	expect([off.mainGone, off.childGone]).toEqual([false, false]);
+	expect([none.mainGone, none.childGone]).toEqual([false, false]);
 	console.info(
 		`[T673 rule 7] off/none: asked=${JSON.stringify(off.asked)} gone=${off.mainGone},${off.childGone}`,
 	);
@@ -78,4 +82,13 @@ it("full access: zero requests to the decision service", async () => {
 	expect(full.requests).toHaveLength(0);
 	expect(full.asked).toEqual([]);
 	expect([full.mainGone, full.childGone]).toEqual([true, true]);
+});
+
+it("always allow on a fixed-list question runs that command but is not remembered for the project", async () => {
+	const always = await run({ answer: () => "allowAlways", mode: "default" });
+	expect(always.asked.map((a) => a.plain)).toEqual([true, true]);
+	expect([always.mainGone, always.childGone]).toEqual([true, true]);
+	const workspaces = join(always.host.agentDir, "workspaces.json");
+	const remembered = existsSync(workspaces) ? await readFile(workspaces, "utf8") : "";
+	expect(remembered).not.toContain("rm -rf");
 });
