@@ -95,13 +95,21 @@ describe("signing status and reset", () => {
 				keyProtector: () => keychain,
 				keyDir: () => keyDir,
 			});
+		/** T685: the status query never probes the keychain; it reports what the first signature found. */
+		const afterFirstUse = async (bots: BotRuntime) => {
+			await bots.handoffStore().signingAvailable();
+			return service(bots).signingStatus();
+		};
 		expect(await service(signed.bots).signingStatus()).toEqual({ state: "ok" });
 		expect(await service(runtime(undefined)).signingStatus()).toEqual({ state: "keychain-unavailable" });
 		expect(await service(runtime(testKeychain({ available: false }))).signingStatus()).toEqual({
+			state: "unknown",
+		});
+		expect(await afterFirstUse(runtime(testKeychain({ available: false })))).toEqual({
 			state: "keychain-unavailable",
 		});
 		// Another keychain cannot open this key file (a replaced keychain entry, or a damaged file).
-		expect(await service(runtime(testKeychain())).signingStatus()).toEqual({ state: "key-unreadable" });
+		expect(await afterFirstUse(runtime(testKeychain()))).toEqual({ state: "key-unreadable" });
 	});
 
 	it("reset makes a new key: the bots come back and every older record becomes unverifiable", async () => {
@@ -118,6 +126,7 @@ describe("signing status and reset", () => {
 			keyDir: () => join(signed.root, "user-data"),
 		});
 		const bot = service(bots);
+		expect(await bots.handoffStore().signingAvailable()).toBe(false);
 		expect(await bot.signingStatus()).toEqual({ state: "key-unreadable" });
 		expect((await bots.catalog(signed.cwd, false)).find((e) => e.bot.id === "analysis")?.bot.state).toBe(
 			"draft",

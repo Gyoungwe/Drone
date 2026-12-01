@@ -65,8 +65,8 @@ it("offers sign and verify only: no method or field hands out the key", async ()
 	const methods = Object.getOwnPropertyNames(HostSigningKey.prototype).filter(
 		(name) => name !== "constructor",
 	);
-	// T671 adds status() and reset(): both return only the state word, never the key.
-	expect(methods.sort()).toEqual(["available", "reset", "sign", "status", "verify"]);
+	// T671 adds status() and reset(), T685 known(): all return only the state word, never the key.
+	expect(methods.sort()).toEqual(["available", "known", "reset", "sign", "status", "verify"]);
 	expect(Object.keys(key)).toEqual([]);
 	expect(JSON.stringify(key)).toBe("{}");
 	expect(await key.status()).toBe("ok");

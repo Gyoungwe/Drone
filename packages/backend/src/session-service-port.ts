@@ -45,6 +45,7 @@ export interface SessionServicePort extends Omit<SessionsApi, "replySubagentSupe
 		signal: AbortSignal,
 	): ReturnType<import("./services/session-api").SessionServiceApi["getPluginHostEvents"]>;
 	getTaskGrants(): import("./plugins/task-grants").TaskGrantStore;
+	getEventAllowances(): import("./plugins/native-event-allowances").NativeEventAllowances;
 	getPluginWorkspaceCapabilities: import("./services/session-api").SessionServiceApi["getPluginWorkspaceCapabilities"];
 	getStorageRegistry(): StorageRegistry;
 	getEventRates(): Map<string, { window60s: number[]; lastEventAt: number }>;

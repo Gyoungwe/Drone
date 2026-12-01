@@ -144,8 +144,9 @@ export class BotService implements BotServicePort {
 		return this.summary(after);
 	}
 
+	/** 只报已知结果，不为查询去碰钥匙串（打开 Bot 页、设置页时调用）；没用过签名时是 unknown。 */
 	async signingStatus(): Promise<SigningStatus> {
-		return { state: await this.bots.signingKey.status() };
+		return { state: this.bots.signingKey.known() };
 	}
 
 	async resetSigningKey(): Promise<SigningStatus> {

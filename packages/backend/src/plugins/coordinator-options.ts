@@ -1,6 +1,7 @@
 import type { AskQuestionRoute } from "../session/ask-gate";
 import type { PluginRuntimeOwner } from "./coordinator";
 import type { SelectedNativeSource } from "./native-delivery";
+import type { NativeEventAllowances, PluginApprovalAnswer } from "./native-event-allowances";
 import type { P5ApprovalReview } from "./p5-approval-review";
 import type { P5OwnerAttachmentPort } from "./p5-owner-attachments";
 import type { HostNativeRuntimeFactory } from "./p5-owner-facade";
@@ -38,10 +39,12 @@ export interface PluginRuntimeBridgeOptions {
 		detail?: string,
 		signal?: AbortSignal,
 		review?: P5ApprovalReview,
-	): Promise<boolean>;
+	): Promise<PluginApprovalAnswer>;
 	getSessionContext(sessionId: string): PluginSessionCallerContext | undefined;
 	/** Composition-owned scope, journal and authorization for native fact delivery. */
 	factOwners?: P5OwnerAttachmentPort;
 	/** Host task grants; a current grant for this plugin source covers its ordinary writes. */
 	taskGrants?: TaskGrantStore;
+	/** In-memory "allow for this session" answers to native event prompts (T685). */
+	eventAllowances?: NativeEventAllowances;
 }

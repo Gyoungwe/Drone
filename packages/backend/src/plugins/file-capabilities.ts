@@ -37,6 +37,7 @@ import {
 	sameFile,
 	version,
 } from "./plugin-root-checks";
+import { findGrantedRoot } from "./plugin-root-lookup";
 import { createPluginWriterAuthorityView, type PluginWriterAuthorityView } from "./plugin-writer-authority";
 import type { PluginCapabilityHandler } from "./runtime-capabilities";
 import { MAX_FILE_BINARY_BASE64, MAX_FILE_BINARY_BYTES, readStableFileBytes } from "./stable-file-bytes";
@@ -195,9 +196,8 @@ export class PluginFileCapabilities {
 
 	/** Resolve an existing approval; a path from plugin state never creates a new grant. */
 	async resolveRoot(input: { path: string; kind: Root["kind"] }, call: PluginFileCall) {
-		const root = [...this.roots.values()].find(
-			(root) => root.path === input.path && root.kind === input.kind,
-		);
+		// Both sides compare realpaths (macOS /tmp is /private/tmp); a grant is still never widened.
+		const root = await findGrantedRoot(this.roots.values(), input);
 		if (!root) throw new Error("Plugin root path was not granted");
 		this.grant({ root: root.handle, path: "" }, call, root.kind);
 		await this.checkRoot(root);

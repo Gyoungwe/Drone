@@ -126,6 +126,7 @@ function buildRuntime() {
 		getPluginSessionCapabilities: () => ({}),
 		getPluginSourceCapabilities: () => ({}),
 		getTaskGrants: () => ({ bindSourceValidator: vi.fn() }),
+		getEventAllowances: () => undefined,
 		getPluginWorkspaceCapabilities: () => ({}),
 		getStorageRegistry: () => new StorageRegistry(),
 	};

@@ -21,10 +21,12 @@ import {
 	type PluginRuntimeCapabilitiesProvider,
 } from "./runtime-capabilities";
 import { createRuntimeFactoryContext } from "./runtime-factory-context";
-import type {
-	PluginRuntimeActivation,
-	PluginRuntimeInvocation,
-	PluginRuntimePolicy,
+import {
+	overrideInvocationMeta,
+	type PluginRuntimeActivation,
+	type PluginRuntimeInvocation,
+	type PluginRuntimePolicy,
+	resolvePluginOperation,
 } from "./runtime-invocation";
 
 export type { ManagedNativeSession } from "./native-session-facade";
@@ -65,7 +67,7 @@ interface Activation extends PluginRuntimeActivation {
 }
 
 export type RegistryOperation = PluginRuntimeOperation &
-	Pick<PluginRuntimeInvocation, "approval" | "approvalDetail">;
+	Pick<PluginRuntimeInvocation, "approval" | "approvalDetail" | "nativeEvent">;
 
 /** UI approval can outlive its caller; cancellation revokes authority without waiting for the dialog. */
 async function authorize(approval: () => Promise<boolean>, signal: AbortSignal): Promise<boolean> {
@@ -480,8 +482,7 @@ export class PluginRuntimeRegistry {
 	): Promise<unknown> {
 		signal.throwIfAborted();
 		const runtime = await activation.ready;
-		const operation =
-			operationOverride ?? (Object.hasOwn(runtime.operations, name) ? runtime.operations[name] : undefined);
+		const operation = operationOverride ?? resolvePluginOperation(runtime.operations, name);
 		if (!operation) throw new Error(`Plugin operation is not registered: ${name}`);
 		if (effectCeiling === "read" && operation.effect !== "read")
 			throw new Error(`Read-only provider call cannot invoke write export: ${name}`);
@@ -494,8 +495,7 @@ export class PluginRuntimeRegistry {
 			operation: name,
 			effect: operation.effect,
 			input,
-			...(operationOverride?.approvalDetail ? { approvalDetail: operationOverride.approvalDetail } : {}),
-			...(operationOverride?.approval ? { approval: operationOverride.approval } : {}),
+			...overrideInvocationMeta(operationOverride),
 		};
 		if (!(await authorize(() => this.policy.authorizeInvocation(request, signal), signal))) {
 			throw new Error(`Plugin operation denied: ${name}`);

@@ -30,7 +30,9 @@ describe("without a usable keychain", () => {
 	])("treats analysis and review as drafts with the keychain reason (%s)", async (_label, keychain) => {
 		const host = await gateHost({ keychain });
 		cleanups.push(host.cleanup);
-		const listed = host.agents.map((agent) => agent.name);
+		// T685: a present keychain is only probed at the first signature, so the roster learns of it then.
+		expect(await host.bots.handoffStore().signingAvailable()).toBe(false);
+		const listed = (await host.bots.discover(host.cwd, { projectTrusted: false })).map((agent) => agent.name);
 		expect(listed).not.toContain("analysis");
 		expect(listed).not.toContain("review");
 		// Other bots behave as before: scout and a user's own bot are still listed.

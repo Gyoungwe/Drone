@@ -27,6 +27,8 @@ export interface HostSigningKeyOptions {
 	/** 没有注入（纯 Node 宿主、测试）= 没有系统钥匙串，签名不可用。 */
 	protector: () => KeyProtector | undefined;
 	platform?: NodeJS.Platform;
+	/** 每次读取或生成密钥之后（不论结果，含重置）调用；宿主借它补做启动时推迟的交接修补。不得抛错。 */
+	onLoaded?: () => void;
 }
 
 /**
@@ -43,6 +45,7 @@ export class HostSigningKey {
 	readonly #options: HostSigningKeyOptions;
 	#loading: Promise<Loaded> | undefined;
 	#key: Buffer | undefined;
+	#state: SigningKeyState | undefined;
 	#resetting: Promise<SigningKeyState> | undefined;
 
 	constructor(options: HostSigningKeyOptions) {
@@ -54,13 +57,31 @@ export class HostSigningKey {
 		return (await this.status()) === "ok";
 	}
 
-	/** 可用，或不可用的原因：没有可用的系统钥匙串 / 钥匙串可用但密钥文件解不开。 */
+	/**
+	 * 可用，或不可用的原因：没有可用的系统钥匙串 / 钥匙串可用但密钥文件解不开。第一次调用才碰钥匙串
+	 * （可能弹系统授权框）；结果在本进程里记住，被拒一次不再重弹，直到用户在界面上重置。
+	 */
 	async status(): Promise<SigningKeyState> {
-		this.#loading ??= loadKey(this.#options).then((loaded) => {
+		this.#loading ??= this.#load();
+		return (await this.#loading).state;
+	}
+
+	/**
+	 * 不碰钥匙串的状态：已经读取过就是那次的结果；没有注入钥匙串时直接是 keychain-unavailable；
+	 * 否则 unknown（启动、列出 bot、打开名册都只用它，不为它去探测钥匙串）。
+	 */
+	known(): SigningKeyState | "unknown" {
+		if (this.#state) return this.#state;
+		return this.#options.protector() ? "unknown" : "keychain-unavailable";
+	}
+
+	#load(): Promise<Loaded> {
+		return loadKey(this.#options).then((loaded) => {
 			this.#key = loaded.key;
+			this.#state = loaded.state;
+			this.#options.onLoaded?.();
 			return loaded;
 		});
-		return (await this.#loading).state;
 	}
 
 	/**
@@ -85,10 +106,8 @@ export class HostSigningKey {
 		const file = this.#options.file();
 		await rm(file, { force: true });
 		this.#key = undefined;
-		this.#loading = loadKey(this.#options).then((loaded) => {
-			this.#key = loaded.key;
-			return loaded;
-		});
+		this.#state = undefined;
+		this.#loading = this.#load();
 		log.info("host signing key reset by the user");
 		return (await this.#loading).state;
 	}

@@ -16,6 +16,7 @@ import type { ExecutionIdentity } from "@gyoungwe/plugin-api/node/execution";
 import { app, BrowserWindow, dialog, webContents } from "electron";
 import { createDesktopResourceCapabilities } from "./desktop-resource-capabilities";
 import type { UiPluginManager } from "./manager";
+import { askNativeEvent, promptedNativeEvent } from "./native-event-prompt";
 import { composeP5Capabilities } from "./p5-capability-composition";
 import { createDesktopP5Composition } from "./p5-host-composition";
 import { buildP5ApprovalReviewContent } from "./p5-review-content";
@@ -39,6 +40,7 @@ export function createDesktopRuntime(
 		| "getPluginSourceCapabilities"
 		| "getPluginHostEvents"
 		| "getTaskGrants"
+		| "getEventAllowances"
 		| "getPluginWorkspaceCapabilities"
 	>,
 	questionTransport: NonNullable<DesktopRuntimeBridgeOptions["questionTransport"]>,
@@ -62,6 +64,7 @@ export function createDesktopRuntime(
 		classifySelectedPath: (path) => manager.classifyNativeSelection(path),
 		getSessionContext: (sessionId) => sessions.getPluginCallerContext(sessionId),
 		taskGrants: sessions.getTaskGrants(),
+		eventAllowances: sessions.getEventAllowances(),
 		factOwners: p5Composition.factOwners,
 		questionTransport,
 		enabled: (name) => manager.isEnabled(name) || manager.isNativeSourceAvailable(name),
@@ -257,12 +260,15 @@ export async function approveDesktopRuntime(
 	approvalDetail?: string,
 	signal?: AbortSignal,
 	review?: P5ApprovalReview,
-): Promise<boolean> {
+): Promise<boolean | "session"> {
 	const contents = webContents.fromId(owner.id);
 	if (!contents || contents.isDestroyed()) return false;
 	const window = BrowserWindow.fromWebContents(contents);
 	if (!window) return false;
 	const content = review === undefined ? undefined : buildP5ApprovalReviewContent(review, hostText);
+	const event = content ? undefined : promptedNativeEvent(operation);
+	if (event)
+		return askNativeEvent({ window, contents, pluginId: source.pluginId, event, approvalDetail, signal });
 	const response = await dialog.showMessageBox(window, {
 		type: "question",
 		signal,

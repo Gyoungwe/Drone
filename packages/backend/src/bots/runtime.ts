@@ -54,11 +54,14 @@ export class BotRuntime {
 	private readonly handoffStores = new Map<string, HandoffStore>();
 	/** 宿主签名密钥（交接记录签名；以后「跨启动记住确认」复用同一把）。 */
 	readonly signingKey: HostSigningKey;
+	/** 启动时推迟的交接修补（补写宿主代记要签名，等第一次真正用到密钥再做）。 */
+	private repairPending = false;
 
 	constructor(private readonly options: BotRuntimeOptions = {}) {
 		this.signingKey = new HostSigningKey({
 			file: () => join(options.keyDir?.() ?? this.agentDir(), HOST_SIGNING_KEY_FILE),
 			protector: () => options.keyProtector?.(),
+			onLoaded: () => this.repairDeferred(),
 		});
 		this.handoffs = new HandoffRecorder(
 			() => this.handoffStore(),
@@ -151,8 +154,14 @@ export class BotRuntime {
 			agentDir: options.agentDir ?? this.agentDir(),
 			bundled: options.bundled ?? this.bundled(),
 			isConfirmed: (path, digest) => this.confirmations.has(path, digest),
-			keychainUnavailable: !(await this.signingKey.available()),
+			keychainUnavailable: this.keychainKnownUnavailable(),
 		});
+
+	/** 只用已知结果（不探测钥匙串）：还没用过签名时当作可用，交付闸门在第一次签名时再把关。 */
+	private keychainKnownUnavailable(): boolean {
+		const state = this.signingKey.known();
+		return state !== "ok" && state !== "unknown";
+	}
 
 	async catalog(cwd: string | undefined, includeProject: boolean): Promise<BotEntry[]> {
 		return loadBotCatalog({
@@ -161,7 +170,7 @@ export class BotRuntime {
 			bundled: this.bundled(),
 			isConfirmed: (path, digest) => this.confirmations.has(path, digest),
 			includeProject,
-			keychainUnavailable: !(await this.signingKey.available()),
+			keychainUnavailable: this.keychainKnownUnavailable(),
 		});
 	}
 
@@ -186,12 +195,22 @@ export class BotRuntime {
 
 	/**
 	 * 启动时把上次进程留下的 running 记录标成 interrupted（不删），再给已中断 / 失败而交接没有回报的
-	 * 补写宿主的「卡住了」。返回标成 interrupted 的条数。
+	 * 补写宿主的「卡住了」。补写要读、签交接记录：密钥还没读过时推迟到第一次真正用到签名之后，
+	 * 启动不碰钥匙串。返回标成 interrupted 的条数。
 	 */
 	async recoverInterruptedRuns(): Promise<number> {
 		const marked = await this.index().markInterrupted();
-		await this.handoffs.repair();
+		if (this.signingKey.known() === "unknown") this.repairPending = true;
+		else await this.handoffs.repair();
 		return marked;
+	}
+
+	private repairDeferred(): void {
+		if (!this.repairPending) return;
+		this.repairPending = false;
+		void this.handoffs.repair().catch((error: unknown) => {
+			log.warn("deferred handoff repair failed", { error: String(error) });
+		});
 	}
 
 	/**

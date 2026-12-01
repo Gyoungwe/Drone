@@ -6,6 +6,7 @@ import type { PluginNativeSessionFacts, PluginProviderInvocationInput } from "@g
 import { type PluginDisposalFailure, settleClose } from "./coordinator-close";
 import { type Binding, beginNativeBootstrap, type Runtime } from "./coordinator-native";
 import type { PluginRuntimeBridgeOptions } from "./coordinator-options";
+import { approveInvocation } from "./invocation-approval";
 import type { NativeSessionDelivery } from "./native-delivery";
 import { type PluginRuntimeSource, sameSource } from "./plugin-source";
 import { type PluginRuntimeCaller, PluginRuntimeRegistry } from "./runtime";
@@ -354,28 +355,16 @@ export class PluginRuntimeBridge {
 					if (!permitted()) return false;
 					// Own bookkeeping (session records, granted private state) never prompts.
 					if (request.effect === "read" || request.approval === "own") return true;
-					if (request.approval === "allowance" && selected.session) {
-						const allowance = (request.input as { allowance?: unknown } | undefined)?.allowance;
-						if (
-							typeof allowance === "string" &&
-							this.options.taskGrants?.consumeAllowance(selected.session.identity, source, allowance)
-						)
-							return permitted();
-					}
-					if (request.approval !== "always" && selected.session) {
-						const grant = this.options.taskGrants?.current(selected.session.identity);
-						if (grant && sameSource(grant.source, source) && sameSource(source, this.options.source(name)))
-							return permitted();
-					}
-					const approved = await this.options.approve(
-						selected.owner.approvalOwner ?? selected.owner,
+					return approveInvocation({
+						options: this.options,
+						current: this.options.source(name),
 						source,
-						request.operation,
-						request.approvalDetail,
+						owner: selected.owner.approvalOwner ?? selected.owner,
+						session: selected.session,
+						request,
 						signal,
-						request.approvalReview,
-					);
-					return approved && permitted();
+						permitted,
+					});
 				},
 			},
 			this.applicationId,
@@ -566,6 +555,7 @@ export class PluginRuntimeBridge {
 		} finally {
 			this.transitionScope = undefined;
 			this.transition = undefined;
+			this.options.eventAllowances?.clearUnavailable((source) => this.sourceCurrent(source));
 		}
 	}
 
@@ -666,6 +656,7 @@ export class PluginRuntimeBridge {
 			runtime.stopping ??= runtime.registry.deactivate(runtime.source.pluginId).then(() => {
 				this.runtimes.delete(runtime.source.pluginId);
 			});
+			this.options.eventAllowances?.clearPlugin(runtime.source.pluginId);
 		}
 		let failed = false;
 		const promise = (async () => {
