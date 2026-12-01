@@ -167,6 +167,8 @@ function adaptNativeProjection({ native, call, resolveProjectionCaller }: Native
 					inputSchema: {},
 					resultSchema: {},
 					effect: projection?.finalizeEffect ?? "write",
+					// Finalizing never prompts by itself; the capabilities it calls keep their own approval.
+					approval: "own",
 					execute: async (_input, call) => finalizer(event, call),
 				})
 		: undefined;
@@ -281,7 +283,9 @@ function adaptNativeExtension(
 					inputSchema: {},
 					resultSchema: {},
 					effect: native.eventEffects?.[name] ?? (name === "session_start" ? "read" : "write"),
-					nativeEvent: name,
+					// A hook event is not an action: it never prompts. Writes, model spend and external sends
+					// it makes go through capabilities, which keep their own approval.
+					approval: "own",
 					execute: async (_input, call) =>
 						handler(
 							event,

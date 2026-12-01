@@ -67,7 +67,7 @@ interface Activation extends PluginRuntimeActivation {
 }
 
 export type RegistryOperation = PluginRuntimeOperation &
-	Pick<PluginRuntimeInvocation, "approval" | "approvalDetail" | "nativeEvent">;
+	Pick<PluginRuntimeInvocation, "approval" | "approvalDetail">;
 
 /** UI approval can outlive its caller; cancellation revokes authority without waiting for the dialog. */
 async function authorize(approval: () => Promise<boolean>, signal: AbortSignal): Promise<boolean> {

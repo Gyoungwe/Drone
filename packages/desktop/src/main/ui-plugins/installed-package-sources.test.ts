@@ -121,6 +121,24 @@ it("decodes a session workspace read declaration", async () => {
 	]);
 });
 
+it("decodes the background model spend declaration only alongside configured model services", async () => {
+	// Same shape as pi-knowledge's plugin.manifest.json.
+	const network = ["configured-services", "10.126.126.1:8080"];
+	await manifest({ permissions: { filesystem: [], network, model: ["background-model-spend"] } });
+	expect(await discoverInstalledPackages(modules)).toMatchObject([
+		{ runtime: { requestsModel: true, requestsModelSpend: true } },
+	]);
+	for (const permissions of [
+		{ network },
+		{ network: ["10.126.126.1:8080"], model: ["background-model-spend"] },
+		{ network, model: "background-model-spend" },
+	]) {
+		await manifest({ permissions });
+		const [found] = await discoverInstalledPackages(modules);
+		expect(found && "runtime" in found ? found.runtime?.requestsModelSpend : "error").toBeUndefined();
+	}
+});
+
 it("decodes service-only declarations from the same native source without loading plugin code", async () => {
 	await manifest({
 		requires: { hostCapabilities: ["vault-read"] },

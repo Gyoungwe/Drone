@@ -12,6 +12,7 @@ import { Type } from "typebox";
 import { Check } from "typebox/value";
 import type { AskQuestionRoute } from "../session/ask-gate";
 import type { P5ApprovalReview } from "./p5-approval-review";
+import type { PluginCapabilityApproval } from "./runtime-invocation";
 
 /** Created only around an actual SDK native callback; never accepted from operation or IPC input. */
 export interface PluginNativeInvocation {
@@ -75,9 +76,14 @@ export interface PluginCapabilityHandler {
 	 * never prompts; "always" prompts even under an active task grant; absent writes are covered by
 	 * the session's current task grant and otherwise prompt. "allowance" prompts like "always" unless
 	 * the input names (`allowance`) an unused write allowance the caller holds in the current task grant;
-	 * the host consumes it instead of asking.
+	 * the host consumes it instead of asking. "edit" is a write inside a granted writable root: it does
+	 * not prompt while the host auto-approves project edits, otherwise it prompts like "always".
+	 * "spend" is a model call: it does not prompt when the user approved the source's background model
+	 * spend at install, otherwise it behaves like an absent policy.
 	 */
-	readonly approval?: "own" | "always" | "allowance";
+	readonly approval?: PluginCapabilityApproval;
+	/** Host-only per-call policy decided from the prepared input; replaces `approval` when present. */
+	approvalFor?(input: unknown, context: PluginCapabilityContext): Promise<PluginCapabilityApproval>;
 	/** A write whose own host dialog is the user's decision may be requested from a read invocation. */
 	readonly readCallable?: true;
 	/** Only pre-approved application state reads may run while constructing an owner. */
@@ -292,6 +298,8 @@ export class PluginCapabilityBroker {
 		if (handler.prepare) check();
 		const { pluginId, applicationId, scope } = context;
 		const review = handler.approvalReview?.(prepared, { pluginId, applicationId, scope });
+		const approval = handler.approvalFor ? await handler.approvalFor(prepared, context) : handler.approval;
+		if (handler.approvalFor) check();
 		const approved =
 			context.bootstrap ||
 			(await authority.authorize(
@@ -300,7 +308,7 @@ export class PluginCapabilityBroker {
 				handler.effect,
 				handler.approvalDetail?.(prepared, { pluginId, applicationId, scope }),
 				context.signal,
-				handler.approval,
+				approval,
 				review,
 			));
 		const execute = async () => {

@@ -19,7 +19,6 @@ import { createLogger } from "../log";
 import type { PluginRuntimeSource } from "../plugins/coordinator";
 import { HostEventBridge } from "../plugins/host-event-bridge";
 import type { InquiryRerunPort } from "../plugins/inquiry-rerun-capability";
-import type { NativeEventAllowances } from "../plugins/native-event-allowances";
 import { pdfTextCapabilityHandlers } from "../plugins/pdf-text-capability";
 import { PluginCredentialStore } from "../plugins/plugin-credentials";
 import { hostEventsApproved } from "../plugins/policy-consent";
@@ -113,8 +112,9 @@ export class SessionServiceApi extends SessionSettingsApi {
 		return this.host.taskGrants;
 	}
 
-	getEventAllowances(): NativeEventAllowances {
-		return this.host.sessionPermissions.eventAllowances;
+	/** Same switch as the main session's project edits: plugin writes inside granted roots skip the prompt. */
+	pluginEditsAutoApproved(): boolean {
+		return this.host.permissions.getSettings().effective.autoApproveProjectEdits;
 	}
 
 	getPluginCallerContext(sessionId: string): PluginSessionCallerContext | undefined {

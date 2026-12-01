@@ -111,6 +111,7 @@ export interface InstalledUiRuntimeSource extends NetworkDeclaration, InstalledP
 	requestsFileRead?: boolean;
 	requestsFileWrite?: boolean;
 	requestsModel?: boolean;
+	requestsModelSpend?: boolean;
 	requestsExecution?: boolean;
 	requestsTaskGrant?: boolean;
 	requestsWorkspaceRead?: boolean;
@@ -262,6 +263,9 @@ export async function discoverInstalledPackages(root: string): Promise<Installed
 					manifest.permissions.network.includes("configured-services")
 				)
 					runtime.requestsModel = true;
+				const model = manifest.permissions && "model" in manifest.permissions && manifest.permissions.model;
+				if (runtime.requestsModel && Array.isArray(model) && model.includes("background-model-spend"))
+					runtime.requestsModelSpend = true;
 				Object.assign(runtime, networkDeclaration(manifest));
 				if (
 					Array.isArray(manifest.permissions?.subprocess) &&

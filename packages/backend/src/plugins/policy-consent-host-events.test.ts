@@ -6,6 +6,7 @@ import {
 	consentCovers,
 	consentForSource,
 	hostEventsApproved,
+	modelSpendApproved,
 	needsPolicyApproval,
 	policyFingerprint,
 } from "./policy-consent";
@@ -98,5 +99,30 @@ describe("host event policy consent", () => {
 			const emptyConsent = consentForSource(empty);
 			expect(hostEventsApproved({ ...empty, policyConsent: emptyConsent })).toBe(false);
 		}
+	});
+});
+
+describe("background model spend consent", () => {
+	it("keeps the fingerprint of packages that do not declare model spend, and asks again when one does", () => {
+		expect(policyFingerprint(undefined, undefined, undefined, undefined)).toBe(
+			"cfdb9cbaacd00844d89857c9edfadd34624fcb513c4e230e63249ecd9a6fe76c",
+		);
+		expect(policyFingerprint(undefined, undefined, undefined, false)).toBe(
+			policyFingerprint(undefined, undefined),
+		);
+		const before = source();
+		const consent = consentForSource(before);
+		expect(consentCovers(consent, before)).toBe(true);
+		const spending = { ...before, requestsModelSpend: true };
+		expect(consentCovers(consent, spending)).toBe(false);
+		expect(needsPolicyApproval({ requestsModelSpend: true })).toBe(true);
+	});
+
+	it("approves model spend only when declared and covered by consent", () => {
+		const spending = { ...source(), requestsModelSpend: true };
+		expect(modelSpendApproved(spending)).toBe(false);
+		expect(modelSpendApproved({ ...spending, policyConsent: consentForSource(spending) })).toBe(true);
+		const plain = source();
+		expect(modelSpendApproved({ ...plain, policyConsent: consentForSource(plain) })).toBe(false);
 	});
 });

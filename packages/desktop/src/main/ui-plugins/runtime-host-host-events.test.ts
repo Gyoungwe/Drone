@@ -41,7 +41,6 @@ function providerFor(approved: boolean) {
 		getPluginSessionCapabilities: () => ({}),
 		getPluginSourceCapabilities: () => ({}),
 		getTaskGrants: () => ({ bindSourceValidator: vi.fn() }),
-		getEventAllowances: () => undefined,
 		getPluginWorkspaceCapabilities: () => ({}),
 	};
 	createDesktopRuntime({ builtinPackages: new Map() } as never, tmpdir(), sessions as never, () => ({

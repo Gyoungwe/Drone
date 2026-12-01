@@ -555,7 +555,6 @@ export class PluginRuntimeBridge {
 		} finally {
 			this.transitionScope = undefined;
 			this.transition = undefined;
-			this.options.eventAllowances?.clearUnavailable((source) => this.sourceCurrent(source));
 		}
 	}
 
@@ -656,7 +655,6 @@ export class PluginRuntimeBridge {
 			runtime.stopping ??= runtime.registry.deactivate(runtime.source.pluginId).then(() => {
 				this.runtimes.delete(runtime.source.pluginId);
 			});
-			this.options.eventAllowances?.clearPlugin(runtime.source.pluginId);
 		}
 		let failed = false;
 		const promise = (async () => {

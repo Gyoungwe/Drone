@@ -73,7 +73,6 @@ function runtimeFor(inquiryRerun = true) {
 			sourceCapabilityHandlers(host as never, source),
 		getPluginHostEvents: () => undefined,
 		getTaskGrants: () => ({ bindSourceValidator: vi.fn() }),
-		getEventAllowances: () => undefined,
 		getPluginWorkspaceCapabilities: () => ({}),
 	};
 	const manager = {

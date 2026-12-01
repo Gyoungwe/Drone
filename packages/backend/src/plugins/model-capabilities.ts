@@ -146,6 +146,7 @@ export function modelCapabilityHandlers(deps: PluginModelCapabilitiesDependencie
 				additionalProperties: false,
 			},
 			approvalDetail,
+			approval: "spend",
 			async execute(raw, context) {
 				const input = raw as PluginModelGenerateInput;
 				if (Buffer.byteLength(JSON.stringify(input)) > 160000)
@@ -158,6 +159,7 @@ export function modelCapabilityHandlers(deps: PluginModelCapabilitiesDependencie
 		"model.toolStep": {
 			effect: "write",
 			approvalDetail,
+			approval: "spend",
 			inputSchema: {
 				type: "object",
 				properties: {

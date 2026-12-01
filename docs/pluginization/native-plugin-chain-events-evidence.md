@@ -10,7 +10,7 @@ managed on 白名单从 12 增至 16：新增 input、tool_call、turn_start、t
 
 turn_end **只支持 null、空对象、continue 布尔结果**。实际 SDK BoundaryResult 的 entries 返回和 event.entries 就地修改均明确拒绝，不能跨来源追加 custom tag 或绕过已有记录/发布边界。真实 SDK 对可继续上下文的判断保留；这个布尔值不是任务授权。完整 owned draft broker 是下一独立机制，不能以本切片宣布自动续作完成。
 
-事件仍使用现有 eventEffects、逐调用批准与 effect ceiling。native registry 传递实际 SDK context 的 lazy Proxy，仅覆盖 signal 为真实 call.signal；其他 getter 保留。这样 idle SDK 尚无模型 signal 时，也能取消当前 source/caller，且不会复制 context 快照。worker/parent 在等待后检查实际信号，拒绝迟到变换。错误保留 Pi 1.1.0 的原通道：input/turn 进入 onError；tool_call 失败进入单个 error tool result，不重复制造一份诊断。
+事件仍使用现有 eventEffects 与 effect ceiling；事件调用本身不再逐次批准（T688），由能力层把关。native registry 传递实际 SDK context 的 lazy Proxy，仅覆盖 signal 为真实 call.signal；其他 getter 保留。这样 idle SDK 尚无模型 signal 时，也能取消当前 source/caller，且不会复制 context 快照。worker/parent 在等待后检查实际信号，拒绝迟到变换。错误保留 Pi 1.1.0 的原通道：input/turn 进入 onError；tool_call 失败进入单个 error tool result，不重复制造一份诊断。
 
 ## 实际证据
 

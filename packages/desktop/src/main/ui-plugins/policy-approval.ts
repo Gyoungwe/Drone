@@ -17,6 +17,8 @@ export interface PolicyApprovalRequest {
 	/** The package's declared network policy. */
 	readonly networkPolicy?: PluginNetworkPolicy;
 	readonly hostEvents?: readonly string[];
+	/** The package declared `permissions.model: ["background-model-spend"]`. */
+	readonly requestsModelSpend?: boolean;
 }
 
 interface Copy {
@@ -46,6 +48,10 @@ const RUNTIME_ENDPOINT_SENTENCE: Copy = {
 	zh: "• 允许该插件连接到你在环境变量中指定的自定义服务端点。",
 	en: "• Allow this plugin to connect to a custom server endpoint you configure via environment variables.",
 };
+const MODEL_SPEND_SENTENCE: Copy = {
+	zh: "• 允许该插件在会话中调用你配置的模型（会产生费用），之后不再逐次询问。",
+	en: "• Let this plugin call your configured models during sessions (this may incur charges) without asking each time.",
+};
 const HOST_EVENT_NAMES: Record<(typeof HOST_EVENT_TOPICS)[number], Copy> = {
 	"inquiry.compute": { zh: "计算任务", en: "compute jobs" },
 	"inquiry.task-terminal": { zh: "任务结束", en: "task completion" },
@@ -68,6 +74,7 @@ export function policySentences(request: Omit<PolicyApprovalRequest, "pluginId">
 		...custodyGrants(request.credentials).map((grant) => CUSTODY_SENTENCES[grant.kind]),
 		...(request.networkPolicy?.runtimeEndpoint ? [RUNTIME_ENDPOINT_SENTENCE] : []),
 		...hostEvents,
+		...(request.requestsModelSpend ? [MODEL_SPEND_SENTENCE] : []),
 	];
 }
 
