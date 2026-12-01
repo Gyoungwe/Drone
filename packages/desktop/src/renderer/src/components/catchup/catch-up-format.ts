@@ -4,8 +4,13 @@ import { cleanBotText } from "../bots/BotText";
 
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 
-/** 等你定的三类按这个次序列：等你确认的 bot、卡住了带问题的、有疑点的；同类新的在前。 */
-const WAITING_ORDER: Record<string, number> = { "awaiting-confirmation": 0, blocked: 1, issue: 2 };
+/** 等你定的四类按这个次序列：等你确认的 bot、卡住了带问题的、有疑点的、带候选的；同类新的在前。 */
+const WAITING_ORDER: Record<string, number> = {
+	"awaiting-confirmation": 0,
+	blocked: 1,
+	issue: 2,
+	candidates: 3,
+};
 
 export function orderWaiting(items: readonly CatchUpItem[]): CatchUpItem[] {
 	return [...items].sort(
@@ -66,6 +71,8 @@ export function itemSentence(t: Translate, item: CatchUpItem): string {
 		}
 		case "issue":
 			return t("catchUp.item.issue", base);
+		case "candidates":
+			return t("catchUp.item.candidates", { ...base, n: item.candidates ?? 1 });
 		case "completed":
 			return item.verdict
 				? t("catchUp.item.completed", { ...base, result: t(`handoffs.verdict.${item.verdict}`) })

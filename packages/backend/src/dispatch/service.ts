@@ -3,6 +3,7 @@ import { appendFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type {
 	CatchUp,
+	CatchUpItem,
 	DispatchEvent,
 	DispatchEventPage,
 	DispatchEventQuery,
@@ -11,6 +12,7 @@ import type {
 } from "@drone/shared";
 import { CHANNEL_MESSAGE_MAX, type ChannelMessageInput, USER_CHANNEL_TOPIC } from "@drone/shared";
 import { BOT_ID_PATTERN } from "../bots/identity";
+import { pendingCandidates } from "../handoffs/candidates";
 import type { HandoffServicePort } from "../handoffs/recorder";
 import { createLogger } from "../log";
 import { validateTopic } from "../tools/channel-watch/init";
@@ -143,8 +145,15 @@ export class DispatchService implements DispatchServicePort {
 	async catchUp(): Promise<CatchUp> {
 		const state = await this.store.read();
 		const catchUp = buildCatchUp(state, state.seenAt);
-		const handled = await Promise.all(catchUp.waiting.map((item) => this.reportHandled(item.handoffId)));
+		const handled = await Promise.all(catchUp.waiting.map((item) => this.settled(item)));
 		return { ...catchUp, waiting: catchUp.waiting.filter((_, index) => !handled[index]) };
+	}
+
+	/** 已处理，或（只带候选的）候选都已由用户定过：不再列在等你定里。 */
+	private async settled(item: CatchUpItem): Promise<boolean> {
+		if (await this.reportHandled(item.handoffId)) return true;
+		if (item.kind !== "candidates" || !item.handoffId) return false;
+		return pendingCandidates(await this.options.handoffs.get(item.handoffId)) === 0;
 	}
 
 	/** 交接记录里的「已处理」对得上它当前那份回报（bot 重交后不算）。 */

@@ -284,6 +284,32 @@ it("T671: one handled mark per handoff, shared by the catch-up card and the brie
 	expect((await service.catchUp()).waiting.map((item) => item.kind)).toEqual(["issue"]);
 });
 
+it("T676: a report with candidates waits for the user until every candidate is decided; nothing is written", async () => {
+	const receipt = { kind: "receipt" as const, label: "receipt r1", id: "r1" };
+	const candidates = [
+		{ kind: "research-note" as const, title: "Note", body: "text", sources: [receipt] },
+		{ kind: "zotero-item" as const, title: "Item", body: "Smith 2024", sources: [receipt] },
+	];
+	const { service, idle, records } = await setup([{ verdict: "pass", summary: "2 found", candidates }]);
+	await service.start();
+	await post(service, "n", "@literature scan new preprints");
+	await service.channel.scan();
+	await idle();
+	const task = (await service.store.read()).tasks[0];
+	expect(task).toMatchObject({ state: "completed", verdict: "pass", candidates: 2 });
+	const waiting = (await service.catchUp()).waiting;
+	expect(waiting.map((item) => [item.kind, item.candidates])).toEqual([["candidates", 2]]);
+	const id = waiting[0]?.handoffId ?? "";
+	const record = records.get(id);
+	if (!record?.report) throw new Error("handoff missing");
+	const decide = (index: number) => ({ index, decision: "declined" as const, submittedAt: 1, at: 2 });
+	records.set(id, { ...record, adoptions: [decide(0)] });
+	expect((await service.catchUp()).waiting).toHaveLength(1);
+	records.set(id, { ...record, adoptions: [decide(0), decide(1)] });
+	expect((await service.catchUp()).waiting).toEqual([]);
+	expect(record.adoptions).toBeUndefined();
+});
+
 it("pages the log newest first and filters by bot", async () => {
 	const { service, idle } = await setup();
 	await service.start();

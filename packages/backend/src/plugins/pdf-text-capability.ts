@@ -15,7 +15,7 @@ const TIMEOUT_MS = 30_000;
  * pdf.js runs its worker code on this thread (`globalThis.pdfjsWorker`).
  */
 const EXTRACT = `
-const [root, maxPages] = [process.argv[1], Number(process.argv[2])];
+const [root, maxPages, startPage] = [process.argv[1], Number(process.argv[2]), Number(process.argv[3])];
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
 try {
@@ -31,19 +31,22 @@ try {
 		stopAtErrors: true,
 		verbosity: 0,
 	}).promise;
-	const pages = Math.min(doc.numPages, maxPages);
+	const last = Math.min(doc.numPages, startPage + maxPages - 1);
 	let text = "";
-	for (let page = 1; page <= pages; page++) {
+	for (let page = startPage; page <= last; page++) {
 		const content = await (await doc.getPage(page)).getTextContent();
 		text += "[[page:" + page + "]]\\n" + content.items.map((item) => item.str || "").join(" ").slice(0, ${MAX_PAGE_CHARS}) + "\\n";
 	}
-	process.stdout.write(JSON.stringify({ text, pages, partial: doc.numPages > pages }));
+	process.stdout.write(JSON.stringify({ text, pages: Math.max(0, last - startPage + 1), partial: doc.numPages > last }));
 } catch {
 	process.stdout.write(JSON.stringify({ error: "invalid, encrypted or unsupported PDF" }));
 }
 `;
 
-/** Text of a PDF's first pages, parsed by the host in an isolated one-shot process (pure computation). */
+/**
+ * Text of up to five PDF pages from `startPage` (default 1), parsed by the host in an isolated one-shot
+ * process (pure computation). `partial` means pages after the last one returned were not read.
+ */
 export function pdfTextCapabilityHandlers(options: {
 	readonly runtimeDirectory?: string;
 	/** Real directory of the host's pdfjs-dist package; the only path the parser may read. */
@@ -56,6 +59,7 @@ export function pdfTextCapabilityHandlers(options: {
 				{
 					base64: Type.String({ minLength: 1, maxLength: MAX_FILE_BINARY_BASE64 }),
 					maxPages: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_PAGES })),
+					startPage: Type.Optional(Type.Integer({ minimum: 1, maximum: 100_000 })),
 				},
 				{ additionalProperties: false },
 			),
@@ -68,9 +72,18 @@ export function pdfTextCapabilityHandlers(options: {
 				{ additionalProperties: false },
 			),
 			execute: async (input, context) => {
-				const { base64, maxPages = 3 } = input as { base64: string; maxPages?: number };
+				const {
+					base64,
+					maxPages = 3,
+					startPage = 1,
+				} = input as {
+					base64: string;
+					maxPages?: number;
+					startPage?: number;
+				};
+				const pages = { maxPages, startPage };
 				const result = JSON.parse(
-					await extract(options, Buffer.from(base64, "base64"), maxPages, context.signal),
+					await extract(options, Buffer.from(base64, "base64"), pages, context.signal),
 				);
 				if (result.error) throw new Error(`PDF text extraction failed: ${result.error}`);
 				return result;
@@ -82,7 +95,7 @@ export function pdfTextCapabilityHandlers(options: {
 function extract(
 	options: { runtimeDirectory?: string; pdfjsRoot: string },
 	bytes: Buffer,
-	maxPages: number,
+	pages: { maxPages: number; startPage: number },
 	signal: AbortSignal,
 ): Promise<string> {
 	signal.throwIfAborted();
@@ -96,7 +109,8 @@ function extract(
 			"--eval",
 			EXTRACT,
 			pathToFileURL(options.pdfjsRoot).href,
-			String(maxPages),
+			String(pages.maxPages),
+			String(pages.startPage),
 		],
 		{ env: {}, stdio: ["pipe", "pipe", "ignore"], signal, timeout: TIMEOUT_MS },
 	);

@@ -45,8 +45,9 @@ describe("without a usable keychain", () => {
 				new RegExp(`^bot-keychain-unavailable: .*${NO_KEYCHAIN}`),
 			);
 		}
-		// literature and knowledge stay plain drafts.
-		expect(roster.find((item) => item.bot.id === "literature")?.bot.issues).toEqual([{ code: "draft" }]);
+		// literature and knowledge only read (T676): they still run; their candidates need a signed record to be adopted.
+		for (const id of ["literature", "knowledge"])
+			expect(roster.find((item) => item.bot.id === id)?.bot).toMatchObject({ state: "ready", issues: [] });
 	});
 
 	it("refuses analysis results and delivers ordinary files exactly as before", async () => {

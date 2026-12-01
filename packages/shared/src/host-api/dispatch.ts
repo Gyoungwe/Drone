@@ -110,11 +110,12 @@ export type DispatchEventPage = Static<typeof DispatchEventPageSchema>;
 /** 追赶摘要的一条。 */
 export const CatchUpItemSchema = Type.Object(
 	{
-		/** awaiting-confirmation / blocked / issue（等你定）；completed / skipped / missed / rejected / failed / interrupted（发生过）。 */
+		/** awaiting-confirmation / blocked / issue / candidates（等你定）；completed / skipped / missed / rejected / failed / interrupted（发生过）。 */
 		kind: Type.Union([
 			Type.Literal("awaiting-confirmation"),
 			Type.Literal("blocked"),
 			Type.Literal("issue"),
+			Type.Literal("candidates"),
 			Type.Literal("completed"),
 			Type.Literal("skipped"),
 			Type.Literal("missed"),
@@ -136,6 +137,8 @@ export const CatchUpItemSchema = Type.Object(
 		summary: Type.Optional(text(500)),
 		/** 卡住了时 bot 提的问题（等你定）。 */
 		questions: Type.Optional(Type.Array(text(500), { maxItems: 10 })),
+		/** 回报里等用户决定写不写的候选条数（T676）。 */
+		candidates: Type.Optional(Type.Integer({ minimum: 1 })),
 		handoffId: Type.Optional(Type.String({ minLength: 1 })),
 		project: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
 	},

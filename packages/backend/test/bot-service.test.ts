@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { BotDraft, SubagentThinkingLevel } from "@drone/shared";
@@ -6,7 +6,7 @@ import { afterEach, expect, it } from "vitest";
 import { BOT_APPROVALS_FILE } from "../src/bots/approvals";
 import { BotRuntime } from "../src/bots/runtime";
 import { BotService } from "../src/services/bots";
-import { SHIPPED_BOTS } from "./fixtures/bundled-bots";
+import { manifestFor, SHIPPED_BOTS, SHIPPED_BOTS_DIR } from "./fixtures/bundled-bots";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -123,8 +123,19 @@ it("copies a bundled bot to a same-id user bot and returns to the bundled one af
 	await expect(service.copyBuiltin("nope")).rejects.toThrow(/bot-not-builtin/);
 });
 
+/** A copy of the shipped bots where knowledge is a draft again (no shipped bot is a draft since T676). */
+async function draftBundle(root: string) {
+	const dir = join(root, "bots");
+	await cp(SHIPPED_BOTS_DIR, dir, { recursive: true });
+	const path = join(dir, "knowledge.md");
+	await writeFile(path, (await readFile(path, "utf8")).replace("schedule: []", "schedule: []\ndraft: true"));
+	return { dir, digests: manifestFor(dir) };
+}
+
 it("keeps the draft mark when a copied draft bot is edited and saved", async () => {
-	const { service } = await setup();
+	const { root, agentDir, models } = await setup();
+	const bundle = await draftBundle(root);
+	const service = new BotService(new BotRuntime({ agentDir: () => agentDir, bundled: () => bundle }), models);
 	const copy = await service.copyBuiltin("knowledge");
 	expect(copy).toMatchObject({ source: "user", state: "draft" });
 	await service.save(draft({ id: "knowledge", name: copy.name, prompt: "Edited role." }));

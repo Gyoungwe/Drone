@@ -65,6 +65,23 @@ export const enHandoffs: typeof zhHandoffs = {
 		excerpt: "Output excerpt",
 		truncated: "Excerpt cut short; only the first part was kept.",
 	},
+	candidates: {
+		title: "Candidates to keep",
+		note: "The bot could only read. Nothing below has been written; each is written only if you adopt it in the main session.",
+		unverifiable:
+			"This record cannot be checked; it may have been changed outside Drone, so none of its candidates can be adopted.",
+		kind: { "research-note": "Research note", "wiki-update": "Wiki change", "zotero-item": "Zotero item" },
+		target: "Changes: ",
+		status: { pending: "Waiting for you", adopted: "Adopted", declined: "Not adopted" },
+		adopt: "Adopt",
+		adoptHint:
+			"Asks the main session to handle it; Drone then asks you to confirm before anything is written.",
+		adoptSent: "Sent to the main session; confirm there.",
+		noSession:
+			"Open the conversation that handed this work to the bot first; its candidates are adopted only there.",
+		noParent: "Background work handed these back; ask the main session to list and adopt them.",
+		adoptFailed: "Not sent: {detail}",
+	},
 	waiting: {
 		badge: "Waiting for you",
 		handled: "I've handled it",

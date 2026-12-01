@@ -4,10 +4,10 @@ import { startHostDispatch } from "../src/dispatch/host";
 import { createBackgroundJobsService } from "../src/services/p5-background-jobs-service";
 import { BRIEF, botModeHost, call, say, text } from "./fixtures/bot-mode-host.mjs";
 
-// T673 scenario 10 (draft bots). The literature and knowledge bots are still drafts: they are in the roster
-// as drafts but not among the agents offered for dispatch (subagent tool, panel, @ picker and settings all
-// use the same discovery); dispatching them from the main session is refused before any model starts; a
-// host-signed channel message to them is logged as rejected with the reason "bot-draft"; nothing runs.
+// T673 scenario 10, new semantics since T676: the literature and knowledge bots are no longer drafts.
+// They are in the roster as ready and among the agents offered for dispatch (subagent tool, panel, @
+// picker and settings all use the same discovery); dispatching them from the main session runs them with
+// a brief and a handoff; a host-signed channel message to each wakes it and the run completes.
 
 const hosts = [];
 afterEach(async () => {
@@ -16,28 +16,36 @@ afterEach(async () => {
 	vi.unstubAllEnvs();
 });
 
-const DRAFTS = ["literature", "knowledge"];
+const BOTS = ["literature", "knowledge"];
+const REPORT = call("handoff_report", {
+	verdict: "pass",
+	summary: "nothing new",
+	evidence: [{ kind: "check", tool: "search", item: "1", outcome: "no hits", label: "search 1" }],
+});
 
-it("keeps the literature and knowledge bots as drafts: not offered, dispatch refused, channel wake rejected", async () => {
+it("offers the literature and knowledge bots, runs them from the main session and from the channel", async () => {
 	const host = await botModeHost();
 	hosts.push(host);
 	const { backend, agentDir, home, cwd } = host;
 
 	const roster = await backend.bots.catalog(cwd, true);
-	for (const id of DRAFTS) expect(roster.find((entry) => entry.bot.id === id)?.bot.state).toBe("draft");
+	for (const id of BOTS) expect(roster.find((entry) => entry.bot.id === id)?.bot.state).toBe("ready");
 	const offered = (await backend.bots.discover(cwd, { projectTrusted: true })).map((agent) => agent.name);
-	expect(offered).toEqual(expect.arrayContaining(["analysis", "review"]));
-	for (const id of DRAFTS) expect(offered).not.toContain(id);
+	expect(offered).toEqual(expect.arrayContaining(["analysis", "review", ...BOTS]));
 
 	await host.turn("Ask the literature and knowledge bots", [
 		call("subagent", { agent: "literature", task: "find papers", brief: BRIEF }),
-		call("subagent", { agent: "knowledge", task: "update the wiki", brief: BRIEF }),
+		REPORT,
+		say("literature done"),
+		call("subagent", { agent: "knowledge", task: "check the wiki", brief: BRIEF }),
+		REPORT,
+		say("knowledge done"),
 		say("main done"),
 	]);
-	const refused = host.results("subagent");
-	expect(refused.map((m) => m.isError)).toEqual([true, true]);
-	expect(text(refused[0])).toContain('Unknown subagent agent "literature"');
-	expect(text(refused[1])).toContain('Unknown subagent agent "knowledge"');
+	const ran = host.results("subagent");
+	expect(ran.map((m) => m.isError)).toEqual([false, false]);
+	expect(text(ran[0])).toContain("literature done");
+	expect(text(ran[1])).toContain("knowledge done");
 
 	await createBackgroundJobsService({ agentDir, clock: () => new Date() }).setEnabled(
 		join(home, ".drone", "daily"),
@@ -46,27 +54,22 @@ it("keeps the literature and knowledge bots as drafts: not offered, dispatch ref
 	const disposables = [];
 	const service = startHostDispatch(backend, { registerDisposable: (d) => disposables.push(d) }, {});
 	hosts.push({ dispose: async () => Promise.all(disposables.map((d) => d.dispose())) });
-	const rejected = new Promise((resolve) => {
-		const seen = [];
-		const off = service.onEvent((event) => {
-			if (event.kind !== "rejected") return;
-			seen.push(event);
-			if (seen.length < DRAFTS.length) return;
-			off();
-			resolve(seen);
+	for (const id of BOTS) {
+		const completed = new Promise((resolve) => {
+			const off = service.onEvent((event) => {
+				if (event.botId !== id || !["completed", "failed", "rejected"].includes(event.kind)) return;
+				off();
+				resolve(event);
+			});
 		});
-	});
-	await service.post("lab", "@literature @knowledge summarise new scATAC preprints into the wiki");
-	await rejected;
+		host.faux.setResponses([REPORT, say(`${id} channel done`)]);
+		await service.post("lab", `@${id} summarise new scATAC preprints`);
+		expect(await completed).toMatchObject({ kind: "completed", botId: id, verdict: "pass" });
+	}
+	for (const id of BOTS) expect((await backend.bots.index().list(id)).total).toBe(2);
 	const events = (await service.listEvents({})).events.reverse();
-	expect(events.map((event) => `${event.kind}:${event.botId}`).sort()).toEqual(
-		["received:literature", "received:knowledge", "rejected:literature", "rejected:knowledge"].sort(),
-	);
-	for (const event of events.filter((e) => e.kind === "rejected"))
-		expect(event.reason).toBe("bot-draft: the bot is a draft and cannot run yet");
-	for (const id of DRAFTS) expect((await backend.bots.index().list(id)).total).toBe(0);
-	expect((await backend.bots.handoffs.list({ limit: 10 })).total).toBe(0);
+	expect(events.filter((event) => event.kind === "rejected")).toEqual([]);
 	console.info(
-		`[T673 scenario 10] offered: ${offered.join(", ")}; events: ${events.map((e) => `${e.kind}:${e.botId} ${e.reason ?? ""}`).join(" | ")}`,
+		`[T676 scenario 10] offered: ${offered.join(", ")}; events: ${events.map((e) => `${e.kind}:${e.botId}`).join(" | ")}`,
 	);
 });

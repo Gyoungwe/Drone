@@ -9,6 +9,7 @@ import {
 	type HandoffQuestion,
 } from "@drone/shared";
 import { resolveShowImagePath } from "../tools/show-image";
+import type { CandidateInput } from "./candidates";
 
 /** 模型交来的一条依据（扁平对象：按 kind 取各自的定位字段，宿主再收成判别联合）。 */
 export interface EvidenceInput {
@@ -37,6 +38,8 @@ export interface ReportInput {
 	evidence?: EvidenceInput[];
 	findings?: Array<{ summary: string; evidence?: EvidenceInput[] }>;
 	questions?: Array<{ id?: string; question: string; reason?: string }>;
+	/** 候选（T676）：由 candidates.ts 校验，不进本文件的依据评估。 */
+	candidates?: CandidateInput[];
 }
 
 const LABEL_MAX = 160;

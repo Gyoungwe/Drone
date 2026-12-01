@@ -2,10 +2,10 @@ import { Check } from "typebox/value";
 import { describe, expect, it } from "vitest";
 import { BotRunRecordSchema } from "./bots";
 import { channelOf } from "./define";
+import { HandoffEvidenceSchema } from "./handoff-evidence";
 import {
 	HANDOFF_HISTORY_MAX,
 	HandoffBriefInputSchema,
-	HandoffEvidenceSchema,
 	HandoffRecordSchema,
 	HandoffsContract,
 } from "./handoffs";
@@ -183,5 +183,22 @@ describe("handoff shapes", () => {
 		expect(Check(HandoffRecordSchema, { ...record, history: [{ ...entry, verdict: "maybe" }] })).toBe(false);
 		const { verdictChanged: _changed, ...withoutFlag } = record;
 		expect(Check(HandoffRecordSchema, withoutFlag)).toBe(false);
+	});
+
+	it("T676: a report may carry candidates with sources, and the record the user's decisions", () => {
+		const candidate = { kind: "research-note", title: "Note", body: "Text", sources: [evidence[3]] };
+		const report = { ...record.report, candidates: [candidate] };
+		const adoptions = [{ index: 0, decision: "adopted", submittedAt: 3, at: 5 }];
+		expect(Check(HandoffRecordSchema, { ...record, report, adoptions })).toBe(true);
+		expect(Check(HandoffRecordSchema, record)).toBe(true);
+		const bad = (change: object) => ({
+			...record,
+			report: { ...report, candidates: [{ ...candidate, ...change }] },
+		});
+		expect(Check(HandoffRecordSchema, bad({ sources: [] }))).toBe(false);
+		expect(Check(HandoffRecordSchema, bad({ kind: "wiki-apply" }))).toBe(false);
+		expect(Check(HandoffRecordSchema, bad({ title: "" }))).toBe(false);
+		const decided = (decision: string) => ({ ...record, report, adoptions: [{ ...adoptions[0], decision }] });
+		expect(Check(HandoffRecordSchema, decided("written"))).toBe(false);
 	});
 });

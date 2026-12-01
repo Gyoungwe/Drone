@@ -12,7 +12,7 @@ resolves, reruns or marks anything as seen.
 ## Steps
 
 1. Read the dispatch record and the handoff records at the locations given under "Bot work records" in your role; use only the read tool.
-2. Collect what waits for the user: tasks waiting for confirmation, tasks whose report verdict is issue, and tasks whose verdict is blocked with open questions, unless they are marked resolved.
+2. Collect what waits for the user: tasks waiting for confirmation, tasks whose report verdict is issue, tasks whose verdict is blocked with open questions, and reports carrying candidates the user has not adopted or declined, unless they are marked resolved.
 3. Collect what happened since the user last looked (the record's seenAt time): completed, failed, skipped, rejected, missed and interrupted events, leaving out the tasks already listed as waiting.
 4. For each waiting item, open its handoff record if it has one and write one entry the user can decide on from that entry alone: which bot, which task, what went wrong or what is asked, the evidence pointer, and the choices.
 5. Write the summary in two parts, waiting first and then what happened, newest first; for a skipped routine, give the recorded reason and, when a decision score and threshold are recorded, both numbers.
@@ -22,3 +22,4 @@ resolves, reruns or marks anything as seen.
 
 - Do not edit the records, start or stop work, or confirm bots on the user's behalf.
 - The user resolves waiting items in Drone's Bot pages; tell them where, do not do it for them.
+- Candidates from unattended work are never written here; list them, and write one only through the main-candidates playbook after the user agrees.

@@ -18,6 +18,7 @@ export const enCatchUp: typeof zhCatchUp = {
 		blocked: "{bot} is stuck and asks you: {question}",
 		blockedNoQuestion: "{bot} is stuck: “{what}” needs your decision.",
 		issue: "{bot} reported something questionable: “{what}”.",
+		candidates: "{bot} handed back {n} candidates from “{what}”; nothing is written until you adopt them.",
 		completed: "{bot} finished “{what}” ({result}).",
 		completedNoVerdict: "{bot} finished “{what}”.",
 		skipped: "{bot} skipped “{what}”: {reason}.",

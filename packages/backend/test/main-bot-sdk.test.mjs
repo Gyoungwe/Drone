@@ -91,13 +91,14 @@ it("ships a main bot whose role prompt reaches the main session", async () => {
 	const session = await open(true);
 	const shipped = (await readFile(join(BUNDLED, "main.md"), "utf8")).split("---").at(-1).trim();
 	expect(session.systemPrompt).toContain(shipped.split("\n")[0]);
-	// The shipped role still does not steer work to the two draft bots; it adds the line about reviewing
-	// analysis results before delivery (T664) and names its three playbooks (T672).
-	for (const bot of ["literature", "knowledge"]) expect(shipped).not.toContain(bot);
+	// The shipped role adds the line about reviewing analysis results before delivery (T664) and names its
+	// playbooks (T672); since T676 it also steers literature and knowledge work and names main-candidates.
+	expect(shipped).toContain("literature search and reading, knowledge base checks and Wiki proposals");
+	expect(shipped).not.toContain("draft");
 	expect(shipped.split("\n").slice(0, 2).join("\n")).toBe(
 		"You are the main bot: the conversation the user has directly with Drone.\nBefore delivering analysis results, hand them to the review bot for review.",
 	);
-	for (const name of ["main-delegate", "main-catch-up", "main-deliver"])
+	for (const name of ["main-delegate", "main-catch-up", "main-deliver", "main-candidates"])
 		expect(shipped).toContain(`- ${name}: `);
 	expect(session.systemPrompt).toContain(shipped);
 });

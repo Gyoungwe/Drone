@@ -6,13 +6,19 @@ import { getPi } from "../api";
 const RECENT_PER_BOT = 50;
 
 /**
- * 卡住了且带问题、由 bot 自己交的回报：要用户来定。宿主代记的「卡住了」没有问题，不算。
+ * 卡住了且带问题、或带着还没定的候选、由 bot 自己交的回报：要用户来定。宿主代记的「卡住了」没有问题，不算。
  * 用户对这一份回报标过「已处理」（记录里的 handled 对得上它的提交时间）就不算；bot 重交后重新算。
  */
 export function handoffAsksUser(record: HandoffRecord): boolean {
 	const report = record.report;
-	if (report?.author !== "bot" || report.verdict !== "blocked" || report.questions.length === 0) return false;
-	return record.handled?.submittedAt !== report.submittedAt;
+	if (report?.author !== "bot" || record.handled?.submittedAt === report.submittedAt) return false;
+	if (report.verdict === "blocked" && report.questions.length > 0) return true;
+	// T676：带候选、还有没定的（签名核对得过才算，核对不过的候选不能采纳）。
+	const decided = new Set(
+		(record.adoptions ?? []).filter((a) => a.submittedAt === report.submittedAt).map((a) => a.index),
+	);
+	const pending = (report.candidates ?? []).some((_, index) => !decided.has(index));
+	return pending && record.signatureValid === true;
 }
 
 interface HandoffAttentionState {

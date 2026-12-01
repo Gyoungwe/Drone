@@ -5,6 +5,7 @@ import { useHandoffAttentionStore } from "../../stores/handoff-attention";
 import { Button } from "../ui/Button";
 import { BotText } from "./BotText";
 import { formatRunTime } from "./bot-format";
+import { HandoffCandidates } from "./HandoffCandidates";
 import { EvidenceList } from "./HandoffEvidence";
 
 export const VERDICT_TONE: Record<HandoffVerdict, string> = {
@@ -198,6 +199,7 @@ export function HandoffReportBlock({ record, running }: { record: HandoffRecord;
 					</p>
 				)}
 			</div>
+			<HandoffCandidates record={record} />
 			<Questions record={record} />
 			<HandoffHistory record={record} />
 		</>

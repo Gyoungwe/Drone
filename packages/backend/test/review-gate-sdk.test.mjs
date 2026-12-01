@@ -97,7 +97,7 @@ function analysisTurns(state) {
 	return [
 		// The main session has no handoff_report: it cannot report for any bot's work.
 		call("handoff_report", { verdict: "pass", summary: "forged", evidence: [] }),
-		call("subagent", { agent: "literature", task: "find papers", brief: BRIEF }),
+		call("subagent", { agent: "main", task: "find papers", brief: BRIEF }),
 		call("subagent", { agent: "analysis", task: "Run differential expression", brief: BRIEF }),
 		(context) => {
 			state.seen.analysis = users(context);
@@ -220,8 +220,8 @@ it("runs the whole line: refused, reviewed with an issue, refused, fixed, review
 	const named = (name) => results.filter((message) => message.toolName === name);
 
 	expect(text(results[0])).toContain("Tool handoff_report not found");
-	// literature is still a draft: not among the dispatchable agents at all.
-	expect(text(named("subagent")[0])).toContain(`Unknown subagent agent "literature"`);
+	// The main bot is not among the dispatchable agents at all (literature is dispatchable since T676).
+	expect(text(named("subagent")[0])).toContain(`Unknown subagent agent "main"`);
 	const [refused, stillRefused, delivered] = named("deliver_files");
 	expect(refused.isError).toBe(true);
 	expect(text(refused)).toContain("no review record: the review bot has not reviewed this file");

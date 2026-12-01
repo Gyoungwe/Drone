@@ -3,6 +3,7 @@ import type { BotRunDeps } from "../bots/run-tracker";
 import type { AgentSession, AgentSessionEvent, ToolDefinition } from "../session-engine/sdk";
 import type { SubagentDefinition } from "../tools/subagent/agents";
 import { firstChildMessage, isNumberedBot } from "./brief";
+import { candidateStates } from "./candidates";
 import { makeHandoffReportTool } from "./report-tool";
 import { assertResultDir } from "./work-extras";
 
@@ -113,5 +114,21 @@ export async function promptWithHandoff(
 		expandPromptTemplates: false,
 	});
 	await untilSettled();
-	return remindOnce(deps, session, input);
+	const kept = await remindOnce(deps, session, input);
+	const notice = runId ? await candidatesNotice(deps, runId) : undefined;
+	return notice ? [kept ?? lastAssistantText(session), notice].filter(Boolean).join("\n\n") : kept;
+}
+
+/**
+ * 回报里带候选时附在交给父会话的结论后面（T676）：说明什么都还没写，要按「收候选」方案给用户看、
+ * 用户同意后再写。
+ */
+async function candidatesNotice(deps: BotRunDeps, runId: string): Promise<string | undefined> {
+	const record = await deps.bots?.runs.handoffs?.get(runId);
+	const pending = record ? candidateStates(record) : [];
+	if (!pending.length) return undefined;
+	return [
+		`Candidates in handoff ${runId} (nothing has been written): ${pending.length}. Show them to the user with handoff_candidates({run_id: "${runId}"}) and write one only after the user adopts it (main-candidates playbook).`,
+		...pending.map(({ index, candidate }) => `${index + 1}. [${candidate.kind}] ${candidate.title}`),
+	].join("\n");
 }

@@ -24,10 +24,30 @@ const routeTo =
 	(route: string, confidence = 0.82) =>
 	() => ({ route: wire("choice", route, confidence) });
 
+const ALL_ROUTES = [
+	"literature/literature-quick-check",
+	"literature/literature-close-reading",
+	"literature/literature-systematic-review",
+	"knowledge/knowledge-search-check",
+	"knowledge/knowledge-wiki-proposal",
+	"knowledge/knowledge-explainer",
+	"analysis/differential-expression",
+	"review/result-review",
+];
+const literatureAsDraft = (agents: Awaited<ReturnType<typeof shipped>>) =>
+	agents.map((agent) =>
+		agent.bot?.id === "literature" ? { ...agent, bot: { ...agent.bot, state: "draft" as const } } : agent,
+	);
+
+it("T676: a drafted literature bot offers none of its playbooks", async () => {
+	const routes = dispatchCandidates(literatureAsDraft(await shipped())).map((candidate) => candidate.route);
+	expect(routes.filter((route) => route.startsWith("literature/"))).toEqual([]);
+});
+
 describe("main bot delegation landing", () => {
 	it("offers only the shipped, ready bots' registered playbooks (drafts never)", async () => {
 		const routes = dispatchCandidates(await shipped()).map((candidate) => candidate.route);
-		expect(routes).toEqual(["analysis/differential-expression", "review/result-review"]);
+		expect(routes).toEqual(ALL_ROUTES); // T676: literature and knowledge, three playbooks each
 	});
 
 	it("suggests the chosen bot's playbook with its confidence, and dispatches nothing", async () => {
@@ -41,8 +61,9 @@ describe("main bot delegation landing", () => {
 		expect(fake.requests).toHaveLength(1);
 		const state = fake.requests[0]?.body.state as Record<string, string>;
 		expect(state.request).toBe(ASK.prompt);
-		expect(state.candidates).toContain("analysis/differential-expression: analysis bot.");
-		expect(state.candidates).not.toContain("literature");
+		// All eight routes fit the egress cap (the last one would be cut first).
+		for (const route of ["analysis/differential-expression: analysis bot.", "review/result-review"])
+			expect(state.candidates).toContain(route);
 	});
 
 	it.each([

@@ -65,6 +65,15 @@ const TOOL_RISK: DecisionQuestionSpec = {
  * cannot compose options; the landing only suggests a route that is dispatchable right now.
  */
 export const DISPATCH_ROUTES = {
+	"literature/literature-quick-check": { botId: "literature", playbook: "literature-quick-check" },
+	"literature/literature-close-reading": { botId: "literature", playbook: "literature-close-reading" },
+	"literature/literature-systematic-review": {
+		botId: "literature",
+		playbook: "literature-systematic-review",
+	},
+	"knowledge/knowledge-search-check": { botId: "knowledge", playbook: "knowledge-search-check" },
+	"knowledge/knowledge-wiki-proposal": { botId: "knowledge", playbook: "knowledge-wiki-proposal" },
+	"knowledge/knowledge-explainer": { botId: "knowledge", playbook: "knowledge-explainer" },
 	"analysis/differential-expression": { botId: "analysis", playbook: "differential-expression" },
 	"review/result-review": { botId: "review", playbook: "result-review" },
 } as const satisfies Record<string, { botId: string; playbook: string }>;
@@ -83,6 +92,18 @@ const BOT_DISPATCH: DecisionQuestionSpec = {
 				"Decide whether the user's request should be handed to one of the candidate bot playbooks, and to which one. Only choose a candidate that is listed as available.",
 			criteria: {
 				[NO_DISPATCH]: "No delegation: the main bot answers or handles it itself",
+				"literature/literature-quick-check":
+					"The literature bot's quick-check playbook: checking one claim or question against cited sources",
+				"literature/literature-close-reading":
+					"The literature bot's close-reading playbook: reading one paper closely, with a candidate research note",
+				"literature/literature-systematic-review":
+					"The literature bot's systematic-review playbook: searching and screening literature into a candidate list",
+				"knowledge/knowledge-search-check":
+					"The knowledge bot's search-and-check playbook: checking an answer or claim against the knowledge base",
+				"knowledge/knowledge-wiki-proposal":
+					"The knowledge bot's Wiki proposal playbook: drafting Wiki changes for the user to approve",
+				"knowledge/knowledge-explainer":
+					"The knowledge bot's explainer playbook: drafting an explanation grounded in the knowledge base",
 				"analysis/differential-expression":
 					"The analysis bot's differential-expression playbook: a two-group differential expression analysis on registered count data",
 				"review/result-review":
@@ -90,7 +111,7 @@ const BOT_DISPATCH: DecisionQuestionSpec = {
 			},
 		},
 	},
-	egress: { request: 1000, candidates: 1000 },
+	egress: { request: 1000, candidates: 2400 },
 	threshold: 0.7,
 	fallback: () => ({ route: NO_DISPATCH }),
 };

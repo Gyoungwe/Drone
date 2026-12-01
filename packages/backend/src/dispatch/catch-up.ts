@@ -23,7 +23,16 @@ function base(task: DispatchTask): ItemBase {
 		...(task.verdict ? { verdict: task.verdict } : {}),
 		...(task.summary ? { summary: task.summary.slice(0, 500) } : {}),
 		...(task.questions?.length ? { questions: task.questions.slice(0, 10) } : {}),
+		...(task.candidates ? { candidates: task.candidates } : {}),
 	};
+}
+
+/** 等你定的种类：等确认 > 有疑点 > 卡住了带问题 > 只带候选（回报通过但有候选等你决定写不写）。 */
+function waitingKind(task: DispatchTask): CatchUpItem["kind"] {
+	if (task.state === "awaiting-confirmation") return "awaiting-confirmation";
+	if (task.verdict === "issue") return "issue";
+	if (task.verdict === "blocked" && (task.questions?.length ?? 0) > 0) return "blocked";
+	return "candidates";
 }
 
 /** 等你定的那件事最后一次变化的时刻（等确认 = 进入等待的那一行；回报 = 完成那一行）。 */
@@ -57,23 +66,14 @@ function fromEvent(event: HappenedEvent): CatchUpItem {
 }
 
 /**
- * 追赶摘要（只读）：先列等用户定的（等确认、回报「卡住了」且带问题、回报「有疑点」——处理掉之前一直在，
+ * 追赶摘要（只读）：先列等用户定的（等确认、回报「卡住了」且带问题、回报「有疑点」、回报带候选——处理掉之前一直在，
  * 不因「看过了」消失），再列 since 之后发生过的（完成、跳过、错过、被拒、失败、中断）。都是新到旧。
  */
 export function buildCatchUp(state: DispatchState, since: number): CatchUp {
 	const waitingTasks = state.tasks.filter(waitsForUser);
 	const waitingIds = new Set(waitingTasks.map((task) => task.taskId));
 	const waiting: CatchUpItem[] = waitingTasks
-		.map((task) => ({
-			...base(task),
-			kind:
-				task.state === "awaiting-confirmation"
-					? ("awaiting-confirmation" as const)
-					: task.verdict === "issue"
-						? ("issue" as const)
-						: ("blocked" as const),
-			at: waitingSince(state, task),
-		}))
+		.map((task) => ({ ...base(task), kind: waitingKind(task), at: waitingSince(state, task) }))
 		.sort((a, b) => b.at - a.at);
 	const happened = state.events
 		.filter(happenedKind)

@@ -8,6 +8,7 @@ import { MemoryStore } from "../../src/memory/store";
 import { SessionService } from "../../src/session-service";
 import { startFakeDecisionService } from "../decision-fake-server";
 import { manifestFor, SHIPPED_BOTS_DIR } from "./bundled-bots";
+import { readOnlyPluginIntegration } from "./read-only-plugins.mjs";
 import { testKeychain } from "./test-keychain";
 
 /**
@@ -90,7 +91,7 @@ async function folders(options) {
 }
 
 /** The production SessionService over those folders with an offline scripted model and a memory store. */
-async function backendFor(paths) {
+async function backendFor(paths, options = {}) {
 	const modelRuntime = await ModelRuntime.create({
 		authPath: join(paths.agentDir, "auth.json"),
 		modelsPath: null,
@@ -101,7 +102,15 @@ async function backendFor(paths) {
 	modelRuntime.registerNativeProvider(faux.provider);
 	vi.spyOn(modelRuntime, "hasConfiguredAuth").mockReturnValue(true);
 	const memory = new MemoryStore(join(paths.agentDir, "memory", "memory.db"));
+	const holder = {};
+	const nativeRuntime = options.readOnlyPlugins
+		? await readOnlyPluginIntegration(paths.root, () => holder.backend.pluginSessions)
+		: undefined;
 	const backend = new SessionService({
+		...(nativeRuntime
+			? { desktopIntegration: { appendSystemPrompt: [], additionalSkillPaths: [], nativeRuntime } }
+			: {}),
+		...(options.customTools ? { customTools: options.customTools } : {}),
 		projectTrust: false,
 		lazyCapabilities: false,
 		bundledBots: { dir: paths.bundledDir, digests: paths.digests },
@@ -109,6 +118,7 @@ async function backendFor(paths) {
 		hostKeyProtector: testKeychain(),
 		userDataDir: join(paths.root, "user-data"),
 	});
+	holder.backend = backend;
 	backend.modelRuntime = modelRuntime;
 	vi.spyOn(backend.modelSettings, "getSubagentModel").mockResolvedValue(
 		`${faux.provider.id}/${faux.getModel().id}`,
@@ -154,11 +164,13 @@ async function mainSession(backend, faux, cwd, mode) {
  * Options: `editBots(dir, root)` changes the shipped copy before its manifest is built; `userBots` are
  * written to the user's agents folder; `decision(request)` turns the fake decision service on with those
  * answers (`decisionEnabled: false` saves it switched off); `answer(request)` answers host approval
- * requests (default "deny"); `mode` is the main session's permission mode (default full access).
+ * requests (default "deny"); `mode` is the main session's permission mode (default full access);
+ * `readOnlyPlugins` gives child sessions the T676 read-only plugin stand-in; `customTools` are host tools of
+ * the main session (stand-ins for plugin write tools).
  */
 export async function botModeHost(options = {}) {
 	const paths = await folders(options);
-	const { backend, faux, memory, close } = await backendFor(paths);
+	const { backend, faux, memory, close } = await backendFor(paths, options);
 	const cleanups = [close];
 	const fake = await decisionService(options.decision, cleanups);
 	await configureDecision(backend, fake, options);

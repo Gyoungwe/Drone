@@ -92,14 +92,23 @@ it("lists the base set of subagents plus exactly the analysis and review bots wh
 			agent.source,
 		]);
 		const after = (await bots.discover(cwd, { projectTrusted })).map((agent) => [agent.name, agent.source]);
-		// T664 放开两个自带 bot：恰好多出 analysis 与 review（literature、knowledge 仍是草稿，不出现）。
+		// T664 放开 analysis 与 review，T676 放开 literature 与 knowledge：恰好多出这四个自带 bot（main 不出现）。
 		const [scout, ...rest] = before;
-		expect(after).toEqual([scout, ["analysis", "builtin"], ["review", "builtin"], ...rest]);
+		expect(after).toEqual([
+			scout,
+			["analysis", "builtin"],
+			["knowledge", "builtin"],
+			["literature", "builtin"],
+			["review", "builtin"],
+			...rest,
+		]);
 	}
 	const settings = new SubagentService({} as never, cwd, bots.discover);
 	expect((await settings.listAvailable()).map((agent) => agent.name)).toEqual([
 		"scout",
 		"analysis",
+		"knowledge",
+		"literature",
 		"review",
 		"helper",
 		...["knowledge-navigator", "knowledge-evidence-curator", "knowledge-wiki-editor", "knowledge-explainer"],
