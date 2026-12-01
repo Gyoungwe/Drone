@@ -8,14 +8,15 @@
 
 ```
 渲染端 overlay ──▶ 转发口 127.0.0.1:4748 ──▶ Tencil daemon 127.0.0.1:4747
-   (按 C 点选)      (Vite 开发插件，旁路记录)      (tencil start，Claude Code 只读)
+   (按 C 点选)      (Vite 开发插件，硬闸+记录)     (tencil start，Claude Code 只读)
                          │
                          └─▶ $DRONE_TENCIL_MARKS/marks.jsonl + <标记 id>-<n>.jpeg
 ```
 
 - `packages/desktop/scripts/tencil-dev.ts`：只在 serve 且 `DRONE_TENCIL=1` 时动态加载 `tencil/vite`，并且只在这一条链路上给 CSP 放行转发口和 Tencil 的内联加载脚本（按 sha256 放行，不开 `'unsafe-inline'`）。`index.html` 原文和生产 CSP 不变。
-- `scripts/tencil-tap.ts`：本机转发口。HTTP/WebSocket 原样转给 daemon，只旁路读出 overlay 发出的 `thread.create`/`thread.edit`。
-- `scripts/tencil-marks.ts`：把这两类消息追加成 `marks.jsonl` 的一行，截图解码后存到同一个目录。
+- `scripts/tencil-tap.ts`：本机转发口。HTTP 原样转给 daemon；WebSocket 中 overlay 发出的每条消息都要先过硬闸，再转发（帧编解码见 `tencil-ws.ts`）。
+- `scripts/tencil-gate.ts`：**硬闸，默认开启，不需要也不能用环境变量关闭。** 按 Tencil 0.15.2 协议核对过消息类型：`thread.create` 一律改写成排队草稿（`draft: true`，并去掉续接已有 agent 会话的 `providerThreadId`）后再转发；`drafts.send`、`thread.reply` 以及任何不在白名单里的类型都不转发，只在 `marks.jsonl` 记一行 `kind: "blocked-send"`。所以不管按什么键，都不会有提示交给 agent。
+- `scripts/tencil-marks.ts`：把 `thread.create`/`thread.edit` 追加成 `marks.jsonl` 的一行，截图解码后存到同一个目录。
 
 ## 一次性准备
 
@@ -54,10 +55,10 @@ DRONE_TENCIL_MARKS=<标记目录> npm run dev:tencil
 ## 怎么标
 
 1. 在开发窗口里按 `C`，鼠标悬停时会显示「组件名 · 标签」，点一下要标的元素。
-2. 点输入框下方的层叠图标（**Batch**）打开排队模式，按钮会高亮。打开后标记只排队，不会发给 agent。
+2. 可以点输入框下方的层叠图标（**Batch**）打开排队模式，界面会和实际行为一致。不打开也没关系，硬闸会把每条标记都改成排队草稿。
 3. 想附截图就点相机图标（显示为 *Screenshot attached*）。
 4. 写说明，按 Enter。元素上会出现编号圆点，工具栏会显示 `Send N`。
-5. **不要点 `Send N`。** 即使点了，agent 也是只读的；但会消耗额度，而且没有必要。
+5. 点 `Send N` 或在线程里回复都**不会**发给 agent：硬闸拦下后只在 `marks.jsonl` 记一行 `blocked-send`，按钮看起来没有反应，属于正常现象。即便绕过硬闸，daemon 侧的 agent 也只读。
 
 改已排队的说明，也会追加一行 `kind: "edit"` 记录。
 

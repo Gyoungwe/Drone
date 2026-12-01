@@ -1,5 +1,5 @@
 // 开发态 Tencil 标记记录（T709）：把 overlay 发出的 thread.create / thread.edit 变成 marks.jsonl 的一行，截图存同目录。
-// 由 tencil-tap.ts 的转发口旁路调用；只写标记目录，拒绝路径穿越与非图片 MIME，不碰仓库源码。
+// 由 tencil-gate.ts 在转发前调用；只写标记目录，拒绝路径穿越与非图片 MIME，不碰仓库源码。
 import { appendFileSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
@@ -121,8 +121,17 @@ export function recordMark(dir: string, text: string, warn: (msg: string) => voi
 		warn(`[tencil-marks] 无法解析 overlay 消息：${String(error)}`);
 		return;
 	}
-	mkdirSync(dir, { recursive: true, mode: 0o700 });
-	const base = realpathSync(dir);
+	const base = markBase(dir);
 	const record = markRecord(base, message, new Date().toISOString(), warn);
-	if (record) appendFileSync(resolve(base, "marks.jsonl"), `${JSON.stringify(record)}\n`, { mode: 0o600 });
+	if (record) appendRecord(base, record);
+}
+
+function markBase(dir: string): string {
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	return realpathSync(dir);
+}
+
+/** 往 marks.jsonl 追加一行（tencil-gate.ts 用它记 blocked-send）。 */
+export function appendRecord(dir: string, record: object): void {
+	appendFileSync(resolve(markBase(dir), "marks.jsonl"), `${JSON.stringify(record)}\n`, { mode: 0o600 });
 }

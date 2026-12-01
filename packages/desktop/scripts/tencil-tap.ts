@@ -1,67 +1,11 @@
 // 开发态 Tencil 转发口（T709）：夹在 overlay 与 Tencil daemon 之间，只监听 127.0.0.1 并校验 Host/Origin，
-// 拒绝跨站网页与 DNS 重绑定；旁路读出客户端文本消息交给 tencil-marks.ts 记录。
-// daemon 侧以 `--runtime-mode approval-required` 只读启动（见 docs/tencil-dev.md），不改仓库代码。
+// 拒绝跨站网页与 DNS 重绑定；overlay 发往 daemon 的每条消息先过硬闸（tencil-gate.ts），会启动 agent 的一律拦下。
+// daemon 侧另以 `--runtime-mode approval-required` 只读启动（见 docs/tencil-dev.md），双重保证不改仓库代码。
 import { mkdirSync } from "node:fs";
 import { createServer, type IncomingMessage, request, type Server } from "node:http";
 import { connect } from "node:net";
-import { recordMark } from "./tencil-marks";
-
-const MAX_TAP_BYTES = 24 * 1024 * 1024;
-
-interface Frame {
-	opcode: number;
-	fin: boolean;
-	payload: Buffer;
-	size: number;
-}
-
-/** 读一帧 WebSocket 帧（客户端帧带掩码）；数据还不完整时返回 undefined。 */
-function readFrame(buf: Buffer): Frame | undefined {
-	if (buf.length < 2) return undefined;
-	const first = buf.readUInt8(0);
-	const second = buf.readUInt8(1);
-	let length = second & 0x7f;
-	let offset = 2;
-	if (length === 126) {
-		if (buf.length < 4) return undefined;
-		length = buf.readUInt16BE(2);
-		offset = 4;
-	} else if (length === 127) {
-		if (buf.length < 10) return undefined;
-		length = Number(buf.readBigUInt64BE(2));
-		offset = 10;
-	}
-	const mask = second & 0x80 ? buf.subarray(offset, offset + 4) : undefined;
-	const start = offset + (mask ? 4 : 0);
-	if (buf.length < start + length) return undefined;
-	const payload = Buffer.from(buf.subarray(start, start + length));
-	if (mask) for (const [i, byte] of payload.entries()) payload[i] = byte ^ mask.readUInt8(i % 4);
-	return { opcode: first & 0x0f, fin: (first & 0x80) !== 0, payload, size: start + length };
-}
-
-/** 把客户端字节流拼成完整文本消息；控制帧与二进制消息略过。 */
-function textMessages(onText: (text: string) => void): (chunk: Buffer) => void {
-	let pending = Buffer.alloc(0);
-	let parts: Buffer[] = [];
-	let isText = false;
-	return (chunk) => {
-		pending = Buffer.concat([pending, chunk]);
-		if (pending.length > MAX_TAP_BYTES) {
-			pending = Buffer.alloc(0);
-			parts = [];
-			return;
-		}
-		for (let frame = readFrame(pending); frame; frame = readFrame(pending)) {
-			pending = pending.subarray(frame.size);
-			if (frame.opcode >= 0x8) continue;
-			if (frame.opcode !== 0) isText = frame.opcode === 1;
-			parts.push(frame.payload);
-			if (!frame.fin) continue;
-			if (isText) onText(Buffer.concat(parts).toString("utf8"));
-			parts = [];
-		}
-	};
-}
+import { gateClientMessage } from "./tencil-gate";
+import { clientGate } from "./tencil-ws";
 
 function isAllowedOrigin(origin: string | undefined, devPort: number): boolean {
 	return origin === `http://localhost:${devPort}` || origin === `http://127.0.0.1:${devPort}`;
@@ -126,14 +70,22 @@ export function startMarkTap(opts: {
 		)
 			return void socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
 		const upstream = connect(opts.daemonPort, "127.0.0.1");
-		const tap = textMessages((text) => recordMark(opts.dir, text, opts.warn));
+		// 客户端 → daemon 不直接 pipe：每条消息先过硬闸（tencil-gate.ts），会启动 agent 的一律不转发。
+		const gate = clientGate(
+			(bytes) => upstream.write(bytes),
+			(text) => gateClientMessage(opts.dir, text, opts.warn),
+			() => {
+				opts.warn("[tencil-tap] overlay 消息超过上限，断开连接");
+				socket.destroy();
+				upstream.destroy();
+			},
+		);
 		upstream.write(upstreamHead(req, opts.daemonPort));
-		upstream.write(head);
-		tap(head);
-		socket.on("data", (chunk: Buffer) => tap(chunk));
+		gate(head);
+		socket.on("data", (chunk: Buffer) => gate(chunk));
+		socket.on("end", () => upstream.end());
 		upstream.on("error", () => socket.destroy());
 		socket.on("error", () => upstream.destroy());
-		socket.pipe(upstream);
 		upstream.pipe(socket);
 	});
 	server.listen(opts.tapPort, "127.0.0.1");
