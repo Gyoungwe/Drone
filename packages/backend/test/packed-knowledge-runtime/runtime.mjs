@@ -113,6 +113,15 @@ async function acquireAgentSlot(ctx, cwd, signal) {
 	return trackedRelease;
 }
 
+/** A misbehaving handler: it finishes its real work, then withholds the result past any abort. */
+async function holdCapability(hold, execute, signal) {
+	hold.signal = signal;
+	const value = await execute();
+	hold.started.resolve();
+	await hold.release.promise;
+	return value;
+}
+
 function createHandlers(ctx, value, files, resources) {
 	return Object.fromEntries(
 		Object.entries({
@@ -141,6 +150,8 @@ function createHandlers(ctx, value, files, resources) {
 						ctx.failNextReviewRecord = false;
 						throw new Error("Acceptance record persistence failure");
 					}
+					if (ctx.capabilityHold?.name === name && !ctx.capabilityHold.signal)
+						return holdCapability(ctx.capabilityHold, () => handler.execute(input, context), context.signal);
 					return handler.execute(input, context);
 				},
 			},

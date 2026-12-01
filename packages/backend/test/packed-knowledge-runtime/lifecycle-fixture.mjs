@@ -1,10 +1,8 @@
-import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { expect } from "vitest";
 import { cleanupRuntime } from "./evidence.mjs";
 import { packageChildren } from "./helpers.mjs";
-import { prepareReviewProposals } from "./review-preview.mjs";
 import { createRuntime } from "./runtime.mjs";
 import { configureOfflineModel, createWritableSession } from "./sdk-sessions.mjs";
 import { createContext, prepareArtifact } from "./setup.mjs";
@@ -34,8 +32,9 @@ export async function withLifecycle(work) {
 }
 
 async function cleanupLifecycle(ctx) {
-	// Release the deliberately uncooperative provider before draining its host capability.
+	// Release the deliberately uncooperative provider and capability before draining the host.
 	ctx.modelGate?.reply.resolve(ctx.modelReply);
+	ctx.capabilityHold?.release.resolve();
 	await Promise.allSettled(ctx.lifecyclePending);
 	ctx.complete?.mockRestore();
 	await cleanupRuntime(ctx);
@@ -51,31 +50,10 @@ async function prepareLifecycle(ctx) {
 	expect(ctx.processes).toHaveLength(2);
 	await configureOfflineModel(ctx);
 	ctx.settingsManager = SettingsManager.inMemory({});
-	await prepareReviewProposals(ctx);
 	await createWritableSession(ctx);
-	await writeFile(join(ctx.vault, ctx.modelProposal.path), ctx.beforeWiki);
-	await writeFile(
-		join(ctx.pendingDirectory, `${ctx.modelProposal.id}.json`),
-		JSON.stringify(ctx.modelProposal),
-	);
-	ctx.pendingBytes = await readFile(join(ctx.pendingDirectory, `${ctx.modelProposal.id}.json`));
-	ctx.modelIdentity = {
-		revision: ctx.overview.binding.revision,
-		id: ctx.modelProposal.id,
-		expectedProposalHash: ctx.modelProposal.proposalHash,
-	};
-	ctx.modelInput = { ...ctx.modelIdentity, acknowledged: true, autoApply: true };
-	ctx.advice = {
-		summary: "The recorded synthetic source supports the proposed change.",
-		verdict: "approve",
-		cautions: [],
+	ctx.submission = {
+		summary: "The assigned synthetic note only records Orchid assay evidence.",
 		source_paths: [ctx.sharedNote],
-		checks: {
-			evidenceSupportsChanges: true,
-			scopeAndUncertaintyPreserved: true,
-			noUnresolvedContradictions: true,
-			humanContentPreserved: true,
-			noInstructionInjection: true,
-		},
+		cautions: ["No other conditions were measured."],
 	};
 }
