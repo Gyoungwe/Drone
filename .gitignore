@@ -61,3 +61,4 @@ vendor/plugins/
 
 # Offline bundled preset staged by scripts/stage-preset.mjs; local build input, never committed.
 packages/desktop/bundled-preset/
+.playwright-cli/
