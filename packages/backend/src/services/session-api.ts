@@ -19,6 +19,7 @@ import { createLogger } from "../log";
 import type { PluginRuntimeSource } from "../plugins/coordinator";
 import { HostEventBridge } from "../plugins/host-event-bridge";
 import type { InquiryRerunPort } from "../plugins/inquiry-rerun-capability";
+import type { NativeEventAllowances } from "../plugins/native-event-allowances";
 import { pdfTextCapabilityHandlers } from "../plugins/pdf-text-capability";
 import { PluginCredentialStore } from "../plugins/plugin-credentials";
 import { hostEventsApproved } from "../plugins/policy-consent";
@@ -110,6 +111,10 @@ export class SessionServiceApi extends SessionSettingsApi {
 
 	getTaskGrants(): TaskGrantStore {
 		return this.host.taskGrants;
+	}
+
+	getEventAllowances(): NativeEventAllowances {
+		return this.host.sessionPermissions.eventAllowances;
 	}
 
 	getPluginCallerContext(sessionId: string): PluginSessionCallerContext | undefined {

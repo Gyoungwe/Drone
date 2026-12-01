@@ -84,8 +84,9 @@ describe("keychain and key-file problems are explained", () => {
 		expect(within(notice).queryByRole("button")).toBeNull();
 	});
 
-	it("nothing to say when signing works", async () => {
-		const pi = signing("ok");
+	it.each(["ok", "unknown"] as const)("nothing to say when signing is %s", async (state) => {
+		// T685: unknown = signing not used yet this run; the host did not touch the keychain, so no claim either way.
+		const pi = signing(state);
 		render(<SigningNotice />);
 		await waitFor(() => expect(pi.getSigningStatus).toHaveBeenCalled());
 		expect(screen.queryByTestId("signing-notice")).toBeNull();

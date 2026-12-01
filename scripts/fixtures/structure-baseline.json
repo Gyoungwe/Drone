@@ -14,7 +14,7 @@
 	"file-lines\tpackages/backend/src/knowledge/ui.ts": 922,
 	"file-lines\tpackages/backend/src/mcp/service.ts": 442,
 	"file-lines\tpackages/backend/src/plugin-sandbox.ts": 669,
-	"file-lines\tpackages/backend/src/plugins/coordinator.ts": 695,
+	"file-lines\tpackages/backend/src/plugins/coordinator.ts": 686,
 	"file-lines\tpackages/backend/src/plugins/file-capabilities.ts": 883,
 	"file-lines\tpackages/backend/src/plugins/process-runtime.test.ts": 793,
 	"file-lines\tpackages/backend/src/plugins/runtime.test.ts": 471,

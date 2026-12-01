@@ -46,6 +46,7 @@ it("starts a built-in package's runtime without asking, and still asks for every
 		tmpdir(),
 		{
 			getTaskGrants: () => ({}),
+			getEventAllowances: () => undefined,
 			// The P5 composition registers the fact journal in the host's
 			// storage ledger when the runtime is built, so the stub returns
 			// one stable registry rather than a fresh one per call.

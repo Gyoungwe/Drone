@@ -281,6 +281,7 @@ function adaptNativeExtension(
 					inputSchema: {},
 					resultSchema: {},
 					effect: native.eventEffects?.[name] ?? (name === "session_start" ? "read" : "write"),
+					nativeEvent: name,
 					execute: async (_input, call) =>
 						handler(
 							event,

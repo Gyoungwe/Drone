@@ -769,6 +769,7 @@ it("exposes eight generic session handlers without a model declaration, then gat
 		getPluginSourceCapabilities: (s: { requestsTaskGrant?: boolean }) =>
 			s.requestsTaskGrant ? { "task.grant.request": handler } : {},
 		getTaskGrants: () => taskGrants,
+		getEventAllowances: () => undefined,
 		getPluginWorkspaceCapabilities: () => ({ "workspace.readFile": handler }),
 		getStorageRegistry: () => new StorageRegistry(),
 	};
@@ -818,7 +819,6 @@ it("exposes eight generic session handlers without a model declaration, then gat
 	expect(withAdoption.handlers["session.records.adoption.commit"]).toBe(handler);
 	expect(withAdoption.handlers["model.generate"]).toBeUndefined();
 	expect(without.handlers["session.records.adoption.inspect"]).toBeUndefined();
-
 	expect(withModel.handlers["model.toolStep"]).toBe(handler);
 	// Task authorization only for packages that declared drone.taskGrants; the bridge validates sources.
 	expect(without.handlers["task.grant.request"]).toBeUndefined();

@@ -105,7 +105,8 @@ export function SigningNotice({ onReset }: { onReset?: () => void }) {
 				{message.text}
 			</p>
 		);
-	if (!status || status.state === "ok") return null;
+	// unknown：本次运行还没用到签名，宿主没碰钥匙串，没有可报的问题。
+	if (!status || status.state === "ok" || status.state === "unknown") return null;
 	const keychain = status.state === "keychain-unavailable";
 	return (
 		<section

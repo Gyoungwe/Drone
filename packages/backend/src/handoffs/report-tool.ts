@@ -10,6 +10,7 @@ import { Type } from "typebox";
 import type { BotRunDeps } from "../bots/run-tracker";
 import type { AgentToolResult, ToolDefinition } from "../session-engine/sdk";
 import type { EvaluatedReport } from "./evidence";
+import { retrievalOutcome, verifiedVerdict } from "./retrieval-outcome";
 
 export const HANDOFF_REPORT_TOOL = "handoff_report";
 
@@ -169,7 +170,12 @@ export function makeHandoffReportTool(deps: BotRunDeps): ToolDefinition<typeof h
 			const recorder = deps.bots?.runs.handoffs;
 			if (!runId || !recorder?.isOpen(runId))
 				throw new Error("handoff-missing: this run has no task brief to report against");
-			const outcome = await recorder.submit(runId, input);
+			// 结论按宿主看到的工具成败核一遍：检索全失败时不照收 bot 自报的 pass（T685）。
+			const checked = verifiedVerdict(input.verdict, retrievalOutcome(ctx.sessionManager.getBranch()));
+			const report = checked.note
+				? { ...input, verdict: checked.verdict, summary: `${checked.note}\n${input.summary}`.slice(0, 4000) }
+				: input;
+			const outcome = await recorder.submit(runId, report);
 			const evaluated = outcome.evaluated;
 			const droppedCandidates = outcome.candidates.dropped;
 			const notes = droppedLines(evaluated, droppedCandidates);
@@ -182,7 +188,7 @@ export function makeHandoffReportTool(deps: BotRunDeps): ToolDefinition<typeof h
 				);
 			const submissions = outcome.record.report?.submissions ?? 1;
 			const kept = outcome.candidates.candidates.length;
-			const head = `Handoff report recorded (verdict: ${input.verdict}, accepted submission ${submissions}). Kept ${evaluated.findings.length} finding(s); dropped ${evaluated.droppedFindings} without valid evidence.${kept ? ` Kept ${kept} candidate(s); nothing was written: the user decides in the main session.` : ""}`;
+			const head = `${checked.note ? `${checked.note}\n` : ""}Handoff report recorded (verdict: ${report.verdict}, accepted submission ${submissions}). Kept ${evaluated.findings.length} finding(s); dropped ${evaluated.droppedFindings} without valid evidence.${kept ? ` Kept ${kept} candidate(s); nothing was written: the user decides in the main session.` : ""}`;
 			const tail = notes.length
 				? "Call handoff_report again with evidence for the dropped findings if they matter; the last accepted report counts."
 				: "";
@@ -190,7 +196,7 @@ export function makeHandoffReportTool(deps: BotRunDeps): ToolDefinition<typeof h
 				content: [{ type: "text", text: [head, ...notes, tail].filter(Boolean).join("\n") }],
 				details: {
 					stored: true,
-					verdict: input.verdict,
+					verdict: report.verdict,
 					submissions,
 					droppedFindings: evaluated.droppedFindings,
 					dropped: evaluated.dropped,
