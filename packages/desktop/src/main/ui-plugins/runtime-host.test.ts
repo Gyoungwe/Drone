@@ -739,7 +739,7 @@ it("closes a pending parent-window runtime permission dialog through the actual 
 	expect(await answer).toBe(false);
 });
 
-it("exposes eight generic session handlers without a model declaration, then gates exactly three model handlers", async () => {
+it("exposes ten generic session handlers without a model declaration, then gates exactly three model handlers", async () => {
 	const handler = {
 		effect: "read",
 		inputSchema: { type: "null" },
@@ -787,7 +787,9 @@ it("exposes eight generic session handlers without a model declaration, then gat
 			.filter((name) => name.startsWith("session."))
 			.sort(),
 	).toEqual([
+		"session.capabilities",
 		"session.confirm",
+		"session.decision.record",
 		"session.input",
 		"session.inspect",
 		"session.notify",
@@ -798,9 +800,7 @@ it("exposes eight generic session handlers without a model declaration, then gat
 	]);
 	for (const name of ["session.records.read", "session.records.append", "session.notify"])
 		expect(without.handlers[name]).toBe(handler);
-	expect(without.handlers["model.selection"]).toBeUndefined();
-	expect(without.handlers["model.generate"]).toBeUndefined();
-	expect(without.handlers["model.toolStep"]).toBeUndefined();
+	expect(Object.keys(without.handlers).filter((name) => name.startsWith("model."))).toEqual([]);
 	const withModel = await desktop.bridgeOptions.capabilities(
 		{ ...selected, requestsModel: true },
 		owner,
