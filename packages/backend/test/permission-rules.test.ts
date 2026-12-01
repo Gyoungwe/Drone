@@ -261,9 +261,11 @@ describe("matchTextFor / suggestPattern", () => {
 		expect(suggestPattern("my_tool", { foo: 1 })).toBe("my_tool");
 	});
 
-	it("patternMatchesToolCall：模式键 vs 工具调用（bash 走命令链候选）", () => {
+	it("patternMatchesToolCall：模式键 vs 工具调用（bash 逐段：每段都须命中）", () => {
 		expect(patternMatchesToolCall("bash: git push*", "bash", "git push origin main")).toBe(true);
-		expect(patternMatchesToolCall("bash: git push*", "bash", "cd /x && git push origin")).toBe(true);
+		// T677：cd 段未命中，整条不算命中（旧行为是任一段命中即算）
+		expect(patternMatchesToolCall("bash: git push*", "bash", "cd /x && git push origin")).toBe(false);
+		expect(patternMatchesToolCall("bash: git push*", "bash", "git push a && git push b")).toBe(true);
 		expect(patternMatchesToolCall("bash: git push*", "bash", "git status")).toBe(false);
 		expect(patternMatchesToolCall("write: /dir/*", "write", "/dir/a.ts")).toBe(true);
 		expect(patternMatchesToolCall("write: /dir/*", "edit", "/dir/a.ts")).toBe(false);

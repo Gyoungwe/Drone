@@ -6,12 +6,14 @@ import type { ToolRiskReview } from "../decisions/tool-risk";
 import { createLogger } from "../log";
 import { createWorkspacesLoader, suggestRootCandidate } from "../project/workspace-store";
 import {
+	bashAskTitle,
 	createPermissionConfigLoader,
 	evaluateBashCommand,
+	evaluateBashSegment,
 	evaluateRules,
 	matchTextFor,
+	memoryVerdict,
 	type PermissionAction,
-	patternMatchesToolCall,
 	suggestPattern,
 } from ".";
 import { type PermissionAuditEntry, PermissionAuditLog, permissionAuditPath } from "./audit";
@@ -142,7 +144,7 @@ export function makePermissionGateExtensions(
 					isRmSegment(segment) && rmSegmentExempt(segment, base) ? config.outside.temporary : null;
 				const bashResult =
 					event.toolName === "bash" && matchText
-						? evaluateBashCommand(config.rules, matchText, "ask", rmExempt)
+						? { ...evaluateBashCommand(config.rules, matchText, "ask", rmExempt), command: matchText }
 						: null;
 				let action: PermissionAction = bashResult
 					? bashResult.action
@@ -251,15 +253,14 @@ export function makePermissionGateExtensions(
 					action === "allow" && !fullAccess ? await options?.reviewRisk?.(event.toolName, input) : undefined;
 				if (action === "allow" && !risk) return;
 
-				// 项目级记忆（allowAlways 持久化）：ask 可被覆盖，deny 已在上面返回；
-				// 无匹配文本的自定义工具也可命中工具名级记忆（patternMatchesToolCall 对 null 宽容）
-				// The fixed list never matches remembered patterns: "always allow" there covers only the exact command
-				if (projectRoot && !irreversible) {
-					const allowed = loadWorkspaces().projects[projectRoot]?.allowed ?? [];
-					if (allowed.some((pattern) => patternMatchesToolCall(pattern, event.toolName, patternText))) {
-						return;
-					}
-				}
+				// 项目级记忆（allowAlways 持久化，判定见 memoryVerdict）：ask 可被覆盖，deny 已在上面返回；风险复核时
+				// 规则放行的 bash 段不算。The fixed list never matches remembered patterns (exact command only)
+				const remembered =
+					(projectRoot && !irreversible && loadWorkspaces().projects[projectRoot]?.allowed) || [];
+				const ruleAllows = (s: string) =>
+					!risk && evaluateBashSegment(config.rules, s, "ask", rmExempt) === "allow";
+				const verdict = memoryVerdict(event.toolName, patternText, remembered, ruleAllows);
+				if (verdict.remembered) return;
 
 				// Only replace the default whole-tool write/edit ask with an explicit task directory grant.
 				// Pattern-specific asks, denies, commands, credentials and other tools retain their existing gates.
@@ -302,12 +303,12 @@ export function makePermissionGateExtensions(
 					return;
 				}
 
-				// 标题 = 记忆模式键。bash 用命中危险段（allowAlways 按标题记忆 = 会话白名单，
-				// 直接拿整串会导致 cd* 之类前缀入白名单，后续链式命令被误放行）
+				// 标题 = 记忆模式键。bash 用待确认段的键（bashAskTitle；整串前缀如 cd* 入白名单会顺带放行链式命令）
+				const bashAsk = bashResult && bashAskTitle(bashResult.command, verdict.pending, bashResult.segment);
 				const title = irreversible
 					? `bash: ${matchText}`
-					: bashResult
-						? `${risk ? "risk-review " : ""}${suggestPattern("bash", { command: bashResult.segment })}`
+					: bashAsk
+						? `${risk ? "risk-review " : ""}${bashAsk.title}`
 						: isPath && patternText
 							? suggestPattern(event.toolName, { path: patternText })
 							: suggestPattern(event.toolName, input);
@@ -320,7 +321,7 @@ export function makePermissionGateExtensions(
 					.join("\n\n");
 				const meta = {
 					kind: isPath ? ("path" as const) : ("command" as const),
-					...(irreversible ? { sessionOnly: true } : {}),
+					...(irreversible || bashAsk?.sessionOnly ? { sessionOnly: true } : {}),
 					// 「允许此目录」候选根：仅越界路径类有意义（git 根启发式，home 安全守卫在内）
 					suggestDir: outside ? (suggestRootCandidate(patternText ?? "") ?? undefined) : undefined,
 				};

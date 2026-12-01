@@ -235,12 +235,12 @@ describe("permission-gate 扩展", () => {
 			}),
 		);
 		const { call, confirms } = makeHarness(dir, false, { projectRoot: root });
-		// 记忆命中（含命令链切段：cd x && npm test 命中 bash: npm test*）
 		await expect(call("bash", { command: "npm test" })).resolves.toBeUndefined();
-		await expect(call("bash", { command: "cd /tmp && npm test --watch" })).resolves.toBeUndefined();
-		// 未记忆的模式仍确认
+		// T677 逐段：cd 段（bash 全 ask）未被允许，整条仍确认（标题只含待确认段的键 bash: cd*）；未记忆的模式仍确认
+		await expect(call("bash", { command: "cd /tmp && npm test -w" })).resolves.toMatchObject({ block: true });
 		await expect(call("bash", { command: "npm run build" })).resolves.toMatchObject({ block: true });
-		expect(confirms).toHaveLength(1);
+		expect(confirms).toHaveLength(2);
+		expect(confirms.map((c) => c.title)).toEqual(["bash: cd*", "bash: npm run*"]);
 		// 界外写命中目录前缀记忆 → 放行
 		await expect(call("write", { path: "/safe/notes.md" })).resolves.toBeUndefined();
 		// deny 规则不被记忆覆盖
