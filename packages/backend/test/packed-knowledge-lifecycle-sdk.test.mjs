@@ -1,46 +1,56 @@
-/** Opt-in installed-artifact lifecycle acceptance; each test owns an isolated runtime and SDK session. */
+/**
+ * Opt-in installed-artifact lifecycle acceptance; each test owns an isolated runtime and SDK session.
+ * Run it against the highest compatible pi-knowledge Release (0.5.0 when written; move up with each
+ * release). The blocked operation is the evidence specialist's host `model.toolStep`, which holds an agent slot.
+ */
 import { expect, it } from "vitest";
 import {
-	blockReview,
+	blockCapability,
+	blockDelegation,
 	closeWritableSession,
+	delegationResults,
 	disableKnowledge,
 	expectAbort,
-	expectFreshReview,
+	expectFreshDelegation,
 	expectWorkersReleased,
-	finishRevokedReview,
+	finishCanceledCapability,
+	finishRevokedDelegation,
 	reenableKnowledge,
-	reviewCommand,
 	trackLifecycle,
 } from "./packed-knowledge-runtime/lifecycle.mjs";
 import { withLifecycle } from "./packed-knowledge-runtime/lifecycle-fixture.mjs";
 
 it.skipIf(!process.env.DRONE_KNOWLEDGE_TARBALL)(
-	"caller cancel drops a late model reply and permits another review on the same SDK session",
+	"caller cancel drops a late specialist reply and permits another delegation on the same SDK session",
 	async () =>
 		withLifecycle(async (ctx) => {
-			const controller = new AbortController();
 			const sessionId = ctx.writeSession.sessionId;
-			const gate = await blockReview(ctx, () => reviewCommand(ctx, controller.signal));
-			controller.abort(new Error("Lifecycle caller aborted"));
-			expectAbort(await finishRevokedReview(ctx, gate));
-			expect((await ctx.reviewWrite("modelReviewInfo", ctx.modelIdentity)).lastReview).toBeNull();
-			await expectFreshReview(ctx);
+			const gate = await blockDelegation(ctx);
+			const aborting = ctx.writeSession.abort();
+			trackLifecycle(ctx, aborting);
+			const result = await finishRevokedDelegation(ctx, gate);
+			await aborting;
+			expect(result.status, JSON.stringify(result)).toBe("fulfilled");
+			const [failed] = delegationResults(ctx.writeSession.messages);
+			expect(failed?.isError).toBe(true);
+			expect(JSON.stringify(failed.content)).toMatch(/abort|cancel/i);
+			await expectFreshDelegation(ctx);
 			expect(ctx.writeSession.sessionId).toBe(sessionId);
 		}),
 	120000,
 );
 
 it.skipIf(!process.env.DRONE_KNOWLEDGE_TARBALL)(
-	"session close drains the last native owner and ignores a late model reply",
+	"session close drains the last native owner and ignores a late specialist reply",
 	async () =>
 		withLifecycle(async (ctx) => {
 			// Remove the UI lease first: closing this SDK session must now release the shared owner.
 			await ctx.bridge.revoke("knowledge-artifact", ctx.window.id);
 			const sessionId = ctx.writeSession.sessionId;
-			const gate = await blockReview(ctx, () => reviewCommand(ctx));
+			const gate = await blockDelegation(ctx);
 			const closing = closeWritableSession(ctx);
 			trackLifecycle(ctx, closing);
-			await finishRevokedReview(ctx, gate);
+			await finishRevokedDelegation(ctx, gate);
 			await closing;
 			expect(ctx.sessions.has(sessionId)).toBe(false);
 			await expectWorkersReleased(ctx);
@@ -49,61 +59,54 @@ it.skipIf(!process.env.DRONE_KNOWLEDGE_TARBALL)(
 );
 
 it.skipIf(!process.env.DRONE_KNOWLEDGE_TARBALL)(
-	"plugin disable rejects an in-flight review and releases its workers",
+	"plugin disable stops an in-flight delegation and releases its workers",
 	async () =>
 		withLifecycle(async (ctx) => {
-			const gate = await blockReview(ctx, () => reviewCommand(ctx));
+			const gate = await blockDelegation(ctx);
 			const stopping = disableKnowledge(ctx);
-			await finishRevokedReview(ctx, gate);
+			await finishRevokedDelegation(ctx, gate);
 			await stopping;
 			await expectWorkersReleased(ctx);
 			await expect(
-				ctx.bridge.invoke(ctx.window, ctx.binding, "modelReview", ctx.modelInput, ctx.writeSelection),
+				ctx.bridge.invoke(ctx.window, ctx.binding, "overview", null, ctx.writeSelection),
 			).rejects.toThrow();
 		}),
 	120000,
 );
 
 it.skipIf(!process.env.DRONE_KNOWLEDGE_TARBALL)(
-	"re-enable after in-flight disable creates a usable owner and audits a fresh SDK review",
+	"re-enable after in-flight disable creates a usable owner and completes a fresh SDK delegation",
 	async () =>
 		withLifecycle(async (ctx) => {
 			const previousSessionId = ctx.writeSession.sessionId;
 			const previousPids = ctx.processes.map((child) => child.pid);
-			const gate = await blockReview(ctx, () => reviewCommand(ctx));
+			const gate = await blockDelegation(ctx);
 			const stopping = disableKnowledge(ctx);
-			await finishRevokedReview(ctx, gate);
+			await finishRevokedDelegation(ctx, gate);
 			await stopping;
 			await expectWorkersReleased(ctx);
 			await reenableKnowledge(ctx);
 			expect(ctx.writeSession.sessionId).not.toBe(previousSessionId);
 			expect(ctx.processes.some((child) => previousPids.includes(child.pid))).toBe(false);
-			await expectFreshReview(ctx);
+			await expectFreshDelegation(ctx);
 		}),
 	120000,
 );
 
 it.skipIf(!process.env.DRONE_KNOWLEDGE_TARBALL)(
-	"window caller cancel drops a late model reply and permits another review",
+	"window caller cancel drops a withheld capability result and permits another read",
 	async () =>
 		withLifecycle(async (ctx) => {
-			const requestId = "lifecycle-window-review";
-			const gate = await blockReview(ctx, () =>
-				ctx.bridge.invoke(
-					ctx.window,
-					ctx.binding,
-					"modelReview",
-					{ ...ctx.modelInput, autoApply: true },
-					ctx.writeSelection,
-					requestId,
-				),
-			);
+			const requestId = "lifecycle-window-read";
+			const input = { revision: ctx.overview.binding.revision, path: ctx.sharedNote };
+			const read = (id) =>
+				ctx.bridge.invoke(ctx.window, ctx.binding, "readNote", input, ctx.writeSelection, id);
+			const gate = await blockCapability(ctx, "files.readText", () => read(requestId));
 			const canceling = ctx.bridge.cancel(ctx.window, ctx.binding, ctx.writeSelection, requestId);
 			trackLifecycle(ctx, canceling);
-			expectAbort(await finishRevokedReview(ctx, gate));
+			expectAbort(await finishCanceledCapability(gate));
 			expect(await canceling).toBe(true);
-			expect((await ctx.reviewWrite("modelReviewInfo", ctx.modelIdentity)).lastReview).toBeNull();
-			await expectFreshReview(ctx, () => ctx.reviewWrite("modelReview", ctx.modelInput));
+			expect(await read()).toMatchObject({ missing: false, path: ctx.sharedNote });
 		}),
 	120000,
 );
