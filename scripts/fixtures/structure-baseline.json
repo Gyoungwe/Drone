@@ -37,7 +37,7 @@
 	"file-lines\tpackages/backend/test/context-evaporation.test.ts": 647,
 	"file-lines\tpackages/backend/test/managed-task-continue-sdk.test.mjs": 427,
 	"file-lines\tpackages/backend/test/mcp-service.test.ts": 412,
-	"file-lines\tpackages/backend/test/native-command-protocol-sdk.test.mjs": 531,
+	"file-lines\tpackages/backend/test/native-command-protocol-sdk.test.mjs": 529,
 	"file-lines\tpackages/backend/test/native-delivery-fence-sdk.test.mjs": 630,
 	"file-lines\tpackages/backend/test/packed-discovery-execution-sdk.test.ts": 608,
 	"file-lines\tpackages/backend/test/packed-discovery-owner-sdk.test.ts": 453,

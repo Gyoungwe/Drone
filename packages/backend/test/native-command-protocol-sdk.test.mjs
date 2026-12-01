@@ -70,6 +70,7 @@ async function setup(commandSource = source, nativeName = "command-ui") {
 	vi.spyOn(runtime, "hasConfiguredAuth").mockReturnValue(true);
 	let backend,
 		enabled = true,
+		readOnly = false,
 		allowWrite = () => true;
 	const entered = [],
 		writes = [],
@@ -80,7 +81,9 @@ async function setup(commandSource = source, nativeName = "command-ui") {
 		enabled: () => enabled,
 		approve,
 		factory: () => createProcessPluginRuntime({ ...definition, runtimeDirectory }),
-		getSessionContext: (id) => backend.sessions.getPluginCallerContext(id),
+		// The host's own write gate (a read-only live caller), not a prompt, is how tests deny events.
+		getSessionContext: (id) =>
+			((c) => (c && readOnly ? { ...c, readOnly } : c))(backend.sessions.getPluginCallerContext(id)),
 		capabilities: () => ({
 			resources: [],
 			handlers: {
@@ -142,11 +145,11 @@ async function setup(commandSource = source, nativeName = "command-ui") {
 		setAllow: (value) => {
 			allowWrite = () => value;
 		},
-		setDeniedOperation: (denied) => {
-			allowWrite = (operation) => operation !== denied;
-		},
 		setEnabled: (value) => {
 			enabled = value;
+		},
+		setReadOnly: (value) => {
+			readOnly = value;
 		},
 		window,
 	};
@@ -461,32 +464,27 @@ it("authorizes the four managed chain events with their actual SDK caller before
 		fauxAssistantMessage(fauxToolCall("read", { path: "source.txt" }), { stopReason: "toolUse" }),
 		fauxAssistantMessage("done"),
 	];
-	for (const name of ["input", "tool_call", "turn_start", "turn_end"]) {
-		errors.length = 0;
-		state.approve.mockClear();
-		const before = (await state.snapshot()).length;
-		state.setDeniedOperation(`native:event:${name}`);
-		faux.setResponses(responses());
-		await first.prompt(`Read source.txt; deny native ${name} handler`);
-		await first.waitForIdle();
-		expect((await state.snapshot()).slice(before)).not.toContain(name);
-		const deniedCalls = state.approve.mock.calls.filter((call) => call[2] === `native:event:${name}`);
-		expect(deniedCalls.length, name).toBeGreaterThan(0);
-		if (name === "tool_call") {
-			expect(errors).toEqual([]);
-			const results = first.messages.filter(
-				(message) =>
-					message.role === "toolResult" &&
-					JSON.stringify(message.content).includes("Plugin operation denied: native:event:tool_call"),
-			);
-			expect(results).toHaveLength(1);
-			expect(results[0].isError).toBe(true);
-		} else {
-			expect(errors).toHaveLength(deniedCalls.length);
-			for (const error of errors)
-				expect(error).toMatchObject({ event: name, error: `Plugin operation denied: native:event:${name}` });
-		}
-	}
+	// T688: hook events no longer prompt (approval "own"); the host still authorizes every call against the
+	// live SDK caller before the handler runs. Deny through that gate (read-only caller) instead of a prompt.
+	state.approve.mockClear();
+	state.setReadOnly(true);
+	faux.setResponses(responses());
+	await first.prompt("Read source.txt; the read-only caller denies native chain handlers");
+	await first.waitForIdle();
+	state.setReadOnly(false);
+	expect(await state.snapshot()).toEqual([]);
+	expect(state.approve.mock.calls.filter((call) => String(call[2]).startsWith("native:event:"))).toEqual([]);
+	const denied = first.messages.filter(
+		(message) =>
+			message.role === "toolResult" &&
+			JSON.stringify(message.content).includes("Plugin operation denied: native:event:tool_call"),
+	);
+	expect(denied.map((message) => message.isError)).toEqual([true]);
+	for (const name of ["input", "turn_start", "turn_end"])
+		expect(errors, name).toContainEqual(
+			expect.objectContaining({ event: name, error: `Plugin operation denied: native:event:${name}` }),
+		);
+	expect(errors.every((error) => error.event !== "tool_call")).toBe(true);
 	errors.length = 0;
 	state.setAllow(true);
 	faux.setResponses(responses());
