@@ -37,7 +37,7 @@ import {
 	sameFile,
 	version,
 } from "./plugin-root-checks";
-import { findGrantedRoot } from "./plugin-root-lookup";
+import { callerSpelling, findGrantedRoot } from "./plugin-root-lookup";
 import { createPluginWriterAuthorityView, type PluginWriterAuthorityView } from "./plugin-writer-authority";
 import type { PluginCapabilityHandler } from "./runtime-capabilities";
 import { MAX_FILE_BINARY_BASE64, MAX_FILE_BINARY_BYTES, readStableFileBytes } from "./stable-file-bytes";
@@ -196,7 +196,6 @@ export class PluginFileCapabilities {
 
 	/** Resolve an existing approval; a path from plugin state never creates a new grant. */
 	async resolveRoot(input: { path: string; kind: Root["kind"] }, call: PluginFileCall) {
-		// Both sides compare realpaths (macOS /tmp is /private/tmp); a grant is still never widened.
 		const root = await findGrantedRoot(this.roots.values(), input);
 		if (!root) throw new Error("Plugin root path was not granted");
 		this.grant({ root: root.handle, path: "" }, call, root.kind);
@@ -240,6 +239,7 @@ export class PluginFileCapabilities {
 	async describeRoots(call: PluginFileCall): Promise<readonly PluginRuntimeRootDescription[]> {
 		call.signal.throwIfAborted();
 		const descriptions: PluginRuntimeRootDescription[] = [];
+		const spell = await callerSpelling(call.scope);
 		for (const root of this.roots.values()) {
 			if (call.bootstrap && root.kind !== "state") continue;
 			if (
@@ -251,7 +251,7 @@ export class PluginFileCapabilities {
 			descriptions.push({
 				handle: root.handle,
 				kind: root.kind,
-				path: root.path,
+				path: spell(root.path),
 				access: root.stateWrite || root.binaryStateWrite || root.fileWrite ? "read-write" : "read",
 			});
 		}

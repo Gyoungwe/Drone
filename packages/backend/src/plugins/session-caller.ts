@@ -1,4 +1,3 @@
-import { realpathSync } from "node:fs";
 import type { PluginRuntimeScope } from "@gyoungwe/plugin-api/runtime";
 import { canonicalProjectId } from "../project-id";
 import type { SessionDirectory } from "../session/registry";
@@ -12,20 +11,6 @@ export interface PluginSessionCallerContext extends PluginRuntimeCaller {
 	readonly nativeKind?: "primary" | "child";
 	readonly nativeChildFiles?: "none" | "read";
 	readonly projectTrusted: boolean;
-}
-
-/**
- * 发给插件的工作目录：realpath 规范（macOS `/tmp` → `/private/tmp`），与宿主登记的授权根同一写法，
- * 插件按 `roots.describe` 做包含比较时才对得上。规范失败（目录已不在）时保持原样。
- */
-export function pluginWorkspaceDirectory(cwd: string): string {
-	try {
-		return realpathSync.native(cwd);
-	} catch (error) {
-		const code = (error as NodeJS.ErrnoException).code;
-		if (code === "ENOENT" || code === "ENOTDIR") return cwd;
-		throw error;
-	}
 }
 
 export function getPluginSessionCaller(
@@ -42,7 +27,7 @@ export function getPluginSessionCaller(
 		scope: {
 			kind: "session",
 			workspaceId: canonicalProjectId(entry.cwd),
-			workspaceDirectory: pluginWorkspaceDirectory(entry.cwd),
+			workspaceDirectory: entry.cwd,
 			sessionId: entry.session.sessionId,
 		},
 		signal,

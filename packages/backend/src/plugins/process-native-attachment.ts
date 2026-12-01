@@ -23,7 +23,6 @@ import {
 	nativeTurnEndResponseSchema,
 } from "./process-native-schemas";
 import { bindProcessRuntimeCapabilities, type NativeToolUpdate } from "./process-runtime-messages";
-import { pluginWorkspaceDirectory } from "./session-caller";
 
 export interface ProcessNativeHost {
 	request(
@@ -126,7 +125,7 @@ function invokeNative(
 				toolCallId,
 				hookIndex,
 				updates: onUpdate !== undefined,
-				context: { cwd: pluginWorkspaceDirectory(ctx.cwd), sessionId: ctx.sessionManager.getSessionId() },
+				context: { cwd: ctx.cwd, sessionId: ctx.sessionManager.getSessionId() },
 			},
 			combined,
 			{
@@ -134,7 +133,7 @@ function invokeNative(
 				scope: {
 					kind: "session",
 					workspaceId: canonicalProjectId(ctx.cwd),
-					workspaceDirectory: pluginWorkspaceDirectory(ctx.cwd),
+					workspaceDirectory: ctx.cwd,
 					sessionId: ctx.sessionManager.getSessionId(),
 				},
 				capabilities: bindProcessRuntimeCapabilities(host.context.capabilities),
