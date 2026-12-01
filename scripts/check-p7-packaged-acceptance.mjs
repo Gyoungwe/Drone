@@ -18,7 +18,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { access, cp, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import * as drv from "./check-p7-packaged-drivers.mjs";
@@ -61,8 +61,8 @@ const egress = {
 	HTTP_PROXY: process.env.HTTP_PROXY ?? "http://127.0.0.1:7897",
 	NO_PROXY: "127.0.0.1,localhost",
 	NODE_USE_ENV_PROXY: "1",
-	// Driver-side TLS proxy CA (owner-approved gh identity for GitHub hosts); the app reads it from its env only.
-	...(process.env.P7_PROXY_CA && { NODE_EXTRA_CA_CERTS: process.env.P7_PROXY_CA }),
+	// Driver-side TLS proxy CA (owner-approved gh identity for GitHub hosts). Fuses strip NODE_EXTRA_CA_CERTS, so the host reads its own variable.
+	...(process.env.P7_PROXY_CA && { DRONE_EXTRA_CA_CERTS: resolve(process.env.P7_PROXY_CA) }),
 };
 
 const live = [];
