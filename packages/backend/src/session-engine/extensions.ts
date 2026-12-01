@@ -43,6 +43,7 @@ import { makeComputeRouteTool } from "../tools/compute-route";
 import { makeEvapExtension, reportEvapBatch } from "../tools/context-evaporation";
 import { makeDeliverFilesTool } from "../tools/deliver-files";
 import { bindToolManifestEvents } from "../tools/manifest";
+import { makeRemoteCommandPolicy } from "../tools/remote-command";
 import { makeShowImageTool } from "../tools/show-image";
 import { makeSshHostsTool, makeSshTool, type SshHostEntry } from "../tools/ssh";
 import { makeStatusTool } from "../tools/status";
@@ -129,6 +130,26 @@ export interface SessionExtensionDependencies {
 	suggestDispatch?: DispatchSuggest;
 }
 
+/** SSH and the remote bio probes: remote commands follow the bash rules of the session's mode (T690). */
+function remoteTools(deps: SessionExtensionDependencies, gate: PermissionGate): ToolDefinition[] {
+	const hosts = deps.listSshHosts ? { hosts: deps.listSshHosts } : {};
+	const remote = {
+		...hosts,
+		policy: makeRemoteCommandPolicy({
+			agentDir: getAgentDir(),
+			mode: (sessionId) => (sessionId && deps.parentMode?.(sessionId)) || "default",
+		}),
+		confirm: (title: string, message: string, meta?: { sessionOnly: true }) =>
+			gate.confirm(title, message, { kind: "command", ...meta }),
+	};
+	return [
+		makeSshTool(remote) as ToolDefinition,
+		...(deps.listSshHosts ? [makeSshHostsTool(deps.listSshHosts)] : []),
+		makeBioEnvironmentTool({ ...remote, agentDir: getAgentDir() }) as ToolDefinition,
+		makeEnvRegistryTool({ ...remote, agentDir: getAgentDir() }) as ToolDefinition,
+	];
+}
+
 /** Build host-owned tools once per session. This module is the only place where
  * the lifecycle layer knows how the built-in Drone tools are wired together. */
 export function buildSessionCustomTools(
@@ -149,27 +170,7 @@ export function buildSessionCustomTools(
 	tools.push(makeShowImageTool());
 	tools.push(makeDeliverFilesTool(deps.bots && new DeliveryGate(deps.bots.handoffs)) as ToolDefinition);
 	if (deps.bots) tools.push(makeHandoffCandidatesTool(deps.bots.handoffs, gate) as ToolDefinition);
-	tools.push(
-		makeSshTool({
-			confirm: (title, message) => gate.confirm(title, message, { kind: "command" }),
-			...(deps.listSshHosts ? { hosts: deps.listSshHosts } : {}),
-		}) as ToolDefinition,
-	);
-	if (deps.listSshHosts) tools.push(makeSshHostsTool(deps.listSshHosts));
-	tools.push(
-		makeBioEnvironmentTool({
-			confirm: (title, message) => gate.confirm(title, message, { kind: "command" }),
-			...(deps.listSshHosts ? { hosts: deps.listSshHosts } : {}),
-			agentDir: getAgentDir(),
-		}) as ToolDefinition,
-	);
-	tools.push(
-		makeEnvRegistryTool({
-			agentDir: getAgentDir(),
-			confirm: (title, message) => gate.confirm(title, message, { kind: "command" }),
-			...(deps.listSshHosts ? { hosts: deps.listSshHosts } : {}),
-		}) as ToolDefinition,
-	);
+	tools.push(...remoteTools(deps, gate));
 	tools.push(makeBioDatabaseTool() as ToolDefinition);
 	// Live status, todo cards and project memory (<cwd>/.pi/memory) are host-owned.
 	tools.push(
@@ -247,7 +248,6 @@ export function buildSessionExtensionFactories(
 					manualProjectEdits: () => modeRef?.manualProjectEdits === true,
 					taskWriteRoots: deps.taskWriteRoots,
 					registerReadCheck: deps.registerReadCheck,
-					botDefinitionDirs: () => deps.bots?.protectedDirs() ?? [],
 					reviewRisk: deps.reviewToolRisk,
 				})
 			: undefined;

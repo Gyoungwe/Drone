@@ -200,7 +200,7 @@ it("never trusts the disk record: a forged or migrated-looking record only shows
 	expect(old.bot).toMatchObject({ state: "unapproved", approval: "pending", confirmedBefore: true });
 	expect((await load(true)).find((entry) => entry.name === "proj")?.bot.state).toBe("unapproved");
 	await writeFile(join(agentDir, BOT_APPROVALS_FILE), "{ not json");
-	expect(new BotApprovalStore(agentDir).read()).toEqual({ v: 1, approved: {} });
+	expect(new BotApprovalStore(agentDir).read()).toEqual({ v: 1, approved: {}, signatures: {} });
 	expect((await load()).find((entry) => entry.name === "old")?.bot.confirmedBefore).toBe(false);
 });
 

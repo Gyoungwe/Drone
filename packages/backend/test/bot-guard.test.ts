@@ -26,7 +26,6 @@ function harness(mode: PermissionMode, answer: boolean) {
 	const extension = makePermissionGateExtensions(agentDir, {
 		projectRoot: project,
 		getMode: () => mode,
-		botDefinitionDirs: () => [bundled],
 		confirm: async (title) => {
 			asked.push(title);
 			return answer;
@@ -49,46 +48,34 @@ function harness(mode: PermissionMode, answer: boolean) {
 }
 
 describe("only the user creates bots", () => {
-	it.each(["fullAccess", "default", "strict"] as const)(
-		"asks before write/edit into both definition folders in %s mode",
-		async (mode) => {
-			const { agentDir, project, asked, call } = harness(mode, false);
-			const userDef = join(agentDir, "agents", "x.md");
-			const projectDef = join(project, ".pi", "agents", "x.md");
-			for (const [tool, path] of [
-				["write", userDef],
-				["edit", userDef],
-				["write", projectDef],
-				["write", ".pi/agents/y.md"],
-			] as const) {
-				const result = await call(tool, { path, content: "---\nname: x\n---\n" });
-				expect(result, `${tool} ${path}`).toMatchObject({ block: true });
-				expect((result as ToolCallEventResult).reason).toContain("bot definition");
-			}
-			expect(asked).toHaveLength(4);
-			expect(asked[0]).toContain("bot definition");
-		},
-	);
-
-	it.each(["fullAccess", "default"] as const)(
-		"asks before write/edit into the bundled folder (%s)",
-		async (mode) => {
-			const { bundled, asked, call } = harness(mode, false);
-			for (const tool of ["write", "edit"]) {
-				const result = await call(tool, { path: join(bundled, "evil.md"), content: "---\nid: main\n---\n" });
-				expect(result, tool).toMatchObject({ block: true });
-			}
-			expect(asked).toHaveLength(2);
-		},
-	);
-
-	it("lets the write through once the user says yes, without asking twice", async () => {
-		const { agentDir, asked, call } = harness("default", true);
-		await expect(
-			call("write", { path: join(agentDir, "agents", "x.md"), content: "" }),
-		).resolves.toBeUndefined();
-		expect(asked).toHaveLength(1);
+	// T690: the definition folder is no longer asked about here; dispatch confirms by content digest.
+	it("does not ask about writes into the definition folders in fullAccess mode", async () => {
+		const { agentDir, project, bundled, asked, call } = harness("fullAccess", false);
+		for (const [tool, path] of [
+			["write", join(agentDir, "agents", "x.md")],
+			["edit", join(agentDir, "agents", "x.md")],
+			["write", join(project, ".pi", "agents", "x.md")],
+			["write", ".pi/agents/y.md"],
+			["write", join(bundled, "evil.md")],
+		] as const)
+			await expect(
+				call(tool, { path, content: "---\nname: x\n---\n" }),
+				`${tool} ${path}`,
+			).resolves.toBeUndefined();
+		expect(asked).toEqual([]);
 	});
+
+	it.each(["default", "strict"] as const)(
+		"leaves definition-folder writes to the ordinary rules in %s mode",
+		async (mode) => {
+			const { agentDir, asked, call } = harness(mode, false);
+			const result = await call("write", { path: join(agentDir, "agents", "x.md"), content: "" });
+			expect(result).toMatchObject({ block: true });
+			expect((result as ToolCallEventResult).reason).not.toContain("bot definition");
+			expect(asked).toHaveLength(1);
+			expect(asked[0]).not.toContain("bot definition");
+		},
+	);
 
 	it("does not touch ordinary project writes", async () => {
 		const { project, asked, call } = harness("fullAccess", false);

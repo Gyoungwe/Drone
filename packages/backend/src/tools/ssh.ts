@@ -3,13 +3,18 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { type Static, Type } from "typebox";
+import {
+	approveRemoteCommand,
+	type RemoteApproval,
+	type RemoteCommandPolicy,
+	remoteContext,
+} from "./remote-command";
 
 /**
- * Approval is deliberately separate from the permission extension.  SSH uses a local
- * identity and therefore always asks through the session PermissionGate immediately
- * before spawning OpenSSH.  A missing callback fails closed.
+ * The remote command is judged by the same bash rules as local commands (remote-command.ts); when the
+ * rules ask, the session PermissionGate asks immediately before spawning OpenSSH. A missing callback fails closed.
  */
-export type SshApproval = (title: string, message: string) => Promise<boolean>;
+export type SshApproval = RemoteApproval;
 
 /** 设置 › 高级 › SSH 主机里登记的远程主机（来自计算主机登记表） */
 export interface SshHostEntry {
@@ -22,6 +27,8 @@ export interface SshHostEntry {
 
 export interface SshToolOptions {
 	confirm?: SshApproval;
+	/** 远程命令的规则求值（组合根接线）；缺省每条都问。 */
+	policy?: RemoteCommandPolicy;
 	run?: SshRunner;
 	/** 登记主机目录：允许用显示名指代主机，执行时换成 SSH 别名 */
 	hosts?: () => Promise<SshHostEntry[]>;
@@ -256,41 +263,49 @@ function formatOutput(result: SshRunnerResult): string {
 }
 
 /**
- * Agent-facing SSH tool. The approval callback is invoked after argument validation,
- * immediately before the process starts; a missing callback is a deny-by-default guard.
+ * Agent-facing SSH tool. The rules are evaluated after argument validation, immediately before the
+ * process starts; when they ask, a missing callback is a deny-by-default guard.
  */
 export function makeSshTool(options: SshToolOptions = {}): ToolDefinition<typeof sshParams, SshToolDetails> {
 	return {
 		name: "ssh",
 		label: "SSH",
 		description:
-			"Attempt one remote command over OpenSSH using the local SSH agent or an identity under ~/.ssh. Every call requires explicit user approval in the approval dock before any network connection starts. Commands run without a shell, stdin, or password prompt; output is capped at 128 KiB.",
+			"Attempt one remote command over OpenSSH using the local SSH agent or an identity under ~/.ssh. The command is judged by the same permission rules as local bash commands (irreversible commands such as remote deletes and cluster submits always ask) before any network connection starts. Commands run without a shell, stdin, or password prompt; output is capped at 128 KiB.",
 		promptSnippet: "ssh({host, command})",
 		promptGuidelines: [
-			"SSH uses a local key or SSH agent and always asks the user immediately before connecting.",
+			"SSH commands follow the bash permission rules; the user is asked before connecting whenever the rules ask.",
 			"Never include private key contents in a prompt or command; pass only a ~/.ssh key path when needed.",
 			"Call ssh_hosts to see the machines the user registered; their alias or display name can be used as host.",
 		],
 		parameters: sshParams,
 		executionMode: "sequential",
-		execute: async (_toolCallId, params, signal): Promise<AgentToolResult<SshToolDetails>> => {
+		execute: async (
+			_toolCallId,
+			params,
+			signal,
+			_onUpdate,
+			ctx,
+		): Promise<AgentToolResult<SshToolDetails>> => {
 			if (signal?.aborted) throw new Error("ssh: operation aborted");
 			if (options.hosts)
 				params = { ...params, host: resolveRegisteredHost(params.host, await options.hosts()) };
 			const { args, keyPath } = buildSshArgs(params);
 			const destination = params.username ? `${params.username}@${params.host}` : params.host;
-			// Include the exact command in the memory key so an explicit allowAlways
-			// decision cannot silently authorize a different command on the same host.
-			const approvalTitle = `SSH access: ${destination} :: ${params.command}`;
-			const approvalMessage = [
-				"The agent wants to run one command on a remote host using a local SSH identity or agent.",
-				`Host: ${destination}:${params.port ?? 22}`,
-				`Command: ${params.command}`,
-				`Identity: ${keyPath ?? "OpenSSH default identity / agent"}`,
-				"Approve only if this destination and command are expected.",
-			].join("\n");
-			const approved = options.confirm ? await options.confirm(approvalTitle, approvalMessage) : false;
-			if (!approved) throw new Error("ssh: user approval required");
+			await approveRemoteCommand({
+				tool: "ssh",
+				command: params.command,
+				context: remoteContext(ctx),
+				policy: options.policy,
+				confirm: options.confirm,
+				details: [
+					"The agent wants to run one command on a remote host using a local SSH identity or agent.",
+					`Host: ${destination}:${params.port ?? 22}`,
+					`Command: ${params.command}`,
+					`Identity: ${keyPath ?? "OpenSSH default identity / agent"}`,
+					"Approve only if this destination and command are expected.",
+				],
+			});
 			const runner = options.run ?? runLocalSsh;
 			const result = await runner(args, {
 				signal,

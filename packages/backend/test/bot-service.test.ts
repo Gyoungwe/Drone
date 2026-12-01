@@ -197,8 +197,9 @@ it("is wired into the composition root and nowhere a tool, plugin capability or 
 	};
 	// The Bots service (renderer IPC only) is built by the composition root and nowhere else.
 	expect(await grep(/BotService\b/)).toEqual(["create-backend.ts", "services/bots.ts"]);
-	// The in-memory confirmation set is only written through BotRuntime.confirm ...
-	expect(await grep(/confirmations\.add\(/)).toEqual(["bots/runtime.ts"]);
+	// The confirmation set is only written through BotRuntime.confirm (or recalled from a record whose
+	// host signature verifies, inside bots/approvals.ts) ...
+	expect(await grep(/confirmations\.(?:add|remember)\(/)).toEqual(["bots/runtime.ts"]);
 	// ... which only the host dialog (after the user answered) and the Bots service call.
 	expect(await grep(/bots\.confirm\(/)).toEqual(["bots/dispatch.ts", "services/bots.ts"]);
 });

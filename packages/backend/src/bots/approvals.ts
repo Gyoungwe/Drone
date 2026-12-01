@@ -1,36 +1,46 @@
 import { join, resolve } from "node:path";
+import { canonicalJson } from "../handoffs/signature";
 import { JsonStore } from "../json-store";
 import { createLogger } from "../log";
+import type { HostSigningKey } from "../storage/host-signing-key";
 
 const log = createLogger("bot-approvals");
 
 /**
- * 以前确认过的定义：<agentDir>/bot-approvals.json，记「文件路径 → 确认时的内容摘要」。
- * 只是提示：确认窗里据此显示「你以前确认过这份内容」。磁盘上的东西命令行都能改，所以它
- * **不免除确认，也不参与是否可派发的判定**；可派发只看本进程内存里的确认（BotConfirmations）。
+ * 以前确认过的定义：<agentDir>/bot-approvals.json，记「文件路径 → 确认时的内容摘要」，以及钥匙串可用时
+ * 宿主签名密钥对（路径, 摘要）的签名。摘要本身只是提示（确认窗里显示「你以前确认过这份内容」）；
+ * 磁盘上的东西命令行都能改，所以**只有签名有效的那条才免除确认**（BotConfirmations.recall），
+ * 改了摘要、改了或删了签名、密钥不可用都照问。模型改得了文件，签不了名。
  */
 export const BOT_APPROVALS_FILE = "bot-approvals.json";
 
 export interface BotApprovalRecord {
 	v: 1;
 	approved: Record<string, string>;
+	/** 路径 → HMAC（domain = bot 确认）；没有 = 只有提示。 */
+	signatures?: Record<string, string>;
 }
+
+const HEX64 = /^[0-9a-f]{64}$/;
+/** 签名用途前缀（与交接记录签名分开）。 */
+const DOMAIN = "drone.bot-confirmation.v1";
+const signedPayload = (path: string, digest: string) => canonicalJson({ digest, path: resolve(path) });
 
 const empty = (): BotApprovalRecord => ({ v: 1, approved: {} });
 
+function hexEntries(raw: unknown): Record<string, string> {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+	return Object.fromEntries(
+		Object.entries(raw).filter(
+			(entry): entry is [string, string] => typeof entry[1] === "string" && HEX64.test(entry[1]),
+		),
+	);
+}
+
 function normalize(value: unknown): BotApprovalRecord {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return empty();
-	const raw = (value as { approved?: unknown }).approved;
-	const approved =
-		raw && typeof raw === "object" && !Array.isArray(raw)
-			? Object.fromEntries(
-					Object.entries(raw).filter(
-						(entry): entry is [string, string] =>
-							typeof entry[1] === "string" && /^[0-9a-f]{64}$/.test(entry[1]),
-					),
-				)
-			: {};
-	return { v: 1, approved };
+	const raw = value as { approved?: unknown; signatures?: unknown };
+	return { v: 1, approved: hexEntries(raw.approved), signatures: hexEntries(raw.signatures) };
 }
 
 export class BotApprovalStore {
@@ -49,13 +59,15 @@ export class BotApprovalStore {
 		return normalize(this.store.readSync());
 	}
 
-	/** 记一条提示；写失败只记日志（确认本身已在内存里生效）。 */
-	async remember(path: string, digest: string): Promise<void> {
+	/** 记一条提示（有签名一并记，没有就去掉旧签名）；写失败只记日志（确认本身已在内存里生效）。 */
+	async remember(path: string, digest: string, signature?: string): Promise<void> {
+		const record = this.read();
+		const key = resolve(path);
+		const signatures = { ...record.signatures };
+		if (signature) signatures[key] = signature;
+		else delete signatures[key];
 		try {
-			await this.store.write({
-				...this.read(),
-				approved: { ...this.read().approved, [resolve(path)]: digest },
-			});
+			await this.store.write({ v: 1, approved: { ...record.approved, [key]: digest }, signatures });
 		} catch (error) {
 			log.warn("bot confirmation hint not persisted", path, { error: String(error) });
 		}
@@ -64,6 +76,7 @@ export class BotApprovalStore {
 	async forget(path: string): Promise<void> {
 		const record = this.read();
 		delete record.approved[resolve(path)];
+		delete record.signatures?.[resolve(path)];
 		try {
 			await this.store.write(record);
 		} catch (error) {
@@ -72,9 +85,20 @@ export class BotApprovalStore {
 	}
 }
 
-/** 本进程内用户确认过的（路径, 摘要）：只在宿主内存里，重启即清空。 */
+export interface BotConfirmationOptions {
+	/** 宿主签名密钥（钥匙串保护；第一次需要时才取）。缺省 = 只在内存里记。 */
+	key?: () => HostSigningKey | undefined;
+	store?: () => BotApprovalStore;
+}
+
+/**
+ * 用户确认过的（路径, 摘要）：本进程内存里一份（重启即清空）；钥匙串可用时另把签名落盘，
+ * 下次启动 recall 核对签名有效、摘要一致才记回内存。钥匙串不可用时退回只在本进程内有效。
+ */
 export class BotConfirmations {
 	private readonly confirmed = new Set<string>();
+
+	constructor(private readonly options: BotConfirmationOptions = {}) {}
 
 	private key(path: string, digest: string): string {
 		return `${resolve(path)}\0${digest}`;
@@ -86,5 +110,31 @@ export class BotConfirmations {
 
 	add(path: string, digest: string): void {
 		this.confirmed.add(this.key(path, digest));
+	}
+
+	/** 用户刚确认：记入内存，签名（可用时）后落盘。 */
+	async remember(path: string, digest: string): Promise<void> {
+		this.add(path, digest);
+		const store = this.options.store?.();
+		if (!store) return;
+		const key = this.options.key?.();
+		const signature =
+			key && (await key.available()) ? key.sign(DOMAIN, signedPayload(path, digest)) : undefined;
+		await store.remember(path, digest, signature);
+	}
+
+	/** 以前的启动里确认过、落盘记录摘要一致且签名有效：记回内存并返回 true；否则 false（照问）。 */
+	async recall(path: string, digest: string): Promise<boolean> {
+		if (this.has(path, digest)) return true;
+		const store = this.options.store?.();
+		const key = this.options.key?.();
+		if (!store || !key) return false;
+		const record = store.read();
+		const file = resolve(path);
+		if (record.approved[file] !== digest || !record.signatures?.[file]) return false;
+		if (!(await key.available())) return false;
+		if (!key.verify(DOMAIN, signedPayload(file, digest), record.signatures[file])) return false;
+		this.add(path, digest);
+		return true;
 	}
 }

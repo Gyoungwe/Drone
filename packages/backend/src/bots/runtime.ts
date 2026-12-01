@@ -45,14 +45,17 @@ export interface BotRuntimeOptions {
  */
 export class BotRuntime {
 	readonly runs: BotRunTracker;
-	/** 本进程内用户确认过的（路径, 摘要）；只在内存里，重启即清空。 */
-	readonly confirmations = new BotConfirmations();
+	/** 用户确认过的（路径, 摘要）：内存里一份；钥匙串可用时签名落盘，下次启动核对签名后免确认。 */
+	readonly confirmations = new BotConfirmations({
+		key: () => this.signingKey,
+		store: () => new BotApprovalStore(this.agentDir()),
+	});
 	/** 交接记录（任务书与回报）：派发、回报、代记、查询都经它。 */
 	readonly handoffs: HandoffRecorder;
 	private readonly indexes = new Map<string, BotRunIndexPort>();
 	private readonly confirmListeners = new Set<() => void>();
 	private readonly handoffStores = new Map<string, HandoffStore>();
-	/** 宿主签名密钥（交接记录签名；以后「跨启动记住确认」复用同一把）。 */
+	/** 宿主签名密钥（交接记录签名与跨启动记住的 bot 确认共用，用途前缀分开）。 */
 	readonly signingKey: HostSigningKey;
 	/** 启动时推迟的交接修补（补写宿主代记要签名，等第一次真正用到密钥再做）。 */
 	private repairPending = false;
@@ -94,16 +97,9 @@ export class BotRuntime {
 		return this.options.memoryPlacement?.();
 	}
 
-	/** 写入闸门额外保护的定义目录（随包目录；用户级与项目级由闸门自己认）。 */
-	protectedDirs(): string[] {
-		const bundled = this.bundled();
-		return bundled ? [bundled.dir] : [];
-	}
-
-	/** 用户确认（确认窗同意、Bot 页确认或保存）：本进程内生效，磁盘只留提示。 */
+	/** 用户确认（确认窗同意、Bot 页确认或保存）：本进程内生效；钥匙串可用时签名落盘。 */
 	async confirm(path: string, digest: string): Promise<void> {
-		this.confirmations.add(path, digest);
-		await new BotApprovalStore(this.agentDir()).remember(path, digest);
+		await this.confirmations.remember(path, digest);
 		for (const listener of this.confirmListeners) listener();
 	}
 
@@ -243,7 +239,6 @@ export type SessionBotHost = Pick<
 	| "runs"
 	| "confirmations"
 	| "confirm"
-	| "protectedDirs"
 	| "identityForSession"
 	| "mainBot"
 	| "memoryStore"

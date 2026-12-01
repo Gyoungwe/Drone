@@ -26,11 +26,10 @@ describe("subagentParams schema（provider 兼容，0.4.5 回归）", () => {
 		expect(schema.allOf).toBeUndefined();
 	});
 
-	it("完整 properties：agent/task/cwd/tasks/confirmProjectAgents 均带描述", () => {
+	it("完整 properties：agent/task/cwd/tasks 均带描述；模型不能自己关掉项目定义的把关（T690）", () => {
 		const props = schema.properties as Record<string, { description?: string }>;
-		expect(Object.keys(props)).toEqual(
-			expect.arrayContaining(["agent", "task", "cwd", "tasks", "confirmProjectAgents"]),
-		);
+		expect(Object.keys(props)).toEqual(expect.arrayContaining(["agent", "task", "cwd", "tasks"]));
+		expect(Object.keys(props)).not.toContain("confirmProjectAgents");
 		for (const key of ["agent", "task", "tasks"]) {
 			expect(props[key]?.description, `${key} 缺 description`).toBeTruthy();
 		}

@@ -159,7 +159,7 @@ function confirmationText(agent: SubagentDefinition, digest: string, extra: stri
 		`Tools: ${oneLine(agent.tools.join(", "), 2000) || "(none)"}`,
 		...(bot?.confirmedBefore ? ["You confirmed this exact content before."] : []),
 		...(extra ? [extra] : []),
-		"Only confirm a bot you created or trust. Drone asks once per app start and again whenever the file changes.",
+		"Only confirm a bot you created or trust. Drone asks again whenever the file changes (and after each app start when the system keychain is unavailable).",
 	];
 	return {
 		title: `Run bot "${name}" from its definition file? (${digest.slice(0, 12)})`,
@@ -168,25 +168,25 @@ function confirmationText(agent: SubagentDefinition, digest: string, extra: stri
 }
 
 /**
- * 非自带定义在本进程内第一次派发某个（路径, 摘要）时，经宿主确认通道当场问用户（不受权限模式影响；
- * 模型与插件都答不了）。同意 → 记入本进程的已确认集合；拒绝、没有通道、没有确认集合 → bot-needs-approval。
- * 返回这次是否真的问过用户。
+ * 非自带定义第一次派发某个（路径, 摘要）时，经宿主确认通道当场问用户（不受权限模式影响；
+ * 模型与插件都答不了）。以前的启动里确认过、落盘记录签名有效且摘要一致的不再问（recall）。
+ * 同意 → 记入已确认集合（可用时签名落盘）；拒绝、没有通道、没有确认集合 → bot-needs-approval。
  */
 export async function confirmBotIfNeeded(
 	agent: SubagentDefinition,
 	deps: BotConfirmDeps,
 	extra?: string,
-): Promise<boolean> {
-	if (!needsConfirmation(agent, deps)) return false;
+): Promise<void> {
+	if (!needsConfirmation(agent, deps)) return;
 	const digest = agent.bot?.digest;
-	const reason = `${BOT_DISPATCH_REFUSALS.unapproved}: "${agent.name}" (${agent.bot?.id}) has not been confirmed by the user in this app session`;
+	if (digest && agent.path && (await deps.bots?.confirmations.recall?.(agent.path, digest))) return;
+	const reason = `${BOT_DISPATCH_REFUSALS.unapproved}: "${agent.name}" (${agent.bot?.id}) has not been confirmed by the user`;
 	if (!digest || !agent.path || !deps.bots || !deps.gate)
 		throw new Error(`${reason}; no confirmation channel is available.`);
 	const { title, message } = confirmationText(agent, digest, extra);
 	const allowed = await deps.gate.confirm(title, message, { kind: "bot-definition", explicit: true });
 	if (!allowed) throw new Error(`${reason}; the user did not confirm it. Do not retry another way.`);
 	await deps.bots.confirm(agent.path, digest);
-	return true;
 }
 
 /**
@@ -219,34 +219,29 @@ export async function assertBotReady(
 }
 
 const PROJECT_NOTE =
-	"It comes from this project's .pi/agents: its instructions will run in an isolated session. Confirming also allows this project's definition for this request.";
+	"It comes from this project's .pi/agents (the project is trusted): its instructions will run in an isolated session.";
 
 /**
- * 模型派发（subagent 工具）在启动任何模型前整批判定：状态不可派发的整批拒绝；需要确认的逐个当场确认
- * （项目级定义的「本次确认」并进同一个窗）。返回这次已经问过的定义，调用方不再为它们二次询问。
+ * 模型派发（subagent 工具）在启动任何模型前整批判定：状态不可派发的整批拒绝；需要确认的逐个当场确认。
  */
 export async function confirmBotsForDispatch(
 	agents: readonly SubagentDefinition[],
 	deps: BotConfirmDeps,
-): Promise<Set<SubagentDefinition>> {
+): Promise<void> {
 	for (const agent of agents) {
 		const reason = refusal(agent);
 		if (reason) throw new Error(reason);
 	}
-	const asked = new Set<SubagentDefinition>();
 	for (const agent of agents)
-		if (await confirmBotIfNeeded(agent, deps, agent.source === "project" ? PROJECT_NOTE : undefined))
-			asked.add(agent);
-	return asked;
+		await confirmBotIfNeeded(agent, deps, agent.source === "project" ? PROJECT_NOTE : undefined);
 }
 
 /**
- * 子会话权限闸门的两个宿主根：总要询问的定义目录，和这次工作唯一免询问的写入根
+ * 子会话权限闸门的宿主根：这次工作唯一免询问的写入根
  * （分析 bot 的结果目录，只对 write / edit 生效，bash 照常；见 permissions/extension 的任务目录授权）。
  */
 export function childGateRoots(bots: BotDispatchHost | undefined) {
 	return {
-		botDefinitionDirs: () => bots?.protectedDirs() ?? [],
 		taskWriteRoots: (sessionId: string | undefined) => bots?.runs.resultDirs(sessionId),
 	};
 }
