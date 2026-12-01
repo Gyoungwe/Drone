@@ -23,27 +23,51 @@ export async function findGrantedRoot<T extends Pick<PluginRootGrant, "path" | "
 /**
  * `roots.describe` 的路径按调用会话的写法给出。插件契约里 `workspaceDirectory` 保留会话实际打开的目录
  * （可能是 macOS 的 `/tmp/…` 别名），而登记的根是 realpath（`/private/tmp/…`）；插件只能做字面包含比较，
- * 两种写法对不上就找不到根。这里只换写法：若会话目录与它的 realpath 只差一段前缀（`/tmp` ↔ `/private/tmp`），
- * 落在该 realpath 前缀下的根改用会话那一侧的前缀书写。授权不变：`roots.resolve` 两边仍按 realpath 比。
+ * 两种写法对不上就找不到根。这里只换写法：仅对与会话目录有包含关系的根，沿等价前缀（`realpath(to) === from`）
+ * 改用会话一侧的写法，并逐条核实改写后的路径 `realpath` 仍落回原根。授权不变：`roots.resolve` 两边仍按 realpath 比。
  */
-export async function callerSpelling(scope: PluginRuntimeScope): Promise<(path: string) => string> {
-	if (scope.kind === "application") return (path) => path;
+export async function callerSpelling(scope: PluginRuntimeScope): Promise<(path: string) => Promise<string>> {
+	if (scope.kind === "application") return async (path) => path;
 	const spoken = resolve(scope.workspaceDirectory);
 	const real = await realpath(spoken).catch((error: NodeJS.ErrnoException) => {
 		if (error.code === "ENOENT" || error.code === "ENOTDIR") return spoken;
 		throw error;
 	});
-	if (real === spoken) return (path) => path;
-	const [from, to] = differingPrefixes(real, spoken);
-	return (path) =>
-		path === from || path.startsWith(`${from}${sep}`) ? `${to}${path.slice(from.length)}` : path;
+	if (real === spoken) return async (path) => path;
+	const [from, to] = await shortestEquivalentPrefix(real, spoken);
+	return async (path) => {
+		if (!isRelatedPath(path, real)) return path;
+		const candidate = rewritePrefix(path, from, to);
+		if (candidate === path) return path;
+		const resolved = await realpath(candidate).catch(() => undefined);
+		return resolved === path ? candidate : path;
+	};
 }
 
-/** 去掉两条路径共同的结尾段，剩下各自不同的前缀（`/private/tmp/x` 与 `/tmp/x` → `/private/tmp`、`/tmp`）。 */
-function differingPrefixes(real: string, spoken: string): [string, string] {
+function isRelatedPath(path: string, real: string): boolean {
+	if (path === real) return true;
+	const pathPrefix = path.endsWith(sep) ? path : `${path}${sep}`;
+	const realPrefix = real.endsWith(sep) ? real : `${real}${sep}`;
+	return path.startsWith(realPrefix) || real.startsWith(pathPrefix);
+}
+
+function rewritePrefix(path: string, from: string, to: string): string {
+	if (path === from) return to;
+	const prefix = from.endsWith(sep) ? from : `${from}${sep}`;
+	if (!path.startsWith(prefix)) return path;
+	const rest = path.slice(prefix.length);
+	return to.endsWith(sep) ? `${to}${rest}` : `${to}${sep}${rest}`;
+}
+
+/** 去掉共同结尾段，但每退一步都核对 `realpath(to) === from`，避免把非等价父目录（如 `/private` 与 `/`）错当别名。 */
+async function shortestEquivalentPrefix(real: string, spoken: string): Promise<[string, string]> {
 	const a = real.split(sep);
 	const b = spoken.split(sep);
 	while (a.length > 1 && b.length > 1 && a.at(-1) === b.at(-1)) {
+		const nextFrom = a.slice(0, -1).join(sep) || sep;
+		const nextTo = b.slice(0, -1).join(sep) || sep;
+		const nextReal = await realpath(nextTo).catch(() => undefined);
+		if (nextReal !== nextFrom) break;
 		a.pop();
 		b.pop();
 	}

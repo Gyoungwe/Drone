@@ -251,7 +251,7 @@ export class PluginFileCapabilities {
 			descriptions.push({
 				handle: root.handle,
 				kind: root.kind,
-				path: spell(root.path),
+				path: await spell(root.path),
 				access: root.stateWrite || root.binaryStateWrite || root.fileWrite ? "read-write" : "read",
 			});
 		}
