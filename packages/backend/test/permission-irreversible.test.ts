@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { type IrreversibleKind, irreversibleCommand, shellWords } from "../src/permissions/irreversible";
+import { shellWords } from "../src/permissions/command-words";
+import { type IrreversibleKind, irreversibleCommand } from "../src/permissions/irreversible";
 
 const kindOf = (command: string) => irreversibleCommand(command)?.kind;
 
-const HITS: Record<IrreversibleKind, string[]> = {
+// downloadExec has its own file: permission-download-exec.test.ts
+const HITS: Record<Exclude<IrreversibleKind, "downloadExec">, string[]> = {
 	deleteFolder: [
 		"rm -rf build",
 		"rm -fr build",
@@ -163,6 +165,11 @@ describe("irreversibleCommand: the fixed list", () => {
 		expect(irreversibleCommand("cd x && rm -rf build")?.segment).toBe("rm -rf build");
 		expect(kindOf("ssh hpc 'git push --force'")).toBe("forcePush");
 		expect(kindOf("ssh hpc sbatch job.sh")).toBe("clusterSubmit");
+	});
+
+	it("a backslash-newline joins lines; an escaped backslash before the newline does not (T679 review)", () => {
+		expect(kindOf("echo a;\\\nrm -rf build")).toBe("deleteFolder");
+		expect(kindOf("echo a \\\\\nrm -rf build")).toBe("deleteFolder");
 	});
 
 	it("word split removes quotes and escapes", () => {
