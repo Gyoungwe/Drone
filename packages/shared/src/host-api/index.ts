@@ -11,6 +11,7 @@ import type { MemoryApi } from "./memory";
 import type { PackagesApi } from "./packages";
 import type { PermissionsApi } from "./permissions";
 import type { PluginCredentialsApi } from "./plugin-credentials";
+import type { PluginDirectoryGrantsApi } from "./plugin-directory-grants";
 import type { PluginRoutesApi } from "./plugin-routes";
 import type { PluginRuntimeApi } from "./plugin-runtime";
 import type { SessionsApi } from "./sessions";
@@ -34,6 +35,7 @@ export * from "./memory";
 export * from "./packages";
 export * from "./permissions";
 export * from "./plugin-credentials";
+export * from "./plugin-directory-grants";
 export * from "./plugin-routes";
 export * from "./plugin-runtime";
 export * from "./sessions";
@@ -47,6 +49,7 @@ export interface PiApi
 	extends SessionsApi<"desktop">,
 		ComputeApi,
 		PluginCredentialsApi,
+		PluginDirectoryGrantsApi,
 		BackgroundJobsApi,
 		DecisionModelApi,
 		PluginRoutesApi,

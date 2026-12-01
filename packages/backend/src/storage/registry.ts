@@ -294,6 +294,13 @@ export function createDefaultStorageRegistry(options: DefaultStorageRegistryOpti
 				sensitivity: "config",
 			})
 			.register({
+				id: "desktop-plugin-grants",
+				path: `${userDataDir}/plugin-grants.json`,
+				owner: "desktop/ui-plugins",
+				schema: 1,
+				sensitivity: "config",
+			})
+			.register({
 				id: "desktop-ui-plugins",
 				path: `${userDataDir}/ui-plugins`,
 				owner: "desktop/ui-plugins",

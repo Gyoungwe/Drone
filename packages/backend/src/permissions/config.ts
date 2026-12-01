@@ -46,6 +46,8 @@ export const DEFAULT_PERMISSION_CONFIG: PermissionConfig = {
 			"*": "allow",
 			"sudo *": "ask",
 			"*review-policy.json*": "ask",
+			// 宿主记住的插件启动批准与目录授权（提示性；真正的边界是插件写不到它）
+			"*plugin-grants.json*": "ask",
 			"git push*": "ask",
 			"npm publish*": "ask",
 			"pnpm publish*": "ask",

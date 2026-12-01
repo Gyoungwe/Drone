@@ -23,6 +23,7 @@ import type { PluginHostLoaderDiscovery } from "../optional-plugin-hosts";
 import { onResearchSkillUpdateState } from "../research-skill-updater";
 import type { UiPluginManager } from "../ui-plugins/manager";
 import type { DesktopRuntimeBridge } from "../ui-plugins/runtime-bridge";
+import { desktopPluginGrants } from "../ui-plugins/runtime-host";
 import { onUpdateState } from "../updater";
 import { registerAppIpc } from "./app";
 import { registerBackgroundJobsIpc } from "./background-jobs";
@@ -38,6 +39,7 @@ import { registerMemoryIpc } from "./memory";
 import { packageMutationHost, registerPackagesIpc } from "./packages";
 import { registerPermissionSettingsIpc } from "./permissions";
 import { registerPluginCredentialsIpc } from "./plugin-credentials";
+import { registerPluginDirectoryGrantsIpc } from "./plugin-directory-grants";
 import { registerPluginRuntimeIpc } from "./plugin-runtime";
 import { registerSessionsIpc } from "./sessions";
 import { registerSettingsIpc } from "./settings";
@@ -85,6 +87,9 @@ function registerPackageMutationIpc(
 		undefined,
 		async (receipt) => {
 			if (receipt.status === "succeeded" && !receipt.source.startsWith("npm:")) await manager.scanAll();
+			// Uninstalling forgets the startup approval and every directory granted to the plugin.
+			if (receipt.status === "succeeded" && receipt.operation === "remove")
+				await desktopPluginGrants().forget(receipt.packageName);
 			publish({ kind: "config", receipt: packageLifecycleForReview(receipt) });
 			askPolicies();
 		},
@@ -140,6 +145,7 @@ export function registerIpc(
 	registerInstitutionalIpc(backendServices);
 	registerPluginRuntimeIpc(runtime);
 	registerPluginCredentialsIpc(uiPluginsManager);
+	registerPluginDirectoryGrantsIpc(desktopPluginGrants());
 	runtime.onEvent((owner, event) => {
 		const contents = webContents.fromId(owner.id);
 		if (contents && !contents.isDestroyed()) contents.send(channelOf(PluginRuntimeContract, "event"), event);

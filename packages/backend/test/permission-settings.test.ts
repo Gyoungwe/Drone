@@ -242,6 +242,16 @@ describe("probePermission", () => {
 		expect(result.boundaryApplied).toBe(false);
 	});
 
+	it("asks by default before a command touches the host's remembered plugin grants", () => {
+		const dir = makeAgentDir();
+		const result = probePermission(dir, {
+			tool: "bash",
+			input: { command: "node edit.mjs plugin-grants.json" },
+		});
+		expect(result.action).toBe("ask");
+		expect(result.pattern).toBe("*plugin-grants.json*");
+	});
+
 	it("evaluates an unsaved draft instead of the file when settings are supplied", () => {
 		const dir = makeAgentDir();
 		const draft = clone(DEFAULT_PERMISSION_CONFIG);

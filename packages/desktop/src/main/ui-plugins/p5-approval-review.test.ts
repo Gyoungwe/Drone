@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { StorageRegistry } from "@drone/backend";
@@ -95,7 +95,10 @@ it.each([
 				{
 					profileDirectory: directory,
 					storage: new StorageRegistry(),
-					selectDirectories: async () => [directory],
+					// A writable root may not hold the host profile, so the data root is a child.
+					selectDirectories: async () => [
+						await mkdir(join(directory, "data")).then(() => join(directory, "data")),
+					],
 				},
 			)(activation);
 			try {
@@ -157,7 +160,10 @@ it.each([
 				{
 					profileDirectory: directory,
 					storage: new StorageRegistry(),
-					selectDirectories: async () => [directory],
+					// A writable root may not hold the host profile, so the data root is a child.
+					selectDirectories: async () => [
+						await mkdir(join(directory, "data")).then(() => join(directory, "data")),
+					],
 				},
 			)(activation);
 			try {

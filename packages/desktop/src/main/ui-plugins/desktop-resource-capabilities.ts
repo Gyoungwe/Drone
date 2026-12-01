@@ -9,17 +9,9 @@ import {
 	type PluginRootGrant,
 	type PluginRuntimeCapabilitiesProvider,
 	type PluginRuntimeSource,
-	type StorageRegistry,
 } from "@drone/backend";
+import { grantedDirectories, type ResourceAccessSelection } from "./directory-selection";
 import { registerP5WriterQuery } from "./p5-writer-query";
-
-interface ResourceAccessSelection {
-	readonly profileDirectory: string;
-	readonly storage: StorageRegistry;
-	selectDirectories(
-		kind: "state" | "state-write" | "files" | "files-write" | "binary-state" | "binary-state-write",
-	): Promise<readonly string[]>;
-}
 
 const writeOperations = [
 	"state.reserve",
@@ -173,35 +165,10 @@ function fileWriteApprovalDetail(
 	return lines.join("\n\n");
 }
 
-/** A native picker may remain open after cancellation; its late answer grants nothing. */
-function selectWhileActive(
-	selection: ResourceAccessSelection,
-	kind: "state" | "state-write" | "files" | "files-write" | "binary-state" | "binary-state-write",
-	signal: AbortSignal,
-): Promise<readonly string[]> {
-	signal.throwIfAborted();
-	return new Promise((resolve, reject) => {
-		const abort = () => reject(signal.reason);
-		signal.addEventListener("abort", abort, { once: true });
-		void Promise.resolve()
-			.then(() => {
-				signal.throwIfAborted();
-				return selection.selectDirectories(kind);
-			})
-			.then(
-				(paths) => {
-					signal.removeEventListener("abort", abort);
-					resolve(paths);
-				},
-				(error: unknown) => {
-					signal.removeEventListener("abort", abort);
-					reject(error);
-				},
-			);
-	});
-}
-
-/** Selection is activation-local. A plugin manifest or its state cannot grant a filesystem root. */
+/**
+ * A plugin manifest or its state cannot grant a filesystem root; only the
+ * user's selection, possibly remembered from an earlier activation, does.
+ */
 export function createDesktopResourceCapabilities(
 	source: PluginRuntimeSource,
 	runtimeDirectory: string,
@@ -218,15 +185,12 @@ export function createDesktopResourceCapabilities(
 		activation.signal.throwIfAborted();
 		const grants: PluginRootGrant[] = [];
 		if (requestsState) {
-			const state = await selectWhileActive(
+			const [statePath] = await grantedDirectories(
 				selection,
 				source.requestsStateWrite ? "state-write" : "state",
 				activation.signal,
 			);
-			activation.signal.throwIfAborted();
-			if (state.length !== 1 || state[0] === undefined)
-				throw new Error("Plugin state directory selection was canceled");
-			const statePath = await realpath(state[0]);
+			if (statePath === undefined) throw new Error("Plugin state directory selection was canceled");
 			const stateEntry = selection.storage.registerDiscoveredRoot(
 				`desktop-plugin-state-${createHash("sha256").update(source.pluginId).digest("hex").slice(0, 16)}`,
 				statePath,
@@ -245,15 +209,12 @@ export function createDesktopResourceCapabilities(
 			});
 		}
 		if (requestsBinary) {
-			const selected = await selectWhileActive(
+			const [path] = await grantedDirectories(
 				selection,
 				source.requestsBinaryStateWrite ? "binary-state-write" : "binary-state",
 				activation.signal,
 			);
-			activation.signal.throwIfAborted();
-			if (selected.length !== 1 || selected[0] === undefined)
-				throw new Error("Plugin binary state directory selection was canceled");
-			const path = await realpath(selected[0]);
+			if (path === undefined) throw new Error("Plugin binary state directory selection was canceled");
 			const entry = selection.storage.registerDiscoveredRoot(
 				`desktop-plugin-binary-state-${createHash("sha256").update(source.pluginId).digest("hex").slice(0, 16)}`,
 				path,
@@ -272,14 +233,11 @@ export function createDesktopResourceCapabilities(
 			});
 		}
 		if (requestsFiles) {
-			const files = await selectWhileActive(
+			const filePaths = await grantedDirectories(
 				selection,
 				source.requestsFileWrite ? "files-write" : "files",
 				activation.signal,
 			);
-			activation.signal.throwIfAborted();
-			if (files.length === 0) throw new Error("Plugin data directory selection was canceled");
-			const filePaths = [...new Set(await Promise.all(files.map((path) => realpath(path))))];
 			grants.push(
 				...filePaths.map((path) => ({
 					handle: randomUUID(),

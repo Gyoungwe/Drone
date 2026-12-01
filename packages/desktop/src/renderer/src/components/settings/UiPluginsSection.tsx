@@ -7,6 +7,7 @@ import { Dropdown } from "../ui/Dropdown";
 import { Switch } from "../ui/Switch";
 import { Tooltip } from "../ui/Tooltip";
 import { PluginCredentialsSection } from "./PluginCredentialsSection";
+import { PluginDirectoryGrantsSection } from "./PluginDirectoryGrantsSection";
 
 /** 槽位名 → i18n key（KNOWN_UI_SLOTS 与 renderer slots.ts 对齐） */
 const SLOT_KEYS: Record<string, MessageKey> = {
@@ -310,6 +311,9 @@ export function UiPluginsSection() {
 			)}
 			<div className="mt-5">
 				<PluginCredentialsSection />
+			</div>
+			<div className="mt-5">
+				<PluginDirectoryGrantsSection />
 			</div>
 		</div>
 	);

@@ -19,6 +19,7 @@ import type { UiPluginManager } from "./manager";
 import { composeP5Capabilities } from "./p5-capability-composition";
 import { createDesktopP5Composition } from "./p5-host-composition";
 import { buildP5ApprovalReviewContent } from "./p5-review-content";
+import { PluginGrantStore, startupPreapproved } from "./plugin-grant-store";
 import {
 	DesktopRuntimeBridge,
 	type DesktopRuntimeBridgeOptions,
@@ -57,6 +58,7 @@ export function createDesktopRuntime(
 	// The composition supplies the journal, the scope derivation and the
 	// host's authority; the coordinator never builds any of them itself.
 	const p5Composition = createDesktopP5Composition({ sessions });
+	const grants = desktopPluginGrants();
 	return new DesktopRuntimeBridge({
 		source: (name) => manager.runtimeSource(name),
 		sources: () => manager.runtimeSources(),
@@ -72,6 +74,10 @@ export function createDesktopRuntime(
 			const resourceCapabilities = await createDesktopResourceCapabilities(source, runtimeDirectory, {
 				profileDirectory: app.getPath("userData"),
 				storage: sessions.getStorageRegistry(),
+				remembered: {
+					recall: (kind) => grants.recall(source.pluginId, kind, source.packageRoot),
+					remember: (kind, paths) => grants.remember(source.pluginId, kind, paths, source.packageRoot),
+				},
 				selectDirectories: async (kind) => {
 					const contents = webContents.fromId(owner.id);
 					if (!contents || contents.isDestroyed()) throw new Error("Plugin approving window is unavailable");
@@ -85,12 +91,12 @@ export function createDesktopRuntime(
 								: hostText("选择插件只读二进制状态目录", "Select read-only binary state directory"),
 							message: writable
 								? hostText(
-										`${source.pluginId} 申请读取和原子替换所选目录内最多 4 MiB 的原始二进制状态文件。此授权独立于 JSON/笔记权限；每次替换仍需独占写者租约、版本校验和批准。取消将终止启用。`,
-										`${source.pluginId} requests raw binary state reads and atomic replacements up to 4 MiB under this directory. This is independent of JSON/notes permissions; each replacement still needs an exclusive writer lease, version checks and approval. Cancel to stop activation.`,
+										`${source.pluginId} 申请读取和原子替换所选目录内最多 4 MiB 的原始二进制状态文件。此授权独立于 JSON/笔记权限；每次替换仍需独占写者租约、版本校验和批准。选择会记在本机，可在设置的插件页撤销；取消将终止启用。`,
+										`${source.pluginId} requests raw binary state reads and atomic replacements up to 4 MiB under this directory. This is independent of JSON/notes permissions; each replacement still needs an exclusive writer lease, version checks and approval. The choice is remembered on this computer and can be revoked in plugin settings. Cancel to stop activation.`,
 									)
 								: hostText(
-										`${source.pluginId} 只能通过宿主读取所选目录内最多 4 MiB 的原始二进制状态文件。取消将终止启用。`,
-										`${source.pluginId} may only read raw binary state files up to 4 MiB through the host under this directory. Cancel to stop activation.`,
+										`${source.pluginId} 只能通过宿主读取所选目录内最多 4 MiB 的原始二进制状态文件。选择会记在本机，可在设置的插件页撤销；取消将终止启用。`,
+										`${source.pluginId} may only read raw binary state files up to 4 MiB through the host under this directory. The choice is remembered on this computer and can be revoked in plugin settings. Cancel to stop activation.`,
 									),
 							properties: ["openDirectory"],
 							buttonLabel: writable
@@ -119,22 +125,22 @@ export function createDesktopRuntime(
 						message:
 							kind === "files-write"
 								? hostText(
-										`${source.pluginId} 申请通过宿主读取、创建、替换和删除所选目录内的文本文件，以及创建子目录。仅授权本次启用；每次写入、删除和目录创建仍需批准并检查目标版本。JSON 状态仍需独立状态目录授权。取消将终止启用。`,
-										`${source.pluginId} requests access through the host to read, create, replace and delete text files and create subdirectories in the selected directories for this activation. Each write, deletion and directory creation still requires approval and target-version checks. JSON state requires a separate state-directory grant. Cancel to stop activation.`,
+										`${source.pluginId} 申请通过宿主读取、创建、替换和删除所选目录内的文本文件，以及创建子目录。每次写入、删除和目录创建仍需批准并检查目标版本。JSON 状态仍需独立状态目录授权。选择会记在本机，可在设置的插件页撤销；取消将终止启用。`,
+										`${source.pluginId} requests access through the host to read, create, replace and delete text files and create subdirectories in the selected directories. Each write, deletion and directory creation still requires approval and target-version checks. JSON state requires a separate state-directory grant. The choice is remembered on this computer and can be revoked in plugin settings. Cancel to stop activation.`,
 									)
 								: kind === "state-write"
 									? hostText(
-											`${source.pluginId} 申请通过宿主读取、修改和删除所选目录内的状态 JSON 并创建状态子目录。仅授权本次启用，每次文件写入、删除和目录创建仍需批准。不会授权笔记或任意文件写入。取消将终止启用。`,
-											`${source.pluginId} requests access to read, modify and delete state JSON and create state subdirectories under this directory for this activation. Each file write, deletion and directory creation still requires approval. Notes and arbitrary file writes are not granted. Cancel to stop activation.`,
+											`${source.pluginId} 申请通过宿主读取、修改和删除所选目录内的状态 JSON 并创建状态子目录。每次文件写入、删除和目录创建仍需批准。不会授权笔记或任意文件写入。选择会记在本机，可在设置的插件页撤销；取消将终止启用。`,
+											`${source.pluginId} requests access to read, modify and delete state JSON and create state subdirectories under this directory. Each file write, deletion and directory creation still requires approval. Notes and arbitrary file writes are not granted. The choice is remembered on this computer and can be revoked in plugin settings. Cancel to stop activation.`,
 										)
 									: kind === "state"
 										? hostText(
-												`${source.pluginId} 可通过宿主读取所选目录内的状态 JSON。此授权仅用于本次启用；取消将终止启用。`,
-												`${source.pluginId} may read state JSON under this directory through the host for this activation. Cancel to stop activation.`,
+												`${source.pluginId} 可通过宿主读取所选目录内的状态 JSON。选择会记在本机，可在设置的插件页撤销；取消将终止启用。`,
+												`${source.pluginId} may read state JSON under this directory through the host. The choice is remembered on this computer and can be revoked in plugin settings. Cancel to stop activation.`,
 											)
 										: hostText(
-												"插件可通过宿主读取所选目录及子目录的文件；不会自动授权状态文件引用的其他路径。受控索引进程只能写入宿主私有缓存。取消将终止启用。",
-												"The plugin may read files under selected directories through the host. Paths mentioned in state files are not automatically approved. Controlled index processes write only to private host caches. Cancel to stop activation.",
+												"插件可通过宿主读取所选目录及子目录的文件；不会自动授权状态文件引用的其他路径。受控索引进程只能写入宿主私有缓存。选择会记在本机，可在设置的插件页撤销；取消将终止启用。",
+												"The plugin may read files under selected directories through the host. Paths mentioned in state files are not automatically approved. Controlled index processes write only to private host caches. The choice is remembered on this computer and can be revoked in plugin settings. Cancel to stop activation.",
 											),
 						properties:
 							kind === "state" || kind === "state-write"
@@ -239,12 +245,24 @@ export function createDesktopRuntime(
 				},
 			};
 		},
-		// Starting a built-in's runtime is not a separate permission; every capability it uses still asks.
-		approve: (owner, source, operation, detail, signal, review) =>
-			operation === undefined && manager.builtinPackages.has(source.packageRoot)
-				? Promise.resolve(true)
-				: approveDesktopRuntime(owner, source, operation, detail, signal, review),
+		// Starting a built-in's runtime, or one already approved for this content, is not asked
+		// again; every capability it uses still asks.
+		approve: async (owner, source, operation, detail, signal, review) => {
+			if (operation !== undefined)
+				return approveDesktopRuntime(owner, source, operation, detail, signal, review);
+			if (manager.builtinPackages.has(source.packageRoot) || (await startupPreapproved(grants, source)))
+				return true;
+			const approved = await approveDesktopRuntime(owner, source, undefined, detail, signal, review);
+			if (approved && source.contentHash)
+				await grants.rememberStartup(source.pluginId, source.contentHash, source.packageRoot);
+			return approved;
+		},
 	});
+}
+
+/** The host's record of plugin startup approvals and directory grants. */
+export function desktopPluginGrants(): PluginGrantStore {
+	return new PluginGrantStore(join(app.getPath("userData"), "plugin-grants.json"));
 }
 
 /**
