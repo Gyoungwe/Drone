@@ -55,6 +55,7 @@ export {
 	SessionManager,
 	SettingsManager,
 	Theme,
+	VERSION,
 } from "@earendil-works/pi-coding-agent";
 export { createAntigravityProvider } from "./antigravity/provider";
 export {

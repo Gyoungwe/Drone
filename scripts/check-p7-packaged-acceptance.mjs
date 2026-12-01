@@ -4,7 +4,12 @@
  *
  *   node scripts/check-p7-packaged-acceptance.mjs --phase=a1|a2|a3 --out=<dir>
  *     [--candidate=/tmp/drone-p7-candidate-app/Drone.app] [--previous=/tmp/drone-p7-previous-app/Drone.app]
- *     [--releases=<dir with verified Release tarballs>] [--work=<scratch dir>]
+ *     [--rollback-to=<older stable @gyoungwe/pi-research version for A3b>] [--work=<scratch dir>]
+ *
+ * Plugins are not pinned: the candidate host installs the newest Release it can run, and the report
+ * records each installed version with the SHA-256 of the exact archive the host verified.
+ * `--rollback-to` must be an older stable pi-research Release the candidate can also run (its
+ * plugin-api pin on the candidate's major line, minor no higher); without it A3b is BLOCKED.
  *
  * Every step records what the OS and the app actually reported. A step is PASS only on that evidence;
  * a quit that leaves the PID alive is FAIL even though a second request then cleans it up.
@@ -14,6 +19,7 @@ import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { access, cp, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import * as drv from "./check-p7-packaged-drivers.mjs";
 import * as h from "./check-p7-packaged-helpers.mjs";
@@ -24,7 +30,7 @@ const { values: options } = parseArgs({
 		out: { type: "string" },
 		candidate: { type: "string", default: "/tmp/drone-p7-candidate-app/Drone.app" },
 		previous: { type: "string", default: "/tmp/drone-p7-previous-app/Drone.app" },
-		releases: { type: "string", default: "/tmp/drone-p7-releases" },
+		"rollback-to": { type: "string" },
 		work: { type: "string", default: "/tmp/drone-p7-work" },
 		only: { type: "string" },
 	},
@@ -41,6 +47,7 @@ const report = {
 	steps: [],
 	dialogs: [],
 	quits: [],
+	installed: [],
 };
 // RECORDED: a known 0.33.3 (044dab5d) defect, written down and not judged (owner decision, 2026-11-30).
 const KNOWN = "RECORDED_KNOWN_PREVIOUS_DEFECT";
@@ -49,7 +56,6 @@ const step = (name, passed, evidence = {}) => {
 	report.steps.push({ name, status, ...evidence });
 	console.log(`${status} ${name}`);
 };
-const release = (tag, file) => join(options.releases, tag, file);
 const egress = {
 	HTTPS_PROXY: process.env.HTTPS_PROXY ?? "http://127.0.0.1:7897",
 	HTTP_PROXY: process.env.HTTP_PROXY ?? "http://127.0.0.1:7897",
@@ -119,7 +125,21 @@ async function withSheets(app, label, call, decide = () => "允许") {
 }
 const install = (app, name, decide) => withSheets(app, name, app.api("installPackage", name), decide);
 
-/** The plugin's own binding.json shape (0.4.0 has no binding editor): the activation's state grant points at its file grant. */
+/** The version the host installed and the SHA-256 of the release-cache archive it verified and installed from. */
+async function installed(receipt) {
+	if (receipt.status !== "succeeded") return undefined;
+	const tarball = fileURLToPath(receipt.source.slice(`npm:${receipt.packageName}@`.length));
+	const entry = {
+		name: receipt.packageName,
+		version: receipt.version,
+		sha256: await h.sha256(tarball),
+		tarball,
+	};
+	report.installed.push(entry);
+	return entry;
+}
+
+/** The plugin's own binding.json shape (pi-knowledge has no binding editor): the activation's state grant points at its file grant. */
 async function bindIsolatedVault(dialogs) {
 	const grant = (label) => dialogs.filter((d) => d.panel?.includes(label)).at(-1)?.dir;
 	const vault = await realpath(grant("文本"));
@@ -165,7 +185,10 @@ async function a1b() {
 	const app = run.app;
 	await app.api("uiPluginsSetEnabled", true);
 	const evidence = await install(app, "@gyoungwe/pi-evidence");
-	step("A1b: install released @gyoungwe/pi-evidence", evidence.status === "succeeded", { receipt: evidence });
+	step("A1b: install released @gyoungwe/pi-evidence", evidence.status === "succeeded", {
+		receipt: evidence,
+		installed: await installed(evidence),
+	});
 	const denied = await install(app, "@gyoungwe/pi-knowledge", (text) =>
 		text.includes("桌面后台") ? "拒绝" : "允许",
 	);
@@ -177,6 +200,7 @@ async function a1b() {
 	const allowed = await install(app, "@gyoungwe/pi-knowledge");
 	step("A1b: allowing activation installs @gyoungwe/pi-knowledge", allowed.status === "succeeded", {
 		receipt: allowed,
+		installed: await installed(allowed),
 		ui: await app.api("uiPluginsList"),
 	});
 	if (allowed.status === "succeeded") await knowledgeWorker(app);
@@ -196,13 +220,30 @@ async function a1b() {
 	await registry.close();
 }
 
-/** Copy a bundle and stage the verified research-suite@0.5.0 preset beside (not inside) its asar. */
+/** The candidate host installs the newest research-suite it can run; that verified archive becomes the preset. */
+const preset = {};
+async function compatiblePreset() {
+	const dirs = await h.isolatedRoot(options.work, `preset-${Date.now()}`);
+	const registry = await h.startRegistry(new Map(), "https://registry.npmmirror.com");
+	const run = await session(dirs, options.candidate, { ...h.registryEnv(registry.url), ...egress });
+	const receipt = await install(run.app, "@gyoungwe/research-suite");
+	step("Preset: candidate installs the newest compatible research-suite", receipt.status === "succeeded", {
+		receipt,
+	});
+	await quit(run, "Preset resolution");
+	await registry.close();
+	const release = await installed(receipt);
+	if (!release) throw new Error("No compatible research-suite release could be installed for the preset");
+	return release;
+}
+
+/** Copy a bundle and stage the newest compatible research-suite preset beside (not inside) its asar. */
 async function presetBundle(source, bundle) {
-	const tarball = release("research-suite-v0.5.0", "gyoungwe-research-suite-0.5.0.tgz");
+	preset.release ??= compatiblePreset();
+	const { name, version, tarball, sha256 } = await preset.release;
 	const manifest = join(options.work, "preset-manifest.json");
-	const sha256 = await h.sha256(tarball);
-	const packages = [{ name: "@gyoungwe/research-suite", version: "0.5.0", tarball, sha256 }];
-	await h.writeJson(manifest, { presetId: "research-suite", presetVersion: "0.5.0", packages });
+	const packages = [{ name, version, tarball, sha256 }];
+	await h.writeJson(manifest, { presetId: "research-suite", presetVersion: version, packages });
 	await access(bundle).catch(() => cp(source, bundle, { recursive: true, verbatimSymlinks: true }));
 	execFileSync("node", [
 		"scripts/stage-preset.mjs",
@@ -210,7 +251,7 @@ async function presetBundle(source, bundle) {
 		"--out",
 		join(bundle, "Contents/Resources/bundled-preset"),
 	]);
-	return { bundle, asarSha256: await asar(bundle), tarballSha256: sha256 };
+	return { bundle, asarSha256: await asar(bundle), preset: { name, version, sha256 } };
 }
 
 async function a1c() {
@@ -301,23 +342,26 @@ async function a3b() {
 	step(name, result.passed, { lifecycle: result.lifecycleAcceptance, root: result.root });
 }
 
+/** Install the newest compatible pi-research, then roll back to `--rollback-to`, update, roll back and remove. */
 async function a3bResearch() {
 	const dirs = await h.isolatedRoot(options.work, `a3b-${Date.now()}`);
 	const registry = await h.startRegistry(new Map(), "https://registry.npmmirror.com");
 	const run = await session(dirs, options.candidate, { ...h.registryEnv(registry.url), ...egress });
 	const name = "@gyoungwe/pi-research";
-	const sequence = [];
-	const first = await install(run.app, name);
-	sequence.push(first);
-	if (first.status === "succeeded") {
-		sequence.push(await withSheets(run.app, "rollback", run.app.api("rollbackPackage", name, "0.4.0")));
+	const older = options["rollback-to"];
+	const rollback = () => withSheets(run.app, "rollback", run.app.api("rollbackPackage", name, older));
+	const sequence = [await install(run.app, name)];
+	const latest = await installed(sequence[0]);
+	if (latest && older) {
+		sequence.push(await rollback());
 		sequence.push(await withSheets(run.app, "update", run.app.api("updatePackage", name)));
-		sequence.push(await withSheets(run.app, "rollback", run.app.api("rollbackPackage", name, "0.4.0")));
+		sequence.push(await rollback());
 		sequence.push(await run.app.api("removePackage", `npm:${name}`, "user"));
 	}
 	const passed = sequence.length === 5 && sequence.every((receipt) => receipt.status === "succeeded");
 	const status = passed || (sequence.length === 1 ? "BLOCKED" : false);
-	step("A3b: released @gyoungwe/pi-research 0.4.1 → 0.4.0 → 0.4.1 → 0.4.0 → remove", status, { sequence });
+	const route = `${latest?.version} → ${older} → ${sequence[2]?.version} → ${sequence[3]?.version} → remove`;
+	step(`A3b: released ${name} ${route}`, status, { sequence, installed: latest, rollbackTo: older ?? null });
 	report.registryLog = registry.log;
 	await quit(run, "A3b");
 	await registry.close();
