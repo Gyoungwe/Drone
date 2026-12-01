@@ -453,7 +453,7 @@ src/
 ├── slash-commands.ts   斜杠命令清单（纯函数）
 ├── log.ts              结构化日志
 ├── session/            registry / naming / messages / trace+traces / extension-errors / event-slim+stream-guard / rates / ui-context
-├── permissions/        index(barrel) / bash-chain / pattern / config / settings / tmp-zone / gate / extension / audit
+├── permissions/        index(barrel) / bash-chain / pattern / config / settings / tmp-zone / irreversible / gate / extension / audit
 ├── project/            trust / trust-loader / workspace-store / files
 ├── settings/           settings / model-prefs / login
 ├── packages/           admin / catalog
@@ -496,7 +496,8 @@ src/
 | `src/permissions/gate.ts` | `PermissionGate` | 权限确认队列：allow/deny/allowAlways/allowDir + kind/suggestDir 元数据；signal 单请求取消并经既有审批回执撤卡，respond 前供 SessionService 持久化 |
 | `src/permissions/index.ts`（+ bash-chain/pattern/config/tmp-zone） | `evaluateBashCommand` 等 | 逐工具权限规则引擎：allow/ask/deny × 通配模式；bash 命令链取最严段；自保护（permissions/workspaces/auth/trust 四文件）；tmp-zone = 临时区判定 + rm 豁免（纯函数）。已知天花板：xargs/find -exec/python -c 不覆盖 |
 | `src/permissions/settings.ts`（+ config.ts 的 `parseConfig`/`serializeConfig`/`validateConfig`） | `readPermissionSettings`、`writePermissionSettings`、`resetPermissionSettings`、`probePermission`、`readPermissionAuditTail` | 设置 → 权限 面板后端：快照（路径/原文/默认合并视图/mtime）、整表校验（动作枚举 / 纯数字键 / 自保护四模式存在、非 allow 且未被其后 allow 覆盖）、mtime 冲突检查 + tmp+rename 原子写（留 `.bak`，`enabled` 保留文件原值）、规则试算（同一求值链，只跑规则不模拟边界）。写后 `createPermissionConfigLoader` 下一次 tool_call 重读 = 保存即生效 |
-| `src/permissions/extension.ts` | `makePermissionGateExtension` | 权限门控内置扩展（tool_call 钩子 + 确认通道 + 会话权限模式分支）。求值链：① deny 直接 block → ② 临时区 → ③ 多根边界（projectRoot ∪ workspaces roots）读写分离（读默认放行/写默认确认）→ ④ 项目记忆 allowed[] → ⑤ ask；`getMode` 每次调用实时读，fullAccess 档下 ①⑤ 降级为审计 + 放行（spec permission-mode） |
+| `src/permissions/irreversible.ts` | `irreversibleCommand`、`irreversibleMessage` | 不可逆命令固定清单（T674，纯函数）：删目录 / 丢弃改动 / 强推 / 集群提交与取消 / 远程删除（含 `ssh host '…'`、对象存储、`kubectl delete`）；复用 bash-chain 切段，只补段内取命令名（去 `VAR=`/sudo/env/xargs 前缀、绝对路径、`sh -c`、`find -exec`） |
+| `src/permissions/extension.ts` | `makePermissionGateExtension` | 权限门控内置扩展（tool_call 钩子 + 确认通道 + 会话权限模式分支）。求值链：① deny 直接 block →（非 fullAccess 时固定清单命中即 ask，压过临时区豁免与项目记忆；标题为整条命令，「总是允许」只在本会话放行这一条、不落盘；子会话按父会话模式 `irreversibleMode`）→ ② 临时区 → ③ 多根边界（projectRoot ∪ workspaces roots）读写分离（读默认放行/写默认确认）→ ④ 项目记忆 allowed[] → ⑤ ask；`getMode` 每次调用实时读，fullAccess 档下 ①⑤ 降级为审计 + 放行（spec permission-mode） |
 | `src/permissions/audit.ts` | `PermissionAuditLog`、`permissionAuditPath` | fullAccess 高危审计：JSONL 追加写 `~/.pi/agent/permission-audit.jsonl`（含 sessionId/boundary），超 1MB 截头保尾；写失败不阻塞工具调用 |
 | `src/project/trust.ts` | `TrustGate`、`resolveProjectTrust` | 信任决策链：无资源→信任 → trust.json → defaultProjectTrust → 两选项弹窗（信任/不信任均落盘）；同 cwd 在途询问去重 |
 | `src/project/trust-loader.ts` | `ProjectResourceLoader` | 两阶段资源加载：先用户级（projectTrusted:false）→ 信任决策 → 按结果重载 |

@@ -107,8 +107,8 @@ describe("permission-gate 扩展", () => {
 		const { call, confirms } = makeHarness(makeAgentDir(), true);
 		await expect(call("bash", { command: "rm -rf /etc/perm-x" })).resolves.toBeUndefined();
 		expect(confirms).toHaveLength(1);
-		expect(confirms[0].title).toBe("bash: rm -rf*");
-		expect(confirms[0].message).toBe("rm -rf /etc/perm-x");
+		expect(confirms[0].title).toBe("bash: rm -rf /etc/perm-x"); // T674 固定清单：标题是整条命令
+		expect(confirms[0].message).toMatch(/^这条命令会删除整个目录.*\n.*\n\nrm -rf \/etc\/perm-x$/);
 	});
 
 	it("高危命令弹窗；用户拒绝则 block 并给 LLM reason", async () => {
@@ -124,8 +124,8 @@ describe("permission-gate 扩展", () => {
 		expect(result).toMatchObject({ block: true });
 		expect((result as ToolCallEventResult).reason).toContain("denied");
 		expect(confirms).toHaveLength(1);
-		expect(confirms[0].title).toBe("bash: rm -rf*");
-		expect(confirms[0].message).toBe("cd /tmp && ls && rm -rf /etc/xxx");
+		expect(confirms[0].title).toBe("bash: cd /tmp && ls && rm -rf /etc/xxx");
+		expect(confirms[0].message.endsWith("\n\ncd /tmp && ls && rm -rf /etc/xxx")).toBe(true);
 	});
 
 	it("deny 规则直接 block，不弹窗", async () => {
@@ -328,21 +328,21 @@ describe("permission-gate 扩展", () => {
 		expect(confirms).toEqual(["bash: npm test*", "bash: npm run*"]);
 	});
 
-	it("临时区：rm 删 tmp 目标跳过兜底；write/edit 默认 ask 不被 temporary 放松", async () => {
+	it("临时区：write/edit 默认 ask 不被 temporary 放松；rm -rf 落临时区也问（T674 固定清单优先于豁免）", async () => {
 		const { call, confirms } = makeHarness(makeAgentDir(), false);
 		await expect(call("write", { path: `${resolve(tmpdir())}/x.ts` })).resolves.toMatchObject({
 			block: true,
 		});
 		await expect(call("edit", { path: "/tmp/y.ts" })).resolves.toMatchObject({ block: true });
-		await expect(call("bash", { command: `rm -rf ${resolve(tmpdir())}/sub/` })).resolves.toBeUndefined();
-		await expect(call("bash", { command: "rm -rf /tmp/a /tmp/b" })).resolves.toBeUndefined();
-		expect(confirms).toHaveLength(2);
+		await expect(call("bash", { command: "rm -f /tmp/a /tmp/b" })).resolves.toBeUndefined();
+		await expect(call("bash", { command: "rm -rf /tmp/a /tmp/b" })).resolves.toMatchObject({ block: true });
+		expect(confirms).toHaveLength(3);
 		// 路径穿越与混合目标不被豁免（fail-safe）
 		await expect(call("bash", { command: "rm -rf /tmp/../etc/perm-test" })).resolves.toMatchObject({
 			block: true,
 		});
 		await expect(call("bash", { command: "rm -rf /tmp/a /etc/b" })).resolves.toMatchObject({ block: true });
-		expect(confirms.map((c) => c.title).slice(2)).toEqual(["bash: rm -rf*", "bash: rm -rf*"]);
+		expect(confirms[4]?.title).toBe("bash: rm -rf /tmp/a /etc/b");
 	});
 
 	it("自保护规则不受临时区影响：tmp 下的 permissions.json 写入仍确认（显式 ask 不被放松）", async () => {
@@ -360,10 +360,12 @@ describe("permission-gate 扩展", () => {
 		await expect(call("write", { path: `${resolve(tmpdir())}/x.ts` })).resolves.toMatchObject({
 			block: true,
 		});
-		await expect(call("bash", { command: `rm -rf ${resolve(tmpdir())}/x` })).resolves.toMatchObject({
-			block: true,
-		});
-		expect(confirms.map((c) => c.title)).toEqual([`write: ${resolve(tmpdir())}${sep}*`, "bash: rm -rf*"]);
+		const tmp = resolve(tmpdir());
+		await expect(call("bash", { command: `rm -rf ${tmp}/x` })).resolves.toMatchObject({ block: true });
+		expect(confirms.map((c) => c.title)).toEqual([
+			`write: ${resolve(tmpdir())}${sep}*`,
+			`bash: rm -rf ${tmp}/x`,
+		]);
 	});
 
 	it("outside.temporary=deny 收紧：tmp 写走确认（拒→block）；rm tmp 目标在求值层直接 block（deny 地板）", async () => {
@@ -397,15 +399,6 @@ describe("permission-gate 扩展", () => {
 		const { call, confirms } = makeHarness(dir, false, { projectRoot: root });
 		await expect(call("write", { path: join(root, "a.ts") })).resolves.toMatchObject({ block: true });
 		expect(confirms).toHaveLength(1);
-	});
-
-	it("rm 相对目标按 ctx.cwd resolve：cwd 在临时区 → 豁免；不在 → 确认", async () => {
-		const inTmp = makeHarness(makeAgentDir(), false, { cwd: resolve(tmpdir()) });
-		await expect(inTmp.call("bash", { command: "rm -rf sub/x" })).resolves.toBeUndefined();
-		expect(inTmp.confirms).toHaveLength(0);
-		const atHome = makeHarness(makeAgentDir(), false, { cwd: homedir() });
-		await expect(atHome.call("bash", { command: "rm -rf sub/x" })).resolves.toMatchObject({ block: true });
-		expect(atHome.confirms).toHaveLength(1);
 	});
 });
 

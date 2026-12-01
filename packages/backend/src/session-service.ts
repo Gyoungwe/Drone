@@ -118,8 +118,10 @@ export class SessionService extends SessionServiceApi {
 	readonly institutional = new InstitutionalService();
 	/** Per-session permission mode boundary; modes stay in memory and reset on close/restart. */
 	readonly sessionPermissions = new SessionPermissionService();
-	private readonly reviewChildRisk = createChildRiskReview(createToolRiskReview(this.decisionModel), (id) =>
-		this.sessionPermissions.getMode(id),
+	private readonly parentMode = (id: string) => this.sessionPermissions.getMode(id);
+	private readonly reviewChildRisk = createChildRiskReview(
+		createToolRiskReview(this.decisionModel),
+		this.parentMode,
 	);
 	/** 项目信任决策记录（~/.pi/agent/trust.json，与 CLI 共享）+ 信任请求门控 */
 	readonly projectTrust!: ProjectTrustService;
@@ -145,6 +147,7 @@ export class SessionService extends SessionServiceApi {
 		runner: {
 			bots: this.bots,
 			reviewChildRisk: this.reviewChildRisk,
+			parentMode: this.parentMode,
 			nativeChildren: () => {
 				const integration = this.options.desktopIntegration?.nativeRuntime;
 				return integration
@@ -286,6 +289,7 @@ export class SessionService extends SessionServiceApi {
 			onDecision: (sessionId, event) => this.decisions.publish(event, this.registry.get(sessionId)?.cwd),
 			reviewToolRisk: createToolRiskReview(this.decisionModel),
 			reviewChildRisk: this.reviewChildRisk,
+			parentMode: this.parentMode,
 			suggestDispatch: this.landings.suggestDispatch,
 		};
 	}
@@ -369,7 +373,7 @@ export class SessionService extends SessionServiceApi {
 			const agentDir = getAgentDir();
 			if (decision.answer === "allowDir" && decision.meta?.suggestDir)
 				addWorkspaceRoot(agentDir, entry.cwd, decision.meta.suggestDir);
-			else if (decision.answer === "allowAlways" && decision.meta)
+			else if (decision.answer === "allowAlways" && decision.meta && !decision.meta.sessionOnly)
 				addAllowedPattern(agentDir, entry.cwd, decision.title);
 		} catch (error) {
 			_log.error("权限决策持久化失败（agent 已放行，本次决策不记忆）", decision.requestId, error);

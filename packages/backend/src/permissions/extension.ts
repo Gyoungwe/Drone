@@ -17,6 +17,7 @@ import {
 import { type PermissionAuditEntry, PermissionAuditLog, permissionAuditPath } from "./audit";
 import { guardBotToolCall } from "./bot-guard";
 import type { PermissionRequestMeta } from "./gate";
+import { irreversibleCommand, irreversibleMessage } from "./irreversible";
 import { taskWriteAllowed } from "./task-consent";
 import { isRmSegment, isTemporaryPath, rmSegmentExempt } from "./tmp-zone";
 
@@ -53,6 +54,8 @@ export interface PermissionGateOptions {
 	botDefinitionDirs?: () => readonly string[];
 	/** Decision-model review of allowed side-effect calls; may only turn allow into ask (never in fullAccess). */
 	reviewRisk?: ToolRiskReview;
+	/** Mode that switches the fixed irreversible-command list off (fullAccess); defaults to getMode. Child gates pass the parent's. */
+	irreversibleMode?: () => PermissionMode;
 }
 
 /** 按会话权限模式的可变引用（PiBackend 持有 map，随扩展工厂闭包注入求值链） */
@@ -144,6 +147,15 @@ export function makePermissionGateExtensions(
 				let action: PermissionAction = bashResult
 					? bashResult.action
 					: evaluateRules(config.rules, event.toolName, matchText);
+				// Fixed list (irreversible.ts): asked outside full access whatever the rules or the temp-zone exemption say
+				const irreversible =
+					bashResult &&
+					matchText &&
+					action !== "deny" &&
+					(options?.irreversibleMode ?? options?.getMode)?.() !== "fullAccess"
+						? irreversibleCommand(matchText)
+						: undefined;
+				if (irreversible) action = "ask";
 
 				if (action === "deny") {
 					if (fullAccess) {
@@ -241,7 +253,8 @@ export function makePermissionGateExtensions(
 
 				// 项目级记忆（allowAlways 持久化）：ask 可被覆盖，deny 已在上面返回；
 				// 无匹配文本的自定义工具也可命中工具名级记忆（patternMatchesToolCall 对 null 宽容）
-				if (projectRoot) {
+				// The fixed list never matches remembered patterns: "always allow" there covers only the exact command
+				if (projectRoot && !irreversible) {
 					const allowed = loadWorkspaces().projects[projectRoot]?.allowed ?? [];
 					if (allowed.some((pattern) => patternMatchesToolCall(pattern, event.toolName, patternText))) {
 						return;
@@ -291,14 +304,23 @@ export function makePermissionGateExtensions(
 
 				// 标题 = 记忆模式键。bash 用命中危险段（allowAlways 按标题记忆 = 会话白名单，
 				// 直接拿整串会导致 cd* 之类前缀入白名单，后续链式命令被误放行）
-				const title = bashResult
-					? `${risk ? "risk-review " : ""}${suggestPattern("bash", { command: bashResult.segment })}`
-					: isPath && patternText
-						? suggestPattern(event.toolName, { path: patternText })
-						: suggestPattern(event.toolName, input);
-				const detail = [risk, matchText ?? JSON.stringify(input).slice(0, 500)].filter(Boolean).join("\n\n");
+				const title = irreversible
+					? `bash: ${matchText}`
+					: bashResult
+						? `${risk ? "risk-review " : ""}${suggestPattern("bash", { command: bashResult.segment })}`
+						: isPath && patternText
+							? suggestPattern(event.toolName, { path: patternText })
+							: suggestPattern(event.toolName, input);
+				const detail = [
+					irreversible && irreversibleMessage(irreversible.kind),
+					risk,
+					matchText ?? JSON.stringify(input).slice(0, 500),
+				]
+					.filter(Boolean)
+					.join("\n\n");
 				const meta = {
 					kind: isPath ? ("path" as const) : ("command" as const),
+					...(irreversible ? { sessionOnly: true } : {}),
 					// 「允许此目录」候选根：仅越界路径类有意义（git 根启发式，home 安全守卫在内）
 					suggestDir: outside ? (suggestRootCandidate(patternText ?? "") ?? undefined) : undefined,
 				};
