@@ -23,5 +23,9 @@
 - 先复用已有实现并写能失败的行为测试，再小步改动。依赖公开接口，按单一职责分层，纯逻辑不读全局；用组合而非继承。只在信任边界校验，错误默认上抛，不加空 `catch`、猜测性回退、无需求开关或重试。
 - 不新增模块级 `let`、自写继承、`any`、双重断言、非空断言、跳过或拉长测试；函数 ≤60 行。结构与行为改动分开，非平凡 diff 提交前用 code-simplifier 复核。生成物不与源码混提。
 - **代码分析工具（根 devDependencies，`npm ci` 后可直接调用，不另装、不升级）：** 删代码、改引用或收口契约前，按需自行调用并在回执写出命令与命中数。`npm run knip -- --workspace <包路径>` 找未用文件/导出/依赖，配置在 `knip.ts`；`npx ast-grep run -l ts -p '<模式>' <路径>` 做结构化查找，确认命中后才加 `-r` 改写；ts-morph 用于按类型符号追溯声明、改写 import，一次性脚本放 `.local/codemods/*.mjs`（已忽略、能解析依赖）用 `node` 运行，不入库。三者结果只是线索：动态入口、清理禁区和公开合同须人工核对；ts-morph 的 `getImplementations()` 不计对象字面量实现，须配合 `findReferences()`。
+- **瘦身/退役**先跑 `npm run knip` 拿候选（配置 `knip.ts`，scripts 全部当入口）；结果有误报，删前逐个 grep 确认。
+- **界面与打包验收**用 `playwright-cli` 挂调试端口看页面结构，在 `.local/<单号>/` 下运行；并行时各用各的会话名与端口。
+- **找代码**先用 LSP 符号大纲定位再 Read 读那一段；`findReferences` 不完整，改 `plugin-api`/`shared` 契约须 grep 确认引用面。
+- **等待**不写 `sleep` 循环：后台运行加完成通知；CI 用 `gh run watch <id> --exit-status` 或 `gh pr checks <n> --watch`。
 - 完整 PR：`npm run lint && npm run typecheck && npm test && npm run build && npm run check:arch`。已有棘轮基线只降不升；仅原样搬动才经解释使用 `--allow-moves`。更新索引和必要的 `PITFALLS.md` 条目。
 - 只有真实会话或实际安装包运行证据能标 PASS。涉及升级加 `npm run test:upgrade`；真实 SDK 冒烟遵守凭证隔离。执行日志超过 30 行时归档旧记录并保留链接。
