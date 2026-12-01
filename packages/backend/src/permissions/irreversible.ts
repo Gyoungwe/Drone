@@ -1,10 +1,13 @@
 import { collectBashCandidates, splitShellSegments } from "./bash-chain";
+import { afterOptions, base, commandWords, shellWords } from "./command-words";
+import { commandName, downloadExecPipeline, downloadExecWords } from "./download-exec";
 
 /**
  * Fixed list of commands that cannot be undone (or spend quota), asked in default mode whatever the
- * rules say (T674, work rule 7). Pure; reuses the bash-chain split and only adds "which command does this
- * segment run": prefixes (`VAR=`, sudo, env, xargs…), paths (`/bin/rm`), `sh -c`, `find -exec` and the
- * remote command of `ssh host '…'`. Commands built at run time (variables, `$(…)` as the command name) are
+ * rules say (T674, work rule 7); T679 adds running code straight from the network (download-exec.ts).
+ * Pure; reuses the bash-chain split and command-words ("which command does this segment run": prefixes
+ * `VAR=`, sudo, env, xargs…, paths like `/bin/rm`), plus `sh -c`, `pwsh -c`, `find -exec` and the remote
+ * command of `ssh host '…'`. Commands built at run time (variables, `$(…)` as the command name) are
  * not recognised; they keep the normal rules.
  */
 
@@ -15,6 +18,7 @@ export type IrreversibleKind =
 	| "clusterSubmit"
 	| "clusterCancel"
 	| "remoteDelete"
+	| "downloadExec"
 	| "tooDeep";
 
 export interface IrreversibleHit {
@@ -36,6 +40,8 @@ const MESSAGES: Record<IrreversibleKind, string> = {
 		"这条命令会取消集群上的作业，已经跑的进度无法恢复。\nThis command cancels a cluster job; its progress cannot be recovered.",
 	remoteDelete:
 		"这条命令会删除远程主机、云存储或集群上的数据，删除后无法恢复。\nThis command deletes data on a remote machine, cloud storage or cluster; it cannot be undone.",
+	downloadExec:
+		"这条命令会从网上下载代码并直接运行，运行前无法检查内容。\nThis command downloads code from the internet and runs it straight away; its contents cannot be checked first.",
 	tooDeep:
 		"这条命令一层套一层，看不清会不会删除数据或产生费用，请先确认。\nThis command is nested too deeply to tell whether it deletes data or costs money; please check it.",
 };
@@ -49,115 +55,13 @@ const MAX_DEPTH = 6;
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ash", "ksh", "fish"]);
 /** Commands that run their `-c` argument as a shell script. */
 const SCRIPT_RUNNERS = new Set([...SHELLS, "su", "runuser", "script", "flock"]);
-/** Long options of the prefix commands below that take the next word as their value. */
-const LONG_VALUES = new Set(
-	"user group host prompt chdir close-from role type other-user command-timeout unset split-string adjustment class classdata pid pgid uid signal kill-after max-args max-lines max-procs delimiter arg-file max-chars process-slot-var input output error interval timeout"
-		.split(" ")
-		.map((name) => `--${name}`),
-);
-const KEYWORDS = new Set(["then", "do", "else", "elif", "if", "while", "until", "!", "{", "("]);
-/** Prefix commands: short flags that take a value, and how many positional words follow before the command. */
-const WRAPPERS: Record<string, { valueFlags: string; skip: number }> = {
-	sudo: { valueFlags: "ugpChDrtUT", skip: 0 },
-	doas: { valueFlags: "uC", skip: 0 },
-	env: { valueFlags: "uCS", skip: 0 },
-	nice: { valueFlags: "n", skip: 0 },
-	ionice: { valueFlags: "cnp", skip: 0 },
-	timeout: { valueFlags: "sk", skip: 1 },
-	xargs: { valueFlags: "InPLdEsa", skip: 0 },
-	nohup: { valueFlags: "", skip: 0 },
-	time: { valueFlags: "", skip: 0 },
-	command: { valueFlags: "", skip: 0 },
-	builtin: { valueFlags: "", skip: 0 },
-	exec: { valueFlags: "a", skip: 0 },
-	stdbuf: { valueFlags: "ioe", skip: 0 },
-	busybox: { valueFlags: "", skip: 0 },
-	watch: { valueFlags: "n", skip: 0 },
-	parallel: { valueFlags: "jSP", skip: 0 },
-	chronic: { valueFlags: "", skip: 0 },
-	caffeinate: { valueFlags: "tw", skip: 0 },
-	unbuffer: { valueFlags: "", skip: 0 },
-};
+const POWERSHELL = new Set(["pwsh", "powershell"]);
 const SUBMIT = new Set(["sbatch", "srun", "salloc", "qsub", "bsub"]);
 const CANCEL = new Set(["scancel", "qdel", "bkill"]);
 const RCLONE_DELETES = new Set(["delete", "deletefile", "purge", "sync", "rmdir", "rmdirs"]);
 const SSH_VALUE_FLAGS = "BbcDEeFIiJLlmOopQRSWw";
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
-
-/** Quote-aware word split with quotes and escapes removed; linear in the input. */
-export function shellWords(text: string): string[] {
-	const words: string[] = [];
-	let word = "";
-	let started = false;
-	let quote: string | null = null;
-	for (let i = 0; i < text.length; i++) {
-		const ch = text.charAt(i);
-		if (quote) {
-			if (ch === quote) quote = null;
-			else if (ch === "\\" && quote === '"' && i + 1 < text.length) word += text.charAt(++i);
-			else word += ch;
-		} else if (ch === "'" || ch === '"') {
-			quote = ch;
-			started = true;
-		} else if (ch === "$" && (text[i + 1] === "'" || text[i + 1] === '"')) {
-			started = true;
-		} else if (ch === "\\" && i + 1 < text.length) {
-			word += text.charAt(++i);
-			started = true;
-		} else if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
-			if (started) words.push(word);
-			word = "";
-			started = false;
-		} else {
-			word += ch;
-			started = true;
-		}
-	}
-	if (started) words.push(word);
-	return words;
-}
-
-const base = (word: string) => word.slice(word.lastIndexOf("/") + 1);
 const shortFlag = (word: string, letters: RegExp) => /^-[A-Za-z]+$/.test(word) && letters.test(word.slice(1));
 const positional = (args: readonly string[]) => args.filter((a) => !a.startsWith("-"));
-
-/** Index of the first word after the option words, skipping the value of each `valueFlags` flag. */
-function afterOptions(words: readonly string[], from: number, valueFlags: string, env = false): number {
-	let i = from;
-	while (i < words.length) {
-		const word = words[i] ?? "";
-		if (word === "--") return i + 1;
-		if (env && ASSIGNMENT.test(word)) i++;
-		else if (word.length > 1 && word.startsWith("-"))
-			i += (word.length === 2 && valueFlags.includes(word.charAt(1))) || LONG_VALUES.has(word) ? 2 : 1;
-		else return i;
-	}
-	return i;
-}
-
-/** Strip assignments, keywords, subshell brackets and prefix commands down to the command that runs. */
-function commandWords(input: readonly string[]): string[] {
-	let words = [...input];
-	if (words[0]) words[0] = words[0].replace(/^[({!]+/, "");
-	for (;;) {
-		const head = words[0];
-		if (head === undefined) return words;
-		// `case x in a)` and `f() {` put a pattern or a function name before the command
-		if (head === "case" || head === "function") {
-			const end = words.findIndex((w, i) => i > 0 && (head === "function" || w.endsWith(")")));
-			words = end < 0 ? [] : words.slice(end + 1);
-			continue;
-		}
-		if (head === "" || KEYWORDS.has(head) || ASSIGNMENT.test(head) || head.endsWith(")")) {
-			words = words.slice(1);
-			continue;
-		}
-		const wrapper = WRAPPERS[base(head)];
-		if (!wrapper) return words;
-		const at = afterOptions(words, 1, wrapper.valueFlags, base(head) === "env");
-		words = words.slice(at + wrapper.skip);
-	}
-}
 
 function rmKind(args: readonly string[], remote: boolean): IrreversibleKind | undefined {
 	const end = args.indexOf("--");
@@ -247,12 +151,32 @@ function sshKind(args: readonly string[], depth: number): IrreversibleKind | und
 	return inner === "deleteFolder" ? "remoteDelete" : inner;
 }
 
+/** `pwsh -c "…"`; `powershell "…"` also runs its positional words as a command (pwsh's default is `-File`). */
+function powershellKind(
+	name: string,
+	args: readonly string[],
+	remote: boolean,
+	depth: number,
+): IrreversibleKind | undefined {
+	const at = args.findIndex((a) => /^-(?:c|command)$/i.test(a));
+	if (at >= 0) return firstHit(args.slice(at + 1).join(" "), remote, depth + 1)?.kind;
+	if (name !== "powershell" || args.some((a) => /^-(?:f|file|e|ec|encodedcommand)$/i.test(a)))
+		return undefined;
+	for (const arg of positional(args)) {
+		const kind = firstHit(arg, remote, depth + 1)?.kind;
+		if (kind) return kind;
+	}
+	return undefined;
+}
+
 function wordsKind(input: readonly string[], remote: boolean, depth: number): IrreversibleKind | undefined {
 	// Deeper than any real command: ask rather than guess
 	if (depth > MAX_DEPTH) return "tooDeep";
 	const words = commandWords(input);
 	const name = base(words[0] ?? "");
 	const args = words.slice(1);
+	if (downloadExecWords(words)) return "downloadExec";
+	if (POWERSHELL.has(commandName(words))) return powershellKind(commandName(words), args, remote, depth);
 	const flag = SCRIPT_RUNNERS.has(name)
 		? args.findIndex((a) => /^-[a-zA-Z]*c[a-zA-Z]*$|^--command$/.test(a))
 		: -1;
@@ -274,8 +198,12 @@ function wordsKind(input: readonly string[], remote: boolean, depth: number): Ir
 
 function firstHit(command: string, remote: boolean, depth: number): IrreversibleHit | undefined {
 	for (const candidate of collectBashCandidates(command)) {
-		// Multi-segment candidates (the whole chain) are covered by their own segments.
-		if (splitShellSegments(candidate).length !== 1) continue;
+		// Multi-segment candidates (the whole chain) are covered by their own segments, except a download
+		// piped into an interpreter, which only shows across segments (or in `curl … > >(sh)`).
+		const segments = splitShellSegments(candidate);
+		const pipeline = downloadExecPipeline(candidate, segments);
+		if (pipeline) return { kind: "downloadExec", segment: pipeline };
+		if (segments.length !== 1) continue;
 		const kind = wordsKind(shellWords(candidate), remote, depth);
 		if (kind) return { kind, segment: candidate };
 	}
@@ -284,6 +212,10 @@ function firstHit(command: string, remote: boolean, depth: number): Irreversible
 
 /** First segment of `command` that runs a command on the fixed list, or undefined. */
 export function irreversibleCommand(command: string): IrreversibleHit | undefined {
-	// Process substitution `<(…)`/`>(…)` runs like `$(…)`; rewritten here only, not in the shared split
-	return firstHit(command.replace(/[<>]\(/g, "$("), false, 0);
+	// Process substitution `<(…)`/`>(…)` runs like `$(…)`; rewritten here only, not in the shared split.
+	// A backslash-newline (odd run of backslashes) joins lines, as bash does: `curl … |\⏎sh`.
+	const joined = command.replace(/(\\+)\r?\n/g, (all, slashes: string) =>
+		slashes.length % 2 === 1 ? slashes.slice(1) : all,
+	);
+	return firstHit(joined.replace(/[<>]\(/g, "$("), false, 0);
 }

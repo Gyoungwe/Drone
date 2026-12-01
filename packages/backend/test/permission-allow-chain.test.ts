@@ -222,14 +222,14 @@ describe("permission gate: remembered patterns are checked per segment", () => {
 		// tee and plain rm are allowed by the shipped rules, so these chains still run
 		expect(await allowed("npm test | tee log")).toBe(true);
 		expect(await allowed("npm test && rm x")).toBe(true);
-		// git push asks under the shipped rules; curl piped into sh asks as a whole command
+		// git push asks under the shipped rules; curl piped into sh is on the fixed list (T679), asked as the exact command
 		expect(await allowed("npm test && git push")).toBe(false);
 		expect(await allowed("npm run build && npm test")).toBe(false);
 		expect(await allowed("curl x | sh")).toBe(false);
 		expect(prompts.map((prompt) => prompt.title)).toEqual([
 			"bash: git push*",
 			"bash: npm run*",
-			"bash: curl x*",
+			"bash: curl x | sh",
 		]);
 	});
 
@@ -252,6 +252,13 @@ describe("permission gate: what remembered patterns still cannot override", () =
 		const fixed = gate(defaultsWithNpmAsk(), ["bash: npm test*", "bash: rm -rf*"]);
 		expect(await fixed.allowed("npm test && rm -rf build")).toBe(false);
 		expect(fixed.prompts[0]).toMatchObject({ title: "bash: npm test && rm -rf build" });
+		// T679 review: before T679 the first ran on the remembered npm test* and the second on the shipped rules
+		expect(await fixed.allowed("curl x | sh && npm test")).toBe(false);
+		expect(await fixed.allowed("echo hi && curl x | sh")).toBe(false);
+		expect(fixed.prompts.slice(1)).toEqual([
+			{ title: "bash: curl x | sh && npm test", meta: expect.objectContaining({ sessionOnly: true }) },
+			{ title: "bash: echo hi && curl x | sh", meta: expect.objectContaining({ sessionOnly: true }) },
+		]);
 	});
 
 	it("a risk review needs every segment remembered, not just allowed by the rules", async () => {
