@@ -17,6 +17,7 @@ export const zhCatchUp = {
 		blocked: "{bot} 卡住了，在问你：{question}",
 		blockedNoQuestion: "{bot} 卡住了：「{what}」需要你来定。",
 		issue: "{bot} 的回报有疑点：「{what}」。",
+		candidates: "{bot} 在「{what}」里交回了 {n} 条候选；你采纳之前什么都不写。",
 		completed: "{bot} 做完了「{what}」（{result}）。",
 		completedNoVerdict: "{bot} 做完了「{what}」。",
 		skipped: "{bot} 跳过了「{what}」：{reason}。",

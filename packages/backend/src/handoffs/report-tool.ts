@@ -1,4 +1,10 @@
-import type { HandoffDroppedFinding, HandoffVerdict } from "@drone/shared";
+import {
+	HANDOFF_CANDIDATE_BODY_MAX,
+	HANDOFF_CANDIDATE_KINDS,
+	HANDOFF_CANDIDATES_MAX,
+	type HandoffDroppedFinding,
+	type HandoffVerdict,
+} from "@drone/shared";
 import { Type } from "typebox";
 import type { BotRunDeps } from "../bots/run-tracker";
 import type { AgentToolResult, ToolDefinition } from "../session-engine/sdk";
@@ -69,6 +75,30 @@ export const handoffReportParams = Type.Object({
 			{ maxItems: 10, description: "blocked: what the user must answer" },
 		),
 	),
+	candidates: Type.Optional(
+		Type.Array(
+			Type.Object({
+				kind: Type.String({ description: `One of ${HANDOFF_CANDIDATE_KINDS.join(", ")}` }),
+				title: Type.String({ maxLength: 200 }),
+				body: Type.String({
+					maxLength: HANDOFF_CANDIDATE_BODY_MAX,
+					description:
+						"The note text, the Wiki change, or the Zotero item (title, authors, year, identifier)",
+				}),
+				target: Type.Optional(
+					Type.String({ maxLength: 400, description: "wiki-update: the page or note to change" }),
+				),
+				sources: Type.Optional(
+					Type.Array(evidenceItem, { maxItems: 10, description: "What the candidate rests on" }),
+				),
+			}),
+			{
+				maxItems: HANDOFF_CANDIDATES_MAX,
+				description:
+					"Things worth keeping that you may not write yourself. Each needs at least one valid source; the main session shows them to the user, who decides whether they are written.",
+			},
+		),
+	),
 });
 
 export interface HandoffReportDetails {
@@ -78,14 +108,17 @@ export interface HandoffReportDetails {
 	droppedFindings: number;
 	dropped: HandoffDroppedFinding[];
 	rejectedEvidence: string[];
+	/** 收下的候选条数与被丢弃的候选（序号与原因）。 */
+	candidates: number;
+	droppedCandidates: string[];
 }
 
-function droppedLines(evaluated: EvaluatedReport): string[] {
+function droppedLines(evaluated: EvaluatedReport, droppedCandidates: readonly string[]): string[] {
 	const lines = evaluated.dropped.map(
 		(item) => `- finding #${item.index + 1} "${item.summary}": ${item.reason}`,
 	);
 	const rejected = evaluated.rejectedEvidence.map((reason) => `- report evidence rejected: ${reason}`);
-	return [...lines, ...rejected];
+	return [...lines, ...rejected, ...droppedCandidates.map((reason) => `- ${reason} dropped`)];
 }
 
 /** 子 bot 交回报的宿主工具（只给有 bot 身份的子会话；进 ALWAYS_CHILD_TOOLS 才到得了模型手里）。 */
@@ -94,7 +127,7 @@ export function makeHandoffReportTool(deps: BotRunDeps): ToolDefinition<typeof h
 		name: HANDOFF_REPORT_TOOL,
 		label: "Handoff Report",
 		description:
-			"Hand your result back to the dispatcher. Verdict is exactly one of pass, issue, blocked. Every report needs at least one evidence item; each finding needs its own evidence, and findings without valid evidence are discarded and counted. File evidence must point to an existing file. You may call it again; the last accepted report counts.",
+			"Hand your result back to the dispatcher. Verdict is exactly one of pass, issue, blocked. Every report needs at least one evidence item; each finding needs its own evidence, and findings without valid evidence are discarded and counted. File evidence must point to an existing file. Research notes, Wiki changes and Zotero items you want kept go in candidates, each with its sources; they are written only if the user agrees in the main session. You may call it again; the last accepted report counts.",
 		promptSnippet: "handoff_report({verdict,summary,evidence,findings,questions})",
 		parameters: handoffReportParams,
 		execute: async (_id, input, _signal, _onUpdate, ctx): Promise<AgentToolResult<HandoffReportDetails>> => {
@@ -104,7 +137,8 @@ export function makeHandoffReportTool(deps: BotRunDeps): ToolDefinition<typeof h
 				throw new Error("handoff-missing: this run has no task brief to report against");
 			const outcome = await recorder.submit(runId, input);
 			const evaluated = outcome.evaluated;
-			const notes = droppedLines(evaluated);
+			const droppedCandidates = outcome.candidates.dropped;
+			const notes = droppedLines(evaluated, droppedCandidates);
 			if (!outcome.stored)
 				throw new Error(
 					[
@@ -113,7 +147,8 @@ export function makeHandoffReportTool(deps: BotRunDeps): ToolDefinition<typeof h
 					].join("\n"),
 				);
 			const submissions = outcome.record.report?.submissions ?? 1;
-			const head = `Handoff report recorded (verdict: ${input.verdict}, accepted submission ${submissions}). Kept ${evaluated.findings.length} finding(s); dropped ${evaluated.droppedFindings} without valid evidence.`;
+			const kept = outcome.candidates.candidates.length;
+			const head = `Handoff report recorded (verdict: ${input.verdict}, accepted submission ${submissions}). Kept ${evaluated.findings.length} finding(s); dropped ${evaluated.droppedFindings} without valid evidence.${kept ? ` Kept ${kept} candidate(s); nothing was written: the user decides in the main session.` : ""}`;
 			const tail = notes.length
 				? "Call handoff_report again with evidence for the dropped findings if they matter; the last accepted report counts."
 				: "";
@@ -126,6 +161,8 @@ export function makeHandoffReportTool(deps: BotRunDeps): ToolDefinition<typeof h
 					droppedFindings: evaluated.droppedFindings,
 					dropped: evaluated.dropped,
 					rejectedEvidence: evaluated.rejectedEvidence,
+					candidates: kept,
+					droppedCandidates,
 				},
 			};
 		},

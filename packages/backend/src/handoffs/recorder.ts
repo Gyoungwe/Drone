@@ -12,6 +12,7 @@ import { HANDOFF_REVIEW_LINKS_MAX } from "@drone/shared";
 import type { BotRunIndexPort } from "../bots/run-index";
 import { createLogger } from "../log";
 import { analysisResultOf } from "./analysis-result";
+import { decideCandidate, type EvaluatedCandidates, evaluateCandidates } from "./candidates";
 import { type EvaluatedReport, evaluateReport, type ReportInput } from "./evidence";
 import { appendReport } from "./history";
 import type { HandoffStore } from "./store";
@@ -47,8 +48,8 @@ export interface HandoffOpenInput {
 }
 
 export type SubmitOutcome =
-	| { stored: true; record: HandoffRecord; evaluated: EvaluatedReport }
-	| { stored: false; evaluated: EvaluatedReport };
+	| { stored: true; record: HandoffRecord; evaluated: EvaluatedReport; candidates: EvaluatedCandidates }
+	| { stored: false; evaluated: EvaluatedReport; candidates: EvaluatedCandidates };
 
 /** 宿主代记的摘要（不是 bot 的结论；界面按 hostReason 出文案）。 */
 const HOST_SUMMARY: Record<HandoffHostReason, string> = {
@@ -170,8 +171,10 @@ export class HandoffRecorder implements HandoffServicePort {
 	async submit(runId: string, input: ReportInput): Promise<SubmitOutcome> {
 		const live = this.live.get(runId);
 		if (!live) throw new Error("handoff-missing: this run has no task brief to report against");
-		const evaluated = await evaluateReport(input, { cwd: live.cwd, roots: live.roots });
-		if (!evaluated.accepted) return { stored: false, evaluated };
+		const scope = { cwd: live.cwd, roots: live.roots };
+		const evaluated = await evaluateReport(input, scope);
+		const candidates = await evaluateCandidates(input.candidates, scope);
+		if (!evaluated.accepted) return { stored: false, evaluated, candidates };
 		const { accepted: _accepted, rejectedEvidence: _rejected, ...report } = evaluated;
 		const record = await this.update(runId, (current) =>
 			appendReport(current, {
@@ -180,11 +183,12 @@ export class HandoffRecorder implements HandoffServicePort {
 				author: "bot",
 				submissions: current.report?.author === "bot" ? current.report.submissions + 1 : 1,
 				submittedAt: Date.now(),
+				...(candidates.candidates.length ? { candidates: candidates.candidates } : {}),
 			}),
 		);
 		if (!record) throw new Error("handoff-missing: the handoff record is gone");
 		live.reported = true;
-		return { stored: true, record, evaluated };
+		return { stored: true, record, evaluated, candidates };
 	}
 
 	async markReminded(runId: string): Promise<void> {
@@ -281,6 +285,19 @@ export class HandoffRecorder implements HandoffServicePort {
 			if (!current.report) throw new Error(`handoff-no-report: ${runId} has no report to mark`);
 			return { ...current, handled: { at: Date.now(), submittedAt: current.report.submittedAt } };
 		});
+		if (!record) throw new Error(`handoff-not-found: ${runId}`);
+		return record;
+	}
+
+	/**
+	 * 用户对一条候选的决定（主会话的 handoff_candidates 在问过用户后调用）：签名核对不过、
+	 * 已经定过或内容与用户看到的不同都抛错；记下后宿主重签整份记录。
+	 */
+	async decideCandidate(
+		runId: string,
+		change: Parameters<typeof decideCandidate>[1],
+	): Promise<HandoffRecord> {
+		const record = await this.update(runId, (current) => decideCandidate(current, change));
 		if (!record) throw new Error(`handoff-not-found: ${runId}`);
 		return record;
 	}

@@ -93,9 +93,10 @@ it("feature off: the child's allowed bash runs without a question and nothing is
 it("feature on: the child's allowed bash is reviewed and tightened to a question", async () => {
 	const { service, ran, childAsks } = await host({ enabled: true, mode: "default" });
 	expect(ran).toBe(false);
-	expect(service.requests.map((request) => request.body.state)).toEqual([
-		{ toolName: "bash", command: "echo tidy > tidy.txt" },
-	]);
+	// Only the tool-risk review is counted; since T676 the main session's delegation landing also asks.
+	expect(
+		service.requests.map((request) => request.body.state).filter((state) => "toolName" in state),
+	).toEqual([{ toolName: "bash", command: "echo tidy > tidy.txt" }]);
 	expect(childAsks).toHaveLength(1);
 	expect(childAsks[0].title).toContain("risk-review bash");
 	expect(childAsks[0].message).toContain("Decision model: may delete or overwrite files (0.97).");

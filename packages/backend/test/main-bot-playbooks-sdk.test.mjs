@@ -8,12 +8,12 @@ import { MAIN_BOT_PROMPT_HEADING } from "../src/bots/main-bot";
 import { SessionService } from "../src/session-service";
 import { manifestFor } from "./fixtures/bundled-bots";
 
-// T672: the main bot's three playbooks are bundled skill files. The main session is not a child, so
-// the steps are not injected into a first message: the role names them and lists the verified files,
-// and the files join the session's skills. The main session's tools stay exactly as they were.
+// T672: the main bot's playbooks (T676 adds main-candidates) are bundled skill files. The main session
+// is not a child, so the steps are not injected into a first message: the role names them and lists the
+// verified files, and the files join the session's skills. The main session's tools stay exactly as they were.
 
 const BUNDLED = resolve(import.meta.dirname, "../../desktop/resources/bots");
-const PLAYBOOKS = ["main-delegate", "main-catch-up", "main-deliver"];
+const PLAYBOOKS = ["main-delegate", "main-catch-up", "main-deliver", "main-candidates"];
 const cleanups = [];
 afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
@@ -77,7 +77,7 @@ const toolsOf = (session) =>
 		.map((tool) => tool.name)
 		.sort();
 
-it("names the three playbooks in the role and lists their verified files", async () => {
+it("names the playbooks in the role and lists their verified files", async () => {
 	const { session, bots, agentDir } = await host();
 	const text = role(session.systemPrompt);
 	for (const name of PLAYBOOKS) {
@@ -127,6 +127,7 @@ it("keeps the bundled playbooks when user or project skills reuse their names", 
 			["agent/skills", "main-delegate"],
 			["project/.pi/skills", "main-catch-up"],
 			["project/.agents/skills", "main-deliver"],
+			["project/.pi/skills", "main-candidates"],
 		],
 	});
 	for (const name of PLAYBOOKS) {

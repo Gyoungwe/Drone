@@ -51,6 +51,17 @@ describe("document.pdfText", () => {
 		});
 	}, 30_000);
 
+	it("reads past page 5 with startPage, five pages at a time, page numbers kept", async () => {
+		const base64 = pdfWith("p1", "p2", "p3", "p4", "p5", "p6", "p7").toString("base64");
+		expect(await run({ base64, maxPages: 5 })).toMatchObject({ pages: 5, partial: true });
+		expect(await run({ base64, maxPages: 5, startPage: 6 })).toEqual({
+			text: "[[page:6]]\np6\n[[page:7]]\np7\n",
+			pages: 2,
+			partial: false,
+		});
+		expect(await run({ base64, startPage: 9 })).toEqual({ text: "", pages: 0, partial: false });
+	}, 30_000);
+
 	it("fails loudly on bytes that are not a readable PDF", async () => {
 		await expect(run({ base64: Buffer.from("%PDF-1.4 broken").toString("base64") })).rejects.toThrow(
 			"PDF text extraction failed",

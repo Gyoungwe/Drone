@@ -301,7 +301,7 @@ export class HostDispatcher {
 	}
 }
 
-/** 工作结束：有回报的按回报记（三态、摘要、卡住时的问题）；运行失败记原因。 */
+/** 工作结束：有回报的按回报记（三态、摘要、卡住时的问题、候选条数）；运行失败记原因。 */
 function finished(result: DispatchRunResult): Outcome {
 	const report = result.handoff?.report;
 	const handoffId = result.handoff?.handoffId;
@@ -319,6 +319,7 @@ function finished(result: DispatchRunResult): Outcome {
 					verdict: report.verdict,
 					summary: report.summary.slice(0, 500),
 					questions: report.questions.map((question) => question.question.slice(0, 500)).slice(0, 10),
+					...(report.candidates?.length ? { candidates: report.candidates.length } : {}),
 				}
 			: {}),
 	};

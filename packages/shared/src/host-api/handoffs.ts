@@ -2,6 +2,12 @@ import { type Static, Type } from "typebox";
 import { BotSourceSchema } from "./bots";
 import { defineDomain } from "./define";
 import { DispatchSourceSchema } from "./dispatch";
+import {
+	HANDOFF_CANDIDATES_MAX,
+	HandoffAdoptionSchema,
+	HandoffCandidateSchema,
+	HandoffEvidenceSchema,
+} from "./handoff-evidence";
 import { type SigningStatus, SigningStatusSchema } from "./signing";
 
 /**
@@ -57,71 +63,6 @@ export const HandoffVerdictSchema = Type.Union([
 	Type.Literal("blocked"),
 ]);
 export type HandoffVerdict = Static<typeof HandoffVerdictSchema>;
-
-/** 每种依据都带给人看的短语 label（「样本信息表 第 7 行」）；bot 没写时宿主按定位字段生成。 */
-const label = Type.String({ minLength: 1, maxLength: 160 });
-
-export const HandoffEvidenceSchema = Type.Union([
-	Type.Object(
-		{
-			kind: Type.Literal("file"),
-			label,
-			/** 相对这次工作的工作目录（宿主只收工作目录或已授权根目录内的文件）。 */
-			path: Type.String({ minLength: 1 }),
-			line: Type.Optional(Type.Integer({ minimum: 1 })),
-			column: Type.Optional(Type.Integer({ minimum: 1 })),
-			sheet: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
-			row: Type.Optional(Type.Integer({ minimum: 1 })),
-		},
-		{ additionalProperties: false },
-	),
-	Type.Object(
-		{
-			kind: Type.Literal("contract"),
-			label,
-			ref: Type.Object(
-				{
-					kind: Type.String({ minLength: 1, maxLength: 80 }),
-					id: Type.String({ minLength: 1, maxLength: 200 }),
-					revision: Type.Optional(Type.Integer({ minimum: 0 })),
-					contentHash: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
-				},
-				{ additionalProperties: false },
-			),
-		},
-		{ additionalProperties: false },
-	),
-	Type.Object(
-		{
-			kind: Type.Literal("check"),
-			label,
-			tool: Type.String({ minLength: 1, maxLength: 120 }),
-			item: Type.String({ minLength: 1, maxLength: 200 }),
-			outcome: Type.String({ minLength: 1, maxLength: 200 }),
-		},
-		{ additionalProperties: false },
-	),
-	Type.Object(
-		{ kind: Type.Literal("receipt"), label, id: Type.String({ minLength: 1, maxLength: 200 }) },
-		{ additionalProperties: false },
-	),
-	Type.Object(
-		{
-			kind: Type.Literal("output"),
-			label,
-			command: Type.String({ minLength: 1, maxLength: 1000 }),
-			/** 节选：宿主截到 HANDOFF_EXCERPT_MAX 字符，truncated 标明是否截过。 */
-			excerpt: Type.String({ minLength: 1 }),
-			truncated: Type.Boolean(),
-			/** 模型提交的完整节选（截断前）的 sha256。 */
-			sha256: Type.String({ pattern: "^[0-9a-f]{64}$" }),
-		},
-		{ additionalProperties: false },
-	),
-]);
-export type HandoffEvidence = Static<typeof HandoffEvidenceSchema>;
-/** 命令输出节选的保存上限（字符），超出截断并标 truncated。 */
-export const HANDOFF_EXCERPT_MAX = 1000;
 
 export const HandoffFindingSchema = Type.Object(
 	{
@@ -179,6 +120,8 @@ export const HandoffReportSchema = Type.Object(
 		/** 这次工作里合格提交的次数（以最后一次为准）。 */
 		submissions: Type.Integer({ minimum: 0 }),
 		submittedAt: Type.Number(),
+		/** 候选（T676，只增）：bot 想留下、由用户在主会话里决定写不写的东西；没有就不带。 */
+		candidates: Type.Optional(Type.Array(HandoffCandidateSchema, { maxItems: HANDOFF_CANDIDATES_MAX })),
 	},
 	{ additionalProperties: false },
 );
@@ -329,6 +272,8 @@ export const HandoffRecordSchema = Type.Object(
 		trigger: Type.Optional(HandoffTriggerSchema),
 		/** 用户标为「已处理」（T671）：只对提交时间为 submittedAt 的那份回报有效，bot 重交后重新算等你定。 */
 		handled: Type.Optional(HandoffHandledSchema),
+		/** 用户对当前回报里候选的决定（T676，只增；每条候选至多一条）。 */
+		adoptions: Type.Optional(Type.Array(HandoffAdoptionSchema, { maxItems: HANDOFF_CANDIDATES_MAX })),
 	},
 	{ additionalProperties: false },
 );

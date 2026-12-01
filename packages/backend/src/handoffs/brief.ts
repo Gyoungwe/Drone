@@ -102,6 +102,7 @@ export interface LaunchTask {
 	required_tools?: string[];
 	brief?: HandoffBriefInput;
 	review_files?: string[];
+	playbook?: string;
 }
 
 type RawLaunch = {
@@ -110,6 +111,7 @@ type RawLaunch = {
 	cwd?: unknown;
 	brief?: HandoffBriefInput;
 	review_files?: string[];
+	playbook?: string;
 };
 
 /**
@@ -132,6 +134,7 @@ export function launchTasks(params: RawLaunch & { tasks?: RawLaunch[] }): Launch
 			task: item.task ?? "",
 			...(source?.brief ? { brief: source.brief } : {}),
 			...(source?.review_files ? { review_files: source.review_files } : {}),
+			...(source?.playbook ? { playbook: source.playbook } : {}),
 		};
 	});
 }

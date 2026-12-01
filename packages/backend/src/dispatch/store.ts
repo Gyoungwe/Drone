@@ -47,6 +47,8 @@ const DispatchTaskSchema = Type.Object(
 		verdict: Type.Optional(Verdict),
 		summary: Type.Optional(Type.String()),
 		questions: Type.Optional(Type.Array(Type.String())),
+		/** 回报里交回的候选条数（T676）：有就等用户在主会话里定，绝不自动写。 */
+		candidates: Type.Optional(Type.Integer({ minimum: 0 })),
 		reason: Type.Optional(Type.String()),
 		resolved: Type.Optional(Type.Boolean()),
 	},
@@ -114,12 +116,13 @@ const TERMINAL: ReadonlySet<DispatchTaskState> = new Set([
 	"rejected",
 	"interrupted",
 ]);
-/** 等用户定的：等确认的任务、回报「有疑点」的、回报「卡住了」且带问题的（处理掉之前一直在）。 */
+/** 等用户定的：等确认的任务、回报「有疑点」的、回报「卡住了」且带问题的、回报带候选的（处理掉之前一直在）。 */
 export const waitsForUser = (task: DispatchTask): boolean =>
 	!task.resolved &&
 	(task.state === "awaiting-confirmation" ||
 		task.verdict === "issue" ||
-		(task.verdict === "blocked" && (task.questions?.length ?? 0) > 0));
+		(task.verdict === "blocked" && (task.questions?.length ?? 0) > 0) ||
+		(task.candidates ?? 0) > 0);
 
 /** 写入事务里能做的事：加任务、改任务、追加事件。每次 apply 是一次原子写（行与事件一起落盘）。 */
 export interface DispatchTxn {

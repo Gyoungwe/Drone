@@ -32,6 +32,8 @@ export interface BotRunInputContext {
 	brief?: HandoffBrief;
 	/** 派给审核 bot 时宿主核对并算好哈希的「要复核的文件」。 */
 	reviewFiles?: HandoffReviewFile[];
+	/** 派活方点名的工作方案（派发入口已核对是这个 bot 列出的）。 */
+	playbook?: string;
 	/** 宿主分派器起的工作：来源与触发编号（记进交接）。 */
 	trigger?: HandoffTrigger;
 	/** 没有项目（日常空间）：索引与交接里的项目一栏为空。 */

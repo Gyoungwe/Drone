@@ -16,6 +16,7 @@ import { makeCapabilityExtension } from "../capabilities/extension";
 import type { CapabilityRuntime } from "../capabilities/runtime";
 import { type DispatchSuggest, dispatchSuggestionExtension } from "../decisions/bot-dispatch";
 import type { ToolRiskReview } from "../decisions/tool-risk";
+import { makeHandoffCandidatesTool } from "../handoffs/candidates-tool";
 import { DeliveryGate } from "../handoffs/delivery-gate";
 import { makeKnowledgeSpecialistBridge } from "../knowledge/specialist-bridge";
 import { createLogger } from "../log";
@@ -147,6 +148,7 @@ export function buildSessionCustomTools(
 	tools.push(makeComputeRouteTool());
 	tools.push(makeShowImageTool());
 	tools.push(makeDeliverFilesTool(deps.bots && new DeliveryGate(deps.bots.handoffs)) as ToolDefinition);
+	if (deps.bots) tools.push(makeHandoffCandidatesTool(deps.bots.handoffs, gate) as ToolDefinition);
 	tools.push(
 		makeSshTool({
 			confirm: (title, message) => gate.confirm(title, message, { kind: "command" }),

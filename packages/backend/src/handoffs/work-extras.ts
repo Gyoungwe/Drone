@@ -80,6 +80,25 @@ export interface WorkExtrasInput {
 	/** 父会话（请求方）的模型。 */
 	model?: ModelLike;
 	reviewFiles?: HandoffReviewFile[];
+	/** 派活方点名的工作方案（必须是这个自带 bot 列出的一份）；缺省用它列的第一份。 */
+	playbook?: string;
+}
+
+/**
+ * 派活方点名的工作方案在启动任何模型之前核对（T676）：只认随包自带定义列出的那几份；
+ * 不点名不核对（沿用第一份）。
+ */
+export function requirePlaybook(
+	agent: Pick<SubagentDefinition, "name" | "source" | "bot">,
+	name?: string,
+): void {
+	if (name === undefined) return;
+	const listed =
+		agent.source === "builtin" && agent.bot?.approval === "builtin" ? (agent.bot.playbooks ?? []) : [];
+	if (!listed.includes(name))
+		throw new Error(
+			`playbook-unknown: "${agent.name}" has no playbook "${name}"${listed.length ? `; its playbooks: ${listed.join(", ")}` : ""}.`,
+		);
 }
 
 /**
@@ -107,7 +126,7 @@ export async function workExtras(
 	if (input.reviewFiles?.length) record.reviewFiles = input.reviewFiles;
 	if (role === "review") record.independence = independenceOf(input.model, reviewerModel);
 	const shipped = input.agent.source === "builtin" && input.agent.bot?.approval === "builtin";
-	const name = shipped ? input.agent.bot?.playbooks?.[0] : undefined;
+	const name = shipped ? (input.playbook ?? input.agent.bot?.playbooks?.[0]) : undefined;
 	// 核对不过（随包文件被改）时不带工作方案，记日志；派发前的清单核对已挡住被改的定义本身。
 	const playbook = name
 		? await bundledPlaybook(bundled, name).catch((error) => {
