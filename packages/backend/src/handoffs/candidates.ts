@@ -6,9 +6,11 @@ import {
 	type HandoffCandidateKind,
 	type HandoffEvidence,
 	type HandoffRecord,
+	type HandoffZoteroFields,
 } from "@drone/shared";
 import { type EvidenceInput, type EvidenceScope, normalizeEvidence } from "./evidence";
 import { canonicalJson } from "./signature";
+import { zoteroFields } from "./zotero-candidate";
 
 /**
  * 回报里的候选（T676）：文献 bot、知识 bot 只读，想留下的研究笔记、Wiki 修改建议、Zotero 条目只能作为
@@ -22,6 +24,8 @@ export interface CandidateInput {
 	title: string;
 	body: string;
 	target?: string;
+	/** zotero-item：结构化字段（T678 起必带，见 zotero-candidate.ts）。 */
+	zotero?: unknown;
 	sources?: EvidenceInput[];
 }
 
@@ -34,6 +38,16 @@ const isKind = (kind: string): kind is HandoffCandidateKind =>
 /** Wiki 建议的目标只能是 Wiki 里的相对页面名：不能是绝对路径、`~` 开头或含 `..` 段（目标来自模型读过的网页与文献）。 */
 const unsafeTarget = (target: string) =>
 	/^[/\\~]|^[a-z]:/iu.test(target) || target.split(/[/\\]/u).some((segment) => segment.trim() === "..");
+
+/** Zotero 条目必须带结构化字段；不合规的原因回给 bot。 */
+function structured(input: unknown): { ok: HandoffZoteroFields } | { error: string } {
+	if (input === undefined) return { error: "a zotero-item needs structured zotero fields (title, doi, ...)" };
+	try {
+		return { ok: zoteroFields(input) };
+	} catch (error) {
+		return { error: (error as Error).message };
+	}
+}
 
 export interface EvaluatedCandidates {
 	candidates: HandoffCandidate[];
@@ -66,17 +80,23 @@ export async function evaluateCandidates(
 		// 只有 Wiki 建议带目标；其余种类的 target 不收（研究笔记的落盘位置由宿主给）。
 		const target = kind === "wiki-update" && input.target ? oneLine(input.target).slice(0, 400) : "";
 		const { sources, errors } = await candidateSources(input.sources, scope);
+		const zotero = kind === "zotero-item" ? structured(input.zotero) : undefined;
 		const reason = !isKind(kind)
 			? `unknown kind ${String(kind)}`
 			: !title || !body
 				? "empty title or body"
 				: unsafeTarget(target)
 					? "target must be a relative Wiki page, not an absolute path or one with .."
-					: !sources.length
-						? `no valid source${errors.length ? ` (${errors.join("; ")})` : ""}`
-						: undefined;
+					: zotero && "error" in zotero
+						? `zotero fields: ${zotero.error}`
+						: !sources.length
+							? `no valid source${errors.length ? ` (${errors.join("; ")})` : ""}`
+							: undefined;
 		if (reason || !isKind(kind)) dropped.push(`candidate #${index + 1}: ${reason}`);
-		else candidates.push({ kind, title, body, ...(target ? { target } : {}), sources });
+		else {
+			const fields = zotero && "ok" in zotero ? { zotero: zotero.ok } : {};
+			candidates.push({ kind, title, body, ...(target ? { target } : {}), ...fields, sources });
+		}
 	}
 	return { candidates, dropped };
 }
@@ -98,6 +118,20 @@ export function pendingCandidates(record: HandoffRecord | null | undefined): num
 	return record ? candidateStates(record).filter((state) => !state.decision).length : 0;
 }
 
+/** 宿主替用户写出的东西（记进采纳记录，随整份记录签名）。 */
+export type CandidateWritten = Pick<HandoffAdoption, "path" | "sha256" | "zoteroKey">;
+
+export interface CandidateDecision {
+	index: number;
+	decision: HandoffAdoption["decision"];
+	/** 用户确认时看到的候选；与当前记录里的不同就拒绝。 */
+	seen?: HandoffCandidate;
+	written?: CandidateWritten;
+}
+
+/** 宿主写一条采纳的候选的结果：写成了（记 adopted），或没写成（什么都不记，候选保持待定）。 */
+export type CandidateWrite = { written: CandidateWritten; message: string } | { pending: string };
+
 /** 原因码：交接记录的签名核对不过，候选一律不采纳。 */
 export const CANDIDATE_UNVERIFIABLE = "handoff-unverifiable";
 
@@ -105,10 +139,7 @@ export const CANDIDATE_UNVERIFIABLE = "handoff-unverifiable";
  * 记下用户对一条候选的决定（在宿主读改写里调用）。签名核对不过、候选不存在、已经定过、
  * 或候选内容与用户确认时看到的不同，都抛错、不改记录。
  */
-export function decideCandidate(
-	record: HandoffRecord,
-	change: { index: number; decision: HandoffAdoption["decision"]; seen?: HandoffCandidate },
-): HandoffRecord {
+export function decideCandidate(record: HandoffRecord, change: CandidateDecision): HandoffRecord {
 	if (record.signatureValid !== true)
 		throw new Error(
 			`${CANDIDATE_UNVERIFIABLE}: the handoff record ${record.handoffId} cannot be verified (it may have been changed outside Drone, or signing is unavailable on this computer); none of its candidates can be adopted.`,
@@ -125,7 +156,13 @@ export function decideCandidate(
 		throw new Error(
 			`handoff-candidate-changed: candidate #${change.index + 1} changed while the user was asked`,
 		);
-	const adoption = { index: change.index, decision: change.decision, submittedAt, at: Date.now() };
+	const adoption = {
+		index: change.index,
+		decision: change.decision,
+		submittedAt,
+		at: Date.now(),
+		...change.written,
+	};
 	const kept = (record.adoptions ?? []).filter((entry) => entry.submittedAt === submittedAt);
 	return { ...record, adoptions: [...kept, adoption] };
 }

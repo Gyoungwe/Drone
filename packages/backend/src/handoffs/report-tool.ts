@@ -2,6 +2,7 @@ import {
 	HANDOFF_CANDIDATE_BODY_MAX,
 	HANDOFF_CANDIDATE_KINDS,
 	HANDOFF_CANDIDATES_MAX,
+	HANDOFF_ZOTERO_LIMITS,
 	type HandoffDroppedFinding,
 	type HandoffVerdict,
 } from "@drone/shared";
@@ -48,6 +49,39 @@ const evidenceItem = Type.Object({
 	),
 });
 
+const zoteroText = (maxLength: number, description?: string) =>
+	Type.String({ maxLength, ...(description ? { description } : {}) });
+
+/** zotero-item 的结构化字段（T678）：用户采纳时 Drone 只把这些字段发给 Zotero。 */
+const zoteroItem = Type.Object(
+	{
+		title: zoteroText(HANDOFF_ZOTERO_LIMITS.title),
+		doi: zoteroText(HANDOFF_ZOTERO_LIMITS.doi, "Exact DOI, e.g. 10.1038/s41586-020-2649-2"),
+		item_type: Type.Optional(
+			zoteroText(40, "journalArticle (default), conferencePaper, preprint, book, ..."),
+		),
+		creators: Type.Optional(
+			Type.Array(
+				Type.Object({
+					last_name: Type.Optional(zoteroText(HANDOFF_ZOTERO_LIMITS.name)),
+					first_name: Type.Optional(zoteroText(HANDOFF_ZOTERO_LIMITS.name)),
+					name: Type.Optional(zoteroText(HANDOFF_ZOTERO_LIMITS.name, "An organisation")),
+				}),
+				{ maxItems: HANDOFF_ZOTERO_LIMITS.creators, description: "Authors in order" },
+			),
+		),
+		date: Type.Optional(zoteroText(10, "Year, or YYYY-MM / YYYY-MM-DD")),
+		url: Type.Optional(zoteroText(HANDOFF_ZOTERO_LIMITS.url, "http(s) link to the item")),
+		tags: Type.Optional(
+			Type.Array(zoteroText(HANDOFF_ZOTERO_LIMITS.tag), { maxItems: HANDOFF_ZOTERO_LIMITS.tags }),
+		),
+	},
+	{
+		description:
+			"zotero-item only, required: the item's fields. When the user adopts it, Drone sends exactly these fields to Zotero; the body is never sent.",
+	},
+);
+
 export const handoffReportParams = Type.Object({
 	verdict: Type.Union([Type.Literal("pass"), Type.Literal("issue"), Type.Literal("blocked")], {
 		description: "pass = done as briefed; issue = found a problem; blocked = cannot continue",
@@ -82,12 +116,12 @@ export const handoffReportParams = Type.Object({
 				title: Type.String({ maxLength: 200 }),
 				body: Type.String({
 					maxLength: HANDOFF_CANDIDATE_BODY_MAX,
-					description:
-						"The note text, the Wiki change, or the Zotero item (title, authors, year, identifier)",
+					description: "The note text, the Wiki change, or why the Zotero item is worth keeping",
 				}),
 				target: Type.Optional(
 					Type.String({ maxLength: 400, description: "wiki-update: the page or note to change" }),
 				),
+				zotero: Type.Optional(zoteroItem),
 				sources: Type.Optional(
 					Type.Array(evidenceItem, { maxItems: 10, description: "What the candidate rests on" }),
 				),
@@ -127,7 +161,7 @@ export function makeHandoffReportTool(deps: BotRunDeps): ToolDefinition<typeof h
 		name: HANDOFF_REPORT_TOOL,
 		label: "Handoff Report",
 		description:
-			"Hand your result back to the dispatcher. Verdict is exactly one of pass, issue, blocked. Every report needs at least one evidence item; each finding needs its own evidence, and findings without valid evidence are discarded and counted. File evidence must point to an existing file. Research notes, Wiki changes and Zotero items you want kept go in candidates, each with its sources; they are written only if the user agrees in the main session. You may call it again; the last accepted report counts.",
+			"Hand your result back to the dispatcher. Verdict is exactly one of pass, issue, blocked. Every report needs at least one evidence item; each finding needs its own evidence, and findings without valid evidence are discarded and counted. File evidence must point to an existing file. Research notes, Wiki changes and Zotero items you want kept go in candidates, each with its sources (a Zotero item also needs its zotero fields); they are written only if the user agrees in the main session. You may call it again; the last accepted report counts.",
 		promptSnippet: "handoff_report({verdict,summary,evidence,findings,questions})",
 		parameters: handoffReportParams,
 		execute: async (_id, input, _signal, _onUpdate, ctx): Promise<AgentToolResult<HandoffReportDetails>> => {

@@ -568,6 +568,9 @@ T555：不要在每个原生钩子上重读并哈希整个包树。管理器只�
 
 锁定 Pi 1.1.0 的资源解析会先忽略不存在的 settings/package entry，扩展导入拦截因此看不到失败来源。宿主专用 `hostExtensionSelection` 在实际 reload 开始即失效旧回执，完成时交付本次启用路径；仅该观察者存在时保留缺失 literal/glob/package 为不可解析选择。SDK 的资源排除规则仍生效，不从全安装目录推断本会话已选择什么。无观察者对照保持原 SDK 行为。未知来源在执行代码前拒绝，实际 SDK run 无法公开或持久化未验证正文；只明确排除后的后继 run 可恢复普通聊天。来源分类只在文件/清单读取边界捕获失败并记录关闭结果，内部逻辑错误继续抛出。真实 SDK 29 项与实际文件来源 52 项通过；整包动态启停、完整领域 consumer 和正式安装包继续验收。
 
+## 2026-12-01：宿主替用户调插件工具只能走 ctx.executeTool，且目标工具须已激活
+
+T678 让 `handoff_candidates` 在用户确认采纳后由宿主组装 Zotero 参数，经 Pi SDK 1.1.0 工具上下文的 `ctx.executeTool("research_zotero_save", params)` 发出：它走会话同一套校验、`tool_call` 钩子与权限检查，插件照旧在 `network.write` 时经宿主确认窗问用户。目标工具在本会话没激活（没装插件、能力未加载）时只回 `isError`，不抛错；此时必须保持候选待定、不记采纳，不能退回让模型自己调写工具。单元测试的假上下文要同时给 `cwd` 和 `executeTool`，否则研究笔记与 Zotero 两条路径都测不到。
 
 ## Node 内置 SQLite 与普通插件 worker
 
