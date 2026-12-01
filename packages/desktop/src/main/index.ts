@@ -25,6 +25,7 @@ import { botHostOptions, bundledResourcePath } from "./bundled-resources";
 import { consoleDedupLogLine, consoleSignature, createConsoleDeduper } from "./console-dedup";
 import { electronDesktopHost, launchedHidden } from "./desktop-host";
 import { applyDesktopPrefs } from "./desktop-prefs";
+import { applyExtraCaCerts } from "./extra-ca-certs";
 import { HTML_PREVIEW_PROTOCOL, handleHtmlPreviewRequest } from "./html-preview-protocol";
 import { createSessionQuestionTransport, registerIpc, sendToRenderer } from "./ipc";
 import { migrateLegacyUserDir } from "./legacy-migration";
@@ -38,8 +39,7 @@ import { initUpdater, scheduleAutoUpdateCheck } from "./updater";
 import { applyChromeTheme, createWindow, resolveTheme } from "./window";
 
 const log = createLogger("main");
-// Electron derives the native macOS About label from the package name unless
-// the product name is set explicitly.  Keep the user-facing app name stable.
+// Keep the user-facing app name stable: Electron otherwise derives the macOS About label from the package name.
 app.setName("Drone");
 let backendServices: BackendServices | undefined;
 let uiPluginsManager: UiPluginManager;
@@ -104,8 +104,7 @@ function summarizeRates(
 	}));
 }
 
-/** renderer/gpu 进程资源摘要（appMetrics 里 renderer 进程的 type 为 "Tab"；
- *  本版 Electron CPUUsage 无 percent 字段，只取内存 workingSetSize(KB)） */
+/** renderer/gpu 进程资源摘要（appMetrics 里 renderer 的 type 为 "Tab"；本版 CPUUsage 无 percent，只取内存 workingSetSize(KB)） */
 function summarizeProcesses(metrics: ReturnType<typeof app.getAppMetrics>) {
 	return metrics
 		.filter((m) => m.type === "Tab" || m.type === "GPU")
@@ -162,6 +161,7 @@ app.whenReady().then(async () => {
 		return;
 	}
 	initLogging(join(app.getPath("userData"), "logs"));
+	applyExtraCaCerts(process.env);
 	log.info("app ready", { version: app.getVersion(), userData: app.getPath("userData") });
 
 	// percho → Drone 更名：一次性把旧 ~/.percho 的 daily 工作区接过来（失败不阻断启动）

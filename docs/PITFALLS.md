@@ -56,7 +56,7 @@
 `electron-builder.yml` 的 `electronFuses` 关了 `runAsNode`、`enableNodeOptionsEnvironmentVariable` 和 `enableNodeCliInspectArguments`，开了 asar 完整性校验和 `onlyLoadAppFromAsar`（T668）。打包后的 Drone 因此有以下表现：
 
 - 不能把 Drone 本体当 Node 用：`ELECTRON_RUN_AS_NODE=1 Drone -e …` 会启动一个普通窗口。宿主的子进程必须用 `pluginRuntimeExecutable(runtimeDirectory)` 返回的 `Resources/plugin-runtime/node`，不能用 `process.execPath`，否则只在开发态能跑。
-- 忽略 `NODE_OPTIONS` 和 `NODE_EXTRA_CA_CERTS`，启动时还会把这两个变量从自身环境里删掉，所以它起的子进程（agent 的 bash、npm、MCP 服务）也拿不到。给打包态加代理 CA 的做法（例如 P7 验收的 `P7_PROXY_CA`）因此不再生效。
+- 忽略 `NODE_OPTIONS` 和 `NODE_EXTRA_CA_CERTS`，启动时还会把这两个变量从自身环境里删掉，所以它起的子进程（agent 的 bash、npm、MCP 服务）也拿不到。要给打包态加代理 CA，用 `DRONE_EXTRA_CA_CERTS` 代替（指向 PEM 文件的绝对路径）：宿主启动时把证书并入默认信任，再把 `NODE_EXTRA_CA_CERTS` 设回同一路径给子进程（T683）；P7 验收的 `P7_PROXY_CA` 也改由它传。
 - 不开 Node 调试器：`--inspect` 不生效，`SIGUSR1` 按默认动作直接结束进程。Chromium 的 `--remote-debugging-port` 不受 fuse 管，打包验收仍然可以用它。
 - 改动 `app.asar` 的任何一个字节，启动时会报 `ASAR Integrity Violation` 并退出；asar 外的文件不在校验范围内。
 
