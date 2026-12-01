@@ -85,11 +85,18 @@ it("a stuck background run is stopped at the time limit, frees its slot, and the
 	for (const n of [1, 2, 3]) await deliver(dispatcher, trigger("literature", n));
 	expect((await new DispatchStore(agentDir).read()).tasks[2]?.state).toBe("queued");
 	await vi.waitFor(() => expect(started).toEqual(["general#1", "general#2", "general#3"]), { interval: 20 });
-	const state = await new DispatchStore(agentDir).read();
-	expect(state.tasks.slice(0, 2).map((task) => task.reason?.split(":")[0])).toEqual([
-		"run-timeout",
-		"run-timeout",
-	]);
+	// The second timed-out run's reason is written after the third run starts; wait for it instead of
+	// reading once (CI flake: [ 'run-timeout', undefined ]).
+	await vi.waitFor(
+		async () => {
+			const state = await new DispatchStore(agentDir).read();
+			expect(state.tasks.slice(0, 2).map((task) => task.reason?.split(":")[0])).toEqual([
+				"run-timeout",
+				"run-timeout",
+			]);
+		},
+		{ interval: 20 },
+	);
 });
 
 it("app exit aborts running background work and writes nothing more; the restart marks it interrupted", async () => {
