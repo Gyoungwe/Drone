@@ -1,9 +1,10 @@
 import { resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig, externalizeDepsPlugin } from "electron-vite";
+import { defineConfig, externalizeDepsPlugin, type UserConfig } from "electron-vite";
+import { withTencilDev } from "./scripts/tencil-dev";
 
-export default defineConfig({
+const config: UserConfig = {
 	main: {
 		plugins: [externalizeDepsPlugin({ exclude: ["@drone/backend", "@drone/shared"] })],
 		build: {
@@ -52,4 +53,7 @@ export default defineConfig({
 		},
 		plugins: [react(), tailwindcss()],
 	},
-});
+};
+
+// DRONE_TENCIL=1 的开发态（npm run dev:tencil）才给 renderer 加 Tencil；构建与默认 dev 原样返回 config。
+export default defineConfig(({ command }) => withTencilDev(config, command));
