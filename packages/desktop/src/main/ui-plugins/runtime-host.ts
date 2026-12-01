@@ -198,6 +198,8 @@ export function createDesktopRuntime(
 						: {}),
 					"session.inspect": capabilities["session.inspect"],
 					"session.tools": capabilities["session.tools"],
+					"session.capabilities": capabilities["session.capabilities"],
+					"session.decision.record": capabilities["session.decision.record"],
 					"session.select": capabilities["session.select"],
 					"session.input": capabilities["session.input"],
 					"session.confirm": capabilities["session.confirm"],
