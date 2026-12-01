@@ -1,5 +1,6 @@
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { approveRemoteCommand, type RemoteCommandPolicy, remoteContext } from "../remote-command";
 import {
 	buildSshArgs,
 	resolveRegisteredHost,
@@ -19,6 +20,8 @@ import {
 
 export interface BioEnvironmentToolOptions {
 	confirm?: SshApproval;
+	/** 远程探测脚本按 bash 规则求值（组合根接线；缺省每次都问）。 */
+	policy?: RemoteCommandPolicy;
 	hosts?: () => Promise<SshHostEntry[]>;
 	run?: SshRunner;
 	probe?: (cwd: string) => Promise<BioEnvironment>;
@@ -37,8 +40,8 @@ const params = Type.Object({
 });
 
 /**
- * bio_environment：看清楚能在哪里跑。本地探测不需要审批（只跑各工具的版本参数）；
- * 远程探测走 SSH，和 ssh 工具一样每次连接都要用户批准。
+ * bio_environment：看清楚能在哪里跑。本地探测不需要审批（只跑各工具的版本参数）；远程探测走 SSH，
+ * 和 ssh 工具一样按同一套 bash 规则求值（规则放行不问，要问就问）。
  */
 export function makeBioEnvironmentTool(
 	options: BioEnvironmentToolOptions = {},
@@ -49,7 +52,7 @@ export function makeBioEnvironmentTool(
 		name: "bio_environment",
 		label: "Bioinformatics environment",
 		description:
-			"Inspect where analyses can run: OS/arch/shell/WSL/GPU, installed bioinformatics tools with versions (samtools, bcftools, minimap2, STAR, BLAST, HMMER, BUSCO, IQ-TREE, Nextflow, Snakemake…), conda/mamba environments, container runtimes (Apptainer/Singularity/Docker), CPUs, memory, free disk and the analysis environments already registered with bio_env_registry (reuse them before creating new ones). Omit host for this machine; pass a registered host (see ssh_hosts) to inspect it over SSH (needs the user's approval).",
+			"Inspect where analyses can run: OS/arch/shell/WSL/GPU, installed bioinformatics tools with versions (samtools, bcftools, minimap2, STAR, BLAST, HMMER, BUSCO, IQ-TREE, Nextflow, Snakemake…), conda/mamba environments, container runtimes (Apptainer/Singularity/Docker), CPUs, memory, free disk and the analysis environments already registered with bio_env_registry (reuse them before creating new ones). Omit host for this machine; pass a registered host (see ssh_hosts) to inspect it over SSH (judged by the same permission rules as the ssh tool).",
 		promptSnippet: "bio_environment({host?})",
 		parameters: params,
 		execute: async (_id, input, signal, _update, ctx): Promise<AgentToolResult<BioEnvironment>> => {
@@ -62,18 +65,19 @@ export function makeBioEnvironmentTool(
 				};
 			}
 			const host = options.hosts ? resolveRegisteredHost(input.host, await options.hosts()) : input.host;
-			const { args } = buildSshArgs({ host, command: remoteProbeScript() });
-			const approved = options.confirm
-				? await options.confirm(
-						`SSH access: ${host} :: bio_environment probe`,
-						[
-							"The agent wants to inspect the bioinformatics environment on a remote host.",
-							`Host: ${host}`,
-							"It only runs tool version flags, `conda env list`, nproc, /proc/meminfo and df; nothing is changed.",
-						].join("\n"),
-					)
-				: false;
-			if (!approved) throw new Error("bio_environment: user approval required for the remote probe");
+			const command = remoteProbeScript();
+			const { args } = buildSshArgs({ host, command });
+			await approveRemoteCommand({
+				tool: "bio_environment",
+				command,
+				context: remoteContext(ctx),
+				policy: options.policy,
+				confirm: options.confirm,
+				details: [
+					"The agent wants to inspect the bioinformatics environment on a remote host.",
+					`Host: ${host}`,
+				],
+			});
 			const result = await (options.run ?? runLocalSsh)(args, { signal, timeoutMs: 60_000 });
 			if (result.exitCode !== 0 && !result.stdout)
 				throw new Error(`bio_environment: probe on ${host} failed: ${result.stderr.slice(0, 400)}`);

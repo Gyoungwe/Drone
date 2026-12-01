@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { HandoffBriefInputSchema, type SessionEvent } from "@drone/shared";
 import type {
 	AgentToolResult,
@@ -86,7 +87,6 @@ export const subagentParams = Type.Object({
 	brief: briefParam,
 	review_files: reviewFilesParam,
 	playbook: playbookParam,
-	confirmProjectAgents: Type.Optional(Type.Boolean()),
 });
 
 export interface MakeSubagentToolDeps extends ChildGateDeps {
@@ -186,20 +186,12 @@ export function finalizeSubagentResult(
 	};
 }
 
-async function confirmProjectAgents(
-	ctx: ExtensionContext,
-	shouldConfirm: boolean,
-	agents: Array<{ name: string; source: string }>,
-): Promise<void> {
-	const projectNames = [
-		...new Set(agents.filter((agent) => agent.source === "project").map((agent) => agent.name)),
-	];
-	if (!shouldConfirm || projectNames.length === 0 || !ctx.hasUI) return;
-	const allowed = await ctx.ui.confirm(
-		"Allow project subagent definitions?",
-		`This project provides subagent definitions: ${projectNames.join(", ")}. Their instructions will be executed in isolated sessions.`,
-	);
-	if (!allowed) throw new Error("Project subagent definitions were not approved");
+/**
+ * 项目定义（`.pi/agents`）是 Pi 受保护的项目资源：会话目录受信任（trust.json）时照常加载、不再单独确认；
+ * 不受信任时不加载。任务换了目录就不沿用会话目录的信任（那个目录的信任没人问过）。
+ */
+function trustedFor(ctx: ExtensionContext, cwd: string): boolean {
+	return resolve(cwd) === resolve(ctx.cwd) && ctx.isProjectTrusted();
 }
 
 /** 内置进程内 subagent 工具：single + bounded parallel，子会话深度固定为 1。 */
@@ -222,15 +214,14 @@ export function makeSubagentTool(deps: MakeSubagentToolDeps): ToolDefinition {
 			// 原 Union 的互斥约束运行时兜底：tasks 非空 → parallel，否则 agent+task 必填；任务书随各条带回
 			const tasks = launchTasks(params);
 			const mode: SubagentDetails["mode"] = tasks.length > 1 ? "parallel" : "single";
-			const shouldConfirm = params.confirmProjectAgents !== false;
-			const projectTrusted = ctx.isProjectTrusted();
 			const attempts = new Map<string, number>();
 			const parentSessionId = ctx.sessionManager.getSessionId();
 			const definitions = await Promise.all(
 				tasks.map(async (task) => {
 					const cwd = task.cwd ?? ctx.cwd;
+					const projectTrusted = trustedFor(ctx, cwd);
 					const agents = await (deps.discover ?? discoverAgents)(cwd, { projectTrusted });
-					return { task, cwd, agents, agent: findAgent(agents, task.agent) };
+					return { task, cwd, projectTrusted, agents, agent: findAgent(agents, task.agent) };
 				}),
 			);
 			// Before any model starts: numbered bots need a full brief; invalid / draft / conflicting bots are
@@ -238,64 +229,63 @@ export function makeSubagentTool(deps: MakeSubagentToolDeps): ToolDefinition {
 			const briefs = requireBriefs(definitions);
 			for (const { agent, task } of definitions) requirePlaybook(agent, task.playbook);
 			const reviewFiles = await reviewFilesForAll(definitions, deps.bots?.runs.handoffs);
-			const confirmed = await confirmBotsForDispatch(
+			await confirmBotsForDispatch(
 				definitions.map(({ agent }) => agent),
 				deps,
-			);
-			await confirmProjectAgents(
-				ctx,
-				shouldConfirm,
-				definitions.map(({ agent }) => agent).filter((agent) => !confirmed.has(agent)),
 			);
 
 			// 固定槽位：结果按请求顺序归位（完成顺序不定），模型看到的结果顺序与请求一致
 			const slots: Array<SingleResult | undefined> = new Array(definitions.length);
 			const filled = () => slots.filter((slot): slot is SingleResult => slot !== undefined);
 			const emit = () => onUpdate?.(partialResult(mode, filled()));
-			await withConcurrency(definitions, SUBAGENT_CONCURRENCY, async ({ task, cwd, agent }, index) => {
-				const attemptKey = `${parentSessionId}/${agent.name}/${task.task}`;
-				const attempt = (attempts.get(attemptKey) ?? 0) + 1;
-				attempts.set(attemptKey, attempt);
-				let result: SingleResult;
-				try {
-					result = await runSubagent(deps, {
-						agent,
-						task: task.task,
-						...(briefs[index] ? { brief: briefs[index] } : {}),
-						...(reviewFiles[index] ? { reviewFiles: reviewFiles[index] } : {}),
-						...(task.playbook ? { playbook: task.playbook } : {}),
-						requiredTools: task.required_tools,
-						cwd,
-						projectTrusted,
-						model: ctx.model,
-						parentSessionId,
-						attempt,
-						signal,
-						onProgress: (progress) => {
-							slots[index] = progress;
-							emit();
-						},
-					});
-				} catch (error) {
-					result = {
-						agent: agent.name,
-						task: task.task,
-						exitCode: 1,
-						error: error instanceof Error ? error.message : String(error),
-						usage: {
-							input: 0,
-							output: 0,
-							cacheRead: 0,
-							cacheWrite: 0,
-							cost: 0,
-							totalTokens: { tokens: 0 },
-						},
-						artifactPaths: {},
-					};
-				}
-				slots[index] = result;
-				emit();
-			});
+			await withConcurrency(
+				definitions,
+				SUBAGENT_CONCURRENCY,
+				async ({ task, cwd, projectTrusted, agent }, index) => {
+					const attemptKey = `${parentSessionId}/${agent.name}/${task.task}`;
+					const attempt = (attempts.get(attemptKey) ?? 0) + 1;
+					attempts.set(attemptKey, attempt);
+					let result: SingleResult;
+					try {
+						result = await runSubagent(deps, {
+							agent,
+							task: task.task,
+							...(briefs[index] ? { brief: briefs[index] } : {}),
+							...(reviewFiles[index] ? { reviewFiles: reviewFiles[index] } : {}),
+							...(task.playbook ? { playbook: task.playbook } : {}),
+							requiredTools: task.required_tools,
+							cwd,
+							projectTrusted,
+							model: ctx.model,
+							parentSessionId,
+							attempt,
+							signal,
+							onProgress: (progress) => {
+								slots[index] = progress;
+								emit();
+							},
+						});
+					} catch (error) {
+						result = {
+							agent: agent.name,
+							task: task.task,
+							exitCode: 1,
+							error: error instanceof Error ? error.message : String(error),
+							usage: {
+								input: 0,
+								output: 0,
+								cacheRead: 0,
+								cacheWrite: 0,
+								cost: 0,
+								totalTokens: { tokens: 0 },
+							},
+							artifactPaths: {},
+						};
+					}
+					slots[index] = result;
+					emit();
+				},
+			);
 			const results = filled();
 			return finalizeSubagentResult(mode, results);
 		},

@@ -1,6 +1,12 @@
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
+	approveRemoteCommand,
+	type RemoteCommandContext,
+	type RemoteCommandPolicy,
+	remoteContext,
+} from "../remote-command";
+import {
 	buildSshArgs,
 	resolveRegisteredHost,
 	runLocalSsh,
@@ -30,6 +36,8 @@ import { osName } from "./platform";
 export interface EnvRegistryToolOptions {
 	agentDir: string;
 	confirm?: SshApproval;
+	/** 远程验证脚本按 bash 规则求值（组合根接线；缺省每次都问）。 */
+	policy?: RemoteCommandPolicy;
 	hosts?: () => Promise<SshHostEntry[]>;
 	run?: SshRunner;
 	/** local verification runner (tests); default spawns `<manager> run -n <env> <tool> --version` */
@@ -78,7 +86,7 @@ export interface EnvRegistryDetails {
 
 /**
  * bio_env_registry：跨会话复用分析环境。只读写 Drone 自己的登记文件；
- * 本地验证只运行 `<manager> run … --version`，远程验证走 SSH 并且每次都要用户批准。
+ * 验证只运行 `<manager> run … --version`；远程走 SSH，和 ssh 工具一样按同一套 bash 规则求值。
  */
 export function makeEnvRegistryTool(options: EnvRegistryToolOptions): ToolDefinition<typeof params> {
 	const now = options.now ?? (() => new Date().toISOString());
@@ -93,7 +101,12 @@ export function makeEnvRegistryTool(options: EnvRegistryToolOptions): ToolDefini
 			const path = command ? await onPath(command) : null;
 			return path ? runWithCode(path, args, 60_000) : { code: null, output: `${command} not found` };
 		});
-	const verify = async (record: EnvRecord, tools: string[], signal?: AbortSignal) => {
+	const verify = async (
+		record: EnvRecord,
+		tools: string[],
+		context: RemoteCommandContext,
+		signal?: AbortSignal,
+	) => {
 		if (record.host === "local") {
 			const observed: Record<string, string | null> = {};
 			for (const tool of tools) {
@@ -104,17 +117,17 @@ export function makeEnvRegistryTool(options: EnvRegistryToolOptions): ToolDefini
 		}
 		const host = record.host;
 		const command = remoteVerifyScript(record, tools);
-		const approved = options.confirm
-			? await options.confirm(
-					`SSH access: ${host} :: bio_env_registry verify ${record.name}`,
-					[
-						"The agent wants to check that a registered analysis environment still works on a remote host.",
-						`Host: ${host}`,
-						`It only runs version flags inside env ${record.name}: ${tools.join(", ")}.`,
-					].join("\n"),
-				)
-			: false;
-		if (!approved) throw new Error("bio_env_registry: user approval required for remote verification");
+		await approveRemoteCommand({
+			tool: "bio_env_registry",
+			command,
+			context,
+			policy: options.policy,
+			confirm: options.confirm,
+			details: [
+				"The agent wants to check that a registered analysis environment still works on a remote host.",
+				`Host: ${host}`,
+			],
+		});
 		const { args } = buildSshArgs({ host, command });
 		const result = await (options.run ?? runLocalSsh)(args, { signal, timeoutMs: 120_000 });
 		return parseVerifyOutput(result.stdout);
@@ -127,7 +140,7 @@ export function makeEnvRegistryTool(options: EnvRegistryToolOptions): ToolDefini
 		promptSnippet: "bio_env_registry({action:list|find|record|verify|forget, host?, name?, tools?})",
 		parameters: params,
 		executionMode: "sequential",
-		execute: async (_id, input, signal, _update, _ctx): Promise<AgentToolResult<EnvRegistryDetails>> => {
+		execute: async (_id, input, signal, _update, ctx): Promise<AgentToolResult<EnvRegistryDetails>> => {
 			const host =
 				input.host && input.host !== "local"
 					? options.hosts
@@ -179,7 +192,8 @@ export function makeEnvRegistryTool(options: EnvRegistryToolOptions): ToolDefini
 					status: existing?.status ?? "unverified",
 				};
 				const tools = input.tools ?? [];
-				if (tools.length) record = applyVerification(record, await verify(record, tools, signal), now());
+				if (tools.length)
+					record = applyVerification(record, await verify(record, tools, remoteContext(ctx), signal), now());
 				registry = upsertEnv(registry, record);
 				await saveRegistry(options.agentDir, registry);
 				return reply(`Recorded:\n${formatRecord(record)}`, [record]);
@@ -188,7 +202,11 @@ export function makeEnvRegistryTool(options: EnvRegistryToolOptions): ToolDefini
 			if (!existing) throw new Error(`bio_env_registry verify: ${name} is not registered on ${host}`);
 			const tools = input.tools?.length ? input.tools : Object.keys(existing.tools);
 			if (!tools.length) throw new Error("bio_env_registry verify: pass tools to check");
-			const updated = applyVerification(existing, await verify(existing, tools, signal), now());
+			const updated = applyVerification(
+				existing,
+				await verify(existing, tools, remoteContext(ctx), signal),
+				now(),
+			);
 			registry = upsertEnv(registry, updated);
 			await saveRegistry(options.agentDir, registry);
 			const missing = tools.filter((t) => !updated.tools[t]);

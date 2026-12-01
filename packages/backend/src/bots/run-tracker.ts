@@ -43,9 +43,12 @@ export interface BotRunInputContext {
 /** 派发与运行要用到的宿主 bot 能力（BotRuntime 的一部分）。 */
 export interface BotDispatchHost {
 	readonly runs: BotRunTracker;
-	readonly confirmations: { has(path: string | undefined, digest: string | undefined): boolean };
+	readonly confirmations: {
+		has(path: string | undefined, digest: string | undefined): boolean;
+		/** 以前启动里签过名的确认（签名有效、摘要一致）记回内存；缺省 = 没有跨启动记录。 */
+		recall?(path: string, digest: string): Promise<boolean>;
+	};
 	confirm(path: string, digest: string): Promise<void>;
-	protectedDirs(): string[];
 	/** 观察记忆库（子 bot 的记忆读写，T661）；缺省时子会话没有记忆，与原来相同。 */
 	memoryStore?(): MemoryStore | undefined;
 }

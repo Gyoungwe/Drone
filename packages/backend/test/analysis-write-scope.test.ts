@@ -111,7 +111,7 @@ it("changes nothing but the in-folder write/edit ask, in every mode and with the
 					asked: confirm.mock.calls.length,
 				});
 			};
-			const base = await gate({ botDefinitionDirs: () => host.bots.protectedDirs() });
+			const base = await gate({});
 			const now = await gate(childGateRoots(host.bots));
 			const calls: Array<[string, Record<string, unknown>]> = [
 				["write", { path: join(host.cwd, "notes.md"), content: "x" }],

@@ -44,7 +44,10 @@ describe("ssh tool", () => {
 			} as never),
 		).rejects.toThrow("user approval required");
 		expect(confirm).toHaveBeenCalledTimes(1);
-		expect(confirm.mock.calls[0]?.[0]).toContain("build.example :: uname -a");
+		// Without a wired policy every command asks and is remembered for this session only.
+		expect(confirm.mock.calls[0]?.[0]).toBe("ssh: uname -a");
+		expect(confirm.mock.calls[0]?.[1]).toContain("Host: build.example:22");
+		expect(confirm.mock.calls[0]?.[2]).toEqual({ sessionOnly: true });
 		expect(run).not.toHaveBeenCalled();
 	});
 
@@ -78,10 +81,9 @@ describe("ssh tool", () => {
 		);
 		expect(run).toHaveBeenCalledOnce();
 		expect(run.mock.calls[0]?.[0].at(-1)).toBe("uname -a");
-		expect(confirm).toHaveBeenCalledWith(
-			expect.stringContaining("build.example :: uname -a"),
-			expect.any(String),
-		);
+		expect(confirm).toHaveBeenCalledWith("ssh: uname -a", expect.stringContaining("build.example"), {
+			sessionOnly: true,
+		});
 		expect(result.details).toMatchObject({ destination: "build.example", exitCode: 0, timedOut: false });
 		expect(result.content[0]).toMatchObject({ type: "text" });
 	});
