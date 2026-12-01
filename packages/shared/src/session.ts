@@ -291,12 +291,6 @@ export interface TrustRequest {
 /** 信任应答：所选选项在 TrustRequest.options 中的下标 */
 export type TrustAnswer = number;
 
-/** git 分支信息（项目管理页/空态分支选择器用） */
-export interface GitBranches {
-	current: string | null;
-	branches: string[];
-}
-
 /** 应用信息（设置 → 关于页展示，来自主进程） */
 export interface AppInfo {
 	/** 应用名 */

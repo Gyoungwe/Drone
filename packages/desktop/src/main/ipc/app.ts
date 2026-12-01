@@ -14,7 +14,6 @@ import { getFigureAnnotations, saveFigureAnnotations } from "../figure-annotatio
 import { ensureExternalOpenSucceeded, runFileAction } from "../file-actions";
 import { previewLocalFile, resolveConfinedResourcePath, resolveResourcePath } from "../file-preview";
 import { formalKnowledgeVault } from "../formal-knowledge";
-import { checkoutBranch, getGitBranch, listGitBranches } from "../git";
 import { defaultHostEnvDeps, probeHostEnvironment } from "../host-env";
 import { issueHtmlPreviewUrl } from "../html-preview-protocol";
 import {
@@ -225,9 +224,6 @@ export function registerAppIpc(
 		},
 		formalKnowledgeVault: () =>
 			formalKnowledgeVault({ isPackaged: app.isPackaged, userData: app.getPath("userData") }),
-		getGitBranch: (cwd) => getGitBranch(cwd),
-		listGitBranches: (cwd) => listGitBranches(cwd),
-		checkoutBranch: (cwd, branch) => checkoutBranch(cwd, branch),
 	};
 	bindContract(AppContract, implementation);
 }

@@ -24,7 +24,14 @@ export const enHome: typeof zhHome = {
 		ideas: { title: "Today's discoveries" },
 		radar: { title: "New literature" },
 	},
-	greeting: { morning: "Good morning", afternoon: "Good afternoon", evening: "Good evening" },
+	greeting: {
+		dawn: "Early morning — ready for research",
+		morning: "Good morning",
+		noon: "Good midday",
+		afternoon: "Good afternoon",
+		evening: "Good evening",
+		lateNight: "Working late — take care",
+	},
 	intro:
 		"From literature to conclusions — Drone searches, reads, analyzes and deposits into your knowledge base.",
 	untitled: "Untitled session",

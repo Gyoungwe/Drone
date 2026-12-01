@@ -439,7 +439,6 @@
 	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/renderer/src/components/composer/use-at-completion.ts": 1,
 	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/renderer/src/components/diff/ResourceCode.tsx": 1,
 	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/renderer/src/components/knowledge/KnowledgeView.test.tsx": 3,
-	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/renderer/src/components/panel/ChangesPane.tsx": 1,
 	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/renderer/src/components/panel/ProcessLaneView.test.tsx": 4,
 	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/renderer/src/components/panel/subagents-pane.test.tsx": 1,
 	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/renderer/src/components/panel/SubagentsPane.tsx": 1,

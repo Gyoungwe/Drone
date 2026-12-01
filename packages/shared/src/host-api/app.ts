@@ -5,7 +5,7 @@ import type { HostFileAction } from "../file-actions";
 import type { PreviewKind } from "../file-types";
 import type { HostEnvironment } from "../host-env";
 import type { ResearchSkillUpdateState } from "../research-skill-update";
-import type { AppInfo, GitBranches, SavedTabs, UiState } from "../session";
+import type { AppInfo, SavedTabs, UiState } from "../session";
 import type {
 	SkillRepositoryAddInput,
 	SkillRepositoryCheckResult,
@@ -81,10 +81,6 @@ const FigureAnnotationSchema = Type.Unsafe<FigureAnnotation>(
 );
 const ImportedAttachmentSchema = Type.Object(
 	{ path: Type.String(), name: Type.String(), bytes: Type.Integer({ minimum: 0 }) },
-	{ additionalProperties: false },
-);
-const GitBranchesSchema = Type.Object(
-	{ current: Type.Union([Type.String(), Type.Null()]), branches: Type.Array(Type.String()) },
 	{ additionalProperties: false },
 );
 const NullableString = Type.Union([Type.String(), Type.Null()]);
@@ -273,9 +269,6 @@ export const AppContract = defineDomain("app", {
 		},
 		pickDirectory: { args: Type.Tuple([]), result: NullableString },
 		formalKnowledgeVault: { args: Type.Tuple([]), result: NullableString },
-		getGitBranch: { args: Type.Tuple([Type.String()]), result: NullableString },
-		listGitBranches: { args: Type.Tuple([Type.String()]), result: GitBranchesSchema },
-		checkoutBranch: { args: Type.Tuple([Type.String(), Type.String()]), result: Type.String() },
 	},
 	events: {
 		updateEvent: Type.Unsafe<UpdateState>({ type: "object" }),
@@ -330,10 +323,6 @@ export interface AppApi {
 	pickDirectory(): Promise<string | null>;
 	/** 开发版隔离配置时返回正式版知识库 Vault；正式版或无关联返回 null */
 	formalKnowledgeVault(): Promise<string | null>;
-	getGitBranch(cwd: string): Promise<string | null>;
-	listGitBranches(cwd: string): Promise<GitBranches>;
-	/** 切换分支；返回切换后的当前分支（失败抛错） */
-	checkoutBranch(cwd: string, branch: string): Promise<string>;
 	/** 用系统浏览器打开链接 */
 	openExternal(url: string): Promise<void>;
 	/** 读取应用信息（版本/运行时/仓库地址） */

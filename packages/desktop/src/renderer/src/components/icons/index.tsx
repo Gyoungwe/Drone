@@ -5,12 +5,14 @@ import {
 	ArrowDown01Icon,
 	ArrowRight01Icon,
 	ArrowUp01Icon,
+	BookOpen01Icon,
 	Brain02Icon,
 	Calendar03Icon,
 	Cancel01Icon,
 	CheckmarkCircle02Icon,
 	CircleIcon,
 	Clock01Icon,
+	CloudServerIcon,
 	Coffee01Icon,
 	Copy01Icon,
 	Delete02Icon,
@@ -22,6 +24,7 @@ import {
 	HelpCircleIcon,
 	CopyCheckIcon as HiCopyCheck,
 	PuzzleIcon as HiPuzzle,
+	InformationCircleIcon,
 	LayoutLeftIcon,
 	LayoutRightIcon,
 	Login01Icon,
@@ -327,6 +330,21 @@ export function PanelLeftIcon({ size = 14, className }: IconProps) {
 /** 过程/时间线 glyph（面板「过程」页签） */
 export function TimelineIcon({ size = 14, className }: IconProps) {
 	return <Hi icon={WorkflowSquare01Icon} size={size} className={className} />;
+}
+
+/** 知识库线性图标（与侧栏线性图标族统一） */
+export function KnowledgeNavIcon({ size = 16, className }: IconProps) {
+	return <Hi icon={BookOpen01Icon} size={size} className={className} />;
+}
+
+/** 主机/算力服务器线性图标 */
+export function HostServerIcon({ size = 16, className }: IconProps) {
+	return <Hi icon={CloudServerIcon} size={size} className={className} />;
+}
+
+/** 信息图标（关于入口） */
+export function InfoIcon({ size = 14, className }: IconProps) {
+	return <Hi icon={InformationCircleIcon} size={size} className={className} />;
 }
 
 /** 会话列表（顶栏溢出菜单） */

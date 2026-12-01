@@ -22,7 +22,14 @@ export const zhHome = {
 		ideas: { title: "今日发现" },
 		radar: { title: "新文献" },
 	},
-	greeting: { morning: "早上好", afternoon: "下午好", evening: "晚上好" },
+	greeting: {
+		dawn: "清晨好，开启今日研究",
+		morning: "上午好",
+		noon: "中午好，适时小憩",
+		afternoon: "下午好",
+		evening: "晚上好",
+		lateNight: "夜深了，注意休息",
+	},
 	intro: "从文献到结论，Drone 帮你检索、阅读、分析并沉淀到知识库。",
 	untitled: "未命名会话",
 	workspace: {

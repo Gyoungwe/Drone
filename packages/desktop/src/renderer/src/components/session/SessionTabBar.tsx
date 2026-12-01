@@ -131,8 +131,10 @@ function TabPill({
 				...(ghost ? { width: ghostWidth ?? 208 } : null),
 				...(hidden ? { opacity: 0 } : null),
 			}}
-			className={`no-drag tab-pill group relative flex shrink-0 ${ghost ? "" : "min-w-[160px] max-w-[260px]"} cursor-pointer items-center gap-2 rounded-lg px-3 py-2 text-sm ${
-				isActive ? "bg-bubble text-ink" : "text-ink-dim hover:bg-hover hover:text-ink"
+			className={`no-drag tab-pill group relative flex overflow-hidden ${ghost ? "" : "w-full min-w-0"} cursor-pointer items-center gap-2 rounded-lg px-3 py-1 text-[13px] transition-colors ${
+				isActive
+					? "bg-surface text-ink shadow-soft ring-1 ring-border"
+					: "text-ink-dim hover:bg-hover hover:text-ink"
 			} ${ghost ? "tab-dragging" : ""}`}
 			onClick={ghost ? undefined : buttonProps?.onClick}
 			onDoubleClick={ghost || !onRename ? undefined : onRename}
@@ -159,13 +161,11 @@ function TabPill({
 				</span>
 				{!ghost && (
 					<>
-						{/* hover 时尾部雾化渐变：盖住被叉叉重叠的文字尾，突出叉叉。
-						   from 色必须与胶囊背景同款：active 背景是 bg-bubble，
-						   直接 from-hover 在深色主题下会比 active 底色浅一档，渐变条会显成方形色块 */}
+						{/* hover 尾部渐变匹配胶囊底色（active 用 surface，其余用 hover） */}
 						<span
 							aria-hidden="true"
 							className={`pointer-events-none invisible absolute inset-y-0 right-0 w-7 bg-gradient-to-l to-transparent opacity-0 transition-opacity group-hover:visible group-hover:opacity-100 ${
-								isActive ? "from-bubble" : "from-hover"
+								isActive ? "from-surface" : "from-hover"
 							}`}
 						/>
 						<span
@@ -273,7 +273,7 @@ function SessionTab({
 		<div
 			ref={setNodeRef}
 			data-tab-id={session.sessionId}
-			className="min-w-28 max-w-56 flex-1"
+			className="min-w-[140px] max-w-[240px] flex-1"
 			onContextMenu={contextMenuHandler(() =>
 				buildTabMenu(session.sessionId, t, canRename ? () => setRenaming(true) : undefined),
 			)}
@@ -437,7 +437,7 @@ export function SessionTabBar() {
 		>
 			<div
 				ref={scrollerRef}
-				className="flex min-w-0 flex-1 items-center gap-1 overflow-x-scroll [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+				className="flex min-w-0 flex-1 items-center gap-2 overflow-x-scroll px-0.5 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
 			>
 				<DndContext
 					sensors={sensors}

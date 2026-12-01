@@ -13,11 +13,11 @@ import {
 	ComposeIcon,
 	GearIcon,
 	HelpIcon,
-	ObsidianIcon,
+	HostServerIcon,
+	InfoIcon,
+	KnowledgeNavIcon,
 	PanelLeftIcon,
 	PuzzleIcon,
-	TaskBoardIcon,
-	TestIcon,
 } from "../icons";
 import { BotModeNavItems } from "./MemoryNavItem";
 import { SidebarSessions } from "./SidebarSessions";
@@ -51,9 +51,9 @@ const PRIMARY_ITEMS: ReadonlyArray<{
 }> = [
 	{ key: "newTask", icon: ComposeIcon, label: "newTask" },
 	{ key: "bots", icon: BotIcon, label: "bots" },
-	{ key: "knowledge", icon: ObsidianIcon, label: "knowledge" },
-	{ key: "skills", icon: TaskBoardIcon, label: "skills" },
-	{ key: "hosts", icon: TestIcon, label: "hosts" },
+	{ key: "knowledge", icon: KnowledgeNavIcon, label: "knowledge" },
+	{ key: "skills", icon: PuzzleIcon, label: "skills" },
+	{ key: "hosts", icon: HostServerIcon, label: "hosts" },
 ];
 
 export const WORKBENCH_NAV_ORDER: readonly PrimaryNavKey[] = Object.freeze(
@@ -218,8 +218,8 @@ export function WorkbenchNav() {
 					aria-expanded={accountOpen}
 					title={t("workbench.nav.account")}
 				>
-					<span className="workbench-nav-avatar" aria-hidden="true">
-						D
+					<span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-surface text-ink-2">
+						<GearIcon size={14} />
 					</span>
 					<span>{t("workbench.nav.account")}</span>
 				</button>
@@ -255,7 +255,7 @@ export function WorkbenchNav() {
 								useSettingsStore.getState().openWith("about");
 							}}
 						>
-							<HelpIcon size={15} />
+							<InfoIcon size={15} />
 							{t("settings.category.about")}
 						</button>
 					</div>

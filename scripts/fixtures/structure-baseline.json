@@ -78,7 +78,7 @@
 	"file-lines\tpackages/shared/src/knowledge.ts": 533,
 	"file-lines\tpackages/shared/src/process-lanes/reducer.ts": 452,
 	"file-lines\tpackages/shared/src/research-contracts.ts": 927,
-	"file-lines\tpackages/shared/src/session.ts": 518,
+	"file-lines\tpackages/shared/src/session.ts": 512,
 	"file-lines\tpackages/shared/src/subagent.ts": 487,
 	"file-lines\tpackages/shared/src/transcript/reducer.ts": 971,
 	"file-lines\tpackages/shared/src/turn-route.ts": 601,
