@@ -112,9 +112,9 @@ describe("bot definition confirmation in the approval dock", () => {
 		await screen.findByRole("region", { name: "岗位说明正文" });
 		fireEvent.keyDown(window, { key: "Enter" });
 		fireEvent.keyDown(window, { key: "a" });
-		fireEvent.keyDown(window, { key: "t" });
+		fireEvent.keyDown(window, { key: "s" });
 		expect(bridge.respondPermission).not.toHaveBeenCalled();
-		expect(screen.queryByRole("button", { name: /本项目总是允许|本次任务/ })).toBeNull();
+		expect(screen.queryByRole("button", { name: /本项目总是允许|本会话允许/ })).toBeNull();
 		await act(async () => {
 			fireEvent.click(screen.getByRole("button", { name: "确认并使用（本次打开期间）" }));
 		});
@@ -158,7 +158,7 @@ describe("bot confirmation: kind field, keys and hostile text", () => {
 		const bridge = stubPi();
 		render(<ApprovalDock sessionId="s1" hideComposer />);
 		show({ ...botRequest(), title: "运行 bot「helper」？", message: "换了语言的确认正文" });
-		for (const key of ["Enter", " ", "1", "2", "3", "a", "A", "t", "T", "d", "D"])
+		for (const key of ["Enter", " ", "1", "2", "3", "a", "A", "s", "S", "t", "d"])
 			fireEvent.keyDown(window, { key });
 		expect(bridge.respondPermission).not.toHaveBeenCalled();
 		await waitFor(() =>
@@ -221,12 +221,13 @@ describe("recognising the host's bot confirmation", () => {
 		const forged = { ...botRequest(), kind: "other" as const };
 		expect(parseBotConfirmRequest(forged)).toBeNull();
 	});
-	it("maps shortcuts as before for other requests", () => {
+	it("maps the three remember shortcuts for other requests; session-only requests have no project shortcut", () => {
 		expect(approvalShortcut("Enter", {}, false)).toBe("allow");
+		expect(approvalShortcut("s", {}, false)).toBe("allowSession");
 		expect(approvalShortcut("A", {}, false)).toBe("allowAlways");
-		expect(approvalShortcut("t", {}, false)).toBe("allowRun");
+		expect(approvalShortcut("A", { sessionOnly: true }, false)).toBeNull();
+		expect(approvalShortcut("t", {}, false)).toBeNull();
 		expect(approvalShortcut("d", {}, false)).toBeNull();
-		expect(approvalShortcut("d", { suggestDir: "/x" }, false)).toBe("allowDir");
 		expect(approvalShortcut("Escape", {}, false)).toBe("deny");
 		expect(approvalShortcut("Enter", {}, true)).toBeNull();
 		expect(approvalShortcut("Escape", {}, true)).toBe("deny");

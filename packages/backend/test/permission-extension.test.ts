@@ -36,7 +36,7 @@ interface ConfirmCall {
 	title: string;
 	message: string;
 	kind?: "path" | "command" | "other";
-	suggestDir?: string;
+	sessionOnly?: boolean;
 }
 
 function makeAgentDir(): string {
@@ -251,7 +251,7 @@ describe("permission-gate 扩展", () => {
 		await expect(call("bash", { command: "npm test -- --grep x" })).resolves.toMatchObject({ block: true });
 	});
 
-	it("ask 元数据：path 类带 kind/suggestDir（git 根候选）；bash 为 command 无 suggestDir", async () => {
+	it("ask 元数据：path 类带 kind、不再给「允许此目录」候选根；不可逆命令标 sessionOnly", async () => {
 		const dir = makeAgentDir();
 		const root = join(dir, "proj");
 		// This case tests non-temporary workspace suggestions. Classify only its
@@ -272,9 +272,9 @@ describe("permission-gate 扩展", () => {
 			const { call } = makeHarness(dir, false, { projectRoot: root, confirmCalls: calls });
 			await call("edit", { path: join(repo, "sub", "a.ts") });
 			await call("bash", { command: "rm -rf /etc/perm-x" });
-			expect(calls[0]).toMatchObject({ kind: "path", suggestDir: repo });
-			expect(calls[1]).toMatchObject({ kind: "command" });
-			expect(calls[1].suggestDir).toBeUndefined();
+			expect(calls[0]).toMatchObject({ kind: "path" });
+			expect(calls[0]).not.toHaveProperty("suggestDir");
+			expect(calls[1]).toMatchObject({ kind: "command", sessionOnly: true });
 		} finally {
 			temporarySpy.mockRestore();
 			rmSync(fixtureBase, { recursive: true, force: true });
@@ -518,17 +518,13 @@ describe("权限模式（fullAccess = 一切放行 + 高危审计）", () => {
 	});
 });
 
-it("automatic edits preserve strict mode, explicit rules and credential protection", async () => {
+it("automatic edits preserve explicit rules and credential protection", async () => {
 	const dir = makeAgentDir(),
 		root = join(dir, "project");
 	mkdirSync(root);
-	const mode: PermissionModeRef = { current: "default" };
-	const { call, confirms } = makeHarness(dir, false, { projectRoot: root, mode });
+	const { call } = makeHarness(dir, false, { projectRoot: root });
 	await expect(call("write", { path: join(root, "new.ts") })).resolves.toBeUndefined();
 	await expect(call("write", { path: join(root, ".env") })).resolves.toMatchObject({ block: true });
-	mode.current = "strict";
-	await expect(call("edit", { path: join(root, "ordinary.ts") })).resolves.toMatchObject({ block: true });
-	expect(confirms).toHaveLength(2);
 	writeFileSync(join(dir, "permissions.json"), JSON.stringify({ rules: { edit: "ask" } }));
 	const explicit = makeHarness(dir, false, { projectRoot: root });
 	await expect(explicit.call("edit", { path: join(root, "ordinary.ts") })).resolves.toMatchObject({

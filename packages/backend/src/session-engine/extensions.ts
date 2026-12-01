@@ -244,6 +244,7 @@ export function buildSessionExtensionFactories(
 					projectRoot: cwd,
 					confirm,
 					getMode: () => modeRef?.current ?? "default",
+					manualProjectEdits: () => modeRef?.manualProjectEdits === true,
 					taskWriteRoots: deps.taskWriteRoots,
 					registerReadCheck: deps.registerReadCheck,
 					botDefinitionDirs: () => deps.bots?.protectedDirs() ?? [],

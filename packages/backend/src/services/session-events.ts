@@ -10,7 +10,6 @@ import type { SessionTraces } from "../session/traces";
 import { createEventPipeline, type Stage } from "../session-engine/event-pipeline";
 import { globalToolManifest } from "../tools/manifest";
 import type { SubagentPanelService } from "../tools/subagent";
-import type { ApprovalService } from "./approvals";
 
 type EventHandler = (sessionId: string, event: SessionEvent) => void;
 
@@ -21,7 +20,6 @@ export interface SessionEventServiceDeps {
 	eventRates: EventRateTracker;
 	modelWait: ModelWaitMonitor;
 	traces: SessionTraces;
-	approvals: ApprovalService;
 	capabilityRuntimes: Map<string, CapabilityRuntime>;
 	subagentPanel: SubagentPanelService;
 	hasSession: (sessionId: string) => boolean;
@@ -72,7 +70,6 @@ export class SessionEventService {
 				failMode: "closed",
 				run: (current, sid) => {
 					const verdict = this.deps.streamGuard.inspect(sid, current);
-					if (current.type === "agent_end") this.deps.approvals.getGate(sid)?.endRun();
 					if (verdict === "pass") return current;
 					if (verdict !== "suppress") {
 						this.deps.log.error("stream guard tripped, aborting session", sid, {

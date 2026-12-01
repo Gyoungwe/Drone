@@ -25,6 +25,11 @@ export class SessionPermissionService implements SessionPermissionServicePort {
 	}
 
 	bind(sessionId: string, mode: PermissionModeRef): void {
+		// 兼容内存里残留的旧「严格」档引用：归一化为 default 并关掉本会话的项目内编辑自动放行
+		if ((mode.current as string) === "strict") {
+			mode.current = "default";
+			mode.manualProjectEdits = true;
+		}
 		this.modes.set(sessionId, mode);
 	}
 
@@ -33,13 +38,15 @@ export class SessionPermissionService implements SessionPermissionServicePort {
 	}
 
 	getMode(sessionId: string): PermissionMode {
-		return this.modes.get(sessionId)?.current ?? "default";
+		return this.modes.get(sessionId)?.current === "fullAccess" ? "fullAccess" : "default";
 	}
 
-	setMode(sessionId: string, mode: PermissionMode): void {
+	setMode(sessionId: string, mode: PermissionMode | "strict"): void {
 		const ref = this.modes.get(sessionId);
 		if (!ref) throw new Error(`Session not found: ${sessionId}`);
-		ref.current = mode;
+		// 已删的「严格」档（旧调用方）：按 default + 本会话关掉项目内编辑自动放行（T689）
+		ref.current = mode === "strict" ? "default" : mode;
+		ref.manualProjectEdits = mode === "strict";
 	}
 
 	dispose(): void {

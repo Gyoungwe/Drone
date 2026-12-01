@@ -338,8 +338,7 @@ export class SessionServiceApi extends SessionSettingsApi {
 
 	/** @deprecated 通过 BackendServices.approvals.respond 使用。 */
 	respondPermission(requestId: string, answer: PermissionAnswer): void {
-		const sessionId = this.host.approvals.respond(requestId, answer);
-		if (answer === "allowRun" && sessionId) log.info("permission allowRun", sessionId, { requestId });
+		this.host.approvals.respond(requestId, answer);
 	}
 
 	respondTrust(requestId: string, answer: TrustAnswer): void {

@@ -53,7 +53,7 @@ function harness(mode: Mode) {
 }
 
 describe("memory folders are asked before every direct write", () => {
-	it.each(["fullAccess", "default", "strict", "disabled"] as const)(
+	it.each(["fullAccess", "default", "disabled"] as const)(
 		"asks in %s mode for all path spellings",
 		async (mode) => {
 			const { root, agentDir, project, asked, call } = harness(mode);

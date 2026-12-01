@@ -37,12 +37,10 @@ export const enComposer: typeof zhComposer = {
 	permissionFullAccessTitle: "Full access",
 	permissionFullAccessDesc:
 		"Nothing is blocked; high-risk command runs are written to an audit log — current session only",
-	permissionStrict: "Strict confirmation",
-	permissionAuto: "Auto-run",
-	permissionAutoTitle: "Auto-run (recommended)",
-	permissionStrictDesc: "Ordinary file writes also need confirmation; task authorization still applies.",
+	permissionAuto: "Default",
+	permissionAutoTitle: "Default (recommended)",
 	permissionAutoDesc:
-		"Ordinary edits inside the project run automatically; sensitive files, writes outside the project, deletions and publishing still need confirmation.",
+		"Asks by your rules. Ordinary edits inside the project run automatically (turn off in Settings → Permissions); sensitive files, writes outside the project, deletions and publishing still need confirmation.",
 	permissionGateOff: "The built-in permission checks are disabled in permissions.json",
 	dispatch: "Dispatch",
 	dispatchHint:

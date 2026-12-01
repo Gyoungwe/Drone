@@ -20,16 +20,16 @@ describe("PermissionGate", () => {
 		await expect(promise).resolves.toBe(true);
 	});
 
-	it("meta 透传：kind/suggestDir 进请求载荷，getRequest 供持久化定位", async () => {
+	it("meta 透传：kind/sessionOnly 进请求载荷，getRequest 供持久化定位", async () => {
 		const { gate, requests } = makeGate();
-		const promise = gate.confirm("edit: /repo/*", "/repo/a.ts", {
-			kind: "path",
-			suggestDir: "/repo",
+		const promise = gate.confirm("bash: rm -rf build", "rm -rf build", {
+			kind: "command",
+			sessionOnly: true,
 		});
-		expect(requests[0]).toMatchObject({ kind: "path", suggestDir: "/repo" });
+		expect(requests[0]).toMatchObject({ kind: "command", sessionOnly: true });
 		expect(gate.getRequest(requests[0].id)).toEqual({
-			title: "edit: /repo/*",
-			meta: { kind: "path", suggestDir: "/repo" },
+			title: "bash: rm -rf build",
+			meta: { kind: "command", sessionOnly: true },
 		});
 		expect(gate.getSessionId()).toBe("s1");
 		gate.respond(requests[0].id, "allow");
@@ -37,11 +37,13 @@ describe("PermissionGate", () => {
 		expect(gate.getRequest(requests[0].id)).toBeUndefined();
 	});
 
-	it("allowDir 应答视为允许（持久化由 PiBackend 在 respond 前处理）", async () => {
+	it("只这一次：不记住，同标题下次照问", async () => {
 		const { gate, requests } = makeGate();
-		const promise = gate.confirm("edit: /repo/*", "/repo/a.ts", { kind: "path", suggestDir: "/repo" });
-		gate.respond(requests[0].id, "allowDir");
-		await expect(promise).resolves.toBe(true);
+		const first = gate.confirm("bash: git push*", "git push");
+		gate.respond(requests[0].id, "allow");
+		await expect(first).resolves.toBe(true);
+		void gate.confirm("bash: git push*", "git push");
+		expect(requests).toHaveLength(2);
 	});
 
 	it("deny 返回 false", async () => {
@@ -77,31 +79,43 @@ describe("PermissionGate", () => {
 		expect(requests).toHaveLength(1);
 	});
 
-	it("allowRun：本次 run 内全部放行（含排队请求），endRun 后恢复审批", async () => {
+	it("本会话：同标题本会话内不再问（含排队中的同标题请求），别的标题照问；关会话（dispose）后失效", async () => {
 		const { gate, requests } = makeGate();
-		const first = gate.confirm("bash: rm *", "rm a");
-		const queued = gate.confirm("edit: /x/*", "/x/b");
-		expect(requests).toHaveLength(2);
-		expect(gate.isRunAllowed()).toBe(false);
+		const first = gate.confirm("bash: git push*", "git push");
+		const sameQueued = gate.confirm("bash: git push*", "git push origin");
+		const otherQueued = gate.confirm("edit: /x/*", "/x/b");
+		expect(requests).toHaveLength(3);
 
-		gate.respond(requests[0].id, "allowRun");
+		gate.respond(requests[0].id, "allowSession");
 		await expect(first).resolves.toBe(true);
-		// 排队中的请求一并放行，不再等待用户
-		await expect(queued).resolves.toBe(true);
-		expect(gate.listPending()).toHaveLength(0);
-		expect(gate.isRunAllowed()).toBe(true);
-
-		// 不同 title 也直接通过，不产生新请求
-		await expect(gate.confirm("write: /y/*", "/y/c")).resolves.toBe(true);
-		expect(requests).toHaveLength(2);
-
-		// run 结束失效：下一次重新弹确认；且不像 allowAlways 那样按 title 记忆
-		gate.endRun();
-		expect(gate.isRunAllowed()).toBe(false);
-		const again = gate.confirm("bash: rm *", "rm d");
+		await expect(sameQueued).resolves.toBe(true);
+		expect(gate.listPending().map((r) => r.title)).toEqual(["edit: /x/*"]);
+		await expect(gate.confirm("bash: git push*", "git push -f")).resolves.toBe(true);
 		expect(requests).toHaveLength(3);
 		gate.respond(requests[2].id, "deny");
-		await expect(again).resolves.toBe(false);
+		await expect(otherQueued).resolves.toBe(false);
+
+		// 一轮运行结束不影响本会话记法；关会话后的新门控重新问
+		gate.dispose();
+		void gate.confirm("bash: git push*", "git push");
+		expect(requests).toHaveLength(4);
+	});
+
+	it("bot 定义确认（explicit）：任何记法都不记住，也不被同标题记忆跳过", async () => {
+		const { gate, requests } = makeGate();
+		for (const answer of ["allowSession", "allowAlways"] as const) {
+			const asked = gate.confirm("Run bot x", "body", { kind: "bot-definition", explicit: true });
+			gate.respond(requests.at(-1)?.id ?? "", answer);
+			await expect(asked).resolves.toBe(true);
+		}
+		void gate.confirm("Run bot x", "body", { kind: "bot-definition", explicit: true });
+		expect(requests).toHaveLength(3);
+		// 普通请求的同标题记忆也放不过 explicit 请求
+		const plain = gate.confirm("Run bot y", "body");
+		gate.respond(requests[3].id, "allowSession");
+		await plain;
+		void gate.confirm("Run bot y", "body", { kind: "bot-definition", explicit: true });
+		expect(requests).toHaveLength(5);
 	});
 
 	it("dispose 时未决请求全部拒绝（原用例）", async () => {

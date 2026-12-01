@@ -87,7 +87,7 @@ it("gives another session nothing, and keeps deny rules", async () => {
 
 it("changes nothing but the in-folder write/edit ask, in every mode and with the default rules", async () => {
 	for (const config of [STRICT, {}])
-		for (const mode of ["default", "strict", "fullAccess"] as const) {
+		for (const mode of ["default", "fullAccess"] as const) {
 			const host = await setup(config);
 			await mkdir(join(host.cwd, "elsewhere"));
 			await symlink(join(host.cwd, "elsewhere"), join(host.resultDir, "escape"));

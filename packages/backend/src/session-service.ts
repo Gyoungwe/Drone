@@ -18,8 +18,8 @@ import { createLogger } from "./log";
 import type { McpService } from "./mcp/service";
 import { TaskGrantStore } from "./plugins/task-grants";
 import type { ProjectResourceLoader } from "./project/trust-loader";
-import { addAllowedPattern, addWorkspaceRoot } from "./project/workspace-store";
-import type { ApprovalDecision, ApprovalService } from "./services/approvals";
+import { addAllowedPattern } from "./project/workspace-store";
+import { type ApprovalDecision, type ApprovalService, projectMemoryPattern } from "./services/approvals";
 import { DecisionFanout } from "./services/decision-fanout";
 import { InstitutionalService } from "./services/institutional";
 import type { KnowledgeSessionService } from "./services/knowledge-session";
@@ -370,11 +370,8 @@ export class SessionService extends SessionServiceApi {
 		const entry = this.registry.get(decision.sessionId);
 		if (!entry) return;
 		try {
-			const agentDir = getAgentDir();
-			if (decision.answer === "allowDir" && decision.meta?.suggestDir)
-				addWorkspaceRoot(agentDir, entry.cwd, decision.meta.suggestDir);
-			else if (decision.answer === "allowAlways" && decision.meta && !decision.meta.sessionOnly)
-				addAllowedPattern(agentDir, entry.cwd, decision.title);
+			const pattern = projectMemoryPattern(decision);
+			if (pattern) addAllowedPattern(getAgentDir(), entry.cwd, pattern);
 		} catch (error) {
 			_log.error("权限决策持久化失败（agent 已放行，本次决策不记忆）", decision.requestId, error);
 		}

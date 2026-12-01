@@ -48,15 +48,14 @@ const AskResponseSchema = Type.Unsafe<AskResponse>({ type: "object" });
 const PermissionAnswerSchema = Type.Union([
 	Type.Literal("allow"),
 	Type.Literal("deny"),
+	Type.Literal("allowSession"),
 	Type.Literal("allowAlways"),
-	Type.Literal("allowDir"),
-	Type.Literal("allowRun"),
 ]);
-const PermissionModeSchema = Type.Union([
-	Type.Literal("default"),
-	Type.Literal("strict"),
-	Type.Literal("fullAccess"),
-]);
+const PermissionModeSchema = Type.Union([Type.Literal("default"), Type.Literal("fullAccess")]);
+/** 输入另收已删的 "strict"（旧调用方不报错；后端按 default + 关项目内编辑自动放行处理）。 */
+const PermissionModeInputSchema = Type.Unsafe<PermissionMode>(
+	Type.Union([PermissionModeSchema, Type.Literal("strict")]),
+);
 const ContextManagerModeSchema = Type.Union([Type.Literal("evaporation"), Type.Literal("off")]);
 const PermissionConfigSchema = Type.Unsafe<PermissionConfigInfo>({ type: "object" });
 const ContextManagerConfigSchema = Type.Unsafe<ContextManagerConfigInfo>({ type: "object" });
@@ -98,7 +97,7 @@ export const PermissionsContract = defineDomain("permissions", {
 		getConfig: { args: Type.Tuple([]), result: PermissionConfigSchema },
 		getMode: { args: Type.Tuple([Type.String({ minLength: 1 })]), result: PermissionModeSchema },
 		setMode: {
-			args: Type.Tuple([Type.String({ minLength: 1 }), PermissionModeSchema]),
+			args: Type.Tuple([Type.String({ minLength: 1 }), PermissionModeInputSchema]),
 			result: Type.Void(),
 		},
 		contextManagerGetConfig: { args: Type.Tuple([]), result: ContextManagerConfigSchema },

@@ -24,19 +24,18 @@ export function parseBotConfirmRequest(
 }
 
 /**
- * 审批坞的键盘快捷键：Enter = 允许一次，T = 本次任务全部允许，A = 本项目总是允许，D = 允许此目录，Esc = 拒绝。
+ * 审批坞的键盘快捷键：Enter = 只这一次，S = 本会话允许，A = 本项目总是允许（sessionOnly 请求没有），Esc = 拒绝。
  * bot 定义确认只响应 Esc（拒绝）：窗口突然弹出时用户可能正在打字，必须点按钮（或 Tab 到按钮上再按键）。
  */
 export function approvalShortcut(
 	key: string,
-	request: Pick<PermissionRequest, "suggestDir">,
+	request: Pick<PermissionRequest, "sessionOnly">,
 	botConfirm: boolean,
 ): PermissionAnswer | null {
 	if (key === "Escape") return "deny";
 	if (botConfirm) return null;
 	if (key === "Enter") return "allow";
-	if (key === "a" || key === "A") return "allowAlways";
-	if (key === "t" || key === "T") return "allowRun";
-	if ((key === "d" || key === "D") && request.suggestDir) return "allowDir";
+	if (key === "s" || key === "S") return "allowSession";
+	if ((key === "a" || key === "A") && !request.sessionOnly) return "allowAlways";
 	return null;
 }

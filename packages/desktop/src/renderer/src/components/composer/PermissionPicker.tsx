@@ -7,7 +7,7 @@ import { CheckIcon, ChevronRightIcon, ShieldIcon, WarningIcon } from "../icons";
 import { Tooltip } from "../ui/Tooltip";
 
 /** 档位定义：glyph / 标题 / 描述（spec permission-mode §6） */
-const MODES: PermissionMode[] = ["default", "strict", "fullAccess"];
+const MODES: PermissionMode[] = ["default", "fullAccess"];
 
 /**
  * 会话权限档位 chip（仿 ModelPicker：按钮 + 上弹层 + 外部点击/Esc 关闭）。
@@ -39,12 +39,7 @@ export function PermissionPicker({ row }: { row?: string } = {}) {
 		};
 	}, [open]);
 
-	const label =
-		mode === "fullAccess"
-			? t("composer.permissionFullAccess")
-			: mode === "strict"
-				? t("composer.permissionStrict")
-				: t("composer.permissionAuto");
+	const label = mode === "fullAccess" ? t("composer.permissionFullAccess") : t("composer.permissionAuto");
 	const chip = row ? (
 		<button
 			type="button"
@@ -73,13 +68,7 @@ export function PermissionPicker({ row }: { row?: string } = {}) {
 			onClick={() => setOpen((v) => !v)}
 		>
 			{mode === "fullAccess" ? <WarningIcon size={12} /> : <ShieldIcon size={12} />}
-			<span>
-				{mode === "fullAccess"
-					? t("composer.permissionFullAccess")
-					: mode === "strict"
-						? t("composer.permissionStrict")
-						: t("composer.permissionAuto")}
-			</span>
+			<span>{label}</span>
 		</button>
 	);
 
@@ -119,16 +108,12 @@ export function PermissionPicker({ row }: { row?: string } = {}) {
 									<span className="block text-xs font-medium">
 										{m === "fullAccess"
 											? t("composer.permissionFullAccessTitle")
-											: m === "strict"
-												? t("composer.permissionStrict")
-												: t("composer.permissionAutoTitle")}
+											: t("composer.permissionAutoTitle")}
 									</span>
 									<span className="mt-0.5 block text-[11px] leading-relaxed text-ink-faint">
 										{m === "fullAccess"
 											? t("composer.permissionFullAccessDesc")
-											: m === "strict"
-												? t("composer.permissionStrictDesc")
-												: t("composer.permissionAutoDesc")}
+											: t("composer.permissionAutoDesc")}
 									</span>
 								</span>
 								{selected && <CheckIcon size={12} className="mt-1 shrink-0" />}

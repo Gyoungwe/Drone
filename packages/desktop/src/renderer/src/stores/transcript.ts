@@ -15,7 +15,7 @@ import { emitTurnSettled } from "../lib/turn-settled";
 
 export type { ActivityEntry, SessionPhase, StreamingState, SubagentRunUi, UIMessage, UIToolCall };
 
-/** 跨进程完整请求（含 kind/suggestDir）；App 订阅转发时缺省字段补齐 */
+/** 跨进程完整请求（含 kind/sessionOnly）；App 订阅转发时缺省字段补齐 */
 export interface PermissionRequest extends SharedPermissionRequest {}
 
 export interface SessionEntry extends SessionTranscriptState {

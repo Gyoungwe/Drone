@@ -14,8 +14,18 @@ export interface ApprovalDecision {
 	meta?: PermissionRequestMeta;
 }
 
+/**
+ * The pattern a project-always answer writes to workspaces.json, or undefined when it stays in this
+ * session: session-only requests (irreversible commands, download-and-run, unsplittable chains),
+ * bot confirmations and requests without gate metadata never reach the project memory.
+ */
+export function projectMemoryPattern(decision: ApprovalDecision): string | undefined {
+	const { answer, meta, title } = decision;
+	return answer === "allowAlways" && meta && !meta.sessionOnly && !meta.explicit && title ? title : undefined;
+}
+
 export interface ApprovalServiceOptions {
-	/** Called after a durable allowDir/allowAlways decision has released the gate. */
+	/** Called after a durable allowAlways decision has released the gate. */
 	onDecision?: (decision: ApprovalDecision) => void;
 }
 
@@ -79,50 +89,22 @@ export class ApprovalService {
 	}
 
 	/**
-	 * Resolve one pending approval while preserving the historical answer
-	 * semantics, including allowRun draining all queued requests in that gate.
+	 * Resolve one pending approval. Session and project answers also release queued requests with the
+	 * same title; every request that left the gate is reported resolved.
 	 */
 	respond(requestId: string, answer: PermissionAnswer): string | undefined {
-		if (answer === "allowDir" || answer === "allowAlways") {
-			for (const gate of this.gates.values()) {
-				const request = gate.getRequest(requestId);
-				if (!request) continue;
-				gate.respond(requestId, answer);
-				this.dispatchResolved({
-					sessionId: gate.getSessionId(),
-					requestId,
-					answered: true,
-				});
-				this.options.onDecision?.({
-					sessionId: gate.getSessionId(),
-					requestId,
-					answer,
-					title: request.title,
-					meta: request.meta,
-				});
-				return gate.getSessionId();
-			}
-			return undefined;
-		}
-
 		for (const gate of this.gates.values()) {
-			if (!gate.getRequest(requestId)) continue;
-			const drained =
-				answer === "allowRun"
-					? gate
-							.listPending()
-							.filter((request) => request.id === requestId || !gate.getRequest(request.id)?.meta?.explicit)
-							.map((request) => request.id)
-					: [requestId];
+			const request = gate.getRequest(requestId);
+			if (!request) continue;
+			const before = gate.listPending().map((pending) => pending.id);
 			gate.respond(requestId, answer);
-			for (const id of drained) {
-				this.dispatchResolved({
-					sessionId: gate.getSessionId(),
-					requestId: id,
-					answered: true,
-				});
+			const sessionId = gate.getSessionId();
+			for (const id of before) {
+				if (!gate.getRequest(id)) this.dispatchResolved({ sessionId, requestId: id, answered: true });
 			}
-			return gate.getSessionId();
+			if (answer === "allowAlways")
+				this.options.onDecision?.({ sessionId, requestId, answer, title: request.title, meta: request.meta });
+			return sessionId;
 		}
 		return undefined;
 	}
