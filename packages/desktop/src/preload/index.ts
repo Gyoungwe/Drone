@@ -14,6 +14,7 @@ import {
 	PermissionsContract,
 	type PiApi,
 	PluginCredentialsContract,
+	PluginDirectoryGrantsContract,
 	PluginRoutesContract,
 	PluginRuntimeContract,
 	SessionsContract,
@@ -44,6 +45,7 @@ const memoryClient = exposeContract(MemoryContract);
 const mcpClient = exposeContract(McpContract);
 const pluginRuntimeClient = exposeContract(PluginRuntimeContract);
 const pluginCredentialsClient = exposeContract(PluginCredentialsContract);
+const pluginDirectoryGrantsClient = exposeContract(PluginDirectoryGrantsContract);
 const backgroundJobsClient = exposeContract(BackgroundJobsContract);
 const decisionModelClient = exposeContract(DecisionModelContract);
 const uiPluginsClient = exposeContract(UiPluginsContract);
@@ -143,6 +145,7 @@ const api: PiApi = {
 	...appClient,
 	...sessionsClient,
 	...pluginCredentialsClient,
+	...pluginDirectoryGrantsClient,
 	...backgroundJobsClient,
 	...decisionModelClient,
 	...dispatchClient,

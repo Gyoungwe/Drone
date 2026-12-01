@@ -50,6 +50,18 @@ export const zhUiPlugins = {
 	assignmentTitle: "槽位指派",
 	assignmentHint: "多个插件声明同一槽位时，选择生效的插件",
 	assignmentNone: "未指派",
+	directoryGrantsTitle: "已授权目录",
+	directoryGrantsHint:
+		"插件启用时选过的目录会记在本机，之后启用不再询问。撤销后下次启用会重新询问；目录被删除或移走、卸载插件时自动失效。",
+	directoryGrantRevoke: "撤销",
+	directoryGrantKind: {
+		state: "状态 JSON（只读）",
+		"state-write": "状态 JSON（读、写、删除）",
+		files: "数据文件（只读）",
+		"files-write": "文本文件（读、写、删除）",
+		"binary-state": "二进制状态（只读）",
+		"binary-state-write": "二进制状态（读写）",
+	},
 };
 
 export const enUiPlugins: typeof zhUiPlugins = {
@@ -107,4 +119,16 @@ export const enUiPlugins: typeof zhUiPlugins = {
 	assignmentTitle: "Slot assignment",
 	assignmentHint: "Multiple plugins declare this slot; pick which one takes effect",
 	assignmentNone: "Unassigned",
+	directoryGrantsTitle: "Authorized directories",
+	directoryGrantsHint:
+		"Directories you chose when a plugin started are remembered on this computer, so later starts do not ask again. After you revoke one, the next start asks again. Grants expire when the directory is deleted or moved, or when the plugin is uninstalled.",
+	directoryGrantRevoke: "Revoke",
+	directoryGrantKind: {
+		state: "State JSON (read only)",
+		"state-write": "State JSON (read, write, delete)",
+		files: "Data files (read only)",
+		"files-write": "Text files (read, write, delete)",
+		"binary-state": "Binary state (read only)",
+		"binary-state-write": "Binary state (read and write)",
+	},
 };
