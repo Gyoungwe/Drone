@@ -78,6 +78,47 @@ export type HandoffCandidateKind = (typeof HANDOFF_CANDIDATE_KINDS)[number];
 export const HANDOFF_CANDIDATES_MAX = 20;
 export const HANDOFF_CANDIDATE_BODY_MAX = 20_000;
 
+/** Zotero 条目候选各字段的上限（T678；宿主采纳时只按这些字段组装 research_zotero_save 的参数）。 */
+export const HANDOFF_ZOTERO_LIMITS = Object.freeze({
+	title: 300,
+	doi: 200,
+	name: 100,
+	creators: 50,
+	tag: 60,
+	tags: 20,
+	url: 2048,
+});
+const zoteroText = (maxLength: number) => Type.String({ minLength: 1, maxLength });
+
+/** Zotero 条目候选的结构化字段：标题、DOI、条目类型、作者、日期（年份）、URL、标签。 */
+export const HandoffZoteroFieldsSchema = Type.Object(
+	{
+		title: zoteroText(HANDOFF_ZOTERO_LIMITS.title),
+		doi: zoteroText(HANDOFF_ZOTERO_LIMITS.doi),
+		item_type: Type.Optional(zoteroText(40)),
+		creators: Type.Optional(
+			Type.Array(
+				Type.Object(
+					{
+						last_name: Type.Optional(zoteroText(HANDOFF_ZOTERO_LIMITS.name)),
+						first_name: Type.Optional(zoteroText(HANDOFF_ZOTERO_LIMITS.name)),
+						name: Type.Optional(zoteroText(HANDOFF_ZOTERO_LIMITS.name)),
+					},
+					{ additionalProperties: false },
+				),
+				{ maxItems: HANDOFF_ZOTERO_LIMITS.creators },
+			),
+		),
+		date: Type.Optional(zoteroText(10)),
+		url: Type.Optional(zoteroText(HANDOFF_ZOTERO_LIMITS.url)),
+		tags: Type.Optional(
+			Type.Array(zoteroText(HANDOFF_ZOTERO_LIMITS.tag), { maxItems: HANDOFF_ZOTERO_LIMITS.tags }),
+		),
+	},
+	{ additionalProperties: false },
+);
+export type HandoffZoteroFields = Static<typeof HandoffZoteroFieldsSchema>;
+
 /** 一条候选：标题、正文或修改内容、（Wiki 建议的）目标页面，以及至少一条来源依据。 */
 export const HandoffCandidateSchema = Type.Object(
 	{
@@ -90,6 +131,8 @@ export const HandoffCandidateSchema = Type.Object(
 		body: Type.String({ minLength: 1, maxLength: HANDOFF_CANDIDATE_BODY_MAX }),
 		/** wiki-update：要改的页面或笔记；其余可缺。 */
 		target: Type.Optional(Type.String({ minLength: 1, maxLength: 400 })),
+		/** zotero-item（T678 起必带）：宿主采纳时只用这些字段；T676 的自由文本旧候选没有它，不能存进 Zotero。 */
+		zotero: Type.Optional(HandoffZoteroFieldsSchema),
 		sources: Type.Array(HandoffEvidenceSchema, { minItems: 1 }),
 	},
 	{ additionalProperties: false },
@@ -106,6 +149,12 @@ export const HandoffAdoptionSchema = Type.Object(
 		decision: Type.Union([Type.Literal("adopted"), Type.Literal("declined")]),
 		submittedAt: Type.Number(),
 		at: Type.Number(),
+		/** 宿主写出的研究笔记：相对项目的路径（T678）。 */
+		path: Type.Optional(Type.String({ minLength: 1, maxLength: 400 })),
+		/** 宿主写出的内容（笔记全文或发给 Zotero 的参数）的 sha256。 */
+		sha256: Type.Optional(Type.String({ pattern: "^[0-9a-f]{64}$" })),
+		/** Zotero 回执里的条目编号。 */
+		zoteroKey: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
 	},
 	{ additionalProperties: false },
 );

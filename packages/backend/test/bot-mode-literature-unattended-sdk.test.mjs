@@ -29,7 +29,13 @@ const CANDIDATES = [
 		body: "Benchmarks batch correction.",
 		sources: [RECEIPT],
 	},
-	{ kind: "zotero-item", title: "Lee 2026", body: "Lee K. 2026. doi:10.1/y", sources: [RECEIPT] },
+	{
+		kind: "zotero-item",
+		title: "Lee 2026",
+		body: "A preprint worth keeping for the review.",
+		zotero: { title: "scATAC preprint scan", doi: "10.1234/lee.2026", date: "2026" },
+		sources: [RECEIPT],
+	},
 ];
 
 /** A nightly literature scan routine on the shipped literature bot, in the project folder. */

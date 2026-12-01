@@ -1,6 +1,7 @@
 import type {
 	BotRunRecord,
 	HandoffBrief,
+	HandoffCandidate,
 	HandoffHostReason,
 	HandoffPage,
 	HandoffQuery,
@@ -12,7 +13,13 @@ import { HANDOFF_REVIEW_LINKS_MAX } from "@drone/shared";
 import type { BotRunIndexPort } from "../bots/run-index";
 import { createLogger } from "../log";
 import { analysisResultOf } from "./analysis-result";
-import { decideCandidate, type EvaluatedCandidates, evaluateCandidates } from "./candidates";
+import {
+	type CandidateDecision,
+	type CandidateWrite,
+	decideCandidate,
+	type EvaluatedCandidates,
+	evaluateCandidates,
+} from "./candidates";
 import { type EvaluatedReport, evaluateReport, type ReportInput } from "./evidence";
 import { appendReport } from "./history";
 import type { HandoffStore } from "./store";
@@ -96,6 +103,8 @@ interface LiveHandoff {
 export class HandoffRecorder implements HandoffServicePort {
 	private readonly live = new Map<string, LiveHandoff>();
 	private readonly listeners = new Set<(record: HandoffRecord) => void>();
+	/** 正在由宿主写出的候选（`<runId>#<index>`）。 */
+	private readonly writing = new Set<string>();
 
 	constructor(
 		private readonly store: () => HandoffStore,
@@ -293,13 +302,36 @@ export class HandoffRecorder implements HandoffServicePort {
 	 * 用户对一条候选的决定（主会话的 handoff_candidates 在问过用户后调用）：签名核对不过、
 	 * 已经定过或内容与用户看到的不同都抛错；记下后宿主重签整份记录。
 	 */
-	async decideCandidate(
-		runId: string,
-		change: Parameters<typeof decideCandidate>[1],
-	): Promise<HandoffRecord> {
+	async decideCandidate(runId: string, change: CandidateDecision): Promise<HandoffRecord> {
 		const record = await this.update(runId, (current) => decideCandidate(current, change));
 		if (!record) throw new Error(`handoff-not-found: ${runId}`);
 		return record;
+	}
+
+	/**
+	 * 宿主替用户写一条采纳的候选（T678）：先按当前记录核对（签名、未定、内容与用户看到的一致），再写；
+	 * 写成了才记 adopted（带写出的路径与摘要），写失败或没写成什么都不记。同一条候选同时只写一次。
+	 */
+	async adoptCandidate(
+		runId: string,
+		change: { index: number; seen: HandoffCandidate },
+		write: () => Promise<CandidateWrite>,
+	): Promise<CandidateWrite> {
+		const key = `${runId}#${change.index}`;
+		if (this.writing.has(key))
+			throw new Error(`handoff-candidate-busy: candidate #${change.index + 1} is already being written`);
+		this.writing.add(key);
+		try {
+			const current = await this.get(runId);
+			if (!current) throw new Error(`handoff-not-found: ${runId}`);
+			decideCandidate(current, { ...change, decision: "adopted" });
+			const outcome = await write();
+			if ("written" in outcome)
+				await this.decideCandidate(runId, { ...change, decision: "adopted", written: outcome.written });
+			return outcome;
+		} finally {
+			this.writing.delete(key);
+		}
 	}
 
 	onChanged(listener: (record: HandoffRecord) => void): () => void {

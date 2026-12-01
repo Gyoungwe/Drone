@@ -1,101 +1,28 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BotRuntime } from "../src/bots/runtime";
 import { evaluateCandidates, pendingCandidates } from "../src/handoffs/candidates";
-import { makeHandoffCandidatesTool } from "../src/handoffs/candidates-tool";
-import { HANDOFFS_DIR } from "../src/handoffs/store";
-import type { SubagentDefinition } from "../src/tools/subagent/agents";
-import { testKeychain } from "./fixtures/test-keychain";
+import { candidatesHost, NOTE, RECEIPT as receipt, ZOTERO } from "./fixtures/candidates-host";
 
 // T676: candidates in a handoff report (only-add field, covered by the host signature), the main
-// session's handoff_candidates tool (lists, asks the user explicitly, records the decision, writes
-// nothing), and the refusal of a record whose candidate text was changed outside Drone.
+// session's handoff_candidates tool (lists, asks the user explicitly, records the decision), and the
+// refusal of a record whose candidate text was changed outside Drone. T678: the host writes adopted
+// notes and Zotero items itself (see handoff-host-writes.test.ts).
 
 const roots: string[] = [];
 afterEach(async () => {
 	await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-const literature: SubagentDefinition = {
-	name: "literature",
-	description: "",
-	tools: ["read"],
-	systemPrompt: "",
-	source: "builtin",
-	bot: {
-		id: "literature",
-		state: "ready",
-		issues: [],
-		approval: "builtin",
-		confirmedBefore: false,
-		main: false,
-		overridesBuiltin: false,
-	},
-};
-const brief = { goal: "g", scope: "s", acceptance: "a", verification: "v", deliverables: "d" };
-const receipt = { kind: "receipt", id: "rcpt-1", label: "reading receipt rcpt-1" };
-const NOTE = {
-	kind: "research-note",
-	title: "ATAC batch methods",
-	body: "Harmony and scVI compared.",
-	sources: [receipt],
-};
-const ZOTERO = {
-	kind: "zotero-item",
-	title: "Smith 2024",
-	body: "Smith J. 2024. doi:10.1/x",
-	sources: [receipt],
-};
-
 async function setup() {
-	const root = await mkdtemp(join(tmpdir(), "drone-candidates-"));
-	roots.push(root);
-	const agentDir = join(root, "agent");
-	const cwd = join(root, "project");
-	await mkdir(agentDir);
-	await mkdir(cwd);
-	await writeFile(join(cwd, "paper.md"), "text\n");
-	const bots = new BotRuntime({
-		agentDir: () => agentDir,
-		keyProtector: () => testKeychain(),
-		keyDir: () => root,
-	});
-	const session = { sessionId: "child-1", sessionManager: { appendCustomEntry: () => undefined } };
-	const handle = await bots.runs.start({ agent: literature, task: "read", cwd, brief }, session);
-	const runId = bots.runs.liveIdentity(session.sessionId)?.runId ?? "";
-	const recorder = bots.runs.handoffs;
-	if (!recorder || !handle) throw new Error("no recorder");
-	const asked: Array<{ title: string; message: string; meta?: unknown }> = [];
-	let answer = true;
-	let during: () => Promise<unknown> = async () => undefined;
-	const gate = {
-		confirm: async (title: string, message: string, meta?: unknown) => {
-			asked.push({ title, message, meta });
-			await during();
-			return answer;
-		},
-	};
-	const tool = makeHandoffCandidatesTool(recorder, gate);
-	const call = async (input: { run_id: string; index?: number; decision?: "adopt" | "decline" }) => {
-		const result = await tool.execute("t", input, undefined, undefined, {} as never);
-		return result.content.map((block) => ("text" in block ? block.text : "")).join("");
-	};
-	const file = join(agentDir, HANDOFFS_DIR, `${runId}.json`);
+	const host = await candidatesHost(roots);
 	return {
-		cwd,
-		recorder,
-		runId,
-		handle,
-		asked,
-		call,
-		file,
+		...host,
 		setAnswer: (value: boolean) => {
-			answer = value;
+			host.state.answer = value;
 		},
 		whileAsking: (hook: () => Promise<unknown>) => {
-			during = hook;
+			host.state.during = hook;
 		},
 	};
 }
@@ -167,12 +94,19 @@ describe("handoff_candidates", () => {
 		expect(await call({ run_id: runId })).toContain("#1 [research-note] ATAC batch methods");
 		const adopted = await call({ run_id: runId, index: 1, decision: "adopt" });
 		expect(adopted).toContain("The user adopted candidate #1");
-		expect(adopted).toContain("research_deposit_research_note");
+		expect(adopted).toContain("Drone wrote it to research-notes/atac-batch-methods.md");
 		expect(asked[0]?.meta).toEqual({ kind: "other", explicit: true });
 		const after = await recorder.get(runId);
 		expect(after?.signatureValid).toBe(true);
 		expect(after?.adoptions).toEqual([
-			{ index: 0, decision: "adopted", submittedAt: after?.report?.submittedAt, at: expect.any(Number) },
+			{
+				index: 0,
+				decision: "adopted",
+				submittedAt: after?.report?.submittedAt,
+				at: expect.any(Number),
+				path: "research-notes/atac-batch-methods.md",
+				sha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
+			},
 		]);
 		await expect(call({ run_id: runId, index: 1, decision: "adopt" })).rejects.toThrow(
 			/handoff-candidate-decided/,
@@ -218,7 +152,7 @@ describe("handoff_candidates: candidate text is untrusted", () => {
 		expect(listing).not.toMatch(/^#2 /mu);
 		expect(listing).toContain("> Status: adopted");
 		const adopted = await call({ run_id: runId, index: 1, decision: "adopt" });
-		expect(adopted).toContain("Path: research-notes/batch-correction-x.md (a new file");
+		expect(adopted).toContain("Drone wrote it to research-notes/batch-correction-x.md");
 		expect(adopted).not.toContain(".zshrc");
 	});
 

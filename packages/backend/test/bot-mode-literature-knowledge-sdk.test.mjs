@@ -13,10 +13,10 @@ import { KNOWLEDGE_CHILD_TOOLS, RESEARCH_CHILD_TOOLS } from "./fixtures/read-onl
 // child sessions get exactly the tools their definitions list (the read tools come from a stand-in for
 // the T675 read-only plugin entries) and no write tool. What they want kept comes back as candidates in
 // the signed handoff; the main session lists them, the host asks the user explicitly for each adoption
-// (even in full access), records only what the user confirms, and only then does the main session write:
-// the research note lands on disk, the Wiki change becomes a pending proposal, the Zotero item is asked
-// for and, refused, stays pending and is never sent. A candidate changed on disk is refused and nothing
-// is recorded or written.
+// (even in full access) and records only what the user confirms. T678: the host itself writes the
+// research note at its own path and sends the Zotero item's declared fields through the main session's
+// research_zotero_save (a local stand-in captures them); only the Wiki change is submitted by the main
+// session, as a pending proposal. A candidate changed on disk is refused and nothing is recorded or written.
 
 const hosts = [];
 afterEach(async () => {
@@ -32,10 +32,18 @@ const NOTE = {
 	body: "Harmony and scVI compared on three datasets; Harmony kept rare cell types.",
 	sources: [RECEIPT],
 };
+const ZOTERO_FIELDS = {
+	title: "Batch correction benchmarks",
+	doi: "10.1234/batch.2024",
+	creators: [{ last_name: "Smith", first_name: "Jane" }],
+	date: "2024",
+	tags: ["atac"],
+};
 const ZOTERO = {
 	kind: "zotero-item",
 	title: "Smith 2024",
-	body: "Smith J. 2024. doi:10.1/x",
+	body: "Benchmarks four methods; keep it for the review.",
+	zotero: ZOTERO_FIELDS,
 	sources: [RECEIPT],
 };
 const WIKI = {
@@ -88,7 +96,7 @@ function writeTools(where, zotero) {
 			parameters: params,
 			execute: async (_id, input) => {
 				zotero.push(input);
-				return ok("saved");
+				return { ...ok("saved"), details: { status: "saved", zoteroKey: "ABCD2345" } };
 			},
 		},
 	];
@@ -104,7 +112,7 @@ const toolNames = (context) => getCurrentTools(context.messages || []).map((tool
 const lastResult = (context) => text(context.messages.filter((m) => m.role === "toolResult").at(-1));
 const runIdIn = (output) => /Candidates in handoff (\S+) /u.exec(output)?.[1] ?? "";
 
-/** The main session delegates a close reading, then lists, adopts #1 (writes it) and asks to adopt #2. */
+/** The main session delegates a close reading, then lists and adopts #1 (the host writes it) and #2 (the host sends it). */
 function literatureScript(s) {
 	return [
 		call("subagent", {
@@ -139,25 +147,21 @@ function literatureScript(s) {
 		},
 		(context) => {
 			s.adopted = lastResult(context);
-			return call("write", {
-				path: "research-notes/batch-correction.md",
-				content: `# ${NOTE.title}\n\n${NOTE.body}\n`,
-			});
+			return call("handoff_candidates", { run_id: s.runId, index: 2, decision: "adopt" });
 		},
-		() => call("handoff_candidates", { run_id: s.runId, index: 2, decision: "adopt" }),
 		(context) => {
-			s.declined = lastResult(context);
+			s.sent = lastResult(context);
 			return say("main done");
 		},
 	];
 }
 
-it("literature: read-only child, candidates come back signed, the user adopts the note and declines Zotero", async () => {
+it("literature: read-only child, candidates come back signed, the host writes the note and sends the Zotero fields", async () => {
 	const [zotero, where] = [[], {}];
 	const h = await botModeHost({
 		readOnlyPlugins: true,
 		customTools: writeTools(where, zotero),
-		answer: answerByCandidate({ 1: "allow", 2: "deny" }),
+		answer: answerByCandidate({ 1: "allow", 2: "allow" }),
 	});
 	hosts.push(h);
 	where.cwd = h.cwd;
@@ -171,27 +175,33 @@ it("literature: read-only child, candidates come back signed, the user adopts th
 	expect(s.first).toContain("## Playbook: literature-close-reading");
 	expect(s.read).toContain("Receipt rcpt-1");
 
-	// Acceptance 2: candidates in the signed handoff → listed → adopted after an explicit ask → written.
+	// Candidates in the signed handoff → listed → adopted after an explicit ask (full access) → written by the host.
+	expect(h.backend.sessionPermissions.getMode(h.session.sessionId)).toBe("fullAccess");
 	expect(s.subagent).toContain("nothing has been written");
 	expect(s.listing).toContain("#1 [research-note] Batch correction in scATAC");
 	expect(s.listing).toContain("Status: pending");
-	expect(s.adopted).toContain("The user adopted candidate #1");
-	expect(s.declined).toContain("Write nothing");
+	expect(s.adopted).toContain("Drone wrote it to research-notes/batch-correction-in-scatac.md");
+	expect(s.sent).toContain("Drone sent its declared fields to Zotero (status saved, item ABCD2345)");
 	const asked = h.approvals.filter((request) => /candidate #/u.test(request.title));
 	expect(asked.map((request) => request.title)).toEqual([
 		"Adopt the literature bot's candidate #1 (research-note)?",
 		"Adopt the literature bot's candidate #2 (zotero-item)?",
 	]);
 	expect(asked[1]?.message).toContain("outside Drone, to your Zotero library");
+	// T678 acceptance 2: the local stand-in for research_zotero_save got exactly the declared fields.
+	expect(zotero).toEqual([ZOTERO_FIELDS]);
 	const record = await h.backend.bots.handoffs.get(s.runId);
 	expect(record?.signatureValid).toBe(true);
 	expect(record?.report?.candidates?.map((c) => c.kind)).toEqual(["research-note", "zotero-item"]);
-	expect(record?.adoptions?.map((a) => [a.index, a.decision])).toEqual([[0, "adopted"]]);
-	expect(s.declined).toContain("stays pending");
-	expect(await readFile(join(h.cwd, "research-notes", "batch-correction.md"), "utf8")).toContain(NOTE.body);
-	expect(zotero).toEqual([]);
+	const note = await readFile(join(h.cwd, "research-notes", "batch-correction-in-scatac.md"), "utf8");
+	expect(note).toContain(NOTE.body);
+	expect(record?.adoptions?.map((a) => [a.index, a.decision, a.path, a.zoteroKey])).toEqual([
+		[0, "adopted", "research-notes/batch-correction-in-scatac.md", undefined],
+		[1, "adopted", undefined, "ABCD2345"],
+	]);
+	expect(h.results("write")).toEqual([]);
 	console.info(
-		`[T676 literature] child tools: ${s.childTools.sort().join(", ")}\nadoptions: ${JSON.stringify(record?.adoptions)}`,
+		`[T678 literature] child tools: ${s.childTools.sort().join(", ")}\nzotero: ${JSON.stringify(zotero)}\nadoptions: ${JSON.stringify(record?.adoptions)}`,
 	);
 }, 90_000);
 

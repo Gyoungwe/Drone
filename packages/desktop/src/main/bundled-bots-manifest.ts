@@ -20,7 +20,7 @@ export const BUNDLED_BOT_DIGESTS: Readonly<Record<string, string>> = {
 		"8a2bacfb78f63751e8b22f8b37049551264976d74fa7d4defd1ea700e9c2a427",
 	"playbooks/literature-systematic-review/SKILL.md":
 		"a04f05fd3d7ad12787527a7cd3d06016bfaa93039188e67e4bf3270633d2dd84",
-	"playbooks/main-candidates/SKILL.md": "b8988938b076ad552e055cb1ec5d95aab8600616f8d37713b560bf169e4684ce",
+	"playbooks/main-candidates/SKILL.md": "a2f627c72f2baa7fbe1a3899e526e67a9428b66ad05037e636b2963293e74325",
 	"playbooks/main-catch-up/SKILL.md": "469addfe29ebe54d6b510c2e51a0d71c4d1074cdb601e4e8f1e2c1eb814eaeb9",
 	"playbooks/main-delegate/SKILL.md": "c31dbb1c852ce341d930a2564b9f5e90727b718961e2c922b2e8794a0014d752",
 	"playbooks/main-deliver/SKILL.md": "e94207f6d201ed0e186cb03afff14c63cf9d3125c47766ba9099fdd317d490d5",

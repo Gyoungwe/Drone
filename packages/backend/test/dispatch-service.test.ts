@@ -288,7 +288,13 @@ it("T676: a report with candidates waits for the user until every candidate is d
 	const receipt = { kind: "receipt" as const, label: "receipt r1", id: "r1" };
 	const candidates = [
 		{ kind: "research-note" as const, title: "Note", body: "text", sources: [receipt] },
-		{ kind: "zotero-item" as const, title: "Item", body: "Smith 2024", sources: [receipt] },
+		{
+			kind: "zotero-item" as const,
+			title: "Item",
+			body: "Smith 2024",
+			zotero: { title: "Item", doi: "10.1234/item" },
+			sources: [receipt],
+		},
 	];
 	const { service, idle, records } = await setup([{ verdict: "pass", summary: "2 found", candidates }]);
 	await service.start();
