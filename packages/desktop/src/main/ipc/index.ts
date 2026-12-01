@@ -94,7 +94,7 @@ function registerPackageMutationIpc(
 			askPolicies();
 		},
 		({ sender }) => ({
-			...packageMutationHost(manager, runtime, sender, bootLoaders),
+			...packageMutationHost(manager, runtime, sender, desktopPluginGrants(), bootLoaders),
 			onCandidatePending: () => publish({ kind: "config", reloadUi: false }),
 		}),
 	);

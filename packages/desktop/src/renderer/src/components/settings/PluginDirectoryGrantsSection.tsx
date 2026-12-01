@@ -3,16 +3,22 @@ import { useCallback, useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 
-/** Directories the host remembers for plugins, one row per plugin and category, each revocable. */
-export function PluginDirectoryGrantsSection() {
+/**
+ * Directories the host remembers for plugins, one row per plugin and category,
+ * each revocable.  Given a plugin, only that plugin's grants are shown.
+ */
+export function PluginDirectoryGrantsSection({ pluginId }: { pluginId?: string } = {}) {
 	const t = useT();
 	const [grants, setGrants] = useState<PluginDirectoryGrant[]>([]);
 	const [error, setError] = useState<string | null>(null);
 	const load = useCallback(() => {
 		void getPi()
 			.listPluginDirectoryGrants()
-			.then(setGrants, () => setGrants([]));
-	}, []);
+			.then(
+				(all) => setGrants(pluginId ? all.filter((grant) => grant.pluginId === pluginId) : all),
+				() => setGrants([]),
+			);
+	}, [pluginId]);
 	useEffect(load, [load]);
 
 	const revoke = async ({ pluginId, kind }: PluginDirectoryGrant) => {
@@ -27,7 +33,7 @@ export function PluginDirectoryGrantsSection() {
 
 	if (grants.length === 0) return null;
 	return (
-		<div>
+		<div className={pluginId ? "mt-2" : undefined}>
 			<h3 className="text-[13px] font-medium text-ink">{t("settings.uiPlugins.directoryGrantsTitle")}</h3>
 			<p className="mt-0.5 text-[11px] leading-relaxed text-ink-faint">
 				{t("settings.uiPlugins.directoryGrantsHint")}
@@ -43,9 +49,11 @@ export function PluginDirectoryGrantsSection() {
 							<div className="truncate text-[13px] font-medium text-ink">
 								{t(`settings.uiPlugins.directoryGrantKind.${grant.kind}`)}
 							</div>
-							<div className="mt-0.5 truncate text-[11px] text-ink-faint">
-								<span className="font-mono">{grant.pluginId}</span>
-							</div>
+							{!pluginId && (
+								<div className="mt-0.5 truncate text-[11px] text-ink-faint">
+									<span className="font-mono">{grant.pluginId}</span>
+								</div>
+							)}
 							{grant.paths.map((path) => (
 								<div key={path} className="mt-0.5 truncate font-mono text-[11px] text-ink-dim" title={path}>
 									{path}

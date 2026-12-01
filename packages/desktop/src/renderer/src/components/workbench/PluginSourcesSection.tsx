@@ -14,6 +14,7 @@ import { useUiPluginsStore } from "../../stores/ui-plugins";
 import { BrowseSection } from "../settings/extensions/BrowseSection";
 import { LoadedSection } from "../settings/extensions/LoadedSection";
 import { PackageLifecycleDetails } from "../settings/extensions/PackageLifecycleDetails";
+import { PluginDirectoryGrantsSection } from "../settings/PluginDirectoryGrantsSection";
 import { Switch } from "../ui/Switch";
 import { DronePackageRow, packageState } from "./DronePackageRow";
 
@@ -122,6 +123,7 @@ function ConfiguredRow({ configured }: { configured: ConfiguredPackageInfo }) {
 			<div className="min-w-0 flex-1">
 				<p className="truncate text-sm font-medium text-ink">{name}</p>
 				<PackageLifecycleDetails receipt={receipt} context="skillsConnections" />
+				<PluginDirectoryGrantsSection pluginId={name} />
 			</div>
 			<span className="shrink-0 text-xs text-ink-faint">
 				{t("skillsConnections.installed")} · {configured.scope}

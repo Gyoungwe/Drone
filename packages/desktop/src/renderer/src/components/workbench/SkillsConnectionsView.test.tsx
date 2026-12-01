@@ -78,6 +78,7 @@ function installRowBridge() {
 	const bridge = {
 		searchCatalog: vi.fn(async () => ({ packages: [], total: 0, page: 1, pageSize: 20 })),
 		listConfiguredPackages: vi.fn<PiApi["listConfiguredPackages"]>().mockResolvedValue([]),
+		listPluginDirectoryGrants: vi.fn<PiApi["listPluginDirectoryGrants"]>().mockResolvedValue([]),
 		getMcpStatus: vi
 			.fn<PiApi["getMcpStatus"]>()
 			.mockResolvedValueOnce(mcpStatus(true))

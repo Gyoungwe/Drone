@@ -116,6 +116,7 @@ describe("registerPackagesIpc", () => {
 			transition: vi.fn(),
 			probe: vi.fn(),
 			rescan: vi.fn(),
+			settle: vi.fn(async () => undefined),
 		}));
 		registerPackagesIpc({ packages: service }, undefined, undefined, createHost);
 		const first = { sender: { id: 1 } };
@@ -130,5 +131,33 @@ describe("registerPackagesIpc", () => {
 		expect(service.updatePackage.mock.calls).toEqual(
 			createHost.mock.results.map(({ value }) => [packageName, value]),
 		);
+	});
+});
+
+describe("candidate grant settlement", () => {
+	beforeEach(() => mocks.handlers.clear());
+
+	it("settles the candidate grants with the receipt before announcing the change", async () => {
+		const failed: PackageLifecycleReceipt = { ...receipt("update"), status: "failed", events: [] };
+		const service = packageServiceMock();
+		service.updatePackage.mockResolvedValueOnce(failed).mockRejectedValueOnce(new Error("disk gone"));
+		const order: string[] = [];
+		const settle = vi.fn(async (settled?: PackageLifecycleReceipt) => {
+			order.push(`settle:${settled?.status ?? "none"}`);
+		});
+		const changed = vi.fn(() => {
+			order.push("changed");
+		});
+		registerPackagesIpc({ packages: service }, undefined, changed, () => ({
+			inspect: vi.fn(),
+			transition: vi.fn(),
+			probe: vi.fn(),
+			rescan: vi.fn(),
+			settle,
+		}));
+		const update = packageHandler("updatePackage");
+		await update({ sender: { id: 1 } }, failed.packageName);
+		await expect(update({ sender: { id: 1 } }, failed.packageName)).rejects.toThrow("disk gone");
+		expect(order).toEqual(["settle:failed", "changed", "settle:none"]);
 	});
 });

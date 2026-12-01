@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import type { CatalogPackage, HostPluginPackage, PiApi, UiPluginInfo } from "@drone/shared";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
@@ -45,6 +45,8 @@ function installBridge(catalog: CatalogPackage[] = []) {
 		listConfiguredPackages: vi.fn<PiApi["listConfiguredPackages"]>().mockResolvedValue([]),
 		latestPackageVersions: vi.fn<PiApi["latestPackageVersions"]>().mockResolvedValue({}),
 		pluginPackageMetadata: vi.fn<PiApi["pluginPackageMetadata"]>().mockResolvedValue({}),
+		listPluginDirectoryGrants: vi.fn<PiApi["listPluginDirectoryGrants"]>().mockResolvedValue([]),
+		revokePluginDirectoryGrant: vi.fn<PiApi["revokePluginDirectoryGrant"]>().mockResolvedValue(undefined),
 	} satisfies Partial<PiApi>;
 	vi.stubGlobal("pi", bridge);
 	return bridge;
@@ -121,4 +123,34 @@ it("keeps a package the UI host reports as built in read-only without a version 
 	expect(within(row).getByText("Built in · Enabled")).toBeTruthy();
 	await waitFor(() => expect(bridge.pluginPackageMetadata).toHaveBeenCalled());
 	expect(bridge.latestPackageVersions).not.toHaveBeenCalled();
+});
+
+it("shows each installed plugin's own directory grants in its row and revokes one", async () => {
+	const bridge = installBridge();
+	const knowledge = "@gyoungwe/pi-knowledge";
+	const vault = {
+		pluginId: knowledge,
+		kind: "files-write" as const,
+		paths: ["/fixture/vault"],
+		grantedAt: "t",
+	};
+	const other = {
+		pluginId: "@gyoungwe/pi-research",
+		kind: "state" as const,
+		paths: ["/fixture/other"],
+		grantedAt: "t",
+	};
+	bridge.listPluginDirectoryGrants.mockResolvedValueOnce([vault, other]).mockResolvedValue([other]);
+	useCatalogStore.setState({ configuredPackages: [] });
+	useSettingsStore.setState({ hostPlugins: [host(knowledge)] });
+	render(<PluginSourcesSection />);
+	const row = (await screen.findByText("/fixture/vault")).closest("li") as HTMLElement;
+	expect(within(row).getByText(knowledge)).toBeTruthy();
+	expect(screen.queryByText("/fixture/other")).toBeNull();
+	fireEvent.click(within(row).getByText("Revoke"));
+	await waitFor(() => expect(screen.queryByText("/fixture/vault")).toBeNull());
+	expect(bridge.revokePluginDirectoryGrant).toHaveBeenCalledExactlyOnceWith({
+		pluginId: knowledge,
+		kind: "files-write",
+	});
 });
