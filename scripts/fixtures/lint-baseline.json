@@ -187,7 +187,6 @@
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/main/ui-plugins/runtime-host.test.ts": 4,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/main/ui-plugins/runtime-host.ts": 4,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/main/ui-plugins/runtime-source.test.ts": 1,
-	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/App.tsx": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/chat/activity-ticker.test.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/chat/center-orb-draw.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/chat/CenterOrb.tsx": 1,
