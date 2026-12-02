@@ -128,6 +128,11 @@ export class PermissionGate {
 		}
 	}
 
+	/** 撤销已记住的标题（「本项目总是允许」逐条撤销时同步本会话：之后同标题的调用重新询问） */
+	forget(title: string): void {
+		this.sessionAllowed.delete(title);
+	}
+
 	dispose(): void {
 		this.sessionAllowed.clear();
 		for (const { resolve, cleanup } of this.pending.values()) {

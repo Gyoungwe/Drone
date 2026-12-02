@@ -11,7 +11,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PermissionsContract, type TrustRequest } from "@drone/shared";
 import { describe, expect, it, vi } from "vitest";
+import { unattendedProjectTrusted } from "../src/dispatch/host";
 import { probePermission } from "../src/permissions";
+import { PermissionGate } from "../src/permissions/gate";
 import { readProjectTrust, resolveProjectTrust } from "../src/project/trust";
 import { addAllowedPattern } from "../src/project/workspace-store";
 import { ProjectTrustService } from "../src/services/project-trust";
@@ -225,7 +227,77 @@ describe("「本项目总是允许」逐条撤销", () => {
 		addAllowedPattern(agentDir, cwd, "bash: git push*");
 		addAllowedPattern(agentDir, cwd, "write: /out/*");
 		expect(listProjectAllowed(agentDir, cwd)).toEqual(["bash: git push*", "write: /out/*"]);
-		expect(revokeProjectAllowed(agentDir, cwd, "bash: git push*")).toEqual(["write: /out/*"]);
+		const host = {
+			registry: { list: () => [] },
+			approvals: { getGate: () => undefined },
+		} as unknown as Parameters<typeof revokeProjectAllowed>[0];
+		expect(revokeProjectAllowed(host, agentDir, cwd, "bash: git push*")).toEqual(["write: /out/*"]);
 		expect(listProjectAllowed(agentDir, cwd)).toEqual(["write: /out/*"]);
+	});
+});
+
+// ── T728 复审补的反例（撤掉对应修复即变红） ──
+
+describe("复审：撤销「本项目总是允许」在已开的会话里立即失效", () => {
+	it("答过「本项目总是」的标题，撤销后本会话同类调用重新询问", async () => {
+		const { cwd, agentDir } = sandbox(false);
+		const asked: string[] = [];
+		const gate = new PermissionGate((request) => asked.push(request.id));
+		gate.bindSession("s1");
+		const title = "bash: git push*";
+		const first = gate.confirm(title, "push");
+		gate.respond(asked[0] ?? "", "allowAlways");
+		await expect(first).resolves.toBe(true);
+		addAllowedPattern(agentDir, cwd, title);
+		// 修复前：会话内存放行表仍记着这个标题，直接放行，不再询问
+		await expect(gate.confirm(title, "push again")).resolves.toBe(true);
+		expect(asked).toHaveLength(1);
+
+		const host = {
+			registry: { list: () => [{ cwd, session: { sessionId: "s1" } }] },
+			approvals: { getGate: (id: string) => (id === "s1" ? gate : undefined) },
+		} as unknown as Parameters<typeof revokeProjectAllowed>[0];
+		expect(revokeProjectAllowed(host, agentDir, cwd, title)).toEqual([]);
+
+		void gate.confirm(title, "push after revoke");
+		expect(asked).toHaveLength(2);
+		gate.dispose();
+	});
+});
+
+describe("复审：信任改动波及子目录里的会话", () => {
+	it("在上层项目改回信任后，子目录里继承这一决定的空闲会话也按新信任态重载", async () => {
+		const { cwd, agentDir } = sandbox(true);
+		const sub = join(cwd, "sub");
+		mkdirSync(join(sub, ".pi"), { recursive: true });
+		writeFileSync(join(sub, ".pi", "settings.json"), "{}");
+		const child = fakeSession("child", false);
+		const { host, requests, projectTrust, reloadWithTrust } = trustHost(agentDir, [
+			{ cwd: sub, session: child },
+		]);
+		projectTrust.store.set(cwd, false);
+		const pending = reviewProjectTrustState(host, cwd);
+		const request = await nextRequest(requests);
+		projectTrust.respond(request.id, optionIndex(request, "trust"));
+		await pending;
+		expect(projectTrust.read(sub).trusted).toBe(true);
+		expect(reloadWithTrust).toHaveBeenCalledWith(child, true);
+	});
+});
+
+describe("复审：后台 bot 分派的信任判定同样以保存过的决定为准", () => {
+	it("没有受保护资源、但保存过「不信任」→ 不在这个项目里跑", () => {
+		const { cwd, agentDir } = sandbox(false);
+		const { projectTrust } = trustHost(agentDir);
+		const decide = (dir: string) => projectTrust.store.get(dir);
+		expect(unattendedProjectTrusted(cwd, decide)).toBe(true);
+		projectTrust.store.set(cwd, false);
+		expect(unattendedProjectTrusted(cwd, decide)).toBe(false);
+	});
+
+	it("有受保护资源且没做过决定 → 无人可问，不跑", () => {
+		const { cwd, agentDir } = sandbox(true);
+		const { projectTrust } = trustHost(agentDir);
+		expect(unattendedProjectTrusted(cwd, (dir) => projectTrust.store.get(dir))).toBe(false);
 	});
 });

@@ -47,7 +47,7 @@ export class SessionSettingsApi extends SessionApiDiagnostics {
 		return listProjectAllowed(getAgentDir(), cwd);
 	}
 	revokeProjectAllowed(cwd: string, pattern: string): string[] {
-		return revokeProjectAllowed(getAgentDir(), cwd, pattern);
+		return revokeProjectAllowed(this.host, getAgentDir(), cwd, pattern);
 	}
 	async getLoadedResources(sessionId: string): Promise<LoadedResources> {
 		return this.host.resources.getLoadedResources(sessionId);

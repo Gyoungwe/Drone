@@ -51,6 +51,15 @@ describe("项目右键菜单：信任 / 取消信任", () => {
 		expect(trustItem(menu)?.label).toBe("workbench.v2Sidebar.trustProject");
 	});
 
+	it("复审：信任现状没读到（查询失败）时不给信任项，不把「未知」显示成「取消信任」", async () => {
+		piMock.getProjectTrust.mockRejectedValueOnce(new Error("offline"));
+		await openProjectMenu(1, 2, group, t);
+		const menu = useContextMenuStore.getState().menu?.groups ?? [];
+		expect(menu.flat().some((item) => item.id === "hide")).toBe(true);
+		expect(trustItem(menu)).toBeUndefined();
+		expect(piMock.reviewProjectTrust).not.toHaveBeenCalled();
+	});
+
 	it("改回信任 / 取消信任都只走信任确认（reviewProjectTrust），菜单本身不改信任", async () => {
 		const trusted = { trusted: true, decision: true, protectedResources: true };
 		const item = trustItem(buildProjectMenu(group, t, trusted));
