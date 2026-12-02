@@ -37,7 +37,7 @@ function deferred() {
 	});
 	return { promise, resolve };
 }
-async function fixture({ confirmed = true, managed = true, blockCheck = false, facts } = {}) {
+async function fixture({ confirmed = true, managed = true, blockCheck = false, facts, trusted = true } = {}) {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-native-selected-")));
 	const pkg = join(root, "package");
 	await mkdir(pkg);
@@ -96,7 +96,7 @@ async function fixture({ confirmed = true, managed = true, blockCheck = false, f
 	}
 	if (confirmed) bootstrap.delivery.confirmSelection(managed ? [nativeEntrypoint] : []);
 	const settingsManager = SettingsManager.inMemory({});
-	settingsManager.setProjectTrusted(true);
+	settingsManager.setProjectTrusted(trusted);
 	const resourceLoader = new DefaultResourceLoader({
 		cwd: root,
 		agentDir: root,
@@ -106,7 +106,7 @@ async function fixture({ confirmed = true, managed = true, blockCheck = false, f
 		noPromptTemplates: true,
 		extensionFactories: factories,
 	});
-	await resourceLoader.reload({ resolveProjectTrust: async () => true });
+	await resourceLoader.reload({ resolveProjectTrust: async () => trusted });
 	expect(resourceLoader.getExtensions().errors).toEqual([]);
 	const modelRuntime = await ModelRuntime.create({
 		authPath: join(root, "auth.json"),
@@ -200,6 +200,21 @@ for (const managed of [true, false])
 			await f.close();
 		}
 	}, 20000);
+
+it("closes delivery in an untrusted project: history opens neutral instead of failing on the denied owner", async () => {
+	const f = await fixture({ trusted: false });
+	try {
+		await f.session.prompt("Offline untrusted project");
+		expect(f.checks()).toBe(0);
+		expect(JSON.stringify(f.session.sessionManager.getBranch())).not.toContain("RAW_UNCHECKED");
+		// 未信任项目里插件调用一律被拒：读历史不能因此打不开会话，按关闭交付给中性投影
+		const history = await f.bootstrap.delivery.snapshot(f.session.messages, []);
+		expect(JSON.stringify(history)).not.toContain("RAW_UNCHECKED");
+		expect(history.map((message) => message.role)).toEqual(f.session.messages.map((message) => message.role));
+	} finally {
+		await f.close();
+	}
+}, 20000);
 
 it("preserves ordinary SDK delivery only after a complete host selection confirmation", async () => {
 	const f = await fixture({ managed: false });

@@ -78,7 +78,7 @@ export const enMessage: typeof zhMessage = {
 		withheld: {
 			title: "This reply was withheld",
 			delivery:
-				"The host could not confirm where a plugin used in this turn came from, so the reply text was held back (tool steps are still recorded). A common cause is the same plugin installed twice; check plugin installs in Skills & connections, then ask again.",
+				"The host could not verify this reply, so the text was held back (tool steps are still recorded). Common causes: the project is not trusted yet (plugins do not run in untrusted projects), or the same plugin is installed twice. Trust the project, or check plugin installs in Skills & connections, then ask again.",
 			knowledge:
 				"The knowledge check on this reply failed or did not finish, so the text was held back. Ask again; if it keeps happening, check the knowledge plugin.",
 		},
