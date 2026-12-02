@@ -67,13 +67,16 @@ const COLLAPSE_KEY = "drone.sidebar.collapsed";
  * 旧的设置和帮助入口收进头像菜单，但仍使用现有 SettingsStore 兼容跳转。
  * counts=false（V2）：不显示任何数字（入口角标、主机数、项目会话数、相对时间）。
  * sessions：项目与会话区插槽（V2 注入自己的积木；旧界面不传）。
+ * mergeMemory（V2）：知识库与记忆合成一个入口「知识与记忆」，进整页视图而不是知识库弹层；不再单列「记忆」。
  */
 export function WorkbenchNav({
 	counts = true,
 	sessions,
 	account,
+	mergeMemory = false,
 }: {
 	counts?: boolean;
+	mergeMemory?: boolean;
 	/** 项目与会话区：外壳可替换（V2 传自己的积木）；不传用旧界面的 SidebarSessions */
 	sessions?: ReactNode;
 	/** 底部账户区：外壳可替换（V2 传自己的积木）；不传用旧界面的设置 / 帮助 / 关于菜单；传 null = 不要账户区 */
@@ -117,16 +120,22 @@ export function WorkbenchNav({
 	const pluginViews = usePluginEntries(UI_REGIONS.RailView);
 
 	// 角标数字进可读名：「Bot，有 2 件事等你定」
+	const navLabel = (label: PrimaryNavKey) =>
+		t(`workbench.nav.${mergeMemory && label === "knowledge" ? "knowledgeMemory" : label}`);
 	const navName = (label: PrimaryNavKey) =>
 		counts && label === "bots" && botCount > 0
 			? t("bots.nav.labelWithCount", { count: botCount })
-			: t(`workbench.nav.${label}`);
+			: navLabel(label);
 	const selectPrimary = (key: PrimaryNavKey) => {
 		if (key === "newTask") {
 			closeKnowledge();
 			setView("chat");
 			createDraftSession(cwd ?? undefined);
 			return;
+		}
+		if (key === "knowledge" && mergeMemory) {
+			closeKnowledge();
+			return setView("knowledge");
 		}
 		if (key === "knowledge") {
 			useUiStore.getState().setKnowledgeTab("home");
@@ -176,7 +185,9 @@ export function WorkbenchNav({
 			</button>
 			<nav className="workbench-nav-list" aria-label={t("workbench.nav.title")}>
 				{PRIMARY_ITEMS.map(({ key, icon: Icon, label }) => {
-					const active = isPrimaryNavActive(key, { view, settingsOpen, settingsCategory });
+					const active =
+						isPrimaryNavActive(key, { view, settingsOpen, settingsCategory }) ||
+						(mergeMemory && key === "knowledge" && view === "memory");
 					return (
 						<button
 							key={key}
@@ -188,7 +199,7 @@ export function WorkbenchNav({
 							aria-label={navName(label)}
 						>
 							<Icon size={17} />
-							<span>{t(`workbench.nav.${label}`)}</span>
+							<span>{navLabel(label)}</span>
 							{badges[key] > 0 && (
 								<span className="workbench-nav-badge" aria-hidden="true">
 									{badges[key]}
@@ -202,7 +213,7 @@ export function WorkbenchNav({
 						</button>
 					);
 				})}
-				<BotModeNavItems />
+				<BotModeNavItems memory={!mergeMemory} />
 				{pluginViews.map((entry) => (
 					<button
 						key={entry.id}

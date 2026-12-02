@@ -48,13 +48,22 @@ vi.mock("./blocks/ConversationBlock", () => ({
 vi.mock("./blocks/DialogLayer", () => ({ DialogLayer: () => null }));
 vi.mock("./blocks/ToastStack", () => ({ ToastStack: () => null }));
 vi.mock("../components/workbench/WorkbenchNav", () => ({
-	WorkbenchNav: (props: { counts?: boolean }) => (
-		<aside data-testid="workbench-nav" data-counts={String(props.counts)} />
+	WorkbenchNav: (props: { counts?: boolean; mergeMemory?: boolean }) => (
+		<aside
+			data-testid="workbench-nav"
+			data-counts={String(props.counts)}
+			data-merge-memory={String(props.mergeMemory)}
+		/>
 	),
 }));
 
 vi.mock("./bots/BotSettingsView", () => ({ BotSettingsView: () => <div data-testid="v2-bot-settings" /> }));
 vi.mock("./skills/SkillsView", () => ({ SkillsView: () => <div data-testid="v2-skills" /> }));
+vi.mock("./knowledge/KnowledgeMemoryView", () => ({
+	KnowledgeMemoryView: (props: { initialLayer?: string }) => (
+		<div data-testid="v2-knowledge" data-layer={props.initialLayer} />
+	),
+}));
 
 import { AppV2 } from "./AppV2";
 
@@ -99,7 +108,7 @@ describe("AppV2 sidebar", () => {
 	it("shows a not-built page naming the destination for sidebar entries V2 has not built", () => {
 		useI18nStore.setState({ language: "zh" });
 		useSessionsStore.setState({ activeSessionId: "s-4" });
-		useUiStore.setState({ view: "memory" });
+		useUiStore.setState({ view: "projects" });
 		render(<AppV2 />);
 
 		expect(screen.queryByTestId("v2-home")).toBeNull();
@@ -124,6 +133,24 @@ describe("AppV2 skills", () => {
 		useUiStore.setState({ view: "skills" });
 		render(<AppV2 />);
 		expect(screen.getByTestId("v2-skills")).toBeTruthy();
+		expect(screen.queryByTestId("v2-not-built")).toBeNull();
+	});
+});
+
+describe("AppV2 knowledge and memory", () => {
+	it("merges knowledge and memory into one sidebar entry and one page", () => {
+		useSessionsStore.setState({ activeSessionId: "s-7" });
+		useUiStore.setState({ view: "knowledge" });
+		render(<AppV2 />);
+		expect(screen.getByTestId("workbench-nav").dataset.mergeMemory).toBe("true");
+		expect(screen.getByTestId("v2-knowledge").dataset.layer).toBe("knowledge");
+	});
+
+	it("the old memory destination opens the same page on its memory layer", () => {
+		useSessionsStore.setState({ activeSessionId: "s-8" });
+		useUiStore.setState({ view: "memory" });
+		render(<AppV2 />);
+		expect(screen.getByTestId("v2-knowledge").dataset.layer).toBe("memory");
 		expect(screen.queryByTestId("v2-not-built")).toBeNull();
 	});
 });

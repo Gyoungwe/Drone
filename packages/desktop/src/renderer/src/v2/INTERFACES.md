@@ -35,7 +35,7 @@
 
 ## 侧栏 · 项目（`blocks/SidebarProjects`）
 
-- 挂载：`<WorkbenchNav counts={false} sessions={<SidebarProjects />} />`（`sessions` 插槽，不传用旧列表）。
+- 挂载：`<WorkbenchNav counts={false} mergeMemory sessions={<SidebarProjects />} />`（`sessions` 插槽，不传用旧列表；`mergeMemory` 见「知识与记忆」）。
 - 数据：`useSidebarSessionsData()`（与旧侧栏共用）→ `arrangeProjectGroups(groups, prefs, locale)`（日常置顶 / 移除过滤 / 显示名 / 排序）。
 - 偏好：`useSidebarPrefs`（`sidebar-prefs.ts`，localStorage `drone.v2.sidebar`，逐字段校验）
   `{ sort: "recent" | "name" | "count", aliases, hidden }`；动作 `setSort / setAlias / hide`。
@@ -179,3 +179,12 @@
 - 编辑器（`schedule/ScheduleEditor.tsx` + `ScheduleFields.tsx`，弹窗卡片模板）：执行 bot 胶囊单选、名称、频率分段（每天 / 每周几 / 每隔几小时 / **每月几号**）+ 时刻与对应细项、项目 + 错过补做、要做的事；
   工具不单独配，注明「用该 bot 当前的工具与能力」（负责人定：按日程配工具先不做）。按月 = 后端 `frequency: "monthly", monthDay: 1–31`（croner `m h d * *`，没有那天的月份跳过）。
 - 模板：弹窗卡片 `EditorialModal`、确认弹窗 `askConfirm`、提示条 `pushToast`、设置排版原语 `Segmented / StreamBar`、开关 `Switch`；样式 `schedule/schedule.css`（`v2-sch-*`，月历细线网格用 1px gap 露底色），文案 `schedule.v2.*`。
+
+## 知识与记忆（`knowledge/KnowledgeMemoryView`，静态原型）
+
+- 侧栏：`<WorkbenchNav mergeMemory />`（V2 专用）把「知识库」「记忆」合成一个入口「知识与记忆」（`workbench.nav.knowledgeMemory`），进整页而不开知识库弹层；`BotModeNavItems memory={false}` 不再单列记忆。
+- 挂载：`resolveV2Route("knowledge") → { kind: "knowledge", layer: "knowledge" }`；旧入口 `"memory"` → 同一页的记忆层。`<KnowledgeMemoryView initialLayer?: "knowledge" | "wiki" | "memory" />`。
+- 负责人原型 KnowledgeWikiMemoryView：三层切换（知识库原料仓 + 阅读器 PDF / H5AD / CSV / MD，`[[词条]]` 高亮 ↔ Wiki 弹簧图谱 / 词条索引 ↔ 记忆），右侧检视栏（定义、双向链接、出处、关联记忆、固化）。
+- 状态：`useKnView` → `{ data, nav, patch, derived, physics, cam, panning, actions }`；数据变更是 `kn-mutations.ts` 纯函数；图谱物理在 ref 里（`use-graph-physics`），逐帧循环只在图谱挂载时跑（`use-spring-loop`），`prefers-reduced-motion` 时停漂移与脉冲。
+- 现在只有示例数据（`sample-docs.ts` / `sample-graph.ts`），不接后端。接线时：知识库与 Wiki 归 pi-knowledge 插件（宿主不镜像其 schema），记忆层走宿主 `host-api/memory.ts`。
+- 用到的模板：提示条 `pushToast`、流光细线 `StreamBar`、按钮 `v2-cap-btn`。文案：`memoryPage.v2.*`（`i18n/sections/knowledge-v2.*.ts`）。

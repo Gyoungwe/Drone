@@ -1,0 +1,235 @@
+/* 知识与记忆：阅读器分页细线、AnnData 摘要格、记忆层与右侧关联溯源栏。 */
+
+.v2-kn-rule {
+	display: flex;
+	align-items: center;
+	gap: var(--space-3);
+	font: 10.5px / 16px var(--v2-font-mono, var(--font-mono));
+	letter-spacing: 0.04em;
+	color: var(--color-ink-faint);
+}
+
+.v2-kn-rule-line {
+	flex: 1;
+	height: 1px;
+	background: var(--color-border);
+}
+
+.v2-kn-link {
+	border: 0;
+	padding: 0;
+	background: none;
+	color: var(--color-accent);
+	font: inherit;
+	font-weight: 500;
+	cursor: pointer;
+}
+
+.v2-kn-link:hover {
+	text-decoration: underline;
+}
+
+.v2-kn-stats {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: var(--space-3);
+}
+
+@media (min-width: 640px) {
+	.v2-kn-stats {
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+	}
+}
+
+.v2-kn-stat {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-canvas);
+}
+
+.v2-kn-stat-label {
+	font-size: 10.5px;
+	line-height: 16px;
+	color: var(--color-ink-dim);
+}
+
+.v2-kn-stat-value {
+	font: 600 12px / 18px var(--v2-font-mono, var(--font-mono));
+	color: var(--color-ink);
+}
+
+.v2-kn-stat-value[data-tone="ok"] {
+	color: var(--color-ok);
+}
+
+.v2-kn-stat-value[data-tone="soft"] {
+	font-size: 11.5px;
+	font-weight: 400;
+	color: var(--color-ink-2);
+}
+
+/* ── 记忆层 ─────────────────────────────────── */
+
+.v2-kn-memory {
+	padding: var(--space-4) 0;
+}
+
+.v2-kn-memory-text {
+	font-size: 13.5px;
+	line-height: 21px;
+	font-weight: 500;
+}
+
+.v2-kn-memory-meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+	margin-top: var(--space-2);
+	font-size: 11px;
+	color: var(--color-ink-dim);
+}
+
+.v2-kn-memory-meta .v2-kn-ok-tag {
+	font-family: inherit;
+}
+
+/* ── 右侧关联溯源栏 ─────────────────────────── */
+
+.v2-kn-aside {
+	display: flex;
+	flex-direction: column;
+	flex-shrink: 0;
+	width: 100%;
+	height: 320px;
+	overflow: hidden;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-xl);
+	background: var(--color-surface);
+}
+
+@media (min-width: 1024px) {
+	.v2-kn-aside {
+		width: 348px;
+		height: auto;
+	}
+}
+
+.v2-kn-aside-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	height: 44px;
+	flex-shrink: 0;
+	padding: 0 var(--space-4);
+	border-bottom: 1px solid var(--color-border);
+}
+
+.v2-kn-aside-title {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-width: 0;
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.v2-kn-aside-title > span:last-child {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.v2-kn-aside-sync {
+	flex-shrink: 0;
+	font: 10.5px / 1 var(--v2-font-mono, var(--font-mono));
+	color: var(--color-ink-faint);
+}
+
+.v2-kn-aside-body {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-4);
+	overflow-y: auto;
+	padding: var(--space-4) var(--space-4) var(--space-5);
+}
+
+.v2-kn-insp-group {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	padding-bottom: var(--space-4);
+	border-bottom: 1px solid var(--color-border);
+}
+
+.v2-kn-insp-group.is-last {
+	padding-bottom: 0;
+	border-bottom: 0;
+}
+
+.v2-kn-insp-group > .v2-cap-btn {
+	margin-top: var(--space-1);
+}
+
+.v2-kn-insp-meta {
+	font-size: 12px;
+	color: var(--color-ink-2);
+}
+
+.v2-kn-excerpt {
+	padding: var(--space-2) var(--space-3);
+	border-left: 2px solid var(--color-border-strong);
+	border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+	background: var(--color-canvas);
+	font-size: 12px;
+	line-height: 18px;
+	color: var(--color-ink-2);
+}
+
+.v2-kn-reading {
+	font: 11px / 16px var(--v2-font-mono, var(--font-mono));
+	color: var(--color-ok);
+}
+
+.v2-kn-definition {
+	font-size: 12.5px;
+	line-height: 19px;
+}
+
+.v2-kn-source {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: var(--space-2) var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-canvas);
+	color: var(--color-ink);
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+	transition:
+		border-color 0.15s var(--ease-editorial),
+		background-color 0.15s var(--ease-editorial);
+}
+
+.v2-kn-source:hover {
+	border-color: var(--color-border-strong);
+	background: var(--color-hover);
+}
+
+.v2-kn-source-title {
+	font-size: 12px;
+	font-weight: 500;
+}
+
+.v2-kn-source-meta {
+	font: 10.5px / 16px var(--v2-font-mono, var(--font-mono));
+	color: var(--color-ink-dim);
+}

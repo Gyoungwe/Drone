@@ -7,6 +7,7 @@ export const zhWorkbench = {
 		projects: "项目",
 		research: "材料",
 		knowledge: "知识库",
+		knowledgeMemory: "知识与记忆",
 		skills: "技能与连接",
 		hosts: "主机",
 		projectsAll: "全部",

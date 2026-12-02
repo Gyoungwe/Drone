@@ -1,0 +1,223 @@
+/* 知识与记忆：Wiki 网络层（图例、词条目录、点阵画布、浮动工具、SVG 节点与边）与逐帧装饰动画。
+   SVG 线色 / 填色一律取语义 Token；连续动画（光晕呼吸、轨道慢转、流光）在减弱动效下停下。 */
+
+.v2-kn-wiki {
+	display: flex;
+	flex-direction: column;
+	margin-top: var(--space-4);
+	overflow: hidden;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-lg);
+	background: var(--color-canvas);
+}
+
+.v2-kn-wiki-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: var(--space-3);
+	padding: var(--space-2) var(--space-4);
+	border-bottom: 1px solid var(--color-border);
+	background: var(--color-surface);
+}
+
+.v2-kn-legend {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-3);
+	font-size: 11px;
+	color: var(--color-ink-dim);
+}
+
+.v2-kn-legend > span {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.v2-kn-legend-dot {
+	flex-shrink: 0;
+	width: 6px;
+	height: 6px;
+	border-radius: 999px;
+	background: var(--color-accent);
+}
+
+.v2-kn-legend-dot[data-dot="ok"] {
+	background: var(--color-ok);
+}
+
+.v2-kn-legend-dot[data-dot="warn"] {
+	background: var(--color-warn);
+}
+
+.v2-kn-legend-dot[data-dot="hub"] {
+	width: 10px;
+	height: 10px;
+	border: 1.5px solid var(--color-ink);
+	background: var(--color-ok);
+	box-shadow: inset 0 0 0 2px var(--color-surface);
+}
+
+/* ── 词条目录 ───────────────────────────────── */
+
+.v2-kn-index {
+	padding: var(--space-2) var(--space-4);
+	background: var(--color-surface);
+}
+
+.v2-kn-index-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	padding: var(--space-3) 0;
+}
+
+.v2-kn-index-row + .v2-kn-index-row {
+	border-top: 1px solid var(--color-border);
+}
+
+.v2-kn-index-text {
+	flex: 1;
+	min-width: 0;
+}
+
+.v2-kn-index-text p {
+	margin-top: var(--space-1);
+	font-size: 12px;
+	color: var(--color-ink-dim);
+}
+
+.v2-kn-index-slug {
+	font-weight: 600;
+}
+
+/* ── 点阵画布与浮动工具 ─────────────────────── */
+
+.v2-kn-graph {
+	position: relative;
+	width: 100%;
+	height: 430px;
+	overflow: hidden;
+	background-color: var(--color-canvas);
+	background-image: radial-gradient(var(--color-border-strong) 0.9px, transparent 0.9px);
+	user-select: none;
+	touch-action: none;
+	cursor: grab;
+}
+
+.v2-kn-graph[data-cursor="grabbing"] {
+	cursor: grabbing;
+}
+
+.v2-kn-graph[data-cursor="link"] {
+	cursor: crosshair;
+}
+
+.v2-kn-svg {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+
+.v2-kn-hud {
+	position: absolute;
+	top: var(--space-3);
+	left: var(--space-3);
+	z-index: 1;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.v2-kn-hud-btn {
+	display: inline-flex;
+	align-items: center;
+	height: 26px;
+	padding: 0 var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: 999px;
+	background: var(--color-surface);
+	color: var(--color-ink-2);
+	font: inherit;
+	font-size: 11.5px;
+	font-weight: 500;
+	cursor: pointer;
+	transition:
+		border-color 0.15s var(--ease-editorial),
+		background-color 0.15s var(--ease-editorial);
+}
+
+.v2-kn-hud-btn:hover {
+	border-color: var(--color-border-strong);
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+
+.v2-kn-hud-btn[data-on],
+.v2-kn-hud-btn[data-on]:hover {
+	border-color: var(--color-ink);
+	background: var(--color-ink);
+	color: var(--color-on-ink);
+}
+
+.v2-kn-graph-hint {
+	position: absolute;
+	bottom: var(--space-3);
+	left: var(--space-3);
+	z-index: 1;
+	padding: var(--space-1) var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: 999px;
+	background: color-mix(in oklab, var(--color-surface) 90%, transparent);
+	font-size: 11px;
+	color: var(--color-ink-dim);
+	pointer-events: none;
+}
+
+.v2-kn-zoom {
+	position: absolute;
+	right: var(--space-3);
+	bottom: var(--space-3);
+	z-index: 1;
+	display: flex;
+	align-items: center;
+	gap: var(--space-1);
+	padding: 2px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-lg);
+	background: var(--color-surface);
+}
+
+.v2-kn-zoom > button {
+	height: 26px;
+	padding: 0 var(--space-2);
+	border: 0;
+	border-radius: 7px;
+	background: none;
+	color: var(--color-ink-2);
+	font: 12px / 1 var(--v2-font-mono, var(--font-mono));
+	cursor: pointer;
+}
+
+.v2-kn-zoom > button.is-text {
+	font: 500 11.5px / 1 var(--v2-font-ui, inherit);
+}
+
+.v2-kn-zoom > button:hover {
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+
+.v2-kn-zoom-value {
+	min-width: 38px;
+	text-align: center;
+	font: 11px / 1 var(--v2-font-mono, var(--font-mono));
+	font-variant-numeric: tabular-nums;
+	color: var(--color-ink-dim);
+}

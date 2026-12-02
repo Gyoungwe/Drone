@@ -1,3 +1,4 @@
+import { enKnowledgeV2 } from "./knowledge-v2.en";
 import type { zhMemoryPage } from "./memory-page.zh";
 
 export const enMemoryPage: typeof zhMemoryPage = {
@@ -104,4 +105,5 @@ export const enMemoryPage: typeof zhMemoryPage = {
 		turnedOff: "Memory is turned off for this project; you can turn it on in Settings.",
 		unknown: "That did not work. Refresh and try again.",
 	},
+	v2: enKnowledgeV2,
 };

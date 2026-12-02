@@ -1,3 +1,4 @@
+import { zhKnowledgeV2 } from "./knowledge-v2.zh";
 /** 记忆页：两层记忆的每一条是谁记的、事实还是判断，改、删、撤销与清空。 */
 export const zhMemoryPage = {
 	nav: "记忆",
@@ -102,4 +103,5 @@ export const zhMemoryPage = {
 		turnedOff: "本项目的记忆已经关掉了，可以在设置里打开。",
 		unknown: "没成功，请刷新后再试一次。",
 	},
+	v2: zhKnowledgeV2,
 };

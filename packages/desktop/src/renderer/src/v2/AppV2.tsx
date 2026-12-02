@@ -18,6 +18,7 @@ import { SettingsButton } from "./blocks/SettingsButton";
 import { SidebarProjects } from "./blocks/SidebarProjects";
 import { ToastStack } from "./blocks/ToastStack";
 import { BotSettingsView } from "./bots/BotSettingsView";
+import { KnowledgeMemoryView } from "./knowledge/KnowledgeMemoryView";
 import { SchedulePage } from "./schedule/SchedulePage";
 import { SettingsSheet } from "./settings/SettingsSheet";
 import { useApplyV2Prefs } from "./settings/v2-prefs";
@@ -43,6 +44,7 @@ function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
 	if (route.kind === "bots") return <BotSettingsView />;
 	if (route.kind === "skills") return <SkillsView />;
 	if (route.kind === "schedule") return <SchedulePage />;
+	if (route.kind === "knowledge") return <KnowledgeMemoryView key={route.layer} initialLayer={route.layer} />;
 	const name = route.kind === "notBuilt" ? t(route.labelKey) : (pluginTitle ?? t("workbench.nav.extensions"));
 	return <NotBuiltBlock name={name} />;
 }
@@ -67,7 +69,12 @@ export function AppV2() {
 		<div className="v2-canvas" data-testid="app-v2">
 			<div className="v2-drag-bar" />
 			<div className="v2-frame">
-				<WorkbenchNav counts={false} sessions={<SidebarProjects />} account={<SettingsButton />} />
+				<WorkbenchNav
+					counts={false}
+					mergeMemory
+					sessions={<SidebarProjects />}
+					account={<SettingsButton />}
+				/>
 				<main className="v2-stage">
 					<V2Main activeSessionId={activeSessionId} />
 					<ConfirmLayer sessionId={activeSessionId} />

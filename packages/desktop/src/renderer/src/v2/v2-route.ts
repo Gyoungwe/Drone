@@ -8,6 +8,7 @@ export type V2Route =
 	| { kind: "bots" }
 	| { kind: "skills" }
 	| { kind: "schedule" }
+	| { kind: "knowledge"; layer: "knowledge" | "memory" }
 	| { kind: "notBuilt"; labelKey: MessageKey }
 	| { kind: "notBuiltPlugin" };
 
@@ -32,5 +33,8 @@ export function resolveV2Route(view: AppView, showEmpty: boolean): V2Route {
 	if (view === "bots") return { kind: "bots" };
 	if (view === "skills") return { kind: "skills" };
 	if (view === "schedule") return { kind: "schedule" };
+	// 知识库与记忆合成一页（三层：知识库 / Wiki / 记忆）；旧「记忆」入口进同一页的记忆层
+	if (view === "knowledge") return { kind: "knowledge", layer: "knowledge" };
+	if (view === "memory") return { kind: "knowledge", layer: "memory" };
 	return { kind: "notBuilt", labelKey: VIEW_LABELS[view as keyof typeof VIEW_LABELS] };
 }
