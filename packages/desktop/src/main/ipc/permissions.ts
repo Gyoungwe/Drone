@@ -36,6 +36,11 @@ export function registerPermissionSettingsIpc(backendOrServices: SessionServiceP
 		channelWatchGetConfig: () => backend.getChannelWatchConfig(),
 		channelWatchSetEnabled: (enabled) => backend.setChannelWatchEnabled(enabled),
 		respondTrust: (requestId, answer) => backend.respondTrust(requestId, answer),
+		// 信任只读查询与补救：改信任只能经 trustReview 弹出的信任窗，由用户作答
+		trustGet: async (cwd) => backend.getProjectTrust(cwd),
+		trustReview: (cwd) => backend.reviewProjectTrust(cwd),
+		allowedList: async (cwd) => backend.listProjectAllowed(cwd),
+		allowedRevoke: async (cwd, pattern) => backend.revokeProjectAllowed(cwd, pattern),
 		openLocation: async () => {
 			const { path } = permissions.getSettings();
 			if (existsSync(path)) {

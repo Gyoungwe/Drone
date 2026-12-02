@@ -3,6 +3,7 @@ import { newPromptIds, receiptMatches } from "@drone/shared";
 import { useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
+import { confirmTrustBeforeSend, sendTargetCwd } from "../../stores/project-trust";
 import { isDraftSessionId, useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
 import { useSubagentsStore } from "../../stores/subagents";
@@ -172,6 +173,37 @@ export function useComposerSend(options: UseComposerSendOptions) {
 		}
 	};
 
+	/**
+	 * 发送目标会话：斜杠命令先按内置命令处理（已处理返回 null），未匹配的落回正常发送；
+	 * 无会话或 draft 时用其 cwd 真正创建。真正发给模型前先过信任引导：未信任的项目弹信任确认，拒绝就不发。
+	 */
+	const resolveSendTarget = async (content: string, hasImages: boolean): Promise<string | null> => {
+		const current = options.activeSessionId;
+		const trustCwd = sendTargetCwd(current);
+		if (!content.startsWith("/") || hasImages) {
+			if (!(await confirmTrustBeforeSend(trustCwd))) return null;
+			return !current || isDraftSessionId(current) ? ensureSession() : current;
+		}
+		const sessionId = await ensureSession();
+		if (!sessionId) {
+			showFeedback(t("slash.feedback.noSession"), "warn");
+			return null;
+		}
+		options.setText("");
+		options.setSlashCommand(null);
+		options.setQuotes([]);
+		try {
+			if (await runSlashCommand(content, sessionId)) {
+				setError(null);
+				return null;
+			}
+		} catch (err) {
+			setError(err instanceof Error ? err.message : String(err));
+			return null;
+		}
+		return (await confirmTrustBeforeSend(trustCwd)) ? sessionId : null;
+	};
+
 	const handleSend = async () => {
 		const { text, images, attachments, quotes, slashCommand, followUpQueue, compacting, subagent } = options;
 		if (subagent) {
@@ -203,32 +235,8 @@ export function useComposerSend(options: UseComposerSendOptions) {
 			return;
 		}
 
-		let sessionId = options.activeSessionId;
-		if (content.startsWith("/") && images.length === 0) {
-			sessionId = await ensureSession();
-			if (!sessionId) {
-				showFeedback(t("slash.feedback.noSession"), "warn");
-				return;
-			}
-			options.setText("");
-			options.setSlashCommand(null);
-			options.setQuotes([]);
-			try {
-				const handled = await runSlashCommand(content, sessionId);
-				if (handled) {
-					setError(null);
-					return;
-				}
-			} catch (err) {
-				setError(err instanceof Error ? err.message : String(err));
-				return;
-			}
-			// 未匹配的内置命令：落回正常发送（SDK 原生处理模板/技能/扩展命令）
-		} else if (!sessionId || isDraftSessionId(sessionId)) {
-			// 无会话或 draft tab：用其 cwd 真正创建（draft 原地转正）
-			sessionId = await ensureSession();
-			if (!sessionId) return;
-		}
+		const sessionId = await resolveSendTarget(content, images.length > 0);
+		if (!sessionId) return;
 
 		options.setText("");
 		options.setSlashCommand(null);

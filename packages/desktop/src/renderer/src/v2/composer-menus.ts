@@ -42,7 +42,20 @@ export function buildPermissionMenu(
 	mode: PermissionMode,
 	onPick: (mode: PermissionMode) => void,
 	t: T,
+	allowed?: { count: number; onOpen: () => void },
 ): ContextMenuGroups {
+	const remembered: ContextMenuGroups =
+		allowed && allowed.count > 0
+			? [
+					[
+						{
+							id: "permission:allowed",
+							label: t("workbench.v2Composer.allowedCount", { count: allowed.count }),
+							onSelect: allowed.onOpen,
+						},
+					],
+				]
+			: [];
 	return [
 		[
 			{
@@ -61,5 +74,21 @@ export function buildPermissionMenu(
 				onSelect: () => onPick("fullAccess"),
 			},
 		],
+		...remembered,
+	];
+}
+
+/** 「本项目已总是允许」的展开层：每条一行，点一下撤销那一条（只收紧，不需要再确认） */
+export function buildAllowedMenu(
+	patterns: readonly string[],
+	onRevoke: (pattern: string) => void,
+	t: T,
+): ContextMenuGroups {
+	return [
+		patterns.map((pattern) => ({
+			id: `allowed:${pattern}`,
+			label: t("workbench.v2Composer.allowedRevoke", { pattern }),
+			onSelect: () => onRevoke(pattern),
+		})),
 	];
 }

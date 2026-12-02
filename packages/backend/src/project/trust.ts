@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import type { TrustOption, TrustRequest } from "@drone/shared";
+import type { ProjectTrustState, TrustOption, TrustRequest } from "@drone/shared";
 import {
 	type DefaultProjectTrust,
 	hasTrustRequiringProjectResources,
@@ -45,29 +45,51 @@ export interface ResolveTrustOptions {
 	askUser?: (cwd: string, options: TrustOptionInternal[]) => Promise<number | undefined>;
 }
 
+/** 只读的信任现状（与 host-api 的 ProjectTrustState 同形） */
+export type ProjectTrustReading = ProjectTrustState;
+
 /**
- * 项目信任决策链，对齐 pi 的 resolveProjectTrusted（SDK 未导出，core/project-trust.js:17-58）。
+ * 不询问地读出信任现状，判定顺序对齐 Pi 1.6 起的 resolveProjectTrusted（1.7 仍未从入口导出，
+ * core/project-trust.js）：没有受保护资源时也以保存过的决定为准（保存过「不信任」就不信任），
+ * 没决定才默认信任；有受保护资源时按保存的决定 → defaultProjectTrust，「ask」未决视为不信任。
+ */
+export function readProjectTrust(
+	options: Pick<ResolveTrustOptions, "cwd" | "trustStore" | "defaultProjectTrust">,
+): ProjectTrustReading {
+	const { cwd, trustStore, defaultProjectTrust } = options;
+	const decision = trustStore.get(cwd);
+	const protectedResources = hasTrustRequiringProjectResources(cwd);
+	const fallback = protectedResources ? defaultProjectTrust === "always" : true;
+	return { trusted: decision ?? fallback, decision, protectedResources };
+}
+
+/**
+ * 项目信任决策链，对齐 pi 的 resolveProjectTrusted（SDK 未导出，core/project-trust.js）。
  * 差异：CLI 支持 --approve 覆盖与扩展 project_trust 事件投票，桌面端无此两者。
  */
 export async function resolveProjectTrust(options: ResolveTrustOptions): Promise<boolean> {
-	const { cwd, trustStore, defaultProjectTrust, askUser } = options;
-	if (!hasTrustRequiringProjectResources(cwd)) return true;
-	const decision = trustStore.get(cwd);
-	if (decision !== null) return decision;
-	switch (defaultProjectTrust) {
-		case "always":
-			return true;
-		case "never":
-			return false;
-	}
+	const { cwd, askUser } = options;
+	const reading = readProjectTrust(options);
+	if (reading.decision !== null || !reading.protectedResources) return reading.trusted;
+	if (options.defaultProjectTrust !== "ask") return reading.trusted;
 	if (!askUser) return false;
+	return (await askTrustAndSave(cwd, options.trustStore, askUser)) ?? false;
+}
+
+/**
+ * 弹信任确认并落盘用户的选择；关闭 / 无效应答返回 undefined 且不写盘。
+ * 这是唯一会改 trust.json 的路径：改信任一律经用户在信任窗里作答。
+ */
+export async function askTrustAndSave(
+	cwd: string,
+	trustStore: ProjectTrustStore,
+	askUser: NonNullable<ResolveTrustOptions["askUser"]>,
+): Promise<boolean | undefined> {
 	const trustOptions = buildTrustOptions(cwd);
 	const selected = await askUser(cwd, trustOptions);
 	const option = selected === undefined ? undefined : trustOptions[selected];
-	if (!option) return false;
-	if (option.updates.length > 0) {
-		trustStore.setMany(option.updates);
-	}
+	if (!option) return undefined;
+	trustStore.setMany(option.updates);
 	return option.trusted;
 }
 

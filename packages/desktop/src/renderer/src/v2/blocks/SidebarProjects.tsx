@@ -12,7 +12,7 @@ import { useProjectsStore } from "../../stores/projects";
 import { useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
 import { useUiStore } from "../../stores/ui";
-import { buildMoveMenu, buildProjectMenu, buildSortMenu, moveSessionTo } from "../project-actions";
+import { buildMoveMenu, buildSortMenu, moveSessionTo, openProjectMenu } from "../project-actions";
 import { buildSidebarSessionMenu } from "../session-menu";
 import { useSidebarPrefs } from "../sidebar-prefs";
 import { arrangeProjectGroups } from "../sidebar-projects";
@@ -164,7 +164,7 @@ function ProjectGroup({
 				onClick={onToggle}
 				onContextMenu={(e) => {
 					e.preventDefault();
-					useContextMenuStore.getState().open(e.clientX, e.clientY, buildProjectMenu(group, t));
+					void openProjectMenu(e.clientX, e.clientY, group, t);
 				}}
 			>
 				<ChevronRightIcon size={12} className={`v2-side-chevron${open ? " is-open" : ""}`} />

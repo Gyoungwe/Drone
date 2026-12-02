@@ -55,6 +55,8 @@ export const enWorkbench: typeof zhWorkbench = {
 		renameProject: "Rename project (sidebar name only)",
 		hide: "Remove from list",
 		deleteProject: "Delete project",
+		trustProject: "Trust this project…",
+		untrustProject: "Stop trusting…",
 		deleteTitle: "Delete project “{name}”?",
 		deleteBody:
 			"All sessions in this project are deleted; files in the folder are not touched. This cannot be undone.",
@@ -82,6 +84,14 @@ export const enWorkbench: typeof zhWorkbench = {
 		pickFolder: "Choose another folder…",
 		projectLocked: "A started task cannot change project; use Move to project in the sidebar",
 		leadBot: "Lead assistant",
+		trustBlocked: "This project is not trusted, so the message was not sent",
+		trustBlockedDetail:
+			"Untrusted projects do not run project plugins or settings, so replies are held back. Trust the project and send again; your draft is kept.",
+		trustGranted: "Project trusted",
+		trustRevoked: "Project no longer trusted",
+		allowedCount: "Always allowed in this project: {count}",
+		allowedRevoke: "Revoke: {pattern}",
+		allowedRevoked: "Revoked this always-allow entry",
 		insect: {
 			bee: "Bee",
 			dragonfly: "Dragonfly",

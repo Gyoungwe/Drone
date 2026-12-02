@@ -47,7 +47,10 @@ function controller(over: Record<string, unknown> = {}) {
 	};
 }
 
-const pi = { pickPath: vi.fn(async () => "/data/samples.csv") };
+const pi = {
+	pickPath: vi.fn(async () => "/data/samples.csv"),
+	listProjectAllowed: vi.fn(async () => [] as string[]),
+};
 
 beforeEach(() => {
 	useI18nStore.setState({ language: "zh" });
@@ -128,12 +131,13 @@ describe("ComposerChips", () => {
 		expect(setDraftCwd).toHaveBeenCalledWith("/work/alpha");
 	});
 
-	it("permission menu explains both modes and switches the current session", () => {
+	it("permission menu explains both modes and switches the current session", async () => {
 		const setSessionPermissionMode = vi.fn(async () => undefined);
 		useSessionsStore.setState({ activeSessionId: "s1", permissionModes: {}, setSessionPermissionMode });
 		useSettingsStore.setState({ permissionGateOff: false });
 		render(<ComposerChips />);
 		fireEvent.click(screen.getByTestId("v2-composer-permission"));
+		await waitFor(() => expect(useContextMenuStore.getState().menu).not.toBeNull());
 		const items = useContextMenuStore.getState().menu?.groups.flat() ?? [];
 		expect(items.map((i) => [i.id, Boolean(i.checked), Boolean(i.hint)])).toEqual([
 			["permission:default", true, true],
@@ -156,5 +160,38 @@ describe("ComposerChips", () => {
 		});
 		render(<ComposerChips />);
 		expect(screen.getByTestId("v2-composer-bot").textContent).toBe("蜜蜂 · 主助手");
+	});
+});
+
+describe("ComposerChips · 本项目总是允许", () => {
+	it("权限菜单显示「本项目已总是允许 N 项」，展开后点一条只撤销那一条", async () => {
+		pi.listProjectAllowed.mockResolvedValueOnce(["bash: git push*"]);
+		const revokeProjectAllowed = vi.fn(async () => [] as string[]);
+		vi.stubGlobal("pi", { ...pi, revokeProjectAllowed });
+		useSessionsStore.setState({
+			activeSessionId: "s1",
+			permissionModes: {},
+			sessions: [{ sessionId: "s1", cwd: "/work/a", active: true, createdAt: 1, messageCount: 0 }],
+		} as never);
+		useSettingsStore.setState({ permissionGateOff: false });
+		render(<ComposerChips />);
+		fireEvent.click(screen.getByTestId("v2-composer-permission"));
+		await waitFor(() =>
+			expect(
+				useContextMenuStore
+					.getState()
+					.menu?.groups.flat()
+					.some((i) => i.id === "permission:allowed"),
+			).toBe(true),
+		);
+		const row = useContextMenuStore
+			.getState()
+			.menu?.groups.flat()
+			.find((i) => i.id === "permission:allowed");
+		act(() => row?.onSelect());
+		const revoke = useContextMenuStore.getState().menu?.groups.flat()[0];
+		expect(revoke?.id).toBe("allowed:bash: git push*");
+		act(() => revoke?.onSelect());
+		await waitFor(() => expect(revokeProjectAllowed).toHaveBeenCalledWith("/work/a", "bash: git push*"));
 	});
 });

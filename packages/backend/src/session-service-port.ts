@@ -8,6 +8,7 @@ import type {
 	PermissionMode,
 	PermissionRequest,
 	PermissionResolved,
+	ProjectTrustState,
 	SessionEvent,
 	SessionMessage,
 	SessionsApi,
@@ -59,6 +60,10 @@ export interface SessionServicePort extends Omit<SessionsApi, "replySubagentSupe
 	respondAsk(requestId: string, response: AskResponse, ownerId?: number): boolean;
 	respondPermission(requestId: string, answer: PermissionAnswer): void;
 	respondTrust(requestId: string, answer: TrustAnswer): void;
+	getProjectTrust(cwd: string): ProjectTrustState;
+	reviewProjectTrust(cwd: string): Promise<ProjectTrustState>;
+	listProjectAllowed(cwd: string): string[];
+	revokeProjectAllowed(cwd: string, pattern: string): string[];
 	getSessionPermissionMode(sessionId: string): PermissionMode;
 	setSessionPermissionMode(sessionId: string, mode: PermissionMode): void;
 	getContextManagerConfig(): { mode: ContextManagerMode };

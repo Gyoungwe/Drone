@@ -121,6 +121,14 @@ export function addAllowedPattern(agentDir: string, projectRoot: string, pattern
 	log.info("permission pattern remembered", { projectRoot: resolve(projectRoot), pattern });
 }
 
+/** 撤销一条项目级 allowAlways 模式（「本项目总是允许」的补救入口；只删不加） */
+export function removeAllowedPattern(agentDir: string, projectRoot: string, pattern: string): void {
+	mutateEntry(agentDir, projectRoot, (entry) => {
+		entry.allowed = entry.allowed.filter((p) => p !== pattern);
+	});
+	log.info("permission pattern revoked", { projectRoot: resolve(projectRoot), pattern });
+}
+
 /** mtime 缓存的配置读取（权限扩展每次 tool_call 前调用，修改即时生效） */
 export function createWorkspacesLoader(agentDir: string): () => WorkspacesConfig {
 	let cached: { mtimeMs: number | null; config: WorkspacesConfig } | undefined;

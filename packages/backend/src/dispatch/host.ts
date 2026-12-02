@@ -62,11 +62,22 @@ export interface HostDispatchDeps {
 	bots: BotRuntime;
 	/** 运行器依赖（不含 bots 与 gate：分派器自己给无人值守的闸门）。 */
 	runner: Omit<RunSubagentDeps, "bots" | "gate">;
-	/** 项目信任决定（trust.json）；没有需要信任的资源的目录天然受信任。 */
+	/** 项目信任决定（trust.json）；判定见 unattendedProjectTrusted。 */
 	trustDecision: (realDir: string) => boolean | null;
 	dailyDir?: string;
 	/** 例行任务筛选（决策模型落点）；缺省不筛。 */
 	screen?: RoutineScreen;
+}
+
+/**
+ * 无人值守的项目信任：保存过的决定优先（保存过「不信任」就不跑，对齐 Pi 1.6+）；
+ * 没做过决定时，只有不含需要信任的资源的目录才算受信任（无人可问，不按 defaultProjectTrust 放宽）。
+ */
+export function unattendedProjectTrusted(
+	dir: string,
+	trustDecision: HostDispatchDeps["trustDecision"],
+): boolean {
+	return trustDecision(realpathSync(dir)) ?? !hasTrustRequiringProjectResources(dir);
 }
 
 /** 宿主能力：名册、本进程内的确认（只读）、后台开关与用量、信任、日常空间、运行器与交接回读。 */
@@ -78,8 +89,7 @@ export function createHostDispatchHost(deps: HostDispatchDeps): DispatchHost {
 		isConfirmed: (bot) => deps.bots.confirmations.has(bot.path, bot.bot.digest),
 		background: (cwd) => backgroundJobs.getStatus(cwd),
 		recordUsage: (cwd, usage) => backgroundJobs.recordUsage(cwd, usage),
-		projectTrusted: (dir) =>
-			!hasTrustRequiringProjectResources(dir) || deps.trustDecision(realpathSync(dir)) === true,
+		projectTrusted: (dir) => unattendedProjectTrusted(dir, deps.trustDecision),
 		dailyDir: deps.dailyDir ?? dailyWorkspaceDir(),
 		...(deps.screen ? { screen: deps.screen } : {}),
 		run: async (input: DispatchRunInput): Promise<DispatchRunResult> => {

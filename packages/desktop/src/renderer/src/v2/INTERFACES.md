@@ -40,10 +40,20 @@
 - 数据：`useSidebarSessionsData()`（`workbench/SidebarSessions.tsx`）→ `arrangeProjectGroups(groups, prefs, locale)`（日常置顶 / 移除过滤 / 显示名 / 排序）。
 - 偏好：`useSidebarPrefs`（`sidebar-prefs.ts`，localStorage `drone.v2.sidebar`，逐字段校验）
   `{ sort: "recent" | "name" | "count", aliases, hidden }`；动作 `setSort / setAlias / hide`。
-- 动作（`project-actions.ts`）：`moveSessionTo(session, { cwd, label })`、`buildProjectMenu(group, t)`、`buildSortMenu(sort, t)`、`buildMoveMenu(session, groups)`；
+- 动作（`project-actions.ts`）：`moveSessionTo(session, { cwd, label })`、`openProjectMenu(x, y, group, t)`（先只读查信任）、`buildProjectMenu(group, t, trust?)`、`buildSortMenu(sort, t)`、`buildMoveMenu(session, groups)`；
   会话菜单 `buildSidebarSessionMenu(session, t, onMove?)`（`session-menu.ts`）。
 - 拖动：会话行 `dataTransfer` 类型 `SESSION_DRAG_TYPE`（值为 sessionId），项目行接收并调用 `moveSessionTo`。
 - 后端：`pi.moveSessionToProject(sessionId, sessionFile, targetCwd) → { sessionFile }`（SDK 分叉到目标目录 → 回读 → 删除原会话；失败撤掉副本）。
+
+## 项目信任补救（T728，散在原来发问的地方，不做管理页）
+
+- 状态：`useProjectTrustStore`（`stores/project-trust.ts`）`{ states[cwd], refresh(cwd), review(cwd) }`；
+  `refresh` = 只读 `pi.getProjectTrust(cwd) → ProjectTrustState { trusted, decision, protectedResources }`，不弹窗；
+  `review` = `pi.reviewProjectTrust(cwd)`，宿主重新弹 `TrustDialog`（确认层模板），只按用户作答改信任。渲染端没有直接设值的接口。
+- 发送前引导：`confirmTrustBeforeSend(cwd)`（`useComposerSend.handleSend` 调用）：已信任直接发；未信任先弹信任窗，拒绝则不发、草稿留着、提示条说明原因。
+- 入口：`WithheldNote`（交付核验拦下 + 项目未信任时）「信任这个项目」；项目右键「信任这个项目… / 取消信任…」；
+  权限芯片菜单「本项目已总是允许 N 项」→ `buildAllowedMenu(patterns, onRevoke, t)` 逐条撤销（`pi.listProjectAllowed / revokeProjectAllowed`）。
+- 模板：菜单模板（`ContextMenu`）、确认弹窗（`TrustDialog`）、提示条（`pushToast`）、`v2-link-btn is-strong`。
 
 ## 侧栏 · 账户
 
