@@ -7,6 +7,7 @@ import { useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
 import { SubagentAvatar } from "../chat/SubagentAvatar";
 import { Composer } from "../composer/Composer";
+import { PromptCard, PromptDetailBox } from "../ui/PromptCard";
 import { ApprovalActions } from "./ApprovalActions";
 import { BotConfirmPreview } from "./BotConfirmPreview";
 import { approvalShortcut, parseBotConfirmRequest } from "./bot-confirm";
@@ -120,57 +121,58 @@ export function ApprovalDock({
 		// z-20 同上：审批卡在下方时缩略图 × 同样会伸出容器顶
 		<div className="relative z-20 shrink-0 px-4 pb-2">
 			<div className="mx-auto max-w-[760px]">
-				<div
+				<PromptCard
 					key={shown.id}
-					ref={cardRef}
-					className={`rounded-xl border-[0.5px] border-border border-l-2 border-l-amber-400 bg-surface px-3 py-2 shadow-soft ${
-						leaving ? "approval-exit" : "approval-enter"
-					}${flash ? " sa-run-focus" : ""}`}
+					cardRef={cardRef}
+					tone="warn"
 					role="dialog"
-					aria-modal
+					ariaModal
+					icon={<span className="text-warn">⚠</span>}
+					title={shown.title}
+					titleMono
+					className={`${leaving ? "approval-exit" : "approval-enter"}${flash ? " sa-run-focus" : ""}`}
+					headerRight={
+						<>
+							{sourceRun && (
+								<span
+									className="flex shrink-0 items-center gap-1 rounded-full border border-warn/40 bg-warn/5 px-2 py-0.5 text-xs text-warn"
+									data-testid="approval-subagent-source"
+								>
+									<SubagentAvatar
+										name={sourceRun.agent}
+										source={sourceRun.source}
+										size="sm"
+										state="waiting"
+									/>
+									{t("permission.fromSubagent", { agent: sourceRun.agent })}
+								</span>
+							)}
+							{queueCount > 0 && (
+								<span className="shrink-0 text-[11px] tabular-nums text-ink-faint">
+									{t("permission.queued", { count: queueCount })}
+								</span>
+							)}
+						</>
+					}
+					error={error}
+					footer={
+						<ApprovalActions
+							request={shown}
+							botConfirm={!!botConfirm}
+							onRespond={(answer) => void respond(answer)}
+							onViewRun={
+								sourceRun &&
+								(() => {
+									openPanel("subagents");
+									focusRun(sourceRun.runId);
+								})
+							}
+						/>
+					}
 				>
-					<div className="flex items-center gap-2">
-						<span className="text-warn" aria-hidden="true">
-							⚠
-						</span>
-						<h3 className="min-w-0 flex-1 truncate font-mono text-[13px] font-medium text-ink">
-							{shown.title}
-						</h3>
-						{sourceRun && (
-							<span
-								className="flex shrink-0 items-center gap-1 rounded-full border border-warn/40 bg-warn/5 px-2 py-0.5 text-xs text-warn"
-								data-testid="approval-subagent-source"
-							>
-								<SubagentAvatar name={sourceRun.agent} source={sourceRun.source} size="sm" state="waiting" />
-								{t("permission.fromSubagent", { agent: sourceRun.agent })}
-							</span>
-						)}
-						{queueCount > 0 && (
-							<span className="shrink-0 text-[11px] text-ink-faint">
-								{t("permission.queued", { count: queueCount })}
-							</span>
-						)}
-					</div>
-					<p className="mt-2 max-h-24 scroll-fade overflow-y-auto rounded-lg bg-hover p-2 font-mono text-[11px] leading-relaxed break-all whitespace-pre-wrap text-ink-2 select-text">
-						{shown.message}
-					</p>
+					<PromptDetailBox>{shown.message}</PromptDetailBox>
 					{botConfirm && sessionId && <BotConfirmPreview sessionId={sessionId} {...botConfirm} />}
-					{error && (
-						<p className="mt-2 rounded-lg bg-err/10 px-3 py-2 text-[12px] break-all text-err">{error}</p>
-					)}
-					<ApprovalActions
-						request={shown}
-						botConfirm={!!botConfirm}
-						onRespond={(answer) => void respond(answer)}
-						onViewRun={
-							sourceRun &&
-							(() => {
-								openPanel("subagents");
-								focusRun(sourceRun.runId);
-							})
-						}
-					/>
-				</div>
+				</PromptCard>
 			</div>
 		</div>
 	);

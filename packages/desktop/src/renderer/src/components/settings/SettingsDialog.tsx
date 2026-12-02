@@ -197,7 +197,7 @@ export function SettingsDialog() {
 
 	return (
 		<div
-			className="settings-dialog-shell fixed inset-0 z-40 flex items-center justify-center bg-ink/20"
+			className="settings-dialog-shell fixed inset-0 z-40 flex items-center justify-center bg-ink/20 backdrop-blur-[1px]"
 			role="dialog"
 			aria-modal
 			aria-labelledby="settings-dialog-title"

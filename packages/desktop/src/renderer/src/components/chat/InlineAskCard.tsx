@@ -11,6 +11,8 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import { useTranscriptStore } from "../../stores/transcript";
+import { Button } from "../ui/Button";
+import { PromptCard, PromptKbd } from "../ui/PromptCard";
 
 /** 等待时长（每秒刷新）。 */
 function useWaited(since: number): number {
@@ -111,103 +113,107 @@ export function InlineAskCard({
 	if (!question || !draft) return null;
 	const recommended = question.recommendation?.value;
 	return (
-		<div ref={ref} className="inline-ask" data-testid="inline-ask" aria-busy={busy}>
-			<div className="inline-ask-head">
-				<span className="inline-ask-title">{request.title || t("ask.inline.title")}</span>
-				{request.questions.length > 1 && (
-					<span className="inline-ask-page">
-						{page + 1}/{request.questions.length}
-					</span>
-				)}
-				<span className="inline-ask-wait">
-					{t("ask.inline.waiting", { seconds: Math.floor(waited / 1000) })}
-				</span>
-			</div>
-			<div className="inline-ask-prompt">
-				{question.prompt || question.label}
-				{question.required && <span className="inline-ask-required">*</span>}
-			</div>
-			{question.type !== "text" && (
-				<div className="inline-ask-options">
-					{question.options.map((option, i) => {
-						const on = draft.values.includes(option.value);
-						return (
-							<button
-								key={option.value}
-								type="button"
-								aria-pressed={on}
-								className="inline-ask-option"
-								onClick={() =>
-									update({
-										values:
-											question.type === "multi"
-												? on
-													? draft.values.filter((v) => v !== option.value)
-													: [...draft.values, option.value]
-												: [option.value],
-										skipped: false,
-									})
-								}
-							>
-								<kbd>{i + 1}</kbd>
-								<span className="inline-ask-option-label">{option.label}</span>
-								{(option.recommended || option.value === recommended) && (
-									<span className="inline-ask-rec">{t("ask.inline.recommended")}</span>
-								)}
-								{option.description && <span className="inline-ask-option-desc">{option.description}</span>}
-							</button>
-						);
-					})}
-				</div>
-			)}
-			{question.allowCustomText !== false && (
-				<input
-					className="inline-ask-custom"
-					placeholder={t(
-						question.type === "text" ? "ask.inline.answerPlaceholder" : "ask.inline.customPlaceholder",
+		<PromptCard
+			cardRef={ref}
+			tone="accent"
+			testId="inline-ask"
+			ariaBusy={busy}
+			className="inline-ask w-full max-w-[760px]"
+			title={request.title || t("ask.inline.title")}
+			headerRight={
+				<div className="flex shrink-0 items-center gap-2 text-[11px] tabular-nums text-ink-faint">
+					{request.questions.length > 1 && (
+						<span className="inline-ask-page rounded-full bg-hover px-2 py-0.5 text-ink-dim">
+							{page + 1}/{request.questions.length}
+						</span>
 					)}
-					value={draft.custom}
-					onChange={(e) => update({ custom: e.target.value, skipped: false })}
-					onKeyDown={(e) => {
-						if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-							e.preventDefault();
-							next();
-						}
-					}}
-				/>
-			)}
-			{missing.includes(question.id) && (
-				<p className="inline-ask-missing" role="alert">
-					{t("ask.inline.missing")}
-				</p>
-			)}
-			{error && (
-				<p className="inline-ask-missing" role="alert">
-					{error}
-				</p>
-			)}
-			<div className="inline-ask-actions">
-				{page > 0 && (
-					<button type="button" onClick={() => setPage((p) => p - 1)}>
-						{t("ask.inline.prev")}
-					</button>
+					<span className="inline-ask-wait">
+						{t("ask.inline.waiting", { seconds: Math.floor(waited / 1000) })}
+					</span>
+				</div>
+			}
+			error={error || (missing.includes(question.id) ? t("ask.inline.missing") : undefined)}
+			footer={
+				<>
+					{page > 0 && (
+						<Button size="sm" variant="ghost" className="mr-auto" onClick={() => setPage((p) => p - 1)}>
+							{t("ask.inline.prev")}
+						</Button>
+					)}
+					{!question.required && (
+						<Button
+							size="sm"
+							variant="secondary"
+							onClick={() => {
+								update({ values: [], custom: "", skipped: true });
+								next();
+							}}
+						>
+							{t("ask.inline.skip")}
+						</Button>
+					)}
+					<Button size="sm" variant="primary" disabled={busy} onClick={next}>
+						{last ? t("ask.inline.submit") : t("ask.inline.next")}
+						<PromptKbd inverted>Enter</PromptKbd>
+					</Button>
+				</>
+			}
+		>
+			<div className="space-y-2">
+				<div className="inline-ask-prompt text-[13px] font-medium text-ink">
+					{question.prompt || question.label}
+					{question.required && <span className="inline-ask-required">*</span>}
+				</div>
+				{question.type !== "text" && (
+					<div className="inline-ask-options">
+						{question.options.map((option, i) => {
+							const on = draft.values.includes(option.value);
+							return (
+								<button
+									key={option.value}
+									type="button"
+									aria-pressed={on}
+									className="inline-ask-option"
+									onClick={() =>
+										update({
+											values:
+												question.type === "multi"
+													? on
+														? draft.values.filter((v) => v !== option.value)
+														: [...draft.values, option.value]
+													: [option.value],
+											skipped: false,
+										})
+									}
+								>
+									<kbd>{i + 1}</kbd>
+									<span className="inline-ask-option-label">{option.label}</span>
+									{(option.recommended || option.value === recommended) && (
+										<span className="inline-ask-rec">{t("ask.inline.recommended")}</span>
+									)}
+									{option.description && <span className="inline-ask-option-desc">{option.description}</span>}
+								</button>
+							);
+						})}
+					</div>
 				)}
-				<span className="flex-1" />
-				{!question.required && (
-					<button
-						type="button"
-						onClick={() => {
-							update({ values: [], custom: "", skipped: true });
-							next();
+				{question.allowCustomText !== false && (
+					<input
+						className="inline-ask-custom w-full"
+						placeholder={t(
+							question.type === "text" ? "ask.inline.answerPlaceholder" : "ask.inline.customPlaceholder",
+						)}
+						value={draft.custom}
+						onChange={(e) => update({ custom: e.target.value, skipped: false })}
+						onKeyDown={(e) => {
+							if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+								e.preventDefault();
+								next();
+							}
 						}}
-					>
-						{t("ask.inline.skip")}
-					</button>
+					/>
 				)}
-				<button type="button" className="strong" disabled={busy} onClick={next}>
-					{last ? t("ask.inline.submit") : t("ask.inline.next")}
-				</button>
 			</div>
-		</div>
+		</PromptCard>
 	);
 }

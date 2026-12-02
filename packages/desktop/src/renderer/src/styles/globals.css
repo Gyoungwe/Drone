@@ -2748,14 +2748,7 @@ code {
 .inline-ask {
 	width: 100%;
 	max-width: 760px;
-	border: 1px solid var(--color-border);
-	background: var(--color-surface);
-	border-radius: var(--radius-lg);
-	padding: var(--space-3) var(--space-4);
 	font-size: 13px;
-	display: flex;
-	flex-direction: column;
-	gap: var(--space-2);
 }
 .inline-ask-head {
 	display: flex;

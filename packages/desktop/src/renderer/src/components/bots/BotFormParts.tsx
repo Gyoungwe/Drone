@@ -1,6 +1,9 @@
 import { SUBAGENT_THINKING_LEVELS, type SubagentThinkingLevel } from "@drone/shared";
+import { type KeyboardEvent, useEffect, useRef } from "react";
 import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
+import { Button } from "../ui/Button";
+import { PromptCard, PromptKbd } from "../ui/PromptCard";
 import { BotAvatar } from "./BotAvatar";
 import { inputClass, labelClass } from "./form-style";
 import { BOT_AVATAR_KINDS, type BotAvatarKind } from "./insect-art";
@@ -144,32 +147,37 @@ export function BotDeleteConfirm({
 	onCancel: () => void;
 }) {
 	const t = useT();
+	const cancelRef = useRef<HTMLButtonElement>(null);
+	useEffect(() => cancelRef.current?.focus(), []);
+	const onKeyDown = (event: KeyboardEvent) => {
+		if (event.key === "Enter") {
+			event.preventDefault();
+			event.stopPropagation();
+		} else if (event.key === "Escape") onCancel();
+	};
 	return (
-		<div
+		<PromptCard
+			tone="danger"
 			role="alertdialog"
-			aria-label={t("bots.form.deleteTitle", { name })}
-			className="mt-3 rounded-xl border border-err/40 bg-err/5 p-3"
+			ariaModal={false}
+			ariaLabel={t("bots.form.deleteTitle", { name })}
+			title={t("bots.form.deleteTitle", { name })}
+			className="mt-3"
+			onKeyDown={onKeyDown}
+			footer={
+				<>
+					<Button ref={cancelRef} size="sm" variant="secondary" onClick={onCancel}>
+						{t("bots.form.cancel")}
+						<PromptKbd>Esc</PromptKbd>
+					</Button>
+					<Button size="sm" variant="danger" disabled={busy} onClick={onConfirm}>
+						{t("bots.form.deleteConfirm")}
+					</Button>
+				</>
+			}
 		>
-			<p className="text-[13px] font-medium text-ink">{t("bots.form.deleteTitle", { name })}</p>
-			<p className="mt-1 text-[12px] text-ink-dim">{t("bots.form.deleteBody")}</p>
-			{revertsToBuiltin && <p className="mt-1 text-[12px] text-ink-dim">{t("bots.form.deleteRevert")}</p>}
-			<div className="mt-2 flex justify-end gap-2">
-				<button
-					type="button"
-					className="rounded-lg px-3 py-2 text-[12px] text-ink-dim hover:bg-hover"
-					onClick={onCancel}
-				>
-					{t("bots.form.cancel")}
-				</button>
-				<button
-					type="button"
-					className="rounded-full bg-err px-3 py-2 text-[12px] font-medium text-white disabled:opacity-40"
-					disabled={busy}
-					onClick={onConfirm}
-				>
-					{t("bots.form.deleteConfirm")}
-				</button>
-			</div>
-		</div>
+			<p className="text-ink-dim">{t("bots.form.deleteBody")}</p>
+			{revertsToBuiltin && <p className="mt-1 text-ink-dim">{t("bots.form.deleteRevert")}</p>}
+		</PromptCard>
 	);
 }

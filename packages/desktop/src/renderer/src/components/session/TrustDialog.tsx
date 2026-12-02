@@ -57,9 +57,9 @@ export function TrustDialog({
 							return (
 								<Button
 									key={option.key}
-									variant={option.key === "trust" ? "primary" : "ghost"}
+									size="sm"
+									variant={option.key === "trust" ? "primary" : "secondary"}
 									tone={option.key.startsWith("deny") ? "danger" : "default"}
-									className="min-h-9 px-4"
 									onClick={() => onRespond(request.id, index)}
 								>
 									{label(option)}

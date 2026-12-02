@@ -4,6 +4,7 @@ import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { type BotRow, useBotsStore } from "../../stores/bots";
 import { Button } from "../ui/Button";
+import { PromptCard } from "../ui/PromptCard";
 import { BotPromptPreview } from "./BotPromptPreview";
 import { botErrorText, parseBotError } from "./bot-errors";
 
@@ -48,14 +49,30 @@ export function BotApprovalCard({
 	};
 
 	return (
-		<section
-			className="mt-3 rounded-xl border border-warn/50 bg-surface p-3"
-			aria-label={t("bots.approve.title")}
-			data-testid="bot-approval-card"
+		<PromptCard
+			tone="warn"
+			role="region"
+			ariaLabel={t("bots.approve.title")}
+			testId="bot-approval-card"
+			className="mt-3"
+			icon={<span className="text-warn">⚠</span>}
+			title={t("bots.approve.title")}
+			error={stale || error ? (error ?? t("bots.approve.changed")) : undefined}
+			footer={
+				<>
+					{stale && (
+						<Button size="sm" variant="secondary" onClick={onChanged}>
+							{t("bots.approve.reload")}
+						</Button>
+					)}
+					<Button variant="primary" size="sm" disabled={busy || stale} onClick={() => void confirm()}>
+						{busy ? t("bots.approve.confirming") : t("bots.approve.confirm")}
+					</Button>
+				</>
+			}
 		>
-			<h3 className="text-[13px] font-semibold text-warn">{t("bots.approve.title")}</h3>
 			{row.bot.confirmedBefore && (
-				<p className="mt-1 text-[11px] text-ink-faint">{t("bots.approve.confirmedBefore")}</p>
+				<p className="mb-1 text-[11px] text-ink-faint">{t("bots.approve.confirmedBefore")}</p>
 			)}
 			<BotPromptPreview text={detail.prompt} warning={t("bots.approve.warning")} />
 			{sharedWith && (
@@ -64,21 +81,6 @@ export function BotApprovalCard({
 				</p>
 			)}
 			<p className="mt-2 text-[11px] text-ink-dim">{t("bots.approve.session")}</p>
-			{(stale || error) && (
-				<p className="mt-2 rounded-lg bg-err/10 px-2 py-2 text-[12px] text-err" role="alert">
-					{error ?? t("bots.approve.changed")}
-				</p>
-			)}
-			<div className="mt-2 flex justify-end gap-2">
-				{stale && (
-					<Button size="sm" onClick={onChanged}>
-						{t("bots.approve.reload")}
-					</Button>
-				)}
-				<Button variant="primary" size="sm" disabled={busy || stale} onClick={() => void confirm()}>
-					{busy ? t("bots.approve.confirming") : t("bots.approve.confirm")}
-				</Button>
-			</div>
-		</section>
+		</PromptCard>
 	);
 }

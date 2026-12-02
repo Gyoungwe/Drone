@@ -6,6 +6,9 @@ import { restartForResearchSkillsWithGuard } from "../../lib/restart-research-sk
 import { useResearchSkillUpdateStore } from "../../stores/research-skill-update";
 import { isDraftSessionId, useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
+import { Button } from "../ui/Button";
+import { ModalDialog } from "../ui/ModalDialog";
+import { PromptKbd } from "../ui/PromptCard";
 import { Switch } from "../ui/Switch";
 import { AddSkillRepoDialog } from "./AddSkillRepoDialog";
 import { buildSkillGroups, type SkillGroupEntry, skillSource, sourceLabel } from "./skill-source-helpers";
@@ -151,8 +154,12 @@ function useSkillRepoActions(
 		}
 	};
 
-	const removeRepo = async (repo: SkillRepositoryRecord) => {
-		if (!window.confirm(t("skillsConnections.repositoryRemoveConfirm", { name: repo.name }))) return;
+	const [pendingRemove, setPendingRemove] = useState<SkillRepositoryRecord | null>(null);
+
+	const confirmRemoveRepo = async () => {
+		if (!pendingRemove) return;
+		const repo = pendingRemove;
+		setPendingRemove(null);
 		setRepositoryBusy(repo.id);
 		try {
 			await getPi().removeSkillRepository(repo.id);
@@ -165,7 +172,17 @@ function useSkillRepoActions(
 		}
 	};
 
-	return { repositoryDialog, setRepositoryDialog, repositoryBusy, draft, setDraft, submitRepo, removeRepo };
+	return {
+		repositoryDialog,
+		setRepositoryDialog,
+		repositoryBusy,
+		draft,
+		setDraft,
+		submitRepo,
+		pendingRemove,
+		setPendingRemove,
+		confirmRemoveRepo,
+	};
 }
 
 function SkillsDiagnostics({
@@ -286,7 +303,7 @@ export function SkillsSection({
 							key={repo.id}
 							repo={repo}
 							busy={repos.repositoryBusy === repo.id}
-							onRemove={() => void repos.removeRepo(repo)}
+							onRemove={() => repos.setPendingRemove(repo)}
 						/>
 					))}
 				</ul>
@@ -300,6 +317,30 @@ export function SkillsSection({
 					onClose={() => repos.setRepositoryDialog(false)}
 					onSubmit={() => void repos.submitRepo()}
 				/>
+			)}
+			{repos.pendingRemove && (
+				<ModalDialog
+					title={t("skillsConnections.repositoryRemove")}
+					tone="danger"
+					width="compact"
+					role="alertdialog"
+					blockEnter
+					testId="remove-skill-repo-confirm-dialog"
+					onClose={() => repos.setPendingRemove(null)}
+					footer={
+						<>
+							<Button size="sm" variant="secondary" onClick={() => repos.setPendingRemove(null)}>
+								{t("common.cancel")}
+								<PromptKbd>Esc</PromptKbd>
+							</Button>
+							<Button size="sm" variant="danger" onClick={() => void repos.confirmRemoveRepo()}>
+								{t("skillsConnections.repositoryRemove")}
+							</Button>
+						</>
+					}
+				>
+					<p>{t("skillsConnections.repositoryRemoveConfirm", { name: repos.pendingRemove.name })}</p>
+				</ModalDialog>
 			)}
 		</>
 	);
