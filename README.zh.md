@@ -20,6 +20,13 @@
 
 ---
 
+## 仓库定位
+
+- **发布什么**：Drone 桌面端界面和我们的科研 harness，即凭据保管、权限门、任务授权、计算、存储登记、bot 子会话等宿主侧部分。
+- **不发布什么**：领域扩展。知识、检索、core、inquiry、discovery、evidence、analysis 都是纯 Pi extension（扩展），由 [Gyoungwe/drone-pi-extensions](https://github.com/Gyoungwe/drone-pi-extensions) 发布，装进普通 Pi 就能用，不依赖 Drone。
+- **依赖关系**：Drone 把 drone-pi-extensions 发布的扩展随 App 内置，像原生 Pi 扩展一样在同进程加载；harness 只通过各扩展 README 里定义的 `pi.events` 话题、会话条目和工具结果 `details` 与扩展交互（[约定](https://github.com/Gyoungwe/drone-pi-extensions/blob/main/docs/PI-EXTENSION-CONVENTIONS.md)）。第三方 Pi 扩展像原生 Pi 一样运行。`@gyoungwe/plugin-api` 不再发版。
+- **过渡说明**：下文提到“插件”、UI 插件、`plugin.manifest.json` 或受管插件运行时的地方，描述的是正在退役的托管模式。
+
 ## 演示
 
 **聊天页**
