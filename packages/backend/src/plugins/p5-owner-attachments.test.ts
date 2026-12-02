@@ -3,7 +3,7 @@ import { setImmediate } from "node:timers/promises";
 import type { Fact } from "@gyoungwe/plugin-api/p5-inquiry";
 import { expect, it, vi } from "vitest";
 import { createNativeSessionFacade } from "./native-session-facade";
-import { attachFactOwner, type P5OwnerAttachmentPort } from "./p5-owner-attachments";
+import { attachFactOwner, bindNativeFactOwner, type P5OwnerAttachmentPort } from "./p5-owner-attachments";
 import type { P5CommittedProjection } from "./p5-owner-facade";
 import type { PluginSessionCallerContext } from "./session-caller";
 
@@ -177,4 +177,17 @@ it.each([false, true])("disposes even after release fails (native failure: %s)",
 		errors: fails ? [releaseFailure, disposalFailure] : [releaseFailure],
 	});
 	expect(dispose).toHaveBeenCalledOnce();
+});
+
+it("binds no fact delivery for a session in an untrusted project, and binds once it is trusted", async () => {
+	const test = fixture();
+	const native = nativeFacade(async () => undefined);
+	const bind = bindNativeFactOwner(test.port, native, source, new AbortController().signal);
+	assert(bind);
+	// 未信任项目里插件能力调用一律被拒：绑上只会在首次投递时失败，并在关机时变成清理失败
+	bind({ ...test.session, projectTrusted: false });
+	expect(test.port.scopeOf).not.toHaveBeenCalled();
+	bind(test.session);
+	expect(test.port.scopeOf).toHaveBeenCalledOnce();
+	await native.dispose();
 });

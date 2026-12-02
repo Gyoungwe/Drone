@@ -51,7 +51,8 @@ export function bindNativeFactOwner(
 	if (!port || !hostFactOwner || !retainFactOwner) return undefined;
 	let attached = false;
 	return (session: PluginSessionCallerContext) => {
-		if (attached) return;
+		// 未信任项目里插件能力调用一律被拒：不绑投递（否则首投必败，关机时报成清理失败）；信任后再次绑定照常挂上
+		if (attached || !session.projectTrusted) return;
 		const signal = AbortSignal.any([bindingSignal, session.signal]);
 		if (signal.aborted) return;
 		retainFactOwner(attachFactOwner(port, hostFactOwner, source, session, signal).release);
