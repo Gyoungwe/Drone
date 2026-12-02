@@ -211,6 +211,7 @@ export const zhSkillsConnections = {
 	mcpReferenceFilterOfficial: "官方参考",
 	mcpReferenceFilterBrowser: "浏览器控制",
 	mcpInstall: "一键安装",
+	mcpConfirmWrite: "确认写入",
 	mcpInstalling: "接入中…",
 	mcpInstalled: "已接入",
 	mcpReenable: "重新启用",

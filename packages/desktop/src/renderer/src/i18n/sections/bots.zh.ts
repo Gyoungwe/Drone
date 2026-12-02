@@ -192,7 +192,7 @@ export const zhBots = {
 			knowledge: "知识库",
 			review: "审核与依据",
 			project: "课题与任务",
-			basic: "基础：读文件与沟通",
+			basic: "基础：读写文件、命令与沟通",
 			other: "未分组",
 		},
 	},

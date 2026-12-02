@@ -198,7 +198,7 @@ export const enBots: typeof zhBots = {
 			knowledge: "Knowledge base",
 			review: "Review and evidence",
 			project: "Project and tasks",
-			basic: "Basics: files and communication",
+			basic: "Basics: files, commands, and communication",
 			other: "Ungrouped",
 		},
 	},

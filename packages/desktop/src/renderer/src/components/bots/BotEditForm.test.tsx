@@ -321,3 +321,22 @@ describe("recurring tasks: fixed choices, add / change / remove", () => {
 		]);
 	});
 });
+
+describe("bot connector picker boundaries", () => {
+	it("keeps WebDAV read-only (follows Knowledge Base) so toggling it cannot escalate knowledge_submit", async () => {
+		const readonlyKb = bot("bot-3333333333333333", {
+			name: "只读知识助手",
+			source: "user",
+			approval: "approved",
+			tools: ["knowledge_read"],
+		});
+		const bridge = await setup([readonlyKb]);
+		await open(/^只读知识助手/, "修改");
+		const form = screen.getByRole("form", { name: "修改「只读知识助手」" });
+		const webdav = within(form).getByRole("switch", { name: "WebDAV 知识云同步" });
+		expect(webdav.hasAttribute("disabled")).toBe(true);
+		fireEvent.click(webdav);
+		await save(form);
+		expect(bridge.saveBot.mock.calls[0]?.[0].tools).toEqual(["knowledge_read"]);
+	});
+});

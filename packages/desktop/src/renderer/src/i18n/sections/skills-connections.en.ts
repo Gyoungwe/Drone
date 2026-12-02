@@ -227,6 +227,7 @@ export const enSkillsConnections: typeof zhSkillsConnections = {
 	mcpReferenceFilterOfficial: "Official Reference",
 	mcpReferenceFilterBrowser: "Browser Control",
 	mcpInstall: "One-Click Install",
+	mcpConfirmWrite: "Confirm write",
 	mcpInstalling: "Installing…",
 	mcpInstalled: "Installed",
 	mcpReenable: "Re-enable",

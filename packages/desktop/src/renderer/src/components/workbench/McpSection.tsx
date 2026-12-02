@@ -1,5 +1,11 @@
-import { MARKET_RESOURCE_LINKS, MCP_PRESETS, type McpPreset, type McpStatus } from "@drone/shared";
-import { useMemo, useState } from "react";
+import {
+	MARKET_RESOURCE_LINKS,
+	MCP_PRESETS,
+	type McpConfigSnapshot,
+	type McpPreset,
+	type McpStatus,
+} from "@drone/shared";
+import { useEffect, useMemo, useState } from "react";
 import { getPi } from "../../api";
 import { useI18nStore, useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
@@ -9,17 +15,86 @@ import { CapabilityListRow, type CapabilityRow } from "./CapabilityListRow";
 
 type ReferenceFilter = "all" | "reference" | "browser";
 
+function PresetInstallAction({
+	preset,
+	installed,
+	disabled,
+	busy,
+	confirming,
+	onRequestConfirm,
+	onCancelConfirm,
+	onConfirm,
+}: {
+	preset: McpPreset;
+	installed: boolean;
+	disabled: boolean;
+	busy: boolean;
+	confirming: boolean;
+	onRequestConfirm: () => void;
+	onCancelConfirm: () => void;
+	onConfirm: () => void;
+}) {
+	const t = useT();
+	if (confirming && !busy) {
+		return (
+			<div className="flex items-center gap-2">
+				<button
+					type="button"
+					className="rounded-lg border border-border px-2 py-1 text-[11px] text-ink-dim hover:bg-hover hover:text-ink"
+					onClick={onCancelConfirm}
+				>
+					{t("common.cancel")}
+				</button>
+				<button
+					type="button"
+					className="rounded-lg bg-ink px-3 py-1 text-[12px] font-medium text-on-ink transition-opacity hover:opacity-90"
+					onClick={onConfirm}
+				>
+					{t("skillsConnections.mcpConfirmWrite")}
+				</button>
+			</div>
+		);
+	}
+	const label = busy
+		? t("skillsConnections.mcpInstalling")
+		: installed && !disabled
+			? t("skillsConnections.mcpInstalled")
+			: installed && disabled
+				? t("skillsConnections.mcpReenable")
+				: t("skillsConnections.mcpInstall");
+	return (
+		<button
+			type="button"
+			disabled={busy || (installed && !disabled)}
+			className={`rounded-lg px-3 py-1 text-[12px] font-medium transition-colors disabled:opacity-50 ${
+				installed && !disabled
+					? "border border-border bg-surface text-ok"
+					: "bg-ink text-on-ink hover:opacity-90"
+			}`}
+			onClick={() => (preset.id ? onRequestConfirm() : undefined)}
+		>
+			{label}
+		</button>
+	);
+}
+
 function ReferencePresetCard({
 	preset,
 	installed,
 	disabled,
 	busy,
+	confirming,
+	onRequestConfirm,
+	onCancelConfirm,
 	onInstall,
 }: {
 	preset: McpPreset;
 	installed: boolean;
 	disabled: boolean;
 	busy: boolean;
+	confirming: boolean;
+	onRequestConfirm: (id: string) => void;
+	onCancelConfirm: () => void;
 	onInstall: (preset: McpPreset) => void;
 }) {
 	const t = useT();
@@ -59,27 +134,30 @@ function ReferencePresetCard({
 				>
 					{t("skillsConnections.mcpSourceRepo")}
 				</button>
-				<button
-					type="button"
-					disabled={busy || (installed && !disabled)}
-					className={`rounded-lg px-3 py-1 text-[12px] font-medium transition-colors disabled:opacity-50 ${
-						installed && !disabled
-							? "border border-border bg-surface text-ok"
-							: "bg-ink text-on-ink hover:opacity-90"
-					}`}
-					onClick={() => onInstall(preset)}
-				>
-					{busy
-						? t("skillsConnections.mcpInstalling")
-						: installed && !disabled
-							? t("skillsConnections.mcpInstalled")
-							: installed && disabled
-								? t("skillsConnections.mcpReenable")
-								: t("skillsConnections.mcpInstall")}
-				</button>
+				<PresetInstallAction
+					preset={preset}
+					installed={installed}
+					disabled={disabled}
+					busy={busy}
+					confirming={confirming}
+					onRequestConfirm={() => onRequestConfirm(preset.id)}
+					onCancelConfirm={onCancelConfirm}
+					onConfirm={() => onInstall(preset)}
+				/>
 			</div>
 		</li>
 	);
+}
+
+function filterMcpPresets(query: string, filter: ReferenceFilter): McpPreset[] {
+	const q = query.trim().toLowerCase();
+	return MCP_PRESETS.filter((preset) => {
+		if (filter !== "all" && preset.category !== filter) return false;
+		if (!q) return true;
+		const hay =
+			`${preset.name} ${preset.packageName} ${preset.label.zh} ${preset.label.en} ${preset.description.zh} ${preset.description.en}`.toLowerCase();
+		return hay.includes(q);
+	});
 }
 
 function McpReferenceCatalogCard({
@@ -94,17 +172,8 @@ function McpReferenceCatalogCard({
 	const t = useT();
 	const [query, setQuery] = useState("");
 	const [filter, setFilter] = useState<ReferenceFilter>("all");
-
-	const filteredPresets = useMemo(() => {
-		const q = query.trim().toLowerCase();
-		return MCP_PRESETS.filter((preset) => {
-			if (filter !== "all" && preset.category !== filter) return false;
-			if (!q) return true;
-			const hay =
-				`${preset.name} ${preset.packageName} ${preset.label.zh} ${preset.label.en} ${preset.description.zh} ${preset.description.en}`.toLowerCase();
-			return hay.includes(q);
-		});
-	}, [filter, query]);
+	const [confirmingId, setConfirmingId] = useState<string | null>(null);
+	const filteredPresets = useMemo(() => filterMcpPresets(query, filter), [filter, query]);
 
 	return (
 		<section
@@ -156,7 +225,13 @@ function McpReferenceCatalogCard({
 							installed={Boolean(state?.installed)}
 							disabled={Boolean(state?.disabled)}
 							busy={installingId === preset.id}
-							onInstall={onInstall}
+							confirming={confirmingId === preset.id}
+							onRequestConfirm={setConfirmingId}
+							onCancelConfirm={() => setConfirmingId(null)}
+							onInstall={(item) => {
+								setConfirmingId(null);
+								onInstall(item);
+							}}
 						/>
 					);
 				})}
@@ -177,6 +252,54 @@ function McpReferenceCatalogCard({
 			</div>
 		</section>
 	);
+}
+
+function useMcpPresetCatalog(
+	mcp: McpStatus | null,
+	cwd: string | null,
+	onRefresh: () => Promise<void>,
+	onError: (message: string | null) => void,
+) {
+	const [config, setConfig] = useState<McpConfigSnapshot | null>(null);
+	const [installingId, setInstallingId] = useState<string | null>(null);
+
+	useEffect(() => {
+		let cancelled = false;
+		const pi = getPi();
+		if (typeof pi.getMcpConfig !== "function") return;
+		void pi.getMcpConfig(cwd ?? undefined).then(
+			(snapshot) => !cancelled && setConfig(snapshot),
+			() => undefined,
+		);
+		return () => {
+			cancelled = true;
+		};
+	}, [cwd]);
+
+	const serverStateByName = useMemo(() => {
+		const map = new Map<string, { installed: boolean; disabled: boolean }>();
+		for (const server of config?.servers ?? [])
+			map.set(server.name, { installed: true, disabled: server.disabled });
+		for (const server of mcp?.servers ?? [])
+			map.set(server.name, { installed: true, disabled: server.disabled });
+		return map;
+	}, [config, mcp]);
+
+	const installPreset = async (preset: McpPreset) => {
+		setInstallingId(preset.id);
+		onError(null);
+		try {
+			const updated = await getPi().addMcpPreset(preset.id);
+			if (updated) setConfig(updated);
+			await onRefresh();
+		} catch (reason) {
+			onError(reason instanceof Error ? reason.message : String(reason));
+		} finally {
+			setInstallingId(null);
+		}
+	};
+
+	return { serverStateByName, installingId, installPreset };
 }
 
 /**
@@ -205,28 +328,12 @@ export function McpSection({
 }) {
 	const t = useT();
 	const cwd = useSessionsStore((s) => s.cwd);
-	const [installingId, setInstallingId] = useState<string | null>(null);
-
-	const serverStateByName = useMemo(() => {
-		const map = new Map<string, { installed: boolean; disabled: boolean }>();
-		for (const server of mcp?.servers ?? []) {
-			map.set(server.name, { installed: true, disabled: server.disabled });
-		}
-		return map;
-	}, [mcp]);
-
-	const handleInstallPreset = async (preset: McpPreset) => {
-		setInstallingId(preset.id);
-		onError(null);
-		try {
-			await getPi().addMcpPreset(preset.id);
-			await onRefresh();
-		} catch (reason) {
-			onError(reason instanceof Error ? reason.message : String(reason));
-		} finally {
-			setInstallingId(null);
-		}
-	};
+	const { serverStateByName, installingId, installPreset } = useMcpPresetCatalog(
+		mcp,
+		cwd,
+		onRefresh,
+		onError,
+	);
 
 	return (
 		<div className="space-y-5">
@@ -286,7 +393,7 @@ export function McpSection({
 			<McpReferenceCatalogCard
 				serverStateByName={serverStateByName}
 				installingId={installingId}
-				onInstall={(item) => void handleInstallPreset(item)}
+				onInstall={(item) => void installPreset(item)}
 			/>
 		</div>
 	);

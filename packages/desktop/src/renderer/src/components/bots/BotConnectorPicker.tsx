@@ -51,6 +51,7 @@ export function BotConnectorPicker({
 	const current = new Set(value);
 
 	const toggleConnector = (spec: BotConnectorSpec, enable: boolean) => {
+		if (spec.followsKnowledge) return;
 		const next = new Set(value);
 		for (const tool of spec.tools) {
 			if (enable) next.add(tool);
@@ -94,7 +95,7 @@ export function BotConnectorPicker({
 							<Switch
 								checked={enabled}
 								indeterminate={partial}
-								disabled={readOnly}
+								disabled={readOnly || Boolean(spec.followsKnowledge)}
 								aria-label={t(`bots.connectors.${spec.id}`)}
 								onCheckedChange={(checked) => toggleConnector(spec, checked)}
 							/>
