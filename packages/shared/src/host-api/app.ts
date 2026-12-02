@@ -5,15 +5,24 @@ import type { HostFileAction } from "../file-actions";
 import type { PreviewKind } from "../file-types";
 import type { HostEnvironment } from "../host-env";
 import type { ResearchSkillUpdateState } from "../research-skill-update";
-import type { AppInfo, GitBranches, SavedTabs, UiState } from "../session";
+import type { AppInfo, SavedTabs, UiState } from "../session";
 import type {
 	SkillRepositoryAddInput,
 	SkillRepositoryCheckResult,
 	SkillRepositoryRecord,
 	SkillRepositoryUpdateResult,
+	SkillUrlPreview,
 } from "../skill-repository";
 import type { UpdateState } from "../update";
 import { defineDomain } from "./define";
+import {
+	SkillRepositoryAddInputSchema,
+	SkillRepositoryCheckResultSchema,
+	SkillRepositoryListSchema,
+	SkillRepositoryRecordSchema,
+	SkillRepositoryUpdateResultSchema,
+	SkillUrlPreviewSchema,
+} from "./skill-repository-schemas";
 
 export interface ResourcePreviewResult {
 	encoding?: string;
@@ -83,68 +92,8 @@ const ImportedAttachmentSchema = Type.Object(
 	{ path: Type.String(), name: Type.String(), bytes: Type.Integer({ minimum: 0 }) },
 	{ additionalProperties: false },
 );
-const GitBranchesSchema = Type.Object(
-	{ current: Type.Union([Type.String(), Type.Null()]), branches: Type.Array(Type.String()) },
-	{ additionalProperties: false },
-);
 const NullableString = Type.Union([Type.String(), Type.Null()]);
-const SkillRepositoryAddInputSchema = Type.Unsafe<SkillRepositoryAddInput>(
-	Type.Object(
-		{
-			kind: Type.Union([Type.Literal("git"), Type.Literal("local")]),
-			source: Type.String({ minLength: 1, maxLength: 4096 }),
-			ref: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
-			subpath: Type.Optional(Type.String({ maxLength: 1024 })),
-			license: Type.String({ minLength: 1, maxLength: 256 }),
-			licenseEvidence: Type.Optional(Type.String({ maxLength: 4096 })),
-			name: Type.Optional(Type.String({ maxLength: 256 })),
-		},
-		{ additionalProperties: false },
-	),
-);
-const SkillRepositoryRecordSchema = Type.Unsafe<SkillRepositoryRecord>(
-	Type.Object(
-		{
-			id: Type.String({ minLength: 1, maxLength: 64 }),
-			name: Type.String({ minLength: 1, maxLength: 256 }),
-			kind: Type.Union([Type.Literal("git"), Type.Literal("local")]),
-			source: Type.String({ minLength: 1, maxLength: 4096 }),
-			ref: Type.Optional(Type.String({ maxLength: 256 })),
-			subpath: Type.Optional(Type.String({ maxLength: 1024 })),
-			license: Type.String({ minLength: 1, maxLength: 256 }),
-			licenseEvidence: Type.Optional(Type.String({ maxLength: 4096 })),
-			status: Type.Union([Type.Literal("ready"), Type.Literal("update-available"), Type.Literal("error")]),
-			skillCount: Type.Integer({ minimum: 0, maximum: 1000 }),
-			lastCheckedAt: Type.Optional(Type.String({ maxLength: 64 })),
-			lastAppliedAt: Type.Optional(Type.String({ maxLength: 64 })),
-			lastError: Type.Optional(Type.String({ maxLength: 2000 })),
-			updateAvailable: Type.Optional(Type.Boolean()),
-		},
-		{ additionalProperties: false },
-	),
-);
-const SkillRepositoryListSchema = Type.Array(SkillRepositoryRecordSchema, { maxItems: 100 });
-const SkillRepositoryCheckResultSchema = Type.Unsafe<SkillRepositoryCheckResult>(
-	Type.Object(
-		{
-			repository: SkillRepositoryRecordSchema,
-			changedFiles: Type.Array(Type.String({ maxLength: 1024 }), { maxItems: 1000 }),
-		},
-		{ additionalProperties: false },
-	),
-);
-const SkillRepositoryUpdateResultSchema = Type.Unsafe<SkillRepositoryUpdateResult>(
-	Type.Object(
-		{
-			repository: SkillRepositoryRecordSchema,
-			changedFiles: Type.Array(Type.String({ maxLength: 1024 }), { maxItems: 1000 }),
-			restartedRequired: Type.Literal(true),
-		},
-		{ additionalProperties: false },
-	),
-);
 
-/** Host API contract for application metadata and diagnostics. */
 export const AppContract = defineDomain("app", {
 	methods: {
 		getInfo: {
@@ -244,6 +193,10 @@ export const AppContract = defineDomain("app", {
 		updateResearchSkills: { args: Type.Tuple([]), result: Type.Void() },
 		restartForResearchSkills: { args: Type.Tuple([]), result: Type.Void() },
 		listSkillRepositories: { args: Type.Tuple([]), result: SkillRepositoryListSchema },
+		previewSkillUrl: {
+			args: Type.Tuple([Type.String({ minLength: 9, maxLength: 4096, pattern: "^https://" })]),
+			result: SkillUrlPreviewSchema,
+		},
 		addSkillRepository: {
 			args: Type.Tuple([SkillRepositoryAddInputSchema]),
 			result: SkillRepositoryRecordSchema,
@@ -273,14 +226,13 @@ export const AppContract = defineDomain("app", {
 		},
 		pickDirectory: { args: Type.Tuple([]), result: NullableString },
 		formalKnowledgeVault: { args: Type.Tuple([]), result: NullableString },
-		getGitBranch: { args: Type.Tuple([Type.String()]), result: NullableString },
-		listGitBranches: { args: Type.Tuple([Type.String()]), result: GitBranchesSchema },
-		checkoutBranch: { args: Type.Tuple([Type.String(), Type.String()]), result: Type.String() },
 	},
 	events: {
 		updateEvent: Type.Unsafe<UpdateState>({ type: "object" }),
 		researchSkillUpdateEvent: Type.Unsafe<ResearchSkillUpdateState>({ type: "object" }),
 		desktopCommand: Type.Union(DESKTOP_COMMANDS.map(({ command }) => Type.Literal(command))),
+		/** 主进程弹出 / 关闭系统授权对话框（插件任务授权等，决定只在系统对话框里做）；页面据此显示「等你定」 */
+		hostPromptEvent: Type.Object({ open: Type.Boolean(), title: Type.String() }),
 	},
 	channels: {
 		formalKnowledgeVault: "app:managedVaultRoot",
@@ -330,10 +282,6 @@ export interface AppApi {
 	pickDirectory(): Promise<string | null>;
 	/** 开发版隔离配置时返回正式版知识库 Vault；正式版或无关联返回 null */
 	formalKnowledgeVault(): Promise<string | null>;
-	getGitBranch(cwd: string): Promise<string | null>;
-	listGitBranches(cwd: string): Promise<GitBranches>;
-	/** 切换分支；返回切换后的当前分支（失败抛错） */
-	checkoutBranch(cwd: string, branch: string): Promise<string>;
 	/** 用系统浏览器打开链接 */
 	openExternal(url: string): Promise<void>;
 	/** 读取应用信息（版本/运行时/仓库地址） */
@@ -368,9 +316,13 @@ export interface AppApi {
 	restartForResearchSkills(): Promise<void>;
 	/** 订阅内置研究技能更新状态 */
 	onResearchSkillUpdateEvent(cb: (state: ResearchSkillUpdateState) => void): () => void;
+	/** 订阅系统授权对话框的开关（open + 对话框标题）；返回取消函数 */
+	onHostPromptEvent(cb: (state: { open: boolean; title: string }) => void): () => void;
 	/** 列出用户添加的 Skill 仓库（仅来源元数据，不含文件正文） */
 	listSkillRepositories(): Promise<SkillRepositoryRecord[]>;
 	/** 添加并校验 Git URL 或本地目录；返回已暂存来源，重启后载入 */
+	/** 预览单个 https SKILL.md（只读）：名称、描述与 SHA-256，供用户确认后以 kind:"url" + sha256 添加 */
+	previewSkillUrl(url: string): Promise<SkillUrlPreview>;
 	addSkillRepository(input: SkillRepositoryAddInput): Promise<SkillRepositoryRecord>;
 	/** 手动检查单个 Skill 仓库，返回变更文件列表 */
 	checkSkillRepository(id: string): Promise<SkillRepositoryCheckResult>;

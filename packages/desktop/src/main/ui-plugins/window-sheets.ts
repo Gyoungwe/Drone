@@ -6,6 +6,8 @@ import {
 	type OpenDialogOptions,
 	type OpenDialogReturnValue,
 } from "electron";
+import type { HostPromptRequest } from "./host-prompt-page";
+import { openHostPrompt } from "./host-prompt-window";
 
 /**
  * On macOS a host dialog with a parent window is a sheet on that window. A second alert waits
@@ -92,6 +94,20 @@ export function showOpenDialogSheet(
 		window,
 		() => dialog.showOpenDialog(window, dialogOptions),
 		() => ({ canceled: true, filePaths: [] }),
+		signal,
+	);
+}
+
+/** 宿主独立授权窗（产品弹窗样式），与本窗口上的其它宿主对话框排队；取消或窗口已关闭即拒绝。 */
+export function showHostPromptSheet(
+	window: BrowserWindow,
+	request: HostPromptRequest,
+	signal?: AbortSignal,
+): Promise<boolean> {
+	return oneSheetAt(
+		window,
+		() => openHostPrompt(window, request, signal),
+		() => false,
 		signal,
 	);
 }

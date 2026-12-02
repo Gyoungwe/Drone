@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	addSkillRepository,
 	checkSkillRepository,
@@ -12,10 +13,12 @@ import {
 	removeSkillRepository,
 	updateSkillRepository,
 } from "./skill-repositories";
+import { previewSkillUrl } from "./skill-repository-sources";
 
 const roots: string[] = [];
 
 afterEach(async () => {
+	vi.unstubAllGlobals();
 	for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
 
@@ -104,5 +107,49 @@ describe("skill repository manager", () => {
 		const loaded = readSkillRepositoryInstall(userData);
 		expect(loaded.paths).toEqual([]);
 		expect(loaded.warnings.join(" ")).toContain("Modified skill");
+	});
+});
+
+describe("skill repository manager: single SKILL.md URL", () => {
+	it("adds one confirmed https SKILL.md and refuses bytes that changed after preview", async () => {
+		const { userData } = await fixture();
+		configureSkillRepositoryManager(userData);
+		const url = "https://raw.example.test/org/skills/lit-review/SKILL.md";
+		let body = "---\nname: lit-review\ndescription: Review literature\n---\nv1\n";
+		vi.stubGlobal("fetch", async (requested: string) =>
+			requested === url ? new Response(body) : new Response("missing", { status: 404 }),
+		);
+		const preview = await previewSkillUrl(url);
+		expect(preview).toMatchObject({ name: "lit-review", finalUrl: url });
+		expect(preview.sha256).toBe(createHash("sha256").update(body).digest("hex"));
+		expect(listSkillRepositories(userData)).toEqual([]);
+		await expect(addSkillRepository({ kind: "url", source: url, license: "MIT" })).rejects.toThrow(
+			/SHA-256/u,
+		);
+
+		const repository = await addSkillRepository({
+			kind: "url",
+			source: url,
+			license: "MIT",
+			sha256: preview.sha256,
+		});
+		expect(repository).toMatchObject({
+			kind: "url",
+			name: "lit-review",
+			skillCount: 1,
+			sha256: preview.sha256,
+		});
+		const loaded = readSkillRepositoryInstall(userData);
+		expect(loaded.paths).toHaveLength(1);
+		expect(loaded.paths[0]).toMatch(/lit-review[\\/]SKILL\.md$/u);
+
+		body = body.replace("v1", "v2");
+		const checked = await checkSkillRepository(repository.id, userData);
+		expect(checked.changedFiles).toEqual(["lit-review/SKILL.md"]);
+		await removeSkillRepository(repository.id, userData);
+		await expect(
+			addSkillRepository({ kind: "url", source: url, license: "MIT", sha256: preview.sha256 }),
+		).rejects.toThrow(/changed since it was previewed/u);
+		expect(listSkillRepositories(userData)).toEqual([]);
 	});
 });

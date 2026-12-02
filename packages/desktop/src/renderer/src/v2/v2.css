@@ -1,0 +1,106 @@
+.v2-canvas {
+	position: fixed;
+	inset: 0;
+	display: flex;
+	flex-direction: column;
+	background: var(--color-canvas);
+	color: var(--color-ink);
+	font-family: "Inter Variable", system-ui, sans-serif;
+}
+
+/* macOS 拖动区：高度留给交通灯，不放可点控件 */
+.v2-drag-bar {
+	height: 40px;
+	flex-shrink: 0;
+	-webkit-app-region: drag;
+}
+
+/* 侧栏 + 主区横排；侧栏宽度与折叠由 WorkbenchNav 自带样式（shell.css）决定 */
+.v2-frame {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+}
+
+.v2-stage {
+	position: relative;
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+/* 新任务首页：时钟与问候 → 输入框 → 静止草坪 → 项目选择；整页可滚动、内容垂直居中 */
+.v2-home {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	padding: var(--space-10) var(--space-8);
+}
+
+.v2-home-stack {
+	margin: auto 0;
+	width: 100%;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--space-7);
+	padding-bottom: 4vh;
+}
+
+.v2-home-input {
+	width: 100%;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+}
+
+/* 静止草坪：与启动动画同一片草叶与剪影，输入框下方淡淡收尾，不抢视线 */
+.v2-home-meadow {
+	max-width: 760px;
+	margin-top: var(--space-1);
+	opacity: 0.55;
+}
+
+/* 去框化：项目选择的图标不再套方框 / 底色 */
+.v2-home .project-picker-icon {
+	width: auto;
+	border: 0;
+	background: transparent;
+	color: var(--color-ink-dim);
+	font-weight: 600;
+}
+
+/* 「还没搭」页：居中两行说明 */
+.v2-not-built {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	text-align: center;
+}
+
+.v2-not-built-title {
+	margin: 0;
+	font-size: 16px;
+	font-weight: 600;
+}
+
+.v2-not-built-hint {
+	margin: 0;
+	max-width: 360px;
+	font-size: 13px;
+	color: var(--color-ink-faint);
+}
+
+/* 确认坞：贴底，内联提问卡 / 工具审批出现时才有高度 */
+.v2-confirm-dock {
+	flex-shrink: 0;
+}

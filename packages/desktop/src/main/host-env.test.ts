@@ -60,6 +60,12 @@ describe("probeHostEnvironment (P10)", () => {
 		expect(env.pythonPackages).toBeNull();
 		expect(env.tools.every((t) => t.version === null)).toBe(true);
 	});
+	it("clamps high unix load averages to 100% instead of reporting 500%", async () => {
+		const d = deps("darwin", {});
+		d.os.loadavg = () => [50, 0, 0];
+		const env = await probeHostEnvironment(d);
+		expect(env.cpu.loadPercent).toBe(100);
+	});
 });
 
 describe("parseVmStatAvailableBytes", () => {

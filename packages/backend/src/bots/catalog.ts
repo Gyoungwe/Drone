@@ -106,7 +106,20 @@ function stateOf(issues: readonly unknown[], draft: boolean | undefined, approva
 function entryFromFile(file: DefinitionFile, source: BotSource, context: EntryContext): BotEntry {
 	const parsed = parseBotFile(file.content);
 	const digest = definitionDigest(file.content);
-	const { id, memory, schedule, playbooks, avatar, draft, ...definition } = parsed.fields ?? {
+	const {
+		id,
+		memory,
+		schedule,
+		playbooks,
+		avatar,
+		draft,
+		enabled,
+		memoryAccess,
+		permission,
+		skills,
+		extensions,
+		...definition
+	} = parsed.fields ?? {
 		name: "",
 		description: "",
 		tools: [],
@@ -131,6 +144,11 @@ function entryFromFile(file: DefinitionFile, source: BotSource, context: EntryCo
 			...(playbooks ? { playbooks } : {}),
 			...(avatar ? { avatar } : {}),
 			...(draft ? { draft } : {}),
+			...(enabled === false ? { enabled } : {}),
+			...(memoryAccess ? { memoryAccess } : {}),
+			...(permission ? { permission } : {}),
+			...(skills ? { skills } : {}),
+			...(extensions ? { extensions } : {}),
 			state,
 			issues,
 			approval,

@@ -151,7 +151,11 @@ export class SessionService extends SessionServiceApi {
 			nativeChildren: () => {
 				const integration = this.options.desktopIntegration?.nativeRuntime;
 				return integration
-					? { integration, register: (entry) => this.registerChildSession(entry) }
+					? {
+							integration,
+							register: (entry) => this.registerChildSession(entry),
+							pluginRuntimeDirectory: this.options.desktopIntegration?.pluginRuntimeDirectory,
+						}
 					: undefined;
 			},
 			getModelRuntime: () => this.getModelRuntime(),
@@ -263,6 +267,7 @@ export class SessionService extends SessionServiceApi {
 			bots: this.bots,
 			getSubagentModel: (agentName) => this.modelSettings.getSubagentModel(agentName),
 			getSubagentThinking: (agentName) => this.modelSettings.getSubagentThinking(agentName),
+			getSummaryModel: () => this.modelSettings.getSummaryModel(),
 			knowledgeSpecialistModelLoop: this.options.knowledgeSpecialistModelLoop,
 			traces: this.traces,
 			onEvent: (sessionId, event) => this.emitEvent(sessionId, event),

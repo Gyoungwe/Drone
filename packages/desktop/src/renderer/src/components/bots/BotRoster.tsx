@@ -3,6 +3,7 @@ import { type KeyboardEvent, useRef, useState } from "react";
 import { type MessageKey, useT } from "../../i18n";
 import type { BotRow } from "../../stores/bots";
 import { BotAvatar, resolveBotAvatar } from "./BotAvatar";
+import { botSummary } from "./bot-format";
 import { type BotStatus, botRing, botStatuses, statusText } from "./bot-status";
 
 const GROUPS: ReadonlyArray<{ source: BotRow["bot"]["source"]; label: MessageKey }> = [
@@ -64,6 +65,7 @@ function RosterOption({
 }) {
 	const t = useT();
 	const { bot } = row;
+	const description = botSummary(t, bot);
 	return (
 		<div
 			ref={setRef}
@@ -84,8 +86,10 @@ function RosterOption({
 						{t(sourceLabel(row))}
 					</span>
 				</span>
-				{bot.description && (
-					<span className="mt-0.5 block truncate text-[12px] text-ink-dim">{bot.description}</span>
+				{description && (
+					<span className="mt-0.5 block break-words text-[12px] leading-snug text-ink-dim">
+						{description}
+					</span>
 				)}
 				{statuses.map((status) => (
 					<span

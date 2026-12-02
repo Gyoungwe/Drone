@@ -22,6 +22,11 @@
 
 - 在 `drone-plugins` 为每个包生成自包含 tarball、manifest、`build-manifest` 和 registry integrity。
 - Drone 的安装器只接受 registry tarball 或用户选定的本地 tarball，写入 staging 目录后原子切换到版本目录。
+- **负责人决定（2026-12-02）**：第三方 Pi 包另外允许 git 来源（https/ssh，URL 不含凭据）和本地路径（单个 `.ts/.js/.mjs/.mts` 文件或目录），覆盖上一条对这两类来源的限制。实现为 `PackagesContract.previewPluginSource` / `installPluginSource` / `listPluginSources`（`backend/src/packages/plugin-source-install.ts`、`source-tree.ts`），必须保持以下保护：
+  - 两步确认：预览返回包名/版本、将运行的扩展、依赖、文件数/体积、冲突，以及 git 提交 SHA 或本地内容 SHA-256；安装时重新解析，完整性与预览不一致即拒绝。
+  - 先暂存再启用：复制到 `<agentDir>/drone-sources/`（本地来源不原地加载），写入后回读内容哈希，`drone-sources/records.json`（JsonStore）记录来源、提交和哈希并回读，然后作为本地源交给现有包生命周期（下一会话生效或重载）；卸载走现有 `removePackage` 并删除暂存副本与记录。
+  - 第一方身份：`@gyoungwe/*`（含 `plugin-api`）、内置包名一律拒绝，只能从带 SHA 校验的 Release 安装；声明 `drone` 宿主/桌面入口或 `plugin.manifest.json` 的包也拒绝，git/本地包只获得普通第三方 Pi 扩展的沙箱与联网审批，不进入 UI 插件或宿主加载器。
+  - 上限：2 万文件、256 MiB、git 120 秒超时；符号链接必须指向包内文件；git 依赖用 `--ignore-scripts --omit=dev --omit=peer` 安装，依赖目录不计入内容哈希（以提交 SHA 为准）。
 - 安装记录保存包名、版本、来源、integrity、host API 范围和构建时间；不写入凭据、会话正文或结果目录。
 - `check:plugin-api` 增加“外部仓库构建产物可被宿主发现”的真实 tarball 门禁。
 

@@ -91,7 +91,10 @@ export function MemoryFilterBar({
 		{ value: "unset", label: t("memoryPage.claim.unset") },
 	];
 	return (
-		<fieldset className="flex flex-wrap gap-3" aria-label={t("memoryPage.filter.label")}>
+		<fieldset
+			className="flex flex-wrap gap-3 rounded-2xl border border-border bg-surface p-4 shadow-soft"
+			aria-label={t("memoryPage.filter.label")}
+		>
 			<Select
 				label={t("memoryPage.filter.layer")}
 				value={filters.layer}

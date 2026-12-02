@@ -1,4 +1,6 @@
 /** Bot 页（名册、详情、工作记录、编辑表单、确认）。用研究者的说法，不用工程叫法。 */
+import { zhBotsV2 } from "./bots-v2.zh";
+
 export const zhBots = {
 	nav: {
 		label: "Bot",
@@ -17,6 +19,18 @@ export const zhBots = {
 		retry: "重试",
 		selectHint: "从左边选一个 bot，看它的岗位说明和历次工作。",
 		notFound: "这个 bot 已经不在名册里了。",
+	},
+	builtinSummary: {
+		main: "你直接对话的入口：判断活该派给哪个 bot，维护课题台账和任务计划，需要拍板时问你，最后交付文件。自己不跑分析，分析结果要先过审核 bot 才交付。",
+		analysis:
+			"在已登记的数据上跑分析（如差异表达）：选适配器、查数据是否就绪、过计算预检后提交到计算主机，结果写进本次结果目录并整理成证据交接。不会自称结果已核实，遇到门禁就停下报告，不绕过。",
+		knowledge:
+			"在你的知识库里检索、核对答案有没有笔记依据，起草 Wiki 修改建议和讲解稿。只读：不改 Wiki、不存笔记，建议和草稿交回主会话，你确认后才写入。",
+		literature:
+			"检索文献来源，逐篇阅读并留回执，只用带出处的证据回答问题。只读：不存研究笔记、不改 Wiki、不写 Zotero，值得保留的条目交回主会话，你确认后才写入。",
+		review:
+			"审核分析结果和交付物：校验证据清单、证据胶囊、分析计划与重放证明，每条结论都指向证据。不改被审内容、不跑计算、不替对方修正，结论只写进交接报告。",
+		scout: "快速读项目里的代码和文件，总结出和当前任务相关的上下文。只读：不改文件，也不运行会改东西的命令。",
 	},
 	source: {
 		builtin: "自带",
@@ -167,8 +181,22 @@ export const zhBots = {
 		saveNote: "保存即表示你确认这份内容（本次打开 Drone 期间有效）。",
 	},
 	tools: {
-		hint: "按用途分组。鼠标停在一项上可以看到它的内部名称，方便排错。",
+		hint: "按能力分组一键开关；如需逐项微调，可展开下方高级清单。",
+		customize: "微调单项工具（高级）",
+		selectedCount: "已选 {selected} / {total}",
 		unlistedTool: "不在 Drone 自带清单里的方法",
+		groupHint: {
+			analysis: "查看分析流程、分析前检查与依据整理",
+			compute: "选择算力主机并经 SSH 执行任务",
+			bio: "准备生信软件环境与参考数据库",
+			delivery: "在对话展示图表并交付结果文件",
+			literature: "检索文献、读原文与整理研究笔记",
+			knowledge: "检索、阅读、提交与维护知识库",
+			review: "核对依据清单、证据包与复现核验",
+			project: "课题计划、待办清单与任务追踪",
+			basic: "项目内读写文件、命令执行与沟通",
+			other: "来自第三方插件或自定义的扩展方法",
+		},
 		group: {
 			analysis: "分析",
 			compute: "计算",
@@ -178,9 +206,26 @@ export const zhBots = {
 			knowledge: "知识库",
 			review: "审核与依据",
 			project: "课题与任务",
-			basic: "基础：读文件与沟通",
+			basic: "基础：读写文件、命令与沟通",
 			other: "未分组",
 		},
+	},
+	connectors: {
+		title: "可用连接器",
+		hint: "控制此 Bot 可调用的外部数据源与文献连接器；含写入权限的连接器已单独标出。",
+		zotero: "Zotero 文献库",
+		zoteroHint: "读取与写入本地 Zotero 文献条目",
+		zoteroScope: "本机 · 含外部写入",
+		searchSources: "学术检索数据源",
+		searchSourcesHint: "调用已启用的外部检索连接器（PubMed、Europe PMC、Crossref 等）",
+		searchSourcesScope: "外网 · 只读",
+		institutional: "机构全文与网页读取",
+		institutionalHint: "通过机构全文访问或网页抓取读取原文",
+		institutionalScope: "外网 · 只读",
+		webdav: "WebDAV 知识云同步",
+		webdavHint: "随知识库权限联动；独立 Bot 级连接器白名单待后端扩展",
+		webdavScope: "云端同步 · 随知识库",
+		none: "未启用任何连接器",
 	},
 	schedule: {
 		add: "添加定期任务",
@@ -192,6 +237,9 @@ export const zhBots = {
 		daily: "每天",
 		weekly: "每周几",
 		hourly: "每隔几小时",
+		monthly: "每月几号",
+		monthDay: "几号",
+		monthDayN: "{n} 日",
 		time: "时刻",
 		startTime: "从几点开始",
 		everyHours: "每隔 {n} 小时",
@@ -204,6 +252,7 @@ export const zhBots = {
 		summaryDaily: "每天 {time}",
 		summaryWeekly: "每周 {days} {time}",
 		summaryHourly: "{time} 起每隔 {n} 小时",
+		summaryMonthly: "每月 {day} 日 {time}",
 		disabled: "（停用）",
 		project: "在哪个项目里做",
 		projectNone: "日常空间（不属于任何项目）",
@@ -220,6 +269,7 @@ export const zhBots = {
 		"bot-bundled-unverified": "不能确认：这份文件冒充自带定义，内容和安装包里的不一致。",
 		"bot-definition-changed": "内容已经变了，请重新查看。",
 		"bot-id-reserved": "没保存：「{detail}」这个编号留给 Drone 自带的探路助手，换一个编号。",
+		"bot-main-cannot-disable": "没保存：主助手负责日常对话，不能停用。",
 		unknown: "没成功：{detail}",
 	},
 	message: {
@@ -258,4 +308,5 @@ export const zhBots = {
 		pointer: "bot 的模型在左侧「Bot」页里各自的设定中改；这里只留知识库的四个内部工序。",
 		open: "打开 Bot 页",
 	},
+	v2: zhBotsV2,
 };

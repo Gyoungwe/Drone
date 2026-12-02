@@ -1,0 +1,192 @@
+import { type ComputeHost, type ComputeJob, formatBytes, type HostEnvironment } from "@drone/shared";
+import type { ReactNode } from "react";
+import { useT } from "../../i18n";
+import { GroupLabel, StatusChip, StreamBar } from "../settings/parts";
+import { HostJobs } from "./HostJobs";
+import {
+	endpointLine,
+	type Gauge,
+	gaugeTone,
+	type HostTone,
+	hostTone,
+	localGauges,
+	resourceLine,
+	toolLine,
+} from "./host-model";
+
+const CHIP_TONE = { ok: "ok", warn: "warn", err: "err", working: "working", idle: "idle" } as const;
+
+function HostHeader({
+	name,
+	tone,
+	kindLabel,
+	line,
+	probing,
+	onProbe,
+}: {
+	name: string;
+	tone: HostTone;
+	kindLabel: string;
+	line: string;
+	probing: boolean;
+	onProbe: () => void;
+}) {
+	const t = useT();
+	return (
+		<>
+			<header className="v2-bot-head v2-host-head">
+				<div className="min-w-0 flex-1">
+					<div className="v2-bot-name">
+						<span className="truncate">{name}</span>
+						<StatusChip tone={CHIP_TONE[tone]}>{t(`panel.compute.v2.status.${tone}`)}</StatusChip>
+						<span className="v2-bot-tag">{kindLabel}</span>
+					</div>
+					<div className="v2-host-endpoint v2-host-mono">{line}</div>
+				</div>
+				<button type="button" className="v2-host-btn" disabled={probing} onClick={onProbe}>
+					{probing ? t("panel.compute.v2.probing") : t("panel.compute.v2.probe")}
+				</button>
+			</header>
+			<StreamBar active={probing} />
+		</>
+	);
+}
+
+/** 1px 细线负载条：标题 + 等宽百分比 / 3px 条 / 说明 */
+function HairlineGauge({ gauge }: { gauge: Gauge }) {
+	const t = useT();
+	return (
+		<div className="v2-host-gauge" data-testid="v2-host-gauge">
+			<div className="v2-host-gauge-head">
+				<span>{t(`panel.compute.v2.gauge.${gauge.key}`)}</span>
+				<span className="v2-host-mono">{gauge.pct == null ? "—" : `${gauge.pct}%`}</span>
+			</div>
+			<div className="v2-host-gauge-rail">
+				<span className={`is-${gaugeTone(gauge.pct)}`} style={{ width: `${gauge.pct ?? 0}%` }} />
+			</div>
+			<div className="v2-host-gauge-detail">{gauge.detail}</div>
+		</div>
+	);
+}
+
+/** 环境与挂载路径：左标签、右等宽值，细线分隔 */
+function EnvRows({ rows }: { rows: [string, ReactNode][] }) {
+	const t = useT();
+	return (
+		<>
+			<GroupLabel>{t("panel.compute.v2.envTitle")}</GroupLabel>
+			<div className="v2-host-env">
+				{rows.map(([label, value]) => (
+					<div key={label} className="v2-host-env-row">
+						<span>{label}</span>
+						<span className="v2-host-mono">{value || t("panel.compute.v2.notProbed")}</span>
+					</div>
+				))}
+			</div>
+		</>
+	);
+}
+
+export function LocalDetail({
+	env,
+	loading,
+	jobs,
+	onProbe,
+}: {
+	env: HostEnvironment | null;
+	loading: boolean;
+	jobs: ComputeJob[];
+	onProbe: () => void;
+}) {
+	const t = useT();
+	const tone: HostTone = loading ? "working" : env ? "ok" : "err";
+	const tools = env?.tools.filter((tool) => tool.version).map((tool) => `${tool.label} ${tool.version}`);
+	return (
+		<div className="v2-bot-col" data-testid="v2-host-detail">
+			<HostHeader
+				name={env?.hostname ?? t("panel.compute.v2.thisMachine")}
+				tone={tone}
+				kindLabel={t("panel.compute.v2.localKind")}
+				line={env ? `localhost · ${env.os} (${env.arch})` : "localhost"}
+				probing={loading}
+				onProbe={onProbe}
+			/>
+			<GroupLabel>{t("panel.compute.v2.loadTitle")}</GroupLabel>
+			<div className="v2-host-gauges">
+				{env &&
+					localGauges(env, t("panel.compute.v2.cores", { cores: env.cpu.cores })).map((gauge) => (
+						<HairlineGauge key={gauge.key} gauge={gauge} />
+					))}
+			</div>
+			<EnvRows
+				rows={[
+					[
+						t("panel.compute.v2.hardware"),
+						env &&
+							`${env.cpu.model} · ${t("panel.compute.v2.cores", { cores: env.cpu.cores })} · ${formatBytes(env.memory.totalBytes)}`,
+					],
+					[t("panel.compute.v2.software"), tools?.join(" · ")],
+					[t("panel.compute.v2.workspace"), env?.disk?.path],
+				]}
+			/>
+			<HostJobs jobs={jobs} />
+		</div>
+	);
+}
+
+export function RemoteDetail({
+	host,
+	probing,
+	jobs,
+	onProbe,
+	onRemove,
+}: {
+	host: ComputeHost;
+	probing: boolean;
+	jobs: ComputeJob[];
+	onProbe: () => void;
+	onRemove: () => void;
+}) {
+	const t = useT();
+	const tone: HostTone = probing ? "working" : hostTone(host.health.status);
+	const latency = host.health.latencyMs;
+	const line = `${endpointLine(host)}${latency != null ? ` · ${t("panel.compute.v2.latency", { ms: Math.round(latency) })}` : ""}`;
+	const kindLabel =
+		host.kind === "scheduler" ? t("panel.compute.v2.schedulerKind") : t("panel.compute.v2.sshKind");
+	return (
+		<div className="v2-bot-col" data-testid="v2-host-detail">
+			<HostHeader
+				name={host.displayName}
+				tone={tone}
+				kindLabel={kindLabel}
+				line={line}
+				probing={probing}
+				onProbe={onProbe}
+			/>
+			{host.health.status === "offline" && host.health.details && (
+				<div className="v2-host-problem">
+					<span>{t("panel.compute.v2.probeProblem")}</span>
+					<p>{host.health.details}</p>
+				</div>
+			)}
+			<GroupLabel>{t("panel.compute.v2.loadTitle")}</GroupLabel>
+			<p className="v2-host-note">{t("panel.compute.v2.loadLocalOnly")}</p>
+			<EnvRows
+				rows={[
+					[t("panel.compute.v2.hardware"), resourceLine(host)],
+					[t("panel.compute.v2.software"), toolLine(host)],
+					[t("panel.compute.v2.workspace"), host.workspaceRoot],
+					[t("panel.compute.v2.system"), [host.platform, host.arch].filter(Boolean).join(" · ")],
+					[t("panel.compute.v2.lastCheck"), host.health.checkedAt?.replace("T", " ").slice(0, 16)],
+				]}
+			/>
+			<HostJobs jobs={jobs} />
+			<div className="v2-host-remove">
+				<span>{t("panel.compute.v2.removeHint")}</span>
+				<button type="button" className="v2-host-btn is-danger" onClick={onRemove}>
+					{t("panel.compute.v2.remove")}
+				</button>
+			</div>
+		</div>
+	);
+}

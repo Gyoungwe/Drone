@@ -73,7 +73,7 @@ export function HandoffCard({ handoff, running }: { handoff: HandoffState; runni
 	const t = useT();
 	return (
 		<section
-			className="mt-2 min-w-0 rounded-lg border border-border/70 bg-canvas/40 p-3 text-[12px]"
+			className="mt-2 min-w-0 border-l-2 border-border-strong pl-4 py-1 text-[12px]"
 			aria-label={t("handoffs.card.label")}
 		>
 			{handoff.state === "ready" ? (

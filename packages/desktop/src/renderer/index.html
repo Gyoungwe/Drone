@@ -8,14 +8,15 @@
       content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: pi-bg:; font-src 'self' data:; media-src 'self' data:; frame-src 'self' drone-html:"
     />
     <title>Drone</title>
-    <!-- 开屏动画（黑白哑光粒子光团 → 散场）：样式 splash.css（渲染阻塞，首帧前就绪）；
-         DOM 由 splash-dom.ts 在首帧前同步生成（粒子参数程序化生成）；收場控制见 splash.ts。 -->
-    <link rel="stylesheet" href="/src/styles/splash.css" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect x='8' y='8' width='112' height='112' rx='26' fill='%23111217'/%3E%3Cpath d='M64 26 L96 45 L96 83 L64 102 L32 83 L32 45 Z' fill='none' stroke='%23ffffff' stroke-opacity='.28' stroke-width='3' stroke-linejoin='round'/%3E%3Cpath d='M45 43 H60 C74 43 84 52 84 64 C84 76 74 85 60 85 H45 Z' fill='none' stroke='%23ffffff' stroke-width='8.5' stroke-linejoin='round'/%3E%3Ccircle cx='60' cy='64' r='6' fill='%23ffffff'/%3E%3C/svg%3E"
+    />
   </head>
   <body>
     <div id="root"></div>
     <script type="module" src="/src/bootstrap-theme.ts"></script>
-    <script type="module" src="/src/splash-dom.ts"></script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

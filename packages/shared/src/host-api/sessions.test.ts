@@ -9,6 +9,7 @@ const methodNames = [
 	"openSession",
 	"closeSession",
 	"deleteSession",
+	"moveSessionToProject",
 	"prompt",
 	"command",
 	"abort",
@@ -54,6 +55,16 @@ describe("SessionsContract", () => {
 			true,
 		);
 		expect(Check(SessionsContract.methods.deleteSession.args, ["session-1", ""])).toBe(false);
+		expect(
+			Check(SessionsContract.methods.moveSessionToProject.args, [
+				"session-1",
+				"/tmp/s.jsonl",
+				"/tmp/project",
+			]),
+		).toBe(true);
+		expect(Check(SessionsContract.methods.moveSessionToProject.args, ["session-1", "/tmp/s.jsonl", ""])).toBe(
+			false,
+		);
 		expect(Check(SessionsContract.methods.retry.args, ["session-1", "request-1", 42])).toBe(true);
 		expect(Check(SessionsContract.methods.retry.args, ["session-1", "request-1", "42"])).toBe(false);
 		expect(Check(SessionsContract.methods.exportSession.args, ["session-1", "html"])).toBe(true);

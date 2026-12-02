@@ -14,6 +14,7 @@ import type { PluginCredentialsApi } from "./plugin-credentials";
 import type { PluginDirectoryGrantsApi } from "./plugin-directory-grants";
 import type { PluginRoutesApi } from "./plugin-routes";
 import type { PluginRuntimeApi } from "./plugin-runtime";
+import type { ResourceBriefsApi } from "./resource-briefs";
 import type { SessionsApi } from "./sessions";
 import type { SettingsApi } from "./settings";
 import type { SubagentsApi } from "./subagents";
@@ -38,6 +39,7 @@ export * from "./plugin-credentials";
 export * from "./plugin-directory-grants";
 export * from "./plugin-routes";
 export * from "./plugin-runtime";
+export * from "./resource-briefs";
 export * from "./sessions";
 export * from "./settings";
 export * from "./signing";
@@ -63,6 +65,7 @@ export interface PiApi
 		UiPluginsApi,
 		PluginRuntimeApi,
 		PackagesApi,
+		ResourceBriefsApi,
 		SettingsApi,
 		PermissionsApi,
 		AppApi {}

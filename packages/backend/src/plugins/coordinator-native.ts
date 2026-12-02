@@ -208,6 +208,17 @@ async function createFactory(
 	return adopted.extension;
 }
 
+/**
+ * 交付核验只在会话所在项目受信任时可用：未信任项目里插件调用一律被拒，附着视为不可用，
+ * 必需的交付策略随之关闭（新回复被拦下、历史按中性投影打开），而不是去调用会被拒的插件。
+ * 会话绑定前保持原判断。
+ */
+function boundProjectTrusted(host: NativeBootstrapHost, bootstrap: NativeBootstrapState): boolean {
+	const bound = bootstrap.bound;
+	if (!bound) return true;
+	return host.options.getSessionContext(bound.scope.sessionId)?.projectTrusted === true;
+}
+
 function adoptNative(
 	host: NativeBootstrapHost,
 	bootstrap: NativeBootstrapState,
@@ -217,7 +228,11 @@ function adoptNative(
 	bind: (session: PluginSessionCallerContext) => void,
 ): PluginNativeSession {
 	const { source } = binding.runtime;
-	const detachDelivery = bootstrap.delivery.attach(source, native, () => host.allowed(binding));
+	const detachDelivery = bootstrap.delivery.attach(
+		source,
+		native,
+		() => host.allowed(binding) && boundProjectTrusted(host, bootstrap),
+	);
 	const bindFactOwner = bindNativeFactOwner(host.options.factOwners, native, source, binding.abort.signal);
 	if (bindFactOwner && !bootstrap.bound) bootstrap.binders.add(bindFactOwner);
 	let stopping: Promise<void> | undefined;

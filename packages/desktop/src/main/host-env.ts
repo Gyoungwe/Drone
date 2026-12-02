@@ -99,7 +99,10 @@ export async function probeHostEnvironment(deps: HostEnvDeps): Promise<HostEnvir
 		cpu: {
 			model: cpus[0]?.model.trim() ?? "",
 			cores: cpus.length,
-			loadPercent: load == null || cpus.length === 0 ? null : Math.round((load / cpus.length) * 100),
+			loadPercent:
+				load == null || cpus.length === 0
+					? null
+					: Math.min(100, Math.max(0, Math.round((load / cpus.length) * 100))),
 		},
 		memory: {
 			totalBytes: totalMemory,

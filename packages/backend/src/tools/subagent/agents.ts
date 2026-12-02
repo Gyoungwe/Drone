@@ -1,6 +1,6 @@
 import { PROTECTED_KNOWLEDGE_AGENTS } from "@drone/shared";
 import { type BotEntry, type BundledBots, loadBotCatalog } from "../../bots/catalog";
-import { type BotMeta, parseBotFile } from "../../bots/definition";
+import { type BotMeta, botEnabled, parseBotFile } from "../../bots/definition";
 import { MAIN_BOT_ID } from "../../bots/identity";
 import { getAgentDir } from "../../session-engine/sdk";
 
@@ -36,7 +36,8 @@ export interface DiscoverAgentsOptions {
 
 export const BUILTIN_SCOUT: SubagentDefinition = {
 	name: "scout",
-	description: "快速代码侦察，读取并总结项目上下文，不修改文件。",
+	description:
+		"快速读项目里的代码和文件，总结出和当前任务相关的上下文。只读：不改文件，也不运行会改东西的命令。",
 	tools: ["read", "grep", "find", "ls", "webfetch"],
 	mcpAccess: "read-local",
 	systemPrompt:
@@ -59,14 +60,20 @@ export function parseAgentMarkdown(
 		playbooks: _playbooks,
 		avatar: _avatar,
 		draft: _draft,
+		enabled: _enabled,
+		memoryAccess: _memoryAccess,
+		permission: _permission,
+		skills: _skills,
+		extensions: _extensions,
 		...definition
 	} = fields;
 	return { ...definition, source, path };
 }
 
-/** 现有子智能体列表（面板、@ 选择、设置页、subagent 工具）里出现的：不含主 bot、草稿与清单外的随包文件。 */
+/** 现有子智能体列表（面板、@ 选择、设置页、subagent 工具）里出现的：不含主 bot、草稿、停用的与清单外的随包文件。 */
 function listedAsSubagent(agent: BotEntry): boolean {
 	if (!agent.name || agent.bot.id === MAIN_BOT_ID || agent.bot.state === "draft") return false;
+	if (!botEnabled(agent.bot)) return false;
 	return !agent.bot.issues.some((issue) => issue.code === "bundled-unverified");
 }
 

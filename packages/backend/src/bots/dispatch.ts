@@ -5,11 +5,12 @@ import type { MemoryStore } from "../memory/store";
 import type { PermissionRequestMeta } from "../permissions/gate";
 import { canonicalProjectId } from "../project-id";
 import { makeMemoryReadTools } from "../session-engine/harness/memory-tools";
-import type { InlineExtension } from "../session-engine/sdk";
+import type { DefaultResourceLoader, InlineExtension } from "../session-engine/sdk";
 import { makeMemoryNoteTool } from "../tools/memory-note";
 import { type MemoryToolHost, makeOwnedMemorySaveTool } from "../tools/memory-save";
 import type { SubagentDefinition } from "../tools/subagent/agents";
-import { CHILD_MEMORY_TOOLS, childIndex, memoryUsable } from "./bot-memory";
+import { CHILD_MEMORY_TOOLS, childIndex, memoryUsable, readableLayers } from "./bot-memory";
+import { allowedSkills, botEnabled, botMemoryAccess } from "./definition";
 import { KEYCHAIN_DRAFT_REASON, REVIEW_BOT_ID, SCOUT_BOT_ID } from "./identity";
 import type { BotDispatchHost, BotIdentity, BotRunDeps } from "./run-tracker";
 
@@ -50,6 +51,21 @@ export function childToolAllowlist(tools: readonly string[], bot?: SubagentDefin
 	];
 }
 
+type ChildSkillOptions = Pick<
+	ConstructorParameters<typeof DefaultResourceLoader>[0],
+	"noSkills" | "skillsOverride"
+>;
+
+/**
+ * 子会话的技能（交给 DefaultResourceLoader）：缺省不加载技能（与原来相同，含 scout 与没有身份的定义）；
+ * bot 定义写了非空的 `skills:` 才加载，且只留这些（项目里的只在项目受信任时，由子会话的 SettingsManager 决定）。
+ */
+export function childSkills(bot: SubagentDefinition["bot"]): ChildSkillOptions {
+	const allow = bot?.skills;
+	if (!allow?.length) return { noSkills: true };
+	return { skillsOverride: (base) => ({ ...base, skills: allowedSkills(base.skills, allow) }) };
+}
+
 /** 运行器能给子会话记忆的宿主能力（BotRuntime 的一部分；都可缺省）。 */
 export interface ChildMemoryHost {
 	runs: { liveIdentity(sessionId: string): BotIdentity | undefined };
@@ -59,8 +75,8 @@ export interface ChildMemoryHost {
 }
 
 /**
- * 子 bot 每次工作开始时拿到的记忆（规则 1）：这个 bot 的全局索引 + 当前项目的索引（受信任时），
- * 以及读写工具（memory_save / memory_note / memory_search / memory_get）。作者取运行中的会话身份。
+ * 子 bot 每次工作开始时拿到的记忆（规则 1）：这个 bot 的全局索引 + 当前项目的索引（受信任时；
+ * 定义里 memoryAccess 关掉的层不注入、工具读写都拒，只读的层拒写），以及读写工具（memory_save / memory_note / memory_search / memory_get）。作者取运行中的会话身份。
  * scout 与没有 bot 身份的定义返回空，行为与原来相同。索引在第一次运行开始时算好并固定，
  * 之后每次运行开始（含扩展触发的运行）都原样追加，提示缓存不变。
  */
@@ -73,13 +89,18 @@ export function botMemory(
 	if (!host || !store || !bot || !hasBotMemory(bot)) return [];
 	const projectId = canonicalProjectId(input.cwd);
 	const place = host.memoryPlacement?.();
+	const access = botMemoryAccess(bot);
 	const writer: MemoryToolHost = {
 		store: () => store,
 		...(place ? { place } : {}),
 		writer: async (sessionId) => {
 			const identity = host.runs.liveIdentity(sessionId);
 			if (!identity) return undefined;
-			return { author: botAuthor(identity.botId), ...(bot.memory ? { botDefault: bot.memory } : {}) };
+			return {
+				author: botAuthor(identity.botId),
+				access,
+				...(bot.memory ? { botDefault: bot.memory } : {}),
+			};
 		},
 	};
 	return [
@@ -89,10 +110,11 @@ export function botMemory(
 				let block: string | null = null;
 				pi.registerTool(makeOwnedMemorySaveTool(writer) as never);
 				pi.registerTool(makeMemoryNoteTool(writer) as never);
-				for (const tool of makeMemoryReadTools(store, projectId, memoryUsable(store, projectId)))
+				const layers = async () => readableLayers(access);
+				for (const tool of makeMemoryReadTools(store, projectId, memoryUsable(store, projectId), layers))
 					pi.registerTool(tool as never);
 				pi.on("before_agent_start", async (event) => {
-					block ??= childIndex(store, bot.id, input.cwd, input.projectTrusted);
+					block ??= childIndex(store, { id: bot.id, access }, input.cwd, input.projectTrusted);
 					return block ? { systemPrompt: `${event.systemPrompt}\n\n${block}` } : undefined;
 				});
 			},
@@ -108,6 +130,7 @@ const BOT_DISPATCH_REFUSALS = {
 	draft: "bot-draft",
 	keychain: "bot-keychain-unavailable",
 	main: "bot-main-not-dispatchable",
+	disabled: "bot-disabled",
 } as const;
 
 function refusal(agent: SubagentDefinition): string | undefined {
@@ -116,6 +139,8 @@ function refusal(agent: SubagentDefinition): string | undefined {
 	const codes = bot.issues.map((issue) => issue.code).join(", ");
 	if (bot.main)
 		return `${BOT_DISPATCH_REFUSALS.main}: "${agent.name}" is the main bot (the conversation itself).`;
+	if (!botEnabled(bot))
+		return `${BOT_DISPATCH_REFUSALS.disabled}: "${agent.name}" (${bot.id}) is turned off by the user and cannot run.`;
 	if (bot.state === "draft" && bot.issues.some((issue) => issue.params?.reason === KEYCHAIN_DRAFT_REASON))
 		return `${BOT_DISPATCH_REFUSALS.keychain}: "${agent.name}" (${bot.id}) cannot run: this computer has no usable system keychain, so Drone cannot verify the review records of analysis results.`;
 	if (bot.state === "draft")
@@ -148,6 +173,28 @@ const oneLine = (text: string, max = 200) => {
 	return flat.length > max ? `${flat.slice(0, max)}…` : flat;
 };
 
+/** 确认窗里列出定义中会放宽默认的字段：自动放行、第三方插件与技能、无人值守的例行任务、指定模型。 */
+function accessLines(agent: SubagentDefinition): string[] {
+	const bot = agent.bot;
+	const routines = (bot?.schedule ?? [])
+		.filter((entry) => entry.enabled)
+		.map(
+			(entry) =>
+				`${entry.name} (${entry.frequency} ${entry.time}${entry.project ? ` in ${entry.project}` : ""})`,
+		);
+	return [
+		...(bot?.permission === "full"
+			? ["Permission: full (auto-allows routine tool confirmations; irreversible actions still ask)"]
+			: []),
+		...(bot?.extensions?.length ? [`Extensions: ${oneLine(bot.extensions.join(", "), 1000)}`] : []),
+		...(bot?.skills?.length ? [`Skills: ${oneLine(bot.skills.join(", "), 1000)}`] : []),
+		...(routines.length
+			? [`Schedule: ${oneLine(routines.join("; "), 1000)} (runs on its own while background jobs are on)`]
+			: []),
+		...(agent.model ? [`Model: ${oneLine(agent.model, 200)}`] : []),
+	];
+}
+
 function confirmationText(agent: SubagentDefinition, digest: string, extra: string | undefined) {
 	const bot = agent.bot;
 	const name = oneLine(agent.name, 80);
@@ -157,6 +204,7 @@ function confirmationText(agent: SubagentDefinition, digest: string, extra: stri
 		`File: ${oneLine(agent.path ?? "(unknown)", 1000)}`,
 		`Content SHA-256: ${digest}`,
 		`Tools: ${oneLine(agent.tools.join(", "), 2000) || "(none)"}`,
+		...accessLines(agent),
 		...(bot?.confirmedBefore ? ["You confirmed this exact content before."] : []),
 		...(extra ? [extra] : []),
 		"Only confirm a bot you created or trust. Drone asks again whenever the file changes (and after each app start when the system keychain is unavailable).",

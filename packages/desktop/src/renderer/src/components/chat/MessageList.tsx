@@ -8,6 +8,7 @@ import {
 	deriveTurnUsage,
 	groupProcessRows,
 	isAwaitingFirstOutput,
+	type ProcessSegment,
 	parseDeliveryArgs,
 } from "@drone/shared";
 import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -15,7 +16,7 @@ import { useT } from "../../i18n";
 import { Slot } from "../../plugins/Slot";
 import { UI_SLOTS } from "../../plugins/slots";
 import { useSessionsStore } from "../../stores/sessions";
-import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
+import { selectTranscript, type UIMessage, useTranscriptStore } from "../../stores/transcript";
 import { useUiPreferencesStore } from "../../stores/ui-preferences";
 import { CenterOrb } from "./CenterOrb";
 import { DeliveryCards } from "./DeliveryCards";
@@ -41,7 +42,15 @@ const BOTTOM_THRESHOLD = 48;
  * 跟随中即时贴底（RO 回调早于 paint，无闪烁）；仅「向上滚动」脱离跟随，回到底部恢复；
  * 用户发出新消息与切换会话时强制回底。脱离跟随时显示浮动回底按钮。
  */
-export function MessageList() {
+export function MessageList({
+	renderProcess,
+	renderMessage,
+}: {
+	/** 过程段的外观由外壳决定（V2 传自己的过程块）；不传用旧界面的 ProcessBlock（逐行渲染子行） */
+	renderProcess?: (segment: ProcessSegment) => React.ReactNode;
+	/** 外壳接管个别消息（V2：被宿主拦下的回复换成说明卡）；返回 undefined 用默认呈现 */
+	renderMessage?: (message: UIMessage) => React.ReactNode | undefined;
+} = {}) {
 	const t = useT();
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
 	const transcript = useTranscriptStore((s) => selectTranscript(s, activeSessionId));
@@ -242,6 +251,8 @@ export function MessageList() {
 				/>
 			);
 		}
+		const custom = renderMessage?.(row.message);
+		if (custom !== undefined) return <div key={row.key}>{custom}</div>;
 		return (
 			<MessageItem
 				key={row.key}
@@ -274,9 +285,13 @@ export function MessageList() {
 	const grouped = useMemo(() => groupProcessRows(rows), [rows]);
 	const items: React.ReactNode[] = grouped.map((row) =>
 		row.kind === "process" ? (
-			<ProcessBlock key={row.key} segment={row}>
-				{row.rows.map(renderRow)}
-			</ProcessBlock>
+			renderProcess ? (
+				<div key={row.key}>{renderProcess(row)}</div>
+			) : (
+				<ProcessBlock key={row.key} segment={row}>
+					{row.rows.map(renderRow)}
+				</ProcessBlock>
+			)
 		) : (
 			renderRow(row)
 		),

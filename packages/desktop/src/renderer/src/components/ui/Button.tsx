@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from "react";
+import type { ButtonHTMLAttributes, Ref } from "react";
 
 /** U3：primary 黑 pill / secondary 描边 pill / ghost / danger；sm 28px、md 32px */
 type Variant = "ghost" | "primary" | "secondary" | "danger";
@@ -35,6 +35,7 @@ const TONE: Record<Tone, Record<Variant, string>> = {
 };
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+	ref?: Ref<HTMLButtonElement>;
 	variant?: Variant;
 	size?: Size;
 	tone?: Tone;

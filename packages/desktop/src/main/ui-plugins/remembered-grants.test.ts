@@ -8,16 +8,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DesktopRuntimeBridgeOptions } from "./runtime-bridge";
 
 const desktop = vi.hoisted(() => ({
-	showMessageBox: vi.fn(),
+	openHostPrompt: vi.fn(),
 	bridgeOptions: undefined as DesktopRuntimeBridgeOptions | undefined,
 	userData: "",
 }));
 vi.mock("electron", () => ({
 	app: { getPath: () => desktop.userData },
 	BrowserWindow: { fromWebContents: () => ({}) },
-	dialog: { showMessageBox: desktop.showMessageBox },
-	webContents: { fromId: () => ({ isDestroyed: () => false }) },
+	webContents: { fromId: () => ({ isDestroyed: () => false, send: () => undefined }) },
 }));
+vi.mock("./host-prompt-window", () => ({ openHostPrompt: desktop.openHostPrompt }));
 vi.mock("./runtime-bridge", () => ({
 	DesktopRuntimeBridge: class {
 		constructor(options: unknown) {
@@ -41,7 +41,7 @@ beforeEach(async () => {
 	dirs.state = join(dirs.root, "state");
 	dirs.notes = join(dirs.root, "notes");
 	await Promise.all([dirs.profile, dirs.state, dirs.notes].map((path) => mkdir(path)));
-	desktop.showMessageBox.mockReset();
+	desktop.openHostPrompt.mockReset();
 });
 afterEach(async () => {
 	await rm(dirs.root, { recursive: true, force: true });
@@ -110,39 +110,39 @@ describe("runtime startup approval", () => {
 	});
 
 	it("does not ask again for the same content, and asks again when the content changed", async () => {
-		desktop.showMessageBox.mockResolvedValue({ response: 1 });
+		desktop.openHostPrompt.mockResolvedValue(true);
 		expect(await approve(source())).toBe(true);
 		expect(await approve(source())).toBe(true);
-		expect(desktop.showMessageBox).toHaveBeenCalledTimes(1);
-		desktop.showMessageBox.mockResolvedValue({ response: 0 });
+		expect(desktop.openHostPrompt).toHaveBeenCalledTimes(1);
+		desktop.openHostPrompt.mockResolvedValue(false);
 		expect(await approve(source({ contentHash: "content-2" }))).toBe(false);
-		expect(desktop.showMessageBox).toHaveBeenCalledTimes(2);
+		expect(desktop.openHostPrompt).toHaveBeenCalledTimes(2);
 	});
 
 	it("treats a covering install-time policy approval as approval to start that content", async () => {
 		const approved = source({ policyConsent: consentForSource({ ...source(), contentHash: "content-1" }) });
 		expect(await approve(approved)).toBe(true);
-		expect(desktop.showMessageBox).not.toHaveBeenCalled();
-		desktop.showMessageBox.mockResolvedValue({ response: 0 });
+		expect(desktop.openHostPrompt).not.toHaveBeenCalled();
+		desktop.openHostPrompt.mockResolvedValue(false);
 		expect(await approve({ ...approved, contentHash: "content-2" })).toBe(false);
-		expect(desktop.showMessageBox).toHaveBeenCalledTimes(1);
+		expect(desktop.openHostPrompt).toHaveBeenCalledTimes(1);
 	});
 
 	it("does not remember a refusal or a source without content identity", async () => {
-		desktop.showMessageBox.mockResolvedValue({ response: 0 });
+		desktop.openHostPrompt.mockResolvedValue(false);
 		expect(await approve(source())).toBe(false);
-		desktop.showMessageBox.mockResolvedValue({ response: 1 });
+		desktop.openHostPrompt.mockResolvedValue(true);
 		expect(await approve(source({ contentHash: undefined }))).toBe(true);
 		expect(await approve(source({ contentHash: undefined }))).toBe(true);
-		expect(desktop.showMessageBox).toHaveBeenCalledTimes(3);
+		expect(desktop.openHostPrompt).toHaveBeenCalledTimes(3);
 	});
 
 	it("forgets the startup approval when the plugin is uninstalled", async () => {
-		desktop.showMessageBox.mockResolvedValue({ response: 1 });
+		desktop.openHostPrompt.mockResolvedValue(true);
 		await approve(source());
 		await desktopPluginGrants().forget(pluginId);
 		await approve(source());
-		expect(desktop.showMessageBox).toHaveBeenCalledTimes(2);
+		expect(desktop.openHostPrompt).toHaveBeenCalledTimes(2);
 	});
 });
 

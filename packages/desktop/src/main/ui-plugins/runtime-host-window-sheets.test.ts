@@ -3,6 +3,8 @@
 // install-time policy confirmation for pi-research was showing on the main window. The
 // directory grant panel was begun while that sheet was attached; AppKit never presented it and
 // session creation waited until the app quit. The fake dialog below models that behaviour.
+// 授权确认现由宿主独立授权窗（openHostPrompt）显示；假实现同样在作答前占住窗口，
+// 以验证同一窗口上的授权窗与目录面板仍按队列先后显示。
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,28 +19,29 @@ const appkit = vi.hoisted(() => {
 		attached: false,
 		destroyed: false,
 		bridgeOptions: undefined as DesktopRuntimeBridgeOptions | undefined,
-		answers: [] as ((response: number) => void)[],
+		answers: [] as ((approved: boolean) => void)[],
 		rejects: [] as ((error: Error) => void)[],
 		lostPanels: 0,
 		panels: 0,
 	};
 	const window = { isDestroyed: () => state.destroyed };
+	/** A host prompt is attached until the user answers; a later prompt waits behind it. */
+	const openHostPrompt = vi.fn(
+		(_parent: unknown, _request: unknown, _signal?: AbortSignal) =>
+			new Promise<boolean>((resolve, reject) => {
+				state.attached = true;
+				state.answers.push((approved) => {
+					state.attached = false;
+					resolve(approved);
+				});
+				state.rejects.push((error) => {
+					state.attached = false;
+					reject(error);
+				});
+			}),
+	);
 	const dialog = {
-		/** An alert is attached until the user answers; a later alert waits behind it. */
-		showMessageBox: vi.fn(
-			(_parent: unknown, _options: unknown) =>
-				new Promise<{ response: number; checkboxChecked: boolean }>((resolve, reject) => {
-					state.attached = true;
-					state.answers.push((response) => {
-						state.attached = false;
-						resolve({ response, checkboxChecked: false });
-					});
-					state.rejects.push((error) => {
-						state.attached = false;
-						reject(error);
-					});
-				}),
-		),
+		showMessageBox: vi.fn(),
 		/** A panel begun while a sheet is attached is never presented (it completes on window close). */
 		showOpenDialog: vi.fn((_parent: unknown, _options: unknown) => {
 			if (state.attached) {
@@ -49,14 +52,15 @@ const appkit = vi.hoisted(() => {
 			return Promise.resolve({ canceled: false, filePaths: [state.picked] });
 		}),
 	};
-	return { window, state, dialog };
+	return { window, state, dialog, openHostPrompt };
 });
 vi.mock("electron", () => ({
 	app: { getPath: () => appkit.state.userData },
 	BrowserWindow: { fromWebContents: () => appkit.window },
 	dialog: appkit.dialog,
-	webContents: { fromId: () => ({ isDestroyed: () => false }) },
+	webContents: { fromId: () => ({ isDestroyed: () => false, send: () => undefined }) },
 }));
+vi.mock("./host-prompt-window", () => ({ openHostPrompt: appkit.openHostPrompt }));
 vi.mock("./runtime-bridge", () => ({
 	DesktopRuntimeBridge: class {
 		constructor(options: unknown) {
@@ -87,6 +91,7 @@ beforeEach(async () => {
 		panels: 0,
 	});
 	appkit.dialog.showMessageBox.mockClear();
+	appkit.openHostPrompt.mockClear();
 	appkit.dialog.showOpenDialog.mockClear();
 });
 afterEach(async () => {
@@ -147,12 +152,16 @@ describe("host sheets on the main window during the first suite session", () => 
 		await vi.waitFor(() => expect(recall).toHaveBeenCalled());
 		await recall.mock.results[0]?.value;
 		await flushIo();
-		appkit.state.answers[0]?.(0);
+		expect(appkit.dialog.showOpenDialog).not.toHaveBeenCalled();
+		appkit.state.answers[0]?.(true);
 		await expect(policy).resolves.toBe(true);
 
 		expect(await settledWithin(activation, 2000)).toBe("settled");
 		expect(appkit.state.lostPanels).toBe(0);
 		expect(appkit.state.panels).toBe(1);
+		const [promptOrder] = appkit.openHostPrompt.mock.invocationCallOrder;
+		const [panelOrder] = appkit.dialog.showOpenDialog.mock.invocationCallOrder;
+		expect(promptOrder).toBeLessThan(panelOrder ?? 0);
 		const ports = await activation;
 		expect(ports.resources.map(({ kind }) => kind)).toContain("state");
 		await ports.dispose?.();
@@ -173,10 +182,10 @@ describe("host sheets on the main window during the first suite session", () => 
 		const startup = approveDesktopRuntime(owner, runtimeSource, undefined, undefined, ended.signal);
 		await vi.waitFor(() => expect(appkit.state.answers).toHaveLength(1));
 		ended.abort();
-		appkit.state.answers[0]?.(0);
+		appkit.state.answers[0]?.(true);
 		await expect(policy).resolves.toBe(true);
 		await expect(startup).resolves.toBe(false);
-		expect(appkit.dialog.showMessageBox).toHaveBeenCalledTimes(1);
+		expect(appkit.openHostPrompt).toHaveBeenCalledTimes(1);
 	});
 });
 
@@ -211,9 +220,10 @@ describe("window sheet queue safety and recovery", () => {
 		ended.abort();
 		expect(await settledWithin(startup, 200)).toBe("settled");
 		await expect(startup).resolves.toBe(false);
-		appkit.state.answers[0]?.(1);
+		appkit.state.answers[0]?.(false);
 		await expect(policy).resolves.toBe(false);
-		expect(appkit.dialog.showMessageBox).toHaveBeenCalledTimes(1);
+		expect(appkit.dialog.showMessageBox).not.toHaveBeenCalled();
+		expect(appkit.openHostPrompt).toHaveBeenCalledTimes(1);
 	});
 
 	it("skips queued open panels when activation or staged-output signal aborts", async () => {
@@ -242,7 +252,7 @@ describe("window sheet queue safety and recovery", () => {
 		).toBe("settled");
 		await expect(staged).rejects.toThrow("staged ended");
 
-		appkit.state.answers[0]?.(0);
+		appkit.state.answers[0]?.(true);
 		await expect(policy).resolves.toBe(true);
 		await flushIo();
 		expect(appkit.dialog.showOpenDialog).not.toHaveBeenCalled();
@@ -261,11 +271,11 @@ describe("window sheet recovery and destroyed windows", () => {
 		await expect(first).rejects.toThrow("dialog boom");
 
 		await vi.waitFor(() => expect(appkit.state.answers).toHaveLength(2));
-		appkit.state.answers[1]?.(0);
+		appkit.state.answers[1]?.(true);
 		await expect(second).resolves.toBe(true);
 
 		await vi.waitFor(() => expect(appkit.state.answers).toHaveLength(3));
-		appkit.state.answers[2]?.(1);
+		appkit.state.answers[2]?.(false);
 		await expect(third).resolves.toBe(false);
 
 		const fourth = requestPolicyApproval({ pluginId: "@gyoungwe/pi-d" }, appkit.window as BrowserWindow);
@@ -276,36 +286,36 @@ describe("window sheet recovery and destroyed windows", () => {
 		const queuedOpen = showOpenDialogSheet(appkit.window as BrowserWindow, { properties: ["openDirectory"] });
 		await vi.waitFor(() => expect(appkit.state.answers).toHaveLength(4));
 		appkit.state.destroyed = true;
-		appkit.state.answers[3]?.(0);
+		appkit.state.answers[3]?.(true);
 		await expect(fourth).resolves.toBe(false);
 		await expect(queuedPolicy).resolves.toBe(false);
 		await expect(queuedOpen).resolves.toEqual({ canceled: true, filePaths: [] });
-		expect(appkit.dialog.showMessageBox).toHaveBeenCalledTimes(4);
+		expect(appkit.openHostPrompt).toHaveBeenCalledTimes(4);
 		expect(appkit.dialog.showOpenDialog).not.toHaveBeenCalled();
 	});
 
 	it("denies a dismissed or orphaned confirmation and keeps the queue moving after a dialog throws", async () => {
 		const core = { pluginId: "@gyoungwe/pi-core", packageRoot: root(), entrypoint: join(root(), "r.mjs") };
-		appkit.dialog.showMessageBox.mockImplementationOnce(() => {
+		appkit.openHostPrompt.mockImplementationOnce(() => {
 			throw new Error("sync boom");
 		});
 		await expect(
 			requestPolicyApproval({ pluginId: "@gyoungwe/pi-a" }, appkit.window as BrowserWindow),
 		).rejects.toThrow("sync boom");
-		// Esc reports each dialog's cancelId.
+		// 关闭窗口或按 Esc 时授权窗回答拒绝。
 		const escStartup = approveDesktopRuntime(owner, core);
 		const escPolicy = requestPolicyApproval({ pluginId: "@gyoungwe/pi-b" }, appkit.window as BrowserWindow);
 		await vi.waitFor(() => expect(appkit.state.answers).toHaveLength(1));
-		appkit.state.answers[0]?.(0);
+		appkit.state.answers[0]?.(false);
 		await expect(escStartup).resolves.toBe(false);
 		await vi.waitFor(() => expect(appkit.state.answers).toHaveLength(2));
-		appkit.state.answers[1]?.(1);
+		appkit.state.answers[1]?.(false);
 		await expect(escPolicy).resolves.toBe(false);
 		// The window went away while the startup sheet showed; a late Allow grants nothing.
 		const orphan = approveDesktopRuntime(owner, core);
 		await vi.waitFor(() => expect(appkit.state.answers).toHaveLength(3));
 		appkit.state.destroyed = true;
-		appkit.state.answers[2]?.(1);
+		appkit.state.answers[2]?.(true);
 		await expect(orphan).resolves.toBe(false);
 	});
 });

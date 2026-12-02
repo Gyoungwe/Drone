@@ -3,6 +3,7 @@ import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { Button } from "../ui/Button";
+import { PromptCard, PromptKbd } from "../ui/PromptCard";
 
 /**
  * 重置签名密钥前的确认：写明之前的记录都会变成无法核对、不能撤销。回车在框里一律拦下，焦点先在「取消」，
@@ -27,36 +28,30 @@ function ResetConfirm({
 		} else if (event.key === "Escape") onCancel();
 	};
 	return (
-		<div
+		<PromptCard
+			tone="danger"
 			role="alertdialog"
-			aria-modal="false"
-			aria-label={t("bots.signing.confirmTitle")}
-			className="mt-2 rounded-lg border border-err/40 bg-err/5 p-3"
+			ariaModal={false}
+			ariaLabel={t("bots.signing.confirmTitle")}
+			title={t("bots.signing.confirmTitle")}
+			className="mt-2"
 			onKeyDown={onKeyDown}
+			footer={
+				<>
+					<Button ref={cancelRef} size="sm" variant="secondary" onClick={onCancel}>
+						{t("bots.signing.cancel")}
+						<PromptKbd>Esc</PromptKbd>
+					</Button>
+					<Button size="sm" variant="danger" disabled={busy} onClick={onConfirm}>
+						{t("bots.signing.confirm")}
+					</Button>
+				</>
+			}
 		>
-			<p className="text-[13px] font-medium text-ink">{t("bots.signing.confirmTitle")}</p>
-			<p className="mt-1 text-ink-2">{t("bots.signing.confirmBody")}</p>
+			<p className="text-ink-2">{t("bots.signing.confirmBody")}</p>
 			<p className="mt-1 font-medium text-err">{t("bots.signing.confirmIrreversible")}</p>
 			<p className="mt-1 text-[11px] text-ink-faint">{t("bots.signing.noEnter")}</p>
-			<div className="mt-2 flex justify-end gap-2">
-				<button
-					ref={cancelRef}
-					type="button"
-					className="rounded-lg px-3 py-2 text-ink-dim hover:bg-hover"
-					onClick={onCancel}
-				>
-					{t("bots.signing.cancel")}
-				</button>
-				<button
-					type="button"
-					className="rounded-full bg-err px-3 py-2 font-medium text-white disabled:opacity-40"
-					disabled={busy}
-					onClick={onConfirm}
-				>
-					{t("bots.signing.confirm")}
-				</button>
-			</div>
-		</div>
+		</PromptCard>
 	);
 }
 

@@ -1,0 +1,188 @@
+/* 知识与记忆：图谱 SVG 内的线色 / 填色（语义 Token）与装饰动画；减弱动效下连续动画停下。 */
+
+/* ── SVG：箭头、边、光珠、草稿线、节点 ──────── */
+
+.v2-kn-arrow {
+	fill: var(--color-ink);
+}
+
+.v2-kn-arrow[data-tone="muted"] {
+	fill: var(--color-border-strong);
+}
+
+.v2-kn-arrow[data-tone="warn"] {
+	fill: var(--color-warn);
+}
+
+.v2-kn-arrow[data-tone="ok"] {
+	fill: var(--color-ok);
+}
+
+.v2-kn-edge {
+	opacity: 0.18;
+	transition: opacity 0.2s var(--ease-editorial);
+}
+
+.v2-kn-edge[data-active] {
+	opacity: 1;
+}
+
+.v2-kn-edge-label rect {
+	fill: var(--color-surface);
+	stroke: var(--color-border);
+	stroke-width: 0.9;
+}
+
+.v2-kn-edge-label text {
+	fill: var(--color-ink-faint);
+	font-size: 9.5px;
+}
+
+.v2-kn-edge[data-active] .v2-kn-edge-label rect {
+	stroke: var(--color-border-strong);
+}
+
+.v2-kn-edge[data-active] .v2-kn-edge-label text {
+	fill: var(--color-ink-2);
+	font-weight: 500;
+}
+
+.v2-kn-pulse {
+	fill: var(--color-stream-head);
+}
+
+.v2-kn-pulse[data-qc] {
+	fill: var(--color-warn);
+}
+
+.v2-kn-draft {
+	fill: none;
+	stroke: var(--color-ink);
+	stroke-width: 1.4;
+	stroke-dasharray: 4 4;
+	pointer-events: none;
+}
+
+.v2-kn-node {
+	cursor: grab;
+	transition: opacity 0.2s var(--ease-editorial);
+}
+
+.v2-kn-node:active {
+	cursor: grabbing;
+}
+
+.v2-kn-node[data-dim] {
+	opacity: 0.26;
+}
+
+.v2-kn-node-disc {
+	fill: var(--color-surface);
+}
+
+.v2-kn-node-slug {
+	fill: var(--color-ink);
+	font-size: 11.2px;
+	font-weight: 500;
+}
+
+.v2-kn-node[data-hub] .v2-kn-node-slug {
+	font-size: 12px;
+}
+
+.v2-kn-node-slug[data-strong] {
+	font-weight: 600;
+}
+
+.v2-kn-node-kind {
+	fill: var(--color-ink-dim);
+	font-size: 9.8px;
+}
+
+.v2-kn-degree circle {
+	fill: var(--color-ink);
+}
+
+.v2-kn-degree text {
+	fill: var(--color-on-ink);
+	font: 600 8.5px / 1 var(--v2-font-mono, var(--font-mono));
+}
+
+.v2-kn-orbit-ring {
+	fill: none;
+	stroke: var(--color-border-strong);
+	stroke-width: 1;
+	stroke-dasharray: 3 4;
+}
+
+.v2-kn-orbit-dot {
+	fill: var(--color-ink-dim);
+}
+
+/* ── 装饰动画：选中光晕呼吸、主枢纽轨道慢转、点击涟漪 ── */
+
+.v2-kn-halo {
+	fill: none;
+	stroke-width: 1.1;
+	transform-box: fill-box;
+	transform-origin: center;
+	animation: v2-kn-halo 2.6s ease-in-out infinite;
+}
+
+.v2-kn-orbit {
+	transform-box: fill-box;
+	transform-origin: center;
+	animation: v2-kn-orbit 48s linear infinite;
+}
+
+.v2-kn-ripple {
+	fill: none;
+	pointer-events: none;
+	animation: v2-kn-ripple 0.75s var(--ease-editorial) forwards;
+}
+
+@keyframes v2-kn-halo {
+	0%,
+	100% {
+		opacity: 0.55;
+		transform: scale(1);
+	}
+	50% {
+		opacity: 0.18;
+		transform: scale(1.09);
+	}
+}
+
+@keyframes v2-kn-orbit {
+	from {
+		transform: rotate(0deg);
+	}
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+@keyframes v2-kn-ripple {
+	0% {
+		r: 16;
+		opacity: 0.72;
+		stroke-width: 1.8;
+	}
+	100% {
+		r: 58;
+		opacity: 0;
+		stroke-width: 0.5;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.v2-kn-halo,
+	.v2-kn-orbit,
+	.v2-kn .v2-set-stream > span {
+		animation: none;
+	}
+
+	.v2-kn-ripple {
+		display: none;
+	}
+}

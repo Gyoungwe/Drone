@@ -58,6 +58,8 @@ export function registerSettingsIpc(
 		setSubagentThinking: (agent, level) =>
 			models.setSubagentThinking(agent, level as SubagentThinkingLevel | null),
 		setBackgroundReviewerModel: (enabled) => models.setBackgroundReviewerModel(enabled),
+		getSummaryModel: async () => (await models.getSummaryModel()) ?? null,
+		setSummaryModel: (modelRef) => models.setSummaryModel(modelRef),
 		listSubagents: () => subagents.listAvailable(),
 		startProviderLogin: (loginId, providerId) => login.startLogin(loginId, providerId),
 		cancelProviderLogin: (loginId) => login.cancel(loginId),

@@ -7,16 +7,16 @@ import type { DesktopRuntimeBridgeOptions } from "./runtime-bridge";
 
 const desktop = vi.hoisted(() => ({
 	bridgeOptions: undefined as DesktopRuntimeBridgeOptions | undefined,
-	showMessageBox: vi.fn(),
+	openHostPrompt: vi.fn(),
 	window: {},
-	contents: { isDestroyed: vi.fn(() => false) },
+	contents: { isDestroyed: vi.fn(() => false), send: vi.fn() },
 }));
 vi.mock("electron", () => ({
 	app: { getPath: () => tmpdir() },
 	BrowserWindow: { fromWebContents: () => desktop.window },
-	dialog: { showMessageBox: desktop.showMessageBox },
 	webContents: { fromId: () => desktop.contents },
 }));
+vi.mock("./host-prompt-window", () => ({ openHostPrompt: desktop.openHostPrompt }));
 vi.mock("./runtime-bridge", () => ({
 	DesktopRuntimeBridge: class {
 		constructor(options: DesktopRuntimeBridgeOptions) {
@@ -105,7 +105,7 @@ function runtimeFor(inquiryRerun = true) {
 describe("desktop Inquiry rerun capability wiring", () => {
 	afterEach(() => {
 		desktop.bridgeOptions = undefined;
-		desktop.showMessageBox.mockReset();
+		desktop.openHostPrompt.mockReset();
 		desktop.contents.isDestroyed.mockReturnValue(false);
 	});
 
@@ -140,9 +140,13 @@ describe("desktop Inquiry rerun capability wiring", () => {
 				scope: { kind: "workspace", workspaceId: "/project", workspaceDirectory: "/project" },
 			},
 		);
-		desktop.showMessageBox.mockResolvedValue({ response: 1 });
+		desktop.openHostPrompt.mockResolvedValue(true);
 		expect(await approveDesktopRuntime(owner, baseSource, "capability:inquiry.rerun", detail)).toBe(true);
-		expect(desktop.showMessageBox).toHaveBeenCalledWith(desktop.window, expect.objectContaining({ detail }));
+		expect(desktop.openHostPrompt).toHaveBeenCalledWith(
+			desktop.window,
+			expect.objectContaining({ detail }),
+			undefined,
+		);
 		expect(detail).toContain("source-job-1");
 		expect(detail).toContain("workflow-1");
 	});

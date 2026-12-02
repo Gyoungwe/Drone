@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import { usePluginEntries } from "../../plugins/PluginRegions";
 import { UI_REGIONS } from "../../plugins/slots";
@@ -13,11 +13,11 @@ import {
 	ComposeIcon,
 	GearIcon,
 	HelpIcon,
-	ObsidianIcon,
+	HostServerIcon,
+	InfoIcon,
+	KnowledgeNavIcon,
 	PanelLeftIcon,
 	PuzzleIcon,
-	TaskBoardIcon,
-	TestIcon,
 } from "../icons";
 import { BotModeNavItems } from "./MemoryNavItem";
 import { SidebarSessions } from "./SidebarSessions";
@@ -51,22 +51,37 @@ const PRIMARY_ITEMS: ReadonlyArray<{
 }> = [
 	{ key: "newTask", icon: ComposeIcon, label: "newTask" },
 	{ key: "bots", icon: BotIcon, label: "bots" },
-	{ key: "knowledge", icon: ObsidianIcon, label: "knowledge" },
-	{ key: "skills", icon: TaskBoardIcon, label: "skills" },
-	{ key: "hosts", icon: TestIcon, label: "hosts" },
+	{ key: "knowledge", icon: KnowledgeNavIcon, label: "knowledge" },
+	{ key: "skills", icon: PuzzleIcon, label: "skills" },
+	{ key: "hosts", icon: HostServerIcon, label: "hosts" },
 ];
 
 export const WORKBENCH_NAV_ORDER: readonly PrimaryNavKey[] = Object.freeze(
 	PRIMARY_ITEMS.map(({ key }) => key),
 );
 
+const COLLAPSE_KEY = "drone.sidebar.collapsed";
+
 /**
  * 左侧研究工作台导航：一级入口保持稳定，项目和最近会话沿用真实会话数据。
  * 旧的设置和帮助入口收进头像菜单，但仍使用现有 SettingsStore 兼容跳转。
+ * counts=false（V2）：不显示任何数字（入口角标、主机数、项目会话数、相对时间）。
+ * sessions：项目与会话区插槽（V2 注入自己的积木；旧界面不传）。
+ * mergeMemory（V2）：知识库与记忆合成一个入口「知识与记忆」，进整页视图而不是知识库弹层；不再单列「记忆」。
  */
-const COLLAPSE_KEY = "drone.sidebar.collapsed";
-
-export function WorkbenchNav() {
+export function WorkbenchNav({
+	counts = true,
+	sessions,
+	account,
+	mergeMemory = false,
+}: {
+	counts?: boolean;
+	mergeMemory?: boolean;
+	/** 项目与会话区：外壳可替换（V2 传自己的积木）；不传用旧界面的 SidebarSessions */
+	sessions?: ReactNode;
+	/** 底部账户区：外壳可替换（V2 传自己的积木）；不传用旧界面的设置 / 帮助 / 关于菜单；传 null = 不要账户区 */
+	account?: ReactNode;
+}) {
 	const t = useT();
 	const [accountOpen, setAccountOpen] = useState(false);
 	const accountRef = useRef<HTMLDivElement>(null);
@@ -98,21 +113,29 @@ export function WorkbenchNav() {
 	const hostCount = useComputeStore(selectHosts).length;
 	const skillAttentionCount = useSettingsStore((s) => s.skillDiagnostics.length);
 	const botCount = useBotAttentionCount();
-	const badges = { newTask: 0, bots: botCount, knowledge: 0, skills: skillAttentionCount, hosts: 0 };
+	const badges = counts
+		? { newTask: 0, bots: botCount, knowledge: 0, skills: skillAttentionCount, hosts: 0 }
+		: { newTask: 0, bots: 0, knowledge: 0, skills: 0, hosts: 0 };
 	// 插件贡献的全屏视图（rail.view 区域，挂钩 4）
 	const pluginViews = usePluginEntries(UI_REGIONS.RailView);
 
 	// 角标数字进可读名：「Bot，有 2 件事等你定」
+	const navLabel = (label: PrimaryNavKey) =>
+		t(`workbench.nav.${mergeMemory && label === "knowledge" ? "knowledgeMemory" : label}`);
 	const navName = (label: PrimaryNavKey) =>
-		label === "bots" && botCount > 0
+		counts && label === "bots" && botCount > 0
 			? t("bots.nav.labelWithCount", { count: botCount })
-			: t(`workbench.nav.${label}`);
+			: navLabel(label);
 	const selectPrimary = (key: PrimaryNavKey) => {
 		if (key === "newTask") {
 			closeKnowledge();
 			setView("chat");
 			createDraftSession(cwd ?? undefined);
 			return;
+		}
+		if (key === "knowledge" && mergeMemory) {
+			closeKnowledge();
+			return setView("knowledge");
 		}
 		if (key === "knowledge") {
 			useUiStore.getState().setKnowledgeTab("home");
@@ -162,7 +185,9 @@ export function WorkbenchNav() {
 			</button>
 			<nav className="workbench-nav-list" aria-label={t("workbench.nav.title")}>
 				{PRIMARY_ITEMS.map(({ key, icon: Icon, label }) => {
-					const active = isPrimaryNavActive(key, { view, settingsOpen, settingsCategory });
+					const active =
+						isPrimaryNavActive(key, { view, settingsOpen, settingsCategory }) ||
+						(mergeMemory && key === "knowledge" && view === "memory");
 					return (
 						<button
 							key={key}
@@ -174,13 +199,13 @@ export function WorkbenchNav() {
 							aria-label={navName(label)}
 						>
 							<Icon size={17} />
-							<span>{t(`workbench.nav.${label}`)}</span>
+							<span>{navLabel(label)}</span>
 							{badges[key] > 0 && (
 								<span className="workbench-nav-badge" aria-hidden="true">
 									{badges[key]}
 								</span>
 							)}
-							{key === "hosts" && hostCount > 0 && (
+							{counts && key === "hosts" && hostCount > 0 && (
 								<span className="workbench-nav-count" aria-hidden="true">
 									{hostCount}
 								</span>
@@ -188,7 +213,7 @@ export function WorkbenchNav() {
 						</button>
 					);
 				})}
-				<BotModeNavItems />
+				<BotModeNavItems memory={!mergeMemory} />
 				{pluginViews.map((entry) => (
 					<button
 						key={entry.id}
@@ -207,60 +232,64 @@ export function WorkbenchNav() {
 					</button>
 				))}
 			</nav>
-			{!collapsed && <SidebarSessions />}
-			<div className="workbench-nav-account" ref={accountRef}>
-				<button
-					type="button"
-					className={`workbench-nav-account-button${accountOpen ? " is-open" : ""}`}
-					onClick={() => setAccountOpen((open) => !open)}
-					aria-label={t("workbench.nav.account")}
-					aria-haspopup="menu"
-					aria-expanded={accountOpen}
-					title={t("workbench.nav.account")}
-				>
-					<span className="workbench-nav-avatar" aria-hidden="true">
-						D
-					</span>
-					<span>{t("workbench.nav.account")}</span>
-				</button>
-				{accountOpen && (
-					<div className="workbench-nav-account-menu" role="menu">
-						<button
-							type="button"
-							role="menuitem"
-							onClick={() => {
-								setAccountOpen(false);
-								useSettingsStore.getState().openWith("general");
-							}}
-						>
-							<GearIcon size={15} />
-							{t("workbench.nav.settings")}
-						</button>
-						<button
-							type="button"
-							role="menuitem"
-							onClick={() => {
-								setAccountOpen(false);
-								useSettingsStore.getState().openWith("about");
-							}}
-						>
-							<HelpIcon size={15} />
-							{t("workbench.nav.help")}
-						</button>
-						<button
-							type="button"
-							role="menuitem"
-							onClick={() => {
-								setAccountOpen(false);
-								useSettingsStore.getState().openWith("about");
-							}}
-						>
-							<HelpIcon size={15} />
-							{t("settings.category.about")}
-						</button>
-					</div>
-				)}
-			</div>
+			{!collapsed && (sessions ?? <SidebarSessions />)}
+			{account !== undefined ? (
+				account
+			) : (
+				<div className="workbench-nav-account" ref={accountRef}>
+					<button
+						type="button"
+						className={`workbench-nav-account-button${accountOpen ? " is-open" : ""}`}
+						onClick={() => setAccountOpen((open) => !open)}
+						aria-label={t("workbench.nav.account")}
+						aria-haspopup="menu"
+						aria-expanded={accountOpen}
+						title={t("workbench.nav.account")}
+					>
+						<span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-surface text-ink-2">
+							<GearIcon size={14} />
+						</span>
+						<span>{t("workbench.nav.account")}</span>
+					</button>
+					{accountOpen && (
+						<div className="workbench-nav-account-menu" role="menu">
+							<button
+								type="button"
+								role="menuitem"
+								onClick={() => {
+									setAccountOpen(false);
+									useSettingsStore.getState().openWith("general");
+								}}
+							>
+								<GearIcon size={15} />
+								{t("workbench.nav.settings")}
+							</button>
+							<button
+								type="button"
+								role="menuitem"
+								onClick={() => {
+									setAccountOpen(false);
+									useSettingsStore.getState().openWith("about");
+								}}
+							>
+								<HelpIcon size={15} />
+								{t("workbench.nav.help")}
+							</button>
+							<button
+								type="button"
+								role="menuitem"
+								onClick={() => {
+									setAccountOpen(false);
+									useSettingsStore.getState().openWith("about");
+								}}
+							>
+								<InfoIcon size={15} />
+								{t("settings.category.about")}
+							</button>
+						</div>
+					)}
+				</div>
+			)}
 		</aside>
 	);
 }

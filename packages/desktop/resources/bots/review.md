@@ -1,7 +1,7 @@
 ---
 id: review
 name: review
-description: 审核 bot：校验证据清单、证据胶囊、分析计划与重放证明；审核分析结果与交付物。
+description: 审核分析结果和交付物：校验证据清单、证据胶囊、分析计划与重放证明，每条结论都指向证据。不改被审内容、不跑计算、不替对方修正，结论只写进交接报告。
 avatar: mantis
 memory: project
 tools: [read, grep, find, ls, set_status, contact_supervisor, evidence_validate_manifest, evidence_validate_capsule, evidence_validate_analysis_plan, evidence_verify_replay]

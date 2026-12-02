@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const electron = vi.hoisted(() => ({ showMessageBox: vi.fn() }));
 vi.mock("electron", () => ({ dialog: { showMessageBox: electron.showMessageBox } }));
+const prompt = vi.hoisted(() => ({ openHostPrompt: vi.fn() }));
+vi.mock("./host-prompt-window", () => ({ openHostPrompt: prompt.openHostPrompt }));
 
 import { policyApprovalMessage, policySentences, requestPolicyApproval } from "./policy-approval";
 
@@ -25,7 +27,10 @@ const webdav: PluginCredentialSlot = {
 };
 const runtimeEndpoint = { runtimeEndpoint: { allowed: true as const, credentialSlot: "webdav" } };
 
-beforeEach(() => electron.showMessageBox.mockReset());
+beforeEach(() => {
+	electron.showMessageBox.mockReset();
+	prompt.openHostPrompt.mockReset();
+});
 
 describe("the policy lines", () => {
 	it("shows one line per host-kept secret and one for the runtime endpoint", () => {
@@ -99,10 +104,19 @@ describe("the dialog", () => {
 		);
 	});
 
-	it("attaches to the window it is given", async () => {
-		const parent = { id: 7 } as never;
-		electron.showMessageBox.mockResolvedValue({ response: 1 });
-		await requestPolicyApproval({ pluginId: "@fixture/research", credentials: [zoteroLocal] }, parent);
-		expect(electron.showMessageBox.mock.calls[0]?.[0]).toBe(parent);
+	it("asks on the window it is given with the policy lines, and approves only on Allow", async () => {
+		const parent = { id: 7, isDestroyed: () => false } as never;
+		const request = { pluginId: "@fixture/research", credentials: [zoteroLocal] };
+		prompt.openHostPrompt.mockResolvedValue(false);
+		expect(await requestPolicyApproval(request, parent)).toBe(false);
+		expect(electron.showMessageBox).not.toHaveBeenCalled();
+		const [window, shown] = prompt.openHostPrompt.mock.calls[0] ?? [];
+		expect(window).toBe(parent);
+		const line = policySentences(request)[0];
+		expect(shown).toMatchObject({ approve: expect.any(String), deny: expect.any(String) });
+		expect([line?.zh, line?.en].some((text) => text && shown.detail.includes(text))).toBe(true);
+		expect(shown.title).toContain("@fixture/research");
+		prompt.openHostPrompt.mockResolvedValue(true);
+		expect(await requestPolicyApproval(request, parent)).toBe(true);
 	});
 });

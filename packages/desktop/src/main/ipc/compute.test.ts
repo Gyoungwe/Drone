@@ -106,6 +106,16 @@ describe("registerComputeIpc", () => {
 		const invalid = await mocks.handlers.get(channelOf(ComputeContract, "getHost"))!(event, "bad host");
 		expect(invalid).toMatchObject({ code: "invalid_arguments" });
 		expect(service.getHost).not.toHaveBeenCalled();
+		// listJobs: 无参与带过滤都放行，畸形过滤与多余参数被拒。
+		const listJobs = mocks.handlers.get(channelOf(ComputeContract, "listJobs"));
+		if (!listJobs) throw new Error("Missing listJobs handler");
+		expect(await listJobs(event)).toEqual([]);
+		expect(await listJobs(event, { hostId: host.id, limit: 5 })).toEqual([]);
+		expect(service.listJobs).toHaveBeenNthCalledWith(1, undefined);
+		expect(service.listJobs).toHaveBeenNthCalledWith(2, { hostId: host.id, limit: 5 });
+		expect(await listJobs(event, { limit: 0 })).toMatchObject({ code: "invalid_arguments" });
+		expect(await listJobs(event, {}, {})).toMatchObject({ code: "invalid_arguments" });
+		expect(service.listJobs).toHaveBeenCalledTimes(2);
 		unbind();
 		expect(mocks.removeHandler).toHaveBeenCalledWith(channelOf(ComputeContract, "listHosts"));
 	});

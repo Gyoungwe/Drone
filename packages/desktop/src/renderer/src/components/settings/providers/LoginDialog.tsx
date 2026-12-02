@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { useT } from "../../../i18n";
 import { useProviderLoginStore } from "../../../stores/provider-login";
 import { Button } from "../../ui/Button";
+import { EditorialModal } from "../../ui/EditorialModal";
+import { PromptKbd } from "../../ui/PromptCard";
 
 /**
  * 交互登录对话框：渲染 backend LoginService 桥接来的 AuthInteraction 事件。
@@ -35,26 +37,35 @@ export function LoginDialog() {
 	const prompt = pendingPrompt?.prompt;
 
 	return (
-		<div
-			className="fixed inset-0 z-(--z-dialog-top) flex items-center justify-center bg-ink/20"
-			role="dialog"
-			aria-modal
+		<EditorialModal
+			open
+			title={t(login.loginKind === "apiKey" ? "settings.login.apiKeyTitle" : "settings.login.title", {
+				name: login.providerName,
+			})}
+			tone={login.error ? "err" : "working"}
+			showTopAccentBar={Boolean(login.error)}
+			size="sm"
+			testId="provider-login-dialog"
+			closeOnBackdropClick={false}
+			onClose={login.error ? dismiss : cancel}
+			footer={
+				login.error ? (
+					<Button size="sm" variant="primary" onClick={dismiss}>
+						{t("common.close")}
+						<PromptKbd inverted>Esc</PromptKbd>
+					</Button>
+				) : (
+					<Button size="sm" variant="secondary" onClick={cancel}>
+						{t("common.cancel")}
+						<PromptKbd>Esc</PromptKbd>
+					</Button>
+				)
+			}
 		>
-			<div className="w-[440px] rounded-xl border border-border bg-surface p-4 shadow-dialog">
-				<h3 className="text-sm font-semibold text-ink">
-					{t(login.loginKind === "apiKey" ? "settings.login.apiKeyTitle" : "settings.login.title", {
-						name: login.providerName,
-					})}
-				</h3>
-				{login.providerId === "google-antigravity" && (
-					<p className="mt-2 rounded-lg bg-warn/10 px-3 py-2 text-xs leading-4 text-warn">
-						{t("settings.login.antigravityWarning")}
-					</p>
-				)}
-
+			<div className="space-y-3">
 				{/* 设备码：验证码 + 验证链接，SDK 侧自行轮询 */}
 				{deviceCode && (
-					<div className="mt-3 rounded-lg bg-hover px-3 py-3">
+					<div className="rounded-lg border border-border bg-canvas/70 px-3 py-3">
 						<p className="text-[11px] text-ink-faint">{t("settings.login.deviceCodeHint")}</p>
 						<p className="mt-1 select-all text-center font-mono text-lg font-semibold tracking-widest text-ink">
 							{deviceCode.userCode}
@@ -78,7 +89,7 @@ export function LoginDialog() {
 
 				{/* 浏览器授权：已自动打开，URL 可点击/复制兜底 */}
 				{authUrl && (
-					<div className="mt-3 rounded-lg bg-hover px-3 py-3">
+					<div className="rounded-lg border border-border bg-canvas/70 px-3 py-3">
 						<p className="text-xs text-ink-2">{t("settings.login.browserHint")}</p>
 						<button
 							type="button"
@@ -96,7 +107,7 @@ export function LoginDialog() {
 
 				{/* 选择提示（如 codex 的浏览器/设备码二选一） */}
 				{prompt?.type === "select" && (
-					<div className="mt-3">
+					<div>
 						<p className="text-[12px] text-ink-2">{prompt.message}</p>
 						<div className="mt-2 flex flex-col items-stretch gap-2">
 							{prompt.options.map((option) => (
@@ -123,7 +134,7 @@ export function LoginDialog() {
 
 				{/* info 链接 */}
 				{infoLinks && infoLinks.length > 0 && (
-					<div className="mt-2 flex flex-wrap gap-2">
+					<div className="flex flex-wrap gap-2">
 						{infoLinks.map((link) => (
 							<button
 								key={link.url}
@@ -139,7 +150,7 @@ export function LoginDialog() {
 
 				{/* 状态行：等待中 spinner + 最新 progress/info 文案 */}
 				{!login.error && (
-					<div className="mt-3 flex items-center gap-2 text-[11px] text-ink-faint">
+					<div className="flex items-center gap-2 text-[11px] text-ink-faint">
 						<span className="h-3 w-3 shrink-0 animate-spin rounded-full border-[1.5px] border-current border-t-transparent" />
 						<span className="truncate">
 							{login.statusLine ??
@@ -153,22 +164,12 @@ export function LoginDialog() {
 				)}
 
 				{login.error && (
-					<p className="mt-3 rounded-lg bg-err/10 px-3 py-2 text-[12px] break-all text-err">
+					<p className="rounded-lg bg-err/10 px-3 py-2 text-[12px] break-all text-err">
 						{t("settings.login.failed")}：{login.error}
 					</p>
 				)}
-
-				<div className="mt-4 flex justify-end">
-					{login.error ? (
-						<Button variant="primary" onClick={dismiss}>
-							{t("common.close")}
-						</Button>
-					) : (
-						<Button onClick={cancel}>{t("common.cancel")}</Button>
-					)}
-				</div>
 			</div>
-		</div>
+		</EditorialModal>
 	);
 }
 

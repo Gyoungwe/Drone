@@ -1208,3 +1208,19 @@ backend 类型在桌面端的 `typecheck` 里看不见，报的是
 **一个标记**：回报类等你定的事（卡住带问题、有疑点）的「已处理」只存在交接记录的 `handled:{at,submittedAt}` 里（宿主签名覆盖）。晨间简报的 `resolveDispatchTask` 有交接记录时写进这里，`catchUp()` 按它过滤；任务书卡的 `markHandoffHandled` 写同一个字段，晨间简报跟着 `onHandoffChanged` 重读。分派任务行的 `resolved` 只用于留存清理和交接记录已被清掉的情况，不要再拿它当第二份「已处理」。不要把「已处理」放回 localStorage。
 
 **重置签名密钥**：`HostSigningKey.reset()` 只在钥匙串可用、密钥文件打不开时换新密钥；密钥正常或没有钥匙串时只回报状态。同时到达的重置合成一次（双击不会生成两把）。重置会让所有已有记录变为无法核对（交接记录、以后用同一把钥匙的跨启动确认），要交付的分析结果须重新复核；这是预期代价，不要做「旧钥匙兜底核对」。进程在删旧文件后被杀：下次启动没有密钥文件，照常生成新的。
+
+## 2026-12-02 · 回复全变成「could not be verified for delivery」：先查插件是不是装了两份
+
+**症状**：每轮最后只剩 "This response could not be verified for delivery…"，助手消息带 `errorMessage: "Final delivery unavailable"`，工具步骤照常跑、最终答复被中止；日志只有 "Host final delivery failed; assistant output suppressed."（SDK 不透出原因）。
+
+**原因**：`pi-knowledge` 声明 `deliveryProjection: "required"`，`NativeSessionDelivery.policy()` 要求所有选中扩展都能核对来源。`settings.json` 里装着 `npm:@gyoungwe/research-suite` 时，它在自己 `node_modules` 里又带一份 `pi-core / pi-knowledge / pi-research` 并注册为扩展；这几份核对不到，被判 `unconfirmed`，整轮策略直接 `closed`，每次 `finalize` 抛 "Native delivery policy is unavailable"。
+
+**处理**：从 `~/.pi/agent(-dev)/settings.json` 的 packages 去掉 research-suite（三个插件顶层已单独受管）。排查同类问题时在 `NativeSessionDelivery.start()` 临时打印 `policy` 与 `selected` 各路径的 `kind`，看哪条是 `unconfirmed`；不要为了让回复出来放宽「来源未确认就关闭交付」。
+
+## 2026-12-02 · 无归属的系统对话框会卡住整个主进程；授权放宿主独立窗
+
+**症状**：调试端口（`--remote-debugging-port`）连上但不回任何数据，渲染层心跳停在某一分钟，CPU 为 0；屏幕上开着一个没有挂在窗口上的系统确认框。
+
+**原因**：macOS 上 `dialog.showMessageBox(options)` 不带父窗口时是整个应用模态（runModal），主进程的事件循环停在对话框里，直到用户作答；CDP、IPC、心跳全部等它。带父窗口的 `showMessageBoxSheet` 是 sheet，不阻塞。
+
+**做法**：安全边界上的确认（插件任务授权、策略授权、远程计算确认）一律走 `showHostPromptSheet`（宿主独立窗：无 preload、关 JS、nonce 链接作答），挂在当前主窗口并与其它宿主对话框排队；确实没有窗口时按取消处理，不要退回无归属系统框。

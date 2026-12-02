@@ -27,6 +27,8 @@ export interface ProjectEntry {
 	addedIndex: number;
 }
 
+export type ProjectSearchScope = "currentFirst" | "all";
+
 interface ProjectsStore {
 	/** 磁盘上的全部历史会话（跨项目） */
 	allSessions: SessionMeta[];
@@ -34,11 +36,13 @@ interface ProjectsStore {
 	addedProjects: string[];
 	selectedCwd: string | null;
 	search: string;
+	searchScope: ProjectSearchScope;
 	loading: boolean;
 	loaded: boolean;
 	load: () => Promise<void>;
 	select: (cwd: string | null) => void;
 	setSearch: (search: string) => void;
+	setSearchScope: (scope: ProjectSearchScope) => void;
 	addProject: () => Promise<void>;
 	/** 删除历史会话（含磁盘文件）；若该会话在顶栏打开中则一并关闭 */
 	deleteSession: (session: SessionMeta) => Promise<void>;
@@ -53,6 +57,7 @@ export const useProjectsStore = create<ProjectsStore>((set, get) => ({
 	addedProjects: loadAddedProjects(),
 	selectedCwd: null,
 	search: "",
+	searchScope: "currentFirst",
 	loading: false,
 	loaded: false,
 
@@ -75,6 +80,7 @@ export const useProjectsStore = create<ProjectsStore>((set, get) => ({
 	select: (cwd) => set({ selectedCwd: cwd, search: "" }),
 
 	setSearch: (search) => set({ search }),
+	setSearchScope: (searchScope) => set({ searchScope }),
 
 	addProject: async () => {
 		const cwd = await getPi().pickDirectory();
@@ -170,6 +176,16 @@ export function deriveProjects(state: Pick<ProjectsStore, "allSessions" | "added
 	return [...byCwd.values()].sort((a, b) => b.addedIndex - a.addedIndex || b.lastActive - a.lastActive);
 }
 
+function matchesSessionQuery(session: SessionMeta, query: string): boolean {
+	if (!query) return true;
+	const dir = session.cwd.split(/[\\/]/u).filter(Boolean).pop()?.toLowerCase() ?? "";
+	return (
+		(session.name ?? "").toLowerCase().includes(query) ||
+		session.sessionId.toLowerCase().includes(query) ||
+		dir.includes(query)
+	);
+}
+
 /** 选中项目下按搜索过滤后的会话（按最后活动倒序） */
 export function deriveSessions(
 	state: Pick<ProjectsStore, "allSessions" | "selectedCwd" | "search">,
@@ -178,6 +194,28 @@ export function deriveSessions(
 	const query = state.search.trim().toLowerCase();
 	return state.allSessions
 		.filter((s) => s.cwd === state.selectedCwd)
-		.filter((s) => !query || (s.name ?? "").toLowerCase().includes(query) || s.sessionId.includes(query))
+		.filter((s) => matchesSessionQuery(s, query))
 		.sort((a, b) => (b.modifiedAt ?? b.createdAt) - (a.modifiedAt ?? a.createdAt));
+}
+
+/** #10 搜索结果分组：优先当前项目，搜不到或全局模式同时返回其他项目结果（两组分开展示） */
+export function deriveSearchResults(
+	state: Pick<ProjectsStore, "allSessions" | "selectedCwd" | "search" | "searchScope">,
+): { current: SessionMeta[]; global: SessionMeta[]; usedGlobalFallback: boolean } {
+	const query = state.search.trim().toLowerCase();
+	const sortByRecent = (a: SessionMeta, b: SessionMeta) =>
+		(b.modifiedAt ?? b.createdAt) - (a.modifiedAt ?? a.createdAt);
+	const current = state.selectedCwd
+		? state.allSessions
+				.filter((s) => s.cwd === state.selectedCwd && matchesSessionQuery(s, query))
+				.sort(sortByRecent)
+		: [];
+	if (!query) return { current, global: [], usedGlobalFallback: false };
+	const global = state.allSessions
+		.filter((s) => s.cwd !== state.selectedCwd && matchesSessionQuery(s, query))
+		.sort(sortByRecent);
+	if (state.searchScope === "all") {
+		return { current, global, usedGlobalFallback: false };
+	}
+	return { current, global, usedGlobalFallback: current.length === 0 && global.length > 0 };
 }

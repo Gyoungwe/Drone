@@ -24,8 +24,14 @@ export const enSettingsConnections: typeof zhSettingsConnections = {
 	providers: {
 		empty: "No model services available",
 		catalogHint:
-			"Model catalog uses SDK built-in data and local cache; click the button to fetch the latest from pi.dev",
+			"Focused on ChatGPT, Claude, Antigravity, and Custom providers; click refresh to update catalog.",
 		refresh: "Refresh model catalog from network",
+		refreshed: "Model catalog updated",
+		refreshFailed: "Refresh failed",
+		otherConfigured: "Other configured providers ({count})",
+		antigravityPi17: "Awaiting Pi 1.7 built-in",
+		antigravityPi17Hint:
+			"Hand-coded Antigravity auth has been retired; built-in support arrives with the Pi 1.7 upgrade.",
 		custom: "Custom",
 		overrideBuiltin: "Override",
 		modelCount: "{count} models",

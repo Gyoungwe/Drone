@@ -127,6 +127,16 @@ it("names the failing schedule entry and field", () => {
 	expect(parsed.fields?.schedule).toHaveLength(1);
 });
 
+it("reads a monthly entry with its day and rejects a day outside 1–31", () => {
+	const head =
+		'id: a\nname: a\nschedule:\n  - name: m\n    task: t\n    frequency: monthly\n    time: "09:00"\n';
+	const ok = parseBotFile(file(`${head}    monthDay: 15`));
+	expect(ok.issues).toEqual([]);
+	expect(ok.fields?.schedule?.[0]).toMatchObject({ frequency: "monthly", monthDay: 15 });
+	const bad = parseBotFile(file(`${head}    monthDay: 32`));
+	expect(bad.issues).toEqual([{ code: "schedule-invalid", params: { index: 0, field: "monthDay" } }]);
+});
+
 it("explains files it cannot read instead of skipping them silently", () => {
 	expect(parseBotFile("no header").issues).toEqual([{ code: "frontmatter-missing" }]);
 	expect(parseBotFile(file("description: nameless")).issues).toEqual([{ code: "name-missing" }]);

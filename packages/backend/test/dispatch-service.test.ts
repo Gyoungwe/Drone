@@ -7,6 +7,7 @@ import type { BotEntry } from "../src/bots/catalog";
 import { GlobalChannelWatcher, globalChannelRoot, hostEntry, parseMessages } from "../src/dispatch/channel";
 import type { DispatchHost, DispatchRunInput } from "../src/dispatch/dispatcher";
 import { unattendedGate } from "../src/dispatch/host";
+import { routineIds } from "../src/dispatch/routines";
 import { DispatchService } from "../src/dispatch/service";
 import { formatPostEntry } from "../src/tools/channel-watch/post";
 
@@ -141,7 +142,7 @@ async function setup(reports: Array<Partial<NonNullable<HandoffRecord["report"]>
 			expect(state.tasks.every((task) => !["pending", "started"].includes(task.state))).toBe(true);
 			return state;
 		});
-	return { root, agentDir, now, runs, records, service, idle };
+	return { root, agentDir, now, runs, records, schedule, service, idle };
 }
 
 /** Completion signal: resolves on the first logged row that matches (subscribe before triggering). */
@@ -388,4 +389,12 @@ it("the unattended gate of host-started work answers every question with no, rep
 	expect(await gate.confirm("bash", "rm -rf ~/Documents", { kind: "command" })).toBe(false);
 	expect(await gate.confirm("write", "/etc/hosts", { kind: "path", explicit: true })).toBe(false);
 	expect(await gate.confirm("bash", "rm -rf ~/Documents", { kind: "command" })).toBe(false);
+});
+
+it("run now: a routine starts at once through the same queue; an unknown entry fails", async () => {
+	const { runs, schedule, service, idle } = await setup();
+	await service.runRoutineNow({ botId: "literature", index: 0 }).then(idle);
+	const at = "@manual-2026-11-30T20:00:00.000Z";
+	expect(runs.map((run) => run.trigger.triggerId)).toEqual([`${routineIds("literature", schedule)[0]}${at}`]);
+	await expect(service.runRoutineNow({ botId: "literature", index: 3 })).rejects.toThrow("routine-not-found");
 });

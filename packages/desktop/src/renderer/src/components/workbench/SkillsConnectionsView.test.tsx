@@ -251,3 +251,68 @@ describe("SkillsConnectionsView capability state", () => {
 		expect(skillSource("my-local-skill", "local", "user").key).toBe("local");
 	});
 });
+
+describe("MCP preset catalog confirmation", () => {
+	it("reflects mcp.json presets from getMcpConfig and requires explicit confirmation before writing", async () => {
+		vi.stubGlobal("React", React);
+		useI18nStore.setState({ language: "en" });
+		vi.spyOn(useSettingsStore.getState(), "refresh").mockResolvedValue(undefined);
+		vi.spyOn(useUiPluginsStore.getState(), "loadAll").mockResolvedValue(undefined);
+		const { bridge } = installRowBridge();
+		const getMcpConfig = vi.fn<PiApi["getMcpConfig"]>().mockResolvedValue({
+			path: "/tmp/mcp.json",
+			cwd: null,
+			servers: [
+				{
+					name: "fetch",
+					transport: "stdio",
+					command: "uvx",
+					disabled: false,
+					scope: "user",
+					sourcePath: "/tmp/mcp.json",
+				},
+			],
+		});
+		const addMcpPreset = vi.fn<PiApi["addMcpPreset"]>().mockResolvedValue({
+			path: "/tmp/mcp.json",
+			cwd: null,
+			servers: [
+				{
+					name: "fetch",
+					transport: "stdio",
+					command: "uvx",
+					disabled: false,
+					scope: "user",
+					sourcePath: "/tmp/mcp.json",
+				},
+				{
+					name: "time",
+					transport: "stdio",
+					command: "uvx",
+					disabled: false,
+					scope: "user",
+					sourcePath: "/tmp/mcp.json",
+				},
+			],
+		});
+		vi.stubGlobal("pi", { ...bridge, getMcpConfig, addMcpPreset });
+		render(<SkillsConnectionsView />);
+		fireEvent.click(screen.getByRole("button", { name: "MCP" }));
+		const catalog = screen.getByTestId("mcp-reference-catalog");
+		const fetchCard = within(catalog).getByText("Fetch (Official Reference)").closest("li");
+		if (!fetchCard) throw new Error("Fetch card missing");
+		await waitFor(() =>
+			expect(within(fetchCard).getByRole("button", { name: "Installed" })).toHaveProperty("disabled", true),
+		);
+
+		const timeCard = within(catalog).getByText("Time (Official Reference)").closest("li");
+		if (!timeCard) throw new Error("Time card missing");
+		fireEvent.click(within(timeCard).getByRole("button", { name: "One-Click Install" }));
+		expect(addMcpPreset).not.toHaveBeenCalled();
+		fireEvent.click(within(timeCard).getByRole("button", { name: "Confirm write" }));
+		await waitFor(() => expect(addMcpPreset).toHaveBeenCalledExactlyOnceWith("mcp-time"));
+		await waitFor(() =>
+			expect(within(timeCard).getByRole("button", { name: "Installed" })).toHaveProperty("disabled", true),
+		);
+	});
+});

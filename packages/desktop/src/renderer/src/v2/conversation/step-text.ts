@@ -1,0 +1,68 @@
+import type { MilestoneLabel } from "../../components/shell/splash/draw-milestones";
+import type { useT } from "../../i18n";
+import type { StreamTick } from "./HorizonStream";
+import type { ProcessStep, RunModel, RunState } from "./process-model";
+
+type T = ReturnType<typeof useT>;
+
+/** 步骤标题：进行态 / 完成态（「正在读取 → 已读取」）；出错为「{种类}调用失败」 */
+export function stepTitle(step: ProcessStep, t: T): string {
+	if (step.status === "error")
+		return t("message.v2.step.failedTitle", { kind: t(`message.v2.kind.${step.kind}`) });
+	return t(`message.v2.verb.${step.verb}.${step.status === "done" ? "done" : "pending"}`);
+}
+
+/** 右侧等宽标注：完成 = 耗时（有起止时间且 ≥ 50ms 才显示），进行中 / 等你定 / 出错 = 状态词 */
+export function stepStatusText(step: ProcessStep, state: RunState, t: T): string {
+	if (step.status === "error") return t("message.v2.step.error");
+	if (step.status === "active")
+		return state === "waiting" ? t("message.v2.step.waiting") : t("message.v2.step.active");
+	// 历史回放常只有结束时间（或起止相同）：不足 50ms 的时长没有意义，不显示
+	if (step.startedAt !== undefined && step.endedAt !== undefined && step.endedAt - step.startedAt >= 50) {
+		const seconds = (step.endedAt - step.startedAt) / 1000;
+		return seconds < 10 ? `${seconds.toFixed(1)}s` : `${Math.round(seconds)}s`;
+	}
+	return "";
+}
+
+/** 流光刻度：第 i 步结束落在 (i+1)/(n+1)，与进度估算同一刻度 */
+export function streamTicks(run: RunModel): StreamTick[] {
+	const n = run.steps.length;
+	return run.steps.map((step, i) => ({
+		at: (i + 1) / (n + 1),
+		done: step.status === "done",
+		warn: run.state === "waiting" && step.status === "active",
+	}));
+}
+
+export function runHeadline(run: RunModel, t: T): string {
+	if (run.headline) return run.headline;
+	const active = run.steps.findLast((s) => s.status === "active");
+	if (run.state === "running") return active ? stepTitle(active, t) : t("message.v2.headline.running");
+	if (run.state === "waiting") return t("message.v2.headline.waiting");
+	return run.state === "done" ? t("message.v2.headline.done") : t(`message.v2.state.${run.state}`);
+}
+
+const MEADOW_DEFAULTS = ["search", "analyze", "collab", "deliver"] as const;
+
+/**
+ * 会话草坪四个地标的注释：本轮步骤够 4 个时按顺序均匀取 4 步（进行态 → 完成态），
+ * 不够时用默认的科研闭环文案（检索 → 分析 → 协同与撰写 → 交付）补齐；失败的步骤注释为「{种类}调用失败」；一轮已结束时，做完的步骤一律用完成态。
+ */
+export function meadowLabels(run: RunModel | null, t: T): MilestoneLabel[] {
+	const steps = run?.steps ?? [];
+	const live = run?.state === "running" || run?.state === "waiting";
+	return MEADOW_DEFAULTS.map((key, k) => {
+		const step = steps.length >= 4 ? steps[Math.floor((k * steps.length) / 4)] : undefined;
+		if (!step)
+			return { pending: t(`message.v2.meadow.${key}.pending`), done: t(`message.v2.meadow.${key}.done`) };
+		if (step.status === "error") {
+			const failed = stepTitle(step, t);
+			return { pending: failed, done: failed, failed: true };
+		}
+		const verb = `message.v2.verb.${step.verb}` as const;
+		// 已经做完的步骤：一轮停在半路时，没被领航经过的地标也不该写「正在…」
+		const done = t(`${verb}.done`);
+		return { pending: step.status === "done" && !live ? done : t(`${verb}.pending`), done };
+	});
+}

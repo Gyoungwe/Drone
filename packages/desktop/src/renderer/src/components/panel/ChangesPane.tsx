@@ -1,10 +1,8 @@
 import { deriveTurnChanges, type TurnChanges } from "@drone/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { RegionHost } from "../../plugins/RegionHost";
 import { UI_REGIONS } from "../../plugins/slots";
-import { useSessionsStore } from "../../stores/sessions";
 import { useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
 import { DiffFileCard } from "../diff/DiffFileCard";
@@ -14,84 +12,7 @@ import { ResourceSidebar } from "../diff/ResourceSidebar";
 const EMPTY_TURNS: TurnChanges[] = [];
 
 /**
- * 分支行：侧栏 header 下方一条幽灵文字行（⎇ 分支名），点击下弹本地分支列表。
- * 只读不可切换（空态 ProjectBranchPicker 才是切换入口，列表无 hover/click 态避免假交互）。
- * 原先是消息区左上角悬浮胶囊，被用户判为突兀后收进侧栏——分支与变更同域（仓库状态）。
- * 有消息内容才显示（新会话与输入框下方 ProjectBranchPicker 重复）；非 git 目录不渲染。
- */
-function BranchRow() {
-	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
-	const cwd = useSessionsStore((s) => s.cwd);
-	const messages = useTranscriptStore((s) =>
-		activeSessionId ? s.bySession[activeSessionId]?.messages : undefined,
-	);
-	const [branches, setBranches] = useState<string[]>([]);
-	const [current, setCurrent] = useState<string | null>(null);
-	const [open, setOpen] = useState(false);
-	const hasContent = !!messages && messages.length > 0;
-
-	// cwd 变化（切会话/切项目）即刷新；展开时也重拉一次（分支可能在终端被切走）
-	// biome-ignore lint/correctness/useExhaustiveDependencies: open 是有意触发源——展开时重拉一次（分支可能在终端被切走）
-	useEffect(() => {
-		if (!cwd || !hasContent) return;
-		let cancelled = false;
-		void getPi()
-			.listGitBranches(cwd)
-			.then((r) => {
-				if (cancelled) return;
-				setBranches(r.branches);
-				setCurrent(r.current);
-			})
-			.catch(() => {});
-		return () => {
-			cancelled = true;
-		};
-	}, [cwd, hasContent, open]);
-
-	// 点击外部关闭（Dropdown 同款）
-	useEffect(() => {
-		if (!open) return;
-		const onPointerDown = (e: PointerEvent) => {
-			const hit = e.target instanceof Element ? e.target.closest("[data-branch-row]") : null;
-			if (!hit) setOpen(false);
-		};
-		window.addEventListener("pointerdown", onPointerDown);
-		return () => window.removeEventListener("pointerdown", onPointerDown);
-	}, [open]);
-
-	if (!hasContent || !cwd || !current || branches.length === 0) return null;
-
-	return (
-		<div className="diff-side-branch" data-branch-row>
-			<button
-				type="button"
-				className="diff-branch-btn"
-				aria-expanded={open}
-				title={current}
-				onClick={() => setOpen((v) => !v)}
-			>
-				<span aria-hidden="true">⎇</span>
-				<span className="diff-branch-name">{current}</span>
-			</button>
-			{open && (
-				<div className="diff-branch-pop">
-					{branches.map((branch) => {
-						const isCurrent = branch === current;
-						return (
-							<div key={branch} className={`diff-branch-item${isCurrent ? " on" : ""}`} title={branch}>
-								<span aria-hidden="true" className="diff-branch-dot" />
-								<span className="diff-branch-itemname">{branch}</span>
-							</div>
-						);
-					})}
-				</div>
-			)}
-		</div>
-	);
-}
-
-/**
- * 「变更」页签（原 DiffSidebar 内容）：分支行 + 插件区 + 分段开关「全部 / 最近一轮」+ 按轮倒序的文件卡。
+ * 「变更」页签（原 DiffSidebar 内容）：插件区 + 分段开关「全部 / 最近一轮」+ 按轮倒序的文件卡。
  * chip 跳转 = stores/ui.ts 的 diffFocus → 这里直接操作 DOM（开卡片 + 滚动定位 + 闪烁）。
  * 有资源预览（resourcePreview）时整页切成 ResourceSidebar（文件/报告预览），返回即回到 diff。
  */
@@ -165,7 +86,6 @@ export function ChangesPane({ sessionId }: { sessionId: string | null }) {
 					</button>
 				</div>
 			</div>
-			<BranchRow />
 			<RegionHost region={UI_REGIONS.DiffSidebar} />
 			<div className="diff-side-scroll" ref={bodyRef}>
 				{totalFiles === 0 ? (

@@ -90,4 +90,17 @@ describe("ModelPrefsService", () => {
 			backgroundReviewerModel: false,
 		});
 	});
+
+	it("轻量摘要模型：专门接口读写、跨实例持久、不进公开 ModelPrefs、改其他偏好不丢、null 清回跟随", async () => {
+		const { path, service } = await makeService();
+		expect(await service.getSummaryModel()).toBeUndefined();
+		expect(await service.setSummaryModel(" deepseek/v4-flash ")).toBe("deepseek/v4-flash");
+		expect(await new ModelPrefsService(path).getSummaryModel()).toBe("deepseek/v4-flash");
+		expect(await service.getPrefs()).not.toHaveProperty("summaryModel");
+		expect(await service.setModelHidden("deepseek", "v4-pro", true)).not.toHaveProperty("summaryModel");
+		expect(await new ModelPrefsService(path).getSummaryModel()).toBe("deepseek/v4-flash");
+		await expect(service.setSummaryModel("no-slash")).rejects.toThrow("provider/model");
+		expect(await service.setSummaryModel(null)).toBeNull();
+		expect(await new ModelPrefsService(path).getSummaryModel()).toBeUndefined();
+	});
 });

@@ -1,4 +1,5 @@
 import type { zhSchedule } from "./schedule.zh";
+import { enScheduleV2 } from "./schedule-v2.en";
 
 export const enSchedule: typeof zhSchedule = {
 	nav: "Schedule",
@@ -30,4 +31,5 @@ export const enSchedule: typeof zhSchedule = {
 		turning: "Switching on…",
 		failed: "Not switched on: {detail}",
 	},
+	v2: enScheduleV2,
 };

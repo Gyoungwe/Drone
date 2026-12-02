@@ -1,0 +1,37 @@
+import type { MemoryEntryView } from "@drone/shared";
+import { useMemoryPage } from "../../components/memory/use-memory-page";
+import { useSessionsStore } from "../../stores/sessions";
+
+/** 记忆层的真实数据：当前项目目录（与旧记忆页同源）下两层记忆，按页内搜索词过滤。 */
+
+export type MemoryPage = ReturnType<typeof useMemoryPage>;
+
+export interface MemoryLayerData {
+	cwd: string | null;
+	page: MemoryPage;
+	/** 本项目一层；没打开项目或日常空间时为 null（只有全局层） */
+	project: MemoryEntryView[] | null;
+	global: MemoryEntryView[];
+	/** 两层合计（标签页计数用，不受搜索影响） */
+	total: number;
+}
+
+export function matchesQuery(entry: MemoryEntryView, query: string): boolean {
+	const q = query.trim().toLowerCase();
+	if (!q) return true;
+	return `${entry.title} ${entry.description} ${entry.body}`.toLowerCase().includes(q);
+}
+
+export function useMemoryLayer(): MemoryLayerData {
+	const cwd = useSessionsStore((s) => s.cwd);
+	const page = useMemoryPage(cwd);
+	const entries = page.entries;
+	const project = cwd && entries?.projectAvailable ? (entries.project ?? []) : null;
+	const global = entries?.global ?? [];
+	return { cwd, page, project, global, total: (project?.length ?? 0) + global.length };
+}
+
+export function entryKey(entry: MemoryEntryView): string {
+	const ref = entry.ref;
+	return `${ref.layer}:${ref.kind}:${ref.kind === "file" ? ref.file : String(ref.id)}`;
+}

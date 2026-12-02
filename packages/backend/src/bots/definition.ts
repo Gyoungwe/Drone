@@ -5,10 +5,14 @@ import {
 	type BotApproval,
 	type BotIssue,
 	type BotIssueCode,
+	type BotMemoryAccess,
 	type BotMemoryLayer,
+	type BotMemoryMode,
+	type BotPermission,
 	type BotScheduleEntry,
 	type BotState,
 	type BotWeekday,
+	DEFAULT_BOT_MEMORY_ACCESS,
 } from "@drone/shared";
 import { parseFrontmatter } from "../session-engine/sdk";
 import { BOT_ID_PATTERN, SCOUT_BOT_ID } from "./identity";
@@ -28,6 +32,16 @@ export interface BotFields {
 	avatar?: string;
 	/** 草稿（`draft: true`）：名册照常列出，但不可派发，也不进现有的子智能体列表。 */
 	draft?: boolean;
+	/** `enabled: false`：留在名册里，但不可派发、定时任务不触发（主 bot 不能停用）。缺省启用。 */
+	enabled?: boolean;
+	/** 两层记忆的开放程度；文件里缺的键按 readwrite 补齐。缺省两层都可读写。 */
+	memoryAccess?: BotMemoryAccess;
+	/** `permission: full`：子会话的工具确认自动通过（不可逆 / 只记本会话的与 bot 定义确认除外）。缺省 ask。 */
+	permission?: BotPermission;
+	/** `skills: [a, b]`：子会话只拿到这些技能（缺省或空列表 = 不给技能）；主 bot 写了就只留这些（缺省 = 全部）。未知名字保留。 */
+	skills?: string[];
+	/** `extensions: [pkg]`：第三方 Pi 插件白名单（子会话缺省或空 = 不加载；主 bot 缺省 = 全部）。第一方插件不受管。 */
+	extensions?: string[];
 }
 
 /** 名册加载后每份定义的身份与状态（ready 之外都不可派发）。 */
@@ -64,6 +78,73 @@ export interface ParsedBotFile {
 
 export function botIssue(code: BotIssueCode, params?: Record<string, string | number>): BotIssue {
 	return params ? { code, params } : { code };
+}
+
+/** 解析后的启用状态：主 bot 总是启用。 */
+export const botEnabled = (bot: Pick<BotMeta, "enabled" | "main"> | undefined): boolean =>
+	!bot || bot.main || bot.enabled !== false;
+export const botMemoryAccess = (bot: Pick<BotFields, "memoryAccess"> | undefined): BotMemoryAccess =>
+	bot?.memoryAccess ?? DEFAULT_BOT_MEMORY_ACCESS;
+export const botPermission = (bot: Pick<BotFields, "permission"> | undefined): BotPermission =>
+	bot?.permission ?? "ask";
+
+const MEMORY_MODES: readonly BotMemoryMode[] = ["off", "read", "readwrite"];
+const memoryMode = (value: unknown): BotMemoryMode | undefined =>
+	MEMORY_MODES.find((mode) => mode === value) ?? (value === undefined ? "readwrite" : undefined);
+
+/** `memoryAccess: { global: read, project: off }`：每个键可缺（= readwrite），其余键或值都算写错。 */
+function memoryAccessOf(value: unknown): BotMemoryAccess | undefined {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+	const map = value as Record<string, unknown>;
+	if (Object.keys(map).some((key) => key !== "global" && key !== "project")) return undefined;
+	const global = memoryMode(map.global);
+	const project = memoryMode(map.project);
+	return global && project ? { global, project } : undefined;
+}
+
+/** 只留白名单里的技能（白名单里未知的名字不影响）。 */
+export function allowedSkills<S extends { name: string }>(
+	skills: readonly S[],
+	allow: readonly string[],
+): S[] {
+	const names = new Set(allow);
+	return skills.filter((skill) => names.has(skill.name));
+}
+
+/** enabled / memoryAccess / permission / skills / extensions 五项（写错一律报 field-type）。 */
+function accessFields(frontmatter: Record<string, unknown>, issues: BotIssue[]): BotFields {
+	const fields: BotFields = {};
+	if (frontmatter.enabled !== undefined) {
+		if (typeof frontmatter.enabled === "boolean") fields.enabled = frontmatter.enabled;
+		else issues.push(botIssue("field-type", { field: "enabled", expected: "boolean" }));
+	}
+	if (frontmatter.memoryAccess !== undefined) {
+		const access = memoryAccessOf(frontmatter.memoryAccess);
+		if (access) fields.memoryAccess = access;
+		else
+			issues.push(
+				botIssue("field-type", {
+					field: "memoryAccess",
+					expected: "{ global, project }: off | read | readwrite",
+				}),
+			);
+	}
+	if (frontmatter.permission !== undefined) {
+		if (frontmatter.permission === "ask" || frontmatter.permission === "full")
+			fields.permission = frontmatter.permission;
+		else issues.push(botIssue("field-type", { field: "permission", expected: "ask | full" }));
+	}
+	if (frontmatter.skills !== undefined) {
+		const skills = listOf(frontmatter.skills);
+		if (skills) fields.skills = [...new Set(skills)];
+		else issues.push(botIssue("field-type", { field: "skills", expected: "list" }));
+	}
+	if (frontmatter.extensions !== undefined) {
+		const extensions = listOf(frontmatter.extensions);
+		if (extensions) fields.extensions = [...new Set(extensions)];
+		else issues.push(botIssue("field-type", { field: "extensions", expected: "list" }));
+	}
+	return fields;
 }
 
 function scalarText(value: unknown): string | undefined {
@@ -119,7 +200,8 @@ function scheduleEntry(raw: unknown): BotScheduleEntry | string {
 	if (!name) return "name";
 	if (!task) return "task";
 	const frequency = item.frequency;
-	if (frequency !== "daily" && frequency !== "weekly" && frequency !== "hourly") return "frequency";
+	if (frequency !== "daily" && frequency !== "weekly" && frequency !== "hourly" && frequency !== "monthly")
+		return "frequency";
 	const time = scalarText(item.time);
 	if (!time || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) return "time";
 	const enabled = item.enabled === undefined ? true : item.enabled;
@@ -144,6 +226,11 @@ function scheduleEntry(raw: unknown): BotScheduleEntry | string {
 		const hours = BOT_INTERVAL_HOURS.find((candidate) => candidate === item.everyHours);
 		if (hours === undefined) return "everyHours";
 		entry.everyHours = hours;
+	}
+	if (frequency === "monthly") {
+		const day = item.monthDay;
+		if (typeof day !== "number" || !Number.isInteger(day) || day < 1 || day > 31) return "monthDay";
+		entry.monthDay = day;
 	}
 	return entry;
 }
@@ -173,7 +260,7 @@ function botFields(frontmatter: Record<string, unknown>, issues: BotIssue[]): Bo
 		if (typeof frontmatter.draft === "boolean") fields.draft = frontmatter.draft;
 		else issues.push(botIssue("field-type", { field: "draft", expected: "boolean" }));
 	}
-	return fields;
+	return { ...fields, ...accessFields(frontmatter, issues) };
 }
 
 function legacyFields(frontmatter: Record<string, unknown>, body: string): ParsedLegacyFields | undefined {

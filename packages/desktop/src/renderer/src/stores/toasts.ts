@@ -22,9 +22,17 @@ interface ToastsState {
 
 let nextToastId = 0;
 
-export const useToastsStore = create<ToastsState>()((set) => ({
+/** 停留时长：读得完再消失——4.5s 起，说明每字约 40ms，上限 12s */
+export function toastDurationMs(detail: string | undefined): number {
+	return Math.min(12000, Math.max(4500, 2500 + (detail?.length ?? 0) * 40));
+}
+
+export const useToastsStore = create<ToastsState>()((set, get) => ({
 	toasts: [],
 	push: (severity, titleKey, detail) => {
+		// 同一条还在显示就不再叠一条（扩展通知会按每个打开的会话各发一次）
+		const same = (t: AppToast) => t.severity === severity && t.titleKey === titleKey && t.detail === detail;
+		if (get().toasts.some(same)) return;
 		const toast: AppToast = {
 			id: `toast${nextToastId++}`,
 			severity,
@@ -33,10 +41,10 @@ export const useToastsStore = create<ToastsState>()((set) => ({
 			timestamp: Date.now(),
 		};
 		set((state) => ({ toasts: [...state.toasts.slice(-3), toast] }));
-		// 自动消失（4.5s；新 toast 挤掉最老的，栈上限 4）
+		// 自动消失（4.5s 起，长说明按字数延长、最多 12s；新 toast 挤掉最老的，栈上限 4）
 		setTimeout(() => {
 			set((state) => ({ toasts: state.toasts.filter((t) => t.id !== toast.id) }));
-		}, 4500);
+		}, toastDurationMs(detail));
 	},
 	dismiss: (id) => set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
 }));

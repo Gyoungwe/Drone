@@ -7,16 +7,16 @@ import { expect, it, vi } from "vitest";
 import { createDesktopResourceCapabilities } from "./desktop-resource-capabilities";
 
 const desktop = vi.hoisted(() => ({
-	showMessageBox: vi.fn(),
-	contents: { isDestroyed: vi.fn(() => false) },
+	openHostPrompt: vi.fn(),
+	contents: { isDestroyed: vi.fn(() => false), send: vi.fn() },
 	window: {},
 }));
 vi.mock("electron", () => ({
 	app: { getPath: () => "/tmp" },
 	BrowserWindow: { fromWebContents: () => desktop.window },
-	dialog: { showMessageBox: desktop.showMessageBox },
 	webContents: { fromId: () => desktop.contents },
 }));
+vi.mock("./host-prompt-window", () => ({ openHostPrompt: desktop.openHostPrompt }));
 
 import { approveDesktopRuntime } from "./runtime-host";
 
@@ -33,8 +33,8 @@ const owner = { id: 1, isDestroyed: () => false };
  * four when the lane supplies a review, and the generic prompt otherwise.
  */
 it("shows the approved review copy, buttons and facts instead of the generic prompt", async () => {
-	desktop.showMessageBox.mockReset();
-	desktop.showMessageBox.mockResolvedValue({ response: 1 });
+	desktop.openHostPrompt.mockReset();
+	desktop.openHostPrompt.mockResolvedValue(true);
 	const hash = "a".repeat(64);
 	const approved = await approveDesktopRuntime(
 		owner,
@@ -50,28 +50,44 @@ it("shows the approved review copy, buttons and facts instead of the generic pro
 		},
 	);
 	expect(approved).toBe(true);
-	expect(desktop.showMessageBox).toHaveBeenCalledWith(
+	expect(desktop.openHostPrompt).toHaveBeenCalledWith(
 		desktop.window,
 		expect.objectContaining({
-			title: "Plugin wants to write files",
-			message: `Plugin: @example/index\nFolder: /exports/demo\nFiles:\n  reports/result.bin\n    Size: 13\n    SHA-256: ${hash}`,
-			buttons: ["Deny", "Approve"],
+			kind: "Plugin wants to write files",
+			title: `Plugin: @example/index\nFolder: /exports/demo\nFiles:\n  reports/result.bin\n    Size: 13\n    SHA-256: ${hash}`,
+			approve: "Approve",
+			deny: "Deny",
 			detail: "application-state-write",
 		}),
+		undefined,
 	);
 });
 
 it("keeps the generic prompt and buttons when no review accompanies the write", async () => {
-	desktop.showMessageBox.mockReset();
-	desktop.showMessageBox.mockResolvedValue({ response: 1 });
+	desktop.openHostPrompt.mockReset();
+	desktop.openHostPrompt.mockResolvedValue(true);
 	await approveDesktopRuntime(owner, source, "capability:bytes.write", "application-state-write");
-	expect(desktop.showMessageBox).toHaveBeenCalledWith(
+	expect(desktop.openHostPrompt).toHaveBeenCalledWith(
 		desktop.window,
 		expect.objectContaining({
-			title: "Plugin runtime permission",
-			buttons: ["Deny", "Allow"],
+			kind: "Plugin runtime permission",
+			approve: "Allow",
+			deny: "Deny",
 		}),
+		undefined,
 	);
+});
+
+it("tells the requesting page a host prompt is open and closed, while the decision stays in the host-owned prompt", async () => {
+	desktop.openHostPrompt.mockReset();
+	desktop.openHostPrompt.mockResolvedValue(false);
+	desktop.contents.send.mockClear();
+	const approved = await approveDesktopRuntime(owner, source, "capability:task.grant.request", "detail");
+	expect(approved).toBe(false);
+	expect(desktop.contents.send.mock.calls).toEqual([
+		["app:hostPromptEvent", { open: true, title: "Start this task?" }],
+		["app:hostPromptEvent", { open: false, title: "Start this task?" }],
+	]);
 });
 
 it.each([

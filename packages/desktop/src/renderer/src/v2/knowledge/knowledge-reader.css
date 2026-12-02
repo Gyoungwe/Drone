@@ -1,0 +1,319 @@
+/* 知识与记忆：知识库资料行与原知识阅读器（共用变量与积木见 knowledge.css）。 */
+
+/* ── 知识库：类型筛选与资料行 ─────────────────── */
+
+.v2-kn-cats {
+	display: flex;
+	align-items: center;
+	gap: var(--space-5);
+	overflow-x: auto;
+	border-bottom: 1px solid var(--color-border);
+}
+
+.v2-kn-cats > button {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	flex-shrink: 0;
+	height: 36px;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--color-ink-dim);
+	font: inherit;
+	font-size: 12.5px;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.v2-kn-cats > button:hover,
+.v2-kn-cats > button.is-on {
+	color: var(--color-ink);
+}
+
+.v2-kn-cats > button.is-on {
+	font-weight: 500;
+}
+
+.v2-kn-cats > button.is-on::after {
+	content: "";
+	position: absolute;
+	inset: auto 0 -1px;
+	height: 1.5px;
+	background: var(--color-ink);
+}
+
+.v2-kn-cat-count {
+	font: 11px / 1 var(--v2-font-mono, var(--font-mono));
+	color: var(--color-ink-faint);
+}
+
+.v2-kn-doc {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--space-3);
+	margin: 0 calc(-1 * var(--space-2));
+	padding: var(--space-4) var(--space-2);
+	border-radius: var(--radius-md);
+	transition: background-color 0.15s var(--ease-editorial);
+}
+
+@media (min-width: 640px) {
+	.v2-kn-doc {
+		flex-direction: row;
+		gap: var(--space-4);
+	}
+}
+
+.v2-kn-doc:hover {
+	background: var(--color-hover);
+}
+
+.v2-kn-doc[data-selected] {
+	background: var(--kn-select);
+}
+
+/* 整行可点（单击看右栏、双击进阅读器）；内容层不吃指针，只有芯片与按钮浮在上面 */
+.v2-kn-doc-hit {
+	position: absolute;
+	inset: 0;
+	border: 0;
+	border-radius: inherit;
+	background: transparent;
+	cursor: pointer;
+}
+
+.v2-kn-doc-main,
+.v2-kn-doc-actions {
+	position: relative;
+	display: flex;
+	pointer-events: none;
+}
+
+.v2-kn-doc-main {
+	flex: 1;
+	min-width: 0;
+	align-items: flex-start;
+	gap: var(--space-3);
+}
+
+.v2-kn-doc-actions {
+	flex-shrink: 0;
+	align-items: center;
+	gap: var(--space-2);
+	padding-top: 2px;
+}
+
+.v2-kn-doc-main button,
+.v2-kn-doc-actions button {
+	pointer-events: auto;
+}
+
+.v2-kn-doc-text {
+	flex: 1;
+	min-width: 0;
+}
+
+.v2-kn-doc-title {
+	font-size: 13px;
+	line-height: 19px;
+	font-weight: 500;
+	overflow-wrap: anywhere;
+}
+
+.v2-kn-doc-meta {
+	margin-top: 2px;
+	font: 11.5px / 16px var(--v2-font-mono, var(--font-mono));
+	color: var(--color-ink-dim);
+}
+
+.v2-kn-doc-text .v2-kn-chips {
+	margin-top: var(--space-2);
+}
+
+/* ── 原知识阅读器 ───────────────────────────── */
+
+.v2-kn-reader {
+	display: flex;
+	flex-direction: column;
+	margin-top: var(--space-4);
+	overflow: hidden;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-lg);
+	background: var(--color-surface);
+}
+
+.v2-kn-reader-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: var(--space-3);
+	padding: var(--space-3) var(--space-4);
+	border-bottom: 1px solid var(--color-border);
+	background: var(--color-canvas);
+}
+
+.v2-kn-ext {
+	display: inline-flex;
+	align-items: center;
+	height: 20px;
+	padding: 0 var(--space-1);
+	border: 1px solid var(--color-border);
+	border-radius: 5px;
+	background: var(--color-canvas);
+	font: 11px / 1 var(--v2-font-mono, var(--font-mono));
+	color: var(--color-ink-2);
+}
+
+.v2-kn-article {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-5);
+	padding: var(--space-6) var(--space-8) var(--space-8);
+	font-size: 13px;
+	line-height: 22px;
+}
+
+.v2-kn-article[data-comfort] {
+	font-size: 14.5px;
+	line-height: 25px;
+}
+
+.v2-kn-reader-header {
+	padding-bottom: var(--space-4);
+	border-bottom: 1px solid var(--color-border);
+}
+
+.v2-kn-reader-header h2 {
+	font-size: 17px;
+	line-height: 25px;
+	font-weight: 600;
+}
+
+.v2-kn-reader-meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-3);
+	margin-top: var(--space-2);
+	font: 11.5px / 16px var(--v2-font-mono, var(--font-mono));
+	color: var(--color-ink-dim);
+}
+
+.v2-kn-passage {
+	margin: 0 calc(-1 * var(--space-4));
+	padding: var(--space-3) var(--space-4);
+	border: 1px solid transparent;
+	border-radius: var(--radius-md);
+	transition:
+		border-color 0.15s var(--ease-editorial),
+		background-color 0.15s var(--ease-editorial);
+}
+
+.v2-kn-passage:hover {
+	border-color: var(--color-border);
+	background: var(--color-canvas);
+}
+
+.v2-kn-passage[data-cited] {
+	border-color: var(--color-warn-border);
+	background: var(--color-warn-bg);
+}
+
+.v2-kn-passage-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	margin-bottom: var(--space-2);
+	font-size: 12px;
+	font-weight: 600;
+}
+
+.v2-kn-passage p {
+	line-height: 1.75;
+	color: var(--color-ink-2);
+}
+
+.v2-kn-cite {
+	height: 22px;
+	padding: 0 var(--space-2);
+	border: 1px solid var(--color-border);
+	border-radius: 999px;
+	background: var(--color-surface);
+	color: var(--color-ink-dim);
+	font: inherit;
+	font-size: 11px;
+	font-weight: 500;
+	cursor: pointer;
+}
+
+.v2-kn-cite:hover {
+	border-color: var(--color-ink);
+	color: var(--color-ink);
+}
+
+.v2-kn-wikilink {
+	padding: 0 2px;
+	border: 0;
+	border-bottom: 1.5px dashed var(--color-ok);
+	border-radius: 2px;
+	background: none;
+	color: var(--color-ink);
+	font: inherit;
+	font-weight: 500;
+	cursor: pointer;
+	transition: background-color 0.15s var(--ease-editorial);
+}
+
+.v2-kn-wikilink:hover {
+	background: var(--kn-ok-bg);
+}
+
+.v2-kn-table-wrap {
+	overflow-x: auto;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+}
+
+.v2-kn-table {
+	width: 100%;
+	border-collapse: collapse;
+	text-align: left;
+	font: 11.5px / 16px var(--v2-font-mono, var(--font-mono));
+}
+
+.v2-kn-table th,
+.v2-kn-table td {
+	padding: var(--space-2) var(--space-3);
+	white-space: nowrap;
+}
+
+.v2-kn-table thead tr {
+	border-bottom: 1px solid var(--color-border);
+	background: var(--color-canvas);
+	color: var(--color-ink-dim);
+}
+
+.v2-kn-table th {
+	font-weight: 600;
+}
+
+.v2-kn-table tbody tr {
+	color: var(--color-ink-2);
+}
+
+.v2-kn-table tbody tr + tr {
+	border-top: 1px solid var(--color-border);
+}
+
+.v2-kn-table tbody tr[data-warn] {
+	background: var(--color-warn-bg);
+	color: var(--color-warn);
+	font-weight: 500;
+}

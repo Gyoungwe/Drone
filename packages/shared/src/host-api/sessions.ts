@@ -1,11 +1,11 @@
 import { Type } from "typebox";
+import type { LoadedResources } from "../loaded-resources";
 import type { PromptIds } from "../run-state";
 import type {
 	AvailableModel,
 	ContextUsageInfo,
 	CreateSessionOptions,
 	ImageInput,
-	LoadedResources,
 	SessionEventEnvelope,
 	SessionMessage,
 	SessionMeta,
@@ -134,6 +134,11 @@ export const SessionsContract = defineDomain("sessions", {
 			args: Type.Union([Type.Tuple([Id]), Type.Tuple([Id, Type.String({ minLength: 1 })])]),
 			result: Type.Void(),
 		},
+		/** 把会话移到另一个项目（工作目录）：完整历史分叉过去并删除原会话，返回新会话文件 */
+		moveSessionToProject: {
+			args: Type.Tuple([Id, Type.String({ minLength: 1 }), Type.String({ minLength: 1 })]),
+			result: Type.Object({ sessionFile: Type.String({ minLength: 1 }) }),
+		},
 		prompt: {
 			args: Type.Union([
 				Type.Tuple([Id, Type.String()]),
@@ -256,6 +261,7 @@ export type SessionsSchemaTypes = {
 	openSession: [filePath: string];
 	closeSession: [sessionId: string];
 	deleteSession: [sessionId: string] | [sessionId: string, sessionFile: string];
+	moveSessionToProject: [sessionId: string, sessionFile: string, targetCwd: string];
 	prompt:
 		| [sessionId: string, text: string]
 		| [sessionId: string, text: string, images: ImageInput[]]

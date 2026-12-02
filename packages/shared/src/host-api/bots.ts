@@ -16,6 +16,28 @@ export type BotSource = Static<typeof BotSourceSchema>;
 export const BotMemoryLayerSchema = Type.Union([Type.Literal("project"), Type.Literal("global")]);
 export type BotMemoryLayer = Static<typeof BotMemoryLayerSchema>;
 
+/** 某层记忆对这个 bot 的开放程度：off = 不注入索引、不可读写；read = 注入索引、可读不可写；readwrite = 可读可写。 */
+export const BotMemoryModeSchema = Type.Union([
+	Type.Literal("off"),
+	Type.Literal("read"),
+	Type.Literal("readwrite"),
+]);
+export type BotMemoryMode = Static<typeof BotMemoryModeSchema>;
+export const BotMemoryAccessSchema = Type.Object(
+	{ global: BotMemoryModeSchema, project: BotMemoryModeSchema },
+	{ additionalProperties: false },
+);
+export type BotMemoryAccess = Static<typeof BotMemoryAccessSchema>;
+/** 定义文件没写时的记忆开放程度（与升级前行为一致：两层都可读写）。 */
+export const DEFAULT_BOT_MEMORY_ACCESS: BotMemoryAccess = { global: "readwrite", project: "readwrite" };
+
+/**
+ * 执行权限：ask = 照常逐次确认；full = 这个 bot 的工具确认自动通过，
+ * 但不可逆命令、下载后执行等只记本会话的请求（sessionOnly）照样要用户确认。
+ */
+export const BotPermissionSchema = Type.Union([Type.Literal("ask"), Type.Literal("full")]);
+export type BotPermission = Static<typeof BotPermissionSchema>;
+
 export const BOT_WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
 export const BOT_INTERVAL_HOURS = [1, 2, 3, 4, 6, 8, 12] as const;
 export const BotWeekdaySchema = Type.Union([
@@ -31,13 +53,19 @@ export type BotWeekday = (typeof BOT_WEEKDAYS)[number];
 
 /**
  * 定期任务（T663 起由宿主分派器按 croner 到点触发）。固定选项，不用 cron：
- * daily = 每天 time；weekly = 每周 weekdays 的 time；hourly = 自 time 起每隔 everyHours 小时。
+ * daily = 每天 time；weekly = 每周 weekdays 的 time；hourly = 自 time 起每隔 everyHours 小时；
+ * monthly = 每月第 monthDay 天的 time（某月没有这一天，比如 2 月 31 日，当月不触发）。
  */
 export const BotScheduleEntrySchema = Type.Object(
 	{
 		name: Type.String({ minLength: 1, maxLength: 80 }),
 		task: Type.String({ minLength: 1, maxLength: 2000 }),
-		frequency: Type.Union([Type.Literal("daily"), Type.Literal("weekly"), Type.Literal("hourly")]),
+		frequency: Type.Union([
+			Type.Literal("daily"),
+			Type.Literal("weekly"),
+			Type.Literal("hourly"),
+			Type.Literal("monthly"),
+		]),
 		time: Type.String({ pattern: "^(?:[01]\\d|2[0-3]):[0-5]\\d$" }),
 		weekdays: Type.Optional(Type.Array(BotWeekdaySchema, { minItems: 1, maxItems: 7 })),
 		everyHours: Type.Optional(
@@ -51,6 +79,8 @@ export const BotScheduleEntrySchema = Type.Object(
 				Type.Literal(12),
 			]),
 		),
+		/** monthly 的「每月第几天」（1–31）。 */
+		monthDay: Type.Optional(Type.Integer({ minimum: 1, maximum: 31 })),
 		enabled: Type.Boolean(),
 		/** 在哪个项目里做（绝对路径）；不写 = 日常空间（不属于任何项目）。 */
 		project: Type.Optional(Type.String({ minLength: 1, maxLength: 1000 })),
@@ -140,6 +170,16 @@ export const BotSummarySchema = Type.Object(
 		model: Type.Optional(Type.String()),
 		tools: Type.Array(Type.String()),
 		memory: Type.Optional(BotMemoryLayerSchema),
+		/** 停用的 bot 留在名册里，但不可派发，定时任务也不触发；主 bot 不能停用。 */
+		enabled: Type.Boolean(),
+		memoryAccess: BotMemoryAccessSchema,
+		permission: BotPermissionSchema,
+		/** MCP 服务白名单：只在定义文件列了服务时出现；缺省 = 全部只读 MCP 服务。 */
+		mcpServers: Type.Optional(Type.Array(Type.String())),
+		/** 技能白名单：定义文件写了 `skills:` 就出现（可为空）。子 bot 缺省或空 = 不给技能；主 bot 缺省 = 全部技能。 */
+		skills: Type.Optional(Type.Array(Type.String())),
+		/** Pi 插件白名单：定义文件写了 `extensions:` 就出现（可为空）。语义见 BotDraftSchema.extensions。 */
+		extensions: Type.Optional(Type.Array(Type.String())),
 		schedule: Type.Array(BotScheduleEntrySchema),
 		playbooks: Type.Array(Type.String()),
 		/** 是否有一次运行正在进行（按运行索引）。 */
@@ -172,6 +212,21 @@ export const BotDraftSchema = Type.Object(
 		tools: Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 200 }),
 		model: Type.Optional(Type.String({ minLength: 1 })),
 		memory: Type.Optional(BotMemoryLayerSchema),
+		/** 缺省 = 启用 / 两层可读写 / 逐次确认（写回文件时省略默认值）。 */
+		enabled: Type.Optional(Type.Boolean()),
+		memoryAccess: Type.Optional(BotMemoryAccessSchema),
+		permission: Type.Optional(BotPermissionSchema),
+		/** 缺省或空 = 全部只读 MCP 服务；列了就只给这些（未知名字照样保留）。 */
+		mcpServers: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 200 })),
+		/** 子 bot：缺省或空 = 不给技能；主 bot：缺省 = 全部技能（宿主追加的与工作方案总在）。写了就只给这些，未知名字保留。 */
+		skills: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 500 })),
+		/**
+		 * 用户装的第三方 Pi 插件（npm / git / 本地包）的白名单，按包名（package.json 的 name；npm 源即包名，
+		 * 没有 package.json 的本地文件按 listConfiguredPackages 的 source）。子 bot：缺省或空 = 不加载第三方插件（与原来相同）；
+		 * 主 bot：缺省 = 全部。写了就只加载这些，未知名字保留。宿主内置与第一方插件（`@gyoungwe/*`、内置包、
+		 * 带 plugin.manifest.json 或 `drone` 声明的包）不受这份名单管，照旧加载。
+		 */
+		extensions: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 400 }), { maxItems: 200 })),
 		schedule: Type.Optional(Type.Array(BotScheduleEntrySchema, { maxItems: 50 })),
 		playbooks: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 50 })),
 		avatar: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),

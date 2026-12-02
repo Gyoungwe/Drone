@@ -1,3 +1,4 @@
+import { type BotMemoryAccess, DEFAULT_BOT_MEMORY_ACCESS } from "@drone/shared";
 import { botAuthor, MEMORY_TOOL_NAMES, type MemoryLayer, USER_AUTHOR } from "../memory/author";
 import { memoryLedger } from "../memory/ledger";
 import { type MemoryPlacementJudge, projectLayerAvailable } from "../memory/placement";
@@ -43,13 +44,24 @@ export function mainGlobalMemoryIndex(store: MemoryStore | undefined): string[] 
 	return globalMemoryIndexPrompt(store, MAIN_BOT_ID);
 }
 
+/** 按 bot 定义的记忆开放程度能读的层（off 的层不读、不注入索引）。 */
+export function readableLayers(access: BotMemoryAccess): MemoryLayer[] {
+	return (["project", "global"] as const).filter((layer) => access[layer] !== "off");
+}
+
+/** 主会话能读的层：按主 bot 定义的记忆开放程度（每次读取时取，定义改了即时生效）。 */
+export function mainReadableLayers(bots: Pick<MainBotIdentity, "mainBot">) {
+	return async (): Promise<MemoryLayer[]> =>
+		readableLayers((await bots.mainBot())?.bot.memoryAccess ?? DEFAULT_BOT_MEMORY_ACCESS);
+}
+
 type MainBotIdentity = {
 	identityForSession(sessionId: string): Promise<BotIdentity | undefined>;
-	mainBot(): Promise<{ bot: { memory?: MemoryLayer } } | undefined>;
+	mainBot(): Promise<{ bot: { memory?: MemoryLayer; memoryAccess?: BotMemoryAccess } } | undefined>;
 	memoryPlacement?(): MemoryPlacementJudge | undefined;
 };
 
-/** 主会话的记忆写入工具：作者 = 会话身份（主会话是主 bot），默认层 = 主 bot 定义的。 */
+/** 主会话的记忆写入工具：作者 = 会话身份（主会话是主 bot），默认层与两层开放程度 = 主 bot 定义的。 */
 export function sessionMemoryTools(store: MemoryStore | undefined, bots?: MainBotIdentity): ToolDefinition[] {
 	const place = bots?.memoryPlacement?.();
 	const host: MemoryToolHost = {
@@ -62,6 +74,7 @@ export function sessionMemoryTools(store: MemoryStore | undefined, bots?: MainBo
 			return {
 				author: botAuthor(identity.botId),
 				...(main?.bot.memory ? { botDefault: main.bot.memory } : {}),
+				...(main?.bot.memoryAccess ? { access: main.bot.memoryAccess } : {}),
 			};
 		},
 	};
@@ -79,8 +92,17 @@ export function memoryUsable(store: MemoryStore, projectId: string) {
 	};
 }
 
-/** 子 bot 首轮注入的索引：这个 bot 的全局索引 + 当前项目的索引（受信任且有项目时）。 */
-export function childIndex(store: MemoryStore, botId: string, cwd: string, projectTrusted: boolean): string {
-	const project = projectTrusted && projectLayerAvailable(cwd) ? memoryIndexPrompt(cwd) : [];
-	return [...globalMemoryIndexPrompt(store, botId), ...project].join("\n\n");
+/**
+ * 子 bot 首轮注入的索引：这个 bot 的全局索引 + 当前项目的索引（受信任且有项目时）；
+ * bot 定义里关掉（off）的层不注入。
+ */
+export function childIndex(
+	store: MemoryStore,
+	bot: { id: string; access: BotMemoryAccess },
+	cwd: string,
+	projectTrusted: boolean,
+): string {
+	const projectOpen = bot.access.project !== "off" && projectTrusted && projectLayerAvailable(cwd);
+	const global = bot.access.global !== "off" ? globalMemoryIndexPrompt(store, bot.id) : [];
+	return [...global, ...(projectOpen ? memoryIndexPrompt(cwd) : [])].join("\n\n");
 }

@@ -1,6 +1,6 @@
 // 开发态 Tencil 转发口（T709）：夹在 overlay 与 Tencil daemon 之间，只监听 127.0.0.1 并校验 Host/Origin，
-// 拒绝跨站网页与 DNS 重绑定；overlay 发往 daemon 的每条消息先过硬闸（tencil-gate.ts），会启动 agent 的一律拦下。
-// daemon 侧另以 `--runtime-mode approval-required` 只读启动（见 docs/tencil-dev.md），双重保证不改仓库代码。
+// 拒绝跨站网页与 DNS 重绑定；overlay 发往 daemon 的每条消息先过硬闸（tencil-gate.ts），会启动 agent 的默认拦下。
+// daemon 侧默认以 `--runtime-mode approval-required` 只读启动（见 docs/tencil-dev.md），双重保证不改仓库代码。
 import { mkdirSync } from "node:fs";
 import { createServer, type IncomingMessage, request, type Server } from "node:http";
 import { connect } from "node:net";
@@ -37,6 +37,8 @@ export function startMarkTap(opts: {
 	dir: string;
 	warn: (msg: string) => void;
 	devPort?: () => number;
+	/** DRONE_TENCIL_ALLOW_SEND=1：把 drafts.send、thread.reply 转给 daemon（默认硬闸拦下）。 */
+	allowSend?: boolean;
 }): Server {
 	mkdirSync(opts.dir, { recursive: true, mode: 0o700 });
 	const allowedDevPort = () => opts.devPort?.() ?? 5173;
@@ -73,7 +75,7 @@ export function startMarkTap(opts: {
 		// 客户端 → daemon 不直接 pipe：每条消息先过硬闸（tencil-gate.ts），会启动 agent 的一律不转发。
 		const gate = clientGate(
 			(bytes) => upstream.write(bytes),
-			(text) => gateClientMessage(opts.dir, text, opts.warn),
+			(text) => gateClientMessage(opts.dir, text, opts.warn, opts.allowSend),
 			() => {
 				opts.warn("[tencil-tap] overlay 消息超过上限，断开连接");
 				socket.destroy();

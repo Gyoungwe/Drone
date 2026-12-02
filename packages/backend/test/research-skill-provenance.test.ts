@@ -32,6 +32,12 @@ describe("research skill provenance", () => {
 								diagnostics: [],
 							}),
 							getExtensions: () => ({ extensions: [], errors: [] }),
+							getAgentsFiles: () => ({
+								agentsFiles: [
+									{ path: "/home/u/.pi/agent/AGENTS.md", content: "global" },
+									{ path: "/work/AGENTS.md", content: "parent" },
+								],
+							}),
 						},
 					},
 				}) as never,
@@ -45,6 +51,11 @@ describe("research skill provenance", () => {
 			repositoryPath: profile.path,
 		});
 		expect(resources.skills[0]).not.toHaveProperty("repositoryCommit");
+		// 侧栏「项目说明」照 Pi 实际加载的说明文件列（全局 + 各级上级目录），不在界面另算一遍
+		expect(resources.contextFiles).toEqual([
+			{ path: "/home/u/.pi/agent/AGENTS.md" },
+			{ path: "/work/AGENTS.md" },
+		]);
 	});
 
 	it("reports duplicate tools with both package sources and keeps the first registration", async () => {
@@ -81,6 +92,7 @@ describe("research skill provenance", () => {
 						resourceLoader: {
 							getSkills: () => ({ skills: [], diagnostics: [] }),
 							getExtensions: () => ({ extensions, errors: [] }),
+							getAgentsFiles: () => ({ agentsFiles: [] }),
 						},
 					},
 				}) as never,

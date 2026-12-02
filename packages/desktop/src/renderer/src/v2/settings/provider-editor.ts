@@ -1,0 +1,74 @@
+import { type CustomProviderInput, KNOWN_APIS, type ProviderInfo } from "@drone/shared";
+import {
+	EMPTY_MODEL_ROW,
+	type ModelRow,
+	modelsToRows,
+	rowsToModelInputs,
+	rowsValid,
+} from "../../components/settings/providers/model-rows";
+
+/**
+ * 提供商编辑表单（纯逻辑）。三种模式：
+ * - builtin：官方提供商，只改端点覆写（空 = 官方地址）与密钥（空 = 不改）；模型列表跟官方走；
+ * - custom：已添加的自定义兼容端点，ID 锁定（models.json / 会话模型引用的主键），其余可改；
+ * - new：新增自定义兼容端点。
+ */
+export type EditorMode = "builtin" | "custom" | "new";
+
+export interface ProviderForm {
+	id: string;
+	name: string;
+	baseUrl: string;
+	api: string;
+	apiKey: string;
+	models: ModelRow[];
+}
+
+export function editorMode(provider: ProviderInfo | null): EditorMode {
+	if (!provider) return "new";
+	return provider.custom ? "custom" : "builtin";
+}
+
+export function initialForm(provider: ProviderInfo | null): ProviderForm {
+	if (!provider)
+		return {
+			id: "",
+			name: "",
+			baseUrl: "",
+			api: KNOWN_APIS[0],
+			apiKey: "",
+			models: [{ ...EMPTY_MODEL_ROW }],
+		};
+	return {
+		id: provider.id,
+		// ProviderInfo.name 缺省回落为 id；没有显示名时留空，让占位提示生效
+		name: provider.name !== provider.id ? provider.name : "",
+		baseUrl: provider.baseUrl ?? "",
+		api: provider.api ?? KNOWN_APIS[0],
+		apiKey: "",
+		// 只预填已落盘的自定义模型（不把运行时全量模型写回 models.json）
+		models: provider.custom ? modelsToRows(provider.customModels ?? []) : [],
+	};
+}
+
+/** 能否保存：自定义要有 ID、端点和合法模型行；官方随时可存（全空 = 回到官方地址、不改密钥） */
+export function canSave(mode: EditorMode, form: ProviderForm): boolean {
+	if (mode === "builtin") return true;
+	return form.id.trim() !== "" && form.baseUrl.trim() !== "" && rowsValid(form.models);
+}
+
+export function toCustomInput(form: ProviderForm): CustomProviderInput {
+	return {
+		id: form.id.trim(),
+		name: form.name.trim() || undefined,
+		baseUrl: form.baseUrl.trim(),
+		api: form.api,
+		models: rowsToModelInputs(form.models),
+		apiKey: form.apiKey.trim() || undefined,
+	};
+}
+
+/** 协议下拉：models.json 里理论上必是已知协议；不在表内也照常显示当前值 */
+export function apiOptions(current: string): readonly string[] {
+	return (KNOWN_APIS as readonly string[]).includes(current) ? KNOWN_APIS : [current, ...KNOWN_APIS];
+}

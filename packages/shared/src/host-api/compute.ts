@@ -98,7 +98,8 @@ export const ComputeContract = defineDomain("compute", {
 		probeHost: { args: IdArgs, result: ComputeHostSchema },
 		getHealthSnapshot: { args: EmptyArgs, result: HealthSnapshotSchema },
 		listJobs: {
-			args: Type.Tuple([Type.Optional(JobFilterSchema)]),
+			// TypeBox 元组里的 Optional 不会放宽长度，无参调用 `listJobs()` 需要显式允许空元组。
+			args: Type.Union([Type.Tuple([]), Type.Tuple([JobFilterSchema])]),
 			result: Type.Array(ComputeJobSchema, { maxItems: 100 }),
 		},
 		getJob: { args: IdArgs, result: Type.Union([ComputeJobSchema, Type.Null()]) },

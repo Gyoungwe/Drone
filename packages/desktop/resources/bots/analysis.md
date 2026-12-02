@@ -1,7 +1,7 @@
 ---
 id: analysis
 name: analysis
-description: 分析 bot：选适配器、评估就绪度、过计算预检、提交计算、准备证据交接。
+description: 在已登记的数据上跑分析（如差异表达）：选适配器、查数据是否就绪、过计算预检后提交到计算主机，结果写进本次结果目录并整理成证据交接。不会自称结果已核实，遇到门禁就停下报告，不绕过。
 avatar: beetle
 memory: project
 tools: [read, grep, find, ls, write, edit, bash, set_status, contact_supervisor, analysis_list_adapters, analysis_assess_readiness, analysis_prepare_evidence, compute_route, ssh, ssh_hosts, bio_environment, bio_env_registry, bio_db, show_image]

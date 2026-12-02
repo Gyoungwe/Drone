@@ -7,6 +7,7 @@ import {
 	type PiPluginSourceEntry,
 	type UiPluginInfo,
 } from "@drone/shared";
+import { useState } from "react";
 import { useT } from "../../i18n";
 import { selectLifecycleReceipt, useCatalogStore } from "../../stores/catalog";
 import { useUiPluginsStore } from "../../stores/ui-plugins";
@@ -15,6 +16,9 @@ import {
 	PackageOperationProgress,
 } from "../settings/extensions/PackageLifecycleDetails";
 import { PluginDirectoryGrantsSection } from "../settings/PluginDirectoryGrantsSection";
+import { Button } from "../ui/Button";
+import { EditorialModal } from "../ui/EditorialModal";
+import { PromptDetailBox, PromptKbd } from "../ui/PromptCard";
 import { Switch } from "../ui/Switch";
 
 function isBuiltinDronePackage(packageName: string): boolean {
@@ -138,22 +142,51 @@ function InstallButton({ entry, installing }: { entry: PiPluginSourceEntry; inst
 	const t = useT();
 	const declarations = useDeclarations(entry);
 	const install = useCatalogStore((state) => state.installCatalogPackage);
-	const confirmInstall = () => {
-		const text = [
-			t("skillsConnections.installConfirm", { name: entry.packageName }),
-			...Object.values(declarations),
-		];
-		if (window.confirm(text.join("\n"))) void install(entry.packageName);
-	};
+	const [confirmOpen, setConfirmOpen] = useState(false);
+
 	return (
-		<button
-			type="button"
-			className="rounded-full bg-ink px-2 py-1 text-[11px] text-canvas hover:opacity-90 disabled:opacity-60"
-			disabled={installing}
-			onClick={confirmInstall}
-		>
-			{t(installing ? "skillsConnections.installing" : "skillsConnections.install")}
-		</button>
+		<>
+			<button
+				type="button"
+				className="rounded-full bg-ink px-2 py-1 text-[11px] text-canvas hover:opacity-90 disabled:opacity-60"
+				disabled={installing}
+				onClick={() => setConfirmOpen(true)}
+			>
+				{t(installing ? "skillsConnections.installing" : "skillsConnections.install")}
+			</button>
+			{confirmOpen && (
+				<EditorialModal
+					open
+					title={t("skillsConnections.installConfirm", { name: entry.packageName })}
+					tone="warn"
+					showTopAccentBar
+					size="sm"
+					testId="plugin-install-confirm-dialog"
+					onClose={() => setConfirmOpen(false)}
+					footer={
+						<>
+							<Button size="sm" variant="secondary" onClick={() => setConfirmOpen(false)}>
+								{t("common.cancel")}
+								<PromptKbd>Esc</PromptKbd>
+							</Button>
+							<Button
+								size="sm"
+								variant="primary"
+								disabled={installing}
+								onClick={() => {
+									setConfirmOpen(false);
+									void install(entry.packageName);
+								}}
+							>
+								{t("skillsConnections.install")}
+							</Button>
+						</>
+					}
+				>
+					<PromptDetailBox>{Object.values(declarations).join("\n")}</PromptDetailBox>
+				</EditorialModal>
+			)}
+		</>
 	);
 }
 

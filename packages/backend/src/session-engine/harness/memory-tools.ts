@@ -1,5 +1,5 @@
 import { Type } from "typebox";
-import { authorKind } from "../../memory/author";
+import { authorKind, type MemoryLayer } from "../../memory/author";
 import type { MemoryHit, MemoryStore } from "../../memory/store";
 import type { ToolDefinition } from "../sdk";
 
@@ -37,11 +37,28 @@ function memoryProvenance(hit: MemoryHit) {
 	};
 }
 
+/** 这个 bot 能读的记忆层（bot 定义的记忆开放程度）；缺省两层都能读。 */
+export type ReadableMemoryLayers = () => Promise<readonly MemoryLayer[]>;
+
+const NO_LAYER = "这个 bot 的记忆已关闭（bot 定义里设定），不能读取。";
+
+/** 只留能读的层的命中；一层都不能读时给出拒绝说明。 */
+async function readableHits(
+	hits: () => MemoryHit[],
+	layers: ReadableMemoryLayers | undefined,
+): Promise<{ hits: MemoryHit[] } | { error: string }> {
+	if (!layers) return { hits: hits() };
+	const allowed = await layers();
+	if (!allowed.length) return { error: NO_LAYER };
+	return { hits: hits().filter((hit) => allowed.includes(hit.layer ?? "project")) };
+}
+
 /** 观察记忆的读取工具（memory_search 紧凑索引 / memory_get 详情）；主会话扩展与子 bot 共用。 */
 export function makeMemoryReadTools(
 	store: MemoryStore,
 	projectId: string,
 	usable: (ctx: unknown) => string | null,
+	layers?: ReadableMemoryLayers,
 ): [ToolDefinition<typeof searchParams>, ToolDefinition<typeof getParams>] {
 	const searchTool: ToolDefinition<typeof searchParams> = {
 		name: "memory_search",
@@ -53,7 +70,12 @@ export function makeMemoryReadTools(
 			const blocked = usable(ctx);
 			if (blocked) return toolText({ error: blocked, hits: [] });
 			try {
-				const hits = store.search(projectId, params.query, { limit: params.limit ?? 8 }).map((hit) => ({
+				const found = await readableHits(
+					() => store.search(projectId, params.query, { limit: params.limit ?? 8 }),
+					layers,
+				);
+				if ("error" in found) return toolText({ error: found.error, hits: [] });
+				const hits = found.hits.map((hit) => ({
 					id: `m:${hit.id}`,
 					date: new Date(hit.createdAt).toISOString().slice(0, 10),
 					kind: hit.kind,
@@ -76,7 +98,9 @@ export function makeMemoryReadTools(
 			const blocked = usable(ctx);
 			if (blocked) return toolText({ error: blocked, items: [] });
 			try {
-				const items = store.get(projectId, params.ids).map((hit) => ({
+				const found = await readableHits(() => store.get(projectId, params.ids), layers);
+				if ("error" in found) return toolText({ error: found.error, items: [] });
+				const items = found.hits.map((hit) => ({
 					id: `m:${hit.id}`,
 					date: new Date(hit.createdAt).toISOString(),
 					kind: hit.kind,

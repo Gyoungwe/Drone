@@ -1,5 +1,7 @@
 import type { ThemeMode } from "@drone/shared";
+import { useState } from "react";
 import { useT } from "../../i18n";
+import { isSplashEnabled, setSplashEnabled } from "../../splash";
 import { backgroundImageUrl, useThemeStore } from "../../stores/theme";
 import { useUiPreferencesStore } from "../../stores/ui-preferences";
 import { Switch } from "../ui/Switch";
@@ -23,6 +25,11 @@ function AppearanceBasics() {
 	const setBackgroundDim = useThemeStore((s) => s.setBackgroundDim);
 	const centerOrbEnabled = useUiPreferencesStore((s) => s.centerOrbEnabled);
 	const setCenterOrbEnabled = useUiPreferencesStore((s) => s.setCenterOrbEnabled);
+	const [splashEnabled, setSplashState] = useState(() => isSplashEnabled());
+	const toggleSplash = (enabled: boolean) => {
+		setSplashEnabled(enabled);
+		setSplashState(enabled);
+	};
 
 	return (
 		<div className="settings-rows">
@@ -110,6 +117,9 @@ function AppearanceBasics() {
 			</div>
 			<SettingsRow title={t("settings.centerOrb")} hint={t("settings.centerOrbHint")}>
 				<Switch checked={centerOrbEnabled} onCheckedChange={setCenterOrbEnabled} />
+			</SettingsRow>
+			<SettingsRow title={t("settings.splashAnimation")} hint={t("settings.splashAnimationHint")}>
+				<Switch checked={splashEnabled} onCheckedChange={toggleSplash} />
 			</SettingsRow>
 		</div>
 	);

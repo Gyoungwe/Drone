@@ -14,7 +14,6 @@ import { getFigureAnnotations, saveFigureAnnotations } from "../figure-annotatio
 import { ensureExternalOpenSucceeded, runFileAction } from "../file-actions";
 import { previewLocalFile, resolveConfinedResourcePath, resolveResourcePath } from "../file-preview";
 import { formalKnowledgeVault } from "../formal-knowledge";
-import { checkoutBranch, getGitBranch, listGitBranches } from "../git";
 import { defaultHostEnvDeps, probeHostEnvironment } from "../host-env";
 import { issueHtmlPreviewUrl } from "../html-preview-protocol";
 import {
@@ -29,6 +28,7 @@ import {
 	removeSkillRepository,
 	updateSkillRepository,
 } from "../skill-repositories";
+import { previewSkillUrl } from "../skill-repository-sources";
 import { loadTabs, saveTabs } from "../tabs";
 import { loadUiState, saveUiState } from "../ui-state";
 import { checkForUpdates, downloadUpdate, installUpdate } from "../updater";
@@ -185,6 +185,7 @@ export function registerAppIpc(
 		updateResearchSkills: () => updateResearchSkills(),
 		restartForResearchSkills: () => restartForResearchSkills(),
 		listSkillRepositories: () => listSkillRepositories(),
+		previewSkillUrl: (url) => previewSkillUrl(url),
 		addSkillRepository: (input) => addSkillRepository(input),
 		checkSkillRepository: (id) => checkSkillRepository(id),
 		updateSkillRepository: (id) => updateSkillRepository(id),
@@ -225,9 +226,6 @@ export function registerAppIpc(
 		},
 		formalKnowledgeVault: () =>
 			formalKnowledgeVault({ isPackaged: app.isPackaged, userData: app.getPath("userData") }),
-		getGitBranch: (cwd) => getGitBranch(cwd),
-		listGitBranches: (cwd) => listGitBranches(cwd),
-		checkoutBranch: (cwd, branch) => checkoutBranch(cwd, branch),
 	};
 	bindContract(AppContract, implementation);
 }

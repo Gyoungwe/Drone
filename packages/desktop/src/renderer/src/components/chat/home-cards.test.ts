@@ -1,14 +1,8 @@
 // @vitest-environment jsdom
 import type { DailyDiscoveryState, KnowledgeTopic, SessionMeta } from "@drone/shared";
 import { describe, expect, it } from "vitest";
-import {
-	countWeeklyDeposits,
-	pickActiveTopics,
-	pickNewDailyIdeas,
-	pickNewDailyRadar,
-	pickUnfinishedSession,
-	weekStart,
-} from "./HomeCards";
+import { pickNewDailyIdeas, pickNewDailyRadar } from "./DailyDiscoveryCard";
+import { countWeeklyDeposits, pickActiveTopics, pickUnfinishedSession, weekStart } from "./HomeCards";
 
 const session = (sessionId: string, modifiedAt = 1): SessionMeta => ({
 	sessionId,

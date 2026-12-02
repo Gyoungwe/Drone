@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import { ActionSurface } from "../ui/ActionSurface";
 import { Button } from "../ui/Button";
+import { PromptKbd } from "../ui/PromptCard";
 import { confirmOptionIndex, isDangerAskOption, isSimpleConfirm, orderedAskOptions } from "./ask-simple";
 import { formatCardText } from "./format-card-text";
 
@@ -194,7 +195,7 @@ export function AskDialog({
 					<Recommendation question={question} t={t} />
 					{error && <p className="mt-3 text-xs text-err">{error}</p>}
 				</div>
-				<div className="border-t border-border px-5 py-3">
+				<div className="border-t border-border bg-canvas/60 px-5 py-3">
 					<div className="flex items-center justify-between gap-3">
 						<span className="min-w-0 truncate text-[11px] text-ink-faint">
 							{requests.length > 1 ? t("ask.queued", { count: requests.length - 1 }) : t("ask.footerHint")}
@@ -205,7 +206,8 @@ export function AskDialog({
 								return (
 									<Button
 										key={option.value}
-										variant={confirm ? "primary" : "ghost"}
+										size="sm"
+										variant={confirm ? "primary" : "secondary"}
 										tone={!confirm && isDangerAskOption(option) ? "danger" : "default"}
 										disabled={sending}
 										onClick={() =>
@@ -257,6 +259,7 @@ export function AskDialog({
 			ariaLabel={request.title ?? t("ask.title")}
 			tone={request.kind === "authorization" ? "warn" : "accent"}
 			testId="ask-dialog"
+			onEscape={() => void respond({ kind: "cancel" })}
 		>
 			<div className="border-b border-border px-5 py-4">
 				<div className="text-[11px] font-medium uppercase tracking-[0.08em] text-ink-faint">
@@ -351,15 +354,19 @@ export function AskDialog({
 					);
 				})}
 			</div>
-			<div className="border-t border-border px-5 py-3">
+			<div className="border-t border-border bg-canvas/60 px-5 py-3">
 				{error && <p className="mb-2 text-xs text-err">{error}</p>}
 				<div className="flex items-center justify-between gap-3">
 					<span className="min-w-0 truncate text-[11px] text-ink-faint">
 						{requests.length > 1 ? t("ask.queued", { count: requests.length - 1 }) : t("ask.footerHint")}
 					</span>
 					<div className="flex shrink-0 gap-2">
-						<Button onClick={() => void respond({ kind: "cancel" })}>{t("common.cancel")}</Button>
+						<Button size="sm" variant="secondary" onClick={() => void respond({ kind: "cancel" })}>
+							{t("common.cancel")}
+							<PromptKbd>Esc</PromptKbd>
+						</Button>
 						<Button
+							size="sm"
 							variant="primary"
 							disabled={sending || !canSubmit}
 							onClick={() => void respond({ kind: "answer", mode: "submit", answers: drafts })}

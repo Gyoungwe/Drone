@@ -3,7 +3,7 @@ import { Type } from "typebox";
 import type { MemoryLayer } from "../memory/author";
 import { memoryLedger } from "../memory/ledger";
 import { decideMemoryPlacement, projectLayerAvailable } from "../memory/placement";
-import type { MemoryToolHost } from "./memory-save";
+import { assertMemoryLayer, type MemoryToolHost } from "./memory-save";
 
 export const MEMORY_NOTE_TOOL = "memory_note";
 
@@ -63,6 +63,7 @@ export function makeMemoryNoteTool(host: MemoryToolHost): ToolDefinition<typeof 
 			if (params.action === "forget") {
 				if (!params.id) throw new Error('"forget" needs `id`');
 				const layer = params.layer ?? (projectAvailable ? "project" : "global");
+				assertMemoryLayer(writer.access, layer, "write");
 				const removed = ledger.removeObservation(writer.author, layer, ctx.cwd, params.id);
 				return {
 					content: [{ type: "text", text: removed ? `已删除：m:${params.id}` : `未找到：m:${params.id}` }],
@@ -84,6 +85,7 @@ export function makeMemoryNoteTool(host: MemoryToolHost): ToolDefinition<typeof 
 				? await host.place(placement, { sessionId, kind, title })
 				: decideMemoryPlacement(placement);
 			if (placed.layer === "skip") throw new Error(`note not saved: ${placed.reason}`);
+			assertMemoryLayer(writer.access, placed.layer, "write");
 			const id = ledger.addObservation(writer.author, placed.layer, ctx.cwd, {
 				title,
 				body,

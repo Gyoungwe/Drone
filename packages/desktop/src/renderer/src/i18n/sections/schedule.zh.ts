@@ -1,3 +1,5 @@
+import { zhScheduleV2 } from "./schedule-v2.zh";
+
 /** 日程页（左侧导航「日程」）与页顶的后台任务提示。 */
 export const zhSchedule = {
 	nav: "日程",
@@ -26,4 +28,5 @@ export const zhSchedule = {
 		turning: "正在打开…",
 		failed: "没打开：{detail}",
 	},
+	v2: zhScheduleV2,
 };

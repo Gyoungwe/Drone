@@ -1,31 +1,82 @@
-import { useEffect } from "react";
-import { useT } from "../../i18n";
+import { useEffect, useState } from "react";
+import { useI18nStore, useT } from "../../i18n";
 import { PluginEntryHost, usePluginEntries } from "../../plugins/PluginRegions";
 import { UI_REGIONS } from "../../plugins/slots";
 import { useUiStore } from "../../stores/ui";
 import { Composer } from "../composer/Composer";
 import { ProjectBranchPicker } from "../projects/ProjectBranchPicker";
+import { DailyDiscoveryCard } from "./DailyDiscoveryCard";
 import { HomeCards } from "./HomeCards";
 
-/** 空态（U8）：问候语 + 一句介绍（Wordmark 移到「关于」） + 居中输入框 + 项目/分支选择（对标 opencode 新会话页） */
-export function EmptyState() {
+type GreetingSlot = "dawn" | "morning" | "noon" | "afternoon" | "evening" | "lateNight";
+
+function greetingSlot(hour: number): GreetingSlot {
+	if (hour >= 5 && hour < 8) return "dawn";
+	if (hour >= 8 && hour < 12) return "morning";
+	if (hour >= 12 && hour < 14) return "noon";
+	if (hour >= 14 && hour < 18) return "afternoon";
+	if (hour >= 18 && hour < 22) return "evening";
+	return "lateNight";
+}
+
+function formatClock(now: Date): string {
+	const hh = String(now.getHours()).padStart(2, "0");
+	const mm = String(now.getMinutes()).padStart(2, "0");
+	return `${hh}:${mm}`;
+}
+
+function formatDateLine(now: Date, lang: "zh" | "en"): string {
+	return new Intl.DateTimeFormat(lang === "zh" ? "zh-CN" : "en-US", {
+		month: lang === "zh" ? "long" : "short",
+		day: "numeric",
+		weekday: "short",
+	}).format(now);
+}
+
+/** 首页时钟 + 日期 + 6 时段问候 + 介绍（新旧首页共用同一模板） */
+export function HomeGreeting({ now }: { now: Date }) {
 	const t = useT();
+	const language = useI18nStore((s) => s.language);
+	return (
+		<div className="flex flex-col items-center text-center" data-testid="home-greeting">
+			<time
+				dateTime={now.toISOString()}
+				className="font-serif-sc text-[44px] leading-none font-light tracking-tight tabular-nums text-ink"
+				data-testid="home-live-clock"
+			>
+				{formatClock(now)}
+			</time>
+			<span className="mt-2 text-[12px] font-medium tracking-wide tabular-nums text-ink-dim">
+				{formatDateLine(now, language)}
+			</span>
+			<h1 className="font-serif-sc mt-3 text-[24px] leading-8 text-ink">
+				{t(`home.greeting.${greetingSlot(now.getHours())}`)}
+			</h1>
+			<p className="mt-2 text-[13px] text-ink-faint">{t("home.intro")}</p>
+		</div>
+	);
+}
+
+/** 空态（U8 + #5）：实时更新时钟 + 6 时段问候语 + 居中输入框 + 仅项目选择（无 Git 分支） */
+export function EmptyState() {
+	const language = useI18nStore((s) => s.language);
 	const homeSections = usePluginEntries(UI_REGIONS.HomeSection);
+	const [now, setNow] = useState(() => new Date());
+
 	useEffect(() => {
 		useUiStore.getState().setPanelOpen(false);
 	}, []);
-	const hour = new Date().getHours();
-	const greeting = hour < 5 || hour >= 18 ? "evening" : hour < 12 ? "morning" : "afternoon";
+
+	useEffect(() => {
+		const timer = setInterval(() => setNow(new Date()), 1000);
+		return () => clearInterval(timer);
+	}, []);
 
 	return (
 		<div className="flex h-full min-h-0 flex-col items-center overflow-y-auto px-8 py-10">
-			{/* my-auto centres the whole group vertically and still scrolls when the window is short. */}
 			<div className="my-auto flex w-full flex-col items-center gap-8 pb-[4vh]">
-				<div className="text-center" data-testid="home-greeting">
-					<h1 className="font-serif-sc text-[28px] text-ink">{t(`home.greeting.${greeting}`)}</h1>
-					<p className="mt-2 text-[13px] text-ink-faint">{t("home.intro")}</p>
-				</div>
-				{/* The project picker belongs to the composer, so it sits directly under it. */}
+				<DailyDiscoveryCard language={language} />
+				<HomeGreeting now={now} />
 				<div className="flex w-full flex-col items-center gap-2">
 					<Composer centered />
 					<ProjectBranchPicker />

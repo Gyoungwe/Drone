@@ -75,31 +75,37 @@ export function BackgroundJobsSettingsView({
 			? t("settings.backgroundJobs.exhausted")
 			: null;
 	return (
-		<>
-			<h3 className="settings-row-title">{t("settings.backgroundJobs.section")}</h3>
-			<SettingsRow title={toggleLabel} hint={t("settings.backgroundJobs.toggleHint")}>
-				<Switch
-					aria-label={toggleLabel}
-					checked={status?.enabled === true}
-					disabled={status === null}
-					onCheckedChange={onToggle}
-				/>
-			</SettingsRow>
-			<SettingsRow title={budgetLabel} hint={t("settings.backgroundJobs.budgetHint")}>
-				<DailyLimitInput label={budgetLabel} status={status} onSetLimit={onSetLimit} />
-			</SettingsRow>
-			{status && (
-				<div className="py-2 text-xs text-ink-faint">
-					<p>
+		<section className="rounded-xl border border-border bg-canvas/50 px-4 py-3">
+			<div className="mb-1 flex items-center justify-between gap-2 border-b border-border pb-2">
+				<h3 className="text-[12px] font-semibold text-ink-dim">{t("settings.backgroundJobs.section")}</h3>
+				{status && (
+					<span className="font-mono text-[11px] tabular-nums text-ink-faint">
 						{t("settings.backgroundJobs.usage", {
 							used: status.usedTokens.toLocaleString(),
 							limit: status.dailyTokenLimit.toLocaleString(),
 						})}
-					</p>
-					{warning && <p>{warning}</p>}
-				</div>
+					</span>
+				)}
+			</div>
+			<div className="settings-rows">
+				<SettingsRow title={toggleLabel} hint={t("settings.backgroundJobs.toggleHint")}>
+					<Switch
+						aria-label={toggleLabel}
+						checked={status?.enabled === true}
+						disabled={status === null}
+						onCheckedChange={onToggle}
+					/>
+				</SettingsRow>
+				<SettingsRow title={budgetLabel} hint={t("settings.backgroundJobs.budgetHint")}>
+					<DailyLimitInput label={budgetLabel} status={status} onSetLimit={onSetLimit} />
+				</SettingsRow>
+			</div>
+			{warning && (
+				<p className="mt-2 rounded-lg border border-warn/30 bg-warn/5 px-3 py-2 text-xs text-warn">
+					{warning}
+				</p>
 			)}
-		</>
+		</section>
 	);
 }
 

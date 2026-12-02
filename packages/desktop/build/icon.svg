@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E2028" />
+      <stop offset="52%" stop-color="#111217" />
+      <stop offset="100%" stop-color="#090A0D" />
+    </linearGradient>
+    <radialGradient id="glow" cx="512" cy="240" r="520" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.11" />
+      <stop offset="65%" stop-color="#FFFFFF" stop-opacity="0.02" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="rim" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24" />
+      <stop offset="40%" stop-color="#FFFFFF" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.04" />
+    </linearGradient>
+    <linearGradient id="mark" x1="512" y1="260" x2="512" y2="764" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#DCDFE8" />
+    </linearGradient>
+  </defs>
+
+  <!-- macOS squircle tile (824x824 centered inside 1024x1024 optical safe grid) -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)" />
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#glow)" />
+  <rect x="104" y="104" width="816" height="816" rx="182" fill="none" stroke="url(#rim)" stroke-width="8" />
+
+  <!-- Outer precision honeycomb / research reticle ring -->
+  <path
+    d="M 512 224 L 761 368 L 761 656 L 512 800 L 263 656 L 263 368 Z"
+    fill="none"
+    stroke="#FFFFFF"
+    stroke-opacity="0.24"
+    stroke-width="18"
+    stroke-linejoin="round"
+  />
+
+  <!-- Clean cardinal reticle ticks spaced outside the hexagon with zero overlap -->
+  <g stroke="#FFFFFF" stroke-opacity="0.34" stroke-width="12" stroke-linecap="round">
+    <line x1="512" y1="176" x2="512" y2="200" />
+    <line x1="512" y1="824" x2="512" y2="848" />
+    <line x1="204" y1="512" x2="236" y2="512" />
+    <line x1="788" y1="512" x2="820" y2="512" />
+  </g>
+
+  <!-- Optically centered geometric Drone "D" emblem -->
+  <path
+    d="M 368 344 H 482 C 588 344 662 416 662 512 C 662 608 588 680 482 680 H 368 Z"
+    fill="none"
+    stroke="url(#mark)"
+    stroke-width="58"
+    stroke-linejoin="round"
+    stroke-linecap="round"
+  />
+
+  <!-- Central precision nucleus + orbital dot -->
+  <circle cx="484" cy="512" r="44" fill="url(#mark)" />
+  <circle cx="662" cy="364" r="22" fill="#FFFFFF" fill-opacity="0.90" />
+</svg>

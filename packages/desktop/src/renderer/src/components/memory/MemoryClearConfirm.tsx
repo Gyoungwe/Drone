@@ -1,5 +1,7 @@
 import { type KeyboardEvent, useEffect, useRef } from "react";
 import { useT } from "../../i18n";
+import { Button } from "../ui/Button";
+import { PromptCard, PromptKbd } from "../ui/PromptCard";
 
 /**
  * 清空本项目记忆前的确认：写明条数与不能撤销。按回车不等于确认（沿用 bot 定义确认窗的做法）：
@@ -26,35 +28,29 @@ export function MemoryClearConfirm({
 		} else if (event.key === "Escape") onCancel();
 	};
 	return (
-		<div
+		<PromptCard
+			tone="danger"
 			role="alertdialog"
-			aria-modal="false"
-			aria-label={t("memoryPage.clear.title")}
-			className="mt-3 rounded-xl border border-err/40 bg-err/5 p-3 text-[12px]"
+			ariaModal={false}
+			ariaLabel={t("memoryPage.clear.title")}
+			title={t("memoryPage.clear.title")}
+			className="mt-3"
 			onKeyDown={onKeyDown}
+			footer={
+				<>
+					<Button ref={cancelRef} size="sm" variant="secondary" onClick={onCancel}>
+						{t("memoryPage.clear.cancel")}
+						<PromptKbd>Esc</PromptKbd>
+					</Button>
+					<Button size="sm" variant="danger" disabled={busy} onClick={onConfirm}>
+						{t("memoryPage.clear.confirm")}
+					</Button>
+				</>
+			}
 		>
-			<p className="text-[13px] font-medium text-ink">{t("memoryPage.clear.title")}</p>
-			<p className="mt-1 text-ink-2">{t("memoryPage.clear.body", { count })}</p>
+			<p className="text-ink-2">{t("memoryPage.clear.body", { count })}</p>
 			<p className="mt-1 font-medium text-err">{t("memoryPage.clear.irreversible")}</p>
 			<p className="mt-1 text-[11px] text-ink-faint">{t("memoryPage.clear.noEnter")}</p>
-			<div className="mt-2 flex justify-end gap-2">
-				<button
-					ref={cancelRef}
-					type="button"
-					className="rounded-lg px-3 py-2 text-ink-dim hover:bg-hover"
-					onClick={onCancel}
-				>
-					{t("memoryPage.clear.cancel")}
-				</button>
-				<button
-					type="button"
-					className="rounded-full bg-err px-3 py-2 font-medium text-white disabled:opacity-40"
-					disabled={busy}
-					onClick={onConfirm}
-				>
-					{t("memoryPage.clear.confirm")}
-				</button>
-			</div>
-		</div>
+		</PromptCard>
 	);
 }

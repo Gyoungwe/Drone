@@ -1,0 +1,206 @@
+import {
+	type ChatRow,
+	categoryOf,
+	DELIVER_TOOL,
+	type DeliveredFile,
+	type ProcessSegment,
+	parseDeliveryArgs,
+	summarizeToolArgs,
+	type UIToolCall,
+} from "@drone/shared";
+
+/**
+ * 会话页过程模型（负责人 ProcessBlockWithSyncPanel 原型的数据层）：把一轮的过程段
+ * （思考 + 工具调用 + 阶段说明）转成「步骤」，并推出进度、状态、标题与本轮产物。纯函数，不读全局。
+ */
+
+/** 原型的 9 类步骤 */
+export type StepKind =
+	| "thinking"
+	| "memory"
+	| "connector"
+	| "mcp"
+	| "skill"
+	| "tool"
+	| "plugin"
+	| "bot"
+	| "artifact";
+export type StepStatus = "active" | "done" | "error";
+/** 标题用的动作键：非「工具」类按种类；工具类再按读 / 改 / 探索 / 搜索 / 联网 / 命令细分 */
+export type StepVerb =
+	| Exclude<StepKind, "tool">
+	| "read"
+	| "edit"
+	| "explore"
+	| "search"
+	| "fetch"
+	| "bash"
+	| "tool";
+
+export interface ProcessStep {
+	id: string;
+	kind: StepKind;
+	verb: StepVerb;
+	/** 工具名（思考步骤为空） */
+	tool: string;
+	/** 作用对象：路径 / 命令 / 查询（等宽显示）；思考为首行摘要 */
+	target: string;
+	status: StepStatus;
+	startedAt?: number;
+	endedAt?: number;
+	/** 详情正文：工具参数原文或思考全文 */
+	detail: string;
+	/** 工具输出（截断） */
+	output: string;
+}
+
+export type RunState = "running" | "waiting" | "done" | "stopped" | "error";
+
+export interface ProcessArtifact extends DeliveredFile {
+	stepId: string;
+}
+
+export interface RunModel {
+	steps: ProcessStep[];
+	state: RunState;
+	/** 0..1；运行中按「完成 + 一半进行中」/（已知步骤 + 1）估算，永不到 1；完成才到 1，停止 / 出错为实际完成比例 */
+	progress: number;
+	doneCount: number;
+	/** 标题：等你定时的确认标题 / 运行中的实时状态或最新阶段说明 / 完成时的最新阶段说明 */
+	headline?: string;
+	artifacts: ProcessArtifact[];
+}
+
+const OUTPUT_LIMIT = 1200;
+
+/** 工具名 → 步骤种类（未知工具归「工具」） */
+export function stepKindOf(name: string, args = ""): StepKind {
+	const n = name.toLowerCase();
+	if (n === "subagent") return "bot";
+	if (n === DELIVER_TOOL) return "artifact";
+	if (n.startsWith("mcp__") || n.startsWith("mcp_")) return "mcp";
+	if (/memory|remember|recall/.test(n)) return "memory";
+	if (n === "skill" || /skill\.md/i.test(args)) return "skill";
+	if (/zotero|webdav|connector|knowledge/.test(n)) return "connector";
+	if (/[.:]/.test(n)) return "plugin";
+	return "tool";
+}
+
+function verbOf(kind: StepKind, name: string): StepVerb {
+	if (kind !== "tool") return kind;
+	const category = categoryOf(name);
+	return category === "other" || category === "subagent" ? "tool" : category;
+}
+
+function toolStep(id: string, tool: UIToolCall): ProcessStep {
+	const kind = stepKindOf(tool.name, tool.args);
+	return {
+		id,
+		kind,
+		verb: verbOf(kind, tool.name),
+		tool: tool.name,
+		target: summarizeToolArgs(tool.args),
+		status: tool.state === "running" ? "active" : tool.state,
+		startedAt: tool.startedAt,
+		endedAt: tool.endedAt,
+		detail: tool.args,
+		output: tool.output.length > OUTPUT_LIMIT ? `${tool.output.slice(0, OUTPUT_LIMIT)}…` : tool.output,
+	};
+}
+
+function thinkingStep(
+	id: string,
+	text: string,
+	active: boolean,
+	at?: { start?: number; end?: number },
+): ProcessStep {
+	const first = text.trim().split("\n", 1)[0] ?? "";
+	return {
+		id,
+		kind: "thinking",
+		verb: "thinking",
+		tool: "",
+		target: first.length > 80 ? `${first.slice(0, 79)}…` : first,
+		status: active ? "active" : "done",
+		startedAt: at?.start,
+		endedAt: at?.end,
+		detail: text.trim(),
+		output: "",
+	};
+}
+
+/** 折叠组 → 步骤：每段思考一步、每次工具调用一步；正在进行的组里，最后一段没有工具跟随的思考算进行中 */
+function stepsFromGroup(row: Extract<ChatRow, { kind: "metaGroup" }>): ProcessStep[] {
+	const steps: ProcessStep[] = [];
+	row.items.forEach((item, i) => {
+		const last = i === row.items.length - 1;
+		if (item.thinking.trim()) {
+			const active = row.working && last && item.tools.length === 0;
+			steps.push(
+				thinkingStep(`${row.key}:t${i}`, item.thinking, active, {
+					start: item.thinkingStartedAt,
+					end: item.thinkingEndedAt,
+				}),
+			);
+		}
+		item.tools.forEach((tool, j) => {
+			steps.push(toolStep(`${row.key}:${i}:${tool.key || j}`, tool));
+		});
+	});
+	return steps;
+}
+
+export function stepsFromRows(rows: readonly ChatRow[]): ProcessStep[] {
+	return rows.flatMap((row) => (row.kind === "metaGroup" ? stepsFromGroup(row) : []));
+}
+
+function runState(segment: ProcessSegment, steps: ProcessStep[], waiting: boolean): RunState {
+	if (segment.working) return waiting ? "waiting" : "running";
+	if (segment.stopped) return "stopped";
+	return steps.some((s) => s.status === "error") && steps.at(-1)?.status === "error" ? "error" : "done";
+}
+
+/**
+ * 进度估算：完成 = 1；停止 / 出错 = 完成步数 / 全部步数（没跑完就不显示满格）；
+ * 进行中 =（完成 + 0.5 × 进行中）/（已知步骤 + 1），上限 0.95
+ */
+export function estimateProgress(
+	state: RunState,
+	done: number,
+	active: number,
+	total = done + active,
+): number {
+	if (state === "done") return 1;
+	if (state === "error" || state === "stopped") return total > 0 ? done / total : 0;
+	return Math.min(0.95, (done + active * 0.5) / (done + active + 1));
+}
+
+function artifactsOf(steps: ProcessStep[]): ProcessArtifact[] {
+	return steps
+		.filter((s) => s.tool === DELIVER_TOOL && s.status === "done")
+		.flatMap((s) => parseDeliveryArgs(s.detail).map((file) => ({ ...file, stepId: s.id })));
+}
+
+/**
+ * 过程段 → 本轮模型。waitingTitle = 当前会话待你确认的事项标题（权限 / 提问），运行中有它即「等你定」。
+ */
+export function deriveRun(segment: ProcessSegment, waitingTitle?: string): RunModel {
+	const steps = stepsFromRows(segment.rows);
+	const state = runState(segment, steps, Boolean(waitingTitle));
+	const doneCount = steps.filter((s) => s.status === "done").length;
+	const active = steps.filter((s) => s.status === "active").length;
+	const headline =
+		state === "waiting"
+			? waitingTitle
+			: state === "running"
+				? (segment.statusText ?? segment.latestStage?.text)
+				: segment.latestStage?.text;
+	return {
+		steps,
+		state,
+		progress: estimateProgress(state, doneCount, active, steps.length),
+		doneCount,
+		headline,
+		artifacts: artifactsOf(steps),
+	};
+}

@@ -10,7 +10,7 @@ import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { InlineExtension, ModelRuntime, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { LegacyKnowledgeSpecialistLoop } from "@gyoungwe/plugin-api";
-import { sessionMemoryTools } from "../bots/bot-memory";
+import { mainReadableLayers, sessionMemoryTools } from "../bots/bot-memory";
 import type { SessionBotHost } from "../bots/runtime";
 import { makeCapabilityExtension } from "../capabilities/extension";
 import type { CapabilityRuntime } from "../capabilities/runtime";
@@ -59,6 +59,7 @@ import { makeHarnessGuardExtension } from "./harness/guards";
 import { makeMemoryExtension, type RelatedKnowledge, SUMMARY_SYSTEM_PROMPT } from "./harness/memory";
 import { makeHarnessRecallTool } from "./harness/recall";
 import { makeTurnContextExtension } from "./harness/turn-context";
+import { summaryModel } from "./summary-model";
 
 const log = createLogger("session-harness");
 const warnedHarnessUnits = new Set<string>();
@@ -96,12 +97,15 @@ export interface SessionExtensionDependencies {
 		academicPiRoot?: string;
 		additionalExtensionPaths?: string[];
 		additionalPromptTemplatePaths?: string[];
+		pluginRuntimeDirectory?: string;
 	};
 	getModelRuntime: () => Promise<ModelRuntime>;
 	getSubagentModel: (agentName: string) => Promise<string | undefined>;
 	/** Bot catalog and run index for the subagent tool (bundled definitions, confirmation, identity). */
 	bots?: SessionBotHost;
 	getSubagentThinking?: (agentName: string) => Promise<ModelThinkingLevel | undefined>;
+	/** 设置 › 模型提供商的轻量摘要模型（provider/model）；缺省 = 用会话当前模型做记忆摘要 */
+	getSummaryModel?: () => Promise<string | undefined>;
 	traces: SessionTraces;
 	onEvent: (sessionId: string, event: SessionEvent) => void;
 	registerLiveChild?: (sessionId: string, control: LiveChildControl) => () => void;
@@ -192,7 +196,8 @@ export function buildSessionCustomTools(
 				nativeChildren: () => {
 					const integration = deps.desktopIntegration?.nativeRuntime;
 					const register = deps.registerChildSession;
-					return integration && register ? { integration, register } : undefined;
+					const pluginRuntimeDirectory = deps.desktopIntegration?.pluginRuntimeDirectory;
+					return integration && register ? { integration, register, pluginRuntimeDirectory } : undefined;
 				},
 				getModelRuntime: deps.getModelRuntime,
 				getSubagentModel: deps.getSubagentModel,
@@ -314,11 +319,14 @@ export function buildSessionExtensionFactories(
 			},
 		}),
 	);
-	if (harness.recall && deps.memory)
+	if (harness.recall && deps.memory) {
+		// 会话创建时预热模型偏好缓存：摘要时只读内存，不在 agent_end 之后插入一次磁盘 I/O（会改变后台摘要与下一轮的先后）
+		const preferencesLoaded = deps.getSummaryModel?.();
 		factories.push(
 			makeMemoryExtension({
 				store: deps.memory,
 				projectId: canonicalProjectId(cwd),
+				...(deps.bots ? { layers: mainReadableLayers(deps.bots) } : {}),
 				...(deps.relatedKnowledge
 					? {
 							relatedKnowledge: (query: string) => deps.relatedKnowledge?.(cwd, query) ?? Promise.resolve([]),
@@ -326,9 +334,11 @@ export function buildSessionExtensionFactories(
 					: {}),
 				summarize: async (transcript, model) => {
 					if (!model) return "";
+					await preferencesLoaded;
 					const runtime = await deps.getModelRuntime();
 					const response = await runtime.completeSimple(
-						model as Parameters<ModelRuntime["completeSimple"]>[0],
+						(await summaryModel(runtime, deps.getSummaryModel)) ??
+							(model as Parameters<ModelRuntime["completeSimple"]>[0]),
 						{
 							systemPrompt: SUMMARY_SYSTEM_PROMPT,
 							messages: [{ role: "user", content: transcript, timestamp: Date.now() }],
@@ -343,6 +353,7 @@ export function buildSessionExtensionFactories(
 				},
 			}),
 		);
+	}
 	factories.push(makeChannelWatchExtension({ agentDir: getAgentDir(), cwd }));
 	factories.push(makeTodoReminderExtension());
 	factories.push(makeBioExtension());

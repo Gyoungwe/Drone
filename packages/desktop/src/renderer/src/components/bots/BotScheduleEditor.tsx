@@ -28,11 +28,38 @@ export function cleanSchedule(entry: BotScheduleEntry): BotScheduleEntry {
 	if (entry.frequency === "weekly")
 		return { ...base, weekdays: entry.weekdays?.length ? entry.weekdays : ["mon"] };
 	if (entry.frequency === "hourly") return { ...base, everyHours: entry.everyHours ?? 4 };
+	if (entry.frequency === "monthly") return { ...base, monthDay: entry.monthDay ?? 1 };
 	return base;
 }
 
 export function scheduleValid(entry: BotScheduleEntry): boolean {
 	return !!entry.name.trim() && !!entry.task.trim() && /^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(entry.time);
+}
+
+/** 频率下拉：切换频率时按 cleanSchedule 清掉不再适用的字段 */
+function FrequencyField({
+	entry,
+	onChange,
+}: {
+	entry: BotScheduleEntry;
+	onChange: (next: BotScheduleEntry) => void;
+}) {
+	const t = useT();
+	return (
+		<label className="text-[11px] text-ink-faint">
+			{t("bots.schedule.frequency")}
+			<select
+				className={inputClass}
+				value={entry.frequency}
+				onChange={(e) => onChange(cleanSchedule({ ...entry, frequency: e.target.value as Frequency }))}
+			>
+				<option value="daily">{t("bots.schedule.daily")}</option>
+				<option value="weekly">{t("bots.schedule.weekly")}</option>
+				<option value="hourly">{t("bots.schedule.hourly")}</option>
+				<option value="monthly">{t("bots.schedule.monthly")}</option>
+			</select>
+		</label>
+	);
 }
 
 function ScheduleRow({
@@ -69,18 +96,7 @@ function ScheduleRow({
 						onChange={(e) => patch({ name: e.target.value })}
 					/>
 				</label>
-				<label className="text-[11px] text-ink-faint">
-					{t("bots.schedule.frequency")}
-					<select
-						className={inputClass}
-						value={entry.frequency}
-						onChange={(e) => patch(cleanSchedule({ ...entry, frequency: e.target.value as Frequency }))}
-					>
-						<option value="daily">{t("bots.schedule.daily")}</option>
-						<option value="weekly">{t("bots.schedule.weekly")}</option>
-						<option value="hourly">{t("bots.schedule.hourly")}</option>
-					</select>
-				</label>
+				<FrequencyField entry={entry} onChange={onChange} />
 				<label className="col-span-2 text-[11px] text-ink-faint">
 					{t("bots.schedule.task")}
 					<input
@@ -110,6 +126,22 @@ function ScheduleRow({
 							{BOT_INTERVAL_HOURS.map((hours) => (
 								<option key={hours} value={hours}>
 									{t("bots.schedule.everyHours", { n: hours })}
+								</option>
+							))}
+						</select>
+					</label>
+				)}
+				{entry.frequency === "monthly" && (
+					<label className="text-[11px] text-ink-faint">
+						{t("bots.schedule.monthDay")}
+						<select
+							className={inputClass}
+							value={entry.monthDay ?? 1}
+							onChange={(e) => patch({ monthDay: Number(e.target.value) })}
+						>
+							{Array.from({ length: 31 }, (_, i) => i + 1).map((day) => (
+								<option key={day} value={day}>
+									{t("bots.schedule.monthDayN", { n: day })}
 								</option>
 							))}
 						</select>

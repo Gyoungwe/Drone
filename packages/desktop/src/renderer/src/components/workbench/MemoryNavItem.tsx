@@ -55,12 +55,12 @@ export function ScheduleNavItem() {
 	);
 }
 
-/** bot 模式在一级入口之后的两项：日程、记忆。 */
-export function BotModeNavItems() {
+/** bot 模式在一级入口之后的两项：日程、记忆（V2 把记忆并进「知识与记忆」，memory=false 不单列）。 */
+export function BotModeNavItems({ memory = true }: { memory?: boolean }) {
 	return (
 		<>
 			<ScheduleNavItem />
-			<MemoryNavItem />
+			{memory && <MemoryNavItem />}
 		</>
 	);
 }

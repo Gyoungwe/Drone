@@ -1,10 +1,9 @@
 import { useEffect } from "react";
 import { useProjectsStore } from "../../stores/projects";
 import { ProjectSidebar } from "./ProjectSidebar";
-import { SearchBar } from "./SearchBar";
 import { SessionPanel } from "./SessionPanel";
 
-/** 项目管理页：顶部居中搜索 + 左列项目 + 右列会话（日期分组） */
+/** 项目管理页（#8 #9 #10）：左侧项目栏 + 右侧居中会话面板（含优先当前/全局分组搜索） */
 export function ProjectPage() {
 	const load = useProjectsStore((s) => s.load);
 
@@ -13,12 +12,9 @@ export function ProjectPage() {
 	}, [load]);
 
 	return (
-		<div className="project-page flex h-full flex-col overflow-hidden">
-			<SearchBar />
-			<div className="flex min-h-0 flex-1">
-				<ProjectSidebar />
-				<SessionPanel />
-			</div>
+		<div className="project-page flex h-full overflow-hidden bg-canvas">
+			<ProjectSidebar />
+			<SessionPanel />
 		</div>
 	);
 }

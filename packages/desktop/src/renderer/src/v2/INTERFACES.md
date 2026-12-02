@@ -1,0 +1,214 @@
+# V2 界面接口说明
+
+每做完一组界面在这里补一节：这组由哪些积木组成、对外接口（props / store / 动作函数）、用了哪些共用模板。
+同类界面优先复用下面「共用模板」，不再各写一套。视觉规范见 `docs/design/visual-language.md`（重写前先过其中的自检清单）。
+
+## 共用模板
+
+| 模板 | 接口 | 用在哪里 |
+| --- | --- | --- |
+| 弹窗卡片 | `<EditorialModal open title onClose? subtitle? tone? showTopAccentBar? badgeText? leadingMark? size? footerHint? actions? footer? role? blockEnter? onSubmit? testId?>`（`components/ui/EditorialModal.tsx`）；`tone: "default"\|"ok"\|"warn"\|"err"\|"working"`，`size: "sm"\|"md"\|"lg"`，`actions: { label, variant?: "primary"\|"secondary"\|"destructive", type?, autoFocus?, disabled?, onClick }[]`；不传 `onClose` = 必须作答 | 所有居中弹窗：确认 / 输入、信任确认、登录、技能源、插件批量、包确认、技能移除（旧 `ModalDialog` 已退役） |
+| 菜单（右键 / 下拉 / 账户） | `useContextMenuStore.getState().open(x, y, groups)`；`groups: ContextMenuItem[][]`，项 `{ id, label, hint?, onSelect, danger?, disabled?, checked? }`（`hint` = 第二行说明） | 会话、项目右键；排列方式；「移动到」二级菜单（在原坐标再 `open` 一次）；输入框的项目 / 权限芯片 |
+| 输入框 | `useComposerController()`（`components/composer/use-composer-controller.ts`：草稿、发送 / 停止 / 排队、/ 命令、@ 引用与子智能体、图片、拖入与回形针文件 `files.attachPath`、键盘）+ 部件 `ComposerNotices / ComposerMenus / ComposerQuotes / ComposerInputBody`（`ComposerParts.tsx`）；外壳只写外框与底栏 | 旧 `Composer` 与 V2 `ResearchComposer` 同一套逻辑与部件；之后的会话页输入框直接复用 |
+| 输入弹窗 | `useContextMenuStore.getState().askText({ title, initial, confirmLabel, onSubmit })`，由 `blocks/DialogLayer` 渲染 | 会话重命名、项目重命名 |
+| 确认弹窗 | `askConfirm({ title, body?, confirmLabel, danger? }): Promise<boolean>`（`confirm-store.ts`），渲染为弹窗卡片模板（danger → 红字按钮 + 「不可逆」），不用系统 `window.confirm` | 删除会话、删除项目 |
+| 提示条 | `pushToast(severity, titleKey, detail?)`，由 `blocks/ToastStack` 渲染，detail 支持轻量 Markdown；停留 `toastDurationMs(detail)`（4.5–12s，按字数）。扩展通知（`toast.extensionNotification`）经 `formatExtensionNotice(message) → { source?, sourcePath?, body }`（`extension-notice.ts`）整理为「来自 文件名 · 要点 · 明细列表」 | 会话已移动、操作失败、插件通知 |
+| 宿主授权窗（主进程） | `showHostPromptSheet(window, { kind, title, detail, approve, deny, hint }, signal?) → Promise<boolean>`（`main/ui-plugins/window-sheets.ts`；页面 `host-prompt-page.ts`、窗口 `host-prompt-window.ts`）：无 preload、关 JS、沙箱的独立小窗，EditorialModal 外观；决定只来自一次性 nonce 链接，关闭 / Esc / 取消 = 拒绝；与同窗口其它宿主对话框排队。正文写法：空行分段、「标签：」加粗、「- / •」成列表 | 插件任务授权、插件策略授权、远程计算确认（安全边界上的决定不放进页面） |
+| 弹层正文 | `<PopupText text />`（`popup-text.ts`：段落 / 加粗 / 行内代码 / 列表 / 代码块；不渲染链接与 HTML） | 确认弹窗正文、提示条说明、权限卡说明 |
+| 外观 | `popups.css`（范围 `:root[data-ui="v2"]`，系统无衬线字体，等宽只给命令与路径） | 提示条、权限卡、右键菜单，以及 ActionSurface 抽屉 / 设置窗壳体（居中弹窗样式在 `components/ui/editorial-modal.css`） |
+| 品牌锁字 | `<WordmarkLockup size? eyebrow? title? subtitle? status? />`（`components/ui/WordmarkLockup.tsx`；`size: "hero" \| "compact"`，`status: "loading" \| "done" \| "idle"` 决定状态点颜色） | 启动动画（hero）；关于页等用 compact（新任务首页按负责人定沿用原时钟问候，不用锁字） |
+| 静止草坪 | `<MeadowLine className? />`（`components/ui/MeadowLine.tsx`；画布复用启动动画的 `attachCanvas` 与 `renderMeadowStill(frame)`：同一条地平线、128 株草叶与 10 处剪影，定格在播完的样子，取语义 Token 随主题重画；高 88px，透明度由调用方控制） | 新任务首页输入框下方；后续空状态 / 收尾处 |
+| 资源简介薄层 | 宿主 `getResourceBriefs(items) / generateResourceBriefs(items ≤6) / setResourceBrief(key, zh)`（`shared/host-api/resource-briefs.ts`，键 `${kind}:${id}` = 行 id，kind ∈ skill / repo / mcp / plugin / tool）；渲染端 `useResourceBriefs(items, ready)` 合上未过期简介（行模型带 `briefInput` 与 `brief?`）、`useBriefStore`（`progress` 供 `StreamBar` + 「正在生成中文简介 n/N」、`enqueue` 供安装流程）、抽屉部件 `<BriefEditor input original />`；输入构造统一用 `skills/brief-inputs.ts` | 技能与连接页的行说明与管理抽屉；之后 Bot 页能力清单直接复用 |
+
+## 首页（`blocks/HomeBlock`）
+
+- 结构：`HomeGreeting now`（`chat/EmptyState` 导出，新旧首页同一模板：衬线时钟 `tabular-nums` + 日期 + 问候 + 介绍）
+  → `Composer centered` → `MeadowLine`（静止草坪，透明度 0.55）→ `ProjectBranchPicker`。
+- 负责人定：沿用之前的字标 / 时间 / 文本方案，不加 `WordmarkLockup`；不要每日发现、主页卡片、插件主页区。
+- 去框化：`.v2-home .project-picker-icon` 去掉项目图标的方框与底色。
+- 主区路由 `v2-route.ts`：`resolveV2Route(view, showEmpty)` → 主页或「还没搭」页（`blocks/NotBuiltBlock`）。
+
+## 确认层（`blocks/ConfirmLayer`）
+
+- `useConfirmRequests(sessionId)`（共享 hook）：问询、信任请求的订阅与应答。
+- 权限卡 `blocks/PermissionCard`：状态与应答链 `useApprovalDock(sessionId)`（与旧审批坞共用）；
+  展示结构 `toPermissionView(request)` → `{ action, heading?, agent?, risk, subject, rule?, notes }`。
+
+## 侧栏 · 项目（`blocks/SidebarProjects`）
+
+- 挂载：`<WorkbenchNav counts={false} mergeMemory sessions={<SidebarProjects />} />`（`sessions` 插槽，不传用旧列表；`mergeMemory` 见「知识与记忆」）。
+- 数据：`useSidebarSessionsData()`（与旧侧栏共用）→ `arrangeProjectGroups(groups, prefs, locale)`（日常置顶 / 移除过滤 / 显示名 / 排序）。
+- 偏好：`useSidebarPrefs`（`sidebar-prefs.ts`，localStorage `drone.v2.sidebar`，逐字段校验）
+  `{ sort: "recent" | "name" | "count", aliases, hidden }`；动作 `setSort / setAlias / hide`。
+- 动作（`project-actions.ts`）：`moveSessionTo(session, { cwd, label })`、`buildProjectMenu(group, t)`、`buildSortMenu(sort, t)`、`buildMoveMenu(session, groups)`；
+  会话菜单 `buildSidebarSessionMenu(session, t, onMove?)`（`session-menu.ts`）。
+- 拖动：会话行 `dataTransfer` 类型 `SESSION_DRAG_TYPE`（值为 sessionId），项目行接收并调用 `moveSessionTo`。
+- 后端：`pi.moveSessionToProject(sessionId, sessionFile, targetCwd) → { sessionFile }`（SDK 分叉到目标目录 → 回读 → 删除原会话；失败撤掉副本）。
+
+## 侧栏 · 账户
+
+- 负责人定：V2 不要头像 / 称呼 / 版本，底部只留设置入口：`<WorkbenchNav account={<SettingsButton />} />`
+  （`blocks/SettingsButton`：与导航项同一样式，展开时图标 + 「设置」、收起时只剩图标，点击 `openWith("appearance")` 打开系统设置大页面；也可 ⌘,）。
+  `account={null}` = 不渲染账户区；不传仍是旧界面的设置 / 帮助 / 关于菜单。更新在设置 › 关于（`updateAction`）。
+
+## 启动动画（`components/shell/SplashHost`，新旧外壳共用）
+
+- 挂载：`main.tsx` 在外壳旁渲染 `<SplashHost version={import.meta.env.DRONE_VERSION} />`；规范见 `docs/design/splash.md`。
+- 策略（`splash.ts`）：`shouldPlaySplash()`（设置开关 + 本次运行只播一次）、`splashMode(version) → "full" | "fast"`
+  （版本未完整播过 → full）、`markSplashPlayed(version)`；设置页仍用 `isSplashEnabled / setSplashEnabled`。
+- 画面：`<DroneSplashOverlay copy fast? durationMs? externalProgress? holdAfterCompleteMs? insetTopPx? skip? onComplete? visible? className? />`；
+  `copy: { ariaLabel, eyebrow, title, subtitle, milestones: { pending, done }[4] }`（文案在 `home.splash`）。
+- 时间轴（`splash/timeline.ts`，纯逻辑）：`splashDurations({ fast, reducedMotion, durationMs?, holdMs? })`、
+  `startSplashTimeline({ durationMs, holdMs, getExternal, isSkipped, onFrame, onFadeStart, onComplete, clock }) → stop`。
+- 画布（`splash/*`）：`renderSplashFrame(frame, progress, nowMs, labels)`；地平线几何 `horizonPoint / horizonTangent / traceHorizon`
+  与线描（地标、草坪剪影、昆虫）留给后续 `HorizonProgressLine` / `BotanicalIllustration` 复用，不复制算法。
+- Token：`styles/drone-tokens.css`（`--color-stream-*`、`--color-sun-*`、`--ease-editorial`、`--ease-growth`）。
+
+## 系统设置（`settings/SettingsSheet`，V2 专用；严格四类：外观 / 模型提供商 / 快捷键 / 关于）
+
+- 挂载：`<SettingsSheet version={import.meta.env.DRONE_VERSION} />`（替代旧 `SettingsDialog`）；开合沿用 `useSettingsStore.open / openWith(category)`。
+  旧分类经 `resolveSettingsTab(category) → { tab, moved? }` 落到分页：通用 → 外观（语言在外观里），模型 → 模型提供商；
+  权限 / 插件 / 技能 / MCP / 知识库 / Zotero / 主机等挪去「技能与连接」，页面顶部说明去向（`moved`）。快捷键页只在窗内切换。
+- 排版原语（`settings/parts.tsx`，各分页只拼这些）：`PanelHeader / GroupLabel / Rows / SettingRow({ title, hint?, control?, children? })`、
+  `Segmented({ value, options, onChange, label })`、`Select(...)`、`StatusChip({ tone: "ok" | "idle" | "err" | "working" })`、
+  `StreamBar({ active })`（2px 流光，只在检测 / 检查更新时出现）、`Keycap`；样式 `settings/settings.css`（`v2-set-*`）。
+- 外观：主题 `useThemeStore.setMode`；语言 `useI18nStore.setLanguage`；启动动画节奏 `getSplashPreference / setSplashPreference`
+  （`"auto" | "full" | "fast" | "off"`，`splash.ts`；旧开关值迁移为 `off`）；首页草坡线与正文字号 `useV2Prefs`
+  （`settings/v2-prefs.ts`，localStorage `drone.v2.prefs`：`{ homeHorizon, readerFontSize: 14 | 15 | 16 }`），
+  `useApplyV2Prefs()` 在 AppV2 把它们落到根节点：`data-home-horizon` 控制 `.v2-home-meadow`，`--v2-reader-font-size` 控制 `.markdown-body`。
+- 模型提供商：主推理模型 = 新任务默认（`loadDefaultModel / setDefaultModel`，没有进行中的会话时走 `setCurrentModel`，否则只写 ui-state）；
+  轻量摘要模型 `getPi().getSummaryModel / setSummaryModel(provider/model | null)`（后端用于会话记忆摘要，不进公开 `ModelPrefs`）。
+  提供商行 `ProviderRow({ provider, onEdit })`：厂商图标复用 `ProviderVendorIcon`（`.v2-prov-icon` 去框只留线描），状态 `providerStatus(provider, testResult)`；
+  连通检测 `checkProvider(id)`（`provider-checks.ts`：结果沿用 store 的 `testResults`，界面实测往返 ms 存 `useProviderChecks.latency`），
+  `checkPhase(result)` → 进行态（「正在检测连通…」+ `StreamBar`）/ 完成态（绿点按 `--ease-growth` 点亮 + 一圈光晕，「连通正常 · 模型 已回复 · N ms」）/ 失败（原因 + 「编辑」升为主按钮）。
+  编辑 `ProviderEditor({ provider | null, onClose, onSaved(id) })`：弹窗卡片模板 `EditorialModal`（`leadingMark` = 厂商图标，`badgeText` 官方 / 自定义），
+  表单纯逻辑 `provider-editor.ts`（`editorMode / initialForm / canSave / toCustomInput / apiOptions`）；官方 = `setProviderBaseUrl`（空端点回官方、空密钥不改）+ 移除密钥 `removeCredential`；
+  自定义 = `addCustom / updateCustom`（ID 锁定）+ 删除 `removeCustom`，模型行复用 `ModelRowsEditor`；危险操作先 `askConfirm`；保存后关弹窗并 `checkProvider`。
+  「添加提供商…」= 官方提供商或「自定义兼容端点…」，都进同一个编辑弹窗；订阅型未登录显示「登录」（`startProviderLogin`，`LoginDialog` 随页挂载）。
+- 快捷键：只读列出 `DESKTOP_COMMANDS`（与主进程菜单同一张表），`formatAccelerator(accelerator, isMac)`。
+- 关于：`WordmarkLockup size="compact"` + 静态地平线小景；检查更新按钮用 `updateAction(state, appInfo, t)`（`update-action.ts`：检查 → 下载 vX / 去发布页 → 下载中 → 重启以安装，随 `useUpdateStore` 变化）。
+- 提示：每次改动用提示条模板 `pushToast("info", "settings.v2.saved", detail)`。
+
+## 研究输入框（`blocks/ResearchComposer`）
+
+- 挂载：`<ResearchComposer submitLabel? />`（默认「开始研究」；运行中变「排队」，@ 子智能体时变「派发」），首页放在 `MeadowLine` 之上。
+- 结构：1px 细边卡片 → 正文（输入框部件）→ 细线分隔的底栏：左 `ComposerChips`（项目 · 主助手 · 权限），右 模型（`RunConfigPicker`）· 回形针 · 停止 · 主按钮。
+- 芯片（`ComposerChips.tsx`，菜单走菜单模板）：项目 `buildProjectChoiceMenu(cwd, choices, t)`（仅新任务可改，已开始的任务锁定并提示「移动到项目」）；
+  主助手 = 名册 `main` bot，显示「昆虫 · 主助手」，点开 Bot 页；权限 `buildPermissionMenu(mode, onPick, t)`（默认 / 完全放行，带说明，只作用于当前会话）。
+- 回形针：`pi.pickPath("file", cwd)` → `files.attachPath(path)`（项目内转 @ 相对路径，项目外复制进会话附件区）。
+- 窄宽度（侧栏打开 / 非全屏）：底栏永远一行，芯片与模型名先收缩成省略号；卡片是 `container-type: inline-size`，宽度 ≤520px 时芯片只留图标（`title` 给全名）。
+
+## 会话页（`blocks/ConversationBlock`）
+
+- 路由：`resolveV2Route("chat", showEmpty=false)` → `{ kind: "conversation" }`（会话有消息即显示会话页）。
+- 本轮模型（`conversation/process-model.ts`，纯函数）：`deriveRun(segment, waitingTitle?) → RunModel { steps, state, progress, doneCount, headline?, artifacts }`；
+  步骤 `ProcessStep { id, kind, verb, tool, target, status, startedAt?, endedAt?, detail, output }`，`kind` 为原型 9 类（`stepKindOf(toolName, args)`），
+  `state: "running" | "waiting" | "done" | "stopped" | "error"`，进度 `estimateProgress(state, done, active, total)`（运行中 <1，完成 = 1，停止 / 出错 = 完成步数 / 全部步数），产物 = `deliver_files` 交付文件。
+- 数据接线：`useConversationRun(sessionId)`（与消息流同一管线 `buildChatRows → groupProcessRows` 取最后一个过程段）、`useWaitingTitle(sessionId)`（系统授权框标题 > 待批权限「动作 · 对象」> 提问）。
+- 系统授权框（插件任务授权，决定只在系统对话框里做）：主进程 `app:hostPromptEvent { open, title }` → `useHostPromptStore`（`conversation/host-prompt.ts`，`ConfirmLayer` 挂 `useHostPromptBridge()`），开着时本轮显示「等你定」并提示去系统对话框确认。
+- 过程块 `<ProcessBlock run onInspect? />`：经 `MessageList` 新插槽 `renderProcess(segment)` 换掉旧过程块；状态点 + 标题 + 百分比 → `HorizonStream` → 细线时间轴（`StepKindChip`）。
+- 流光地平线 `<HorizonStream progress state ticks />`：复用启动动画 `drawHorizonProgress`，`toneFor(palette, state)` 换色（等你定琥珀、停止 / 出错灰）。
+- 右侧栏 `<SidePane {...SyncPanelProps} onClose />`：「边栏」与「预览」同级标签；开合按钮 `<PaneToggle open onClick />` 与左边栏折叠按钮同款（`workbench-nav-collapse` 样式、`PanelRightIcon` 镜像），开着在页签行右端、收起后在会话顶栏同一位置，中线与左边栏折叠按钮同线。点对话里的超链接（Markdown / 交付卡 → `useUiStore.openResourcePreview`）自动打开并切到预览，
+  预览复用旧资源阅读器 `ResourceSidebar`（本地文件按类型、网页、外部协议），`.v2-preview` 换成 V2 外观；关掉预览（`clearResourcePreview`）回到边栏。
+- 边栏 `<SyncPanel run focusedStepId autoSync onToggleAutoSync onFocusStep onToggleStep renderers? />`（样式 `conversation/sync-panel.css`，平铺在画布上与左边栏同层）：三节可折叠 `<Fold title tool? />`——
+  **进度** `ProgressList`（`PaneProgress.tsx`）：有任务清单（`transcript.todos`，todo 工具）就列清单，没有就列本轮步骤；序号圆：完成 = 墨底对勾 + 删除线，进行中 = 墨线圈加粗，未开始 = 灰底序号，等你定琥珀、失败红；步骤行点开看对象 / 正文 / 输出，再点收起（`onToggleStep(id, open)`，同时停止跟随）。「跟随」只在运行且没有清单时出现。
+  **工作目录** `FoldersTree`：项目根（日常空间显示「日常空间」）下的项目说明（`AGENTS.md` → `CLAUDE.md`，宿主 `previewFile` 探测，只把 ENOENT 当没有）+ 本会话交付过的文件（`collectDeliveries`）按相对文件夹分组，最近的文件夹默认展开；文件行 = 方形图标格 + 「名 · 扩展名」，点开 = 右侧栏预览。
+  **上下文** `ContextList`：本会话上传的图片（缩略图格，「图片 n」）+ 进上下文的记忆（`memoryEntries(cwd)` 的文件型条目，项目层在前，最多 6 条，点开去「知识与记忆」的记忆层）。
+  纯逻辑 `pane-model.ts`（`outputFolders / folderOf / uploadedImages / contextMemories`），数据 `usePaneContext()`；行模板 `<TileRow icon name note? title? onClick? />` 供后续同类清单复用。
+  `renderers: Partial<Record<StepKind, (step, run) => ReactNode>>` 供插件自定义步骤详情。过程块的流光线只在运行 / 等你定时出现。
+- 会话草坪 `<SessionMeadow progress state labels />`：启动动画同一幅场景（`drawSun / drawMeadow / drawHorizonProgress / drawMilestones / drawSquadron`），
+  `nextLead(shown, target, state)` 控制生长、`nextMaturity` 控制植物由小到大（`SplashFrame.maturity`），会话草坪不画太阳；地标注释 `meadowLabels(run, t)` 取本轮真实步骤（失败步骤为「{种类}调用失败」并带 `failed`，不打完成绿点；结束的一轮做完的步骤一律完成态）。画布共用 `useSceneCanvas(draw, animate, min)`：每次更新先补画一帧（窗口失焦时 rAF 被节流也跟得上），再按需拉起 / 停下逐帧循环。
+- 文案：`message.v2.*`（种类、动作进行态 / 完成态、状态、同步栏、草坪默认地标）。
+
+
+## Bot 设置（`bots/BotSettingsView`）
+
+- 挂载：主区路由 `resolveV2Route("bots") → { kind: "bots" }`（侧栏「Bot」入口）。负责人设计稿 BotSettingsView，形象用自有 `BotAvatar`（insect-art + 来源角标 D/U/P）。
+- 数据：名册 `useBotsStore`（`load(cwd) / select(key)`）；详情与保存 `useBotDetail(row, cwd) → { detail, saving, save(patch) }`（`bots/use-bot-detail.ts`，digest 变化重读）。
+- 动作（`bots/bot-actions.ts`）：`botEditability(bot) → "copy-on-write" | "editable" | "read-only"`（自带首改先 `copyBuiltinBot`，项目里带的只读）；
+  `draftFromDetail(detail, patch)`（不在 patch 里的字段沿用详情：定时任务、工作方案、定义里的模型、启用 / 记忆 / 权限）；`saveBotPatch / restoreBuiltinBot（删掉覆盖自带的用户版）/ createBot`。
+  `BotPatch` = name / description / prompt（soul.md 正文）/ tools / avatar / memory / enabled / memoryAccess / permission。
+- 分区（`bots/BotSections.tsx`，复用设置页排版原语 `GroupLabel / Rows / SettingRow / Segmented / Select`）：基础信息与模型（模型 = 按名字的偏好 `setSubagentModel`）、
+  soul.md（失焦才保存；`fileAction("openInEditor", path)`）、记忆访问（全局 / 项目各 off / read / readwrite + 要点默认层）、执行权限（ask / full，full 显示提醒）、定时任务与工作方案只读摘要。
+- 内置工具（`bots/CapabilitySection.tsx`）：Bot 自己定义的 `tools`，放在页底，默认折叠成一行淡字（`.v2-bot-fold`）；展开后按 `bot-tools` 用途分组筛选与移除，
+  「从宿主选择」= `EditorialModal` 勾选清单。技能 / 连接 / MCP / 插件的安装与分配只在「技能与连接」页。
+- 新建（`bots/CreateBotModal.tsx`，`EditorialModal`）：形象 + 名称 + 职责，正文按 `bots.v2.soulDraft` 起稿；删除自定义走 `askConfirm`；待确认定义显示确认条（`approveBot`）。
+- 后端字段（`shared/host-api/bots.ts`）：`enabled`（停用不派发、定时不触发，主 bot 不可停用）、`memoryAccess: { global, project }`、`permission: "ask" | "full"`（full 仍询问不可逆 / sessionOnly / bot 定义确认）。
+
+## 技能与连接（`skills/SkillsView`）
+
+- 挂载：主区路由 `resolveV2Route("skills") → { kind: "skills" }`（侧栏「技能与连接」）。负责人原型 SkillsAndConnectionsView，单栏 820px：
+  `PageHead`（标题 + 「从 URL 添加」「添加插件」）→ `Toolbar`（已安装 / 精选推荐分段 `v2-set-seg` + 计数、搜索、按 Bot 筛选）→
+  `CategoryBar`（细线下划线：全部 / 技能 / 连接 / MCP / 插件 + 计数；Bot 内置工具不在本页列出）→ `StreamBar`（读取中）→ `CapabilityList`（「全部」下按节标题分组）。积木在 `skills/SkillsParts.tsx`。
+- 数据（`skills/use-skills-data.ts`，只复用现有 store / 宿主调用）：技能 `useSettingsStore.skills`、技能源 `listSkillRepositories`、
+  MCP `getMcpConfig / getMcpStatus`（+ `onMcpEvent`）、连接器状态 `getZoteroStatus / getInstitutionalStatus`、插件 `useCatalogStore.configuredPackages`、名册 `useBotsStore.load(cwd)`。
+- 行模型（`skills/capability-items.ts`，纯函数）：`buildInstalled(sources, language, t) → CapItem[]`
+  `{ id, category, name, type, description, assign: Assignment | null, noStrip?, warn?, address?, config?, remove?, briefInput?, brief? }`；`filterItems / countByCategory / assignContext`。
+  推荐 `buildRecommended(mcpConfig, catalog, configured, language) → RecItem[]`（MCP 预设 `addMcpPreset` + pi.dev 目录扩展包 `installCatalogPackage`，已装标「已添加」）。
+- 点亮即分配（`skills/assignment.ts`，纯函数；写回走 `getPi().getBot` → `saveBotPatch`，自带的先复制成用户版，项目 bot 只读置灰）：
+  技能 → `skills`（子 bot 缺省或空 = 无；主 bot 缺省 = 全部，熄灭写「全部技能名 − 它」；scout 不出现）；
+  MCP → `mcpServers`（缺省或空 = 全部；熄灭写「全部服务名 − 它」；最后一个不可熄灭，按钮置灰并提示）；
+  连接 → `BOT_CONNECTOR_SPECS` 的工具组（含任一即亮，点亮加整组，熄灭去整组；WebDAV 跟随知识库，不出点亮条）；
+  插件 → 第三方 Pi 包（npm / Git / 本地）按包名（`pluginName`：Git / 本地取安装记录的 `packageName`，npm 取包名，都没有用 source）写 `extensions`，
+  语义同技能（子 bot 缺省或空 = 不加载第三方插件，与原来相同；主 bot 缺省 = 全部，熄灭写「全部第三方插件名 − 它」；scout 不出现）；
+  宿主内置 / 第一方插件（`isHostPlugin`：`@gyoungwe/*`、内置包名）不受名单管，不出点亮条，注「宿主内置插件，所有助手可用」（`noStrip: "builtin"`）。技能源不出点亮条。
+  `AssignContext = { skillNames, extensionNames, mcpNames }`。
+  `isLit / blocksUnlight / assignmentPatch / stripBots / bulkTargets / allLit`；「全部」= 点亮所有未亮的可改 bot，全亮时全部熄灭。动作与提示在 `skills/skill-actions.ts`（`toggleAssignment / toggleAll / openBot / removeCapability / installRecommended`）。
+- 行（`skills/CapabilityRow.tsx`）：名称 + 等宽类型 + 警示胶囊（需配置 / 未检测到 Zotero）+ 说明；右侧点亮条（`BotAvatar size=24`，灰度 = 未分配）+ 跳转 Bot（`select(key)` + `setView("bots")`）+ 管理 / 配置 / 收起；
+  行内抽屉：只读地址、卸载（技能源 `removeSkillRepository`、插件 `removeConfiguredPackage`）或停用 / 重新启用 MCP（`setMcpServerEnabled`），先 `askConfirm`；MCP「打开配置文件」；连接器「打开配置」= 现有面板
+  （`ConfigPanelModal`：Zotero / 机构访问；WebDAV → `openWith("knowledge")`）。其它页发来的 `capabilityDrawer` 请求落到对应分类或面板。
+- 从 URL 添加（`skills/AddFromUrlModal.tsx` + `url-install.ts`，`EditorialModal`）：单个 SKILL.md → `previewSkillUrl` 核对名称 / 说明 / 实际地址 / SHA-256 →
+  `addSkillRepository({ kind: "url", source, license, sha256 })`；Git 技能源 → `addSkillRepository({ kind: "git" })`；MCP 清单 → `previewMcpManifest`（完整命令或地址、SHA-256、同名冲突）→ `addMcpFromManifest(url, sha256)`。技能必填许可协议，装完 `restartForResearchSkillsWithGuard()`。
+- 添加插件（`skills/AddPluginModal.tsx` + `plugin-install.ts`）：来源分段 npm 包 / Git 仓库 / 本地目录；npm → `installCatalogPackage(name)`；
+  Git（https / ssh + 可选分支标签）/ 本地（绝对路径或 `pickPath("directory")`）→ `getPi().previewPluginSource(request)` 核对包名版本、扩展、技能、依赖、文件量、
+  Git 提交或内容 SHA-256、同名冲突 → `installPluginSource(request, preview.integrity)`；宿主的拒绝（内容已变、Drone 自家包名）原样显示。
+  已装列表按 `listPluginSources()` 的 `installPath` 对上 `configuredPackages` 的 source，显示来源与提交；卸载仍是 `removeConfiguredPackage(source, scope)`。
+- 资源简介薄层（`brief-inputs.ts` / `brief-store.ts` / `BriefEditor.tsx`）：有未过期的中文简介就作为行说明，原文放进悬停 `title` 与管理抽屉；
+  页面读完各来源后 `open`：缺的、过期的按 6 条一批在后台调轻量摘要模型（`StreamBar` + 进度小字，不挡页面）；没设轻量摘要模型（`unavailable`）或一整批失败就停。
+  抽屉里可改写（来源记为用户，模型不再覆盖）；清空保存交回模型。安装流程（URL 技能 / Git 技能源 / MCP 清单 / 插件 / 推荐扩展）成功后直接 `enqueue` 新资源。
+  连接器与宿主工具本来就是宿主写的中文说明，不生成。存储 `<agentDir>/drone-resource-briefs.json`；技能按名称 + 说明判过期，技能源 / MCP / 插件只按名称。
+- 模板：弹窗卡片 `EditorialModal`、确认弹窗 `askConfirm`、提示条 `pushToast`、设置排版原语 `Segmented / Select / StreamBar`、资源简介薄层；样式 `skills/skills.css`（`v2-cap-*`），文案 `skillsConnections.v2.*`。
+
+## 日程（`schedule/SchedulePage`）
+
+- 挂载：主区路由 `resolveV2Route("schedule") → { kind: "schedule" }`（侧栏「日程」）。负责人设计稿 ScheduleView，单栏 820px，页壳 / 工具条 / 行 / 按钮沿用技能页（`v2-cap-*`）：
+  `PageHead`（标题 +「新建日程」）→ `Toolbar`（日历 / 列表 / 运行记录分段 + 计数、搜索、按 Bot 筛选）→ `StreamBar`（读取中、试跑中）→ `BackgroundNotice`（复用旧页：后台开关关着时说明并给打开入口）→ 视图。
+- 数据（`schedule/use-schedule-data.ts`）：日程 = 名册 `useBotsStore` 里各全局 bot 定义的 `schedule`（项目里带的不进宿主定时）；应触发时刻 `listUpcomingRuns`（月历窗 ∪ 之后 35 天，**按周分段查**：后端按时刻排序后截断 500 条）；
+  运行记录 = `listDispatchEvents({ limit: 200 })` 里定时来源的结束行；`onDispatchChanged` 重读，定义的 digest / 启用变了重查时刻表。
+- 行模型（`schedule/schedule-model.ts`，纯函数）：`ScheduleItem { key: "botId#index", botId, index, bot, entry }`（试跑、编辑、删除都按 bot + 第几条指向）；
+  `scheduleItems / filterItems / filterHistory / monthGrid（周一起头 42 格）/ nextRun / historyRows（结束行 → { status: pass|issue|blocked|failed|interrupted|skipped|missed|rejected, startedAt, summary, handoffId?, manual } ）/ dayChips（过去 = 实际运行按结果着色，现在起 = 应触发时刻虚线）/ itemsOnDay / shortWhen / duration`。
+- 视图：月历 `MonthGrid` + `DayHeader`（选中日：将要触发的日程行 + 当天已跑的记录，「在此日新建」起稿为每周那天）；列表 = 运行中 / 已暂停分组的 `ScheduleRow`；运行记录 `ScheduleHistory` / `HistoryItem`（「查看详情」= `RunDetailModal`：弹窗卡片里放旧界面的 `HandoffCard`）。
+  `ScheduleRow({ item, next, last?, env: RowEnv })`：形象方框 `BotMark`（右下点 = 是否在跑）+ 名称 + 节奏胶囊（`scheduleRhythm(t, entry)`，与旧 `scheduleSummary` 同源）+ 项目胶囊 + 要做的事 + 执行者 / 下次 / 上次结果 `StatusTag`；右侧「立即试跑」「编辑」开关。
+- 动作（`schedule/schedule-actions.ts`，写回走 `getBot` → `saveBotPatch(detail, { schedule })`，自带的先复制成用户版；`BotPatch` 已含 `schedule`）：
+  `setScheduleEnabled / removeSchedule（先 askConfirm）/ saveSchedule(original | null, botId, entry)`（换 bot = 先追加到新 bot 再从原 bot 移除）/ `runScheduleNow` → 宿主 `runRoutineNow({ botId, index })`（只认主窗口主框架；和到点同一条分派队列，暂停的也能试跑）。
+  试跑状态 `useRunNow(items)`：留痕里这条试跑（`triggerId` 含 `@manual-`）走到头才熄灭流光并提示。
+- 编辑器（`schedule/ScheduleEditor.tsx` + `ScheduleFields.tsx`，弹窗卡片模板）：执行 bot 胶囊单选、名称、频率分段（每天 / 每周几 / 每隔几小时 / **每月几号**）+ 时刻与对应细项、项目 + 错过补做、要做的事；
+  工具不单独配，注明「用该 bot 当前的工具与能力」（负责人定：按日程配工具先不做）。按月 = 后端 `frequency: "monthly", monthDay: 1–31`（croner `m h d * *`，没有那天的月份跳过）。
+- 模板：弹窗卡片 `EditorialModal`、确认弹窗 `askConfirm`、提示条 `pushToast`、设置排版原语 `Segmented / StreamBar`、开关 `Switch`；样式 `schedule/schedule.css`（`v2-sch-*`，月历细线网格用 1px gap 露底色），文案 `schedule.v2.*`。
+
+## 主机（`hosts/HostsView`）
+
+- 挂载：主区路由 `resolveV2Route("hosts") → { kind: "hosts" }`（侧栏「主机」）。负责人原型 ComputeView：左栏主机目录 + 右侧单栏详情。
+- 模板：左栏 / 右栏直接用 Bot 页的「左栏 + 详情」模板（`bots.css` 的 `v2-bot-view / v2-bot-rail / v2-bot-item / v2-bot-main / v2-bot-col / v2-bot-head`）；
+  分组标题、状态标签（`StatusChip`，新增 `warn` 色调）、流光细线（`StreamBar`）沿用设置页原语；添加主机用弹窗卡片 `EditorialModal` + 新建 Bot 的表单样式；移除 / 中止走 `askConfirm`；结果走提示条。
+- 数据：主机名册与作业 `useComputeStore`（`hosts / jobs / logsByJob`，启动时由共用 bootstrap 初始化）；本机负载 `useLocalEnv()`（`pi.hostEnvironment()`）。
+- 纯逻辑（`hosts/host-model.ts`）：`hostTone(status)`、`localGauges(env)`（CPU / 内存 / 工作区磁盘，本机拿不到 GPU 不编造）、`gaugeTone(pct)`、
+  `jobsForHost(jobs, hostId)`、`jobPercent(job)`（有任务计数才算）、`jobElapsed(job, now)`、`endpointLine / resourceLine / toolLine(host)`、
+  `hostInputFromForm(form) → ComputeHostInput | null`（`user@host` 拆开，别名由地址生成，只允许字母数字 . _ -）。
+- 动作（`hosts/use-host-actions.ts`）：`probeLocal / probeRemote(host)`、`add(form)` = `saveHost` 后立即 `probeHost`、`remove(host)`（确认后 `removeHost`）。
+- 部件：`HostRail`（本地节点 / 远程服务器与集群 + 底部在线数）、`LocalDetail / RemoteDetail`（页头 → 实时负载或规格 → 环境与挂载 → 作业 → 移除）、
+  `HostJobs`（状态标签 + 等宽元信息 + 运行中 2px 流光进度 + 日志 `loadLogs` + 中止）、`AddHostModal`（SSH / 调度集群、`~/.ssh/config` 一键填表、密钥文件只存路径）。
+- 原型里暂不做的：「设为默认算力」（后端没有默认主机字段）、远程主机的实时 CPU / GPU 占用（`ComputeHost` 只有探测到的规格）、作业的「发起助手」（作业只记会话 id）。
+- 文案：`panel.compute.v2.*`（`i18n/sections/compute-v2.*.ts`）。
+
+## 知识与记忆（`knowledge/KnowledgeMemoryView`，静态原型）
+
+- 侧栏：`<WorkbenchNav mergeMemory />`（V2 专用）把「知识库」「记忆」合成一个入口「知识与记忆」（`workbench.nav.knowledgeMemory`），进整页而不开知识库弹层；`BotModeNavItems memory={false}` 不再单列记忆。
+- 挂载：`resolveV2Route("knowledge") → { kind: "knowledge", layer: "knowledge" }`；旧入口 `"memory"` → 同一页的记忆层。`<KnowledgeMemoryView initialLayer?: "knowledge" | "wiki" | "memory" />`。
+- 负责人原型 KnowledgeWikiMemoryView：三层切换（知识库原料仓 + 阅读器 PDF / H5AD / CSV / MD，`[[词条]]` 高亮 ↔ Wiki 弹簧图谱 / 词条索引 ↔ 记忆），右侧检视栏（定义、双向链接、出处、关联记忆、固化）。
+- 状态：`useKnView` → `{ data, nav, patch, derived, physics, cam, panning, actions }`；数据变更是 `kn-mutations.ts` 纯函数；图谱物理在 ref 里（`use-graph-physics`），逐帧循环只在图谱挂载时跑（`use-spring-loop`），`prefers-reduced-motion` 时停漂移与脉冲。
+- 记忆层已接真实数据：`useMemoryLayer()`（`KnView.memory`）= 当前会话 `cwd` 下 `useMemoryPage`（与旧记忆页同一个钩子：`memoryEntries / memoryRevisions / listBots`，`create / edit / remove / undo / clear`）。
+  本项目与全局两节，按页内搜索过滤；行 `MemoryRow`（标题 + 两行内容 + 类型 / 作者 / 时间 / 已改过 / 已沉淀 / 外部改动）；`MemoryEditor`（弹窗卡片模板：层、事实 / 判断、标题、内容）；
+  改动后页内一行提示带「撤销」；清空本项目自动记录走 `askConfirm`（危险、不可撤销）。标签页计数 = 两层条目合计。
+- 知识库与 Wiki 仍是示例数据（`sample-docs.ts` / `sample-graph.ts`），右栏「关联记忆」与「摘录 / 固化为记忆」也只改示例数据、不写真实记忆。接线时归 pi-knowledge 插件（宿主不镜像其 schema）。
+- 用到的模板：提示条 `pushToast`、流光细线 `StreamBar`、按钮 `v2-cap-btn`。文案：`memoryPage.v2.*`（`i18n/sections/knowledge-v2.*.ts`）。

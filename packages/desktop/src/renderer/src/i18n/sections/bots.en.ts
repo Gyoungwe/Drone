@@ -1,5 +1,7 @@
 import type { zhBots } from "./bots.zh";
 
+import { enBotsV2 } from "./bots-v2.en";
+
 export const enBots: typeof zhBots = {
 	nav: {
 		label: "Bots",
@@ -19,6 +21,19 @@ export const enBots: typeof zhBots = {
 		retry: "Retry",
 		selectHint: "Pick a bot on the left to see its role and past work.",
 		notFound: "This bot is no longer in the roster.",
+	},
+	builtinSummary: {
+		main: "Your direct conversation with Drone: routes each job to the right bot, keeps the topic log and task plan, asks you when a decision is yours, and delivers the files. It runs no analysis itself; analysis results ship only after the review bot passes them.",
+		analysis:
+			"Runs analyses on registered data (e.g. differential expression): picks an adapter, checks readiness, passes the compute preflight and submits to a compute host, then writes outputs to the run's results folder with an evidence package. It never calls a result verified and stops to report any gate instead of working around it.",
+		knowledge:
+			"Searches your knowledge base, checks whether an answer is backed by your notes, and drafts Wiki changes and explainers. Read-only: it never edits the Wiki or saves notes; proposals go back to the main session and are written only after you approve.",
+		literature:
+			"Searches literature sources, reads each one with a receipt, and answers only with cited evidence. Read-only: it saves no research notes, edits no Wiki and writes nothing to Zotero; items worth keeping go back to the main session for your approval.",
+		review:
+			"Reviews analysis results and deliverables: validates evidence manifests, capsules, analysis plans and replay proofs, with every finding pointing to its evidence. It does not change what it reviews, run computations or fix the producer's work; its conclusions go only into the report it hands back.",
+		scout:
+			"Quickly reads the project's code and files and summarizes the context that matters for the task at hand. Read-only: it changes no files and runs no commands that modify anything.",
 	},
 	source: {
 		builtin: "Built in",
@@ -173,8 +188,22 @@ export const enBots: typeof zhBots = {
 		saveNote: "Saving counts as your confirmation of this content (while Drone stays open).",
 	},
 	tools: {
-		hint: "Grouped by purpose. Hover an item to see its internal name for troubleshooting.",
+		hint: "Toggle whole capability groups in one click; expand advanced tools below to fine-tune individual methods.",
+		customize: "Fine-tune individual tools (advanced)",
+		selectedCount: "{selected} / {total} enabled",
 		unlistedTool: "Method not in Drone's built-in list",
+		groupHint: {
+			analysis: "List workflows, check readiness, and prepare evidence",
+			compute: "Route compute jobs and access remote SSH hosts",
+			bio: "Prepare bioinformatics software environments and databases",
+			delivery: "Display figures in chat and deliver files",
+			literature: "Search papers, read originals, and save research notes",
+			knowledge: "Search, read, submit, and maintain the knowledge base",
+			review: "Validate manifests, capsules, analysis plans, and replay checks",
+			project: "Manage project plans, todos, and task tracking",
+			basic: "Read/edit project files, run commands, and report progress",
+			other: "Custom or third-party plugin tools",
+		},
 		group: {
 			analysis: "Analysis",
 			compute: "Compute",
@@ -184,9 +213,27 @@ export const enBots: typeof zhBots = {
 			knowledge: "Knowledge base",
 			review: "Review and evidence",
 			project: "Project and tasks",
-			basic: "Basics: files and communication",
+			basic: "Basics: files, commands, and communication",
 			other: "Ungrouped",
 		},
+	},
+	connectors: {
+		title: "Connectors",
+		hint: "Choose which external data sources and literature connectors this bot may call. Write-capable connectors are labeled.",
+		zotero: "Zotero Library",
+		zoteroHint: "Read and save entries in your local Zotero library",
+		zoteroScope: "Local · Write-capable",
+		searchSources: "Academic Search Connectors",
+		searchSourcesHint: "Query enabled external literature & data connectors (PubMed, Europe PMC, Crossref)",
+		searchSourcesScope: "External · Read-only",
+		institutional: "Institutional Access & Web Reader",
+		institutionalHint: "Read full-text papers through institutional access or public web pages",
+		institutionalScope: "External · Read-only",
+		webdav: "WebDAV Knowledge Sync",
+		webdavHint:
+			"Follows Knowledge Base permission; dedicated per-bot connector allowlist requires backend schema",
+		webdavScope: "Cloud sync · Follows Knowledge",
+		none: "No connectors enabled",
 	},
 	schedule: {
 		add: "Add a recurring task",
@@ -198,6 +245,9 @@ export const enBots: typeof zhBots = {
 		daily: "Every day",
 		weekly: "On weekdays",
 		hourly: "Every few hours",
+		monthly: "Monthly on a day",
+		monthDay: "Day",
+		monthDayN: "Day {n}",
 		time: "Time",
 		startTime: "Starting at",
 		everyHours: "Every {n} hours",
@@ -210,6 +260,7 @@ export const enBots: typeof zhBots = {
 		summaryDaily: "Every day at {time}",
 		summaryWeekly: "Every {days} at {time}",
 		summaryHourly: "Every {n} hours from {time}",
+		summaryMonthly: "Monthly on day {day} at {time}",
 		disabled: "(off)",
 		project: "Which project to work in",
 		projectNone: "Daily space (no project)",
@@ -231,6 +282,7 @@ export const enBots: typeof zhBots = {
 		"bot-definition-changed": "The content has changed. Please review it again.",
 		"bot-id-reserved":
 			"Not saved: the ID “{detail}” is reserved for Drone's built-in scout. Pick another ID.",
+		"bot-main-cannot-disable": "Not saved: the main bot handles everyday conversation and can't be disabled.",
 		unknown: "Did not work: {detail}",
 	},
 	message: {
@@ -271,4 +323,5 @@ export const enBots: typeof zhBots = {
 			"Bot models are set in each bot's settings on the Bots page; only the four internal knowledge-base steps stay here.",
 		open: "Open the Bots page",
 	},
+	v2: enBotsV2,
 };

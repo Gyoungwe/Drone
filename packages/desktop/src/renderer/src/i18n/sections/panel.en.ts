@@ -1,3 +1,4 @@
+import { enComputeV2 } from "./compute-v2.en";
 import type { zhPanel } from "./panel.zh";
 
 export const enPanel: typeof zhPanel = {
@@ -237,7 +238,8 @@ export const enPanel: typeof zhPanel = {
 	},
 	hostEnv: {
 		title: "This machine",
-		hint: "CPU / memory / disk and toolchain probe",
+		hint: "Live CPU, memory, and disk load",
+		detailsToggle: "System & toolchain details",
 		probe: "Probe again",
 		probing: "Probing…",
 		os: "OS",
@@ -265,13 +267,18 @@ export const enPanel: typeof zhPanel = {
 		no: "No",
 	},
 	compute: {
+		v2: enComputeV2,
 		title: "Remote compute",
 		subtitle: "Register approved SSH devices, verify connectivity, and stage a reproducible run.",
 		pageTitle: "Hosts",
-		pageSubtitle: "Status of this computer and your remote compute devices.",
+		pageSubtitle: "Local load overview and remote compute host connectivity.",
 		refresh: "Refresh",
-		hosts: "Remote devices and health",
-		hostsHint: "Check the environment before reviewing a run plan.",
+		hosts: "Remote hosts",
+		hostsHint: "Manage approved SSH compute nodes and connectivity.",
+		testConnectivity: "Test link",
+		connectivityLabel: "Connectivity",
+		sshConfigDropdown: "Import from SSH config",
+		manualAddShort: "Add manually",
 		updated: "updated",
 		jobs: "Jobs",
 		noHosts: "No remote devices are registered.",

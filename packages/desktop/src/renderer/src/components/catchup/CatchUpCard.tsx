@@ -1,4 +1,5 @@
 import type { CatchUpItem } from "@drone/shared";
+import { useState } from "react";
 import { useT } from "../../i18n";
 import { useBotsStore } from "../../stores/bots";
 import { useUiStore } from "../../stores/ui";
@@ -44,18 +45,32 @@ function WaitingItem({ item, onResolve }: { item: CatchUpItem; onResolve: (taskI
 export function CatchUpCard() {
 	const t = useT();
 	const { data, error, markSeen, resolve } = useCatchUp();
+	const [collapsed, setCollapsed] = useState(false);
 	if (!data || (data.waiting.length === 0 && data.happened.length === 0)) return null;
 	const waiting = orderWaiting(data.waiting);
 	const happened = data.happened.slice(0, HAPPENED_SHOWN);
 	const more = data.happened.length - happened.length;
 	return (
 		<section
-			className="mx-auto mt-4 max-h-[45vh] w-[calc(100%-2rem)] max-w-[760px] shrink-0 overflow-y-auto rounded-xl border border-border bg-surface p-4 text-[12px] shadow-sm"
+			className="mx-auto mt-3 max-h-[38vh] w-[calc(100%-2rem)] max-w-[760px] shrink-0 overflow-y-auto rounded-2xl border border-border bg-surface px-4 py-3 text-[12px] shadow-soft"
 			aria-label={t("catchUp.title")}
 			data-testid="catch-up-card"
 		>
-			<header className="flex flex-wrap items-baseline gap-2">
-				<h2 className="text-[14px] font-semibold text-ink">{t("catchUp.title")}</h2>
+			<header className="flex flex-wrap items-center gap-2">
+				<button
+					type="button"
+					className="inline-flex items-center gap-2 text-left text-[13px] font-semibold text-ink hover:opacity-80"
+					aria-expanded={!collapsed}
+					onClick={() => setCollapsed((v) => !v)}
+				>
+					<span className="text-[11px] text-ink-faint">{collapsed ? "▸" : "▾"}</span>
+					<span>{t("catchUp.title")}</span>
+				</button>
+				{waiting.length > 0 && (
+					<span className="rounded-full border border-warn/40 bg-warn/10 px-2 py-0.5 text-[10px] font-medium text-warn">
+						{t("catchUp.waiting", { count: waiting.length })}
+					</span>
+				)}
 				<span className="text-[11px] text-ink-faint">
 					{data.since > 0
 						? t("catchUp.since", { time: new Date(data.since).toLocaleString() })
@@ -72,9 +87,9 @@ export function CatchUpCard() {
 					{t("catchUp.seenFailed", { detail: error })}
 				</p>
 			)}
-			{waiting.length > 0 && (
+			{!collapsed && waiting.length > 0 && (
 				<section
-					className="mt-3 rounded-lg border border-warn/50 bg-warn/5 p-2"
+					className="mt-3 rounded-xl border border-warn/40 bg-warn/5 p-3"
 					data-testid="catch-up-waiting"
 				>
 					<h3 className="font-semibold text-warn">{t("catchUp.waiting", { count: waiting.length })}</h3>
@@ -85,7 +100,7 @@ export function CatchUpCard() {
 					</ol>
 				</section>
 			)}
-			{happened.length > 0 && (
+			{!collapsed && happened.length > 0 && (
 				<section className="mt-3" data-testid="catch-up-happened">
 					<h3 className="font-semibold text-ink-2">
 						{t("catchUp.happened", { count: data.happened.length })}

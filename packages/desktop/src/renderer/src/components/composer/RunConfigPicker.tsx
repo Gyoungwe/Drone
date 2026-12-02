@@ -7,6 +7,31 @@ import { ModelPicker } from "./ModelPicker";
 import { PermissionPicker } from "./PermissionPicker";
 import { ThinkingPicker } from "./ThinkingPicker";
 
+function RunConfigMenu({ menuId, openDown }: { menuId: string; openDown: boolean }) {
+	const t = useT();
+	return (
+		<div
+			id={menuId}
+			role="menu"
+			className={`run-config-menu absolute right-0 z-30 w-64 rounded-xl border border-border bg-surface p-2 shadow-pop ${
+				openDown ? "top-full mt-2 origin-top-right" : "bottom-full mb-2 origin-bottom-right"
+			}`}
+		>
+			<p className="px-3 pt-1 pb-1 text-[11px] text-ink-faint">{t("composer.config.runConfig")}</p>
+			<div className="run-config-row" data-hint={t("composer.config.modelHint")}>
+				<ModelPicker row={t("composer.config.model")} />
+			</div>
+			<div className="run-config-row" data-hint={t("composer.config.effortHint")}>
+				<ThinkingPicker row={t("composer.config.effort")} />
+			</div>
+			<div className="my-1 h-px bg-border" />
+			<div className="run-config-row" data-hint={t("composer.config.permissionHint")}>
+				<PermissionPicker row={t("composer.config.permission")} />
+			</div>
+		</div>
+	);
+}
+
 /**
  * 合并的「模型 · 强度」按钮（ClawsGO 式）：底栏只占一个 pill，点开是菜单，
  * 每行向右展开原有的选择列表（ModelPicker / ThinkingPicker 的 row 变体，逻辑不复制）。
@@ -14,6 +39,7 @@ import { ThinkingPicker } from "./ThinkingPicker";
 export function RunConfigPicker() {
 	const t = useT();
 	const [open, setOpen] = useState(false);
+	const [openDown, setOpenDown] = useState(false);
 	const ref = useRef<HTMLDivElement>(null);
 	const menuId = useId();
 	const models = useSessionsStore((s) => s.models);
@@ -50,12 +76,22 @@ export function RunConfigPicker() {
 		? t(`thinkingLevels.${level as (typeof THINKING_LEVELS)[number]}`)
 		: level;
 
+	const toggle = () => {
+		setOpen((v) => {
+			if (!v && ref.current) {
+				const rect = ref.current.getBoundingClientRect();
+				setOpenDown(window.innerHeight - rect.bottom >= 210);
+			}
+			return !v;
+		});
+	};
+
 	return (
 		<div ref={ref} className="relative flex min-w-0 items-center gap-1" data-testid="run-config-picker">
 			<button
 				type="button"
 				className="flex max-w-[260px] items-center gap-2 rounded-lg px-2 py-1 text-xs text-ink-dim transition-colors hover:bg-hover hover:text-ink"
-				onClick={() => setOpen((v) => !v)}
+				onClick={toggle}
 				aria-expanded={open}
 				aria-controls={menuId}
 				aria-haspopup="menu"
@@ -73,25 +109,7 @@ export function RunConfigPicker() {
 				<span className="shrink-0">{levelText}</span>
 				<ChevronDownIcon className={open ? "rotate-180 transition-transform" : "transition-transform"} />
 			</button>
-			{open && (
-				<div
-					id={menuId}
-					role="menu"
-					className="run-config-menu absolute right-0 bottom-full z-30 mb-2 w-64 rounded-xl border border-border bg-surface p-2 shadow-pop"
-				>
-					<p className="px-3 pt-1 pb-1 text-[11px] text-ink-faint">{t("composer.config.runConfig")}</p>
-					<div className="run-config-row" data-hint={t("composer.config.modelHint")}>
-						<ModelPicker row={t("composer.config.model")} />
-					</div>
-					<div className="run-config-row" data-hint={t("composer.config.effortHint")}>
-						<ThinkingPicker row={t("composer.config.effort")} />
-					</div>
-					<div className="my-1 h-px bg-border" />
-					<div className="run-config-row" data-hint={t("composer.config.permissionHint")}>
-						<PermissionPicker row={t("composer.config.permission")} />
-					</div>
-				</div>
-			)}
+			{open && <RunConfigMenu menuId={menuId} openDown={openDown} />}
 		</div>
 	);
 }

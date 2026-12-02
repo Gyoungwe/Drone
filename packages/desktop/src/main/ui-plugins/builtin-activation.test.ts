@@ -6,15 +6,15 @@ import { expect, it, vi } from "vitest";
 import type { DesktopRuntimeBridgeOptions } from "./runtime-bridge";
 
 const desktop = vi.hoisted(() => ({
-	showMessageBox: vi.fn(),
+	openHostPrompt: vi.fn(),
 	bridgeOptions: undefined as DesktopRuntimeBridgeOptions | undefined,
 }));
 vi.mock("electron", () => ({
 	app: { getPath: () => tmpdir() },
 	BrowserWindow: { fromWebContents: () => ({}) },
-	dialog: { showMessageBox: desktop.showMessageBox },
-	webContents: { fromId: () => ({ isDestroyed: () => false }) },
+	webContents: { fromId: () => ({ isDestroyed: () => false, send: () => undefined }) },
 }));
+vi.mock("./host-prompt-window", () => ({ openHostPrompt: desktop.openHostPrompt }));
 vi.mock("./runtime-bridge", () => ({
 	DesktopRuntimeBridge: class {
 		constructor(options: unknown) {
@@ -56,10 +56,10 @@ it("starts a built-in package's runtime without asking, and still asks for every
 	);
 	const owner = { id: 1, isDestroyed: () => false };
 	const approve = (...args: [typeof builtin, string?]) => desktop.bridgeOptions?.approve(owner, ...args);
-	desktop.showMessageBox.mockResolvedValue({ response: 0 });
+	desktop.openHostPrompt.mockResolvedValue(false);
 	expect(await approve(builtin)).toBe(true);
-	expect(desktop.showMessageBox).not.toHaveBeenCalled();
+	expect(desktop.openHostPrompt).not.toHaveBeenCalled();
 	expect(await approve(builtin, "capability:task.grant.request")).toBe(false);
 	expect(await approve(other)).toBe(false);
-	expect(desktop.showMessageBox).toHaveBeenCalledTimes(2);
+	expect(desktop.openHostPrompt).toHaveBeenCalledTimes(2);
 });

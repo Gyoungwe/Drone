@@ -1,6 +1,4 @@
-import { type AskRequest, type AskResponse, isInlineAsk, type TrustRequest } from "@drone/shared";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getPi } from "./api";
+import { useEffect } from "react";
 import { BotModeView, isBotModeView } from "./components/bots/BotModeView";
 import { ChatMain } from "./components/chat/ChatMain";
 import { InlineAskCard } from "./components/chat/InlineAskCard";
@@ -23,27 +21,17 @@ import { ContextMenuHost } from "./components/ui/ContextMenu";
 import { PageShell } from "./components/ui/PageHeader";
 import { SkillsConnectionsView } from "./components/workbench/SkillsConnectionsView";
 import { WorkbenchNav } from "./components/workbench/WorkbenchNav";
+import { useAppBootstrap } from "./hooks/use-app-bootstrap";
+import { useConfirmRequests } from "./hooks/use-confirm-requests";
 import { useDesktopCommands } from "./hooks/use-desktop-commands";
-import { useAttentionBadge, useAutoPreviewWrites } from "./hooks/use-run-attention";
-import { useSessionEventBridge } from "./hooks/use-session-event-bridge";
-import { useT } from "./i18n";
-import { notifyCompletion } from "./lib/completion-notify";
-import { initDailyDir } from "./lib/daily";
-import { onTurnSettled } from "./lib/turn-settled";
-import { syncPluginCaller } from "./plugins/caller";
-import { initUiPlugins } from "./plugins/loader";
+import { useAutoPreviewWrites } from "./hooks/use-run-attention";
 import { isPluginEntryId, PluginEntryHost, usePluginEntries } from "./plugins/PluginRegions";
 import { RegionHost } from "./plugins/RegionHost";
 import { UI_REGIONS } from "./plugins/slots";
-import { finishSplash } from "./splash";
-import { useAskCountsStore } from "./stores/ask-counts";
-import { useComputeStore } from "./stores/compute";
-import { initResearchSkillUpdateStore } from "./stores/research-skill-update";
 import { useSessionsStore } from "./stores/sessions";
 import { backgroundImageUrl, useThemeStore } from "./stores/theme";
 import { useTranscriptStore } from "./stores/transcript";
 import { useUiStore } from "./stores/ui";
-import { initUpdateStore } from "./stores/update";
 
 /**
  * 压缩后 UI 历史保留：SDK compaction 只裁剪 LLM 上下文（agent.state.messages），
@@ -54,26 +42,10 @@ import { initUpdateStore } from "./stores/update";
 
 export default function App() {
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
-	useEffect(() => {
-		void syncPluginCaller(activeSessionId).catch((error) =>
-			console.error("Plugin caller selection failed", error),
-		);
-	}, [activeSessionId]);
 	const view = useUiStore((s) => s.view);
 	// 插件全屏视图（rail.view，挂钩 4）：插件被禁用/卸载后若仍处于该视图，回到聊天
 	const pluginViews = usePluginEntries(UI_REGIONS.RailView);
 	const pluginView = pluginViews.find((entry) => entry.id === view);
-	const tNotify = useT();
-	// P11：回合结束 → 后台系统通知 / 提示音；点击通知切到该会话
-	useEffect(
-		() =>
-			onTurnSettled((sessionId) =>
-				notifyCompletion("done", tNotify("notify.doneTitle"), tNotify("notify.doneBody"), () =>
-					useSessionsStore.getState().switchSession(sessionId),
-				),
-			),
-		[tNotify],
-	);
 	useEffect(() => {
 		if (isPluginEntryId(view) && !pluginView) useUiStore.getState().setView("chat");
 	}, [view, pluginView]);
@@ -83,76 +55,12 @@ export default function App() {
 		const entry = activeSessionId ? s.bySession[activeSessionId] : undefined;
 		return !entry || (entry.messages.length === 0 && !entry.streaming);
 	});
-	const [trustRequests, setTrustRequests] = useState<TrustRequest[]>([]);
-	const [askRequests, setAskRequests] = useState<AskRequest[]>([]);
-	const askReceivedAt = useRef(new Map<string, number>());
 	// P9：简单问询进对话流内联卡，复杂题（方案投影 / 授权 / 预览选项）仍走 AskDialog 抽屉
-	const inlineAsk = askRequests.find((r) => r.sessionId === activeSessionId && isInlineAsk(r));
-	const sessionAsks = askRequests.filter((r) => r.sessionId === activeSessionId).length;
-	useAttentionBadge(askRequests.length);
-	useEffect(() => useAskCountsStore.getState().setFromRequests(askRequests), [askRequests]);
+	const { inlineAsk, drawerAsks, sessionAsks, trustRequests, respondAsk, respondTrust, askReceivedTime } =
+		useConfirmRequests(activeSessionId);
 	useAutoPreviewWrites();
-	const drawerAsks = useMemo(() => askRequests.filter((r) => !isInlineAsk(r)), [askRequests]);
-
-	// 事件桥：conflator 装配 + 事件/权限/信任订阅（回调稳定引用，桥只订阅一次不重挂）
-	const pushTrustRequest = useCallback((req: TrustRequest) => {
-		setTrustRequests((prev) => [...prev, req]);
-	}, []);
-	useSessionEventBridge({ onTrustRequest: pushTrustRequest });
 	useDesktopCommands();
-
-	useEffect(() => {
-		const stopRequests = getPi().onAskRequest((request) => {
-			setAskRequests((current) =>
-				current.some((item) => item.id === request.id) ? current : [...current, request],
-			);
-			askReceivedAt.current.set(request.id, Date.now());
-		});
-		const stopResolved = getPi().onAskResolved((result) => {
-			setAskRequests((current) =>
-				current.filter((item) => item.id !== result.requestId || item.sessionId !== result.sessionId),
-			);
-			askReceivedAt.current.delete(result.requestId);
-		});
-		return () => {
-			stopRequests();
-			stopResolved();
-		};
-	}, []);
-
-	// 一次性 bootstrap：开屏就绪信号 + 更新状态 + UI 插件加载
-	useEffect(() => {
-		// 开屏就绪信号：首批数据（模型列表 + 恢复标签页）settle 后绽放收場（finishSplash 幂等）
-		void Promise.allSettled([
-			useSessionsStore.getState().loadModels(),
-			useSessionsStore.getState().restoreTabs(),
-		]).then(() => finishSplash());
-		initUpdateStore();
-		initResearchSkillUpdateStore();
-		// 日常空间目录缓存（pill/轨道/侧栏的空间归属判定依赖；失败静默，入口退化为不显示）
-		void initDailyDir();
-		// UI 插件加载链路（总开关关时只订阅事件，零开销）
-		void initUiPlugins();
-		const disposeCompute = useComputeStore.getState().init();
-		void Promise.allSettled([
-			useComputeStore.getState().refresh(),
-			useComputeStore.getState().refreshJobs(),
-			useComputeStore.getState().refreshOnboarding(),
-		]);
-		return disposeCompute;
-	}, []);
-
-	const respondAsk = async (requestId: string, response: AskResponse) => {
-		const accepted = await getPi().respondAsk(requestId, response);
-		if (!accepted)
-			throw new Error("This question is no longer pending. Please retry the action that opened it.");
-		setAskRequests((current) => current.filter((request) => request.id !== requestId));
-	};
-
-	const respondTrust = (requestId: string, optionIndex: number) => {
-		void getPi().respondTrust(requestId, optionIndex);
-		setTrustRequests((prev) => prev.filter((req) => req.id !== requestId));
-	};
+	useAppBootstrap(activeSessionId);
 
 	const bgImage = useThemeStore((s) => s.background.image);
 	const bgDim = useThemeStore((s) => s.background.dim);
@@ -210,7 +118,7 @@ export default function App() {
 										<InlineAskCard
 											key={inlineAsk.id}
 											request={inlineAsk}
-											receivedAt={askReceivedAt.current.get(inlineAsk.id) ?? Date.now()}
+											receivedAt={askReceivedTime(inlineAsk.id)}
 											onRespond={respondAsk}
 										/>
 									</div>

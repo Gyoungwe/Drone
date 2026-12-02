@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { BotMemoryAccess } from "@drone/shared";
 import { DISPATCH_FILE } from "../dispatch/store";
 import { verifiedPlaybookFile } from "../handoffs/playbooks";
 import { HANDOFFS_DIR } from "../handoffs/store";
@@ -67,14 +68,24 @@ async function mainPlaybooks(bots: MainBotSource, main: BotEntry | undefined): P
  * 主会话的岗位说明层与工作方案技能文件：主会话构造时调一次（只读打开的子会话记录不叠）。
  * 方案文件作为技能交给现有技能机制（可被 read 读到、可 /skill: 调用），不注入首条消息。
  */
-export async function mainBotLayers(
-	bots: MainBotSource | undefined,
-): Promise<{ appendSystemPrompt: string[]; skillPaths: string[] }> {
+export async function mainBotLayers(bots: MainBotSource | undefined): Promise<{
+	appendSystemPrompt: string[];
+	skillPaths: string[];
+	memoryAccess?: BotMemoryAccess;
+	skills?: string[];
+	extensions?: string[];
+}> {
 	const main = await bots?.mainBot();
 	const playbooks = bots ? await mainPlaybooks(bots, main) : [];
 	return {
 		appendSystemPrompt: mainBotPromptLayer(main, playbooks, bots?.agentDir?.()),
 		skillPaths: playbooks.map((playbook) => playbook.path),
+		// 主 bot 定义的记忆开放程度：关掉（off）的层，主会话不注入它的记忆索引。
+		...(main?.bot.memoryAccess ? { memoryAccess: main.bot.memoryAccess } : {}),
+		// 主 bot 定义的技能白名单：主会话只加载这些技能（宿主追加的技能与主 bot 自带的工作方案总在）。
+		...(main?.bot.skills ? { skills: [...main.bot.skills] } : {}),
+		// 主 bot 定义的第三方插件白名单：主会话只加载这些第三方 Pi 包的扩展（第一方插件总在）。
+		...(main?.bot.extensions ? { extensions: [...main.bot.extensions] } : {}),
 	};
 }
 

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createLogger } from "../../log";
 import type { MemoryHit, MemoryObservation, MemoryStore } from "../../memory/store";
 import type { InlineExtension } from "../sdk";
-import { makeMemoryReadTools } from "./memory-tools";
+import { makeMemoryReadTools, type ReadableMemoryLayers } from "./memory-tools";
 import { redactRecall } from "./recall";
 
 const log = createLogger("memory");
@@ -125,6 +125,14 @@ export interface MemoryExtensionOptions {
 	relatedKnowledge?: (query: string) => Promise<RelatedKnowledge[]>;
 	/** 缺省不生成轮末摘要。 */
 	summarize?: MemorySummarizer;
+	/** 主 bot 定义里能读的层：关掉的层不召回、读工具不返回；缺省两层都能读。 */
+	layers?: ReadableMemoryLayers;
+}
+
+async function readableRecall(hits: MemoryHit[], layers: ReadableMemoryLayers | undefined) {
+	if (!layers) return hits;
+	const allowed = await layers();
+	return hits.filter((hit) => allowed.includes(hit.layer ?? "project"));
 }
 
 type LooseMessage = { role?: string; content?: unknown };
@@ -170,6 +178,7 @@ export function makeMemoryExtension({
 	projectId,
 	relatedKnowledge,
 	summarize,
+	layers,
 }: MemoryExtensionOptions): InlineExtension {
 	return {
 		name: "memory",
@@ -193,7 +202,8 @@ export function makeMemoryExtension({
 					return `记忆暂不可用：${String(error)}`;
 				}
 			};
-			for (const tool of makeMemoryReadTools(store, projectId, usable)) pi.registerTool(tool as never);
+			for (const tool of makeMemoryReadTools(store, projectId, usable, layers))
+				pi.registerTool(tool as never);
 			pi.on("before_agent_start", async (event, ctx) => {
 				if (!trusted(ctx)) return undefined;
 				const sessionId = ctx.sessionManager.getSessionId();
@@ -215,7 +225,10 @@ export function makeMemoryExtension({
 						}
 						const rendered = enabled
 							? renderMemoryBlock(
-									store.search(projectId, event.prompt, { excludeSession: sessionId }),
+									await readableRecall(
+										store.search(projectId, event.prompt, { excludeSession: sessionId }),
+										layers,
+									),
 									MEMORY_INJECT_BUDGET,
 									related,
 								)

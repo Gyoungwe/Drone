@@ -6,7 +6,7 @@ import {
 	type RegistryPluginMetadata,
 	type UiPluginInfo,
 } from "@drone/shared";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useT } from "../../i18n";
 import { selectLifecycleReceipt, useCatalogStore } from "../../stores/catalog";
 import { useSettingsStore } from "../../stores/settings";
@@ -17,6 +17,7 @@ import { PackageLifecycleDetails } from "../settings/extensions/PackageLifecycle
 import { PluginDirectoryGrantsSection } from "../settings/PluginDirectoryGrantsSection";
 import { Switch } from "../ui/Switch";
 import { DronePackageRow, packageState } from "./DronePackageRow";
+import { UiPluginsBatchModal } from "./UiPluginsBatchModal";
 
 const emptyConfigured: ConfiguredPackageInfo[] = [];
 const emptyHosts: HostPluginPackage[] = [];
@@ -73,7 +74,7 @@ function useManagedPackageNames(): string[] {
 	return useMemo(() => (key ? key.split("|") : []), [key]);
 }
 
-function usePluginInventory() {
+export function usePluginInventory() {
 	const configured = useCatalogStore((state) => state.configuredPackages) ?? emptyConfigured;
 	const hosts = useSettingsStore((state) => state.hostPlugins) ?? emptyHosts;
 	const uiPlugins = useUiPluginsStore((state) => state.plugins);
@@ -114,7 +115,7 @@ function usePluginInventory() {
 	return { orderedEntries, hosts, otherConfigured, uiPlugins };
 }
 
-function ConfiguredRow({ configured }: { configured: ConfiguredPackageInfo }) {
+export function ConfiguredRow({ configured }: { configured: ConfiguredPackageInfo }) {
 	const t = useT();
 	const name = configuredName(configured);
 	const receipt = useCatalogStore((state) => selectLifecycleReceipt(state, name, configured));
@@ -132,33 +133,128 @@ function ConfiguredRow({ configured }: { configured: ConfiguredPackageInfo }) {
 	);
 }
 
-function DesktopUiRow({ plugin }: { plugin: UiPluginInfo }) {
+export function DesktopUiRow({ plugin }: { plugin: UiPluginInfo }) {
 	const t = useT();
-	const setEnabled = useUiPluginsStore((state) => state.setPluginEnabled);
+	// 逐个开关会让每个插件各弹一次权限；启停统一走上方「勾选启用项」一次应用。
 	return (
 		<li className="flex items-center gap-3 py-3">
 			<div className="min-w-0 flex-1">
 				<p className="truncate text-sm font-medium text-ink">{plugin.displayName ?? plugin.name}</p>
 				<p className="mt-1 text-xs text-ink-faint">Desktop UI</p>
 			</div>
-			<Switch
-				checked={plugin.enabled}
-				disabled={Boolean(plugin.invalidReason || plugin.buildError)}
-				onCheckedChange={(enabled) => void setEnabled(plugin.name, enabled)}
-				aria-label={t(plugin.enabled ? "skillsConnections.disable" : "skillsConnections.enable")}
-			/>
+			{plugin.enabled && (
+				<span className="shrink-0 text-xs text-ink-faint">{t("skillsConnections.installed")}</span>
+			)}
 		</li>
+	);
+}
+
+export function UiExtensionsBar() {
+	const t = useT();
+	const config = useUiPluginsStore((state) => state.config);
+	const plugins = useUiPluginsStore((state) => state.plugins);
+	const setMaster = useUiPluginsStore((state) => state.setMaster);
+	const setPluginEnabled = useUiPluginsStore((state) => state.setPluginEnabled);
+	const openDir = useUiPluginsStore((state) => state.openDir);
+	const [batchOpen, setBatchOpen] = useState(false);
+	const [applying, setApplying] = useState(false);
+	const enabledCount = plugins.filter((plugin) => plugin.enabled).length;
+
+	const handleMasterToggle = (enabled: boolean) => {
+		if (enabled && plugins.length > 0) {
+			setBatchOpen(true);
+			return;
+		}
+		void setMaster(enabled);
+	};
+
+	const applySelection = async (selected: ReadonlySet<string>) => {
+		setApplying(true);
+		try {
+			// 先停用未勾选插件，再开启总开关并启用勾选插件，避免未选插件触发多余权限弹窗
+			for (const plugin of plugins) {
+				if (plugin.enabled && !selected.has(plugin.name)) {
+					await setPluginEnabled(plugin.name, false);
+				}
+			}
+			await setMaster(selected.size > 0);
+			for (const plugin of plugins) {
+				if (!plugin.enabled && selected.has(plugin.name)) {
+					await setPluginEnabled(plugin.name, true);
+				}
+			}
+			setBatchOpen(false);
+		} finally {
+			setApplying(false);
+		}
+	};
+
+	return (
+		<>
+			<div
+				className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-canvas/60 px-4 py-3"
+				data-testid="ui-plugins-inline-bar"
+			>
+				<div className="min-w-0 flex-1">
+					<div className="flex flex-wrap items-center gap-2">
+						<span className="text-[13px] font-medium text-ink">
+							{t("skillsConnections.uiPluginsInlineTitle")}
+						</span>
+						<span className="rounded-full bg-hover px-2 py-0.5 text-[11px] tabular-nums text-ink-dim">
+							{t("skillsConnections.uiPluginsInlineCount", { enabled: enabledCount, total: plugins.length })}
+						</span>
+					</div>
+					<p className="mt-0.5 text-[11px] text-ink-dim">{t("skillsConnections.uiPluginsInlineHint")}</p>
+				</div>
+				<div className="flex shrink-0 items-center gap-2">
+					{plugins.length > 0 && (
+						<button
+							type="button"
+							className="rounded-lg border border-border bg-surface px-3 py-1 text-[12px] text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+							onClick={() => setBatchOpen(true)}
+						>
+							{t("skillsConnections.uiPluginsBatchPick")}
+						</button>
+					)}
+					<button
+						type="button"
+						className="rounded-lg border border-border bg-surface px-3 py-1 text-[12px] text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+						onClick={() => void openDir()}
+					>
+						{t("skillsConnections.uiPluginsOpenDir")}
+					</button>
+					<Switch
+						checked={config.enabled}
+						onCheckedChange={handleMasterToggle}
+						aria-label={t("skillsConnections.uiPluginsInlineTitle")}
+					/>
+				</div>
+			</div>
+			{batchOpen && (
+				<UiPluginsBatchModal
+					plugins={plugins}
+					busy={applying}
+					onClose={() => setBatchOpen(false)}
+					onApply={(selected) => void applySelection(selected)}
+				/>
+			)}
+		</>
 	);
 }
 
 function PluginsCard() {
 	const t = useT();
 	const { orderedEntries, hosts, otherConfigured, uiPlugins } = usePluginInventory();
+	const uiMasterOn = useUiPluginsStore((state) => state.config.enabled);
 	return (
-		<section className="rounded-2xl border border-border bg-surface px-4 py-4" data-testid="plugins-card">
-			<h2 className="text-sm font-semibold text-ink">{t("skillsConnections.pluginsCardTitle")}</h2>
-			<p className="mt-1 text-xs text-ink-dim">{t("skillsConnections.pluginsCardHint")}</p>
-			<ul className="mt-2 divide-y divide-border">
+		<section
+			className="rounded-2xl border border-border bg-surface p-5 shadow-soft"
+			data-testid="plugins-card"
+		>
+			<h2 className="text-[14px] font-semibold text-ink">{t("skillsConnections.pluginsCardTitle")}</h2>
+			<p className="mt-1 text-[12px] text-ink-dim">{t("skillsConnections.pluginsCardHint")}</p>
+			<UiExtensionsBar />
+			<ul className="mt-3 divide-y divide-border">
 				{orderedEntries.map((entry) => (
 					<DronePackageRow
 						key={entry.packageName}
@@ -169,9 +265,7 @@ function PluginsCard() {
 				{otherConfigured.map((item) => (
 					<ConfiguredRow key={`${item.source}:${item.scope}`} configured={item} />
 				))}
-				{uiPlugins.map((plugin) => (
-					<DesktopUiRow key={`ui:${plugin.name}`} plugin={plugin} />
-				))}
+				{uiMasterOn && uiPlugins.map((plugin) => <DesktopUiRow key={`ui:${plugin.name}`} plugin={plugin} />)}
 			</ul>
 		</section>
 	);

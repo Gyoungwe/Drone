@@ -1,5 +1,6 @@
+import type { BotMemoryAccess } from "@drone/shared";
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import { type Static, Type } from "typebox";
 import { canModify, type MemoryActor, type MemoryLayer } from "../memory/author";
 import { memoryLedger } from "../memory/ledger";
 import { decideMemoryPlacement, type MemoryPlacementJudge, projectLayerAvailable } from "../memory/placement";
@@ -62,6 +63,36 @@ export interface MemoryWriter {
 	author: MemoryActor;
 	/** bot 定义里的默认层。 */
 	botDefault?: MemoryLayer;
+	/** bot 定义里两层记忆的开放程度；缺省 = 两层都可读写（与以前一致）。 */
+	access?: BotMemoryAccess;
+}
+
+const LAYER_NAMES: Record<MemoryLayer, string> = { project: "项目", global: "全局" };
+
+/**
+ * 按 bot 定义的记忆开放程度判定一次读或写：off 读写都拒，read 只拒写。返回拒绝说明（给模型看的中文），
+ * 可以时返回 undefined。默认层落在不可写的层时同样拒绝，不悄悄改写到另一层。
+ */
+export function memoryLayerRefusal(
+	access: BotMemoryAccess | undefined,
+	layer: MemoryLayer,
+	op: "read" | "write",
+): string | undefined {
+	const mode = access?.[layer] ?? "readwrite";
+	if (mode === "off") return `这个 bot 的${LAYER_NAMES[layer]}记忆已关闭（bot 定义里设定），不能读写。`;
+	if (op === "write" && mode === "read")
+		return `这个 bot 对${LAYER_NAMES[layer]}记忆只有读权限（bot 定义里设定），不能写入、修改或删除。`;
+	return undefined;
+}
+
+/** 有拒绝说明就抛出（错误照常上抛给模型）。 */
+export function assertMemoryLayer(
+	access: BotMemoryAccess | undefined,
+	layer: MemoryLayer,
+	op: "read" | "write",
+) {
+	const refusal = memoryLayerRefusal(access, layer, op);
+	if (refusal) throw new Error(refusal);
 }
 
 export interface MemoryToolHost {
@@ -88,12 +119,15 @@ async function forgetOrRead(
 	params: Params,
 	ctx: Ctx,
 	store: MemoryStore | undefined,
-	actor: MemoryActor,
+	writer: MemoryWriter | undefined,
 ): Promise<AgentToolResult<MemorySaveDetails>> {
 	const file = params.file;
+	const actor = writer?.author ?? null;
+	const op = params.action === "read" ? "read" : "write";
 	if (!file) throw new Error(`"${params.action}" needs \`file\``);
 	if (!store) {
 		if (params.action === "read") throw new Error("memory read is unavailable here");
+		assertMemoryLayer(writer?.access, "project", op);
 		const removed = forgetMemory(ctx.cwd, file);
 		return {
 			content: text(removed ? `已撤销记忆：${file}` : `未找到记忆：${file}`),
@@ -102,6 +136,7 @@ async function forgetOrRead(
 	}
 	const ledger = memoryLedger(store);
 	const layer = layerOfFile(params, ctx.cwd);
+	assertMemoryLayer(writer?.access, layer, op);
 	if (params.action === "read") {
 		const entry = ledger.listFiles(layer, ctx.cwd).find((item) => item.file === file);
 		if (!entry) return { content: text(`未找到记忆：${file}`), details: { action: "read", file, layer } };
@@ -133,43 +168,61 @@ export function makeOwnedMemorySaveTool(host?: MemoryToolHost): ToolDefinition<t
 			const store = host?.store();
 			const sessionId = ctx.sessionManager?.getSessionId();
 			const writer = host && sessionId ? await host.writer(sessionId) : undefined;
-			const actor = writer?.author ?? null;
 			if (params.action === "forget" || params.action === "read")
-				return forgetOrRead(params, ctx, store, actor);
-			const type = params.type;
-			const name = params.name?.trim();
-			const body = params.body?.trim();
-			if (type !== "feedback" && type !== "user") throw new Error('type must be "feedback" or "user"');
-			if (!name || !body) throw new Error("`name` and `body` are required");
-			const projectAvailable = projectLayerAvailable(ctx.cwd);
-			const placement = {
-				text: body,
-				...(params.layer ? { requested: params.layer } : {}),
-				...(writer?.botDefault ? { botDefault: writer.botDefault } : {}),
-				projectAvailable,
-			};
-			const placed = host?.place
-				? await host.place(placement, { sessionId, kind: type, title: name })
-				: decideMemoryPlacement(placement);
-			if (placed.layer === "skip") throw new Error(`memory not saved: ${placed.reason}`);
-			const entry = {
-				type,
-				name,
-				description: params.description?.trim() || name,
-				body,
-				...(actor ? { claim: params.claim ?? ("judgment" as const) } : {}),
-			};
-			const saved = store
-				? memoryLedger(store).saveFile(actor, placed.layer, ctx.cwd, entry)
-				: compatWrite(ctx.cwd, entry, placed.layer);
-			const note = saved.renamed ? `\n同名记忆是别人记的，没有覆盖，已另存为 ${saved.file}。` : "";
-			return {
-				content: text(
-					`已记住：${name}\n(file: ${saved.file}; layer: ${placed.layer}; undo with action "forget")${note}`,
-				),
-				details: { action: "save", file: saved.file, name, layer: placed.layer, renamed: saved.renamed },
-			};
+				return forgetOrRead(params, ctx, store, writer);
+			return saveMemory(params, { ctx, store, writer, sessionId, place: host?.place });
 		},
+	};
+}
+
+type SaveParams = Static<typeof memorySaveParams>;
+interface SaveContext {
+	ctx: Ctx;
+	store: MemoryStore | undefined;
+	writer: MemoryWriter | undefined;
+	sessionId: string | undefined;
+	place: MemoryPlacementJudge | undefined;
+}
+
+/** 写一条 feedback / user 记忆：先定层（决策模型或确定性规则），再按 bot 的记忆开放程度判定能否写。 */
+async function saveMemory(
+	params: SaveParams,
+	save: SaveContext,
+): Promise<AgentToolResult<MemorySaveDetails>> {
+	const { ctx, store, writer, sessionId } = save;
+	const actor = writer?.author ?? null;
+	const type = params.type;
+	const name = params.name?.trim();
+	const body = params.body?.trim();
+	if (type !== "feedback" && type !== "user") throw new Error('type must be "feedback" or "user"');
+	if (!name || !body) throw new Error("`name` and `body` are required");
+	const placement = {
+		text: body,
+		...(params.layer ? { requested: params.layer } : {}),
+		...(writer?.botDefault ? { botDefault: writer.botDefault } : {}),
+		projectAvailable: projectLayerAvailable(ctx.cwd),
+	};
+	const placed = save.place
+		? await save.place(placement, { sessionId, kind: type, title: name })
+		: decideMemoryPlacement(placement);
+	if (placed.layer === "skip") throw new Error(`memory not saved: ${placed.reason}`);
+	assertMemoryLayer(writer?.access, placed.layer, "write");
+	const entry = {
+		type,
+		name,
+		description: params.description?.trim() || name,
+		body,
+		...(actor ? { claim: params.claim ?? ("judgment" as const) } : {}),
+	};
+	const saved = store
+		? memoryLedger(store).saveFile(actor, placed.layer, ctx.cwd, entry)
+		: compatWrite(ctx.cwd, entry, placed.layer);
+	const note = saved.renamed ? `\n同名记忆是别人记的，没有覆盖，已另存为 ${saved.file}。` : "";
+	return {
+		content: text(
+			`已记住：${name}\n(file: ${saved.file}; layer: ${placed.layer}; undo with action "forget")${note}`,
+		),
+		details: { action: "save", file: saved.file, name, layer: placed.layer, renamed: saved.renamed },
 	};
 }
 

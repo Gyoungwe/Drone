@@ -170,11 +170,10 @@ export function HandoffReportBlock({ record, running }: { record: HandoffRecord;
 		);
 	return (
 		<>
-			<div
-				className={`mt-2 rounded-lg border p-2 ${VERDICT_TONE[report.verdict]}`}
-				data-testid="handoff-report"
-			>
-				<p className="font-semibold">
+			<div className="mt-3 border-t border-border pt-3" data-testid="handoff-report">
+				<p
+					className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${VERDICT_TONE[report.verdict]}`}
+				>
 					{t("handoffs.report.title", { result: t(`handoffs.verdict.${report.verdict}`) })}
 				</p>
 				<BotText text={report.summary} className="mt-1 block text-ink-2" />
