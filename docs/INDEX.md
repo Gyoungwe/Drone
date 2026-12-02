@@ -251,6 +251,8 @@ Drone 状态链五轮测试原始证据、报告和实现留痕：见 [五轮迭
 
 Windows PowerShell 调试桌面 dev：在 `packages/desktop` 中运行 `npx electron-vite dev --remote-debugging-port=9224`；根目录 `npm run dev -- --remote-debugging-port=9224` 的参数不会穿过嵌套的 workspace 脚本。验证 `http://127.0.0.1:9224/json` 返回页面列表后再运行 CDP 冒烟脚本；普通开发仍用根目录 `npm run dev`。
 
+开发态界面标记：`packages/desktop` 中 `npm run dev:tencil` 加载 Tencil overlay（按 `C` 点选元素，标记与截图写入 `DRONE_TENCIL_MARKS`，agent 只读），构建与默认 dev 不受影响，见 [tencil-dev.md](tencil-dev.md)。
+
 ## 总览
 
 npm workspaces monorepo，5 个宿主 workspace 包（`shared` / `plugin-api` / `backend` / `compute` / `desktop`）；领域插件包与扩展源码均归外部插件仓库 `drone-plugins`：
