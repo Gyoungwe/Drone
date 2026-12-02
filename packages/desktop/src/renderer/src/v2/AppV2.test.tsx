@@ -7,6 +7,7 @@ import { useSessionsStore } from "../stores/sessions";
 const calls = vi.hoisted(() => ({
 	bootstrap: [] as Array<string | null>,
 	dock: [] as Array<{ sessionId: string | null; hideComposer: boolean }>,
+	home: [] as Array<{ discovery?: boolean; cards?: boolean }>,
 }));
 
 vi.stubGlobal("React", React);
@@ -23,7 +24,12 @@ vi.mock("../hooks/use-confirm-requests", () => ({
 		askReceivedTime: () => 0,
 	}),
 }));
-vi.mock("../components/chat/EmptyState", () => ({ EmptyState: () => <div data-testid="legacy-home" /> }));
+vi.mock("../components/chat/EmptyState", () => ({
+	EmptyState: (props: { discovery?: boolean; cards?: boolean }) => {
+		calls.home.push(props);
+		return <div data-testid="legacy-home" />;
+	},
+}));
 vi.mock("../components/session/ApprovalDock", () => ({
 	ApprovalDock: (props: { sessionId: string | null; hideComposer: boolean }) => {
 		calls.dock.push(props);
@@ -47,6 +53,7 @@ afterEach(() => {
 	cleanup();
 	calls.bootstrap.length = 0;
 	calls.dock.length = 0;
+	calls.home.length = 0;
 });
 
 describe("AppV2 home block", () => {
@@ -56,6 +63,7 @@ describe("AppV2 home block", () => {
 
 		expect(screen.getByTestId("v2-home").contains(screen.getByTestId("legacy-home"))).toBe(true);
 		expect(calls.bootstrap).toContain("s-1");
+		expect(calls.home.at(-1)).toEqual({ discovery: false, cards: false });
 	});
 
 	it("always mounts the confirm layer, with the approval dock never rendering a second composer", () => {

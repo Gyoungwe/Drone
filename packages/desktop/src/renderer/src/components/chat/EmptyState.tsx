@@ -33,8 +33,11 @@ function formatDateLine(now: Date, lang: "zh" | "en"): string {
 	}).format(now);
 }
 
-/** 空态（U8 + #5）：实时更新时钟 + 6 时段问候语 + 居中输入框 + 仅项目选择（无 Git 分支） */
-export function EmptyState() {
+/**
+ * 空态（U8 + #5）：实时更新时钟 + 6 时段问候语 + 居中输入框 + 仅项目选择（无 Git 分支）。
+ * discovery / cards 默认开（旧界面）；V2 主页按负责人要求关掉每日发现与底部主页卡片。
+ */
+export function EmptyState({ discovery = true, cards = true }: { discovery?: boolean; cards?: boolean }) {
 	const t = useT();
 	const language = useI18nStore((s) => s.language);
 	const homeSections = usePluginEntries(UI_REGIONS.HomeSection);
@@ -54,7 +57,7 @@ export function EmptyState() {
 	return (
 		<div className="flex h-full min-h-0 flex-col items-center overflow-y-auto px-8 py-10">
 			<div className="my-auto flex w-full flex-col items-center gap-8 pb-[4vh]">
-				<DailyDiscoveryCard language={language} />
+				{discovery && <DailyDiscoveryCard language={language} />}
 				<div className="flex flex-col items-center text-center" data-testid="home-greeting">
 					<time
 						dateTime={now.toISOString()}
@@ -73,7 +76,7 @@ export function EmptyState() {
 					<Composer centered />
 					<ProjectBranchPicker />
 				</div>
-				<HomeCards />
+				{cards && <HomeCards />}
 				{homeSections.map((entry) => (
 					<div key={entry.id} className="w-full" data-plugin={entry.pluginName}>
 						<PluginEntryHost entry={entry} />
