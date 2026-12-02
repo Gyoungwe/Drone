@@ -13,7 +13,14 @@ type T = ReturnType<typeof useT>;
 const fail = (error: unknown) =>
 	pushToast("error", "contextMenu.failed", String((error as Error)?.message ?? error));
 
-const SETTINGS: readonly SettingsCategory[] = ["general", "appearance", "models", "permissions"];
+/** 设置直达：V2 设置严格四类里能从菜单进的两类（关于在下面单列；快捷键在设置窗内切换） */
+const SETTINGS: readonly {
+	category: SettingsCategory;
+	label: "settings.v2.tab.appearance" | "settings.v2.tab.providers";
+}[] = [
+	{ category: "appearance", label: "settings.v2.tab.appearance" },
+	{ category: "models", label: "settings.v2.tab.providers" },
+];
 
 /** 更新项随更新状态变化：检查 → 检查中 → 下载 vX（或去发布页手动下载）→ 下载中 → 重启以安装 */
 export function updateMenuItem(state: UpdateState | null, appInfo: AppInfo | null, t: T): ContextMenuItem {
@@ -75,9 +82,9 @@ export function buildAccountMenu(
 	const settings = useSettingsStore.getState();
 	return [
 		[{ id: "nickname", label: t("workbench.v2Account.nickname"), onSelect: () => askNickname(t) }],
-		SETTINGS.map((category) => ({
+		SETTINGS.map(({ category, label }) => ({
 			id: `settings:${category}`,
-			label: t(`settings.category.${category as "general"}`),
+			label: t(label),
 			onSelect: () => settings.openWith(category),
 		})),
 		[

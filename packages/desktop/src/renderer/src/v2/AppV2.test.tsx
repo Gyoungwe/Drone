@@ -40,6 +40,7 @@ vi.mock("../components/chat/InlineAskCard", () => ({ InlineAskCard: () => null }
 vi.mock("../components/settings/SettingsDialog", () => ({ SettingsDialog: () => null }));
 vi.mock("../components/tasks/ExampleTaskDialog", () => ({ ExampleTaskDialog: () => null }));
 vi.mock("../components/knowledge/KnowledgeUiRoot", () => ({ KnowledgeUiRoot: () => null }));
+vi.mock("./settings/SettingsSheet", () => ({ SettingsSheet: () => null }));
 vi.mock("./blocks/DialogLayer", () => ({ DialogLayer: () => null }));
 vi.mock("./blocks/ToastStack", () => ({ ToastStack: () => null }));
 vi.mock("../components/workbench/WorkbenchNav", () => ({

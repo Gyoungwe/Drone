@@ -61,3 +61,23 @@
 - 画布（`splash/*`）：`renderSplashFrame(frame, progress, nowMs, labels)`；地平线几何 `horizonPoint / horizonTangent / traceHorizon`
   与线描（地标、草坪剪影、昆虫）留给后续 `HorizonProgressLine` / `BotanicalIllustration` 复用，不复制算法。
 - Token：`styles/drone-tokens.css`（`--color-stream-*`、`--color-sun-*`、`--ease-editorial`、`--ease-growth`）。
+
+## 系统设置（`settings/SettingsSheet`，V2 专用；严格四类：外观 / 模型提供商 / 快捷键 / 关于）
+
+- 挂载：`<SettingsSheet version={import.meta.env.DRONE_VERSION} />`（替代旧 `SettingsDialog`）；开合沿用 `useSettingsStore.open / openWith(category)`。
+  旧分类经 `resolveSettingsTab(category) → { tab, moved? }` 落到分页：通用 → 外观（语言在外观里），模型 → 模型提供商；
+  权限 / 插件 / 技能 / MCP / 知识库 / Zotero / 主机等挪去「技能与连接」，页面顶部说明去向（`moved`）。快捷键页只在窗内切换。
+- 排版原语（`settings/parts.tsx`，各分页只拼这些）：`PanelHeader / GroupLabel / Rows / SettingRow({ title, hint?, control?, children? })`、
+  `Segmented({ value, options, onChange, label })`、`Select(...)`、`StatusChip({ tone: "ok" | "idle" | "err" | "working" })`、
+  `StreamBar({ active })`（2px 流光，只在检测 / 检查更新时出现）、`Keycap`；样式 `settings/settings.css`（`v2-set-*`）。
+- 外观：主题 `useThemeStore.setMode`；语言 `useI18nStore.setLanguage`；启动动画节奏 `getSplashPreference / setSplashPreference`
+  （`"auto" | "full" | "fast" | "off"`，`splash.ts`；旧开关值迁移为 `off`）；首页草坡线与正文字号 `useV2Prefs`
+  （`settings/v2-prefs.ts`，localStorage `drone.v2.prefs`：`{ homeHorizon, readerFontSize: 14 | 15 | 16 }`），
+  `useApplyV2Prefs()` 在 AppV2 把它们落到根节点：`data-home-horizon` 控制 `.v2-home-meadow`，`--v2-reader-font-size` 控制 `.markdown-body`。
+- 模型提供商：主推理模型 = 新任务默认（`loadDefaultModel / setDefaultModel`，没有进行中的会话时走 `setCurrentModel`，否则只写 ui-state）；
+  轻量摘要模型 `getPi().getSummaryModel / setSummaryModel(provider/model | null)`（后端用于会话记忆摘要，不进公开 `ModelPrefs`）；
+  提供商行 `ProviderRow`：状态 `providerStatus(provider, testResult)`，API key 型 `setProviderBaseUrl / saveKey` 后 `test`，订阅型 `startProviderLogin`（`LoginDialog` 随页挂载）。
+- 快捷键：只读列出 `DESKTOP_COMMANDS`（与主进程菜单同一张表），`formatAccelerator(accelerator, isMac)`。
+- 关于：`WordmarkLockup size="compact"` + 静态地平线小景；检查更新按钮复用 `updateMenuItem(state, appInfo, t)`（与账户菜单同一状态机）。
+- 提示：每次改动用提示条模板 `pushToast("info", "settings.v2.saved", detail)`。账户菜单的设置直达同步为「外观 / 模型提供商」。
+

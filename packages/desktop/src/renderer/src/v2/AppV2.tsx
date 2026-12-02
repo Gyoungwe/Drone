@@ -1,6 +1,5 @@
 import { useEffect } from "react";
 import { KnowledgeUiRoot } from "../components/knowledge/KnowledgeUiRoot";
-import { SettingsDialog } from "../components/settings/SettingsDialog";
 import { ExampleTaskDialog } from "../components/tasks/ExampleTaskDialog";
 import { WorkbenchNav } from "../components/workbench/WorkbenchNav";
 import { useAppBootstrap } from "../hooks/use-app-bootstrap";
@@ -17,6 +16,8 @@ import { HomeBlock } from "./blocks/HomeBlock";
 import { NotBuiltBlock } from "./blocks/NotBuiltBlock";
 import { SidebarProjects } from "./blocks/SidebarProjects";
 import { ToastStack } from "./blocks/ToastStack";
+import { SettingsSheet } from "./settings/SettingsSheet";
+import { useApplyV2Prefs } from "./settings/v2-prefs";
 import { resolveV2Route } from "./v2-route";
 import "./v2.css";
 import "./popups.css";
@@ -46,6 +47,7 @@ function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
 export function AppV2() {
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
 	useAppBootstrap(activeSessionId);
+	useApplyV2Prefs();
 	// 弹层换肤范围：portal 到 body 的弹窗也要吃到 V2 样式（popups.css 用 :root[data-ui="v2"]）
 	useEffect(() => {
 		document.documentElement.dataset.ui = "v2";
@@ -63,7 +65,7 @@ export function AppV2() {
 					<ConfirmLayer sessionId={activeSessionId} />
 				</main>
 			</div>
-			<SettingsDialog />
+			<SettingsSheet version={import.meta.env.DRONE_VERSION} />
 			<ExampleTaskDialog />
 			<KnowledgeUiRoot />
 			<DialogLayer />

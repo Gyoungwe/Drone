@@ -1,0 +1,70 @@
+// @vitest-environment jsdom
+import type { ProviderInfo } from "@drone/shared";
+import { describe, expect, it } from "vitest";
+import { parseRef, refKey } from "./default-models";
+import { providerStatus } from "./ProviderRow";
+import { formatAccelerator } from "./ShortcutsTab";
+import { resolveSettingsTab } from "./settings-tabs";
+import { applyV2Prefs, DEFAULT_V2_PREFS, parseV2Prefs } from "./v2-prefs";
+
+describe("resolveSettingsTab", () => {
+	it("maps legacy categories onto the four V2 tabs, folding general into appearance", () => {
+		expect(resolveSettingsTab("general")).toEqual({ tab: "appearance" });
+		expect(resolveSettingsTab("appearance")).toEqual({ tab: "appearance" });
+		expect(resolveSettingsTab("models")).toEqual({ tab: "providers" });
+		expect(resolveSettingsTab("about")).toEqual({ tab: "about" });
+	});
+
+	it("reports categories that moved to Skills & connections", () => {
+		expect(resolveSettingsTab("permissions")).toEqual({ tab: "appearance", moved: "permissions" });
+		expect(resolveSettingsTab("plugin:x:y")).toEqual({ tab: "appearance", moved: "plugin:x:y" });
+	});
+});
+
+describe("V2 prefs", () => {
+	it("parses stored prefs field by field and falls back on bad values", () => {
+		expect(parseV2Prefs(null)).toEqual(DEFAULT_V2_PREFS);
+		expect(parseV2Prefs("{oops")).toEqual(DEFAULT_V2_PREFS);
+		expect(parseV2Prefs(JSON.stringify({ homeHorizon: false, readerFontSize: 16 }))).toEqual({
+			homeHorizon: false,
+			readerFontSize: 16,
+		});
+		expect(parseV2Prefs(JSON.stringify({ homeHorizon: "no", readerFontSize: 13 }))).toEqual(DEFAULT_V2_PREFS);
+	});
+
+	it("applies prefs to the root as a data attribute and a font-size variable", () => {
+		const root = document.createElement("div");
+		applyV2Prefs({ homeHorizon: false, readerFontSize: 14 }, root);
+		expect(root.dataset.homeHorizon).toBe("off");
+		expect(root.style.getPropertyValue("--v2-reader-font-size")).toBe("14px");
+	});
+});
+
+describe("formatAccelerator", () => {
+	it("renders mac symbols and PC words", () => {
+		expect(formatAccelerator("CmdOrCtrl+Shift+[", true)).toBe("⌘ ⇧ [");
+		expect(formatAccelerator("CmdOrCtrl+k", false)).toBe("Ctrl K");
+		expect(formatAccelerator("CmdOrCtrl+Enter", true)).toBe("⌘ ↩");
+	});
+});
+
+describe("providerStatus", () => {
+	const provider = (configured: boolean) =>
+		({ id: "p", name: "P", custom: false, configured, models: [] }) as ProviderInfo;
+
+	it("prefers the live test state, then whether credentials exist", () => {
+		expect(providerStatus(provider(true), "testing").tone).toBe("working");
+		expect(providerStatus(provider(false), { ok: true }).key).toBe("settings.v2.providers.connected");
+		expect(providerStatus(provider(true), { ok: false, error: "401" }).tone).toBe("err");
+		expect(providerStatus(provider(true), undefined).key).toBe("settings.v2.providers.configured");
+		expect(providerStatus(provider(false), undefined).tone).toBe("idle");
+	});
+});
+
+describe("model refs", () => {
+	it("round-trips provider/model keys", () => {
+		expect(refKey({ provider: "deepseek", modelId: "v4/flash" })).toBe("deepseek/v4/flash");
+		expect(parseRef("deepseek/v4/flash")).toEqual({ provider: "deepseek", modelId: "v4/flash" });
+		expect(parseRef("")).toBeNull();
+	});
+});

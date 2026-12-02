@@ -53,11 +53,7 @@ describe("AccountFooter", () => {
 
 		fireEvent.click(screen.getByRole("button", { name: "账户" }));
 		const ids = useContextMenuStore.getState().menu?.groups.map((g) => g.map((i) => i.id));
-		expect(ids).toEqual([
-			["nickname"],
-			["settings:general", "settings:appearance", "settings:models", "settings:permissions"],
-			["update", "about"],
-		]);
+		expect(ids).toEqual([["nickname"], ["settings:appearance", "settings:models"], ["update", "about"]]);
 	});
 
 	it("sets the nickname through the shared text prompt and shows its initial", () => {
@@ -80,7 +76,9 @@ describe("account menu", () => {
 	it("settings items jump straight to their category", () => {
 		const openWith = vi.fn();
 		useSettingsStore.setState({ openWith });
-		buildAccountMenu(null, appInfo, t)[1]?.[2]?.onSelect();
+		const settingsGroup = buildAccountMenu(null, appInfo, t)[1];
+		expect(settingsGroup?.map((i) => i.label)).toEqual(["外观", "模型提供商"]);
+		settingsGroup?.[1]?.onSelect();
 		expect(openWith).toHaveBeenCalledWith("models");
 	});
 
