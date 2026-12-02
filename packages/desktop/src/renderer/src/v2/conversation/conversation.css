@@ -8,7 +8,7 @@
 	min-height: 0;
 	display: flex;
 	gap: var(--space-2);
-	padding: 0 var(--space-2) var(--space-2);
+	padding: var(--space-2);
 }
 
 .v2-convo-main {
@@ -21,11 +21,11 @@
 
 .v2-convo-head {
 	display: flex;
-	flex: none;
+	flex: 0 0 36px;
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--space-3);
-	padding: var(--space-2) var(--space-4);
+	padding: 0 var(--space-4);
 }
 
 .v2-convo-state {
@@ -393,7 +393,7 @@
 
 .v2-pane-tabs {
 	display: flex;
-	height: 36px;
+	height: 34px;
 	flex: none;
 	align-items: stretch;
 	gap: var(--space-1);
