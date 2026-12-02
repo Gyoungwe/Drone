@@ -41,6 +41,7 @@ import { registerPermissionSettingsIpc } from "./permissions";
 import { registerPluginCredentialsIpc } from "./plugin-credentials";
 import { registerPluginDirectoryGrantsIpc } from "./plugin-directory-grants";
 import { registerPluginRuntimeIpc } from "./plugin-runtime";
+import { registerResourceBriefsIpc } from "./resource-briefs";
 import { registerSessionsIpc } from "./sessions";
 import { registerSettingsIpc } from "./settings";
 import { registerSubagentsIpc } from "./subagents";
@@ -153,6 +154,7 @@ export function registerIpc(
 	registerMemoryIpc(backendServices);
 	registerBackgroundJobsIpc(backendServices);
 	registerDecisionModelIpc(backendServices);
+	registerResourceBriefsIpc(backendServices);
 	// 热重载 watcher：插件源码变更 → 重建 → 推 changed 事件（renderer 经 loader reloadPlugin 热替换）
 	uiPluginsManager.startWatcher((name) => {
 		void runtime

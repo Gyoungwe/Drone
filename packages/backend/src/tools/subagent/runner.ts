@@ -24,7 +24,6 @@ import type {
 	AgentSession,
 	AgentSessionEvent,
 	AgentToolResult,
-	HostExtensionSelectionReceipt,
 	ModelRuntime,
 	ToolDefinition,
 } from "../../session-engine/sdk";
@@ -40,6 +39,7 @@ import { makeSshTool } from "../ssh";
 import { makeStatusTool } from "../status";
 import { makeWebFetchTool } from "../webfetch";
 import type { SubagentDefinition, SubagentMcpAccess } from "./agents";
+import { childExtensionOptions } from "./child-extensions";
 import { type ChildGateDeps, makeChildPermissionGate } from "./child-gate";
 import { withNativeSubagentSlot } from "./slots";
 
@@ -101,6 +101,8 @@ export interface NativeChildSessions {
 	readonly integration: PluginNativeIntegration;
 	/** Make the running child resolvable for plugin capabilities; the returned function removes it. */
 	register(entry: RegisteredSession): () => void;
+	/** Process-sandbox runtime: third-party packages listed in a bot's `extensions:` run only through it. */
+	readonly pluginRuntimeDirectory?: string;
 }
 
 export interface RunSubagentDeps extends ChildGateDeps {
@@ -425,9 +427,10 @@ async function runSubagentInSlot(deps: RunSubagentDeps, input: RunSubagentInput)
 	const childPermission = makeChildPermissionGate(deps, agentDir, input, childGateConfirm);
 	// Read-only native child: only packages that declared child support load, and they receive host
 	// facts (no root, no grant); "read" lets the package apply its own read policy. Plugins never run
-	// for untrusted projects (the broker refuses them), so an untrusted child loads none.
+	// for untrusted projects (the broker refuses them); listed user-level third-party ones stay sandboxed.
 	const childFiles: "none" | "read" = input.agent.mcpAccess === "none" ? "none" : "read";
-	const nativeChildren = input.projectTrusted ? deps.nativeChildren?.() : undefined;
+	const children = deps.nativeChildren?.();
+	const nativeChildren = input.projectTrusted ? children : undefined;
 	const nativePaths = nativeChildren?.integration.childExtensionPaths() ?? [];
 	const native =
 		nativeChildren && nativePaths.length
@@ -442,29 +445,16 @@ async function runSubagentInSlot(deps: RunSubagentDeps, input: RunSubagentInput)
 			agentDir,
 			settingsManager: childSettings,
 			noExtensions: true,
-			...(native && nativeChildren
-				? {
-						additionalExtensionPaths: [...nativePaths],
-						extensionFactoryForPath: async (path: string) => {
-							const selected = nativeDelivery?.observeSelectedPath(path);
-							if (selected?.kind === "unconfirmed")
-								throw new Error("Native extension source authority is unavailable");
-							if (selected?.kind === "managed" && selected.state !== "enabled")
-								throw new Error("Native extension source is not enabled");
-							if (!nativeChildren.integration.manages(path))
-								throw new Error("A child session loads only managed native packages");
-							return native.factoryForPath(path);
-						},
-						...(nativeDelivery
-							? {
-									hostExtensionSelection: (receipt: HostExtensionSelectionReceipt) => {
-										if (receipt.phase === "loading") nativeDelivery.invalidateSelection();
-										else nativeDelivery.confirmSelection(receipt.paths);
-									},
-								}
-							: {}),
-					}
-				: {}),
+			...childExtensionOptions({
+				cwd: input.cwd,
+				agentDir,
+				settings: childSettings,
+				allow: input.agent.bot?.extensions,
+				...(native && nativeChildren
+					? { native: { children: nativeChildren, paths: nativePaths, bootstrap: native } }
+					: {}),
+				sandboxDirectory: children?.pluginRuntimeDirectory,
+			}),
 			...childSkills(input.agent.bot),
 			noPromptTemplates: true,
 			appendSystemPrompt: [

@@ -170,6 +170,8 @@ export const BotSummarySchema = Type.Object(
 		mcpServers: Type.Optional(Type.Array(Type.String())),
 		/** 技能白名单：定义文件写了 `skills:` 就出现（可为空）。子 bot 缺省或空 = 不给技能；主 bot 缺省 = 全部技能。 */
 		skills: Type.Optional(Type.Array(Type.String())),
+		/** Pi 插件白名单：定义文件写了 `extensions:` 就出现（可为空）。语义见 BotDraftSchema.extensions。 */
+		extensions: Type.Optional(Type.Array(Type.String())),
 		schedule: Type.Array(BotScheduleEntrySchema),
 		playbooks: Type.Array(Type.String()),
 		/** 是否有一次运行正在进行（按运行索引）。 */
@@ -210,6 +212,13 @@ export const BotDraftSchema = Type.Object(
 		mcpServers: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 200 })),
 		/** 子 bot：缺省或空 = 不给技能；主 bot：缺省 = 全部技能（宿主追加的与工作方案总在）。写了就只给这些，未知名字保留。 */
 		skills: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 500 })),
+		/**
+		 * 用户装的第三方 Pi 插件（npm / git / 本地包）的白名单，按包名（package.json 的 name；npm 源即包名，
+		 * 没有 package.json 的本地文件按 listConfiguredPackages 的 source）。子 bot：缺省或空 = 不加载第三方插件（与原来相同）；
+		 * 主 bot：缺省 = 全部。写了就只加载这些，未知名字保留。宿主内置与第一方插件（`@gyoungwe/*`、内置包、
+		 * 带 plugin.manifest.json 或 `drone` 声明的包）不受这份名单管，照旧加载。
+		 */
+		extensions: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 400 }), { maxItems: 200 })),
 		schedule: Type.Optional(Type.Array(BotScheduleEntrySchema, { maxItems: 50 })),
 		playbooks: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 50 })),
 		avatar: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),

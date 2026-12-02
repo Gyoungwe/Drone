@@ -64,6 +64,7 @@ export function parseAgentMarkdown(
 		memoryAccess: _memoryAccess,
 		permission: _permission,
 		skills: _skills,
+		extensions: _extensions,
 		...definition
 	} = fields;
 	return { ...definition, source, path };

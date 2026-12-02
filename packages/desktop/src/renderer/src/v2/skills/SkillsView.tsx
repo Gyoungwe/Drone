@@ -8,6 +8,7 @@ import { StreamBar } from "../settings/parts";
 import "../settings/settings.css";
 import { AddFromUrlModal } from "./AddFromUrlModal";
 import { AddPluginModal } from "./AddPluginModal";
+import { useBriefStore, useResourceBriefs } from "./brief-store";
 import type { RowEnv } from "./CapabilityRow";
 import { ConfigPanelModal, type PanelTarget } from "./ConfigPanelModal";
 import {
@@ -85,7 +86,9 @@ export function SkillsView() {
 	const catalog = useExtensionCatalog(page.tab === "recommended");
 	useDrawerRequest(page.setCategory, page.setPanel);
 	const { sources } = data;
-	const installed = useMemo(() => buildInstalled(sources, language, t), [sources, language, t]);
+	const built = useMemo(() => buildInstalled(sources, language, t), [sources, language, t]);
+	const installed = useResourceBriefs(built, !data.loading);
+	const briefProgress = useBriefStore((s) => s.progress);
 	const ctx = useMemo(() => assignContext(sources), [sources]);
 	const recommended = useMemo(
 		() => buildRecommended(sources.mcpConfig, catalog, configured, language),
@@ -122,7 +125,10 @@ export function SkillsView() {
 					rows={rows}
 				/>
 				<CategoryBar value={page.category} counts={countByCategory(pool)} onChange={page.setCategory} />
-				<StreamBar active={data.loading} />
+				<StreamBar active={data.loading || briefProgress !== null} />
+				{briefProgress && (
+					<p className="v2-cap-brief-progress">{t("skillsConnections.v2.brief.progress", briefProgress)}</p>
+				)}
 				{data.error && <p className="v2-cap-error">{data.error}</p>}
 				<CapabilityList items={visible} grouped={page.category === "all"} env={env} />
 			</div>

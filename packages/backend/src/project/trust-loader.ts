@@ -10,6 +10,7 @@ import { createProcessSandboxedExtension, type PluginSandboxPolicy } from "../pl
 import type { PluginNativeBootstrap, PluginNativeIntegration } from "../plugins/coordinator";
 import { replyLanguagePrompt } from "../reply-language";
 import type { SessionPackageSources } from "../services/session-package-sources";
+import { mainPackageOptions } from "../session-engine/package-allowlist";
 import { sandboxExtensionFactory } from "../session-engine/sandbox-loader";
 import type {
 	HostExtensionSelectionReceipt,
@@ -76,6 +77,8 @@ type TrustLoadOptions = {
 	memoryAccess?: BotMemoryAccess;
 	/** Main bot skill allowlist: only these skills load (its own playbooks always stay). */
 	skills?: readonly string[];
+	/** Main bot third-party Pi package allowlist (first-party and host extensions always load). */
+	extensions?: readonly string[];
 };
 
 /** 技能文件在宿主追加的技能路径（文件或目录，如 drone-ui-plugin）里。 */
@@ -285,10 +288,8 @@ export class ProjectResourceLoader {
 			cwd,
 			agentDir,
 			settingsManager,
-			...(packageSources
-				? { extensionFactoryForPath: async (path: string) => packageSources.retainPath(path) }
-				: {}),
 			...desktop,
+			...mainPackageOptions({ cwd, agentDir, settingsManager }, desktop, packageSources, options?.extensions),
 			...(options?.skillPaths?.length
 				? {
 						additionalSkillPaths: [

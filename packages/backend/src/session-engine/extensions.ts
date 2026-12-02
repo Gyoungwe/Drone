@@ -97,6 +97,7 @@ export interface SessionExtensionDependencies {
 		academicPiRoot?: string;
 		additionalExtensionPaths?: string[];
 		additionalPromptTemplatePaths?: string[];
+		pluginRuntimeDirectory?: string;
 	};
 	getModelRuntime: () => Promise<ModelRuntime>;
 	getSubagentModel: (agentName: string) => Promise<string | undefined>;
@@ -195,7 +196,8 @@ export function buildSessionCustomTools(
 				nativeChildren: () => {
 					const integration = deps.desktopIntegration?.nativeRuntime;
 					const register = deps.registerChildSession;
-					return integration && register ? { integration, register } : undefined;
+					const pluginRuntimeDirectory = deps.desktopIntegration?.pluginRuntimeDirectory;
+					return integration && register ? { integration, register, pluginRuntimeDirectory } : undefined;
 				},
 				getModelRuntime: deps.getModelRuntime,
 				getSubagentModel: deps.getSubagentModel,

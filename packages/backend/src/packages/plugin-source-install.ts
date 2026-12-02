@@ -79,7 +79,7 @@ export class PackageSourceInstaller {
 		this.root = join(options.agentDir, "drone-sources");
 		this.records = new JsonStore<RecordState>({
 			path: join(this.root, "records.json"),
-			storageId: "drone-package-sources",
+			storageId: "agent-package-sources",
 			defaultValue: () => ({ version: 1, records: [] }),
 			mode: 0o600,
 		});

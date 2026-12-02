@@ -221,6 +221,7 @@ export class BotService implements BotServicePort {
 			permission: botPermission(bot),
 			...(entry.mcpServers?.length ? { mcpServers: [...entry.mcpServers] } : {}),
 			...(bot.skills ? { skills: [...bot.skills] } : {}),
+			...(bot.extensions ? { extensions: [...bot.extensions] } : {}),
 			schedule: bot.schedule ?? [],
 			playbooks: bot.playbooks ?? [],
 			working: this.bots.runs.isWorking(bot.id),

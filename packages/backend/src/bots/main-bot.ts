@@ -73,6 +73,7 @@ export async function mainBotLayers(bots: MainBotSource | undefined): Promise<{
 	skillPaths: string[];
 	memoryAccess?: BotMemoryAccess;
 	skills?: string[];
+	extensions?: string[];
 }> {
 	const main = await bots?.mainBot();
 	const playbooks = bots ? await mainPlaybooks(bots, main) : [];
@@ -83,6 +84,8 @@ export async function mainBotLayers(bots: MainBotSource | undefined): Promise<{
 		...(main?.bot.memoryAccess ? { memoryAccess: main.bot.memoryAccess } : {}),
 		// 主 bot 定义的技能白名单：主会话只加载这些技能（宿主追加的技能与主 bot 自带的工作方案总在）。
 		...(main?.bot.skills ? { skills: [...main.bot.skills] } : {}),
+		// 主 bot 定义的第三方插件白名单：主会话只加载这些第三方 Pi 包的扩展（第一方插件总在）。
+		...(main?.bot.extensions ? { extensions: [...main.bot.extensions] } : {}),
 	};
 }
 

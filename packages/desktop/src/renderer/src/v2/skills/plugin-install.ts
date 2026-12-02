@@ -3,6 +3,8 @@ import { useState } from "react";
 import { getPi } from "../../api";
 import { useCatalogStore } from "../../stores/catalog";
 import { pushToast } from "../../stores/toasts";
+import { enqueueInstalledPlugin } from "./brief-store";
+import { reportFailure } from "./skill-actions";
 
 export type PluginSource = "npm" | PackageSourceRequest["kind"];
 
@@ -25,6 +27,7 @@ async function installNpm(spec: string): Promise<void> {
 	const error = useCatalogStore.getState().installErrors[name];
 	if (error) throw new Error(error);
 	pushToast("info", "skillsConnections.v2.plugin.installed", name);
+	void enqueueInstalledPlugin(name).catch(reportFailure);
 }
 
 /** 带预览时的 integrity 安装；内容变了或是 Drone 自家包名，宿主会拒绝，原因原样显示。 */
@@ -33,6 +36,7 @@ async function installSource(request: PackageSourceRequest, preview: PackageSour
 	useCatalogStore.getState().recordLifecycleReceipt(receipt);
 	if (receipt.status === "failed") throw new Error(receipt.error?.message ?? "Package installation failed");
 	pushToast("info", "skillsConnections.v2.plugin.installed", preview.packageName);
+	void enqueueInstalledPlugin(preview.packageName).catch(reportFailure);
 }
 
 /**

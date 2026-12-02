@@ -18,3 +18,33 @@ export async function summaryModel(
 		throw new Error(`Summary model ${ref} is not available; pick another in Settings › Model providers`);
 	return model as SummaryTarget;
 }
+
+/** 只用轻量摘要模型的一次补全：没设置 → null（调用方不生成）；模型报错或被中止 → 抛错。 */
+export type SummaryCompletion = (
+	systemPrompt: string,
+	text: string,
+	maxTokens: number,
+) => Promise<string | null>;
+
+export function summaryCompleter(
+	getRuntime: () => Promise<Pick<ModelRuntime, "getModel" | "completeSimple">>,
+	getRef: () => Promise<string | undefined>,
+): SummaryCompletion {
+	return async (systemPrompt, text, maxTokens) => {
+		if (!(await getRef())) return null;
+		const runtime = await getRuntime();
+		const model = await summaryModel(runtime, getRef);
+		if (!model) return null;
+		const response = await runtime.completeSimple(
+			model,
+			{ systemPrompt, messages: [{ role: "user", content: text, timestamp: Date.now() }] },
+			{ maxTokens, maxRetries: 0 },
+		);
+		if (response.stopReason === "error" || response.stopReason === "aborted")
+			throw new Error(String(response.errorMessage || `summary model ${response.stopReason}`).slice(0, 300));
+		return response.content
+			.flatMap((part) => (part.type === "text" ? [part.text] : []))
+			.join("\n")
+			.trim();
+	};
+}

@@ -183,6 +183,8 @@ export {
 	type ResearchRunStatusInput,
 	type ResearchRunSummary,
 } from "./research-host";
+export { createHostResourceBriefs, type ResourceBriefHost } from "./resource-briefs/host";
+export type { ResourceBriefServicePort } from "./resource-briefs/service";
 export { createDroneRuntime, KeyedScheduler } from "./runtime";
 export {
 	AnalysisEvidenceService,

@@ -17,6 +17,7 @@
 | 外观 | `popups.css`（范围 `:root[data-ui="v2"]`，系统无衬线字体，等宽只给命令与路径） | 提示条、权限卡、右键菜单，以及 ActionSurface 抽屉 / 设置窗壳体（居中弹窗样式在 `components/ui/editorial-modal.css`） |
 | 品牌锁字 | `<WordmarkLockup size? eyebrow? title? subtitle? status? />`（`components/ui/WordmarkLockup.tsx`；`size: "hero" \| "compact"`，`status: "loading" \| "done" \| "idle"` 决定状态点颜色） | 启动动画（hero）；关于页等用 compact（新任务首页按负责人定沿用原时钟问候，不用锁字） |
 | 静止草坪 | `<MeadowLine className? />`（`components/ui/MeadowLine.tsx`；画布复用启动动画的 `attachCanvas` 与 `renderMeadowStill(frame)`：同一条地平线、128 株草叶与 10 处剪影，定格在播完的样子，取语义 Token 随主题重画；高 88px，透明度由调用方控制） | 新任务首页输入框下方；后续空状态 / 收尾处 |
+| 资源简介薄层 | 宿主 `getResourceBriefs(items) / generateResourceBriefs(items ≤6) / setResourceBrief(key, zh)`（`shared/host-api/resource-briefs.ts`，键 `${kind}:${id}` = 行 id，kind ∈ skill / repo / mcp / plugin / tool）；渲染端 `useResourceBriefs(items, ready)` 合上未过期简介（行模型带 `briefInput` 与 `brief?`）、`useBriefStore`（`progress` 供 `StreamBar` + 「正在生成中文简介 n/N」、`enqueue` 供安装流程）、抽屉部件 `<BriefEditor input original />`；输入构造统一用 `skills/brief-inputs.ts` | 技能与连接页的行说明与管理抽屉；之后 Bot 页能力清单直接复用 |
 
 ## 首页（`blocks/HomeBlock`）
 
@@ -134,13 +135,17 @@
 - 数据（`skills/use-skills-data.ts`，只复用现有 store / 宿主调用）：技能 `useSettingsStore.skills`、技能源 `listSkillRepositories`、
   MCP `getMcpConfig / getMcpStatus`（+ `onMcpEvent`）、连接器状态 `getZoteroStatus / getInstitutionalStatus`、插件 `useCatalogStore.configuredPackages`、名册 `useBotsStore.load(cwd)`。
 - 行模型（`skills/capability-items.ts`，纯函数）：`buildInstalled(sources, language, t) → CapItem[]`
-  `{ id, category, name, type, description, assign: Assignment | null, noStrip?, warn?, address?, config?, remove? }`；`filterItems / countByCategory / assignContext`。
+  `{ id, category, name, type, description, assign: Assignment | null, noStrip?, warn?, address?, config?, remove?, briefInput?, brief? }`；`filterItems / countByCategory / assignContext`。
   推荐 `buildRecommended(mcpConfig, catalog, configured, language) → RecItem[]`（MCP 预设 `addMcpPreset` + pi.dev 目录扩展包 `installCatalogPackage`，已装标「已添加」）。
 - 点亮即分配（`skills/assignment.ts`，纯函数；写回走 `getPi().getBot` → `saveBotPatch`，自带的先复制成用户版，项目 bot 只读置灰）：
   技能 → `skills`（子 bot 缺省或空 = 无；主 bot 缺省 = 全部，熄灭写「全部技能名 − 它」；scout 不出现）；
   MCP → `mcpServers`（缺省或空 = 全部；熄灭写「全部服务名 − 它」；最后一个不可熄灭，按钮置灰并提示）；
   连接 → `BOT_CONNECTOR_SPECS` 的工具组（含任一即亮，点亮加整组，熄灭去整组；WebDAV 跟随知识库，不出点亮条）；
-  其他 → 宿主工具（`botToolOptions` 去掉连接器占用的），按 `tools`。插件与技能源不出点亮条（插件对所有助手可用，包内工具名无法可靠解析）。
+  其他 → 宿主工具（`botToolOptions` 去掉连接器占用的），按 `tools`；
+  插件 → 第三方 Pi 包（npm / Git / 本地）按包名（`pluginName`：Git / 本地取安装记录的 `packageName`，npm 取包名，都没有用 source）写 `extensions`，
+  语义同技能（子 bot 缺省或空 = 不加载第三方插件，与原来相同；主 bot 缺省 = 全部，熄灭写「全部第三方插件名 − 它」；scout 不出现）；
+  宿主内置 / 第一方插件（`isHostPlugin`：`@gyoungwe/*`、内置包名）不受名单管，不出点亮条，注「宿主内置插件，所有助手可用」（`noStrip: "builtin"`）。技能源不出点亮条。
+  `AssignContext = { skillNames, extensionNames, mcpNames }`。
   `isLit / blocksUnlight / assignmentPatch / stripBots / bulkTargets / allLit`；「全部」= 点亮所有未亮的可改 bot，全亮时全部熄灭。动作与提示在 `skills/skill-actions.ts`（`toggleAssignment / toggleAll / openBot / removeCapability / installRecommended`）。
 - 行（`skills/CapabilityRow.tsx`）：名称 + 等宽类型 + 警示胶囊（需配置 / 未检测到 Zotero）+ 说明；右侧点亮条（`BotAvatar size=24`，灰度 = 未分配）+ 跳转 Bot（`select(key)` + `setView("bots")`）+ 管理 / 配置 / 收起；
   行内抽屉：只读地址、卸载（技能源 `removeSkillRepository`、插件 `removeConfiguredPackage`）或停用 / 重新启用 MCP（`setMcpServerEnabled`），先 `askConfirm`；MCP「打开配置文件」；连接器「打开配置」= 现有面板
@@ -151,4 +156,8 @@
   Git（https / ssh + 可选分支标签）/ 本地（绝对路径或 `pickPath("directory")`）→ `getPi().previewPluginSource(request)` 核对包名版本、扩展、技能、依赖、文件量、
   Git 提交或内容 SHA-256、同名冲突 → `installPluginSource(request, preview.integrity)`；宿主的拒绝（内容已变、Drone 自家包名）原样显示。
   已装列表按 `listPluginSources()` 的 `installPath` 对上 `configuredPackages` 的 source，显示来源与提交；卸载仍是 `removeConfiguredPackage(source, scope)`。
-- 模板：弹窗卡片 `EditorialModal`、确认弹窗 `askConfirm`、提示条 `pushToast`、设置排版原语 `Segmented / Select / StreamBar`；样式 `skills/skills.css`（`v2-cap-*`），文案 `skillsConnections.v2.*`。
+- 资源简介薄层（`brief-inputs.ts` / `brief-store.ts` / `BriefEditor.tsx`）：有未过期的中文简介就作为行说明，原文放进悬停 `title` 与管理抽屉；
+  页面读完各来源后 `open`：缺的、过期的按 6 条一批在后台调轻量摘要模型（`StreamBar` + 进度小字，不挡页面）；没设轻量摘要模型（`unavailable`）或一整批失败就停。
+  抽屉里可改写（来源记为用户，模型不再覆盖）；清空保存交回模型。安装流程（URL 技能 / Git 技能源 / MCP 清单 / 插件 / 推荐扩展）成功后直接 `enqueue` 新资源。
+  连接器与宿主工具本来就是宿主写的中文说明，不生成。存储 `<agentDir>/drone-resource-briefs.json`；技能按名称 + 说明判过期，技能源 / MCP / 插件只按名称。
+- 模板：弹窗卡片 `EditorialModal`、确认弹窗 `askConfirm`、提示条 `pushToast`、设置排版原语 `Segmented / Select / StreamBar`、资源简介薄层；样式 `skills/skills.css`（`v2-cap-*`），文案 `skillsConnections.v2.*`。

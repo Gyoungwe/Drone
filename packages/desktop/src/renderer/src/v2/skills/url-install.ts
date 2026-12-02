@@ -3,6 +3,8 @@ import { useState } from "react";
 import { getPi } from "../../api";
 import { restartForResearchSkillsWithGuard } from "../../lib/restart-research-skills";
 import { pushToast } from "../../stores/toasts";
+import { mcpBriefInput, repoBriefInput, skillBriefInput } from "./brief-inputs";
+import { useBriefStore } from "./brief-store";
 
 /** 从 URL 添加的三种去向：单个 SKILL.md、Git 技能源、MCP 清单。 */
 export type UrlKind = "skill" | "skillRepo" | "mcp";
@@ -24,15 +26,18 @@ async function install(draft: UrlDraft, preview: UrlPreview | null): Promise<voi
 	if (draft.kind === "mcp") {
 		if (preview?.kind !== "mcp") return;
 		await pi.addMcpFromManifest(source, preview.data.sha256);
+		useBriefStore.getState().enqueue([mcpBriefInput(preview.data.server)]);
 		pushToast("info", "skillsConnections.v2.url.addedMcp", preview.data.server.name);
 		return;
 	}
 	if (draft.kind === "skill") {
 		if (preview?.kind !== "skill") return;
-		await pi.addSkillRepository({ kind: "url", source, license, sha256: preview.data.sha256 });
+		const repo = await pi.addSkillRepository({ kind: "url", source, license, sha256: preview.data.sha256 });
+		useBriefStore.getState().enqueue([skillBriefInput(preview.data), repoBriefInput(repo)]);
 		pushToast("info", "skillsConnections.v2.url.addedSkill", preview.data.name);
 	} else {
 		const repo = await pi.addSkillRepository({ kind: "git", source, license });
+		useBriefStore.getState().enqueue([repoBriefInput(repo)]);
 		pushToast("info", "skillsConnections.v2.url.addedRepo", repo.name);
 	}
 	await restartForResearchSkillsWithGuard();

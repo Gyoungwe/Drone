@@ -41,6 +41,7 @@ export function serializeDefinition(fields: DefinitionFileFields): string {
 		["permission", fields.permission === "full" ? "full" : undefined],
 		// 写了就原样写（空列表对主 bot 有意义：只留宿主追加的技能与工作方案）；缺省不写。
 		["skills", fields.skills],
+		["extensions", fields.extensions],
 	];
 	const header = entries
 		.filter(([, value]) => value !== undefined && value !== "")

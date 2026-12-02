@@ -31,6 +31,7 @@ export const enWorkbench: typeof zhWorkbench = {
 		hint: "V2 is being rebuilt block by block; this page comes later. Click New task in the sidebar to return home.",
 	},
 	v2Popup: {
+		fromSource: "From {source}",
 		needsYou: "Needs your OK",
 		risk: "Risk review",
 		fromAgent: "From {agent}",

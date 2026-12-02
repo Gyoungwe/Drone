@@ -29,6 +29,7 @@ export const zhWorkbench = {
 		hint: "V2 正在一块块重建，这一页之后补上。点侧栏「新任务」回到主页。",
 	},
 	v2Popup: {
+		fromSource: "来自 {source}",
 		needsYou: "需要你确认",
 		risk: "风险复核",
 		fromAgent: "来自 {agent}",

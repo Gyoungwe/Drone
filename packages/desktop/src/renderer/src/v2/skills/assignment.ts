@@ -5,28 +5,39 @@ import { botEditability } from "../bots/bot-actions";
 
 /**
  * 一条能力怎么分配给 bot（后端语义见 shared/host-api/bots.ts）：
- * skill → `skills` 白名单；mcp → `mcpServers` 白名单；tools → `tools`（连接器是一组工具，其他是单个宿主工具）。
+ * skill → `skills` 白名单；extension → `extensions` 白名单（第三方 Pi 插件，按包名）；
+ * mcp → `mcpServers` 白名单；tools → `tools`（连接器是一组工具，其他是单个宿主工具）。
  */
 export type Assignment =
 	| { kind: "skill"; name: string }
+	| { kind: "extension"; name: string }
 	| { kind: "mcp"; name: string }
 	| { kind: "tools"; tools: readonly string[] };
 
-/** 判定点亮需要的全局名单：当前全部技能名、全部 MCP 服务名。 */
+/** 判定点亮需要的全局名单：当前全部技能名、全部第三方插件包名、全部 MCP 服务名。 */
 export interface AssignContext {
 	skillNames: readonly string[];
+	extensionNames: readonly string[];
 	mcpNames: readonly string[];
 }
 
-type BotFields = Pick<BotSummary, "main" | "skills" | "mcpServers" | "tools">;
+type BotFields = Pick<BotSummary, "main" | "skills" | "extensions" | "mcpServers" | "tools">;
+type Allowlist = "skills" | "extensions";
 
 const uniq = (names: readonly string[]) => [...new Set(names)];
 
-/** 主 bot 不写 skills = 全部技能；子 bot 不写或空 = 没有技能。 */
-function effectiveSkills(bot: BotFields, ctx: AssignContext): readonly string[] {
-	if (bot.skills) return bot.skills;
-	return bot.main ? ctx.skillNames : [];
+/** 技能与第三方插件同一语义：主 bot 不写 = 全部；子 bot 不写或空 = 没有；写了就是名单本身。 */
+function effectiveList(field: Allowlist, bot: BotFields, ctx: AssignContext): readonly string[] {
+	const listed = bot[field];
+	if (listed) return listed;
+	if (!bot.main) return [];
+	return field === "skills" ? ctx.skillNames : ctx.extensionNames;
 }
+
+type ListAssignment = Extract<Assignment, { kind: "skill" | "extension" }>;
+const isListed = (assign: Assignment): assign is ListAssignment =>
+	assign.kind === "skill" || assign.kind === "extension";
+const fieldOf = (assign: ListAssignment): Allowlist => (assign.kind === "skill" ? "skills" : "extensions");
 
 /** 不写或空 = 全部 MCP 服务。 */
 function effectiveMcp(bot: BotFields, ctx: AssignContext): readonly string[] {
@@ -34,7 +45,7 @@ function effectiveMcp(bot: BotFields, ctx: AssignContext): readonly string[] {
 }
 
 export function isLit(assign: Assignment, bot: BotFields, ctx: AssignContext): boolean {
-	if (assign.kind === "skill") return effectiveSkills(bot, ctx).includes(assign.name);
+	if (isListed(assign)) return effectiveList(fieldOf(assign), bot, ctx).includes(assign.name);
 	if (assign.kind === "mcp") return effectiveMcp(bot, ctx).includes(assign.name);
 	return assign.tools.some((tool) => bot.tools.includes(tool));
 }
@@ -53,11 +64,11 @@ export function assignmentPatch(
 	light: boolean,
 	ctx: AssignContext,
 ): BotPatch {
-	if (assign.kind === "skill") {
-		const current = effectiveSkills(detail, ctx);
-		return {
-			skills: light ? uniq([...current, assign.name]) : current.filter((n) => n !== assign.name),
-		};
+	if (isListed(assign)) {
+		const field = fieldOf(assign);
+		const current = effectiveList(field, detail, ctx);
+		const next = light ? uniq([...current, assign.name]) : current.filter((n) => n !== assign.name);
+		return field === "skills" ? { skills: next } : { extensions: next };
 	}
 	if (assign.kind === "mcp") {
 		const current = effectiveMcp(detail, ctx);
@@ -71,10 +82,10 @@ export function assignmentPatch(
 	return { tools };
 }
 
-/** 可以出现在条上的 bot：已启用、主 bot 在前；技能不给 scout。 */
+/** 可以出现在条上的 bot：已启用、主 bot 在前；技能与插件不给 scout。 */
 export function stripBots(rows: readonly BotRow[], assign: Assignment): BotRow[] {
 	return rows
-		.filter((row) => row.bot.enabled && !(assign.kind === "skill" && row.bot.id === "scout"))
+		.filter((row) => row.bot.enabled && !(isListed(assign) && row.bot.id === "scout"))
 		.sort((a, b) => Number(b.bot.main) - Number(a.bot.main));
 }
 

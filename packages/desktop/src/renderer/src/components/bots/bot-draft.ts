@@ -69,8 +69,9 @@ export function draftFromForm(form: BotFormState, base: BotDetail | null): BotDr
 		avatar: form.avatar,
 		// 旧表单不编辑启用 / 记忆开放 / 执行权限：修改时原样带回，不被冲回默认值
 		...(base ? { enabled: base.enabled, memoryAccess: base.memoryAccess, permission: base.permission } : {}),
-		// MCP / 技能白名单旧表单也不编辑：有就原样带回（缺省 = 全部，不写）
+		// MCP / 技能 / 插件白名单旧表单也不编辑：有就原样带回（缺省不写）
 		...(base?.mcpServers ? { mcpServers: base.mcpServers } : {}),
 		...(base?.skills ? { skills: base.skills } : {}),
+		...(base?.extensions ? { extensions: base.extensions } : {}),
 	};
 }

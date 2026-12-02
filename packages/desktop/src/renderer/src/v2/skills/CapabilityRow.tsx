@@ -12,6 +12,7 @@ import {
 	isLit,
 	stripBots,
 } from "./assignment";
+import { BriefEditor } from "./BriefEditor";
 import type { CapItem, ConfigTarget } from "./capability-items";
 import { openBot, removeCapability, reportFailure, toggleAll, toggleAssignment } from "./skill-actions";
 
@@ -151,6 +152,9 @@ function InlineDrawer({ item, env }: { item: CapItem; env: RowEnv }) {
 	const { config } = item;
 	return (
 		<div className="v2-cap-drawer" data-testid="v2-cap-drawer">
+			{item.briefInput && (
+				<BriefEditor key={item.brief ?? ""} input={item.briefInput} original={item.description} />
+			)}
 			{item.address && (
 				<input
 					className="v2-cap-field"
@@ -192,7 +196,7 @@ function InlineDrawer({ item, env }: { item: CapItem; env: RowEnv }) {
 }
 
 const NOTE_KEYS = {
-	plugin: "skillsConnections.v2.pluginAllBots",
+	builtin: "skillsConnections.v2.pluginBuiltin",
 	webdav: "skillsConnections.v2.webdavFollows",
 	repo: "skillsConnections.v2.repoNote",
 } as const;
@@ -220,9 +224,9 @@ export function CapabilityRow({ item, env }: { item: CapItem; env: RowEnv }) {
 							</span>
 						)}
 					</div>
-					{item.description && (
+					{(item.brief || item.description) && (
 						<div className="v2-cap-desc" title={item.description}>
-							{item.description}
+							{item.brief ?? item.description}
 						</div>
 					)}
 				</div>

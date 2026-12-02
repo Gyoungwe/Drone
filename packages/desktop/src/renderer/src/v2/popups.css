@@ -193,6 +193,20 @@
 	color: var(--color-ink-dim);
 }
 
+/* 扩展通知的来源（文件名，悬停看完整路径）：标题右侧淡色小字 */
+.v2-toast-source {
+	margin-left: var(--space-2);
+	font: var(--v2-pop-meta);
+	font-weight: 400;
+	color: var(--color-ink-faint);
+}
+
+/* 说明里的明细列表：紧凑，不缩进出卡片 */
+.v2-toast-detail ul {
+	margin: var(--space-1) 0 0;
+	padding-left: var(--space-4);
+}
+
 .v2-toast-x {
 	flex: none;
 	display: grid;

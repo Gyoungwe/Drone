@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
-import type { LoadedSkill, McpConfigSnapshot, McpStatus } from "@drone/shared";
+import type {
+	LoadedSkill,
+	McpConfigSnapshot,
+	McpStatus,
+	ResourceBriefGeneration,
+	ResourceBriefInput,
+	ResourceBriefView,
+} from "@drone/shared";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +16,7 @@ import { useBotsStore } from "../../stores/bots";
 import { useCatalogStore } from "../../stores/catalog";
 import { useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
+import { useBriefStore } from "./brief-store";
 import { SkillsView } from "./SkillsView";
 
 vi.stubGlobal("React", React);
@@ -79,6 +87,16 @@ function setup() {
 			throw new Error("offline");
 		}),
 		onMcpEvent: vi.fn(() => () => undefined),
+		getResourceBriefs: vi.fn(
+			async (_items: ResourceBriefInput[]): Promise<Record<string, ResourceBriefView>> => ({}),
+		),
+		generateResourceBriefs: vi.fn(
+			async (_items: ResourceBriefInput[]): Promise<ResourceBriefGeneration> => ({ status: "unavailable" }),
+		),
+		setResourceBrief: vi.fn(
+			async (_key: string, zh: string): Promise<ResourceBriefView | null> =>
+				zh ? { zh, source: "user", fresh: true, updatedAt: 2 } : null,
+		),
 		previewSkillUrl: vi.fn(async (url: string) => ({
 			url,
 			finalUrl: `${url}?final`,
@@ -113,6 +131,7 @@ beforeEach(() => {
 	useSettingsStore.setState({ skills: [skill("alpha"), skill("beta")], refresh: async () => undefined });
 	useCatalogStore.setState({ configuredPackages: [], refreshConfiguredPackages: async () => undefined });
 	useBotsStore.setState(useBotsStore.getInitialState());
+	useBriefStore.setState({ briefs: {}, progress: null });
 });
 afterEach(() => {
 	cleanup();
@@ -183,6 +202,26 @@ describe("V2 skills and connections — bot light-up strip", () => {
 	});
 });
 
+describe("V2 skills and connections — Pi plugins per bot", () => {
+	it("lights a third-party plugin on a child bot by package name; first-party ones have no strip", async () => {
+		useCatalogStore.setState({
+			configuredPackages: [
+				{ source: "npm:pi-plot@2.0.0", scope: "user" },
+				{ source: "npm:@gyoungwe/knowledge", scope: "user" },
+			],
+		});
+		const pi = setup();
+		render(<SkillsView />);
+		const row = await rowOf("plugin:user:npm:pi-plot@2.0.0");
+		expect(row.getByRole("button", { name: "蜜蜂 · 已分配（点击取消）" })).toBeTruthy();
+		fireEvent.click(row.getByRole("button", { name: "蜻蜓 · 未分配（点击点亮开通）" }));
+		await waitFor(() => expect(lastDraft(pi)).toMatchObject({ id: "literature", extensions: ["pi-plot"] }));
+		const official = await rowOf("plugin:user:npm:@gyoungwe/knowledge");
+		expect(official.getByText("宿主内置插件，所有助手可用")).toBeTruthy();
+		expect(official.queryByRole("button", { name: "全部" })).toBeNull();
+	});
+});
+
 describe("V2 skills and connections — install", () => {
 	it("adds a single SKILL.md only after previewing it, with the previewed SHA-256", async () => {
 		const pi = setup();
@@ -242,5 +281,96 @@ describe("V2 skills and connections — install", () => {
 		expect(await modal.findByText(FIRST_PARTY)).toBeTruthy();
 		expect(pi.previewPluginSource).toHaveBeenCalledWith({ kind: "local", path: "/lab/knowledge" });
 		expect(modal.queryByRole("button", { name: "安装插件" })).toBeNull();
+	});
+});
+
+const view = (zh: string, fresh = true): ResourceBriefView => ({ zh, source: "model", fresh, updatedAt: 1 });
+
+describe("V2 skills and connections — Chinese briefs", () => {
+	it("shows a fresh brief as the row text with the original on hover, and the original when stale", async () => {
+		const pi = setup();
+		pi.getResourceBriefs.mockResolvedValue({
+			"skill:alpha": view("做单细胞聚类"),
+			"skill:beta": view("旧的简介", false),
+		});
+		render(<SkillsView />);
+		const alpha = await rowOf("skill:alpha");
+		const text = await alpha.findByText("做单细胞聚类");
+		expect(text.getAttribute("title")).toBe("alpha 的说明");
+		expect((await rowOf("skill:beta")).getByText("beta 的说明")).toBeTruthy();
+	});
+
+	it("fills missing and stale briefs in the background in one small batch", async () => {
+		const pi = setup();
+		let finish: (value: ResourceBriefGeneration) => void = () => undefined;
+		pi.generateResourceBriefs.mockImplementationOnce(
+			() => new Promise<ResourceBriefGeneration>((resolve) => (finish = resolve)),
+		);
+		render(<SkillsView />);
+		expect(await screen.findByText("正在生成中文简介 0/3")).toBeTruthy();
+		const [batch] = pi.generateResourceBriefs.mock.calls[0] ?? [[]];
+		expect(batch.map((item) => `${item.kind}:${item.id}`)).toEqual([
+			"skill:alpha",
+			"skill:beta",
+			"mcp:pubmed",
+		]);
+		finish({
+			status: "ok",
+			results: [
+				{ key: "skill:alpha", brief: view("做单细胞聚类") },
+				{ key: "skill:beta", error: "brief-rejected" },
+				{ key: "mcp:pubmed", brief: view("检索 PubMed 文献") },
+			],
+		});
+		expect(await (await rowOf("mcp:pubmed")).findByText("检索 PubMed 文献")).toBeTruthy();
+		await waitFor(() => expect(screen.queryByText(/正在生成中文简介/)).toBeNull());
+		expect((await rowOf("skill:beta")).getByText("beta 的说明")).toBeTruthy();
+		expect(pi.generateResourceBriefs).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("V2 skills and connections — Chinese briefs: unavailable, edits and installs", () => {
+	it("does nothing more when no light summary model is configured", async () => {
+		const pi = setup();
+		render(<SkillsView />);
+		await waitFor(() => expect(pi.generateResourceBriefs).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect(screen.queryByText(/正在生成中文简介/)).toBeNull());
+		expect((await rowOf("skill:alpha")).getByText("alpha 的说明")).toBeTruthy();
+		expect(pi.generateResourceBriefs).toHaveBeenCalledTimes(1);
+	});
+
+	it("lets the user rewrite a brief in the manage drawer", async () => {
+		const pi = setup();
+		pi.getResourceBriefs.mockResolvedValue({ "skill:alpha": view("做单细胞聚类") });
+		render(<SkillsView />);
+		const row = await rowOf("skill:alpha");
+		await row.findByText("做单细胞聚类");
+		fireEvent.click(row.getByRole("button", { name: "管理" }));
+		const drawer = within(await row.findByTestId("v2-cap-brief"));
+		expect(drawer.getByText("alpha 的说明")).toBeTruthy();
+		fireEvent.change(drawer.getByLabelText("中文简介"), { target: { value: "我自己的说法" } });
+		fireEvent.click(drawer.getByRole("button", { name: "保存简介" }));
+		await waitFor(() => expect(pi.setResourceBrief).toHaveBeenCalledWith("skill:alpha", "我自己的说法"));
+		expect(await row.findByText("我自己的说法", { selector: ".v2-cap-desc" })).toBeTruthy();
+	});
+
+	it("asks for a brief for a SKILL.md as soon as it is added", async () => {
+		const pi = setup();
+		render(<SkillsView />);
+		await waitFor(() => expect(pi.generateResourceBriefs).toHaveBeenCalledTimes(1));
+		fireEvent.click(screen.getByRole("button", { name: "从 URL 添加" }));
+		const modal = within(await screen.findByTestId("v2-url-modal"));
+		fireEvent.change(modal.getByLabelText("链接"), { target: { value: "https://x.org/SKILL.md" } });
+		fireEvent.change(modal.getByLabelText("许可协议"), { target: { value: "MIT" } });
+		fireEvent.click(modal.getByRole("button", { name: "读取并核对" }));
+		await modal.findByText(SHA);
+		fireEvent.click(modal.getByRole("button", { name: "添加至宿主库" }));
+		await waitFor(() => expect(pi.generateResourceBriefs).toHaveBeenCalledTimes(2));
+		expect(pi.generateResourceBriefs.mock.calls[1]?.[0][0]).toEqual({
+			kind: "skill",
+			id: "cellchat",
+			name: "cellchat",
+			description: "配体受体分析",
+		});
 	});
 });

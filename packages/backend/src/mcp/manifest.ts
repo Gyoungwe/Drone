@@ -137,7 +137,7 @@ export async function previewMcpManifest(
 function userConfigStore(path: string): JsonStore<ManifestRecord> {
 	return new JsonStore<ManifestRecord>({
 		path,
-		storageId: "pi-user-mcp-config",
+		storageId: "agent-mcp",
 		defaultValue: () => ({}),
 		mode: 0o600,
 		parse: (raw) => objectOf(JSON.parse(raw.replace(/^\uFEFF/u, "")), "mcp.json"),

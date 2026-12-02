@@ -117,6 +117,7 @@ function entryFromFile(file: DefinitionFile, source: BotSource, context: EntryCo
 		memoryAccess,
 		permission,
 		skills,
+		extensions,
 		...definition
 	} = parsed.fields ?? {
 		name: "",
@@ -147,6 +148,7 @@ function entryFromFile(file: DefinitionFile, source: BotSource, context: EntryCo
 			...(memoryAccess ? { memoryAccess } : {}),
 			...(permission ? { permission } : {}),
 			...(skills ? { skills } : {}),
+			...(extensions ? { extensions } : {}),
 			state,
 			issues,
 			approval,

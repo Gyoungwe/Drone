@@ -151,7 +151,11 @@ export class SessionService extends SessionServiceApi {
 			nativeChildren: () => {
 				const integration = this.options.desktopIntegration?.nativeRuntime;
 				return integration
-					? { integration, register: (entry) => this.registerChildSession(entry) }
+					? {
+							integration,
+							register: (entry) => this.registerChildSession(entry),
+							pluginRuntimeDirectory: this.options.desktopIntegration?.pluginRuntimeDirectory,
+						}
 					: undefined;
 			},
 			getModelRuntime: () => this.getModelRuntime(),

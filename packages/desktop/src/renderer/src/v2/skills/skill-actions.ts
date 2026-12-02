@@ -9,6 +9,7 @@ import { useUiStore } from "../../stores/ui";
 import { saveBotPatch } from "../bots/bot-actions";
 import { askConfirm } from "../confirm-store";
 import { type AssignContext, type Assignment, assignmentPatch, bulkTargets } from "./assignment";
+import { enqueueInstalledPlugin } from "./brief-store";
 import type { CapItem, RemoveAction } from "./capability-items";
 import type { RecItem } from "./recommended";
 
@@ -119,6 +120,7 @@ export async function installRecommended(item: RecItem): Promise<void> {
 		await useCatalogStore.getState().installCatalogPackage(name);
 		const error = useCatalogStore.getState().installErrors[name];
 		if (error) throw new Error(error);
+		void enqueueInstalledPlugin(name).catch(reportFailure);
 	}
 	pushToast("info", "skillsConnections.v2.addedToast", item.name);
 }

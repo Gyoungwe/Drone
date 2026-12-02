@@ -5,15 +5,24 @@ import type {
 	McpConfigSnapshot,
 	McpStatus,
 	PackageSourceRecord,
+	ResourceBriefInput,
 	SkillRepositoryRecord,
 	ZoteroStatus,
 } from "@drone/shared";
-import { npmPackageName } from "@drone/shared";
+import { DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES } from "@drone/shared";
 import { BOT_CONNECTOR_SPECS, type BotConnectorSpec } from "../../components/bots/BotConnectorPicker";
 import { botToolOptions } from "../../components/bots/bot-tools";
 import type { Language, MessageKey, useT } from "../../i18n";
 import type { BotRow } from "../../stores/bots";
 import { type AssignContext, type Assignment, isLit } from "./assignment";
+import {
+	mcpBriefInput,
+	pluginBriefInput,
+	pluginName,
+	pluginOrigin,
+	repoBriefInput,
+	skillBriefInput,
+} from "./brief-inputs";
 
 type T = ReturnType<typeof useT>;
 
@@ -21,7 +30,7 @@ export const CATEGORIES = ["skill", "connector", "mcp", "plugin", "other"] as co
 export type Category = (typeof CATEGORIES)[number];
 
 /** 没有逐 bot 点亮条的原因（行右侧显示一句说明）。 */
-export type NoStripReason = "plugin" | "webdav" | "repo";
+export type NoStripReason = "builtin" | "webdav" | "repo";
 /** 「配置」打开的现有配置入口。 */
 export type ConfigTarget = "zotero" | "institutional" | "knowledge";
 export type RemoveAction =
@@ -44,6 +53,10 @@ export interface CapItem {
 	address?: string;
 	config?: ConfigTarget;
 	remove?: RemoveAction;
+	/** 资源简介薄层的输入（连接器与宿主工具本来就是中文说明，没有）。 */
+	briefInput?: ResourceBriefInput;
+	/** 已生成且未过期的中文简介：有就作为行说明，原文放进悬停与管理抽屉。 */
+	brief?: string;
 }
 
 export interface CapSources {
@@ -72,6 +85,7 @@ function skillItems(src: CapSources, t: T): CapItem[] {
 			description: skill.description,
 			assign: { kind: "skill", name: skill.name },
 			address: skill.path,
+			briefInput: skillBriefInput(skill),
 		});
 	}
 	const repos = src.repositories.map<CapItem>((repo) => ({
@@ -84,6 +98,7 @@ function skillItems(src: CapSources, t: T): CapItem[] {
 		noStrip: "repo",
 		address: repo.source,
 		remove: { kind: "repo", id: repo.id },
+		briefInput: repoBriefInput(repo),
 	}));
 	return [...items, ...repos];
 }
@@ -135,26 +150,33 @@ function mcpItems(src: CapSources, t: T): CapItem[] {
 			warn: live?.status === "needs-auth" ? ("skillsConnections.v2.needsSetup" as const) : undefined,
 			address: server.command ?? server.url ?? server.sourcePath,
 			remove: { kind: "mcp" as const, name: server.name, disabled: server.disabled },
+			briefInput: mcpBriefInput(server),
 		};
 	});
 }
 
+/** 宿主内置 / 第一方插件（`@gyoungwe/*`、内置包）：不受 bot 的 `extensions` 名单管，所有助手都加载。 */
+export const isHostPlugin = (name: string) =>
+	name.startsWith("@gyoungwe/") || DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES.includes(name);
+
+/** 第三方插件按包名分配（与后端 `extensions:` 的认包方式一致）。 */
 function pluginItems(src: CapSources, t: T): CapItem[] {
 	return (src.configured ?? []).map((pkg) => {
 		const record = src.pluginSources.find((r) => r.installPath === pkg.source);
-		const origin = record
-			? `${record.kind} · ${record.source}${record.commit ? `@${record.commit.slice(0, 12)}` : ""}`
-			: pkg.source;
+		const origin = pluginOrigin(pkg, record);
+		const name = pluginName(pkg, record);
+		const host = isHostPlugin(name);
 		return {
 			id: `plugin:${pkg.scope}:${pkg.source}`,
 			category: "plugin" as const,
-			name: record ? record.packageName : (npmPackageName(pkg.source) ?? pkg.source),
+			name,
 			type: `${t("skillsConnections.v2.type.plugin")} · ${record?.kind ?? pkg.scope}${record?.version ? ` · ${record.version}` : ""}`,
-			description: t("skillsConnections.v2.pluginAllBots"),
-			assign: null,
-			noStrip: "plugin" as const,
+			description: origin,
+			assign: host ? null : { kind: "extension" as const, name },
+			...(host ? { noStrip: "builtin" as const } : {}),
 			address: origin,
 			remove: { kind: "package" as const, source: pkg.source, scope: pkg.scope },
+			briefInput: pluginBriefInput(pkg, record, origin),
 		};
 	});
 }
@@ -187,6 +209,18 @@ export function buildInstalled(src: CapSources, language: Language, t: T): CapIt
 export function assignContext(src: CapSources): AssignContext {
 	return {
 		skillNames: [...new Set((src.skills ?? []).map((s) => s.name))],
+		extensionNames: [
+			...new Set(
+				(src.configured ?? [])
+					.map((pkg) =>
+						pluginName(
+							pkg,
+							src.pluginSources.find((r) => r.installPath === pkg.source),
+						),
+					)
+					.filter((name) => !isHostPlugin(name)),
+			),
+		],
 		mcpNames: (src.mcpConfig?.servers ?? []).map((s) => s.name),
 	};
 }
@@ -203,6 +237,7 @@ interface Searchable {
 	name: string;
 	type: string;
 	description: string;
+	brief?: string;
 }
 
 /** 搜索 + 分类；按 bot 筛选时只留给这个 bot 点亮的（没有点亮条的对所有助手可用，保留）。 */
@@ -216,7 +251,8 @@ export function filterItems<I extends Searchable & { assign?: Assignment | null 
 	const bot = filter.botKey ? rows.find((row) => row.key === filter.botKey)?.bot : undefined;
 	return items.filter((item) => {
 		if (filter.category !== "all" && item.category !== filter.category) return false;
-		if (q && !`${item.name} ${item.type} ${item.description}`.toLowerCase().includes(q)) return false;
+		if (q && !`${item.name} ${item.type} ${item.description} ${item.brief ?? ""}`.toLowerCase().includes(q))
+			return false;
 		return !bot || !item.assign || isLit(item.assign, bot, ctx);
 	});
 }

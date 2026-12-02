@@ -123,7 +123,11 @@ export function startHostDispatch(
 			nativeChildren: () => {
 				const integration = sessions.options.desktopIntegration?.nativeRuntime;
 				return integration
-					? { integration, register: (entry) => sessions.registerChildSession(entry) }
+					? {
+							integration,
+							register: (entry) => sessions.registerChildSession(entry),
+							pluginRuntimeDirectory: sessions.options.desktopIntegration?.pluginRuntimeDirectory,
+						}
 					: undefined;
 			},
 			getModelRuntime: () => sessions.getModelRuntime(),
