@@ -42,10 +42,12 @@ function SidebarSessionItem({
 	session,
 	active,
 	live,
+	counts,
 }: {
 	session: SessionMeta;
 	active: boolean;
 	live?: "running" | "awaiting";
+	counts: boolean;
 }) {
 	const t = useT();
 	const language = useI18nStore((s) => s.language);
@@ -69,9 +71,11 @@ function SidebarSessionItem({
 				{live === "running" && <span className="session-live-spin shrink-0" aria-hidden="true" />}
 				{live === "awaiting" && <span className="session-live-dot shrink-0" aria-hidden="true" />}
 				<span className="min-w-0 flex-1 truncate">{session.name ?? t("projects.untitled")}</span>
-				<span className="shrink-0 text-[11px] tabular-nums text-ink-faint">
-					{relativeTime(session.modifiedAt ?? session.createdAt, language)}
-				</span>
+				{counts && (
+					<span className="shrink-0 text-[11px] tabular-nums text-ink-faint">
+						{relativeTime(session.modifiedAt ?? session.createdAt, language)}
+					</span>
+				)}
 			</button>
 		</li>
 	);
@@ -93,6 +97,7 @@ function SidebarProjectGroup({
 	liveOf,
 	onToggle,
 	onOpenProject,
+	counts,
 }: {
 	group: SidebarProjectGroupData;
 	open: boolean;
@@ -101,6 +106,7 @@ function SidebarProjectGroup({
 	liveOf: (sessionId: string) => "running" | "awaiting" | undefined;
 	onToggle: () => void;
 	onOpenProject: () => void;
+	counts: boolean;
 }) {
 	const t = useT();
 	const shown = group.sessions.slice(0, SESSIONS_PER_PROJECT);
@@ -129,14 +135,16 @@ function SidebarProjectGroup({
 					)}
 					<span className="min-w-0 flex-1 truncate">{group.label}</span>
 				</button>
-				<button
-					type="button"
-					className="shrink-0 rounded px-2 py-0.5 text-[11px] tabular-nums text-ink-faint transition-colors hover:bg-hover hover:text-ink"
-					title={t("workbench.nav.projectsAll")}
-					onClick={onOpenProject}
-				>
-					{group.count}
-				</button>
+				{counts && (
+					<button
+						type="button"
+						className="shrink-0 rounded px-2 py-0.5 text-[11px] tabular-nums text-ink-faint transition-colors hover:bg-hover hover:text-ink"
+						title={t("workbench.nav.projectsAll")}
+						onClick={onOpenProject}
+					>
+						{group.count}
+					</button>
+				)}
 			</div>
 			{open && shown.length > 0 && (
 				<ul className="mt-0.5 ml-3 space-y-0.5 border-l border-border pl-2">
@@ -146,9 +154,10 @@ function SidebarProjectGroup({
 							session={s}
 							active={s.sessionId === activeSessionId}
 							live={liveOf(s.sessionId)}
+							counts={counts}
 						/>
 					))}
-					{hasMore && (
+					{counts && hasMore && (
 						<li>
 							<button
 								type="button"
@@ -255,8 +264,11 @@ function useSidebarSessionsData() {
 	return { running, groups, liveOf };
 }
 
-/** 侧栏「项目与会话」：按项目树分层折叠，字体与上方主导航完全一致（13px sans），运行中会话置顶。 */
-export function SidebarSessions() {
+/**
+ * 侧栏「项目与会话」：按项目树分层折叠，字体与上方主导航完全一致（13px sans），运行中会话置顶。
+ * counts=false（V2）：不显示项目会话数、会话相对时间和项目底部重复的「全部 (n)」。
+ */
+export function SidebarSessions({ counts = true }: { counts?: boolean }) {
 	const t = useT();
 	const selectProject = useProjectsStore((s) => s.select);
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
@@ -280,6 +292,7 @@ export function SidebarSessions() {
 								session={s}
 								active={s.sessionId === activeSessionId}
 								live={liveOf(s.sessionId)}
+								counts={counts}
 							/>
 						))}
 					</ul>
@@ -314,6 +327,7 @@ export function SidebarSessions() {
 							activeGroup={group.cwd === activeCwd && !isDailyCwd(group.cwd)}
 							activeSessionId={activeSessionId}
 							liveOf={liveOf}
+							counts={counts}
 							onToggle={() =>
 								setExpanded((prev) => ({ ...prev, [group.cwd]: !isGroupOpen(group.cwd, index) }))
 							}

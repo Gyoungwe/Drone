@@ -45,7 +45,7 @@ export function AppV2() {
 		<div className="v2-canvas" data-testid="app-v2">
 			<div className="v2-drag-bar" />
 			<div className="v2-frame">
-				<WorkbenchNav />
+				<WorkbenchNav counts={false} />
 				<main className="v2-stage">
 					<V2Main activeSessionId={activeSessionId} />
 					<ConfirmLayer sessionId={activeSessionId} />

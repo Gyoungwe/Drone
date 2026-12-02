@@ -49,7 +49,9 @@ vi.mock("../components/knowledge/KnowledgeUiRoot", () => ({ KnowledgeUiRoot: () 
 vi.mock("../components/ui/ContextMenu", () => ({ ContextMenuHost: () => null }));
 vi.mock("../components/Toaster", () => ({ Toaster: () => null }));
 vi.mock("../components/workbench/WorkbenchNav", () => ({
-	WorkbenchNav: () => <aside data-testid="workbench-nav" />,
+	WorkbenchNav: (props: { counts?: boolean }) => (
+		<aside data-testid="workbench-nav" data-counts={String(props.counts)} />
+	),
 }));
 
 import { AppV2 } from "./AppV2";
@@ -88,7 +90,7 @@ describe("AppV2 sidebar", () => {
 		useSessionsStore.setState({ activeSessionId: "s-3" });
 		render(<AppV2 />);
 
-		expect(screen.getByTestId("workbench-nav")).toBeTruthy();
+		expect(screen.getByTestId("workbench-nav").dataset.counts).toBe("false");
 		expect(screen.getByTestId("v2-home")).toBeTruthy();
 	});
 

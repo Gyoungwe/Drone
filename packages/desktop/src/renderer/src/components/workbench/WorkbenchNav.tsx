@@ -60,13 +60,14 @@ export const WORKBENCH_NAV_ORDER: readonly PrimaryNavKey[] = Object.freeze(
 	PRIMARY_ITEMS.map(({ key }) => key),
 );
 
+const COLLAPSE_KEY = "drone.sidebar.collapsed";
+
 /**
  * 左侧研究工作台导航：一级入口保持稳定，项目和最近会话沿用真实会话数据。
  * 旧的设置和帮助入口收进头像菜单，但仍使用现有 SettingsStore 兼容跳转。
+ * counts=false（V2）：不显示任何数字（入口角标、主机数、项目会话数、相对时间）。
  */
-const COLLAPSE_KEY = "drone.sidebar.collapsed";
-
-export function WorkbenchNav() {
+export function WorkbenchNav({ counts = true }: { counts?: boolean }) {
 	const t = useT();
 	const [accountOpen, setAccountOpen] = useState(false);
 	const accountRef = useRef<HTMLDivElement>(null);
@@ -98,13 +99,15 @@ export function WorkbenchNav() {
 	const hostCount = useComputeStore(selectHosts).length;
 	const skillAttentionCount = useSettingsStore((s) => s.skillDiagnostics.length);
 	const botCount = useBotAttentionCount();
-	const badges = { newTask: 0, bots: botCount, knowledge: 0, skills: skillAttentionCount, hosts: 0 };
+	const badges = counts
+		? { newTask: 0, bots: botCount, knowledge: 0, skills: skillAttentionCount, hosts: 0 }
+		: { newTask: 0, bots: 0, knowledge: 0, skills: 0, hosts: 0 };
 	// 插件贡献的全屏视图（rail.view 区域，挂钩 4）
 	const pluginViews = usePluginEntries(UI_REGIONS.RailView);
 
 	// 角标数字进可读名：「Bot，有 2 件事等你定」
 	const navName = (label: PrimaryNavKey) =>
-		label === "bots" && botCount > 0
+		counts && label === "bots" && botCount > 0
 			? t("bots.nav.labelWithCount", { count: botCount })
 			: t(`workbench.nav.${label}`);
 	const selectPrimary = (key: PrimaryNavKey) => {
@@ -180,7 +183,7 @@ export function WorkbenchNav() {
 									{badges[key]}
 								</span>
 							)}
-							{key === "hosts" && hostCount > 0 && (
+							{counts && key === "hosts" && hostCount > 0 && (
 								<span className="workbench-nav-count" aria-hidden="true">
 									{hostCount}
 								</span>
@@ -207,7 +210,7 @@ export function WorkbenchNav() {
 					</button>
 				))}
 			</nav>
-			{!collapsed && <SidebarSessions />}
+			{!collapsed && <SidebarSessions counts={counts} />}
 			<div className="workbench-nav-account" ref={accountRef}>
 				<button
 					type="button"
