@@ -202,5 +202,8 @@
 - 挂载：`resolveV2Route("knowledge") → { kind: "knowledge", layer: "knowledge" }`；旧入口 `"memory"` → 同一页的记忆层。`<KnowledgeMemoryView initialLayer?: "knowledge" | "wiki" | "memory" />`。
 - 负责人原型 KnowledgeWikiMemoryView：三层切换（知识库原料仓 + 阅读器 PDF / H5AD / CSV / MD，`[[词条]]` 高亮 ↔ Wiki 弹簧图谱 / 词条索引 ↔ 记忆），右侧检视栏（定义、双向链接、出处、关联记忆、固化）。
 - 状态：`useKnView` → `{ data, nav, patch, derived, physics, cam, panning, actions }`；数据变更是 `kn-mutations.ts` 纯函数；图谱物理在 ref 里（`use-graph-physics`），逐帧循环只在图谱挂载时跑（`use-spring-loop`），`prefers-reduced-motion` 时停漂移与脉冲。
-- 现在只有示例数据（`sample-docs.ts` / `sample-graph.ts`），不接后端。接线时：知识库与 Wiki 归 pi-knowledge 插件（宿主不镜像其 schema），记忆层走宿主 `host-api/memory.ts`。
+- 记忆层已接真实数据：`useMemoryLayer()`（`KnView.memory`）= 当前会话 `cwd` 下 `useMemoryPage`（与旧记忆页同一个钩子：`memoryEntries / memoryRevisions / listBots`，`create / edit / remove / undo / clear`）。
+  本项目与全局两节，按页内搜索过滤；行 `MemoryRow`（标题 + 两行内容 + 类型 / 作者 / 时间 / 已改过 / 已沉淀 / 外部改动）；`MemoryEditor`（弹窗卡片模板：层、事实 / 判断、标题、内容）；
+  改动后页内一行提示带「撤销」；清空本项目自动记录走 `askConfirm`（危险、不可撤销）。标签页计数 = 两层条目合计。
+- 知识库与 Wiki 仍是示例数据（`sample-docs.ts` / `sample-graph.ts`），右栏「关联记忆」与「摘录 / 固化为记忆」也只改示例数据、不写真实记忆。接线时归 pi-knowledge 插件（宿主不镜像其 schema）。
 - 用到的模板：提示条 `pushToast`、流光细线 `StreamBar`、按钮 `v2-cap-btn`。文案：`memoryPage.v2.*`（`i18n/sections/knowledge-v2.*.ts`）。

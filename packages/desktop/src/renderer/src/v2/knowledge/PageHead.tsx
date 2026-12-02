@@ -35,7 +35,7 @@ function LayerTabs({ view }: { view: KnView }) {
 	const counts: Record<CognitiveLayer, number> = {
 		knowledge: view.data.docs.length,
 		wiki: view.data.nodes.length,
-		memory: view.data.memories.length,
+		memory: view.memory.total,
 	};
 	return (
 		<div className="v2-kn-pills" role="tablist" aria-label={t("memoryPage.v2.layersLabel")}>
@@ -82,23 +82,27 @@ export function LayerToolbar({ view }: { view: KnView }) {
 		<div className="v2-kn-toolbar">
 			<div className="v2-kn-row">
 				<LayerTabs view={view} />
-				<select
-					aria-label={t("memoryPage.v2.projectLabel")}
-					className="v2-kn-select"
-					value={view.nav.project}
-					onChange={(e) => view.patch({ project: e.target.value })}
-				>
-					{SAMPLE_PROJECTS.map((p) => (
-						<option key={p} value={p}>
-							{t("memoryPage.v2.projectOption", { name: p })}
-						</option>
-					))}
-				</select>
+				{/* 示例项目只属于示例的知识库 / Wiki；记忆层用当前会话的真实项目（写在各节标题里） */}
+				{view.nav.layer !== "memory" && (
+					<select
+						aria-label={t("memoryPage.v2.projectLabel")}
+						className="v2-kn-select"
+						value={view.nav.project}
+						onChange={(e) => view.patch({ project: e.target.value })}
+					>
+						{SAMPLE_PROJECTS.map((p) => (
+							<option key={p} value={p}>
+								{t("memoryPage.v2.projectOption", { name: p })}
+							</option>
+						))}
+					</select>
+				)}
 			</div>
 			<div className="v2-kn-search">
 				<SearchIcon />
 				<input
-					type="text"
+					type="search"
+					aria-label={t("memoryPage.v2.search")}
 					value={view.nav.query}
 					onChange={(e) => view.patch({ query: e.target.value })}
 					placeholder={t("memoryPage.v2.search")}

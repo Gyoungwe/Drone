@@ -1,16 +1,8 @@
 import { useCallback, useMemo, useState } from "react";
 import { neighborSet } from "./geometry";
-import { filterDocs, filterMemories, filterNodes, SAMPLE_DATA } from "./kn-mutations";
+import { filterDocs, filterNodes, SAMPLE_DATA } from "./kn-mutations";
 import { SAMPLE_PROJECTS } from "./sample-docs";
-import type {
-	CognitiveLayer,
-	KbCategory,
-	KbData,
-	KbDocument,
-	LinkedMemory,
-	WikiNode,
-	WikiSubView,
-} from "./types";
+import type { CognitiveLayer, KbCategory, KbData, KbDocument, WikiNode, WikiSubView } from "./types";
 
 /** 页面导航与选择状态（一个对象，`patch` 合并更新）。 */
 export interface NavState {
@@ -66,7 +58,6 @@ export interface KnDerived {
 	docs: KbDocument[];
 	nodes: WikiNode[];
 	visibleIds: Set<string>;
-	memories: LinkedMemory[];
 	focusId: string;
 	neighbors: Set<string>;
 	inspectedDoc: KbDocument | null;
@@ -82,14 +73,12 @@ export function useKnDerived(data: KbData, nav: NavState): KnDerived {
 	const docs = useMemo(() => filterDocs(data.docs, nav.kbCat, q), [data.docs, nav.kbCat, q]);
 	const nodes = useMemo(() => filterNodes(data.nodes, q), [data.nodes, q]);
 	const visibleIds = useMemo(() => new Set(nodes.map((n) => n.id)), [nodes]);
-	const memories = useMemo(() => filterMemories(data.memories, q), [data.memories, q]);
 	const focusId = nav.hoveredWikiId ?? nav.selectedWikiId;
 	const neighbors = useMemo(() => neighborSet(data.edges, focusId), [data.edges, focusId]);
 	return {
 		docs,
 		nodes,
 		visibleIds,
-		memories,
 		focusId,
 		neighbors,
 		inspectedDoc: byId(data.docs, nav.selectedDocId),

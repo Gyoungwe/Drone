@@ -1,5 +1,6 @@
 import type {
 	BotSummary,
+	MemoryCreateInput,
 	MemoryEditPatch,
 	MemoryEntries,
 	MemoryEntryView,
@@ -70,7 +71,7 @@ function useMemoryData(cwd: string | null) {
 	return { entries, revisions, bots, loadError, reload, loadMore };
 }
 
-/** 记忆页的数据与操作：改 / 删 / 撤销 / 清空；每次改动后给出可点的撤销。 */
+/** 记忆页的数据与操作：记 / 改 / 删 / 撤销 / 清空；每次改动后给出可点的撤销。 */
 export function useMemoryPage(cwd: string | null) {
 	const t = useT();
 	const data = useMemoryData(cwd);
@@ -108,6 +109,12 @@ export function useMemoryPage(cwd: string | null) {
 		busy,
 		dismiss: () => setNotice(null),
 		loadMore: () => data.loadMore().catch((error) => setActionError(memoryErrorText(t, error))),
+		create: (input: MemoryCreateInput) =>
+			run(async () => {
+				const { revisionId } = await getPi().memoryCreate(cwd, input);
+				await reload();
+				return changed(t("memoryPage.toast.created", { title: cleanBotText(input.title, true) }), revisionId);
+			}),
 		edit: (entry: MemoryEntryView, patch: MemoryEditPatch) =>
 			run(async () => {
 				const { revisionId } = await getPi().memoryEdit(cwd, entry.ref, patch);

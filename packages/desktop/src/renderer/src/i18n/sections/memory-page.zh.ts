@@ -50,6 +50,7 @@ export const zhMemoryPage = {
 	cancel: "取消",
 	editNote: "这次修改会留下记录，通常可以撤销。",
 	toast: {
+		created: "已记下「{title}」。",
 		edited: "已改「{title}」。",
 		deleted: "已删除「{title}」。",
 		undone: "已撤销。",

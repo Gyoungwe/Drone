@@ -60,10 +60,6 @@ export function filterNodes(nodes: readonly WikiNode[], q: string): WikiNode[] {
 	return nodes.filter((w) => !q || has(w.slug, q) || has(w.summary, q) || has(w.kind, q));
 }
 
-export function filterMemories(memories: readonly LinkedMemory[], q: string): LinkedMemory[] {
-	return memories.filter((m) => !q || has(m.content, q) || has(m.category, q));
-}
-
 /** `[[词条]]` 标记换回纯文本（摘录为记忆时用）。 */
 export function stripWikiMarks(text: string): string {
 	return text.replace(/\[\[([^\]]+)\]\]/g, "$1");

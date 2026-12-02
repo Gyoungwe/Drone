@@ -52,6 +52,7 @@ export const enMemoryPage: typeof zhMemoryPage = {
 	cancel: "Cancel",
 	editNote: "This change is recorded and can usually be undone.",
 	toast: {
+		created: "Saved “{title}”.",
 		edited: "Changed “{title}”.",
 		deleted: "Deleted “{title}”.",
 		undone: "Undone.",

@@ -13,6 +13,7 @@ import { addNode, createLink, radialFocus, toggleLinkMode, togglePhysics, zoomBy
 import type { CognitiveLayer, GraphCamera, KbData, KbDocument, WikiNode } from "./types";
 import { type GraphPhysics, useGraphPhysics } from "./use-graph-physics";
 import { type KnDerived, type NavPatch, type NavState, useKnDerived, useKnState } from "./use-kn-state";
+import { type MemoryLayerData, useMemoryLayer } from "./use-memory-layer";
 
 /** 页面组合根：数据 + 导航 + 推导 + 图谱物理 + 动作，整体交给各层组件。 */
 
@@ -41,6 +42,8 @@ export interface KnView {
 	cam: GraphCamera;
 	panning: boolean;
 	actions: KnActions;
+	/** 记忆层的真实数据（宿主记忆接口）；知识库与 Wiki 仍是示例数据 */
+	memory: MemoryLayerData;
 }
 
 function bindActions(ctx: KnCtx): KnActions {
@@ -73,5 +76,6 @@ export function useKnView(initialLayer: CognitiveLayer): KnView {
 		onNodeTap: (id) => patch({ selectedDocId: null, selectedWikiId: id }),
 	});
 	const actions = bindActions({ data, setData, nav, patch, physics, t });
-	return { data, nav, patch, derived, physics, cam, panning, actions };
+	const memory = useMemoryLayer();
+	return { data, nav, patch, derived, physics, cam, panning, actions, memory };
 }

@@ -84,6 +84,122 @@
 	font-weight: 500;
 }
 
+/* 真实记忆：标题行右侧淡字「改 / 删」，内容两行截断，类型用细线小标签（事实 = ok，判断 = accent，没标类型 = 虚线） */
+.v2-kn-memory-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--space-3);
+}
+
+.v2-kn-memory-actions {
+	display: inline-flex;
+	gap: var(--space-3);
+	flex-shrink: 0;
+}
+
+.v2-kn-memory-body {
+	margin: var(--space-1) 0 0;
+	font-size: 12.5px;
+	line-height: 19px;
+	color: var(--color-ink-2);
+	white-space: pre-wrap;
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+.v2-kn-memory-author {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+}
+
+.v2-kn-memory-author .bot-av {
+	transform: scale(0.75);
+	margin: -3px;
+}
+
+.v2-kn-claim {
+	padding: 0 6px;
+	border: 1px solid currentColor;
+	border-radius: 999px;
+	line-height: 16px;
+}
+
+.v2-kn-claim.is-fact {
+	color: var(--color-ok);
+}
+
+.v2-kn-claim.is-judgment {
+	color: var(--color-accent);
+}
+
+.v2-kn-claim.is-unset {
+	border-style: dashed;
+	color: var(--color-ink-dim);
+}
+
+.v2-kn-memory-warn {
+	color: var(--color-warn);
+}
+
+.v2-kn-memory-bar {
+	display: flex;
+	align-items: center;
+	gap: var(--space-3);
+}
+
+.v2-kn-memory-bar > :first-child {
+	flex: 1;
+	min-width: 0;
+}
+
+.v2-kn-memory-bar .v2-kn-mono,
+.v2-kn-memory-bar .v2-cap-btn {
+	white-space: nowrap;
+	flex-shrink: 0;
+}
+
+.v2-kn-memory-section {
+	margin-top: var(--space-5);
+}
+
+.v2-kn-memory-section-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding-bottom: var(--space-2);
+	border-bottom: 1px solid var(--color-border);
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	color: var(--color-ink-dim);
+}
+
+.v2-kn-memory-notice,
+.v2-kn-memory-error {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-3);
+	margin: var(--space-2) 0 0;
+	font-size: 12px;
+	color: var(--color-ink-2);
+}
+
+.v2-kn-memory-error {
+	color: var(--color-err);
+}
+
+.v2-kn-memory-area {
+	height: auto;
+	padding: var(--space-2) var(--space-3);
+	line-height: 1.6;
+	resize: vertical;
+}
+
 .v2-kn-memory-meta {
 	display: flex;
 	flex-wrap: wrap;
