@@ -77,6 +77,7 @@ export const enMessage: typeof zhMessage = {
 	v2: {
 		withheld: {
 			title: "This reply was withheld",
+			trustAction: "Trust this project",
 			delivery:
 				"The host could not verify this reply, so the text was held back (tool steps are still recorded). Common causes: the project is not trusted yet (plugins do not run in untrusted projects), or the same plugin is installed twice. Trust the project, or check plugin installs in Skills & connections, then ask again.",
 			knowledge:

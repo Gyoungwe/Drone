@@ -1,0 +1,231 @@
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PermissionsContract, type TrustRequest } from "@drone/shared";
+import { describe, expect, it, vi } from "vitest";
+import { probePermission } from "../src/permissions";
+import { readProjectTrust, resolveProjectTrust } from "../src/project/trust";
+import { addAllowedPattern } from "../src/project/workspace-store";
+import { ProjectTrustService } from "../src/services/project-trust";
+import {
+	listProjectAllowed,
+	readProjectTrustState,
+	reviewProjectTrustState,
+	revokeProjectAllowed,
+} from "../src/services/project-trust-remedy";
+
+/** 临时 agentDir + 项目目录（不碰真实 ~/.pi） */
+function sandbox(protectedResources: boolean) {
+	const root = mkdtempSync(join(tmpdir(), "drone-trust-remedy-"));
+	const cwd = join(root, "project");
+	mkdirSync(cwd, { recursive: true });
+	if (protectedResources) {
+		mkdirSync(join(cwd, ".pi"), { recursive: true });
+		writeFileSync(join(cwd, ".pi", "settings.json"), "{}");
+	}
+	const agentDir = join(root, "agent");
+	mkdirSync(agentDir, { recursive: true });
+	return { cwd, agentDir };
+}
+
+interface FakeSession {
+	sessionId: string;
+	trusted: boolean;
+	isStreaming: boolean;
+	isCompacting: boolean;
+	settingsManager: { isProjectTrusted: () => boolean };
+}
+
+function fakeSession(sessionId: string, trusted: boolean, busy = false): FakeSession {
+	const session: FakeSession = {
+		sessionId,
+		trusted,
+		isStreaming: busy,
+		isCompacting: false,
+		settingsManager: { isProjectTrusted: () => session.trusted },
+	};
+	return session;
+}
+
+function trustHost(agentDir: string, entries: { cwd: string; session: FakeSession }[] = []) {
+	const requests: TrustRequest[] = [];
+	const projectTrust = new ProjectTrustService({ agentDir, onRequest: (r) => requests.push(r) });
+	const reloadWithTrust = vi.fn(async (session: FakeSession, trusted: boolean) => {
+		session.trusted = trusted;
+	});
+	const reapplyCapabilities = vi.fn();
+	const host = {
+		options: {},
+		projectTrust,
+		trustHandlers: new Set([vi.fn()]),
+		registry: { list: () => entries },
+		sessionEngine: { reloadWithTrust },
+		reapplyCapabilities,
+	} as unknown as Parameters<typeof reviewProjectTrustState>[0];
+	return { host, requests, projectTrust, reloadWithTrust, reapplyCapabilities };
+}
+
+/** 等到信任窗请求发出（review 是异步的） */
+async function nextRequest(requests: TrustRequest[]): Promise<TrustRequest> {
+	await vi.waitFor(() => expect(requests.length).toBeGreaterThan(0));
+	const request = requests.at(-1);
+	if (!request) throw new Error("no trust request");
+	return request;
+}
+
+const optionIndex = (request: TrustRequest, key: "trust" | "deny") =>
+	request.options.findIndex((option) => option.key === key);
+
+describe("信任判定对齐 Pi 1.6+：保存过的决定优先", () => {
+	it("没有受保护资源、但保存过「不信任」→ 判定为不信任，且不问用户", async () => {
+		const { cwd, agentDir } = sandbox(false);
+		const { projectTrust } = trustHost(agentDir);
+		projectTrust.store.set(cwd, false);
+		const askUser = vi.fn(async () => 0);
+		const trusted = await resolveProjectTrust({
+			cwd,
+			trustStore: projectTrust.store,
+			defaultProjectTrust: "ask",
+			askUser,
+		});
+		expect(trusted).toBe(false);
+		expect(askUser).not.toHaveBeenCalled();
+		expect(readProjectTrust({ cwd, trustStore: projectTrust.store, defaultProjectTrust: "ask" })).toEqual({
+			trusted: false,
+			decision: false,
+			protectedResources: false,
+		});
+	});
+
+	it("没有受保护资源、也没做过决定 → 仍默认信任", () => {
+		const { cwd, agentDir } = sandbox(false);
+		const { host } = trustHost(agentDir);
+		expect(readProjectTrustState(host, cwd)).toEqual({
+			trusted: true,
+			decision: null,
+			protectedResources: false,
+		});
+	});
+});
+
+describe("只读查询", () => {
+	it("不会弹信任窗，也不写 trust.json", () => {
+		const { cwd, agentDir } = sandbox(true);
+		const { host, requests } = trustHost(agentDir);
+		expect(readProjectTrustState(host, cwd).trusted).toBe(false);
+		expect(requests).toHaveLength(0);
+		expect(existsSync(join(agentDir, "trust.json"))).toBe(false);
+	});
+});
+
+describe("补救入口：改信任必须经用户在信任窗里确认", () => {
+	it("改回信任：先弹信任窗，用户作答之前 trust.json 不变；选「信任」后才落盘并重载空闲会话", async () => {
+		const { cwd, agentDir } = sandbox(true);
+		const idle = fakeSession("idle", false);
+		const busy = fakeSession("busy", false, true);
+		const { host, requests, projectTrust, reloadWithTrust, reapplyCapabilities } = trustHost(agentDir, [
+			{ cwd, session: idle },
+			{ cwd, session: busy },
+		]);
+		projectTrust.store.set(cwd, false);
+
+		const pending = reviewProjectTrustState(host, cwd);
+		const request = await nextRequest(requests);
+		expect(request.cwd).toBe(cwd);
+		// 反例守护：没有用户应答就不能变成信任
+		expect(projectTrust.store.get(cwd)).toBe(false);
+		expect(reloadWithTrust).not.toHaveBeenCalled();
+
+		projectTrust.respond(request.id, optionIndex(request, "trust"));
+		await expect(pending).resolves.toMatchObject({ trusted: true, decision: true });
+		expect(projectTrust.store.get(cwd)).toBe(true);
+		expect(reloadWithTrust).toHaveBeenCalledTimes(1);
+		expect(reloadWithTrust).toHaveBeenCalledWith(idle, true);
+		expect(reapplyCapabilities).toHaveBeenCalledWith("idle");
+	});
+
+	it("取消信任同样经确认；用户选「不信任」才落盘", async () => {
+		const { cwd, agentDir } = sandbox(true);
+		const { host, requests, projectTrust } = trustHost(agentDir);
+		projectTrust.store.set(cwd, true);
+		const pending = reviewProjectTrustState(host, cwd);
+		const request = await nextRequest(requests);
+		expect(projectTrust.store.get(cwd)).toBe(true);
+		projectTrust.respond(request.id, optionIndex(request, "deny"));
+		await expect(pending).resolves.toMatchObject({ trusted: false });
+		expect(projectTrust.store.get(cwd)).toBe(false);
+	});
+
+	it("关闭信任窗（无效应答）不改信任", async () => {
+		const { cwd, agentDir } = sandbox(true);
+		const { host, requests, projectTrust } = trustHost(agentDir);
+		projectTrust.store.set(cwd, false);
+		const pending = reviewProjectTrustState(host, cwd);
+		const request = await nextRequest(requests);
+		projectTrust.respond(request.id, 99);
+		await expect(pending).resolves.toMatchObject({ trusted: false });
+		expect(projectTrust.store.get(cwd)).toBe(false);
+	});
+
+	it("没有能弹信任窗的界面时直接报错，不改信任", async () => {
+		const { cwd, agentDir } = sandbox(true);
+		const { host, projectTrust } = trustHost(agentDir);
+		(host.trustHandlers as Set<unknown>).clear();
+		await expect(reviewProjectTrustState(host, cwd)).rejects.toThrow();
+		expect(projectTrust.store.get(cwd)).toBeNull();
+	});
+});
+
+describe("模型和插件调不到改信任的接口", () => {
+	it("宿主接口里没有直接设信任的方法：唯一会改信任的 trustReview 只收 cwd，结果由信任窗决定", () => {
+		const methods = Object.keys(PermissionsContract.methods).filter((name) => /trust/i.test(name));
+		expect(methods.sort()).toEqual(["respondTrust", "trustGet", "trustReview"]);
+		const reviewArgs = PermissionsContract.methods.trustReview.args as { items?: unknown[] };
+		expect(reviewArgs.items).toHaveLength(1);
+	});
+
+	it("模型改 trust.json 命中自保护规则（必须确认）", () => {
+		const agentDir = mkdtempSync(join(tmpdir(), "drone-trust-selfprotect-"));
+		const target = join(agentDir, "trust.json");
+		const shellLine = ["printf", "'{}'", ">", target].join(" ");
+		expect(probePermission(agentDir, { tool: "bash", input: { command: shellLine } }).action).toBe("ask");
+		expect(probePermission(agentDir, { tool: "write", input: { path: target, content: "{}" } }).action).toBe(
+			"ask",
+		);
+	});
+
+	it("插件运行时代码里没有改信任的调用", () => {
+		const pluginsDir = join(__dirname, "../src/plugins");
+		const files = readdirSync(pluginsDir, { recursive: true })
+			.map(String)
+			.filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"))
+			.map((file) => join(pluginsDir, file))
+			.filter((file) => statSync(file).isFile());
+		expect(files.length).toBeGreaterThan(0);
+		const offenders = files.filter((file) =>
+			/reviewProjectTrust|projectTrust\.(review|store)|trustStore\.set|respondTrust/.test(
+				readFileSync(file, "utf8"),
+			),
+		);
+		expect(offenders).toEqual([]);
+	});
+});
+
+describe("「本项目总是允许」逐条撤销", () => {
+	it("只删指定的那一条", () => {
+		const { cwd, agentDir } = sandbox(false);
+		addAllowedPattern(agentDir, cwd, "bash: git push*");
+		addAllowedPattern(agentDir, cwd, "write: /out/*");
+		expect(listProjectAllowed(agentDir, cwd)).toEqual(["bash: git push*", "write: /out/*"]);
+		expect(revokeProjectAllowed(agentDir, cwd, "bash: git push*")).toEqual(["write: /out/*"]);
+		expect(listProjectAllowed(agentDir, cwd)).toEqual(["write: /out/*"]);
+	});
+});

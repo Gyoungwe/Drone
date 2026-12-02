@@ -1,15 +1,22 @@
 import { type MouseEvent, useEffect, useMemo } from "react";
+import { getPi } from "../../api";
 import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { ChevronDownIcon, CoffeeIcon, ProjectsIcon, ShieldIcon, WarningIcon } from "../../components/icons";
-import { useContextMenuStore } from "../../components/ui/ContextMenu";
+import { type ContextMenuGroups, useContextMenuStore } from "../../components/ui/ContextMenu";
 import { useT } from "../../i18n";
 import { getDailyDirCached, isDailyCwd } from "../../lib/daily";
 import { useBotsStore } from "../../stores/bots";
 import { deriveProjects, useProjectsStore } from "../../stores/projects";
 import { isDraftSessionId, useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
+import { pushToast } from "../../stores/toasts";
 import { useUiStore } from "../../stores/ui";
-import { buildPermissionMenu, buildProjectChoiceMenu, type ProjectChoice } from "../composer-menus";
+import {
+	buildAllowedMenu,
+	buildPermissionMenu,
+	buildProjectChoiceMenu,
+	type ProjectChoice,
+} from "../composer-menus";
 
 /** 菜单在芯片正下方展开（菜单模板只认左上角坐标） */
 const openBelow = (
@@ -82,9 +89,39 @@ function LeadBotChip() {
 	);
 }
 
+const failed = (error: unknown) => pushToast("error", "contextMenu.failed", String(error));
+
+/** 「本项目总是允许」：先只读取条目，菜单里显示条数；展开后逐条撤销（在同一位置打开第二层） */
+async function openPermissionMenu(
+	x: number,
+	y: number,
+	cwd: string | null,
+	build: (allowed?: { count: number; onOpen: () => void }) => ContextMenuGroups,
+	t: ReturnType<typeof useT>,
+) {
+	const menu = useContextMenuStore.getState();
+	const patterns = cwd
+		? await getPi()
+				.listProjectAllowed(cwd)
+				.catch(() => [])
+		: [];
+	const revoke = (pattern: string) => {
+		if (!cwd) return;
+		void getPi()
+			.revokeProjectAllowed(cwd, pattern)
+			.then(() => pushToast("info", "workbench.v2Composer.allowedRevoked", pattern))
+			.catch(failed);
+	};
+	const onOpen = () => menu.open(x, y, buildAllowedMenu(patterns, revoke, t));
+	menu.open(x, y, build({ count: patterns.length, onOpen }));
+}
+
 /** 权限芯片：默认（推荐）/ 完全放行（警示色），只作用于当前会话；内置检查关闭时禁用 */
 function PermissionChip() {
 	const t = useT();
+	const cwd = useSessionsStore(
+		(s) => s.sessions.find((x) => x.sessionId === s.activeSessionId)?.cwd ?? s.cwd,
+	);
 	const sessionId = useSessionsStore((s) => s.activeSessionId);
 	const mode = useSessionsStore((s) => s.permissionModes[s.activeSessionId ?? ""] ?? "default");
 	const gateOff = useSettingsStore((s) => s.permissionGateOff) === true;
@@ -98,7 +135,16 @@ function PermissionChip() {
 			className={`v2-chip-btn${full ? " is-warn" : ""}`}
 			disabled={gateOff}
 			title={gateOff ? t("composer.permissionGateOff") : t("composer.permissionMode")}
-			onClick={(e) => openBelow(e, buildPermissionMenu(mode, pick, t))}
+			onClick={(e) => {
+				const r = e.currentTarget.getBoundingClientRect();
+				void openPermissionMenu(
+					r.left,
+					r.bottom + 6,
+					cwd,
+					(allowed) => buildPermissionMenu(mode, pick, t, allowed),
+					t,
+				);
+			}}
 			data-testid="v2-composer-permission"
 		>
 			{full ? <WarningIcon size={12} /> : <ShieldIcon size={12} />}

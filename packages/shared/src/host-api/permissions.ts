@@ -51,6 +51,16 @@ const PermissionAnswerSchema = Type.Union([
 	Type.Literal("allowSession"),
 	Type.Literal("allowAlways"),
 ]);
+/** 项目信任现状（只读查询的结果；不弹窗、不写盘） */
+export interface ProjectTrustState {
+	trusted: boolean;
+	/** trust.json 里保存过的决定（含上层目录继承）；null = 没做过决定 */
+	decision: boolean | null;
+	/** 项目里有没有需要信任才加载的资源（.pi/ 扩展、设置、项目技能等） */
+	protectedResources: boolean;
+}
+const ProjectTrustStateSchema = Type.Unsafe<ProjectTrustState>({ type: "object" });
+const CwdSchema = Type.String({ minLength: 1 });
 const PermissionModeSchema = Type.Union([Type.Literal("default"), Type.Literal("fullAccess")]);
 /** 输入另收已删的 "strict"（旧调用方不报错；后端按 default + 关项目内编辑自动放行处理）。 */
 const PermissionModeInputSchema = Type.Unsafe<PermissionMode>(
@@ -109,6 +119,17 @@ export const PermissionsContract = defineDomain("permissions", {
 			result: Type.Void(),
 		},
 		openLocation: { args: Type.Tuple([]), result: Type.Void() },
+		/** 只读：项目信任现状，不弹窗 */
+		trustGet: { args: Type.Tuple([CwdSchema]), result: ProjectTrustStateSchema },
+		/** 重新弹信任确认（补救入口），按用户的选择落盘；没有直接设值的接口 */
+		trustReview: { args: Type.Tuple([CwdSchema]), result: ProjectTrustStateSchema },
+		/** 只读：「本项目总是允许」记下的条目 */
+		allowedList: { args: Type.Tuple([CwdSchema]), result: Type.Array(Type.String()) },
+		/** 撤销一条「本项目总是允许」（只收紧，不放宽） */
+		allowedRevoke: {
+			args: Type.Tuple([CwdSchema, Type.String({ minLength: 1 })]),
+			result: Type.Array(Type.String()),
+		},
 	},
 	events: {
 		askRequest: Type.Unsafe<AskRequest>({ type: "object" }),
@@ -154,6 +175,14 @@ export interface PermissionsApi {
 	respondTrust(requestId: string, answer: TrustAnswer): Promise<void>;
 	onPermissionRequest(cb: (req: PermissionRequest) => void): () => void;
 	onPermissionResolved(cb: (result: PermissionResolved) => void): () => void;
+	/** 只读查询项目信任现状（不弹窗、不写盘） */
+	getProjectTrust(cwd: string): Promise<ProjectTrustState>;
+	/** 补救入口：重新弹信任确认，按用户在信任窗里的选择落盘；返回之后的现状 */
+	reviewProjectTrust(cwd: string): Promise<ProjectTrustState>;
+	/** 只读：「本项目总是允许」记下的条目 */
+	listProjectAllowed(cwd: string): Promise<string[]>;
+	/** 撤销一条「本项目总是允许」，返回剩下的条目 */
+	revokeProjectAllowed(cwd: string, pattern: string): Promise<string[]>;
 	/** 订阅项目信任请求；返回取消函数 */
 	onTrustRequest(cb: (req: TrustRequest) => void): () => void;
 }

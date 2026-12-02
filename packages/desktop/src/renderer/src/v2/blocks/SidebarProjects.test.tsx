@@ -27,6 +27,7 @@ const pi = {
 	ensureProjectTrust: vi.fn(async () => true),
 	moveSessionToProject: vi.fn(async () => ({ sessionFile: "/s/moved.jsonl" })),
 	fileAction: vi.fn(async () => null),
+	getProjectTrust: vi.fn(async () => ({ trusted: true, decision: true, protectedResources: true })),
 };
 
 beforeEach(() => {
@@ -83,7 +84,9 @@ describe("V2 sidebar projects", () => {
 		useProjectsStore.setState({ deleteProject });
 		render(<SidebarProjects />);
 		fireEvent.contextMenu(projectRow("alpha"));
-		expect(menuIds()).toEqual(["newTask", "reveal", "rename", "hide", "delete"]);
+		await waitFor(() =>
+			expect(menuIds()).toEqual(["newTask", "reveal", "rename", "hide", "trust", "delete"]),
+		);
 
 		act(() => useContextMenuStore.getState().menu?.groups[2]?.[0]?.onSelect());
 		expect(useConfirmStore.getState().pending?.danger).toBe(true);
@@ -91,9 +94,10 @@ describe("V2 sidebar projects", () => {
 		await waitFor(() => expect(deleteProject).toHaveBeenCalledWith("/work/alpha"));
 	});
 
-	it("rename sets a sidebar display name without touching the folder", () => {
+	it("rename sets a sidebar display name without touching the folder", async () => {
 		render(<SidebarProjects />);
 		fireEvent.contextMenu(projectRow("alpha"));
+		await waitFor(() => expect(useContextMenuStore.getState().menu).not.toBeNull());
 		act(() => useContextMenuStore.getState().menu?.groups[1]?.[0]?.onSelect());
 		act(() => useContextMenuStore.getState().prompt?.onSubmit("单细胞图谱"));
 		expect(useSidebarPrefs.getState().aliases).toEqual({ "/work/alpha": "单细胞图谱" });

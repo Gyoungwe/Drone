@@ -153,6 +153,12 @@ export class SessionEngine {
 		return session.reload();
 	}
 
+	/** 项目信任改了之后重载会话：session.reload() 保留旧的信任态，先写入新值再重载资源 */
+	reloadWithTrust(session: AgentSession, trusted: boolean): ReturnType<AgentSession["reload"]> {
+		session.settingsManager.setProjectTrusted(trusted);
+		return session.reload();
+	}
+
 	setSessionName(session: AgentSession, name: string): void {
 		session.setSessionName(name);
 	}

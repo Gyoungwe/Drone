@@ -2,9 +2,16 @@ import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
 
-const pi = vi.hoisted(() => ({ prompt: vi.fn(), dispatchSubagents: vi.fn() }));
+const pi = vi.hoisted(() => ({
+	prompt: vi.fn(),
+	dispatchSubagents: vi.fn(),
+	getProjectTrust: vi.fn(),
+	reviewProjectTrust: vi.fn(),
+}));
 vi.mock("../../api", () => ({ getPi: () => pi }));
 vi.mock("../../i18n", () => ({
+	translate: (_language: string, key: string) => key,
+	useI18nStore: { getState: () => ({ language: "zh" }) },
 	useT: () => (key: string, params?: Record<string, unknown>) =>
 		params ? `${key}:${JSON.stringify(params)}` : key,
 }));
@@ -141,4 +148,40 @@ it("a subagent chip on a draft session does not dispatch", async () => {
 	await composer("任务", { subagent: "scout", activeSessionId: "draft:1" }).handleSend();
 	expect(pi.dispatchSubagents).not.toHaveBeenCalled();
 	expect(pi.prompt).not.toHaveBeenCalled();
+});
+
+// ---- 未信任项目的信任引导：确认后才发出，拒绝则不发（草稿留着） ----
+const trust = (trusted: boolean) => ({ trusted, decision: trusted, protectedResources: true });
+function inProject(cwd: string) {
+	useSessionsStore.setState({
+		activeSessionId: "s",
+		sessions: [{ sessionId: "s", cwd, active: true, createdAt: 1, messageCount: 1 }],
+	} as never);
+}
+it("未信任项目：先弹信任确认，用户信任后才发出", async () => {
+	inProject("/work/untrusted");
+	pi.getProjectTrust.mockResolvedValue(trust(false));
+	pi.reviewProjectTrust.mockResolvedValue(trust(true));
+	pi.prompt.mockResolvedValue({ kind: "agent" });
+	await composer("hello").handleSend();
+	expect(pi.reviewProjectTrust).toHaveBeenCalledWith("/work/untrusted");
+	expect(pi.reviewProjectTrust.mock.invocationCallOrder[0]).toBeLessThan(
+		pi.prompt.mock.invocationCallOrder[0] ?? 0,
+	);
+});
+it("未信任项目：用户选「不信任」就不发送，草稿不清", async () => {
+	inProject("/work/untrusted");
+	pi.getProjectTrust.mockResolvedValue(trust(false));
+	pi.reviewProjectTrust.mockResolvedValue(trust(false));
+	await composer("hello").handleSend();
+	expect(pi.prompt).not.toHaveBeenCalled();
+	expect(setters.setText).not.toHaveBeenCalled();
+});
+it("已信任项目：不弹信任确认", async () => {
+	inProject("/work/trusted");
+	pi.getProjectTrust.mockResolvedValue(trust(true));
+	pi.prompt.mockResolvedValue({ kind: "agent" });
+	await composer("hello").handleSend();
+	expect(pi.reviewProjectTrust).not.toHaveBeenCalled();
+	expect(pi.prompt).toHaveBeenCalled();
 });

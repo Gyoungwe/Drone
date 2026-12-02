@@ -11,10 +11,18 @@ import type {
 	PermissionSettingsSaveInput,
 	PermissionSettingsSaveResult,
 	PermissionSettingsSnapshot,
+	ProjectTrustState,
 	SlashCommandInfo,
 	SubagentThinkingLevel,
 } from "@drone/shared";
 
+import { getAgentDir } from "../session-engine/engine";
+import {
+	listProjectAllowed,
+	readProjectTrustState,
+	reviewProjectTrustState,
+	revokeProjectAllowed,
+} from "./project-trust-remedy";
 import { SessionApiDiagnostics } from "./session-api-diagnostics";
 
 export class SessionSettingsApi extends SessionApiDiagnostics {
@@ -26,6 +34,20 @@ export class SessionSettingsApi extends SessionApiDiagnostics {
 	}
 	async ensureProjectTrust(cwd: string): Promise<boolean> {
 		return this.host.resources.ensureProjectTrust(cwd);
+	}
+	/** 只读：项目信任现状（不弹窗、不写盘） */
+	getProjectTrust(cwd: string): ProjectTrustState {
+		return readProjectTrustState(this.host, cwd);
+	}
+	/** 补救入口：重新弹信任确认，只按用户的选择改信任 */
+	reviewProjectTrust(cwd: string): Promise<ProjectTrustState> {
+		return reviewProjectTrustState(this.host, cwd);
+	}
+	listProjectAllowed(cwd: string): string[] {
+		return listProjectAllowed(getAgentDir(), cwd);
+	}
+	revokeProjectAllowed(cwd: string, pattern: string): string[] {
+		return revokeProjectAllowed(getAgentDir(), cwd, pattern);
 	}
 	async getLoadedResources(sessionId: string): Promise<LoadedResources> {
 		return this.host.resources.getLoadedResources(sessionId);

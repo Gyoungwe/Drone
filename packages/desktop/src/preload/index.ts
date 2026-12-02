@@ -142,6 +142,10 @@ const invokeApi = {
 	getChannelWatchConfig: permissionsClient.channelWatchGetConfig,
 	setChannelWatchEnabled: permissionsClient.channelWatchSetEnabled,
 	respondTrust: permissionsClient.respondTrust,
+	getProjectTrust: permissionsClient.trustGet,
+	reviewProjectTrust: permissionsClient.trustReview,
+	listProjectAllowed: permissionsClient.allowedList,
+	revokeProjectAllowed: permissionsClient.allowedRevoke,
 };
 
 const api: PiApi = {

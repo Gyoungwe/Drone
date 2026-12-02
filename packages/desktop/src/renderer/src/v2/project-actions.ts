@@ -1,9 +1,10 @@
-import type { SessionMeta } from "@drone/shared";
+import type { ProjectTrustState, SessionMeta } from "@drone/shared";
 import { getPi } from "../api";
 import type { ContextMenuGroups } from "../components/ui/ContextMenu";
 import { useContextMenuStore } from "../components/ui/ContextMenu";
 import type { SidebarProjectGroupData } from "../components/workbench/SidebarSessions";
 import type { useT } from "../i18n";
+import { useProjectTrustStore } from "../stores/project-trust";
 import { useProjectsStore } from "../stores/projects";
 import { useSessionsStore } from "../stores/sessions";
 import { pushToast } from "../stores/toasts";
@@ -78,8 +79,32 @@ function deleteProject(group: SidebarProjectGroupData, t: T): void {
 		.catch(fail);
 }
 
-/** 项目右键菜单：在此新建任务 / 在访达中显示 / 重命名 / 从列表移除 / 删除项目（日常空间只有前两项）。 */
-export function buildProjectMenu(group: SidebarProjectGroupData, t: T): ContextMenuGroups {
+/** 信任 / 取消信任：都只是重新弹信任确认，由用户在信任窗里作答（菜单本身不改信任） */
+function trustMenuItem(group: SidebarProjectGroupData, trust: ProjectTrustState | undefined, t: T) {
+	return {
+		id: "trust",
+		label: t(
+			trust?.trusted === false ? "workbench.v2Sidebar.trustProject" : "workbench.v2Sidebar.untrustProject",
+		),
+		onSelect: () => void useProjectTrustStore.getState().review(group.cwd).catch(fail),
+	};
+}
+
+/** 右键打开项目菜单：先只读查一次信任现状（不弹窗），据此显示「信任」或「取消信任」 */
+export async function openProjectMenu(x: number, y: number, group: SidebarProjectGroupData, t: T) {
+	const trust = await useProjectTrustStore
+		.getState()
+		.refresh(group.cwd)
+		.catch(() => undefined);
+	useContextMenuStore.getState().open(x, y, buildProjectMenu(group, t, trust));
+}
+
+/** 项目右键菜单：在此新建任务 / 在访达中显示 / 重命名 / 从列表移除 / 信任 / 删除项目（日常空间只有前两项）。 */
+export function buildProjectMenu(
+	group: SidebarProjectGroupData,
+	t: T,
+	trust?: ProjectTrustState,
+): ContextMenuGroups {
 	const open: ContextMenuGroups[number] = [
 		{ id: "newTask", label: t("workbench.v2Sidebar.newTaskHere"), onSelect: () => startTaskIn(group.cwd) },
 		{
@@ -98,6 +123,7 @@ export function buildProjectMenu(group: SidebarProjectGroupData, t: T): ContextM
 				label: t("workbench.v2Sidebar.hide"),
 				onSelect: () => useSidebarPrefs.getState().hide(group.cwd),
 			},
+			trustMenuItem(group, trust, t),
 		],
 		[
 			{

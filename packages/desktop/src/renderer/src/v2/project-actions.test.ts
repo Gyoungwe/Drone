@@ -3,13 +3,21 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const piMock = vi.hoisted(() => ({
 	ensureProjectTrust: vi.fn(async () => false),
 	moveSessionToProject: vi.fn(async () => ({ sessionFile: "/sessions/moved.jsonl" })),
+	getProjectTrust: vi.fn(async () => ({ trusted: false, decision: false, protectedResources: true })),
+	reviewProjectTrust: vi.fn(async () => ({ trusted: true, decision: true, protectedResources: true })),
 }));
 
 vi.mock("../api", () => ({
 	getPi: () => piMock,
 }));
 
-import { moveSessionTo } from "./project-actions";
+import { useContextMenuStore } from "../components/ui/ContextMenu";
+import { buildProjectMenu, moveSessionTo, openProjectMenu } from "./project-actions";
+
+const t = ((key: string) => key) as Parameters<typeof buildProjectMenu>[1];
+const group = { cwd: "/work/p", label: "P", daily: false } as Parameters<typeof buildProjectMenu>[0];
+const trustItem = (menu: ReturnType<typeof buildProjectMenu>) =>
+	menu.flat().find((item) => item.id === "trust");
 
 afterEach(() => {
 	vi.clearAllMocks();
@@ -31,5 +39,23 @@ describe("moveSessionTo trust boundary", () => {
 		);
 		expect(piMock.ensureProjectTrust).toHaveBeenCalledWith("/work/untrusted");
 		expect(piMock.moveSessionToProject).not.toHaveBeenCalled();
+	});
+});
+
+describe("项目右键菜单：信任 / 取消信任", () => {
+	it("打开菜单只做只读查询（不弹窗），未信任时显示「信任这个项目…」", async () => {
+		await openProjectMenu(1, 2, group, t);
+		expect(piMock.getProjectTrust).toHaveBeenCalledWith("/work/p");
+		expect(piMock.reviewProjectTrust).not.toHaveBeenCalled();
+		const menu = useContextMenuStore.getState().menu?.groups ?? [];
+		expect(trustItem(menu)?.label).toBe("workbench.v2Sidebar.trustProject");
+	});
+
+	it("改回信任 / 取消信任都只走信任确认（reviewProjectTrust），菜单本身不改信任", async () => {
+		const trusted = { trusted: true, decision: true, protectedResources: true };
+		const item = trustItem(buildProjectMenu(group, t, trusted));
+		expect(item?.label).toBe("workbench.v2Sidebar.untrustProject");
+		item?.onSelect();
+		await vi.waitFor(() => expect(piMock.reviewProjectTrust).toHaveBeenCalledWith("/work/p"));
 	});
 });
