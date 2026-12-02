@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const desktop = vi.hoisted(() => ({
 	showMessageBox: vi.fn(),
 	bridgeOptions: undefined as any,
-	contents: { isDestroyed: vi.fn(() => false) },
+	contents: { isDestroyed: vi.fn(() => false), send: vi.fn() },
 	window: {},
 }));
 vi.mock("electron", () => ({

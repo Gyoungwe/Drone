@@ -2,6 +2,7 @@ import { InlineAskCard } from "../../components/chat/InlineAskCard";
 import { AskDialog } from "../../components/session/AskDialog";
 import { TrustDialog } from "../../components/session/TrustDialog";
 import { useConfirmRequests } from "../../hooks/use-confirm-requests";
+import { useHostPromptBridge } from "../conversation/host-prompt";
 import { PermissionCard } from "./PermissionCard";
 
 /**
@@ -12,6 +13,8 @@ import { PermissionCard } from "./PermissionCard";
 export function ConfirmLayer({ sessionId }: { sessionId: string | null }) {
 	const { inlineAsk, drawerAsks, trustRequests, respondAsk, respondTrust, askReceivedTime } =
 		useConfirmRequests(sessionId);
+	// 系统授权对话框（插件任务授权）开关 → 会话页「等你定」
+	useHostPromptBridge();
 	return (
 		<>
 			<div className="v2-confirm-dock" data-testid="v2-confirm-dock">

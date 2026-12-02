@@ -274,6 +274,8 @@ export const AppContract = defineDomain("app", {
 		updateEvent: Type.Unsafe<UpdateState>({ type: "object" }),
 		researchSkillUpdateEvent: Type.Unsafe<ResearchSkillUpdateState>({ type: "object" }),
 		desktopCommand: Type.Union(DESKTOP_COMMANDS.map(({ command }) => Type.Literal(command))),
+		/** 主进程弹出 / 关闭系统授权对话框（插件任务授权等，决定只在系统对话框里做）；页面据此显示「等你定」 */
+		hostPromptEvent: Type.Object({ open: Type.Boolean(), title: Type.String() }),
 	},
 	channels: {
 		formalKnowledgeVault: "app:managedVaultRoot",
@@ -357,6 +359,8 @@ export interface AppApi {
 	restartForResearchSkills(): Promise<void>;
 	/** 订阅内置研究技能更新状态 */
 	onResearchSkillUpdateEvent(cb: (state: ResearchSkillUpdateState) => void): () => void;
+	/** 订阅系统授权对话框的开关（open + 对话框标题）；返回取消函数 */
+	onHostPromptEvent(cb: (state: { open: boolean; title: string }) => void): () => void;
 	/** 列出用户添加的 Skill 仓库（仅来源元数据，不含文件正文） */
 	listSkillRepositories(): Promise<SkillRepositoryRecord[]>;
 	/** 添加并校验 Git URL 或本地目录；返回已暂存来源，重启后载入 */

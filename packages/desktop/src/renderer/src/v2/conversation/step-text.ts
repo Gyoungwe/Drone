@@ -5,8 +5,10 @@ import type { ProcessStep, RunModel, RunState } from "./process-model";
 
 type T = ReturnType<typeof useT>;
 
-/** 步骤标题：进行态 / 完成态（「正在读取 → 已读取」），出错沿用进行态文案并由右侧标注出错 */
+/** 步骤标题：进行态 / 完成态（「正在读取 → 已读取」）；出错为「{种类}调用失败」 */
 export function stepTitle(step: ProcessStep, t: T): string {
+	if (step.status === "error")
+		return t("message.v2.step.failedTitle", { kind: t(`message.v2.kind.${step.kind}`) });
 	return t(`message.v2.verb.${step.verb}.${step.status === "done" ? "done" : "pending"}`);
 }
 

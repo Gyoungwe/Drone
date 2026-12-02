@@ -4,15 +4,18 @@ import { useT } from "../../i18n";
 import { useAskCountsStore } from "../../stores/ask-counts";
 import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
 import { toPermissionView } from "../permission-view";
+import { useHostPromptStore } from "./host-prompt";
 import { deriveRun, type RunModel } from "./process-model";
 
-/** 当前会话待你确认的事项标题：权限请求（动作 · 对象）优先，其次提问；没有返回 undefined */
+/** 当前会话待你确认的事项标题：系统授权对话框（插件任务授权）> 权限请求（动作 · 对象）> 提问；没有返回 undefined */
 export function useWaitingTitle(sessionId: string | null): string | undefined {
 	const t = useT();
 	const permission = useTranscriptStore((s) =>
 		sessionId ? s.bySession[sessionId]?.pendingPermissions?.[0] : undefined,
 	);
 	const asks = useAskCountsStore((s) => (sessionId ? (s.bySession[sessionId] ?? 0) : 0));
+	const hostPrompt = useHostPromptStore((s) => (s.open ? s.title : null));
+	if (hostPrompt) return hostPrompt;
 	if (permission) {
 		const view = toPermissionView(permission);
 		const action = view.heading ?? t(`workbench.v2Popup.action.${view.action}`);

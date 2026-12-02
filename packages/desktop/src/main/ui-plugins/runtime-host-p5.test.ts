@@ -28,7 +28,7 @@ const desktop = vi.hoisted(() => ({
 	showMessageBox: vi.fn(),
 	showOpenDialog: vi.fn(),
 	bridgeOptions: undefined as PluginRuntimeBridgeOptions | undefined,
-	contents: { isDestroyed: vi.fn(() => false) },
+	contents: { isDestroyed: vi.fn(() => false), send: vi.fn() },
 	window: {},
 }));
 vi.mock("electron", () => ({

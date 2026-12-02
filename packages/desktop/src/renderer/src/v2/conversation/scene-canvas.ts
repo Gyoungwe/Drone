@@ -42,26 +42,26 @@ export function useSceneCanvas(
 		};
 	}, []);
 
+	// 逐帧循环：每次渲染后核对——该动而循环已停（比如完成后长大动画播完、随后又开始新一轮）就重新拉起；
+	// 不该动就停掉并补画一帧（进度、状态变了也会补画）。draw 返回 false 时循环自己停。
+	const rafRef = useRef(0);
 	useEffect(() => {
 		const view = viewRef.current;
 		if (!view) return;
 		const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 		if (!animate || reduced) {
+			cancelAnimationFrame(rafRef.current);
+			rafRef.current = 0;
 			drawRef.current(view.frame(), performance.now());
 			return;
 		}
-		let raf = 0;
+		if (rafRef.current) return;
 		const loop = (now: number) => {
-			if (drawRef.current(view.frame(), now) !== false) raf = requestAnimationFrame(loop);
+			rafRef.current = drawRef.current(view.frame(), now) === false ? 0 : requestAnimationFrame(loop);
 		};
-		raf = requestAnimationFrame(loop);
-		return () => cancelAnimationFrame(raf);
-	}, [animate]);
-
-	// 不逐帧时，输入（进度、状态）变化后补画一帧
-	useEffect(() => {
-		if (!animate && viewRef.current) drawRef.current(viewRef.current.frame(), performance.now());
+		rafRef.current = requestAnimationFrame(loop);
 	});
+	useEffect(() => () => cancelAnimationFrame(rafRef.current), []);
 
 	return { stageRef, canvasRef };
 }

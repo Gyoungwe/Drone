@@ -55,7 +55,7 @@ vi.mock("electron", () => ({
 	app: { getPath: () => appkit.state.userData },
 	BrowserWindow: { fromWebContents: () => appkit.window },
 	dialog: appkit.dialog,
-	webContents: { fromId: () => ({ isDestroyed: () => false }) },
+	webContents: { fromId: () => ({ isDestroyed: () => false, send: () => undefined }) },
 }));
 vi.mock("./runtime-bridge", () => ({
 	DesktopRuntimeBridge: class {

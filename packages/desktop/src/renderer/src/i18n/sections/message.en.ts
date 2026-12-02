@@ -124,6 +124,8 @@ export const enMessage: typeof zhMessage = {
 			output: "Output",
 			inspect: "Open in the sidebar",
 			waitHint: "The confirmation card is above the composer",
+			waitNative: "Confirm in the system dialog",
+			failedTitle: "{kind} call failed",
 		},
 		collapse: "Collapse steps",
 		expand: "Expand steps",

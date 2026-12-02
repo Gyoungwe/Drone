@@ -12,6 +12,7 @@ import {
 	type PluginRuntimeSource,
 	type SessionServicePort,
 } from "@drone/backend";
+import { AppContract, channelOf } from "@drone/shared";
 import type { ExecutionIdentity } from "@gyoungwe/plugin-api/node/execution";
 import { app, BrowserWindow, webContents } from "electron";
 import { createDesktopResourceCapabilities } from "./desktop-resource-capabilities";
@@ -288,23 +289,42 @@ export async function approveDesktopRuntime(
 	const window = BrowserWindow.fromWebContents(contents);
 	if (!window) return false;
 	const content = review === undefined ? undefined : buildP5ApprovalReviewContent(review, hostText);
+	const message =
+		content?.summary ??
+		(operation === "capability:task.grant.request"
+			? hostText("开始执行这个任务？", "Start this task?")
+			: operation
+				? hostText(
+						`允许 ${source.pluginId} 执行 ${operation}？`,
+						`Allow ${source.pluginId} to execute ${operation}?`,
+					)
+				: hostText(
+						`启动 ${source.pluginId} 的桌面后台？`,
+						`Start the desktop runtime for ${source.pluginId}?`,
+					));
+	// 决定只在系统对话框里做（页面里的插件代码伪造不了）；只把「对话框开着」告诉页面，让会话显示「等你定」
+	const promptChannel = channelOf(AppContract, "hostPromptEvent");
+	contents.send(promptChannel, { open: true, title: message });
+	try {
+		return await askRuntimeApproval(window, contents, message, content, approvalDetail, signal);
+	} finally {
+		if (!contents.isDestroyed()) contents.send(promptChannel, { open: false, title: message });
+	}
+}
+
+async function askRuntimeApproval(
+	window: BrowserWindow,
+	contents: Electron.WebContents,
+	message: string,
+	content: ReturnType<typeof buildP5ApprovalReviewContent> | undefined,
+	approvalDetail: string | undefined,
+	signal: AbortSignal | undefined,
+): Promise<boolean> {
 	const response = await showMessageBoxSheet(window, {
 		type: "question",
 		signal,
 		title: content?.title ?? hostText("插件后台权限", "Plugin runtime permission"),
-		message:
-			content?.summary ??
-			(operation === "capability:task.grant.request"
-				? hostText("开始执行这个任务？", "Start this task?")
-				: operation
-					? hostText(
-							`允许 ${source.pluginId} 执行 ${operation}？`,
-							`Allow ${source.pluginId} to execute ${operation}?`,
-						)
-					: hostText(
-							`启动 ${source.pluginId} 的桌面后台？`,
-							`Start the desktop runtime for ${source.pluginId}?`,
-						)),
+		message,
 		detail:
 			approvalDetail ??
 			hostText(

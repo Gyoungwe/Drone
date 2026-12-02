@@ -8,7 +8,7 @@ import { createDesktopResourceCapabilities } from "./desktop-resource-capabiliti
 
 const desktop = vi.hoisted(() => ({
 	showMessageBox: vi.fn(),
-	contents: { isDestroyed: vi.fn(() => false) },
+	contents: { isDestroyed: vi.fn(() => false), send: vi.fn() },
 	window: {},
 }));
 vi.mock("electron", () => ({
@@ -72,6 +72,18 @@ it("keeps the generic prompt and buttons when no review accompanies the write", 
 			buttons: ["Deny", "Allow"],
 		}),
 	);
+});
+
+it("tells the requesting page a host prompt is open and closed, while the decision stays in the native dialog", async () => {
+	desktop.showMessageBox.mockReset();
+	desktop.showMessageBox.mockResolvedValue({ response: 0 });
+	desktop.contents.send.mockClear();
+	const approved = await approveDesktopRuntime(owner, source, "capability:task.grant.request", "detail");
+	expect(approved).toBe(false);
+	expect(desktop.contents.send.mock.calls).toEqual([
+		["app:hostPromptEvent", { open: true, title: "Start this task?" }],
+		["app:hostPromptEvent", { open: false, title: "Start this task?" }],
+	]);
 });
 
 it.each([

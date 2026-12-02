@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronDownIcon } from "../../components/icons";
 import { useT } from "../../i18n";
 import { HorizonStream } from "./HorizonStream";
+import { useHostPromptStore } from "./host-prompt";
 import type { ProcessStep, RunModel } from "./process-model";
 import { StepKindChip } from "./StepKindChip";
 import { runHeadline, stepStatusText, stepTitle, streamTicks } from "./step-text";
@@ -93,6 +94,8 @@ export function ProcessBlock({ run, onInspect }: { run: RunModel; onInspect?: (s
 	const [collapsed, setCollapsed] = useState<boolean | null>(null);
 	const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
 	const ticks = useMemo(() => streamTicks(run), [run]);
+	// 等的是系统授权对话框（插件任务授权）时，提示去对话框确认而不是看下方确认卡
+	const hostPrompt = useHostPromptStore((s) => s.open);
 	const folded = collapsed ?? !live;
 	const toggleStep = (id: string) =>
 		setExpanded((prev) => {
@@ -128,7 +131,11 @@ export function ProcessBlock({ run, onInspect }: { run: RunModel; onInspect?: (s
 				</span>
 			</div>
 			<HorizonStream progress={run.progress} state={run.state} ticks={ticks} />
-			{run.state === "waiting" && <p className="v2-process-wait">{t("message.v2.step.waitHint")}</p>}
+			{run.state === "waiting" && (
+				<p className="v2-process-wait">
+					{hostPrompt ? t("message.v2.step.waitNative") : t("message.v2.step.waitHint")}
+				</p>
+			)}
 			{!folded && (
 				<div className="v2-steps">
 					{run.steps.map((step, i) => (

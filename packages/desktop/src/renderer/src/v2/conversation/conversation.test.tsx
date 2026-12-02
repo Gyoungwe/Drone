@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { plantScale } from "../../components/shell/splash/scene";
 import { translate, useI18nStore } from "../../i18n";
 import { useUiStore } from "../../stores/ui";
+import { useHostPromptStore } from "./host-prompt";
 import { ProcessBlock } from "./ProcessBlock";
 import type { ProcessStep, RunModel } from "./process-model";
 import { nextLead, nextMaturity } from "./SessionMeadow";
 import { SidePane } from "./SidePane";
 import { SyncPanel } from "./SyncPanel";
-import { meadowLabels, stepStatusText, streamTicks } from "./step-text";
+import { meadowLabels, stepStatusText, stepTitle, streamTicks } from "./step-text";
+import { useWaitingTitle } from "./use-conversation-run";
 
 vi.stubGlobal("React", React);
 vi.mock("../../components/diff/ResourceSidebar", () => ({
@@ -89,6 +91,7 @@ describe("step text", () => {
 		expect(stepStatusText(step("a", { status: "active" }), "running", t)).toBe("进行中");
 		expect(stepStatusText(step("a", { status: "active" }), "waiting", t)).toBe("等你定");
 		expect(stepStatusText(step("a", { status: "error" }), "error", t)).toBe("出错");
+		expect(stepTitle(step("a", { status: "error" }), t)).toBe("工具调用失败");
 	});
 
 	it("puts ticks on the progress scale and warns the active step while waiting", () => {
@@ -194,5 +197,23 @@ describe("V2 SidePane (sidebar and preview are peers)", () => {
 		expect(screen.getByTestId("v2-sync-panel")).toBeTruthy();
 		fireEvent.click(screen.getByRole("button", { name: "关闭边栏" }));
 		expect(props.onClose).toHaveBeenCalledOnce();
+	});
+});
+
+describe("system authorization dialog (kept native, shown as waiting)", () => {
+	afterEach(() => useHostPromptStore.setState({ open: false, title: "" }));
+
+	it("makes the waiting title the dialog's question while it is open", () => {
+		const { result, rerender } = renderHook(() => useWaitingTitle("s1"));
+		expect(result.current).toBeUndefined();
+		act(() => useHostPromptStore.setState({ open: true, title: "开始执行这个任务？" }));
+		rerender();
+		expect(result.current).toBe("开始执行这个任务？");
+	});
+
+	it("points the process block at the system dialog instead of the confirmation card", () => {
+		useHostPromptStore.setState({ open: true, title: "开始执行这个任务？" });
+		render(<ProcessBlock run={run({ state: "waiting" })} />);
+		expect(screen.getByText("请在系统对话框中确认")).toBeTruthy();
 	});
 });

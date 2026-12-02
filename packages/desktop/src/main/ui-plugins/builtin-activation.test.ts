@@ -13,7 +13,7 @@ vi.mock("electron", () => ({
 	app: { getPath: () => tmpdir() },
 	BrowserWindow: { fromWebContents: () => ({}) },
 	dialog: { showMessageBox: desktop.showMessageBox },
-	webContents: { fromId: () => ({ isDestroyed: () => false }) },
+	webContents: { fromId: () => ({ isDestroyed: () => false, send: () => undefined }) },
 }));
 vi.mock("./runtime-bridge", () => ({
 	DesktopRuntimeBridge: class {

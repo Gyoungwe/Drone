@@ -9,7 +9,7 @@ const desktop = vi.hoisted(() => ({
 	bridgeOptions: undefined as DesktopRuntimeBridgeOptions | undefined,
 	showMessageBox: vi.fn(),
 	window: {},
-	contents: { isDestroyed: vi.fn(() => false) },
+	contents: { isDestroyed: vi.fn(() => false), send: vi.fn() },
 }));
 vi.mock("electron", () => ({
 	app: { getPath: () => tmpdir() },

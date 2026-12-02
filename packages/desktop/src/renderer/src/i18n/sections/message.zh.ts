@@ -122,6 +122,8 @@ export const zhMessage = {
 			output: "输出",
 			inspect: "在边栏展开",
 			waitHint: "确认卡在下方输入框处",
+			waitNative: "请在系统对话框中确认",
+			failedTitle: "{kind}调用失败",
 		},
 		collapse: "折叠调用步骤",
 		expand: "展开调用步骤",

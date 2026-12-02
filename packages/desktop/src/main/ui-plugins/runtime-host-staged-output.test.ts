@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 const desktop = vi.hoisted(() => ({
 	showOpenDialog: vi.fn(),
-	contents: { isDestroyed: vi.fn(() => false) },
+	contents: { isDestroyed: vi.fn(() => false), send: vi.fn() },
 	window: {},
 }));
 vi.mock("electron", () => ({
