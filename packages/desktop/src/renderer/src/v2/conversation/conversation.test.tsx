@@ -128,11 +128,13 @@ describe("V2 ProcessBlock", () => {
 		expect(steps[1]?.textContent).toContain("正在运行命令");
 	});
 
-	it("points to the confirmation card while waiting, and folds the timeline once the turn is done", () => {
+	it("points to the confirmation card while waiting; once done folds the timeline and drops the stream line", () => {
 		const { rerender } = render(<ProcessBlock run={run({ state: "waiting" })} />);
 		expect(screen.getByText("确认卡在下方输入框处")).toBeTruthy();
+		expect(screen.getByTestId("v2-horizon-stream")).toBeTruthy();
 		rerender(<ProcessBlock run={run({ state: "done", progress: 1, headline: undefined })} />);
 		expect(screen.queryAllByTestId("v2-process-step")).toHaveLength(0);
+		expect(screen.queryByTestId("v2-horizon-stream")).toBeNull();
 		expect(screen.getByTestId("v2-process-block").textContent).toContain("本轮已完成");
 	});
 
@@ -151,25 +153,38 @@ describe("V2 SyncPanel", () => {
 		autoSync: true,
 		onToggleAutoSync: vi.fn(),
 		onFocusStep: vi.fn(),
-		onClose: vi.fn(),
+		onToggleStep: vi.fn(),
 	};
 
-	it("follows the active step, summarizes counts and lists deliverables", () => {
+	it("keeps only artifacts and the trail: no repeated status or percentage summary", () => {
 		const artifacts = [{ path: "results/volcano.pdf", title: "火山图", stepId: "a" }];
 		render(<SyncPanel {...props} run={run({ artifacts })} />);
-		const focused = screen.getAllByTestId("v2-sync-step").find((el) => el.dataset.focused === "true");
-		expect(focused?.textContent).toContain("Rscript run.R");
-		expect(screen.getByTestId("v2-sync-panel").textContent).toContain("1/2 步骤");
-		fireEvent.click(screen.getByRole("button", { name: "定位来源步骤" }));
+		const panel = screen.getByTestId("v2-sync-panel").textContent ?? "";
+		expect(panel).toContain("产物");
+		expect(panel).toContain("1/2");
+		expect(panel).not.toContain("%");
+		expect(panel).not.toContain("正在运行分析");
+		fireEvent.click(screen.getByRole("button", { name: "来源" }));
 		expect(props.onFocusStep).toHaveBeenCalledWith("a");
 	});
 
-	it("shows the focused step instead of the live one when not following", () => {
-		render(<SyncPanel {...props} autoSync={false} focusedStepId="a" run={run()} />);
-		const focused = screen.getAllByTestId("v2-sync-step").find((el) => el.dataset.focused === "true");
-		expect(focused?.textContent).toContain("a.md");
-		fireEvent.click(screen.getByRole("button", { name: /恢复同步/ }));
+	it("a second click on an open step folds it, including the step following opened by itself", () => {
+		render(<SyncPanel {...props} run={run()} />);
+		const [first, live] = screen.getAllByTestId("v2-sync-step");
+		expect(live?.dataset.focused).toBe("true");
+		expect(live?.textContent).toContain("Rscript run.R");
+		fireEvent.click(within(live as HTMLElement).getByRole("button", { expanded: true }));
+		expect(props.onToggleStep).toHaveBeenLastCalledWith("b", true);
+		fireEvent.click(within(first as HTMLElement).getByRole("button", { expanded: false }));
+		expect(props.onToggleStep).toHaveBeenLastCalledWith("a", false);
+	});
+
+	it("offers follow only while running", () => {
+		const { rerender } = render(<SyncPanel {...props} autoSync={false} focusedStepId="a" run={run()} />);
+		fireEvent.click(screen.getByRole("button", { name: "恢复跟随" }));
 		expect(props.onToggleAutoSync).toHaveBeenCalledWith(true);
+		rerender(<SyncPanel {...props} run={run({ state: "done" })} />);
+		expect(screen.queryByRole("button", { name: /跟随/ })).toBeNull();
 	});
 });
 
@@ -180,6 +195,7 @@ describe("V2 SidePane (sidebar and preview are peers)", () => {
 		autoSync: true,
 		onToggleAutoSync: vi.fn(),
 		onFocusStep: vi.fn(),
+		onToggleStep: vi.fn(),
 		onClose: vi.fn(),
 	};
 	afterEach(() => useUiStore.setState({ resourcePreview: null }));
@@ -200,18 +216,20 @@ describe("V2 SidePane (sidebar and preview are peers)", () => {
 	it("opens a deliverable (PDF, Markdown …) in the preview tab instead of an outside app", () => {
 		const artifacts = [{ path: "notes/summary.md", title: "小结", stepId: "a" }];
 		render(<SidePane {...props} run={run({ artifacts })} />);
-		fireEvent.click(within(screen.getByTestId("v2-artifact")).getByRole("button", { name: "打开" }));
+		fireEvent.click(within(screen.getByTestId("v2-artifact")).getByRole("button", { name: /小结/ }));
 		expect(useUiStore.getState().resourcePreview).toMatchObject({ href: "notes/summary.md", label: "小结" });
 		expect(screen.getByRole("tab", { name: /预览/ }).textContent).toContain("小结");
 	});
 
-	it("closing the preview returns to the sidebar; × closes the whole pane", () => {
+	it("closing the preview returns to the sidebar; the mirrored sidebar button hides the whole pane", () => {
 		act(() => useUiStore.getState().openResourcePreview({ href: "https://example.org", label: "论文" }));
 		render(<SidePane {...props} />);
 		fireEvent.click(screen.getByRole("button", { name: "关闭预览" }));
 		expect(useUiStore.getState().resourcePreview).toBeNull();
 		expect(screen.getByTestId("v2-sync-panel")).toBeTruthy();
-		fireEvent.click(screen.getByRole("button", { name: "关闭边栏" }));
+		const toggle = screen.getByRole("button", { name: "收起边栏" });
+		expect(toggle.className).toContain("workbench-nav-collapse");
+		fireEvent.click(toggle);
 		expect(props.onClose).toHaveBeenCalledOnce();
 	});
 });

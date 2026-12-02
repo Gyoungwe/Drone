@@ -2,19 +2,20 @@ import { type ReactNode, useEffect, useRef } from "react";
 import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { useUiStore } from "../../stores/ui";
-import { RunDot } from "./ProcessBlock";
 import type { ProcessArtifact, ProcessStep, RunModel, StepKind } from "./process-model";
-import { StepKindChip } from "./StepKindChip";
 import { stepStatusText, stepTitle } from "./step-text";
+import "./sync-panel.css";
 
 type T = ReturnType<typeof useT>;
 
 /** 按种类自定义竖版详情（原型 customRenderers）：插件可为自己的步骤种类提供可视化 */
 export type StepDetailRenderer = (step: ProcessStep, run: RunModel) => ReactNode;
 
+/** 展开后的明细：对象（路径 / 命令）、过程正文、输出。行上只留标题与耗时。 */
 function DefaultDetail({ step, t }: { step: ProcessStep; t: T }) {
 	return (
 		<>
+			{step.target && <span className="v2-sync-target">{step.target}</span>}
 			{step.detail && (
 				<pre className={`v2-code-block${step.kind === "thinking" ? " is-prose" : ""}`}>{step.detail}</pre>
 			)}
@@ -31,33 +32,28 @@ function DefaultDetail({ step, t }: { step: ProcessStep; t: T }) {
 function PanelStep(props: {
 	step: ProcessStep;
 	run: RunModel;
-	focused: boolean;
-	onFocus: () => void;
+	open: boolean;
+	onToggle: () => void;
 	render?: StepDetailRenderer;
 	itemRef: (el: HTMLDivElement | null) => void;
 	t: T;
 }) {
-	const { step, run, focused, t } = props;
+	const { step, run, open, t } = props;
 	const waiting = run.state === "waiting" && step.status === "active";
+	const tone = waiting ? "waiting" : step.status;
 	return (
-		<div ref={props.itemRef} className="v2-sync-step" data-testid="v2-sync-step" data-focused={focused}>
-			<button type="button" className="v2-sync-step-head" onClick={props.onFocus}>
-				<span className={`v2-step-node ${waiting ? "is-waiting" : `is-${step.status}`}`} />
-				<span className="v2-sync-step-text">
-					<span className="v2-step-main">
-						<StepKindChip kind={step.kind} />
-						<span className={`v2-step-title is-${step.status}${focused ? " is-focused" : ""}`}>
-							{stepTitle(step, t)}
-						</span>
-					</span>
-					{step.target && <span className="v2-step-target">{step.target}</span>}
+		<div ref={props.itemRef} className="v2-sync-step" data-testid="v2-sync-step" data-focused={open}>
+			<button type="button" className="v2-sync-row" aria-expanded={open} onClick={props.onToggle}>
+				<span className={`v2-step-node is-${tone}`} />
+				<span className={`v2-sync-row-title is-${step.status}${open ? " is-open" : ""}`}>
+					{stepTitle(step, t)}
 				</span>
-				<span className={`v2-step-status${waiting ? " is-waiting" : ""}`}>
+				<span className={`v2-sync-row-meta${waiting ? " is-waiting" : ""}`}>
 					{stepStatusText(step, run.state, t)}
 				</span>
 			</button>
-			{focused && (
-				<div className={`v2-sync-detail is-${waiting ? "waiting" : step.status}`}>
+			{open && (
+				<div className={`v2-sync-detail is-${tone}`}>
 					{props.render ? props.render(step, run) : <DefaultDetail step={step} t={t} />}
 				</div>
 			)}
@@ -65,31 +61,32 @@ function PanelStep(props: {
 	);
 }
 
+/** 一件产物：整行点开 = 右侧栏「预览」（PDF / Markdown / 图片 / 代码按类型呈现）；右侧「来源」定位到产出它的那一步。 */
 function ArtifactRow({ artifact, onLocate, t }: { artifact: ProcessArtifact; onLocate: () => void; t: T }) {
 	const cwd = useSessionsStore((s) => s.cwd);
-	// 在右侧栏的「预览」里打开（PDF / Markdown / 图片 / 代码等由资源阅读器按类型呈现，阅读器里可再用系统程序打开）
 	const open = () =>
 		useUiStore
 			.getState()
 			.openResourcePreview({ href: artifact.path, cwd: cwd ?? undefined, label: artifact.title });
 	return (
 		<div className="v2-artifact" data-testid="v2-artifact">
-			<span className="v2-artifact-name">{artifact.title}</span>
-			{artifact.description && <span className="v2-artifact-meta">{artifact.description}</span>}
-			<span className="v2-artifact-path">{artifact.path}</span>
-			<span className="v2-artifact-actions">
-				<button type="button" className="v2-link-btn" onClick={onLocate}>
-					{t("message.v2.panel.locate")}
-				</button>
-				<button type="button" className="v2-link-btn is-strong" onClick={open}>
-					{t("message.v2.panel.open")}
-				</button>
-			</span>
+			<button type="button" className="v2-artifact-main" onClick={open} title={artifact.path}>
+				<span className="v2-artifact-name">{artifact.title}</span>
+				<span className="v2-artifact-path">{artifact.description ?? artifact.path}</span>
+			</button>
+			<button
+				type="button"
+				className="v2-link-btn"
+				onClick={onLocate}
+				title={t("message.v2.panel.locateHint")}
+			>
+				{t("message.v2.panel.locate")}
+			</button>
 		</div>
 	);
 }
 
-/** 跟随同步时滚到进行中的步骤（同一步只滚一次） */
+/** 跟随时滚到进行中的步骤（同一步只滚一次） */
 function useFollowScroll(focusedId: string | null, autoSync: boolean) {
 	const items = useRef<Record<string, HTMLDivElement | null>>({});
 	const last = useRef<string | null>(null);
@@ -101,20 +98,31 @@ function useFollowScroll(focusedId: string | null, autoSync: boolean) {
 	return items;
 }
 
+function Section({ label, count, tool }: { label: string; count: ReactNode; tool?: ReactNode }) {
+	return (
+		<div className="v2-sync-section">
+			<span>{label}</span>
+			<span className="v2-sync-count">{count}</span>
+			{tool}
+		</div>
+	);
+}
+
 export interface SyncPanelProps {
 	run: RunModel | null;
 	focusedStepId: string | null;
 	autoSync: boolean;
 	onToggleAutoSync: (next: boolean) => void;
+	/** 产物「来源」：定位并展开产出它的那一步 */
 	onFocusStep: (stepId: string) => void;
-	/** 不传 = 不显示关闭（由外层右侧栏统一提供） */
-	onClose?: () => void;
+	/** 点步骤行：没展开的展开，展开着的收起（open = 点之前是否展开，跟随中自动展开的也算） */
+	onToggleStep: (stepId: string, open: boolean) => void;
 	renderers?: Partial<Record<StepKind, StepDetailRenderer>>;
 }
 
 /**
- * 右侧「边栏」（负责人 VerticalSyncContextPanel 原型）：标题 + 跟随同步 → 2px 流光进度 →
- * 步骤 / 产物 / 百分比摘要 → 竖版步骤手风琴（跟随同步时自动展开进行中的一步）→ 本轮产物清单。
+ * 右侧「边栏」：只放对话里看不全的东西——本轮产物（有才出现）与执行轨迹（一行一步：节点、标题、耗时；
+ * 对象与输出点开才看）。状态与进度已在会话顶栏与过程块里，这里不再重复；「跟随」只在运行时出现。
  */
 export function SyncPanel({
 	run,
@@ -122,60 +130,46 @@ export function SyncPanel({
 	autoSync,
 	onToggleAutoSync,
 	onFocusStep,
-	onClose,
+	onToggleStep,
 	renderers,
 }: SyncPanelProps) {
 	const t = useT();
-	const state = run?.state ?? "done";
 	const steps = run?.steps ?? [];
+	const artifacts = run?.artifacts ?? [];
+	const running = run?.state === "running" || run?.state === "waiting";
 	const live = steps.findLast((s) => s.status === "active")?.id ?? null;
 	const focused = autoSync ? (live ?? focusedStepId) : focusedStepId;
 	const items = useFollowScroll(focused, autoSync);
-	const pct = Math.round((run?.progress ?? 0) * 100);
-	return (
-		<section
-			className={`v2-sync is-${state}`}
-			data-testid="v2-sync-panel"
-			aria-label={t("message.v2.panel.title")}
+	const follow = running && (
+		<button
+			type="button"
+			className={`v2-follow${autoSync ? " is-on" : ""}`}
+			onClick={() => onToggleAutoSync(!autoSync)}
 		>
-			<header className="v2-sync-head">
-				<span className="v2-sync-title">
-					<RunDot state={state} />
-					{t(`message.v2.state.${state}`)}
-				</span>
-				<span className="v2-sync-tools">
-					<button
-						type="button"
-						className={`v2-follow${autoSync ? " is-on" : ""}`}
-						onClick={() => onToggleAutoSync(!autoSync)}
-					>
-						<RunDot state={state} />
-						{autoSync ? t("message.v2.panel.follow") : t("message.v2.panel.resume")}
-					</button>
-					{onClose && (
-						<button
-							type="button"
-							className="v2-icon-btn"
-							onClick={onClose}
-							aria-label={t("message.v2.panel.close")}
-						>
-							×
-						</button>
-					)}
-				</span>
-			</header>
-			<div className="v2-sync-rail" aria-hidden="true">
-				<div className="v2-sync-rail-fill" style={{ width: `${pct}%` }} />
-			</div>
-			<div className="v2-sync-meta">
-				<span>
-					{t("message.v2.panel.steps", { done: run?.doneCount ?? 0, total: steps.length })} ·{" "}
-					{t("message.v2.panel.artifacts", { count: run?.artifacts.length ?? 0 })}
-				</span>
-				<span className="v2-sync-pct">{pct}%</span>
-			</div>
-			<div className="v2-sync-body">
-				<div className="v2-sync-section">{t("message.v2.panel.trail")}</div>
+			{autoSync ? t("message.v2.panel.follow") : t("message.v2.panel.resume")}
+		</button>
+	);
+	return (
+		<section className="v2-sync" data-testid="v2-sync-panel" aria-label={t("message.v2.panel.title")}>
+			{artifacts.length > 0 && (
+				<div className="v2-sync-group">
+					<Section label={t("message.v2.panel.sectionArtifacts")} count={artifacts.length} />
+					{artifacts.map((artifact) => (
+						<ArtifactRow
+							key={artifact.path}
+							artifact={artifact}
+							onLocate={() => onFocusStep(artifact.stepId)}
+							t={t}
+						/>
+					))}
+				</div>
+			)}
+			<div className="v2-sync-group">
+				<Section
+					label={t("message.v2.panel.sectionSteps")}
+					count={steps.length ? `${run?.doneCount ?? 0}/${steps.length}` : ""}
+					tool={follow}
+				/>
 				{steps.length === 0 && <p className="v2-sync-empty">{t("message.v2.panel.noSteps")}</p>}
 				{run &&
 					steps.map((step) => (
@@ -183,8 +177,8 @@ export function SyncPanel({
 							key={step.id}
 							step={step}
 							run={run}
-							focused={focused === step.id}
-							onFocus={() => onFocusStep(step.id)}
+							open={focused === step.id}
+							onToggle={() => onToggleStep(step.id, focused === step.id)}
 							render={renderers?.[step.kind]}
 							itemRef={(el) => {
 								items.current[step.id] = el;
@@ -192,18 +186,6 @@ export function SyncPanel({
 							t={t}
 						/>
 					))}
-				<div className="v2-sync-section is-artifacts">{t("message.v2.panel.delivered")}</div>
-				{(run?.artifacts.length ?? 0) === 0 && (
-					<p className="v2-sync-empty">{t("message.v2.panel.noArtifacts")}</p>
-				)}
-				{run?.artifacts.map((artifact) => (
-					<ArtifactRow
-						key={artifact.path}
-						artifact={artifact}
-						onLocate={() => onFocusStep(artifact.stepId)}
-						t={t}
-					/>
-				))}
 			</div>
 		</section>
 	);

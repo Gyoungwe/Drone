@@ -7,7 +7,7 @@ import { useUiStore } from "../../stores/ui";
 import { ProcessBlock, RunDot } from "../conversation/ProcessBlock";
 import { deriveRun } from "../conversation/process-model";
 import { SessionMeadow } from "../conversation/SessionMeadow";
-import { SidePane } from "../conversation/SidePane";
+import { PaneToggle, SidePane } from "../conversation/SidePane";
 import { meadowLabels } from "../conversation/step-text";
 import { useConversationRun, useWaitingTitle } from "../conversation/use-conversation-run";
 import { WithheldNote } from "../conversation/WithheldNote";
@@ -29,7 +29,12 @@ function useSyncPanelState() {
 		setAutoSync(false);
 		setOpen(true);
 	}, []);
-	return { open, setOpen, autoSync, setAutoSync, focused, inspect };
+	// 边栏里点步骤：展开着就收起（同时停止跟随，免得进行中的一步又自己弹开），没展开就展开
+	const toggle = useCallback((stepId: string, wasOpen: boolean) => {
+		setAutoSync(false);
+		setFocused(wasOpen ? null : stepId);
+	}, []);
+	return { open, setOpen, autoSync, setAutoSync, focused, inspect, toggle };
 }
 
 /**
@@ -64,9 +69,7 @@ export function ConversationBlock() {
 						<RunDot state={state} />
 						{t(`message.v2.state.${state}`)}
 					</span>
-					<button type="button" className="v2-chip-btn" onClick={() => panel.setOpen(!panel.open)}>
-						{panel.open ? t("message.v2.panel.hide") : t("message.v2.panel.show")}
-					</button>
+					{!panel.open && <PaneToggle open={false} onClick={() => panel.setOpen(true)} />}
 				</header>
 				<div className="v2-convo-list">
 					<MessageList renderProcess={renderProcess} renderMessage={renderWithheld} />
@@ -83,6 +86,7 @@ export function ConversationBlock() {
 					autoSync={panel.autoSync}
 					onToggleAutoSync={panel.setAutoSync}
 					onFocusStep={panel.inspect}
+					onToggleStep={panel.toggle}
 					onClose={() => panel.setOpen(false)}
 				/>
 			)}

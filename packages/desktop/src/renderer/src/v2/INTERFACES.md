@@ -108,9 +108,11 @@
 - 系统授权框（插件任务授权，决定只在系统对话框里做）：主进程 `app:hostPromptEvent { open, title }` → `useHostPromptStore`（`conversation/host-prompt.ts`，`ConfirmLayer` 挂 `useHostPromptBridge()`），开着时本轮显示「等你定」并提示去系统对话框确认。
 - 过程块 `<ProcessBlock run onInspect? />`：经 `MessageList` 新插槽 `renderProcess(segment)` 换掉旧过程块；状态点 + 标题 + 百分比 → `HorizonStream` → 细线时间轴（`StepKindChip`）。
 - 流光地平线 `<HorizonStream progress state ticks />`：复用启动动画 `drawHorizonProgress`，`toneFor(palette, state)` 换色（等你定琥珀、停止 / 出错灰）。
-- 右侧栏 `<SidePane {...SyncPanelProps} onClose />`：「边栏」与「预览」同级标签。点对话里的超链接（Markdown / 交付卡 → `useUiStore.openResourcePreview`）自动打开并切到预览，
+- 右侧栏 `<SidePane {...SyncPanelProps} onClose />`：「边栏」与「预览」同级标签；开合按钮 `<PaneToggle open onClick />` 与左边栏折叠按钮同款（`workbench-nav-collapse` 样式、`PanelRightIcon` 镜像），开着在页签行右端、收起后在会话顶栏同一位置，中线与左边栏折叠按钮同线。点对话里的超链接（Markdown / 交付卡 → `useUiStore.openResourcePreview`）自动打开并切到预览，
   预览复用旧资源阅读器 `ResourceSidebar`（本地文件按类型、网页、外部协议），`.v2-preview` 换成 V2 外观；关掉预览（`clearResourcePreview`）回到边栏。
-- 边栏 `<SyncPanel run focusedStepId autoSync onToggleAutoSync onFocusStep onClose? renderers? />`：`renderers: Partial<Record<StepKind, (step, run) => ReactNode>>` 供插件自定义竖版详情。
+- 边栏 `<SyncPanel run focusedStepId autoSync onToggleAutoSync onFocusStep onToggleStep renderers? />`（样式 `conversation/sync-panel.css`）：只有两节——产物（有才出现，整行点开 = 预览，「来源」= `onFocusStep`）与轨迹（一行一步：节点 + 标题 + 耗时，对象 / 正文 / 输出点开才看）；
+  状态与百分比不在边栏重复，「跟随」只在运行时出现。点步骤 = `onToggleStep(id, open)`：展开着就收起（并停止跟随），否则展开。
+  `renderers: Partial<Record<StepKind, (step, run) => ReactNode>>` 供插件自定义竖版详情。过程块的流光线只在运行 / 等你定时出现。
 - 会话草坪 `<SessionMeadow progress state labels />`：启动动画同一幅场景（`drawSun / drawMeadow / drawHorizonProgress / drawMilestones / drawSquadron`），
   `nextLead(shown, target, state)` 控制生长、`nextMaturity` 控制植物由小到大（`SplashFrame.maturity`），会话草坪不画太阳；地标注释 `meadowLabels(run, t)` 取本轮真实步骤（失败步骤为「{种类}调用失败」并带 `failed`，不打完成绿点；结束的一轮做完的步骤一律完成态）。画布共用 `useSceneCanvas(draw, animate, min)`：每次更新先补画一帧（窗口失焦时 rAF 被节流也跟得上），再按需拉起 / 停下逐帧循环。
 - 文案：`message.v2.*`（种类、动作进行态 / 完成态、状态、同步栏、草坪默认地标）。

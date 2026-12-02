@@ -1,0 +1,210 @@
+/*
+ * V2 会话右侧「边栏」（重做版）：只有两节——产物（有才出现）与轨迹（一行一步）。
+ * 状态 / 百分比已在会话顶栏与过程块里，这里不重复；去框化细线、语义 Token、4px 网格。
+ * 节点圆点、代码块、链接按钮沿用 conversation.css / popups.css。
+ */
+
+.v2-sync {
+	display: flex;
+	min-height: 0;
+	flex: 1;
+	flex-direction: column;
+	gap: var(--space-5);
+	overflow-y: auto;
+	padding: var(--space-4) var(--space-3) var(--space-5);
+}
+
+.v2-sync-group {
+	display: flex;
+	flex-direction: column;
+}
+
+/* 节标题：小号字 + 等宽计数，右侧可挂「跟随」 */
+.v2-sync-section {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-height: 24px;
+	padding: 0 var(--space-1) var(--space-1);
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	color: var(--color-ink-dim);
+}
+
+.v2-sync-count {
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
+	font-size: 11px;
+	font-weight: 400;
+	font-variant-numeric: tabular-nums;
+	color: var(--color-ink-faint);
+}
+
+.v2-follow {
+	height: 22px;
+	margin-left: auto;
+	padding: 0 var(--space-2);
+	border: 1px solid var(--color-border);
+	border-radius: 999px;
+	background: transparent;
+	font-size: 11px;
+	font-weight: 500;
+	letter-spacing: 0;
+	color: var(--color-ink-dim);
+	cursor: pointer;
+}
+
+.v2-follow.is-on {
+	border-color: var(--color-border-strong);
+	color: var(--color-ink);
+}
+
+.v2-sync-empty {
+	margin: 0;
+	padding: var(--space-1);
+	font-size: 12px;
+	color: var(--color-ink-faint);
+}
+
+/* ---------- 轨迹：一行一步 ---------- */
+.v2-sync-row {
+	display: flex;
+	width: 100%;
+	height: 30px;
+	align-items: center;
+	gap: var(--space-2);
+	padding: 0 var(--space-1);
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	text-align: left;
+	cursor: pointer;
+}
+
+.v2-sync-row:hover {
+	background: var(--color-hover);
+}
+
+.v2-sync-row > .v2-step-node {
+	margin-top: 0;
+}
+
+.v2-sync-row-title {
+	min-width: 0;
+	flex: 1;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 12px;
+	color: var(--color-ink-dim);
+}
+
+.v2-sync-row-title.is-done {
+	color: var(--color-ink);
+}
+
+.v2-sync-row-title.is-active,
+.v2-sync-row-title.is-open {
+	font-weight: 600;
+	color: var(--color-ink);
+}
+
+.v2-sync-row-title.is-error {
+	color: var(--color-err);
+}
+
+.v2-sync-row-meta {
+	flex: none;
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	color: var(--color-ink-faint);
+}
+
+.v2-sync-row-meta.is-waiting {
+	font-weight: 500;
+	color: var(--color-warn);
+}
+
+/* 展开的明细：左侧 2px 细线跟着这一步的状态色 */
+.v2-sync-detail {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	margin: var(--space-1) 0 var(--space-2) 7px;
+	padding: var(--space-1) 0 var(--space-1) var(--space-3);
+	border-left: 2px solid var(--color-border-strong);
+}
+
+.v2-sync-detail.is-done {
+	border-left-color: var(--color-ok);
+}
+
+.v2-sync-detail.is-active {
+	border-left-color: var(--color-stream-mid, var(--color-accent));
+}
+
+.v2-sync-detail.is-waiting {
+	border-left-color: var(--color-warn);
+}
+
+.v2-sync-detail.is-error {
+	border-left-color: var(--color-err);
+}
+
+.v2-sync-target {
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
+	font-size: 11px;
+	line-height: 16px;
+	color: var(--color-ink-dim);
+	overflow-wrap: anywhere;
+}
+
+/* ---------- 产物：整行点开预览，右侧「来源」 ---------- */
+.v2-artifact {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	border-radius: var(--radius-sm);
+}
+
+.v2-artifact:hover {
+	background: var(--color-hover);
+}
+
+.v2-artifact-main {
+	display: flex;
+	min-width: 0;
+	flex: 1;
+	flex-direction: column;
+	gap: 1px;
+	padding: 6px var(--space-1);
+	border: 0;
+	background: transparent;
+	text-align: left;
+	cursor: pointer;
+}
+
+.v2-artifact-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--color-ink);
+}
+
+.v2-artifact-path {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: 400 11px / 16px var(--v2-font-mono, ui-monospace, monospace);
+	color: var(--color-ink-faint);
+}
+
+.v2-artifact > .v2-link-btn {
+	flex: none;
+	align-self: center;
+	padding-right: var(--space-1);
+	font-size: 11px;
+}
