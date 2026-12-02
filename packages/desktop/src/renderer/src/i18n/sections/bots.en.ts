@@ -1,5 +1,7 @@
 import type { zhBots } from "./bots.zh";
 
+import { enBotsV2 } from "./bots-v2.en";
+
 export const enBots: typeof zhBots = {
 	nav: {
 		label: "Bots",
@@ -317,4 +319,5 @@ export const enBots: typeof zhBots = {
 			"Bot models are set in each bot's settings on the Bots page; only the four internal knowledge-base steps stay here.",
 		open: "Open the Bots page",
 	},
+	v2: enBotsV2,
 };

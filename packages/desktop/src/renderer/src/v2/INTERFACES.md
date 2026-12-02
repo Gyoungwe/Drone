@@ -109,3 +109,17 @@
   `nextLead(shown, target, state)` 控制生长；地标注释 `meadowLabels(run, t)` 取本轮真实步骤。画布共用 `useSceneCanvas(draw, animate, min)`。
 - 文案：`message.v2.*`（种类、动作进行态 / 完成态、状态、同步栏、草坪默认地标）。
 
+
+## Bot 设置（`bots/BotSettingsView`）
+
+- 挂载：主区路由 `resolveV2Route("bots") → { kind: "bots" }`（侧栏「Bot」入口）。负责人设计稿 BotSettingsView，形象用自有 `BotAvatar`（insect-art + 来源角标 D/U/P）。
+- 数据：名册 `useBotsStore`（`load(cwd) / select(key)`）；详情与保存 `useBotDetail(row, cwd) → { detail, saving, save(patch) }`（`bots/use-bot-detail.ts`，digest 变化重读）。
+- 动作（`bots/bot-actions.ts`）：`botEditability(bot) → "copy-on-write" | "editable" | "read-only"`（自带首改先 `copyBuiltinBot`，项目里带的只读）；
+  `draftFromDetail(detail, patch)`（不在 patch 里的字段沿用详情：定时任务、工作方案、定义里的模型、启用 / 记忆 / 权限）；`saveBotPatch / restoreBuiltinBot（删掉覆盖自带的用户版）/ createBot`。
+  `BotPatch` = name / description / prompt（soul.md 正文）/ tools / avatar / memory / enabled / memoryAccess / permission。
+- 分区（`bots/BotSections.tsx`，复用设置页排版原语 `GroupLabel / Rows / SettingRow / Segmented / Select`）：基础信息与模型（模型 = 按名字的偏好 `setSubagentModel`）、
+  soul.md（失焦才保存；`fileAction("openInEditor", path)`）、记忆访问（全局 / 项目各 off / read / readwrite + 要点默认层）、执行权限（ask / full，full 显示提醒）、定时任务与工作方案只读摘要。
+- 能力挂载（`bots/CapabilitySection.tsx`）：已挂载 = 定义的 `tools`，按 `bot-tools` 用途分组筛选与移除；「从宿主选择」= `EditorialModal` 勾选清单；
+  「从 URL 安装技能」= 复用 `AddSkillRepoDialog` + `addSkillRepository`（技能源对所有助手可用）。MCP / 连接器 / 工具的 URL 安装待建。
+- 新建（`bots/CreateBotModal.tsx`，`EditorialModal`）：形象 + 名称 + 职责，正文按 `bots.v2.soulDraft` 起稿；删除自定义走 `askConfirm`；待确认定义显示确认条（`approveBot`）。
+- 后端字段（`shared/host-api/bots.ts`）：`enabled`（停用不派发、定时不触发，主 bot 不可停用）、`memoryAccess: { global, project }`、`permission: "ask" | "full"`（full 仍询问不可逆 / sessionOnly / bot 定义确认）。

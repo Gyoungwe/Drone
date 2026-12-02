@@ -1,4 +1,6 @@
 /** Bot 页（名册、详情、工作记录、编辑表单、确认）。用研究者的说法，不用工程叫法。 */
+import { zhBotsV2 } from "./bots-v2.zh";
+
 export const zhBots = {
 	nav: {
 		label: "Bot",
@@ -302,4 +304,5 @@ export const zhBots = {
 		pointer: "bot 的模型在左侧「Bot」页里各自的设定中改；这里只留知识库的四个内部工序。",
 		open: "打开 Bot 页",
 	},
+	v2: zhBotsV2,
 };

@@ -52,6 +52,8 @@ vi.mock("../components/workbench/WorkbenchNav", () => ({
 	),
 }));
 
+vi.mock("./bots/BotSettingsView", () => ({ BotSettingsView: () => <div data-testid="v2-bot-settings" /> }));
+
 import { AppV2 } from "./AppV2";
 
 afterEach(() => {
@@ -95,11 +97,21 @@ describe("AppV2 sidebar", () => {
 	it("shows a not-built page naming the destination for sidebar entries V2 has not built", () => {
 		useI18nStore.setState({ language: "zh" });
 		useSessionsStore.setState({ activeSessionId: "s-4" });
-		useUiStore.setState({ view: "bots" });
+		useUiStore.setState({ view: "memory" });
 		render(<AppV2 />);
 
 		expect(screen.queryByTestId("v2-home")).toBeNull();
-		expect(screen.getByTestId("v2-not-built").textContent).toContain("「Bot」还没搭");
+		expect(screen.getByTestId("v2-not-built").textContent).toContain("还没搭");
 		expect(screen.getByTestId("permission-card")).toBeTruthy();
+	});
+});
+
+describe("AppV2 bots", () => {
+	it("the sidebar Bot entry opens the V2 bot settings page", () => {
+		useSessionsStore.setState({ activeSessionId: "s-5" });
+		useUiStore.setState({ view: "bots" });
+		render(<AppV2 />);
+		expect(screen.getByTestId("v2-bot-settings")).toBeTruthy();
+		expect(screen.queryByTestId("v2-not-built")).toBeNull();
 	});
 });

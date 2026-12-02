@@ -17,6 +17,7 @@ import { NotBuiltBlock } from "./blocks/NotBuiltBlock";
 import { SettingsButton } from "./blocks/SettingsButton";
 import { SidebarProjects } from "./blocks/SidebarProjects";
 import { ToastStack } from "./blocks/ToastStack";
+import { BotSettingsView } from "./bots/BotSettingsView";
 import { SettingsSheet } from "./settings/SettingsSheet";
 import { useApplyV2Prefs } from "./settings/v2-prefs";
 import { resolveV2Route } from "./v2-route";
@@ -37,6 +38,7 @@ function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
 	const route = resolveV2Route(view, showEmpty);
 	if (route.kind === "home") return <HomeBlock />;
 	if (route.kind === "conversation") return <ConversationBlock />;
+	if (route.kind === "bots") return <BotSettingsView />;
 	const name = route.kind === "notBuilt" ? t(route.labelKey) : (pluginTitle ?? t("workbench.nav.extensions"));
 	return <NotBuiltBlock name={name} />;
 }

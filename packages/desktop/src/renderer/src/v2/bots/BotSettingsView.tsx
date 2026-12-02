@@ -1,0 +1,189 @@
+import type { BotDetail } from "@drone/shared";
+import { useEffect, useState } from "react";
+import { getPi } from "../../api";
+import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
+import { Switch } from "../../components/ui/Switch";
+import { useT } from "../../i18n";
+import { type BotRow, useBotsStore } from "../../stores/bots";
+import { useSessionsStore } from "../../stores/sessions";
+import { pushToast } from "../../stores/toasts";
+import { askConfirm } from "../confirm-store";
+import "../settings/settings.css";
+import "./bots.css";
+import { BotRail } from "./BotRail";
+import { BasicsSection, MemorySection, PermissionSection, ScheduleSummary, SoulSection } from "./BotSections";
+import { botEditability, createBot, restoreBuiltinBot } from "./bot-actions";
+import { CapabilitySection } from "./CapabilitySection";
+import { CreateBotModal, type NewBotInput } from "./CreateBotModal";
+import { useBotDetail } from "./use-bot-detail";
+
+const fail = (error: unknown) =>
+	pushToast("error", "bots.v2.failed", String((error as Error)?.message ?? error));
+
+function badgeKey(detail: BotDetail) {
+	if (detail.overridesBuiltin) return "bots.v2.badgeOverride" as const;
+	if (detail.source === "builtin") return "bots.v2.badgeBuiltin" as const;
+	return detail.source === "project" ? ("bots.v2.badgeProject" as const) : ("bots.v2.badgeCustom" as const);
+}
+
+function DetailHeader({
+	detail,
+	readOnly,
+	onToggle,
+}: {
+	detail: BotDetail;
+	readOnly: boolean;
+	onToggle: (on: boolean) => void;
+}) {
+	const t = useT();
+	return (
+		<header className="v2-bot-head">
+			<BotAvatar kind={resolveBotAvatar(detail.avatar, detail.name)} size={54} source={detail.source} />
+			<div className="min-w-0 flex-1">
+				<div className="v2-bot-name">
+					{detail.name}
+					<span className="v2-bot-tag">{t(badgeKey(detail))}</span>
+				</div>
+				<div className="v2-bot-role">{detail.description}</div>
+			</div>
+			<span className="v2-bot-switch" title={detail.main ? t("bots.v2.mainCannotDisable") : undefined}>
+				{detail.enabled ? t("bots.v2.enabled") : t("bots.v2.disabled")}
+				<Switch
+					checked={detail.enabled}
+					disabled={readOnly || detail.main}
+					aria-label={t("bots.v2.toggleLabel")}
+					onCheckedChange={onToggle}
+				/>
+			</span>
+		</header>
+	);
+}
+
+function ApproveBar({ row, onDone }: { row: BotRow; onDone: () => void }) {
+	const t = useT();
+	const { bot } = row;
+	if (bot.approval !== "pending" || !bot.digest) return null;
+	const approve = () =>
+		void getPi()
+			.approveBot({ id: bot.id, digest: bot.digest ?? "", ...(row.cwd ? { cwd: row.cwd } : {}) })
+			.then(onDone)
+			.catch(fail);
+	return (
+		<div className="v2-bot-approve" role="status">
+			<div>
+				<strong>{t("bots.v2.approveTitle")}</strong>
+				<p>{t("bots.v2.approveBody")}</p>
+			</div>
+			<button type="button" className="v2-bot-btn is-primary" onClick={approve}>
+				{t("bots.v2.approveButton")}
+			</button>
+		</div>
+	);
+}
+
+function DeleteRow({ detail, onDeleted }: { detail: BotDetail; onDeleted: () => void }) {
+	const t = useT();
+	const remove = async () => {
+		const ok = await askConfirm({
+			title: t("bots.v2.deleteConfirmTitle", { name: detail.name }),
+			body: t("bots.v2.deleteConfirmBody"),
+			confirmLabel: t("common.delete"),
+			danger: true,
+		});
+		if (ok && (await getPi().deleteBot(detail.id))) onDeleted();
+	};
+	return (
+		<div className="v2-bot-delete">
+			<div>
+				<div className="v2-bot-delete-title">{t("bots.v2.deleteTitle")}</div>
+				<div className="v2-bot-role">{t("bots.v2.deleteHint")}</div>
+			</div>
+			<button type="button" className="v2-bot-btn is-danger" onClick={() => void remove().catch(fail)}>
+				{t("bots.v2.deleteButton")}
+			</button>
+		</div>
+	);
+}
+
+function DetailPane({ row, cwd }: { row: BotRow; cwd: string | null }) {
+	const t = useT();
+	const { detail, saving, save } = useBotDetail(row, cwd);
+	const reload = () => void useBotsStore.getState().load(cwd);
+	if (!detail) return <main className="v2-bot-main" />;
+	const mode = botEditability(detail);
+	const readOnly = mode === "read-only" || saving;
+	const custom = detail.source === "user" && !detail.overridesBuiltin;
+	return (
+		<main className="v2-bot-main" data-testid="v2-bot-detail">
+			<div className="v2-bot-col">
+				<DetailHeader detail={detail} readOnly={readOnly} onToggle={(enabled) => void save({ enabled })} />
+				<ApproveBar row={row} onDone={reload} />
+				{mode !== "editable" && (
+					<p className="v2-bot-note">
+						{mode === "read-only" ? t("bots.v2.readOnlyProject") : t("bots.v2.copyHint")}
+					</p>
+				)}
+				<BasicsSection detail={detail} readOnly={readOnly} save={(p) => void save(p)} />
+				<SoulSection
+					detail={detail}
+					readOnly={readOnly}
+					save={(p) => void save(p)}
+					onRestore={
+						detail.overridesBuiltin ? () => void restoreBuiltinBot(detail, cwd).catch(fail) : undefined
+					}
+				/>
+				<MemorySection detail={detail} readOnly={readOnly} save={(p) => void save(p)} />
+				<CapabilitySection detail={detail} readOnly={readOnly} save={(p) => void save(p)} />
+				<PermissionSection detail={detail} readOnly={readOnly} save={(p) => void save(p)} />
+				<ScheduleSummary detail={detail} />
+				{custom && <DeleteRow detail={detail} onDeleted={reload} />}
+			</div>
+		</main>
+	);
+}
+
+/**
+ * V2 Bot 设置页（负责人设计稿 BotSettingsView，接真实名册与定义文件）：
+ * 左栏名册（insect-art 形象），右栏逐项配置，每项修改直接写回定义文件（自带的先复制成你的版本）。
+ */
+export function BotSettingsView() {
+	const cwd = useSessionsStore((s) => s.cwd);
+	const rows = useBotsStore((s) => s.rows);
+	const selectedKey = useBotsStore((s) => s.selectedKey);
+	const [creating, setCreating] = useState(false);
+	const [busy, setBusy] = useState(false);
+	useEffect(() => {
+		void useBotsStore.getState().load(cwd);
+	}, [cwd]);
+	const row = rows.find((r) => r.key === selectedKey) ?? rows.find((r) => r.bot.main) ?? rows[0] ?? null;
+	const create = async (input: NewBotInput) => {
+		setBusy(true);
+		try {
+			const saved = await createBot(input, cwd);
+			useBotsStore.getState().select(saved.id);
+			setCreating(false);
+		} catch (error) {
+			fail(error);
+		} finally {
+			setBusy(false);
+		}
+	};
+	return (
+		<div className="v2-bot-view" data-testid="v2-bot-settings">
+			<BotRail
+				rows={rows}
+				selectedKey={row?.key ?? null}
+				onSelect={(key) => useBotsStore.getState().select(key)}
+				onCreate={() => setCreating(true)}
+			/>
+			{row && <DetailPane key={row.key} row={row} cwd={cwd} />}
+			{creating && (
+				<CreateBotModal
+					busy={busy}
+					onClose={() => setCreating(false)}
+					onCreate={(input) => void create(input)}
+				/>
+			)}
+		</div>
+	);
+}
