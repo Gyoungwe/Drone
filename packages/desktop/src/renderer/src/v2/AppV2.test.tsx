@@ -6,13 +6,15 @@ import { useSessionsStore } from "../stores/sessions";
 import { useUiStore } from "../stores/ui";
 
 const calls = vi.hoisted(() => ({
-	bootstrap: [] as Array<string | null>,
+	bootstrap: 0,
 	dock: [] as Array<string | null>,
 }));
 
 vi.stubGlobal("React", React);
 vi.mock("../hooks/use-app-bootstrap", () => ({
-	useAppBootstrap: (id: string | null) => calls.bootstrap.push(id),
+	useAppBootstrap: () => {
+		calls.bootstrap += 1;
+	},
 }));
 vi.mock("../hooks/use-confirm-requests", () => ({
 	useConfirmRequests: () => ({
@@ -73,7 +75,7 @@ import { AppV2 } from "./AppV2";
 afterEach(() => {
 	cleanup();
 	useUiStore.setState({ view: "chat" });
-	calls.bootstrap.length = 0;
+	calls.bootstrap = 0;
 	calls.dock.length = 0;
 });
 
@@ -83,7 +85,7 @@ describe("AppV2 home block", () => {
 		render(<AppV2 />);
 
 		expect(screen.getByTestId("v2-home")).toBeTruthy();
-		expect(calls.bootstrap).toContain("s-1");
+		expect(calls.bootstrap).toBeGreaterThan(0);
 		// 弹层样式范围：portal 到 body 的弹窗也属于 V2
 		expect(document.documentElement.dataset.ui).toBe("v2");
 	});

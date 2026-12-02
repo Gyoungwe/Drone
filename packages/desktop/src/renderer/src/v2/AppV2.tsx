@@ -45,12 +45,12 @@ function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
 
 /**
  * V2 外壳：顶部拖动条 + 左侧边栏（直接复用旧界面 WorkbenchNav）+ 主区 + 确认层。积木放 blocks/ 逐步加。
- * 启动链路与旧界面共用（useAppBootstrap，含开屏就绪信号）；
+ * 启动链路见 useAppBootstrap（不加载插件界面代码）；
  * 设置 / 示例任务 / 知识库弹层 / 提示条 / V2 弹层（右键菜单 + 输入与确认弹窗）是侧栏与主页会打开的全局宿主。
  */
 export function AppV2() {
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
-	useAppBootstrap(activeSessionId);
+	useAppBootstrap();
 	useApplyV2Prefs();
 	// 弹层换肤范围：portal 到 body 的弹窗也要吃到 V2 样式（popups.css 用 :root[data-ui="v2"]）
 	useEffect(() => {
