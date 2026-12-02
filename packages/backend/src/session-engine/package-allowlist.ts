@@ -31,10 +31,14 @@ export function insidePath(root: string, path: string): boolean {
 function manifestOf(root: string): Record<string, unknown> | undefined {
 	const path = join(root, "package.json");
 	if (!existsSync(path)) return undefined;
-	const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-	return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-		? (parsed as Record<string, unknown>)
-		: undefined;
+	try {
+		const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+		return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+			? (parsed as Record<string, unknown>)
+			: undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /** 宿主内置与第一方插件（与 git / 本地安装拒收的身份相同）：`@gyoungwe/*`、内置包名、带 `drone` 声明或 plugin.manifest.json。 */

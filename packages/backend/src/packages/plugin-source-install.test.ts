@@ -98,7 +98,51 @@ describe("git / local Pi plugin sources: refusals and wrapping", () => {
 		await expect(admin.previewPluginSource({ kind: "local", path: source })).rejects.toThrow(/escapes/u);
 		expect(existsSync(join(agentDir, "settings.json"))).toBe(false);
 	});
+});
 
+describe("git / local Pi plugin sources: manifest containment and conflict resilience", () => {
+	it("refuses package.json pi entry paths that traverse outside the package directory", async () => {
+		const { root, admin } = await setup();
+		const outside = join(root, "outside.js");
+		await writeFile(outside, "export default () => {};\n");
+		for (const [label, manifest] of [
+			[
+				"parent traversal in extensions",
+				{ name: "bad-ext", pi: { extensions: ["./extensions/ok.ts", "../outside.js"] } },
+			],
+			[
+				"absolute path in extensions",
+				{ name: "abs-ext", pi: { extensions: ["./extensions/ok.ts", outside] } },
+			],
+			[
+				"parent traversal in skills",
+				{ name: "bad-skill", pi: { extensions: ["./extensions/ok.ts"], skills: ["../outside-skill"] } },
+			],
+		] as const) {
+			const dir = join(root, label.replace(/\s+/g, "-"));
+			await mkdir(join(dir, "extensions"), { recursive: true });
+			await writeFile(join(dir, "extensions", "ok.ts"), "export default () => {};\n");
+			await writeFile(join(dir, "package.json"), JSON.stringify(manifest));
+			await expect(admin.previewPluginSource({ kind: "local", path: dir })).rejects.toThrow(
+				/stays? inside|outside|invalid|escapes/iu,
+			);
+		}
+	});
+
+	it("survives a malformed existing package.json when checking name conflicts", async () => {
+		const { root, agentDir, admin } = await setup();
+		const broken = join(root, "broken-existing");
+		await mkdir(broken, { recursive: true });
+		await writeFile(join(broken, "package.json"), "{not-json");
+		await writeFile(join(agentDir, "settings.json"), JSON.stringify({ packages: [broken] }));
+		const source = join(root, "valid-plugin");
+		await writePackage(source, "valid-plugin");
+		const preview = await admin.previewPluginSource({ kind: "local", path: source });
+		expect(preview.conflict).toBeNull();
+	});
+});
+
+describe("git / local Pi plugin sources: wrapping and git pinning", () => {
 	it("wraps a single extension file as its own package root", async () => {
 		const { root, admin } = await setup();
 		const file = join(root, "Hello World.ts");

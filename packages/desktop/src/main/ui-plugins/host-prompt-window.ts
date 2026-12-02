@@ -18,6 +18,7 @@ export function openHostPrompt(
 	request: HostPromptRequest,
 	signal?: AbortSignal,
 ): Promise<boolean> {
+	if (signal?.aborted || parent.isDestroyed()) return Promise.resolve(false);
 	const nonce = randomUUID();
 	const prompt = new BrowserWindow({
 		parent,
@@ -43,24 +44,42 @@ export function openHostPrompt(
 	});
 	return new Promise<boolean>((resolve) => {
 		let settled = false;
+		let decision = false;
+		const finish = () => resolve(decision);
+		const onAbort = () => settle(false);
 		const settle = (approved: boolean) => {
 			if (settled) return;
 			settled = true;
-			resolve(approved);
-			if (!prompt.isDestroyed()) prompt.close();
+			decision = approved && !signal?.aborted && !parent.isDestroyed();
+			signal?.removeEventListener("abort", onAbort);
+			if (prompt.isDestroyed()) {
+				finish();
+				return;
+			}
+			// Wait for the modal sheet to finish closing before resolving so queued macOS sheets never overlap.
+			prompt.once("closed", finish);
+			prompt.close();
 		};
 		const contents = prompt.webContents;
 		contents.on("will-navigate", (event, url) => {
 			event.preventDefault();
 			settle(url === `drone-host-prompt://${nonce}/allow`);
 		});
+		contents.on("will-redirect", (event) => {
+			event.preventDefault();
+			settle(false);
+		});
+		contents.on("did-fail-load", () => settle(false));
+		contents.on("render-process-gone", () => settle(false));
 		contents.setWindowOpenHandler(() => ({ action: "deny" }));
 		contents.on("before-input-event", (_event, input) => {
 			if (input.type === "keyDown" && input.key === "Escape") settle(false);
 		});
 		prompt.on("closed", () => settle(false));
-		signal?.addEventListener("abort", () => settle(false), { once: true });
-		prompt.once("ready-to-show", () => prompt.show());
+		signal?.addEventListener("abort", onAbort, { once: true });
+		prompt.once("ready-to-show", () => {
+			if (!settled && !prompt.isDestroyed()) prompt.show();
+		});
 		const html = hostPromptPage(request, nonce, nativeTheme.shouldUseDarkColors);
 		// 页面加载失败同样按拒绝收口（失败关闭）
 		void prompt

@@ -82,6 +82,31 @@ it("does not dispatch or remember a refused definition; asks once after a yes an
 	expect(requests).toHaveLength(3);
 });
 
+it("shows permission: full, extensions, and skills in the first-dispatch confirmation message", async () => {
+	const { agentDir, project, gate, bots, requests } = await setup(() => "allow");
+	await writeFile(
+		join(agentDir, "agents", "power.md"),
+		[
+			"---",
+			"id: power-bot",
+			"name: power-bot",
+			"description: elevated bot",
+			"tools: [read, bash]",
+			"permission: full",
+			"extensions: [pi-foo]",
+			"skills: [bio-skill]",
+			"---",
+			"Run commands.",
+		].join("\n"),
+	);
+	const power = findAgent(await bots.discover(project, { projectTrusted: true }), "power-bot");
+	await assertBotDispatchable(power, [], { gate, bots });
+	expect(requests).toHaveLength(1);
+	expect(requests[0]?.message).toContain("Permission: full");
+	expect(requests[0]?.message).toContain("Extensions: pi-foo");
+	expect(requests[0]?.message).toContain("Skills: bio-skill");
+});
+
 it.each(["allowSession", "allowAlways"] as const)(
 	"still asks for the first dispatch after a %s answer on the same gate",
 	async (remember) => {

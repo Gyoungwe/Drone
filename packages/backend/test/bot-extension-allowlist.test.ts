@@ -8,7 +8,7 @@ import { serializeDefinition } from "../src/bots/definition-file";
 import { mainBotLayers } from "../src/bots/main-bot";
 import { BotRuntime } from "../src/bots/runtime";
 import { BotService } from "../src/services/bots";
-import { mainPackageOptions } from "../src/session-engine/package-allowlist";
+import { mainPackageOptions, thirdPartyPackages } from "../src/session-engine/package-allowlist";
 import { DefaultResourceLoader, SettingsManager } from "../src/session-engine/sdk";
 import { childExtensionOptions } from "../src/tools/subagent/child-extensions";
 
@@ -184,5 +184,13 @@ describe("the main session follows the main bot's extensions", () => {
 		const kept = [world.bar, world.official].map((dir) => join(dir, "index.ts")).sort();
 		expect(await load(world, layers.extensions)).toEqual(kept);
 		expect(await load(world, [])).toEqual([join(world.official, "index.ts")]);
+	});
+
+	it("ignores a corrupt package.json instead of crashing package allowlist resolution", () => {
+		const world = packageWorld();
+		writeFileSync(join(world.foo, "package.json"), "{corrupt-json");
+		const found = thirdPartyPackages(world.project, world.agentDir, world.settings());
+		expect(found.map((pkg) => pkg.name)).toContain("pi-bar");
+		expect(found.map((pkg) => pkg.source)).toContain(world.foo);
 	});
 });

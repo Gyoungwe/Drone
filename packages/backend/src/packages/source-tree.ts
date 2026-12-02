@@ -67,9 +67,25 @@ export async function fetchGitSnapshot(
 	ref: string | undefined,
 	directory: string,
 ): Promise<string> {
-	await git(["init", "--quiet", directory]);
-	await git(["fetch", "--quiet", "--depth", "1", "--no-tags", "--", url, ref ?? "HEAD"], directory);
-	await git(["-c", "advice.detachedHead=false", "checkout", "--quiet", "FETCH_HEAD"], directory);
+	const isRemote = /^(?:https?:|ssh:|[\w.-]+@[\w.-]+:)/u.test(url);
+	const safeConfig = [
+		"-c",
+		"protocol.ext.allow=never",
+		"-c",
+		"submodule.recurse=false",
+		"-c",
+		"core.hooksPath=/dev/null",
+		...(isRemote ? ["-c", "protocol.file.allow=never"] : []),
+	];
+	await git([...safeConfig, "init", "--quiet", directory]);
+	await git(
+		[...safeConfig, "fetch", "--quiet", "--depth", "1", "--no-tags", "--", url, ref ?? "HEAD"],
+		directory,
+	);
+	await git(
+		[...safeConfig, "-c", "advice.detachedHead=false", "checkout", "--quiet", "FETCH_HEAD"],
+		directory,
+	);
 	const commit = await git(["rev-parse", "HEAD"], directory);
 	if (!/^[0-9a-f]{40}$/u.test(commit)) throw new Error("Git source did not resolve to a commit");
 	return commit;

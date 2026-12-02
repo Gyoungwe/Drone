@@ -26,7 +26,7 @@ export async function moveSessionTo(
 ): Promise<void> {
 	if (!session.sessionFile || session.cwd === target.cwd) return;
 	const pi = getPi();
-	await pi.ensureProjectTrust(target.cwd);
+	if (!(await pi.ensureProjectTrust(target.cwd))) return;
 	const { sessionFile } = await pi.moveSessionToProject(session.sessionId, session.sessionFile, target.cwd);
 	const sessions = useSessionsStore.getState();
 	const wasActive = sessions.activeSessionId === session.sessionId;

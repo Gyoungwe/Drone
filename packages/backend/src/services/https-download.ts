@@ -47,7 +47,10 @@ async function readLimited(body: ReadableStream<Uint8Array>, limit: number): Pro
 			const { done, value } = await reader.read();
 			if (done) return Buffer.concat(chunks, length);
 			length += value.byteLength;
-			if (length > limit) throw new Error(`Download exceeds the ${limit}-byte limit`);
+			if (length > limit) {
+				await reader.cancel().catch(() => undefined);
+				throw new Error(`Download exceeds the ${limit}-byte limit`);
+			}
 			chunks.push(value);
 		}
 	} finally {

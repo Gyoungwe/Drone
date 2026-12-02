@@ -124,3 +124,35 @@ describe("moveSessionToProject", () => {
 		expect(existsSync(file)).toBe(true);
 	});
 });
+
+describe("moveSessionToProject: trust and source path boundaries", () => {
+	it("refuses moving a session into an untrusted target project without touching files", async () => {
+		const { file, id } = makeSession();
+		const forkToCwd = vi.fn(deps().forkToCwd);
+		await expect(
+			moveSessionToProject(deps({ forkToCwd, isProjectTrusted: () => false }), {
+				sessionId: id,
+				sessionFile: file,
+				targetCwd: dirs.b,
+			}),
+		).rejects.toThrow(/not trusted/iu);
+		expect(forkToCwd).not.toHaveBeenCalled();
+		expect(existsSync(file)).toBe(true);
+	});
+
+	it("refuses moving a file outside the allowed sessions root", async () => {
+		const { file, id } = makeSession();
+		const otherRoot = join(dirs.root, "only-here");
+		mkdirSync(otherRoot);
+		const forkToCwd = vi.fn(deps().forkToCwd);
+		await expect(
+			moveSessionToProject(deps({ forkToCwd, sessionsRoot: otherRoot }), {
+				sessionId: id,
+				sessionFile: file,
+				targetCwd: dirs.b,
+			}),
+		).rejects.toThrow(/outside|session file/iu);
+		expect(forkToCwd).not.toHaveBeenCalled();
+		expect(existsSync(file)).toBe(true);
+	});
+});

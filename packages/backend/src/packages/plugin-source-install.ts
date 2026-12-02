@@ -260,6 +260,19 @@ async function takeSnapshot(
 	}
 }
 
+/** Ensure every relative Pi manifest entry stays strictly inside the package directory. */
+function assertContainedPiEntries(directory: string, field: string, entries: readonly string[]): void {
+	const root = resolve(directory);
+	for (const entry of entries) {
+		if (entry.includes("\0") || isAbsolute(entry) || /^[A-Za-z]:[\\/]/u.test(entry))
+			throw new Error(`package.json pi.${field} entry must stay inside the package: ${entry}`);
+		const target = resolve(root, entry);
+		const rel = relative(root, target);
+		if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`))
+			throw new Error(`package.json pi.${field} entry escapes the package: ${entry}`);
+	}
+}
+
 async function readManifest(directory: string): Promise<Manifest> {
 	const path = join(directory, "package.json");
 	if (!existsSync(path)) throw new Error("A plugin directory must contain package.json");
@@ -273,6 +286,16 @@ async function readManifest(directory: string): Promise<Manifest> {
 	if (manifest.drone !== undefined || existsSync(join(directory, "plugin.manifest.json")))
 		throw new Error("Drone host/desktop declarations are only supported for verified npm installs");
 	const pi = (manifest.pi && typeof manifest.pi === "object" ? manifest.pi : {}) as Record<string, unknown>;
+	const extensions =
+		pi.extensions === undefined && existsSync(join(directory, "extensions"))
+			? ["extensions/"]
+			: stringList(pi.extensions);
+	const skills =
+		pi.skills === undefined && existsSync(join(directory, "skills")) ? ["skills/"] : stringList(pi.skills);
+	assertContainedPiEntries(directory, "extensions", extensions);
+	assertContainedPiEntries(directory, "skills", skills);
+	assertContainedPiEntries(directory, "prompts", stringList(pi.prompts));
+	assertContainedPiEntries(directory, "themes", stringList(pi.themes));
 	const dependencies =
 		manifest.dependencies && typeof manifest.dependencies === "object"
 			? Object.keys(manifest.dependencies)
@@ -281,12 +304,8 @@ async function readManifest(directory: string): Promise<Manifest> {
 		packageName: name,
 		...(typeof version === "string" ? { version } : {}),
 		...(typeof description === "string" ? { description: description.slice(0, 1000) } : {}),
-		extensions:
-			pi.extensions === undefined && existsSync(join(directory, "extensions"))
-				? ["extensions/"]
-				: stringList(pi.extensions),
-		skills:
-			pi.skills === undefined && existsSync(join(directory, "skills")) ? ["skills/"] : stringList(pi.skills),
+		extensions,
+		skills,
 		dependencies,
 	};
 }
@@ -312,6 +331,10 @@ function identityOf(request: SourceRequest, snapshot: Snapshot) {
 function packageNameAt(path: string): string | undefined {
 	const manifest = join(path, "package.json");
 	if (!existsSync(manifest)) return undefined;
-	const { name } = JSON.parse(readFileSync(manifest, "utf8")) as { name?: unknown };
-	return typeof name === "string" ? name : undefined;
+	try {
+		const { name } = JSON.parse(readFileSync(manifest, "utf8")) as { name?: unknown };
+		return typeof name === "string" ? name : undefined;
+	} catch {
+		return undefined;
+	}
 }

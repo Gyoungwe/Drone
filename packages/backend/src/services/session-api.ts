@@ -1,4 +1,6 @@
+import { realpathSync } from "node:fs";
 import { unlink } from "node:fs/promises";
+import { join } from "node:path";
 import type {
 	AskResponse,
 	ContextUsageInfo,
@@ -28,6 +30,7 @@ import type { TaskGrantStore } from "../plugins/task-grants";
 import { workspaceCapabilityHandlers } from "../plugins/workspace-capabilities";
 import { walkProjectFiles } from "../project/files";
 import { TraceRecorder } from "../session/trace";
+import { getAgentDir, hasTrustRequiringProjectResources } from "../session-engine/sdk";
 import { SessionRecordStore } from "../session-engine/session-records";
 import type {
 	AskHandler,
@@ -169,6 +172,11 @@ export class SessionServiceApi extends SessionSettingsApi {
 					const entry = this.host.registry.get(id);
 					return entry ? entry.session.isStreaming || entry.session.isCompacting : undefined;
 				},
+				isProjectTrusted: (dir) =>
+					this.host.options.projectTrust === false ||
+					!hasTrustRequiringProjectResources(dir) ||
+					this.host.projectTrust.store.get(realpathSync(dir)) === true,
+				sessionsRoot: join(getAgentDir(), "sessions"),
 				forkToCwd: (file, cwd) => this.host.sessionEngine.forkToCwd(file, cwd),
 				deleteSession: (id, file) => this.deleteSession(id, file),
 				log,

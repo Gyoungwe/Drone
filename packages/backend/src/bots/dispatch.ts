@@ -182,6 +182,11 @@ function confirmationText(agent: SubagentDefinition, digest: string, extra: stri
 		`File: ${oneLine(agent.path ?? "(unknown)", 1000)}`,
 		`Content SHA-256: ${digest}`,
 		`Tools: ${oneLine(agent.tools.join(", "), 2000) || "(none)"}`,
+		...(bot?.permission === "full"
+			? ["Permission: full (auto-allows routine tool confirmations; irreversible actions still ask)"]
+			: []),
+		...(bot?.extensions?.length ? [`Extensions: ${oneLine(bot.extensions.join(", "), 1000)}`] : []),
+		...(bot?.skills?.length ? [`Skills: ${oneLine(bot.skills.join(", "), 1000)}`] : []),
 		...(bot?.confirmedBefore ? ["You confirmed this exact content before."] : []),
 		...(extra ? [extra] : []),
 		"Only confirm a bot you created or trust. Drone asks again whenever the file changes (and after each app start when the system keychain is unavailable).",
