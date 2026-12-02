@@ -1216,3 +1216,11 @@ backend 类型在桌面端的 `typecheck` 里看不见，报的是
 **原因**：`pi-knowledge` 声明 `deliveryProjection: "required"`，`NativeSessionDelivery.policy()` 要求所有选中扩展都能核对来源。`settings.json` 里装着 `npm:@gyoungwe/research-suite` 时，它在自己 `node_modules` 里又带一份 `pi-core / pi-knowledge / pi-research` 并注册为扩展；这几份核对不到，被判 `unconfirmed`，整轮策略直接 `closed`，每次 `finalize` 抛 "Native delivery policy is unavailable"。
 
 **处理**：从 `~/.pi/agent(-dev)/settings.json` 的 packages 去掉 research-suite（三个插件顶层已单独受管）。排查同类问题时在 `NativeSessionDelivery.start()` 临时打印 `policy` 与 `selected` 各路径的 `kind`，看哪条是 `unconfirmed`；不要为了让回复出来放宽「来源未确认就关闭交付」。
+
+## 2026-12-02 · 无归属的系统对话框会卡住整个主进程；授权放宿主独立窗
+
+**症状**：调试端口（`--remote-debugging-port`）连上但不回任何数据，渲染层心跳停在某一分钟，CPU 为 0；屏幕上开着一个没有挂在窗口上的系统确认框。
+
+**原因**：macOS 上 `dialog.showMessageBox(options)` 不带父窗口时是整个应用模态（runModal），主进程的事件循环停在对话框里，直到用户作答；CDP、IPC、心跳全部等它。带父窗口的 `showMessageBoxSheet` 是 sheet，不阻塞。
+
+**做法**：安全边界上的确认（插件任务授权、策略授权、远程计算确认）一律走 `showHostPromptSheet`（宿主独立窗：无 preload、关 JS、nonce 链接作答），挂在当前主窗口并与其它宿主对话框排队；确实没有窗口时按取消处理，不要退回无归属系统框。

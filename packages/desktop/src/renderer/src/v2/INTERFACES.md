@@ -13,6 +13,7 @@
 | 输入弹窗 | `useContextMenuStore.getState().askText({ title, initial, confirmLabel, onSubmit })`，由 `blocks/DialogLayer` 渲染 | 会话重命名、项目重命名 |
 | 确认弹窗 | `askConfirm({ title, body?, confirmLabel, danger? }): Promise<boolean>`（`confirm-store.ts`），渲染为弹窗卡片模板（danger → 红字按钮 + 「不可逆」），不用系统 `window.confirm` | 删除会话、删除项目 |
 | 提示条 | `pushToast(severity, titleKey, detail?)`，由 `blocks/ToastStack` 渲染，detail 支持轻量 Markdown；停留 `toastDurationMs(detail)`（4.5–12s，按字数）。扩展通知（`toast.extensionNotification`）经 `formatExtensionNotice(message) → { source?, sourcePath?, body }`（`extension-notice.ts`）整理为「来自 文件名 · 要点 · 明细列表」 | 会话已移动、操作失败、插件通知 |
+| 宿主授权窗（主进程） | `showHostPromptSheet(window, { kind, title, detail, approve, deny, hint }, signal?) → Promise<boolean>`（`main/ui-plugins/window-sheets.ts`；页面 `host-prompt-page.ts`、窗口 `host-prompt-window.ts`）：无 preload、关 JS、沙箱的独立小窗，EditorialModal 外观；决定只来自一次性 nonce 链接，关闭 / Esc / 取消 = 拒绝；与同窗口其它宿主对话框排队。正文写法：空行分段、「标签：」加粗、「- / •」成列表 | 插件任务授权、插件策略授权、远程计算确认（安全边界上的决定不放进页面） |
 | 弹层正文 | `<PopupText text />`（`popup-text.ts`：段落 / 加粗 / 行内代码 / 列表 / 代码块；不渲染链接与 HTML） | 确认弹窗正文、提示条说明、权限卡说明 |
 | 外观 | `popups.css`（范围 `:root[data-ui="v2"]`，系统无衬线字体，等宽只给命令与路径） | 提示条、权限卡、右键菜单，以及 ActionSurface 抽屉 / 设置窗壳体（居中弹窗样式在 `components/ui/editorial-modal.css`） |
 | 品牌锁字 | `<WordmarkLockup size? eyebrow? title? subtitle? status? />`（`components/ui/WordmarkLockup.tsx`；`size: "hero" \| "compact"`，`status: "loading" \| "done" \| "idle"` 决定状态点颜色） | 启动动画（hero）；关于页等用 compact（新任务首页按负责人定沿用原时钟问候，不用锁字） |
