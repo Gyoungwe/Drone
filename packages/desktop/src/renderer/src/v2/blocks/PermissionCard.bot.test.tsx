@@ -3,12 +3,12 @@ import type { PermissionRequest, PiApi } from "@drone/shared";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { bot, detailOf } from "../../components/bots/fixtures/bot-fixtures";
+import { approvalShortcut, parseBotConfirmRequest } from "../../components/session/bot-confirm";
 import { useI18nStore } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { useTranscriptStore } from "../../stores/transcript";
-import { bot, detailOf } from "../bots/fixtures/bot-fixtures";
-import { ApprovalDock } from "./ApprovalDock";
-import { approvalShortcut, parseBotConfirmRequest } from "./bot-confirm";
+import { PermissionCard } from "./PermissionCard";
 
 vi.hoisted(() => {
 	Object.defineProperty(window, "matchMedia", {
@@ -85,10 +85,10 @@ function show(request: PermissionRequest) {
 	act(() => useTranscriptStore.getState().addPermission("s1", request));
 }
 
-describe("bot definition confirmation in the approval dock", () => {
+describe("bot definition confirmation in the V2 permission card", () => {
 	it("shows the warning and the text as plain text; the host's source line cannot be spoofed", async () => {
 		const bridge = stubPi();
-		render(<ApprovalDock sessionId="s1" hideComposer />);
+		render(<PermissionCard sessionId="s1" />);
 		show(botRequest());
 		const dialog = screen.getByRole("dialog");
 		const body = await within(dialog).findByRole("region", { name: "岗位说明正文" });
@@ -98,16 +98,17 @@ describe("bot definition confirmation in the approval dock", () => {
 		expect(body.textContent).toContain(HOSTILE);
 		expect(within(body).queryByRole("link")).toBeNull();
 		expect(body.querySelector("a, b")).toBeNull();
-		const hostLines = dialog.querySelector("p.font-mono")?.textContent?.split("\n") ?? [];
-		expect(hostLines.filter((line) => line.startsWith("Source:"))).toEqual([
-			"Source: this project's .pi/agents",
-		]);
-		expect(hostLines.some((line) => line.includes("Drone 自带"))).toBe(false);
+		// 宿主写的来源行只出现在卡片说明区，bot 正文里伪造的「Drone 自带」进不去
+		const hostText = [...dialog.querySelectorAll(".v2-perm-notes, .v2-perm-subject")]
+			.map((el) => el.textContent)
+			.join("\n");
+		expect(hostText).toContain("Source: this project's .pi/agents");
+		expect(hostText).not.toContain("Drone 自带");
 	});
 
 	it("does not approve on the global Enter shortcut; only the button confirms", async () => {
 		const bridge = stubPi();
-		render(<ApprovalDock sessionId="s1" hideComposer />);
+		render(<PermissionCard sessionId="s1" />);
 		show(botRequest());
 		await screen.findByRole("region", { name: "岗位说明正文" });
 		fireEvent.keyDown(window, { key: "Enter" });
@@ -123,7 +124,7 @@ describe("bot definition confirmation in the approval dock", () => {
 
 	it("still lets Esc refuse it", async () => {
 		const bridge = stubPi();
-		render(<ApprovalDock sessionId="s1" hideComposer />);
+		render(<PermissionCard sessionId="s1" />);
 		show(botRequest());
 		await act(async () => {
 			fireEvent.keyDown(window, { key: "Escape" });
@@ -133,7 +134,7 @@ describe("bot definition confirmation in the approval dock", () => {
 
 	it("does not show text that differs from the content being confirmed", async () => {
 		stubPi("改过的正文", "0".repeat(64));
-		render(<ApprovalDock sessionId="s1" hideComposer />);
+		render(<PermissionCard sessionId="s1" />);
 		show(botRequest());
 		await waitFor(() =>
 			expect(screen.getByTestId("bot-confirm-preview").textContent).toContain("文件在弹窗之后被改过"),
@@ -143,7 +144,7 @@ describe("bot definition confirmation in the approval dock", () => {
 
 	it("regression: other approval requests still approve on Enter", async () => {
 		const bridge = stubPi();
-		render(<ApprovalDock sessionId="s1" hideComposer />);
+		render(<PermissionCard sessionId="s1" />);
 		show(toolRequest);
 		expect(screen.queryByTestId("bot-confirm-preview")).toBeNull();
 		await act(async () => {
@@ -156,7 +157,7 @@ describe("bot definition confirmation in the approval dock", () => {
 describe("bot confirmation: kind field, keys and hostile text", () => {
 	it("keeps the protection when the host rewords or translates the text (kind decides)", async () => {
 		const bridge = stubPi();
-		render(<ApprovalDock sessionId="s1" hideComposer />);
+		render(<PermissionCard sessionId="s1" />);
 		show({ ...botRequest(), title: "运行 bot「helper」？", message: "换了语言的确认正文" });
 		for (const key of ["Enter", " ", "1", "2", "3", "a", "A", "s", "S", "t", "d"])
 			fireEvent.keyDown(window, { key });
@@ -176,7 +177,7 @@ describe("bot confirmation: kind field, keys and hostile text", () => {
 
 	it("treats a request whose text merely imitates the host as an ordinary approval", async () => {
 		const bridge = stubPi();
-		render(<ApprovalDock sessionId="s1" hideComposer />);
+		render(<PermissionCard sessionId="s1" />);
 		show({ ...botRequest(), kind: "other" });
 		expect(screen.queryByTestId("bot-confirm-preview")).toBeNull();
 		expect(screen.queryByRole("button", { name: "确认并使用（本次打开期间）" })).toBeNull();
@@ -195,7 +196,7 @@ describe("bot confirmation: kind field, keys and hostile text", () => {
 			...Array.from({ length: 30_000 }, (_, i) => `line ${i}`),
 		].join("\n");
 		stubPi(evil);
-		render(<ApprovalDock sessionId="s1" hideComposer />);
+		render(<PermissionCard sessionId="s1" />);
 		show(botRequest());
 		const region = await screen.findByRole("region", { name: "岗位说明正文" });
 		const pre = within(region).getByTestId("bot-prompt-preview");
@@ -205,10 +206,6 @@ describe("bot confirmation: kind field, keys and hostile text", () => {
 		expect(pre.className).toMatch(/overflow-y-auto/);
 		expect(pre.className).toMatch(/max-h-32/);
 		expect(pre.className).toMatch(/break-words/);
-		const hostLines = screen.getByRole("dialog").querySelector("p.font-mono")?.textContent?.split("\n") ?? [];
-		expect(hostLines.filter((line) => line.startsWith("Source:"))).toEqual([
-			"Source: this project's .pi/agents",
-		]);
 	});
 });
 

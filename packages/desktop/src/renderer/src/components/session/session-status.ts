@@ -2,21 +2,6 @@ import type { SessionMeta } from "@drone/shared";
 import { isDailyCwd } from "../../lib/daily";
 import { useTranscriptStore } from "../../stores/transcript";
 
-/** 会话状态（优先级递减）：等待审批 > 工作中 > 完成未读 > 空闲。顶栏胶囊与左侧轨道共用 */
-export type SessionStatus = "attention" | "working" | "done" | "idle";
-
-/** 订阅单个会话的运行状态（selector 返回字符串原始值，引用稳定不触发多余渲染） */
-export function useSessionStatus(sessionId: string): SessionStatus {
-	return useTranscriptStore((s): SessionStatus => {
-		const entry = s.bySession[sessionId];
-		if (!entry) return "idle";
-		if (entry.pendingPermissions.length > 0) return "attention";
-		if (entry.agentActive) return "working";
-		if (entry.unseenCompletion) return "done";
-		return "idle";
-	});
-}
-
 /**
  * 该会话的 agent 运行是否存活：SDK 事件驱动的权威态 `agentActive`
  * （agent_start→true，agent_end/agent_settled→false）。id 为空 → false。

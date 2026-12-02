@@ -9,7 +9,7 @@ Semantic hits, topic memory, UI previews and child-agent reads are navigation da
 ## Repeatable gates
 
 - `npm run test:upgrade`: deterministic orchestration stress, actual hybrid/SQLite fixture benchmark and packaged-resource audit. No paid models or real Vaults.
-- `npm run validate:upgrade`: lint, typecheck, all workspace tests (including shared transcript tests), the above fixtures, production build and isolated Electron UI checks.
+- `npm run validate:upgrade`: lint, typecheck, all workspace tests (including shared transcript tests), the above fixtures and production build.
 - `node scripts/check-knowledge-package.mjs --resources /path/Drone.app/Contents/Resources/research-workbench`: audit the actual shipped resource tree and exercise it against a disposable Vault.
 - `node scripts/check-packaged-desktop.mjs /path/Drone.app`: real packaged first launch with isolated HOME, profile, agent directory and knowledge directory. No inherited credentials.
 - `node scripts/benchmark-semantic.mjs --live-local`: opt-in real local embedding fixture; requires explicit local endpoint and model environment variables. It is not run by default in CI.

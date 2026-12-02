@@ -52,10 +52,8 @@ const config: UserConfig = {
 				"stream-monaco": resolve(__dirname, "src/renderer/src/vendor/stream-monaco-stub.ts"),
 			},
 		},
-		// DRONE_UI=v2（npm run dev:v2）时渲染 V2 外壳；未设时为空串，打包默认仍是旧界面。
 		// DRONE_VERSION：启动动画按版本决定完整 / 极速播放（版本更新后完整播一次）。
 		define: {
-			"import.meta.env.DRONE_UI": JSON.stringify(process.env.DRONE_UI ?? ""),
 			"import.meta.env.DRONE_VERSION": JSON.stringify(
 				JSON.parse(readFileSync(resolve(__dirname, "package.json"), "utf8")).version,
 			),

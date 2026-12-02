@@ -148,35 +148,35 @@ async function run() {
 			id: "home",
 			width: 1440,
 			height: 900,
-			sources: ["packages/desktop/src/renderer/src/components/chat/HomeCards.tsx"],
-			markers: ["home-cards"],
+			sources: [
+				"packages/desktop/src/renderer/src/v2/AppV2.tsx",
+				"packages/desktop/src/renderer/src/v2/blocks/HomeBlock.tsx",
+			],
+			markers: ["app-v2", "v2-home"],
 		},
 		{
 			id: "knowledge",
 			width: 1440,
 			height: 900,
-			sources: [
-				"packages/desktop/src/renderer/src/components/knowledge/KnowledgeView.tsx",
-				"packages/desktop/src/renderer/src/components/knowledge/KnowledgePanel.tsx",
-			],
-			markers: ["knowledge-page-host", "knowledge.surface"],
+			sources: ["packages/desktop/src/renderer/src/v2/knowledge/KnowledgeMemoryView.tsx"],
+			markers: ["knowledge-memory-view"],
 		},
 		{
 			id: "skills-connections",
 			width: 1280,
 			height: 800,
-			sources: ["packages/desktop/src/renderer/src/components/workbench/SkillsConnectionsView.tsx"],
-			markers: ["skills-connections-view", "uiPluginsSetPluginEnabled"],
+			sources: ["packages/desktop/src/renderer/src/v2/skills/SkillsView.tsx"],
+			markers: ["v2-skills", "uiPluginsSetPluginEnabled"],
 		},
 		{
-			id: "hosts-right-panel",
+			id: "hosts",
 			width: 1280,
 			height: 800,
 			sources: [
-				"packages/desktop/src/renderer/src/components/panel/ComputePane.tsx",
+				"packages/desktop/src/renderer/src/v2/hosts/HostsView.tsx",
 				"packages/desktop/src/renderer/src/components/workbench/WorkbenchNav.tsx",
 			],
-			markers: ["compute-pane", "overview-pane", "listHosts"],
+			markers: ["v2-hosts", "listHosts"],
 		},
 	];
 	for (const viewport of viewportSpecs) {
@@ -238,8 +238,6 @@ async function run() {
 		"packages/desktop/src/main/ui-plugins/config-merge.ts",
 		"packages/desktop/src/main/ipc/ui-plugins.ts",
 		"packages/desktop/src/renderer/src/stores/ui-plugins.ts",
-		"packages/desktop/src/renderer/src/plugins/Slot.tsx",
-		"packages/desktop/src/renderer/src/plugins/PluginRegions.tsx",
 	];
 	const pluginSource = (await Promise.all(pluginSourcePaths.map(sourceText))).join("\n");
 	const pluginMarkers = ["setMaster", "setPluginEnabled", "uiPluginsSetEnabled", "uiPluginsSetPluginEnabled"];
@@ -267,11 +265,7 @@ async function run() {
 	const skillExistence = (
 		await Promise.all(skillPaths.map((rel) => exists(sourcePath(repoRoot, rel))))
 	).every(Boolean);
-	const skillSourcePaths = [
-		"packages/desktop/src/renderer/src/components/settings/SkillsPanel.tsx",
-		"packages/desktop/src/renderer/src/components/workbench/SkillsConnectionsView.tsx",
-		"packages/desktop/src/renderer/src/stores/settings.ts",
-	];
+	const skillSourcePaths = ["packages/desktop/src/renderer/src/stores/settings.ts"];
 	const skillSource = (await Promise.all(skillSourcePaths.map(sourceText))).join("\n");
 	const skillOk =
 		skillExistence &&
@@ -319,19 +313,13 @@ async function run() {
 	);
 
 	const connectorSourcePaths = [
-		"packages/desktop/src/renderer/src/components/workbench/SkillsConnectionsView.tsx",
 		"packages/backend/src/knowledge/webdav.ts",
 		"packages/backend/src/knowledge/webdav-sync.ts",
 		"packages/backend/src/services/zotero.ts",
 		"packages/shared/src/research-skill-sources.json",
 	];
 	const connectorSource = (await Promise.all(connectorSourcePaths.map(sourceText))).join("\n");
-	const connectorMarkers = [
-		"connector:webdav",
-		"connector:zotero",
-		"protocolsio-integration",
-		"readOnlyScope",
-	];
+	const connectorMarkers = ["protocolsio-integration"];
 	const connectorOk =
 		connectorSourcePaths.every((rel) => sourceTextCache.has(rel) && sourceTextCache.get(rel).length > 0) &&
 		connectorMarkers.every((marker) => connectorSource.includes(marker));
@@ -339,13 +327,13 @@ async function run() {
 		"connector-readonly-contract",
 		connectorOk ? "PASS" : "FAIL",
 		connectorOk
-			? "WebDAV/Zotero/Protocols.io read-only capability routes and source declarations are present"
-			: "connector UI or source declaration is incomplete",
+			? "WebDAV/Zotero/Protocols.io connector sources and declarations are present"
+			: "connector source declaration is incomplete",
 		{ sourcePaths: connectorSourcePaths, markers: connectorMarkers },
 	);
 
 	const memorySourcePaths = [
-		"packages/desktop/src/renderer/src/components/settings/MemorySettingsRow.tsx",
+		"packages/desktop/src/renderer/src/v2/knowledge/use-memory-layer.ts",
 		"packages/desktop/src/renderer/src/components/chat/MemoryCitationRow.tsx",
 		"packages/backend/src/memory/store.ts",
 		"packages/backend/src/memory/promote.ts",
@@ -355,21 +343,19 @@ async function run() {
 	const memorySource = (await Promise.all(memorySourcePaths.map(sourceText))).join("\n");
 	const memoryOk =
 		memorySourcePaths.every((rel) => sourceTextCache.has(rel) && sourceTextCache.get(rel).length > 0) &&
-		["memoryGetStatus", "memoryList", "memoryPromote", "memory-settings", "memory-citations"].every(
+		["memoryGetStatus", "memoryList", "memoryPromote", "memory-citations"].every(
 			(marker) => memorySource.includes(marker) || compiledText.includes(marker),
 		);
 	addCheck(
 		"memory-resource-contract",
 		memoryOk ? "PASS" : "FAIL",
 		memoryOk
-			? "memory settings, citations, backend store and host memory_save tool are represented in the build"
+			? "memory layer, citations, backend store and host memory_save tool are represented in the build"
 			: "memory UI/backend contract is incomplete",
 		{ sourcePaths: memorySourcePaths },
 	);
 
 	const redlineSourcePaths = [
-		"packages/desktop/src/renderer/src/components/chat/RunInspector.tsx",
-		"packages/desktop/src/renderer/src/components/knowledge/KnowledgeFlowCard.tsx",
 		"packages/shared/src/analysis-orchestration.ts",
 		"packages/shared/src/transcript/run-inspector.ts",
 	];

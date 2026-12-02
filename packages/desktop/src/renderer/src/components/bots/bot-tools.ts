@@ -112,6 +112,6 @@ export function botToolOptions(current: readonly string[], language: Language): 
 }
 
 /** 表里的条目（只认自有属性，`constructor` 之类的名字不会误中）。 */
-export function hostTool(name: string) {
+function hostTool(name: string) {
 	return Object.hasOwn(HOST_TOOLS, name) ? HOST_TOOLS[name] : undefined;
 }

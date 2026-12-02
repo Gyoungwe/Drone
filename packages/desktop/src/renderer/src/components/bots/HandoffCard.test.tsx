@@ -6,8 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { useHandoffAttentionStore } from "../../stores/handoff-attention";
 import { useUiStore } from "../../stores/ui";
-import { BotRunHistory } from "./BotRunHistory";
-import { botsBridge, morningRoster, runRecord } from "./fixtures/bot-fixtures";
 import {
 	blockedWithQuestions,
 	fileEvidence,
@@ -16,6 +14,8 @@ import {
 	outputEvidence,
 	report,
 } from "./fixtures/handoff-fixtures";
+import { HandoffCard } from "./HandoffCard";
+import { useHandoff } from "./use-handoff";
 
 vi.hoisted(() => {
 	Object.defineProperty(window, "matchMedia", {
@@ -69,17 +69,30 @@ function cases(): HandoffRecord[] {
 	];
 }
 
-function mount(records = cases()) {
-	const runs = records.map((record) =>
-		runRecord("analysis", {
-			runId: record.runId,
-			handoffId: record.handoffId,
-			status: record.runId === "h-running" ? "running" : "done",
-		}),
+/** 一次带交接的工作：和 V2 运行详情一样，按 handoffId 读回记录后交给 HandoffCard。 */
+function RunCard({ record }: { record: HandoffRecord }) {
+	const state = useHandoff(record.handoffId);
+	return (
+		<div data-run={record.runId}>
+			<HandoffCard handoff={state} running={record.runId === "h-running"} />
+		</div>
 	);
-	const bridge = { ...botsBridge(morningRoster(), { analysis: runs }), ...handoffBridge(records) };
+}
+
+function renderRuns(records: HandoffRecord[]) {
+	return render(
+		<div>
+			{records.map((record) => (
+				<RunCard key={record.runId} record={record} />
+			))}
+		</div>,
+	);
+}
+
+function mount(records = cases()) {
+	const bridge = handoffBridge(records);
 	vi.stubGlobal("pi", bridge);
-	render(<BotRunHistory botId="analysis" />);
+	renderRuns(records);
 	return bridge;
 }
 
@@ -110,7 +123,6 @@ describe("任务书卡：五种情况", () => {
 	it("shows the brief with research wording and a passed report", async () => {
 		mount();
 		const item = await runItem("h-pass");
-		expect(within(item).getByTestId("handoff-badges").textContent).toBe("通过");
 		const card = openCard(item);
 		for (const label of ["要回答", "用什么", "合格标准", "怎么核对", "要交回"])
 			expect(within(card).getByText(label)).toBeTruthy();
@@ -133,10 +145,9 @@ describe("任务书卡：五种情况", () => {
 		expect(second?.textContent).toContain("节选已截断");
 	});
 
-	it("shows a stuck report with two questions, a waiting mark and the waiting card opened", async () => {
+	it("shows a stuck report with its two questions", async () => {
 		mount();
 		const item = await runItem("h-blocked");
-		await waitFor(() => expect(within(item).getByTestId("handoff-badges").textContent).toBe("卡住了等你定"));
 		const card = within(item).getByRole("region", { name: "任务书与回报" });
 		const asks = within(card).getByRole("region", { name: "等你定" });
 		expect(within(asks).getAllByRole("listitem")).toHaveLength(2);
@@ -146,7 +157,6 @@ describe("任务书卡：五种情况", () => {
 	it("marks a host-written report as not the bot's conclusion, worded from the reason code", async () => {
 		mount();
 		const item = await runItem("h-host");
-		expect(within(item).getByTestId("handoff-badges").textContent).toBe("Drone 代记");
 		const card = openCard(item);
 		const note = within(card).getByTestId("handoff-host-note");
 		expect(note.textContent).toContain("这不是 bot 的结论");
@@ -170,7 +180,6 @@ describe("任务书卡：改过结论、没被采纳的意见、打开依据", (
 	it("marks a changed conclusion and lists all three hand-ins", async () => {
 		mount();
 		const item = await runItem("h-changed");
-		expect(within(item).getByTestId("handoff-badges").textContent).toBe("通过结论改过");
 		const card = openCard(item);
 		expect(card.textContent).toContain("提交过 3 次");
 		fireEvent.click(within(card).getByRole("button", { name: "看历次提交" }));

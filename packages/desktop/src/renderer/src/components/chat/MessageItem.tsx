@@ -1,12 +1,7 @@
 import type { TurnTiming } from "@drone/shared";
-import type { ChatMessageProps } from "@gyoungwe/plugin-api/ui";
 import { memo, useState } from "react";
 import { useT } from "../../i18n";
-import { Slot } from "../../plugins/Slot";
-import { UI_SLOTS } from "../../plugins/slots";
-import { useSessionsStore } from "../../stores/sessions";
 import type { UIMessage } from "../../stores/transcript";
-import { useAgentActive } from "../session/session-status";
 import { AssistantMessage } from "./AssistantMessage";
 import { ErrorNote } from "./ErrorNote";
 import { ImagePreviewOverlay, imageSrc } from "./ImagePreview";
@@ -16,39 +11,8 @@ import { SubagentRunCard } from "./SubagentRunCard";
 import { SystemMessage } from "./SystemMessage";
 import { UserMessage } from "./UserMessage";
 
-function DefaultChatMessage({ renderDefault }: ChatMessageProps) {
-	return renderDefault();
-}
-
-/** Plugins receive the existing safe projection; fallback never enters this slot recursively. */
-export const MessageItem = memo(function MessageItem(props: Parameters<typeof DefaultMessageItem>[0]) {
-	const sessionId = props.sessionId ?? null;
-	const agentActive = useAgentActive(sessionId);
-	const readOnly = useSessionsStore((state) =>
-		state.sessions.some((session) => session.sessionId === sessionId && session.readOnly === true),
-	);
-	return (
-		<Slot
-			name={UI_SLOTS.Message}
-			props={{
-				message: props.message,
-				sessionId,
-				agentActive,
-				readOnly,
-				streaming: props.streaming,
-				metaInGroup: props.metaInGroup,
-				showActions: props.showActions ?? true,
-				turnTiming: props.turnTiming,
-				turnStepCount: props.turnStepCount,
-				renderDefault: () => <DefaultMessageItem {...props} />,
-			}}
-			fallback={DefaultChatMessage}
-		/>
-	);
-});
-
 /** 单条消息默认呈现：用户气泡 / 图片 / 子代理 / 错误 / 系统 / 助手正文。 */
-function DefaultMessageItem({
+export const MessageItem = memo(function MessageItem({
 	message,
 	streaming,
 	metaInGroup,
@@ -116,7 +80,7 @@ function DefaultMessageItem({
 	}
 
 	if (message.kind === "subagent") {
-		return <Slot name={UI_SLOTS.SubagentCard} props={{ runs: message.runs }} fallback={SubagentRunCard} />;
+		return <SubagentRunCard runs={message.runs} />;
 	}
 
 	if (message.kind === "error") {
@@ -152,4 +116,4 @@ function DefaultMessageItem({
 			)}
 		</div>
 	);
-}
+});

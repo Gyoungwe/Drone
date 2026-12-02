@@ -1,6 +1,5 @@
 import type { ImageInput, SubagentPanelAgent } from "@drone/shared";
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
-import { onDesktopCommand } from "../../hooks/use-desktop-commands";
 import { useSessionReadOnly } from "../../hooks/use-session-state";
 import { useT } from "../../i18n";
 import { COMPOSER_FOCUS_EVENT } from "../../stores/drafts";
@@ -61,11 +60,10 @@ function useSubagentChoices(activeSessionId: string | null, readOnly: boolean) {
 function useComposerEffects(options: {
 	textareaRef: RefObject<HTMLTextAreaElement | null>;
 	boxRef: RefObject<HTMLElement | null>;
-	handleSend: () => Promise<void>;
 	slash: Slash;
 	at: At;
 }) {
-	const { textareaRef, boxRef, handleSend } = options;
+	const { textareaRef, boxRef } = options;
 	const menusOpen = options.slash.slashOpen || options.at.atOpen;
 	const { setSlashDismissed } = options.slash;
 	const { setAtDismissed } = options.at;
@@ -78,9 +76,6 @@ function useComposerEffects(options: {
 		window.addEventListener(COMPOSER_FOCUS_EVENT, onFocusRequest);
 		return () => window.removeEventListener(COMPOSER_FOCUS_EVENT, onFocusRequest);
 	}, [textareaRef]);
-	const sendRef = useRef(handleSend);
-	sendRef.current = handleSend;
-	useEffect(() => onDesktopCommand("send", () => void sendRef.current()), []);
 	useEffect(() => {
 		if (!menusOpen) return;
 		const onPointerDown = (e: PointerEvent) => {
@@ -301,7 +296,7 @@ export function useComposerController() {
 		showFeedback: send.showFeedback,
 	});
 	const restoreSubagentChip = subagentChipRestorer(draft, at, textareaRef);
-	useComposerEffects({ textareaRef, boxRef, handleSend: send.handleSend, slash, at });
+	useComposerEffects({ textareaRef, boxRef, slash, at });
 	return {
 		...model,
 		draft,

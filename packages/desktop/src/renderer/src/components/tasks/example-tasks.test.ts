@@ -1,4 +1,4 @@
-import { EXAMPLE_TASKS, type ExampleTask, exampleTaskForDirection } from "@drone/shared";
+import { type ExampleTask, exampleTaskForDirection } from "@drone/shared";
 import React, { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, expect, it, vi } from "vitest";
@@ -15,7 +15,6 @@ vi.mock("../../i18n", () => ({
 vi.stubGlobal("React", React);
 afterAll(() => vi.unstubAllGlobals());
 
-import { ExampleTaskCards } from "./ExampleTaskCards";
 import { ExampleTaskDialog, ExampleTaskForm, type ExampleTaskSessionContext } from "./ExampleTaskDialog";
 
 const noSession: ExampleTaskSessionContext = {
@@ -32,17 +31,6 @@ function example(direction: ExampleTask["direction"]): ExampleTask {
 function renderForm(task: ExampleTask, session: ExampleTaskSessionContext = noSession): string {
 	return renderToStaticMarkup(createElement(ExampleTaskForm, { task, session, onClose: () => {} }));
 }
-
-it("the 任务 empty state offers exactly one card per direction and no task exists yet", () => {
-	const html = renderToStaticMarkup(createElement(ExampleTaskCards));
-	expect(html.match(/data-testid="example-task-card"/g)).toHaveLength(EXAMPLE_TASKS.length);
-	for (const task of EXAMPLE_TASKS) {
-		expect(html).toContain(`data-example-task="${task.id}"`);
-		expect(html).toContain(task.title.zh);
-	}
-	expect(html).toContain("examples.emptyTitle");
-	expect(pi.prompt).not.toHaveBeenCalled();
-});
 
 it("the dialog renders nothing until an example is opened", () => {
 	expect(renderToStaticMarkup(createElement(ExampleTaskDialog))).toBe("");

@@ -2,18 +2,19 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useI18nStore } from "../i18n";
 import { useSessionsStore } from "../stores/sessions";
 import { useUiStore } from "../stores/ui";
 
 const calls = vi.hoisted(() => ({
-	bootstrap: [] as Array<string | null>,
+	bootstrap: 0,
 	dock: [] as Array<string | null>,
 }));
 
 vi.stubGlobal("React", React);
 vi.mock("../hooks/use-app-bootstrap", () => ({
-	useAppBootstrap: (id: string | null) => calls.bootstrap.push(id),
+	useAppBootstrap: () => {
+		calls.bootstrap += 1;
+	},
 }));
 vi.mock("../hooks/use-confirm-requests", () => ({
 	useConfirmRequests: () => ({
@@ -37,7 +38,6 @@ vi.mock("../components/session/TrustDialog", () => ({
 	TrustDialog: () => <div data-testid="trust-dialog" />,
 }));
 vi.mock("../components/chat/InlineAskCard", () => ({ InlineAskCard: () => null }));
-vi.mock("../components/settings/SettingsDialog", () => ({ SettingsDialog: () => null }));
 vi.mock("../components/tasks/ExampleTaskDialog", () => ({ ExampleTaskDialog: () => null }));
 vi.mock("../components/knowledge/KnowledgeUiRoot", () => ({ KnowledgeUiRoot: () => null }));
 vi.mock("./settings/SettingsSheet", () => ({ SettingsSheet: () => null }));
@@ -47,13 +47,18 @@ vi.mock("./blocks/ConversationBlock", () => ({
 }));
 vi.mock("./blocks/DialogLayer", () => ({ DialogLayer: () => null }));
 vi.mock("./blocks/ToastStack", () => ({ ToastStack: () => null }));
+vi.mock("./blocks/SidebarProjects", () => ({
+	SidebarProjects: () => <div data-testid="v2-sidebar-projects" />,
+}));
+vi.mock("./blocks/SettingsButton", () => ({
+	SettingsButton: () => <div data-testid="v2-settings-button" />,
+}));
 vi.mock("../components/workbench/WorkbenchNav", () => ({
-	WorkbenchNav: (props: { counts?: boolean; mergeMemory?: boolean }) => (
-		<aside
-			data-testid="workbench-nav"
-			data-counts={String(props.counts)}
-			data-merge-memory={String(props.mergeMemory)}
-		/>
+	WorkbenchNav: (props: { sessions: React.ReactNode; account: React.ReactNode }) => (
+		<aside data-testid="workbench-nav">
+			{props.sessions}
+			{props.account}
+		</aside>
 	),
 }));
 
@@ -70,7 +75,7 @@ import { AppV2 } from "./AppV2";
 afterEach(() => {
 	cleanup();
 	useUiStore.setState({ view: "chat" });
-	calls.bootstrap.length = 0;
+	calls.bootstrap = 0;
 	calls.dock.length = 0;
 });
 
@@ -80,7 +85,7 @@ describe("AppV2 home block", () => {
 		render(<AppV2 />);
 
 		expect(screen.getByTestId("v2-home")).toBeTruthy();
-		expect(calls.bootstrap).toContain("s-1");
+		expect(calls.bootstrap).toBeGreaterThan(0);
 		// 弹层样式范围：portal 到 body 的弹窗也属于 V2
 		expect(document.documentElement.dataset.ui).toBe("v2");
 	});
@@ -97,23 +102,24 @@ describe("AppV2 home block", () => {
 });
 
 describe("AppV2 sidebar", () => {
-	it("mounts the legacy sidebar next to the home block", () => {
+	it("mounts the sidebar with the V2 project list and settings button next to the home block", () => {
 		useSessionsStore.setState({ activeSessionId: "s-3" });
 		render(<AppV2 />);
 
-		expect(screen.getByTestId("workbench-nav").dataset.counts).toBe("false");
+		expect(screen.getByTestId("v2-sidebar-projects")).toBeTruthy();
+		expect(screen.getByTestId("v2-settings-button")).toBeTruthy();
 		expect(screen.getByTestId("v2-home")).toBeTruthy();
 	});
 
-	it("shows a not-built page naming the destination for sidebar entries V2 has not built", () => {
-		useI18nStore.setState({ language: "zh" });
+	it("falls back to home for old destinations V2 dropped, keeping the confirm layer", () => {
 		useSessionsStore.setState({ activeSessionId: "s-4" });
-		useUiStore.setState({ view: "projects" });
-		render(<AppV2 />);
-
-		expect(screen.queryByTestId("v2-home")).toBeNull();
-		expect(screen.getByTestId("v2-not-built").textContent).toContain("还没搭");
-		expect(screen.getByTestId("permission-card")).toBeTruthy();
+		for (const view of ["projects", "plugin:demo:view"] as const) {
+			useUiStore.setState({ view });
+			const { unmount } = render(<AppV2 />);
+			expect(screen.getByTestId("v2-home")).toBeTruthy();
+			expect(screen.getByTestId("permission-card")).toBeTruthy();
+			unmount();
+		}
 	});
 });
 
@@ -123,7 +129,6 @@ describe("AppV2 bots", () => {
 		useUiStore.setState({ view: "bots" });
 		render(<AppV2 />);
 		expect(screen.getByTestId("v2-bot-settings")).toBeTruthy();
-		expect(screen.queryByTestId("v2-not-built")).toBeNull();
 	});
 });
 
@@ -133,16 +138,14 @@ describe("AppV2 skills", () => {
 		useUiStore.setState({ view: "skills" });
 		render(<AppV2 />);
 		expect(screen.getByTestId("v2-skills")).toBeTruthy();
-		expect(screen.queryByTestId("v2-not-built")).toBeNull();
 	});
 });
 
 describe("AppV2 knowledge and memory", () => {
-	it("merges knowledge and memory into one sidebar entry and one page", () => {
+	it("opens the merged knowledge and memory page on its knowledge layer", () => {
 		useSessionsStore.setState({ activeSessionId: "s-7" });
 		useUiStore.setState({ view: "knowledge" });
 		render(<AppV2 />);
-		expect(screen.getByTestId("workbench-nav").dataset.mergeMemory).toBe("true");
 		expect(screen.getByTestId("v2-knowledge").dataset.layer).toBe("knowledge");
 	});
 
@@ -151,6 +154,5 @@ describe("AppV2 knowledge and memory", () => {
 		useUiStore.setState({ view: "memory" });
 		render(<AppV2 />);
 		expect(screen.getByTestId("v2-knowledge").dataset.layer).toBe("memory");
-		expect(screen.queryByTestId("v2-not-built")).toBeNull();
 	});
 });

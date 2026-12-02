@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 const args = new Set(process.argv.slice(2));
 if (args.has("--help")) {
 	console.log(
-		"node scripts/check-upgrade-release.mjs [--fixtures-only] [--ui] [--report path]\nRuns offline regression fixtures; default also runs lint, typecheck, workspace tests and production build. --ui adds isolated Electron smoke. No tag, push, signing identity or release upload is performed.",
+		"node scripts/check-upgrade-release.mjs [--fixtures-only] [--report path]\nRuns offline regression fixtures; default also runs lint, typecheck, workspace tests and production build. No tag, push, signing identity or release upload is performed.",
 	);
 	process.exit(0);
 }
@@ -43,8 +43,6 @@ steps.push(
 	],
 );
 if (!args.has("--fixtures-only")) steps.push(["build", npm, ["run", "build"], 180_000]);
-if (args.has("--ui"))
-	steps.push(["electron-ui", process.execPath, ["scripts/check-knowledge-ui.mjs"], 180_000]);
 const report = {
 	schema: 1,
 	startedAt: new Date().toISOString(),

@@ -3,18 +3,18 @@ import type { SessionEventEnvelope, UiPluginsEventPayload } from "@drone/shared"
 import { act, cleanup, render, screen } from "@testing-library/react";
 import React, { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { Toaster } from "../components/Toaster";
 import { useI18nStore } from "../i18n";
 import { useCatalogStore } from "../stores/catalog";
 import { useSessionsStore } from "../stores/sessions";
 import { useToastsStore } from "../stores/toasts";
 import { useTranscriptStore } from "../stores/transcript";
+import { ToastStack } from "../v2/blocks/ToastStack";
 import { useSessionEventBridge } from "./use-session-event-bridge";
 
 const onTrustRequest = () => {};
 function App() {
 	useSessionEventBridge({ onTrustRequest });
-	return createElement(Toaster);
+	return createElement(ToastStack);
 }
 beforeEach(() => {
 	vi.stubGlobal("React", React);

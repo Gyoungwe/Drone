@@ -1,9 +1,7 @@
 import {
-	SUBAGENT_PANEL_MAX_TASKS,
 	type SubagentDispatchInput,
 	type SubagentPanelAgent,
 	type SubagentPanelRun,
-	WORKFLOW_STAGES,
 	workflowStage,
 } from "@drone/shared";
 
@@ -111,15 +109,6 @@ export function buildDispatchInput(
 	};
 }
 
-/** 阶段提示下拉项：按方向分组 */
-export function stageOptions(language: "zh" | "en"): Array<{ id: string; label: string; direction: string }> {
-	return WORKFLOW_STAGES.map((stage) => ({
-		id: stage.id,
-		direction: stage.direction,
-		label: language === "zh" ? stage.label.zh : stage.label.en,
-	}));
-}
-
 /** 本批立即运行 / 排队数（运行槽 = 项目并发上限 − 本会话已在跑的数量） */
 export function dispatchSlotPlan(
 	taskCount: number,
@@ -129,10 +118,6 @@ export function dispatchSlotPlan(
 	const free = Math.max(0, limit - active);
 	const now = Math.min(taskCount, free);
 	return { now, queued: Math.max(0, taskCount - now), free };
-}
-
-export function canAddTask(form: DispatchFormDraft): boolean {
-	return form.tasks.length < SUBAGENT_PANEL_MAX_TASKS;
 }
 
 /** 「插入到输入框」保底路径：结构化提示词交给主模型自行编排（不派发） */

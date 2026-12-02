@@ -250,9 +250,9 @@ export const zhSettings = {
 	},
 	v2: {
 		title: "系统设置",
-		subtitle: "外观、模型与快捷键",
+		subtitle: "外观与模型",
 		footer: "Monochrome v2",
-		tab: { appearance: "外观", providers: "模型提供商", shortcuts: "快捷键", about: "关于" },
+		tab: { appearance: "外观", providers: "模型提供商", about: "关于" },
 		moved: "「{name}」已移到「技能与连接」，V2 的这一页还没搭好；先在这里看外观设置。",
 		saved: "设置已更新",
 		appearance: {
@@ -328,18 +328,6 @@ export const zhSettings = {
 			ok: "连通正常 · {ms} ms",
 			okReply: "连通正常 · {model} 已回复 · {ms} ms",
 			failReason: "连接失败：{error}",
-		},
-		shortcuts: {
-			description: "当前生效的全局与会话快捷键；自定义改键稍后提供",
-			group: "全局与会话操作",
-			search: "快速检索历史会话、项目文件与文献条目",
-			newTask: "打开新的研究任务",
-			closeTab: "关闭当前会话标签",
-			settings: "打开系统设置",
-			prevTab: "切到上一个会话标签",
-			nextTab: "切到下一个会话标签",
-			send: "在输入框里直接发送给当前主助手",
-			find: "在当前会话里查找文字",
 		},
 		about: {
 			description: "版本、内置助手与数据去向",

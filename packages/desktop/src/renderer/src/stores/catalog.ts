@@ -2,7 +2,6 @@ import {
 	type CatalogPackage,
 	type CatalogPackageType,
 	type ConfiguredPackageInfo,
-	npmPackageName,
 	type PackageLifecycleReceipt,
 	packageLifecycleForReview,
 	type RegistryPluginMetadata,
@@ -296,16 +295,4 @@ export const useCatalogStore = create<CatalogStore>((set, get) => {
 
 function receiptTime(receipt?: PackageLifecycleReceipt): number {
 	return receipt?.events.at(-1)?.at ?? 0;
-}
-
-export function selectLifecycleReceipt(
-	state: Pick<CatalogStore, "lifecycleReceipts">,
-	packageName: string,
-	configured?: ConfiguredPackageInfo | null,
-): PackageLifecycleReceipt | undefined {
-	if (configured)
-		return state.lifecycleReceipts[`${configured.scope}:${npmPackageName(configured.source) ?? packageName}`];
-	const user = state.lifecycleReceipts[`user:${packageName}`];
-	const project = state.lifecycleReceipts[`project:${packageName}`];
-	return receiptTime(project) > receiptTime(user) ? project : user;
 }

@@ -7,9 +7,6 @@ export type ResolvedTheme = "light" | "dark";
 const DEFAULT_BACKGROUND: BackgroundSettings = { image: null, dim: 0.8 };
 const media = window.matchMedia("(prefers-color-scheme: dark)");
 
-/** 自定义背景图 URL（main 进程 pi-bg 协议提供，只读 userData/backgrounds/） */
-export const backgroundImageUrl = (name: string): string => `pi-bg://background/${encodeURIComponent(name)}`;
-
 interface ThemeStore {
 	mode: ThemeMode;
 	resolved: ResolvedTheme;

@@ -1,23 +1,16 @@
 import { groupRunningFirst, type SessionMeta } from "@drone/shared";
-import { useEffect, useMemo, useState } from "react";
-import { useI18nStore, useT } from "../../i18n";
-import { getDailyDirCached, isDailyCwd } from "../../lib/daily";
-import { relativeTime } from "../../lib/relative-time";
+import { useEffect, useMemo } from "react";
+import { useT } from "../../i18n";
+import { getDailyDirCached } from "../../lib/daily";
 import { useAskCountsStore } from "../../stores/ask-counts";
-import { useKnowledgeStore } from "../../stores/knowledge";
 import { deriveProjects, useProjectsStore } from "../../stores/projects";
-import { useSessionsStore } from "../../stores/sessions";
 import { useTranscriptStore } from "../../stores/transcript";
-import { useUiStore } from "../../stores/ui";
-import { ChevronRightIcon, CoffeeIcon, ProjectsIcon } from "../icons";
-
-const SESSIONS_PER_PROJECT = 5;
 
 /**
  * Sidebar labels: the folder name, "根目录" for "/", and `parent/name` when two projects share a name
  * (two "workspace" rows are otherwise indistinguishable).
  */
-export function projectDisplayNames(
+function projectDisplayNames(
 	projects: readonly { cwd: string; name: string }[],
 	rootLabel: string,
 ): Map<string, string> {
@@ -38,131 +31,12 @@ export function projectDisplayNames(
 	);
 }
 
-function SidebarSessionItem({
-	session,
-	active,
-	live,
-}: {
-	session: SessionMeta;
-	active: boolean;
-	live?: "running" | "awaiting";
-}) {
-	const t = useT();
-	const language = useI18nStore((s) => s.language);
-	const openSession = useProjectsStore((s) => s.openSession);
-	const setView = useUiStore((s) => s.setView);
-	const closeKnowledge = useKnowledgeStore((s) => s.close);
-	return (
-		<li>
-			<button
-				type="button"
-				className={`group flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[12px] leading-5 transition-colors ${
-					active ? "bg-hover font-medium text-ink" : "font-normal text-ink-2 hover:bg-hover hover:text-ink"
-				}`}
-				title={session.name ?? t("projects.untitled")}
-				onClick={() => {
-					if (!session.sessionFile) return;
-					closeKnowledge();
-					void openSession(session).then(() => setView("chat"));
-				}}
-			>
-				{live === "running" && <span className="session-live-spin shrink-0" aria-hidden="true" />}
-				{live === "awaiting" && <span className="session-live-dot shrink-0" aria-hidden="true" />}
-				<span className="min-w-0 flex-1 truncate">{session.name ?? t("projects.untitled")}</span>
-				<span className="shrink-0 text-[11px] tabular-nums text-ink-faint">
-					{relativeTime(session.modifiedAt ?? session.createdAt, language)}
-				</span>
-			</button>
-		</li>
-	);
-}
-
 export interface SidebarProjectGroupData {
 	cwd: string;
 	label: string;
 	daily: boolean;
 	sessions: SessionMeta[];
 	count: number;
-}
-
-function SidebarProjectGroup({
-	group,
-	open,
-	activeGroup,
-	activeSessionId,
-	liveOf,
-	onToggle,
-	onOpenProject,
-}: {
-	group: SidebarProjectGroupData;
-	open: boolean;
-	activeGroup: boolean;
-	activeSessionId: string | null;
-	liveOf: (sessionId: string) => "running" | "awaiting" | undefined;
-	onToggle: () => void;
-	onOpenProject: () => void;
-}) {
-	const t = useT();
-	const shown = group.sessions.slice(0, SESSIONS_PER_PROJECT);
-	const hasMore = group.sessions.length > SESSIONS_PER_PROJECT;
-
-	return (
-		<div>
-			<div className="flex items-center gap-0.5">
-				<button
-					type="button"
-					className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1 text-left text-[12px] font-medium transition-colors ${
-						activeGroup ? "text-ink hover:bg-hover" : "text-ink-2 hover:bg-hover hover:text-ink"
-					}`}
-					title={group.cwd}
-					aria-expanded={open}
-					onClick={onToggle}
-				>
-					<ChevronRightIcon
-						size={12}
-						className={`shrink-0 text-ink-faint transition-transform ${open ? "rotate-90" : ""}`}
-					/>
-					{group.daily ? (
-						<CoffeeIcon size={14} className="shrink-0 text-ink-dim" />
-					) : (
-						<ProjectsIcon size={14} className="shrink-0 text-ink-dim" />
-					)}
-					<span className="min-w-0 flex-1 truncate">{group.label}</span>
-				</button>
-				<button
-					type="button"
-					className="shrink-0 rounded px-2 py-0.5 text-[11px] tabular-nums text-ink-faint transition-colors hover:bg-hover hover:text-ink"
-					title={t("workbench.nav.projectsAll")}
-					onClick={onOpenProject}
-				>
-					{group.count}
-				</button>
-			</div>
-			{open && shown.length > 0 && (
-				<ul className="mt-0.5 ml-3 space-y-0.5 border-l border-border pl-2">
-					{shown.map((s) => (
-						<SidebarSessionItem
-							key={s.sessionId}
-							session={s}
-							active={s.sessionId === activeSessionId}
-							live={liveOf(s.sessionId)}
-						/>
-					))}
-					{hasMore && (
-						<li>
-							<button
-								type="button"
-								className="w-full rounded-md px-2 py-1 text-left text-[11px] text-ink-dim transition-colors hover:bg-hover hover:text-ink"
-								onClick={onOpenProject}
-							>
-								{t("workbench.nav.projectsAll")} ({group.sessions.length})
-							</button>
-						</li>
-					)}
-				</ul>
-			)}
-		</div>
-	);
 }
 
 function buildProjectGroups(
@@ -197,7 +71,7 @@ function buildProjectGroups(
 	return list;
 }
 
-/** 侧栏项目与会话数据（新旧外壳共用）：运行中会话、按项目分组的会话、会话实时状态 */
+/** 侧栏项目与会话数据（V2 侧栏积木用）：运行中会话、按项目分组的会话、会话实时状态 */
 export function useSidebarSessionsData() {
 	const t = useT();
 	const allSessions = useProjectsStore((s) => s.allSessions);
@@ -254,79 +128,4 @@ export function useSidebarSessionsData() {
 		(askCounts[sessionId] ?? 0) > 0 ? "awaiting" : activeSet.has(sessionId) ? "running" : undefined;
 
 	return { running, groups, liveOf };
-}
-
-/** 侧栏「项目与会话」：按项目树分层折叠，字体与上方主导航完全一致（13px sans），运行中会话置顶。 */
-export function SidebarSessions() {
-	const t = useT();
-	const selectProject = useProjectsStore((s) => s.select);
-	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
-	const activeCwd = useSessionsStore((s) => s.cwd);
-	const setView = useUiStore((s) => s.setView);
-	const closeKnowledge = useKnowledgeStore((s) => s.close);
-	const { running, groups, liveOf } = useSidebarSessionsData();
-	const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-	const isGroupOpen = (cwd: string, index: number): boolean =>
-		expanded[cwd] ?? (cwd === activeCwd || index < 2);
-
-	return (
-		<div className="workbench-nav-sessions" data-testid="sidebar-sessions">
-			{running.length > 0 && (
-				<div className="mb-2">
-					<h3 className="workbench-nav-group">{t("projects.running")}</h3>
-					<ul className="space-y-0.5">
-						{running.map((s) => (
-							<SidebarSessionItem
-								key={s.sessionId}
-								session={s}
-								active={s.sessionId === activeSessionId}
-								live={liveOf(s.sessionId)}
-							/>
-						))}
-					</ul>
-				</div>
-			)}
-
-			<div className="flex items-center justify-between pr-1">
-				<h3 className="workbench-nav-group">{t("workbench.nav.projectsGroup")}</h3>
-				<button
-					type="button"
-					className="rounded px-2 py-0.5 text-[11px] font-medium text-ink-dim transition-colors hover:bg-hover hover:text-ink"
-					onClick={() => {
-						closeKnowledge();
-						setView("projects");
-					}}
-				>
-					{t("workbench.nav.projectsAll")}
-				</button>
-			</div>
-
-			{groups.length === 0 ? (
-				<p className="px-2 py-2 text-[12px] leading-relaxed text-ink-faint">
-					{t("workbench.nav.projectsEmpty")}
-				</p>
-			) : (
-				<div className="space-y-1">
-					{groups.map((group, index) => (
-						<SidebarProjectGroup
-							key={group.cwd}
-							group={group}
-							open={isGroupOpen(group.cwd, index)}
-							activeGroup={group.cwd === activeCwd && !isDailyCwd(group.cwd)}
-							activeSessionId={activeSessionId}
-							liveOf={liveOf}
-							onToggle={() =>
-								setExpanded((prev) => ({ ...prev, [group.cwd]: !isGroupOpen(group.cwd, index) }))
-							}
-							onOpenProject={() => {
-								selectProject(group.cwd);
-								closeKnowledge();
-								setView("projects");
-							}}
-						/>
-					))}
-				</div>
-			)}
-		</div>
-	);
 }
