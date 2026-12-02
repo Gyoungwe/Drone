@@ -46,11 +46,6 @@ export function LoginDialog() {
 						name: login.providerName,
 					})}
 				</h3>
-				{login.providerId === "google-antigravity" && (
-					<p className="mt-2 rounded-lg bg-warn/10 px-3 py-2 text-xs leading-4 text-warn">
-						{t("settings.login.antigravityWarning")}
-					</p>
-				)}
 
 				{/* 设备码：验证码 + 验证链接，SDK 侧自行轮询 */}
 				{deviceCode && (

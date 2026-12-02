@@ -8,6 +8,7 @@ import { Switch } from "../../ui/Switch";
 import { Tooltip } from "../../ui/Tooltip";
 import { BuiltinProviderEditForm } from "./BuiltinProviderEditForm";
 import { CustomProviderEditForm } from "./CustomProviderForm";
+import { ProviderVendorIcon } from "./ProviderVendorIcon";
 
 const EMPTY_MODEL_IDS: string[] = [];
 
@@ -70,10 +71,12 @@ export function ProviderRow({ provider }: { provider: ProviderInfo }) {
 		provider.custom && (!provider.overridesBuiltin || (provider.customModels?.length ?? 0) > 0);
 	const [editing, setEditing] = useState(false);
 	const [modelsOpen, setModelsOpen] = useState(false);
+	const isRetiredAntigravity = provider.id === "google-antigravity" && !provider.custom;
 
 	return (
 		<li className="py-3">
-			<div className="flex items-center gap-1">
+			<div className="flex items-center gap-3">
+				<ProviderVendorIcon providerId={provider.id} name={provider.name} baseUrl={provider.baseUrl} />
 				<div className="min-w-0 flex-1">
 					<div className="flex items-center gap-2">
 						<span className="truncate text-[13px] font-medium text-ink">{provider.name}</span>
@@ -87,124 +90,125 @@ export function ProviderRow({ provider }: { provider: ProviderInfo }) {
 							</span>
 						) : null}
 					</div>
-					<div className="mt-0.5 flex items-center gap-1 text-[11px] text-ink-faint">
-						{provider.overridesBuiltin && provider.baseUrl && (
-							<span className="mr-1 max-w-[220px] truncate text-xs text-ink-dim" title={provider.baseUrl}>
-								→ {provider.baseUrl}
-							</span>
-						)}
-						{provider.configured ? (
-							<button
-								type="button"
-								className="flex items-center gap-1 rounded hover:text-ink"
-								onClick={() => setModelsOpen((open) => !open)}
-								aria-expanded={modelsOpen}
-							>
-								{t("settings.providers.modelCount", { count: provider.models.length })}
-								<ExpandArrowIcon className={`transition-transform ${modelsOpen ? "rotate-90" : ""}`} />
-							</button>
-						) : (
-							<span>{t("settings.providers.modelCount", { count: provider.models.length })}</span>
-						)}
-						{provider.configured && provider.authLabel ? ` · ${provider.authLabel}` : ""}
-					</div>
-					{provider.id === "google-antigravity" && (
-						<>
-							<p className="mt-1 max-w-[560px] rounded bg-warn/10 px-2 py-1 text-xs leading-4 text-warn">
-								{t("settings.providers.antigravityWarning")}
-							</p>
-							{provider.configured && (
-								<p className="mt-1 max-w-[560px] text-[11px] leading-4 text-ink-faint">
-									{t("settings.providers.antigravityProjectHint")}
-								</p>
+					{isRetiredAntigravity ? (
+						<p className="mt-1 text-[11px] leading-relaxed text-ink-dim">
+							{t("settings.providers.antigravityPi17Hint")}
+						</p>
+					) : (
+						<div className="mt-0.5 flex items-center gap-1 text-[11px] text-ink-faint">
+							{provider.overridesBuiltin && provider.baseUrl && (
+								<span className="mr-1 max-w-[220px] truncate text-xs text-ink-dim" title={provider.baseUrl}>
+									→ {provider.baseUrl}
+								</span>
 							)}
-						</>
+							{provider.configured ? (
+								<button
+									type="button"
+									className="flex items-center gap-1 rounded hover:text-ink"
+									onClick={() => setModelsOpen((open) => !open)}
+									aria-expanded={modelsOpen}
+								>
+									{t("settings.providers.modelCount", { count: provider.models.length })}
+									<ExpandArrowIcon className={`transition-transform ${modelsOpen ? "rotate-90" : ""}`} />
+								</button>
+							) : (
+								<span>{t("settings.providers.modelCount", { count: provider.models.length })}</span>
+							)}
+							{provider.configured && provider.authLabel ? ` · ${provider.authLabel}` : ""}
+						</div>
 					)}
 				</div>
-				<span
-					className={`mr-1 shrink-0 rounded-full px-2 py-0.5 text-xs ${
-						provider.configured ? "bg-ok/10 text-ok" : "bg-hover text-ink-faint"
-					}`}
-				>
-					{provider.configured ? t("settings.providers.configured") : t("settings.providers.unconfigured")}
-				</span>
-				{provider.configured && (
-					<IconAction
-						label={t("settings.providers.test")}
-						disabled={testResult === "testing"}
-						onClick={() => void test(provider.id)}
-					>
-						{testResult === "testing" ? (
-							<span className="h-3 w-3 animate-spin rounded-full border-[1.5px] border-current border-t-transparent" />
-						) : (
-							<TestIcon />
-						)}
-					</IconAction>
-				)}
-				{/* label 与 store/backend 的 loginKind 判定同构（oauth 优先）：oauth provider 即使无 loginLabel 也走「订阅登录」文案 */}
-				{!provider.custom && (provider.oauth || provider.apiKeyLogin) && (
-					<IconAction
-						label={
-							provider.oauth
-								? (provider.oauth.loginLabel ?? t("settings.providers.login"))
-								: t("settings.providers.loginApiKey")
-						}
-						disabled={loginActive}
-						onClick={() => void startLogin(provider)}
-					>
-						<LoginIcon />
-					</IconAction>
-				)}
-				<IconAction
-					label={fullEdit ? t("settings.providers.editCustom") : t("settings.providers.builtinEdit")}
-					onClick={() => setEditing((v) => !v)}
-				>
-					<EditIcon />
-				</IconAction>
-				{provider.custom ? (
-					<IconAction label={t("common.delete")} danger onClick={() => void removeCustom(provider.id)}>
-						<TrashIcon />
-					</IconAction>
+				{isRetiredAntigravity ? (
+					<span className="shrink-0 rounded-full border border-border bg-surface px-3 py-1 text-[11px] font-medium text-ink-dim">
+						{t("settings.providers.antigravityPi17")}
+					</span>
 				) : (
-					provider.configured &&
-					provider.authSource === "stored" && (
-						<IconAction
-							label={t("settings.providers.removeCredential")}
-							danger
-							onClick={() => void removeCredential(provider.id)}
+					<>
+						<span
+							className={`mr-1 shrink-0 rounded-full px-2 py-0.5 text-xs ${
+								provider.configured ? "bg-ok/10 text-ok" : "bg-hover text-ink-faint"
+							}`}
 						>
-							<TrashIcon />
+							{provider.configured
+								? t("settings.providers.configured")
+								: t("settings.providers.unconfigured")}
+						</span>
+						{provider.configured && (
+							<IconAction
+								label={t("settings.providers.test")}
+								disabled={testResult === "testing"}
+								onClick={() => void test(provider.id)}
+							>
+								{testResult === "testing" ? (
+									<span className="h-3 w-3 animate-spin rounded-full border-[1.5px] border-current border-t-transparent" />
+								) : (
+									<TestIcon />
+								)}
+							</IconAction>
+						)}
+						{!provider.custom && (provider.oauth || provider.apiKeyLogin) && (
+							<IconAction
+								label={
+									provider.oauth
+										? (provider.oauth.loginLabel ?? t("settings.providers.login"))
+										: t("settings.providers.loginApiKey")
+								}
+								disabled={loginActive}
+								onClick={() => void startLogin(provider)}
+							>
+								<LoginIcon />
+							</IconAction>
+						)}
+						<IconAction
+							label={fullEdit ? t("settings.providers.editCustom") : t("settings.providers.builtinEdit")}
+							onClick={() => setEditing((v) => !v)}
+						>
+							<EditIcon />
 						</IconAction>
-					)
-				)}
-				{/* 行末批量开关：一键全显示/全隐藏该 provider 的所有模型（openrouter 这类几百个模型的供应商先全藏再挑）。
-					tooltip 右对齐（align=end）：开关紧贴滚动容器右缘，居中气泡会向右溢出 */}
-				<Tooltip
-					label={
-						allHidden
-							? t("settings.providers.showAllModels", { name: provider.name })
-							: t("settings.providers.hideAllModels", { name: provider.name })
-					}
-					align="end"
-				>
-					<Switch
-						checked={allVisible}
-						indeterminate={mixed}
-						disabled={provider.models.length === 0}
-						onCheckedChange={() =>
-							void setModelsHidden(
-								provider.id,
-								provider.models.map((m) => m.id),
-								!allHidden,
+						{provider.custom ? (
+							<IconAction label={t("common.delete")} danger onClick={() => void removeCustom(provider.id)}>
+								<TrashIcon />
+							</IconAction>
+						) : (
+							provider.configured &&
+							provider.authSource === "stored" && (
+								<IconAction
+									label={t("settings.providers.removeCredential")}
+									danger
+									onClick={() => void removeCredential(provider.id)}
+								>
+									<TrashIcon />
+								</IconAction>
 							)
-						}
-						aria-label={
-							allHidden
-								? t("settings.providers.showAllModels", { name: provider.name })
-								: t("settings.providers.hideAllModels", { name: provider.name })
-						}
-					/>
-				</Tooltip>
+						)}
+						<Tooltip
+							label={
+								allHidden
+									? t("settings.providers.showAllModels", { name: provider.name })
+									: t("settings.providers.hideAllModels", { name: provider.name })
+							}
+							align="end"
+						>
+							<Switch
+								checked={allVisible}
+								indeterminate={mixed}
+								disabled={provider.models.length === 0}
+								onCheckedChange={() =>
+									void setModelsHidden(
+										provider.id,
+										provider.models.map((m) => m.id),
+										!allHidden,
+									)
+								}
+								aria-label={
+									allHidden
+										? t("settings.providers.showAllModels", { name: provider.name })
+										: t("settings.providers.hideAllModels", { name: provider.name })
+								}
+							/>
+						</Tooltip>
+					</>
+				)}
 			</div>
 			{testResult && testResult !== "testing" && (
 				<p

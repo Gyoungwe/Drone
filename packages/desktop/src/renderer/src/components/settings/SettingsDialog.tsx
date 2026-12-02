@@ -201,10 +201,10 @@ export function SettingsDialog() {
 			<div
 				ref={dialogRef}
 				data-testid="settings-dialog"
-				className="settings-dialog flex h-[min(74vh,720px)] max-h-[calc(100dvh-24px)] w-[min(900px,calc(100vw-24px))] flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-dialog"
+				className="settings-dialog flex h-[min(78vh,760px)] max-h-[calc(100dvh-24px)] w-[min(940px,calc(100vw-24px))] flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-dialog"
 			>
-				<div className="flex shrink-0 items-center justify-between border-b border-border px-3 py-2">
-					<h2 id="settings-dialog-title" className="text-[13px] font-semibold text-ink">
+				<div className="flex shrink-0 items-center justify-between border-b border-border px-5 py-3">
+					<h2 id="settings-dialog-title" className="text-[14px] font-semibold text-ink">
 						{t("settings.title")}
 					</h2>
 					<button
@@ -218,10 +218,10 @@ export function SettingsDialog() {
 					</button>
 				</div>
 				<div className="flex min-h-0 flex-1">
-					<nav className="w-36 shrink-0 scroll-fade overflow-y-auto border-r border-border p-1">
+					<nav className="w-44 shrink-0 scroll-fade overflow-y-auto border-r border-border bg-canvas/60 p-3">
 						{NAV_GROUPS.map((group, gi) => (
 							<div key={group.id}>
-								<p className={`mb-0.5 px-2 text-[11px] text-ink-faint ${gi ? "mt-3" : "mt-1"}`}>
+								<p className={`mb-1 px-2 text-[11px] font-medium text-ink-faint ${gi ? "mt-4" : "mt-1"}`}>
 									{t(`settings.navGroup.${group.id as "identity"}`)}
 								</p>
 								{group.items.map((id) => (
@@ -233,9 +233,9 @@ export function SettingsDialog() {
 										aria-current={category === id ? "page" : undefined}
 										aria-controls="settings-dialog-panel"
 										onKeyDown={handleNavKeyDown}
-										className={`settings-nav-item mb-0.5 w-full rounded-md px-2 py-2 text-left text-[12px] transition-colors ${
+										className={`settings-nav-item mb-1 w-full rounded-lg px-3 py-2 text-left text-[12px] transition-colors ${
 											category === id
-												? "is-active bg-hover font-medium text-ink"
+												? "is-active bg-surface font-medium text-ink shadow-soft ring-1 ring-border"
 												: "text-ink-dim hover:bg-hover hover:text-ink"
 										}`}
 										onClick={() => setCategory(id)}
@@ -258,9 +258,9 @@ export function SettingsDialog() {
 									aria-current={category === id ? "page" : undefined}
 									aria-controls="settings-dialog-panel"
 									onKeyDown={handleNavKeyDown}
-									className={`settings-nav-item mb-0.5 w-full rounded-md px-2 py-2 text-left text-[12px] transition-colors ${
+									className={`settings-nav-item mb-1 w-full rounded-lg px-3 py-2 text-left text-[12px] transition-colors ${
 										category === id
-											? "is-active bg-hover font-medium text-ink"
+											? "is-active bg-surface font-medium text-ink shadow-soft ring-1 ring-border"
 											: "text-ink-dim hover:bg-hover hover:text-ink"
 									}`}
 									onClick={() => setCategory(id)}
@@ -272,18 +272,18 @@ export function SettingsDialog() {
 					</nav>
 					<section
 						id="settings-dialog-panel"
-						className="settings-dialog-content min-w-0 flex-1 scroll-fade overflow-y-auto overflow-x-hidden px-3 py-2"
+						className="settings-dialog-content min-w-0 flex-1 scroll-fade overflow-y-auto overflow-x-hidden px-6 py-5"
 						aria-labelledby={
 							Panel || activePluginContribution ? `settings-nav-${category}` : "settings-dialog-title"
 						}
 					>
 						{Panel && (
-							<header className="mb-4 flex items-start justify-between gap-4 border-b border-border pb-3">
+							<header className="mb-5 flex items-start justify-between gap-4 border-b border-border pb-4">
 								<div className="min-w-0">
-									<h1 className="text-[16px] font-semibold tracking-[-0.01em] text-ink">
+									<h1 className="text-[17px] font-semibold tracking-[-0.01em] text-ink">
 										{t(`settings.category.${category as "general"}`)}
 									</h1>
-									<p className="mt-1 max-w-2xl text-[12px] leading-relaxed text-ink-faint">
+									<p className="mt-1 max-w-2xl text-[12px] leading-relaxed text-ink-dim">
 										{panelDescription}
 									</p>
 								</div>

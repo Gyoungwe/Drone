@@ -55,7 +55,18 @@ export const enSettings: typeof zhSettings = {
 	language: "Language",
 	languageHint: "Follows system language by default",
 	permissions: {
-		title: "Permission rules",
+		title: "Permissions & Boundaries",
+		overviewTitle: "Simplified Permission Model",
+		modeDefaultTitle: "Default mode",
+		modeDefaultDesc:
+			"Scoped reads/edits inside the project; external paths and risky commands ask via the approval dock.",
+		modeFullTitle: "Full access",
+		modeFullDesc:
+			"Skips approval prompts for the current session while recording risky calls to the audit log.",
+		dockTitle: "4-Button Approval Memory",
+		dockDesc:
+			"When prompted, choose Deny, Once, This session, or Always in project directly above the composer.",
+		advancedRulesToggle: "Advanced tool rules (permissions.json)",
 		file: "Rules file",
 		effectHint: "Saved rules apply from the next tool call; no restart needed",
 		missingFile: "The file does not exist yet: defaults are in effect and saving creates it.",

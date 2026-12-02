@@ -14,6 +14,7 @@ import { selectPermissionDirty, usePermissionSettingsStore } from "../../stores/
 import { Button } from "../ui/Button";
 import { Switch } from "../ui/Switch";
 import { ActionSelect, PatternTable } from "./PatternTable";
+import { PermissionsOverviewCard, PermissionsResetButton } from "./PermissionsOverviewCard";
 import {
 	draftToSettings,
 	type PatternRow,
@@ -26,11 +27,7 @@ import {
 } from "./permissions-model";
 import { SettingsRow } from "./SettingsRow";
 
-/**
- * 设置 → 权限：可视化编辑全局 ~/.pi/agent/permissions.json。
- * 三段：工作区边界 / 工具规则（含 bash 模式表 + 试算）/ 高级（审计、文件位置、恢复默认）。
- * 不编辑会话权限模式（输入框 PermissionPicker，内存态）与 enabled（只读横幅）。
- */
+/** 设置 → 权限（#29）：权限模型总览 + 工作区边界 + 可展开的底层 permissions.json 规则与审计。 */
 export function PermissionsPanel() {
 	const t = useT();
 	const snapshot = usePermissionSettingsStore((s) => s.snapshot);
@@ -174,10 +171,13 @@ export function PermissionsEditor(props: PermissionsEditorProps) {
 				)}
 			</header>
 
-			<section className="space-y-1" data-testid="permissions-boundary">
-				<h4 className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">
-					{t("settings.permissions.boundary")}
-				</h4>
+			<PermissionsOverviewCard />
+
+			<section
+				className="rounded-xl border border-border bg-canvas/50 px-4 py-3"
+				data-testid="permissions-boundary"
+			>
+				<h4 className="mb-1 text-[12px] font-semibold text-ink">{t("settings.permissions.boundary")}</h4>
 				<div className="settings-rows">
 					<SettingsRow
 						title={t("settings.permissions.outsideRead")}
@@ -222,69 +222,74 @@ export function PermissionsEditor(props: PermissionsEditorProps) {
 				</div>
 			</section>
 
-			<section className="space-y-2" data-testid="permissions-rules">
-				<h4 className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">
-					{t("settings.permissions.rules")}
-				</h4>
-				<div className="settings-rows">
-					<SettingsRow
-						title={t("settings.permissions.fallback")}
-						hint={t("settings.permissions.fallbackHint")}
-					>
-						<ActionSelect
-							value={draft.fallback}
-							onChange={(action) => onChange({ ...draft, fallback: action })}
-							testId="rule-fallback"
-						/>
-					</SettingsRow>
+			<details
+				className="rounded-xl border border-border bg-canvas/40 px-4 py-3"
+				data-testid="permissions-rules"
+			>
+				<summary className="cursor-pointer select-none text-[12px] font-medium text-ink-2 hover:text-ink">
+					{t("settings.permissions.advancedRulesToggle")}
+				</summary>
+				<div className="mt-3 space-y-3">
+					<div className="settings-rows">
+						<SettingsRow
+							title={t("settings.permissions.fallback")}
+							hint={t("settings.permissions.fallbackHint")}
+						>
+							<ActionSelect
+								value={draft.fallback}
+								onChange={(action) => onChange({ ...draft, fallback: action })}
+								testId="rule-fallback"
+							/>
+						</SettingsRow>
+						{draft.tools
+							.filter((tool) => tool.kind === "action")
+							.map((tool) => (
+								<SettingsRow key={tool.tool} title={tool.tool}>
+									<div className="flex items-center gap-2">
+										<ActionSelect
+											value={tool.kind === "action" ? tool.action : "ask"}
+											onChange={(action) =>
+												onChange(replaceTool(draft, { tool: tool.tool, kind: "action", action }))
+											}
+											testId={`rule-${tool.tool}`}
+										/>
+										<button
+											type="button"
+											className="rounded px-1 text-[11px] text-ink-faint transition-colors hover:bg-hover hover:text-ink"
+											aria-label={t("settings.permissions.removeTool")}
+											title={t("settings.permissions.removeTool")}
+											onClick={() => onChange(removeTool(draft, tool.tool))}
+										>
+											✕
+										</button>
+									</div>
+								</SettingsRow>
+							))}
+					</div>
 					{draft.tools
-						.filter((tool) => tool.kind === "action")
+						.filter((tool): tool is Extract<ToolRuleDraft, { kind: "patterns" }> => tool.kind === "patterns")
 						.map((tool) => (
-							<SettingsRow key={tool.tool} title={tool.tool}>
-								<div className="flex items-center gap-2">
-									<ActionSelect
-										value={tool.kind === "action" ? tool.action : "ask"}
-										onChange={(action) =>
-											onChange(replaceTool(draft, { tool: tool.tool, kind: "action", action }))
-										}
-										testId={`rule-${tool.tool}`}
-									/>
-									<button
-										type="button"
-										className="rounded px-1 text-[11px] text-ink-faint transition-colors hover:bg-hover hover:text-ink"
-										aria-label={t("settings.permissions.removeTool")}
-										title={t("settings.permissions.removeTool")}
-										onClick={() => onChange(removeTool(draft, tool.tool))}
-									>
-										✕
-									</button>
-								</div>
-							</SettingsRow>
+							<ToolPatternBlock
+								key={tool.tool}
+								tool={tool}
+								invalid={invalidByTool.get(tool.tool)}
+								onRows={(rows) => onChange(replaceTool(draft, { tool: tool.tool, kind: "patterns", rows }))}
+								onRemove={tool.tool === "bash" ? undefined : () => onChange(removeTool(draft, tool.tool))}
+								probe={
+									tool.tool === "bash" && bash
+										? (command) =>
+												props.probe({
+													tool: "bash",
+													input: { command },
+													settings: draftToSettings(draft, snapshot.effective.enabled),
+												})
+										: undefined
+								}
+							/>
 						))}
+					<AddToolRule draft={draft} onChange={onChange} />
 				</div>
-				{draft.tools
-					.filter((tool): tool is Extract<ToolRuleDraft, { kind: "patterns" }> => tool.kind === "patterns")
-					.map((tool) => (
-						<ToolPatternBlock
-							key={tool.tool}
-							tool={tool}
-							invalid={invalidByTool.get(tool.tool)}
-							onRows={(rows) => onChange(replaceTool(draft, { tool: tool.tool, kind: "patterns", rows }))}
-							onRemove={tool.tool === "bash" ? undefined : () => onChange(removeTool(draft, tool.tool))}
-							probe={
-								tool.tool === "bash" && bash
-									? (command) =>
-											props.probe({
-												tool: "bash",
-												input: { command },
-												settings: draftToSettings(draft, snapshot.effective.enabled),
-											})
-									: undefined
-							}
-						/>
-					))}
-				<AddToolRule draft={draft} onChange={onChange} />
-			</section>
+			</details>
 
 			<section className="space-y-2" data-testid="permissions-advanced">
 				<h4 className="text-[11px] font-semibold uppercase tracking-wide text-ink-faint">
@@ -301,7 +306,7 @@ export function PermissionsEditor(props: PermissionsEditorProps) {
 						<Button size="sm" onClick={props.onOpenLocation}>
 							{t("settings.permissions.openLocation")}
 						</Button>
-						<ResetButton onReset={props.onReset} disabled={saving} />
+						<PermissionsResetButton onReset={props.onReset} disabled={saving} />
 					</div>
 					<div className="flex items-center gap-2">
 						<Button
@@ -558,42 +563,6 @@ function AuditDisclosure({
 				)}
 			</div>
 		</details>
-	);
-}
-
-function ResetButton({ onReset, disabled }: { onReset: () => void; disabled: boolean }) {
-	const t = useT();
-	const [confirming, setConfirming] = useState(false);
-	if (!confirming) {
-		return (
-			<Button
-				size="sm"
-				disabled={disabled}
-				onClick={() => setConfirming(true)}
-				data-testid="permissions-reset"
-			>
-				{t("settings.permissions.restoreDefaults")}
-			</Button>
-		);
-	}
-	return (
-		<span className="flex items-center gap-2 text-xs text-ink-dim" data-testid="permissions-reset-confirm">
-			{t("settings.permissions.restoreConfirm")}
-			<Button
-				size="sm"
-				tone="danger"
-				variant="primary"
-				onClick={() => {
-					setConfirming(false);
-					onReset();
-				}}
-			>
-				{t("settings.permissions.restoreDefaults")}
-			</Button>
-			<Button size="sm" onClick={() => setConfirming(false)}>
-				{t("common.cancel")}
-			</Button>
-		</span>
 	);
 }
 
