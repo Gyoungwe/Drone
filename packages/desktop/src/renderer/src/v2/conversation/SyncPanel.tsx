@@ -1,8 +1,7 @@
 import { type ReactNode, useEffect, useRef } from "react";
-import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
-import { pushToast } from "../../stores/toasts";
+import { useUiStore } from "../../stores/ui";
 import { RunDot } from "./ProcessBlock";
 import type { ProcessArtifact, ProcessStep, RunModel, StepKind } from "./process-model";
 import { StepKindChip } from "./StepKindChip";
@@ -68,12 +67,11 @@ function PanelStep(props: {
 
 function ArtifactRow({ artifact, onLocate, t }: { artifact: ProcessArtifact; onLocate: () => void; t: T }) {
 	const cwd = useSessionsStore((s) => s.cwd);
+	// 在右侧栏的「预览」里打开（PDF / Markdown / 图片 / 代码等由资源阅读器按类型呈现，阅读器里可再用系统程序打开）
 	const open = () =>
-		void getPi()
-			.openResourceExternal(artifact.path, cwd ?? undefined)
-			.catch((error: unknown) =>
-				pushToast("error", "contextMenu.failed", String((error as Error)?.message ?? error)),
-			);
+		useUiStore
+			.getState()
+			.openResourcePreview({ href: artifact.path, cwd: cwd ?? undefined, label: artifact.title });
 	return (
 		<div className="v2-artifact" data-testid="v2-artifact">
 			<span className="v2-artifact-name">{artifact.title}</span>

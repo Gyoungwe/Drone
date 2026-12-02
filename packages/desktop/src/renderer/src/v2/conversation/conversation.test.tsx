@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { plantScale } from "../../components/shell/splash/scene";
@@ -195,6 +195,14 @@ describe("V2 SidePane (sidebar and preview are peers)", () => {
 
 		fireEvent.click(screen.getByRole("tab", { name: "边栏" }));
 		expect(screen.getByTestId("v2-sync-panel")).toBeTruthy();
+	});
+
+	it("opens a deliverable (PDF, Markdown …) in the preview tab instead of an outside app", () => {
+		const artifacts = [{ path: "notes/summary.md", title: "小结", stepId: "a" }];
+		render(<SidePane {...props} run={run({ artifacts })} />);
+		fireEvent.click(within(screen.getByTestId("v2-artifact")).getByRole("button", { name: "打开" }));
+		expect(useUiStore.getState().resourcePreview).toMatchObject({ href: "notes/summary.md", label: "小结" });
+		expect(screen.getByRole("tab", { name: /预览/ }).textContent).toContain("小结");
 	});
 
 	it("closing the preview returns to the sidebar; × closes the whole pane", () => {
