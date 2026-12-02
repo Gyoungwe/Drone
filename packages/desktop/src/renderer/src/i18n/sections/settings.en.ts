@@ -285,8 +285,6 @@ export const enSettings: typeof zhSettings = {
 			systemSub: "Matches macOS / Windows appearance",
 			detailGroup: "Language, motion and type",
 			language: "Interface language",
-			nickname: "Display name",
-			nicknameHint: "Shown in the sidebar account area; stored on this device only, not an account",
 			splash: "Startup horizon animation",
 			splashHint: "Auto: full after install or update, quick otherwise; or pin one, or turn it off",
 			splashAuto: "Auto",

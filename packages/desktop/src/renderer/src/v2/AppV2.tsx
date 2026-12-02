@@ -9,7 +9,6 @@ import { UI_REGIONS } from "../plugins/slots";
 import { useSessionsStore } from "../stores/sessions";
 import { useTranscriptStore } from "../stores/transcript";
 import { useUiStore } from "../stores/ui";
-import { AccountFooter } from "./blocks/AccountFooter";
 import { ConfirmLayer } from "./blocks/ConfirmLayer";
 import { DialogLayer } from "./blocks/DialogLayer";
 import { HomeBlock } from "./blocks/HomeBlock";
@@ -59,7 +58,7 @@ export function AppV2() {
 		<div className="v2-canvas" data-testid="app-v2">
 			<div className="v2-drag-bar" />
 			<div className="v2-frame">
-				<WorkbenchNav counts={false} sessions={<SidebarProjects />} account={<AccountFooter />} />
+				<WorkbenchNav counts={false} sessions={<SidebarProjects />} account={null} />
 				<main className="v2-stage">
 					<V2Main activeSessionId={activeSessionId} />
 					<ConfirmLayer sessionId={activeSessionId} />

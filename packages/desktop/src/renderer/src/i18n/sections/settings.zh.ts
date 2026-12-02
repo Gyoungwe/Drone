@@ -266,8 +266,6 @@ export const zhSettings = {
 			systemSub: "自动匹配 macOS / Windows 外观",
 			detailGroup: "语言、动效与排版",
 			language: "界面语言",
-			nickname: "称呼",
-			nicknameHint: "显示在侧栏底部账户区；只存本机，不是账号",
 			splash: "启动地平线动画节奏",
 			splashHint: "自动：首次安装或更新后完整播放，平时极速唤醒；也可固定一种或关闭",
 			splashAuto: "自动",

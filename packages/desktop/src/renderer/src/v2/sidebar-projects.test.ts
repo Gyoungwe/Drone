@@ -83,7 +83,6 @@ describe("parseSidebarPrefs", () => {
 			sort: "recent",
 			aliases: { "/a": "Alpha" },
 			hidden: { "/x": 12 },
-			nickname: "",
 		});
 	});
 });

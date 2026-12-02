@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-/** V2 侧栏的本地偏好：项目排序、项目显示名、从列表移除的项目、账户区称呼。只存本机，不改磁盘上的文件夹。 */
+/** V2 侧栏的本地偏好：项目排序、项目显示名、从列表移除的项目。只存本机，不改磁盘上的文件夹。 */
 export type ProjectSort = "recent" | "name" | "count";
 
 export interface SidebarPrefs {
@@ -9,13 +9,11 @@ export interface SidebarPrefs {
 	aliases: Record<string, string>;
 	/** 从列表移除的项目（cwd → 移除时间）；之后该目录有新会话活动时自动重新出现 */
 	hidden: Record<string, number>;
-	/** 账户区显示的称呼（本机设置，没有账号体系）；空 = 未设置 */
-	nickname: string;
 }
 
 const KEY = "drone.v2.sidebar";
 const SORTS: readonly ProjectSort[] = ["recent", "name", "count"];
-export const DEFAULT_SIDEBAR_PREFS: SidebarPrefs = { sort: "recent", aliases: {}, hidden: {}, nickname: "" };
+export const DEFAULT_SIDEBAR_PREFS: SidebarPrefs = { sort: "recent", aliases: {}, hidden: {} };
 
 function stringRecord<V>(value: unknown, keep: (v: unknown) => v is V): Record<string, V> {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return {};
@@ -37,7 +35,6 @@ export function parseSidebarPrefs(raw: string | null): SidebarPrefs {
 		sort: SORTS.includes(record.sort as ProjectSort) ? (record.sort as ProjectSort) : "recent",
 		aliases: stringRecord(record.aliases, (v): v is string => typeof v === "string" && v.trim() !== ""),
 		hidden: stringRecord(record.hidden, (v): v is number => typeof v === "number" && Number.isFinite(v)),
-		nickname: typeof record.nickname === "string" ? record.nickname.trim().slice(0, 40) : "",
 	};
 }
 
@@ -55,15 +52,14 @@ interface SidebarPrefsStore extends SidebarPrefs {
 	/** 空名字 = 恢复文件夹名 */
 	setAlias: (cwd: string, name: string) => void;
 	hide: (cwd: string) => void;
-	setNickname: (name: string) => void;
 }
 
 export const useSidebarPrefs = create<SidebarPrefsStore>((set, get) => {
 	const save = (next: Partial<SidebarPrefs>) => {
 		set(next);
-		const { sort, aliases, hidden, nickname } = get();
+		const { sort, aliases, hidden } = get();
 		try {
-			localStorage.setItem(KEY, JSON.stringify({ sort, aliases, hidden, nickname }));
+			localStorage.setItem(KEY, JSON.stringify({ sort, aliases, hidden }));
 		} catch {
 			// 存储不可用：只在本次运行生效
 		}
@@ -78,6 +74,5 @@ export const useSidebarPrefs = create<SidebarPrefsStore>((set, get) => {
 			save({ aliases });
 		},
 		hide: (cwd) => save({ hidden: { ...get().hidden, [cwd]: Date.now() } }),
-		setNickname: (name) => save({ nickname: name.trim().slice(0, 40) }),
 	};
 });

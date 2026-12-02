@@ -37,18 +37,16 @@
 - 挂载：`<WorkbenchNav counts={false} sessions={<SidebarProjects />} />`（`sessions` 插槽，不传用旧列表）。
 - 数据：`useSidebarSessionsData()`（与旧侧栏共用）→ `arrangeProjectGroups(groups, prefs, locale)`（日常置顶 / 移除过滤 / 显示名 / 排序）。
 - 偏好：`useSidebarPrefs`（`sidebar-prefs.ts`，localStorage `drone.v2.sidebar`，逐字段校验）
-  `{ sort: "recent" | "name" | "count", aliases, hidden, nickname }`；动作 `setSort / setAlias / hide / setNickname`。
+  `{ sort: "recent" | "name" | "count", aliases, hidden }`；动作 `setSort / setAlias / hide`。
 - 动作（`project-actions.ts`）：`moveSessionTo(session, { cwd, label })`、`buildProjectMenu(group, t)`、`buildSortMenu(sort, t)`、`buildMoveMenu(session, groups)`；
   会话菜单 `buildSidebarSessionMenu(session, t, onMove?)`（`session-menu.ts`）。
 - 拖动：会话行 `dataTransfer` 类型 `SESSION_DRAG_TYPE`（值为 sessionId），项目行接收并调用 `moveSessionTo`。
 - 后端：`pi.moveSessionToProject(sessionId, sessionFile, targetCwd) → { sessionFile }`（SDK 分叉到目标目录 → 回读 → 删除原会话；失败撤掉副本）。
 
-## 侧栏 · 账户（`blocks/AccountFooter`）
+## 侧栏 · 账户
 
-- 挂载：`<WorkbenchNav account={<AccountFooter />} />`（`account` 插槽，不传用旧的设置 / 帮助 / 关于菜单）。
-- 显示：称呼首字头像 + 称呼（`useSidebarPrefs.nickname`，空则「未设置称呼」）+ `Drone {appInfo.version}` + 有更新时的提示点。
-- 点击：直接打开系统设置大页面（负责人定，不再弹账户小菜单）：`useSettingsStore.openWith(hasUpdate ? "about" : "appearance")`。
-  称呼在设置 › 外观里改（`useSidebarPrefs.setNickname`）；更新在设置 › 关于（`updateAction`）。
+- 负责人定：V2 不要底部账户区（头像 / 称呼 / 版本），也不要称呼：`<WorkbenchNav account={null} />`（`null` = 不渲染；不传仍是旧界面的菜单）。
+  系统设置从 ⌘, 打开；更新在设置 › 关于（`updateAction`）。
 
 ## 启动动画（`components/shell/SplashHost`，新旧外壳共用）
 
@@ -86,7 +84,7 @@
   「添加提供商…」= 官方提供商或「自定义兼容端点…」，都进同一个编辑弹窗；订阅型未登录显示「登录」（`startProviderLogin`，`LoginDialog` 随页挂载）。
 - 快捷键：只读列出 `DESKTOP_COMMANDS`（与主进程菜单同一张表），`formatAccelerator(accelerator, isMac)`。
 - 关于：`WordmarkLockup size="compact"` + 静态地平线小景；检查更新按钮用 `updateAction(state, appInfo, t)`（`update-action.ts`：检查 → 下载 vX / 去发布页 → 下载中 → 重启以安装，随 `useUpdateStore` 变化）。
-- 提示：每次改动用提示条模板 `pushToast("info", "settings.v2.saved", detail)`。外观页第一行是称呼（侧栏账户区显示，回车或移开焦点保存）。
+- 提示：每次改动用提示条模板 `pushToast("info", "settings.v2.saved", detail)`。
 
 ## 研究输入框（`blocks/ResearchComposer`）
 

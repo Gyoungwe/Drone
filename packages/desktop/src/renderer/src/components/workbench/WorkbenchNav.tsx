@@ -76,7 +76,7 @@ export function WorkbenchNav({
 	counts?: boolean;
 	/** 项目与会话区：外壳可替换（V2 传自己的积木）；不传用旧界面的 SidebarSessions */
 	sessions?: ReactNode;
-	/** 底部账户区：外壳可替换（V2 传自己的积木）；不传用旧界面的设置 / 帮助 / 关于菜单 */
+	/** 底部账户区：外壳可替换（V2 传自己的积木）；不传用旧界面的设置 / 帮助 / 关于菜单；传 null = 不要账户区 */
 	account?: ReactNode;
 }) {
 	const t = useT();
@@ -222,7 +222,9 @@ export function WorkbenchNav({
 				))}
 			</nav>
 			{!collapsed && (sessions ?? <SidebarSessions />)}
-			{account ?? (
+			{account !== undefined ? (
+				account
+			) : (
 				<div className="workbench-nav-account" ref={accountRef}>
 					<button
 						type="button"

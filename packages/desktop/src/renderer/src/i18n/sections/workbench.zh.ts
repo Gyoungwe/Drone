@@ -62,9 +62,6 @@ export const zhWorkbench = {
 		moved: "会话已移动",
 	},
 	v2Account: {
-		label: "账户",
-		unnamed: "未设置称呼",
-		updateBadge: "有新版本",
 		checkUpdate: "检查更新",
 		checking: "正在检查更新…",
 		download: "下载新版本 v{version}",

@@ -65,9 +65,6 @@ export const enWorkbench: typeof zhWorkbench = {
 		moved: "Session moved",
 	},
 	v2Account: {
-		label: "Account",
-		unnamed: "No name set",
-		updateBadge: "Update available",
 		checkUpdate: "Check for updates",
 		checking: "Checking for updates…",
 		download: "Download v{version}",
