@@ -19,6 +19,7 @@ import { type PermissionAuditEntry, PermissionAuditLog, permissionAuditPath } fr
 import { guardBotToolCall } from "./bot-guard";
 import type { PermissionRequestMeta } from "./gate";
 import { irreversibleCommand, irreversibleMessage } from "./irreversible";
+import { toolTargetPath } from "./pattern";
 import { taskWriteAllowed } from "./task-consent";
 import { isRmSegment, isTemporaryPath, rmSegmentExempt } from "./tmp-zone";
 
@@ -186,14 +187,8 @@ export function makePermissionGateExtensions(
 				// 边界类审计来源标注（仅边界改写触发时非空；规则 ask/deny 无此字段）
 				let boundary: PermissionAuditEntry["boundary"];
 				if (isPath && matchText) {
-					// 绝对路径直接用；相对按 base resolve；无 base 无从判定（保持原样，不进任一地理分支）
-					const abs = isAbsolute(matchText)
-						? /^[A-Za-z]:[\\/]/.test(matchText)
-							? resolve(matchText)
-							: matchText
-						: base !== undefined
-							? resolve(base, matchText)
-							: null;
+					// 按 Pi 实际落点（~、@、file://）；相对按 base resolve；无 base 无从判定（保持原样，不进任一地理分支）
+					const abs = toolTargetPath(matchText, base);
 					// ②' 临时区优先：绝对地理概念（projectRoot 在临时区内也按 tmp 语义，spec §2 边界澄清）；
 					// 沿用守卫——只在 action=allow 时改写（deny ① 已返回，显式 ask 规则不被放松）
 					if (abs !== null && isTemporaryPath(abs)) {

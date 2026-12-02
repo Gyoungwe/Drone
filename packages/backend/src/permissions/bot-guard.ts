@@ -1,6 +1,6 @@
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { BOT_APPROVALS_FILE } from "../bots/approvals";
-import { matchTextFor } from "./pattern";
+import { matchTextFor, toolTargetPath } from "./pattern";
 import { canonicalTarget } from "./task-consent";
 
 /**
@@ -83,10 +83,11 @@ export async function guardBotDefinitions(
 	if (!MEMORY_WRITE_TOOLS.has(toolName)) return undefined;
 	const raw = typeof input.path === "string" ? input.path : "";
 	if (!raw) return undefined;
-	const path = isAbsolute(raw) ? raw : base ? resolve(base, raw) : resolve(raw);
+	// Where Pi's write/edit actually lands (`~`, a leading `@`, file:// URLs), not the literal spelling.
+	const path = toolTargetPath(raw, base ?? process.cwd()) ?? resolve(raw);
 	if (!(await isMemoryPath(agentDir, path))) return undefined;
 	return {
 		block: true,
-		reason: `Blocked: this ${toolName} writes a memory file directly (${path}). Use memory_save / memory_note instead (they record the author and can be undone); do not retry another way.`,
+		reason: `Blocked: this ${toolName} writes a memory file directly (${path}). Use memory_save / memory_note instead (they record the author and can be undone). If you do not have those tools, leave memory unchanged. Do not retry another way.`,
 	};
 }

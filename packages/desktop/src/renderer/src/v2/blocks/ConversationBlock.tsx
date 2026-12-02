@@ -12,6 +12,7 @@ import { meadowLabels } from "../conversation/step-text";
 import { useConversationRun, useWaitingTitle } from "../conversation/use-conversation-run";
 import { WithheldNote } from "../conversation/WithheldNote";
 import { withheldKind } from "../conversation/withheld";
+import { askTrashConfirm } from "../product-confirms";
 import { ResearchComposer } from "./ResearchComposer";
 import "../conversation/conversation.css";
 
@@ -72,7 +73,11 @@ export function ConversationBlock() {
 					{!panel.open && <PaneToggle open={false} onClick={() => panel.setOpen(true)} />}
 				</header>
 				<div className="v2-convo-list">
-					<MessageList renderProcess={renderProcess} renderMessage={renderWithheld} />
+					<MessageList
+						renderProcess={renderProcess}
+						renderMessage={renderWithheld}
+						confirmTrash={askTrashConfirm}
+					/>
 				</div>
 				<div className="v2-convo-foot">
 					<ResearchComposer submitLabel={t("composer.send")} />

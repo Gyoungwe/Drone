@@ -20,8 +20,16 @@ import { useWaitingTitle } from "./use-conversation-run";
 
 vi.stubGlobal("React", React);
 vi.mock("../../components/diff/ResourceSidebar", () => ({
-	ResourceSidebar: ({ target }: { target: { href: string } }) => (
-		<div data-testid="resource-reader">{target.href}</div>
+	ResourceSidebar: ({
+		target,
+		confirmTrash,
+	}: {
+		target: { href: string };
+		confirmTrash?: { name: string };
+	}) => (
+		<div data-testid="resource-reader" data-confirm={confirmTrash?.name}>
+			{target.href}
+		</div>
 	),
 }));
 const t = ((key: string, vars?: Record<string, unknown>) =>
@@ -259,6 +267,8 @@ describe("V2 SidePane (sidebar and preview are peers)", () => {
 
 		act(() => useUiStore.getState().openResourcePreview({ href: "results/volcano.pdf", label: "火山图" }));
 		expect(screen.getByTestId("v2-preview").textContent).toContain("results/volcano.pdf");
+		// T727: Delete in the preview's file menu asks in the product dialog, not window.confirm
+		expect(screen.getByTestId("resource-reader").dataset.confirm).toBe("askTrashConfirm");
 		expect(screen.getByRole("tab", { name: /预览/ }).textContent).toContain("火山图");
 
 		fireEvent.click(screen.getByRole("tab", { name: "边栏" }));

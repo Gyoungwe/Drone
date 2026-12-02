@@ -16,6 +16,7 @@ import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { selectTranscript, type UIMessage, useTranscriptStore } from "../../stores/transcript";
 import { useUiPreferencesStore } from "../../stores/ui-preferences";
+import type { ConfirmTrash } from "../ui/file-menu";
 import { CenterOrb } from "./CenterOrb";
 import { DeliveryCards } from "./DeliveryCards";
 import { MessageItem } from "./MessageItem";
@@ -43,11 +44,14 @@ const BOTTOM_THRESHOLD = 48;
 export function MessageList({
 	renderProcess,
 	renderMessage,
+	confirmTrash,
 }: {
 	/** 过程段的外观由外壳决定（V2 传自己的过程块）；不传用旧界面的 ProcessBlock（逐行渲染子行） */
 	renderProcess?: (segment: ProcessSegment) => React.ReactNode;
 	/** 外壳接管个别消息（V2：被宿主拦下的回复换成说明卡）；返回 undefined 用默认呈现 */
 	renderMessage?: (message: UIMessage) => React.ReactNode | undefined;
+	/** 交付卡右键「删除」的确认（V2 传产品弹窗）；不传用系统框（旧界面） */
+	confirmTrash?: ConfirmTrash;
 } = {}) {
 	const t = useT();
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
@@ -225,7 +229,11 @@ export function MessageList({
 							subagentCount={row.subagentCount}
 							statusText={row.statusText}
 						/>
-						<DeliveryCards files={delivered} sessionId={activeSessionId ? String(activeSessionId) : null} />
+						<DeliveryCards
+							files={delivered}
+							sessionId={activeSessionId ? String(activeSessionId) : null}
+							confirmTrash={confirmTrash}
+						/>
 					</div>
 				);
 			return (

@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
-import { dirname, sep } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { collectBashCandidates, collectBashSegments } from "./bash-chain";
 
 /**
@@ -166,6 +167,24 @@ export function matchTextFor(toolName: string, input: Record<string, unknown>): 
 		}
 	})();
 	return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
+
+/**
+ * 路径工具实际落盘的位置：照 Pi 文件工具的 resolveToCwd 规整（特殊空格、开头的 `@`、`~`、file:// 网址），
+ * 免得 `~/x`、`@../x`、`@.pi/memory/x` 按字面判在项目内、实际却写到别处（T727 评审）。
+ * 绝对路径（Windows 盘符除外）原样返回；相对路径没有基准时返回 null。非法 file:// 网址照 Pi 抛错（闸门报错即拦下）。
+ */
+export function toolTargetPath(raw: string, base: string | undefined): string | null {
+	let path = raw.replace(UNICODE_SPACES, " ");
+	if (path.startsWith("@")) path = path.slice(1);
+	if (path === "~") path = homedir();
+	else if (path.startsWith("~/") || (process.platform === "win32" && path.startsWith("~\\")))
+		path = join(homedir(), path.slice(2));
+	if (path.startsWith("file://")) path = fileURLToPath(path);
+	if (isAbsolute(path)) return /^[A-Za-z]:[\\/]/.test(path) ? resolve(path) : path;
+	return base === undefined ? null : resolve(base, path);
 }
 
 /** 目录粒度过宽的守卫：/、home、home 祖先下的直接子文件用精确路径，不做目录模式 */
