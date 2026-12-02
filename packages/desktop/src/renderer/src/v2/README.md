@@ -10,13 +10,13 @@
 
 ## 规矩
 
-- 新积木放 `blocks/`，一块一个文件，参考 `blocks/Placeholder.tsx`。
-- 界面从零写：不引入旧界面组件；可用全局 CSS 变量（亮暗跟随系统）和字体。
+- 新积木放 `blocks/`，一块一个文件，参考 `blocks/HomeBlock.tsx`。
+- 界面默认从零写，可用全局 CSS 变量（亮暗跟随系统）和字体；负责人点名复用的旧界面组件可直接挂载（目前：主页 `EmptyState`）。
+- 启动链路与确认请求用共享 hooks：`hooks/use-app-bootstrap.ts`、`hooks/use-confirm-requests.ts`。
 - 数据层照用：需要数据时直接用现有 `stores/*` 与 `window.pi`。
 - 样式放 V2 自己的 CSS（`v2.css` 或积木旁），类名以 `v2-` 开头。
 
 ## 安全底线
 
-一旦 V2 里能发起会话或运行工具，**必须先接入**审批坞、提问卡、信任确认，否则请求会无人应答。
-可复用 `components/session/ApprovalDock.tsx`、`components/chat/InlineAskCard.tsx`、
-`components/session/TrustDialog.tsx` 的确认语义。发版前 V2 必须覆盖这些确认。
+V2 主页的输入框能发起会话，因此 `blocks/ConfirmLayer.tsx` 已接入审批坞、内联提问卡、问询抽屉、信任确认，
+与旧界面同一套组件和订阅。任何积木都不得绕开或卸掉确认层；发版前 V2 必须覆盖这些确认。

@@ -16,16 +16,20 @@
 }
 
 .v2-stage {
+	position: relative;
 	flex: 1;
+	min-height: 0;
 	display: flex;
-	align-items: center;
-	justify-content: center;
+	flex-direction: column;
 }
 
-.v2-placeholder {
-	margin: 0;
-	font-size: 13px;
-	letter-spacing: 0.08em;
-	opacity: 0.3;
-	user-select: none;
+/* 主页积木占满剩余高度，自身滚动（EmptyState 内部 h-full + overflow-y-auto） */
+.v2-home {
+	flex: 1;
+	min-height: 0;
+}
+
+/* 确认坞：贴底，内联提问卡 / 工具审批出现时才有高度 */
+.v2-confirm-dock {
+	flex-shrink: 0;
 }

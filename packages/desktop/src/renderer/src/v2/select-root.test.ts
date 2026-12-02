@@ -5,6 +5,11 @@ vi.mock("../App", () => ({
 		return null;
 	},
 }));
+vi.mock("./AppV2", () => ({
+	AppV2: function AppV2Stub() {
+		return null;
+	},
+}));
 
 import App from "../App";
 import { AppV2 } from "./AppV2";
