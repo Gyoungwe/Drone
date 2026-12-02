@@ -220,7 +220,11 @@ export function CapabilityRow({ item, env }: { item: CapItem; env: RowEnv }) {
 							</span>
 						)}
 					</div>
-					{item.description && <div className="v2-cap-desc">{item.description}</div>}
+					{item.description && (
+						<div className="v2-cap-desc" title={item.description}>
+							{item.description}
+						</div>
+					)}
 				</div>
 				<div className="v2-cap-actions">
 					{item.assign ? (
