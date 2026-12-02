@@ -45,8 +45,9 @@
 
 ## 侧栏 · 账户
 
-- 负责人定：V2 不要底部账户区（头像 / 称呼 / 版本），也不要称呼：`<WorkbenchNav account={null} />`（`null` = 不渲染；不传仍是旧界面的菜单）。
-  系统设置从 ⌘, 打开；更新在设置 › 关于（`updateAction`）。
+- 负责人定：V2 不要头像 / 称呼 / 版本，底部只留设置入口：`<WorkbenchNav account={<SettingsButton />} />`
+  （`blocks/SettingsButton`：与导航项同一样式，展开时图标 + 「设置」、收起时只剩图标，点击 `openWith("appearance")` 打开系统设置大页面；也可 ⌘,）。
+  `account={null}` = 不渲染账户区；不传仍是旧界面的设置 / 帮助 / 关于菜单。更新在设置 › 关于（`updateAction`）。
 
 ## 启动动画（`components/shell/SplashHost`，新旧外壳共用）
 

@@ -13,6 +13,7 @@ import { ConfirmLayer } from "./blocks/ConfirmLayer";
 import { DialogLayer } from "./blocks/DialogLayer";
 import { HomeBlock } from "./blocks/HomeBlock";
 import { NotBuiltBlock } from "./blocks/NotBuiltBlock";
+import { SettingsButton } from "./blocks/SettingsButton";
 import { SidebarProjects } from "./blocks/SidebarProjects";
 import { ToastStack } from "./blocks/ToastStack";
 import { SettingsSheet } from "./settings/SettingsSheet";
@@ -58,7 +59,7 @@ export function AppV2() {
 		<div className="v2-canvas" data-testid="app-v2">
 			<div className="v2-drag-bar" />
 			<div className="v2-frame">
-				<WorkbenchNav counts={false} sessions={<SidebarProjects />} account={null} />
+				<WorkbenchNav counts={false} sessions={<SidebarProjects />} account={<SettingsButton />} />
 				<main className="v2-stage">
 					<V2Main activeSessionId={activeSessionId} />
 					<ConfirmLayer sessionId={activeSessionId} />
