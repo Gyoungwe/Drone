@@ -16,7 +16,7 @@ import { useT } from "../../i18n";
 import { Slot } from "../../plugins/Slot";
 import { UI_SLOTS } from "../../plugins/slots";
 import { useSessionsStore } from "../../stores/sessions";
-import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
+import { selectTranscript, type UIMessage, useTranscriptStore } from "../../stores/transcript";
 import { useUiPreferencesStore } from "../../stores/ui-preferences";
 import { CenterOrb } from "./CenterOrb";
 import { DeliveryCards } from "./DeliveryCards";
@@ -44,9 +44,12 @@ const BOTTOM_THRESHOLD = 48;
  */
 export function MessageList({
 	renderProcess,
+	renderMessage,
 }: {
 	/** 过程段的外观由外壳决定（V2 传自己的过程块）；不传用旧界面的 ProcessBlock（逐行渲染子行） */
 	renderProcess?: (segment: ProcessSegment) => React.ReactNode;
+	/** 外壳接管个别消息（V2：被宿主拦下的回复换成说明卡）；返回 undefined 用默认呈现 */
+	renderMessage?: (message: UIMessage) => React.ReactNode | undefined;
 } = {}) {
 	const t = useT();
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
@@ -248,6 +251,8 @@ export function MessageList({
 				/>
 			);
 		}
+		const custom = renderMessage?.(row.message);
+		if (custom !== undefined) return <div key={row.key}>{custom}</div>;
 		return (
 			<MessageItem
 				key={row.key}

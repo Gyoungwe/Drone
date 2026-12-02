@@ -75,6 +75,13 @@ export const enMessage: typeof zhMessage = {
 		mutex: "Detected subagent extension {path}; built-in subagent took over: {tools}",
 	},
 	v2: {
+		withheld: {
+			title: "This reply was withheld",
+			delivery:
+				"The host could not confirm where a plugin used in this turn came from, so the reply text was held back (tool steps are still recorded). A common cause is the same plugin installed twice; check plugin installs in Skills & connections, then ask again.",
+			knowledge:
+				"The knowledge check on this reply failed or did not finish, so the text was held back. Ask again; if it keeps happening, check the knowledge plugin.",
+		},
 		kind: {
 			thinking: "Thinking",
 			memory: "Memory",

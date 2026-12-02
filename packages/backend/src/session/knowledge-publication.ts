@@ -1,6 +1,7 @@
 import {
 	type DroneRuntime,
 	isUserAbortError,
+	KNOWLEDGE_CHECK_FAILED_PREFIX,
 	KNOWLEDGE_PUBLICATION_FALLBACK_NOTICE,
 	type SessionEvent,
 	sanitizeProviderError,
@@ -25,7 +26,7 @@ function bridge(runtime?: DroneRuntime): PublicationBridge | undefined {
 	return runtime?.knowledge.publication as PublicationBridge | undefined;
 }
 
-const notice = `【知识库检查未通过】${KNOWLEDGE_PUBLICATION_FALLBACK_NOTICE}`;
+const notice = `${KNOWLEDGE_CHECK_FAILED_PREFIX}${KNOWLEDGE_PUBLICATION_FALLBACK_NOTICE}`;
 
 // Locked SDK 1.1.0 metadata only. Domain proof objects never gain fallback authority.
 const assistantMetadata = [

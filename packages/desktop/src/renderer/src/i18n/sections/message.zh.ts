@@ -73,6 +73,13 @@ export const zhMessage = {
 		mutex: "检测到 subagent 扩展 {path}，其工具已由内置 subagent 接管：{tools}",
 	},
 	v2: {
+		withheld: {
+			title: "这条回复没有展示",
+			delivery:
+				"宿主无法确认本轮所用插件的来源，为安全起见拦下了回复正文（工具步骤照常记录）。常见原因是同一个插件装了两份；到「技能与连接」检查插件安装后重新提问。",
+			knowledge:
+				"知识库对这条回复的检查没有通过或没有完成，正文已拦下。可以重新提问；反复出现时请检查知识库插件。",
+		},
 		kind: {
 			thinking: "思考",
 			memory: "记忆",

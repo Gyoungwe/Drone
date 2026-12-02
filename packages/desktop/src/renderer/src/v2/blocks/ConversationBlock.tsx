@@ -1,4 +1,4 @@
-import type { ProcessSegment } from "@drone/shared";
+import type { ProcessSegment, UIMessage } from "@drone/shared";
 import { useCallback, useEffect, useState } from "react";
 import { MessageList } from "../../components/chat/MessageList";
 import { useT } from "../../i18n";
@@ -10,6 +10,8 @@ import { SessionMeadow } from "../conversation/SessionMeadow";
 import { SidePane } from "../conversation/SidePane";
 import { meadowLabels } from "../conversation/step-text";
 import { useConversationRun, useWaitingTitle } from "../conversation/use-conversation-run";
+import { WithheldNote } from "../conversation/WithheldNote";
+import { withheldKind } from "../conversation/withheld";
 import { ResearchComposer } from "./ResearchComposer";
 import "../conversation/conversation.css";
 
@@ -34,6 +36,12 @@ function useSyncPanelState() {
  * V2 会话页（负责人 ProcessBlockWithSyncPanel 原型）：左侧对话（消息流里的过程块换成 V2 过程块）
  * + 底部研究输入框与会话草坪（随本轮状态生长），右侧栏（边栏 / 预览同级）。本轮模型见 useConversationRun。
  */
+/** 被宿主拦下正文的回复换成说明卡；其余消息走默认呈现 */
+function renderWithheld(message: UIMessage) {
+	const kind = withheldKind(message);
+	return kind ? <WithheldNote kind={kind} /> : undefined;
+}
+
 export function ConversationBlock() {
 	const t = useT();
 	const sessionId = useSessionsStore((s) => s.activeSessionId);
@@ -61,7 +69,7 @@ export function ConversationBlock() {
 					</button>
 				</header>
 				<div className="v2-convo-list">
-					<MessageList renderProcess={renderProcess} />
+					<MessageList renderProcess={renderProcess} renderMessage={renderWithheld} />
 				</div>
 				<div className="v2-convo-foot">
 					<ResearchComposer submitLabel={t("composer.send")} />

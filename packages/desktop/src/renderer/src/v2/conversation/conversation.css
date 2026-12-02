@@ -753,3 +753,39 @@
 		width: 300px;
 	}
 }
+
+/* ---------- 被宿主拦下的回复：说明卡（不显示后端占位原句） ---------- */
+.v2-withheld {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-3);
+	padding: var(--space-3) var(--space-4);
+	border-left: 2px solid var(--color-warn-border);
+	font-family: var(--v2-font-ui, inherit);
+}
+
+.v2-withheld > .v2-dot {
+	margin-top: 7px;
+}
+
+.v2-withheld-body {
+	display: flex;
+	min-width: 0;
+	flex-direction: column;
+	gap: var(--space-1);
+}
+
+.v2-withheld-title {
+	margin: 0;
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 20px;
+	color: var(--color-ink);
+}
+
+.v2-withheld-detail {
+	margin: 0;
+	font-size: 12px;
+	line-height: 20px;
+	color: var(--color-ink-dim);
+}

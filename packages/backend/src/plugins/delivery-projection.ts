@@ -1,4 +1,4 @@
-import { sanitizeProviderError } from "@drone/shared";
+import { DELIVERY_UNVERIFIED_NOTICE, sanitizeProviderError } from "@drone/shared";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { RawMessage } from "../session/messages";
 
@@ -31,16 +31,7 @@ export function neutralDeliveryMessage(message: RawMessage, starting = false): R
 	return {
 		...envelope,
 		role: "assistant",
-		content: starting
-			? []
-			: calls.length
-				? calls
-				: [
-						{
-							type: "text",
-							text: "This response could not be verified for delivery. Open the session again to restore its verified history.",
-						},
-					],
+		content: starting ? [] : calls.length ? calls : [{ type: "text", text: DELIVERY_UNVERIFIED_NOTICE }],
 		...(message.stopReason === "error"
 			? { errorMessage: sanitizeProviderError(message.errorMessage || "Model request failed") }
 			: {}),
