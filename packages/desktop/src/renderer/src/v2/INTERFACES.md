@@ -22,22 +22,22 @@
 
 ## 首页（`blocks/HomeBlock`）
 
-- 结构：`HomeGreeting now`（`chat/EmptyState` 导出，新旧首页同一模板：衬线时钟 `tabular-nums` + 日期 + 问候 + 介绍）
-  → `Composer centered` → `MeadowLine`（静止草坪，透明度 0.55）→ `ProjectBranchPicker`。
+- 结构：`HomeGreeting now`（`chat/EmptyState` 导出：衬线时钟 `tabular-nums` + 日期 + 问候 + 介绍）
+  → `ResearchComposer` → `MeadowLine`（静止草坪，透明度 0.55）。
 - 负责人定：沿用之前的字标 / 时间 / 文本方案，不加 `WordmarkLockup`；不要每日发现、主页卡片、插件主页区。
 - 去框化：`.v2-home .project-picker-icon` 去掉项目图标的方框与底色。
-- 主区路由 `v2-route.ts`：`resolveV2Route(view, showEmpty)` → 主页或「还没搭」页（`blocks/NotBuiltBlock`）。
+- 主区路由 `v2-route.ts`：`resolveV2Route(view, showEmpty)` → 对应积木；没有落脚处的旧视图值（`projects`、`plugin:*`）按聊天处理。
 
 ## 确认层（`blocks/ConfirmLayer`）
 
 - `useConfirmRequests(sessionId)`（共享 hook）：问询、信任请求的订阅与应答。
-- 权限卡 `blocks/PermissionCard`：状态与应答链 `useApprovalDock(sessionId)`（与旧审批坞共用）；
+- 权限卡 `blocks/PermissionCard`：状态与应答链 `useApprovalDock(sessionId)`；
   展示结构 `toPermissionView(request)` → `{ action, heading?, agent?, risk, subject, rule?, notes }`。
 
 ## 侧栏 · 项目（`blocks/SidebarProjects`）
 
-- 挂载：`<WorkbenchNav counts={false} mergeMemory sessions={<SidebarProjects />} />`（`sessions` 插槽，不传用旧列表；`mergeMemory` 见「知识与记忆」）。
-- 数据：`useSidebarSessionsData()`（与旧侧栏共用）→ `arrangeProjectGroups(groups, prefs, locale)`（日常置顶 / 移除过滤 / 显示名 / 排序）。
+- 挂载：`<WorkbenchNav sessions={<SidebarProjects />} account={<SettingsButton />} />`（两个插槽都必传；不显示任何数字，没有插件入口与「全部项目」入口）。
+- 数据：`useSidebarSessionsData()`（`workbench/SidebarSessions.tsx`）→ `arrangeProjectGroups(groups, prefs, locale)`（日常置顶 / 移除过滤 / 显示名 / 排序）。
 - 偏好：`useSidebarPrefs`（`sidebar-prefs.ts`，localStorage `drone.v2.sidebar`，逐字段校验）
   `{ sort: "recent" | "name" | "count", aliases, hidden }`；动作 `setSort / setAlias / hide`。
 - 动作（`project-actions.ts`）：`moveSessionTo(session, { cwd, label })`、`buildProjectMenu(group, t)`、`buildSortMenu(sort, t)`、`buildMoveMenu(session, groups)`；
@@ -49,9 +49,9 @@
 
 - 负责人定：V2 不要头像 / 称呼 / 版本，底部只留设置入口：`<WorkbenchNav account={<SettingsButton />} />`
   （`blocks/SettingsButton`：与导航项同一样式，展开时图标 + 「设置」、收起时只剩图标，点击 `openWith("appearance")` 打开系统设置大页面；也可 ⌘,）。
-  `account={null}` = 不渲染账户区；不传仍是旧界面的设置 / 帮助 / 关于菜单。更新在设置 › 关于（`updateAction`）。
+  更新在设置 › 关于（`updateAction`）。
 
-## 启动动画（`components/shell/SplashHost`，新旧外壳共用）
+## 启动动画（`components/shell/SplashHost`）
 
 - 挂载：`main.tsx` 在外壳旁渲染 `<SplashHost version={import.meta.env.DRONE_VERSION} />`；规范见 `docs/design/splash.md`。
 - 策略（`splash.ts`）：`shouldPlaySplash()`（设置开关 + 本次运行只播一次）、`splashMode(version) → "full" | "fast"`
@@ -64,14 +64,14 @@
   与线描（地标、草坪剪影、昆虫）留给后续 `HorizonProgressLine` / `BotanicalIllustration` 复用，不复制算法。
 - Token：`styles/drone-tokens.css`（`--color-stream-*`、`--color-sun-*`、`--ease-editorial`、`--ease-growth`）。
 
-## 系统设置（`settings/SettingsSheet`，V2 专用；严格四类：外观 / 模型提供商 / 快捷键 / 关于）
+## 系统设置（`settings/SettingsSheet`，V2 专用；三类：外观 / 模型提供商 / 关于）
 
 - 挂载：`<SettingsSheet version={import.meta.env.DRONE_VERSION} />`（替代旧 `SettingsDialog`）；开合沿用 `useSettingsStore.open / openWith(category)`。
   旧分类经 `resolveSettingsTab(category) → { tab, moved? }` 落到分页：通用 → 外观（语言在外观里），模型 → 模型提供商；
-  权限 / 插件 / 技能 / MCP / 知识库 / Zotero / 主机等挪去「技能与连接」，页面顶部说明去向（`moved`）。快捷键页只在窗内切换。
+  权限 / 插件 / 技能 / MCP / 知识库 / Zotero / 主机等挪去「技能与连接」，页面顶部说明去向（`moved`）。快捷键页已删（V2 不接快捷键，T726）。
 - 排版原语（`settings/parts.tsx`，各分页只拼这些）：`PanelHeader / GroupLabel / Rows / SettingRow({ title, hint?, control?, children? })`、
   `Segmented({ value, options, onChange, label })`、`Select(...)`、`StatusChip({ tone: "ok" | "idle" | "err" | "working" })`、
-  `StreamBar({ active })`（2px 流光，只在检测 / 检查更新时出现）、`Keycap`；样式 `settings/settings.css`（`v2-set-*`）。
+  `StreamBar({ active })`（2px 流光，只在检测 / 检查更新时出现）；样式 `settings/settings.css`（`v2-set-*`）。
 - 外观：主题 `useThemeStore.setMode`；语言 `useI18nStore.setLanguage`；启动动画节奏 `getSplashPreference / setSplashPreference`
   （`"auto" | "full" | "fast" | "off"`，`splash.ts`；旧开关值迁移为 `off`）；首页草坡线与正文字号 `useV2Prefs`
   （`settings/v2-prefs.ts`，localStorage `drone.v2.prefs`：`{ homeHorizon, readerFontSize: 14 | 15 | 16 }`），
@@ -85,7 +85,6 @@
   表单纯逻辑 `provider-editor.ts`（`editorMode / initialForm / canSave / toCustomInput / apiOptions`）；官方 = `setProviderBaseUrl`（空端点回官方、空密钥不改）+ 移除密钥 `removeCredential`；
   自定义 = `addCustom / updateCustom`（ID 锁定）+ 删除 `removeCustom`，模型行复用 `ModelRowsEditor`；危险操作先 `askConfirm`；保存后关弹窗并 `checkProvider`。
   「添加提供商…」= 官方提供商或「自定义兼容端点…」，都进同一个编辑弹窗；订阅型未登录显示「登录」（`startProviderLogin`，`LoginDialog` 随页挂载）。
-- 快捷键：只读列出 `DESKTOP_COMMANDS`（与主进程菜单同一张表），`formatAccelerator(accelerator, isMac)`。
 - 关于：`WordmarkLockup size="compact"` + 静态地平线小景；检查更新按钮用 `updateAction(state, appInfo, t)`（`update-action.ts`：检查 → 下载 vX / 去发布页 → 下载中 → 重启以安装，随 `useUpdateStore` 变化）。
 - 提示：每次改动用提示条模板 `pushToast("info", "settings.v2.saved", detail)`。
 
@@ -203,7 +202,7 @@
 
 ## 知识与记忆（`knowledge/KnowledgeMemoryView`，静态原型）
 
-- 侧栏：`<WorkbenchNav mergeMemory />`（V2 专用）把「知识库」「记忆」合成一个入口「知识与记忆」（`workbench.nav.knowledgeMemory`），进整页而不开知识库弹层；`BotModeNavItems memory={false}` 不再单列记忆。
+- 侧栏：`WorkbenchNav` 把「知识库」「记忆」合成一个入口「知识与记忆」（`workbench.nav.knowledgeMemory`），进整页而不开知识库弹层；不单列记忆。
 - 挂载：`resolveV2Route("knowledge") → { kind: "knowledge", layer: "knowledge" }`；旧入口 `"memory"` → 同一页的记忆层。`<KnowledgeMemoryView initialLayer?: "knowledge" | "wiki" | "memory" />`。
 - 负责人原型 KnowledgeWikiMemoryView：三层切换（知识库原料仓 + 阅读器 PDF / H5AD / CSV / MD，`[[词条]]` 高亮 ↔ Wiki 弹簧图谱 / 词条索引 ↔ 记忆），右侧检视栏（定义、双向链接、出处、关联记忆、固化）。
 - 状态：`useKnView` → `{ data, nav, patch, derived, physics, cam, panning, actions }`；数据变更是 `kn-mutations.ts` 纯函数；图谱物理在 ref 里（`use-graph-physics`），逐帧循环只在图谱挂载时跑（`use-spring-loop`），`prefers-reduced-motion` 时停漂移与脉冲。

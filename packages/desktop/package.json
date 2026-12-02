@@ -13,8 +13,6 @@
 	"scripts": {
 		"test:preload": "vitest run src/preload/preload-load.test.ts",
 		"dev": "electron-vite dev",
-		"dev:v2": "DRONE_UI=v2 electron-vite dev",
-		"dev:v2:tencil": "DRONE_UI=v2 DRONE_TENCIL=1 DRONE_TENCIL_ALLOW_SEND=1 electron-vite dev",
 		"dev:tencil": "DRONE_TENCIL=1 electron-vite dev",
 		"dev:tencil:send": "DRONE_TENCIL=1 DRONE_TENCIL_ALLOW_SEND=1 electron-vite dev",
 		"build": "electron-vite build",

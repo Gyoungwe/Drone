@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
+import type { HandoffRecord } from "@drone/shared";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { useHandoffAttentionStore } from "../../stores/handoff-attention";
 import { useUiStore } from "../../stores/ui";
-import { BotRunHistory } from "./BotRunHistory";
 import { cleanBotText } from "./BotText";
-import { botsBridge, morningRoster, runRecord } from "./fixtures/bot-fixtures";
 import { handoff, handoffBridge, report } from "./fixtures/handoff-fixtures";
+import { HandoffCard } from "./HandoffCard";
+import { useHandoff } from "./use-handoff";
 
 vi.hoisted(() => {
 	Object.defineProperty(window, "matchMedia", {
@@ -56,9 +57,7 @@ function hostileRecord() {
 beforeEach(() => {
 	useI18nStore.setState({ language: "zh" });
 	useHandoffAttentionStore.setState(useHandoffAttentionStore.getInitialState());
-	const record = hostileRecord();
-	const runs = [runRecord("analysis", { runId: record.runId, handoffId: record.handoffId })];
-	vi.stubGlobal("pi", { ...botsBridge(morningRoster(), { analysis: runs }), ...handoffBridge([record]) });
+	vi.stubGlobal("pi", handoffBridge([hostileRecord()]));
 });
 
 afterEach(() => {
@@ -67,11 +66,29 @@ afterEach(() => {
 	vi.stubGlobal("React", React);
 });
 
+/** 一次带交接的工作：和 V2 运行详情一样，按 handoffId 读回记录后交给 HandoffCard。 */
+function RunCard({ record }: { record: HandoffRecord }) {
+	const state = useHandoff(record.handoffId);
+	return (
+		<div data-run={record.runId}>
+			<HandoffCard handoff={state} running={record.runId === "h-running"} />
+		</div>
+	);
+}
+
+function renderRuns(records: HandoffRecord[]) {
+	return render(
+		<div>
+			{records.map((record) => (
+				<RunCard key={record.runId} record={record} />
+			))}
+		</div>,
+	);
+}
+
 async function hostileCard(): Promise<HTMLElement> {
-	render(<BotRunHistory botId="analysis" />);
-	const toggle = await screen.findByRole("button", { name: "看任务书与回报" });
-	fireEvent.click(toggle);
-	const card = screen.getByRole("region", { name: "任务书与回报" });
+	renderRuns([hostileRecord()]);
+	const card = await screen.findByRole("region", { name: "任务书与回报" });
 	await waitFor(() => expect(within(card).getByTestId("handoff-report")).toBeTruthy());
 	return card;
 }
@@ -111,11 +128,9 @@ describe("来自 bot 的文字只当纯文本", () => {
 				evidence: paths.map((path, i) => ({ kind: "file" as const, label: `p${i}`, path })),
 			}),
 		});
-		const runs = [runRecord("analysis", { runId: record.runId, handoffId: record.handoffId })];
-		vi.stubGlobal("pi", { ...botsBridge(morningRoster(), { analysis: runs }), ...handoffBridge([record]) });
-		render(<BotRunHistory botId="analysis" />);
-		fireEvent.click(await screen.findByRole("button", { name: "看任务书与回报" }));
-		const card = screen.getByRole("region", { name: "任务书与回报" });
+		vi.stubGlobal("pi", handoffBridge([record]));
+		renderRuns([record]);
+		const card = await screen.findByRole("region", { name: "任务书与回报" });
 		await within(card).findByText("p0");
 		for (const button of card.querySelectorAll("button.font-mono")) fireEvent.click(button);
 		// 打开文件那边会解码一次：解码后必须仍是原样的、工作目录里的文件名

@@ -3,10 +3,10 @@ import type { PermissionRequest, PiApi } from "@drone/shared";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useI18nStore } from "../../i18n";
 import { useTranscriptStore } from "../../stores/transcript";
-import { EditorialModal } from "../ui/EditorialModal";
-import { ApprovalDock } from "./ApprovalDock";
+import { PermissionCard } from "./PermissionCard";
 
 vi.stubGlobal("React", React);
 
@@ -23,7 +23,7 @@ function stubPi() {
 function mountDock(extra?: React.ReactNode) {
 	render(
 		<>
-			<ApprovalDock sessionId="s1" hideComposer />
+			<PermissionCard sessionId="s1" />
 			{extra}
 		</>,
 	);

@@ -45,7 +45,6 @@ packages/desktop/resources/research-skills/
 
 # Dynamically generated oversized test fixtures (>4 MiB)
 test/fixtures/simulated-user/generated/
-scripts/ui-parity/out/
 
 # Staged real build output of the U4 installed-mount acceptance.
 packages/desktop/scripts/.u4-stage/

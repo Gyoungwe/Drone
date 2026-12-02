@@ -3,9 +3,6 @@ import { KnowledgeUiRoot } from "../components/knowledge/KnowledgeUiRoot";
 import { ExampleTaskDialog } from "../components/tasks/ExampleTaskDialog";
 import { WorkbenchNav } from "../components/workbench/WorkbenchNav";
 import { useAppBootstrap } from "../hooks/use-app-bootstrap";
-import { useT } from "../i18n";
-import { usePluginEntries } from "../plugins/PluginRegions";
-import { UI_REGIONS } from "../plugins/slots";
 import { useSessionsStore } from "../stores/sessions";
 import { useTranscriptStore } from "../stores/transcript";
 import { useUiStore } from "../stores/ui";
@@ -13,7 +10,6 @@ import { ConfirmLayer } from "./blocks/ConfirmLayer";
 import { ConversationBlock } from "./blocks/ConversationBlock";
 import { DialogLayer } from "./blocks/DialogLayer";
 import { HomeBlock } from "./blocks/HomeBlock";
-import { NotBuiltBlock } from "./blocks/NotBuiltBlock";
 import { SettingsButton } from "./blocks/SettingsButton";
 import { SidebarProjects } from "./blocks/SidebarProjects";
 import { ToastStack } from "./blocks/ToastStack";
@@ -29,16 +25,14 @@ import "./v2.css";
 import "./popups.css";
 import "./sidebar.css";
 
-/** 主区：按侧栏目的地显示已搭好的积木，没搭的显示「还没搭」页。 */
+/** 主区：按侧栏目的地显示对应积木。 */
 function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
-	const t = useT();
 	const view = useUiStore((s) => s.view);
 	// 只订阅布尔值，避免流式 delta 让整棵树重渲染
 	const showEmpty = useTranscriptStore((s) => {
 		const entry = activeSessionId ? s.bySession[activeSessionId] : undefined;
 		return !entry || (entry.messages.length === 0 && !entry.streaming);
 	});
-	const pluginTitle = usePluginEntries(UI_REGIONS.RailView).find((entry) => entry.id === view)?.title;
 	const route = resolveV2Route(view, showEmpty);
 	if (route.kind === "home") return <HomeBlock />;
 	if (route.kind === "conversation") return <ConversationBlock />;
@@ -46,9 +40,7 @@ function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
 	if (route.kind === "skills") return <SkillsView />;
 	if (route.kind === "schedule") return <SchedulePage />;
 	if (route.kind === "hosts") return <HostsView />;
-	if (route.kind === "knowledge") return <KnowledgeMemoryView key={route.layer} initialLayer={route.layer} />;
-	const name = route.kind === "notBuilt" ? t(route.labelKey) : (pluginTitle ?? t("workbench.nav.extensions"));
-	return <NotBuiltBlock name={name} />;
+	return <KnowledgeMemoryView key={route.layer} initialLayer={route.layer} />;
 }
 
 /**
@@ -71,12 +63,7 @@ export function AppV2() {
 		<div className="v2-canvas" data-testid="app-v2">
 			<div className="v2-drag-bar" />
 			<div className="v2-frame">
-				<WorkbenchNav
-					counts={false}
-					mergeMemory
-					sessions={<SidebarProjects />}
-					account={<SettingsButton />}
-				/>
+				<WorkbenchNav sessions={<SidebarProjects />} account={<SettingsButton />} />
 				<main className="v2-stage">
 					<V2Main activeSessionId={activeSessionId} />
 					<ConfirmLayer sessionId={activeSessionId} />

@@ -3,11 +3,11 @@ import type { BotSummary, PermissionRequest, PiApi } from "@drone/shared";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { bot, detailOf } from "../../components/bots/fixtures/bot-fixtures";
 import { useI18nStore } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { useTranscriptStore } from "../../stores/transcript";
-import { bot, detailOf } from "../bots/fixtures/bot-fixtures";
-import { ApprovalDock } from "./ApprovalDock";
+import { PermissionCard } from "./PermissionCard";
 
 vi.hoisted(() => {
 	Object.defineProperty(window, "matchMedia", {
@@ -55,7 +55,7 @@ function stubPi(projectId: string, overrides: Partial<BotSummary> = {}) {
 }
 
 async function dockText(): Promise<string> {
-	render(<ApprovalDock sessionId="s1" hideComposer />);
+	render(<PermissionCard sessionId="s1" />);
 	act(() => useTranscriptStore.getState().addPermission("s1", request()));
 	const dialog = screen.getByRole("dialog");
 	await within(dialog).findByRole("region", { name: "岗位说明正文" });

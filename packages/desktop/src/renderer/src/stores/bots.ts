@@ -32,7 +32,7 @@ interface BotsState {
 }
 
 /** 全局名册 + 项目名册里 source=project 的行（同 id 也分开显示）。 */
-export function mergeRosterRows(global: BotSummary[], scoped: BotSummary[], cwd: string | null): BotRow[] {
+function mergeRosterRows(global: BotSummary[], scoped: BotSummary[], cwd: string | null): BotRow[] {
 	const rows: BotRow[] = global.map((bot) => ({ key: bot.id, bot, mainConflict: false }));
 	if (!cwd) return rows;
 	for (const bot of scoped) {

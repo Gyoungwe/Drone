@@ -10,16 +10,12 @@ describe("resolveV2Route", () => {
 		expect(resolveV2Route("chat", false)).toEqual({ kind: "conversation" });
 	});
 
-	it("maps every sidebar destination to a not-built page with its nav label", () => {
+	it("maps every sidebar destination to its block", () => {
 		expect(resolveV2Route("bots", true)).toEqual({ kind: "bots" });
 		expect(resolveV2Route("skills", true)).toEqual({ kind: "skills" });
 		expect(resolveV2Route("knowledge", true)).toEqual({ kind: "knowledge", layer: "knowledge" });
 		expect(resolveV2Route("memory", true)).toEqual({ kind: "knowledge", layer: "memory" });
 		expect(resolveV2Route("hosts", true)).toEqual({ kind: "hosts" });
 		expect(resolveV2Route("schedule", true)).toEqual({ kind: "schedule" });
-	});
-
-	it("treats plugin rail views as not built", () => {
-		expect(resolveV2Route("plugin:demo:view", true)).toEqual({ kind: "notBuiltPlugin" });
 	});
 });

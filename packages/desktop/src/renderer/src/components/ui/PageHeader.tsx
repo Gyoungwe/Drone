@@ -1,21 +1,6 @@
 import type { ReactNode } from "react";
 
 /**
- * Shared frame for first-level pages (新任务 aside): one scroll container, one content width,
- * one gutter. Keeping these in one place is what makes the pages line up when switching.
- */
-export function PageShell({ children, testId }: { children: ReactNode; testId?: string }) {
-	return (
-		<div
-			className="page-fade min-h-0 min-w-0 flex-1 overflow-y-auto bg-canvas px-8 pb-12 pt-8"
-			data-testid={testId}
-		>
-			<div className="mx-auto w-full max-w-5xl">{children}</div>
-		</div>
-	);
-}
-
-/**
  * Page title block: H1 (20px/600) + one 13px line of description + primary actions on the right.
  * Tabs, when a page has them, go in `tabs` so they always sit under the title.
  */

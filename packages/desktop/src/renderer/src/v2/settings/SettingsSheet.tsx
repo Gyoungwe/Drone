@@ -6,7 +6,6 @@ import { useSettingsStore } from "../../stores/settings";
 import { AboutTab } from "./AboutTab";
 import { AppearanceTab } from "./AppearanceTab";
 import { ProvidersTab } from "./ProvidersTab";
-import { ShortcutsTab } from "./ShortcutsTab";
 import { resolveSettingsTab, V2_SETTINGS_TABS, type V2SettingsTab } from "./settings-tabs";
 import "./settings.css";
 
@@ -35,13 +34,6 @@ const TAB_ICONS: Record<V2SettingsTab, () => ReactNode> = {
 			</>,
 		),
 	providers: () => icon(<path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />),
-	shortcuts: () =>
-		icon(
-			<>
-				<rect x="2" y="6" width="20" height="12" rx="2" />
-				<path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
-			</>,
-		),
 	about: () =>
 		icon(
 			<>
@@ -54,7 +46,6 @@ const TAB_ICONS: Record<V2SettingsTab, () => ReactNode> = {
 const PANELS: Record<V2SettingsTab, () => ReactNode> = {
 	appearance: AppearanceTab,
 	providers: ProvidersTab,
-	shortcuts: ShortcutsTab,
 	about: AboutTab,
 };
 

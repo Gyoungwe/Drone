@@ -13,8 +13,6 @@ import {
 } from "@drone/shared";
 import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../../i18n";
-import { Slot } from "../../plugins/Slot";
-import { UI_SLOTS } from "../../plugins/slots";
 import { useSessionsStore } from "../../stores/sessions";
 import { selectTranscript, type UIMessage, useTranscriptStore } from "../../stores/transcript";
 import { useUiPreferencesStore } from "../../stores/ui-preferences";
@@ -242,14 +240,7 @@ export function MessageList({
 			);
 		}
 		if (row.kind === "streamingSubagents") {
-			return (
-				<Slot
-					key={row.key}
-					name={UI_SLOTS.SubagentCard}
-					props={{ runs: row.runs }}
-					fallback={SubagentRunCard}
-				/>
-			);
+			return <SubagentRunCard key={row.key} runs={row.runs} />;
 		}
 		const custom = renderMessage?.(row.message);
 		if (custom !== undefined) return <div key={row.key}>{custom}</div>;

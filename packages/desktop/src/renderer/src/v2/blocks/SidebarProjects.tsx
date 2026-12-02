@@ -78,16 +78,6 @@ function ProjectsHeader() {
 			<div className="v2-side-tools">
 				<button
 					type="button"
-					className="v2-side-all"
-					onClick={() => {
-						useKnowledgeStore.getState().close();
-						useUiStore.getState().setView("projects");
-					}}
-				>
-					{t("workbench.nav.projectsAll")}
-				</button>
-				<button
-					type="button"
 					className="v2-side-tool"
 					onClick={openSortMenu}
 					title={t("workbench.v2Sidebar.sort")}

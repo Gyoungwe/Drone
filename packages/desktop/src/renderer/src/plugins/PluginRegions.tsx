@@ -30,8 +30,6 @@ export function usePluginEntries(region: RegionName): PluginEntry[] {
 }
 const EMPTY_ENTRIES: PluginEntry[] = [];
 
-export const isPluginEntryId = (value: string | null | undefined): boolean => !!value?.startsWith("plugin:");
-
 /** 渲染一个贡献条目（外包错误边界；崩溃 → null，与 RegionHost 同语义） */
 export function PluginEntryHost({
 	entry,

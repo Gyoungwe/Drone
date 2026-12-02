@@ -67,12 +67,6 @@
 			"linter": {
 				"enabled": false
 			}
-		},
-		{
-			"includes": ["scripts/ui-parity/harness/**"],
-			"linter": {
-				"enabled": false
-			}
 		}
 	],
 	"assist": {

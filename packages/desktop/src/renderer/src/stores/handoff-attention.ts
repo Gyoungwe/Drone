@@ -74,8 +74,3 @@ export const useHandoffAttentionStore = create<HandoffAttentionState>((set, get)
 		get().apply(await getPi().markHandoffHandled(record.handoffId));
 	},
 }));
-
-/** 某个 bot（或全部）等你定的交接份数。 */
-export function countWaitingHandoffs(waiting: Record<string, string>, botId?: string): number {
-	return Object.values(waiting).filter((id) => botId === undefined || id === botId).length;
-}

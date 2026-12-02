@@ -8,13 +8,13 @@ import { formatRunTime } from "./bot-format";
 import { HandoffCandidates } from "./HandoffCandidates";
 import { EvidenceList } from "./HandoffEvidence";
 
-export const VERDICT_TONE: Record<HandoffVerdict, string> = {
+const VERDICT_TONE: Record<HandoffVerdict, string> = {
 	pass: "border-ok/50 text-ok",
 	issue: "border-warn/60 text-warn",
 	blocked: "border-err/50 text-err",
 };
 /** 宿主代记：虚线、灰色，和 bot 自己的结论一眼分开。 */
-export const HOST_TONE = "border-dashed border-ink-faint text-ink-dim";
+const HOST_TONE = "border-dashed border-ink-faint text-ink-dim";
 
 function HostNote({ report }: { report: HandoffReport }) {
 	const t = useT();

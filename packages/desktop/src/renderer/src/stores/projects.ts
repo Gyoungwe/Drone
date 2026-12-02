@@ -197,25 +197,3 @@ export function deriveSessions(
 		.filter((s) => matchesSessionQuery(s, query))
 		.sort((a, b) => (b.modifiedAt ?? b.createdAt) - (a.modifiedAt ?? a.createdAt));
 }
-
-/** #10 搜索结果分组：优先当前项目，搜不到或全局模式同时返回其他项目结果（两组分开展示） */
-export function deriveSearchResults(
-	state: Pick<ProjectsStore, "allSessions" | "selectedCwd" | "search" | "searchScope">,
-): { current: SessionMeta[]; global: SessionMeta[]; usedGlobalFallback: boolean } {
-	const query = state.search.trim().toLowerCase();
-	const sortByRecent = (a: SessionMeta, b: SessionMeta) =>
-		(b.modifiedAt ?? b.createdAt) - (a.modifiedAt ?? a.createdAt);
-	const current = state.selectedCwd
-		? state.allSessions
-				.filter((s) => s.cwd === state.selectedCwd && matchesSessionQuery(s, query))
-				.sort(sortByRecent)
-		: [];
-	if (!query) return { current, global: [], usedGlobalFallback: false };
-	const global = state.allSessions
-		.filter((s) => s.cwd !== state.selectedCwd && matchesSessionQuery(s, query))
-		.sort(sortByRecent);
-	if (state.searchScope === "all") {
-		return { current, global, usedGlobalFallback: false };
-	}
-	return { current, global, usedGlobalFallback: current.length === 0 && global.length > 0 };
-}

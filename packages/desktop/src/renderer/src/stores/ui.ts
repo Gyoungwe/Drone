@@ -18,7 +18,7 @@ export type KnowledgeTab = "overview" | "network" | "reviews" | "settings";
 export type KnowledgeTabInput = KnowledgeTab | "home";
 
 /** Capability pages own their configuration drawers; settings keeps only preferences. */
-export type CapabilityDrawer =
+type CapabilityDrawer =
 	| "skills"
 	| "mcp"
 	| "extensions"
@@ -63,7 +63,7 @@ export interface DiffFocus {
 }
 
 /** 过程页签内定位到某一轮（TurnFooter「N 次工具」点击） */
-export interface ProcessFocus {
+interface ProcessFocus {
 	turnIndex: number;
 	nonce: number;
 }

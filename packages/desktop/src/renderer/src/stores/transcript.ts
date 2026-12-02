@@ -24,9 +24,6 @@ export interface SessionEntry extends SessionTranscriptState {
 
 const EMPTY_ENTRY: SessionEntry = { ...emptyTranscript(), pendingPermissions: [] };
 
-/** 空 todo 列表稳定引用（面板 selector 缺省用，禁内联新数组） */
-export const EMPTY_TODOS: TodoItem[] = [];
-
 interface TranscriptStore {
 	bySession: Record<string, SessionEntry>;
 	/** isActiveViewing：事件到达时该会话是否正被查看（活跃 tab 且 chat 视图），由调用方判定避免依赖 sessions store */

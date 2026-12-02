@@ -1,12 +1,4 @@
-import { useEffect, useState } from "react";
 import { useI18nStore, useT } from "../../i18n";
-import { PluginEntryHost, usePluginEntries } from "../../plugins/PluginRegions";
-import { UI_REGIONS } from "../../plugins/slots";
-import { useUiStore } from "../../stores/ui";
-import { Composer } from "../composer/Composer";
-import { ProjectBranchPicker } from "../projects/ProjectBranchPicker";
-import { DailyDiscoveryCard } from "./DailyDiscoveryCard";
-import { HomeCards } from "./HomeCards";
 
 type GreetingSlot = "dawn" | "morning" | "noon" | "afternoon" | "evening" | "lateNight";
 
@@ -53,41 +45,6 @@ export function HomeGreeting({ now }: { now: Date }) {
 				{t(`home.greeting.${greetingSlot(now.getHours())}`)}
 			</h1>
 			<p className="mt-2 text-[13px] text-ink-faint">{t("home.intro")}</p>
-		</div>
-	);
-}
-
-/** 空态（U8 + #5）：实时更新时钟 + 6 时段问候语 + 居中输入框 + 仅项目选择（无 Git 分支） */
-export function EmptyState() {
-	const language = useI18nStore((s) => s.language);
-	const homeSections = usePluginEntries(UI_REGIONS.HomeSection);
-	const [now, setNow] = useState(() => new Date());
-
-	useEffect(() => {
-		useUiStore.getState().setPanelOpen(false);
-	}, []);
-
-	useEffect(() => {
-		const timer = setInterval(() => setNow(new Date()), 1000);
-		return () => clearInterval(timer);
-	}, []);
-
-	return (
-		<div className="flex h-full min-h-0 flex-col items-center overflow-y-auto px-8 py-10">
-			<div className="my-auto flex w-full flex-col items-center gap-8 pb-[4vh]">
-				<DailyDiscoveryCard language={language} />
-				<HomeGreeting now={now} />
-				<div className="flex w-full flex-col items-center gap-2">
-					<Composer centered />
-					<ProjectBranchPicker />
-				</div>
-				<HomeCards />
-				{homeSections.map((entry) => (
-					<div key={entry.id} className="w-full" data-plugin={entry.pluginName}>
-						<PluginEntryHost entry={entry} />
-					</div>
-				))}
-			</div>
 		</div>
 	);
 }

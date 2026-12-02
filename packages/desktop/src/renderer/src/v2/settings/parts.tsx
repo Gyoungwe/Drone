@@ -140,8 +140,3 @@ export function StreamBar({ active }: { active: boolean }) {
 		</div>
 	);
 }
-
-/** 快捷键胶囊（等宽，只读） */
-export function Keycap({ children }: { children: ReactNode }) {
-	return <kbd className="v2-set-kbd">{children}</kbd>;
-}

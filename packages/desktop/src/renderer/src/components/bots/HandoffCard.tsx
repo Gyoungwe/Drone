@@ -1,36 +1,9 @@
 import { HANDOFF_BRIEF_FIELDS, type HandoffRecord } from "@drone/shared";
 import { useT } from "../../i18n";
 import { useBotsStore } from "../../stores/bots";
-import { useHandoffAttentionStore } from "../../stores/handoff-attention";
 import { BotText, cleanBotText } from "./BotText";
-import { HandoffReportBlock, HOST_TONE, VERDICT_TONE } from "./HandoffReport";
+import { HandoffReportBlock } from "./HandoffReport";
 import type { HandoffState } from "./use-handoff";
-
-const BADGE = "rounded-full border px-2 text-[11px] leading-[18px]";
-
-/** 工作记录标题行里的小标记：结论（或宿主代记）、等你定、结论改过。 */
-export function HandoffBadges({ record }: { record: HandoffRecord }) {
-	const t = useT();
-	const waiting = useHandoffAttentionStore((s) => record.handoffId in s.waiting);
-	const report = record.report;
-	if (!report) return null;
-	const host = report.author === "host";
-	return (
-		<span className="flex flex-wrap items-center gap-1" data-testid="handoff-badges">
-			<span className={`${BADGE} ${host ? HOST_TONE : VERDICT_TONE[report.verdict]}`}>
-				{host ? t("handoffs.host.badge") : t(`handoffs.verdict.${report.verdict}`)}
-			</span>
-			{waiting && (
-				<span className={`${BADGE} border-warn bg-warn/10 font-medium text-warn`}>
-					{t("handoffs.waiting.badge")}
-				</span>
-			)}
-			{record.verdictChanged && (
-				<span className={`${BADGE} border-border text-ink-dim`}>{t("handoffs.history.changed")}</span>
-			)}
-		</span>
-	);
-}
 
 function useBotName(id: string | null): string | null {
 	const name = useBotsStore((s) => (id ? (s.rows.find((row) => row.bot.id === id)?.bot.name ?? id) : null));

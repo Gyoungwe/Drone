@@ -27,10 +27,6 @@ export const enWorkbench: typeof zhWorkbench = {
 		expand: "Expand sidebar",
 		collapse: "Collapse to icons",
 	},
-	v2NotBuilt: {
-		title: "“{name}” is not built yet",
-		hint: "V2 is being rebuilt block by block; this page comes later. Click New task in the sidebar to return home.",
-	},
 	v2Popup: {
 		fromSource: "From {source}",
 		needsYou: "Needs your OK",

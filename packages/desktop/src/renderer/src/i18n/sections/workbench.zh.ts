@@ -25,10 +25,6 @@ export const zhWorkbench = {
 		expand: "展开侧栏",
 		collapse: "收起为图标",
 	},
-	v2NotBuilt: {
-		title: "「{name}」还没搭",
-		hint: "V2 正在一块块重建，这一页之后补上。点侧栏「新任务」回到主页。",
-	},
 	v2Popup: {
 		fromSource: "来自 {source}",
 		needsYou: "需要你确认",

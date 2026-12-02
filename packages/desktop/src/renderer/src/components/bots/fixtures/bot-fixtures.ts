@@ -1,4 +1,4 @@
-import type { BotDetail, BotRunRecord, BotSummary, ModelPrefs, PiApi, SubagentPanelRun } from "@drone/shared";
+import type { BotDetail, BotRunRecord, BotSummary, ModelPrefs, PiApi } from "@drone/shared";
 import { vi } from "vitest";
 
 /** 测试用的 bot 摘要（全部字段齐全，按需覆盖）。 */
@@ -29,65 +29,7 @@ export function detailOf(summary: BotSummary, prompt = `${summary.name} 的岗�
 	return { ...summary, prompt };
 }
 
-/** 早晨场景的名册：六个自带（主 bot + 文献 + 知识 + 分析 + 审核 + scout）+ 她自己建的一个。 */
-export function morningRoster(): BotSummary[] {
-	return [
-		bot("main", { name: "main", avatar: "bee", main: true }),
-		bot("literature", {
-			name: "文献",
-			avatar: "dragonfly",
-			state: "draft",
-			issues: [{ code: "draft" }],
-			working: true,
-		}),
-		bot("knowledge", { name: "知识", avatar: "ant", state: "draft", issues: [{ code: "draft" }] }),
-		bot("analysis", { name: "分析", avatar: "beetle", state: "draft", issues: [{ code: "draft" }] }),
-		bot("review", { name: "审核", avatar: "mantis", state: "draft", issues: [{ code: "draft" }] }),
-		bot("scout", { name: "scout", tools: ["read", "grep", "find", "ls", "webfetch"] }),
-		bot("bot-0123456789abcdef", {
-			name: "基金申请助手",
-			source: "user",
-			approval: "approved",
-			avatar: "dragonfly",
-			digest: "a".repeat(64),
-			path: "/home/u/.pi/agent/agents/bot-0123456789abcdef.md",
-		}),
-	];
-}
-
-export function runRecord(botId: string, overrides: Partial<BotRunRecord> = {}): BotRunRecord {
-	return {
-		runId: `${botId}-run-1`,
-		botId,
-		botName: botId,
-		source: "builtin",
-		projectDir: "/work/rice-drought",
-		startedAt: Date.UTC(2026, 10, 30, 1, 12),
-		status: "done",
-		...overrides,
-	};
-}
-
-export function panelRun(agent: string, overrides: Partial<SubagentPanelRun> = {}): SubagentPanelRun {
-	return {
-		runId: `${agent}-panel`,
-		dispatchId: "d1",
-		parentSessionId: "s1",
-		agent,
-		source: "builtin",
-		task: "t",
-		cwd: "/work",
-		requiredTools: [],
-		followUp: false,
-		status: "running",
-		contextState: "none",
-		createdAt: 1,
-		pendingApprovalIds: [],
-		...overrides,
-	};
-}
-
-export const EMPTY_PREFS: ModelPrefs = {
+const EMPTY_PREFS: ModelPrefs = {
 	hiddenModels: {},
 	subagentModels: {},
 	subagentThinking: {},

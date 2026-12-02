@@ -268,9 +268,9 @@ export const enSettings: typeof zhSettings = {
 	},
 	v2: {
 		title: "Settings",
-		subtitle: "Appearance, models and shortcuts",
+		subtitle: "Appearance and models",
 		footer: "Monochrome v2",
-		tab: { appearance: "Appearance", providers: "Model providers", shortcuts: "Shortcuts", about: "About" },
+		tab: { appearance: "Appearance", providers: "Model providers", about: "About" },
 		moved: "“{name}” moved to Skills & connections, which V2 has not built yet; showing Appearance for now.",
 		saved: "Settings updated",
 		appearance: {
@@ -349,18 +349,6 @@ export const enSettings: typeof zhSettings = {
 			ok: "Connected · {ms} ms",
 			okReply: "Connected · {model} replied · {ms} ms",
 			failReason: "Connection failed: {error}",
-		},
-		shortcuts: {
-			description: "Shortcuts in effect right now; custom bindings come later",
-			group: "Global and session",
-			search: "Search past sessions, project files and literature",
-			newTask: "Open a new research task",
-			closeTab: "Close the current session tab",
-			settings: "Open settings",
-			prevTab: "Go to the previous session tab",
-			nextTab: "Go to the next session tab",
-			send: "Send from the composer to the main assistant",
-			find: "Find text in the current session",
 		},
 		about: {
 			description: "Version, built-in assistants and where your data goes",

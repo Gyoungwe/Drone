@@ -24,7 +24,6 @@ function FakeProviders() {
 
 vi.mock("./ProvidersTab", () => ({ ProvidersTab: () => <FakeProviders /> }));
 vi.mock("./AppearanceTab", () => ({ AppearanceTab: () => null }));
-vi.mock("./ShortcutsTab", () => ({ ShortcutsTab: () => null }));
 vi.mock("./AboutTab", () => ({ AboutTab: () => null }));
 
 afterEach(() => {

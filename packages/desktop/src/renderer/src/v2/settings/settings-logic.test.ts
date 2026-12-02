@@ -3,12 +3,11 @@ import type { ProviderInfo } from "@drone/shared";
 import { describe, expect, it } from "vitest";
 import { parseRef, refKey } from "./default-models";
 import { providerStatus } from "./ProviderRow";
-import { formatAccelerator } from "./ShortcutsTab";
 import { resolveSettingsTab } from "./settings-tabs";
 import { applyV2Prefs, DEFAULT_V2_PREFS, parseV2Prefs } from "./v2-prefs";
 
 describe("resolveSettingsTab", () => {
-	it("maps legacy categories onto the four V2 tabs, folding general into appearance", () => {
+	it("maps legacy categories onto the three V2 tabs, folding general into appearance", () => {
 		expect(resolveSettingsTab("general")).toEqual({ tab: "appearance" });
 		expect(resolveSettingsTab("appearance")).toEqual({ tab: "appearance" });
 		expect(resolveSettingsTab("models")).toEqual({ tab: "providers" });
@@ -37,14 +36,6 @@ describe("V2 prefs", () => {
 		applyV2Prefs({ homeHorizon: false, readerFontSize: 14 }, root);
 		expect(root.dataset.homeHorizon).toBe("off");
 		expect(root.style.getPropertyValue("--v2-reader-font-size")).toBe("14px");
-	});
-});
-
-describe("formatAccelerator", () => {
-	it("renders mac symbols and PC words", () => {
-		expect(formatAccelerator("CmdOrCtrl+Shift+[", true)).toBe("⌘ ⇧ [");
-		expect(formatAccelerator("CmdOrCtrl+k", false)).toBe("Ctrl K");
-		expect(formatAccelerator("CmdOrCtrl+Enter", true)).toBe("⌘ ↩");
 	});
 });
 
