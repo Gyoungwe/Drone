@@ -2,7 +2,9 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useI18nStore } from "../i18n";
 import { useSessionsStore } from "../stores/sessions";
+import { useUiStore } from "../stores/ui";
 
 const calls = vi.hoisted(() => ({
 	bootstrap: [] as Array<string | null>,
@@ -46,11 +48,15 @@ vi.mock("../components/tasks/ExampleTaskDialog", () => ({ ExampleTaskDialog: () 
 vi.mock("../components/knowledge/KnowledgeUiRoot", () => ({ KnowledgeUiRoot: () => null }));
 vi.mock("../components/ui/ContextMenu", () => ({ ContextMenuHost: () => null }));
 vi.mock("../components/Toaster", () => ({ Toaster: () => null }));
+vi.mock("../components/workbench/WorkbenchNav", () => ({
+	WorkbenchNav: () => <aside data-testid="workbench-nav" />,
+}));
 
 import { AppV2 } from "./AppV2";
 
 afterEach(() => {
 	cleanup();
+	useUiStore.setState({ view: "chat" });
 	calls.bootstrap.length = 0;
 	calls.dock.length = 0;
 	calls.home.length = 0;
@@ -74,5 +80,26 @@ describe("AppV2 home block", () => {
 		expect(screen.getByTestId("ask-dialog")).toBeTruthy();
 		expect(screen.getByTestId("trust-dialog")).toBeTruthy();
 		expect(calls.dock.at(-1)).toEqual({ sessionId: "s-2", hideComposer: true });
+	});
+});
+
+describe("AppV2 sidebar", () => {
+	it("mounts the legacy sidebar next to the home block", () => {
+		useSessionsStore.setState({ activeSessionId: "s-3" });
+		render(<AppV2 />);
+
+		expect(screen.getByTestId("workbench-nav")).toBeTruthy();
+		expect(screen.getByTestId("v2-home")).toBeTruthy();
+	});
+
+	it("shows a not-built page naming the destination for sidebar entries V2 has not built", () => {
+		useI18nStore.setState({ language: "zh" });
+		useSessionsStore.setState({ activeSessionId: "s-4" });
+		useUiStore.setState({ view: "bots" });
+		render(<AppV2 />);
+
+		expect(screen.queryByTestId("v2-home")).toBeNull();
+		expect(screen.getByTestId("v2-not-built").textContent).toContain("「Bot」还没搭");
+		expect(screen.getByTestId("approval-dock")).toBeTruthy();
 	});
 });

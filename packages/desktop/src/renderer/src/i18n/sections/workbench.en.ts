@@ -26,6 +26,10 @@ export const enWorkbench: typeof zhWorkbench = {
 		expand: "Expand sidebar",
 		collapse: "Collapse to icons",
 	},
+	v2NotBuilt: {
+		title: "“{name}” is not built yet",
+		hint: "V2 is being rebuilt block by block; this page comes later. Click New task in the sidebar to return home.",
+	},
 	modelNotSelected: "No model selected",
 	wikiReport: "Wiki report",
 	wikiDescription: "The research report is organized into stages and updates as the agent works.",

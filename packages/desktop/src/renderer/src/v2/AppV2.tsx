@@ -3,16 +3,40 @@ import { SettingsDialog } from "../components/settings/SettingsDialog";
 import { Toaster } from "../components/Toaster";
 import { ExampleTaskDialog } from "../components/tasks/ExampleTaskDialog";
 import { ContextMenuHost } from "../components/ui/ContextMenu";
+import { WorkbenchNav } from "../components/workbench/WorkbenchNav";
 import { useAppBootstrap } from "../hooks/use-app-bootstrap";
+import { useT } from "../i18n";
+import { usePluginEntries } from "../plugins/PluginRegions";
+import { UI_REGIONS } from "../plugins/slots";
 import { useSessionsStore } from "../stores/sessions";
+import { useTranscriptStore } from "../stores/transcript";
+import { useUiStore } from "../stores/ui";
 import { ConfirmLayer } from "./blocks/ConfirmLayer";
 import { HomeBlock } from "./blocks/HomeBlock";
+import { NotBuiltBlock } from "./blocks/NotBuiltBlock";
+import { resolveV2Route } from "./v2-route";
 import "./v2.css";
 
+/** 主区：按侧栏目的地显示已搭好的积木，没搭的显示「还没搭」页。 */
+function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
+	const t = useT();
+	const view = useUiStore((s) => s.view);
+	// 只订阅布尔值，避免流式 delta 让整棵树重渲染
+	const showEmpty = useTranscriptStore((s) => {
+		const entry = activeSessionId ? s.bySession[activeSessionId] : undefined;
+		return !entry || (entry.messages.length === 0 && !entry.streaming);
+	});
+	const pluginTitle = usePluginEntries(UI_REGIONS.RailView).find((entry) => entry.id === view)?.title;
+	const route = resolveV2Route(view, showEmpty);
+	if (route.kind === "home") return <HomeBlock />;
+	const name = route.kind === "notBuilt" ? t(route.labelKey) : (pluginTitle ?? t("workbench.nav.extensions"));
+	return <NotBuiltBlock name={name} />;
+}
+
 /**
- * V2 外壳：全窗口画布 + 顶部拖动条 + 主页积木 + 确认层。积木放 blocks/ 逐步加。
+ * V2 外壳：顶部拖动条 + 左侧边栏（直接复用旧界面 WorkbenchNav）+ 主区 + 确认层。积木放 blocks/ 逐步加。
  * 启动链路与旧界面共用（useAppBootstrap，含开屏就绪信号）；
- * 设置 / 示例任务 / 知识库弹层 / 右键菜单 / 提示条是主页卡片会打开的全局宿主。
+ * 设置 / 示例任务 / 知识库弹层 / 右键菜单 / 提示条是侧栏与主页会打开的全局宿主。
  */
 export function AppV2() {
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
@@ -20,10 +44,13 @@ export function AppV2() {
 	return (
 		<div className="v2-canvas" data-testid="app-v2">
 			<div className="v2-drag-bar" />
-			<main className="v2-stage">
-				<HomeBlock />
-				<ConfirmLayer sessionId={activeSessionId} />
-			</main>
+			<div className="v2-frame">
+				<WorkbenchNav />
+				<main className="v2-stage">
+					<V2Main activeSessionId={activeSessionId} />
+					<ConfirmLayer sessionId={activeSessionId} />
+				</main>
+			</div>
 			<SettingsDialog />
 			<ExampleTaskDialog />
 			<KnowledgeUiRoot />

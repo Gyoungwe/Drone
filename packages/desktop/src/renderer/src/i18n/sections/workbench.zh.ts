@@ -24,6 +24,10 @@ export const zhWorkbench = {
 		expand: "展开侧栏",
 		collapse: "收起为图标",
 	},
+	v2NotBuilt: {
+		title: "「{name}」还没搭",
+		hint: "V2 正在一块块重建，这一页之后补上。点侧栏「新任务」回到主页。",
+	},
 	modelNotSelected: "尚未选择模型",
 	wikiReport: "Wiki 报告",
 	wikiDescription: "研究报告按结构化阶段组织，并会随 Agent 进展更新。",
