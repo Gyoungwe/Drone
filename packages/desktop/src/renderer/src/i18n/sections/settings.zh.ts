@@ -24,7 +24,7 @@ export const zhSettings = {
 		general: "语言、桌面行为和上下文管理。",
 		permissions: "控制工作区边界和工具调用规则。",
 		appearance: "调整界面主题和视觉细节。",
-		models: "管理模型提供商和子代理覆盖。",
+		models: "管理模型提供商与自定义入口。",
 		skills: "查看已发现的工具与技能。",
 		mcp: "管理 MCP 服务、预设和连接状态。",
 		zotero: "连接 Zotero 并同步研究资料。",

@@ -71,7 +71,9 @@ export function SessionRow({
 						{live === "awaiting"
 							? t("projects.awaitingInput")
 							: `${relativeTime(session.modifiedAt ?? session.createdAt, language)} · ${
-									showDir ? dirName(session.cwd) : t("projects.messages", { count: session.messageCount })
+									showDir
+										? dirName(session.cwd)
+										: t("projects.messages", { count: session.messageCount ?? 0 })
 								}`}
 					</span>
 				</span>

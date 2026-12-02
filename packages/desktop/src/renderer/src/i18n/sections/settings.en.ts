@@ -25,7 +25,7 @@ export const enSettings: typeof zhSettings = {
 		general: "Language, desktop behavior, and context management.",
 		permissions: "Control workspace boundaries and tool-call rules.",
 		appearance: "Adjust the theme and visual details.",
-		models: "Manage model providers and subagent overrides.",
+		models: "Manage model providers and custom endpoints.",
 		skills: "Review discovered tools and skills.",
 		mcp: "Manage MCP servers, presets, and connection status.",
 		zotero: "Connect Zotero and sync research sources.",

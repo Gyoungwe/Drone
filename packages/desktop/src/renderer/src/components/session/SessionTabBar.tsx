@@ -157,7 +157,7 @@ function TabPill({
 			<span className="relative min-w-0 flex-1">
 				<span className="block truncate text-left">
 					{title}
-					{suffix && <span className="tab-pill-suffix">{suffix}</span>}
+					{suffix && <span className="tab-pill-suffix ml-1">{suffix}</span>}
 				</span>
 				{!ghost && (
 					<>
