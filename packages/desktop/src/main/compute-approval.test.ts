@@ -24,13 +24,13 @@ describe("authorizeComputeOperation", () => {
 
 	it("asks in the host prompt on the main window and proceeds only on Allow", async () => {
 		host.showHostPromptSheet.mockResolvedValueOnce(true);
-		await authorizeComputeOperation({ kind: "probe_host", hostId: "10.0.0.1" });
+		await authorizeComputeOperation({ kind: "submit_job", hostId: "10.0.0.1" });
 		expect(host.showHostPromptSheet).toHaveBeenCalledWith(
 			host.windows[0],
-			expect.objectContaining({ title: "检查远程主机环境", detail: expect.stringContaining("10.0.0.1") }),
+			expect.objectContaining({ title: "提交科研计算任务", detail: expect.stringContaining("10.0.0.1") }),
 		);
 		host.showHostPromptSheet.mockResolvedValueOnce(false);
-		await expect(authorizeComputeOperation({ kind: "probe_host", hostId: "10.0.0.1" })).rejects.toThrow(
+		await expect(authorizeComputeOperation({ kind: "submit_job", hostId: "10.0.0.1" })).rejects.toThrow(
 			"用户取消了远程操作",
 		);
 	});

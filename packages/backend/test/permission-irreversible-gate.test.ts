@@ -44,12 +44,7 @@ function bind(extension: InlineExtension, cwd: string) {
 
 /** Main-session gate; `answer` is the user's reply (default: no). */
 function mainGate(
-	options: {
-		mode?: PermissionMode;
-		answer?: PermissionConfirm;
-		reviews?: string[];
-		at?: ReturnType<typeof dirs>;
-	} = {},
+	options: { mode?: PermissionMode; answer?: PermissionConfirm; at?: ReturnType<typeof dirs> } = {},
 ) {
 	const { agentDir, projectRoot } = options.at ?? dirs();
 	const prompts: Prompt[] = [];
@@ -59,10 +54,6 @@ function mainGate(
 		confirm: async (title, message, meta) => {
 			prompts.push({ title, message, meta });
 			return options.answer ? options.answer(title, message, meta) : false;
-		},
-		reviewRisk: async (_tool, input) => {
-			options.reviews?.push(String(input.command));
-			return undefined;
 		},
 	});
 	return { run: bind(gate, projectRoot), prompts, agentDir, projectRoot };
@@ -100,13 +91,11 @@ describe("fixed irreversible list in the permission gate", () => {
 		expect(prompts).toEqual([]);
 	});
 
-	it("with the decision review on, the fixed list asks first and the review is not consulted", async () => {
-		const reviews: string[] = [];
-		const { run, prompts } = mainGate({ reviews });
+	it("the fixed list asks while a rule-allowed command runs without a question", async () => {
+		const { run, prompts } = mainGate();
 		expect(await run("rm -rf build")).toMatchObject({ block: true });
 		expect(await run("npm test")).toBeUndefined();
 		expect(prompts).toHaveLength(1);
-		expect(reviews).toEqual(["npm test"]);
 	});
 
 	it("always-allow covers the exact command only, and remembered prefixes do not apply", async () => {

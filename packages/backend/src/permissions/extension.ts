@@ -2,7 +2,6 @@ import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { PermissionMode } from "@drone/shared";
 import type { ExtensionContext, InlineExtension, ToolCallEvent } from "@earendil-works/pi-coding-agent";
-import type { ToolRiskReview } from "../decisions/tool-risk";
 import { createLogger } from "../log";
 import { createWorkspacesLoader } from "../project/workspace-store";
 import {
@@ -17,10 +16,11 @@ import {
 	suggestPattern,
 } from ".";
 import { type PermissionAuditEntry, PermissionAuditLog, permissionAuditPath } from "./audit";
-import { type BotGuardOptions, guardBotToolCall } from "./bot-guard";
+import { guardBotToolCall } from "./bot-guard";
 import type { PermissionRequestMeta } from "./gate";
 import { irreversibleCommand, irreversibleMessage } from "./irreversible";
-import { taskWriteAllowed } from "./task-consent";
+import { toolTargetPath } from "./pattern";
+import { canonicalTarget, taskWriteAllowed } from "./task-consent";
 import { isRmSegment, isTemporaryPath, rmSegmentExempt } from "./tmp-zone";
 
 const log = createLogger("permission-gate");
@@ -38,7 +38,7 @@ export type PermissionConfirm = (
 	meta?: PermissionRequestMeta,
 ) => Promise<boolean>;
 
-export interface PermissionGateOptions extends BotGuardOptions {
+export interface PermissionGateOptions {
 	/** 会话项目根：路径工具解析后落在全部工作区根之外时，读写分离处置 */
 	projectRoot?: string;
 	/** 直接确认通道（携带元数据）；缺省回退 ctx.ui.confirm（无元数据） */
@@ -56,8 +56,6 @@ export interface PermissionGateOptions extends BotGuardOptions {
 	registerReadCheck?: (sessionId: string, check: (path: string) => Promise<boolean>) => () => void;
 	/** Extra bot definition folders (the bundled one) whose writes are always asked. */
 	botDefinitionDirs?: () => readonly string[];
-	/** Decision-model review of allowed side-effect calls; may only turn allow into ask (never in fullAccess). */
-	reviewRisk?: ToolRiskReview;
 	/** Mode that switches the fixed irreversible-command list off (fullAccess); defaults to getMode. Child gates pass the parent's. */
 	irreversibleMode?: () => PermissionMode;
 }
@@ -129,9 +127,9 @@ export function makePermissionGateExtensions(
 			const loadWorkspaces = createWorkspacesLoader(agentDir);
 			const audit = new PermissionAuditLog(permissionAuditPath(agentDir));
 			const check = async (event: ToolCallEvent, ctx: ExtensionContext) => {
-				// Bot definitions: asked in every mode (fullAccess included); the approval record is never writable.
-				const bot = await guardBotToolCall(event, ctx, agentDir, projectRoot, options);
-				if (bot) return bot === "allowed" ? undefined : bot;
+				// Every mode (fullAccess included): the bot approval record and memory files are never written directly.
+				const bot = await guardBotToolCall(event, ctx, agentDir, projectRoot);
+				if (bot) return bot;
 				const config = loadConfig();
 				if (!config.enabled) return;
 				// fullAccess：一切放行 + 高危留痕（每次 tool_call 实时读，切换即时生效）
@@ -189,14 +187,8 @@ export function makePermissionGateExtensions(
 				// 边界类审计来源标注（仅边界改写触发时非空；规则 ask/deny 无此字段）
 				let boundary: PermissionAuditEntry["boundary"];
 				if (isPath && matchText) {
-					// 绝对路径直接用；相对按 base resolve；无 base 无从判定（保持原样，不进任一地理分支）
-					const abs = isAbsolute(matchText)
-						? /^[A-Za-z]:[\\/]/.test(matchText)
-							? resolve(matchText)
-							: matchText
-						: base !== undefined
-							? resolve(base, matchText)
-							: null;
+					// 按 Pi 实际落点（~、@、file://）；相对按 base resolve；无 base 无从判定（保持原样，不进任一地理分支）
+					const abs = toolTargetPath(matchText, base);
 					// ②' 临时区优先：绝对地理概念（projectRoot 在临时区内也按 tmp 语义，spec §2 边界澄清）；
 					// 沿用守卫——只在 action=allow 时改写（deny ① 已返回，显式 ask 规则不被放松）
 					if (abs !== null && isTemporaryPath(abs)) {
@@ -252,16 +244,13 @@ export function makePermissionGateExtensions(
 					});
 					return;
 				}
-				const risk =
-					action === "allow" && !fullAccess ? await options?.reviewRisk?.(event.toolName, input) : undefined;
-				if (action === "allow" && !risk) return;
+				if (action === "allow") return;
 
-				// 项目级记忆（allowAlways 持久化，判定见 memoryVerdict）：ask 可被覆盖，deny 已在上面返回；风险复核时
-				// 规则放行的 bash 段不算。The fixed list never matches remembered patterns (exact command only)
+				// 项目级记忆（allowAlways 持久化，判定见 memoryVerdict）：ask 可被覆盖，deny 已在上面返回。
+				// The fixed list never matches remembered patterns (exact command only)
 				const remembered =
 					(projectRoot && !irreversible && loadWorkspaces().projects[projectRoot]?.allowed) || [];
-				const ruleAllows = (s: string) =>
-					!risk && evaluateBashSegment(config.rules, s, "ask", rmExempt) === "allow";
+				const ruleAllows = (s: string) => evaluateBashSegment(config.rules, s, "ask", rmExempt) === "allow";
 				const verdict = memoryVerdict(event.toolName, patternText, remembered, ruleAllows);
 				if (verdict.remembered) return;
 
@@ -312,14 +301,18 @@ export function makePermissionGateExtensions(
 				const title = irreversible
 					? `bash: ${matchText}`
 					: bashAsk
-						? `${risk ? "risk-review " : ""}${bashAsk.title}`
+						? bashAsk.title
 						: isPath && patternText
 							? suggestPattern(event.toolName, { path: patternText })
 							: suggestPattern(event.toolName, input);
+				// 路径卡片的对象写真实落点（规整后再解开符号链接），不写模型的字面拼法
+				const target =
+					isPath && patternText && isAbsolute(patternText)
+						? await canonicalTarget(patternText).catch(() => patternText)
+						: matchText;
 				const detail = [
 					irreversible && irreversibleMessage(irreversible.kind),
-					risk,
-					matchText ?? JSON.stringify(input).slice(0, 500),
+					target ?? JSON.stringify(input).slice(0, 500),
 				]
 					.filter(Boolean)
 					.join("\n\n");

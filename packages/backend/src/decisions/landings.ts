@@ -18,7 +18,7 @@ export interface DecisionLandings {
 }
 
 export function createDecisionLandings(point: DecisionPoint, host: DecisionLandingHost): DecisionLandings {
-	// A child is judged by its parent's permission mode, as in the tool-risk landing.
+	// A child is judged by its parent's permission mode.
 	const modeOf = (sessionId: string) =>
 		host.sessionPermissions.getMode(host.bots.runs.liveIdentity(sessionId)?.parentSessionId ?? sessionId);
 	return {

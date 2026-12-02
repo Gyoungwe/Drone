@@ -9,7 +9,7 @@ import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { useUiStore } from "../../stores/ui";
 import { contextMenuHandler } from "../ui/ContextMenu";
-import { buildFileMenu } from "../ui/file-menu";
+import { buildFileMenu, type ConfirmTrash } from "../ui/file-menu";
 
 const KIND_GLYPH: Partial<Record<PreviewKind, string>> = {
 	pdf: "PDF",
@@ -34,7 +34,16 @@ function glyph(path: string): string {
 }
 
 /** 横向交付卡（P17）：图标 / 标题 / 摘要 / 打开；点击在右栏 PreviewHost 打开。 */
-export function DeliveryCards({ files, sessionId }: { files: DeliveredFile[]; sessionId: string | null }) {
+export function DeliveryCards({
+	files,
+	sessionId,
+	confirmTrash,
+}: {
+	files: DeliveredFile[];
+	sessionId: string | null;
+	/** 右键「删除」的确认（V2 传产品弹窗）；缺省系统框 */
+	confirmTrash?: ConfirmTrash;
+}) {
 	const t = useT();
 	const cwd = useSessionsStore(
 		(s) =>
@@ -55,7 +64,9 @@ export function DeliveryCards({ files, sessionId }: { files: DeliveredFile[]; se
 						className="delivery-card"
 						title={file.path}
 						onClick={onOpen}
-						onContextMenu={contextMenuHandler(() => buildFileMenu({ path: href, cwd: cwd ?? undefined }, t))}
+						onContextMenu={contextMenuHandler(() =>
+							buildFileMenu({ path: href, cwd: cwd ?? undefined }, t, confirmTrash),
+						)}
 					>
 						{fileTypeOf(file.path).previewKind === "image" ? (
 							<span className="delivery-card-thumb-wrap">

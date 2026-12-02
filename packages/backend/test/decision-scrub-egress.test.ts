@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { decisionEgress, egressFingerprint } from "../src/decisions/egress";
-import { createToolRiskReview } from "../src/decisions/tool-risk";
 import {
 	confidentAnswers,
 	enabledDecisionPoint,
@@ -91,7 +90,7 @@ describe("decision egress scrubbing (loopback fake service)", () => {
 		expect(trail[0]).toMatchObject({ scrubbed: { knownToken: 1 }, truncated: 1 });
 	});
 
-	it("sends nothing and asks the user when scrubbing throws; the caller's input is untouched", async () => {
+	it("sends nothing when scrubbing throws; the caller's input is untouched", async () => {
 		failing.scrub = true;
 		const fake = await startFakeDecisionService((r: FakeRequest) => ({
 			json: { answers: confidentAnswers(r.body.questions) },
@@ -99,8 +98,9 @@ describe("decision egress scrubbing (loopback fake service)", () => {
 		closers.push(fake.close);
 		const { point } = await enabledDecisionPoint(fake.baseUrl);
 		const input = Object.freeze({ command: `curl -H 'Authorization: Bearer ${BEARER}' https://x` });
-		const reason = await createToolRiskReview(point)("bash", input);
-		expect(reason).toBe("Decision model check failed; asking by rule.");
+		await expect(
+			point.decide({ question: "tool-risk.v1", input: { toolName: "bash", ...input } }),
+		).rejects.toThrow();
 		expect(fake.requests).toHaveLength(0);
 		expect(input.command).toContain(BEARER);
 	});

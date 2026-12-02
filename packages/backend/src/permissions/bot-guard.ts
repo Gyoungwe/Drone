@@ -1,24 +1,17 @@
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { BOT_APPROVALS_FILE } from "../bots/approvals";
-import type { PermissionRequestMeta } from "./gate";
-import { matchTextFor } from "./pattern";
+import { matchTextFor, toolTargetPath } from "./pattern";
 import { canonicalTarget } from "./task-consent";
 
 /**
  * bot 与记忆的写入闸门（与会话权限模式无关，完全放行模式下也生效）：
  * - 工具输入里直接写出确认记录文件名 bot-approvals 的：拦下（防篡改，提示性，可被绕过，见下）；
- * - write / edit 落在记忆文件夹：问用户（见 isMemoryPath）。
+ * - write / edit 落在记忆文件夹：直接拦下，提示改用记忆工具（T727，不再问用户；见 isMemoryPath）。
  * 写 bot 定义目录不在这里问（T690）：「只有用户能建 bot」的边界是派发时按内容摘要确认（bots/dispatch.ts），
  * 写进去的定义不经用户确认就派不出去；写本身按常规权限规则求值。
  */
 const MEMORY_WRITE_TOOLS = new Set(["write", "edit"]);
 const RECORD_NAME = BOT_APPROVALS_FILE.toLowerCase().replace(/\.json$/, "");
-
-export type BotGuardConfirm = (
-	title: string,
-	message: string,
-	meta?: PermissionRequestMeta,
-) => Promise<boolean>;
 
 function inside(root: string, target: string): boolean {
 	const rel = relative(root, target);
@@ -35,7 +28,7 @@ async function canonical(path: string): Promise<string> {
 
 /**
  * 记忆文件夹（T661）：任一项目的 `.pi/memory`，以及程序数据目录下的 `<agentDir>/memory`（全局记忆与观察库）。
- * write / edit 落在这里一律问用户。挡不住 bash 拼路径、直接用 sqlite3 改库；
+ * write / edit 落在这里一律拦下（记忆工具会记作者、能撤销）。挡不住 bash 拼路径、直接用 sqlite3 改库；
  * 这些改动靠内容摘要在读取时标成「被外部改过」（memory/integrity.ts），不是靠这道闸门。
  */
 const folded = process.platform === "darwin" || process.platform === "win32";
@@ -63,41 +56,25 @@ export function touchesBotApprovalRecord(toolName: string, input: Record<string,
 	return text.includes(RECORD_NAME);
 }
 
-export interface BotGuardOptions {
-	/** 直写记忆文件的确认通道（缺省用 confirm）：bot 的 full 权限自动放行常规确认时，这一问仍交给用户。 */
-	memoryWriteConfirm?: BotGuardConfirm;
-}
-
-/** 权限闸门的入口：从 tool_call 事件取参数，确认通道缺省回退会话 UI。 */
+/** 权限闸门的入口：从 tool_call 事件取参数。 */
 export function guardBotToolCall(
 	event: { toolName: string; input?: unknown },
-	ctx: { cwd?: string; ui: { confirm(title: string, message: string): Promise<boolean> } },
+	ctx: { cwd?: string },
 	agentDir: string,
 	projectRoot: string | null,
-	options?: BotGuardOptions & { confirm?: BotGuardConfirm },
 ): ReturnType<typeof guardBotDefinitions> {
 	const input =
 		event.input && typeof event.input === "object" ? (event.input as Record<string, unknown>) : {};
-	return guardBotDefinitions(
-		event.toolName,
-		input,
-		agentDir,
-		projectRoot ?? ctx.cwd,
-		options?.memoryWriteConfirm ?? options?.confirm ?? ((t, m) => ctx.ui.confirm(t, m)),
-	);
+	return guardBotDefinitions(event.toolName, input, agentDir, projectRoot ?? ctx.cwd);
 }
 
-/**
- * 返回 undefined = 不归这一层管（交给常规求值链）；返回 block 结果 = 拦下；
- * 返回 "allowed" = 用户在这里已明确同意（常规链不再二次询问）。
- */
+/** 返回 undefined = 不归这一层管（交给常规求值链）；返回 block 结果 = 拦下。 */
 export async function guardBotDefinitions(
 	toolName: string,
 	input: Record<string, unknown>,
 	agentDir: string,
 	base: string | undefined,
-	confirm: BotGuardConfirm,
-): Promise<{ block: true; reason: string } | "allowed" | undefined> {
+): Promise<{ block: true; reason: string } | undefined> {
 	if (touchesBotApprovalRecord(toolName, input))
 		return {
 			block: true,
@@ -106,18 +83,11 @@ export async function guardBotDefinitions(
 	if (!MEMORY_WRITE_TOOLS.has(toolName)) return undefined;
 	const raw = typeof input.path === "string" ? input.path : "";
 	if (!raw) return undefined;
-	const path = isAbsolute(raw) ? raw : base ? resolve(base, raw) : resolve(raw);
+	// Where Pi's write/edit actually lands (`~`, a leading `@`, file:// URLs), not the literal spelling.
+	const path = toolTargetPath(raw, base ?? process.cwd()) ?? resolve(raw);
 	if (!(await isMemoryPath(agentDir, path))) return undefined;
-	const message = `This ${toolName} writes a memory file directly (${path}), bypassing the memory tools: it would not record an author or a revision and cannot be undone from the memory page. Drone will mark the entry as changed outside Drone.`;
-	let allowed = false;
-	try {
-		allowed = await confirm(`${toolName}: a memory file ${path}`, message, { kind: "path" });
-	} catch {
-		allowed = false;
-	}
-	if (allowed) return "allowed";
 	return {
 		block: true,
-		reason: `User denied this ${toolName} of a memory file (${path}). Use memory_save / memory_note instead; do not retry another way.`,
+		reason: `Blocked: this ${toolName} writes a memory file directly (${path}). Use memory_save / memory_note instead (they record the author and can be undone). If you do not have those tools, leave memory unchanged. Do not retry another way.`,
 	};
 }

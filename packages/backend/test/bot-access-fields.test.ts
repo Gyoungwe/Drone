@@ -328,7 +328,7 @@ describe("permission full", () => {
 		expect(asked).toEqual(["t1", "t2"]);
 	});
 
-	it("in a child gate: an outside write runs unasked, an irreversible command and a memory-file write still ask", async () => {
+	it("in a child gate: an outside write runs unasked, an irreversible command still asks, a memory-file write is blocked unasked", async () => {
 		const root = tempRoot();
 		const agentDir = join(root, "agent");
 		const cwd = join(root, "project");
@@ -349,6 +349,6 @@ describe("permission full", () => {
 		expect(await call("write", { path: join(cwd, ".pi", "memory", "x.md"), content: "x" })).toMatchObject({
 			block: true,
 		});
-		expect(asked).toHaveLength(2);
+		expect(asked).toHaveLength(1);
 	});
 });

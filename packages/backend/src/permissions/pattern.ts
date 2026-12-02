@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
-import { dirname, sep } from "node:path";
+import { dirname, posix, sep, win32 } from "node:path";
+import { fileURLToPath } from "node:url";
 import { collectBashCandidates, collectBashSegments } from "./bash-chain";
 
 /**
@@ -168,6 +169,38 @@ export function matchTextFor(toolName: string, input: Record<string, unknown>): 
 	return typeof value === "string" && value.length > 0 ? value : null;
 }
 
+const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
+const WINDOWS_SHELL_DRIVE = /^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i;
+
+/** Git Bash / MSYS / Cygwin / WSL 的盘符路径（`/c/x`、`/mnt/c/x`）→ `C:\x`，照 Pi 在 Windows 上的规整。 */
+function windowsShellPath(path: string): string {
+	if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\")) return path;
+	const match = WINDOWS_SHELL_DRIVE.exec(path);
+	if (!match) return path;
+	const [, drive = "", rest = ""] = match;
+	return `${drive.toUpperCase()}:\\${rest.replaceAll("/", "\\")}`;
+}
+
+/**
+ * 路径工具实际落盘的位置：照 Pi 文件工具的 resolveToCwd 规整（特殊空格、开头的 `@`、Windows 上的
+ * `/c/x` 盘符写法、`~`、file:// 网址），再整体 resolve（收掉 `..`），免得 `~/x`、`@../x`、`/a/b/../x`
+ * 按字面判在项目内或命中记住的目录键、实际却写到别处（T727 评审、复审）。
+ * 相对路径没有基准时返回 null。非法 file:// 网址照 Pi 抛错（闸门报错即拦下）。
+ */
+export function toolTargetPath(raw: string, base: string | undefined): string | null {
+	const windows = process.platform === "win32";
+	const paths = windows ? win32 : posix;
+	let path = raw.replace(UNICODE_SPACES, " ");
+	if (path.startsWith("@")) path = path.slice(1);
+	if (windows) path = windowsShellPath(path);
+	if (path === "~") path = homedir();
+	else if (path.startsWith("~/") || (windows && path.startsWith("~\\")))
+		path = paths.join(homedir(), path.slice(2));
+	if (path.startsWith("file://")) path = fileURLToPath(path);
+	if (paths.isAbsolute(path)) return paths.resolve(path);
+	return base === undefined ? null : paths.resolve(base, path);
+}
+
 /** 目录粒度过宽的守卫：/、home、home 祖先下的直接子文件用精确路径，不做目录模式 */
 function tooBroadDir(dir: string, home: string): boolean {
 	return dir === "/" || dir === home || home.startsWith(dir + sep) || dir === dirname(home);
@@ -269,7 +302,7 @@ export function memoryVerdict(
 /**
  * bash 询问标题（= 会话「总是允许」与项目记忆的键）：待确认段只对应一个模式键时用它；
  * 多个键或切不开时用整条命令且只在本会话记住，免得一个键顺带放行链里其余的段。
- * 没有待确认段（询问来自整串规则或风险复核）时沿用命中段的模式键。
+ * 没有待确认段（询问来自整串规则）时沿用命中段的模式键。
  */
 export function bashAskTitle(
 	command: string,

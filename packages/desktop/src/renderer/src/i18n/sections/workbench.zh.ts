@@ -28,7 +28,6 @@ export const zhWorkbench = {
 	v2Popup: {
 		fromSource: "来自 {source}",
 		needsYou: "需要你确认",
-		risk: "风险复核",
 		fromAgent: "来自 {agent}",
 		queued: "还有 {count} 个待确认",
 		rule: "记住的规则",

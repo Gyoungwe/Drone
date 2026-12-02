@@ -35,7 +35,7 @@ function riskQuestion(instructions: string, yes: string): ClassifierQuestion {
 const TOOL_RISK: DecisionQuestionSpec = {
 	kind: "bool",
 	purpose:
-		"Permission gate: a side-effect call the rules allow is asked about once more; any confident yes turns it into a user prompt.",
+		"Connection probe and transport fixture only (decision-point testConnection). The permission-gate landing that asked the user on a yes was retired in T727.",
 	questions: {
 		deletesFiles: riskQuestion(
 			"Will running this command delete, truncate or overwrite existing files or directories?",

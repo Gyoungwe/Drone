@@ -8,6 +8,7 @@ import { pushToast } from "../../stores/toasts";
 import { useUiStore } from "../../stores/ui";
 import { saveBotPatch } from "../bots/bot-actions";
 import { askConfirm } from "../confirm-store";
+import { askRestartConfirm } from "../product-confirms";
 import { type AssignContext, type Assignment, assignmentPatch, bulkTargets } from "./assignment";
 import { enqueueInstalledPlugin } from "./brief-store";
 import type { CapItem, RemoveAction } from "./capability-items";
@@ -71,7 +72,7 @@ async function runRemoval(action: RemoveAction, cwd: string | null) {
 	const pi = getPi();
 	if (action.kind === "repo") {
 		await pi.removeSkillRepository(action.id);
-		await restartForResearchSkillsWithGuard();
+		await restartForResearchSkillsWithGuard(askRestartConfirm);
 		return;
 	}
 	if (action.kind === "mcp") {

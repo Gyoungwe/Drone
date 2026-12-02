@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { PermissionMode } from "@drone/shared";
 import type {
 	ExtensionAPI,
@@ -9,11 +10,12 @@ import type {
 	ToolCallEvent,
 	ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { makePermissionGateExtensions } from "../src/permissions/extension";
 
-// T661 acceptance 6: write/edit into any project's .pi/memory or the program-data memory folder is asked
-// in every permission mode (fullAccess and a disabled permission config included), whatever the path spelling.
+// T661 acceptance 6 / T727: write/edit into any project's .pi/memory or the program-data memory folder is blocked
+// without asking, in every permission mode (fullAccess and a disabled permission config included), whatever the
+// path spelling; the reason points the model at the memory tools.
 // What it does NOT stop: bash/node writing the same paths, sqlite3 on memory.db — those are detected on read.
 
 type Handler = ExtensionHandler<ToolCallEvent, ToolCallEventResult>;
@@ -52,11 +54,17 @@ function harness(mode: Mode) {
 	return { root, agentDir, project, asked, call };
 }
 
-describe("memory folders are asked before every direct write", () => {
+describe("direct writes to memory folders are blocked without asking", () => {
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+
 	it.each(["fullAccess", "default", "disabled"] as const)(
-		"asks in %s mode for all path spellings",
+		"blocks in %s mode for all path spellings and never asks",
 		async (mode) => {
 			const { root, agentDir, project, asked, call } = harness(mode);
+			// Pi's file tools expand `~` from HOME, strip a leading `@` and accept file:// URLs (T727 review).
+			vi.stubEnv("HOME", root);
 			const link = join(root, "link-to-memory");
 			symlinkSync(join(project, ".pi", "memory"), link);
 			const paths = [
@@ -68,15 +76,20 @@ describe("memory folders are asked before every direct write", () => {
 				join(agentDir, "memory", "global", "feedback_g.md"),
 				join(agentDir, "Memory", "Global", "feedback_case.md"),
 				join(agentDir, "memory", "memory.db"),
+				"@.pi/memory/feedback_at.md",
+				"~/agent/memory/global/feedback_home.md",
+				pathToFileURL(join(project, ".pi", "memory", "feedback_url.md")).href,
 			];
 			for (const tool of ["write", "edit"] as const)
 				for (const path of paths) {
 					const result = await call(tool, { path, content: "x", oldText: "a", newText: "b" });
 					expect(result, `${mode} ${tool} ${path}`).toMatchObject({ block: true });
 					expect((result as ToolCallEventResult).reason).toContain("memory file");
+					expect((result as ToolCallEventResult).reason).toContain("memory_save / memory_note");
+					// Review bots and scouts have no memory_save / memory_note: the hint must not send them looking.
+					expect((result as ToolCallEventResult).reason).toContain("If you do not have those tools");
 				}
-			expect(asked).toHaveLength(paths.length * 2);
-			expect(asked[0]).toContain("a memory file");
+			expect(asked).toEqual([]);
 		},
 	);
 

@@ -27,19 +27,14 @@ export interface ComputeJobFilter {
 	limit?: number;
 }
 
-/** Adapter-owned approval context for operations that can contact a host. */
+/**
+ * Adapter-owned approval context for remote operations that use quota or cannot be undone. Read-only
+ * probes and log reads, and the user's own terminal on a host they registered, are not asked (T727).
+ */
 export interface ComputeRemoteOperation {
-	kind:
-		| "probe_host"
-		| "submit_job"
-		| "get_logs"
-		| "cancel_job"
-		| "open_terminal"
-		| "write_terminal"
-		| "close_terminal";
+	kind: "submit_job" | "cancel_job";
 	hostId?: ComputeId;
 	jobId?: ComputeId;
-	terminalId?: ComputeId;
 }
 
 /** Dependencies for the renderer projection over B1's durable compute service. */
@@ -483,7 +478,6 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 	async probeHost(id: ComputeId): Promise<ComputeHost> {
 		await this.init();
 		await this.requireRunner("host probe", "probeHost");
-		await this.requireAuthorization({ kind: "probe_host", hostId: id });
 		try {
 			const capability = await this.service.probeHost(id);
 			const profile = await this.service.getHost(id);
@@ -624,7 +618,6 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 	}): Promise<ComputeTerminal> {
 		await this.init();
 		await this.requireRunner("terminal transport", "openTerminal");
-		await this.requireAuthorization({ kind: "open_terminal", hostId: input.hostId });
 		const session = await this.service.openTerminal(input.hostId, input);
 		const now = new Date().toISOString();
 		const terminal: ComputeTerminal = {
@@ -660,7 +653,6 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 
 	async writeTerminal(id: ComputeId, text: string): Promise<void> {
 		await this.init();
-		await this.requireAuthorization({ kind: "write_terminal", terminalId: id });
 		const session = this.terminalSessions.get(id);
 		if (!session) throw unavailable("terminal transport");
 		await session.write(text);
@@ -668,7 +660,6 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 
 	async closeTerminal(id: ComputeId): Promise<void> {
 		await this.init();
-		await this.requireAuthorization({ kind: "close_terminal", terminalId: id });
 		const session = this.terminalSessions.get(id);
 		if (!session) return;
 		await session.close();

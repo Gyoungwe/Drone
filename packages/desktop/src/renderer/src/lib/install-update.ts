@@ -2,13 +2,13 @@ import { restartNeedsConfirm, runningTurnCount } from "@drone/shared";
 
 export interface InstallUpdateDeps {
 	sessions: () => Iterable<{ agentActive?: boolean; compacting?: boolean } | undefined>;
-	confirm: (running: number) => boolean;
+	confirm: (running: number) => boolean | Promise<boolean>;
 	install: () => Promise<void> | void;
 }
 
 export async function restartGuarded(deps: InstallUpdateDeps): Promise<boolean> {
 	const running = runningTurnCount(deps.sessions());
-	if (restartNeedsConfirm(running) && !deps.confirm(running)) return false;
+	if (restartNeedsConfirm(running) && !(await deps.confirm(running))) return false;
 	await deps.install();
 	return true;
 }

@@ -6,7 +6,6 @@ import { createDecisionPoint } from "../src/decisions/decision-point";
 import { decisionEgress } from "../src/decisions/egress";
 import { DECISION_QUESTIONS, type DecisionQuestionId } from "../src/decisions/questions";
 import { DEFAULT_DECISION_SETTINGS } from "../src/decisions/store";
-import { createToolRiskReview } from "../src/decisions/tool-risk";
 import {
 	confidentAnswers,
 	enabledDecisionPoint,
@@ -137,23 +136,21 @@ describe("failures fall back to the deterministic answer", () => {
 		const decision = await point.decide({ question: "tool-risk.v1", input: ASK });
 		expect(decision).toMatchObject({ source: "fallback", reason });
 		expect(Object.values(decision.verdicts).every((answer) => answer.value === true)).toBe(true);
-		const review = await createToolRiskReview(point)("bash", { command: ASK.command });
-		return review;
 	}
 
-	it("no key: falls back, recorded, and the gate keeps the rule's decision", async () => {
+	it("no key: falls back and is recorded", async () => {
 		const fake = await service();
 		const { agentDir, point } = await enabledDecisionPoint(fake.baseUrl, { key: false });
-		expect(await expectFallback(point, "no-key")).toBeUndefined();
+		await expectFallback(point, "no-key");
 		expect(fake.requests).toHaveLength(0);
 		expect(readTrail(agentDir)[0]).toMatchObject({ source: "fallback", reason: "no-key" });
 	});
 
-	it("feature off: falls back without any request and keeps the rule's decision", async () => {
+	it("feature off: falls back without any request", async () => {
 		const fake = await service();
 		const { point } = await enabledDecisionPoint(fake.baseUrl);
 		await point.saveSettings({ ...(await point.getSettings()), enabled: false });
-		expect(await expectFallback(point, "disabled")).toBeUndefined();
+		await expectFallback(point, "disabled");
 		expect(fake.requests).toHaveLength(0);
 	});
 
@@ -164,26 +161,26 @@ describe("failures fall back to the deterministic answer", () => {
 		["probability outside 0..1", "malformed", (r) => ok(r, [], -3)],
 		["HTML instead of JSON", "malformed", () => ({ text: "<html>ok</html>" })],
 	];
-	it.each(failures)("%s: falls back with reason %s and asks", async (_name, reason, reply) => {
+	it.each(failures)("%s: falls back with reason %s", async (_name, reason, reply) => {
 		const fake = await service(reply);
 		const { agentDir, point } = await enabledDecisionPoint(fake.baseUrl);
-		expect(await expectFallback(point, reason)).toContain(`unavailable (${reason})`);
+		await expectFallback(point, reason);
 		expect(readTrail(agentDir)[0]).toMatchObject({ source: "fallback", reason });
 	});
 
-	it("refused connection: falls back with reason network and asks", async () => {
+	it("refused connection: falls back with reason network", async () => {
 		const fake = await service();
 		await fake.close();
 		const { agentDir, point } = await enabledDecisionPoint(fake.baseUrl);
-		expect(await expectFallback(point, "network")).toContain("unavailable (network)");
+		await expectFallback(point, "network");
 		expect(readTrail(agentDir)[0]).toMatchObject({ reason: "network" });
 	});
 
-	it("hanging service: gives up after the timeout and asks", async () => {
+	it("hanging service: gives up after the timeout", async () => {
 		const fake = await service(() => "hang");
 		const { agentDir, point } = await enabledDecisionPoint(fake.baseUrl, { timeoutMs: 200 });
 		const started = Date.now();
-		expect(await expectFallback(point, "timeout")).toContain("unavailable (timeout)");
+		await expectFallback(point, "timeout");
 		expect(Date.now() - started).toBeLessThan(2 * 200 + 1000);
 		expect(readTrail(agentDir)[0]).toMatchObject({ reason: "timeout" });
 	});

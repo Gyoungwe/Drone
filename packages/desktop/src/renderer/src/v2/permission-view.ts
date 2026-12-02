@@ -7,15 +7,13 @@ export interface PermissionView {
 	action: PermissionAction;
 	/** 子智能体派发时标题带的 `[名字] ` 前缀 */
 	agent?: string;
-	/** 风险复核（标题带 `risk-review ` 前缀） */
-	risk: boolean;
 	/** 非「工具: 规则」格式的请求（插件 / Bot / 交接）：标题本身就是一句话，直接作卡片标题 */
 	heading?: string;
 	/** 要确认的对象：完整命令 / 路径；非工具请求为空 */
 	subject: string;
 	/** 「本项目总是允许」会记住的规则（与 subject 不同时才给，比如 `bash: cd*`） */
 	rule?: string;
-	/** 其余说明（不可逆提示、风险说明、插件自带说明），按弹层 Markdown 渲染 */
+	/** 其余说明（不可逆提示、插件自带说明），按弹层 Markdown 渲染 */
 	notes: string;
 }
 
@@ -28,15 +26,13 @@ const ACTIONS: Record<string, PermissionAction> = {
 
 /**
  * 把后端的审批请求拆成可读结构。后端约定（permissions/extension.ts）：
- * 标题 = 记忆规则键（`[agent] ` + `risk-review ` + `工具: 模式`），
- * 正文 = 不可逆提示 / 风险说明 / 实际命令，用空行分段，最后一段是实际命令或路径。
+ * 标题 = 记忆规则键（`[agent] ` + `工具: 模式`），
+ * 正文 = 不可逆提示 / 实际命令，用空行分段，最后一段是实际命令或路径。
  */
 export function toPermissionView(request: PermissionRequest): PermissionView {
 	let title = request.title.trim();
 	const agentMatch = /^\[([^\]]+)\]\s+/.exec(title);
 	if (agentMatch) title = title.slice(agentMatch[0].length);
-	const risk = title.startsWith("risk-review ");
-	if (risk) title = title.slice("risk-review ".length);
 	const agent = agentMatch?.[1];
 
 	const toolMatch = /^([A-Za-z_][\w.-]*):\s*([\s\S]+)$/.exec(title);
@@ -48,7 +44,6 @@ export function toPermissionView(request: PermissionRequest): PermissionView {
 		return {
 			action: request.kind === "path" ? "path" : "other",
 			agent,
-			risk,
 			heading: title,
 			subject: "",
 			notes: paragraphs.join("\n\n"),
@@ -62,7 +57,6 @@ export function toPermissionView(request: PermissionRequest): PermissionView {
 	return {
 		action,
 		agent,
-		risk,
 		subject,
 		rule: subject === pattern ? undefined : `${tool}: ${pattern}`,
 		notes,

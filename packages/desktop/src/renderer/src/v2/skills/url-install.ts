@@ -3,6 +3,7 @@ import { useState } from "react";
 import { getPi } from "../../api";
 import { restartForResearchSkillsWithGuard } from "../../lib/restart-research-skills";
 import { pushToast } from "../../stores/toasts";
+import { askRestartConfirm } from "../product-confirms";
 import { mcpBriefInput, repoBriefInput, skillBriefInput } from "./brief-inputs";
 import { useBriefStore } from "./brief-store";
 
@@ -40,7 +41,7 @@ async function install(draft: UrlDraft, preview: UrlPreview | null): Promise<voi
 		useBriefStore.getState().enqueue([repoBriefInput(repo)]);
 		pushToast("info", "skillsConnections.v2.url.addedRepo", repo.name);
 	}
-	await restartForResearchSkillsWithGuard();
+	await restartForResearchSkillsWithGuard(askRestartConfirm);
 }
 
 /**

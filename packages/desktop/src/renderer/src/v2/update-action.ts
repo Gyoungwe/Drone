@@ -4,6 +4,7 @@ import type { ContextMenuItem } from "../components/ui/ContextMenu";
 import type { useT } from "../i18n";
 import { installUpdateWithGuard } from "../lib/install-update-app";
 import { pushToast } from "../stores/toasts";
+import { askRestartConfirm } from "./product-confirms";
 
 type T = ReturnType<typeof useT>;
 
@@ -29,7 +30,7 @@ export function updateAction(state: UpdateState | null, appInfo: AppInfo | null,
 		return {
 			...base,
 			label: t("workbench.v2Account.install", { version: state.version }),
-			onSelect: () => void installUpdateWithGuard().catch(fail),
+			onSelect: () => void installUpdateWithGuard(askRestartConfirm).catch(fail),
 		};
 	if (state?.phase === "available" && state.manual)
 		return {
