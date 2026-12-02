@@ -114,9 +114,15 @@
 	overflow: hidden;
 }
 
+/* 与居中弹窗同一节奏：按钮行无分隔线、无底色；卡片离窗口底边留一档间距 */
 .v2-confirm-dock [role="dialog"] > div:last-child {
-	border-top-color: var(--v2-pop-border);
+	border-top: 0;
 	background: transparent;
+	padding-bottom: var(--space-3);
+}
+
+.v2-confirm-dock > div:last-child {
+	padding-bottom: var(--space-4);
 }
 
 /* ---------- 其他弹窗：共用壳体 ModalDialog（居中）/ ActionSurface（右侧抽屉）/ 设置窗 ---------- */
