@@ -41,8 +41,8 @@ export function registerDispatchIpc(
 			await dispatch.postUserMessage(input);
 			return null;
 		},
-		runRoutineNow: async (routineId) => {
-			await dispatch.runRoutineNow(routineId);
+		runRoutineNow: async (target) => {
+			await dispatch.runRoutineNow(target);
 			return null;
 		},
 	};

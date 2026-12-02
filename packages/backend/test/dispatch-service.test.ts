@@ -391,10 +391,10 @@ it("the unattended gate of host-started work answers every question with no, rep
 	expect(await gate.confirm("bash", "rm -rf ~/Documents", { kind: "command" })).toBe(false);
 });
 
-it("run now: a routine starts at once through the same queue; an unknown id fails", async () => {
-	const { runs, schedule, service } = await setup();
-	const [id = ""] = routineIds("literature", schedule);
-	await Promise.all([nextEvent(service, (event) => event.kind === "completed"), service.runRoutineNow(id)]);
-	expect(runs.map((run) => run.trigger.triggerId)).toEqual([`${id}@manual-2026-11-30T20:00:00.000Z`]);
-	await expect(service.runRoutineNow("literature.nope")).rejects.toThrow("routine-not-found");
+it("run now: a routine starts at once through the same queue; an unknown entry fails", async () => {
+	const { runs, schedule, service, idle } = await setup();
+	await service.runRoutineNow({ botId: "literature", index: 0 }).then(idle);
+	const at = "@manual-2026-11-30T20:00:00.000Z";
+	expect(runs.map((run) => run.trigger.triggerId)).toEqual([`${routineIds("literature", schedule)[0]}${at}`]);
+	await expect(service.runRoutineNow({ botId: "literature", index: 3 })).rejects.toThrow("routine-not-found");
 });

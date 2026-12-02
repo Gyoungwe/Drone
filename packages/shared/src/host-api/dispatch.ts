@@ -201,6 +201,16 @@ export const ChannelMessageInputSchema = Type.Object(
 );
 export type ChannelMessageInput = Static<typeof ChannelMessageInputSchema>;
 
+/** 日程页「立即试跑」指向的例行任务：哪个 bot 的定义里第几条（宿主据此算例行任务编号）。 */
+export const RoutineTargetSchema = Type.Object(
+	{
+		botId: Type.String({ minLength: 1, maxLength: 80, pattern: "^[A-Za-z0-9_-]+$" }),
+		index: Type.Integer({ minimum: 0, maximum: 49 }),
+	},
+	{ additionalProperties: false },
+);
+export type RoutineTarget = Static<typeof RoutineTargetSchema>;
+
 export const DispatchContract = defineDomain("dispatch", {
 	methods: {
 		/** 留痕分页（新到旧），可按 bot 过滤。 */
@@ -219,10 +229,10 @@ export const DispatchContract = defineDomain("dispatch", {
 		 */
 		postChannelMessage: { args: Type.Tuple([ChannelMessageInputSchema]), result: Type.Null() },
 		/**
-		 * 日程页「立即试跑」（只认主窗口主框架）：把一条例行任务（listUpcomingRuns 给的 routineId）现在就放进分派队列，
+		 * 日程页「立即试跑」（只认主窗口主框架）：把某个 bot 定义里的第几条例行任务现在就放进分派队列，
 		 * 确认、项目信任、后台开关与运行记录都照到点的规矩走。
 		 */
-		runRoutineNow: { args: Type.Tuple([Type.String({ minLength: 1, maxLength: 120 })]), result: Type.Null() },
+		runRoutineNow: { args: Type.Tuple([RoutineTargetSchema]), result: Type.Null() },
 	},
 	events: { dispatchChanged: DispatchChangedSchema },
 });
