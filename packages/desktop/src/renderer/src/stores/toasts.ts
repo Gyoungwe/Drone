@@ -27,9 +27,12 @@ export function toastDurationMs(detail: string | undefined): number {
 	return Math.min(12000, Math.max(4500, 2500 + (detail?.length ?? 0) * 40));
 }
 
-export const useToastsStore = create<ToastsState>()((set) => ({
+export const useToastsStore = create<ToastsState>()((set, get) => ({
 	toasts: [],
 	push: (severity, titleKey, detail) => {
+		// 同一条还在显示就不再叠一条（扩展通知会按每个打开的会话各发一次）
+		const same = (t: AppToast) => t.severity === severity && t.titleKey === titleKey && t.detail === detail;
+		if (get().toasts.some(same)) return;
 		const toast: AppToast = {
 			id: `toast${nextToastId++}`,
 			severity,
