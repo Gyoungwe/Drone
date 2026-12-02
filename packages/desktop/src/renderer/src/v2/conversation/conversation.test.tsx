@@ -2,10 +2,11 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { plantScale } from "../../components/shell/splash/scene";
 import { translate, useI18nStore } from "../../i18n";
 import { ProcessBlock } from "./ProcessBlock";
 import type { ProcessStep, RunModel } from "./process-model";
-import { nextLead } from "./SessionMeadow";
+import { nextLead, nextMaturity } from "./SessionMeadow";
 import { SyncPanel } from "./SyncPanel";
 import { meadowLabels, stepStatusText, streamTicks } from "./step-text";
 
@@ -54,6 +55,23 @@ describe("SessionMeadow growth", () => {
 		expect(nextLead(0.4, 0.9, "waiting")).toBe(0.4);
 		expect(nextLead(0.9, 0.1, "running")).toBe(0.1);
 		expect(nextLead(0.5, 1, "done")).toBeGreaterThan(0.5);
+	});
+});
+
+describe("plant maturity", () => {
+	it("starts small while running, holds while waiting, and grows to full size once the turn is done", () => {
+		expect(nextMaturity(0.35, 0, "running")).toBeCloseTo(0.35);
+		expect(nextMaturity(0.35, 0.9, "running")).toBeCloseTo(0.755);
+		expect(nextMaturity(0.6, 0.9, "waiting")).toBe(0.6);
+		const grown = nextMaturity(0.6, 1, "done");
+		expect(grown).toBeGreaterThan(0.6);
+		expect(nextMaturity(0.996, 1, "done")).toBe(1);
+	});
+
+	it("scales plants from half size to full size; the splash (no maturity) stays full size", () => {
+		expect(plantScale({ maturity: 0 })).toBe(0.5);
+		expect(plantScale({ maturity: 1 })).toBe(1);
+		expect(plantScale({})).toBe(1);
 	});
 });
 

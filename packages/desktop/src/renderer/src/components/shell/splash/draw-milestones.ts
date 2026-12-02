@@ -7,6 +7,7 @@ import {
 	MILESTONES,
 	type MilestoneKind,
 	PAPPUS_SEEDS,
+	plantScale,
 	type SplashFrame,
 } from "./scene";
 
@@ -253,6 +254,7 @@ export function drawMilestones(f: SplashFrame, labels: readonly MilestoneLabel[]
 		f.ctx.save();
 		f.ctx.translate(pt.x, pt.y);
 		f.ctx.rotate(horizonTangent(f, m.t) * 0.45);
+		f.ctx.scale(plantScale(f), plantScale(f));
 		LANDMARKS[m.kind](f, { passed, growth });
 		f.ctx.restore();
 		if (m.kind === "dandelion" && passed) drawPappus(f, m.t);

@@ -4,6 +4,7 @@ import {
 	horizonTangent,
 	LAWN_PROPS,
 	type LawnPropKind,
+	plantScale,
 	type SplashFrame,
 	type SplashPalette,
 	traceHorizon,
@@ -63,6 +64,7 @@ export function drawMeadow(f: SplashFrame): void {
 	ctx.stroke();
 	ctx.restore();
 
+	const size = plantScale(f);
 	ctx.save();
 	ctx.lineCap = "round";
 	GRASS_BLADES.forEach((g, i) => {
@@ -81,7 +83,7 @@ export function drawMeadow(f: SplashFrame): void {
 		ctx.lineWidth = passed ? 1.15 : 0.9;
 		ctx.beginPath();
 		ctx.moveTo(0, 0);
-		ctx.quadraticCurveTo((g.lean + breeze) * 0.5, -g.height * 0.55, g.lean + breeze, -g.height);
+		ctx.quadraticCurveTo((g.lean + breeze) * 0.5, -g.height * 0.55 * size, g.lean + breeze, -g.height * size);
 		ctx.stroke();
 		ctx.restore();
 	});
@@ -90,7 +92,7 @@ export function drawMeadow(f: SplashFrame): void {
 		const pt = horizonPoint(f, prop.t);
 		ctx.save();
 		ctx.translate(pt.x, pt.y);
-		ctx.scale(prop.scale, prop.scale);
+		ctx.scale(prop.scale * size, prop.scale * size);
 		PROP_DRAWERS[prop.kind](ctx, c, prop.t <= f.lead, f.now, i);
 		ctx.restore();
 	});

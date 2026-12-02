@@ -8,9 +8,10 @@ export type SceneFrame = Omit<SplashFrame, "lead" | "now">;
 /**
  * 会话页画布（流光地平线、会话草坪）共用：画布按容器 / 主题自动重画（attachCanvas），
  * animate 为真时逐帧重画（流光、草叶风摆、编队飞行），否则只画一帧；系统要求减少动态效果时不做逐帧动画。
+ * draw 返回 false 表示画面已经稳定（如完成后的长大动画播完），逐帧循环随即停下。
  */
 export function useSceneCanvas(
-	draw: (frame: SceneFrame, nowMs: number) => void,
+	draw: (frame: SceneFrame, nowMs: number) => boolean | void,
 	animate: boolean,
 	min: { w: number; h: number },
 ) {
@@ -51,8 +52,7 @@ export function useSceneCanvas(
 		}
 		let raf = 0;
 		const loop = (now: number) => {
-			drawRef.current(view.frame(), now);
-			raf = requestAnimationFrame(loop);
+			if (drawRef.current(view.frame(), now) !== false) raf = requestAnimationFrame(loop);
 		};
 		raf = requestAnimationFrame(loop);
 		return () => cancelAnimationFrame(raf);

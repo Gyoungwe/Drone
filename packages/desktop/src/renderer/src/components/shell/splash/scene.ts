@@ -31,6 +31,8 @@ export interface SplashFrame {
 	c: SplashPalette;
 	lead: number;
 	now: number;
+	/** 0..1 植物成熟度：草叶、草坪剪影与地标按 0.5 + 0.5·maturity 缩放（会话草坪随本轮由小长大）；缺省 = 1 */
+	maturity?: number;
 }
 
 export type MilestoneKind = "dandelion" | "wildflower" | "twig" | "wheat";
@@ -46,6 +48,10 @@ export interface Flyer {
 }
 
 export const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+
+/** 植物尺寸倍率：成熟度 0 → 0.5 倍，1（缺省，启动动画与首页草坪）→ 原尺寸 */
+export const plantScale = (f: Pick<SplashFrame, "maturity">): number =>
+	0.5 + 0.5 * clamp(f.maturity ?? 1, 0, 1);
 
 export const easeOutBack = (x: number): number => {
 	const c1 = 1.70158;
