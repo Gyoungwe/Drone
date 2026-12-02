@@ -18,6 +18,7 @@ import { SettingsButton } from "./blocks/SettingsButton";
 import { SidebarProjects } from "./blocks/SidebarProjects";
 import { ToastStack } from "./blocks/ToastStack";
 import { BotSettingsView } from "./bots/BotSettingsView";
+import { SchedulePage } from "./schedule/SchedulePage";
 import { SettingsSheet } from "./settings/SettingsSheet";
 import { useApplyV2Prefs } from "./settings/v2-prefs";
 import { SkillsView } from "./skills/SkillsView";
@@ -41,6 +42,7 @@ function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
 	if (route.kind === "conversation") return <ConversationBlock />;
 	if (route.kind === "bots") return <BotSettingsView />;
 	if (route.kind === "skills") return <SkillsView />;
+	if (route.kind === "schedule") return <SchedulePage />;
 	const name = route.kind === "notBuilt" ? t(route.labelKey) : (pluginTitle ?? t("workbench.nav.extensions"));
 	return <NotBuiltBlock name={name} />;
 }

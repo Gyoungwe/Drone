@@ -2,7 +2,7 @@ import type { BotDetail, BotDraft, BotSummary } from "@drone/shared";
 import { getPi } from "../../api";
 import { useBotsStore } from "../../stores/bots";
 
-/** V2 Bot 页可直接改的字段（其余如定时任务、工作方案、定义里写的模型原样保留）。 */
+/** V2 Bot 页 / 日程页可直接改的字段（其余如工作方案、定义里写的模型原样保留）。 */
 export type BotPatch = Partial<
 	Pick<
 		BotDraft,
@@ -18,6 +18,7 @@ export type BotPatch = Partial<
 		| "mcpServers"
 		| "skills"
 		| "extensions"
+		| "schedule"
 	>
 >;
 

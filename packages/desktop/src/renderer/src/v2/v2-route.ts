@@ -7,6 +7,7 @@ export type V2Route =
 	| { kind: "conversation" }
 	| { kind: "bots" }
 	| { kind: "skills" }
+	| { kind: "schedule" }
 	| { kind: "notBuilt"; labelKey: MessageKey }
 	| { kind: "notBuiltPlugin" };
 
@@ -30,5 +31,6 @@ export function resolveV2Route(view: AppView, showEmpty: boolean): V2Route {
 	if (view === "chat") return showEmpty ? { kind: "home" } : { kind: "conversation" };
 	if (view === "bots") return { kind: "bots" };
 	if (view === "skills") return { kind: "skills" };
+	if (view === "schedule") return { kind: "schedule" };
 	return { kind: "notBuilt", labelKey: VIEW_LABELS[view as keyof typeof VIEW_LABELS] };
 }

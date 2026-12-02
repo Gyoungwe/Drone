@@ -162,3 +162,20 @@
   抽屉里可改写（来源记为用户，模型不再覆盖）；清空保存交回模型。安装流程（URL 技能 / Git 技能源 / MCP 清单 / 插件 / 推荐扩展）成功后直接 `enqueue` 新资源。
   连接器与宿主工具本来就是宿主写的中文说明，不生成。存储 `<agentDir>/drone-resource-briefs.json`；技能按名称 + 说明判过期，技能源 / MCP / 插件只按名称。
 - 模板：弹窗卡片 `EditorialModal`、确认弹窗 `askConfirm`、提示条 `pushToast`、设置排版原语 `Segmented / Select / StreamBar`、资源简介薄层；样式 `skills/skills.css`（`v2-cap-*`），文案 `skillsConnections.v2.*`。
+
+## 日程（`schedule/SchedulePage`）
+
+- 挂载：主区路由 `resolveV2Route("schedule") → { kind: "schedule" }`（侧栏「日程」）。负责人设计稿 ScheduleView，单栏 820px，页壳 / 工具条 / 行 / 按钮沿用技能页（`v2-cap-*`）：
+  `PageHead`（标题 +「新建日程」）→ `Toolbar`（日历 / 列表 / 运行记录分段 + 计数、搜索、按 Bot 筛选）→ `StreamBar`（读取中、试跑中）→ `BackgroundNotice`（复用旧页：后台开关关着时说明并给打开入口）→ 视图。
+- 数据（`schedule/use-schedule-data.ts`）：日程 = 名册 `useBotsStore` 里各全局 bot 定义的 `schedule`（项目里带的不进宿主定时）；应触发时刻 `listUpcomingRuns`（月历窗 ∪ 之后 35 天，**按周分段查**：后端按时刻排序后截断 500 条）；
+  运行记录 = `listDispatchEvents({ limit: 200 })` 里定时来源的结束行；`onDispatchChanged` 重读，定义的 digest / 启用变了重查时刻表。
+- 行模型（`schedule/schedule-model.ts`，纯函数）：`ScheduleItem { key: "botId#index", botId, index, bot, entry }`（试跑、编辑、删除都按 bot + 第几条指向）；
+  `scheduleItems / filterItems / filterHistory / monthGrid（周一起头 42 格）/ nextRun / historyRows（结束行 → { status: pass|issue|blocked|failed|interrupted|skipped|missed|rejected, startedAt, summary, handoffId?, manual } ）/ dayChips（过去 = 实际运行按结果着色，现在起 = 应触发时刻虚线）/ itemsOnDay / shortWhen / duration`。
+- 视图：月历 `MonthGrid` + `DayHeader`（选中日：将要触发的日程行 + 当天已跑的记录，「在此日新建」起稿为每周那天）；列表 = 运行中 / 已暂停分组的 `ScheduleRow`；运行记录 `ScheduleHistory` / `HistoryItem`（「查看详情」= `RunDetailModal`：弹窗卡片里放旧界面的 `HandoffCard`）。
+  `ScheduleRow({ item, next, last?, env: RowEnv })`：形象方框 `BotMark`（右下点 = 是否在跑）+ 名称 + 节奏胶囊（`scheduleRhythm(t, entry)`，与旧 `scheduleSummary` 同源）+ 项目胶囊 + 要做的事 + 执行者 / 下次 / 上次结果 `StatusTag`；右侧「立即试跑」「编辑」开关。
+- 动作（`schedule/schedule-actions.ts`，写回走 `getBot` → `saveBotPatch(detail, { schedule })`，自带的先复制成用户版；`BotPatch` 已含 `schedule`）：
+  `setScheduleEnabled / removeSchedule（先 askConfirm）/ saveSchedule(original | null, botId, entry)`（换 bot = 先追加到新 bot 再从原 bot 移除）/ `runScheduleNow` → 宿主 `runRoutineNow({ botId, index })`（只认主窗口主框架；和到点同一条分派队列，暂停的也能试跑）。
+  试跑状态 `useRunNow(items)`：留痕里这条试跑（`triggerId` 含 `@manual-`）走到头才熄灭流光并提示。
+- 编辑器（`schedule/ScheduleEditor.tsx` + `ScheduleFields.tsx`，弹窗卡片模板）：执行 bot 胶囊单选、名称、频率分段（每天 / 每周几 / 每隔几小时 / **每月几号**）+ 时刻与对应细项、项目 + 错过补做、要做的事；
+  工具不单独配，注明「用该 bot 当前的工具与能力」（负责人定：按日程配工具先不做）。按月 = 后端 `frequency: "monthly", monthDay: 1–31`（croner `m h d * *`，没有那天的月份跳过）。
+- 模板：弹窗卡片 `EditorialModal`、确认弹窗 `askConfirm`、提示条 `pushToast`、设置排版原语 `Segmented / StreamBar`、开关 `Switch`；样式 `schedule/schedule.css`（`v2-sch-*`，月历细线网格用 1px gap 露底色），文案 `schedule.v2.*`。

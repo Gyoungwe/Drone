@@ -18,7 +18,7 @@ describe("resolveV2Route", () => {
 			labelKey: "workbench.nav.knowledge",
 		});
 		expect(resolveV2Route("memory", true)).toEqual({ kind: "notBuilt", labelKey: "memoryPage.nav" });
-		expect(resolveV2Route("schedule", true)).toEqual({ kind: "notBuilt", labelKey: "schedule.nav" });
+		expect(resolveV2Route("schedule", true)).toEqual({ kind: "schedule" });
 	});
 
 	it("treats plugin rail views as not built", () => {
