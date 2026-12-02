@@ -1,0 +1,138 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { translate, useI18nStore } from "../../i18n";
+import { ProcessBlock } from "./ProcessBlock";
+import type { ProcessStep, RunModel } from "./process-model";
+import { nextLead } from "./SessionMeadow";
+import { SyncPanel } from "./SyncPanel";
+import { meadowLabels, stepStatusText, streamTicks } from "./step-text";
+
+vi.stubGlobal("React", React);
+const t = ((key: string, vars?: Record<string, unknown>) =>
+	translate("zh", key as never, vars as never)) as Parameters<typeof meadowLabels>[1];
+
+const step = (id: string, over: Partial<ProcessStep> = {}): ProcessStep => ({
+	id,
+	kind: "tool",
+	verb: "read",
+	tool: "read",
+	target: `${id}.md`,
+	status: "done",
+	detail: `{"path":"${id}.md"}`,
+	output: "ok",
+	...over,
+});
+
+const run = (over: Partial<RunModel> = {}): RunModel => ({
+	steps: [step("a"), step("b", { verb: "bash", tool: "bash", status: "active", target: "Rscript run.R" })],
+	state: "running",
+	progress: 0.5,
+	doneCount: 1,
+	headline: "正在运行分析",
+	artifacts: [],
+	...over,
+});
+
+beforeEach(() => {
+	useI18nStore.setState({ language: "zh" });
+	// jsdom 没有画布：流光 / 草坪拿不到 2d 上下文时不绘制
+	vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+	// jsdom 没有 scrollIntoView：同步栏跟随滚动只需不报错
+	Element.prototype.scrollIntoView = vi.fn();
+});
+afterEach(() => {
+	cleanup();
+	vi.restoreAllMocks();
+});
+
+describe("SessionMeadow growth", () => {
+	it("grows toward the run's progress, pauses while waiting, regrows on a new turn and blooms when done", () => {
+		expect(nextLead(0.2, 0.6, "running")).toBeGreaterThan(0.2);
+		expect(nextLead(0.2, 0.6, "running")).toBeLessThan(0.6);
+		expect(nextLead(0.4, 0.9, "waiting")).toBe(0.4);
+		expect(nextLead(0.9, 0.1, "running")).toBe(0.1);
+		expect(nextLead(0.5, 1, "done")).toBeGreaterThan(0.5);
+	});
+});
+
+describe("step text", () => {
+	it("shows duration when finished and state words otherwise", () => {
+		expect(stepStatusText(step("a", { startedAt: 0, endedAt: 1234 }), "done", t)).toBe("1.2s");
+		expect(stepStatusText(step("a", { startedAt: 5, endedAt: 5 }), "done", t)).toBe("");
+		expect(stepStatusText(step("a", { status: "active" }), "running", t)).toBe("进行中");
+		expect(stepStatusText(step("a", { status: "active" }), "waiting", t)).toBe("等你定");
+		expect(stepStatusText(step("a", { status: "error" }), "error", t)).toBe("出错");
+	});
+
+	it("puts ticks on the progress scale and warns the active step while waiting", () => {
+		expect(streamTicks(run({ state: "waiting" }))).toEqual([
+			{ at: 1 / 3, done: true, warn: false },
+			{ at: 2 / 3, done: false, warn: true },
+		]);
+	});
+
+	it("narrates the meadow with real steps once there are four, defaults before that", () => {
+		expect(meadowLabels(null, t)[0]).toEqual({ pending: "正在检索资料", done: "资料已找齐" });
+		const four = run({ steps: ["a", "b", "c", "d"].map((id) => step(id, { verb: "bash" })) });
+		expect(meadowLabels(four, t)[3]).toEqual({ pending: "正在运行命令", done: "命令已完成" });
+	});
+});
+
+describe("V2 ProcessBlock", () => {
+	it("shows headline, percentage and the step timeline with pending/done titles while running", () => {
+		render(<ProcessBlock run={run()} />);
+		const block = screen.getByTestId("v2-process-block");
+		expect(block.textContent).toContain("正在运行分析");
+		expect(block.textContent).toContain("50%");
+		const steps = screen.getAllByTestId("v2-process-step");
+		expect(steps.map((s) => s.dataset.status)).toEqual(["done", "active"]);
+		expect(steps[0]?.textContent).toContain("已读取");
+		expect(steps[1]?.textContent).toContain("正在运行命令");
+	});
+
+	it("points to the confirmation card while waiting, and folds the timeline once the turn is done", () => {
+		const { rerender } = render(<ProcessBlock run={run({ state: "waiting" })} />);
+		expect(screen.getByText("确认卡在下方输入框处")).toBeTruthy();
+		rerender(<ProcessBlock run={run({ state: "done", progress: 1, headline: undefined })} />);
+		expect(screen.queryAllByTestId("v2-process-step")).toHaveLength(0);
+		expect(screen.getByTestId("v2-process-block").textContent).toContain("本轮已完成");
+	});
+
+	it("expands a step's arguments and output, and asks the panel to inspect it", () => {
+		const onInspect = vi.fn();
+		render(<ProcessBlock run={run()} onInspect={onInspect} />);
+		fireEvent.click(screen.getAllByRole("button", { expanded: false })[0] as HTMLElement);
+		fireEvent.click(screen.getByRole("button", { name: "在同步栏展开" }));
+		expect(onInspect).toHaveBeenCalledWith("a");
+	});
+});
+
+describe("V2 SyncPanel", () => {
+	const props = {
+		focusedStepId: null,
+		autoSync: true,
+		onToggleAutoSync: vi.fn(),
+		onFocusStep: vi.fn(),
+		onClose: vi.fn(),
+	};
+
+	it("follows the active step, summarizes counts and lists deliverables", () => {
+		const artifacts = [{ path: "results/volcano.pdf", title: "火山图", stepId: "a" }];
+		render(<SyncPanel {...props} run={run({ artifacts })} />);
+		const focused = screen.getAllByTestId("v2-sync-step").find((el) => el.dataset.focused === "true");
+		expect(focused?.textContent).toContain("Rscript run.R");
+		expect(screen.getByTestId("v2-sync-panel").textContent).toContain("1/2 步骤");
+		fireEvent.click(screen.getByRole("button", { name: "定位来源步骤" }));
+		expect(props.onFocusStep).toHaveBeenCalledWith("a");
+	});
+
+	it("shows the focused step instead of the live one when not following", () => {
+		render(<SyncPanel {...props} autoSync={false} focusedStepId="a" run={run()} />);
+		const focused = screen.getAllByTestId("v2-sync-step").find((el) => el.dataset.focused === "true");
+		expect(focused?.textContent).toContain("a.md");
+		fireEvent.click(screen.getByRole("button", { name: /恢复同步/ }));
+		expect(props.onToggleAutoSync).toHaveBeenCalledWith(true);
+	});
+});

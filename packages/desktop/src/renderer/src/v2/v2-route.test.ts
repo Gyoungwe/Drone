@@ -6,8 +6,8 @@ describe("resolveV2Route", () => {
 		expect(resolveV2Route("chat", true)).toEqual({ kind: "home" });
 	});
 
-	it("shows the not-built conversation page once the session has messages", () => {
-		expect(resolveV2Route("chat", false)).toEqual({ kind: "notBuilt", labelKey: "workbench.nav.chat" });
+	it("shows the conversation page once the session has messages", () => {
+		expect(resolveV2Route("chat", false)).toEqual({ kind: "conversation" });
 	});
 
 	it("maps every sidebar destination to a not-built page with its nav label", () => {

@@ -8,6 +8,7 @@ import {
 	deriveTurnUsage,
 	groupProcessRows,
 	isAwaitingFirstOutput,
+	type ProcessSegment,
 	parseDeliveryArgs,
 } from "@drone/shared";
 import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -41,7 +42,12 @@ const BOTTOM_THRESHOLD = 48;
  * 跟随中即时贴底（RO 回调早于 paint，无闪烁）；仅「向上滚动」脱离跟随，回到底部恢复；
  * 用户发出新消息与切换会话时强制回底。脱离跟随时显示浮动回底按钮。
  */
-export function MessageList() {
+export function MessageList({
+	renderProcess,
+}: {
+	/** 过程段的外观由外壳决定（V2 传自己的过程块）；不传用旧界面的 ProcessBlock（逐行渲染子行） */
+	renderProcess?: (segment: ProcessSegment) => React.ReactNode;
+} = {}) {
 	const t = useT();
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
 	const transcript = useTranscriptStore((s) => selectTranscript(s, activeSessionId));
@@ -274,9 +280,13 @@ export function MessageList() {
 	const grouped = useMemo(() => groupProcessRows(rows), [rows]);
 	const items: React.ReactNode[] = grouped.map((row) =>
 		row.kind === "process" ? (
-			<ProcessBlock key={row.key} segment={row}>
-				{row.rows.map(renderRow)}
-			</ProcessBlock>
+			renderProcess ? (
+				<div key={row.key}>{renderProcess(row)}</div>
+			) : (
+				<ProcessBlock key={row.key} segment={row}>
+					{row.rows.map(renderRow)}
+				</ProcessBlock>
+			)
 		) : (
 			renderRow(row)
 		),

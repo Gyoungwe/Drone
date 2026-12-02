@@ -10,6 +10,7 @@ import { useSessionsStore } from "../stores/sessions";
 import { useTranscriptStore } from "../stores/transcript";
 import { useUiStore } from "../stores/ui";
 import { ConfirmLayer } from "./blocks/ConfirmLayer";
+import { ConversationBlock } from "./blocks/ConversationBlock";
 import { DialogLayer } from "./blocks/DialogLayer";
 import { HomeBlock } from "./blocks/HomeBlock";
 import { NotBuiltBlock } from "./blocks/NotBuiltBlock";
@@ -35,6 +36,7 @@ function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
 	const pluginTitle = usePluginEntries(UI_REGIONS.RailView).find((entry) => entry.id === view)?.title;
 	const route = resolveV2Route(view, showEmpty);
 	if (route.kind === "home") return <HomeBlock />;
+	if (route.kind === "conversation") return <ConversationBlock />;
 	const name = route.kind === "notBuilt" ? t(route.labelKey) : (pluginTitle ?? t("workbench.nav.extensions"));
 	return <NotBuiltBlock name={name} />;
 }

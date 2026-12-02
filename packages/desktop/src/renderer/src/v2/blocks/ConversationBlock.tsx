@@ -1,0 +1,78 @@
+import type { ProcessSegment } from "@drone/shared";
+import { useCallback, useState } from "react";
+import { MessageList } from "../../components/chat/MessageList";
+import { useT } from "../../i18n";
+import { useSessionsStore } from "../../stores/sessions";
+import { ProcessBlock, RunDot } from "../conversation/ProcessBlock";
+import { deriveRun } from "../conversation/process-model";
+import { SessionMeadow } from "../conversation/SessionMeadow";
+import { SyncPanel } from "../conversation/SyncPanel";
+import { meadowLabels } from "../conversation/step-text";
+import { useConversationRun, useWaitingTitle } from "../conversation/use-conversation-run";
+import { ResearchComposer } from "./ResearchComposer";
+import "../conversation/conversation.css";
+
+/** 右侧同步栏的开合、跟随与聚焦：点「在同步栏展开」= 打开并聚焦该步、暂停跟随 */
+function useSyncPanelState() {
+	const [open, setOpen] = useState(true);
+	const [autoSync, setAutoSync] = useState(true);
+	const [focused, setFocused] = useState<string | null>(null);
+	const inspect = useCallback((stepId: string) => {
+		setFocused(stepId);
+		setAutoSync(false);
+		setOpen(true);
+	}, []);
+	return { open, setOpen, autoSync, setAutoSync, focused, inspect };
+}
+
+/**
+ * V2 会话页（负责人 ProcessBlockWithSyncPanel 原型）：左侧对话（消息流里的过程块换成 V2 过程块）
+ * + 底部研究输入框与会话草坪（随本轮状态生长），右侧竖版同步栏。本轮模型见 useConversationRun。
+ */
+export function ConversationBlock() {
+	const t = useT();
+	const sessionId = useSessionsStore((s) => s.activeSessionId);
+	const { run, segment } = useConversationRun(sessionId);
+	const waitingTitle = useWaitingTitle(sessionId);
+	const panel = useSyncPanelState();
+	const state = run?.state ?? "done";
+	// 每个过程块各自推模型；只有最后一段（本轮）在运行时带上待确认标题
+	const renderProcess = (row: ProcessSegment) => (
+		<ProcessBlock
+			run={deriveRun(row, row.key === segment?.key ? waitingTitle : undefined)}
+			onInspect={panel.inspect}
+		/>
+	);
+	return (
+		<section className="v2-convo" data-testid="v2-conversation">
+			<div className="v2-convo-main">
+				<header className="v2-convo-head">
+					<span className="v2-convo-state">
+						<RunDot state={state} />
+						{t(`message.v2.state.${state}`)}
+					</span>
+					<button type="button" className="v2-chip-btn" onClick={() => panel.setOpen(!panel.open)}>
+						{panel.open ? t("message.v2.panel.hide") : t("message.v2.panel.show")}
+					</button>
+				</header>
+				<div className="v2-convo-list">
+					<MessageList renderProcess={renderProcess} />
+				</div>
+				<div className="v2-convo-foot">
+					<ResearchComposer submitLabel={t("composer.send")} />
+					<SessionMeadow progress={run?.progress ?? 1} state={state} labels={meadowLabels(run, t)} />
+				</div>
+			</div>
+			{panel.open && (
+				<SyncPanel
+					run={run}
+					focusedStepId={panel.focused}
+					autoSync={panel.autoSync}
+					onToggleAutoSync={panel.setAutoSync}
+					onFocusStep={panel.inspect}
+					onClose={() => panel.setOpen(false)}
+				/>
+			)}
+		</section>
+	);
+}

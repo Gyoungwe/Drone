@@ -95,3 +95,17 @@
   主助手 = 名册 `main` bot，显示「昆虫 · 主助手」，点开 Bot 页；权限 `buildPermissionMenu(mode, onPick, t)`（默认 / 完全放行，带说明，只作用于当前会话）。
 - 回形针：`pi.pickPath("file", cwd)` → `files.attachPath(path)`（项目内转 @ 相对路径，项目外复制进会话附件区）。
 
+## 会话页（`blocks/ConversationBlock`）
+
+- 路由：`resolveV2Route("chat", showEmpty=false)` → `{ kind: "conversation" }`（会话有消息即显示会话页）。
+- 本轮模型（`conversation/process-model.ts`，纯函数）：`deriveRun(segment, waitingTitle?) → RunModel { steps, state, progress, doneCount, headline?, artifacts }`；
+  步骤 `ProcessStep { id, kind, verb, tool, target, status, startedAt?, endedAt?, detail, output }`，`kind` 为原型 9 类（`stepKindOf(toolName, args)`），
+  `state: "running" | "waiting" | "done" | "stopped" | "error"`，进度 `estimateProgress(state, done, active)`（运行中 <1，结束 = 1），产物 = `deliver_files` 交付文件。
+- 数据接线：`useConversationRun(sessionId)`（与消息流同一管线 `buildChatRows → groupProcessRows` 取最后一个过程段）、`useWaitingTitle(sessionId)`（待批权限「动作 · 对象」/ 提问）。
+- 过程块 `<ProcessBlock run onInspect? />`：经 `MessageList` 新插槽 `renderProcess(segment)` 换掉旧过程块；状态点 + 标题 + 百分比 → `HorizonStream` → 细线时间轴（`StepKindChip`）。
+- 流光地平线 `<HorizonStream progress state ticks />`：复用启动动画 `drawHorizonProgress`，`toneFor(palette, state)` 换色（等你定琥珀、停止 / 出错灰）。
+- 同步栏 `<SyncPanel run focusedStepId autoSync onToggleAutoSync onFocusStep onClose renderers? />`：`renderers: Partial<Record<StepKind, (step, run) => ReactNode>>` 供插件自定义竖版详情。
+- 会话草坪 `<SessionMeadow progress state labels />`：启动动画同一幅场景（`drawSun / drawMeadow / drawHorizonProgress / drawMilestones / drawSquadron`），
+  `nextLead(shown, target, state)` 控制生长；地标注释 `meadowLabels(run, t)` 取本轮真实步骤。画布共用 `useSceneCanvas(draw, animate, min)`。
+- 文案：`message.v2.*`（种类、动作进行态 / 完成态、状态、同步栏、草坪默认地标）。
+

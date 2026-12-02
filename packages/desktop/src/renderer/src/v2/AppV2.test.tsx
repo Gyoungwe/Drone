@@ -41,6 +41,9 @@ vi.mock("../components/settings/SettingsDialog", () => ({ SettingsDialog: () => 
 vi.mock("../components/tasks/ExampleTaskDialog", () => ({ ExampleTaskDialog: () => null }));
 vi.mock("../components/knowledge/KnowledgeUiRoot", () => ({ KnowledgeUiRoot: () => null }));
 vi.mock("./settings/SettingsSheet", () => ({ SettingsSheet: () => null }));
+vi.mock("./blocks/ConversationBlock", () => ({
+	ConversationBlock: () => <div data-testid="conversation" />,
+}));
 vi.mock("./blocks/DialogLayer", () => ({ DialogLayer: () => null }));
 vi.mock("./blocks/ToastStack", () => ({ ToastStack: () => null }));
 vi.mock("../components/workbench/WorkbenchNav", () => ({
