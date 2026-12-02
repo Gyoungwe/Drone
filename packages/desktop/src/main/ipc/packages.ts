@@ -188,7 +188,13 @@ function nativeRegistrationProbe(names: Set<string>): ExtensionAPI {
 	return probe as ExtensionAPI;
 }
 
-function resolvePackageService(backend: PackageServices | SessionServicePort, services?: PackageServices) {
+type ResolvedPackageService = Omit<BackendServices["packages"], "rollbackPackage"> &
+	Partial<Pick<BackendServices["packages"], "rollbackPackage">>;
+
+function resolvePackageService(
+	backend: PackageServices | SessionServicePort,
+	services?: PackageServices,
+): ResolvedPackageService {
 	if (services) return services.packages;
 	if ("packages" in backend) return backend.packages;
 	const legacy: SessionServicePort & Partial<BackendServices["packages"]> = backend;
@@ -208,6 +214,11 @@ function resolvePackageService(backend: PackageServices | SessionServicePort, se
 		removePackage: legacy.removePackage.bind(backend),
 		listConfiguredPackages: legacy.listConfiguredPackages.bind(backend),
 	};
+}
+
+function requireSourceMethod<T extends (...args: never[]) => unknown>(method: T | undefined): T {
+	if (!method) throw new Error("git / local plugin sources are unavailable in this host");
+	return method;
 }
 
 /** 社区包域：pi.dev 目录搜索 + 安装/卸载 + 已配置清单。 */
@@ -246,6 +257,17 @@ export function registerPackagesIpc(
 		removePackage: (source, scope) =>
 			notifyAfterMutation(event, (host) => packages.removePackage(source, scope, host)),
 		listConfiguredPackages: () => packages.listConfiguredPackages(),
+		previewPluginSource: (request) =>
+			requireSourceMethod(packages.previewPluginSource?.bind(packages))(request),
+		installPluginSource: async (request, integrity) => {
+			const result = await requireSourceMethod(packages.installPluginSource?.bind(packages))(
+				request,
+				integrity,
+			);
+			await onPackagesChanged?.(result.receipt);
+			return result;
+		},
+		listPluginSources: () => requireSourceMethod(packages.listPluginSources?.bind(packages))(),
 		latestPackageVersions: (names) => latestPackageVersions(names),
 		pluginPackageMetadata: (names) => registryPluginMetadata(names),
 	});

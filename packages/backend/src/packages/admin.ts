@@ -1,14 +1,17 @@
+import { execFile } from "node:child_process";
 import { lstatSync } from "node:fs";
 import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { isDeepStrictEqual } from "node:util";
+import { isDeepStrictEqual, promisify } from "node:util";
 import { npmPackageName, type PackageLifecycleReceipt } from "@drone/shared";
 import type { PackageSource } from "@earendil-works/pi-coding-agent";
 import { JsonStore } from "../json-store";
 import type { PackageReplacementDisk, PackageSelection } from "../services/package-replacement";
 import { type PackageManager, PackageService, type PackageServiceDependencies } from "../services/packages";
+import { packageHasPiResources } from "../session-engine/package-resources";
 import { DefaultPackageManager, getAgentDir, SettingsManager } from "../session-engine/sdk";
 import { createFirstPartyReleaseResolver } from "./first-party-releases";
+import { PackageSourceInstaller } from "./plugin-source-install";
 
 type PackageSettings = { packages?: PackageSource[] };
 type NpmSettings = { name?: string; private?: boolean; dependencies?: Record<string, string> };
@@ -137,6 +140,26 @@ async function stageNpmPackage(directory: string, settings: SettingsManager, sou
 	);
 }
 
+/** Runtime dependencies of a staged git package, installed like Pi's own git installs: no lifecycle scripts. */
+async function installSourceDependencies(cwd: string, directory: string): Promise<void> {
+	const [command = "npm", ...prefix] = SettingsManager.create(cwd, getAgentDir()).getNpmCommand() ?? ["npm"];
+	const args = ["install", "--ignore-scripts", "--omit=dev", "--omit=peer", "--no-audit", "--no-fund"];
+	await promisify(execFile)(command, [...prefix, ...args, "--legacy-peer-deps"], {
+		cwd: directory,
+		timeout: 300_000,
+		maxBuffer: 8 * 1024 * 1024,
+	});
+}
+
+function createSourceInstaller(cwd: string, isBuiltinPackage?: (name: string) => boolean) {
+	return new PackageSourceInstaller({
+		agentDir: getAgentDir(),
+		installDependencies: (directory) => installSourceDependencies(cwd, directory),
+		hasPiResources: (path) => packageHasPiResources(path),
+		isBuiltinPackage,
+	});
+}
+
 /**
  * @deprecated Import PackageService from `../services/packages` and inject a
  * package-manager factory instead. This adapter keeps the Pi SDK construction
@@ -153,6 +176,9 @@ export class PackageAdmin extends PackageService {
 			packageManagerFactory: deps.packageManagerFactory ?? createDefaultPackageManager,
 			firstPartyReleaseResolver:
 				deps.firstPartyReleaseResolver ?? createFirstPartyReleaseResolver(getAgentDir()),
+			sourceInstaller:
+				deps.sourceInstaller ??
+				createSourceInstaller(deps.defaultCwd ?? process.cwd(), deps.isBuiltinPackage),
 		});
 	}
 }

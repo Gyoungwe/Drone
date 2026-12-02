@@ -134,3 +134,33 @@ it("projects bounded scopes and steps without paths, pins, session ids or guest 
 	);
 	expect(JSON.stringify(safe)).not.toMatch(/private|guest-secret|deferredSessionIds|sessionId|detail/);
 });
+
+it("validates git / local plugin source requests and the confirmed integrity", () => {
+	const { previewPluginSource, installPluginSource } = PackagesContract.methods;
+	expect(channelOf(PackagesContract, "previewPluginSource")).toBe("packages:previewPluginSource");
+	expect(Check(previewPluginSource.args, [{ kind: "git", url: "https://github.com/x/y", ref: "v1" }])).toBe(
+		true,
+	);
+	expect(Check(previewPluginSource.args, [{ kind: "local", path: "/tmp/plugin" }])).toBe(true);
+	expect(Check(previewPluginSource.args, [{ kind: "npm", url: "x" }])).toBe(false);
+	expect(Check(previewPluginSource.args, [{ kind: "local", path: "/tmp/p", ref: "v1" }])).toBe(false);
+	const local = { kind: "local", path: "/tmp/plugin" };
+	expect(Check(installPluginSource.args, [local, "a".repeat(40)])).toBe(true);
+	expect(Check(installPluginSource.args, [local, "a".repeat(64)])).toBe(true);
+	expect(Check(installPluginSource.args, [local, "not-a-hash"])).toBe(false);
+	const preview = {
+		packageName: "my-plugin",
+		kind: "local",
+		source: "/tmp/plugin",
+		contentSha256: "b".repeat(64),
+		integrity: "b".repeat(64),
+		extensions: ["extensions/"],
+		skills: [],
+		dependencies: [],
+		files: 2,
+		bytes: 10,
+		conflict: null,
+	};
+	expect(Check(previewPluginSource.result, preview)).toBe(true);
+	expect(Check(previewPluginSource.result, { ...preview, integrity: "short" })).toBe(false);
+});

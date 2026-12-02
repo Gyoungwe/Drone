@@ -10,6 +10,10 @@ import {
 	npmPackageName,
 	type PackageLifecycleOperation,
 	type PackageLifecycleReceipt,
+	type PackageSourceInstallResult,
+	type PackageSourcePreview,
+	type PackageSourceRecord,
+	type PackageSourceRequest,
 } from "@drone/shared";
 import { createLogger } from "../log";
 import { fetchPackageCatalog } from "../packages/catalog";
@@ -18,6 +22,7 @@ import {
 	isFirstPartyPackageName,
 	isInternalDroneScope,
 } from "../packages/first-party-releases";
+import type { PackageSourceInstaller } from "../packages/plugin-source-install";
 import type { RegisteredSession, SessionRegistry } from "../session/registry";
 import type { SessionTraces } from "../session/traces";
 import { packageHasPiResources } from "../session-engine/package-resources";
@@ -73,6 +78,8 @@ export interface PackageServiceDependencies {
 	firstPartyReleaseResolver?: FirstPartyReleaseResolver;
 	/** Read-only packages the host ships; they cannot be installed, updated or removed. */
 	isBuiltinPackage?: (name: string) => boolean;
+	/** git / local-path third-party packages (owner decision 2026-12-02). */
+	sourceInstaller?: PackageSourceInstaller;
 }
 
 export interface PackageServicePort {
@@ -90,6 +97,9 @@ export interface PackageServicePort {
 		scope: PackageScope,
 		host?: PackageReplacementHost,
 	): Promise<PackageLifecycleReceipt>;
+	previewPluginSource?(request: PackageSourceRequest): Promise<PackageSourcePreview>;
+	installPluginSource?(request: PackageSourceRequest, integrity: string): Promise<PackageSourceInstallResult>;
+	listPluginSources?(): Promise<PackageSourceRecord[]>;
 }
 
 export class PackageService implements PackageServicePort {
@@ -137,7 +147,39 @@ export class PackageService implements PackageServicePort {
 		scope: PackageScope,
 		host?: PackageReplacementHost,
 	): Promise<PackageLifecycleReceipt> {
-		return this.runOperation("remove", npmPackageName(source) ?? source, source, scope, host);
+		const staged = this.deps.sourceInstaller?.stagedPath(source, scope);
+		const target = staged ?? source;
+		const receipt = await this.runOperation("remove", npmPackageName(target) ?? target, target, scope, host);
+		if (staged && receipt.status === "succeeded") await this.deps.sourceInstaller?.discard(staged);
+		return receipt;
+	}
+
+	async previewPluginSource(request: PackageSourceRequest): Promise<PackageSourcePreview> {
+		return this.sources().preview(request, await this.configuredForSources());
+	}
+
+	async installPluginSource(
+		request: PackageSourceRequest,
+		integrity: string,
+	): Promise<PackageSourceInstallResult> {
+		const install = (name: string, path: string) =>
+			this.runOperation("install", name, path, "user", undefined);
+		return this.sources().install(request, integrity, await this.configuredForSources(), install);
+	}
+
+	async listPluginSources(): Promise<PackageSourceRecord[]> {
+		return this.deps.sourceInstaller?.list() ?? [];
+	}
+
+	private sources(): PackageSourceInstaller {
+		if (!this.deps.sourceInstaller)
+			throw new Error("git / local plugin sources are unavailable in this host");
+		return this.deps.sourceInstaller;
+	}
+
+	private async configuredForSources(): Promise<ConfiguredPackageInfo[]> {
+		await this.getPackageManager().refresh?.();
+		return this.listConfiguredPackages();
 	}
 
 	private assertInstallableName(name: string): void {

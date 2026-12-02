@@ -1,4 +1,4 @@
-import { Type } from "typebox";
+import { type Static, Type } from "typebox";
 import type {
 	CatalogPackage,
 	CatalogPackageType,
@@ -135,6 +135,82 @@ const RegistryPluginMetadataSchema = Type.Object(
 	{ additionalProperties: false },
 );
 
+const Sha256Schema = Type.String({ pattern: "^[0-9a-f]{64}$" });
+/** A git commit SHA (git sources) or a SHA-256 content hash (local sources) the user confirmed. */
+const IntegritySchema = Type.String({ pattern: "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" });
+
+const PackageSourceRequestSchema = Type.Union([
+	Type.Object(
+		{
+			kind: Type.Literal("git"),
+			url: Type.String({ minLength: 1, maxLength: 4096 }),
+			ref: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
+		},
+		{ additionalProperties: false },
+	),
+	Type.Object(
+		{ kind: Type.Literal("local"), path: Type.String({ minLength: 1, maxLength: 4096 }) },
+		{ additionalProperties: false },
+	),
+]);
+/** Where a third-party Pi package comes from when it is not installed from npm. */
+export type PackageSourceRequest = Static<typeof PackageSourceRequestSchema>;
+
+const packageSourceIdentity = {
+	packageName: Type.String({ minLength: 1 }),
+	version: Type.Optional(Type.String({ minLength: 1 })),
+	kind: Type.Union([Type.Literal("git"), Type.Literal("local")]),
+	/** Normalized git URL or absolute local path. */
+	source: Type.String({ minLength: 1 }),
+	ref: Type.Optional(Type.String({ minLength: 1 })),
+	/** Resolved git commit (git sources only). */
+	commit: Type.Optional(Type.String({ pattern: "^[0-9a-f]{40}$" })),
+	/** SHA-256 over the staged files (excluding `.git`; git also excludes installed `node_modules`). */
+	contentSha256: Sha256Schema,
+	/** Value to pass back as `integrity`: the commit for git, `contentSha256` for local. */
+	integrity: IntegritySchema,
+};
+
+const PackageSourcePreviewSchema = Type.Object(
+	{
+		...packageSourceIdentity,
+		description: Type.Optional(Type.String()),
+		/** Declared `pi.extensions` (or conventional `extensions/` files) — the code that will run. */
+		extensions: Type.Array(Type.String()),
+		skills: Type.Array(Type.String()),
+		/** Runtime `dependencies` that will be installed with `--ignore-scripts` (git only). */
+		dependencies: Type.Array(Type.String()),
+		files: Type.Integer({ minimum: 0 }),
+		bytes: Type.Integer({ minimum: 0 }),
+		/** An installed package already uses this name; installing is refused. */
+		conflict: Type.Union([Type.Null(), Type.Unsafe<ConfiguredPackageInfo>(ConfiguredPackageInfoSchema)]),
+	},
+	{ additionalProperties: false },
+);
+/** What the user confirms before `installPluginSource`; `integrity` binds the confirmation to these files. */
+export type PackageSourcePreview = Static<typeof PackageSourcePreviewSchema>;
+
+const PackageSourceRecordSchema = Type.Object(
+	{
+		...packageSourceIdentity,
+		installPath: Type.String({ minLength: 1 }),
+		installedAt: Type.String({ minLength: 1 }),
+	},
+	{ additionalProperties: false },
+);
+/** Durable integrity record of a git/local package staged under the app-owned source root. */
+export type PackageSourceRecord = Static<typeof PackageSourceRecordSchema>;
+
+const PackageSourceInstallResultSchema = Type.Object(
+	{
+		receipt: Type.Unsafe<PackageLifecycleReceipt>(PackageLifecycleReceiptSchema),
+		/** Present only when the install succeeded and the record was read back. */
+		record: Type.Optional(PackageSourceRecordSchema),
+	},
+	{ additionalProperties: false },
+);
+export type PackageSourceInstallResult = Static<typeof PackageSourceInstallResultSchema>;
+
 /** Host API contract for pi.dev community package discovery and management. */
 export const PackagesContract = defineDomain("packages", {
 	methods: {
@@ -180,6 +256,20 @@ export const PackagesContract = defineDomain("packages", {
 			args: Type.Tuple([]),
 			result: Type.Array(Type.Unsafe<ConfiguredPackageInfo>(ConfiguredPackageInfoSchema)),
 		},
+		/** Fetch/copy a git or local Pi package into a temporary snapshot and describe it; changes nothing. */
+		previewPluginSource: {
+			args: Type.Tuple([PackageSourceRequestSchema]),
+			result: PackageSourcePreviewSchema,
+		},
+		/** Re-resolve, require the previewed integrity, stage into the app-owned root and install (user scope). */
+		installPluginSource: {
+			args: Type.Tuple([PackageSourceRequestSchema, IntegritySchema]),
+			result: PackageSourceInstallResultSchema,
+		},
+		listPluginSources: {
+			args: Type.Tuple([]),
+			result: Type.Array(PackageSourceRecordSchema),
+		},
 	},
 });
 
@@ -198,6 +288,12 @@ export interface PackagesApi {
 	/** 查询 npm 上的最新版本（离线或失败返回 null）。 */
 	latestPackageVersions(names: string[]): Promise<Record<string, string | null>>;
 	pluginPackageMetadata(names: string[]): Promise<Record<string, RegistryPluginMetadata | null>>;
+	/** 预览 git / 本地 Pi 插件（只读）：包名、版本、将运行的扩展、提交或内容哈希、冲突 */
+	previewPluginSource(request: PackageSourceRequest): Promise<PackageSourcePreview>;
+	/** 用户确认后安装：完整性不一致即拒绝；暂存到应用目录后经现有生命周期安装（用户级） */
+	installPluginSource(request: PackageSourceRequest, integrity: string): Promise<PackageSourceInstallResult>;
+	/** 已安装 git / 本地插件的完整性记录 */
+	listPluginSources(): Promise<PackageSourceRecord[]>;
 }
 
 /** Schema-derived package types retained for adapters that need explicit signatures. */
