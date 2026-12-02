@@ -109,12 +109,13 @@ export interface SyncPanelProps {
 	autoSync: boolean;
 	onToggleAutoSync: (next: boolean) => void;
 	onFocusStep: (stepId: string) => void;
-	onClose: () => void;
+	/** 不传 = 不显示关闭（由外层右侧栏统一提供） */
+	onClose?: () => void;
 	renderers?: Partial<Record<StepKind, StepDetailRenderer>>;
 }
 
 /**
- * 右侧竖版同步栏（负责人 VerticalSyncContextPanel 原型）：标题 + 跟随同步 → 2px 流光进度 →
+ * 右侧「边栏」（负责人 VerticalSyncContextPanel 原型）：标题 + 跟随同步 → 2px 流光进度 →
  * 步骤 / 产物 / 百分比摘要 → 竖版步骤手风琴（跟随同步时自动展开进行中的一步）→ 本轮产物清单。
  */
 export function SyncPanel({
@@ -134,7 +135,7 @@ export function SyncPanel({
 	const items = useFollowScroll(focused, autoSync);
 	const pct = Math.round((run?.progress ?? 0) * 100);
 	return (
-		<aside
+		<section
 			className={`v2-sync is-${state}`}
 			data-testid="v2-sync-panel"
 			aria-label={t("message.v2.panel.title")}
@@ -142,7 +143,7 @@ export function SyncPanel({
 			<header className="v2-sync-head">
 				<span className="v2-sync-title">
 					<RunDot state={state} />
-					{t("message.v2.panel.title")} · {t(`message.v2.state.${state}`)}
+					{t(`message.v2.state.${state}`)}
 				</span>
 				<span className="v2-sync-tools">
 					<button
@@ -153,14 +154,16 @@ export function SyncPanel({
 						<RunDot state={state} />
 						{autoSync ? t("message.v2.panel.follow") : t("message.v2.panel.resume")}
 					</button>
-					<button
-						type="button"
-						className="v2-icon-btn"
-						onClick={onClose}
-						aria-label={t("message.v2.panel.close")}
-					>
-						×
-					</button>
+					{onClose && (
+						<button
+							type="button"
+							className="v2-icon-btn"
+							onClick={onClose}
+							aria-label={t("message.v2.panel.close")}
+						>
+							×
+						</button>
+					)}
 				</span>
 			</header>
 			<div className="v2-sync-rail" aria-hidden="true">
@@ -204,6 +207,6 @@ export function SyncPanel({
 					/>
 				))}
 			</div>
-		</aside>
+		</section>
 	);
 }

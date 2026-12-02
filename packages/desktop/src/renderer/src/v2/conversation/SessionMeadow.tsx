@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { drawHorizonProgress } from "../../components/shell/splash/draw-horizon";
 import { drawMilestones, type MilestoneLabel } from "../../components/shell/splash/draw-milestones";
-import { drawMeadow, drawSun } from "../../components/shell/splash/draw-scenery";
+import { drawMeadow } from "../../components/shell/splash/draw-scenery";
 import { drawSquadron, drawStreamlines } from "../../components/shell/splash/draw-squadron";
 import { clamp, type SplashFrame } from "../../components/shell/splash/scene";
 import type { RunState } from "./process-model";
@@ -64,7 +64,6 @@ export function SessionMeadow({
 			maturity: maturityRef.current,
 		};
 		f.ctx.clearRect(0, 0, f.w, f.h);
-		drawSun(f);
 		drawMeadow(f);
 		drawHorizonProgress(f);
 		drawMilestones(f, labels);

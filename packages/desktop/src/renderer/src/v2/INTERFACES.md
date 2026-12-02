@@ -104,9 +104,11 @@
 - 数据接线：`useConversationRun(sessionId)`（与消息流同一管线 `buildChatRows → groupProcessRows` 取最后一个过程段）、`useWaitingTitle(sessionId)`（待批权限「动作 · 对象」/ 提问）。
 - 过程块 `<ProcessBlock run onInspect? />`：经 `MessageList` 新插槽 `renderProcess(segment)` 换掉旧过程块；状态点 + 标题 + 百分比 → `HorizonStream` → 细线时间轴（`StepKindChip`）。
 - 流光地平线 `<HorizonStream progress state ticks />`：复用启动动画 `drawHorizonProgress`，`toneFor(palette, state)` 换色（等你定琥珀、停止 / 出错灰）。
-- 同步栏 `<SyncPanel run focusedStepId autoSync onToggleAutoSync onFocusStep onClose renderers? />`：`renderers: Partial<Record<StepKind, (step, run) => ReactNode>>` 供插件自定义竖版详情。
+- 右侧栏 `<SidePane {...SyncPanelProps} onClose />`：「边栏」与「预览」同级标签。点对话里的超链接（Markdown / 交付卡 → `useUiStore.openResourcePreview`）自动打开并切到预览，
+  预览复用旧资源阅读器 `ResourceSidebar`（本地文件按类型、网页、外部协议），`.v2-preview` 换成 V2 外观；关掉预览（`clearResourcePreview`）回到边栏。
+- 边栏 `<SyncPanel run focusedStepId autoSync onToggleAutoSync onFocusStep onClose? renderers? />`：`renderers: Partial<Record<StepKind, (step, run) => ReactNode>>` 供插件自定义竖版详情。
 - 会话草坪 `<SessionMeadow progress state labels />`：启动动画同一幅场景（`drawSun / drawMeadow / drawHorizonProgress / drawMilestones / drawSquadron`），
-  `nextLead(shown, target, state)` 控制生长；地标注释 `meadowLabels(run, t)` 取本轮真实步骤。画布共用 `useSceneCanvas(draw, animate, min)`。
+  `nextLead(shown, target, state)` 控制生长、`nextMaturity` 控制植物由小到大（`SplashFrame.maturity`），会话草坪不画太阳；地标注释 `meadowLabels(run, t)` 取本轮真实步骤。画布共用 `useSceneCanvas(draw, animate, min)`。
 - 文案：`message.v2.*`（种类、动作进行态 / 完成态、状态、同步栏、草坪默认地标）。
 
 

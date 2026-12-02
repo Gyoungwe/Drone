@@ -378,8 +378,8 @@
 	color: var(--color-ok);
 }
 
-/* ---------- 右侧竖版同步栏 ---------- */
-.v2-sync {
+/* ---------- 右侧栏：边栏 / 预览同级 ---------- */
+.v2-pane {
 	display: flex;
 	width: 372px;
 	flex: none;
@@ -389,6 +389,178 @@
 	border-radius: var(--radius-xl);
 	background: var(--color-surface);
 	font-family: var(--v2-font-ui, inherit);
+}
+
+.v2-pane-tabs {
+	display: flex;
+	height: 36px;
+	flex: none;
+	align-items: stretch;
+	gap: var(--space-1);
+	padding: 0 var(--space-2) 0 var(--space-3);
+	border-bottom: 1px solid var(--color-border);
+}
+
+.v2-pane-tab,
+.v2-pane-tab > button:first-child {
+	display: inline-flex;
+	min-width: 0;
+	align-items: center;
+	gap: var(--space-2);
+	border: 0;
+	background: transparent;
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--color-ink-dim);
+	cursor: pointer;
+}
+
+.v2-pane-tab {
+	padding: 0 var(--space-2);
+	border-bottom: 1px solid transparent;
+	margin-bottom: -1px;
+}
+
+.v2-pane-tab.is-active {
+	border-bottom-color: var(--color-ink);
+	color: var(--color-ink);
+}
+
+.v2-pane-tab.is-active > button:first-child {
+	color: var(--color-ink);
+}
+
+.v2-pane-tab.is-preview {
+	max-width: 220px;
+	gap: var(--space-1);
+}
+
+.v2-pane-tab > button:first-child {
+	padding: 0;
+}
+
+.v2-pane-tab-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: 400;
+	color: var(--color-ink-faint);
+}
+
+.v2-pane-tab-x {
+	display: grid;
+	width: 18px;
+	height: 18px;
+	flex: none;
+	place-items: center;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--color-ink-faint);
+	cursor: pointer;
+}
+
+.v2-pane-tab-x:hover {
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+
+.v2-pane-tab-x svg,
+.v2-pane-close svg {
+	width: 11px;
+	height: 11px;
+}
+
+.v2-pane-close {
+	align-self: center;
+	margin-left: auto;
+}
+
+/* ---------- 边栏（本轮过程） ---------- */
+.v2-sync {
+	display: flex;
+	min-height: 0;
+	flex: 1;
+	flex-direction: column;
+}
+
+/* ---------- 预览（复用旧资源阅读器，换成 V2 外观） ---------- */
+.v2-preview {
+	display: flex;
+	min-height: 0;
+	flex: 1;
+	flex-direction: column;
+	overflow: hidden;
+	font-family: var(--v2-font-ui, inherit);
+}
+
+/* 返回变更 / 自带关闭是旧右栏的概念：V2 由顶部标签切换与关闭 */
+.v2-preview .resource-back,
+.v2-preview .diff-side-close {
+	display: none;
+}
+
+.v2-preview .diff-side-head {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	padding: var(--space-2) var(--space-3);
+	border-bottom: 1px solid var(--color-border);
+}
+
+.v2-preview .resource-title {
+	min-width: 0;
+	flex: 1;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--color-ink);
+}
+
+.v2-preview .resource-open,
+.v2-preview .resource-primary {
+	height: 28px;
+	padding: 0 var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-canvas);
+	font-size: 12px;
+	color: var(--color-ink-2);
+}
+
+.v2-preview .resource-open:hover,
+.v2-preview .resource-primary:hover {
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+
+.v2-preview .resource-address {
+	padding: var(--space-1) var(--space-3);
+	border-bottom: 1px solid var(--color-border);
+	font: 400 11px / 16px var(--v2-font-mono, ui-monospace, monospace);
+	color: var(--color-ink-faint);
+}
+
+.v2-preview .resource-reader-toolbar {
+	padding: var(--space-1) var(--space-3);
+	border-bottom: 1px solid var(--color-border);
+	background: var(--color-canvas);
+	font-size: 11px;
+	color: var(--color-ink-dim);
+}
+
+.v2-preview .resource-body {
+	min-height: 0;
+	flex: 1;
+	overflow: auto;
+}
+
+.v2-preview .resource-empty {
+	padding: var(--space-6) var(--space-4);
+	font-size: 12px;
+	color: var(--color-ink-dim);
 }
 
 .v2-sync-head {
@@ -573,7 +745,7 @@
 }
 
 @media (max-width: 1080px) {
-	.v2-sync {
+	.v2-pane {
 		width: 300px;
 	}
 }

@@ -1,16 +1,23 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { plantScale } from "../../components/shell/splash/scene";
 import { translate, useI18nStore } from "../../i18n";
+import { useUiStore } from "../../stores/ui";
 import { ProcessBlock } from "./ProcessBlock";
 import type { ProcessStep, RunModel } from "./process-model";
 import { nextLead, nextMaturity } from "./SessionMeadow";
+import { SidePane } from "./SidePane";
 import { SyncPanel } from "./SyncPanel";
 import { meadowLabels, stepStatusText, streamTicks } from "./step-text";
 
 vi.stubGlobal("React", React);
+vi.mock("../../components/diff/ResourceSidebar", () => ({
+	ResourceSidebar: ({ target }: { target: { href: string } }) => (
+		<div data-testid="resource-reader">{target.href}</div>
+	),
+}));
 const t = ((key: string, vars?: Record<string, unknown>) =>
 	translate("zh", key as never, vars as never)) as Parameters<typeof meadowLabels>[1];
 
@@ -40,7 +47,7 @@ beforeEach(() => {
 	useI18nStore.setState({ language: "zh" });
 	// jsdom 没有画布：流光 / 草坪拿不到 2d 上下文时不绘制
 	vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
-	// jsdom 没有 scrollIntoView：同步栏跟随滚动只需不报错
+	// jsdom 没有 scrollIntoView：边栏跟随滚动只需不报错
 	Element.prototype.scrollIntoView = vi.fn();
 });
 afterEach(() => {
@@ -122,7 +129,7 @@ describe("V2 ProcessBlock", () => {
 		const onInspect = vi.fn();
 		render(<ProcessBlock run={run()} onInspect={onInspect} />);
 		fireEvent.click(screen.getAllByRole("button", { expanded: false })[0] as HTMLElement);
-		fireEvent.click(screen.getByRole("button", { name: "在同步栏展开" }));
+		fireEvent.click(screen.getByRole("button", { name: "在边栏展开" }));
 		expect(onInspect).toHaveBeenCalledWith("a");
 	});
 });
@@ -152,5 +159,40 @@ describe("V2 SyncPanel", () => {
 		expect(focused?.textContent).toContain("a.md");
 		fireEvent.click(screen.getByRole("button", { name: /恢复同步/ }));
 		expect(props.onToggleAutoSync).toHaveBeenCalledWith(true);
+	});
+});
+
+describe("V2 SidePane (sidebar and preview are peers)", () => {
+	const props = {
+		run: run(),
+		focusedStepId: null,
+		autoSync: true,
+		onToggleAutoSync: vi.fn(),
+		onFocusStep: vi.fn(),
+		onClose: vi.fn(),
+	};
+	afterEach(() => useUiStore.setState({ resourcePreview: null }));
+
+	it("shows the sidebar until a link is clicked, then switches to the preview of that link", () => {
+		render(<SidePane {...props} />);
+		expect(screen.getByTestId("v2-sync-panel")).toBeTruthy();
+		expect(screen.queryByRole("tab", { name: /预览/ })).toBeNull();
+
+		act(() => useUiStore.getState().openResourcePreview({ href: "results/volcano.pdf", label: "火山图" }));
+		expect(screen.getByTestId("v2-preview").textContent).toContain("results/volcano.pdf");
+		expect(screen.getByRole("tab", { name: /预览/ }).textContent).toContain("火山图");
+
+		fireEvent.click(screen.getByRole("tab", { name: "边栏" }));
+		expect(screen.getByTestId("v2-sync-panel")).toBeTruthy();
+	});
+
+	it("closing the preview returns to the sidebar; × closes the whole pane", () => {
+		act(() => useUiStore.getState().openResourcePreview({ href: "https://example.org", label: "论文" }));
+		render(<SidePane {...props} />);
+		fireEvent.click(screen.getByRole("button", { name: "关闭预览" }));
+		expect(useUiStore.getState().resourcePreview).toBeNull();
+		expect(screen.getByTestId("v2-sync-panel")).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: "关闭边栏" }));
+		expect(props.onClose).toHaveBeenCalledOnce();
 	});
 });
