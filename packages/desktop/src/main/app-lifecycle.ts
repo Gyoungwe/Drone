@@ -80,7 +80,10 @@ export function reportShutdownError(
 	},
 ): void {
 	host.log.error("Plugin runtime shutdown failed", error);
-	if (!host.app.isPackaged) return host.app.exit(1);
+	if (!host.app.isPackaged) {
+		host.app.exit(1);
+		return;
+	}
 	host.dialog.showErrorBox(
 		"Plugin runtime shutdown failed",
 		error instanceof Error ? error.message : String(error),

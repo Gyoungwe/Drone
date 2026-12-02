@@ -154,7 +154,8 @@ export interface KnowledgeSessionState {
 	activeSessionId: string | null;
 	sessions: SessionMeta[];
 	models: AvailableModel[];
-	createSession(cwd?: string, replaceDraftId?: string): Promise<void>;
+	/** 新建会话；解析为新会话 id（草稿或失败时为 undefined）。 */
+	createSession(cwd?: string, replaceDraftId?: string): Promise<string | undefined>;
 	createDraftSession(cwd?: string): void;
 }
 export interface KnowledgeSettingsState {
