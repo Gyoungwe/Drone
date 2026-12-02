@@ -19,7 +19,12 @@ function fragmented(text: string): Buffer {
 }
 
 /** 模拟 overlay → 转发口 → daemon：返回 daemon 实际收到的文本消息与控制帧数。 */
-function relay(dir: string, bytes: Buffer, chunkSize: number): { texts: string[]; controls: number } {
+function relay(
+	dir: string,
+	bytes: Buffer,
+	chunkSize: number,
+	allowSend = false,
+): { texts: string[]; controls: number } {
 	const texts: string[] = [];
 	let controls = 0;
 	const daemon = clientGate(
@@ -34,7 +39,7 @@ function relay(dir: string, bytes: Buffer, chunkSize: number): { texts: string[]
 	);
 	const tap = clientGate(
 		(frame) => daemon(frame),
-		(text) => gateClientMessage(dir, text, () => undefined),
+		(text) => gateClientMessage(dir, text, () => undefined, allowSend),
 		() => undefined,
 	);
 	for (let i = 0; i < bytes.length; i += chunkSize) tap(bytes.subarray(i, i + chunkSize));
@@ -97,6 +102,19 @@ describe("Tencil hard gate", () => {
 			expectRecords(dir);
 		},
 	);
+
+	it("forwards send and reply only when DRONE_TENCIL_ALLOW_SEND is on, still recording marks", () => {
+		const { texts } = relay(dir, overlayStream(), 7, true);
+		const types = texts.map((text) => JSON.parse(text).type);
+		expect(types).toEqual(["hello", "thread.create", "drafts.send", "thread.reply", "thread.edit"]);
+		const lines = readFileSync(join(dir, "marks.jsonl"), "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line));
+		const kinds = lines.map((line) => line.kind);
+		expect(kinds).toEqual(["mark", "send", "send", "blocked-send", "blocked-send", "edit"]);
+		expect(lines[1].drafts).toEqual([{ threadId: "pin-1", number: 1 }]);
+	});
 
 	it("keeps an already-queued draft as a draft and records nothing for plain traffic", () => {
 		const draft = JSON.stringify({ ...mark, providerThreadId: undefined, draft: true });

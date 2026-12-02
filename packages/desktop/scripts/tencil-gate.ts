@@ -1,6 +1,6 @@
 // 开发态 Tencil 硬闸（T709，默认开启）：overlay → daemon 的每条消息先过这里。
 // 会让 agent 开始执行的消息（drafts.send、thread.reply 及任何未列入白名单的类型）一律不转发，只在 marks.jsonl 记一行
-// blocked-send；新建标记一律改写成排队草稿（draft，去掉 providerThreadId），所以不管按什么键都不会把提示交给 agent。
+// blocked-send；开发者显式设 DRONE_TENCIL_ALLOW_SEND=1 时 drafts.send、thread.reply 原样转发并记一行 send。新建标记一律改写成排队草稿（draft，去掉 providerThreadId），所以不管按什么键都不会把提示交给 agent。
 import { appendRecord, recordMark } from "./tencil-marks";
 
 /**
@@ -41,6 +41,7 @@ export function gateClientMessage(
 	dir: string,
 	text: string,
 	warn: (msg: string) => void,
+	allowSend = false,
 ): string | undefined {
 	const message = parse(text, warn);
 	const type = message?.type;
@@ -52,12 +53,13 @@ export function gateClientMessage(
 		if (type === "thread.edit") recordMark(dir, text, warn);
 		return text;
 	}
+	const send = allowSend && (type === "drafts.send" || type === "thread.reply");
 	appendRecord(dir, {
 		at: new Date().toISOString(),
-		kind: "blocked-send",
+		kind: send ? "send" : "blocked-send",
 		type: typeof type === "string" ? type : null,
 		threadId: message?.threadId,
 		drafts: message?.drafts,
 	});
-	return undefined;
+	return send ? text : undefined;
 }

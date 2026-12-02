@@ -59,15 +59,18 @@ function devPlugin(ports: { tap: number; daemon: number }, marksDir: string): Pl
 				const addr = server.httpServer?.address();
 				return typeof addr === "object" && addr ? addr.port : (server.config.server.port ?? 5173);
 			};
+			const allowSend = process.env.DRONE_TENCIL_ALLOW_SEND === "1";
 			const tap = startMarkTap({
 				tapPort: ports.tap,
 				daemonPort: ports.daemon,
 				dir: marksDir,
 				warn,
 				devPort,
+				allowSend,
 			});
 			server.httpServer?.once("close", () => tap.close());
 			server.config.logger.info(`[tencil] 标记写入 ${marksDir}/marks.jsonl（daemon 端口 ${ports.daemon}）`);
+			if (allowSend) server.config.logger.warn("[tencil] DRONE_TENCIL_ALLOW_SEND=1：Send/回复会转给 agent");
 		},
 	};
 }
