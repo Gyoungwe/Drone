@@ -51,6 +51,8 @@ const config: UserConfig = {
 				"stream-monaco": resolve(__dirname, "src/renderer/src/vendor/stream-monaco-stub.ts"),
 			},
 		},
+		// DRONE_UI=v2（npm run dev:v2）时渲染 V2 外壳；未设时为空串，打包默认仍是旧界面。
+		define: { "import.meta.env.DRONE_UI": JSON.stringify(process.env.DRONE_UI ?? "") },
 		plugins: [react(), tailwindcss()],
 	},
 };
