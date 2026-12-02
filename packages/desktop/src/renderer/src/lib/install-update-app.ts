@@ -1,15 +1,16 @@
 import { getPi } from "../api";
 import { translate, useI18nStore } from "../i18n";
 import { useTranscriptStore } from "../stores/transcript";
-import { installUpdateGuarded } from "./install-update";
+import { type InstallUpdateDeps, installUpdateGuarded } from "./install-update";
 
-export function installUpdateWithGuard(): Promise<boolean> {
+/** confirm 缺省用系统框（旧界面）；V2 传 askRestartConfirm（产品弹窗）。 */
+export function installUpdateWithGuard(
+	confirm: InstallUpdateDeps["confirm"] = (running) =>
+		window.confirm(translate(useI18nStore.getState().language, "update.confirmRunning", { count: running })),
+): Promise<boolean> {
 	return installUpdateGuarded({
 		sessions: () => Object.values(useTranscriptStore.getState().bySession),
-		confirm: (running) =>
-			window.confirm(
-				translate(useI18nStore.getState().language, "update.confirmRunning", { count: running }),
-			),
+		confirm,
 		install: () => getPi().installUpdate(),
 	});
 }

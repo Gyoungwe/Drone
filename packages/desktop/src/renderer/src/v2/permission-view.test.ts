@@ -16,7 +16,6 @@ describe("toPermissionView", () => {
 		expect(toPermissionView(req({}))).toEqual({
 			action: "bash",
 			agent: undefined,
-			risk: false,
 			subject: "npm test",
 			rule: undefined,
 			notes: "",
@@ -29,15 +28,15 @@ describe("toPermissionView", () => {
 		expect(view.rule).toBe("bash: cd*");
 	});
 
-	it("moves irreversible / risk paragraphs into notes and strips agent and risk prefixes", () => {
+	it("moves irreversible paragraphs into notes and strips the agent prefix", () => {
 		const view = toPermissionView(
 			req({
-				title: "[reviewer] risk-review bash: rm -rf*",
-				message: "**不可逆操作**：无法恢复。\n\n风险：会删除构建产物。\n\nrm -rf dist",
+				title: "[reviewer] bash: rm -rf*",
+				message: "**不可逆操作**：无法恢复。\n\nrm -rf dist",
 			}),
 		);
-		expect(view).toMatchObject({ agent: "reviewer", risk: true, subject: "rm -rf dist" });
-		expect(view.notes).toBe("**不可逆操作**：无法恢复。\n\n风险：会删除构建产物。");
+		expect(view).toMatchObject({ agent: "reviewer", subject: "rm -rf dist" });
+		expect(view.notes).toBe("**不可逆操作**：无法恢复。");
 	});
 
 	it("classifies file tools and unknown path tools", () => {

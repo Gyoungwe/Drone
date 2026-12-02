@@ -12,8 +12,9 @@ import type {
 import { describe, expect, it } from "vitest";
 import { makePermissionGateExtensions } from "../src/permissions/extension";
 
-// T661 acceptance 6: write/edit into any project's .pi/memory or the program-data memory folder is asked
-// in every permission mode (fullAccess and a disabled permission config included), whatever the path spelling.
+// T661 acceptance 6 / T727: write/edit into any project's .pi/memory or the program-data memory folder is blocked
+// without asking, in every permission mode (fullAccess and a disabled permission config included), whatever the
+// path spelling; the reason points the model at the memory tools.
 // What it does NOT stop: bash/node writing the same paths, sqlite3 on memory.db — those are detected on read.
 
 type Handler = ExtensionHandler<ToolCallEvent, ToolCallEventResult>;
@@ -52,9 +53,9 @@ function harness(mode: Mode) {
 	return { root, agentDir, project, asked, call };
 }
 
-describe("memory folders are asked before every direct write", () => {
+describe("direct writes to memory folders are blocked without asking", () => {
 	it.each(["fullAccess", "default", "disabled"] as const)(
-		"asks in %s mode for all path spellings",
+		"blocks in %s mode for all path spellings and never asks",
 		async (mode) => {
 			const { root, agentDir, project, asked, call } = harness(mode);
 			const link = join(root, "link-to-memory");
@@ -74,9 +75,9 @@ describe("memory folders are asked before every direct write", () => {
 					const result = await call(tool, { path, content: "x", oldText: "a", newText: "b" });
 					expect(result, `${mode} ${tool} ${path}`).toMatchObject({ block: true });
 					expect((result as ToolCallEventResult).reason).toContain("memory file");
+					expect((result as ToolCallEventResult).reason).toContain("memory_save / memory_note");
 				}
-			expect(asked).toHaveLength(paths.length * 2);
-			expect(asked[0]).toContain("a memory file");
+			expect(asked).toEqual([]);
 		},
 	);
 

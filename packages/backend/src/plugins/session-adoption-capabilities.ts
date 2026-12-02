@@ -4,7 +4,6 @@ import type {
 	PluginSessionRecordAdoptionInspectionInput,
 } from "@gyoungwe/plugin-api/runtime";
 import { Type } from "typebox";
-import { hostText } from "../reply-language";
 import type { SessionDirectory } from "../session/registry";
 import type { SessionRecordStore } from "../session-engine/session-records";
 import type { PluginCapabilityContext, PluginCapabilityHandler } from "./runtime-capabilities";
@@ -44,15 +43,12 @@ export function sessionAdoptionCapabilityHandlers(
 			throw new Error("Legacy checkpoint adoption requires a writable trusted session");
 		return entry;
 	}
-	const detail = (raw: unknown, commit: boolean) => {
-		const input = raw as PluginSessionRecordAdoptionInspectionInput;
-		const declaration = declarationFor(input.type);
-		return `${hostText(commit ? "将旧会话检查点导入当前插件" : "读取供迁移的旧会话检查点", commit ? "Import a legacy session checkpoint into this plugin" : "Read a legacy session checkpoint for migration")}: ${declaration.legacyType} → ${input.type}. ${hostText("旧记录的创建者和包版本无法证明；以下版本仅是此迁移器支持的范围，不表示旧记录来自这些版本", "The legacy creator and package version are unknown; these versions describe supported migrators, not proven legacy provenance")}: ${declaration.fromVersions.join(", ")}. ${hostText("不授予文件、模型或执行权限，也不产生科学验收证明", "No file, model, execution authority or scientific acceptance proof is granted")}.`;
-	};
 	return {
 		"session.records.adoption.inspect": {
 			effect: "write",
-			approval: "always",
+			// T727: importing this plugin's own declared legacy checkpoint is its own bookkeeping, not asked;
+			// a writable trusted session and the installed declaration remain required (entryFor/declarationFor).
+			approval: "own",
 			inputSchema: Type.Object({ type: logicalType }, { additionalProperties: false }),
 			resultSchema: Type.Object(
 				{
@@ -70,7 +66,6 @@ export function sessionAdoptionCapabilityHandlers(
 				},
 				{ additionalProperties: false },
 			),
-			approvalDetail: (raw) => detail(raw, false),
 			execute: async (raw, context) => {
 				const input = raw as PluginSessionRecordAdoptionInspectionInput;
 				return store.inspectAdoption(
@@ -86,7 +81,7 @@ export function sessionAdoptionCapabilityHandlers(
 		},
 		"session.records.adoption.commit": {
 			effect: "write",
-			approval: "always",
+			approval: "own",
 			inputSchema: Type.Object(
 				{
 					type: logicalType,
@@ -106,7 +101,6 @@ export function sessionAdoptionCapabilityHandlers(
 				},
 				{ additionalProperties: false },
 			),
-			approvalDetail: (raw) => detail(raw, true),
 			execute: async (raw, context) => {
 				const input = raw as PluginSessionRecordAdoptionCommitInput;
 				return store.commitAdoption(

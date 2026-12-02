@@ -3,6 +3,7 @@ import { ResourceSidebar } from "../../components/diff/ResourceSidebar";
 import { CloseIcon, PanelRightIcon } from "../../components/icons";
 import { useT } from "../../i18n";
 import { useUiStore } from "../../stores/ui";
+import { askTrashConfirm } from "../product-confirms";
 import { SyncPanel, type SyncPanelProps } from "./SyncPanel";
 
 type Tab = "side" | "preview";
@@ -77,7 +78,7 @@ export function SidePane({ onClose, ...sync }: Omit<SyncPanelProps, "onClose"> &
 			</div>
 			{showing === "preview" && preview ? (
 				<div className="v2-preview" data-testid="v2-preview">
-					<ResourceSidebar target={preview} />
+					<ResourceSidebar target={preview} confirmTrash={askTrashConfirm} />
 				</div>
 			) : (
 				<SyncPanel {...sync} />

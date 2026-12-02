@@ -9,8 +9,9 @@ import { SessionService } from "../src/session-service";
 import { confidentAnswers, startFakeDecisionService } from "./decision-fake-server";
 import { SHIPPED_BOTS } from "./fixtures/bundled-bots";
 
-// T669 block 2: a subagent child's bash goes through the same decision-model risk review as the
-// main session — through the real subagent tool, runner and child permission gate.
+// T727 row 8: the decision-model risk review is retired. Even with the decision model on and answering
+// "deletes files", a subagent child's rule-allowed bash runs without a question and no tool-risk request
+// leaves — through the real subagent tool, runner and child permission gate.
 
 const cleanups = [];
 afterEach(async () => {
@@ -90,16 +91,14 @@ it("feature off: the child's allowed bash runs without a question and nothing is
 	expect(ran).toBe(true);
 }, 60_000);
 
-it("feature on: the child's allowed bash is reviewed and tightened to a question", async () => {
+it("feature on: the child's allowed bash still runs without a question and is never sent for review", async () => {
 	const { service, ran, childAsks } = await host({ enabled: true, mode: "default" });
-	expect(ran).toBe(false);
-	// Only the tool-risk review is counted; since T676 the main session's delegation landing also asks.
+	expect(ran).toBe(true);
+	// Since T676 the main session's delegation landing may still ask the decision model; no tool-risk request.
 	expect(
 		service.requests.map((request) => request.body.state).filter((state) => "toolName" in state),
-	).toEqual([{ toolName: "bash", command: "echo tidy > tidy.txt" }]);
-	expect(childAsks).toHaveLength(1);
-	expect(childAsks[0].title).toContain("risk-review bash");
-	expect(childAsks[0].message).toContain("Decision model: may delete or overwrite files (0.97).");
+	).toEqual([]);
+	expect(childAsks).toHaveLength(0);
 }, 60_000);
 
 it("parent in full access: the child's review sends nothing", async () => {

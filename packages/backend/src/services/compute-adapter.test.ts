@@ -180,6 +180,62 @@ describe("default compute adapter", () => {
 		await service.dispose();
 	});
 
+	// T727 rows 10/12: probing a registered host and the user's own terminal are not asked; with an approval
+	// bridge that denies everything they still work, while cancelling a job (row 11, kept) is refused.
+	it("does not ask for probes or terminals, and still asks before cancelling", async () => {
+		const root = await mkdtemp(join(tmpdir(), "drone-compute-no-ask-"));
+		const written: string[] = [];
+		const executor: ComputeExecutor = {
+			submit: async () => ({ status: "queued" }),
+			status: async () => ({ status: "queued" }),
+			cancel: async () => ({ status: "cancelled" }),
+			probeHost: async (host) => ({
+				alias: host.alias,
+				runnerVersion: "1",
+				protocolVersion: 1,
+				scheduler: "direct",
+				probedAt: 1,
+			}),
+			openTerminal: async (host) => ({
+				id: "term-1",
+				hostAlias: host.alias,
+				cwd: "/",
+				mode: "shell",
+				write: async (text) => {
+					written.push(text);
+				},
+				close: async () => undefined,
+				onOutput: () => () => undefined,
+			}),
+		};
+		const service = new ComputeService({
+			storage: new StorageRegistry(),
+			agentDir: root,
+			executor,
+			pollIntervalMs: 60_000,
+		});
+		const authorizeRemoteOperation = vi.fn(async () => {
+			throw new Error("denied");
+		});
+		const adapter = createComputeServiceAdapter({ service, agentDir: root, authorizeRemoteOperation });
+		const host = await adapter.saveHost({ alias: "cluster-a", displayName: "Cluster A", kind: "ssh" });
+		await adapter.probeHost(host.id);
+		const terminal = await adapter.openTerminal({ hostId: host.id, mode: "shell" });
+		await adapter.writeTerminal(terminal.id, "pwd");
+		await adapter.closeTerminal(terminal.id);
+		expect(written).toEqual(["pwd"]);
+		expect(authorizeRemoteOperation).not.toHaveBeenCalled();
+		await service.submit({
+			jobId: "job-3",
+			hostAlias: "cluster-a",
+			workflow: { version: 1, modules: [], steps: [] },
+		});
+		await expect(adapter.cancelJob("job-3")).rejects.toThrow("denied");
+		expect(authorizeRemoteOperation).toHaveBeenCalledExactlyOnceWith({ kind: "cancel_job", jobId: "job-3" });
+		await adapter.dispose?.();
+		await service.dispose();
+	});
+
 	it("resubmits the persisted WorkflowSpec through the existing approval path", async () => {
 		const root = await mkdtemp(join(tmpdir(), "drone-compute-rerun-"));
 		const submittedSpecs: unknown[] = [];

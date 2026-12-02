@@ -102,7 +102,7 @@ describe("registerComputeIpc", () => {
 		expect(await mocks.handlers.get(channelOf(ComputeContract, "listHosts"))!(event)).toEqual([host]);
 		expect(service.listHosts).toHaveBeenCalledOnce();
 		await mocks.handlers.get(channelOf(ComputeContract, "probeHost"))!(event, host.id);
-		expect(service.authorizeRemoteOperation).toHaveBeenCalledWith({ kind: "probe_host", hostId: host.id });
+		expect(service.probeHost).toHaveBeenCalledWith(host.id);
 		const invalid = await mocks.handlers.get(channelOf(ComputeContract, "getHost"))!(event, "bad host");
 		expect(invalid).toMatchObject({ code: "invalid_arguments" });
 		expect(service.getHost).not.toHaveBeenCalled();
@@ -131,6 +131,45 @@ describe("registerComputeIpc", () => {
 			}),
 		).rejects.toThrow("main frame");
 		expect(service.listHosts).not.toHaveBeenCalled();
+	});
+});
+
+// T727 rows 10/12: read-only probes and the user's own terminal no longer ask; cancelling still asks,
+// and a child frame still cannot reach any of them.
+describe("registerComputeIpc approvals", () => {
+	beforeEach(() => {
+		mocks.handlers.clear();
+		mocks.fromWebContents.mockReturnValue(mocks.window);
+	});
+
+	it("asks only for cancel among probe, terminal and cancel; child frames stay rejected", async () => {
+		const service = adapter();
+		registerComputeIpc(service as unknown as Parameters<typeof registerComputeIpc>[0]);
+		const frame = {};
+		const handler = (name: string) => {
+			const found = mocks.handlers.get(channelOf(ComputeContract, name as "probeHost"));
+			if (!found) throw new Error(`Missing ${name} handler`);
+			return found;
+		};
+		const event = { sender: { mainFrame: frame }, senderFrame: frame };
+		const call = (name: string, ...args: unknown[]) => handler(name)(event, ...args);
+		await call("probeHost", host.id);
+		await call("getLogs", "job-1", "");
+		await call("openTerminal", { hostId: host.id, mode: "shell" });
+		await call("writeTerminal", "term-1", "ls\n");
+		await call("closeTerminal", "term-1");
+		expect(service.authorizeRemoteOperation).not.toHaveBeenCalled();
+		expect(service.writeTerminal).toHaveBeenCalledWith("term-1", "ls\n");
+		await call("cancelJob", "job-1");
+		expect(service.authorizeRemoteOperation).toHaveBeenCalledExactlyOnceWith({
+			kind: "cancel_job",
+			jobId: "job-1",
+		});
+		const child = { sender: { mainFrame: frame }, senderFrame: {} };
+		await expect(handler("openTerminal")(child, { hostId: host.id, mode: "shell" })).rejects.toThrow(
+			"main frame",
+		);
+		expect(service.openTerminal).toHaveBeenCalledOnce();
 	});
 });
 

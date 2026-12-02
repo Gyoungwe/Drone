@@ -15,7 +15,6 @@ import type { SessionBotHost } from "../bots/runtime";
 import { makeCapabilityExtension } from "../capabilities/extension";
 import type { CapabilityRuntime } from "../capabilities/runtime";
 import { type DispatchSuggest, dispatchSuggestionExtension } from "../decisions/bot-dispatch";
-import type { ToolRiskReview } from "../decisions/tool-risk";
 import { makeHandoffCandidatesTool } from "../handoffs/candidates-tool";
 import { DeliveryGate } from "../handoffs/delivery-gate";
 import { makeKnowledgeSpecialistBridge } from "../knowledge/specialist-bridge";
@@ -48,7 +47,6 @@ import { makeShowImageTool } from "../tools/show-image";
 import { makeSshHostsTool, makeSshTool, type SshHostEntry } from "../tools/ssh";
 import { makeStatusTool } from "../tools/status";
 import { makeSubagentTool } from "../tools/subagent";
-import type { ChildRiskReview } from "../tools/subagent/child-gate";
 import { makeTodoTool } from "../tools/todo";
 import { makeTodoReminderExtension } from "../tools/todo-reminder";
 import { makeWebFetchTool } from "../tools/webfetch";
@@ -124,10 +122,6 @@ export interface SessionExtensionDependencies {
 	relatedKnowledge?: (cwd: string, query: string) => Promise<RelatedKnowledge[]>;
 	/** Successful agent-made decisions emitted by first-party task/literature extensions. */
 	onDecision?: (sessionId: string, event: unknown) => void;
-	/** Decision-model review of side-effect calls the permission rules allow (decisions/tool-risk.ts). */
-	reviewToolRisk?: ToolRiskReview;
-	/** The same review for subagent children, judged against the parent session's mode. */
-	reviewChildRisk?: ChildRiskReview;
 	/** The parent session's mode for its children's fixed irreversible-command list (child-gate.ts). */
 	parentMode?: (parentSessionId: string) => PermissionMode;
 	/** Decision-model delegation suggestion put into the main session's context (decisions/bot-dispatch.ts). */
@@ -206,7 +200,6 @@ export function buildSessionCustomTools(
 				traces: deps.traces,
 				onEvent: deps.onEvent,
 				registerLiveChild: deps.registerLiveChild,
-				reviewChildRisk: deps.reviewChildRisk,
 				parentMode: deps.parentMode,
 			}),
 		);
@@ -253,7 +246,6 @@ export function buildSessionExtensionFactories(
 					manualProjectEdits: () => modeRef?.manualProjectEdits === true,
 					taskWriteRoots: deps.taskWriteRoots,
 					registerReadCheck: deps.registerReadCheck,
-					reviewRisk: deps.reviewToolRisk,
 				})
 			: undefined;
 	if (permission) factories.push(permission.gate);

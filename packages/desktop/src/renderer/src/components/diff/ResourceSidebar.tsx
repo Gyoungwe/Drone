@@ -16,7 +16,7 @@ import { CloseIcon } from "../icons";
 import { PreviewHost } from "../preview/PreviewHost";
 import { hasSourceTab, pdfPageFromFragment } from "../preview/preview-registry";
 import { contextMenuHandler } from "../ui/ContextMenu";
-import { buildFileMenu } from "../ui/file-menu";
+import { buildFileMenu, type ConfirmTrash } from "../ui/file-menu";
 
 function isWeb(href: string): boolean {
 	return /^https?:\/\//i.test(href);
@@ -36,7 +36,14 @@ function formatBytes(size: number): string {
 	return `${(size / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function ResourceSidebar({ target }: { target: ResourcePreviewTarget }) {
+export function ResourceSidebar({
+	target,
+	confirmTrash,
+}: {
+	target: ResourcePreviewTarget;
+	/** 删除确认（V2 传产品弹窗）；缺省系统框 */
+	confirmTrash?: ConfirmTrash;
+}) {
 	const t = useT();
 	const setPanelOpen = useUiStore((s) => s.setPanelOpen);
 	const showDiff = useUiStore((s) => s.showDiffSidebar);
@@ -111,7 +118,9 @@ export function ResourceSidebar({ target }: { target: ResourcePreviewTarget }) {
 					title={title}
 					onContextMenu={
 						result
-							? contextMenuHandler(() => buildFileMenu({ path: result.path, cwd: target.cwd }, t))
+							? contextMenuHandler(() =>
+									buildFileMenu({ path: result.path, cwd: target.cwd }, t, confirmTrash),
+								)
 							: undefined
 					}
 				>

@@ -606,7 +606,7 @@ const commitLegacy = (invoke, candidate, data, requestId) =>
 		},
 		requestId,
 	);
-it("verified installed legacy declarations require two write approvals, retain unknown provenance, preserve old bytes and never grant execution from JSON", async () => {
+it("verified installed legacy declarations adopt without a host dialog (T727), retain unknown provenance, preserve old bytes and never grant execution from JSON", async () => {
 	const { entry, invoke, converse, approve, approvals, meta, faux } = await setup();
 	await converse();
 	const modelCalls = faux.state.callCount;
@@ -618,9 +618,11 @@ it("verified installed legacy declarations require two write approvals, retain u
 		note: "Synthetic historical checkpoint",
 	};
 	const oldId = entry.session.sessionManager.appendCustomEntry("legacy-session-checkpoint", legacyData);
-	approve(async (_owner, _source, operation) => operation !== "capability:session.records.adoption.inspect");
-	await expect(inspectLegacy(invoke)).rejects.toThrow(/denied/);
-	approve(async () => true);
+	// T727 row 31: the plugin's own declared checkpoint import is not asked; a refusing approver changes nothing.
+	approve(
+		async (_owner, _source, operation) =>
+			!String(operation).startsWith("capability:session.records.adoption"),
+	);
 	await expect(invoke("directAdoption", { type: "recovery" })).rejects.toThrow(
 		/Undeclared legacy checkpoint adoption/,
 	);
@@ -649,11 +651,7 @@ it("verified installed legacy declarations require two write approvals, retain u
 		{ id: adopted.id, type: "recovery", data: transformed },
 	]);
 	expect(await inspectLegacy(invoke)).toMatchObject({ state: "already-adopted", candidate: null });
-	const inspect = approvals.filter((a) => a[2] === "capability:session.records.adoption.inspect");
-	expect(inspect.length).toBeGreaterThan(0);
-	expect(inspect.every((a) => a[0].id === 71 && a[3].includes("legacy-session-checkpoint"))).toBe(true);
-	expect(inspect.every((a) => a[3].includes("unknown"))).toBe(true);
-	expect(approvals.some((a) => a[2] === "capability:session.records.adoption.commit")).toBe(true);
+	expect(approvals.some((a) => String(a[2]).startsWith("capability:session.records.adoption"))).toBe(false);
 	const check = backend.approvals.getGate(meta.sessionId).confirm("bash: git push*", "post-adoption");
 	backend.approvals.respond(backend.approvals.listPending()[0].id, "deny");
 	await expect(check).resolves.toBe(false);
@@ -688,8 +686,8 @@ it("legacy commit rechecks actual branch/id/hash, and an ordinary own-source che
 	);
 	expect(await inspectLegacy(invoke)).toMatchObject({ state: "already-adopted", candidate: null });
 }, 20000);
-it("deferred legacy storage exposes no candidate or adopted receipt, and a cancelled real approval cannot append after its late answer", async () => {
-	const { entry, invoke, converse, approve, owner, binding, selection } = await setup();
+it("deferred legacy storage exposes no candidate or adopted receipt, and a read-only session still cannot adopt", async () => {
+	const { entry, invoke, converse, approve } = await setup();
 	entry.session.sessionManager.appendCustomEntry("legacy-session-checkpoint", { version: 1, note: "lazy" });
 	const file = entry.session.sessionManager.getSessionFile();
 	expect(await inspectLegacy(invoke)).toMatchObject({ state: "deferred", candidate: null });
@@ -699,28 +697,11 @@ it("deferred legacy storage exposes no candidate or adopted receipt, and a cance
 	await expect(readFile(file)).rejects.toMatchObject({ code: "ENOENT" });
 	await converse();
 	const inspection = await inspectLegacy(invoke);
+	approve(async () => true);
 	entry.readOnly = true;
 	await expect(inspectLegacy(invoke)).rejects.toThrow(/denied/);
+	await expect(commitLegacy(invoke, inspection.candidate, { note: "never saved" })).rejects.toThrow(/denied/);
 	entry.readOnly = false;
-	let release;
-	approve(async (_owner, _source, operation) =>
-		operation === "capability:session.records.adoption.commit"
-			? new Promise((resolve) => {
-					release = resolve;
-				})
-			: true,
-	);
-	const pending = commitLegacy(
-		invoke,
-		inspection.candidate,
-		{ note: "never saved" },
-		"adoption-cancel",
-	).catch((error) => error);
-	await vi.waitFor(() => expect(release).toBeTypeOf("function"));
-	const cancel = bridge.cancel(owner, binding, selection, "adoption-cancel");
-	release(true);
-	await expect(cancel).resolves.toBe(true);
-	expect(await pending).toBeInstanceOf(Error);
 	expect(await invoke("read", { operation: "ownedRecords", input: null })).toMatchObject({
 		state: "durable",
 		records: [],

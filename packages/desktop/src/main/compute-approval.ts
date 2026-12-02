@@ -3,20 +3,14 @@ import { showHostPromptSheet } from "./ui-plugins/window-sheets";
 
 /** 远程操作的名称（确认窗标题） */
 const LABELS: Record<string, string> = {
-	probe_host: "检查远程主机环境",
 	submit_job: "提交科研计算任务",
-	get_logs: "读取任务日志",
 	cancel_job: "取消科研计算任务",
-	open_terminal: "打开远程终端",
-	write_terminal: "向远程终端发送内容",
-	close_terminal: "关闭远程终端",
 };
 
 export interface ComputeOperation {
 	kind: string;
 	hostId?: string;
 	jobId?: string;
-	terminalId?: string;
 }
 
 /**
@@ -31,7 +25,7 @@ export interface ComputeOperation {
  */
 export async function authorizeComputeOperation(operation: ComputeOperation): Promise<void> {
 	if (operation.hostId === "local") return;
-	const target = operation.hostId ?? operation.jobId ?? operation.terminalId ?? "selected host";
+	const target = operation.hostId ?? operation.jobId ?? "selected host";
 	const window = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
 	const approved = window
 		? await showHostPromptSheet(window, {

@@ -30,7 +30,6 @@ export const enWorkbench: typeof zhWorkbench = {
 	v2Popup: {
 		fromSource: "From {source}",
 		needsYou: "Needs your OK",
-		risk: "Risk review",
 		fromAgent: "From {agent}",
 		queued: "{count} more waiting",
 		rule: "Remembered as",

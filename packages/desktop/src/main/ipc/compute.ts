@@ -108,7 +108,7 @@ export function registerComputeIpc(
 		getHost: (id) => compute.getHost(id),
 		saveHost: (input) => compute.saveHost(input),
 		removeHost: (id) => compute.removeHost(id),
-		probeHost: (id) => authorized({ kind: "probe_host", hostId: id }, () => compute.probeHost(id)),
+		probeHost: (id) => compute.probeHost(id),
 		getHealthSnapshot: () => compute.getHealthSnapshot(),
 		listJobs: (...[filter]) => compute.listJobs(filter),
 		getJob: (id) => compute.getJob(id),
@@ -135,13 +135,10 @@ export function registerComputeIpc(
 		},
 		getLogs: (id, cursor) => compute.getLogs(id, cursor),
 		cancelJob: (id) => authorized({ kind: "cancel_job", jobId: id }, () => compute.cancelJob(id)),
-		openTerminal: (input) =>
-			authorized({ kind: "open_terminal", hostId: input.hostId }, () => compute.openTerminal(input)),
+		openTerminal: (input) => compute.openTerminal(input),
 		getTerminal: (id) => compute.getTerminal(id),
-		writeTerminal: (id, text) =>
-			authorized({ kind: "write_terminal", terminalId: id }, () => compute.writeTerminal(id, text)),
-		closeTerminal: (id) =>
-			authorized({ kind: "close_terminal", terminalId: id }, () => compute.closeTerminal(id)),
+		writeTerminal: (id, text) => compute.writeTerminal(id, text),
+		closeTerminal: (id) => compute.closeTerminal(id),
 		getOnboardingStatus: () => compute.getOnboardingStatus(),
 		checkOnboardingStep: (step) => compute.checkOnboardingStep(step),
 	};

@@ -12,7 +12,6 @@ import { BotRuntime } from "./bots/runtime";
 import type { CapabilityRuntime } from "./capabilities/runtime";
 import { createDecisionPoint } from "./decisions/decision-point";
 import { createDecisionLandings, type DecisionLandings } from "./decisions/landings";
-import { createToolRiskReview } from "./decisions/tool-risk";
 import { KnowledgeUiService, type KnowledgeUiServicePort } from "./knowledge/ui";
 import { createLogger } from "./log";
 import type { McpService } from "./mcp/service";
@@ -59,7 +58,6 @@ import { ModelSettingsService } from "./settings/models";
 import { SettingsService } from "./settings/settings";
 import type { StorageRegistry } from "./storage/registry";
 import { SubagentPanelService } from "./tools/subagent";
-import { createChildRiskReview } from "./tools/subagent/child-gate";
 
 const _log = createLogger("backend");
 
@@ -119,10 +117,6 @@ export class SessionService extends SessionServiceApi {
 	/** Per-session permission mode boundary; modes stay in memory and reset on close/restart. */
 	readonly sessionPermissions = new SessionPermissionService();
 	private readonly parentMode = (id: string) => this.sessionPermissions.getMode(id);
-	private readonly reviewChildRisk = createChildRiskReview(
-		createToolRiskReview(this.decisionModel),
-		this.parentMode,
-	);
 	/** 项目信任决策记录（~/.pi/agent/trust.json，与 CLI 共享）+ 信任请求门控 */
 	readonly projectTrust!: ProjectTrustService;
 	/** Durable-state inventory used by the metadata-only diagnostics endpoint. */
@@ -146,7 +140,6 @@ export class SessionService extends SessionServiceApi {
 		discover: (cwd, options) => this.bots.discover(cwd, options),
 		runner: {
 			bots: this.bots,
-			reviewChildRisk: this.reviewChildRisk,
 			parentMode: this.parentMode,
 			nativeChildren: () => {
 				const integration = this.options.desktopIntegration?.nativeRuntime;
@@ -292,8 +285,6 @@ export class SessionService extends SessionServiceApi {
 			...(this.options.memory ? { memory: this.options.memory } : {}),
 			relatedKnowledge: (cwd, query) => this.knowledge.relatedForMemory(cwd, query, 4),
 			onDecision: (sessionId, event) => this.decisions.publish(event, this.registry.get(sessionId)?.cwd),
-			reviewToolRisk: createToolRiskReview(this.decisionModel),
-			reviewChildRisk: this.reviewChildRisk,
 			parentMode: this.parentMode,
 			suggestDispatch: this.landings.suggestDispatch,
 		};

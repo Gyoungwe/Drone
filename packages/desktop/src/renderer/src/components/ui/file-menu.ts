@@ -26,8 +26,15 @@ export interface FileMenuTarget {
 const report = () => (error: unknown) =>
 	pushToast("error", "contextMenu.failed", error instanceof Error ? error.message : String(error));
 
+/** 删除（移到回收站）前的确认；缺省系统框（旧界面），V2 传 askTrashConfirm。 */
+export type ConfirmTrash = (name: string) => boolean | Promise<boolean>;
+
 /** 文件右键菜单 12 项（P7），顺序见 shared FILE_MENU。 */
-export function buildFileMenu(target: FileMenuTarget, t: T): ContextMenuGroups {
+export function buildFileMenu(
+	target: FileMenuTarget,
+	t: T,
+	confirmTrash: ConfirmTrash = (name) => window.confirm(t("contextMenu.file.confirmDelete", { name })),
+): ContextMenuGroups {
 	const pi = getPi();
 	const cwd = target.cwd ?? null;
 	const name = target.path.split(/[\\/]/).pop() || target.path;
@@ -65,10 +72,10 @@ export function buildFileMenu(target: FileMenuTarget, t: T): ContextMenuGroups {
 						.then((next) => next && pushToast("info", "contextMenu.renamed", next))
 						.catch(fail),
 			}),
-		delete: () => {
-			if (!window.confirm(t("contextMenu.file.confirmDelete", { name }))) return;
-			void pi.fileAction("trash", target.path, cwd, null).catch(fail);
-		},
+		delete: () =>
+			void Promise.resolve(confirmTrash(name))
+				.then((ok) => (ok ? pi.fileAction("trash", target.path, cwd, null) : undefined))
+				.catch(fail),
 	};
 	return FILE_MENU.map((group) =>
 		group.map((id) => ({

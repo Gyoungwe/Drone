@@ -69,23 +69,12 @@ function PermissionActions({
 	);
 }
 
-/** 卡片头：状态点 + 「需要你确认」+ 风险 / 来源标签 + 排队数。 */
-function PermissionHead({
-	risk,
-	agent,
-	queueCount,
-	t,
-}: {
-	risk: boolean;
-	agent?: string;
-	queueCount: number;
-	t: T;
-}) {
+/** 卡片头：状态点 + 「需要你确认」+ 来源标签 + 排队数。 */
+function PermissionHead({ agent, queueCount, t }: { agent?: string; queueCount: number; t: T }) {
 	return (
 		<header className="v2-perm-head">
 			<span className="v2-dot v2-dot-warn" aria-hidden="true" />
 			<span className="v2-perm-eyebrow">{t("workbench.v2Popup.needsYou")}</span>
-			{risk && <span className="v2-chip v2-chip-warn">{t("workbench.v2Popup.risk")}</span>}
 			{agent && <span className="v2-chip">{t("workbench.v2Popup.fromAgent", { agent })}</span>}
 			{queueCount > 0 && (
 				<span className="v2-perm-queue">{t("workbench.v2Popup.queued", { count: queueCount })}</span>
@@ -96,7 +85,7 @@ function PermissionHead({
 
 /**
  * V2 权限请求卡（主区底部）：把「工具: 规则」标题和原始正文拆成
- * 动作标题 → 说明（轻量 Markdown，不可逆 / 风险提示先读到）→ 实际命令 / 路径 → 记住的规则，按钮行在右下。
+ * 动作标题 → 说明（轻量 Markdown，不可逆提示先读到）→ 实际命令 / 路径 → 记住的规则，按钮行在右下。
  * 状态与应答链与旧审批坞同一个 useApprovalDock。
  */
 export function PermissionCard({ sessionId }: { sessionId: string | null }) {
@@ -117,7 +106,7 @@ export function PermissionCard({ sessionId }: { sessionId: string | null }) {
 				data-testid="v2-permission-card"
 				className={`v2-pop v2-perm ${leaving ? "is-leaving" : ""} ${flash ? "is-flash" : ""}`}
 			>
-				<PermissionHead risk={view.risk} agent={agent} queueCount={queueCount} t={t} />
+				<PermissionHead agent={agent} queueCount={queueCount} t={t} />
 				<h3 className="v2-perm-title">{view.heading ?? t(`workbench.v2Popup.action.${view.action}`)}</h3>
 				{view.notes && <PopupText text={view.notes} className="v2-perm-notes" />}
 				{view.subject && <pre className="v2-code-block v2-perm-subject">{view.subject}</pre>}

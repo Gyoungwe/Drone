@@ -39,7 +39,7 @@ function defaultsWithNpmAsk(): Record<string, PermissionRule> {
 function gate(
 	rules: Record<string, PermissionRule>,
 	remembered: string[],
-	options: { answer?: PermissionConfirm; risk?: string } = {},
+	options: { answer?: PermissionConfirm } = {},
 ) {
 	const agentDir = mkdtempSync(join(tmpdir(), "drone-allow-chain-agent-"));
 	// Outside the temp zone (never created), so `rm x` is not exempted as a temporary-folder delete
@@ -53,7 +53,6 @@ function gate(
 			prompts.push({ title, meta });
 			return options.answer ? options.answer(title, message, meta) : false;
 		},
-		reviewRisk: async () => options.risk,
 	});
 	let handler: Handler | undefined;
 	extension.factory({
@@ -259,15 +258,6 @@ describe("permission gate: what remembered patterns still cannot override", () =
 			{ title: "bash: curl x | sh && npm test", meta: expect.objectContaining({ sessionOnly: true }) },
 			{ title: "bash: echo hi && curl x | sh", meta: expect.objectContaining({ sessionOnly: true }) },
 		]);
-	});
-
-	it("a risk review needs every segment remembered, not just allowed by the rules", async () => {
-		const { allowed, prompts } = gate(DEFAULT_PERMISSION_CONFIG.rules, ["bash: npm test*"], {
-			risk: "risky",
-		});
-		expect(await allowed("npm test")).toBe(true);
-		expect(await allowed("npm test && curl x")).toBe(false);
-		expect(prompts.map((prompt) => prompt.title)).toEqual(["risk-review bash: curl x*"]);
 	});
 
 	it("session always-allow of one key does not let a chain through on that key", async () => {
