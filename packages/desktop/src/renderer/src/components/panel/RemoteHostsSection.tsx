@@ -72,6 +72,15 @@ function RemoteHostCard({
 						)}
 					</span>
 				</div>
+				{host.health.details && (host.health.status === "offline" || host.health.status === "blocked") && (
+					<p
+						className="mt-2 line-clamp-3 break-words text-[11px] leading-snug text-err"
+						title={host.health.details}
+						data-testid="compute-host-health-detail"
+					>
+						{host.health.details}
+					</p>
+				)}
 				{host.workspaceRoot && (
 					<p className="mt-2 truncate font-mono text-[11px] text-ink-faint" title={host.workspaceRoot}>
 						{t("panel.compute.workspaceRootLabel")}: {host.workspaceRoot}

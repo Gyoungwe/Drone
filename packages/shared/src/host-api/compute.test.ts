@@ -47,6 +47,19 @@ describe("ComputeContract", () => {
 		expect(Check(ComputeContract.events.terminalClosed, { terminalId: "term-1" })).toBe(true);
 	});
 
+	it("accepts listJobs with no filter or one filter and rejects malformed args", () => {
+		const args = ComputeContract.methods.listJobs.args;
+		expect(Check(args, [])).toBe(true);
+		expect(Check(args, [{ states: ["running"], hostId: "slurm-a", limit: 20 }])).toBe(true);
+		expect(Check(args, [{}])).toBe(true);
+		expect(Check(args, [undefined])).toBe(false);
+		expect(Check(args, [{ states: ["bogus"] }])).toBe(false);
+		expect(Check(args, [{ limit: 0 }])).toBe(false);
+		expect(Check(args, [{ extra: true }])).toBe(false);
+		expect(Check(args, [{}, {}])).toBe(false);
+		expect(Check(args, "running")).toBe(false);
+	});
+
 	it("keeps runner profiles and workflow specs credential-free", () => {
 		expect(Check(ComputeHostProfileSchema, { alias: "hpc-a", host: "hpc.example", username: "alice" })).toBe(
 			true,

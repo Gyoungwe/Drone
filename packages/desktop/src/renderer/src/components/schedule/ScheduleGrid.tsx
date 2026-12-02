@@ -10,9 +10,13 @@ const short = (text: string, max = NAME_MAX) => {
 	return clean.length > max ? `${clean.slice(0, max)}…` : clean;
 };
 
+const EMPTY_WEEK_TIMES = ["09:00", "12:00", "15:00", "18:00"];
+
 /** 行 = 这一周出现过的时刻（HH:MM，升序）；列 = 周一到周日。 */
 function layout(cells: readonly ScheduleCell[], days: readonly number[]) {
-	const times = [...new Set(cells.map((cell) => clockText(cell.run.at)))].sort();
+	const used = [...new Set(cells.map((cell) => clockText(cell.run.at)))].sort();
+	// 没有任何任务时仍画出日历骨架，而不是留白。
+	const times = used.length ? used : EMPTY_WEEK_TIMES;
 	const at = (time: string, day: number) =>
 		cells.filter((cell) => clockText(cell.run.at) === time && dayIndex(cell.run.at, days) === day);
 	return { times, at };

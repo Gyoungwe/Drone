@@ -85,7 +85,9 @@ function RosterOption({
 					</span>
 				</span>
 				{bot.description && (
-					<span className="mt-0.5 block truncate text-[12px] text-ink-dim">{bot.description}</span>
+					<span className="mt-0.5 line-clamp-2 break-words text-[12px] leading-snug text-ink-dim">
+						{bot.description}
+					</span>
 				)}
 				{statuses.map((status) => (
 					<span

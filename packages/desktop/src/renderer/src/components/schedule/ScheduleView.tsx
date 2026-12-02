@@ -58,17 +58,14 @@ export function ScheduleView({ now = Date.now() }: { now?: number }) {
 					</Button>
 				</div>
 			)}
-			{loaded.state === "ready" &&
-				(loaded.cells.length ? (
-					<>
-						<ScheduleGrid cells={loaded.cells} days={week.days} now={now} onOpen={openBotEditor} />
-						<p className="mt-2 text-[11px] text-ink-faint">{t("schedule.legend")}</p>
-					</>
-				) : (
-					<p className="rounded-xl border border-dashed border-border p-6 text-center text-[12px] text-ink-faint">
-						{t("schedule.empty")}
+			{loaded.state === "ready" && (
+				<>
+					<ScheduleGrid cells={loaded.cells} days={week.days} now={now} onOpen={openBotEditor} />
+					<p className="mt-2 text-[11px] text-ink-faint">
+						{loaded.cells.length ? t("schedule.legend") : t("schedule.empty")}
 					</p>
-				))}
+				</>
+			)}
 		</PageShell>
 	);
 }

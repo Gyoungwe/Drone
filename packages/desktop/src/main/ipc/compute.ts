@@ -110,7 +110,7 @@ export function registerComputeIpc(
 		removeHost: (id) => compute.removeHost(id),
 		probeHost: (id) => authorized({ kind: "probe_host", hostId: id }, () => compute.probeHost(id)),
 		getHealthSnapshot: () => compute.getHealthSnapshot(),
-		listJobs: (filter) => compute.listJobs(filter),
+		listJobs: (...[filter]) => compute.listJobs(filter),
 		getJob: (id) => compute.getJob(id),
 		submitJob: async (input) => {
 			const job = await authorized({ kind: "submit_job", hostId: input.hostId }, () =>

@@ -135,19 +135,16 @@ export function ConfiguredRow({ configured }: { configured: ConfiguredPackageInf
 
 export function DesktopUiRow({ plugin }: { plugin: UiPluginInfo }) {
 	const t = useT();
-	const setEnabled = useUiPluginsStore((state) => state.setPluginEnabled);
+	// 逐个开关会让每个插件各弹一次权限；启停统一走上方「勾选启用项」一次应用。
 	return (
 		<li className="flex items-center gap-3 py-3">
 			<div className="min-w-0 flex-1">
 				<p className="truncate text-sm font-medium text-ink">{plugin.displayName ?? plugin.name}</p>
 				<p className="mt-1 text-xs text-ink-faint">Desktop UI</p>
 			</div>
-			<Switch
-				checked={plugin.enabled}
-				disabled={Boolean(plugin.invalidReason || plugin.buildError)}
-				onCheckedChange={(enabled) => void setEnabled(plugin.name, enabled)}
-				aria-label={t(plugin.enabled ? "skillsConnections.disable" : "skillsConnections.enable")}
-			/>
+			{plugin.enabled && (
+				<span className="shrink-0 text-xs text-ink-faint">{t("skillsConnections.installed")}</span>
+			)}
 		</li>
 	);
 }
@@ -164,7 +161,7 @@ export function UiExtensionsBar() {
 	const enabledCount = plugins.filter((plugin) => plugin.enabled).length;
 
 	const handleMasterToggle = (enabled: boolean) => {
-		if (enabled && plugins.length > 1) {
+		if (enabled && plugins.length > 0) {
 			setBatchOpen(true);
 			return;
 		}
