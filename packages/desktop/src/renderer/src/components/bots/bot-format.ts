@@ -1,4 +1,10 @@
-import { BOT_WEEKDAYS, type BotRunRecord, type BotScheduleEntry, type SubagentRunUi } from "@drone/shared";
+import {
+	BOT_WEEKDAYS,
+	type BotRunRecord,
+	type BotScheduleEntry,
+	type BotSummary,
+	type SubagentRunUi,
+} from "@drone/shared";
 import type { MessageKey } from "../../i18n";
 
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
@@ -38,4 +44,22 @@ export function botRunToRunUi(run: BotRunRecord): SubagentRunUi {
 		...(run.childSessionId ? { sessionId: run.childSessionId } : {}),
 		...(run.sessionFile ? { sessionFile: run.sessionFile } : {}),
 	};
+}
+
+/** 自带 bot 的介绍按界面语言显示；用户改过的同名定义仍显示它自己的 description。 */
+const BUILTIN_SUMMARY: Readonly<Record<string, MessageKey>> = {
+	main: "bots.builtinSummary.main",
+	analysis: "bots.builtinSummary.analysis",
+	knowledge: "bots.builtinSummary.knowledge",
+	literature: "bots.builtinSummary.literature",
+	review: "bots.builtinSummary.review",
+	scout: "bots.builtinSummary.scout",
+};
+
+export function botSummary(
+	t: Translate,
+	bot: Pick<BotSummary, "id" | "source" | "overridesBuiltin" | "description">,
+): string {
+	const key = bot.source === "builtin" && !bot.overridesBuiltin ? BUILTIN_SUMMARY[bot.id] : undefined;
+	return key ? t(key) : bot.description;
 }

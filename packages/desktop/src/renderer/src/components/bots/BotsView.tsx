@@ -43,7 +43,7 @@ function RosterColumn({
 	const selectedKey = useBotsStore((s) => s.selectedKey);
 	const retry = () => void useBotsStore.getState().load(useBotsStore.getState().cwd);
 	return (
-		<div className="w-full shrink-0 border-b border-border px-3 py-4 md:w-64 md:border-r md:border-b-0 lg:w-72">
+		<div className="w-full shrink-0 border-b border-border px-3 py-4 md:w-72 md:border-r md:border-b-0 lg:w-80">
 			{loading && !loaded && <p className="px-2 text-[12px] text-ink-faint">{t("bots.page.loading")}</p>}
 			{error && (
 				<div className="px-2 text-[12px] text-err" role="alert">

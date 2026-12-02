@@ -5,6 +5,7 @@ import { UI_REGIONS } from "../../plugins/slots";
 import { useUiStore } from "../../stores/ui";
 import { Composer } from "../composer/Composer";
 import { ProjectBranchPicker } from "../projects/ProjectBranchPicker";
+import { DailyDiscoveryCard } from "./DailyDiscoveryCard";
 import { HomeCards } from "./HomeCards";
 
 type GreetingSlot = "dawn" | "morning" | "noon" | "afternoon" | "evening" | "lateNight";
@@ -53,6 +54,7 @@ export function EmptyState() {
 	return (
 		<div className="flex h-full min-h-0 flex-col items-center overflow-y-auto px-8 py-10">
 			<div className="my-auto flex w-full flex-col items-center gap-8 pb-[4vh]">
+				<DailyDiscoveryCard language={language} />
 				<div className="flex flex-col items-center text-center" data-testid="home-greeting">
 					<time
 						dateTime={now.toISOString()}

@@ -36,7 +36,8 @@ export interface DiscoverAgentsOptions {
 
 export const BUILTIN_SCOUT: SubagentDefinition = {
 	name: "scout",
-	description: "快速代码侦察，读取并总结项目上下文，不修改文件。",
+	description:
+		"快速读项目里的代码和文件，总结出和当前任务相关的上下文。只读：不改文件，也不运行会改东西的命令。",
 	tools: ["read", "grep", "find", "ls", "webfetch"],
 	mcpAccess: "read-local",
 	systemPrompt:

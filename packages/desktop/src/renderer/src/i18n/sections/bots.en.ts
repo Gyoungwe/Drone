@@ -20,6 +20,19 @@ export const enBots: typeof zhBots = {
 		selectHint: "Pick a bot on the left to see its role and past work.",
 		notFound: "This bot is no longer in the roster.",
 	},
+	builtinSummary: {
+		main: "Your direct conversation with Drone: routes each job to the right bot, keeps the topic log and task plan, asks you when a decision is yours, and delivers the files. It runs no analysis itself; analysis results ship only after the review bot passes them.",
+		analysis:
+			"Runs analyses on registered data (e.g. differential expression): picks an adapter, checks readiness, passes the compute preflight and submits to a compute host, then writes outputs to the run's results folder with an evidence package. It never calls a result verified and stops to report any gate instead of working around it.",
+		knowledge:
+			"Searches your knowledge base, checks whether an answer is backed by your notes, and drafts Wiki changes and explainers. Read-only: it never edits the Wiki or saves notes; proposals go back to the main session and are written only after you approve.",
+		literature:
+			"Searches literature sources, reads each one with a receipt, and answers only with cited evidence. Read-only: it saves no research notes, edits no Wiki and writes nothing to Zotero; items worth keeping go back to the main session for your approval.",
+		review:
+			"Reviews analysis results and deliverables: validates evidence manifests, capsules, analysis plans and replay proofs, with every finding pointing to its evidence. It does not change what it reviews, run computations or fix the producer's work; its conclusions go only into the report it hands back.",
+		scout:
+			"Quickly reads the project's code and files and summarizes the context that matters for the task at hand. Read-only: it changes no files and runs no commands that modify anything.",
+	},
 	source: {
 		builtin: "Built in",
 		user: "Yours",

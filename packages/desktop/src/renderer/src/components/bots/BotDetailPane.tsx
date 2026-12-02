@@ -10,7 +10,7 @@ import { BotAvatar, resolveBotAvatar } from "./BotAvatar";
 import { enabledBotConnectors } from "./BotConnectorPicker";
 import { BotMessageBox } from "./BotMessageBox";
 import { BotRunHistory } from "./BotRunHistory";
-import { scheduleSummary } from "./bot-format";
+import { botSummary, scheduleSummary } from "./bot-format";
 import { botRing, botStatuses, statusText } from "./bot-status";
 import { BOT_TOOL_GROUPS, hostTool } from "./bot-tools";
 
@@ -143,7 +143,7 @@ export function BotDetailPane({
 				/>
 				<div className="min-w-0">
 					<h2 className="truncate text-[18px] font-semibold text-ink">{bot.name}</h2>
-					<p className="text-[12px] text-ink-dim">{bot.description}</p>
+					<p className="max-w-[64ch] text-[12px] text-ink-dim">{botSummary(t, bot)}</p>
 					<p className="mt-0.5 font-mono text-[10px] text-ink-faint">{t("bots.detail.id", { id: bot.id })}</p>
 				</div>
 				<div className="ml-auto flex gap-2">
