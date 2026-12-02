@@ -77,4 +77,15 @@ export const zhHome = {
 		noHosts: "尚未配置计算主机",
 		openConnections: "打开技能与连接",
 	},
+	splash: {
+		ariaLabel: "Drone 启动动画",
+		eyebrow: "DRONE DESKTOP · WORKBENCH",
+		subtitle: "生命科学研究工作台",
+		milestones: {
+			search: { pending: "正在搜索文献", done: "找到了合适文献" },
+			analyze: { pending: "正在分析数据", done: "分析结果很完美" },
+			write: { pending: "正在撰写与修改", done: "文章写得很顺利" },
+			publish: { pending: "正在回复 Nature 接收意见", done: "Nature 已经见刊" },
+		},
+	},
 };

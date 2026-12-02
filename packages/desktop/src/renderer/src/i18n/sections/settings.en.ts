@@ -238,7 +238,7 @@ export const enSettings: typeof zhSettings = {
 		"After you send, shows an enlarged status animation below the latest message (in its own space, never over the conversation text) until the turn's first visible output (thinking, a tool card, a subagent or text) appears; it then collapses. Only controls the centered animation — the small orb before the Working/Thinking row always stays.",
 	splashAnimation: "Startup splash animation",
 	splashAnimationHint:
-		"Show a lightweight geometric splash on cold start that fades out immediately once ready (click or press Esc to dismiss); disable to skip it completely.",
+		"Plays in full (about 3.6 s) after a fresh install or update and in a quick 1.5 s version on other launches; click or press Esc to skip. Turn off to go straight to the workbench.",
 	about: {
 		version: "Version",
 		poweredBy: "Built on Pi Coding Agent",

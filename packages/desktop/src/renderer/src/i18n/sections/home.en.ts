@@ -81,4 +81,15 @@ export const enHome: typeof zhHome = {
 		noHosts: "No compute hosts configured",
 		openConnections: "Open skills & connections",
 	},
+	splash: {
+		ariaLabel: "Drone startup animation",
+		eyebrow: "DRONE DESKTOP · WORKBENCH",
+		subtitle: "Life-science research workbench",
+		milestones: {
+			search: { pending: "Searching the literature", done: "Found the right papers" },
+			analyze: { pending: "Analyzing the data", done: "The analysis came out clean" },
+			write: { pending: "Writing and revising", done: "The draft is coming together" },
+			publish: { pending: "Answering Nature's reviewers", done: "Published in Nature" },
+		},
+	},
 };

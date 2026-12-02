@@ -1,25 +1,14 @@
 /**
- * 开屏动画控制：零强制延迟（就绪即立刻收场）、可关闭（外观设置开关）、可点/按 Esc 即刻跳过。
- * 样式 = styles/splash.css（「准星锁定」≈0.9s）；DOM = splash-dom.ts 首帧前按需生成。新旧界面共用。
+ * 启动动画的播放策略（画面见 components/shell/DroneSplashOverlay.tsx）：
+ * - 设置 → 外观可关闭（localStorage）；同一次运行只播一次（sessionStorage，刷新不重播）；
+ * - 首次安装或版本更新后完整播放，其余启动走极速模式（记住上次完整播放时的版本）。
  */
 
 export const SPLASH_DISABLED_KEY = "drone.splash.disabled";
+export const SPLASH_SEEN_VERSION_KEY = "drone.splash.seenVersion";
 const PLAYED_KEY = "pi-splash-played";
-/** 总时长上限：就绪更早则更早收场；后端再慢也不超过 1.2s 遮挡窗口 */
-export const SPLASH_MAX_MS = 1200;
-/** 淡出时长（与 splash.css 的 transition 同步） */
-export const SPLASH_EXIT_MS = 220;
-export const SPLASH_EXIT_MS_REDUCED = 120;
 
-const state: {
-	finished: boolean;
-	fallbackTimer: number | null;
-	cleanupDismiss: (() => void) | null;
-} = {
-	finished: false,
-	fallbackTimer: null,
-	cleanupDismiss: null,
-};
+export type SplashMode = "full" | "fast";
 
 export function isSplashEnabled(): boolean {
 	try {
@@ -38,71 +27,31 @@ export function setSplashEnabled(enabled: boolean): void {
 	}
 }
 
-function markPlayed(): void {
+/** 开着且本次运行还没播过才播放 */
+export function shouldPlaySplash(): boolean {
+	if (!isSplashEnabled()) return false;
+	try {
+		return sessionStorage.getItem(PLAYED_KEY) !== "1";
+	} catch {
+		return true;
+	}
+}
+
+/** 这个版本完整播放过就走极速模式，否则（首次安装 / 版本更新）完整播放 */
+export function splashMode(version: string): SplashMode {
+	try {
+		return localStorage.getItem(SPLASH_SEEN_VERSION_KEY) === version ? "fast" : "full";
+	} catch {
+		return "fast";
+	}
+}
+
+/** 播完（含跳过）后记下：本次运行不再播，本版本以后走极速模式 */
+export function markSplashPlayed(version: string): void {
 	try {
 		sessionStorage.setItem(PLAYED_KEY, "1");
+		localStorage.setItem(SPLASH_SEEN_VERSION_KEY, version);
 	} catch {
-		// sessionStorage 不可用时静默失败
+		// 存储不可用时静默降级：下次启动按首次处理
 	}
-}
-
-function alreadyPlayed(): boolean {
-	try {
-		return sessionStorage.getItem(PLAYED_KEY) === "1";
-	} catch {
-		return false;
-	}
-}
-
-function removeSplash(): void {
-	state.cleanupDismiss?.();
-	state.cleanupDismiss = null;
-	document.getElementById("splash")?.remove();
-}
-
-/** 仅用于测试重置模块级状态 */
-export function _resetSplashStateForTest(): void {
-	state.finished = false;
-	if (state.fallbackTimer !== null) {
-		window.clearTimeout(state.fallbackTimer);
-		state.fallbackTimer = null;
-	}
-	state.cleanupDismiss?.();
-	state.cleanupDismiss = null;
-}
-
-/** 模块加载即调用：若关闭或同次运行已播过则零等待跳过；否则挂兜底定时器与点击/Esc 即刻跳过 */
-export function initSplash(): void {
-	if (!isSplashEnabled() || alreadyPlayed()) {
-		state.finished = true;
-		document.documentElement.dataset.appReady = "true";
-		removeSplash();
-		return;
-	}
-	const splash = document.getElementById("splash");
-	const onClick = () => finishSplash();
-	const onKeyDown = (event: KeyboardEvent) => {
-		if (event.key === "Escape") finishSplash();
-	};
-	splash?.addEventListener("click", onClick, { once: true });
-	window.addEventListener("keydown", onKeyDown);
-	state.cleanupDismiss = () => {
-		splash?.removeEventListener("click", onClick);
-		window.removeEventListener("keydown", onKeyDown);
-	};
-	state.fallbackTimer = window.setTimeout(finishSplash, SPLASH_MAX_MS);
-}
-
-/** 应用就绪后调用（幂等）：零人工延迟，立刻触发轻淡出并移除 DOM */
-export function finishSplash(): void {
-	if (state.finished) return;
-	state.finished = true;
-	if (state.fallbackTimer !== null) {
-		window.clearTimeout(state.fallbackTimer);
-		state.fallbackTimer = null;
-	}
-	markPlayed();
-	document.documentElement.dataset.appReady = "true";
-	const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-	window.setTimeout(removeSplash, reduced ? SPLASH_EXIT_MS_REDUCED : SPLASH_EXIT_MS);
 }
