@@ -42,17 +42,18 @@ export function useSceneCanvas(
 		};
 	}, []);
 
-	// 逐帧循环：每次渲染后核对——该动而循环已停（比如完成后长大动画播完、随后又开始新一轮）就重新拉起；
-	// 不该动就停掉并补画一帧（进度、状态变了也会补画）。draw 返回 false 时循环自己停。
+	// 逐帧循环：每次渲染后先补画一帧（进度、状态、注释变了立即可见——窗口失焦 / 被遮挡时 rAF 会被节流，
+	// 不能只靠循环），再核对——该动而循环已停（比如完成后长大动画播完、随后又开始新一轮）就重新拉起；
+	// 不该动就停掉。draw 返回 false 时循环自己停。
 	const rafRef = useRef(0);
 	useEffect(() => {
 		const view = viewRef.current;
 		if (!view) return;
+		drawRef.current(view.frame(), performance.now());
 		const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 		if (!animate || reduced) {
 			cancelAnimationFrame(rafRef.current);
 			rafRef.current = 0;
-			drawRef.current(view.frame(), performance.now());
 			return;
 		}
 		if (rafRef.current) return;
