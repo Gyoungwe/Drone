@@ -1,11 +1,35 @@
 import { CloseIcon } from "../../components/icons";
 import { type MessageKey, useT } from "../../i18n";
-import { useToastsStore } from "../../stores/toasts";
+import { type AppToast, useToastsStore } from "../../stores/toasts";
+import { formatExtensionNotice } from "../extension-notice";
 import { PopupText } from "./PopupText";
+
+/** 标题 + 说明：扩展通知（插件原文）整理成「来源 · 要点 · 明细」，其余照常渲染 */
+function ToastBody({ toast }: { toast: AppToast }) {
+	const t = useT();
+	const notice =
+		toast.titleKey === "toast.extensionNotification" && toast.detail
+			? formatExtensionNotice(toast.detail)
+			: undefined;
+	const body = notice ? notice.body : toast.detail;
+	return (
+		<div className="v2-toast-body">
+			<p className="v2-toast-title">
+				{t(toast.titleKey as MessageKey)}
+				{notice?.source && (
+					<span className="v2-toast-source" title={notice.sourcePath}>
+						{t("workbench.v2Popup.fromSource", { source: notice.source })}
+					</span>
+				)}
+			</p>
+			{body && <PopupText text={body} className="v2-toast-detail" />}
+		</div>
+	);
+}
 
 /**
  * V2 消息提示条（右上角，自动消失；store 层 4.5s）：状态点 + 标题 + 说明（轻量 Markdown），
- * 与确认弹窗、权限卡同一套面板与字体。只承接不用当场处理的通知。
+ * 与确认弹窗、权限卡同一套面板与字体。只承接不用当场处理的通知。扩展通知按 extension-notice 整理后再显示。
  */
 export function ToastStack() {
 	const t = useT();
@@ -22,10 +46,7 @@ export function ToastStack() {
 					data-testid="v2-toast"
 				>
 					<span className={`v2-dot v2-dot-${toast.severity}`} aria-hidden="true" />
-					<div className="v2-toast-body">
-						<p className="v2-toast-title">{t(toast.titleKey as MessageKey)}</p>
-						{toast.detail && <PopupText text={toast.detail} className="v2-toast-detail" />}
-					</div>
+					<ToastBody toast={toast} />
 					<button
 						type="button"
 						className="v2-toast-x"
