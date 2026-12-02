@@ -60,10 +60,10 @@ function stubSessions(openOk: boolean) {
 }
 
 describe("buildSidebarSessionMenu", () => {
-	it("offers open, rename and a separated danger delete", () => {
+	it("offers open, rename, move and a separated danger delete", () => {
 		const groups = buildSidebarSessionMenu(target, t);
-		expect(groups.map((g) => g.map((i) => i.id))).toEqual([["open", "rename"], ["delete"]]);
-		expect(groups[1]?.[0]?.danger).toBe(true);
+		expect(groups.map((g) => g.map((i) => i.id))).toEqual([["open", "rename"], ["move"], ["delete"]]);
+		expect(groups[2]?.[0]?.danger).toBe(true);
 	});
 
 	it("disables every action for an unsaved session", () => {

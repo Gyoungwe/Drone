@@ -44,8 +44,11 @@ export async function renameSidebarSession(session: SessionMeta, name: string): 
 	}
 }
 
-/** V2 侧栏会话右键菜单：打开 / 重命名 / 删除（删除前用 V2 确认弹窗确认，不可撤销）。 */
-export function buildSidebarSessionMenu(session: SessionMeta, t: T): ContextMenuGroups {
+/**
+ * V2 侧栏会话右键菜单：打开 / 重命名 / 移动到项目… / 删除（删除前用 V2 确认弹窗确认，不可撤销）。
+ * onMove 打开第二级「移动到」菜单（由侧栏在原右键位置展开）。
+ */
+export function buildSidebarSessionMenu(session: SessionMeta, t: T, onMove?: () => void): ContextMenuGroups {
 	const persisted = Boolean(session.sessionFile);
 	return [
 		[
@@ -71,6 +74,14 @@ export function buildSidebarSessionMenu(session: SessionMeta, t: T): ContextMenu
 						confirmLabel: t("contextMenu.tab.rename"),
 						onSubmit: (name) => void renameSidebarSession(session, name).catch(fail),
 					}),
+			},
+		],
+		[
+			{
+				id: "move",
+				label: t("workbench.v2Sidebar.moveTo"),
+				disabled: !persisted || !onMove,
+				onSelect: () => onMove?.(),
 			},
 		],
 		[

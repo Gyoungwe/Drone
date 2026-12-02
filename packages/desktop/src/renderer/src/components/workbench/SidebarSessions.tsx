@@ -10,10 +10,6 @@ import { useSessionsStore } from "../../stores/sessions";
 import { useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
 import { ChevronRightIcon, CoffeeIcon, ProjectsIcon } from "../icons";
-import { type ContextMenuGroups, contextMenuHandler } from "../ui/ContextMenu";
-
-/** 会话右键菜单构建器：由外壳注入（V2 传入；旧界面不传 = 无右键菜单） */
-export type SessionMenuBuilder = (session: SessionMeta) => ContextMenuGroups;
 
 const SESSIONS_PER_PROJECT = 5;
 
@@ -46,14 +42,10 @@ function SidebarSessionItem({
 	session,
 	active,
 	live,
-	counts,
-	sessionMenu,
 }: {
 	session: SessionMeta;
 	active: boolean;
 	live?: "running" | "awaiting";
-	counts: boolean;
-	sessionMenu?: SessionMenuBuilder;
 }) {
 	const t = useT();
 	const language = useI18nStore((s) => s.language);
@@ -64,7 +56,6 @@ function SidebarSessionItem({
 		<li>
 			<button
 				type="button"
-				onContextMenu={sessionMenu ? contextMenuHandler(() => sessionMenu(session)) : undefined}
 				className={`group flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[12px] leading-5 transition-colors ${
 					active ? "bg-hover font-medium text-ink" : "font-normal text-ink-2 hover:bg-hover hover:text-ink"
 				}`}
@@ -78,17 +69,15 @@ function SidebarSessionItem({
 				{live === "running" && <span className="session-live-spin shrink-0" aria-hidden="true" />}
 				{live === "awaiting" && <span className="session-live-dot shrink-0" aria-hidden="true" />}
 				<span className="min-w-0 flex-1 truncate">{session.name ?? t("projects.untitled")}</span>
-				{counts && (
-					<span className="shrink-0 text-[11px] tabular-nums text-ink-faint">
-						{relativeTime(session.modifiedAt ?? session.createdAt, language)}
-					</span>
-				)}
+				<span className="shrink-0 text-[11px] tabular-nums text-ink-faint">
+					{relativeTime(session.modifiedAt ?? session.createdAt, language)}
+				</span>
 			</button>
 		</li>
 	);
 }
 
-interface SidebarProjectGroupData {
+export interface SidebarProjectGroupData {
 	cwd: string;
 	label: string;
 	daily: boolean;
@@ -104,8 +93,6 @@ function SidebarProjectGroup({
 	liveOf,
 	onToggle,
 	onOpenProject,
-	counts,
-	sessionMenu,
 }: {
 	group: SidebarProjectGroupData;
 	open: boolean;
@@ -114,8 +101,6 @@ function SidebarProjectGroup({
 	liveOf: (sessionId: string) => "running" | "awaiting" | undefined;
 	onToggle: () => void;
 	onOpenProject: () => void;
-	counts: boolean;
-	sessionMenu?: SessionMenuBuilder;
 }) {
 	const t = useT();
 	const shown = group.sessions.slice(0, SESSIONS_PER_PROJECT);
@@ -144,16 +129,14 @@ function SidebarProjectGroup({
 					)}
 					<span className="min-w-0 flex-1 truncate">{group.label}</span>
 				</button>
-				{counts && (
-					<button
-						type="button"
-						className="shrink-0 rounded px-2 py-0.5 text-[11px] tabular-nums text-ink-faint transition-colors hover:bg-hover hover:text-ink"
-						title={t("workbench.nav.projectsAll")}
-						onClick={onOpenProject}
-					>
-						{group.count}
-					</button>
-				)}
+				<button
+					type="button"
+					className="shrink-0 rounded px-2 py-0.5 text-[11px] tabular-nums text-ink-faint transition-colors hover:bg-hover hover:text-ink"
+					title={t("workbench.nav.projectsAll")}
+					onClick={onOpenProject}
+				>
+					{group.count}
+				</button>
 			</div>
 			{open && shown.length > 0 && (
 				<ul className="mt-0.5 ml-3 space-y-0.5 border-l border-border pl-2">
@@ -163,11 +146,9 @@ function SidebarProjectGroup({
 							session={s}
 							active={s.sessionId === activeSessionId}
 							live={liveOf(s.sessionId)}
-							counts={counts}
-							sessionMenu={sessionMenu}
 						/>
 					))}
-					{counts && hasMore && (
+					{hasMore && (
 						<li>
 							<button
 								type="button"
@@ -216,7 +197,8 @@ function buildProjectGroups(
 	return list;
 }
 
-function useSidebarSessionsData() {
+/** 侧栏项目与会话数据（新旧外壳共用）：运行中会话、按项目分组的会话、会话实时状态 */
+export function useSidebarSessionsData() {
 	const t = useT();
 	const allSessions = useProjectsStore((s) => s.allSessions);
 	const addedProjects = useProjectsStore((s) => s.addedProjects);
@@ -274,17 +256,8 @@ function useSidebarSessionsData() {
 	return { running, groups, liveOf };
 }
 
-/**
- * 侧栏「项目与会话」：按项目树分层折叠，字体与上方主导航完全一致（13px sans），运行中会话置顶。
- * counts=false（V2）：不显示项目会话数、会话相对时间和项目底部重复的「全部 (n)」。
- */
-export function SidebarSessions({
-	counts = true,
-	sessionMenu,
-}: {
-	counts?: boolean;
-	sessionMenu?: SessionMenuBuilder;
-}) {
+/** 侧栏「项目与会话」：按项目树分层折叠，字体与上方主导航完全一致（13px sans），运行中会话置顶。 */
+export function SidebarSessions() {
 	const t = useT();
 	const selectProject = useProjectsStore((s) => s.select);
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
@@ -308,8 +281,6 @@ export function SidebarSessions({
 								session={s}
 								active={s.sessionId === activeSessionId}
 								live={liveOf(s.sessionId)}
-								counts={counts}
-								sessionMenu={sessionMenu}
 							/>
 						))}
 					</ul>
@@ -344,8 +315,6 @@ export function SidebarSessions({
 							activeGroup={group.cwd === activeCwd && !isDailyCwd(group.cwd)}
 							activeSessionId={activeSessionId}
 							liveOf={liveOf}
-							counts={counts}
-							sessionMenu={sessionMenu}
 							onToggle={() =>
 								setExpanded((prev) => ({ ...prev, [group.cwd]: !isGroupOpen(group.cwd, index) }))
 							}

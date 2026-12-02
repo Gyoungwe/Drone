@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import { usePluginEntries } from "../../plugins/PluginRegions";
 import { UI_REGIONS } from "../../plugins/slots";
@@ -20,7 +20,7 @@ import {
 	PuzzleIcon,
 } from "../icons";
 import { BotModeNavItems } from "./MemoryNavItem";
-import { type SessionMenuBuilder, SidebarSessions } from "./SidebarSessions";
+import { SidebarSessions } from "./SidebarSessions";
 
 type PrimaryNavKey = "newTask" | "bots" | "knowledge" | "skills" | "hosts";
 const SKILLS_SETTINGS_CATEGORIES: readonly string[] = ["skills", "mcp", "zotero", "extensions"];
@@ -66,14 +66,15 @@ const COLLAPSE_KEY = "drone.sidebar.collapsed";
  * 左侧研究工作台导航：一级入口保持稳定，项目和最近会话沿用真实会话数据。
  * 旧的设置和帮助入口收进头像菜单，但仍使用现有 SettingsStore 兼容跳转。
  * counts=false（V2）：不显示任何数字（入口角标、主机数、项目会话数、相对时间）。
- * sessionMenu：会话右键菜单（V2 注入；旧界面不传）。
+ * sessions：项目与会话区插槽（V2 注入自己的积木；旧界面不传）。
  */
 export function WorkbenchNav({
 	counts = true,
-	sessionMenu,
+	sessions,
 }: {
 	counts?: boolean;
-	sessionMenu?: SessionMenuBuilder;
+	/** 项目与会话区：外壳可替换（V2 传自己的积木）；不传用旧界面的 SidebarSessions */
+	sessions?: ReactNode;
 }) {
 	const t = useT();
 	const [accountOpen, setAccountOpen] = useState(false);
@@ -217,7 +218,7 @@ export function WorkbenchNav({
 					</button>
 				))}
 			</nav>
-			{!collapsed && <SidebarSessions counts={counts} sessionMenu={sessionMenu} />}
+			{!collapsed && (sessions ?? <SidebarSessions />)}
 			<div className="workbench-nav-account" ref={accountRef}>
 				<button
 					type="button"

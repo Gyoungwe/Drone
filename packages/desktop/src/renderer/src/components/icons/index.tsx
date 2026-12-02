@@ -36,6 +36,7 @@ import {
 	SentIcon,
 	Settings01Icon,
 	Shield01Icon,
+	SortByDown02Icon,
 	TaskDaily01Icon,
 	TestTube01Icon,
 	Tick02Icon,
@@ -146,6 +147,11 @@ export function TaskBoardIcon({ size = 15, className }: IconProps) {
 /** 加号 */
 export function PlusIcon({ size = 14, className }: IconProps) {
 	return <Hi icon={Add01Icon} size={size} className={className} />;
+}
+
+/** 排序（排列方式菜单） */
+export function SortIcon({ size = 14, className }: IconProps) {
+	return <Hi icon={SortByDown02Icon} size={size} className={className} />;
 }
 
 /** 齿轮（设置） */

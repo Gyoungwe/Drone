@@ -1,5 +1,4 @@
-import type { SessionMeta } from "@drone/shared";
-import { useCallback, useEffect } from "react";
+import { useEffect } from "react";
 import { KnowledgeUiRoot } from "../components/knowledge/KnowledgeUiRoot";
 import { SettingsDialog } from "../components/settings/SettingsDialog";
 import { ExampleTaskDialog } from "../components/tasks/ExampleTaskDialog";
@@ -15,11 +14,12 @@ import { ConfirmLayer } from "./blocks/ConfirmLayer";
 import { DialogLayer } from "./blocks/DialogLayer";
 import { HomeBlock } from "./blocks/HomeBlock";
 import { NotBuiltBlock } from "./blocks/NotBuiltBlock";
+import { SidebarProjects } from "./blocks/SidebarProjects";
 import { ToastStack } from "./blocks/ToastStack";
-import { buildSidebarSessionMenu } from "./session-menu";
 import { resolveV2Route } from "./v2-route";
 import "./v2.css";
 import "./popups.css";
+import "./sidebar.css";
 
 /** 主区：按侧栏目的地显示已搭好的积木，没搭的显示「还没搭」页。 */
 function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
@@ -43,10 +43,8 @@ function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
  * 设置 / 示例任务 / 知识库弹层 / 提示条 / V2 弹层（右键菜单 + 输入与确认弹窗）是侧栏与主页会打开的全局宿主。
  */
 export function AppV2() {
-	const t = useT();
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
 	useAppBootstrap(activeSessionId);
-	const sessionMenu = useCallback((session: SessionMeta) => buildSidebarSessionMenu(session, t), [t]);
 	// 弹层换肤范围：portal 到 body 的弹窗也要吃到 V2 样式（popups.css 用 :root[data-ui="v2"]）
 	useEffect(() => {
 		document.documentElement.dataset.ui = "v2";
@@ -58,7 +56,7 @@ export function AppV2() {
 		<div className="v2-canvas" data-testid="app-v2">
 			<div className="v2-drag-bar" />
 			<div className="v2-frame">
-				<WorkbenchNav counts={false} sessionMenu={sessionMenu} />
+				<WorkbenchNav counts={false} sessions={<SidebarProjects />} />
 				<main className="v2-stage">
 					<V2Main activeSessionId={activeSessionId} />
 					<ConfirmLayer sessionId={activeSessionId} />
