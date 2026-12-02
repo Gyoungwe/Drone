@@ -198,7 +198,7 @@ it.skipIf(!tarball)(
 				JSON.stringify({
 					test: "packed-inquiry-native-sdk",
 					standardPiPackage: true,
-					actualSdk: "1.1.0",
+					actualSdk: "1.7.0",
 					toolManifestExact: true,
 					actualCreatorScope: true,
 					interactiveApproval: "actual SDK UI confirm fixture",

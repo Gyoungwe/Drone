@@ -92,7 +92,7 @@ async function setup() {
 			schemaVersion: 1,
 			id: "drone-fixture-network",
 			version: "1.0.0",
-			pi: { apiVersion: 1, minHostVersion: "1.1.0", testedHosts: ["1.1.0"] },
+			pi: { apiVersion: 1, minHostVersion: "1.7.0", testedHosts: ["1.7.0"] },
 			capabilities: ["core"],
 			hosts: ["drone-desktop", "native-pi"],
 			entrypoints: { desktopRuntime: "./runtime.mjs", extension: "./native.mjs" },

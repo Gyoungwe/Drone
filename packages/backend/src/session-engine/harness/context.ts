@@ -231,7 +231,9 @@ export function makeHarnessContextExtension(options: HarnessContextExtensionOpti
 			pi.on("before_agent_start", (event, ctx) => {
 				if (!sessionId(ctx)) return;
 				try {
-					const prompt = boundedText(event.prompt);
+					// A custom-message run (extension triggerTurn) keeps the user's objective and answer mode.
+					const userPrompt = event.messageType === "user" ? event.prompt : undefined;
+					const prompt = boundedText(userPrompt);
 					if (prompt && prompt !== objective) {
 						objective = prompt;
 						needsCheckpoint = true;
@@ -249,7 +251,7 @@ export function makeHarnessContextExtension(options: HarnessContextExtensionOpti
 							posture,
 							undefined,
 							skills,
-							resolveAnswerMode(event.prompt, answerMode),
+							resolveAnswerMode(userPrompt ?? objective, answerMode),
 						),
 					]
 						.filter(Boolean)

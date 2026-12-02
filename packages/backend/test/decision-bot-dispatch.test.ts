@@ -9,6 +9,7 @@ import { discoverAgents } from "../src/tools/subagent/agents";
 import { answeringPoint, failingPoint, SEVEN_FAILURES, wire } from "./decision-landing-cases";
 import { SHIPPED_BOTS } from "./fixtures/bundled-bots";
 
+type StartHandler = (event: { messageType: "user"; prompt: string }) => Promise<unknown>;
 const closers: (() => Promise<void>)[] = [];
 afterEach(async () => {
 	await Promise.all(closers.splice(0).map((close) => close()));
@@ -103,10 +104,8 @@ describe("main bot delegation landing", () => {
 	});
 
 	it("the extension only adds a hidden context message; a failing suggestion adds nothing", async () => {
-		const handlers: ((event: { prompt: string }) => Promise<unknown>)[] = [];
-		const pi = {
-			on: (_name: string, handler: (event: { prompt: string }) => Promise<unknown>) => handlers.push(handler),
-		};
+		const handlers: StartHandler[] = [];
+		const pi = { on: (_name: string, handler: StartHandler) => handlers.push(handler) };
 		const register = (suggest: Parameters<typeof dispatchSuggestionExtension>[0]) => {
 			handlers.length = 0;
 			(dispatchSuggestionExtension(suggest, "/p", () => "default") as unknown as (api: typeof pi) => void)(
@@ -114,13 +113,13 @@ describe("main bot delegation landing", () => {
 			);
 			return handlers[0];
 		};
-		const shown = await register(async () => "SUGGESTION")?.({ prompt: "x" });
+		const shown = await register(async () => "SUGGESTION")?.({ messageType: "user", prompt: "x" });
 		expect(shown).toEqual({
 			message: { customType: DISPATCH_SUGGESTION_TYPE, content: "SUGGESTION", display: false },
 		});
 		const failed = await register(async () => {
 			throw new Error("boom");
-		})?.({ prompt: "x" });
+		})?.({ messageType: "user", prompt: "x" });
 		expect(failed).toBeUndefined();
 	});
 });

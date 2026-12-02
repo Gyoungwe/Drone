@@ -28,7 +28,7 @@ function bridge(runtime?: DroneRuntime): PublicationBridge | undefined {
 
 const notice = `${KNOWLEDGE_CHECK_FAILED_PREFIX}${KNOWLEDGE_PUBLICATION_FALLBACK_NOTICE}`;
 
-// Locked SDK 1.1.0 metadata only. Domain proof objects never gain fallback authority.
+// Locked SDK 1.7.0 metadata only. Domain proof objects never gain fallback authority.
 const assistantMetadata = [
 	"api",
 	"provider",

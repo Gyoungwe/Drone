@@ -373,7 +373,7 @@ export class PluginSandboxSession {
 						setup(build) {
 							build.onResolve({ filter: /^[^./]/ }, async (args) => {
 								if (args.pluginData === "resolved" || args.path.startsWith("node:")) return;
-								// Match the Pi 1.1.0 schema peer aliases for tool-only extensions.
+								// Match the Pi 1.7.0 extension loader aliases (typebox, not pi-schema) for tool-only extensions.
 								if (thisRuntime && (args.path === "typebox" || args.path === "@sinclair/typebox"))
 									return { path: join(thisRuntime, "schema/build/index.mjs") };
 								const dependency = await build.resolve(args.path, {

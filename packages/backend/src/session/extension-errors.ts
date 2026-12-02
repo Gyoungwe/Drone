@@ -22,7 +22,7 @@ export function createSessionExtensionDiagnostics(
 	return {
 		onError,
 		dispose() {
-			// Pi 1.1.0 stores listeners in a Set but dispose() does not detach its
+			// Pi 1.1.0–1.7.0 store listeners in a Set but dispose() does not detach its
 			// error binding. Remove this same listener from the current runner,
 			// including after reload. Delete when SDK disposal owns this cleanup.
 			session.extensionRunner?.onError(onError)();

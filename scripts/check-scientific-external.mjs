@@ -33,7 +33,7 @@ async function worker(root, phase, mode) {
 	);
 	assert.equal(
 		json(join(prefix, "node_modules/@earendil-works/pi-coding-agent/package.json")).version,
-		"1.1.0",
+		"1.7.0",
 	);
 	const statuses = [];
 	const settingsManager = pi.SettingsManager.inMemory();
@@ -79,7 +79,7 @@ async function worker(root, phase, mode) {
 		const receipt = {
 			phase,
 			mode,
-			sdk: "1.1.0",
+			sdk: "1.7.0",
 			sessionStarted: true,
 			modelInvoked: false,
 			nodeVersion: process.version,
@@ -224,15 +224,15 @@ if (process.argv[2] === "--worker") {
 			),
 		);
 		const family = [
-			"chord",
 			"pi-agent-core",
 			"pi-ai",
 			"pi-codemode",
 			"pi-coding-agent",
 			"pi-mcp",
+			"pi-schema",
 			"pi-telemetry",
 			"pi-tui",
-		].map((name) => `@earendil-works/${name}@1.1.0`);
+		].map((name) => `@earendil-works/${name}@1.7.0`);
 		install([...family, `${packageName}@${versions[0]}`, "pi-mcp-adapter@5.1.0"]);
 		writeJson(join(root, "agent/web-search.json"), {
 			toolActivation: "eager",

@@ -54,7 +54,7 @@ export async function collectReceipt(ctx) {
 		{ cwd: ctx.testDirectory },
 	);
 	const sdk = JSON.parse(await readFile(new URL(sdkPackageUrl), "utf8"));
-	expect(sdk.version).toBe("1.1.0");
+	expect(sdk.version).toBe("1.7.0");
 	ctx.receipt = {
 		status: "PASS",
 		tarballSha256: sha256(await readFile(ctx.artifact)),

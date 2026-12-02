@@ -72,7 +72,7 @@ it.skipIf(!tarball)(
 					id: "drone-fixture-inquiry-consumer",
 					hosts: ["drone-desktop", "native-pi"],
 					capabilities: ["research"],
-					pi: { apiVersion: 1, minHostVersion: "1.1.0", testedHosts: ["1.1.0"] },
+					pi: { apiVersion: 1, minHostVersion: "1.7.0", testedHosts: ["1.7.0"] },
 					version: "1.0.0",
 					entrypoints: { desktopRuntime: "./runtime.mjs", extension: "./native.mjs" },
 					drone: {
@@ -332,7 +332,7 @@ it.skipIf(!tarball)(
 				JSON.stringify({
 					test: "packed-inquiry-provider-sdk",
 					actualInstalledTar: true,
-					actualSdk: "1.1.0",
+					actualSdk: "1.7.0",
 					genericProvider: true,
 					productionDesktopPorts: true,
 					realHostJsonStore: true,

@@ -199,7 +199,7 @@ process.exit(2);
 			console.log(
 				JSON.stringify({
 					test: "installed-standard-pi-execution",
-					actualSdk: "1.1.0",
+					actualSdk: "1.7.0",
 					samePublicNodeRunner: true,
 					actualCreatorScope: true,
 					interactiveApproval: "SDK UI confirm fixture",

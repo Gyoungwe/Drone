@@ -264,7 +264,8 @@ it("real append EISDIR fences all sources and notifications through repeat handl
 	await expect(invoke("record-a", "append", { type: "checkpoint", data: { revision: 2 } })).rejects.toThrow(
 		/EISDIR/,
 	);
-	expect(entry.session.sessionManager.getBranch().at(-1).data).toEqual({ revision: 2 });
+	// Pi 1.7.0 rolls the unwritten entry back in memory; the records fence must still close.
+	expect(entry.session.sessionManager.getLeafId()).toBe(saved.id);
 	await rm(file, { recursive: true });
 	await rename(backup, file);
 	service.getPluginSessionCapabilities();

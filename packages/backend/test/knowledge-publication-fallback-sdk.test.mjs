@@ -9,6 +9,9 @@ import { PluginRuntimeBridge } from "../src/plugins/coordinator";
 import { getPluginSessionCaller } from "../src/plugins/session-caller";
 import { SessionService } from "../src/session-service";
 
+// Pi 1.7.0 faux usage counts a session-scoped prompt as cache read/write, not uncached input.
+const promptTokens = (usage) => usage.input + usage.cacheRead + usage.cacheWrite;
+
 it("an actually selected required but unavailable owner keeps SDK read and private next-provider protocol while final delivery stays closed", async () => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-native-fallback-sdk-")));
 	const cwd = join(root, "project"),
@@ -173,7 +176,7 @@ it("an actually selected required but unavailable owner keeps SDK read and priva
 				expect.objectContaining({ type: "toolCall", name: "read", arguments: { path: "input.txt" } }),
 			],
 		});
-		expect(toolMessage.usage.input).toBeGreaterThan(0);
+		expect(promptTokens(toolMessage.usage)).toBeGreaterThan(0);
 		expect(providerHistory).toHaveLength(1);
 		expect(providerHistory[0].find((message) => message.role === "assistant").content).toEqual(protocol);
 		expect(toolMessage.diagnostics).toBeUndefined();
@@ -184,7 +187,7 @@ it("an actually selected required but unavailable owner keeps SDK read and priva
 			provider: provider.provider.id,
 			model: provider.getModel().id,
 		});
-		expect(final.usage.input).toBeGreaterThan(0);
+		expect(promptTokens(final.usage)).toBeGreaterThan(0);
 		expect(final).toMatchObject({
 			stopReason: "aborted",
 			errorMessage: "Final delivery unavailable",

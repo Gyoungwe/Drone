@@ -99,7 +99,7 @@ describe("harness context adapter", () => {
 		await (extension as any).factory(pi);
 		const context = fakeContext();
 		const before = await registered.get("before_agent_start")?.(
-			{ prompt: "Analyze Drone", systemPrompt: "base" },
+			{ messageType: "user", prompt: "Analyze Drone", systemPrompt: "base" },
 			context,
 		);
 		expect(before.systemPrompt).toContain("Drone harness contract:");
@@ -136,12 +136,12 @@ describe("harness context adapter", () => {
 		await (extension as any).factory(pi);
 		const context = fakeContext();
 		await registered.get("before_agent_start")?.(
-			{ prompt: "First objective", systemPrompt: "base" },
+			{ messageType: "user", prompt: "First objective", systemPrompt: "base" },
 			context,
 		);
 		const first = await registered.get("context")?.({ messages: [] }, context);
 		await registered.get("before_agent_start")?.(
-			{ prompt: "Second objective", systemPrompt: "base" },
+			{ messageType: "user", prompt: "Second objective", systemPrompt: "base" },
 			context,
 		);
 		const second = await registered.get("context")?.({ messages: first.messages }, context);
@@ -153,7 +153,7 @@ describe("harness context adapter", () => {
 		const extension = makeHarnessContextExtension({ familyPrompt: false });
 		await (extension as any).factory(pi);
 		const result = await registered.get("before_agent_start")?.(
-			{ prompt: "Objective", systemPrompt: "base" },
+			{ messageType: "user", prompt: "Objective", systemPrompt: "base" },
 			fakeContext(),
 		);
 		expect(result.systemPrompt).not.toContain("Model family guidance");

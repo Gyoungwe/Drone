@@ -81,6 +81,8 @@ export function dispatchSuggestionExtension(
 ): InlineExtension {
 	return (pi) => {
 		pi.on("before_agent_start", async (event) => {
+			// Only a user request is routed; extension triggerTurn runs carry no user intent.
+			if (event.messageType !== "user") return undefined;
 			const content = await suggest({ prompt: event.prompt, cwd, mode: mode() }).catch((error: unknown) => {
 				log.warn("dispatch suggestion failed; none shown", { error: String(error) });
 				return undefined;

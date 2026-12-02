@@ -64,7 +64,7 @@ export interface McpStatusEvent {
 
 /** Bundled MCP runtime: the desktop installer ships this exact pi package (see packages/desktop/pi-packages). */
 export const MCP_RUNTIME_PACKAGE = "pi-mcp-adapter";
-/** pi-mcp-adapter 5.1.0 is compatible with Drone's Pi 1.1.0 runtime baseline. */
+/** pi-mcp-adapter 5.1.0 is compatible with Drone's Pi 1.7.0 runtime baseline (peer ^1.0.0). */
 export const MCP_RUNTIME_VERSION = "5.1.0";
 
 const SERVER_STATUSES: ReadonlySet<string> = new Set<McpServerRuntimeStatus>([

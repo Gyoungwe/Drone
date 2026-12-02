@@ -60,7 +60,8 @@ export interface PackageManager {
 }
 
 export interface PackageManagerProgressEvent {
-	type: "start" | "progress" | "complete" | "error";
+	/** Pi 1.7.0 adds `result` (e.g. one changed package after update); the lifecycle receipt ignores it. */
+	type: "start" | "progress" | "complete" | "error" | "result";
 	action: "install" | "remove" | "update" | "clone" | "pull";
 	source: string;
 	message?: string;
