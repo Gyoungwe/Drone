@@ -19,14 +19,14 @@ const TITLE_TONE: Record<PromptCardTone, string> = {
 /** 统一的快捷键胶囊（审批坞、问询卡与弹窗按钮共用）。 */
 export function PromptKbd({ children, inverted = false }: { children: ReactNode; inverted?: boolean }) {
 	return (
-		<kbd
+		<span
 			aria-hidden="true"
-			className={`ml-2 rounded px-1 py-0.5 font-mono text-[11px] leading-none ${
+			className={`ml-2 inline-block rounded px-1 py-0.5 font-mono text-[11px] leading-none ${
 				inverted ? "bg-on-ink/15 text-on-ink/80" : "bg-hover text-ink-faint"
 			}`}
 		>
 			{children}
-		</kbd>
+		</span>
 	);
 }
 

@@ -165,7 +165,6 @@
 	"module-let\tpackages/desktop/src/renderer/src/lib/daily.ts": 1,
 	"module-let\tpackages/desktop/src/renderer/src/plugins/caller.ts": 2,
 	"module-let\tpackages/desktop/src/renderer/src/plugins/loader.ts": 2,
-	"module-let\tpackages/desktop/src/renderer/src/splash.ts": 1,
 	"module-let\tpackages/desktop/src/renderer/src/stores/compute.ts": 1,
 	"module-let\tpackages/desktop/src/renderer/src/stores/research-skill-update.test.ts": 1,
 	"module-let\tpackages/desktop/src/renderer/src/stores/research-skill-update.ts": 1,

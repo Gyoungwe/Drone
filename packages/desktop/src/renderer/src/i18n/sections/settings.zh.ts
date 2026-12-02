@@ -219,6 +219,9 @@ export const zhSettings = {
 	centerOrb: "放大状态动画",
 	centerOrbHint:
 		"发送后、本轮第一个可见输出（思考、工具卡片、子代理或正文）出现之前，在最新消息下方显示放大的状态动画（独立占位，不覆盖对话文字）；输出一出现即收起。只控制中央动画，Working/Thinking 状态行前的小动画始终显示。",
+	splashAnimation: "启动开屏动画",
+	splashAnimationHint:
+		"冷启动时展示轻量几何开屏，应用就绪即自动淡出（不拖慢启动，点击或按 Esc 可跳过）；关闭后下次启动直接进入工作台。",
 	about: {
 		version: "版本",
 		poweredBy: "基于 Pi Coding Agent 构建",
