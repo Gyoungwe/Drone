@@ -38,6 +38,7 @@ import type {
 	TrustHandler,
 } from "./session-api-types";
 import { SessionMessageService } from "./session-messages";
+import { moveSessionToProject } from "./session-move";
 import { createPluginSessionCapabilities } from "./session-plugin-capabilities";
 import type { ZoteroService } from "./zotero";
 
@@ -154,6 +155,26 @@ export class SessionServiceApi extends SessionSettingsApi {
 		await unlink(file);
 		if (sessionDir) await TraceRecorder.removeAll(sessionDir, sessionId);
 		log.info("session deleted", sessionId);
+	}
+
+	/** 把会话移到另一个项目（目录）：完整历史分叉过去后删除原会话，见 session-move.ts */
+	async moveSessionToProject(
+		sessionId: string,
+		sessionFile: string,
+		targetCwd: string,
+	): Promise<{ sessionFile: string }> {
+		return moveSessionToProject(
+			{
+				busy: (id) => {
+					const entry = this.host.registry.get(id);
+					return entry ? entry.session.isStreaming || entry.session.isCompacting : undefined;
+				},
+				forkToCwd: (file, cwd) => this.host.sessionEngine.forkToCwd(file, cwd),
+				deleteSession: (id, file) => this.deleteSession(id, file),
+				log,
+			},
+			{ sessionId, sessionFile, targetCwd },
+		);
 	}
 
 	/** @deprecated 通过 BackendServices.knowledgeSession.startSetup 使用。 */

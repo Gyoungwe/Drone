@@ -198,6 +198,13 @@ export class SessionEngine {
 		return SessionManager.open(filePath, sessionDir);
 	}
 
+	/** 把会话完整历史分叉到另一个工作目录（落在该目录的默认会话目录），返回新会话文件路径 */
+	forkToCwd(sourceFile: string, targetCwd: string): string {
+		const file = SessionManager.forkFrom(sourceFile, targetCwd).getSessionFile();
+		if (!file) throw new Error(`Fork into ${targetCwd} produced no session file`);
+		return file;
+	}
+
 	list(cwd: string): ReturnType<typeof SessionManager.list> {
 		return SessionManager.list(cwd);
 	}
