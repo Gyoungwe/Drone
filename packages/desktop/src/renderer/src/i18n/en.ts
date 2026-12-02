@@ -361,6 +361,10 @@ export const en: Messages = {
 			renameTitle: "Rename file",
 			confirmDelete: "Move “{name}” to the trash?",
 		},
+		session: {
+			open: "Open",
+			renameTitle: "Rename task",
+		},
 		tab: {
 			close: "Close",
 			closeOthers: "Close others",

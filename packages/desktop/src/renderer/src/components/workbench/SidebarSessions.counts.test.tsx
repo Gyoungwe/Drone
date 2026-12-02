@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import type { SessionMeta } from "@drone/shared";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { useProjectsStore } from "../../stores/projects";
+import { useContextMenuStore } from "../ui/ContextMenu";
 import { SidebarSessions } from "./SidebarSessions";
 
 vi.stubGlobal("React", React);
@@ -47,5 +48,23 @@ describe("SidebarSessions counts switch", () => {
 		expect(root.textContent).not.toMatch(/\d/);
 		expect(screen.getAllByRole("button", { name: "全部" })).toHaveLength(1);
 		expect(root.textContent).toContain("会话 A");
+	});
+});
+
+describe("SidebarSessions session menu", () => {
+	it("opens the injected menu on right-click with that session", () => {
+		const builder = vi.fn(() => [[{ id: "open", label: "打开", onSelect: () => undefined }]]);
+		render(<SidebarSessions sessionMenu={builder} />);
+		fireEvent.contextMenu(screen.getByRole("button", { name: /会话 A/ }));
+
+		expect(builder).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "s-0" }));
+		expect(useContextMenuStore.getState().menu?.groups[0]?.[0]?.id).toBe("open");
+		useContextMenuStore.getState().close();
+	});
+
+	it("leaves right-click alone when no menu is injected (legacy)", () => {
+		render(<SidebarSessions />);
+		fireEvent.contextMenu(screen.getByRole("button", { name: /会话 A/ }));
+		expect(useContextMenuStore.getState().menu).toBeNull();
 	});
 });

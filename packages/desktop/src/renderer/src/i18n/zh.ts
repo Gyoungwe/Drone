@@ -348,6 +348,10 @@ export const zh = {
 			renameTitle: "重命名文件",
 			confirmDelete: "把「{name}」移到回收站？",
 		},
+		session: {
+			open: "打开",
+			renameTitle: "重命名任务",
+		},
 		tab: {
 			close: "关闭",
 			closeOthers: "关闭其他",

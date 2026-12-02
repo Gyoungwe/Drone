@@ -1,3 +1,5 @@
+import type { SessionMeta } from "@drone/shared";
+import { useCallback } from "react";
 import { KnowledgeUiRoot } from "../components/knowledge/KnowledgeUiRoot";
 import { SettingsDialog } from "../components/settings/SettingsDialog";
 import { Toaster } from "../components/Toaster";
@@ -14,6 +16,7 @@ import { useUiStore } from "../stores/ui";
 import { ConfirmLayer } from "./blocks/ConfirmLayer";
 import { HomeBlock } from "./blocks/HomeBlock";
 import { NotBuiltBlock } from "./blocks/NotBuiltBlock";
+import { buildSidebarSessionMenu } from "./session-menu";
 import { resolveV2Route } from "./v2-route";
 import "./v2.css";
 
@@ -39,13 +42,15 @@ function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
  * 设置 / 示例任务 / 知识库弹层 / 右键菜单 / 提示条是侧栏与主页会打开的全局宿主。
  */
 export function AppV2() {
+	const t = useT();
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
 	useAppBootstrap(activeSessionId);
+	const sessionMenu = useCallback((session: SessionMeta) => buildSidebarSessionMenu(session, t), [t]);
 	return (
 		<div className="v2-canvas" data-testid="app-v2">
 			<div className="v2-drag-bar" />
 			<div className="v2-frame">
-				<WorkbenchNav counts={false} />
+				<WorkbenchNav counts={false} sessionMenu={sessionMenu} />
 				<main className="v2-stage">
 					<V2Main activeSessionId={activeSessionId} />
 					<ConfirmLayer sessionId={activeSessionId} />
