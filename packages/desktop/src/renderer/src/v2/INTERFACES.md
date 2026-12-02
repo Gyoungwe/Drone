@@ -12,7 +12,7 @@
 | 输入框 | `useComposerController()`（`components/composer/use-composer-controller.ts`：草稿、发送 / 停止 / 排队、/ 命令、@ 引用与子智能体、图片、拖入与回形针文件 `files.attachPath`、键盘）+ 部件 `ComposerNotices / ComposerMenus / ComposerQuotes / ComposerInputBody`（`ComposerParts.tsx`）；外壳只写外框与底栏 | 旧 `Composer` 与 V2 `ResearchComposer` 同一套逻辑与部件；之后的会话页输入框直接复用 |
 | 输入弹窗 | `useContextMenuStore.getState().askText({ title, initial, confirmLabel, onSubmit })`，由 `blocks/DialogLayer` 渲染 | 会话重命名、项目重命名 |
 | 确认弹窗 | `askConfirm({ title, body?, confirmLabel, danger? }): Promise<boolean>`（`confirm-store.ts`），渲染为弹窗卡片模板（danger → 红字按钮 + 「不可逆」），不用系统 `window.confirm` | 删除会话、删除项目 |
-| 提示条 | `pushToast(severity, titleKey, detail?)`，由 `blocks/ToastStack` 渲染，detail 支持轻量 Markdown | 会话已移动、操作失败、插件通知 |
+| 提示条 | `pushToast(severity, titleKey, detail?)`，由 `blocks/ToastStack` 渲染，detail 支持轻量 Markdown；停留 `toastDurationMs(detail)`（4.5–12s，按字数）。扩展通知（`toast.extensionNotification`）经 `formatExtensionNotice(message) → { source?, sourcePath?, body }`（`extension-notice.ts`）整理为「来自 文件名 · 要点 · 明细列表」 | 会话已移动、操作失败、插件通知 |
 | 弹层正文 | `<PopupText text />`（`popup-text.ts`：段落 / 加粗 / 行内代码 / 列表 / 代码块；不渲染链接与 HTML） | 确认弹窗正文、提示条说明、权限卡说明 |
 | 外观 | `popups.css`（范围 `:root[data-ui="v2"]`，系统无衬线字体，等宽只给命令与路径） | 提示条、权限卡、右键菜单，以及 ActionSurface 抽屉 / 设置窗壳体（居中弹窗样式在 `components/ui/editorial-modal.css`） |
 | 品牌锁字 | `<WordmarkLockup size? eyebrow? title? subtitle? status? />`（`components/ui/WordmarkLockup.tsx`；`size: "hero" \| "compact"`，`status: "loading" \| "done" \| "idle"` 决定状态点颜色） | 启动动画（hero）；关于页等用 compact（新任务首页按负责人定沿用原时钟问候，不用锁字） |
@@ -95,21 +95,23 @@
 - 芯片（`ComposerChips.tsx`，菜单走菜单模板）：项目 `buildProjectChoiceMenu(cwd, choices, t)`（仅新任务可改，已开始的任务锁定并提示「移动到项目」）；
   主助手 = 名册 `main` bot，显示「昆虫 · 主助手」，点开 Bot 页；权限 `buildPermissionMenu(mode, onPick, t)`（默认 / 完全放行，带说明，只作用于当前会话）。
 - 回形针：`pi.pickPath("file", cwd)` → `files.attachPath(path)`（项目内转 @ 相对路径，项目外复制进会话附件区）。
+- 窄宽度（侧栏打开 / 非全屏）：底栏永远一行，芯片与模型名先收缩成省略号；卡片是 `container-type: inline-size`，宽度 ≤520px 时芯片只留图标（`title` 给全名）。
 
 ## 会话页（`blocks/ConversationBlock`）
 
 - 路由：`resolveV2Route("chat", showEmpty=false)` → `{ kind: "conversation" }`（会话有消息即显示会话页）。
 - 本轮模型（`conversation/process-model.ts`，纯函数）：`deriveRun(segment, waitingTitle?) → RunModel { steps, state, progress, doneCount, headline?, artifacts }`；
   步骤 `ProcessStep { id, kind, verb, tool, target, status, startedAt?, endedAt?, detail, output }`，`kind` 为原型 9 类（`stepKindOf(toolName, args)`），
-  `state: "running" | "waiting" | "done" | "stopped" | "error"`，进度 `estimateProgress(state, done, active)`（运行中 <1，结束 = 1），产物 = `deliver_files` 交付文件。
-- 数据接线：`useConversationRun(sessionId)`（与消息流同一管线 `buildChatRows → groupProcessRows` 取最后一个过程段）、`useWaitingTitle(sessionId)`（待批权限「动作 · 对象」/ 提问）。
+  `state: "running" | "waiting" | "done" | "stopped" | "error"`，进度 `estimateProgress(state, done, active, total)`（运行中 <1，完成 = 1，停止 / 出错 = 完成步数 / 全部步数），产物 = `deliver_files` 交付文件。
+- 数据接线：`useConversationRun(sessionId)`（与消息流同一管线 `buildChatRows → groupProcessRows` 取最后一个过程段）、`useWaitingTitle(sessionId)`（系统授权框标题 > 待批权限「动作 · 对象」> 提问）。
+- 系统授权框（插件任务授权，决定只在系统对话框里做）：主进程 `app:hostPromptEvent { open, title }` → `useHostPromptStore`（`conversation/host-prompt.ts`，`ConfirmLayer` 挂 `useHostPromptBridge()`），开着时本轮显示「等你定」并提示去系统对话框确认。
 - 过程块 `<ProcessBlock run onInspect? />`：经 `MessageList` 新插槽 `renderProcess(segment)` 换掉旧过程块；状态点 + 标题 + 百分比 → `HorizonStream` → 细线时间轴（`StepKindChip`）。
 - 流光地平线 `<HorizonStream progress state ticks />`：复用启动动画 `drawHorizonProgress`，`toneFor(palette, state)` 换色（等你定琥珀、停止 / 出错灰）。
 - 右侧栏 `<SidePane {...SyncPanelProps} onClose />`：「边栏」与「预览」同级标签。点对话里的超链接（Markdown / 交付卡 → `useUiStore.openResourcePreview`）自动打开并切到预览，
   预览复用旧资源阅读器 `ResourceSidebar`（本地文件按类型、网页、外部协议），`.v2-preview` 换成 V2 外观；关掉预览（`clearResourcePreview`）回到边栏。
 - 边栏 `<SyncPanel run focusedStepId autoSync onToggleAutoSync onFocusStep onClose? renderers? />`：`renderers: Partial<Record<StepKind, (step, run) => ReactNode>>` 供插件自定义竖版详情。
 - 会话草坪 `<SessionMeadow progress state labels />`：启动动画同一幅场景（`drawSun / drawMeadow / drawHorizonProgress / drawMilestones / drawSquadron`），
-  `nextLead(shown, target, state)` 控制生长、`nextMaturity` 控制植物由小到大（`SplashFrame.maturity`），会话草坪不画太阳；地标注释 `meadowLabels(run, t)` 取本轮真实步骤。画布共用 `useSceneCanvas(draw, animate, min)`。
+  `nextLead(shown, target, state)` 控制生长、`nextMaturity` 控制植物由小到大（`SplashFrame.maturity`），会话草坪不画太阳；地标注释 `meadowLabels(run, t)` 取本轮真实步骤（失败步骤为「{种类}调用失败」并带 `failed`，不打完成绿点；结束的一轮做完的步骤一律完成态）。画布共用 `useSceneCanvas(draw, animate, min)`：每次更新先补画一帧（窗口失焦时 rAF 被节流也跟得上），再按需拉起 / 停下逐帧循环。
 - 文案：`message.v2.*`（种类、动作进行态 / 完成态、状态、同步栏、草坪默认地标）。
 
 
