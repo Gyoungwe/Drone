@@ -13,6 +13,21 @@ afterEach(() => {
 });
 
 describe("ModalDialog & PromptCard unified primitives", () => {
+	it("ModalDialog renders at body so a masked or clipped ancestor cannot cut it off", () => {
+		vi.stubGlobal("React", React);
+		render(
+			<div data-testid="masked-scroller" style={{ overflow: "hidden" }}>
+				<ModalDialog title="勾选启用项" onClose={() => undefined}>
+					<p>列表</p>
+				</ModalDialog>
+			</div>,
+		);
+
+		const backdrop = screen.getByRole("dialog").parentElement;
+		expect(backdrop?.parentElement).toBe(document.body);
+		expect(screen.getByTestId("masked-scroller").contains(screen.getByRole("dialog"))).toBe(false);
+	});
+
 	it("ModalDialog renders unified header/footer, closes on Esc, and blocks Enter when blockEnter is set", () => {
 		vi.stubGlobal("React", React);
 		const onClose = vi.fn();

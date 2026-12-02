@@ -1,4 +1,5 @@
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useId, useRef } from "react";
+import { createPortal } from "react-dom";
 import { useT } from "../../i18n";
 import { trapFocusIndex } from "./ActionSurface";
 import { useDialogLayer } from "./dialog-stack";
@@ -64,7 +65,7 @@ function ModalHeader({
 }) {
 	const t = useT();
 	return (
-		<div className="flex shrink-0 items-start justify-between gap-3 border-b border-border px-5 py-4">
+		<div className="drone-modal-header flex shrink-0 items-start justify-between gap-3 border-b border-border px-5 py-4">
 			<div className="min-w-0 flex-1">
 				<h2 id={titleId} className="text-[14px] font-semibold text-ink">
 					{title}
@@ -85,7 +86,11 @@ function ModalHeader({
 	);
 }
 
-/** 统一的居中弹窗壳体：与 ActionSurface / PromptCard 共用一致圆角、语义顶条、焦点陷阱与 Esc 栈。 */
+/**
+ * 统一的居中弹窗壳体：与 ActionSurface / PromptCard 共用一致圆角、语义顶条、焦点陷阱与 Esc 栈。
+ * drone-modal-* 类名是外壳换肤钩子（V2 的 popups.css 用），本身不带样式。
+ * 经 portal 挂到 body：设置页等带 mask / overflow 的滚动区里打开的弹窗不会被裁掉。
+ */
 export function ModalDialog({
 	title,
 	subtitle,
@@ -114,24 +119,24 @@ export function ModalDialog({
 	const titleId = useId();
 	const layer = useDialogLayer(onClose);
 	const { ref, onKeyDown } = useModalFocusTrap(blockEnter);
-	const surfaceClass = `relative flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-2xl border border-border bg-surface text-ink shadow-dialog ${WIDTH[width]} ${TONE_BAR[tone]}`;
+	const surfaceClass = `drone-modal relative flex max-h-[calc(100dvh-2rem)] flex-col overflow-hidden rounded-2xl border border-border bg-surface text-ink shadow-dialog ${WIDTH[width]} ${TONE_BAR[tone]}`;
 	const content = (
 		<>
 			<ModalHeader titleId={titleId} title={title} subtitle={subtitle} onClose={onClose} />
-			<div className="min-h-0 flex-1 scroll-fade overflow-y-auto px-5 py-4 text-[13px] text-ink-2">
+			<div className="drone-modal-body min-h-0 flex-1 scroll-fade overflow-y-auto px-5 py-4 text-[13px] text-ink-2">
 				{children}
 			</div>
 			{footer && (
-				<div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-canvas/60 px-5 py-3">
+				<div className="drone-modal-footer flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border bg-canvas/60 px-5 py-3">
 					{footer}
 				</div>
 			)}
 		</>
 	);
-	return (
+	return createPortal(
 		// biome-ignore lint/a11y/noStaticElementInteractions: backdrop click closes when enabled; Escape/buttons remain keyboard path
 		<div
-			className="fixed inset-0 flex items-center justify-center bg-ink/20 p-4 backdrop-blur-[1px]"
+			className="drone-modal-backdrop fixed inset-0 flex items-center justify-center bg-ink/20 p-4 backdrop-blur-[1px]"
 			role="presentation"
 			hidden={!layer.isTop}
 			inert={!layer.isTop}
@@ -167,6 +172,7 @@ export function ModalDialog({
 					{content}
 				</div>
 			)}
-		</div>
+		</div>,
+		document.body,
 	);
 }

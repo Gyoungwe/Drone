@@ -94,7 +94,7 @@ export function ActionSurface({
 	return (
 		// biome-ignore lint/a11y/noStaticElementInteractions: backdrop click is a pointer shortcut; Escape/buttons remain the keyboard path
 		<div
-			className={`fixed inset-0 z-(--z-dialog-top) flex ${height === "fit" ? "items-start" : "items-stretch"} justify-end bg-ink/20 p-3 backdrop-blur-[1px] sm:p-4`}
+			className={`drone-drawer-backdrop fixed inset-0 z-(--z-dialog-top) flex ${height === "fit" ? "items-start" : "items-stretch"} justify-end bg-ink/20 p-3 backdrop-blur-[1px] sm:p-4`}
 			role="presentation"
 			hidden={!layer.isTop}
 			inert={!layer.isTop}
@@ -113,7 +113,7 @@ export function ActionSurface({
 				data-testid={testId}
 				data-tone={tone}
 				onKeyDown={onKeyDown}
-				className={`relative flex ${height === "fit" ? "max-h-[calc(100vh-1.5rem)]" : "h-full max-h-[calc(100vh-1.5rem)]"} ${WIDTH[width]} flex-col overflow-hidden rounded-2xl border border-border bg-surface text-ink shadow-dialog before:absolute before:inset-x-0 before:top-0 before:h-[3px] ${TONE_BAR[tone]} motion-safe:animate-[action-surface-in_160ms_ease-out] [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-2 [&_:focus-visible]:outline-accent`}
+				className={`drone-drawer relative flex ${height === "fit" ? "max-h-[calc(100vh-1.5rem)]" : "h-full max-h-[calc(100vh-1.5rem)]"} ${WIDTH[width]} flex-col overflow-hidden rounded-2xl border border-border bg-surface text-ink shadow-dialog before:absolute before:inset-x-0 before:top-0 before:h-[3px] ${TONE_BAR[tone]} motion-safe:animate-[action-surface-in_160ms_ease-out] [&_:focus-visible]:outline-2 [&_:focus-visible]:outline-offset-2 [&_:focus-visible]:outline-accent`}
 			>
 				{children}
 			</div>
