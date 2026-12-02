@@ -182,6 +182,8 @@ OmicOS 文献雷达与阅读闭环的六个 PR 计划见 [omicos-platform-plan.m
 P3 宿主消费锁定的 `@gyoungwe/pi-knowledge`、本地 macOS DMG/ZIP 构建与资源验收见 [pluginization/P3-evidence.md](pluginization/P3-evidence.md)；P4 自动维护调度、IPC、UI 和插件测试见 [pluginization/P4-evidence.md](pluginization/P4-evidence.md)。
 P4/P5 外部验收记录见 [pluginization/acceptance-1.md](pluginization/acceptance-1.md)、[pluginization/acceptance-2.md](pluginization/acceptance-2.md) 与 [pluginization/acceptance-3.md](pluginization/acceptance-3.md)（`acceptance-3.md` 为最终复核）。
 两份计划的旧执行日志已按 30 行上限归档到 [`docs/archive/`](archive/)。
+**视觉语言（负责人定稿，界面重写必读）**：[visual-language.md](design/visual-language.md)（设计基因、扩展 Token、各模块延续方案、防走偏自检清单）；启动动画定稿见 [splash.md](design/splash.md)（`components/shell/SplashHost.tsx` + `DroneSplashOverlay.tsx` + `splash/*`）；已做界面组的接口与共用模板登记在 [`v2/INTERFACES.md`](../packages/desktop/src/renderer/src/v2/INTERFACES.md)。
+
 插件化前端交接、宿主/插件仓库边界和 UI 验收顺序见 [pluginization-ui-handoff.md](pluginization-ui-handoff.md)；设计稿源文件见 [Drone 插件化界面.html](design/plugin-ui/Drone%20插件化界面.html)，构建产物四视图视觉对照由 [`scripts/check-visual-design-comparison.mjs`](../scripts/check-visual-design-comparison.mjs) 生成 [视觉证据](releases/visual/drone-visual-comparison.json)；资源搜索连接器设计见 [resource-search-connectors.md](resource-search-connectors.md)；科研工作台 v3 规划见 [scientific-workbench-v3-plan.md](scientific-workbench-v3-plan.md)。
 
 “技能与连接”页 v2 的 Pi 官方市场、Drone 插件仓库、连接器、MCP、Skill 和手动 Skill 仓库更新设计见 [skills-connections-ui-v2-plan.md](skills-connections-ui-v2-plan.md)。

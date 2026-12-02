@@ -2,6 +2,20 @@
 
 改代码前读 [项目索引](docs/INDEX.md)。插件改动用 [drone-plugin-dev](.agents/skills/drone-plugin-dev/SKILL.md)，双仓用 [drone-maintenance](.agents/skills/drone-maintenance/SKILL.md)，删旧轨/合包/拆大文件用 [drone-slimming](.agents/skills/drone-slimming/SKILL.md)。详细约束见 [维护红线](.agents/skills/drone-maintenance/references/red-lines.md)。
 
+## 沟通要求
+
+1.直接用中文和我沟通
+
+2.我在这个worktree工作时，设计完直接重启让我看
+
+## 设计要求
+
+做完一组ui，就需要在结果汇报文档里预留组接口说明；并且相同的ui优先使用同一模版接口
+
+- **视觉规范**：[visual-language.md](docs/design/visual-language.md)（Quiet Monochrome Research Workbench v2：去框化细线、植物线描、克制流光、昆虫编队、出版物级字标）。重写任何界面前先过其中的「防走偏自检清单」；启动动画定稿见 [splash.md](docs/design/splash.md)。
+- **接口说明与共用模板**登记在 [`v2/INTERFACES.md`](packages/desktop/src/renderer/src/v2/INTERFACES.md)：做完一组界面补一节（积木、props / store / 动作函数、用了哪些模板）；同类界面先复用其中模板（菜单、输入弹窗、确认弹窗、提示条、弹层正文、品牌锁字）。
+- 扩展 Token 放 `styles/drone-tokens.css`（`globals.css` 体积冻结）；颜色一律走语义 Token，不写死明暗色值。
+
 ## 反膨胀红线（必须遵守）
 
 1. **唯一契约所有者。** 领域 schema、验证和 UI 状态归对应插件。`plugin-api` / `shared` 不新增业务镜像；宿主保留通用传输和必要的宿主机制。renderer 只依赖 `@drone/shared`，不直接导入领域插件；已公开旧导出按迁移计划兼容到下一破坏性版本。

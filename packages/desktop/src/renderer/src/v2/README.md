@@ -10,6 +10,7 @@
 
 ## 规矩
 
+- **视觉规范**：`docs/design/visual-language.md`（重写前过自检清单）；做完一组界面在 `INTERFACES.md` 补接口说明，同类界面复用其中的共用模板。
 - 每组界面做完在 [`INTERFACES.md`](INTERFACES.md) 补接口说明；同类界面先用其中的共用模板。
 - 新积木放 `blocks/`，一块一个文件，参考 `blocks/HomeBlock.tsx`。
 - 界面默认从零写，可用全局 CSS 变量（亮暗跟随系统）和字体；负责人点名复用的旧界面组件可直接挂载（目前：主页 `EmptyState`、左侧边栏 `WorkbenchNav`）。

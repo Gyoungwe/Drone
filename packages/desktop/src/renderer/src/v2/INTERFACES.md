@@ -1,7 +1,7 @@
 # V2 界面接口说明
 
 每做完一组界面在这里补一节：这组由哪些积木组成、对外接口（props / store / 动作函数）、用了哪些共用模板。
-同类界面优先复用下面「共用模板」，不再各写一套。
+同类界面优先复用下面「共用模板」，不再各写一套。视觉规范见 `docs/design/visual-language.md`（重写前先过其中的自检清单）。
 
 ## 共用模板
 
@@ -13,6 +13,7 @@
 | 提示条 | `pushToast(severity, titleKey, detail?)`，由 `blocks/ToastStack` 渲染，detail 支持轻量 Markdown | 会话已移动、操作失败、插件通知 |
 | 弹层正文 | `<PopupText text />`（`popup-text.ts`：段落 / 加粗 / 行内代码 / 列表 / 代码块；不渲染链接与 HTML） | 确认弹窗正文、提示条说明、权限卡说明 |
 | 外观 | `popups.css`（范围 `:root[data-ui="v2"]`，系统无衬线字体，等宽只给命令与路径） | 以上全部，以及 ModalDialog / ActionSurface / 设置窗壳体 |
+| 品牌锁字 | `<WordmarkLockup size? eyebrow? title? subtitle? status? />`（`components/ui/WordmarkLockup.tsx`；`size: "hero" \| "compact"`，`status: "loading" \| "done" \| "idle"` 决定状态点颜色） | 启动动画（hero）；后续新任务首页、关于页用 compact |
 
 ## 首页（`blocks/HomeBlock`）
 
@@ -42,3 +43,16 @@
 - 显示：称呼首字头像 + 称呼（`useSidebarPrefs.nickname`，空则「未设置称呼」）+ `Drone {appInfo.version}` + 有更新时的提示点。
 - 菜单（菜单模板）：`buildAccountMenu(updateState, appInfo, t)` → 设置称呼… / 通用·外观·模型·权限（`useSettingsStore.openWith`）/ 更新项 / 关于 Drone；
   更新项 `updateMenuItem(state, appInfo, t)` 随 `useUpdateStore` 状态变化；`accountMenuHeight(groups)` 用于在按钮上方展开。
+
+## 启动动画（`components/shell/SplashHost`，新旧外壳共用）
+
+- 挂载：`main.tsx` 在外壳旁渲染 `<SplashHost version={import.meta.env.DRONE_VERSION} />`；规范见 `docs/design/splash.md`。
+- 策略（`splash.ts`）：`shouldPlaySplash()`（设置开关 + 本次运行只播一次）、`splashMode(version) → "full" | "fast"`
+  （版本未完整播过 → full）、`markSplashPlayed(version)`；设置页仍用 `isSplashEnabled / setSplashEnabled`。
+- 画面：`<DroneSplashOverlay copy fast? durationMs? externalProgress? holdAfterCompleteMs? insetTopPx? skip? onComplete? visible? className? />`；
+  `copy: { ariaLabel, eyebrow, title, subtitle, milestones: { pending, done }[4] }`（文案在 `home.splash`）。
+- 时间轴（`splash/timeline.ts`，纯逻辑）：`splashDurations({ fast, reducedMotion, durationMs?, holdMs? })`、
+  `startSplashTimeline({ durationMs, holdMs, getExternal, isSkipped, onFrame, onFadeStart, onComplete, clock }) → stop`。
+- 画布（`splash/*`）：`renderSplashFrame(frame, progress, nowMs, labels)`；地平线几何 `horizonPoint / horizonTangent / traceHorizon`
+  与线描（地标、草坪剪影、昆虫）留给后续 `HorizonProgressLine` / `BotanicalIllustration` 复用，不复制算法。
+- Token：`styles/drone-tokens.css`（`--color-stream-*`、`--color-sun-*`、`--ease-editorial`、`--ease-growth`）。
