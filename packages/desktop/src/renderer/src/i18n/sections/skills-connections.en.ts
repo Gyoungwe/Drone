@@ -235,4 +235,11 @@ export const enSkillsConnections: typeof zhSkillsConnections = {
 	mcpInspectCommand: "Command",
 	mcpSourceRepo: "Repository",
 	mcpManage: "Manage & Probe",
+	uiPluginsBatchPick: "Select plugins",
+	uiPluginsBatchTitle: "Choose UI plugins to enable",
+	uiPluginsBatchHint:
+		"Only checked plugins will start, preventing repeated permission dialogs for plugins you do not need.",
+	uiPluginsSelectAll: "Select all",
+	uiPluginsUnselectAll: "Clear selection",
+	uiPluginsBatchApply: "Apply selection ({count})",
 };

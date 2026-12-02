@@ -43,7 +43,7 @@ function RosterColumn({
 	const selectedKey = useBotsStore((s) => s.selectedKey);
 	const retry = () => void useBotsStore.getState().load(useBotsStore.getState().cwd);
 	return (
-		<div className="w-full shrink-0 border-b border-border px-3 py-4 lg:sticky lg:top-4 lg:w-72 lg:self-start lg:border-r lg:border-b-0">
+		<div className="w-full shrink-0 border-b border-border px-3 py-4 md:h-full md:w-64 md:overflow-y-auto md:border-r md:border-b-0 lg:w-72">
 			{loading && !loaded && <p className="px-2 text-[12px] text-ink-faint">{t("bots.page.loading")}</p>}
 			{error && (
 				<div className="px-2 text-[12px] text-err" role="alert">
@@ -96,14 +96,14 @@ export function BotsView() {
 		<PageShell testId="bots-view">
 			<PageHeader title={t("bots.page.title")} description={t("bots.page.subtitle")} />
 			<SigningNotice onReset={() => void editor.reload()} />
-			<div className="mt-4 flex flex-col overflow-visible rounded-2xl border border-border bg-surface shadow-soft lg:flex-row">
+			<div className="mt-4 flex flex-col overflow-visible rounded-2xl border border-border bg-surface shadow-soft md:h-[calc(100dvh-168px)] md:min-h-[520px] md:flex-row md:overflow-hidden">
 				<RosterColumn
 					rows={rows}
 					waiting={waiting}
 					onSelectBot={handleSelectBot}
 					onCreate={(from) => editor.open({ mode: "new", detail: null }, from)}
 				/>
-				<div className="flex min-w-0 flex-1 flex-col">
+				<div className="flex min-w-0 flex-1 flex-col md:h-full md:overflow-y-auto">
 					{editor.error && (
 						<p className="px-6 pt-3 text-[12px] text-err" role="alert">
 							{editor.error}

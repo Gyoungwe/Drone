@@ -6,7 +6,7 @@ import {
 	type RegistryPluginMetadata,
 	type UiPluginInfo,
 } from "@drone/shared";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useT } from "../../i18n";
 import { selectLifecycleReceipt, useCatalogStore } from "../../stores/catalog";
 import { useSettingsStore } from "../../stores/settings";
@@ -17,6 +17,7 @@ import { PackageLifecycleDetails } from "../settings/extensions/PackageLifecycle
 import { PluginDirectoryGrantsSection } from "../settings/PluginDirectoryGrantsSection";
 import { Switch } from "../ui/Switch";
 import { DronePackageRow, packageState } from "./DronePackageRow";
+import { UiPluginsBatchModal } from "./UiPluginsBatchModal";
 
 const emptyConfigured: ConfiguredPackageInfo[] = [];
 const emptyHosts: HostPluginPackage[] = [];
@@ -156,40 +157,91 @@ export function UiExtensionsBar() {
 	const config = useUiPluginsStore((state) => state.config);
 	const plugins = useUiPluginsStore((state) => state.plugins);
 	const setMaster = useUiPluginsStore((state) => state.setMaster);
+	const setPluginEnabled = useUiPluginsStore((state) => state.setPluginEnabled);
 	const openDir = useUiPluginsStore((state) => state.openDir);
+	const [batchOpen, setBatchOpen] = useState(false);
+	const [applying, setApplying] = useState(false);
 	const enabledCount = plugins.filter((plugin) => plugin.enabled).length;
 
+	const handleMasterToggle = (enabled: boolean) => {
+		if (enabled && plugins.length > 1) {
+			setBatchOpen(true);
+			return;
+		}
+		void setMaster(enabled);
+	};
+
+	const applySelection = async (selected: ReadonlySet<string>) => {
+		setApplying(true);
+		try {
+			// 先停用未勾选插件，再开启总开关并启用勾选插件，避免未选插件触发多余权限弹窗
+			for (const plugin of plugins) {
+				if (plugin.enabled && !selected.has(plugin.name)) {
+					await setPluginEnabled(plugin.name, false);
+				}
+			}
+			await setMaster(selected.size > 0);
+			for (const plugin of plugins) {
+				if (!plugin.enabled && selected.has(plugin.name)) {
+					await setPluginEnabled(plugin.name, true);
+				}
+			}
+			setBatchOpen(false);
+		} finally {
+			setApplying(false);
+		}
+	};
+
 	return (
-		<div
-			className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-canvas/60 px-4 py-3"
-			data-testid="ui-plugins-inline-bar"
-		>
-			<div className="min-w-0 flex-1">
-				<div className="flex flex-wrap items-center gap-2">
-					<span className="text-[13px] font-medium text-ink">
-						{t("skillsConnections.uiPluginsInlineTitle")}
-					</span>
-					<span className="rounded-full bg-hover px-2 py-0.5 text-[11px] tabular-nums text-ink-dim">
-						{t("skillsConnections.uiPluginsInlineCount", { enabled: enabledCount, total: plugins.length })}
-					</span>
+		<>
+			<div
+				className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-canvas/60 px-4 py-3"
+				data-testid="ui-plugins-inline-bar"
+			>
+				<div className="min-w-0 flex-1">
+					<div className="flex flex-wrap items-center gap-2">
+						<span className="text-[13px] font-medium text-ink">
+							{t("skillsConnections.uiPluginsInlineTitle")}
+						</span>
+						<span className="rounded-full bg-hover px-2 py-0.5 text-[11px] tabular-nums text-ink-dim">
+							{t("skillsConnections.uiPluginsInlineCount", { enabled: enabledCount, total: plugins.length })}
+						</span>
+					</div>
+					<p className="mt-0.5 text-[11px] text-ink-dim">{t("skillsConnections.uiPluginsInlineHint")}</p>
 				</div>
-				<p className="mt-0.5 text-[11px] text-ink-dim">{t("skillsConnections.uiPluginsInlineHint")}</p>
+				<div className="flex shrink-0 items-center gap-2">
+					{plugins.length > 0 && (
+						<button
+							type="button"
+							className="rounded-lg border border-border bg-surface px-3 py-1 text-[12px] text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+							onClick={() => setBatchOpen(true)}
+						>
+							{t("skillsConnections.uiPluginsBatchPick")}
+						</button>
+					)}
+					<button
+						type="button"
+						className="rounded-lg border border-border bg-surface px-3 py-1 text-[12px] text-ink-2 transition-colors hover:bg-hover hover:text-ink"
+						onClick={() => void openDir()}
+					>
+						{t("skillsConnections.uiPluginsOpenDir")}
+					</button>
+					<Switch
+						checked={config.enabled}
+						onCheckedChange={handleMasterToggle}
+						aria-label={t("skillsConnections.uiPluginsInlineTitle")}
+					/>
+				</div>
 			</div>
-			<div className="flex shrink-0 items-center gap-3">
-				<button
-					type="button"
-					className="rounded-lg border border-border bg-surface px-3 py-1 text-[12px] text-ink-2 transition-colors hover:bg-hover hover:text-ink"
-					onClick={() => void openDir()}
-				>
-					{t("skillsConnections.uiPluginsOpenDir")}
-				</button>
-				<Switch
-					checked={config.enabled}
-					onCheckedChange={(enabled) => void setMaster(enabled)}
-					aria-label={t("skillsConnections.uiPluginsInlineTitle")}
+			{batchOpen && (
+				<UiPluginsBatchModal
+					plugins={plugins}
+					busy={applying}
+					onClose={() => setBatchOpen(false)}
+					onApply={(selected) => void applySelection(selected)}
 				/>
-			</div>
-		</div>
+			)}
+		</>
 	);
 }
 

@@ -219,4 +219,10 @@ export const zhSkillsConnections = {
 	mcpInspectCommand: "启动命令",
 	mcpSourceRepo: "查看仓库",
 	mcpManage: "详细管理与测试",
+	uiPluginsBatchPick: "勾选启用项",
+	uiPluginsBatchTitle: "勾选要启用的界面插件",
+	uiPluginsBatchHint: "只启动已勾选的插件，避免未选插件重复弹出系统权限确认。",
+	uiPluginsSelectAll: "全选",
+	uiPluginsUnselectAll: "清空勾选",
+	uiPluginsBatchApply: "应用勾选（{count}）",
 };
