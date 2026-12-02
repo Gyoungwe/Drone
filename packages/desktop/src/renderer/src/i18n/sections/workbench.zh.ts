@@ -75,6 +75,11 @@ export const zhWorkbench = {
 		install: "重启以安装 v{version}",
 		about: "关于 Drone",
 	},
+	modal: {
+		close: "关闭弹窗",
+		escHint: "ESC 关闭",
+		irreversible: "不可逆",
+	},
 	modelNotSelected: "尚未选择模型",
 	wikiReport: "Wiki 报告",
 	wikiDescription: "研究报告按结构化阶段组织，并会随 Agent 进展更新。",

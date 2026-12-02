@@ -17,7 +17,7 @@ import {
 } from "../settings/extensions/PackageLifecycleDetails";
 import { PluginDirectoryGrantsSection } from "../settings/PluginDirectoryGrantsSection";
 import { Button } from "../ui/Button";
-import { ModalDialog } from "../ui/ModalDialog";
+import { EditorialModal } from "../ui/EditorialModal";
 import { PromptDetailBox, PromptKbd } from "../ui/PromptCard";
 import { Switch } from "../ui/Switch";
 
@@ -155,10 +155,12 @@ function InstallButton({ entry, installing }: { entry: PiPluginSourceEntry; inst
 				{t(installing ? "skillsConnections.installing" : "skillsConnections.install")}
 			</button>
 			{confirmOpen && (
-				<ModalDialog
+				<EditorialModal
+					open
 					title={t("skillsConnections.installConfirm", { name: entry.packageName })}
 					tone="warn"
-					width="compact"
+					showTopAccentBar
+					size="sm"
 					testId="plugin-install-confirm-dialog"
 					onClose={() => setConfirmOpen(false)}
 					footer={
@@ -182,7 +184,7 @@ function InstallButton({ entry, installing }: { entry: PiPluginSourceEntry; inst
 					}
 				>
 					<PromptDetailBox>{Object.values(declarations).join("\n")}</PromptDetailBox>
-				</ModalDialog>
+				</EditorialModal>
 			)}
 		</>
 	);

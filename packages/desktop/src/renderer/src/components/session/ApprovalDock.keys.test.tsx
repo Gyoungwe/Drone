@@ -5,7 +5,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { useTranscriptStore } from "../../stores/transcript";
-import { ModalDialog } from "../ui/ModalDialog";
+import { EditorialModal } from "../ui/EditorialModal";
 import { ApprovalDock } from "./ApprovalDock";
 
 vi.stubGlobal("React", React);
@@ -51,9 +51,9 @@ describe("approval dock shortcuts only answer keys meant for the dock", () => {
 	it("Enter pressed inside another open dialog is not an approval", () => {
 		const respond = stubPi();
 		mountDock(
-			<ModalDialog title="安装插件" onClose={() => undefined}>
+			<EditorialModal open title="安装插件" onClose={() => undefined}>
 				<button type="button">安装</button>
-			</ModalDialog>,
+			</EditorialModal>,
 		);
 		fireEvent.keyDown(screen.getByRole("button", { name: "安装" }), { key: "Enter" });
 		expect(respond).not.toHaveBeenCalled();

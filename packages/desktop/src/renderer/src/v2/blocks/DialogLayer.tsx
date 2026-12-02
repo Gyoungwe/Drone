@@ -1,14 +1,13 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { Button } from "../../components/ui/Button";
 import { ContextMenuView, useContextMenuStore } from "../../components/ui/ContextMenu";
-import { useDialogLayer } from "../../components/ui/dialog-stack";
+import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useT } from "../../i18n";
 import { useConfirmStore } from "../confirm-store";
 import { PopupText } from "./PopupText";
 
 /**
- * V2 弹窗外观：标题 + 说明 + 可选输入 + 取消/确认。居中、带遮罩；Esc / 点遮罩 = 取消。
- * 与提示条、权限卡、右键菜单共用 popups.css 的同一套面板样式。
+ * V2 确认 / 输入弹窗：EditorialModal 模板（取消 + 确认，危险操作用红字按钮并标「不可逆」）。
+ * 包成 form，回车即确认；Esc / 点遮罩 / × = 取消。
  */
 function V2Dialog({
 	title,
@@ -28,33 +27,31 @@ function V2Dialog({
 	onConfirm: () => void;
 }) {
 	const t = useT();
-	useDialogLayer(onCancel);
 	return (
-		<div className="v2-dialog-scrim" data-testid="v2-dialog-scrim" onPointerDown={onCancel}>
-			<form
-				className="v2-pop v2-dialog"
-				role="alertdialog"
-				aria-modal="true"
-				aria-label={title}
-				onPointerDown={(e) => e.stopPropagation()}
-				onSubmit={(e) => {
-					e.preventDefault();
-					onConfirm();
-				}}
-			>
-				<h2 className="v2-dialog-title">{title}</h2>
-				{body && <PopupText text={body} className="v2-dialog-body" />}
-				{children}
-				<div className="v2-dialog-actions">
-					<Button variant="secondary" onClick={onCancel}>
-						{t("common.cancel")}
-					</Button>
-					<Button type="submit" variant={danger ? "danger" : "primary"} autoFocus={!children}>
-						{confirmLabel}
-					</Button>
-				</div>
-			</form>
-		</div>
+		<EditorialModal
+			open
+			title={title}
+			tone={danger ? "err" : "default"}
+			badgeText={danger ? t("workbench.modal.irreversible") : undefined}
+			size="sm"
+			role="alertdialog"
+			testId="v2-dialog"
+			onClose={onCancel}
+			onSubmit={onConfirm}
+			actions={[
+				{ label: t("common.cancel"), variant: "secondary", onClick: onCancel },
+				{
+					label: confirmLabel,
+					variant: danger ? "destructive" : "primary",
+					type: "submit",
+					autoFocus: !children,
+					onClick: onConfirm,
+				},
+			]}
+		>
+			{body && <PopupText text={body} />}
+			{children}
+		</EditorialModal>
 	);
 }
 

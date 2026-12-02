@@ -25,13 +25,15 @@ function ask() {
 }
 
 describe("V2 confirm dialog", () => {
-	it("renders the request with an in-app danger button instead of the system dialog", () => {
+	it("renders the request in the EditorialModal template with a destructive button instead of the system dialog", () => {
 		render(<DialogLayer />);
 		void ask();
 
 		const dialog = screen.getByRole("alertdialog", { name: "删除「草稿」？" });
 		expect(dialog.textContent).toContain("不可撤销。");
-		expect(screen.getByRole("button", { name: "删除" }).className).toContain("drone-button--danger");
+		expect(screen.getByRole("button", { name: "删除" }).className).toContain("em-btn-destructive");
+		expect(dialog.textContent).toContain("不可逆");
+		expect(dialog.getAttribute("data-tone")).toBe("err");
 		expect(screen.getByRole("button", { name: "取消" })).toBeTruthy();
 	});
 
@@ -50,7 +52,7 @@ describe("V2 confirm dialog", () => {
 		await expect(result).resolves.toBe(false);
 
 		result = ask();
-		fireEvent.pointerDown(screen.getByTestId("v2-dialog-scrim"));
+		fireEvent.mouseDown(screen.getByTestId("v2-dialog").parentElement as HTMLElement);
 		await expect(result).resolves.toBe(false);
 		expect(screen.queryByRole("alertdialog")).toBeNull();
 	});

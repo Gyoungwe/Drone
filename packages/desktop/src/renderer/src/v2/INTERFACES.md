@@ -7,12 +7,13 @@
 
 | 模板 | 接口 | 用在哪里 |
 | --- | --- | --- |
+| 弹窗卡片 | `<EditorialModal open title onClose? subtitle? tone? showTopAccentBar? badgeText? leadingMark? size? footerHint? actions? footer? role? blockEnter? onSubmit? testId?>`（`components/ui/EditorialModal.tsx`）；`tone: "default"\|"ok"\|"warn"\|"err"\|"working"`，`size: "sm"\|"md"\|"lg"`，`actions: { label, variant?: "primary"\|"secondary"\|"destructive", type?, autoFocus?, disabled?, onClick }[]`；不传 `onClose` = 必须作答 | 所有居中弹窗：确认 / 输入、信任确认、登录、技能源、插件批量、包确认、技能移除（旧 `ModalDialog` 已退役） |
 | 菜单（右键 / 下拉 / 账户） | `useContextMenuStore.getState().open(x, y, groups)`；`groups: ContextMenuItem[][]`，项 `{ id, label, onSelect, danger?, disabled?, checked? }` | 会话、项目右键；排列方式；账户菜单；「移动到」二级菜单（在原坐标再 `open` 一次） |
 | 输入弹窗 | `useContextMenuStore.getState().askText({ title, initial, confirmLabel, onSubmit })`，由 `blocks/DialogLayer` 渲染 | 会话重命名、项目重命名、设置称呼 |
-| 确认弹窗 | `askConfirm({ title, body?, confirmLabel, danger? }): Promise<boolean>`（`confirm-store.ts`），不用系统 `window.confirm` | 删除会话、删除项目 |
+| 确认弹窗 | `askConfirm({ title, body?, confirmLabel, danger? }): Promise<boolean>`（`confirm-store.ts`），渲染为弹窗卡片模板（danger → 红字按钮 + 「不可逆」），不用系统 `window.confirm` | 删除会话、删除项目 |
 | 提示条 | `pushToast(severity, titleKey, detail?)`，由 `blocks/ToastStack` 渲染，detail 支持轻量 Markdown | 会话已移动、操作失败、插件通知 |
 | 弹层正文 | `<PopupText text />`（`popup-text.ts`：段落 / 加粗 / 行内代码 / 列表 / 代码块；不渲染链接与 HTML） | 确认弹窗正文、提示条说明、权限卡说明 |
-| 外观 | `popups.css`（范围 `:root[data-ui="v2"]`，系统无衬线字体，等宽只给命令与路径） | 以上全部，以及 ModalDialog / ActionSurface / 设置窗壳体 |
+| 外观 | `popups.css`（范围 `:root[data-ui="v2"]`，系统无衬线字体，等宽只给命令与路径） | 提示条、权限卡、右键菜单，以及 ActionSurface 抽屉 / 设置窗壳体（居中弹窗样式在 `components/ui/editorial-modal.css`） |
 | 品牌锁字 | `<WordmarkLockup size? eyebrow? title? subtitle? status? />`（`components/ui/WordmarkLockup.tsx`；`size: "hero" \| "compact"`，`status: "loading" \| "done" \| "idle"` 决定状态点颜色） | 启动动画（hero）；后续新任务首页、关于页用 compact |
 
 ## 首页（`blocks/HomeBlock`）

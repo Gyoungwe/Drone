@@ -4,7 +4,7 @@
  * 元信息 12 淡墨；状态用小圆点与浅底胶囊；按钮沿用宿主 Button（胶囊描边 / 黑底主按钮）。
  * 位置按用途区分——
  * - 消息提示条（插件加载等通知）：右上角，自动消失；
- * - 确认 / 输入弹窗（删除会话、重命名）与其他居中弹窗：屏幕居中 + 遮罩，必须作答；
+ * - 确认 / 输入弹窗与其他居中弹窗：EditorialModal 模板（components/ui/editorial-modal.css）；
  * - 权限请求卡（agent 请求运行工具）：主区底部；
  * - 右键菜单：跟随指针。
  * 范围 = :root[data-ui="v2"]（AppV2 挂载时设置）：portal 到 body 的弹窗同样生效，旧界面不受影响。
@@ -133,33 +133,7 @@
 	color: var(--color-warn);
 }
 
-/* ---------- 确认 / 输入弹窗：居中 ---------- */
-.v2-dialog-scrim {
-	position: fixed;
-	inset: 0;
-	z-index: var(--z-dialog-top);
-	display: grid;
-	place-items: center;
-	padding: var(--space-6);
-	background: oklch(0 0 0 / 0.24);
-	animation: v2-pop-fade 140ms ease-out;
-}
-
-.v2-dialog {
-	width: min(400px, 100%);
-	display: flex;
-	flex-direction: column;
-	gap: var(--space-2);
-	padding: var(--space-5) var(--space-5) var(--space-4);
-	box-shadow: var(--shadow-dialog);
-	animation: v2-pop-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.v2-dialog-title {
-	margin: 0;
-	font: var(--v2-pop-title);
-}
-
+/* ---------- 输入弹窗的输入框（弹窗本身是 EditorialModal 模板） ---------- */
 .v2-dialog-input {
 	height: 32px;
 	margin-top: var(--space-1);
@@ -174,13 +148,6 @@
 
 .v2-dialog-input:focus {
 	border-color: var(--color-ink-dim);
-}
-
-.v2-dialog-actions {
-	display: flex;
-	justify-content: flex-end;
-	gap: var(--space-2);
-	margin-top: var(--space-3);
 }
 
 /* ---------- 消息提示条：右上角 ---------- */
@@ -350,57 +317,33 @@
 	border-top-color: var(--v2-pop-border);
 }
 
-/* ---------- 其他弹窗：共用壳体 ModalDialog（居中）/ ActionSurface（右侧抽屉）/ 设置窗 ---------- */
-/* 信任确认、登录、示例任务、技能源、插件批量、插件自带弹窗走 ModalDialog；复杂问询走 ActionSurface */
-:root[data-ui="v2"] .drone-modal-backdrop,
+/* ---------- 右侧抽屉（ActionSurface：复杂问询、示例任务）与设置窗：同一面板语言 ---------- */
+/* 居中弹窗统一走 components/ui/EditorialModal 模板，不在这里覆盖 */
 :root[data-ui="v2"] .drone-drawer-backdrop,
 :root[data-ui="v2"] .settings-dialog-shell {
-	background: oklch(0 0 0 / 0.24);
+	background: oklch(0 0 0 / 0.2);
 	backdrop-filter: none;
 	animation: v2-pop-fade 140ms ease-out;
 }
 
-:root[data-ui="v2"] .drone-modal,
+[data-theme="dark"][data-ui="v2"] .drone-drawer-backdrop,
+[data-theme="dark"][data-ui="v2"] .settings-dialog-shell {
+	background: rgb(9 17 29 / 0.65);
+}
+
 :root[data-ui="v2"] .drone-drawer,
 :root[data-ui="v2"] .settings-dialog {
-	background: var(--v2-pop-bg);
-	border: 1px solid var(--v2-pop-border);
-	border-radius: var(--v2-pop-radius);
-	box-shadow: var(--shadow-dialog);
+	background: var(--color-surface);
+	border: 1px solid var(--color-border-strong);
+	border-radius: 18px;
+	box-shadow: none;
 	font-family: var(--v2-font-ui);
 	color: var(--color-ink);
 }
 
-:root[data-ui="v2"] .drone-modal {
-	animation: v2-pop-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
 /* 语义色由按钮表达，不再用顶部彩条 */
-:root[data-ui="v2"] .drone-modal::before,
 :root[data-ui="v2"] .drone-drawer::before {
 	display: none;
-}
-
-/* 与确认弹窗同一节奏：无分隔线，标题 → 正文 → 右下角按钮 */
-:root[data-ui="v2"] .drone-modal-header {
-	border-bottom: 0;
-	padding: var(--space-5) var(--space-5) var(--space-2);
-}
-
-:root[data-ui="v2"] .drone-modal-header h2 {
-	font: var(--v2-pop-title);
-}
-
-:root[data-ui="v2"] .drone-modal-body {
-	padding: var(--space-1) var(--space-5) var(--space-3);
-	font: var(--v2-pop-text);
-	color: var(--color-ink-2);
-}
-
-:root[data-ui="v2"] .drone-modal-footer {
-	border-top: 0;
-	background: transparent;
-	padding: var(--space-2) var(--space-5) var(--space-4);
 }
 
 @keyframes v2-pop-in {
@@ -424,13 +367,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.v2-dialog-scrim,
-	.v2-dialog,
 	.v2-toast,
 	.v2-perm,
 	:root[data-ui="v2"] .context-menu,
-	:root[data-ui="v2"] .drone-modal,
-	:root[data-ui="v2"] .drone-modal-backdrop,
 	:root[data-ui="v2"] .drone-drawer-backdrop,
 	:root[data-ui="v2"] .settings-dialog-shell {
 		animation: none;

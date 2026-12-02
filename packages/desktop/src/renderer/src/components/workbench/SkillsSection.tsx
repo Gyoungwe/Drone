@@ -7,7 +7,7 @@ import { useResearchSkillUpdateStore } from "../../stores/research-skill-update"
 import { isDraftSessionId, useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
 import { Button } from "../ui/Button";
-import { ModalDialog } from "../ui/ModalDialog";
+import { EditorialModal } from "../ui/EditorialModal";
 import { PromptKbd } from "../ui/PromptCard";
 import { Switch } from "../ui/Switch";
 import { AddSkillRepoDialog } from "./AddSkillRepoDialog";
@@ -319,10 +319,12 @@ export function SkillsSection({
 				/>
 			)}
 			{repos.pendingRemove && (
-				<ModalDialog
+				<EditorialModal
+					open
 					title={t("skillsConnections.repositoryRemove")}
-					tone="danger"
-					width="compact"
+					tone="err"
+					showTopAccentBar
+					size="sm"
 					role="alertdialog"
 					blockEnter
 					testId="remove-skill-repo-confirm-dialog"
@@ -340,7 +342,7 @@ export function SkillsSection({
 					}
 				>
 					<p>{t("skillsConnections.repositoryRemoveConfirm", { name: repos.pendingRemove.name })}</p>
-				</ModalDialog>
+				</EditorialModal>
 			)}
 		</>
 	);

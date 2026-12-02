@@ -2,7 +2,7 @@ import type { SkillRepositoryAddInput } from "@drone/shared";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { Button } from "../ui/Button";
-import { ModalDialog } from "../ui/ModalDialog";
+import { EditorialModal } from "../ui/EditorialModal";
 import { PromptKbd } from "../ui/PromptCard";
 
 function RepoKindToggle({
@@ -29,7 +29,7 @@ function RepoKindToggle({
 	);
 }
 
-/** 添加自定义技能仓库弹窗（统一走 ModalDialog 壳体与按钮规范） */
+/** 添加自定义技能仓库弹窗（统一走 EditorialModal 弹窗模板） */
 export function AddSkillRepoDialog({
 	draft,
 	busy,
@@ -45,9 +45,10 @@ export function AddSkillRepoDialog({
 }) {
 	const t = useT();
 	return (
-		<ModalDialog
+		<EditorialModal
+			open
 			title={t("skillsConnections.addRepository")}
-			width="standard"
+			size="md"
 			testId="add-skill-repo-dialog"
 			onClose={onClose}
 			footer={
@@ -97,6 +98,6 @@ export function AddSkillRepoDialog({
 					/>
 				</label>
 			</div>
-		</ModalDialog>
+		</EditorialModal>
 	);
 }

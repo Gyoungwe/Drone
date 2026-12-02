@@ -2,7 +2,7 @@ import type { UiPluginInfo } from "@drone/shared";
 import { useState } from "react";
 import { useT } from "../../i18n";
 import { Button } from "../ui/Button";
-import { ModalDialog } from "../ui/ModalDialog";
+import { EditorialModal } from "../ui/EditorialModal";
 import { PromptKbd } from "../ui/PromptCard";
 
 /**
@@ -41,11 +41,12 @@ export function UiPluginsBatchModal({
 	};
 
 	return (
-		<ModalDialog
+		<EditorialModal
+			open
 			title={t("skillsConnections.uiPluginsBatchTitle")}
 			subtitle={t("skillsConnections.uiPluginsBatchHint")}
-			tone="accent"
-			width="standard"
+			tone="working"
+			size="md"
 			testId="ui-plugins-batch-dialog"
 			onClose={onClose}
 			footer={
@@ -104,6 +105,6 @@ export function UiPluginsBatchModal({
 					);
 				})}
 			</ul>
-		</ModalDialog>
+		</EditorialModal>
 	);
 }

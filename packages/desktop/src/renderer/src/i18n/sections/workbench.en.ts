@@ -78,6 +78,11 @@ export const enWorkbench: typeof zhWorkbench = {
 		install: "Restart to install v{version}",
 		about: "About Drone",
 	},
+	modal: {
+		close: "Close dialog",
+		escHint: "ESC to close",
+		irreversible: "Irreversible",
+	},
 	modelNotSelected: "No model selected",
 	wikiReport: "Wiki report",
 	wikiDescription: "The research report is organized into stages and updates as the agent works.",

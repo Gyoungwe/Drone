@@ -1,0 +1,322 @@
+/*
+ * EditorialModal 样式（Quiet Monochrome Research Workbench v2）：
+ * 18px 圆角 + border-strong 细边、无投影；头 / 底用一级细线分隔；按钮统一 32px；
+ * 语义色只出现在 2px 顶条、状态胶囊、引导标记。
+ */
+
+.em-backdrop {
+	position: fixed;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: var(--space-4);
+	background: oklch(0 0 0 / 0.2);
+	animation: em-fade 200ms ease-out;
+}
+
+[data-theme="dark"] .em-backdrop {
+	background: rgb(9 17 29 / 0.65);
+}
+
+.em-card {
+	position: relative;
+	display: flex;
+	width: 100%;
+	max-height: calc(100dvh - 2rem);
+	flex-direction: column;
+	overflow: hidden;
+	border: 1px solid var(--color-border-strong);
+	border-radius: 18px;
+	background: var(--color-surface);
+	color: var(--color-ink);
+	animation: em-in 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.em-size-sm {
+	max-width: 420px;
+}
+.em-size-md {
+	max-width: 500px;
+}
+.em-size-lg {
+	max-width: 600px;
+}
+
+.em-accent {
+	height: 2px;
+	flex: none;
+}
+
+/* ---------- 语义色（顶条 / 胶囊 / 引导标记） ---------- */
+.em-accent.em-tone-ok {
+	background: var(--color-ok);
+}
+.em-accent.em-tone-warn {
+	background: var(--color-warn);
+}
+.em-accent.em-tone-err {
+	background: var(--color-err);
+}
+.em-accent.em-tone-working {
+	background: var(--color-accent);
+}
+
+/* ---------- 头部 ---------- */
+.em-header {
+	display: flex;
+	flex: none;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--space-3);
+	padding: var(--space-4) var(--space-5) var(--space-3);
+	border-bottom: 1px solid var(--color-border);
+}
+
+.em-heading {
+	display: flex;
+	min-width: 0;
+	align-items: flex-start;
+	gap: var(--space-3);
+}
+
+.em-mark {
+	display: flex;
+	width: 32px;
+	height: 32px;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	margin-top: 2px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-canvas);
+	color: var(--color-ink);
+}
+.em-mark.em-tone-ok {
+	background: color-mix(in oklab, var(--color-ok) 12%, var(--color-surface));
+	color: var(--color-ok);
+}
+.em-mark.em-tone-warn {
+	border-color: var(--color-warn-border);
+	background: var(--color-warn-bg);
+	color: var(--color-warn);
+}
+.em-mark.em-tone-err {
+	border-color: color-mix(in oklab, var(--color-err) 30%, transparent);
+	background: var(--color-err-bg);
+	color: var(--color-err);
+}
+.em-mark.em-tone-working {
+	color: var(--color-accent);
+}
+
+.em-titles {
+	min-width: 0;
+}
+
+.em-title-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.em-title {
+	margin: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 15px;
+	font-weight: 600;
+	line-height: 22px;
+	color: var(--color-ink);
+}
+
+.em-badge {
+	padding: 2px var(--space-2);
+	border-radius: var(--radius-sm);
+	background: var(--highlight, var(--color-hover));
+	font-size: 11px;
+	font-weight: 500;
+	line-height: 16px;
+	color: var(--color-ink-2);
+}
+.em-badge.em-tone-ok {
+	background: color-mix(in oklab, var(--color-ok) 12%, var(--color-surface));
+	color: var(--color-ok);
+}
+.em-badge.em-tone-warn {
+	border: 1px solid var(--color-warn-border);
+	background: var(--color-warn-bg);
+	color: var(--color-warn);
+}
+.em-badge.em-tone-err {
+	background: var(--color-err-bg);
+	color: var(--color-err);
+}
+.em-badge.em-tone-working {
+	color: var(--color-accent);
+}
+
+.em-subtitle {
+	margin: 2px 0 0;
+	font-size: 12px;
+	line-height: 18px;
+	color: var(--color-ink-dim);
+}
+
+.em-close {
+	display: flex;
+	width: 28px;
+	height: 28px;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--color-ink-dim);
+	cursor: pointer;
+}
+.em-close:hover {
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+
+/* ---------- 正文 ---------- */
+.em-body {
+	display: flex;
+	min-height: 0;
+	flex: 1;
+	flex-direction: column;
+	gap: var(--space-4);
+	overflow-y: auto;
+	padding: var(--space-4) var(--space-5);
+	font-size: 13px;
+	line-height: 20px;
+	color: var(--color-ink-2);
+}
+
+/* 正文里的路径 / 命令：等宽、可选中，不再套框（零框套框） */
+.em-path {
+	margin: 0;
+	font:
+		400 12px / 18px "SF Mono",
+		ui-monospace,
+		Menlo,
+		monospace;
+	color: var(--color-ink);
+	overflow-wrap: anywhere;
+	user-select: text;
+}
+
+/* ---------- 底部：左提示 + 右按钮 ---------- */
+.em-footer {
+	display: flex;
+	flex: none;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	padding: var(--space-3) var(--space-5);
+	border-top: 1px solid var(--color-border);
+	background: color-mix(in oklab, var(--color-canvas) 60%, transparent);
+}
+
+.em-hint {
+	font:
+		400 11px / 16px "SF Mono",
+		ui-monospace,
+		Menlo,
+		monospace;
+	font-variant-numeric: tabular-nums;
+	color: var(--color-ink-faint);
+}
+
+.em-actions {
+	display: flex;
+	margin-left: auto;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+/* 32px 按钮：模板自带的 actions 与旧弹窗 footer 里的宿主 Button 同一规格 */
+.em-btn,
+.em-actions .drone-button {
+	height: 32px;
+	padding: 0 var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--color-ink);
+	cursor: pointer;
+	transition:
+		background 120ms ease,
+		border-color 120ms ease,
+		opacity 120ms ease;
+}
+.em-btn:hover:not(:disabled),
+.em-actions .drone-button:hover:not(:disabled) {
+	background: var(--color-hover);
+}
+
+.em-btn-primary,
+.em-actions .drone-button--primary {
+	border-color: transparent;
+	border-radius: 999px;
+	background: var(--color-ink);
+	padding: 0 14px;
+	color: var(--color-on-ink);
+}
+.em-btn-primary:hover:not(:disabled),
+.em-actions .drone-button--primary:hover:not(:disabled) {
+	background: var(--color-ink);
+	opacity: 0.9;
+}
+
+.em-btn-destructive,
+.em-actions .drone-button--danger {
+	border-color: var(--color-border-strong);
+	background: var(--color-surface);
+	color: var(--color-err);
+}
+.em-btn-destructive:hover:not(:disabled),
+.em-actions .drone-button--danger:hover:not(:disabled) {
+	border-color: var(--color-err);
+	background: var(--color-err-bg);
+}
+
+.em-actions .drone-button--ghost {
+	border-color: transparent;
+	background: transparent;
+	color: var(--color-ink-dim);
+}
+
+.em-btn:disabled,
+.em-actions .drone-button:disabled {
+	opacity: 0.4;
+	cursor: not-allowed;
+}
+
+@keyframes em-in {
+	from {
+		opacity: 0;
+		transform: translateY(4px) scale(0.98);
+	}
+}
+
+@keyframes em-fade {
+	from {
+		opacity: 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.em-backdrop,
+	.em-card {
+		animation: none;
+	}
+}

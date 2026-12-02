@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useT } from "../../../i18n";
 import { useProviderLoginStore } from "../../../stores/provider-login";
 import { Button } from "../../ui/Button";
-import { ModalDialog } from "../../ui/ModalDialog";
+import { EditorialModal } from "../../ui/EditorialModal";
 import { PromptKbd } from "../../ui/PromptCard";
 
 /**
@@ -37,14 +37,16 @@ export function LoginDialog() {
 	const prompt = pendingPrompt?.prompt;
 
 	return (
-		<ModalDialog
+		<EditorialModal
+			open
 			title={t(login.loginKind === "apiKey" ? "settings.login.apiKeyTitle" : "settings.login.title", {
 				name: login.providerName,
 			})}
-			tone={login.error ? "danger" : "accent"}
-			width="compact"
+			tone={login.error ? "err" : "working"}
+			showTopAccentBar={Boolean(login.error)}
+			size="sm"
 			testId="provider-login-dialog"
-			closeOnBackdrop={false}
+			closeOnBackdropClick={false}
 			onClose={login.error ? dismiss : cancel}
 			footer={
 				login.error ? (
@@ -167,7 +169,7 @@ export function LoginDialog() {
 					</p>
 				)}
 			</div>
-		</ModalDialog>
+		</EditorialModal>
 	);
 }
 

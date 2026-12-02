@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Button } from "./Button";
-import { ModalDialog } from "./ModalDialog";
+import { EditorialModal } from "./EditorialModal";
 import { PromptCard, PromptDetailBox, PromptKbd } from "./PromptCard";
 
 afterEach(() => {
@@ -12,14 +12,14 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-describe("ModalDialog & PromptCard unified primitives", () => {
-	it("ModalDialog renders at body so a masked or clipped ancestor cannot cut it off", () => {
+describe("EditorialModal & PromptCard unified primitives", () => {
+	it("EditorialModal renders at body so a masked or clipped ancestor cannot cut it off", () => {
 		vi.stubGlobal("React", React);
 		render(
 			<div data-testid="masked-scroller" style={{ overflow: "hidden" }}>
-				<ModalDialog title="勾选启用项" onClose={() => undefined}>
+				<EditorialModal open title="勾选启用项" onClose={() => undefined}>
 					<p>列表</p>
-				</ModalDialog>
+				</EditorialModal>
 			</div>,
 		);
 
@@ -28,14 +28,15 @@ describe("ModalDialog & PromptCard unified primitives", () => {
 		expect(screen.getByTestId("masked-scroller").contains(screen.getByRole("dialog"))).toBe(false);
 	});
 
-	it("ModalDialog renders unified header/footer, closes on Esc, and blocks Enter when blockEnter is set", () => {
+	it("EditorialModal renders unified header/footer, closes on Esc, and blocks Enter when blockEnter is set", () => {
 		vi.stubGlobal("React", React);
 		const onClose = vi.fn();
 		const onConfirm = vi.fn();
 		render(
-			<ModalDialog
+			<EditorialModal
+				open
 				title="确认移除"
-				tone="danger"
+				tone="err"
 				role="alertdialog"
 				blockEnter
 				onClose={onClose}
@@ -52,11 +53,11 @@ describe("ModalDialog & PromptCard unified primitives", () => {
 				}
 			>
 				<p>此操作无法撤销。</p>
-			</ModalDialog>,
+			</EditorialModal>,
 		);
 
 		const dialog = screen.getByRole("alertdialog");
-		expect(dialog.getAttribute("data-tone")).toBe("danger");
+		expect(dialog.getAttribute("data-tone")).toBe("err");
 		const enterHandled = fireEvent.keyDown(dialog, { key: "Enter" });
 		expect(enterHandled).toBe(false);
 		expect(onConfirm).not.toHaveBeenCalled();
@@ -82,5 +83,54 @@ describe("ModalDialog & PromptCard unified primitives", () => {
 		expect(card.getAttribute("data-prompt-tone")).toBe("warn");
 		expect(screen.getByText("Rscript run.R")).toBeTruthy();
 		expect(screen.getByRole("alert").textContent).toBe("网络超时");
+	});
+});
+
+describe("EditorialModal template contract", () => {
+	it("renders actions as 32px template buttons with the ESC hint on the left", () => {
+		vi.stubGlobal("React", React);
+		const onSave = vi.fn();
+		render(
+			<EditorialModal
+				open
+				title="保存设置"
+				onClose={() => undefined}
+				actions={[
+					{ label: "取消", onClick: () => undefined },
+					{ label: "删除", variant: "destructive", onClick: () => undefined },
+					{ label: "保存", variant: "primary", onClick: onSave },
+				]}
+			>
+				<p>正文</p>
+			</EditorialModal>,
+		);
+		const classes = screen.getAllByRole("button").map((b) => [b.textContent, b.className]);
+		expect(classes).toContainEqual(["保存", "em-btn em-btn-primary"]);
+		expect(classes).toContainEqual(["删除", "em-btn em-btn-destructive"]);
+		fireEvent.click(screen.getByRole("button", { name: "保存" }));
+		expect(onSave).toHaveBeenCalledOnce();
+		expect(document.querySelector(".em-hint")?.textContent).toBeTruthy();
+	});
+
+	it("without onClose there is no close button, no ESC hint, and Escape does not close", () => {
+		vi.stubGlobal("React", React);
+		render(
+			<EditorialModal open title="必须作答" actions={[{ label: "好", onClick: () => undefined }]}>
+				<p>正文</p>
+			</EditorialModal>,
+		);
+		expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["好"]);
+		expect(document.querySelector(".em-hint")).toBeNull();
+		fireEvent.keyDown(document, { key: "Escape" });
+		expect(screen.getByRole("dialog")).toBeTruthy();
+	});
+
+	it("renders nothing when closed", () => {
+		render(
+			<EditorialModal open={false} title="隐藏">
+				<p>正文</p>
+			</EditorialModal>,
+		);
+		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 });

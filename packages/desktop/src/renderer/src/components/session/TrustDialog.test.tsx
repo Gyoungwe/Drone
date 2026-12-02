@@ -1,7 +1,8 @@
+// @vitest-environment jsdom
 import type { TrustRequest } from "@drone/shared";
-import React, { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import React from "react";
+import { afterEach, expect, it, vi } from "vitest";
 import { TrustDialog } from "./TrustDialog";
 
 vi.mock("../../i18n", () => ({
@@ -9,6 +10,7 @@ vi.mock("../../i18n", () => ({
 		params ? `${key}:${Object.values(params).join(",")}` : key,
 }));
 vi.stubGlobal("React", React);
+afterEach(cleanup);
 
 const request = (id: string): TrustRequest => ({
 	id,
@@ -17,23 +19,30 @@ const request = (id: string): TrustRequest => ({
 });
 
 it("renders nothing without a pending request", () => {
-	expect(renderToStaticMarkup(createElement(TrustDialog, { requests: [], onRespond: vi.fn() }))).toBe("");
+	render(<TrustDialog requests={[]} onRespond={vi.fn()} />);
+	expect(screen.queryByTestId("trust-dialog")).toBeNull();
 });
 
-it("shows the folder as a warn-toned fit card with the safe choice first", () => {
-	const html = renderToStaticMarkup(
-		createElement(TrustDialog, { requests: [request("a")], onRespond: vi.fn() }),
-	);
-	expect(html).toContain('data-tone="warn"');
-	expect(html).toContain("items-start");
-	expect(html).toContain("C:\\Projects\\DHX16");
-	expect(html.indexOf("trust.deny")).toBeLessThan(html.indexOf("trust.trust<"));
-	expect(html).not.toContain("trust.queued");
+it("shows the folder in the warn-toned modal template with the safe choice first", () => {
+	render(<TrustDialog requests={[request("a")]} onRespond={vi.fn()} />);
+	const dialog = screen.getByTestId("trust-dialog");
+	expect(dialog.getAttribute("data-tone")).toBe("warn");
+	expect(dialog.textContent).toContain("C:\\Projects\\DHX16");
+	const labels = screen.getAllByRole("button").map((b) => b.textContent);
+	expect(labels).toEqual(["trust.deny", "trust.trust"]);
+	expect(dialog.textContent).not.toContain("trust.queued");
+});
+
+it("must be answered: no close button, Escape does nothing, and choices respond with their option index", () => {
+	const onRespond = vi.fn();
+	render(<TrustDialog requests={[request("a")]} onRespond={onRespond} />);
+	fireEvent.keyDown(document.body, { key: "Escape" });
+	expect(screen.getByTestId("trust-dialog")).toBeTruthy();
+	fireEvent.click(screen.getByRole("button", { name: "trust.trust" }));
+	expect(onRespond).toHaveBeenCalledWith("a", 0);
 });
 
 it("tells the user how many trust requests are still queued", () => {
-	const html = renderToStaticMarkup(
-		createElement(TrustDialog, { requests: [request("a"), request("b")], onRespond: vi.fn() }),
-	);
-	expect(html).toContain("trust.queued:1");
+	render(<TrustDialog requests={[request("a"), request("b")]} onRespond={vi.fn()} />);
+	expect(screen.getByTestId("trust-dialog").textContent).toContain("trust.queued:1");
 });
