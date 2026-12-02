@@ -2,7 +2,7 @@ import { formatBytes, type HostEnvironment, usagePercent } from "@drone/shared";
 import { useCallback, useEffect, useState } from "react";
 import { useT } from "../../i18n";
 
-/** 70%+ amber, 90%+ red: a full disk should look urgent, not like every other bar. */
+/** 70%+ amber, 90%+ red: a full disk or saturated CPU looks urgent without noisy decoration. */
 export function meterTone(percent: number | null): "" | "warn" | "danger" {
 	if (percent == null) return "";
 	if (percent >= 90) return "danger";
@@ -10,18 +10,34 @@ export function meterTone(percent: number | null): "" | "warn" | "danger" {
 	return "";
 }
 
-function Meter({ label, percent, detail }: { label: string; percent: number | null; detail: string }) {
-	const tone = meterTone(percent);
+function clampPercent(value: number | null): number | null {
+	if (value == null || !Number.isFinite(value)) return null;
+	return Math.min(100, Math.max(0, Math.round(value)));
+}
+
+function LoadGauge({ label, percent, detail }: { label: string; percent: number | null; detail: string }) {
+	const clamped = clampPercent(percent);
+	const tone = meterTone(clamped);
+	const fillClass = tone === "danger" ? "bg-err" : tone === "warn" ? "bg-warn" : "bg-ink";
+	const textClass = tone === "danger" ? "text-err" : tone === "warn" ? "text-warn" : "text-ink";
+
 	return (
-		<div className={`host-env-meter${tone ? ` host-env-meter--${tone}` : ""}`}>
-			<div className="host-env-meter-head">
-				<span>{label}</span>
-				<span className="font-mono">{percent == null ? "—" : `${percent}%`}</span>
+		<div className="rounded-xl border border-border bg-canvas/50 p-4">
+			<div className="flex items-baseline justify-between gap-2">
+				<span className="text-[12px] font-medium text-ink-dim">{label}</span>
+				<span className={`font-mono text-[20px] font-semibold tabular-nums leading-none ${textClass}`}>
+					{clamped == null ? "—" : `${clamped}%`}
+				</span>
 			</div>
-			<div className="host-env-bar">
-				<span style={{ width: `${Math.min(100, percent ?? 0)}%` }} />
+			<div className="mt-3 h-2 overflow-hidden rounded-full bg-hover">
+				<div
+					className={`h-full rounded-full transition-[width] ${fillClass}`}
+					style={{ width: `${clamped ?? 0}%` }}
+				/>
 			</div>
-			<div className="host-env-meter-detail">{detail}</div>
+			<p className="mt-2 truncate text-[11px] text-ink-faint" title={detail}>
+				{detail}
+			</p>
 		</div>
 	);
 }
@@ -35,7 +51,14 @@ function statusTone(status: HostEnvironmentStatus): string {
 	return "text-ink-dim";
 }
 
-/** 本机环境（P10）：概览 + 环境探测。只读，数据来自 main 侧固定命令。 */
+function statusDot(status: HostEnvironmentStatus): string {
+	if (status === "healthy") return "bg-ok";
+	if (status === "checking") return "bg-warn";
+	if (status === "offline") return "bg-err";
+	return "bg-ink-faint";
+}
+
+/** 本机负载卡（#17 重做）：聚焦 CPU / 内存 / 硬盘三项实时负载，原始系统与工具版本默认折叠以保持一屏清爽。 */
 export function HostEnvironmentView({
 	env,
 	loading,
@@ -57,86 +80,68 @@ export function HostEnvironmentView({
 			: error
 				? "offline"
 				: "unknown";
-	const rows: Array<[string, string]> = env
-		? [
-				[t("panel.hostEnv.os"), env.os],
-				[t("panel.hostEnv.kernel"), env.kernel],
-				[t("panel.hostEnv.arch"), env.arch],
-				...env.tools.map((tool): [string, string] => [
-					tool.label,
-					tool.version ?? t("panel.hostEnv.missing"),
-				]),
-				[t("panel.hostEnv.pythonPackages"), env.pythonPackages == null ? "—" : String(env.pythonPackages)],
-				[t("panel.hostEnv.npmPackages"), env.npmPackages == null ? "—" : String(env.npmPackages)],
-			]
-		: [];
+	const cpuPercent = clampPercent(env?.cpu.loadPercent ?? null);
+	const memPercent = env ? clampPercent(usagePercent(env.memory.totalBytes, env.memory.freeBytes)) : null;
+	const diskPercent = env?.disk ? clampPercent(usagePercent(env.disk.totalBytes, env.disk.freeBytes)) : null;
+
 	return (
 		<section className="mb-4 host-env" data-testid="host-env">
-			<details className="panel-card" open data-testid="local-host-section">
-				<summary className="flex cursor-pointer list-none items-start justify-between gap-2 rounded-lg py-1 text-left [&::-webkit-details-marker]:hidden">
+			<div
+				className="rounded-2xl border border-border bg-surface p-5 shadow-soft"
+				data-testid="local-host-section"
+			>
+				<div className="flex flex-wrap items-center justify-between gap-3">
 					<div className="min-w-0">
-						<h4 className="text-[12px] font-medium text-ink">{t("panel.hostEnv.title")}</h4>
-						<p className="mt-0.5 truncate text-[11px] text-ink-faint">
-							{env
-								? `${env.hostname} · ${t(`panel.hostEnv.status.${status}`)}`
-								: `${t("panel.hostEnv.hint")} · ${t(`panel.hostEnv.status.${status}`)}`}
-						</p>
+						<div className="flex items-center gap-2">
+							<h3 className="text-[14px] font-semibold text-ink">{t("panel.hostEnv.title")}</h3>
+							{env && <span className="truncate font-mono text-[12px] text-ink-faint">{env.hostname}</span>}
+						</div>
+						<p className="mt-0.5 text-[12px] text-ink-dim">{t("panel.hostEnv.hint")}</p>
 					</div>
-					<span
-						className={`shrink-0 rounded-full border border-border px-2 py-0.5 text-xs ${statusTone(status)}`}
-						role="status"
-					>
-						{t(`panel.hostEnv.status.${status}`)}
-					</span>
-				</summary>
-				<div className="mt-2">
-					{hideProbe ? null : (
-						<div className="mb-2 flex justify-end">
+					<div className="flex items-center gap-2">
+						<span
+							className={`inline-flex items-center gap-2 rounded-full border border-border px-3 py-1 text-[11px] font-medium ${statusTone(status)}`}
+							role="status"
+						>
+							<span className={`h-2 w-2 rounded-full ${statusDot(status)}`} aria-hidden="true" />
+							{t(`panel.hostEnv.status.${status}`)}
+						</span>
+						{!hideProbe && (
 							<button type="button" className="panel-action" onClick={onRefresh} disabled={loading}>
 								{loading ? t("panel.hostEnv.probing") : t("panel.hostEnv.probe")}
 							</button>
-						</div>
-					)}
-					{error && (
-						<p className="mb-2 rounded-md border border-err/30 bg-err/5 px-2 py-1 text-xs text-err">
-							{error}
-						</p>
-					)}
-					{env && (
-						<>
-							<div className="host-env-meters">
-								<Meter
-									label="CPU"
-									percent={env.cpu.loadPercent}
-									detail={`${env.cpu.cores} ${t("panel.hostEnv.cores")} · ${env.cpu.model}`}
-								/>
-								<Meter
-									label={t("panel.hostEnv.memory")}
-									percent={usagePercent(env.memory.totalBytes, env.memory.freeBytes)}
-									detail={`${formatBytes(env.memory.totalBytes - env.memory.freeBytes)} / ${formatBytes(env.memory.totalBytes)}`}
-								/>
-								<Meter
-									label={t("panel.hostEnv.disk")}
-									percent={env.disk ? usagePercent(env.disk.totalBytes, env.disk.freeBytes) : null}
-									detail={
-										env.disk
-											? `${formatBytes(env.disk.freeBytes)} ${t("panel.hostEnv.free")} / ${formatBytes(env.disk.totalBytes)}`
-											: "—"
-									}
-								/>
-							</div>
-							<dl className="host-env-table">
-								{rows.map(([k, v]) => (
-									<div key={k}>
-										<dt>{k}</dt>
-										<dd className="font-mono">{v}</dd>
-									</div>
-								))}
-							</dl>
-						</>
-					)}
+						)}
+					</div>
 				</div>
-			</details>
+
+				{error && (
+					<p className="mt-3 rounded-lg border border-err/30 bg-err/5 px-3 py-2 text-xs text-err">{error}</p>
+				)}
+
+				{env && (
+					<div className="mt-4 grid gap-3 sm:grid-cols-3">
+						<LoadGauge
+							label="CPU"
+							percent={cpuPercent}
+							detail={`${env.cpu.cores} ${t("panel.hostEnv.cores")} · ${env.cpu.model}`}
+						/>
+						<LoadGauge
+							label={t("panel.hostEnv.memory")}
+							percent={memPercent}
+							detail={`${formatBytes(env.memory.totalBytes - env.memory.freeBytes)} / ${formatBytes(env.memory.totalBytes)}`}
+						/>
+						<LoadGauge
+							label={t("panel.hostEnv.disk")}
+							percent={diskPercent}
+							detail={
+								env.disk
+									? `${formatBytes(env.disk.freeBytes)} ${t("panel.hostEnv.free")} / ${formatBytes(env.disk.totalBytes)}`
+									: "—"
+							}
+						/>
+					</div>
+				)}
+			</div>
 		</section>
 	);
 }
@@ -145,7 +150,6 @@ export function HostEnvironmentCard({
 	refreshSignal = 0,
 	hideProbe = false,
 }: {
-	/** Increment to re-probe from a page-level refresh button. */
 	refreshSignal?: number;
 	hideProbe?: boolean;
 } = {}) {
@@ -182,7 +186,7 @@ export function HostEnvironmentCard({
 	);
 }
 
-/** 主机 · 设置：只读权限展示（不提供编辑，编辑仍走登记表单）。 */
+/** 主机 · 设置：只读权限展示（保留导出，按需折叠查看）。 */
 export function HostPermissions({
 	authState,
 	managed,

@@ -59,7 +59,6 @@
 	"file-lines\tpackages/desktop/src/main/ui-plugins/runtime-host.test.ts": 836,
 	"file-lines\tpackages/desktop/src/main/ui-plugins/runtime-source.test.ts": 530,
 	"file-lines\tpackages/desktop/src/renderer/src/components/composer/Composer.tsx": 694,
-	"file-lines\tpackages/desktop/src/renderer/src/components/panel/ComputePane.tsx": 760,
 	"file-lines\tpackages/desktop/src/renderer/src/components/panel/SubagentsPane.tsx": 1142,
 	"file-lines\tpackages/desktop/src/renderer/src/components/session/SessionTabBar.tsx": 556,
 	"file-lines\tpackages/desktop/src/renderer/src/components/settings/PermissionsPanel.tsx": 672,
