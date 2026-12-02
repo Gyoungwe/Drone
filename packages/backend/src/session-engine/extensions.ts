@@ -319,7 +319,9 @@ export function buildSessionExtensionFactories(
 			},
 		}),
 	);
-	if (harness.recall && deps.memory)
+	if (harness.recall && deps.memory) {
+		// 会话创建时预热模型偏好缓存：摘要时只读内存，不在 agent_end 之后插入一次磁盘 I/O（会改变后台摘要与下一轮的先后）
+		const preferencesLoaded = deps.getSummaryModel?.();
 		factories.push(
 			makeMemoryExtension({
 				store: deps.memory,
@@ -332,6 +334,7 @@ export function buildSessionExtensionFactories(
 					: {}),
 				summarize: async (transcript, model) => {
 					if (!model) return "";
+					await preferencesLoaded;
 					const runtime = await deps.getModelRuntime();
 					const response = await runtime.completeSimple(
 						(await summaryModel(runtime, deps.getSummaryModel)) ??
@@ -350,6 +353,7 @@ export function buildSessionExtensionFactories(
 				},
 			}),
 		);
+	}
 	factories.push(makeChannelWatchExtension({ agentDir: getAgentDir(), cwd }));
 	factories.push(makeTodoReminderExtension());
 	factories.push(makeBioExtension());
