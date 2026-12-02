@@ -17,8 +17,8 @@
 	"dependencies": {
 		"@drone/compute": "*",
 		"@drone/shared": "*",
-		"@earendil-works/pi-ai": "1.1.0",
-		"@earendil-works/pi-coding-agent": "1.1.0",
+		"@earendil-works/pi-ai": "1.7.0",
+		"@earendil-works/pi-coding-agent": "1.7.0",
 		"@gyoungwe/plugin-api": "3.0.0",
 		"@xmldom/xmldom": "^0.8.13",
 		"croner": "^11.0.1",

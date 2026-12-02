@@ -80,8 +80,10 @@ export function makeCapabilityExtension(runtime: CapabilityRuntime, academicRoot
 			rememberRoute(text, false);
 		});
 		pi.on("before_agent_start", async (event, ctx) => {
-			const route = pendingRoute;
-			pendingRoute = null;
+			// An extension triggerTurn run has no user turn to card or ARS hook to run; the pending route waits.
+			const user = event.messageType === "user";
+			const route = user ? pendingRoute : null;
+			if (user) pendingRoute = null;
 			if (route) {
 				try {
 					await pi.sendMessage(
@@ -97,7 +99,7 @@ export function makeCapabilityExtension(runtime: CapabilityRuntime, academicRoot
 					// The card explains the turn. Failing to display it must not block the reply.
 				}
 			}
-			const academic = await bridge?.beforeAgentStart(event, ctx);
+			const academic = user ? await bridge?.beforeAgentStart(event, ctx) : undefined;
 			let systemPrompt = academic?.systemPrompt ?? event.systemPrompt;
 			const visible = runtime.state().visibleSkills;
 			if (visible.some((name) => workflowProfile(name) && workflowProfile(name)?.direction !== "internal"))

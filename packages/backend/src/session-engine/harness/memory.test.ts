@@ -44,7 +44,7 @@ function session(
 	return {
 		call: (name: string, params: unknown) => tools[name]!.execute("t", params, undefined, undefined, ctx),
 		prompt: async (prompt: string, systemPrompt = "base") =>
-			(await handlers.before_agent_start?.({ prompt, systemPrompt }, ctx)) as
+			(await handlers.before_agent_start?.({ messageType: "user", prompt, systemPrompt }, ctx)) as
 				| { systemPrompt: string }
 				| undefined,
 		end: (messages: unknown[]) => handlers.agent_end?.({ messages }, ctx),

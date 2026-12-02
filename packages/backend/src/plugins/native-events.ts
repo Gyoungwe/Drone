@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext, ExtensionEvent } from "@earendil-works/pi-coding-agent";
 
-/** JSON event contracts exercised by the managed native adapter on Pi 1.1.0. */
+/** JSON event contracts exercised by the managed native adapter on Pi 1.7.0. */
 export const NATIVE_EVENTS = [
 	"session_start",
 	"session_shutdown",

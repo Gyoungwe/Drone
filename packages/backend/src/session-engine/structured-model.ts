@@ -82,8 +82,8 @@ export async function generateStructuredModel(
 		throw new Error("Model must return exactly one structured_result call; no model tools were executed");
 	const value = structuredResultValue(tool, calls[0]);
 	const usage = reportedUsage(reply);
-	// Pi 1.1.0's cache warmer likewise treats all-zero rates as unavailable economics.
-	// Preserve observed charges; a default SDK cost zero with no usable rate is unknown.
+	// All-zero catalog rates mean unavailable economics. Preserve observed charges (provider-billed
+	// totals in Pi 1.7.0 too); a default SDK cost zero with no usable rate is unknown.
 	const priced = [model.cost, ...(model.cost.tiers ?? [])].some(
 		(rates) => rates.input > 0 || rates.output > 0 || rates.cacheRead > 0 || rates.cacheWrite > 0,
 	);

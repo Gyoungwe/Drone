@@ -94,7 +94,7 @@ managed Pi proxy 的属性读取本身会明确拒绝未支持 API。`createKnow
 
 ## 2026-10-28：SDK 退订与通用通知
 
-官方 `events.on()` 返回退订函数，测试替身应使用 `createEventBus`。Pi 1.1.0 的 session.dispose 不会移除 extension onError 监听，`session/extension-errors.ts` 用同 callback 的公共 runner.onError 退订，并覆盖 reload；升级 SDK 后需重新验证删除条件。notify 沿通用 SessionEvent 发送到 toast，主/子会话结束后旧 context 不能继续发，消息不落 trace，不能依赖知识插件。生成 `.pi` 后对 manifest 运行 Biome formatter，并验证 source/output 哈希；不手工修改 bundle。
+官方 `events.on()` 返回退订函数，测试替身应使用 `createEventBus`。Pi 1.1.0 的 session.dispose 不会移除 extension onError 监听，`session/extension-errors.ts` 用同 callback 的公共 runner.onError 退订，并覆盖 reload；2026-12-02 按 Pi 1.7.0 复核：`dispose()` 只 `invalidate` runner，`errorListeners` 仍不清空，退订保留；再升级 SDK 后需重新验证删除条件。notify 沿通用 SessionEvent 发送到 toast，主/子会话结束后旧 context 不能继续发，消息不落 trace，不能依赖知识插件。生成 `.pi` 后对 manifest 运行 Biome formatter，并验证 source/output 哈希；不手工修改 bundle。
 
 ## 2026-10-26：可选 IPC 参数与显式 undefined
 
@@ -450,7 +450,7 @@ PDF Canvas 设置 max-width 时不可同时固定 CSS height；否则窄侧栏�
 
 ## 2026-10-26：插件关闭回执与 Node 读权限
 
-锁定 Pi 1.1.0 的 `AgentSession.dispose()` 不发送 `session_shutdown`。SessionEngine 必须先启动扩展关闭通知，同时启动 SDK abort，等待两者结束后才 dispose：关闭 hook 可能等待工具收到 AbortSignal，工具也可能等待关闭 hook 释放 UI 请求，串行等待任一方都会互等。即使某一步失败，也要完成其他清理并聚合错误；官方 ExtensionRunner 会把 hook 异常转为 onError，需在关闭期间订阅 session_shutdown 错误，不能仅检查 emit() 是否拒绝。会话关闭和应用退出都要等待整条链路；并发关闭共用同一次销毁。`packages/backend/test/session-shutdown-sdk.test.mjs` 用真实 SDK 工具回归两种依赖方向；worker 回收还须核对真实 PID，不能以 dispose 被调用替代退出回执。
+锁定 Pi 1.1.0 的 `AgentSession.dispose()` 不发送 `session_shutdown`（1.7.0 复核仍不发送）。SessionEngine 必须先启动扩展关闭通知，同时启动 SDK abort，等待两者结束后才 dispose：关闭 hook 可能等待工具收到 AbortSignal，工具也可能等待关闭 hook 释放 UI 请求，串行等待任一方都会互等。即使某一步失败，也要完成其他清理并聚合错误；官方 ExtensionRunner 会把 hook 异常转为 onError，需在关闭期间订阅 session_shutdown 错误，不能仅检查 emit() 是否拒绝。会话关闭和应用退出都要等待整条链路；并发关闭共用同一次销毁。`packages/backend/test/session-shutdown-sdk.test.mjs` 用真实 SDK 工具回归两种依赖方向；worker 回收还须核对真实 PID，不能以 dispose 被调用替代退出回执。
 
 Node permission 的目录读取授权会跟随包内数据符号链接。只校验入口 realpath 不够：新的 desktopRuntime 在启动前检查整个包的链接目标，拒绝包外链接。该检查仍依赖启动期间安装目录不被其他宿主流程改写；完整包不可变快照/安装代次属于 P6，不能将预扫描描述为解决任意并发文件替换。
 
@@ -532,7 +532,7 @@ Pi 1.1.0 的 `AgentSession.dispose()` 只中止/失效内部运行时，不会�
 
 ## 2026-10-28 · SDK append 失败后的内存 phantom 与 reload
 
-Pi 1.1.0 的 SessionManager 先把 append entry 加入内存，再写磁盘；EISDIR 后 reload 仍复用这个 manager。不要从 reload 成功推断数据已保存，也不要继续 sendMessage 以 phantom leaf 为 parent 延长磁盘链。TaskApplication 必须 fail closed、保留最后 committed 诊断，真正从磁盘重开后验证；禁止 poke SDK 私有数组做假 rollback。extension 的 events.on 监听会在 invalidate 被解除，不能靠 bus listener 伪装跨 reload 持久状态。实际双入口反证和 S2 剩余边界见[TaskSession 证据](pluginization/native-plugin-task-session-actor-evidence.md)。
+Pi 1.1.0 的 SessionManager 先把 append entry 加入内存，再写磁盘；Pi 1.7.0 写盘失败会把该条目从内存回滚（leaf 回到上一条），但 EISDIR 后 reload 仍复用这个 manager，下面的围栏照旧需要。不要从 reload 成功推断数据已保存，也不要继续 sendMessage 以 phantom leaf 为 parent 延长磁盘链。TaskApplication 必须 fail closed、保留最后 committed 诊断，真正从磁盘重开后验证；禁止 poke SDK 私有数组做假 rollback。extension 的 events.on 监听会在 invalidate 被解除，不能靠 bus listener 伪装跨 reload 持久状态。实际双入口反证和 S2 剩余边界见[TaskSession 证据](pluginization/native-plugin-task-session-actor-evidence.md)。
 
 ### 已安装 UI 构建产物不能写回其原生来源树
 
@@ -1003,7 +1003,7 @@ backend 类型在桌面端的 `typecheck` 里看不见，报的是
 错误信息指向 Pi SDK 的导出不存在，看起来像 SDK 版本对不上。
 
 真因是 `postinstall: patch-package` 没跑。仓库给
-`@earendil-works+pi-coding-agent@1.1.0` 和 `thinking-orbs@0.3.1` 打了补丁；
+`@earendil-works+pi-coding-agent@1.7.0`（升级前是 1.1.0）和 `thinking-orbs@0.3.1` 打了补丁；
 补丁没应用，SDK 的类型导出就少了一截。
 
 修法：worktree 里补跑一次 `npx patch-package`。

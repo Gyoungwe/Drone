@@ -124,8 +124,9 @@ export function makeHarnessGuardExtension(
 				state = createHarnessGuardState();
 			});
 			// A fresh user turn can choose a new approach. The previous stop remains in the trace.
-			pi.on("before_agent_start", (_event, ctx) => {
-				if (!sessionId(ctx)) return;
+			// An extension triggerTurn run (messageType "custom") is no new user decision and keeps the stop.
+			pi.on("before_agent_start", (event, ctx) => {
+				if (event.messageType !== "user" || !sessionId(ctx)) return;
 				try {
 					state = createHarnessGuardState();
 					persist(ctx);

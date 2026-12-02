@@ -206,6 +206,9 @@ export function makeMemoryExtension({
 				pi.registerTool(tool as never);
 			pi.on("before_agent_start", async (event, ctx) => {
 				if (!trusted(ctx)) return undefined;
+				// Only a user prompt is memory input; an extension triggerTurn run reuses the recalled block.
+				if (event.messageType !== "user")
+					return block ? { systemPrompt: `${event.systemPrompt}\n\n${block}` } : undefined;
 				const sessionId = ctx.sessionManager.getSessionId();
 				const prompt = cleanMemoryText(event.prompt, 200);
 				if (prompt) {

@@ -8,7 +8,7 @@ import { hostText } from "../reply-language";
 
 const log = createLogger("plugin-sandbox");
 
-/** Pi 1.1.0's pre-import hook is patched locally; remove the patch once upstream provides this hook. */
+/** Pi 1.7.0's pre-import hook is patched locally; remove the patch once upstream provides this hook. */
 export function sandboxExtensionFactory(
 	runtimeDirectory: string,
 	trustedEntrypoints: readonly string[],

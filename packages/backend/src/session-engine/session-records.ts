@@ -51,7 +51,7 @@ export class SessionRecordStore {
 		return new Error(`Session records need disk reopen: ${state.fault}`, { cause: error });
 	}
 
-	/** Pi 1.1.0 appends to memory before writing. Validate its public JSONL boundary, without opening/creating it. */
+	/** Pi 1.7.0 rolls a failed append back in memory; still validate its public JSONL boundary, without opening/creating it. */
 	private inspect(entry: RegisteredSession, state: RecordState): Durability {
 		const manager = entry.session.sessionManager;
 		const branch = manager.getBranch();

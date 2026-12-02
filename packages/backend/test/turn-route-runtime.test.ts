@@ -155,10 +155,13 @@ describe("describeTurn", () => {
 			},
 		} as any);
 		await handlers.get("input")?.({ type: "input", text: "检索灰飞虱性别决定论文", source: "interactive" });
-		await handlers.get("before_agent_start")?.({ systemPrompt: "base" });
-		await handlers.get("before_agent_start")?.({ systemPrompt: "base" });
+		// A custom-message run (Pi 1.7.0 triggerTurn) neither cards nor consumes the user's pending route.
+		await handlers.get("before_agent_start")?.({ messageType: "custom", systemPrompt: "base" });
+		expect(sent).toEqual([]);
+		await handlers.get("before_agent_start")?.({ messageType: "user", systemPrompt: "base" });
+		await handlers.get("before_agent_start")?.({ messageType: "user", systemPrompt: "base" });
 		await handlers.get("input")?.({ type: "input", text: "你好", source: "interactive" });
-		await handlers.get("before_agent_start")?.({ systemPrompt: "base" });
+		await handlers.get("before_agent_start")?.({ messageType: "user", systemPrompt: "base" });
 		expect(sent.map((message) => message.customType)).toEqual(["drone-turn-route", "drone-turn-route"]);
 		const [search, hello] = sent.map((message) =>
 			turnRouteLines(message.details?.route as any).lines.join("\n"),

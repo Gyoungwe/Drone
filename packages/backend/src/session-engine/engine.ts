@@ -40,7 +40,7 @@ export class SessionEngine {
 	dispose(session: AgentSession): Promise<void> {
 		const pending = this.disposals.get(session);
 		if (pending) return pending;
-		// Pi 1.1.0 dispose() does not emit shutdown. Start notification before
+		// Pi 1.1.0–1.7.0 dispose() does not emit shutdown. Start notification before
 		// cancellation, but await both together: hooks may wait for aborted tools,
 		// and tools may wait for UI/resources released by their shutdown hook.
 		const disposal = Promise.resolve().then(async () => {

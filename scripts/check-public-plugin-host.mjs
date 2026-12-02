@@ -14,15 +14,15 @@ import { pathToFileURL } from "node:url";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const HOST_FAMILY = [
-	"chord",
 	"pi-agent-core",
 	"pi-ai",
 	"pi-codemode",
 	"pi-coding-agent",
 	"pi-mcp",
+	"pi-schema",
 	"pi-telemetry",
 	"pi-tui",
-].map((name) => `@earendil-works/${name}@1.1.0`);
+].map((name) => `@earendil-works/${name}@1.7.0`);
 const packages = [
 	{
 		name: "@gyoungwe/pi-evidence",

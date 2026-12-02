@@ -134,7 +134,7 @@ P5 同包 UI/native 绑定、计划写入、真实 legacy writer 交接与共享
 ## 硬约束（改代码前必知）
 
 - renderer 绝不 import pi 包，只经 `window.pi`（preload）通信
-- Pi SDK 运行时值导入统一收敛在 `packages/backend/src/session-engine/**`（钉 1.1.0）；会话实现由 `session-service.ts` 持有，host 经 `BackendServices.sessions` 接入
+- Pi SDK 运行时值导入统一收敛在 `packages/backend/src/session-engine/**`（钉 1.7.0）；会话实现由 `session-service.ts` 持有，host 经 `BackendServices.sessions` 接入
 - 新增 IPC 依次同步 `shared/src/host-api/<domain>.ts`、`desktop/src/preload/index.ts`、`main/ipc/` 对应域和 backend，事件在 `main/ipc/index.ts` 转发。
 - preload 必须保持 CJS（sandbox 限制，见 PITFALLS）
 - 新增 UI 文案：`i18n/zh.ts` + `en.ts` 双字典都要加
@@ -164,7 +164,7 @@ P2 知识源码与插件入口迁移、插件仓库全量门禁和 Git 历史验
 
 插件化与 OmicOS 计划缺口清理顺序见 [pluginization/gap-closure-plan.md](pluginization/gap-closure-plan.md)。
 范围外与未来可选工作的下一阶段优先级、依赖和授权矩阵见 [next-stage-scope-plan.md](next-stage-scope-plan.md)。
-P0 权限执行切片、plugin-api v1 合同治理与当前进程沙箱实现见 [p0-security-api-evidence.md](pluginization/p0-security-api-evidence.md)；进程沙箱代码位于 `packages/backend/src/plugin-sandbox.ts`，回归测试位于 `packages/backend/test/plugin-sandbox.test.ts`。不支持网络权限的运行时拒绝加载插件；正式安装包现携带经校验的 Node 26.12.1 worker，macOS arm64 原始第三方 TS 包的真实 GUI/联网拒绝/停用恢复见 [正式沙箱证据](pluginization/packaged-plugin-sandbox-evidence.md)。自动发现代理位于 `packages/backend/src/session-engine/sandbox-loader.ts`，双 trust pass 回归位于 `packages/backend/test/plugin-sandbox-loader.test.ts`，Pi 1.1.0 的 import 前钩子与安装脚本禁用补丁位于 `patches/@earendil-works+pi-coding-agent+1.1.0.patch`。 合并点 `main=84244eb6` 的最终门禁见同一证据的 `mainIntegration`；未完成项不变。
+P0 权限执行切片、plugin-api v1 合同治理与当前进程沙箱实现见 [p0-security-api-evidence.md](pluginization/p0-security-api-evidence.md)；进程沙箱代码位于 `packages/backend/src/plugin-sandbox.ts`，回归测试位于 `packages/backend/test/plugin-sandbox.test.ts`。不支持网络权限的运行时拒绝加载插件；正式安装包现携带经校验的 Node 26.12.1 worker，macOS arm64 原始第三方 TS 包的真实 GUI/联网拒绝/停用恢复见 [正式沙箱证据](pluginization/packaged-plugin-sandbox-evidence.md)。自动发现代理位于 `packages/backend/src/session-engine/sandbox-loader.ts`，双 trust pass 回归位于 `packages/backend/test/plugin-sandbox-loader.test.ts`，Pi 1.7.0 的 import 前钩子与安装脚本禁用补丁位于 `patches/@earendil-works+pi-coding-agent+1.7.0.patch`。 合并点 `main=84244eb6` 的最终门禁见同一证据的 `mainIntegration`；未完成项不变。
 2026-10-24 研究边界分支已合入双仓库 `main`，源码基线 Drone `c14f3154` / drone-plugins `ff1d659`；合并后检查与未完成项见[研究边界证据](releases/research-boundary-acceptance-2026-10-24.json)。
 迁移后正式安装包本地两源研究闭环、重启新会话接续、来源过期/恢复与当时发现的分类问题见 [研究 GUI 证据](pluginization/research-workflow-gui-evidence.md) 和 [机器回执](releases/research-workflow-gui-acceptance-2026-10-24.json)；2026-10-25 已快进合入 `main=fe41db7e`，合并后完整门禁见 `mainIntegration`；分类后续状态见下方修复证据。
 
