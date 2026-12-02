@@ -1,7 +1,7 @@
 /*
- * V2 会话右侧「边栏」（重做版）：只有两节——产物（有才出现）与轨迹（一行一步）。
- * 状态 / 百分比已在会话顶栏与过程块里，这里不重复；去框化细线、语义 Token、4px 网格。
- * 节点圆点、代码块、链接按钮沿用 conversation.css / popups.css。
+ * V2 会话右侧「边栏」：进度 / 工作目录 / 上下文三节，各自可折叠，节间一条细线。
+ * 平铺在画布上（与左边栏同层），序号圆、方形图标格、树形缩进；颜色全走语义 Token，4px 网格。
+ * 代码块、明细标签沿用 conversation.css / popups.css。
  */
 
 .v2-sync {
@@ -9,35 +9,56 @@
 	min-height: 0;
 	flex: 1;
 	flex-direction: column;
-	gap: var(--space-5);
 	overflow-y: auto;
-	padding: var(--space-4) var(--space-3) var(--space-5);
+	padding: 0 var(--space-2) var(--space-5);
 }
 
-.v2-sync-group {
-	display: flex;
-	flex-direction: column;
+/* ---------- 一节 ---------- */
+.v2-fold {
+	padding: var(--space-3) 0;
+	border-bottom: 1px solid var(--color-border);
 }
 
-/* 节标题：小号字 + 等宽计数，右侧可挂「跟随」 */
-.v2-sync-section {
+.v2-fold:last-child {
+	border-bottom: 0;
+}
+
+.v2-fold-head {
 	display: flex;
 	align-items: center;
 	gap: var(--space-2);
-	min-height: 24px;
-	padding: 0 var(--space-1) var(--space-1);
-	font-size: 11px;
-	font-weight: 600;
-	letter-spacing: 0.04em;
-	color: var(--color-ink-dim);
+	padding: 0 var(--space-1);
 }
 
-.v2-sync-count {
-	font-family: var(--v2-font-mono, ui-monospace, monospace);
-	font-size: 11px;
-	font-weight: 400;
-	font-variant-numeric: tabular-nums;
+.v2-fold-title {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 28px;
+	padding: 0 var(--space-1);
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--color-ink);
+	cursor: pointer;
+}
+
+.v2-fold-title:hover {
+	background: var(--color-hover);
+}
+
+.v2-fold-title svg {
 	color: var(--color-ink-faint);
+	transition: transform 160ms var(--ease-editorial, ease);
+}
+
+.v2-fold-body {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding-top: var(--space-2);
 }
 
 .v2-follow {
@@ -49,7 +70,6 @@
 	background: transparent;
 	font-size: 11px;
 	font-weight: 500;
-	letter-spacing: 0;
 	color: var(--color-ink-dim);
 	cursor: pointer;
 }
@@ -61,83 +81,130 @@
 
 .v2-sync-empty {
 	margin: 0;
-	padding: var(--space-1);
+	padding: var(--space-1) var(--space-2);
 	font-size: 12px;
 	color: var(--color-ink-faint);
 }
 
-/* ---------- 轨迹：一行一步 ---------- */
-.v2-sync-row {
+/* ---------- 进度：序号圆 + 文字 ---------- */
+.v2-prog {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.v2-prog-row {
 	display: flex;
 	width: 100%;
-	height: 30px;
+	min-height: 34px;
 	align-items: center;
-	gap: var(--space-2);
-	padding: 0 var(--space-1);
+	gap: var(--space-3);
+	padding: 3px var(--space-2);
 	border: 0;
-	border-radius: var(--radius-sm);
+	border-radius: var(--radius-md);
 	background: transparent;
 	text-align: left;
+}
+
+button.v2-prog-row {
 	cursor: pointer;
 }
 
-.v2-sync-row:hover {
+button.v2-prog-row:hover {
 	background: var(--color-hover);
 }
 
-.v2-sync-row > .v2-step-node {
-	margin-top: 0;
-}
-
-.v2-sync-row-title {
-	min-width: 0;
-	flex: 1;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	font-size: 12px;
+.v2-prog-mark {
+	display: grid;
+	width: 22px;
+	height: 22px;
+	flex: none;
+	place-items: center;
+	border: 1.5px solid transparent;
+	border-radius: 999px;
+	background: var(--color-hover);
+	font: 600 11px / 1 var(--v2-font-mono, ui-monospace, monospace);
+	font-variant-numeric: tabular-nums;
 	color: var(--color-ink-dim);
 }
 
-.v2-sync-row-title.is-done {
+.v2-prog-mark.is-done {
+	background: var(--color-ink);
+	color: var(--color-on-ink);
+}
+
+.v2-prog-mark.is-active {
+	border-color: var(--color-ink);
+	background: transparent;
 	color: var(--color-ink);
 }
 
-.v2-sync-row-title.is-active,
-.v2-sync-row-title.is-open {
+.v2-prog-mark.is-waiting {
+	border-color: var(--color-warn);
+	background: var(--color-warn-bg);
+	color: var(--color-warn);
+}
+
+.v2-prog-mark.is-error {
+	border-color: var(--color-err);
+	background: transparent;
+	color: var(--color-err);
+}
+
+.v2-prog-text {
+	min-width: 0;
+	flex: 1;
+	font-size: 13px;
+	line-height: 20px;
+	color: var(--color-ink-2);
+	overflow-wrap: anywhere;
+}
+
+.is-done > .v2-prog-text,
+.is-done > .v2-prog-row > .v2-prog-text {
+	color: var(--color-ink-faint);
+	text-decoration: line-through;
+	text-decoration-color: var(--color-border-strong);
+}
+
+.is-active > .v2-prog-text,
+.is-active > .v2-prog-row > .v2-prog-text,
+.is-waiting > .v2-prog-row > .v2-prog-text {
 	font-weight: 600;
 	color: var(--color-ink);
 }
 
-.v2-sync-row-title.is-error {
+.is-error > .v2-prog-row > .v2-prog-text {
 	color: var(--color-err);
 }
 
-.v2-sync-row-meta {
+.v2-prog-meta {
 	flex: none;
-	font-family: var(--v2-font-mono, ui-monospace, monospace);
-	font-size: 11px;
+	font: 400 11px / 20px var(--v2-font-mono, ui-monospace, monospace);
 	font-variant-numeric: tabular-nums;
 	color: var(--color-ink-faint);
 }
 
-.v2-sync-row-meta.is-waiting {
+.is-waiting > .v2-prog-row > .v2-prog-meta {
 	font-weight: 500;
 	color: var(--color-warn);
 }
 
-/* 展开的明细：左侧 2px 细线跟着这一步的状态色 */
+/* 展开的明细：从序号圆下方垂下一条 2px 状态色细线 */
 .v2-sync-detail {
 	display: flex;
 	flex-direction: column;
 	gap: var(--space-2);
-	margin: var(--space-1) 0 var(--space-2) 7px;
-	padding: var(--space-1) 0 var(--space-1) var(--space-3);
+	margin: 2px var(--space-2) var(--space-2) 18px;
+	padding: var(--space-1) 0 var(--space-1) var(--space-4);
 	border-left: 2px solid var(--color-border-strong);
 }
 
 .v2-sync-detail.is-done {
-	border-left-color: var(--color-ok);
+	border-left-color: var(--color-ink);
 }
 
 .v2-sync-detail.is-active {
@@ -153,58 +220,109 @@
 }
 
 .v2-sync-target {
-	font-family: var(--v2-font-mono, ui-monospace, monospace);
-	font-size: 11px;
-	line-height: 16px;
+	font: 400 11px / 16px var(--v2-font-mono, ui-monospace, monospace);
 	color: var(--color-ink-dim);
 	overflow-wrap: anywhere;
 }
 
-/* ---------- 产物：整行点开预览，右侧「来源」 ---------- */
-.v2-artifact {
+/* ---------- 工作目录：树 ---------- */
+.v2-tree {
 	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.v2-tree-node {
+	display: flex;
+	width: 100%;
+	height: 32px;
 	align-items: center;
 	gap: var(--space-2);
-	border-radius: var(--radius-sm);
-}
-
-.v2-artifact:hover {
-	background: var(--color-hover);
-}
-
-.v2-artifact-main {
-	display: flex;
-	min-width: 0;
-	flex: 1;
-	flex-direction: column;
-	gap: 1px;
-	padding: 6px var(--space-1);
+	padding: 0 var(--space-2);
 	border: 0;
+	border-radius: var(--radius-md);
 	background: transparent;
+	font-size: 13px;
+	color: var(--color-ink-2);
 	text-align: left;
 	cursor: pointer;
 }
 
-.v2-artifact-name {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	font-size: 12px;
-	font-weight: 500;
+.v2-tree-node:hover {
+	background: var(--color-hover);
+}
+
+.v2-tree-node svg {
+	flex: none;
+	color: var(--color-ink-faint);
+	transition: transform 160ms var(--ease-editorial, ease);
+}
+
+.v2-tree-children {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 2px 0 var(--space-2) var(--space-6);
+}
+
+/* ---------- 方形图标格的一行（文件 / 上传 / 记忆） ---------- */
+.v2-tile-row {
+	display: flex;
+	width: 100%;
+	min-width: 0;
+	height: 36px;
+	align-items: center;
+	gap: var(--space-3);
+	padding: 0 var(--space-2);
+	border: 0;
+	border-radius: var(--radius-md);
+	background: transparent;
+	font-size: 13px;
+	color: var(--color-ink-2);
+	text-align: left;
+}
+
+button.v2-tile-row {
+	cursor: pointer;
+}
+
+button.v2-tile-row:hover {
+	background: var(--color-hover);
 	color: var(--color-ink);
 }
 
-.v2-artifact-path {
+.v2-tile {
+	display: grid;
+	width: 24px;
+	height: 24px;
+	flex: none;
+	place-items: center;
+	overflow: hidden;
+	border-radius: 6px;
+	background: var(--color-hover);
+	color: var(--color-ink-dim);
+}
+
+.v2-tile-img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.v2-tile-name {
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-	font: 400 11px / 16px var(--v2-font-mono, ui-monospace, monospace);
+}
+
+.v2-tile-note {
 	color: var(--color-ink-faint);
 }
 
-.v2-artifact > .v2-link-btn {
-	flex: none;
-	align-self: center;
-	padding-right: var(--space-1);
+.v2-ctx-label {
+	padding: var(--space-2) var(--space-2) var(--space-1);
 	font-size: 11px;
+	font-weight: 500;
+	color: var(--color-ink-faint);
 }

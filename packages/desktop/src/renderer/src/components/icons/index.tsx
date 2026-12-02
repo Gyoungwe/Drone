@@ -18,12 +18,14 @@ import {
 	Delete02Icon,
 	Download01Icon,
 	Edit02Icon,
+	File01Icon,
 	Folder01Icon,
 	GitCompareIcon,
 	GitForkIcon,
 	HelpCircleIcon,
 	CopyCheckIcon as HiCopyCheck,
 	PuzzleIcon as HiPuzzle,
+	Image01Icon,
 	InformationCircleIcon,
 	LayoutLeftIcon,
 	LayoutRightIcon,
@@ -356,4 +358,12 @@ export function InfoIcon({ size = 14, className }: IconProps) {
 /** 会话列表（顶栏溢出菜单） */
 export function ListIcon({ size = 14, className }: IconProps) {
 	return <Hi icon={Menu01Icon} size={size} className={className} />;
+}
+
+/** 文件 / 图片（右侧栏工作目录与上下文里的文件格） */
+export function FileIcon({ size = 14, className }: IconProps) {
+	return <Hi icon={File01Icon} size={size} className={className} />;
+}
+export function ImageFileIcon({ size = 14, className }: IconProps) {
+	return <Hi icon={Image01Icon} size={size} className={className} />;
 }

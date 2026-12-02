@@ -110,9 +110,12 @@
 - 流光地平线 `<HorizonStream progress state ticks />`：复用启动动画 `drawHorizonProgress`，`toneFor(palette, state)` 换色（等你定琥珀、停止 / 出错灰）。
 - 右侧栏 `<SidePane {...SyncPanelProps} onClose />`：「边栏」与「预览」同级标签；开合按钮 `<PaneToggle open onClick />` 与左边栏折叠按钮同款（`workbench-nav-collapse` 样式、`PanelRightIcon` 镜像），开着在页签行右端、收起后在会话顶栏同一位置，中线与左边栏折叠按钮同线。点对话里的超链接（Markdown / 交付卡 → `useUiStore.openResourcePreview`）自动打开并切到预览，
   预览复用旧资源阅读器 `ResourceSidebar`（本地文件按类型、网页、外部协议），`.v2-preview` 换成 V2 外观；关掉预览（`clearResourcePreview`）回到边栏。
-- 边栏 `<SyncPanel run focusedStepId autoSync onToggleAutoSync onFocusStep onToggleStep renderers? />`（样式 `conversation/sync-panel.css`）：只有两节——产物（有才出现，整行点开 = 预览，「来源」= `onFocusStep`）与轨迹（一行一步：节点 + 标题 + 耗时，对象 / 正文 / 输出点开才看）；
-  状态与百分比不在边栏重复，「跟随」只在运行时出现。点步骤 = `onToggleStep(id, open)`：展开着就收起（并停止跟随），否则展开。
-  `renderers: Partial<Record<StepKind, (step, run) => ReactNode>>` 供插件自定义竖版详情。过程块的流光线只在运行 / 等你定时出现。
+- 边栏 `<SyncPanel run focusedStepId autoSync onToggleAutoSync onFocusStep onToggleStep renderers? />`（样式 `conversation/sync-panel.css`，平铺在画布上与左边栏同层）：三节可折叠 `<Fold title tool? />`——
+  **进度** `ProgressList`（`PaneProgress.tsx`）：有任务清单（`transcript.todos`，todo 工具）就列清单，没有就列本轮步骤；序号圆：完成 = 墨底对勾 + 删除线，进行中 = 墨线圈加粗，未开始 = 灰底序号，等你定琥珀、失败红；步骤行点开看对象 / 正文 / 输出，再点收起（`onToggleStep(id, open)`，同时停止跟随）。「跟随」只在运行且没有清单时出现。
+  **工作目录** `FoldersTree`：项目根（日常空间显示「日常空间」）下的项目说明（`AGENTS.md` → `CLAUDE.md`，宿主 `previewFile` 探测，只把 ENOENT 当没有）+ 本会话交付过的文件（`collectDeliveries`）按相对文件夹分组，最近的文件夹默认展开；文件行 = 方形图标格 + 「名 · 扩展名」，点开 = 右侧栏预览。
+  **上下文** `ContextList`：本会话上传的图片（缩略图格，「图片 n」）+ 进上下文的记忆（`memoryEntries(cwd)` 的文件型条目，项目层在前，最多 6 条，点开去「知识与记忆」的记忆层）。
+  纯逻辑 `pane-model.ts`（`outputFolders / folderOf / uploadedImages / contextMemories`），数据 `usePaneContext()`；行模板 `<TileRow icon name note? title? onClick? />` 供后续同类清单复用。
+  `renderers: Partial<Record<StepKind, (step, run) => ReactNode>>` 供插件自定义步骤详情。过程块的流光线只在运行 / 等你定时出现。
 - 会话草坪 `<SessionMeadow progress state labels />`：启动动画同一幅场景（`drawSun / drawMeadow / drawHorizonProgress / drawMilestones / drawSquadron`），
   `nextLead(shown, target, state)` 控制生长、`nextMaturity` 控制植物由小到大（`SplashFrame.maturity`），会话草坪不画太阳；地标注释 `meadowLabels(run, t)` 取本轮真实步骤（失败步骤为「{种类}调用失败」并带 `failed`，不打完成绿点；结束的一轮做完的步骤一律完成态）。画布共用 `useSceneCanvas(draw, animate, min)`：每次更新先补画一帧（窗口失焦时 rAF 被节流也跟得上），再按需拉起 / 停下逐帧循环。
 - 文案：`message.v2.*`（种类、动作进行态 / 完成态、状态、同步栏、草坪默认地标）。

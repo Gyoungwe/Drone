@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
+
+import { emptyTranscript } from "@drone/shared";
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { plantScale } from "../../components/shell/splash/scene";
 import { translate, useI18nStore } from "../../i18n";
+import { useSessionsStore } from "../../stores/sessions";
+import { type SessionEntry, useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
 import { useHostPromptStore } from "./host-prompt";
 import { ProcessBlock } from "./ProcessBlock";
@@ -155,20 +159,50 @@ describe("V2 SyncPanel", () => {
 		onFocusStep: vi.fn(),
 		onToggleStep: vi.fn(),
 	};
-
-	it("keeps only artifacts and the trail: no repeated status or percentage summary", () => {
-		const artifacts = [{ path: "results/volcano.pdf", title: "火山图", stepId: "a" }];
-		render(<SyncPanel {...props} run={run({ artifacts })} />);
-		const panel = screen.getByTestId("v2-sync-panel").textContent ?? "";
-		expect(panel).toContain("产物");
-		expect(panel).toContain("1/2");
-		expect(panel).not.toContain("%");
-		expect(panel).not.toContain("正在运行分析");
-		fireEvent.click(screen.getByRole("button", { name: "来源" }));
-		expect(props.onFocusStep).toHaveBeenCalledWith("a");
+	const host = (instructions: string | null) => ({
+		previewFile: vi.fn(async (name: string) => {
+			if (name === instructions) return { kind: "text" };
+			throw new Error("ENOENT: no such file or directory");
+		}),
+		memoryEntries: vi.fn(async () => ({
+			projectAvailable: true,
+			project: [{ kind: "file", layer: "project", title: "Project submission v02", description: "" }],
+			global: [{ kind: "observation", layer: "global", title: "不显示的观察", description: "" }],
+		})),
+	});
+	const seed = (over: Partial<SessionEntry> = {}) =>
+		useTranscriptStore.setState({
+			bySession: { s1: { ...emptyTranscript(), pendingPermissions: [], ...over } },
+		});
+	beforeEach(() => {
+		useSessionsStore.setState({ activeSessionId: "s1", cwd: "/work/Bre基因家族分析" });
+		vi.stubGlobal("pi", host("AGENTS.md"));
+		seed();
+	});
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.stubGlobal("React", React);
 	});
 
-	it("a second click on an open step folds it, including the step following opened by itself", () => {
+	it("lists the task list as progress with done / in-progress / pending marks", () => {
+		seed({
+			todos: [
+				{ content: "复核候选", status: "completed" },
+				{ content: "跑 MEME/FEL", status: "in_progress" },
+				{ content: "汇总结果", status: "pending" },
+			],
+		});
+		render(<SyncPanel {...props} run={run()} />);
+		const rows = within(screen.getByTestId("v2-progress-todos")).getAllByRole("listitem");
+		expect(rows.map((row) => row.className)).toEqual([
+			"v2-prog-row is-done",
+			"v2-prog-row is-active",
+			"v2-prog-row is-pending",
+		]);
+		expect(rows[2]?.textContent).toBe("3汇总结果");
+	});
+
+	it("without a task list shows this turn's steps; a second click on an open step folds it", () => {
 		render(<SyncPanel {...props} run={run()} />);
 		const [first, live] = screen.getAllByTestId("v2-sync-step");
 		expect(live?.dataset.focused).toBe("true");
@@ -179,12 +213,17 @@ describe("V2 SyncPanel", () => {
 		expect(props.onToggleStep).toHaveBeenLastCalledWith("a", false);
 	});
 
-	it("offers follow only while running", () => {
-		const { rerender } = render(<SyncPanel {...props} autoSync={false} focusedStepId="a" run={run()} />);
-		fireEvent.click(screen.getByRole("button", { name: "恢复跟随" }));
-		expect(props.onToggleAutoSync).toHaveBeenCalledWith(true);
-		rerender(<SyncPanel {...props} run={run({ state: "done" })} />);
+	it("shows the project folder with its instructions file and the context memories; sections fold", async () => {
+		render(<SyncPanel {...props} run={run({ state: "done" })} />);
+		const folders = within(screen.getByTestId("v2-pane-folders"));
+		expect(folders.getByText("Bre基因家族分析")).toBeTruthy();
+		expect(await folders.findByText(/· AGENTS.md/)).toBeTruthy();
+		const context = within(screen.getByTestId("v2-pane-context"));
+		expect(await context.findByText("Project submission v02")).toBeTruthy();
+		expect(context.queryByText("不显示的观察")).toBeNull();
 		expect(screen.queryByRole("button", { name: /跟随/ })).toBeNull();
+		fireEvent.click(context.getByRole("button", { name: /上下文/ }));
+		expect(context.queryByText("Project submission v02")).toBeNull();
 	});
 });
 
@@ -198,7 +237,14 @@ describe("V2 SidePane (sidebar and preview are peers)", () => {
 		onToggleStep: vi.fn(),
 		onClose: vi.fn(),
 	};
-	afterEach(() => useUiStore.setState({ resourcePreview: null }));
+	beforeEach(() =>
+		vi.stubGlobal("pi", { previewFile: vi.fn(async () => ({})), memoryEntries: vi.fn(async () => null) }),
+	);
+	afterEach(() => {
+		useUiStore.setState({ resourcePreview: null });
+		vi.unstubAllGlobals();
+		vi.stubGlobal("React", React);
+	});
 
 	it("shows the sidebar until a link is clicked, then switches to the preview of that link", () => {
 		render(<SidePane {...props} />);
@@ -211,14 +257,6 @@ describe("V2 SidePane (sidebar and preview are peers)", () => {
 
 		fireEvent.click(screen.getByRole("tab", { name: "边栏" }));
 		expect(screen.getByTestId("v2-sync-panel")).toBeTruthy();
-	});
-
-	it("opens a deliverable (PDF, Markdown …) in the preview tab instead of an outside app", () => {
-		const artifacts = [{ path: "notes/summary.md", title: "小结", stepId: "a" }];
-		render(<SidePane {...props} run={run({ artifacts })} />);
-		fireEvent.click(within(screen.getByTestId("v2-artifact")).getByRole("button", { name: /小结/ }));
-		expect(useUiStore.getState().resourcePreview).toMatchObject({ href: "notes/summary.md", label: "小结" });
-		expect(screen.getByRole("tab", { name: /预览/ }).textContent).toContain("小结");
 	});
 
 	it("closing the preview returns to the sidebar; the mirrored sidebar button hides the whole pane", () => {
