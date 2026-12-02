@@ -51,7 +51,7 @@
 ### 共享原语（`components/ui/`）
 
 1. `WordmarkLockup.tsx` — **已实现**（`size="hero" | "compact"`，`status` 状态点）。
-2. `HorizonProgressLine.tsx` — 待建：`variant="flat" | "rolling"`、`progress?`、`indeterminate?`；
+2. `HorizonProgressLine.tsx` — **静态线已实现**（`variant`，首页草坪线在用）；进度流光待建：`variant="flat" | "rolling"`、`progress?`、`indeterminate?`；
    复用 `components/shell/splash/` 的地平线几何与流光绘制，不复制算法。
 3. `BotanicalIllustration.tsx` — 待建：`kind="dandelion" | "wildflower" | "twig" | "wheat" | "meadow-sun"`、
    `grown?`；复用 `splash/draw-milestones.ts` / `draw-scenery.ts` 的线描。

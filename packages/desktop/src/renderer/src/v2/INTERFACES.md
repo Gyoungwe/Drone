@@ -15,10 +15,14 @@
 | 弹层正文 | `<PopupText text />`（`popup-text.ts`：段落 / 加粗 / 行内代码 / 列表 / 代码块；不渲染链接与 HTML） | 确认弹窗正文、提示条说明、权限卡说明 |
 | 外观 | `popups.css`（范围 `:root[data-ui="v2"]`，系统无衬线字体，等宽只给命令与路径） | 提示条、权限卡、右键菜单，以及 ActionSurface 抽屉 / 设置窗壳体（居中弹窗样式在 `components/ui/editorial-modal.css`） |
 | 品牌锁字 | `<WordmarkLockup size? eyebrow? title? subtitle? status? />`（`components/ui/WordmarkLockup.tsx`；`size: "hero" \| "compact"`，`status: "loading" \| "done" \| "idle"` 决定状态点颜色） | 启动动画（hero）；后续新任务首页、关于页用 compact |
+| 地平线细线 | `<HorizonProgressLine variant?="rolling" \| "flat" className? />`（`components/ui/HorizonProgressLine.tsx`；曲线取启动动画的 `horizonPoint`，1px、语义细线色、两端渐隐；`horizonPath(variant)` 纯函数）。进度流光待建 | 新任务首页输入框下的草坪线；后续长任务进度、索引进度 |
 
 ## 首页（`blocks/HomeBlock`）
 
-- 挂载旧主页 `EmptyState`，关掉 `discovery` / `cards` / `pluginSections`。
+- 结构（视觉规范 Part III）：`WordmarkLockup size="compact"`（eyebrow = 日期，`status` 有模型时 `done` 否则 `idle`，subtitle = `home.v2Subtitle`）
+  → 衬线时钟 / 问候（`font-serif-sc`，时钟 `tabular-nums`）→ `Composer centered` → `HorizonProgressLine`（静态草坪线）→ `ProjectBranchPicker`。
+- 复用旧主页的纯函数 `greetingSlot / formatClock / formatDateLine`（`chat/EmptyState` 导出）；不挂 `EmptyState`，不要每日发现、主页卡片、插件主页区。
+- 去框化：`.v2-home .project-picker-icon` 去掉项目图标的方框与底色。
 - 主区路由 `v2-route.ts`：`resolveV2Route(view, showEmpty)` → 主页或「还没搭」页（`blocks/NotBuiltBlock`）。
 
 ## 确认层（`blocks/ConfirmLayer`）

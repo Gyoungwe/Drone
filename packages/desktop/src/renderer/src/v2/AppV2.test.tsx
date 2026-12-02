@@ -9,7 +9,6 @@ import { useUiStore } from "../stores/ui";
 const calls = vi.hoisted(() => ({
 	bootstrap: [] as Array<string | null>,
 	dock: [] as Array<string | null>,
-	home: [] as Array<{ discovery?: boolean; cards?: boolean; pluginSections?: boolean }>,
 }));
 
 vi.stubGlobal("React", React);
@@ -26,12 +25,7 @@ vi.mock("../hooks/use-confirm-requests", () => ({
 		askReceivedTime: () => 0,
 	}),
 }));
-vi.mock("../components/chat/EmptyState", () => ({
-	EmptyState: (props: { discovery?: boolean; cards?: boolean; pluginSections?: boolean }) => {
-		calls.home.push(props);
-		return <div data-testid="legacy-home" />;
-	},
-}));
+vi.mock("./blocks/HomeBlock", () => ({ HomeBlock: () => <section data-testid="v2-home" /> }));
 vi.mock("./blocks/PermissionCard", () => ({
 	PermissionCard: (props: { sessionId: string | null }) => {
 		calls.dock.push(props.sessionId);
@@ -61,17 +55,15 @@ afterEach(() => {
 	useUiStore.setState({ view: "chat" });
 	calls.bootstrap.length = 0;
 	calls.dock.length = 0;
-	calls.home.length = 0;
 });
 
 describe("AppV2 home block", () => {
-	it("mounts the legacy home inside the V2 shell and runs the shared bootstrap", () => {
+	it("mounts the V2 home block and runs the shared bootstrap", () => {
 		useSessionsStore.setState({ activeSessionId: "s-1" });
 		render(<AppV2 />);
 
-		expect(screen.getByTestId("v2-home").contains(screen.getByTestId("legacy-home"))).toBe(true);
+		expect(screen.getByTestId("v2-home")).toBeTruthy();
 		expect(calls.bootstrap).toContain("s-1");
-		expect(calls.home.at(-1)).toEqual({ discovery: false, cards: false, pluginSections: false });
 		// 弹层样式范围：portal 到 body 的弹窗也属于 V2
 		expect(document.documentElement.dataset.ui).toBe("v2");
 	});

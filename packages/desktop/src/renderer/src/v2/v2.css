@@ -31,10 +31,73 @@
 	flex-direction: column;
 }
 
-/* 主页积木占满剩余高度，自身滚动（EmptyState 内部 h-full + overflow-y-auto） */
+/* 新任务首页：锁字 → 衬线时钟与问候 → 输入框 → 草坪线 → 项目选择；整页可滚动、内容垂直居中 */
 .v2-home {
 	flex: 1;
 	min-height: 0;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	padding: var(--space-10) var(--space-8);
+}
+
+.v2-home-stack {
+	margin: auto 0;
+	width: 100%;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--space-7);
+	padding-bottom: 4vh;
+}
+
+.v2-home-greeting {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--space-2);
+	text-align: center;
+}
+
+.v2-home-clock {
+	font-size: 44px;
+	font-weight: 300;
+	line-height: 1;
+	letter-spacing: -0.02em;
+	font-variant-numeric: tabular-nums;
+	color: var(--color-ink);
+}
+
+.v2-home-hello {
+	margin: 0;
+	font-size: 24px;
+	font-weight: 400;
+	line-height: 32px;
+	color: var(--color-ink);
+}
+
+.v2-home-input {
+	width: 100%;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+}
+
+/* 极淡静态草坪线：输入框下方收尾，不抢视线 */
+.v2-home-meadow {
+	max-width: 760px;
+	height: 28px;
+	opacity: 0.7;
+}
+
+/* 去框化：项目选择的图标不再套方框 / 底色 */
+.v2-home .project-picker-icon {
+	width: auto;
+	border: 0;
+	background: transparent;
+	color: var(--color-ink-dim);
+	font-weight: 600;
 }
 
 /* 「还没搭」页：居中两行说明 */

@@ -37,11 +37,11 @@ function ProjectPicker({ cwd }: { cwd: string | null }) {
 			trigger={
 				<span className="flex items-center gap-2" title={cwd ?? undefined}>
 					{daily ? (
-						<span className="flex h-4.5 w-4.5 items-center justify-center rounded border border-border-strong bg-canvas text-ink">
+						<span className="project-picker-icon flex h-4.5 w-4.5 items-center justify-center rounded border border-border-strong bg-canvas text-ink">
 							<CoffeeIcon size={10} />
 						</span>
 					) : (
-						<span className="flex h-4.5 w-4.5 items-center justify-center rounded bg-ink text-xs font-semibold text-on-ink">
+						<span className="project-picker-icon flex h-4.5 w-4.5 items-center justify-center rounded bg-ink text-xs font-semibold text-on-ink">
 							{(name?.[0] ?? "P").toUpperCase()}
 						</span>
 					)}
