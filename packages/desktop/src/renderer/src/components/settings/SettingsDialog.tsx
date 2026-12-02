@@ -31,6 +31,7 @@ import { ExtensionsPanel } from "./extensions/ExtensionsPanel";
 import { GeneralPanel } from "./GeneralPanel";
 import { McpPanel } from "./McpPanel";
 import { PermissionsPanel } from "./PermissionsPanel";
+import { PluginsPanel } from "./PluginsPanel";
 import { ProvidersPanel } from "./providers/ProvidersPanel";
 import { SkillsPanel } from "./SkillsPanel";
 import { UiPluginsSection } from "./UiPluginsSection";
@@ -40,13 +41,14 @@ const STATIC_CATEGORIES = [
 	"general",
 	"appearance",
 	"models",
+	"plugins",
 	"permissions",
 	"about",
 ] as const satisfies readonly SettingsCategory[];
 
-/** 设置弹窗只保留偏好类主分类；能力和数据入口由页面与右侧抽屉承载。 */
+/** 设置弹窗保留偏好与已装治理分类；发现、市场、连接器与 MCP 由「技能与连接」承载。 */
 const NAV_GROUPS: ReadonlyArray<{ id: string; items: readonly (typeof STATIC_CATEGORIES)[number][] }> = [
-	{ id: "general", items: ["general", "appearance", "models", "permissions", "about"] },
+	{ id: "general", items: ["general", "appearance", "models", "plugins", "permissions", "about"] },
 ];
 
 /** 导航项图标 + 英文副标（中文界面下显示，ClawsGO 式「中文 English」） */
@@ -55,6 +57,7 @@ const NAV_META: Record<string, { icon: typeof GearIcon; en: string }> = {
 	permissions: { icon: ShieldIcon, en: "Permissions" },
 	appearance: { icon: EditIcon, en: "Appearance" },
 	models: { icon: SubagentIcon, en: "Models" },
+	plugins: { icon: PuzzleIcon, en: "Plugins" },
 	skills: { icon: TaskBoardIcon, en: "Skills" },
 	mcp: { icon: ListIcon, en: "MCP" },
 	zotero: { icon: ZoteroIcon, en: "Zotero" },
@@ -87,6 +90,7 @@ const PANELS: Partial<Record<SettingsCategory, ComponentType>> = {
 	permissions: PermissionsPanel,
 	appearance: AppearancePanel,
 	models: ProvidersPanel,
+	plugins: PluginsPanel,
 	skills: SkillsPanel,
 	mcp: McpPanel,
 	knowledge: KnowledgePanel,

@@ -73,7 +73,7 @@ function useManagedPackageNames(): string[] {
 	return useMemo(() => (key ? key.split("|") : []), [key]);
 }
 
-function usePluginInventory() {
+export function usePluginInventory() {
 	const configured = useCatalogStore((state) => state.configuredPackages) ?? emptyConfigured;
 	const hosts = useSettingsStore((state) => state.hostPlugins) ?? emptyHosts;
 	const uiPlugins = useUiPluginsStore((state) => state.plugins);
@@ -114,7 +114,7 @@ function usePluginInventory() {
 	return { orderedEntries, hosts, otherConfigured, uiPlugins };
 }
 
-function ConfiguredRow({ configured }: { configured: ConfiguredPackageInfo }) {
+export function ConfiguredRow({ configured }: { configured: ConfiguredPackageInfo }) {
 	const t = useT();
 	const name = configuredName(configured);
 	const receipt = useCatalogStore((state) => selectLifecycleReceipt(state, name, configured));
@@ -132,7 +132,7 @@ function ConfiguredRow({ configured }: { configured: ConfiguredPackageInfo }) {
 	);
 }
 
-function DesktopUiRow({ plugin }: { plugin: UiPluginInfo }) {
+export function DesktopUiRow({ plugin }: { plugin: UiPluginInfo }) {
 	const t = useT();
 	const setEnabled = useUiPluginsStore((state) => state.setPluginEnabled);
 	return (
@@ -151,7 +151,7 @@ function DesktopUiRow({ plugin }: { plugin: UiPluginInfo }) {
 	);
 }
 
-function UiExtensionsBar() {
+export function UiExtensionsBar() {
 	const t = useT();
 	const config = useUiPluginsStore((state) => state.config);
 	const plugins = useUiPluginsStore((state) => state.plugins);

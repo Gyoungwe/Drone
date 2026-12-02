@@ -25,6 +25,7 @@ export const zhSettings = {
 		permissions: "控制工作区边界和工具调用规则。",
 		appearance: "调整界面主题和视觉细节。",
 		models: "管理模型提供商与自定义入口。",
+		plugins: "管理已安装插件的启停、版本、权限与目录授权。",
 		skills: "查看已发现的工具与技能。",
 		mcp: "管理 MCP 服务、预设和连接状态。",
 		zotero: "连接 Zotero 并同步研究资料。",
@@ -42,6 +43,7 @@ export const zhSettings = {
 		permissions: "权限",
 		appearance: "外观",
 		models: "模型",
+		plugins: "插件",
 		skills: "工具与技能",
 		mcp: "MCP 插件",
 		extensions: "扩展",
@@ -53,6 +55,16 @@ export const zhSettings = {
 	},
 	language: "语言",
 	languageHint: "默认跟随系统语言",
+	plugins: {
+		scopeHint:
+			"这里集中管理已安装插件的启停、版本、声明权限与目录授权；发现新插件、连接器、MCP 与技能请前往「技能与连接」。",
+		openSkillsHub: "前往技能与连接",
+		installedTitle: "已安装插件",
+		installedHint: "可随时开关桌面界面扩展、检查更新，或撤销各插件记住的目录授权。",
+		empty: "暂未安装任何插件。",
+		orphanedGrantsTitle: "其他插件目录授权",
+		orphanedGrantsHint: "以下目录授权来自已卸载或当前未加载的插件，可在此直接撤销清理。",
+	},
 	permissions: {
 		title: "权限与安全边界",
 		overviewTitle: "当前权限模型（已收拢）",

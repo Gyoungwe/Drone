@@ -26,6 +26,7 @@ export const enSettings: typeof zhSettings = {
 		permissions: "Control workspace boundaries and tool-call rules.",
 		appearance: "Adjust the theme and visual details.",
 		models: "Manage model providers and custom endpoints.",
+		plugins: "Manage installed plugins, versions, declared permissions, and directory grants.",
 		skills: "Review discovered tools and skills.",
 		mcp: "Manage MCP servers, presets, and connection status.",
 		zotero: "Connect Zotero and sync research sources.",
@@ -43,6 +44,7 @@ export const enSettings: typeof zhSettings = {
 		permissions: "Permissions",
 		appearance: "Appearance",
 		models: "Models",
+		plugins: "Plugins",
 		skills: "Tools & Skills",
 		mcp: "MCP Plugins",
 		extensions: "Extensions",
@@ -54,6 +56,18 @@ export const enSettings: typeof zhSettings = {
 	},
 	language: "Language",
 	languageHint: "Follows system language by default",
+	plugins: {
+		scopeHint:
+			"Manage installed plugins, toggles, versions, permissions, and directory grants here. Browse the marketplace, connectors, MCP, and skills in Skills & Connections.",
+		openSkillsHub: "Open Skills & Connections",
+		installedTitle: "Installed plugins",
+		installedHint:
+			"Toggle desktop UI extensions, check updates, or revoke remembered directory grants per plugin.",
+		empty: "No plugins installed yet.",
+		orphanedGrantsTitle: "Other plugin directory grants",
+		orphanedGrantsHint:
+			"Remembered directory grants for uninstalled or currently unloaded plugins can be revoked here.",
+	},
 	permissions: {
 		title: "Permissions & Boundaries",
 		overviewTitle: "Simplified Permission Model",

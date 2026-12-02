@@ -56,7 +56,7 @@ function SidebarSessionItem({
 		<li>
 			<button
 				type="button"
-				className={`group flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[13px] leading-5 transition-colors ${
+				className={`group flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[12px] leading-5 transition-colors ${
 					active ? "bg-hover font-medium text-ink" : "font-normal text-ink-2 hover:bg-hover hover:text-ink"
 				}`}
 				title={session.name ?? t("projects.untitled")}
@@ -111,7 +111,7 @@ function SidebarProjectGroup({
 			<div className="flex items-center gap-0.5">
 				<button
 					type="button"
-					className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1 text-left text-[13px] font-medium transition-colors ${
+					className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1 text-left text-[12px] font-medium transition-colors ${
 						activeGroup ? "text-ink hover:bg-hover" : "text-ink-2 hover:bg-hover hover:text-ink"
 					}`}
 					title={group.cwd}
