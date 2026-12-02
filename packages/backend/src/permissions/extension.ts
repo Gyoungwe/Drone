@@ -20,7 +20,7 @@ import { guardBotToolCall } from "./bot-guard";
 import type { PermissionRequestMeta } from "./gate";
 import { irreversibleCommand, irreversibleMessage } from "./irreversible";
 import { toolTargetPath } from "./pattern";
-import { taskWriteAllowed } from "./task-consent";
+import { canonicalTarget, taskWriteAllowed } from "./task-consent";
 import { isRmSegment, isTemporaryPath, rmSegmentExempt } from "./tmp-zone";
 
 const log = createLogger("permission-gate");
@@ -305,9 +305,14 @@ export function makePermissionGateExtensions(
 						: isPath && patternText
 							? suggestPattern(event.toolName, { path: patternText })
 							: suggestPattern(event.toolName, input);
+				// 路径卡片的对象写真实落点（规整后再解开符号链接），不写模型的字面拼法
+				const target =
+					isPath && patternText && isAbsolute(patternText)
+						? await canonicalTarget(patternText).catch(() => patternText)
+						: matchText;
 				const detail = [
 					irreversible && irreversibleMessage(irreversible.kind),
-					matchText ?? JSON.stringify(input).slice(0, 500),
+					target ?? JSON.stringify(input).slice(0, 500),
 				]
 					.filter(Boolean)
 					.join("\n\n");
