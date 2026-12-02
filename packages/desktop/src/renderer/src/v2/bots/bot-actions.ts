@@ -15,6 +15,8 @@ export type BotPatch = Partial<
 		| "enabled"
 		| "memoryAccess"
 		| "permission"
+		| "mcpServers"
+		| "skills"
 	>
 >;
 
@@ -26,7 +28,7 @@ export function botEditability(bot: Pick<BotSummary, "source">): BotEditability 
 	return bot.source === "user" ? "editable" : "read-only";
 }
 
-/** 详情 + 修改 → 保存草稿：带原编号，不在修改里的字段沿用详情（含定时任务、工作方案、模型）。 */
+/** 详情 + 修改 → 保存草稿：带原编号，不在修改里的字段沿用详情（含定时任务、工作方案、模型、MCP / 技能白名单）。 */
 export function draftFromDetail(detail: BotDetail, patch: BotPatch): BotDraft {
 	return {
 		id: detail.id,
@@ -42,6 +44,8 @@ export function draftFromDetail(detail: BotDetail, patch: BotPatch): BotDraft {
 		enabled: detail.enabled,
 		memoryAccess: detail.memoryAccess,
 		permission: detail.permission,
+		...(detail.mcpServers ? { mcpServers: detail.mcpServers } : {}),
+		...(detail.skills ? { skills: detail.skills } : {}),
 		...patch,
 	};
 }

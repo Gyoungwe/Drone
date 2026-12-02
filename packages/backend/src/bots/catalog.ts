@@ -106,13 +106,24 @@ function stateOf(issues: readonly unknown[], draft: boolean | undefined, approva
 function entryFromFile(file: DefinitionFile, source: BotSource, context: EntryContext): BotEntry {
 	const parsed = parseBotFile(file.content);
 	const digest = definitionDigest(file.content);
-	const { id, memory, schedule, playbooks, avatar, draft, enabled, memoryAccess, permission, ...definition } =
-		parsed.fields ?? {
-			name: "",
-			description: "",
-			tools: [],
-			systemPrompt: "",
-		};
+	const {
+		id,
+		memory,
+		schedule,
+		playbooks,
+		avatar,
+		draft,
+		enabled,
+		memoryAccess,
+		permission,
+		skills,
+		...definition
+	} = parsed.fields ?? {
+		name: "",
+		description: "",
+		tools: [],
+		systemPrompt: "",
+	};
 	const botId = id ?? legacyBotId(source, file.path, context.projectRoot);
 	const approval =
 		source === "builtin" ? "builtin" : context.isConfirmed(file.path, digest) ? "approved" : "pending";
@@ -135,6 +146,7 @@ function entryFromFile(file: DefinitionFile, source: BotSource, context: EntryCo
 			...(enabled === false ? { enabled } : {}),
 			...(memoryAccess ? { memoryAccess } : {}),
 			...(permission ? { permission } : {}),
+			...(skills ? { skills } : {}),
 			state,
 			issues,
 			approval,

@@ -10,7 +10,7 @@ import {
 } from "@drone/shared";
 import type { Model } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { assertBotDispatchable, botMemory, childToolAllowlist } from "../../bots/dispatch";
+import { assertBotDispatchable, botMemory, childSkills, childToolAllowlist } from "../../bots/dispatch";
 import type { BotRunDeps, BotRunInputContext } from "../../bots/run-tracker";
 import { handoffChildTools, promptWithHandoff } from "../../handoffs/child";
 import type { PermissionGate, PermissionRequestMeta } from "../../permissions/gate";
@@ -465,7 +465,7 @@ async function runSubagentInSlot(deps: RunSubagentDeps, input: RunSubagentInput)
 							: {}),
 					}
 				: {}),
-			noSkills: true,
+			...childSkills(input.agent.bot),
 			noPromptTemplates: true,
 			appendSystemPrompt: [
 				renderHarnessPromptLayer(resolveHarnessModelFamily(model?.provider, model?.id), {

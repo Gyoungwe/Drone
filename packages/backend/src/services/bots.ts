@@ -96,7 +96,6 @@ export class BotService implements BotServicePort {
 			id,
 			name,
 			...(user?.mcpAccess ? { mcpAccess: user.mcpAccess } : {}),
-			...(user?.mcpServers ? { mcpServers: user.mcpServers } : {}),
 			...(user?.bot.draft ? { draft: true } : {}),
 		});
 		await writeDefinitionFile(path, content);
@@ -220,6 +219,8 @@ export class BotService implements BotServicePort {
 			enabled: botEnabled(bot),
 			memoryAccess: botMemoryAccess(bot),
 			permission: botPermission(bot),
+			...(entry.mcpServers?.length ? { mcpServers: [...entry.mcpServers] } : {}),
+			...(bot.skills ? { skills: [...bot.skills] } : {}),
 			schedule: bot.schedule ?? [],
 			playbooks: bot.playbooks ?? [],
 			working: this.bots.runs.isWorking(bot.id),

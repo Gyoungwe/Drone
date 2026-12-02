@@ -38,6 +38,8 @@ export interface BotFields {
 	memoryAccess?: BotMemoryAccess;
 	/** `permission: full`：子会话的工具确认自动通过（不可逆 / 只记本会话的与 bot 定义确认除外）。缺省 ask。 */
 	permission?: BotPermission;
+	/** `skills: [a, b]`：子会话只拿到这些技能（缺省或空列表 = 不给技能）；主 bot 写了就只留这些（缺省 = 全部）。未知名字保留。 */
+	skills?: string[];
 }
 
 /** 名册加载后每份定义的身份与状态（ready 之外都不可派发）。 */
@@ -98,7 +100,16 @@ function memoryAccessOf(value: unknown): BotMemoryAccess | undefined {
 	return global && project ? { global, project } : undefined;
 }
 
-/** enabled / memoryAccess / permission 三项（写错一律报 field-type）。 */
+/** 只留白名单里的技能（白名单里未知的名字不影响）。 */
+export function allowedSkills<S extends { name: string }>(
+	skills: readonly S[],
+	allow: readonly string[],
+): S[] {
+	const names = new Set(allow);
+	return skills.filter((skill) => names.has(skill.name));
+}
+
+/** enabled / memoryAccess / permission / skills 四项（写错一律报 field-type）。 */
 function accessFields(frontmatter: Record<string, unknown>, issues: BotIssue[]): BotFields {
 	const fields: BotFields = {};
 	if (frontmatter.enabled !== undefined) {
@@ -120,6 +131,11 @@ function accessFields(frontmatter: Record<string, unknown>, issues: BotIssue[]):
 		if (frontmatter.permission === "ask" || frontmatter.permission === "full")
 			fields.permission = frontmatter.permission;
 		else issues.push(botIssue("field-type", { field: "permission", expected: "ask | full" }));
+	}
+	if (frontmatter.skills !== undefined) {
+		const skills = listOf(frontmatter.skills);
+		if (skills) fields.skills = [...new Set(skills)];
+		else issues.push(botIssue("field-type", { field: "skills", expected: "list" }));
 	}
 	return fields;
 }

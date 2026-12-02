@@ -15,6 +15,9 @@ const summary = {
 	issues: [],
 	model: "anthropic/x",
 	tools: ["read"],
+	enabled: true,
+	memoryAccess: { global: "readwrite", project: "readwrite" },
+	permission: "ask",
 	memory: "global",
 	schedule: [
 		{ name: "Scan", task: "New preprints", frequency: "daily", time: "08:30", enabled: true },

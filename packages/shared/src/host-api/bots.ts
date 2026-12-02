@@ -166,6 +166,10 @@ export const BotSummarySchema = Type.Object(
 		enabled: Type.Boolean(),
 		memoryAccess: BotMemoryAccessSchema,
 		permission: BotPermissionSchema,
+		/** MCP 服务白名单：只在定义文件列了服务时出现；缺省 = 全部只读 MCP 服务。 */
+		mcpServers: Type.Optional(Type.Array(Type.String())),
+		/** 技能白名单：定义文件写了 `skills:` 就出现（可为空）。子 bot 缺省或空 = 不给技能；主 bot 缺省 = 全部技能。 */
+		skills: Type.Optional(Type.Array(Type.String())),
 		schedule: Type.Array(BotScheduleEntrySchema),
 		playbooks: Type.Array(Type.String()),
 		/** 是否有一次运行正在进行（按运行索引）。 */
@@ -202,6 +206,10 @@ export const BotDraftSchema = Type.Object(
 		enabled: Type.Optional(Type.Boolean()),
 		memoryAccess: Type.Optional(BotMemoryAccessSchema),
 		permission: Type.Optional(BotPermissionSchema),
+		/** 缺省或空 = 全部只读 MCP 服务；列了就只给这些（未知名字照样保留）。 */
+		mcpServers: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 200 })),
+		/** 子 bot：缺省或空 = 不给技能；主 bot：缺省 = 全部技能（宿主追加的与工作方案总在）。写了就只给这些，未知名字保留。 */
+		skills: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 500 })),
 		schedule: Type.Optional(Type.Array(BotScheduleEntrySchema, { maxItems: 50 })),
 		playbooks: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 50 })),
 		avatar: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),

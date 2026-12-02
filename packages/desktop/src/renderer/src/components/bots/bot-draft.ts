@@ -53,7 +53,7 @@ export function formFromDetail(
 
 /**
  * 表单 → 保存草稿。修改时带上原编号（没有编号的旧文件也带上名册给的编号，保存时写回文件）；
- * 定义文件里原有的 `model`、工作方案、启用 / 记忆开放 / 执行权限原样保留，模型选择另写模型偏好。
+ * 定义文件里原有的 `model`、工作方案、启用 / 记忆开放 / 执行权限 / MCP 与技能白名单原样保留，模型选择另写模型偏好。
  */
 export function draftFromForm(form: BotFormState, base: BotDetail | null): BotDraft {
 	return {
@@ -69,5 +69,8 @@ export function draftFromForm(form: BotFormState, base: BotDetail | null): BotDr
 		avatar: form.avatar,
 		// 旧表单不编辑启用 / 记忆开放 / 执行权限：修改时原样带回，不被冲回默认值
 		...(base ? { enabled: base.enabled, memoryAccess: base.memoryAccess, permission: base.permission } : {}),
+		// MCP / 技能白名单旧表单也不编辑：有就原样带回（缺省 = 全部，不写）
+		...(base?.mcpServers ? { mcpServers: base.mcpServers } : {}),
+		...(base?.skills ? { skills: base.skills } : {}),
 	};
 }

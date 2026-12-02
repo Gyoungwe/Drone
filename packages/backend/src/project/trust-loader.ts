@@ -1,4 +1,4 @@
-import { dirname, resolve } from "node:path";
+import { dirname, resolve, sep } from "node:path";
 import type { BotMemoryAccess } from "@drone/shared";
 import { createLogger } from "../log";
 import {
@@ -58,6 +58,53 @@ function ownSkillsWin(cwd: string, agentDir: string, own: readonly string[]): Sk
 			diagnostics: base.diagnostics.filter((d) => !(d.collision && names.has(d.collision.name))),
 		};
 	};
+}
+
+/** ProjectResourceLoader.load 的会话选项（主 bot 的角色、工作方案、记忆与技能白名单等）。 */
+type TrustLoadOptions = {
+	askTrust?: boolean;
+	nativeBootstrap?: PluginNativeBootstrap;
+	confirm?: PermissionConfirm;
+	modeRef?: PermissionModeRef;
+	extensionFactories?: InlineExtension[];
+	packageSources?: SessionPackageSources;
+	/** Appended after every other system prompt section (main bot role). */
+	appendSystemPrompt?: readonly string[];
+	/** Extra skill files for this session only (the main bot's verified playbooks). */
+	skillPaths?: readonly string[];
+	/** Main bot memory access: a layer set to off gets no memory index in the system prompt. */
+	memoryAccess?: BotMemoryAccess;
+	/** Main bot skill allowlist: only these skills load (its own playbooks always stay). */
+	skills?: readonly string[];
+};
+
+/** 技能文件在宿主追加的技能路径（文件或目录，如 drone-ui-plugin）里。 */
+const underAppPath = (filePath: string, appPaths: readonly string[]) =>
+	appPaths.some((path) => {
+		const root = resolve(path);
+		const file = resolve(filePath);
+		return file === root || file.startsWith(`${root}${sep}`);
+	});
+
+/**
+ * 主会话的技能覆盖：主 bot 写了 `skills:` 时只留白名单里的技能，宿主追加的技能（appPaths）照旧都在；
+ * 再让主 bot 的工作方案（own）保住名字。两者都没有时不覆盖（全部技能，与原来相同）。
+ */
+export function sessionSkills(
+	cwd: string,
+	agentDir: string,
+	scope: { own: readonly string[]; allow?: readonly string[]; appPaths: readonly string[] },
+): SkillsOverride | undefined {
+	const { own, allow, appPaths } = scope;
+	if (!own.length && !allow) return undefined;
+	const keepOwn: SkillsOverride = own.length ? ownSkillsWin(cwd, agentDir, own) : (base) => base;
+	if (!allow) return keepOwn;
+	const listed = new Set(allow);
+	return (base) =>
+		keepOwn({
+			...base,
+			skills: base.skills.filter((skill) => listed.has(skill.name) || underAppPath(skill.filePath, appPaths)),
+		});
 }
 
 const MCP_RUNTIME_SEGMENT = /[\\/]pi-mcp-adapter[\\/]/;
@@ -212,20 +259,7 @@ export class ProjectResourceLoader {
 	 */
 	async load(
 		cwd: string,
-		options?: {
-			askTrust?: boolean;
-			nativeBootstrap?: PluginNativeBootstrap;
-			confirm?: PermissionConfirm;
-			modeRef?: PermissionModeRef;
-			extensionFactories?: InlineExtension[];
-			packageSources?: SessionPackageSources;
-			/** Appended after every other system prompt section (main bot role). */
-			appendSystemPrompt?: readonly string[];
-			/** Extra skill files for this session only (the main bot's verified playbooks). */
-			skillPaths?: readonly string[];
-			/** Main bot memory access: a layer set to off gets no memory index in the system prompt. */
-			memoryAccess?: BotMemoryAccess;
-		},
+		options?: TrustLoadOptions,
 	): Promise<{
 		settingsManager: SettingsManager;
 		resourceLoader: DefaultResourceLoader;
@@ -242,6 +276,11 @@ export class ProjectResourceLoader {
 			packageSources,
 			options?.memoryAccess?.project !== "off",
 		);
+		const skillsOverride = sessionSkills(cwd, agentDir, {
+			own: options?.skillPaths ?? [],
+			...(options?.skills ? { allow: options.skills } : {}),
+			appPaths: (desktop as { additionalSkillPaths?: string[] }).additionalSkillPaths ?? [],
+		});
 		const resourceLoader = new DefaultResourceLoader({
 			cwd,
 			agentDir,
@@ -256,9 +295,9 @@ export class ProjectResourceLoader {
 							...((desktop as { additionalSkillPaths?: string[] }).additionalSkillPaths ?? []),
 							...options.skillPaths,
 						],
-						skillsOverride: ownSkillsWin(cwd, agentDir, options.skillPaths),
 					}
 				: {}),
+			...(skillsOverride ? { skillsOverride } : {}),
 			// Order: SDK base, desktop notes, reply language, project memory index, global memory index
 			// (trusted only), main bot role. Evaluated after trust resolves; identical bytes while unchanged.
 			appendSystemPromptOverride: (base: string[]) => [
@@ -276,11 +315,22 @@ export class ProjectResourceLoader {
 				...((desktop as { extensionFactories?: InlineExtension[] }).extensionFactories ?? []),
 			]),
 		});
+		await this.reloadWithTrust(cwd, settingsManager, resourceLoader, options?.askTrust);
+		this.assertAcademicOwner(resourceLoader);
+		return { settingsManager, resourceLoader };
+	}
+
+	/** 解析项目信任后重载资源（关闭信任检查时直接视为受信任） */
+	private async reloadWithTrust(
+		cwd: string,
+		settingsManager: SettingsManager,
+		resourceLoader: DefaultResourceLoader,
+		askTrust: boolean | undefined,
+	): Promise<void> {
 		if (this.deps.projectTrust === false) {
 			settingsManager.setProjectTrusted(true);
 			await resourceLoader.reload();
-			this.assertAcademicOwner(resourceLoader);
-			return { settingsManager, resourceLoader };
+			return;
 		}
 		await resourceLoader.reload({
 			resolveProjectTrust: async () => {
@@ -289,16 +339,12 @@ export class ProjectResourceLoader {
 					trustStore: this.deps.trustStore,
 					defaultProjectTrust: settingsManager.getDefaultProjectTrust(),
 					askUser:
-						options?.askTrust !== false && this.deps.canAsk()
-							? (dir, opts) => this.deps.ask(dir, opts)
-							: undefined,
+						askTrust !== false && this.deps.canAsk() ? (dir, opts) => this.deps.ask(dir, opts) : undefined,
 				});
 				log.info("project trust resolved", cwd, { trusted });
 				return trusted;
 			},
 		});
-		this.assertAcademicOwner(resourceLoader);
-		return { settingsManager, resourceLoader };
 	}
 
 	private assertAcademicOwner(loader: DefaultResourceLoader): void {

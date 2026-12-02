@@ -11,7 +11,6 @@ import type { SubagentMcpAccess } from "../tools/subagent/agents";
 export interface DefinitionFileFields extends BotDraft {
 	id: string;
 	mcpAccess?: SubagentMcpAccess;
-	mcpServers?: string[];
 	/** 草稿标记：保存时沿用原文件的，界面不提供开关。 */
 	draft?: boolean;
 }
@@ -40,6 +39,8 @@ export function serializeDefinition(fields: DefinitionFileFields): string {
 		["enabled", fields.enabled === false ? false : undefined],
 		["memoryAccess", memoryAccessEntry(fields.memoryAccess)],
 		["permission", fields.permission === "full" ? "full" : undefined],
+		// 写了就原样写（空列表对主 bot 有意义：只留宿主追加的技能与工作方案）；缺省不写。
+		["skills", fields.skills],
 	];
 	const header = entries
 		.filter(([, value]) => value !== undefined && value !== "")

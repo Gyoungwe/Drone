@@ -5,12 +5,12 @@ import type { MemoryStore } from "../memory/store";
 import type { PermissionRequestMeta } from "../permissions/gate";
 import { canonicalProjectId } from "../project-id";
 import { makeMemoryReadTools } from "../session-engine/harness/memory-tools";
-import type { InlineExtension } from "../session-engine/sdk";
+import type { DefaultResourceLoader, InlineExtension } from "../session-engine/sdk";
 import { makeMemoryNoteTool } from "../tools/memory-note";
 import { type MemoryToolHost, makeOwnedMemorySaveTool } from "../tools/memory-save";
 import type { SubagentDefinition } from "../tools/subagent/agents";
 import { CHILD_MEMORY_TOOLS, childIndex, memoryUsable, readableLayers } from "./bot-memory";
-import { botEnabled, botMemoryAccess } from "./definition";
+import { allowedSkills, botEnabled, botMemoryAccess } from "./definition";
 import { KEYCHAIN_DRAFT_REASON, REVIEW_BOT_ID, SCOUT_BOT_ID } from "./identity";
 import type { BotDispatchHost, BotIdentity, BotRunDeps } from "./run-tracker";
 
@@ -49,6 +49,21 @@ export function childToolAllowlist(tools: readonly string[], bot?: SubagentDefin
 	return [
 		...new Set([...allowed, ...ALWAYS_CHILD_TOOLS, ...(hasBotMemory(bot) ? childMemoryTools(bot) : [])]),
 	];
+}
+
+type ChildSkillOptions = Pick<
+	ConstructorParameters<typeof DefaultResourceLoader>[0],
+	"noSkills" | "skillsOverride"
+>;
+
+/**
+ * 子会话的技能（交给 DefaultResourceLoader）：缺省不加载技能（与原来相同，含 scout 与没有身份的定义）；
+ * bot 定义写了非空的 `skills:` 才加载，且只留这些（项目里的只在项目受信任时，由子会话的 SettingsManager 决定）。
+ */
+export function childSkills(bot: SubagentDefinition["bot"]): ChildSkillOptions {
+	const allow = bot?.skills;
+	if (!allow?.length) return { noSkills: true };
+	return { skillsOverride: (base) => ({ ...base, skills: allowedSkills(base.skills, allow) }) };
 }
 
 /** 运行器能给子会话记忆的宿主能力（BotRuntime 的一部分；都可缺省）。 */
