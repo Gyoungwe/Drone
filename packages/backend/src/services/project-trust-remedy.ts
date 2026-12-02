@@ -1,7 +1,9 @@
 import { realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { ProjectTrustState } from "@drone/shared";
+import { createLogger } from "../log";
 import { loadWorkspaces, removeAllowedPattern } from "../project/workspace-store";
+import type { RegisteredSession } from "../session/registry";
 import type { SessionHost } from "./session-host";
 
 type TrustHost = Pick<
@@ -9,6 +11,8 @@ type TrustHost = Pick<
 	"options" | "projectTrust" | "trustHandlers" | "registry" | "sessionEngine" | "reapplyCapabilities"
 >;
 type AllowedHost = Pick<SessionHost, "registry" | "approvals">;
+
+const log = createLogger("project-trust");
 
 const ALWAYS_TRUSTED: ProjectTrustState = { trusted: true, decision: null, protectedResources: false };
 
@@ -28,7 +32,7 @@ export function readProjectTrustState(host: TrustHost, cwd: string): ProjectTrus
 
 /**
  * 信任补救入口：重新弹信任确认（已有决定也照弹），只有用户在信任窗里作答才会改 trust.json。
- * 改动后把同项目里空闲会话按新信任态重载，免得已开的会话继续按旧态扣下回复；忙的会话跳过，下次打开生效。
+ * 改动后把同项目（含子目录）里的会话按新信任态重载，免得已开的会话继续按旧态扣下回复；忙的会话等这一轮结束再重载。
  */
 export async function reviewProjectTrustState(host: TrustHost, cwd: string): Promise<ProjectTrustState> {
 	if (host.options.projectTrust === false) return ALWAYS_TRUSTED;
@@ -52,10 +56,33 @@ async function reloadProjectSessions(host: TrustHost, cwd: string): Promise<void
 		// 按会话自己的目录重读：子目录可能有自己的决定，也可能继承这次的改动
 		const trusted = host.projectTrust.read(entry.cwd).trusted;
 		if (entry.session.settingsManager.isProjectTrusted() === trusted) continue;
-		if (entry.session.isStreaming || entry.session.isCompacting) continue;
-		await host.sessionEngine.reloadWithTrust(entry.session, trusted);
-		host.reapplyCapabilities(entry.session.sessionId);
+		if (busy(entry)) deferReload(host, entry, trusted);
+		else await reloadEntry(host, entry, trusted);
 	}
+}
+
+const busy = ({ session }: RegisteredSession) => session.isStreaming || session.isCompacting;
+
+async function reloadEntry(host: TrustHost, entry: RegisteredSession, trusted: boolean): Promise<void> {
+	await host.sessionEngine.reloadWithTrust(entry.session, trusted);
+	host.reapplyCapabilities(entry.session.sessionId);
+}
+
+/**
+ * 忙的会话要等这一轮结束才能重载。收回信任当场生效：先把信任态记成不信任，这一轮里按信任态放行的调用
+ * （项目子智能体、记忆写入、插件能力等）立即拒绝；空下来后按那时的信任态重载资源（卸掉项目扩展）。
+ */
+function deferReload(host: TrustHost, entry: RegisteredSession, trusted: boolean): void {
+	if (!trusted) entry.session.settingsManager.setProjectTrusted(false);
+	const { sessionId } = entry.session;
+	void entry.session
+		.waitForIdle()
+		.then(() => {
+			if (host.registry.get(sessionId) !== entry) return;
+			const now = host.projectTrust.read(entry.cwd).trusted;
+			return busy(entry) ? deferReload(host, entry, now) : reloadEntry(host, entry, now);
+		})
+		.catch((error: unknown) => log.error("trust reload after idle failed", sessionId, String(error)));
 }
 
 /** 只读：「本项目总是允许」记下的条目（workspaces.json allowed[]） */

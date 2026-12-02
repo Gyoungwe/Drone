@@ -43,16 +43,33 @@ interface FakeSession {
 	trusted: boolean;
 	isStreaming: boolean;
 	isCompacting: boolean;
-	settingsManager: { isProjectTrusted: () => boolean };
+	settingsManager: { isProjectTrusted: () => boolean; setProjectTrusted: (trusted: boolean) => void };
+	waitForIdle: () => Promise<void>;
+	/** 让忙的会话结束这一轮（waitForIdle 随之返回） */
+	settle: () => void;
 }
 
 function fakeSession(sessionId: string, trusted: boolean, busy = false): FakeSession {
+	let idle: () => void = () => undefined;
+	const settled = new Promise<void>((resolve) => {
+		idle = resolve;
+	});
 	const session: FakeSession = {
 		sessionId,
 		trusted,
 		isStreaming: busy,
 		isCompacting: false,
-		settingsManager: { isProjectTrusted: () => session.trusted },
+		settingsManager: {
+			isProjectTrusted: () => session.trusted,
+			setProjectTrusted: (value) => {
+				session.trusted = value;
+			},
+		},
+		waitForIdle: () => (session.isStreaming ? settled : Promise.resolve()),
+		settle: () => {
+			session.isStreaming = false;
+			idle();
+		},
 	};
 	return session;
 }
@@ -68,7 +85,10 @@ function trustHost(agentDir: string, entries: { cwd: string; session: FakeSessio
 		options: {},
 		projectTrust,
 		trustHandlers: new Set([vi.fn()]),
-		registry: { list: () => entries },
+		registry: {
+			list: () => entries,
+			get: (id: string) => entries.find((entry) => entry.session.sessionId === id),
+		},
 		sessionEngine: { reloadWithTrust },
 		reapplyCapabilities,
 	} as unknown as Parameters<typeof reviewProjectTrustState>[0];
@@ -282,6 +302,45 @@ describe("复审：信任改动波及子目录里的会话", () => {
 		await pending;
 		expect(projectTrust.read(sub).trusted).toBe(true);
 		expect(reloadWithTrust).toHaveBeenCalledWith(child, true);
+	});
+});
+
+describe("复审：信任改动时正在跑的会话", () => {
+	it("取消信任时正在跑的会话当场按不信任放行，这一轮结束后再重载", async () => {
+		const { cwd, agentDir } = sandbox(true);
+		const running = fakeSession("running", true, true);
+		const { host, requests, projectTrust, reloadWithTrust, reapplyCapabilities } = trustHost(agentDir, [
+			{ cwd, session: running },
+		]);
+		projectTrust.store.set(cwd, true);
+		const pending = reviewProjectTrustState(host, cwd);
+		const request = await nextRequest(requests);
+		projectTrust.respond(request.id, optionIndex(request, "deny"));
+		await pending;
+		// 修复前：忙的会话直接跳过，这一轮以及之后（直到重开）都还按「信任」放行
+		expect(running.settingsManager.isProjectTrusted()).toBe(false);
+		expect(reloadWithTrust).not.toHaveBeenCalled();
+
+		running.settle();
+		await vi.waitFor(() => expect(reloadWithTrust).toHaveBeenCalledWith(running, false));
+		expect(reapplyCapabilities).toHaveBeenCalledWith("running");
+	});
+
+	it("改回信任时忙的会话不当场放宽，这一轮结束后才按信任重载", async () => {
+		const { cwd, agentDir } = sandbox(true);
+		const running = fakeSession("running", false, true);
+		const { host, requests, projectTrust, reloadWithTrust } = trustHost(agentDir, [
+			{ cwd, session: running },
+		]);
+		projectTrust.store.set(cwd, false);
+		const pending = reviewProjectTrustState(host, cwd);
+		const request = await nextRequest(requests);
+		projectTrust.respond(request.id, optionIndex(request, "trust"));
+		await pending;
+		expect(running.settingsManager.isProjectTrusted()).toBe(false);
+
+		running.settle();
+		await vi.waitFor(() => expect(reloadWithTrust).toHaveBeenCalledWith(running, true));
 	});
 });
 
