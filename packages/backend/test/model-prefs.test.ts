@@ -91,15 +91,16 @@ describe("ModelPrefsService", () => {
 		});
 	});
 
-	it("轻量摘要模型：写入回读、跨实例持久、null 清回跟随会话模型、拒绝非 provider/model", async () => {
+	it("轻量摘要模型：专门接口读写、跨实例持久、不进公开 ModelPrefs、改其他偏好不丢、null 清回跟随", async () => {
 		const { path, service } = await makeService();
-		expect((await service.getPrefs()).summaryModel).toBeUndefined();
-		await service.setSummaryModel(" deepseek/v4-flash ");
-		expect(await service.getSummaryModel()).toBe("deepseek/v4-flash");
+		expect(await service.getSummaryModel()).toBeUndefined();
+		expect(await service.setSummaryModel(" deepseek/v4-flash ")).toBe("deepseek/v4-flash");
+		expect(await new ModelPrefsService(path).getSummaryModel()).toBe("deepseek/v4-flash");
+		expect(await service.getPrefs()).not.toHaveProperty("summaryModel");
+		expect(await service.setModelHidden("deepseek", "v4-pro", true)).not.toHaveProperty("summaryModel");
 		expect(await new ModelPrefsService(path).getSummaryModel()).toBe("deepseek/v4-flash");
 		await expect(service.setSummaryModel("no-slash")).rejects.toThrow("provider/model");
-		expect(await service.getSummaryModel()).toBe("deepseek/v4-flash");
-		await service.setSummaryModel(null);
-		expect(await new ModelPrefsService(path).getPrefs()).not.toHaveProperty("summaryModel");
+		expect(await service.setSummaryModel(null)).toBeNull();
+		expect(await new ModelPrefsService(path).getSummaryModel()).toBeUndefined();
 	});
 });

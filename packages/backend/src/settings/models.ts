@@ -16,7 +16,7 @@ export interface ModelSettingsServicePort {
 	getSubagentModel(agent: string): Promise<string | undefined>;
 	setSubagentThinking(agent: string, level: SubagentThinkingLevel | null): Promise<ModelPrefs>;
 	setBackgroundReviewerModel(enabled: boolean): Promise<ModelPrefs>;
-	setSummaryModel(modelRef: string | null): Promise<ModelPrefs>;
+	setSummaryModel(modelRef: string | null): Promise<string | null>;
 	getSummaryModel(): Promise<string | undefined>;
 	getSubagentThinking(agent: string): Promise<SubagentThinkingLevel | undefined>;
 }
@@ -60,7 +60,7 @@ export class ModelSettingsService implements ModelSettingsServicePort {
 		return this.prefs.setBackgroundReviewerModel(enabled);
 	}
 
-	setSummaryModel(modelRef: string | null): Promise<ModelPrefs> {
+	setSummaryModel(modelRef: string | null): Promise<string | null> {
 		return this.prefs.setSummaryModel(modelRef);
 	}
 
