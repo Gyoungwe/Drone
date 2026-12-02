@@ -1,10 +1,9 @@
-import type { MemoryEntryView } from "@drone/shared";
 import { type ReactNode, useState } from "react";
-import { ChevronDownIcon, FileIcon, ImageFileIcon, MemoryIcon } from "../../components/icons";
+import { ChevronDownIcon, FileIcon, ImageFileIcon } from "../../components/icons";
 import { useT } from "../../i18n";
 import { isDailyCwd } from "../../lib/daily";
 import { useUiStore } from "../../stores/ui";
-import { instructionScope, type OutputFile, type OutputFolder } from "./pane-model";
+import type { OutputFile, OutputFolder } from "./pane-model";
 
 const baseName = (path: string) => path.split(/[\\/]/u).filter(Boolean).at(-1) ?? path;
 
@@ -91,46 +90,17 @@ function FileRow({ file, cwd }: { file: OutputFile; cwd: string | null }) {
 	);
 }
 
-/** Pi 加载的一份说明文件：项目说明 / 上级目录 xx / 全局说明 · 文件名；点开 = 右侧栏预览 */
-function InstructionRow({ path, cwd }: { path: string; cwd: string | null }) {
-	const t = useT();
-	const { scope, file, dir } = instructionScope(path, cwd);
-	const name =
-		scope === "parent"
-			? t("message.v2.panel.instructionsParent", { dir: baseName(dir) || "/" })
-			: t(scope === "global" ? "message.v2.panel.instructionsGlobal" : "message.v2.panel.instructions");
-	return (
-		<TileRow
-			icon={<FileIcon size={14} />}
-			name={name}
-			note={file}
-			title={path}
-			onClick={() => useUiStore.getState().openResourcePreview({ href: path, label: file })}
-		/>
-	);
-}
-
 /**
- * 「工作目录」：项目根下列 Pi 为本会话加载的说明文件（全局 agent 目录 + 工作目录及各级上级的 AGENTS.md 等），
- * 再列本会话交付过的文件按文件夹分组；最近交付的那个文件夹默认展开，点文件 = 右侧栏预览。
+ * 「工作目录」：本会话交付过的文件按文件夹分组；最近交付的那个文件夹默认展开，点文件 = 右侧栏预览。
+ * Pi 加载的说明文件在「上下文」页的「说明文件」分项里（T734），这里不重复。
  */
-export function FoldersTree(props: {
-	cwd: string | null;
-	instructions: readonly string[];
-	folders: readonly OutputFolder[];
-}) {
+export function FoldersTree(props: { cwd: string | null; folders: readonly OutputFolder[] }) {
 	const t = useT();
 	const { cwd } = props;
 	const rootName = !cwd || isDailyCwd(cwd) ? t("message.v2.panel.dailyRoot") : baseName(cwd);
+	if (!props.folders.length) return <p className="v2-sync-empty">{t("message.v2.panel.noFiles")}</p>;
 	return (
 		<div className="v2-tree">
-			<Branch label={rootName} defaultOpen>
-				{props.instructions.length ? (
-					props.instructions.map((path) => <InstructionRow key={path} path={path} cwd={cwd} />)
-				) : (
-					<p className="v2-sync-empty">{t("message.v2.panel.noInstructions")}</p>
-				)}
-			</Branch>
 			{props.folders.map((folder, i) => (
 				<Branch key={folder.dir} label={folder.dir === "." ? rootName : folder.dir} defaultOpen={i === 0}>
 					{folder.files.map((file) => (
@@ -139,38 +109,5 @@ export function FoldersTree(props: {
 				</Branch>
 			))}
 		</div>
-	);
-}
-
-/** 「上下文」：本会话上传的图片与进上下文的记忆（点记忆 = 去「知识与记忆」页的记忆层） */
-export function ContextList(props: {
-	uploads: readonly { key: string; src: string; index: number }[];
-	memories: readonly MemoryEntryView[];
-}) {
-	const t = useT();
-	const openMemory = () => useUiStore.getState().setView("memory");
-	if (!props.uploads.length && !props.memories.length)
-		return <p className="v2-sync-empty">{t("message.v2.panel.noContext")}</p>;
-	return (
-		<>
-			{props.uploads.length > 0 && <div className="v2-ctx-label">{t("message.v2.panel.uploads")}</div>}
-			{props.uploads.map((image) => (
-				<TileRow
-					key={image.key}
-					icon={<img src={image.src} alt="" className="v2-tile-img" />}
-					name={t("message.v2.panel.imageN", { n: image.index })}
-				/>
-			))}
-			{props.memories.length > 0 && <div className="v2-ctx-label">{t("message.v2.panel.memory")}</div>}
-			{props.memories.map((entry) => (
-				<TileRow
-					key={`${entry.layer}:${entry.title}`}
-					icon={<MemoryIcon size={14} />}
-					name={entry.title}
-					title={entry.description || entry.title}
-					onClick={openMemory}
-				/>
-			))}
-		</>
 	);
 }

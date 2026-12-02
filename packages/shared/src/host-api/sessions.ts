@@ -13,6 +13,7 @@ import type {
 	SlashCommandInfo,
 } from "../session";
 import type { TodoItem } from "../todo";
+import type { ContextBreakdown, ContextSegmentText } from "./context-breakdown";
 import { type ClientOf, defineDomain } from "./define";
 
 const Id = Type.String({ minLength: 1 });
@@ -174,6 +175,9 @@ export const SessionsContract = defineDomain("sessions", {
 			args: Type.Tuple([Id]),
 			result: Type.Union([Type.Null(), ObjectResult<ContextUsageInfo>()]),
 		},
+		/** 只读：上下文分项构成（T734）；原文另用 getContextSegment 按段取 */
+		getContextBreakdown: { args: Type.Tuple([Id]), result: ObjectResult<ContextBreakdown>() },
+		getContextSegment: { args: Type.Tuple([Id, Id]), result: ObjectResult<ContextSegmentText>() },
 		clearQueue: { args: Type.Tuple([Id]), result: QueuedMessagesSchema },
 		getFollowUpMessages: { args: Type.Tuple([Id]), result: Type.Array(Type.String()) },
 		listSlashCommands: { args: Type.Tuple([Id]), result: ArrayResult<SlashCommandInfo>() },
@@ -277,6 +281,8 @@ export type SessionsSchemaTypes = {
 	compact: [sessionId: string] | [sessionId: string, customInstructions: string];
 	getStats: [sessionId: string];
 	getContextUsage: [sessionId: string];
+	getContextBreakdown: [sessionId: string];
+	getContextSegment: [sessionId: string, segmentId: string];
 	clearQueue: [sessionId: string];
 	getFollowUpMessages: [sessionId: string];
 	listSlashCommands: [sessionId: string];

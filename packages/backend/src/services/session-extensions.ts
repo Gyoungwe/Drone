@@ -1,4 +1,5 @@
 import type { DroneRuntime, McpStatus, SessionEvent } from "@drone/shared";
+import type { ContextInjections } from "../session/context-injections";
 import type { SessionTraces } from "../session/traces";
 import type { ModelRuntime } from "../session-engine/engine";
 import type { SessionExtensionDependencies } from "../session-engine/extensions";
@@ -11,6 +12,7 @@ export interface SessionExtensionsHost {
 	readonly runtime: DroneRuntime;
 	readonly modelSettings: ModelSettingsService;
 	readonly traces: SessionTraces;
+	readonly contextInjections: ContextInjections;
 	readonly liveSubagents: Map<string, LiveSubagentControl>;
 	getModelRuntime(): Promise<ModelRuntime>;
 	emitEvent(sessionId: string, event: SessionEvent): void;
@@ -35,6 +37,7 @@ export class SessionExtensionsService {
 			getSubagentModel: (agentName) => this.host.modelSettings.getSubagentModel(agentName),
 			getSubagentThinking: (agentName) => this.host.modelSettings.getSubagentThinking(agentName),
 			traces: this.host.traces,
+			contextInjections: this.host.contextInjections,
 			onEvent: (sessionId, event) => this.host.emitEvent(sessionId, event),
 			registerLiveChild: (sessionId, control) => {
 				this.host.liveSubagents.set(sessionId, control);

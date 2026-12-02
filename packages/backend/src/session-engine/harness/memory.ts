@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { createLogger } from "../../log";
 import type { MemoryHit, MemoryObservation, MemoryStore } from "../../memory/store";
+import type { ContextInjections } from "../../session/context-injections";
 import type { InlineExtension } from "../sdk";
 import { makeMemoryReadTools, type ReadableMemoryLayers } from "./memory-tools";
 import { redactRecall } from "./recall";
@@ -127,6 +128,8 @@ export interface MemoryExtensionOptions {
 	summarize?: MemorySummarizer;
 	/** 主 bot 定义里能读的层：关掉的层不召回、读工具不返回；缺省两层都能读。 */
 	layers?: ReadableMemoryLayers;
+	/** 记下本会话实际注入的块，供上下文构成读取（T734）。 */
+	injections?: ContextInjections;
 }
 
 async function readableRecall(hits: MemoryHit[], layers: ReadableMemoryLayers | undefined) {
@@ -179,11 +182,16 @@ export function makeMemoryExtension({
 	relatedKnowledge,
 	summarize,
 	layers,
+	injections,
 }: MemoryExtensionOptions): InlineExtension {
 	return {
 		name: "memory",
 		factory: (pi) => {
 			let block: string | null = null;
+			const inject = (systemPrompt: string, sessionManager: object) => {
+				if (block) injections?.recordMemory(sessionManager, block);
+				return block ? { systemPrompt: `${systemPrompt}\n\n${block}` } : undefined;
+			};
 			const add = (
 				sessionId: string,
 				obs: Pick<MemoryObservation, "sourceKey" | "kind" | "title" | "body">,
@@ -207,8 +215,7 @@ export function makeMemoryExtension({
 			pi.on("before_agent_start", async (event, ctx) => {
 				if (!trusted(ctx)) return undefined;
 				// Only a user prompt is memory input; an extension triggerTurn run reuses the recalled block.
-				if (event.messageType !== "user")
-					return block ? { systemPrompt: `${event.systemPrompt}\n\n${block}` } : undefined;
+				if (event.messageType !== "user") return inject(event.systemPrompt, ctx.sessionManager);
 				const sessionId = ctx.sessionManager.getSessionId();
 				const prompt = cleanMemoryText(event.prompt, 200);
 				if (prompt) {
@@ -243,7 +250,7 @@ export function makeMemoryExtension({
 						log.warn("memory recall failed", { error: String(error) });
 					}
 				}
-				return block ? { systemPrompt: `${event.systemPrompt}\n\n${block}` } : undefined;
+				return inject(event.systemPrompt, ctx.sessionManager);
 			});
 			pi.on("agent_end", (event, ctx) => {
 				if (!summarize || !trusted(ctx)) return undefined;

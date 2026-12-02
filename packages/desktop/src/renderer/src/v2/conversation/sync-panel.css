@@ -1,5 +1,5 @@
 /*
- * V2 会话右侧「边栏」：进度 / 工作目录 / 上下文三节，各自可折叠，节间一条细线。
+ * V2 会话右侧「边栏」：进度 / 工作目录 / 上下文三节，各自可折叠，节间一条细线（上下文页样式见 context-view.css）。
  * 平铺在画布上（与左边栏同层），序号圆、方形图标格、树形缩进；颜色全走语义 Token，4px 网格。
  * 代码块、明细标签沿用 conversation.css / popups.css。
  */
@@ -265,7 +265,7 @@ button.v2-prog-row:hover {
 	padding: 2px 0 var(--space-2) var(--space-6);
 }
 
-/* ---------- 方形图标格的一行（文件 / 上传 / 记忆） ---------- */
+/* ---------- 方形图标格的一行（交付的文件） ---------- */
 .v2-tile-row {
 	display: flex;
 	width: 100%;
@@ -303,12 +303,6 @@ button.v2-tile-row:hover {
 	color: var(--color-ink-dim);
 }
 
-.v2-tile-img {
-	width: 100%;
-	height: 100%;
-	object-fit: cover;
-}
-
 .v2-tile-name {
 	min-width: 0;
 	overflow: hidden;
@@ -317,12 +311,5 @@ button.v2-tile-row:hover {
 }
 
 .v2-tile-note {
-	color: var(--color-ink-faint);
-}
-
-.v2-ctx-label {
-	padding: var(--space-2) var(--space-2) var(--space-1);
-	font-size: 11px;
-	font-weight: 500;
 	color: var(--color-ink-faint);
 }

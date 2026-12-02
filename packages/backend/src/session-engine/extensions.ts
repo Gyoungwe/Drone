@@ -29,6 +29,7 @@ import type { PermissionGate } from "../permissions/gate";
 import type { PluginNativeIntegration } from "../plugins/coordinator";
 import { canonicalProjectId } from "../project-id";
 import type { AskGate } from "../session/ask-gate";
+import type { ContextInjections } from "../session/context-injections";
 import type { RegisteredSession } from "../session/registry";
 import type { SessionTraces } from "../session/traces";
 import { makeAskUserTool } from "../tools/ask-user";
@@ -118,6 +119,8 @@ export interface SessionExtensionDependencies {
 	listSshHosts?: () => Promise<SshHostEntry[]>;
 	/** 观察记忆库（随 recall 单元启用）；缺省不捕获、不注入。 */
 	memory?: MemoryStore;
+	/** 记忆注入块的会话账本，上下文构成读取（T734）。 */
+	contextInjections?: ContextInjections;
 	/** 记忆注入时补充的相关知识库条目（复用知识库索引与语义向量）。 */
 	relatedKnowledge?: (cwd: string, query: string) => Promise<RelatedKnowledge[]>;
 	/** Successful agent-made decisions emitted by first-party task/literature extensions. */
@@ -318,6 +321,7 @@ export function buildSessionExtensionFactories(
 			makeMemoryExtension({
 				store: deps.memory,
 				projectId: canonicalProjectId(cwd),
+				injections: deps.contextInjections,
 				...(deps.bots ? { layers: mainReadableLayers(deps.bots) } : {}),
 				...(deps.relatedKnowledge
 					? {

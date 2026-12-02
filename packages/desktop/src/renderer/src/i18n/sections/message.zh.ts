@@ -1,3 +1,5 @@
+import { zhContextView } from "./context-view.zh";
+
 export const zhMessage = {
 	memoryUsed: "使用了 {count} 条记忆",
 	copy: "复制",
@@ -149,15 +151,8 @@ export const zhMessage = {
 			context: "上下文",
 			noSteps: "这一轮还没有步骤",
 			dailyRoot: "日常空间",
-			instructions: "项目说明",
-			instructionsParent: "上级目录 {dir}",
-			instructionsGlobal: "全局说明",
-			noInstructions: "这个会话没有加载说明文件（AGENTS.md）",
-			uploads: "上传",
-			imageN: "图片 {n}",
-			memory: "记忆",
-			noContext: "还没有上传的文件或记忆",
-			loadFailed: "右侧栏没读到项目信息",
+			noFiles: "本会话还没有交付文件",
+			ctx: zhContextView,
 		},
 		meadow: {
 			search: { pending: "正在检索资料", done: "资料已找齐" },

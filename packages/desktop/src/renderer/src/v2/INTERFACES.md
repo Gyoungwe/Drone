@@ -121,9 +121,11 @@
   预览复用旧资源阅读器 `ResourceSidebar`（本地文件按类型、网页、外部协议），`.v2-preview` 换成 V2 外观；关掉预览（`clearResourcePreview`）回到边栏。
 - 边栏 `<SyncPanel run focusedStepId autoSync onToggleAutoSync onFocusStep onToggleStep renderers? />`（样式 `conversation/sync-panel.css`，平铺在画布上与左边栏同层）：三节可折叠 `<Fold title tool? />`——
   **进度** `ProgressList`（`PaneProgress.tsx`）：有任务清单（`transcript.todos`，todo 工具）就列清单，没有就列本轮步骤；序号圆：完成 = 墨底对勾 + 删除线，进行中 = 墨线圈加粗，未开始 = 灰底序号，等你定琥珀、失败红；步骤行点开看对象 / 正文 / 输出，再点收起（`onToggleStep(id, open)`，同时停止跟随）。「跟随」只在运行且没有清单时出现。
-  **工作目录** `FoldersTree`：项目根（日常空间显示「日常空间」）下的项目说明（`AGENTS.md` → `CLAUDE.md`，宿主 `previewFile` 探测，只把 ENOENT 当没有）+ 本会话交付过的文件（`collectDeliveries`）按相对文件夹分组，最近的文件夹默认展开；文件行 = 方形图标格 + 「名 · 扩展名」，点开 = 右侧栏预览。
-  **上下文** `ContextList`：本会话上传的图片（缩略图格，「图片 n」）+ 进上下文的记忆（`memoryEntries(cwd)` 的文件型条目，项目层在前，最多 6 条，点开去「知识与记忆」的记忆层）。
-  纯逻辑 `pane-model.ts`（`outputFolders / folderOf / uploadedImages / contextMemories`），数据 `usePaneContext()`；行模板 `<TileRow icon name note? title? onClick? />` 供后续同类清单复用。
+  **工作目录** `FoldersTree cwd folders`：本会话交付过的文件（`collectDeliveries`）按相对文件夹分组，最近的文件夹默认展开；文件行 = 方形图标格 + 「名 · 扩展名」，点开 = 右侧栏预览。说明文件不在这里列（在上下文页「说明文件」分项）。
+  **上下文** `<ContextView />`（T734，`conversation/ContextView.tsx` + `context-view.css`）：上下文构成。顶部总量条 `ContextMeter`（接替旧界面的 `ContextUsageMeter`：已用 / 窗口、分段色条、估算说明、「压缩」= `compact(sessionId)`），下面按类别列分项（色块 · 名称 · token · 占比），点开一类看各段（种类 · 名称 / 摘录 · token），再点开一段才取原文。
+  数据 `useContextBreakdown(sessionId)`（`hooks/use-context-usage.ts`，与 `useContextUsage` 共用 `CONTEXT_REFRESH_EVENTS` 七种事件刷新，不轮询）→ 宿主 `getContextBreakdown(sessionId): ContextBreakdown`；原文 `getContextSegment(sessionId, segmentId): ContextSegmentText`（已按 `redactRecall` 脱敏，`withheld` = 不受信任项目的记忆）。类型在 `@drone/shared` 的 `host-api/context-breakdown.ts`。
+  类别 13 个：系统提示词 / 说明文件 / 记忆注入 / 技能 / 内置工具 / 扩展工具 / MCP 工具 / 用户消息（含上传的图片张数）/ 助手回复与思考 / 工具调用与输出 / 压缩摘要 / 自动压缩预留 / 空闲。三组色走语义 Token 混色：提示词类 = `--color-ink` 深浅，工具声明 = `--color-stream-mid`，对话 = `--color-stream-head`，预留斜纹、空闲留白。纯逻辑 `context-model.ts`（`formatTokens / segmentLabel`），样例 `fixtures/context-breakdown.ts`。文案 `message.v2.panel.ctx.*`（`i18n/sections/context-view.{zh,en}.ts`）。
+  纯逻辑 `pane-model.ts`（`outputFolders / folderOf`），数据 `usePaneContext()`；行模板 `<TileRow icon name note? title? onClick? />` 供后续同类清单复用。
   `renderers: Partial<Record<StepKind, (step, run) => ReactNode>>` 供插件自定义步骤详情。过程块的流光线只在运行 / 等你定时出现。
 - 会话草坪 `<SessionMeadow progress state labels />`：启动动画同一幅场景（`drawSun / drawMeadow / drawHorizonProgress / drawMilestones / drawSquadron`），
   `nextLead(shown, target, state)` 控制生长、`nextMaturity` 控制植物由小到大（`SplashFrame.maturity`），会话草坪不画太阳；地标注释 `meadowLabels(run, t)` 取本轮真实步骤（失败步骤为「{种类}调用失败」并带 `failed`，不打完成绿点；结束的一轮做完的步骤一律完成态）。画布共用 `useSceneCanvas(draw, animate, min)`：每次更新先补画一帧（窗口失焦时 rAF 被节流也跟得上），再按需拉起 / 停下逐帧循环。

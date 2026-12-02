@@ -1,3 +1,4 @@
+import { enContextView } from "./context-view.en";
 import type { zhMessage } from "./message.zh";
 
 export const enMessage: typeof zhMessage = {
@@ -151,15 +152,8 @@ export const enMessage: typeof zhMessage = {
 			context: "Context",
 			noSteps: "No steps yet in this turn",
 			dailyRoot: "Daily space",
-			instructions: "Instructions",
-			instructionsParent: "Parent folder {dir}",
-			instructionsGlobal: "Global instructions",
-			noInstructions: "This session loaded no instructions file (AGENTS.md)",
-			uploads: "Uploads",
-			imageN: "Image {n}",
-			memory: "Memory",
-			noContext: "No uploads or memory yet",
-			loadFailed: "The sidebar could not read the project",
+			noFiles: "No files delivered in this session yet",
+			ctx: enContextView,
 		},
 		meadow: {
 			search: { pending: "Gathering sources", done: "Sources gathered" },
