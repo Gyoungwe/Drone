@@ -1,5 +1,6 @@
 /**
- * 轻量开屏 DOM 生成：index.html 中排在主 bundle 前的独立 module，首帧前同步建 DOM。
+ * 开屏 DOM 生成：index.html 中排在主 bundle 前的独立 module，首帧前同步建 DOM。
+ * 图形取自 build/icon.svg（六边形准星 × 几何 D），坐标沿用 1024 网格，viewBox 只裁出标识区。
  * 若用户关闭了开屏动画（localStorage.drone.splash.disabled === "1"）或本次运行已播过，
  * 零 DOM 注入并立即置 data-app-ready="true"，完全不拖慢启动。
  */
@@ -15,22 +16,26 @@ function shouldSkipSplash(): boolean {
 	}
 }
 
+const MARK_SVG = `
+<svg class="sp-mark" viewBox="160 160 704 704" width="88" height="88" aria-hidden="true">
+	<path class="sp-hex" pathLength="1" d="M512 224 L761 368 L761 656 L512 800 L263 656 L263 368 Z" />
+	<g class="sp-ticks">
+		<line class="sp-tick sp-tick-n" x1="512" y1="176" x2="512" y2="200" />
+		<line class="sp-tick sp-tick-s" x1="512" y1="824" x2="512" y2="848" />
+		<line class="sp-tick sp-tick-w" x1="204" y1="512" x2="236" y2="512" />
+		<line class="sp-tick sp-tick-e" x1="788" y1="512" x2="820" y2="512" />
+	</g>
+	<path class="sp-d" pathLength="1" d="M368 344 H482 C588 344 662 416 662 512 C662 608 588 680 482 680 H368 Z" />
+	<circle class="sp-core" cx="484" cy="512" r="44" />
+	<circle class="sp-orbit" cx="662" cy="364" r="22" />
+</svg>`;
+
 if (shouldSkipSplash()) {
 	document.documentElement.dataset.appReady = "true";
 } else {
 	const splash = document.createElement("div");
 	splash.id = "splash";
 	splash.setAttribute("aria-hidden", "true");
-	splash.innerHTML = `
-		<div class="sp-stage">
-			<svg class="sp-mark" viewBox="0 0 128 128" width="60" height="60" aria-hidden="true">
-				<path class="sp-hex" d="M64 12 L109 38 L109 90 L64 116 L19 90 L19 38 Z" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" />
-				<path class="sp-d" d="M40 36 H59 C77 36 90 48.5 90 64 C90 79.5 77 92 59 92 H40 Z" fill="none" stroke="currentColor" stroke-width="9.5" stroke-linejoin="round" stroke-linecap="round" />
-				<circle class="sp-core" cx="59" cy="64" r="7.5" fill="currentColor" />
-				<circle class="sp-orbit" cx="90" cy="39" r="3.6" fill="currentColor" />
-			</svg>
-			<span class="sp-word">Drone</span>
-			<span class="sp-line" aria-hidden="true"></span>
-		</div>`;
+	splash.innerHTML = `<div class="sp-stage">${MARK_SVG}<span class="sp-word">Drone</span></div>`;
 	document.body.append(splash);
 }

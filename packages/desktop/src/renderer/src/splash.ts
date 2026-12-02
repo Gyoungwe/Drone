@@ -1,15 +1,15 @@
 /**
- * 轻量开屏动画控制：零强制延迟（就绪即立刻收场）、可关闭（外观设置开关）、可点/按 Esc 即刻跳过。
- * 样式 = styles/splash.css；DOM = splash-dom.ts 首帧前按需生成。
+ * 开屏动画控制：零强制延迟（就绪即立刻收场）、可关闭（外观设置开关）、可点/按 Esc 即刻跳过。
+ * 样式 = styles/splash.css（「准星锁定」≈0.9s）；DOM = splash-dom.ts 首帧前按需生成。新旧界面共用。
  */
 
 export const SPLASH_DISABLED_KEY = "drone.splash.disabled";
 const PLAYED_KEY = "pi-splash-played";
-/** 最长兜底：即使后端初始化较慢，也不超过 2.2s 遮挡窗口 */
-const MAX_DISPLAY_MS = 2200;
-/** 轻量淡出时长（与 splash.css 同步） */
-const EXIT_MS = 240;
-const EXIT_MS_REDUCED = 120;
+/** 总时长上限：就绪更早则更早收场；后端再慢也不超过 1.2s 遮挡窗口 */
+export const SPLASH_MAX_MS = 1200;
+/** 淡出时长（与 splash.css 的 transition 同步） */
+export const SPLASH_EXIT_MS = 220;
+export const SPLASH_EXIT_MS_REDUCED = 120;
 
 const state: {
 	finished: boolean;
@@ -90,7 +90,7 @@ export function initSplash(): void {
 		splash?.removeEventListener("click", onClick);
 		window.removeEventListener("keydown", onKeyDown);
 	};
-	state.fallbackTimer = window.setTimeout(finishSplash, MAX_DISPLAY_MS);
+	state.fallbackTimer = window.setTimeout(finishSplash, SPLASH_MAX_MS);
 }
 
 /** 应用就绪后调用（幂等）：零人工延迟，立刻触发轻淡出并移除 DOM */
@@ -104,5 +104,5 @@ export function finishSplash(): void {
 	markPlayed();
 	document.documentElement.dataset.appReady = "true";
 	const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
-	window.setTimeout(removeSplash, reduced ? EXIT_MS_REDUCED : EXIT_MS);
+	window.setTimeout(removeSplash, reduced ? SPLASH_EXIT_MS_REDUCED : SPLASH_EXIT_MS);
 }

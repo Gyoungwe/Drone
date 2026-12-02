@@ -7,6 +7,9 @@ import {
 	initSplash,
 	isSplashEnabled,
 	SPLASH_DISABLED_KEY,
+	SPLASH_EXIT_MS,
+	SPLASH_EXIT_MS_REDUCED,
+	SPLASH_MAX_MS,
 	setSplashEnabled,
 } from "./splash";
 
@@ -17,6 +20,7 @@ afterEach(() => {
 	delete document.documentElement.dataset.appReady;
 	document.getElementById("splash")?.remove();
 	vi.useRealTimers();
+	vi.unstubAllGlobals();
 });
 
 describe("lightweight splash control", () => {
@@ -49,7 +53,77 @@ describe("lightweight splash control", () => {
 		expect(document.documentElement.dataset.appReady).toBe("true");
 		expect(document.getElementById("splash")).not.toBeNull();
 
-		vi.advanceTimersByTime(260);
+		vi.advanceTimersByTime(SPLASH_EXIT_MS);
+		expect(document.getElementById("splash")).toBeNull();
+	});
+
+	it("finishes as soon as the app is ready, well before the total-duration cap", () => {
+		vi.useFakeTimers();
+		mountSplash();
+		initSplash();
+
+		vi.advanceTimersByTime(300);
+		finishSplash();
+		vi.advanceTimersByTime(SPLASH_EXIT_MS);
+		expect(document.getElementById("splash")).toBeNull();
+		expect(sessionStorage.getItem("pi-splash-played")).toBe("1");
+	});
+
+	it("caps total display at SPLASH_MAX_MS (≤1.2s) when the app is slow to become ready", () => {
+		vi.useFakeTimers();
+		mountSplash();
+		initSplash();
+		expect(SPLASH_MAX_MS).toBeLessThanOrEqual(1200);
+
+		vi.advanceTimersByTime(SPLASH_MAX_MS - 1);
+		expect(document.documentElement.dataset.appReady).toBeUndefined();
+		vi.advanceTimersByTime(1);
+		expect(document.documentElement.dataset.appReady).toBe("true");
+		vi.advanceTimersByTime(SPLASH_EXIT_MS);
 		expect(document.getElementById("splash")).toBeNull();
 	});
 });
+
+describe("splash reduced motion and skipping", () => {
+	it("uses the short static fade when the system prefers reduced motion", () => {
+		vi.useFakeTimers();
+		vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduce") }));
+		mountSplash();
+		initSplash();
+
+		finishSplash();
+		vi.advanceTimersByTime(SPLASH_EXIT_MS_REDUCED);
+		expect(document.getElementById("splash")).toBeNull();
+	});
+
+	it("skips immediately on click", () => {
+		vi.useFakeTimers();
+		const node = mountSplash();
+		initSplash();
+
+		node.click();
+		expect(document.documentElement.dataset.appReady).toBe("true");
+		vi.advanceTimersByTime(SPLASH_EXIT_MS);
+		expect(document.getElementById("splash")).toBeNull();
+	});
+
+	it("skips immediately on Escape but ignores other keys", () => {
+		vi.useFakeTimers();
+		mountSplash();
+		initSplash();
+
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+		expect(document.documentElement.dataset.appReady).toBeUndefined();
+		window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+		expect(document.documentElement.dataset.appReady).toBe("true");
+		vi.advanceTimersByTime(SPLASH_EXIT_MS);
+		expect(document.getElementById("splash")).toBeNull();
+	});
+});
+
+function mountSplash(): HTMLDivElement {
+	const node = document.createElement("div");
+	node.id = "splash";
+	document.body.append(node);
+	return node;
+}
