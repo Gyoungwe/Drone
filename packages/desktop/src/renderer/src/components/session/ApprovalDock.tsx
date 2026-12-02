@@ -7,10 +7,11 @@ import { useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
 import { SubagentAvatar } from "../chat/SubagentAvatar";
 import { Composer } from "../composer/Composer";
+import { dialogStack } from "../ui/dialog-stack";
 import { PromptCard, PromptDetailBox } from "../ui/PromptCard";
 import { ApprovalActions } from "./ApprovalActions";
 import { BotConfirmPreview } from "./BotConfirmPreview";
-import { approvalShortcut, parseBotConfirmRequest } from "./bot-confirm";
+import { approvalShortcut, keyTargetsDock, parseBotConfirmRequest } from "./bot-confirm";
 
 /** 退出动画时长，与 globals.css 的 approval-exit 同步 */
 const EXIT_MS = 150;
@@ -99,6 +100,7 @@ export function ApprovalDock({
 	useEffect(() => {
 		if (!shown || leaving || !sessionId) return;
 		const onKeyDown = (e: KeyboardEvent) => {
+			if (dialogStack.size() > 0 || !keyTargetsDock(e.key, e.target, cardRef.current)) return;
 			const answer = approvalShortcut(e.key, shown, !!botConfirm);
 			if (!answer) return;
 			e.preventDefault();

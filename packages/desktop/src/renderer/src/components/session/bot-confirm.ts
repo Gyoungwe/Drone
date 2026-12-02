@@ -39,3 +39,16 @@ export function approvalShortcut(
 	if ((key === "a" || key === "A") && !request.sessionOnly) return "allowAlways";
 	return null;
 }
+
+const ELSEWHERE =
+	'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="dialog"], [role="alertdialog"]';
+
+/**
+ * 按键是不是冲着审批坞来的：别处输入框里打字、别的弹窗里按键都不算（否则打字里的 a/s、弹窗里的回车会变成允许）；
+ * 坞内按钮上的回车交给按钮本身（Tab 到「拒绝」再回车就是拒绝）。
+ */
+export function keyTargetsDock(key: string, target: EventTarget | null, card: Element | null): boolean {
+	if (!(target instanceof Element)) return true;
+	if (card?.contains(target)) return !(key === "Enter" && target.closest("button"));
+	return !target.closest(ELSEWHERE);
+}
