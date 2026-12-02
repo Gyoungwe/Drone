@@ -105,6 +105,14 @@ describe("step text", () => {
 		expect(meadowLabels(null, t)[0]).toEqual({ pending: "正在检索资料", done: "资料已找齐" });
 		const four = run({ steps: ["a", "b", "c", "d"].map((id) => step(id, { verb: "bash" })) });
 		expect(meadowLabels(four, t)[3]).toEqual({ pending: "正在运行命令", done: "命令已完成" });
+		const failing = run({ steps: ["a", "b", "c", "d"].map((id) => step(id, { status: "error" })) });
+		const halted = run({ state: "stopped", steps: ["a", "b", "c", "d"].map((id) => step(id)) });
+		expect(meadowLabels(halted, t)[2]).toEqual({ pending: "已读取", done: "已读取" });
+		expect(meadowLabels(failing, t)[1]).toEqual({
+			pending: "工具调用失败",
+			done: "工具调用失败",
+			failed: true,
+		});
 	});
 });
 

@@ -51,7 +51,7 @@
 	"file-lines\tpackages/compute/src/dataset.ts": 1017,
 	"file-lines\tpackages/compute/src/types.ts": 675,
 	"file-lines\tpackages/compute/src/workflow.ts": 485,
-	"file-lines\tpackages/desktop/src/main/index.ts": 469,
+	"file-lines\tpackages/desktop/src/main/index.ts": 463,
 	"file-lines\tpackages/desktop/src/main/research-skill-updater.ts": 492,
 	"file-lines\tpackages/desktop/src/main/skill-repositories.ts": 554,
 	"file-lines\tpackages/desktop/src/main/ui-plugins/manager.ts": 604,

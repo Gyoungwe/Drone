@@ -127,4 +127,10 @@ describe("estimateProgress", () => {
 		expect(estimateProgress("running", 99, 0)).toBe(0.95);
 		expect(estimateProgress("done", 0, 0)).toBe(1);
 	});
+
+	it("shows the real finished share when a run stops or fails, not a full bar", () => {
+		expect(estimateProgress("stopped", 2, 0, 7)).toBeCloseTo(2 / 7);
+		expect(estimateProgress("error", 1, 0, 4)).toBe(0.25);
+		expect(estimateProgress("stopped", 0, 0, 0)).toBe(0);
+	});
 });

@@ -15,6 +15,8 @@ import {
 export interface MilestoneLabel {
 	pending: string;
 	done: string;
+	/** 这一步失败了：到达后不打完成绿点、文字减淡（会话草坪用） */
+	failed?: boolean;
 }
 
 interface Growth {
@@ -234,14 +236,15 @@ function drawLeaderLabel(f: SplashFrame, t: number, passed: boolean, label: Mile
 	ctx.font = `${passed ? "500" : "400"} ${f.w < 640 ? 10.5 : 11.5}px -apple-system, "PingFang SC", "Hiragino Sans GB", "Inter Variable", sans-serif`;
 	ctx.textAlign = "center";
 	ctx.textBaseline = "middle";
-	if (passed) {
+	const ok = passed && !label.failed;
+	if (ok) {
 		ctx.fillStyle = c.ok;
 		ctx.beginPath();
 		ctx.arc(pt.x - ctx.measureText(text).width / 2 - 7, labelY, 2.5, 0, Math.PI * 2);
 		ctx.fill();
 	}
-	ctx.fillStyle = passed ? c.ink : c.inkDim;
-	ctx.fillText(text, pt.x + (passed ? 3 : 0), labelY);
+	ctx.fillStyle = ok ? c.ink : c.inkDim;
+	ctx.fillText(text, pt.x + (ok ? 3 : 0), labelY);
 	ctx.restore();
 }
 

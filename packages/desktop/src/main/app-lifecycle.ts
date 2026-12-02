@@ -66,3 +66,23 @@ export async function closePluginRuntime(
 	for (const { plugin, error } of (await runtime?.close()) ?? [])
 		log.error("Plugin runtime disposal failed; quitting anyway", { plugin }, ...withCauses(error));
 }
+
+/**
+ * 退出清理失败：总写日志；只有安装包弹系统错误框。开发版重启时进程常被直接终止，
+ * 错误框会阻塞退出、占住调试端口，导致新旧两个实例并存。
+ */
+export function reportShutdownError(
+	error: unknown,
+	host: {
+		log: { error(message: string, error: unknown): void };
+		packaged: boolean;
+		dialog: { showErrorBox(title: string, content: string): void };
+	},
+): void {
+	host.log.error("Plugin runtime shutdown failed", error);
+	if (!host.packaged) return;
+	host.dialog.showErrorBox(
+		"Plugin runtime shutdown failed",
+		error instanceof Error ? error.message : String(error),
+	);
+}

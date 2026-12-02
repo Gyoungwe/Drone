@@ -631,6 +631,10 @@
 .v2-sync.is-waiting .v2-sync-rail-fill {
 	background: var(--color-warn);
 }
+.v2-sync.is-stopped .v2-sync-rail-fill,
+.v2-sync.is-error .v2-sync-rail-fill {
+	background: var(--color-ink-faint);
+}
 
 .v2-sync-meta {
 	display: flex;

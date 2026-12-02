@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { setImmediate } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
-import { closePluginRuntime, registerAppLifecycle } from "./app-lifecycle";
+import { closePluginRuntime, registerAppLifecycle, reportShutdownError } from "./app-lifecycle";
 import { DesktopRuntimeBridge } from "./ui-plugins/runtime-bridge";
 
 /**
@@ -206,5 +206,25 @@ describe("Electron quit after a plugin disposal failure", () => {
 		await vi.waitFor(() => expect(willQuit).toHaveBeenCalledOnce());
 		expect(backend).toHaveBeenCalledTimes(2);
 		expect(onShutdownError).toHaveBeenCalledOnce();
+	});
+});
+
+describe("reportShutdownError", () => {
+	it("always logs, and only the packaged app shows the blocking error box", () => {
+		const host = (packaged: boolean) => ({
+			packaged,
+			log: { error: vi.fn() },
+			dialog: { showErrorBox: vi.fn() },
+		});
+		const dev = host(false);
+		reportShutdownError(new Error("Session shutdown failed"), dev);
+		expect(dev.log.error).toHaveBeenCalledOnce();
+		expect(dev.dialog.showErrorBox).not.toHaveBeenCalled();
+		const packaged = host(true);
+		reportShutdownError(new Error("Session shutdown failed"), packaged);
+		expect(packaged.dialog.showErrorBox).toHaveBeenCalledWith(
+			"Plugin runtime shutdown failed",
+			"Session shutdown failed",
+		);
 	});
 });

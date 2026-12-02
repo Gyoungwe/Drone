@@ -19,7 +19,7 @@ import {
 	setReplyLanguage,
 } from "@drone/backend";
 import { app, BrowserWindow, dialog, Menu, nativeTheme, net, protocol } from "electron";
-import { closePluginRuntime, registerAppLifecycle } from "./app-lifecycle";
+import { closePluginRuntime, registerAppLifecycle, reportShutdownError } from "./app-lifecycle";
 import { backgroundsDir } from "./background";
 import { botHostOptions, bundledResourcePath } from "./bundled-resources";
 import { consoleDedupLogLine, consoleSignature, createConsoleDeduper } from "./console-dedup";
@@ -459,11 +459,5 @@ const appLifecycle = registerAppLifecycle(app, {
 		uiPluginsManager?.disposeWatcher();
 		log.info("app shutdown: plugin watchers closed");
 	},
-	onShutdownError: (error) => {
-		log.error("Plugin runtime shutdown failed", error);
-		dialog.showErrorBox(
-			"Plugin runtime shutdown failed",
-			error instanceof Error ? error.message : String(error),
-		);
-	},
+	onShutdownError: (error) => reportShutdownError(error, { log, packaged: app.isPackaged, dialog }),
 });

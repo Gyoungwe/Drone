@@ -63,7 +63,7 @@ export interface ProcessArtifact extends DeliveredFile {
 export interface RunModel {
 	steps: ProcessStep[];
 	state: RunState;
-	/** 0..1；运行中按「完成 + 一半进行中」/（已知步骤 + 1）估算，永不到 1，结束才到 1 */
+	/** 0..1；运行中按「完成 + 一半进行中」/（已知步骤 + 1）估算，永不到 1；完成才到 1，停止 / 出错为实际完成比例 */
 	progress: number;
 	doneCount: number;
 	/** 标题：等你定时的确认标题 / 运行中的实时状态或最新阶段说明 / 完成时的最新阶段说明 */
@@ -160,9 +160,18 @@ function runState(segment: ProcessSegment, steps: ProcessStep[], waiting: boolea
 	return steps.some((s) => s.status === "error") && steps.at(-1)?.status === "error" ? "error" : "done";
 }
 
-/** 进度估算：结束 = 1；进行中 =（完成 + 0.5 × 进行中）/（已知步骤 + 1），上限 0.95 */
-export function estimateProgress(state: RunState, done: number, active: number): number {
-	if (state === "done" || state === "error" || state === "stopped") return 1;
+/**
+ * 进度估算：完成 = 1；停止 / 出错 = 完成步数 / 全部步数（没跑完就不显示满格）；
+ * 进行中 =（完成 + 0.5 × 进行中）/（已知步骤 + 1），上限 0.95
+ */
+export function estimateProgress(
+	state: RunState,
+	done: number,
+	active: number,
+	total = done + active,
+): number {
+	if (state === "done") return 1;
+	if (state === "error" || state === "stopped") return total > 0 ? done / total : 0;
 	return Math.min(0.95, (done + active * 0.5) / (done + active + 1));
 }
 
@@ -189,7 +198,7 @@ export function deriveRun(segment: ProcessSegment, waitingTitle?: string): RunMo
 	return {
 		steps,
 		state,
-		progress: estimateProgress(state, doneCount, active),
+		progress: estimateProgress(state, doneCount, active, steps.length),
 		doneCount,
 		headline,
 		artifacts: artifactsOf(steps),

@@ -73,6 +73,7 @@ export function toneFor(c: SplashPalette, state: RunState): SplashPalette {
 			getComputedStyle(document.documentElement).getPropertyValue("--color-warn").trim() || c.streamHead;
 		return { ...c, streamMid: warn, streamHead: warn, streamHalo: "transparent" };
 	}
-	if (state === "error" || state === "stopped") return { ...c, streamMid: c.inkFaint, streamHead: c.inkDim };
+	if (state === "error" || state === "stopped")
+		return { ...c, streamMid: c.inkFaint, streamHead: c.inkDim, streamHalo: "transparent" };
 	return c;
 }
