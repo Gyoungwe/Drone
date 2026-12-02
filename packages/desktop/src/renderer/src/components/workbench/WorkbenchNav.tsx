@@ -71,10 +71,13 @@ const COLLAPSE_KEY = "drone.sidebar.collapsed";
 export function WorkbenchNav({
 	counts = true,
 	sessions,
+	account,
 }: {
 	counts?: boolean;
 	/** 项目与会话区：外壳可替换（V2 传自己的积木）；不传用旧界面的 SidebarSessions */
 	sessions?: ReactNode;
+	/** 底部账户区：外壳可替换（V2 传自己的积木）；不传用旧界面的设置 / 帮助 / 关于菜单 */
+	account?: ReactNode;
 }) {
 	const t = useT();
 	const [accountOpen, setAccountOpen] = useState(false);
@@ -219,59 +222,61 @@ export function WorkbenchNav({
 				))}
 			</nav>
 			{!collapsed && (sessions ?? <SidebarSessions />)}
-			<div className="workbench-nav-account" ref={accountRef}>
-				<button
-					type="button"
-					className={`workbench-nav-account-button${accountOpen ? " is-open" : ""}`}
-					onClick={() => setAccountOpen((open) => !open)}
-					aria-label={t("workbench.nav.account")}
-					aria-haspopup="menu"
-					aria-expanded={accountOpen}
-					title={t("workbench.nav.account")}
-				>
-					<span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-surface text-ink-2">
-						<GearIcon size={14} />
-					</span>
-					<span>{t("workbench.nav.account")}</span>
-				</button>
-				{accountOpen && (
-					<div className="workbench-nav-account-menu" role="menu">
-						<button
-							type="button"
-							role="menuitem"
-							onClick={() => {
-								setAccountOpen(false);
-								useSettingsStore.getState().openWith("general");
-							}}
-						>
-							<GearIcon size={15} />
-							{t("workbench.nav.settings")}
-						</button>
-						<button
-							type="button"
-							role="menuitem"
-							onClick={() => {
-								setAccountOpen(false);
-								useSettingsStore.getState().openWith("about");
-							}}
-						>
-							<HelpIcon size={15} />
-							{t("workbench.nav.help")}
-						</button>
-						<button
-							type="button"
-							role="menuitem"
-							onClick={() => {
-								setAccountOpen(false);
-								useSettingsStore.getState().openWith("about");
-							}}
-						>
-							<InfoIcon size={15} />
-							{t("settings.category.about")}
-						</button>
-					</div>
-				)}
-			</div>
+			{account ?? (
+				<div className="workbench-nav-account" ref={accountRef}>
+					<button
+						type="button"
+						className={`workbench-nav-account-button${accountOpen ? " is-open" : ""}`}
+						onClick={() => setAccountOpen((open) => !open)}
+						aria-label={t("workbench.nav.account")}
+						aria-haspopup="menu"
+						aria-expanded={accountOpen}
+						title={t("workbench.nav.account")}
+					>
+						<span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-surface text-ink-2">
+							<GearIcon size={14} />
+						</span>
+						<span>{t("workbench.nav.account")}</span>
+					</button>
+					{accountOpen && (
+						<div className="workbench-nav-account-menu" role="menu">
+							<button
+								type="button"
+								role="menuitem"
+								onClick={() => {
+									setAccountOpen(false);
+									useSettingsStore.getState().openWith("general");
+								}}
+							>
+								<GearIcon size={15} />
+								{t("workbench.nav.settings")}
+							</button>
+							<button
+								type="button"
+								role="menuitem"
+								onClick={() => {
+									setAccountOpen(false);
+									useSettingsStore.getState().openWith("about");
+								}}
+							>
+								<HelpIcon size={15} />
+								{t("workbench.nav.help")}
+							</button>
+							<button
+								type="button"
+								role="menuitem"
+								onClick={() => {
+									setAccountOpen(false);
+									useSettingsStore.getState().openWith("about");
+								}}
+							>
+								<InfoIcon size={15} />
+								{t("settings.category.about")}
+							</button>
+						</div>
+					)}
+				</div>
+			)}
 		</aside>
 	);
 }

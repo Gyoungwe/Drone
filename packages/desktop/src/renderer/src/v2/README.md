@@ -10,6 +10,7 @@
 
 ## 规矩
 
+- 每组界面做完在 [`INTERFACES.md`](INTERFACES.md) 补接口说明；同类界面先用其中的共用模板。
 - 新积木放 `blocks/`，一块一个文件，参考 `blocks/HomeBlock.tsx`。
 - 界面默认从零写，可用全局 CSS 变量（亮暗跟随系统）和字体；负责人点名复用的旧界面组件可直接挂载（目前：主页 `EmptyState`、左侧边栏 `WorkbenchNav`）。
 - 主区路由在 `v2-route.ts`：侧栏入口对应的页面没搭时显示 `blocks/NotBuiltBlock.tsx`；搭好一块就在路由里接上并删掉对应的「还没搭」分支。
