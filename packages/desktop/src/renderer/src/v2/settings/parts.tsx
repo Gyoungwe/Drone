@@ -119,9 +119,9 @@ export function Select({
 	);
 }
 
-export type ChipTone = "ok" | "idle" | "err" | "working";
+export type ChipTone = "ok" | "idle" | "err" | "working" | "warn";
 
-/** 状态标签：圆点 + 文字（已连通 / 未启用 / 失败 / 检测中） */
+/** 状态标签：圆点 + 文字（已连通 / 未启用 / 失败 / 检测中 / 受限） */
 export function StatusChip({ tone, children }: { tone: ChipTone; children: ReactNode }) {
 	return (
 		<span className={`v2-set-chip is-${tone}`}>

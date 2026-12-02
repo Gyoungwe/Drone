@@ -1,3 +1,4 @@
+import { enComputeV2 } from "./compute-v2.en";
 import type { zhPanel } from "./panel.zh";
 
 export const enPanel: typeof zhPanel = {
@@ -266,6 +267,7 @@ export const enPanel: typeof zhPanel = {
 		no: "No",
 	},
 	compute: {
+		v2: enComputeV2,
 		title: "Remote compute",
 		subtitle: "Register approved SSH devices, verify connectivity, and stage a reproducible run.",
 		pageTitle: "Hosts",

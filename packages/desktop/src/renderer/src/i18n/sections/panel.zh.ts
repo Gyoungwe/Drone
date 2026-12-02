@@ -1,3 +1,4 @@
+import { zhComputeV2 } from "./compute-v2.zh";
 export const zhPanel = {
 	title: "上下文面板",
 	collapse: "收起面板",
@@ -258,6 +259,7 @@ export const zhPanel = {
 		no: "否",
 	},
 	compute: {
+		v2: zhComputeV2,
 		title: "远程计算",
 		subtitle: "登记已授权的 SSH 设备，检查连接，并分阶段准备可复现运行。",
 		pageTitle: "主机",

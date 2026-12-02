@@ -181,6 +181,21 @@
   工具不单独配，注明「用该 bot 当前的工具与能力」（负责人定：按日程配工具先不做）。按月 = 后端 `frequency: "monthly", monthDay: 1–31`（croner `m h d * *`，没有那天的月份跳过）。
 - 模板：弹窗卡片 `EditorialModal`、确认弹窗 `askConfirm`、提示条 `pushToast`、设置排版原语 `Segmented / StreamBar`、开关 `Switch`；样式 `schedule/schedule.css`（`v2-sch-*`，月历细线网格用 1px gap 露底色），文案 `schedule.v2.*`。
 
+## 主机（`hosts/HostsView`）
+
+- 挂载：主区路由 `resolveV2Route("hosts") → { kind: "hosts" }`（侧栏「主机」）。负责人原型 ComputeView：左栏主机目录 + 右侧单栏详情。
+- 模板：左栏 / 右栏直接用 Bot 页的「左栏 + 详情」模板（`bots.css` 的 `v2-bot-view / v2-bot-rail / v2-bot-item / v2-bot-main / v2-bot-col / v2-bot-head`）；
+  分组标题、状态标签（`StatusChip`，新增 `warn` 色调）、流光细线（`StreamBar`）沿用设置页原语；添加主机用弹窗卡片 `EditorialModal` + 新建 Bot 的表单样式；移除 / 中止走 `askConfirm`；结果走提示条。
+- 数据：主机名册与作业 `useComputeStore`（`hosts / jobs / logsByJob`，启动时由共用 bootstrap 初始化）；本机负载 `useLocalEnv()`（`pi.hostEnvironment()`）。
+- 纯逻辑（`hosts/host-model.ts`）：`hostTone(status)`、`localGauges(env)`（CPU / 内存 / 工作区磁盘，本机拿不到 GPU 不编造）、`gaugeTone(pct)`、
+  `jobsForHost(jobs, hostId)`、`jobPercent(job)`（有任务计数才算）、`jobElapsed(job, now)`、`endpointLine / resourceLine / toolLine(host)`、
+  `hostInputFromForm(form) → ComputeHostInput | null`（`user@host` 拆开，别名由地址生成，只允许字母数字 . _ -）。
+- 动作（`hosts/use-host-actions.ts`）：`probeLocal / probeRemote(host)`、`add(form)` = `saveHost` 后立即 `probeHost`、`remove(host)`（确认后 `removeHost`）。
+- 部件：`HostRail`（本地节点 / 远程服务器与集群 + 底部在线数）、`LocalDetail / RemoteDetail`（页头 → 实时负载或规格 → 环境与挂载 → 作业 → 移除）、
+  `HostJobs`（状态标签 + 等宽元信息 + 运行中 2px 流光进度 + 日志 `loadLogs` + 中止）、`AddHostModal`（SSH / 调度集群、`~/.ssh/config` 一键填表、密钥文件只存路径）。
+- 原型里暂不做的：「设为默认算力」（后端没有默认主机字段）、远程主机的实时 CPU / GPU 占用（`ComputeHost` 只有探测到的规格）、作业的「发起助手」（作业只记会话 id）。
+- 文案：`panel.compute.v2.*`（`i18n/sections/compute-v2.*.ts`）。
+
 ## 知识与记忆（`knowledge/KnowledgeMemoryView`，静态原型）
 
 - 侧栏：`<WorkbenchNav mergeMemory />`（V2 专用）把「知识库」「记忆」合成一个入口「知识与记忆」（`workbench.nav.knowledgeMemory`），进整页而不开知识库弹层；`BotModeNavItems memory={false}` 不再单列记忆。

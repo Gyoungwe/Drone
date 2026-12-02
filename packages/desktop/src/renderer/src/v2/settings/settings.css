@@ -364,6 +364,14 @@
 	background: var(--color-err);
 }
 
+.v2-set-chip.is-warn {
+	color: var(--color-warn);
+}
+
+.v2-set-chip.is-warn .v2-set-chip-dot {
+	background: var(--color-warn);
+}
+
 .v2-set-chip.is-working .v2-set-chip-dot {
 	background: var(--color-stream-mid);
 }

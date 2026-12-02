@@ -1,9 +1,9 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { Writable } from "node:stream";
-import { fileURLToPath } from "node:url";
 import type { HostProfile, RunnerTransport, ShellChannel, WritableByteChannel } from "@drone/compute";
 import { ComputeTransportError } from "./compute-operation-lifetime";
 
@@ -118,7 +118,9 @@ export function runnerScriptPath(options: DefaultComputeExecutorOptions): string
 		const packaged = resolve(resourcesPath, "compute-runner", "runner.py");
 		if (existsSync(packaged)) return packaged;
 	}
-	return resolve(dirname(fileURLToPath(import.meta.url)), "../../resources/compute-runner/runner.py");
+	// 按包名找后端自己的目录：桌面开发版把后端打进 desktop/out/main，按本文件的相对路径会落到 desktop/resources 下
+	const backendEntry = createRequire(import.meta.url).resolve("@drone/backend");
+	return resolve(dirname(backendEntry), "../resources/compute-runner/runner.py");
 }
 
 export function safeRemoteAbsolutePath(value: string): string {
