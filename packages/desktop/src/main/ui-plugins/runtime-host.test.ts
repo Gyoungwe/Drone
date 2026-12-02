@@ -15,7 +15,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const desktop = vi.hoisted(() => ({
-	showMessageBox: vi.fn(),
+	openHostPrompt: vi.fn(),
 	bridgeOptions: undefined as any,
 	contents: { isDestroyed: vi.fn(() => false), send: vi.fn() },
 	window: {},
@@ -23,9 +23,9 @@ const desktop = vi.hoisted(() => ({
 vi.mock("electron", () => ({
 	app: { getPath: () => root },
 	BrowserWindow: { fromWebContents: () => desktop.window },
-	dialog: { showMessageBox: desktop.showMessageBox },
 	webContents: { fromId: () => desktop.contents },
 }));
+vi.mock("./host-prompt-window", () => ({ openHostPrompt: desktop.openHostPrompt }));
 
 vi.mock("./runtime-bridge", () => ({
 	DesktopRuntimeBridge: class {
@@ -68,7 +68,7 @@ const context = (signal: AbortSignal): PluginCapabilityContext => ({
 
 beforeEach(async () => {
 	setReplyLanguage("en");
-	desktop.showMessageBox.mockReset();
+	desktop.openHostPrompt.mockReset();
 	desktop.contents.isDestroyed.mockReturnValue(false);
 	root = await mkdtemp(join(tmpdir(), "drone-runtime-access-"));
 	profile = join(root, "profile");
@@ -623,7 +623,7 @@ describe("desktop write approval details", () => {
 		expect(detail).toContain(JSON.stringify(input.value, null, 2));
 		expect(detail).toContain("complete proposed content");
 		expect(detail).not.toContain('Authorized directory: "/unselected/path"');
-		desktop.showMessageBox.mockResolvedValue({ response: 0 });
+		desktop.openHostPrompt.mockResolvedValue(false);
 		expect(
 			await approveDesktopRuntime(
 				{ id: 1, isDestroyed: () => false },
@@ -632,9 +632,10 @@ describe("desktop write approval details", () => {
 				detail,
 			),
 		).toBe(false);
-		expect(desktop.showMessageBox).toHaveBeenCalledWith(
+		expect(desktop.openHostPrompt).toHaveBeenCalledWith(
 			desktop.window,
-			expect.objectContaining({ detail, defaultId: 0, cancelId: 0 }),
+			expect.objectContaining({ detail, approve: "Allow", deny: "Deny" }),
+			undefined,
 		);
 		expect(await readdir(state)).toEqual([]);
 		await ports.dispose?.();
@@ -707,12 +708,12 @@ describe("desktop write approval details", () => {
 	});
 
 	it("requires an explicit Allow and still rejects a window closed during the dialog", async () => {
-		desktop.showMessageBox.mockResolvedValue({ response: 1 });
+		desktop.openHostPrompt.mockResolvedValue(true);
 		const owner = { id: 1, isDestroyed: () => false };
 		expect(await approveDesktopRuntime(owner, source, "write", "Host-resolved target")).toBe(true);
-		desktop.showMessageBox.mockImplementation(async () => {
+		desktop.openHostPrompt.mockImplementation(async () => {
 			desktop.contents.isDestroyed.mockReturnValue(true);
-			return { response: 1 };
+			return true;
 		});
 		expect(await approveDesktopRuntime(owner, source, "write", "Host-resolved target")).toBe(false);
 	});
@@ -720,12 +721,11 @@ describe("desktop write approval details", () => {
 
 it("closes a pending parent-window runtime permission dialog through the actual operation signal", async () => {
 	const controller = new AbortController();
-	let received!: AbortSignal;
-	desktop.showMessageBox.mockImplementation(async (_window, options) => {
-		received = options.signal;
-		return new Promise((resolve) =>
-			received.addEventListener("abort", () => resolve({ response: 1 }), { once: true }),
-		);
+	let received: AbortSignal | undefined;
+	// 取消后即使授权窗回答「允许」也不得放行
+	desktop.openHostPrompt.mockImplementation((_window: unknown, _request: unknown, signal: AbortSignal) => {
+		received = signal;
+		return new Promise<boolean>((done) => signal.addEventListener("abort", () => done(true), { once: true }));
 	});
 	const answer = approveDesktopRuntime(
 		{ id: 1, isDestroyed: () => false },

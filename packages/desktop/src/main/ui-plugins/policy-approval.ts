@@ -7,7 +7,7 @@ import {
 	type PluginNetworkPolicy,
 } from "@drone/backend";
 import { type BrowserWindow, dialog, type MessageBoxOptions } from "electron";
-import { showMessageBoxSheet } from "./window-sheets";
+import { showHostPromptSheet } from "./window-sheets";
 
 /** Install-time policy approval (`install-credential-network-policy`); the user approves policy shape, never secrets or endpoint values. */
 export interface PolicyApprovalRequest {
@@ -95,6 +95,26 @@ export async function requestPolicyApproval(
 	parent?: BrowserWindow,
 ): Promise<boolean> {
 	const message = policyApprovalMessage(request);
+	// 有归属窗口时用宿主独立授权窗（产品弹窗样式，安全性同系统框）
+	if (parent)
+		return showHostPromptSheet(parent, {
+			kind: hostText(TITLE.zh, TITLE.en),
+			title: hostText(
+				`${request.pluginId} 申请以下策略`,
+				`${request.pluginId} requests the following policy`,
+			),
+			detail: hostText(
+				`${policySentences(request)
+					.map((s) => s.zh)
+					.join("\n")}\n\n仅对本版本生效；插件更新后会重新询问。`,
+				`${policySentences(request)
+					.map((s) => s.en)
+					.join("\n")}\n\nApplies to this version only; you are asked again after an update.`,
+			),
+			approve: hostText(ALLOW.zh, ALLOW.en),
+			deny: hostText(DENY.zh, DENY.en),
+			hint: hostText("关闭窗口或按 Esc 即为拒绝", "Closing this window or pressing Esc means Deny"),
+		});
 	const options: MessageBoxOptions = {
 		type: "question",
 		title: hostText(TITLE.zh, TITLE.en),
@@ -103,8 +123,6 @@ export async function requestPolicyApproval(
 		defaultId: 1,
 		cancelId: 1,
 	};
-	const { response } = parent
-		? await showMessageBoxSheet(parent, options)
-		: await dialog.showMessageBox(options);
+	const { response } = await dialog.showMessageBox(options);
 	return response === 0;
 }

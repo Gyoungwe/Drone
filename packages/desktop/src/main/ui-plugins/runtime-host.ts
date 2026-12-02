@@ -26,7 +26,7 @@ import {
 	type DesktopRuntimeBridgeOptions,
 	type DesktopRuntimeOwner,
 } from "./runtime-bridge";
-import { showMessageBoxSheet, showOpenDialogSheet } from "./window-sheets";
+import { showHostPromptSheet, showOpenDialogSheet } from "./window-sheets";
 
 export { createDesktopResourceCapabilities };
 
@@ -312,6 +312,12 @@ export async function approveDesktopRuntime(
 	}
 }
 
+/** 默认说明：领域后台的隔离与授权范围（插件没有提供审阅内容时显示） */
+const RUNTIME_DETAIL = {
+	zh: "领域后台在独立进程中运行，不能直接访问数据目录或联网。声明独立资源的插件会另行选择状态与只读数据目录；状态 JSON 与数据文本的写入和删除必须分别选择目录并明确授权；索引子进程只能写宿主私有缓存。停用插件会撤销访问；窗口关闭撤销该窗口访问，已打开会话随会话关闭释放。",
+	en: "The domain runtime runs in a separate process without direct data-directory or network access. Plugins declaring resources separately request state and read-only data directories; state JSON and data text writes and deletion require separate explicit directory grants; index subprocesses write only private host caches. Disabling revokes access. Closing a window revokes that window's access; open sessions release their access when closed.",
+};
+
 async function askRuntimeApproval(
 	window: BrowserWindow,
 	contents: Electron.WebContents,
@@ -320,24 +326,19 @@ async function askRuntimeApproval(
 	approvalDetail: string | undefined,
 	signal: AbortSignal | undefined,
 ): Promise<boolean> {
-	const response = await showMessageBoxSheet(window, {
-		type: "question",
+	const approved = await showHostPromptSheet(
+		window,
+		{
+			kind: content?.title ?? hostText("插件后台权限", "Plugin runtime permission"),
+			title: message,
+			detail: approvalDetail ?? hostText(RUNTIME_DETAIL.zh, RUNTIME_DETAIL.en),
+			approve: content?.approve ?? hostText("允许", "Allow"),
+			deny: content?.deny ?? hostText("拒绝", "Deny"),
+			hint: hostText("关闭窗口或按 Esc 即为拒绝", "Closing this window or pressing Esc means Deny"),
+		},
 		signal,
-		title: content?.title ?? hostText("插件后台权限", "Plugin runtime permission"),
-		message,
-		detail:
-			approvalDetail ??
-			hostText(
-				"领域后台在独立进程中运行，不能直接访问数据目录或联网。声明独立资源的插件会另行选择状态与只读数据目录；状态 JSON 与数据文本的写入和删除必须分别选择目录并明确授权；索引子进程只能写宿主私有缓存。停用插件会撤销访问；窗口关闭撤销该窗口访问，已打开会话随会话关闭释放。",
-				"The domain runtime runs in a separate process without direct data-directory or network access. Plugins declaring resources separately request state and read-only data directories; state JSON and data text writes and deletion require separate explicit directory grants; index subprocesses write only private host caches. Disabling revokes access. Closing a window revokes that window's access; open sessions release their access when closed.",
-			),
-		buttons: content
-			? [content.deny, content.approve]
-			: [hostText("拒绝", "Deny"), hostText("允许", "Allow")],
-		defaultId: 0,
-		cancelId: 0,
-	});
-	return response.response === 1 && !contents.isDestroyed() && !signal?.aborted;
+	);
+	return approved && !contents.isDestroyed() && !signal?.aborted;
 }
 
 /**
