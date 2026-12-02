@@ -1,4 +1,5 @@
 import type { BackendServices, SessionServicePort } from "@drone/backend";
+import { installMcpManifest, previewMcpManifest } from "@drone/backend";
 import { McpContract } from "@drone/shared";
 import { shell } from "electron";
 import { bindContract, type ContractImplementation } from "./bind-contract";
@@ -30,6 +31,8 @@ export function registerMcpIpc(
 				return Promise.reject(new Error("MCP preset service unavailable"));
 			return mcp.addPreset(id);
 		},
+		previewManifest: (url) => previewMcpManifest(url, { mcp }),
+		addFromManifest: (url, sha256) => installMcpManifest(url, sha256, { mcp }),
 		openConfig: async (...args) => {
 			const config = await mcp.getConfig(args[0]);
 			await shell.openPath(config.path);

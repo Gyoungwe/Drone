@@ -109,6 +109,8 @@ const invokeApi = {
 	getMcpConfig: invoke(mcpClient, "getConfig"),
 	setMcpServerEnabled: invoke(mcpClient, "setServerEnabled"),
 	addMcpPreset: invoke(mcpClient, "addPreset"),
+	previewMcpManifest: invoke(mcpClient, "previewManifest"),
+	addMcpFromManifest: invoke(mcpClient, "addFromManifest"),
 	openMcpConfig: invoke(mcpClient, "openConfig"),
 	uiPluginsGetConfig: invoke(uiPluginsClient, "getConfig"),
 	uiPluginsSetEnabled: invoke(uiPluginsClient, "setEnabled"),

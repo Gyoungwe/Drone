@@ -50,4 +50,23 @@ describe("McpContract", () => {
 		expect(Check(McpContract.methods.setServerEnabled.args, ["docs", false, undefined])).toBe(true);
 		expect(Check(McpContract.methods.setServerEnabled.args, ["docs", "true"])).toBe(false);
 	});
+
+	it("validates the manifest preview and confirmed-install arguments", () => {
+		const url = "https://example.test/mcp.json";
+		const sha256 = "b".repeat(64);
+		expect(channelOf(McpContract, "previewManifest")).toBe("mcp:previewManifest");
+		expect(channelOf(McpContract, "addFromManifest")).toBe("mcp:addFromManifest");
+		expect(Check(McpContract.methods.previewManifest.args, [url])).toBe(true);
+		expect(Check(McpContract.methods.previewManifest.args, ["http://example.test/mcp.json"])).toBe(false);
+		expect(Check(McpContract.methods.addFromManifest.args, [url, sha256])).toBe(true);
+		expect(Check(McpContract.methods.addFromManifest.args, [url])).toBe(false);
+		const server = { name: "docs", transport: "stdio", command: "npx", args: ["-y", "docs"] };
+		const preview = { manifestUrl: url, finalUrl: url, sha256, bytes: 10, server, conflict: false };
+		expect(Check(McpContract.methods.previewManifest.result, preview)).toBe(true);
+		expect(
+			Check(McpContract.methods.previewManifest.result, { ...preview, server: { ...server, env: {} } }),
+		).toBe(false);
+		const receipt = { manifestUrl: url, finalUrl: url, sha256, server, configPath: "/tmp/mcp.json", config };
+		expect(Check(McpContract.methods.addFromManifest.result, receipt)).toBe(true);
+	});
 });

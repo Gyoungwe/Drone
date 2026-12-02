@@ -29,6 +29,23 @@ describe("AppContract", () => {
 		expect(
 			Check(AppContract.methods.addSkillRepository.args, [{ kind: "local", source: "", license: "MIT" }]),
 		).toBe(false);
+		const url = "https://raw.example.test/a/SKILL.md";
+		const sha256 = "a".repeat(64);
+		expect(channelOf(AppContract, "previewSkillUrl")).toBe("app:previewSkillUrl");
+		expect(Check(AppContract.methods.previewSkillUrl.args, [url])).toBe(true);
+		expect(Check(AppContract.methods.previewSkillUrl.args, ["http://raw.example.test/a/SKILL.md"])).toBe(
+			false,
+		);
+		expect(
+			Check(AppContract.methods.addSkillRepository.args, [
+				{ kind: "url", source: url, license: "MIT", sha256 },
+			]),
+		).toBe(true);
+		expect(
+			Check(AppContract.methods.addSkillRepository.args, [
+				{ kind: "url", source: url, license: "MIT", sha256: "nope" },
+			]),
+		).toBe(false);
 		expect(
 			Check(AppContract.methods.getInfo.result, {
 				name: "Drone",

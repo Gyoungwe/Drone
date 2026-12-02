@@ -28,6 +28,7 @@ import {
 	removeSkillRepository,
 	updateSkillRepository,
 } from "../skill-repositories";
+import { previewSkillUrl } from "../skill-repository-sources";
 import { loadTabs, saveTabs } from "../tabs";
 import { loadUiState, saveUiState } from "../ui-state";
 import { checkForUpdates, downloadUpdate, installUpdate } from "../updater";
@@ -184,6 +185,7 @@ export function registerAppIpc(
 		updateResearchSkills: () => updateResearchSkills(),
 		restartForResearchSkills: () => restartForResearchSkills(),
 		listSkillRepositories: () => listSkillRepositories(),
+		previewSkillUrl: (url) => previewSkillUrl(url),
 		addSkillRepository: (input) => addSkillRepository(input),
 		checkSkillRepository: (id) => checkSkillRepository(id),
 		updateSkillRepository: (id) => updateSkillRepository(id),

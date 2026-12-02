@@ -18,6 +18,11 @@ export {
 	unavailableContainerCapabilities,
 } from "@gyoungwe/plugin-api/node/execution";
 export {
+	downloadSkillMarkdown,
+	parseSkillMarkdown,
+	type SkillMarkdownDownload,
+} from "./capabilities/skill-url";
+export {
 	type ComputeCredential,
 	type ComputeCredentialProvider,
 	createDefaultComputeExecutor,
@@ -69,6 +74,12 @@ export {
 	KnowledgeWebDavService,
 } from "./knowledge/webdav";
 export { createLogger, initLogging, type Logger } from "./log";
+export {
+	installMcpManifest,
+	type McpManifestOptions,
+	parseMcpManifest,
+	previewMcpManifest,
+} from "./mcp/manifest";
 export { McpService, type McpServiceOptions, type McpServicePort } from "./mcp/service";
 export { fetchPackageCatalog, parseCatalogHtml } from "./packages/catalog";
 export {

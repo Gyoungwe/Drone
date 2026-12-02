@@ -1,10 +1,7 @@
-import { execFile as execFileCallback } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { promisify } from "node:util";
+import { copyFile, mkdir, realpath, rename, rm } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { JsonStore } from "@drone/backend";
 import type {
 	SkillRepositoryAddInput,
@@ -12,21 +9,19 @@ import type {
 	SkillRepositoryRecord,
 	SkillRepositoryUpdateResult,
 } from "@drone/shared";
+import {
+	isWithin,
+	MAX_SOURCE_PATH_BYTES,
+	type SkillFile,
+	type SourceSnapshot,
+	sourceSnapshot,
+	validateGitSource,
+	validateUrlSource,
+} from "./skill-repository-sources";
 
-const execFile = promisify(execFileCallback);
 const STORE_VERSION = 1 as const;
 const MAX_REPOSITORIES = 100;
-const MAX_SKILL_FILES = 500;
-const MAX_SKILL_FILE_BYTES = 4 * 1024 * 1024;
-const MAX_TOTAL_SKILL_BYTES = 80 * 1024 * 1024;
-const MAX_SOURCE_PATH_BYTES = 4096;
 const SAFE_ID = /^[a-z0-9-]{12,64}$/u;
-
-interface SkillFile {
-	path: string;
-	hash: string;
-	bytes: number;
-}
 
 interface StoredRepository extends SkillRepositoryRecord {
 	installRoot: string;
@@ -37,13 +32,6 @@ interface StoredRepository extends SkillRepositoryRecord {
 interface RepositoryState {
 	version: typeof STORE_VERSION;
 	repositories: StoredRepository[];
-}
-
-interface SourceSnapshot {
-	root: string;
-	files: SkillFile[];
-	fingerprint: string;
-	cleanup: () => Promise<void>;
 }
 
 let configuredUserDataDir: string | null = null;
@@ -86,7 +74,7 @@ function isStoredRepository(value: unknown): value is StoredRepository {
 		typeof repository.id === "string" &&
 		SAFE_ID.test(repository.id) &&
 		typeof repository.name === "string" &&
-		(repository.kind === "git" || repository.kind === "local") &&
+		(repository.kind === "git" || repository.kind === "local" || repository.kind === "url") &&
 		typeof repository.source === "string" &&
 		typeof repository.license === "string" &&
 		typeof repository.installRoot === "string" &&
@@ -98,8 +86,9 @@ function isStoredRepository(value: unknown): value is StoredRepository {
 }
 
 function publicRepository(repository: StoredRepository): SkillRepositoryRecord {
-	const { installRoot: _installRoot, files: _files, fingerprint: _fingerprint, ...publicValue } = repository;
-	return { ...publicValue };
+	const { installRoot: _installRoot, files, fingerprint: _fingerprint, ...publicValue } = repository;
+	const [urlHash] = repository.kind === "url" ? Object.values(files) : [];
+	return { ...publicValue, ...(urlHash ? { sha256: urlHash } : {}) };
 }
 
 function ensureText(value: unknown, label: string, max: number, required = true): string | undefined {
@@ -125,141 +114,10 @@ function validateSubpath(value: string | undefined): string | undefined {
 	return parts.join("/");
 }
 
-function validateGitSource(value: string): string {
-	if (
-		value.length > MAX_SOURCE_PATH_BYTES ||
-		value.includes("\0") ||
-		value.includes("\r") ||
-		value.includes("\n")
-	)
-		throw new Error("Git URL is invalid");
-	// Permit the standard SSH scp form as well as URL form, but never credentials.
-	if (/^[\w.-]+@[\w.-]+:[^/\\\s].*$/u.test(value)) return value;
-	let url: URL;
-	try {
-		url = new URL(value);
-	} catch {
-		throw new Error("Git source must be an HTTPS or SSH URL");
-	}
-	if (!new Set(["https:", "ssh:", "git:"]).has(url.protocol) || url.username || url.password || url.hash)
-		throw new Error("Git source must be an HTTPS or SSH URL without credentials");
-	if (!url.hostname || url.pathname === "/") throw new Error("Git URL must include a repository path");
-	return value;
-}
-
-async function realDirectory(path: string): Promise<string> {
-	if (!isAbsolute(path) || path.length > MAX_SOURCE_PATH_BYTES)
-		throw new Error("Local skill source must be an absolute directory");
-	const resolved = await realpath(path).catch(() => {
-		throw new Error("Local skill source does not exist");
-	});
-	const info = await stat(resolved);
-	if (!info.isDirectory()) throw new Error("Local skill source must be a directory");
-	return resolved;
-}
-
-function isWithin(root: string, path: string): boolean {
-	const rel = relative(root, path);
-	return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
-}
-
-function safeRelativePath(path: string): string | null {
-	const normalized = path.replaceAll("\\", "/");
-	const parts = normalized.split("/");
-	if (!parts.length || parts.some((part) => !part || part === "." || part === ".." || part.includes(":")))
-		return null;
-	return parts.join("/");
-}
-
-async function scanSkillFiles(root: string, subpath?: string): Promise<SkillFile[]> {
-	const realRoot = await realpath(root);
-	const base = await realpath(resolve(realRoot, subpath ?? ".")).catch(() => {
-		throw new Error("Skill repository path does not exist");
-	});
-	if (!isWithin(realRoot, base)) throw new Error("Skill repository path escapes its root");
-	const files: SkillFile[] = [];
-	let totalBytes = 0;
-	const visit = async (directory: string): Promise<void> => {
-		const entries = await readdir(directory, { withFileTypes: true });
-		for (const entry of entries) {
-			if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
-			const full = join(directory, entry.name);
-			if (entry.isDirectory()) {
-				await visit(full);
-				continue;
-			}
-			if (!entry.isFile() || entry.name !== "SKILL.md") continue;
-			const real = await realpath(full);
-			if (!isWithin(realRoot, real)) throw new Error("Skill file escapes repository root");
-			const info = await stat(real);
-			if (info.size > MAX_SKILL_FILE_BYTES || totalBytes + info.size > MAX_TOTAL_SKILL_BYTES)
-				throw new Error("Skill repository exceeds the file size limit");
-			const relativePath = safeRelativePath(relative(realRoot, real));
-			if (!relativePath) throw new Error("Skill file path is invalid");
-			const bytes = await readFile(real);
-			files.push({
-				path: relativePath,
-				hash: createHash("sha256").update(bytes).digest("hex"),
-				bytes: info.size,
-			});
-			totalBytes += info.size;
-			if (files.length > MAX_SKILL_FILES)
-				throw new Error("Skill repository contains too many SKILL.md files");
-		}
-	};
-	await visit(base);
-	if (!files.length) throw new Error("Skill repository contains no SKILL.md files");
-	return files.sort((a, b) => a.path.localeCompare(b.path));
-}
-
-function fingerprint(files: readonly SkillFile[]): string {
-	return createHash("sha256")
-		.update(files.map((file) => `${file.path}\0${file.hash}`).join("\n"))
-		.digest("hex");
-}
-
 function changedFiles(previous: StoredRepository, files: readonly SkillFile[]): string[] {
 	const next = new Map(files.map((file) => [file.path, file.hash]));
 	const paths = new Set([...Object.keys(previous.files), ...next.keys()]);
 	return [...paths].filter((path) => previous.files[path] !== next.get(path)).sort();
-}
-
-async function cloneGit(input: SkillRepositoryAddInput, destination: string): Promise<void> {
-	const args = ["clone", "--depth", "1", "--single-branch", "--no-tags"];
-	if (input.ref) args.push("--branch", input.ref);
-	args.push("--", input.source, destination);
-	try {
-		await execFile("git", args, {
-			timeout: 120_000,
-			maxBuffer: 2 * 1024 * 1024,
-			env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-		});
-	} catch (error) {
-		const message = error instanceof Error ? error.message : String(error);
-		throw new Error(`Git source could not be fetched: ${message.slice(0, 500)}`);
-	}
-}
-
-async function sourceSnapshot(input: SkillRepositoryAddInput): Promise<SourceSnapshot> {
-	if (input.kind === "local") {
-		const root = await realDirectory(input.source);
-		const files = await scanSkillFiles(root, input.subpath);
-		return { root, files, fingerprint: fingerprint(files), cleanup: async () => {} };
-	}
-	const temporary = await mkdtemp(join(tmpdir(), "drone-skill-repository-"));
-	try {
-		await cloneGit(input, temporary);
-		const files = await scanSkillFiles(temporary, input.subpath);
-		return {
-			root: temporary,
-			files,
-			fingerprint: fingerprint(files),
-			cleanup: async () => rm(temporary, { recursive: true, force: true }),
-		};
-	} catch (error) {
-		await rm(temporary, { recursive: true, force: true });
-		throw error;
-	}
 }
 
 async function copySnapshot(root: string, files: readonly SkillFile[], target: string): Promise<void> {
@@ -276,7 +134,7 @@ async function copySnapshot(root: string, files: readonly SkillFile[], target: s
 
 function normalizeInput(input: SkillRepositoryAddInput): SkillRepositoryAddInput {
 	if (!input || typeof input !== "object") throw new Error("Skill repository input is required");
-	if (input.kind !== "git" && input.kind !== "local") throw new Error("Skill repository kind is invalid");
+	if (!["git", "local", "url"].includes(input.kind)) throw new Error("Skill repository kind is invalid");
 	const source = ensureText(input.source, "Skill repository source", MAX_SOURCE_PATH_BYTES);
 	const license = ensureText(input.license, "Skill repository license", 256);
 	const ref = ensureText(input.ref, "Skill repository ref", 256, false);
@@ -285,6 +143,7 @@ function normalizeInput(input: SkillRepositoryAddInput): SkillRepositoryAddInput
 	const subpath = validateSubpath(input.subpath);
 	if (!source || !license) throw new Error("Skill repository source and license are required");
 	if (input.kind === "git") validateGitSource(source);
+	const sha256 = input.kind === "url" ? validateUrlSource(input) : undefined;
 	return {
 		kind: input.kind,
 		source,
@@ -293,12 +152,14 @@ function normalizeInput(input: SkillRepositoryAddInput): SkillRepositoryAddInput
 		...(subpath ? { subpath } : {}),
 		...(name ? { name } : {}),
 		...(licenseEvidence ? { licenseEvidence } : {}),
+		...(sha256 ? { sha256 } : {}),
 	};
 }
 
 function displayName(input: SkillRepositoryAddInput): string {
 	if (input.name) return input.name;
 	if (input.kind === "local") return basename(input.source);
+	if (input.kind === "url") return input.source.split("/").at(-2) || "SKILL.md";
 	const source = input.source.replace(/\.git$/u, "").replace(/[\\/]$/u, "");
 	return source.split(/[/:]/u).pop() || "Skill repository";
 }

@@ -1,9 +1,9 @@
-/** A user-managed source of one or more SKILL.md files. */
-export type SkillRepositoryKind = "git" | "local";
+/** A user-managed source of one or more SKILL.md files; `url` is a single raw https SKILL.md. */
+export type SkillRepositoryKind = "git" | "local" | "url";
 
 export interface SkillRepositoryAddInput {
 	kind: SkillRepositoryKind;
-	/** HTTPS/SSH Git URL when kind is git; absolute directory when kind is local. */
+	/** HTTPS/SSH Git URL (git), absolute directory (local) or https URL of one SKILL.md (url). */
 	source: string;
 	/** Branch or ref used for Git sources. Defaults to the repository's default branch. */
 	ref?: string;
@@ -15,6 +15,18 @@ export interface SkillRepositoryAddInput {
 	licenseEvidence?: string;
 	/** Optional display name. */
 	name?: string;
+	/** Required for `url`: SHA-256 from `previewSkillUrl` that the user confirmed. */
+	sha256?: string;
+}
+
+/** Read-only result of `previewSkillUrl`, shown to the user before adding a single SKILL.md. */
+export interface SkillUrlPreview {
+	url: string;
+	finalUrl: string;
+	sha256: string;
+	bytes: number;
+	name: string;
+	description: string;
 }
 
 export type SkillRepositoryStatus = "ready" | "update-available" | "error";
@@ -35,6 +47,8 @@ export interface SkillRepositoryRecord {
 	lastAppliedAt?: string;
 	lastError?: string;
 	updateAvailable?: boolean;
+	/** `url` sources: SHA-256 of the installed SKILL.md. */
+	sha256?: string;
 }
 
 export interface SkillRepositoryCheckResult {

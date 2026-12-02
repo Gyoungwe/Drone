@@ -425,7 +425,6 @@
 	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/main/ipc/compute.test.ts": 10,
 	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/main/ipc/compute.ts": 1,
 	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/main/ipc/knowledge.test.ts": 2,
-	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/main/skill-repositories.ts": 1,
 	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/main/ui-plugins/manager.ts": 1,
 	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/main/ui-plugins/runtime-bridge.test.ts": 3,
 	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/main/ui-plugins/runtime-host.test.ts": 4,
