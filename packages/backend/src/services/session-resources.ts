@@ -258,6 +258,7 @@ export class SessionResourceService {
 			extensions: extResult.extensions.map((ext) => this.describeExtension(ext)),
 			extensionErrors: extResult.errors,
 			hostPlugins: this.hostPluginPackages(),
+			contextFiles: session.resourceLoader.getAgentsFiles().agentsFiles.map((file) => ({ path: file.path })),
 			...(packageVersions?.length ? { packageVersions } : {}),
 			...(this.host.capabilityRuntimes.get(sessionId)
 				? { capabilities: this.host.capabilityRuntimes.get(sessionId)?.state() }

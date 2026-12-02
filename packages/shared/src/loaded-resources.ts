@@ -94,4 +94,9 @@ export interface LoadedResources {
 	packageVersions?: SessionPackageVersion[];
 	/** 当前会话模型实际可见的按需能力/工具/skill 与 schema footprint；关闭 lazyCapabilities 时省略。 */
 	capabilities?: CapabilityState;
+	/**
+	 * Pi 实际读进上下文的说明文件（AGENTS.override.md / AGENTS.md / CLAUDE.md 等），按加载顺序：
+	 * 全局 agent 目录的在前，再从文件系统根往下到工作目录的各级。
+	 */
+	contextFiles?: { path: string }[];
 }
