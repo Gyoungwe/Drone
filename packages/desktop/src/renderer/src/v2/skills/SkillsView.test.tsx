@@ -237,7 +237,7 @@ describe("V2 skills and connections — install", () => {
 		fireEvent.click(screen.getByRole("button", { name: /添加插件/ }));
 		const modal = within(await screen.findByTestId("v2-plugin-modal"));
 		fireEvent.click(modal.getByRole("button", { name: "本地扩展 (.ts)" }));
-		fireEvent.change(modal.getByLabelText(/扩展文件（.ts / .js）或插件目录/), { target: { value: "/lab/knowledge" } });
+		fireEvent.change(modal.getByLabelText(/或插件目录/), { target: { value: "/lab/knowledge" } });
 		fireEvent.click(modal.getByRole("button", { name: "读取并核对" }));
 		expect(await modal.findByText(FIRST_PARTY)).toBeTruthy();
 		expect(pi.previewPluginSource).toHaveBeenCalledWith({ kind: "local", path: "/lab/knowledge" });
