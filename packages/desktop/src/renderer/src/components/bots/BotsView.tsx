@@ -27,10 +27,12 @@ function useModelPrefs() {
 function RosterColumn({
 	rows,
 	waiting,
+	onSelectBot,
 	onCreate,
 }: {
 	rows: BotRow[];
 	waiting: Record<string, number>;
+	onSelectBot: (key: string) => void;
 	onCreate: (from: HTMLElement) => void;
 }) {
 	const t = useT();
@@ -39,10 +41,9 @@ function RosterColumn({
 	const loaded = useBotsStore((s) => s.loaded);
 	const error = useBotsStore((s) => s.error);
 	const selectedKey = useBotsStore((s) => s.selectedKey);
-	const select = useBotsStore((s) => s.select);
 	const retry = () => void useBotsStore.getState().load(useBotsStore.getState().cwd);
 	return (
-		<div className="w-80 shrink-0 border-r border-border px-3 py-4">
+		<div className="w-full shrink-0 border-b border-border px-3 py-4 lg:sticky lg:top-4 lg:w-72 lg:self-start lg:border-r lg:border-b-0">
 			{loading && !loaded && <p className="px-2 text-[12px] text-ink-faint">{t("bots.page.loading")}</p>}
 			{error && (
 				<div className="px-2 text-[12px] text-err" role="alert">
@@ -57,11 +58,11 @@ function RosterColumn({
 				waiting={waiting}
 				lastRuns={lastRuns}
 				selectedKey={selectedKey}
-				onOpen={select}
+				onOpen={onSelectBot}
 			/>
 			<button
 				type="button"
-				className="mt-3 w-full rounded-lg border border-dashed border-border py-2 text-[13px] text-ink-dim hover:border-border-strong hover:bg-hover"
+				className="mt-3 w-full rounded-xl border border-dashed border-border py-2 text-[13px] font-medium text-ink-dim transition-colors hover:border-border-strong hover:bg-hover hover:text-ink"
 				onClick={(event) => onCreate(event.currentTarget)}
 			>
 				{t("bots.page.create")}
@@ -70,12 +71,13 @@ function RosterColumn({
 	);
 }
 
-/** 左侧导航「Bot」页：全局名册（不依赖当前会话）+ 详情与工作记录 / 编辑表单。 */
+/** 左侧导航「Bot」页（#11 修复：切换名册时自动关闭当前编辑/查看表单并切换到目标详情；响应式布局） */
 export function BotsView() {
 	const t = useT();
 	const cwd = useSessionsStore((s) => s.cwd);
 	const rows = useBotsStore((s) => s.rows);
 	const selectedKey = useBotsStore((s) => s.selectedKey);
+	const select = useBotsStore((s) => s.select);
 	const lastRuns = useBotsStore((s) => s.lastRuns);
 	const waiting = useBotWaitingCounts(rows);
 	const editor = useBotEditor(cwd);
@@ -85,14 +87,20 @@ export function BotsView() {
 		void useBotsStore.getState().load(cwd);
 	}, [cwd]);
 
+	const handleSelectBot = (key: string) => {
+		select(key);
+		if (editor.editor) editor.close();
+	};
+
 	return (
 		<PageShell testId="bots-view">
 			<PageHeader title={t("bots.page.title")} description={t("bots.page.subtitle")} />
 			<SigningNotice onReset={() => void editor.reload()} />
-			<div className="mt-4 flex rounded-xl border border-border bg-surface">
+			<div className="mt-4 flex flex-col overflow-visible rounded-2xl border border-border bg-surface shadow-soft lg:flex-row">
 				<RosterColumn
 					rows={rows}
 					waiting={waiting}
+					onSelectBot={handleSelectBot}
 					onCreate={(from) => editor.open({ mode: "new", detail: null }, from)}
 				/>
 				<div className="flex min-w-0 flex-1 flex-col">
@@ -112,7 +120,7 @@ export function BotsView() {
 								onChanged={() => void editor.reload()}
 							/>
 						) : (
-							<p className="px-6 py-5 text-[13px] text-ink-faint">{t("bots.page.selectHint")}</p>
+							<p className="px-6 py-8 text-[13px] text-ink-faint">{t("bots.page.selectHint")}</p>
 						)}
 					</div>
 					{editor.editor && (

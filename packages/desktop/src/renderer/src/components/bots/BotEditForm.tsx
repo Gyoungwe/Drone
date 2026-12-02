@@ -3,6 +3,7 @@ import { type KeyboardEvent, type ReactNode, useId, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { useSettingsStore } from "../../stores/settings";
+import { BotConnectorPicker } from "./BotConnectorPicker";
 import { BotAvatarPicker, BotDeleteConfirm, BotModelField, BotThinkingField } from "./BotFormParts";
 import { BotScheduleEditor, scheduleValid } from "./BotScheduleEditor";
 import { BotToolPicker } from "./BotToolPicker";
@@ -171,6 +172,9 @@ function BodyFields({
 					{detail?.playbooks.length ? detail.playbooks.join("、") : t("bots.detail.none")}
 				</p>
 				<p className="text-[11px] text-ink-faint">{t("bots.form.playbooksNote")}</p>
+			</Section>
+			<Section title={t("bots.connectors.title")}>
+				<BotConnectorPicker value={form.tools} onChange={set("tools")} readOnly={readOnly} />
 			</Section>
 			<Section title={t("bots.detail.tools")}>
 				<BotToolPicker value={form.tools} onChange={set("tools")} readOnly={readOnly} />

@@ -514,7 +514,6 @@
 	"suspicious/noExplicitAny\tpackages/desktop/src/main/ui-plugins/runtime-host.test.ts": 3,
 	"suspicious/noExplicitAny\tpackages/desktop/src/preload/index.ts": 3,
 	"suspicious/noExplicitAny\tpackages/desktop/src/renderer/src/components/chat/MessageItem.test.tsx": 1,
-	"suspicious/noExplicitAny\tpackages/desktop/src/renderer/src/components/workbench/SkillsConnectionsView.tsx": 1,
 	"suspicious/noExplicitAny\tpackages/desktop/src/renderer/src/stores/compute.test.ts": 3,
 	"suspicious/noExplicitAny\tscripts/knowledge-ui-smoke/fallback-renderer.tsx": 2,
 	"suspicious/noExplicitAny\tscripts/permissions-smoke/renderer.tsx": 3,

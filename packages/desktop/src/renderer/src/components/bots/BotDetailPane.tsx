@@ -7,6 +7,7 @@ import { useSettingsStore } from "../../stores/settings";
 import { Button } from "../ui/Button";
 import { BotApprovalCard } from "./BotApprovalCard";
 import { BotAvatar, resolveBotAvatar } from "./BotAvatar";
+import { enabledBotConnectors } from "./BotConnectorPicker";
 import { BotMessageBox } from "./BotMessageBox";
 import { BotRunHistory } from "./BotRunHistory";
 import { scheduleSummary } from "./bot-format";
@@ -42,11 +43,28 @@ function DetailFields({ detail }: { detail: BotDetail }) {
 	const language = useI18nStore((s) => s.language);
 	const override = useSettingsStore((s) => s.modelPrefs?.subagentModels[detail.name]);
 	const toolSummary = useToolSummary(detail.tools);
+	const connectors = enabledBotConnectors(detail.tools);
 	const model = override ?? detail.model;
 	return (
 		<dl className="mt-3">
 			<Field label={t("bots.detail.duty")}>
 				<p className="line-clamp-4 whitespace-pre-wrap">{detail.prompt.trim() || t("bots.detail.none")}</p>
+			</Field>
+			<Field label={t("bots.connectors.title")}>
+				{connectors.length ? (
+					<div className="flex flex-wrap gap-1">
+						{connectors.map((id) => (
+							<span
+								key={id}
+								className="rounded-full border border-border bg-canvas px-2 py-0.5 text-[11px] text-ink-2"
+							>
+								{t(`bots.connectors.${id}`)}
+							</span>
+						))}
+					</div>
+				) : (
+					t("bots.connectors.none")
+				)}
 			</Field>
 			<Field label={t("bots.detail.tools")}>
 				{detail.tools.length ? (

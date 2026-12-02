@@ -116,7 +116,18 @@ export const McpContract = defineDomain("mcp", {
 			result: Type.Void(),
 		},
 		addPreset: {
-			args: Type.Tuple([Type.Union([Type.Literal("playwright"), Type.Literal("playwright-chrome")])]),
+			args: Type.Tuple([
+				Type.Union([
+					Type.Literal("playwright"),
+					Type.Literal("playwright-chrome"),
+					Type.Literal("mcp-fetch"),
+					Type.Literal("mcp-filesystem"),
+					Type.Literal("mcp-memory"),
+					Type.Literal("mcp-git"),
+					Type.Literal("mcp-sequential-thinking"),
+					Type.Literal("mcp-time"),
+				]),
+			]),
 			result: Type.Unsafe<McpConfigSnapshot>(ConfigSchema),
 		},
 	},

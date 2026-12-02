@@ -33,20 +33,24 @@ export function PluginDirectoryGrantsSection({ pluginId }: { pluginId?: string }
 
 	if (grants.length === 0) return null;
 	return (
-		<div className={pluginId ? "mt-2" : undefined}>
-			<h3 className="text-[13px] font-medium text-ink">{t("settings.uiPlugins.directoryGrantsTitle")}</h3>
-			<p className="mt-0.5 text-[11px] leading-relaxed text-ink-faint">
-				{t("settings.uiPlugins.directoryGrantsHint")}
-			</p>
+		<div className={pluginId ? "mt-3" : undefined}>
+			<div className="flex items-baseline justify-between gap-2">
+				<h3 className="text-[12px] font-medium text-ink-2">{t("settings.uiPlugins.directoryGrantsTitle")}</h3>
+			</div>
+			{!pluginId && (
+				<p className="mt-0.5 text-[11px] leading-relaxed text-ink-faint">
+					{t("settings.uiPlugins.directoryGrantsHint")}
+				</p>
+			)}
 			{error && <p className="mt-1 text-[11px] text-danger">{error}</p>}
 			<div className="mt-2 flex flex-col gap-2">
 				{grants.map((grant) => (
 					<div
 						key={`${grant.pluginId}\t${grant.kind}`}
-						className="flex items-start gap-2 rounded-xl bg-surface p-3 shadow-soft"
+						className="flex items-center justify-between gap-3 rounded-xl border border-border bg-canvas/60 px-3 py-2"
 					>
 						<div className="min-w-0 flex-1">
-							<div className="truncate text-[13px] font-medium text-ink">
+							<div className="truncate text-[12px] font-medium text-ink">
 								{t(`settings.uiPlugins.directoryGrantKind.${grant.kind}`)}
 							</div>
 							{!pluginId && (
@@ -62,7 +66,7 @@ export function PluginDirectoryGrantsSection({ pluginId }: { pluginId?: string }
 						</div>
 						<button
 							type="button"
-							className="shrink-0 rounded-lg px-3 py-2 text-[12px] text-ink-dim transition-colors hover:bg-hover"
+							className="shrink-0 rounded-lg border border-border bg-surface px-3 py-1 text-[12px] text-ink-2 transition-colors hover:border-border-strong hover:bg-hover hover:text-ink"
 							onClick={() => void revoke(grant)}
 						>
 							{t("settings.uiPlugins.directoryGrantRevoke")}
