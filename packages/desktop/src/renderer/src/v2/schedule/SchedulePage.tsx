@@ -80,6 +80,16 @@ function usePageState(now: number) {
 	};
 }
 
+/** 按搜索词与 bot 过滤：日程条目与运行记录 */
+function useFilteredSchedule(data: ReturnType<typeof useScheduleData>, query: string, botId: string) {
+	const items = useMemo(() => filterItems(data.items, query, botId), [data.items, query, botId]);
+	const history = useMemo(
+		() => filterHistory(historyRows(data.remote?.events ?? []), query, botId),
+		[data.remote, query, botId],
+	);
+	return { items, history };
+}
+
 /** 左侧导航「日程」（负责人设计稿 ScheduleView）：日历 / 列表 / 运行记录，日程存在各 bot 的定义里。 */
 export function SchedulePage() {
 	const t = useT();
@@ -88,14 +98,7 @@ export function SchedulePage() {
 	const grid = useMemo(() => monthGrid(page.cursor.year, page.cursor.month), [page.cursor]);
 	const data = useScheduleData(grid, now);
 	const upcoming = data.remote?.upcoming ?? EMPTY;
-	const items = useMemo(
-		() => filterItems(data.items, page.query, page.botId),
-		[data.items, page.query, page.botId],
-	);
-	const history = useMemo(
-		() => filterHistory(historyRows(data.remote?.events ?? []), page.query, page.botId),
-		[data.remote, page.query, page.botId],
-	);
+	const { items, history } = useFilteredSchedule(data, page.query, page.botId);
 	const trial = useRunNow(data.items);
 	const toggle = useToggle();
 	const env: RowEnv = {

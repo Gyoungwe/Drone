@@ -84,7 +84,7 @@ export const enKnowledgeV2: typeof zhKnowledgeV2 = {
 		clear: "Clear automatic notes",
 		clearTitle: "Clear this project's automatic notes?",
 		clearBody:
-			"This deletes {count} observations the system noted automatically for this project and cannot be undone. Points you or bots saved as files are not affected.",
+			"This deletes {count} notes the system took automatically for this project and cannot be undone. Points you or bots saved as files are not affected.",
 		clearConfirm: "Clear",
 		promoted: "Moved into the knowledge base",
 		dismiss: "Dismiss",

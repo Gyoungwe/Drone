@@ -36,6 +36,32 @@ export function scheduleValid(entry: BotScheduleEntry): boolean {
 	return !!entry.name.trim() && !!entry.task.trim() && /^(?:[01]\d|2[0-3]):[0-5]\d$/u.test(entry.time);
 }
 
+/** 频率下拉：切换频率时按 cleanSchedule 清掉不再适用的字段 */
+function FrequencyField({
+	entry,
+	onChange,
+}: {
+	entry: BotScheduleEntry;
+	onChange: (next: BotScheduleEntry) => void;
+}) {
+	const t = useT();
+	return (
+		<label className="text-[11px] text-ink-faint">
+			{t("bots.schedule.frequency")}
+			<select
+				className={inputClass}
+				value={entry.frequency}
+				onChange={(e) => onChange(cleanSchedule({ ...entry, frequency: e.target.value as Frequency }))}
+			>
+				<option value="daily">{t("bots.schedule.daily")}</option>
+				<option value="weekly">{t("bots.schedule.weekly")}</option>
+				<option value="hourly">{t("bots.schedule.hourly")}</option>
+				<option value="monthly">{t("bots.schedule.monthly")}</option>
+			</select>
+		</label>
+	);
+}
+
 function ScheduleRow({
 	entry,
 	index,
@@ -70,19 +96,7 @@ function ScheduleRow({
 						onChange={(e) => patch({ name: e.target.value })}
 					/>
 				</label>
-				<label className="text-[11px] text-ink-faint">
-					{t("bots.schedule.frequency")}
-					<select
-						className={inputClass}
-						value={entry.frequency}
-						onChange={(e) => patch(cleanSchedule({ ...entry, frequency: e.target.value as Frequency }))}
-					>
-						<option value="daily">{t("bots.schedule.daily")}</option>
-						<option value="weekly">{t("bots.schedule.weekly")}</option>
-						<option value="hourly">{t("bots.schedule.hourly")}</option>
-						<option value="monthly">{t("bots.schedule.monthly")}</option>
-					</select>
-				</label>
+				<FrequencyField entry={entry} onChange={onChange} />
 				<label className="col-span-2 text-[11px] text-ink-faint">
 					{t("bots.schedule.task")}
 					<input

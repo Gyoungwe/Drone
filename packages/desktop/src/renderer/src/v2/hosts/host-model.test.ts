@@ -69,7 +69,9 @@ describe("host model", () => {
 		expect(gaugeTone(20)).toBe("ok");
 		expect(gaugeTone(50)).toBe("ink");
 	});
+});
 
+describe("host model · jobs", () => {
 	it("lists a host's jobs with running and queued first, and never fakes progress", () => {
 		const list = jobsForHost(
 			[
