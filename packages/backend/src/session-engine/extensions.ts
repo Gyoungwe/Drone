@@ -59,6 +59,7 @@ import { makeHarnessGuardExtension } from "./harness/guards";
 import { makeMemoryExtension, type RelatedKnowledge, SUMMARY_SYSTEM_PROMPT } from "./harness/memory";
 import { makeHarnessRecallTool } from "./harness/recall";
 import { makeTurnContextExtension } from "./harness/turn-context";
+import { summaryModel } from "./summary-model";
 
 const log = createLogger("session-harness");
 const warnedHarnessUnits = new Set<string>();
@@ -102,6 +103,8 @@ export interface SessionExtensionDependencies {
 	/** Bot catalog and run index for the subagent tool (bundled definitions, confirmation, identity). */
 	bots?: SessionBotHost;
 	getSubagentThinking?: (agentName: string) => Promise<ModelThinkingLevel | undefined>;
+	/** 设置 › 模型提供商的轻量摘要模型（provider/model）；缺省 = 用会话当前模型做记忆摘要 */
+	getSummaryModel?: () => Promise<string | undefined>;
 	traces: SessionTraces;
 	onEvent: (sessionId: string, event: SessionEvent) => void;
 	registerLiveChild?: (sessionId: string, control: LiveChildControl) => () => void;
@@ -328,7 +331,8 @@ export function buildSessionExtensionFactories(
 					if (!model) return "";
 					const runtime = await deps.getModelRuntime();
 					const response = await runtime.completeSimple(
-						model as Parameters<ModelRuntime["completeSimple"]>[0],
+						(await summaryModel(runtime, deps.getSummaryModel)) ??
+							(model as Parameters<ModelRuntime["completeSimple"]>[0]),
 						{
 							systemPrompt: SUMMARY_SYSTEM_PROMPT,
 							messages: [{ role: "user", content: transcript, timestamp: Date.now() }],

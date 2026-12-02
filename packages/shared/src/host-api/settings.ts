@@ -83,6 +83,7 @@ const ModelPrefsSchema = Type.Object(
 			]),
 		),
 		backgroundReviewerModel: Type.Boolean(),
+		summaryModel: Type.Optional(Type.String()),
 	},
 	{ additionalProperties: false },
 );
@@ -169,6 +170,10 @@ export const SettingsContract = defineDomain("settings", {
 			args: Type.Tuple([Type.Boolean()]),
 			result: Type.Unsafe<ModelPrefs>(ModelPrefsSchema),
 		},
+		setSummaryModel: {
+			args: Type.Tuple([Type.Union([Type.String(), Type.Null()])]),
+			result: Type.Unsafe<ModelPrefs>(ModelPrefsSchema),
+		},
 		listSubagents: { args: Type.Tuple([]), result: Type.Array(SubagentInfoSchema) },
 		startProviderLogin: {
 			args: Type.Tuple([StringId, StringId]),
@@ -204,6 +209,8 @@ export interface SettingsApi {
 	setSubagentThinking(agent: string, level: SubagentThinkingLevel | null): Promise<ModelPrefs>;
 	/** 开关后台模型审稿；关闭时后台审稿只运行纯规则检查。 */
 	setBackgroundReviewerModel(enabled: boolean): Promise<ModelPrefs>;
+	/** 设置轻量摘要模型 provider/model；null = 跟随当前会话模型。 */
+	setSummaryModel(modelRef: string | null): Promise<ModelPrefs>;
 	/** 列内置与用户级 subagent 定义（不读项目级定义） */
 	listSubagents(): Promise<SubagentInfo[]>;
 	/** 启动 provider 交互登录（OAuth 浏览器/设备码流 · api_key 提示/选择流）；事件经 onProviderLoginEvent 推送，promise 在流程结束时 resolve（取消不算错误） */
@@ -225,5 +232,6 @@ export type SettingsSchemaTypes = {
 	setProviderBaseUrl: [providerId: string, baseUrl: string, apiKey?: string];
 	setSubagentThinking: [agent: string, level: SubagentThinkingLevel | null];
 	setBackgroundReviewerModel: [enabled: boolean];
+	setSummaryModel: [modelRef: string | null];
 };
 export type { LoginResult, ModelPrefs, ProviderInfo, ProviderTestResult, SubagentInfo };

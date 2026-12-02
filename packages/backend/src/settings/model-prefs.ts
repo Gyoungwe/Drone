@@ -9,6 +9,7 @@ function copyPrefs(prefs: ModelPrefs): ModelPrefs {
 		subagentModels: { ...prefs.subagentModels },
 		subagentThinking: { ...prefs.subagentThinking },
 		backgroundReviewerModel: prefs.backgroundReviewerModel,
+		...(prefs.summaryModel ? { summaryModel: prefs.summaryModel } : {}),
 	};
 }
 
@@ -68,6 +69,9 @@ export class ModelPrefsService {
 			subagentModels: normalizeStringMap(data.subagentModels),
 			subagentThinking,
 			backgroundReviewerModel: data.backgroundReviewerModel === true,
+			...(typeof data.summaryModel === "string" && data.summaryModel.trim()
+				? { summaryModel: data.summaryModel.trim() }
+				: {}),
 		};
 		this.cache = prefs;
 		return prefs;
@@ -154,5 +158,20 @@ export class ModelPrefsService {
 		prefs.backgroundReviewerModel = enabled === true;
 		await this.write(prefs);
 		return copyPrefs(prefs);
+	}
+
+	/** 轻量摘要模型（provider/model）；null / 空串 = 跟随当前会话模型 */
+	async setSummaryModel(modelRef: string | null): Promise<ModelPrefs> {
+		const clean = modelRef?.trim() ?? "";
+		if (clean && !/^[^/\s]+\/\S+$/.test(clean)) throw new Error("summary model must be provider/model");
+		const prefs = copyPrefs(await this.read());
+		if (clean) prefs.summaryModel = clean;
+		else delete prefs.summaryModel;
+		await this.write(prefs);
+		return copyPrefs(prefs);
+	}
+
+	async getSummaryModel(): Promise<string | undefined> {
+		return (await this.read()).summaryModel;
 	}
 }

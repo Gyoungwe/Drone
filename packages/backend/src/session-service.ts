@@ -263,6 +263,7 @@ export class SessionService extends SessionServiceApi {
 			bots: this.bots,
 			getSubagentModel: (agentName) => this.modelSettings.getSubagentModel(agentName),
 			getSubagentThinking: (agentName) => this.modelSettings.getSubagentThinking(agentName),
+			getSummaryModel: () => this.modelSettings.getSummaryModel(),
 			knowledgeSpecialistModelLoop: this.options.knowledgeSpecialistModelLoop,
 			traces: this.traces,
 			onEvent: (sessionId, event) => this.emitEvent(sessionId, event),

@@ -35,6 +35,8 @@ export interface ModelPrefs {
 	subagentThinking: Record<string, SubagentThinkingLevel>;
 	/** 后台审稿是否允许调用模型；默认关闭，仅执行规则审查。 */
 	backgroundReviewerModel: boolean;
+	/** 轻量摘要模型 provider/model（会话记忆摘要等后台总结）；缺省 = 跟随当前会话模型。 */
+	summaryModel?: string;
 }
 
 /** 设置页可配置的子代理（仅内置与用户级定义，不含项目级）。 */
