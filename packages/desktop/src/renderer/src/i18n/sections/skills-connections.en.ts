@@ -1,4 +1,5 @@
 import type { zhSkillsConnections } from "./skills-connections.zh";
+import { enSkillsV2 } from "./skills-v2.en";
 
 export const enSkillsConnections: typeof zhSkillsConnections = {
 	eyebrow: "Workbench capabilities",
@@ -242,4 +243,5 @@ export const enSkillsConnections: typeof zhSkillsConnections = {
 	uiPluginsSelectAll: "Select all",
 	uiPluginsUnselectAll: "Clear selection",
 	uiPluginsBatchApply: "Apply selection ({count})",
+	v2: enSkillsV2,
 };

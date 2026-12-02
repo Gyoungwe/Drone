@@ -1,0 +1,100 @@
+import type { PackageSourcePreview, PackageSourceRequest } from "@drone/shared";
+import { useState } from "react";
+import { getPi } from "../../api";
+import { useCatalogStore } from "../../stores/catalog";
+import { pushToast } from "../../stores/toasts";
+
+export type PluginSource = "npm" | PackageSourceRequest["kind"];
+
+const message = (error: unknown) => String((error as Error)?.message ?? error);
+
+/** `npm:@scope/name` / `@scope/name` → 目录安装用的包名。 */
+export function npmSpecName(spec: string): string {
+	return spec.trim().replace(/^npm:/u, "");
+}
+
+/** Git = https / ssh 地址 + 可选分支或标签；本地 = 扩展文件（.ts / .js，宿主包装成包）或插件目录的绝对路径。 */
+export function sourceRequest(source: "git" | "local", spec: string, ref: string): PackageSourceRequest {
+	if (source === "local") return { kind: "local", path: spec.trim() };
+	return { kind: "git", url: spec.trim(), ...(ref.trim() ? { ref: ref.trim() } : {}) };
+}
+
+async function installNpm(spec: string): Promise<void> {
+	const name = npmSpecName(spec);
+	await useCatalogStore.getState().installCatalogPackage(name);
+	const error = useCatalogStore.getState().installErrors[name];
+	if (error) throw new Error(error);
+	pushToast("info", "skillsConnections.v2.plugin.installed", name);
+}
+
+/** 带预览时的 integrity 安装；内容变了或是 Drone 自家包名，宿主会拒绝，原因原样显示。 */
+async function installSource(request: PackageSourceRequest, preview: PackageSourcePreview): Promise<void> {
+	const { receipt } = await getPi().installPluginSource(request, preview.integrity);
+	useCatalogStore.getState().recordLifecycleReceipt(receipt);
+	if (receipt.status === "failed") throw new Error(receipt.error?.message ?? "Package installation failed");
+	pushToast("info", "skillsConnections.v2.plugin.installed", preview.packageName);
+}
+
+/**
+ * 「添加插件」：npm 走现有目录安装链（installPackage）；Git / 本地先 previewPluginSource 核对
+ * （包名、扩展、技能、依赖、文件、提交或内容哈希、冲突），确认时把预览的 integrity 交回 installPluginSource。
+ */
+export function usePluginInstall(onDone: () => void) {
+	const [source, setSourceState] = useState<PluginSource>("npm");
+	const [spec, setSpecState] = useState("");
+	const [ref, setRefState] = useState("");
+	const [preview, setPreview] = useState<PackageSourcePreview | null>(null);
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+
+	const touch = (apply: () => void) => {
+		apply();
+		setPreview(null);
+		setError(null);
+	};
+	const work = async (step: () => Promise<void>) => {
+		setBusy(true);
+		setError(null);
+		try {
+			await step();
+		} catch (reason) {
+			setError(message(reason));
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const read = () =>
+		work(async () => {
+			if (source === "npm") return;
+			setPreview(await getPi().previewPluginSource(sourceRequest(source, spec, ref)));
+		});
+	const confirm = () =>
+		work(async () => {
+			if (source === "npm") await installNpm(spec);
+			else if (preview) await installSource(sourceRequest(source, spec, ref), preview);
+			else return;
+			onDone();
+		});
+
+	return {
+		source,
+		setSource: (next: PluginSource) =>
+			touch(() => {
+				setSourceState(next);
+				setSpecState("");
+				setRefState("");
+			}),
+		spec,
+		setSpec: (next: string) => touch(() => setSpecState(next)),
+		ref,
+		setRef: (next: string) => touch(() => setRefState(next)),
+		preview,
+		busy,
+		error,
+		read,
+		confirm,
+		ready: source === "npm" || preview !== null,
+		conflict: preview?.conflict ?? null,
+	};
+}

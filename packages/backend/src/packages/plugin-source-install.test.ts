@@ -74,7 +74,9 @@ describe("git / local Pi plugin sources", () => {
 		expect(existsSync(record?.installPath ?? "")).toBe(false);
 		expect(await admin.listPluginSources()).toEqual([]);
 	});
+});
 
+describe("git / local Pi plugin sources: refusals and wrapping", () => {
 	it("refuses files that changed after preview, first-party names and escaping symlinks", async () => {
 		const { root, agentDir, admin } = await setup();
 		const source = join(root, "plugin");

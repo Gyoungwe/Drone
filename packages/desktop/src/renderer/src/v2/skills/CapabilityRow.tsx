@@ -1,0 +1,239 @@
+import { useState } from "react";
+import { getPi } from "../../api";
+import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
+import { useT } from "../../i18n";
+import type { BotRow } from "../../stores/bots";
+import {
+	type AssignContext,
+	type Assignment,
+	allLit,
+	blocksUnlight,
+	canEdit,
+	isLit,
+	stripBots,
+} from "./assignment";
+import type { CapItem, ConfigTarget } from "./capability-items";
+import { openBot, removeCapability, reportFailure, toggleAll, toggleAssignment } from "./skill-actions";
+
+export interface RowEnv {
+	rows: readonly BotRow[];
+	ctx: AssignContext;
+	cwd: string | null;
+	/** 增删改之后重读列表 */
+	onChanged: () => void;
+	onConfig: (target: ConfigTarget) => void;
+}
+
+function lightTitle(t: ReturnType<typeof useT>, row: BotRow, lit: boolean, blocked: boolean) {
+	const name = row.bot.name;
+	if (!canEdit(row.bot)) return t("skillsConnections.v2.botReadOnly", { name });
+	if (blocked) return t("skillsConnections.v2.mcpLastServer", { name });
+	return t(lit ? "skillsConnections.v2.botLit" : "skillsConnections.v2.botUnlit", { name });
+}
+
+function LightButton({
+	row,
+	assign,
+	ctx,
+	busy,
+	onToggle,
+}: {
+	row: BotRow;
+	assign: Assignment;
+	ctx: AssignContext;
+	busy: boolean;
+	onToggle: (light: boolean) => void;
+}) {
+	const t = useT();
+	const lit = isLit(assign, row.bot, ctx);
+	const blocked = lit && blocksUnlight(assign, row.bot, ctx);
+	const title = lightTitle(t, row, lit, blocked);
+	return (
+		<button
+			type="button"
+			className={`v2-cap-light${lit ? " is-lit" : ""}`}
+			aria-pressed={lit}
+			aria-label={title}
+			title={title}
+			disabled={busy || blocked || !canEdit(row.bot)}
+			onClick={() => onToggle(!lit)}
+		>
+			<BotAvatar kind={resolveBotAvatar(row.bot.avatar, row.bot.name)} size={24} />
+		</button>
+	);
+}
+
+/** 点亮条：「全部」+ 每个已启用 bot 一只昆虫（亮 = 已分配，灰 = 未分配）+ 跳转 Bot 页。 */
+function BotStrip({ item, assign, env }: { item: CapItem; assign: Assignment; env: RowEnv }) {
+	const t = useT();
+	const [busy, setBusy] = useState(false);
+	const shown = stripBots(env.rows, assign);
+	const every = allLit(env.rows, assign, env.ctx);
+	const run = (work: () => Promise<void>) => {
+		setBusy(true);
+		void work()
+			.catch(reportFailure)
+			.finally(() => setBusy(false));
+	};
+	const jumpKey =
+		shown.find((row) => isLit(assign, row.bot, env.ctx) && canEdit(row.bot))?.key ?? shown[0]?.key;
+	return (
+		<div className="v2-cap-assign">
+			<button
+				type="button"
+				className={`v2-cap-all${every ? " is-lit" : ""}`}
+				disabled={busy}
+				title={t(every ? "skillsConnections.v2.assignAllOff" : "skillsConnections.v2.assignAllOn")}
+				onClick={() => run(() => toggleAll(item, env.rows, env.ctx, env.cwd))}
+			>
+				{t("skillsConnections.v2.assignAll")}
+			</button>
+			<fieldset className="v2-cap-strip" aria-label={t("skillsConnections.v2.stripLabel")}>
+				{shown.map((row) => (
+					<LightButton
+						key={row.key}
+						row={row}
+						assign={assign}
+						ctx={env.ctx}
+						busy={busy}
+						onToggle={(light) => run(() => toggleAssignment(item, row, light, env.ctx, env.cwd))}
+					/>
+				))}
+			</fieldset>
+			{jumpKey && <JumpButton botKey={jumpKey} />}
+		</div>
+	);
+}
+
+function JumpButton({ botKey }: { botKey: string }) {
+	const t = useT();
+	return (
+		<button
+			type="button"
+			className="v2-cap-jump"
+			title={t("skillsConnections.v2.jumpBot")}
+			aria-label={t("skillsConnections.v2.jumpBot")}
+			onClick={() => openBot(botKey)}
+		>
+			<svg
+				width="13"
+				height="13"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				strokeWidth="1.8"
+				aria-hidden="true"
+			>
+				<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+				<path d="M15 3h6v6M10 14 21 3" />
+			</svg>
+		</button>
+	);
+}
+
+function removeLabel(item: CapItem, t: ReturnType<typeof useT>) {
+	if (item.remove?.kind !== "mcp") return t("skillsConnections.v2.uninstall");
+	return t(item.remove.disabled ? "skillsConnections.v2.enable" : "skillsConnections.v2.disable");
+}
+
+/** 行下展开的安静抽屉：只读地址 + 卸载 / 停用 + 前往 Bot 设置页 + 现有配置入口。 */
+function InlineDrawer({ item, env }: { item: CapItem; env: RowEnv }) {
+	const t = useT();
+	const [busy, setBusy] = useState(false);
+	const mainKey = env.rows.find((row) => row.bot.main)?.key;
+	const remove = () => {
+		setBusy(true);
+		void removeCapability(item, env.cwd)
+			.then((done) => done && env.onChanged())
+			.catch(reportFailure)
+			.finally(() => setBusy(false));
+	};
+	const { config } = item;
+	return (
+		<div className="v2-cap-drawer" data-testid="v2-cap-drawer">
+			{item.address && (
+				<input
+					className="v2-cap-field"
+					readOnly
+					value={item.address}
+					aria-label={t("skillsConnections.v2.fieldAddress")}
+				/>
+			)}
+			<div className="v2-cap-drawer-foot">
+				<div className="v2-cap-drawer-left">
+					{item.remove && (
+						<button type="button" className="v2-cap-danger" disabled={busy} onClick={remove}>
+							{removeLabel(item, t)}
+						</button>
+					)}
+					{mainKey && (
+						<button type="button" className="v2-cap-btn is-small" onClick={() => openBot(mainKey)}>
+							{t("skillsConnections.v2.gotoBot")}
+						</button>
+					)}
+				</div>
+				{item.category === "mcp" && (
+					<button
+						type="button"
+						className="v2-cap-btn"
+						onClick={() => void getPi().openMcpConfig(env.cwd ?? undefined)}
+					>
+						{t("skillsConnections.v2.openConfigFile")}
+					</button>
+				)}
+				{config && (
+					<button type="button" className="v2-cap-btn is-primary" onClick={() => env.onConfig(config)}>
+						{t("skillsConnections.v2.openSettings")}
+					</button>
+				)}
+			</div>
+		</div>
+	);
+}
+
+const NOTE_KEYS = {
+	plugin: "skillsConnections.v2.pluginAllBots",
+	webdav: "skillsConnections.v2.webdavFollows",
+	repo: "skillsConnections.v2.repoNote",
+} as const;
+
+/** 已安装列表的一行：名称 + 等宽类型 + 提示胶囊 + 说明；右侧点亮条与管理按钮。 */
+export function CapabilityRow({ item, env }: { item: CapItem; env: RowEnv }) {
+	const t = useT();
+	const [open, setOpen] = useState(false);
+	const manage = open
+		? t("skillsConnections.v2.collapse")
+		: item.warn
+			? t("skillsConnections.v2.configure")
+			: t("skillsConnections.v2.manage");
+	return (
+		<div className="v2-cap-item" data-testid={`v2-cap-${item.id}`}>
+			<div className="v2-cap-row">
+				<div className="v2-cap-main">
+					<div className="v2-cap-title">
+						<span className="v2-cap-name">{item.name}</span>
+						<span className="v2-cap-type">{item.type}</span>
+						{item.warn && (
+							<span className="v2-cap-warn">
+								<span className="v2-cap-dot" aria-hidden="true" />
+								{t(item.warn)}
+							</span>
+						)}
+					</div>
+					{item.description && <div className="v2-cap-desc">{item.description}</div>}
+				</div>
+				<div className="v2-cap-actions">
+					{item.assign ? (
+						<BotStrip item={item} assign={item.assign} env={env} />
+					) : (
+						item.noStrip && <span className="v2-cap-note">{t(NOTE_KEYS[item.noStrip])}</span>
+					)}
+					<button type="button" className="v2-cap-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
+						{manage}
+					</button>
+				</div>
+			</div>
+			{open && <InlineDrawer item={item} env={env} />}
+		</div>
+	);
+}

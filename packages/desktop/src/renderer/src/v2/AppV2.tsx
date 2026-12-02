@@ -20,6 +20,7 @@ import { ToastStack } from "./blocks/ToastStack";
 import { BotSettingsView } from "./bots/BotSettingsView";
 import { SettingsSheet } from "./settings/SettingsSheet";
 import { useApplyV2Prefs } from "./settings/v2-prefs";
+import { SkillsView } from "./skills/SkillsView";
 import { resolveV2Route } from "./v2-route";
 import "./v2.css";
 import "./popups.css";
@@ -39,6 +40,7 @@ function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
 	if (route.kind === "home") return <HomeBlock />;
 	if (route.kind === "conversation") return <ConversationBlock />;
 	if (route.kind === "bots") return <BotSettingsView />;
+	if (route.kind === "skills") return <SkillsView />;
 	const name = route.kind === "notBuilt" ? t(route.labelKey) : (pluginTitle ?? t("workbench.nav.extensions"));
 	return <NotBuiltBlock name={name} />;
 }

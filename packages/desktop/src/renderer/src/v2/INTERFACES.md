@@ -125,3 +125,30 @@
   「从 URL 安装技能」= 复用 `AddSkillRepoDialog` + `addSkillRepository`（技能源对所有助手可用）。MCP / 连接器 / 工具的 URL 安装待建。
 - 新建（`bots/CreateBotModal.tsx`，`EditorialModal`）：形象 + 名称 + 职责，正文按 `bots.v2.soulDraft` 起稿；删除自定义走 `askConfirm`；待确认定义显示确认条（`approveBot`）。
 - 后端字段（`shared/host-api/bots.ts`）：`enabled`（停用不派发、定时不触发，主 bot 不可停用）、`memoryAccess: { global, project }`、`permission: "ask" | "full"`（full 仍询问不可逆 / sessionOnly / bot 定义确认）。
+
+## 技能与连接（`skills/SkillsView`）
+
+- 挂载：主区路由 `resolveV2Route("skills") → { kind: "skills" }`（侧栏「技能与连接」）。负责人原型 SkillsAndConnectionsView，单栏 820px：
+  `PageHead`（标题 + 「从 URL 添加」「添加插件」）→ `Toolbar`（已安装 / 精选推荐分段 `v2-set-seg` + 计数、搜索、按 Bot 筛选）→
+  `CategoryBar`（细线下划线：全部 / 技能 / 连接 / MCP / 插件 / 其他 + 计数）→ `StreamBar`（读取中）→ `CapabilityList`（「全部」下按节标题分组）。积木在 `skills/SkillsParts.tsx`。
+- 数据（`skills/use-skills-data.ts`，只复用现有 store / 宿主调用）：技能 `useSettingsStore.skills`、技能源 `listSkillRepositories`、
+  MCP `getMcpConfig / getMcpStatus`（+ `onMcpEvent`）、连接器状态 `getZoteroStatus / getInstitutionalStatus`、插件 `useCatalogStore.configuredPackages`、名册 `useBotsStore.load(cwd)`。
+- 行模型（`skills/capability-items.ts`，纯函数）：`buildInstalled(sources, language, t) → CapItem[]`
+  `{ id, category, name, type, description, assign: Assignment | null, noStrip?, warn?, address?, config?, remove? }`；`filterItems / countByCategory / assignContext`。
+  推荐 `buildRecommended(mcpConfig, catalog, configured, language) → RecItem[]`（MCP 预设 `addMcpPreset` + pi.dev 目录扩展包 `installCatalogPackage`，已装标「已添加」）。
+- 点亮即分配（`skills/assignment.ts`，纯函数；写回走 `getPi().getBot` → `saveBotPatch`，自带的先复制成用户版，项目 bot 只读置灰）：
+  技能 → `skills`（子 bot 缺省或空 = 无；主 bot 缺省 = 全部，熄灭写「全部技能名 − 它」；scout 不出现）；
+  MCP → `mcpServers`（缺省或空 = 全部；熄灭写「全部服务名 − 它」；最后一个不可熄灭，按钮置灰并提示）；
+  连接 → `BOT_CONNECTOR_SPECS` 的工具组（含任一即亮，点亮加整组，熄灭去整组；WebDAV 跟随知识库，不出点亮条）；
+  其他 → 宿主工具（`botToolOptions` 去掉连接器占用的），按 `tools`。插件与技能源不出点亮条（插件对所有助手可用，包内工具名无法可靠解析）。
+  `isLit / blocksUnlight / assignmentPatch / stripBots / bulkTargets / allLit`；「全部」= 点亮所有未亮的可改 bot，全亮时全部熄灭。动作与提示在 `skills/skill-actions.ts`（`toggleAssignment / toggleAll / openBot / removeCapability / installRecommended`）。
+- 行（`skills/CapabilityRow.tsx`）：名称 + 等宽类型 + 警示胶囊（需配置 / 未检测到 Zotero）+ 说明；右侧点亮条（`BotAvatar size=24`，灰度 = 未分配）+ 跳转 Bot（`select(key)` + `setView("bots")`）+ 管理 / 配置 / 收起；
+  行内抽屉：只读地址、卸载（技能源 `removeSkillRepository`、插件 `removeConfiguredPackage`）或停用 / 重新启用 MCP（`setMcpServerEnabled`），先 `askConfirm`；MCP「打开配置文件」；连接器「打开配置」= 现有面板
+  （`ConfigPanelModal`：Zotero / 机构访问；WebDAV → `openWith("knowledge")`）。其它页发来的 `capabilityDrawer` 请求落到对应分类或面板。
+- 从 URL 添加（`skills/AddFromUrlModal.tsx` + `url-install.ts`，`EditorialModal`）：单个 SKILL.md → `previewSkillUrl` 核对名称 / 说明 / 实际地址 / SHA-256 →
+  `addSkillRepository({ kind: "url", source, license, sha256 })`；Git 技能源 → `addSkillRepository({ kind: "git" })`；MCP 清单 → `previewMcpManifest`（完整命令或地址、SHA-256、同名冲突）→ `addMcpFromManifest(url, sha256)`。技能必填许可协议，装完 `restartForResearchSkillsWithGuard()`。
+- 添加插件（`skills/AddPluginModal.tsx` + `plugin-install.ts`）：来源分段 npm 包 / Git 仓库 / 本地目录；npm → `installCatalogPackage(name)`；
+  Git（https / ssh + 可选分支标签）/ 本地（绝对路径或 `pickPath("directory")`）→ `getPi().previewPluginSource(request)` 核对包名版本、扩展、技能、依赖、文件量、
+  Git 提交或内容 SHA-256、同名冲突 → `installPluginSource(request, preview.integrity)`；宿主的拒绝（内容已变、Drone 自家包名）原样显示。
+  已装列表按 `listPluginSources()` 的 `installPath` 对上 `configuredPackages` 的 source，显示来源与提交；卸载仍是 `removeConfiguredPackage(source, scope)`。
+- 模板：弹窗卡片 `EditorialModal`、确认弹窗 `askConfirm`、提示条 `pushToast`、设置排版原语 `Segmented / Select / StreamBar`；样式 `skills/skills.css`（`v2-cap-*`），文案 `skillsConnections.v2.*`。

@@ -1,0 +1,97 @@
+import type {
+	InstitutionalStatus,
+	McpConfigSnapshot,
+	McpStatus,
+	PackageSourceRecord,
+	SkillRepositoryRecord,
+	ZoteroStatus,
+} from "@drone/shared";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { getPi } from "../../api";
+import { useBotsStore } from "../../stores/bots";
+import { useCatalogStore } from "../../stores/catalog";
+import { useSessionsStore } from "../../stores/sessions";
+import { useSettingsStore } from "../../stores/settings";
+import type { CapSources } from "./capability-items";
+
+interface LiveState {
+	repositories: SkillRepositoryRecord[];
+	mcpConfig: McpConfigSnapshot | null;
+	mcpStatus: McpStatus | null;
+	zotero: ZoteroStatus | null;
+	institutional: InstitutionalStatus | null;
+	pluginSources: PackageSourceRecord[];
+}
+
+const EMPTY: LiveState = {
+	repositories: [],
+	mcpConfig: null,
+	mcpStatus: null,
+	zotero: null,
+	institutional: null,
+	pluginSources: [],
+};
+
+const settled = <V>(result: PromiseSettledResult<V>, fallback: V): V =>
+	result.status === "fulfilled" ? result.value : fallback;
+
+/** 每一路单独读取：某个来源暂时读不到（如 Zotero 没开）不影响其余列表；首个失败原因作为页面提示。 */
+async function readLive(cwd: string | null): Promise<{ next: LiveState; error: string | null }> {
+	const pi = getPi();
+	const at = cwd ?? undefined;
+	const results = await Promise.allSettled([
+		pi.listSkillRepositories(),
+		pi.getMcpConfig(at),
+		pi.getMcpStatus(at),
+		pi.getZoteroStatus(),
+		pi.getInstitutionalStatus(),
+		pi.listPluginSources(),
+	] as const);
+	const [repos, config, status, zotero, institutional, pluginSources] = results;
+	const next: LiveState = {
+		repositories: settled(repos, EMPTY.repositories),
+		mcpConfig: settled(config, EMPTY.mcpConfig),
+		mcpStatus: settled(status, EMPTY.mcpStatus),
+		zotero: settled(zotero, EMPTY.zotero),
+		institutional: settled(institutional, EMPTY.institutional),
+		pluginSources: settled(pluginSources, EMPTY.pluginSources),
+	};
+	const failed = [repos, config].find((r) => r.status === "rejected");
+	const error =
+		failed?.status === "rejected" ? String((failed.reason as Error)?.message ?? failed.reason) : null;
+	return { next, error };
+}
+
+/**
+ * 技能与连接页的数据：技能（设置 store）、技能源、MCP 配置与状态、连接器状态、已装插件（目录 store）与 bot 名册。
+ * 都复用现有 store / 宿主调用，不另存一份。
+ */
+export function useSkillsData() {
+	const cwd = useSessionsStore((s) => s.cwd);
+	const skills = useSettingsStore((s) => s.skills);
+	const configured = useCatalogStore((s) => s.configuredPackages);
+	const [live, setLive] = useState<LiveState>(EMPTY);
+	const [loading, setLoading] = useState(true);
+	const [error, setError] = useState<string | null>(null);
+
+	const refresh = useCallback(async () => {
+		setLoading(true);
+		void useSettingsStore.getState().refresh();
+		void useCatalogStore.getState().refreshConfiguredPackages();
+		void useBotsStore.getState().load(cwd);
+		const { next, error: failure } = await readLive(cwd);
+		setLive(next);
+		setError(failure);
+		setLoading(false);
+	}, [cwd]);
+
+	useEffect(() => {
+		void refresh();
+		return window.pi.onMcpEvent((event) => {
+			if (event.cwd === cwd) setLive((prev) => ({ ...prev, mcpStatus: event.status }));
+		});
+	}, [cwd, refresh]);
+
+	const sources = useMemo<CapSources>(() => ({ ...live, skills, configured }), [live, skills, configured]);
+	return { cwd, sources, loading, error, refresh };
+}

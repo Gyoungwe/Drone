@@ -12,6 +12,7 @@ describe("resolveV2Route", () => {
 
 	it("maps every sidebar destination to a not-built page with its nav label", () => {
 		expect(resolveV2Route("bots", true)).toEqual({ kind: "bots" });
+		expect(resolveV2Route("skills", true)).toEqual({ kind: "skills" });
 		expect(resolveV2Route("knowledge", true)).toEqual({
 			kind: "notBuilt",
 			labelKey: "workbench.nav.knowledge",

@@ -1,0 +1,228 @@
+import type {
+	ConfiguredPackageInfo,
+	InstitutionalStatus,
+	LoadedSkill,
+	McpConfigSnapshot,
+	McpStatus,
+	PackageSourceRecord,
+	SkillRepositoryRecord,
+	ZoteroStatus,
+} from "@drone/shared";
+import { npmPackageName } from "@drone/shared";
+import { BOT_CONNECTOR_SPECS, type BotConnectorSpec } from "../../components/bots/BotConnectorPicker";
+import { botToolOptions } from "../../components/bots/bot-tools";
+import type { Language, MessageKey, useT } from "../../i18n";
+import type { BotRow } from "../../stores/bots";
+import { type AssignContext, type Assignment, isLit } from "./assignment";
+
+type T = ReturnType<typeof useT>;
+
+export const CATEGORIES = ["skill", "connector", "mcp", "plugin", "other"] as const;
+export type Category = (typeof CATEGORIES)[number];
+
+/** 没有逐 bot 点亮条的原因（行右侧显示一句说明）。 */
+export type NoStripReason = "plugin" | "webdav" | "repo";
+/** 「配置」打开的现有配置入口。 */
+export type ConfigTarget = "zotero" | "institutional" | "knowledge";
+export type RemoveAction =
+	| { kind: "repo"; id: string }
+	| { kind: "package"; source: string; scope: "user" | "project" }
+	| { kind: "mcp"; name: string; disabled: boolean };
+
+/** 已安装列表的一行。 */
+export interface CapItem {
+	id: string;
+	category: Category;
+	name: string;
+	/** 等宽小字类型：Skill / MCP / 连接器 / Tool 内部名 */
+	type: string;
+	description: string;
+	assign: Assignment | null;
+	noStrip?: NoStripReason;
+	warn?: MessageKey;
+	/** 抽屉里只读的地址 / 路径 / 命令 */
+	address?: string;
+	config?: ConfigTarget;
+	remove?: RemoveAction;
+}
+
+export interface CapSources {
+	skills: readonly LoadedSkill[] | null;
+	repositories: readonly SkillRepositoryRecord[];
+	mcpConfig: McpConfigSnapshot | null;
+	mcpStatus: McpStatus | null;
+	zotero: ZoteroStatus | null;
+	institutional: InstitutionalStatus | null;
+	configured: readonly ConfiguredPackageInfo[] | null;
+	/** Git / 本地装的插件记录（按安装目录对上 configured 的 source） */
+	pluginSources: readonly PackageSourceRecord[];
+}
+
+function skillItems(src: CapSources, t: T): CapItem[] {
+	const seen = new Set<string>();
+	const items: CapItem[] = [];
+	for (const skill of src.skills ?? []) {
+		if (seen.has(skill.name)) continue;
+		seen.add(skill.name);
+		items.push({
+			id: `skill:${skill.name}`,
+			category: "skill",
+			name: skill.name,
+			type: "Skill",
+			description: skill.description,
+			assign: { kind: "skill", name: skill.name },
+			address: skill.path,
+		});
+	}
+	const repos = src.repositories.map<CapItem>((repo) => ({
+		id: `repo:${repo.id}`,
+		category: "skill",
+		name: repo.name,
+		type: `${t("skillsConnections.v2.type.repo")} · ${repo.kind}`,
+		description: t("skillsConnections.repositoryMeta", { count: repo.skillCount, license: repo.license }),
+		assign: null,
+		noStrip: "repo",
+		address: repo.source,
+		remove: { kind: "repo", id: repo.id },
+	}));
+	return [...items, ...repos];
+}
+
+function connectorWarn(spec: BotConnectorSpec, src: CapSources): MessageKey | undefined {
+	if (spec.id === "zotero" && src.zotero && !src.zotero.localApiReachable)
+		return "skillsConnections.v2.zoteroOffline";
+	if (spec.id === "institutional" && src.institutional && !src.institutional.config.configured)
+		return "skillsConnections.v2.needsSetup";
+	return undefined;
+}
+
+const CONNECTOR_CONFIG: Partial<Record<BotConnectorSpec["id"], ConfigTarget>> = {
+	zotero: "zotero",
+	institutional: "institutional",
+	webdav: "knowledge",
+};
+
+function connectorItems(src: CapSources, t: T): CapItem[] {
+	return BOT_CONNECTOR_SPECS.map((spec) => ({
+		id: `connector:${spec.id}`,
+		category: "connector" as const,
+		name: t(`bots.connectors.${spec.id}`),
+		type: t("skillsConnections.v2.type.connector"),
+		description: `${t(`bots.connectors.${spec.id}Hint`)} · ${t(`bots.connectors.${spec.id}Scope`)}`,
+		// WebDAV 跟随知识库权限，没有独立的 bot 白名单（与 Bot 页连接器选择一致）
+		assign: spec.followsKnowledge ? null : { kind: "tools" as const, tools: spec.tools },
+		...(spec.followsKnowledge ? { noStrip: "webdav" as const } : {}),
+		warn: connectorWarn(spec, src),
+		address: spec.tools.join(" · "),
+		config: CONNECTOR_CONFIG[spec.id],
+	}));
+}
+
+function mcpItems(src: CapSources, t: T): CapItem[] {
+	const status = new Map((src.mcpStatus?.servers ?? []).map((s) => [s.name, s]));
+	return (src.mcpConfig?.servers ?? []).map((server) => {
+		const live = status.get(server.name);
+		const state = server.disabled
+			? t("skillsConnections.v2.mcpDisabled")
+			: t("skillsConnections.v2.mcpTools", { count: live?.toolCount ?? 0 });
+		return {
+			id: `mcp:${server.name}`,
+			category: "mcp" as const,
+			name: server.name,
+			type: `MCP · ${server.transport}`,
+			description: `${state} · ${server.scope === "project" ? t("skillsConnections.v2.scopeProject") : t("skillsConnections.v2.scopeUser")}`,
+			assign: { kind: "mcp" as const, name: server.name },
+			warn: live?.status === "needs-auth" ? ("skillsConnections.v2.needsSetup" as const) : undefined,
+			address: server.command ?? server.url ?? server.sourcePath,
+			remove: { kind: "mcp" as const, name: server.name, disabled: server.disabled },
+		};
+	});
+}
+
+function pluginItems(src: CapSources, t: T): CapItem[] {
+	return (src.configured ?? []).map((pkg) => {
+		const record = src.pluginSources.find((r) => r.installPath === pkg.source);
+		const origin = record
+			? `${record.kind} · ${record.source}${record.commit ? `@${record.commit.slice(0, 12)}` : ""}`
+			: pkg.source;
+		return {
+			id: `plugin:${pkg.scope}:${pkg.source}`,
+			category: "plugin" as const,
+			name: record ? record.packageName : (npmPackageName(pkg.source) ?? pkg.source),
+			type: `${t("skillsConnections.v2.type.plugin")} · ${record?.kind ?? pkg.scope}${record?.version ? ` · ${record.version}` : ""}`,
+			description: t("skillsConnections.v2.pluginAllBots"),
+			assign: null,
+			noStrip: "plugin" as const,
+			address: origin,
+			remove: { kind: "package" as const, source: pkg.source, scope: pkg.scope },
+		};
+	});
+}
+
+/** 「其他」= 宿主自带工具，去掉已归到连接器的那些。 */
+function toolItems(language: Language, t: T): CapItem[] {
+	const owned = new Set(BOT_CONNECTOR_SPECS.flatMap((spec) => spec.tools));
+	return botToolOptions([], language)
+		.filter((opt) => !owned.has(opt.name))
+		.map((opt) => ({
+			id: `tool:${opt.name}`,
+			category: "other" as const,
+			name: opt.label ?? opt.name,
+			type: opt.name,
+			description: opt.group === "other" ? "" : t(`bots.tools.group.${opt.group}`),
+			assign: { kind: "tools" as const, tools: [opt.name] },
+		}));
+}
+
+export function buildInstalled(src: CapSources, language: Language, t: T): CapItem[] {
+	return [
+		...skillItems(src, t),
+		...connectorItems(src, t),
+		...mcpItems(src, t),
+		...pluginItems(src, t),
+		...toolItems(language, t),
+	];
+}
+
+export function assignContext(src: CapSources): AssignContext {
+	return {
+		skillNames: [...new Set((src.skills ?? []).map((s) => s.name))],
+		mcpNames: (src.mcpConfig?.servers ?? []).map((s) => s.name),
+	};
+}
+
+export interface ListFilter {
+	category: Category | "all";
+	query: string;
+	/** 行键；空 = 全部 bot */
+	botKey: string;
+}
+
+interface Searchable {
+	category: Category;
+	name: string;
+	type: string;
+	description: string;
+}
+
+/** 搜索 + 分类；按 bot 筛选时只留给这个 bot 点亮的（没有点亮条的对所有助手可用，保留）。 */
+export function filterItems<I extends Searchable & { assign?: Assignment | null }>(
+	items: readonly I[],
+	filter: ListFilter,
+	rows: readonly BotRow[],
+	ctx: AssignContext,
+): I[] {
+	const q = filter.query.trim().toLowerCase();
+	const bot = filter.botKey ? rows.find((row) => row.key === filter.botKey)?.bot : undefined;
+	return items.filter((item) => {
+		if (filter.category !== "all" && item.category !== filter.category) return false;
+		if (q && !`${item.name} ${item.type} ${item.description}`.toLowerCase().includes(q)) return false;
+		return !bot || !item.assign || isLit(item.assign, bot, ctx);
+	});
+}
+
+export function countByCategory(items: readonly { category: Category }[]): Record<Category | "all", number> {
+	const counts = { all: items.length, skill: 0, connector: 0, mcp: 0, plugin: 0, other: 0 };
+	for (const item of items) counts[item.category] += 1;
+	return counts;
+}

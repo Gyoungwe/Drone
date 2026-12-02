@@ -54,6 +54,7 @@ vi.mock("../components/workbench/WorkbenchNav", () => ({
 }));
 
 vi.mock("./bots/BotSettingsView", () => ({ BotSettingsView: () => <div data-testid="v2-bot-settings" /> }));
+vi.mock("./skills/SkillsView", () => ({ SkillsView: () => <div data-testid="v2-skills" /> }));
 
 import { AppV2 } from "./AppV2";
 
@@ -113,6 +114,16 @@ describe("AppV2 bots", () => {
 		useUiStore.setState({ view: "bots" });
 		render(<AppV2 />);
 		expect(screen.getByTestId("v2-bot-settings")).toBeTruthy();
+		expect(screen.queryByTestId("v2-not-built")).toBeNull();
+	});
+});
+
+describe("AppV2 skills", () => {
+	it("the sidebar skills entry opens the V2 skills and connections page", () => {
+		useSessionsStore.setState({ activeSessionId: "s-6" });
+		useUiStore.setState({ view: "skills" });
+		render(<AppV2 />);
+		expect(screen.getByTestId("v2-skills")).toBeTruthy();
 		expect(screen.queryByTestId("v2-not-built")).toBeNull();
 	});
 });

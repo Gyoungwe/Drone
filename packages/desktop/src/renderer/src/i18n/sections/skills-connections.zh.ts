@@ -1,3 +1,4 @@
+import { zhSkillsV2 } from "./skills-v2.zh";
 export const zhSkillsConnections = {
 	eyebrow: "工作台能力",
 	title: "技能与连接",
@@ -225,4 +226,5 @@ export const zhSkillsConnections = {
 	uiPluginsSelectAll: "全选",
 	uiPluginsUnselectAll: "清空勾选",
 	uiPluginsBatchApply: "应用勾选（{count}）",
+	v2: zhSkillsV2,
 };
