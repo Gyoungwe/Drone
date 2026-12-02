@@ -5,6 +5,7 @@ import { type Language, useI18nStore, useT } from "../../i18n";
 import { getSplashPreference, type SplashPreference, setSplashPreference } from "../../splash";
 import { useThemeStore } from "../../stores/theme";
 import { pushToast } from "../../stores/toasts";
+import { useSidebarPrefs } from "../sidebar-prefs";
 import { GroupLabel, PanelHeader, Rows, Segmented, Select, SettingRow } from "./parts";
 import { READER_FONT_SIZES, type ReaderFontSize, useV2Prefs } from "./v2-prefs";
 
@@ -52,6 +53,38 @@ const SPLASH_LABEL = {
 	off: "settings.v2.appearance.splashOff",
 } as const;
 
+/** 称呼（侧栏底部账户区显示，只存本机）：回车或移开焦点即保存 */
+function NicknameRow({ t }: { t: T }) {
+	const nickname = useSidebarPrefs((s) => s.nickname);
+	const setNickname = useSidebarPrefs((s) => s.setNickname);
+	const [draft, setDraft] = useState(nickname);
+	const commit = () => {
+		if (draft.trim() === nickname) return;
+		setNickname(draft);
+		saved(`${t("settings.v2.appearance.nickname")} · ${draft.trim() || t("workbench.v2Account.unnamed")}`);
+	};
+	return (
+		<SettingRow
+			title={t("settings.v2.appearance.nickname")}
+			hint={t("settings.v2.appearance.nicknameHint")}
+			control={
+				<input
+					className="v2-set-field-text v2-set-nickname"
+					value={draft}
+					maxLength={40}
+					placeholder={t("workbench.v2Account.unnamed")}
+					aria-label={t("settings.v2.appearance.nickname")}
+					onChange={(e) => setDraft(e.target.value)}
+					onBlur={commit}
+					onKeyDown={(e) => {
+						if (e.key === "Enter") e.currentTarget.blur();
+					}}
+				/>
+			}
+		/>
+	);
+}
+
 function DetailRows({ t }: { t: T }) {
 	const language = useI18nStore((s) => s.language);
 	const setLanguage = useI18nStore((s) => s.setLanguage);
@@ -62,6 +95,7 @@ function DetailRows({ t }: { t: T }) {
 	const setFontSize = useV2Prefs((s) => s.setReaderFontSize);
 	return (
 		<Rows>
+			<NicknameRow t={t} />
 			<SettingRow
 				title={t("settings.v2.appearance.language")}
 				hint={t("settings.languageHint")}

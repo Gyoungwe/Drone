@@ -6,6 +6,7 @@ import { useI18nStore } from "../../i18n";
 import { getSplashPreference } from "../../splash";
 import { useThemeStore } from "../../stores/theme";
 import { useToastsStore } from "../../stores/toasts";
+import { DEFAULT_SIDEBAR_PREFS, useSidebarPrefs } from "../sidebar-prefs";
 import { AppearanceTab } from "./AppearanceTab";
 import { DEFAULT_V2_PREFS, useV2Prefs } from "./v2-prefs";
 
@@ -63,5 +64,15 @@ describe("V2 AppearanceTab", () => {
 			homeHorizon: false,
 			readerFontSize: 16,
 		});
+	});
+
+	it("edits the sidebar nickname here (moved out of the old account menu), saving on Enter", () => {
+		useSidebarPrefs.setState(DEFAULT_SIDEBAR_PREFS);
+		render(<AppearanceTab />);
+		const input = screen.getByRole("textbox", { name: "称呼" });
+		fireEvent.change(input, { target: { value: "  洋伟 " } });
+		fireEvent.keyDown(input, { key: "Enter" });
+		fireEvent.blur(input);
+		expect(useSidebarPrefs.getState().nickname).toBe("洋伟");
 	});
 });

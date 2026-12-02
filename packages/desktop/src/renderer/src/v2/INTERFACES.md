@@ -8,9 +8,9 @@
 | 模板 | 接口 | 用在哪里 |
 | --- | --- | --- |
 | 弹窗卡片 | `<EditorialModal open title onClose? subtitle? tone? showTopAccentBar? badgeText? leadingMark? size? footerHint? actions? footer? role? blockEnter? onSubmit? testId?>`（`components/ui/EditorialModal.tsx`）；`tone: "default"\|"ok"\|"warn"\|"err"\|"working"`，`size: "sm"\|"md"\|"lg"`，`actions: { label, variant?: "primary"\|"secondary"\|"destructive", type?, autoFocus?, disabled?, onClick }[]`；不传 `onClose` = 必须作答 | 所有居中弹窗：确认 / 输入、信任确认、登录、技能源、插件批量、包确认、技能移除（旧 `ModalDialog` 已退役） |
-| 菜单（右键 / 下拉 / 账户） | `useContextMenuStore.getState().open(x, y, groups)`；`groups: ContextMenuItem[][]`，项 `{ id, label, hint?, onSelect, danger?, disabled?, checked? }`（`hint` = 第二行说明） | 会话、项目右键；排列方式；账户菜单；「移动到」二级菜单（在原坐标再 `open` 一次）；输入框的项目 / 权限芯片 |
+| 菜单（右键 / 下拉 / 账户） | `useContextMenuStore.getState().open(x, y, groups)`；`groups: ContextMenuItem[][]`，项 `{ id, label, hint?, onSelect, danger?, disabled?, checked? }`（`hint` = 第二行说明） | 会话、项目右键；排列方式；「移动到」二级菜单（在原坐标再 `open` 一次）；输入框的项目 / 权限芯片 |
 | 输入框 | `useComposerController()`（`components/composer/use-composer-controller.ts`：草稿、发送 / 停止 / 排队、/ 命令、@ 引用与子智能体、图片、拖入与回形针文件 `files.attachPath`、键盘）+ 部件 `ComposerNotices / ComposerMenus / ComposerQuotes / ComposerInputBody`（`ComposerParts.tsx`）；外壳只写外框与底栏 | 旧 `Composer` 与 V2 `ResearchComposer` 同一套逻辑与部件；之后的会话页输入框直接复用 |
-| 输入弹窗 | `useContextMenuStore.getState().askText({ title, initial, confirmLabel, onSubmit })`，由 `blocks/DialogLayer` 渲染 | 会话重命名、项目重命名、设置称呼 |
+| 输入弹窗 | `useContextMenuStore.getState().askText({ title, initial, confirmLabel, onSubmit })`，由 `blocks/DialogLayer` 渲染 | 会话重命名、项目重命名 |
 | 确认弹窗 | `askConfirm({ title, body?, confirmLabel, danger? }): Promise<boolean>`（`confirm-store.ts`），渲染为弹窗卡片模板（danger → 红字按钮 + 「不可逆」），不用系统 `window.confirm` | 删除会话、删除项目 |
 | 提示条 | `pushToast(severity, titleKey, detail?)`，由 `blocks/ToastStack` 渲染，detail 支持轻量 Markdown | 会话已移动、操作失败、插件通知 |
 | 弹层正文 | `<PopupText text />`（`popup-text.ts`：段落 / 加粗 / 行内代码 / 列表 / 代码块；不渲染链接与 HTML） | 确认弹窗正文、提示条说明、权限卡说明 |
@@ -47,8 +47,8 @@
 
 - 挂载：`<WorkbenchNav account={<AccountFooter />} />`（`account` 插槽，不传用旧的设置 / 帮助 / 关于菜单）。
 - 显示：称呼首字头像 + 称呼（`useSidebarPrefs.nickname`，空则「未设置称呼」）+ `Drone {appInfo.version}` + 有更新时的提示点。
-- 菜单（菜单模板）：`buildAccountMenu(updateState, appInfo, t)` → 设置称呼… / 通用·外观·模型·权限（`useSettingsStore.openWith`）/ 更新项 / 关于 Drone；
-  更新项 `updateMenuItem(state, appInfo, t)` 随 `useUpdateStore` 状态变化；`accountMenuHeight(groups)` 用于在按钮上方展开。
+- 点击：直接打开系统设置大页面（负责人定，不再弹账户小菜单）：`useSettingsStore.openWith(hasUpdate ? "about" : "appearance")`。
+  称呼在设置 › 外观里改（`useSidebarPrefs.setNickname`）；更新在设置 › 关于（`updateAction`）。
 
 ## 启动动画（`components/shell/SplashHost`，新旧外壳共用）
 
@@ -85,8 +85,8 @@
   自定义 = `addCustom / updateCustom`（ID 锁定）+ 删除 `removeCustom`，模型行复用 `ModelRowsEditor`；危险操作先 `askConfirm`；保存后关弹窗并 `checkProvider`。
   「添加提供商…」= 官方提供商或「自定义兼容端点…」，都进同一个编辑弹窗；订阅型未登录显示「登录」（`startProviderLogin`，`LoginDialog` 随页挂载）。
 - 快捷键：只读列出 `DESKTOP_COMMANDS`（与主进程菜单同一张表），`formatAccelerator(accelerator, isMac)`。
-- 关于：`WordmarkLockup size="compact"` + 静态地平线小景；检查更新按钮复用 `updateMenuItem(state, appInfo, t)`（与账户菜单同一状态机）。
-- 提示：每次改动用提示条模板 `pushToast("info", "settings.v2.saved", detail)`。账户菜单的设置直达同步为「外观 / 模型提供商」。
+- 关于：`WordmarkLockup size="compact"` + 静态地平线小景；检查更新按钮用 `updateAction(state, appInfo, t)`（`update-action.ts`：检查 → 下载 vX / 去发布页 → 下载中 → 重启以安装，随 `useUpdateStore` 变化）。
+- 提示：每次改动用提示条模板 `pushToast("info", "settings.v2.saved", detail)`。外观页第一行是称呼（侧栏账户区显示，回车或移开焦点保存）。
 
 ## 研究输入框（`blocks/ResearchComposer`）
 

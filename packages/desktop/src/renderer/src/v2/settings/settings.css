@@ -669,6 +669,10 @@
 	outline: none;
 }
 
+.v2-set-nickname {
+	width: 200px;
+}
+
 .v2-set-field-text:focus {
 	border-color: var(--color-ink);
 	background: var(--color-surface);

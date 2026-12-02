@@ -222,12 +222,3 @@
 .v2-account-update {
 	color: var(--color-warn);
 }
-
-.v2-account-more {
-	grid-column: 2;
-	grid-row: 1 / span 2;
-	padding-left: var(--space-2);
-	font-size: 13px;
-	letter-spacing: 1px;
-	color: var(--color-ink-faint);
-}

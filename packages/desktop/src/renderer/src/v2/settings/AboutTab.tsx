@@ -4,7 +4,7 @@ import { getPi } from "../../api";
 import { WordmarkLockup } from "../../components/ui/WordmarkLockup";
 import { useT } from "../../i18n";
 import { useUpdateStore } from "../../stores/update";
-import { updateMenuItem } from "../account-menu";
+import { updateAction } from "../update-action";
 import { GroupLabel, Rows, SettingRow, StreamBar } from "./parts";
 
 /** 静态地平线小景：天文太阳 + 起伏地平线 + 蒲公英 / 石块 / 嫩枝 / 麦穗（1px 线描，全部走语义 Token） */
@@ -60,11 +60,11 @@ function HorizonVignette() {
 	);
 }
 
-/** 版本行：按钮与账户菜单的更新项同一状态机（检查 → 下载 vX → 重启安装） */
+/** 版本行：更新按钮走 updateAction 状态机（检查 → 下载 vX → 重启安装） */
 function VersionRow({ info }: { info: AppInfo | null }) {
 	const t = useT();
 	const state = useUpdateStore((s) => s.state);
-	const item = updateMenuItem(state, info, t);
+	const item = updateAction(state, info, t);
 	const busy = state?.phase === "checking" || state?.phase === "downloading";
 	return (
 		<SettingRow
