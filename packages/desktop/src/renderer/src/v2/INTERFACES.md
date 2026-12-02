@@ -75,8 +75,14 @@
   （`settings/v2-prefs.ts`，localStorage `drone.v2.prefs`：`{ homeHorizon, readerFontSize: 14 | 15 | 16 }`），
   `useApplyV2Prefs()` 在 AppV2 把它们落到根节点：`data-home-horizon` 控制 `.v2-home-meadow`，`--v2-reader-font-size` 控制 `.markdown-body`。
 - 模型提供商：主推理模型 = 新任务默认（`loadDefaultModel / setDefaultModel`，没有进行中的会话时走 `setCurrentModel`，否则只写 ui-state）；
-  轻量摘要模型 `getPi().getSummaryModel / setSummaryModel(provider/model | null)`（后端用于会话记忆摘要，不进公开 `ModelPrefs`）；
-  提供商行 `ProviderRow`：状态 `providerStatus(provider, testResult)`，API key 型 `setProviderBaseUrl / saveKey` 后 `test`，订阅型 `startProviderLogin`（`LoginDialog` 随页挂载）。
+  轻量摘要模型 `getPi().getSummaryModel / setSummaryModel(provider/model | null)`（后端用于会话记忆摘要，不进公开 `ModelPrefs`）。
+  提供商行 `ProviderRow({ provider, onEdit })`：厂商图标复用 `ProviderVendorIcon`（`.v2-prov-icon` 去框只留线描），状态 `providerStatus(provider, testResult)`；
+  连通检测 `checkProvider(id)`（`provider-checks.ts`：结果沿用 store 的 `testResults`，界面实测往返 ms 存 `useProviderChecks.latency`），
+  `checkPhase(result)` → 进行态（「正在检测连通…」+ `StreamBar`）/ 完成态（绿点按 `--ease-growth` 点亮 + 一圈光晕，「连通正常 · 模型 已回复 · N ms」）/ 失败（原因 + 「编辑」升为主按钮）。
+  编辑 `ProviderEditor({ provider | null, onClose, onSaved(id) })`：弹窗卡片模板 `EditorialModal`（`leadingMark` = 厂商图标，`badgeText` 官方 / 自定义），
+  表单纯逻辑 `provider-editor.ts`（`editorMode / initialForm / canSave / toCustomInput / apiOptions`）；官方 = `setProviderBaseUrl`（空端点回官方、空密钥不改）+ 移除密钥 `removeCredential`；
+  自定义 = `addCustom / updateCustom`（ID 锁定）+ 删除 `removeCustom`，模型行复用 `ModelRowsEditor`；危险操作先 `askConfirm`；保存后关弹窗并 `checkProvider`。
+  「添加提供商…」= 官方提供商或「自定义兼容端点…」，都进同一个编辑弹窗；订阅型未登录显示「登录」（`startProviderLogin`，`LoginDialog` 随页挂载）。
 - 快捷键：只读列出 `DESKTOP_COMMANDS`（与主进程菜单同一张表），`formatAccelerator(accelerator, isMac)`。
 - 关于：`WordmarkLockup size="compact"` + 静态地平线小景；检查更新按钮复用 `updateMenuItem(state, appInfo, t)`（与账户菜单同一状态机）。
 - 提示：每次改动用提示条模板 `pushToast("info", "settings.v2.saved", detail)`。账户菜单的设置直达同步为「外观 / 模型提供商」。

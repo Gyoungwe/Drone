@@ -1,10 +1,11 @@
 import type { ProviderInfo, ProviderTestResult } from "@drone/shared";
-import { useState } from "react";
+import { ProviderVendorIcon } from "../../components/settings/providers/ProviderVendorIcon";
 import { type MessageKey, useT } from "../../i18n";
 import { useProviderLoginStore } from "../../stores/provider-login";
 import { useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
-import { type ChipTone, SettingRow, StatusChip, StreamBar } from "./parts";
+import { type ChipTone, StatusChip, StreamBar } from "./parts";
+import { checkPhase, checkProvider, useProviderChecks } from "./provider-checks";
 
 type T = ReturnType<typeof useT>;
 type TestState = ProviderTestResult | "testing" | undefined;
@@ -19,109 +20,107 @@ export function providerStatus(provider: ProviderInfo, test: TestState): { tone:
 		: { tone: "idle", key: "settings.v2.providers.off" };
 }
 
-/** 订阅登录（OAuth）走登录流程；API key 型（含 SDK 有交互式填 key 流程的）在行内填密钥 */
+/** 订阅登录（OAuth）走登录流程；其余在编辑弹窗里填端点与密钥 */
 const usesLogin = (p: ProviderInfo) => Boolean(p.oauth);
 
 function hintFor(provider: ProviderInfo, t: T): string {
 	if (provider.custom) return `${t("settings.v2.providers.customHint")} · ${provider.baseUrl ?? ""}`;
 	if (usesLogin(provider)) return provider.oauth?.loginLabel ?? t("settings.v2.providers.oauthHint");
+	if (provider.baseUrl) return `${t("settings.v2.providers.relayHint")} · ${provider.baseUrl}`;
 	return t("settings.v2.providers.officialHint");
 }
 
-/** 官方 API key 型：可选兼容端点 + 密钥；保存后立刻测试连通 */
-function KeyInputs({
-	provider,
-	baseUrl,
-	apiKey,
-	onBaseUrl,
-	onApiKey,
-}: {
-	provider: ProviderInfo;
-	baseUrl: string;
-	apiKey: string;
-	onBaseUrl: (v: string) => void;
-	onApiKey: (v: string) => void;
-}) {
-	const t = useT();
+/** 实际回复的模型显示名（找不到就用 id） */
+function modelLabel(provider: ProviderInfo, modelId: string | undefined): string | undefined {
+	if (!modelId) return undefined;
+	return provider.models.find((m) => m.id === modelId)?.name ?? modelId;
+}
+
+/** 进行态 → 完成态：检测中「正在检测连通…」+ 流光；成功点亮绿点「连通正常 · X 已回复 · N ms」；失败给原因 */
+function CheckLine({ provider, test, t }: { provider: ProviderInfo; test: TestState; t: T }) {
+	const ms = useProviderChecks((s) => s.latency[provider.id]);
+	const phase = checkPhase(test);
+	if (phase === "idle") return <div className="v2-set-row-hint">{hintFor(provider, t)}</div>;
+	if (phase === "testing")
+		return (
+			<>
+				<div className="v2-set-row-hint">{t("settings.v2.providers.checking")}</div>
+				<StreamBar active />
+			</>
+		);
+	if (test === "testing" || !test) return null;
+	if (!test.ok)
+		return (
+			<div className="v2-prov-result is-fail" role="alert">
+				<span className="v2-prov-result-dot" aria-hidden="true" />
+				<span>{t("settings.v2.providers.failReason", { error: test.error ?? "" })}</span>
+			</div>
+		);
+	const model = modelLabel(provider, test.modelId);
 	return (
-		<div className="v2-set-inputs">
-			<input
-				className="v2-set-input"
-				value={baseUrl}
-				placeholder="Base URL"
-				aria-label={`${provider.name} Base URL`}
-				onChange={(e) => onBaseUrl(e.target.value)}
-			/>
-			<input
-				className="v2-set-input"
-				type="password"
-				value={apiKey}
-				placeholder={provider.configured ? t("settings.v2.providers.keepKey") : "API Key"}
-				aria-label={`${provider.name} API Key`}
-				onChange={(e) => onApiKey(e.target.value)}
-			/>
+		<div className="v2-prov-result is-ok" role="status" data-testid="v2-provider-ok">
+			<span className="v2-prov-result-dot" aria-hidden="true" />
+			<span>
+				{model
+					? t("settings.v2.providers.okReply", { model, ms: ms ?? "—" })
+					: t("settings.v2.providers.ok", { ms: ms ?? "—" })}
+			</span>
 		</div>
 	);
 }
 
-async function saveThenTest(provider: ProviderInfo, baseUrl: string, apiKey: string): Promise<void> {
-	const store = useSettingsStore.getState();
-	if (baseUrl.trim()) await store.setProviderBaseUrl(provider.id, baseUrl.trim(), apiKey.trim() || undefined);
-	else if (apiKey.trim()) await store.saveKey(provider.id, apiKey.trim());
-	await useSettingsStore.getState().test(provider.id);
-}
-
-/** 一行提供商：名称 + 状态标签 / 说明 / （API key 型）端点与密钥输入 / 检测中流光；右侧动作按钮 */
-export function ProviderRow({ provider }: { provider: ProviderInfo }) {
+/** 一行提供商：厂商图标 + 名称 + 状态 / 进行态或完成态 / 测试 · 编辑（订阅型未登录时为登录） */
+export function ProviderRow({
+	provider,
+	onEdit,
+}: {
+	provider: ProviderInfo;
+	onEdit: (provider: ProviderInfo) => void;
+}) {
 	const t = useT();
 	const test = useSettingsStore((s) => s.testResults[provider.id]);
 	const startLogin = useProviderLoginStore((s) => s.startProviderLogin);
-	const [baseUrl, setBaseUrl] = useState("");
-	const [apiKey, setApiKey] = useState("");
 	const status = providerStatus(provider, test);
-	const keyed = !provider.custom && !usesLogin(provider);
-	const dirty = keyed && (baseUrl.trim() !== "" || apiKey.trim() !== "");
 	const fail = (error: unknown) =>
 		pushToast("error", "contextMenu.failed", error instanceof Error ? error.message : String(error));
-	const act = () => {
-		if (usesLogin(provider) && !provider.configured) return void startLogin(provider).catch(fail);
-		if (!dirty) return void useSettingsStore.getState().test(provider.id);
-		void saveThenTest(provider, baseUrl, apiKey)
-			.then(() => setApiKey(""))
-			.catch(fail);
-	};
-	const actionLabel =
-		usesLogin(provider) && !provider.configured
-			? t("settings.v2.providers.login")
-			: dirty
-				? t("settings.v2.providers.saveAndTest")
-				: t("settings.v2.providers.test");
+	const needsLogin = usesLogin(provider) && !provider.configured;
 	return (
-		<SettingRow
-			testId={`v2-provider-${provider.id}`}
-			title={
-				<>
+		<div className="v2-set-row v2-prov-row" data-testid={`v2-provider-${provider.id}`}>
+			<span className="v2-prov-icon">
+				<ProviderVendorIcon providerId={provider.id} name={provider.name} baseUrl={provider.baseUrl} />
+			</span>
+			<div className="v2-set-row-main">
+				<div className="v2-set-row-title">
 					<span>{provider.name}</span>
-					<StatusChip tone={status.tone}>{t(status.key)}</StatusChip>
-				</>
-			}
-			hint={test && test !== "testing" && !test.ok ? test.error : hintFor(provider, t)}
-			control={
-				<button type="button" className="v2-set-btn" disabled={test === "testing"} onClick={act}>
-					{actionLabel}
+					<span key={status.key} className={`v2-prov-chip is-${status.tone}`}>
+						<StatusChip tone={status.tone}>{t(status.key)}</StatusChip>
+					</span>
+				</div>
+				<CheckLine provider={provider} test={test} t={t} />
+			</div>
+			<div className="v2-set-row-control">
+				{needsLogin ? (
+					<button type="button" className="v2-set-btn" onClick={() => void startLogin(provider).catch(fail)}>
+						{t("settings.v2.providers.login")}
+					</button>
+				) : (
+					<button
+						type="button"
+						className="v2-set-btn"
+						disabled={test === "testing" || !provider.configured}
+						onClick={() => void checkProvider(provider.id).catch(fail)}
+					>
+						{t("settings.v2.providers.test")}
+					</button>
+				)}
+				<button
+					type="button"
+					className={`v2-set-btn${checkPhase(test) === "fail" ? " is-primary" : ""}`}
+					onClick={() => onEdit(provider)}
+				>
+					{t("settings.v2.providers.edit")}
 				</button>
-			}
-		>
-			{keyed && (
-				<KeyInputs
-					provider={provider}
-					baseUrl={baseUrl}
-					apiKey={apiKey}
-					onBaseUrl={setBaseUrl}
-					onApiKey={setApiKey}
-				/>
-			)}
-			<StreamBar active={test === "testing"} />
-		</SettingRow>
+			</div>
+		</div>
 	);
 }

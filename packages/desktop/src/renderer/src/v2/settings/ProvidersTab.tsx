@@ -14,8 +14,10 @@ import {
 	setDefaultModel,
 	setSummaryModel,
 } from "./default-models";
+import { ProviderEditor } from "./ProviderEditor";
 import { ProviderRow } from "./ProviderRow";
 import { GroupLabel, PanelHeader, Rows, Select, SettingRow } from "./parts";
+import { checkProvider } from "./provider-checks";
 
 type T = ReturnType<typeof useT>;
 
@@ -92,31 +94,50 @@ function DefaultModelRows({ t }: { t: T }) {
 	);
 }
 
-/** 列表：已配置 / 自定义的提供商常驻；其余从「添加提供商」里挑出来再填密钥或登录 */
+const NEW_CUSTOM = "__custom__";
+type Editing = { provider: ProviderInfo | null } | null;
+
+/**
+ * 列表：已配置 / 自定义的提供商常驻；「添加提供商…」里选官方提供商或自定义兼容端点，打开编辑弹窗。
+ * 保存成功即关弹窗并检测连通（行内进行态 → 完成态）。
+ */
 function ProviderList({ t }: { t: T }) {
 	const providers = useSettingsStore((s) => s.providers);
-	const [picked, setPicked] = useState<string[]>([]);
-	const shown = providers.filter((p) => p.configured || p.custom || picked.includes(p.id));
-	const rest = providers.filter((p: ProviderInfo) => !shown.includes(p));
+	const [editing, setEditing] = useState<Editing>(null);
+	const shown = providers.filter((p) => p.configured || p.custom);
+	const rest = providers.filter((p) => !shown.includes(p));
+	const edit = (provider: ProviderInfo | null) => setEditing({ provider });
 	return (
 		<>
 			<Rows>
 				{shown.map((p) => (
-					<ProviderRow key={p.id} provider={p} />
+					<ProviderRow key={p.id} provider={p} onEdit={edit} />
 				))}
 			</Rows>
-			{rest.length > 0 && (
-				<div className="v2-set-add">
-					<Select
-						label={t("settings.v2.providers.add")}
-						value=""
-						options={[
-							{ value: "", label: t("settings.v2.providers.add") },
-							...rest.map((p) => ({ value: p.id, label: p.name })),
-						]}
-						onChange={(id) => id && setPicked((cur) => [...cur, id])}
-					/>
-				</div>
+			<div className="v2-set-add">
+				<Select
+					label={t("settings.v2.providers.add")}
+					value=""
+					options={[
+						{ value: "", label: t("settings.v2.providers.add") },
+						{ value: NEW_CUSTOM, label: t("settings.v2.providers.addCustom") },
+						...rest.map((p) => ({ value: p.id, label: p.name })),
+					]}
+					onChange={(id) => {
+						if (id === NEW_CUSTOM) edit(null);
+						else if (id) edit(rest.find((p) => p.id === id) ?? null);
+					}}
+				/>
+			</div>
+			{editing && (
+				<ProviderEditor
+					provider={editing.provider}
+					onClose={() => setEditing(null)}
+					onSaved={(id) => {
+						setEditing(null);
+						void checkProvider(id).catch(fail);
+					}}
+				/>
 			)}
 		</>
 	);

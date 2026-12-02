@@ -543,6 +543,179 @@
 	margin-top: var(--space-4);
 }
 
+/* ---------- 模型提供商：厂商图标 / 进行态 → 完成态 / 编辑弹窗表单 ---------- */
+.v2-prov-row {
+	align-items: flex-start;
+	gap: var(--space-3);
+}
+
+.v2-prov-row .v2-set-row-control {
+	padding-top: 2px;
+}
+
+/* 复用旧 ProviderVendorIcon，去掉方框底色：只留 1px 线描（视觉规范「去框化」） */
+.v2-prov-icon > span {
+	width: 28px;
+	height: 28px;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	color: var(--color-ink-2);
+}
+
+.v2-prov-icon {
+	flex: none;
+	display: inline-flex;
+}
+
+.v2-prov-chip {
+	display: inline-flex;
+	animation: v2-prov-fade 180ms var(--ease-editorial);
+}
+
+.v2-prov-chip.is-ok .v2-set-chip-dot {
+	animation: v2-prov-pop 420ms var(--ease-growth);
+}
+
+.v2-prov-result {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	margin-top: 2px;
+	font-size: 12px;
+	line-height: 18px;
+	font-variant-numeric: tabular-nums;
+	animation: v2-prov-fade 220ms var(--ease-editorial);
+	overflow-wrap: anywhere;
+}
+
+.v2-prov-result-dot {
+	position: relative;
+	flex: none;
+	width: 6px;
+	height: 6px;
+	border-radius: 999px;
+}
+
+.v2-prov-result.is-ok {
+	color: var(--color-ink-2);
+}
+
+.v2-prov-result.is-ok .v2-prov-result-dot {
+	background: var(--color-ok);
+	animation: v2-prov-pop 420ms var(--ease-growth);
+}
+
+/* 完成态的一圈细光晕：点亮后向外散开一次 */
+.v2-prov-result.is-ok .v2-prov-result-dot::after {
+	content: "";
+	position: absolute;
+	inset: -4px;
+	border: 1px solid var(--color-ok);
+	border-radius: 999px;
+	opacity: 0;
+	animation: v2-prov-ring 700ms var(--ease-editorial) 120ms;
+}
+
+.v2-prov-result.is-fail {
+	color: var(--color-err);
+}
+
+.v2-prov-result.is-fail .v2-prov-result-dot {
+	background: var(--color-err);
+}
+
+.v2-set-form {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-4);
+}
+
+.v2-set-field {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1);
+	min-width: 0;
+}
+
+.v2-set-field-label {
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--color-ink-2);
+}
+
+.v2-set-field-hint {
+	font-size: 11px;
+	line-height: 16px;
+	color: var(--color-ink-faint);
+}
+
+.v2-set-field .v2-set-input,
+.v2-set-field .v2-set-select,
+.v2-set-field-text {
+	width: 100%;
+	max-width: none;
+}
+
+.v2-set-field-text {
+	height: 32px;
+	padding: 0 var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-canvas);
+	color: var(--color-ink);
+	font: inherit;
+	font-size: 12px;
+	outline: none;
+}
+
+.v2-set-field-text:focus {
+	border-color: var(--color-ink);
+	background: var(--color-surface);
+}
+
+.v2-set-field-grid {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: var(--space-3);
+}
+
+.v2-set-input:disabled {
+	color: var(--color-ink-faint);
+	cursor: not-allowed;
+}
+
+.v2-set-form-error {
+	padding: var(--space-2) var(--space-3);
+	border-left: 2px solid var(--color-err);
+	font-size: 12px;
+	color: var(--color-err);
+}
+
+@keyframes v2-prov-pop {
+	from {
+		transform: scale(0);
+	}
+}
+
+@keyframes v2-prov-ring {
+	from {
+		opacity: 0.6;
+		transform: scale(0.6);
+	}
+	to {
+		opacity: 0;
+		transform: scale(1.8);
+	}
+}
+
+@keyframes v2-prov-fade {
+	from {
+		opacity: 0;
+		transform: translateY(2px);
+	}
+}
+
 /* ---------- 偏好落地（v2-prefs.ts 写根节点） ---------- */
 :root[data-home-horizon="off"] .v2-home-meadow {
 	display: none;
@@ -577,7 +750,12 @@
 @media (prefers-reduced-motion: reduce) {
 	.v2-set-scrim,
 	.v2-set-sheet,
-	.v2-set-stream > span {
+	.v2-set-stream > span,
+	.v2-prov-chip,
+	.v2-prov-chip .v2-set-chip-dot,
+	.v2-prov-result,
+	.v2-prov-result-dot,
+	.v2-prov-result-dot::after {
 		animation: none;
 	}
 }
