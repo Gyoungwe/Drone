@@ -1,6 +1,6 @@
 import type { MemoryEntries, UIMessage } from "@drone/shared";
 import { describe, expect, it } from "vitest";
-import { contextMemories, folderOf, outputFolders, uploadedImages } from "./pane-model";
+import { contextMemories, folderOf, instructionScope, outputFolders, uploadedImages } from "./pane-model";
 
 describe("side pane model", () => {
 	it("groups delivered files by folder relative to the project, newest folder first", () => {
@@ -45,5 +45,18 @@ describe("side pane model", () => {
 		};
 		expect(contextMemories(memory).map((m) => m.title)).toEqual(["p-file", "g-file"]);
 		expect(contextMemories(null)).toEqual([]);
+	});
+
+	it("tells which layer a loaded instructions file belongs to", () => {
+		const cwd = "/work/proj/";
+		expect(instructionScope("/work/proj/AGENTS.md", cwd)).toEqual({
+			scope: "project",
+			file: "AGENTS.md",
+			dir: "/work/proj",
+		});
+		expect(instructionScope("/work/CLAUDE.md", cwd).scope).toBe("parent");
+		expect(instructionScope("/AGENTS.md", cwd).scope).toBe("parent");
+		expect(instructionScope("/home/u/.pi/agent/AGENTS.md", cwd).scope).toBe("global");
+		expect(instructionScope("/work/project-b/AGENTS.md", cwd).scope).toBe("global");
 	});
 });

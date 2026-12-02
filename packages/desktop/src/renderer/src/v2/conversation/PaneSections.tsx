@@ -4,7 +4,7 @@ import { ChevronDownIcon, FileIcon, ImageFileIcon, MemoryIcon } from "../../comp
 import { useT } from "../../i18n";
 import { isDailyCwd } from "../../lib/daily";
 import { useUiStore } from "../../stores/ui";
-import type { OutputFile, OutputFolder } from "./pane-model";
+import { instructionScope, type OutputFile, type OutputFolder } from "./pane-model";
 
 const baseName = (path: string) => path.split(/[\\/]/u).filter(Boolean).at(-1) ?? path;
 
@@ -91,33 +91,42 @@ function FileRow({ file, cwd }: { file: OutputFile; cwd: string | null }) {
 	);
 }
 
+/** Pi 加载的一份说明文件：项目说明 / 上级目录 xx / 全局说明 · 文件名；点开 = 右侧栏预览 */
+function InstructionRow({ path, cwd }: { path: string; cwd: string | null }) {
+	const t = useT();
+	const { scope, file, dir } = instructionScope(path, cwd);
+	const name =
+		scope === "parent"
+			? t("message.v2.panel.instructionsParent", { dir: baseName(dir) || "/" })
+			: t(scope === "global" ? "message.v2.panel.instructionsGlobal" : "message.v2.panel.instructions");
+	return (
+		<TileRow
+			icon={<FileIcon size={14} />}
+			name={name}
+			note={file}
+			title={path}
+			onClick={() => useUiStore.getState().openResourcePreview({ href: path, label: file })}
+		/>
+	);
+}
+
 /**
- * 「工作目录」：项目根（含说明文件 AGENTS.md / CLAUDE.md）+ 本会话交付过的文件按文件夹分组；
- * 最近交付的那个文件夹默认展开，点文件 = 右侧栏预览。
+ * 「工作目录」：项目根下列 Pi 为本会话加载的说明文件（全局 agent 目录 + 工作目录及各级上级的 AGENTS.md 等），
+ * 再列本会话交付过的文件按文件夹分组；最近交付的那个文件夹默认展开，点文件 = 右侧栏预览。
  */
 export function FoldersTree(props: {
 	cwd: string | null;
-	instructions: string | null;
+	instructions: readonly string[];
 	folders: readonly OutputFolder[];
 }) {
 	const t = useT();
 	const { cwd } = props;
 	const rootName = !cwd || isDailyCwd(cwd) ? t("message.v2.panel.dailyRoot") : baseName(cwd);
-	const openInstructions = () =>
-		props.instructions &&
-		useUiStore
-			.getState()
-			.openResourcePreview({ href: props.instructions, cwd: cwd ?? undefined, label: props.instructions });
 	return (
 		<div className="v2-tree">
 			<Branch label={rootName} defaultOpen>
-				{props.instructions ? (
-					<TileRow
-						icon={<FileIcon size={14} />}
-						name={t("message.v2.panel.instructions")}
-						note={props.instructions}
-						onClick={openInstructions}
-					/>
+				{props.instructions.length ? (
+					props.instructions.map((path) => <InstructionRow key={path} path={path} cwd={cwd} />)
 				) : (
 					<p className="v2-sync-empty">{t("message.v2.panel.noInstructions")}</p>
 				)}

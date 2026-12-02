@@ -159,11 +159,8 @@ describe("V2 SyncPanel", () => {
 		onFocusStep: vi.fn(),
 		onToggleStep: vi.fn(),
 	};
-	const host = (instructions: string | null) => ({
-		previewFile: vi.fn(async (name: string) => {
-			if (name === instructions) return { kind: "text" };
-			throw new Error("ENOENT: no such file or directory");
-		}),
+	const host = (contextFiles: string[]) => ({
+		getLoadedResources: vi.fn(async () => ({ contextFiles: contextFiles.map((path) => ({ path })) })),
 		memoryEntries: vi.fn(async () => ({
 			projectAvailable: true,
 			project: [{ kind: "file", layer: "project", title: "Project submission v02", description: "" }],
@@ -176,7 +173,10 @@ describe("V2 SyncPanel", () => {
 		});
 	beforeEach(() => {
 		useSessionsStore.setState({ activeSessionId: "s1", cwd: "/work/Bre基因家族分析" });
-		vi.stubGlobal("pi", host("AGENTS.md"));
+		vi.stubGlobal(
+			"pi",
+			host(["/home/u/.pi/agent/AGENTS.md", "/work/AGENTS.md", "/work/Bre基因家族分析/AGENTS.md"]),
+		);
 		seed();
 	});
 	afterEach(() => {
@@ -217,7 +217,10 @@ describe("V2 SyncPanel", () => {
 		render(<SyncPanel {...props} run={run({ state: "done" })} />);
 		const folders = within(screen.getByTestId("v2-pane-folders"));
 		expect(folders.getByText("Bre基因家族分析")).toBeTruthy();
-		expect(await folders.findByText(/· AGENTS.md/)).toBeTruthy();
+		// 照 Pi 为本会话实际加载的说明文件列：全局、上级目录、项目各一份
+		expect(await folders.findByText("全局说明")).toBeTruthy();
+		expect(folders.getByText("上级目录 work")).toBeTruthy();
+		expect(folders.getByText("项目说明")).toBeTruthy();
 		const context = within(screen.getByTestId("v2-pane-context"));
 		expect(await context.findByText("Project submission v02")).toBeTruthy();
 		expect(context.queryByText("不显示的观察")).toBeNull();
@@ -238,7 +241,10 @@ describe("V2 SidePane (sidebar and preview are peers)", () => {
 		onClose: vi.fn(),
 	};
 	beforeEach(() =>
-		vi.stubGlobal("pi", { previewFile: vi.fn(async () => ({})), memoryEntries: vi.fn(async () => null) }),
+		vi.stubGlobal("pi", {
+			getLoadedResources: vi.fn(async () => ({})),
+			memoryEntries: vi.fn(async () => null),
+		}),
 	);
 	afterEach(() => {
 		useUiStore.setState({ resourcePreview: null });
