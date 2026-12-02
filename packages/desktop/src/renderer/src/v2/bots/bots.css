@@ -44,6 +44,8 @@
 }
 
 .v2-bot-new {
+	flex: none;
+	white-space: nowrap;
 	display: inline-flex;
 	align-items: center;
 	gap: var(--space-1);
@@ -118,7 +120,7 @@
 	color: var(--color-ink-dim);
 }
 
-.v2-dot-ok {
+.v2-bot-item .v2-dot-ok {
 	background: var(--color-ok);
 }
 
