@@ -5,6 +5,8 @@ import { useDialogLayer } from "./dialog-stack";
 export interface ContextMenuItem {
 	id: string;
 	label: string;
+	/** 第二行说明（如权限档位的含义）；不传 = 单行 */
+	hint?: string;
 	danger?: boolean;
 	disabled?: boolean;
 	checked?: boolean;
@@ -119,7 +121,10 @@ export function ContextMenuView({
 								item.onSelect();
 							}}
 						>
-							<span>{item.label}</span>
+							<span className="context-menu-label">
+								{item.label}
+								{item.hint && <small className="context-menu-hint">{item.hint}</small>}
+							</span>
 							{item.checked && <span aria-hidden>✓</span>}
 						</button>
 					))}

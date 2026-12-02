@@ -6,10 +6,7 @@ import { useI18nStore } from "../../i18n";
 import { HomeBlock } from "./HomeBlock";
 
 vi.stubGlobal("React", React);
-vi.mock("../../components/composer/Composer", () => ({ Composer: () => <div data-testid="composer" /> }));
-vi.mock("../../components/projects/ProjectBranchPicker", () => ({
-	ProjectBranchPicker: () => <div data-testid="project-picker" />,
-}));
+vi.mock("./ResearchComposer", () => ({ ResearchComposer: () => <div data-testid="composer" /> }));
 
 const follows = (a: Element, b: Element) =>
 	Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
@@ -32,11 +29,11 @@ describe("V2 HomeBlock", () => {
 		expect(screen.queryByTestId("wordmark-lockup")).toBeNull();
 	});
 
-	it("puts the still meadow (hookable by the home-horizon setting) between the composer and the project picker", () => {
+	it("puts the still meadow (hookable by the home-horizon setting) under the research composer, which carries the project choice", () => {
 		render(<HomeBlock />);
 		const meadow = screen.getByTestId("meadow-line");
 		expect(meadow.className).toContain("v2-home-meadow");
 		expect(follows(screen.getByTestId("composer"), meadow)).toBe(true);
-		expect(follows(meadow, screen.getByTestId("project-picker"))).toBe(true);
+		expect(screen.queryByTestId("project-picker")).toBeNull();
 	});
 });

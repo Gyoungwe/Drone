@@ -1,0 +1,200 @@
+/*
+ * V2 研究输入框（负责人 ResearchComposerWithHorizon 设计）：1px border-strong 细边卡片、零框套框；
+ * 底栏用一条细线与正文分隔；芯片 28px、8px 圆角、canvas 底；主按钮纯黑胶囊。留白按 4px 网格。
+ */
+
+.v2-composer {
+	position: relative;
+	width: 100%;
+	max-width: 760px;
+	font-family: var(--v2-font-ui, inherit);
+}
+
+.v2-composer-card {
+	position: relative;
+	padding: var(--space-3) var(--space-4) var(--space-3);
+	border: 1px solid var(--color-border-strong);
+	border-radius: var(--radius-xl);
+	background: var(--color-surface);
+	transition: border-color 120ms ease;
+}
+
+.v2-composer-card:focus-within {
+	border-color: var(--color-ink);
+}
+
+.v2-composer-card.is-drop {
+	border-style: dashed;
+	border-color: var(--color-ink-dim);
+}
+
+.v2-composer-quotes {
+	margin-bottom: var(--space-2);
+}
+
+.v2-composer-text {
+	display: block;
+	width: 100%;
+	min-height: 44px;
+	max-height: 200px;
+	resize: none;
+	border: 0;
+	background: transparent;
+	font-size: 13px;
+	color: var(--color-ink);
+	outline: none;
+	user-select: text;
+}
+
+.v2-composer-text::placeholder {
+	color: var(--color-ink-faint);
+}
+
+/* ---------- 底栏 ---------- */
+.v2-composer-bar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	margin-top: var(--space-3);
+	padding-top: var(--space-2);
+	border-top: 1px solid var(--color-border);
+}
+
+.v2-composer-chips,
+.v2-composer-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-1);
+}
+
+.v2-composer-actions {
+	gap: var(--space-2);
+	margin-left: auto;
+}
+
+.v2-chip-btn {
+	display: inline-flex;
+	height: 28px;
+	max-width: 200px;
+	align-items: center;
+	gap: var(--space-1);
+	padding: 0 var(--space-2);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-canvas);
+	font-size: 12px;
+	color: var(--color-ink-2);
+	cursor: pointer;
+	transition:
+		background 120ms ease,
+		color 120ms ease;
+}
+
+.v2-chip-btn:hover:not(:disabled) {
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+
+.v2-chip-btn:disabled {
+	cursor: default;
+	opacity: 0.7;
+}
+
+.v2-chip-btn.is-bot {
+	padding-left: 2px;
+}
+
+.v2-chip-btn.is-bot > :first-child {
+	transform: scale(0.75);
+}
+
+.v2-chip-btn.is-warn {
+	border-color: var(--color-warn-border);
+	background: var(--color-warn-bg);
+	font-weight: 500;
+	color: var(--color-warn);
+}
+
+.v2-chip-text {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.v2-composer-model.is-disabled {
+	pointer-events: none;
+	opacity: 0.4;
+}
+
+.v2-icon-btn {
+	display: grid;
+	place-items: center;
+	width: 28px;
+	height: 28px;
+	border: 0;
+	border-radius: var(--radius-md);
+	background: transparent;
+	color: var(--color-ink-dim);
+	cursor: pointer;
+	transition:
+		background 120ms ease,
+		color 120ms ease;
+}
+
+.v2-icon-btn:hover:not(:disabled) {
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+
+.v2-icon-btn.is-stop:hover {
+	color: var(--color-err);
+}
+
+.v2-icon-btn:disabled {
+	opacity: 0.4;
+	cursor: not-allowed;
+}
+
+.v2-submit {
+	display: inline-flex;
+	height: 28px;
+	align-items: center;
+	gap: var(--space-1);
+	padding: 0 var(--space-4);
+	border: 0;
+	border-radius: 999px;
+	background: var(--color-ink);
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--color-on-ink);
+	cursor: pointer;
+	transition: opacity 120ms ease;
+}
+
+.v2-submit:hover:not(:disabled) {
+	opacity: 0.9;
+}
+
+.v2-submit:disabled {
+	opacity: 0.4;
+	cursor: not-allowed;
+}
+
+/* 菜单模板的第二行说明（权限档位含义等） */
+.context-menu .context-menu-label {
+	display: flex;
+	min-width: 0;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.context-menu .context-menu-hint {
+	max-width: 260px;
+	font-size: 11px;
+	line-height: 16px;
+	white-space: normal;
+	color: var(--color-ink-dim);
+}

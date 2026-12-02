@@ -8,7 +8,8 @@
 | 模板 | 接口 | 用在哪里 |
 | --- | --- | --- |
 | 弹窗卡片 | `<EditorialModal open title onClose? subtitle? tone? showTopAccentBar? badgeText? leadingMark? size? footerHint? actions? footer? role? blockEnter? onSubmit? testId?>`（`components/ui/EditorialModal.tsx`）；`tone: "default"\|"ok"\|"warn"\|"err"\|"working"`，`size: "sm"\|"md"\|"lg"`，`actions: { label, variant?: "primary"\|"secondary"\|"destructive", type?, autoFocus?, disabled?, onClick }[]`；不传 `onClose` = 必须作答 | 所有居中弹窗：确认 / 输入、信任确认、登录、技能源、插件批量、包确认、技能移除（旧 `ModalDialog` 已退役） |
-| 菜单（右键 / 下拉 / 账户） | `useContextMenuStore.getState().open(x, y, groups)`；`groups: ContextMenuItem[][]`，项 `{ id, label, onSelect, danger?, disabled?, checked? }` | 会话、项目右键；排列方式；账户菜单；「移动到」二级菜单（在原坐标再 `open` 一次） |
+| 菜单（右键 / 下拉 / 账户） | `useContextMenuStore.getState().open(x, y, groups)`；`groups: ContextMenuItem[][]`，项 `{ id, label, hint?, onSelect, danger?, disabled?, checked? }`（`hint` = 第二行说明） | 会话、项目右键；排列方式；账户菜单；「移动到」二级菜单（在原坐标再 `open` 一次）；输入框的项目 / 权限芯片 |
+| 输入框 | `useComposerController()`（`components/composer/use-composer-controller.ts`：草稿、发送 / 停止 / 排队、/ 命令、@ 引用与子智能体、图片、拖入与回形针文件 `files.attachPath`、键盘）+ 部件 `ComposerNotices / ComposerMenus / ComposerQuotes / ComposerInputBody`（`ComposerParts.tsx`）；外壳只写外框与底栏 | 旧 `Composer` 与 V2 `ResearchComposer` 同一套逻辑与部件；之后的会话页输入框直接复用 |
 | 输入弹窗 | `useContextMenuStore.getState().askText({ title, initial, confirmLabel, onSubmit })`，由 `blocks/DialogLayer` 渲染 | 会话重命名、项目重命名、设置称呼 |
 | 确认弹窗 | `askConfirm({ title, body?, confirmLabel, danger? }): Promise<boolean>`（`confirm-store.ts`），渲染为弹窗卡片模板（danger → 红字按钮 + 「不可逆」），不用系统 `window.confirm` | 删除会话、删除项目 |
 | 提示条 | `pushToast(severity, titleKey, detail?)`，由 `blocks/ToastStack` 渲染，detail 支持轻量 Markdown | 会话已移动、操作失败、插件通知 |
@@ -86,4 +87,12 @@
 - 快捷键：只读列出 `DESKTOP_COMMANDS`（与主进程菜单同一张表），`formatAccelerator(accelerator, isMac)`。
 - 关于：`WordmarkLockup size="compact"` + 静态地平线小景；检查更新按钮复用 `updateMenuItem(state, appInfo, t)`（与账户菜单同一状态机）。
 - 提示：每次改动用提示条模板 `pushToast("info", "settings.v2.saved", detail)`。账户菜单的设置直达同步为「外观 / 模型提供商」。
+
+## 研究输入框（`blocks/ResearchComposer`）
+
+- 挂载：`<ResearchComposer submitLabel? />`（默认「开始研究」；运行中变「排队」，@ 子智能体时变「派发」），首页放在 `MeadowLine` 之上。
+- 结构：1px 细边卡片 → 正文（输入框部件）→ 细线分隔的底栏：左 `ComposerChips`（项目 · 主助手 · 权限），右 模型（`RunConfigPicker`）· 回形针 · 停止 · 主按钮。
+- 芯片（`ComposerChips.tsx`，菜单走菜单模板）：项目 `buildProjectChoiceMenu(cwd, choices, t)`（仅新任务可改，已开始的任务锁定并提示「移动到项目」）；
+  主助手 = 名册 `main` bot，显示「昆虫 · 主助手」，点开 Bot 页；权限 `buildPermissionMenu(mode, onPick, t)`（默认 / 完全放行，带说明，只作用于当前会话）。
+- 回形针：`pi.pickPath("file", cwd)` → `files.attachPath(path)`（项目内转 @ 相对路径，项目外复制进会话附件区）。
 
