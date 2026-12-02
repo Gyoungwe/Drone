@@ -9,7 +9,7 @@ import { useUiStore } from "../stores/ui";
 const calls = vi.hoisted(() => ({
 	bootstrap: [] as Array<string | null>,
 	dock: [] as Array<{ sessionId: string | null; hideComposer: boolean }>,
-	home: [] as Array<{ discovery?: boolean; cards?: boolean }>,
+	home: [] as Array<{ discovery?: boolean; cards?: boolean; pluginSections?: boolean }>,
 }));
 
 vi.stubGlobal("React", React);
@@ -27,7 +27,7 @@ vi.mock("../hooks/use-confirm-requests", () => ({
 	}),
 }));
 vi.mock("../components/chat/EmptyState", () => ({
-	EmptyState: (props: { discovery?: boolean; cards?: boolean }) => {
+	EmptyState: (props: { discovery?: boolean; cards?: boolean; pluginSections?: boolean }) => {
 		calls.home.push(props);
 		return <div data-testid="legacy-home" />;
 	},
@@ -69,7 +69,7 @@ describe("AppV2 home block", () => {
 
 		expect(screen.getByTestId("v2-home").contains(screen.getByTestId("legacy-home"))).toBe(true);
 		expect(calls.bootstrap).toContain("s-1");
-		expect(calls.home.at(-1)).toEqual({ discovery: false, cards: false });
+		expect(calls.home.at(-1)).toEqual({ discovery: false, cards: false, pluginSections: false });
 	});
 
 	it("always mounts the confirm layer, with the approval dock never rendering a second composer", () => {

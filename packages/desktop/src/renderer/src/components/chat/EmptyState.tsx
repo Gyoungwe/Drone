@@ -35,9 +35,17 @@ function formatDateLine(now: Date, lang: "zh" | "en"): string {
 
 /**
  * 空态（U8 + #5）：实时更新时钟 + 6 时段问候语 + 居中输入框 + 仅项目选择（无 Git 分支）。
- * discovery / cards 默认开（旧界面）；V2 主页按负责人要求关掉每日发现与底部主页卡片。
+ * 各部分默认开（旧界面）；V2 主页按负责人要求关掉每日发现、主页卡片与插件主页区（如「研究工作台」）。
  */
-export function EmptyState({ discovery = true, cards = true }: { discovery?: boolean; cards?: boolean }) {
+export function EmptyState({
+	discovery = true,
+	cards = true,
+	pluginSections = true,
+}: {
+	discovery?: boolean;
+	cards?: boolean;
+	pluginSections?: boolean;
+}) {
 	const t = useT();
 	const language = useI18nStore((s) => s.language);
 	const homeSections = usePluginEntries(UI_REGIONS.HomeSection);
@@ -77,11 +85,12 @@ export function EmptyState({ discovery = true, cards = true }: { discovery?: boo
 					<ProjectBranchPicker />
 				</div>
 				{cards && <HomeCards />}
-				{homeSections.map((entry) => (
-					<div key={entry.id} className="w-full" data-plugin={entry.pluginName}>
-						<PluginEntryHost entry={entry} />
-					</div>
-				))}
+				{pluginSections &&
+					homeSections.map((entry) => (
+						<div key={entry.id} className="w-full" data-plugin={entry.pluginName}>
+							<PluginEntryHost entry={entry} />
+						</div>
+					))}
 			</div>
 		</div>
 	);
