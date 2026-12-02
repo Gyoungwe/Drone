@@ -222,7 +222,6 @@
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/panel/subagents-pane.test.tsx": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/panel/SubagentsPane.tsx": 4,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/preview/viewers/PdfViewer.tsx": 1,
-	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/session/ApprovalDock.tsx": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/session/AskDialog.tsx": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/session/SessionTabBar.tsx": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/settings/AboutPanel.tsx": 1,
