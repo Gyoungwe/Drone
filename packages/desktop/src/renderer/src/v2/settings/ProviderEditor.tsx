@@ -99,6 +99,56 @@ type Setter = (
 	field: "id" | "name" | "baseUrl" | "api" | "apiKey",
 ) => (e: { target: { value: string } }) => void;
 
+/** 表单主体：官方只有端点 + 密钥；自定义多 ID / 显示名 / 协议 / 模型列表；保存错误留在弹窗里 */
+function EditorForm({
+	mode,
+	form,
+	set,
+	configured,
+	error,
+	onModels,
+	t,
+}: {
+	mode: ReturnType<typeof editorMode>;
+	form: ProviderForm;
+	set: Setter;
+	configured: boolean;
+	error: string | null;
+	onModels: (models: ProviderForm["models"]) => void;
+	t: T;
+}) {
+	return (
+		<div className="v2-set-form">
+			{mode === "builtin" ? (
+				<Field label="Base URL" hint={t("settings.v2.providers.baseUrlOfficial")}>
+					<input
+						className="v2-set-input"
+						value={form.baseUrl}
+						placeholder={t("settings.v2.providers.official")}
+						onChange={set("baseUrl")}
+					/>
+				</Field>
+			) : (
+				<CustomFields form={form} set={set} locked={mode === "custom"} t={t} />
+			)}
+			<Field label="API Key" hint={configured ? t("settings.v2.providers.keepKey") : undefined}>
+				<input className="v2-set-input" type="password" value={form.apiKey} onChange={set("apiKey")} />
+			</Field>
+			{mode !== "builtin" && (
+				<div className="v2-set-field">
+					<span className="v2-set-field-label">{t("settings.v2.providers.models")}</span>
+					<ModelRowsEditor rows={form.models} onChange={onModels} />
+				</div>
+			)}
+			{error && (
+				<div className="v2-set-form-error" role="alert">
+					<PopupText text={error} />
+				</div>
+			)}
+		</div>
+	);
+}
+
 /**
  * 编辑提供商（弹窗卡片模板 EditorialModal）：图标 + 官方 / 自定义标签；保存成功回调 onSaved(id) 由调用方触发连通检测。
  * provider = null 表示新增自定义兼容端点。
@@ -170,34 +220,15 @@ export function ProviderEditor({
 			}
 			actions={actions}
 		>
-			<div className="v2-set-form">
-				{mode === "builtin" ? (
-					<Field label="Base URL" hint={t("settings.v2.providers.baseUrlOfficial")}>
-						<input
-							className="v2-set-input"
-							value={form.baseUrl}
-							placeholder={t("settings.v2.providers.official")}
-							onChange={set("baseUrl")}
-						/>
-					</Field>
-				) : (
-					<CustomFields form={form} set={set} locked={mode === "custom"} t={t} />
-				)}
-				<Field label="API Key" hint={provider?.configured ? t("settings.v2.providers.keepKey") : undefined}>
-					<input className="v2-set-input" type="password" value={form.apiKey} onChange={set("apiKey")} />
-				</Field>
-				{mode !== "builtin" && (
-					<div className="v2-set-field">
-						<span className="v2-set-field-label">{t("settings.v2.providers.models")}</span>
-						<ModelRowsEditor rows={form.models} onChange={(models) => setForm((f) => ({ ...f, models }))} />
-					</div>
-				)}
-				{error && (
-					<div className="v2-set-form-error" role="alert">
-						<PopupText text={error} />
-					</div>
-				)}
-			</div>
+			<EditorForm
+				mode={mode}
+				form={form}
+				set={set}
+				configured={provider?.configured === true}
+				error={error}
+				onModels={(models) => setForm((f) => ({ ...f, models }))}
+				t={t}
+			/>
 		</EditorialModal>
 	);
 }
