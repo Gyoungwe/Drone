@@ -1,7 +1,7 @@
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { WordmarkLockup } from "../ui/WordmarkLockup";
+import { attachCanvas } from "./splash/attach-canvas";
 import type { MilestoneLabel } from "./splash/draw-milestones";
-import { resolveSplashPalette } from "./splash/palette";
 import { renderSplashFrame } from "./splash/render";
 import { SPLASH_FADE_MS, splashDurations, startSplashTimeline } from "./splash/timeline";
 
@@ -37,42 +37,6 @@ export interface DroneSplashOverlayProps {
 const prefersReducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
 /** 画布尺寸（DPR 上限 2）+ 主题切换重取色板；返回当前绘制上下文的读取器与清理函数 */
-function attachCanvas(
-	canvas: HTMLCanvasElement,
-	stage: HTMLElement,
-	ctx: CanvasRenderingContext2D,
-	redraw: () => void,
-) {
-	const view = { w: 860, h: 290, c: resolveSplashPalette() };
-	const resize = () => {
-		const rect = stage.getBoundingClientRect();
-		view.w = Math.max(320, rect.width || 860);
-		view.h = Math.max(240, rect.height || 290);
-		const dpr = Math.min(window.devicePixelRatio || 1, 2);
-		canvas.width = Math.round(view.w * dpr);
-		canvas.height = Math.round(view.h * dpr);
-		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-	};
-	resize();
-	const ro = new ResizeObserver(() => {
-		resize();
-		redraw();
-	});
-	ro.observe(stage);
-	const mo = new MutationObserver(() => {
-		view.c = resolveSplashPalette();
-		redraw();
-	});
-	mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class"] });
-	return {
-		frame: () => ({ ctx, w: view.w, h: view.h, c: view.c }),
-		detach: () => {
-			ro.disconnect();
-			mo.disconnect();
-		},
-	};
-}
-
 function useSplashLoop(
 	props: DroneSplashOverlayProps,
 	refs: {

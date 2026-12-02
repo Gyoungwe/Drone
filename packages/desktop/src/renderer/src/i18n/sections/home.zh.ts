@@ -53,7 +53,6 @@ export const zhHome = {
 		evening: "晚上好",
 		lateNight: "夜深了，注意休息",
 	},
-	v2Subtitle: "从文献到结论",
 	intro: "从文献到结论，Drone 帮你检索、阅读、分析并沉淀到知识库。",
 	untitled: "未命名会话",
 	workspace: {

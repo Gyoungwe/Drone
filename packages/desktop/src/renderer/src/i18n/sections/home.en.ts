@@ -56,7 +56,6 @@ export const enHome: typeof zhHome = {
 		evening: "Good evening",
 		lateNight: "Working late — take care",
 	},
-	v2Subtitle: "From literature to conclusions",
 	intro:
 		"From literature to conclusions — Drone searches, reads, analyzes and deposits into your knowledge base.",
 	untitled: "Untitled session",
