@@ -156,3 +156,22 @@ describe("moveSessionToProject: trust and source path boundaries", () => {
 		expect(existsSync(file)).toBe(true);
 	});
 });
+
+describe("moveSessionToProject: rollback", () => {
+	it("keeps the moved copy when the delete removed the original and then failed (no session lost)", async () => {
+		const { file, id } = makeSession();
+		const forkToCwd = vi.fn(deps().forkToCwd);
+		const halfDone = deps({
+			forkToCwd,
+			deleteSession: async (_id, source) => {
+				await unlink(source);
+				throw new Error("trace cleanup failed");
+			},
+		});
+		await expect(
+			moveSessionToProject(halfDone, { sessionId: id, sessionFile: file, targetCwd: dirs.b }),
+		).rejects.toThrow("trace cleanup failed");
+		expect(existsSync(file)).toBe(false);
+		expect(existsSync(forkToCwd.mock.results[0]?.value as string)).toBe(true);
+	});
+});

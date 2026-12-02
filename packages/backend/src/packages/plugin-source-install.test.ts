@@ -129,6 +129,34 @@ describe("git / local Pi plugin sources: manifest containment and conflict resil
 		}
 	});
 
+	// Pi expands `*`/`?` entries with fs.globSync (brace alternatives included) and reads the
+	// package.json of every extension folder, so both forms can name files outside the package.
+	it("refuses brace-glob entries and nested extension manifests that reach outside the package", async () => {
+		const { root, admin } = await setup();
+		await writeFile(join(root, "outside.js"), "export default () => {};\n");
+		const brace = join(root, "brace-glob");
+		await mkdir(join(brace, "extensions"), { recursive: true });
+		await writeFile(join(brace, "extensions", "ok.ts"), "export default () => {};\n");
+		await writeFile(
+			join(brace, "package.json"),
+			JSON.stringify({
+				name: "brace-ext",
+				pi: { extensions: ["./extensions/ok.ts", "{..,extensions}/*.js"] },
+			}),
+		);
+		await expect(admin.previewPluginSource({ kind: "local", path: brace })).rejects.toThrow(/brace/iu);
+
+		const nested = join(root, "nested-manifest");
+		await mkdir(join(nested, "extensions", "inner"), { recursive: true });
+		await writeFile(join(nested, "extensions", "inner", "index.ts"), "export default () => {};\n");
+		await writeFile(join(nested, "package.json"), JSON.stringify({ name: "nested-ext" }));
+		await writeFile(
+			join(nested, "extensions", "inner", "package.json"),
+			`\uFEFF${JSON.stringify({ pi: { extensions: ["../../../outside.js"] } })}`,
+		);
+		await expect(admin.previewPluginSource({ kind: "local", path: nested })).rejects.toThrow(/escapes/iu);
+	});
+
 	it("survives a malformed existing package.json when checking name conflicts", async () => {
 		const { root, agentDir, admin } = await setup();
 		const broken = join(root, "broken-existing");

@@ -18,6 +18,7 @@ import {
 import { JsonStore } from "../json-store";
 import { isFirstPartyPackageName, isInternalDroneScope } from "./first-party-releases";
 import {
+	assertPiManifestsContained,
 	copySingleFile,
 	copySourceTree,
 	fetchGitSnapshot,
@@ -128,8 +129,10 @@ export class PackageSourceInstaller {
 			const conflict = this.conflictFor(identity.packageName, configured);
 			if (conflict)
 				throw new Error(`A package named ${identity.packageName} is already installed (${conflict.source})`);
-			if (normalized.kind === "git" && snapshot.manifest.dependencies.length)
+			if (normalized.kind === "git" && snapshot.manifest.dependencies.length) {
 				await this.installDependencies(stage);
+				await assertPiManifestsContained(stage);
+			}
 			const installPath = await this.promote(stage, identity);
 			const record = await this.writeRecord({
 				...identity,
@@ -193,6 +196,7 @@ export class PackageSourceInstaller {
 		const { stats, commit } = await takeSnapshot(request, directory);
 		const manifest = await readManifest(directory);
 		this.assertThirdParty(manifest.packageName);
+		await assertPiManifestsContained(directory);
 		if (!(await this.options.hasPiResources(directory)))
 			throw new Error("The source does not declare any Pi extension, skill, prompt or theme");
 		const contentSha256 = await hashTree(directory, request.kind === "git" ? ["node_modules"] : []);
@@ -260,19 +264,6 @@ async function takeSnapshot(
 	}
 }
 
-/** Ensure every relative Pi manifest entry stays strictly inside the package directory. */
-function assertContainedPiEntries(directory: string, field: string, entries: readonly string[]): void {
-	const root = resolve(directory);
-	for (const entry of entries) {
-		if (entry.includes("\0") || isAbsolute(entry) || /^[A-Za-z]:[\\/]/u.test(entry))
-			throw new Error(`package.json pi.${field} entry must stay inside the package: ${entry}`);
-		const target = resolve(root, entry);
-		const rel = relative(root, target);
-		if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`))
-			throw new Error(`package.json pi.${field} entry escapes the package: ${entry}`);
-	}
-}
-
 async function readManifest(directory: string): Promise<Manifest> {
 	const path = join(directory, "package.json");
 	if (!existsSync(path)) throw new Error("A plugin directory must contain package.json");
@@ -292,10 +283,6 @@ async function readManifest(directory: string): Promise<Manifest> {
 			: stringList(pi.extensions);
 	const skills =
 		pi.skills === undefined && existsSync(join(directory, "skills")) ? ["skills/"] : stringList(pi.skills);
-	assertContainedPiEntries(directory, "extensions", extensions);
-	assertContainedPiEntries(directory, "skills", skills);
-	assertContainedPiEntries(directory, "prompts", stringList(pi.prompts));
-	assertContainedPiEntries(directory, "themes", stringList(pi.themes));
 	const dependencies =
 		manifest.dependencies && typeof manifest.dependencies === "object"
 			? Object.keys(manifest.dependencies)

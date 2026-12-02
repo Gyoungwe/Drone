@@ -101,24 +101,38 @@ describe("openHostPrompt security and sheet-queue discipline", () => {
 	});
 
 	it("fails closed on did-fail-load, render-process-gone, and will-redirect", async () => {
-		const p1 = openHostPrompt(mockParent(), REQUEST);
-		const w1 = state.instances[0]?.window;
-		w1?.webContents.emit("did-fail-load", {}, -2, "FAILED");
-		w1?.destroyNow();
-		expect(await p1).toBe(false);
+		const failures: Array<(contents: MockPromptWindow["webContents"]) => void> = [
+			(contents) => contents.emit("did-fail-load", {}, -2, "FAILED"),
+			(contents) => contents.emit("render-process-gone", {}, { reason: "crashed" }),
+			(contents) => contents.emit("will-redirect", { preventDefault: vi.fn() }, "https://evil.example/"),
+		];
+		for (const [index, fail] of failures.entries()) {
+			const pending = openHostPrompt(mockParent(), REQUEST);
+			const prompt = state.instances[index]?.window;
+			if (!prompt) throw new Error("expected prompt BrowserWindow");
+			fail(prompt.webContents);
+			// The failure itself must close the prompt; nothing else would dismiss a blank or dead sheet.
+			expect(prompt.close).toHaveBeenCalledTimes(1);
+			prompt.destroyNow();
+			expect(await pending).toBe(false);
+		}
+	});
 
-		const p2 = openHostPrompt(mockParent(), REQUEST);
-		const w2 = state.instances[1]?.window;
-		w2?.webContents.emit("render-process-gone", {}, { reason: "crashed" });
-		w2?.destroyNow();
-		expect(await p2).toBe(false);
-
-		const p3 = openHostPrompt(mockParent(), REQUEST);
-		const w3 = state.instances[2]?.window;
-		const redirectEvent = { preventDefault: vi.fn() };
-		w3?.webContents.emit("will-redirect", redirectEvent, "https://evil.example/");
-		w3?.destroyNow();
-		expect(redirectEvent.preventDefault).toHaveBeenCalledTimes(1);
-		expect(await p3).toBe(false);
+	it("never turns the allow link into approval after the caller aborted", async () => {
+		const controller = new AbortController();
+		const pending = openHostPrompt(mockParent(), REQUEST, controller.signal);
+		const prompt = state.instances[0]?.window;
+		if (!prompt) throw new Error("expected prompt BrowserWindow");
+		const nonce = decodeURIComponent(prompt.loadURL.mock.calls[0]?.[0] as string).match(
+			/drone-host-prompt:\/\/([^/]+)\/allow/u,
+		)?.[1];
+		controller.abort();
+		prompt.webContents.emit(
+			"will-navigate",
+			{ preventDefault: vi.fn() },
+			`drone-host-prompt://${nonce}/allow`,
+		);
+		prompt.destroyNow();
+		expect(await pending).toBe(false);
 	});
 });

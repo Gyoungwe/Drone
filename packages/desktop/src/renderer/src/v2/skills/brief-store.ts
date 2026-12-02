@@ -10,7 +10,7 @@ import { create } from "zustand";
 import { getPi } from "../../api";
 import { useCatalogStore } from "../../stores/catalog";
 import { pushToast } from "../../stores/toasts";
-import { pluginBriefInput, pluginName, pluginOrigin } from "./brief-inputs";
+import { pluginBriefInput, pluginName } from "./brief-inputs";
 
 const reportFailure = (error: unknown) =>
 	pushToast("error", "skillsConnections.v2.failed", String((error as Error)?.message ?? error));
@@ -158,9 +158,7 @@ export async function enqueueInstalledPlugin(packageName: string): Promise<void>
 	const records = await getPi().listPluginSources();
 	const inputs = (useCatalogStore.getState().configuredPackages ?? []).flatMap((pkg) => {
 		const record = records.find((r) => r.installPath === pkg.source);
-		return pluginName(pkg, record) === packageName
-			? [pluginBriefInput(pkg, record, pluginOrigin(pkg, record))]
-			: [];
+		return pluginName(pkg, record) === packageName ? [pluginBriefInput(pkg, record)] : [];
 	});
 	useBriefStore.getState().enqueue(inputs);
 }

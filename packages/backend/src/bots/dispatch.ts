@@ -173,6 +173,28 @@ const oneLine = (text: string, max = 200) => {
 	return flat.length > max ? `${flat.slice(0, max)}…` : flat;
 };
 
+/** 确认窗里列出定义中会放宽默认的字段：自动放行、第三方插件与技能、无人值守的例行任务、指定模型。 */
+function accessLines(agent: SubagentDefinition): string[] {
+	const bot = agent.bot;
+	const routines = (bot?.schedule ?? [])
+		.filter((entry) => entry.enabled)
+		.map(
+			(entry) =>
+				`${entry.name} (${entry.frequency} ${entry.time}${entry.project ? ` in ${entry.project}` : ""})`,
+		);
+	return [
+		...(bot?.permission === "full"
+			? ["Permission: full (auto-allows routine tool confirmations; irreversible actions still ask)"]
+			: []),
+		...(bot?.extensions?.length ? [`Extensions: ${oneLine(bot.extensions.join(", "), 1000)}`] : []),
+		...(bot?.skills?.length ? [`Skills: ${oneLine(bot.skills.join(", "), 1000)}`] : []),
+		...(routines.length
+			? [`Schedule: ${oneLine(routines.join("; "), 1000)} (runs on its own while background jobs are on)`]
+			: []),
+		...(agent.model ? [`Model: ${oneLine(agent.model, 200)}`] : []),
+	];
+}
+
 function confirmationText(agent: SubagentDefinition, digest: string, extra: string | undefined) {
 	const bot = agent.bot;
 	const name = oneLine(agent.name, 80);
@@ -182,11 +204,7 @@ function confirmationText(agent: SubagentDefinition, digest: string, extra: stri
 		`File: ${oneLine(agent.path ?? "(unknown)", 1000)}`,
 		`Content SHA-256: ${digest}`,
 		`Tools: ${oneLine(agent.tools.join(", "), 2000) || "(none)"}`,
-		...(bot?.permission === "full"
-			? ["Permission: full (auto-allows routine tool confirmations; irreversible actions still ask)"]
-			: []),
-		...(bot?.extensions?.length ? [`Extensions: ${oneLine(bot.extensions.join(", "), 1000)}`] : []),
-		...(bot?.skills?.length ? [`Skills: ${oneLine(bot.skills.join(", "), 1000)}`] : []),
+		...accessLines(agent),
 		...(bot?.confirmedBefore ? ["You confirmed this exact content before."] : []),
 		...(extra ? [extra] : []),
 		"Only confirm a bot you created or trust. Drone asks again whenever the file changes (and after each app start when the system keychain is unavailable).",

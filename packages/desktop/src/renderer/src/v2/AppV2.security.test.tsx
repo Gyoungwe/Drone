@@ -169,7 +169,9 @@ describe("AppV2 shell security baseline: permissions and bot confirmation", () =
 			});
 		});
 
-		await screen.findByTestId("v2-permission-card");
+		const card = await screen.findByTestId("v2-permission-card");
+		// The widened-access lines the backend adds must stay visible next to the definition preview.
+		expect(card.textContent).toContain("Permission: full");
 		const preview = await screen.findByTestId("bot-confirm-preview");
 		await waitFor(() => expect(preview.textContent).toContain("Inspect project files carefully."));
 		expect(screen.queryByRole("button", { name: /always|this session/i })).toBeNull();

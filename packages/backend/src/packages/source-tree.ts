@@ -1,7 +1,7 @@
 import { execFile as execFileCallback } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFile, lstat, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
-import { basename, extname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
 /**
@@ -22,6 +22,48 @@ export interface TreeStats {
 function inside(root: string, path: string): boolean {
 	const rel = relative(root, path);
 	return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
+}
+
+const PI_RESOURCE_FIELDS = ["extensions", "skills", "prompts", "themes"] as const;
+
+/**
+ * One Pi manifest entry, resolved from its package.json folder `base`, must stay inside `root`. Pi
+ * expands `*` / `?` entries with fs.globSync, whose brace alternatives can name `..` or absolute paths.
+ */
+function assertContainedPiEntry(root: string, base: string, field: string, entry: string): void {
+	if (entry.includes("\0") || isAbsolute(entry) || /^[A-Za-z]:[\\/]/u.test(entry))
+		throw new Error(`package.json pi.${field} entry must stay inside the package: ${entry}`);
+	if (/[{}]/u.test(entry))
+		throw new Error(`package.json pi.${field} entry must not use brace patterns: ${entry}`);
+	if (!inside(root, resolve(base, entry)))
+		throw new Error(`package.json pi.${field} entry escapes the package: ${entry}`);
+}
+
+function piFieldsOf(text: string): Record<string, unknown> | undefined {
+	try {
+		const parsed: unknown = JSON.parse(text.replace(/^\uFEFF/u, ""));
+		const pi = parsed && typeof parsed === "object" ? (parsed as { pi?: unknown }).pi : undefined;
+		return pi && typeof pi === "object" && !Array.isArray(pi) ? (pi as Record<string, unknown>) : undefined;
+	} catch {
+		// Pi ignores a package.json it cannot parse, so it names no resources.
+		return undefined;
+	}
+}
+
+/** Every package.json in a staged tree (Pi also reads the ones inside extension folders) keeps its pi entries in `root`. */
+export async function assertPiManifestsContained(root: string): Promise<void> {
+	const entries = await readdir(root, { recursive: true, withFileTypes: true });
+	for (const entry of entries) {
+		if (entry.name !== "package.json" || !entry.isFile()) continue;
+		const file = join(entry.parentPath, entry.name);
+		const pi = piFieldsOf(await readFile(file, "utf8"));
+		for (const field of PI_RESOURCE_FIELDS) {
+			const list = pi?.[field];
+			if (!Array.isArray(list)) continue;
+			for (const item of list)
+				if (typeof item === "string") assertContainedPiEntry(root, dirname(file), field, item);
+		}
+	}
 }
 
 /** https / ssh (URL or scp form) without credentials; never an option-looking or local URL. */

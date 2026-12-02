@@ -75,7 +75,12 @@ export async function moveSessionToProject(
 	try {
 		await deps.deleteSession(input.sessionId, input.sessionFile);
 	} catch (error) {
-		await unlink(movedFile).catch(() => undefined);
+		// 删除可能已删掉原文件、之后才失败（如清 trace）：原文件不在了就留下新副本，否则会话一份不剩
+		const sourceKept = await stat(input.sessionFile).then(
+			() => true,
+			() => false,
+		);
+		if (sourceKept) await unlink(movedFile).catch(() => undefined);
 		throw error;
 	}
 	deps.log.info("session moved", input.sessionId, { from: sourceCwd, to: targetCwd, movedFile });

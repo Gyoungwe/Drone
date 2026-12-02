@@ -14,23 +14,28 @@ import { npmPackageName, RESOURCE_BRIEF_SOURCE_MAX } from "@drone/shared";
  */
 const clip = (text: string) => text.trim().slice(0, RESOURCE_BRIEF_SOURCE_MAX);
 
-/** 去掉 URL 里的凭据、查询参数与片段，只留协议/主机与路径，避免把密钥发给摘要模型。 */
+/** 去掉地址里的凭据、查询参数与片段，只留协议/主机与路径；解析不出主机的（`git:` 简写、scp 式）剥掉 `…@` 前缀。 */
 function sanitizeUrlForBrief(raw: string | undefined, hostOnly = false): string {
 	const trimmed = raw?.trim() ?? "";
 	if (!trimmed) return "";
-	try {
-		const parsed = new URL(trimmed);
+	const parsed = URL.canParse(trimmed) ? new URL(trimmed) : undefined;
+	if (parsed?.host)
 		return hostOnly ? parsed.hostname : `${parsed.protocol}//${parsed.host}${parsed.pathname}`;
-	} catch {
-		return trimmed.replace(/[?#].*$/u, "");
-	}
+	return hostOnly ? "" : trimmed.replace(/[?#].*$/su, "").replace(/^[^/@]*@/u, "");
 }
 
-/** 命令只取可执行文件名（不带路径和参数，防止 --api-key / 私密文件路径出境）。 */
+const lastSegment = (path: string) => path.split(/[\\/]/u).filter(Boolean).pop() ?? "";
+
+/** 命令只取可执行文件名（不带路径和参数，防止 --api-key / 私密文件路径出境；整行写在 command 里的也只取第一段）。 */
 function commandBasename(command: string | undefined): string {
-	const clean = command?.trim() ?? "";
-	if (!clean) return "";
-	return clean.split(/[\\/]/u).pop() ?? clean;
+	return lastSegment(command?.trim().split(/\s+/u)[0] ?? "");
+}
+
+/** 发给摘要模型的插件来源：npm 包名；本地路径只留最后一段；远程地址去掉凭据与查询串。 */
+function briefSource(source: string): string {
+	const npm = npmPackageName(source);
+	if (npm) return npm;
+	return /^(?:[/~.\\]|[A-Za-z]:[\\/])/u.test(source) ? lastSegment(source) : sanitizeUrlForBrief(source);
 }
 
 export const skillBriefInput = (skill: { name: string; description: string }): ResourceBriefInput => ({
@@ -72,13 +77,17 @@ export function pluginOrigin(pkg: ConfiguredPackageInfo, record: PackageSourceRe
 		: pkg.source;
 }
 
+/** 名称与来源都按 briefSource 脱敏：没有安装记录的 Git / 本地源，列表名称就是原始来源。 */
 export const pluginBriefInput = (
 	pkg: ConfiguredPackageInfo,
 	record: PackageSourceRecord | undefined,
-	origin: string,
 ): ResourceBriefInput => ({
 	kind: "plugin",
 	id: `${pkg.scope}:${pkg.source}`,
-	name: pluginName(pkg, record),
-	description: clip(origin),
+	name: record ? record.packageName : briefSource(pkg.source),
+	description: clip(
+		record
+			? `${record.kind} · ${briefSource(record.source)}${record.commit ? `@${record.commit.slice(0, 12)}` : ""}`
+			: briefSource(pkg.source),
+	),
 });

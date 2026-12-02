@@ -59,9 +59,57 @@ describe("resource brief egress minimization", () => {
 			integrity: "b".repeat(40),
 			installedAt: "2026-12-03T00:00:00.000Z",
 		};
-		const origin = pluginOrigin({ source: "/tmp/p", scope: "user" }, record);
-		const pluginOut = pluginBriefInput({ source: "/tmp/p", scope: "user" }, record, origin);
+		expect(pluginOrigin({ source: "/tmp/p", scope: "user" }, record)).not.toContain("pw");
+		const pluginOut = pluginBriefInput({ source: "/tmp/p", scope: "user" }, record);
 		expect(pluginOut.description).not.toContain("pw");
 		expect(pluginOut.description).not.toContain("token=abc");
+	});
+});
+
+describe("resource brief egress minimization: sources without a host", () => {
+	it("keeps secrets and local paths out of plugin sources", () => {
+		for (const source of [
+			"https://ghp_token123@github.com/org/plugin?ref=v1",
+			"git:user:ghp_token123@github.com/org/plugin",
+		]) {
+			const pkg = { source, scope: "user" as const };
+			const out = pluginBriefInput(pkg, undefined);
+			expect(`${out.name} ${out.description}`).not.toContain("ghp_token123");
+			expect(out.description).toContain("github.com/org/plugin");
+		}
+		const local: PackageSourceRecord = {
+			packageName: "lab-plugin",
+			kind: "local",
+			source: "/Users/alice/secret-project/lab-plugin",
+			installPath: "/tmp/p",
+			contentSha256: "a".repeat(64),
+			integrity: "a".repeat(64),
+			installedAt: "2026-12-03T00:00:00.000Z",
+		};
+		const localOut = pluginBriefInput({ source: "/tmp/p", scope: "user" }, local);
+		expect(localOut.description).not.toContain("alice");
+		expect(localOut.description).toContain("lab-plugin");
+	});
+
+	it("keeps secrets out of opaque repo URLs and one-line MCP commands", () => {
+		const repo: SkillRepositoryRecord = {
+			id: "r2",
+			name: "skills",
+			kind: "git",
+			source: "user:hunter2@github.com/org/skills",
+			license: "MIT",
+			status: "ready",
+			skillCount: 1,
+		};
+		expect(repoBriefInput(repo).description).not.toContain("hunter2");
+
+		const oneLine: McpManifestServer = {
+			name: "inline",
+			transport: "stdio",
+			command: "node /opt/mcp/server.js --api-key=sk-live-1",
+		};
+		const mcp = mcpBriefInput(oneLine);
+		expect(mcp.description).not.toContain("sk-live-1");
+		expect(mcp.description).toContain("node");
 	});
 });

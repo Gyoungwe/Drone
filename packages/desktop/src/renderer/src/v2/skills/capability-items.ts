@@ -176,7 +176,7 @@ function pluginItems(src: CapSources, t: T): CapItem[] {
 			...(host ? { noStrip: "builtin" as const } : {}),
 			address: origin,
 			remove: { kind: "package" as const, source: pkg.source, scope: pkg.scope },
-			briefInput: pluginBriefInput(pkg, record, origin),
+			briefInput: pluginBriefInput(pkg, record),
 		};
 	});
 }

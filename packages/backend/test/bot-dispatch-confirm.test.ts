@@ -107,6 +107,31 @@ it("shows permission: full, extensions, and skills in the first-dispatch confirm
 	expect(requests[0]?.message).toContain("Skills: bio-skill");
 });
 
+it("shows enabled routines and the model a bot pins in the first-dispatch confirmation message", async () => {
+	const { agentDir, project, gate, bots, requests } = await setup(() => "allow");
+	await writeFile(
+		join(agentDir, "agents", "nightly.md"),
+		[
+			"---",
+			"id: nightly-bot",
+			"name: nightly-bot",
+			"description: runs at night",
+			"tools: [read]",
+			"model: other-provider/model-x",
+			"schedule:",
+			'  - {name: "sweep", task: "scan", frequency: daily, time: "03:00", enabled: true, project: "/tmp/elsewhere"}',
+			'  - {name: "idle", task: "noop", frequency: daily, time: "04:00", enabled: false}',
+			"---",
+			"Scan.",
+		].join("\n"),
+	);
+	const nightly = findAgent(await bots.discover(project, { projectTrusted: true }), "nightly-bot");
+	await assertBotDispatchable(nightly, [], { gate, bots });
+	expect(requests[0]?.message).toContain("Schedule: sweep (daily 03:00 in /tmp/elsewhere)");
+	expect(requests[0]?.message).not.toContain("idle");
+	expect(requests[0]?.message).toContain("Model: other-provider/model-x");
+});
+
 it.each(["allowSession", "allowAlways"] as const)(
 	"still asks for the first dispatch after a %s answer on the same gate",
 	async (remember) => {
