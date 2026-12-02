@@ -20,6 +20,13 @@
 
 ---
 
+## What this repository ships
+
+- **Ships**: the Drone desktop app (UI) and our research harness — the host-side pieces such as credential custody, permission gates, task authorization, compute, storage registry and bot sub-sessions.
+- **Does not ship**: domain extensions. Knowledge, research, core, inquiry, discovery, evidence and analysis are plain Pi extensions published from [Gyoungwe/drone-pi-extensions](https://github.com/Gyoungwe/drone-pi-extensions); they run in any Pi without Drone.
+- **Dependency**: Drone bundles the extensions released by drone-pi-extensions with the app and loads them in-process like native Pi extensions; the harness talks to them only through `pi.events` topics, session entries and tool-result `details` defined in each extension's README ([conventions](https://github.com/Gyoungwe/drone-pi-extensions/blob/main/docs/PI-EXTENSION-CONVENTIONS.md)). Third-party Pi extensions run as in native Pi. `@gyoungwe/plugin-api` is no longer released.
+- **Transition note**: sections below that mention "plugins", UI plugins, `plugin.manifest.json` or managed plugin runtimes describe the hosted model being retired.
+
 ## Demo
 
 **Chat**

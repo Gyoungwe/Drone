@@ -155,6 +155,8 @@ P5 同包 UI/native 绑定、计划写入、真实 legacy writer 交接与共享
 架构升级规划（v2，提案）：见 [architecture-v2.md](architecture-v2.md) 与任务拆解 [architecture-v2-tasks.md](architecture-v2-tasks.md)。
 A5-1～A5-4 的收益、当前完成度和建议执行顺序见 [A5 领域包收敛摘要](a5-impact-summary.md)。
 本轮 A5 生产切片的提交、验收与剩余兼容层见 [A5 迁移验收记录](releases/a5-migration-2026-10-18.json)。
+**两仓定位与纯 Pi extension 约定（T729，2026-12-02）**：本仓发布界面和科研 harness，[drone-pi-extensions](https://github.com/Gyoungwe/drone-pi-extensions) 发布不依赖 Drone 的 Pi extension、由本仓随 App 内置；配置键、数据目录、`pi.events` 话题、会话记录、只读入口和 harness 接法见[纯 Pi extension 约定](https://github.com/Gyoungwe/drone-pi-extensions/blob/main/docs/PI-EXTENSION-CONVENTIONS.md)（本机 `../drone-plugins/docs/PI-EXTENSION-CONVENTIONS.md`）。下文涉及插件托管、manifest、P5 的条目描述的是正在退役的模式。
+
 插件化执行计划与当前门槛见 [final-pluginization-plan.md](final-pluginization-plan.md)；本机构建产物和能力验收清单见 [v3-desktop-capability-acceptance-plan.md](v3-desktop-capability-acceptance-plan.md)。插件仓库构建、分层热插拔、会话边界重载与回滚的下一阶段设计见 [plugin-hot-reload-plan.md](plugin-hot-reload-plan.md)。双仓库维护、架构红线和 npm 发版执行规约见 [drone-maintenance skill](../.agents/skills/drone-maintenance/SKILL.md)。双轨 IPC、barrel 遮蔽、冻结子包与单实现门面的退役顺序和护栏见 [glue-retirement-plan.md](glue-retirement-plan.md)。
 插件化 v2 的 P1 迁移边界与 extensions 归属清单见 [pluginization/p1-inventory.md](pluginization/p1-inventory.md)；执行主计划见 [pluginization/v2-plan.md](pluginization/v2-plan.md)，本轮验收记录见 [pluginization/P1-evidence.md](pluginization/P1-evidence.md)。
 P2 知识源码与插件入口迁移、插件仓库全量门禁和 Git 历史验收见 [pluginization/P2-evidence.md](pluginization/P2-evidence.md)。
