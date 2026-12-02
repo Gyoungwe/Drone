@@ -8,7 +8,10 @@ import { Cron } from "croner";
  */
 const DAY_NUMBER: Record<BotWeekday, number> = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
 
-/** 每天 = `m h * * *`；每周几 = `m h * * d,d`；每隔 n 小时（n 整除 24）= 与 time 同余的那些小时。 */
+/**
+ * 每天 = `m h * * *`；每周几 = `m h * * d,d`；每隔 n 小时（n 整除 24）= 与 time 同余的那些小时；
+ * 每月第 d 天 = `m h d * *`（没有这一天的月份不触发，例如 31 日在小月、29–31 日在 2 月）。
+ */
 export function routinePattern(entry: BotScheduleEntry): string {
 	const [hours = 0, minutes = 0] = entry.time.split(":").map(Number);
 	if (entry.frequency === "weekly") {
@@ -19,6 +22,7 @@ export function routinePattern(entry: BotScheduleEntry): string {
 		const every = entry.everyHours ?? 1;
 		return `${minutes} ${hours % every}-23/${every} * * *`;
 	}
+	if (entry.frequency === "monthly") return `${minutes} ${hours} ${entry.monthDay ?? 1} * *`;
 	return `${minutes} ${hours} * * *`;
 }
 

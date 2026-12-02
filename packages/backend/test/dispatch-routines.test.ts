@@ -244,3 +244,17 @@ it("the power-resume check runs at once and finds the due time that passed durin
 	await idle();
 	expect(runs).toHaveLength(1);
 });
+
+it("monthly: day d at time each month; months without that day are skipped (Feb has no 31st)", () => {
+	const monthly = daily("09:30", { frequency: "monthly", monthDay: 31 });
+	expect(routinePattern(monthly)).toBe("30 9 31 * *");
+	const runs = dueBetween(
+		monthly,
+		Date.parse("2027-01-01T00:00:00Z"),
+		Date.parse("2027-05-01T00:00:00Z"),
+		"UTC",
+	);
+	expect(runs.map(iso)).toEqual(["2027-01-31T09:30:00.000Z", "2027-03-31T09:30:00.000Z"]);
+	const first = daily("08:00", { frequency: "monthly", monthDay: 1 });
+	expect(iso(nextDue(first, Date.parse("2027-02-15T00:00:00Z"), SH))).toBe("2027-03-01T00:00:00.000Z");
+});

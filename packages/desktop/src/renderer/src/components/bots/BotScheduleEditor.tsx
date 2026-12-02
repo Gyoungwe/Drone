@@ -28,6 +28,7 @@ export function cleanSchedule(entry: BotScheduleEntry): BotScheduleEntry {
 	if (entry.frequency === "weekly")
 		return { ...base, weekdays: entry.weekdays?.length ? entry.weekdays : ["mon"] };
 	if (entry.frequency === "hourly") return { ...base, everyHours: entry.everyHours ?? 4 };
+	if (entry.frequency === "monthly") return { ...base, monthDay: entry.monthDay ?? 1 };
 	return base;
 }
 
@@ -79,6 +80,7 @@ function ScheduleRow({
 						<option value="daily">{t("bots.schedule.daily")}</option>
 						<option value="weekly">{t("bots.schedule.weekly")}</option>
 						<option value="hourly">{t("bots.schedule.hourly")}</option>
+						<option value="monthly">{t("bots.schedule.monthly")}</option>
 					</select>
 				</label>
 				<label className="col-span-2 text-[11px] text-ink-faint">
@@ -110,6 +112,22 @@ function ScheduleRow({
 							{BOT_INTERVAL_HOURS.map((hours) => (
 								<option key={hours} value={hours}>
 									{t("bots.schedule.everyHours", { n: hours })}
+								</option>
+							))}
+						</select>
+					</label>
+				)}
+				{entry.frequency === "monthly" && (
+					<label className="text-[11px] text-ink-faint">
+						{t("bots.schedule.monthDay")}
+						<select
+							className={inputClass}
+							value={entry.monthDay ?? 1}
+							onChange={(e) => patch({ monthDay: Number(e.target.value) })}
+						>
+							{Array.from({ length: 31 }, (_, i) => i + 1).map((day) => (
+								<option key={day} value={day}>
+									{t("bots.schedule.monthDayN", { n: day })}
 								</option>
 							))}
 						</select>

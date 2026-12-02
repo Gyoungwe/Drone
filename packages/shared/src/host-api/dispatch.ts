@@ -218,6 +218,11 @@ export const DispatchContract = defineDomain("dispatch", {
 		 * （未确认的非自带 bot 进「等你确认」）。模型工具与插件没有通往这里的路径。
 		 */
 		postChannelMessage: { args: Type.Tuple([ChannelMessageInputSchema]), result: Type.Null() },
+		/**
+		 * 日程页「立即试跑」（只认主窗口主框架）：把一条例行任务（listUpcomingRuns 给的 routineId）现在就放进分派队列，
+		 * 确认、项目信任、后台开关与运行记录都照到点的规矩走。
+		 */
+		runRoutineNow: { args: Type.Tuple([Type.String({ minLength: 1, maxLength: 120 })]), result: Type.Null() },
 	},
 	events: { dispatchChanged: DispatchChangedSchema },
 });

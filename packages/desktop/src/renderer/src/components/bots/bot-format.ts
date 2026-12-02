@@ -9,7 +9,7 @@ import type { MessageKey } from "../../i18n";
 
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 
-/** 定期任务一行的人话：每天 07:30 / 每周 周一、周三 07:30 / 07:00 起每隔 4 小时。 */
+/** 定期任务一行的人话：每天 07:30 / 每周 周一、周三 07:30 / 07:00 起每隔 4 小时 / 每月 1 日 09:00。 */
 export function scheduleSummary(t: Translate, entry: BotScheduleEntry): string {
 	const base =
 		entry.frequency === "weekly"
@@ -21,7 +21,9 @@ export function scheduleSummary(t: Translate, entry: BotScheduleEntry): string {
 				})
 			: entry.frequency === "hourly"
 				? t("bots.schedule.summaryHourly", { time: entry.time, n: entry.everyHours ?? 1 })
-				: t("bots.schedule.summaryDaily", { time: entry.time });
+				: entry.frequency === "monthly"
+					? t("bots.schedule.summaryMonthly", { day: entry.monthDay ?? 1, time: entry.time })
+					: t("bots.schedule.summaryDaily", { time: entry.time });
 	return `${entry.name} · ${base}${entry.enabled ? "" : ` ${t("bots.schedule.disabled")}`}`;
 }
 

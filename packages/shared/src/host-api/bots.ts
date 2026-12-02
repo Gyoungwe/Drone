@@ -53,13 +53,19 @@ export type BotWeekday = (typeof BOT_WEEKDAYS)[number];
 
 /**
  * 定期任务（T663 起由宿主分派器按 croner 到点触发）。固定选项，不用 cron：
- * daily = 每天 time；weekly = 每周 weekdays 的 time；hourly = 自 time 起每隔 everyHours 小时。
+ * daily = 每天 time；weekly = 每周 weekdays 的 time；hourly = 自 time 起每隔 everyHours 小时；
+ * monthly = 每月第 monthDay 天的 time（某月没有这一天，比如 2 月 31 日，当月不触发）。
  */
 export const BotScheduleEntrySchema = Type.Object(
 	{
 		name: Type.String({ minLength: 1, maxLength: 80 }),
 		task: Type.String({ minLength: 1, maxLength: 2000 }),
-		frequency: Type.Union([Type.Literal("daily"), Type.Literal("weekly"), Type.Literal("hourly")]),
+		frequency: Type.Union([
+			Type.Literal("daily"),
+			Type.Literal("weekly"),
+			Type.Literal("hourly"),
+			Type.Literal("monthly"),
+		]),
 		time: Type.String({ pattern: "^(?:[01]\\d|2[0-3]):[0-5]\\d$" }),
 		weekdays: Type.Optional(Type.Array(BotWeekdaySchema, { minItems: 1, maxItems: 7 })),
 		everyHours: Type.Optional(
@@ -73,6 +79,8 @@ export const BotScheduleEntrySchema = Type.Object(
 				Type.Literal(12),
 			]),
 		),
+		/** monthly 的「每月第几天」（1–31）。 */
+		monthDay: Type.Optional(Type.Integer({ minimum: 1, maximum: 31 })),
 		enabled: Type.Boolean(),
 		/** 在哪个项目里做（绝对路径）；不写 = 日常空间（不属于任何项目）。 */
 		project: Type.Optional(Type.String({ minLength: 1, maxLength: 1000 })),

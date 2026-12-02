@@ -200,7 +200,8 @@ function scheduleEntry(raw: unknown): BotScheduleEntry | string {
 	if (!name) return "name";
 	if (!task) return "task";
 	const frequency = item.frequency;
-	if (frequency !== "daily" && frequency !== "weekly" && frequency !== "hourly") return "frequency";
+	if (frequency !== "daily" && frequency !== "weekly" && frequency !== "hourly" && frequency !== "monthly")
+		return "frequency";
 	const time = scalarText(item.time);
 	if (!time || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) return "time";
 	const enabled = item.enabled === undefined ? true : item.enabled;
@@ -225,6 +226,11 @@ function scheduleEntry(raw: unknown): BotScheduleEntry | string {
 		const hours = BOT_INTERVAL_HOURS.find((candidate) => candidate === item.everyHours);
 		if (hours === undefined) return "everyHours";
 		entry.everyHours = hours;
+	}
+	if (frequency === "monthly") {
+		const day = item.monthDay;
+		if (typeof day !== "number" || !Number.isInteger(day) || day < 1 || day > 31) return "monthDay";
+		entry.monthDay = day;
 	}
 	return entry;
 }

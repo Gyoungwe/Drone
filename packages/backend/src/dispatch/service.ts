@@ -41,6 +41,8 @@ export interface DispatchServicePort {
 	confirmed(): Promise<void>;
 	/** 用户从界面给某个 bot 发一条频道消息（只经主窗口主框架的 IPC 到达；没有模型工具指向它）。 */
 	postUserMessage(input: ChannelMessageInput): Promise<void>;
+	/** 日程页「立即试跑」（只经主窗口主框架的 IPC 到达）：把一条例行任务现在就放进分派队列。 */
+	runRoutineNow(routineId: string): Promise<void>;
 }
 
 export interface DispatchServiceOptions {
@@ -217,6 +219,34 @@ export class DispatchService implements DispatchServicePort {
 			});
 		}
 		return runs.sort((a, b) => a.at - b.at).slice(0, query.limit ?? 200);
+	}
+
+	/**
+	 * 立即试跑：和到点一样进分派队列（确认、项目信任、后台开关、运行记录都照旧），触发时刻记为现在；
+	 * 暂停的例行任务也能试跑（试跑不改它的开关，也不动到点游标）。找不到这条例行任务就报错。
+	 */
+	async runRoutineNow(routineId: string): Promise<void> {
+		const now = this.now();
+		for (const bot of await this.options.routineBots()) {
+			const index = routineIds(bot.botId, bot.schedule).indexOf(routineId);
+			const entry = bot.schedule[index];
+			if (index < 0 || !entry) continue;
+			await this.dispatcher.apply((txn) =>
+				txn.receive({
+					source: "schedule",
+					botId: bot.botId,
+					botName: bot.botName,
+					goal: entry.task,
+					routineName: entry.name,
+					project: entry.project ?? null,
+					key: `schedule:${routineId}@manual-${now}`,
+					triggerId: `${routineId}@manual-${new Date(now).toISOString()}`,
+				}),
+			);
+			await this.dispatcher.pump();
+			return;
+		}
+		throw new Error(`routine-not-found: ${routineId}`);
 	}
 
 	onEvent(listener: (event: DispatchEvent) => void): () => void {
