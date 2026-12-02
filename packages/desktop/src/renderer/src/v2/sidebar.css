@@ -14,7 +14,14 @@
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
+	margin: var(--space-3) 0 var(--space-1);
 	padding-right: var(--space-1);
+}
+
+/* 分组标题的上下边距不对称（12 / 4px），放进居中的一行会比右侧按钮低 4px：边距交给整行，标题与按钮同为 24px 行高 */
+.v2-side-head .workbench-nav-group {
+	margin: 0;
+	line-height: 24px;
 }
 
 .v2-side-tools {
