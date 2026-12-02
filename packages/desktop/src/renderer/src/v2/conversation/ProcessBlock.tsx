@@ -85,7 +85,7 @@ function StepRow({
 
 /**
  * 消息流里的过程块（负责人 ProcessBlock 原型）：状态点 + 标题 + 百分比 → 行内流光地平线 →
- * 1px 细线时间轴（种类芯片、进行态 / 完成态标题、等宽对象、耗时）。等你定时节点转琥珀并提示确认卡位置；
+ * 1px 细线时间轴（种类芯片、进行态 / 完成态标题、等宽对象、耗时）。流光线只在运行 / 等你定时出现，跑完就收起。等你定时节点转琥珀并提示确认卡位置；
  * 运行结束自动收起时间轴（用户手动展开 / 收起后不再自动变）。
  */
 export function ProcessBlock({ run, onInspect }: { run: RunModel; onInspect?: (stepId: string) => void }) {
@@ -130,7 +130,7 @@ export function ProcessBlock({ run, onInspect }: { run: RunModel; onInspect?: (s
 					</button>
 				</span>
 			</div>
-			<HorizonStream progress={run.progress} state={run.state} ticks={ticks} />
+			{live && <HorizonStream progress={run.progress} state={run.state} ticks={ticks} />}
 			{run.state === "waiting" && (
 				<p className="v2-process-wait">
 					{hostPrompt ? t("message.v2.step.waitNative") : t("message.v2.step.waitHint")}
