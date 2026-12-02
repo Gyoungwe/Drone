@@ -1,11 +1,11 @@
 import { Type } from "typebox";
+import type { LoadedResources } from "../loaded-resources";
 import type { PromptIds } from "../run-state";
 import type {
 	AvailableModel,
 	ContextUsageInfo,
 	CreateSessionOptions,
 	ImageInput,
-	LoadedResources,
 	SessionEventEnvelope,
 	SessionMessage,
 	SessionMeta,
