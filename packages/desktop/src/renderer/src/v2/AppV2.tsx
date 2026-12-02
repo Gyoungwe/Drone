@@ -2,7 +2,6 @@ import type { SessionMeta } from "@drone/shared";
 import { useCallback, useEffect } from "react";
 import { KnowledgeUiRoot } from "../components/knowledge/KnowledgeUiRoot";
 import { SettingsDialog } from "../components/settings/SettingsDialog";
-import { Toaster } from "../components/Toaster";
 import { ExampleTaskDialog } from "../components/tasks/ExampleTaskDialog";
 import { WorkbenchNav } from "../components/workbench/WorkbenchNav";
 import { useAppBootstrap } from "../hooks/use-app-bootstrap";
@@ -16,6 +15,7 @@ import { ConfirmLayer } from "./blocks/ConfirmLayer";
 import { DialogLayer } from "./blocks/DialogLayer";
 import { HomeBlock } from "./blocks/HomeBlock";
 import { NotBuiltBlock } from "./blocks/NotBuiltBlock";
+import { ToastStack } from "./blocks/ToastStack";
 import { buildSidebarSessionMenu } from "./session-menu";
 import { resolveV2Route } from "./v2-route";
 import "./v2.css";
@@ -68,7 +68,7 @@ export function AppV2() {
 			<ExampleTaskDialog />
 			<KnowledgeUiRoot />
 			<DialogLayer />
-			<Toaster />
+			<ToastStack />
 		</div>
 	);
 }

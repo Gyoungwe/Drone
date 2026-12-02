@@ -8,7 +8,7 @@ import { useUiStore } from "../stores/ui";
 
 const calls = vi.hoisted(() => ({
 	bootstrap: [] as Array<string | null>,
-	dock: [] as Array<{ sessionId: string | null; hideComposer: boolean }>,
+	dock: [] as Array<string | null>,
 	home: [] as Array<{ discovery?: boolean; cards?: boolean; pluginSections?: boolean }>,
 }));
 
@@ -32,10 +32,10 @@ vi.mock("../components/chat/EmptyState", () => ({
 		return <div data-testid="legacy-home" />;
 	},
 }));
-vi.mock("../components/session/ApprovalDock", () => ({
-	ApprovalDock: (props: { sessionId: string | null; hideComposer: boolean }) => {
-		calls.dock.push(props);
-		return <div data-testid="approval-dock" />;
+vi.mock("./blocks/PermissionCard", () => ({
+	PermissionCard: (props: { sessionId: string | null }) => {
+		calls.dock.push(props.sessionId);
+		return <div data-testid="permission-card" />;
 	},
 }));
 vi.mock("../components/session/AskDialog", () => ({ AskDialog: () => <div data-testid="ask-dialog" /> }));
@@ -47,7 +47,7 @@ vi.mock("../components/settings/SettingsDialog", () => ({ SettingsDialog: () => 
 vi.mock("../components/tasks/ExampleTaskDialog", () => ({ ExampleTaskDialog: () => null }));
 vi.mock("../components/knowledge/KnowledgeUiRoot", () => ({ KnowledgeUiRoot: () => null }));
 vi.mock("./blocks/DialogLayer", () => ({ DialogLayer: () => null }));
-vi.mock("../components/Toaster", () => ({ Toaster: () => null }));
+vi.mock("./blocks/ToastStack", () => ({ ToastStack: () => null }));
 vi.mock("../components/workbench/WorkbenchNav", () => ({
 	WorkbenchNav: (props: { counts?: boolean }) => (
 		<aside data-testid="workbench-nav" data-counts={String(props.counts)} />
@@ -76,14 +76,14 @@ describe("AppV2 home block", () => {
 		expect(document.documentElement.dataset.ui).toBe("v2");
 	});
 
-	it("always mounts the confirm layer, with the approval dock never rendering a second composer", () => {
+	it("always mounts the confirm layer with the V2 permission card for the active session", () => {
 		useSessionsStore.setState({ activeSessionId: "s-2" });
 		render(<AppV2 />);
 
-		expect(screen.getByTestId("approval-dock")).toBeTruthy();
+		expect(screen.getByTestId("permission-card")).toBeTruthy();
 		expect(screen.getByTestId("ask-dialog")).toBeTruthy();
 		expect(screen.getByTestId("trust-dialog")).toBeTruthy();
-		expect(calls.dock.at(-1)).toEqual({ sessionId: "s-2", hideComposer: true });
+		expect(calls.dock.at(-1)).toBe("s-2");
 	});
 });
 
@@ -104,6 +104,6 @@ describe("AppV2 sidebar", () => {
 
 		expect(screen.queryByTestId("v2-home")).toBeNull();
 		expect(screen.getByTestId("v2-not-built").textContent).toContain("「Bot」还没搭");
-		expect(screen.getByTestId("approval-dock")).toBeTruthy();
+		expect(screen.getByTestId("permission-card")).toBeTruthy();
 	});
 });

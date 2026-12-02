@@ -1,25 +1,32 @@
 /*
- * V2 弹层统一外观：同一块面板（底色 / 细边 / 圆角 / 阴影 / 字号），位置按用途区分——
+ * V2 弹层统一外观（对齐 docs/design/plugin-ui 的产品样式）：
+ * 字体 = 系统无衬线（SF / 苹方），等宽只给命令与路径；标题 14/600 墨色，正文 13 次墨色，
+ * 元信息 12 淡墨；状态用小圆点与浅底胶囊；按钮沿用宿主 Button（胶囊描边 / 黑底主按钮）。
+ * 位置按用途区分——
  * - 消息提示条（插件加载等通知）：右上角，自动消失；
- * - 确认 / 输入弹窗（删除会话、重命名）：屏幕居中 + 遮罩，必须作答；
- * - 权限请求卡（agent 请求运行工具）：主区底部，替代输入框位置；
+ * - 确认 / 输入弹窗（删除会话、重命名）与其他居中弹窗：屏幕居中 + 遮罩，必须作答；
+ * - 权限请求卡（agent 请求运行工具）：主区底部；
  * - 右键菜单：跟随指针。
  * 范围 = :root[data-ui="v2"]（AppV2 挂载时设置）：portal 到 body 的弹窗同样生效，旧界面不受影响。
  */
 
 :root[data-ui="v2"] {
+	--v2-font-ui:
+		-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Inter Variable",
+		system-ui, sans-serif;
+	--v2-font-mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
 	--v2-pop-bg: var(--color-surface);
 	--v2-pop-border: var(--color-border);
 	--v2-pop-radius: var(--radius-xl);
-	--v2-pop-shadow: var(--shadow-dialog);
-	--v2-pop-title: 600 14px / 22px "Inter Variable", system-ui, sans-serif;
-	--v2-pop-text: 400 13px / 20px "Inter Variable", system-ui, sans-serif;
+	/* 浮在页面上的卡（提示条 / 权限卡 / 菜单）用轻阴影；遮罩弹窗用 dialog 阴影 */
+	--v2-pop-shadow: 0 1px 2px oklch(0 0 0 / 0.04), 0 12px 32px -12px oklch(0 0 0 / 0.18);
+	--v2-pop-title: 600 14px / 22px var(--v2-font-ui);
+	--v2-pop-text: 400 13px / 20px var(--v2-font-ui);
+	--v2-pop-meta: 400 12px / 18px var(--v2-font-ui);
 }
 
 .v2-pop,
-:root[data-ui="v2"] .toast,
 :root[data-ui="v2"] .context-menu,
-.v2-confirm-dock [role="dialog"],
 .v2-confirm-dock .inline-ask {
 	background: var(--v2-pop-bg);
 	border: 1px solid var(--v2-pop-border);
@@ -27,6 +34,103 @@
 	box-shadow: var(--v2-pop-shadow);
 	font: var(--v2-pop-text);
 	color: var(--color-ink);
+	-webkit-font-smoothing: antialiased;
+}
+
+:root[data-ui="v2"] .drone-button {
+	font-family: var(--v2-font-ui);
+}
+
+/* ---------- 正文排版（轻量 Markdown，见 popup-text.ts） ---------- */
+.v2-text {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	color: var(--color-ink-2);
+}
+
+.v2-text p {
+	margin: 0;
+	white-space: pre-line;
+	overflow-wrap: anywhere;
+}
+
+.v2-text strong {
+	font-weight: 600;
+	color: var(--color-ink);
+}
+
+.v2-text ul,
+.v2-text ol {
+	margin: 0;
+	padding-left: var(--space-5);
+}
+
+.v2-text li + li {
+	margin-top: var(--space-1);
+}
+
+.v2-code-inline {
+	padding: 1px var(--space-1);
+	border-radius: var(--radius-sm);
+	background: var(--color-hover);
+	font: 500 12px / 18px var(--v2-font-mono);
+	color: var(--color-ink);
+}
+
+.v2-code-block {
+	margin: 0;
+	padding: var(--space-2) var(--space-3);
+	border-radius: var(--radius-md);
+	background: var(--color-canvas);
+	border: 1px solid var(--color-border-subtle, var(--v2-pop-border));
+	font: 400 12px / 18px var(--v2-font-mono);
+	color: var(--color-ink);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	max-height: 132px;
+	overflow-y: auto;
+	user-select: text;
+}
+
+/* ---------- 状态点 / 胶囊 ---------- */
+.v2-dot {
+	flex: none;
+	width: 8px;
+	height: 8px;
+	border-radius: 999px;
+	background: var(--color-ink-faint);
+}
+
+.v2-dot-warn,
+.v2-dot-warning {
+	background: var(--color-warn);
+}
+
+.v2-dot-error {
+	background: var(--color-err);
+}
+
+.v2-dot-info {
+	background: var(--color-info);
+}
+
+.v2-chip {
+	display: inline-flex;
+	align-items: center;
+	height: 20px;
+	padding: 0 var(--space-2);
+	border-radius: 999px;
+	border: 1px solid var(--v2-pop-border);
+	font: 500 11px / 18px var(--v2-font-ui);
+	color: var(--color-ink-2);
+	white-space: nowrap;
+}
+
+.v2-chip-warn {
+	border-color: var(--color-warn-border);
+	background: var(--color-warn-bg);
+	color: var(--color-warn);
 }
 
 /* ---------- 确认 / 输入弹窗：居中 ---------- */
@@ -45,8 +149,9 @@
 	width: min(400px, 100%);
 	display: flex;
 	flex-direction: column;
-	gap: var(--space-3);
+	gap: var(--space-2);
 	padding: var(--space-5) var(--space-5) var(--space-4);
+	box-shadow: var(--shadow-dialog);
 	animation: v2-pop-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -55,19 +160,15 @@
 	font: var(--v2-pop-title);
 }
 
-.v2-dialog-body {
-	margin: 0;
-	color: var(--color-ink-2);
-}
-
 .v2-dialog-input {
 	height: 32px;
+	margin-top: var(--space-1);
 	padding: 0 var(--space-3);
 	border: 1px solid var(--v2-pop-border);
 	border-radius: var(--radius-md);
 	background: var(--color-canvas);
 	color: inherit;
-	font: inherit;
+	font: var(--v2-pop-text);
 	outline: none;
 }
 
@@ -79,16 +180,156 @@
 	display: flex;
 	justify-content: flex-end;
 	gap: var(--space-2);
-	margin-top: var(--space-1);
+	margin-top: var(--space-3);
 }
 
 /* ---------- 消息提示条：右上角 ---------- */
-:root[data-ui="v2"] .toast {
-	padding: var(--space-3) var(--space-4);
+.v2-toasts {
+	position: fixed;
+	top: 48px;
+	right: var(--space-4);
+	z-index: var(--z-toast);
+	width: 340px;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	pointer-events: none;
 }
 
-:root[data-ui="v2"] .toast .t-title {
+.v2-toast {
+	pointer-events: auto;
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-3);
+	padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+	animation: v2-toast-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.v2-toast > .v2-dot {
+	margin-top: 7px;
+}
+
+.v2-toast-body {
+	min-width: 0;
+	flex: 1;
+}
+
+.v2-toast-title {
+	margin: 0;
+	font: 600 13px / 20px var(--v2-font-ui);
 	color: var(--color-ink);
+}
+
+.v2-toast-detail {
+	margin-top: 2px;
+	font: var(--v2-pop-meta);
+	color: var(--color-ink-dim);
+}
+
+.v2-toast-x {
+	flex: none;
+	display: grid;
+	place-items: center;
+	width: 20px;
+	height: 20px;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--color-ink-faint);
+	cursor: pointer;
+	opacity: 0;
+	transition: opacity 120ms ease;
+}
+
+.v2-toast:hover .v2-toast-x,
+.v2-toast-x:focus-visible {
+	opacity: 1;
+}
+
+.v2-toast-x svg {
+	width: 11px;
+	height: 11px;
+}
+
+/* ---------- 权限请求卡：主区底部 ---------- */
+.v2-perm-slot {
+	padding: 0 var(--space-4) var(--space-4);
+}
+
+.v2-perm {
+	max-width: 680px;
+	margin: 0 auto;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	padding: var(--space-4) var(--space-5);
+	animation: v2-pop-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+	transition: box-shadow 200ms ease;
+}
+
+.v2-perm.is-leaving {
+	opacity: 0;
+	transform: translateY(4px);
+	transition:
+		opacity 150ms ease,
+		transform 150ms ease;
+}
+
+.v2-perm.is-flash {
+	box-shadow:
+		0 0 0 3px var(--color-warn-bg),
+		var(--v2-pop-shadow);
+}
+
+.v2-perm-head {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	font: var(--v2-pop-meta);
+	color: var(--color-ink-dim);
+}
+
+.v2-perm-eyebrow {
+	font-weight: 500;
+	color: var(--color-warn);
+}
+
+.v2-perm-queue {
+	margin-left: auto;
+}
+
+.v2-perm-title {
+	margin: 0;
+	font: var(--v2-pop-title);
+	color: var(--color-ink);
+}
+
+.v2-perm-rule {
+	margin: 0;
+	font: var(--v2-pop-meta);
+	color: var(--color-ink-dim);
+}
+
+.v2-perm-notes {
+	font: var(--v2-pop-text);
+}
+
+.v2-perm-error {
+	margin: 0;
+	padding: var(--space-2) var(--space-3);
+	border-radius: var(--radius-md);
+	background: var(--color-err-bg);
+	font: var(--v2-pop-meta);
+	color: var(--color-err);
+	overflow-wrap: anywhere;
+}
+
+.v2-perm-actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: var(--space-2);
+	margin-top: var(--space-2);
 }
 
 /* ---------- 右键菜单：跟随指针 ---------- */
@@ -109,22 +350,6 @@
 	border-top-color: var(--v2-pop-border);
 }
 
-/* ---------- 权限请求卡 / 内联提问卡：主区底部 ---------- */
-.v2-confirm-dock [role="dialog"] {
-	overflow: hidden;
-}
-
-/* 与居中弹窗同一节奏：按钮行无分隔线、无底色；卡片离窗口底边留一档间距 */
-.v2-confirm-dock [role="dialog"] > div:last-child {
-	border-top: 0;
-	background: transparent;
-	padding-bottom: var(--space-3);
-}
-
-.v2-confirm-dock > div:last-child {
-	padding-bottom: var(--space-4);
-}
-
 /* ---------- 其他弹窗：共用壳体 ModalDialog（居中）/ ActionSurface（右侧抽屉）/ 设置窗 ---------- */
 /* 信任确认、登录、示例任务、技能源、插件批量、插件自带弹窗走 ModalDialog；复杂问询走 ActionSurface */
 :root[data-ui="v2"] .drone-modal-backdrop,
@@ -141,8 +366,8 @@
 	background: var(--v2-pop-bg);
 	border: 1px solid var(--v2-pop-border);
 	border-radius: var(--v2-pop-radius);
-	box-shadow: var(--v2-pop-shadow);
-	font: var(--v2-pop-text);
+	box-shadow: var(--shadow-dialog);
+	font-family: var(--v2-font-ui);
 	color: var(--color-ink);
 }
 
@@ -168,6 +393,7 @@
 
 :root[data-ui="v2"] .drone-modal-body {
 	padding: var(--space-1) var(--space-5) var(--space-3);
+	font: var(--v2-pop-text);
 	color: var(--color-ink-2);
 }
 
@@ -184,6 +410,13 @@
 	}
 }
 
+@keyframes v2-toast-in {
+	from {
+		opacity: 0;
+		transform: translateX(12px);
+	}
+}
+
 @keyframes v2-pop-fade {
 	from {
 		opacity: 0;
@@ -193,6 +426,8 @@
 @media (prefers-reduced-motion: reduce) {
 	.v2-dialog-scrim,
 	.v2-dialog,
+	.v2-toast,
+	.v2-perm,
 	:root[data-ui="v2"] .context-menu,
 	:root[data-ui="v2"] .drone-modal,
 	:root[data-ui="v2"] .drone-modal-backdrop,

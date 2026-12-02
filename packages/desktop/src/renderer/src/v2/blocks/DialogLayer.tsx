@@ -4,6 +4,7 @@ import { ContextMenuView, useContextMenuStore } from "../../components/ui/Contex
 import { useDialogLayer } from "../../components/ui/dialog-stack";
 import { useT } from "../../i18n";
 import { useConfirmStore } from "../confirm-store";
+import { PopupText } from "./PopupText";
 
 /**
  * V2 弹窗外观：标题 + 说明 + 可选输入 + 取消/确认。居中、带遮罩；Esc / 点遮罩 = 取消。
@@ -42,7 +43,7 @@ function V2Dialog({
 				}}
 			>
 				<h2 className="v2-dialog-title">{title}</h2>
-				{body && <p className="v2-dialog-body">{body}</p>}
+				{body && <PopupText text={body} className="v2-dialog-body" />}
 				{children}
 				<div className="v2-dialog-actions">
 					<Button variant="secondary" onClick={onCancel}>
