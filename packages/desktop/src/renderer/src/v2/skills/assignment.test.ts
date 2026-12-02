@@ -40,7 +40,7 @@ const row = (summary: BotSummary): BotRow => ({ key: summary.id, bot: summary, m
 
 describe("plugin rows", () => {
 	it("third-party packages are assigned by package name; first-party ones are not governed", () => {
-		const rows = buildInstalled(sources, "zh", t).filter((item) => item.category === "plugin");
+		const rows = buildInstalled(sources, t).filter((item) => item.category === "plugin");
 		expect(rows.map((item) => [item.name, item.assign, item.noStrip])).toEqual([
 			["pi-plot", { kind: "extension", name: "pi-plot" }, undefined],
 			["pi-audit", { kind: "extension", name: "pi-audit" }, undefined],

@@ -133,9 +133,9 @@ function DetailPane({ row, cwd }: { row: BotRow; cwd: string | null }) {
 					}
 				/>
 				<MemorySection detail={detail} readOnly={readOnly} save={(p) => void save(p)} />
-				<CapabilitySection detail={detail} readOnly={readOnly} save={(p) => void save(p)} />
 				<PermissionSection detail={detail} readOnly={readOnly} save={(p) => void save(p)} />
 				<ScheduleSummary detail={detail} />
+				<CapabilitySection detail={detail} readOnly={readOnly} save={(p) => void save(p)} />
 				{custom && <DeleteRow detail={detail} onDeleted={reload} />}
 			</div>
 		</main>

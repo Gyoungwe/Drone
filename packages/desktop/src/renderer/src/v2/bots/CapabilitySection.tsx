@@ -1,17 +1,14 @@
-import type { BotDetail, SkillRepositoryAddInput } from "@drone/shared";
+import type { BotDetail } from "@drone/shared";
 import { useMemo, useState } from "react";
-import { getPi } from "../../api";
 import {
 	BOT_TOOL_GROUPS,
 	type BotToolGroup,
 	type BotToolOption,
 	botToolOptions,
 } from "../../components/bots/bot-tools";
+import { ChevronRightIcon } from "../../components/icons";
 import { EditorialModal } from "../../components/ui/EditorialModal";
-import { AddSkillRepoDialog } from "../../components/workbench/AddSkillRepoDialog";
 import { useI18nStore, useT } from "../../i18n";
-import { restartForResearchSkillsWithGuard } from "../../lib/restart-research-skills";
-import { pushToast } from "../../stores/toasts";
 import { GroupLabel } from "../settings/parts";
 import type { BotPatch } from "./bot-actions";
 
@@ -115,39 +112,10 @@ function HostPicker({
 	);
 }
 
-const EMPTY_REPO: SkillRepositoryAddInput = { kind: "git", source: "", license: "" };
-
-/** 「从 URL 安装技能」= 宿主的「添加技能源」（同一个弹窗模板、同一条校验与重启守卫） */
-function useSkillUrlInstall() {
-	const t = useT();
-	const [draft, setDraft] = useState<SkillRepositoryAddInput | null>(null);
-	const [busy, setBusy] = useState(false);
-	const submit = async () => {
-		if (!draft) return;
-		if (!draft.source.trim() || !draft.license.trim()) {
-			pushToast("warning", "skillsConnections.repositoryRequired");
-			return;
-		}
-		setBusy(true);
-		try {
-			await getPi().addSkillRepository({
-				...draft,
-				source: draft.source.trim(),
-				license: draft.license.trim(),
-			});
-			setDraft(null);
-			pushToast("info", "bots.v2.urlDone", draft.source.trim());
-			await restartForResearchSkillsWithGuard();
-		} catch (error) {
-			pushToast("error", "bots.v2.failed", String((error as Error)?.message ?? error));
-		} finally {
-			setBusy(false);
-		}
-	};
-	return { draft, busy, open: () => setDraft(EMPTY_REPO), close: () => setDraft(null), setDraft, submit, t };
-}
-
-/** 能力挂载：已挂载的方法按用途筛选、逐项移除；从宿主选择；从 URL 安装技能（宿主技能源）。 */
+/**
+ * 内置工具：Bot 自己定义的工具清单，平时折叠成页底一行淡字；展开后按用途筛选、逐项移除、从宿主选择。
+ * 技能 / 连接 / 插件的安装与分配在「技能与连接」页。
+ */
 export function CapabilitySection({
 	detail,
 	readOnly,
@@ -162,13 +130,25 @@ export function CapabilitySection({
 	const mounted = options.filter((o) => detail.tools.includes(o.name));
 	const [filter, setFilter] = useState<Filter>("all");
 	const [picking, setPicking] = useState(false);
-	const skill = useSkillUrlInstall();
+	const [open, setOpen] = useState(false);
 	const counts = new Map<Filter, number>([["all", mounted.length]]);
 	for (const o of mounted) counts.set(o.group, (counts.get(o.group) ?? 0) + 1);
 	const shown = filter === "all" ? mounted : mounted.filter((o) => o.group === filter);
+	if (!open)
+		return (
+			<button type="button" className="v2-bot-fold" aria-expanded={false} onClick={() => setOpen(true)}>
+				<ChevronRightIcon size={12} aria-hidden />
+				{t("bots.v2.toolsFold")}
+			</button>
+		);
 	return (
 		<>
-			<GroupLabel>{t("bots.v2.groupCaps")}</GroupLabel>
+			<GroupLabel>
+				<button type="button" className="v2-bot-fold is-open" aria-expanded onClick={() => setOpen(false)}>
+					<ChevronRightIcon size={12} aria-hidden />
+					{t("bots.v2.groupCaps")}
+				</button>
+			</GroupLabel>
 			<div className="v2-bot-caps-bar">
 				<FilterChips value={filter} onChange={setFilter} counts={counts} />
 				<span className="v2-bot-caps-actions">
@@ -179,9 +159,6 @@ export function CapabilitySection({
 						onClick={() => setPicking(true)}
 					>
 						{t("bots.v2.pickHost")}
-					</button>
-					<button type="button" className="v2-bot-btn" onClick={skill.open}>
-						{t("bots.v2.fromUrl")}
 					</button>
 				</span>
 			</div>
@@ -219,15 +196,6 @@ export function CapabilitySection({
 						setPicking(false);
 						save({ tools });
 					}}
-				/>
-			)}
-			{skill.draft && (
-				<AddSkillRepoDialog
-					draft={skill.draft}
-					busy={skill.busy}
-					onChange={skill.setDraft}
-					onClose={skill.close}
-					onSubmit={() => void skill.submit()}
 				/>
 			)}
 		</>

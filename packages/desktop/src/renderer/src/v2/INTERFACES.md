@@ -124,8 +124,8 @@
   `BotPatch` = name / description / prompt（soul.md 正文）/ tools / avatar / memory / enabled / memoryAccess / permission。
 - 分区（`bots/BotSections.tsx`，复用设置页排版原语 `GroupLabel / Rows / SettingRow / Segmented / Select`）：基础信息与模型（模型 = 按名字的偏好 `setSubagentModel`）、
   soul.md（失焦才保存；`fileAction("openInEditor", path)`）、记忆访问（全局 / 项目各 off / read / readwrite + 要点默认层）、执行权限（ask / full，full 显示提醒）、定时任务与工作方案只读摘要。
-- 能力挂载（`bots/CapabilitySection.tsx`）：已挂载 = 定义的 `tools`，按 `bot-tools` 用途分组筛选与移除；「从宿主选择」= `EditorialModal` 勾选清单；
-  「从 URL 安装技能」= 复用 `AddSkillRepoDialog` + `addSkillRepository`（技能源对所有助手可用）。MCP / 连接器 / 工具的 URL 安装待建。
+- 内置工具（`bots/CapabilitySection.tsx`）：Bot 自己定义的 `tools`，放在页底，默认折叠成一行淡字（`.v2-bot-fold`）；展开后按 `bot-tools` 用途分组筛选与移除，
+  「从宿主选择」= `EditorialModal` 勾选清单。技能 / 连接 / MCP / 插件的安装与分配只在「技能与连接」页。
 - 新建（`bots/CreateBotModal.tsx`，`EditorialModal`）：形象 + 名称 + 职责，正文按 `bots.v2.soulDraft` 起稿；删除自定义走 `askConfirm`；待确认定义显示确认条（`approveBot`）。
 - 后端字段（`shared/host-api/bots.ts`）：`enabled`（停用不派发、定时不触发，主 bot 不可停用）、`memoryAccess: { global, project }`、`permission: "ask" | "full"`（full 仍询问不可逆 / sessionOnly / bot 定义确认）。
 
@@ -133,7 +133,7 @@
 
 - 挂载：主区路由 `resolveV2Route("skills") → { kind: "skills" }`（侧栏「技能与连接」）。负责人原型 SkillsAndConnectionsView，单栏 820px：
   `PageHead`（标题 + 「从 URL 添加」「添加插件」）→ `Toolbar`（已安装 / 精选推荐分段 `v2-set-seg` + 计数、搜索、按 Bot 筛选）→
-  `CategoryBar`（细线下划线：全部 / 技能 / 连接 / MCP / 插件 / 其他 + 计数）→ `StreamBar`（读取中）→ `CapabilityList`（「全部」下按节标题分组）。积木在 `skills/SkillsParts.tsx`。
+  `CategoryBar`（细线下划线：全部 / 技能 / 连接 / MCP / 插件 + 计数；Bot 内置工具不在本页列出）→ `StreamBar`（读取中）→ `CapabilityList`（「全部」下按节标题分组）。积木在 `skills/SkillsParts.tsx`。
 - 数据（`skills/use-skills-data.ts`，只复用现有 store / 宿主调用）：技能 `useSettingsStore.skills`、技能源 `listSkillRepositories`、
   MCP `getMcpConfig / getMcpStatus`（+ `onMcpEvent`）、连接器状态 `getZoteroStatus / getInstitutionalStatus`、插件 `useCatalogStore.configuredPackages`、名册 `useBotsStore.load(cwd)`。
 - 行模型（`skills/capability-items.ts`，纯函数）：`buildInstalled(sources, language, t) → CapItem[]`
@@ -143,7 +143,6 @@
   技能 → `skills`（子 bot 缺省或空 = 无；主 bot 缺省 = 全部，熄灭写「全部技能名 − 它」；scout 不出现）；
   MCP → `mcpServers`（缺省或空 = 全部；熄灭写「全部服务名 − 它」；最后一个不可熄灭，按钮置灰并提示）；
   连接 → `BOT_CONNECTOR_SPECS` 的工具组（含任一即亮，点亮加整组，熄灭去整组；WebDAV 跟随知识库，不出点亮条）；
-  其他 → 宿主工具（`botToolOptions` 去掉连接器占用的），按 `tools`；
   插件 → 第三方 Pi 包（npm / Git / 本地）按包名（`pluginName`：Git / 本地取安装记录的 `packageName`，npm 取包名，都没有用 source）写 `extensions`，
   语义同技能（子 bot 缺省或空 = 不加载第三方插件，与原来相同；主 bot 缺省 = 全部，熄灭写「全部第三方插件名 − 它」；scout 不出现）；
   宿主内置 / 第一方插件（`isHostPlugin`：`@gyoungwe/*`、内置包名）不受名单管，不出点亮条，注「宿主内置插件，所有助手可用」（`noStrip: "builtin"`）。技能源不出点亮条。

@@ -187,6 +187,14 @@ describe("V2 skills and connections — bot light-up strip", () => {
 		]);
 	});
 
+	it("lists no bot built-in tools; they live folded on each bot's page", async () => {
+		setup();
+		render(<SkillsView />);
+		await rowOf("skill:alpha");
+		expect(screen.queryByRole("button", { name: /^其他/ })).toBeNull();
+		expect(screen.queryByTestId("v2-cap-tool:read")).toBeNull();
+	});
+
 	it("「全部」 lights every eligible bot that is not lit yet", async () => {
 		const pi = setup();
 		render(<SkillsView />);

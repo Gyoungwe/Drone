@@ -86,7 +86,7 @@ export function SkillsView() {
 	const catalog = useExtensionCatalog(page.tab === "recommended");
 	useDrawerRequest(page.setCategory, page.setPanel);
 	const { sources } = data;
-	const built = useMemo(() => buildInstalled(sources, language, t), [sources, language, t]);
+	const built = useMemo(() => buildInstalled(sources, t), [sources, t]);
 	const installed = useResourceBriefs(built, !data.loading);
 	const briefProgress = useBriefStore((s) => s.progress);
 	const ctx = useMemo(() => assignContext(sources), [sources]);

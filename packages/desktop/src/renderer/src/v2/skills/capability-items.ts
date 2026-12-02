@@ -11,8 +11,7 @@ import type {
 } from "@drone/shared";
 import { DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES } from "@drone/shared";
 import { BOT_CONNECTOR_SPECS, type BotConnectorSpec } from "../../components/bots/BotConnectorPicker";
-import { botToolOptions } from "../../components/bots/bot-tools";
-import type { Language, MessageKey, useT } from "../../i18n";
+import type { MessageKey, useT } from "../../i18n";
 import type { BotRow } from "../../stores/bots";
 import { type AssignContext, type Assignment, isLit } from "./assignment";
 import {
@@ -26,7 +25,8 @@ import {
 
 type T = ReturnType<typeof useT>;
 
-export const CATEGORIES = ["skill", "connector", "mcp", "plugin", "other"] as const;
+/** Bot 自带工具不在这里列：它们归各 Bot 的「内置工具」折叠区管理。 */
+export const CATEGORIES = ["skill", "connector", "mcp", "plugin"] as const;
 export type Category = (typeof CATEGORIES)[number];
 
 /** 没有逐 bot 点亮条的原因（行右侧显示一句说明）。 */
@@ -43,7 +43,7 @@ export interface CapItem {
 	id: string;
 	category: Category;
 	name: string;
-	/** 等宽小字类型：Skill / MCP / 连接器 / Tool 内部名 */
+	/** 等宽小字类型：Skill / MCP / 连接器 / 插件来源 */
 	type: string;
 	description: string;
 	assign: Assignment | null;
@@ -181,29 +181,8 @@ function pluginItems(src: CapSources, t: T): CapItem[] {
 	});
 }
 
-/** 「其他」= 宿主自带工具，去掉已归到连接器的那些。 */
-function toolItems(language: Language, t: T): CapItem[] {
-	const owned = new Set(BOT_CONNECTOR_SPECS.flatMap((spec) => spec.tools));
-	return botToolOptions([], language)
-		.filter((opt) => !owned.has(opt.name))
-		.map((opt) => ({
-			id: `tool:${opt.name}`,
-			category: "other" as const,
-			name: opt.label ?? opt.name,
-			type: opt.name,
-			description: opt.group === "other" ? "" : t(`bots.tools.group.${opt.group}`),
-			assign: { kind: "tools" as const, tools: [opt.name] },
-		}));
-}
-
-export function buildInstalled(src: CapSources, language: Language, t: T): CapItem[] {
-	return [
-		...skillItems(src, t),
-		...connectorItems(src, t),
-		...mcpItems(src, t),
-		...pluginItems(src, t),
-		...toolItems(language, t),
-	];
+export function buildInstalled(src: CapSources, t: T): CapItem[] {
+	return [...skillItems(src, t), ...connectorItems(src, t), ...mcpItems(src, t), ...pluginItems(src, t)];
 }
 
 export function assignContext(src: CapSources): AssignContext {
@@ -258,7 +237,7 @@ export function filterItems<I extends Searchable & { assign?: Assignment | null 
 }
 
 export function countByCategory(items: readonly { category: Category }[]): Record<Category | "all", number> {
-	const counts = { all: items.length, skill: 0, connector: 0, mcp: 0, plugin: 0, other: 0 };
+	const counts = { all: items.length, skill: 0, connector: 0, mcp: 0, plugin: 0 };
 	for (const item of items) counts[item.category] += 1;
 	return counts;
 }

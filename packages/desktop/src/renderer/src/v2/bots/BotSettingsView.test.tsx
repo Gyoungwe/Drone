@@ -72,7 +72,7 @@ describe("V2 bot settings", () => {
 		});
 	});
 
-	it("disables a bot, sets allow-all with its warning, and removes a mounted capability", async () => {
+	it("disables a bot, sets allow-all with its warning, and removes a built-in tool after unfolding the quiet tools row", async () => {
 		const bridge = setup();
 		render(<BotSettingsView />);
 		const detail = await openBot("基金助手");
@@ -84,6 +84,8 @@ describe("V2 bot settings", () => {
 		await waitFor(() => expect(bridge.saveBot.mock.calls.at(-1)?.[0]).toMatchObject({ permission: "full" }));
 		expect(await detail.findByText(/设为完全放行/)).toBeTruthy();
 
+		expect(detail.queryAllByRole("button", { name: "移除" })).toHaveLength(0);
+		fireEvent.click(detail.getByRole("button", { name: /内置工具/ }));
 		fireEvent.click(detail.getAllByRole("button", { name: "移除" })[0] as HTMLElement);
 		await waitFor(() => expect(bridge.saveBot.mock.calls.at(-1)?.[0]?.tools).toEqual(["grep"]));
 	});

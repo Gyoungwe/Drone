@@ -542,3 +542,34 @@
 	border-color: var(--color-ink);
 	box-shadow: 0 0 0 1px var(--color-ink);
 }
+
+/* 内置工具折叠行：页底一行淡字，展开后才显示工具清单；不加框、不抢视线 */
+.v2-bot-fold {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	margin-top: var(--space-6);
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--color-ink-faint);
+	font: inherit;
+	font-size: 11.5px;
+	cursor: pointer;
+}
+
+.v2-bot-fold:hover {
+	color: var(--color-ink-dim);
+}
+
+.v2-bot-fold.is-open {
+	margin-top: 0;
+	color: inherit;
+	font-size: inherit;
+	font-weight: inherit;
+	letter-spacing: inherit;
+}
+
+.v2-bot-fold.is-open svg {
+	transform: rotate(90deg);
+}
