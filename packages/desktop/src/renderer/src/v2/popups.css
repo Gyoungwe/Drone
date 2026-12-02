@@ -4,10 +4,10 @@
  * - 确认 / 输入弹窗（删除会话、重命名）：屏幕居中 + 遮罩，必须作答；
  * - 权限请求卡（agent 请求运行工具）：主区底部，替代输入框位置；
  * - 右键菜单：跟随指针。
- * 旧界面组件（Toaster / ApprovalDock / ContextMenuView）只在 .v2-canvas 内被这里覆盖，旧界面不受影响。
+ * 范围 = :root[data-ui="v2"]（AppV2 挂载时设置）：portal 到 body 的弹窗同样生效，旧界面不受影响。
  */
 
-.v2-canvas {
+:root[data-ui="v2"] {
 	--v2-pop-bg: var(--color-surface);
 	--v2-pop-border: var(--color-border);
 	--v2-pop-radius: var(--radius-xl);
@@ -17,8 +17,8 @@
 }
 
 .v2-pop,
-.v2-canvas .toast,
-.v2-canvas .context-menu,
+:root[data-ui="v2"] .toast,
+:root[data-ui="v2"] .context-menu,
 .v2-confirm-dock [role="dialog"],
 .v2-confirm-dock .inline-ask {
 	background: var(--v2-pop-bg);
@@ -83,29 +83,29 @@
 }
 
 /* ---------- 消息提示条：右上角 ---------- */
-.v2-canvas .toast {
+:root[data-ui="v2"] .toast {
 	padding: var(--space-3) var(--space-4);
 }
 
-.v2-canvas .toast .t-title {
+:root[data-ui="v2"] .toast .t-title {
 	color: var(--color-ink);
 }
 
 /* ---------- 右键菜单：跟随指针 ---------- */
-.v2-canvas .context-menu {
+:root[data-ui="v2"] .context-menu {
 	min-width: 180px;
 	padding: var(--space-1);
 	border-radius: var(--radius-lg);
 	animation: v2-pop-in 120ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.v2-canvas .context-menu .context-menu-item {
+:root[data-ui="v2"] .context-menu .context-menu-item {
 	padding: var(--space-1) var(--space-3);
 	border-radius: var(--radius-md);
 	line-height: 24px;
 }
 
-.v2-canvas .context-menu-group + .context-menu-group {
+:root[data-ui="v2"] .context-menu-group + .context-menu-group {
 	border-top-color: var(--v2-pop-border);
 }
 
@@ -117,6 +117,58 @@
 .v2-confirm-dock [role="dialog"] > div:last-child {
 	border-top-color: var(--v2-pop-border);
 	background: transparent;
+}
+
+/* ---------- 其他弹窗：共用壳体 ModalDialog（居中）/ ActionSurface（右侧抽屉）/ 设置窗 ---------- */
+/* 信任确认、登录、示例任务、技能源、插件批量、插件自带弹窗走 ModalDialog；复杂问询走 ActionSurface */
+:root[data-ui="v2"] .drone-modal-backdrop,
+:root[data-ui="v2"] .drone-drawer-backdrop,
+:root[data-ui="v2"] .settings-dialog-shell {
+	background: oklch(0 0 0 / 0.24);
+	backdrop-filter: none;
+	animation: v2-pop-fade 140ms ease-out;
+}
+
+:root[data-ui="v2"] .drone-modal,
+:root[data-ui="v2"] .drone-drawer,
+:root[data-ui="v2"] .settings-dialog {
+	background: var(--v2-pop-bg);
+	border: 1px solid var(--v2-pop-border);
+	border-radius: var(--v2-pop-radius);
+	box-shadow: var(--v2-pop-shadow);
+	font: var(--v2-pop-text);
+	color: var(--color-ink);
+}
+
+:root[data-ui="v2"] .drone-modal {
+	animation: v2-pop-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* 语义色由按钮表达，不再用顶部彩条 */
+:root[data-ui="v2"] .drone-modal::before,
+:root[data-ui="v2"] .drone-drawer::before {
+	display: none;
+}
+
+/* 与确认弹窗同一节奏：无分隔线，标题 → 正文 → 右下角按钮 */
+:root[data-ui="v2"] .drone-modal-header {
+	border-bottom: 0;
+	padding: var(--space-5) var(--space-5) var(--space-2);
+}
+
+:root[data-ui="v2"] .drone-modal-header h2 {
+	font: var(--v2-pop-title);
+}
+
+:root[data-ui="v2"] .drone-modal-body {
+	padding: var(--space-1) var(--space-5) var(--space-3);
+	color: var(--color-ink-2);
+}
+
+:root[data-ui="v2"] .drone-modal-footer {
+	border-top: 0;
+	background: transparent;
+	padding: var(--space-2) var(--space-5) var(--space-4);
 }
 
 @keyframes v2-pop-in {
@@ -135,7 +187,11 @@
 @media (prefers-reduced-motion: reduce) {
 	.v2-dialog-scrim,
 	.v2-dialog,
-	.v2-canvas .context-menu {
+	:root[data-ui="v2"] .context-menu,
+	:root[data-ui="v2"] .drone-modal,
+	:root[data-ui="v2"] .drone-modal-backdrop,
+	:root[data-ui="v2"] .drone-drawer-backdrop,
+	:root[data-ui="v2"] .settings-dialog-shell {
 		animation: none;
 	}
 }

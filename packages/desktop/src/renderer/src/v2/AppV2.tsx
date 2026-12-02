@@ -1,5 +1,5 @@
 import type { SessionMeta } from "@drone/shared";
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { KnowledgeUiRoot } from "../components/knowledge/KnowledgeUiRoot";
 import { SettingsDialog } from "../components/settings/SettingsDialog";
 import { Toaster } from "../components/Toaster";
@@ -47,6 +47,13 @@ export function AppV2() {
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
 	useAppBootstrap(activeSessionId);
 	const sessionMenu = useCallback((session: SessionMeta) => buildSidebarSessionMenu(session, t), [t]);
+	// 弹层换肤范围：portal 到 body 的弹窗也要吃到 V2 样式（popups.css 用 :root[data-ui="v2"]）
+	useEffect(() => {
+		document.documentElement.dataset.ui = "v2";
+		return () => {
+			delete document.documentElement.dataset.ui;
+		};
+	}, []);
 	return (
 		<div className="v2-canvas" data-testid="app-v2">
 			<div className="v2-drag-bar" />

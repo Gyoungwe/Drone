@@ -72,6 +72,8 @@ describe("AppV2 home block", () => {
 		expect(screen.getByTestId("v2-home").contains(screen.getByTestId("legacy-home"))).toBe(true);
 		expect(calls.bootstrap).toContain("s-1");
 		expect(calls.home.at(-1)).toEqual({ discovery: false, cards: false, pluginSections: false });
+		// 弹层样式范围：portal 到 body 的弹窗也属于 V2
+		expect(document.documentElement.dataset.ui).toBe("v2");
 	});
 
 	it("always mounts the confirm layer, with the approval dock never rendering a second composer", () => {
