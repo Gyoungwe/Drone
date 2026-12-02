@@ -351,6 +351,8 @@ export const zh = {
 		session: {
 			open: "打开",
 			renameTitle: "重命名任务",
+			deleteTitle: "删除「{name}」？",
+			deleteBody: "会话记录会一起删除，此操作不可撤销。",
 		},
 		tab: {
 			close: "关闭",

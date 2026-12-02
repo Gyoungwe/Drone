@@ -1,0 +1,141 @@
+/*
+ * V2 弹层统一外观：同一块面板（底色 / 细边 / 圆角 / 阴影 / 字号），位置按用途区分——
+ * - 消息提示条（插件加载等通知）：右上角，自动消失；
+ * - 确认 / 输入弹窗（删除会话、重命名）：屏幕居中 + 遮罩，必须作答；
+ * - 权限请求卡（agent 请求运行工具）：主区底部，替代输入框位置；
+ * - 右键菜单：跟随指针。
+ * 旧界面组件（Toaster / ApprovalDock / ContextMenuView）只在 .v2-canvas 内被这里覆盖，旧界面不受影响。
+ */
+
+.v2-canvas {
+	--v2-pop-bg: var(--color-surface);
+	--v2-pop-border: var(--color-border);
+	--v2-pop-radius: var(--radius-xl);
+	--v2-pop-shadow: var(--shadow-dialog);
+	--v2-pop-title: 600 14px / 22px "Inter Variable", system-ui, sans-serif;
+	--v2-pop-text: 400 13px / 20px "Inter Variable", system-ui, sans-serif;
+}
+
+.v2-pop,
+.v2-canvas .toast,
+.v2-canvas .context-menu,
+.v2-confirm-dock [role="dialog"],
+.v2-confirm-dock .inline-ask {
+	background: var(--v2-pop-bg);
+	border: 1px solid var(--v2-pop-border);
+	border-radius: var(--v2-pop-radius);
+	box-shadow: var(--v2-pop-shadow);
+	font: var(--v2-pop-text);
+	color: var(--color-ink);
+}
+
+/* ---------- 确认 / 输入弹窗：居中 ---------- */
+.v2-dialog-scrim {
+	position: fixed;
+	inset: 0;
+	z-index: var(--z-dialog-top);
+	display: grid;
+	place-items: center;
+	padding: var(--space-6);
+	background: oklch(0 0 0 / 0.24);
+	animation: v2-pop-fade 140ms ease-out;
+}
+
+.v2-dialog {
+	width: min(400px, 100%);
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-3);
+	padding: var(--space-5) var(--space-5) var(--space-4);
+	animation: v2-pop-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.v2-dialog-title {
+	margin: 0;
+	font: var(--v2-pop-title);
+}
+
+.v2-dialog-body {
+	margin: 0;
+	color: var(--color-ink-2);
+}
+
+.v2-dialog-input {
+	height: 32px;
+	padding: 0 var(--space-3);
+	border: 1px solid var(--v2-pop-border);
+	border-radius: var(--radius-md);
+	background: var(--color-canvas);
+	color: inherit;
+	font: inherit;
+	outline: none;
+}
+
+.v2-dialog-input:focus {
+	border-color: var(--color-ink-dim);
+}
+
+.v2-dialog-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--space-2);
+	margin-top: var(--space-1);
+}
+
+/* ---------- 消息提示条：右上角 ---------- */
+.v2-canvas .toast {
+	padding: var(--space-3) var(--space-4);
+}
+
+.v2-canvas .toast .t-title {
+	color: var(--color-ink);
+}
+
+/* ---------- 右键菜单：跟随指针 ---------- */
+.v2-canvas .context-menu {
+	min-width: 180px;
+	padding: var(--space-1);
+	border-radius: var(--radius-lg);
+	animation: v2-pop-in 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.v2-canvas .context-menu .context-menu-item {
+	padding: var(--space-1) var(--space-3);
+	border-radius: var(--radius-md);
+	line-height: 24px;
+}
+
+.v2-canvas .context-menu-group + .context-menu-group {
+	border-top-color: var(--v2-pop-border);
+}
+
+/* ---------- 权限请求卡 / 内联提问卡：主区底部 ---------- */
+.v2-confirm-dock [role="dialog"] {
+	overflow: hidden;
+}
+
+.v2-confirm-dock [role="dialog"] > div:last-child {
+	border-top-color: var(--v2-pop-border);
+	background: transparent;
+}
+
+@keyframes v2-pop-in {
+	from {
+		opacity: 0;
+		transform: translateY(4px) scale(0.98);
+	}
+}
+
+@keyframes v2-pop-fade {
+	from {
+		opacity: 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.v2-dialog-scrim,
+	.v2-dialog,
+	.v2-canvas .context-menu {
+		animation: none;
+	}
+}

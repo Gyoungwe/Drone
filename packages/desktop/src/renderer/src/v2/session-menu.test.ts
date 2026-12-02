@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useContextMenuStore } from "../components/ui/ContextMenu";
 import { useProjectsStore } from "../stores/projects";
 import { useSessionsStore } from "../stores/sessions";
+import { useConfirmStore } from "./confirm-store";
 import { buildSidebarSessionMenu, renameSidebarSession } from "./session-menu";
 
 const t = ((key: string) => key) as Parameters<typeof buildSidebarSessionMenu>[1];
@@ -76,15 +77,20 @@ describe("buildSidebarSessionMenu", () => {
 		useContextMenuStore.getState().closePrompt();
 	});
 
-	it("delete asks for confirmation and does nothing when declined", () => {
+	it("delete asks through the V2 confirm dialog and only deletes when confirmed", async () => {
 		const deleteSession = vi.fn(async () => undefined);
 		useProjectsStore.setState({ deleteSession });
-		vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
 		const del = menuItem("delete");
+
 		del.onSelect();
+		expect(useConfirmStore.getState().pending?.danger).toBe(true);
+		useConfirmStore.getState().settle(false);
+		await Promise.resolve();
 		expect(deleteSession).not.toHaveBeenCalled();
+
 		del.onSelect();
-		expect(deleteSession).toHaveBeenCalledWith(target);
+		useConfirmStore.getState().settle(true);
+		await vi.waitFor(() => expect(deleteSession).toHaveBeenCalledWith(target));
 	});
 });
 

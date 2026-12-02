@@ -46,7 +46,7 @@ vi.mock("../components/chat/InlineAskCard", () => ({ InlineAskCard: () => null }
 vi.mock("../components/settings/SettingsDialog", () => ({ SettingsDialog: () => null }));
 vi.mock("../components/tasks/ExampleTaskDialog", () => ({ ExampleTaskDialog: () => null }));
 vi.mock("../components/knowledge/KnowledgeUiRoot", () => ({ KnowledgeUiRoot: () => null }));
-vi.mock("../components/ui/ContextMenu", () => ({ ContextMenuHost: () => null }));
+vi.mock("./blocks/DialogLayer", () => ({ DialogLayer: () => null }));
 vi.mock("../components/Toaster", () => ({ Toaster: () => null }));
 vi.mock("../components/workbench/WorkbenchNav", () => ({
 	WorkbenchNav: (props: { counts?: boolean }) => (

@@ -4,7 +4,6 @@ import { KnowledgeUiRoot } from "../components/knowledge/KnowledgeUiRoot";
 import { SettingsDialog } from "../components/settings/SettingsDialog";
 import { Toaster } from "../components/Toaster";
 import { ExampleTaskDialog } from "../components/tasks/ExampleTaskDialog";
-import { ContextMenuHost } from "../components/ui/ContextMenu";
 import { WorkbenchNav } from "../components/workbench/WorkbenchNav";
 import { useAppBootstrap } from "../hooks/use-app-bootstrap";
 import { useT } from "../i18n";
@@ -14,11 +13,13 @@ import { useSessionsStore } from "../stores/sessions";
 import { useTranscriptStore } from "../stores/transcript";
 import { useUiStore } from "../stores/ui";
 import { ConfirmLayer } from "./blocks/ConfirmLayer";
+import { DialogLayer } from "./blocks/DialogLayer";
 import { HomeBlock } from "./blocks/HomeBlock";
 import { NotBuiltBlock } from "./blocks/NotBuiltBlock";
 import { buildSidebarSessionMenu } from "./session-menu";
 import { resolveV2Route } from "./v2-route";
 import "./v2.css";
+import "./popups.css";
 
 /** 主区：按侧栏目的地显示已搭好的积木，没搭的显示「还没搭」页。 */
 function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
@@ -39,7 +40,7 @@ function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
 /**
  * V2 外壳：顶部拖动条 + 左侧边栏（直接复用旧界面 WorkbenchNav）+ 主区 + 确认层。积木放 blocks/ 逐步加。
  * 启动链路与旧界面共用（useAppBootstrap，含开屏就绪信号）；
- * 设置 / 示例任务 / 知识库弹层 / 右键菜单 / 提示条是侧栏与主页会打开的全局宿主。
+ * 设置 / 示例任务 / 知识库弹层 / 提示条 / V2 弹层（右键菜单 + 输入与确认弹窗）是侧栏与主页会打开的全局宿主。
  */
 export function AppV2() {
 	const t = useT();
@@ -59,7 +60,7 @@ export function AppV2() {
 			<SettingsDialog />
 			<ExampleTaskDialog />
 			<KnowledgeUiRoot />
-			<ContextMenuHost />
+			<DialogLayer />
 			<Toaster />
 		</div>
 	);

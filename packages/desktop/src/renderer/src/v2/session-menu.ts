@@ -7,6 +7,7 @@ import { useProjectsStore } from "../stores/projects";
 import { useSessionsStore } from "../stores/sessions";
 import { pushToast } from "../stores/toasts";
 import { useUiStore } from "../stores/ui";
+import { askConfirm } from "./confirm-store";
 
 type T = ReturnType<typeof useT>;
 
@@ -43,7 +44,7 @@ export async function renameSidebarSession(session: SessionMeta, name: string): 
 	}
 }
 
-/** V2 侧栏会话右键菜单：打开 / 重命名 / 删除（删除前确认，不可撤销）。 */
+/** V2 侧栏会话右键菜单：打开 / 重命名 / 删除（删除前用 V2 确认弹窗确认，不可撤销）。 */
 export function buildSidebarSessionMenu(session: SessionMeta, t: T): ContextMenuGroups {
 	const persisted = Boolean(session.sessionFile);
 	return [
@@ -78,10 +79,15 @@ export function buildSidebarSessionMenu(session: SessionMeta, t: T): ContextMenu
 				label: t("contextMenu.tab.delete"),
 				danger: true,
 				disabled: !persisted,
-				onSelect: () => {
-					if (!window.confirm(t("contextMenu.tab.confirmDelete"))) return;
-					void useProjectsStore.getState().deleteSession(session).catch(fail);
-				},
+				onSelect: () =>
+					void askConfirm({
+						title: t("contextMenu.session.deleteTitle", { name: session.name ?? t("projects.untitled") }),
+						body: t("contextMenu.session.deleteBody"),
+						confirmLabel: t("common.delete"),
+						danger: true,
+					})
+						.then((ok) => (ok ? useProjectsStore.getState().deleteSession(session) : undefined))
+						.catch(fail),
 			},
 		],
 	];

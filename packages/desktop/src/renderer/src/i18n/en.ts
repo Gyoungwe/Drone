@@ -364,6 +364,8 @@ export const en: Messages = {
 		session: {
 			open: "Open",
 			renameTitle: "Rename task",
+			deleteTitle: "Delete “{name}”?",
+			deleteBody: "Its conversation history is deleted too. This cannot be undone.",
 		},
 		tab: {
 			close: "Close",
