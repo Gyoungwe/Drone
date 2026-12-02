@@ -63,13 +63,18 @@ export function touchesBotApprovalRecord(toolName: string, input: Record<string,
 	return text.includes(RECORD_NAME);
 }
 
+export interface BotGuardOptions {
+	/** 直写记忆文件的确认通道（缺省用 confirm）：bot 的 full 权限自动放行常规确认时，这一问仍交给用户。 */
+	memoryWriteConfirm?: BotGuardConfirm;
+}
+
 /** 权限闸门的入口：从 tool_call 事件取参数，确认通道缺省回退会话 UI。 */
 export function guardBotToolCall(
 	event: { toolName: string; input?: unknown },
 	ctx: { cwd?: string; ui: { confirm(title: string, message: string): Promise<boolean> } },
 	agentDir: string,
 	projectRoot: string | null,
-	options?: { confirm?: BotGuardConfirm },
+	options?: BotGuardOptions & { confirm?: BotGuardConfirm },
 ): ReturnType<typeof guardBotDefinitions> {
 	const input =
 		event.input && typeof event.input === "object" ? (event.input as Record<string, unknown>) : {};
@@ -78,7 +83,7 @@ export function guardBotToolCall(
 		input,
 		agentDir,
 		projectRoot ?? ctx.cwd,
-		options?.confirm ?? ((t, m) => ctx.ui.confirm(t, m)),
+		options?.memoryWriteConfirm ?? options?.confirm ?? ((t, m) => ctx.ui.confirm(t, m)),
 	);
 }
 

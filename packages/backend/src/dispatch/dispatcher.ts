@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { DispatchEvent, HandoffBrief, HandoffRecord, HandoffTrigger } from "@drone/shared";
 import type { BotEntry } from "../bots/catalog";
+import { botEnabled } from "../bots/definition";
 import type { RoutineScreen, RoutineScreening } from "../decisions/routine-screening";
 import { isNumberedBot } from "../handoffs/brief";
 import { createLogger } from "../log";
@@ -66,6 +67,7 @@ type Start = { start: true; bot: BotEntry; cwd: string; screened?: RoutineScreen
 const REASONS = {
 	notFound: "bot-not-found: no bot with this id in your bots or the shipped ones",
 	draft: "bot-draft: the bot is a draft and cannot run yet",
+	disabled: "bot-disabled: the user turned this bot off",
 	notReady: "bot-not-dispatchable: the definition has errors or clashes with another one",
 	main: "bot-main-not-dispatchable: the main bot is the conversation itself",
 	unnumbered: "bot-not-numbered: only bots with an id: in their file can be woken by the host",
@@ -179,6 +181,7 @@ export class HostDispatcher {
 		if (!bot) return { state: "rejected", reason: REASONS.notFound };
 		if (bot.bot.main) return { state: "rejected", reason: REASONS.main };
 		if (bot.bot.state === "draft") return { state: "rejected", reason: REASONS.draft };
+		if (!botEnabled(bot.bot)) return { state: "rejected", reason: REASONS.disabled };
 		if (bot.bot.state === "invalid" || bot.bot.state === "conflict")
 			return { state: "rejected", reason: REASONS.notReady };
 		if (!isNumberedBot(bot)) return { state: "rejected", reason: REASONS.unnumbered };

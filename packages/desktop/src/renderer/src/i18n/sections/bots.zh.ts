@@ -263,6 +263,7 @@ export const zhBots = {
 		"bot-bundled-unverified": "不能确认：这份文件冒充自带定义，内容和安装包里的不一致。",
 		"bot-definition-changed": "内容已经变了，请重新查看。",
 		"bot-id-reserved": "没保存：「{detail}」这个编号留给 Drone 自带的探路助手，换一个编号。",
+		"bot-main-cannot-disable": "没保存：主助手负责日常对话，不能停用。",
 		unknown: "没成功：{detail}",
 	},
 	message: {

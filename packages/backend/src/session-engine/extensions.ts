@@ -10,7 +10,7 @@ import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { InlineExtension, ModelRuntime, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import type { LegacyKnowledgeSpecialistLoop } from "@gyoungwe/plugin-api";
-import { sessionMemoryTools } from "../bots/bot-memory";
+import { mainReadableLayers, sessionMemoryTools } from "../bots/bot-memory";
 import type { SessionBotHost } from "../bots/runtime";
 import { makeCapabilityExtension } from "../capabilities/extension";
 import type { CapabilityRuntime } from "../capabilities/runtime";
@@ -322,6 +322,7 @@ export function buildSessionExtensionFactories(
 			makeMemoryExtension({
 				store: deps.memory,
 				projectId: canonicalProjectId(cwd),
+				...(deps.bots ? { layers: mainReadableLayers(deps.bots) } : {}),
 				...(deps.relatedKnowledge
 					? {
 							relatedKnowledge: (query: string) => deps.relatedKnowledge?.(cwd, query) ?? Promise.resolve([]),

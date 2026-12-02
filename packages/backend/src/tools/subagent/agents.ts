@@ -1,6 +1,6 @@
 import { PROTECTED_KNOWLEDGE_AGENTS } from "@drone/shared";
 import { type BotEntry, type BundledBots, loadBotCatalog } from "../../bots/catalog";
-import { type BotMeta, parseBotFile } from "../../bots/definition";
+import { type BotMeta, botEnabled, parseBotFile } from "../../bots/definition";
 import { MAIN_BOT_ID } from "../../bots/identity";
 import { getAgentDir } from "../../session-engine/sdk";
 
@@ -60,14 +60,18 @@ export function parseAgentMarkdown(
 		playbooks: _playbooks,
 		avatar: _avatar,
 		draft: _draft,
+		enabled: _enabled,
+		memoryAccess: _memoryAccess,
+		permission: _permission,
 		...definition
 	} = fields;
 	return { ...definition, source, path };
 }
 
-/** 现有子智能体列表（面板、@ 选择、设置页、subagent 工具）里出现的：不含主 bot、草稿与清单外的随包文件。 */
+/** 现有子智能体列表（面板、@ 选择、设置页、subagent 工具）里出现的：不含主 bot、草稿、停用的与清单外的随包文件。 */
 function listedAsSubagent(agent: BotEntry): boolean {
 	if (!agent.name || agent.bot.id === MAIN_BOT_ID || agent.bot.state === "draft") return false;
+	if (!botEnabled(agent.bot)) return false;
 	return !agent.bot.issues.some((issue) => issue.code === "bundled-unverified");
 }
 

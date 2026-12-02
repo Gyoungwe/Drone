@@ -215,6 +215,9 @@ describe("edit keeps every field", () => {
 			schedule: full.schedule,
 			playbooks: ["周报方案"],
 			avatar: "ant",
+			enabled: true,
+			memoryAccess: { global: "readwrite", project: "readwrite" },
+			permission: "ask",
 		});
 	});
 });

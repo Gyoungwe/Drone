@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { BotMemoryAccess } from "@drone/shared";
 import { DISPATCH_FILE } from "../dispatch/store";
 import { verifiedPlaybookFile } from "../handoffs/playbooks";
 import { HANDOFFS_DIR } from "../handoffs/store";
@@ -69,12 +70,14 @@ async function mainPlaybooks(bots: MainBotSource, main: BotEntry | undefined): P
  */
 export async function mainBotLayers(
 	bots: MainBotSource | undefined,
-): Promise<{ appendSystemPrompt: string[]; skillPaths: string[] }> {
+): Promise<{ appendSystemPrompt: string[]; skillPaths: string[]; memoryAccess?: BotMemoryAccess }> {
 	const main = await bots?.mainBot();
 	const playbooks = bots ? await mainPlaybooks(bots, main) : [];
 	return {
 		appendSystemPrompt: mainBotPromptLayer(main, playbooks, bots?.agentDir?.()),
 		skillPaths: playbooks.map((playbook) => playbook.path),
+		// 主 bot 定义的记忆开放程度：关掉（off）的层，主会话不注入它的记忆索引。
+		...(main?.bot.memoryAccess ? { memoryAccess: main.bot.memoryAccess } : {}),
 	};
 }
 

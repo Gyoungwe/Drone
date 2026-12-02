@@ -1,6 +1,7 @@
 import { realpathSync } from "node:fs";
 import type { DroneRuntime } from "@drone/shared";
 import type { BotEntry } from "../bots/catalog";
+import { botEnabled } from "../bots/definition";
 import type { BotRuntime } from "../bots/runtime";
 import { createRoutineScreen, type RoutineScreen } from "../decisions/routine-screening";
 import { createLogger } from "../log";
@@ -39,11 +40,21 @@ async function rosterById(bots: BotRuntime): Promise<Map<string, BotEntry>> {
 	return byId;
 }
 
-/** 有例行任务的 bot（用户级与自带，编号去重后）。 */
+/**
+ * 有例行任务的 bot（用户级与自带，编号去重后）。停用的 bot 的每条例行任务都按关着交出去：
+ * 不触发、不进「即将运行」，游标照关掉的任务清掉（重新启用时不补跑停用期间错过的）。
+ */
 export async function routineBots(bots: BotRuntime): Promise<RoutineBot[]> {
 	return [...(await rosterById(bots)).values()]
 		.filter((entry) => entry.bot.schedule?.length)
-		.map((entry) => ({ botId: entry.bot.id, botName: entry.name, schedule: entry.bot.schedule ?? [] }));
+		.map((entry) => {
+			const schedule = entry.bot.schedule ?? [];
+			return {
+				botId: entry.bot.id,
+				botName: entry.name,
+				schedule: botEnabled(entry.bot) ? schedule : schedule.map((item) => ({ ...item, enabled: false })),
+			};
+		});
 }
 
 export interface HostDispatchDeps {

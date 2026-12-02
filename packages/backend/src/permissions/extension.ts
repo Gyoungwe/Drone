@@ -17,7 +17,7 @@ import {
 	suggestPattern,
 } from ".";
 import { type PermissionAuditEntry, PermissionAuditLog, permissionAuditPath } from "./audit";
-import { guardBotToolCall } from "./bot-guard";
+import { type BotGuardOptions, guardBotToolCall } from "./bot-guard";
 import type { PermissionRequestMeta } from "./gate";
 import { irreversibleCommand, irreversibleMessage } from "./irreversible";
 import { taskWriteAllowed } from "./task-consent";
@@ -38,7 +38,7 @@ export type PermissionConfirm = (
 	meta?: PermissionRequestMeta,
 ) => Promise<boolean>;
 
-export interface PermissionGateOptions {
+export interface PermissionGateOptions extends BotGuardOptions {
 	/** 会话项目根：路径工具解析后落在全部工作区根之外时，读写分离处置 */
 	projectRoot?: string;
 	/** 直接确认通道（携带元数据）；缺省回退 ctx.ui.confirm（无元数据） */

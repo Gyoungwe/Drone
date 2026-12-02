@@ -16,6 +16,28 @@ export type BotSource = Static<typeof BotSourceSchema>;
 export const BotMemoryLayerSchema = Type.Union([Type.Literal("project"), Type.Literal("global")]);
 export type BotMemoryLayer = Static<typeof BotMemoryLayerSchema>;
 
+/** 某层记忆对这个 bot 的开放程度：off = 不注入索引、不可读写；read = 注入索引、可读不可写；readwrite = 可读可写。 */
+export const BotMemoryModeSchema = Type.Union([
+	Type.Literal("off"),
+	Type.Literal("read"),
+	Type.Literal("readwrite"),
+]);
+export type BotMemoryMode = Static<typeof BotMemoryModeSchema>;
+export const BotMemoryAccessSchema = Type.Object(
+	{ global: BotMemoryModeSchema, project: BotMemoryModeSchema },
+	{ additionalProperties: false },
+);
+export type BotMemoryAccess = Static<typeof BotMemoryAccessSchema>;
+/** 定义文件没写时的记忆开放程度（与升级前行为一致：两层都可读写）。 */
+export const DEFAULT_BOT_MEMORY_ACCESS: BotMemoryAccess = { global: "readwrite", project: "readwrite" };
+
+/**
+ * 执行权限：ask = 照常逐次确认；full = 这个 bot 的工具确认自动通过，
+ * 但不可逆命令、下载后执行等只记本会话的请求（sessionOnly）照样要用户确认。
+ */
+export const BotPermissionSchema = Type.Union([Type.Literal("ask"), Type.Literal("full")]);
+export type BotPermission = Static<typeof BotPermissionSchema>;
+
 export const BOT_WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
 export const BOT_INTERVAL_HOURS = [1, 2, 3, 4, 6, 8, 12] as const;
 export const BotWeekdaySchema = Type.Union([
@@ -140,6 +162,10 @@ export const BotSummarySchema = Type.Object(
 		model: Type.Optional(Type.String()),
 		tools: Type.Array(Type.String()),
 		memory: Type.Optional(BotMemoryLayerSchema),
+		/** 停用的 bot 留在名册里，但不可派发，定时任务也不触发；主 bot 不能停用。 */
+		enabled: Type.Boolean(),
+		memoryAccess: BotMemoryAccessSchema,
+		permission: BotPermissionSchema,
 		schedule: Type.Array(BotScheduleEntrySchema),
 		playbooks: Type.Array(Type.String()),
 		/** 是否有一次运行正在进行（按运行索引）。 */
@@ -172,6 +198,10 @@ export const BotDraftSchema = Type.Object(
 		tools: Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 200 }),
 		model: Type.Optional(Type.String({ minLength: 1 })),
 		memory: Type.Optional(BotMemoryLayerSchema),
+		/** 缺省 = 启用 / 两层可读写 / 逐次确认（写回文件时省略默认值）。 */
+		enabled: Type.Optional(Type.Boolean()),
+		memoryAccess: Type.Optional(BotMemoryAccessSchema),
+		permission: Type.Optional(BotPermissionSchema),
 		schedule: Type.Optional(Type.Array(BotScheduleEntrySchema, { maxItems: 50 })),
 		playbooks: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 120 }), { maxItems: 50 })),
 		avatar: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),

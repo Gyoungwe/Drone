@@ -13,6 +13,7 @@ export const BOT_ERROR_CODES = [
 	"bot-bundled-unverified",
 	"bot-definition-changed",
 	"bot-id-reserved",
+	"bot-main-cannot-disable",
 ] as const;
 export type BotErrorCode = (typeof BOT_ERROR_CODES)[number];
 

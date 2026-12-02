@@ -1,4 +1,5 @@
 import { dirname, resolve } from "node:path";
+import type { BotMemoryAccess } from "@drone/shared";
 import { createLogger } from "../log";
 import {
 	type PermissionConfirm,
@@ -86,6 +87,7 @@ export function desktopLoaderOptions(
 	cwd?: string,
 	nativeBootstrap?: PluginNativeBootstrap,
 	packageSources?: SessionPackageSources,
+	projectMemoryIndex = true,
 ) {
 	if (!integration) return {};
 	const delivery = nativeBootstrap?.delivery;
@@ -141,7 +143,7 @@ export function desktopLoaderOptions(
 		appendSystemPrompt: [
 			...rest.appendSystemPrompt,
 			...replyLanguagePrompt(),
-			...(cwd ? memoryIndexPrompt(cwd) : []),
+			...(cwd && projectMemoryIndex ? memoryIndexPrompt(cwd) : []),
 		],
 	};
 	if (!mcpRuntimePath) return options;
@@ -221,6 +223,8 @@ export class ProjectResourceLoader {
 			appendSystemPrompt?: readonly string[];
 			/** Extra skill files for this session only (the main bot's verified playbooks). */
 			skillPaths?: readonly string[];
+			/** Main bot memory access: a layer set to off gets no memory index in the system prompt. */
+			memoryAccess?: BotMemoryAccess;
 		},
 	): Promise<{
 		settingsManager: SettingsManager;
@@ -236,6 +240,7 @@ export class ProjectResourceLoader {
 			cwd,
 			options?.nativeBootstrap,
 			packageSources,
+			options?.memoryAccess?.project !== "off",
 		);
 		const resourceLoader = new DefaultResourceLoader({
 			cwd,
@@ -258,7 +263,9 @@ export class ProjectResourceLoader {
 			// (trusted only), main bot role. Evaluated after trust resolves; identical bytes while unchanged.
 			appendSystemPromptOverride: (base: string[]) => [
 				...base,
-				...(settingsManager.isProjectTrusted() ? (this.deps.globalMemoryIndex?.() ?? []) : []),
+				...(settingsManager.isProjectTrusted() && options?.memoryAccess?.global !== "off"
+					? (this.deps.globalMemoryIndex?.() ?? [])
+					: []),
 				...(options?.appendSystemPrompt ?? []),
 			],
 			// Sandboxed proxies join the built-in list instead of replacing it, and the

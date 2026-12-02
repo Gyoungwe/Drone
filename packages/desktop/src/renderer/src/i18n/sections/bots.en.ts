@@ -276,6 +276,7 @@ export const enBots: typeof zhBots = {
 		"bot-definition-changed": "The content has changed. Please review it again.",
 		"bot-id-reserved":
 			"Not saved: the ID “{detail}” is reserved for Drone's built-in scout. Pick another ID.",
+		"bot-main-cannot-disable": "Not saved: the main bot handles everyday conversation and can't be disabled.",
 		unknown: "Did not work: {detail}",
 	},
 	message: {

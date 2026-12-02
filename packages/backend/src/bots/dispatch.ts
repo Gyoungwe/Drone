@@ -9,7 +9,8 @@ import type { InlineExtension } from "../session-engine/sdk";
 import { makeMemoryNoteTool } from "../tools/memory-note";
 import { type MemoryToolHost, makeOwnedMemorySaveTool } from "../tools/memory-save";
 import type { SubagentDefinition } from "../tools/subagent/agents";
-import { CHILD_MEMORY_TOOLS, childIndex, memoryUsable } from "./bot-memory";
+import { CHILD_MEMORY_TOOLS, childIndex, memoryUsable, readableLayers } from "./bot-memory";
+import { botEnabled, botMemoryAccess } from "./definition";
 import { KEYCHAIN_DRAFT_REASON, REVIEW_BOT_ID, SCOUT_BOT_ID } from "./identity";
 import type { BotDispatchHost, BotIdentity, BotRunDeps } from "./run-tracker";
 
@@ -59,8 +60,8 @@ export interface ChildMemoryHost {
 }
 
 /**
- * 子 bot 每次工作开始时拿到的记忆（规则 1）：这个 bot 的全局索引 + 当前项目的索引（受信任时），
- * 以及读写工具（memory_save / memory_note / memory_search / memory_get）。作者取运行中的会话身份。
+ * 子 bot 每次工作开始时拿到的记忆（规则 1）：这个 bot 的全局索引 + 当前项目的索引（受信任时；
+ * 定义里 memoryAccess 关掉的层不注入、工具读写都拒，只读的层拒写），以及读写工具（memory_save / memory_note / memory_search / memory_get）。作者取运行中的会话身份。
  * scout 与没有 bot 身份的定义返回空，行为与原来相同。索引在第一次运行开始时算好并固定，
  * 之后每次运行开始（含扩展触发的运行）都原样追加，提示缓存不变。
  */
@@ -73,13 +74,18 @@ export function botMemory(
 	if (!host || !store || !bot || !hasBotMemory(bot)) return [];
 	const projectId = canonicalProjectId(input.cwd);
 	const place = host.memoryPlacement?.();
+	const access = botMemoryAccess(bot);
 	const writer: MemoryToolHost = {
 		store: () => store,
 		...(place ? { place } : {}),
 		writer: async (sessionId) => {
 			const identity = host.runs.liveIdentity(sessionId);
 			if (!identity) return undefined;
-			return { author: botAuthor(identity.botId), ...(bot.memory ? { botDefault: bot.memory } : {}) };
+			return {
+				author: botAuthor(identity.botId),
+				access,
+				...(bot.memory ? { botDefault: bot.memory } : {}),
+			};
 		},
 	};
 	return [
@@ -89,10 +95,11 @@ export function botMemory(
 				let block: string | null = null;
 				pi.registerTool(makeOwnedMemorySaveTool(writer) as never);
 				pi.registerTool(makeMemoryNoteTool(writer) as never);
-				for (const tool of makeMemoryReadTools(store, projectId, memoryUsable(store, projectId)))
+				const layers = async () => readableLayers(access);
+				for (const tool of makeMemoryReadTools(store, projectId, memoryUsable(store, projectId), layers))
 					pi.registerTool(tool as never);
 				pi.on("before_agent_start", async (event) => {
-					block ??= childIndex(store, bot.id, input.cwd, input.projectTrusted);
+					block ??= childIndex(store, { id: bot.id, access }, input.cwd, input.projectTrusted);
 					return block ? { systemPrompt: `${event.systemPrompt}\n\n${block}` } : undefined;
 				});
 			},
@@ -108,6 +115,7 @@ const BOT_DISPATCH_REFUSALS = {
 	draft: "bot-draft",
 	keychain: "bot-keychain-unavailable",
 	main: "bot-main-not-dispatchable",
+	disabled: "bot-disabled",
 } as const;
 
 function refusal(agent: SubagentDefinition): string | undefined {
@@ -116,6 +124,8 @@ function refusal(agent: SubagentDefinition): string | undefined {
 	const codes = bot.issues.map((issue) => issue.code).join(", ");
 	if (bot.main)
 		return `${BOT_DISPATCH_REFUSALS.main}: "${agent.name}" is the main bot (the conversation itself).`;
+	if (!botEnabled(bot))
+		return `${BOT_DISPATCH_REFUSALS.disabled}: "${agent.name}" (${bot.id}) is turned off by the user and cannot run.`;
 	if (bot.state === "draft" && bot.issues.some((issue) => issue.params?.reason === KEYCHAIN_DRAFT_REASON))
 		return `${BOT_DISPATCH_REFUSALS.keychain}: "${agent.name}" (${bot.id}) cannot run: this computer has no usable system keychain, so Drone cannot verify the review records of analysis results.`;
 	if (bot.state === "draft")

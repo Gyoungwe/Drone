@@ -5,10 +5,14 @@ import {
 	type BotApproval,
 	type BotIssue,
 	type BotIssueCode,
+	type BotMemoryAccess,
 	type BotMemoryLayer,
+	type BotMemoryMode,
+	type BotPermission,
 	type BotScheduleEntry,
 	type BotState,
 	type BotWeekday,
+	DEFAULT_BOT_MEMORY_ACCESS,
 } from "@drone/shared";
 import { parseFrontmatter } from "../session-engine/sdk";
 import { BOT_ID_PATTERN, SCOUT_BOT_ID } from "./identity";
@@ -28,6 +32,12 @@ export interface BotFields {
 	avatar?: string;
 	/** 草稿（`draft: true`）：名册照常列出，但不可派发，也不进现有的子智能体列表。 */
 	draft?: boolean;
+	/** `enabled: false`：留在名册里，但不可派发、定时任务不触发（主 bot 不能停用）。缺省启用。 */
+	enabled?: boolean;
+	/** 两层记忆的开放程度；文件里缺的键按 readwrite 补齐。缺省两层都可读写。 */
+	memoryAccess?: BotMemoryAccess;
+	/** `permission: full`：子会话的工具确认自动通过（不可逆 / 只记本会话的与 bot 定义确认除外）。缺省 ask。 */
+	permission?: BotPermission;
 }
 
 /** 名册加载后每份定义的身份与状态（ready 之外都不可派发）。 */
@@ -64,6 +74,54 @@ export interface ParsedBotFile {
 
 export function botIssue(code: BotIssueCode, params?: Record<string, string | number>): BotIssue {
 	return params ? { code, params } : { code };
+}
+
+/** 解析后的启用状态：主 bot 总是启用。 */
+export const botEnabled = (bot: Pick<BotMeta, "enabled" | "main"> | undefined): boolean =>
+	!bot || bot.main || bot.enabled !== false;
+export const botMemoryAccess = (bot: Pick<BotFields, "memoryAccess"> | undefined): BotMemoryAccess =>
+	bot?.memoryAccess ?? DEFAULT_BOT_MEMORY_ACCESS;
+export const botPermission = (bot: Pick<BotFields, "permission"> | undefined): BotPermission =>
+	bot?.permission ?? "ask";
+
+const MEMORY_MODES: readonly BotMemoryMode[] = ["off", "read", "readwrite"];
+const memoryMode = (value: unknown): BotMemoryMode | undefined =>
+	MEMORY_MODES.find((mode) => mode === value) ?? (value === undefined ? "readwrite" : undefined);
+
+/** `memoryAccess: { global: read, project: off }`：每个键可缺（= readwrite），其余键或值都算写错。 */
+function memoryAccessOf(value: unknown): BotMemoryAccess | undefined {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+	const map = value as Record<string, unknown>;
+	if (Object.keys(map).some((key) => key !== "global" && key !== "project")) return undefined;
+	const global = memoryMode(map.global);
+	const project = memoryMode(map.project);
+	return global && project ? { global, project } : undefined;
+}
+
+/** enabled / memoryAccess / permission 三项（写错一律报 field-type）。 */
+function accessFields(frontmatter: Record<string, unknown>, issues: BotIssue[]): BotFields {
+	const fields: BotFields = {};
+	if (frontmatter.enabled !== undefined) {
+		if (typeof frontmatter.enabled === "boolean") fields.enabled = frontmatter.enabled;
+		else issues.push(botIssue("field-type", { field: "enabled", expected: "boolean" }));
+	}
+	if (frontmatter.memoryAccess !== undefined) {
+		const access = memoryAccessOf(frontmatter.memoryAccess);
+		if (access) fields.memoryAccess = access;
+		else
+			issues.push(
+				botIssue("field-type", {
+					field: "memoryAccess",
+					expected: "{ global, project }: off | read | readwrite",
+				}),
+			);
+	}
+	if (frontmatter.permission !== undefined) {
+		if (frontmatter.permission === "ask" || frontmatter.permission === "full")
+			fields.permission = frontmatter.permission;
+		else issues.push(botIssue("field-type", { field: "permission", expected: "ask | full" }));
+	}
+	return fields;
 }
 
 function scalarText(value: unknown): string | undefined {
@@ -173,7 +231,7 @@ function botFields(frontmatter: Record<string, unknown>, issues: BotIssue[]): Bo
 		if (typeof frontmatter.draft === "boolean") fields.draft = frontmatter.draft;
 		else issues.push(botIssue("field-type", { field: "draft", expected: "boolean" }));
 	}
-	return fields;
+	return { ...fields, ...accessFields(frontmatter, issues) };
 }
 
 function legacyFields(frontmatter: Record<string, unknown>, body: string): ParsedLegacyFields | undefined {
