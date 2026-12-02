@@ -210,21 +210,23 @@ describe("Electron quit after a plugin disposal failure", () => {
 });
 
 describe("reportShutdownError", () => {
-	it("always logs, and only the packaged app shows the blocking error box", () => {
-		const host = (packaged: boolean) => ({
-			packaged,
+	it("always logs; the packaged app shows the error box and stays, the dev build exits", () => {
+		const host = (isPackaged: boolean) => ({
 			log: { error: vi.fn() },
 			dialog: { showErrorBox: vi.fn() },
+			app: { isPackaged, exit: vi.fn() },
 		});
 		const dev = host(false);
 		reportShutdownError(new Error("Session shutdown failed"), dev);
 		expect(dev.log.error).toHaveBeenCalledOnce();
 		expect(dev.dialog.showErrorBox).not.toHaveBeenCalled();
+		expect(dev.app.exit).toHaveBeenCalledWith(1);
 		const packaged = host(true);
 		reportShutdownError(new Error("Session shutdown failed"), packaged);
 		expect(packaged.dialog.showErrorBox).toHaveBeenCalledWith(
 			"Plugin runtime shutdown failed",
 			"Session shutdown failed",
 		);
+		expect(packaged.app.exit).not.toHaveBeenCalled();
 	});
 });

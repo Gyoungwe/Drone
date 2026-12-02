@@ -68,19 +68,19 @@ export async function closePluginRuntime(
 }
 
 /**
- * 退出清理失败：总写日志；只有安装包弹系统错误框。开发版重启时进程常被直接终止，
- * 错误框会阻塞退出、占住调试端口，导致新旧两个实例并存。
+ * 退出清理失败：总写日志。安装包弹系统错误框并保持进程，用户再次退出时重试清理；
+ * 开发版写完日志直接退出——重启时没人会再按一次退出，留下的隐形进程会占住调试端口，导致新旧实例并存。
  */
 export function reportShutdownError(
 	error: unknown,
 	host: {
 		log: { error(message: string, error: unknown): void };
-		packaged: boolean;
 		dialog: { showErrorBox(title: string, content: string): void };
+		app: { readonly isPackaged: boolean; exit(code: number): void };
 	},
 ): void {
 	host.log.error("Plugin runtime shutdown failed", error);
-	if (!host.packaged) return;
+	if (!host.app.isPackaged) return host.app.exit(1);
 	host.dialog.showErrorBox(
 		"Plugin runtime shutdown failed",
 		error instanceof Error ? error.message : String(error),

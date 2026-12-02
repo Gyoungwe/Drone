@@ -47,9 +47,8 @@ export async function ensureActiveSession(): Promise<string | null> {
 	const pendingMode = current ? state.permissionModes[current] : undefined;
 	const targetCwd = draftCwd ?? state.cwd;
 	if (!targetCwd) return null;
-	await useSessionsStore.getState().createSession(targetCwd, current ?? undefined);
-	const created = useSessionsStore.getState().activeSessionId;
-	if (created && !isDraftSessionId(created)) {
+	const created = await useSessionsStore.getState().createSession(targetCwd, current ?? undefined);
+	if (created) {
 		// 失败仅 toast（store 内已提示+回滚），不阻塞发送
 		if (pendingMode && pendingMode !== "default") {
 			await useSessionsStore.getState().setSessionPermissionMode(created, pendingMode);

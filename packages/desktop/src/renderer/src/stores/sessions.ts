@@ -141,7 +141,7 @@ interface SessionsStore {
 	trustVersion: number;
 	/** 按会话权限模式（缺 key = default；draft id 为 key 的条目是 renderer 内存态，转正时由 ensureSession 应用到后端） */
 	permissionModes: Record<string, PermissionMode>;
-	createSession: (cwd?: string, replaceDraftId?: string) => Promise<void>;
+	createSession: (cwd?: string, replaceDraftId?: string) => Promise<string | undefined>; // 新会话 id
 	/** 新建草稿会话 tab：不触后端、不落盘（空 tab 重启后自动消失），发送首条消息时才用其 cwd 真正创建 */
 	createDraftSession: (cwd?: string) => void;
 	/** 设置新会话的目标项目目录；活跃 tab 是 draft 时同步更新其条目（切 tab 往返不丢选择） */
@@ -200,9 +200,9 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 			}));
 			useTranscriptStore.getState().resetSession(meta.sessionId);
 			persistTabs(get());
-			// The workbench sidebar reads the disk-backed history from ProjectsStore;
-			// refresh it after a newly created session so “最近” updates immediately.
+			// 侧栏「最近」读 ProjectsStore 的磁盘历史：新建后刷新，立即可见
 			void import("./projects").then(({ useProjectsStore }) => useProjectsStore.getState().load());
+			return meta.sessionId;
 		} catch (error) {
 			// 失败时 draft tab 保留，用户重试即可；toast 提示（非会话内容，不残留）
 			console.error("创建会话失败", error);
@@ -421,7 +421,7 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 				set((state) => {
 					const existing = state.sessions.filter((s) => !opened.some((o) => o.sessionId === s.sessionId));
 					const sessions = [...existing, ...opened];
-					const activeSessionId = activeId ?? lastOpened.sessionId;
+					const activeSessionId = state.activeSessionId ?? activeId ?? lastOpened.sessionId; // 恢复期间用户已选的优先
 					const cwd = sessions.find((s) => s.sessionId === activeSessionId)?.cwd ?? null;
 					return { sessions, activeSessionId, cwd };
 				});

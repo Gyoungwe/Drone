@@ -12,6 +12,8 @@
 
 .v2-composer-card {
 	position: relative;
+	/* 底栏按输入框自身宽度收紧（侧栏打开 / 非全屏时主区变窄），不按窗口宽度 */
+	container-type: inline-size;
 	padding: var(--space-3) var(--space-4) var(--space-3);
 	border: 1px solid var(--color-border-strong);
 	border-radius: var(--radius-xl);
@@ -53,7 +55,7 @@
 /* ---------- 底栏 ---------- */
 .v2-composer-bar {
 	display: flex;
-	flex-wrap: wrap;
+	flex-wrap: nowrap;
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--space-2);
@@ -62,10 +64,13 @@
 	border-top: 1px solid var(--color-border);
 }
 
+/* 底栏永远一行：芯片与模型名先收缩成省略号，回形针 / 停止 / 主按钮不收缩 */
 .v2-composer-chips,
 .v2-composer-actions {
 	display: flex;
-	flex-wrap: wrap;
+	min-width: 0;
+	flex: 0 1 auto;
+	flex-wrap: nowrap;
 	align-items: center;
 	gap: var(--space-1);
 }
@@ -75,8 +80,34 @@
 	margin-left: auto;
 }
 
+.v2-composer-actions > .v2-icon-btn,
+.v2-composer-actions > .v2-submit,
+.v2-chip-btn > :not(.v2-chip-text) {
+	flex: none;
+}
+
+.v2-composer-model,
+.v2-composer-model > div,
+.v2-composer-model button {
+	min-width: 0;
+}
+
+.v2-composer-model {
+	flex: 0 1 auto;
+}
+
+/* 输入框很窄：芯片只留图标（悬停 title 仍给全名） */
+@container (max-width: 520px) {
+	.v2-chip-btn .v2-chip-text,
+	.v2-chip-btn > svg:last-child:not(:first-child) {
+		display: none;
+	}
+}
+
 .v2-chip-btn {
 	display: inline-flex;
+	min-width: 0;
+	flex: 0 1 auto;
 	height: 28px;
 	max-width: 200px;
 	align-items: center;

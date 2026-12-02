@@ -72,6 +72,7 @@ function LeadBotChip() {
 		<button
 			type="button"
 			className="v2-chip-btn is-bot"
+			title={name}
 			onClick={() => useUiStore.getState().setView("bots")}
 			data-testid="v2-composer-bot"
 		>

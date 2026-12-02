@@ -459,5 +459,5 @@ const appLifecycle = registerAppLifecycle(app, {
 		uiPluginsManager?.disposeWatcher();
 		log.info("app shutdown: plugin watchers closed");
 	},
-	onShutdownError: (error) => reportShutdownError(error, { log, packaged: app.isPackaged, dialog }),
+	onShutdownError: (error) => reportShutdownError(error, { log, dialog, app }),
 });
