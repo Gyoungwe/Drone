@@ -158,7 +158,17 @@ export function AddPluginModal({ onClose, onDone }: { onClose: () => void; onDon
 				</div>
 				<SpecFields flow={flow} />
 				<StreamBar active={flow.busy} />
+				{flow.npmPreview && (
+					<div className="v2-cap-facts" data-testid="v2-plugin-preview">
+						<Fact
+							label={t("skillsConnections.v2.url.name")}
+							value={`${flow.npmPreview.packageName} · ${flow.npmPreview.version}`}
+						/>
+						<Fact label={t("skillsConnections.v2.plugin.resolved")} value={flow.npmPreview.source} mono />
+					</div>
+				)}
 				{flow.preview && <PluginPreview preview={flow.preview} />}
+				{flow.ready && <p className="v2-cap-note">{t("skillsConnections.v2.plugin.inProcess")}</p>}
 				{flow.error && <p className="v2-cap-error">{flow.error}</p>}
 			</div>
 		</EditorialModal>

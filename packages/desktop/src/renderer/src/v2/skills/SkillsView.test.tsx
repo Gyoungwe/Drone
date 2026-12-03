@@ -107,6 +107,9 @@ function setup() {
 		})),
 		addSkillRepository: vi.fn(async () => ({ id: "r1", name: "cellchat" })),
 		installPackage: vi.fn(),
+		latestPackageVersions: vi.fn(async (names: string[]) =>
+			Object.fromEntries(names.map((n) => [n, "2.3.0"])),
+		),
 		listPluginSources: vi.fn(async () => []),
 		previewPluginSource: vi.fn(async () => gitPreview),
 		installPluginSource: vi.fn(async () => ({

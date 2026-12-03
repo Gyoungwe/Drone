@@ -99,7 +99,7 @@ export const zhSkillsV2 = {
 	},
 	plugin: {
 		title: "添加 Pi 插件",
-		subtitle: "支持 npm 包、Git 仓库或本地插件目录；Git 与本地先读取核对，确认后才安装",
+		subtitle: "支持 npm 包、Git 仓库或本地插件目录；先读取核对包名、版本和来源，确认后才安装",
 		source: "安装来源",
 		sources: { npm: "npm 包", git: "Git 仓库", local: "本地扩展 (.ts)" },
 		specLabel: {
@@ -122,6 +122,8 @@ export const zhSkillsV2 = {
 		commit: "Git 提交",
 		none: "无",
 		conflict: "已经装了同名插件（{source} · {scope}），请先卸载再装。",
+		inProcess:
+			"安装后它与 Drone / Pi 在同一进程里运行，能使用这个进程可用的网络、文件和子进程接口；Drone 不会替它拦截联网。确认安装即同意运行这份代码，之后联网不再逐次询问。",
 	},
 	cred: {
 		saved: "已保存的登录",

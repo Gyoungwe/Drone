@@ -73,7 +73,8 @@ export const enSkillsV2: typeof zhSkillsV2 = {
 	gotoBot: "Go to bot settings ↗",
 	openConfigFile: "Open config file",
 	openSettings: "Open settings",
-	configSubtitle: "Secrets go to the system keychain, never into settings or logs; addresses and switches stay in Drone settings",
+	configSubtitle:
+		"Secrets go to the system keychain, never into settings or logs; addresses and switches stay in Drone settings",
 	uninstallTitle: "Uninstall “{name}”?",
 	uninstallBody: "No bot will be able to use it afterwards; you can add it again later.",
 	disableTitle: "Disable MCP server “{name}”?",
@@ -114,7 +115,7 @@ export const enSkillsV2: typeof zhSkillsV2 = {
 	plugin: {
 		title: "Add a Pi plugin",
 		subtitle:
-			"npm packages, Git repositories or local plugin folders; Git and local are read and checked before installing",
+			"npm packages, Git repositories or local plugin folders; name, version and source are read and checked before installing",
 		source: "Source",
 		sources: { npm: "npm package", git: "Git repository", local: "Local extension (.ts)" },
 		specLabel: {
@@ -137,6 +138,8 @@ export const enSkillsV2: typeof zhSkillsV2 = {
 		commit: "Git commit",
 		none: "None",
 		conflict: "A plugin with this name is already installed ({source} · {scope}); uninstall it first.",
+		inProcess:
+			"Once installed it runs in the same process as Drone / Pi and can use the network, files and subprocesses that process can; Drone does not block its network access. Installing means you agree to run this code; later network use is not asked again.",
 	},
 	cred: {
 		saved: "Saved login",

@@ -33,6 +33,8 @@
 - `useConfirmRequests(sessionId)`（共享 hook）：问询、信任请求的订阅与应答。
 - 权限卡 `blocks/PermissionCard`：状态与应答链 `useApprovalDock(sessionId)`；
   展示结构 `toPermissionView(request)` → `{ action, heading?, agent?, risk, subject, rule?, notes }`。
+  按钮档位（K4）：普通请求「拒绝 / 本项目总是 / 本会话 / 只这一次」；`sessionOnly`（不可逆命令等）去掉「本项目总是」；
+  `explicit`（候选采纳、扩展 `ctx.ui.confirm`）与 bot 首派只给「拒绝 / 允许」，S / A 快捷键不生效。
 
 ## 侧栏 · 项目（`blocks/SidebarProjects`）
 
@@ -170,9 +172,10 @@
   （`ConfigPanelModal`：Zotero / 机构访问；WebDAV → `openWith("knowledge")`）。其它页发来的 `capabilityDrawer` 请求落到对应分类或面板。
 - 从 URL 添加（`skills/AddFromUrlModal.tsx` + `url-install.ts`，`EditorialModal`）：单个 SKILL.md → `previewSkillUrl` 核对名称 / 说明 / 实际地址 / SHA-256 →
   `addSkillRepository({ kind: "url", source, license, sha256 })`；Git 技能源 → `addSkillRepository({ kind: "git" })`；MCP 清单 → `previewMcpManifest`（完整命令或地址、SHA-256、同名冲突）→ `addMcpFromManifest(url, sha256)`。技能必填许可协议，装完 `restartForResearchSkillsWithGuard()`。
-- 添加插件（`skills/AddPluginModal.tsx` + `plugin-install.ts`）：来源分段 npm 包 / Git 仓库 / 本地目录；npm → `installCatalogPackage(name)`；
+- 添加插件（`skills/AddPluginModal.tsx` + `plugin-install.ts`）：来源分段 npm 包 / Git 仓库 / 本地目录；npm → `latestPackageVersions([name])` 读出将装的版本再 `installCatalogPackage(name)`；
   Git（https / ssh + 可选分支标签）/ 本地（绝对路径或 `pickPath("directory")`）→ `getPi().previewPluginSource(request)` 核对包名版本、扩展、技能、依赖、文件量、
   Git 提交或内容 SHA-256、同名冲突 → `installPluginSource(request, preview.integrity)`；宿主的拒绝（内容已变、Drone 自家包名）原样显示。
+  三种来源都先显示包名 · 版本 · 来源，再显示 `plugin.inProcess` 说明（同进程运行、可用网络 / 文件 / 子进程，确认一次后联网不再逐次问，K5）。
   已装列表按 `listPluginSources()` 的 `installPath` 对上 `configuredPackages` 的 source，显示来源与提交；卸载仍是 `removeConfiguredPackage(source, scope)`。
 - 资源简介薄层（`brief-inputs.ts` / `brief-store.ts` / `BriefEditor.tsx`）：有未过期的中文简介就作为行说明，原文放进悬停 `title` 与管理抽屉；
   页面读完各来源后 `open`：缺的、过期的按 6 条一批在后台调轻量摘要模型（`StreamBar` + 进度小字，不挡页面）；没设轻量摘要模型（`unavailable`）或一整批失败就停。

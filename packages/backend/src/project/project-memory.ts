@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { MEMORY_ERROR_CODES } from "@drone/shared";
 import { canModify, isClaim, type MemoryActor, type MemoryClaim } from "../memory/author";
+import { trashMemoryFile, writeMemoryFileSafely } from "../memory/file-safety";
 
 /**
  * 项目记忆（P12）：`<cwd>/.pi/memory/` 下一条记忆一个带类型的 Markdown 文件，`MEMORY.md` 是索引。
@@ -152,7 +153,7 @@ export function writeMemoryEntry(
 	}
 	const after = serializeMemory(entry);
 	const before = existing.get(file)?.text;
-	atomicWrite(join(dir, file), after);
+	writeMemoryFileSafely(dir, file, after);
 	rebuildMemoryIndex(dir);
 	return { file, renamed: file !== `${base}.md`, ...(before !== undefined ? { before } : {}), after };
 }
@@ -161,8 +162,9 @@ export function writeMemoryEntry(
 export function restoreMemoryFile(dir: string, file: string, text: string | null): void {
 	if (!isEntryFile(file)) throw new Error(`invalid memory file name: ${file}`);
 	mkdirSync(dir, { recursive: true });
-	if (text === null) rmSync(join(dir, file), { force: true });
-	else atomicWrite(join(dir, file), text);
+	if (text === null) {
+		if (existsSync(join(dir, file))) trashMemoryFile(dir, file);
+	} else writeMemoryFileSafely(dir, file, text);
 	rebuildMemoryIndex(dir);
 }
 
@@ -207,7 +209,7 @@ export function removeMemoryEntry(
 		throw new Error(
 			`${MEMORY_ERROR_CODES.notYours}: ${file} belongs to ${existing.author ?? "an early record"}; only its author or the user can remove it.`,
 		);
-	rmSync(join(dir, file));
+	trashMemoryFile(dir, file);
 	rebuildMemoryIndex(dir);
 	return existing.text;
 }

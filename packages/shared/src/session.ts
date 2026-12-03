@@ -234,6 +234,8 @@ export interface PermissionRequest {
 	kind: PermissionRequestKind;
 	/** 最多记到本会话（不可逆命令、下载后执行、切不开的链式命令）：界面不给「本项目总是」 */
 	sessionOnly?: boolean;
+	/** 显式确认（bot 首派、候选采纳、扩展 ctx.ui.confirm）：一次一答，界面只给「拒绝 / 允许」 */
+	explicit?: boolean;
 }
 
 /** 三种记法：allow=只这一次；allowSession=本会话同标题（内存，关会话失效）；allowAlways=本项目总是（workspaces.json，sessionOnly 时只记本会话）。 */
@@ -251,12 +253,10 @@ export interface PermissionConfigInfo {
 	enabled: boolean;
 }
 
-/** 会话权限模式：default = 按规则审批；fullAccess = 一切放行 + 高危调用写审计。按会话内存态，不落盘、不跨会话继承、重启归零。
- * 已删的「严格」档仍可作为 setMode 输入，按 default + 本会话关掉项目内编辑自动放行处理。 */
+/** 会话权限模式：default = 按规则审批；fullAccess = 一切放行 + 高危调用写审计。按会话内存态，不落盘、不跨会话继承、重启归零；已删的「严格」档仍可作为 setMode 输入，按 default + 本会话关掉项目内编辑自动放行处理。 */
 export type PermissionMode = "default" | "fullAccess";
 
-/** 上下文管理模式（二态；缺省 evaporation。
- * 物理存储 = settings.json 单一决策 key contextEvaporation.enabled
+/** 上下文管理模式（二态；缺省 evaporation。物理存储 = settings.json 单一决策 key contextEvaporation.enabled
  * （缺整个 key 或 enabled≠false → evaporation；遗留 acpCompressionEnabled 键读侧忽略、写侧顺带清除） */
 export type ContextManagerMode = "evaporation" | "off";
 

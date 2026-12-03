@@ -81,6 +81,7 @@ export class PermissionGate {
 				message,
 				kind: meta?.kind ?? "other",
 				...(meta?.sessionOnly ? { sessionOnly: true } : {}),
+				...(meta?.explicit ? { explicit: true } : {}),
 			});
 		});
 	}
@@ -100,6 +101,7 @@ export class PermissionGate {
 			message: entry.message,
 			kind: entry.meta?.kind ?? "other",
 			...(entry.meta?.sessionOnly ? { sessionOnly: true } : {}),
+			...(entry.meta?.explicit ? { explicit: true } : {}),
 		}));
 	}
 

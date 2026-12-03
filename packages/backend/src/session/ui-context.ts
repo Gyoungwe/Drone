@@ -124,10 +124,13 @@ export function makeUiContext(
 		},
 		confirm: (title, message, dialogOptions) => {
 			if (dialogOptions?.timeout !== undefined) unsupported("confirm timeout countdown");
-			return gate.confirm(title, message, undefined, dialogOptions?.signal).then((approved) => {
-				onConfirm?.(message, approved);
-				return approved;
-			});
+			// An extension's own confirm is one explicit decision: never remembered for the session or project.
+			return gate
+				.confirm(title, message, { kind: "other", explicit: true }, dialogOptions?.signal)
+				.then((approved) => {
+					onConfirm?.(message, approved);
+					return approved;
+				});
 		},
 		input: async (title, placeholder, dialogOptions) => {
 			if (!askGate) unsupported("input without a question transport");

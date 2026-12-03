@@ -240,13 +240,12 @@ export const zh = {
 	},
 	permission: {
 		deny: "拒绝",
+		allow: "允许",
 		allowAlways: "本项目总是允许",
 		allowAlwaysHint: "以后在本项目里同一类操作不再询问（记在 workspaces.json）",
 		allowOnce: "只这一次",
 		allowSession: "本会话允许",
 		allowSessionHint: "本会话内同一类操作不再询问；关闭会话后失效，不写入长期规则",
-		queued: "还有 {count} 个请求排队",
-		fromSubagent: "来自子智能体 {agent}",
 		viewRun: "查看该运行",
 	},
 	trust: {

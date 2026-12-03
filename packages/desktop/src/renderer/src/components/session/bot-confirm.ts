@@ -29,12 +29,13 @@ export function parseBotConfirmRequest(
  */
 export function approvalShortcut(
 	key: string,
-	request: Pick<PermissionRequest, "sessionOnly">,
+	request: Pick<PermissionRequest, "sessionOnly" | "explicit">,
 	botConfirm: boolean,
 ): PermissionAnswer | null {
 	if (key === "Escape") return "deny";
 	if (botConfirm) return null;
 	if (key === "Enter") return "allow";
+	if (request.explicit) return null;
 	if (key === "s" || key === "S") return "allowSession";
 	if ((key === "a" || key === "A") && !request.sessionOnly) return "allowAlways";
 	return null;

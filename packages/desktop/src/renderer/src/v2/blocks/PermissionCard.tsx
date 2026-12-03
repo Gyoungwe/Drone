@@ -34,6 +34,17 @@ function PermissionActions({
 				</Button>
 			</div>
 		);
+	if (request.explicit)
+		return (
+			<div className="v2-perm-actions">
+				<Button size="sm" variant="secondary" title="Esc" onClick={() => onRespond("deny")}>
+					{t("permission.deny")}
+				</Button>
+				<Button size="sm" variant="primary" title="Enter" onClick={() => onRespond("allow")}>
+					{t("permission.allow")}
+				</Button>
+			</div>
+		);
 	return (
 		<div className="v2-perm-actions">
 			{onViewRun && (
