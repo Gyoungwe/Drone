@@ -1,0 +1,35 @@
+import { Check } from "typebox/value";
+import { describe, expect, it } from "vitest";
+import { channelOf } from "./define";
+import { ProjectMetaSchema, ProjectSpaceContract } from "./project-space";
+
+describe("ProjectSpaceContract", () => {
+	it("binds get/set to projectSpace channels for the desktop", () => {
+		for (const method of ["getProjectMeta", "setProjectMeta"] as const) {
+			expect(channelOf(ProjectSpaceContract, method)).toBe(`projectSpace:${method}`);
+			expect(ProjectSpaceContract.methods[method].access).toBe("desktop");
+		}
+	});
+
+	it("accepts patches within limits and clears with empty values", () => {
+		const { args } = ProjectSpaceContract.methods.setProjectMeta;
+		expect(
+			Check(args, ["/p", { description: "简介", stage: "分析", defaultHost: "hpc-1", botIds: ["scout"] }]),
+		).toBe(true);
+		expect(Check(args, ["/p", { description: "", stage: "", defaultHost: "", botIds: [] }])).toBe(true);
+		expect(Check(args, ["/p", { description: "长".repeat(501) }])).toBe(false);
+		expect(Check(args, ["/p", { stage: "阶".repeat(33) }])).toBe(false);
+		expect(Check(args, ["/p", { defaultHost: "bad host" }])).toBe(false);
+		expect(Check(args, ["/p", { botIds: ["Bad_ID"] }])).toBe(false);
+		expect(Check(args, ["/p", { other: 1 }])).toBe(false);
+	});
+
+	it("keeps stored metadata to one-line stages and unique bot ids", () => {
+		expect(Check(ProjectMetaSchema, {})).toBe(true);
+		expect(Check(ProjectMetaSchema, { stage: "两\n行" })).toBe(false);
+		for (const separator of ["\r", "\v", "\f", "\u0085", "\u2028", "\u2029"])
+			expect(Check(ProjectMetaSchema, { stage: `两${separator}行` })).toBe(false);
+		expect(Check(ProjectMetaSchema, { botIds: ["scout", "scout"] })).toBe(false);
+		expect(Check(ProjectMetaSchema, { botIds: [] })).toBe(false);
+	});
+});

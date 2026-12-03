@@ -226,6 +226,21 @@ export class JsonStore<T> {
 		});
 	}
 
+	/** Checked read-modify-write: boundary check before reading and again right before rename; readback stays in the queue. */
+	async updateChecked<R>(
+		mutator: (draft: T) => T,
+		boundary: { check(): Promise<void>; readBack(written: T): Promise<R> },
+	): Promise<R> {
+		return enqueue(this.path, async () => {
+			await boundary.check();
+			const result = await this.readRaw();
+			if (result.kind === "corrupted") throw new JsonStoreCorruptedError(this.path, result.error);
+			const value = mutator(result.value);
+			await this.writeInternal(value, boundary.check);
+			return boundary.readBack(value);
+		});
+	}
+
 	/** Checked removal shares the JSON writer queue; missing files are not reported as deleted. */
 	async removeChecked<R>(boundary: { check(): Promise<void>; readBack(): Promise<R> }): Promise<R> {
 		return enqueue(this.path, async () => {

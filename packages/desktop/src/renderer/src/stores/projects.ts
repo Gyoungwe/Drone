@@ -1,18 +1,41 @@
-import type { SessionMeta } from "@drone/shared";
+import type { ProjectRosterState, SessionMeta } from "@drone/shared";
 import { create } from "zustand";
 import { getPi } from "../api";
 import { initDailyDir, isDailyCwd } from "../lib/daily";
 import { useSessionsStore } from "./sessions";
 
-const ADDED_KEY = "pi-desktop.projects";
+/** 旧版把手动添加的项目存在 localStorage；启动时一次性导入后端名册，回读核对通过后删掉。 */
+const LEGACY_KEY = "pi-desktop.projects";
 
-function loadAddedProjects(): string[] {
+/** 旧数据损坏时无可恢复，按空名册导入（导入后照常删掉）。 */
+function readLegacyProjects(): string[] {
+	const raw = localStorage.getItem(LEGACY_KEY);
+	let parsed: unknown = [];
 	try {
-		const raw = localStorage.getItem(ADDED_KEY);
-		const parsed = raw ? (JSON.parse(raw) as unknown) : [];
-		return Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === "string") : [];
-	} catch {
-		return [];
+		parsed = raw ? JSON.parse(raw) : [];
+	} catch (error) {
+		console.warn("旧项目名册损坏，按空名册导入", error);
+	}
+	return Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === "string") : [];
+}
+
+/**
+ * 后端项目名册（必要时先导入旧名册），回读带完成标记才删 localStorage。
+ * 名册读不到或导入失败（名册损坏、磁盘满）时保留 localStorage 下次启动重试，这次合并旧数据显示，不丢项目、不拖垮会话列表。
+ */
+async function loadRoster(): Promise<string[]> {
+	const pi = getPi();
+	const legacy = readLegacyProjects();
+	let roster: ProjectRosterState = { projects: [], legacyImported: false };
+	try {
+		roster = await pi.listProjects();
+		if (!roster.legacyImported) roster = await pi.importLegacyProjects(legacy);
+		if (!roster.legacyImported) throw new Error("project roster import was not recorded");
+		localStorage.removeItem(LEGACY_KEY);
+		return roster.projects;
+	} catch (error) {
+		console.error("项目名册读取或导入失败，保留旧名册下次启动重试", error);
+		return [...new Set([...roster.projects, ...legacy])];
 	}
 }
 
@@ -32,7 +55,7 @@ export type ProjectSearchScope = "currentFirst" | "all";
 interface ProjectsStore {
 	/** 磁盘上的全部历史会话（跨项目） */
 	allSessions: SessionMeta[];
-	/** 手动添加过的项目目录（持久化 localStorage） */
+	/** 手动添加过的项目目录（后端项目名册，realpath 后的根） */
 	addedProjects: string[];
 	selectedCwd: string | null;
 	search: string;
@@ -54,7 +77,7 @@ interface ProjectsStore {
 
 export const useProjectsStore = create<ProjectsStore>((set, get) => ({
 	allSessions: [],
-	addedProjects: loadAddedProjects(),
+	addedProjects: [],
 	selectedCwd: null,
 	search: "",
 	searchScope: "currentFirst",
@@ -65,8 +88,12 @@ export const useProjectsStore = create<ProjectsStore>((set, get) => ({
 		set({ loading: true });
 		try {
 			// 日常目录与全量会话并行取；目录进 lib/daily 模块缓存（isDailyCwd 同步判定供各组件用）
-			const [allSessions] = await Promise.all([getPi().listAllSessions(), initDailyDir()]);
-			set({ allSessions, loading: false, loaded: true });
+			const [allSessions, addedProjects] = await Promise.all([
+				getPi().listAllSessions(),
+				loadRoster(),
+				initDailyDir(),
+			]);
+			set({ allSessions, addedProjects, loading: false, loaded: true });
 			const { selectedCwd } = get();
 			if (!selectedCwd) {
 				const projects = deriveProjects(get());
@@ -89,13 +116,9 @@ export const useProjectsStore = create<ProjectsStore>((set, get) => ({
 		void getPi()
 			.ensureProjectTrust(cwd)
 			.catch(() => {});
+		const { root } = await getPi().addProject(cwd);
 		const added = get().addedProjects;
-		if (!added.includes(cwd)) {
-			const next = [...added, cwd];
-			localStorage.setItem(ADDED_KEY, JSON.stringify(next));
-			set({ addedProjects: next });
-		}
-		set({ selectedCwd: cwd });
+		set({ addedProjects: added.includes(root) ? added : [...added, root], selectedCwd: root });
 	},
 
 	deleteSession: async (session) => {
@@ -116,9 +139,8 @@ export const useProjectsStore = create<ProjectsStore>((set, get) => ({
 		for (const session of allSessions.filter((s) => s.cwd === cwd)) {
 			await get().deleteSession(session);
 		}
-		const added = get().addedProjects.filter((p) => p !== cwd);
-		localStorage.setItem(ADDED_KEY, JSON.stringify(added));
-		set({ addedProjects: added });
+		await getPi().removeProject(cwd);
+		set({ addedProjects: get().addedProjects.filter((p) => p !== cwd) });
 		const { selectedCwd } = get();
 		if (selectedCwd === cwd) {
 			const projects = deriveProjects(get());

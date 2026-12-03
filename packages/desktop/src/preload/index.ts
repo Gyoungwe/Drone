@@ -17,6 +17,7 @@ import {
 	PluginDirectoryGrantsContract,
 	PluginRoutesContract,
 	PluginRuntimeContract,
+	ProjectSpaceContract,
 	ResourceBriefsContract,
 	SessionsContract,
 	SettingsContract,
@@ -52,6 +53,7 @@ const decisionModelClient = exposeContract(DecisionModelContract);
 const uiPluginsClient = exposeContract(UiPluginsContract);
 const computeClient = exposeContract(ComputeContract);
 const resourceBriefsClient = exposeContract(ResourceBriefsContract);
+const projectSpaceClient = exposeContract(ProjectSpaceContract);
 /**
  * 中性路由客户端：路由组与域内操作名都由载荷承载，通道只有一条。
  * 宿主只保留操作名清单作为授权边界；域内的 schema 与校验归插件所有。
@@ -158,6 +160,7 @@ const api: PiApi = {
 	...decisionModelClient,
 	...dispatchClient,
 	...resourceBriefsClient,
+	...projectSpaceClient,
 	getAppInfo,
 	previewFile: filePreview as PiApi["previewFile"],
 	openResourceExternal: resourceOpenExternal as PiApi["openResourceExternal"],

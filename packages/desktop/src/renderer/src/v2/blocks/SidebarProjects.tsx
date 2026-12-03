@@ -65,6 +65,9 @@ function SessionRow({
 	);
 }
 
+const toastFailure = (error: unknown) =>
+	pushToast("error", "contextMenu.failed", String((error as Error)?.message ?? error));
+
 function ProjectsHeader() {
 	const t = useT();
 	const sort = useSidebarPrefs((s) => s.sort);
@@ -88,7 +91,7 @@ function ProjectsHeader() {
 				<button
 					type="button"
 					className="v2-side-tool"
-					onClick={() => void useProjectsStore.getState().addProject()}
+					onClick={() => void useProjectsStore.getState().addProject().catch(toastFailure)}
 					title={t("workbench.v2Sidebar.newProject")}
 					aria-label={t("workbench.v2Sidebar.newProject")}
 				>
@@ -120,9 +123,7 @@ function useSessionDrop(
 			const session = findSession(e.dataTransfer.getData(SESSION_DRAG_TYPE));
 			if (!session || session.cwd === group.cwd) return;
 			e.preventDefault();
-			void moveSessionTo(session, { cwd: group.cwd, label: group.label }).catch((error: unknown) =>
-				pushToast("error", "contextMenu.failed", String((error as Error)?.message ?? error)),
-			);
+			void moveSessionTo(session, { cwd: group.cwd, label: group.label }).catch(toastFailure);
 		},
 	};
 }

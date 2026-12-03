@@ -7,6 +7,7 @@ import { useContextMenuStore } from "../../components/ui/ContextMenu";
 import { useI18nStore } from "../../i18n";
 import { useProjectsStore } from "../../stores/projects";
 import { useSessionsStore } from "../../stores/sessions";
+import { useToastsStore } from "../../stores/toasts";
 import { useConfirmStore } from "../confirm-store";
 import { DEFAULT_SIDEBAR_PREFS, useSidebarPrefs } from "../sidebar-prefs";
 import { SESSION_DRAG_TYPE, SidebarProjects } from "./SidebarProjects";
@@ -34,6 +35,7 @@ beforeEach(() => {
 	useI18nStore.setState({ language: "zh" });
 	vi.stubGlobal("pi", pi);
 	useSidebarPrefs.setState(DEFAULT_SIDEBAR_PREFS);
+	useToastsStore.setState({ toasts: [] });
 	useSessionsStore.setState({ activeSessionId: null, cwd: null, sessions: [] });
 	useProjectsStore.setState({
 		loaded: true,
@@ -77,6 +79,19 @@ describe("V2 sidebar projects", () => {
 		render(<SidebarProjects />);
 		fireEvent.click(screen.getByRole("button", { name: "新建项目" }));
 		expect(addProject).toHaveBeenCalledOnce();
+	});
+
+	it("a project the roster refuses shows a failure toast instead of failing silently", async () => {
+		useProjectsStore.setState({
+			addProject: vi.fn(async () => Promise.reject(new Error("日常空间不是项目，不能添加"))),
+		});
+		render(<SidebarProjects />);
+		fireEvent.click(screen.getByRole("button", { name: "新建项目" }));
+		await waitFor(() =>
+			expect(useToastsStore.getState().toasts).toMatchObject([
+				{ severity: "error", titleKey: "contextMenu.failed", detail: "日常空间不是项目，不能添加" },
+			]),
+		);
 	});
 
 	it("right-clicking a project opens its menu; delete asks first", async () => {
