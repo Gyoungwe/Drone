@@ -20,7 +20,7 @@ import {
 import { app, BrowserWindow, dialog, Menu, nativeTheme, net, protocol } from "electron";
 import { registerAppLifecycle, reportShutdownError } from "./app-lifecycle";
 import { backgroundsDir } from "./background";
-import { botHostOptions, bundledResourcePath } from "./bundled-resources";
+import { botHostOptions, bundledResourcePath, devCollaborationSkillPaths } from "./bundled-resources";
 import { authorizeComputeOperation } from "./compute-approval";
 import { consoleDedupLogLine, consoleSignature, createConsoleDeduper } from "./console-dedup";
 import { electronDesktopHost, launchedHidden } from "./desktop-host";
@@ -251,13 +251,13 @@ app.whenReady().then(async () => {
 		// mounted read-only so an upgrade never rewrites unknown future schemas.
 		projectsDir: join(app.getPath("userData"), "inquiry-projects"),
 		legacyInquiryDir: join(app.getPath("userData"), "inquiry"),
-		// 桌面端集成：UI 插件技能目录 + 内置协作 skill 目录（均随包分发）+ 系统提示词段落
+		// 桌面端集成：研究 skill 目录 + 开发版专用的协作 skill 目录 + 系统提示词段落
 		desktopIntegration: {
 			appendSystemPrompt: desktopSystemPrompt(),
 			extensionPackageRoots: [extensionPackagesRoot],
 			additionalSkillPaths: [
-				// 内置协作 skill（channel-pickup/design-handoff）：语义上与 UI 插件无关，独立目录分发
-				bundledResourcePath("skills"),
+				// 开发协作 skill（channel-pickup/design-handoff）：只在开发版加载，安装包不带
+				...devCollaborationSkillPaths(),
 				...researchSkillPacks.paths,
 				...installedResearchSkills.additionalSkillPaths,
 			],
