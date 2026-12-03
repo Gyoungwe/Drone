@@ -26,7 +26,7 @@
   → `ResearchComposer` → `MeadowLine`（静止草坪，透明度 0.55）。
 - 负责人定：沿用之前的字标 / 时间 / 文本方案，不加 `WordmarkLockup`；不要每日发现、主页卡片、插件主页区。
 - 去框化：`.v2-home .project-picker-icon` 去掉项目图标的方框与底色。
-- 主区路由 `v2-route.ts`：`resolveV2Route(view, showEmpty)` → 对应积木；没有落脚处的旧视图值（`projects`、`plugin:*`）按聊天处理。
+- 主区路由 `v2-route.ts`：`resolveV2Route(view, showEmpty, knowledgeLayer?)` → 对应积木；`projects` → 项目空间；没有落脚处的旧视图值（`plugin:*`）按聊天处理。
 
 ## 确认层（`blocks/ConfirmLayer`）
 
@@ -40,7 +40,7 @@
 - 数据：`useSidebarSessionsData()`（`workbench/SidebarSessions.tsx`）→ `arrangeProjectGroups(groups, prefs, locale)`（日常置顶 / 移除过滤 / 显示名 / 排序）。
 - 偏好：`useSidebarPrefs`（`sidebar-prefs.ts`，localStorage `drone.v2.sidebar`，逐字段校验）
   `{ sort: "recent" | "name" | "count", aliases, hidden }`；动作 `setSort / setAlias / hide`。
-- 动作（`project-actions.ts`）：`moveSessionTo(session, { cwd, label })`、`openProjectMenu(x, y, group, t)`（先只读查信任）、`buildProjectMenu(group, t, trust?)`、`buildSortMenu(sort, t)`、`buildMoveMenu(session, groups)`；
+- 动作（`project-actions.ts`）：`moveSessionTo(session, { cwd, label })`、`startTaskIn(cwd)`、`openProjectSpace(cwd)`（菜单「打开项目空间」：先 `select(cwd)` 再切 `projects`）、`openProjectMenu(x, y, group, t)`（先只读查信任）、`buildProjectMenu(group, t, trust?)`、`buildSortMenu(sort, t)`、`buildMoveMenu(session, groups)`；
   会话菜单 `buildSidebarSessionMenu(session, t, onMove?)`（`session-menu.ts`）。
 - 拖动：会话行 `dataTransfer` 类型 `SESSION_DRAG_TYPE`（值为 sessionId），项目行接收并调用 `moveSessionTo`。
 - 后端：`pi.moveSessionToProject(sessionId, sessionFile, targetCwd) → { sessionFile }`（SDK 分叉到目标目录 → 回读 → 删除原会话；失败撤掉副本）。
@@ -215,7 +215,7 @@
 ## 知识与记忆（`knowledge/KnowledgeMemoryView`，静态原型）
 
 - 侧栏：`WorkbenchNav` 把「知识库」「记忆」合成一个入口「知识与记忆」（`workbench.nav.knowledgeMemory`），进整页而不开知识库弹层；不单列记忆。
-- 挂载：`resolveV2Route("knowledge") → { kind: "knowledge", layer: "knowledge" }`；旧入口 `"memory"` → 同一页的记忆层。`<KnowledgeMemoryView initialLayer?: "knowledge" | "wiki" | "memory" />`。
+- 挂载：`resolveV2Route("knowledge", _, layer?) → { kind: "knowledge", layer: layer ?? "knowledge" }`；旧入口 `"memory"` → 同一页的记忆层。别处跳进来用 `openKnowledgeFor(cwd, layer)`（`knowledge/memory-target.ts` 的 `useKnowledgeTarget { cwd, layer }`，离开知识与记忆页复位；记忆层看 `cwd ?? 当前会话目录`）。`<KnowledgeMemoryView initialLayer?: "knowledge" | "wiki" | "memory" />`。
 - 负责人原型 KnowledgeWikiMemoryView：三层切换（知识库原料仓 + 阅读器 PDF / H5AD / CSV / MD，`[[词条]]` 高亮 ↔ Wiki 弹簧图谱 / 词条索引 ↔ 记忆），右侧检视栏（定义、双向链接、出处、关联记忆、固化）。
 - 状态：`useKnView` → `{ data, nav, patch, derived, physics, cam, panning, actions }`；数据变更是 `kn-mutations.ts` 纯函数；图谱物理在 ref 里（`use-graph-physics`），逐帧循环只在图谱挂载时跑（`use-spring-loop`），`prefers-reduced-motion` 时停漂移与脉冲。
 - 记忆层已接真实数据：`useMemoryLayer()`（`KnView.memory`）= 当前会话 `cwd` 下 `useMemoryPage`（与旧记忆页同一个钩子：`memoryEntries / memoryRevisions / listBots`，`create / edit / remove / undo / clear`）。
@@ -223,3 +223,17 @@
   改动后页内一行提示带「撤销」；清空本项目自动记录走 `askConfirm`（危险、不可撤销）。标签页计数 = 两层条目合计。
 - 知识库与 Wiki 仍是示例数据（`sample-docs.ts` / `sample-graph.ts`），右栏「关联记忆」与「摘录 / 固化为记忆」也只改示例数据、不写真实记忆。接线时归 pi-knowledge 插件（宿主不镜像其 schema）。
 - 用到的模板：提示条 `pushToast`、流光细线 `StreamBar`、按钮 `v2-cap-btn`。文案：`memoryPage.v2.*`（`i18n/sections/knowledge-v2.*.ts`）。
+
+## 项目空间（`projects/ProjectsView`）
+
+- 挂载：侧栏一级入口「项目空间」（`WorkbenchNav`，在「新任务」之后、Bot 之前，`ProjectsIcon`）与项目右键「打开项目空间」→ `resolveV2Route("projects") → { kind: "projects" }`。侧栏原有项目 / 会话树不变。
+- 模板：Bot 页「左栏 + 详情」（`v2-bot-view / v2-bot-rail / v2-bot-item / v2-bot-main / v2-bot-btn / v2-bot-chips / v2-bot-input / v2-bot-form`）；设置页原语 `GroupLabel / Rows / SettingRow / Select / StatusChip`；新建用 `EditorialModal`，归档用 `askConfirm`，结果走 `pushToast`，常用 Bot 用 `BotAvatar`。样式 `projects.css`（抬头 / 摘要 / 页签）+ `project-sections.css`（分节 / 行 / 空状态），全走语义 Token。
+- 部件：`ProjectRail({ rail, selectedCwd, root, total, onSelect, onCreate })`（进行中的课题 / 常驻空间 / 已归档 + 底部工作区目录与总会话数）；右栏 `ProjectHub` = 抬头（名称、阶段、简介、路径、默认算力、「在此项目新建会话」）→ 4 项细线摘要 → 子页签
+  `ProjectOverviewTab`（会话筛选 全部 / 进行·待回复 / 其余 + 搜索 `deriveSessions` + 折叠，行菜单 = 侧栏会话菜单；`ProjectDeliveries`）、`ProjectKnowledgeTab`（资料待接 + 项目记忆）、`ProjectConfigTab`（简介 / 阶段、默认主机、访达、信任、常用 Bot、`ProjectAgentsFile`、归档）；`CreateProjectModal({ hosts, busy, onClose, onCreate })`。
+- 数据（`use-projects-view.ts`）：`useProjectsView()` = 侧栏同一份分组（`useSidebarSessionsData` → `arrangeProjectGroups`）+ 常驻日常空间 + 归档分组 + 选中项；`useProjectsLoad`（另读 `listAllSessions`，失败显示原因与重试）；
+  `useProjectMemory(cwd)`（`memoryEntries`）、`useProjectDeliveries(ids)`（只汇总已加载会话的 `deliver_files`）、`useProjectBots(cwd)`（`useBotsStore.load`）；主机 `useComputeStore(selectHosts)`。
+  `use-project-files.ts`：`useProjectTrustState(cwd)`（只读 `getProjectTrust`）、`useAgentsFile(cwd, trust)`（已信任才 `previewFile("AGENTS.md", cwd, true)`）。
+- 课题元数据适配层 `use-project-meta.ts`：对外只有 `useProjectMeta(cwd) / setProjectMeta(cwd, patch)`（`{ description? ≤500, stage? 单行 ≤32, defaultHost?, botIds? ≤20 }`，字段名与限制对齐 T743），现存本机 localStorage `drone.v2.projects`，T743 的 `projectSpace.getProjectMeta / setProjectMeta` 合并后只改这个文件；归档 `useArchivedProjects / setProjectArchived` 是本机偏好。
+- 纯逻辑 `project-model.ts`：`railGroups / withResidentDaily / pickSelected / filterSessions / countLive / projectDeliveries / projectScheduleCount / workspaceRoot / extOf`；动作 `project-space-actions.ts`：`enterSession / fileActionIn / archiveProject / createProject`。
+- 如实降级：知识资料与 Wiki 数量 =「待接知识扩展」；交付只含本次已加载会话；AGENTS.md 只读（宿主没有写项目文件接口，给「在访达中打开」「用默认编辑器打开」），未信任不读；模板「即将支持」；默认主机与常用 Bot 只是课题标注。浏览只做只读查询，不弹信任窗、不写偏好；改信任走「复核信任…」→ `reviewProjectTrust`（TrustDialog）。
+- 文案：`workbench.v2Projects.*`（`i18n/sections/projects-v2.*.ts`）。

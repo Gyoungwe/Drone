@@ -1,3 +1,5 @@
+import { zhProjectsV2 } from "./projects-v2.zh";
+
 export const zhWorkbench = {
 	nav: {
 		title: "研究工作台导航",
@@ -8,6 +10,7 @@ export const zhWorkbench = {
 		research: "材料",
 		knowledge: "知识库",
 		knowledgeMemory: "知识与记忆",
+		projectSpace: "项目空间",
 		skills: "技能与连接",
 		hosts: "主机",
 		projectsAll: "全部",
@@ -59,7 +62,9 @@ export const zhWorkbench = {
 		moveTo: "移动到项目…",
 		moveTitle: "移动到",
 		moved: "会话已移动",
+		openProjectSpace: "打开项目空间",
 	},
+	v2Projects: zhProjectsV2,
 	v2Account: {
 		checkUpdate: "检查更新",
 		checking: "正在检查更新…",

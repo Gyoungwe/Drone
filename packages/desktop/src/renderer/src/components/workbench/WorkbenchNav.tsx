@@ -4,10 +4,18 @@ import { useKnowledgeStore } from "../../stores/knowledge";
 import { useSessionsStore } from "../../stores/sessions";
 import { type SettingsCategory, useSettingsStore } from "../../stores/settings";
 import { type AppView, useUiStore } from "../../stores/ui";
-import { BotIcon, ComposeIcon, HostServerIcon, KnowledgeNavIcon, PanelLeftIcon, PuzzleIcon } from "../icons";
+import {
+	BotIcon,
+	ComposeIcon,
+	HostServerIcon,
+	KnowledgeNavIcon,
+	PanelLeftIcon,
+	ProjectsIcon,
+	PuzzleIcon,
+} from "../icons";
 import { ScheduleNavItem } from "./MemoryNavItem";
 
-type PrimaryNavKey = "newTask" | "bots" | "knowledge" | "skills" | "hosts";
+type PrimaryNavKey = "newTask" | "projects" | "bots" | "knowledge" | "skills" | "hosts";
 const SKILLS_SETTINGS_CATEGORIES: readonly string[] = ["skills", "mcp", "zotero", "extensions"];
 const HOST_SETTINGS_CATEGORIES: readonly string[] = ["compute", "workflows"];
 
@@ -16,6 +24,7 @@ export function isPrimaryNavActive(
 	state: { view: AppView; settingsOpen: boolean; settingsCategory: SettingsCategory },
 ): boolean {
 	if (key === "newTask") return state.view === "chat" && !state.settingsOpen;
+	if (key === "projects") return state.view === "projects" && !state.settingsOpen;
 	if (key === "bots") return state.view === "bots" && !state.settingsOpen;
 	if (key === "knowledge") return state.view === "knowledge" || state.view === "memory";
 	if (key === "skills")
@@ -35,6 +44,7 @@ const PRIMARY_ITEMS: ReadonlyArray<{
 	label: PrimaryNavKey;
 }> = [
 	{ key: "newTask", icon: ComposeIcon, label: "newTask" },
+	{ key: "projects", icon: ProjectsIcon, label: "projects" },
 	{ key: "bots", icon: BotIcon, label: "bots" },
 	{ key: "knowledge", icon: KnowledgeNavIcon, label: "knowledge" },
 	{ key: "skills", icon: PuzzleIcon, label: "skills" },
@@ -46,8 +56,13 @@ export const WORKBENCH_NAV_ORDER: readonly PrimaryNavKey[] = Object.freeze(
 );
 
 const COLLAPSE_KEY = "drone.sidebar.collapsed";
+/** 文案键与入口键不同名的几项 */
+const NAV_LABELS: Partial<Record<PrimaryNavKey, "knowledgeMemory" | "projectSpace">> = {
+	knowledge: "knowledgeMemory",
+	projects: "projectSpace",
+};
 
-/** 一级入口的去向：知识库与记忆合成一页「知识与记忆」，其余各进各自整页。 */
+/** 一级入口的去向：知识库与记忆合成一页「知识与记忆」，项目进「项目空间」，其余各进各自整页。 */
 function selectPrimary(key: PrimaryNavKey): void {
 	const ui = useUiStore.getState();
 	useKnowledgeStore.getState().close();
@@ -86,8 +101,7 @@ export function WorkbenchNav({ sessions, account }: { sessions: ReactNode; accou
 	const view = useUiStore((s) => s.view);
 	const settingsOpen = useSettingsStore((s) => s.open);
 	const settingsCategory = useSettingsStore((s) => s.category);
-	const navLabel = (label: PrimaryNavKey) =>
-		t(`workbench.nav.${label === "knowledge" ? "knowledgeMemory" : label}`);
+	const navLabel = (label: PrimaryNavKey) => t(`workbench.nav.${NAV_LABELS[label] ?? label}`);
 
 	return (
 		<aside

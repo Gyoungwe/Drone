@@ -3,8 +3,16 @@ import { describe, expect, it } from "vitest";
 import { isPrimaryNavActive, WORKBENCH_NAV_ORDER } from "./WorkbenchNav";
 
 describe("pluginized workbench navigation", () => {
-	it("keeps the primary entries (with Bots after New task) before the project and recent groups", () => {
-		expect(WORKBENCH_NAV_ORDER).toEqual(["newTask", "bots", "knowledge", "skills", "hosts"]);
+	it("keeps the primary entries (Projects after New task, before Bots) ahead of the project tree", () => {
+		expect(WORKBENCH_NAV_ORDER).toEqual(["newTask", "projects", "bots", "knowledge", "skills", "hosts"]);
+	});
+
+	it("highlights Projects only on the project space page", () => {
+		const base = { settingsOpen: false, settingsCategory: "models" } as const;
+		expect(isPrimaryNavActive("projects", { ...base, view: "projects" })).toBe(true);
+		expect(isPrimaryNavActive("projects", { ...base, view: "chat" })).toBe(false);
+		expect(isPrimaryNavActive("newTask", { ...base, view: "projects" })).toBe(false);
+		expect(isPrimaryNavActive("hosts", { ...base, view: "projects" })).toBe(false);
 	});
 
 	it("highlights Bots only on the Bots page", () => {

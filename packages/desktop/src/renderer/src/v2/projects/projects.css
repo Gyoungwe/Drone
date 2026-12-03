@@ -1,0 +1,200 @@
+/* V2 项目空间（负责人 ProjectsView 原型）：左栏 + 详情沿用 bots.css 模板，这里只补项目中心；全部走语义 Token，明暗两套自动跟随 */
+
+.v2-proj-mono {
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
+	font-size: 11px;
+	line-height: 16px;
+	color: var(--color-ink-faint);
+	font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 左栏 ---------- */
+.v2-proj-item-name {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	font-size: 13px;
+	font-weight: 500;
+	line-height: 18px;
+}
+
+.v2-proj-item-name > .truncate {
+	flex: 1;
+	min-width: 0;
+}
+
+.v2-proj-item-meta {
+	display: block;
+	padding-left: 21px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 11px;
+	line-height: 16px;
+	color: var(--color-ink-dim);
+}
+
+.v2-proj-rail-foot {
+	display: flex;
+	justify-content: space-between;
+	gap: var(--space-2);
+}
+
+/* ---------- 抬头 ---------- */
+.v2-proj-col {
+	max-width: 740px;
+}
+
+.v2-proj-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--space-4);
+	padding-bottom: var(--space-4);
+}
+
+.v2-proj-title {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.v2-proj-title h1 {
+	margin: 0;
+	font-size: 20px;
+	font-weight: 600;
+	line-height: 28px;
+	color: var(--color-ink);
+}
+
+.v2-proj-desc {
+	margin: var(--space-1) 0 0;
+	font-size: 13px;
+	line-height: 20px;
+	color: var(--color-ink-dim);
+}
+
+.v2-proj-desc.is-faint {
+	color: var(--color-ink-faint);
+}
+
+.v2-proj-path {
+	display: flex;
+	gap: var(--space-2);
+	min-width: 0;
+	margin-top: var(--space-2);
+}
+
+.v2-proj-primary {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	height: 30px;
+	padding: 0 var(--space-4);
+	border: 0;
+	border-radius: 999px;
+	background: var(--color-ink);
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--color-on-ink);
+	cursor: pointer;
+}
+
+.v2-proj-primary:hover {
+	opacity: 0.9;
+}
+
+/* ---------- 4 项细线摘要 ---------- */
+.v2-proj-kpis {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	margin-bottom: var(--space-1);
+	padding: var(--space-3) 0;
+	border-top: 1px solid var(--color-border);
+	border-bottom: 1px solid var(--color-border);
+}
+
+.v2-proj-kpi {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	padding: 0 var(--space-3);
+	border: 0;
+	background: transparent;
+	text-align: left;
+	cursor: pointer;
+}
+
+.v2-proj-kpi:first-child {
+	padding-left: 0;
+}
+
+.v2-proj-kpi + .v2-proj-kpi {
+	border-left: 1px solid var(--color-border);
+}
+
+.v2-proj-kpi:hover {
+	opacity: 0.75;
+}
+
+.v2-proj-kpi-label,
+.v2-proj-kpi-sub {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 11px;
+	line-height: 16px;
+	color: var(--color-ink-dim);
+}
+
+.v2-proj-kpi-sub {
+	color: var(--color-ink-faint);
+}
+
+.v2-proj-kpi-value {
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
+	font-size: 16px;
+	font-weight: 600;
+	line-height: 22px;
+	color: var(--color-ink);
+}
+
+/* ---------- 子页签：细线下划线 ---------- */
+.v2-proj-tabs {
+	display: flex;
+	gap: var(--space-5);
+	border-bottom: 1px solid var(--color-border);
+}
+
+.v2-proj-tabs button {
+	position: relative;
+	height: 38px;
+	border: 0;
+	background: transparent;
+	font-size: 13px;
+	color: var(--color-ink-dim);
+	cursor: pointer;
+}
+
+.v2-proj-tabs button:hover,
+.v2-proj-tabs button.is-active {
+	color: var(--color-ink);
+}
+
+.v2-proj-tabs button.is-active {
+	font-weight: 500;
+}
+
+.v2-proj-tabs button.is-active::after {
+	content: "";
+	position: absolute;
+	right: 0;
+	bottom: -1px;
+	left: 0;
+	height: 1.5px;
+	background: var(--color-ink);
+}

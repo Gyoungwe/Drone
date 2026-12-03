@@ -1,0 +1,230 @@
+/* V2 项目空间 · 子页签里的分节、行、空状态与 AGENTS.md 预览（语义 Token，明暗自动跟随） */
+
+/* ---------- 分节与行 ---------- */
+.v2-proj-section-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	margin: var(--space-5) 0 var(--space-2);
+	font-size: 11px;
+	font-weight: 600;
+	line-height: 16px;
+	letter-spacing: 0.04em;
+	color: var(--color-ink-dim);
+}
+
+.v2-proj-head-tools,
+.v2-proj-inline,
+.v2-proj-actions {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+	font-weight: 400;
+	letter-spacing: 0;
+}
+
+.v2-proj-actions {
+	display: flex;
+	justify-content: flex-end;
+	padding-top: var(--space-2);
+}
+
+.v2-proj-link {
+	padding: 2px var(--space-1);
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--color-ink-dim);
+	cursor: pointer;
+}
+
+.v2-proj-link:hover {
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+
+.v2-proj-filterbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	padding-bottom: var(--space-1);
+}
+
+.v2-proj-chips {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	min-width: 0;
+}
+
+.v2-proj-search.v2-bot-input {
+	width: 188px;
+	height: 26px;
+	font-size: 12px;
+}
+
+.v2-proj-list > * + * {
+	border-top: 1px solid var(--color-border);
+}
+
+.v2-proj-session {
+	display: flex;
+	align-items: center;
+	gap: var(--space-3);
+	padding: var(--space-3) 0;
+}
+
+.v2-proj-session-main {
+	flex: 1;
+	min-width: 0;
+}
+
+.v2-proj-session-title {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-width: 0;
+	font-size: 13px;
+	font-weight: 500;
+	line-height: 20px;
+	color: var(--color-ink);
+}
+
+.v2-proj-more {
+	width: 24px;
+	height: 24px;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--color-ink-faint);
+	cursor: pointer;
+}
+
+.v2-proj-more:hover {
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+
+.v2-proj-tag {
+	flex: none;
+	padding: 0 var(--space-1);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: var(--color-canvas);
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
+	font-size: 11px;
+	font-weight: 400;
+	line-height: 18px;
+	color: var(--color-ink-2);
+}
+
+.v2-proj-memory {
+	padding: var(--space-3) 0;
+}
+
+.v2-proj-memory-title {
+	font-size: 13px;
+	line-height: 20px;
+	color: var(--color-ink);
+}
+
+.v2-proj-memory-desc {
+	font-size: 12px;
+	line-height: 18px;
+	color: var(--color-ink-dim);
+}
+
+.v2-proj-empty,
+.v2-proj-note {
+	margin: 0;
+	font-size: 12px;
+	line-height: 18px;
+	color: var(--color-ink-faint);
+}
+
+.v2-proj-actions > .v2-proj-note {
+	flex: 1;
+}
+
+.v2-proj-empty {
+	padding: var(--space-5) var(--space-3);
+	border-bottom: 1px solid var(--color-border);
+	text-align: center;
+}
+
+.v2-proj-error {
+	margin: 0 0 var(--space-3);
+	padding: var(--space-2) var(--space-3);
+	border: 1px solid var(--color-err-border);
+	border-radius: var(--radius-md);
+	background: var(--color-err-bg);
+	font-size: 12px;
+	line-height: 18px;
+	color: var(--color-err);
+}
+
+.v2-proj-agents {
+	max-height: 280px;
+	margin: 0;
+	padding: var(--space-3);
+	overflow: auto;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-canvas);
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
+	font-size: 12px;
+	line-height: 19px;
+	white-space: pre-wrap;
+	color: var(--color-ink-2);
+}
+
+.v2-proj-bots {
+	display: inline-flex;
+	gap: var(--space-1);
+	padding: var(--space-1);
+	border: 1px solid var(--color-border);
+	border-radius: 999px;
+	background: var(--color-canvas);
+}
+
+.v2-proj-bots button {
+	display: inline-flex;
+	padding: 2px;
+	border: 1px solid transparent;
+	border-radius: 999px;
+	background: transparent;
+	opacity: 0.35;
+	filter: grayscale(1);
+	cursor: pointer;
+}
+
+.v2-proj-bots button:hover {
+	opacity: 0.75;
+}
+
+.v2-proj-bots button.is-lit {
+	border-color: var(--color-border-strong);
+	background: var(--color-surface);
+	opacity: 1;
+	filter: none;
+}
+
+.v2-proj-soon {
+	margin-left: var(--space-2);
+	font-weight: 400;
+	color: var(--color-ink-faint);
+}
+
+@media (max-width: 760px) {
+	.v2-proj-kpis {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		row-gap: var(--space-3);
+	}
+}
