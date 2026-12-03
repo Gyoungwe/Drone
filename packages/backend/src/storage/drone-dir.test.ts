@@ -119,3 +119,19 @@ describe("session sidecars and the storage registry (T762)", () => {
 		).toEqual([]);
 	});
 });
+
+describe("pi-core memory an earlier T762 build moved (BATCH1 re-review)", () => {
+	it("puts back memory/global that an earlier build moved into drone/, also after an interrupted restore", () => {
+		const dir = agentDir();
+		mkdirSync(join(dir, "drone", "memory", "global"), { recursive: true });
+		writeFileSync(join(dir, "drone", "memory", "global", "prefs.md"), "user memory");
+		writeFileSync(join(dir, "drone", "memory", "memory.db"), "db");
+		mkdirSync(join(dir, "memory", "global.migrating"), { recursive: true });
+		writeFileSync(join(dir, "memory", "global.migrating", "prefs.md"), "partial");
+		migrateDronePrivateFiles(dir);
+		migrateDronePrivateFiles(dir);
+		expect(read(join(dir, "memory", "global", "prefs.md"))).toBe("user memory");
+		expect(readdirSync(join(dir, "memory"))).toEqual(["global"]);
+		expect(readdirSync(join(dir, "drone", "memory"))).toEqual(["memory.db"]);
+	});
+});

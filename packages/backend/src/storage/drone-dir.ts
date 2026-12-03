@@ -70,12 +70,20 @@ export const DRONE_PRIVATE_ENTRIES = [
 /** `memory/global` is pi-core's 0.x memory: pi-core copies it into `pi-core/memory`, so it stays put. */
 const PI_CORE_LEGACY_MEMORY = "global";
 
+/** An earlier T762 build moved all of `memory/` into `drone/`; put pi-core's `global` back first. */
+function restoredPiCoreMemory(agentDir: string): [string, string] {
+	return [
+		join(droneDir(agentDir), "memory", PI_CORE_LEGACY_MEMORY),
+		join(agentDir, "memory", PI_CORE_LEGACY_MEMORY),
+	];
+}
+
 function privateEntryPairs(agentDir: string, name: string): [string, string][] {
 	const from = join(agentDir, name);
 	const to = join(droneDir(agentDir), name);
 	if (name !== "memory" || !existsSync(from) || !lstatSync(from).isDirectory()) return [[from, to]];
 	return readdirSync(from)
-		.filter((child) => child !== PI_CORE_LEGACY_MEMORY)
+		.filter((child) => child !== PI_CORE_LEGACY_MEMORY && child !== `${PI_CORE_LEGACY_MEMORY}.migrating`)
 		.map((child): [string, string] => [join(from, child), join(to, child)]);
 }
 
@@ -119,6 +127,13 @@ export function moveVerified(from: string, to: string): "moved" | "absent" | "ke
  * failed entry keeps its old file and is logged, the next start tries again.
  */
 export function migrateDronePrivateFiles(agentDir: string): void {
+	const restore = restoredPiCoreMemory(agentDir);
+	try {
+		if (moveVerified(...restore) === "moved")
+			log.info("pi-core memory restored", { from: restore[0], to: restore[1] });
+	} catch (error) {
+		log.warn("pi-core memory restore failed; drone copy kept", { from: restore[0], error: String(error) });
+	}
 	const pairs: [string, string][] = [
 		...DRONE_PRIVATE_ENTRIES.flatMap((name) => privateEntryPairs(agentDir, name)),
 		...sidecarPairs(agentDir),
