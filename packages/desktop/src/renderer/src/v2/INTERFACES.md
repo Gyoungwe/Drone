@@ -157,7 +157,7 @@
   MCP `getMcpConfig / getMcpStatus`（+ `onMcpEvent`）、连接器状态 `getZoteroStatus / getInstitutionalStatus`、插件 `useCatalogStore.configuredPackages`、名册 `useBotsStore.load(cwd)`。
 - 行模型（`skills/capability-items.ts`，纯函数）：`buildInstalled(sources, language, t) → CapItem[]`
   `{ id, category, name, type, description, assign: Assignment | null, noStrip?, warn?, address?, config?, remove?, briefInput?, brief? }`；`filterItems / countByCategory / assignContext`。
-  推荐 `buildRecommended(mcpConfig, catalog, configured, language) → RecItem[]`（MCP 预设 `addMcpPreset` + pi.dev 目录扩展包 `installCatalogPackage`，已装标「已添加」）；扩展包「添加」先用确认弹窗模板显示包名 · 版本 · 来源与同进程说明（`plugin.installTitle` / `plugin.inProcess`），确认后才装。
+  推荐 `buildRecommended(mcpConfig, catalog, configured, language) → RecItem[]`（MCP 预设 `addMcpPreset` + pi.dev 目录扩展包 `installCatalogPackage`，已装标「已添加」）；扩展包「添加」先用确认弹窗模板显示包名 · 版本 · 来源与同进程说明（`plugin.installTitle` / `plugin.inProcess`），确认后精确装显示的那一版（`installCatalogPackage(name, version)` → `npm:<名>@<版本>`）。
 - 点亮即分配（`skills/assignment.ts`，纯函数；写回走 `getPi().getBot` → `saveBotPatch`，自带的先复制成用户版，项目 bot 只读置灰）：
   技能 → `skills`（子 bot 缺省或空 = 无；主 bot 缺省 = 全部，熄灭写「全部技能名 − 它」；scout 不出现）；
   MCP → `mcpServers`（缺省或空 = 全部；熄灭写「全部服务名 − 它」；最后一个不可熄灭，按钮置灰并提示）；
@@ -172,7 +172,7 @@
   （`ConfigPanelModal`：Zotero / 机构访问；WebDAV → `openWith("knowledge")`）。其它页发来的 `capabilityDrawer` 请求落到对应分类或面板。
 - 从 URL 添加（`skills/AddFromUrlModal.tsx` + `url-install.ts`，`EditorialModal`）：单个 SKILL.md → `previewSkillUrl` 核对名称 / 说明 / 实际地址 / SHA-256 →
   `addSkillRepository({ kind: "url", source, license, sha256 })`；Git 技能源 → `addSkillRepository({ kind: "git" })`；MCP 清单 → `previewMcpManifest`（完整命令或地址、SHA-256、同名冲突）→ `addMcpFromManifest(url, sha256)`。技能必填许可协议，装完 `restartForResearchSkillsWithGuard()`。
-- 添加插件（`skills/AddPluginModal.tsx` + `plugin-install.ts`）：来源分段 npm 包 / Git 仓库 / 本地目录；npm → `latestPackageVersions([name])` 读出将装的版本再 `installCatalogPackage(name)`；
+- 添加插件（`skills/AddPluginModal.tsx` + `plugin-install.ts`）：来源分段 npm 包 / Git 仓库 / 本地目录；npm → `latestPackageVersions([name])` 读出将装的版本，确认后精确安装这一版 `installCatalogPackage(name, version)`（之后的「更新」仍取最新版）；
   Git（https / ssh + 可选分支标签）/ 本地（绝对路径或 `pickPath("directory")`）→ `getPi().previewPluginSource(request)` 核对包名版本、扩展、技能、依赖、文件量、
   Git 提交或内容 SHA-256、同名冲突 → `installPluginSource(request, preview.integrity)`；宿主的拒绝（内容已变、Drone 自家包名）原样显示。
   三种来源都先显示包名 · 版本 · 来源，再显示 `plugin.inProcess` 说明（同进程运行、可用网络 / 文件 / 子进程，确认一次后联网不再逐次问，K5）。

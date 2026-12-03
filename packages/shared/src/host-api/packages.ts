@@ -233,8 +233,9 @@ export const PackagesContract = defineDomain("packages", {
 				Type.Union([Type.Null(), Type.Unsafe<RegistryPluginMetadata>(RegistryPluginMetadataSchema)]),
 			),
 		},
+		/** `[name, version]`: installs exactly the version the user confirmed (`npm:<name>@<version>`). */
 		installPackage: {
-			args: Type.Tuple([Type.String({ minLength: 1 })]),
+			args: Type.Tuple([Type.String({ minLength: 1 }), Type.String({ minLength: 1 })]),
 			result: Type.Unsafe<PackageLifecycleReceipt>(PackageLifecycleReceiptSchema),
 		},
 		updatePackage: {
@@ -276,8 +277,8 @@ export const PackagesContract = defineDomain("packages", {
 export interface PackagesApi {
 	/** 搜索 pi.dev 社区包目录（服务端模糊匹配名称/描述/作者，50 条/页） */
 	searchCatalog(query: string, type?: CatalogPackageType | "", page?: number): Promise<CatalogSearchResult>;
-	/** 安装社区包（npm:<name>，用户级）；返回可审计的生命周期回执 */
-	installPackage(name: string): Promise<PackageLifecycleReceipt>;
+	/** 安装社区包的确切版本（npm:<name>@<version>，即确认框里显示的版本，用户级）；返回可审计的生命周期回执 */
+	installPackage(name: string, version: string): Promise<PackageLifecycleReceipt>;
 	/** 更新已配置社区包到 registry 最新版本；返回可审计的生命周期回执 */
 	updatePackage(name: string): Promise<PackageLifecycleReceipt>;
 	rollbackPackage(name: string, version: string): Promise<PackageLifecycleReceipt>;
@@ -299,7 +300,7 @@ export interface PackagesApi {
 /** Schema-derived package types retained for adapters that need explicit signatures. */
 export type PackagesSchemaTypes = {
 	searchCatalog: [query: string, type?: CatalogPackageType | "", page?: number];
-	installPackage: [name: string];
+	installPackage: [name: string, version: string];
 	updatePackage: [name: string];
 	rollbackPackage: [name: string, version: string];
 	removePackage: [source: string, scope: "user" | "project"];

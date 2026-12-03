@@ -14,8 +14,9 @@ describe("PackagesContract", () => {
 		expect(Check(PackagesContract.methods.searchCatalog.args, ["agent", "extension", 2])).toBe(true);
 		expect(Check(PackagesContract.methods.searchCatalog.args, ["agent", "", 1])).toBe(true);
 		expect(Check(PackagesContract.methods.searchCatalog.args, ["agent", "invalid"])).toBe(false);
-		expect(Check(PackagesContract.methods.installPackage.args, ["@scope/pkg"])).toBe(true);
-		expect(Check(PackagesContract.methods.installPackage.args, [""])).toBe(false);
+		expect(Check(PackagesContract.methods.installPackage.args, ["@scope/pkg", "1.2.3"])).toBe(true);
+		expect(Check(PackagesContract.methods.installPackage.args, ["@scope/pkg"])).toBe(false);
+		expect(Check(PackagesContract.methods.installPackage.args, ["", "1.2.3"])).toBe(false);
 		expect(Check(PackagesContract.methods.updatePackage.args, ["@scope/pkg"])).toBe(true);
 		expect(Check(PackagesContract.methods.updatePackage.args, [""])).toBe(false);
 		expect(Check(PackagesContract.methods.rollbackPackage.args, ["@scope/pkg", "1.0.0"])).toBe(true);

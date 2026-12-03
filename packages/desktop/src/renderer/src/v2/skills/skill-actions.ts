@@ -114,16 +114,17 @@ export async function removeCapability(item: CapItem, cwd: string | null): Promi
 
 /**
  * 第三方扩展包装前确认一次（K5，与「添加插件」同口径）：读出将装的版本，显示包名 · 版本 · 来源与
- * 同进程运行说明；查不到版本不让装。
+ * 同进程运行说明；查不到版本不让装。返回确认的版本（之后精确装这一版），取消返回 null。
  */
-async function confirmPackageInstall(name: string): Promise<boolean> {
+async function confirmPackageInstall(name: string): Promise<string | null> {
 	const version = (await getPi().latestPackageVersions([name]))[name];
 	if (!version) throw new Error(`npm: ${name} not found`);
-	return askConfirm({
+	const confirmed = await askConfirm({
 		title: tr("skillsConnections.v2.plugin.installTitle", { name, version }),
-		body: `${tr("skillsConnections.v2.plugin.resolved")}: npm:${name}\n\n${tr("skillsConnections.v2.plugin.inProcess")}`,
+		body: `${tr("skillsConnections.v2.plugin.resolved")}: npm:${name}@${version}\n\n${tr("skillsConnections.v2.plugin.inProcess")}`,
 		confirmLabel: tr("skillsConnections.v2.plugin.install"),
 	});
+	return confirmed ? version : null;
 }
 
 /** 精选推荐的「添加」：MCP 预设写入用户级 mcp.json；扩展包先确认一次，再走目录安装（与插件页同一条安装链）。 */
@@ -132,8 +133,9 @@ export async function installRecommended(item: RecItem): Promise<void> {
 		await getPi().addMcpPreset(item.install.id);
 	} else {
 		const { name } = item.install;
-		if (!(await confirmPackageInstall(name))) return;
-		await useCatalogStore.getState().installCatalogPackage(name);
+		const version = await confirmPackageInstall(name);
+		if (!version) return;
+		await useCatalogStore.getState().installCatalogPackage(name, version);
 		const error = useCatalogStore.getState().installErrors[name];
 		if (error) throw new Error(error);
 		void enqueueInstalledPlugin(name).catch(reportFailure);

@@ -54,7 +54,7 @@ export function registerPackagesIpc(
 			const [query, type, page] = args;
 			return packages.searchPackages(query, type, page);
 		},
-		installPackage: (name) => notifyAfterMutation(() => packages.installPackage(name)),
+		installPackage: (name, version) => notifyAfterMutation(() => packages.installPackage(name, version)),
 		updatePackage: (name) => notifyAfterMutation(() => packages.updatePackage(name)),
 		rollbackPackage: (name, version) => {
 			const rollback = packages.rollbackPackage;

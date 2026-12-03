@@ -81,7 +81,8 @@ export interface PackageServiceDependencies {
 export interface PackageServicePort {
 	searchPackages(query: string, type?: CatalogPackageType | "", page?: number): Promise<CatalogSearchResult>;
 	listConfiguredPackages(): Promise<ConfiguredPackageInfo[]>;
-	installPackage(name: string): Promise<PackageLifecycleReceipt>;
+	/** Install exactly the version the user confirmed (`npm:<name>@<version>`, user scope). */
+	installPackage(name: string, version: string): Promise<PackageLifecycleReceipt>;
 	updatePackage(name: string): Promise<PackageLifecycleReceipt>;
 	rollbackPackage(name: string, version: string): Promise<PackageLifecycleReceipt>;
 	removePackage(source: string, scope: PackageScope): Promise<PackageLifecycleReceipt>;
@@ -114,8 +115,8 @@ export class PackageService implements PackageServicePort {
 		return packages.map(({ source, scope }) => ({ source, scope }));
 	}
 
-	async installPackage(name: string): Promise<PackageLifecycleReceipt> {
-		return this.runOperation("install", name, `npm:${name}`, "user");
+	async installPackage(name: string, version: string): Promise<PackageLifecycleReceipt> {
+		return this.runOperation("install", name, `npm:${name}@${version}`, "user");
 	}
 
 	async updatePackage(name: string): Promise<PackageLifecycleReceipt> {
@@ -180,7 +181,7 @@ export class PackageService implements PackageServicePort {
 			throw Object.assign(new Error(`${name} ships with Drone at its locked version`), { code: "builtin" });
 	}
 
-	private assertRollbackVersion(version: string): void {
+	private assertPackageVersion(version: string): void {
 		if (!isPackageVersion(version))
 			throw Object.assign(new Error(`Invalid package version: ${version}`), { code: "invalid-source" });
 	}
@@ -241,8 +242,9 @@ export class PackageService implements PackageServicePort {
 			if (operation !== "remove") this.assertNotBundled(packageName);
 			const npm = source.startsWith("npm:");
 			if (npm) this.assertInstallableName(packageName);
-			const requestedVersion = operation === "rollback" ? source.slice(packageName.length + 5) : undefined;
-			if (requestedVersion !== undefined) this.assertRollbackVersion(requestedVersion);
+			const pinned = npm && (operation === "install" || operation === "rollback");
+			const requestedVersion = pinned ? source.slice(packageName.length + 5) : undefined;
+			if (requestedVersion !== undefined) this.assertPackageVersion(requestedVersion);
 			const expectedVersion = await this.resolveOperationSource(receipt, requestedVersion);
 			const manager = this.getPackageManager();
 			await manager.refresh?.();

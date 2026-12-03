@@ -44,12 +44,13 @@ it("asks once with name, version, source and the in-process notice before a reco
 	const request = await shownConfirm();
 	expect(request?.title).toContain("pi-lab-notes");
 	expect(request?.title).toContain("2.3.0");
-	expect(request?.body).toContain("npm:pi-lab-notes");
+	expect(request?.body).toContain("npm:pi-lab-notes@2.3.0");
 	expect(request?.body).toMatch(/同一进程里运行/);
 	expect(pi.installPackage).not.toHaveBeenCalled();
 	useConfirmStore.getState().settle(true);
 	await expect(done).rejects.toThrow("stop after install");
-	expect(pi.installPackage).toHaveBeenCalledWith("pi-lab-notes");
+	// Exactly the version the dialog showed, not whatever npm calls latest at install time.
+	expect(pi.installPackage).toHaveBeenCalledWith("pi-lab-notes", "2.3.0");
 });
 
 it("installs nothing when the user cancels or npm has no such package", async () => {

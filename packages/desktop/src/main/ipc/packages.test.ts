@@ -59,8 +59,10 @@ describe("registerPackagesIpc", () => {
 
 	it("refreshes the UI plugin manager after package changes", async () => {
 		const changed = vi.fn();
-		registerPackagesIpc({ packages: packageServiceMock() }, undefined, changed);
-		await packageHandler("installPackage")({}, "@gyoungwe/desktop-ui-pack");
+		const service = packageServiceMock();
+		registerPackagesIpc({ packages: service }, undefined, changed);
+		await packageHandler("installPackage")({}, "@gyoungwe/desktop-ui-pack", "0.2.0");
+		expect(service.installPackage).toHaveBeenCalledWith("@gyoungwe/desktop-ui-pack", "0.2.0");
 		await packageHandler("updatePackage")({}, "@gyoungwe/desktop-ui-pack");
 		await packageHandler("rollbackPackage")({}, "@gyoungwe/desktop-ui-pack", "0.1.0");
 		await packageHandler("removePackage")({}, "npm:@gyoungwe/desktop-ui-pack", "user");

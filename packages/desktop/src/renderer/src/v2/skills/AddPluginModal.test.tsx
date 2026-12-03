@@ -32,11 +32,21 @@ it("reads an npm package's version and states it runs in-process before offering
 	fireEvent.click(modal.getByRole("button", { name: "读取并核对" }));
 	const preview = within(await modal.findByTestId("v2-plugin-preview"));
 	expect(preview.getByText("pi-lab-notes · 2.3.0")).toBeTruthy();
-	expect(preview.getByText("npm:pi-lab-notes")).toBeTruthy();
+	expect(preview.getByText("npm:pi-lab-notes@2.3.0")).toBeTruthy();
 	expect(modal.getByText(/同一进程里运行/)).toBeTruthy();
 	expect(modal.getByRole("button", { name: "安装插件" })).toBeTruthy();
 	expect(pi.latestPackageVersions).toHaveBeenCalledWith(["pi-lab-notes"]);
 	expect(pi.installPackage).not.toHaveBeenCalled();
+});
+
+it("installs exactly the version the preview showed", async () => {
+	render(<AddPluginModal onClose={() => undefined} onDone={() => undefined} />);
+	const modal = within(await screen.findByTestId("v2-plugin-modal"));
+	fireEvent.change(modal.getByLabelText(/npm 包名/), { target: { value: "pi-lab-notes" } });
+	fireEvent.click(modal.getByRole("button", { name: "读取并核对" }));
+	await modal.findByTestId("v2-plugin-preview");
+	fireEvent.click(modal.getByRole("button", { name: "安装插件" }));
+	await vi.waitFor(() => expect(pi.installPackage).toHaveBeenCalledWith("pi-lab-notes", "2.3.0"));
 });
 
 it("refuses to offer install when npm has no such package", async () => {

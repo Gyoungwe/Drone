@@ -60,29 +60,55 @@ function managerFixture(configured: Array<{ source: string; scope: "user" | "pro
 	} satisfies PackageManager & { configured: typeof configured; installed: string[] };
 }
 
+/** Let the fixture report the version an install wrote (`npm:<name>@<version>` → `<version>`). */
+async function reportsInstalledVersion(manager: ReturnType<typeof managerFixture>) {
+	const installed = join(await mkdtemp(join(tmpdir(), "drone-package-install-")), "node_modules", "pkg");
+	await mkdir(installed, { recursive: true });
+	const pinned = manager as typeof manager & { getInstalledPath?: () => string };
+	pinned.getInstalledPath = () => installed;
+	const install = manager.installAndPersist.getMockImplementation();
+	manager.installAndPersist.mockImplementation(async (source: string) => {
+		await install?.(source);
+		await writeFile(join(installed, "package.json"), JSON.stringify({ version: source.split("@").at(-1) }));
+	});
+	return manager;
+}
+
 describe("PackageService lifecycle receipts", () => {
 	it("records staging, verification and current-session reload for install", async () => {
-		const manager = managerFixture();
+		const manager = await reportsInstalledVersion(managerFixture());
 		const { service, reload } = harness({ manager });
 
-		const receipt = await service.installPackage("example-extension");
+		const receipt = await service.installPackage("example-extension", "2.3.0");
 
 		expect(receipt).toMatchObject({
 			operation: "install",
 			packageName: "example-extension",
-			source: "npm:example-extension",
+			source: "npm:example-extension@2.3.0",
+			version: "2.3.0",
 			status: "succeeded",
 			effect: "current-session",
 		});
 		expect(receipt.events.map((event) => event.type)).toEqual(["staged", "verified", "enabled", "reloaded"]);
 		expect(reload).toHaveBeenCalledOnce();
+		// Exactly the confirmed version, never whatever npm calls latest at install time.
+		expect(manager.installAndPersist).toHaveBeenCalledWith("npm:example-extension@2.3.0");
+	});
+
+	it("refuses an install without an exact version", async () => {
+		const manager = managerFixture();
+		const { service } = harness({ manager });
+
+		for (const version of ["latest", "^2.3.0", ""])
+			expect((await service.installPackage("example-extension", version)).error?.code).toBe("invalid-source");
+		expect(manager.installAndPersist).not.toHaveBeenCalled();
 	});
 
 	it("reports a streaming session as next-session instead of claiming a reload", async () => {
-		const manager = managerFixture();
+		const manager = await reportsInstalledVersion(managerFixture());
 		const { service, reload } = harness({ manager, streaming: true });
 
-		const receipt = await service.installPackage("example-extension");
+		const receipt = await service.installPackage("example-extension", "2.3.0");
 
 		expect(receipt.effect).toBe("next-session");
 		expect(receipt.deferredSessionIds).toEqual(["session-1"]);
@@ -95,7 +121,7 @@ describe("PackageService lifecycle receipts", () => {
 		manager.installAndPersist.mockRejectedValue(new Error("spawn npm ENOENT"));
 		const { service } = harness({ manager });
 
-		const receipt = await service.installPackage("example-extension");
+		const receipt = await service.installPackage("example-extension", "2.3.0");
 
 		expect(receipt.status).toBe("failed");
 		expect(receipt.error).toMatchObject({ code: "unavailable", retryable: true });
@@ -121,7 +147,7 @@ describe("PackageService lifecycle receipts", () => {
 		const { service } = harness({ manager });
 
 		for (const receipt of [
-			await service.installPackage("@gyoungwe/pi-knowledge"),
+			await service.installPackage("@gyoungwe/pi-knowledge", "1.0.0"),
 			await service.updatePackage("@gyoungwe/pi-knowledge"),
 			await service.rollbackPackage("@gyoungwe/pi-core", "0.3.0"),
 		])

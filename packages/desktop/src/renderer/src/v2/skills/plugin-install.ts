@@ -20,7 +20,7 @@ export async function readNpmPreview(spec: string): Promise<NpmPreview> {
 	const packageName = npmSpecName(spec);
 	const version = (await getPi().latestPackageVersions([packageName]))[packageName];
 	if (!version) throw new Error(`npm: ${packageName} not found`);
-	return { packageName, version, source: `npm:${packageName}` };
+	return { packageName, version, source: `npm:${packageName}@${version}` };
 }
 
 const message = (error: unknown) => String((error as Error)?.message ?? error);
@@ -36,9 +36,9 @@ export function sourceRequest(source: "git" | "local", spec: string, ref: string
 	return { kind: "git", url: spec.trim(), ...(ref.trim() ? { ref: ref.trim() } : {}) };
 }
 
-async function installNpm(spec: string): Promise<void> {
-	const name = npmSpecName(spec);
-	await useCatalogStore.getState().installCatalogPackage(name);
+/** 精确装预览里显示的那一版（不装安装时刻的最新版）。 */
+async function installNpm({ packageName: name, version }: NpmPreview): Promise<void> {
+	await useCatalogStore.getState().installCatalogPackage(name, version);
 	const error = useCatalogStore.getState().installErrors[name];
 	if (error) throw new Error(error);
 	pushToast("info", "skillsConnections.v2.plugin.installed", name);
@@ -55,7 +55,7 @@ async function installSource(request: PackageSourceRequest, preview: PackageSour
 }
 
 /**
- * 「添加插件」：npm 先读最新版本再走目录安装链（installPackage）；Git / 本地先 previewPluginSource 核对
+ * 「添加插件」：npm 先读最新版本，确认后精确安装这一版（installPackage(name, version)）；Git / 本地先 previewPluginSource 核对
  * （包名、扩展、技能、依赖、文件、提交或内容哈希、冲突），确认时把预览的 integrity 交回 installPluginSource。
  */
 export function usePluginInstall(onDone: () => void) {
@@ -94,7 +94,7 @@ export function usePluginInstall(onDone: () => void) {
 		work(async () => {
 			if (source === "npm") {
 				if (!npmPreview) return;
-				await installNpm(npmPreview.packageName);
+				await installNpm(npmPreview);
 			} else if (preview) await installSource(sourceRequest(source, spec, ref), preview);
 			else return;
 			onDone();
