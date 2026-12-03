@@ -15,6 +15,7 @@ import {
 	type PackageSourceRecord,
 	type PackageSourceRequest,
 } from "@drone/shared";
+import { BUNDLED_EXTENSIONS } from "../extensions/bundled";
 import { createLogger } from "../log";
 import { fetchPackageCatalog } from "../packages/catalog";
 import {
@@ -170,6 +171,15 @@ export class PackageService implements PackageServicePort {
 			throw Object.assign(new Error(`Built-in package cannot be changed: ${name}`), { code: "builtin" });
 	}
 
+	/**
+	 * The bundled pure Pi extensions are pinned by the installer lock; a user-level copy would load
+	 * twice. An old copy may still be removed.
+	 */
+	private assertNotBundled(name: string): void {
+		if (BUNDLED_EXTENSIONS.some((bundled) => bundled.name === name))
+			throw Object.assign(new Error(`${name} ships with Drone at its locked version`), { code: "builtin" });
+	}
+
 	private assertRollbackVersion(version: string): void {
 		if (!isPackageVersion(version))
 			throw Object.assign(new Error(`Invalid package version: ${version}`), { code: "invalid-source" });
@@ -228,6 +238,7 @@ export class PackageService implements PackageServicePort {
 		this.mutating = true;
 		try {
 			this.assertNotBuiltin(packageName);
+			if (operation !== "remove") this.assertNotBundled(packageName);
 			const npm = source.startsWith("npm:");
 			if (npm) this.assertInstallableName(packageName);
 			const requestedVersion = operation === "rollback" ? source.slice(packageName.length + 5) : undefined;

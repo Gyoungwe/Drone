@@ -116,6 +116,22 @@ describe("PackageService lifecycle receipts", () => {
 		expect(manager.removeAndPersist).not.toHaveBeenCalled();
 	});
 
+	it("refuses a second, user-level copy of a bundled extension but lets an old copy be removed", async () => {
+		const manager = managerFixture([{ source: "npm:@gyoungwe/pi-knowledge", scope: "user" }]);
+		const { service } = harness({ manager });
+
+		for (const receipt of [
+			await service.installPackage("@gyoungwe/pi-knowledge"),
+			await service.updatePackage("@gyoungwe/pi-knowledge"),
+			await service.rollbackPackage("@gyoungwe/pi-core", "0.3.0"),
+		])
+			expect(receipt.error?.code).toBe("builtin");
+		expect(manager.installAndPersist).not.toHaveBeenCalled();
+		expect(manager.update).not.toHaveBeenCalled();
+		const remove = await service.removePackage("npm:@gyoungwe/pi-knowledge", "user");
+		expect(remove.status).toBe("succeeded");
+	});
+
 	it("does not claim a package was disabled when removal returns no change", async () => {
 		const manager = managerFixture([{ source: "npm:fixture-extension", scope: "user" }]);
 		manager.removeAndPersist.mockResolvedValue(false);
