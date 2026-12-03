@@ -1,0 +1,96 @@
+/** Plain-Pi contract tests for the model layer (T768d): Jev with the user's key, the D4 turn fallback. */
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fauxAssistantMessage } from "@earendil-works/pi-ai";
+import type { ExtensionFactory, ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { expect, it, vi } from "vitest";
+import { MODEL_SETTINGS_CHANNEL, type ModelSettingsRequest } from "../src/index.ts";
+import { setup } from "./sdk-session.ts";
+
+/** Fake Drone host answering the model-settings request with the user's Jev key. */
+function jevHost(apiKey: string): ExtensionFactory {
+	return (pi) => {
+		pi.events.on(MODEL_SETTINGS_CHANNEL, (data) =>
+			(data as ModelSettingsRequest).answer({ jev: { apiKey } }),
+		);
+	};
+}
+
+type ClassifyArgs = Parameters<ModelRuntime["classify"]>;
+
+/** Stubs Jev on the runtime: entry questions get `entry`, the turn question gets `turn`; calls are recorded. */
+function stubJev(runtime: ModelRuntime, entry: number, turn: { choice: string; confidence: number }) {
+	const calls: { state: Record<string, unknown>; apiKey?: string }[] = [];
+	vi.spyOn(runtime, "classify").mockImplementation(async (...[model, context, options]: ClassifyArgs) => {
+		calls.push({ state: context.state, apiKey: options?.apiKey });
+		const isTurn = "message" in context.state;
+		const answer = isTurn ? turn : { choice: "bio-databases", confidence: entry };
+		return {
+			api: model.api,
+			provider: model.provider,
+			model: model.id,
+			timestamp: Date.now(),
+			stopReason: "stop",
+			answers: { domain: { type: "choice", probabilities: {}, ...answer } },
+		};
+	});
+	return calls;
+}
+
+const VAGUE = "请帮我想想下一步怎么做";
+
+it("D4: with the user's key, only the user's sentence goes to Jev when the rule layer cannot tell", async () => {
+	const { session, faux, runtime, indexDir } = await setup([jevHost("user-key")]);
+	const calls = stubJev(runtime, 0.3, { choice: "single-cell-omics", confidence: 0.8 });
+	faux.setResponses([fauxAssistantMessage("earlier answer"), fauxAssistantMessage("ok")]);
+	await session.prompt("先打个招呼");
+	await session.prompt(VAGUE);
+	const turnCalls = calls.filter((call) => "message" in call.state);
+	expect(turnCalls.map((call) => call.state)).toEqual([{ message: "先打个招呼" }, { message: VAGUE }]);
+	expect(calls.every((call) => call.apiKey === "user-key")).toBe(true);
+	const entryStates = calls.filter((call) => !("message" in call.state)).map((call) => call.state);
+	expect(entryStates.every((state) => Object.keys(state).sort().join() === "description,kind,name")).toBe(
+		true,
+	);
+	const hints = session.messages.filter((message) => message.role === "custom");
+	expect(hints.at(-1)).toMatchObject({
+		details: { domains: ["single-cell-omics"], source: "jev", confidence: 0.8 },
+	});
+	expect(JSON.stringify(hints)).not.toContain(VAGUE);
+	const index = await readFile(join(indexDir, "index.json"), "utf8");
+	expect(index).not.toContain(VAGUE);
+	expect(index).not.toMatch(/"domainSource": "model"/);
+});
+
+it("D2: a confident Jev answer places entries (source model) and the cache spares a forced reindex", async () => {
+	const { session, faux, runtime, indexDir } = await setup([jevHost("user-key")]);
+	const calls = stubJev(runtime, 0.9, { choice: "none", confidence: 0.9 });
+	faux.setResponses([fauxAssistantMessage("ok")]);
+	await session.prompt("帮我做单细胞聚类分析");
+	const entryCalls = () => calls.filter((call) => !("message" in call.state)).length;
+	const asked = entryCalls();
+	expect(asked).toBeGreaterThan(0);
+	const index = JSON.parse(await readFile(join(indexDir, "index.json"), "utf8")) as {
+		entries: { key: string; domain: string; domainSource: string }[];
+	};
+	expect(index.entries.find((entry) => entry.key === "skill:volcano-plot-figures")).toMatchObject({
+		domain: "bio-databases",
+		domainSource: "model",
+	});
+	expect(index.entries.find((entry) => entry.key === "connector:zotero-library")?.domainSource).toBe(
+		"declared",
+	);
+	expect(calls.some((call) => "message" in call.state)).toBe(false);
+	await session.prompt("/capability-reindex");
+	expect(entryCalls()).toBe(asked);
+});
+
+it("without a key nothing leaves: the rule layer decides and a vague turn gets no hint", async () => {
+	const { session, faux, runtime, indexDir } = await setup();
+	const classify = vi.spyOn(runtime, "classify");
+	faux.setResponses([fauxAssistantMessage("ok")]);
+	await session.prompt(VAGUE);
+	expect(classify).not.toHaveBeenCalled();
+	expect(session.messages.some((message) => message.role === "custom")).toBe(false);
+	expect(await readFile(join(indexDir, "index.json"), "utf8")).not.toMatch(/"domainSource": "model"/);
+});

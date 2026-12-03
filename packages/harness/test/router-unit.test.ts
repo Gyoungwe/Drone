@@ -58,15 +58,17 @@ function indexed(count: number, domain: string, descriptionLength = 300): Indexe
 
 describe("rule-layer classification", () => {
 	it("prefers declared domain, then override, then rules, then fallback", () => {
-		expect(classifyEntry(raw({ name: "a", declaredDomain: "figures" }), {}).domainSource).toBe("declared");
-		const overridden = classifyEntry(raw({ name: "b" }), { "skill:b": "knowledge" });
-		expect([overridden.domain, overridden.domainSource]).toEqual(["knowledge", "override"]);
+		expect(classifyEntry(raw({ name: "a", declaredDomain: "figures-presentation" }), {}).domainSource).toBe(
+			"declared",
+		);
+		const overridden = classifyEntry(raw({ name: "b" }), { "skill:b": "knowledge-base" });
+		expect([overridden.domain, overridden.domainSource]).toEqual(["knowledge-base", "override"]);
 		const ruled = classifyEntry(
 			raw({ name: "scanpy-clustering", description: "Single-cell clustering" }),
 			{},
 		);
-		expect([ruled.domain, ruled.domainSource]).toEqual(["single-cell", "rule"]);
-		expect(classifyEntry(raw({ name: "zz", kind: "mcp" }), {}).domain).toBe("external");
+		expect([ruled.domain, ruled.domainSource]).toEqual(["single-cell-omics", "rule"]);
+		expect(classifyEntry(raw({ name: "zz", kind: "mcp" }), {}).domain).toBe("external-apps");
 		expect(classifyEntry(raw({ name: "zz" }), {}).domain).toBe("other");
 	});
 	it("ignores declared domains outside the table", () => {
@@ -90,27 +92,27 @@ describe("token budgets", () => {
 		expect(estimateTokens(listed)).toBeLessThanOrEqual(LEVEL0_TOKEN_BUDGET);
 	});
 	it("trims one domain's expansion to 1,200 tokens and says how many were left out", () => {
-		const entries = indexed(60, "single-cell");
+		const entries = indexed(60, "single-cell-omics");
 		const domain = DOMAINS[0];
 		if (!domain) throw new Error("domain table is empty");
 		const text = renderDomain(domain, entries);
 		expect(estimateTokens(text)).toBeLessThanOrEqual(DOMAIN_TOKEN_BUDGET);
 		expect(text).toMatch(/more entries omitted/);
-		expect(renderDomain(domain, indexed(3, "single-cell"))).not.toMatch(/omitted/);
+		expect(renderDomain(domain, indexed(3, "single-cell-omics"))).not.toMatch(/omitted/);
 	});
 });
 
 describe("index store", () => {
 	it("writes atomically, leaves no temp files and skips rewrites when nothing changed", async () => {
 		const dir = await tempDir();
-		const first = await persistIndex(dir, indexed(2, "figures"));
+		const first = await persistIndex(dir, indexed(2, "figures-presentation"));
 		expect(first.change.added).toBe(2);
 		const mtime = statSync(indexFile(dir)).mtimeMs;
-		const second = await persistIndex(dir, indexed(2, "figures"));
+		const second = await persistIndex(dir, indexed(2, "figures-presentation"));
 		expect(second.change).toMatchObject({ added: 0, changed: 0, removed: 0 });
 		expect(statSync(indexFile(dir)).mtimeMs).toBe(mtime);
 		expect((await readdir(dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
-		expect(existsSync(join(dir, "domains", "figures.md"))).toBe(true);
+		expect(existsSync(join(dir, "domains", "figures-presentation.md"))).toBe(true);
 		expect(existsSync(join(dir, "skill", "capability-directory", "SKILL.md"))).toBe(true);
 	});
 	it("quarantines a corrupt index instead of failing or silently overwriting it", async () => {
@@ -136,20 +138,21 @@ describe("index store", () => {
 
 describe("per-turn rules and named skills", () => {
 	it("gives a confident hint for a specific topic and a weak one for broad words", () => {
-		expect(ruleHint("帮我做单细胞聚类")).toEqual({ domains: ["single-cell"], confidence: 0.9 });
+		expect(ruleHint("帮我做单细胞聚类")).toEqual({ domains: ["single-cell-omics"], confidence: 0.9 });
 		expect(ruleHint("画一个图表")?.confidence).toBe(0.5);
 		expect(ruleHint("你好")).toBeUndefined();
 	});
 	it("finds /skill:x, Pi's expanded skill block and written-out names, not text inside the skill body", () => {
-		const entries = [indexed(1, "figures")[0], classifyEntry(raw({ name: "volcano-plot" }), {})].flatMap(
-			(entry) => (entry ? [entry] : []),
-		);
+		const entries = [
+			indexed(1, "figures-presentation")[0],
+			classifyEntry(raw({ name: "volcano-plot" }), {}),
+		].flatMap((entry) => (entry ? [entry] : []));
 		expect(namedSkills("/skill:volcano-plot now", entries).map((e) => e.name)).toEqual(["volcano-plot"]);
 		const expanded =
-			'<skill name="volcano-plot" location="/x/SKILL.md">\nsee skill-figures-0\n</skill>\n\nhi';
+			'<skill name="volcano-plot" location="/x/SKILL.md">\nsee skill-figures-presentation-0\n</skill>\n\nhi';
 		expect(namedSkills(expanded, entries).map((e) => e.name)).toEqual(["volcano-plot"]);
-		expect(namedSkills("use skill-figures-0 please", entries).map((e) => e.name)).toEqual([
-			"skill-figures-0",
+		expect(namedSkills("use skill-figures-presentation-0 please", entries).map((e) => e.name)).toEqual([
+			"skill-figures-presentation-0",
 		]);
 	});
 });

@@ -9,6 +9,7 @@ import type {
 import { Type } from "typebox";
 import { classifyTurn, createJev } from "../models/jev.ts";
 import { DEFAULT_JEV_THRESHOLD, type ModelSettings, resolveModelSettings } from "../models/settings.ts";
+import { diagnosticLines } from "./classify.ts";
 import { type RouterOptions, residentSkillNames, resolveRouterConfig } from "./config.ts";
 import { domainById } from "./domains.ts";
 import { assertDomainIds, expandDomains, expandedDomains } from "./expand.ts";
@@ -18,6 +19,8 @@ import {
 	createRouterState,
 	formatChange,
 	LOAD_TOOL,
+	newDiagnostics,
+	pinnedSkillNames,
 	type RouterState,
 	refreshIndex,
 	requireConfig,
@@ -97,13 +100,14 @@ async function beforeAgentStart(
 	const options = event.systemPromptOptions;
 	const loaded = options.skills ?? [];
 	await refreshIndex(pi, state, loaded, ctx.modelRegistry);
+	for (const line of newDiagnostics(state)) ctx.ui.notify(`能力索引：${line}`, "warning");
 	const expanded = expandedDomains(ctx.sessionManager.getBranch());
 	const turn: TurnRoute =
 		event.messageType === "user"
 			? await routeTurn(pi, state, ctx, event.prompt, expanded)
 			: { namedNames: new Set() };
 	options.skills = visibleSkills(loaded, state, {
-		resident: residentSkillNames(loaded.map((skill) => skill.name)),
+		resident: new Set([...residentSkillNames(loaded.map((skill) => skill.name)), ...pinnedSkillNames(state)]),
 		domains: expanded,
 		named: turn.namedNames,
 	});
@@ -175,6 +179,9 @@ export function registerRouter(pi: ExtensionAPI, options: RouterOptions = {}): v
 				true,
 			);
 			ctx.ui.notify(formatChange(change), "info");
+			const problems = diagnosticLines(state.entries);
+			for (const line of problems) state.warned.add(line);
+			if (problems.length) ctx.ui.notify(`能力索引诊断：\n${problems.join("\n")}`, "warning");
 		},
 	});
 }

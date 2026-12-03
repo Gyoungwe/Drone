@@ -12,6 +12,8 @@ export interface IndexedEntry extends CapabilityEntry {
 	domainSource: DomainSource;
 	/** One-line summary: the summary model's Chinese brief (D3), else the description's first sentence. */
 	brief: string;
+	/** Problems found while classifying (e.g. an unknown declared domain); stored in the index and warned about. */
+	diagnostics?: string[];
 }
 
 /** Model-layer results for one entry, already filtered: a Jev domain at or above the threshold, a fresh brief. */
@@ -39,7 +41,7 @@ function ruleDomain(text: string): string | undefined {
 }
 
 function fallbackDomain(entry: CapabilityEntry): string {
-	return entry.kind === "mcp" || entry.kind === "connector" ? "external" : OTHER_DOMAIN.id;
+	return entry.kind === "mcp" || entry.kind === "connector" ? "external-apps" : OTHER_DOMAIN.id;
 }
 
 /** Entries Jev is asked about: those without a declared or manual domain. */
@@ -52,20 +54,50 @@ export function needsModelDomain(
 	return !declared && !(override !== undefined && DOMAIN_IDS.has(override));
 }
 
+/** Declared or manual domains that are not in the domain table: reported, never silently dropped. */
+function domainDiagnostics(entry: CapabilityEntry, override: string | undefined): string[] {
+	const found: string[] = [];
+	if (entry.declaredDomain !== undefined && !DOMAIN_IDS.has(entry.declaredDomain))
+		found.push(`unknown declared domain "${entry.declaredDomain}"`);
+	if (override !== undefined && !DOMAIN_IDS.has(override))
+		found.push(`unknown override domain "${override}"`);
+	return found;
+}
+
+function placeEntry(
+	entry: CapabilityEntry,
+	override: string | undefined,
+	hints: ModelHints,
+): Pick<IndexedEntry, "domain" | "domainSource"> {
+	if (entry.declaredDomain && DOMAIN_IDS.has(entry.declaredDomain))
+		return { domain: entry.declaredDomain, domainSource: "declared" };
+	if (override && DOMAIN_IDS.has(override)) return { domain: override, domainSource: "override" };
+	if (hints.domain && DOMAIN_IDS.has(hints.domain)) return { domain: hints.domain, domainSource: "model" };
+	const rule = ruleDomain(`${entry.name.replace(/[-_]/g, " ")} ${entry.description} ${entry.origin}`);
+	if (rule) return { domain: rule, domainSource: "rule" };
+	return { domain: fallbackDomain(entry), domainSource: "fallback" };
+}
+
 export function classifyEntry(
 	entry: CapabilityEntry,
 	overrides: Readonly<Record<string, string>>,
 	hints: ModelHints = {},
 ): IndexedEntry {
-	const brief = hints.brief ?? briefOf(entry.description);
-	if (entry.declaredDomain && DOMAIN_IDS.has(entry.declaredDomain))
-		return { ...entry, brief, domain: entry.declaredDomain, domainSource: "declared" };
 	const override = overrides[entry.key];
-	if (override && DOMAIN_IDS.has(override))
-		return { ...entry, brief, domain: override, domainSource: "override" };
-	if (hints.domain && DOMAIN_IDS.has(hints.domain))
-		return { ...entry, brief, domain: hints.domain, domainSource: "model" };
-	const rule = ruleDomain(`${entry.name.replace(/[-_]/g, " ")} ${entry.description} ${entry.origin}`);
-	if (rule) return { ...entry, brief, domain: rule, domainSource: "rule" };
-	return { ...entry, brief, domain: fallbackDomain(entry), domainSource: "fallback" };
+	const diagnostics = domainDiagnostics(entry, override);
+	return {
+		...entry,
+		brief: hints.brief ?? briefOf(entry.description),
+		...placeEntry(entry, override, hints),
+		...(diagnostics.length ? { diagnostics } : {}),
+	};
+}
+
+/** One line per diagnosed entry, for warnings and `/capability-reindex`. */
+export function diagnosticLines(entries: readonly IndexedEntry[]): string[] {
+	return entries.flatMap((entry) =>
+		(entry.diagnostics ?? []).map(
+			(problem) => `${entry.key}: ${problem} (known: ${[...DOMAIN_IDS].join(", ")})`,
+		),
+	);
 }

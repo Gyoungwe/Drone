@@ -2,7 +2,7 @@ import { dirname } from "node:path";
 import type { ExtensionAPI, ModelRegistry, Skill } from "@earendil-works/pi-coding-agent";
 import { createModelLayer, type ModelLayer, modelHints, startBriefFill } from "../models/layer.ts";
 import { resolveModelSettings } from "../models/settings.ts";
-import { classifyEntry, type IndexedEntry } from "./classify.ts";
+import { classifyEntry, diagnosticLines, type IndexedEntry } from "./classify.ts";
 import type { RouterConfig } from "./config.ts";
 import { connectorEntries, isContributedEntry, skillEntries, toolEntries } from "./entries.ts";
 import { DIRECTORY_SKILL, directoryDescription } from "./render.ts";
@@ -26,10 +26,12 @@ export interface RouterState {
 	stopPolling?: () => void;
 	/** Created with the config at session_start. */
 	models?: ModelLayer;
+	/** Diagnostics already shown in this session, so each is warned about once. */
+	warned: Set<string>;
 }
 
 export function createRouterState(): RouterState {
-	return { entries: [], dirty: true };
+	return { entries: [], dirty: true, warned: new Set() };
 }
 
 export function requireConfig(state: RouterState): RouterConfig {
@@ -123,6 +125,20 @@ function directorySkill(state: RouterState): Skill {
 		sourceInfo: { path: filePath, source: "drone-harness", scope: "temporary", origin: "top-level" },
 		disableModelInvocation: false,
 	};
+}
+
+/** Skills whose frontmatter sets `metadata.pin: true`; they stay at level 0 like resident skills. */
+export function pinnedSkillNames(state: RouterState): Set<string> {
+	return new Set(
+		state.entries.filter((entry) => entry.kind === "skill" && entry.pinned).map((entry) => entry.name),
+	);
+}
+
+/** Diagnostics not yet shown in this session; marks them shown. */
+export function newDiagnostics(state: RouterState): string[] {
+	const fresh = diagnosticLines(state.entries).filter((line) => !state.warned.has(line));
+	for (const line of fresh) state.warned.add(line);
+	return fresh;
 }
 
 /** Resident skills, skills of expanded domains and skills named this turn; everything else stays loaded but unlisted. */

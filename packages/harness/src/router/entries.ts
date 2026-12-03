@@ -18,6 +18,8 @@ export interface CapabilityEntry {
 	scope: EntryScope;
 	/** Domain the entry declares for itself (skill frontmatter, `domain.<id>` namespace, connector report). */
 	declaredDomain?: string;
+	/** Skill frontmatter `metadata.pin: true`: listed at level 0 in every turn, like a resident skill. */
+	pinned?: boolean;
 	/** Tool names behind an MCP server or connector entry, and the tool itself for tool entries. */
 	tools: string[];
 	fingerprint: string;
@@ -49,20 +51,31 @@ function entry(fields: Omit<CapabilityEntry, "key" | "fingerprint">): Capability
 		fields.description,
 		fields.path ?? "",
 		fields.declaredDomain ?? "",
+		fields.pinned ? "pin" : "",
 		...fields.tools,
 	]);
 	return { ...fields, key: `${fields.kind}:${fields.name}`, fingerprint };
 }
 
-/** Reads `domain: <id>` (top level or under `metadata:`) from a SKILL.md frontmatter without loading the body. */
-function readDeclaredDomain(filePath: string): string | undefined {
+function frontmatterValue(frontmatter: string, key: string): string | undefined {
+	const raw = frontmatter.match(new RegExp(`^\\s*${key}:[ \\t]*(.*?)[ \\t]*$`, "m"))?.[1];
+	const value = raw?.replace(/^(["'])(.*)\1$/, "$2").trim();
+	return value || undefined;
+}
+
+/**
+ * Reads `domain:` and `pin:` (top level or under `metadata:`) from a SKILL.md frontmatter without loading the
+ * body. Any declared domain is returned as written, so an unknown id is diagnosed instead of dropped.
+ */
+function readFrontmatterFlags(filePath: string): { declaredDomain?: string; pinned?: boolean } {
 	const buffer = Buffer.alloc(FRONTMATTER_PREFIX_BYTES);
 	const fd = openSync(filePath, "r");
 	try {
 		const length = readSync(fd, buffer, 0, buffer.length, 0);
 		const head = buffer.subarray(0, length).toString("utf8");
-		const frontmatter = head.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1];
-		return frontmatter?.match(/^\s*domain:\s*["']?([a-z0-9-]+)["']?\s*$/m)?.[1];
+		const frontmatter = head.match(/^---\r?\n([\s\S]*?)\r?\n---/)?.[1] ?? "";
+		const pinned = frontmatterValue(frontmatter, "pin") === "true" ? true : undefined;
+		return { declaredDomain: frontmatterValue(frontmatter, "domain"), pinned };
 	} finally {
 		closeSync(fd);
 	}
@@ -77,7 +90,7 @@ export function skillEntries(skills: readonly Skill[]): CapabilityEntry[] {
 			path: skill.filePath,
 			origin: skill.sourceInfo.source,
 			scope: skill.sourceInfo.scope,
-			declaredDomain: readDeclaredDomain(skill.filePath),
+			...readFrontmatterFlags(skill.filePath),
 			tools: [],
 		}),
 	);

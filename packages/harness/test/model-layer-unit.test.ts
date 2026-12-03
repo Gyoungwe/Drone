@@ -40,7 +40,7 @@ describe("outbound whitelist and scrub", () => {
 	it("sends only kind, name and scrubbed description for an entry: no body, no secret", async () => {
 		const dir = await tempDir();
 		const entry = await skillWithBody(dir);
-		const { jev, calls } = fakeJev({ choice: "figures", confidence: 0.9 });
+		const { jev, calls } = fakeJev({ choice: "figures-presentation", confidence: 0.9 });
 		await jevEntryDomains(jev, [entry], dir);
 		expect(calls).toHaveLength(1);
 		expect(Object.keys(calls[0]?.state ?? {}).sort()).toEqual(["description", "kind", "name"]);
@@ -51,9 +51,9 @@ describe("outbound whitelist and scrub", () => {
 	});
 
 	it("sends the user's sentence alone, scrubbed and cut, for the turn fallback", async () => {
-		const { jev, calls } = fakeJev({ choice: "single-cell", confidence: 0.8 });
+		const { jev, calls } = fakeJev({ choice: "single-cell-omics", confidence: 0.8 });
 		const text = `看看这个 Bearer abcdefghijklmnop12345 ${"长".repeat(TURN_TEXT_LIMIT)}`;
-		expect(await classifyTurn(jev, text, 0.6)).toEqual({ domain: "single-cell", confidence: 0.8 });
+		expect(await classifyTurn(jev, text, 0.6)).toEqual({ domain: "single-cell-omics", confidence: 0.8 });
 		expect(Object.keys(calls[0]?.state ?? {})).toEqual(["message"]);
 		const message = calls[0]?.state.message ?? "";
 		expect(message.length).toBe(TURN_TEXT_LIMIT);
@@ -63,7 +63,7 @@ describe("outbound whitelist and scrub", () => {
 
 	it("gives no turn hint below the threshold or for `none`", async () => {
 		expect(
-			await classifyTurn(fakeJev({ choice: "single-cell", confidence: 0.59 }).jev, "随便问问", 0.6),
+			await classifyTurn(fakeJev({ choice: "single-cell-omics", confidence: 0.59 }).jev, "随便问问", 0.6),
 		).toBeUndefined();
 		expect(
 			await classifyTurn(fakeJev({ choice: "none", confidence: 0.99 }).jev, "随便问问", 0.6),
@@ -83,7 +83,7 @@ describe("Jev entry classification", () => {
 	it("hits the fingerprint cache: unchanged entries are not asked again, changed ones are", async () => {
 		const dir = await tempDir();
 		const entry = await skillWithBody(dir);
-		const { jev, calls } = fakeJev({ choice: "figures", confidence: 0.9 });
+		const { jev, calls } = fakeJev({ choice: "figures-presentation", confidence: 0.9 });
 		const first = await jevEntryDomains(jev, [entry], dir);
 		const second = await jevEntryDomains(jev, [entry], dir);
 		expect(calls).toHaveLength(1);
@@ -99,7 +99,7 @@ describe("Jev entry classification", () => {
 		const entry = await skillWithBody(dir);
 		await mkdir(join(dir, "drone"), { recursive: true });
 		await writeFile(jevCacheFile(dir), "{ nope");
-		const { jev, calls } = fakeJev({ choice: "figures", confidence: 0.9 });
+		const { jev, calls } = fakeJev({ choice: "figures-presentation", confidence: 0.9 });
 		await jevEntryDomains(jev, [entry], dir);
 		expect(calls).toHaveLength(1);
 		expect(readdirSync(join(dir, "drone")).some((name) => name.includes(".corrupt-"))).toBe(true);
@@ -111,7 +111,7 @@ describe("Jev fallback to the rule layer", () => {
 		const dir = await tempDir();
 		const entry = await skillWithBody(dir);
 		const layer = createModelLayer(dir);
-		const registry = fakeRegistry({ choice: "bio-db", confidence: 0.4 });
+		const registry = fakeRegistry({ choice: "bio-databases", confidence: 0.4 });
 		const at = (threshold: number) => {
 			layer.current = {
 				registry,
@@ -121,12 +121,12 @@ describe("Jev fallback to the rule layer", () => {
 		};
 		const low = await at(0.6);
 		expect(classifyEntry(entry, {}, low.get(entry.key))).toMatchObject({
-			domain: "figures",
+			domain: "figures-presentation",
 			domainSource: "rule",
 		});
 		const configured = await at(0.3);
 		expect(classifyEntry(entry, {}, configured.get(entry.key))).toMatchObject({
-			domain: "bio-db",
+			domain: "bio-databases",
 			domainSource: "model",
 		});
 		expect(registry.classify).toHaveBeenCalledTimes(1);
@@ -135,7 +135,7 @@ describe("Jev fallback to the rule layer", () => {
 	it("is off without a key: no request, rule layer decides", async () => {
 		const dir = await tempDir();
 		const entry = await skillWithBody(dir);
-		const registry = fakeRegistry({ choice: "bio-db", confidence: 0.99 }, false);
+		const registry = fakeRegistry({ choice: "bio-databases", confidence: 0.99 }, false);
 		const settings = { jev: { provider: "typesafe", model: "jev-latest" }, threshold: 0.6 };
 		expect(await createJev(registry, settings)).toBeUndefined();
 		const layer = createModelLayer(dir);
@@ -180,7 +180,9 @@ function fakeRegistry(answer: { choice: string; confidence: number } | undefined
 				: // Timed out or offline: whatever partial answer came back must not be used.
 					{
 						stopReason: "aborted",
-						answers: { domain: { type: "choice", choice: "bio-db", probabilities: {}, confidence: 0.99 } },
+						answers: {
+							domain: { type: "choice", choice: "bio-databases", probabilities: {}, confidence: 0.99 },
+						},
 						errorMessage: "timeout",
 					},
 		),
