@@ -143,7 +143,9 @@ it("keeps a searched tool loaded when capability_load changes the tool set in th
 	const session = await mainSession(env);
 	env.steps([
 		search("paper metadata DOI"),
-		fauxAssistantMessage(fauxToolCall("capability_load", { capabilities: ["web"] }), { stopReason: "toolUse" }),
+		fauxAssistantMessage(fauxToolCall("capability_load", { capabilities: ["web"] }), {
+			stopReason: "toolUse",
+		}),
 		fauxAssistantMessage(fauxToolCall(CROSSREF.name, { doi: "10.1/x" }), { stopReason: "toolUse" }),
 		fauxAssistantMessage("done"),
 	]);
@@ -264,7 +266,41 @@ it("bounds tool_search by a session's tools whitelist, except MCP-named tools", 
 	expect(found.text).toContain(mcp.name);
 });
 
-async function loader(env, settingsManager) {
+// What a bot gets instead: with no tool_search registered, MCP tools its whitelist leaves out stay
+// registered but are never declared or callable, whatever their exposure.
+it("keeps MCP tools outside a whitelist unreachable when tool_search is not registered", async () => {
+	const env = await folders("drone-tool-search-bot-mcp-");
+	executed.length = 0;
+	const hidden = deferred("mcp__papers__crossref_search", "Search paper metadata by DOI.", "doi");
+	const direct = { ...deferred("mcp__papers__fetch", "Fetch a paper by DOI.", "doi"), exposure: "direct" };
+	const settingsManager = SettingsManager.inMemory();
+	const { session } = await createAgentSession({
+		cwd: env.cwd,
+		agentDir: env.agentDir,
+		modelRuntime: env.runtime,
+		model: env.faux.getModel(),
+		sessionManager: SessionManager.inMemory(env.cwd),
+		settingsManager,
+		tools: ["read", TOOL_SEARCH_TOOL_NAME],
+		customTools: [hidden, direct],
+		resourceLoader: await loader(env, settingsManager, []),
+	});
+	cleanups.push(() => session.dispose());
+	session.setActiveToolsByName([...session.getActiveToolNames(), hidden.name, direct.name]);
+	const call = (name) =>
+		fauxAssistantMessage(fauxToolCall(name, { doi: "10.1/x" }), { stopReason: "toolUse" });
+	env.steps([search("paper DOI"), call(hidden.name), call(direct.name), fauxAssistantMessage("done")]);
+	await session.prompt("find a DOI tool");
+	for (const declared of env.seen) expect(declared).toEqual(["read"]);
+	expect(toolResults(session).map(({ tool, isError }) => ({ tool, isError }))).toEqual([
+		{ tool: TOOL_SEARCH_TOOL_NAME, isError: true },
+		{ tool: hidden.name, isError: true },
+		{ tool: direct.name, isError: true },
+	]);
+	expect(executed).toEqual([]);
+});
+
+async function loader(env, settingsManager, extensionFactories = [createToolSearchExtension()]) {
 	const { DefaultResourceLoader } = await import("@earendil-works/pi-coding-agent");
 	const resourceLoader = new DefaultResourceLoader({
 		cwd: env.cwd,
@@ -275,7 +311,7 @@ async function loader(env, settingsManager) {
 		noPromptTemplates: true,
 		noThemes: true,
 		noContextFiles: true,
-		extensionFactories: [createToolSearchExtension()],
+		extensionFactories,
 	});
 	await resourceLoader.reload();
 	return resourceLoader;
