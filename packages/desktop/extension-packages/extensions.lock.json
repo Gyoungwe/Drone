@@ -3,10 +3,11 @@
 	"commit": "81ee9c078c60184e836b59037cbf693861e9e6ba",
 	"packages": {
 		"@gyoungwe/pi-core": {
-			"version": "1.0.0",
-			"tag": "pi-core-v1.0.0",
-			"asset": "gyoungwe-pi-core-1.0.0.tgz",
-			"sha256": "b7919488bece7d0380cae9addae770de6e28ca1fa1a31c404ae70953dab47965"
+			"version": "1.0.2",
+			"tag": "pi-core-v1.0.2",
+			"commit": "7be9adcbafc9c73d062acb48c48f47728a19b377",
+			"asset": "gyoungwe-pi-core-1.0.2.tgz",
+			"sha256": "e9658073077074a2c2c497556023ae9b271be4a6964c982f3a90c6b50275ae4f"
 		},
 		"@gyoungwe/pi-knowledge": {
 			"version": "1.0.0",

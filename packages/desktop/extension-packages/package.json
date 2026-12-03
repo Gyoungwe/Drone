@@ -3,7 +3,7 @@
 	"private": true,
 	"description": "Pure Pi extensions shipped inside the Drone desktop installer. Each tarball is the exact GitHub Release asset named in extensions.lock.json (tag + SHA-256), fetched and verified by scripts/stage-extension-packages.mjs.",
 	"dependencies": {
-		"@gyoungwe/pi-core": "file:tarballs/gyoungwe-pi-core-1.0.0.tgz",
+		"@gyoungwe/pi-core": "file:tarballs/gyoungwe-pi-core-1.0.2.tgz",
 		"@gyoungwe/pi-knowledge": "file:tarballs/gyoungwe-pi-knowledge-1.0.0.tgz",
 		"@gyoungwe/pi-research": "file:tarballs/gyoungwe-pi-research-1.0.0.tgz",
 		"@gyoungwe/pi-inquiry": "file:tarballs/gyoungwe-pi-inquiry-1.0.0.tgz",
