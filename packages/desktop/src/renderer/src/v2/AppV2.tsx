@@ -15,6 +15,8 @@ import { ToastStack } from "./blocks/ToastStack";
 import { BotSettingsView } from "./bots/BotSettingsView";
 import { HostsView } from "./hosts/HostsView";
 import { KnowledgeMemoryView } from "./knowledge/KnowledgeMemoryView";
+import { useKnowledgeTarget } from "./knowledge/memory-target";
+import { ProjectsView } from "./projects/ProjectsView";
 import { SchedulePage } from "./schedule/SchedulePage";
 import { SettingsSheet } from "./settings/SettingsSheet";
 import { useApplyV2Prefs } from "./settings/v2-prefs";
@@ -32,13 +34,15 @@ function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
 		const entry = activeSessionId ? s.bySession[activeSessionId] : undefined;
 		return !entry || (entry.messages.length === 0 && !entry.streaming);
 	});
-	const route = resolveV2Route(view, showEmpty);
+	const knowledgeLayer = useKnowledgeTarget((s) => s.layer);
+	const route = resolveV2Route(view, showEmpty, knowledgeLayer);
 	if (route.kind === "home") return <HomeBlock />;
 	if (route.kind === "conversation") return <ConversationBlock />;
 	if (route.kind === "bots") return <BotSettingsView />;
 	if (route.kind === "skills") return <SkillsView />;
 	if (route.kind === "schedule") return <SchedulePage />;
 	if (route.kind === "hosts") return <HostsView />;
+	if (route.kind === "projects") return <ProjectsView />;
 	return <KnowledgeMemoryView key={route.layer} initialLayer={route.layer} />;
 }
 

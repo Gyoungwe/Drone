@@ -62,6 +62,7 @@ vi.mock("../components/workbench/WorkbenchNav", () => ({
 }));
 
 vi.mock("./bots/BotSettingsView", () => ({ BotSettingsView: () => <div data-testid="v2-bot-settings" /> }));
+vi.mock("./projects/ProjectsView", () => ({ ProjectsView: () => <div data-testid="v2-projects" /> }));
 vi.mock("./skills/SkillsView", () => ({ SkillsView: () => <div data-testid="v2-skills" /> }));
 vi.mock("./knowledge/KnowledgeMemoryView", () => ({
 	KnowledgeMemoryView: (props: { initialLayer?: string }) => (
@@ -112,7 +113,7 @@ describe("AppV2 sidebar", () => {
 
 	it("falls back to home for old destinations V2 dropped, keeping the confirm layer", () => {
 		useSessionsStore.setState({ activeSessionId: "s-4" });
-		for (const view of ["projects", "plugin:demo:view"] as const) {
+		for (const view of ["plugin:demo:view"] as const) {
 			useUiStore.setState({ view });
 			const { unmount } = render(<AppV2 />);
 			expect(screen.getByTestId("v2-home")).toBeTruthy();
@@ -128,6 +129,15 @@ describe("AppV2 bots", () => {
 		useUiStore.setState({ view: "bots" });
 		render(<AppV2 />);
 		expect(screen.getByTestId("v2-bot-settings")).toBeTruthy();
+	});
+});
+
+describe("AppV2 projects", () => {
+	it("the sidebar Projects entry opens the V2 project space", () => {
+		useSessionsStore.setState({ activeSessionId: "s-7" });
+		useUiStore.setState({ view: "projects" });
+		render(<AppV2 />);
+		expect(screen.getByTestId("v2-projects")).toBeTruthy();
 	});
 });
 

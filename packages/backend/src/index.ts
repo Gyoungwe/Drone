@@ -89,6 +89,7 @@ export {
 	type PermissionModeRef,
 } from "./permissions/extension";
 export { PermissionGate, type PermissionRequestMeta, type PermissionResponder } from "./permissions/gate";
+export { createProjectAgentsService, type ProjectAgentsService } from "./project/project-agents";
 export { createProjectRoster, type ProjectRoster } from "./project/project-roster";
 export { createProjectSpaceService, type ProjectSpaceService } from "./project/project-space";
 export {

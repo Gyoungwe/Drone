@@ -12,6 +12,8 @@ vi.mock("../api", () => ({
 }));
 
 import { useContextMenuStore } from "../components/ui/ContextMenu";
+import { useProjectsStore } from "../stores/projects";
+import { useUiStore } from "../stores/ui";
 import { buildProjectMenu, moveSessionTo, openProjectMenu } from "./project-actions";
 
 const t = ((key: string) => key) as Parameters<typeof buildProjectMenu>[1];
@@ -66,5 +68,20 @@ describe("项目右键菜单：信任 / 取消信任", () => {
 		expect(item?.label).toBe("workbench.v2Sidebar.untrustProject");
 		item?.onSelect();
 		await vi.waitFor(() => expect(piMock.reviewProjectTrust).toHaveBeenCalledWith("/work/p"));
+	});
+});
+
+describe("项目右键「打开项目空间」", () => {
+	it("先选中该项目，再切到项目空间页；日常空间也有这一项", () => {
+		useUiStore.getState().setView("chat");
+		const item = buildProjectMenu(group, t)
+			.flat()
+			.find((i) => i.id === "openSpace");
+		expect(item?.label).toBe("workbench.v2Sidebar.openProjectSpace");
+		item?.onSelect();
+		expect(useProjectsStore.getState().selectedCwd).toBe("/work/p");
+		expect(useUiStore.getState().view).toBe("projects");
+		const daily = buildProjectMenu({ ...group, daily: true }, t).flat();
+		expect(daily.map((i) => i.id)).toEqual(["newTask", "openSpace", "reveal"]);
 	});
 });

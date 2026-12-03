@@ -54,9 +54,16 @@ export function buildMoveMenu(
 	];
 }
 
-function startTaskIn(cwd: string): void {
+/** 在该项目起一份新会话草稿并切到聊天（侧栏菜单与项目空间共用） */
+export function startTaskIn(cwd: string): void {
 	useUiStore.getState().setView("chat");
 	useSessionsStore.getState().createDraftSession(cwd);
+}
+
+/** 「打开项目空间」：先选中该项目，再切到项目空间页 */
+export function openProjectSpace(cwd: string): void {
+	useProjectsStore.getState().select(cwd);
+	useUiStore.getState().setView("projects");
 }
 
 function renameProject(group: SidebarProjectGroupData, t: T): void {
@@ -103,7 +110,7 @@ export async function openProjectMenu(x: number, y: number, group: SidebarProjec
 	useContextMenuStore.getState().open(x, y, buildProjectMenu(group, t, trust));
 }
 
-/** 项目右键菜单：在此新建任务 / 在访达中显示 / 重命名 / 从列表移除 / 信任 / 删除项目（日常空间只有前两项）。 */
+/** 项目右键菜单：在此新建任务 / 打开项目空间 / 在访达中显示 / 重命名 / 从列表移除 / 信任 / 删除项目（日常空间只有前三项）。 */
 export function buildProjectMenu(
 	group: SidebarProjectGroupData,
 	t: T,
@@ -111,6 +118,11 @@ export function buildProjectMenu(
 ): ContextMenuGroups {
 	const open: ContextMenuGroups[number] = [
 		{ id: "newTask", label: t("workbench.v2Sidebar.newTaskHere"), onSelect: () => startTaskIn(group.cwd) },
+		{
+			id: "openSpace",
+			label: t("workbench.v2Sidebar.openProjectSpace"),
+			onSelect: () => openProjectSpace(group.cwd),
+		},
 		{
 			id: "reveal",
 			label: t("workbench.v2Sidebar.reveal"),

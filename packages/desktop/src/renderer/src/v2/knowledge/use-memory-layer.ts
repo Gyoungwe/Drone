@@ -1,8 +1,9 @@
 import type { MemoryEntryView } from "@drone/shared";
 import { useMemoryPage } from "../../components/memory/use-memory-page";
 import { useSessionsStore } from "../../stores/sessions";
+import { useKnowledgeTarget } from "./memory-target";
 
-/** 记忆层的真实数据：当前项目目录（与旧记忆页同源）下两层记忆，按页内搜索词过滤。 */
+/** 记忆层的真实数据：项目空间指定的项目或当前会话目录（与旧记忆页同源）下两层记忆，按页内搜索词过滤。 */
 
 export type MemoryPage = ReturnType<typeof useMemoryPage>;
 
@@ -23,7 +24,10 @@ export function matchesQuery(entry: MemoryEntryView, query: string): boolean {
 }
 
 export function useMemoryLayer(): MemoryLayerData {
-	const cwd = useSessionsStore((s) => s.cwd);
+	const sessionCwd = useSessionsStore((s) => s.cwd);
+	// 项目空间跳进来时看指定项目，否则跟随当前会话目录
+	const target = useKnowledgeTarget((s) => s.cwd);
+	const cwd = target ?? sessionCwd;
 	const page = useMemoryPage(cwd);
 	const entries = page.entries;
 	const project = cwd && entries?.projectAvailable ? (entries.project ?? []) : null;
