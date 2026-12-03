@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -244,5 +252,67 @@ describe("bundled wins over auto-discovered copies (BATCH1 review)", () => {
 		await loader.reload();
 		expect(loader.getExtensions().errors).toEqual([]);
 		expect(loadedPaths(loader).filter((path) => path.startsWith(copy))).toEqual([]);
+	});
+});
+
+describe("bundled wins over host copies reached through symlinks, the folder itself, or nesting (BATCH1 re-review)", () => {
+	const hostPackage = (at: string, name: string, entry = "index.ts") => {
+		mkdirSync(at, { recursive: true });
+		writeFileSync(join(at, "package.json"), JSON.stringify({ name, pi: { extensions: [`./${entry}`] } }));
+		writeFileSync(join(at, entry), `throw new Error('host copy ran: ${name}');\n`);
+		return join(at, entry);
+	};
+	const load = async (world: ReturnType<typeof packageWorld>) => {
+		const settingsManager = world.settings();
+		const scope = { cwd: world.project, agentDir: world.agentDir, settingsManager };
+		const loader = new DefaultResourceLoader({ ...scope, ...bundledWinsOptions(scope, [], {}) });
+		await loader.reload();
+		return loader;
+	};
+	const discovered = (world: ReturnType<typeof packageWorld>, loader: DefaultResourceLoader) =>
+		loadedPaths(loader).filter(
+			(path) =>
+				path.startsWith(join(world.agentDir, "extensions")) ||
+				path.startsWith(join(world.project, ".pi", "extensions")),
+		);
+
+	it("skips a symlinked single file, the extensions/ folder as a package, and a host package nested in a wrapper", async () => {
+		const world = packageWorld();
+		const user = join(world.agentDir, "extensions");
+		const projectExt = join(world.project, ".pi", "extensions");
+		mkdirSync(projectExt, { recursive: true });
+		const linked = hostPackage(join(world.agentDir, "..", "host-src"), "@GyoungWe/pi-core");
+		symlinkSync(linked, join(projectExt, "pi-core.ts"));
+		hostPackage(user, "@gyoungwe/whole-folder", "main.ts");
+		writeFileSync(join(user, "README.md"), "");
+		const wrapper = join(world.project, ".pi", "extensions", "wrapper");
+		mkdirSync(wrapper, { recursive: true });
+		writeFileSync(
+			join(wrapper, "package.json"),
+			JSON.stringify({ name: "wrapper", pi: { extensions: ["./vendor/host/index.ts"] } }),
+		);
+		hostPackage(join(wrapper, "vendor", "host"), "@gyoungwe/nested");
+		writeFileSync(join(world.official, "index.ts"), "throw new Error('old host package ran');\n");
+		const loader = await load(world);
+		expect(loader.getExtensions().errors).toEqual([]);
+		expect(discovered(world, loader)).toEqual([]);
+	});
+
+	it("still loads third-party single files, even in a project whose own package.json is a host name", async () => {
+		const world = packageWorld();
+		writeFileSync(join(world.project, "package.json"), JSON.stringify({ name: "@gyoungwe/drone" }));
+		const projectExt = join(world.project, ".pi", "extensions");
+		mkdirSync(projectExt, { recursive: true });
+		writeFileSync(join(projectExt, "mine.ts"), "export default function () {}\n");
+		const outside = join(world.agentDir, "..", "loose");
+		mkdirSync(outside, { recursive: true });
+		writeFileSync(join(outside, "tool.ts"), "export default function () {}\n");
+		mkdirSync(join(world.agentDir, "extensions"), { recursive: true });
+		symlinkSync(join(outside, "tool.ts"), join(world.agentDir, "extensions", "tool.ts"));
+		const loader = await load(world);
+		expect(loader.getExtensions().errors).toEqual([]);
+		expect(discovered(world, loader).sort()).toEqual(
+			[join(projectExt, "mine.ts"), join(world.agentDir, "extensions", "tool.ts")].sort(),
+		);
 	});
 });

@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES, npmPackageName } from "@drone/shared";
 import type { ExtensionFactory, LoadSkillsResult } from "@earendil-works/pi-coding-agent";
 import { isInternalDroneScope } from "../packages/first-party-releases";
@@ -84,9 +84,36 @@ export function listedPackageRoots(
 type SkillsOverride = (base: LoadSkillsResult) => LoadSkillsResult;
 type PackageLoaderBase = { extensionFactoryForPath?: PathFactory; extensionsOverride?: ExtensionsOverride };
 
+const realOrSelf = (path: string) => (existsSync(path) ? realpathSync(path) : path);
+
+/** Folders Pi auto-discovers extensions in. */
+const autoExtensionDirs = (cwd: string, agentDir: string) => [
+	join(agentDir, "extensions"),
+	join(cwd, ".pi", "extensions"),
+];
+
+/**
+ * An auto-discovered entry whose real file sits in a host package: a symlinked single file, the
+ * `extensions/` folder itself as a package, or a host package nested in a wrapper. The nearest
+ * package.json (or plugin.manifest.json) decides; a plain file never looks above its `extensions/`.
+ */
+function isDiscoveredHostEntry(autoDirs: readonly string[], path: string): boolean {
+	const dir = autoDirs.find((candidate) => insidePath(candidate, path));
+	if (!dir || !existsSync(path)) return false;
+	const real = realpathSync(path);
+	const stop = insidePath(realOrSelf(dir), real) ? realOrSelf(dir) : undefined;
+	for (let at = dirname(real); ; at = dirname(at)) {
+		if (existsSync(join(at, "package.json")) || existsSync(join(at, "plugin.manifest.json"))) {
+			const manifest = manifestOf(at);
+			return isHostPackage(at, typeof manifest?.name === "string" ? manifest.name : undefined, manifest);
+		}
+		if (at === stop || dirname(at) === at) return false;
+	}
+}
+
 /** Package folders Pi auto-discovers in `<agentDir>/extensions/` and `<cwd>/.pi/extensions/`. */
 function discoveredHostPackageRoots(cwd: string, agentDir: string): string[] {
-	return [join(agentDir, "extensions"), join(cwd, ".pi", "extensions")].flatMap((dir) =>
+	return autoExtensionDirs(cwd, agentDir).flatMap((dir) =>
 		existsSync(dir)
 			? readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
 					const root = join(dir, entry.name);
@@ -129,13 +156,17 @@ export function bundledWinsOptions(
 	const shadowed = () => shadowedHostPackageRoots(cwd, agentDir, settingsManager);
 	const inside = (roots: readonly string[], path: string | undefined) =>
 		path !== undefined && roots.some((root) => insidePath(root, path));
+	const autoDirs = autoExtensionDirs(cwd, agentDir);
+	const blocked = (roots: readonly string[], path: string) =>
+		inside(roots, path) || isDiscoveredHostEntry(autoDirs, path);
 	const { extensionFactoryForPath: factory, extensionsOverride: override } = base;
 	return {
-		extensionFactoryForPath: async (path) => (inside(shadowed(), path) ? BLOCKED_EXTENSION : factory?.(path)),
+		extensionFactoryForPath: async (path) =>
+			blocked(shadowed(), path) ? BLOCKED_EXTENSION : factory?.(path),
 		extensionsOverride: (result) => {
 			const next = override ? override(result) : result;
 			const roots = shadowed();
-			return { ...next, extensions: next.extensions.filter((extension) => !inside(roots, extension.path)) };
+			return { ...next, extensions: next.extensions.filter((extension) => !blocked(roots, extension.path)) };
 		},
 		skillsOverride: (result) => {
 			const roots = shadowed();
