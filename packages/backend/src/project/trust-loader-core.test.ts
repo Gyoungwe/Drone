@@ -28,7 +28,7 @@ describe("trust loader project memory", () => {
 		expect(prompt(cwd)).toEqual(["desktop"]);
 	});
 
-	it("injects the project's memory index from the host, without a core plugin", () => {
+	it("never injects the old host memory index, with or without a core plugin (T756)", () => {
 		const cwd = project();
 		writeMemory(cwd, {
 			name: "Cluster",
@@ -36,7 +36,7 @@ describe("trust loader project memory", () => {
 			type: "reference",
 			body: "ssh hpc01",
 		});
-		expect(prompt(cwd).some((part) => part.includes("SLURM on hpc01"))).toBe(true);
+		expect(prompt(cwd)).toEqual(["desktop"]);
 	});
 
 	it("leaves the file-memory index to a bundled pi-core (its read-only entry injects its own)", () => {

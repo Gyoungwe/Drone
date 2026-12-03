@@ -3,7 +3,7 @@ import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-
 import { type Static, Type } from "typebox";
 import { canModify, type MemoryActor, type MemoryLayer } from "../memory/author";
 import { memoryLedger } from "../memory/ledger";
-import { decideMemoryPlacement, type MemoryPlacementJudge, projectLayerAvailable } from "../memory/placement";
+import { projectLayerAvailable } from "../memory/placement";
 import type { MemoryStore } from "../memory/store";
 import { forgetMemory, memoryDir, readMemoryFile, writeMemoryEntry } from "../project/project-memory";
 
@@ -98,8 +98,6 @@ export function assertMemoryLayer(
 export interface MemoryToolHost {
 	store: () => MemoryStore | undefined;
 	writer: (sessionId: string) => Promise<MemoryWriter | undefined>;
-	/** 记忆归属（决策模型落点，只会更严）；缺省用确定性规则。 */
-	place?: MemoryPlacementJudge;
 }
 
 type Ctx = { cwd: string; isProjectTrusted(): boolean; sessionManager?: { getSessionId(): string } };
@@ -170,7 +168,7 @@ export function makeOwnedMemorySaveTool(host?: MemoryToolHost): ToolDefinition<t
 			const writer = host && sessionId ? await host.writer(sessionId) : undefined;
 			if (params.action === "forget" || params.action === "read")
 				return forgetOrRead(params, ctx, store, writer);
-			return saveMemory(params, { ctx, store, writer, sessionId, place: host?.place });
+			return saveMemory(params, { ctx, store, writer });
 		},
 	};
 }
@@ -180,33 +178,23 @@ interface SaveContext {
 	ctx: Ctx;
 	store: MemoryStore | undefined;
 	writer: MemoryWriter | undefined;
-	sessionId: string | undefined;
-	place: MemoryPlacementJudge | undefined;
 }
 
-/** 写一条 feedback / user 记忆：先定层（决策模型或确定性规则），再按 bot 的记忆开放程度判定能否写。 */
+/** 写一条 feedback / user 记忆：指定的层优先，其次 bot 默认层，再次项目层（没有项目时全局层）；再按开放程度判定。 */
 async function saveMemory(
 	params: SaveParams,
 	save: SaveContext,
 ): Promise<AgentToolResult<MemorySaveDetails>> {
-	const { ctx, store, writer, sessionId } = save;
+	const { ctx, store, writer } = save;
 	const actor = writer?.author ?? null;
 	const type = params.type;
 	const name = params.name?.trim();
 	const body = params.body?.trim();
 	if (type !== "feedback" && type !== "user") throw new Error('type must be "feedback" or "user"');
 	if (!name || !body) throw new Error("`name` and `body` are required");
-	const placement = {
-		text: body,
-		...(params.layer ? { requested: params.layer } : {}),
-		...(writer?.botDefault ? { botDefault: writer.botDefault } : {}),
-		projectAvailable: projectLayerAvailable(ctx.cwd),
-	};
-	const placed = save.place
-		? await save.place(placement, { sessionId, kind: type, title: name })
-		: decideMemoryPlacement(placement);
-	if (placed.layer === "skip") throw new Error(`memory not saved: ${placed.reason}`);
-	assertMemoryLayer(writer?.access, placed.layer, "write");
+	const wanted = params.layer ?? writer?.botDefault ?? "project";
+	const layer = wanted === "project" && !projectLayerAvailable(ctx.cwd) ? "global" : wanted;
+	assertMemoryLayer(writer?.access, layer, "write");
 	const entry = {
 		type,
 		name,
@@ -215,14 +203,14 @@ async function saveMemory(
 		...(actor ? { claim: params.claim ?? ("judgment" as const) } : {}),
 	};
 	const saved = store
-		? memoryLedger(store).saveFile(actor, placed.layer, ctx.cwd, entry)
-		: compatWrite(ctx.cwd, entry, placed.layer);
+		? memoryLedger(store).saveFile(actor, layer, ctx.cwd, entry)
+		: compatWrite(ctx.cwd, entry, layer);
 	const note = saved.renamed ? `\n同名记忆是别人记的，没有覆盖，已另存为 ${saved.file}。` : "";
 	return {
 		content: text(
-			`已记住：${name}\n(file: ${saved.file}; layer: ${placed.layer}; undo with action "forget")${note}`,
+			`已记住：${name}\n(file: ${saved.file}; layer: ${layer}; undo with action "forget")${note}`,
 		),
-		details: { action: "save", file: saved.file, name, layer: placed.layer, renamed: saved.renamed },
+		details: { action: "save", file: saved.file, name, layer: layer, renamed: saved.renamed },
 	};
 }
 

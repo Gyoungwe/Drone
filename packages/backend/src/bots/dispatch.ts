@@ -1,6 +1,5 @@
 import { PROTECTED_KNOWLEDGE_AGENTS } from "@drone/shared";
 import { botAuthor } from "../memory/author";
-import type { MemoryPlacementJudge } from "../memory/placement";
 import type { MemoryStore } from "../memory/store";
 import type { PermissionRequestMeta } from "../permissions/gate";
 import type { DefaultResourceLoader, InlineExtension } from "../session-engine/sdk";
@@ -65,8 +64,6 @@ export function childSkills(bot: SubagentDefinition["bot"]): ChildSkillOptions {
 export interface ChildMemoryHost {
 	runs: { liveIdentity(sessionId: string): BotIdentity | undefined };
 	memoryStore?(): MemoryStore | undefined;
-	/** 记忆归属的决策模型落点（只会更严）；缺省用确定性规则。 */
-	memoryPlacement?(): MemoryPlacementJudge | undefined;
 }
 
 /**
@@ -82,11 +79,9 @@ export function botMemory(
 	const bot = input.agent.bot;
 	const store = host?.memoryStore?.();
 	if (!host || !store || !bot || !hasBotMemory(bot)) return [];
-	const place = host.memoryPlacement?.();
 	const access = botMemoryAccess(bot);
 	const writer: MemoryToolHost = {
 		store: () => store,
-		...(place ? { place } : {}),
 		writer: async (sessionId) => {
 			const identity = host.runs.liveIdentity(sessionId);
 			if (!identity) return undefined;

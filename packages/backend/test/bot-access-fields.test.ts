@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { BotMemoryAccess } from "@drone/shared";
 import type { ExtensionAPI, ExtensionContext, ToolCallEvent } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
-import { childIndex, mainReadableLayers, sessionMemoryTools } from "../src/bots/bot-memory";
+import { childIndex, mainReadableLayers } from "../src/bots/bot-memory";
 import type { BotMeta } from "../src/bots/definition";
 import { parseBotFile } from "../src/bots/definition";
 import { serializeDefinition } from "../src/bots/definition-file";
@@ -12,7 +12,6 @@ import { assertBotDispatchable } from "../src/bots/dispatch";
 import { BotRuntime } from "../src/bots/runtime";
 import { routineBots } from "../src/dispatch/host";
 import { MemoryStore } from "../src/memory/store";
-import { desktopLoaderOptions } from "../src/project/trust-loader";
 import { canonicalProjectId } from "../src/project-id";
 import { BotService } from "../src/services/bots";
 import type { ToolDefinition } from "../src/session-engine/sdk";
@@ -221,32 +220,11 @@ describe("memory access", () => {
 });
 
 describe("the main session follows the main bot's memoryAccess", () => {
-	const mainBots = (memoryAccess: BotMemoryAccess) => ({
-		identityForSession: async () => ({
-			botId: "main",
-			name: "Main",
-			source: "builtin" as const,
-			role: "main" as const,
-		}),
-		mainBot: async () => ({ bot: { memoryAccess } }),
-	});
-
-	it("drops the project index from the system prompt, reads only open layers and refuses read-only writes", async () => {
-		const { project, store, host, run } = memoryWorld();
-		await run(makeOwnedMemorySaveTool(host()), entry("项目偏好", "project"));
-		const prompt = (index: boolean) =>
-			(
-				desktopLoaderOptions({ appendSystemPrompt: [], additionalSkillPaths: [] }, project, [], index) as {
-					appendSystemPrompt: string[];
-				}
-			).appendSystemPrompt.join("\n");
-		expect(prompt(true)).toContain("项目偏好");
-		expect(prompt(false)).not.toContain("项目偏好");
-		const bots = mainBots({ global: "read", project: "off" });
+	it("recalls observations only from the layers its definition leaves open", async () => {
+		const bots = {
+			mainBot: async () => ({ bot: { memoryAccess: { global: "read", project: "off" } as const } }),
+		};
 		expect(await mainReadableLayers(bots)()).toEqual(["global"]);
-		const [save] = sessionMemoryTools(store, bots);
-		await expect(run(save, entry("x", "global"))).rejects.toThrow(/全局记忆只有读权限/);
-		await expect(run(save, entry("y", "project"))).rejects.toThrow(/项目记忆已关闭/);
 	});
 });
 

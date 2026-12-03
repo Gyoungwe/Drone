@@ -12,7 +12,7 @@ import { manifestFor } from "./fixtures/bundled-bots";
 
 // T750 review. With pi-core bundled, file memory and the task list belong to it (owner's decision:
 // memory comes from the extension). Pi lets SDK custom tools replace same-named extension tools
-// (see memory-save-shadow-sdk.test.mjs), so the host must not register its own `memory_save` or
+// (Pi registers customTools last), so the host must not register its own `memory_save` or
 // `todo`, and must not inject the old `.pi/memory` / global indexes next to pi-core's own index:
 // otherwise the main session keeps writing and reading the old directory, which the memory page
 // (pi-core) no longer shows, and an entry the user deleted there is still in the system prompt.

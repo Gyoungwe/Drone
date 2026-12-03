@@ -119,7 +119,6 @@ export class SessionService extends SessionServiceApi {
 		memory: () => this.options.memory,
 		keyProtector: () => this.options.hostKeyProtector,
 		keyDir: () => this.options.userDataDir,
-		memoryPlacement: () => this.landings.memoryPlacement,
 	});
 	readonly subagentPanel = new SubagentPanelService({
 		discover: (cwd, options) => this.bots.discover(cwd, options),
