@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import type { MemoryEntries, MemoryEntryView, SessionMeta } from "@drone/shared";
+import type {
+	MemoryEntries,
+	MemoryEntryView,
+	ProjectAgentsFile,
+	ProjectMeta,
+	SessionMeta,
+} from "@drone/shared";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,10 +15,12 @@ import { useAskCountsStore } from "../../stores/ask-counts";
 import { useProjectTrustStore } from "../../stores/project-trust";
 import { useProjectsStore } from "../../stores/projects";
 import { useSessionsStore } from "../../stores/sessions";
+import { useToastsStore } from "../../stores/toasts";
 import { useUiStore } from "../../stores/ui";
 import { useConfirmStore } from "../confirm-store";
 import { useKnowledgeTarget } from "../knowledge/memory-target";
 import { ProjectsView } from "./ProjectsView";
+import { useProjectSpaceStore } from "./use-project-meta";
 
 vi.stubGlobal("React", React);
 
@@ -49,6 +57,13 @@ const sessions = [
 	session("a3", "/work/alpha", "通路富集", NOW - 2000),
 	session("b1", "/work/beta", "审稿返修"),
 ];
+const agentsFile = (text: string | null, extra: Partial<ProjectAgentsFile> = {}): ProjectAgentsFile => ({
+	trusted: true,
+	exists: text !== null,
+	tooLarge: false,
+	text: text ?? "",
+	...extra,
+});
 const trusted = { trusted: true, decision: true, protectedResources: true };
 const memory: MemoryEntries = {
 	projectAvailable: true,
@@ -64,7 +79,14 @@ function makePi() {
 		getProjectTrust: vi.fn(async () => trusted),
 		reviewProjectTrust: vi.fn(async () => trusted),
 		ensureProjectTrust: vi.fn(async () => true),
-		previewFile: vi.fn(async () => ({ text: "# 研究口径\n只用 GRCh38", truncated: false })),
+		readProjectAgents: vi.fn(async (): Promise<ProjectAgentsFile> => agentsFile("# 研究口径\n只用 GRCh38")),
+		writeProjectAgents: vi.fn(async (_cwd: string, text: string) => agentsFile(text)),
+		getProjectMeta: vi.fn(async (_cwd: string): Promise<ProjectMeta> => ({})),
+		setProjectMeta: vi.fn(async (_cwd: string, patch: ProjectMeta): Promise<ProjectMeta> => patch),
+		addProject: vi.fn(async (cwd: string) => ({
+			root: cwd,
+			roster: { projects: [cwd], legacyImported: true },
+		})),
 		fileAction: vi.fn(async () => null),
 		listBots: vi.fn(async () => []),
 		listBotRuns: vi.fn(async () => ({ runs: [] })),
@@ -82,6 +104,9 @@ beforeEach(() => {
 	useI18nStore.setState({ language: "zh" });
 	setDailyDirForTest("/home/.drone/daily");
 	useProjectTrustStore.setState({ states: {} });
+	useProjectSpaceStore.setState({ meta: {}, pending: {}, archived: {}, migration: "idle" });
+	useConfirmStore.setState({ pending: null });
+	useToastsStore.setState({ toasts: [] });
 	useAskCountsStore.setState({ bySession: { a1: 1 } });
 	useProjectsStore.setState({ allSessions: sessions, loaded: true, selectedCwd: "/work/alpha", search: "" });
 	useUiStore.getState().setView("projects");
@@ -175,8 +200,10 @@ describe("V2 项目空间：降级空状态与跳转", () => {
 	});
 });
 
+const toastTitles = () => useToastsStore.getState().toasts.map((toast) => toast.titleKey);
+
 describe("V2 项目空间：AGENTS.md 与信任", () => {
-	it("浏览只做只读查询：不弹信任窗、不写本机偏好", async () => {
+	it("浏览只做只读查询：不弹信任窗、不写任何东西", async () => {
 		render(<ProjectsView />);
 		tab("工作区配置");
 		await screen.findByTestId("v2-proj-agents-text");
@@ -185,33 +212,112 @@ describe("V2 项目空间：AGENTS.md 与信任", () => {
 		expect(host.pi.getProjectTrust).toHaveBeenCalledWith("/work/alpha");
 		expect(host.pi.ensureProjectTrust).not.toHaveBeenCalled();
 		expect(host.pi.reviewProjectTrust).not.toHaveBeenCalled();
+		expect(host.pi.writeProjectAgents).not.toHaveBeenCalled();
+		expect(host.pi.setProjectMeta).not.toHaveBeenCalled();
 		expect(localStorage.getItem("drone.v2.projects")).toBeNull();
 	});
 
-	it("已信任且文件存在：显示 AGENTS.md 内容，按项目目录限定读取", async () => {
+	it("文件存在：经后端读出 AGENTS.md 内容，可用默认编辑器打开", async () => {
 		render(<ProjectsView />);
 		tab("工作区配置");
 		expect((await screen.findByTestId("v2-proj-agents-text")).textContent).toContain("只用 GRCh38");
-		expect(host.pi.previewFile).toHaveBeenCalledWith("AGENTS.md", "/work/alpha", true);
+		expect(host.pi.readProjectAgents).toHaveBeenCalledWith("/work/alpha");
 		fireEvent.click(screen.getByRole("button", { name: "用默认编辑器打开" }));
 		expect(host.pi.fileAction).toHaveBeenCalledWith("openDefault", "AGENTS.md", "/work/alpha", null);
 	});
 
-	it("文件不存在：空状态", async () => {
-		host.pi.previewFile.mockRejectedValue(new Error("ENOENT: no such file or directory"));
+	it("文件不存在：空状态，可以「编辑」新建", async () => {
+		host.pi.readProjectAgents.mockResolvedValue(agentsFile(null));
 		render(<ProjectsView />);
 		tab("工作区配置");
 		expect((await screen.findByTestId("v2-proj-agents-missing")).textContent).toContain("还没有 AGENTS.md");
+		expect(screen.getByRole("button", { name: "编辑" })).toBeTruthy();
 	});
 
-	it("未信任：只提示，不读文件；「复核信任…」才走信任确认", async () => {
+	it("超过 64 KB：不显示正文、不能编辑，只给编辑器打开", async () => {
+		host.pi.readProjectAgents.mockResolvedValue(agentsFile(null, { exists: true, tooLarge: true }));
+		render(<ProjectsView />);
+		tab("工作区配置");
+		expect((await screen.findByTestId("v2-proj-agents-tooLarge")).textContent).toContain("64 KB");
+		expect(screen.queryByRole("button", { name: "编辑" })).toBeNull();
+		expect(screen.getByRole("button", { name: "用默认编辑器打开" })).toBeTruthy();
+	});
+
+	it("未信任：只读提示、没有编辑；「复核信任…」才走信任确认", async () => {
 		host.pi.getProjectTrust.mockResolvedValue({ trusted: false, decision: false, protectedResources: true });
+		host.pi.readProjectAgents.mockResolvedValue(agentsFile(null, { trusted: false }));
 		render(<ProjectsView />);
 		tab("工作区配置");
 		expect(await screen.findByTestId("v2-proj-agents-untrusted")).toBeTruthy();
-		expect(host.pi.previewFile).not.toHaveBeenCalled();
+		expect(screen.queryByRole("button", { name: "编辑" })).toBeNull();
 		fireEvent.click(screen.getByRole("button", { name: "复核信任…" }));
 		await waitFor(() => expect(host.pi.reviewProjectTrust).toHaveBeenCalledWith("/work/alpha"));
+	});
+});
+
+describe("V2 项目空间：编辑 AGENTS.md", () => {
+	it("保存前二次确认并写明会读进每次会话的上下文；取消不写，确认后写入并显示回读内容", async () => {
+		render(<ProjectsView />);
+		tab("工作区配置");
+		fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+		fireEvent.change(screen.getByTestId("v2-proj-agents-editor"), { target: { value: "# 新口径" } });
+		fireEvent.click(screen.getByRole("button", { name: "保存" }));
+		await waitFor(() => expect(useConfirmStore.getState().pending?.body).toContain("每次会话的上下文"));
+		useConfirmStore.getState().settle(false);
+		await waitFor(() => expect(useConfirmStore.getState().pending).toBeNull());
+		expect(host.pi.writeProjectAgents).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("button", { name: "保存" }));
+		await waitFor(() => expect(useConfirmStore.getState().pending).not.toBeNull());
+		useConfirmStore.getState().settle(true);
+		expect((await screen.findByTestId("v2-proj-agents-text")).textContent).toBe("# 新口径");
+		expect(host.pi.writeProjectAgents).toHaveBeenCalledExactlyOnceWith("/work/alpha", "# 新口径");
+	});
+
+	it("写入被拒：给出提示并留在编辑态", async () => {
+		host.pi.writeProjectAgents.mockRejectedValue(new Error("项目未信任，不能写 AGENTS.md"));
+		render(<ProjectsView />);
+		tab("工作区配置");
+		fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+		fireEvent.click(screen.getByRole("button", { name: "保存" }));
+		await waitFor(() => expect(useConfirmStore.getState().pending).not.toBeNull());
+		useConfirmStore.getState().settle(true);
+		await waitFor(() => expect(toastTitles()).toContain("contextMenu.failed"));
+		expect(screen.getByTestId("v2-proj-agents-editor")).toBeTruthy();
+	});
+});
+
+describe("V2 项目空间：课题元数据走后端", () => {
+	it("从后端读出简介并显示；失焦后写回后端", async () => {
+		host.pi.getProjectMeta.mockResolvedValue({ description: "纤维化微环境" });
+		render(<ProjectsView />);
+		tab("工作区配置");
+		const input = await screen.findByDisplayValue("纤维化微环境");
+		fireEvent.change(input, { target: { value: "细胞互作" } });
+		fireEvent.blur(input);
+		await waitFor(() =>
+			expect(host.pi.setProjectMeta).toHaveBeenCalledWith("/work/alpha", { description: "细胞互作" }),
+		);
+		expect(localStorage.getItem("drone.v2.projects")).toBeNull();
+	});
+
+	it("写入失败给出提示，保留草稿", async () => {
+		host.pi.setProjectMeta.mockRejectedValue(new Error("项目未信任"));
+		render(<ProjectsView />);
+		tab("工作区配置");
+		const input = await screen.findByRole("textbox", { name: "一句话简介" });
+		fireEvent.change(input, { target: { value: "草稿" } });
+		fireEvent.blur(input);
+		await waitFor(() => expect(toastTitles()).toContain("contextMenu.failed"));
+		expect((input as HTMLInputElement).value).toBe("草稿");
+	});
+
+	it("日常空间不存课题元数据：不读不写，只给说明", async () => {
+		useProjectsStore.setState({ selectedCwd: "/home/.drone/daily" });
+		render(<ProjectsView />);
+		tab("工作区配置");
+		expect(await screen.findByTestId("v2-proj-daily-meta")).toBeTruthy();
+		expect(host.pi.getProjectMeta).not.toHaveBeenCalledWith("/home/.drone/daily");
+		expect(screen.queryByRole("textbox", { name: "一句话简介" })).toBeNull();
 	});
 });
 
@@ -235,6 +341,33 @@ describe("V2 项目空间：归档与新建", () => {
 		expect(host.pi.deleteSession).not.toHaveBeenCalled();
 		expect(host.pi.fileAction).not.toHaveBeenCalled();
 		expect(useProjectsStore.getState().allSessions).toHaveLength(4);
+	});
+
+	it("新建：项目名册登记失败给出提示，什么都不写", async () => {
+		host.pi.pickDirectory.mockResolvedValue("/work/gamma");
+		host.pi.addProject.mockRejectedValue(new Error("不能添加日常空间"));
+		render(<ProjectsView />);
+		fireEvent.click(await screen.findByRole("button", { name: /新建$/ }));
+		const dialog = await screen.findByTestId("v2-proj-create");
+		fireEvent.change(within(dialog).getByLabelText("一句话简介"), { target: { value: "简介" } });
+		fireEvent.click(within(dialog).getByRole("button", { name: "选择文件夹…" }));
+		await waitFor(() => expect(toastTitles()).toContain("workbench.v2Projects.createFailed"));
+		expect(host.pi.setProjectMeta).not.toHaveBeenCalled();
+		expect(screen.getByTestId("v2-proj-create")).toBeTruthy();
+	});
+
+	it("新建：登记成功且已信任后把简介写进后端元数据", async () => {
+		host.pi.pickDirectory.mockResolvedValue("/work/gamma");
+		render(<ProjectsView />);
+		fireEvent.click(await screen.findByRole("button", { name: /新建$/ }));
+		const dialog = await screen.findByTestId("v2-proj-create");
+		fireEvent.change(within(dialog).getByLabelText("一句话简介"), { target: { value: "简介" } });
+		fireEvent.click(within(dialog).getByRole("button", { name: "选择文件夹…" }));
+		await waitFor(() =>
+			expect(host.pi.setProjectMeta).toHaveBeenCalledWith("/work/gamma", { description: "简介" }),
+		);
+		expect(host.pi.addProject).toHaveBeenCalledWith("/work/gamma");
+		expect(toastTitles()).toContain("workbench.v2Projects.created");
 	});
 
 	it("新建：模板标「即将支持」；只走 addProject，取消选文件夹什么都不写", async () => {

@@ -1,8 +1,7 @@
-import type { ProjectTrustState } from "@drone/shared";
-import { useEffect, useState } from "react";
+import type { ProjectAgentsFile, ProjectTrustState } from "@drone/shared";
+import { useCallback, useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { useProjectTrustStore } from "../../stores/project-trust";
-import { isMissingFile } from "./project-model";
 
 export const AGENTS_FILE = "AGENTS.md";
 
@@ -34,44 +33,51 @@ export function useProjectTrustState(cwd: string | null, skip: boolean): TrustVi
 }
 
 export type AgentsFileState =
-	| { status: "trustUnknown" }
-	| { status: "untrusted" }
 	| { status: "loading" }
+	| { status: "untrusted" }
 	| { status: "missing" }
+	| { status: "tooLarge" }
 	| { status: "error"; error: string }
-	| { status: "ok"; text: string; truncated: boolean };
+	| { status: "ok"; text: string };
+
+export function agentsStateOf(file: ProjectAgentsFile): AgentsFileState {
+	if (!file.trusted) return { status: "untrusted" };
+	if (file.tooLarge) return { status: "tooLarge" };
+	return file.exists ? { status: "ok", text: file.text } : { status: "missing" };
+}
+
+export interface AgentsFileView {
+	state: AgentsFileState;
+	/** 保存成功后用写后回读的结果替换 */
+	replace: (file: ProjectAgentsFile) => void;
+}
 
 /**
- * 项目根目录的 AGENTS.md（负责人定：课题研究口径就用它）。只在项目已信任时读，限定在项目目录内
- * （`previewFile(name, cwd, true)`）；文件不存在 = missing，别的失败如实显示。宿主没有写项目文件的接口，所以只读。
+ * 项目根目录的 AGENTS.md（负责人定：课题研究口径就用它）。经后端 `projectSpace.readProjectAgents` 读：
+ * 只限已登记项目，未信任时后端不读盘（这里显示只读提示）；信任状态变了重读。
  */
-export function useAgentsFile(cwd: string | null, view: TrustView): AgentsFileState {
-	const trust = view.state;
-	const trusted = trust?.trusted === true;
-	const [state, setState] = useState<AgentsFileState>({ status: "loading" });
+export function useAgentsFile(cwd: string | null, trusted: boolean | undefined): AgentsFileView {
+	const [loaded, setLoaded] = useState<{ cwd: string; state: AgentsFileState } | null>(null);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 信任状态变了要重读（未信任时后端不读盘），trusted 是重读触发条件
 	useEffect(() => {
-		if (!cwd || !trusted) return;
-		setState({ status: "loading" });
+		if (!cwd) return;
 		let live = true;
 		getPi()
-			.previewFile(AGENTS_FILE, cwd, true)
+			.readProjectAgents(cwd)
 			.then(
-				(file) =>
-					live && setState({ status: "ok", text: file.text ?? "", truncated: Boolean(file.truncated) }),
-				(error: unknown) => {
-					if (!live) return;
-					setState(
-						isMissingFile(error)
-							? { status: "missing" }
-							: { status: "error", error: String((error as Error)?.message ?? error) },
-					);
-				},
+				(file) => live && setLoaded({ cwd, state: agentsStateOf(file) }),
+				(error: unknown) =>
+					live &&
+					setLoaded({ cwd, state: { status: "error", error: String((error as Error)?.message ?? error) } }),
 			);
 		return () => {
 			live = false;
 		};
 	}, [cwd, trusted]);
-	if (!trust) return view.failed ? { status: "trustUnknown" } : { status: "loading" };
-	if (!trusted) return { status: "untrusted" };
-	return state;
+	const replace = useCallback(
+		(file: ProjectAgentsFile) => cwd && setLoaded({ cwd, state: agentsStateOf(file) }),
+		[cwd],
+	);
+	const state = loaded && loaded.cwd === cwd ? loaded.state : ({ status: "loading" } as const);
+	return { state, replace };
 }

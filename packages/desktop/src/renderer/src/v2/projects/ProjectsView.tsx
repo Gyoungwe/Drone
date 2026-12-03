@@ -1,5 +1,5 @@
 import type { ComputeHost } from "@drone/shared";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { PlusIcon } from "../../components/icons";
 import type { SidebarProjectGroupData } from "../../components/workbench/SidebarSessions";
 import { useT } from "../../i18n";
@@ -19,7 +19,7 @@ import { ProjectRail } from "./ProjectRail";
 import { type ProjectTab, projectScheduleCount, workspaceRoot } from "./project-model";
 import { createProject, failToast, type NewProjectInput } from "./project-space-actions";
 import { useAgentsFile, useProjectTrustState } from "./use-project-files";
-import { useProjectMeta } from "./use-project-meta";
+import { migrateLocalProjectMeta, useProjectMeta } from "./use-project-meta";
 import {
 	useProjectBots,
 	useProjectDeliveries,
@@ -169,7 +169,7 @@ function ProjectHub(props: {
 	const memory = useProjectMemory(group.cwd);
 	const bots = useProjectBots(group.cwd);
 	const trust = useProjectTrustState(group.cwd, group.daily);
-	const agents = useAgentsFile(group.daily ? null : group.cwd, trust);
+	const agents = useAgentsFile(group.daily ? null : group.cwd, trust.state?.trusted);
 	const deliveries = useProjectDeliveries(group.sessions.map((s) => s.sessionId));
 	const project = memory.entries?.projectAvailable ? memory.entries.project : null;
 	const host = hostName(props.hosts, meta.defaultHost, t);
@@ -249,6 +249,8 @@ export function ProjectsView() {
 	const hosts = useComputeStore(selectHosts);
 	const [creating, setCreating] = useState(false);
 	const { busy, create } = useCreate(() => setCreating(false));
+	// T742 时期存在本机的课题元数据：打开项目空间时一次性迁到后端（每次运行只迁一次，失败的留到下次）
+	useEffect(() => void migrateLocalProjectMeta(), []);
 	const { selected, all, rail } = view;
 	const total = all.reduce((sum, g) => sum + g.sessions.length, 0);
 	return (

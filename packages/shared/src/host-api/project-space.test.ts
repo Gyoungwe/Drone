@@ -1,7 +1,7 @@
 import { Check } from "typebox/value";
 import { describe, expect, it } from "vitest";
 import { channelOf } from "./define";
-import { ProjectMetaSchema, ProjectSpaceContract } from "./project-space";
+import { PROJECT_AGENTS_MAX_BYTES, ProjectMetaSchema, ProjectSpaceContract } from "./project-space";
 
 describe("ProjectSpaceContract", () => {
 	it("binds get/set to projectSpace channels for the desktop", () => {
@@ -22,6 +22,16 @@ describe("ProjectSpaceContract", () => {
 		expect(Check(args, ["/p", { defaultHost: "bad host" }])).toBe(false);
 		expect(Check(args, ["/p", { botIds: ["Bad_ID"] }])).toBe(false);
 		expect(Check(args, ["/p", { other: 1 }])).toBe(false);
+	});
+
+	it("binds AGENTS.md read/write to desktop-only channels and caps the text", () => {
+		for (const method of ["readProjectAgents", "writeProjectAgents"] as const) {
+			expect(channelOf(ProjectSpaceContract, method)).toBe(`projectSpace:${method}`);
+			expect(ProjectSpaceContract.methods[method].access).toBe("desktop");
+		}
+		const { args } = ProjectSpaceContract.methods.writeProjectAgents;
+		expect(Check(args, ["/p", "# 口径"])).toBe(true);
+		expect(Check(args, ["/p", "a".repeat(PROJECT_AGENTS_MAX_BYTES + 1)])).toBe(false);
 	});
 
 	it("keeps stored metadata to one-line stages and unique bot ids", () => {

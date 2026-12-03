@@ -8,7 +8,7 @@ import { useProjectTrustStore } from "../../stores/project-trust";
 import { GroupLabel, Rows, Select, SettingRow, StatusChip } from "../settings/parts";
 import { ProjectAgentsFile } from "./ProjectAgentsFile";
 import { archiveProject, failToast, fileActionIn } from "./project-space-actions";
-import type { AgentsFileState, TrustView } from "./use-project-files";
+import type { AgentsFileView, TrustView } from "./use-project-files";
 import {
 	PROJECT_DESCRIPTION_MAX,
 	PROJECT_STAGE_MAX,
@@ -31,16 +31,21 @@ function MetaInput(props: {
 }) {
 	const meta = useProjectMeta(props.cwd);
 	const saved = meta[props.field] ?? "";
-	const [draft, setDraft] = useState(saved);
+	// null = 没改过，跟着后端读到的值走；保存失败保留草稿并提示
+	const [draft, setDraft] = useState<string | null>(null);
+	const commit = () => {
+		if (draft === null || draft.trim() === saved) return setDraft(null);
+		void setProjectMeta(props.cwd, { [props.field]: draft }).then(() => setDraft(null), failToast);
+	};
 	return (
 		<input
 			className="v2-bot-input is-wide"
 			aria-label={props.label}
 			placeholder={props.placeholder}
 			maxLength={MAX[props.field]}
-			value={draft}
+			value={draft ?? saved}
 			onChange={(e) => setDraft(e.target.value)}
-			onBlur={() => draft.trim() !== saved && setProjectMeta(props.cwd, { [props.field]: draft })}
+			onBlur={commit}
 		/>
 	);
 }
@@ -78,7 +83,9 @@ function TrustRow({ cwd, trust, t }: { cwd: string; trust: TrustView; t: T }) {
 function BotPicker({ cwd, meta, bots, t }: { cwd: string; meta: ProjectMeta; bots: BotRow[]; t: T }) {
 	const lit = new Set(meta.botIds ?? []);
 	const toggle = (id: string) =>
-		setProjectMeta(cwd, { botIds: lit.has(id) ? [...lit].filter((x) => x !== id) : [...lit, id] });
+		void setProjectMeta(cwd, {
+			botIds: lit.has(id) ? [...lit].filter((x) => x !== id) : [...lit, id],
+		}).catch(failToast);
 	if (!bots.length) return <span className="v2-proj-note">{t("workbench.v2Projects.noBots")}</span>;
 	return (
 		<span className="v2-proj-bots">
@@ -130,16 +137,49 @@ function ArchiveRow({ group, archived, t }: { group: SidebarProjectGroupData; ar
 	);
 }
 
+/** 课题信息：简介 / 阶段（日常空间不存课题元数据，不显示） */
+function InfoRows({ cwd, t }: { cwd: string; t: T }) {
+	return (
+		<>
+			<GroupLabel>{t("workbench.v2Projects.infoTitle")}</GroupLabel>
+			<Rows>
+				<SettingRow
+					title={t("workbench.v2Projects.descLabel")}
+					control={
+						<MetaInput
+							cwd={cwd}
+							field="description"
+							label={t("workbench.v2Projects.descLabel")}
+							placeholder={t("workbench.v2Projects.descPlaceholder")}
+						/>
+					}
+				/>
+				<SettingRow
+					title={t("workbench.v2Projects.stageLabel")}
+					control={
+						<MetaInput
+							cwd={cwd}
+							field="stage"
+							label={t("workbench.v2Projects.stageLabel")}
+							placeholder={t("workbench.v2Projects.stagePlaceholder")}
+						/>
+					}
+				/>
+			</Rows>
+		</>
+	);
+}
+
 /**
  * 子页签「工作区配置」：课题信息（简介 / 阶段）、默认算力主机、本地目录、项目信任（只显示，复核走信任确认窗）、
- * 常用 Bot、课题研究口径（AGENTS.md，只读）、归档。日常空间是应用自己的目录，不显示信任 / AGENTS.md / 归档。
+ * 常用 Bot、课题研究口径（AGENTS.md，确认后可编辑）、归档。日常空间是应用自己的目录，不显示课题信息 / 默认主机 / 常用 Bot / 信任 / AGENTS.md / 归档。
  */
 export function ProjectConfigTab(props: {
 	group: SidebarProjectGroupData;
 	hosts: ComputeHost[];
 	bots: BotRow[];
 	trust: TrustView;
-	agents: AgentsFileState;
+	agents: AgentsFileView;
 	archived: boolean;
 }) {
 	const t = useT();
@@ -154,45 +194,29 @@ export function ProjectConfigTab(props: {
 	];
 	return (
 		<div key={group.cwd} data-testid="v2-proj-config">
-			<GroupLabel>{t("workbench.v2Projects.infoTitle")}</GroupLabel>
-			<Rows>
-				<SettingRow
-					title={t("workbench.v2Projects.descLabel")}
-					control={
-						<MetaInput
-							cwd={group.cwd}
-							field="description"
-							label={t("workbench.v2Projects.descLabel")}
-							placeholder={t("workbench.v2Projects.descPlaceholder")}
-						/>
-					}
-				/>
-				<SettingRow
-					title={t("workbench.v2Projects.stageLabel")}
-					control={
-						<MetaInput
-							cwd={group.cwd}
-							field="stage"
-							label={t("workbench.v2Projects.stageLabel")}
-							placeholder={t("workbench.v2Projects.stagePlaceholder")}
-						/>
-					}
-				/>
-			</Rows>
+			{group.daily ? (
+				<p className="v2-proj-note" data-testid="v2-proj-daily-meta">
+					{t("workbench.v2Projects.dailyNoMeta")}
+				</p>
+			) : (
+				<InfoRows cwd={group.cwd} t={t} />
+			)}
 			<GroupLabel>{t("workbench.v2Projects.computeTitle")}</GroupLabel>
 			<Rows>
-				<SettingRow
-					title={t("workbench.v2Projects.hostLabel")}
-					hint={t("workbench.v2Projects.hostHint")}
-					control={
-						<Select
-							label={t("workbench.v2Projects.hostLabel")}
-							value={meta.defaultHost ?? ""}
-							options={hostOptions}
-							onChange={(defaultHost) => setProjectMeta(group.cwd, { defaultHost })}
-						/>
-					}
-				/>
+				{!group.daily && (
+					<SettingRow
+						title={t("workbench.v2Projects.hostLabel")}
+						hint={t("workbench.v2Projects.hostHint")}
+						control={
+							<Select
+								label={t("workbench.v2Projects.hostLabel")}
+								value={meta.defaultHost ?? ""}
+								options={hostOptions}
+								onChange={(defaultHost) => void setProjectMeta(group.cwd, { defaultHost }).catch(failToast)}
+							/>
+						}
+					/>
+				)}
 				<SettingRow
 					title={t("workbench.v2Projects.dirLabel")}
 					hint={<span className="v2-proj-mono">{group.cwd}</span>}
@@ -203,13 +227,15 @@ export function ProjectConfigTab(props: {
 					}
 				/>
 				{!group.daily && <TrustRow cwd={group.cwd} trust={props.trust} t={t} />}
-				<SettingRow
-					title={t("workbench.v2Projects.botsLabel")}
-					hint={t("workbench.v2Projects.botsHint")}
-					control={<BotPicker cwd={group.cwd} meta={meta} bots={props.bots} t={t} />}
-				/>
+				{!group.daily && (
+					<SettingRow
+						title={t("workbench.v2Projects.botsLabel")}
+						hint={t("workbench.v2Projects.botsHint")}
+						control={<BotPicker cwd={group.cwd} meta={meta} bots={props.bots} t={t} />}
+					/>
+				)}
 			</Rows>
-			{!group.daily && <ProjectAgentsFile cwd={group.cwd} state={props.agents} />}
+			{!group.daily && <ProjectAgentsFile cwd={group.cwd} view={props.agents} />}
 			{!group.daily && (
 				<Rows>
 					<ArchiveRow group={group} archived={props.archived} t={t} />

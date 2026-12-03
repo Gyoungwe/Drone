@@ -31,10 +31,12 @@ const fakeRoster = () => ({
 	importLegacy: vi.fn(async () => ({ projects: ["/p"], legacyImported: true })),
 	isRegistered: vi.fn(async () => true),
 });
+const agentsFile = { trusted: true, exists: true, tooLarge: false, text: "# 口径\n" };
+const fakeAgents = () => ({ read: vi.fn(async () => agentsFile), write: vi.fn(async () => agentsFile) });
 
 it("forwards get/set to the project space service with the exact arguments", async () => {
 	const space = { get: vi.fn(async () => ({ stage: "分析" })), set: vi.fn(async () => ({ stage: "写作" })) };
-	registerProjectSpaceIpc(services, fakeRoster(), space);
+	registerProjectSpaceIpc(services, fakeRoster(), space, fakeAgents());
 
 	expect(await invoke("projectSpace:getProjectMeta", "/p")).toStrictEqual({ stage: "分析" });
 	expect(space.get).toHaveBeenCalledExactlyOnceWith("/p");
@@ -46,7 +48,7 @@ it("forwards get/set to the project space service with the exact arguments", asy
 
 it("rejects patches over the contract limits before reaching the service", async () => {
 	const space = { get: vi.fn(), set: vi.fn() };
-	registerProjectSpaceIpc(services, fakeRoster(), space);
+	registerProjectSpaceIpc(services, fakeRoster(), space, fakeAgents());
 
 	expect(await invoke("projectSpace:setProjectMeta", "/p", { description: "长".repeat(501) })).toMatchObject({
 		code: "invalid_arguments",
@@ -56,7 +58,7 @@ it("rejects patches over the contract limits before reaching the service", async
 
 it("forwards roster calls with the exact arguments", async () => {
 	const roster = fakeRoster();
-	registerProjectSpaceIpc(services, roster, { get: vi.fn(), set: vi.fn() });
+	registerProjectSpaceIpc(services, roster, { get: vi.fn(), set: vi.fn() }, fakeAgents());
 
 	expect(await invoke("projectSpace:listProjects")).toStrictEqual({ projects: ["/p"], legacyImported: true });
 	expect(await invoke("projectSpace:addProject", "/p")).toMatchObject({ root: "/p" });
@@ -70,7 +72,8 @@ it("forwards roster calls with the exact arguments", async () => {
 it("rejects calls from sub frames and foreign webContents", async () => {
 	const space = { get: vi.fn(), set: vi.fn() };
 	const roster = fakeRoster();
-	registerProjectSpaceIpc(services, roster, space);
+	const agents = fakeAgents();
+	registerProjectSpaceIpc(services, roster, space, agents);
 
 	const subFrame = { sender: appSender, senderFrame: {} };
 	const foreign = { sender: { mainFrame }, senderFrame: mainFrame };
@@ -85,9 +88,29 @@ it("rejects calls from sub frames and foreign webContents", async () => {
 		await expect(invokeFrom(event, "projectSpace:importLegacyProjects", ["/p"])).rejects.toThrow(
 			/main frame/,
 		);
+		await expect(invokeFrom(event, "projectSpace:readProjectAgents", "/p")).rejects.toThrow(/main frame/);
+		await expect(invokeFrom(event, "projectSpace:writeProjectAgents", "/p", "x")).rejects.toThrow(
+			/main frame/,
+		);
 	}
+	expect(agents.read).not.toHaveBeenCalled();
+	expect(agents.write).not.toHaveBeenCalled();
 	for (const method of ["list", "add", "remove", "importLegacy"] as const)
 		expect(roster[method]).not.toHaveBeenCalled();
 	expect(space.set).not.toHaveBeenCalled();
 	expect(space.get).not.toHaveBeenCalled();
+});
+
+it("forwards AGENTS.md read/write and rejects text over the contract limit", async () => {
+	const agents = fakeAgents();
+	registerProjectSpaceIpc(services, fakeRoster(), { get: vi.fn(), set: vi.fn() }, agents);
+
+	expect(await invoke("projectSpace:readProjectAgents", "/p")).toStrictEqual(agentsFile);
+	expect(agents.read).toHaveBeenCalledExactlyOnceWith("/p");
+	expect(await invoke("projectSpace:writeProjectAgents", "/p", "# 口径")).toStrictEqual(agentsFile);
+	expect(agents.write).toHaveBeenCalledExactlyOnceWith("/p", "# 口径");
+	expect(await invoke("projectSpace:writeProjectAgents", "/p", "a".repeat(64 * 1024 + 1))).toMatchObject({
+		code: "invalid_arguments",
+	});
+	expect(agents.write).toHaveBeenCalledOnce();
 });

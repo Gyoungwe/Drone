@@ -126,6 +126,3 @@ export function extOf(path: string): string {
 	const dot = name.lastIndexOf(".");
 	return dot > 0 ? name.slice(dot + 1).toUpperCase() : "FILE";
 }
-
-export const isMissingFile = (error: unknown) =>
-	/ENOENT|no such file|not found/i.test(String((error as Error)?.message ?? error));

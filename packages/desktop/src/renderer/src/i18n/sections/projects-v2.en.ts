@@ -84,13 +84,18 @@ export const enProjectsV2: typeof zhProjectsV2 = {
 	agentsTitle: "Study brief (AGENTS.md)",
 	agentsHint: "AGENTS.md at the project root is read into every session's context.",
 	agentsLoading: "Reading AGENTS.md…",
-	agentsUntrusted: "Project is not trusted: AGENTS.md is neither read nor written. Review trust above first.",
-	agentsTrustUnknown: "Trust status unavailable; AGENTS.md is not read.",
-	agentsMissing:
-		"No AGENTS.md at the project root. It can't be created in the app yet — create it in Finder and come back.",
-	agentsTruncated: "Long file; only the beginning is shown.",
-	agentsReadOnly:
-		"In-app editing is not wired (the host has no project-file write API). Edit it in an editor.",
+	agentsUntrusted:
+		"Project is not trusted: read-only here, the app neither reads nor changes AGENTS.md. Review trust above first.",
+	agentsMissing: "No AGENTS.md at the project root yet. Click Edit and save to create it.",
+	agentsTooLarge: "The file is over 64 KB; it is not shown or edited in the app. Open it in an editor.",
+	agentsTooLong: "Over the 64 KB limit; trim it before saving.",
+	agentsEdit: "Edit",
+	agentsSave: "Save",
+	agentsSaveTitle: "Save AGENTS.md?",
+	agentsSaveBody:
+		"This file is read into the context of every session: after saving, every later session in this project works from the new text.",
+	agentsSaved: "AGENTS.md saved",
+	dailyNoMeta: "The daily space is the app's own folder; it keeps no study info, default host or go-to Bots.",
 	openEditor: "Open in default editor",
 	archiveTitle: "Archive this study",
 	archiveHint: "Only hides it from the active list here; folder, sessions and memory stay untouched.",
@@ -111,4 +116,8 @@ export const enProjectsV2: typeof zhProjectsV2 = {
 	createHint: "Next: pick a folder",
 	pickFolder: "Pick folder…",
 	created: "Study added",
+	createFailed: "Could not add the study",
+	createMetaFailed: "Study added, but its description and default host were not saved",
+	createMetaUntrusted:
+		"Study added; the project is not trusted, so its description and default host were not written",
 };

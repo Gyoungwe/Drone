@@ -153,6 +153,10 @@
 	flex: 1;
 }
 
+.v2-proj-note.is-err {
+	color: var(--color-err);
+}
+
 .v2-proj-empty {
 	padding: var(--space-5) var(--space-3);
 	border-bottom: 1px solid var(--color-border);
@@ -183,6 +187,20 @@
 	line-height: 19px;
 	white-space: pre-wrap;
 	color: var(--color-ink-2);
+}
+
+.v2-proj-agents.is-editing {
+	display: block;
+	width: 100%;
+	min-height: 280px;
+	max-height: none;
+	resize: vertical;
+	color: var(--color-ink);
+}
+
+.v2-proj-agents.is-editing:focus {
+	outline: none;
+	border-color: var(--color-border-strong);
 }
 
 .v2-proj-bots {
