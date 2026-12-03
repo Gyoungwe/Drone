@@ -76,7 +76,7 @@ const EXTENSION_THEME = new Theme(
 	{ name: "drone-desktop" },
 );
 
-function noop(): void {}
+const noop = (): undefined => undefined;
 
 function unsupported(capability: string): never {
 	throw new Error(`Drone Desktop does not support terminal UI capability: ${capability}`);

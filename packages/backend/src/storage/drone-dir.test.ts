@@ -80,7 +80,9 @@ describe("Drone private files move into drone/ (T762)", () => {
 		expect(read(join(dir, "bot-runs.json"))).toBe("runs");
 		expect(moveVerified(join(dir, "missing.json"), join(dir, "x.json"))).toBe("absent");
 	});
+});
 
+describe("session sidecars and the storage registry (T762)", () => {
 	it("moves session sidecars out of sessions/ and leaves the Pi sessions there", () => {
 		const dir = agentDir();
 		const project = join(dir, "sessions", "--Users-me-lab--");
