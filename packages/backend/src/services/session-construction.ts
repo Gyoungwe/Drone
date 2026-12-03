@@ -9,6 +9,7 @@ import { MAIN_BOT_ID } from "../bots/identity";
 import { type MainBotSource, mainBotLayers, mainBotModel } from "../bots/main-bot";
 import { CapabilityResourceLoader, SkillVisibility } from "../capabilities/resource-loader";
 import { CapabilityRuntime } from "../capabilities/runtime";
+import { bundlesPiCore } from "../extensions/bundled";
 import { makeHarnessExtension } from "../extensions/harness";
 import type { HarnessHost } from "../extensions/harness-host";
 import { createLogger } from "../log";
@@ -130,15 +131,14 @@ export class SessionConstructionService {
 			this.host.options.lazyCapabilities === false && !desktop?.academicPiRoot
 				? undefined
 				: new CapabilityRuntime(skillVisibility);
+		// Only a bundled pi-core writes main-session memory, as the main bot; otherwise nobody is answered.
+		const harness = this.host.harness;
+		const harnessDeps =
+			desktop && bundlesPiCore(harness.bundled())
+				? { ...harness.deps(), mainIdentity: { botId: MAIN_BOT_ID } }
+				: harness.deps();
 		const extensionFactories = [
-			...(readOnly
-				? []
-				: [
-						makeHarnessExtension(
-							{ ...this.host.harness.deps(), mainIdentity: { botId: MAIN_BOT_ID } },
-							"main",
-						),
-					]),
+			...(readOnly ? [] : [makeHarnessExtension(harnessDeps, "main")]),
 			...(capabilities ? [makeCapabilitySessionExtension(capabilities, desktop?.academicPiRoot)] : []),
 		];
 		return {

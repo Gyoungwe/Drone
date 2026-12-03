@@ -45,6 +45,7 @@ export default function fakePiCore(pi) {
 	});
 	pi.registerTool(tool("memory_save"));
 	pi.registerTool(tool("todo"));
+	pi.registerTool(tool("pi_core_probe"));
 }
 `;
 
@@ -67,13 +68,15 @@ async function bundledPiCore(root) {
 
 const legacyEntry = (name) => ({ name, description: `${name} old index`, type: "user", body: "old" });
 
-async function host() {
+async function host(bundled = true) {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-pi-core-memory-")));
 	const agentDir = join(root, "agent");
 	const cwd = join(root, "project");
 	await mkdir(agentDir);
 	await mkdir(cwd);
-	const modules = await bundledPiCore(root);
+	const modules = bundled ? await bundledPiCore(root) : join(root, "extensions");
+	const unbundled = join(root, "fake-pi-core.mjs");
+	if (!bundled) await writeFile(unbundled, FAKE_PI_CORE);
 	vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
 	vi.stubEnv("DRONE_KNOWLEDGE_DIR", undefined);
 	vi.stubEnv("T750_FAKE_PI_CORE_MARKER", join(root, "pi-core"));
@@ -98,6 +101,7 @@ async function host() {
 			appendSystemPrompt: [],
 			additionalSkillPaths: [],
 			extensionPackageRoots: [modules],
+			...(bundled ? {} : { additionalExtensionPaths: [unbundled] }),
 		},
 	});
 	backend.modelRuntime = modelRuntime;
@@ -129,4 +133,16 @@ it("runs pi-core's memory_save and todo as the main bot, without the host's old 
 	expect(existsSync(`${marker}.todo`)).toBe(true);
 	// The host's memory_save did not run: nothing new in the old directory.
 	expect(await readFile(join(memoryDir(cwd), "MEMORY.md"), "utf8")).not.toContain("引用格式");
+}, 60_000);
+
+it("answers no main identity when pi-core is not bundled (behaviour unchanged)", async () => {
+	const { marker, faux, session } = await host(false);
+	faux.setResponses([
+		fauxAssistantMessage([fauxToolCall("pi_core_probe", {})]),
+		fauxAssistantMessage("done"),
+	]);
+	await session.prompt("Probe");
+	await session.waitForIdle();
+	// An extension the host does not bundle asks, but the main session answers nobody as `bot:main`.
+	expect(JSON.parse(await readFile(`${marker}.pi_core_probe`, "utf8"))).toEqual([]);
 }, 60_000);
