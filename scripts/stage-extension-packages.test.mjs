@@ -4,9 +4,26 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { gzipSync } from "node:zlib";
 import { checkEntries, sumFor, verifyStaged } from "./stage-extension-packages.mjs";
 
 const HASH = "a".repeat(64);
+
+/** A minimal npm-style tarball (ustar, `package/` root) of the given files. */
+function tgz(files) {
+	const blocks = [];
+	for (const [path, text] of Object.entries(files)) {
+		const body = Buffer.from(text);
+		const header = Buffer.alloc(512);
+		header.write(`package/${path}`, 0);
+		header.write("0000644\0", 100);
+		header.write(`${body.length.toString(8).padStart(11, "0")}\0`, 124);
+		header.write("0", 156);
+		header.write("ustar\0" + "00", 257);
+		blocks.push(header, body, Buffer.alloc((512 - (body.length % 512)) % 512));
+	}
+	return gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]));
+}
 
 test("SHA256SUMS must list the asset exactly once", () => {
 	assert.equal(sumFor(`${HASH}  gyoungwe-pi-core-1.0.0.tgz\n`, "gyoungwe-pi-core-1.0.0.tgz"), HASH);
@@ -22,14 +39,17 @@ test("entry filter keeps only the main and read-only dist entries and requires t
 	assert.throws(() => checkEntries("p", []), /declares no pi.extensions/);
 });
 
-function fixture(t, { version = "1.0.0", tamper = false, link = false } = {}) {
+function fixture(t, { version = "1.0.0", tamper = false, link = false, stale = false, extra = false } = {}) {
 	const dir = mkdtempSync(join(tmpdir(), "drone-ext-stage-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const asset = "gyoungwe-pi-x-1.0.0.tgz";
 	mkdirSync(join(dir, "tarballs"));
-	writeFileSync(join(dir, "tarballs", asset), "tarball bytes");
+	const entry = "export default () => {};\n";
+	const manifest = (v) => JSON.stringify({ version: v, pi: { extensions: ["./dist/index.readonly.mjs"] } });
+	const tarball = tgz({ "package.json": manifest("1.0.0"), "dist/index.readonly.mjs": entry });
+	writeFileSync(join(dir, "tarballs", asset), tarball);
 	const sha256 = createHash("sha256")
-		.update(tamper ? "other" : "tarball bytes")
+		.update(tamper ? "other" : tarball)
 		.digest("hex");
 	writeFileSync(
 		join(dir, "extensions.lock.json"),
@@ -45,11 +65,10 @@ function fixture(t, { version = "1.0.0", tamper = false, link = false } = {}) {
 	);
 	const pkg = join(dir, "node_modules", "@gyoungwe", "pi-x");
 	mkdirSync(join(pkg, "dist"), { recursive: true });
-	writeFileSync(join(pkg, "dist", "index.readonly.mjs"), "export default () => {};\n");
-	writeFileSync(
-		join(pkg, "package.json"),
-		JSON.stringify({ version, pi: { extensions: ["./dist/index.readonly.mjs"] } }),
-	);
+	// `stale`: an install from another build of the same version (e.g. a local npm pack).
+	writeFileSync(join(pkg, "dist", "index.readonly.mjs"), stale ? "export default () => 1;\n" : entry);
+	writeFileSync(join(pkg, "package.json"), manifest(version));
+	if (extra) writeFileSync(join(pkg, "dist", "added.mjs"), "export {};\n");
 	if (link) symlinkSync(join(pkg, "package.json"), join(dir, "node_modules", "loop"));
 	return dir;
 }
@@ -59,6 +78,14 @@ test("verifies a staged tree against the lock and refuses drift, tampering and s
 	assert.throws(() => verifyStaged(fixture(t, { version: "1.0.1" })), /locked 1\.0\.0/);
 	assert.throws(() => verifyStaged(fixture(t, { tamper: true })), /locked SHA-256/);
 	assert.throws(() => verifyStaged(fixture(t, { link: true })), /symlinks/);
+	assert.throws(
+		() => verifyStaged(fixture(t, { stale: true })),
+		/differs from its locked tarball: dist\/index\.readonly\.mjs/,
+	);
+	assert.throws(
+		() => verifyStaged(fixture(t, { extra: true })),
+		/outside its locked tarball: dist\/added\.mjs/,
+	);
 	assert.ok(
 		readFileSync(new URL("../packages/desktop/extension-packages/extensions.lock.json", import.meta.url)),
 	);

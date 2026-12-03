@@ -8,8 +8,9 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 import { isMainModule } from "./is-main-module.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -37,6 +38,59 @@ export function checkEntries(name, extensions) {
 	if (odd.length)
 		throw new Error(`${name} declares entries outside dist/index[.readonly].mjs: ${odd.join(", ")}`);
 	if (!extensions.includes("./dist/index.readonly.mjs")) throw new Error(`${name} has no read-only entry`);
+}
+
+/** Regular files of an npm tarball keyed by their path inside the package (`package/` stripped). */
+export function tarballFiles(tgz) {
+	const bytes = gunzipSync(tgz);
+	const files = new Map();
+	let paxPath;
+	for (let at = 0; at + 512 <= bytes.length; ) {
+		const header = bytes.subarray(at, at + 512);
+		if (header.every((byte) => byte === 0)) break;
+		const field = (start, length) =>
+			header
+				.subarray(start, start + length)
+				.toString("utf8")
+				.replace(/\0.*$/su, "");
+		const size = Number.parseInt(field(124, 12).trim() || "0", 8);
+		const type = header[156] === 0 ? "0" : String.fromCharCode(header[156]);
+		const body = bytes.subarray(at + 512, at + 512 + size);
+		at += 512 + Math.ceil(size / 512) * 512;
+		if (type === "x") {
+			paxPath = /(?:^|\n)\d+ path=([^\n]*)\n/u.exec(body.toString("utf8"))?.[1];
+			continue;
+		}
+		const prefix = field(345, 155);
+		const name = paxPath ?? (prefix ? `${prefix}/${field(0, 100)}` : field(0, 100));
+		paxPath = undefined;
+		if (type === "0") files.set(name.replace(/^[^/]+\//u, ""), Buffer.from(body));
+	}
+	return files;
+}
+
+function packageFiles(dir, base = dir, found = []) {
+	for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		const path = join(dir, entry.name);
+		if (entry.isDirectory()) {
+			if (!(dir === base && entry.name === "node_modules")) packageFiles(path, base, found);
+		} else found.push(relative(base, path).split(sep).join("/"));
+	}
+	return found;
+}
+
+/** A staged package must hold exactly its locked tarball's files, byte for byte (no stale install). */
+function checkInstalledFiles(name, pkgRoot, tarball) {
+	const files = tarballFiles(readFileSync(tarball));
+	for (const [rel, data] of files) {
+		const path = join(pkgRoot, rel);
+		if (!existsSync(path) || !readFileSync(path).equals(data))
+			throw new Error(
+				`${name} differs from its locked tarball: ${rel}. Run: npm run stage:extension-packages`,
+			);
+	}
+	const extra = packageFiles(pkgRoot).filter((rel) => !files.has(rel));
+	if (extra.length) throw new Error(`${name} has files outside its locked tarball: ${extra.join(", ")}`);
 }
 
 function findSymlinks(dir, base, found = []) {
@@ -72,6 +126,7 @@ export function verifyStaged(dir = EXTENSION_PACKAGES_DIR) {
 			if (!existsSync(join(pkgRoot, entry))) throw new Error(`${name} entry missing: ${entry}`);
 		for (const legacy of LEGACY)
 			if (existsSync(join(pkgRoot, legacy))) throw new Error(`${name} ships retired ${legacy}`);
+		checkInstalledFiles(name, pkgRoot, tarball);
 		versions[name] = staged.version;
 	}
 	const links = findSymlinks(modules, modules);
