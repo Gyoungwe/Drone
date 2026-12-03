@@ -7,8 +7,6 @@ import { createRoutineScreen, type RoutineScreen } from "../decisions/routine-sc
 import { createLogger } from "../log";
 import { dailyWorkspaceDir } from "../memory/placement";
 import { PermissionGate } from "../permissions/gate";
-import type { DailyDiscoveryService } from "../services/daily-discovery";
-import type { KnowledgeMaintenanceService } from "../services/knowledge-maintenance";
 import { createBackgroundJobsGate } from "../services/p5-background-jobs-service";
 import { getAgentDir, hasTrustRequiringProjectResources } from "../session-engine/sdk";
 import type { SessionService } from "../session-service";
@@ -109,21 +107,14 @@ export function createHostDispatchHost(deps: HostDispatchDeps): DispatchHost {
 	};
 }
 
-/** 原来各自起计时器的两个宿主任务（第 12 块）：改由分派服务的间隔任务表触发。 */
-export interface HostIntervalServices {
-	dailyDiscovery: Pick<DailyDiscoveryService, "start">;
-	knowledgeMaintenance: Pick<KnowledgeMaintenanceService, "start">;
-}
-
 /**
- * 应用启动时起一份分派器（频道监听、例行任务定时、启动恢复）与两个间隔任务，随后端销毁时停；用户确认
+ * 应用启动时起一份分派器（频道监听、例行任务定时、启动恢复），随后端销毁时停；用户确认
  * bot 后重新判定等确认的任务。`dailyDiscovery: false`（不要后台计时器的后端）只装不启动。
  */
 export function startHostDispatch(
 	sessions: SessionService,
 	runtime: Pick<DroneRuntime, "registerDisposable">,
-	options: { dailyDiscovery?: boolean; defaultCwd?: string },
-	intervals?: HostIntervalServices,
+	options: { dailyDiscovery?: boolean },
 ): DispatchService {
 	const agentDir = getAgentDir();
 	const host = createHostDispatchHost({
@@ -152,8 +143,6 @@ export function startHostDispatch(
 		},
 	});
 	if (options.dailyDiscovery === false) return service;
-	intervals?.dailyDiscovery.start(service.intervals.every);
-	intervals?.knowledgeMaintenance.start(options.defaultCwd ?? process.cwd(), service.intervals.every);
 	void service
 		.start()
 		.catch((error: unknown) => log.error("host dispatcher did not start", { error: String(error) }));

@@ -2,7 +2,6 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { ResearchConnector } from "@drone/shared";
 import {
 	createAgentSession,
 	DefaultResourceLoader,
@@ -11,18 +10,14 @@ import {
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
-import { JsonStore } from "../src/json-store";
 import { McpService } from "../src/mcp/service";
 import { preferBundledMcpRuntime } from "../src/project/trust-loader";
-import { emptyCaptureLedger, ResearchResourceService } from "../src/services/research-resource";
-import { fixtureConnectorRegistry } from "./research-host-fixture";
 
 // This is the same staged tree electron-builder ships as <resources>/pi-packages/node_modules.
 const PACKAGES = resolve(__dirname, "../../desktop/pi-packages/node_modules");
 const ADAPTER = join(PACKAGES, "pi-mcp-adapter/index.ts");
 const FIXTURE = resolve(__dirname, "fixtures/mcp/echo-server.mjs");
 const MCP_MARKER = "DRONE-MCP-001";
-const CONNECTOR_MARKER = "DRONE-CONN-01-UNIQUE";
 
 type ServerStatus = { name: string; status: string; toolCount: number };
 type StatusEvent = { servers: ServerStatus[]; totalTools?: number };
@@ -157,75 +152,4 @@ describe("remaining pluginization gates", () => {
 			});
 		}
 	}, 60_000);
-
-	it("CONN-01 searches a unique term through a read-only connector and honours host close/reopen", async () => {
-		const state = await mkdtemp(join(tmpdir(), "drone-conn-gate-"));
-		const sourceUrl = "https://connector.example.test/source/DRONE-CONN-01-UNIQUE";
-		const queries: string[] = [];
-		const connector: ResearchConnector = {
-			id: "fixture-read-only",
-			kind: "literature",
-			label: "Fixture read-only connector",
-			search: async (query) => {
-				queries.push(query);
-				const sourceReceipt = {
-					sourceRef: `fixture://read-only-search/${CONNECTOR_MARKER}`,
-					locator: sourceUrl,
-					sourceType: "literature" as const,
-					accessedAt: "2026-10-18T00:00:00.000Z",
-					contentHash: "a".repeat(64),
-					readOnly: true as const,
-				};
-				return [
-					{
-						id: "source-conn-gate-001",
-						title: query,
-						summary: "",
-						locator: sourceUrl,
-						sourceType: "literature",
-						sourceReceipt,
-					},
-				];
-			},
-		};
-		const research = new ResearchResourceService({
-			connectors: fixtureConnectorRegistry([connector]),
-			knowledgeOperations: {
-				resolveContext: () => {
-					throw new Error("capture is not under test");
-				},
-				ingestSnapshot: () => {
-					throw new Error("capture is not under test");
-				},
-			},
-			store: new JsonStore({
-				path: join(state, "captures.json"),
-				storageId: "test-conn-gate-captures",
-				defaultValue: emptyCaptureLedger,
-			}),
-		});
-		const search = () => research.search({ query: CONNECTOR_MARKER, connectorIds: [connector.id] });
-		try {
-			const opened = await search();
-			expect(opened.complete).toBe(true);
-			expect(opened.hits[0]).toMatchObject({ id: "source-conn-gate-001", locator: sourceUrl });
-			expect(opened.hits[0]?.sourceReceipt.readOnly).toBe(true);
-			expect(queries).toEqual([CONNECTOR_MARKER]);
-
-			await research.setConnectorEnabled(connector.id, false);
-			const closed = await search();
-			expect(closed.hits).toEqual([]);
-			expect(closed.failures).toEqual([
-				expect.objectContaining({ connectorId: connector.id, message: "Research connector is disabled" }),
-			]);
-			expect(queries).toHaveLength(1);
-
-			await research.setConnectorEnabled(connector.id, true);
-			const reopened = await search();
-			expect(reopened.hits[0]?.id).toBe("source-conn-gate-001");
-			expect(queries).toHaveLength(2);
-		} finally {
-			await rm(state, { recursive: true, force: true });
-		}
-	});
 });

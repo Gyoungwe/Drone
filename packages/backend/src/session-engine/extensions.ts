@@ -9,7 +9,6 @@ import {
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { InlineExtension, ModelRuntime, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import type { LegacyKnowledgeSpecialistLoop } from "@gyoungwe/plugin-api";
 import { mainReadableLayers, sessionMemoryTools } from "../bots/bot-memory";
 import type { SessionBotHost } from "../bots/runtime";
 import { makeCapabilityExtension } from "../capabilities/extension";
@@ -18,7 +17,6 @@ import { type DispatchSuggest, dispatchSuggestionExtension } from "../decisions/
 import type { HarnessHost } from "../extensions/harness-host";
 import { makeHandoffCandidatesTool } from "../handoffs/candidates-tool";
 import { DeliveryGate } from "../handoffs/delivery-gate";
-import { makeKnowledgeSpecialistBridge } from "../knowledge/specialist-bridge";
 import { createLogger } from "../log";
 import type { MemoryStore } from "../memory/store";
 import {
@@ -54,7 +52,7 @@ import { makeCloudflareAskExtension } from "./cloudflare-ask";
 import { makeHarnessContextExtension } from "./harness/context";
 import { makeHarnessDeliveryExtension } from "./harness/delivery";
 import { makeHarnessGuardExtension } from "./harness/guards";
-import { makeMemoryExtension, type RelatedKnowledge, SUMMARY_SYSTEM_PROMPT } from "./harness/memory";
+import { makeMemoryExtension, SUMMARY_SYSTEM_PROMPT } from "./harness/memory";
 import { makeHarnessRecallTool } from "./harness/recall";
 import { makeTurnContextExtension } from "./harness/turn-context";
 import { summaryModel } from "./summary-model";
@@ -78,7 +76,6 @@ type LiveChildControl = {
 };
 
 export interface SessionExtensionDependencies {
-	knowledgeSpecialistModelLoop?: LegacyKnowledgeSpecialistLoop;
 	/** Host-owned runtime shared with first-party .pi extensions through a versioned event. */
 	runtime: DroneRuntime;
 	permissionGates?: boolean;
@@ -118,8 +115,6 @@ export interface SessionExtensionDependencies {
 	memory?: MemoryStore;
 	/** 记忆注入块的会话账本，上下文构成读取（T734）。 */
 	contextInjections?: ContextInjections;
-	/** 记忆注入时补充的相关知识库条目（复用知识库索引与语义向量）。 */
-	relatedKnowledge?: (cwd: string, query: string) => Promise<RelatedKnowledge[]>;
 	/** Successful agent-made decisions emitted by first-party task/literature extensions. */
 	onDecision?: (sessionId: string, event: unknown) => void;
 	/** The parent session's mode for its children's fixed irreversible-command list (child-gate.ts). */
@@ -247,15 +242,6 @@ export function buildSessionExtensionFactories(
 		factories.push(
 			dispatchSuggestionExtension(deps.suggestDispatch, cwd, () => modeRef?.current ?? "default"),
 		);
-	if (deps.subagentPreferBuiltin !== false)
-		factories.push(
-			makeKnowledgeSpecialistBridge({
-				getRuntime: deps.getModelRuntime,
-				getModelPreference: deps.getSubagentModel,
-				getThinkingPreference: deps.getSubagentThinking,
-				runModelLoop: deps.knowledgeSpecialistModelLoop,
-			}),
-		);
 	if (harness.context)
 		factories.push(
 			makeHarnessContextExtension({
@@ -314,11 +300,6 @@ export function buildSessionExtensionFactories(
 				projectId: canonicalProjectId(cwd),
 				injections: deps.contextInjections,
 				...(deps.bots ? { layers: mainReadableLayers(deps.bots) } : {}),
-				...(deps.relatedKnowledge
-					? {
-							relatedKnowledge: (query: string) => deps.relatedKnowledge?.(cwd, query) ?? Promise.resolve([]),
-						}
-					: {}),
 				summarize: async (transcript, model) => {
 					if (!model) return "";
 					await preferencesLoaded;

@@ -12,7 +12,6 @@ import { BotRuntime } from "./bots/runtime";
 import type { CapabilityRuntime } from "./capabilities/runtime";
 import { createDecisionPoint } from "./decisions/decision-point";
 import { createDecisionLandings, type DecisionLandings } from "./decisions/landings";
-import { KnowledgeUiService, type KnowledgeUiServicePort } from "./knowledge/ui";
 import { createLogger } from "./log";
 import type { McpService } from "./mcp/service";
 import type { ProjectResourceLoader } from "./project/trust-loader";
@@ -20,7 +19,6 @@ import { addAllowedPattern } from "./project/workspace-store";
 import { type ApprovalDecision, type ApprovalService, projectMemoryPattern } from "./services/approvals";
 import { DecisionFanout } from "./services/decision-fanout";
 import { InstitutionalService } from "./services/institutional";
-import type { KnowledgeSessionService } from "./services/knowledge-session";
 import type { PackageService } from "./services/packages";
 import type { PermissionSettingsService } from "./services/permissions";
 import type { ProjectTrustService } from "./services/project-trust";
@@ -75,9 +73,6 @@ type TrustHandler = (req: TrustRequest) => void;
  */
 export class SessionService extends SessionServiceApi {
 	readonly runtime!: DroneRuntime;
-	readonly knowledge: KnowledgeUiServicePort;
-	/** Session-bound knowledge actions exposed through BackendServices. */
-	readonly knowledgeSession!: KnowledgeSessionService;
 	readonly registry = new SessionRegistry();
 	readonly askHandlers = new Set<AskHandler>();
 	readonly trustHandlers = new Set<TrustHandler>();
@@ -206,7 +201,6 @@ export class SessionService extends SessionServiceApi {
 
 	constructor(readonly options: SessionServiceOptions = {}) {
 		super();
-		this.knowledge = options.knowledgeFactory?.() ?? new KnowledgeUiService();
 		this.bindHost(this);
 		initializeSessionComposition(this, options);
 	}
@@ -238,7 +232,6 @@ export class SessionService extends SessionServiceApi {
 			getSubagentModel: (agentName) => this.modelSettings.getSubagentModel(agentName),
 			getSubagentThinking: (agentName) => this.modelSettings.getSubagentThinking(agentName),
 			getSummaryModel: () => this.modelSettings.getSummaryModel(),
-			knowledgeSpecialistModelLoop: this.options.knowledgeSpecialistModelLoop,
 			traces: this.traces,
 			onEvent: (sessionId, event) => this.emitEvent(sessionId, event),
 			registerLiveChild: (sessionId, control) => {
@@ -253,7 +246,6 @@ export class SessionService extends SessionServiceApi {
 			// prompt guideline tells the model to call ssh_hosts, so it must be present whenever the host has a registry.
 			...(this.options.listSshHosts ? { listSshHosts: this.options.listSshHosts } : {}),
 			...(this.options.memory ? { memory: this.options.memory } : {}),
-			relatedKnowledge: (cwd, query) => this.knowledge.relatedForMemory(cwd, query, 4),
 			onDecision: (sessionId, event) => this.decisions.publish(event, this.registry.get(sessionId)?.cwd),
 			parentMode: this.parentMode,
 			suggestDispatch: this.landings.suggestDispatch,

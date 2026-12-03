@@ -1,8 +1,5 @@
 import type { DroneRuntime, HarnessUnit } from "@drone/shared";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import type { LegacyKnowledgeSpecialistLoop } from "@gyoungwe/plugin-api";
-import type { KnowledgeUiServicePort } from "./knowledge/ui";
-import type { BackgroundReviewerFactory } from "./services/deliverable-reviewer";
 import type { PermissionSettingsService } from "./services/permissions";
 
 export interface SessionServiceOptions {
@@ -38,12 +35,6 @@ export interface SessionServiceOptions {
 	userDataDir?: string;
 	/** Host-owned runtime container; omitted only for direct compatibility construction. */
 	runtime?: DroneRuntime;
-	/** Optional knowledge domain provider; the default remains the host compatibility adapter. */
-	knowledgeFactory?: () => KnowledgeUiServicePort;
-	/** Temporary explicit 0.3 host adapter; no default optional-package import. */
-	knowledgeSpecialistModelLoop?: LegacyKnowledgeSpecialistLoop;
-	/** Optional background reviewer factory supplied by an installed knowledge plugin. */
-	knowledgeBackgroundReviewerFactory?: BackgroundReviewerFactory;
 	/** Optional project research-state root registered for the inquiry adapter. */
 	inquiryDir?: string;
 	/** Host-wide root for per-project inquiry ledgers. */

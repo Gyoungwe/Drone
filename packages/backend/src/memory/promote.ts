@@ -1,4 +1,3 @@
-import type { KnowledgeUiServicePort } from "../knowledge/ui";
 import { type MemoryClaim, USER_AUTHOR } from "./author";
 import type { MemoryStore } from "./store";
 
@@ -41,37 +40,4 @@ export function promoteObservation(
 	});
 	removeObservation(projectId, id);
 	return file;
-}
-
-/**
- * 观察 → 知识库（单向沉淀）：写成本项目「记忆」分类笔记（含会话、日期、涉及文件），
- * 再把原记录标记为已沉淀，之后不再参与召回与注入。
- */
-export async function promoteToKnowledge(
-	store: MemoryStore,
-	knowledge: Pick<KnowledgeUiServicePort, "saveMemory">,
-	cwd: string,
-	projectId: string,
-	id: number,
-): Promise<{ path: string }> {
-	const hit = store.find(projectId, id);
-	if (!hit) throw new Error(`memory ${id} not found in this project`);
-	if (hit.promotedTo) return { path: hit.promotedTo };
-	const files =
-		hit.kind === "change"
-			? [hit.title.replace(/^修改 /u, "")]
-			: hit.sessionId
-				? store.sessionFiles(projectId, hit.sessionId)
-				: [];
-	const saved = await knowledge.saveMemory(cwd, {
-		id: hit.id,
-		kind: hit.kind,
-		title: hit.title,
-		body: hit.body,
-		createdAt: hit.createdAt,
-		files,
-		...(hit.sessionId ? { sessionId: hit.sessionId } : {}),
-	});
-	store.markPromoted(projectId, id, saved.path);
-	return saved;
 }

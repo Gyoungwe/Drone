@@ -10,7 +10,6 @@ import type {
 	TrustRequest,
 } from "@drone/shared";
 import type { CapabilityRuntime } from "../capabilities/runtime";
-import type { KnowledgeUiServicePort } from "../knowledge/ui";
 import type { McpService } from "../mcp/service";
 import type { ProjectResourceLoader } from "../project/trust-loader";
 import type { AskGate } from "../session/ask-gate";
@@ -29,7 +28,6 @@ import type { SettingsService } from "../settings/settings";
 import type { StorageRegistry } from "../storage/registry";
 import type { SubagentPanelService } from "../tools/subagent";
 import type { ApprovalDecision, ApprovalService } from "./approvals";
-import type { KnowledgeSessionService } from "./knowledge-session";
 import type { PackageService } from "./packages";
 import type { PermissionSettingsService } from "./permissions";
 import type { ProjectTrustService } from "./project-trust";
@@ -60,8 +58,6 @@ export interface LiveSubagentControl {
 export interface SessionHost {
 	readonly options: SessionServiceOptions;
 	runtime: DroneRuntime;
-	readonly knowledge: KnowledgeUiServicePort;
-	knowledgeSession: KnowledgeSessionService;
 	readonly registry: SessionRegistry;
 	/** Running subagent children; resolvable by plugin capabilities only, never listed or reopened. */
 	readonly decisions: import("./decision-fanout").DecisionFanout;

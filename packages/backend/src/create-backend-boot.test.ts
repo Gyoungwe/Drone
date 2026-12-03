@@ -10,7 +10,7 @@ function restoreEnv(name: string, value: string | undefined): void {
 }
 
 describe("createBackend zero-domain boot", () => {
-	it("boots without a knowledge plugin while explicit knowledge operations stay fail-closed", async () => {
+	it("boots without any legacy knowledge host", async () => {
 		const root = await mkdtemp(join(tmpdir(), "drone-zero-knowledge-boot-"));
 		const previousKnowledgeDir = process.env.DRONE_KNOWLEDGE_DIR;
 		const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
@@ -19,15 +19,6 @@ describe("createBackend zero-domain boot", () => {
 		const services = createBackend({ projectTrust: false, permissionGates: false });
 		try {
 			await expect(services.sessions.init()).resolves.toBeUndefined();
-			await expect(services.knowledge.connect()).resolves.toBeUndefined();
-			const unsub = services.knowledge.subscribe(() => undefined);
-			expect(() => unsub()).not.toThrow();
-			await expect(services.knowledge.overview({ cwd: "/tmp/no-knowledge-plugin" })).rejects.toThrow(
-				"is unavailable: install the knowledge plugin",
-			);
-			await expect(services.knowledge.notify("x")).rejects.toThrow(
-				"is unavailable: install the knowledge plugin",
-			);
 		} finally {
 			await services.dispose();
 			restoreEnv("DRONE_KNOWLEDGE_DIR", previousKnowledgeDir);

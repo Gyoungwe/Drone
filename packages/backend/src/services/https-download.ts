@@ -32,7 +32,7 @@ const MAX_URL_LENGTH = 4096;
 
 /** Parse a user-supplied download URL; only credential-free `https:` URLs are accepted. */
 export function parseHttpsUrl(value: string, base?: URL): URL {
-	const url = value.length <= MAX_URL_LENGTH ? URL.parse(value.trim(), base) : null;
+	const url = value.length <= MAX_URL_LENGTH ? URL.parse(value.trim(), base?.href) : null;
 	if (url?.protocol !== "https:" || !url.hostname || url.username || url.password)
 		throw new Error("Only https:// URLs without credentials can be downloaded");
 	return url;

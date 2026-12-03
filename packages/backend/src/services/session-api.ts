@@ -59,7 +59,6 @@ export class SessionServiceApi extends SessionSettingsApi {
 		await this.harness.credentials
 			.migrateLegacy(join(getAgentDir(), "plugin-credentials.json"))
 			.catch((error) => log.warn("legacy credential migration failed", { error: String(error) }));
-		await this.host.knowledge.connect();
 		await this.host.getModelRuntime();
 	}
 
@@ -142,19 +141,9 @@ export class SessionServiceApi extends SessionSettingsApi {
 		);
 	}
 
-	/** @deprecated 通过 BackendServices.knowledgeSession.startSetup 使用。 */
-	async startKnowledgeSetup(input: { sessionId: string; path?: string }): Promise<void> {
-		await this.host.knowledgeSession.startSetup(input);
-	}
-
 	getZoteroStatus(): ReturnType<ZoteroService["getStatus"]> {
 		return this.host.zotero.getStatus();
 	}
-	/** @deprecated 通过 BackendServices.knowledgeSession.resumeCheck 使用。 */
-	async resumeKnowledgeCheck(sessionId: string): Promise<void> {
-		await this.host.knowledgeSession.resumeCheck(sessionId);
-	}
-
 	async prompt(
 		sessionId: string,
 		text: string,
@@ -340,7 +329,6 @@ export class SessionServiceApi extends SessionSettingsApi {
 	async dispose(): Promise<void> {
 		this.host.modelWait.dispose();
 		await this.host.registry.disposeAll((session) => this.host.sessionEngine.dispose(session));
-		this.host.knowledge.dispose();
 		await this.harness.knowledge.dispose();
 		this.host.getEventService().clear();
 		this.host.approvals.dispose();

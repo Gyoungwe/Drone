@@ -29,7 +29,6 @@ export function registerMemoryIpc(services: Pick<BackendServices, "memory">): ()
 		list: (cwd) => memory.list(cwd),
 		remove: (cwd, id) => memory.remove(cwd, id),
 		promote: (cwd, id) => memory.promote(cwd, id),
-		promoteToKnowledge: (cwd, id) => memory.promoteToKnowledge(cwd, id),
 		entries: (cwd) => memory.entries(cwd),
 		create: (cwd, input) => memory.create(cwd, input),
 		edit: (cwd, ref, patch) => memory.edit(cwd, ref, patch),

@@ -166,12 +166,6 @@ export const MemoryContract = defineDomain("memory", {
 		remove: { args: Type.Tuple([Type.String(), Type.Integer()]), result: status, access: "desktop" },
 		/** 提升为项目记忆：写入 <cwd>/.pi/memory/（可进 git 审阅），并从观察记忆移除以免重复注入。 */
 		promote: { args: Type.Tuple([Type.String(), Type.Integer()]), result: status, access: "desktop" },
-		/** 沉淀到知识库（单向）：写成本项目「记忆」分类笔记并带来源；原记录标记已沉淀、不再注入。 */
-		promoteToKnowledge: {
-			args: Type.Tuple([Type.String(), Type.Integer()]),
-			result: Type.Object({ path: Type.String() }, { additionalProperties: false }),
-			access: "desktop",
-		},
 		/** T661：两层的全部条目（文件型与观察）。cwd 为 null 或日常空间时只有全局层。 */
 		entries: {
 			args: Type.Tuple([cwdArg]),

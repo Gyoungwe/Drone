@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { USER_AUTHOR } from "../src/memory/author";
 import { memoryLedger } from "../src/memory/ledger";
 import { canonicalProjectId } from "../src/project-id";
 import { createMemoryUserPort } from "../src/services/memory-user-port";
@@ -56,24 +57,30 @@ function reviewTurns(ids) {
 it("shares one project memory: both bots read it, review cannot write, nobody deletes others' entries, the user can undo", async () => {
 	const host = await botModeHost();
 	hosts.push(host);
-	const port = createMemoryUserPort(memoryLedger(host.memory));
-	const userNote = port.create(host.cwd, {
+	const ledger = memoryLedger(host.memory);
+	// The memory page's file entries live in pi-core's library; this scenario only touches observations
+	// through the port, so the pi-core source is never reached.
+	const port = createMemoryUserPort(ledger, {
+		lib: () => Promise.reject(new Error("pi-core not under test")),
+	});
+	const userNote = await port.create(host.cwd, {
 		kind: "note",
 		layer: "project",
 		title: USER_FACT,
 		body: "",
 		claim: "fact",
 	});
-	const userFile = port.create(host.cwd, {
-		kind: "file",
-		layer: "project",
-		title: USER_FILE,
+	// A user-authored file in the host ledger the memory_save tool shares with bots.
+	const userFile = ledger.saveFile(USER_AUTHOR, "project", host.cwd, {
+		name: USER_FILE,
+		description: USER_FILE,
+		type: "project",
 		body: "Ensembl release 110",
 		claim: "fact",
 	});
 	const ids = {
 		note: userNote.ref.id,
-		file: userFile.ref.file,
+		file: userFile.file,
 		evidence: { kind: "check", tool: "memory_search", item: "1", outcome: "passed", label: "memory read" },
 	};
 	await host.turn("Check batch effects, then have it reviewed", [...analysisTurns(ids), ...reviewTurns(ids)]);
@@ -91,14 +98,13 @@ it("shares one project memory: both bots read it, review cannot write, nobody de
 	expect(`${forgetNote.isError} ${forgetNote.text}`).toMatch(/true .*(not-yours|only its author)/su);
 	expect(`${forgetFile.isError} ${forgetFile.text}`).toMatch(/true .*(not-yours|only its author)/su);
 	// (The main session's own automatic "system" observation is left aside.)
-	const project = port.entries(host.cwd).project.filter((entry) => entry.author !== "system");
-	expect(project.map((entry) => entry.title).sort()).toEqual([JUDGMENT, USER_FACT, USER_FILE].sort());
+	const entries = async () => ledger.entries("project", host.cwd);
+	const project = (await entries()).observations.filter((entry) => entry.author !== "system");
+	expect(project.map((entry) => entry.title).sort()).toEqual([JUDGMENT, USER_FACT].sort());
+	expect((await entries()).files.map((file) => file.name)).toEqual([USER_FILE]);
 	const judgment = project.find((entry) => entry.title === JUDGMENT);
-	expect(judgment).toMatchObject({ author: "bot:analysis", claim: "judgment", reviewAs: "judgment" });
-	expect(project.find((entry) => entry.title === USER_FACT)).toMatchObject({
-		author: "user",
-		reviewAs: "fact",
-	});
+	expect(judgment).toMatchObject({ author: "bot:analysis", claim: "judgment" });
+	expect(project.find((entry) => entry.title === USER_FACT)).toMatchObject({ author: "user", claim: "fact" });
 
 	// The review bot reads the same memory (both entries), but has no tool to write it.
 	expect(tool(review, "memory_search", 0).text).toContain(JUDGMENT);
@@ -110,16 +116,17 @@ it("shares one project memory: both bots read it, review cannot write, nobody de
 	);
 
 	// On the memory page the user edits the bot's judgment, then undoes the edit.
-	const edited = port.edit(host.cwd, judgment.ref, { body: "Batch effect still needs a recheck" });
-	expect(port.entries(host.cwd).project.find((e) => e.title === JUDGMENT)?.body).toContain("still needs");
+	const ref = { layer: "project", kind: "observation", id: judgment.id };
+	const edited = await port.edit(host.cwd, ref, { body: "Batch effect still needs a recheck" });
+	const judgmentNow = async () => (await entries()).observations.find((e) => e.title === JUDGMENT);
+	expect((await judgmentNow())?.body).toContain("still needs");
 	expect(edited.revisionId).toBeGreaterThan(0);
-	const undone = port.undo(host.cwd, edited.revisionId);
-	const restored = port.entries(host.cwd).project.find((entry) => entry.title === JUDGMENT);
+	const undone = await port.undo(host.cwd, { kind: "observation", revisionId: edited.revisionId });
+	const restored = await judgmentNow();
 	expect(restored?.body).toBe(JUDGMENT_BODY);
 	expect(restored?.author).toBe("bot:analysis");
-	const history = port.revisions(host.cwd, {}).items;
-	expect(history[0]).toMatchObject({ id: undone.revisionId, undoOf: edited.revisionId, actor: "user" });
+	expect(undone.revisionId).toBeGreaterThan(edited.revisionId);
 	console.info(
-		`[T673 rule 2] forget others: note="${forgetNote.text.slice(0, 120)}" file="${forgetFile.text.slice(0, 120)}"; revisions ${history.map((r) => `${r.id}:${r.action}/${r.actor}`).join(", ")}`,
+		`[T673 rule 2] forget others: note="${forgetNote.text.slice(0, 120)}" file="${forgetFile.text.slice(0, 120)}"; edit ${edited.revisionId} undone by ${undone.revisionId}`,
 	);
 });

@@ -14,7 +14,7 @@ vi.mock("../src/tools/status", async (original) => {
 	return { ...actual, makeStatusTool: () => childStatusTool.current ?? actual.makeStatusTool() };
 });
 
-it("delivers official notifications from real created/restored sessions with no knowledge plugin and revokes old contexts", async () => {
+it("delivers official notifications from real created/restored sessions and revokes old contexts", async () => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-generic-notify-")));
 	const agentDir = join(root, "agent"),
 		cwd = join(root, "project");
@@ -55,7 +55,6 @@ it("delivers official notifications from real created/restored sessions with no 
 		},
 	});
 	backend.modelRuntime = modelRuntime;
-	const knowledgeNotify = vi.spyOn(backend.knowledge, "notify");
 	const events = [];
 	const off = backend.onEvent((sessionId, event) => events.push({ sessionId, event }));
 	try {
@@ -113,7 +112,6 @@ it("delivers official notifications from real created/restored sessions with no 
 				({ event }) => event.type === "extension_notification" && event.message === "startup notification",
 			),
 		).toHaveLength(2);
-		expect(knowledgeNotify).not.toHaveBeenCalled();
 	} finally {
 		off();
 		for (const entry of backend.registry.list()) await backend.closeSession(entry.session.sessionId);

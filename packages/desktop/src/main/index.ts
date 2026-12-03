@@ -15,7 +15,6 @@ import {
 	createBackend,
 	createLogger,
 	initLogging,
-	type ResearchConnectorHostLoaderFactory,
 	setReplyLanguage,
 } from "@drone/backend";
 import { app, BrowserWindow, dialog, Menu, nativeTheme, net, protocol } from "electron";
@@ -31,7 +30,6 @@ import { HTML_PREVIEW_PROTOCOL, handleHtmlPreviewRequest } from "./html-preview-
 import { registerIpc } from "./ipc";
 import { migrateLegacyUserDir } from "./legacy-migration";
 import { buildMenuTemplate } from "./menu";
-import { discoverPluginHostLoader } from "./optional-plugin-hosts";
 import { loadUiState } from "./ui-state";
 import { initUpdater, scheduleAutoUpdateCheck } from "./updater";
 import { applyChromeTheme, createWindow, resolveTheme } from "./window";
@@ -239,46 +237,6 @@ app.whenReady().then(async () => {
 	await installBundledPresetOnFirstRun({ presetDir, userDataDir: app.getPath("userData"), agentDir }).catch(
 		(error) => log.error("Bundled preset install failed", error),
 	);
-	const agentModules = join(agentDir, "npm", "node_modules");
-	const pluginPackageRoots = [agentModules, piPackagesRoot, join(app.getAppPath(), "node_modules")];
-	const analysisHost = await discoverPluginHostLoader<import("@gyoungwe/plugin-api").AnalysisHostLoader>({
-		packageRoots: pluginPackageRoots,
-		capability: "analysis",
-	});
-	if (analysisHost) log.info("Optional analysis host discovered", analysisHost.discovery);
-	const discoveryHost = await discoverPluginHostLoader<import("@gyoungwe/plugin-api").DiscoveryHostLoader>({
-		packageRoots: pluginPackageRoots,
-		capability: "discovery",
-	});
-	if (discoveryHost) log.info("Optional discovery host discovered", discoveryHost.discovery);
-	const evidenceHost = await discoverPluginHostLoader<import("@gyoungwe/plugin-api").EvidenceHostLoader>({
-		packageRoots: pluginPackageRoots,
-		capability: "evidence",
-	});
-	if (evidenceHost) log.info("Optional evidence host discovered", evidenceHost.discovery);
-	const knowledgeHost = await discoverPluginHostLoader<import("@gyoungwe/plugin-api").KnowledgeHostLoader>({
-		packageRoots: pluginPackageRoots,
-		capability: "knowledge",
-	});
-	if (knowledgeHost) log.info("Optional knowledge host discovered", knowledgeHost.discovery);
-	const researchHost = await discoverPluginHostLoader<import("@drone/backend").ResearchHostLoader>({
-		packageRoots: pluginPackageRoots,
-		capability: "research",
-	});
-	if (researchHost) log.info("Optional research host discovered", researchHost.discovery);
-	const researchConnectorHost = await discoverPluginHostLoader<
-		import("@gyoungwe/plugin-api").ResearchConnectorHostLoader
-	>({
-		packageRoots: pluginPackageRoots,
-		capability: "research",
-		exportName: "researchConnectorHostLoader",
-	});
-	if (researchConnectorHost)
-		log.info("Optional research connector host discovered", researchConnectorHost.discovery);
-	const researchConnectorHostLoaderFactory =
-		typeof researchConnectorHost?.module.createResearchConnectorHostLoader === "function"
-			? (researchConnectorHost.module.createResearchConnectorHostLoader as ResearchConnectorHostLoaderFactory)
-			: undefined;
 	// Bundled pure Pi extensions: read-only resource copy when packaged, the staged copy in development.
 	const extensionPackagesRoot = app.isPackaged
 		? join(process.resourcesPath, "extension-packages", "node_modules")
@@ -287,16 +245,6 @@ app.whenReady().then(async () => {
 		userDataDir: app.getPath("userData"),
 		// Bot mode: read-only bundled bot definitions and the keychain that seals the host signing key (T666).
 		...botHostOptions(),
-		...(analysisHost ? { analysisHostLoader: analysisHost.loader } : {}),
-		...(discoveryHost ? { discoveryHostLoader: discoveryHost.loader } : {}),
-		...(evidenceHost ? { analysisEvidenceHost: evidenceHost.loader.load() } : {}),
-		...(knowledgeHost ? { knowledgeHostLoader: knowledgeHost.loader } : {}),
-		...(researchHost ? { researchHostLoader: researchHost.loader } : {}),
-		...(researchConnectorHostLoaderFactory
-			? { researchConnectorHostLoaderFactory }
-			: researchConnectorHost
-				? { researchConnectorHostLoader: researchConnectorHost.loader }
-				: {}),
 		computeAuthorizeRemoteOperation: authorizeComputeOperation,
 		computeSshConfig: () => readSshConfigHosts(),
 		// Use one ledger per canonical workspace. The old single ledger remains

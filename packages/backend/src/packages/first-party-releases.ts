@@ -73,7 +73,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
 }
 
 function releaseUrl(value: string, base?: URL): URL {
-	const url = URL.parse(value, base);
+	const url = URL.parse(value, base?.href);
 	if (
 		url?.protocol !== "https:" ||
 		!RELEASE_HOSTS.has(url.hostname) ||

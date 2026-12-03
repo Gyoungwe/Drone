@@ -13,7 +13,6 @@ vi.mock("electron", () => ({
 }));
 
 import { channelOf, type PackageLifecycleReceipt, PackagesContract } from "@drone/shared";
-import { requiresPluginHostRestart } from "../optional-plugin-hosts";
 import { registerPackagesIpc } from "./packages";
 
 function packageHandler(method: keyof typeof PackagesContract.methods) {
@@ -43,33 +42,6 @@ function packageServiceMock() {
 		listConfiguredPackages: vi.fn(async () => []),
 	};
 }
-
-it("attributes restart to the boot-selected host root and eligible user loader candidates", () => {
-	const root = "/fixture/agent/npm/node_modules/host-package";
-	const loaded = [
-		{
-			capability: "research",
-			exportName: "researchConnectorHostLoader",
-			packageName: "host-package",
-			packageRoot: root,
-			entrypoint: `${root}/host.mjs`,
-		},
-	];
-	const candidate = {
-		hosts: ["drone-desktop"],
-		capabilities: ["research"],
-		entrypoints: { host: "host.mjs" },
-	};
-	expect(requiresPluginHostRestart(root, "user", loaded)).toBe(true);
-	expect(requiresPluginHostRestart("/fixture/project", "project", loaded, candidate)).toBe(false);
-	expect(requiresPluginHostRestart("/fixture/staged", "user", loaded, candidate)).toBe(true);
-	expect(
-		requiresPluginHostRestart("/fixture/staged", "user", loaded, {
-			...candidate,
-			capabilities: ["not-a-boot-host"],
-		}),
-	).toBe(false);
-});
 
 describe("registerPackagesIpc", () => {
 	beforeEach(() => mocks.handlers.clear());
