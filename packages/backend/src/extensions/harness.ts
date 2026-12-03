@@ -34,6 +34,8 @@ export interface HarnessDeps {
 	readonly hostEvents: HostEventHub;
 	/** Bot identity of a child session the host itself started; undefined for everything else. */
 	readonly botIdentity?: (sessionId: string) => BotIdentity | undefined;
+	/** The main bot, answered to pi-core in main sessions (its `memory_save` writes as `bot:main`). */
+	readonly mainIdentity?: BotIdentity;
 	/** pi-core memory change receipts (verified by the receiver against pi-core history). */
 	readonly onMemoryChanged?: (sessionId: string, cwd: string, change: MemoryChange) => void;
 	readonly onDecision?: (sessionId: string, record: Record<string, unknown>) => void;
@@ -92,8 +94,8 @@ function credentialListeners(bus: EventBus, deps: HarnessDeps): (() => void)[] {
 function memoryListeners(bus: EventBus, deps: HarnessDeps, session: Session): (() => void)[] {
 	return [
 		bus.on("pi-core:memory.context", (raw) => {
-			if (!isPayload(raw) || raw.sessionId !== session.id || session.kind !== "bot") return;
-			const identity = deps.botIdentity?.(session.id);
+			if (!isPayload(raw) || raw.sessionId !== session.id) return;
+			const identity = session.kind === "bot" ? deps.botIdentity?.(session.id) : deps.mainIdentity;
 			if (!identity) return;
 			replyOf(raw)?.({
 				[MEMORY_CONTEXT_BRAND]: true,

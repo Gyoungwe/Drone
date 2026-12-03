@@ -80,6 +80,13 @@ export function bundledExtensionPaths(
 	return packages.flatMap((pkg) => (kind === "main" ? pkg.entries : pkg.entries.filter(isReadonlyEntry)));
 }
 
+/**
+ * Whether pi-core is bundled: it then owns `memory_save`, `todo` and the file-memory index of main
+ * sessions, and the host registers or injects none of them (SDK custom tools would replace its tools).
+ */
+export const bundlesPiCore = (packages: readonly BundledExtensionPackage[]) =>
+	packages.some((pkg) => pkg.key === "pi-core");
+
 export const bundledSkillPaths = (packages: readonly BundledExtensionPackage[]) =>
 	packages.flatMap((pkg) => pkg.skills);
 

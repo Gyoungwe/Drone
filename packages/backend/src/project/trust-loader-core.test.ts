@@ -38,6 +38,26 @@ describe("trust loader project memory", () => {
 		});
 		expect(prompt(cwd).some((part) => part.includes("SLURM on hpc01"))).toBe(true);
 	});
+
+	it("leaves the file-memory index to a bundled pi-core (its read-only entry injects its own)", () => {
+		const cwd = project();
+		writeMemory(cwd, {
+			name: "Cluster",
+			description: "SLURM on hpc01",
+			type: "reference",
+			body: "ssh hpc01",
+		});
+		const core = {
+			name: "@gyoungwe/pi-core" as const,
+			key: "pi-core",
+			version: "1.0.0",
+			root: "/bundled/pi-core",
+			entries: ["/bundled/pi-core/dist/index.mjs", "/bundled/pi-core/dist/index.readonly.mjs"],
+			skills: [],
+		};
+		const loaded = desktopLoaderOptions(integration, cwd, [core]) as { appendSystemPrompt: string[] };
+		expect(loaded.appendSystemPrompt).toEqual(["desktop"]);
+	});
 });
 
 describe("trust loader bundled extensions", () => {

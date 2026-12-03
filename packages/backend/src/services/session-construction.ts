@@ -5,6 +5,7 @@ import type {
 	CreateAgentSessionOptions,
 	CreateAgentSessionResult,
 } from "@earendil-works/pi-coding-agent";
+import { MAIN_BOT_ID } from "../bots/identity";
 import { type MainBotSource, mainBotLayers, mainBotModel } from "../bots/main-bot";
 import { CapabilityResourceLoader, SkillVisibility } from "../capabilities/resource-loader";
 import { CapabilityRuntime } from "../capabilities/runtime";
@@ -130,7 +131,14 @@ export class SessionConstructionService {
 				? undefined
 				: new CapabilityRuntime(skillVisibility);
 		const extensionFactories = [
-			...(readOnly ? [] : [makeHarnessExtension(this.host.harness.deps(), "main")]),
+			...(readOnly
+				? []
+				: [
+						makeHarnessExtension(
+							{ ...this.host.harness.deps(), mainIdentity: { botId: MAIN_BOT_ID } },
+							"main",
+						),
+					]),
 			...(capabilities ? [makeCapabilitySessionExtension(capabilities, desktop?.academicPiRoot)] : []),
 		];
 		return {

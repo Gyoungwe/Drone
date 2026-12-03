@@ -189,6 +189,23 @@ describe("credential and identity answers", () => {
 		const main = session(deps, "main", cwd, "child");
 		expect(ask(main.events, "pi-core:memory.context", { sessionId: "child", cwd })).toEqual([]);
 	});
+
+	it("answers a main session as the main bot, and only for that session", () => {
+		const cwd = project();
+		const deps = {
+			authorizations: new TaskAuthorizations(),
+			hostEvents: new HostEventHub(),
+			mainIdentity: { botId: "main" },
+		};
+		const main = session(deps, "main", cwd, "m1");
+		expect(ask(main.events, "pi-core:memory.context", { sessionId: "m1", cwd })).toEqual([
+			{ [MEMORY_CONTEXT_BRAND]: true, v: 1, author: "bot:main" },
+		]);
+		expect(ask(main.events, "pi-core:memory.context", { sessionId: "other", cwd })).toEqual([]);
+		// A bot child never takes the main identity.
+		const bot = session(deps, "bot", cwd, "m1");
+		expect(ask(bot.events, "pi-core:memory.context", { sessionId: "m1", cwd })).toEqual([]);
+	});
 });
 
 describe("host events and host tools", () => {

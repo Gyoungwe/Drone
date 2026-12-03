@@ -4,6 +4,7 @@ import {
 	type BundledExtensionPackage,
 	bundledExtensionPaths,
 	bundledSkillPaths,
+	bundlesPiCore,
 } from "../extensions/bundled";
 import { createLogger } from "../log";
 import {
@@ -139,7 +140,8 @@ export function desktopLoaderOptions(
 	const { mcpRuntimePath, extensionPackageRoots: _roots, ...rest } = integration;
 	// Bundled pure Pi extensions load every declared entry (full + read-only) like plain Pi packages.
 	// The UI language can change between sessions; read it on every (re)load.
-	// P12: project memory index (.pi/memory/MEMORY.md) only — bodies are read on demand.
+	// P12: project memory index (.pi/memory/MEMORY.md) only — bodies are read on demand; a bundled
+	// pi-core injects its own index instead (it owns file memory).
 	const options = {
 		...rest,
 		additionalExtensionPaths: [
@@ -150,7 +152,7 @@ export function desktopLoaderOptions(
 		appendSystemPrompt: [
 			...rest.appendSystemPrompt,
 			...replyLanguagePrompt(),
-			...(cwd && projectMemoryIndex ? memoryIndexPrompt(cwd) : []),
+			...(cwd && projectMemoryIndex && !bundlesPiCore(bundled) ? memoryIndexPrompt(cwd) : []),
 		],
 	};
 	if (!mcpRuntimePath) return options;
@@ -228,12 +230,15 @@ export class ProjectResourceLoader {
 			SettingsManager.create(cwd, agentDir, { projectTrusted: false }),
 		);
 		const packageSources = options?.packageSources;
+		const bundled = this.deps.bundledExtensions?.() ?? [];
 		const desktop = desktopLoaderOptions(
 			this.deps.desktopIntegration,
 			cwd,
-			this.deps.bundledExtensions?.() ?? [],
+			bundled,
 			options?.memoryAccess?.project !== "off",
 		);
+		// Bundled pi-core injects the file-memory index (both layers) itself.
+		const hostGlobalIndex = !(this.deps.desktopIntegration && bundlesPiCore(bundled));
 		const skillsOverride = sessionSkills(cwd, agentDir, {
 			own: options?.skillPaths ?? [],
 			...(options?.skills ? { allow: options.skills } : {}),
@@ -258,7 +263,7 @@ export class ProjectResourceLoader {
 			// (trusted only), main bot role. Evaluated after trust resolves; identical bytes while unchanged.
 			appendSystemPromptOverride: (base: string[]) => [
 				...base,
-				...(settingsManager.isProjectTrusted() && options?.memoryAccess?.global !== "off"
+				...(hostGlobalIndex && settingsManager.isProjectTrusted() && options?.memoryAccess?.global !== "off"
 					? (this.deps.globalMemoryIndex?.() ?? [])
 					: []),
 				...(options?.appendSystemPrompt ?? []),

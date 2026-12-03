@@ -14,6 +14,7 @@ import type { SessionBotHost } from "../bots/runtime";
 import { makeCapabilityExtension } from "../capabilities/extension";
 import type { CapabilityRuntime } from "../capabilities/runtime";
 import { type DispatchSuggest, dispatchSuggestionExtension } from "../decisions/bot-dispatch";
+import { bundlesPiCore } from "../extensions/bundled";
 import type { HarnessHost } from "../extensions/harness-host";
 import { makeHandoffCandidatesTool } from "../handoffs/candidates-tool";
 import { DeliveryGate } from "../handoffs/delivery-gate";
@@ -40,6 +41,7 @@ import { makeComputeRouteTool } from "../tools/compute-route";
 import { makeEvapExtension, reportEvapBatch } from "../tools/context-evaporation";
 import { makeDeliverFilesTool } from "../tools/deliver-files";
 import { bindToolManifestEvents } from "../tools/manifest";
+import { MEMORY_SAVE_TOOL } from "../tools/memory-save";
 import { makeRemoteCommandPolicy } from "../tools/remote-command";
 import { makeShowImageTool } from "../tools/show-image";
 import { makeSshHostsTool, makeSshTool, type SshHostEntry } from "../tools/ssh";
@@ -165,11 +167,13 @@ export function buildSessionCustomTools(
 	if (deps.bots) tools.push(makeHandoffCandidatesTool(deps.bots.handoffs, gate) as ToolDefinition);
 	tools.push(...remoteTools(deps, gate));
 	tools.push(makeBioDatabaseTool() as ToolDefinition);
-	// Live status, todo cards and project memory (<cwd>/.pi/memory) are host-owned.
+	// Live status and observation notes are host-owned; `todo` and file memory belong to pi-core when
+	// it is bundled (a same-named custom tool here would replace its tool in the session).
+	const piCore = !!deps.desktopIntegration && bundlesPiCore(deps.extensionHarness?.bundled() ?? []);
 	tools.push(
 		makeStatusTool() as ToolDefinition,
-		makeTodoTool() as ToolDefinition,
-		...sessionMemoryTools(deps.memory, deps.bots),
+		...(piCore ? [] : [makeTodoTool() as ToolDefinition]),
+		...sessionMemoryTools(deps.memory, deps.bots).filter((tool) => !piCore || tool.name !== MEMORY_SAVE_TOOL),
 	);
 	if (harness.recall) {
 		tools.push(

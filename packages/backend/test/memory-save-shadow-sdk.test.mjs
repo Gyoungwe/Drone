@@ -13,9 +13,10 @@ import { SessionService } from "../src/session-service";
 // identity) is the one that runs: Pi 1.1.0 `AgentSession._refreshToolRegistry`
 // (pi-coding-agent/dist/core/agent-session.js) lists extension tools first and the host's custom
 // tools after them, and writes them into one Map by name, so the host's definition replaces the plugin's.
-// Nothing in Drone renames or filters the plugin's tool, so this test pins that ordering: if the
-// kernel ever let an extension's tool win, memory written by the model would lose its author and
-// its undo history without any other test noticing.
+// This test pins that ordering for an extension the host does not bundle: if the kernel ever let
+// an extension's tool win, memory written by the model would lose its author and its undo history
+// without any other test noticing. A bundled pi-core 1.x owns memory_save instead and the host then
+// registers none (pi-core-owns-memory-sdk.test.mjs).
 
 const cleanups = [];
 afterEach(async () => {
