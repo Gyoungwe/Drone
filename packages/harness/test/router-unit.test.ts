@@ -122,6 +122,13 @@ describe("index store", () => {
 		expect(await readIndex(dir)).toBeUndefined();
 		expect(readdirSync(dir).some((name) => name.startsWith("index.json.corrupt-"))).toBe(true);
 	});
+	it("two sessions reading the same corrupt index both rebuild; only one moves it aside", async () => {
+		const dir = await tempDir();
+		await mkdir(dir, { recursive: true });
+		await writeFile(indexFile(dir), "{not json");
+		expect(await Promise.all([readIndex(dir), readIndex(dir)])).toEqual([undefined, undefined]);
+		expect(readdirSync(dir).filter((name) => name.startsWith("index.json.corrupt-"))).toHaveLength(1);
+	});
 	it("keeps another process's skills while their SKILL.md exists, and keeps project skills out", async () => {
 		const dir = await tempDir();
 		const other = join(dir, "other", "SKILL.md");

@@ -72,7 +72,10 @@ export async function readIndex(indexDir: string): Promise<CapabilityIndex | und
 	} catch {
 		// Falls through to quarantine below: unparsable and wrong-shape files are handled the same way.
 	}
-	await rename(file, `${file}.corrupt-${Date.now()}`);
+	// Another session or process may have moved the same corrupt file aside first.
+	await rename(file, `${file}.corrupt-${Date.now()}`).catch((error: NodeJS.ErrnoException) => {
+		if (error.code !== "ENOENT") throw error;
+	});
 	return undefined;
 }
 
