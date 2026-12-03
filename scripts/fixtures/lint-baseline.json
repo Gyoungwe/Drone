@@ -237,7 +237,6 @@
 	"suspicious/noExplicitAny\tpackages/backend/src/capabilities/academic-pi-bridge.ts": 12,
 	"suspicious/noExplicitAny\tpackages/backend/src/create-backend.test.ts": 2,
 	"suspicious/noExplicitAny\tpackages/backend/src/institutional/session.ts": 10,
-	"suspicious/noExplicitAny\tpackages/backend/src/tools/memory-save.test.ts": 2,
 	"suspicious/noExplicitAny\tpackages/backend/src/tools/subagent/runner.ts": 6,
 	"suspicious/noExplicitAny\tpackages/backend/test/academic-pi-bridge.test.ts": 14,
 	"suspicious/noExplicitAny\tpackages/backend/test/bio-env-registry.test.ts": 7,

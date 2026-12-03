@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, truncate, writeFile } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { childToolAllowlist } from "../src/bots/dispatch";
+import { childMemoryAccess, childToolAllowlist } from "../src/bots/dispatch";
 import { reviewFilesFor, sha256File } from "../src/handoffs/review-scope";
 import { subagentParams } from "../src/tools/subagent/tool";
 import { gateHost } from "./fixtures/review-gate";
@@ -76,19 +76,22 @@ it("writes the host-computed files and hashes into the review's handoff record",
 	expect((await run.record())?.reviewFiles).toEqual(files);
 });
 
-it("gives the review bot no memory tools; other bots get memory_save only (T756)", async () => {
+it("gives every numbered bot pi-core's memory_save, the review bot read-only on both layers (T756)", async () => {
 	const { find } = await setup();
 	const review = find("review");
 	const reviewTools = childToolAllowlist(review.tools, review.bot);
 	const retired = ["memory_note", "memory_search", "memory_get"];
-	for (const tool of ["write", "edit", "bash", "compute_route", "ssh", "memory_save", ...retired])
+	for (const tool of ["write", "edit", "bash", "compute_route", "ssh", ...retired])
 		expect(reviewTools).not.toContain(tool);
+	expect(reviewTools).toContain("memory_save");
+	expect(childMemoryAccess(review.bot)).toEqual({ project: "read", global: "read" });
 	const analysis = find("analysis");
-	// Other numbered bots keep memory_save, including one the user named "review" (by id, not name).
+	// Other numbered bots write, including one the user named "review" (by id, not name).
 	for (const bot of [analysis.bot, review.bot && { ...review.bot, id: "my-review" }]) {
 		const tools = childToolAllowlist(review.tools, bot);
 		expect(tools).toContain("memory_save");
 		for (const tool of retired) expect(tools).not.toContain(tool);
+		expect(childMemoryAccess(bot)).toEqual({ project: "readwrite", global: "readwrite" });
 	}
 });
 

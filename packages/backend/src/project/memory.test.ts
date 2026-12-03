@@ -2,14 +2,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-	listMemories,
-	memoryDir,
-	memoryIndexPrompt,
-	parseMemory,
-	serializeMemory,
-	writeMemory,
-} from "./project-memory";
+import { listMemories, memoryDir, parseMemory, serializeMemory, writeMemory } from "./project-memory";
 
 describe("project memory (P12)", () => {
 	it("round-trips typed memory files", () => {
@@ -29,9 +22,8 @@ describe("project memory (P12)", () => {
 		expect(parseMemory("---\nname: x\ntype: secret\n---\n")).toBeNull();
 		expect(parseMemory("no frontmatter")).toBeNull();
 	});
-	it("writes files, rebuilds the index and injects only the index", () => {
+	it("writes files and rebuilds the index", () => {
 		const cwd = mkdtempSync(join(tmpdir(), "drone-mem-"));
-		expect(memoryIndexPrompt(cwd)).toEqual([]);
 		const f1 = writeMemory(cwd, {
 			name: "Lab cluster",
 			description: "SLURM on hpc01",
@@ -49,8 +41,7 @@ describe("project memory (P12)", () => {
 		expect(listMemories(cwd)).toHaveLength(2);
 		const index = readFileSync(join(memoryDir(cwd), "MEMORY.md"), "utf8");
 		expect(index.indexOf("Role")).toBeLessThan(index.indexOf("Lab cluster"));
-		const prompt = memoryIndexPrompt(cwd).join("\n");
-		expect(prompt).toContain("SLURM on hpc02");
-		expect(prompt).not.toContain("ssh hpc02");
+		expect(index).toContain("SLURM on hpc02");
+		expect(index).not.toContain("ssh hpc02");
 	});
 });

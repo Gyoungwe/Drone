@@ -336,7 +336,7 @@ async function run() {
 		"packages/desktop/src/renderer/src/v2/knowledge/use-memory-layer.ts",
 		"packages/backend/src/memory/store.ts",
 		"packages/backend/src/memory/promote.ts",
-		"packages/backend/src/tools/memory-save.ts",
+		"packages/backend/src/extensions/memory-receipts.ts",
 		"packages/desktop/src/main/ipc/memory.ts",
 	];
 	const memorySource = (await Promise.all(memorySourcePaths.map(sourceText))).join("\n");
@@ -349,7 +349,7 @@ async function run() {
 		"memory-resource-contract",
 		memoryOk ? "PASS" : "FAIL",
 		memoryOk
-			? "memory layer, backend store and host memory_save tool are represented in the build"
+			? "memory layer, backend store and pi-core memory receipts are represented in the build"
 			: "memory UI/backend contract is incomplete",
 		{ sourcePaths: memorySourcePaths },
 	);

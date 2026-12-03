@@ -4,26 +4,21 @@ import { join } from "node:path";
 import type { BotMemoryAccess } from "@drone/shared";
 import type { ExtensionAPI, ExtensionContext, ToolCallEvent } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
-import { childIndex, mainReadableLayers } from "../src/bots/bot-memory";
+import { mainReadableLayers } from "../src/bots/bot-memory";
 import type { BotMeta } from "../src/bots/definition";
 import { parseBotFile } from "../src/bots/definition";
 import { serializeDefinition } from "../src/bots/definition-file";
-import { assertBotDispatchable } from "../src/bots/dispatch";
+import { assertBotDispatchable, childMemoryAccess } from "../src/bots/dispatch";
 import { BotRuntime } from "../src/bots/runtime";
 import { routineBots } from "../src/dispatch/host";
-import { MemoryStore } from "../src/memory/store";
-import { canonicalProjectId } from "../src/project-id";
 import { BotService } from "../src/services/bots";
-import type { ToolDefinition } from "../src/session-engine/sdk";
-import { type MemoryToolHost, makeOwnedMemorySaveTool } from "../src/tools/memory-save";
+import type { SubagentDefinition } from "../src/tools/subagent/agents";
 import { botPermissionConfirm, makeChildPermissionGate } from "../src/tools/subagent/child-gate";
 
 // Bot definition fields enabled / memoryAccess / permission: parsing, saving, and what each one enforces.
 
 const roots: string[] = [];
-const stores: MemoryStore[] = [];
 afterEach(() => {
-	for (const store of stores.splice(0)) store.close();
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -158,64 +153,23 @@ describe("a disabled bot", () => {
 	});
 });
 
-function memoryWorld() {
-	const root = tempRoot();
-	const project = join(root, "project");
-	mkdirSync(project);
-	const store = new MemoryStore(join(root, "agent", "memory", "memory.db"));
-	stores.push(store);
-	const host = (access?: BotMemoryAccess, botDefault?: "project" | "global"): MemoryToolHost => ({
-		store: () => store,
-		writer: async () => ({
-			author: "bot:helper",
-			...(access ? { access } : {}),
-			...(botDefault ? { botDefault } : {}),
-		}),
-	});
-	const ctx = { cwd: project, isProjectTrusted: () => true, sessionManager: { getSessionId: () => "s1" } };
-	const run = (tool: unknown, params: Record<string, unknown>) =>
-		(tool as ToolDefinition).execute("t", params as never, undefined, undefined, ctx as never);
-	return { project, store, host, run };
-}
-
-const entry = (name: string, layer: "project" | "global") => ({
-	type: "user",
-	name,
-	body: `${name} body`,
-	layer,
-});
-
-describe("memory access", () => {
-	it("leaves an off layer's index out and keeps a read layer's index in", async () => {
-		const { project, store, host, run } = memoryWorld();
-		await run(makeOwnedMemorySaveTool(host()), entry("全局偏好", "global"));
-		await run(makeOwnedMemorySaveTool(host()), entry("项目偏好", "project"));
-		const index = (access: BotMemoryAccess) => childIndex(store, { id: "helper", access }, project, true);
-		expect(index({ global: "readwrite", project: "readwrite" })).toMatch(/全局偏好[\s\S]*项目偏好/);
-		expect(index({ global: "read", project: "off" })).toContain("全局偏好");
-		expect(index({ global: "read", project: "off" })).not.toContain("项目偏好");
-		expect(index({ global: "off", project: "read" })).not.toContain("全局偏好");
-		expect(index({ global: "off", project: "read" })).toContain("项目偏好");
+describe("memory access answered to pi-core (T756)", () => {
+	const bot = (id: string, memoryAccess?: BotMemoryAccess) =>
+		({ id, ...(memoryAccess ? { memoryAccess } : {}) }) as SubagentDefinition["bot"];
+	it("always names both layers, so pi-core never falls back to readwrite for a missing one", () => {
+		expect(childMemoryAccess(bot("analysis"))).toEqual({ project: "readwrite", global: "readwrite" });
+		expect(childMemoryAccess(bot("analysis", { global: "off", project: "read" }))).toEqual({
+			project: "read",
+			global: "off",
+		});
 	});
 
-	it("refuses writes to a read layer, reads and writes to an off layer, and a non-writable default layer", async () => {
-		const { host, run } = memoryWorld();
-		const access: BotMemoryAccess = { global: "off", project: "read" };
-		const save = makeOwnedMemorySaveTool(host(access));
-		await expect(run(save, entry("a", "project"))).rejects.toThrow(/项目记忆只有读权限/);
-		await expect(run(save, entry("b", "global"))).rejects.toThrow(/全局记忆已关闭/);
-		await expect(run(save, { action: "read", file: "x.md", layer: "global" })).rejects.toThrow(
-			/全局记忆已关闭/,
-		);
-		await expect(run(save, { action: "forget", file: "x.md", layer: "project" })).rejects.toThrow(
-			/只有读权限/,
-		);
-		const byDefault = makeOwnedMemorySaveTool(host({ global: "readwrite", project: "read" }, "project"));
-		await expect(run(byDefault, { type: "user", name: "c", body: "c" })).rejects.toThrow(
-			/项目记忆只有读权限/,
-		);
-		const open = makeOwnedMemorySaveTool(host({ global: "readwrite", project: "readwrite" }));
-		await expect(run(open, entry("d", "project"))).resolves.toMatchObject({ details: { layer: "project" } });
+	it("caps the review bot at read on both layers, keeping off as off", () => {
+		expect(childMemoryAccess(bot("review"))).toEqual({ project: "read", global: "read" });
+		expect(childMemoryAccess(bot("review", { global: "off", project: "readwrite" }))).toEqual({
+			project: "read",
+			global: "off",
+		});
 	});
 });
 

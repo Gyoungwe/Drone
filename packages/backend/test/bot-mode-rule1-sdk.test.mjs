@@ -2,11 +2,12 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { getCurrentSystemPrompt } from "@earendil-works/pi-ai/utils/transcript";
 import { afterEach, expect, it, vi } from "vitest";
-import { BRIEF, botModeHost, call, calls, say, transcriptOf, users } from "./fixtures/bot-mode-host.mjs";
+import { BRIEF, botModeHost, call, say, users } from "./fixtures/bot-mode-host.mjs";
 
-// T673 scenario 1 (rule 1: identity and memory persist, sessions are one-off). The same analysis bot is
-// dispatched on "Monday" and on "Thursday" from the main session. Thursday's child session starts with
-// only its own brief (no trace of Monday's conversation) but sees the memory it saved on Monday.
+// T673 scenario 1 (rule 1: identity persists, sessions are one-off). The same analysis bot is dispatched
+// on "Monday" and on "Thursday" from the main session. Thursday's child session starts with only its own
+// brief (no trace of Monday's conversation). Memory that persists across runs is pi-core's
+// (bot-memory-sdk.test.mjs, T756).
 
 const hosts = [];
 afterEach(async () => {
@@ -17,10 +18,9 @@ afterEach(async () => {
 
 const MONDAY_TASK = "Monday: differential expression for the scATAC batch-correction cohort";
 const THURSDAY_TASK = "Thursday: compare long-read assembly tools on the registered reads";
-const PREFERENCE = "The user prefers DESeq2 for bulk RNA-seq";
 const MONDAY_REPLY = "MONDAY-ONLY: read 40 abstracts on batch correction";
 
-it("starts Thursday's run without Monday's conversation but with Monday's own memory", async () => {
+it("starts Thursday's run without Monday's conversation", async () => {
 	const host = await botModeHost();
 	hosts.push(host);
 	await writeFile(join(host.cwd, "samples.tsv"), "id\tgroup\nS1\tctl\n");
@@ -30,12 +30,8 @@ it("starts Thursday's run without Monday's conversation but with Monday's own me
 		call("subagent", { agent: "analysis", task: MONDAY_TASK, brief: BRIEF }),
 		(context) => {
 			seen.monday = users(context);
-			return calls([
-				"memory_save",
-				{ type: "feedback", name: PREFERENCE, body: "Use DESeq2 with apeglm shrinkage", layer: "project" },
-			]);
+			return say(MONDAY_REPLY);
 		},
-		say(MONDAY_REPLY),
 		call("handoff_report", { verdict: "pass", summary: "Monday done", evidence }),
 		say("analysis finished"),
 		say("main: Monday done"),
@@ -60,8 +56,5 @@ it("starts Thursday's run without Monday's conversation but with Monday's own me
 	expect(seen.thursday[0]).toContain(THURSDAY_TASK);
 	for (const monday of [MONDAY_TASK, MONDAY_REPLY]) expect(seen.thursday[0]).not.toContain(monday);
 	expect(seen.thursdaySystem).not.toContain(MONDAY_REPLY);
-	// ...but Monday's saved memory is in its project memory index.
-	expect(seen.thursdaySystem).toContain("项目记忆索引");
-	expect(seen.thursdaySystem).toContain(PREFERENCE);
 	console.info(`[T673 rule 1] Thursday first message (${seen.thursday[0].length} chars)`);
 });

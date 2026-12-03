@@ -127,8 +127,8 @@ export function createMemoryUserPort(ledger: MemoryLedger, piCore: PiCoreSource)
 	const observations = (layer: "project" | "global", cwd: string | null) => {
 		const edited = ledger.revisions.userEdited(ledger.projectIdFor(layer, cwd));
 		return ledger
-			.entries(layer, cwd)
-			.observations.map((hit) => observationView(hit, edited.has(`observation:${hit.id}`)));
+			.observations(layer, cwd)
+			.map((hit) => observationView(hit, edited.has(`observation:${hit.id}`)));
 	};
 	const layerViews = async (layer: "project" | "global", cwd: string | null) => {
 		const lib = await piCore.lib();

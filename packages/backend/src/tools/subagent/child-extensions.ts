@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { botMemoryAccess } from "../../bots/definition";
+import { childMemoryAccess } from "../../bots/dispatch";
 import type { BotRunDeps } from "../../bots/run-tracker";
 import {
 	type BundledExtensionPackage,
@@ -66,7 +66,7 @@ export function childIdentity(
 		if (!identity || !bot) return undefined;
 		return {
 			botId: identity.botId,
-			access: botMemoryAccess(bot),
+			access: childMemoryAccess(bot),
 			...(bot.memory ? { defaultLayer: bot.memory } : {}),
 		};
 	};

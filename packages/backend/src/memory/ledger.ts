@@ -1,15 +1,6 @@
 import { resolve } from "node:path";
 import { MEMORY_ERROR_CODES } from "@drone/shared";
-import {
-	listMemoryDir,
-	type MemoryEntry,
-	memoryDir,
-	readMemoryFile,
-	removeMemoryEntry,
-	restoreMemoryFile,
-	serializeMemory,
-	writeMemoryEntry,
-} from "../project/project-memory";
+import { type MemoryEntry, memoryDir, writeMemoryEntry } from "../project/project-memory";
 import { canonicalProjectId } from "../project-id";
 import {
 	assertCanModify,
@@ -28,17 +19,6 @@ import type { MemoryHit, MemoryStore } from "./store";
 export type MemoryEntryRef =
 	| { layer: MemoryLayer; kind: "file"; file: string }
 	| { layer: MemoryLayer; kind: "observation"; id: number };
-
-export interface MemoryFileView extends MemoryEntry {
-	file: string;
-	layer: MemoryLayer;
-	externallyModified: boolean;
-}
-
-export interface MemoryLayerEntries {
-	files: MemoryFileView[];
-	observations: MemoryHit[];
-}
 
 export interface MemoryRemoval {
 	removed: boolean;
@@ -96,27 +76,9 @@ export class MemoryLedger {
 		return canonicalProjectId(resolve(dir));
 	}
 
-	listFiles(layer: MemoryLayer, cwd: string | null): MemoryFileView[] {
-		if (layer === "global" && !this.store.globalDir) return [];
-		const dir = this.dirFor(layer, cwd);
-		const root = this.rootOf(dir);
-		return listMemoryDir(dir).map(({ text, ...entry }) => ({
-			...entry,
-			layer,
-			externallyModified: this.digests.externallyModified(
-				root,
-				entry.file,
-				text,
-				!!(entry.author || entry.claim),
-			),
-		}));
-	}
-
-	entries(layer: MemoryLayer, cwd: string | null, limit = 200): MemoryLayerEntries {
-		return {
-			files: this.listFiles(layer, cwd),
-			observations: this.store.list(this.projectIdFor(layer, cwd), limit),
-		};
+	/** 一层的观察（记忆页列表）；文件型条目归 pi-core。 */
+	observations(layer: MemoryLayer, cwd: string | null, limit = 200): MemoryHit[] {
+		return this.store.list(this.projectIdFor(layer, cwd), limit);
 	}
 
 	private canTouch(actor: MemoryActor, layer: MemoryLayer, cwd: string | null) {
@@ -160,56 +122,6 @@ export class MemoryLedger {
 			after: written.after,
 		});
 		return { file: written.file, renamed: written.renamed, ...(revisionId ? { revisionId } : {}) };
-	}
-
-	/** 用户（或作者本人）编辑一条文件型条目：作者不变，内容按补丁改。 */
-	editFile(
-		actor: MemoryActor,
-		layer: MemoryLayer,
-		cwd: string | null,
-		file: string,
-		patch: Partial<Pick<MemoryEntry, "name" | "description" | "body" | "claim">>,
-	): { revisionId?: number } {
-		const dir = this.dirFor(layer, cwd);
-		const current = this.listFiles(layer, cwd).find((entry) => entry.file === file);
-		if (!current) throw new Error(`memory file not found: ${file}`);
-		assertCanModify(actor, current.author ?? null, current.externallyModified, file);
-		const before = readMemoryFile(dir, file) ?? null;
-		const { file: _file, layer: _layer, externallyModified: _ext, ...entry } = current;
-		const next: MemoryEntry = { ...entry, ...stripUndefined(patch) };
-		const after = serializeMemory(next);
-		restoreMemoryFile(dir, file, after);
-		this.digests.remember(this.rootOf(dir), file, after);
-		const revisionId = this.revisions.record({
-			...this.scope(layer, cwd, "file", file),
-			actor,
-			action: "edit",
-			before,
-			after,
-		});
-		return revisionId ? { revisionId } : {};
-	}
-
-	removeFile(actor: MemoryActor, layer: MemoryLayer, cwd: string | null, file: string): boolean {
-		return this.deleteFile(actor, layer, cwd, file).removed;
-	}
-
-	/** 删一条文件型条目，并给出这次改动的记录编号（记忆页的撤销用）。 */
-	deleteFile(actor: MemoryActor, layer: MemoryLayer, cwd: string | null, file: string): MemoryRemoval {
-		const dir = this.dirFor(layer, cwd);
-		const current = this.listFiles(layer, cwd).find((item) => item.file === file);
-		if (current) assertCanModify(actor, current.author ?? null, current.externallyModified, file);
-		const before = removeMemoryEntry(dir, file, actor, this.canTouch(actor, layer, cwd));
-		if (before === undefined) return { removed: false };
-		this.digests.remember(this.rootOf(dir), file, null);
-		const revisionId = this.revisions.record({
-			...this.scope(layer, cwd, "file", file),
-			actor,
-			action: "delete",
-			before,
-			after: null,
-		});
-		return { removed: true, ...(revisionId ? { revisionId } : {}) };
 	}
 
 	/** 用户自己记一条观察（记忆页）。 */
@@ -313,10 +225,6 @@ export class MemoryLedger {
 	): Pick<RevisionInput, "layer" | "projectId" | "entryKind" | "entryRef"> {
 		return { layer, projectId: this.projectIdFor(layer, cwd), entryKind, entryRef };
 	}
-}
-
-function stripUndefined<T extends object>(value: T): Partial<T> {
-	return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as Partial<T>;
 }
 
 const ledgers = new WeakMap<MemoryStore, MemoryLedger>();

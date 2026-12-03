@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { removeMemoryEntry, writeMemoryEntry } from "../project/project-memory";
+import { writeMemoryEntry } from "../project/project-memory";
 import { MEMORY_TRASH_DIR, trashMemoryFile, writeMemoryFileSafely } from "./file-safety";
 
 const dirs: string[] = [];
@@ -73,7 +73,7 @@ it("memory entry removal and rewrite keep the old text recoverable", () => {
 	const entry = { name: "Batch", description: "d", type: "project" as const, body: "first" };
 	const { file } = writeMemoryEntry(dir, entry, () => true);
 	writeMemoryEntry(dir, { ...entry, body: "second" }, () => true);
-	removeMemoryEntry(dir, file, "user");
+	trashMemoryFile(dir, file);
 	const kept = readdirSync(join(dir, MEMORY_TRASH_DIR)).map((slot) =>
 		readFileSync(join(dir, MEMORY_TRASH_DIR, slot, file), "utf8"),
 	);

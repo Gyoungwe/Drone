@@ -10,7 +10,7 @@ import {
 } from "@drone/shared";
 import type { Model } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { assertBotDispatchable, botMemory, childSkills, childToolAllowlist } from "../../bots/dispatch";
+import { assertBotDispatchable, childSkills, childToolAllowlist } from "../../bots/dispatch";
 import type { BotRunInputContext } from "../../bots/run-tracker";
 import { makeHarnessExtension } from "../../extensions/harness";
 import type { HarnessHost } from "../../extensions/harness-host";
@@ -446,7 +446,6 @@ async function runSubagentInSlot(deps: RunSubagentDeps, input: RunSubagentInput)
 		],
 		extensionFactories: [
 			...(harness ? [makeHarnessExtension(harness.deps(childIdentity(deps, input)), "bot")] : []),
-			...botMemory(deps.bots, input),
 			childPermission.gate,
 			childPermission.finalCheck,
 		],
