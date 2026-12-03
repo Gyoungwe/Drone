@@ -2,6 +2,13 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { registerRouter } from "./router/extension.ts";
 
 export {
+	DEFAULT_JEV_MODEL,
+	DEFAULT_JEV_THRESHOLD,
+	type HostModelSettings,
+	MODEL_SETTINGS_CHANNEL,
+	type ModelSettingsRequest,
+} from "./models/settings.ts";
+export {
 	DEFAULT_POLL_INTERVAL_MS,
 	RESIDENT_SKILLS,
 	RETRIEVAL_ENTRY_CANDIDATES,

@@ -7,6 +7,8 @@ import type {
 	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { classifyTurn, createJev } from "../models/jev.ts";
+import { DEFAULT_JEV_THRESHOLD, type ModelSettings, resolveModelSettings } from "../models/settings.ts";
 import { type RouterOptions, residentSkillNames, resolveRouterConfig } from "./config.ts";
 import { domainById } from "./domains.ts";
 import { assertDomainIds, expandDomains, expandedDomains } from "./expand.ts";
@@ -25,8 +27,8 @@ import { directorySkillFile } from "./store.ts";
 import { startPolling, watchedPaths } from "./watch.ts";
 
 export const HINT_MESSAGE = "drone-route-hint";
-/** E1: rule hints at or above this confidence are injected; below it T768d asks the classifier. */
-export const HINT_THRESHOLD = 0.6;
+/** E1 default: rule hints at or above the threshold are injected; below it Jev is asked (with the user's key). */
+export const HINT_THRESHOLD = DEFAULT_JEV_THRESHOLD;
 
 function domainsOf(ids: Iterable<string>) {
 	return [...ids].flatMap((id) => {
@@ -40,8 +42,24 @@ interface TurnRoute {
 	hint?: { domains: string[]; expanded: boolean; details: Record<string, unknown> };
 }
 
-/** D4 rule hint and D7 named-skill expansion for one user turn. */
-function routeTurn(pi: ExtensionAPI, state: RouterState, prompt: string, expanded: Set<string>): TurnRoute {
+/**
+ * D4 fallback: the rule layer could not tell, so only the user's own sentence goes to Jev — and only when the
+ * user supplied a key. The sentence is never logged or written to the index; `details` carry no text.
+ */
+async function jevHint(ctx: ExtensionContext, settings: ModelSettings, text: string) {
+	const jev = await createJev(ctx.modelRegistry, settings);
+	const answer = jev ? await classifyTurn(jev, text, settings.threshold) : undefined;
+	return answer ? { domains: [answer.domain], confidence: answer.confidence } : undefined;
+}
+
+/** D4 rule hint (with the Jev fallback) and D7 named-skill expansion for one user turn. */
+async function routeTurn(
+	pi: ExtensionAPI,
+	state: RouterState,
+	ctx: ExtensionContext,
+	prompt: string,
+	expanded: Set<string>,
+): Promise<TurnRoute> {
 	const named = namedSkills(prompt, state.entries);
 	const namedNames = new Set(named.map((entry) => entry.name));
 	if (named.length) {
@@ -52,9 +70,21 @@ function routeTurn(pi: ExtensionAPI, state: RouterState, prompt: string, expande
 		const details = { v: 1, domains, source: "named", confidence: 1, named: [...namedNames] };
 		return { namedNames, hint: { domains, expanded: true, details } };
 	}
-	const hint = ruleHint(splitPrompt(prompt).text);
-	if (!hint || hint.confidence < HINT_THRESHOLD) return { namedNames };
-	const details = { v: 1, domains: hint.domains, source: "rule", confidence: hint.confidence, named: [] };
+	const text = splitPrompt(prompt).text;
+	const rule = ruleHint(text);
+	const settings = resolveModelSettings(pi, requireConfig(state).models);
+	const hint =
+		rule && rule.confidence >= settings.threshold
+			? { ...rule, source: "rule" }
+			: await jevHint(ctx, settings, text).then((jev) => (jev ? { ...jev, source: "jev" } : undefined));
+	if (!hint) return { namedNames };
+	const details = {
+		v: 1,
+		domains: hint.domains,
+		source: hint.source,
+		confidence: hint.confidence,
+		named: [],
+	};
 	return { namedNames, hint: { domains: hint.domains, expanded: false, details } };
 }
 
@@ -66,10 +96,12 @@ async function beforeAgentStart(
 ): Promise<BeforeAgentStartEventResult | undefined> {
 	const options = event.systemPromptOptions;
 	const loaded = options.skills ?? [];
-	await refreshIndex(pi, state, loaded);
+	await refreshIndex(pi, state, loaded, ctx.modelRegistry);
 	const expanded = expandedDomains(ctx.sessionManager.getBranch());
 	const turn: TurnRoute =
-		event.messageType === "user" ? routeTurn(pi, state, event.prompt, expanded) : { namedNames: new Set() };
+		event.messageType === "user"
+			? await routeTurn(pi, state, ctx, event.prompt, expanded)
+			: { namedNames: new Set() };
 	options.skills = visibleSkills(loaded, state, {
 		resident: residentSkillNames(loaded.map((skill) => skill.name)),
 		domains: expanded,
@@ -135,7 +167,13 @@ export function registerRouter(pi: ExtensionAPI, options: RouterOptions = {}): v
 	pi.registerCommand("capability-reindex", {
 		description: "Rebuild the capability index and report what changed",
 		handler: async (_args, ctx) => {
-			const change = await refreshIndex(pi, state, ctx.getSystemPromptOptions().skills ?? [], true);
+			const change = await refreshIndex(
+				pi,
+				state,
+				ctx.getSystemPromptOptions().skills ?? [],
+				ctx.modelRegistry,
+				true,
+			);
 			ctx.ui.notify(formatChange(change), "info");
 		},
 	});

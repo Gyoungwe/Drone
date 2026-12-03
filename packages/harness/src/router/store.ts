@@ -28,12 +28,17 @@ export function directorySkillFile(indexDir: string): string {
 	return join(indexDir, "skill", DIRECTORY_SKILL, "SKILL.md");
 }
 
-export function indexFingerprint(entries: readonly { key: string; fingerprint: string }[]): string {
-	return fingerprintOf(entries.map((entry) => `${entry.key}=${entry.fingerprint}`).sort());
+/** Domain and brief count too: a Jev answer or a new brief changes the index without changing the source. */
+export function indexFingerprint(
+	entries: readonly { key: string; fingerprint: string; domain: string; brief: string }[],
+): string {
+	return fingerprintOf(
+		entries.map((entry) => `${entry.key}=${entry.fingerprint}|${entry.domain}|${entry.brief}`).sort(),
+	);
 }
 
 /** Temp file in the same directory, then rename: readers never see a half-written file. */
-async function writeAtomic(file: string, text: string): Promise<void> {
+export async function writeAtomic(file: string, text: string): Promise<void> {
 	await mkdir(dirname(file), { recursive: true });
 	const temp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
 	try {
@@ -85,14 +90,14 @@ function mergeEntries(current: readonly IndexedEntry[], previous: readonly Index
 }
 
 function diff(next: readonly IndexedEntry[], previous: readonly IndexedEntry[]): IndexChange {
-	const before = new Map(previous.map((entry) => [entry.key, entry.fingerprint]));
+	const state = (entry: IndexedEntry) => `${entry.fingerprint}|${entry.domain}|${entry.brief}`;
+	const before = new Map(previous.map((entry) => [entry.key, state(entry)]));
 	const after = new Set(next.map((entry) => entry.key));
 	const sources: IndexChange["sources"] = {};
 	for (const entry of next) sources[entry.domainSource] = (sources[entry.domainSource] ?? 0) + 1;
 	return {
 		added: next.filter((entry) => !before.has(entry.key)).length,
-		changed: next.filter((entry) => before.has(entry.key) && before.get(entry.key) !== entry.fingerprint)
-			.length,
+		changed: next.filter((entry) => before.has(entry.key) && before.get(entry.key) !== state(entry)).length,
 		removed: previous.filter((entry) => !after.has(entry.key)).length,
 		sources,
 	};

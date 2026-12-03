@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import type { FileModelSettings } from "../models/settings.ts";
 import { nodePollWatcher, type PollWatcher } from "./watch.ts";
 
 /** Options for embedding or testing; plain `pi install` uses the defaults plus `<agentDir>/drone/router.json`. */
@@ -22,6 +23,8 @@ export interface RouterConfig {
 	watcher: PollWatcher;
 	/** Manual domain assignments keyed by entry key (`skill:x`, `tool:y`, `mcp:z`). */
 	overrides: Record<string, string>;
+	/** Plain-Pi model settings; a Drone host answer on `pi.events` replaces them. */
+	models: FileModelSettings;
 }
 
 /** D5: poll every 30–60 s. */
@@ -42,7 +45,7 @@ export function residentSkillNames(installed: readonly string[]): Set<string> {
 	return new Set(retrieval ? [...RESIDENT_SKILLS, retrieval] : RESIDENT_SKILLS);
 }
 
-interface RouterFile {
+interface RouterFile extends FileModelSettings {
 	indexDir?: string;
 	pollIntervalMs?: number;
 	overrides?: Record<string, string>;
@@ -65,6 +68,15 @@ function parseRouterFile(text: string, file: string): RouterFile {
 		!validOverrides
 	)
 		throw new Error(`${file}: indexDir must be a string, pollIntervalMs a number, overrides a string map`);
+	const threshold = record.jevThreshold;
+	if (
+		(record.jevModel !== undefined && typeof record.jevModel !== "string") ||
+		(record.summaryModel !== undefined && typeof record.summaryModel !== "string") ||
+		(threshold !== undefined && (typeof threshold !== "number" || threshold < 0 || threshold > 1))
+	)
+		throw new Error(
+			`${file}: jevModel and summaryModel must be provider/model strings, jevThreshold within 0–1`,
+		);
 	return record as RouterFile;
 }
 
@@ -80,5 +92,10 @@ export async function resolveRouterConfig(options: RouterOptions): Promise<Route
 		pollIntervalMs: options.pollIntervalMs ?? fromFile.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS,
 		watcher: options.watcher ?? nodePollWatcher,
 		overrides: fromFile.overrides ?? {},
+		models: {
+			jevModel: fromFile.jevModel,
+			jevThreshold: fromFile.jevThreshold,
+			summaryModel: fromFile.summaryModel,
+		},
 	};
 }

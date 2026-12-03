@@ -1,5 +1,7 @@
 import { dirname } from "node:path";
-import type { ExtensionAPI, Skill } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ModelRegistry, Skill } from "@earendil-works/pi-coding-agent";
+import { createModelLayer, type ModelLayer, modelHints, startBriefFill } from "../models/layer.ts";
+import { resolveModelSettings } from "../models/settings.ts";
 import { classifyEntry, type IndexedEntry } from "./classify.ts";
 import type { RouterConfig } from "./config.ts";
 import { connectorEntries, isContributedEntry, skillEntries, toolEntries } from "./entries.ts";
@@ -22,6 +24,8 @@ export interface RouterState {
 	fingerprint?: string;
 	dirty: boolean;
 	stopPolling?: () => void;
+	/** Created with the config at session_start. */
+	models?: ModelLayer;
 }
 
 export function createRouterState(): RouterState {
@@ -31,6 +35,11 @@ export function createRouterState(): RouterState {
 export function requireConfig(state: RouterState): RouterConfig {
 	if (!state.config) throw new Error("drone-harness router used before session_start resolved its config");
 	return state.config;
+}
+
+export function requireModels(state: RouterState): ModelLayer {
+	state.models ??= createModelLayer(requireConfig(state).agentDir);
+	return state.models;
 }
 
 /** Answers must arrive during the emit; a late `contribute` throws, like a capability used after its call ended. */
@@ -50,15 +59,33 @@ function requestContributions(pi: ExtensionAPI): unknown[] {
 	return items;
 }
 
-/** Everything Pi has loaded right now, classified by the rule layer. */
-function collectEntries(pi: ExtensionAPI, skills: readonly Skill[], config: RouterConfig): IndexedEntry[] {
+/**
+ * Everything Pi has loaded right now, classified: declared → override → Jev (D2, only with the user's key)
+ * → rule → fallback, each with the summary model's brief when one is stored (D3).
+ */
+async function collectEntries(
+	pi: ExtensionAPI,
+	state: RouterState,
+	skills: readonly Skill[],
+	registry: ModelRegistry,
+): Promise<{ entries: IndexedEntry[]; startBriefs: () => void }> {
+	const config = requireConfig(state);
 	const own = skills.filter((skill) => skill.name !== DIRECTORY_SKILL);
 	const raw = [
 		...skillEntries(own),
 		...toolEntries(pi.getAllTools(), new Set([LOAD_TOOL])),
 		...connectorEntries(requestContributions(pi).filter(isContributedEntry)),
 	];
-	return raw.map((entry) => classifyEntry(entry, config.overrides));
+	const models = requireModels(state);
+	models.current = { registry, settings: resolveModelSettings(pi, config.models) };
+	const hints = await modelHints(models, raw, config.overrides, config.agentDir);
+	const markDirty = () => {
+		state.dirty = true;
+	};
+	return {
+		entries: raw.map((entry) => classifyEntry(entry, config.overrides, hints.get(entry.key))),
+		startBriefs: () => startBriefFill(models, raw, hints, markDirty),
+	};
 }
 
 /**
@@ -69,14 +96,16 @@ export async function refreshIndex(
 	pi: ExtensionAPI,
 	state: RouterState,
 	skills: readonly Skill[],
+	registry: ModelRegistry,
 	force = false,
 ): Promise<IndexChange | undefined> {
 	if (!state.dirty && !force) return undefined;
 	const config = requireConfig(state);
-	const entries = collectEntries(pi, skills, config);
+	const { entries, startBriefs } = await collectEntries(pi, state, skills, registry);
 	const fingerprint = indexFingerprint(entries);
 	state.entries = entries;
 	state.dirty = false;
+	startBriefs();
 	if (!force && fingerprint === state.fingerprint) return undefined;
 	const { change } = await persistIndex(config.indexDir, entries);
 	state.fingerprint = fingerprint;
