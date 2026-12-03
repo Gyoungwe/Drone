@@ -212,6 +212,11 @@ it("gives a bot pi-core's read-only memory_save only; it writes as itself and ev
 	);
 	expect(page).toContain("先查综述");
 	expect(page).toContain("样本表在 counts v3");
+	// The next run of the same bot starts with both entries in pi-core's index (rule 1: memory persists).
+	const again = await world.run(agent("literature", "global"), [fauxAssistantMessage("ok")]);
+	expect(again.exitCode, again.error).toBe(0);
+	expect(world.seen[0].system).toContain("先查综述");
+	expect(world.seen[0].system).toContain("样本表在 counts v3");
 	// The main session's index lists the project entry; pi-core shows a global entry only to its
 	// author and the user, so another bot's global preference stays out of the main bot's index.
 	const main = await mainSystemPrompt(world);
