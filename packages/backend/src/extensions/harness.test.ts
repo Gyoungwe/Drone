@@ -189,7 +189,9 @@ describe("credential and identity answers", () => {
 		const main = session(deps, "main", cwd, "child");
 		expect(ask(main.events, "pi-core:memory.context", { sessionId: "child", cwd })).toEqual([]);
 	});
+});
 
+describe("main session identity", () => {
 	it("answers a main session as the main bot, and only for that session", () => {
 		const cwd = project();
 		const deps = {
