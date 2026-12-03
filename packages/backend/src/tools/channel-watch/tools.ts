@@ -124,6 +124,8 @@ export function makeChannelTools(deps: ChannelToolDeps): ToolDefinition[] {
 	const list: ToolDefinition<ReturnType<typeof Type.Object>> = {
 		name: "channel_list",
 		label: "List channels",
+		// 只读：pi-core 任务计划获批前只放行 readOnlyHint 工具
+		annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		description: "列出本项目全部协作频道与本会话的订阅状态（含因频繁互触发被暂停的频道）。",
 		promptSnippet: "channel_list() — 列出频道与订阅状态",
 		parameters: Type.Object({}),
