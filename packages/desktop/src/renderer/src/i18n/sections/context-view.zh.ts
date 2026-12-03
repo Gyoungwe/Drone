@@ -14,6 +14,7 @@ export const zhContextView = {
 	imagesN: "{n} 张图片",
 	noText: "（没有文字）",
 	segmentFailed: "没读到这一段，上下文可能已变化",
+	truncated: "内容较长，仅显示前一部分",
 	cat: {
 		system: "系统提示词",
 		instructions: "说明文件",

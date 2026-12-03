@@ -16,6 +16,7 @@ export const enContextView: typeof zhContextView = {
 	imagesN: "{n} images",
 	noText: "(no text)",
 	segmentFailed: "Could not load this item; the context may have changed",
+	truncated: "This item is long; only the beginning is shown",
 	cat: {
 		system: "System prompt",
 		instructions: "Instruction files",

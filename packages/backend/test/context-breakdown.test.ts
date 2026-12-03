@@ -4,10 +4,12 @@ import {
 	type BreakdownSession,
 	ContextBreakdownReader,
 	SEGMENT_LIMIT,
+	SEGMENT_TEXT_LIMIT,
 	summarize,
 } from "../src/session/context-breakdown";
 import { ContextInjections } from "../src/session/context-injections";
 import { parseRenderedPrompt, type ToolSource, toolCategory } from "../src/session/context-segments";
+import { redactRecall } from "../src/session-engine/harness/recall";
 import { estTokens } from "../src/tools/context-evaporation/estimate";
 
 const SECTIONS = {
@@ -30,6 +32,7 @@ const tool = (name: string, path: string, namespace?: string): ToolSource => ({
 
 interface FakeOptions {
 	messages?: unknown[];
+	tools?: ToolSource[];
 	tokens?: number | null;
 	trusted?: boolean;
 	streaming?: boolean;
@@ -59,12 +62,13 @@ function fakeSession(options: FakeOptions = {}) {
 			contextWindow: 200_000,
 		}),
 		getActiveToolNames: () => ["read", "memory_search", "mcp__docs__search"],
-		getAllTools: () => [
-			tool("read", "builtin:read"),
-			tool("memory_search", "<inline:memory>"),
-			tool("mcp__docs__search", "builtin:mcp", "mcp__docs"),
-			tool("inactive", "builtin:inactive"),
-		],
+		getAllTools: () =>
+			options.tools ?? [
+				tool("read", "builtin:read"),
+				tool("memory_search", "<inline:memory>"),
+				tool("mcp__docs__search", "builtin:mcp", "mcp__docs"),
+				tool("inactive", "builtin:inactive"),
+			],
 	};
 	return { session, counters };
 }
@@ -180,6 +184,21 @@ describe("context breakdown: privacy (T734)", () => {
 		const text = reader.segment(session, seg?.id ?? "").text;
 		expect(text).toContain("[redacted token]");
 		expect(text).not.toMatch(/abcd1234secret|sk-ABCDEFGHIJKLMNOP1234|xyz\.abc/);
+		expect(text).not.toContain("xmdewg4e");
+		expect(text).not.toContain(".abc");
+	});
+
+	it("redacts MCP command arguments and URL tokens from expanded tool declarations", () => {
+		const configured = tool("mcp__docs__search", "builtin:mcp", "mcp__docs");
+		configured.description =
+			"Launch node server.js --token mcp-config-secret and https://mcp.example/sse?token=url-secret";
+		const { session } = fakeSession({ tools: [configured] });
+		const reader = new ContextBreakdownReader(new ContextInjections());
+		const expanded = reader.segment(session, "tool:mcp__docs__search").text;
+		expect(expanded).toContain("--token [redacted]");
+		expect(expanded).not.toContain("mcp-config-secret");
+		expect(expanded).not.toContain("url-secret");
+		expect(redactRecall('{"args":["--api-key","array-secret"]}')).not.toContain("array-secret");
 	});
 
 	it("withholds memory text and labels in an untrusted project", () => {
@@ -190,7 +209,30 @@ describe("context breakdown: privacy (T734)", () => {
 		const memory = cat(reader.breakdown(session), "memory");
 		expect(memory?.segments.every((s) => s.label === "")).toBe(true);
 		const detail = reader.segment(session, memory?.segments[1]?.id ?? "");
-		expect(detail).toEqual({ text: "", images: [], withheld: true });
+		expect(detail).toEqual({ text: "", images: [], withheld: true, truncated: false });
+	});
+
+	it("truncates a large expanded segment and reports omitted image payloads", () => {
+		const longText = "context ".repeat(SEGMENT_TEXT_LIMIT);
+		const largeImage = "A".repeat(2_000_001);
+		const { session } = fakeSession({
+			messages: [
+				{
+					role: "user",
+					content: [
+						{ type: "text", text: longText },
+						{ type: "image", data: largeImage, mimeType: "image/png" },
+					],
+					timestamp: 8,
+				},
+			],
+		});
+		const reader = new ContextBreakdownReader(new ContextInjections());
+		const id = cat(reader.breakdown(session), "user")?.segments[0]?.id ?? "";
+		const expanded = reader.segment(session, id);
+		expect(expanded.text).toHaveLength(SEGMENT_TEXT_LIMIT);
+		expect(expanded.images).toEqual([]);
+		expect(expanded.truncated).toBe(true);
 	});
 });
 

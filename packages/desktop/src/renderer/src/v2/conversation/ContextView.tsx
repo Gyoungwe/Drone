@@ -42,6 +42,7 @@ function SegmentText({ sessionId, segmentId }: { sessionId: string; segmentId: s
 	}));
 	return (
 		<div className="v2-ctx-text" data-testid="v2-ctx-text">
+			{state.truncated && <p className="v2-ctx-note">{t("message.v2.panel.ctx.truncated")}</p>}
 			{state.text && <pre>{state.text}</pre>}
 			{pictures.map((picture) => (
 				<img key={picture.key} src={picture.src} alt="" />

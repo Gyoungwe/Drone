@@ -24,8 +24,8 @@ function fakePi() {
 		getContextBreakdown: vi.fn(async () => contextBreakdownFixture()),
 		getContextSegment: vi.fn(async (_sid: string, id: string) =>
 			id.startsWith("mem:")
-				? { text: "", images: [], withheld: true }
-				: { text: "api_key=[redacted] 用中文回答。", images: [], withheld: false },
+				? { text: "", images: [], withheld: true, truncated: false }
+				: { text: "api_key=[redacted] 用中文回答。", images: [], withheld: false, truncated: false },
 		),
 		compact: vi.fn(async () => undefined),
 	};
@@ -124,6 +124,19 @@ describe("V2 context page: segment text on demand (T734)", () => {
 		fireEvent.click(memory.getByRole("button", { name: /记忆注入/ }));
 		fireEvent.click(memory.getAllByRole("button", { name: /记忆/ })[1] as HTMLElement);
 		expect(await memory.findByText("项目未受信任，记忆原文不显示")).toBeTruthy();
+	});
+
+	it("shows when a large original segment was truncated", async () => {
+		stub.pi.getContextSegment.mockResolvedValue({
+			text: "前 50000 个字符",
+			images: [],
+			withheld: false,
+			truncated: true,
+		});
+		render(<ContextView />);
+		fireEvent.click(await screen.findByRole("button", { name: /说明文件/ }));
+		fireEvent.click(screen.getByRole("button", { name: /AGENTS\.md.*2\.1k/ }));
+		expect(await screen.findByText("内容较长，仅显示前一部分")).toBeTruthy();
 	});
 });
 

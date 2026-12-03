@@ -70,9 +70,11 @@ export interface ContextBreakdown {
 	categories: ContextCategoryInfo[];
 }
 
-/** 一段原文（已按 redactRecall 脱敏）；withheld = 不受信任项目的记忆，不给原文。 */
+/** 一段原文（已按 redactRecall 脱敏并限制大小）；withheld = 不受信任项目的记忆，不给原文。 */
 export interface ContextSegmentText {
 	text: string;
 	images: ImageInput[];
 	withheld: boolean;
+	/** 内容过长或图片超出返回上限时为 true。 */
+	truncated: boolean;
 }

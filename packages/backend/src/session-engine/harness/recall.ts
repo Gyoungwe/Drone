@@ -22,7 +22,15 @@ export function redactRecall(text: string): string {
 			"[redacted key]",
 		)
 		.replace(/\b(?:sk-|gh[pousr]_|github_pat_|AKIA)[A-Za-z0-9_-]{12,}\b/gu, "[redacted token]")
-		.replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9+/=_-]+/giu, "[redacted authorization]")
+		.replace(
+			/(\\?["'])--?(?:api[_-]?key|access[_-]?token|token|secret|password|authorization|credential)(?:\\?["'])\s*,\s*(\\?["'])[^"'\\]*(\\?["'])/giu,
+			"$1$2[redacted]$3",
+		)
+		.replace(
+			/(--?(?:api[_-]?key|access[_-]?token|token|secret|password|authorization|credential)(?:\s+|=))(?:"[^"]*"|'[^']*'|[^\s,;]+)/giu,
+			"$1[redacted]",
+		)
+		.replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9+/=_~.-]+/giu, "[redacted authorization]")
 		.replace(
 			/((?:api[_-]?key|token|secret|password|authorization|credential)\s*["']?\s*[:=]\s*)["']?[^\s,"'<>[\]]+["']?/giu,
 			"$1[redacted]",

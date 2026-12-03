@@ -5,6 +5,7 @@ import {
 	type ContextCategoryInfo,
 	type ContextSegmentInfo,
 	type ContextSegmentText,
+	type ImageInput,
 } from "@drone/shared";
 import { redactRecall } from "../session-engine/harness/recall";
 import { estTokens, IMAGE_FULL_TOKENS } from "../tools/context-evaporation/estimate";
@@ -43,6 +44,9 @@ export interface BreakdownTotals {
 
 /** 每类最多列出的段数（最近的在后）；更早的合计进 omitted，免得长会话一次推几千行。 */
 export const SEGMENT_LIMIT = 150;
+export const SEGMENT_TEXT_LIMIT = 50_000;
+const SEGMENT_IMAGE_LIMIT = 2_000_000;
+const SEGMENT_IMAGE_COUNT_LIMIT = 8;
 const LABEL_MAX = 60;
 
 /** 名称与摘录脱敏后截短；说明文件的标签是完整路径（界面要用它打开文件），不截。 */
@@ -134,8 +138,8 @@ export class ContextBreakdownReader {
 		const found = all.find((s) => s.id === id);
 		if (!found) throw new Error(`Context segment changed or missing: ${id}`);
 		if (found.category === "memory" && !session.settingsManager.isProjectTrusted())
-			return { text: "", images: [], withheld: true };
-		return { text: redactRecall(found.text()), images: found.images?.() ?? [], withheld: false };
+			return { text: "", images: [], withheld: true, truncated: false };
+		return boundedSegment(redactRecall(found.text()), found.images?.() ?? []);
 	}
 
 	private source(session: BreakdownSession) {
@@ -166,4 +170,24 @@ export class ContextBreakdownReader {
 			images,
 		};
 	}
+}
+
+function boundedSegment(text: string, images: ImageInput[]): ContextSegmentText {
+	let truncated = text.length > SEGMENT_TEXT_LIMIT;
+	let textLimit = Math.min(text.length, SEGMENT_TEXT_LIMIT);
+	const last = text.charCodeAt(textLimit - 1);
+	if (truncated && last >= 0xd800 && last <= 0xdbff) textLimit--;
+	const visible: ImageInput[] = [];
+	let imageChars = 0;
+	for (const image of images) {
+		const exceedsLimit =
+			visible.length >= SEGMENT_IMAGE_COUNT_LIMIT || imageChars + image.data.length > SEGMENT_IMAGE_LIMIT;
+		if (exceedsLimit) {
+			truncated = true;
+			break;
+		}
+		visible.push(image);
+		imageChars += image.data.length;
+	}
+	return { text: text.slice(0, textLimit), images: visible, withheld: false, truncated };
 }
