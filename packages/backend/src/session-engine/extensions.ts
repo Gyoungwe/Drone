@@ -21,6 +21,7 @@ import type { CapabilityRuntime } from "../capabilities/runtime";
 import { type DispatchSuggest, dispatchSuggestionExtension } from "../decisions/bot-dispatch";
 import { bundlesPiCore } from "../extensions/bundled";
 import type { HarnessHost } from "../extensions/harness-host";
+import { answerHarnessModelSettings, type HostModelSettings } from "../extensions/harness-model-settings";
 import { makeHandoffCandidatesTool } from "../handoffs/candidates-tool";
 import { DeliveryGate } from "../handoffs/delivery-gate";
 import { createLogger } from "../log";
@@ -107,6 +108,8 @@ export interface SessionExtensionDependencies {
 	getSubagentThinking?: (agentName: string) => Promise<ModelThinkingLevel | undefined>;
 	/** 设置 › 模型提供商的轻量摘要模型（provider/model）；缺省 = 用会话当前模型做记忆摘要 */
 	getSummaryModel?: () => Promise<string | undefined>;
+	/** The harness's Jev key and summary model, answered on each session's own bus (T770). */
+	harnessModelSettings?: () => Promise<HostModelSettings>;
 	traces: SessionTraces;
 	onEvent: (sessionId: string, event: SessionEvent) => void;
 	registerLiveChild?: (sessionId: string, control: LiveChildControl) => () => void;
@@ -216,6 +219,7 @@ export function createHostEventBus(deps: SessionExtensionDependencies, cwd: stri
 		if (payload && typeof payload === "object") deps.setMcpStatus(cwd, payload as McpStatus);
 	});
 	bus.on("drone:decision-record/v1", (payload) => deps.onDecision?.(cwd, payload));
+	if (deps.harnessModelSettings) answerHarnessModelSettings(bus, deps.harnessModelSettings);
 	return bus;
 }
 

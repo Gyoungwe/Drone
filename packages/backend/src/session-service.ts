@@ -12,6 +12,7 @@ import { BotRuntime } from "./bots/runtime";
 import type { CapabilityRuntime } from "./capabilities/runtime";
 import { createDecisionPoint } from "./decisions/decision-point";
 import { createDecisionLandings, type DecisionLandings } from "./decisions/landings";
+import { readHarnessModelSettings } from "./extensions/harness-model-settings";
 import { createLogger } from "./log";
 import type { McpService } from "./mcp/service";
 import type { ProjectResourceLoader } from "./project/trust-loader";
@@ -232,6 +233,8 @@ export class SessionService extends SessionServiceApi {
 			getSubagentModel: (agentName) => this.modelSettings.getSubagentModel(agentName),
 			getSubagentThinking: (agentName) => this.modelSettings.getSubagentThinking(agentName),
 			getSummaryModel: () => this.modelSettings.getSummaryModel(),
+			harnessModelSettings: () =>
+				readHarnessModelSettings(getAgentDir, () => this.modelSettings.getSummaryModel()),
 			traces: this.traces,
 			onEvent: (sessionId, event) => this.emitEvent(sessionId, event),
 			registerLiveChild: (sessionId, control) => {
