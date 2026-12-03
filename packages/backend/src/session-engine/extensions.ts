@@ -16,8 +16,6 @@ import type {
 import { createEventBus, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { mainReadableLayers } from "../bots/bot-memory";
 import type { SessionBotHost } from "../bots/runtime";
-import { makeCapabilityExtension } from "../capabilities/extension";
-import type { CapabilityRuntime } from "../capabilities/runtime";
 import { type DispatchSuggest, dispatchSuggestionExtension } from "../decisions/bot-dispatch";
 import { bundlesPiCore } from "../extensions/bundled";
 import type { HarnessHost } from "../extensions/harness-host";
@@ -41,7 +39,6 @@ import { makeBioDatabaseTool } from "../tools/bio/databases";
 import { makeBioExtension } from "../tools/bio/extension";
 import { makeEnvRegistryTool } from "../tools/bio/registry-tool";
 import { makeBioEnvironmentTool } from "../tools/bio/tool";
-import { makeCapabilityLoadTool } from "../tools/capability-load";
 import { makeChannelWatchExtension } from "../tools/channel-watch";
 import { makeComputeRouteTool } from "../tools/compute-route";
 import { makeEvapExtension, reportEvapBatch } from "../tools/context-evaporation";
@@ -95,7 +92,6 @@ export interface SessionExtensionDependencies {
 	tools?: string[];
 	customTools?: ToolDefinition[];
 	desktopIntegration?: {
-		academicPiRoot?: string;
 		additionalExtensionPaths?: string[];
 		additionalPromptTemplatePaths?: string[];
 	};
@@ -158,14 +154,12 @@ export function buildSessionCustomTools(
 	deps: SessionExtensionDependencies,
 	gate: PermissionGate,
 	askGate: Pick<AskGate, "ask">,
-	capabilities?: CapabilityRuntime,
 ): ToolDefinition[] {
 	const harness = resolveSessionHarnessUnits(deps);
 	const tools = [...(deps.customTools ?? [])];
 	if (deps.webFetch !== false)
 		tools.push(makeWebFetchTool(typeof deps.webFetch === "object" ? deps.webFetch : undefined));
 	tools.push(makeAskUserTool({ ask: (request, signal) => askGate.ask(request, signal) }));
-	if (capabilities) tools.push(makeCapabilityLoadTool(capabilities));
 	// Declaration-only compute routing. It produces a bounded workflow plan;
 	// submission remains behind the desktop approval and compute preflight gates.
 	tools.push(makeComputeRouteTool());
@@ -229,12 +223,9 @@ export function buildSessionExtensionFactories(
 	cwd: string,
 	confirm: PermissionConfirm | undefined,
 	modeRef?: PermissionModeRef,
-	capability?: CapabilityRuntime,
 ): InlineExtension[] {
 	const harness = resolveSessionHarnessUnits(deps);
 	const factories: InlineExtension[] = [];
-	if (capability)
-		factories.push(makeCapabilityExtension(capability, deps.desktopIntegration?.academicPiRoot));
 	const permission =
 		deps.permissionGates !== false && deps.permissionExtension !== false
 			? makePermissionGateExtensions(getAgentDir(), {
@@ -337,13 +328,6 @@ export function buildSessionExtensionFactories(
 	// The loader appends further factories; placeFinalPermissionCheckLast keeps this one last.
 	if (permission) factories.push(permission.finalCheck);
 	return factories;
-}
-
-export function makeCapabilitySessionExtension(
-	capabilities: CapabilityRuntime,
-	academicRoot?: string,
-): InlineExtension {
-	return makeCapabilityExtension(capabilities, academicRoot);
 }
 
 export { getAgentDir };

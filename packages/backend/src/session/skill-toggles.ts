@@ -1,13 +1,20 @@
 import type { ResourceLoader } from "@earendil-works/pi-coding-agent";
+import type { ToolManifest } from "../tools/manifest";
 
-/** Mutable per-session skill visibility. Full skill files stay registered for explicit /skill:* use. */
-export class SkillVisibility {
-	private names = new Set<string>();
-	private disabledNames = new Set<string>();
-	set(names: Iterable<string>): void {
-		this.names = new Set(names);
-	}
-	setEnabled(names: Iterable<string>, enabled: boolean): void {
+/** Per-session host state the services share: the tool manifest and the user's skill switches. */
+export interface SessionTools {
+	readonly manifest: ToolManifest;
+	readonly skills: SkillToggles;
+}
+
+/**
+ * Skills the user switched off for one session (settings › skills, not persisted). This is the user's
+ * visibility decision, so it stays in the host: the harness only narrows what is left per turn, and Pi's
+ * own `skills` setting patterns are global and written to disk.
+ */
+export class SkillToggles {
+	private readonly disabledNames = new Set<string>();
+	set(names: Iterable<string>, enabled: boolean): void {
 		for (const name of names) {
 			if (enabled) this.disabledNames.delete(name);
 			else this.disabledNames.add(name);
@@ -19,37 +26,24 @@ export class SkillVisibility {
 	disabled(): string[] {
 		return [...this.disabledNames].sort();
 	}
-	has(name: string): boolean {
-		return this.names.has(name) && !this.disabledNames.has(name);
-	}
-	list(): string[] {
-		return [...this.names].filter((name) => !this.disabledNames.has(name)).sort();
-	}
 }
 
-/**
- * ResourceLoader view used by one AgentSession. Discovery remains complete in the wrapped loader,
- * while the model-facing system prompt only receives skills selected for the active capability set.
- */
-export class CapabilityResourceLoader implements ResourceLoader {
+/** The session's loader view: switched-off skills leave the model's list; the inventory keeps them. */
+export class SkillToggleLoader implements ResourceLoader {
 	constructor(
 		private readonly inner: ResourceLoader,
-		private readonly visibility: SkillVisibility,
+		private readonly toggles: SkillToggles,
 	) {}
-	getAllSkills(): ReturnType<ResourceLoader["getSkills"]> {
-		const result = this.inner.getSkills();
-		return { ...result, skills: result.skills.filter((skill) => !this.visibility.isDisabled(skill.name)) };
-	}
-	/** Full inventory for the settings surface; disabled skills remain visible there. */
+	/** Full inventory for the settings surface; switched-off skills remain listed there. */
 	getAllSkillsIncludingDisabled(): ReturnType<ResourceLoader["getSkills"]> {
 		return this.inner.getSkills();
 	}
-	getExtensions(): ReturnType<ResourceLoader["getExtensions"]> {
-		return this.inner.getExtensions();
-	}
 	getSkills(): ReturnType<ResourceLoader["getSkills"]> {
 		const result = this.inner.getSkills();
-		return { ...result, skills: result.skills.filter((skill) => this.visibility.has(skill.name)) };
+		return { ...result, skills: result.skills.filter((skill) => !this.toggles.isDisabled(skill.name)) };
+	}
+	getExtensions(): ReturnType<ResourceLoader["getExtensions"]> {
+		return this.inner.getExtensions();
 	}
 	getPrompts(): ReturnType<ResourceLoader["getPrompts"]> {
 		return this.inner.getPrompts();
@@ -78,11 +72,4 @@ export class CapabilityResourceLoader implements ResourceLoader {
 	async reload(options?: Parameters<ResourceLoader["reload"]>[0]): Promise<void> {
 		await this.inner.reload(options);
 	}
-}
-
-export function allSkillsFromLoader(loader: ResourceLoader): ReturnType<ResourceLoader["getSkills"]> {
-	const candidate = loader as ResourceLoader & {
-		getAllSkills?: () => ReturnType<ResourceLoader["getSkills"]>;
-	};
-	return candidate.getAllSkills?.() ?? loader.getSkills();
 }

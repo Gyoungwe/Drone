@@ -9,7 +9,6 @@ import type {
 	SessionMeta,
 	TrustRequest,
 } from "@drone/shared";
-import type { CapabilityRuntime } from "../capabilities/runtime";
 import type { McpService } from "../mcp/service";
 import type { ProjectResourceLoader } from "../project/trust-loader";
 import type { AskGate } from "../session/ask-gate";
@@ -18,6 +17,7 @@ import type { ModelWaitMonitor } from "../session/model-wait";
 import type { EventRateTracker } from "../session/rates";
 import type { SessionRecovery } from "../session/recovery";
 import type { RegisteredSession, SessionRegistry } from "../session/registry";
+import type { SessionTools } from "../session/skill-toggles";
 import type { StreamGuard } from "../session/stream-guard";
 import type { SessionTraces } from "../session/traces";
 import type { ModelRuntime, SessionEngine } from "../session-engine/engine";
@@ -73,7 +73,7 @@ export interface SessionHost {
 	permissions: PermissionSettingsService;
 	approvals: ApprovalService;
 	readonly zotero: ZoteroService;
-	readonly capabilityRuntimes: Map<string, CapabilityRuntime>;
+	readonly sessionTools: Map<string, SessionTools>;
 	readonly askGates: Map<string, Set<AskGate>>;
 	readonly sessionPermissions: SessionPermissionService;
 	projectTrust: ProjectTrustService;
@@ -119,6 +119,5 @@ export interface SessionHost {
 	dispatchAskRequest(request: AskRequest): boolean;
 	dispatchTrustRequest(request: TrustRequest): void;
 	persistPermissionDecision(decision: ApprovalDecision): void;
-	reapplyCapabilities(sessionId: string): void;
 	setMcpStatus(cwd: string, status: McpStatus): void;
 }

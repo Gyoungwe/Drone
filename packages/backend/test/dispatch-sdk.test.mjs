@@ -59,7 +59,6 @@ async function setup() {
 	vi.spyOn(modelRuntime, "hasConfiguredAuth").mockReturnValue(true);
 	const backend = new SessionService({
 		projectTrust: false,
-		lazyCapabilities: false,
 		bundledBots: { dir: bundledDir, digests: manifestFor(bundledDir) },
 	});
 	backend.modelRuntime = modelRuntime;

@@ -99,7 +99,6 @@ async function host(bundled = true) {
 	writeMemoryEntry(join(agentDir, "memory", "global"), legacyEntry("Legacy global"));
 	const backend = new SessionService({
 		projectTrust: false,
-		lazyCapabilities: false,
 		memory,
 		...(bundled ? { bundledBots: { dir: BOT_DIR, digests: manifestFor(BOT_DIR) } } : {}),
 		desktopIntegration: {

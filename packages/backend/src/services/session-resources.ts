@@ -14,11 +14,10 @@ import {
 
 type McpHandler = (cwd: string, status: McpStatusType) => void;
 
-import { allSkillsFromLoader } from "../capabilities/resource-loader";
-import type { CapabilityRuntime } from "../capabilities/runtime";
 import { describeMcpStatusChange, type McpService } from "./../mcp/service";
 import type { ProjectResourceLoader } from "../project/trust-loader";
 import type { RegisteredSession, SessionRegistry } from "../session/registry";
+import type { SessionTools } from "../session/skill-toggles";
 import type { AgentSession, SessionEngine } from "../session-engine/engine";
 import type { SessionServiceOptions } from "../session-service";
 import { presentExtensionCommands, slashCommandsForLoader, slashCommandsForSession } from "../slash-commands";
@@ -35,12 +34,11 @@ export interface SessionResourceHost {
 	readonly options: SessionServiceOptions;
 	readonly registry: SessionRegistry;
 	readonly sessionEngine: SessionEngine;
-	readonly capabilityRuntimes: Map<string, CapabilityRuntime>;
+	readonly sessionTools: Map<string, SessionTools>;
 	readonly mcp: McpService;
 	readonly projectLoader: ProjectResourceLoader;
 	readonly packageVersions?: SessionPackageVersions;
 	requireSession(id: string): RegisteredSession;
-	reapplyCapabilities(id: string): void;
 	log: {
 		info: (message: string, ...args: unknown[]) => void;
 		warn: (message: string, ...args: unknown[]) => void;
@@ -222,8 +220,7 @@ export class SessionResourceService {
 		const loader = session.resourceLoader as typeof session.resourceLoader & {
 			getAllSkillsIncludingDisabled?: () => ReturnType<typeof session.resourceLoader.getSkills>;
 		};
-		const skillResult =
-			loader.getAllSkillsIncludingDisabled?.() ?? allSkillsFromLoader(session.resourceLoader);
+		const skillResult = loader.getAllSkillsIncludingDisabled?.() ?? session.resourceLoader.getSkills();
 		const extResult = session.resourceLoader.getExtensions();
 		return {
 			skills: skillResult.skills.map((skill) => {
@@ -256,9 +253,6 @@ export class SessionResourceService {
 			hostPlugins: this.hostPluginPackages(),
 			contextFiles: session.resourceLoader.getAgentsFiles().agentsFiles.map((file) => ({ path: file.path })),
 			...(packageVersions?.length ? { packageVersions } : {}),
-			...(this.host.capabilityRuntimes.get(sessionId)
-				? { capabilities: this.host.capabilityRuntimes.get(sessionId)?.state() }
-				: {}),
 		};
 	}
 
@@ -278,7 +272,6 @@ export class SessionResourceService {
 			}
 			try {
 				await this.host.sessionEngine.reload(entry.session);
-				this.host.reapplyCapabilities(entry.session.sessionId);
 			} catch (err) {
 				this.host.log.warn("MCP session reload failed", entry.session.sessionId, err);
 			}

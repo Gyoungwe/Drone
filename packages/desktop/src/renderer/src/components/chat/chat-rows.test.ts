@@ -3,10 +3,10 @@ import {
 	type ChatRow,
 	emptyTranscript,
 	isAgentWorking,
+	type RouteHint,
 	type StreamingState,
 	type TaskView,
 	type TurnChanges,
-	type TurnRoute,
 	type UIMessage,
 	type UIToolCall,
 } from "@drone/shared";
@@ -165,24 +165,12 @@ describe("buildChatRows", () => {
 	});
 
 	it("attaches the latest task snapshot to the latest route row", () => {
-		const route: TurnRoute = {
-			utterance: "继续处理当前任务",
-			intake: "continuation",
-			capabilities: ["coding"],
-			topics: ["task"],
-			direction: "coding",
-			stage: "execution",
-			contract: "继续当前任务",
-			primary: "coding",
-			reason: "沿用当前任务检查点",
-			unavailableStage: null,
-			comparison: false,
-			academic: false,
-			keptCheckpoint: true,
-			deferPhrase: true,
-			visiblePrimary: true,
-			landing: "workflow",
-			host: null,
+		const route: RouteHint = {
+			domains: ["single-cell"],
+			source: "rule",
+			confidence: 0.8,
+			named: [],
+			text: "这个问题可能属于【单细胞与转录组】(single-cell)领域，可用 capability_load 展开。",
 		};
 		const taskView: TaskView = {
 			version: 2,

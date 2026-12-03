@@ -1,5 +1,4 @@
 import type {
-	CapabilityState,
 	ContextManagerMode,
 	CustomProviderInput,
 	CustomProviderUpdateInput,
@@ -59,8 +58,6 @@ interface SettingsStore {
 	/** 当前活跃会话已加载的 skills（null = 未加载/无会话） */
 	skills: LoadedSkill[] | null;
 	skillDiagnostics: ResourceDiagnosticInfo[];
-	/** 当前会话按需工具/skill 能力与 schema footprint。 */
-	capabilities: CapabilityState | null;
 	/** 当前活跃会话已加载的扩展（null = 未加载/无会话） */
 	extensions: LoadedExtension[] | null;
 	/** Host-owned Pi packages visible in the Plugins category. */
@@ -119,7 +116,6 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
 		channelWatchEnabled: null,
 		skills: null,
 		skillDiagnostics: [],
-		capabilities: null,
 		extensions: null,
 		hostPlugins: null,
 		packageVersions: null,
@@ -172,7 +168,6 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
 				set({
 					skills: resources.skills,
 					skillDiagnostics: resources.skillDiagnostics,
-					capabilities: resources.capabilities ?? null,
 					extensions: resources.extensions,
 					hostPlugins: resources.hostPlugins ?? [],
 					packageVersions: { sessionId, packages: resources.packageVersions ?? [] },
@@ -224,7 +219,6 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
 						set({
 							skills,
 							skillDiagnostics: [],
-							capabilities: null,
 							extensions: [],
 							hostPlugins: null,
 							packageVersions: null,

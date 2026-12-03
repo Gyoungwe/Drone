@@ -80,7 +80,6 @@ function trustHost(agentDir: string, entries: { cwd: string; session: FakeSessio
 	const reloadWithTrust = vi.fn(async (session: FakeSession, trusted: boolean) => {
 		session.trusted = trusted;
 	});
-	const reapplyCapabilities = vi.fn();
 	const host = {
 		options: {},
 		projectTrust,
@@ -90,9 +89,8 @@ function trustHost(agentDir: string, entries: { cwd: string; session: FakeSessio
 			get: (id: string) => entries.find((entry) => entry.session.sessionId === id),
 		},
 		sessionEngine: { reloadWithTrust },
-		reapplyCapabilities,
 	} as unknown as Parameters<typeof reviewProjectTrustState>[0];
-	return { host, requests, projectTrust, reloadWithTrust, reapplyCapabilities };
+	return { host, requests, projectTrust, reloadWithTrust };
 }
 
 /** 等到信任窗请求发出（review 是异步的） */
@@ -153,7 +151,7 @@ describe("补救入口：改信任必须经用户在信任窗里确认", () => {
 		const { cwd, agentDir } = sandbox(true);
 		const idle = fakeSession("idle", false);
 		const busy = fakeSession("busy", false, true);
-		const { host, requests, projectTrust, reloadWithTrust, reapplyCapabilities } = trustHost(agentDir, [
+		const { host, requests, projectTrust, reloadWithTrust } = trustHost(agentDir, [
 			{ cwd, session: idle },
 			{ cwd, session: busy },
 		]);
@@ -171,7 +169,6 @@ describe("补救入口：改信任必须经用户在信任窗里确认", () => {
 		expect(projectTrust.store.get(cwd)).toBe(true);
 		expect(reloadWithTrust).toHaveBeenCalledTimes(1);
 		expect(reloadWithTrust).toHaveBeenCalledWith(idle, true);
-		expect(reapplyCapabilities).toHaveBeenCalledWith("idle");
 	});
 
 	it("取消信任同样经确认；用户选「不信任」才落盘", async () => {
@@ -309,7 +306,7 @@ describe("复审：信任改动时正在跑的会话", () => {
 	it("取消信任时正在跑的会话当场按不信任放行，这一轮结束后再重载", async () => {
 		const { cwd, agentDir } = sandbox(true);
 		const running = fakeSession("running", true, true);
-		const { host, requests, projectTrust, reloadWithTrust, reapplyCapabilities } = trustHost(agentDir, [
+		const { host, requests, projectTrust, reloadWithTrust } = trustHost(agentDir, [
 			{ cwd, session: running },
 		]);
 		projectTrust.store.set(cwd, true);
@@ -323,7 +320,6 @@ describe("复审：信任改动时正在跑的会话", () => {
 
 		running.settle();
 		await vi.waitFor(() => expect(reloadWithTrust).toHaveBeenCalledWith(running, false));
-		expect(reapplyCapabilities).toHaveBeenCalledWith("running");
 	});
 
 	it("改回信任时忙的会话不当场放宽，这一轮结束后才按信任重载", async () => {

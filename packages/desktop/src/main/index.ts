@@ -265,7 +265,6 @@ app.whenReady().then(async () => {
 				...installedResearchSkills.additionalSkillPaths,
 			],
 			additionalPromptTemplatePaths: researchSkillPacks.promptPaths,
-			academicPiRoot: researchSkillPacks.academicPiRoot,
 			...(mcpRuntimePath ? { mcpRuntimePath } : {}),
 		},
 	});

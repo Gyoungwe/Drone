@@ -7,6 +7,7 @@ import {
 	progressDisplay,
 	publicTimeline,
 	reportedUsage,
+	routeHintDisplay,
 	type SessionMessage,
 	type SessionToolCall,
 	SUBAGENT_DISPATCH_CUSTOM_TYPE,
@@ -17,7 +18,6 @@ import {
 	subagentResultRecordFromUnknown,
 	subagentRunDataFromPanelRun,
 	taskStatusDisplay,
-	turnRouteDisplay,
 } from "@drone/shared";
 import { parseSessionEntries, type SessionEntry, type SessionManager } from "../session-engine/sdk";
 
@@ -337,7 +337,7 @@ export function toSessionMessages(
 			});
 			continue;
 		}
-		const route = turnRouteDisplay(raw);
+		const route = routeHintDisplay(raw);
 		if (route) {
 			out.push({
 				role: "assistant",

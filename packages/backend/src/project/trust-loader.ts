@@ -138,7 +138,6 @@ export class ProjectResourceLoader {
 				additionalExtensionPaths?: string[];
 				extensionPackageRoots?: string[];
 				additionalPromptTemplatePaths?: string[];
-				academicPiRoot?: string;
 				mcpRuntimePath?: string;
 			};
 			/** Bundled pure Pi extensions (main sessions load all their entries). */
@@ -186,7 +185,6 @@ export class ProjectResourceLoader {
 			]),
 		});
 		await this.reloadWithTrust(cwd, settingsManager, resourceLoader, options?.askTrust);
-		this.assertAcademicOwner(resourceLoader);
 		return { settingsManager, resourceLoader };
 	}
 
@@ -215,17 +213,6 @@ export class ProjectResourceLoader {
 				return trusted;
 			},
 		});
-	}
-
-	private assertAcademicOwner(loader: DefaultResourceLoader): void {
-		if (!this.deps.desktopIntegration?.academicPiRoot) return;
-		const duplicate = loader
-			.getExtensions()
-			.extensions.find((e) => !e.path.startsWith("<inline:") && e.commands.has("ars-pi-start"));
-		if (duplicate)
-			throw new Error(
-				`ARS is already registered by ${duplicate.path}. Do not run the standalone wrapper alongside the Drone ARS bridge; remove one installation explicitly.`,
-			);
 	}
 
 	/**

@@ -8,7 +8,6 @@ import type {
 	SessionStats,
 } from "@drone/shared";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
-import type { CapabilityRuntime } from "../capabilities/runtime";
 import { createLogger } from "../log";
 import { ContextBreakdownReader } from "../session/context-breakdown";
 import type { ContextInjections } from "../session/context-injections";
@@ -17,6 +16,7 @@ import type { ModelWaitMonitor } from "../session/model-wait";
 import type { EventRateTracker } from "../session/rates";
 import type { SessionRecovery } from "../session/recovery";
 import type { RegisteredSession, SessionRegistry } from "../session/registry";
+import type { SessionTools } from "../session/skill-toggles";
 import type { ModelRuntime, SessionEngine } from "../session-engine/engine";
 import type { ApprovalService } from "./approvals";
 
@@ -28,7 +28,7 @@ export interface SessionControlHost {
 	readonly modelWait: ModelWaitMonitor;
 	readonly eventRates: EventRateTracker;
 	readonly registry: SessionRegistry;
-	readonly capabilityRuntimes: Map<string, CapabilityRuntime>;
+	readonly sessionTools: Map<string, SessionTools>;
 	readonly approvals: ApprovalService;
 	readonly contextInjections: ContextInjections;
 	getModelRuntime(): Promise<ModelRuntime>;
@@ -84,9 +84,6 @@ export class SessionControlService {
 			text: text.slice(0, 120),
 			images: images?.length ?? 0,
 		});
-		// Extension commands execute before the SDK emits `input`, so lazy capability loading
-		// must happen here as well; otherwise /obsidian-setup cannot see research-vault.
-		this.host.capabilityRuntimes.get(sessionId)?.prepareForPrompt(text, entry.session.isStreaming);
 		// Own prompt lifecycle classification at this seam. The renderer cannot know which
 		// slash commands are extension commands, and extension commands emit no agent events.
 		const spaceIndex = text.indexOf(" ");
@@ -202,10 +199,10 @@ export class SessionControlService {
 	): Promise<{ disabled: string[] }> {
 		const entry = this.host.requireSession(sessionId);
 		if (entry.readOnly) throw new Error("Session is read-only (subagent transcript)");
-		const runtime = this.host.capabilityRuntimes.get(sessionId);
-		if (!runtime) return { disabled: [] };
-		runtime.setSkillNamesEnabled(names, enabled);
-		return { disabled: runtime.disabledSkillNames() };
+		const skills = this.host.sessionTools.get(sessionId)?.skills;
+		if (!skills) return { disabled: [] };
+		skills.set(names, enabled);
+		return { disabled: skills.disabled() };
 	}
 
 	async setThinkingLevel(sessionId: string, level: string): Promise<void> {

@@ -6,6 +6,7 @@ import {
 	type UiError,
 } from "../errors";
 import { progressDisplay } from "../progress-display";
+import { routeHintDisplay } from "../route-hint";
 import { isStoppedTurn } from "../run-state";
 import type { ImageInput, SessionEvent } from "../session";
 import { parseExpandedSkillInvocation } from "../skill-invocation";
@@ -19,7 +20,6 @@ import {
 } from "../subagent";
 import { taskStatusDisplay } from "../task-status";
 import { extractTodos, TODO_TOOL_NAME } from "../todo";
-import { turnRouteDisplay } from "../turn-route";
 import { reportedUsage } from "../usage-display";
 import {
 	emptyStreaming,
@@ -476,7 +476,7 @@ export function reduceEvent(state: SessionTranscriptState, event: SessionEvent):
 					],
 				};
 			}
-			const route = turnRouteDisplay(event.message);
+			const route = routeHintDisplay(event.message);
 			if (route) {
 				if (state.messages.some((message) => message.id === route.id)) return state;
 				return {

@@ -8,7 +8,7 @@ import type { SessionHost } from "./session-host";
 
 type TrustHost = Pick<
 	SessionHost,
-	"options" | "projectTrust" | "trustHandlers" | "registry" | "sessionEngine" | "reapplyCapabilities"
+	"options" | "projectTrust" | "trustHandlers" | "registry" | "sessionEngine"
 >;
 type AllowedHost = Pick<SessionHost, "registry" | "approvals">;
 
@@ -65,7 +65,6 @@ const busy = ({ session }: RegisteredSession) => session.isStreaming || session.
 
 async function reloadEntry(host: TrustHost, entry: RegisteredSession, trusted: boolean): Promise<void> {
 	await host.sessionEngine.reloadWithTrust(entry.session, trusted);
-	host.reapplyCapabilities(entry.session.sessionId);
 }
 
 /**

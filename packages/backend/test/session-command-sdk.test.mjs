@@ -57,7 +57,6 @@ async function setup() {
 	vi.spyOn(runtime, "hasConfiguredAuth").mockReturnValue(true);
 	const backend = createBackend({
 		projectTrust: false,
-		lazyCapabilities: false,
 		webFetch: false,
 		subagentPreferBuiltin: false,
 		desktopIntegration: {

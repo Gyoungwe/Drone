@@ -1,5 +1,4 @@
 import {
-	type CapabilityId,
 	type DroneToolMeta,
 	describeToolActivity,
 	matchToolFamily,
@@ -26,19 +25,9 @@ export interface ToolDefinitionSource {
 
 /** 核心工具的默认元数据：这些不是扩展，由宿主自己声明。 */
 export const CORE_TOOL_META: Readonly<Record<string, DroneToolMeta>> = Object.freeze({
-	read: {
-		readOnly: true,
-		recoverySafe: false,
-		capabilities: ["files", "coding", "knowledge", "research", "visualization"],
-	},
-	bash: { capabilities: ["coding"] },
-	powershell: { capabilities: ["coding"] },
-	edit: { capabilities: ["coding"] },
-	write: { capabilities: ["coding"] },
-	webfetch: { readOnly: true, capabilities: ["web", "research"] },
-	show_image: { readOnly: true, capabilities: ["visualization"] },
-	subagent: { capabilities: ["coding", "research"] },
-	set_status: { readOnly: true, recoverySafe: true, capabilities: [] },
+	read: { readOnly: true, recoverySafe: false },
+	show_image: { readOnly: true },
+	set_status: { readOnly: true, recoverySafe: true },
 });
 
 /** 核心通用活动文案：与领域无关的联网 / 抓取动作，不属于任何扩展。 */
@@ -159,13 +148,6 @@ export class ToolManifest {
 		return matchToolFamily(this.families(), name, args);
 	}
 
-	/** 只读文献复用模式可用：libraryMode 显式声明优先，否则等于 readOnly；家族成员看家族 readOnly。 */
-	allowedInLibraryMode(name: string): boolean {
-		const meta = this.meta(name);
-		if (meta) return meta.libraryMode ?? meta.readOnly ?? false;
-		return this.family(name)?.readOnly === true;
-	}
-
 	recoverySafe(name: string): boolean {
 		return this.meta(name)?.recoverySafe === true;
 	}
@@ -176,15 +158,6 @@ export class ToolManifest {
 	 */
 	replayPolicy(name: string): ToolReplayPolicy {
 		return replayPolicyOf(this.meta(name));
-	}
-
-	/** 能力路由：声明优先；未声明的按核心启发式（research_ 前缀 → research；其余 → external）。 */
-	capabilities(name: string): CapabilityId[] {
-		const meta = this.meta(name);
-		if (meta?.capabilities) return [...meta.capabilities];
-		const family = this.family(name);
-		if (family?.capabilities) return [...family.capabilities];
-		return heuristicCapabilities(name);
 	}
 
 	/** 宿主状态条文案：声明 → 家族 → 核心通用活动；均无则 null。 */
@@ -202,20 +175,6 @@ export class ToolManifest {
 		const activity = this.activity(name, args);
 		return activity ? describeToolActivity(activity, args) : null;
 	}
-}
-
-const VISUAL_TOOL = /(?:show_image|explainer|show_me|figure|plot|chart|image)/i;
-
-/** 未声明能力的工具：保留原有的核心启发式，不再包含任何领域工具名。 */
-export function heuristicCapabilities(name: string): CapabilityId[] {
-	if (/^(?:ask_user|set_status|todo|capability_load|task_[a-z_]+)$/.test(name)) return [];
-	if (name.startsWith("bio_")) return ["research"];
-	if (name.startsWith("research_"))
-		return VISUAL_TOOL.test(name) ? ["research", "visualization"] : ["research"];
-	if (/^(?:channel_|contact_supervisor$|scout$)/.test(name)) return ["external"];
-	// MCP runtime (pi-mcp-adapter): the `mcp` proxy and its direct `<server>_<tool>` tools are external.
-	if (name === "mcp" || name.startsWith("mcp__") || name.startsWith("mcp_")) return ["external"];
-	return VISUAL_TOOL.test(name) ? ["visualization", "external"] : ["external"];
 }
 
 export function coreActivity(name: string): ToolActivity | null {

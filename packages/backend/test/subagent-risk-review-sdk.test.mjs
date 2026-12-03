@@ -46,7 +46,6 @@ async function host({ enabled, mode }) {
 	vi.spyOn(modelRuntime, "hasConfiguredAuth").mockReturnValue(true);
 	const backend = new SessionService({
 		projectTrust: false,
-		lazyCapabilities: false,
 		bundledBots: SHIPPED_BOTS,
 	});
 	backend.modelRuntime = modelRuntime;

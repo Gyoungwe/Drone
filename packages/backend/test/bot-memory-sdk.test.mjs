@@ -141,7 +141,6 @@ async function toolResults(file) {
 async function mainSystemPrompt(world) {
 	const backend = new SessionService({
 		projectTrust: false,
-		lazyCapabilities: false,
 		memory: world.store,
 		desktopIntegration: {
 			appendSystemPrompt: [],

@@ -95,7 +95,7 @@ export class SessionServiceApi extends SessionSettingsApi {
 				for (const askGate of this.host.askGates.get(id) ?? []) askGate.dispose();
 				this.host.askGates.delete(id);
 				this.host.sessionPermissions.remove(id);
-				this.host.capabilityRuntimes.delete(id);
+				this.host.sessionTools.delete(id);
 				this.host.streamGuard.cleanup(id);
 				this.host.eventRates.delete(id);
 			},
