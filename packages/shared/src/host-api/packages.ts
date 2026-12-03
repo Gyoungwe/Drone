@@ -107,7 +107,6 @@ export const PackageLifecycleReceiptSchema = Type.Object(
 		status: Type.Union([Type.Literal("succeeded"), Type.Literal("failed")]),
 		effect: Type.Union([
 			Type.Literal("current-session"),
-			Type.Literal("next-session"),
 			Type.Literal("app-restart"),
 		]),
 		version: Type.Optional(Type.String({ minLength: 1 })),

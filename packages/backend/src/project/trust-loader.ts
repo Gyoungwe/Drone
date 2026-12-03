@@ -11,7 +11,6 @@ import {
 	placeFinalPermissionCheckLast,
 } from "../permissions/extension";
 import { replyLanguagePrompt } from "../reply-language";
-import type { SessionPackageSources } from "../services/session-package-sources";
 import { mainPackageOptions } from "../session-engine/package-allowlist";
 import type { InlineExtension, ProjectTrustStore } from "../session-engine/sdk";
 import { DefaultResourceLoader, getAgentDir, loadSkills, SettingsManager } from "../session-engine/sdk";
@@ -63,7 +62,6 @@ type TrustLoadOptions = {
 	confirm?: PermissionConfirm;
 	modeRef?: PermissionModeRef;
 	extensionFactories?: InlineExtension[];
-	packageSources?: SessionPackageSources;
 	/** Appended after every other system prompt section (main bot role). */
 	appendSystemPrompt?: readonly string[];
 	/** Extra skill files for this session only (the main bot's verified playbooks). */
@@ -216,7 +214,6 @@ export class ProjectResourceLoader {
 		const settingsManager = useUtf8WindowsShell(
 			SettingsManager.create(cwd, agentDir, { projectTrusted: false }),
 		);
-		const packageSources = options?.packageSources;
 		const bundled = this.deps.bundledExtensions?.() ?? [];
 		const desktop = desktopLoaderOptions(this.deps.desktopIntegration, cwd, bundled);
 		const skillsOverride = sessionSkills(cwd, agentDir, {
@@ -229,7 +226,7 @@ export class ProjectResourceLoader {
 			agentDir,
 			settingsManager,
 			...desktop,
-			...mainPackageOptions({ cwd, agentDir, settingsManager }, desktop, packageSources, options?.extensions),
+			...mainPackageOptions({ cwd, agentDir, settingsManager }, desktop, options?.extensions),
 			...(options?.skillPaths?.length
 				? {
 						additionalSkillPaths: [

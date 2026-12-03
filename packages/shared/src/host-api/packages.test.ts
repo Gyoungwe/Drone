@@ -63,7 +63,7 @@ describe("PackagesContract", () => {
 			source: "npm:example-extension",
 			scope: "user",
 			status: "succeeded",
-			effect: "next-session",
+			effect: "app-restart",
 			events: [
 				{ type: "staged", at: 1 },
 				{ type: "verified", at: 2 },

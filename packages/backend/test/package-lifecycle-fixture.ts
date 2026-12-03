@@ -64,6 +64,7 @@ export function expectSessionPackage(
 	resources: LoadedResources,
 	currentVersion: string,
 	nextSessionVersion?: string | null,
+	codeVersion = currentVersion,
 ) {
 	expect(resources.extensionErrors).toEqual([]);
 	expect(resources.packageVersions).toEqual([
@@ -74,7 +75,7 @@ export function expectSessionPackage(
 			...(nextSessionVersion === undefined ? {} : { nextSessionVersion }),
 		},
 	]);
-	expect(resources.extensions.flatMap(({ tools }) => tools)).toContain(`fixture_v${currentVersion[0]}`);
+	expect(resources.extensions.flatMap(({ tools }) => tools)).toContain(`fixture_v${codeVersion[0]}`);
 }
 
 export async function closeWithLifecycleTrace(backend: SessionService, sessionId: string) {

@@ -181,7 +181,7 @@ describe("the main session follows the main bot's extensions", () => {
 		const scope = { cwd: world.project, agentDir: world.agentDir, settingsManager };
 		const loader = new DefaultResourceLoader({
 			...scope,
-			...mainPackageOptions(scope, {}, undefined, allow),
+			...mainPackageOptions(scope, {}, allow),
 		});
 		await loader.reload();
 		return loadedPaths(loader).sort();

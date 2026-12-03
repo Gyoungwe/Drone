@@ -105,21 +105,15 @@ export function gatedExtensionOptions(
 type PackageLoaderBase = Parameters<typeof gatedExtensionOptions>[2];
 
 /**
- * 主会话的包扩展加载：会话自己的包副本（retainPath），再是桌面集成的工厂；
+ * 主会话的包扩展加载：桌面集成的工厂；
  * 主 bot 写了 `extensions:` 时套上 gatedExtensionOptions（缺省 = 全部，与原来相同）。
  */
 export function mainPackageOptions(
 	scope: { cwd: string; agentDir: string; settingsManager: SettingsManager },
 	desktop: object,
-	packageSources: { retainPath(path: string): string } | undefined,
 	allow: readonly string[] | undefined,
 ): PackageLoaderBase {
-	const base: PackageLoaderBase = {
-		...(packageSources
-			? { extensionFactoryForPath: async (path: string) => packageSources.retainPath(path) }
-			: {}),
-		...(desktop as PackageLoaderBase),
-	};
+	const base: PackageLoaderBase = { ...(desktop as PackageLoaderBase) };
 	if (!allow) return base;
 	const packages = () => thirdPartyPackages(scope.cwd, scope.agentDir, scope.settingsManager);
 	return { ...base, ...gatedExtensionOptions(packages, allow, base) };
