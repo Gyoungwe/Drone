@@ -57,6 +57,17 @@ it("refuses an entry whose real path leaves the memory directory", () => {
 	expect(readFileSync(outside, "utf8")).toBe("outside");
 });
 
+it("refuses a trash directory that is a link out of the memory directory", () => {
+	const dir = temp();
+	const outside = temp();
+	writeFileSync(join(dir, "project_a.md"), "kept here");
+	symlinkSync(outside, join(dir, MEMORY_TRASH_DIR));
+	expect(() => trashMemoryFile(dir, "project_a.md", "op-3")).toThrow("escapes its directory");
+	expect(() => writeMemoryFileSafely(dir, "project_a.md", "v2", "op-4")).toThrow("escapes its directory");
+	expect(readFileSync(join(dir, "project_a.md"), "utf8")).toBe("kept here");
+	expect(readdirSync(outside)).toEqual([]);
+});
+
 it("memory entry removal and rewrite keep the old text recoverable", () => {
 	const dir = temp();
 	const entry = { name: "Batch", description: "d", type: "project" as const, body: "first" };

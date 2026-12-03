@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
 	copyFileSync,
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	readFileSync,
 	realpathSync,
@@ -38,6 +39,20 @@ function confinedPath(dir: string, file: string): string {
 	return path;
 }
 
+/** `<dir>/.trash/<operation>/`; the trash directory itself must be a real directory inside `dir`. */
+function trashSlot(dir: string, operationId: string): string {
+	const trash = join(dir, MEMORY_TRASH_DIR);
+	mkdirSync(trash, { recursive: true });
+	if (
+		lstatSync(trash).isSymbolicLink() ||
+		relative(realpathSync(dir), realpathSync(trash)) !== MEMORY_TRASH_DIR
+	)
+		throw new Error(`memory trash escapes its directory: ${trash}`);
+	const slot = join(trash, operationId);
+	mkdirSync(slot, { recursive: true });
+	return slot;
+}
+
 function keep(
 	dir: string,
 	file: string,
@@ -46,8 +61,7 @@ function keep(
 ): MemoryTrashRecord {
 	const originalPath = confinedPath(dir, file);
 	const hash = sha256(readFileSync(originalPath));
-	const slot = join(dir, MEMORY_TRASH_DIR, operationId);
-	mkdirSync(slot, { recursive: true });
+	const slot = trashSlot(dir, operationId);
 	const keptPath = join(slot, basename(originalPath));
 	if (action === "delete") renameSync(originalPath, keptPath);
 	else copyFileSync(originalPath, keptPath);
