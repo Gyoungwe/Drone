@@ -47,7 +47,8 @@ packages/desktop/resources/research-skills/
 test/fixtures/simulated-user/generated/
 
 # Staged bundled pure Pi extensions (dev copy read by main; packaged builds use resources).
-packages/desktop/extension-packages/
+packages/desktop/extension-packages/node_modules/
+packages/desktop/extension-packages/tarballs/
 
 # Staged real build output of the U4 installed-mount acceptance.
 packages/desktop/scripts/.u4-stage/

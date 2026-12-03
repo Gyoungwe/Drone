@@ -48,14 +48,14 @@ export function managedAgentPackageRoot(): string {
  * The install roots inside a packaged application.
  *
  * A packaged host keeps its read-only built-in packages beside the app, not
- * inside it: the asar holds only the plugin API. The resources directory is
- * therefore a root of its own, and it is absent in a checkout.
+ * inside it: the bundled pure Pi extensions and the pi packages. The resources
+ * directory is therefore a root of its own, and it is absent in a checkout.
  */
 export function packagedResourceRoots(): string[] {
 	const resourcesPath = (process as NodeJS.Process & { readonly resourcesPath?: string }).resourcesPath;
 	if (!resourcesPath) return [];
 	return [
-		join(resourcesPath, "plugin-packages", "node_modules"),
+		join(resourcesPath, "extension-packages", "node_modules"),
 		join(resourcesPath, "pi-packages", "node_modules"),
 	];
 }

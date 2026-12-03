@@ -1,0 +1,132 @@
+// Stage the pure Pi extensions the desktop installer ships (packages/desktop/extension-packages).
+//
+//   node scripts/stage-extension-packages.mjs          fetch the locked Release assets with `gh`, verify, npm ci
+//   node scripts/stage-extension-packages.mjs --check  verify the staged tree only (no network)
+//
+// extensions.lock.json names each package's exact Release tag, asset and SHA-256 plus the source commit
+// every tag must point at. There is no "newest release" lookup: prereleases are taken by exact tag.
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { isMainModule } from "./is-main-module.mjs";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+export const EXTENSION_PACKAGES_DIR = join(root, "packages/desktop/extension-packages");
+const ENTRY = /^\.\/dist\/index(?:\.readonly)?\.mjs$/u;
+const LEGACY = ["plugin.manifest.json", "ui"];
+
+const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
+const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+
+/** The SHA-256 a Release's SHA256SUMS lists for one asset; exactly one row must name it. */
+export function sumFor(sums, asset) {
+	const rows = sums
+		.split(/\r?\n/u)
+		.map((line) => line.trim().split(/\s+\*?/u))
+		.filter(([hash, name]) => /^[0-9a-f]{64}$/u.test(hash ?? "") && name === asset);
+	if (rows.length !== 1) throw new Error(`SHA256SUMS must list ${asset} exactly once`);
+	return rows[0][0];
+}
+
+/** Entry filter: a bundled package may only declare its main and read-only entries, and must have the latter. */
+export function checkEntries(name, extensions) {
+	if (!Array.isArray(extensions) || !extensions.length) throw new Error(`${name} declares no pi.extensions`);
+	const odd = extensions.filter((entry) => !ENTRY.test(entry));
+	if (odd.length)
+		throw new Error(`${name} declares entries outside dist/index[.readonly].mjs: ${odd.join(", ")}`);
+	if (!extensions.includes("./dist/index.readonly.mjs")) throw new Error(`${name} has no read-only entry`);
+}
+
+function findSymlinks(dir, base, found = []) {
+	for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		const path = join(dir, entry.name);
+		if (entry.isSymbolicLink()) found.push(relative(base, path));
+		else if (entry.isDirectory()) findSymlinks(path, base, found);
+	}
+	return found;
+}
+
+/** Throws when the staged tree is missing, stale or not shippable. Returns the staged versions. */
+export function verifyStaged(dir = EXTENSION_PACKAGES_DIR) {
+	const lock = readJson(join(dir, "extensions.lock.json"));
+	const manifest = readJson(join(dir, "package.json"));
+	const modules = join(dir, "node_modules");
+	const versions = {};
+	for (const [name, pin] of Object.entries(lock.packages)) {
+		if (manifest.dependencies?.[name] !== `file:tarballs/${pin.asset}`)
+			throw new Error(`package.json must install ${name} from tarballs/${pin.asset}`);
+		const tarball = join(dir, "tarballs", pin.asset);
+		if (!existsSync(tarball) || sha256(readFileSync(tarball)) !== pin.sha256)
+			throw new Error(
+				`${pin.asset} is missing or differs from the locked SHA-256. Run: npm run stage:extension-packages`,
+			);
+		const pkgRoot = join(modules, name);
+		if (!existsSync(join(pkgRoot, "package.json"))) throw new Error(`${name} is not staged in ${modules}`);
+		const staged = readJson(join(pkgRoot, "package.json"));
+		if (staged.version !== pin.version)
+			throw new Error(`${name} is ${staged.version}, locked ${pin.version}`);
+		checkEntries(name, staged.pi?.extensions);
+		for (const entry of staged.pi.extensions)
+			if (!existsSync(join(pkgRoot, entry))) throw new Error(`${name} entry missing: ${entry}`);
+		for (const legacy of LEGACY)
+			if (existsSync(join(pkgRoot, legacy))) throw new Error(`${name} ships retired ${legacy}`);
+		versions[name] = staged.version;
+	}
+	const links = findSymlinks(modules, modules);
+	if (links.length) throw new Error(`Bundled extensions must not contain symlinks: ${links.join(", ")}`);
+	return versions;
+}
+
+const gh = (args) => execFileSync("gh", args, { encoding: "utf8" });
+
+/** Download one locked asset by exact tag and check tag commit, SHA256SUMS and the locked hash. */
+function fetchAsset(lock, pin, dir) {
+	const ref = JSON.parse(gh(["api", `repos/${lock.repo}/git/ref/tags/${pin.tag}`]));
+	const commit =
+		ref.object.type === "tag"
+			? JSON.parse(gh(["api", `repos/${lock.repo}/git/tags/${ref.object.sha}`])).object.sha
+			: ref.object.sha;
+	if (commit !== lock.commit) throw new Error(`${pin.tag} points at ${commit}, locked ${lock.commit}`);
+	const scratch = join(dir, "tarballs", `.${pin.tag}`);
+	rmSync(scratch, { recursive: true, force: true });
+	gh(["release", "download", pin.tag, "-R", lock.repo, "-D", scratch, "-p", pin.asset, "-p", "SHA256SUMS"]);
+	const actual = sha256(readFileSync(join(scratch, pin.asset)));
+	if (
+		actual !== pin.sha256 ||
+		sumFor(readFileSync(join(scratch, "SHA256SUMS"), "utf8"), pin.asset) !== actual
+	)
+		throw new Error(`${pin.asset} does not match the locked SHA-256 and its Release SHA256SUMS`);
+	writeFileSync(join(dir, "tarballs", pin.asset), readFileSync(join(scratch, pin.asset)));
+	rmSync(scratch, { recursive: true, force: true });
+}
+
+export function stage(dir = EXTENSION_PACKAGES_DIR) {
+	const lock = readJson(join(dir, "extensions.lock.json"));
+	mkdirSync(join(dir, "tarballs"), { recursive: true });
+	for (const pin of Object.values(lock.packages)) fetchAsset(lock, pin, dir);
+	rmSync(join(dir, "node_modules"), { recursive: true, force: true });
+	const windows = process.platform === "win32";
+	execFileSync(
+		windows ? "npm.cmd" : "npm",
+		["ci", "--omit=dev", "--ignore-scripts", "--legacy-peer-deps", "--no-audit", "--no-fund"],
+		{
+			cwd: dir,
+			stdio: "inherit",
+			shell: windows,
+		},
+	);
+	// npm's bin shims are symlinks and nothing in the app runs them.
+	rmSync(join(dir, "node_modules", ".bin"), { recursive: true, force: true });
+	return verifyStaged(dir);
+}
+
+if (isMainModule(import.meta.url)) {
+	const versions = process.argv.includes("--check") ? verifyStaged() : stage();
+	console.log(
+		`[stage-extension-packages] ${Object.entries(versions)
+			.map(([name, version]) => `${name}@${version}`)
+			.join(", ")}`,
+	);
+}
