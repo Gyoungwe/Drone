@@ -1,8 +1,7 @@
 /**
- * README demo GIF 帧拍摄：node scripts/shoot-demo-gif.mjs chat|settings
+ * README demo GIF 帧拍摄：node scripts/shoot-demo-gif.mjs chat
  * 前置：dev 带 --remote-debugging-port=9224 运行，浅色主题、无背景图、桌宠启用。
  * chat 场景：欢迎页打字 → 斜杠菜单 → 主会话滚动 → 展开工具卡 → 回底
- * settings 场景：项目页 → 打开设置 → providers 滚动 → 视觉 → 通用 → 关闭
  */
 import { execSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -145,52 +144,9 @@ async function sceneChat() {
 	await frame("bottom");
 }
 
-/* ---------- settings 场景 ---------- */
-async function sceneSettings() {
-	// 先到项目页
-	await ev(
-		`(() => { const b = [...document.querySelectorAll('button')].find(x => x.getAttribute('aria-label') === '项目'); b?.click(); return true; })()`,
-	);
-	await sleep(900);
-	await frame("projects");
-
-	// 打开设置（store 直达，动画由 React 过渡产生）
-	await ev(
-		`(() => { const s = window.DroneUI.stores.useSettingsStore.getState(); s.setOpen(true); s.setCategory('models'); return true; })()`,
-	);
-	await sleep(500);
-	await frame("open");
-	await sleep(400);
-	await frame("models-1");
-
-	// providers 列表滚动
-	await ev(
-		`(() => { const sc = [...document.querySelectorAll('[class*=overflow-y-auto], [class*=overflow-auto]')].find(e => e.scrollHeight > e.clientHeight + 50 && e.clientHeight > 200); sc?.scrollBy({ top: 260, behavior: 'instant' }); return sc ? 'ok' : 'none'; })()`,
-	);
-	await sleep(500);
-	await frame("models-2");
-
-	// 通用面板（上下文管理二态 + 权限 + 频道开关）
-	await ev(
-		`(() => { const s = window.DroneUI.stores.useSettingsStore.getState(); s.setCategory('general'); return true; })()`,
-	);
-	await sleep(600);
-	await frame("general");
-
-	// 关闭
-	await ev(
-		`(() => { const s = window.DroneUI.stores.useSettingsStore.getState(); s.setOpen(false); return true; })()`,
-	);
-	await sleep(300);
-	await frame("closing");
-	await sleep(500);
-	await frame("closed");
-}
-
 if (scene === "chat") await sceneChat();
-else if (scene === "settings") await sceneSettings();
 else {
-	console.error("scene must be chat|settings");
+	console.error("scene must be chat");
 	process.exit(1);
 }
 ws.close();

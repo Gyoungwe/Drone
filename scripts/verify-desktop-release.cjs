@@ -19,6 +19,8 @@ module.exports = async function verifyDesktopRelease(context) {
 	await stagePluginRuntime(platform, arch);
 	// The MCP runtime (pi-mcp-adapter) ships in the installer; refuse to package without it.
 	runNode("stage-pi-packages.mjs", ["--check"]);
+	// The bundled pure Pi extensions must be the locked Release assets (tag, SHA-256, entries).
+	runNode("stage-extension-packages.mjs", ["--check"]);
 	// The optional preset resource must exist even when no preset is configured (D-P6-1=A).
 	mkdirSync(presetDir, { recursive: true });
 	if (process.env.DRONE_PRESET_MANIFEST) {

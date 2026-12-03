@@ -1,8 +1,16 @@
-import type { PluginNativeBootstrap } from "../../plugins/coordinator";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { botMemoryAccess } from "../../bots/definition";
+import type { BotRunDeps } from "../../bots/run-tracker";
+import {
+	type BundledExtensionPackage,
+	bundledExtensionPaths,
+	isReadonlyEntry,
+} from "../../extensions/bundled";
+import type { BotIdentity } from "../../extensions/harness";
 import { insidePath, listedPackageRoots, thirdPartyPackages } from "../../session-engine/package-allowlist";
-import { sandboxExtensionFactory } from "../../session-engine/sandbox-loader";
-import type { HostExtensionSelectionReceipt, SettingsManager } from "../../session-engine/sdk";
-import type { NativeChildSessions } from "./runner";
+import type { SettingsManager } from "../../session-engine/sdk";
+import type { RunSubagentInput } from "./runner";
 
 interface ChildExtensionInput {
 	cwd: string;
@@ -10,49 +18,56 @@ interface ChildExtensionInput {
 	settings: SettingsManager;
 	/** The bot's `extensions:` list (third-party Pi packages); missing or empty = none, as before. */
 	allow: readonly string[] | undefined;
-	/** Present only for trusted projects that have child-capable managed packages. */
-	native?: { children: NativeChildSessions; paths: readonly string[]; bootstrap: PluginNativeBootstrap };
-	/** Process-sandbox runtime for third-party packages (desktop host only). */
-	sandboxDirectory: string | undefined;
+	/** Bundled pure Pi extensions (empty for untrusted projects). */
+	bundled: readonly BundledExtensionPackage[];
+}
+
+/** The read-only entries a third-party package lists in `pi.extensions`; none means it does not load. */
+function readonlyEntries(root: string): string[] {
+	const manifest = join(root, "package.json");
+	if (!existsSync(manifest)) return [];
+	const parsed = JSON.parse(readFileSync(manifest, "utf8")) as { pi?: { extensions?: unknown } };
+	const entries = Array.isArray(parsed.pi?.extensions) ? parsed.pi.extensions : [];
+	return entries
+		.filter((entry): entry is string => typeof entry === "string" && isReadonlyEntry(entry))
+		.map((entry) => join(root, entry));
 }
 
 /**
- * Extension sources of a read-only child session: managed native packages that declared child
- * support (first-party, unchanged), plus the third-party packages listed in the bot's `extensions:`,
- * which run only through the process sandbox. Nothing else loads (`noExtensions` stays on).
+ * Extension sources of a read-only bot child session: the read-only entries of the bundled
+ * extensions and of the third-party packages listed in the bot's `extensions:`. They run like
+ * plain Pi code; a package without a read-only entry is not loaded. Nothing else loads
+ * (`noExtensions` stays on).
  */
 export function childExtensionOptions(input: ChildExtensionInput) {
-	const { cwd, native } = input;
-	const packages = input.allow?.length
-		? listedPackageRoots(thirdPartyPackages(cwd, input.agentDir, input.settings), input.allow)
+	const listed = input.allow?.length
+		? listedPackageRoots(thirdPartyPackages(input.cwd, input.agentDir, input.settings), input.allow)
 		: [];
-	if (!native && !packages.length) return {};
-	const sandbox =
-		packages.length && input.sandboxDirectory
-			? sandboxExtensionFactory(input.sandboxDirectory, [], cwd)
-			: undefined;
-	const delivery = native?.bootstrap.delivery;
+	const paths = [...bundledExtensionPaths(input.bundled, "bot"), ...listed.flatMap(readonlyEntries)];
+	if (!paths.length) return {};
 	return {
-		additionalExtensionPaths: [...(native?.paths ?? []), ...packages],
+		additionalExtensionPaths: paths,
 		extensionFactoryForPath: async (path: string) => {
-			const selected = delivery?.observeSelectedPath(path);
-			if (selected?.kind === "unconfirmed")
-				throw new Error("Native extension source authority is unavailable");
-			if (selected?.kind === "managed" && selected.state !== "enabled")
-				throw new Error("Native extension source is not enabled");
-			if (native?.children.integration.manages(path)) return native.bootstrap.factoryForPath(path);
-			if (!packages.some((root) => insidePath(root, path)))
-				throw new Error("A child session loads only managed native packages and the bot's listed plugins");
-			if (!sandbox) throw new Error("Third-party plugins need the plugin sandbox runtime");
-			return sandbox(path);
+			if (!paths.some((entry) => insidePath(entry, path)))
+				throw new Error("A bot session loads only read-only extension entries");
+			return undefined;
 		},
-		...(delivery
-			? {
-					hostExtensionSelection: (receipt: HostExtensionSelectionReceipt) => {
-						if (receipt.phase === "loading") delivery.invalidateSelection();
-						else delivery.confirmSelection(receipt.paths);
-					},
-				}
-			: {}),
+	};
+}
+
+/** The bot identity the harness answers to `pi-core:memory.context` for this child. */
+export function childIdentity(
+	deps: Pick<BotRunDeps, "bots">,
+	input: Pick<RunSubagentInput, "agent">,
+): (sessionId: string) => BotIdentity | undefined {
+	const bot = input.agent.bot;
+	return (sessionId) => {
+		const identity = deps.bots?.runs.liveIdentity(sessionId);
+		if (!identity || !bot) return undefined;
+		return {
+			botId: identity.botId,
+			access: botMemoryAccess(bot),
+			...(bot.memory ? { defaultLayer: bot.memory } : {}),
+		};
 	};
 }

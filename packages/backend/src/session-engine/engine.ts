@@ -81,14 +81,6 @@ export class SessionEngine {
 		return session.prompt(text, options);
 	}
 
-	/** Actual SDK provenance only; callers keep this private and never promote it to a live proof. */
-	historicalMessageOrigin(
-		session: AgentSession,
-		message: Parameters<AgentSession["getHostPersistedMessage"]>[0],
-	): ReturnType<AgentSession["getHostPersistedMessage"]> {
-		return session.getHostPersistedMessage(message);
-	}
-
 	/** Explicit extension dispatch never falls through to model input. */
 	async command(
 		session: AgentSession,
@@ -167,8 +159,8 @@ export class SessionEngine {
 		return session.exportToHtml();
 	}
 
-	exportJsonl(session: AgentSession): Promise<string> {
-		return session.exportToJsonlForHost();
+	async exportJsonl(session: AgentSession): Promise<string> {
+		return session.exportToJsonl();
 	}
 
 	async create(

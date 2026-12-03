@@ -1,4 +1,6 @@
-import { createComputeInquiryRerunPort } from "./plugins/inquiry-rerun-capability";
+import { containerSandboxPort } from "./compute/container-sandbox/port";
+import { makeComputeRerunTool } from "./extensions/compute-rerun-tool";
+import { makeSandboxRunTool } from "./extensions/sandbox-run-tool";
 import { canonicalProjectId } from "./project-id";
 import type { ComputeService } from "./services/compute";
 import type { ComputeHostAdapter } from "./services/compute-adapter";
@@ -16,8 +18,7 @@ interface InquiryHostCompositionOptions {
 	readonly defaultCwd?: string;
 }
 
-type InquiryHostSessionSource = Pick<SessionService, "onEvent" | "onDecision" | "registry" | "hostEvents"> &
-	Partial<Pick<SessionService, "setInquiryRerunPort">>;
+type InquiryHostSessionSource = Pick<SessionService, "onEvent" | "onDecision" | "registry" | "harness">;
 
 export function attachInquiryHostComposition(
 	sessions: InquiryHostSessionSource,
@@ -27,9 +28,12 @@ export function attachInquiryHostComposition(
 	defaultProjectId: string,
 ): () => void {
 	const detachHostEvents = attachInquiryHostEvents(sessions, compute, options, defaultProjectId);
-	sessions.setInquiryRerunPort?.(createComputeInquiryRerunPort(compute, computeAdapter));
+	sessions.harness.setTools([
+		makeComputeRerunTool(compute, computeAdapter),
+		makeSandboxRunTool(containerSandboxPort()),
+	]);
 	return () => {
-		sessions.setInquiryRerunPort?.(undefined);
+		sessions.harness.setTools([]);
 		detachHostEvents();
 	};
 }
@@ -51,7 +55,7 @@ function attachInquiryHostEvents(
 				const projectId = canonicalProjectId(
 					job?.spec.workDir ?? options.inquiryProjectId ?? options.defaultCwd ?? process.cwd(),
 				);
-				sessions.hostEvents.publish("inquiry.compute", {
+				sessions.harness.hostEvents.publish("inquiry.compute", {
 					...inquiryEvent,
 					projectId,
 					...(job ? computeInquiryMetadata(job) : {}),
@@ -59,13 +63,16 @@ function attachInquiryHostEvents(
 			})
 			.catch(() => {
 				if (detached) return;
-				sessions.hostEvents.publish("inquiry.compute", { ...inquiryEvent, projectId: defaultProjectId });
+				sessions.harness.hostEvents.publish("inquiry.compute", {
+					...inquiryEvent,
+					projectId: defaultProjectId,
+				});
 			});
 	});
 	const detachTask = sessions.onEvent((sessionId, event) => {
 		const value = event as unknown as { type?: string; willRetry?: boolean };
 		if (value.type !== "agent_end") return;
-		sessions.hostEvents.publish("inquiry.task-terminal", {
+		sessions.harness.hostEvents.publish("inquiry.task-terminal", {
 			id: `session:${sessionId}:${Date.now()}`,
 			taskId: sessionId,
 			status: value.willRetry ? "partial" : "succeeded",
@@ -80,7 +87,7 @@ function attachInquiryHostEvents(
 		});
 	});
 	const detachDecision = sessions.onDecision((event) =>
-		sessions.hostEvents.publish("inquiry.decision", event as InquiryDecisionEvent),
+		sessions.harness.hostEvents.publish("inquiry.decision", event as InquiryDecisionEvent),
 	);
 	return () => {
 		detached = true;

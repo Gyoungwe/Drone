@@ -53,9 +53,6 @@ extraResources:
     to: "pi-package/dist/modes/interactive/theme"
   - from: "../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/assets"
     to: "pi-package/dist/modes/interactive/assets"
-  # UI 插件 agent 规范三件套（SPEC/drone-ui.d.ts/skill/examples）：main 经 process.resourcesPath 读取
-  - from: "resources/ui-plugins"
-    to: "ui-plugins"
   # 内置协作 skill（channel-pickup/design-handoff）：additionalSkillPaths 扫描，与 UI 插件目录分列
   - from: "resources/skills"
     to: "skills"
@@ -76,6 +73,12 @@ extraResources:
   - from: "pi-packages/node_modules"
     to: "pi-packages/node_modules"
     filter: ["**/*", "!.drone-staged.json", "!.package-lock.json"]
+  # Bundled pure Pi extensions: exact Release assets pinned by tag + SHA-256 in
+  # extension-packages/extensions.lock.json, staged by scripts/stage-extension-packages.mjs;
+  # main loads them from <resources>/extension-packages/node_modules and beforePack fails closed when stale.
+  - from: "extension-packages/node_modules"
+    to: "extension-packages/node_modules"
+    filter: ["**/*", "!.package-lock.json"]
   # Optional bundled preset staged by scripts/stage-preset.mjs (D-P6-1=A).
   # Empty directory when unconfigured; preset-installer treats absent preset.json as a no-op.
   - from: "bundled-preset"

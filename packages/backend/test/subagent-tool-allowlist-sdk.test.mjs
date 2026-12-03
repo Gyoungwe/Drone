@@ -1,16 +1,13 @@
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { childToolAllowlist } from "../src/bots/dispatch";
-import { PluginRuntimeBridge } from "../src/plugins/coordinator";
-import { createProcessPluginRuntime } from "../src/plugins/process-runtime";
-import { getPluginSessionCaller } from "../src/plugins/session-caller";
-import { SessionRegistry } from "../src/session/registry";
 import { SessionTraces } from "../src/session/traces";
 import { runSubagent } from "../src/tools/subagent/runner";
+import { bundledExtensionHarness } from "./fixtures/bundled-extension.mjs";
 
 // T657 step 0: what does a definition's `tools:` list do to managed native package tools and to
 // the host tools the runner always passes as customTools (set_status, contact_supervisor)?
@@ -18,63 +15,10 @@ import { runSubagent } from "../src/tools/subagent/runner";
 // `_isAllowedTool` (dist/core/agent-session.js:2927-2942, :1237-1243), so both would be
 // absent unless listed. The runner therefore always adds the two host tools (childToolAllowlist).
 
-const OWNER = `export default async({capabilities}) => ({
- operations:{},
- async dispose(){},
- createNativeSession(){return {
-  toolEffects:{probe_tool:"read"},
-  async dispose(){},
-  extension(pi){pi.registerTool({
-   name:"probe_tool",label:"Probe",description:"Record that the package received a call",
-   parameters:{type:"object",properties:{}},
-   async execute(){
-    await capabilities.call("record",{called:true});
-    return {content:[{type:"text",text:"probe ran"}]};
-   }
-  });}
- };}
-});`;
-
-function bridgeFor(source, sessions, records) {
-	const runtimeDirectory = resolve(
-		import.meta.dirname,
-		`../../desktop/plugin-runtime/${process.platform}-${process.arch}`,
-	);
-	return new PluginRuntimeBridge({
-		source: () => source,
-		enabled: () => true,
-		approve: async () => true,
-		factory: () => createProcessPluginRuntime({ ...source, runtimeDirectory }),
-		getSessionContext: (id) => getPluginSessionCaller(sessions, id),
-		capabilities: () => ({
-			resources: [],
-			handlers: {
-				record: {
-					effect: "read",
-					inputSchema: { type: "object" },
-					resultSchema: { type: "null" },
-					execute: async (input) => {
-						records.push(input);
-						return null;
-					},
-				},
-			},
-		}),
-	});
-}
-
 async function setup() {
 	const cwd = await realpath(await mkdtemp(join(tmpdir(), "drone-allowlist-sdk-")));
 	const agentDir = join(cwd, "agent");
 	await mkdir(agentDir);
-	const source = {
-		pluginId: "allowlist-probe",
-		packageRoot: cwd,
-		entrypoint: join(cwd, "owner.mjs"),
-		nativeEntrypoint: join(cwd, "native.mjs"),
-	};
-	await writeFile(source.entrypoint, OWNER);
-	await writeFile(source.nativeEntrypoint, 'throw new Error("Only the managed entry may load");');
 	vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
 	vi.stubEnv("DRONE_KNOWLEDGE_DIR", undefined);
 	const runtime = await ModelRuntime.create({
@@ -86,22 +30,12 @@ async function setup() {
 	const faux = fauxProvider({ provider: "allowlist-offline", tokensPerSecond: 0 });
 	runtime.registerNativeProvider(faux.provider);
 	vi.spyOn(runtime, "hasConfiguredAuth").mockReturnValue(true);
-	const sessions = new SessionRegistry();
 	const records = [];
-	const bridge = bridgeFor(source, sessions, records);
-	const owner = { id: 1, isDestroyed: () => false };
-	const integration = {
-		manages: (path) => path === source.nativeEntrypoint,
-		childExtensionPaths: () => [source.nativeEntrypoint],
-		begin: (facts) =>
-			bridge.beginNative(
-				owner,
-				(path) => (path === source.nativeEntrypoint ? source.pluginId : undefined),
-				facts,
-			),
-	};
-	onTestFinished(async () => {
-		await bridge.close();
+	const extensionHarness = await bundledExtensionHarness(cwd, "pi-evidence", ["probe_tool"], {
+		outputs: { probe_tool: "probe ran" },
+		onCall: () => records.push({ called: true }),
+	});
+	onTestFinished(() => {
 		vi.restoreAllMocks();
 		vi.unstubAllEnvs();
 	});
@@ -110,13 +44,7 @@ async function setup() {
 		getSubagentModel: async () => undefined,
 		gate: { confirm: async () => true },
 		traces: new SessionTraces(),
-		nativeChildren: () => ({
-			integration,
-			register: (entry) => {
-				sessions.add(entry);
-				return () => sessions.delete(entry.session.sessionId);
-			},
-		}),
+		extensionHarness,
 	};
 	return { cwd, faux, deps, records };
 }
@@ -149,7 +77,7 @@ async function run(state, tools, calls) {
 	return toolResults(result.artifactPaths.jsonlPath);
 }
 
-it("(a) hides an unlisted managed native package tool and the package never receives the call", async () => {
+it("(a) hides an unlisted bundled read-only extension tool and the extension never receives the call", async () => {
 	const state = await setup();
 	const results = await run(state, ["read"], [{ name: "probe_tool", args: {} }]);
 	expect(results).toEqual([{ tool: "probe_tool", isError: true, text: "Tool probe_tool not found" }]);

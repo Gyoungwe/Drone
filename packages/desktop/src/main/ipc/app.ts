@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { type DiagnosticsServicePort, setReplyLanguage } from "@drone/backend";
+import { setReplyLanguage } from "@drone/backend";
 import type { HostFileAction, SavedTabs, UiState } from "@drone/shared";
 import { AppContract, isLocalResourceTarget } from "@drone/shared";
 import { app, BrowserWindow, clipboard, dialog, nativeImage, nativeTheme, shell } from "electron";
@@ -16,11 +16,7 @@ import { previewLocalFile, resolveConfinedResourcePath, resolveResourcePath } fr
 import { formalKnowledgeVault } from "../formal-knowledge";
 import { defaultHostEnvDeps, probeHostEnvironment } from "../host-env";
 import { issueHtmlPreviewUrl } from "../html-preview-protocol";
-import {
-	checkResearchSkillUpdates,
-	restartForResearchSkills,
-	updateResearchSkills,
-} from "../research-skill-updater";
+import { checkResearchSkillUpdates, restartForResearchSkills } from "../research-skill-updater";
 import {
 	addSkillRepository,
 	checkSkillRepository,
@@ -39,27 +35,11 @@ import { materializeSaveContent } from "./save-content";
 const REPO_URL = "https://github.com/Gyoungwe/Drone";
 const MAX_DROPPED_ATTACHMENT_BYTES = 100 * 1024 * 1024;
 
-async function readRecentLogTail(): Promise<string[]> {
-	try {
-		const dir = join(app.getPath("userData"), "logs");
-		const files = (await readdir(dir)).filter((name) => /^main-\d{4}-\d{2}-\d{2}\.log$/.test(name)).sort();
-		const latest = files.at(-1);
-		if (!latest) return [];
-		const content = await readFile(join(dir, latest), "utf8");
-		return content.split(/\r?\n/).filter(Boolean).slice(-100);
-	} catch {
-		return [];
-	}
-}
-
 /**
  * 应用域：窗口级功能（不依赖会话状态的部分也在此，诊断读取通过显式 service port）。
  * tabs/ui-state 持久化、背景图、更新、文件/目录对话框、git 分支、外链与应用信息。
  */
-export function registerAppIpc(
-	diagnostics: DiagnosticsServicePort,
-	getIncidentSnapshot?: () => unknown,
-): void {
+export function registerAppIpc(): void {
 	const implementation: ContractImplementation<typeof AppContract> = {
 		getInfo: () => ({
 			name: app.getName(),
@@ -71,12 +51,6 @@ export function registerAppIpc(
 			arch: process.arch,
 			repoUrl: REPO_URL,
 		}),
-		getDiagnostics: async () =>
-			diagnostics.getDiagnostics({
-				version: app.getVersion(),
-				incidentSnapshot: getIncidentSnapshot?.(),
-				logTail: await readRecentLogTail(),
-			}),
 		getDailyDir: () => ensureDailyDir(),
 		openExternal: (url) => {
 			if (typeof url === "string" && /^https?:\/\//.test(url)) return shell.openExternal(url);
@@ -128,16 +102,6 @@ export function registerAppIpc(
 				overlay,
 			);
 		},
-		pickDownloadDir: async () => {
-			const window = BrowserWindow.getAllWindows()[0];
-			const options = {
-				properties: ["openDirectory", "createDirectory"] as Array<"openDirectory" | "createDirectory">,
-			};
-			const result = window
-				? await dialog.showOpenDialog(window, options)
-				: await dialog.showOpenDialog(options);
-			return result.canceled ? null : (result.filePaths[0] ?? null);
-		},
 		hostEnvironment: () => probeHostEnvironment(defaultHostEnvDeps(app.getPath("home"))),
 		fileAction: (action, target, cwd, arg) =>
 			runFileAction(
@@ -182,7 +146,6 @@ export function registerAppIpc(
 		downloadUpdate: () => downloadUpdate(),
 		installUpdate: () => installUpdate(),
 		checkResearchSkills: () => checkResearchSkillUpdates(),
-		updateResearchSkills: () => updateResearchSkills(),
 		restartForResearchSkills: () => restartForResearchSkills(),
 		listSkillRepositories: () => listSkillRepositories(),
 		previewSkillUrl: (url) => previewSkillUrl(url),

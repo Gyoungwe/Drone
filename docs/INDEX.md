@@ -286,25 +286,18 @@ packages/
 | `scripts/smoke-backend.mts` | 真实 SDK 冒烟（需 `AI_OPS_API_KEY`） |
 | `scripts/smoke-error-events.mts` | 报错系统冒烟：本地 HTTP 伪造 provider（401/429）驱动 SessionService，零凭证离线 |
 | `scripts/smoke-subagent.mts` | subagent 冒烟 |
-| `scripts/smoke-evaporation-ui.mjs` | 蒸发设置二态 CDP 冒烟（dev 实例带 `--remote-debugging-port=9224` 运行后执行） |
 | `scripts/check-report-ui.mjs` | 隔离 Electron 验收：桌面长回答贴底、主动上翻、引用短标题/完整路径/点击、运行记录展开；不调用真实模型 |
 | `scripts/check-local-desktop-artifact.mjs` | 本机构建产物验收：不启动 Electron，核对 main/preload/renderer 产物、四视口路由标记、插件启停合同、skill/MCP/connector/memory/结果红线资源；`--strict` 另检查已 stage 的 MCP 资源 |
-| `scripts/check-ui-skill-acceptance.mjs` | UI-01 与 SKILL-01 的隔离真实宿主验收：构建并执行内置 UI 插件 bundle，验证 renderer contribution/禁用/重载/持久化；用 pinned Pi SDK + offline faux provider 验证真实 `/skill:` invocation 与禁用反证；输出无凭据 JSON 摘要 |
 | `scripts/check-remaining-gates.mjs` | 收口 `MEM-01`、`MCP-01`、`CONN-01`、`REDLINE-01` 的隔离跨实例/SDK/只读连接器/领域门禁验收；输出无凭据 JSON 摘要 |
 | `scripts/eval-mainline.mjs` / `fixtures/mainline-questions.json` | 固定 20 题×两轮的本地回答率评估；使用离线 faux provider，统计本地命中、联网次数、引用可解析率和耗时，写入 `docs/evals/mainline-<日期>.json` |
 | `packages/backend/test/mem-gate.test.mjs` | `MEM-01` 隔离跨实例 topic memory：`DRONE-MEM-001`、来源回读、stale/changed |
 | `packages/backend/test/mcp-connector-gates.test.ts` | `MCP-01` 本地 stdio marker 的启用/真实调用/关闭重载，以及 `CONN-01` 只读唯一词 source receipt 与关闭重试 |
-| `scripts/check-scientific-sandbox.mjs` | 在支持网络权限的 Node 中干净安装独立科研扩展，验证禁网、Europe PMC 读取及关闭/恢复；[真实回执](releases/scientific-sandbox-acceptance-2026-10-24.json)，不等同正式 Electron 验收 |
 | `scripts/stage-plugin-runtime.mjs` | 校验官方归档摘要并暂存 Node worker、LICENSE 与 Pi schema peer；锁位于 `packages/desktop/plugin-runtime/lock.json`，beforePack 自动调用，生成二进制不入 Git |
-| `scripts/check-public-plugin-host.mjs` | 临时 npm prefix 安装公开 registry 包，并通过 Pi loader、进程沙箱代理和 Desktop UI 宿主验收；独立第三方包需另行授权 |
 | `scripts/check-protocols-readonly.mjs` | 对公开 Protocols.io 协议页执行无凭据 GET；不执行写入 |
 | `packages/backend/test/skill-acceptance-sdk.test.mjs` | `SKILL-01` 真实 Pi SDK + offline faux provider 的 `/skill:research-workflow` invocation、visible skill、provider call 和 `disable-model-invocation` 自动选择反证；显式 slash 的 manual-only 语义 |
 | `packages/backend/test/p5-host-prerequisites-sdk.test.mjs` | `Z3` P5 宿主前提的真实 SDK 验收：真实内置包 + 真实插件运行时 + 真实会话 caller context 下的受限 owner 拒绝（无内容身份即无 scope）、按真实安装包内容哈希的 scope 身份、重开会话是新 scope、被撤销的 owner 不再收到事实且未确认的事实留在日志里；真实产物缺失时报 NOT_RUN，绝不 PASS |
 | `packages/backend/test/redline-acceptance.test.mjs` / `npm run check:redline` | REDLINE-01 隔离验收：通过 publication/orchestration/metacognitive 门禁注入缺来源、stale source、数字/方法漂移、重复数不足、断线和权限拒绝；断言阻断原因、差异路径与 sealed audit proof |
-| `scripts/check-plugin-api.mjs` | 宿主 DroneHostPort 合同和本地 npm pack 安装→升级→回滚→卸载生命周期验收 |
-| `scripts/release-plugin-api.mjs` | 校验发布版本，生成 plugin-api GitHub Release 归档和 SHA256SUMS，并校验回读文件 |
 | `scripts/check-pi-compat.mjs` | Pi 1.1.0 锁定全套依赖、latest 与 next 标签的隔离兼容矩阵（含已安装的 pi-analysis、pi-evidence、pi-connectors） |
-| `scripts/check-public-plugin-host.mjs` | 从 npm registry 安装三个公开插件包到干净 prefix，验证 Pi loader、工具清单、公开包生命周期和 Desktop UI 生命周期；不调用模型或真实连接器 I/O |
 | `scripts/check-market-plugin-lifecycle.mjs` | 离线真实 npm pack/install/update/uninstall 市场 fixture，输出生命周期回执；公开 Pi/Drone registry 包仅在授权的真实宿主运行中验收 |
 | `scripts/smoke-channel-watch.mts` | channel-watch 机制冒烟 V1–V6 |
 | `scripts/replay-trace.mts` | 事件 trace 离线重放（`--last` 自动找最新；排查 UI 状态问题首选） |

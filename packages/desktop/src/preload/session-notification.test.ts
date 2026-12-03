@@ -99,11 +99,3 @@ it.each([
 		expect(mocks.removeListener).toHaveBeenCalledWith(channel, listener);
 	},
 );
-
-it("invokes the permissions audit with the existing optional limit", async () => {
-	const api = await loadPi();
-	await api.getPermissionAuditTail();
-	await api.getPermissionAuditTail(25);
-	const channel = channelOf(PermissionsContract, "auditTail");
-	expect(mocks.invoke.mock.calls).toEqual([[channel], [channel, 25]]);
-});

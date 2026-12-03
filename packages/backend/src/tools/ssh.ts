@@ -48,6 +48,8 @@ export function makeSshHostsTool(hosts: () => Promise<SshHostEntry[]>): ToolDefi
 	return {
 		name: "ssh_hosts",
 		label: "SSH hosts",
+		// 只读：pi-core 任务计划获批前只放行 readOnlyHint 工具
+		annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		description:
 			"List the remote machines the user registered in Settings › Advanced › SSH hosts (alias, display name, platform, last health). Use the alias as the host of the ssh tool. Read-only; it does not connect.",
 		promptSnippet: "ssh_hosts()",

@@ -2,7 +2,6 @@ import { Check } from "typebox/value";
 import { describe, expect, it } from "vitest";
 import { channelOf } from "./define";
 import { PackagesContract } from "./packages";
-import { UiPluginsContract } from "./ui-plugins";
 
 describe("PackagesContract", () => {
 	it("keeps legacy package channels and call shapes", () => {
@@ -15,8 +14,9 @@ describe("PackagesContract", () => {
 		expect(Check(PackagesContract.methods.searchCatalog.args, ["agent", "extension", 2])).toBe(true);
 		expect(Check(PackagesContract.methods.searchCatalog.args, ["agent", "", 1])).toBe(true);
 		expect(Check(PackagesContract.methods.searchCatalog.args, ["agent", "invalid"])).toBe(false);
-		expect(Check(PackagesContract.methods.installPackage.args, ["@scope/pkg"])).toBe(true);
-		expect(Check(PackagesContract.methods.installPackage.args, [""])).toBe(false);
+		expect(Check(PackagesContract.methods.installPackage.args, ["@scope/pkg", "1.2.3"])).toBe(true);
+		expect(Check(PackagesContract.methods.installPackage.args, ["@scope/pkg"])).toBe(false);
+		expect(Check(PackagesContract.methods.installPackage.args, ["", "1.2.3"])).toBe(false);
 		expect(Check(PackagesContract.methods.updatePackage.args, ["@scope/pkg"])).toBe(true);
 		expect(Check(PackagesContract.methods.updatePackage.args, [""])).toBe(false);
 		expect(Check(PackagesContract.methods.rollbackPackage.args, ["@scope/pkg", "1.0.0"])).toBe(true);
@@ -72,11 +72,6 @@ describe("PackagesContract", () => {
 			deferredSessionIds: ["session-1"],
 		};
 		expect(Check(PackagesContract.methods.installPackage.result, receipt)).toBe(true);
-		const config = UiPluginsContract.events.event;
-		expect(Check(config, { kind: "config" })).toBe(true);
-		expect(Check(config, { kind: "config", reloadUi: false })).toBe(true);
-		expect(Check(config, { kind: "config", receipt })).toBe(true);
-		expect(Check(config, { kind: "config", receipt: { ...receipt, events: "enabled" } })).toBe(false);
 		expect(
 			Check(PackagesContract.methods.installPackage.result, {
 				...receipt,

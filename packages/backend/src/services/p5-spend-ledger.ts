@@ -1,9 +1,21 @@
-import type { Usage } from "@gyoungwe/plugin-api/p5-receipts";
 import { Type } from "typebox";
 import { Check } from "typebox/value";
 import { JsonStore, JsonStoreCorruptedError } from "../json-store";
 import { createLogger } from "../log";
 import type { StorageEntry } from "../storage/registry";
+
+/** Token usage of one background model call (moved from the retired plugin-api P5 receipts). */
+export type Usage = {
+	readonly metered: boolean;
+	readonly inputTokens: number | null;
+	readonly outputTokens: number | null;
+	readonly cacheReadTokens?: number | null;
+	readonly cacheWriteTokens?: number | null;
+	readonly cost: { readonly amountMicros: number; readonly currency: string } | null;
+} & (
+	| { readonly state: "known"; readonly inputTokens: number; readonly outputTokens: number }
+	| { readonly state: "unknown" }
+);
 
 export const P5_DEFAULT_DAILY_TOKEN_LIMIT = 10_000_000;
 

@@ -16,14 +16,13 @@ type McpHandler = (cwd: string, status: McpStatusType) => void;
 
 import { allSkillsFromLoader } from "../capabilities/resource-loader";
 import type { CapabilityRuntime } from "../capabilities/runtime";
-import { getKnowledgeWorkerLifecycle } from "../knowledge/ui";
 import { describeMcpStatusChange, type McpService } from "./../mcp/service";
 import type { ProjectResourceLoader } from "../project/trust-loader";
 import type { RegisteredSession, SessionRegistry } from "../session/registry";
 import type { AgentSession, SessionEngine } from "../session-engine/engine";
 import type { SessionServiceOptions } from "../session-service";
 import { presentExtensionCommands, slashCommandsForLoader, slashCommandsForSession } from "../slash-commands";
-import { attributeWorkerLifecycles, deriveHostPluginPackages } from "./host-plugin-packages";
+import { deriveHostPluginPackages } from "./host-plugin-packages";
 import {
 	managedAgentPackageRoot,
 	moduleNodeModulesRoots,
@@ -124,10 +123,7 @@ export class SessionResourceService {
 	 */
 	private hostPluginPackages(): HostPluginPackage[] {
 		const installed = scanInstalledPackages(this.packageInstallRoots());
-		return deriveHostPluginPackages(
-			installed,
-			attributeWorkerLifecycles(installed, getKnowledgeWorkerLifecycle()),
-		);
+		return deriveHostPluginPackages(installed);
 	}
 
 	/**

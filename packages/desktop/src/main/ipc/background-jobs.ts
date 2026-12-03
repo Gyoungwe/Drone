@@ -7,6 +7,5 @@ export function registerBackgroundJobsIpc(services: Pick<BackendServices, "backg
 	bindContract(BackgroundJobsContract, {
 		getBackgroundJobsStatus: (cwd) => backgroundJobs.getStatus(cwd),
 		setBackgroundJobsEnabled: (cwd, enabled) => backgroundJobs.setEnabled(cwd, enabled),
-		setBackgroundJobsDailyLimit: (cwd, limit) => backgroundJobs.setDailyTokenLimit(cwd, limit),
 	});
 }

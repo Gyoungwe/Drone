@@ -1,0 +1,48 @@
+{
+	"repo": "Gyoungwe/drone-pi-extensions",
+	"commit": "81ee9c078c60184e836b59037cbf693861e9e6ba",
+	"packages": {
+		"@gyoungwe/pi-core": {
+			"version": "1.0.0",
+			"tag": "pi-core-v1.0.0",
+			"asset": "gyoungwe-pi-core-1.0.0.tgz",
+			"sha256": "b7919488bece7d0380cae9addae770de6e28ca1fa1a31c404ae70953dab47965"
+		},
+		"@gyoungwe/pi-knowledge": {
+			"version": "1.0.0",
+			"tag": "pi-knowledge-v1.0.0",
+			"asset": "gyoungwe-pi-knowledge-1.0.0.tgz",
+			"sha256": "e4842ea22ce5651a821474f585a29d5c22626350b7145e9ff1b0c4f917488fee"
+		},
+		"@gyoungwe/pi-research": {
+			"version": "1.0.0",
+			"tag": "pi-research-v1.0.0",
+			"asset": "gyoungwe-pi-research-1.0.0.tgz",
+			"sha256": "d65b720dface11d72c8a482481f80a570fc2e9e0db7d03497c935ff62abc50bb"
+		},
+		"@gyoungwe/pi-inquiry": {
+			"version": "1.0.0",
+			"tag": "pi-inquiry-v1.0.0",
+			"asset": "gyoungwe-pi-inquiry-1.0.0.tgz",
+			"sha256": "e090c94d344e28768201482830e4fa441430d47f5adff5ec2be5381d082ffeed"
+		},
+		"@gyoungwe/pi-discovery": {
+			"version": "1.0.0",
+			"tag": "pi-discovery-v1.0.0",
+			"asset": "gyoungwe-pi-discovery-1.0.0.tgz",
+			"sha256": "4014828d51d556df8b3122098dd8c94156923d4d033926a9ab9ef5282758986c"
+		},
+		"@gyoungwe/pi-analysis": {
+			"version": "1.0.0",
+			"tag": "pi-analysis-v1.0.0",
+			"asset": "gyoungwe-pi-analysis-1.0.0.tgz",
+			"sha256": "d1f635d66a09e85509485e3e5362477cfea1856deaa84eeaaeba9dcb71a1ce85"
+		},
+		"@gyoungwe/pi-evidence": {
+			"version": "1.0.0",
+			"tag": "pi-evidence-v1.0.0",
+			"asset": "gyoungwe-pi-evidence-1.0.0.tgz",
+			"sha256": "9e664a41b0f2ca069b519918d87f5c8563463cf1cc8c7d63ebf25f4cf10e61c1"
+		}
+	}
+}

@@ -15,7 +15,6 @@ import type {
 	TrustAnswer,
 	TrustRequest,
 } from "@drone/shared";
-import type { PluginSessionCallerContext } from "./plugins/session-caller";
 import type { StorageRegistry } from "./storage/registry";
 
 /**
@@ -34,20 +33,6 @@ export interface SessionServicePort extends Omit<SessionsApi, "replySubagentSupe
 	 */
 	replySubagentSupervisor(sessionId: string, requestId: string, message: string): void | Promise<void>;
 	init(): Promise<void>;
-	getPluginCallerContext(sessionId: string): PluginSessionCallerContext | undefined;
-	getPluginSessionCapabilities(
-		recordAdoptions?: import("@gyoungwe/plugin-api/runtime").PluginRecordAdoptions,
-	): ReturnType<import("./services/session-api").SessionServiceApi["getPluginSessionCapabilities"]>;
-	getPluginSourceCapabilities(
-		source: import("./plugins/coordinator").PluginRuntimeSource,
-	): ReturnType<import("./services/session-api").SessionServiceApi["getPluginSourceCapabilities"]>;
-	getPluginHostEvents(
-		source: import("./plugins/coordinator").PluginRuntimeSource,
-		signal: AbortSignal,
-	): ReturnType<import("./services/session-api").SessionServiceApi["getPluginHostEvents"]>;
-	getTaskGrants(): import("./plugins/task-grants").TaskGrantStore;
-	pluginEditsAutoApproved(): boolean;
-	getPluginWorkspaceCapabilities: import("./services/session-api").SessionServiceApi["getPluginWorkspaceCapabilities"];
 	getStorageRegistry(): StorageRegistry;
 	getEventRates(): Map<string, { window60s: number[]; lastEventAt: number }>;
 	onEvent(handler: (sessionId: string, event: SessionEvent) => void): () => void;

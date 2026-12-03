@@ -9,15 +9,15 @@ import {
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { InlineExtension, ModelRuntime, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import type { LegacyKnowledgeSpecialistLoop } from "@gyoungwe/plugin-api";
 import { mainReadableLayers, sessionMemoryTools } from "../bots/bot-memory";
 import type { SessionBotHost } from "../bots/runtime";
 import { makeCapabilityExtension } from "../capabilities/extension";
 import type { CapabilityRuntime } from "../capabilities/runtime";
 import { type DispatchSuggest, dispatchSuggestionExtension } from "../decisions/bot-dispatch";
+import { bundlesPiCore } from "../extensions/bundled";
+import type { HarnessHost } from "../extensions/harness-host";
 import { makeHandoffCandidatesTool } from "../handoffs/candidates-tool";
 import { DeliveryGate } from "../handoffs/delivery-gate";
-import { makeKnowledgeSpecialistBridge } from "../knowledge/specialist-bridge";
 import { createLogger } from "../log";
 import type { MemoryStore } from "../memory/store";
 import {
@@ -26,11 +26,9 @@ import {
 	type PermissionModeRef,
 } from "../permissions/extension";
 import type { PermissionGate } from "../permissions/gate";
-import type { PluginNativeIntegration } from "../plugins/coordinator";
 import { canonicalProjectId } from "../project-id";
 import type { AskGate } from "../session/ask-gate";
 import type { ContextInjections } from "../session/context-injections";
-import type { RegisteredSession } from "../session/registry";
 import type { SessionTraces } from "../session/traces";
 import { makeAskUserTool } from "../tools/ask-user";
 import { makeBioDatabaseTool } from "../tools/bio/databases";
@@ -43,6 +41,7 @@ import { makeComputeRouteTool } from "../tools/compute-route";
 import { makeEvapExtension, reportEvapBatch } from "../tools/context-evaporation";
 import { makeDeliverFilesTool } from "../tools/deliver-files";
 import { bindToolManifestEvents } from "../tools/manifest";
+import { MEMORY_SAVE_TOOL } from "../tools/memory-save";
 import { makeRemoteCommandPolicy } from "../tools/remote-command";
 import { makeShowImageTool } from "../tools/show-image";
 import { makeSshHostsTool, makeSshTool, type SshHostEntry } from "../tools/ssh";
@@ -55,7 +54,7 @@ import { makeCloudflareAskExtension } from "./cloudflare-ask";
 import { makeHarnessContextExtension } from "./harness/context";
 import { makeHarnessDeliveryExtension } from "./harness/delivery";
 import { makeHarnessGuardExtension } from "./harness/guards";
-import { makeMemoryExtension, type RelatedKnowledge, SUMMARY_SYSTEM_PROMPT } from "./harness/memory";
+import { makeMemoryExtension, SUMMARY_SYSTEM_PROMPT } from "./harness/memory";
 import { makeHarnessRecallTool } from "./harness/recall";
 import { makeTurnContextExtension } from "./harness/turn-context";
 import { summaryModel } from "./summary-model";
@@ -79,7 +78,6 @@ type LiveChildControl = {
 };
 
 export interface SessionExtensionDependencies {
-	knowledgeSpecialistModelLoop?: LegacyKnowledgeSpecialistLoop;
 	/** Host-owned runtime shared with first-party .pi extensions through a versioned event. */
 	runtime: DroneRuntime;
 	permissionGates?: boolean;
@@ -92,12 +90,12 @@ export interface SessionExtensionDependencies {
 	tools?: string[];
 	customTools?: ToolDefinition[];
 	desktopIntegration?: {
-		nativeRuntime?: PluginNativeIntegration;
 		academicPiRoot?: string;
 		additionalExtensionPaths?: string[];
 		additionalPromptTemplatePaths?: string[];
-		pluginRuntimeDirectory?: string;
 	};
+	/** Bundled pure Pi extensions; bot children load their read-only entries. */
+	extensionHarness?: HarnessHost;
 	getModelRuntime: () => Promise<ModelRuntime>;
 	getSubagentModel: (agentName: string) => Promise<string | undefined>;
 	/** Bot catalog and run index for the subagent tool (bundled definitions, confirmation, identity). */
@@ -109,11 +107,9 @@ export interface SessionExtensionDependencies {
 	onEvent: (sessionId: string, event: SessionEvent) => void;
 	registerLiveChild?: (sessionId: string, control: LiveChildControl) => () => void;
 	/** Child-only registry for running subagents; never listed, reopened or reloaded. */
-	registerChildSession?: (entry: RegisteredSession) => () => void;
 	/** Host task grants: approved write directories of a session's current task. */
 	taskWriteRoots?: (sessionId: string | undefined) => readonly string[] | undefined;
 	/** Per-session read decision published by the permission gate (see PermissionGateOptions). */
-	registerReadCheck?: (sessionId: string, check: (path: string) => Promise<boolean>) => () => void;
 	setMcpStatus: (cwd: string, status: McpStatus) => void;
 	/** 已登记的远程主机（设置 › 高级 › SSH 主机）；缺省则 ssh 只认 ~/.ssh/config 与直接主机名 */
 	listSshHosts?: () => Promise<SshHostEntry[]>;
@@ -121,8 +117,6 @@ export interface SessionExtensionDependencies {
 	memory?: MemoryStore;
 	/** 记忆注入块的会话账本，上下文构成读取（T734）。 */
 	contextInjections?: ContextInjections;
-	/** 记忆注入时补充的相关知识库条目（复用知识库索引与语义向量）。 */
-	relatedKnowledge?: (cwd: string, query: string) => Promise<RelatedKnowledge[]>;
 	/** Successful agent-made decisions emitted by first-party task/literature extensions. */
 	onDecision?: (sessionId: string, event: unknown) => void;
 	/** The parent session's mode for its children's fixed irreversible-command list (child-gate.ts). */
@@ -173,11 +167,13 @@ export function buildSessionCustomTools(
 	if (deps.bots) tools.push(makeHandoffCandidatesTool(deps.bots.handoffs, gate) as ToolDefinition);
 	tools.push(...remoteTools(deps, gate));
 	tools.push(makeBioDatabaseTool() as ToolDefinition);
-	// Live status, todo cards and project memory (<cwd>/.pi/memory) are host-owned.
+	// Live status and observation notes are host-owned; `todo` and file memory belong to pi-core when
+	// it is bundled (a same-named custom tool here would replace its tool in the session).
+	const piCore = !!deps.desktopIntegration && bundlesPiCore(deps.extensionHarness?.bundled() ?? []);
 	tools.push(
 		makeStatusTool() as ToolDefinition,
-		makeTodoTool() as ToolDefinition,
-		...sessionMemoryTools(deps.memory, deps.bots),
+		...(piCore ? [] : [makeTodoTool() as ToolDefinition]),
+		...sessionMemoryTools(deps.memory, deps.bots).filter((tool) => !piCore || tool.name !== MEMORY_SAVE_TOOL),
 	);
 	if (harness.recall) {
 		tools.push(
@@ -190,12 +186,7 @@ export function buildSessionCustomTools(
 	if (deps.subagentPreferBuiltin !== false) {
 		tools.push(
 			makeSubagentTool({
-				nativeChildren: () => {
-					const integration = deps.desktopIntegration?.nativeRuntime;
-					const register = deps.registerChildSession;
-					const pluginRuntimeDirectory = deps.desktopIntegration?.pluginRuntimeDirectory;
-					return integration && register ? { integration, register, pluginRuntimeDirectory } : undefined;
-				},
+				...(deps.extensionHarness ? { extensionHarness: deps.extensionHarness } : {}),
 				getModelRuntime: deps.getModelRuntime,
 				getSubagentModel: deps.getSubagentModel,
 				...(deps.bots ? { discover: deps.bots.discover, bots: deps.bots } : {}),
@@ -248,22 +239,12 @@ export function buildSessionExtensionFactories(
 					getMode: () => modeRef?.current ?? "default",
 					manualProjectEdits: () => modeRef?.manualProjectEdits === true,
 					taskWriteRoots: deps.taskWriteRoots,
-					registerReadCheck: deps.registerReadCheck,
 				})
 			: undefined;
 	if (permission) factories.push(permission.gate);
 	if (deps.suggestDispatch)
 		factories.push(
 			dispatchSuggestionExtension(deps.suggestDispatch, cwd, () => modeRef?.current ?? "default"),
-		);
-	if (deps.subagentPreferBuiltin !== false)
-		factories.push(
-			makeKnowledgeSpecialistBridge({
-				getRuntime: deps.getModelRuntime,
-				getModelPreference: deps.getSubagentModel,
-				getThinkingPreference: deps.getSubagentThinking,
-				runModelLoop: deps.knowledgeSpecialistModelLoop,
-			}),
 		);
 	if (harness.context)
 		factories.push(
@@ -323,11 +304,6 @@ export function buildSessionExtensionFactories(
 				projectId: canonicalProjectId(cwd),
 				injections: deps.contextInjections,
 				...(deps.bots ? { layers: mainReadableLayers(deps.bots) } : {}),
-				...(deps.relatedKnowledge
-					? {
-							relatedKnowledge: (query: string) => deps.relatedKnowledge?.(cwd, query) ?? Promise.resolve([]),
-						}
-					: {}),
 				summarize: async (transcript, model) => {
 					if (!model) return "";
 					await preferencesLoaded;

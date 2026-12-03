@@ -1,12 +1,11 @@
 import type { MemoryListItem, MemoryProjectStatus } from "@drone/shared";
-import type { KnowledgeUiServicePort } from "../knowledge/ui";
+import type { PiCoreSource } from "../extensions/pi-core-library";
 import { USER_AUTHOR } from "../memory/author";
-import { snapshotObservation } from "../memory/integrity";
 import { memoryLedger } from "../memory/ledger";
 import { projectLayerAvailable } from "../memory/placement";
-import { promoteObservation, promoteToKnowledge } from "../memory/promote";
+import { promoteObservation } from "../memory/promote";
 import type { MemoryStore } from "../memory/store";
-import { recordClear } from "../memory/undo";
+import { clearProjectMemory, recordClear } from "../memory/undo";
 import { canonicalProjectId } from "../project-id";
 import { createMemoryUserPort, type MemoryUserPort } from "./memory-user-port";
 
@@ -17,7 +16,7 @@ export interface MemoryServicePort extends MemoryUserPort {
 	list(cwd: string): MemoryListItem[];
 	remove(cwd: string, id: number): MemoryProjectStatus;
 	promote(cwd: string, id: number): MemoryProjectStatus;
-	promoteToKnowledge(cwd: string, id: number): Promise<{ path: string }>;
+	clearProject(cwd: string, options: { confirm: true }): { cleared: number; revisionId?: number };
 }
 
 /** 设置列表只带契约里的字段（摘要、内部列不出宿主）。 */
@@ -38,17 +37,14 @@ function listItem(hit: ReturnType<MemoryStore["list"]>[number]): MemoryListItem 
 }
 
 /**
- * 观察记忆的宿主端口：按项目目录读状态、开关、清空、列表、删除、提升（七个方法的行为与原来相同；
+ * 观察记忆的宿主端口：按项目目录读状态、开关、清空、列表、删除、提升（六个方法的行为与原来相同；
  * T661 起这些改动以用户身份记进改动记录），加上记忆页用的用户操作（见 memory-user-port）。
  */
-export function createMemoryServicePort(
-	memory: MemoryStore,
-	knowledge: KnowledgeUiServicePort,
-): MemoryServicePort {
+export function createMemoryServicePort(memory: MemoryStore, piCore: PiCoreSource): MemoryServicePort {
 	const ledger = memoryLedger(memory);
 	const status = (cwd: string) => memory.status(canonicalProjectId(cwd));
 	return {
-		...createMemoryUserPort(ledger),
+		...createMemoryUserPort(ledger, piCore),
 		getStatus: status,
 		setEnabled: (cwd, enabled) => {
 			memory.setEnabled(canonicalProjectId(cwd), enabled);
@@ -61,6 +57,7 @@ export function createMemoryServicePort(
 			recordClear(ledger, USER_AUTHOR, projectId, cleared);
 			return status(cwd);
 		},
+		clearProject: (cwd, options) => clearProjectMemory(ledger, USER_AUTHOR, cwd, options?.confirm),
 		list: (cwd) => memory.list(canonicalProjectId(cwd)).map(listItem),
 		remove: (cwd, id) => {
 			ledger.removeObservation(USER_AUTHOR, "project", cwd, id);
@@ -78,13 +75,6 @@ export function createMemoryServicePort(
 				(_projectId, oid) => ledger.removeObservation(USER_AUTHOR, "project", cwd, oid),
 			);
 			return status(cwd);
-		},
-		promoteToKnowledge: async (cwd, id) => {
-			const before = snapshotObservation(memory.database, id);
-			const saved = await promoteToKnowledge(memory, knowledge, cwd, canonicalProjectId(cwd), id);
-			if (before !== snapshotObservation(memory.database, id))
-				ledger.recordObservationChange(USER_AUTHOR, cwd, id, before, "edit");
-			return saved;
 		},
 	};
 }

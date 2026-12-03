@@ -12,16 +12,13 @@ import { BotRuntime } from "./bots/runtime";
 import type { CapabilityRuntime } from "./capabilities/runtime";
 import { createDecisionPoint } from "./decisions/decision-point";
 import { createDecisionLandings, type DecisionLandings } from "./decisions/landings";
-import { KnowledgeUiService, type KnowledgeUiServicePort } from "./knowledge/ui";
 import { createLogger } from "./log";
 import type { McpService } from "./mcp/service";
-import { TaskGrantStore } from "./plugins/task-grants";
 import type { ProjectResourceLoader } from "./project/trust-loader";
 import { addAllowedPattern } from "./project/workspace-store";
 import { type ApprovalDecision, type ApprovalService, projectMemoryPattern } from "./services/approvals";
 import { DecisionFanout } from "./services/decision-fanout";
 import { InstitutionalService } from "./services/institutional";
-import type { KnowledgeSessionService } from "./services/knowledge-session";
 import type { PackageService } from "./services/packages";
 import type { PermissionSettingsService } from "./services/permissions";
 import type { ProjectTrustService } from "./services/project-trust";
@@ -43,12 +40,7 @@ import { ContextInjections } from "./session/context-injections";
 import { ModelWaitMonitor } from "./session/model-wait";
 import { EventRateTracker } from "./session/rates";
 import { SessionRecovery } from "./session/recovery";
-import {
-	combinedSessionDirectory,
-	type EventForwarder,
-	type RegisteredSession,
-	SessionRegistry,
-} from "./session/registry";
+import { type EventForwarder, SessionRegistry } from "./session/registry";
 import { StreamGuard } from "./session/stream-guard";
 import { SessionTraces } from "./session/traces";
 import { getAgentDir, type ModelRuntime, SessionEngine } from "./session-engine/engine";
@@ -81,16 +73,7 @@ type TrustHandler = (req: TrustRequest) => void;
  */
 export class SessionService extends SessionServiceApi {
 	readonly runtime!: DroneRuntime;
-	readonly knowledge: KnowledgeUiServicePort;
-	/** Session-bound knowledge actions exposed through BackendServices. */
-	readonly knowledgeSession!: KnowledgeSessionService;
 	readonly registry = new SessionRegistry();
-	readonly childSessions = new SessionRegistry();
-	readonly pluginSessions = combinedSessionDirectory(this.registry, this.childSessions);
-	/** Host-issued task authorizations, keyed by live primary session entries. */
-	readonly taskGrants = new TaskGrantStore(this.pluginSessions);
-	/** Read decisions of live sessions' permission gates, by session id. */
-	readonly readChecks = new Map<string, (path: string) => Promise<boolean>>();
 	readonly askHandlers = new Set<AskHandler>();
 	readonly trustHandlers = new Set<TrustHandler>();
 	readonly loginHandlers = new Set<LoginHandler>();
@@ -143,16 +126,7 @@ export class SessionService extends SessionServiceApi {
 		runner: {
 			bots: this.bots,
 			parentMode: this.parentMode,
-			nativeChildren: () => {
-				const integration = this.options.desktopIntegration?.nativeRuntime;
-				return integration
-					? {
-							integration,
-							register: (entry) => this.registerChildSession(entry),
-							pluginRuntimeDirectory: this.options.desktopIntegration?.pluginRuntimeDirectory,
-						}
-					: undefined;
-			},
+			extensionHarness: this.harness,
 			getModelRuntime: () => this.getModelRuntime(),
 			getSubagentModel: (agentName) => this.modelSettings.getSubagentModel(agentName),
 			traces: this.traces,
@@ -227,7 +201,6 @@ export class SessionService extends SessionServiceApi {
 
 	constructor(readonly options: SessionServiceOptions = {}) {
 		super();
-		this.knowledge = options.knowledgeFactory?.() ?? new KnowledgeUiService();
 		this.bindHost(this);
 		initializeSessionComposition(this, options);
 	}
@@ -241,11 +214,6 @@ export class SessionService extends SessionServiceApi {
 	}
 
 	/** Running subagent children resolve for plugin capabilities only; the returned function revokes them. */
-	registerChildSession(entry: RegisteredSession): () => void {
-		this.childSessions.add(entry);
-		return () => this.childSessions.delete(entry.session.sessionId);
-	}
-
 	sessionExtensionDependencies(): SessionExtensionDependencies {
 		return {
 			runtime: this.runtime,
@@ -258,12 +226,12 @@ export class SessionService extends SessionServiceApi {
 			tools: this.options.tools,
 			customTools: this.options.customTools,
 			desktopIntegration: this.options.desktopIntegration,
+			extensionHarness: this.harness,
 			getModelRuntime: () => this.getModelRuntime(),
 			bots: this.bots,
 			getSubagentModel: (agentName) => this.modelSettings.getSubagentModel(agentName),
 			getSubagentThinking: (agentName) => this.modelSettings.getSubagentThinking(agentName),
 			getSummaryModel: () => this.modelSettings.getSummaryModel(),
-			knowledgeSpecialistModelLoop: this.options.knowledgeSpecialistModelLoop,
 			traces: this.traces,
 			onEvent: (sessionId, event) => this.emitEvent(sessionId, event),
 			registerLiveChild: (sessionId, control) => {
@@ -272,20 +240,12 @@ export class SessionService extends SessionServiceApi {
 					if (this.liveSubagents.get(sessionId) === control) this.liveSubagents.delete(sessionId);
 				};
 			},
-			registerChildSession: (entry) => this.registerChildSession(entry),
-			taskWriteRoots: (sessionId) => (sessionId ? this.taskGrants.writeRoots(sessionId) : undefined),
-			registerReadCheck: (sessionId, check) => {
-				this.readChecks.set(sessionId, check);
-				return () => {
-					if (this.readChecks.get(sessionId) === check) this.readChecks.delete(sessionId);
-				};
-			},
+			taskWriteRoots: (sessionId) => this.harness.authorizations.writeRoots(sessionId),
 			setMcpStatus: (cwd, status) => this.setMcpStatus(cwd, status),
 			// Registers ssh_hosts and lets ssh/bio tools resolve registered host names; the ssh tool's
 			// prompt guideline tells the model to call ssh_hosts, so it must be present whenever the host has a registry.
 			...(this.options.listSshHosts ? { listSshHosts: this.options.listSshHosts } : {}),
 			...(this.options.memory ? { memory: this.options.memory } : {}),
-			relatedKnowledge: (cwd, query) => this.knowledge.relatedForMemory(cwd, query, 4),
 			onDecision: (sessionId, event) => this.decisions.publish(event, this.registry.get(sessionId)?.cwd),
 			parentMode: this.parentMode,
 			suggestDispatch: this.landings.suggestDispatch,

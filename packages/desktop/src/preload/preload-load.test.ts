@@ -1,4 +1,4 @@
-import { channelOf, type PiApi, UiPluginsContract, type UiPluginsEventPayload } from "@drone/shared";
+import type { PiApi } from "@drone/shared";
 import { describe, expect, it, vi } from "vitest";
 
 /**
@@ -23,11 +23,16 @@ vi.mock("electron", () => ({
 }));
 
 describe("preload", () => {
-	it("loads without throwing and exposes window.pi with memory methods", async () => {
+	it("loads without throwing and exposes window.pi with the extension credential methods", async () => {
 		await expect(import("./index")).resolves.toBeDefined();
 		const pi = exposed.pi as Record<string, unknown>;
 		expect(pi).toBeTruthy();
-		for (const name of ["memoryList", "memoryRemove", "memoryPromote", "memoryPromoteToKnowledge", "command"])
+		for (const name of [
+			"getExtensionCredentialStatus",
+			"saveZoteroCredential",
+			"saveWebdavCredential",
+			"command",
+		])
 			expect(typeof pi[name]).toBe("function");
 	}, 15_000);
 
@@ -37,7 +42,6 @@ describe("preload", () => {
 			expect.objectContaining({
 				getBackgroundJobsStatus: expect.any(Function),
 				setBackgroundJobsEnabled: expect.any(Function),
-				setBackgroundJobsDailyLimit: expect.any(Function),
 			}),
 		);
 	});
@@ -65,8 +69,6 @@ describe("preload", () => {
 			channel: "skillPacks:updateEvent",
 			payload: { phase: "checking" },
 		},
-		{ method: "onDesktopCommand", channel: "app:desktopCommand", payload: "new-task" },
-		{ method: "onKnowledgeEvent", channel: "pluginRoutes:event", payload: { kind: "invalidate" } },
 	] as const)(
 		"$method subscribes to $channel and removes its listener",
 		async ({ method, channel, payload }) => {
@@ -86,73 +88,18 @@ describe("preload", () => {
 	);
 });
 
-it("keeps the plugin-api route methods on the neutral plugin route and app channels", async () => {
+it("routes knowledge reads and the Zotero status to their own contracts", async () => {
 	await import("./index");
 	const pi = exposed.pi as PiApi;
 	ipc.invoke.mockClear();
-	await pi.invokeKnowledge({ operation: "overview", input: { cwd: "/vault" } });
-	await pi.invokeDaily({ operation: "state" });
-	await pi.invokeZotero({ operation: "localWrite.clear" });
+	await pi.knowledgeRead({ query: "overview", cwd: "/vault" });
 	await pi.getZoteroStatus();
-	await pi.getZoteroLocalWrite();
 	await pi.formalKnowledgeVault();
-	await pi.checkResearchSkills();
-	await pi.updateResearchSkills();
-	await pi.restartForResearchSkills();
 	expect(ipc.invoke.mock.calls).toEqual([
-		["pluginRoutes:invoke", { domain: "knowledge", operation: "overview", input: { cwd: "/vault" } }],
-		["pluginRoutes:invoke", { domain: "daily", operation: "state" }],
-		["pluginRoutes:invoke", { domain: "zotero", operation: "localWrite.clear" }],
-		["pluginRoutes:invoke", { domain: "zotero", operation: "status" }],
-		["pluginRoutes:invoke", { domain: "zotero", operation: "localWrite.get" }],
+		["knowledgeRead:query", { query: "overview", cwd: "/vault" }],
+		["extensionCredentials:zoteroStatus"],
 		["app:managedVaultRoot"],
-		["skillPacks:check"],
-		["skillPacks:update"],
-		["skillPacks:restart"],
 	]);
-});
-
-it("pins the bound route domain so callers cannot spoof another domain via spread", async () => {
-	await import("./index");
-	const pi = exposed.pi as PiApi;
-	ipc.invoke.mockClear();
-	const spoofed = Object.assign({ operation: "localWrite.authorize" }, { domain: "zotero" });
-	await pi.invokeKnowledge(spoofed);
-	expect(ipc.invoke).toHaveBeenCalledExactlyOnceWith("pluginRoutes:invoke", {
-		domain: "knowledge",
-		operation: "localWrite.authorize",
-	});
-});
-
-it("forwards config events with and without a package receipt through the existing listener", async () => {
-	await import("./index");
-	const pi = exposed.pi as PiApi;
-	const receive = vi.fn();
-	const off = pi.onUiPluginsEvent(receive);
-	const binding = ipc.on.mock.lastCall;
-	if (!binding) throw new Error("UI plugin event listener was not registered");
-	const [channel, listener] = binding;
-	expect(channel).toBe(channelOf(UiPluginsContract, "event"));
-	const legacy: UiPluginsEventPayload = { kind: "config" };
-	const pending: UiPluginsEventPayload = { kind: "config", reloadUi: false };
-	const withReceipt: UiPluginsEventPayload = {
-		kind: "config",
-		receipt: {
-			operation: "install",
-			packageName: "fixture",
-			source: "npm:fixture",
-			scope: "user",
-			status: "succeeded",
-			effect: "next-session",
-			events: [{ type: "enabled", at: 1 }],
-		},
-	};
-	listener({}, legacy);
-	listener({}, pending);
-	listener({}, withReceipt);
-	expect(receive.mock.calls).toEqual([[legacy], [pending], [withReceipt]]);
-	off();
-	expect(ipc.removeListener).toHaveBeenCalledWith(channel, listener);
 });
 
 describe("preload decision model", () => {

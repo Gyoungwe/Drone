@@ -63,13 +63,6 @@ const call = (method: keyof typeof DispatchContract.methods, ipcEvent: unknown, 
 	return handler(ipcEvent, ...args);
 };
 
-function mainFrameEvent() {
-	const mainFrame = {};
-	const sender = { mainFrame };
-	mocks.windows.add(sender);
-	return { sender, senderFrame: mainFrame };
-}
-
 describe("dispatch IPC", () => {
 	beforeEach(() => {
 		mocks.handlers.clear();
@@ -90,39 +83,9 @@ describe("dispatch IPC", () => {
 	it("serves the read-only queries to any caller", async () => {
 		const { dispatch } = register();
 		await expect(call("listDispatchEvents", {}, { limit: 10 })).resolves.toMatchObject({ total: 1 });
-		await expect(call("getCatchUp", {})).resolves.toEqual(catchUp);
 		await call("listUpcomingRuns", {}, { from: 0, to: 1 });
 		expect(dispatch.listEvents).toHaveBeenCalledWith({ limit: 10 });
 		expect(dispatch.upcoming).toHaveBeenCalledWith({ from: 0, to: 1 });
-	});
-
-	it("accepts 'seen' and 'resolve' only from the main window's main frame", async () => {
-		const { dispatch } = register();
-		const frame = { sender: { mainFrame: {} }, senderFrame: {} };
-		mocks.windows.add(frame.sender);
-		await expect(call("markCatchUpSeen", frame)).rejects.toThrow(/main frame/);
-		await expect(call("resolveDispatchTask", { sender: {} }, "t1")).rejects.toThrow(/main frame/);
-		expect(dispatch.markSeen).not.toHaveBeenCalled();
-		expect(dispatch.resolve).not.toHaveBeenCalled();
-		await call("markCatchUpSeen", mainFrameEvent());
-		await call("resolveDispatchTask", mainFrameEvent(), "t1");
-		expect(dispatch.markSeen).toHaveBeenCalledTimes(1);
-		expect(dispatch.resolve).toHaveBeenCalledWith("t1");
-	});
-
-	it("sends a user's channel message only from the main window's main frame", async () => {
-		const { dispatch } = register();
-		const frame = { sender: { mainFrame: {} }, senderFrame: {} };
-		mocks.windows.add(frame.sender);
-		const input = { botId: "literature", text: "看看今天的新预印本" };
-		await expect(call("postChannelMessage", frame, input)).rejects.toThrow(/main frame/);
-		await expect(call("postChannelMessage", { sender: {} }, input)).rejects.toThrow(/main frame/);
-		expect(dispatch.postUserMessage).not.toHaveBeenCalled();
-		await expect(call("postChannelMessage", mainFrameEvent(), input)).resolves.toBeNull();
-		expect(dispatch.postUserMessage).toHaveBeenCalledWith(input);
-		await expect(
-			call("postChannelMessage", mainFrameEvent(), { botId: "../x", text: "t" }),
-		).resolves.toMatchObject({ code: "invalid_arguments" });
 	});
 
 	it("pushes each new log row and forwards power resume; unregister removes both", () => {

@@ -4,7 +4,6 @@ import { createRoot } from "react-dom/client";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
 import { SplashHost } from "./components/shell/SplashHost";
 // 宿主 API 挂载（副作用）：必须在任何插件代码可能运行之前执行，因此置于 theme store init 之前
-import "./plugins/host-api";
 import { useDesktopPrefsStore } from "./stores/desktop-prefs";
 import { useThemeStore } from "./stores/theme";
 import { useUiPreferencesStore } from "./stores/ui-preferences";

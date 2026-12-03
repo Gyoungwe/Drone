@@ -101,12 +101,6 @@ describe("Wave D zero-domain host end-to-end smoke", () => {
 			expect(faux.state.callCount).toBe(1);
 			expect(streamedText.join("")).toContain("Zero-domain host chat turn succeeded.");
 			expect(assistantText).toContain("Zero-domain host chat turn succeeded.");
-			await expect(backend.knowledge.overview({ cwd })).rejects.toThrow(
-				"Knowledge overview is unavailable: install the knowledge plugin",
-			);
-			await expect(backend.knowledge.notify("notice")).rejects.toThrow(
-				"Knowledge UI events is unavailable: install the knowledge plugin",
-			);
 		} finally {
 			unsubscribe();
 			await backend.dispose();

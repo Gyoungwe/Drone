@@ -7,7 +7,6 @@ import { afterEach, expect, it, vi } from "vitest";
 const doubles = vi.hoisted(() => ({
 	rewrite: vi.fn((text: string) => `rewritten:${text}`),
 	parse: vi.fn(() => null),
-	overview: vi.fn(),
 	open: vi.fn(),
 	preview: vi.fn(),
 }));
@@ -16,8 +15,6 @@ vi.mock("@drone/shared", () => ({
 	parseKnowledgeHref: doubles.parse,
 	splitResourceLink: (path: string) => ({ path }),
 }));
-vi.mock("../../api", () => ({ getPi: () => ({ invokeKnowledge: doubles.overview }) }));
-vi.mock("../../lib/knowledge-error", () => ({ reportKnowledgeError: vi.fn() }));
 vi.mock("../../stores/knowledge", () => ({
 	useKnowledgeStore: { getState: () => ({ open: doubles.open }) },
 }));
@@ -75,9 +72,14 @@ it("lets the contribution own every link without rewriting text or invoking host
 	]);
 	expect(doubles.rewrite).not.toHaveBeenCalled();
 	expect(doubles.parse).not.toHaveBeenCalled();
-	expect(doubles.overview).not.toHaveBeenCalled();
 	expect(doubles.open).not.toHaveBeenCalled();
 	expect(doubles.preview).not.toHaveBeenCalled();
+});
+it("opens the knowledge page at a knowledge:// note", () => {
+	doubles.parse.mockReturnValueOnce("Library/Notes/a.md" as never);
+	render(<Markdown text="note" />);
+	fireEvent.click(screen.getByRole("link", { name: "knowledge://Library/Notes/a.md" }));
+	expect(doubles.open).toHaveBeenCalledWith("Library/Notes/a.md");
 });
 it("retains default rendering and resource routing for existing consumers", () => {
 	render(<Markdown text="legacy" />);

@@ -1,12 +1,5 @@
-import {
-	type KnowledgeOverview,
-	knowledgeLinksForDisplay,
-	parseKnowledgeHref,
-	splitResourceLink,
-} from "@drone/shared";
+import { knowledgeLinksForDisplay, parseKnowledgeHref, splitResourceLink } from "@drone/shared";
 import MarkdownRender, { type SmoothMarkdownStreamOptions, setCustomComponents } from "markstream-react";
-import { getPi } from "../../api";
-import { reportKnowledgeError } from "../../lib/knowledge-error";
 import { useKnowledgeStore } from "../../stores/knowledge";
 import "markstream-react/index.css";
 import { type MouseEvent, useCallback, useMemo, useRef } from "react";
@@ -81,20 +74,7 @@ export function Markdown({
 			if (notePath) {
 				event.preventDefault();
 				event.stopPropagation();
-				void getPi()
-					.invokeKnowledge({ operation: "overview", input: { cwd } })
-					.then((value) => {
-						const overview = value as KnowledgeOverview;
-						if (!overview.binding) throw new Error("No knowledge Vault is bound");
-						useKnowledgeStore.getState().open({
-							cwd,
-							sessionId: useSessionsStore.getState().activeSessionId,
-							tab: "overview",
-							note: notePath,
-							noteRevision: overview.binding.revision,
-						});
-					})
-					.catch(reportKnowledgeError);
+				useKnowledgeStore.getState().open(notePath);
 				return;
 			}
 			if (href.startsWith("#")) return;

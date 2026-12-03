@@ -14,7 +14,7 @@ describe("SessionEngine lifecycle boundary", () => {
 			reload: vi.fn(async () => {}),
 			setSessionName: vi.fn(),
 			exportToHtml: vi.fn(async () => "<html />"),
-			exportToJsonlForHost: vi.fn(async () => "{}\n"),
+			exportToJsonl: vi.fn(() => "{}\n"),
 		} as unknown as AgentSession;
 		const engine = new SessionEngine();
 
@@ -39,7 +39,7 @@ describe("SessionEngine lifecycle boundary", () => {
 		expect(session.reload).toHaveBeenCalledOnce();
 		expect(session.setSessionName).toHaveBeenCalledWith("Demo");
 		expect(session.exportToHtml).toHaveBeenCalledOnce();
-		expect(session.exportToJsonlForHost).toHaveBeenCalledOnce();
+		expect(session.exportToJsonl).toHaveBeenCalledOnce();
 	});
 });
 

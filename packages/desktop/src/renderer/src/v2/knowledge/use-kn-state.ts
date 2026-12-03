@@ -1,15 +1,14 @@
 import { useCallback, useMemo, useState } from "react";
 import { neighborSet } from "./geometry";
-import { filterDocs, filterNodes, SAMPLE_DATA } from "./kn-mutations";
-import { SAMPLE_PROJECTS } from "./sample-docs";
+import { filterDocs, filterNodes } from "./kn-mutations";
 import type { CognitiveLayer, KbCategory, KbData, KbDocument, WikiNode, WikiSubView } from "./types";
+import { EMPTY_DATA } from "./vault-data";
 
 /** 页面导航与选择状态（一个对象，`patch` 合并更新）。 */
 export interface NavState {
 	layer: CognitiveLayer;
 	subView: WikiSubView;
 	kbCat: KbCategory;
-	project: string;
 	query: string;
 	selectedWikiId: string;
 	hoveredWikiId: string | null;
@@ -29,9 +28,8 @@ function initialNav(layer: CognitiveLayer): NavState {
 		layer,
 		subView: "graph",
 		kbCat: "all",
-		project: SAMPLE_PROJECTS[0] ?? "",
 		query: "",
-		selectedWikiId: SAMPLE_DATA.nodes[0]?.id ?? "",
+		selectedWikiId: "",
 		hoveredWikiId: null,
 		selectedDocId: null,
 		readingDocId: null,
@@ -44,7 +42,7 @@ function initialNav(layer: CognitiveLayer): NavState {
 }
 
 export function useKnState(initialLayer: CognitiveLayer) {
-	const [data, setData] = useState<KbData>(SAMPLE_DATA);
+	const [data, setData] = useState<KbData>(EMPTY_DATA);
 	const [nav, setNav] = useState<NavState>(() => initialNav(initialLayer));
 	const patch = useCallback(
 		(p: NavPatch) => setNav((prev) => ({ ...prev, ...(typeof p === "function" ? p(prev) : p) })),

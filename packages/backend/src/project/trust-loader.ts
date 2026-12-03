@@ -1,22 +1,21 @@
 import { dirname, resolve, sep } from "node:path";
 import type { BotMemoryAccess } from "@drone/shared";
+import {
+	type BundledExtensionPackage,
+	bundledExtensionPaths,
+	bundledSkillPaths,
+	bundlesPiCore,
+} from "../extensions/bundled";
 import { createLogger } from "../log";
 import {
 	type PermissionConfirm,
 	type PermissionModeRef,
 	placeFinalPermissionCheckLast,
 } from "../permissions/extension";
-import { createProcessSandboxedExtension, type PluginSandboxPolicy } from "../plugin-sandbox";
-import type { PluginNativeBootstrap, PluginNativeIntegration } from "../plugins/coordinator";
 import { replyLanguagePrompt } from "../reply-language";
 import type { SessionPackageSources } from "../services/session-package-sources";
 import { mainPackageOptions } from "../session-engine/package-allowlist";
-import { sandboxExtensionFactory } from "../session-engine/sandbox-loader";
-import type {
-	HostExtensionSelectionReceipt,
-	InlineExtension,
-	ProjectTrustStore,
-} from "../session-engine/sdk";
+import type { InlineExtension, ProjectTrustStore } from "../session-engine/sdk";
 import { DefaultResourceLoader, getAgentDir, loadSkills, SettingsManager } from "../session-engine/sdk";
 import { memoryIndexPrompt } from "./project-memory";
 import { resolveProjectTrust, type TrustOptionInternal } from "./trust";
@@ -64,7 +63,6 @@ function ownSkillsWin(cwd: string, agentDir: string, own: readonly string[]): Sk
 /** ProjectResourceLoader.load 的会话选项（主 bot 的角色、工作方案、记忆与技能白名单等）。 */
 type TrustLoadOptions = {
 	askTrust?: boolean;
-	nativeBootstrap?: PluginNativeBootstrap;
 	confirm?: PermissionConfirm;
 	modeRef?: PermissionModeRef;
 	extensionFactories?: InlineExtension[];
@@ -135,65 +133,26 @@ export function preferBundledMcpRuntime(bundledPath: string) {
 export function desktopLoaderOptions(
 	integration: DesktopIntegration | undefined,
 	cwd?: string,
-	nativeBootstrap?: PluginNativeBootstrap,
-	packageSources?: SessionPackageSources,
+	bundled: readonly BundledExtensionPackage[] = [],
 	projectMemoryIndex = true,
 ) {
 	if (!integration) return {};
-	const delivery = nativeBootstrap?.delivery;
-	const { mcpRuntimePath, sandboxedExtensions, pluginRuntimeDirectory, nativeRuntime, ...rest } = integration;
-	const sandbox =
-		pluginRuntimeDirectory && cwd
-			? sandboxExtensionFactory(
-					pluginRuntimeDirectory,
-					[...(rest.additionalExtensionPaths ?? []), ...(mcpRuntimePath ? [mcpRuntimePath] : [])],
-					cwd,
-				)
-			: undefined;
+	const { mcpRuntimePath, extensionPackageRoots: _roots, ...rest } = integration;
+	// Bundled pure Pi extensions load every declared entry (full + read-only) like plain Pi packages.
 	// The UI language can change between sessions; read it on every (re)load.
-	// P12: project memory index (.pi/memory/MEMORY.md) only — bodies are read on demand.
+	// P12: project memory index (.pi/memory/MEMORY.md) only — bodies are read on demand; a bundled
+	// pi-core injects its own index instead (it owns file memory).
 	const options = {
 		...rest,
-		...(delivery
-			? {
-					hostExtensionSelection: (receipt: HostExtensionSelectionReceipt) => {
-						if (receipt.phase === "loading") delivery.invalidateSelection();
-						else delivery.confirmSelection(receipt.paths);
-					},
-				}
-			: {}),
-		...(pluginRuntimeDirectory && cwd
-			? {
-					// Built-in package entries load only where the managed factory below owns them.
-					...(nativeRuntime?.extensionPaths?.().length
-						? {
-								additionalExtensionPaths: [
-									...(rest.additionalExtensionPaths ?? []),
-									...nativeRuntime.extensionPaths(),
-								],
-							}
-						: {}),
-					extensionFactoryForPath: async (path: string) => {
-						const selected = nativeBootstrap?.delivery?.observeSelectedPath(path);
-						if (selected?.kind === "unconfirmed")
-							throw new Error("Native extension source authority is unavailable");
-						if (selected?.kind === "managed" && selected.state !== "enabled")
-							throw new Error("Native extension source is not enabled");
-						if (nativeRuntime?.manages(path))
-							return nativeBootstrap ? nativeBootstrap.factoryForPath(path) : () => {};
-						return sandbox?.(packageSources?.retainPath(path) ?? path);
-					},
-				}
-			: {}),
-		...(sandboxedExtensions?.length
-			? {
-					extensionFactories: sandboxedExtensions.map((policy) => createProcessSandboxedExtension(policy)),
-				}
-			: {}),
+		additionalExtensionPaths: [
+			...(rest.additionalExtensionPaths ?? []),
+			...bundledExtensionPaths(bundled, "main"),
+		],
+		additionalSkillPaths: [...(rest.additionalSkillPaths ?? []), ...bundledSkillPaths(bundled)],
 		appendSystemPrompt: [
 			...rest.appendSystemPrompt,
 			...replyLanguagePrompt(),
-			...(cwd && projectMemoryIndex ? memoryIndexPrompt(cwd) : []),
+			...(cwd && projectMemoryIndex && !bundlesPiCore(bundled) ? memoryIndexPrompt(cwd) : []),
 		],
 	};
 	if (!mcpRuntimePath) return options;
@@ -243,14 +202,13 @@ export class ProjectResourceLoader {
 				appendSystemPrompt: string[];
 				additionalSkillPaths: string[];
 				additionalExtensionPaths?: string[];
-				/** Optional third-party extensions loaded through the process sandbox proxy. */
-				sandboxedExtensions?: PluginSandboxPolicy[];
-				pluginRuntimeDirectory?: string;
-				nativeRuntime?: PluginNativeIntegration;
+				extensionPackageRoots?: string[];
 				additionalPromptTemplatePaths?: string[];
 				academicPiRoot?: string;
 				mcpRuntimePath?: string;
 			};
+			/** Bundled pure Pi extensions (main sessions load all their entries). */
+			bundledExtensions?: () => readonly BundledExtensionPackage[];
 			/** 主 bot 的全局记忆索引（T661）：只在受信任时叠在项目记忆索引之后，与它分开标注。 */
 			globalMemoryIndex?: () => string[];
 		},
@@ -272,13 +230,15 @@ export class ProjectResourceLoader {
 			SettingsManager.create(cwd, agentDir, { projectTrusted: false }),
 		);
 		const packageSources = options?.packageSources;
+		const bundled = this.deps.bundledExtensions?.() ?? [];
 		const desktop = desktopLoaderOptions(
 			this.deps.desktopIntegration,
 			cwd,
-			options?.nativeBootstrap,
-			packageSources,
+			bundled,
 			options?.memoryAccess?.project !== "off",
 		);
+		// Bundled pi-core injects the file-memory index (both layers) itself.
+		const hostGlobalIndex = !(this.deps.desktopIntegration && bundlesPiCore(bundled));
 		const skillsOverride = sessionSkills(cwd, agentDir, {
 			own: options?.skillPaths ?? [],
 			...(options?.skills ? { allow: options.skills } : {}),
@@ -303,17 +263,15 @@ export class ProjectResourceLoader {
 			// (trusted only), main bot role. Evaluated after trust resolves; identical bytes while unchanged.
 			appendSystemPromptOverride: (base: string[]) => [
 				...base,
-				...(settingsManager.isProjectTrusted() && options?.memoryAccess?.global !== "off"
+				...(hostGlobalIndex && settingsManager.isProjectTrusted() && options?.memoryAccess?.global !== "off"
 					? (this.deps.globalMemoryIndex?.() ?? [])
 					: []),
 				...(options?.appendSystemPrompt ?? []),
 			],
-			// Sandboxed proxies join the built-in list instead of replacing it, and the
-			// permission re-check stays the last tool_call handler of the session.
+			// The permission re-check stays the last tool_call handler of the session.
 			extensionFactories: placeFinalPermissionCheckLast([
 				...this.deps.buildExtensions(cwd, options?.confirm, options?.modeRef),
 				...(options?.extensionFactories ?? []),
-				...((desktop as { extensionFactories?: InlineExtension[] }).extensionFactories ?? []),
 			]),
 		});
 		await this.reloadWithTrust(cwd, settingsManager, resourceLoader, options?.askTrust);

@@ -3,54 +3,45 @@ import type {
 	MemoryCreateInput,
 	MemoryEditPatch,
 	MemoryEntries,
+	MemoryEntryRef,
 	MemoryEntryView,
-	MemoryRevisionPage,
-	MemoryRevisionView,
+	MemoryUndoTarget,
 } from "@drone/shared";
 import { useCallback, useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { cleanBotText } from "../bots/BotText";
-import { memoryErrorText, refKey, revisionKey } from "./memory-format";
-
-const REVISION_PAGE = 30;
+import { memoryErrorText } from "./memory-format";
 
 /** 改动后的提示条：文字 + 可点的撤销（没有改动记录时为空，并说明没法撤销）。 */
 export interface MemoryNotice {
 	text: string;
-	revisionId: number | null;
+	/** 撤销这次改动（文件型走 pi-core 记录，观察走宿主记录）；没有记录时为空。 */
+	undo: MemoryUndoTarget | null;
 	/** 改动成功但没留下改动记录（没法撤销）。 */
 	noRecord: boolean;
 }
 
-/** 删除不返回改动记录编号：在最新一页里找这条目最近的一次删除。 */
-function findDeleteRevision(items: MemoryRevisionView[], entry: MemoryEntryView): number | null {
-	const key = refKey(entry.ref);
-	return items.find((item) => item.action === "delete" && revisionKey(item) === key)?.id ?? null;
+function undoTarget(ref: MemoryEntryRef, revisionId: number | undefined): MemoryUndoTarget | null {
+	if (revisionId === undefined) return null;
+	return ref.kind === "file"
+		? { kind: "file", layer: ref.layer, revisionId }
+		: { kind: "observation", revisionId };
 }
 
-/** 两层条目、改动记录（分页）、名册（bot 作者的名字与形象）。 */
+/** 两层条目、名册（bot 作者的名字与形象）。 */
 function useMemoryData(cwd: string | null) {
 	const t = useT();
 	const [entries, setEntries] = useState<MemoryEntries | null>(null);
-	const [revisions, setRevisions] = useState<MemoryRevisionPage>({ items: [], total: 0 });
 	const [bots, setBots] = useState<BotSummary[]>([]);
 	const [loadError, setLoadError] = useState<string | null>(null);
 
-	const reload = useCallback(async (): Promise<MemoryRevisionPage | null> => {
-		const pi = getPi();
+	const reload = useCallback(async (): Promise<void> => {
 		setLoadError(null);
 		try {
-			const [next, page] = await Promise.all([
-				pi.memoryEntries(cwd),
-				pi.memoryRevisions(cwd, { offset: 0, limit: REVISION_PAGE }),
-			]);
-			setEntries(next);
-			setRevisions(page);
-			return page;
+			setEntries(await getPi().memoryEntries(cwd));
 		} catch (error) {
 			setLoadError(memoryErrorText(t, error));
-			return null;
 		}
 	}, [cwd, t]);
 
@@ -63,12 +54,7 @@ function useMemoryData(cwd: string | null) {
 			.then(setBots, () => setBots([]));
 	}, [reload]);
 
-	const loadMore = async () => {
-		const page = await getPi().memoryRevisions(cwd, { offset: revisions.items.length, limit: REVISION_PAGE });
-		setRevisions((previous) => ({ items: [...previous.items, ...page.items], total: page.total }));
-	};
-
-	return { entries, revisions, bots, loadError, reload, loadMore };
+	return { entries, bots, loadError, reload };
 }
 
 /** 记忆页的数据与操作：记 / 改 / 删 / 撤销 / 清空；每次改动后给出可点的撤销。 */
@@ -96,11 +82,12 @@ export function useMemoryPage(cwd: string | null) {
 			setBusy(false);
 		}
 	};
-	const changed = (text: string, revisionId: number | null | undefined): MemoryNotice => ({
-		text,
-		revisionId: revisionId ?? null,
-		noRecord: revisionId == null,
-	});
+	type Done = "created" | "edited" | "deleted";
+	const changed = (done: Done, title: string, ref: MemoryEntryRef, revisionId?: number): MemoryNotice => {
+		const undo = undoTarget(ref, revisionId);
+		const text = t(`memoryPage.toast.${done}`, { title: cleanBotText(title, true) });
+		return { text, undo, noRecord: undo === null };
+	};
 
 	return {
 		...data,
@@ -108,42 +95,35 @@ export function useMemoryPage(cwd: string | null) {
 		notice,
 		busy,
 		dismiss: () => setNotice(null),
-		loadMore: () => data.loadMore().catch((error) => setActionError(memoryErrorText(t, error))),
 		create: (input: MemoryCreateInput) =>
 			run(async () => {
-				const { revisionId } = await getPi().memoryCreate(cwd, input);
+				const { ref, revisionId } = await getPi().memoryCreate(cwd, input);
 				await reload();
-				return changed(t("memoryPage.toast.created", { title: cleanBotText(input.title, true) }), revisionId);
+				return changed("created", input.title, ref, revisionId);
 			}),
 		edit: (entry: MemoryEntryView, patch: MemoryEditPatch) =>
 			run(async () => {
 				const { revisionId } = await getPi().memoryEdit(cwd, entry.ref, patch);
 				await reload();
-				return changed(
-					t("memoryPage.toast.edited", { title: cleanBotText(patch.title ?? entry.title, true) }),
-					revisionId,
-				);
+				return changed("edited", patch.title ?? entry.title, entry.ref, revisionId);
 			}),
 		remove: (entry: MemoryEntryView) =>
 			run(async () => {
-				await getPi().memoryDelete(cwd, entry.ref);
-				const page = await reload();
-				return changed(
-					t("memoryPage.toast.deleted", { title: cleanBotText(entry.title, true) }),
-					page && findDeleteRevision(page.items, entry),
-				);
-			}),
-		undo: (revisionId: number) =>
-			run(async () => {
-				await getPi().memoryUndo(cwd, revisionId);
+				const { revisionId } = await getPi().memoryDelete(cwd, entry.ref);
 				await reload();
-				return { text: t("memoryPage.toast.undone"), revisionId: null, noRecord: false };
+				return changed("deleted", entry.title, entry.ref, revisionId);
+			}),
+		undo: (target: MemoryUndoTarget) =>
+			run(async () => {
+				await getPi().memoryUndo(cwd, target);
+				await reload();
+				return { text: t("memoryPage.toast.undone"), undo: null, noRecord: false };
 			}),
 		clear: (projectDir: string) =>
 			run(async () => {
 				const { cleared } = await getPi().memoryClearProject(projectDir, { confirm: true });
 				await reload();
-				return { text: t("memoryPage.clear.done", { count: cleared }), revisionId: null, noRecord: false };
+				return { text: t("memoryPage.clear.done", { count: cleared }), undo: null, noRecord: false };
 			}),
 	};
 }

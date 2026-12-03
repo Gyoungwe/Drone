@@ -252,14 +252,13 @@ export const en: Messages = {
 	},
 	permission: {
 		deny: "Deny",
+		allow: "Allow",
 		allowAlways: "Always allow (this project)",
 		allowAlwaysHint: "The same kind of action no longer asks in this project (saved in workspaces.json)",
 		allowOnce: "Just this once",
 		allowSession: "Allow for this session",
 		allowSessionHint:
 			"The same kind of action no longer asks in this session; ends when the session closes and writes no long-term rule",
-		queued: "{count} more requests queued",
-		fromSubagent: "From subagent {agent}",
 		viewRun: "View this run",
 	},
 	trust: {

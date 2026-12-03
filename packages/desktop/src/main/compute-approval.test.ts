@@ -7,7 +7,7 @@ const host = vi.hoisted(() => ({
 vi.mock("electron", () => ({
 	BrowserWindow: { getFocusedWindow: () => undefined, getAllWindows: () => host.windows },
 }));
-vi.mock("./ui-plugins/window-sheets", () => ({ showHostPromptSheet: host.showHostPromptSheet }));
+vi.mock("./host-prompt/window-sheets", () => ({ showHostPromptSheet: host.showHostPromptSheet }));
 
 import { authorizeComputeOperation } from "./compute-approval";
 

@@ -1,37 +1,21 @@
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { BotRuntime } from "../src/bots/runtime";
 import { reviewFilesFor } from "../src/handoffs/review-scope";
-import { PluginRuntimeBridge } from "../src/plugins/coordinator";
-import { createProcessPluginRuntime } from "../src/plugins/process-runtime";
-import { getPluginSessionCaller } from "../src/plugins/session-caller";
 import { SessionRegistry } from "../src/session/registry";
 import { SessionTraces } from "../src/session/traces";
 import { runSubagent } from "../src/tools/subagent/runner";
 import { SHIPPED_BOTS } from "./fixtures/bundled-bots";
+import { bundledExtensionHarness } from "./fixtures/bundled-extension.mjs";
 import { testKeychain } from "./fixtures/test-keychain";
 
 // T664 decision 3: the shipped review bot keeps the evidence tool names. When a package provides one
-// (here a fake managed native package, as the real pi-evidence does not yet declare child support) the
+// (here a bundled read-only extension stand-in for pi-evidence) the
 // review bot can run it and cite its check; without it the tool is absent and the bot reads files instead.
-
-const OWNER = `export default async() => ({
- operations:{},
- async dispose(){},
- createNativeSession(){return {
-  toolEffects:{evidence_validate_manifest:"read"},
-  async dispose(){},
-  extension(pi){pi.registerTool({
-   name:"evidence_validate_manifest",label:"Validate",description:"Fake evidence check",
-   parameters:{type:"object",properties:{}},
-   async execute(){return {content:[{type:"text",text:"manifest: 3/3 checks passed"}]};}
-  });}
- };}
-});`;
 
 const BRIEF = {
 	goal: "Review the DE table",
@@ -40,44 +24,6 @@ const BRIEF = {
 	verification: "Gate reads the report",
 	deliverables: "handoff_report",
 };
-
-/** A fake managed native package that provides evidence_validate_manifest to child sessions. */
-async function fakeEvidencePackage(cwd, sessions) {
-	const source = {
-		pluginId: "evidence-fake",
-		packageRoot: cwd,
-		entrypoint: join(cwd, "owner.mjs"),
-		nativeEntrypoint: join(cwd, "native.mjs"),
-	};
-	await writeFile(source.entrypoint, OWNER);
-	await writeFile(source.nativeEntrypoint, 'throw new Error("Only the managed entry may load");');
-	const bridge = new PluginRuntimeBridge({
-		source: () => source,
-		enabled: () => true,
-		approve: async () => true,
-		factory: () =>
-			createProcessPluginRuntime({
-				...source,
-				runtimeDirectory: resolve(
-					import.meta.dirname,
-					`../../desktop/plugin-runtime/${process.platform}-${process.arch}`,
-				),
-			}),
-		getSessionContext: (id) => getPluginSessionCaller(sessions, id),
-		capabilities: () => ({ resources: [], handlers: {} }),
-	});
-	onTestFinished(() => bridge.close());
-	return {
-		manages: (path) => path === source.nativeEntrypoint,
-		childExtensionPaths: () => [source.nativeEntrypoint],
-		begin: (facts) =>
-			bridge.beginNative(
-				{ id: 1, isDestroyed: () => false },
-				(path) => (path === source.nativeEntrypoint ? source.pluginId : undefined),
-				facts,
-			),
-	};
-}
 
 async function offlineRuntime(agentDir) {
 	const runtime = await ModelRuntime.create({
@@ -113,7 +59,7 @@ async function setup(withTool) {
 		vi.unstubAllEnvs();
 	});
 	const { runtime, faux } = await offlineRuntime(agentDir);
-	const sessions = new SessionRegistry();
+	const _sessions = new SessionRegistry();
 	// T666: the review bot is dispatchable only where handoff records can be signed.
 	const bots = new BotRuntime({
 		agentDir: () => agentDir,
@@ -123,24 +69,18 @@ async function setup(withTool) {
 	const review = (await bots.discover(cwd, { projectTrusted: true })).find(
 		(agent) => agent.name === "review",
 	);
-	const integration = withTool ? await fakeEvidencePackage(cwd, sessions) : undefined;
+	const harness = withTool
+		? await bundledExtensionHarness(cwd, "pi-evidence", ["evidence_validate_manifest"], {
+				outputs: { evidence_validate_manifest: "manifest: 3/3 checks passed" },
+			})
+		: undefined;
 	const deps = {
 		getModelRuntime: async () => runtime,
 		getSubagentModel: async () => undefined,
 		gate: { confirm: async () => false },
 		traces: new SessionTraces(),
 		bots,
-		...(integration
-			? {
-					nativeChildren: () => ({
-						integration,
-						register: (entry) => {
-							sessions.add(entry);
-							return () => sessions.delete(entry.session.sessionId);
-						},
-					}),
-				}
-			: {}),
+		...(harness ? { extensionHarness: harness } : {}),
 	};
 	const run = async (responses) => {
 		faux.setResponses(responses);

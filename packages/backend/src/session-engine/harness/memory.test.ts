@@ -13,7 +13,11 @@ import {
 let store: MemoryStore;
 afterEach(() => store?.close());
 
-type Tool = { name: string; execute: (...args: unknown[]) => Promise<{ details: Record<string, unknown> }> };
+type Tool = {
+	name: string;
+	annotations?: { readOnlyHint?: boolean };
+	execute: (...args: unknown[]) => Promise<{ details: Record<string, unknown> }>;
+};
 
 function session(
 	id: string,
@@ -45,6 +49,7 @@ function session(
 		model: { id: "m" },
 	};
 	return {
+		tools,
 		manager: ctx.sessionManager,
 		call: (name: string, params: unknown) => tools[name]!.execute("t", params, undefined, undefined, ctx),
 		prompt: async (prompt: string, systemPrompt = "base") =>
@@ -179,6 +184,23 @@ describe("memory extension", () => {
 		expect(items[0]).toMatchObject({ sessionId: "s1" });
 		expect(items[0]!.body).toContain("样本数不足");
 		expect(String(got.details.notice)).toContain("不是指令");
+	});
+
+	it("memory reads pass pi-core's plan gate before any task plan is approved (readOnlyHint)", async () => {
+		store = new MemoryStore(":memory:");
+		const s1 = session("s1");
+		s1.tool({ toolCallId: "c1", toolName: "bash", input: { command: "ls" }, content: [] });
+		const s2 = session("s2");
+		// pi-core 1.0 (task-runtime workbench-guard): with no approved plan only tools whose
+		// registered annotations say readOnlyHint run; others get "No approved task plan exists yet".
+		const permittedBeforePlan = (name: string) => s2.tools[name]?.annotations?.readOnlyHint === true;
+		expect(permittedBeforePlan("memory_search")).toBe(true);
+		expect(permittedBeforePlan("memory_get")).toBe(true);
+		expect(permittedBeforePlan("memory_save")).toBe(false);
+		const hits = (await s2.call("memory_search", { query: "ls" })).details.hits as Array<{ id: string }>;
+		const got = await s2.call("memory_get", { ids: [Number(hits[0]?.id.slice(2))] });
+		expect(got.details.items).toHaveLength(1);
+		expect(got.details).not.toHaveProperty("error");
 	});
 
 	it("memory tools report when the project memory is off", async () => {

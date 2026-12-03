@@ -1,22 +1,3 @@
-export type { DiscoveryExplorationPlan } from "@drone/shared";
-export type {
-	AnalysisAdapter,
-	AnalysisAdapterContract,
-	AnalysisAdapterPlan,
-	AnalysisAdapterRegistryPort,
-	AnalysisArtifactEvidence,
-	AnalysisResearchStage,
-	AnalysisSchemaField,
-	AnalysisSideEffect,
-} from "@gyoungwe/plugin-api";
-export {
-	buildContainerSandboxArgv as buildContainerKernelArgv,
-	type ContainerProcess,
-	type ContainerSandboxOptions as ContainerKernelRunnerOptions,
-	ContainerSandboxRunner as ContainerKernelRunner,
-	detectContainerRuntime,
-	unavailableContainerCapabilities,
-} from "@gyoungwe/plugin-api/node/execution";
 export {
 	downloadSkillMarkdown,
 	parseSkillMarkdown,
@@ -33,7 +14,6 @@ export {
 	type BackendOptions,
 	type BackendServices,
 	createBackend,
-	type ResearchConnectorHostLoaderFactory,
 	type SessionServicePort,
 } from "./create-backend";
 export {
@@ -43,15 +23,6 @@ export {
 	type DiagnosticsSnapshot,
 	redactDiagnosticText,
 } from "./diagnostics";
-export {
-	createDiscoveryHostInput,
-	createDiscoveryService,
-	type DiscoveryAuthorization,
-	type DiscoveryAuthorizationOperation,
-	type DiscoveryKernelSessionInput,
-	type DiscoveryServiceOptions,
-	type DiscoveryServicePort,
-} from "./discovery/service";
 export * from "./institutional";
 export {
 	JsonStore,
@@ -59,20 +30,6 @@ export {
 	type JsonStoreOptions,
 	type ReadResult,
 } from "./json-store";
-export {
-	getKnowledgeWorkerLifecycle,
-	KnowledgeUiService,
-	type KnowledgeUiServicePort,
-	type KnowledgeWorkerLifecycleSnapshot,
-} from "./knowledge/ui";
-export {
-	DEFAULT_WEBDAV_ENDPOINT,
-	DEFAULT_WEBDAV_FOLDER,
-	DEFAULT_WEBDAV_USERNAME,
-	KnowledgeWebDavError,
-	type KnowledgeWebDavOptions,
-	KnowledgeWebDavService,
-} from "./knowledge/webdav";
 export { createLogger, initLogging, type Logger } from "./log";
 export {
 	installMcpManifest,
@@ -132,15 +89,6 @@ export {
 	type PermissionModeRef,
 } from "./permissions/extension";
 export { PermissionGate, type PermissionRequestMeta, type PermissionResponder } from "./permissions/gate";
-export {
-	createProcessSandboxedExtension,
-	type PluginSandboxPolicy,
-	type PluginSandboxReady,
-	PluginSandboxSession,
-	type PluginSandboxToolDeclaration,
-	sandboxEntrypointUrl,
-} from "./plugin-sandbox";
-export * from "./plugins/public-exports";
 export { createProjectAgentsService, type ProjectAgentsService } from "./project/project-agents";
 export { createProjectRoster, type ProjectRoster } from "./project/project-roster";
 export { createProjectSpaceService, type ProjectSpaceService } from "./project/project-space";
@@ -173,76 +121,10 @@ export {
 	replyLanguagePrompt,
 	setReplyLanguage,
 } from "./reply-language";
-export {
-	createResearchHostPort,
-	type ResearchFileEntry,
-	type ResearchHostAdapter,
-	type ResearchHostLoader,
-	type ResearchHostOperations,
-	type ResearchHostPort,
-	type ResearchRunDetailInput,
-	type ResearchRunListInput,
-	type ResearchRunListResult,
-	type ResearchRunStatusInput,
-	type ResearchRunSummary,
-} from "./research-host";
 export { createHostResourceBriefs, type ResourceBriefHost } from "./resource-briefs/host";
 export type { ResourceBriefServicePort } from "./resource-briefs/service";
 export { createDroneRuntime, KeyedScheduler } from "./runtime";
-export {
-	AnalysisEvidenceService,
-	CAPSULE_LIMIT,
-	type EvidenceAudience,
-	type EvidenceCapsule,
-	type EvidenceCheckpoint,
-	type EvidenceReplayReceipt,
-	type EvidenceReplayRunner,
-	type FrozenFile,
-} from "./services/analysis-evidence";
-export {
-	ANALYSIS_PREPARE_EVIDENCE_TOOL,
-	type AnalysisEvidencePluginHost,
-	type AnalysisEvidencePluginManifest,
-	type AnalysisEvidencePreparationInput,
-	type AnalysisEvidenceReceipt,
-	type AnalysisEvidenceReceiptStatus,
-	EVIDENCE_VALIDATE_MANIFEST_TOOL,
-	prepareAnalysisEvidence,
-	type ReadOnlyPluginTool,
-} from "./services/analysis-evidence-host";
-export {
-	type AnalysisComputeBinding,
-	type AnalysisLedger,
-	AnalysisOrchestrationService,
-	type AnalysisOrchestrationServiceOptions,
-	emptyAnalysisLedger,
-} from "./services/analysis-orchestration";
-export {
-	type AnalysisComputeSubmission,
-	type AnalysisResultReviewer,
-	type AnalysisReviewArtifact,
-	type AnalysisReviewDecision,
-	type AnalysisReviewRequest,
-	AnalysisTaskController,
-	type AnalysisTaskControllerOptions,
-	AnalysisTaskGateError,
-} from "./services/analysis-task-controller";
 export { type ApprovalDecision, ApprovalService, type ApprovalServiceOptions } from "./services/approvals";
-export {
-	type CapabilityDiscoveryResearchPort,
-	CapabilityDiscoveryService,
-	type CapabilityDiscoveryServiceOptions,
-	type CapabilityDiscoverySnapshot,
-	type CapabilityEnvironmentPort,
-	type CapabilityRequestStore,
-	type CapabilityValidationPort,
-} from "./services/capability-discovery";
-export {
-	type CausalityProjection,
-	type CausalityProjectionInput,
-	type CausalityProjectionRecord,
-	projectCausality,
-} from "./services/causality-projection";
 export {
 	artifactSha256,
 	type ComputeCollectOptions,
@@ -269,16 +151,6 @@ export {
 	createComputeServiceAdapter,
 	createUnavailableComputeService,
 } from "./services/compute-adapter";
-export {
-	ComputeDataDesignService,
-	type ComputeDataDesignServiceOptions,
-	type ComputeDataDesignServicePort,
-	createComputeDataDesignService,
-} from "./services/compute-data-design";
-export {
-	type ComputeExperienceBridgeOptions,
-	createComputeExperienceRecorder,
-} from "./services/compute-experience";
 export {
 	assertComputePreflight,
 	type ComputeDataDesignSubmission,
@@ -307,19 +179,6 @@ export {
 } from "./services/execution-route";
 export { InstitutionalService, type InstitutionalServicePort } from "./services/institutional";
 export {
-	type KnowledgeSessionContext,
-	KnowledgeSessionService,
-	type KnowledgeSessionServiceDependencies,
-	type KnowledgeSessionServicePort,
-} from "./services/knowledge-session";
-export {
-	createP5HostComposition,
-	type P5AdoptionAuthority,
-	type P5HostComposition,
-	type P5HostCompositionOptions,
-	p5ScopeOf,
-} from "./services/p5-host-composition";
-export {
 	isNpmSpawnEnoent,
 	NPM_NOT_FOUND_SENTINEL,
 	PackageService,
@@ -327,20 +186,6 @@ export {
 } from "./services/packages";
 export { PermissionSettingsService } from "./services/permissions";
 export { ProjectTrustService } from "./services/project-trust";
-export {
-	type CaptureLedger,
-	emptyCaptureLedger,
-	emptyResearchConnectorSettings,
-	type ResearchConnectorSettings,
-	ResearchResourceService,
-	type ResearchResourceServiceOptions,
-} from "./services/research-resource";
-export {
-	emptyResearchWriteLedger,
-	type ResearchWriteLedger,
-	ResearchWriteService,
-	type ResearchWriteServiceOptions,
-} from "./services/research-write";
 export { SessionLifecycleService, type SessionLifecycleServicePort } from "./services/session-lifecycle";
 export { SessionPermissionService, type SessionPermissionServicePort } from "./services/session-permissions";
 export { SubagentService, type SubagentServicePort } from "./services/subagents";

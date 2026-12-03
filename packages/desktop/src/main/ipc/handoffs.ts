@@ -30,7 +30,6 @@ export function registerHandoffsIpc(
 		list: (query) => handoffs.list(query),
 		markHandled: (runId) => handoffs.markHandled(runId),
 		signingStatus: () => services.bots.signingStatus(),
-		resetSigningKey: () => services.bots.resetSigningKey(),
 	};
 	const unbind = bindContract(HandoffsContract, implementation, {
 		beforeInvoke: (event, _contract, method) => {

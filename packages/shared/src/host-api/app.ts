@@ -1,6 +1,4 @@
 import { Type } from "typebox";
-import { DESKTOP_COMMANDS, type DesktopCommand } from "../desktop-command";
-import type { DiagnosticsSnapshot } from "../diagnostics";
 import type { HostFileAction } from "../file-actions";
 import type { PreviewKind } from "../file-types";
 import type { HostEnvironment } from "../host-env";
@@ -70,9 +68,6 @@ const AppInfoSchema = Type.Object(
 );
 
 // The diagnostics payload is already defined as a shared, redacted snapshot.
-// Keep the contract schema intentionally shallow here so adding diagnostic
-// metadata remains backward compatible with older renderers.
-const DiagnosticsSnapshotSchema = Type.Unsafe<DiagnosticsSnapshot>({ type: "object" });
 const SavedTabsSchema = Type.Unsafe<SavedTabs>({ type: "object" });
 const UiStateSchema = Type.Unsafe<UiState>({ type: "object" });
 const ResourcePreviewResultSchema = Type.Unsafe<ResourcePreviewResult>({ type: "object" });
@@ -99,10 +94,6 @@ export const AppContract = defineDomain("app", {
 		getInfo: {
 			args: Type.Tuple([]),
 			result: Type.Unsafe<AppInfo>(AppInfoSchema),
-		},
-		getDiagnostics: {
-			args: Type.Tuple([]),
-			result: DiagnosticsSnapshotSchema,
 		},
 		getDailyDir: {
 			args: Type.Tuple([]),
@@ -167,8 +158,6 @@ export const AppContract = defineDomain("app", {
 			]),
 			result: NullableString,
 		},
-		/** 本机环境探测（P10）：固定只读命令 */
-		pickDownloadDir: { args: Type.Tuple([]), result: NullableString },
 		/** 待答数角标（P14）：count, Windows overlay 图（data URL）或 null */
 		setAttentionBadge: {
 			args: Type.Tuple([Type.Integer({ minimum: 0, maximum: 999 }), NullableString]),
@@ -190,7 +179,6 @@ export const AppContract = defineDomain("app", {
 		downloadUpdate: { args: Type.Tuple([]), result: Type.Void() },
 		installUpdate: { args: Type.Tuple([]), result: Type.Void() },
 		checkResearchSkills: { args: Type.Tuple([]), result: Type.Void() },
-		updateResearchSkills: { args: Type.Tuple([]), result: Type.Void() },
 		restartForResearchSkills: { args: Type.Tuple([]), result: Type.Void() },
 		listSkillRepositories: { args: Type.Tuple([]), result: SkillRepositoryListSchema },
 		previewSkillUrl: {
@@ -230,14 +218,12 @@ export const AppContract = defineDomain("app", {
 	events: {
 		updateEvent: Type.Unsafe<UpdateState>({ type: "object" }),
 		researchSkillUpdateEvent: Type.Unsafe<ResearchSkillUpdateState>({ type: "object" }),
-		desktopCommand: Type.Union(DESKTOP_COMMANDS.map(({ command }) => Type.Literal(command))),
 		/** 主进程弹出 / 关闭系统授权对话框（插件任务授权等，决定只在系统对话框里做）；页面据此显示「等你定」 */
 		hostPromptEvent: Type.Object({ open: Type.Boolean(), title: Type.String() }),
 	},
 	channels: {
 		formalKnowledgeVault: "app:managedVaultRoot",
 		checkResearchSkills: "skillPacks:check",
-		updateResearchSkills: "skillPacks:update",
 		restartForResearchSkills: "skillPacks:restart",
 		researchSkillUpdateEvent: "skillPacks:updateEvent",
 	},
@@ -275,8 +261,6 @@ export interface AppApi {
 	): Promise<string | null>;
 	/** 本机环境探测（P10） */
 	hostEnvironment(): Promise<HostEnvironment>;
-	/** 选择下载目录（P11）；取消返回 null */
-	pickDownloadDir(): Promise<string | null>;
 	/** 待答数角标（P14）：dock / 任务栏；Windows 用 overlay icon */
 	setAttentionBadge(count: number, overlayDataUrl: string | null): Promise<void>;
 	pickDirectory(): Promise<string | null>;
@@ -286,8 +270,6 @@ export interface AppApi {
 	openExternal(url: string): Promise<void>;
 	/** 读取应用信息（版本/运行时/仓库地址） */
 	getAppInfo(): Promise<AppInfo>;
-	/** 读取诊断摘要（不包含凭证、Vault 或会话正文） */
-	getDiagnostics(): Promise<DiagnosticsSnapshot>;
 	/** 日常空间工作台目录（不存在则懒创建；日常会话的固定 cwd，信任链无资源自动信任） */
 	getDailyDir(): Promise<string>;
 	/** 读取持久化的顶栏 tabs（无数据返回 null） */
@@ -310,8 +292,6 @@ export interface AppApi {
 	onUpdateEvent(cb: (state: UpdateState) => void): () => void;
 	/** 用户显式检查内置 Nature/Scientific 技能包更新；状态经事件推送 */
 	checkResearchSkills(): Promise<void>;
-	/** 更新内置 Nature/Scientific 技能包；下载完成后重启才生效 */
-	updateResearchSkills(): Promise<void>;
 	/** 重启应用以载入已安装的研究技能包 */
 	restartForResearchSkills(): Promise<void>;
 	/** 订阅内置研究技能更新状态 */
@@ -330,6 +310,4 @@ export interface AppApi {
 	updateSkillRepository(id: string): Promise<SkillRepositoryUpdateResult>;
 	/** 卸载 Skill 仓库来源；不触碰知识库或会话内容 */
 	removeSkillRepository(id: string): Promise<void>;
-	/** 原生菜单触发的桌面命令（P5） */
-	onDesktopCommand(cb: (command: DesktopCommand) => void): () => void;
 }

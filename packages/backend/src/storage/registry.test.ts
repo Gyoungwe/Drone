@@ -34,25 +34,6 @@ describe("StorageRegistry", () => {
 				if (!/\bnew JsonStore(?:<|\s*\()/.test(lines[index] ?? "")) continue;
 				const block = lines.slice(Math.max(0, index - 2), index + 32).join("\n");
 				expect(block, `${file}:${index + 1} must declare storageId`).toMatch(/storageId\s*:/);
-				if (file.endsWith("/plugins/file-capabilities.ts")) {
-					expect(block).toContain("registry.assertRegistered(root.stateWrite.storageId).id");
-					sites.push(file);
-					continue;
-				}
-				if (file.endsWith("/discovery/host-input.ts")) {
-					expect(block).toContain("storageId: entry?.id");
-					expect(lines.join("\n")).toContain("registerDiscoveredRoot");
-					sites.push(file);
-					continue;
-				}
-				if (file.endsWith("/plugins/execution-capabilities.ts")) {
-					expect(block).toContain("storageId: registered.id");
-					expect(lines.join("\n")).toMatch(
-						/const registered = options\.storage\.registerDiscoveredRoot\(\s*"plugin-execution-receipt"/,
-					);
-					sites.push(file);
-					continue;
-				}
 				if (file.endsWith("/project/project-space.ts")) {
 					expect(block).toContain("storageId: registered.id");
 					expect(lines.join("\n")).toMatch(/storage\.registerDiscoveredRoot\("project-space"/);
@@ -74,7 +55,7 @@ describe("StorageRegistry", () => {
 				sites.push(file);
 			}
 		}
-		expect(sites).toHaveLength(55);
+		expect(sites).toHaveLength(30);
 	});
 
 	it("does not register optional discovery storage in the base host", () => {

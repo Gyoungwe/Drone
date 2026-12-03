@@ -1,10 +1,5 @@
 import type { DroneRuntime, HarnessUnit } from "@drone/shared";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import type { LegacyKnowledgeSpecialistLoop } from "@gyoungwe/plugin-api";
-import type { KnowledgeUiServicePort } from "./knowledge/ui";
-import type { PluginSandboxPolicy } from "./plugin-sandbox";
-import type { PluginNativeIntegration } from "./plugins/coordinator";
-import type { BackgroundReviewerFactory } from "./services/deliverable-reviewer";
 import type { PermissionSettingsService } from "./services/permissions";
 
 export interface SessionServiceOptions {
@@ -40,12 +35,6 @@ export interface SessionServiceOptions {
 	userDataDir?: string;
 	/** Host-owned runtime container; omitted only for direct compatibility construction. */
 	runtime?: DroneRuntime;
-	/** Optional knowledge domain provider; the default remains the host compatibility adapter. */
-	knowledgeFactory?: () => KnowledgeUiServicePort;
-	/** Temporary explicit 0.3 host adapter; no default optional-package import. */
-	knowledgeSpecialistModelLoop?: LegacyKnowledgeSpecialistLoop;
-	/** Optional background reviewer factory supplied by an installed knowledge plugin. */
-	knowledgeBackgroundReviewerFactory?: BackgroundReviewerFactory;
 	/** Optional project research-state root registered for the inquiry adapter. */
 	inquiryDir?: string;
 	/** Host-wide root for per-project inquiry ledgers. */
@@ -71,10 +60,8 @@ export interface SessionServiceOptions {
 		appendSystemPrompt: string[];
 		additionalSkillPaths: string[];
 		additionalExtensionPaths?: string[];
-		/** Optional third-party extensions loaded through the process sandbox proxy. */
-		sandboxedExtensions?: PluginSandboxPolicy[];
-		pluginRuntimeDirectory?: string;
-		nativeRuntime?: PluginNativeIntegration;
+		/** `node_modules` roots holding the bundled pure Pi extensions (first root that has them wins). */
+		extensionPackageRoots?: string[];
 		additionalPromptTemplatePaths?: string[];
 		academicPiRoot?: string;
 		/** Entry file of the bundled MCP runtime (pi-mcp-adapter/index.ts); loaded as an extension. */

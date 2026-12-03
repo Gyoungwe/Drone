@@ -9,7 +9,6 @@ import type {
 	SessionEventEnvelope,
 	SessionMessage,
 	SessionMeta,
-	SessionStats,
 	SlashCommandInfo,
 } from "../session";
 import type { TodoItem } from "../todo";
@@ -162,15 +161,10 @@ export const SessionsContract = defineDomain("sessions", {
 		},
 		setModel: { args: Type.Tuple([Id, Id, Id]), result: Type.Void() },
 		setThinkingLevel: { args: Type.Tuple([Id, Id]), result: Type.Void() },
-		setSkillNamesEnabled: {
-			args: Type.Tuple([Id, Type.Array(Type.String()), Type.Boolean()]),
-			result: Type.Object({ disabled: Type.Array(Type.String()) }, { additionalProperties: false }),
-		},
 		compact: {
 			args: Type.Union([Type.Tuple([Id]), Type.Tuple([Id, Type.String()])]),
 			result: Type.Void(),
 		},
-		getStats: { args: Type.Tuple([Id]), result: ObjectResult<SessionStats>() },
 		getContextUsage: {
 			args: Type.Tuple([Id]),
 			result: Type.Union([Type.Null(), ObjectResult<ContextUsageInfo>()]),
@@ -277,9 +271,7 @@ export type SessionsSchemaTypes = {
 		| [sessionId: string, requestId: string, expectedUserTimestamp: number];
 	setModel: [sessionId: string, provider: string, modelId: string];
 	setThinkingLevel: [sessionId: string, level: string];
-	setSkillNamesEnabled: [sessionId: string, names: string[], enabled: boolean];
 	compact: [sessionId: string] | [sessionId: string, customInstructions: string];
-	getStats: [sessionId: string];
 	getContextUsage: [sessionId: string];
 	getContextBreakdown: [sessionId: string];
 	getContextSegment: [sessionId: string, segmentId: string];

@@ -1,0 +1,90 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { BundledExtensionPackage } from "./bundled";
+
+/**
+ * pi-core's package-root library (README "Contract with Drone"): reads and writes the same memory
+ * files as its `memory_save`, needs no session, registers nothing; changes are made as the user.
+ * Only the members the host calls are typed here; pi-core owns the full schema.
+ */
+export interface PiCoreLocation {
+	readonly layer: "project" | "global";
+	readonly projectPath?: string;
+}
+
+export interface PiCoreEntry {
+	file: string;
+	name: string;
+	description: string;
+	type: string;
+	body: string;
+	author: string | null;
+	claim: "fact" | "judgment" | null;
+	externallyModified: boolean;
+	hash: string;
+}
+
+export interface PiCoreRevision {
+	id: number;
+	at: string;
+	actor: string | null;
+	/** `save` (create when `before` is null, edit otherwise), `forget` or `undo`. */
+	action: string;
+	file: string;
+	before: string | null;
+	afterHash: string | null;
+}
+
+export interface PiCoreChange {
+	revisionId: number;
+	file: string;
+	hash: string | null;
+}
+
+export interface PiCoreUserInput {
+	type: string;
+	name: string;
+	description?: string;
+	body: string;
+	claim?: "fact" | "judgment";
+	file?: string;
+}
+
+export interface PiCoreLibrary {
+	listMemories(location: PiCoreLocation): { entries: PiCoreEntry[] };
+	saveMemoryAsUser(location: PiCoreLocation, input: PiCoreUserInput): PiCoreChange;
+	forgetMemoryAsUser(location: PiCoreLocation, file: string): PiCoreChange | null;
+	undoMemoryRevision(location: PiCoreLocation, revisionId: number): PiCoreChange;
+	memoryHistory(location: PiCoreLocation, file?: string): { revisions: PiCoreRevision[] };
+}
+
+async function importLibrary(pkg: BundledExtensionPackage): Promise<PiCoreLibrary> {
+	const manifest = JSON.parse(await readFile(join(pkg.root, "package.json"), "utf8")) as {
+		exports?: { "."?: { import?: string; default?: string } };
+		main?: string;
+	};
+	const entry = manifest.exports?.["."]?.import ?? manifest.exports?.["."]?.default ?? manifest.main;
+	if (!entry) throw new Error("pi-core has no library export");
+	return (await import(pathToFileURL(join(pkg.root, entry)).href)) as PiCoreLibrary;
+}
+
+/** Anything that hands out the library (the loader below, or a test double). */
+export interface PiCoreSource {
+	lib(): Promise<PiCoreLibrary>;
+}
+
+/** Loads the bundled pi-core library once; never an extension entry. */
+export class PiCoreLibraryLoader implements PiCoreSource {
+	private library: Promise<PiCoreLibrary> | undefined;
+
+	constructor(private readonly piCore: () => BundledExtensionPackage | undefined) {}
+
+	lib(): Promise<PiCoreLibrary> {
+		if (this.library) return this.library;
+		const pkg = this.piCore();
+		if (!pkg) return Promise.reject(new Error("pi-core is not bundled"));
+		this.library = importLibrary(pkg);
+		return this.library;
+	}
+}

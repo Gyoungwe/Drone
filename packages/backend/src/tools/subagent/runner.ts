@@ -11,17 +11,16 @@ import {
 import type { Model } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { assertBotDispatchable, botMemory, childSkills, childToolAllowlist } from "../../bots/dispatch";
-import type { BotRunDeps, BotRunInputContext } from "../../bots/run-tracker";
+import type { BotRunInputContext } from "../../bots/run-tracker";
+import { makeHarnessExtension } from "../../extensions/harness";
+import type { HarnessHost } from "../../extensions/harness-host";
 import { handoffChildTools, promptWithHandoff } from "../../handoffs/child";
 import type { PermissionGate, PermissionRequestMeta } from "../../permissions/gate";
-import type { PluginNativeIntegration } from "../../plugins/coordinator";
 import { createSessionExtensionDiagnostics } from "../../session/extension-errors";
 import { projectKnowledgeEvent } from "../../session/knowledge-publication";
-import type { RegisteredSession } from "../../session/registry";
 import type { SessionTraces } from "../../session/traces";
 import { makeUiContext } from "../../session/ui-context";
 import type {
-	AgentSession,
 	AgentSessionEvent,
 	AgentToolResult,
 	ModelRuntime,
@@ -39,7 +38,7 @@ import { makeSshTool } from "../ssh";
 import { makeStatusTool } from "../status";
 import { makeWebFetchTool } from "../webfetch";
 import type { SubagentDefinition, SubagentMcpAccess } from "./agents";
-import { childExtensionOptions } from "./child-extensions";
+import { childExtensionOptions, childIdentity } from "./child-extensions";
 import { type ChildGateDeps, makeChildPermissionGate } from "./child-gate";
 import { withNativeSubagentSlot } from "./slots";
 
@@ -97,17 +96,9 @@ export interface RunSubagentInput extends BotRunInputContext {
 	onProgress?: (result: SingleResult) => void;
 }
 
-export interface NativeChildSessions {
-	readonly integration: PluginNativeIntegration;
-	/** Make the running child resolvable for plugin capabilities; the returned function removes it. */
-	register(entry: RegisteredSession): () => void;
-	/** Process-sandbox runtime: third-party packages listed in a bot's `extensions:` run only through it. */
-	readonly pluginRuntimeDirectory?: string;
-}
-
 export interface RunSubagentDeps extends ChildGateDeps {
-	/** Installed packages that declared read-only child support, resolved through the child-only registry. */
-	nativeChildren?: () => NativeChildSessions | undefined;
+	/** Bundled pure Pi extensions and the harness side of their contracts (read-only entries only). */
+	extensionHarness?: HarnessHost;
 	getModelRuntime: () => Promise<ModelRuntime>;
 	/** 设置页的 per-agent 覆盖；无配置时返回 undefined 并继续走 frontmatter / 父模型。 */
 	getSubagentModel: (agentName: string) => Promise<string | undefined>;
@@ -425,95 +416,55 @@ async function runSubagentInSlot(deps: RunSubagentDeps, input: RunSubagentInput)
 			}) as ToolDefinition,
 		);
 	const childPermission = makeChildPermissionGate(deps, agentDir, input, childGateConfirm);
-	// Read-only native child: only packages that declared child support load, and they receive host
-	// facts (no root, no grant); "read" lets the package apply its own read policy. Plugins never run
-	// for untrusted projects (the broker refuses them); listed user-level third-party ones stay sandboxed.
-	const childFiles: "none" | "read" = input.agent.mcpAccess === "none" ? "none" : "read";
-	const children = deps.nativeChildren?.();
-	const nativeChildren = input.projectTrusted ? children : undefined;
-	const nativePaths = nativeChildren?.integration.childExtensionPaths() ?? [];
-	const native =
-		nativeChildren && nativePaths.length
-			? nativeChildren.integration.begin({ kind: "child", readOnly: true, files: childFiles })
-			: undefined;
-	const nativeDelivery = native?.delivery;
-	let unregisterChild: (() => void) | undefined;
-	let session: AgentSession;
-	try {
-		const resourceLoader = new DefaultResourceLoader({
+	// Read-only child: bundled extensions load only their read-only entries (trusted projects), and
+	// third-party packages listed in the bot's `extensions:` only theirs; packages without one stay out.
+	const harness = input.projectTrusted ? deps.extensionHarness : undefined;
+	const resourceLoader = new DefaultResourceLoader({
+		cwd: input.cwd,
+		agentDir,
+		settingsManager: childSettings,
+		noExtensions: true,
+		...childExtensionOptions({
 			cwd: input.cwd,
 			agentDir,
-			settingsManager: childSettings,
-			noExtensions: true,
-			...childExtensionOptions({
-				cwd: input.cwd,
-				agentDir,
-				settings: childSettings,
-				allow: input.agent.bot?.extensions,
-				...(native && nativeChildren
-					? { native: { children: nativeChildren, paths: nativePaths, bootstrap: native } }
-					: {}),
-				sandboxDirectory: children?.pluginRuntimeDirectory,
+			settings: childSettings,
+			allow: input.agent.bot?.extensions,
+			bundled: harness?.bundled() ?? [],
+		}),
+		...childSkills(input.agent.bot),
+		noPromptTemplates: true,
+		appendSystemPrompt: [
+			renderHarnessPromptLayer(resolveHarnessModelFamily(model?.provider, model?.id), {
+				effort: "normal",
+				delegation: "off",
+				autonomy: "autonomous",
+				mode: "execute",
 			}),
-			...childSkills(input.agent.bot),
-			noPromptTemplates: true,
-			appendSystemPrompt: [
-				renderHarnessPromptLayer(resolveHarnessModelFamily(model?.provider, model?.id), {
-					effort: "normal",
-					delegation: "off",
-					autonomy: "autonomous",
-					mode: "execute",
-				}),
-				input.agent.systemPrompt,
-				"For multi-step work, use set_status when the current activity meaningfully changes. Keep status short, concrete, present-tense, and user-visible; never include hidden reasoning, conclusions, confidence, or percentages.",
-				"You have a live supervisor channel. Use contact_supervisor(reason=progress_update) only for meaningful discoveries that change the plan. Use need_decision when blocked and interview_request when structured clarification is required. Do not wait silently when a decision is required.",
-			],
-			extensionFactories: [...botMemory(deps.bots, input), childPermission.gate, childPermission.finalCheck],
-		});
-		await resourceLoader.reload();
+			input.agent.systemPrompt,
+			"For multi-step work, use set_status when the current activity meaningfully changes. Keep status short, concrete, present-tense, and user-visible; never include hidden reasoning, conclusions, confidence, or percentages.",
+			"You have a live supervisor channel. Use contact_supervisor(reason=progress_update) only for meaningful discoveries that change the plan. Use need_decision when blocked and interview_request when structured clarification is required. Do not wait silently when a decision is required.",
+		],
+		extensionFactories: [
+			...(harness ? [makeHarnessExtension(harness.deps(childIdentity(deps, input)), "bot")] : []),
+			...botMemory(deps.bots, input),
+			childPermission.gate,
+			childPermission.finalCheck,
+		],
+	});
+	await resourceLoader.reload();
 
-		const sessionManager = SessionManager.create(input.cwd, sessionDir);
-		({ session } = await createAgentSession({
-			cwd: input.cwd,
-			agentDir,
-			modelRuntime: runtime,
-			model,
-			tools: safeTools,
-			customTools,
-			sessionManager,
-			settingsManager: childSettings,
-			resourceLoader,
-			...(nativeDelivery
-				? {
-						hostDeliveryRunStart: (signal: AbortSignal) => nativeDelivery.start(signal),
-						hostExportIsOrdinary: () => nativeDelivery.isOrdinaryForExport(),
-						hostExportBoundary: (exported: Parameters<typeof nativeDelivery.exportProjection>[0]) =>
-							nativeDelivery.exportProjection(exported),
-						hostDeliveryBoundary: (
-							event: Parameters<typeof nativeDelivery.finalize>[0],
-							signal: AbortSignal,
-						) => nativeDelivery.finalize(event, signal),
-					}
-				: {}),
-		}));
-		if (native && nativeChildren) {
-			const childSession = session;
-			unregisterChild = nativeChildren.register({
-				session: childSession,
-				cwd: input.cwd,
-				readOnly: true,
-				nativeKind: "child",
-				nativeChildFiles: childFiles,
-				nativeDelivery,
-				unsubscribe: () => undefined,
-			});
-			native.bindSession(childSession.sessionId, () => childSession.abort());
-		}
-	} catch (error) {
-		unregisterChild?.();
-		await native?.dispose();
-		throw error;
-	}
+	const sessionManager = SessionManager.create(input.cwd, sessionDir);
+	const { session } = await createAgentSession({
+		cwd: input.cwd,
+		agentDir,
+		modelRuntime: runtime,
+		model,
+		tools: safeTools,
+		customTools,
+		sessionManager,
+		settingsManager: childSettings,
+		resourceLoader,
+	});
 	const diagnostics = createSessionExtensionDiagnostics(session, deps.traces);
 	const result: SingleResult = {
 		agent: input.agent.name,
@@ -699,10 +650,7 @@ async function runSubagentInSlot(deps: RunSubagentDeps, input: RunSubagentInput)
 		pendingSupervisor.clear();
 		input.signal?.removeEventListener("abort", abort);
 		await deps.traces.stop(session.sessionId);
-		// Revoke the child's capabilities before its SDK session and native attachments shut down.
-		unregisterChild?.();
 		session.dispose();
-		await native?.dispose();
 	}
 	if (failure && !result.error) result.error = failure;
 	// totalTokens 从未上报时回落 input+output（卡片 tokens 展示用）

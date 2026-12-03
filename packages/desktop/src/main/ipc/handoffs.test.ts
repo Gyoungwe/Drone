@@ -92,7 +92,6 @@ describe("registerHandoffsIpc", () => {
 			"handoffs:get",
 			"handoffs:list",
 			"handoffs:markHandled",
-			"handoffs:resetSigningKey",
 			"handoffs:signingStatus",
 		]);
 	});
@@ -109,16 +108,11 @@ describe("registerHandoffsIpc", () => {
 		const stranger = { sender: { mainFrame: {} }, senderFrame: {} };
 		for (const event of [pluginFrame, stranger]) {
 			await expect(call("markHandled", event, "run-1")).rejects.toThrow(/main frame/);
-			await expect(call("resetSigningKey", event, { confirm: true })).rejects.toThrow(/main frame/);
 		}
 		expect(handoffs.markHandled).not.toHaveBeenCalled();
-		expect(bots.resetSigningKey).not.toHaveBeenCalled();
 		const event = mainFrameEvent();
 		await expect(call("signingStatus", stranger)).resolves.toEqual({ state: "key-unreadable" });
 		await expect(call("markHandled", event, "run-1")).resolves.toMatchObject({ handled: { submittedAt: 4 } });
-		await expect(call("resetSigningKey", event, {})).resolves.toMatchObject({ code: "invalid_arguments" });
-		expect(bots.resetSigningKey).not.toHaveBeenCalled();
-		await expect(call("resetSigningKey", event, { confirm: true })).resolves.toEqual({ state: "ok" });
 	});
 
 	it("forwards changes to the renderer and stops after unregistering", () => {

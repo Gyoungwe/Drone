@@ -135,52 +135,26 @@ export const MemoryEditPatchSchema = Type.Object(
 );
 export type MemoryEditPatch = Static<typeof MemoryEditPatchSchema>;
 
-/** 一条改动记录。undoable = false 时 notUndoableReason 写明原因（before-too-large / clear-not-undoable）。 */
-export const MemoryRevisionViewSchema = Type.Object(
-	{
-		id: Type.Integer({ minimum: 1 }),
-		layer: LayerSchema,
-		entryKind: Type.Union([Type.Literal("file"), Type.Literal("observation"), Type.Literal("project")]),
-		entryRef: Type.String(),
-		actor: Type.Union([Type.String(), Type.Null()]),
-		actorKind: Type.Union([
-			Type.Literal("bot"),
-			Type.Literal("user"),
-			Type.Literal("system"),
-			Type.Literal("legacy"),
-		]),
-		action: Type.Union([
-			Type.Literal("create"),
-			Type.Literal("edit"),
-			Type.Literal("delete"),
-			Type.Literal("undo"),
-			Type.Literal("clear"),
-		]),
-		at: Type.Integer({ minimum: 0 }),
-		undoable: Type.Boolean(),
-		notUndoableReason: Type.Union([Type.String(), Type.Null()]),
-		/** 「清空」等汇总：JSON，例如 {"cleared":12}。 */
-		summary: Type.Union([Type.String(), Type.Null()]),
-		undoOf: Type.Union([Type.Integer({ minimum: 1 }), Type.Null()]),
-		/** T669：改动时条目标题的快照（被删掉的条目也能显示名字）；更早的记录与「清空」为 null。 */
-		title: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-	},
-	{ additionalProperties: false },
-);
-export type MemoryRevisionView = Static<typeof MemoryRevisionViewSchema>;
-export const MemoryRevisionPageSchema = Type.Object(
-	{ total: Type.Integer({ minimum: 0 }), items: Type.Array(MemoryRevisionViewSchema) },
-	{ additionalProperties: false },
-);
-export type MemoryRevisionPage = Static<typeof MemoryRevisionPageSchema>;
-
 const cwdArg = Type.Union([Type.String(), Type.Null()]);
 const revisionResult = Type.Object(
 	{ revisionId: Type.Optional(Type.Integer({ minimum: 1 })) },
 	{ additionalProperties: false },
 );
 
-/** 观察记忆 Host API（按项目目录）：读状态、开关捕获与注入、清空、列表、删除、提升。 */
+/** 撤销目标：文件型条目的改动编号属于 pi-core 那一层的记录，观察的属于宿主记录。 */
+export const MemoryUndoTargetSchema = Type.Union([
+	Type.Object(
+		{ kind: Type.Literal("file"), layer: LayerSchema, revisionId: Type.Integer({ minimum: 1 }) },
+		{ additionalProperties: false },
+	),
+	Type.Object(
+		{ kind: Type.Literal("observation"), revisionId: Type.Integer({ minimum: 1 }) },
+		{ additionalProperties: false },
+	),
+]);
+export type MemoryUndoTarget = Static<typeof MemoryUndoTargetSchema>;
+
+/** 观察记忆 Host API（按项目目录）：读状态、开关捕获与注入、清空、列表、删除、提升；加记忆栏的条目读写。 */
 export const MemoryContract = defineDomain("memory", {
 	methods: {
 		getStatus: { args: Type.Tuple([Type.String()]), result: status, access: "desktop" },
@@ -192,12 +166,6 @@ export const MemoryContract = defineDomain("memory", {
 		remove: { args: Type.Tuple([Type.String(), Type.Integer()]), result: status, access: "desktop" },
 		/** 提升为项目记忆：写入 <cwd>/.pi/memory/（可进 git 审阅），并从观察记忆移除以免重复注入。 */
 		promote: { args: Type.Tuple([Type.String(), Type.Integer()]), result: status, access: "desktop" },
-		/** 沉淀到知识库（单向）：写成本项目「记忆」分类笔记并带来源；原记录标记已沉淀、不再注入。 */
-		promoteToKnowledge: {
-			args: Type.Tuple([Type.String(), Type.Integer()]),
-			result: Type.Object({ path: Type.String() }, { additionalProperties: false }),
-			access: "desktop",
-		},
 		/** T661：两层的全部条目（文件型与观察）。cwd 为 null 或日常空间时只有全局层。 */
 		entries: {
 			args: Type.Tuple([cwdArg]),
@@ -228,24 +196,9 @@ export const MemoryContract = defineDomain("memory", {
 			),
 			access: "desktop",
 		},
-		/** 改动记录分页（本项目与全局层，新的在前）。 */
-		revisions: {
-			args: Type.Tuple([
-				cwdArg,
-				Type.Object(
-					{
-						offset: Type.Optional(Type.Integer({ minimum: 0 })),
-						limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
-					},
-					{ additionalProperties: false },
-				),
-			]),
-			result: Type.Unsafe<MemoryRevisionPage>(MemoryRevisionPageSchema),
-			access: "desktop",
-		},
-		/** 撤销一条改动（撤销本身也是一条记录）；不能撤销的抛错并说明原因。只认主窗口主框架。 */
+		/** 撤销一条改动（文件型走 pi-core 改动记录，观察走宿主记录）；不能撤销的抛错。只认主窗口主框架。 */
 		undo: {
-			args: Type.Tuple([cwdArg, Type.Integer({ minimum: 1 })]),
+			args: Type.Tuple([cwdArg, MemoryUndoTargetSchema]),
 			result: revisionResult,
 			access: "desktop",
 		},
@@ -282,20 +235,8 @@ export type MemoryErrorCode = (typeof MEMORY_ERROR_CODES)[keyof typeof MEMORY_ER
 export const MEMORY_USER_MUTATIONS = ["create", "edit", "delete", "undo", "clearProject"] as const;
 
 export interface MemoryApi {
-	/** 读取项目（cwd）观察记忆状态。 */
-	memoryGetStatus(cwd: string): Promise<MemoryProjectStatus>;
-	/** 开关项目观察记忆的捕获与注入。 */
-	memorySetEnabled(cwd: string, enabled: boolean): Promise<MemoryProjectStatus>;
 	/** 清空项目观察记忆。 */
 	memoryClear(cwd: string): Promise<MemoryProjectStatus>;
-	/** 列出项目最近的观察记忆。 */
-	memoryList(cwd: string): Promise<MemoryListItem[]>;
-	/** 删除一条观察记忆。 */
-	memoryRemove(cwd: string, id: number): Promise<MemoryProjectStatus>;
-	/** 把一条观察提升为项目记忆（.pi/memory/）。 */
-	memoryPromote(cwd: string, id: number): Promise<MemoryProjectStatus>;
-	/** 把一条观察沉淀到知识库「记忆」分类。 */
-	memoryPromoteToKnowledge(cwd: string, id: number): Promise<{ path: string }>;
 	/** 两层的全部记忆条目（T661）。 */
 	memoryEntries(cwd: string | null): Promise<MemoryEntries>;
 	/** 用户自己记一条。 */
@@ -311,10 +252,8 @@ export interface MemoryApi {
 	): Promise<{ revisionId?: number }>;
 	/** 用户删除任何一条。 */
 	memoryDelete(cwd: string | null, ref: MemoryEntryRef): Promise<{ removed: boolean; revisionId?: number }>;
-	/** 改动记录分页。 */
-	memoryRevisions(cwd: string | null, page: { offset?: number; limit?: number }): Promise<MemoryRevisionPage>;
 	/** 撤销一条改动。 */
-	memoryUndo(cwd: string | null, revisionId: number): Promise<{ revisionId?: number }>;
+	memoryUndo(cwd: string | null, target: MemoryUndoTarget): Promise<{ revisionId?: number }>;
 	/** 清空本项目观察记忆（不可撤销，须 confirm: true）。 */
 	memoryClearProject(
 		cwd: string,

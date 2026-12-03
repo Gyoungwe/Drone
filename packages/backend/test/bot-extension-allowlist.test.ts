@@ -78,14 +78,15 @@ function packageWorld() {
 	const agentDir = join(root, "agent");
 	const project = join(root, "project");
 	mkdirSync(project, { recursive: true });
-	const pkg = (dir: string, name: string) => {
+	const pkg = (dir: string, name: string, readonly = false) => {
 		const at = join(root, "packages", dir);
 		mkdirSync(at, { recursive: true });
-		writeFileSync(join(at, "package.json"), JSON.stringify({ name, pi: { extensions: ["./index.ts"] } }));
-		writeFileSync(join(at, "index.ts"), "export default function () {}\n");
+		const entries = readonly ? ["./index.ts", "./index.readonly.ts"] : ["./index.ts"];
+		writeFileSync(join(at, "package.json"), JSON.stringify({ name, pi: { extensions: entries } }));
+		for (const entry of entries) writeFileSync(join(at, entry), "export default function () {}\n");
 		return at;
 	};
-	const foo = pkg("foo", "pi-foo");
+	const foo = pkg("foo", "pi-foo", true);
 	const bar = pkg("bar", "pi-bar");
 	const official = pkg("official", "@gyoungwe/official-thing");
 	mkdirSync(agentDir, { recursive: true });
@@ -101,25 +102,26 @@ const loadedPaths = (loader: DefaultResourceLoader) =>
 		.filter((path) => !path.startsWith("<inline:"));
 
 describe("a bot child session's extensions", () => {
-	it("without a list (or with an empty one) adds nothing, as before", () => {
+	it("without a list (or with an empty one) and nothing bundled adds nothing", () => {
 		const { agentDir, project, settings } = packageWorld();
-		const input = { cwd: project, agentDir, settings: settings(), sandboxDirectory: undefined };
+		const input = { cwd: project, agentDir, settings: settings(), bundled: [] };
 		expect(childExtensionOptions({ ...input, allow: undefined })).toEqual({});
 		expect(childExtensionOptions({ ...input, allow: [] })).toEqual({});
 	});
 
-	it("with a list adds exactly the listed third-party packages, never a first-party one, sandboxed only", async () => {
+	it("loads only the read-only entries of listed third-party packages, natively", async () => {
 		const { agentDir, project, foo, settings } = packageWorld();
 		const settingsManager = settings();
-		const allow = ["pi-foo", "@gyoungwe/official-thing", "gone"];
+		const allow = ["pi-foo", "pi-bar", "@gyoungwe/official-thing", "gone"];
 		const options = childExtensionOptions({
 			cwd: project,
 			agentDir,
 			settings: settingsManager,
 			allow,
-			sandboxDirectory: undefined,
+			bundled: [],
 		});
-		expect(options.additionalExtensionPaths).toEqual([foo]);
+		// pi-bar has no read-only entry and stays out; first-party packages are never listed.
+		expect(options.additionalExtensionPaths).toEqual([join(foo, "index.readonly.ts")]);
 		const loader = new DefaultResourceLoader({
 			cwd: project,
 			agentDir,
@@ -128,11 +130,30 @@ describe("a bot child session's extensions", () => {
 			...options,
 		});
 		await loader.reload();
-		// Pi resolves the package's own entry; without the process sandbox it refuses to run it.
-		expect(loadedPaths(loader)).toEqual([]);
-		expect(loader.getExtensions().errors).toEqual([
-			{ path: join(foo, "index.ts"), error: "Third-party plugins need the plugin sandbox runtime" },
-		]);
+		expect(loadedPaths(loader)).toEqual([join(foo, "index.readonly.ts")]);
+		expect(loader.getExtensions().errors).toEqual([]);
+	});
+
+	it("loads the read-only entries of the bundled extensions", () => {
+		const { agentDir, project, settings } = packageWorld();
+		const bundled = [
+			{
+				name: "@gyoungwe/pi-core" as const,
+				key: "pi-core",
+				version: "1.0.0",
+				root: "/b/pi-core",
+				entries: ["/b/pi-core/dist/index.mjs", "/b/pi-core/dist/index.readonly.mjs"],
+				skills: [],
+			},
+		];
+		const options = childExtensionOptions({
+			cwd: project,
+			agentDir,
+			settings: settings(),
+			allow: undefined,
+			bundled,
+		});
+		expect(options.additionalExtensionPaths).toEqual(["/b/pi-core/dist/index.readonly.mjs"]);
 	});
 });
 
@@ -170,7 +191,10 @@ describe("the main session follows the main bot's extensions", () => {
 		const world = packageWorld();
 		const layers = await mainBotLayers({ mainBot: async () => mainEntry(), agentDir: () => world.agentDir });
 		expect(layers).not.toHaveProperty("extensions");
-		const all = [world.foo, world.bar, world.official].map((dir) => join(dir, "index.ts")).sort();
+		const all = [
+			join(world.foo, "index.readonly.ts"),
+			...[world.foo, world.bar, world.official].map((dir) => join(dir, "index.ts")),
+		].sort();
 		expect(await load(world, layers.extensions)).toEqual(all);
 	});
 

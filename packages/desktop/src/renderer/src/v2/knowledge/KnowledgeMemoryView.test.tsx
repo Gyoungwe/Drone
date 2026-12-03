@@ -48,6 +48,42 @@ const GLOBAL = entry({
 	claim: "judgment",
 });
 
+const NOTE_A = { path: "Methods/QC.md", title: "QC 口径", kind: "method", updatedAt: 2 };
+const NOTE_B = { path: "Papers/TOX.md", title: "TOX 综述", kind: "paper", updatedAt: 1 };
+const VAULT: Record<string, (input?: { path?: string }) => unknown> = {
+	overview: () => ({
+		state: "bound",
+		binding: { vaultId: "v", revision: 7, label: "Lab Vault" },
+		project: "liver-hcc",
+		index: { coverage: "ready", noteCount: 3 },
+		recentNotes: [NOTE_A],
+	}),
+	graph: () => ({
+		nodes: [
+			{ path: NOTE_A.path, title: NOTE_A.title, kind: "method", degree: 2 },
+			{ path: NOTE_B.path, title: NOTE_B.title, kind: "paper", degree: 1 },
+			{ path: "Ideas/Niche.md", title: "生态位", kind: "idea", degree: 1 },
+		],
+		edges: [
+			{ source: NOTE_A.path, target: NOTE_B.path },
+			{ source: NOTE_A.path, target: "Ideas/Niche.md" },
+		],
+		totalNotes: 3,
+	}),
+	recentByCategory: () => ({ groups: { paper: [NOTE_B], method: [NOTE_A] } }),
+	readNote: (input) => ({
+		path: input?.path,
+		missing: false,
+		title: "QC 口径",
+		kind: "method",
+		text: "线粒体占比超过 15% 的样本剔除。",
+		startLine: 1,
+		endLine: 1,
+		totalLines: 1,
+		truncated: false,
+	}),
+};
+
 function stubMemory() {
 	const pi = {
 		memoryEntries: vi.fn(async () => ({
@@ -55,7 +91,6 @@ function stubMemory() {
 			project: [PROJECT, NOTE],
 			global: [GLOBAL],
 		})),
-		memoryRevisions: vi.fn(async () => ({ total: 1, items: [] })),
 		listBots: vi.fn(async () => [{ id: "review", name: "review", avatar: "mantis" }]),
 		memoryCreate: vi.fn(async () => ({
 			ref: { layer: "global", kind: "file", file: "n.md" },
@@ -65,6 +100,9 @@ function stubMemory() {
 		memoryDelete: vi.fn(async () => ({ removed: true })),
 		memoryUndo: vi.fn(async () => ({})),
 		memoryClearProject: vi.fn(async () => ({ cleared: 1 })),
+		knowledgeRead: vi.fn(async ({ query, input }: { query: string; input?: { path?: string } }) =>
+			VAULT[query]?.(input),
+		),
 	};
 	vi.stubGlobal("pi", pi);
 	return pi;
@@ -86,51 +124,46 @@ afterEach(() => {
 
 const tab = (name: RegExp) => screen.getByRole("tab", { name });
 
-describe("KnowledgeMemoryView", () => {
-	it("opens on the Wiki graph with the sample concept network", () => {
+describe("KnowledgeMemoryView (pi-knowledge read topic)", () => {
+	it("draws the Wiki graph from the bound Vault, scoped to the current project", async () => {
 		render(<KnowledgeMemoryView />);
 		expect(screen.getByRole("heading", { name: "知识与记忆" })).toBeTruthy();
-		expect(tab(/^Wiki 网络/).getAttribute("aria-selected")).toBe("true");
 		const graph = screen.getByRole("img", { name: "科研概念 Wiki 关系网" });
-		expect(within(graph).getByText("[[TOX]]")).toBeTruthy();
-		expect(graph.querySelectorAll("[data-node-id]")).toHaveLength(7);
-		fireEvent.click(screen.getByRole("tab", { name: "词条目录" }));
-		expect(screen.getAllByRole("button", { name: "查看关联" })).toHaveLength(7);
+		await waitFor(() => expect(graph.querySelectorAll("[data-node-id]")).toHaveLength(3));
+		expect(within(graph).getByText("[[QC 口径]]")).toBeTruthy();
+		expect(screen.getByRole("status").textContent).toBe("「Lab Vault」· 项目 liver-hcc · 3 篇笔记");
+		expect(window.pi.knowledgeRead).toHaveBeenCalledWith({ query: "overview", cwd: "/work/liver-hcc" });
+		expect(window.pi.knowledgeRead).toHaveBeenCalledWith({
+			query: "graph",
+			input: { revision: 7, limit: 160 },
+			cwd: "/work/liver-hcc",
+		});
 	});
 
-	it("switches across the three layers", () => {
+	it("lists recent notes and reads one through readNote with the bound revision", async () => {
 		render(<KnowledgeMemoryView initialLayer="knowledge" />);
-		expect(screen.getByText("sample_metadata_48patients.csv")).toBeTruthy();
-		fireEvent.click(tab(/^记忆/));
-		fireEvent.click(tab(/^Wiki 网络/));
-		expect(screen.getByRole("img", { name: "科研概念 Wiki 关系网" })).toBeTruthy();
-		fireEvent.click(tab(/^知识库/));
-		fireEvent.click(screen.getByRole("tab", { name: /^样本表格/ }));
-		expect(screen.queryByText("GSE214092_HCC_48paired_raw.h5ad")).toBeNull();
-	});
-
-	it("reads a paper, jumps to a highlighted Wiki entry and cites a passage into memory", () => {
-		render(<KnowledgeMemoryView initialLayer="knowledge" />);
-		fireEvent.click(screen.getAllByRole("button", { name: "阅读原文" })[0] as HTMLElement);
+		expect(await screen.findByText("TOX 综述")).toBeTruthy();
+		fireEvent.doubleClick(screen.getByRole("button", { name: "QC 口径" }));
 		const reader = screen.getByTestId("kn-reader");
-		expect(within(reader).getByText("摘要（Abstract）")).toBeTruthy();
-		expect(screen.getByText("● 正在左侧阅读原文")).toBeTruthy();
-		fireEvent.click(within(reader).getAllByRole("button", { name: "+ 摘录为记忆" })[0] as HTMLElement);
-		expect(useToastsStore.getState().toasts.at(-1)?.titleKey).toBe("memoryPage.v2.toast.cited");
-		fireEvent.click(within(reader).getAllByTitle("点击跳转至 Wiki 词条 [[TOX]]")[0] as HTMLElement);
-		expect(tab(/^Wiki 网络/).getAttribute("aria-selected")).toBe("true");
-		expect(screen.getByRole("complementary").textContent).toContain("[[TOX]]");
+		expect(await within(reader).findByText("线粒体占比超过 15% 的样本剔除。")).toBeTruthy();
+		expect(window.pi.knowledgeRead).toHaveBeenCalledWith({
+			query: "readNote",
+			input: { path: "Methods/QC.md", revision: 7 },
+			cwd: "/work/liver-hcc",
+		});
 	});
 
-	it("shows the CSV table with the excluded QC row flagged", () => {
+	it("says so when no Vault is bound", async () => {
+		VAULT.overview = () => ({
+			state: "unconfigured",
+			binding: null,
+			project: null,
+			index: null,
+			recentNotes: [],
+		});
 		render(<KnowledgeMemoryView initialLayer="knowledge" />);
-		fireEvent.doubleClick(screen.getByRole("button", { name: "sample_metadata_48patients.csv" }));
-		const reader = screen.getByTestId("kn-reader");
-		const flagged = within(reader).getByText("Excluded (>15%)").closest("tr");
-		expect(flagged?.hasAttribute("data-warn")).toBe(true);
-		expect(within(reader).getByText("第 07 行质控标注（S07_Tumor）")).toBeTruthy();
-		fireEvent.click(within(reader).getByRole("button", { name: "← 返回知识库" }));
-		expect(screen.queryByTestId("kn-reader")).toBeNull();
+		await waitFor(() => expect(screen.getByRole("status").textContent).toContain("还没有绑定知识库 Vault"));
+		expect(window.pi.knowledgeRead).toHaveBeenCalledTimes(1);
 	});
 });
 
@@ -168,7 +201,13 @@ describe("KnowledgeMemoryView memory layer (host memory API)", () => {
 		);
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 		fireEvent.click(screen.getByRole("button", { name: "撤销" }));
-		await waitFor(() => expect(pi.memoryUndo).toHaveBeenCalledWith("/work/liver-hcc", 42));
+		await waitFor(() =>
+			expect(pi.memoryUndo).toHaveBeenCalledWith("/work/liver-hcc", {
+				kind: "file",
+				layer: "global",
+				revisionId: 42,
+			}),
+		);
 
 		fireEvent.click(screen.getByRole("button", { name: "+ 记一条" }));
 		const add = screen.getByRole("dialog");

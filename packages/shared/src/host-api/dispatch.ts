@@ -186,9 +186,6 @@ export const DispatchChangedSchema = Type.Object(
 );
 export type DispatchChanged = Static<typeof DispatchChangedSchema>;
 
-const TASK_ID = Type.String({ minLength: 1, maxLength: 80, pattern: "^[A-Za-z0-9_-]+$" });
-
-/** 用户发给某个 bot 的频道消息：正文上限与分派器收进任务书的上限相同（去掉控制符之后计）。 */
 export const CHANNEL_MESSAGE_MAX = 4000;
 /** 用户从界面发的消息写进全局频道的这个主题。 */
 export const USER_CHANNEL_TOPIC = "inbox";
@@ -215,19 +212,8 @@ export const DispatchContract = defineDomain("dispatch", {
 	methods: {
 		/** 留痕分页（新到旧），可按 bot 过滤。 */
 		listDispatchEvents: { args: Type.Tuple([DispatchEventQuerySchema]), result: DispatchEventPageSchema },
-		/** 追赶摘要：发生过的从宿主记的「上次看过」起算。 */
-		getCatchUp: { args: Type.Tuple([]), result: CatchUpSchema },
-		/** 用户看过了（只认主窗口主框架）：只推进「发生过的」起点，不清等你定的事。 */
-		markCatchUpSeen: { args: Type.Tuple([]), result: CatchUpSchema },
-		/** 用户处理掉一件等你定的回报（只认主窗口主框架）；等确认的任务要经确认 bot 才会起。 */
-		resolveDispatchTask: { args: Type.Tuple([TASK_ID]), result: CatchUpSchema },
 		/** 日程：时间窗里各 bot 的例行任务应触发时刻（croner 计算）。 */
 		listUpcomingRuns: { args: Type.Tuple([UpcomingQuerySchema]), result: Type.Array(UpcomingRunSchema) },
-		/**
-		 * 用户给某个 bot 发一条频道消息（只认主窗口主框架）：宿主签名后写进全局频道，唤醒走分派器的正常规则
-		 * （未确认的非自带 bot 进「等你确认」）。模型工具与插件没有通往这里的路径。
-		 */
-		postChannelMessage: { args: Type.Tuple([ChannelMessageInputSchema]), result: Type.Null() },
 		/**
 		 * 日程页「立即试跑」（只认主窗口主框架）：把某个 bot 定义里的第几条例行任务现在就放进分派队列，
 		 * 确认、项目信任、后台开关与运行记录都照到点的规矩走。

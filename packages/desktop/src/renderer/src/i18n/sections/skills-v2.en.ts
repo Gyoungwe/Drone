@@ -73,7 +73,8 @@ export const enSkillsV2: typeof zhSkillsV2 = {
 	gotoBot: "Go to bot settings ↗",
 	openConfigFile: "Open config file",
 	openSettings: "Open settings",
-	configSubtitle: "Credentials and addresses stay where they were",
+	configSubtitle:
+		"Secrets go to the system keychain, never into settings or logs; addresses and switches stay in Drone settings",
 	uninstallTitle: "Uninstall “{name}”?",
 	uninstallBody: "No bot will be able to use it afterwards; you can add it again later.",
 	disableTitle: "Disable MCP server “{name}”?",
@@ -114,7 +115,7 @@ export const enSkillsV2: typeof zhSkillsV2 = {
 	plugin: {
 		title: "Add a Pi plugin",
 		subtitle:
-			"npm packages, Git repositories or local plugin folders; Git and local are read and checked before installing",
+			"npm packages, Git repositories or local plugin folders; name, version and source are read and checked before installing",
 		source: "Source",
 		sources: { npm: "npm package", git: "Git repository", local: "Local extension (.ts)" },
 		specLabel: {
@@ -126,6 +127,7 @@ export const enSkillsV2: typeof zhSkillsV2 = {
 		browse: "Choose folder…",
 		browseFile: "Choose file…",
 		install: "Install plugin",
+		installTitle: "Install “{name}” {version}?",
 		installing: "Installing…",
 		installed: "Plugin installed",
 		resolved: "Source",
@@ -137,5 +139,32 @@ export const enSkillsV2: typeof zhSkillsV2 = {
 		commit: "Git commit",
 		none: "None",
 		conflict: "A plugin with this name is already installed ({source} · {scope}); uninstall it first.",
+		inProcess:
+			"Once installed it runs in the same process as Drone / Pi and can use the network, files and subprocesses that process can; Drone does not block its network access. Installing means you agree to run this code; later network use is not asked again.",
+	},
+	cred: {
+		saved: "Saved login",
+		on: "Saved",
+		off: "Not saved",
+		noKeychain:
+			"No usable system keychain on this machine, so nothing can be saved; the extension falls back to its own settings or environment.",
+		apiKey: "Web API key",
+		libraryType: "Library type",
+		user: "Personal",
+		group: "Group",
+		libraryId: "Library ID",
+		localApiKey: "Local Zotero key",
+		localHint: "Only needed to write through the Zotero app on this machine.",
+		save: "Save to keychain",
+		forget: "Forget saved login",
+		institutionName: "Institution",
+		ezproxy: "EZproxy template",
+		ezproxyHint: "e.g. https://login.ezproxy.example.edu/login?url={url}",
+		openUrl: "OpenURL resolver",
+		autoDownload: "Download full texts automatically",
+		perTaskLimit: "Downloads per task",
+		loggedIn: "Institution session",
+		openLogin: "Open institution login",
+		clearSession: "Clear session",
 	},
 };

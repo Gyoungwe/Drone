@@ -11,7 +11,7 @@ import {
 	type Refusal,
 } from "./release-compatibility";
 
-const CATALOG_URL = "https://api.github.com/repos/Gyoungwe/drone-plugins/releases";
+const CATALOG_URL = "https://api.github.com/repos/Gyoungwe/drone-pi-extensions/releases";
 const RELEASE_HOSTS = new Set([
 	"api.github.com",
 	"github.com",
@@ -23,7 +23,7 @@ const CATALOG_TTL_MS = 60_000;
 const CATALOG_LIMIT = 8 * 1024 * 1024;
 /** GitHub lists releases newest first, 30 per page; older pages past this bound are not read. */
 const CATALOG_PAGES = 10;
-const CATALOG_PAGE_PATH = /^\/(?:repos\/Gyoungwe\/drone-plugins|repositories\/\d+)\/releases$/u;
+const CATALOG_PAGE_PATH = /^\/(?:repos\/Gyoungwe\/drone-pi-extensions|repositories\/\d+)\/releases$/u;
 /** At most this many stable releases, newest first, are downloaded to find one this host can run. */
 const COMPATIBLE_ATTEMPTS = 5;
 const CHECKSUM_LIMIT = 8 * 1024;
@@ -73,7 +73,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
 }
 
 function releaseUrl(value: string, base?: URL): URL {
-	const url = URL.parse(value, base);
+	const url = URL.parse(value, base?.href);
 	if (
 		url?.protocol !== "https:" ||
 		!RELEASE_HOSTS.has(url.hostname) ||

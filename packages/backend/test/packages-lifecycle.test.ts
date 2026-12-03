@@ -2,7 +2,6 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import type { PackageReplacementHost } from "../src/services/package-replacement";
 import {
 	type PackageManager,
 	type PackageManagerProgressEvent,
@@ -61,29 +60,55 @@ function managerFixture(configured: Array<{ source: string; scope: "user" | "pro
 	} satisfies PackageManager & { configured: typeof configured; installed: string[] };
 }
 
+/** Let the fixture report the version an install wrote (`npm:<name>@<version>` → `<version>`). */
+async function reportsInstalledVersion(manager: ReturnType<typeof managerFixture>) {
+	const installed = join(await mkdtemp(join(tmpdir(), "drone-package-install-")), "node_modules", "pkg");
+	await mkdir(installed, { recursive: true });
+	const pinned = manager as typeof manager & { getInstalledPath?: () => string };
+	pinned.getInstalledPath = () => installed;
+	const install = manager.installAndPersist.getMockImplementation();
+	manager.installAndPersist.mockImplementation(async (source: string) => {
+		await install?.(source);
+		await writeFile(join(installed, "package.json"), JSON.stringify({ version: source.split("@").at(-1) }));
+	});
+	return manager;
+}
+
 describe("PackageService lifecycle receipts", () => {
 	it("records staging, verification and current-session reload for install", async () => {
-		const manager = managerFixture();
+		const manager = await reportsInstalledVersion(managerFixture());
 		const { service, reload } = harness({ manager });
 
-		const receipt = await service.installPackage("example-extension");
+		const receipt = await service.installPackage("example-extension", "2.3.0");
 
 		expect(receipt).toMatchObject({
 			operation: "install",
 			packageName: "example-extension",
-			source: "npm:example-extension",
+			source: "npm:example-extension@2.3.0",
+			version: "2.3.0",
 			status: "succeeded",
 			effect: "current-session",
 		});
 		expect(receipt.events.map((event) => event.type)).toEqual(["staged", "verified", "enabled", "reloaded"]);
 		expect(reload).toHaveBeenCalledOnce();
+		// Exactly the confirmed version, never whatever npm calls latest at install time.
+		expect(manager.installAndPersist).toHaveBeenCalledWith("npm:example-extension@2.3.0");
+	});
+
+	it("refuses an install without an exact version", async () => {
+		const manager = managerFixture();
+		const { service } = harness({ manager });
+
+		for (const version of ["latest", "^2.3.0", ""])
+			expect((await service.installPackage("example-extension", version)).error?.code).toBe("invalid-source");
+		expect(manager.installAndPersist).not.toHaveBeenCalled();
 	});
 
 	it("reports a streaming session as next-session instead of claiming a reload", async () => {
-		const manager = managerFixture();
+		const manager = await reportsInstalledVersion(managerFixture());
 		const { service, reload } = harness({ manager, streaming: true });
 
-		const receipt = await service.installPackage("example-extension");
+		const receipt = await service.installPackage("example-extension", "2.3.0");
 
 		expect(receipt.effect).toBe("next-session");
 		expect(receipt.deferredSessionIds).toEqual(["session-1"]);
@@ -96,7 +121,7 @@ describe("PackageService lifecycle receipts", () => {
 		manager.installAndPersist.mockRejectedValue(new Error("spawn npm ENOENT"));
 		const { service } = harness({ manager });
 
-		const receipt = await service.installPackage("example-extension");
+		const receipt = await service.installPackage("example-extension", "2.3.0");
 
 		expect(receipt.status).toBe("failed");
 		expect(receipt.error).toMatchObject({ code: "unavailable", retryable: true });
@@ -115,6 +140,22 @@ describe("PackageService lifecycle receipts", () => {
 		expect(remove.error?.code).toBe("builtin");
 		expect(manager.update).not.toHaveBeenCalled();
 		expect(manager.removeAndPersist).not.toHaveBeenCalled();
+	});
+
+	it("refuses a second, user-level copy of a bundled extension but lets an old copy be removed", async () => {
+		const manager = managerFixture([{ source: "npm:@gyoungwe/pi-knowledge", scope: "user" }]);
+		const { service } = harness({ manager });
+
+		for (const receipt of [
+			await service.installPackage("@gyoungwe/pi-knowledge", "1.0.0"),
+			await service.updatePackage("@gyoungwe/pi-knowledge"),
+			await service.rollbackPackage("@gyoungwe/pi-core", "0.3.0"),
+		])
+			expect(receipt.error?.code).toBe("builtin");
+		expect(manager.installAndPersist).not.toHaveBeenCalled();
+		expect(manager.update).not.toHaveBeenCalled();
+		const remove = await service.removePackage("npm:@gyoungwe/pi-knowledge", "user");
+		expect(remove.status).toBe("succeeded");
 	});
 
 	it("does not claim a package was disabled when removal returns no change", async () => {
@@ -258,58 +299,6 @@ it("keeps idle and streaming SDK sessions on v1 while a concurrent create and re
 			})),
 		);
 	} finally {
-		await backend.dispose();
-		vi.unstubAllEnvs();
-		await rm(root, { recursive: true, force: true });
-	}
-});
-
-it("clears a verified worker candidate after readiness fails and records the confirmed rollback", async () => {
-	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-sdk-package-rollback-")));
-	const { backend, name, host } = await sdkPackageFixture(root);
-	const pending = Promise.withResolvers<void>();
-	const disposed = Promise.withResolvers<void>();
-	let update: ReturnType<typeof backend.packages.updatePackage> | undefined;
-	try {
-		const { sessionId } = await backend.createSession({});
-		const managed: PackageReplacementHost = {
-			...host,
-			inspect: async ({ path }) => ({
-				sources: [{ pluginId: name, packageRoot: path, entrypoint: join(path, "extension.mjs") }],
-			}),
-			transition: async (_location, _sources, action) => {
-				await disposed.promise;
-				return action(true, vi.fn());
-			},
-			onCandidatePending: () => pending.resolve(),
-			probe: async () => {
-				throw new Error("private /test/guest.log with fixture credential");
-			},
-		};
-		update = backend.packages.updatePackage(name, managed);
-		await Promise.race([
-			pending.promise,
-			update.then(() => {
-				throw new Error("Candidate did not remain pending");
-			}),
-		]);
-		expectSessionPackage(await backend.getLoadedResources(sessionId), "1.0.0", "2.0.0");
-		disposed.resolve();
-		const receipt = await update;
-		expect(receipt).toMatchObject({ status: "failed", previousVersion: "1.0.0", version: "1.0.0" });
-		expectSessionPackage(await backend.getLoadedResources(sessionId), "1.0.0");
-		const { trace, steps } = await closeWithLifecycleTrace(backend, sessionId);
-		expect(steps).toEqual([
-			{ package: name, version: "2.0.0", stage: "staged" },
-			{ package: name, version: "2.0.0", stage: "verified" },
-			{ package: name, version: "1.0.0", stage: "drained" },
-			{ package: name, version: "2.0.0", stage: "failed" },
-			{ package: name, version: "1.0.0", stage: "rolled_back" },
-		]);
-		expect(trace).not.toContain("/test/guest.log");
-	} finally {
-		disposed.resolve();
-		await update;
 		await backend.dispose();
 		vi.unstubAllEnvs();
 		await rm(root, { recursive: true, force: true });

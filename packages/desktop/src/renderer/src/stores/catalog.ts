@@ -9,7 +9,6 @@ import {
 import { create } from "zustand";
 import { getPi } from "../api";
 import { useSettingsStore } from "./settings";
-import { useUiPluginsStore } from "./ui-plugins";
 
 interface CatalogStore {
 	/** 扩展面板分段：浏览社区 / 已加载（进 store 保「切面板往返不丢 tab」） */
@@ -47,8 +46,8 @@ interface CatalogStore {
 	setCatalogType: (type: "" | CatalogPackageType) => void;
 	/** 搜索社区包目录；append=true 时加载下一页并追加 */
 	searchCatalog: (append?: boolean) => Promise<void>;
-	/** 安装社区包（用户级），成功后刷新已配置列表与已加载资源 */
-	installCatalogPackage: (name: string) => Promise<void>;
+	/** 安装社区包的确切版本（确认框显示的版本，用户级），成功后刷新已配置列表与已加载资源 */
+	installCatalogPackage: (name: string, version: string) => Promise<void>;
 	/** 更新已安装社区包到 registry 最新版本 */
 	updateCatalogPackage: (name: string) => Promise<void>;
 	/** 卸载已配置的包，成功后刷新已配置列表与已加载资源 */
@@ -144,14 +143,14 @@ export const useCatalogStore = create<CatalogStore>((set, get) => {
 			}
 		},
 
-		installCatalogPackage: async (name) => {
+		installCatalogPackage: async (name, version) => {
 			set((state) => {
 				const installErrors = { ...state.installErrors };
 				delete installErrors[name];
 				return { installingNames: { ...state.installingNames, [name]: true }, installErrors };
 			});
 			try {
-				const receipt = await getPi().installPackage(name);
+				const receipt = await getPi().installPackage(name, version);
 				get().recordLifecycleReceipt(receipt);
 				if (receipt.status === "failed") {
 					set((state) => ({
@@ -164,7 +163,6 @@ export const useCatalogStore = create<CatalogStore>((set, get) => {
 				}
 				await get().refreshConfiguredPackages();
 				void useSettingsStore.getState().refresh();
-				void useUiPluginsStore.getState().loadAll();
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				set((state) => ({
@@ -199,7 +197,6 @@ export const useCatalogStore = create<CatalogStore>((set, get) => {
 				}
 				await get().refreshConfiguredPackages();
 				void useSettingsStore.getState().refresh();
-				void useUiPluginsStore.getState().loadAll();
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				set((state) => ({
@@ -276,7 +273,6 @@ export const useCatalogStore = create<CatalogStore>((set, get) => {
 				}
 				await get().refreshConfiguredPackages();
 				void useSettingsStore.getState().refresh();
-				void useUiPluginsStore.getState().loadAll();
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				set((state) => ({

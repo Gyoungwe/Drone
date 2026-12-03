@@ -154,6 +154,24 @@ describe("bot definition confirmation in the V2 permission card", () => {
 	});
 });
 
+describe("explicit confirmation (candidate adoption, extension confirm)", () => {
+	it("offers only deny / allow and ignores the remember shortcuts", async () => {
+		const bridge = stubPi();
+		render(<PermissionCard sessionId="s1" />);
+		show({ ...toolRequest, explicit: true });
+		expect(screen.queryByText("本项目总是允许")).toBeNull();
+		expect(screen.queryByText("本会话允许")).toBeNull();
+		expect(screen.getByText("允许")).toBeTruthy();
+		await act(async () => {
+			fireEvent.keyDown(window, { key: "s" });
+			fireEvent.keyDown(window, { key: "A" });
+		});
+		expect(bridge.respondPermission).not.toHaveBeenCalled();
+		expect(approvalShortcut("Enter", { explicit: true }, false)).toBe("allow");
+		expect(approvalShortcut("s", { explicit: true }, false)).toBeNull();
+	});
+});
+
 describe("bot confirmation: kind field, keys and hostile text", () => {
 	it("keeps the protection when the host rewords or translates the text (kind decides)", async () => {
 		const bridge = stubPi();

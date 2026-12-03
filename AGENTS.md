@@ -2,7 +2,7 @@
 
 ## 仓库定位
 
-本仓发布 Drone 界面和科研 harness（凭据应答、宿主事件、任务授权、计算工具、存储登记、bot 子会话等）。领域能力是纯 Pi extension（扩展），由 [drone-pi-extensions](https://github.com/Gyoungwe/drone-pi-extensions)（本机目录 `../drone-plugins`）发布，装进普通 Pi 就能用、不依赖 Drone；本仓把它们随 App 内置、同进程运行，第三方扩展像原生 Pi 一样运行。用词统一为 extension（扩展），扩展不带界面，界面由本仓自带。接法见[纯 Pi extension 约定](https://github.com/Gyoungwe/drone-pi-extensions/blob/main/docs/PI-EXTENSION-CONVENTIONS.md)。`plugin-api` 不再发版：Node 工具代码挪进扩展仓后停止维护。下文及 skill 中“插件”、托管运行时、P5 等描述属于正在退役的托管模式。
+本仓发布 Drone 界面和科研 harness（凭据应答、宿主事件、任务授权、计算工具、存储登记、bot 子会话等）。领域能力是纯 Pi extension（扩展），由 [drone-pi-extensions](https://github.com/Gyoungwe/drone-pi-extensions)（本机目录 `../drone-pi-extensions`）发布，装进普通 Pi 就能用、不依赖 Drone；本仓把它们随 App 内置、同进程运行，第三方扩展像原生 Pi 一样运行。用词统一为 extension（扩展），扩展不带界面，界面由本仓自带。接法见[纯 Pi extension 约定](https://github.com/Gyoungwe/drone-pi-extensions/blob/main/docs/PI-EXTENSION-CONVENTIONS.md)。`plugin-api` 不再发版：Node 工具代码挪进扩展仓后停止维护。下文及 skill 中“插件”、托管运行时、P5 等描述属于正在退役的托管模式。
 
 改代码前读 [项目索引](docs/INDEX.md)。插件改动用 [drone-plugin-dev](.agents/skills/drone-plugin-dev/SKILL.md)，双仓用 [drone-maintenance](.agents/skills/drone-maintenance/SKILL.md)，删旧轨/合包/拆大文件用 [drone-slimming](.agents/skills/drone-slimming/SKILL.md)。详细约束见 [维护红线](.agents/skills/drone-maintenance/references/red-lines.md)。
 

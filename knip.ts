@@ -1,14 +1,4 @@
-import { readFileSync } from "node:fs";
 import type { KnipConfig } from "knip";
-
-// plugin-api publishes dist/*.js; map each public subpath back to its source so
-// public contracts never show up as "unused files".
-const pluginApiExports: Record<string, { import: string }> = JSON.parse(
-	readFileSync(new URL("./packages/plugin-api/package.json", import.meta.url), "utf8"),
-).exports;
-const pluginApiEntries = Object.values(pluginApiExports).map((target) =>
-	target.import.replace(/^\.\/dist\//, "src/").replace(/\.js$/, ".ts"),
-);
 
 const config: KnipConfig = {
 	workspaces: {
@@ -25,10 +15,6 @@ const config: KnipConfig = {
 				"scripts/**/*.{mjs,ts,tsx}",
 			],
 			project: ["src/**/*.{ts,tsx}", "scripts/**/*.{mjs,ts,tsx}"],
-		},
-		"packages/plugin-api": {
-			entry: pluginApiEntries,
-			project: ["src/**/*.ts", "test/**/*.{ts,mts,mjs}"],
 		},
 		"packages/*": {
 			project: ["src/**/*.{ts,tsx,mts,mjs}", "test/**/*.{ts,tsx,mts,mjs}"],

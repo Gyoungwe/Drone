@@ -15,6 +15,7 @@ import {
 	type PackageSourceRecord,
 	type PackageSourceRequest,
 } from "@drone/shared";
+import { BUNDLED_EXTENSIONS } from "../extensions/bundled";
 import { createLogger } from "../log";
 import { fetchPackageCatalog } from "../packages/catalog";
 import {
@@ -33,11 +34,6 @@ import {
 	recordPackageLifecycle,
 	relevantPackageSessions,
 } from "./package-lifecycle";
-import {
-	type PackageReplacementDisk,
-	type PackageReplacementHost,
-	replaceInstalledPackage,
-} from "./package-replacement";
 import type { SessionPackageVersions } from "./session-package-versions";
 
 const log = createLogger("backend");
@@ -56,7 +52,6 @@ export interface PackageManager {
 	setProgressCallback?(callback: ((event: PackageManagerProgressEvent) => void) | undefined): void;
 	getInstalledPath?(source: string, scope: PackageScope): string | undefined;
 	refresh?(): Promise<void>;
-	prepareReplacement?(receipt: PackageLifecycleReceipt): Promise<PackageReplacementDisk>;
 }
 
 export interface PackageManagerProgressEvent {
@@ -86,18 +81,11 @@ export interface PackageServiceDependencies {
 export interface PackageServicePort {
 	searchPackages(query: string, type?: CatalogPackageType | "", page?: number): Promise<CatalogSearchResult>;
 	listConfiguredPackages(): Promise<ConfiguredPackageInfo[]>;
-	installPackage(name: string, host?: PackageReplacementHost): Promise<PackageLifecycleReceipt>;
-	updatePackage(name: string, host?: PackageReplacementHost): Promise<PackageLifecycleReceipt>;
-	rollbackPackage(
-		name: string,
-		version: string,
-		host?: PackageReplacementHost,
-	): Promise<PackageLifecycleReceipt>;
-	removePackage(
-		source: string,
-		scope: PackageScope,
-		host?: PackageReplacementHost,
-	): Promise<PackageLifecycleReceipt>;
+	/** Install exactly the version the user confirmed (`npm:<name>@<version>`, user scope). */
+	installPackage(name: string, version: string): Promise<PackageLifecycleReceipt>;
+	updatePackage(name: string): Promise<PackageLifecycleReceipt>;
+	rollbackPackage(name: string, version: string): Promise<PackageLifecycleReceipt>;
+	removePackage(source: string, scope: PackageScope): Promise<PackageLifecycleReceipt>;
 	previewPluginSource?(request: PackageSourceRequest): Promise<PackageSourcePreview>;
 	installPluginSource?(request: PackageSourceRequest, integrity: string): Promise<PackageSourceInstallResult>;
 	listPluginSources?(): Promise<PackageSourceRecord[]>;
@@ -127,30 +115,22 @@ export class PackageService implements PackageServicePort {
 		return packages.map(({ source, scope }) => ({ source, scope }));
 	}
 
-	async installPackage(name: string, host?: PackageReplacementHost): Promise<PackageLifecycleReceipt> {
-		return this.runOperation("install", name, `npm:${name}`, "user", host);
+	async installPackage(name: string, version: string): Promise<PackageLifecycleReceipt> {
+		return this.runOperation("install", name, `npm:${name}@${version}`, "user");
 	}
 
-	async updatePackage(name: string, host?: PackageReplacementHost): Promise<PackageLifecycleReceipt> {
-		return this.runOperation("update", name, `npm:${name}`, undefined, host);
+	async updatePackage(name: string): Promise<PackageLifecycleReceipt> {
+		return this.runOperation("update", name, `npm:${name}`, undefined);
 	}
 
-	async rollbackPackage(
-		name: string,
-		version: string,
-		host?: PackageReplacementHost,
-	): Promise<PackageLifecycleReceipt> {
-		return this.runOperation("rollback", name, `npm:${name}@${version}`, undefined, host);
+	async rollbackPackage(name: string, version: string): Promise<PackageLifecycleReceipt> {
+		return this.runOperation("rollback", name, `npm:${name}@${version}`, undefined);
 	}
 
-	async removePackage(
-		source: string,
-		scope: PackageScope,
-		host?: PackageReplacementHost,
-	): Promise<PackageLifecycleReceipt> {
+	async removePackage(source: string, scope: PackageScope): Promise<PackageLifecycleReceipt> {
 		const staged = this.deps.sourceInstaller?.stagedPath(source, scope);
 		const target = staged ?? source;
-		const receipt = await this.runOperation("remove", npmPackageName(target) ?? target, target, scope, host);
+		const receipt = await this.runOperation("remove", npmPackageName(target) ?? target, target, scope);
 		if (staged && receipt.status === "succeeded") await this.deps.sourceInstaller?.discard(staged);
 		return receipt;
 	}
@@ -163,8 +143,7 @@ export class PackageService implements PackageServicePort {
 		request: PackageSourceRequest,
 		integrity: string,
 	): Promise<PackageSourceInstallResult> {
-		const install = (name: string, path: string) =>
-			this.runOperation("install", name, path, "user", undefined);
+		const install = (name: string, path: string) => this.runOperation("install", name, path, "user");
 		return this.sources().install(request, integrity, await this.configuredForSources(), install);
 	}
 
@@ -193,7 +172,16 @@ export class PackageService implements PackageServicePort {
 			throw Object.assign(new Error(`Built-in package cannot be changed: ${name}`), { code: "builtin" });
 	}
 
-	private assertRollbackVersion(version: string): void {
+	/**
+	 * The bundled pure Pi extensions are pinned by the installer lock; a user-level copy would load
+	 * twice. An old copy may still be removed.
+	 */
+	private assertNotBundled(name: string): void {
+		if (BUNDLED_EXTENSIONS.some((bundled) => bundled.name === name))
+			throw Object.assign(new Error(`${name} ships with Drone at its locked version`), { code: "builtin" });
+	}
+
+	private assertPackageVersion(version: string): void {
 		if (!isPackageVersion(version))
 			throw Object.assign(new Error(`Invalid package version: ${version}`), { code: "invalid-source" });
 	}
@@ -231,7 +219,6 @@ export class PackageService implements PackageServicePort {
 		packageName: string,
 		source: string,
 		scope: PackageScope | undefined,
-		host: PackageReplacementHost | undefined,
 	): Promise<PackageLifecycleReceipt> {
 		const receipt: PackageLifecycleReceipt = {
 			operation,
@@ -252,30 +239,17 @@ export class PackageService implements PackageServicePort {
 		this.mutating = true;
 		try {
 			this.assertNotBuiltin(packageName);
+			if (operation !== "remove") this.assertNotBundled(packageName);
 			const npm = source.startsWith("npm:");
 			if (npm) this.assertInstallableName(packageName);
-			const requestedVersion = operation === "rollback" ? source.slice(packageName.length + 5) : undefined;
-			if (requestedVersion !== undefined) this.assertRollbackVersion(requestedVersion);
+			const pinned = npm && (operation === "install" || operation === "rollback");
+			const requestedVersion = pinned ? source.slice(packageName.length + 5) : undefined;
+			if (requestedVersion !== undefined) this.assertPackageVersion(requestedVersion);
 			const expectedVersion = await this.resolveOperationSource(receipt, requestedVersion);
 			const manager = this.getPackageManager();
 			await manager.refresh?.();
 			receipt.scope = scope ?? this.configuredScope(manager, packageName) ?? "user";
-			if (host && npm && manager.prepareReplacement) {
-				const disk = await manager.prepareReplacement(receipt).catch(() => {
-					throw new Error("Package staging could not be prepared");
-				});
-				await replaceInstalledPackage(
-					receipt,
-					disk,
-					host,
-					this.deps.registry,
-					this.deps.packageVersions,
-					observeStages,
-					expectedVersion,
-				);
-			} else {
-				await this.runLegacy(receipt, manager, expectedVersion);
-			}
+			await this.runLegacy(receipt, manager, expectedVersion);
 			return receipt;
 		} catch (err) {
 			return failPackageOperation(receipt, err);

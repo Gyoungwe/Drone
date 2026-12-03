@@ -1,15 +1,6 @@
-import { SAMPLE_DOCS } from "./sample-docs";
-import { SAMPLE_EDGES, SAMPLE_MEMORIES, SAMPLE_NODES } from "./sample-graph";
 import type { KbCategory, KbData, KbDocument, LinkedMemory, WikiEdge, WikiNode } from "./types";
 
 /** 三层数据的纯变更：写入记忆（同步资料 / 词条的反向索引）、建链、加词条、导入资料，以及筛选。 */
-
-export const SAMPLE_DATA: KbData = {
-	docs: SAMPLE_DOCS,
-	nodes: SAMPLE_NODES,
-	edges: SAMPLE_EDGES,
-	memories: SAMPLE_MEMORIES,
-};
 
 /** 新记忆置顶；`solidify` 时把词条标为已固化并挂上记忆，否则挂到来源资料上。 */
 export function withMemory(data: KbData, mem: LinkedMemory, solidify = false): KbData {
@@ -42,10 +33,6 @@ export function withLink(data: KbData, edge: WikiEdge): KbData {
 export function withNode(data: KbData, node: WikiNode, edge: WikiEdge): KbData {
 	const nodes = [...data.nodes.map((n) => (n.id === edge.from ? addRelated(n, node.id) : n)), node];
 	return { ...data, nodes, edges: [...data.edges, edge] };
-}
-
-export function withDoc(data: KbData, doc: KbDocument): KbData {
-	return { ...data, docs: [doc, ...data.docs] };
 }
 
 const has = (text: string, q: string) => text.toLowerCase().includes(q);

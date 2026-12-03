@@ -1,12 +1,11 @@
 import type { SessionEvent } from "@drone/shared";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NativeSessionDelivery } from "../src/plugins/native-delivery";
 import type { SessionRegistry } from "../src/session/registry";
 import { SessionService } from "../src/session-service";
 
 const backends: SessionService[] = [];
-function harness(nativeDelivery?: NativeSessionDelivery) {
+function harness() {
 	const backend = new SessionService({ defaultCwd: "/tmp", projectTrust: false, permissionGates: false });
 	backends.push(backend);
 	const abort = vi.fn(async () => {});
@@ -16,7 +15,6 @@ function harness(nativeDelivery?: NativeSessionDelivery) {
 	};
 	internal.registry.add({
 		session: { sessionId: "s1", dispose: () => {}, abort } as unknown as AgentSession,
-		nativeDelivery,
 		unsubscribe: () => {},
 		cwd: "/tmp",
 	});
@@ -76,26 +74,6 @@ describe("model response silence at the backend delivery boundary", () => {
 			errorMessage: "abort failed token=[redacted]",
 		});
 		expect(h.received.some((e) => e.status === "timed-out")).toBe(false);
-	});
-	it("counts hidden provider deltas as activity and clears the warning on recovery", async () => {
-		const delivery = new NativeSessionDelivery(
-			() => ({ kind: "unconfirmed" }),
-			(left, right) => left === right,
-			() => [],
-		);
-		const h = harness(delivery);
-		h.emit({ type: "turn_start" });
-		await vi.advanceTimersByTimeAsync(60_000);
-		for (let i = 0; i < 12; i++) {
-			h.emit({
-				type: "message_update",
-				assistantMessageEvent: { type: "thinking_delta", delta: "thinking", contentIndex: 0 },
-			});
-			await vi.advanceTimersByTimeAsync(30_000);
-		}
-		expect(h.received).toContainEqual(expect.objectContaining({ type: "model_wait", status: "resumed" }));
-		expect(h.received.some((e) => e.type === "message_update")).toBe(false);
-		expect(h.abort).not.toHaveBeenCalled();
 	});
 	it("keeps ordinary provider deltas visible without a selected native delivery policy", async () => {
 		vi.stubEnv("DRONE_KNOWLEDGE_DIR", "/fixture/vault");

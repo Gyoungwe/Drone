@@ -5,12 +5,15 @@ import type {
 	CreateAgentSessionOptions,
 	CreateAgentSessionResult,
 } from "@earendil-works/pi-coding-agent";
+import { MAIN_BOT_ID } from "../bots/identity";
 import { type MainBotSource, mainBotLayers, mainBotModel } from "../bots/main-bot";
 import { CapabilityResourceLoader, SkillVisibility } from "../capabilities/resource-loader";
 import { CapabilityRuntime } from "../capabilities/runtime";
+import { bundlesPiCore } from "../extensions/bundled";
+import { makeHarnessExtension } from "../extensions/harness";
+import type { HarnessHost } from "../extensions/harness-host";
 import { createLogger } from "../log";
 import type { PermissionConfirm } from "../permissions/extension";
-import type { PluginNativeBootstrap } from "../plugins/coordinator";
 import type { ProjectResourceLoader } from "../project/trust-loader";
 import { AskGate } from "../session/ask-gate";
 import { inboxFor, observeInbox } from "../session/durable-inbox";
@@ -57,6 +60,7 @@ export interface SessionConstructionHost {
 	readonly storage: Pick<StorageRegistry, "registerDiscoveredRoot">;
 	readonly projectLoader: ProjectResourceLoader;
 	readonly packageVersions: SessionPackageVersions;
+	readonly harness: HarnessHost;
 	readonly bots?: MainBotSource;
 	getModelRuntime(): Promise<ModelRuntime>;
 	sessionExtensionDependencies(): SessionExtensionDependencies;
@@ -127,10 +131,16 @@ export class SessionConstructionService {
 			this.host.options.lazyCapabilities === false && !desktop?.academicPiRoot
 				? undefined
 				: new CapabilityRuntime(skillVisibility);
-		const nativeBootstrap = desktop?.nativeRuntime?.begin({ kind: "primary", readOnly });
-		const extensionFactories = capabilities
-			? [makeCapabilitySessionExtension(capabilities, desktop?.academicPiRoot)]
-			: undefined;
+		// Only a bundled pi-core writes main-session memory, as the main bot; otherwise nobody is answered.
+		const harness = this.host.harness;
+		const harnessDeps =
+			desktop && bundlesPiCore(harness.bundled())
+				? { ...harness.deps(), mainIdentity: { botId: MAIN_BOT_ID } }
+				: harness.deps();
+		const extensionFactories = [
+			...(readOnly ? [] : [makeHarnessExtension(harnessDeps, "main")]),
+			...(capabilities ? [makeCapabilitySessionExtension(capabilities, desktop?.academicPiRoot)] : []),
+		];
 		return {
 			gate,
 			askGate,
@@ -138,7 +148,6 @@ export class SessionConstructionService {
 			modeRef,
 			skillVisibility,
 			capabilities,
-			nativeBootstrap,
 			extensionFactories,
 		};
 	}
@@ -149,7 +158,7 @@ export class SessionConstructionService {
 		start: (options: CreateAgentSessionOptions) => Promise<CreateAgentSessionResult>,
 	): Promise<AgentSession> {
 		const prepared = this.prepare(cwd, readOnly);
-		const { nativeBootstrap, gate, askGate, capabilities, skillVisibility } = prepared;
+		const { gate, askGate, capabilities, skillVisibility } = prepared;
 		const agentDir = getAgentDir();
 		const packageSources = new SessionPackageSources(cwd, agentDir);
 		let created: AgentSession | undefined;
@@ -174,7 +183,6 @@ export class SessionConstructionService {
 					askGate,
 					capabilities,
 				),
-				...nativeDeliveryOptions(nativeBootstrap),
 			});
 			created = session;
 			this.bindCapabilities(session, extensionsResult, capabilities);
@@ -182,7 +190,7 @@ export class SessionConstructionService {
 			return session;
 		} catch (error) {
 			packageSources.dispose();
-			await this.failedConstruction(error, created, nativeBootstrap);
+			await this.failedConstruction(error, created);
 			throw error;
 		}
 	}
@@ -215,7 +223,7 @@ export class SessionConstructionService {
 		session: AgentSession,
 		cwd: string,
 		readOnly: boolean,
-		{ gate, askGate, modeRef, nativeBootstrap }: ReturnType<SessionConstructionService["prepare"]>,
+		{ gate, askGate, modeRef }: ReturnType<SessionConstructionService["prepare"]>,
 		packageVersions: ReturnType<typeof capturedPackageVersions>,
 		packageSources: SessionPackageSources,
 	): Promise<void> {
@@ -233,7 +241,6 @@ export class SessionConstructionService {
 			packageVersions,
 			readOnly: readOnly || undefined,
 			questionGate: askGate,
-			nativeDelivery: nativeBootstrap?.delivery,
 			unsubscribe: () => {
 				unsubscribeEvents();
 				diagnostics.dispose();
@@ -247,7 +254,6 @@ export class SessionConstructionService {
 			() => this.host.emitEvent(sessionId, { type: "extension_status", key: null, text: null }),
 			{ once: true },
 		);
-		nativeBootstrap?.bindSession(sessionId, () => this.host.sessionEngine.abort(session));
 		if (!readOnly) await this.host.traces.start(sessionId, session.sessionManager.getSessionDir());
 		await session.bindExtensions({
 			onError: diagnostics.onError,
@@ -274,6 +280,8 @@ export class SessionConstructionService {
 					if (!lifetime.aborted)
 						this.host.emitEvent(sessionId, { type: "extension_status", key, text: text ?? null });
 				},
+				(message, approved) =>
+					this.host.harness.authorizations.recordConfirmation(sessionId, message, approved),
 			),
 			mode: "rpc" as const,
 		};
@@ -345,34 +353,13 @@ export class SessionConstructionService {
 		});
 	}
 
-	private async failedConstruction(
-		error: unknown,
-		session?: AgentSession,
-		bootstrap?: PluginNativeBootstrap,
-	): Promise<void> {
-		if (session) this.host.registry.delete(session.sessionId);
-		const engine = await Promise.allSettled([
-			session ? this.host.sessionEngine.dispose(session) : Promise.resolve(),
-		]);
-		const results = [...engine, ...(await Promise.allSettled([bootstrap?.dispose()]))];
-		const failures = results.filter((result) => result.status === "rejected");
-		if (failures.length)
-			throw new AggregateError(
-				[error, ...failures.map((result) => result.reason)],
-				"Session creation and native plugin cleanup failed",
-			);
+	private async failedConstruction(error: unknown, session?: AgentSession): Promise<void> {
+		if (!session) return;
+		this.host.registry.delete(session.sessionId);
+		const [disposed] = await Promise.allSettled([this.host.sessionEngine.dispose(session)]);
+		if (disposed?.status === "rejected")
+			throw new AggregateError([error, disposed.reason], "Session creation and cleanup failed");
 	}
-}
-
-function nativeDeliveryOptions(bootstrap?: PluginNativeBootstrap): CreateAgentSessionOptions {
-	const delivery = bootstrap?.delivery;
-	if (!delivery) return {};
-	return {
-		hostDeliveryRunStart: (signal) => delivery.start(signal),
-		hostExportIsOrdinary: () => delivery.isOrdinaryForExport(),
-		hostExportBoundary: (input) => delivery.exportProjection(input),
-		hostDeliveryBoundary: (event, signal) => delivery.finalize(event, signal),
-	};
 }
 
 /** 取出可自动恢复的排队消息（最近 24 小时）；取出即清空，避免重复打开时二次投递。 */

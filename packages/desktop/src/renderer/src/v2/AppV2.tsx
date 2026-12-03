@@ -1,5 +1,4 @@
 import { useEffect } from "react";
-import { KnowledgeUiRoot } from "../components/knowledge/KnowledgeUiRoot";
 import { ExampleTaskDialog } from "../components/tasks/ExampleTaskDialog";
 import { WorkbenchNav } from "../components/workbench/WorkbenchNav";
 import { useAppBootstrap } from "../hooks/use-app-bootstrap";
@@ -75,7 +74,6 @@ export function AppV2() {
 			</div>
 			<SettingsSheet version={import.meta.env.DRONE_VERSION} />
 			<ExampleTaskDialog />
-			<KnowledgeUiRoot />
 			<DialogLayer />
 			<ToastStack />
 		</div>

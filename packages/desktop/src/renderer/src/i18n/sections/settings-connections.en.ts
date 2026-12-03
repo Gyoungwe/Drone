@@ -1,4 +1,3 @@
-import { enUiPlugins } from "../ui-plugins";
 import type { zhSettingsConnections } from "./settings-connections.zh";
 
 export const enSettingsConnections: typeof zhSettingsConnections = {
@@ -225,5 +224,4 @@ export const enSettingsConnections: typeof zhSettingsConnections = {
 		loadErrors: "{count} extensions failed to load",
 		hidden: "Hidden",
 	},
-	uiPlugins: enUiPlugins,
 };

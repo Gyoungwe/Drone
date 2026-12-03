@@ -1,39 +1,16 @@
 import { statSync } from "node:fs";
 import type { SessionMeta, SessionPackageVersion } from "@drone/shared";
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
-import type { NativeSessionDelivery } from "../plugins/native-delivery";
 import type { AskGate } from "./ask-gate";
 
 export interface RegisteredSession {
 	readonly questionGate?: AskGate;
-	readonly nativeKind?: "primary" | "child";
-	/** Host-only child policy fact; this is not a filesystem grant. */
-	readonly nativeChildFiles?: "none" | "read";
-	readonly nativeDelivery?: NativeSessionDelivery;
 	readonly packageVersions?: readonly SessionPackageVersion[];
 	session: AgentSession;
 	unsubscribe: () => void;
 	cwd: string;
 	/** 只读会话（subagent 产物检视）：prompt/fork/recall/setModel 等写操作全部拒绝 */
 	readOnly?: boolean;
-}
-
-/** The live entries plugin capabilities may resolve: primary sessions and running read-only children. */
-export interface SessionDirectory {
-	get(sessionId: string): RegisteredSession | undefined;
-	signalFor(entry: RegisteredSession): AbortSignal;
-}
-
-/** Children stay out of the primary registry (listing, reopen, close, reload) but resolve for plugin capabilities. */
-export function combinedSessionDirectory(
-	primary: SessionRegistry,
-	children: SessionRegistry,
-): SessionDirectory {
-	return {
-		get: (sessionId) => primary.get(sessionId) ?? children.get(sessionId),
-		signalFor: (entry) =>
-			(primary.get(entry.session.sessionId) === entry ? primary : children).signalFor(entry),
-	};
 }
 
 /** 维护 sessionId → AgentSession 实例 */

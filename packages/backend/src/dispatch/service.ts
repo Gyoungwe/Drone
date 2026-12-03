@@ -28,7 +28,6 @@ import { type DispatchHost, HostDispatcher } from "./dispatcher";
 import { type RoutineBot, RoutineClock, stripChannelControls, takeChannelMessages } from "./intake";
 import { dueBetween, routineIds } from "./routines";
 import { DispatchStore, waitsForUser } from "./store";
-import { HostIntervals } from "./ticker";
 
 const log = createLogger("dispatch-service");
 
@@ -71,8 +70,6 @@ export class DispatchService implements DispatchServicePort {
 	readonly dispatcher: HostDispatcher;
 	readonly channel: GlobalChannelWatcher;
 	readonly clock: RoutineClock;
-	/** 宿主的间隔任务（每日发现、知识维护）：随本服务停，睡醒时与例行任务一起核对。 */
-	readonly intervals = new HostIntervals();
 	private readonly now: () => number;
 	/** 频道签名密钥：只在本进程内存里，重启即换（上个进程写了、还没收的消息不再算数）。 */
 	private readonly channelKey = randomBytes(32);
@@ -108,7 +105,6 @@ export class DispatchService implements DispatchServicePort {
 	 * 已经起了的后台工作照常跑完。
 	 */
 	async stop(): Promise<void> {
-		this.intervals.stop();
 		this.dispatcher.stop();
 		await this.starting.catch(() => undefined);
 		this.channel.stop();
@@ -257,7 +253,6 @@ export class DispatchService implements DispatchServicePort {
 
 	async resume(): Promise<void> {
 		log.info("power resumed: checking routines");
-		this.intervals.resume();
 		await this.clock.check();
 	}
 

@@ -10,7 +10,6 @@ import type {
 	TrustRequest,
 } from "@drone/shared";
 import type { CapabilityRuntime } from "../capabilities/runtime";
-import type { KnowledgeUiServicePort } from "../knowledge/ui";
 import type { McpService } from "../mcp/service";
 import type { ProjectResourceLoader } from "../project/trust-loader";
 import type { AskGate } from "../session/ask-gate";
@@ -18,7 +17,7 @@ import type { ContextInjections } from "../session/context-injections";
 import type { ModelWaitMonitor } from "../session/model-wait";
 import type { EventRateTracker } from "../session/rates";
 import type { SessionRecovery } from "../session/recovery";
-import type { RegisteredSession, SessionDirectory, SessionRegistry } from "../session/registry";
+import type { RegisteredSession, SessionRegistry } from "../session/registry";
 import type { StreamGuard } from "../session/stream-guard";
 import type { SessionTraces } from "../session/traces";
 import type { ModelRuntime, SessionEngine } from "../session-engine/engine";
@@ -29,7 +28,6 @@ import type { SettingsService } from "../settings/settings";
 import type { StorageRegistry } from "../storage/registry";
 import type { SubagentPanelService } from "../tools/subagent";
 import type { ApprovalDecision, ApprovalService } from "./approvals";
-import type { KnowledgeSessionService } from "./knowledge-session";
 import type { PackageService } from "./packages";
 import type { PermissionSettingsService } from "./permissions";
 import type { ProjectTrustService } from "./project-trust";
@@ -60,15 +58,10 @@ export interface LiveSubagentControl {
 export interface SessionHost {
 	readonly options: SessionServiceOptions;
 	runtime: DroneRuntime;
-	readonly knowledge: KnowledgeUiServicePort;
-	knowledgeSession: KnowledgeSessionService;
 	readonly registry: SessionRegistry;
 	/** Running subagent children; resolvable by plugin capabilities only, never listed or reopened. */
-	readonly childSessions: SessionRegistry;
-	readonly pluginSessions: SessionDirectory;
-	readonly taskGrants: import("../plugins/task-grants").TaskGrantStore;
-	readonly readChecks: ReadonlyMap<string, (path: string) => Promise<boolean>>;
 	readonly decisions: import("./decision-fanout").DecisionFanout;
+	readonly harness: import("../extensions/harness-host").HarnessHost;
 	readonly askHandlers: Set<(req: AskRequest) => void>;
 	readonly trustHandlers: Set<(req: TrustRequest) => void>;
 	readonly loginHandlers: Set<(payload: LoginEventPayload) => void>;

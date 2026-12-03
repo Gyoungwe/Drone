@@ -1,4 +1,4 @@
-import type { KbFileExt, LinkedMemory, WikiEdge, WikiNode } from "./types";
+import type { KbFileExt, WikiEdge, WikiNode } from "./types";
 
 /** 静态原型示例数据（负责人原型原文）：Wiki 概念节点、语义边与已结晶的项目记忆。 */
 
@@ -114,36 +114,6 @@ export const SAMPLE_EDGES: WikiEdge[] = [
 	{ id: "e6", from: "w_gse", to: "w_tox", rel: "显著上调 +2.8", kind: "causal", curve: 22 },
 	{ id: "e7", from: "w_gse", to: "w_s07", rel: "剔除低质样本", kind: "qc", curve: -16 },
 	{ id: "e8", from: "w_gse", to: "w_fig", rel: "产出交付", kind: "delivery", curve: 18 },
-];
-
-export const SAMPLE_MEMORIES: LinkedMemory[] = [
-	{
-		id: "m_1",
-		category: "质控口径",
-		content:
-			"GSE214092 质控标准：剔除线粒体基因占比 > 15% 的样本，第 7 号样本 S07_Tumor（mt=24.8%）已确认剔除，保留 47 例。",
-		wikiId: "w_s07",
-		docId: "doc_gse",
-		recalled: 6,
-	},
-	{
-		id: "m_2",
-		category: "已确认结论",
-		content:
-			"DESeq2 配对检验（|log2FC| > 1.0, BH FDR < 0.05）检出 312 个显著差异基因，CD8+ T 细胞耗竭轴核心靶标为 TOX（+2.84）、PDCD1（+2.41）与 LAG3（+2.19）。",
-		wikiId: "w_tox",
-		docId: "doc_natmed",
-		recalled: 4,
-	},
-	{
-		id: "m_3",
-		category: "排版规范",
-		content:
-			"图表默认遵循 Nature 单栏 89mm / 双栏 183mm 规格，导出 300 DPI PDF/SVG，附表 S3 保留 3 位有效数字。",
-		wikiId: "w_fig",
-		docId: "doc_protocol",
-		recalled: 12,
-	},
 ];
 
 /** 原型里新建内容的示例措辞（静态原型阶段与示例数据同属内容，不进 i18n）。 */

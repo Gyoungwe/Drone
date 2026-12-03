@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const sourceExtensions = new Set([".js", ".jsx", ".mjs", ".ts", ".tsx"]);
 const allowed = new Set([
-	"@gyoungwe/plugin-api",
 	"@gyoungwe/pi-core",
 	"@gyoungwe/pi-knowledge",
 	"@gyoungwe/pi-research",

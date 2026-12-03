@@ -33,6 +33,8 @@
 - `useConfirmRequests(sessionId)`（共享 hook）：问询、信任请求的订阅与应答。
 - 权限卡 `blocks/PermissionCard`：状态与应答链 `useApprovalDock(sessionId)`；
   展示结构 `toPermissionView(request)` → `{ action, heading?, agent?, risk, subject, rule?, notes }`。
+  按钮档位（K4）：普通请求「拒绝 / 本项目总是 / 本会话 / 只这一次」；`sessionOnly`（不可逆命令等）去掉「本项目总是」；
+  `explicit`（候选采纳、扩展 `ctx.ui.confirm`）与 bot 首派只给「拒绝 / 允许」，S / A 快捷键不生效。
 
 ## 侧栏 · 项目（`blocks/SidebarProjects`）
 
@@ -155,7 +157,7 @@
   MCP `getMcpConfig / getMcpStatus`（+ `onMcpEvent`）、连接器状态 `getZoteroStatus / getInstitutionalStatus`、插件 `useCatalogStore.configuredPackages`、名册 `useBotsStore.load(cwd)`。
 - 行模型（`skills/capability-items.ts`，纯函数）：`buildInstalled(sources, language, t) → CapItem[]`
   `{ id, category, name, type, description, assign: Assignment | null, noStrip?, warn?, address?, config?, remove?, briefInput?, brief? }`；`filterItems / countByCategory / assignContext`。
-  推荐 `buildRecommended(mcpConfig, catalog, configured, language) → RecItem[]`（MCP 预设 `addMcpPreset` + pi.dev 目录扩展包 `installCatalogPackage`，已装标「已添加」）。
+  推荐 `buildRecommended(mcpConfig, catalog, configured, language) → RecItem[]`（MCP 预设 `addMcpPreset` + pi.dev 目录扩展包 `installCatalogPackage`，已装标「已添加」）；扩展包「添加」先用确认弹窗模板显示包名 · 版本 · 来源与同进程说明（`plugin.installTitle` / `plugin.inProcess`），确认后精确装显示的那一版（`installCatalogPackage(name, version)` → `npm:<名>@<版本>`）。
 - 点亮即分配（`skills/assignment.ts`，纯函数；写回走 `getPi().getBot` → `saveBotPatch`，自带的先复制成用户版，项目 bot 只读置灰）：
   技能 → `skills`（子 bot 缺省或空 = 无；主 bot 缺省 = 全部，熄灭写「全部技能名 − 它」；scout 不出现）；
   MCP → `mcpServers`（缺省或空 = 全部；熄灭写「全部服务名 − 它」；最后一个不可熄灭，按钮置灰并提示）；
@@ -170,15 +172,23 @@
   （`ConfigPanelModal`：Zotero / 机构访问；WebDAV → `openWith("knowledge")`）。其它页发来的 `capabilityDrawer` 请求落到对应分类或面板。
 - 从 URL 添加（`skills/AddFromUrlModal.tsx` + `url-install.ts`，`EditorialModal`）：单个 SKILL.md → `previewSkillUrl` 核对名称 / 说明 / 实际地址 / SHA-256 →
   `addSkillRepository({ kind: "url", source, license, sha256 })`；Git 技能源 → `addSkillRepository({ kind: "git" })`；MCP 清单 → `previewMcpManifest`（完整命令或地址、SHA-256、同名冲突）→ `addMcpFromManifest(url, sha256)`。技能必填许可协议，装完 `restartForResearchSkillsWithGuard()`。
-- 添加插件（`skills/AddPluginModal.tsx` + `plugin-install.ts`）：来源分段 npm 包 / Git 仓库 / 本地目录；npm → `installCatalogPackage(name)`；
+- 添加插件（`skills/AddPluginModal.tsx` + `plugin-install.ts`）：来源分段 npm 包 / Git 仓库 / 本地目录；npm → `latestPackageVersions([name])` 读出将装的版本，确认后精确安装这一版 `installCatalogPackage(name, version)`（之后的「更新」仍取最新版）；
   Git（https / ssh + 可选分支标签）/ 本地（绝对路径或 `pickPath("directory")`）→ `getPi().previewPluginSource(request)` 核对包名版本、扩展、技能、依赖、文件量、
   Git 提交或内容 SHA-256、同名冲突 → `installPluginSource(request, preview.integrity)`；宿主的拒绝（内容已变、Drone 自家包名）原样显示。
+  三种来源都先显示包名 · 版本 · 来源，再显示 `plugin.inProcess` 说明（同进程运行、可用网络 / 文件 / 子进程，确认一次后联网不再逐次问，K5）。
   已装列表按 `listPluginSources()` 的 `installPath` 对上 `configuredPackages` 的 source，显示来源与提交；卸载仍是 `removeConfiguredPackage(source, scope)`。
 - 资源简介薄层（`brief-inputs.ts` / `brief-store.ts` / `BriefEditor.tsx`）：有未过期的中文简介就作为行说明，原文放进悬停 `title` 与管理抽屉；
   页面读完各来源后 `open`：缺的、过期的按 6 条一批在后台调轻量摘要模型（`StreamBar` + 进度小字，不挡页面）；没设轻量摘要模型（`unavailable`）或一整批失败就停。
   抽屉里可改写（来源记为用户，模型不再覆盖）；清空保存交回模型。安装流程（URL 技能 / Git 技能源 / MCP 清单 / 插件 / 推荐扩展）成功后直接 `enqueue` 新资源。
   连接器与宿主工具本来就是宿主写的中文说明，不生成。存储 `<agentDir>/drone-resource-briefs.json`；技能按名称 + 说明判过期，技能源 / MCP / 插件只按名称。
 - 模板：弹窗卡片 `EditorialModal`、确认弹窗 `askConfirm`、提示条 `pushToast`、设置排版原语 `Segmented / Select / StreamBar`、资源简介薄层；样式 `skills/skills.css`（`v2-cap-*`），文案 `skillsConnections.v2.*`。
+
+### 连接器配置页（`skills/ConfigPanelModal` → `ZoteroCredentialPanel` / `InstitutionalPanel`，T750）
+
+- 模板：外壳复用 `EditorialModal`（弹层正文），行用 `settings/parts` 的 `Rows / SettingRow / Segmented / StatusChip`，按钮 `v2-cap-btn`（主按钮加 `is-primary`）；两个面板都无 props。
+- Zotero：`getExtensionCredentialStatus()` 取 `{keychain, webdavOrigins, zotero}`；`saveZoteroCredential(input | null)` 写入或忘记（只发填了的字段，空表单不提交；`null` = 删除）。密钥只写不读，页面只显示已保存 / 未保存；没有系统钥匙串时保存按钮禁用并提示扩展改用自己的设置或环境变量。宿主据此应答 `pi-research:credential`（带包品牌、唯一应答）。
+- 机构访问：`getInstitutionalStatus / saveInstitutionalConfig / openInstitutionalLogin / clearInstitutionalSession`；纯函数 `institutionForm(status)` 把已存配置转成表单。
+- WebDAV：契约 `saveWebdavCredential / clearWebdavCredential` 已就绪（按规范化 origin 保存，HTTP 只限本机 / 私网），设置入口随知识页切流补上。
 
 ## 日程（`schedule/SchedulePage`）
 
@@ -212,16 +222,18 @@
 - 原型里暂不做的：「设为默认算力」（后端没有默认主机字段）、远程主机的实时 CPU / GPU 占用（`ComputeHost` 只有探测到的规格）、作业的「发起助手」（作业只记会话 id）。
 - 文案：`panel.compute.v2.*`（`i18n/sections/compute-v2.*.ts`）。
 
-## 知识与记忆（`knowledge/KnowledgeMemoryView`，静态原型）
+## 知识与记忆（`knowledge/KnowledgeMemoryView`）
 
 - 侧栏：`WorkbenchNav` 把「知识库」「记忆」合成一个入口「知识与记忆」（`workbench.nav.knowledgeMemory`），进整页而不开知识库弹层；不单列记忆。
 - 挂载：`resolveV2Route("knowledge", _, layer?) → { kind: "knowledge", layer: layer ?? "knowledge" }`；旧入口 `"memory"` → 同一页的记忆层。别处跳进来用 `openKnowledgeFor(cwd, layer)`（`knowledge/memory-target.ts` 的 `useKnowledgeTarget { cwd, layer }`，离开知识与记忆页复位；记忆层看 `cwd ?? 当前会话目录`）。`<KnowledgeMemoryView initialLayer?: "knowledge" | "wiki" | "memory" />`。
 - 负责人原型 KnowledgeWikiMemoryView：三层切换（知识库原料仓 + 阅读器 PDF / H5AD / CSV / MD，`[[词条]]` 高亮 ↔ Wiki 弹簧图谱 / 词条索引 ↔ 记忆），右侧检视栏（定义、双向链接、出处、关联记忆、固化）。
 - 状态：`useKnView` → `{ data, nav, patch, derived, physics, cam, panning, actions }`；数据变更是 `kn-mutations.ts` 纯函数；图谱物理在 ref 里（`use-graph-physics`），逐帧循环只在图谱挂载时跑（`use-spring-loop`），`prefers-reduced-motion` 时停漂移与脉冲。
-- 记忆层已接真实数据：`useMemoryLayer()`（`KnView.memory`）= 当前会话 `cwd` 下 `useMemoryPage`（与旧记忆页同一个钩子：`memoryEntries / memoryRevisions / listBots`，`create / edit / remove / undo / clear`）。
+- 记忆层已接真实数据：`useMemoryLayer()`（`KnView.memory`）= 当前会话 `cwd` 下 `useMemoryPage`（`memoryEntries / listBots`，`create / edit / remove / undo / clear`）。文件型条目（全局、项目两层）由后端经 pi-core 库读写（`.pi/pi-core/memory`，改动记作用户），观察仍归宿主；提示条的「撤销」带 `MemoryUndoTarget`（`{ kind: "file", layer, revisionId }` 走 pi-core 记录，`{ kind: "observation", revisionId }` 走宿主记录）。
   本项目与全局两节，按页内搜索过滤；行 `MemoryRow`（标题 + 两行内容 + 类型 / 作者 / 时间 / 已改过 / 已沉淀 / 外部改动）；`MemoryEditor`（弹窗卡片模板：层、事实 / 判断、标题、内容）；
   改动后页内一行提示带「撤销」；清空本项目自动记录走 `askConfirm`（危险、不可撤销）。标签页计数 = 两层条目合计。
-- 知识库与 Wiki 仍是示例数据（`sample-docs.ts` / `sample-graph.ts`），右栏「关联记忆」与「摘录 / 固化为记忆」也只改示例数据、不写真实记忆。接线时归 pi-knowledge 插件（宿主不镜像其 schema）。
+- 知识库与 Wiki 接 pi-knowledge 读话题：`useVaultData(setData)`（`KnView.vault` = `loading | unconfigured | ready{label, project, noteCount} | error`）经 `window.pi.knowledgeRead({ query, input?, cwd })`（宿主隐藏只读会话转发 `pi-knowledge:read`，cwd = 当前项目）取 `overview → graph + recentByCategory`，`vault-data.ts` 纯函数映射：资料 = 最近笔记（路径作 id，`ext: "MD"`），词条 = 链接图节点，边 = 笔记链接；阅读器打开时 `readNote({ path, revision })`。`binding changed` 时整页重取。工具栏左侧 `VaultLabel`（`role="status"`）显示当前 Vault。
+- 跳转：`useKnowledgeStore.open(note?)` 切到本页，Vault 读好后在阅读器打开该笔记（对话里 `knowledge://` 链接用）；`close()` 回聊天。
+- 右栏「关联记忆」与「摘录 / 固化 / 建链 / 新词条」仍只改页内数据、不写 Vault 或记忆（写操作要走 `pi-knowledge:review|tidy` 并经用户明确选择，未接）。
 - 用到的模板：提示条 `pushToast`、流光细线 `StreamBar`、按钮 `v2-cap-btn`。文案：`memoryPage.v2.*`（`i18n/sections/knowledge-v2.*.ts`）。
 
 ## 项目空间（`projects/ProjectsView`）

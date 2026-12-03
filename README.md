@@ -118,7 +118,6 @@ flowchart TB
 - `index.ts`: app lifecycle, initLogging, `pi-bg://` protocol for custom backgrounds, renderer crash handler (auto-reload, incident snapshot), `createBackend()` composition root, `UiPluginManager`, `registerIpc`, updater, `createWindow`. First 3 lines must import `pi-package-dir`, `dev-agent-dir`, `fix-path`.
 - `institutional-access.ts`: re-exports backend window funcs (`openInstitutionalLoginWindow`), plus `testAccess` that tries ezproxy + institutional_session via `institutionalFetch`.
 - `ipc/`: per-domain handlers (sessions, settings, permissions, institutional, knowledge, etc.) — thin delegates to backend; `index.ts` composes them and forwards backend events to renderer.
-  - `ui-plugins/`: esbuild builder (shims `window.DroneUI`), manager (scan, build and fs.watch hot-reload).
 - `window.ts`, `tabs.ts`, `ui-state.ts`, `updater.ts`, etc.
 
 **preload/**: `index.ts` — `contextBridge.exposeInMainWorld('pi', api)` where `api` = generated from domain contracts + event subscriptions. Must stay CJS (sandbox).
@@ -137,7 +136,7 @@ Loaded by Pi SDK via `ProjectResourceLoader` (two-phase trust).
 
 - `.pi/extensions/*.mjs`: self-contained generated host entries from `packages/extensions/src/`; knowledge core and worker bytes come from the pinned `@gyoungwe/pi-knowledge` plugin.
 
-Knowledge plugin build order: run `npm run fetch:plugins`, then `npm run build`, then `npm run dist` for the macOS/Windows installer. During plugin development, set `DRONE_PLUGINS_DIR=/absolute/path/to/drone-plugins`; the fetch step uses that checkout and prints that lock/hash verification is bypassed.
+Knowledge plugin build order: run `npm run fetch:plugins`, then `npm run build`, then `npm run dist` for the macOS/Windows installer. During plugin development, set `DRONE_PLUGINS_DIR=/absolute/path/to/drone-pi-extensions`; the fetch step uses that checkout and prints that lock/hash verification is bypassed.
 - `.pi/extensions/workbench-manifest.json`: generated extension/skill manifest used by Desktop and package smoke checks.
 - `packages/pi-core`, `packages/pi-knowledge`, `packages/pi-research`: package-owned runtime contracts; the old `.pi/lib` compatibility tree is no longer shipped.
 - `skills/`: `research-loop`, `wikiloop`, academic packs (Nature, Scientific, Academic Research Skills CC BY-NC), `zotero-literature`.
@@ -160,7 +159,6 @@ task_plan → authorization card (contractHash) → one auth covers all mileston
 - **Trust**: project trust prompt, `workspaces.json` roots + allowed patterns.
 - **Context evaporation**: on by default, 4-level waterline, context hook, `replay-evaporation.mts` tuning.
 - **Subagents**: built-in scout + user/project agents, single/parallel cap 8/concurrency 4, isolated `AgentSession`, `sessions-subagents/` readOnly, `@` selector in composer.
-- **UI plugins**: slots `panel.artifacts.card`, `panel.task.milestone-evidence`, `panel.tab`, `rail.view`, regions `SettingsPanel`, etc.; esbuild rewrites react to `window.DroneUI` shim; hot-reload via fs.watch.
 
 ## Built on Pi
 

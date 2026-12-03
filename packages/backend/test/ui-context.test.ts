@@ -1,6 +1,6 @@
-import type { AskRequest } from "@drone/shared";
+import type { AskRequest, PermissionRequest } from "@drone/shared";
 import { describe, expect, it, vi } from "vitest";
-import type { PermissionGate } from "../src/permissions/gate";
+import { PermissionGate } from "../src/permissions/gate";
 import { AskGate } from "../src/session/ask-gate";
 import { makeUiContext } from "../src/session/ui-context";
 
@@ -190,4 +190,19 @@ it("elaboration is not confirmation of an extension authorization", async () => 
 	});
 	expect(await pending).toBeUndefined();
 	gate.dispose();
+});
+
+it("an extension confirm is one explicit decision: two-button card, never remembered for the session", async () => {
+	const requests: PermissionRequest[] = [];
+	const gate = new PermissionGate((request) => requests.push(request));
+	gate.bindSession("s1");
+	const ui = makeUiContext(gate);
+	const first = ui.confirm("Write to Zotero", "Add 1 item");
+	expect(requests[0]).toMatchObject({ kind: "other", explicit: true });
+	gate.respond(requests[0]?.id ?? "", "allowSession");
+	await expect(first).resolves.toBe(true);
+	const second = ui.confirm("Write to Zotero", "Add 1 item");
+	expect(requests).toHaveLength(2);
+	gate.respond(requests[1]?.id ?? "", "deny");
+	await expect(second).resolves.toBe(false);
 });

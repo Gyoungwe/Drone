@@ -1,21 +1,3 @@
-export type {
-	CapabilitySourceReceipt,
-	ContractParentRef,
-	EvolutionCandidate,
-	KnowledgeEvidenceGrade,
-	KnowledgeFreshness,
-	KnowledgeReuseDecisionRecord,
-	KnowledgeReuseLevel,
-	KnowledgeSnapshot,
-	KnowledgeSourceReceipt,
-	KnowledgeSpecialistMode,
-	KnowledgeSpecialistRole,
-	KnowledgeSpecialistRun,
-	KnowledgeSpecialistSettings,
-	VersionedRecord,
-	VersionedResearchContract,
-} from "@gyoungwe/plugin-api/knowledge";
-export * from "./analysis-orchestration";
 export * from "./ask";
 export * from "./ask-inline";
 export {
@@ -35,25 +17,20 @@ export {
 	type TreeNode,
 } from "./bio-preview-format";
 export * from "./capabilities";
-export * from "./capability-discovery";
-export * from "./capability-governance";
 export * from "./capability-skills";
 export * from "./causality";
 export * from "./compute";
 export * from "./context-meta";
-export * from "./contracts";
 export * from "./deliver";
 export * from "./desktop-command";
 export * from "./desktop-prefs";
 export * from "./diagnostic-text";
 export * from "./diagnostics";
-export * from "./discovery";
 export * from "./doc-outline";
 export * from "./durable-doc";
 export * from "./error-codes";
 export * from "./errors";
 export * from "./evidence-labels";
-export * from "./evolution";
 export * from "./example-tasks";
 export * from "./execution";
 export * from "./file-actions";
@@ -62,12 +39,10 @@ export * from "./harness";
 export * from "./host-api";
 export * from "./host-env";
 export * from "./institutional";
-export * from "./knowledge";
 export * from "./knowledge-links";
 export * from "./knowledge-paths";
 export * from "./knowledge-publication";
 export * from "./knowledge-specialists";
-export * from "./knowledge-upgrade";
 export * from "./knowledge-worker";
 export { literatureRecoverySummary } from "./literature-recovery";
 export * from "./loaded-resources";
@@ -87,9 +62,7 @@ export * from "./progress-display";
 export * from "./project-id";
 export * from "./public-timeline";
 export * from "./research-access";
-export * from "./research-capture";
 export * from "./research-connectors";
-export * from "./research-resource";
 export * from "./research-skill-update";
 export * from "./research-skills";
 export * from "./research-status";
@@ -127,11 +100,9 @@ export * from "./tool-manifest";
 export * from "./transcript";
 export * from "./transcript/run-inspector";
 export * from "./turn-route";
-export * from "./ui-plugins";
 export * from "./update";
 export * from "./update-guard";
 export * from "./usage-display";
-export * from "./v2-closure";
 export * from "./volume-preview";
 export * from "./workflow-catalog";
 export * from "./zotero";

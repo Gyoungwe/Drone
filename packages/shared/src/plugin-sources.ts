@@ -38,7 +38,7 @@ export const FIRST_PARTY_PACKAGES: readonly FirstPartyPackage[] =
 /** Always empty: Drone package names come from installed packages and the Release index. */
 export const DRONE_PLUGIN_PACKAGE_NAMES: readonly string[] = FIRST_PARTY_PACKAGES.map((entry) => entry.name);
 
-/** Always empty: built-in packages are reported by the host that ships them (e.g. `UiPluginInfo.builtin`). */
+/** Always empty: built-in packages are reported by the host that ships them (the bundled-extension registry). */
 export const DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES: readonly string[] = FIRST_PARTY_PACKAGES.filter(
 	(entry) => entry.builtIn === true,
 ).map((entry) => entry.name);

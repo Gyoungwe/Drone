@@ -1,81 +1,29 @@
-import type { KnowledgeFlow, KnowledgeUiEvent } from "@drone/shared";
 import { create } from "zustand";
 import { useUiStore } from "./ui";
-export interface KnowledgeDialogContext {
-	cwd: string | null;
-	sessionId: string | null;
-	tab: "overview" | "reviews" | "maintenance";
-	id?: string;
-	note?: string;
-	noteRevision?: number;
-}
-export interface KnowledgeReviewRequest {
-	cwd: string;
-	sessionId: string | null;
-	id: string;
-}
+
+/** 知识与记忆页的跳转：从对话里点 `knowledge://` 链接打开该页并读这篇笔记（Vault 相对路径）。 */
 interface State {
-	flows: Record<string, KnowledgeFlow>;
-	revision: number;
-	dialog: KnowledgeDialogContext | null;
-	review: KnowledgeReviewRequest | null;
-	reviewQueue: KnowledgeReviewRequest[];
-	notice: Extract<KnowledgeUiEvent, { kind: "notice" }> | null;
-	apply: (event: KnowledgeUiEvent) => void;
-	invalidate: () => void;
-	open: (context: KnowledgeDialogContext) => void;
-	openReview: (request: KnowledgeReviewRequest) => void;
-	deferReview: () => void;
+	/** 待打开的笔记；页面取走后清空 */
+	note: string | null;
+	open: (note?: string) => void;
+	takeNote: () => string | null;
 	close: () => void;
-	dismiss: () => void;
 }
-function sameReview(a: KnowledgeReviewRequest, b: KnowledgeReviewRequest) {
-	return a.id === b.id && a.cwd === b.cwd;
-}
-export const useKnowledgeStore = create<State>((set) => ({
-	flows: {},
-	revision: 0,
-	dialog: null,
-	review: null,
-	reviewQueue: [],
-	notice: null,
-	apply: (event) => {
-		if (event.kind === "flow")
-			set((state) => {
-				const previous = state.flows[event.flow.sessionId];
-				if (previous && previous.updatedAt > event.flow.updatedAt) return state;
-				const flows = { ...state.flows, [event.flow.sessionId]: event.flow };
-				const ids = Object.keys(flows);
-				if (ids.length > 64) {
-					const oldest = ids.sort((a, b) => (flows[a]?.updatedAt ?? 0) - (flows[b]?.updatedAt ?? 0))[0];
-					if (oldest) delete flows[oldest];
-				}
-				return { flows };
-			});
-		if (event.kind === "notice") set({ notice: event });
-	},
-	invalidate: () => set((state) => ({ revision: state.revision + 1 })),
-	// 知识库是全屏视图（不再是弹窗）：open 同时切 view，close 回到聊天
-	open: (dialog) => {
+
+export const useKnowledgeStore = create<State>((set, get) => ({
+	note: null,
+	open: (note) => {
 		useUiStore.getState().setView("knowledge");
-		set({ dialog });
+		set({ note: note ?? null });
 	},
-	openReview: (request) =>
-		set((state) => {
-			if (state.review && sameReview(state.review, request)) return state;
-			if (state.reviewQueue.some((item) => sameReview(item, request))) return state;
-			if (!state.review) return { review: request };
-			return { reviewQueue: [...state.reviewQueue, request] };
-		}),
-	deferReview: () =>
-		set((state) => ({
-			review: state.reviewQueue[0] ?? null,
-			reviewQueue: state.reviewQueue.slice(1),
-		})),
+	takeNote: () => {
+		const note = get().note;
+		if (note) set({ note: null });
+		return note;
+	},
 	close: () => {
 		const ui = useUiStore.getState();
 		if (ui.view === "knowledge") ui.setView("chat");
-		set({ dialog: null });
+		set({ note: null });
 	},
-	dismiss: () => set({ notice: null }),
 }));

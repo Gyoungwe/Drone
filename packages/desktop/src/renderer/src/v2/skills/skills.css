@@ -561,3 +561,15 @@
 	font-size: 11px;
 	color: var(--color-ink-faint);
 }
+
+/* Connector configuration panels (Zotero login, institutional access) inside the editorial modal. */
+.v2-cred-panel {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+.v2-cred-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}

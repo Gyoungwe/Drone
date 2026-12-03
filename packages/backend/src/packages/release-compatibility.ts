@@ -1,7 +1,4 @@
 import { gunzipSync } from "node:zlib";
-import { negotiateCapabilities, PLUGIN_API_VERSION, type PluginHost } from "@gyoungwe/plugin-api";
-import backendManifest from "../../package.json";
-import { VERSION as PI_VERSION } from "../session-engine/sdk";
 
 const EXPANDED_LIMIT = 256 * 1024 * 1024;
 const PACKAGE_JSON = "package/package.json";
@@ -47,81 +44,16 @@ function record(value: unknown): Record<string, unknown> | undefined {
 		: undefined;
 }
 
-function isPluginHost(value: unknown): value is PluginHost {
-	return value === "native-pi" || value === "drone-desktop";
-}
-
-const PLUGIN_API = "@gyoungwe/plugin-api";
-const PLUGIN_API_RELEASE =
-	/^https:\/\/github\.com\/Gyoungwe\/Drone\/releases\/download\/plugin-api-v(\d+\.\d+\.\d+)\/gyoungwe-plugin-api-\1\.tgz$/u;
-
-/** The plugin-api version a dependency pins: an exact version or its canonical Release tarball. */
-function pinnedPluginApi(spec: unknown): string | undefined {
-	if (typeof spec !== "string") return undefined;
-	return /^\d+\.\d+\.\d+$/u.test(spec) ? spec : PLUGIN_API_RELEASE.exec(spec)?.[1];
-}
-
-function hostPluginApi(): string {
-	const version = pinnedPluginApi(backendManifest.dependencies[PLUGIN_API]);
-	if (!version) throw new Error(`This Drone must depend on an exact ${PLUGIN_API} version`);
-	return version;
-}
-
-const HOST_PLUGIN_API = hostPluginApi();
-
-const majorMinor = (version: string) => {
-	const [major = Number.NaN, minor = Number.NaN] = version.split(".").map(Number);
-	return { major, minor };
-};
-
-/** A pinned plugin-api runs here only on this Drone's major line and no newer minor; unreadable pins do not. */
-function pluginApiIncompatibility(packageJson: unknown): string | undefined {
-	const spec = record(record(packageJson)?.dependencies)?.[PLUGIN_API];
-	if (spec === undefined) return undefined;
-	const required = pinnedPluginApi(spec);
-	if (!required)
-		return `pins ${PLUGIN_API} in a form this Drone cannot read, so it is treated as incompatible`;
-	const need = majorMinor(required);
-	const have = majorMinor(HOST_PLUGIN_API);
-	if (need.major === have.major && need.minor <= have.minor) return undefined;
-	return `needs ${PLUGIN_API} ${required} (this Drone provides ${HOST_PLUGIN_API})`;
-}
-
-/** Why this Drone cannot run an archive: its plugin-api pin first, then its Drone manifest. */
-export function hostIncompatibility({ packageJson, pluginManifest }: ArchiveManifests): string | undefined {
-	return pluginApiIncompatibility(packageJson) ?? manifestIncompatibility(pluginManifest);
-}
+const RETIRED_PLUGIN_API = "@gyoungwe/plugin-api";
 
 /**
- * Judged by the plugin-api negotiation on the existing manifest fields
- * (`drone.pluginApi`, `pi.minHostVersion`, `hosts`).
- * A package without a Drone manifest declares no host requirement.
+ * Why this Drone cannot run an archive. Drone runs pure Pi extensions only: a release that
+ * still depends on the retired plugin API needs the managed runtime this Drone no longer has.
  */
-function manifestIncompatibility(manifest: unknown): string | undefined {
-	const declared = record(manifest);
-	if (!declared) return undefined;
-	const pluginApi = record(declared.drone)?.pluginApi;
-	const minHostVersion = record(declared.pi)?.minHostVersion;
-	const hosts = Array.isArray(declared.hosts) ? declared.hosts : [];
-	const result = negotiateCapabilities(
-		{
-			pluginApi: typeof pluginApi === "number" ? pluginApi : PLUGIN_API_VERSION,
-			...(typeof minHostVersion === "string" ? { minHostVersion } : {}),
-			...(hosts.length ? { hosts: hosts.filter(isPluginHost) } : {}),
-		},
-		{
-			host: "drone-desktop",
-			hostVersion: PI_VERSION,
-			pluginApiVersion: PLUGIN_API_VERSION,
-			capabilities: [],
-		},
-	);
-	if (result.reason === "plugin-api")
-		return `needs Drone Plugin API ${result.pluginApi} (this Drone provides ${PLUGIN_API_VERSION})`;
-	if (result.reason === "host-version")
-		return `needs Pi ${String(minHostVersion)} or later (this Drone bundles Pi ${PI_VERSION})`;
-	if (result.reason === "host") return "does not declare Drone Desktop support";
-	return result.message;
+export function hostIncompatibility({ packageJson }: ArchiveManifests): string | undefined {
+	return record(record(packageJson)?.dependencies)?.[RETIRED_PLUGIN_API] !== undefined
+		? `depends on the retired ${RETIRED_PLUGIN_API}`
+		: undefined;
 }
 
 export type Refusal = { version: string; reason: string };
