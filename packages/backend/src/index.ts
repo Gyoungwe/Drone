@@ -23,6 +23,11 @@ export {
 	type DiagnosticsSnapshot,
 	redactDiagnosticText,
 } from "./diagnostics";
+export {
+	createHostResourceBriefs,
+	type ResourceBriefHost,
+	type ResourceBriefServicePort,
+} from "./extensions/harness-briefs";
 export * from "./institutional";
 export {
 	JsonStore,
@@ -121,8 +126,6 @@ export {
 	replyLanguagePrompt,
 	setReplyLanguage,
 } from "./reply-language";
-export { createHostResourceBriefs, type ResourceBriefHost } from "./resource-briefs/host";
-export type { ResourceBriefServicePort } from "./resource-briefs/service";
 export { createDroneRuntime, KeyedScheduler } from "./runtime";
 export { type ApprovalDecision, ApprovalService, type ApprovalServiceOptions } from "./services/approvals";
 export {

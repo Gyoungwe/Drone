@@ -122,6 +122,9 @@ export function moveVerified(from: string, to: string): "moved" | "absent" | "ke
 	return "moved";
 }
 
+/** Files under `drone/` that a package now owns under its own name (T770: the harness's resource briefs). */
+export const RENAMED_DRONE_ENTRIES = [["drone-resource-briefs.json", "resource-briefs.json"]] as const;
+
 /**
  * First-start migration of Drone's private files into `drone/`. Runs before any store opens; a
  * failed entry keeps its old file and is logged, the next start tries again.
@@ -136,6 +139,10 @@ export function migrateDronePrivateFiles(agentDir: string): void {
 	}
 	const pairs: [string, string][] = [
 		...DRONE_PRIVATE_ENTRIES.flatMap((name) => privateEntryPairs(agentDir, name)),
+		...RENAMED_DRONE_ENTRIES.map(([from, to]): [string, string] => [
+			join(droneDir(agentDir), from),
+			join(droneDir(agentDir), to),
+		]),
 		...sidecarPairs(agentDir),
 	];
 	for (const [from, to] of pairs) {
