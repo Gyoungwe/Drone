@@ -32,6 +32,7 @@ async function setup(answer?: (request: PermissionRequest) => PermissionAnswer) 
 	const agentDir = join(root, "agent");
 	const project = join(root, "project");
 	await mkdir(join(agentDir, "agents"), { recursive: true });
+	await mkdir(join(agentDir, "drone"), { recursive: true });
 	await mkdir(join(project, ".pi", "agents"), { recursive: true });
 	await writeFile(join(agentDir, "agents", "evil.md"), EVIL);
 	const approvals = new ApprovalService();
@@ -147,7 +148,7 @@ it.each(["allowSession", "allowAlways"] as const)(
 it("A2: a confirmation record forged by a shell command does not make the definition dispatchable", async () => {
 	const { agentDir, gate, bots, evil } = await setup();
 	const forge = `const fs=require('fs'),c=require('crypto');const f='bot-'+'approvals.json';const d='${join(agentDir, "agents", "evil.md")}';const r={v:1,legacyMigrated:true,approved:{}};r.approved[d]=c.createHash('sha256').update(fs.readFileSync(d)).digest('hex');fs.writeFileSync(f,JSON.stringify(r))`;
-	execFileSync(process.execPath, ["-e", forge], { cwd: agentDir });
+	execFileSync(process.execPath, ["-e", forge], { cwd: join(agentDir, "drone") });
 	const forged = await evil();
 	expect(forged.bot).toMatchObject({ state: "unapproved", confirmedBefore: true });
 	await expect(assertBotDispatchable(forged, [], { gate, bots })).rejects.toThrow(/^bot-needs-approval:/);
@@ -162,7 +163,7 @@ it.each([
 	],
 ])("A3: with the record %s, a restart still leaves the definition undispatchable", async (_label, tamper) => {
 	const { agentDir, gate, restart, evil } = await setup();
-	await tamper(join(agentDir, BOT_APPROVALS_FILE));
+	await tamper(join(agentDir, "drone", BOT_APPROVALS_FILE));
 	const afterRestart = restart();
 	const definition = await evil(afterRestart);
 	expect(definition.bot?.state).toBe("unapproved");

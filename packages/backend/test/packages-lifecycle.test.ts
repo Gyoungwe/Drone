@@ -104,13 +104,13 @@ describe("PackageService lifecycle receipts", () => {
 		expect(manager.installAndPersist).not.toHaveBeenCalled();
 	});
 
-	it("reports a streaming session as next-session instead of claiming a reload", async () => {
+	it("reports a streaming session as app-restart instead of claiming a reload", async () => {
 		const manager = await reportsInstalledVersion(managerFixture());
 		const { service, reload } = harness({ manager, streaming: true });
 
 		const receipt = await service.installPackage("example-extension", "2.3.0");
 
-		expect(receipt.effect).toBe("next-session");
+		expect(receipt.effect).toBe("app-restart");
 		expect(receipt.deferredSessionIds).toEqual(["session-1"]);
 		expect(receipt.events.at(-1)?.type).toBe("reload_deferred");
 		expect(reload).not.toHaveBeenCalled();
@@ -253,7 +253,7 @@ describe("PackageService lifecycle receipts", () => {
 	});
 });
 
-it("keeps idle and streaming SDK sessions on v1 while a concurrent create and reopen load v2", async () => {
+it("keeps v1 extension code in every session of the running app until restart (Pi package loading, T762)", async () => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-sdk-package-lifecycle-")));
 	const { backend, name, host, transition } = await sdkPackageFixture(root);
 	try {
@@ -273,7 +273,7 @@ it("keeps idle and streaming SDK sessions on v1 while a concurrent create and re
 			}),
 		);
 		const receipt = await backend.packages.updatePackage(name, host);
-		expect(receipt).toMatchObject({ effect: "next-session", version: "2.0.0" });
+		expect(receipt).toMatchObject({ effect: "app-restart", version: "2.0.0" });
 		expect(receipt.deferredSessionIds).toEqual([idle.sessionId, streaming.sessionId]);
 		expect(transition).not.toHaveBeenCalled();
 		const [fresh, reopened] = await Promise.all([
@@ -285,10 +285,13 @@ it("keeps idle and streaming SDK sessions on v1 while a concurrent create and re
 			expectSessionPackage(resources, "1.0.0", "2.0.0");
 			const skill = resources.skills.find(({ name }) => name === "fixture");
 			if (!skill) throw new Error("The SDK did not load the fixture skill");
-			expect(await readFile(skill.path, "utf8")).toContain("fixture_v1");
+			// Pi semantics (T762): skill bodies are read live from the install, not frozen per session.
+			expect(await readFile(skill.path, "utf8")).toContain("fixture_v2");
 		}
+		// Node caches ESM extension modules per path: new sessions read the v2 manifest and
+		// skills but run v1 code until the app restarts, which is why the receipt says app-restart.
 		for (const { sessionId } of [fresh, reopened])
-			expectSessionPackage(await backend.getLoadedResources(sessionId), "2.0.0");
+			expectSessionPackage(await backend.getLoadedResources(sessionId), "2.0.0", undefined, "1.0.0");
 		streamFlag.mockRestore();
 		const { steps } = await closeWithLifecycleTrace(backend, idle.sessionId);
 		expect(steps).toEqual(
@@ -333,7 +336,7 @@ it("defers a user package update only in sessions that select its scope", async 
 		]);
 		expectSessionPackage(await backend.getLoadedResources(user.sessionId), "1.0.0", "2.0.0");
 		const fresh = await backend.createSession({ cwd: filtered });
-		expectSessionPackage(await backend.getLoadedResources(fresh.sessionId), "2.0.0");
+		expectSessionPackage(await backend.getLoadedResources(fresh.sessionId), "2.0.0", undefined, "1.0.0");
 	} finally {
 		await backend.dispose();
 		vi.unstubAllEnvs();

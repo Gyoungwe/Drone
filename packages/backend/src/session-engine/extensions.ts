@@ -7,8 +7,13 @@ import {
 	type SessionEvent,
 } from "@drone/shared";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
-import type { InlineExtension, ModelRuntime, ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import type {
+	EventBus,
+	InlineExtension,
+	ModelRuntime,
+	ToolDefinition,
+} from "@earendil-works/pi-coding-agent";
+import { createEventBus, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { mainReadableLayers } from "../bots/bot-memory";
 import type { SessionBotHost } from "../bots/runtime";
 import { makeCapabilityExtension } from "../capabilities/extension";
@@ -196,6 +201,24 @@ export function buildSessionCustomTools(
 	return tools;
 }
 
+/**
+ * The host's own Pi event bus for one project load, handed to DefaultResourceLoader (`eventBus`).
+ * Host listeners attach before any extension loads, so no inline forwarding factory is needed:
+ * extensions that ask for the runtime or announce tool manifests during init reach the host directly.
+ */
+export function createHostEventBus(deps: SessionExtensionDependencies, cwd: string): EventBus {
+	const bus = createEventBus();
+	bindToolManifestEvents(bus);
+	bus.on("drone:runtime/request/v1", () =>
+		bus.emit("drone:runtime/v1", { version: 1, runtime: deps.runtime }),
+	);
+	bus.on("pi-mcp-adapter/status/v1", (payload) => {
+		if (payload && typeof payload === "object") deps.setMcpStatus(cwd, payload as McpStatus);
+	});
+	bus.on("drone:decision-record/v1", (payload) => deps.onDecision?.(cwd, payload));
+	return bus;
+}
+
 /** Build the inline extensions attached to a project session. */
 export function buildSessionExtensionFactories(
 	deps: SessionExtensionDependencies,
@@ -208,24 +231,6 @@ export function buildSessionExtensionFactories(
 	const factories: InlineExtension[] = [];
 	if (capability)
 		factories.push(makeCapabilityExtension(capability, deps.desktopIntegration?.academicPiRoot));
-	factories.push((pi) => {
-		// Dynamic .pi extensions load before inline factories. They subscribe to this
-		// versioned event during initialization and receive the same host-owned runtime
-		// without a process-global Symbol bridge.
-		// Their tool declarations use the same request/replay handshake, so the
-		// backend collector sees registrations emitted before this factory ran.
-		bindToolManifestEvents(pi.events);
-		const announceRuntime = () => pi.events.emit("drone:runtime/v1", { version: 1, runtime: deps.runtime });
-		pi.events.on("drone:runtime/request/v1", announceRuntime);
-		announceRuntime();
-		pi.events.on("pi-mcp-adapter/status/v1", (payload) => {
-			if (!payload || typeof payload !== "object") return;
-			deps.setMcpStatus(cwd, payload as McpStatus);
-		});
-		pi.events.on("drone:decision-record/v1", (payload) => {
-			deps.onDecision?.(cwd, payload);
-		});
-	});
 	const permission =
 		deps.permissionGates !== false && deps.permissionExtension !== false
 			? makePermissionGateExtensions(getAgentDir(), {

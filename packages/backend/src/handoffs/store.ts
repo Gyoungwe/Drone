@@ -3,10 +3,11 @@ import { join } from "node:path";
 import { type HandoffRecord, HandoffRecordSchema } from "@drone/shared";
 import { Check } from "typebox/value";
 import { JsonStore } from "../json-store";
+import { droneDir } from "../storage/drone-dir";
 import type { HostSigningKey } from "../storage/host-signing-key";
 import { HandoffSigning, unsigned } from "./signature";
 
-/** 交接存储：<agentDir>/bot-handoffs/<handoffId>.json，每次交接一个文件（不挂进整文件重写的运行索引）。 */
+/** 交接存储：<agentDir>/drone/bot-handoffs/<handoffId>.json，每次交接一个文件（不挂进整文件重写的运行索引）。 */
 export const HANDOFFS_DIR = "bot-handoffs";
 const HANDOFF_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
@@ -53,7 +54,7 @@ export class HandoffStore {
 	private file(id: string): JsonStore<HandoffRecord | null> {
 		if (!isHandoffId(id)) throw new Error(`handoff-id-invalid: ${id}`);
 		return new JsonStore<HandoffRecord | null>({
-			path: join(this.agentDir, HANDOFFS_DIR, `${id}.json`),
+			path: join(droneDir(this.agentDir), HANDOFFS_DIR, `${id}.json`),
 			storageId: "agent-bot-handoffs",
 			defaultValue: () => null,
 		});
@@ -116,7 +117,7 @@ export class HandoffStore {
 			}
 			if (!isHandoffId(id)) continue;
 			this.latest.delete(id);
-			await rm(join(this.agentDir, HANDOFFS_DIR, `${id}.json`), { force: true });
+			await rm(join(droneDir(this.agentDir), HANDOFFS_DIR, `${id}.json`), { force: true });
 		}
 		return held;
 	}

@@ -21,7 +21,7 @@ const roster = () =>
 		dailyDir: dirs.daily,
 		listSessionCwds: async () => sessionCwds,
 	});
-const rosterFile = () => JSON.parse(readFileSync(join(dirs.agent, PROJECT_ROSTER_FILE), "utf8"));
+const rosterFile = () => JSON.parse(readFileSync(join(dirs.agent, "drone", PROJECT_ROSTER_FILE), "utf8"));
 
 beforeEach(() => {
 	dirs.base = realpathSync(mkdtempSync(join(tmpdir(), "drone-project-roster-")));
@@ -92,9 +92,10 @@ describe("legacy localStorage import", () => {
 	});
 
 	it("keeps the marker unset when the import cannot be written, so the next start retries", async () => {
-		writeFileSync(join(dirs.agent, PROJECT_ROSTER_FILE), "{broken");
+		mkdirSync(join(dirs.agent, "drone"), { recursive: true });
+		writeFileSync(join(dirs.agent, "drone", PROJECT_ROSTER_FILE), "{broken");
 		await expect(roster().importLegacy([dirs.project])).rejects.toThrow();
-		rmSync(join(dirs.agent, PROJECT_ROSTER_FILE));
+		rmSync(join(dirs.agent, "drone", PROJECT_ROSTER_FILE));
 		expect((await roster().list()).legacyImported).toBe(false);
 		expect(await roster().importLegacy([dirs.project])).toEqual({
 			projects: [dirs.project],

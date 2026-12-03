@@ -79,10 +79,12 @@ describe("storage", () => {
 		const { agentDir, bots, start, done } = await setup();
 		const a = await start();
 		const b = await start();
-		expect((await readdir(join(agentDir, HANDOFFS_DIR))).sort()).toEqual(
+		expect((await readdir(join(agentDir, "drone", HANDOFFS_DIR))).sort()).toEqual(
 			[`${a.runId}.json`, `${b.runId}.json`].sort(),
 		);
-		const record = JSON.parse(await readFile(join(agentDir, HANDOFFS_DIR, `${a.runId}.json`), "utf8"));
+		const record = JSON.parse(
+			await readFile(join(agentDir, "drone", HANDOFFS_DIR, `${a.runId}.json`), "utf8"),
+		);
 		expect(Check(HandoffRecordSchema, record)).toBe(true);
 		expect(record).toMatchObject({
 			handoffId: a.runId,
@@ -116,7 +118,8 @@ describe("storage", () => {
 			startedAt: 1,
 			status: "done",
 		};
-		await writeFile(join(agentDir, "bot-runs.json"), JSON.stringify({ v: 1, runs: [old] }));
+		await mkdir(join(agentDir, "drone"), { recursive: true });
+		await writeFile(join(agentDir, "drone", "bot-runs.json"), JSON.stringify({ v: 1, runs: [old] }));
 		const page = await bots.index().list("analysis");
 		expect(page.runs).toEqual([old]);
 		expect(Check(BotRunRecordSchema, old)).toBe(true);
@@ -127,7 +130,8 @@ describe("storage", () => {
 describe("storage failures and retention", () => {
 	it("keeps the run going when the handoff cannot be written", async () => {
 		const { agentDir, bots, start, done } = await setup();
-		await writeFile(join(agentDir, HANDOFFS_DIR), "not a directory");
+		await mkdir(join(agentDir, "drone"), { recursive: true });
+		await writeFile(join(agentDir, "drone", HANDOFFS_DIR), "not a directory");
 		const run = await start();
 		expect(run.handle).toBeDefined();
 		await run.handle?.finish(done, false);
@@ -146,8 +150,8 @@ describe("storage failures and retention", () => {
 		await start();
 		await start();
 		expect((await bots.index().select(() => true)).length).toBe(2);
-		expect(existsSync(join(agentDir, HANDOFFS_DIR, `${first.runId}.json`))).toBe(true);
-		expect(existsSync(join(agentDir, HANDOFFS_DIR, `${second.runId}.json`))).toBe(false);
+		expect(existsSync(join(agentDir, "drone", HANDOFFS_DIR, `${first.runId}.json`))).toBe(true);
+		expect(existsSync(join(agentDir, "drone", HANDOFFS_DIR, `${second.runId}.json`))).toBe(false);
 		expect(await bots.handoffs.get(first.runId)).toMatchObject({ gateRefs: [{ ref: "delivery-1" }] });
 	});
 });

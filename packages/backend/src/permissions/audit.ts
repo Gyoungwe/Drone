@@ -1,5 +1,6 @@
-import { appendFileSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { droneDir } from "../storage/drone-dir";
 
 /**
  * 权限模式审计日志（spec permission-mode D3）：fullAccess 档下「default 档本会被 ask/deny」
@@ -27,7 +28,7 @@ export interface PermissionAuditEntry {
 }
 
 export function permissionAuditPath(agentDir: string): string {
-	return join(agentDir, "permission-audit.jsonl");
+	return join(droneDir(agentDir), "permission-audit.jsonl");
 }
 
 export class PermissionAuditLog {
@@ -35,6 +36,7 @@ export class PermissionAuditLog {
 
 	record(entry: PermissionAuditEntry): void {
 		try {
+			mkdirSync(dirname(this.path), { recursive: true });
 			appendFileSync(this.path, `${JSON.stringify(entry)}\n`, "utf8");
 			this.truncateIfNeeded();
 		} catch {

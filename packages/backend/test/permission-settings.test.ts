@@ -27,7 +27,7 @@ import {
 
 function makeAgentDir(): string {
 	const dir = mkdtempSync(join(tmpdir(), "pi-perm-settings-"));
-	mkdirSync(dir, { recursive: true });
+	mkdirSync(join(dir, "drone"), { recursive: true });
 	return dir;
 }
 
@@ -151,7 +151,7 @@ describe("readPermissionSettings / writePermissionSettings", () => {
 		expect(result.snapshot.exists).toBe(true);
 		expect(result.snapshot.effective.outside.write).toBe("deny");
 		expect(result.snapshot.effective.autoApproveProjectEdits).toBe(false);
-		const written = JSON.parse(readFileSync(join(dir, "permissions.json"), "utf-8"));
+		const written = JSON.parse(readFileSync(join(dir, "drone", "permissions.json"), "utf-8"));
 		expect("enabled" in written).toBe(false);
 		expect(loadPermissionConfig(dir).outside.write).toBe("deny");
 		expect(loadPermissionConfig(dir).autoApproveProjectEdits).toBe(false);
@@ -159,7 +159,7 @@ describe("readPermissionSettings / writePermissionSettings", () => {
 
 	it("preserves enabled=false from the file, keeps a .bak and refuses invalid input", () => {
 		const dir = makeAgentDir();
-		const path = join(dir, "permissions.json");
+		const path = join(dir, "drone", "permissions.json");
 		writeFileSync(path, JSON.stringify({ enabled: false, rules: { read: "deny" } }));
 		const snapshot = readPermissionSettings(dir);
 		expect(snapshot.effective.enabled).toBe(false);
@@ -190,7 +190,7 @@ describe("readPermissionSettings / writePermissionSettings", () => {
 
 	it("detects an external modification via mtime and only overwrites when forced", () => {
 		const dir = makeAgentDir();
-		const path = join(dir, "permissions.json");
+		const path = join(dir, "drone", "permissions.json");
 		writeFileSync(path, JSON.stringify({ outside: { read: "ask" } }));
 		const snapshot = readPermissionSettings(dir);
 		// 外部改动：内容 + mtime 都变
@@ -212,7 +212,7 @@ describe("readPermissionSettings / writePermissionSettings", () => {
 
 	it("surfaces a parse error instead of failing and reset restores the defaults while keeping enabled", () => {
 		const dir = makeAgentDir();
-		const path = join(dir, "permissions.json");
+		const path = join(dir, "drone", "permissions.json");
 		writeFileSync(path, "{broken");
 		const snapshot = readPermissionSettings(dir);
 		expect(snapshot.parseError).toBeTruthy();
@@ -281,7 +281,7 @@ describe("probePermission", () => {
 describe("readPermissionAuditTail", () => {
 	it("returns the newest entries first, skips broken lines and caps at the limit", () => {
 		const dir = makeAgentDir();
-		const path = join(dir, "permission-audit.jsonl");
+		const path = join(dir, "drone", "permission-audit.jsonl");
 		const lines = Array.from({ length: 25 }, (_, i) =>
 			JSON.stringify({
 				t: `2026-01-01T00:00:${String(i).padStart(2, "0")}.000Z`,

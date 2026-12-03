@@ -9,6 +9,13 @@ export function bundledResourcePath(name: string): string {
 		: join(import.meta.dirname, "../../resources", name);
 }
 
+/**
+ * 开发协作 skill（channel-pickup、design-handoff）只在开发版加载；安装包既不带这个目录也不加载。
+ */
+export function devCollaborationSkillPaths(): string[] {
+	return app.isPackaged ? [] : [bundledResourcePath("skills")];
+}
+
 /** 随包 bot 定义：目录 + 编进代码的摘要清单；后端只把清单相符的文件当作自带。 */
 export function bundledBots(): { dir: string; digests: Readonly<Record<string, string>> } {
 	return { dir: bundledResourcePath("bots"), digests: BUNDLED_BOT_DIGESTS };

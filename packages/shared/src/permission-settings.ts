@@ -1,5 +1,5 @@
 /**
- * 设置 → 权限 面板的 IPC 形状：可视化编辑全局规则文件 ~/.pi/agent/permissions.json。
+ * 设置 → 权限 面板的 IPC 形状：可视化编辑全局规则文件 ~/.pi/agent/drone/permissions.json。
  *
  * 结构与 backend `permissions/config.ts` 的 PermissionConfig 一致（结构类型；backend 只从这里
  * 取常量与 IPC 载荷类型，求值/读写仍在 backend）。会话权限模式（default/fullAccess，D1 内存态）

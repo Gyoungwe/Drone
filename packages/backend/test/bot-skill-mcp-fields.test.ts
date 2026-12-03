@@ -2,13 +2,10 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { BotEntry } from "../src/bots/catalog";
 import { type BotMeta, parseBotFile } from "../src/bots/definition";
 import { serializeDefinition } from "../src/bots/definition-file";
 import { childSkills } from "../src/bots/dispatch";
-import { mainBotLayers } from "../src/bots/main-bot";
 import { BotRuntime } from "../src/bots/runtime";
-import { sessionSkills } from "../src/project/trust-loader";
 import { BotService } from "../src/services/bots";
 import { DefaultResourceLoader, SettingsManager } from "../src/session-engine/sdk";
 
@@ -181,40 +178,5 @@ describe("a bot child session's skills", () => {
 		const listed = childSkills(bot({ skills: ["user-b", "project-a", "gone"] }));
 		expect((await load(true, listed)).sort()).toEqual(["project-a", "user-b"]);
 		expect(await load(false, listed)).toEqual(["user-b"]);
-	});
-});
-
-describe("the main session follows the main bot's skills", () => {
-	const mainEntry = (skills?: string[]): BotEntry => ({
-		name: "Main",
-		description: "",
-		tools: [],
-		systemPrompt: "Lead.",
-		source: "user",
-		bot: bot({ id: "main", main: true, ...(skills ? { skills } : {}) }),
-	});
-
-	it("without a skills field keeps every skill, app-added and playbooks included", async () => {
-		const { load, agentDir, playbook, appDir } = skillWorld();
-		const layers = await mainBotLayers({ mainBot: async () => mainEntry(), agentDir: () => agentDir });
-		expect(layers).not.toHaveProperty("skills");
-		const own = [playbook];
-		const override = sessionSkills("/", agentDir, { own, appPaths: [appDir] });
-		const names = await load(true, override ? { skillsOverride: override } : {}, [appDir, ...own]);
-		expect(names).toEqual(expect.arrayContaining(["user-a", "user-b", "project-a", "app-ui", "playbook"]));
-		expect(sessionSkills("/", agentDir, { own: [], appPaths: [appDir] })).toBeUndefined();
-	});
-
-	it("with a list keeps only those plus app-added skills and the main bot's playbooks", async () => {
-		const { load, agentDir, playbook, appDir } = skillWorld();
-		const layers = await mainBotLayers({
-			mainBot: async () => mainEntry(["user-a"]),
-			agentDir: () => agentDir,
-		});
-		expect(layers.skills).toEqual(["user-a"]);
-		const own = [playbook];
-		const scope = { own, appPaths: [appDir], ...(layers.skills ? { allow: layers.skills } : {}) };
-		const names = await load(true, { skillsOverride: sessionSkills("/", agentDir, scope) }, [appDir, ...own]);
-		expect(names.sort()).toEqual(["app-ui", "playbook", "user-a"]);
 	});
 });

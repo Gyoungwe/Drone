@@ -3,13 +3,14 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { JsonStore } from "../json-store";
 import { createLogger } from "../log";
+import { droneDir } from "../storage/drone-dir";
 
 const log = createLogger("workspace-store");
 
 /** 每项目记忆条目上限（最旧淘汰；防无界增长） */
 const MAX_ALLOWED_PATTERNS = 200;
 
-/** 工作区配置（~/.pi/agent/workspaces.json，用户级）：多项目根 + 项目级 allowAlways 记忆 */
+/** 工作区配置（~/.pi/agent/drone/workspaces.json，用户级）：多项目根 + 项目级 allowAlways 记忆 */
 export interface WorkspaceProjectEntry {
 	/** 额外信任根（绝对路径）：根内路径视为界内 */
 	roots: string[];
@@ -27,7 +28,7 @@ export function emptyWorkspaces(): WorkspacesConfig {
 }
 
 export function workspaceConfigPath(agentDir: string): string {
-	return join(agentDir, "workspaces.json");
+	return join(droneDir(agentDir), "workspaces.json");
 }
 
 function parseEntry(raw: unknown): WorkspaceProjectEntry | null {

@@ -4,6 +4,7 @@ import { verifiedPlaybookFile } from "../handoffs/playbooks";
 import { HANDOFFS_DIR } from "../handoffs/store";
 import { createLogger } from "../log";
 import type { ModelRuntime } from "../session-engine/sdk";
+import { droneDir } from "../storage/drone-dir";
 import { resolveModel } from "../tools/subagent/runner";
 import type { BotEntry } from "./catalog";
 import type { BotRuntime } from "./runtime";
@@ -38,7 +39,7 @@ export function mainBotPromptLayer(
 		: "";
 	const records =
 		agentDir && playbooks.some((p) => p.name === CATCH_UP_PLAYBOOK)
-			? `\n\nBot work records (read-only): dispatch record ${join(agentDir, DISPATCH_FILE)}; handoff records in ${join(agentDir, HANDOFFS_DIR)}`
+			? `\n\nBot work records (read-only): dispatch record ${join(droneDir(agentDir), DISPATCH_FILE)}; handoff records in ${join(droneDir(agentDir), HANDOFFS_DIR)}`
 			: "";
 	return [`${MAIN_BOT_PROMPT_HEADING} (${main?.name})\n\n${prompt}${files}${records}`];
 }
@@ -70,18 +71,12 @@ async function mainPlaybooks(bots: MainBotSource, main: BotEntry | undefined): P
 export async function mainBotLayers(bots: MainBotSource | undefined): Promise<{
 	appendSystemPrompt: string[];
 	skillPaths: string[];
-	skills?: string[];
-	extensions?: string[];
 }> {
 	const main = await bots?.mainBot();
 	const playbooks = bots ? await mainPlaybooks(bots, main) : [];
 	return {
 		appendSystemPrompt: mainBotPromptLayer(main, playbooks, bots?.agentDir?.()),
 		skillPaths: playbooks.map((playbook) => playbook.path),
-		// 主 bot 定义的技能白名单：主会话只加载这些技能（宿主追加的技能与主 bot 自带的工作方案总在）。
-		...(main?.bot.skills ? { skills: [...main.bot.skills] } : {}),
-		// 主 bot 定义的第三方插件白名单：主会话只加载这些第三方 Pi 包的扩展（第一方插件总在）。
-		...(main?.bot.extensions ? { extensions: [...main.bot.extensions] } : {}),
 	};
 }
 

@@ -2,10 +2,11 @@ import { join } from "node:path";
 import type { BotRunPage, BotRunRecord } from "@drone/shared";
 import { JsonStore } from "../json-store";
 import { createLogger } from "../log";
+import { droneDir } from "../storage/drone-dir";
 
 const log = createLogger("bot-runs");
 
-/** 跨会话运行索引：<agentDir>/bot-runs.json，每次 bot 运行一条（从本单合并起，不补历史）。 */
+/** 跨会话运行索引：<agentDir>/drone/bot-runs.json，每次 bot 运行一条（从本单合并起，不补历史）。 */
 const BOT_RUNS_FILE = "bot-runs.json";
 /** 只保留最近这么多条，旧的按开始时间淘汰。 */
 const MAX_RUNS = 20_000;
@@ -59,7 +60,7 @@ export class BotRunIndex implements BotRunIndexPort {
 		private readonly options: BotRunIndexOptions = {},
 	) {
 		this.store = new JsonStore<BotRunFile>({
-			path: join(agentDir, BOT_RUNS_FILE),
+			path: join(droneDir(agentDir), BOT_RUNS_FILE),
 			storageId: "agent-bot-runs",
 			defaultValue: emptyFile,
 		});

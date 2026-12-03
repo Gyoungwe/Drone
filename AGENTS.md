@@ -1,5 +1,28 @@
 # Drone 协作规则
 
+## 设计理念
+
+**除了前端，其他都是扩展包。** harness 就是往原生 Pi 里注入 prompt、每轮提醒、hook、skill 和工具的一组 Pi 包。宿主只留界面渲染，以及 Pi 扩展做不到的几件事：
+
+1. 富界面：多题表单、卡片、面板、图片预览。扩展只交数据。
+2. 跨会话的进程和界面：多会话并行、开新标签、定时任务、后台计算作业的进程管理。bot 的定义、派发和交接本身是扩展包，宿主只负责显示。
+3. 装载控制：包的锁版、加载顺序、同名去重。
+4. 项目信任弹窗（`resolveProjectTrust`）。
+5. 系统级凭据保管（`safeStorage`、钥匙串），以请求应答的方式供给扩展。
+6. 界面语言、窗口、系统通知、自动更新、安装包。
+
+**不隔离原生 Pi。** Drone 和原生 Pi 共用 `~/.pi/agent`：
+
+- Drone 私有文件只放 `~/.pi/agent/drone/`；`settings.json` 不写 Drone 私有键；共享文件只经 Pi 的 manager 写，写前重读。
+- 同名包以随 App 的锁定版为准，只跳过用户层同名副本；第三方包、`extensions/*.ts` 照常加载。
+- 「你运行在 Drone」这类提示和事件只写在宿主内联扩展 `drone-host`，共享包里不写。
+- 宿主 `uiContext` 遇到终端专属方法降级为 no-op，不抛错。
+- 会话侧车文件不放进共享的 `sessions/`。
+
+**新能力默认先写成 Pi 扩展。** 扩展和宿主只走四条原生通道：工具结果 `details`、`pi.appendEntry` 条目、`ctx.ui` 对话框和状态、`pi.events` 版本化请求。宿主里不新增 customTools、闭包注入或 inline 扩展；确实做不到的，在 PR 里写明理由和属于上面六项中的哪一项。
+
+完整能力地图和规则见 [Pi 注入约定](docs/PI-INJECTION.md)。
+
 ## 仓库定位
 
 本仓发布 Drone 界面和科研 harness（凭据应答、宿主事件、任务授权、计算工具、存储登记、bot 子会话等）。领域能力是纯 Pi extension（扩展），由 [drone-pi-extensions](https://github.com/Gyoungwe/drone-pi-extensions)（本机目录 `../drone-pi-extensions`）发布，装进普通 Pi 就能用、不依赖 Drone；本仓把它们随 App 内置、同进程运行，第三方扩展像原生 Pi 一样运行。用词统一为 extension（扩展），扩展不带界面，界面由本仓自带。接法见[纯 Pi extension 约定](https://github.com/Gyoungwe/drone-pi-extensions/blob/main/docs/PI-EXTENSION-CONVENTIONS.md)。`plugin-api` 不再发版：Node 工具代码挪进扩展仓后停止维护。下文及 skill 中“插件”、托管运行时、P5 等描述属于正在退役的托管模式。

@@ -180,7 +180,7 @@
 - 资源简介薄层（`brief-inputs.ts` / `brief-store.ts` / `BriefEditor.tsx`）：有未过期的中文简介就作为行说明，原文放进悬停 `title` 与管理抽屉；
   页面读完各来源后 `open`：缺的、过期的按 6 条一批在后台调轻量摘要模型（`StreamBar` + 进度小字，不挡页面）；没设轻量摘要模型（`unavailable`）或一整批失败就停。
   抽屉里可改写（来源记为用户，模型不再覆盖）；清空保存交回模型。安装流程（URL 技能 / Git 技能源 / MCP 清单 / 插件 / 推荐扩展）成功后直接 `enqueue` 新资源。
-  连接器与宿主工具本来就是宿主写的中文说明，不生成。存储 `<agentDir>/drone-resource-briefs.json`；技能按名称 + 说明判过期，技能源 / MCP / 插件只按名称。
+  连接器与宿主工具本来就是宿主写的中文说明，不生成。存储 `<agentDir>/drone/drone-resource-briefs.json`；技能按名称 + 说明判过期，技能源 / MCP / 插件只按名称。
 - 模板：弹窗卡片 `EditorialModal`、确认弹窗 `askConfirm`、提示条 `pushToast`、设置排版原语 `Segmented / Select / StreamBar`、资源简介薄层；样式 `skills/skills.css`（`v2-cap-*`），文案 `skillsConnections.v2.*`。
 
 ### 连接器配置页（`skills/ConfigPanelModal` → `ZoteroCredentialPanel` / `InstitutionalPanel`，T750）

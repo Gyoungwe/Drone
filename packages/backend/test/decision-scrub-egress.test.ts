@@ -37,7 +37,7 @@ async function sendAll(commands: readonly string[]) {
 	for (const command of commands)
 		await point.decide({ question: "tool-risk.v1", input: { toolName: "bash", command } });
 	const received = fake.requests.map((r) => String(r.body.state.command));
-	const trailText = readFileSync(join(agentDir, "decision-trail.json"), "utf8");
+	const trailText = readFileSync(join(agentDir, "drone", "decision-trail.json"), "utf8");
 	return { fake, received, trailText, trail: JSON.parse(trailText) as Record<string, unknown>[] };
 }
 

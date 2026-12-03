@@ -6,8 +6,9 @@ import type { ProjectRosterState } from "@drone/shared";
 import { JsonStore, JsonStoreCorruptedError } from "../json-store";
 import { dailyWorkspaceDir } from "../memory/placement";
 import { getAgentDir } from "../session-engine/engine";
+import { droneDir } from "../storage/drone-dir";
 
-/** `<agentDir>/drone-projects.json`：用户添加进 Drone 的项目（侧栏「添加项目」）。 */
+/** `<agentDir>/drone/drone-projects.json`：用户添加进 Drone 的项目（侧栏「添加项目」）。 */
 export const PROJECT_ROSTER_FILE = "drone-projects.json";
 const VERSION = 1;
 
@@ -66,7 +67,7 @@ const stateOf = (file: RosterFile): ProjectRosterState => ({
 });
 
 export function createProjectRoster(options: ProjectRosterOptions): ProjectRoster {
-	const path = join(options.agentDir ?? getAgentDir(), PROJECT_ROSTER_FILE);
+	const path = join(droneDir(options.agentDir ?? getAgentDir()), PROJECT_ROSTER_FILE);
 	const daily = canonical(options.dailyDir ?? dailyWorkspaceDir());
 	const store = new JsonStore<RosterFile>({
 		path,

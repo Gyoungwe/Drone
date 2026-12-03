@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { createLogger } from "../log";
 import type { ToolDefinition } from "../session-engine/sdk";
+import { droneDir } from "../storage/drone-dir";
 import type { KeyProtector } from "../storage/host-signing-key";
 import { type BundledExtensionPackage, readBundledExtensions } from "./bundled";
 import { HostCredentialVault } from "./credential-vault";
@@ -47,7 +48,7 @@ export class HarnessHost {
 		);
 		this.knowledge = new KnowledgeReader({ agentDir: options.agentDir, bundled: () => this.bundled() });
 		this.receipts = new MemoryReceiptLedger(
-			join(options.agentDir(), "drone-memory-receipts.jsonl"),
+			join(droneDir(options.agentDir()), "drone-memory-receipts.jsonl"),
 			this.piCore,
 		);
 	}

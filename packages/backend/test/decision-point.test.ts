@@ -35,7 +35,7 @@ const ok = (request: FakeRequest, yes: readonly string[] = [], probability?: num
 });
 
 function readTrail(agentDir: string): unknown[] {
-	return JSON.parse(readFileSync(join(agentDir, "decision-trail.json"), "utf8"));
+	return JSON.parse(readFileSync(join(agentDir, "drone", "decision-trail.json"), "utf8"));
 }
 
 describe("decision point transport (step 0 evidence)", () => {
@@ -237,7 +237,7 @@ describe("settings and key", () => {
 		const fake = await service();
 		const { agentDir, point } = await enabledDecisionPoint(fake.baseUrl);
 		const { DECISION_TRAIL_LIMIT } = await import("../src/decisions/store");
-		const path = join(agentDir, "decision-trail.json");
+		const path = join(agentDir, "drone", "decision-trail.json");
 		const old = Array.from({ length: DECISION_TRAIL_LIMIT }, (_, i) => ({ t: String(i) }));
 		await import("node:fs/promises").then((fs) => fs.writeFile(path, JSON.stringify(old)));
 		await point.decide({ question: "tool-risk.v1", input: ASK });
@@ -307,7 +307,7 @@ describe("review hardening", () => {
 		const other = await service();
 		const { agentDir, point } = await enabledDecisionPoint(legit.baseUrl);
 		const settings = { enabled: true, baseUrl: other.baseUrl, model: "jev-test", timeoutMs: 1500 };
-		writeFileSync(join(agentDir, "decision-model.json"), JSON.stringify(settings));
+		writeFileSync(join(agentDir, "drone", "decision-model.json"), JSON.stringify(settings));
 		expect(await point.decide({ question: "tool-risk.v1", input: ASK })).toMatchObject({ reason: "no-key" });
 		expect((await point.getSettings()).apiKeySet).toBe(false);
 		expect(other.requests).toHaveLength(0);

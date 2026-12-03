@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { expect, it, vi } from "vitest";
+import { sessionSidecarDir } from "../src/session/intent-journal";
 import * as sdk from "../src/session-engine/sdk";
 import { SessionService } from "../src/session-service";
 import { runSubagent } from "../src/tools/subagent/runner";
@@ -96,7 +97,7 @@ it("delivers official notifications from real created/restored sessions and revo
 			ui.notify("late closed context", "error");
 			ui.setStatus("mcp", "late closed status");
 			expect(events).toHaveLength(closedCount);
-			const trace = await readFile(join(dir, "traces", `trace-${meta.sessionId}.jsonl`), "utf8");
+			const trace = await readFile(join(sessionSidecarDir(dir), `trace-${meta.sessionId}.jsonl`), "utf8");
 			expect(trace).not.toContain('"type":"extension_notification"');
 			expect(trace).not.toContain("extension_status");
 			expect(await readFile(file, "utf8")).not.toContain("MCP ready");
@@ -239,7 +240,7 @@ it("forwards real child SDK notifications with child identity through the host e
 		);
 		const raw = await readFile(result.artifactPaths.jsonlPath, "utf8");
 		const trace = await readFile(
-			join(dirname(result.artifactPaths.jsonlPath), "traces", `trace-${result.sessionId}.jsonl`),
+			join(sessionSidecarDir(dirname(result.artifactPaths.jsonlPath)), `trace-${result.sessionId}.jsonl`),
 			"utf8",
 		);
 		for (const text of [raw, trace]) {

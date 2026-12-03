@@ -110,6 +110,6 @@ export async function candidatesHost(roots: string[]) {
 		const result = await tool.execute("t", input, undefined, undefined, ctx as never);
 		return result.content.map((block) => ("text" in block ? block.text : "")).join("");
 	};
-	const file = join(agentDir, HANDOFFS_DIR, `${runId}.json`);
+	const file = join(agentDir, "drone", HANDOFFS_DIR, `${runId}.json`);
 	return { bots, cwd, recorder, runId, handle, asked, call, file, tool, zoteroCalls, state };
 }

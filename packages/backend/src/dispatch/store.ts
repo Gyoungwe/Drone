@@ -9,8 +9,9 @@ import {
 import { type Static, Type } from "typebox";
 import { Check } from "typebox/value";
 import { JsonStore } from "../json-store";
+import { droneDir } from "../storage/drone-dir";
 
-/** 分派器存储：<agentDir>/bot-dispatch.json。任务行、只追加的事件、例行任务与频道的游标、「上次看过」。 */
+/** 分派器存储：<agentDir>/drone/bot-dispatch.json。任务行、只追加的事件、例行任务与频道的游标、「上次看过」。 */
 export const DISPATCH_FILE = "bot-dispatch.json";
 /** 任务行上限：超过时先删最老的已了结任务（等你定的保留）。 */
 export const DISPATCH_TASKS_MAX = 500;
@@ -142,7 +143,7 @@ export class DispatchStore {
 		private readonly now: () => number = Date.now,
 	) {
 		this.json = new JsonStore<DispatchState>({
-			path: join(agentDir, DISPATCH_FILE),
+			path: join(droneDir(agentDir), DISPATCH_FILE),
 			storageId: "agent-bot-dispatch",
 			defaultValue: empty,
 			parse,

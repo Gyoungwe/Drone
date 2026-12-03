@@ -28,6 +28,7 @@ export type {
 	CreateAgentSessionOptions,
 	CreateAgentSessionResult,
 	DefaultProjectTrust,
+	EventBus,
 	Extension,
 	ExtensionAPI,
 	ExtensionContext,
@@ -46,6 +47,7 @@ export type {
 } from "@earendil-works/pi-coding-agent";
 export {
 	createAgentSession,
+	createToolSearchExtension,
 	DefaultPackageManager,
 	DefaultResourceLoader,
 	getAgentDir,
@@ -58,6 +60,8 @@ export {
 	Theme,
 	VERSION,
 } from "@earendil-works/pi-coding-agent";
+/** Pi's built-in `tool_search`: loads `deferred`/`codemode` tools the session already registered. */
+export const TOOL_SEARCH_TOOL_NAME = "tool_search";
 export { createAntigravityProvider } from "./antigravity/provider";
 export {
 	ANTIGRAVITY_API,

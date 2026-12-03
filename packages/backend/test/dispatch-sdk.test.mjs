@@ -170,7 +170,7 @@ it("a message the user sends from the bot page is host-signed and runs the bot; 
 	const completed = nextKind("completed");
 	await service.postUserMessage({ botId: "literature", text: "看看今天有没有 scATAC 批次校正的新预印本" });
 	const done = await completed;
-	const written = await readFile(join(agentDir, "channel", "inbox", "MESSAGES.md"), "utf8");
+	const written = await readFile(join(agentDir, "drone", "channel", "inbox", "MESSAGES.md"), "utf8");
 	expect(written).toMatch(/^## \S+ · host · sig=[0-9a-f]{64}\n\n@literature\n/u);
 	expect((await events()).map((e) => e.kind)).toEqual(["received", "started", "completed"]);
 	const handoff = await backend.bots.handoffs.get(done.handoffId);

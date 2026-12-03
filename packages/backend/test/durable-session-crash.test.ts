@@ -56,7 +56,7 @@ const state = JSON.parse(process.argv[2]);
 const { SessionManager } = await import(state.agentModule);
 const { ToolIntentJournal, intentJournalPath } = await import(state.journalModule);
 const { DurableInbox, inboxPath } = await import(state.inboxModule);
-const manager = SessionManager.create(state.dir, state.dir, { id: "fixture" });
+const manager = SessionManager.create(state.dir, state.dir + "/sessions/project", { id: "fixture" });
 const sessionFile = manager.getSessionFile();
 if (!sessionFile) throw new Error("session manager did not allocate a session file");
 writeFileSync(state.dir + "/session-path", sessionFile);

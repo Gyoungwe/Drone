@@ -1,6 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { app } from "electron";
 
 // 开发/预览态隔离 pi 用户数据：正式态与 CLI 共享 ~/.pi/agent，dev 直接跑会污染
@@ -27,11 +27,15 @@ if (!app.isPackaged && !process.env.PI_CODING_AGENT_DIR) {
 	// 一次性种子拷贝（只读正式、只写 dev，目标已存在跳过，之后两边互不影响）：
 	// 无凭证/模型 dev 起不来；settings/permissions/trust 拷过去免去重复配置。
 	// 目录类资源（skills/extensions/themes/prompts）不拷，dev 独立发展。
-	for (const name of ["auth.json", "models.json", "settings.json", "permissions.json", "trust.json"]) {
+	// Drone 私有文件在 drone/ 下（T762）；dev 根目录还留着旧 permissions.json 时交给首启迁移，不再拷。
+	for (const name of ["auth.json", "models.json", "settings.json", "drone/permissions.json", "trust.json"]) {
 		const src = join(prodDir, name);
 		const dest = join(devDir, name);
 		try {
-			if (existsSync(src) && !existsSync(dest)) copyFileSync(src, dest);
+			if (existsSync(src) && !existsSync(dest) && !existsSync(join(devDir, basename(name)))) {
+				mkdirSync(dirname(dest), { recursive: true });
+				copyFileSync(src, dest);
+			}
 		} catch {
 			// 种子拷贝失败不阻断启动
 		}

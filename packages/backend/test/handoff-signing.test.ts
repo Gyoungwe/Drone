@@ -182,7 +182,7 @@ describe("a results folder whose record is gone, swapped or broken (T666 review:
 		const { review, refusal, recordFile, analysis, agentDir, tamper } = await setup();
 		await review("pass");
 		if (how === "file") await rm(recordFile(analysis.runId));
-		if (how === "folder") await rm(join(agentDir, HANDOFFS_DIR), { recursive: true });
+		if (how === "folder") await rm(join(agentDir, "drone", HANDOFFS_DIR), { recursive: true });
 		if (how === "corrupt") await writeFile(recordFile(analysis.runId), "{not json");
 		if (how === "extra") await tamper(analysis.runId, (raw) => Object.assign(raw, { extra: 1 }));
 		const message = await refusal();
@@ -248,7 +248,7 @@ it("never lets the key (or its hash) reach logs, handoff files, IPC results or m
 	visible.push(JSON.stringify(await deliver([{ path: table }])));
 	visible.push(JSON.stringify(await bots.handoffs.list({ parentSessionId: "main-session" })));
 	visible.push(JSON.stringify(await bots.handoffs.get(analysis.runId)));
-	const dir = join(host.agentDir, HANDOFFS_DIR);
+	const dir = join(host.agentDir, "drone", HANDOFFS_DIR);
 	for (const name of await readdir(dir)) visible.push(await readFile(join(dir, name), "utf8"));
 	for (const name of await readdir(logDir)) visible.push(await readFile(join(logDir, name), "utf8"));
 	if (!keychain) throw new Error("the fixture has a keychain");
