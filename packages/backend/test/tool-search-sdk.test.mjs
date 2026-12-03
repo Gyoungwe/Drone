@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { getCurrentTools } from "@earendil-works/pi-ai/utils/transcript";
 import {
@@ -10,6 +10,7 @@ import {
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, it, vi } from "vitest";
+import { permissionConfigPath } from "../src/permissions/config";
 import { SessionTraces } from "../src/session/traces";
 import { createToolSearchExtension, TOOL_SEARCH_TOOL_NAME } from "../src/session-engine/sdk";
 import { SessionService } from "../src/session-service";
@@ -121,7 +122,10 @@ it("turns tool_search on in the main session and recalls deferred tools from Eng
 
 it("keeps a denied tool blocked after tool_search loads it", async () => {
 	const env = await folders("drone-tool-search-deny-");
-	await writeFile(join(env.agentDir, "permissions.json"), JSON.stringify({ rules: { [GENE.name]: "deny" } }));
+	// Through the config module, so the test follows the file wherever the host keeps it (T762 moved it to drone/).
+	const permissions = permissionConfigPath(env.agentDir);
+	await mkdir(dirname(permissions), { recursive: true });
+	await writeFile(permissions, JSON.stringify({ rules: { [GENE.name]: "deny" } }));
 	executed.length = 0;
 	const session = await mainSession(env);
 	env.steps([
