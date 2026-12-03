@@ -8,7 +8,7 @@ import {
 	HandoffCandidateSchema,
 	HandoffEvidenceSchema,
 } from "./handoff-evidence";
-import { type SigningStatus, SigningStatusSchema } from "./signing";
+import { SigningStatusSchema } from "./signing";
 
 /**
  * 交接记录（B3）：派给有编号的 bot 时写一份任务书，bot 干完用 `handoff_report` 交一份回报。
@@ -315,14 +315,6 @@ export const HandoffsContract = defineDomain("handoffs", {
 		/** 用户把一份回报标为已处理（只认主窗口主框架）；宿主重签整份记录。 */
 		markHandled: { args: Type.Tuple([RUN_ID]), result: HandoffRecordSchema },
 		signingStatus: { args: Type.Tuple([]), result: SigningStatusSchema },
-		/**
-		 * 重置签名密钥（只认主窗口主框架，必须带 confirm）：删掉解不开的密钥文件、生成新密钥。
-		 * 所有已有交接记录随之无法核对（交付闸门不再认它们）。
-		 */
-		resetSigningKey: {
-			args: Type.Tuple([Type.Object({ confirm: Type.Literal(true) }, { additionalProperties: false })]),
-			result: SigningStatusSchema,
-		},
 	},
 	events: { changed: HandoffChangedSchema },
 });
@@ -335,8 +327,4 @@ export interface HandoffsApi {
 	onHandoffChanged(cb: (event: HandoffChanged) => void): () => void;
 	/** 把一份回报标为已处理（只认主窗口主框架）。 */
 	markHandoffHandled(runId: string): Promise<HandoffRecord>;
-	/** 宿主签名是否可用、不可用的原因。 */
-	getSigningStatus(): Promise<SigningStatus>;
-	/** 重置签名密钥（二次确认后才调用）：已有交接记录全部变为无法核对。 */
-	resetSigningKey(input: { confirm: true }): Promise<SigningStatus>;
 }

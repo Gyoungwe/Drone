@@ -55,6 +55,10 @@ export class SessionServiceApi extends SessionSettingsApi {
 	async init(): Promise<void> {
 		// Runs left `running` by the previous process are marked interrupted (kept, not deleted).
 		await this.host.bots.recoverInterruptedRuns();
+		// Retired managed-plugin WebDAV / Zotero slots move into the keychain vault once; the old file stays for rollback.
+		await this.harness.credentials
+			.migrateLegacy(join(getAgentDir(), "plugin-credentials.json"))
+			.catch((error) => log.warn("legacy credential migration failed", { error: String(error) }));
 		await this.host.knowledge.connect();
 		await this.host.getModelRuntime();
 	}

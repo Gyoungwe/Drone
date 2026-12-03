@@ -4,8 +4,6 @@ import type { OrbState } from "thinking-orbs";
 import { ThinkingOrb } from "thinking-orbs";
 import { useI18nStore, useT } from "../../i18n";
 import { formatDuration } from "../../lib/format";
-import { Slot } from "../../plugins/Slot";
-import { UI_SLOTS } from "../../plugins/slots";
 import { ExpandArrowIcon } from "../icons";
 import { summaryLabel } from "./meta-summary-label";
 import { type LivePreviewItem, PreviewTicker } from "./PreviewTicker";
@@ -139,9 +137,7 @@ export const MetaGroup = memo(function MetaGroup({
 				endedAt={item.thinkingEndedAt}
 			/>
 		) : null,
-		...item.tools.map((tool) => (
-			<Slot key={tool.key} name={UI_SLOTS.ToolCallCard} props={{ tool }} fallback={ToolCallCard} />
-		)),
+		...item.tools.map((tool) => <ToolCallCard key={tool.key} tool={tool} />),
 	]);
 	const stepCount = count;
 	const stepTiming = useMemo(() => {

@@ -51,10 +51,3 @@ describe("confirmTrustBeforeSend（未信任项目的信任引导）", () => {
 		expect(pi.reviewProjectTrust).not.toHaveBeenCalled();
 	});
 });
-
-describe("插件调不到改信任的接口", () => {
-	it("插件宿主 API（window.DroneUI 清单）不暴露任何信任或「总是允许」接口", async () => {
-		const { PLUGIN_HOST_API_MANIFEST } = await import("../plugins/host-api.manifest");
-		expect(JSON.stringify(PLUGIN_HOST_API_MANIFEST)).not.toMatch(/trust|allowed/i);
-	});
-});

@@ -23,11 +23,6 @@ export const BackgroundJobsContract = defineDomain("backgroundJobs", {
 			result: status,
 			access: "desktop",
 		},
-		setBackgroundJobsDailyLimit: {
-			args: Type.Tuple([Type.String(), dailyTokenLimit]),
-			result: status,
-			access: "desktop",
-		},
 	},
 });
 

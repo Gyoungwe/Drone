@@ -1,6 +1,6 @@
 import { type Static, Type } from "typebox";
 import type { KnowledgeUiEvent } from "../knowledge";
-import type { ZoteroLocalWriteStatus, ZoteroStatus } from "../zotero";
+import type { ZoteroStatus } from "../zotero";
 import { defineDomain } from "./define";
 
 /**
@@ -66,6 +66,4 @@ export interface PluginRoutesApi {
 	onKnowledgeEvent(cb: (event: KnowledgeUiEvent) => void): () => void;
 	/** Zotero 连接状态（宿主自己的技能设置面板用；插件走 invokeZotero 路由） */
 	getZoteroStatus(): Promise<ZoteroStatus>;
-	/** Zotero 本地写入授权状态（宿主自己的技能设置面板用） */
-	getZoteroLocalWrite(): Promise<ZoteroLocalWriteStatus>;
 }

@@ -28,9 +28,9 @@ import { electronDesktopHost, launchedHidden } from "./desktop-host";
 import { applyDesktopPrefs } from "./desktop-prefs";
 import { applyExtraCaCerts } from "./extra-ca-certs";
 import { HTML_PREVIEW_PROTOCOL, handleHtmlPreviewRequest } from "./html-preview-protocol";
-import { registerIpc, sendToRenderer } from "./ipc";
+import { registerIpc } from "./ipc";
 import { migrateLegacyUserDir } from "./legacy-migration";
-import { buildMenuTemplate, DESKTOP_COMMAND_CHANNEL } from "./menu";
+import { buildMenuTemplate } from "./menu";
 import { discoverPluginHostLoader } from "./optional-plugin-hosts";
 import { loadUiState } from "./ui-state";
 import { initUpdater, scheduleAutoUpdateCheck } from "./updater";
@@ -96,17 +96,7 @@ if (process.platform !== "darwin") Menu.setApplicationMenu(null);
 else
 	app
 		.whenReady()
-		.then(() =>
-			Menu.setApplicationMenu(
-				Menu.buildFromTemplate(
-					buildMenuTemplate(
-						(command) => sendToRenderer(DESKTOP_COMMAND_CHANNEL, command),
-						app.getLocale().startsWith("zh") ? "zh" : "en",
-						app.getName(),
-					),
-				),
-			),
-		);
+		.then(() => Menu.setApplicationMenu(Menu.buildFromTemplate(buildMenuTemplate(app.getName()))));
 // 系统深浅色变化（或用户切换主题导致 themeSource 变更）→ 同步窗口底色与 Windows 窗口按钮覆盖层
 nativeTheme.on("updated", () => applyChromeTheme(nativeTheme.themeSource));
 
@@ -350,7 +340,7 @@ app.whenReady().then(async () => {
 		for (const summary of consoleDedup.flush()) crashLog.error(...consoleDedupLogLine(summary));
 	}, HEARTBEAT_INTERVAL_MS);
 	consoleFlush.unref();
-	registerIpc(backendServices, () => latestIncidentSnapshot);
+	registerIpc(backendServices);
 	await initUpdater();
 	scheduleAutoUpdateCheck();
 	const uiState = await loadUiState();

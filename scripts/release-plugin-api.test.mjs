@@ -150,7 +150,6 @@ test("dispatches only on protected main and separates build from release authori
 		'node scripts/release-plugin-api.mjs --expected-version "$EXPECTED_VERSION"',
 		"npm ci",
 		"npm run test -w @gyoungwe/plugin-api",
-		"node packages/desktop/scripts/gen-plugin-api.mjs --check",
 		'--out-dir "$asset_dir"',
 		"node scripts/check-plugin-api.mjs --package-only --lifecycle",
 		'--release-tarball "$asset_dir/$asset" --sha256 "$sha256"',

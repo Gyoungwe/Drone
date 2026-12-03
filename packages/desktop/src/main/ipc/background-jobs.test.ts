@@ -37,6 +37,4 @@ it("dispatches each background jobs method with the exact service arguments", as
 	expect(backgroundJobs.getStatus).toHaveBeenCalledExactlyOnceWith(cwd);
 	expect(await invoke("backgroundJobs:setBackgroundJobsEnabled", cwd, true)).toStrictEqual(enabled);
 	expect(backgroundJobs.setEnabled).toHaveBeenCalledExactlyOnceWith(cwd, true);
-	expect(await invoke("backgroundJobs:setBackgroundJobsDailyLimit", cwd, 2_000_000)).toStrictEqual(limited);
-	expect(backgroundJobs.setDailyTokenLimit).toHaveBeenCalledExactlyOnceWith(cwd, 2_000_000);
 });

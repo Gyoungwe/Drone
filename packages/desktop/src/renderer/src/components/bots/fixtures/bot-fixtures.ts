@@ -96,10 +96,6 @@ export function botsBridge(roster: BotSummary[], runs: Record<string, BotRunReco
 			subagentThinking: level ? { [agent]: level } : {},
 		})),
 		peekSubagentMessages: vi.fn<PiApi["peekSubagentMessages"]>(async () => []),
-		// T671：签名状态（缺省可用）、发频道消息、表单里的项目列表。
-		getSigningStatus: vi.fn<PiApi["getSigningStatus"]>(async () => ({ state: "ok" })),
-		resetSigningKey: vi.fn<PiApi["resetSigningKey"]>(async () => ({ state: "ok" })),
-		postChannelMessage: vi.fn<PiApi["postChannelMessage"]>(async () => null),
 		listAllSessions: vi.fn<PiApi["listAllSessions"]>(async () => []),
 		getDailyDir: vi.fn<PiApi["getDailyDir"]>(async () => "/home/daily"),
 	} satisfies Partial<PiApi> & { state: unknown };

@@ -23,6 +23,7 @@ import { registerBotsIpc } from "./bots";
 import { registerComputeIpc } from "./compute";
 import { registerDecisionModelIpc } from "./decision-model";
 import { registerDispatchIpc } from "./dispatch";
+import { registerExtensionCredentialsIpc } from "./extension-credentials";
 import { registerHandoffsIpc } from "./handoffs";
 import { registerInstitutionalIpc } from "./institutional";
 import { registerKnowledgeIpc } from "./knowledge";
@@ -67,7 +68,7 @@ export function createSessionQuestionTransport(ownerId: number) {
  * IPC 注册组合入口：按域拆在 ./sessions ./settings ./permissions ./subagents ./packages ./app ./ui-plugins 等文件，
  * 这里只做拼装 + backend/updater 事件转发到 renderer。
  */
-export function registerIpc(backendServices: BackendServices, getIncidentSnapshot?: () => unknown): void {
+export function registerIpc(backendServices: BackendServices): void {
 	registerSessionsIpc(backendServices);
 	registerSettingsIpc(backendServices);
 	registerMcpIpc(backendServices);
@@ -79,8 +80,9 @@ export function registerIpc(backendServices: BackendServices, getIncidentSnapsho
 	registerKnowledgeIpc(backendServices);
 	registerComputeIpc(backendServices, sendToRenderer);
 	registerPackagesIpc(backendServices);
-	registerAppIpc(backendServices.diagnostics, getIncidentSnapshot);
+	registerAppIpc();
 	registerInstitutionalIpc(backendServices);
+	registerExtensionCredentialsIpc(backendServices);
 	registerMemoryIpc(backendServices);
 	registerBackgroundJobsIpc(backendServices);
 	registerDecisionModelIpc(backendServices);

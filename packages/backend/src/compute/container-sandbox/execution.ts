@@ -1,14 +1,7 @@
 import { spawn } from "node:child_process";
 import { lstat, mkdir, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve } from "node:path";
-import type {
-	ControlledSandboxRunner,
-	SandboxCapabilities,
-	SandboxLanguage,
-	SandboxRunOutput,
-	SandboxRunRequest,
-	SandboxRunResult,
-} from "./execution-types";
+import type { SandboxLanguage, SandboxRunOutput, SandboxRunRequest } from "./execution-types";
 
 /** Process seam kept injectable for deterministic tests without replacing production execution. */
 export type ContainerProcess = (

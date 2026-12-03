@@ -1,19 +1,11 @@
-import { lazy, Suspense } from "react";
 import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useT } from "../../i18n";
-
-const ZoteroPanel = lazy(() =>
-	import("../../components/knowledge/ZoteroPanel").then((m) => ({ default: m.ZoteroPanel })),
-);
-const InstitutionalAccessSection = lazy(() =>
-	import("../../components/knowledge/InstitutionalAccessSection").then((m) => ({
-		default: m.InstitutionalAccessSection,
-	})),
-);
+import { InstitutionalPanel } from "./InstitutionalPanel";
+import { ZoteroCredentialPanel } from "./ZoteroCredentialPanel";
 
 export type PanelTarget = "zotero" | "institutional";
 
-/** 连接器的现有配置面板（与旧页抽屉同一组件），装进弹窗卡片模板；凭据仍由各面板自己的存储管理。 */
+/** 连接器配置：Zotero 登录存系统钥匙串（宿主应答 pi-research:credential），机构访问用宿主自己的配置。 */
 export function ConfigPanelModal({ target, onClose }: { target: PanelTarget; onClose: () => void }) {
 	const t = useT();
 	return (
@@ -25,9 +17,7 @@ export function ConfigPanelModal({ target, onClose }: { target: PanelTarget; onC
 			onClose={onClose}
 			testId="v2-cap-config"
 		>
-			<Suspense fallback={<p className="v2-cap-note">{t("skillsConnections.v2.loading")}</p>}>
-				{target === "zotero" ? <ZoteroPanel /> : <InstitutionalAccessSection />}
-			</Suspense>
+			{target === "zotero" ? <ZoteroCredentialPanel /> : <InstitutionalPanel />}
 		</EditorialModal>
 	);
 }

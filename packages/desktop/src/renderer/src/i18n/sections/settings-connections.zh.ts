@@ -1,5 +1,3 @@
-import { zhUiPlugins } from "../ui-plugins";
-
 export const zhSettingsConnections = {
 	models: {
 		providers: "Provider 配置",
@@ -213,5 +211,4 @@ export const zhSettingsConnections = {
 		loadErrors: "{count} 个扩展加载失败",
 		hidden: "隐藏",
 	},
-	uiPlugins: zhUiPlugins,
 };

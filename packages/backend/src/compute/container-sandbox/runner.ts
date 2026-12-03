@@ -13,10 +13,8 @@ import {
 	DEFAULT_MEMORY_BYTES,
 	DEFAULT_TMPFS_BYTES,
 	detectContainerRuntime,
-	imageFor,
 	outputKind,
 	prepareSandboxRunDirectory,
-	projectRunsPath,
 } from "./execution";
 import type {
 	ControlledSandboxRunner,

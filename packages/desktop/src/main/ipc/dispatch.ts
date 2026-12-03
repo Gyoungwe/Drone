@@ -33,14 +33,7 @@ export function registerDispatchIpc(
 	const dispatch = services.bots.dispatch;
 	const implementation: ContractImplementation<typeof DispatchContract> = {
 		listDispatchEvents: (query) => dispatch.listEvents(query),
-		getCatchUp: () => dispatch.catchUp(),
-		markCatchUpSeen: () => dispatch.markSeen(),
-		resolveDispatchTask: (taskId) => dispatch.resolve(taskId),
 		listUpcomingRuns: (query) => dispatch.upcoming(query),
-		postChannelMessage: async (input) => {
-			await dispatch.postUserMessage(input);
-			return null;
-		},
 		runRoutineNow: async (target) => {
 			await dispatch.runRoutineNow(target);
 			return null;

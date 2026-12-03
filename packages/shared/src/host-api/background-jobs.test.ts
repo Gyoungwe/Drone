@@ -12,12 +12,6 @@ describe("BackgroundJobsContract", () => {
 			["/workspace", true],
 			["/workspace", "true"],
 		],
-		[
-			"setBackgroundJobsDailyLimit",
-			"backgroundJobs:setBackgroundJobsDailyLimit",
-			["/workspace", 1],
-			["/workspace", 0],
-		],
 	] as const)(
 		"binds %s to %s with validated desktop arguments",
 		(method, channel, validArgs, invalidArgs) => {
@@ -28,10 +22,4 @@ describe("BackgroundJobsContract", () => {
 			expect(Check(args, invalidArgs)).toBe(false);
 		},
 	);
-
-	it("rejects fractional daily limits", () => {
-		expect(Check(BackgroundJobsContract.methods.setBackgroundJobsDailyLimit.args, ["/workspace", 1.5])).toBe(
-			false,
-		);
-	});
 });

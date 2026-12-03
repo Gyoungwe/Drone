@@ -2,7 +2,6 @@ import { Check } from "typebox/value";
 import { describe, expect, it } from "vitest";
 import { channelOf } from "./define";
 import { PackagesContract } from "./packages";
-import { UiPluginsContract } from "./ui-plugins";
 
 describe("PackagesContract", () => {
 	it("keeps legacy package channels and call shapes", () => {
@@ -72,11 +71,6 @@ describe("PackagesContract", () => {
 			deferredSessionIds: ["session-1"],
 		};
 		expect(Check(PackagesContract.methods.installPackage.result, receipt)).toBe(true);
-		const config = UiPluginsContract.events.event;
-		expect(Check(config, { kind: "config" })).toBe(true);
-		expect(Check(config, { kind: "config", reloadUi: false })).toBe(true);
-		expect(Check(config, { kind: "config", receipt })).toBe(true);
-		expect(Check(config, { kind: "config", receipt: { ...receipt, events: "enabled" } })).toBe(false);
 		expect(
 			Check(PackagesContract.methods.installPackage.result, {
 				...receipt,

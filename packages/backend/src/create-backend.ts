@@ -126,7 +126,8 @@ export type { MemoryServicePort } from "./services/memory-port";
 export type { SessionServicePort } from "./session-service-port";
 
 export interface BackendServices {
-	/** Read-only domain availability view; providers can move to optional plugins without new IPC. */
+	/** Keychain-kept WebDAV / Zotero logins the harness answers to the bundled extensions; never returns a secret. */
+	extensionCredentials: SessionService["harness"]["credentials"];
 	/** Per-host runtime container; extension bridges must not use process globals. */
 	runtime: DroneRuntime;
 	/** Host-facing diagnostics boundary; keeps desktop IPC independent of SessionService. */
@@ -283,9 +284,7 @@ export interface BackendOptions extends SessionServiceOptions {
  */
 export function createBackend(options: BackendOptions = {}): BackendServices {
 	const runtime = options.runtime ?? createDroneRuntime();
-	// The packaged knowledge capability owns its runtime when installed. The
-	// generic host does not bootstrap the legacy worker; callers that still need
-	// that compatibility adapter is test-only and outside this composition path.
+	// An installed knowledge capability owns its worker; the generic host never bootstraps one.
 	if (options.knowledgeHostLoader?.configureWorker) {
 		options.knowledgeHostLoader.configureWorker(createBackendKnowledgeWorkerSetup());
 	}
@@ -703,6 +702,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 	process.on("drone:knowledge-deposited/v1", forwardLegacyKnowledgeDeposited);
 	const dispatch = startHostDispatch(sessions, runtime, options, { dailyDiscovery, knowledgeMaintenance });
 	return {
+		extensionCredentials: sessions.harness.credentials,
 		runtime,
 		diagnostics: { getDiagnostics: (diagnosticsOptions) => sessions.getDiagnostics(diagnosticsOptions) },
 		sessions,

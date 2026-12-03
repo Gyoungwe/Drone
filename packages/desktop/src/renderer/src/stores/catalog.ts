@@ -9,7 +9,6 @@ import {
 import { create } from "zustand";
 import { getPi } from "../api";
 import { useSettingsStore } from "./settings";
-import { useUiPluginsStore } from "./ui-plugins";
 
 interface CatalogStore {
 	/** 扩展面板分段：浏览社区 / 已加载（进 store 保「切面板往返不丢 tab」） */
@@ -164,7 +163,6 @@ export const useCatalogStore = create<CatalogStore>((set, get) => {
 				}
 				await get().refreshConfiguredPackages();
 				void useSettingsStore.getState().refresh();
-				void useUiPluginsStore.getState().loadAll();
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				set((state) => ({
@@ -199,7 +197,6 @@ export const useCatalogStore = create<CatalogStore>((set, get) => {
 				}
 				await get().refreshConfiguredPackages();
 				void useSettingsStore.getState().refresh();
-				void useUiPluginsStore.getState().loadAll();
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				set((state) => ({
@@ -276,7 +273,6 @@ export const useCatalogStore = create<CatalogStore>((set, get) => {
 				}
 				await get().refreshConfiguredPackages();
 				void useSettingsStore.getState().refresh();
-				void useUiPluginsStore.getState().loadAll();
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				set((state) => ({
