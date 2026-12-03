@@ -27,6 +27,8 @@ describe("ProjectSpaceContract", () => {
 	it("keeps stored metadata to one-line stages and unique bot ids", () => {
 		expect(Check(ProjectMetaSchema, {})).toBe(true);
 		expect(Check(ProjectMetaSchema, { stage: "两\n行" })).toBe(false);
+		for (const separator of ["\u0085", "\u2028", "\u2029"])
+			expect(Check(ProjectMetaSchema, { stage: `两${separator}行` })).toBe(false);
 		expect(Check(ProjectMetaSchema, { botIds: ["scout", "scout"] })).toBe(false);
 		expect(Check(ProjectMetaSchema, { botIds: [] })).toBe(false);
 	});

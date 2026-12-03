@@ -1,4 +1,5 @@
-import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { type ProjectMeta, type ProjectMetaPatch, ProjectMetaSchema } from "@drone/shared";
@@ -38,14 +39,20 @@ function projectRoot(cwd: string): string {
 	return root;
 }
 
-/** `.pi` 与元数据文件都不许是符号链接，防止写到项目外面。 */
+/** `.pi` 与元数据文件都不许是符号链接，`.pi` 的真实路径也须仍在项目根下（上层目录被换成链接同样拒绝）。 */
 function assertContained(root: string): void {
-	for (const path of [join(root, ".pi"), join(root, ".pi", PROJECT_SPACE_FILE)]) {
+	const dir = join(root, ".pi");
+	for (const path of [dir, join(dir, PROJECT_SPACE_FILE)]) {
 		try {
 			if (lstatSync(path).isSymbolicLink()) throw new Error(`拒绝经符号链接读写课题元数据：${path}`);
 		} catch (error) {
 			if (!isEnoent(error)) throw error;
 		}
+	}
+	try {
+		if (realpathSync(dir) !== dir) throw new Error(`拒绝经符号链接读写课题元数据：${dir}`);
+	} catch (error) {
+		if (!isEnoent(error)) throw error;
 	}
 }
 
@@ -96,7 +103,7 @@ function applyPatch(file: SpaceFile, patch: ProjectMetaPatch): SpaceFile {
 }
 
 export function createProjectSpaceService(host: ProjectSpaceHost): ProjectSpaceService {
-	/** 每次落盘前（在写队列内）重验：路径没被换、没有符号链接、项目仍受信任。 */
+	/** 读之前与 rename 之前（都在写队列内）重验：路径没被换、没有符号链接、项目仍受信任。 */
 	const guard = (cwd: string, root: string) => {
 		if (projectRoot(cwd) !== root) throw new Error(`项目路径在写入过程中变了：${cwd}`);
 		assertContained(root);
@@ -115,15 +122,15 @@ export function createProjectSpaceService(host: ProjectSpaceHost): ProjectSpaceS
 		guard(cwd, root);
 		if (patch.defaultHost && !(await host.listHostIds()).includes(patch.defaultHost))
 			throw new Error(`主机名册里没有这台主机：${patch.defaultHost}`);
-		const store = storeFor(root, host.storage);
-		const written = await store.update((file) => {
-			guard(cwd, root);
-			return applyPatch(file, patch);
-		});
 		const path = join(root, ".pi", PROJECT_SPACE_FILE);
-		if (!isDeepStrictEqual(parseFile(path, readFileSync(path, "utf8")), written))
-			throw new Error(`课题元数据回读与写入不一致：${path}`);
-		return pickMeta(written);
+		return storeFor(root, host.storage).updateChecked((file) => applyPatch(file, patch), {
+			check: async () => guard(cwd, root),
+			readBack: async (written) => {
+				if (!isDeepStrictEqual(parseFile(path, await readFile(path, "utf8")), written))
+					throw new Error(`课题元数据回读与写入不一致：${path}`);
+				return pickMeta(written);
+			},
+		});
 	}
 
 	return { get, set };

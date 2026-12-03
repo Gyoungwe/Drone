@@ -2,18 +2,26 @@ import { expect, it, vi } from "vitest";
 import { registerProjectSpaceIpc } from "./project-space";
 
 const handlers = vi.hoisted(() => new Map<string, (...args: unknown[]) => unknown>());
+const windows = vi.hoisted(() => new Set<unknown>());
 vi.mock("electron", () => ({
 	ipcMain: {
 		handle: (channel: string, handler: (...args: unknown[]) => unknown) => handlers.set(channel, handler),
 		removeHandler: vi.fn(),
 	},
+	BrowserWindow: { fromWebContents: (sender: unknown) => (windows.has(sender) ? {} : null) },
 }));
 
-function invoke(channel: string, ...args: unknown[]) {
+const mainFrame = {};
+const appSender = { mainFrame };
+windows.add(appSender);
+
+function invokeFrom(event: unknown, channel: string, ...args: unknown[]) {
 	const handler = handlers.get(channel);
 	if (!handler) throw new Error(`Test IPC handler was not registered: ${channel}`);
-	return handler({}, ...args);
+	return handler(event, ...args);
 }
+const invoke = (channel: string, ...args: unknown[]) =>
+	invokeFrom({ sender: appSender, senderFrame: mainFrame }, channel, ...args);
 
 const services = {} as Parameters<typeof registerProjectSpaceIpc>[0];
 
@@ -37,4 +45,20 @@ it("rejects patches over the contract limits before reaching the service", async
 		code: "invalid_arguments",
 	});
 	expect(space.set).not.toHaveBeenCalled();
+});
+
+it("rejects calls from sub frames and foreign webContents", async () => {
+	const space = { get: vi.fn(), set: vi.fn() };
+	registerProjectSpaceIpc(services, space);
+
+	const subFrame = { sender: appSender, senderFrame: {} };
+	const foreign = { sender: { mainFrame }, senderFrame: mainFrame };
+	for (const event of [subFrame, foreign, {}]) {
+		await expect(invokeFrom(event, "projectSpace:setProjectMeta", "/p", { stage: "x" })).rejects.toThrow(
+			/main frame/,
+		);
+		await expect(invokeFrom(event, "projectSpace:getProjectMeta", "/p")).rejects.toThrow(/main frame/);
+	}
+	expect(space.set).not.toHaveBeenCalled();
+	expect(space.get).not.toHaveBeenCalled();
 });

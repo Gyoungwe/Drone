@@ -4,6 +4,7 @@ import {
 	readdirSync,
 	readFileSync,
 	realpathSync,
+	renameSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -14,11 +15,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StorageRegistry } from "../storage/registry";
 import { createProjectSpaceService, PROJECT_SPACE_FILE } from "./project-space";
 
-const failRename = vi.hoisted(() => ({ on: false }));
+const failRename = vi.hoisted(() => ({ on: false, beforeWrite: undefined as (() => void) | undefined }));
 vi.mock("node:fs/promises", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("node:fs/promises")>();
 	return {
 		...actual,
+		writeFile: async (...args: Parameters<typeof actual.writeFile>) => {
+			failRename.beforeWrite?.();
+			return actual.writeFile(...args);
+		},
 		rename: async (from: string, to: string) => {
 			if (failRename.on) throw new Error("simulated crash before rename");
 			return actual.rename(from, to);
@@ -43,6 +48,7 @@ beforeEach(() => {
 	trusted.clear();
 	trusted.add(realpathSync(dirs.project));
 	failRename.on = false;
+	failRename.beforeWrite = undefined;
 });
 afterEach(() => rmSync(dirs.base, { recursive: true, force: true }));
 
@@ -109,7 +115,38 @@ describe("project space boundaries", () => {
 		await expect(service.set(dirs.project, { stage: "x" })).rejects.toThrow(/符号链接/);
 		expect(JSON.parse(readFileSync(outsideFile, "utf8"))).toEqual({ v: 1 });
 	});
+});
 
+describe("project space write races", () => {
+	// 写入边界：检查之后、rename 之前把 .pi 换成指向项目外的链接，不得写到外面
+	it("refuses to commit when .pi is swapped for a symlink after the check", async () => {
+		await service.set(dirs.project, { stage: "实验" });
+		const outside = join(dirs.base, "outside");
+		mkdirSync(outside);
+		failRename.beforeWrite = () => {
+			failRename.beforeWrite = undefined;
+			renameSync(join(dirs.project, ".pi"), join(dirs.project, "pi-moved"));
+			symlinkSync(outside, join(dirs.project, ".pi"));
+		};
+		await expect(service.set(dirs.project, { stage: "投稿" })).rejects.toThrow(/符号链接/);
+		expect(readdirSync(outside)).toEqual([]);
+	});
+
+	it("keeps every one of three concurrent writes", async () => {
+		await Promise.all([
+			service.set(dirs.project, { stage: "实验" }),
+			service.set(dirs.project, { description: "简介" }),
+			service.set(dirs.project, { botIds: ["scout"] }),
+		]);
+		expect(await service.get(dirs.project)).toEqual({
+			stage: "实验",
+			description: "简介",
+			botIds: ["scout"],
+		});
+	});
+});
+
+describe("project space field limits", () => {
 	it("rejects a default host that is not in the roster", async () => {
 		await expect(service.set(dirs.project, { defaultHost: "ghost" })).rejects.toThrow(/主机名册/);
 		await service.set(dirs.project, { defaultHost: "local" });

@@ -13,11 +13,11 @@ export const PROJECT_BOT_IDS_MAX = 20;
 const HostIdSchema = Type.String({ minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9._:-]+$" });
 /** 与 bot 定义文件的 id 同形；只校验格式，不要求 bot 仍存在。 */
 const BotIdSchema = Type.String({ minLength: 1, maxLength: 64, pattern: "^[a-z0-9][a-z0-9-]{0,63}$" });
-/** 阶段是一行短字：不含换行与控制字符。 */
+/** 阶段是一行短字：不含换行与控制字符（含 C1 的 NEL 与 Unicode 行/段分隔符）。 */
 const StageSchema = Type.String({
 	minLength: 1,
 	maxLength: PROJECT_STAGE_MAX,
-	pattern: "^[^\\u0000-\\u001f\\u007f]+$",
+	pattern: "^[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+$",
 });
 const DescriptionSchema = Type.String({ minLength: 1, maxLength: PROJECT_DESCRIPTION_MAX });
 
