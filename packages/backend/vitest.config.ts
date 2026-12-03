@@ -44,7 +44,7 @@ export default defineConfig({
 		// Windows runners do file and SQLite I/O several times slower; the 5 s default
 		// timed out file-heavy tests (discovery service, experience store) at random.
 		testTimeout: process.platform === "win32" ? 30_000 : 5_000,
-		// Tests never touch the real ~/.pi/agent: unset PI_CODING_AGENT_DIR points at a temp dir (T762).
+		// Temporary HOME and PI_CODING_AGENT_DIR per test process, in both projects: never the real ~/.pi (T762).
 		setupFiles: ["./test/setup-agent-dir.ts"],
 		hookTimeout: process.platform === "win32" ? 30_000 : 10_000,
 		minWorkers: 1,
