@@ -222,6 +222,9 @@ jobs:
           python scripts/sync-research-skills.py --sources nature scientific --check
           node scripts/check-research-packaging.cjs
       - name: Build unsigned release artifacts
+        env:
+          # dist stages the locked extension Release assets with `gh` (scripts/stage-extension-packages.mjs).
+          GH_TOKEN: ${{ github.token }}
         run: npm run dist -w packages/desktop -- --publish never ${{ matrix.builder_args }}
       - name: Verify unsigned release mode
         shell: bash

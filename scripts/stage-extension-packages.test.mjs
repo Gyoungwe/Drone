@@ -63,3 +63,19 @@ test("verifies a staged tree against the lock and refuses drift, tampering and s
 		readFileSync(new URL("../packages/desktop/extension-packages/extensions.lock.json", import.meta.url)),
 	);
 });
+
+test("the release build step can call gh: staging the locked assets needs GH_TOKEN in Actions", () => {
+	const workflow = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
+	const desktop = JSON.parse(
+		readFileSync(new URL("../packages/desktop/package.json", import.meta.url), "utf8"),
+	);
+	assert.match(desktop.scripts.dist, /stage-extension-packages\.mjs/);
+	const step = workflow
+		.split(/\n\s+- name: /u)
+		.find((block) => block.includes("npm run dist -w packages/desktop"));
+	assert.ok(step, "release.yml builds the desktop app");
+	assert.match(
+		step,
+		/\n\s+env:\n[\s\S]*?\n\s+GH_TOKEN: \$\{\{ (?:secrets\.GITHUB_TOKEN|github\.token) \}\}/u,
+	);
+});
