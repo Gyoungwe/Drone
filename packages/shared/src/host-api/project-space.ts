@@ -48,7 +48,7 @@ export type ProjectMetaPatch = Static<typeof ProjectMetaPatchSchema>;
 
 const CwdSchema = Type.String({ minLength: 1, maxLength: 4096 });
 
-/** 项目名册：用户添加进 Drone 的项目根（realpath 后去重，按添加先后）。 */
+/** 项目名册：用户添加进 Drone 的项目（realpath 后去重，按添加先后；旧名册导入的条目保留原写法）。 */
 export const ProjectRosterStateSchema = Type.Object(
 	{ projects: Type.Array(CwdSchema), legacyImported: Type.Boolean() },
 	{ additionalProperties: false },
@@ -59,7 +59,7 @@ export const ProjectSpaceContract = defineDomain("projectSpace", {
 	methods: {
 		/** 名册现状；legacyImported=false 表示渲染端旧名册还没导入。 */
 		listProjects: { args: Type.Tuple([]), result: ProjectRosterStateSchema, access: "desktop" },
-		/** 登记已存在的文件夹，返回 realpath 后的根；日常空间拒绝。不做信任确认（调用方照旧先问信任）。 */
+		/** 登记已存在的文件夹，返回名册里的这一项（新登记为 realpath，已登记过为原条目）；日常空间拒绝。不做信任确认（调用方照旧先问信任）。 */
 		addProject: {
 			args: Type.Tuple([CwdSchema]),
 			result: Type.Object(

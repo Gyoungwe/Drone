@@ -1,4 +1,4 @@
-import type { SessionMeta } from "@drone/shared";
+import type { ProjectRosterState, SessionMeta } from "@drone/shared";
 import { create } from "zustand";
 import { getPi } from "../api";
 import { initDailyDir, isDailyCwd } from "../lib/daily";
@@ -19,22 +19,22 @@ function readLegacyProjects(): string[] {
 	return Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === "string") : [];
 }
 
-/** 后端项目名册；旧名册导入失败时保留 localStorage 下次启动重试，这次先合并旧数据显示，不丢项目。 */
+/**
+ * 后端项目名册（必要时先导入旧名册），回读带完成标记才删 localStorage。
+ * 名册读不到或导入失败（名册损坏、磁盘满）时保留 localStorage 下次启动重试，这次合并旧数据显示，不丢项目、不拖垮会话列表。
+ */
 async function loadRoster(): Promise<string[]> {
 	const pi = getPi();
-	const roster = await pi.listProjects();
-	if (roster.legacyImported) {
+	const legacy = readLegacyProjects();
+	let roster: ProjectRosterState = { projects: [], legacyImported: false };
+	try {
+		roster = await pi.listProjects();
+		if (!roster.legacyImported) roster = await pi.importLegacyProjects(legacy);
+		if (!roster.legacyImported) throw new Error("project roster import was not recorded");
 		localStorage.removeItem(LEGACY_KEY);
 		return roster.projects;
-	}
-	const legacy = readLegacyProjects();
-	try {
-		const imported = await pi.importLegacyProjects(legacy);
-		if (!imported.legacyImported) throw new Error("project roster import was not recorded");
-		localStorage.removeItem(LEGACY_KEY);
-		return imported.projects;
 	} catch (error) {
-		console.error("项目名册导入失败，保留旧名册下次启动重试", error);
+		console.error("项目名册读取或导入失败，保留旧名册下次启动重试", error);
 		return [...new Set([...roster.projects, ...legacy])];
 	}
 }

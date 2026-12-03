@@ -62,6 +62,18 @@ describe("项目名册迁移（localStorage → 后端）", () => {
 		expect(localStorage.getItem(LEGACY_KEY)).not.toBeNull();
 	});
 
+	it("名册读不到（文件损坏）：会话列表照常显示，旧项目照样在、localStorage 保留", async () => {
+		const sessions = [{ sessionId: "s1", cwd: "/work/s", createdAt: 1 }];
+		localStorage.setItem(LEGACY_KEY, JSON.stringify(["/work/a"]));
+		pi.listAllSessions.mockResolvedValue(sessions);
+		pi.listProjects.mockRejectedValue(new Error("drone-projects.json has an unexpected shape"));
+		vi.spyOn(console, "error").mockReturnValue(undefined);
+		await useProjectsStore.getState().load();
+		expect(useProjectsStore.getState()).toMatchObject({ allSessions: sessions, addedProjects: ["/work/a"] });
+		expect(pi.importLegacyProjects).not.toHaveBeenCalled();
+		expect(localStorage.getItem(LEGACY_KEY)).toBe(JSON.stringify(["/work/a"]));
+	});
+
 	it("已导入过：不再导入，只清掉残留的旧数据", async () => {
 		localStorage.setItem(LEGACY_KEY, JSON.stringify(["/work/a"]));
 		pi.listProjects.mockResolvedValue(roster(["/work/a"], true));

@@ -80,6 +80,17 @@ describe("legacy localStorage import", () => {
 		expect(await roster().importLegacy([join(dirs.base, "later")])).toEqual(state);
 	});
 
+	// 旧名册里的路径就是会话 cwd：改写成 realpath 会让侧栏同一个项目拆成两项
+	it("keeps legacy paths as written, still deduplicated by realpath", async () => {
+		const link = join(dirs.base, "link");
+		symlinkSync(dirs.project, link);
+		const state = await roster().importLegacy([link, dirs.project, join(link, "."), join(dirs.daily, ".")]);
+		expect(state.projects).toEqual([link]);
+		expect(await roster().add(dirs.project)).toEqual({ root: link, roster: state });
+		expect(await roster().isRegistered(dirs.project)).toBe(true);
+		expect((await roster().remove(dirs.project)).projects).toEqual([]);
+	});
+
 	it("keeps the marker unset when the import cannot be written, so the next start retries", async () => {
 		writeFileSync(join(dirs.agent, PROJECT_ROSTER_FILE), "{broken");
 		await expect(roster().importLegacy([dirs.project])).rejects.toThrow();

@@ -20,7 +20,7 @@ interface RosterFile {
 
 export interface ProjectRoster {
 	list(): Promise<ProjectRosterState>;
-	/** 登记一个已存在的文件夹（realpath 后去重），返回登记的根与名册。 */
+	/** 登记一个已存在的文件夹（realpath 后去重），返回名册里的这一项（已登记过则是原条目）与名册。 */
 	add(cwd: string): Promise<{ root: string; roster: ProjectRosterState }>;
 	/** 只从名册删掉，不删任何文件，也不改信任。 */
 	remove(cwd: string): Promise<ProjectRosterState>;
@@ -86,37 +86,38 @@ export function createProjectRoster(options: ProjectRosterOptions): ProjectRoste
 				return stateOf(written);
 			},
 		});
-	const withRoots = (file: RosterFile, roots: readonly string[]): RosterFile => ({
-		...file,
-		projects: [...new Set([...file.projects, ...roots])],
-	});
+	/** 按 realpath 去重追加；条目保留原写法（旧名册里的路径就是会话 cwd，改写会让侧栏一项拆成两项）。 */
+	const withRoots = (file: RosterFile, paths: readonly string[]): RosterFile => {
+		const seen = new Set(file.projects.map(canonical));
+		const projects = [...file.projects];
+		for (const path of paths) {
+			const key = canonical(path);
+			if (seen.has(key) || key === daily) continue;
+			seen.add(key);
+			projects.push(path);
+		}
+		return { ...file, projects };
+	};
 
 	async function add(cwd: string) {
 		if (!isPlainPath(cwd)) throw new Error(`项目路径须是不含 .. 的绝对路径：${cwd}`);
 		const root = realpathSync(cwd);
 		if (!statSync(root).isDirectory()) throw new Error(`项目路径不是文件夹：${cwd}`);
 		if (root === daily) throw new Error("日常空间不是项目，不能添加");
-		return { root, roster: await update((file) => withRoots(file, [root])) };
+		const roster = await update((file) => withRoots(file, [root]));
+		return { root: roster.projects.find((p) => canonical(p) === root) ?? root, roster };
 	}
 
 	async function remove(cwd: string) {
 		if (!isPlainPath(cwd)) throw new Error(`项目路径须是不含 .. 的绝对路径：${cwd}`);
-		const targets = new Set([resolve(cwd), canonical(cwd)]);
-		return update((file) => ({ ...file, projects: file.projects.filter((p) => !targets.has(p)) }));
+		const target = canonical(cwd);
+		return update((file) => ({ ...file, projects: file.projects.filter((p) => canonical(p) !== target) }));
 	}
 
 	async function importLegacy(cwds: readonly string[]) {
-		const roots = cwds.filter(isPlainPath).map(canonical);
+		const paths = cwds.filter(isPlainPath).map((cwd) => resolve(cwd));
 		return update((file) =>
-			file.legacyImported
-				? file
-				: {
-						...withRoots(
-							file,
-							roots.filter((root) => root !== daily),
-						),
-						legacyImported: true,
-					},
+			file.legacyImported ? file : { ...withRoots(file, paths), legacyImported: true },
 		);
 	}
 
