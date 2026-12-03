@@ -56,6 +56,7 @@ export function packagedResourceRoots(): string[] {
 	if (!resourcesPath) return [];
 	return [
 		join(resourcesPath, "extension-packages", "node_modules"),
+		join(resourcesPath, "harness-package", "node_modules"),
 		join(resourcesPath, "pi-packages", "node_modules"),
 	];
 }

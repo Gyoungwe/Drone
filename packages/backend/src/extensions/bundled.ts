@@ -14,6 +14,8 @@ export const BUNDLED_EXTENSIONS = [
 	{ name: "@gyoungwe/pi-discovery", key: "pi-discovery" },
 	{ name: "@gyoungwe/pi-analysis", key: "pi-analysis" },
 	{ name: "@gyoungwe/pi-evidence", key: "pi-evidence" },
+	// The harness (capability index, routing, briefs) is built in this repo and staged beside them.
+	{ name: "@gyoungwe/drone-harness", key: "drone-harness" },
 ] as const;
 
 export type BundledExtensionName = (typeof BUNDLED_EXTENSIONS)[number]["name"];
@@ -61,15 +63,17 @@ function describe(
 }
 
 /**
- * The bundled packages found under the first install root that holds any of them (the read-only
- * resource copy in a packaged app, the staged copy in development). Missing packages are skipped.
+ * Each bundled package from the first install root that holds it (the read-only resource copies in a
+ * packaged app, the staged copy and the workspace harness in development). Missing packages are skipped.
  */
 export function readBundledExtensions(roots: readonly string[]): BundledExtensionPackage[] {
-	for (const modules of roots) {
-		const found = BUNDLED_EXTENSIONS.flatMap((spec) => describe(modules, spec) ?? []);
-		if (found.length) return found;
-	}
-	return [];
+	return BUNDLED_EXTENSIONS.flatMap((spec) => {
+		for (const modules of roots) {
+			const found = describe(modules, spec);
+			if (found) return [found];
+		}
+		return [];
+	});
 }
 
 /** Main sessions load every declared entry; bot child sessions only the read-only ones. */

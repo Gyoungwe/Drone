@@ -22,10 +22,12 @@ export interface HarnessHostOptions {
 	readonly onDecision?: (sessionId: string, record: Record<string, unknown>) => void;
 }
 
-/** `<resources>/extension-packages/node_modules` in a packaged app. */
+/** `<resources>/extension-packages/node_modules` and the harness copy beside it in a packaged app. */
 export function packagedExtensionRoots(): string[] {
 	const resources = (process as NodeJS.Process & { readonly resourcesPath?: string }).resourcesPath;
-	return resources ? [join(resources, "extension-packages", "node_modules")] : [];
+	return resources
+		? ["extension-packages", "harness-package"].map((dir) => join(resources, dir, "node_modules"))
+		: [];
 }
 
 /** Host state behind the per-session harness extensions: bundled packages, secrets, grants, events. */

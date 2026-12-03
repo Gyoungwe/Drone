@@ -77,6 +77,11 @@ extraResources:
   - from: "extension-packages/node_modules"
     to: "extension-packages/node_modules"
     filter: ["**/*", "!.package-lock.json"]
+  # The drone-harness Pi package is built in this repo (packages/harness): its manifest and TS sources ship
+  # as-is; Pi's loader aliases its only dependencies (pi-coding-agent, typebox).
+  - from: "../harness"
+    to: "harness-package/node_modules/@gyoungwe/drone-harness"
+    filter: ["package.json", "src/**/*"]
   # Optional bundled preset staged by scripts/stage-preset.mjs (D-P6-1=A).
   # Empty directory when unconfigured; preset-installer treats absent preset.json as a no-op.
   - from: "bundled-preset"
