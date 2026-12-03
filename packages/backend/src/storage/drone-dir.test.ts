@@ -46,6 +46,17 @@ describe("Drone private files move into drone/ (T762)", () => {
 		expect(read(join(dir, "drone", "bot-dispatch.json"))).toBe('{"v":1}');
 	});
 
+	it("leaves pi-core's 0.x memory/global for pi-core to copy, and moves the host memory index", () => {
+		const dir = agentDir();
+		mkdirSync(join(dir, "memory", "global"), { recursive: true });
+		writeFileSync(join(dir, "memory", "global", "prefs.md"), "user memory");
+		writeFileSync(join(dir, "memory", "memory.db"), "db");
+		migrateDronePrivateFiles(dir);
+		expect(read(join(dir, "memory", "global", "prefs.md"))).toBe("user memory");
+		expect(read(join(dir, "drone", "memory", "memory.db"))).toBe("db");
+		expect(existsSync(join(dir, "memory", "memory.db"))).toBe(false);
+	});
+
 	it("does nothing when there is no old data", () => {
 		const dir = agentDir();
 		migrateDronePrivateFiles(dir);
@@ -55,8 +66,8 @@ describe("Drone private files move into drone/ (T762)", () => {
 	it("finishes a migration interrupted after the copy or mid-copy, and never overwrites a differing target", () => {
 		const dir = agentDir();
 		const drone = join(dir, "drone");
-		mkdirSync(join(drone, "memory.migrating"), { recursive: true });
-		writeFileSync(join(drone, "memory.migrating", "half"), "partial");
+		mkdirSync(join(drone, "memory"), { recursive: true });
+		writeFileSync(join(drone, "memory", "memory.db.migrating"), "partial");
 		mkdirSync(join(dir, "memory"));
 		writeFileSync(join(dir, "memory", "memory.db"), "db");
 		writeFileSync(join(dir, "permissions.json"), '{"rules":{}}');
@@ -65,8 +76,8 @@ describe("Drone private files move into drone/ (T762)", () => {
 		writeFileSync(join(drone, "workspaces.json"), "new");
 		migrateDronePrivateFiles(dir);
 		expect(read(join(drone, "memory", "memory.db"))).toBe("db");
-		expect(existsSync(join(drone, "memory", "half"))).toBe(false);
-		expect(existsSync(join(drone, "memory.migrating"))).toBe(false);
+		expect(existsSync(join(drone, "memory", "memory.db.migrating"))).toBe(false);
+		expect(existsSync(join(dir, "memory"))).toBe(false);
 		expect(existsSync(join(dir, "permissions.json"))).toBe(false);
 		expect(read(join(drone, "workspaces.json"))).toBe("new");
 		expect(read(join(dir, "workspaces.json"))).toBe("old");

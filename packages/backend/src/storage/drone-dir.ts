@@ -67,6 +67,18 @@ export const DRONE_PRIVATE_ENTRIES = [
 	"memory",
 ] as const;
 
+/** `memory/global` is pi-core's 0.x memory: pi-core copies it into `pi-core/memory`, so it stays put. */
+const PI_CORE_LEGACY_MEMORY = "global";
+
+function privateEntryPairs(agentDir: string, name: string): [string, string][] {
+	const from = join(agentDir, name);
+	const to = join(droneDir(agentDir), name);
+	if (name !== "memory" || !existsSync(from) || !lstatSync(from).isDirectory()) return [[from, to]];
+	return readdirSync(from)
+		.filter((child) => child !== PI_CORE_LEGACY_MEMORY)
+		.map((child): [string, string] => [join(from, child), join(to, child)]);
+}
+
 function sameContent(a: string, b: string): boolean {
 	const left = lstatSync(a);
 	const right = lstatSync(b);
@@ -108,10 +120,7 @@ export function moveVerified(from: string, to: string): "moved" | "absent" | "ke
  */
 export function migrateDronePrivateFiles(agentDir: string): void {
 	const pairs: [string, string][] = [
-		...DRONE_PRIVATE_ENTRIES.map((name): [string, string] => [
-			join(agentDir, name),
-			join(droneDir(agentDir), name),
-		]),
+		...DRONE_PRIVATE_ENTRIES.flatMap((name) => privateEntryPairs(agentDir, name)),
 		...sidecarPairs(agentDir),
 	];
 	for (const [from, to] of pairs) {
@@ -124,7 +133,7 @@ export function migrateDronePrivateFiles(agentDir: string): void {
 	}
 	for (const [from] of pairs) {
 		const dir = dirname(from);
-		if (basename(dir) === "traces" && existsSync(dir) && readdirSync(dir).length === 0)
-			rmSync(dir, { recursive: true });
+		const emptied = basename(dir) === "traces" || dir === join(agentDir, "memory");
+		if (emptied && existsSync(dir) && readdirSync(dir).length === 0) rmSync(dir, { recursive: true });
 	}
 }
