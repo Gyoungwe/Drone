@@ -76,7 +76,7 @@
 | 层 | 包 | 放什么 | 仓 |
 |---|---|---|---|
 | 通用扩展 | `pi-core`、`pi-knowledge`、`pi-research`、`pi-inquiry`、`pi-discovery`、`pi-analysis`、`pi-evidence`，以及 `pi-lab-tools` | 领域工具、通用提醒；`ask_user`、`set_status`、todo 提醒归 pi-core；`ssh`、`bio_*`、`webfetch`、`show_image` 等归 pi-lab-tools | 扩展仓 |
-| 科研 harness | `drone-harness`（`packages/harness`，按 Pi package 发布） | harness 提示层、turn-context、守卫、交付检查、上下文蒸发、权限闸门和任务授权桥、频道、Cloudflare 询问；配套 skill | 本仓 |
+| 科研 harness | `drone-harness`（`packages/harness`，按 Pi package 发布） | 能力路由（统一索引、能力目录 skill、`capability_load`、按轮 `drone-route-hint`、`/capability-reindex`）、资源简介；在迁：提示层、turn-context、守卫、交付检查、上下文蒸发、权限闸门和任务授权桥、频道、Cloudflare 询问 | 本仓 |
 | bot | bot 扩展包 | bot 定义用 Pi 惯例的 `agents/*.md`；派发（`subagent`）、交接（`contact_supervisor`、`handoff_*`）、bot 记忆和身份都写成扩展 | 未定 |
 | 宿主内联 | `drone-host`（不发布） | 桌面提示、回答语言、凭据应答、宿主事件、`compute_rerun`、`compute_sandbox_run` | 本仓 backend |
 
@@ -85,7 +85,9 @@
 - 只依赖 Pi 公开接口和 `pi.events` 契约，不依赖 Electron、backend、desktop。
 - 需要宿主的点一律「发请求，无人认领就降级」。在终端 Pi 里装上就能用：权限闸门走终端对话框，交付不做签名复核。
 
-加载：随 App 内置并锁版本，按 Pi package 语义加载。用户可选在原生 Pi 里启用同一锁定版本。
+- 能力路由（T770）：宿主不再选工具或 skill。按轮 hint 和点名展开归 harness；工具可见性靠 Pi 的 `deferred` 和 `tool_search`。宿主只做三件事：在会话自己的总线上应答 `drone:harness/model-settings/v1`（Jev 密钥和摘要模型，只在内存）；保留用户按会话关掉的 skill；路由卡读 `drone-route-hint` 的 `details`。
+
+加载：随 App 内置并锁版本，按 Pi package 语义加载。开发态取工作区里的 `packages/harness`，打包态拷到 `resources/harness-package`。用户层同名副本，以及 settings 顶层 `extensions` 里指向宿主包副本的路径，都会被跳过。用户可选在原生 Pi 里启用同一锁定版本。
 
 ## 5. 共用 `~/.pi/agent` 的规则（不隔离）
 

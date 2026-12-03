@@ -196,7 +196,6 @@ Paper2Agent 生成的 MCP 服务器接入方式和证据边界见 [paper2agent.m
 
 P6 Wave C2 + Wave D 零领域宿主终结（T636）：已退役 `packages/extensions/`、`.pi/{extensions,skills,settings.json,tsconfig.json}`、`packages/desktop/src/main/research-bundle.ts`、`scripts/verify-research-release.cjs` 与所有锁定领域包依赖；`plugins.lock.json` 清空（`D-P6-2`），`node scripts/check-zero-domain.mjs` 全部 8 项为 `0`（`status: "ZERO"`）；打包前置检查切换至中性 `scripts/verify-desktop-release.cjs`（支持可选 `bundled-preset`），CI 新增 `zero-domain` job 并在干净 0 插件检出下验证 `packages/backend/test/zero-domain-host-sdk.test.ts` 一轮对话与干净退出。
 
-只读复用既有文献模式下，宿主放行 `read` 读取技能索引与子卡：`packages/backend/src/capabilities/skill-frontmatter.ts` 的 `isSkillResourcePath` 只承认 `skills/<name>/SKILL.md` 与 `skills/<name>/references/*.md`，拒绝 `..` 逃逸、绝对路径、`~` 展开、`@` 前缀、Windows 盘符、嵌套子目录和非 Markdown 文件。`packages/backend/test/capability-runtime.test.ts` 的放行与拒绝断言各成对存在，`makeLoader`/`makeSession` 夹具移到 `packages/backend/test/capability-runtime-fixture.ts`。
 
 2026-10-19 实机验收问题、截图编号与下一轮修复状态见 [real-device-acceptance-20261019](real-device-acceptance-20261019/README.md)。
 
@@ -341,7 +340,6 @@ packages/
 | `src/barrel-shadowing.test.ts` | — | 验证共享入口的九个显式知识契约导出解析到 `@gyoungwe/plugin-api/knowledge`，而不是宿主本地声明 |
 | `src/session.ts` | `SessionMeta`、`SessionStats`、`AvailableModel`（可选 `thinkingLevels`/`imageInput`，缺省 fail-open）、`SessionEvent`、`SessionMessage`、`UiState`、`PermissionRequest`、`PermissionMode`（default/fullAccess）、`TrustRequest`、`LoadedResources` 等 | 会话/事件跨进程类型。`SessionEvent` = pi `AgentSessionEvent` ∪ Drone 自有 UI 事件（`subagent_mutex`/`stream_guard_tripped`/`model_wait`/`subagent_run`/`extension_notification`，不进 trace；扩展通知直送 toast，保留主/子 session 身份）；`SessionMessage` union：user/assistant（均带 `entryId` 供 fork/撤回；user 专属 `skill`/`sourceText`）+ `role:"image"`（show_image 回放）+ `role:"subagent"` |
 | `src/transcript/` | `reduceEvent`、`messagesToUIMessages`、`buildChatRows`、`deriveTurnChanges`、`deriveTurnTimings` | **UI 消息状态机（桌面共用同一份）**：`types`（UIMessage/StreamingState 等）、`helpers`（事件载荷解析）、`reducer`（pi 事件 → UI 状态）、`mapping`（历史回放）、`parse-patch`（unified diff 结构化解析）、`turn-files`（按轮聚合文件变更）、`turn-timings`（按轮计时派生 + runEndedAt 定格）、`chat-rows`（行序列分组 + 轮末行定位规则）、`meta-summary`（工具语义分类统计） |
-| `src/process-lanes/` | `deriveProcessEvents`、`deriveProcessLaneState`、`deriveProcessLaneTurns`、`estimateProcessLayout`、`PROCESS_DEMO_STEPS` | 公开 transcript 事件到六泳道位置的纯归约器与布局投影；状态只消费可见回执，不读取私有思维或写入任务、研究、引用账本 |
 | `src/errors.ts` | `UiError`、`classifyLlmError`、`buildLlmUiError`、`buildStreamGuardUiError`、`DETAIL_MAX_LENGTH` | 统一报错信封：错误卡数据源（live reducer / 历史回放 mapping / Composer 内联共用）；`classifyLlmError` 按 401/429/context/网络模式分类，误判只影响标题措辞 |
 | `src/ui-plugins.ts` | `UiPluginManifest`、`UiPluginInfo`、`UiPluginsConfig`、`KNOWN_UI_SLOTS`、`KNOWN_UI_REGIONS`、`UI_PLUGIN_ANCHORS` | UI 插件跨进程类型：manifest（slots/contributions/headless 三选一）/ 扫描合成信息 / 持久化配置 / 事件载荷；`KNOWN_*` 供 main 校验，与 renderer `plugins/slots.ts` 对齐（registry.test.ts 断言） |
 | `src/packages.ts` | `CatalogPackage*`、`PackageLifecycleReceipt`、`SessionPackageVersion` | Pi 社区目录、操作回执与会话版本。`packageLifecycleForReview` 投影市场详情用的脱敏阶段。 |
@@ -399,7 +397,7 @@ B7 的数据集、样本表、分析计划、功效/MDE、公共数据校验和�
 
 ## packages/harness — drone-harness Pi 包（T768c 起）
 
-`@gyoungwe/drone-harness` 是普通 Pi package（`pi.extensions: ["./src/index.ts"]`），`pi install <目录>` 即可单独使用；只依赖 Pi 公开入口、`typebox` 和 Node（arch R1 例外 + R10）。目前只有能力路由 `src/router/`：采集 Pi 已加载的 skill、扩展/包工具、MCP 与 `pi.events` 上 `drone:capability-index/contribute/v1` 的连接器条目，规则层归入 15 个领域，原子写 `<agentDir>/drone/capability-index/`（`index.json`、`domains/*.md`、`skill/capability-directory/SKILL.md`）；`before_agent_start` 把 skill 列表换成能力目录、常驻 skill 和已展开领域，按轮注入 `drone-route-hint`，点名 skill 自动展开；`capability_load({domains})` 展开领域并激活其工具；`fs.watchFile` 非递归轮询标脏；`/capability-reindex` 手动重建。尚未接进 Drone 会话（等 T762），宿主 `capabilities/` 仍在（T768e 退役）。
+`@gyoungwe/drone-harness` 是普通 Pi package（`pi.extensions: ["./src/index.ts"]`），`pi install <目录>` 即可单独使用；只依赖 Pi 公开入口、`typebox` 和 Node（arch R1 例外 + R10）。目前只有能力路由 `src/router/`：采集 Pi 已加载的 skill、扩展/包工具、MCP 与 `pi.events` 上 `drone:capability-index/contribute/v1` 的连接器条目，规则层归入 15 个领域，原子写 `<agentDir>/drone/capability-index/`（`index.json`、`domains/*.md`、`skill/capability-directory/SKILL.md`）；`before_agent_start` 把 skill 列表换成能力目录、常驻 skill 和已展开领域，按轮注入 `drone-route-hint`，点名 skill 自动展开；`capability_load({domains})` 展开领域并激活其工具；`fs.watchFile` 非递归轮询标脏；`/capability-reindex` 手动重建。T770 起随 App 内置（`extensions/bundled.ts`），宿主能力层已退役；宿主在会话总线上应答 `drone:harness/model-settings/v1`（`extensions/harness-model-settings.ts`），路由卡读 `shared/src/route-hint.ts`。
 
 ## packages/inquiry — 研究状态层领域包（B5a）
 
@@ -484,7 +482,6 @@ src/
 | `src/session-engine/antigravity/{oauth,transport,request,response,provider,catalog}.ts` | `createAntigravityProvider`、PKCE OAuth、Cloud Code Assist SSE | Google Antigravity 原生 provider：浏览器 OAuth + loopback/manual 回调、项目发现/开通、动态模型目录和 Gemini 请求/响应适配；凭证只经 Pi runtime 管理 |
 | `src/services/compute-{data-design,preflight,experience}.ts` | B7 registry/gate、`createComputeExperienceRecorder` | 数据集版本、公共数据回执、RO-Crate、设计/混杂检查在提交前阻断并生成 proposal questions；终态 compute 事件可写入知识 experience store，保留 observed/verified 边界 |
 | `src/services/execution-route.ts` | `routeRnaseqIntent`、`preflightRnaseqExecution`、`RnaseqExecutionService` | 将受支持的 bulk RNA-seq 自然语言意图绑定到固定 `nf-core/rnaseq` spec；在调用注入的 ComputeService 前完成纯 preflight，并提供离线 fixture 回执 |
-| `src/capabilities/research-skill-router.ts` + `research-skill-topics.ts` | `detectResearchIntent`、`selectResearchSkills`、`orderedCapabilitySkills`、`ResearchTopic` | 研究技能路由：router 放意图检测与技能选择函数，topics 放静态表（`TOPICS` 正则、`STAGE_PRIORITY`、`ACADEMIC`、`TOPIC_SKILLS`、`STOP_WORDS`）；P5 科学路由 provider 将替换 topics 一处 |
 | `src/services/research-resource.ts` + `research-resource-options.ts` + `research-capture-policy.ts` | `ResearchResourceService`、`createUnavailableResearchConnectorRegistry`、`emptyCaptureLedger`、`emptyResearchConnectorSettings` | 研究采集与连接器检索宿主缝：resource 放服务类并再导出原公开名；options 放选项/注册表端口类型与空默认值；capture-policy 放采集路径越界校验、格式判定、捕获 ID/哈希与审批快照辅助函数；P3 owner 切换时整体迁出 |
 | `src/session-service.ts` | `SessionService` | **会话实现**：create/open/close/delete/prompt（followUp 排队，preflight 回执见 `use-composer-send`）/abort/fork/recall/compact/stats/listModels（附 `thinkingLevels`/`imageInput`）/事件与权限·信任分发。host 通过 `BackendServices.sessions` 端口接入 |
 | `src/json-store.ts` | `JsonStore`、`JsonStoreCorruptedError` | 统一 JSON 持久化：tmp+rename 原子写；read 损坏回退默认、update 损坏抛 CorruptedError 拒写；async 版 per-path 队列串行化，writeChecked 将能力授权/CAS/回读纳入同队列；sync 变体热路径用；缓存/normalize 不进本层 |
@@ -532,7 +529,7 @@ src/
 | `src/services/packages.ts` | `PackageService` | 可选依赖 `isBuiltinPackage(name)` 由组合根声明只读内置包（与空的 `DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES` 并用），命中即 `builtin` 拒绝安装/更新/回滚/卸载；`package-replacement.ts` 切换版本，`package-identity.ts` 校验包目录与内容，`package-lifecycle.ts` 写入会话 trace。会话按 Pi 标准从安装目录加载包（不再做会话快照，T762），`session-package-versions.ts` 通过 `getLoadedResources` 投影当前与下一会话版本。 |
 | `src/services/decision-fanout.ts` | `DecisionFanout` | agent 决策记录分发：补全项目后交给 inquiry 日志；处理器异常不打断会话 |
 | `src/services/p5-background-jobs-service.ts` | `BackgroundJobsServicePort`、`createBackgroundJobsService`、`localDayKey` | Composes settings and the local-day spend ledger for each canonical workspace. |
-| `src/resource-briefs/` | `createHostResourceBriefs`、`ResourceBriefServicePort` | `<agentDir>/drone-resource-briefs.json`（JsonStore，结构校验，损坏报错不覆盖，写后回读）；`brief-text.ts` 提示词、输出校验（一行中文、≤40 汉字）与过期摘要；模型只走 `session-engine/summary-model.ts` 的 `summaryCompleter`（与记忆摘要同一轻量摘要模型）。 |
+| `src/extensions/harness-briefs.ts` | `createHostResourceBriefs`、`ResourceBriefServicePort` | 设置页资源简介的转发层：直接用 harness 的 `./briefs` 库（`<agentDir>/drone/resource-briefs.json`，提示词与校验归 harness），补全走 `session-engine/summary-model.ts` 的 `summaryCompleter`。 |
 | `src/services/approvals.ts` | `ApprovalService` | per-session `PermissionGate` 注册、待决请求快照、请求/裁决广播和 allowRun 队列裁决；通过 `BackendServices.approvals` 暴露（`SessionService` 组合持有并保留会话审批委托） |
 | `src/services/permissions.ts` | `PermissionSettingsService` | `permissions.json` 快照、原子保存、恢复默认、规则试算与审计尾部；通过 `BackendServices.permissions` 暴露（由组合根直接装配） |
 | `src/services/session-permissions.ts` | `SessionPermissionService` | 活跃会话的内存权限模式（default/fullAccess）；关闭会话或重启即归零；通过 `BackendServices.sessionPermissions` 暴露 |
