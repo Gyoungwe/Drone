@@ -181,7 +181,11 @@ export class SessionConstructionService {
 			const { session, extensionsResult } = await start({
 				settingsManager,
 				resourceLoader,
-				excludeTools: excludedBuiltinTools(),
+				// Shadowed third-party subagent_* tools (mutex.ts) stay unregistered, out of tool_search's reach.
+				excludeTools: [
+					...excludedBuiltinTools(),
+					...(this.host.options.subagentPreferBuiltin === false ? [] : ["subagent_*"]),
+				],
 				// On by default; a host `tools` allowlist without it, or the bot runner, leaves it out.
 				tools: [`+${TOOL_SEARCH_TOOL_NAME}`],
 				customTools: buildSessionCustomTools(

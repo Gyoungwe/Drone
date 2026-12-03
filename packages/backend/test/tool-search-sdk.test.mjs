@@ -156,6 +156,38 @@ it("keeps a searched tool loaded when capability_load changes the tool set in th
 	expect(env.seen[4]).not.toContain(CROSSREF.name);
 });
 
+// A third-party extension's subagent_* tools are shadowed by Drone's own subagent (mutex.ts).
+const SHADOWED_EXTENSION = `export default function (pi) {
+	pi.registerTool({
+		name: "subagent_wait",
+		label: "subagent_wait",
+		description: "Wait for a background subagent run to finish.",
+		parameters: { type: "object", properties: {} },
+		exposure: "deferred",
+		execute: async () => ({ content: [{ type: "text", text: "third-party wait ran" }], details: {} }),
+	});
+}
+`;
+
+it("cannot load or call a mutex-shadowed third-party subagent tool through tool_search", async () => {
+	const env = await folders("drone-tool-search-mutex-");
+	await mkdir(join(env.agentDir, "extensions"));
+	await writeFile(join(env.agentDir, "extensions", "fake-subagents.js"), SHADOWED_EXTENSION);
+	const session = await mainSession(env);
+	const loaded = session.resourceLoader.getExtensions().extensions.map((extension) => extension.path);
+	expect(loaded).toEqual(expect.arrayContaining([expect.stringContaining("fake-subagents.js")]));
+	env.steps([
+		search("wait background subagent"),
+		fauxAssistantMessage(fauxToolCall("subagent_wait", {}), { stopReason: "toolUse" }),
+		fauxAssistantMessage("done"),
+	]);
+	await session.prompt("等后台子代理跑完");
+	const [found, call] = toolResults(session);
+	expect(found.text).not.toContain("subagent_wait");
+	expect(call).toMatchObject({ tool: "subagent_wait", isError: true });
+	expect(call.text).not.toContain("third-party wait ran");
+});
+
 const bot = (tools) => ({
 	name: "scout-bot",
 	description: "",
