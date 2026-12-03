@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { LoadedResources } from "@drone/shared";
 import { expect, vi } from "vitest";
 import type { PackageReplacementHost } from "../src/services/package-replacement";
+import { sessionSidecarDir } from "../src/session/intent-journal";
 import { SessionService } from "../src/session-service";
 
 export async function writePiPackage(root: string, version: string, sentinel: string) {
@@ -82,7 +83,7 @@ export async function closeWithLifecycleTrace(backend: SessionService, sessionId
 	const directory = backend.requireSession(sessionId).session.sessionManager.getSessionDir();
 	if (!directory) throw new Error("The SDK did not create a trace directory");
 	await backend.closeSession(sessionId);
-	const trace = await readFile(join(directory, "traces", `trace-${sessionId}.jsonl`), "utf8");
+	const trace = await readFile(join(sessionSidecarDir(directory), `trace-${sessionId}.jsonl`), "utf8");
 	const steps = trace
 		.trim()
 		.split("\n")

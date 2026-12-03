@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -18,8 +18,10 @@ import { CORE_TOOL_META, replayPolicyOf, ToolManifest } from "../src/tools/manif
 
 const dirs: string[] = [];
 const tmp = () => {
-	const dir = mkdtempSync(join(tmpdir(), "drone-intent-"));
-	dirs.push(dir);
+	const agentDir = mkdtempSync(join(tmpdir(), "drone-intent-"));
+	dirs.push(agentDir);
+	const dir = join(agentDir, "sessions", "project");
+	mkdirSync(dir, { recursive: true });
 	return dir;
 };
 afterEach(() => {

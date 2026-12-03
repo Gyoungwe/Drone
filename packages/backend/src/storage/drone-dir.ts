@@ -8,8 +8,9 @@ import {
 	renameSync,
 	rmSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { createLogger } from "../log";
+import { sessionSidecarDir } from "../session/intent-journal";
 
 const log = createLogger("storage");
 
@@ -20,8 +21,28 @@ const log = createLogger("storage");
  */
 export const droneDir = (agentDir: string) => join(agentDir, "drone");
 
-/** Session sidecars (trace journals) moved out of `sessions/`. */
-export const droneTracesDir = (agentDir: string) => join(droneDir(agentDir), "traces");
+const subdirs = (dir: string) =>
+	existsSync(dir)
+		? readdirSync(dir, { withFileTypes: true })
+				.filter((e) => e.isDirectory())
+				.map((e) => e.name)
+		: [];
+
+/** Old sidecars in `sessions[-subagents]/<project>/`: the `traces` folder and `.intents.jsonl` files. */
+function sidecarPairs(agentDir: string): [string, string][] {
+	return ["sessions", "sessions-subagents"].flatMap((root) =>
+		subdirs(join(agentDir, root)).flatMap((project) => {
+			const dir = join(agentDir, root, project);
+			const target = sessionSidecarDir(dir);
+			const traces = existsSync(join(dir, "traces")) ? readdirSync(join(dir, "traces")) : [];
+			const intents = readdirSync(dir).filter((name) => name.endsWith(".intents.jsonl"));
+			return [
+				...traces.map((name): [string, string] => [join(dir, "traces", name), join(target, name)]),
+				...intents.map((name): [string, string] => [join(dir, name), join(target, name)]),
+			];
+		}),
+	);
+}
 
 /** Files and directories that older versions kept at the agentDir root; they now live under `drone/`. */
 export const DRONE_PRIVATE_ENTRIES = [
@@ -85,13 +106,13 @@ export function moveVerified(from: string, to: string): "moved" | "absent" | "ke
  * First-start migration of Drone's private files into `drone/`. Runs before any store opens; a
  * failed entry keeps its old file and is logged, the next start tries again.
  */
-export function migrateDronePrivateFiles(agentDir: string, extra: readonly [string, string][] = []): void {
+export function migrateDronePrivateFiles(agentDir: string): void {
 	const pairs: [string, string][] = [
 		...DRONE_PRIVATE_ENTRIES.map((name): [string, string] => [
 			join(agentDir, name),
 			join(droneDir(agentDir), name),
 		]),
-		...extra,
+		...sidecarPairs(agentDir),
 	];
 	for (const [from, to] of pairs) {
 		try {
@@ -100,5 +121,10 @@ export function migrateDronePrivateFiles(agentDir: string, extra: readonly [stri
 		} catch (error) {
 			log.warn("drone data migration failed; old copy kept", { from, to, error: String(error) });
 		}
+	}
+	for (const [from] of pairs) {
+		const dir = dirname(from);
+		if (basename(dir) === "traces" && existsSync(dir) && readdirSync(dir).length === 0)
+			rmSync(dir, { recursive: true });
 	}
 }

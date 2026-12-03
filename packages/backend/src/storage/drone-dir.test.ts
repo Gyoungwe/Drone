@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -71,6 +79,20 @@ describe("Drone private files move into drone/ (T762)", () => {
 		migrateDronePrivateFiles(dir);
 		expect(read(join(dir, "bot-runs.json"))).toBe("runs");
 		expect(moveVerified(join(dir, "missing.json"), join(dir, "x.json"))).toBe("absent");
+	});
+
+	it("moves session sidecars out of sessions/ and leaves the Pi sessions there", () => {
+		const dir = agentDir();
+		const project = join(dir, "sessions", "--Users-me-lab--");
+		mkdirSync(join(project, "traces"), { recursive: true });
+		writeFileSync(join(project, "s1.jsonl"), "pi session");
+		writeFileSync(join(project, "s1.jsonl.intents.jsonl"), "intents");
+		writeFileSync(join(project, "traces", "trace-s1.jsonl"), "trace");
+		migrateDronePrivateFiles(dir);
+		const sidecars = join(dir, "drone", "traces", "--Users-me-lab--");
+		expect(read(join(sidecars, "trace-s1.jsonl"))).toBe("trace");
+		expect(read(join(sidecars, "s1.jsonl.intents.jsonl"))).toBe("intents");
+		expect(readdirSync(project)).toEqual(["s1.jsonl"]);
 	});
 
 	it("registers every migrated entry under drone/", () => {
