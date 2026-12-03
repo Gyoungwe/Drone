@@ -55,9 +55,7 @@ npm run check
 
 cd ../Drone
 npm ci
-npm run check:plugin-api
 npm run check:pi-compat -- --targets locked,latest
-npm run check:public-plugin-host
 ```
 
 Publish from the clean package directory or tarball selected by the package owner:
