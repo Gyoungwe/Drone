@@ -15,7 +15,7 @@ export interface MemoryServicePort extends MemoryUserPort {
 	clear(cwd: string): MemoryProjectStatus;
 	list(cwd: string): MemoryListItem[];
 	remove(cwd: string, id: number): MemoryProjectStatus;
-	promote(cwd: string, id: number): MemoryProjectStatus;
+	promote(cwd: string, id: number): Promise<MemoryProjectStatus>;
 	clearProject(cwd: string, options: { confirm: true }): { cleared: number; revisionId?: number };
 }
 
@@ -63,15 +63,17 @@ export function createMemoryServicePort(memory: MemoryStore, piCore: PiCoreSourc
 			ledger.removeObservation(USER_AUTHOR, "project", cwd, id);
 			return status(cwd);
 		},
-		promote: (cwd, id) => {
-			// 日常空间约定不放 .pi：没有项目层时提升到全局层。
-			const layer = projectLayerAvailable(cwd) ? "project" : "global";
+		promote: async (cwd, id) => {
+			// 文件型条目归 pi-core（作者记为用户）；日常空间约定不放 .pi：没有项目层时提升到全局层。
+			const location = projectLayerAvailable(cwd)
+				? { layer: "project" as const, projectPath: cwd }
+				: { layer: "global" as const };
+			const lib = await piCore.lib();
 			promoteObservation(
 				memory,
-				cwd,
 				canonicalProjectId(cwd),
 				id,
-				(dir, { author, ...entry }) => ledger.saveFile(USER_AUTHOR, layer, dir, entry, author ?? null).file,
+				(entry) => lib.saveMemoryAsUser(location, entry).file,
 				(_projectId, oid) => ledger.removeObservation(USER_AUTHOR, "project", cwd, oid),
 			);
 			return status(cwd);

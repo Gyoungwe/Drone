@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +7,6 @@ import { MemoryLedger } from "../src/memory/ledger";
 import { BEFORE_TOO_LARGE, CLEAR_NOT_UNDOABLE, DEFAULT_REVISION_LIMITS } from "../src/memory/revisions";
 import { MemoryStore } from "../src/memory/store";
 import { clearProjectMemory, undoRevision } from "../src/memory/undo";
-import { memoryDir } from "../src/project/project-memory";
 import { canonicalProjectId } from "../src/project-id";
 
 // T661 acceptance 3 (storage layer), 4 (revisions and undo) and 5 (changed outside Drone).
@@ -43,7 +42,6 @@ function world(limits = DEFAULT_REVISION_LIMITS) {
 	};
 }
 
-const entry = (name: string, body = "body") => ({ name, description: name, type: "feedback" as const, body });
 const note = (title: string) => ({ title, body: "b", claim: "fact" as const, sessionId: "s" });
 
 describe("only the author (or the user) changes an entry, also when the tools are bypassed", () => {
@@ -65,21 +63,6 @@ describe("only the author (or the user) changes an entry, also when the tools ar
 		);
 		expect(ledger.removeObservation("user", "project", project, system?.id ?? 0)).toBe(true);
 		expect(ledger.removeObservation("user", "project", project, id)).toBe(true);
-	});
-
-	it("never overwrites someone else's same-name file; updates the author's own", () => {
-		const { project, ledger } = world();
-		const theirs = ledger.saveFile(B, "project", project, entry("引用格式", "B 的原文"));
-		const bytes = readFileSync(join(memoryDir(project), theirs.file), "utf8");
-		const mine = ledger.saveFile(A, "project", project, entry("引用格式", "A 的版本"));
-		expect(mine.renamed).toBe(true);
-		expect(mine.file).not.toBe(theirs.file);
-		expect(readFileSync(join(memoryDir(project), theirs.file), "utf8")).toBe(bytes);
-		const update = ledger.saveFile(A, "project", project, entry("引用格式", "A 的新版本"));
-		expect(update).toMatchObject({ file: "feedback_引用格式-2.md", renamed: true });
-		expect(mine.file).toBe("feedback_引用格式-2.md");
-		expect(readFileSync(join(memoryDir(project), mine.file), "utf8")).toContain("A 的新版本");
-		expect(readFileSync(join(memoryDir(project), theirs.file), "utf8")).toBe(bytes);
 	});
 });
 
@@ -119,34 +102,38 @@ describe("revisions and undo", () => {
 		expect(() => undoRevision(ledger, A, project, edit.revisionId ?? 0)).toThrow(/user-only/);
 		undoRevision(ledger, "user", project, edit.revisionId ?? 0);
 		expect(store.find(pid, id)?.body).toBe("b");
-		const saved = ledger.saveFile(A, "project", project, entry("对照组"));
-		expect(() => undoRevision(ledger, "user", project, saved.revisionId ?? 0)).toThrow(/undone by pi-core/);
+		// A file revision left in the ledger by 0.x is refused: file undo belongs to pi-core.
+		const old = ledger.revisions.record({
+			...ledger.scope("project", project, "file", "feedback_对照组.md"),
+			actor: A,
+			action: "create",
+			before: null,
+			after: "x",
+		});
+		expect(() => undoRevision(ledger, "user", project, old ?? 0)).toThrow(/undone by pi-core/);
 	});
 });
 
 describe("revision limits and failures", () => {
 	it("marks over-long before-content as not undoable with a reason and refuses to undo it", () => {
 		const { project, ledger } = world({ ...DEFAULT_REVISION_LIMITS, maxBeforeBytes: 64 });
-		const { file } = ledger.saveFile(A, "project", project, entry("大", "x".repeat(200)));
-		ledger.saveFile(A, "project", project, entry("大", "short"));
+		const id = ledger.addObservation(A, "project", project, { ...note("大"), body: "x".repeat(200) }) ?? 0;
+		ledger.editObservation(A, "project", project, id, { body: "short" });
 		const [edit] = revisionPage(ledger, project).items;
 		expect(edit).toMatchObject({ action: "edit", undoable: false, reason: BEFORE_TOO_LARGE, before: null });
 		expect(() => undoRevision(ledger, "user", project, edit?.id ?? 0)).toThrow(
 			/memory-not-undoable: before-too-large/,
 		);
-		expect(file).toBe("feedback_大.md");
 	});
 
 	it("evicts the oldest records beyond the cap", () => {
 		const { project, ledger } = world({ ...DEFAULT_REVISION_LIMITS, maxRows: 3 });
-		for (let i = 0; i < 5; i++) ledger.saveFile(A, "project", project, entry(`n${i}`));
+		const ids = [0, 1, 2, 3, 4].map((i) =>
+			String(ledger.addObservation(A, "project", project, note(`n${i}`))),
+		);
 		const page = revisionPage(ledger, project);
 		expect(page.total).toBe(3);
-		expect(page.items.map((row) => row.entryRef)).toEqual([
-			"feedback_n4.md",
-			"feedback_n3.md",
-			"feedback_n2.md",
-		]);
+		expect(page.items.map((row) => row.entryRef)).toEqual(ids.slice(2).reverse());
 		const bytes = new MemoryLedger(world().store, { ...DEFAULT_REVISION_LIMITS, maxTotalBytes: 10 });
 		expect(bytes.revisions.limits.maxTotalBytes).toBe(10);
 	});

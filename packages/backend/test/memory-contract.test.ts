@@ -198,8 +198,8 @@ describe("memory error codes are shared constants with unchanged texts", () => {
 		expect(() => clearProjectMemory(ledger, USER_AUTHOR, project, undefined)).toThrow(
 			"memory-clear-needs-confirm: pass confirm: true to clear.",
 		);
-		expect(() => ledger.dirFor("project", null)).toThrow(
-			"project-layer-unavailable: no project is open; use the global layer.",
+		expect(() => ledger.projectIdFor("project", null)).toThrow(
+			"project-layer-unavailable: no project is open.",
 		);
 	});
 });

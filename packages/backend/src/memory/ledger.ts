@@ -1,18 +1,13 @@
-import { resolve } from "node:path";
 import { MEMORY_ERROR_CODES } from "@drone/shared";
-import { type MemoryEntry, memoryDir, writeMemoryEntry } from "../project/project-memory";
 import { canonicalProjectId } from "../project-id";
 import {
 	assertCanModify,
-	canModify,
 	GLOBAL_PROJECT_ID,
 	type MemoryActor,
-	type MemoryAuthor,
 	type MemoryClaim,
 	type MemoryLayer,
 } from "./author";
-import { editObservation, MemoryFileDigests, snapshotObservation } from "./integrity";
-import { projectLayerAvailable } from "./placement";
+import { editObservation, snapshotObservation } from "./integrity";
 import { MemoryRevisions, type RevisionInput, type RevisionLimits } from "./revisions";
 import type { MemoryHit, MemoryStore } from "./store";
 
@@ -33,36 +28,18 @@ export interface ObservationInput {
 }
 
 /**
- * 记忆的经接口改动（T661）：文件型条目（项目 `.pi/memory`、全局目录）与观察，按作者校验、
- * 每次改动留一条改动记录、可撤销，并维护「被外部改过」用的内容摘要。
+ * 观察记忆的经接口改动（T661）：按作者校验、每次改动留一条改动记录、可撤销。
+ * 文件型条目（两层）归 pi-core，读写、改动记录与撤销都走它的库。
  * 安全性质：经接口的改动都留痕可撤销，外部改动可被发现；它挡不住绕过接口的写入。
  */
 export class MemoryLedger {
 	readonly revisions: MemoryRevisions;
-	readonly digests: MemoryFileDigests;
 
 	constructor(
 		readonly store: MemoryStore,
 		limits?: RevisionLimits,
 	) {
 		this.revisions = new MemoryRevisions(store.database, limits);
-		this.digests = new MemoryFileDigests(store.database);
-	}
-
-	/** 层的文件目录；项目层在没有项目（或日常空间）时不可用。 */
-	dirFor(layer: MemoryLayer, cwd: string | null): string {
-		if (layer === "global") {
-			if (!this.store.globalDir)
-				throw new Error(
-					`${MEMORY_ERROR_CODES.globalLayerUnavailable}: this memory store has no global folder.`,
-				);
-			return this.store.globalDir;
-		}
-		if (!projectLayerAvailable(cwd))
-			throw new Error(
-				`${MEMORY_ERROR_CODES.projectLayerUnavailable}: no project is open; use the global layer.`,
-			);
-		return memoryDir(cwd);
 	}
 
 	/** 观察的分区：全局层固定值；项目层按工作目录（日常空间的观察照旧按它的目录分区）。 */
@@ -72,56 +49,9 @@ export class MemoryLedger {
 		return canonicalProjectId(cwd);
 	}
 
-	rootOf(dir: string): string {
-		return canonicalProjectId(resolve(dir));
-	}
-
 	/** 一层的观察（记忆页列表）；文件型条目归 pi-core。 */
 	observations(layer: MemoryLayer, cwd: string | null, limit = 200): MemoryHit[] {
 		return this.store.list(this.projectIdFor(layer, cwd), limit);
-	}
-
-	private canTouch(actor: MemoryActor, layer: MemoryLayer, cwd: string | null) {
-		const root = this.rootOf(this.dirFor(layer, cwd));
-		return (existing: MemoryEntry & { file: string; text: string }) =>
-			canModify(
-				actor,
-				existing.author ?? null,
-				this.digests.externallyModified(
-					root,
-					existing.file,
-					existing.text,
-					!!(existing.author || existing.claim),
-				),
-			);
-	}
-
-	/**
-	 * 写一条文件型条目：作者由调用方从会话身份得到（不收工具参数）。自己的同名条目更新；
-	 * 别人的同名条目不动，另起文件名（结果里 renamed = true）。
-	 */
-	saveFile(
-		actor: MemoryActor,
-		layer: MemoryLayer,
-		cwd: string | null,
-		entry: Omit<MemoryEntry, "author">,
-		author: MemoryAuthor = actor,
-	): { file: string; renamed: boolean; revisionId?: number } {
-		const dir = this.dirFor(layer, cwd);
-		const written = writeMemoryEntry(
-			dir,
-			{ ...entry, ...(author ? { author } : {}) },
-			this.canTouch(actor, layer, cwd),
-		);
-		this.digests.remember(this.rootOf(dir), written.file, written.after);
-		const revisionId = this.revisions.record({
-			...this.scope(layer, cwd, "file", written.file),
-			actor,
-			action: written.before === undefined ? "create" : "edit",
-			before: written.before ?? null,
-			after: written.after,
-		});
-		return { file: written.file, renamed: written.renamed, ...(revisionId ? { revisionId } : {}) };
 	}
 
 	/** 用户自己记一条观察（记忆页）。 */

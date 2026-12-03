@@ -51,7 +51,7 @@
 	"module-let\tpackages/backend/src/compute/default-executor.test.ts": 2,
 	"module-let\tpackages/backend/src/institutional/session.ts": 3,
 	"module-let\tpackages/backend/src/log.ts": 3,
-	"module-let\tpackages/backend/src/memory/promote.test.ts": 2,
+	"module-let\tpackages/backend/src/memory/promote.test.ts": 1,
 	"module-let\tpackages/backend/src/memory/store.test.ts": 1,
 	"module-let\tpackages/backend/src/permissions/gate.ts": 1,
 	"module-let\tpackages/backend/src/permissions/tmp-zone.ts": 1,

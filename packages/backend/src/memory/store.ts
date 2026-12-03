@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { MemoryProjectStatus } from "@drone/shared";
 import {
@@ -97,11 +97,7 @@ export class MemoryStore {
 	private readonly db: DatabaseSync;
 	private readonly loaded = new Map<string, number>();
 
-	/** 全局文件型记忆目录（与库同在程序数据目录下的 memory/ 里）；内存库不给就没有全局文件层。 */
-	readonly globalDir: string | undefined;
-
-	constructor(path: string, options: { globalDir?: string } = {}) {
-		this.globalDir = options.globalDir ?? (path === ":memory:" ? undefined : join(dirname(path), "global"));
+	constructor(path: string) {
 		if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
 		this.db = new DatabaseSync(path);
 		this.db.exec(`
