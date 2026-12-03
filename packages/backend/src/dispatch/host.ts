@@ -130,16 +130,7 @@ export function startHostDispatch(
 		agentDir,
 		bots: sessions.bots,
 		runner: {
-			nativeChildren: () => {
-				const integration = sessions.options.desktopIntegration?.nativeRuntime;
-				return integration
-					? {
-							integration,
-							register: (entry) => sessions.registerChildSession(entry),
-							pluginRuntimeDirectory: sessions.options.desktopIntegration?.pluginRuntimeDirectory,
-						}
-					: undefined;
-			},
+			extensionHarness: sessions.harness,
 			getModelRuntime: () => sessions.getModelRuntime(),
 			getSubagentModel: (agentName) => sessions.modelSettings.getSubagentModel(agentName),
 			traces: sessions.traces,

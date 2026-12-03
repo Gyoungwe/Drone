@@ -1,15 +1,10 @@
-import { writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import { onTestFinished } from "vitest";
-import { PluginRuntimeBridge } from "../../src/plugins/coordinator";
-import { createProcessPluginRuntime } from "../../src/plugins/process-runtime";
-import { getPluginSessionCaller } from "../../src/plugins/session-caller";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 
 /**
- * T676 stand-in for the read-only child sessions pi-research and pi-knowledge declare in T675 (not yet
- * released, so the host cannot install them here): one managed native package, run in the real plugin
- * worker process, that registers exactly the read tools those packages register in a child session,
- * every one with effect "read". Outputs are fixed strings; nothing is read or sent anywhere.
+ * Stand-ins for the bundled pi-research and pi-knowledge pure Pi extensions: each package lists a full
+ * entry that must never load in a bot child and a read-only entry that registers exactly the read tools
+ * the real packages register there (readOnlyHint). Outputs are fixed strings; nothing is read or sent.
  */
 
 /** pi-research in a child session (T675 receipt, section 1): seven read tools. */
@@ -48,66 +43,34 @@ const OUTPUT = {
 	research_read_knowledge: "Entry kb-7: Harmony corrects batches on PCA embeddings.",
 };
 
-const OWNER = `const OUTPUT = ${JSON.stringify(OUTPUT)};
-const TOOLS = ${JSON.stringify([...RESEARCH_CHILD_TOOLS, ...KNOWLEDGE_CHILD_TOOLS])};
-export default async () => ({
- operations: {},
- async dispose() {},
- createNativeSession() {
-  return {
-   toolEffects: Object.fromEntries(TOOLS.map((name) => [name, "read"])),
-   async dispose() {},
-   extension(pi) {
-    for (const name of TOOLS)
-     pi.registerTool({
-      name, label: name, description: "Read-only stand-in for " + name,
-      parameters: { type: "object", properties: {}, additionalProperties: true },
-      async execute() { return { content: [{ type: "text", text: OUTPUT[name] ?? name + ": ok" }] }; },
-     });
-   },
-  };
- },
-});`;
+/** The read-only entry of one stand-in package. */
+const readonlyEntry = (tools) => `const OUTPUT = ${JSON.stringify(OUTPUT)};
+export default function (pi) {
+ for (const name of ${JSON.stringify(tools)})
+  pi.registerTool({
+   name, label: name, description: "Read-only stand-in for " + name,
+   annotations: { readOnlyHint: true },
+   parameters: { type: "object", properties: {}, additionalProperties: true },
+   async execute() { return { content: [{ type: "text", text: OUTPUT[name] ?? name + ": ok" }] }; },
+  });
+}`;
 
-/**
- * A native integration with that one package, for child sessions only (a primary session gets no native
- * bootstrap, as when no package declares primary support). `sessions` resolves plugin callers.
- */
-export async function readOnlyPluginIntegration(dir, sessions) {
-	const source = {
-		pluginId: "read-only-research-knowledge",
-		packageRoot: dir,
-		entrypoint: join(dir, "owner.mjs"),
-		nativeEntrypoint: join(dir, "native.mjs"),
-	};
-	await writeFile(source.entrypoint, OWNER);
-	await writeFile(source.nativeEntrypoint, 'throw new Error("Only the managed entry may load");');
-	const bridge = new PluginRuntimeBridge({
-		source: () => source,
-		enabled: () => true,
-		approve: async () => true,
-		factory: () =>
-			createProcessPluginRuntime({
-				...source,
-				runtimeDirectory: resolve(
-					import.meta.dirname,
-					`../../../desktop/plugin-runtime/${process.platform}-${process.arch}`,
-				),
-			}),
-		getSessionContext: (id) => getPluginSessionCaller(sessions(), id),
-		capabilities: () => ({ resources: [], handlers: {} }),
-	});
-	onTestFinished(() => bridge.close());
-	return {
-		manages: (path) => path === source.nativeEntrypoint,
-		childExtensionPaths: () => [source.nativeEntrypoint],
-		begin: (facts) =>
-			facts?.kind === "child"
-				? bridge.beginNative(
-						{ id: 1, isDestroyed: () => false },
-						(path) => (path === source.nativeEntrypoint ? source.pluginId : undefined),
-						facts,
-					)
-				: undefined,
-	};
+/** A bundled-extension root (\`node_modules\`) holding the two stand-in packages. */
+export async function readOnlyExtensionRoot(dir) {
+	const modules = join(dir, "extension-packages", "node_modules");
+	for (const [name, tools] of [
+		["pi-research", RESEARCH_CHILD_TOOLS],
+		["pi-knowledge", KNOWLEDGE_CHILD_TOOLS],
+	]) {
+		const root = join(modules, "@gyoungwe", name);
+		await mkdir(join(root, "dist"), { recursive: true });
+		const pi = { extensions: ["./dist/index.mjs", "./dist/index.readonly.mjs"] };
+		await writeFile(
+			join(root, "package.json"),
+			JSON.stringify({ name: `@gyoungwe/${name}`, version: "1.0.0", pi }),
+		);
+		await writeFile(join(root, "dist", "index.mjs"), "export default function () {}\n");
+		await writeFile(join(root, "dist", "index.readonly.mjs"), readonlyEntry(tools));
+	}
+	return modules;
 }

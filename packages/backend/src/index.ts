@@ -132,15 +132,6 @@ export {
 	type PermissionModeRef,
 } from "./permissions/extension";
 export { PermissionGate, type PermissionRequestMeta, type PermissionResponder } from "./permissions/gate";
-export {
-	createProcessSandboxedExtension,
-	type PluginSandboxPolicy,
-	type PluginSandboxReady,
-	PluginSandboxSession,
-	type PluginSandboxToolDeclaration,
-	sandboxEntrypointUrl,
-} from "./plugin-sandbox";
-export * from "./plugins/public-exports";
 export { createProjectRoster, type ProjectRoster } from "./project/project-roster";
 export { createProjectSpaceService, type ProjectSpaceService } from "./project/project-space";
 export {
@@ -311,13 +302,6 @@ export {
 	type KnowledgeSessionServiceDependencies,
 	type KnowledgeSessionServicePort,
 } from "./services/knowledge-session";
-export {
-	createP5HostComposition,
-	type P5AdoptionAuthority,
-	type P5HostComposition,
-	type P5HostCompositionOptions,
-	p5ScopeOf,
-} from "./services/p5-host-composition";
 export {
 	isNpmSpawnEnoent,
 	NPM_NOT_FOUND_SENTINEL,

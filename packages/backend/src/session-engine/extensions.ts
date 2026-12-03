@@ -15,6 +15,7 @@ import type { SessionBotHost } from "../bots/runtime";
 import { makeCapabilityExtension } from "../capabilities/extension";
 import type { CapabilityRuntime } from "../capabilities/runtime";
 import { type DispatchSuggest, dispatchSuggestionExtension } from "../decisions/bot-dispatch";
+import type { HarnessHost } from "../extensions/harness-host";
 import { makeHandoffCandidatesTool } from "../handoffs/candidates-tool";
 import { DeliveryGate } from "../handoffs/delivery-gate";
 import { makeKnowledgeSpecialistBridge } from "../knowledge/specialist-bridge";
@@ -26,11 +27,9 @@ import {
 	type PermissionModeRef,
 } from "../permissions/extension";
 import type { PermissionGate } from "../permissions/gate";
-import type { PluginNativeIntegration } from "../plugins/coordinator";
 import { canonicalProjectId } from "../project-id";
 import type { AskGate } from "../session/ask-gate";
 import type { ContextInjections } from "../session/context-injections";
-import type { RegisteredSession } from "../session/registry";
 import type { SessionTraces } from "../session/traces";
 import { makeAskUserTool } from "../tools/ask-user";
 import { makeBioDatabaseTool } from "../tools/bio/databases";
@@ -92,12 +91,12 @@ export interface SessionExtensionDependencies {
 	tools?: string[];
 	customTools?: ToolDefinition[];
 	desktopIntegration?: {
-		nativeRuntime?: PluginNativeIntegration;
 		academicPiRoot?: string;
 		additionalExtensionPaths?: string[];
 		additionalPromptTemplatePaths?: string[];
-		pluginRuntimeDirectory?: string;
 	};
+	/** Bundled pure Pi extensions; bot children load their read-only entries. */
+	extensionHarness?: HarnessHost;
 	getModelRuntime: () => Promise<ModelRuntime>;
 	getSubagentModel: (agentName: string) => Promise<string | undefined>;
 	/** Bot catalog and run index for the subagent tool (bundled definitions, confirmation, identity). */
@@ -109,11 +108,9 @@ export interface SessionExtensionDependencies {
 	onEvent: (sessionId: string, event: SessionEvent) => void;
 	registerLiveChild?: (sessionId: string, control: LiveChildControl) => () => void;
 	/** Child-only registry for running subagents; never listed, reopened or reloaded. */
-	registerChildSession?: (entry: RegisteredSession) => () => void;
 	/** Host task grants: approved write directories of a session's current task. */
 	taskWriteRoots?: (sessionId: string | undefined) => readonly string[] | undefined;
 	/** Per-session read decision published by the permission gate (see PermissionGateOptions). */
-	registerReadCheck?: (sessionId: string, check: (path: string) => Promise<boolean>) => () => void;
 	setMcpStatus: (cwd: string, status: McpStatus) => void;
 	/** 已登记的远程主机（设置 › 高级 › SSH 主机）；缺省则 ssh 只认 ~/.ssh/config 与直接主机名 */
 	listSshHosts?: () => Promise<SshHostEntry[]>;
@@ -190,12 +187,7 @@ export function buildSessionCustomTools(
 	if (deps.subagentPreferBuiltin !== false) {
 		tools.push(
 			makeSubagentTool({
-				nativeChildren: () => {
-					const integration = deps.desktopIntegration?.nativeRuntime;
-					const register = deps.registerChildSession;
-					const pluginRuntimeDirectory = deps.desktopIntegration?.pluginRuntimeDirectory;
-					return integration && register ? { integration, register, pluginRuntimeDirectory } : undefined;
-				},
+				...(deps.extensionHarness ? { extensionHarness: deps.extensionHarness } : {}),
 				getModelRuntime: deps.getModelRuntime,
 				getSubagentModel: deps.getSubagentModel,
 				...(deps.bots ? { discover: deps.bots.discover, bots: deps.bots } : {}),
@@ -248,7 +240,6 @@ export function buildSessionExtensionFactories(
 					getMode: () => modeRef?.current ?? "default",
 					manualProjectEdits: () => modeRef?.manualProjectEdits === true,
 					taskWriteRoots: deps.taskWriteRoots,
-					registerReadCheck: deps.registerReadCheck,
 				})
 			: undefined;
 	if (permission) factories.push(permission.gate);

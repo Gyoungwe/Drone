@@ -263,13 +263,7 @@ describe("the main session follows the main bot's memoryAccess", () => {
 		await run(makeOwnedMemorySaveTool(host()), entry("项目偏好", "project"));
 		const prompt = (index: boolean) =>
 			(
-				desktopLoaderOptions(
-					{ appendSystemPrompt: [], additionalSkillPaths: [] },
-					project,
-					undefined,
-					undefined,
-					index,
-				) as {
+				desktopLoaderOptions({ appendSystemPrompt: [], additionalSkillPaths: [] }, project, [], index) as {
 					appendSystemPrompt: string[];
 				}
 			).appendSystemPrompt.join("\n");

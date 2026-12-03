@@ -157,11 +157,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 	});
 	service.setEventService(
 		new SessionEventService({
-			projectDelivery: (sessionId, event) => {
-				const delivery = service.registry.get(sessionId)?.nativeDelivery;
-				if (delivery && !delivery.isOrdinary()) return delivery.projectEvent(event);
-				// API 1.x / pi-knowledge 0.2.1: a registered legacy owner also applies under
-				// ordinary native delivery. Remove after its consumers use the managed owner.
+			projectDelivery: (_sessionId, event) => {
 				return service.runtime.knowledge.publication?.projectEvent
 					? projectKnowledgeEvent(event, service.runtime, true)
 					: event;
@@ -284,6 +280,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 			buildSessionExtensionFactories(service.sessionExtensionDependencies(), cwd, confirm, modeRef),
 		projectTrust: options.projectTrust,
 		desktopIntegration: options.desktopIntegration,
+		bundledExtensions: () => service.harness.bundled(),
 		globalMemoryIndex: () => mainGlobalMemoryIndex(options.memory),
 	});
 	service.construction = new SessionConstructionService({
@@ -297,6 +294,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		storage: service.storage,
 		projectLoader: service.projectLoader,
 		packageVersions,
+		harness: service.harness,
 		bots: service.bots,
 		getModelRuntime: () => service.getModelRuntime(),
 		sessionExtensionDependencies: () => service.sessionExtensionDependencies(),

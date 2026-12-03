@@ -18,7 +18,7 @@ import type { ContextInjections } from "../session/context-injections";
 import type { ModelWaitMonitor } from "../session/model-wait";
 import type { EventRateTracker } from "../session/rates";
 import type { SessionRecovery } from "../session/recovery";
-import type { RegisteredSession, SessionDirectory, SessionRegistry } from "../session/registry";
+import type { RegisteredSession, SessionRegistry } from "../session/registry";
 import type { StreamGuard } from "../session/stream-guard";
 import type { SessionTraces } from "../session/traces";
 import type { ModelRuntime, SessionEngine } from "../session-engine/engine";
@@ -64,11 +64,8 @@ export interface SessionHost {
 	knowledgeSession: KnowledgeSessionService;
 	readonly registry: SessionRegistry;
 	/** Running subagent children; resolvable by plugin capabilities only, never listed or reopened. */
-	readonly childSessions: SessionRegistry;
-	readonly pluginSessions: SessionDirectory;
-	readonly taskGrants: import("../plugins/task-grants").TaskGrantStore;
-	readonly readChecks: ReadonlyMap<string, (path: string) => Promise<boolean>>;
 	readonly decisions: import("./decision-fanout").DecisionFanout;
+	readonly harness: import("../extensions/harness-host").HarnessHost;
 	readonly askHandlers: Set<(req: AskRequest) => void>;
 	readonly trustHandlers: Set<(req: TrustRequest) => void>;
 	readonly loginHandlers: Set<(payload: LoginEventPayload) => void>;

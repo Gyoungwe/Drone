@@ -2,7 +2,6 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import type { PackageReplacementHost } from "../src/services/package-replacement";
 import {
 	type PackageManager,
 	type PackageManagerProgressEvent,
@@ -258,58 +257,6 @@ it("keeps idle and streaming SDK sessions on v1 while a concurrent create and re
 			})),
 		);
 	} finally {
-		await backend.dispose();
-		vi.unstubAllEnvs();
-		await rm(root, { recursive: true, force: true });
-	}
-});
-
-it("clears a verified worker candidate after readiness fails and records the confirmed rollback", async () => {
-	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-sdk-package-rollback-")));
-	const { backend, name, host } = await sdkPackageFixture(root);
-	const pending = Promise.withResolvers<void>();
-	const disposed = Promise.withResolvers<void>();
-	let update: ReturnType<typeof backend.packages.updatePackage> | undefined;
-	try {
-		const { sessionId } = await backend.createSession({});
-		const managed: PackageReplacementHost = {
-			...host,
-			inspect: async ({ path }) => ({
-				sources: [{ pluginId: name, packageRoot: path, entrypoint: join(path, "extension.mjs") }],
-			}),
-			transition: async (_location, _sources, action) => {
-				await disposed.promise;
-				return action(true, vi.fn());
-			},
-			onCandidatePending: () => pending.resolve(),
-			probe: async () => {
-				throw new Error("private /test/guest.log with fixture credential");
-			},
-		};
-		update = backend.packages.updatePackage(name, managed);
-		await Promise.race([
-			pending.promise,
-			update.then(() => {
-				throw new Error("Candidate did not remain pending");
-			}),
-		]);
-		expectSessionPackage(await backend.getLoadedResources(sessionId), "1.0.0", "2.0.0");
-		disposed.resolve();
-		const receipt = await update;
-		expect(receipt).toMatchObject({ status: "failed", previousVersion: "1.0.0", version: "1.0.0" });
-		expectSessionPackage(await backend.getLoadedResources(sessionId), "1.0.0");
-		const { trace, steps } = await closeWithLifecycleTrace(backend, sessionId);
-		expect(steps).toEqual([
-			{ package: name, version: "2.0.0", stage: "staged" },
-			{ package: name, version: "2.0.0", stage: "verified" },
-			{ package: name, version: "1.0.0", stage: "drained" },
-			{ package: name, version: "2.0.0", stage: "failed" },
-			{ package: name, version: "1.0.0", stage: "rolled_back" },
-		]);
-		expect(trace).not.toContain("/test/guest.log");
-	} finally {
-		disposed.resolve();
-		await update;
 		await backend.dispose();
 		vi.unstubAllEnvs();
 		await rm(root, { recursive: true, force: true });

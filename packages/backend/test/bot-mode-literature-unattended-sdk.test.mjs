@@ -56,10 +56,7 @@ function dispatchService(host, clock) {
 			agentDir,
 			bots: backend.bots,
 			runner: {
-				nativeChildren: () => ({
-					integration: backend.options.desktopIntegration.nativeRuntime,
-					register: (entry) => backend.registerChildSession(entry),
-				}),
+				extensionHarness: backend.harness,
 				getModelRuntime: () => backend.getModelRuntime(),
 				getSubagentModel: (name) => backend.modelSettings.getSubagentModel(name),
 				traces: backend.traces,

@@ -200,12 +200,12 @@ it("rejects the real handled receipt when durable queue reconciliation cannot be
 	await service.prompt(meta.sessionId, "Start held background response");
 	await vi.waitFor(() => expect(session.isStreaming && faux.state.callCount === 1).toBe(true));
 	const path = inboxPath(session.sessionFile);
-	const obstruction = path + "." + process.pid + ".tmp";
+	const obstruction = `${path}.${process.pid}.tmp`;
 	try {
 		await expect(
 			service.prompt(
 				meta.sessionId,
-				"local storage-failure " + obstruction,
+				`local storage-failure ${obstruction}`,
 				undefined,
 				"handled-storage-failure",
 			),

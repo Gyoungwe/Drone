@@ -49,11 +49,6 @@ export interface PermissionGateOptions {
 	manualProjectEdits?: () => boolean;
 	/** Host task grant (task-grants.ts): directories the user approved for this session's task. */
 	taskWriteRoots?: (sessionId: string | undefined) => readonly string[] | undefined;
-	/**
-	 * Publish this session's read decision (the same evaluation as a model `read` call, including
-	 * any confirmation) for host capabilities that read workspace files on a plugin's behalf.
-	 */
-	registerReadCheck?: (sessionId: string, check: (path: string) => Promise<boolean>) => () => void;
 	/** Extra bot definition folders (the bundled one) whose writes are always asked. */
 	botDefinitionDirs?: () => readonly string[];
 	/** Mode that switches the fixed irreversible-command list off (fullAccess); defaults to getMode. Child gates pass the parent's. */
@@ -344,31 +339,6 @@ export function makePermissionGateExtensions(
 				return result;
 			});
 			pi.on("session_shutdown", () => approvals.clear());
-			let unregisterReadCheck: (() => void) | undefined;
-			const readAllowed = async (path: string, ctx: ExtensionContext) =>
-				!(
-					await check(
-						{
-							type: "tool_call",
-							toolName: "read",
-							toolCallId: "host-task-read",
-							input: { path },
-						} as ToolCallEvent,
-						ctx,
-					)
-				)?.block;
-			pi.on("session_start", (_event, ctx) => {
-				unregisterReadCheck?.();
-				const sessionId = ctx.sessionManager?.getSessionId();
-				unregisterReadCheck =
-					sessionId && options?.registerReadCheck
-						? options.registerReadCheck(sessionId, (path) => readAllowed(path, ctx))
-						: undefined;
-			});
-			pi.on("session_shutdown", () => {
-				unregisterReadCheck?.();
-				unregisterReadCheck = undefined;
-			});
 		},
 	};
 	// 链尾复核：参数未改变时沿用门控的决定（不重复弹窗）；被后续扩展改写时，对即将执行的

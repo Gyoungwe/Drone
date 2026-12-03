@@ -9,8 +9,6 @@ import {
 	TODO_TOOL_NAME,
 } from "@drone/shared";
 import type { AgentSession, SessionEntry } from "@earendil-works/pi-coding-agent";
-import { neutralDeliveryMessage } from "../plugins/delivery-projection";
-import type { NativeSessionDelivery } from "../plugins/native-delivery";
 import { projectKnowledgeSnapshot } from "../session/knowledge-publication";
 import {
 	assignEntryIds,
@@ -24,18 +22,14 @@ import {
 	subagentPanelRawMessages,
 	toSessionMessages,
 } from "../session/messages";
-import type { SessionEngine } from "../session-engine/engine";
 import { isSubagentSessionPath } from "../tools/subagent";
 
 export interface SessionMessageHost {
 	runtime: DroneRuntime;
 	registry: {
-		get(
-			id: string,
-		): { session: AgentSession; readOnly?: boolean; nativeDelivery?: NativeSessionDelivery } | undefined;
+		get(id: string): { session: AgentSession; readOnly?: boolean } | undefined;
 	};
 	sessionEngine: {
-		historicalMessageOrigin: SessionEngine["historicalMessageOrigin"];
 		openManager(
 			filePath: string,
 			sessionDir?: string,
@@ -49,7 +43,6 @@ export interface SessionMessageHost {
 	requireSession: (id: string) => {
 		session: AgentSession;
 		readOnly?: boolean;
-		nativeDelivery?: NativeSessionDelivery;
 	};
 	log: { info: (message: string, ...args: unknown[]) => void };
 }
@@ -73,18 +66,7 @@ export class SessionMessageService {
 		const panelRecords = subagentPanelRawMessages(branch);
 		const raw = entry.session.messages as RawMessage[];
 		let live = raw;
-		if (entry.nativeDelivery && !entry.nativeDelivery.isOrdinary()) {
-			const historical = raw.filter((message) => {
-				const origin = this.host.sessionEngine.historicalMessageOrigin(
-					entry.session,
-					message as Parameters<SessionEngine["historicalMessageOrigin"]>[1],
-				);
-				// Identity grants provenance; equality only invalidates a mutated association.
-				return origin !== undefined && JSON.stringify(origin.message) === JSON.stringify(message);
-			});
-			live = await entry.nativeDelivery.snapshot(raw, historical);
-		} else if (this.host.runtime.knowledge.publication?.projectSnapshot) {
-			// API 1.x legacy ownership also applies under ordinary native delivery; remove after 0.3 cutover.
+		if (this.host.runtime.knowledge.publication?.projectSnapshot) {
 			const persisted = branch
 				.filter((item): item is Extract<SessionEntry, { type: "message" }> => item.type === "message")
 				.map((item) => item.message as RawMessage);
@@ -121,7 +103,7 @@ export class SessionMessageService {
 			// comparison only; the 0.3 native owner never receives these JSON aliases.
 			return this.host.runtime.knowledge.publication?.projectSnapshot
 				? projectKnowledgeSnapshot(raw, raw, this.host.runtime, true)
-				: raw.map((message) => neutralDeliveryMessage(message));
+				: raw;
 		});
 	}
 

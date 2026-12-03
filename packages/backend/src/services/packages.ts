@@ -33,11 +33,6 @@ import {
 	recordPackageLifecycle,
 	relevantPackageSessions,
 } from "./package-lifecycle";
-import {
-	type PackageReplacementDisk,
-	type PackageReplacementHost,
-	replaceInstalledPackage,
-} from "./package-replacement";
 import type { SessionPackageVersions } from "./session-package-versions";
 
 const log = createLogger("backend");
@@ -56,7 +51,6 @@ export interface PackageManager {
 	setProgressCallback?(callback: ((event: PackageManagerProgressEvent) => void) | undefined): void;
 	getInstalledPath?(source: string, scope: PackageScope): string | undefined;
 	refresh?(): Promise<void>;
-	prepareReplacement?(receipt: PackageLifecycleReceipt): Promise<PackageReplacementDisk>;
 }
 
 export interface PackageManagerProgressEvent {
@@ -86,18 +80,10 @@ export interface PackageServiceDependencies {
 export interface PackageServicePort {
 	searchPackages(query: string, type?: CatalogPackageType | "", page?: number): Promise<CatalogSearchResult>;
 	listConfiguredPackages(): Promise<ConfiguredPackageInfo[]>;
-	installPackage(name: string, host?: PackageReplacementHost): Promise<PackageLifecycleReceipt>;
-	updatePackage(name: string, host?: PackageReplacementHost): Promise<PackageLifecycleReceipt>;
-	rollbackPackage(
-		name: string,
-		version: string,
-		host?: PackageReplacementHost,
-	): Promise<PackageLifecycleReceipt>;
-	removePackage(
-		source: string,
-		scope: PackageScope,
-		host?: PackageReplacementHost,
-	): Promise<PackageLifecycleReceipt>;
+	installPackage(name: string): Promise<PackageLifecycleReceipt>;
+	updatePackage(name: string): Promise<PackageLifecycleReceipt>;
+	rollbackPackage(name: string, version: string): Promise<PackageLifecycleReceipt>;
+	removePackage(source: string, scope: PackageScope): Promise<PackageLifecycleReceipt>;
 	previewPluginSource?(request: PackageSourceRequest): Promise<PackageSourcePreview>;
 	installPluginSource?(request: PackageSourceRequest, integrity: string): Promise<PackageSourceInstallResult>;
 	listPluginSources?(): Promise<PackageSourceRecord[]>;
@@ -127,30 +113,22 @@ export class PackageService implements PackageServicePort {
 		return packages.map(({ source, scope }) => ({ source, scope }));
 	}
 
-	async installPackage(name: string, host?: PackageReplacementHost): Promise<PackageLifecycleReceipt> {
-		return this.runOperation("install", name, `npm:${name}`, "user", host);
+	async installPackage(name: string): Promise<PackageLifecycleReceipt> {
+		return this.runOperation("install", name, `npm:${name}`, "user");
 	}
 
-	async updatePackage(name: string, host?: PackageReplacementHost): Promise<PackageLifecycleReceipt> {
-		return this.runOperation("update", name, `npm:${name}`, undefined, host);
+	async updatePackage(name: string): Promise<PackageLifecycleReceipt> {
+		return this.runOperation("update", name, `npm:${name}`, undefined);
 	}
 
-	async rollbackPackage(
-		name: string,
-		version: string,
-		host?: PackageReplacementHost,
-	): Promise<PackageLifecycleReceipt> {
-		return this.runOperation("rollback", name, `npm:${name}@${version}`, undefined, host);
+	async rollbackPackage(name: string, version: string): Promise<PackageLifecycleReceipt> {
+		return this.runOperation("rollback", name, `npm:${name}@${version}`, undefined);
 	}
 
-	async removePackage(
-		source: string,
-		scope: PackageScope,
-		host?: PackageReplacementHost,
-	): Promise<PackageLifecycleReceipt> {
+	async removePackage(source: string, scope: PackageScope): Promise<PackageLifecycleReceipt> {
 		const staged = this.deps.sourceInstaller?.stagedPath(source, scope);
 		const target = staged ?? source;
-		const receipt = await this.runOperation("remove", npmPackageName(target) ?? target, target, scope, host);
+		const receipt = await this.runOperation("remove", npmPackageName(target) ?? target, target, scope);
 		if (staged && receipt.status === "succeeded") await this.deps.sourceInstaller?.discard(staged);
 		return receipt;
 	}
@@ -163,8 +141,7 @@ export class PackageService implements PackageServicePort {
 		request: PackageSourceRequest,
 		integrity: string,
 	): Promise<PackageSourceInstallResult> {
-		const install = (name: string, path: string) =>
-			this.runOperation("install", name, path, "user", undefined);
+		const install = (name: string, path: string) => this.runOperation("install", name, path, "user");
 		return this.sources().install(request, integrity, await this.configuredForSources(), install);
 	}
 
@@ -231,7 +208,6 @@ export class PackageService implements PackageServicePort {
 		packageName: string,
 		source: string,
 		scope: PackageScope | undefined,
-		host: PackageReplacementHost | undefined,
 	): Promise<PackageLifecycleReceipt> {
 		const receipt: PackageLifecycleReceipt = {
 			operation,
@@ -260,22 +236,7 @@ export class PackageService implements PackageServicePort {
 			const manager = this.getPackageManager();
 			await manager.refresh?.();
 			receipt.scope = scope ?? this.configuredScope(manager, packageName) ?? "user";
-			if (host && npm && manager.prepareReplacement) {
-				const disk = await manager.prepareReplacement(receipt).catch(() => {
-					throw new Error("Package staging could not be prepared");
-				});
-				await replaceInstalledPackage(
-					receipt,
-					disk,
-					host,
-					this.deps.registry,
-					this.deps.packageVersions,
-					observeStages,
-					expectedVersion,
-				);
-			} else {
-				await this.runLegacy(receipt, manager, expectedVersion);
-			}
+			await this.runLegacy(receipt, manager, expectedVersion);
 			return receipt;
 		} catch (err) {
 			return failPackageOperation(receipt, err);

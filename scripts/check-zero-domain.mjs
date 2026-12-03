@@ -84,6 +84,12 @@ function* sourceFiles(directory) {
 	}
 }
 
+/**
+ * The harness that bundles the pure Pi extensions (HOST-CUTOVER-PLAN §3) names them by package and
+ * contract brand; it imports none of their code. It is the only source allowed to spell the names.
+ */
+const bundledExtensionHarness = "packages/backend/src/extensions/";
+
 function inventorySourceImports(root, packageDirs) {
 	const findings = [];
 	for (const name of packageDirs) {
@@ -91,6 +97,7 @@ function inventorySourceImports(root, packageDirs) {
 		if (!existsSync(directory)) continue;
 		for (const file of sourceFiles(directory)) {
 			const path = relative(root, file).split(sep).join("/");
+			if (path.startsWith(bundledExtensionHarness)) continue;
 			for (const [, , packageName] of readFileSync(file, "utf8").matchAll(packageSpecifier)) {
 				if (hostForbiddenPackages.has(packageName)) findings.push(`${path}:${packageName}`);
 			}

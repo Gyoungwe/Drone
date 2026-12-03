@@ -19,7 +19,7 @@ import {
 	setReplyLanguage,
 } from "@drone/backend";
 import { app, BrowserWindow, dialog, Menu, nativeTheme, net, protocol } from "electron";
-import { closePluginRuntime, registerAppLifecycle, reportShutdownError } from "./app-lifecycle";
+import { registerAppLifecycle, reportShutdownError } from "./app-lifecycle";
 import { backgroundsDir } from "./background";
 import { botHostOptions, bundledResourcePath } from "./bundled-resources";
 import { authorizeComputeOperation } from "./compute-approval";
@@ -28,13 +28,10 @@ import { electronDesktopHost, launchedHidden } from "./desktop-host";
 import { applyDesktopPrefs } from "./desktop-prefs";
 import { applyExtraCaCerts } from "./extra-ca-certs";
 import { HTML_PREVIEW_PROTOCOL, handleHtmlPreviewRequest } from "./html-preview-protocol";
-import { createSessionQuestionTransport, registerIpc, sendToRenderer } from "./ipc";
+import { registerIpc, sendToRenderer } from "./ipc";
 import { migrateLegacyUserDir } from "./legacy-migration";
 import { buildMenuTemplate, DESKTOP_COMMAND_CHANNEL } from "./menu";
 import { discoverPluginHostLoader } from "./optional-plugin-hosts";
-import { UiPluginManager, uiPluginsResourcesDir } from "./ui-plugins/manager";
-import type { DesktopRuntimeBridge } from "./ui-plugins/runtime-bridge";
-import { createDesktopRuntime, createNativeRuntimeIntegration } from "./ui-plugins/runtime-host";
 import { loadUiState } from "./ui-state";
 import { initUpdater, scheduleAutoUpdateCheck } from "./updater";
 import { applyChromeTheme, createWindow, resolveTheme } from "./window";
@@ -43,8 +40,6 @@ const log = createLogger("main");
 // Keep the user-facing app name stable: Electron otherwise derives the macOS About label from the package name.
 app.setName("Drone");
 let backendServices: BackendServices | undefined;
-let uiPluginsManager: UiPluginManager;
-let pluginRuntime: DesktopRuntimeBridge | undefined;
 let latestIncidentSnapshot: ReturnType<typeof buildIncidentSnapshot> | undefined;
 
 /** renderer 加载自定义背景图的协议（pi-bg://background/<文件名>，只读 userData/backgrounds/） */
@@ -256,7 +251,6 @@ app.whenReady().then(async () => {
 	);
 	const agentModules = join(agentDir, "npm", "node_modules");
 	const pluginPackageRoots = [agentModules, piPackagesRoot, join(app.getAppPath(), "node_modules")];
-	// Tasks run in pi-core's managed runtime from the read-only built-in root (ui-plugins/managed-roots.ts).
 	const analysisHost = await discoverPluginHostLoader<import("@gyoungwe/plugin-api").AnalysisHostLoader>({
 		packageRoots: pluginPackageRoots,
 		capability: "analysis",
@@ -295,9 +289,10 @@ app.whenReady().then(async () => {
 		typeof researchConnectorHost?.module.createResearchConnectorHostLoader === "function"
 			? (researchConnectorHost.module.createResearchConnectorHostLoader as ResearchConnectorHostLoaderFactory)
 			: undefined;
-	const pluginRuntimeDirectory = app.isPackaged
-		? join(process.resourcesPath, "plugin-runtime")
-		: join(import.meta.dirname, `../../plugin-runtime/${process.platform}-${process.arch}`);
+	// Bundled pure Pi extensions: read-only resource copy when packaged, the staged copy in development.
+	const extensionPackagesRoot = app.isPackaged
+		? join(process.resourcesPath, "extension-packages", "node_modules")
+		: join(import.meta.dirname, "../../extension-packages/node_modules");
 	backendServices = createBackend({
 		userDataDir: app.getPath("userData"),
 		// Bot mode: read-only bundled bot definitions and the keychain that seals the host signing key (T666).
@@ -321,19 +316,8 @@ app.whenReady().then(async () => {
 		// 桌面端集成：UI 插件技能目录 + 内置协作 skill 目录（均随包分发）+ 系统提示词段落
 		desktopIntegration: {
 			appendSystemPrompt: desktopSystemPrompt(),
-			nativeRuntime: createNativeRuntimeIntegration(
-				() => {
-					if (!uiPluginsManager) throw new Error("Plugin manager not initialized");
-					return uiPluginsManager;
-				},
-				() => {
-					if (!pluginRuntime) throw new Error("Plugin runtime not initialized");
-					return pluginRuntime;
-				},
-			),
-			pluginRuntimeDirectory,
+			extensionPackageRoots: [extensionPackagesRoot],
 			additionalSkillPaths: [
-				join(uiPluginsResourcesDir(), "skills"),
 				// 内置协作 skill（channel-pickup/design-handoff）：语义上与 UI 插件无关，独立目录分发
 				bundledResourcePath("skills"),
 				...researchSkillPacks.paths,
@@ -366,23 +350,7 @@ app.whenReady().then(async () => {
 		for (const summary of consoleDedup.flush()) crashLog.error(...consoleDedupLogLine(summary));
 	}, HEARTBEAT_INTERVAL_MS);
 	consoleFlush.unref();
-	uiPluginsManager = new UiPluginManager();
-	await uiPluginsManager.init();
-	pluginRuntime = createDesktopRuntime(
-		uiPluginsManager,
-		pluginRuntimeDirectory,
-		backendServices.sessions,
-		(owner) => createSessionQuestionTransport(owner.id),
-	);
-	const bootLoaders = [
-		analysisHost,
-		discoveryHost,
-		evidenceHost,
-		knowledgeHost,
-		researchHost,
-		researchConnectorHost,
-	].flatMap((host) => (host ? [host.discovery] : []));
-	registerIpc(backendServices, uiPluginsManager, pluginRuntime, () => latestIncidentSnapshot, bootLoaders);
+	registerIpc(backendServices, () => latestIncidentSnapshot);
 	await initUpdater();
 	scheduleAutoUpdateCheck();
 	const uiState = await loadUiState();
@@ -400,25 +368,12 @@ app.on("window-all-closed", () => {
 	if (process.platform !== "darwin") app.quit();
 });
 
-app.on("web-contents-created", (_event, contents) => {
-	const ownerId = contents.id;
-	contents.once("destroyed", () => {
-		void pluginRuntime
-			?.revoke(undefined, ownerId)
-			.catch((error) => log.error("Plugin runtime window cleanup failed", error));
-	});
-});
-
 const appLifecycle = registerAppLifecycle(app, {
 	log,
 	cleanup: async () => {
-		log.info("app shutdown: closing plugin runtimes");
-		await closePluginRuntime(pluginRuntime, log);
-		log.info("app shutdown: plugin runtimes closed; disposing backend services");
+		log.info("app shutdown: disposing backend services");
 		await backendServices?.dispose();
 		log.info("app shutdown: backend services disposed");
-		uiPluginsManager?.disposeWatcher();
-		log.info("app shutdown: plugin watchers closed");
 	},
 	onShutdownError: (error) => reportShutdownError(error, { log, dialog, app }),
 });

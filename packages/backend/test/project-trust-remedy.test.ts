@@ -224,8 +224,8 @@ describe("模型和插件调不到改信任的接口", () => {
 		);
 	});
 
-	it("插件运行时代码里没有改信任的调用", () => {
-		const pluginsDir = join(__dirname, "../src/plugins");
+	it("扩展 harness 代码里没有改信任的调用", () => {
+		const pluginsDir = join(__dirname, "../src/extensions");
 		const files = readdirSync(pluginsDir, { recursive: true })
 			.map(String)
 			.filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"))

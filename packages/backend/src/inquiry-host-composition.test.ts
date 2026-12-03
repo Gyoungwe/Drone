@@ -4,8 +4,6 @@ import { join } from "node:path";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, it, vi } from "vitest";
 import { attachInquiryHostComposition } from "./inquiry-host-composition";
-import { HostEventBridge } from "./plugins/host-event-bridge";
-import type { InquiryRerunPort } from "./plugins/inquiry-rerun-capability";
 import { canonicalProjectId } from "./project-id";
 import type { InquiryComputeEvent, InquiryDecisionEvent } from "./services/inquiry-events";
 
@@ -24,14 +22,8 @@ async function fixture() {
 	const computeHandlers = new Set<(event: ComputeTestEvent) => void>();
 	const sessionHandlers = new Set<(sessionId: string, event: AgentSessionEvent) => void>();
 	const decisionHandlers = new Set<(event: unknown) => void>();
-	const bridge = new HostEventBridge();
-	const hostEvents = bridge.source(
-		["inquiry.compute", "inquiry.task-terminal", "inquiry.decision"],
-		new AbortController().signal,
-	);
 	const hostPayloads: unknown[] = [];
-	for (const topic of ["inquiry.compute", "inquiry.task-terminal", "inquiry.decision"] as const)
-		hostEvents.subscribe(topic, (event) => hostPayloads.push(event));
+	const hostEvents = { publish: (topic: string, payload: unknown) => hostPayloads.push({ topic, payload }) };
 	const compute = {
 		onEvent: (handler: (event: ComputeTestEvent) => void) => {
 			computeHandlers.add(handler);
@@ -40,7 +32,7 @@ async function fixture() {
 		getJob: async () => null,
 	};
 	const sessions = {
-		hostEvents: bridge,
+		harness: { hostEvents, setTools: () => undefined },
 		registry: { get: () => ({ cwd: root }) },
 		onEvent: (handler: (sessionId: string, event: AgentSessionEvent) => void) => {
 			sessionHandlers.add(handler);
@@ -61,24 +53,22 @@ async function fixture() {
 	return { root, computeHandlers, sessionHandlers, decisionHandlers, hostPayloads, detach };
 }
 
-it("attaches and clears the compute-backed Inquiry rerun port with the host composition", () => {
-	const ports: Array<InquiryRerunPort | undefined> = [];
+it("registers the compute_rerun and compute_sandbox_run harness tools and clears them on detach", () => {
+	const registered: string[][] = [];
 	const sessions = {
-		hostEvents: new HostEventBridge(),
+		harness: {
+			hostEvents: { publish: () => undefined },
+			setTools: (tools: readonly { name: string }[]) => registered.push(tools.map((tool) => tool.name)),
+		},
 		registry: { get: () => undefined },
 		onEvent: () => () => undefined,
 		onDecision: () => () => undefined,
-		setInquiryRerunPort: (port: InquiryRerunPort | undefined) => ports.push(port),
 	};
 	const compute = { onEvent: () => () => undefined, getJob: async () => null };
 	const detach = attachInquiryHostComposition(sessions as never, compute as never, {} as never, {}, "");
-	expect(ports).toHaveLength(1);
-	expect(ports[0]).toMatchObject({
-		verifyRerun: expect.any(Function),
-		rerunArtifact: expect.any(Function),
-	});
+	expect(registered).toEqual([["compute_rerun", "compute_sandbox_run"]]);
 	detach();
-	expect(ports).toEqual([ports[0], undefined]);
+	expect(registered).toEqual([["compute_rerun", "compute_sandbox_run"], []]);
 });
 
 const computeEvent: InquiryComputeEvent = {

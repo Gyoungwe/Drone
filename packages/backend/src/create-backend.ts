@@ -43,7 +43,6 @@ import {
 } from "./knowledge/ui";
 import type { McpServicePort } from "./mcp/service";
 import { MemoryStore } from "./memory/store";
-import { DomainCapabilityRegistry, type DomainCapabilityRegistryPort } from "./plugins/domain-capabilities";
 import { walkProjectFiles } from "./project/files";
 import { canonicalProjectId } from "./project-id";
 import type { ResearchHostLoader } from "./research-host";
@@ -128,7 +127,6 @@ export type { SessionServicePort } from "./session-service-port";
 
 export interface BackendServices {
 	/** Read-only domain availability view; providers can move to optional plugins without new IPC. */
-	domainCapabilities: DomainCapabilityRegistryPort;
 	/** Per-host runtime container; extension bridges must not use process globals. */
 	runtime: DroneRuntime;
 	/** Host-facing diagnostics boundary; keeps desktop IPC independent of SessionService. */
@@ -291,22 +289,6 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 	if (options.knowledgeHostLoader?.configureWorker) {
 		options.knowledgeHostLoader.configureWorker(createBackendKnowledgeWorkerSetup());
 	}
-	const domainCapabilities = new DomainCapabilityRegistry();
-	// Transitional host providers are explicit so callers can distinguish an
-	// installed plugin from an unavailable optional domain during migration.
-	for (const id of ["knowledge", "research"])
-		domainCapabilities.register({ id, status: "available", provider: "host-compat" });
-	// Tasks are a managed plugin (pi-core, built in); the backend assembles no task owner.
-	domainCapabilities.register(
-		options.analysisHostLoader
-			? { id: "analysis", status: "available", provider: "plugin:analysis" }
-			: {
-					id: "analysis",
-					status: "unavailable",
-					provider: "none",
-					reason: "Install an analysis plugin to enable analysis workflows",
-				},
-	);
 	const permissions = new PermissionSettingsService();
 	void applyStoredZoteroLocalKey();
 	// The compute host registry is created after sessions; ssh tools read it lazily at execute time.
@@ -462,7 +444,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 				snapshot: { deliverables: paths.map((path) => ({ id: path, path })) },
 				trigger: "deliverable-write",
 			}),
-		(event) => sessions.hostEvents.publish("inquiry.local-execution", event),
+		(event) => sessions.harness.hostEvents.publish("inquiry.local-execution", event),
 		(dispose) => runtime.registerDisposable?.({ dispose }),
 	);
 	const discoveryProjectRoot = resolve(options.discoveryProjectRoot ?? options.defaultCwd ?? process.cwd());
@@ -721,7 +703,6 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 	process.on("drone:knowledge-deposited/v1", forwardLegacyKnowledgeDeposited);
 	const dispatch = startHostDispatch(sessions, runtime, options, { dailyDiscovery, knowledgeMaintenance });
 	return {
-		domainCapabilities,
 		runtime,
 		diagnostics: { getDiagnostics: (diagnosticsOptions) => sessions.getDiagnostics(diagnosticsOptions) },
 		sessions,

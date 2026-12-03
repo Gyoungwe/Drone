@@ -8,7 +8,7 @@ import { MemoryStore } from "../../src/memory/store";
 import { SessionService } from "../../src/session-service";
 import { startFakeDecisionService } from "../decision-fake-server";
 import { manifestFor, SHIPPED_BOTS_DIR } from "./bundled-bots";
-import { readOnlyPluginIntegration } from "./read-only-plugins.mjs";
+import { readOnlyExtensionRoot } from "./read-only-plugins.mjs";
 import { testKeychain } from "./test-keychain";
 
 /**
@@ -103,12 +103,16 @@ async function backendFor(paths, options = {}) {
 	vi.spyOn(modelRuntime, "hasConfiguredAuth").mockReturnValue(true);
 	const memory = new MemoryStore(join(paths.agentDir, "memory", "memory.db"));
 	const holder = {};
-	const nativeRuntime = options.readOnlyPlugins
-		? await readOnlyPluginIntegration(paths.root, () => holder.backend.pluginSessions)
-		: undefined;
+	const extensionRoot = options.readOnlyPlugins ? await readOnlyExtensionRoot(paths.root) : undefined;
 	const backend = new SessionService({
-		...(nativeRuntime
-			? { desktopIntegration: { appendSystemPrompt: [], additionalSkillPaths: [], nativeRuntime } }
+		...(extensionRoot
+			? {
+					desktopIntegration: {
+						appendSystemPrompt: [],
+						additionalSkillPaths: [],
+						extensionPackageRoots: [extensionRoot],
+					},
+				}
 			: {}),
 		...(options.customTools ? { customTools: options.customTools } : {}),
 		projectTrust: false,

@@ -17,22 +17,12 @@ import type {
 	TodoItem,
 	TrustAnswer,
 } from "@drone/shared";
-import type { PluginRecordAdoptions } from "@gyoungwe/plugin-api/runtime";
+import { HarnessHost, packagedExtensionRoots } from "../extensions/harness-host";
 import { createLogger } from "../log";
-import type { PluginRuntimeSource } from "../plugins/coordinator";
-import { HostEventBridge } from "../plugins/host-event-bridge";
-import type { InquiryRerunPort } from "../plugins/inquiry-rerun-capability";
-import { pdfTextCapabilityHandlers } from "../plugins/pdf-text-capability";
-import { PluginCredentialStore } from "../plugins/plugin-credentials";
-import { hostEventsApproved } from "../plugins/policy-consent";
-import { getPluginSessionCaller, type PluginSessionCallerContext } from "../plugins/session-caller";
-import { sourceCapabilityHandlers } from "../plugins/source-capabilities";
-import type { TaskGrantStore } from "../plugins/task-grants";
-import { workspaceCapabilityHandlers } from "../plugins/workspace-capabilities";
 import { walkProjectFiles } from "../project/files";
+import { canonicalProjectId } from "../project-id";
 import { TraceRecorder } from "../session/trace";
 import { getAgentDir } from "../session-engine/sdk";
-import { SessionRecordStore } from "../session-engine/session-records";
 import { readProjectTrustState } from "./project-trust-remedy";
 import type {
 	AskHandler,
@@ -44,7 +34,6 @@ import type {
 } from "./session-api-types";
 import { SessionMessageService } from "./session-messages";
 import { moveSessionToProject } from "./session-move";
-import { createPluginSessionCapabilities } from "./session-plugin-capabilities";
 import type { ZoteroService } from "./zotero";
 
 const log = createLogger("backend");
@@ -53,10 +42,16 @@ const log = createLogger("backend");
 import { SessionSettingsApi } from "./session-api-settings";
 
 export class SessionServiceApi extends SessionSettingsApi {
-	private readonly pluginSessionRecords = new SessionRecordStore();
-	private readonly pluginCredentials = new PluginCredentialStore();
-	private inquiryRerunPort?: InquiryRerunPort;
-	readonly hostEvents = new HostEventBridge();
+	/** State behind the bundled pure Pi extensions' harness side (credentials, grants, host events). */
+	readonly harness = new HarnessHost({
+		roots: () => this.host.options.desktopIntegration?.extensionPackageRoots ?? packagedExtensionRoots(),
+		agentDir: () => getAgentDir(),
+		keyProtector: () => this.host.options.hostKeyProtector,
+		onDecision: (sessionId, record) => {
+			const cwd = this.host.registry.get(sessionId)?.cwd;
+			this.host.decisions.publish({ ...record, ...(cwd ? { projectId: canonicalProjectId(cwd) } : {}) }, cwd);
+		},
+	});
 	async init(): Promise<void> {
 		// Runs left `running` by the previous process are marked interrupted (kept, not deleted).
 		await this.host.bots.recoverInterruptedRuns();
@@ -84,47 +79,6 @@ export class SessionServiceApi extends SessionSettingsApi {
 	/** 跨全部项目目录枚举会话（项目管理页用，含活跃会话） */
 	async listAllSessions(): Promise<SessionMeta[]> {
 		return this.host.lifecycle.listAll();
-	}
-
-	getPluginSessionCapabilities(recordAdoptions?: PluginRecordAdoptions) {
-		return createPluginSessionCapabilities(this.host, this.pluginSessionRecords, recordAdoptions);
-	}
-	/** Capabilities bound to one installed plugin source: task authorization, network and its credentials. */
-	getPluginSourceCapabilities(source: PluginRuntimeSource) {
-		const host = {
-			taskGrants: this.host.taskGrants,
-			sessions: this.host.pluginSessions,
-			credentials: this.pluginCredentials,
-			...(this.inquiryRerunPort ? { inquiryRerun: this.inquiryRerunPort } : {}),
-		};
-		return sourceCapabilityHandlers(host, source);
-	}
-	setInquiryRerunPort(port: InquiryRerunPort | undefined): void {
-		this.inquiryRerunPort = port;
-	}
-	getPluginHostEvents(source: PluginRuntimeSource, signal: AbortSignal) {
-		return hostEventsApproved(source) ? this.hostEvents.source(source.hostEvents, signal) : undefined;
-	}
-
-	/** Workspace reads under the calling session's current read permissions, and PDF text of what was read. */
-	getPluginWorkspaceCapabilities(pdf: Parameters<typeof pdfTextCapabilityHandlers>[0]) {
-		return {
-			...workspaceCapabilityHandlers(this.host.pluginSessions, this.host.readChecks),
-			...pdfTextCapabilityHandlers(pdf),
-		};
-	}
-
-	getTaskGrants(): TaskGrantStore {
-		return this.host.taskGrants;
-	}
-
-	/** Same switch as the main session's project edits: plugin writes inside granted roots skip the prompt. */
-	pluginEditsAutoApproved(): boolean {
-		return this.host.permissions.getSettings().effective.autoApproveProjectEdits;
-	}
-
-	getPluginCallerContext(sessionId: string): PluginSessionCallerContext | undefined {
-		return getPluginSessionCaller(this.host.pluginSessions, sessionId);
 	}
 
 	async closeSession(sessionId: string): Promise<void> {

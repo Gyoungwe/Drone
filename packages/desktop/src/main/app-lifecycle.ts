@@ -50,23 +50,6 @@ export function registerAppLifecycle(app: LifecycleApp, options: LifecycleOption
 	};
 }
 
-/** The logger prints an Error's stack but JSON-encodes objects, and an AggregateError's stack omits its causes. */
-const withCauses = (error: unknown): unknown[] =>
-	error instanceof AggregateError ? [error, ...error.errors.flatMap(withCauses)] : [error];
-
-/**
- * Plugin runtimes close first; their workers have all exited once this settles. A plugin
- * disposal failure resolves close: log each with its plugin and original errors, and keep
- * quitting. No dialog here, since a modal error box would hold the quit until dismissed.
- */
-export async function closePluginRuntime(
-	runtime: { close(): Promise<readonly { plugin: string; error: unknown }[] | undefined> } | undefined,
-	log: { error(message: string, ...details: unknown[]): void },
-): Promise<void> {
-	for (const { plugin, error } of (await runtime?.close()) ?? [])
-		log.error("Plugin runtime disposal failed; quitting anyway", { plugin }, ...withCauses(error));
-}
-
 /**
  * 退出清理失败：总写日志。安装包弹系统错误框并保持进程，用户再次退出时重试清理；
  * 开发版写完日志直接退出——重启时没人会再按一次退出，留下的隐形进程会占住调试端口，导致新旧实例并存。

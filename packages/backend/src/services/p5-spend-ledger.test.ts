@@ -1,10 +1,10 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Usage } from "@gyoungwe/plugin-api/p5-receipts";
 import { expect, it, onTestFinished } from "vitest";
 import { JsonStore, JsonStoreCorruptedError } from "../json-store";
 import { createDefaultStorageRegistry } from "../storage/registry";
+import type { Usage } from "./p5-spend-ledger";
 import { createP5SpendLedger, P5_SPEND_STORAGE } from "./p5-spend-ledger";
 
 const metered = { workspaceId: "workspace-1", metered: true };

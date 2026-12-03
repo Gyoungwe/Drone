@@ -1,5 +1,5 @@
 import { BrowserWindow } from "electron";
-import { showHostPromptSheet } from "./ui-plugins/window-sheets";
+import { showHostPromptSheet } from "./host-prompt/window-sheets";
 
 /** 远程操作的名称（确认窗标题） */
 const LABELS: Record<string, string> = {

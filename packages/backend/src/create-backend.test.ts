@@ -125,17 +125,6 @@ describe("createBackend", () => {
 		services.dispose();
 	});
 
-	it("reports analysis as unavailable until an analysis plugin is discovered", () => {
-		const services = createBackend({ projectTrust: false, permissionGates: false });
-		expect(services.domainCapabilities.get("analysis")).toEqual({
-			id: "analysis",
-			status: "unavailable",
-			provider: "none",
-			reason: "Install an analysis plugin to enable analysis workflows",
-		});
-		services.dispose();
-	});
-
 	it("fails closed for research when no plugin host is installed", async () => {
 		const services = createBackend({ projectTrust: false, permissionGates: false });
 		expect(await services.research.listConnectors()).toEqual([]);
@@ -371,7 +360,6 @@ describe("createBackend", () => {
 	it("assembles no task owner: tasks come only from the managed pi-core plugin", () => {
 		const services = createBackend({ projectTrust: false, permissionGates: false });
 		expect("taskHost" in services).toBe(false);
-		expect(services.domainCapabilities.list().map((item) => item.id)).not.toContain("tasks");
 		services.dispose();
 	});
 

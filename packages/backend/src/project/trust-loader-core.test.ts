@@ -40,40 +40,29 @@ describe("trust loader project memory", () => {
 	});
 });
 
-describe("trust loader built-in packages", () => {
-	const nativeRuntime = (paths: string[]) => ({
-		begin: () => {
-			throw new Error("not activated here");
-		},
-		manages: () => true,
-		childExtensionPaths: () => [],
-		extensionPaths: () => paths,
-	});
-	type Loaded = { additionalExtensionPaths?: string[] };
+describe("trust loader bundled extensions", () => {
+	type Loaded = { additionalExtensionPaths?: string[]; additionalSkillPaths?: string[] };
+	const pkg = {
+		name: "@gyoungwe/pi-knowledge" as const,
+		key: "pi-knowledge",
+		version: "1.0.0",
+		root: "/bundled/pi-knowledge",
+		entries: ["/bundled/pi-knowledge/dist/index.mjs", "/bundled/pi-knowledge/dist/index.readonly.mjs"],
+		skills: ["/bundled/pi-knowledge/skills"],
+	};
 
-	it("loads the enabled built-in entries each time, after the configured ones", () => {
+	it("loads every entry of a bundled package after the configured ones, with its skills", () => {
 		const cwd = project();
 		const research = join(cwd, "research.mjs");
 		writeFileSync(research, "export default () => {};\n");
-		const enabled = ["/builtin/core/native.mjs"];
-		const options = {
-			...integration,
-			additionalExtensionPaths: [research],
-			pluginRuntimeDirectory: "/runtime",
-			nativeRuntime: nativeRuntime(enabled),
-		};
-		expect((desktopLoaderOptions(options, cwd) as Loaded).additionalExtensionPaths).toEqual([
-			research,
-			"/builtin/core/native.mjs",
-		]);
-		enabled.length = 0;
-		expect((desktopLoaderOptions(options, cwd) as Loaded).additionalExtensionPaths).toEqual([research]);
+		const loaded = desktopLoaderOptions({ ...integration, additionalExtensionPaths: [research] }, cwd, [
+			pkg,
+		]) as Loaded;
+		expect(loaded.additionalExtensionPaths).toEqual([research, ...pkg.entries]);
+		expect(loaded.additionalSkillPaths).toEqual([...integration.additionalSkillPaths, ...pkg.skills]);
 	});
 
-	it("never loads a built-in entry without the managed factory that owns it", () => {
-		const options = { ...integration, nativeRuntime: nativeRuntime(["/builtin/core/native.mjs"]) };
-		expect((desktopLoaderOptions(options, project()) as Loaded).additionalExtensionPaths).toBeUndefined();
-		const noCwd = { ...options, pluginRuntimeDirectory: "/runtime" };
-		expect((desktopLoaderOptions(noCwd) as Loaded).additionalExtensionPaths).toBeUndefined();
+	it("adds nothing when no package is bundled", () => {
+		expect((desktopLoaderOptions(integration, project(), []) as Loaded).additionalExtensionPaths).toEqual([]);
 	});
 });

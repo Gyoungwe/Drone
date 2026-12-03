@@ -91,6 +91,8 @@ export function makeUiContext(
 	askGate?: AskGate,
 	notify?: (message: string, type: "info" | "warning" | "error") => void,
 	status?: (key: string, text: string | undefined) => void,
+	/** Every answered confirm, for host bookkeeping (task authorization correlation). */
+	onConfirm?: (message: string, approved: boolean) => void,
 ): ExtensionUIContext {
 	return {
 		select: async (title, options, dialogOptions) => {
@@ -122,7 +124,10 @@ export function makeUiContext(
 		},
 		confirm: (title, message, dialogOptions) => {
 			if (dialogOptions?.timeout !== undefined) unsupported("confirm timeout countdown");
-			return gate.confirm(title, message, undefined, dialogOptions?.signal);
+			return gate.confirm(title, message, undefined, dialogOptions?.signal).then((approved) => {
+				onConfirm?.(message, approved);
+				return approved;
+			});
 		},
 		input: async (title, placeholder, dialogOptions) => {
 			if (!askGate) unsupported("input without a question transport");
