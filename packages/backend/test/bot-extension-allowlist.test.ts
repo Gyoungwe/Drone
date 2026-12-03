@@ -226,3 +226,23 @@ describe("the main session loads like plain Pi, except user copies of host packa
 		expect(found.map((pkg) => pkg.source)).toContain(world.foo);
 	});
 });
+
+describe("bundled wins over auto-discovered copies (BATCH1 review)", () => {
+	it("skips a host package copy dropped into the auto-discovered extensions/ folder", async () => {
+		const world = packageWorld();
+		const copy = join(world.agentDir, "extensions", "official");
+		mkdirSync(copy, { recursive: true });
+		writeFileSync(
+			join(copy, "package.json"),
+			JSON.stringify({ name: "@Gyoungwe/official-thing", pi: { extensions: ["./index.ts"] } }),
+		);
+		writeFileSync(join(copy, "index.ts"), "throw new Error('old host package ran');\n");
+		writeFileSync(join(world.official, "index.ts"), "throw new Error('old host package ran');\n");
+		const settingsManager = world.settings();
+		const scope = { cwd: world.project, agentDir: world.agentDir, settingsManager };
+		const loader = new DefaultResourceLoader({ ...scope, ...bundledWinsOptions(scope, [], {}) });
+		await loader.reload();
+		expect(loader.getExtensions().errors).toEqual([]);
+		expect(loadedPaths(loader).filter((path) => path.startsWith(copy))).toEqual([]);
+	});
+});

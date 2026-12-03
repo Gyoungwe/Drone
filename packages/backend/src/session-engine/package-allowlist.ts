@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES, npmPackageName } from "@drone/shared";
 import type { ExtensionFactory, LoadSkillsResult } from "@earendil-works/pi-coding-agent";
@@ -84,16 +84,35 @@ export function listedPackageRoots(
 type SkillsOverride = (base: LoadSkillsResult) => LoadSkillsResult;
 type PackageLoaderBase = { extensionFactoryForPath?: PathFactory; extensionsOverride?: ExtensionsOverride };
 
-/** User or project copies of host packages (`@gyoungwe/*`, built-in names): the App's bundled version wins. */
+/** Package folders Pi auto-discovers in `<agentDir>/extensions/` and `<cwd>/.pi/extensions/`. */
+function discoveredHostPackageRoots(cwd: string, agentDir: string): string[] {
+	return [join(agentDir, "extensions"), join(cwd, ".pi", "extensions")].flatMap((dir) =>
+		existsSync(dir)
+			? readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+					const root = join(dir, entry.name);
+					if (!entry.isDirectory() && !entry.isSymbolicLink()) return [];
+					const manifest = manifestOf(root);
+					const name = typeof manifest?.name === "string" ? manifest.name : undefined;
+					return manifest && isHostPackage(root, name, manifest) ? [root] : [];
+				})
+			: [],
+	);
+}
+
+/**
+ * User or project copies of host packages (`@gyoungwe/*`, built-in names), configured in settings or
+ * dropped into an auto-discovered `extensions/` folder: the App's bundled version wins.
+ */
 export function shadowedHostPackageRoots(cwd: string, agentDir: string, settings: SettingsManager): string[] {
 	const manager = new DefaultPackageManager({ cwd, agentDir, settingsManager: settings });
-	return manager.listConfiguredPackages().flatMap((pkg) => {
+	const configured = manager.listConfiguredPackages().flatMap((pkg) => {
 		const root = pkg.installedPath ?? manager.getInstalledPath(pkg.source, pkg.scope);
 		if (!root) return [];
 		const manifest = manifestOf(root);
 		const name = typeof manifest?.name === "string" ? manifest.name : npmPackageName(pkg.source);
 		return isHostPackage(root, name, manifest) ? [root] : [];
 	});
+	return [...configured, ...discoveredHostPackageRoots(cwd, agentDir)];
 }
 
 /**
