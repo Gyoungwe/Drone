@@ -55,6 +55,21 @@ export const ProjectRosterStateSchema = Type.Object(
 );
 export type ProjectRosterState = Static<typeof ProjectRosterStateSchema>;
 
+/** 项目根目录 AGENTS.md（课题研究口径，每次会话都会读进上下文）：读写上限 64 KB（按 UTF-8 字节）。 */
+export const PROJECT_AGENTS_MAX_BYTES = 64 * 1024;
+
+/** 读到的 AGENTS.md：未信任时不读盘（exists=false、text 为空）；超出上限时 tooLarge=true、text 为空。 */
+export const ProjectAgentsFileSchema = Type.Object(
+	{
+		trusted: Type.Boolean(),
+		exists: Type.Boolean(),
+		tooLarge: Type.Boolean(),
+		text: Type.String({ maxLength: PROJECT_AGENTS_MAX_BYTES }),
+	},
+	{ additionalProperties: false },
+);
+export type ProjectAgentsFile = Static<typeof ProjectAgentsFileSchema>;
+
 export const ProjectSpaceContract = defineDomain("projectSpace", {
 	methods: {
 		/** 名册现状；legacyImported=false 表示渲染端旧名册还没导入。 */
@@ -82,6 +97,14 @@ export const ProjectSpaceContract = defineDomain("projectSpace", {
 		setProjectMeta: {
 			args: Type.Tuple([CwdSchema, ProjectMetaPatchSchema]),
 			result: ProjectMetaSchema,
+			access: "desktop",
+		},
+		/** 读 `<项目>/AGENTS.md`：只限已登记项目（家目录、系统目录、日常空间、越界路径报错）；未信任不读盘。 */
+		readProjectAgents: { args: Type.Tuple([CwdSchema]), result: ProjectAgentsFileSchema, access: "desktop" },
+		/** 原子写 `<项目>/AGENTS.md` 并回读：须已登记、已信任，≤64 KB，文件不许是符号链接。 */
+		writeProjectAgents: {
+			args: Type.Tuple([CwdSchema, Type.String({ maxLength: PROJECT_AGENTS_MAX_BYTES })]),
+			result: ProjectAgentsFileSchema,
 			access: "desktop",
 		},
 	},

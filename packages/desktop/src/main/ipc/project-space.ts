@@ -1,7 +1,9 @@
 import {
 	type BackendServices,
+	createProjectAgentsService,
 	createProjectRoster,
 	createProjectSpaceService,
+	type ProjectAgentsService,
 	type ProjectRoster,
 	type ProjectSpaceService,
 } from "@drone/backend";
@@ -20,7 +22,7 @@ function assertMainFrame(event: unknown, method: string): void {
 		throw new Error(`Project space ${method} requires the application main frame`);
 }
 
-/** 项目名册（agentDir/drone-projects.json）与课题元数据（项目 .pi/project-space.json）：只写已登记、已信任的项目。 */
+/** 项目名册（agentDir/drone-projects.json）、课题元数据（项目 .pi/project-space.json）与项目 AGENTS.md：只写已登记、已信任的项目。 */
 export function registerProjectSpaceIpc(
 	services: Pick<BackendServices, "sessions" | "computeAdapter">,
 	roster: ProjectRoster = createProjectRoster({
@@ -30,6 +32,11 @@ export function registerProjectSpaceIpc(
 		isTrusted: (root) => services.sessions.getProjectTrust(root).trusted,
 		isRegistered: (root) => roster.isRegistered(root),
 		listHostIds: async () => (await services.computeAdapter.listHosts()).map((host) => host.id),
+		storage: services.sessions.getStorageRegistry(),
+	}),
+	agents: ProjectAgentsService = createProjectAgentsService({
+		isTrusted: (root) => services.sessions.getProjectTrust(root).trusted,
+		isRegistered: (root) => roster.isRegistered(root),
 		storage: services.sessions.getStorageRegistry(),
 	}),
 ): void {
@@ -42,6 +49,8 @@ export function registerProjectSpaceIpc(
 			importLegacyProjects: (cwds) => roster.importLegacy(cwds),
 			getProjectMeta: (cwd) => space.get(cwd),
 			setProjectMeta: (cwd, patch) => space.set(cwd, patch),
+			readProjectAgents: (cwd) => agents.read(cwd),
+			writeProjectAgents: (cwd, text) => agents.write(cwd, text),
 		},
 		{
 			beforeInvoke: (event, _contract, method) => assertMainFrame(event, method),

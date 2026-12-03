@@ -13,7 +13,7 @@
 - 每组界面做完在 [`INTERFACES.md`](INTERFACES.md) 补接口说明；同类界面先用其中的共用模板。
 - 新积木放 `blocks/`，一块一个文件，参考 `blocks/HomeBlock.tsx`。
 - 界面默认从零写，可用全局 CSS 变量（亮暗跟随系统）和字体；沿用的老组件照原位置保留（主页 `HomeGreeting`、左侧边栏 `WorkbenchNav`、消息列表 `MessageList`、确认层的 `AskDialog` / `TrustDialog` / `InlineAskCard` / `useApprovalDock` 等）。
-- 主区路由在 `v2-route.ts`：侧栏入口对应一块积木；V2 没有落脚处的旧视图值（项目页、插件页）回到聊天。插件自带界面、快捷键、项目页、全局搜索等旧界面能力不补。
+- 主区路由在 `v2-route.ts`：侧栏入口对应一块积木（含项目空间 `projects/`）；V2 没有落脚处的旧视图值（插件页）回到聊天。插件自带界面、快捷键、全局搜索等旧界面能力不补。
 - 弹层（提示条 / 确认与输入弹窗 / 权限卡 / 右键菜单 / 居中弹窗）统一走 `popups.css`：系统无衬线字体，等宽只给命令与路径；正文用 `blocks/PopupText.tsx` 的轻量 Markdown（段落、加粗、行内代码、列表、代码块，不渲染链接与 HTML）。
 - 启动链路与确认请求用共享 hooks：`hooks/use-app-bootstrap.ts`、`hooks/use-confirm-requests.ts`。
 - 数据层照用：需要数据时直接用现有 `stores/*` 与 `window.pi`。

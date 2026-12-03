@@ -1,3 +1,4 @@
+import { enProjectsV2 } from "./projects-v2.en";
 import type { zhWorkbench } from "./workbench.zh";
 
 export const enWorkbench: typeof zhWorkbench = {
@@ -10,6 +11,7 @@ export const enWorkbench: typeof zhWorkbench = {
 		research: "Materials",
 		knowledge: "Knowledge",
 		knowledgeMemory: "Knowledge & memory",
+		projectSpace: "Projects",
 		skills: "Skills & connections",
 		hosts: "Hosts",
 		projectsAll: "All",
@@ -62,7 +64,9 @@ export const enWorkbench: typeof zhWorkbench = {
 		moveTo: "Move to project…",
 		moveTitle: "Move to",
 		moved: "Session moved",
+		openProjectSpace: "Open in Projects",
 	},
+	v2Projects: enProjectsV2,
 	v2Account: {
 		checkUpdate: "Check for updates",
 		checking: "Checking for updates…",

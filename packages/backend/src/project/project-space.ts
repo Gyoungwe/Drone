@@ -68,7 +68,7 @@ const SYSTEM_DIRS = new Set(
 );
 
 /** 家目录本身及其上层、文件系统根、系统目录、日常空间（含其下）一律不当课题。 */
-function protectedRootReason(root: string, home: string, daily: string): string | null {
+export function protectedRootReason(root: string, home: string, daily: string): string | null {
 	if (root === home || home.startsWith(root.endsWith(sep) ? root : root + sep)) return "家目录及其上层";
 	if (root === parse(root).root || SYSTEM_DIRS.has(root)) return "系统目录";
 	if (root === daily || root.startsWith(daily + sep)) return "日常空间";
@@ -76,7 +76,7 @@ function protectedRootReason(root: string, home: string, daily: string): string 
 }
 
 /** 只接受不含 `..` 的绝对路径，返回 realpath 后的项目根。 */
-function projectRoot(cwd: string): string {
+export function projectRoot(cwd: string): string {
 	if (!isAbsolute(cwd) || cwd.split(/[\\/]/).includes(".."))
 		throw new Error(`项目路径须是不含 .. 的绝对路径：${cwd}`);
 	const root = realpathSync(cwd);

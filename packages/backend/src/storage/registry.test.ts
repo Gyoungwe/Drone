@@ -59,6 +59,12 @@ describe("StorageRegistry", () => {
 					sites.push(file);
 					continue;
 				}
+				if (file.endsWith("/project/project-agents.ts")) {
+					expect(block).toContain("storageId: registered.id");
+					expect(lines.join("\n")).toMatch(/storage\.registerDiscoveredRoot\(\s*"project-agents"/);
+					sites.push(file);
+					continue;
+				}
 				const ids = [...block.matchAll(/"((?:agent|desktop)-[^"]+)"/g)]
 					.map((match) => match[1])
 					.filter((id): id is string => Boolean(id));
@@ -68,7 +74,7 @@ describe("StorageRegistry", () => {
 				sites.push(file);
 			}
 		}
-		expect(sites).toHaveLength(54);
+		expect(sites).toHaveLength(55);
 	});
 
 	it("does not register optional discovery storage in the base host", () => {
