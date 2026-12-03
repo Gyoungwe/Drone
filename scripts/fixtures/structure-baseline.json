@@ -6,7 +6,7 @@
 	"class-extends\tpackages/backend/src/tools/subagent/panel.ts": 1,
 	"class-extends\tpackages/desktop/src/main/app-lifecycle.test.ts": 1,
 	"class-extends\tpackages/desktop/src/renderer/src/components/AppErrorBoundary.tsx": 2,
-	"file-lines\tpackages/backend/src/capabilities/runtime.ts": 723,
+	"file-lines\tpackages/backend/src/capabilities/runtime.ts": 722,
 	"file-lines\tpackages/backend/src/mcp/service.ts": 442,
 	"file-lines\tpackages/backend/src/services/compute-adapter.ts": 1001,
 	"file-lines\tpackages/backend/src/services/compute.ts": 738,

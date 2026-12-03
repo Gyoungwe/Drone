@@ -137,6 +137,25 @@ it("keeps a denied tool blocked after tool_search loads it", async () => {
 	expect(executed).toEqual([]);
 });
 
+it("keeps a searched tool loaded when capability_load changes the tool set in the same run", async () => {
+	const env = await folders("drone-tool-search-midrun-");
+	executed.length = 0;
+	const session = await mainSession(env);
+	env.steps([
+		search("paper metadata DOI"),
+		fauxAssistantMessage(fauxToolCall("capability_load", { capabilities: ["web"] }), { stopReason: "toolUse" }),
+		fauxAssistantMessage(fauxToolCall(CROSSREF.name, { doi: "10.1/x" }), { stopReason: "toolUse" }),
+		fauxAssistantMessage("done"),
+	]);
+	await session.prompt("查 DOI 元数据");
+	expect(env.seen[2]).toContain(CROSSREF.name);
+	expect(executed).toEqual([CROSSREF.name]);
+	// A new prompt starts from the capability packs again, until T768e retires CapabilityRuntime.
+	env.steps([fauxAssistantMessage("ok")]);
+	await session.prompt("换个话题");
+	expect(env.seen[4]).not.toContain(CROSSREF.name);
+});
+
 const bot = (tools) => ({
 	name: "scout-bot",
 	description: "",
