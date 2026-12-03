@@ -15,9 +15,7 @@ import { MemoryStore } from "../src/memory/store";
 import { desktopLoaderOptions } from "../src/project/trust-loader";
 import { canonicalProjectId } from "../src/project-id";
 import { BotService } from "../src/services/bots";
-import { makeMemoryReadTools } from "../src/session-engine/harness/memory-tools";
 import type { ToolDefinition } from "../src/session-engine/sdk";
-import { makeMemoryNoteTool } from "../src/tools/memory-note";
 import { type MemoryToolHost, makeOwnedMemorySaveTool } from "../src/tools/memory-save";
 import { botPermissionConfirm, makeChildPermissionGate } from "../src/tools/subagent/child-gate";
 
@@ -217,33 +215,8 @@ describe("memory access", () => {
 		await expect(run(byDefault, { type: "user", name: "c", body: "c" })).rejects.toThrow(
 			/项目记忆只有读权限/,
 		);
-		const note = makeMemoryNoteTool(host(access));
-		await expect(run(note, { title: "n", layer: "project" })).rejects.toThrow(/只有读权限/);
 		const open = makeOwnedMemorySaveTool(host({ global: "readwrite", project: "readwrite" }));
 		await expect(run(open, entry("d", "project"))).resolves.toMatchObject({ details: { layer: "project" } });
-	});
-
-	it("memory_search returns only readable layers and refuses when none is", async () => {
-		const { project, store, host, run } = memoryWorld();
-		await run(makeMemoryNoteTool(host()), { title: "项目观察", layer: "project" });
-		await run(makeMemoryNoteTool(host()), { title: "全局观察", layer: "global" });
-		const search = (layers: ("project" | "global")[]) =>
-			makeMemoryReadTools(
-				store,
-				canonicalProjectId(project),
-				() => null,
-				async () => layers,
-			)[0];
-		const titles = async (layers: ("project" | "global")[]) =>
-			((await run(search(layers), { query: "" })).details as { hits: { title: string }[] }).hits.map(
-				(h) => h.title,
-			);
-		expect(await titles(["global"])).toEqual(["全局观察"]);
-		expect((await titles(["project", "global"])).sort()).toEqual(["全局观察", "项目观察"].sort());
-		expect((await run(search([]), { query: "" })).details).toMatchObject({
-			hits: [],
-			error: expect.stringMatching(/已关闭/),
-		});
 	});
 });
 

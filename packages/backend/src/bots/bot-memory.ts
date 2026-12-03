@@ -5,12 +5,11 @@ import { type MemoryPlacementJudge, projectLayerAvailable } from "../memory/plac
 import type { MemoryStore } from "../memory/store";
 import { MAX_GLOBAL_INDEX_LINES, MEMORY_TYPES, memoryIndexPrompt } from "../project/project-memory";
 import type { ToolDefinition } from "../session-engine/sdk";
-import { makeMemoryNoteTool } from "../tools/memory-note";
 import { type MemoryToolHost, type MemoryWriter, makeOwnedMemorySaveTool } from "../tools/memory-save";
 import { MAIN_BOT_ID } from "./identity";
 import type { BotIdentity } from "./run-tracker";
 
-/** 有 bot 身份的子会话总能拿到的记忆工具（scout 与没有身份的定义不注册它们，白名单里多出的名字无效）。 */
+/** 有 bot 身份的子会话总能拿到的记忆工具（scout 与没有身份的定义不注册它，白名单里多出的名字无效）。 */
 export const CHILD_MEMORY_TOOLS = MEMORY_TOOL_NAMES;
 
 /**
@@ -78,18 +77,7 @@ export function sessionMemoryTools(store: MemoryStore | undefined, bots?: MainBo
 			};
 		},
 	};
-	return [makeOwnedMemorySaveTool(host) as ToolDefinition, makeMemoryNoteTool(host) as ToolDefinition];
-}
-
-type TrustCtx = { isProjectTrusted?: () => boolean };
-const trusted = (ctx: unknown) => (ctx as TrustCtx).isProjectTrusted?.() === true;
-
-/** 子会话读记忆工具的门禁（与主会话扩展同口径）：不受信任或本项目记忆已关闭时不可用。 */
-export function memoryUsable(store: MemoryStore, projectId: string) {
-	return (ctx: unknown): string | null => {
-		if (!trusted(ctx)) return "本项目未受信任，记忆不可用。";
-		return store.isEnabled(projectId) ? null : "本项目记忆已关闭（设置 › 通用 › 本项目记忆）。";
-	};
+	return [makeOwnedMemorySaveTool(host) as ToolDefinition];
 }
 
 /**

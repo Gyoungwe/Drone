@@ -9,7 +9,7 @@ import { reviewFilesFor, sha256File } from "../src/handoffs/review-scope";
 import { subagentParams } from "../src/tools/subagent/tool";
 import { gateHost } from "./fixtures/review-gate";
 
-// T664 acceptance 6 (hashes come from the host) and 20 (the review bot reads memory but never writes it).
+// T664 acceptance 6 (hashes come from the host) and 20 (the review bot never writes memory).
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -76,24 +76,20 @@ it("writes the host-computed files and hashes into the review's handoff record",
 	expect((await run.record())?.reviewFiles).toEqual(files);
 });
 
-it("gives the review bot the two memory read tools but not memory_save or memory_note", async () => {
+it("gives the review bot no memory tools; other bots get memory_save only (T756)", async () => {
 	const { find } = await setup();
 	const review = find("review");
 	const reviewTools = childToolAllowlist(review.tools, review.bot);
-	expect(reviewTools).toEqual(expect.arrayContaining(["memory_search", "memory_get"]));
-	expect(reviewTools).not.toContain("memory_save");
-	expect(reviewTools).not.toContain("memory_note");
-	const analysis = find("analysis");
-	expect(childToolAllowlist(analysis.tools, analysis.bot)).toEqual(
-		expect.arrayContaining(["memory_save", "memory_note", "memory_search", "memory_get"]),
-	);
-	for (const tool of ["write", "edit", "bash", "compute_route", "ssh", "memory_note"])
+	const retired = ["memory_note", "memory_search", "memory_get"];
+	for (const tool of ["write", "edit", "bash", "compute_route", "ssh", "memory_save", ...retired])
 		expect(reviewTools).not.toContain(tool);
-	// Other numbered bots keep all four memory tools, including one the user named "review" (by id, not name).
-	for (const bot of [analysis.bot, review.bot && { ...review.bot, id: "my-review" }])
-		expect(childToolAllowlist(review.tools, bot)).toEqual(
-			expect.arrayContaining(["memory_save", "memory_note"]),
-		);
+	const analysis = find("analysis");
+	// Other numbered bots keep memory_save, including one the user named "review" (by id, not name).
+	for (const bot of [analysis.bot, review.bot && { ...review.bot, id: "my-review" }]) {
+		const tools = childToolAllowlist(review.tools, bot);
+		expect(tools).toContain("memory_save");
+		for (const tool of retired) expect(tools).not.toContain(tool);
+	}
 });
 
 it("hashes files over 2 GiB by streaming and never blocks on a FIFO (review)", async () => {

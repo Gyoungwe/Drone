@@ -8,7 +8,6 @@ import { afterEach, expect, it, vi } from "vitest";
 import { BotRuntime } from "../src/bots/runtime";
 import { memoryLedger } from "../src/memory/ledger";
 import { MemoryStore } from "../src/memory/store";
-import { canonicalProjectId } from "../src/project-id";
 import { SessionTraces } from "../src/session/traces";
 import { BUILTIN_SCOUT } from "../src/tools/subagent/agents";
 import { runSubagent } from "../src/tools/subagent/runner";
@@ -127,11 +126,7 @@ it("gives a child bot its indexes and memory tools, and records its own bot id a
 	});
 	const result = await run(literature, [
 		fauxAssistantMessage(
-			[
-				fauxToolCall("memory_note", { title: "该物种注释用第 110 版", claim: "fact", layer: "project" }),
-				fauxToolCall("memory_save", { type: "feedback", name: "检索习惯", body: "先查综述", author: "user" }),
-				fauxToolCall("memory_search", { query: "注释" }),
-			],
+			[fauxToolCall("memory_save", { type: "feedback", name: "检索习惯", body: "先查综述", author: "user" })],
 			{ stopReason: "toolUse" },
 		),
 		fauxAssistantMessage("done"),
@@ -143,19 +138,11 @@ it("gives a child bot its indexes and memory tools, and records its own bot id a
 	expect(first?.system).not.toContain("别人的偏好");
 	expect(first?.system).toContain("项目记忆索引");
 	expect(first?.system).toContain("样本表");
-	for (const tool of ["memory_get", "memory_note", "memory_save", "memory_search"])
-		expect(first?.tools).toContain(tool);
+	expect(first?.tools).toContain("memory_save");
+	for (const tool of ["memory_get", "memory_note", "memory_search"]) expect(first?.tools).not.toContain(tool);
 	expect(await toolResults(result.artifactPaths.jsonlPath)).toEqual([
-		{ tool: "memory_note", isError: false },
 		{ tool: "memory_save", isError: false },
-		{ tool: "memory_search", isError: false },
 	]);
-	const notes = store.list(canonicalProjectId(cwd));
-	expect(notes.find((hit) => hit.title === "该物种注释用第 110 版")).toMatchObject({
-		author: "bot:literature",
-		claim: "fact",
-		layer: "project",
-	});
 	const saved = ledger.listFiles("global", null).find((entry) => entry.name === "检索习惯");
 	expect(saved).toMatchObject({ author: "bot:literature", externallyModified: false });
 	expect(seen[1]?.system).toBe(first?.system);

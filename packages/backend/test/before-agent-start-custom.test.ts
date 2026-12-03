@@ -99,7 +99,7 @@ describe("before_agent_start for a custom-message run", () => {
 			{ ...context, sessionManager: { getSessionId: () => "older" } },
 		);
 		const recalled = await handlers.get("before_agent_start")?.(user("a.R"), context);
-		expect(recalled?.systemPrompt).toMatch(/\[m:\d+\]/u);
+		expect(recalled?.systemPrompt).toContain("修改 a.R");
 		const count = memory.status("p1").count;
 		const again = await handlers.get("before_agent_start")?.(custom("base2"), context);
 		expect(again?.systemPrompt).toBe(recalled?.systemPrompt?.replace(/^base/u, "base2"));

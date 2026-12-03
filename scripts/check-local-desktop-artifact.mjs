@@ -334,7 +334,6 @@ async function run() {
 
 	const memorySourcePaths = [
 		"packages/desktop/src/renderer/src/v2/knowledge/use-memory-layer.ts",
-		"packages/desktop/src/renderer/src/components/chat/MemoryCitationRow.tsx",
 		"packages/backend/src/memory/store.ts",
 		"packages/backend/src/memory/promote.ts",
 		"packages/backend/src/tools/memory-save.ts",
@@ -343,14 +342,14 @@ async function run() {
 	const memorySource = (await Promise.all(memorySourcePaths.map(sourceText))).join("\n");
 	const memoryOk =
 		memorySourcePaths.every((rel) => sourceTextCache.has(rel) && sourceTextCache.get(rel).length > 0) &&
-		["memoryGetStatus", "memoryList", "memoryPromote", "memory-citations"].every(
+		["memoryGetStatus", "memoryList", "memoryPromote"].every(
 			(marker) => memorySource.includes(marker) || compiledText.includes(marker),
 		);
 	addCheck(
 		"memory-resource-contract",
 		memoryOk ? "PASS" : "FAIL",
 		memoryOk
-			? "memory layer, citations, backend store and host memory_save tool are represented in the build"
+			? "memory layer, backend store and host memory_save tool are represented in the build"
 			: "memory UI/backend contract is incomplete",
 		{ sourcePaths: memorySourcePaths },
 	);

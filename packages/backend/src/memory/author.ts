@@ -64,5 +64,5 @@ export function assertCanModify(
 	);
 }
 
-/** 记忆读写工具的名字：主会话里常驻（不随能力路由开关），有身份的子 bot 也总能拿到。 */
-export const MEMORY_TOOL_NAMES = ["memory_save", "memory_note", "memory_search", "memory_get"] as const;
+/** 记忆工具的名字：主会话里常驻（不随能力路由开关），有身份的子 bot 也总能拿到。 */
+export const MEMORY_TOOL_NAMES = ["memory_save"] as const;

@@ -212,7 +212,7 @@ export class MemoryLedger {
 		return { removed: true, ...(revisionId ? { revisionId } : {}) };
 	}
 
-	/** bot 主动写一条观察（memory_note）或用户自己记一条。 */
+	/** 用户自己记一条观察（记忆页）。 */
 	addObservation(
 		actor: MemoryActor,
 		layer: MemoryLayer,

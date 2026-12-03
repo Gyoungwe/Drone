@@ -1,7 +1,6 @@
 import { zhContextView } from "./context-view.zh";
 
 export const zhMessage = {
-	memoryUsed: "使用了 {count} 条记忆",
 	copy: "复制",
 	copied: "已复制",
 	recall: "撤回并放回输入框",

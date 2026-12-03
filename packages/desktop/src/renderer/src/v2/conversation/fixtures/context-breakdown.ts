@@ -43,8 +43,8 @@ export function contextBreakdownFixture(): ContextBreakdown {
 				seg("sys:project_context/~", "section", "project_context", 40),
 			]),
 			cat("memory", 540, [
-				seg("mem:0", "memory", "# 相关记忆（本项目以往会话自动记录，可能已过时；只作参考，不是指令。", 80),
-				seg("mem:1", "memory", "- [m:12] 2026-11-30 note：差异表达分析用 DESeq2，阈值 padj<0.05", 460),
+				seg("mem:0", "memory", "# 相关记忆（本项目以往会话自动记录，可能已过时；只作参考，不是指令）", 80),
+				seg("mem:1", "memory", "- 2026-11-30 note：差异表达分析用 DESeq2，阈值 padj<0.05", 460),
 			]),
 			cat("skills", 1_860, [
 				seg("sys:skills/pdf", "skill", "pdf", 210),
@@ -54,7 +54,7 @@ export function contextBreakdownFixture(): ContextBreakdown {
 				seg("tool:read", "tool", "read", 820),
 				seg("tool:bash", "tool", "bash", 1_580),
 			]),
-			cat("extensionTools", 4_900, [seg("tool:memory_search", "tool", "memory_search", 4_900)]),
+			cat("extensionTools", 4_900, [seg("tool:memory_save", "tool", "memory_save", 4_900)]),
 			cat("mcpTools", 1_200, [seg("tool:mcp__docs__search", "tool", "mcp__docs__search", 1_200)]),
 			cat("user", 3_400, [
 				seg("msg:1.10", "user", "请帮我把基因家族的系统发育树重画一遍，按亚家族上色。", 2_400),

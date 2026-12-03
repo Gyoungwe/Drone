@@ -68,7 +68,7 @@ const WRITE_TOOLS = [
 	"knowledge_submit",
 ];
 const ALWAYS = ["set_status", "contact_supervisor", "handoff_report"];
-const MEMORY = ["memory_save", "memory_note", "memory_search", "memory_get"];
+const MEMORY = ["memory_save"];
 
 /**
  * Main-session stand-ins for the plugin write tools: a pending Wiki proposal file under the project, an

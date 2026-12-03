@@ -19,7 +19,6 @@ vi.mock("../../stores/sessions", () => ({
 }));
 vi.mock("./Markdown", () => ({ Markdown: ({ text }: { text: string }) => <p>{text}</p> }));
 vi.mock("./MetaGroup", () => ({ MetaGroup: () => null }));
-vi.mock("./MemoryCitationRow", () => ({ MemoryCitationRow: () => null }));
 
 it("renders the real model and completed turn summary beside a long answer", () => {
 	const longText = "同一条回答中的长文本。".repeat(200);

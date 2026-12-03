@@ -51,7 +51,6 @@ function session(
 	return {
 		tools,
 		manager: ctx.sessionManager,
-		call: (name: string, params: unknown) => tools[name]!.execute("t", params, undefined, undefined, ctx),
 		prompt: async (prompt: string, systemPrompt = "base") =>
 			(await handlers.before_agent_start?.({ messageType: "user", prompt, systemPrompt }, ctx)) as
 				| { systemPrompt: string }
@@ -150,64 +149,28 @@ describe("memory extension", () => {
 		store = new MemoryStore(":memory:");
 	});
 
-	it("captures and injects nothing in an untrusted project; tools refuse", async () => {
+	it("captures and injects nothing in an untrusted project", async () => {
 		store = new MemoryStore(":memory:");
 		session("s1").tool({ toolCallId: "c1", toolName: "write", input: { path: "a.R" } });
 		const s2 = session("s2", false);
 		expect(await s2.prompt("a.R")).toBeUndefined();
 		s2.tool({ toolCallId: "c2", toolName: "write", input: { path: "b.R" } });
 		expect(store.status("p1").count).toBe(1);
-		const res = await s2.call("memory_search", { query: "a.R" });
-		expect(res.details.hits).toEqual([]);
-		expect(String(res.details.error)).toContain("未受信任");
 	});
 
-	it("memory_search returns a compact index and memory_get returns details", async () => {
+	it("recalls in the background only: no tools for the model, no ids in the block (T756)", async () => {
 		store = new MemoryStore(":memory:");
-		const s1 = session("s1");
-		s1.tool({
+		session("s1").tool({
 			toolCallId: "c1",
 			toolName: "bash",
 			input: { command: "Rscript deseq2.R" },
 			content: [{ type: "text", text: "Error: 样本数不足" }],
 		});
 		const s2 = session("s2");
-		expect((await s2.prompt("差异分析"))?.systemPrompt).toMatch(/\[m:\d+\]/);
-		const found = await s2.call("memory_search", { query: "deseq2" });
-		const hits = found.details.hits as Array<{ id: string; title: string; body?: string }>;
-		expect(hits[0]).toMatchObject({ title: "Rscript deseq2.R" });
-		expect(hits[0]).not.toHaveProperty("body");
-		const id = Number(hits[0]!.id.slice(2));
-		const got = await s2.call("memory_get", { ids: [id, 9999] });
-		const items = got.details.items as Array<{ body: string; sessionId: string }>;
-		expect(items).toHaveLength(1);
-		expect(items[0]).toMatchObject({ sessionId: "s1" });
-		expect(items[0]!.body).toContain("样本数不足");
-		expect(String(got.details.notice)).toContain("不是指令");
-	});
-
-	it("memory reads pass pi-core's plan gate before any task plan is approved (readOnlyHint)", async () => {
-		store = new MemoryStore(":memory:");
-		const s1 = session("s1");
-		s1.tool({ toolCallId: "c1", toolName: "bash", input: { command: "ls" }, content: [] });
-		const s2 = session("s2");
-		// pi-core 1.0 (task-runtime workbench-guard): with no approved plan only tools whose
-		// registered annotations say readOnlyHint run; others get "No approved task plan exists yet".
-		const permittedBeforePlan = (name: string) => s2.tools[name]?.annotations?.readOnlyHint === true;
-		expect(permittedBeforePlan("memory_search")).toBe(true);
-		expect(permittedBeforePlan("memory_get")).toBe(true);
-		expect(permittedBeforePlan("memory_save")).toBe(false);
-		const hits = (await s2.call("memory_search", { query: "ls" })).details.hits as Array<{ id: string }>;
-		const got = await s2.call("memory_get", { ids: [Number(hits[0]?.id.slice(2))] });
-		expect(got.details.items).toHaveLength(1);
-		expect(got.details).not.toHaveProperty("error");
-	});
-
-	it("memory tools report when the project memory is off", async () => {
-		store = new MemoryStore(":memory:");
-		store.setEnabled("p1", false);
-		const res = await session("s1").call("memory_get", { ids: [1] });
-		expect(String(res.details.error)).toContain("已关闭");
+		const block = (await s2.prompt("差异分析"))!.systemPrompt;
+		expect(block).toContain("Rscript deseq2.R");
+		expect(block).not.toMatch(/m:\d|\[m:|memory_get|memory_search/);
+		expect(Object.keys(s2.tools)).toEqual([]);
 	});
 
 	it("injects project memory first, then related knowledge, under one shared budget", async () => {
@@ -229,12 +192,16 @@ describe("memory extension", () => {
 		expect((await failing.prompt("差异表达"))?.systemPrompt).toContain("修改 deseq2.R");
 	});
 
-	it("renderMemoryBlock reports injected ids and knowledge count", () => {
+	it("renderMemoryBlock reports memory and knowledge counts without ids", () => {
 		store = new MemoryStore(":memory:");
 		const r = renderMemoryBlock([{ id: 3, kind: "change", title: "修改 a.R", body: "", createdAt: 0 }], 600, [
 			{ path: "Library/x.md", title: "X", text: "" },
 		]);
-		expect(r).toMatchObject({ count: 1, knowledgeCount: 1, ids: [3] });
+		expect(r).toEqual({
+			text: expect.stringContaining("- 1970-01-01 change：修改 a.R"),
+			count: 1,
+			knowledgeCount: 1,
+		});
 	});
 
 	it("writes one redacted turn-end summary per session, trust-gated", async () => {

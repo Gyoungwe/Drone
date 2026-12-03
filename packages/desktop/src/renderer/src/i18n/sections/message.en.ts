@@ -2,7 +2,6 @@ import { enContextView } from "./context-view.en";
 import type { zhMessage } from "./message.zh";
 
 export const enMessage: typeof zhMessage = {
-	memoryUsed: "Used {count} memories",
 	copy: "Copy",
 	copied: "Copied",
 	recall: "Recall to composer",
