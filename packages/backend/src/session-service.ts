@@ -39,6 +39,7 @@ import type { SessionSettingsBoundary } from "./services/session-settings-bounda
 import type { SubagentService } from "./services/subagents";
 import { ZoteroService } from "./services/zotero";
 import type { AskGate } from "./session/ask-gate";
+import { ContextInjections } from "./session/context-injections";
 import { ModelWaitMonitor } from "./session/model-wait";
 import { EventRateTracker } from "./session/rates";
 import { SessionRecovery } from "./session/recovery";
@@ -127,6 +128,7 @@ export class SessionService extends SessionServiceApi {
 	readonly capabilityRuntimes = new Map<string, CapabilityRuntime>();
 	readonly askGates = new Map<string, Set<AskGate>>();
 	readonly traces = new SessionTraces();
+	readonly contextInjections = new ContextInjections();
 	/** Bot catalog (bundled + user + project definitions), main bot, run index and session identity. */
 	readonly bots = new BotRuntime({
 		bundled: () => this.options.bundledBots,

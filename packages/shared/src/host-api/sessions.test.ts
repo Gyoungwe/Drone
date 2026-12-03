@@ -20,6 +20,8 @@ const methodNames = [
 	"compact",
 	"getStats",
 	"getContextUsage",
+	"getContextBreakdown",
+	"getContextSegment",
 	"clearQueue",
 	"getFollowUpMessages",
 	"listSlashCommands",

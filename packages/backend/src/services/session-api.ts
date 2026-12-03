@@ -2,6 +2,8 @@ import { unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type {
 	AskResponse,
+	ContextBreakdown,
+	ContextSegmentText,
 	ContextUsageInfo,
 	CreateSessionOptions,
 	ImageInput,
@@ -261,6 +263,12 @@ export class SessionServiceApi extends SessionSettingsApi {
 	}
 	async getContextUsage(sessionId: string): Promise<ContextUsageInfo | null> {
 		return this.host.control.getContextUsage(sessionId);
+	}
+	getContextBreakdown(sessionId: string): Promise<ContextBreakdown> {
+		return this.host.control.getContextBreakdown(sessionId);
+	}
+	getContextSegment(sessionId: string, segmentId: string): Promise<ContextSegmentText> {
+		return this.host.control.getContextSegment(sessionId, segmentId);
 	}
 
 	async steerSubagent(

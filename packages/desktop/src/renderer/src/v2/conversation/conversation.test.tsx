@@ -9,6 +9,7 @@ import { translate, useI18nStore } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { type SessionEntry, useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
+import { contextBreakdownFixture } from "./fixtures/context-breakdown";
 import { useHostPromptStore } from "./host-prompt";
 import { ProcessBlock } from "./ProcessBlock";
 import type { ProcessStep, RunModel } from "./process-model";
@@ -167,13 +168,9 @@ describe("V2 SyncPanel", () => {
 		onFocusStep: vi.fn(),
 		onToggleStep: vi.fn(),
 	};
-	const host = (contextFiles: string[]) => ({
-		getLoadedResources: vi.fn(async () => ({ contextFiles: contextFiles.map((path) => ({ path })) })),
-		memoryEntries: vi.fn(async () => ({
-			projectAvailable: true,
-			project: [{ kind: "file", layer: "project", title: "Project submission v02", description: "" }],
-			global: [{ kind: "observation", layer: "global", title: "不显示的观察", description: "" }],
-		})),
+	const host = () => ({
+		onEvent: vi.fn(() => () => undefined),
+		getContextBreakdown: vi.fn(async () => contextBreakdownFixture()),
 	});
 	const seed = (over: Partial<SessionEntry> = {}) =>
 		useTranscriptStore.setState({
@@ -181,10 +178,7 @@ describe("V2 SyncPanel", () => {
 		});
 	beforeEach(() => {
 		useSessionsStore.setState({ activeSessionId: "s1", cwd: "/work/Bre基因家族分析" });
-		vi.stubGlobal(
-			"pi",
-			host(["/home/u/.pi/agent/AGENTS.md", "/work/AGENTS.md", "/work/Bre基因家族分析/AGENTS.md"]),
-		);
+		vi.stubGlobal("pi", host());
 		seed();
 	});
 	afterEach(() => {
@@ -221,20 +215,17 @@ describe("V2 SyncPanel", () => {
 		expect(props.onToggleStep).toHaveBeenLastCalledWith("a", false);
 	});
 
-	it("shows the project folder with its instructions file and the context memories; sections fold", async () => {
+	it("keeps instruction files and memory out of the folders; the context fold shows the breakdown and folds", async () => {
 		render(<SyncPanel {...props} run={run({ state: "done" })} />);
 		const folders = within(screen.getByTestId("v2-pane-folders"));
-		expect(folders.getByText("Bre基因家族分析")).toBeTruthy();
-		// 照 Pi 为本会话实际加载的说明文件列：全局、上级目录、项目各一份
-		expect(await folders.findByText("全局说明")).toBeTruthy();
-		expect(folders.getByText("上级目录 work")).toBeTruthy();
-		expect(folders.getByText("项目说明")).toBeTruthy();
+		expect(folders.getByText("本会话还没有交付文件")).toBeTruthy();
+		expect(folders.queryByText("项目说明")).toBeNull();
 		const context = within(screen.getByTestId("v2-pane-context"));
-		expect(await context.findByText("Project submission v02")).toBeTruthy();
-		expect(context.queryByText("不显示的观察")).toBeNull();
+		expect(await context.findByText("说明文件")).toBeTruthy();
+		expect(context.getByText("记忆注入")).toBeTruthy();
 		expect(screen.queryByRole("button", { name: /跟随/ })).toBeNull();
-		fireEvent.click(context.getByRole("button", { name: /上下文/ }));
-		expect(context.queryByText("Project submission v02")).toBeNull();
+		fireEvent.click(context.getByRole("button", { name: /^上下文/ }));
+		expect(context.queryByText("说明文件")).toBeNull();
 	});
 });
 
@@ -250,8 +241,8 @@ describe("V2 SidePane (sidebar and preview are peers)", () => {
 	};
 	beforeEach(() =>
 		vi.stubGlobal("pi", {
-			getLoadedResources: vi.fn(async () => ({})),
-			memoryEntries: vi.fn(async () => null),
+			onEvent: vi.fn(() => () => undefined),
+			getContextBreakdown: vi.fn(async () => contextBreakdownFixture()),
 		}),
 	);
 	afterEach(() => {

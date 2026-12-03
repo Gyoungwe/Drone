@@ -1,9 +1,7 @@
-import type { ContextUsageInfo } from "@drone/shared";
-
 /** Per-effect lifetime and request ordering; one shared cancellation ref cannot distinguish old sessions. */
-export function createContextUsageRefresh(
-	fetchUsage: () => Promise<ContextUsageInfo | null>,
-	update: (value: ContextUsageInfo | null) => void,
+export function createContextUsageRefresh<T>(
+	fetchUsage: () => Promise<T | null>,
+	update: (value: T | null) => void,
 ) {
 	let alive = true;
 	let request = 0;

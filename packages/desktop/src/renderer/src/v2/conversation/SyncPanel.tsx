@@ -1,8 +1,9 @@
 import { type ReactNode, useEffect, useMemo, useRef } from "react";
 import { useT } from "../../i18n";
+import { ContextView } from "./ContextView";
 import { ProgressList } from "./PaneProgress";
-import { ContextList, Fold, FoldersTree } from "./PaneSections";
-import { contextMemories, outputFolders, uploadedImages } from "./pane-model";
+import { Fold, FoldersTree } from "./PaneSections";
+import { outputFolders } from "./pane-model";
 import type { ProcessStep, RunModel, StepKind } from "./process-model";
 import { usePaneContext } from "./use-pane-context";
 import "./sync-panel.css";
@@ -37,8 +38,8 @@ export interface SyncPanelProps {
 }
 
 /**
- * 右侧「边栏」：三节可折叠——进度（任务清单，没有清单就是本轮步骤）、工作目录（项目说明 + 本会话交付的文件按文件夹）、
- * 上下文（上传的图片、进上下文的记忆）。状态与百分比已在会话顶栏，这里不重复；「跟随」只在运行时出现。
+ * 右侧「边栏」：三节可折叠——进度（任务清单，没有清单就是本轮步骤）、工作目录（本会话交付的文件按文件夹）、
+ * 上下文（上下文构成：总量条 + 分项，说明文件、记忆、上传的图片都在对应分项里，见 ContextView）。状态与百分比已在会话顶栏，这里不重复；「跟随」只在运行时出现。
  */
 export function SyncPanel({
 	run,
@@ -56,7 +57,6 @@ export function SyncPanel({
 	const focused = autoSync ? (live ?? focusedStepId) : focusedStepId;
 	const itemRef = useFollowScroll(focused, autoSync);
 	const folders = useMemo(() => outputFolders(ctx.deliveries, ctx.cwd), [ctx.deliveries, ctx.cwd]);
-	const uploads = useMemo(() => uploadedImages(ctx.messages), [ctx.messages]);
 	const follow = running && !ctx.todos.length && (
 		<button
 			type="button"
@@ -80,10 +80,10 @@ export function SyncPanel({
 				/>
 			</Fold>
 			<Fold title={t("message.v2.panel.folders")} testId="v2-pane-folders">
-				<FoldersTree cwd={ctx.cwd} instructions={ctx.instructions} folders={folders} />
+				<FoldersTree cwd={ctx.cwd} folders={folders} />
 			</Fold>
 			<Fold title={t("message.v2.panel.context")} testId="v2-pane-context">
-				<ContextList uploads={uploads} memories={contextMemories(ctx.memory)} />
+				<ContextView />
 			</Fold>
 		</section>
 	);

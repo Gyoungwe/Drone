@@ -1,4 +1,6 @@
 import type {
+	ContextBreakdown,
+	ContextSegmentText,
 	ContextUsageInfo,
 	ImageInput,
 	PermissionRequest,
@@ -8,6 +10,8 @@ import type {
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import type { CapabilityRuntime } from "../capabilities/runtime";
 import { createLogger } from "../log";
+import { ContextBreakdownReader } from "../session/context-breakdown";
+import type { ContextInjections } from "../session/context-injections";
 import { inboxFor } from "../session/durable-inbox";
 import type { ModelWaitMonitor } from "../session/model-wait";
 import type { EventRateTracker } from "../session/rates";
@@ -26,13 +30,17 @@ export interface SessionControlHost {
 	readonly registry: SessionRegistry;
 	readonly capabilityRuntimes: Map<string, CapabilityRuntime>;
 	readonly approvals: ApprovalService;
+	readonly contextInjections: ContextInjections;
 	getModelRuntime(): Promise<ModelRuntime>;
 	requireSession(id: string): RegisteredSession;
 	log: { info: (message: string, ...args: unknown[]) => void };
 }
 
 export class SessionControlService {
-	constructor(private readonly host: SessionControlHost) {}
+	private readonly breakdowns: ContextBreakdownReader;
+	constructor(private readonly host: SessionControlHost) {
+		this.breakdowns = new ContextBreakdownReader(host.contextInjections);
+	}
 	private readonly commands = new Map<string, Set<AbortController>>();
 
 	async command(sessionId: string, name: string, args = ""): Promise<PromptReceipt> {
@@ -264,5 +272,15 @@ export class SessionControlService {
 			contextWindow: usage.contextWindow,
 			percent: usage.percent,
 		};
+	}
+
+	/** 只读：上下文分项构成（T734），分项为估算，有真实用量时按真实总量校准 */
+	async getContextBreakdown(sessionId: string): Promise<ContextBreakdown> {
+		return this.breakdowns.breakdown(this.host.requireSession(sessionId).session);
+	}
+
+	/** 只读：一段上下文的原文（已脱敏；不受信任项目的记忆不给原文） */
+	async getContextSegment(sessionId: string, segmentId: string): Promise<ContextSegmentText> {
+		return this.breakdowns.segment(this.host.requireSession(sessionId).session, segmentId);
 	}
 }

@@ -24,6 +24,7 @@ export * from "./app";
 export * from "./background-jobs";
 export * from "./bots";
 export * from "./compute";
+export * from "./context-breakdown";
 export * from "./decision-model";
 export * from "./define";
 export * from "./dispatch";

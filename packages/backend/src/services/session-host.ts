@@ -14,6 +14,7 @@ import type { KnowledgeUiServicePort } from "../knowledge/ui";
 import type { McpService } from "../mcp/service";
 import type { ProjectResourceLoader } from "../project/trust-loader";
 import type { AskGate } from "../session/ask-gate";
+import type { ContextInjections } from "../session/context-injections";
 import type { ModelWaitMonitor } from "../session/model-wait";
 import type { EventRateTracker } from "../session/rates";
 import type { SessionRecovery } from "../session/recovery";
@@ -84,6 +85,7 @@ export interface SessionHost {
 	readonly sessionPermissions: SessionPermissionService;
 	projectTrust: ProjectTrustService;
 	readonly traces: SessionTraces;
+	readonly contextInjections: ContextInjections;
 	storage: StorageRegistry;
 	readonly subagentPanel: SubagentPanelService;
 	readonly streamGuard: StreamGuard;

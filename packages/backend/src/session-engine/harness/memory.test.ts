@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { MemoryStore } from "../../memory/store";
+import { ContextInjections } from "../../session/context-injections";
 import {
 	cleanMemoryText,
 	estimateTokens,
@@ -19,6 +20,7 @@ function session(
 	isTrusted = true,
 	summarize?: (t: string, m: unknown) => Promise<string>,
 	related?: (q: string) => Promise<Array<{ path: string; title: string; text: string }>>,
+	injections?: ContextInjections,
 ) {
 	const handlers: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
 	const tools: Record<string, Tool> = {};
@@ -32,6 +34,7 @@ function session(
 			projectId: "p1",
 			...(summarize ? { summarize } : {}),
 			...(related ? { relatedKnowledge: related } : {}),
+			...(injections ? { injections } : {}),
 		}) as {
 			factory: (pi: never) => void;
 		}
@@ -42,6 +45,7 @@ function session(
 		model: { id: "m" },
 	};
 	return {
+		manager: ctx.sessionManager,
 		call: (name: string, params: unknown) => tools[name]!.execute("t", params, undefined, undefined, ctx),
 		prompt: async (prompt: string, systemPrompt = "base") =>
 			(await handlers.before_agent_start?.({ messageType: "user", prompt, systemPrompt }, ctx)) as
@@ -111,6 +115,15 @@ describe("memory extension", () => {
 		expect(turn1?.systemPrompt.startsWith("base\n\n# 相关记忆")).toBe(true);
 		expect(store.status("p1").lastLoaded).toBeGreaterThan(0);
 		expect((await next.prompt("下一步", "base"))?.systemPrompt).toBe(turn1?.systemPrompt);
+	});
+
+	it("records the injected block for the context breakdown (T734)", async () => {
+		store = new MemoryStore(":memory:");
+		session("s1").tool({ toolCallId: "c1", toolName: "write", input: { path: "deseq2.R" } });
+		const injections = new ContextInjections();
+		const next = session("s2", true, undefined, undefined, injections);
+		const turn = await next.prompt("继续差异表达");
+		expect(injections.memoryBlock(next.manager)).toBe(turn?.systemPrompt.slice("base\n\n".length));
 	});
 
 	it("injects nothing and captures nothing when the project is off", async () => {

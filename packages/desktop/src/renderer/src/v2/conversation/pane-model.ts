@@ -1,10 +1,4 @@
-import {
-	basenameOf,
-	type DeliveredFile,
-	type MemoryEntries,
-	type MemoryEntryView,
-	type UIMessage,
-} from "@drone/shared";
+import { basenameOf, type DeliveredFile } from "@drone/shared";
 
 /** 工作目录里的一件产物：显示名（去掉扩展名）+ 大写扩展名 + 是否图片（决定图标）。 */
 export interface OutputFile {
@@ -53,47 +47,4 @@ export function outputFolders(files: readonly DeliveredFile[], cwd: string | nul
 		byDir.set(dir, [...(byDir.get(dir) ?? []), outputFile(file)]);
 	}
 	return [...byDir.entries()].reverse().map(([dir, list]) => ({ dir, files: list }));
-}
-
-/** 本会话里用户发出的图片（上传），按出现先后编号。 */
-export function uploadedImages(
-	messages: readonly UIMessage[],
-): { key: string; src: string; index: number }[] {
-	const out: { key: string; src: string; index: number }[] = [];
-	for (const message of messages) {
-		if (message.kind !== "user") continue;
-		for (const [i, image] of message.images.entries())
-			out.push({
-				key: `${message.id}:${i}`,
-				src: `data:${image.mimeType};base64,${image.data}`,
-				index: out.length + 1,
-			});
-	}
-	return out;
-}
-
-/** 进上下文的记忆：文件型条目（项目层在前，再全局层），最多 limit 条。 */
-export function contextMemories(entries: MemoryEntries | null, limit = 6): MemoryEntryView[] {
-	if (!entries) return [];
-	return [...(entries.project ?? []), ...entries.global]
-		.filter((entry) => entry.kind === "file")
-		.slice(0, limit);
-}
-
-/**
- * Pi 加载的一份说明文件归哪一层：就在工作目录 = 项目，在工作目录的上级 = 上级目录（带目录名），
- * 其余（agent 目录）= 全局。只用于显示。
- */
-export function instructionScope(
-	path: string,
-	cwd: string | null,
-): { scope: "project" | "parent" | "global"; file: string; dir: string } {
-	const norm = path.replace(/\\/g, "/");
-	const cut = norm.lastIndexOf("/");
-	const dir = cut > 0 ? norm.slice(0, cut) : "/";
-	const file = norm.slice(cut + 1);
-	const root = cwd?.replace(/\\/g, "/").replace(/\/+$/, "") ?? "";
-	if (root && dir === root) return { scope: "project", file, dir };
-	if (root && (root.startsWith(`${dir}/`) || dir === "/")) return { scope: "parent", file, dir };
-	return { scope: "global", file, dir };
 }
