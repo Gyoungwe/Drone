@@ -126,8 +126,9 @@ export type { MemoryServicePort } from "./services/memory-port";
 export type { SessionServicePort } from "./session-service-port";
 
 export interface BackendServices {
-	/** Keychain-kept WebDAV / Zotero logins the harness answers to the bundled extensions; never returns a secret. */
+	/** Harness side of the bundled extensions: keychain logins (never returned) and `pi-knowledge:read`. */
 	extensionCredentials: SessionService["harness"]["credentials"];
+	knowledgeRead: SessionService["harness"]["knowledge"];
 	/** Per-host runtime container; extension bridges must not use process globals. */
 	runtime: DroneRuntime;
 	/** Host-facing diagnostics boundary; keeps desktop IPC independent of SessionService. */
@@ -296,11 +297,8 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 	const backgroundJobs = createBackgroundJobsService({ agentDir: getAgentDir(), clock: () => new Date() });
 	runtime.registerDisposable?.({ dispose: () => memory.close() });
 	const knowledgeHost = options.knowledgeHostLoader?.load() as KnowledgeHostPort | undefined;
-	// The generic host never imports the legacy knowledge implementation.  An
-	// installed knowledge loader must provide each operation it advertises;
-	// undeclared operations fail closed instead of silently reaching a bundled
-	// optional package.  The compatibility worker remains an explicit test/host
-	// adapter via an explicit test fixture, outside this composition path.
+	// No legacy knowledge implementation: an installed loader provides each operation it
+	// advertises; undeclared operations fail closed.
 	const knowledgeCompatibility = unavailableKnowledgeCompatibility;
 	runtime.knowledge.registerAnswerPublication ??= createKnowledgePublicationOperation(
 		knowledgeHost,
@@ -703,6 +701,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 	const dispatch = startHostDispatch(sessions, runtime, options, { dailyDiscovery, knowledgeMaintenance });
 	return {
 		extensionCredentials: sessions.harness.credentials,
+		knowledgeRead: sessions.harness.knowledge,
 		runtime,
 		diagnostics: { getDiagnostics: (diagnosticsOptions) => sessions.getDiagnostics(diagnosticsOptions) },
 		sessions,

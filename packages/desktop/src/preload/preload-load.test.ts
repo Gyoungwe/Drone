@@ -69,7 +69,6 @@ describe("preload", () => {
 			channel: "skillPacks:updateEvent",
 			payload: { phase: "checking" },
 		},
-		{ method: "onKnowledgeEvent", channel: "pluginRoutes:event", payload: { kind: "invalidate" } },
 	] as const)(
 		"$method subscribes to $channel and removes its listener",
 		async ({ method, channel, payload }) => {
@@ -89,38 +88,18 @@ describe("preload", () => {
 	);
 });
 
-it("keeps the plugin-api route methods on the neutral plugin route and app channels", async () => {
+it("routes knowledge reads and the Zotero status to their own contracts", async () => {
 	await import("./index");
 	const pi = exposed.pi as PiApi;
 	ipc.invoke.mockClear();
-	await pi.invokeKnowledge({ operation: "overview", input: { cwd: "/vault" } });
-	await pi.invokeDaily({ operation: "state" });
-	await pi.invokeZotero({ operation: "localWrite.clear" });
+	await pi.knowledgeRead({ query: "overview", cwd: "/vault" });
 	await pi.getZoteroStatus();
 	await pi.formalKnowledgeVault();
-	await pi.checkResearchSkills();
-	await pi.restartForResearchSkills();
 	expect(ipc.invoke.mock.calls).toEqual([
-		["pluginRoutes:invoke", { domain: "knowledge", operation: "overview", input: { cwd: "/vault" } }],
-		["pluginRoutes:invoke", { domain: "daily", operation: "state" }],
-		["pluginRoutes:invoke", { domain: "zotero", operation: "localWrite.clear" }],
-		["pluginRoutes:invoke", { domain: "zotero", operation: "status" }],
+		["knowledgeRead:query", { query: "overview", cwd: "/vault" }],
+		["extensionCredentials:zoteroStatus"],
 		["app:managedVaultRoot"],
-		["skillPacks:check"],
-		["skillPacks:restart"],
 	]);
-});
-
-it("pins the bound route domain so callers cannot spoof another domain via spread", async () => {
-	await import("./index");
-	const pi = exposed.pi as PiApi;
-	ipc.invoke.mockClear();
-	const spoofed = Object.assign({ operation: "localWrite.authorize" }, { domain: "zotero" });
-	await pi.invokeKnowledge(spoofed);
-	expect(ipc.invoke).toHaveBeenCalledExactlyOnceWith("pluginRoutes:invoke", {
-		domain: "knowledge",
-		operation: "localWrite.authorize",
-	});
 });
 
 describe("preload decision model", () => {

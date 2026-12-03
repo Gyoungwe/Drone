@@ -39,7 +39,6 @@ vi.mock("../components/session/TrustDialog", () => ({
 }));
 vi.mock("../components/chat/InlineAskCard", () => ({ InlineAskCard: () => null }));
 vi.mock("../components/tasks/ExampleTaskDialog", () => ({ ExampleTaskDialog: () => null }));
-vi.mock("../components/knowledge/KnowledgeUiRoot", () => ({ KnowledgeUiRoot: () => null }));
 vi.mock("./settings/SettingsSheet", () => ({ SettingsSheet: () => null }));
 vi.mock("./conversation/host-prompt", () => ({ useHostPromptBridge: () => undefined }));
 vi.mock("./blocks/ConversationBlock", () => ({

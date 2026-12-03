@@ -6,11 +6,15 @@ export const enKnowledgeV2: typeof zhKnowledgeV2 = {
 	subtitle:
 		"Raw papers and data settle into a Wiki concept network; once confirmed, the ant distills them into actionable research memory",
 	antExtract: "Ant extraction",
-	importDoc: "+ Import material",
 	layer: { knowledge: "Knowledge base", wiki: "Wiki network", memory: "Memory" },
 	layersLabel: "Knowledge layers",
-	projectLabel: "Switch research project",
-	projectOption: "Project: {name}",
+	vault: {
+		ready: "“{label}” · {count} notes",
+		readyProject: "“{label}” · project {project} · {count} notes",
+		loading: "Reading the knowledge Vault…",
+		unconfigured: "No knowledge Vault is bound yet — set one in Skills & connections",
+		error: "Knowledge Vault read failed: {message}",
+	},
 	search: "Search papers, [[entries]] or memory…",
 	kb: {
 		filterLabel: "Filter by material type",
@@ -117,7 +121,6 @@ export const enKnowledgeV2: typeof zhKnowledgeV2 = {
 		extracted: "Done: saved to project memory with two-way provenance",
 		cited: "Passage saved to project memory with its source attached",
 		solidified: "Saved to project memory",
-		imported: "New paper imported and opened in the reader, entries linked automatically",
 		linkModeOn: "Link mode on",
 		linkModeHint: "Click any target node to create a two-way link",
 		physicsOn: "Spring physics and gentle drift on",

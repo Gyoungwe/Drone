@@ -7,11 +7,11 @@ import type { DispatchApi } from "./dispatch";
 import type { ExtensionCredentialsApi } from "./extension-credentials";
 import type { HandoffsApi } from "./handoffs";
 import type { InstitutionalApi } from "./institutional";
+import type { KnowledgeReadApi } from "./knowledge-read";
 import type { McpApi } from "./mcp";
 import type { MemoryApi } from "./memory";
 import type { PackagesApi } from "./packages";
 import type { PermissionsApi } from "./permissions";
-import type { PluginRoutesApi } from "./plugin-routes";
 import type { ProjectSpaceApi } from "./project-space";
 import type { ResourceBriefsApi } from "./resource-briefs";
 import type { SessionsApi } from "./sessions";
@@ -31,11 +31,11 @@ export * from "./extension-credentials";
 export * from "./handoff-evidence";
 export * from "./handoffs";
 export * from "./institutional";
+export * from "./knowledge-read";
 export * from "./mcp";
 export * from "./memory";
 export * from "./packages";
 export * from "./permissions";
-export * from "./plugin-routes";
 export * from "./project-space";
 export * from "./resource-briefs";
 export * from "./sessions";
@@ -50,7 +50,7 @@ export interface PiApi
 		ExtensionCredentialsApi,
 		BackgroundJobsApi,
 		DecisionModelApi,
-		PluginRoutesApi,
+		KnowledgeReadApi,
 		SubagentsApi,
 		BotsApi,
 		HandoffsApi,

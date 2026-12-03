@@ -1,4 +1,3 @@
-import type { PluginRouteCall, PluginRouteDomain, ZoteroStatus } from "@drone/shared";
 import {
 	AppContract,
 	BackgroundJobsContract,
@@ -9,12 +8,12 @@ import {
 	ExtensionCredentialsContract,
 	HandoffsContract,
 	InstitutionalContract,
+	KnowledgeReadContract,
 	McpContract,
 	MemoryContract,
 	PackagesContract,
 	PermissionsContract,
 	type PiApi,
-	PluginRoutesContract,
 	ProjectSpaceContract,
 	ResourceBriefsContract,
 	SessionsContract,
@@ -29,7 +28,7 @@ const invoke = (client: Record<string, unknown>, method: string): InvokeFn =>
 	((...args: any[]) => (client[method] as InvokeFn)(...args)) as InvokeFn;
 
 const { getInfo: getAppInfo, filePreview, resourceOpenExternal, ...appClient } = exposeContract(AppContract);
-const pluginRoutesClient = exposeContract(PluginRoutesContract);
+const knowledgeReadClient = exposeContract(KnowledgeReadContract);
 const settingsClient = exposeContract(SettingsContract);
 const { onLoginEvent: onProviderLoginEvent, ...settingsMethods } = settingsClient;
 const permissionsClient = exposeContract(PermissionsContract);
@@ -48,22 +47,10 @@ const decisionModelClient = exposeContract(DecisionModelContract);
 const computeClient = exposeContract(ComputeContract);
 const resourceBriefsClient = exposeContract(ResourceBriefsContract);
 const projectSpaceClient = exposeContract(ProjectSpaceContract);
-/**
- * 中性路由客户端：路由组与域内操作名都由载荷承载，通道只有一条。
- * 宿主只保留操作名清单作为授权边界；域内的 schema 与校验归插件所有。
- */
-const routeTo = (domain: PluginRouteDomain) => (route: PluginRouteCall) =>
-	pluginRoutesClient.invoke({ ...route, domain });
-const pluginRoutesApi = {
-	invokeKnowledge: routeTo("knowledge"),
-	invokeDaily: routeTo("daily"),
-	invokeZotero: routeTo("zotero"),
-	/** 宿主自己的技能设置面板直接读 Zotero 状态；插件侧走 invokeZotero 路由。 */
-	getZoteroStatus: () => routeTo("zotero")({ operation: "status" }) as Promise<ZoteroStatus>,
-};
 const invokeApi = {
 	...computeClient,
-	...pluginRoutesApi,
+	knowledgeRead: invoke(knowledgeReadClient, "query"),
+	getZoteroStatus: invoke(extensionCredentialsClient, "zoteroStatus"),
 	listSessionSubagents: invoke(subagentsClient, "list"),
 	dispatchSubagents: invoke(subagentsClient, "dispatch"),
 	abortSubagentRun: invoke(subagentsClient, "abort"),
@@ -138,7 +125,6 @@ const api: PiApi = {
 	getFigureAnnotations: appClient.getFigureAnnotations as PiApi["getFigureAnnotations"],
 	// platform：同步值，preload 注入供 renderer 按平台分流 UI
 	platform: process.platform,
-	onKnowledgeEvent: pluginRoutesClient.onEvent,
 	onMcpEvent: mcpClient.onEvent,
 	onHandoffChanged: handoffsClient.onChanged,
 	onProviderLoginEvent,

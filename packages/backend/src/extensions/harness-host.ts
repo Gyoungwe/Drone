@@ -6,6 +6,7 @@ import { type BundledExtensionPackage, readBundledExtensions } from "./bundled";
 import { HostCredentialVault } from "./credential-vault";
 import type { BotIdentity, HarnessDeps } from "./harness";
 import { HostEventHub } from "./host-events";
+import { KnowledgeReader } from "./knowledge-reader";
 import { MemoryReceiptLedger } from "./memory-receipts";
 import { TaskAuthorizations } from "./task-authorization";
 
@@ -30,6 +31,8 @@ export class HarnessHost {
 	readonly hostEvents = new HostEventHub();
 	readonly authorizations = new TaskAuthorizations();
 	readonly credentials: HostCredentialVault;
+	/** App-level `pi-knowledge:read` for session-less pages. */
+	readonly knowledge: KnowledgeReader;
 	private readonly receipts: MemoryReceiptLedger;
 	private tools: readonly ToolDefinition[] = [];
 	private packages: BundledExtensionPackage[] | undefined;
@@ -39,6 +42,7 @@ export class HarnessHost {
 			join(options.agentDir(), "drone-host-credentials.bin"),
 			options.keyProtector,
 		);
+		this.knowledge = new KnowledgeReader({ agentDir: options.agentDir, bundled: () => this.bundled() });
 		this.receipts = new MemoryReceiptLedger(join(options.agentDir(), "drone-memory-receipts.jsonl"), () =>
 			this.bundled().find((pkg) => pkg.key === "pi-core"),
 		);

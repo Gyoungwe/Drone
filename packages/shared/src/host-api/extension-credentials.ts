@@ -1,4 +1,5 @@
 import { type Static, Type } from "typebox";
+import type { ZoteroStatus } from "../zotero";
 import { defineDomain } from "./define";
 
 const Text = Type.String({ maxLength: 512 });
@@ -40,6 +41,8 @@ export type WebdavCredentialInput = Static<typeof WebdavCredentialInputSchema>;
 export const ExtensionCredentialsContract = defineDomain("extensionCredentials", {
 	methods: {
 		status: { args: Type.Tuple([]), result: ExtensionCredentialStatusSchema },
+		/** Zotero desktop / local API reachability for the connector page. */
+		zoteroStatus: { args: Type.Tuple([]), result: Type.Unsafe<ZoteroStatus>({ type: "object" }) },
 		saveZotero: {
 			args: Type.Tuple([Type.Union([ZoteroCredentialInputSchema, Type.Null()])]),
 			result: ExtensionCredentialStatusSchema,
@@ -60,6 +63,7 @@ export const ExtensionCredentialsContract = defineDomain("extensionCredentials",
 
 export interface ExtensionCredentialsApi {
 	getExtensionCredentialStatus(): Promise<ExtensionCredentialStatus>;
+	getZoteroStatus(): Promise<ZoteroStatus>;
 	/** `null` forgets the saved Zotero login. */
 	saveZoteroCredential(input: ZoteroCredentialInput | null): Promise<ExtensionCredentialStatus>;
 	saveWebdavCredential(input: WebdavCredentialInput): Promise<ExtensionCredentialStatus>;

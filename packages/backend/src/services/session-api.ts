@@ -341,6 +341,7 @@ export class SessionServiceApi extends SessionSettingsApi {
 		this.host.modelWait.dispose();
 		await this.host.registry.disposeAll((session) => this.host.sessionEngine.dispose(session));
 		this.host.knowledge.dispose();
+		await this.harness.knowledge.dispose();
 		this.host.getEventService().clear();
 		this.host.approvals.dispose();
 		this.host.sessionPermissions.dispose();

@@ -46,6 +46,9 @@ packages/desktop/resources/research-skills/
 # Dynamically generated oversized test fixtures (>4 MiB)
 test/fixtures/simulated-user/generated/
 
+# Staged bundled pure Pi extensions (dev copy read by main; packaged builds use resources).
+packages/desktop/extension-packages/
+
 # Staged real build output of the U4 installed-mount acceptance.
 packages/desktop/scripts/.u4-stage/
 

@@ -1,9 +1,8 @@
 import { useT } from "../../i18n";
-import { SAMPLE_PROJECTS } from "./sample-docs";
 import type { CognitiveLayer } from "./types";
 import type { KnView } from "./use-kn-view";
 
-/** 页头：标题 + 说明，右侧「蚂蚁联动抽取」与主按钮「+ 导入资料」。 */
+/** 页头：标题 + 说明，右侧「蚂蚁联动抽取」。 */
 export function PageHead({ view }: { view: KnView }) {
 	const t = useT();
 	return (
@@ -20,11 +19,30 @@ export function PageHead({ view }: { view: KnView }) {
 				>
 					{t("memoryPage.v2.antExtract")}
 				</button>
-				<button type="button" className="v2-cap-btn is-primary is-round" onClick={view.actions.importDoc}>
-					{t("memoryPage.v2.importDoc")}
-				</button>
 			</div>
 		</header>
+	);
+}
+
+function VaultLabel({ view }: { view: KnView }) {
+	const t = useT();
+	const { vault } = view;
+	const text =
+		vault.kind === "ready"
+			? vault.project
+				? t("memoryPage.v2.vault.readyProject", {
+						label: vault.label,
+						project: vault.project,
+						count: vault.noteCount,
+					})
+				: t("memoryPage.v2.vault.ready", { label: vault.label, count: vault.noteCount })
+			: vault.kind === "error"
+				? t("memoryPage.v2.vault.error", { message: vault.message })
+				: t(`memoryPage.v2.vault.${vault.kind}`);
+	return (
+		<span className="v2-kn-vault" role="status" data-state={vault.kind}>
+			{text}
+		</span>
 	);
 }
 
@@ -82,21 +100,8 @@ export function LayerToolbar({ view }: { view: KnView }) {
 		<div className="v2-kn-toolbar">
 			<div className="v2-kn-row">
 				<LayerTabs view={view} />
-				{/* 示例项目只属于示例的知识库 / Wiki；记忆层用当前会话的真实项目（写在各节标题里） */}
-				{view.nav.layer !== "memory" && (
-					<select
-						aria-label={t("memoryPage.v2.projectLabel")}
-						className="v2-kn-select"
-						value={view.nav.project}
-						onChange={(e) => view.patch({ project: e.target.value })}
-					>
-						{SAMPLE_PROJECTS.map((p) => (
-							<option key={p} value={p}>
-								{t("memoryPage.v2.projectOption", { name: p })}
-							</option>
-						))}
-					</select>
-				)}
+				{/* 知识库 / Wiki 的来源：当前绑定的 Vault（记忆层用当前项目，写在各节标题里） */}
+				{view.nav.layer !== "memory" && <VaultLabel view={view} />}
 			</div>
 			<div className="v2-kn-search">
 				<SearchIcon />

@@ -4,11 +4,12 @@ import { bindContract } from "./bind-contract";
 
 /** WebDAV / Zotero logins for the bundled extensions, kept in the system keychain by the backend. */
 export function registerExtensionCredentialsIpc(
-	services: Pick<BackendServices, "extensionCredentials">,
+	services: Pick<BackendServices, "extensionCredentials" | "zotero">,
 ): void {
 	const vault = services.extensionCredentials;
 	bindContract(ExtensionCredentialsContract, {
 		status: () => vault.status(),
+		zoteroStatus: () => services.zotero.getStatus(),
 		saveZotero: async (input) => {
 			await vault.saveZotero(input);
 			return vault.status();

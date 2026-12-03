@@ -2,8 +2,7 @@ import type { Dispatch, SetStateAction } from "react";
 import type { useT } from "../../i18n";
 import type { zhKnowledgeV2 } from "../../i18n/sections/knowledge-v2.zh";
 import { pushToast } from "../../stores/toasts";
-import { stripWikiMarks, withDoc, withMemory } from "./kn-mutations";
-import { sampleImportedDoc } from "./sample-docs";
+import { stripWikiMarks, withMemory } from "./kn-mutations";
 import { SAMPLE_COPY } from "./sample-graph";
 import type { CognitiveLayer, KbData, KbDocument, LinkedMemory, WikiNode } from "./types";
 import type { GraphPhysics } from "./use-graph-physics";
@@ -82,17 +81,5 @@ export function solidifyNode(ctx: KnCtx, node: WikiNode): void {
 		recalled: 1,
 	};
 	ctx.setData((data) => withMemory(data, mem, true));
-	knToast("solidified", `[[${node.slug}]] → ${ctx.nav.project}`);
-}
-
-/** 导入资料（静态原型：片刻后放入一篇示例文献并在阅读器中打开）。 */
-export function importDoc(ctx: KnCtx): void {
-	ctx.patch({ streaming: true });
-	setTimeout(() => {
-		const doc = sampleImportedDoc(uid("doc"));
-		ctx.setData((data) => withDoc(data, doc));
-		ctx.patch({ streaming: false });
-		openReader(ctx, doc.id);
-		knToast("imported", "[[TOX]]、[[PDCD1 / LAG3]]");
-	}, 650);
+	knToast("solidified", `[[${node.slug}]]`);
 }

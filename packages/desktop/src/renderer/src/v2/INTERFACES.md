@@ -219,7 +219,7 @@
 - 原型里暂不做的：「设为默认算力」（后端没有默认主机字段）、远程主机的实时 CPU / GPU 占用（`ComputeHost` 只有探测到的规格）、作业的「发起助手」（作业只记会话 id）。
 - 文案：`panel.compute.v2.*`（`i18n/sections/compute-v2.*.ts`）。
 
-## 知识与记忆（`knowledge/KnowledgeMemoryView`，静态原型）
+## 知识与记忆（`knowledge/KnowledgeMemoryView`）
 
 - 侧栏：`WorkbenchNav` 把「知识库」「记忆」合成一个入口「知识与记忆」（`workbench.nav.knowledgeMemory`），进整页而不开知识库弹层；不单列记忆。
 - 挂载：`resolveV2Route("knowledge") → { kind: "knowledge", layer: "knowledge" }`；旧入口 `"memory"` → 同一页的记忆层。`<KnowledgeMemoryView initialLayer?: "knowledge" | "wiki" | "memory" />`。
@@ -228,5 +228,7 @@
 - 记忆层已接真实数据：`useMemoryLayer()`（`KnView.memory`）= 当前会话 `cwd` 下 `useMemoryPage`（与旧记忆页同一个钩子：`memoryEntries / memoryRevisions / listBots`，`create / edit / remove / undo / clear`）。
   本项目与全局两节，按页内搜索过滤；行 `MemoryRow`（标题 + 两行内容 + 类型 / 作者 / 时间 / 已改过 / 已沉淀 / 外部改动）；`MemoryEditor`（弹窗卡片模板：层、事实 / 判断、标题、内容）；
   改动后页内一行提示带「撤销」；清空本项目自动记录走 `askConfirm`（危险、不可撤销）。标签页计数 = 两层条目合计。
-- 知识库与 Wiki 仍是示例数据（`sample-docs.ts` / `sample-graph.ts`），右栏「关联记忆」与「摘录 / 固化为记忆」也只改示例数据、不写真实记忆。接线时归 pi-knowledge 插件（宿主不镜像其 schema）。
+- 知识库与 Wiki 接 pi-knowledge 读话题：`useVaultData(setData)`（`KnView.vault` = `loading | unconfigured | ready{label, project, noteCount} | error`）经 `window.pi.knowledgeRead({ query, input?, cwd })`（宿主隐藏只读会话转发 `pi-knowledge:read`，cwd = 当前项目）取 `overview → graph + recentByCategory`，`vault-data.ts` 纯函数映射：资料 = 最近笔记（路径作 id，`ext: "MD"`），词条 = 链接图节点，边 = 笔记链接；阅读器打开时 `readNote({ path, revision })`。`binding changed` 时整页重取。工具栏左侧 `VaultLabel`（`role="status"`）显示当前 Vault。
+- 跳转：`useKnowledgeStore.open(note?)` 切到本页，Vault 读好后在阅读器打开该笔记（对话里 `knowledge://` 链接用）；`close()` 回聊天。
+- 右栏「关联记忆」与「摘录 / 固化 / 建链 / 新词条」仍只改页内数据、不写 Vault 或记忆（写操作要走 `pi-knowledge:review|tidy` 并经用户明确选择，未接）。
 - 用到的模板：提示条 `pushToast`、流光细线 `StreamBar`、按钮 `v2-cap-btn`。文案：`memoryPage.v2.*`（`i18n/sections/knowledge-v2.*.ts`）。
