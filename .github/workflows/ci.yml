@@ -115,6 +115,12 @@ jobs:
       - run: npm run prepare:test
       # Bundled MCP runtime (pinned pi-mcp-adapter); the SDK suite loads it like the packaged app.
       - run: npm run stage:pi-packages
+      # Bundled pure Pi extensions (locked Release assets, SHA-checked); the bot-memory and
+      # memory-promote SDK tests run against the real locked pi-core.
+      - name: Stage bundled extension packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run stage:extension-packages
       - run: npm run test:sdk
 
   desktop:
