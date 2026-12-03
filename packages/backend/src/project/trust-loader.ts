@@ -171,7 +171,11 @@ export class ProjectResourceLoader {
 			settingsManager,
 			...(eventBus ? { eventBus } : {}),
 			...desktop,
-			...bundledWinsOptions({ cwd, agentDir, settingsManager }, bundledSkillPaths(bundled), desktop),
+			...bundledWinsOptions(
+				{ cwd, agentDir, settingsManager },
+				{ skillDirs: bundledSkillPaths(bundled), roots: bundled.map((pkg) => pkg.root) },
+				desktop,
+			),
 			additionalSkillPaths: [...appSkillPaths, ...(options?.skillPaths ?? [])],
 			// Order: SDK base, desktop notes, reply language, main bot role.
 			appendSystemPromptOverride: (base: string[]) => [...base, ...(options?.appendSystemPrompt ?? [])],
