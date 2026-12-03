@@ -1,15 +1,8 @@
-import { PROTECTED_KNOWLEDGE_AGENTS } from "@drone/shared";
-import { botAuthor } from "../memory/author";
-import type { MemoryPlacementJudge } from "../memory/placement";
-import type { MemoryStore } from "../memory/store";
+import { type BotMemoryAccess, type BotMemoryMode, PROTECTED_KNOWLEDGE_AGENTS } from "@drone/shared";
+import { MEMORY_TOOL_NAMES } from "../memory/author";
 import type { PermissionRequestMeta } from "../permissions/gate";
-import { canonicalProjectId } from "../project-id";
-import { makeMemoryReadTools } from "../session-engine/harness/memory-tools";
-import type { DefaultResourceLoader, InlineExtension } from "../session-engine/sdk";
-import { makeMemoryNoteTool } from "../tools/memory-note";
-import { type MemoryToolHost, makeOwnedMemorySaveTool } from "../tools/memory-save";
+import type { DefaultResourceLoader } from "../session-engine/sdk";
 import type { SubagentDefinition } from "../tools/subagent/agents";
-import { CHILD_MEMORY_TOOLS, childIndex, memoryUsable, readableLayers } from "./bot-memory";
 import { allowedSkills, botEnabled, botMemoryAccess } from "./definition";
 import { KEYCHAIN_DRAFT_REASON, REVIEW_BOT_ID, SCOUT_BOT_ID } from "./identity";
 import type { BotDispatchHost, BotIdentity, BotRunDeps } from "./run-tracker";
@@ -31,14 +24,11 @@ export function assertSubagentTools(available: readonly string[], required: read
  */
 const ALWAYS_CHILD_TOOLS = ["set_status", "contact_supervisor", "handoff_report"] as const;
 
-/** 有 bot 身份的子会话（scout 除外）总能拿到记忆读写工具（T661）；定义的 `tools:` 不列也加上。 */
+/**
+ * 有 bot 身份的子会话（scout 除外）总能拿到 pi-core 只读入口的 memory_save（T661/T756）；定义的 `tools:`
+ * 不列也加上。能读写哪层由身份应答里的 access 决定（见 childMemoryAccess）。
+ */
 const hasBotMemory = (bot: SubagentDefinition["bot"]) => !!bot && bot.id !== SCOUT_BOT_ID;
-
-/** 审核 bot（按编号认）只读记忆：结论只走回报，不写进项目记忆（定稿「独立性」）。 */
-const childMemoryTools = (bot: SubagentDefinition["bot"]) =>
-	bot?.id === REVIEW_BOT_ID
-		? CHILD_MEMORY_TOOLS.filter((name) => name !== "memory_save" && name !== "memory_note")
-		: CHILD_MEMORY_TOOLS;
 
 /**
  * 交给 SDK 的子会话工具白名单：剔除嵌套派发（subagent / subagent_*），再无条件补上上面几个，不重复；
@@ -46,9 +36,7 @@ const childMemoryTools = (bot: SubagentDefinition["bot"]) =>
  */
 export function childToolAllowlist(tools: readonly string[], bot?: SubagentDefinition["bot"]): string[] {
 	const allowed = tools.filter((name) => name !== "subagent" && !name.startsWith("subagent_"));
-	return [
-		...new Set([...allowed, ...ALWAYS_CHILD_TOOLS, ...(hasBotMemory(bot) ? childMemoryTools(bot) : [])]),
-	];
+	return [...new Set([...allowed, ...ALWAYS_CHILD_TOOLS, ...(hasBotMemory(bot) ? MEMORY_TOOL_NAMES : [])])];
 }
 
 type ChildSkillOptions = Pick<
@@ -66,60 +54,15 @@ export function childSkills(bot: SubagentDefinition["bot"]): ChildSkillOptions {
 	return { skillsOverride: (base) => ({ ...base, skills: allowedSkills(base.skills, allow) }) };
 }
 
-/** 运行器能给子会话记忆的宿主能力（BotRuntime 的一部分；都可缺省）。 */
-export interface ChildMemoryHost {
-	runs: { liveIdentity(sessionId: string): BotIdentity | undefined };
-	memoryStore?(): MemoryStore | undefined;
-	/** 记忆归属的决策模型落点（只会更严）；缺省用确定性规则。 */
-	memoryPlacement?(): MemoryPlacementJudge | undefined;
-}
-
 /**
- * 子 bot 每次工作开始时拿到的记忆（规则 1）：这个 bot 的全局索引 + 当前项目的索引（受信任时；
- * 定义里 memoryAccess 关掉的层不注入、工具读写都拒，只读的层拒写），以及读写工具（memory_save / memory_note / memory_search / memory_get）。作者取运行中的会话身份。
- * scout 与没有 bot 身份的定义返回空，行为与原来相同。索引在第一次运行开始时算好并固定，
- * 之后每次运行开始（含扩展触发的运行）都原样追加，提示缓存不变。
+ * 子 bot 应答给 pi-core 的记忆开放程度：两层都显式写出（pi-core 对没写的层按 readwrite 处理）；
+ * 审核 bot（按编号认）两层最多只读，结论只走回报（定稿「独立性」）。
  */
-export function botMemory(
-	host: ChildMemoryHost | undefined,
-	input: { agent: SubagentDefinition; cwd: string; projectTrusted: boolean },
-): InlineExtension[] {
-	const bot = input.agent.bot;
-	const store = host?.memoryStore?.();
-	if (!host || !store || !bot || !hasBotMemory(bot)) return [];
-	const projectId = canonicalProjectId(input.cwd);
-	const place = host.memoryPlacement?.();
+export function childMemoryAccess(bot: SubagentDefinition["bot"]): BotMemoryAccess {
 	const access = botMemoryAccess(bot);
-	const writer: MemoryToolHost = {
-		store: () => store,
-		...(place ? { place } : {}),
-		writer: async (sessionId) => {
-			const identity = host.runs.liveIdentity(sessionId);
-			if (!identity) return undefined;
-			return {
-				author: botAuthor(identity.botId),
-				access,
-				...(bot.memory ? { botDefault: bot.memory } : {}),
-			};
-		},
-	};
-	return [
-		{
-			name: "bot-memory",
-			factory: (pi) => {
-				let block: string | null = null;
-				pi.registerTool(makeOwnedMemorySaveTool(writer) as never);
-				pi.registerTool(makeMemoryNoteTool(writer) as never);
-				const layers = async () => readableLayers(access);
-				for (const tool of makeMemoryReadTools(store, projectId, memoryUsable(store, projectId), layers))
-					pi.registerTool(tool as never);
-				pi.on("before_agent_start", async (event) => {
-					block ??= childIndex(store, { id: bot.id, access }, input.cwd, input.projectTrusted);
-					return block ? { systemPrompt: `${event.systemPrompt}\n\n${block}` } : undefined;
-				});
-			},
-		},
-	];
+	const cap = (mode: BotMemoryMode): BotMemoryMode =>
+		bot?.id === REVIEW_BOT_ID && mode === "readwrite" ? "read" : mode;
+	return { project: cap(access.project ?? "readwrite"), global: cap(access.global ?? "readwrite") };
 }
 
 /** 派发拒绝的稳定原因码（错误文本以它开头）。 */

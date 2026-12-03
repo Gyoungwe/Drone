@@ -1,5 +1,4 @@
 import { MEMORY_ERROR_CODES } from "@drone/shared";
-import { readMemoryFile, restoreMemoryFile } from "../project/project-memory";
 import { canonicalProjectId } from "../project-id";
 import { contentHash, GLOBAL_PROJECT_ID, type MemoryActor, USER_AUTHOR } from "./author";
 import { restoreObservation, snapshotObservation } from "./integrity";
@@ -11,20 +10,11 @@ function scopesFor(cwd: string | null): string[] {
 	return [GLOBAL_PROJECT_ID, ...(cwd ? [canonicalProjectId(cwd)] : [])];
 }
 
-function currentState(ledger: MemoryLedger, revision: RevisionRow, cwd: string | null): string | null {
-	if (revision.entryKind === "file")
-		return readMemoryFile(ledger.dirFor(revision.layer, cwd), revision.entryRef) ?? null;
+/** Only observations are undone here; file entries belong to pi-core's own history. */
+function currentState(ledger: MemoryLedger, revision: RevisionRow): string | null {
+	if (revision.entryKind !== "observation")
+		throw new Error(`${MEMORY_ERROR_CODES.notUndoable}: ${revision.entryKind} entries are undone by pi-core`);
 	return snapshotObservation(ledger.store.database, Number(revision.entryRef));
-}
-
-function applyState(ledger: MemoryLedger, revision: RevisionRow, cwd: string | null, state: string | null) {
-	if (revision.entryKind === "file") {
-		const dir = ledger.dirFor(revision.layer, cwd);
-		restoreMemoryFile(dir, revision.entryRef, state);
-		ledger.digests.remember(ledger.rootOf(dir), revision.entryRef, state);
-		return;
-	}
-	restoreObservation(ledger.store.database, Number(revision.entryRef), state);
 }
 
 /**
@@ -44,12 +34,12 @@ export function undoRevision(
 		throw new Error(`${MEMORY_ERROR_CODES.revisionNotFound}: ${revisionId}`);
 	if (!revision.undoable)
 		throw new Error(`${MEMORY_ERROR_CODES.notUndoable}: ${revision.reason ?? "unknown"}`);
-	const current = currentState(ledger, revision, cwd);
+	const current = currentState(ledger, revision);
 	if ((current === null ? null : contentHash(current)) !== revision.afterHash)
 		throw new Error(
 			`${MEMORY_ERROR_CODES.changedSince}: the entry changed after this revision; undo the later change first.`,
 		);
-	applyState(ledger, revision, cwd, revision.before);
+	restoreObservation(ledger.store.database, Number(revision.entryRef), revision.before);
 	const id = ledger.revisions.record({
 		...ledger.scope(revision.layer, cwd, revision.entryKind, revision.entryRef),
 		actor,

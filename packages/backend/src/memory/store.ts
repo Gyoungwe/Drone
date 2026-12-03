@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { MemoryProjectStatus } from "@drone/shared";
 import {
@@ -18,7 +18,7 @@ export interface MemoryObservation {
 	sessionId: string;
 	/** 去重键：同一会话里的同一来源（如工具调用 id）只记一次。 */
 	sourceKey: string;
-	/** note = bot 主动写的（memory_note）或用户自己记的。 */
+	/** note = 用户自己记的（早期也有 bot 写的）。 */
 	kind: "prompt" | "change" | "command" | "error" | "summary" | "note";
 	title: string;
 	body: string;
@@ -97,11 +97,7 @@ export class MemoryStore {
 	private readonly db: DatabaseSync;
 	private readonly loaded = new Map<string, number>();
 
-	/** 全局文件型记忆目录（与库同在程序数据目录下的 memory/ 里）；内存库不给就没有全局文件层。 */
-	readonly globalDir: string | undefined;
-
-	constructor(path: string, options: { globalDir?: string } = {}) {
-		this.globalDir = options.globalDir ?? (path === ":memory:" ? undefined : join(dirname(path), "global"));
+	constructor(path: string) {
 		if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
 		this.db = new DatabaseSync(path);
 		this.db.exec(`
@@ -228,19 +224,6 @@ export class MemoryStore {
 			.all(projectId, exclude, limit) as unknown as Row[];
 		const seen = new Set(matched.map((hit) => hit.id));
 		return [...matched, ...recent.filter((hit) => !seen.has(hit.id))].slice(0, limit).map(toHit);
-	}
-
-	/** 按 id 取本项目（与全局层）观察详情（memory_get）；其他项目的 id 一律不返回。 */
-	get(projectId: string, ids: number[]): MemoryHit[] {
-		const wanted = [...new Set(ids.filter((id) => Number.isInteger(id) && id > 0))].slice(0, 20);
-		if (!wanted.length) return [];
-		return (
-			this.db
-				.prepare(
-					`SELECT ${COLUMNS} FROM mem_observations o WHERE (o.project_id = ? OR o.layer = 'global') AND o.id IN (${wanted.map(() => "?").join(", ")}) ORDER BY o.created_at DESC, o.id DESC`,
-				)
-				.all(projectId, ...wanted) as unknown as Row[]
-		).map(toHit);
 	}
 
 	markLoaded(projectId: string, count: number): void {

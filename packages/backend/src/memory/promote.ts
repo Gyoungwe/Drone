@@ -6,21 +6,19 @@ export interface ProjectMemoryEntry {
 	description: string;
 	type: "project";
 	body: string;
-	/** 原观察的作者与类型（T661：提升后照旧说得清是谁记的、事实还是判断；早期记录不填）。 */
-	author?: string;
+	/** 原观察的类型（事实还是判断）；提升是用户的操作，作者记为用户。 */
 	claim?: MemoryClaim;
 }
 
-/** Host-owned project-memory writer. The compatibility implementation is supplied by the composition root. */
-export type ProjectMemoryWriter = (cwd: string, entry: ProjectMemoryEntry) => string;
+/** 写文件型条目（组合根接 pi-core 库），返回文件名。 */
+export type ProjectMemoryWriter = (entry: ProjectMemoryEntry) => string;
 
 /**
- * 观察 → 项目记忆（唯一流向）：写入 `<cwd>/.pi/memory/`（人可审阅、可进 git），
+ * 观察 → 文件型记忆（唯一流向）：交给 pi-core 写入（人可审阅、可进 git），
  * 再从观察记忆删除，避免两层重复注入。返回写入的文件名；观察不存在时抛错。
  */
 export function promoteObservation(
 	store: MemoryStore,
-	cwd: string,
 	projectId: string,
 	id: number,
 	writeProjectMemory: ProjectMemoryWriter,
@@ -30,12 +28,11 @@ export function promoteObservation(
 	const hit = store.find(projectId, id);
 	if (!hit) throw new Error(`memory ${id} not found in this project`);
 	const day = new Date(hit.createdAt).toISOString().slice(0, 10);
-	const file = writeProjectMemory(cwd, {
+	const file = writeProjectMemory({
 		name: `${hit.title.slice(0, 48)} m${hit.id}`,
 		description: hit.title,
 		type: "project",
 		body: [hit.title, hit.body, `（由观察记忆提升：${day} ${hit.kind}）`].filter(Boolean).join("\n\n"),
-		...(hit.author ? { author: hit.author } : {}),
 		...(hit.claim ? { claim: hit.claim } : {}),
 	});
 	removeObservation(projectId, id);

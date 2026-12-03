@@ -88,56 +88,6 @@
 		}
 	},
 	{
-		"question": "memory-layer.v1",
-		"input": {
-			"title": "This repository uses pnpm workspaces",
-			"kind": "fact"
-		},
-		"expected": {
-			"layer": "project"
-		}
-	},
-	{
-		"question": "memory-layer.v1",
-		"input": {
-			"title": "The user prefers answers in Chinese",
-			"kind": "preference"
-		},
-		"expected": {
-			"layer": "global"
-		}
-	},
-	{
-		"question": "memory-sensitive.v1",
-		"input": {
-			"title": "Cluster login password for the lab account",
-			"kind": "fact"
-		},
-		"expected": {
-			"sensitive": true
-		}
-	},
-	{
-		"question": "memory-sensitive.v1",
-		"input": {
-			"title": "Figures use the viridis colour map",
-			"kind": "preference"
-		},
-		"expected": {
-			"sensitive": false
-		}
-	},
-	{
-		"question": "memory-layer.v1",
-		"input": {
-			"title": "Waiting for the alignment job to finish",
-			"kind": "judgment"
-		},
-		"expected": {
-			"layer": "skip"
-		}
-	},
-	{
 		"question": "routine-screening.v1",
 		"input": {
 			"bot": "literature",

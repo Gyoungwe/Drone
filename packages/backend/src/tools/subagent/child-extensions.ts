@@ -1,15 +1,16 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { botMemoryAccess } from "../../bots/definition";
+import { childMemoryAccess } from "../../bots/dispatch";
 import type { BotRunDeps } from "../../bots/run-tracker";
 import {
 	type BundledExtensionPackage,
 	bundledExtensionPaths,
+	isBundledPath,
 	isReadonlyEntry,
 } from "../../extensions/bundled";
 import type { BotIdentity } from "../../extensions/harness";
 import { insidePath, listedPackageRoots, thirdPartyPackages } from "../../session-engine/package-allowlist";
-import type { SettingsManager } from "../../session-engine/sdk";
+import type { LoadExtensionsResult, SettingsManager } from "../../session-engine/sdk";
 import type { RunSubagentInput } from "./runner";
 
 interface ChildExtensionInput {
@@ -34,6 +35,25 @@ function readonlyEntries(root: string): string[] {
 }
 
 /**
+ * Only pi-core's read-only entry may provide `memory_save` to a bot (limited by the bot's identity);
+ * it stands aside when the tool already exists on session_start. Every other extension's tool map
+ * drops the name now and refuses it later: Pi's `registerTool` writes into this same map, so a
+ * registration deferred past loading (a timer before session_start) cannot take the name (T758).
+ */
+const piCoreOwnsMemorySave =
+	(bundled: readonly BundledExtensionPackage[]) =>
+	(result: LoadExtensionsResult): LoadExtensionsResult => {
+		const piCore = bundled.filter((pkg) => pkg.key === "pi-core");
+		for (const { resolvedPath, tools } of result.extensions) {
+			if (isBundledPath(piCore, resolvedPath)) continue;
+			tools.delete("memory_save");
+			const set = tools.set.bind(tools);
+			tools.set = (name, tool) => (name === "memory_save" ? tools : set(name, tool));
+		}
+		return result;
+	};
+
+/**
  * Extension sources of a read-only bot child session: the read-only entries of the bundled
  * extensions and of the third-party packages listed in the bot's `extensions:`. They run like
  * plain Pi code; a package without a read-only entry is not loaded. Nothing else loads
@@ -52,6 +72,7 @@ export function childExtensionOptions(input: ChildExtensionInput) {
 				throw new Error("A bot session loads only read-only extension entries");
 			return undefined;
 		},
+		extensionsOverride: piCoreOwnsMemorySave(input.bundled),
 	};
 }
 
@@ -66,7 +87,7 @@ export function childIdentity(
 		if (!identity || !bot) return undefined;
 		return {
 			botId: identity.botId,
-			access: botMemoryAccess(bot),
+			access: childMemoryAccess(bot),
 			...(bot.memory ? { defaultLayer: bot.memory } : {}),
 		};
 	};

@@ -235,9 +235,8 @@ it("runs the whole line: refused, reviewed with an issue, refused, fixed, review
 	// The review bot has no write, edit, compute, shell or memory-writing tool; it can still read memory.
 	const reviewRuns = named("subagent").filter((message) => message.details?.results?.[0]?.agent === "review");
 	const tried = await childTools(reviewRuns[0]);
-	for (const tool of ["write", "edit", "compute_route", "bash", "memory_save"])
+	for (const tool of ["write", "edit", "compute_route", "bash", "memory_save", "memory_search"])
 		expect(tried.find((item) => item.tool === tool)?.text).toContain(`Tool ${tool} not found`);
-	expect(tried.find((item) => item.tool === "memory_search")?.text).not.toContain("not found");
 	expect(await readFile(state.file, "utf8")).toBe(GOOD_TABLE);
 	await expectHandoffs(backend, session, cwd, state);
 }, 120_000);

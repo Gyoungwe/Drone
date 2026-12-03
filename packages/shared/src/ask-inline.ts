@@ -8,8 +8,8 @@ export const INLINE_ASK_MAX_QUESTIONS = 4;
 export const INLINE_ASK_MAX_OPTIONS = 9;
 
 export function isInlineAsk(request: AskRequest): boolean {
-	if (request.proposal || request.decisionProposal) return false;
-	if ((request.kind ?? request.purpose) === "authorization") return false;
+	if (request.proposal) return false;
+	if (request.kind === "authorization") return false;
 	if (!request.questions.length || request.questions.length > INLINE_ASK_MAX_QUESTIONS) return false;
 	return request.questions.every(
 		(q) =>

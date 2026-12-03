@@ -1,5 +1,4 @@
 import { join } from "node:path";
-import type { BotMemoryAccess } from "@drone/shared";
 import { DISPATCH_FILE } from "../dispatch/store";
 import { verifiedPlaybookFile } from "../handoffs/playbooks";
 import { HANDOFFS_DIR } from "../handoffs/store";
@@ -71,7 +70,6 @@ async function mainPlaybooks(bots: MainBotSource, main: BotEntry | undefined): P
 export async function mainBotLayers(bots: MainBotSource | undefined): Promise<{
 	appendSystemPrompt: string[];
 	skillPaths: string[];
-	memoryAccess?: BotMemoryAccess;
 	skills?: string[];
 	extensions?: string[];
 }> {
@@ -80,8 +78,6 @@ export async function mainBotLayers(bots: MainBotSource | undefined): Promise<{
 	return {
 		appendSystemPrompt: mainBotPromptLayer(main, playbooks, bots?.agentDir?.()),
 		skillPaths: playbooks.map((playbook) => playbook.path),
-		// 主 bot 定义的记忆开放程度：关掉（off）的层，主会话不注入它的记忆索引。
-		...(main?.bot.memoryAccess ? { memoryAccess: main.bot.memoryAccess } : {}),
 		// 主 bot 定义的技能白名单：主会话只加载这些技能（宿主追加的技能与主 bot 自带的工作方案总在）。
 		...(main?.bot.skills ? { skills: [...main.bot.skills] } : {}),
 		// 主 bot 定义的第三方插件白名单：主会话只加载这些第三方 Pi 包的扩展（第一方插件总在）。

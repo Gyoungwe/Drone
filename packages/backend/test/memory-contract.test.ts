@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MEMORY_ERROR_CODES, MemoryContract } from "@drone/shared";
@@ -15,6 +15,7 @@ import { GLOBAL_PROJECT_ID, USER_AUTHOR } from "../src/memory/author";
 import { MemoryLedger } from "../src/memory/ledger";
 import { MemoryStore } from "../src/memory/store";
 import { clearProjectMemory } from "../src/memory/undo";
+import { memoryDir } from "../src/project/project-memory";
 import { canonicalProjectId } from "../src/project-id";
 import { createMemoryUserPort } from "../src/services/memory-user-port";
 
@@ -114,7 +115,7 @@ describe("memory bar port", () => {
 		expect(calls).toEqual(["save:project"]);
 		expect(file.ref).toMatchObject({ kind: "file", layer: "project" });
 		expect(note.ref).toMatchObject({ kind: "observation" });
-		expect(ledger.listFiles("project", project)).toEqual([]);
+		expect(existsSync(memoryDir(project))).toBe(false);
 		const entries = await port.entries(project);
 		expect(Check(result("entries"), entries)).toBe(true);
 		expect(entries.project?.map((entry) => entry.title).sort()).toEqual(["S5 剔除", "批次效应"]);
@@ -197,8 +198,8 @@ describe("memory error codes are shared constants with unchanged texts", () => {
 		expect(() => clearProjectMemory(ledger, USER_AUTHOR, project, undefined)).toThrow(
 			"memory-clear-needs-confirm: pass confirm: true to clear.",
 		);
-		expect(() => ledger.dirFor("project", null)).toThrow(
-			"project-layer-unavailable: no project is open; use the global layer.",
+		expect(() => ledger.projectIdFor("project", null)).toThrow(
+			"project-layer-unavailable: no project is open.",
 		);
 	});
 });

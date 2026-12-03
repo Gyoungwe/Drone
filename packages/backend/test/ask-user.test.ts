@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AskGate } from "../src/session/ask-gate";
 import { SessionService } from "../src/session-service";
 import { makeAskUserTool } from "../src/tools/ask-user";
+import { makeStatusTool } from "../src/tools/status";
 
 const params = {
 	title: "Research choice",
@@ -26,6 +27,15 @@ const params = {
 };
 
 describe("desktop ask_user", () => {
+	it("offers no alias fields: kind and proposal only; set_status has no progress alias (T756)", () => {
+		const schema = makeAskUserTool({ ask: async () => ({ kind: "cancel" }) }).parameters as {
+			properties: Record<string, unknown>;
+		};
+		expect(Object.keys(schema.properties).sort()).toEqual(["kind", "proposal", "questions", "title"]);
+		const status = makeStatusTool().parameters as { properties: { kind: { anyOf: { const: string }[] } } };
+		expect(status.properties.kind.anyOf.map((item) => item.const)).toEqual(["plan", "update", "summary"]);
+	});
+
 	it("maps a desktop answer to the pi-ask compatible result contract", async () => {
 		const tool = makeAskUserTool({
 			ask: async () => ({

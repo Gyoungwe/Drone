@@ -1,10 +1,8 @@
 import { dirname, resolve, sep } from "node:path";
-import type { BotMemoryAccess } from "@drone/shared";
 import {
 	type BundledExtensionPackage,
 	bundledExtensionPaths,
 	bundledSkillPaths,
-	bundlesPiCore,
 } from "../extensions/bundled";
 import { createLogger } from "../log";
 import {
@@ -17,7 +15,6 @@ import type { SessionPackageSources } from "../services/session-package-sources"
 import { mainPackageOptions } from "../session-engine/package-allowlist";
 import type { InlineExtension, ProjectTrustStore } from "../session-engine/sdk";
 import { DefaultResourceLoader, getAgentDir, loadSkills, SettingsManager } from "../session-engine/sdk";
-import { memoryIndexPrompt } from "./project-memory";
 import { resolveProjectTrust, type TrustOptionInternal } from "./trust";
 
 const log = createLogger("backend");
@@ -71,8 +68,6 @@ type TrustLoadOptions = {
 	appendSystemPrompt?: readonly string[];
 	/** Extra skill files for this session only (the main bot's verified playbooks). */
 	skillPaths?: readonly string[];
-	/** Main bot memory access: a layer set to off gets no memory index in the system prompt. */
-	memoryAccess?: BotMemoryAccess;
 	/** Main bot skill allowlist: only these skills load (its own playbooks always stay). */
 	skills?: readonly string[];
 	/** Main bot third-party Pi package allowlist (first-party and host extensions always load). */
@@ -134,14 +129,11 @@ export function desktopLoaderOptions(
 	integration: DesktopIntegration | undefined,
 	cwd?: string,
 	bundled: readonly BundledExtensionPackage[] = [],
-	projectMemoryIndex = true,
 ) {
 	if (!integration) return {};
 	const { mcpRuntimePath, extensionPackageRoots: _roots, ...rest } = integration;
 	// Bundled pure Pi extensions load every declared entry (full + read-only) like plain Pi packages.
 	// The UI language can change between sessions; read it on every (re)load.
-	// P12: project memory index (.pi/memory/MEMORY.md) only — bodies are read on demand; a bundled
-	// pi-core injects its own index instead (it owns file memory).
 	const options = {
 		...rest,
 		additionalExtensionPaths: [
@@ -149,11 +141,8 @@ export function desktopLoaderOptions(
 			...bundledExtensionPaths(bundled, "main"),
 		],
 		additionalSkillPaths: [...(rest.additionalSkillPaths ?? []), ...bundledSkillPaths(bundled)],
-		appendSystemPrompt: [
-			...rest.appendSystemPrompt,
-			...replyLanguagePrompt(),
-			...(cwd && projectMemoryIndex && !bundlesPiCore(bundled) ? memoryIndexPrompt(cwd) : []),
-		],
+		// File memory and its index belong to pi-core.
+		appendSystemPrompt: [...rest.appendSystemPrompt, ...replyLanguagePrompt()],
 	};
 	if (!mcpRuntimePath) return options;
 	return {
@@ -209,8 +198,6 @@ export class ProjectResourceLoader {
 			};
 			/** Bundled pure Pi extensions (main sessions load all their entries). */
 			bundledExtensions?: () => readonly BundledExtensionPackage[];
-			/** 主 bot 的全局记忆索引（T661）：只在受信任时叠在项目记忆索引之后，与它分开标注。 */
-			globalMemoryIndex?: () => string[];
 		},
 	) {}
 
@@ -231,14 +218,7 @@ export class ProjectResourceLoader {
 		);
 		const packageSources = options?.packageSources;
 		const bundled = this.deps.bundledExtensions?.() ?? [];
-		const desktop = desktopLoaderOptions(
-			this.deps.desktopIntegration,
-			cwd,
-			bundled,
-			options?.memoryAccess?.project !== "off",
-		);
-		// Bundled pi-core injects the file-memory index (both layers) itself.
-		const hostGlobalIndex = !(this.deps.desktopIntegration && bundlesPiCore(bundled));
+		const desktop = desktopLoaderOptions(this.deps.desktopIntegration, cwd, bundled);
 		const skillsOverride = sessionSkills(cwd, agentDir, {
 			own: options?.skillPaths ?? [],
 			...(options?.skills ? { allow: options.skills } : {}),
@@ -259,15 +239,8 @@ export class ProjectResourceLoader {
 					}
 				: {}),
 			...(skillsOverride ? { skillsOverride } : {}),
-			// Order: SDK base, desktop notes, reply language, project memory index, global memory index
-			// (trusted only), main bot role. Evaluated after trust resolves; identical bytes while unchanged.
-			appendSystemPromptOverride: (base: string[]) => [
-				...base,
-				...(hostGlobalIndex && settingsManager.isProjectTrusted() && options?.memoryAccess?.global !== "off"
-					? (this.deps.globalMemoryIndex?.() ?? [])
-					: []),
-				...(options?.appendSystemPrompt ?? []),
-			],
+			// Order: SDK base, desktop notes, reply language, main bot role.
+			appendSystemPromptOverride: (base: string[]) => [...base, ...(options?.appendSystemPrompt ?? [])],
 			// The permission re-check stays the last tool_call handler of the session.
 			extensionFactories: placeFinalPermissionCheckLast([
 				...this.deps.buildExtensions(cwd, options?.confirm, options?.modeRef),

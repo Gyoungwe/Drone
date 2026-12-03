@@ -79,15 +79,20 @@ describe("direct writes to memory folders are blocked without asking", () => {
 				"@.pi/memory/feedback_at.md",
 				"~/agent/memory/global/feedback_home.md",
 				pathToFileURL(join(project, ".pi", "memory", "feedback_url.md")).href,
+				// pi-core's own memory folders (T756): project and global layer.
+				join(project, ".pi", "pi-core", "memory", "user_x.md"),
+				".pi/pi-core/memory/MEMORY.md",
+				join(agentDir, "pi-core", "memory", "user_g.md"),
+				"~/agent/pi-core/memory/user_home.md",
 			];
 			for (const tool of ["write", "edit"] as const)
 				for (const path of paths) {
 					const result = await call(tool, { path, content: "x", oldText: "a", newText: "b" });
 					expect(result, `${mode} ${tool} ${path}`).toMatchObject({ block: true });
 					expect((result as ToolCallEventResult).reason).toContain("memory file");
-					expect((result as ToolCallEventResult).reason).toContain("memory_save / memory_note");
-					// Review bots and scouts have no memory_save / memory_note: the hint must not send them looking.
-					expect((result as ToolCallEventResult).reason).toContain("If you do not have those tools");
+					expect((result as ToolCallEventResult).reason).toContain("Use memory_save instead");
+					// Review bots and scouts may have no memory_save: the hint must not send them looking.
+					expect((result as ToolCallEventResult).reason).toContain("If you do not have that tool");
 				}
 			expect(asked).toEqual([]);
 		},
@@ -97,6 +102,9 @@ describe("direct writes to memory folders are blocked without asking", () => {
 		const { project, asked, call } = harness("fullAccess");
 		const result = await call("write", { path: join(project, "notes", "memory.md"), content: "x" });
 		expect(result).toBeUndefined();
+		expect(
+			await call("write", { path: join(project, ".pi", "pi-core", "tasks.json"), content: "x" }),
+		).toBeUndefined();
 		expect(asked).toHaveLength(0);
 	});
 });

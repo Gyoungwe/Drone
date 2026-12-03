@@ -59,30 +59,6 @@ describe("registered questions", () => {
 		expect(DECISION_QUESTIONS["bot-dispatch.v1"].fallback({})).toEqual({ route: "none" });
 	});
 
-	it("memory: project, global or skip and sensitivity, from kind and title only; fallbacks are the rule", async () => {
-		const { point, service } = await pointAnswering((r) => ({
-			json: {
-				answers:
-					"layer" in r.body.questions
-						? { layer: wire("choice", "skip") }
-						: { sensitive: wire("noul", false) },
-			},
-		}));
-		const input = { title: "Prefers Chinese answers", kind: "feedback", body: "full memory text" };
-		await expect(point.decide({ question: "memory-layer.v1", input })).resolves.toMatchObject({
-			verdicts: { layer: { value: "skip" } },
-		});
-		await expect(point.decide({ question: "memory-sensitive.v1", input })).resolves.toMatchObject({
-			verdicts: { sensitive: { value: false } },
-		});
-		expect(service.requests.every((r) => !r.raw.includes("full memory text"))).toBe(true);
-		const layer = DECISION_QUESTIONS["memory-layer.v1"].fallback;
-		expect(layer({ layer: "global" })).toEqual({ layer: "global" });
-		expect(layer({ layer: "skip" })).toEqual({ layer: "skip" });
-		expect(layer({})).toEqual({ layer: "project" });
-		expect(DECISION_QUESTIONS["memory-sensitive.v1"].fallback({})).toEqual({ sensitive: false });
-	});
-
 	it("routine screening: a worth score from bot, routine and goal; the fallback runs as scheduled", async () => {
 		const { point, service } = await pointAnswering(() => ({
 			json: { answers: { worth: wire("score", 0.8) } },
@@ -104,9 +80,6 @@ describe("calibration gate", () => {
 		none: "analysis/differential-expression",
 		"analysis/differential-expression": "none",
 		"review/result-review": "none",
-		project: "global",
-		global: "project",
-		skip: "project",
 	};
 	const flipped = (value: DecisionValue): DecisionValue =>
 		typeof value === "boolean" ? !value : typeof value === "number" ? 1 - value : (OPPOSITE[value] ?? value);

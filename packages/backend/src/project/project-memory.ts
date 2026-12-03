@@ -1,8 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { MEMORY_ERROR_CODES } from "@drone/shared";
-import { canModify, isClaim, type MemoryActor, type MemoryClaim } from "../memory/author";
-import { trashMemoryFile, writeMemoryFileSafely } from "../memory/file-safety";
+import { canModify, isClaim, type MemoryClaim } from "../memory/author";
+import { writeMemoryFileSafely } from "../memory/file-safety";
 
 /**
  * 项目记忆（P12）：`<cwd>/.pi/memory/` 下一条记忆一个带类型的 Markdown 文件，`MEMORY.md` 是索引。
@@ -27,8 +26,6 @@ export type MemoryFile = MemoryEntry & { file: string };
 
 export const MEMORY_INDEX = "MEMORY.md";
 /** 提示词里的项目索引行数上限（T661：项目 150 + 全局 50，总量与原来的 200 行相同）。 */
-export const MAX_INDEX_LINES = 150;
-export const MAX_GLOBAL_INDEX_LINES = 50;
 
 export function memoryDir(cwd: string): string {
 	return join(cwd, ".pi", "memory");
@@ -119,12 +116,6 @@ export function listMemories(cwd: string): MemoryFile[] {
 	return listMemoryDir(memoryDir(cwd)).map(({ text: _text, ...entry }) => entry);
 }
 
-/** 读一条条目的原文；文件名不合格或不存在返回 undefined。 */
-export function readMemoryFile(dir: string, file: string): string | undefined {
-	if (!isEntryFile(file) || !existsSync(join(dir, file))) return undefined;
-	return readFileSync(join(dir, file), "utf8");
-}
-
 export function rebuildMemoryIndex(dir: string): void {
 	atomicWrite(join(dir, MEMORY_INDEX), renderMemoryIndex(listMemoryDir(dir)));
 }
@@ -158,63 +149,10 @@ export function writeMemoryEntry(
 	return { file, renamed: file !== `${base}.md`, ...(before !== undefined ? { before } : {}), after };
 }
 
-/** 把一条条目的原文放回去（撤销用）；text 为 null 表示删掉它。 */
-export function restoreMemoryFile(dir: string, file: string, text: string | null): void {
-	if (!isEntryFile(file)) throw new Error(`invalid memory file name: ${file}`);
-	mkdirSync(dir, { recursive: true });
-	if (text === null) {
-		if (existsSync(join(dir, file))) trashMemoryFile(dir, file);
-	} else writeMemoryFileSafely(dir, file, text);
-	rebuildMemoryIndex(dir);
-}
-
 /**
  * 兼容入口（`plugin-api` 的 CoreHostPort.writeMemory 同形）：没有会话身份，按「早期记录」落盘（不写作者），
  * 只覆盖同样没有作者的同名条目；有作者的同名条目不动，另起文件名。返回文件名。
  */
 export function writeMemory(cwd: string, entry: MemoryEntry): string {
 	return writeMemoryEntry(memoryDir(cwd), entry, (existing) => canModify(null, existing.author ?? null)).file;
-}
-
-/** 注入系统提示的段落：只有索引，超过 MAX_INDEX_LINES 行截断。没有记忆返回空数组。 */
-export function memoryIndexPrompt(cwd: string): string[] {
-	let index: string;
-	try {
-		index = readFileSync(join(memoryDir(cwd), MEMORY_INDEX), "utf8");
-	} catch {
-		return [];
-	}
-	const lines = index.split(/\r?\n/).filter((l) => l.startsWith("- "));
-	if (!lines.length) return [];
-	const shown = lines.slice(0, MAX_INDEX_LINES);
-	return [
-		`项目记忆索引（.pi/memory/MEMORY.md，正文按需用 read 读取 .pi/memory/<文件>）：\n${shown.join("\n")}${lines.length > shown.length ? `\n…另有 ${lines.length - shown.length} 条` : ""}`,
-	];
-}
-
-/**
- * 删除一条条目并重建索引（存储层）：文件名必须是能列出的条目；操作者不是作者（用户除外）就拒绝。
- * 返回删掉的原文，没有这条返回 undefined。
- */
-export function removeMemoryEntry(
-	dir: string,
-	file: string,
-	actor: MemoryActor,
-	canRemove: OverwriteCheck = (existing) => canModify(actor, existing.author ?? null),
-): string | undefined {
-	if (!isEntryFile(file)) return undefined;
-	const existing = listMemoryDir(dir).find((e) => e.file === file);
-	if (!existing) return undefined;
-	if (!canRemove(existing))
-		throw new Error(
-			`${MEMORY_ERROR_CODES.notYours}: ${file} belongs to ${existing.author ?? "an early record"}; only its author or the user can remove it.`,
-		);
-	trashMemoryFile(dir, file);
-	rebuildMemoryIndex(dir);
-	return existing.text;
-}
-
-/** H2：撤销一条记忆（兼容入口，没有会话身份：只能删同样没有作者的早期记录）。返回是否删除。 */
-export function forgetMemory(cwd: string, file: string): boolean {
-	return removeMemoryEntry(memoryDir(cwd), file, null) !== undefined;
 }

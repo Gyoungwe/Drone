@@ -100,7 +100,7 @@ export function AskDialog({
 }) {
 	const t = useT();
 	const request = requests[0];
-	const proposal = request?.proposal ?? request?.decisionProposal;
+	const proposal = request?.proposal;
 	const dialogRef = useRef<HTMLDivElement>(null);
 	const [drafts, setDrafts] = useState<Drafts>({});
 	const [sending, setSending] = useState(false);
@@ -181,7 +181,7 @@ export function AskDialog({
 						{t("ask.eyebrow")}
 					</p>
 					<h3 className="mt-1 text-base font-semibold text-ink">{request.title ?? t("ask.title")}</h3>
-					{(request.kind ?? request.purpose) && (
+					{request.kind && (
 						<p className="mt-1 text-xs text-ink-dim">
 							{request.kind === "authorization" ? t("ask.authorization") : t("ask.clarification")}
 						</p>
@@ -266,7 +266,7 @@ export function AskDialog({
 					{t("ask.eyebrow")}
 				</div>
 				<h3 className="mt-1 text-base font-semibold text-ink">{request.title ?? t("ask.title")}</h3>
-				{(request.kind ?? request.purpose) && (
+				{request.kind && (
 					<p className="mt-1 text-xs text-ink-dim">
 						{request.kind === "authorization" ? t("ask.authorization") : t("ask.clarification")}
 					</p>

@@ -27,7 +27,8 @@ async function canonical(path: string): Promise<string> {
 }
 
 /**
- * 记忆文件夹（T661）：任一项目的 `.pi/memory`，以及程序数据目录下的 `<agentDir>/memory`（全局记忆与观察库）。
+ * 记忆文件夹（T661）：任一项目的 `.pi/memory`、`.pi/pi-core/memory`，以及程序数据目录下的
+ * `<agentDir>/memory`（观察库）与 `<agentDir>/pi-core/memory`（pi-core 全局记忆）。
  * write / edit 落在这里一律拦下（记忆工具会记作者、能撤销）。挡不住 bash 拼路径、直接用 sqlite3 改库；
  * 这些改动靠内容摘要在读取时标成「被外部改过」（memory/integrity.ts），不是靠这道闸门。
  */
@@ -36,12 +37,17 @@ const fold = (path: string) => (folded ? path.toLowerCase() : path);
 
 function isProjectMemoryPath(path: string): boolean {
 	const parts = path.replaceAll("\\", "/").toLowerCase().split("/");
-	return parts.some((part, index) => part === ".pi" && parts[index + 1] === "memory");
+	return parts.some(
+		(part, index) =>
+			part === ".pi" &&
+			(parts[index + 1] === "memory" || (parts[index + 1] === "pi-core" && parts[index + 2] === "memory")),
+	);
 }
 
 async function isMemoryPath(agentDir: string, path: string): Promise<boolean> {
 	const target = await canonical(path);
-	const roots = [join(resolve(agentDir), "memory"), join(await canonical(agentDir), "memory")];
+	const dirs = [resolve(agentDir), await canonical(agentDir)];
+	const roots = dirs.flatMap((dir) => [join(dir, "memory"), join(dir, "pi-core", "memory")]);
 	if (roots.some((root) => [target, resolve(path)].some((candidate) => inside(fold(root), fold(candidate)))))
 		return true;
 	return isProjectMemoryPath(resolve(path)) || isProjectMemoryPath(target);
@@ -88,6 +94,6 @@ export async function guardBotDefinitions(
 	if (!(await isMemoryPath(agentDir, path))) return undefined;
 	return {
 		block: true,
-		reason: `Blocked: this ${toolName} writes a memory file directly (${path}). Use memory_save / memory_note instead (they record the author and can be undone). If you do not have those tools, leave memory unchanged. Do not retry another way.`,
+		reason: `Blocked: this ${toolName} writes a memory file directly (${path}). Use memory_save instead (it records the author and can be undone). If you do not have that tool, leave memory unchanged. Do not retry another way.`,
 	};
 }

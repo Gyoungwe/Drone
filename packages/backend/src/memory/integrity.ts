@@ -1,48 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
-import { contentHash, type MemoryClaim } from "./author";
+import type { MemoryClaim } from "./author";
 import { observationHash, searchGrams } from "./store";
-
-/**
- * 「被外部改过」的发现（T661）：经接口写入时把文件原文的摘要存进库里，读的时候重算比对。
- * 这只能发现绕过接口的改动（文件工具、命令行、手工编辑、直接改库），挡不住；
- * 摘要没有密钥，连库带文件一起改并重算摘要的人也发现不了。
- */
-export class MemoryFileDigests {
-	constructor(private readonly db: DatabaseSync) {
-		db.exec(
-			"CREATE TABLE IF NOT EXISTS mem_files (root TEXT NOT NULL, file TEXT NOT NULL, hash TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (root, file))",
-		);
-	}
-
-	/** 经接口写入或删除后更新（text 为 null = 文件已不存在）。 */
-	remember(root: string, file: string, text: string | null, now = Date.now()): void {
-		if (text === null) {
-			this.db.prepare("DELETE FROM mem_files WHERE root = ? AND file = ?").run(root, file);
-			return;
-		}
-		this.db
-			.prepare(
-				"INSERT INTO mem_files (root, file, hash, at) VALUES (?, ?, ?, ?) ON CONFLICT(root, file) DO UPDATE SET hash = excluded.hash, at = excluded.at",
-			)
-			.run(root, file, contentHash(text), now);
-	}
-
-	/**
-	 * 现有文件是否被外部改过：库里有摘要但对不上；或库里没有摘要、文件头却写了作者或类型
-	 * （不是经接口写的，作者无从核实）。两样都没有的是早期记录，不算。
-	 */
-	externallyModified(root: string, file: string, text: string, hasProvenance: boolean): boolean {
-		const row = this.db.prepare("SELECT hash FROM mem_files WHERE root = ? AND file = ?").get(root, file) as
-			| { hash: string }
-			| undefined;
-		return row ? row.hash !== contentHash(text) : hasProvenance;
-	}
-
-	/** 清空一个目录的摘要（「清空本项目记忆」之后）。 */
-	forgetRoot(root: string): void {
-		this.db.prepare("DELETE FROM mem_files WHERE root = ?").run(root);
-	}
-}
 
 /** 观察行的完整快照（撤销时原样放回，id 不变，所以内容摘要与删除前一致）。 */
 interface ObservationSnapshot {

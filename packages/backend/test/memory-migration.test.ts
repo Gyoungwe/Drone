@@ -14,7 +14,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it } from "vitest";
 import { memoryLedger } from "../src/memory/ledger";
 import { MemoryStore } from "../src/memory/store";
-import { memoryIndexPrompt } from "../src/project/project-memory";
+import { listMemories } from "../src/project/project-memory";
 import { canonicalProjectId } from "../src/project-id";
 
 // T661 acceptance 1: the migration only adds columns. Old rows and old .pi/memory files read back as
@@ -95,14 +95,15 @@ it("adds columns only: same counts, early records, files byte-for-byte unchanged
 		expect(hit.layer).toBe("project");
 		expect(hit.externallyModified).toBe(false);
 	}
-	const { files, observations } = memoryLedger(store).entries("project", project);
+	const files = listMemories(project);
+	const observations = memoryLedger(store).observations("project", project);
 	expect(files.length + observations.length).toBe(5);
 	for (const entry of [...files, ...observations]) {
 		expect(entry.author ?? null).toBeNull();
 		expect(entry.claim ?? null).toBeNull();
-		expect(entry.externallyModified).toBe(false);
 	}
-	expect(memoryIndexPrompt(project)[0]).toContain("引用格式");
+	for (const entry of observations) expect(entry.externallyModified).toBe(false);
+	expect(files.map((file) => file.name)).toContain("引用格式");
 	expect(digestDir(dir)).toEqual(filesBefore);
 	const raw = store.database;
 	const nulls = raw

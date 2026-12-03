@@ -1,4 +1,3 @@
-import { mainGlobalMemoryIndex } from "../bots/bot-memory";
 import { createLogger } from "../log";
 import { McpService } from "../mcp/service";
 import { PackageAdmin } from "../packages/admin";
@@ -137,7 +136,6 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		projectTrust: options.projectTrust,
 		desktopIntegration: options.desktopIntegration,
 		bundledExtensions: () => service.harness.bundled(),
-		globalMemoryIndex: () => mainGlobalMemoryIndex(options.memory),
 	});
 	service.construction = new SessionConstructionService({
 		options: service.options,

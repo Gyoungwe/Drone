@@ -4,7 +4,7 @@
 //   node scripts/stage-extension-packages.mjs --check  verify the staged tree only (no network)
 //
 // extensions.lock.json names each package's exact Release tag, asset and SHA-256 plus the source commit
-// every tag must point at. There is no "newest release" lookup: prereleases are taken by exact tag.
+// every tag must point at (a package may pin its own `commit` when it was released later). There is no "newest release" lookup: prereleases are taken by exact tag.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -143,7 +143,8 @@ function fetchAsset(lock, pin, dir) {
 		ref.object.type === "tag"
 			? JSON.parse(gh(["api", `repos/${lock.repo}/git/tags/${ref.object.sha}`])).object.sha
 			: ref.object.sha;
-	if (commit !== lock.commit) throw new Error(`${pin.tag} points at ${commit}, locked ${lock.commit}`);
+	const locked = pin.commit ?? lock.commit;
+	if (commit !== locked) throw new Error(`${pin.tag} points at ${commit}, locked ${locked}`);
 	const scratch = join(dir, "tarballs", `.${pin.tag}`);
 	rmSync(scratch, { recursive: true, force: true });
 	gh(["release", "download", pin.tag, "-R", lock.repo, "-D", scratch, "-p", pin.asset, "-p", "SHA256SUMS"]);
