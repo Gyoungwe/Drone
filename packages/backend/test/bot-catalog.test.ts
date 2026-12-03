@@ -192,14 +192,16 @@ it("never trusts the disk record: a forged or migrated-looking record only shows
 	await writeProject("proj.md", def("name: proj"));
 	const path = join(agentDir, "agents", "old.md");
 	const digest = definitionDigest(await readFile(path, "utf8"));
+	await mkdir(join(agentDir, "drone"), { recursive: true });
 	await writeFile(
-		join(agentDir, BOT_APPROVALS_FILE),
+		join(agentDir, "drone", BOT_APPROVALS_FILE),
 		JSON.stringify({ v: 1, legacyMigrated: true, approved: { [path]: digest } }),
 	);
 	const old = must((await load()).find((entry) => entry.name === "old"));
 	expect(old.bot).toMatchObject({ state: "unapproved", approval: "pending", confirmedBefore: true });
 	expect((await load(true)).find((entry) => entry.name === "proj")?.bot.state).toBe("unapproved");
-	await writeFile(join(agentDir, BOT_APPROVALS_FILE), "{ not json");
+	await mkdir(join(agentDir, "drone"), { recursive: true });
+	await writeFile(join(agentDir, "drone", BOT_APPROVALS_FILE), "{ not json");
 	expect(new BotApprovalStore(agentDir).read()).toEqual({ v: 1, approved: {}, signatures: {} });
 	expect((await load()).find((entry) => entry.name === "old")?.bot.confirmedBefore).toBe(false);
 });

@@ -45,7 +45,7 @@ function review(state, verdict) {
 
 /** Breaks the signature of every passing review record with plain file operations, like a shell outside Drone. */
 function tamper(agentDir) {
-	const dir = join(agentDir, "bot-handoffs");
+	const dir = join(agentDir, "drone", "bot-handoffs");
 	for (const name of readdirSync(dir)) {
 		const record = JSON.parse(readFileSync(join(dir, name), "utf8"));
 		if (record.toBotId !== "review" || record.report?.verdict !== "pass") continue;

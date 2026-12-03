@@ -50,7 +50,7 @@ function normalizeHiddenModels(value: unknown): Record<string, string[]> {
 	);
 }
 
-/** 用户级模型偏好（<agentDir>/model-prefs.json）：隐藏模型 + 子代理指定模型。 */
+/** 用户级模型偏好（<agentDir>/drone/model-prefs.json）：隐藏模型 + 子代理指定模型。 */
 export class ModelPrefsService {
 	private cache: StoredPrefs | null = null;
 

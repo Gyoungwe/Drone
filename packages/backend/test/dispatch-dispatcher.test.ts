@@ -316,7 +316,7 @@ it("logs every decision with full fields, newest first in pages, and only append
 	await deliver(dispatcher, trigger("literature", 4));
 	const after = await settled();
 	expect(JSON.stringify(after.events.slice(0, before.events.length))).toBe(snapshot);
-	const raw = JSON.parse(await readFile(join(agentDir, DISPATCH_FILE), "utf8"));
+	const raw = JSON.parse(await readFile(join(agentDir, "drone", DISPATCH_FILE), "utf8"));
 	expect(raw.events.length).toBe(after.events.length);
 });
 

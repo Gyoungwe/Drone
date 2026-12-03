@@ -249,7 +249,7 @@ export class ComputeService implements ComputeServicePort {
 		this.preflight = options.preflight;
 		this.experienceRecorder = options.experienceRecorder;
 		this.pollIntervalMs = Math.max(1_000, options.pollIntervalMs ?? 15_000);
-		this.root = join(options.agentDir ?? getAgentDir(), "compute");
+		this.root = join(options.agentDir ?? getAgentDir(), "drone", "compute");
 		this.registerStorage();
 		this.hostsStore = new JsonStore<HostProfile[]>({
 			path: join(this.root, "hosts.json"),

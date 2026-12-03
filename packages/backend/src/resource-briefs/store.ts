@@ -29,7 +29,7 @@ const empty = (): BriefFile => ({ v: 1, briefs: {} });
 export type BriefChange = (current: BriefEntry | undefined) => BriefEntry | undefined;
 
 /**
- * <agentDir>/drone-resource-briefs.json：键 → 简介。文件损坏或结构不对一律报错（读与写都不回退成空表，
+ * <agentDir>/drone/drone-resource-briefs.json：键 → 简介。文件损坏或结构不对一律报错（读与写都不回退成空表，
  * 免得把已有简介整份覆盖掉）；每次写完回读核对。
  */
 export function createResourceBriefStore(path: string) {

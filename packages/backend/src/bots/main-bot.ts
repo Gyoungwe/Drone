@@ -4,6 +4,7 @@ import { verifiedPlaybookFile } from "../handoffs/playbooks";
 import { HANDOFFS_DIR } from "../handoffs/store";
 import { createLogger } from "../log";
 import type { ModelRuntime } from "../session-engine/sdk";
+import { droneDir } from "../storage/drone-dir";
 import { resolveModel } from "../tools/subagent/runner";
 import type { BotEntry } from "./catalog";
 import type { BotRuntime } from "./runtime";
@@ -38,7 +39,7 @@ export function mainBotPromptLayer(
 		: "";
 	const records =
 		agentDir && playbooks.some((p) => p.name === CATCH_UP_PLAYBOOK)
-			? `\n\nBot work records (read-only): dispatch record ${join(agentDir, DISPATCH_FILE)}; handoff records in ${join(agentDir, HANDOFFS_DIR)}`
+			? `\n\nBot work records (read-only): dispatch record ${join(droneDir(agentDir), DISPATCH_FILE)}; handoff records in ${join(droneDir(agentDir), HANDOFFS_DIR)}`
 			: "";
 	return [`${MAIN_BOT_PROMPT_HEADING} (${main?.name})\n\n${prompt}${files}${records}`];
 }

@@ -22,7 +22,7 @@ export interface ListProvidersOptions {
 	forceNetwork?: boolean;
 }
 
-/** 用户级模型偏好（<agentDir>/model-prefs.json）。 */
+/** 用户级模型偏好（<agentDir>/drone/model-prefs.json）。 */
 export const SUBAGENT_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type SubagentThinkingLevel = (typeof SUBAGENT_THINKING_LEVELS)[number];
 

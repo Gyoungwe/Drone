@@ -10,6 +10,7 @@ import type {
 	TransportExecRequest,
 	TransportExecResult,
 } from "@drone/compute";
+import { droneDir } from "../storage/drone-dir";
 import { ComputeTransportError, resolveInside, safeRelativePath } from "./compute-operation-lifetime";
 import {
 	type CollectingTransport,
@@ -191,7 +192,8 @@ export class OpenSshRunnerTransport implements CollectingTransport {
 	private sshArgs(): string[] {
 		const userHost = `${this.host.username ? `${this.host.username}@` : ""}${this.host.host}`;
 		const userKnownHosts = join(homedir(), ".ssh", "known_hosts");
-		const droneKnownHosts = this.options.knownHostsPath ?? join(this.agentDir, "compute", "known_hosts");
+		const droneKnownHosts =
+			this.options.knownHostsPath ?? join(droneDir(this.agentDir), "compute", "known_hosts");
 		const args = [
 			"BatchMode=yes",
 			"StrictHostKeyChecking=yes",

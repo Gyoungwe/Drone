@@ -104,7 +104,7 @@ describe("retention while the results folder exists", () => {
 	async function evictionHost() {
 		const signed = await signedGate({ maxRuns: 2 });
 		cleanups.push(signed.cleanup);
-		const handoffFile = (runId: string) => join(signed.agentDir, HANDOFFS_DIR, `${runId}.json`);
+		const handoffFile = (runId: string) => join(signed.agentDir, "drone", HANDOFFS_DIR, `${runId}.json`);
 		const indexed = async () => (await signed.bots.index().select(() => true)).map((run) => run.runId);
 		const ordinary = async () => {
 			const run = await signed.work(signed.find("review"));

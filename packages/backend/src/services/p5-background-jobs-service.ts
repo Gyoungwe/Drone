@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { canonicalProjectId } from "../project-id";
+import { droneDir } from "../storage/drone-dir";
 import { createP5BackgroundSettings } from "./p5-background-settings";
 import { type P5BackgroundStatus, readP5BackgroundStatus } from "./p5-background-status";
 import { createP5SpendLedger } from "./p5-spend-ledger";
@@ -29,9 +30,11 @@ export function localDayKey(date: Date): string {
 }
 
 function backgroundStores(agentDir: string, clock: () => Date) {
-	const settings = createP5BackgroundSettings({ path: join(agentDir, "p5-background-settings.json") });
+	const settings = createP5BackgroundSettings({
+		path: join(droneDir(agentDir), "p5-background-settings.json"),
+	});
 	const ledger = createP5SpendLedger({
-		path: join(agentDir, "p5-spend-ledger.json"),
+		path: join(droneDir(agentDir), "p5-spend-ledger.json"),
 		clock,
 		localDayKey,
 		limitFor: settings.limitFor,

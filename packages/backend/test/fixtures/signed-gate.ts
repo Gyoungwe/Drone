@@ -34,7 +34,7 @@ export async function signedGate(options: { maxRuns?: number; keychain?: TestKey
 		expect(error, "delivery should be refused").toBeDefined();
 		return error ?? "";
 	};
-	const recordFile = (runId: string) => join(host.agentDir, HANDOFFS_DIR, `${runId}.json`);
+	const recordFile = (runId: string) => join(host.agentDir, "drone", HANDOFFS_DIR, `${runId}.json`);
 	/** Edit a handoff record with plain file operations, the way a shell outside Drone would. */
 	const tamper = async (runId: string, edit: (raw: HandoffRecord) => void) => {
 		const raw = JSON.parse(await readFile(recordFile(runId), "utf8")) as HandoffRecord;

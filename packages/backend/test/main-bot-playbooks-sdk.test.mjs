@@ -87,8 +87,8 @@ it("names the playbooks in the role and lists their verified files", async () =>
 		expect(skill?.filePath).toBe(path);
 		expect(await readFile(path, "utf8")).toContain("## Steps");
 	}
-	expect(text).toContain(`dispatch record ${join(agentDir, "bot-dispatch.json")}`);
-	expect(text).toContain(`handoff records in ${join(agentDir, "bot-handoffs")}`);
+	expect(text).toContain(`dispatch record ${join(agentDir, "drone", "bot-dispatch.json")}`);
+	expect(text).toContain(`handoff records in ${join(agentDir, "drone", "bot-handoffs")}`);
 	// The other bots' playbooks are not the main session's skills.
 	const names = skillsOf(session).map((entry) => entry.name);
 	expect(names).not.toContain("differential-expression");

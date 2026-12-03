@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { DecisionFallbackReason, DecisionModelSettingsInput } from "@drone/shared";
 import { JsonStore } from "../json-store";
+import { droneDir } from "../storage/drone-dir";
 import type { DecisionUsage } from "./client";
 import type { DecisionQuestionId, DecisionValue } from "./questions";
 
@@ -56,7 +57,7 @@ function normalizeSettings(raw: JsonObject): DecisionModelSettingsInput {
 export function createDecisionStore(agentDir: () => string) {
 	const settings = () =>
 		new JsonStore<JsonObject>({
-			path: join(agentDir(), "decision-model.json"),
+			path: join(droneDir(agentDir()), "decision-model.json"),
 			storageId: "agent-decision-model",
 			defaultValue: () => ({}),
 		});
@@ -69,7 +70,7 @@ export function createDecisionStore(agentDir: () => string) {
 		});
 	const trail = () =>
 		new JsonStore<DecisionRecord[]>({
-			path: join(agentDir(), "decision-trail.json"),
+			path: join(droneDir(agentDir()), "decision-trail.json"),
 			storageId: "agent-decision-trail",
 			defaultValue: () => [],
 		});

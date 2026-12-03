@@ -20,7 +20,7 @@ import {
 
 function makeAgentDir(): string {
 	const dir = mkdtempSync(join(tmpdir(), "pi-perm-rules-"));
-	mkdirSync(dir, { recursive: true });
+	mkdirSync(join(dir, "drone"), { recursive: true });
 	return dir;
 }
 
@@ -285,7 +285,7 @@ describe("配置读写", () => {
 
 	it("非法 JSON → 默认配置", () => {
 		const dir = makeAgentDir();
-		writeFileSync(join(dir, "permissions.json"), "{not json");
+		writeFileSync(join(dir, "drone", "permissions.json"), "{not json");
 		const config = loadPermissionConfig(dir);
 		expect(config.enabled).toBe(true);
 		expect(config.rules).toEqual(DEFAULT_PERMISSION_CONFIG.rules);
@@ -293,7 +293,10 @@ describe("配置读写", () => {
 
 	it("文件规则按工具粒度替换默认，未列工具保留默认", () => {
 		const dir = makeAgentDir();
-		writeFileSync(join(dir, "permissions.json"), JSON.stringify({ rules: { bash: { "*": "ask" } } }));
+		writeFileSync(
+			join(dir, "drone", "permissions.json"),
+			JSON.stringify({ rules: { bash: { "*": "ask" } } }),
+		);
 		const config = loadPermissionConfig(dir);
 		expect(evaluateRules(config.rules, "bash", "git status")).toBe("ask");
 		expect(evaluateRules(config.rules, "read", "/etc")).toBe("allow");
@@ -302,7 +305,7 @@ describe("配置读写", () => {
 	it("非法规则条目被丢弃", () => {
 		const dir = makeAgentDir();
 		writeFileSync(
-			join(dir, "permissions.json"),
+			join(dir, "drone", "permissions.json"),
 			JSON.stringify({ enabled: false, rules: { bash: "maybe", edit: { "x *": "yolo" }, read: "deny" } }),
 		);
 		const config = loadPermissionConfig(dir);
@@ -318,7 +321,7 @@ describe("配置读写", () => {
 		const load = createPermissionConfigLoader(dir);
 		expect(load().enabled).toBe(true);
 
-		const path = join(dir, "permissions.json");
+		const path = join(dir, "drone", "permissions.json");
 		writeFileSync(path, JSON.stringify({ enabled: false }));
 		const future = new Date(Date.now() + 5000);
 		utimesSync(path, future, future);
@@ -339,13 +342,14 @@ describe("配置读写", () => {
 	it("outside 策略从 permissions.json 解析；非法值回退默认", () => {
 		const dir = makeAgentDir();
 		writeFileSync(
-			join(dir, "permissions.json"),
+			join(dir, "drone", "permissions.json"),
 			JSON.stringify({ outside: { read: "ask", write: "deny", bogus: "x" } }),
 		);
 		expect(loadPermissionConfig(dir).outside).toEqual({ read: "ask", write: "deny", temporary: "allow" });
 
 		const bad = makeAgentDir();
-		writeFileSync(join(bad, "permissions.json"), JSON.stringify({ outside: "nonsense" }));
+		mkdirSync(join(bad, "drone"), { recursive: true });
+		writeFileSync(join(bad, "drone", "permissions.json"), JSON.stringify({ outside: "nonsense" }));
 		expect(loadPermissionConfig(bad).outside).toEqual({ read: "allow", write: "ask", temporary: "allow" });
 	});
 
@@ -354,17 +358,26 @@ describe("配置读写", () => {
 
 		// 旧配置无字段 → 回退默认 allow（零迁移）
 		const legacy = makeAgentDir();
-		writeFileSync(join(legacy, "permissions.json"), JSON.stringify({ outside: {} }));
+		mkdirSync(join(legacy, "drone"), { recursive: true });
+		writeFileSync(join(legacy, "drone", "permissions.json"), JSON.stringify({ outside: {} }));
 		expect(loadPermissionConfig(legacy).outside.temporary).toBe("allow");
 
 		// 只写 temporary 也生效（parseOutside 的存在性判定含该字段）
 		const only = makeAgentDir();
-		writeFileSync(join(only, "permissions.json"), JSON.stringify({ outside: { temporary: "deny" } }));
+		mkdirSync(join(only, "drone"), { recursive: true });
+		writeFileSync(
+			join(only, "drone", "permissions.json"),
+			JSON.stringify({ outside: { temporary: "deny" } }),
+		);
 		expect(loadPermissionConfig(only).outside).toEqual({ read: "allow", write: "ask", temporary: "deny" });
 
 		// 非法值丢弃 → 默认
 		const bad = makeAgentDir();
-		writeFileSync(join(bad, "permissions.json"), JSON.stringify({ outside: { temporary: "maybe" } }));
+		mkdirSync(join(bad, "drone"), { recursive: true });
+		writeFileSync(
+			join(bad, "drone", "permissions.json"),
+			JSON.stringify({ outside: { temporary: "maybe" } }),
+		);
 		expect(loadPermissionConfig(bad).outside.temporary).toBe("allow");
 	});
 });
