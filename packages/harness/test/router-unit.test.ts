@@ -1,0 +1,179 @@
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { formatSkillsForPrompt } from "@earendil-works/pi-coding-agent";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { classifyEntry, type IndexedEntry } from "../src/router/classify.ts";
+import { DOMAINS } from "../src/router/domains.ts";
+import type { CapabilityEntry } from "../src/router/entries.ts";
+import { namedSkills, ruleHint } from "../src/router/hint.ts";
+import {
+	DOMAIN_TOKEN_BUDGET,
+	directoryDescription,
+	estimateTokens,
+	LEVEL0_TOKEN_BUDGET,
+	renderDomain,
+} from "../src/router/render.ts";
+import { indexFile, persistIndex, readIndex } from "../src/router/store.ts";
+import { type PollWatcher, startPolling, watchedPaths } from "../src/router/watch.ts";
+
+const roots: string[] = [];
+afterEach(async () => {
+	await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+});
+async function tempDir(): Promise<string> {
+	const root = await mkdtemp(join(tmpdir(), "drone-harness-unit-"));
+	roots.push(root);
+	return root;
+}
+
+function raw(fields: Partial<CapabilityEntry> & { name: string }): CapabilityEntry {
+	const kind = fields.kind ?? "skill";
+	return {
+		key: `${kind}:${fields.name}`,
+		kind,
+		description: "",
+		origin: "local",
+		scope: "user",
+		tools: [],
+		fingerprint: fields.name,
+		...fields,
+	};
+}
+
+function indexed(count: number, domain: string, descriptionLength = 300): IndexedEntry[] {
+	return Array.from({ length: count }, (_, i) =>
+		classifyEntry(
+			raw({
+				name: `skill-${domain}-${i}`,
+				description: `单细胞分析步骤说明${"x".repeat(descriptionLength)}`,
+				path: `/very/long/path/to/skills/skill-${domain}-${i}/SKILL.md`,
+				declaredDomain: domain,
+			}),
+			{},
+		),
+	);
+}
+
+describe("rule-layer classification", () => {
+	it("prefers declared domain, then override, then rules, then fallback", () => {
+		expect(classifyEntry(raw({ name: "a", declaredDomain: "figures" }), {}).domainSource).toBe("declared");
+		const overridden = classifyEntry(raw({ name: "b" }), { "skill:b": "knowledge" });
+		expect([overridden.domain, overridden.domainSource]).toEqual(["knowledge", "override"]);
+		const ruled = classifyEntry(
+			raw({ name: "scanpy-clustering", description: "Single-cell clustering" }),
+			{},
+		);
+		expect([ruled.domain, ruled.domainSource]).toEqual(["single-cell", "rule"]);
+		expect(classifyEntry(raw({ name: "zz", kind: "mcp" }), {}).domain).toBe("external");
+		expect(classifyEntry(raw({ name: "zz" }), {}).domain).toBe("other");
+	});
+	it("ignores declared domains outside the table", () => {
+		expect(classifyEntry(raw({ name: "q", declaredDomain: "nope" }), {}).domainSource).not.toBe("declared");
+	});
+});
+
+describe("token budgets", () => {
+	it("keeps level 0 (the directory skill as Pi lists it) within 400 tokens", () => {
+		const entries = DOMAINS.flatMap((domain) => indexed(14, domain.id, 40));
+		const listed = formatSkillsForPrompt([
+			{
+				name: "capability-directory",
+				description: directoryDescription(entries),
+				filePath: "/home/user/.pi/agent/drone/capability-index/skill/capability-directory/SKILL.md",
+				baseDir: "/home/user/.pi/agent/drone/capability-index/skill/capability-directory",
+				sourceInfo: { path: "x", source: "drone-harness", scope: "temporary", origin: "top-level" },
+				disableModelInvocation: false,
+			},
+		]);
+		expect(estimateTokens(listed)).toBeLessThanOrEqual(LEVEL0_TOKEN_BUDGET);
+	});
+	it("trims one domain's expansion to 1,200 tokens and says how many were left out", () => {
+		const entries = indexed(60, "single-cell");
+		const domain = DOMAINS[0];
+		if (!domain) throw new Error("domain table is empty");
+		const text = renderDomain(domain, entries);
+		expect(estimateTokens(text)).toBeLessThanOrEqual(DOMAIN_TOKEN_BUDGET);
+		expect(text).toMatch(/more entries omitted/);
+		expect(renderDomain(domain, indexed(3, "single-cell"))).not.toMatch(/omitted/);
+	});
+});
+
+describe("index store", () => {
+	it("writes atomically, leaves no temp files and skips rewrites when nothing changed", async () => {
+		const dir = await tempDir();
+		const first = await persistIndex(dir, indexed(2, "figures"));
+		expect(first.change.added).toBe(2);
+		const mtime = statSync(indexFile(dir)).mtimeMs;
+		const second = await persistIndex(dir, indexed(2, "figures"));
+		expect(second.change).toMatchObject({ added: 0, changed: 0, removed: 0 });
+		expect(statSync(indexFile(dir)).mtimeMs).toBe(mtime);
+		expect((await readdir(dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+		expect(existsSync(join(dir, "domains", "figures.md"))).toBe(true);
+		expect(existsSync(join(dir, "skill", "capability-directory", "SKILL.md"))).toBe(true);
+	});
+	it("quarantines a corrupt index instead of failing or silently overwriting it", async () => {
+		const dir = await tempDir();
+		await mkdir(dir, { recursive: true });
+		await writeFile(indexFile(dir), "{not json");
+		expect(await readIndex(dir)).toBeUndefined();
+		expect(readdirSync(dir).some((name) => name.startsWith("index.json.corrupt-"))).toBe(true);
+	});
+	it("keeps another process's skills while their SKILL.md exists, and keeps project skills out", async () => {
+		const dir = await tempDir();
+		const other = join(dir, "other", "SKILL.md");
+		await mkdir(join(dir, "other"));
+		await writeFile(other, "---\nname: other-skill\ndescription: x\n---\n");
+		const otherEntry = classifyEntry(raw({ name: "other-skill", path: other }), {});
+		const gone = classifyEntry(raw({ name: "gone-skill", path: join(dir, "missing", "SKILL.md") }), {});
+		await persistIndex(dir, [otherEntry, gone]);
+		const project = classifyEntry(raw({ name: "project-skill", scope: "project" }), {});
+		const { index } = await persistIndex(dir, [project]);
+		expect(index.entries.map((entry) => entry.name)).toEqual(["other-skill"]);
+	});
+});
+
+describe("per-turn rules and named skills", () => {
+	it("gives a confident hint for a specific topic and a weak one for broad words", () => {
+		expect(ruleHint("帮我做单细胞聚类")).toEqual({ domains: ["single-cell"], confidence: 0.9 });
+		expect(ruleHint("画一个图表")?.confidence).toBe(0.5);
+		expect(ruleHint("你好")).toBeUndefined();
+	});
+	it("finds /skill:x, Pi's expanded skill block and written-out names, not text inside the skill body", () => {
+		const entries = [indexed(1, "figures")[0], classifyEntry(raw({ name: "volcano-plot" }), {})].flatMap(
+			(entry) => (entry ? [entry] : []),
+		);
+		expect(namedSkills("/skill:volcano-plot now", entries).map((e) => e.name)).toEqual(["volcano-plot"]);
+		const expanded =
+			'<skill name="volcano-plot" location="/x/SKILL.md">\nsee skill-figures-0\n</skill>\n\nhi';
+		expect(namedSkills(expanded, entries).map((e) => e.name)).toEqual(["volcano-plot"]);
+		expect(namedSkills("use skill-figures-0 please", entries).map((e) => e.name)).toEqual([
+			"skill-figures-0",
+		]);
+	});
+});
+
+describe("index upkeep polling", () => {
+	it("polls each path with fs.watchFile and stops cleanly", () => {
+		const watcher: PollWatcher = { watchFile: vi.fn(), unwatchFile: vi.fn() };
+		const paths = watchedPaths("/agent", "/project", "/home");
+		const stop = startPolling(paths, 45_000, watcher, () => undefined);
+		expect(watcher.watchFile).toHaveBeenCalledTimes(paths.length);
+		for (const call of vi.mocked(watcher.watchFile).mock.calls)
+			expect(call[1]).toEqual({ interval: 45_000, persistent: false });
+		stop();
+		expect(watcher.unwatchFile).toHaveBeenCalledTimes(paths.length);
+	});
+	it("never uses recursive fs.watch or a file-watching library", () => {
+		const dir = join(import.meta.dirname, "..", "src");
+		const files = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((name) =>
+			name.endsWith(".ts"),
+		);
+		const source = files.map((name) => readFileSync(join(dir, name), "utf8")).join("\n");
+		expect(source).not.toMatch(
+			/\bfs\.watch\(|\bwatch\(\s*[^)]*recursive|chokidar|from "node:fs\/promises".*\bwatch\b/,
+		);
+		expect(source).not.toMatch(/import\s*\{[^}]*\bwatch\b[^}]*\}\s*from\s*"node:fs"/);
+	});
+});
