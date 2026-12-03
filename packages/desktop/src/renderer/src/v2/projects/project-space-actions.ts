@@ -2,7 +2,7 @@ import type { ProjectAgentsFile, SessionMeta } from "@drone/shared";
 import { getPi } from "../../api";
 import type { useT } from "../../i18n";
 import { useKnowledgeStore } from "../../stores/knowledge";
-import { useProjectsStore } from "../../stores/projects";
+import { deriveProjects, useProjectsStore } from "../../stores/projects";
 import { pushToast } from "../../stores/toasts";
 import { useUiStore } from "../../stores/ui";
 import { askConfirm } from "../confirm-store";
@@ -86,7 +86,8 @@ async function saveCreatedMeta(cwd: string, input: NewProjectInput): Promise<voi
 
 /**
  * 新建研究项目：走项目名册 `addProject()`（选文件夹 + 信任确认 + 后端登记），登记失败给出提示、什么都不写。
- * 选了文件夹才把名称记成侧栏显示名、简介与默认主机写进课题元数据；取消选择什么都不写。返回新项目目录或 null。
+ * 选了新文件夹才把名称记成侧栏显示名、简介与默认主机写进课题元数据；选到已有课题只切过去、不覆盖；取消选择什么都不写。
+ * 返回项目目录或 null。
  */
 export async function createProject(input: NewProjectInput): Promise<string | null> {
 	const before = useProjectsStore.getState();
@@ -100,8 +101,13 @@ export async function createProject(input: NewProjectInput): Promise<string | nu
 	const changed = after.addedProjects !== before.addedProjects || after.selectedCwd !== before.selectedCwd;
 	const cwd = changed ? after.selectedCwd : null;
 	if (!cwd) return null;
-	if (input.name.trim()) useSidebarPrefs.getState().setAlias(cwd, input.name);
 	setProjectArchived(cwd, false);
+	// 选到已有课题：只切过去，不拿弹窗里的名称 / 简介 / 主机覆盖它原有的设置
+	if (deriveProjects(before).some((p) => p.cwd === cwd)) {
+		pushToast("info", "workbench.v2Projects.createExisting", cwd);
+		return cwd;
+	}
+	if (input.name.trim()) useSidebarPrefs.getState().setAlias(cwd, input.name);
 	await saveCreatedMeta(cwd, input);
 	pushToast("info", "workbench.v2Projects.created", input.name.trim() || cwd);
 	return cwd;

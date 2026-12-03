@@ -116,6 +116,7 @@ export const enProjectsV2: typeof zhProjectsV2 = {
 	createHint: "Next: pick a folder",
 	pickFolder: "Pick folder…",
 	created: "Study added",
+	createExisting: "This folder is already a study; switched to it without changing its name or settings",
 	createFailed: "Could not add the study",
 	createMetaFailed: "Study added, but its description and default host were not saved",
 	createMetaUntrusted:

@@ -108,6 +108,7 @@ export const zhProjectsV2 = {
 	createHint: "下一步选择文件夹",
 	pickFolder: "选择文件夹…",
 	created: "已添加课题",
+	createExisting: "这个文件夹已经是课题，已切过去；它原有的名称和设置没改",
 	createFailed: "没能添加课题",
 	createMetaFailed: "课题已添加，但简介和默认主机没有存上",
 	createMetaUntrusted: "课题已添加；项目没有受信任，简介和默认主机没有写入",

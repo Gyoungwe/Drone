@@ -19,6 +19,7 @@ import { useToastsStore } from "../../stores/toasts";
 import { useUiStore } from "../../stores/ui";
 import { useConfirmStore } from "../confirm-store";
 import { useKnowledgeTarget } from "../knowledge/memory-target";
+import { useSidebarPrefs } from "../sidebar-prefs";
 import { ProjectsView } from "./ProjectsView";
 import { useProjectSpaceStore } from "./use-project-meta";
 
@@ -378,5 +379,22 @@ describe("V2 项目空间：归档与新建", () => {
 		fireEvent.click(within(dialog).getByRole("button", { name: "选择文件夹…" }));
 		await waitFor(() => expect(host.pi.pickDirectory).toHaveBeenCalled());
 		expect(localStorage.getItem("drone.v2.projects")).toBeNull();
+	});
+});
+
+describe("V2 项目空间：新建选到已有课题", () => {
+	it("只切过去，不拿弹窗里的名称和简介覆盖它原有的设置", async () => {
+		host.pi.pickDirectory.mockResolvedValue("/work/beta");
+		render(<ProjectsView />);
+		fireEvent.click(await screen.findByRole("button", { name: /新建$/ }));
+		const dialog = await screen.findByTestId("v2-proj-create");
+		fireEvent.change(within(dialog).getByLabelText("课题名称"), { target: { value: "新名字" } });
+		fireEvent.change(within(dialog).getByLabelText("一句话简介"), { target: { value: "新简介" } });
+		fireEvent.click(within(dialog).getByRole("button", { name: "选择文件夹…" }));
+		await waitFor(() => expect(toastTitles()).toContain("workbench.v2Projects.createExisting"));
+		expect(useProjectsStore.getState().selectedCwd).toBe("/work/beta");
+		expect(host.pi.setProjectMeta).not.toHaveBeenCalled();
+		expect(useSidebarPrefs.getState().aliases["/work/beta"]).toBeUndefined();
+		expect(screen.queryByTestId("v2-proj-create")).toBeNull();
 	});
 });
