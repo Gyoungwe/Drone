@@ -119,7 +119,7 @@ function setup() {
 				source: "/apps/plugin-sources/pi-figure-audit",
 				scope: "user" as const,
 				status: "succeeded" as const,
-				effect: "next-session" as const,
+				effect: "app-restart" as const,
 				events: [],
 			},
 		})),

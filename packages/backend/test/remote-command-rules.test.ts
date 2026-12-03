@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PermissionMode } from "@drone/shared";
@@ -21,6 +21,7 @@ afterEach(async () => {
 async function setup(mode: PermissionMode = "default") {
 	const agentDir = await mkdtemp(join(tmpdir(), "drone-remote-rules-"));
 	dirs.push(agentDir);
+	await mkdir(join(agentDir, "drone"));
 	const project = join(agentDir, "project");
 	const policy = makeRemoteCommandPolicy({ agentDir, mode: () => mode });
 	const judge = (command: string) => policy(command, { projectRoot: project, sessionId: "s1" });

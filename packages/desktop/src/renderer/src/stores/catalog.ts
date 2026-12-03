@@ -36,7 +36,7 @@ interface CatalogStore {
 	removingSources: Record<string, true>;
 	/** 按 source 的卸载错误 */
 	removeErrors: Record<string, string>;
-	/** 最近一次生命周期回执；页面用它显示当前/下一会话生效边界。 */
+	/** 最近一次生命周期回执；页面用它显示本会话生效或重启后生效。 */
 	lifecycleReceipts: Record<string, PackageLifecycleReceipt>;
 	recordLifecycleReceipt: (receipt: PackageLifecycleReceipt) => void;
 	/** settings.json 已配置的包（null = 未加载；「已安装」态匹配/卸载用） */

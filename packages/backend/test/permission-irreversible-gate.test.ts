@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { PermissionMode } from "@drone/shared";
@@ -128,7 +128,8 @@ describe("fixed irreversible list in the permission gate", () => {
 	it("outside the list the temp-zone exemption still applies; relative targets resolve against ctx.cwd", async () => {
 		const { agentDir } = dirs();
 		const rules = { bash: { "*": "allow", "rm *": "ask" } };
-		writeFileSync(join(agentDir, "permissions.json"), JSON.stringify({ rules }));
+		mkdirSync(join(agentDir, "drone"), { recursive: true });
+		writeFileSync(join(agentDir, "drone", "permissions.json"), JSON.stringify({ rules }));
 		const asked: string[] = [];
 		const confirm: PermissionConfirm = async (title) => {
 			asked.push(title);

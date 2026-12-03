@@ -55,7 +55,7 @@ async function setup() {
 		await confirmBotIfNeeded(agent(digest), { bots, gate: { confirm } });
 		return confirm.mock.calls.length;
 	};
-	const recordFile = join(agentDir, BOT_APPROVALS_FILE);
+	const recordFile = join(agentDir, "drone", BOT_APPROVALS_FILE);
 	const record = async () => JSON.parse(await readFile(recordFile, "utf8")) as BotApprovalRecord;
 	const rewrite = async (change: (value: BotApprovalRecord) => void) => {
 		const value = await record();

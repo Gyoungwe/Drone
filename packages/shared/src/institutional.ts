@@ -1,4 +1,4 @@
-/** 机构访问配置（~/.pi/agent/institutional.json，用户级；合法机构通道） */
+/** 机构访问配置（~/.pi/agent/drone/institutional.json，用户级；合法机构通道） */
 export interface InstitutionalConfig {
 	version: 1;
 	/** EZproxy 模板，例如 https://ezproxy.example.edu/login?url=%s 或 https://ezproxy.example.edu/login?url= */

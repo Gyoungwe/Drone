@@ -79,7 +79,8 @@ describe("project boundary follows Pi's path resolution", () => {
 		const notes = join(dir, "notes");
 		mkdirSync(notes);
 		const workspaces = { version: 1, projects: { [root]: { roots: [], allowed: [`write: ${notes}/*`] } } };
-		writeFileSync(join(dir, "workspaces.json"), JSON.stringify(workspaces));
+		mkdirSync(join(dir, "drone"), { recursive: true });
+		writeFileSync(join(dir, "drone", "workspaces.json"), JSON.stringify(workspaces));
 		await expect(call(join(notes, "kept.md"))).resolves.toBeUndefined();
 		// Pi writes these to <dir>/escape.ts, outside the remembered notes folder.
 		for (const path of [`${notes}/../escape.ts`, `@${notes}/../escape.ts`])

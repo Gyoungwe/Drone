@@ -1,6 +1,7 @@
 import { appendFile, mkdir, readdir, rename, stat, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createLogger } from "../log";
+import { sessionSidecarDir } from "./intent-journal";
 
 const log = createLogger("trace");
 
@@ -54,9 +55,9 @@ export class TraceRecorder {
 		this.timer.unref();
 	}
 
-	/** 在会话目录创建 recorder（目录不存在则创建；已有超大文件先轮转） */
+	/** 在会话的侧车目录（drone/traces/<项目>）创建 recorder（目录不存在则创建；已有超大文件先轮转） */
 	static async create(sessionDir: string, sessionId: string, limits?: TraceLimits): Promise<TraceRecorder> {
-		const dir = join(sessionDir, "traces");
+		const dir = sessionSidecarDir(sessionDir);
 		await mkdir(dir, { recursive: true });
 		const filePath = join(dir, `trace-${sessionId}.jsonl`);
 		const resolved = {
@@ -81,7 +82,7 @@ export class TraceRecorder {
 
 	/** 删除会话的全部 trace（deleteSession 时调用，含归档） */
 	static async removeAll(sessionDir: string, sessionId: string): Promise<void> {
-		const dir = join(sessionDir, "traces");
+		const dir = sessionSidecarDir(sessionDir);
 		let files: string[];
 		try {
 			files = await readdir(dir);

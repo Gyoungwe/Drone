@@ -2,12 +2,13 @@ import { join, resolve } from "node:path";
 import { canonicalJson } from "../handoffs/signature";
 import { JsonStore } from "../json-store";
 import { createLogger } from "../log";
+import { droneDir } from "../storage/drone-dir";
 import type { HostSigningKey } from "../storage/host-signing-key";
 
 const log = createLogger("bot-approvals");
 
 /**
- * 以前确认过的定义：<agentDir>/bot-approvals.json，记「文件路径 → 确认时的内容摘要」，以及钥匙串可用时
+ * 以前确认过的定义：<agentDir>/drone/bot-approvals.json，记「文件路径 → 确认时的内容摘要」，以及钥匙串可用时
  * 宿主签名密钥对（路径, 摘要）的签名。摘要本身只是提示（确认窗里显示「你以前确认过这份内容」）；
  * 磁盘上的东西命令行都能改，所以**只有签名有效的那条才免除确认**（BotConfirmations.recall），
  * 改了摘要、改了或删了签名、密钥不可用都照问。模型改得了文件，签不了名。
@@ -48,7 +49,7 @@ export class BotApprovalStore {
 
 	constructor(readonly agentDir: string) {
 		this.store = new JsonStore<BotApprovalRecord>({
-			path: join(agentDir, BOT_APPROVALS_FILE),
+			path: join(droneDir(agentDir), BOT_APPROVALS_FILE),
 			storageId: "agent-bot-approvals",
 			defaultValue: empty,
 		});

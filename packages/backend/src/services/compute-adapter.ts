@@ -332,7 +332,7 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 		this.authorize = options.authorizeRemoteOperation;
 		this.sshConfig = options.listSshConfig;
 		const agentDir = options.agentDir ?? getAgentDir();
-		const path = join(agentDir, "compute", "desktop-hosts.json");
+		const path = join(agentDir, "drone", "compute", "desktop-hosts.json");
 		if (options.storage && !options.storage.get(HOST_METADATA_STORAGE_ID))
 			options.storage.register({
 				id: HOST_METADATA_STORAGE_ID,

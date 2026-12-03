@@ -76,14 +76,16 @@ const EXTENSION_THEME = new Theme(
 	{ name: "drone-desktop" },
 );
 
+const noop = (): undefined => undefined;
+
 function unsupported(capability: string): never {
 	throw new Error(`Drone Desktop does not support terminal UI capability: ${capability}`);
 }
 
 /**
  * ExtensionUIContext：select/input 通过 AskGate 桥接原生问答，confirm 通过权限门控。
- * Terminal custom components are rejected; theme changes report failure.
- * Terminal-only capabilities without a Desktop consumer reject explicitly.
+ * Terminal-only capabilities degrade to Pi RPC-mode behaviour (no-op, `custom` resolves undefined);
+ * theme changes report failure.
  * SDK 接口变化时在这里补齐新成员，别在 PiBackend 里重写。
  */
 export function makeUiContext(
@@ -159,29 +161,29 @@ export function makeUiContext(
 			if (!notify) unsupported("notify without a notification transport");
 			notify(message, type ?? "info");
 		},
-		onTerminalInput: () => unsupported("onTerminalInput"),
+		// Terminal-only members degrade like Pi's RPC mode: no-ops, never throws (T762).
+		onTerminalInput: () => () => undefined,
 		setStatus: (key, text) => {
 			if (!status) unsupported("setStatus without a status transport");
 			status(key, text === undefined ? undefined : stripVTControlCharacters(text));
 		},
-		setWorkingMessage: () => unsupported("setWorkingMessage"),
-		setWorkingVisible: () => unsupported("setWorkingVisible"),
-		setWorkingIndicator: () => unsupported("setWorkingIndicator"),
-		setHiddenThinkingLabel: () => unsupported("setHiddenThinkingLabel"),
-		setWidget: () => unsupported("setWidget"),
-		setFooter: () => unsupported("setFooter"),
-		setHeader: () => unsupported("setHeader"),
-		setTitle: () => unsupported("setTitle"),
-		custom: async () => {
-			throw new Error("Drone Desktop does not support terminal custom UI");
-		},
-		pasteToEditor: () => unsupported("pasteToEditor"),
-		setEditorText: () => unsupported("setEditorText"),
-		getEditorText: () => unsupported("getEditorText"),
-		editor: () => unsupported("editor"),
-		addAutocompleteProvider: () => unsupported("addAutocompleteProvider"),
-		setEditorComponent: () => unsupported("setEditorComponent"),
-		getEditorComponent: () => unsupported("getEditorComponent"),
+		setWorkingMessage: noop,
+		setWorkingVisible: noop,
+		setWorkingIndicator: noop,
+		setHiddenThinkingLabel: noop,
+		// Desktop has no widget surface yet; string-array widgets are dropped like factories.
+		setWidget: noop,
+		setFooter: noop,
+		setHeader: noop,
+		setTitle: noop,
+		custom: async <T>() => undefined as T,
+		pasteToEditor: noop,
+		setEditorText: noop,
+		getEditorText: () => "",
+		editor: async () => undefined,
+		addAutocompleteProvider: noop,
+		setEditorComponent: noop,
+		getEditorComponent: () => undefined,
 		theme: EXTENSION_THEME,
 		getAllThemes: () => [{ name: "drone-desktop", path: undefined }],
 		getTheme: (name) => (name === "drone-desktop" ? EXTENSION_THEME : undefined),
@@ -189,7 +191,7 @@ export function makeUiContext(
 			success: false,
 			error: "Drone Desktop does not support terminal UI themes",
 		}),
-		getToolsExpanded: () => unsupported("getToolsExpanded"),
-		setToolsExpanded: () => unsupported("setToolsExpanded"),
+		getToolsExpanded: () => false,
+		setToolsExpanded: noop,
 	};
 }

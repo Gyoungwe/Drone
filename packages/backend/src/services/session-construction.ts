@@ -43,7 +43,6 @@ import { globalToolManifest } from "../tools/manifest";
 import { isSubagentSessionPath } from "../tools/subagent";
 import { applySubagentMutex } from "../tools/subagent/mutex";
 import type { ApprovalService } from "./approvals";
-import { SessionPackageSources } from "./session-package-sources";
 import { capturedPackageVersions, type SessionPackageVersions } from "./session-package-versions";
 import type { SessionPermissionService } from "./session-permissions";
 
@@ -163,16 +162,13 @@ export class SessionConstructionService {
 		const prepared = this.prepare(cwd, readOnly);
 		const { gate, askGate, capabilities, skillVisibility } = prepared;
 		const agentDir = getAgentDir();
-		const packageSources = new SessionPackageSources(cwd, agentDir);
 		let created: AgentSession | undefined;
 		try {
 			const { settingsManager, resourceLoader: baseLoader } = await this.host.projectLoader.load(cwd, {
 				...prepared,
-				packageSources,
 				...(readOnly ? {} : await mainBotLayers(this.host.bots)),
 			});
 			const packageVersions = capturedPackageVersions(baseLoader, agentDir);
-			packageSources.retainSkills(baseLoader);
 			const resourceLoader = capabilities
 				? new CapabilityResourceLoader(baseLoader, skillVisibility)
 				: baseLoader;
@@ -189,10 +185,9 @@ export class SessionConstructionService {
 			});
 			created = session;
 			this.bindCapabilities(session, extensionsResult, capabilities);
-			await this.register(session, cwd, readOnly, prepared, packageVersions, packageSources);
+			await this.register(session, cwd, readOnly, prepared, packageVersions);
 			return session;
 		} catch (error) {
-			packageSources.dispose();
 			await this.failedConstruction(error, created);
 			throw error;
 		}
@@ -228,7 +223,6 @@ export class SessionConstructionService {
 		readOnly: boolean,
 		{ gate, askGate, modeRef }: ReturnType<SessionConstructionService["prepare"]>,
 		packageVersions: ReturnType<typeof capturedPackageVersions>,
-		packageSources: SessionPackageSources,
 	): Promise<void> {
 		const { sessionId } = session;
 		gate.bindSession(sessionId);
@@ -247,7 +241,6 @@ export class SessionConstructionService {
 			unsubscribe: () => {
 				unsubscribeEvents();
 				diagnostics.dispose();
-				packageSources.dispose();
 			},
 		};
 		this.host.registry.add(registration);

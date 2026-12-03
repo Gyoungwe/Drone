@@ -5,7 +5,7 @@ import { ProjectResourceLoader } from "../project/trust-loader";
 import { createDroneRuntime } from "../runtime";
 import { projectKnowledgeEvent } from "../session/knowledge-publication";
 import { getAgentDir } from "../session-engine/engine";
-import { buildSessionExtensionFactories } from "../session-engine/extensions";
+import { buildSessionExtensionFactories, createHostEventBus } from "../session-engine/extensions";
 import type { SessionServiceOptions } from "../session-service";
 import { createDefaultStorageRegistry } from "../storage/registry";
 import { ApprovalService } from "./approvals";
@@ -133,6 +133,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		canAsk: () => service.trustHandlers.size > 0,
 		buildExtensions: (cwd, confirm, modeRef) =>
 			buildSessionExtensionFactories(service.sessionExtensionDependencies(), cwd, confirm, modeRef),
+		createEventBus: (cwd) => createHostEventBus(service.sessionExtensionDependencies(), cwd),
 		projectTrust: options.projectTrust,
 		desktopIntegration: options.desktopIntegration,
 		bundledExtensions: () => service.harness.bundled(),

@@ -48,7 +48,7 @@ it("shares settings across cwd spellings of the same workspace", async () => {
 it("reports usage recorded by another ledger on the registered path", async () => {
 	const { agentDir, clock, cwd, service } = fixture();
 	const ledger = createP5SpendLedger({
-		path: join(agentDir, "p5-spend-ledger.json"),
+		path: join(agentDir, "drone", "p5-spend-ledger.json"),
 		clock,
 		localDayKey,
 		limitFor: () => "default",

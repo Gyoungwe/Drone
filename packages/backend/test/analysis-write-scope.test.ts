@@ -20,7 +20,8 @@ const STRICT = { autoApproveProjectEdits: false, outside: { temporary: "ask" } }
 async function setup(config: Record<string, unknown> = STRICT) {
 	const host = await gateHost();
 	cleanups.push(host.cleanup);
-	await writeFile(join(host.agentDir, "permissions.json"), JSON.stringify(config));
+	await mkdir(join(host.agentDir, "drone"), { recursive: true });
+	await writeFile(join(host.agentDir, "drone", "permissions.json"), JSON.stringify(config));
 	const analysis = await host.work(host.find("analysis"));
 	const other = await host.work(host.find("analysis"));
 	const resultDir = (await analysis.record())?.resultDir ?? "";

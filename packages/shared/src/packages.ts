@@ -40,7 +40,7 @@ export interface ConfiguredPackageInfo {
 }
 
 /** A package operation's effective boundary for the owner that loads it. */
-export type PackageLifecycleEffect = "current-session" | "next-session" | "app-restart";
+export type PackageLifecycleEffect = "current-session" | "app-restart";
 
 export type PackageLifecycleOperation = "install" | "update" | "rollback" | "remove";
 

@@ -8,11 +8,12 @@ import {
 import { JsonStore } from "../json-store";
 import { createLogger } from "../log";
 import { getAgentDir } from "../session-engine/sdk";
+import { droneDir } from "../storage/drone-dir";
 
 const log = createLogger("institutional");
 
 function configPath(): string {
-	return join(getAgentDir(), "institutional.json");
+	return join(droneDir(getAgentDir()), "institutional.json");
 }
 
 function store(): JsonStore<InstitutionalConfig> {

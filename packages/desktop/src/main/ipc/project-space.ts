@@ -22,7 +22,7 @@ function assertMainFrame(event: unknown, method: string): void {
 		throw new Error(`Project space ${method} requires the application main frame`);
 }
 
-/** 项目名册（agentDir/drone-projects.json）、课题元数据（项目 .pi/project-space.json）与项目 AGENTS.md：只写已登记、已信任的项目。 */
+/** 项目名册（agentDir/drone/drone-projects.json）、课题元数据（项目 .pi/project-space.json）与项目 AGENTS.md：只写已登记、已信任的项目。 */
 export function registerProjectSpaceIpc(
 	services: Pick<BackendServices, "sessions" | "computeAdapter">,
 	roster: ProjectRoster = createProjectRoster({

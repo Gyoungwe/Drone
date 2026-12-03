@@ -362,7 +362,7 @@ export class PackageService implements PackageServicePort {
 		}
 		if (deferred.length) {
 			receipt.deferredSessionIds = deferred;
-			receipt.effect = "next-session";
+			receipt.effect = "app-restart";
 			for (const sessionId of deferred) receipt.events.push(packageEvent("reload_deferred", sessionId));
 		}
 	}

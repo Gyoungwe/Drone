@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -44,7 +44,8 @@ function gate(
 	const agentDir = mkdtempSync(join(tmpdir(), "drone-allow-chain-agent-"));
 	// Outside the temp zone (never created), so `rm x` is not exempted as a temporary-folder delete
 	const projectRoot = join(homedir(), `.drone-allow-chain-${process.pid}`, "project");
-	writeFileSync(join(agentDir, "permissions.json"), JSON.stringify({ rules }));
+	mkdirSync(join(agentDir, "drone"), { recursive: true });
+	writeFileSync(join(agentDir, "drone", "permissions.json"), JSON.stringify({ rules }));
 	for (const pattern of remembered) addAllowedPattern(agentDir, projectRoot, pattern);
 	const prompts: Prompt[] = [];
 	const { gate: extension } = makePermissionGateExtensions(agentDir, {

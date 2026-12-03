@@ -121,7 +121,7 @@ it("orders by when the review was dispatched, not when its work ended", async ()
 describe("the run index is not signed: editing it outside Drone does not bring back an earlier pass", () => {
 	/** Rewrite bot-runs.json with plain file operations, the way a shell outside Drone would. */
 	const editRuns = async (agentDir: string, edit: (runs: BotRunRecord[]) => BotRunRecord[]) => {
-		const path = join(agentDir, "bot-runs.json");
+		const path = join(agentDir, "drone", "bot-runs.json");
 		const file = JSON.parse(await readFile(path, "utf8")) as { v: 1; runs: BotRunRecord[] };
 		await writeFile(path, JSON.stringify({ ...file, runs: edit(file.runs) }));
 	};

@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { PERMISSION_SELF_PROTECTION_PATTERNS, type PermissionSettingsIssue } from "@drone/shared";
 import { createLogger } from "../log";
+import { droneDir } from "../storage/drone-dir";
 import {
 	matchPattern,
 	type PermissionAction,
@@ -13,7 +14,7 @@ import {
 const log = createLogger("permission-rules");
 
 /**
- * 权限配置读取：~/.pi/agent/permissions.json（enabled + outside + rules），
+ * 权限配置读取：~/.pi/agent/drone/permissions.json（enabled + outside + rules），
  * 文件规则按工具粒度替换默认；非法内容回退默认配置。
  * enabled 仅手改文件可关（UI 已无入口，spec permission-mode D7 隐藏逃生舱）；本模块不感知会话权限模式（D1：内存态）。
  */
@@ -157,7 +158,7 @@ export function parseConfig(raw: unknown): Partial<PermissionConfig> {
 }
 
 export function permissionConfigPath(agentDir: string): string {
-	return join(agentDir, "permissions.json");
+	return join(droneDir(agentDir), "permissions.json");
 }
 
 /** 设置页写盘的 JSON 对象：用户可见字段 + 调用方给定的 enabled（保留文件原值，页面不编辑它） */

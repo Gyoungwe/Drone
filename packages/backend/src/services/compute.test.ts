@@ -65,7 +65,7 @@ describe("ComputeService", () => {
 		expect((await service.status(first.jobId)).status).toBe("succeeded");
 		const events = await service.listEvents(first.jobId);
 		expect(events.some((event) => event.type === "error")).toBe(true);
-		const journal = await readFile(join(root, "compute", "events", `${first.jobId}.jsonl`), "utf8");
+		const journal = await readFile(join(root, "drone", "compute", "events", `${first.jobId}.jsonl`), "utf8");
 		expect(
 			journal
 				.trim()
