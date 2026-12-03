@@ -81,12 +81,7 @@ describe("HandoffsContract", () => {
 	it("names one channel per method and the change event", () => {
 		expect(
 			Object.keys(HandoffsContract.methods).map((method) => channelOf(HandoffsContract, method)),
-		).toEqual([
-			"handoffs:get",
-			"handoffs:list",
-			"handoffs:markHandled",
-			"handoffs:signingStatus",
-		]);
+		).toEqual(["handoffs:get", "handoffs:list", "handoffs:markHandled", "handoffs:signingStatus"]);
 		expect(channelOf(HandoffsContract, "changed")).toBe("handoffs:changed");
 	});
 
