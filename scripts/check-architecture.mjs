@@ -87,7 +87,12 @@ function scanSdkImports(file, text, rel, findings) {
 		const specifier = match.slice(1).find(Boolean);
 		// Tests intentionally exercise the SDK boundary directly; production
 		// runtime imports remain restricted to the session-engine gateway.
-		const allowed = isTest || rel.startsWith("packages/backend/src/session-engine/");
+		// drone-harness is a Pi package that Pi itself loads: Pi supplies its
+		// public entry (getAgentDir and friends) as a peer, so only that entry is
+		// allowed there (T768c). R10 keeps the rest of the harness boundary.
+		const harnessPiEntry =
+			rel.startsWith("packages/harness/src/") && specifier === "@earendil-works/pi-coding-agent";
+		const allowed = isTest || harnessPiEntry || rel.startsWith("packages/backend/src/session-engine/");
 		if (!allowed) addFinding(findings, "R1", file, lineNumber(text, offset), `runtime import ${specifier}`);
 	}
 }
@@ -175,6 +180,17 @@ function scanDomainRules(file, text, rel, domain, findings) {
 		for (const match of text.matchAll(forbidden)) {
 			const offset = match.index ?? 0;
 			addFinding(findings, "R7", file, lineNumber(text, offset), `compute import ${match[1]}`);
+		}
+	}
+
+	// R10: drone-harness is a standalone Pi package (T768c). It may use Pi's public
+	// API, typebox and Node only: no Drone package, no first-party extension, no Electron.
+	if (rel.startsWith("packages/harness/")) {
+		const forbidden =
+			/(?:from\s*["']|import\s*\(\s*["']|require\s*\(\s*["'])(@drone\/[^"']+|@gyoungwe\/[^"']+|electron)(?=["'/])/g;
+		for (const match of text.matchAll(forbidden)) {
+			const offset = match.index ?? 0;
+			addFinding(findings, "R10", file, lineNumber(text, offset), `harness import ${match[1]}`);
 		}
 	}
 

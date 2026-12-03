@@ -35,7 +35,7 @@ test("architecture checker reports a new renderer Pi SDK import", async () => {
 		const checkerSource = await readFile(checker, "utf8");
 		assert.match(
 			checkerSource,
-			/const allowed = isTest \|\| rel\.startsWith\("packages\/backend\/src\/session-engine\/"\)/,
+			/const allowed = isTest \|\| harnessPiEntry \|\| rel\.startsWith\("packages\/backend\/src\/session-engine\/"\)/,
 			"Pi SDK runtime imports must stay inside session-engine",
 		);
 	} finally {
@@ -105,6 +105,20 @@ function bridgeFinding(name, file = "a.ts", line = 1) {
 function bridgeSource(name) {
 	return `export const bridge = Symbol.for("drone.${name}");\n`;
 }
+
+test("drone-harness may import Pi's public entry but no Drone package, extension or Electron (R1/R10)", async (t) => {
+	const { run, put } = await fixtureRepo(t, [], {});
+	await put("packages/harness/src/ok.ts", 'import { getAgentDir } from "@earendil-works/pi-coding-agent";\n');
+	assert.equal((await run()).code, 0);
+	await put(
+		"packages/harness/src/bad.ts",
+		'import { x } from "@drone/shared";\nimport "@earendil-works/pi-ai";\n',
+	);
+	const result = await run();
+	assert.equal(result.code, 1);
+	assert.match(result.stderr, /R10 packages\/harness\/src\/bad\.ts:1 — harness import @drone\/shared/);
+	assert.match(result.stderr, /R1 packages\/harness\/src\/bad\.ts:2 — runtime import @earendil-works\/pi-ai/);
+});
 
 test("--update-baseline drops fixed findings and refreshes line numbers", async (t) => {
 	const { run, readBaseline } = await fixtureRepo(t, [bridgeFinding("kept"), bridgeFinding("fixed")], {

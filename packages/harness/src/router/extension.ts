@@ -1,0 +1,187 @@
+import { existsSync } from "node:fs";
+import { dirname } from "node:path";
+import type {
+	BeforeAgentStartEvent,
+	BeforeAgentStartEventResult,
+	ExtensionAPI,
+	ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { classifyTurn, createJev } from "../models/jev.ts";
+import { DEFAULT_JEV_THRESHOLD, type ModelSettings, resolveModelSettings } from "../models/settings.ts";
+import { diagnosticLines } from "./classify.ts";
+import { type RouterOptions, residentSkillNames, resolveRouterConfig } from "./config.ts";
+import { domainById } from "./domains.ts";
+import { assertDomainIds, expandDomains, expandedDomains } from "./expand.ts";
+import { namedSkills, ruleHint, splitPrompt } from "./hint.ts";
+import { hintText, renderDomain } from "./render.ts";
+import {
+	createRouterState,
+	formatChange,
+	LOAD_TOOL,
+	newDiagnostics,
+	pinnedSkillNames,
+	type RouterState,
+	refreshIndex,
+	requireConfig,
+	visibleSkills,
+} from "./router.ts";
+import { directorySkillFile } from "./store.ts";
+import { startPolling, watchedPaths } from "./watch.ts";
+
+export const HINT_MESSAGE = "drone-route-hint";
+/** E1 default: rule hints at or above the threshold are injected; below it Jev is asked (with the user's key). */
+export const HINT_THRESHOLD = DEFAULT_JEV_THRESHOLD;
+
+function domainsOf(ids: Iterable<string>) {
+	return [...ids].flatMap((id) => {
+		const domain = domainById(id);
+		return domain ? [domain] : [];
+	});
+}
+
+interface TurnRoute {
+	namedNames: Set<string>;
+	hint?: { domains: string[]; expanded: boolean; details: Record<string, unknown> };
+}
+
+/**
+ * D4 fallback: the rule layer could not tell, so only the user's own sentence goes to Jev — and only when the
+ * user supplied a key. The sentence is never logged or written to the index; `details` carry no text.
+ */
+async function jevHint(ctx: ExtensionContext, settings: ModelSettings, text: string) {
+	const jev = await createJev(ctx.modelRegistry, settings);
+	const answer = jev ? await classifyTurn(jev, text, settings.threshold) : undefined;
+	return answer ? { domains: [answer.domain], confidence: answer.confidence } : undefined;
+}
+
+/** D4 rule hint (with the Jev fallback) and D7 named-skill expansion for one user turn. */
+async function routeTurn(
+	pi: ExtensionAPI,
+	state: RouterState,
+	ctx: ExtensionContext,
+	prompt: string,
+	expanded: Set<string>,
+): Promise<TurnRoute> {
+	const named = namedSkills(prompt, state.entries);
+	const namedNames = new Set(named.map((entry) => entry.name));
+	if (named.length) {
+		const domains = [...new Set(named.map((entry) => entry.domain))];
+		const fresh = domains.filter((id) => !expanded.has(id));
+		if (fresh.length) expandDomains(pi, state.entries, fresh, "named");
+		for (const id of fresh) expanded.add(id);
+		const details = { v: 1, domains, source: "named", confidence: 1, named: [...namedNames] };
+		return { namedNames, hint: { domains, expanded: true, details } };
+	}
+	const text = splitPrompt(prompt).text;
+	const rule = ruleHint(text);
+	const settings = resolveModelSettings(pi, requireConfig(state).models);
+	const hint =
+		rule && rule.confidence >= settings.threshold
+			? { ...rule, source: "rule" }
+			: await jevHint(ctx, settings, text).then((jev) => (jev ? { ...jev, source: "jev" } : undefined));
+	if (!hint) return { namedNames };
+	const details = {
+		v: 1,
+		domains: hint.domains,
+		source: hint.source,
+		confidence: hint.confidence,
+		named: [],
+	};
+	return { namedNames, hint: { domains: hint.domains, expanded: false, details } };
+}
+
+async function beforeAgentStart(
+	pi: ExtensionAPI,
+	state: RouterState,
+	event: BeforeAgentStartEvent,
+	ctx: ExtensionContext,
+): Promise<BeforeAgentStartEventResult | undefined> {
+	const options = event.systemPromptOptions;
+	const loaded = options.skills ?? [];
+	await refreshIndex(pi, state, loaded, ctx.modelRegistry);
+	for (const line of newDiagnostics(state)) ctx.ui.notify(`能力索引：${line}`, "warning");
+	const expanded = expandedDomains(ctx.sessionManager.getBranch());
+	const turn: TurnRoute =
+		event.messageType === "user"
+			? await routeTurn(pi, state, ctx, event.prompt, expanded)
+			: { namedNames: new Set() };
+	options.skills = visibleSkills(loaded, state, {
+		resident: new Set([...residentSkillNames(loaded.map((skill) => skill.name)), ...pinnedSkillNames(state)]),
+		domains: expanded,
+		named: turn.namedNames,
+	});
+	if (!turn.hint) return undefined;
+	const content = hintText(domainsOf(turn.hint.domains), turn.hint.expanded);
+	return { message: { customType: HINT_MESSAGE, content, display: false, details: turn.hint.details } };
+}
+
+function registerLoadTool(pi: ExtensionAPI, state: RouterState): void {
+	pi.registerTool({
+		name: LOAD_TOOL,
+		label: "Capability load",
+		description:
+			"Expand capability domains listed in the capability-directory skill: returns each domain's skills (exact SKILL.md paths), tools and MCP servers, and activates the domain's tools.",
+		promptSnippet: "Expand a capability domain to list its skills and activate its tools",
+		parameters: Type.Object({
+			domains: Type.Array(Type.String(), {
+				minItems: 1,
+				description: "Domain ids from capability-directory",
+			}),
+			task: Type.Optional(Type.String({ description: "What the domain is needed for" })),
+		}),
+		async execute(_toolCallId, params) {
+			assertDomainIds(params.domains);
+			const record = expandDomains(pi, state.entries, params.domains, "capability_load");
+			const text = domainsOf(record.domains)
+				.map((domain) => renderDomain(domain, state.entries))
+				.join("\n");
+			const activated = record.activated.length ? `\nActivated tools: ${record.activated.join(", ")}` : "";
+			return { content: [{ type: "text", text: `${text}${activated}` }], details: record };
+		},
+	});
+}
+
+/** Registers the router: index upkeep, level-0 directory, `capability_load`, hints and `/capability-reindex`. */
+export function registerRouter(pi: ExtensionAPI, options: RouterOptions = {}): void {
+	const state = createRouterState();
+	pi.on("session_start", async (_event, ctx) => {
+		state.config ??= await resolveRouterConfig(options);
+		state.dirty = true;
+		const config = state.config;
+		state.stopPolling ??= startPolling(
+			watchedPaths(config.agentDir, ctx.cwd, config.homeDir),
+			config.pollIntervalMs,
+			config.watcher,
+			() => {
+				state.dirty = true;
+			},
+		);
+	});
+	pi.on("resources_discover", async () => {
+		const file = directorySkillFile(requireConfig(state).indexDir);
+		return existsSync(file) ? { skillPaths: [dirname(dirname(file))] } : undefined;
+	});
+	pi.on("before_agent_start", (event, ctx) => beforeAgentStart(pi, state, event, ctx));
+	pi.on("session_shutdown", async () => {
+		state.stopPolling?.();
+		state.stopPolling = undefined;
+	});
+	registerLoadTool(pi, state);
+	pi.registerCommand("capability-reindex", {
+		description: "Rebuild the capability index and report what changed",
+		handler: async (_args, ctx) => {
+			const change = await refreshIndex(
+				pi,
+				state,
+				ctx.getSystemPromptOptions().skills ?? [],
+				ctx.modelRegistry,
+				true,
+			);
+			ctx.ui.notify(formatChange(change), "info");
+			const problems = diagnosticLines(state.entries);
+			for (const line of problems) state.warned.add(line);
+			if (problems.length) ctx.ui.notify(`能力索引诊断：\n${problems.join("\n")}`, "warning");
+		},
+	});
+}

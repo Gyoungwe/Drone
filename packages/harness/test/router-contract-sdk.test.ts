@@ -1,0 +1,146 @@
+/** Contract tests against plain Pi: routing, the directory, `capability_load`, hints and index upkeep. */
+import { statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
+import { expect, it } from "vitest";
+import { registerRouter } from "../src/index.ts";
+import { EXPANDED_ENTRY } from "../src/router/expand.ts";
+import type { PollWatcher } from "../src/router/watch.ts";
+import { readIndexNames, roots, setup, skillNames, writeSkill } from "./sdk-session.ts";
+
+it("works with only skills installed: level 0 lists the directory and resident skills, not the long tail", async () => {
+	const { session, faux, indexDir, late } = await setup();
+	faux.setResponses([fauxAssistantMessage("ok")]);
+	await session.prompt("你好");
+	expect(skillNames(session)).toEqual(["capability-directory", "research-vault"]);
+	expect(JSON.stringify(session.messages)).toMatch(/single-cell-omics 单细胞与转录组\(1\)/);
+	expect(await readIndexNames(indexDir)).toEqual(
+		expect.arrayContaining([
+			"skill:scanpy-clustering",
+			"skill:volcano-plot-figures",
+			"connector:zotero-library",
+		]),
+	);
+	expect(await readIndexNames(indexDir)).not.toContain("connector:late-connector");
+	expect(String(late.error)).toMatch(/after the request completed/);
+	expect(await readFile(join(indexDir, "domains", "knowledge-base.md"), "utf8")).toMatch(/zotero-library/);
+});
+
+it("capability_load expands a domain: exact paths come back and its skills are listed from then on", async () => {
+	const { session, faux, scanpy } = await setup();
+	faux.setResponses([
+		fauxAssistantMessage(fauxToolCall("capability_load", { domains: ["single-cell-omics"] }), {
+			stopReason: "toolUse",
+		}),
+		fauxAssistantMessage("loaded"),
+		fauxAssistantMessage("next"),
+	]);
+	await session.prompt("hello");
+	const result = session.messages.find((message) => message.role === "toolResult");
+	expect(JSON.stringify(result)).toContain(scanpy);
+	await session.prompt("继续");
+	expect(skillNames(session)).toContain("scanpy-clustering");
+	expect(skillNames(session)).not.toContain("volcano-plot-figures");
+});
+
+it("rejects unknown domains as a tool error", async () => {
+	const { session, faux } = await setup();
+	faux.setResponses([
+		fauxAssistantMessage(fauxToolCall("capability_load", { domains: ["nope"] }), { stopReason: "toolUse" }),
+		fauxAssistantMessage("done"),
+	]);
+	await session.prompt("hello");
+	const result = session.messages.find((message) => message.role === "toolResult");
+	expect(result).toMatchObject({ isError: true });
+	expect(JSON.stringify(result)).toMatch(/Unknown capability domain/);
+});
+
+it("injects a rule hint for a specific topic before the model answers, not after the run", async () => {
+	const { session, faux } = await setup();
+	faux.setResponses([fauxAssistantMessage("ok")]);
+	await session.prompt("帮我做单细胞聚类分析");
+	const roles = session.messages
+		.filter((message) => message.role !== "system")
+		.map((message) => (message.role === "custom" ? `custom:${message.customType}` : message.role));
+	expect(roles).toEqual(["user", "custom:drone-route-hint", "assistant"]);
+	const hint = session.messages.find((message) => message.role === "custom");
+	expect(hint).toMatchObject({
+		display: false,
+		details: { v: 1, domains: ["single-cell-omics"], source: "rule" },
+	});
+});
+
+it("expands the domain of a skill the user names (D7) without a model round trip", async () => {
+	const { session, faux } = await setup();
+	faux.setResponses([fauxAssistantMessage("ok")]);
+	await session.prompt("用 volcano-plot-figures 画火山图");
+	expect(skillNames(session)).toContain("volcano-plot-figures");
+	const expanded = session.sessionManager
+		.getBranch()
+		.filter((entry) => entry.type === "custom" && entry.customType === EXPANDED_ENTRY);
+	expect(expanded).toMatchObject([{ data: { v: 1, domains: ["figures-presentation"], via: "named" } }]);
+});
+
+it("picks up a newly added skill after reload and on /capability-reindex", async () => {
+	const { session, faux, agentDir, indexDir } = await setup();
+	faux.setResponses([fauxAssistantMessage("one"), fauxAssistantMessage("two")]);
+	await session.prompt("hi");
+	expect(await readIndexNames(indexDir)).not.toContain("skill:gget-lookup");
+	await writeSkill(agentDir, "gget-lookup", "Query Ensembl and UniProt with gget.");
+	await session.reload();
+	await session.prompt("hi again");
+	expect(await readIndexNames(indexDir)).toContain("skill:gget-lookup");
+	expect(await readFile(join(indexDir, "domains", "bio-databases.md"), "utf8")).toMatch(/gget-lookup/);
+	await writeSkill(agentDir, "pymatgen-crystals", "Crystal structure analysis with pymatgen.");
+	await session.reload();
+	await session.prompt("/capability-reindex");
+	expect(await readIndexNames(indexDir)).toContain("skill:pymatgen-crystals");
+});
+
+it("marks the index dirty on a poll hit and rebuilds on the next turn, in a configurable index directory", async () => {
+	const listeners = new Map<string, Parameters<PollWatcher["watchFile"]>[2]>();
+	const watcher: PollWatcher = {
+		watchFile: (path, _options, listener) => listeners.set(path, listener),
+		unwatchFile: (path) => listeners.delete(path),
+	};
+	const late: { register?: () => void } = {};
+	const custom = join(tmpdir(), `drone-harness-custom-${process.pid}-${Date.now()}`);
+	roots.push(custom);
+	const { session, faux, agentDir } = await setup(
+		[
+			(pi) => registerRouter(pi, { indexDir: custom, watcher }),
+			(pi) => {
+				late.register = () =>
+					pi.registerTool({
+						name: "plot_volcano",
+						label: "Volcano",
+						description: "Draw a volcano plot figure.",
+						parameters: Type.Object({}),
+						execute: async () => ({ content: [{ type: "text", text: "ok" }], details: {} }),
+					});
+			},
+		],
+		false,
+	);
+	faux.setResponses([
+		fauxAssistantMessage("one"),
+		fauxAssistantMessage("two"),
+		fauxAssistantMessage("three"),
+	]);
+	await session.prompt("hi");
+	expect(await readIndexNames(custom)).not.toContain("tool:plot_volcano");
+	late.register?.();
+	await session.prompt("hi");
+	expect(await readIndexNames(custom)).not.toContain("tool:plot_volcano");
+	const skills = join(agentDir, "skills");
+	const hit = listeners.get(skills);
+	if (!hit) throw new Error(`skills directory not polled: ${[...listeners.keys()].join(", ")}`);
+	const stat = statSync(skills);
+	hit({ ...stat, mtimeMs: stat.mtimeMs + 1 } as typeof stat, stat);
+	await session.prompt("hi");
+	expect(await readIndexNames(custom)).toContain("tool:plot_volcano");
+	expect(await readFile(join(custom, "domains", "figures-presentation.md"), "utf8")).toMatch(/plot_volcano/);
+});
