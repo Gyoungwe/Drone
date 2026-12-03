@@ -157,7 +157,7 @@
   MCP `getMcpConfig / getMcpStatus`（+ `onMcpEvent`）、连接器状态 `getZoteroStatus / getInstitutionalStatus`、插件 `useCatalogStore.configuredPackages`、名册 `useBotsStore.load(cwd)`。
 - 行模型（`skills/capability-items.ts`，纯函数）：`buildInstalled(sources, language, t) → CapItem[]`
   `{ id, category, name, type, description, assign: Assignment | null, noStrip?, warn?, address?, config?, remove?, briefInput?, brief? }`；`filterItems / countByCategory / assignContext`。
-  推荐 `buildRecommended(mcpConfig, catalog, configured, language) → RecItem[]`（MCP 预设 `addMcpPreset` + pi.dev 目录扩展包 `installCatalogPackage`，已装标「已添加」）。
+  推荐 `buildRecommended(mcpConfig, catalog, configured, language) → RecItem[]`（MCP 预设 `addMcpPreset` + pi.dev 目录扩展包 `installCatalogPackage`，已装标「已添加」）；扩展包「添加」先用确认弹窗模板显示包名 · 版本 · 来源与同进程说明（`plugin.installTitle` / `plugin.inProcess`），确认后才装。
 - 点亮即分配（`skills/assignment.ts`，纯函数；写回走 `getPi().getBot` → `saveBotPatch`，自带的先复制成用户版，项目 bot 只读置灰）：
   技能 → `skills`（子 bot 缺省或空 = 无；主 bot 缺省 = 全部，熄灭写「全部技能名 − 它」；scout 不出现）；
   MCP → `mcpServers`（缺省或空 = 全部；熄灭写「全部服务名 − 它」；最后一个不可熄灭，按钮置灰并提示）；

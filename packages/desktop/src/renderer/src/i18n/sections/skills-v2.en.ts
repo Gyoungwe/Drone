@@ -127,6 +127,7 @@ export const enSkillsV2: typeof zhSkillsV2 = {
 		browse: "Choose folder…",
 		browseFile: "Choose file…",
 		install: "Install plugin",
+		installTitle: "Install “{name}” {version}?",
 		installing: "Installing…",
 		installed: "Plugin installed",
 		resolved: "Source",

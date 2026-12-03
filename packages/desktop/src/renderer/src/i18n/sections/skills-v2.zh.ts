@@ -111,6 +111,7 @@ export const zhSkillsV2 = {
 		browse: "选择文件夹…",
 		browseFile: "选择文件…",
 		install: "安装插件",
+		installTitle: "安装「{name}」{version}？",
 		installing: "安装中…",
 		installed: "插件已安装",
 		resolved: "来源",
