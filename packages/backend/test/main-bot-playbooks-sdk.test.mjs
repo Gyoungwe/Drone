@@ -87,8 +87,8 @@ it("names the playbooks in the role and lists their verified files", async () =>
 		expect(skill?.filePath).toBe(path);
 		expect(await readFile(path, "utf8")).toContain("## Steps");
 	}
-	expect(text).toContain(`dispatch record ${join(agentDir, "bot-dispatch.json")}`);
-	expect(text).toContain(`handoff records in ${join(agentDir, "bot-handoffs")}`);
+	expect(text).toContain(`dispatch record ${join(agentDir, "drone", "bot-dispatch.json")}`);
+	expect(text).toContain(`handoff records in ${join(agentDir, "drone", "bot-handoffs")}`);
 	// The other bots' playbooks are not the main session's skills.
 	const names = skillsOf(session).map((entry) => entry.name);
 	expect(names).not.toContain("differential-expression");
@@ -121,7 +121,7 @@ it("drops a playbook changed after the manifest was built, keeping the others", 
 	expect(session.systemPrompt).not.toContain("INJECTED");
 });
 
-it("keeps the bundled playbooks when user or project skills reuse their names", async () => {
+it("lets a same-named user or project skill take a playbook's name, as in plain Pi (T762)", async () => {
 	const { session, bots } = await host({
 		sameName: [
 			["agent/skills", "main-delegate"],
@@ -132,7 +132,7 @@ it("keeps the bundled playbooks when user or project skills reuse their names", 
 	});
 	for (const name of PLAYBOOKS) {
 		const skills = skillsOf(session).filter((entry) => entry.name === name);
-		expect(skills.map((entry) => entry.filePath)).toEqual([join(bots, "playbooks", name, "SKILL.md")]);
+		expect(skills).toHaveLength(1);
+		expect(skills[0].filePath).not.toBe(join(bots, "playbooks", name, "SKILL.md"));
 	}
-	expect(session.systemPrompt).not.toContain("IMPOSTOR");
 });

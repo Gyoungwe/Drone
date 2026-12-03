@@ -101,7 +101,7 @@ async function backendFor(paths, options = {}) {
 	const faux = fauxProvider({ provider: "bot-mode-offline", tokensPerSecond: 0 });
 	modelRuntime.registerNativeProvider(faux.provider);
 	vi.spyOn(modelRuntime, "hasConfiguredAuth").mockReturnValue(true);
-	const memory = new MemoryStore(join(paths.agentDir, "memory", "memory.db"));
+	const memory = new MemoryStore(join(paths.agentDir, "drone", "memory", "memory.db"));
 	const holder = {};
 	const extensionRoot = options.readOnlyPlugins ? await readOnlyExtensionRoot(paths.root) : undefined;
 	const backend = new SessionService({

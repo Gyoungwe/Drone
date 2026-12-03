@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { HostProfile } from "@drone/compute";
+import { droneDir } from "../storage/drone-dir";
 import { ComputeTransportError } from "./compute-operation-lifetime";
 import { type DefaultComputeExecutorOptions, expandHome } from "./runner-helpers";
 
@@ -152,7 +153,7 @@ export class HostKeyPolicy {
 	) {}
 
 	private get dronePath(): string {
-		return expandHome(this.options.knownHostsPath ?? join(this.agentDir, "compute", "known_hosts"));
+		return expandHome(this.options.knownHostsPath ?? join(droneDir(this.agentDir), "compute", "known_hosts"));
 	}
 
 	async verify(host: HostProfile, key: Buffer): Promise<boolean> {

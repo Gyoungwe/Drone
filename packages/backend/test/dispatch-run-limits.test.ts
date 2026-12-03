@@ -114,12 +114,12 @@ it("app exit aborts running background work and writes nothing more; the restart
 	await dispatcher.start();
 	await deliver(dispatcher, trigger("literature"));
 	await vi.waitFor(() => expect(started).toEqual(["general#1"]), { interval: 5 });
-	const before = await readFile(join(agentDir, DISPATCH_FILE), "utf8");
+	const before = await readFile(join(agentDir, "drone", DISPATCH_FILE), "utf8");
 	dispatcher.stop();
 	expect(signals[0]?.aborted).toBe(true);
 	await dispatcher.idle();
 	await new Promise((resolve) => setTimeout(resolve, 20));
-	expect(await readFile(join(agentDir, DISPATCH_FILE), "utf8")).toBe(before);
+	expect(await readFile(join(agentDir, "drone", DISPATCH_FILE), "utf8")).toBe(before);
 	const restarted = new HostDispatcher(new DispatchStore(agentDir), host);
 	cleanups.push(() => restarted.stop());
 	await restarted.start();

@@ -53,9 +53,7 @@ extraResources:
     to: "pi-package/dist/modes/interactive/theme"
   - from: "../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/assets"
     to: "pi-package/dist/modes/interactive/assets"
-  # 内置协作 skill（channel-pickup/design-handoff）：additionalSkillPaths 扫描，与 UI 插件目录分列
-  - from: "resources/skills"
-    to: "skills"
+  # 开发协作 skill（resources/skills：channel-pickup/design-handoff）只在开发版加载，安装包不带（T762）
   # Bundled bot definitions (read-only): main reads them via process.resourcesPath/bots; upgrades replace
   # them, and a user-level definition with the same id overrides one until the user deletes it.
   - from: "resources/bots"

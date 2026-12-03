@@ -37,12 +37,14 @@ const terminalOnly = [
 	"getToolsExpanded",
 	"setToolsExpanded",
 ];
-it("the real SDK observes all 28 Desktop UI capabilities truthfully and keeps read working after rejected tools/hooks", async () => {
+it("the real SDK degrades terminal-only UI like RPC mode, closes cleanly, and keeps read working", async () => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-ui-capabilities-")));
 	const agentDir = join(root, "agent");
 	await mkdir(agentDir);
 	await writeFile(join(root, "source.txt"), "ordinary read after UI rejection");
 	let session;
+	let shutdownHookRan = false;
+	const engine = new SessionEngine();
 	const results = {},
 		hookErrors = [],
 		notices = [],
@@ -67,6 +69,12 @@ it("the real SDK observes all 28 Desktop UI capabilities truthfully and keeps re
 			extensionFactories: [
 				(pi) => {
 					pi.on("before_agent_start", (_event, ctx) => ctx.ui.setTitle("unavailable terminal title"));
+					// pi-subagents (T759) touches setWidget on shutdown; it must not block closing.
+					pi.on("session_shutdown", (_event, ctx) => {
+						ctx.ui.setWidget("subagents", ["running"]);
+						ctx.ui.setWorkingVisible(false);
+						shutdownHookRan = true;
+					});
 					pi.registerTool({
 						name: "ui_probe",
 						label: "UI probe",
@@ -165,8 +173,7 @@ it("the real SDK observes all 28 Desktop UI capabilities truthfully and keeps re
 		const toolResults = session.messages.filter((message) => message.role === "toolResult");
 		expect(toolResults).toHaveLength(21);
 		for (const result of toolResults.slice(0, 19)) {
-			expect(result.isError).toBe(true);
-			expect(JSON.stringify(result.content)).toContain("Drone Desktop does not support terminal");
+			expect(result.isError).toBe(false);
 		}
 		expect(toolResults[19].isError).toBe(false);
 		expect(toolResults[20].isError).toBe(false);
@@ -185,13 +192,15 @@ it("the real SDK observes all 28 Desktop UI capabilities truthfully and keeps re
 			{ key: "research", text: "live research" },
 			{ key: "research", text: undefined },
 		]);
-		expect(hookErrors).toHaveLength(1);
-		expect(hookErrors[0].error).toContain("setTitle");
+		expect(hookErrors).toEqual([]);
 		expect(await readFile(session.sessionFile, "utf8")).not.toContain("live research");
+		await engine.dispose(session);
+		expect(shutdownHookRan).toBe(true);
+		expect(hookErrors).toEqual([]);
 	} finally {
 		asks.dispose();
 		permission.dispose();
-		if (session) await new SessionEngine().dispose(session);
+		if (session) await engine.dispose(session);
 		vi.restoreAllMocks();
 		await rm(root, { recursive: true, force: true });
 	}

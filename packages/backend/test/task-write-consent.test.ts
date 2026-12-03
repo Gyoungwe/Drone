@@ -1,4 +1,4 @@
-import { link, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -48,11 +48,13 @@ it.each(["default", "deny", "pattern-ask", "outside"])(
 		const root = await fixture(),
 			agent = await fixture(),
 			outside = await fixture();
-		if (mode === "deny" || mode === "pattern-ask")
+		if (mode === "deny" || mode === "pattern-ask") {
+			await mkdir(join(agent, "drone"), { recursive: true });
 			await writeFile(
-				join(agent, "permissions.json"),
+				join(agent, "drone", "permissions.json"),
 				JSON.stringify({ rules: { write: mode === "deny" ? "deny" : { "*": "ask" } } }),
 			);
+		}
 		const hooks: Record<string, (...args: any[]) => any> = {};
 		const confirm = vi.fn(async () => false);
 		const pi: any = {

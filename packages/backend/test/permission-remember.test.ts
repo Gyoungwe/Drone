@@ -24,8 +24,9 @@ function project() {
 	const root = join(base, "project");
 	mkdirSync(agentDir);
 	mkdirSync(root);
+	mkdirSync(join(agentDir, "drone"), { recursive: true });
 	writeFileSync(
-		join(agentDir, "permissions.json"),
+		join(agentDir, "drone", "permissions.json"),
 		JSON.stringify({ rules: { bash: { "*": "allow", "git push*": "ask" } } }),
 	);
 	return { agentDir, root };
@@ -164,8 +165,9 @@ describe("existing workspaces.json records", () => {
 			projects: { [at.root]: { roots: [extra], allowed: ["bash: git push*", `write: ${extra}/*`] } },
 		};
 		writeFileSync(workspaceConfigPath(at.agentDir), JSON.stringify(legacy));
+		mkdirSync(join(at.agentDir, "drone"), { recursive: true });
 		writeFileSync(
-			join(at.agentDir, "permissions.json"),
+			join(at.agentDir, "drone", "permissions.json"),
 			JSON.stringify({ rules: { bash: { "*": "allow", "git push*": "ask", "npm publish*": "ask" } } }),
 		);
 		const s = session(at, "allowAlways");

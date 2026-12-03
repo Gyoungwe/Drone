@@ -50,7 +50,7 @@ async function host() {
 	const faux = fauxProvider({ provider: "review-gate-offline", tokensPerSecond: 0 });
 	modelRuntime.registerNativeProvider(faux.provider);
 	vi.spyOn(modelRuntime, "hasConfiguredAuth").mockReturnValue(true);
-	const memory = new MemoryStore(join(agentDir, "memory", "memory.db"));
+	const memory = new MemoryStore(join(agentDir, "drone", "memory", "memory.db"));
 	const backend = new SessionService({
 		projectTrust: false,
 		lazyCapabilities: false,
@@ -268,7 +268,7 @@ it("refuses the delivered result again once its review record is changed outside
 	const { backend, faux, session } = await host();
 	const state = { seen: {}, file: "" };
 	state.evidence = () => ({ kind: "file", path: state.file, label: "result table" });
-	const handoffsDir = join(backend.bots.agentDir(), "bot-handoffs");
+	const handoffsDir = join(backend.bots.agentDir(), "drone", "bot-handoffs");
 	/** Break the signature of the passing review record with plain file operations, then deliver again. */
 	const breakThenDeliver = () => {
 		for (const name of readdirSync(handoffsDir)) {

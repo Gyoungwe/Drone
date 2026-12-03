@@ -258,8 +258,8 @@ async function run() {
 	);
 
 	// Shipped skills plus the bundled bot definitions (extraResources bots → <resources>/bots).
-	const skillPaths = ["skills/channel-pickup/SKILL.md", "skills/design-handoff/SKILL.md"]
-		.concat("ui-plugins/skills/drone-ui-plugin/SKILL.md")
+	// channel-pickup/design-handoff are development-only and not shipped (T762).
+	const skillPaths = ["ui-plugins/skills/drone-ui-plugin/SKILL.md"]
 		.concat(["main", "literature", "knowledge", "analysis", "review"].map((id) => `bots/${id}.md`))
 		.map((rel) => `packages/desktop/resources/${rel}`);
 	const skillExistence = (

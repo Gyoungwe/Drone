@@ -34,8 +34,9 @@ async function run(label, { rewrite, script, extraTools = [], rules = {} }) {
 	vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
 	// Every fixture path is under the OS temporary directory; make the temporary zone ask so
 	// the user's decision is what separates the approved file from the rewritten one.
+	await mkdir(join(agentDir, "drone"), { recursive: true });
 	await writeFile(
-		join(agentDir, "permissions.json"),
+		join(agentDir, "drone", "permissions.json"),
 		JSON.stringify({ autoApproveProjectEdits: false, outside: { temporary: "ask" }, rules }),
 	);
 	const inside = join(cwd, "inside.txt"),

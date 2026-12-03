@@ -37,6 +37,7 @@ import type { SessionServicePort } from "./session-service-port";
 import type { LoginServicePort } from "./settings/login";
 import type { ModelSettingsServicePort } from "./settings/models";
 import type { SettingsServicePort } from "./settings/settings";
+import { droneDir, migrateDronePrivateFiles } from "./storage/drone-dir";
 import type { SshHostEntry } from "./tools/ssh";
 import { applyStoredZoteroLocalKey } from "./zotero/local-write";
 
@@ -136,7 +137,8 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 	void applyStoredZoteroLocalKey();
 	// The compute host registry is created after sessions; ssh tools read it lazily at execute time.
 	let listComputeHosts: (() => Promise<ComputeHost[]>) | null = null;
-	const memory = new MemoryStore(join(getAgentDir(), "memory", "memory.db"));
+	migrateDronePrivateFiles(getAgentDir());
+	const memory = new MemoryStore(join(droneDir(getAgentDir()), "memory", "memory.db"));
 	const backgroundJobs = createBackgroundJobsService({ agentDir: getAgentDir(), clock: () => new Date() });
 	runtime.registerDisposable?.({ dispose: () => memory.close() });
 	const sessions = new SessionService({

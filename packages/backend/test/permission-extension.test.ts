@@ -10,8 +10,8 @@ import type {
 	ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
-import type { PermissionAuditEntry } from "../src/permissions/audit";
-import { permissionAuditPath } from "../src/permissions/audit";
+import { type PermissionAuditEntry, permissionAuditPath } from "../src/permissions/audit";
+import { permissionConfigPath } from "../src/permissions/config";
 import { makePermissionGateExtensions, type PermissionConfirm } from "../src/permissions/extension";
 import { PermissionGate } from "../src/permissions/gate";
 import * as tmpZone from "../src/permissions/tmp-zone";
@@ -41,7 +41,7 @@ interface ConfirmCall {
 
 function makeAgentDir(): string {
 	const dir = mkdtempSync(join(tmpdir(), "pi-perm-ext-"));
-	mkdirSync(dir, { recursive: true });
+	mkdirSync(join(dir, "drone"), { recursive: true });
 	return dir;
 }
 
@@ -131,7 +131,7 @@ describe("permission-gate 扩展", () => {
 	it("deny 规则直接 block，不弹窗", async () => {
 		const dir = makeAgentDir();
 		writeFileSync(
-			join(dir, "permissions.json"),
+			permissionConfigPath(dir),
 			JSON.stringify({ rules: { bash: { "*": "allow", "git push *": "deny" } } }),
 		);
 		const { call, confirms } = makeHarness(dir, true);
@@ -143,7 +143,7 @@ describe("permission-gate 扩展", () => {
 
 	it("enabled=false 整体放行", async () => {
 		const dir = makeAgentDir();
-		writeFileSync(join(dir, "permissions.json"), JSON.stringify({ enabled: false }));
+		writeFileSync(permissionConfigPath(dir), JSON.stringify({ enabled: false }));
 		const { call, confirms } = makeHarness(dir, false);
 		await expect(call("bash", { command: "rm -rf /" })).resolves.toBeUndefined();
 		expect(confirms).toHaveLength(0);
@@ -193,7 +193,7 @@ describe("permission-gate 扩展", () => {
 
 	it("读写分离：outside.read=ask 收紧后界外读确认", async () => {
 		const dir = makeAgentDir();
-		writeFileSync(join(dir, "permissions.json"), JSON.stringify({ outside: { read: "ask" } }));
+		writeFileSync(permissionConfigPath(dir), JSON.stringify({ outside: { read: "ask" } }));
 		const root = join(dir, "proj");
 		mkdirSync(root, { recursive: true });
 		const { call, confirms } = makeHarness(dir, false, { projectRoot: root });
@@ -224,7 +224,7 @@ describe("permission-gate 扩展", () => {
 
 	it("项目记忆（allowAlways 持久化）：allowed 模式命中不再弹窗；deny 不可被记忆覆盖", async () => {
 		const dir = makeAgentDir();
-		writeFileSync(join(dir, "permissions.json"), JSON.stringify({ rules: { bash: { "*": "ask" } } }));
+		writeFileSync(permissionConfigPath(dir), JSON.stringify({ rules: { bash: { "*": "ask" } } }));
 		const root = join(dir, "proj");
 		mkdirSync(root, { recursive: true });
 		writeFileSync(
@@ -245,7 +245,7 @@ describe("permission-gate 扩展", () => {
 		await expect(call("write", { path: "/safe/notes.md" })).resolves.toBeUndefined();
 		// deny 规则不被记忆覆盖
 		writeFileSync(
-			join(dir, "permissions.json"),
+			permissionConfigPath(dir),
 			JSON.stringify({ rules: { bash: { "*": "ask", "npm test *": "deny" } } }),
 		);
 		await expect(call("bash", { command: "npm test -- --grep x" })).resolves.toMatchObject({ block: true });
@@ -283,7 +283,7 @@ describe("permission-gate 扩展", () => {
 
 	it("自定义工具吃工具名级规则", async () => {
 		const dir = makeAgentDir();
-		writeFileSync(join(dir, "permissions.json"), JSON.stringify({ rules: { my_tool: "deny" } }));
+		writeFileSync(permissionConfigPath(dir), JSON.stringify({ rules: { my_tool: "deny" } }));
 		const { call } = makeHarness(dir);
 		await expect(call("my_tool", { foo: 1 })).resolves.toMatchObject({ block: true });
 		await expect(call("other_tool", { foo: 1 })).resolves.toBeUndefined();
@@ -292,7 +292,7 @@ describe("permission-gate 扩展", () => {
 	it("ask 走 PermissionGate：allowAlways 后同模式不再弹窗", async () => {
 		const dir = makeAgentDir();
 		writeFileSync(
-			join(dir, "permissions.json"),
+			permissionConfigPath(dir),
 			JSON.stringify({ rules: { bash: { "*": "ask", "git *": "allow" } } }),
 		);
 		const extension = makePermissionGateExtensions(dir).gate;
@@ -355,7 +355,7 @@ describe("permission-gate 扩展", () => {
 
 	it("outside.temporary=ask 收紧：tmp 写与 tmp rm 目标从默认放行变确认", async () => {
 		const dir = makeAgentDir();
-		writeFileSync(join(dir, "permissions.json"), JSON.stringify({ outside: { temporary: "ask" } }));
+		writeFileSync(permissionConfigPath(dir), JSON.stringify({ outside: { temporary: "ask" } }));
 		const { call, confirms } = makeHarness(dir, false);
 		await expect(call("write", { path: `${resolve(tmpdir())}/x.ts` })).resolves.toMatchObject({
 			block: true,
@@ -370,7 +370,7 @@ describe("permission-gate 扩展", () => {
 
 	it("outside.temporary=deny 收紧：tmp 写走确认（拒→block）；rm tmp 目标在求值层直接 block（deny 地板）", async () => {
 		const dir = makeAgentDir();
-		writeFileSync(join(dir, "permissions.json"), JSON.stringify({ outside: { temporary: "deny" } }));
+		writeFileSync(permissionConfigPath(dir), JSON.stringify({ outside: { temporary: "deny" } }));
 		const { call, confirms } = makeHarness(dir, false);
 		await expect(call("write", { path: "/tmp/x.ts" })).resolves.toMatchObject({ block: true });
 		const rmResult = await call("bash", { command: "rm -rf /tmp/x" });
@@ -382,7 +382,7 @@ describe("permission-gate 扩展", () => {
 	it("用户显式 deny 永不被 temporary=allow 覆盖（rm -rf /tmp/precious* 直接 block 不弹窗）", async () => {
 		const dir = makeAgentDir();
 		writeFileSync(
-			join(dir, "permissions.json"),
+			permissionConfigPath(dir),
 			JSON.stringify({ rules: { bash: { "*": "allow", "rm -rf /tmp/precious*": "deny" } } }),
 		);
 		const { call, confirms } = makeHarness(dir, false);
@@ -394,7 +394,7 @@ describe("permission-gate 扩展", () => {
 
 	it("projectRoot 本身在临时区：地理优先，按 temporary 语义处置（ask → 确认）", async () => {
 		const dir = makeAgentDir();
-		writeFileSync(join(dir, "permissions.json"), JSON.stringify({ outside: { temporary: "ask" } }));
+		writeFileSync(permissionConfigPath(dir), JSON.stringify({ outside: { temporary: "ask" } }));
 		const root = join(dir, "proj"); // 沙箱本身在 tmpdir 下
 		const { call, confirms } = makeHarness(dir, false, { projectRoot: root });
 		await expect(call("write", { path: join(root, "a.ts") })).resolves.toMatchObject({ block: true });
@@ -428,7 +428,7 @@ describe("权限模式（fullAccess = 一切放行 + 高危审计）", () => {
 	it("fullAccess：deny 规则同样降级为记录 + 放行（含自保护规则）", async () => {
 		const dir = makeAgentDir();
 		writeFileSync(
-			join(dir, "permissions.json"),
+			permissionConfigPath(dir),
 			JSON.stringify({ rules: { bash: { "*": "allow", "git push *": "deny" } } }),
 		);
 		const { call, confirms } = makeHarness(dir, false, { mode: { current: "fullAccess" } });
@@ -452,7 +452,7 @@ describe("权限模式（fullAccess = 一切放行 + 高危审计）", () => {
 	it("fullAccess：界外写审计带 boundary 与 resolve 后绝对路径；项目记忆命中不记（口径一致）", async () => {
 		const dir = makeAgentDir();
 		// bash 全 ask + 记忆已放行 npm test*：default 档下记忆命中本就不弹窗，fullAccess 也不应记审计
-		writeFileSync(join(dir, "permissions.json"), JSON.stringify({ rules: { bash: { "*": "ask" } } }));
+		writeFileSync(permissionConfigPath(dir), JSON.stringify({ rules: { bash: { "*": "ask" } } }));
 		const root = join(dir, "proj");
 		mkdirSync(root, { recursive: true });
 		writeFileSync(
@@ -483,7 +483,7 @@ describe("权限模式（fullAccess = 一切放行 + 高危审计）", () => {
 
 	it("fullAccess：enabled=false 逃生舱仍在（无审计，整体放行）", async () => {
 		const dir = makeAgentDir();
-		writeFileSync(join(dir, "permissions.json"), JSON.stringify({ enabled: false }));
+		writeFileSync(permissionConfigPath(dir), JSON.stringify({ enabled: false }));
 		const { call } = makeHarness(dir, false, { mode: { current: "fullAccess" } });
 		await expect(call("bash", { command: "rm -rf /" })).resolves.toBeUndefined();
 		expect(readAudit(dir)).toHaveLength(0);
@@ -492,7 +492,7 @@ describe("权限模式（fullAccess = 一切放行 + 高危审计）", () => {
 	it("default 回归：无 getMode 时行为与现状一致（deny block / ask confirm）", async () => {
 		const dir = makeAgentDir();
 		writeFileSync(
-			join(dir, "permissions.json"),
+			permissionConfigPath(dir),
 			JSON.stringify({ rules: { bash: { "*": "allow", "git push *": "deny", "rm -rf *": "ask" } } }),
 		);
 		const { call, confirms } = makeHarness(dir, false);
@@ -525,7 +525,7 @@ it("automatic edits preserve explicit rules and credential protection", async ()
 	const { call } = makeHarness(dir, false, { projectRoot: root });
 	await expect(call("write", { path: join(root, "new.ts") })).resolves.toBeUndefined();
 	await expect(call("write", { path: join(root, ".env") })).resolves.toMatchObject({ block: true });
-	writeFileSync(join(dir, "permissions.json"), JSON.stringify({ rules: { edit: "ask" } }));
+	writeFileSync(permissionConfigPath(dir), JSON.stringify({ rules: { edit: "ask" } }));
 	const explicit = makeHarness(dir, false, { projectRoot: root });
 	await expect(explicit.call("edit", { path: join(root, "ordinary.ts") })).resolves.toMatchObject({
 		block: true,

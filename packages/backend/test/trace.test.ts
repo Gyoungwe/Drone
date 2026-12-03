@@ -2,20 +2,22 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { sessionSidecarDir } from "../src/session/intent-journal";
 import { TraceRecorder } from "../src/session/trace";
 
 const dirs: string[] = [];
 
+/** A session directory in Pi's layout, `<agentDir>/sessions/<project>`; traces go to `<agentDir>/drone/traces/<project>`. */
 async function tmpDir(): Promise<string> {
-	const dir = await mkdtemp(join(tmpdir(), "drone-trace-"));
-	dirs.push(dir);
-	return dir;
+	const agentDir = await mkdtemp(join(tmpdir(), "drone-trace-"));
+	dirs.push(agentDir);
+	return join(agentDir, "sessions", "project");
 }
 
-/** 读全部行（活跃 + 归档，在 traces/ 子目录），按文件名排序 */
+/** 读全部行（活跃 + 归档，在侧车目录），按文件名排序 */
 async function allLines(dir: string, sessionId: string): Promise<string[]> {
 	const lines: string[] = [];
-	const traceDir = join(dir, "traces");
+	const traceDir = sessionSidecarDir(dir);
 	for (const f of await readdir(traceDir)) {
 		if (!f.startsWith(`trace-${sessionId}`) || !f.endsWith(".jsonl")) continue;
 		lines.push(...(await readFile(join(traceDir, f), "utf8")).split("\n").filter(Boolean));
@@ -94,11 +96,11 @@ describe("TraceRecorder", () => {
 			}
 		}
 		await recorder.close();
-		const files = (await readdir(join(dir, "traces"))).filter((f) => f.startsWith(`trace-${sessionId}`));
+		const files = (await readdir(sessionSidecarDir(dir))).filter((f) => f.startsWith(`trace-${sessionId}`));
 		const archives = files.filter((f) => f !== `trace-${sessionId}.jsonl`);
 		expect(archives.length).toBe(5); // MAX_ARCHIVED
 		for (const f of files) {
-			const { size } = await stat(join(dir, "traces", f));
+			const { size } = await stat(join(sessionSidecarDir(dir), f));
 			// 不变量：单文件 ≤ 轮转阈值 + 单批上限（轮转在整批 append 后触发），远高事故的 12.7GB 无界增长
 			const maxTickLineBytes = Buffer.byteLength(
 				`${JSON.stringify({ ts: Date.now(), type: "tick", i: 128 * 12 - 1, pad: "y".repeat(32) })}\n`,
@@ -177,7 +179,7 @@ describe("TraceRecorder", () => {
 		const dir = await tmpDir();
 		const sessionId = "s6";
 		// 预置 2KB 活跃文件：按注入的 1KB 限额应在 create 时轮转为归档
-		const traceDir = join(dir, "traces");
+		const traceDir = sessionSidecarDir(dir);
 		await mkdir(traceDir, { recursive: true });
 		await writeFile(join(traceDir, `trace-${sessionId}.jsonl`), "x".repeat(2048));
 		const recorder = await TraceRecorder.create(dir, sessionId, {
@@ -198,7 +200,7 @@ describe("TraceRecorder", () => {
 	it("重开非超限活跃文件时不把它当作归档清理", async () => {
 		const dir = await tmpDir();
 		const sessionId = "s7";
-		const traceDir = join(dir, "traces");
+		const traceDir = sessionSidecarDir(dir);
 		await mkdir(traceDir, { recursive: true });
 		for (let i = 0; i < 5; i++) {
 			await writeFile(join(traceDir, `trace-${sessionId}.archive-${i}.jsonl`), `archive-${i}\n`);

@@ -3,6 +3,7 @@
 > 改动代码前读这份索引，定位「该改哪块」；改动完成后检查是否过时（文件增删、导出变化、职责变化都要同步）。
 > 排查疑难问题优先看 `docs/PITFALLS.md`（症状索引 + 事故复盘）；打包发版流程见 AGENTS.md 与 `.local/docs/release.md`。
 > 本文件只做**导航**：职责一句话 + 指到源码；实现细节以代码为准，坑记 PITFALLS，不在此堆积。
+> 新能力先读 [Pi 注入约定](PI-INJECTION.md)：Pi 能力地图、宿主保留清单、四条通道、包分层和共用 `~/.pi/agent` 的规则（仓库要求）。
 
 **P4 已完成（2026-11-08），§5.2 缺口全部关闭；交接见[handoff-2026-10-29-p4.md](handoff-2026-10-29-p4.md)（#243），剩余测试/冒烟遗留并入[胶水退役计划](glue-retirement-plan.md)。**更早的完整交接见[2026-10-29 改动与计划交接](handoff-2026-10-29.md)：区分旧计划交付、当前 P0–P7、公开版本/私有候选、已推分支、验证失败与待整合源，并列出全部计划文档导航。当前新候选结果见[domain-owner 机器回执](releases/native-plugin-domain-owner-cohort-2026-10-29.json)；完整根门禁仍以最近通过的冻结检查点为准。
 
@@ -524,7 +525,7 @@ src/
 | `src/settings/settings.ts` | `SettingsService` | provider/模型/凭证读写（key 走环境变量引用，绝不落明文）。listProviders 默认本地 refresh（`allowNetwork:false`），显式 forceNetwork 才联网；custom provider 增改走 `buildCustomEntry`（未设字段不落盘）；模型列表留空 = 覆写 baseUrl 共享官方列表；`setProviderBaseUrl` = 内置 provider 端点覆写专用；移除凭证走 `runtime.logout()`（直接删文件残留内存态）；`apiKeyLogin` 标记 = 内置 provider 有交互式 api_key 登录（UI 显示「登录」入口） |
 | `src/settings/model-prefs.ts` | `ModelPrefsService` | `model-prefs.json`：隐藏模型 + 停用 provider + per-agent 子代理模型；`listModels()` 唯一出口过滤 |
 | `src/settings/login.ts` | `LoginService` | provider 交互登录桥接：AuthInteraction → IPC 事件（prompt 挂起等 renderer 应答；浏览器先到则拒挂起 prompt）。支持 OAuth + api_key 交互登录（如 Google Vertex）；`filterAuthSelectOptions` 对 google-vertex 剔除必败的 api-key 选项（Vertex 不接受 API key，见 PITFALLS） |
-| `src/services/packages.ts` | `PackageService` | 可选依赖 `isBuiltinPackage(name)` 由组合根声明只读内置包（与空的 `DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES` 并用），命中即 `builtin` 拒绝安装/更新/回滚/卸载；`package-replacement.ts` 切换版本，`package-identity.ts` 校验包目录与内容，`package-lifecycle.ts` 写入会话 trace。`session-package-sources.ts` 保留打开会话的已加载文件，`session-package-versions.ts` 通过 `getLoadedResources` 投影当前与下一会话版本。 |
+| `src/services/packages.ts` | `PackageService` | 可选依赖 `isBuiltinPackage(name)` 由组合根声明只读内置包（与空的 `DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES` 并用），命中即 `builtin` 拒绝安装/更新/回滚/卸载；`package-replacement.ts` 切换版本，`package-identity.ts` 校验包目录与内容，`package-lifecycle.ts` 写入会话 trace。会话按 Pi 标准从安装目录加载包（不再做会话快照，T762），`session-package-versions.ts` 通过 `getLoadedResources` 投影当前与下一会话版本。 |
 | `src/services/decision-fanout.ts` | `DecisionFanout` | agent 决策记录分发：补全项目后交给 inquiry 日志；处理器异常不打断会话 |
 | `src/services/p5-background-jobs-service.ts` | `BackgroundJobsServicePort`、`createBackgroundJobsService`、`localDayKey` | Composes settings and the local-day spend ledger for each canonical workspace. |
 | `src/resource-briefs/` | `createHostResourceBriefs`、`ResourceBriefServicePort` | `<agentDir>/drone-resource-briefs.json`（JsonStore，结构校验，损坏报错不覆盖，写后回读）；`brief-text.ts` 提示词、输出校验（一行中文、≤40 汉字）与过期摘要；模型只走 `session-engine/summary-model.ts` 的 `summaryCompleter`（与记忆摘要同一轻量摘要模型）。 |

@@ -49,6 +49,7 @@ import type { SessionServiceOptions } from "./session-service-options";
 import { LoginService } from "./settings/login";
 import { ModelSettingsService } from "./settings/models";
 import { SettingsService } from "./settings/settings";
+import { droneDir } from "./storage/drone-dir";
 import type { StorageRegistry } from "./storage/registry";
 import { SubagentPanelService } from "./tools/subagent";
 
@@ -189,7 +190,7 @@ export class SessionService extends SessionServiceApi {
 	/** 设置页（provider/模型/凭证配置）服务 */
 	readonly settings = new SettingsService(() => this.getModelRuntime());
 	/** 用户级模型可见性与子代理模型偏好（独立于 CLI 共用 settings.json）。 */
-	readonly models = new ModelSettingsService(join(getAgentDir(), "model-prefs.json"));
+	readonly models = new ModelSettingsService(join(droneDir(getAgentDir()), "model-prefs.json"));
 	/** provider 交互登录服务（OAuth + api_key 交互，如 Google Vertex），事件经 onLoginEvent 分发 */
 	readonly login = new LoginService({
 		getRuntime: () => this.getModelRuntime(),

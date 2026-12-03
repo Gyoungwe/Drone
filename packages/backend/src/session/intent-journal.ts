@@ -1,14 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
-import { dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { CausalContext, CausalEnvelope, ToolReplayPolicy } from "@drone/shared";
 import { childCausalEnvelope } from "@drone/shared/causality";
 
 /**
  * 工具意图日志（借鉴 Pi Durable 的 “effect sandwich”）。
  *
- * 在工具真正执行之前，把“开始执行”这一意图同步写入并 fsync 到会话旁的
- * `<session>.intents.jsonl` 侧车文件；执行结束再追加一条 end 记录。进程在中途被杀时，
+ * 在工具真正执行之前，把“开始执行”这一意图同步写入并 fsync 到会话的
+ * 侧车文件 `drone/traces/<项目>/<session>.intents.jsonl`（不放进 Pi 的 sessions/，T762）；执行结束再追加一条 end 记录。进程在中途被杀时，
  * 下一个进程能据此知道哪些工具调用“已开始、未拿到结果”，再按重放策略处理。
  *
  * 不改写 pi 自己的会话 JSONL：侧车文件可以随时删除，旧会话没有侧车也照常打开。
@@ -51,8 +51,16 @@ export interface ToolOutputRecord {
 
 export type IntentRecord = ToolStartRecord | ToolEndRecord | ToolOutputRecord;
 
+/**
+ * Drone's session sidecars (trace and intent journals) for `<agentDir>/sessions[-subagents]/<project>`:
+ * `<agentDir>/drone/traces/<project>`, so Pi's `sessions/` holds only Pi sessions (T762). Kept here,
+ * import-free, because crash-recovery children load this module on its own.
+ */
+export const sessionSidecarDir = (sessionDir: string) =>
+	join(dirname(dirname(sessionDir)), "drone", "traces", basename(sessionDir));
+
 export function intentJournalPath(sessionFile: string): string {
-	return `${sessionFile}.intents.jsonl`;
+	return join(sessionSidecarDir(dirname(sessionFile)), `${basename(sessionFile)}.intents.jsonl`);
 }
 
 /** 稳定序列化（键排序）后取 sha256，参数顺序不同但内容相同的调用得到同一哈希。 */

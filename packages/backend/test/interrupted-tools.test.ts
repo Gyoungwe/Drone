@@ -20,7 +20,7 @@ afterEach(() => {
 function crashedSession() {
 	const dir = mkdtempSync(join(tmpdir(), "drone-interrupted-"));
 	dirs.push(dir);
-	const manager = SessionManager.create(dir, dir);
+	const manager = SessionManager.create(dir, join(dir, "sessions", "project"));
 	manager.appendMessage({ role: "user", content: "跑一下", timestamp: 1 } as never);
 	manager.appendMessage({
 		role: "assistant",

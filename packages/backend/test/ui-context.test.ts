@@ -25,11 +25,32 @@ describe("makeUiContext — ui.theme 契约", () => {
 		expect(ui.theme).toBe(original);
 	});
 
-	it("rejects a terminal custom component instead of inventing cancellation", async () => {
+	it("degrades terminal-only members like Pi RPC mode instead of throwing", async () => {
 		const ui = makeUiContext(fakeGate());
 		const factory = vi.fn();
-		await expect(ui.custom(factory)).rejects.toThrow("Drone Desktop does not support terminal custom UI");
+		await expect(ui.custom(factory)).resolves.toBeUndefined();
 		expect(factory).not.toHaveBeenCalled();
+		expect(() => {
+			ui.setWidget("probe", ["line"]);
+			ui.setWidget("probe", undefined);
+			ui.setTitle("title");
+			ui.setWorkingMessage("working");
+			ui.setWorkingVisible(false);
+			ui.setWorkingIndicator({ frames: [] });
+			ui.setHiddenThinkingLabel("thinking");
+			ui.setFooter(undefined);
+			ui.setHeader(undefined);
+			ui.pasteToEditor("text");
+			ui.setEditorText("text");
+			ui.addAutocompleteProvider((current) => current);
+			ui.setEditorComponent(undefined);
+			ui.setToolsExpanded(true);
+			ui.onTerminalInput(() => undefined)();
+		}).not.toThrow();
+		expect(ui.getEditorText()).toBe("");
+		expect(ui.getEditorComponent()).toBeUndefined();
+		expect(ui.getToolsExpanded()).toBe(false);
+		await expect(ui.editor("Editor", "text")).resolves.toBeUndefined();
 	});
 
 	it("theme 是对象且 fg/bg/bold 等样式方法全部可调用并返回字符串", () => {

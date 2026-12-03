@@ -35,7 +35,8 @@ export function deferPackageSessions(
 	receipt: PackageLifecycleReceipt,
 	sessions: readonly RegisteredSession[],
 ): void {
-	if (receipt.effect !== "app-restart") receipt.effect = "next-session";
+	// Node caches ESM extension modules per path, so new code needs an app restart (T762).
+	receipt.effect = "app-restart";
 	if (!sessions.length) return;
 	receipt.deferredSessionIds = sessions.map(({ session }) => session.sessionId);
 	for (const sessionId of receipt.deferredSessionIds)
