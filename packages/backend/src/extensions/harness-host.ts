@@ -8,6 +8,7 @@ import type { BotIdentity, HarnessDeps } from "./harness";
 import { HostEventHub } from "./host-events";
 import { KnowledgeReader } from "./knowledge-reader";
 import { MemoryReceiptLedger } from "./memory-receipts";
+import { PiCoreLibraryLoader } from "./pi-core-library";
 import { TaskAuthorizations } from "./task-authorization";
 
 const log = createLogger("harness");
@@ -33,6 +34,8 @@ export class HarnessHost {
 	readonly credentials: HostCredentialVault;
 	/** App-level `pi-knowledge:read` for session-less pages. */
 	readonly knowledge: KnowledgeReader;
+	/** pi-core's memory library (V2 记忆栏, memory receipts). */
+	readonly piCore = new PiCoreLibraryLoader(() => this.bundled().find((pkg) => pkg.key === "pi-core"));
 	private readonly receipts: MemoryReceiptLedger;
 	private tools: readonly ToolDefinition[] = [];
 	private packages: BundledExtensionPackage[] | undefined;
@@ -43,8 +46,9 @@ export class HarnessHost {
 			options.keyProtector,
 		);
 		this.knowledge = new KnowledgeReader({ agentDir: options.agentDir, bundled: () => this.bundled() });
-		this.receipts = new MemoryReceiptLedger(join(options.agentDir(), "drone-memory-receipts.jsonl"), () =>
-			this.bundled().find((pkg) => pkg.key === "pi-core"),
+		this.receipts = new MemoryReceiptLedger(
+			join(options.agentDir(), "drone-memory-receipts.jsonl"),
+			this.piCore,
 		);
 	}
 

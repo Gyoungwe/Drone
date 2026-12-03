@@ -18,7 +18,7 @@ function assertMainFrame(event: unknown, method: string): void {
 
 /**
  * 记忆 IPC：观察记忆的七个设置方法（按项目目录读状态、开关、清空、列表、删除、提升），
- * 加上记忆页（T661）的列条目、用户编辑删除、改动记录、撤销、清空。操作者一律是用户。
+ * 加上记忆栏的列条目、用户编辑删除、撤销、清空（文件型条目由后端经 pi-core 库读写）。操作者一律是用户。
  */
 export function registerMemoryIpc(services: Pick<BackendServices, "memory">): () => void {
 	const memory = services.memory;
@@ -34,8 +34,7 @@ export function registerMemoryIpc(services: Pick<BackendServices, "memory">): ()
 		create: (cwd, input) => memory.create(cwd, input),
 		edit: (cwd, ref, patch) => memory.edit(cwd, ref, patch),
 		delete: (cwd, ref) => memory.delete(cwd, ref),
-		revisions: (cwd, page) => memory.revisions(cwd, page),
-		undo: (cwd, revisionId) => memory.undo(cwd, revisionId),
+		undo: (cwd, target) => memory.undo(cwd, target),
 		clearProject: (cwd, options) => memory.clearProject(cwd, options),
 	};
 	return bindContract(MemoryContract, implementation, {

@@ -725,7 +725,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		compute,
 		backgroundJobs,
 		decisionModel: sessions.decisionModel,
-		memory: createMemoryServicePort(memory, sessions.knowledge),
+		memory: createMemoryServicePort(memory, sessions.knowledge, sessions.harness.piCore),
 		computeAdapter,
 		research,
 		researchWrites,

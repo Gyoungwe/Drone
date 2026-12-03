@@ -48,7 +48,7 @@ const mutations: Array<[(typeof MEMORY_USER_MUTATIONS)[number], unknown[]]> = [
 	["create", ["/p", { layer: "project", kind: "note", title: "t", body: "b", claim: "fact" }]],
 	["edit", ["/p", ref, { body: "x" }]],
 	["delete", ["/p", ref]],
-	["undo", ["/p", 1]],
+	["undo", ["/p", { kind: "observation", revisionId: 1 }]],
 	["clearProject", ["/p", { confirm: true }]],
 ];
 
@@ -108,40 +108,25 @@ const FILE_ENTRY = {
 	createdAt: 1,
 	updatedAt: 2,
 };
-const REVISION = {
-	id: 7,
-	layer: "project",
-	entryKind: "file",
-	entryRef: "feedback_x.md",
-	actor: "user",
-	actorKind: "user",
-	action: "delete",
-	at: 3,
-	undoable: true,
-	notUndoableReason: null,
-	summary: null,
-	undoOf: null,
-	title: "t",
-};
-
 describe("registerMemoryIpc results (T669)", () => {
 	beforeEach(() => {
 		mocks.handlers.clear();
 		mocks.windows.clear();
 	});
 
-	it("passes the T669 additions through result validation: delete revision, file times, revision title", async () => {
+	it("passes delete revisions, file times and file undo targets through validation", async () => {
 		const memory = {
 			...service(),
 			delete: vi.fn(() => ({ removed: true, revisionId: 7 })),
 			entries: vi.fn(() => ({ projectAvailable: true, project: [FILE_ENTRY], global: [] })),
-			revisions: vi.fn(() => ({ total: 1, items: [REVISION] })),
 		};
 		registerMemoryIpc({ memory } as unknown as Pick<BackendServices, "memory">);
 		const event = mainFrameEvent();
 		await expect(call("delete", event, "/p", ref)).resolves.toEqual({ removed: true, revisionId: 7 });
 		await expect(call("entries", event, "/p")).resolves.toMatchObject({ project: [FILE_ENTRY] });
-		await expect(call("revisions", event, "/p", {})).resolves.toMatchObject({ items: [REVISION] });
+		await expect(
+			call("undo", event, "/p", { kind: "file", layer: "project", revisionId: 7 }),
+		).resolves.toEqual({});
 		memory.delete.mockReturnValue({ removed: true, revisionId: 0 });
 		await expect(call("delete", event, "/p", ref)).resolves.toMatchObject({ code: "invalid_result" });
 	});

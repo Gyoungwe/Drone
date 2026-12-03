@@ -1,4 +1,5 @@
 import type { MemoryListItem, MemoryProjectStatus } from "@drone/shared";
+import type { PiCoreSource } from "../extensions/pi-core-library";
 import type { KnowledgeUiServicePort } from "../knowledge/ui";
 import { USER_AUTHOR } from "../memory/author";
 import { snapshotObservation } from "../memory/integrity";
@@ -6,7 +7,7 @@ import { memoryLedger } from "../memory/ledger";
 import { projectLayerAvailable } from "../memory/placement";
 import { promoteObservation, promoteToKnowledge } from "../memory/promote";
 import type { MemoryStore } from "../memory/store";
-import { recordClear } from "../memory/undo";
+import { clearProjectMemory, recordClear } from "../memory/undo";
 import { canonicalProjectId } from "../project-id";
 import { createMemoryUserPort, type MemoryUserPort } from "./memory-user-port";
 
@@ -18,6 +19,7 @@ export interface MemoryServicePort extends MemoryUserPort {
 	remove(cwd: string, id: number): MemoryProjectStatus;
 	promote(cwd: string, id: number): MemoryProjectStatus;
 	promoteToKnowledge(cwd: string, id: number): Promise<{ path: string }>;
+	clearProject(cwd: string, options: { confirm: true }): { cleared: number; revisionId?: number };
 }
 
 /** 设置列表只带契约里的字段（摘要、内部列不出宿主）。 */
@@ -44,11 +46,12 @@ function listItem(hit: ReturnType<MemoryStore["list"]>[number]): MemoryListItem 
 export function createMemoryServicePort(
 	memory: MemoryStore,
 	knowledge: KnowledgeUiServicePort,
+	piCore: PiCoreSource,
 ): MemoryServicePort {
 	const ledger = memoryLedger(memory);
 	const status = (cwd: string) => memory.status(canonicalProjectId(cwd));
 	return {
-		...createMemoryUserPort(ledger),
+		...createMemoryUserPort(ledger, piCore),
 		getStatus: status,
 		setEnabled: (cwd, enabled) => {
 			memory.setEnabled(canonicalProjectId(cwd), enabled);
@@ -61,6 +64,7 @@ export function createMemoryServicePort(
 			recordClear(ledger, USER_AUTHOR, projectId, cleared);
 			return status(cwd);
 		},
+		clearProject: (cwd, options) => clearProjectMemory(ledger, USER_AUTHOR, cwd, options?.confirm),
 		list: (cwd) => memory.list(canonicalProjectId(cwd)).map(listItem),
 		remove: (cwd, id) => {
 			ledger.removeObservation(USER_AUTHOR, "project", cwd, id);

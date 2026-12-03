@@ -81,7 +81,6 @@ const invokeApi = {
 	memoryCreate: invoke(memoryClient, "create"),
 	memoryEdit: invoke(memoryClient, "edit"),
 	memoryDelete: invoke(memoryClient, "delete"),
-	memoryRevisions: invoke(memoryClient, "revisions"),
 	memoryUndo: invoke(memoryClient, "undo"),
 	memoryClearProject: invoke(memoryClient, "clearProject"),
 	getMcpStatus: invoke(mcpClient, "getStatus"),

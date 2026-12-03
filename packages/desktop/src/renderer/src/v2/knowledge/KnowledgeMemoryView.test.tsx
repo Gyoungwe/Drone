@@ -91,7 +91,6 @@ function stubMemory() {
 			project: [PROJECT, NOTE],
 			global: [GLOBAL],
 		})),
-		memoryRevisions: vi.fn(async () => ({ total: 1, items: [] })),
 		listBots: vi.fn(async () => [{ id: "review", name: "review", avatar: "mantis" }]),
 		memoryCreate: vi.fn(async () => ({
 			ref: { layer: "global", kind: "file", file: "n.md" },
@@ -202,7 +201,13 @@ describe("KnowledgeMemoryView memory layer (host memory API)", () => {
 		);
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 		fireEvent.click(screen.getByRole("button", { name: "撤销" }));
-		await waitFor(() => expect(pi.memoryUndo).toHaveBeenCalledWith("/work/liver-hcc", 42));
+		await waitFor(() =>
+			expect(pi.memoryUndo).toHaveBeenCalledWith("/work/liver-hcc", {
+				kind: "file",
+				layer: "global",
+				revisionId: 42,
+			}),
+		);
 
 		fireEvent.click(screen.getByRole("button", { name: "+ 记一条" }));
 		const add = screen.getByRole("dialog");

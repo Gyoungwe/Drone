@@ -11,16 +11,6 @@ function scopesFor(cwd: string | null): string[] {
 	return [GLOBAL_PROJECT_ID, ...(cwd ? [canonicalProjectId(cwd)] : [])];
 }
 
-/** 改动记录分页：本项目与全局层，新的在前。 */
-export function revisionPage(
-	ledger: MemoryLedger,
-	cwd: string | null,
-	offset = 0,
-	limit = 50,
-): { total: number; items: RevisionRow[] } {
-	return ledger.revisions.page(scopesFor(cwd), Math.max(0, offset), Math.min(Math.max(1, limit), 200));
-}
-
 function currentState(ledger: MemoryLedger, revision: RevisionRow, cwd: string | null): string | null {
 	if (revision.entryKind === "file")
 		return readMemoryFile(ledger.dirFor(revision.layer, cwd), revision.entryRef) ?? null;

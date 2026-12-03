@@ -16,7 +16,6 @@ import { memoryLedger } from "../src/memory/ledger";
 import { MemoryStore } from "../src/memory/store";
 import { memoryIndexPrompt } from "../src/project/project-memory";
 import { canonicalProjectId } from "../src/project-id";
-import { createMemoryUserPort } from "../src/services/memory-user-port";
 
 // T661 acceptance 1: the migration only adds columns. Old rows and old .pi/memory files read back as
 // early records (no author, no type), nothing is rewritten, re-running is a no-op, and the base code
@@ -87,7 +86,6 @@ it("adds columns only: same counts, early records, files byte-for-byte unchanged
 	const { dbPath, project, dir } = oldWorld();
 	const filesBefore = digestDir(dir);
 	const store = new MemoryStore(dbPath);
-	const port = createMemoryUserPort(memoryLedger(store));
 	expect(store.status(canonicalProjectId(project)).count).toBe(3);
 	const listed = store.list(canonicalProjectId(project));
 	expect(listed).toHaveLength(3);
@@ -97,11 +95,11 @@ it("adds columns only: same counts, early records, files byte-for-byte unchanged
 		expect(hit.layer).toBe("project");
 		expect(hit.externallyModified).toBe(false);
 	}
-	const entries = port.entries(project);
-	expect(entries.project).toHaveLength(5);
-	for (const entry of entries.project ?? []) {
-		expect(entry).toMatchObject({ author: null, authorKind: "legacy", claim: null, legacy: true });
-		expect(entry.reviewAs).toBe("judgment");
+	const { files, observations } = memoryLedger(store).entries("project", project);
+	expect(files.length + observations.length).toBe(5);
+	for (const entry of [...files, ...observations]) {
+		expect(entry.author ?? null).toBeNull();
+		expect(entry.claim ?? null).toBeNull();
 		expect(entry.externallyModified).toBe(false);
 	}
 	expect(memoryIndexPrompt(project)[0]).toContain("引用格式");

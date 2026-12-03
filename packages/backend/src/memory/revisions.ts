@@ -180,26 +180,6 @@ export class MemoryRevisions {
 		return new Set(rows.map((row) => `${row.entry_kind}:${row.entry_ref}`));
 	}
 
-	/** 一个分区里文件型条目的时间（T669）：最近一次新建、最近一次改动（删除不算）。 */
-	fileTimes(projectId: string): Map<string, { createdAt?: number; updatedAt?: number }> {
-		const rows = this.db
-			.prepare(
-				"SELECT entry_ref, action, at FROM mem_revisions WHERE project_id = ? AND entry_kind = 'file' AND action != 'delete' ORDER BY id",
-			)
-			.all(projectId) as Array<{ entry_ref: string; action: RevisionAction; at: number }>;
-		const times = new Map<string, { createdAt?: number; updatedAt?: number }>();
-		for (const row of rows) {
-			const at = Number(row.at);
-			const current = times.get(row.entry_ref) ?? {};
-			times.set(row.entry_ref, {
-				...current,
-				...(row.action === "create" ? { createdAt: at } : {}),
-				updatedAt: at,
-			});
-		}
-		return times;
-	}
-
 	get(id: number): RevisionRow | undefined {
 		const row = this.db.prepare(`${SELECT} WHERE id = ?`).get(id) as RawRow | undefined;
 		return row ? fromRaw(row) : undefined;

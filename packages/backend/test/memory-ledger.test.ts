@@ -2,15 +2,19 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { GLOBAL_PROJECT_ID, USER_AUTHOR } from "../src/memory/author";
 import { MemoryLedger } from "../src/memory/ledger";
 import { BEFORE_TOO_LARGE, CLEAR_NOT_UNDOABLE, DEFAULT_REVISION_LIMITS } from "../src/memory/revisions";
 import { MemoryStore } from "../src/memory/store";
-import { clearProjectMemory, revisionPage, undoRevision } from "../src/memory/undo";
+import { clearProjectMemory, undoRevision } from "../src/memory/undo";
 import { memoryDir, removeMemoryEntry } from "../src/project/project-memory";
 import { canonicalProjectId } from "../src/project-id";
-import { createMemoryUserPort } from "../src/services/memory-user-port";
 
 // T661 acceptance 3 (storage layer), 4 (revisions and undo) and 5 (changed outside Drone).
+
+/** 改动记录分页：本项目与全局层，新的在前（测试读宿主观察记录用）。 */
+const revisionPage = (ledger: MemoryLedger, project: string) =>
+	ledger.revisions.page([GLOBAL_PROJECT_ID, canonicalProjectId(project)], 0, 50);
 
 const A = "bot:analysis";
 const B = "bot:literature";
@@ -35,7 +39,6 @@ function world(limits = DEFAULT_REVISION_LIMITS) {
 		project,
 		store,
 		ledger,
-		port: createMemoryUserPort(ledger),
 		pid: canonicalProjectId(project),
 	};
 }
@@ -192,7 +195,7 @@ describe("revision limits and failures", () => {
 
 describe("changes made outside Drone are detected, not prevented", () => {
 	it("flags an edited body, an edited author header and a row changed with sqlite; clears after an interface edit", () => {
-		const { project, store, ledger, port, pid } = world();
+		const { project, store, ledger, pid } = world();
 		const body = ledger.saveFile(A, "project", project, entry("正文"));
 		const head = ledger.saveFile(B, "project", project, entry("作者"));
 		const id = ledger.addObservation(A, "project", project, note("库里的")) ?? 0;
@@ -210,8 +213,8 @@ describe("changes made outside Drone are detected, not prevented", () => {
 		expect(flags).toEqual({ [body.file]: true, [head.file]: true, "feedback_forged.md": true });
 		expect(store.find(pid, id)?.externallyModified).toBe(true);
 		expect(store.search(pid, "库里的").find((hit) => hit.id === id)?.externallyModified).toBe(true);
-		const view = port.entries(project);
-		expect(view.project?.filter((item) => item.externallyModified)).toHaveLength(4);
+		const listed = ledger.entries("project", project);
+		expect(listed.observations.filter((item) => item.externallyModified)).toHaveLength(1);
 		expect(() => ledger.removeFile(A, "project", project, head.file)).toThrow(/outside Drone/);
 		// Nulling the stored hash while claiming another author is not an early record either (review).
 		const nulled = ledger.addObservation(A, "project", project, note("摘要清空")) ?? 0;
@@ -220,12 +223,12 @@ describe("changes made outside Drone are detected, not prevented", () => {
 			.run(B, nulled);
 		expect(store.find(pid, nulled)?.externallyModified).toBe(true);
 		expect(() => ledger.removeObservation(B, "project", project, nulled)).toThrow(/outside Drone/);
-		port.edit(project, { layer: "project", kind: "file", file: body.file }, { body: "用户确认后的正文" });
-		port.edit(project, { layer: "project", kind: "observation", id }, { body: "用户确认" });
+		ledger.editFile(USER_AUTHOR, "project", project, body.file, { body: "用户确认后的正文" });
+		ledger.editObservation(USER_AUTHOR, "project", project, id, { body: "用户确认" });
 		expect(
 			ledger.listFiles("project", project).find((item) => item.file === body.file)?.externallyModified,
 		).toBe(false);
 		expect(store.find(pid, id)?.externallyModified).toBe(false);
-		expect(port.entries(project).project?.find((item) => item.title === "正文")?.userEdited).toBe(true);
+		expect(ledger.revisions.userEdited(pid).has(`file:${body.file}`)).toBe(true);
 	});
 });

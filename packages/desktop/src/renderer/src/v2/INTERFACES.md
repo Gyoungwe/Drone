@@ -225,7 +225,7 @@
 - 挂载：`resolveV2Route("knowledge") → { kind: "knowledge", layer: "knowledge" }`；旧入口 `"memory"` → 同一页的记忆层。`<KnowledgeMemoryView initialLayer?: "knowledge" | "wiki" | "memory" />`。
 - 负责人原型 KnowledgeWikiMemoryView：三层切换（知识库原料仓 + 阅读器 PDF / H5AD / CSV / MD，`[[词条]]` 高亮 ↔ Wiki 弹簧图谱 / 词条索引 ↔ 记忆），右侧检视栏（定义、双向链接、出处、关联记忆、固化）。
 - 状态：`useKnView` → `{ data, nav, patch, derived, physics, cam, panning, actions }`；数据变更是 `kn-mutations.ts` 纯函数；图谱物理在 ref 里（`use-graph-physics`），逐帧循环只在图谱挂载时跑（`use-spring-loop`），`prefers-reduced-motion` 时停漂移与脉冲。
-- 记忆层已接真实数据：`useMemoryLayer()`（`KnView.memory`）= 当前会话 `cwd` 下 `useMemoryPage`（与旧记忆页同一个钩子：`memoryEntries / memoryRevisions / listBots`，`create / edit / remove / undo / clear`）。
+- 记忆层已接真实数据：`useMemoryLayer()`（`KnView.memory`）= 当前会话 `cwd` 下 `useMemoryPage`（`memoryEntries / listBots`，`create / edit / remove / undo / clear`）。文件型条目（全局、项目两层）由后端经 pi-core 库读写（`.pi/pi-core/memory`，改动记作用户），观察仍归宿主；提示条的「撤销」带 `MemoryUndoTarget`（`{ kind: "file", layer, revisionId }` 走 pi-core 记录，`{ kind: "observation", revisionId }` 走宿主记录）。
   本项目与全局两节，按页内搜索过滤；行 `MemoryRow`（标题 + 两行内容 + 类型 / 作者 / 时间 / 已改过 / 已沉淀 / 外部改动）；`MemoryEditor`（弹窗卡片模板：层、事实 / 判断、标题、内容）；
   改动后页内一行提示带「撤销」；清空本项目自动记录走 `askConfirm`（危险、不可撤销）。标签页计数 = 两层条目合计。
 - 知识库与 Wiki 接 pi-knowledge 读话题：`useVaultData(setData)`（`KnView.vault` = `loading | unconfigured | ready{label, project, noteCount} | error`）经 `window.pi.knowledgeRead({ query, input?, cwd })`（宿主隐藏只读会话转发 `pi-knowledge:read`，cwd = 当前项目）取 `overview → graph + recentByCategory`，`vault-data.ts` 纯函数映射：资料 = 最近笔记（路径作 id，`ext: "MD"`），词条 = 链接图节点，边 = 笔记链接；阅读器打开时 `readNote({ path, revision })`。`binding changed` 时整页重取。工具栏左侧 `VaultLabel`（`role="status"`）显示当前 Vault。

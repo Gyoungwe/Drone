@@ -65,17 +65,17 @@ function Notice({ memory }: { memory: MemoryLayerData }) {
 			</p>
 		);
 	if (!notice) return null;
-	const { revisionId } = notice;
+	const { undo } = notice;
 	return (
 		<div className="v2-kn-memory-notice" role="status">
 			<span>{notice.text}</span>
 			{notice.noRecord && <span className="v2-kn-faint">{t("memoryPage.toast.noRecord")}</span>}
-			{revisionId !== null && (
+			{undo !== null && (
 				<button
 					type="button"
 					className="v2-kn-link"
 					disabled={page.busy}
-					onClick={() => void page.undo(revisionId)}
+					onClick={() => void page.undo(undo)}
 				>
 					{t("memoryPage.toast.undo")}
 				</button>
