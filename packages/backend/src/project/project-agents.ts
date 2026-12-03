@@ -24,14 +24,27 @@ export interface ProjectAgentsService {
 const codeOf = (error: unknown) => (error as { code?: string } | null)?.code;
 const symlinkError = (path: string) => new Error(`拒绝经符号链接读写 AGENTS.md：${path}`);
 
-/** 文件已存在时须是普通文件且不是符号链接（lstat 不跟随）。 */
-function assertPlainFile(path: string): void {
+/** 文件已存在时须是普通文件且不是符号链接（lstat 不跟随）；返回它的权限位，不存在返回 undefined。 */
+function assertPlainFile(path: string): number | undefined {
 	try {
 		const stat = lstatSync(path);
 		if (stat.isSymbolicLink()) throw symlinkError(path);
 		if (!stat.isFile()) throw new Error(`AGENTS.md 不是普通文件：${path}`);
+		return stat.mode & 0o7777;
 	} catch (error) {
 		if (codeOf(error) !== "ENOENT") throw error;
+		return undefined;
+	}
+}
+
+/** rename 后把权限位精确还原成原文件的（临时文件按 mode & ~umask 建，只会更严）；不跟随链接。 */
+async function restoreMode(path: string, mode: number | undefined): Promise<void> {
+	if (mode === undefined) return;
+	const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+	try {
+		if (((await handle.stat()).mode & 0o7777) !== mode) await handle.chmod(mode);
+	} finally {
+		await handle.close();
 	}
 }
 
@@ -65,8 +78,15 @@ async function readPlain(path: string): Promise<ProjectAgentsFile> {
 	}
 }
 
-/** 原子写复用 JsonStore 的同目录临时文件 + rename 与写队列；正文原样落盘，统一以一个换行结尾。 */
-function storeFor(path: string, storage: ProjectAgentsHost["storage"]): JsonStore<string> {
+/**
+ * 原子写复用 JsonStore 的同目录临时文件 + rename 与写队列；正文原样落盘，统一以一个换行结尾。
+ * 改写时沿用原文件的权限位（mode），新建时 mode 为 undefined，按 umask 的默认权限。
+ */
+function storeFor(
+	path: string,
+	storage: ProjectAgentsHost["storage"],
+	mode: number | undefined,
+): JsonStore<string> {
 	const registered = storage.registerDiscoveredRoot(
 		"project-agents",
 		path,
@@ -76,6 +96,7 @@ function storeFor(path: string, storage: ProjectAgentsHost["storage"]): JsonStor
 	return new JsonStore<string>({
 		path,
 		storageId: registered.id,
+		mode,
 		defaultValue: () => "",
 		parse: (raw) => raw,
 		serialize: (text) => (text.endsWith("\n") ? text.slice(0, -1) : text),
@@ -116,9 +137,11 @@ export function createProjectAgentsService(host: ProjectAgentsHost): ProjectAgen
 			if (!host.isTrusted(root)) throw new Error(`项目未信任，不能写 AGENTS.md：${root}`);
 		};
 		await guard();
-		return storeFor(path, host.storage).writeChecked(content, {
+		const mode = assertPlainFile(path);
+		return storeFor(path, host.storage, mode).writeChecked(content, {
 			check: guard,
 			readBack: async () => {
+				await restoreMode(path, mode);
 				const back = await readPlain(path);
 				if (back.text !== content) throw new Error(`AGENTS.md 回读与写入不一致：${path}`);
 				return back;

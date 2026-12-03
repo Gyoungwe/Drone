@@ -1,4 +1,5 @@
 import {
+	chmodSync,
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
@@ -6,6 +7,7 @@ import {
 	realpathSync,
 	renameSync,
 	rmSync,
+	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -86,6 +88,23 @@ describe("readProjectAgents", () => {
 			await expect(service().read(root)).rejects.toThrow(/不能读写 AGENTS\.md/);
 		}
 		await expect(service().read("/")).rejects.toThrow(/系统目录|家目录/);
+	});
+});
+
+describe("writeProjectAgents permissions", () => {
+	it("keeps the original permission bits when rewriting; new files use the umask default", async () => {
+		writeFileSync(agentsPath(), "原文\n", { mode: 0o600 });
+		chmodSync(agentsPath(), 0o600);
+		await service().write(dirs.project, "改");
+		expect(statSync(agentsPath()).mode & 0o7777).toBe(0o600);
+		chmodSync(agentsPath(), 0o664);
+		await service().write(dirs.project, "再改");
+		expect(statSync(agentsPath()).mode & 0o7777).toBe(0o664);
+		rmSync(agentsPath());
+		await service().write(dirs.project, "新建");
+		const reference = join(dirs.base, "reference.md");
+		writeFileSync(reference, "");
+		expect(statSync(agentsPath()).mode & 0o7777).toBe(statSync(reference).mode & 0o7777);
 	});
 });
 
