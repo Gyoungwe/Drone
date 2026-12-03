@@ -163,7 +163,6 @@
 	"complexity/noExcessiveLinesPerFunction\tscripts/sim-v19/p3.mjs": 1,
 	"complexity/noExcessiveLinesPerFunction\tscripts/sim-v19/p4.mjs": 1,
 	"complexity/noExcessiveLinesPerFunction\tscripts/sim-v19/p5.mjs": 2,
-	"style/noNonNullAssertion\tpackages/backend/src/memory/promote.test.ts": 3,
 	"style/noNonNullAssertion\tpackages/backend/src/session-engine/harness/memory.test.ts": 2,
 	"style/noNonNullAssertion\tpackages/backend/test/antigravity-oauth.test.ts": 2,
 	"style/noNonNullAssertion\tpackages/backend/test/antigravity-transport.test.ts": 6,
