@@ -64,7 +64,7 @@ export const zhSkillsV2 = {
 	gotoBot: "前往 Bot 设置页 ↗",
 	openConfigFile: "打开配置文件",
 	openSettings: "打开配置",
-	configSubtitle: "凭据与地址仍保存在原来的位置",
+	configSubtitle: "密钥存进系统钥匙串，不写进设置和日志；地址与开关存在 Drone 设置里",
 	uninstallTitle: "卸载「{name}」？",
 	uninstallBody: "卸载后所有助手都不再能用它；之后可以重新添加。",
 	disableTitle: "停用 MCP 服务「{name}」？",

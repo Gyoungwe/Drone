@@ -73,7 +73,7 @@ export const enSkillsV2: typeof zhSkillsV2 = {
 	gotoBot: "Go to bot settings ↗",
 	openConfigFile: "Open config file",
 	openSettings: "Open settings",
-	configSubtitle: "Credentials and addresses stay where they were",
+	configSubtitle: "Secrets go to the system keychain, never into settings or logs; addresses and switches stay in Drone settings",
 	uninstallTitle: "Uninstall “{name}”?",
 	uninstallBody: "No bot will be able to use it afterwards; you can add it again later.",
 	disableTitle: "Disable MCP server “{name}”?",

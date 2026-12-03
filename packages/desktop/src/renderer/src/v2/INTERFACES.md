@@ -180,6 +180,13 @@
   连接器与宿主工具本来就是宿主写的中文说明，不生成。存储 `<agentDir>/drone-resource-briefs.json`；技能按名称 + 说明判过期，技能源 / MCP / 插件只按名称。
 - 模板：弹窗卡片 `EditorialModal`、确认弹窗 `askConfirm`、提示条 `pushToast`、设置排版原语 `Segmented / Select / StreamBar`、资源简介薄层；样式 `skills/skills.css`（`v2-cap-*`），文案 `skillsConnections.v2.*`。
 
+### 连接器配置页（`skills/ConfigPanelModal` → `ZoteroCredentialPanel` / `InstitutionalPanel`，T750）
+
+- 模板：外壳复用 `EditorialModal`（弹层正文），行用 `settings/parts` 的 `Rows / SettingRow / Segmented / StatusChip`，按钮 `v2-cap-btn`（主按钮加 `is-primary`）；两个面板都无 props。
+- Zotero：`getExtensionCredentialStatus()` 取 `{keychain, webdavOrigins, zotero}`；`saveZoteroCredential(input | null)` 写入或忘记（只发填了的字段，空表单不提交；`null` = 删除）。密钥只写不读，页面只显示已保存 / 未保存；没有系统钥匙串时保存按钮禁用并提示扩展改用自己的设置或环境变量。宿主据此应答 `pi-research:credential`（带包品牌、唯一应答）。
+- 机构访问：`getInstitutionalStatus / saveInstitutionalConfig / openInstitutionalLogin / clearInstitutionalSession`；纯函数 `institutionForm(status)` 把已存配置转成表单。
+- WebDAV：契约 `saveWebdavCredential / clearWebdavCredential` 已就绪（按规范化 origin 保存，HTTP 只限本机 / 私网），设置入口随知识页切流补上。
+
 ## 日程（`schedule/SchedulePage`）
 
 - 挂载：主区路由 `resolveV2Route("schedule") → { kind: "schedule" }`（侧栏「日程」）。负责人设计稿 ScheduleView，单栏 820px，页壳 / 工具条 / 行 / 按钮沿用技能页（`v2-cap-*`）：
