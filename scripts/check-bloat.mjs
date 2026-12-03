@@ -13,11 +13,6 @@ const FROZEN_PREFIXES = [
 	"upgrade-audit/",
 ];
 const RATCHET_FILES = new Set([
-	"packages/plugin-api/src/ui-wire.ts",
-	"packages/plugin-api/src/knowledge.ts",
-	"packages/shared/src/knowledge.ts",
-	"packages/shared/src/research-contracts.ts",
-	"packages/backend/src/knowledge/ui.ts",
 	"packages/backend/src/services/compute-adapter.ts",
 	"packages/pi-knowledge/src/extension/internal-knowledge-extension.ts",
 	"packages/pi-knowledge/src/core/service.ts",

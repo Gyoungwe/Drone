@@ -69,7 +69,6 @@ jobs:
       - run: npm run test:arch
       - name: Report unused files and exports
         run: npm run knip
-      - run: npm run check:plugin-api
       - run: npm run test:research-packaging
 
   unit:

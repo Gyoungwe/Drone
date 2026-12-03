@@ -118,7 +118,6 @@ flowchart TB
 - `index.ts`：生命周期、日志、`pi-bg://` 协议、崩溃钩子（自动 reload、incident snapshot）、`createBackend()` 组合根、`UiPluginManager`、`registerIpc`、updater、建窗。首三行必须 import `pi-package-dir`、`dev-agent-dir`、`fix-path`。
 - `institutional-access.ts`：复用 backend 窗口函数，`testAccess` 经 ezproxy + institutional_session 尝试。
 - `ipc/`：按域拆分（sessions、settings、permissions、institutional、knowledge 等），薄委托 backend；`index.ts` 拼装并转发事件。
-  - `ui-plugins/`：esbuild 构建器（`window.DroneUI` shim）、manager（扫描、构建和 fs.watch 热重载）。
 - `window.ts`、`tabs.ts`、`ui-state.ts`、`updater.ts` 等。
 
 **preload/**：`index.ts` — `contextBridge.exposeInMainWorld('pi', api)`，`api` 由 各域契约生成 + 事件订阅。必须保持 CJS。
@@ -160,7 +159,6 @@ task_plan → 授权卡（contractHash）→ 一次授权覆盖全部里程碑�
 - **信任**：项目信任弹窗，`workspaces.json` roots + allowed 记忆。
 - **上下文蒸发**：默认开启，四级水位线，context 钩子，`replay-evaporation.mts` 调参。
 - **子代理**：内置 scout + 用户/项目 agent 定义，single/parallel cap 8/并发 4，隔离 `AgentSession`，`sessions-subagents/` 只读，输入框 `@` 选择器。
-- **UI 插件**：槽位 `panel.artifacts.card`、`panel.task.milestone-evidence`、`panel.tab`、`rail.view`，区域 `SettingsPanel` 等；esbuild 重写 react 到 `window.DroneUI` shim；热重载。
 
 ## 基于 Pi 构建
 

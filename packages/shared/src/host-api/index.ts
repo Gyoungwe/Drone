@@ -26,7 +26,6 @@ export * from "./context-breakdown";
 export * from "./decision-model";
 export * from "./define";
 export * from "./dispatch";
-export * from "./evidence";
 export * from "./extension-credentials";
 export * from "./handoff-evidence";
 export * from "./handoffs";

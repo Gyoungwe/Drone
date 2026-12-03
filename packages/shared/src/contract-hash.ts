@@ -79,3 +79,19 @@ export function sha256(text: string): string {
 	}
 	return state.map((value) => (value >>> 0).toString(16).padStart(8, "0")).join("");
 }
+
+function canonicalize(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(canonicalize);
+	if (!value || typeof value !== "object") return value;
+	return Object.fromEntries(
+		Object.entries(value as Record<string, unknown>)
+			.filter(([, item]) => item !== undefined)
+			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+			.map(([key, item]) => [key, canonicalize(item)]),
+	);
+}
+
+/** SHA-256 of the key-sorted JSON form; `undefined` members are dropped. */
+export function contractContentHash(value: unknown): string {
+	return sha256(JSON.stringify(canonicalize(value)));
+}

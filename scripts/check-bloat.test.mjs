@@ -62,7 +62,7 @@ test("even an empty new file in a frozen or retired directory is rejected", (t) 
 
 test("a shrinking legacy file passes while an unrelated edit cannot offset growth", (t) => {
 	const legacy = "packages/extensions/src/legacy.ts";
-	const wire = "packages/plugin-api/src/ui-wire.ts";
+	const wire = "packages/backend/src/services/compute-adapter.ts";
 	const { put, check } = fixture(t, { [legacy]: code(3), [wire]: code(2) });
 	put(legacy, code(2));
 	let result = check("--require-net-decrease");
@@ -71,7 +71,7 @@ test("a shrinking legacy file passes while an unrelated edit cannot offset growt
 	put(wire, code(3));
 	result = check();
 	assert.equal(result.status, 1);
-	assert.match(result.stderr, /棘轮拦截.*ui-wire\.ts/);
+	assert.match(result.stderr, /棘轮拦截.*compute-adapter\.ts/);
 });
 
 test("the oversized existing-file rule allows shrinkage but not growth", (t) => {

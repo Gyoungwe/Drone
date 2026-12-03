@@ -1,5 +1,5 @@
 import type { CausalEnvelope } from "./causality";
-import { contractContentHash } from "./research-contracts";
+import { contractContentHash } from "./contract-hash";
 
 export type AskQuestionType = "single" | "multi" | "preview" | "text";
 export type AskRequestKind = "clarification" | "authorization";
