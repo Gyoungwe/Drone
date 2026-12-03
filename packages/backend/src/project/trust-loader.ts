@@ -12,7 +12,7 @@ import {
 } from "../permissions/extension";
 import { replyLanguagePrompt } from "../reply-language";
 import { bundledWinsOptions } from "../session-engine/package-allowlist";
-import type { InlineExtension, ProjectTrustStore } from "../session-engine/sdk";
+import type { EventBus, InlineExtension, ProjectTrustStore } from "../session-engine/sdk";
 import { DefaultResourceLoader, getAgentDir, SettingsManager } from "../session-engine/sdk";
 import { resolveProjectTrust, type TrustOptionInternal } from "./trust";
 
@@ -127,6 +127,8 @@ export class ProjectResourceLoader {
 			canAsk: () => boolean;
 			/** 按会话的 confirm 通道拼装内置扩展（开关逻辑在调用方） */
 			buildExtensions: ExtensionFactoryBuilder;
+			/** The host's event bus for one load (pi.events of every extension in it). */
+			createEventBus?: (cwd: string) => EventBus;
 			/** false 时所有项目自动信任（无人值守场景） */
 			projectTrust?: boolean;
 			/** 桌面端集成：追加系统提示词段落 + 额外技能目录（透传给 DefaultResourceLoader） */
@@ -162,10 +164,12 @@ export class ProjectResourceLoader {
 		const bundled = this.deps.bundledExtensions?.() ?? [];
 		const desktop = desktopLoaderOptions(this.deps.desktopIntegration, cwd, bundled);
 		const appSkillPaths = (desktop as { additionalSkillPaths?: string[] }).additionalSkillPaths ?? [];
+		const eventBus = this.deps.createEventBus?.(cwd);
 		const resourceLoader = new DefaultResourceLoader({
 			cwd,
 			agentDir,
 			settingsManager,
+			...(eventBus ? { eventBus } : {}),
 			...desktop,
 			...bundledWinsOptions({ cwd, agentDir, settingsManager }, bundledSkillPaths(bundled), desktop),
 			additionalSkillPaths: [...appSkillPaths, ...(options?.skillPaths ?? [])],

@@ -28,6 +28,7 @@ export type {
 	CreateAgentSessionOptions,
 	CreateAgentSessionResult,
 	DefaultProjectTrust,
+	EventBus,
 	Extension,
 	ExtensionAPI,
 	ExtensionContext,
