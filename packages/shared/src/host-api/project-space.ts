@@ -3,7 +3,7 @@ import { type ClientOf, defineDomain } from "./define";
 
 /**
  * 课题元数据：存进项目目录 `<cwd>/.pi/project-space.json`，跟着项目走（换电脑、同步盘都在）。
- * 只对已信任的项目读写；不经过模型，也不注册成工具。
+ * 只对已信任、且已登记进 Drone 项目名册的项目读写；不经过模型，也不注册成工具。
  */
 export const PROJECT_DESCRIPTION_MAX = 500;
 export const PROJECT_STAGE_MAX = 32;
@@ -48,9 +48,35 @@ export type ProjectMetaPatch = Static<typeof ProjectMetaPatchSchema>;
 
 const CwdSchema = Type.String({ minLength: 1, maxLength: 4096 });
 
+/** 项目名册：用户添加进 Drone 的项目根（realpath 后去重，按添加先后）。 */
+export const ProjectRosterStateSchema = Type.Object(
+	{ projects: Type.Array(CwdSchema), legacyImported: Type.Boolean() },
+	{ additionalProperties: false },
+);
+export type ProjectRosterState = Static<typeof ProjectRosterStateSchema>;
+
 export const ProjectSpaceContract = defineDomain("projectSpace", {
 	methods: {
-		/** 只读：文件不存在或项目未信任时返回 {}；文件损坏时报错。 */
+		/** 名册现状；legacyImported=false 表示渲染端旧名册还没导入。 */
+		listProjects: { args: Type.Tuple([]), result: ProjectRosterStateSchema, access: "desktop" },
+		/** 登记已存在的文件夹，返回 realpath 后的根；日常空间拒绝。不做信任确认（调用方照旧先问信任）。 */
+		addProject: {
+			args: Type.Tuple([CwdSchema]),
+			result: Type.Object(
+				{ root: CwdSchema, roster: ProjectRosterStateSchema },
+				{ additionalProperties: false },
+			),
+			access: "desktop",
+		},
+		/** 只从名册删掉，不删文件、不改信任。 */
+		removeProject: { args: Type.Tuple([CwdSchema]), result: ProjectRosterStateSchema, access: "desktop" },
+		/** 一次性导入渲染端 localStorage 旧名册并打完成标记（回读核对后返回）；已导入则不再导入。 */
+		importLegacyProjects: {
+			args: Type.Tuple([Type.Array(CwdSchema, { maxItems: 1000 })]),
+			result: ProjectRosterStateSchema,
+			access: "desktop",
+		},
+		/** 只读：文件不存在、项目未信任或未登记（含家目录、系统目录、日常空间）时返回 {}；文件损坏时报错。 */
 		getProjectMeta: { args: Type.Tuple([CwdSchema]), result: ProjectMetaSchema, access: "desktop" },
 		/** 写入并回读：未信任、路径逃逸、主机不在名册、超出限制一律拒绝。返回写后的元数据。 */
 		setProjectMeta: {

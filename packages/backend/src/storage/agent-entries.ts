@@ -42,6 +42,7 @@ export const AGENT_DIR_ENTRIES: readonly (readonly [string, string, string, Stor
 	["agent-institutional", "institutional.json", "institutional/config", "private"],
 	["agent-trust", "trust.json", "project/trust", "private"],
 	["agent-workspaces", "workspaces.json", "project/workspace-store", "private"],
+	["agent-projects", "drone-projects.json", "project/project-roster", "private"],
 	["agent-mcp", "mcp.json", "mcp/service", "private"],
 	["agent-package-sources", "drone-sources/records.json", "packages/plugin-source-install", "config"],
 	["agent-compute-root", "compute", "compute/service", "private"],

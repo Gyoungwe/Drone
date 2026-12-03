@@ -141,6 +141,7 @@ export {
 	sandboxEntrypointUrl,
 } from "./plugin-sandbox";
 export * from "./plugins/public-exports";
+export { createProjectRoster, type ProjectRoster } from "./project/project-roster";
 export { createProjectSpaceService, type ProjectSpaceService } from "./project/project-space";
 export {
 	buildTrustOptions,

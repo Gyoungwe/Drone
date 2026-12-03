@@ -33,11 +33,16 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 const dirs = { base: "", project: "" };
 const trusted = new Set<string>();
-const service = createProjectSpaceService({
-	isTrusted: (root) => trusted.has(root),
-	listHostIds: async () => ["hpc-1", "local"],
-	storage: new StorageRegistry(),
-});
+const registered = new Set<string>();
+const spaceWith = (places: { home?: string; dailyDir?: string } = {}) =>
+	createProjectSpaceService({
+		isTrusted: (root) => trusted.has(root),
+		isRegistered: async (root) => registered.has(root),
+		listHostIds: async () => ["hpc-1", "local"],
+		storage: new StorageRegistry(),
+		...places,
+	});
+const service = spaceWith();
 const metaPath = () => join(dirs.project, ".pi", PROJECT_SPACE_FILE);
 const readJson = () => JSON.parse(readFileSync(metaPath(), "utf8"));
 
@@ -47,6 +52,8 @@ beforeEach(() => {
 	mkdirSync(dirs.project);
 	trusted.clear();
 	trusted.add(realpathSync(dirs.project));
+	registered.clear();
+	registered.add(realpathSync(dirs.project));
 	failRename.on = false;
 	failRename.beforeWrite = undefined;
 });
@@ -114,6 +121,43 @@ describe("project space boundaries", () => {
 		symlinkSync(outsideFile, metaPath());
 		await expect(service.set(dirs.project, { stage: "x" })).rejects.toThrow(/符号链接/);
 		expect(JSON.parse(readFileSync(outsideFile, "utf8"))).toEqual({ v: 1 });
+	});
+});
+
+describe("project space only for registered projects", () => {
+	it("reads empty and refuses writes for a trusted folder that was never added", async () => {
+		await service.set(dirs.project, { stage: "写作" });
+		registered.clear();
+		expect(await service.get(dirs.project)).toEqual({});
+		await expect(service.set(dirs.project, { stage: "投稿" })).rejects.toThrow(/未添加进 Drone/);
+		expect(readJson().stage).toBe("写作");
+	});
+
+	it("refuses the home folder and its parents even when registered", async () => {
+		const home = join(dirs.project, "home");
+		mkdirSync(home);
+		for (const root of [home, dirs.project]) {
+			const real = realpathSync(root);
+			trusted.add(real);
+			registered.add(real);
+			await expect(spaceWith({ home }).set(root, { stage: "x" })).rejects.toThrow(/家目录/);
+			expect(await spaceWith({ home }).get(root)).toEqual({});
+		}
+		expect(readdirSync(home)).toEqual([]);
+		expect(readdirSync(dirs.project)).toEqual(["home"]);
+	});
+
+	it("refuses the daily space and folders inside it even when registered", async () => {
+		const inner = join(dirs.project, "inner");
+		mkdirSync(inner);
+		for (const root of [dirs.project, inner]) {
+			trusted.add(realpathSync(root));
+			registered.add(realpathSync(root));
+			await expect(spaceWith({ dailyDir: dirs.project }).set(root, { stage: "x" })).rejects.toThrow(
+				/日常空间/,
+			);
+		}
+		expect(readdirSync(dirs.project)).toEqual(["inner"]);
 	});
 });
 
