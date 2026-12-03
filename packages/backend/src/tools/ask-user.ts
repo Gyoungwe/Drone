@@ -88,18 +88,14 @@ const proposalSchema = Type.Object({
 const paramsSchema = Type.Object({
 	title: Type.Optional(Type.String()),
 	kind: Type.Optional(Type.Union([Type.Literal("clarification"), Type.Literal("authorization")])),
-	purpose: Type.Optional(Type.Union([Type.Literal("clarification"), Type.Literal("authorization")])),
 	questions: Type.Array(questionSchema, { minItems: 1 }),
 	proposal: Type.Optional(proposalSchema),
-	decisionProposal: Type.Optional(proposalSchema),
 });
 
 type RawParams = {
 	title?: string;
 	kind?: AskRequest["kind"];
-	purpose?: AskRequest["purpose"];
 	proposal?: AskRequest["proposal"];
-	decisionProposal?: AskRequest["decisionProposal"];
 	questions: Array<{
 		id: string;
 		label?: string;
@@ -229,7 +225,7 @@ function resultFromResponse(params: RawParams, questions: AskQuestion[], respons
 			...(question.recommendation ? { recommendation: question.recommendation } : {}),
 		};
 	}
-	const proposal = params.proposal ?? params.decisionProposal;
+	const proposal = params.proposal;
 	const decisionInputs = Object.values(answers).flatMap((answer) =>
 		answer.values.filter((value) => value !== answer.customText),
 	);
@@ -296,15 +292,9 @@ export function makeAskUserTool(deps: AskUserToolDeps): ToolDefinition<typeof pa
 				{
 					toolCallId,
 					title: raw.title?.trim() || undefined,
-					kind: raw.purpose ?? raw.kind,
-					purpose: raw.purpose ?? raw.kind,
+					...(raw.kind ? { kind: raw.kind } : {}),
 					questions,
-					...((raw.proposal ?? raw.decisionProposal)
-						? {
-								proposal: raw.proposal ?? raw.decisionProposal,
-								decisionProposal: raw.proposal ?? raw.decisionProposal,
-							}
-						: {}),
+					...(raw.proposal ? { proposal: raw.proposal } : {}),
 				},
 				signal,
 			);

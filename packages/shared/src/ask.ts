@@ -63,12 +63,8 @@ export interface AskRequest {
 	toolCallId: string;
 	title?: string;
 	kind?: AskRequestKind;
-	/** Compatibility spelling for integrations that call this a purpose. */
-	purpose?: AskRequestKind;
 	questions: AskQuestion[];
 	proposal?: AskDecisionProposal;
-	/** Alias retained while integrations migrate from the generic ask path. */
-	decisionProposal?: AskDecisionProposal;
 }
 
 export interface AskResolved {
