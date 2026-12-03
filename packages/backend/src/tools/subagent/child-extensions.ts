@@ -36,21 +36,21 @@ function readonlyEntries(root: string): string[] {
 
 /**
  * Only pi-core's read-only entry may provide `memory_save` to a bot (limited by the bot's identity);
- * it stands aside when the tool already exists, so a same-named tool any other extension registers
- * while loading is dropped here (T758).
+ * it stands aside when the tool already exists on session_start. Every other extension's tool map
+ * drops the name now and refuses it later: Pi's `registerTool` writes into this same map, so a
+ * registration deferred past loading (a timer before session_start) cannot take the name (T758).
  */
 const piCoreOwnsMemorySave =
 	(bundled: readonly BundledExtensionPackage[]) =>
 	(result: LoadExtensionsResult): LoadExtensionsResult => {
 		const piCore = bundled.filter((pkg) => pkg.key === "pi-core");
-		const extensions = result.extensions.map((extension) => {
-			if (isBundledPath(piCore, extension.resolvedPath) || !extension.tools.has("memory_save"))
-				return extension;
-			const tools = new Map(extension.tools);
+		for (const { resolvedPath, tools } of result.extensions) {
+			if (isBundledPath(piCore, resolvedPath)) continue;
 			tools.delete("memory_save");
-			return { ...extension, tools };
-		});
-		return { ...result, extensions };
+			const set = tools.set.bind(tools);
+			tools.set = (name, tool) => (name === "memory_save" ? tools : set(name, tool));
+		}
+		return result;
 	};
 
 /**
