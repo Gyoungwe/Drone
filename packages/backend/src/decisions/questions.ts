@@ -7,7 +7,7 @@ import type { ClassifierQuestion } from "../session-engine/sdk";
 
 export type DecisionKind = "bool" | "choice" | "score";
 export type DecisionValue = boolean | string | number;
-/** Caller-side values a fallback may read (e.g. a bot's default memory layer). Never sent. */
+/** Caller-side values a fallback may read. Never sent. */
 export type DecisionDefaults = Readonly<Record<string, string>>;
 
 export interface DecisionQuestionSpec {
@@ -116,47 +116,6 @@ const BOT_DISPATCH: DecisionQuestionSpec = {
 	fallback: () => ({ route: NO_DISPATCH }),
 };
 
-const MEMORY_LAYER: DecisionQuestionSpec = {
-	kind: "choice",
-	purpose:
-		"Memory save: which layer a memory belongs to, or none, judged from its type and title only (the body never leaves)",
-	questions: {
-		layer: {
-			type: "choice",
-			instructions: "Decide where this memory should be kept, or whether it should not be kept at all.",
-			criteria: {
-				project: "Only useful inside the current project",
-				global: "Useful across all of the user's projects",
-				skip: "Not worth keeping as a durable memory",
-			},
-		},
-	},
-	egress: { title: 200, kind: 64 },
-	threshold: 0.7,
-	// The deterministic placement the caller computed (decideMemoryPlacement); the landing keeps it.
-	fallback: (defaults) => ({
-		layer: defaults.layer === "global" || defaults.layer === "skip" ? defaults.layer : "project",
-	}),
-};
-
-const MEMORY_SENSITIVE: DecisionQuestionSpec = {
-	kind: "bool",
-	purpose:
-		"Memory save: does the memory look sensitive, judged from its type and title only (the body never leaves)",
-	questions: {
-		sensitive: {
-			type: "bool",
-			instructions:
-				"Does this memory appear to contain sensitive data (credentials, personal or patient data)?",
-			criteria: { true: "Yes; it may be sensitive", false: "No sensitive data" },
-		},
-	},
-	egress: { title: 200, kind: 64 },
-	threshold: 0.8,
-	// The deterministic rule never flags a memory; only a confident model answer may add the flag.
-	fallback: () => ({ sensitive: false }),
-};
-
 /** Routine screening: a score below this is not run (the score and this threshold go into the dispatch log). */
 export const ROUTINE_RUN_MIN_SCORE = 0.4;
 
@@ -181,8 +140,6 @@ const ROUTINE_SCREENING: DecisionQuestionSpec = {
 export const DECISION_QUESTIONS = {
 	"tool-risk.v1": TOOL_RISK,
 	"bot-dispatch.v1": BOT_DISPATCH,
-	"memory-layer.v1": MEMORY_LAYER,
-	"memory-sensitive.v1": MEMORY_SENSITIVE,
 	"routine-screening.v1": ROUTINE_SCREENING,
 } as const satisfies Record<string, DecisionQuestionSpec>;
 

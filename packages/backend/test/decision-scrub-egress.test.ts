@@ -110,8 +110,6 @@ describe("T672 landings: every declared text field goes through the same scrubbi
 	const key = "sk-live-9f8e7d6c5b4a39281706f5e4";
 	it.each([
 		["bot-dispatch.v1", { request: `use ${key}`, candidates: `x --password=${key}` }],
-		["memory-layer.v1", { kind: "user", title: `Lab login ${key}` }],
-		["memory-sensitive.v1", { kind: "user", title: `Lab login ${key}` }],
 		["routine-screening.v1", { bot: "literature", routine: "weekly", goal: `Check papers with ${key}` }],
 	] as const)("%s", (question, input) => {
 		const sent = JSON.stringify(decisionEgress(question, input).context.state);
