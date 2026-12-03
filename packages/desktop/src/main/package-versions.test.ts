@@ -4,7 +4,7 @@ import { compareVersions } from "@drone/shared";
 import { describe, expect, it, vi } from "vitest";
 import { latestPackageVersions, registryPluginMetadata } from "./package-versions";
 
-const catalogUrl = "https://api.github.com/repos/Gyoungwe/drone-plugins/releases";
+const catalogUrl = "https://api.github.com/repos/Gyoungwe/drone-pi-extensions/releases";
 const firstParty = "@gyoungwe/sample-plugin";
 const peer = "@gyoungwe/peer-plugin";
 /** First-party by scope but never released: the Release index decides, and it has nothing. */
@@ -42,7 +42,7 @@ function releaseFixtures() {
 		const tag = `${slug}-v${version}`;
 		const filename = `gyoungwe-${slug}-${version}.tgz`;
 		const sha256 = createHash("sha256").update(new Uint8Array(archive)).digest("hex");
-		const base = `https://github.com/Gyoungwe/drone-plugins/releases/download/${tag}`;
+		const base = `https://github.com/Gyoungwe/drone-pi-extensions/releases/download/${tag}`;
 		const tarball = {
 			name: filename,
 			browser_download_url: `${base}/${filename}`,

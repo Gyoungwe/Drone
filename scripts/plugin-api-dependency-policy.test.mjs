@@ -155,7 +155,7 @@ test("rejects bogus release hosts, repositories, tags and asset filenames", asyn
 	for (const value of [
 		releaseUrl.replace("github.com", "github.com.example.invalid"),
 		releaseUrl.replace("https:", "http:"),
-		releaseUrl.replace("Gyoungwe/Drone", "Gyoungwe/drone-plugins"),
+		releaseUrl.replace("Gyoungwe/Drone", "Gyoungwe/drone-pi-extensions"),
 		releaseUrl.replace("plugin-api-v2.0.0", "plugin-api-v2.0.1"),
 		releaseUrl.replace("gyoungwe-plugin-api-2.0.0.tgz", "plugin-api.tgz"),
 		`${releaseUrl}?candidate=1`,

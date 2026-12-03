@@ -28,8 +28,8 @@ function execNpm(args, options = {}) {
 	return execFileSync("npm", args, { shell: process.platform === "win32", ...options });
 }
 const PLUGIN_REPO_CANDIDATES = [
-	join(homedir(), "Documents", "ChatGPT", "drone-plugins"),
-	resolve(ROOT, "../drone-plugins"),
+	join(homedir(), "Documents", "ChatGPT", "drone-pi-extensions"),
+	resolve(ROOT, "../drone-pi-extensions"),
 ];
 
 function readJson(path) {
@@ -234,11 +234,14 @@ function checkLocalInstall(version, archive, lifecycle) {
 function findPluginRepo(explicit) {
 	const bound = explicit ?? process.env.DRONE_PLUGINS_DIR;
 	if (bound !== undefined) {
-		assert(bound && existsSync(join(bound, "package.json")), `invalid drone-plugins checkout: ${bound}`);
+		assert(
+			bound && existsSync(join(bound, "package.json")),
+			`invalid drone-pi-extensions checkout: ${bound}`,
+		);
 		return realpathSync(bound);
 	}
 	const found = PLUGIN_REPO_CANDIDATES.find((candidate) => existsSync(join(candidate, "package.json")));
-	assert(found, "bound drone-plugins repository not found; pass --plugins-dir for CI");
+	assert(found, "bound drone-pi-extensions repository not found; pass --plugins-dir for CI");
 	return realpathSync(found);
 }
 
@@ -259,7 +262,7 @@ function checkPluginWorkspace(repo, options) {
 	const rootManifest = readJson(rootManifestPath);
 	assert(
 		Array.isArray(rootManifest.workspaces) && rootManifest.workspaces.includes("packages/*"),
-		"drone-plugins must remain one workspace",
+		"drone-pi-extensions must remain one workspace",
 	);
 	const paths = walkPackageJson(repo);
 	let pin;

@@ -14,7 +14,7 @@ import {
 	isFirstPartyPackageName,
 } from "./first-party-releases";
 
-const catalogUrl = "https://api.github.com/repos/Gyoungwe/drone-plugins/releases";
+const catalogUrl = "https://api.github.com/repos/Gyoungwe/drone-pi-extensions/releases";
 const name = "@gyoungwe/sample-plugin";
 const other = "@gyoungwe/peer-plugin";
 
@@ -43,7 +43,7 @@ async function fixture(root: string) {
 		execFileSync("tar", ["-czf", archive, "-C", directory, "package"]);
 		const bytes = await readFile(archive);
 		const row = `${sha256(bytes)}  ${filename}\n`;
-		const base = `https://github.com/Gyoungwe/drone-plugins/releases/download/${tag}`;
+		const base = `https://github.com/Gyoungwe/drone-pi-extensions/releases/download/${tag}`;
 		const tarball: Asset = {
 			name: filename,
 			browser_download_url: `${base}/${filename}`,
@@ -335,7 +335,7 @@ testRelease("follows the release index pages GitHub links and only to this repos
 
 testRelease("follows release index pages only on the GitHub API host", async (state) => {
 	await state.publish(name, "1.0.0", undefined, runs);
-	const offApi = "https://github.com/repos/Gyoungwe/drone-plugins/releases?page=2";
+	const offApi = "https://github.com/repos/Gyoungwe/drone-pi-extensions/releases?page=2";
 	state.routes.set(catalogUrl, () => Response.json([], { headers: { link: `<${offApi}>; rel="next"` } }));
 	state.routes.set(offApi, () => Response.json(state.catalog));
 	await expect(state.resolve(name)).rejects.toMatchObject({ code: "operation-failed" });

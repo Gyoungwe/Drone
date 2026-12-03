@@ -31,7 +31,7 @@ const steps = args.has("--fixtures-only")
 			["typecheck", npm, ["run", "typecheck"], 120_000],
 			["tests", npm, ["test"], 240_000],
 		];
-// Knowledge fixtures moved to drone-plugins with the domain code; the host gate
+// Knowledge fixtures moved to drone-pi-extensions with the domain code; the host gate
 // covers the zero-domain inventory and one offline chat turn with no plugin installed.
 steps.push(
 	["zero-domain-inventory", process.execPath, ["scripts/check-zero-domain.mjs"], 60_000],

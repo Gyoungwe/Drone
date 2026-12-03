@@ -36,7 +36,7 @@ Use `npm run check:arch` after changes. Do not update the architecture baseline 
 
 Count physical lines of Git-tracked `.ts` and `.tsx` under `packages/*/{src,ui}/` from clean checkouts; exclude `.d.ts`, `.test.*`, `.spec.*`, `test/`, `tests/`, `fixtures/` and UI generated styles. No test, documentation, generated output, or JS-to-TS rename is a business deletion. Refresh from both frozen release commits at each authorized release; record commit and count before comparing trends. The hook's diff includes hand-written `.mts` and `.mjs` as well, so it can detect a move between languages.
 
-| Snapshot | Drone | drone-plugins | Total |
+| Snapshot | Drone | drone-pi-extensions | Total |
 | --- | ---: | ---: | ---: |
 | User reference (original counting scope not supplied) | 142,436 | 61,651 | 204,087 |
 | Recount on `92d3ec5e` / `86adff4` with the above filter | 152,434 | 66,162 | 218,596 |

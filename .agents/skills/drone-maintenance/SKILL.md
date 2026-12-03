@@ -1,11 +1,11 @@
 ---
 name: drone-maintenance
-description: Maintain the Drone host and drone-plugins repositories, enforce architecture and release red lines, and publish or verify @gyoungwe npm packages when explicitly authorized.
+description: Maintain the Drone host and drone-pi-extensions repositories, enforce architecture and release red lines, and publish or verify @gyoungwe npm packages when explicitly authorized.
 ---
 
 # Drone maintenance
 
-Use this skill for changes that cross the Drone host, the `drone-plugins` repository, the pluginization plan, or the public `@gyoungwe` packages. It is also the runbook for reviewing a release or deciding whether a v1.1 gate is actually closed.
+Use this skill for changes that cross the Drone host, the `drone-pi-extensions` repository, the pluginization plan, or the public `@gyoungwe` packages. It is also the runbook for reviewing a release or deciding whether a v1.1 gate is actually closed.
 
 ## Start every task
 
@@ -14,9 +14,9 @@ Use this skill for changes that cross the Drone host, the `drone-plugins` reposi
 
    ```sh
    git status --short --branch
-   git -C ../drone-plugins status --short --branch
+   git -C ../drone-pi-extensions status --short --branch
    git fetch --prune origin
-   git -C ../drone-plugins fetch --prune origin
+   git -C ../drone-pi-extensions fetch --prune origin
    ```
 
 3. Read only the reference needed for the task:
@@ -29,7 +29,7 @@ Use this skill for changes that cross the Drone host, the `drone-plugins` reposi
 ## Required completion evidence
 
 - A host change has the relevant root checks: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, and `npm run check:arch`; add the targeted package/gate checks listed in the plan.
-- A plugin change has `npm run check` in `../drone-plugins`, a clean package smoke/install check, and the matching host gate when the host loads the package.
+- A plugin change has `npm run check` in `../drone-pi-extensions`, a clean package smoke/install check, and the matching host gate when the host loads the package.
 - A published package is not considered released until the public registry tarball, integrity/shasum, clean install, and bundled resource shape have been checked. A local `npm pack` or a successful HTTP publish alone is insufficient.
 - Update the plan, evidence file, and `docs/INDEX.md` when ownership, package versions, checks, or file locations change. Record a blocked or not-run gate as such; do not convert an environment limitation into a pass.
 

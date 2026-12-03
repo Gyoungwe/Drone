@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { lstatSync, readFileSync } from "node:fs";
 import process from "node:process";
 
-// Keep this policy identical in Drone and drone-plugins; each checkout must work on its own.
+// Keep this policy identical in Drone and drone-pi-extensions; each checkout must work on its own.
 const FROZEN_PREFIXES = [
 	"packages/inquiry/",
 	"packages/discovery/",
