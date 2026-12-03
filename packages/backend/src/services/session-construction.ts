@@ -36,6 +36,7 @@ import {
 	makeCapabilitySessionExtension,
 	type SessionExtensionDependencies,
 } from "../session-engine/extensions";
+import { createToolSearchExtension, TOOL_SEARCH_TOOL_NAME } from "../session-engine/sdk";
 import type { SessionServiceOptions } from "../session-service";
 import type { StorageRegistry } from "../storage/registry";
 import { agentWorkRoot } from "../tools/channel-watch";
@@ -85,7 +86,7 @@ export class SessionConstructionService {
 						...shared,
 						model,
 						thinkingLevel: options.thinkingLevel as ThinkingLevel | undefined,
-						tools: this.host.options.tools,
+						tools: this.host.options.tools ?? shared.tools,
 					},
 					runtime,
 				),
@@ -140,6 +141,7 @@ export class SessionConstructionService {
 		const harnessDeps =
 			desktop && bundlesPiCore(harness.bundled()) ? { ...harness.deps(), mainIdentity } : harness.deps();
 		const extensionFactories = [
+			createToolSearchExtension(),
 			...(readOnly ? [] : [makeHarnessExtension(harnessDeps, "main")]),
 			...(capabilities ? [makeCapabilitySessionExtension(capabilities, desktop?.academicPiRoot)] : []),
 		];
@@ -175,7 +177,13 @@ export class SessionConstructionService {
 			const { session, extensionsResult } = await start({
 				settingsManager,
 				resourceLoader,
-				excludeTools: excludedBuiltinTools(),
+				// Shadowed third-party subagent_* tools (mutex.ts) stay unregistered, out of tool_search's reach.
+				excludeTools: [
+					...excludedBuiltinTools(),
+					...(this.host.options.subagentPreferBuiltin === false ? [] : ["subagent_*"]),
+				],
+				// On by default; a host `tools` allowlist without it, or the bot runner, leaves it out.
+				tools: [`+${TOOL_SEARCH_TOOL_NAME}`],
 				customTools: buildSessionCustomTools(
 					this.host.sessionExtensionDependencies(),
 					gate,
@@ -211,7 +219,7 @@ export class SessionConstructionService {
 		if (!capabilities) return;
 		capabilities.bind(session, {
 			excludedToolNames: mutex.shadowed.flatMap((item) => item.tools),
-			extraAlwaysOn: this.host.options.tools ?? [],
+			extraAlwaysOn: [TOOL_SEARCH_TOOL_NAME, ...(this.host.options.tools ?? [])],
 		});
 		capabilities.setContextWindow(session.model?.contextWindow);
 		this.host.capabilityRuntimes.set(session.sessionId, capabilities);

@@ -196,7 +196,7 @@ type RuntimeSession = Pick<
 	AgentSession,
 	"getAllTools" | "getActiveToolNames" | "setActiveToolsByName" | "resourceLoader"
 > &
-	Partial<Pick<AgentSession, "sessionManager" | "getToolDefinition">>;
+	Partial<Pick<AgentSession, "sessionManager" | "getToolDefinition" | "isStreaming">>;
 
 export interface CapabilityChange {
 	changed: boolean;
@@ -703,17 +703,16 @@ export class CapabilityRuntime {
 		// Research sub-capabilities (analysis/literature/writing/planning) carry the research tool pack.
 		const toolPacks = new Set<CapabilityId>(this.active);
 		if (RESEARCH_SKILL_CAPABILITIES.some((id) => this.active.has(id))) toolPacks.add("research");
+		// Mid-run (capability_load, steering) what tool_search loaded stays; the next prompt drops it.
+		const running = new Set(this.session.isStreaming ? this.session.getActiveToolNames() : []);
 		for (const tool of this.session.getAllTools()) {
-			if (this.excludedTools.has(tool.name)) continue;
-			if (toolCapabilities(tool.name, this.manifest).some((id) => toolPacks.has(id))) selected.add(tool.name);
+			const searched = running.has(tool.name) && ["deferred", "codemode"].includes(tool.exposure);
+			if (searched || toolCapabilities(tool.name, this.manifest).some((id) => toolPacks.has(id)))
+				selected.add(tool.name);
 		}
-		this.session.setActiveToolsByName(
-			[...selected].filter(
-				(name) =>
-					!this.excludedTools.has(name) &&
-					(!this.readOnlyLibrary || this.manifest.allowedInLibraryMode(name)),
-			),
-		);
+		const usable = (name: string) =>
+			!this.excludedTools.has(name) && (!this.readOnlyLibrary || this.manifest.allowedInLibraryMode(name));
+		this.session.setActiveToolsByName([...selected].filter(usable));
 		this.saveCheckpoint();
 		const state = this.state();
 		const afterTools = state.activeTools.join("\0");
