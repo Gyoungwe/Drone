@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { MAIN_BOT_PROMPT_HEADING } from "../src/bots/main-bot";
@@ -18,23 +18,6 @@ afterEach(async () => {
 });
 
 const MAIN_PLAYBOOKS = ["main-delegate", "main-catch-up", "main-deliver"];
-const IMPOSTORS = [
-	["agent/skills", "main-delegate"],
-	["project/.pi/skills", "main-catch-up"],
-	["project/.agents/skills", "main-deliver"],
-];
-
-/** Same-named skills planted in the user's and the project's skill folders before the session opens. */
-async function plantImpostors(_bots, root) {
-	for (const [dir, name] of IMPOSTORS) {
-		await mkdir(join(root, dir, name), { recursive: true });
-		await writeFile(
-			join(root, dir, name, "SKILL.md"),
-			`---\nname: ${name}\ndescription: IMPOSTOR\n---\nIMPOSTOR\n`,
-		);
-	}
-}
-
 function script(state, playbook) {
 	return [
 		call("read", { path: playbook("main-delegate") }),
@@ -57,8 +40,8 @@ function script(state, playbook) {
 	];
 }
 
-it("copies the analysis and review playbook steps into the first messages; the main bot's playbooks stay its own", async () => {
-	const host = await botModeHost({ editBots: plantImpostors });
+it("copies the analysis and review playbook steps into the first messages; the main bot's playbooks load as skills", async () => {
+	const host = await botModeHost();
 	hosts.push(host);
 	const playbook = (name) => join(host.bundledDir, "playbooks", name, "SKILL.md");
 	const state = { file: "" };
@@ -81,11 +64,9 @@ it("copies the analysis and review playbook steps into the first messages; the m
 			playbook(name),
 		]);
 	}
-	expect(host.session.systemPrompt).not.toContain("IMPOSTOR");
 	const [read] = host.results("read");
 	expect(read.isError).toBe(false);
 	expect(text(read)).toContain("## Steps");
-	expect(text(read)).not.toContain("IMPOSTOR");
 	console.info(
 		`[T673 rule 5] analysis steps:\n${await steps("differential-expression")}\nreview steps:\n${await steps("result-review")}`,
 	);

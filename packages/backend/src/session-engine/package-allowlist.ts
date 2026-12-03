@@ -1,11 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES, npmPackageName } from "@drone/shared";
-import type { ExtensionFactory } from "@earendil-works/pi-coding-agent";
+import type { ExtensionFactory, LoadSkillsResult } from "@earendil-works/pi-coding-agent";
 import { isInternalDroneScope } from "../packages/first-party-releases";
-import { DefaultPackageManager, type LoadExtensionsResult, type SettingsManager } from "./sdk";
+import { DefaultPackageManager, type LoadExtensionsResult, loadSkills, type SettingsManager } from "./sdk";
 
-/** 不在白名单里的第三方插件：给 SDK 一个什么都不注册的扩展，让它不运行 */
+/** 被跳过的扩展：给 SDK 一个什么都不注册的扩展，让它不运行 */
 const BLOCKED_EXTENSION = (): void => undefined;
 
 /**
@@ -81,40 +81,60 @@ export function listedPackageRoots(
 	return packages.filter((pkg) => isListedPackage(pkg, allow)).map((pkg) => pkg.root);
 }
 
-/**
- * 主会话：主 bot 写了 `extensions:` 时，名单外第三方包的扩展不执行（换成空工厂），加载后从结果里拿掉。
- * 第一方 / 内置插件、宿主追加的扩展、顶层扩展与内联扩展都不在第三方包目录里，照旧加载。
- */
-export function gatedExtensionOptions(
-	packages: () => readonly ThirdPartyPackage[],
-	allow: readonly string[],
-	base: { extensionFactoryForPath?: PathFactory; extensionsOverride?: ExtensionsOverride },
-): { extensionFactoryForPath: PathFactory; extensionsOverride: ExtensionsOverride } {
-	const blocked = (path: string) =>
-		packages().some((pkg) => !isListedPackage(pkg, allow) && insidePath(pkg.root, path));
-	const { extensionFactoryForPath: factory, extensionsOverride: override } = base;
-	return {
-		extensionFactoryForPath: async (path) => (blocked(path) ? BLOCKED_EXTENSION : factory?.(path)),
-		extensionsOverride: (result) => {
-			const next = override ? override(result) : result;
-			return { ...next, extensions: next.extensions.filter((extension) => !blocked(extension.path)) };
-		},
-	};
+type SkillsOverride = (base: LoadSkillsResult) => LoadSkillsResult;
+type PackageLoaderBase = { extensionFactoryForPath?: PathFactory; extensionsOverride?: ExtensionsOverride };
+
+/** User or project copies of host packages (`@gyoungwe/*`, built-in names): the App's bundled version wins. */
+export function shadowedHostPackageRoots(cwd: string, agentDir: string, settings: SettingsManager): string[] {
+	const manager = new DefaultPackageManager({ cwd, agentDir, settingsManager: settings });
+	return manager.listConfiguredPackages().flatMap((pkg) => {
+		const root = pkg.installedPath ?? manager.getInstalledPath(pkg.source, pkg.scope);
+		if (!root) return [];
+		const manifest = manifestOf(root);
+		const name = typeof manifest?.name === "string" ? manifest.name : npmPackageName(pkg.source);
+		return isHostPackage(root, name, manifest) ? [root] : [];
+	});
 }
 
-type PackageLoaderBase = Parameters<typeof gatedExtensionOptions>[2];
-
 /**
- * 主会话的包扩展加载：桌面集成的工厂；
- * 主 bot 写了 `extensions:` 时套上 gatedExtensionOptions（缺省 = 全部，与原来相同）。
+ * Main session (T762, no isolation): every user/project package, `extensions/*.ts` and skill loads
+ * as in plain Pi, except user/project copies of host packages. Their extensions never run and their
+ * skills are dropped; bundled skills a copy pushed out by name come back.
  */
-export function mainPackageOptions(
+export function bundledWinsOptions(
 	scope: { cwd: string; agentDir: string; settingsManager: SettingsManager },
-	desktop: object,
-	allow: readonly string[] | undefined,
-): PackageLoaderBase {
-	const base: PackageLoaderBase = { ...(desktop as PackageLoaderBase) };
-	if (!allow) return base;
-	const packages = () => thirdPartyPackages(scope.cwd, scope.agentDir, scope.settingsManager);
-	return { ...base, ...gatedExtensionOptions(packages, allow, base) };
+	bundledSkillDirs: readonly string[],
+	base: PackageLoaderBase,
+): Required<PackageLoaderBase> & { skillsOverride: SkillsOverride } {
+	const { cwd, agentDir, settingsManager } = scope;
+	const shadowed = () => shadowedHostPackageRoots(cwd, agentDir, settingsManager);
+	const inside = (roots: readonly string[], path: string | undefined) =>
+		path !== undefined && roots.some((root) => insidePath(root, path));
+	const { extensionFactoryForPath: factory, extensionsOverride: override } = base;
+	return {
+		extensionFactoryForPath: async (path) => (inside(shadowed(), path) ? BLOCKED_EXTENSION : factory?.(path)),
+		extensionsOverride: (result) => {
+			const next = override ? override(result) : result;
+			const roots = shadowed();
+			return { ...next, extensions: next.extensions.filter((extension) => !inside(roots, extension.path)) };
+		},
+		skillsOverride: (result) => {
+			const roots = shadowed();
+			if (!roots.length) return result;
+			const kept = result.skills.filter((skill) => !inside(roots, skill.filePath));
+			const names = new Set(kept.map((skill) => skill.name));
+			const restored = loadSkills({
+				cwd,
+				agentDir,
+				skillPaths: [...bundledSkillDirs],
+				includeDefaults: false,
+			});
+			return {
+				skills: [...kept, ...restored.skills.filter((skill) => !names.has(skill.name))],
+				diagnostics: result.diagnostics.filter(
+					(d) => !inside(roots, d.collision?.winnerPath) && !inside(roots, d.collision?.loserPath),
+				),
+			};
+		},
+	};
 }

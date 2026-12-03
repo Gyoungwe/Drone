@@ -1,14 +1,13 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import type { BotEntry } from "../src/bots/catalog";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseBotFile } from "../src/bots/definition";
 import { serializeDefinition } from "../src/bots/definition-file";
 import { mainBotLayers } from "../src/bots/main-bot";
 import { BotRuntime } from "../src/bots/runtime";
 import { BotService } from "../src/services/bots";
-import { mainPackageOptions, thirdPartyPackages } from "../src/session-engine/package-allowlist";
+import { bundledWinsOptions, thirdPartyPackages } from "../src/session-engine/package-allowlist";
 import { DefaultResourceLoader, SettingsManager } from "../src/session-engine/sdk";
 import { childExtensionOptions } from "../src/tools/subagent/child-extensions";
 
@@ -17,6 +16,7 @@ import { childExtensionOptions } from "../src/tools/subagent/child-extensions";
 
 const roots: string[] = [];
 afterEach(() => {
+	vi.unstubAllEnvs();
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -157,60 +157,68 @@ describe("a bot child session's extensions", () => {
 	});
 });
 
-describe("the main session follows the main bot's extensions", () => {
-	const mainEntry = (extensions?: string[]): BotEntry => ({
-		name: "Main",
-		description: "",
-		tools: [],
-		systemPrompt: "Lead.",
-		source: "user",
-		bot: {
-			id: "main",
-			state: "ready",
-			issues: [],
-			approval: "approved",
-			confirmedBefore: false,
-			main: true,
-			overridesBuiltin: false,
-			...(extensions ? { extensions } : {}),
-		},
-	});
-
-	const load = async (world: ReturnType<typeof packageWorld>, allow?: readonly string[]) => {
+describe("the main session loads like plain Pi, except user copies of host packages (T762)", () => {
+	const load = async (world: ReturnType<typeof packageWorld>, bundledSkills: string[] = []) => {
 		const settingsManager = world.settings();
 		const scope = { cwd: world.project, agentDir: world.agentDir, settingsManager };
 		const loader = new DefaultResourceLoader({
 			...scope,
-			...mainPackageOptions(scope, {}, allow),
+			additionalSkillPaths: bundledSkills,
+			...bundledWinsOptions(scope, bundledSkills, {}),
 		});
 		await loader.reload();
-		return loadedPaths(loader).sort();
+		return loader;
 	};
 
-	it("without a list keeps every package extension", async () => {
+	it("keeps third-party packages and extensions/*.ts; skips the @gyoungwe copy without running it", async () => {
 		const world = packageWorld();
-		const layers = await mainBotLayers({ mainBot: async () => mainEntry(), agentDir: () => world.agentDir });
-		expect(layers).not.toHaveProperty("extensions");
-		const all = [
-			join(world.foo, "index.readonly.ts"),
-			...[world.foo, world.bar, world.official].map((dir) => join(dir, "index.ts")),
-		].sort();
-		expect(await load(world, layers.extensions)).toEqual(all);
+		mkdirSync(join(world.agentDir, "extensions"), { recursive: true });
+		writeFileSync(join(world.agentDir, "extensions", "x.ts"), "export default function () {}\n");
+		writeFileSync(join(world.official, "index.ts"), "throw new Error('old host package ran');\n");
+		const loader = await load(world);
+		expect(loader.getExtensions().errors).toEqual([]);
+		expect(loadedPaths(loader).sort()).toEqual(
+			[
+				join(world.agentDir, "extensions", "x.ts"),
+				join(world.foo, "index.readonly.ts"),
+				join(world.foo, "index.ts"),
+				join(world.bar, "index.ts"),
+			].sort(),
+		);
 	});
 
-	it("with a list keeps the listed third-party packages and every first-party one", async () => {
+	it("drops the copy's skills and restores the bundled skill it pushed out by name", async () => {
 		const world = packageWorld();
-		const layers = await mainBotLayers({
-			mainBot: async () => mainEntry(["pi-bar"]),
-			agentDir: () => world.agentDir,
-		});
-		expect(layers.extensions).toEqual(["pi-bar"]);
-		const kept = [world.bar, world.official].map((dir) => join(dir, "index.ts")).sort();
-		expect(await load(world, layers.extensions)).toEqual(kept);
-		expect(await load(world, [])).toEqual([join(world.official, "index.ts")]);
+		const skill = (dir: string, body: string) => {
+			mkdirSync(join(dir, "research-vault"), { recursive: true });
+			writeFileSync(
+				join(dir, "research-vault", "SKILL.md"),
+				`---\nname: research-vault\ndescription: ${body}\n---\n\n${body}`,
+			);
+		};
+		skill(join(world.official, "skills"), "old copy");
+		writeFileSync(
+			join(world.official, "package.json"),
+			JSON.stringify({
+				name: "@gyoungwe/official-thing",
+				pi: { extensions: ["./index.ts"], skills: ["./skills"] },
+			}),
+		);
+		vi.stubEnv("HOME", world.project);
+		const bundled = join(world.agentDir, "..", "bundled-skills");
+		skill(bundled, "bundled");
+		const loader = await load(world, [bundled]);
+		const skills = loader.getSkills();
+		expect(skills.skills.map((s) => [s.name, s.description])).toEqual([["research-vault", "bundled"]]);
+		expect(skills.diagnostics.filter((d) => d.collision)).toEqual([]);
 	});
 
-	it("ignores a corrupt package.json instead of crashing package allowlist resolution", () => {
+	it("the main bot definition no longer gates the main session's extensions or skills", async () => {
+		const layers = await mainBotLayers({ mainBot: async () => undefined, agentDir: () => undefined });
+		expect(Object.keys(layers).sort()).toEqual(["appendSystemPrompt", "skillPaths"]);
+	});
+
+	it("ignores a corrupt package.json instead of crashing package resolution", () => {
 		const world = packageWorld();
 		writeFileSync(join(world.foo, "package.json"), "{corrupt-json");
 		const found = thirdPartyPackages(world.project, world.agentDir, world.settings());

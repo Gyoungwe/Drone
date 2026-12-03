@@ -1,4 +1,4 @@
-import { dirname, resolve, sep } from "node:path";
+import { dirname, resolve } from "node:path";
 import {
 	type BundledExtensionPackage,
 	bundledExtensionPaths,
@@ -11,9 +11,9 @@ import {
 	placeFinalPermissionCheckLast,
 } from "../permissions/extension";
 import { replyLanguagePrompt } from "../reply-language";
-import { mainPackageOptions } from "../session-engine/package-allowlist";
+import { bundledWinsOptions } from "../session-engine/package-allowlist";
 import type { InlineExtension, ProjectTrustStore } from "../session-engine/sdk";
-import { DefaultResourceLoader, getAgentDir, loadSkills, SettingsManager } from "../session-engine/sdk";
+import { DefaultResourceLoader, getAgentDir, SettingsManager } from "../session-engine/sdk";
 import { resolveProjectTrust, type TrustOptionInternal } from "./trust";
 
 const log = createLogger("backend");
@@ -34,29 +34,7 @@ type DesktopIntegration = NonNullable<
 	ConstructorParameters<typeof ProjectResourceLoader>[0]["desktopIntegration"]
 >;
 type LoadedExtensions = ReturnType<DefaultResourceLoader["getExtensions"]>;
-type SkillsOverride = NonNullable<ConstructorParameters<typeof DefaultResourceLoader>[0]["skillsOverride"]>;
-
-/**
- * The session's own skill files (the main bot's verified playbooks) keep their names: a user or
- * project skill with the same name is dropped instead of replacing them (the SDK keeps the first).
- */
-function ownSkillsWin(cwd: string, agentDir: string, own: readonly string[]): SkillsOverride {
-	return (base) => {
-		const mine = loadSkills({ cwd, agentDir, skillPaths: [...own], includeDefaults: false }).skills;
-		const names = new Set(mine.map((skill) => skill.name));
-		const shadowed = base.skills.filter((skill) => names.has(skill.name) && !own.includes(skill.filePath));
-		if (shadowed.length)
-			log.warn("same-name skills ignored for the main bot playbooks", {
-				paths: shadowed.map((s) => s.filePath),
-			});
-		return {
-			skills: [...base.skills.filter((skill) => !names.has(skill.name)), ...mine],
-			diagnostics: base.diagnostics.filter((d) => !(d.collision && names.has(d.collision.name))),
-		};
-	};
-}
-
-/** ProjectResourceLoader.load 的会话选项（主 bot 的角色、工作方案、记忆与技能白名单等）。 */
+/** ProjectResourceLoader.load 的会话选项（主 bot 的角色、工作方案等）。 */
 type TrustLoadOptions = {
 	askTrust?: boolean;
 	confirm?: PermissionConfirm;
@@ -66,40 +44,7 @@ type TrustLoadOptions = {
 	appendSystemPrompt?: readonly string[];
 	/** Extra skill files for this session only (the main bot's verified playbooks). */
 	skillPaths?: readonly string[];
-	/** Main bot skill allowlist: only these skills load (its own playbooks always stay). */
-	skills?: readonly string[];
-	/** Main bot third-party Pi package allowlist (first-party and host extensions always load). */
-	extensions?: readonly string[];
 };
-
-/** 技能文件在宿主追加的技能路径（文件或目录，如 drone-ui-plugin）里。 */
-const underAppPath = (filePath: string, appPaths: readonly string[]) =>
-	appPaths.some((path) => {
-		const root = resolve(path);
-		const file = resolve(filePath);
-		return file === root || file.startsWith(`${root}${sep}`);
-	});
-
-/**
- * 主会话的技能覆盖：主 bot 写了 `skills:` 时只留白名单里的技能，宿主追加的技能（appPaths）照旧都在；
- * 再让主 bot 的工作方案（own）保住名字。两者都没有时不覆盖（全部技能，与原来相同）。
- */
-export function sessionSkills(
-	cwd: string,
-	agentDir: string,
-	scope: { own: readonly string[]; allow?: readonly string[]; appPaths: readonly string[] },
-): SkillsOverride | undefined {
-	const { own, allow, appPaths } = scope;
-	if (!own.length && !allow) return undefined;
-	const keepOwn: SkillsOverride = own.length ? ownSkillsWin(cwd, agentDir, own) : (base) => base;
-	if (!allow) return keepOwn;
-	const listed = new Set(allow);
-	return (base) =>
-		keepOwn({
-			...base,
-			skills: base.skills.filter((skill) => listed.has(skill.name) || underAppPath(skill.filePath, appPaths)),
-		});
-}
 
 const MCP_RUNTIME_SEGMENT = /[\\/]pi-mcp-adapter[\\/]/;
 
@@ -216,26 +161,14 @@ export class ProjectResourceLoader {
 		);
 		const bundled = this.deps.bundledExtensions?.() ?? [];
 		const desktop = desktopLoaderOptions(this.deps.desktopIntegration, cwd, bundled);
-		const skillsOverride = sessionSkills(cwd, agentDir, {
-			own: options?.skillPaths ?? [],
-			...(options?.skills ? { allow: options.skills } : {}),
-			appPaths: (desktop as { additionalSkillPaths?: string[] }).additionalSkillPaths ?? [],
-		});
+		const appSkillPaths = (desktop as { additionalSkillPaths?: string[] }).additionalSkillPaths ?? [];
 		const resourceLoader = new DefaultResourceLoader({
 			cwd,
 			agentDir,
 			settingsManager,
 			...desktop,
-			...mainPackageOptions({ cwd, agentDir, settingsManager }, desktop, options?.extensions),
-			...(options?.skillPaths?.length
-				? {
-						additionalSkillPaths: [
-							...((desktop as { additionalSkillPaths?: string[] }).additionalSkillPaths ?? []),
-							...options.skillPaths,
-						],
-					}
-				: {}),
-			...(skillsOverride ? { skillsOverride } : {}),
+			...bundledWinsOptions({ cwd, agentDir, settingsManager }, bundledSkillPaths(bundled), desktop),
+			additionalSkillPaths: [...appSkillPaths, ...(options?.skillPaths ?? [])],
 			// Order: SDK base, desktop notes, reply language, main bot role.
 			appendSystemPromptOverride: (base: string[]) => [...base, ...(options?.appendSystemPrompt ?? [])],
 			// The permission re-check stays the last tool_call handler of the session.
