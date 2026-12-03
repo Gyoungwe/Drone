@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -10,6 +18,8 @@ import {
 	RESEARCH_CREDENTIAL_BRAND,
 } from "./harness";
 import { HostEventHub } from "./host-events";
+import { MemoryReceiptLedger } from "./memory-receipts";
+import type { PiCoreLibrary } from "./pi-core-library";
 import { verifyRunDirectory } from "./sandbox-run-tool";
 import { TaskAuthorizations } from "./task-authorization";
 
@@ -65,6 +75,9 @@ function ask(events: ReturnType<typeof bus>, topic: string, payload: Record<stri
 	events.emit(topic, Object.freeze({ v: 1, ...payload, reply: (value: unknown) => answers.push(value) }));
 	return answers;
 }
+
+const answered = (events: ReturnType<typeof bus>, payload: Record<string, unknown>) =>
+	Promise.all(ask(events, "pi-core:memory.context", payload));
 
 describe("task authorization claims", () => {
 	it("honours a claim only for roots the same session just confirmed, line by line", () => {
@@ -174,7 +187,7 @@ describe("credential and identity answers", () => {
 		expect(normalizeWebdavOrigin("http://192.168.1.4:8080")).toBe("http://192.168.1.4:8080");
 	});
 
-	it("gives a bot child its own identity and a main session none", () => {
+	it("gives a bot child its own identity and a main session none", async () => {
 		const cwd = project();
 		const deps = {
 			authorizations: new TaskAuthorizations(),
@@ -182,31 +195,56 @@ describe("credential and identity answers", () => {
 			botIdentity: (id: string) => (id === "child" ? { botId: "reviewer" } : undefined),
 		};
 		const bot = session(deps, "bot", cwd, "child");
-		expect(ask(bot.events, "pi-core:memory.context", { sessionId: "child", cwd })).toEqual([
+		expect(await answered(bot.events, { sessionId: "child", cwd })).toEqual([
 			{ [MEMORY_CONTEXT_BRAND]: true, v: 1, author: "bot:reviewer" },
 		]);
-		expect(ask(bot.events, "pi-core:memory.context", { sessionId: "forged", cwd })).toEqual([]);
+		expect(await answered(bot.events, { sessionId: "forged", cwd })).toEqual([]);
 		const main = session(deps, "main", cwd, "child");
-		expect(ask(main.events, "pi-core:memory.context", { sessionId: "child", cwd })).toEqual([]);
+		expect(await answered(main.events, { sessionId: "child", cwd })).toEqual([]);
 	});
 });
 
 describe("main session identity", () => {
-	it("answers a main session as the main bot, and only for that session", () => {
+	it("answers a main session as the main bot with its current default layer, only for that session", async () => {
 		const cwd = project();
+		let layer: "project" | "global" = "global";
 		const deps = {
 			authorizations: new TaskAuthorizations(),
 			hostEvents: new HostEventHub(),
-			mainIdentity: { botId: "main" },
+			mainIdentity: async () => ({ botId: "main", defaultLayer: layer }),
 		};
 		const main = session(deps, "main", cwd, "m1");
-		expect(ask(main.events, "pi-core:memory.context", { sessionId: "m1", cwd })).toEqual([
-			{ [MEMORY_CONTEXT_BRAND]: true, v: 1, author: "bot:main" },
+		expect(await answered(main.events, { sessionId: "m1", cwd })).toEqual([
+			{ [MEMORY_CONTEXT_BRAND]: true, v: 1, author: "bot:main", defaultLayer: "global" },
 		]);
-		expect(ask(main.events, "pi-core:memory.context", { sessionId: "other", cwd })).toEqual([]);
+		layer = "project";
+		expect(await answered(main.events, { sessionId: "m1", cwd })).toEqual([
+			{ [MEMORY_CONTEXT_BRAND]: true, v: 1, author: "bot:main", defaultLayer: "project" },
+		]);
+		expect(await answered(main.events, { sessionId: "other", cwd })).toEqual([]);
 		// A bot child never takes the main identity.
 		const bot = session(deps, "bot", cwd, "m1");
-		expect(ask(bot.events, "pi-core:memory.context", { sessionId: "m1", cwd })).toEqual([]);
+		expect(await answered(bot.events, { sessionId: "m1", cwd })).toEqual([]);
+	});
+});
+
+describe("memory receipt ledger", () => {
+	it("reads back both lines when two receipts arrive at once", async () => {
+		const file = join(project(), "receipts.jsonl");
+		const revisions = [1, 2].map((id) => ({ id, afterHash: `h${id}` }));
+		const lib = { memoryHistory: () => ({ revisions }) } as unknown as PiCoreLibrary;
+		const ledger = new MemoryReceiptLedger(file, { lib: async () => lib });
+		const change = (id: number) => ({
+			action: "save",
+			layer: "global",
+			file: `user_${id}.md`,
+			revisionId: id,
+			hash: `h${id}`,
+			sessionId: "s",
+		});
+		const recorded = await Promise.all([1, 2].map((id) => ledger.record("s", "/p", change(id))));
+		expect(recorded).toEqual([true, true]);
+		expect(readFileSync(file, "utf8").trimEnd().split("\n")).toHaveLength(2);
 	});
 });
 

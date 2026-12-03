@@ -131,12 +131,15 @@ export class SessionConstructionService {
 			this.host.options.lazyCapabilities === false && !desktop?.academicPiRoot
 				? undefined
 				: new CapabilityRuntime(skillVisibility);
-		// Only a bundled pi-core writes main-session memory, as the main bot; otherwise nobody is answered.
+		// Only a bundled pi-core writes main-session memory, as the main bot (its `memory` layer, re-read
+		// on each answer); otherwise nobody is answered.
 		const harness = this.host.harness;
+		const mainIdentity = async () => {
+			const layer = (await this.host.bots?.mainBot())?.bot.memory;
+			return { botId: MAIN_BOT_ID, ...(layer ? { defaultLayer: layer } : {}) };
+		};
 		const harnessDeps =
-			desktop && bundlesPiCore(harness.bundled())
-				? { ...harness.deps(), mainIdentity: { botId: MAIN_BOT_ID } }
-				: harness.deps();
+			desktop && bundlesPiCore(harness.bundled()) ? { ...harness.deps(), mainIdentity } : harness.deps();
 		const extensionFactories = [
 			...(readOnly ? [] : [makeHarnessExtension(harnessDeps, "main")]),
 			...(capabilities ? [makeCapabilitySessionExtension(capabilities, desktop?.academicPiRoot)] : []),

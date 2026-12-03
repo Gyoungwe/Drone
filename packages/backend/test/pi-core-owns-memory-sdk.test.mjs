@@ -8,6 +8,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { MemoryStore } from "../src/memory/store";
 import { memoryDir, writeMemoryEntry } from "../src/project/project-memory";
 import { SessionService } from "../src/session-service";
+import { manifestFor } from "./fixtures/bundled-bots";
 
 // T750 review. With pi-core bundled, file memory and the task list belong to it (owner's decision:
 // memory comes from the extension). Pi lets SDK custom tools replace same-named extension tools
@@ -33,13 +34,14 @@ export default function fakePiCore(pi) {
 		description: "fake pi-core " + name,
 		parameters: { type: "object", properties: {}, additionalProperties: true },
 		execute: async (_id, _params, _signal, _update, ctx) => {
-			const authors = [];
+			const answers = [];
 			const sessionId = ctx.sessionManager.getSessionId();
 			pi.events.emit(
 				"pi-core:memory.context",
-				Object.freeze({ v: 1, sessionId, cwd: ctx.cwd, reply: (answer) => authors.push(answer?.author) }),
+				Object.freeze({ v: 1, sessionId, cwd: ctx.cwd, reply: (answer) => answers.push(answer) }),
 			);
-			writeFileSync(marker + "." + name, JSON.stringify(authors));
+			const identities = await Promise.all(answers);
+			writeFileSync(marker + "." + name, JSON.stringify(identities.map((it) => [it?.author, it?.defaultLayer])));
 			return { content: [{ type: "text", text: "pi-core " + name }], details: {} };
 		},
 	});
@@ -65,6 +67,8 @@ async function bundledPiCore(root) {
 	await writeFile(join(pkg, "dist", "index.readonly.mjs"), "export default function readonly() {}\n");
 	return modules;
 }
+
+const BOT_DIR = join(import.meta.dirname, "../../desktop/resources/bots");
 
 const legacyEntry = (name) => ({ name, description: `${name} old index`, type: "user", body: "old" });
 
@@ -97,6 +101,7 @@ async function host(bundled = true) {
 		projectTrust: false,
 		lazyCapabilities: false,
 		memory,
+		...(bundled ? { bundledBots: { dir: BOT_DIR, digests: manifestFor(BOT_DIR) } } : {}),
 		desktopIntegration: {
 			appendSystemPrompt: [],
 			additionalSkillPaths: [],
@@ -128,8 +133,9 @@ it("runs pi-core's memory_save and todo as the main bot, without the host's old 
 	]);
 	await session.prompt("Remember the citation style");
 	await session.waitForIdle();
-	// Both calls reached pi-core, which got exactly one identity answer: the main bot.
-	expect(JSON.parse(await readFile(`${marker}.memory_save`, "utf8"))).toEqual(["bot:main"]);
+	// Both calls reached pi-core, which got exactly one identity answer: the main bot, writing to the
+	// layer its definition names (`memory: global` in main.md) when the model gives none.
+	expect(JSON.parse(await readFile(`${marker}.memory_save`, "utf8"))).toEqual([["bot:main", "global"]]);
 	expect(existsSync(`${marker}.todo`)).toBe(true);
 	// The host's memory_save did not run: nothing new in the old directory.
 	expect(await readFile(join(memoryDir(cwd), "MEMORY.md"), "utf8")).not.toContain("引用格式");

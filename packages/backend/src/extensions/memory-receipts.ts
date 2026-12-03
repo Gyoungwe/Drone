@@ -38,8 +38,9 @@ export class MemoryReceiptLedger {
 			hash: change.hash,
 		});
 		await appendFile(this.file, `${line}\n`, { mode: 0o600 });
-		const back = (await readFile(this.file, "utf8")).trimEnd().split("\n").at(-1);
-		if (back !== line) throw new Error("Memory receipt ledger read-back mismatch");
+		// Concurrent receipts may append after this one, so look for the whole line, not the last one.
+		if (!(await readFile(this.file, "utf8")).split("\n").includes(line))
+			throw new Error("Memory receipt ledger read-back mismatch");
 		return true;
 	}
 }
