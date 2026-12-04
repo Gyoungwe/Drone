@@ -1,8 +1,9 @@
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import type { PiBotsDefinition, PiBotsStoreLibrary, PiBotsStoreSource } from "../extensions/pi-bots-store";
 import { HandoffSigning } from "../handoffs/signature";
 import { getAgentDir } from "../session-engine/engine";
 import { HOST_SIGNING_KEY_FILE, HostSigningKey, type KeyProtector } from "../storage/host-signing-key";
+import { BotApprovalStore, BotConfirmations } from "./approvals";
 import { type BundledBots, type BundledVerifyResult, verifyBundledBotDigest } from "./catalog";
 
 const PROTECTED_BUNDLED_BOT_IDS = ["main", "analysis", "knowledge", "literature", "review"];
@@ -23,7 +24,8 @@ export interface BotHostRuntimeOptions {
 export class BotHostRuntime {
 	readonly signingKey: HostSigningKey;
 	readonly signing: HandoffSigning;
-	private readonly confirmed = new Map<string, string>();
+	private cachedApprovalStore: BotApprovalStore | undefined;
+	private readonly confirmations: BotConfirmations;
 	private readonly confirmedListeners = new Set<() => void>();
 
 	constructor(private readonly options: BotHostRuntimeOptions = {}) {
@@ -32,6 +34,10 @@ export class BotHostRuntime {
 			file: () => join(this.options.keyDir?.() ?? this.agentDir(), HOST_SIGNING_KEY_FILE),
 		});
 		this.signing = new HandoffSigning(this.signingKey);
+		this.confirmations = new BotConfirmations({
+			key: () => this.signingKey,
+			store: () => this.approvalStore(),
+		});
 	}
 
 	agentDir(): string {
@@ -82,20 +88,53 @@ export class BotHostRuntime {
 	}
 
 	isConfirmed(sourcePath: string, sha256: string): boolean {
-		return this.confirmed.get(resolve(sourcePath)) === sha256;
+		return this.confirmations.has(sourcePath, sha256);
+	}
+
+	confirmationRevision(sourcePath: string): number {
+		return this.confirmations.revision(sourcePath);
 	}
 
 	confirm(sourcePath: string, sha256: string): void {
-		this.confirmed.set(resolve(sourcePath), sha256);
-		for (const listener of this.confirmedListeners) listener();
+		this.confirmations.add(sourcePath, sha256);
+		this.notifyConfirmed();
 	}
 
-	forgetConfirmation(sourcePath: string): void {
-		this.confirmed.delete(resolve(sourcePath));
+	async rememberConfirmation(sourcePath: string, sha256: string): Promise<void> {
+		await this.confirmations.remember(sourcePath, sha256);
+		this.notifyConfirmed();
+	}
+
+	hasSignedCandidate(sourcePath: string, sha256: string): boolean {
+		return this.approvalStore().hasSignedCandidate(sourcePath, sha256);
+	}
+
+	async recallConfirmed(sourcePath: string, sha256: string): Promise<boolean> {
+		if (this.confirmations.has(sourcePath, sha256)) return true;
+		if (!this.hasSignedCandidate(sourcePath, sha256)) return false;
+		const recalled = await this.confirmations.recall(sourcePath, sha256);
+		if (recalled) this.notifyConfirmed();
+		return recalled;
+	}
+
+	async forgetConfirmation(sourcePath: string): Promise<void> {
+		await this.confirmations.forget(sourcePath);
 	}
 
 	onConfirmed(listener: () => void): () => void {
 		this.confirmedListeners.add(listener);
 		return () => this.confirmedListeners.delete(listener);
+	}
+
+	private approvalStore(): BotApprovalStore {
+		const dir = this.agentDir();
+		if (this.cachedApprovalStore?.agentDir !== dir) {
+			this.cachedApprovalStore = new BotApprovalStore(dir);
+		}
+		return this.cachedApprovalStore;
+	}
+
+	private notifyConfirmed(): void {
+		for (const listener of this.confirmedListeners) listener();
 	}
 }

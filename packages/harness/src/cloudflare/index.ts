@@ -39,6 +39,18 @@ export function looksLikeCloudflare(headers: unknown, sample: string | null | un
 	return CLOUDFLARE_BODY.test(sample ?? "");
 }
 
+function replyLanguageFromEnv(): string | undefined {
+	for (const candidate of [
+		process.env.PI_CORE_REPLY_LANGUAGE,
+		process.env.PI_RESEARCH_REPLY_LANGUAGE,
+		process.env.DRONE_REPLY_LANGUAGE,
+	]) {
+		const trimmed = candidate?.trim();
+		if (trimmed) return trimmed;
+	}
+	return undefined;
+}
+
 /** Dialog copy selected by the current reply language. */
 export function cloudflareAskCopy(language = ""): CloudflareAskCopy {
 	if (language.toLowerCase().startsWith("zh")) {
@@ -86,7 +98,7 @@ export async function cloudflareToolResult(
 	if (!BROWSER_TOOL.test(event.toolName || "")) return undefined;
 	if (!looksLikeCloudflare(null, resultText(event.content))) return undefined;
 	if (!ask) return undefined;
-	const copy = cloudflareAskCopy(process.env.DRONE_REPLY_LANGUAGE);
+	const copy = cloudflareAskCopy(replyLanguageFromEnv());
 	let choice: "continue" | "skip" | undefined;
 	try {
 		choice = await ask();
@@ -102,7 +114,7 @@ export function registerCloudflareAsk(pi: ExtensionAPI): void {
 		const select = ctx.ui?.select;
 		if (typeof select !== "function") return undefined;
 		return cloudflareToolResult(event, async () => {
-			const copy = cloudflareAskCopy(process.env.DRONE_REPLY_LANGUAGE);
+			const copy = cloudflareAskCopy(replyLanguageFromEnv());
 			const choice = await select(
 				`${copy.title}\n\n${copy.body}`,
 				[copy.continueLabel, copy.skipLabel],

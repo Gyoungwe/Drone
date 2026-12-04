@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEventBus } from "@earendil-works/pi-coding-agent";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { bundledDigest } from "../bots/catalog";
 import { BotHostRuntime } from "../bots/host-runtime";
 import { attachPiBotsHostListeners, PI_BOTS_EVENTS } from "../extensions/pi-bots-host";
@@ -260,4 +260,112 @@ it("enforces explicit confirmation on approval.confirm/v1 (unattended fail-close
 	});
 	expect(tampered).toMatchObject({ approved: false });
 	expect(promptCount).toBe(2);
+});
+
+it("rejects blank sourcePath/sha256 and deduplicates concurrent approval.confirm/v1 prompts", async () => {
+	const dir = makeTempDir();
+	const bots = new BotHostRuntime({ agentDir: () => dir });
+	let release!: (ok: boolean) => void;
+	const confirm = vi.fn(
+		() =>
+			new Promise<boolean>((resolveConfirm) => {
+				release = resolveConfirm;
+			}),
+	);
+	const bus = createEventBus();
+	const detach = attachPiBotsHostListeners(bus, {
+		bots,
+		cwd: dir,
+		getModelRuntime: async () => ({}) as never,
+		getSubagentModel: async () => undefined,
+		projectTrusted: () => true,
+		confirm,
+	});
+	try {
+		expect(
+			await request(bus, PI_BOTS_EVENTS.approvalConfirm, {
+				botId: "custom",
+				sourcePath: "   ",
+				sha256: "   ",
+			}),
+		).toMatchObject({ approved: false });
+
+		const base = {
+			botId: "custom",
+			name: "Helper",
+			sourcePath: join(dir, "custom.md"),
+			sourceKind: "user",
+			sha256: "d".repeat(64),
+			tools: ["read"],
+			prompt: "Hello",
+		};
+		const p1 = request(bus, PI_BOTS_EVENTS.approvalConfirm, base);
+		const p2 = request(bus, PI_BOTS_EVENTS.approvalConfirm, base);
+		await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+		release(true);
+		expect(await Promise.all([p1, p2])).toEqual([{ approved: true }, { approved: true }]);
+		expect(confirm).toHaveBeenCalledTimes(1);
+	} finally {
+		detach();
+	}
+});
+
+it("clears in-flight entry on rejection/throw and refuses stale approval after concurrent update or forget", async () => {
+	const dir = makeTempDir();
+	const bots = new BotHostRuntime({ agentDir: () => dir });
+	const botPath = join(dir, "custom.md");
+	const sha1 = "1".repeat(64);
+	const sha2 = "2".repeat(64);
+	let releasePrompt!: (ok: boolean) => void;
+	const confirm = vi
+		.fn<() => Promise<boolean>>()
+		.mockRejectedValueOnce(new Error("dialog closed"))
+		.mockImplementation(
+			() =>
+				new Promise<boolean>((resolveConfirm) => {
+					releasePrompt = resolveConfirm;
+				}),
+		);
+	const bus = createEventBus();
+	const detach = attachPiBotsHostListeners(bus, {
+		bots,
+		cwd: dir,
+		getModelRuntime: async () => ({}) as never,
+		getSubagentModel: async () => undefined,
+		projectTrusted: () => true,
+		confirm,
+	});
+	try {
+		const base = {
+			botId: "custom",
+			name: "Helper",
+			sourcePath: botPath,
+			sourceKind: "user",
+			sha256: sha1,
+			tools: ["read"],
+			prompt: "v1",
+		};
+		// First prompt throws -> inFlight cleared so retry re-prompts.
+		expect(await request(bus, PI_BOTS_EVENTS.approvalConfirm, base)).toMatchObject({ approved: false });
+		expect(confirm).toHaveBeenCalledTimes(1);
+
+		// While v1 prompt is open, bot is saved as v2 -> accepting stale v1 prompt must not overwrite v2.
+		const staleSave = request(bus, PI_BOTS_EVENTS.approvalConfirm, base);
+		await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(2));
+		await bots.rememberConfirmation(botPath, sha2);
+		releasePrompt(true);
+		expect(await staleSave).toMatchObject({ approved: false });
+		expect(bots.isConfirmed(botPath, sha2)).toBe(true);
+		expect(bots.isConfirmed(botPath, sha1)).toBe(false);
+
+		// While v1 prompt is open, bot is forgotten/removed -> accepting stale prompt must not resurrect approval.
+		const staleForget = request(bus, PI_BOTS_EVENTS.approvalConfirm, base);
+		await vi.waitFor(() => expect(confirm).toHaveBeenCalledTimes(3));
+		await bots.forgetConfirmation(botPath);
+		releasePrompt(true);
+		expect(await staleForget).toMatchObject({ approved: false });
+		expect(bots.isConfirmed(botPath, sha1)).toBe(false);
+	} finally {
+		detach();
+	}
 });

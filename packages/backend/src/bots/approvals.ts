@@ -46,6 +46,7 @@ function normalize(value: unknown): BotApprovalRecord {
 
 export class BotApprovalStore {
 	private readonly store: JsonStore<BotApprovalRecord>;
+	private writeQueue: Promise<void> = Promise.resolve();
 
 	constructor(readonly agentDir: string) {
 		this.store = new JsonStore<BotApprovalRecord>({
@@ -55,34 +56,58 @@ export class BotApprovalStore {
 		});
 	}
 
+	private enqueue(op: () => Promise<void>): Promise<void> {
+		const next = this.writeQueue.then(op, op);
+		this.writeQueue = next.then(
+			() => undefined,
+			() => undefined,
+		);
+		return next;
+	}
+
 	/** 缺失或损坏都当作没有提示。 */
 	read(): BotApprovalRecord {
 		return normalize(this.store.readSync());
 	}
 
-	/** 记一条提示（有签名一并记，没有就去掉旧签名）；写失败只记日志（确认本身已在内存里生效）。 */
-	async remember(path: string, digest: string, signature?: string): Promise<void> {
+	/** 磁盘上存在与 (path, digest) 匹配的已签名候选记录时返回 true；只读文件，绝不碰钥匙串。 */
+	hasSignedCandidate(path: string, digest: string): boolean {
+		if (!path.trim() || !digest.trim()) return false;
 		const record = this.read();
 		const key = resolve(path);
-		const signatures = { ...record.signatures };
-		if (signature) signatures[key] = signature;
-		else delete signatures[key];
-		try {
-			await this.store.write({ v: 1, approved: { ...record.approved, [key]: digest }, signatures });
-		} catch (error) {
-			log.warn("bot confirmation hint not persisted", path, { error: String(error) });
-		}
+		return record.approved[key] === digest && Boolean(record.signatures?.[key]);
+	}
+
+	/** 记一条提示（有签名一并记，没有就去掉旧签名）；写失败只记日志（确认本身已在内存里生效）。 */
+	async remember(path: string, digest: string, signature?: string): Promise<void> {
+		if (!path.trim() || !digest.trim()) return;
+		await this.enqueue(async () => {
+			const record = this.read();
+			const key = resolve(path);
+			const signatures = { ...record.signatures };
+			if (signature) signatures[key] = signature;
+			else delete signatures[key];
+			try {
+				await this.store.write({ v: 1, approved: { ...record.approved, [key]: digest }, signatures });
+			} catch (error) {
+				log.warn("bot confirmation hint not persisted", path, { error: String(error) });
+			}
+		});
 	}
 
 	async forget(path: string): Promise<void> {
-		const record = this.read();
-		delete record.approved[resolve(path)];
-		delete record.signatures?.[resolve(path)];
-		try {
-			await this.store.write(record);
-		} catch (error) {
-			log.warn("bot confirmation hint not removed", path, { error: String(error) });
-		}
+		if (!path.trim()) return;
+		await this.enqueue(async () => {
+			const record = this.read();
+			const key = resolve(path);
+			delete record.approved[key];
+			delete record.signatures?.[key];
+			try {
+				await this.store.write(record);
+			} catch (error) {
+				log.warn("bot confirmation hint not removed", path, { error: String(error) });
+			}
+		});
 	}
 }
 
@@ -97,35 +122,63 @@ export interface BotConfirmationOptions {
  * 下次启动 recall 核对签名有效、摘要一致才记回内存。钥匙串不可用时退回只在本进程内有效。
  */
 export class BotConfirmations {
-	private readonly confirmed = new Set<string>();
+	private readonly confirmed = new Map<string, string>();
+	private readonly revisions = new Map<string, number>();
 
 	constructor(private readonly options: BotConfirmationOptions = {}) {}
 
-	private key(path: string, digest: string): string {
-		return `${resolve(path)}\0${digest}`;
+	private bumpRevision(file: string): void {
+		this.revisions.set(file, (this.revisions.get(file) ?? 0) + 1);
+	}
+
+	/** 单调版本号：用于检测在途确认弹窗期间该路径是否被 save/approve/forget 变更。 */
+	revision(path: string | undefined): number {
+		return path?.trim() ? (this.revisions.get(resolve(path)) ?? 0) : 0;
 	}
 
 	has(path: string | undefined, digest: string | undefined): boolean {
-		return !!path && !!digest && this.confirmed.has(this.key(path, digest));
+		return !!path?.trim() && !!digest?.trim() && this.confirmed.get(resolve(path)) === digest;
 	}
 
 	add(path: string, digest: string): void {
-		this.confirmed.add(this.key(path, digest));
+		if (!path.trim() || !digest.trim()) return;
+		const file = resolve(path);
+		this.confirmed.set(file, digest);
+		this.bumpRevision(file);
+	}
+
+	async forget(path: string): Promise<void> {
+		if (!path.trim()) return;
+		const file = resolve(path);
+		this.confirmed.delete(file);
+		this.bumpRevision(file);
+		const store = this.options.store?.();
+		if (store) await store.forget(path);
 	}
 
 	/** 用户刚确认：记入内存，签名（可用时）后落盘。 */
 	async remember(path: string, digest: string): Promise<void> {
+		if (!path.trim() || !digest.trim()) return;
 		this.add(path, digest);
 		const store = this.options.store?.();
 		if (!store) return;
 		const key = this.options.key?.();
-		const signature =
-			key && (await key.available()) ? key.sign(DOMAIN, signedPayload(path, digest)) : undefined;
+		let signature: string | undefined;
+		if (key) {
+			try {
+				if (await key.available()) signature = key.sign(DOMAIN, signedPayload(path, digest));
+			} catch (error) {
+				log.warn("bot confirmation signing failed; keeping in-memory approval only", path, {
+					error: String(error),
+				});
+			}
+		}
 		await store.remember(path, digest, signature);
 	}
 
 	/** 以前的启动里确认过、落盘记录摘要一致且签名有效：记回内存并返回 true；否则 false（照问）。 */
 	async recall(path: string, digest: string): Promise<boolean> {
+		if (!path.trim() || !digest.trim()) return false;
 		if (this.has(path, digest)) return true;
 		const store = this.options.store?.();
 		const key = this.options.key?.();
@@ -133,8 +186,15 @@ export class BotConfirmations {
 		const record = store.read();
 		const file = resolve(path);
 		if (record.approved[file] !== digest || !record.signatures?.[file]) return false;
-		if (!(await key.available())) return false;
-		if (!key.verify(DOMAIN, signedPayload(file, digest), record.signatures[file])) return false;
+		try {
+			if (!(await key.available())) return false;
+			if (!key.verify(DOMAIN, signedPayload(file, digest), record.signatures[file])) return false;
+		} catch (error) {
+			log.warn("bot confirmation verification failed; requiring re-confirmation", path, {
+				error: String(error),
+			});
+			return false;
+		}
 		this.add(path, digest);
 		return true;
 	}

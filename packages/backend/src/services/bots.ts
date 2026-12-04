@@ -112,13 +112,16 @@ export class BotService implements BotServicePort {
 
 	async list(scope: BotScope): Promise<BotSummary[]> {
 		const roster = await this.readRoster(scope.cwd);
+		await this.recallCandidates(roster);
 		return roster.map((entry) => this.summary(entry));
 	}
 
 	async get(target: BotTarget): Promise<BotDetail | null> {
 		const roster = await this.readRoster(target.cwd);
 		const found = roster.find((entry) => entry.id === target.id);
-		return found ? this.detail(found) : null;
+		if (!found) return null;
+		await this.recallCandidates([found]);
+		return this.detail(found);
 	}
 
 	async save(draft: BotDraft): Promise<BotDetail> {
@@ -142,7 +145,7 @@ export class BotService implements BotServicePort {
 		const content = serializeDefinition({ ...draft, id, name });
 		await writeDefinitionFile(path, content);
 		const store = await this.bots.store();
-		this.bots.confirm(path, store.sha256Text(content));
+		await this.bots.rememberConfirmation(path, store.sha256Text(content));
 		if (current && current.name !== name) await this.moveModelOverrides(current.name, name);
 		return this.readBack(id);
 	}
@@ -184,7 +187,7 @@ export class BotService implements BotServicePort {
 		const path = this.newPath(id);
 		await writeDefinitionFile(path, content);
 		const store = await this.bots.store();
-		this.bots.confirm(path, store.sha256Text(content));
+		await this.bots.rememberConfirmation(path, store.sha256Text(content));
 		return this.readBack(id);
 	}
 
@@ -193,7 +196,7 @@ export class BotService implements BotServicePort {
 		const entry = roster.find((candidate) => candidate.id === id && candidate.sourceKind === "user");
 		if (!entry?.sourcePath) return false;
 		await rm(entry.sourcePath);
-		this.bots.forgetConfirmation(entry.sourcePath);
+		await this.bots.forgetConfirmation(entry.sourcePath);
 		return !existsSync(entry.sourcePath);
 	}
 
@@ -206,7 +209,7 @@ export class BotService implements BotServicePort {
 		const digest = store.sha256Text(content);
 		if (digest !== input.digest)
 			throw new Error(`bot-definition-changed: ${input.id} changed after it was shown; review it again`);
-		this.bots.confirm(entry.sourcePath, digest);
+		await this.bots.rememberConfirmation(entry.sourcePath, digest);
 		const after = (await this.readRoster(input.cwd)).find((c) => c.sourcePath === entry.sourcePath);
 		if (!after) throw new Error(`bot-not-found: ${input.id}`);
 		return this.summary(after);
@@ -259,6 +262,15 @@ export class BotService implements BotServicePort {
 		if (thinking && !(await this.models.getSubagentThinking(to)))
 			await this.models.setSubagentThinking(to, thinking);
 		if (thinking) await this.models.setSubagentThinking(from, null);
+	}
+
+	private async recallCandidates(entries: PiBotsDefinition[]): Promise<void> {
+		for (const entry of entries) {
+			if (entry.bundled || entry.verificationError || !entry.sourcePath || !entry.sha256) continue;
+			if (this.bots.isConfirmed(entry.sourcePath, entry.sha256)) continue;
+			if (!this.bots.hasSignedCandidate(entry.sourcePath, entry.sha256)) continue;
+			await this.bots.recallConfirmed(entry.sourcePath, entry.sha256);
+		}
 	}
 
 	private summary(entry: PiBotsDefinition): BotSummary {

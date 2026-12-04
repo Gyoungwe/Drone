@@ -1,13 +1,17 @@
 /**
  * Reply language of the desktop UI (zh/en), pushed from the renderer over IPC (UiStateSave).
  *
- * The value is mirrored into `process.env.DRONE_REPLY_LANGUAGE` so first-party runtimes that are
+ * The value is mirrored into `process.env.PI_CORE_REPLY_LANGUAGE` and
+ * `process.env.PI_RESEARCH_REPLY_LANGUAGE` so first-party runtimes that are
  * compiled into separate installed Pi extension graphs read the same
- * value without importing the backend.
+ * value without importing the backend. External `DRONE_REPLY_LANGUAGE` is still
+ * accepted as a read-only fallback.
  */
 export type ReplyLanguage = "zh" | "en";
 
-const ENV = "DRONE_REPLY_LANGUAGE";
+const CORE_ENV = "PI_CORE_REPLY_LANGUAGE";
+const RESEARCH_ENV = "PI_RESEARCH_REPLY_LANGUAGE";
+const LEGACY_ENV = "DRONE_REPLY_LANGUAGE";
 let current: ReplyLanguage | undefined;
 
 export function normalizeReplyLanguage(value: unknown): ReplyLanguage | undefined {
@@ -22,18 +26,26 @@ export function setReplyLanguage(value: unknown): ReplyLanguage | undefined {
 	const language = normalizeReplyLanguage(value);
 	if (!language) return current;
 	current = language;
-	process.env[ENV] = language;
+	process.env[CORE_ENV] = language;
+	process.env[RESEARCH_ENV] = language;
 	return language;
 }
 
 export function getReplyLanguage(): ReplyLanguage | undefined {
-	return current ?? normalizeReplyLanguage(process.env[ENV]);
+	return (
+		current ??
+		normalizeReplyLanguage(process.env[CORE_ENV]) ??
+		normalizeReplyLanguage(process.env[RESEARCH_ENV]) ??
+		normalizeReplyLanguage(process.env[LEGACY_ENV])
+	);
 }
 
 /** Forget the language (tests, or a host that stops providing one). */
 export function clearReplyLanguage(): void {
 	current = undefined;
-	delete process.env[ENV];
+	delete process.env[CORE_ENV];
+	delete process.env[RESEARCH_ENV];
+	delete process.env[LEGACY_ENV];
 }
 
 /** Pick host-authored text for the current UI language (English when unknown). */

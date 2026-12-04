@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
 import type { PermissionMode } from "@drone/shared";
 import type { BotHostRuntime } from "../bots/host-runtime";
 import { createLogger } from "../log";
@@ -63,14 +64,93 @@ function attachBundledVerify(bus: EventBus, bots: BotHostRuntime): () => void {
 	});
 }
 
+function buildApprovalMessage(input: {
+	botId: string;
+	name: string;
+	sourcePath: string;
+	sourceKind: string;
+	sha256: string;
+	tools: string[];
+	prompt: string;
+	verificationError?: string;
+}): string {
+	return [
+		`Bot: ${input.name} (id: ${input.botId})`,
+		`Source: ${input.sourcePath} (${input.sourceKind}) — may have been written by an assistant`,
+		`SHA-256: ${input.sha256}`,
+		`Tools: ${input.tools.join(", ") || "(none)"}`,
+		...(input.verificationError ? [`Warning: ${input.verificationError}`] : []),
+		"",
+		"Full prompt:",
+		input.prompt,
+	].join("\n");
+}
+
+async function resolveApprovalConfirm(
+	deps: PiBotsHostDeps,
+	input: {
+		botId: string;
+		name: string;
+		sourcePath: string;
+		sourceKind: string;
+		sha256: string;
+		tools: string[];
+		prompt: string;
+		verificationError?: string;
+	},
+): Promise<{ approved: boolean; reason?: string }> {
+	try {
+		if (
+			deps.bots.isConfirmed(input.sourcePath, input.sha256) ||
+			(await deps.bots.recallConfirmed(input.sourcePath, input.sha256))
+		) {
+			return { approved: true };
+		}
+		if (!deps.confirm) {
+			return {
+				approved: false,
+				reason: `needs-confirmation: unattended run cannot confirm bot "${input.botId}"`,
+			};
+		}
+		const revisionBefore = deps.bots.confirmationRevision(input.sourcePath);
+		const approved = await deps.confirm(
+			`Confirm first use of bot "${input.name}"`,
+			buildApprovalMessage(input),
+			{
+				kind: "bot-definition",
+				explicit: true,
+				sessionOnly: true,
+			},
+		);
+		if (!approved) {
+			return { approved: false, reason: `User declined bot "${input.botId}".` };
+		}
+		if (deps.bots.confirmationRevision(input.sourcePath) !== revisionBefore) {
+			if (deps.bots.isConfirmed(input.sourcePath, input.sha256)) return { approved: true };
+			return {
+				approved: false,
+				reason: `bot-definition-changed: "${input.botId}" changed or was removed while awaiting confirmation`,
+			};
+		}
+		await deps.bots.rememberConfirmation(input.sourcePath, input.sha256);
+		return { approved: true };
+	} catch (error: unknown) {
+		return {
+			approved: false,
+			reason: error instanceof Error ? error.message : String(error),
+		};
+	}
+}
+
 function attachApprovalConfirm(bus: EventBus, deps: PiBotsHostDeps): () => void {
+	const inFlight = new Map<string, Promise<{ approved: boolean; reason?: string }>>();
 	return bus.on(PI_BOTS_EVENTS.approvalConfirm, (raw) => {
 		if (!isV1(raw) || typeof raw.reply !== "function") return;
 		const botId = typeof raw.botId === "string" ? raw.botId : "unknown";
 		const name = typeof raw.name === "string" ? raw.name : botId;
-		const sourcePath = typeof raw.sourcePath === "string" ? raw.sourcePath : "";
+		const sourcePath = typeof raw.sourcePath === "string" ? raw.sourcePath.trim() : "";
 		const sourceKind = typeof raw.sourceKind === "string" ? raw.sourceKind : "unknown";
-		const sha256 = typeof raw.sha256 === "string" ? raw.sha256 : "";
+		const sha256 = typeof raw.sha256 === "string" ? raw.sha256.trim() : "";
 		const tools = Array.isArray(raw.tools) ? raw.tools.map(String) : [];
 		const prompt = typeof raw.prompt === "string" ? raw.prompt : "";
 		const verificationError = typeof raw.verificationError === "string" ? raw.verificationError : undefined;
@@ -82,45 +162,26 @@ function attachApprovalConfirm(bus: EventBus, deps: PiBotsHostDeps): () => void 
 			});
 			return;
 		}
-		if (deps.bots.isConfirmed(sourcePath, sha256)) {
-			raw.reply({ approved: true });
+		const key = `${resolve(sourcePath)}\0${sha256}`;
+		const existing = inFlight.get(key);
+		if (existing) {
+			raw.reply(existing);
 			return;
 		}
-		if (!deps.confirm) {
-			raw.reply({
-				approved: false,
-				reason: `needs-confirmation: unattended run cannot confirm bot "${botId}"`,
-			});
-			return;
-		}
-
-		const message = [
-			`Bot: ${name} (id: ${botId})`,
-			`Source: ${sourcePath} (${sourceKind}) — may have been written by an assistant`,
-			`SHA-256: ${sha256}`,
-			`Tools: ${tools.join(", ") || "(none)"}`,
-			...(verificationError ? [`Warning: ${verificationError}`] : []),
-			"",
-			"Full prompt:",
+		const pending = resolveApprovalConfirm(deps, {
+			botId,
+			name,
+			sourcePath,
+			sourceKind,
+			sha256,
+			tools,
 			prompt,
-		].join("\n");
-
-		raw.reply(
-			deps
-				.confirm(`Confirm first use of bot "${name}"`, message, {
-					kind: "bot-definition",
-					explicit: true,
-					sessionOnly: true,
-				})
-				.then((approved) => {
-					if (approved) deps.bots.confirm(sourcePath, sha256);
-					return approved ? { approved: true } : { approved: false, reason: `User declined bot "${botId}".` };
-				})
-				.catch((error: unknown) => ({
-					approved: false,
-					reason: error instanceof Error ? error.message : String(error),
-				})),
-		);
+			verificationError,
+		}).finally(() => {
+			if (inFlight.get(key) === pending) inFlight.delete(key);
+		});
+		inFlight.set(key, pending);
+		raw.reply(pending);
 	});
 }
 
