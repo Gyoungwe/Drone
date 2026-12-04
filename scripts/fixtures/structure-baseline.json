@@ -51,7 +51,6 @@
 	"module-let\tpackages/backend/src/memory/promote.test.ts": 1,
 	"module-let\tpackages/backend/src/memory/store.test.ts": 1,
 	"module-let\tpackages/backend/src/permissions/gate.ts": 1,
-	"module-let\tpackages/backend/src/permissions/tmp-zone.ts": 1,
 	"module-let\tpackages/backend/src/project/trust.ts": 1,
 	"module-let\tpackages/backend/src/reply-language.ts": 1,
 	"module-let\tpackages/backend/src/session-engine/harness/memory.test.ts": 1,

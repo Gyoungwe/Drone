@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { registerPermissions } from "./permissions/extension.ts";
 import { registerRouter } from "./router/extension.ts";
 
 export {
@@ -8,6 +9,7 @@ export {
 	MODEL_SETTINGS_CHANNEL,
 	type ModelSettingsRequest,
 } from "./models/settings.ts";
+export * from "./permissions/index.ts";
 export {
 	DEFAULT_POLL_INTERVAL_MS,
 	RESIDENT_SKILLS,
@@ -21,4 +23,5 @@ export { CONTRIBUTE_CHANNEL, type ContributeRequest, LOAD_TOOL } from "./router/
 /** Pi package entry: `pi install <path-to-packages/harness>` loads this with default options. */
 export default function droneHarness(pi: ExtensionAPI): void {
 	registerRouter(pi);
+	registerPermissions(pi);
 }
