@@ -60,6 +60,14 @@ export class BotApprovalStore {
 		return normalize(this.store.readSync());
 	}
 
+	/** 磁盘上存在与 (path, digest) 匹配的已签名候选记录时返回 true；只读文件，绝不碰钥匙串。 */
+	hasSignedCandidate(path: string, digest: string): boolean {
+		if (!path || !digest) return false;
+		const record = this.read();
+		const key = resolve(path);
+		return record.approved[key] === digest && Boolean(record.signatures?.[key]);
+	}
+
 	/** 记一条提示（有签名一并记，没有就去掉旧签名）；写失败只记日志（确认本身已在内存里生效）。 */
 	async remember(path: string, digest: string, signature?: string): Promise<void> {
 		const record = this.read();
@@ -111,6 +119,15 @@ export class BotConfirmations {
 
 	add(path: string, digest: string): void {
 		this.confirmed.add(this.key(path, digest));
+	}
+
+	async forget(path: string): Promise<void> {
+		const prefix = `${resolve(path)}\0`;
+		for (const entry of this.confirmed) {
+			if (entry.startsWith(prefix)) this.confirmed.delete(entry);
+		}
+		const store = this.options.store?.();
+		if (store) await store.forget(path);
 	}
 
 	/** 用户刚确认：记入内存，签名（可用时）后落盘。 */

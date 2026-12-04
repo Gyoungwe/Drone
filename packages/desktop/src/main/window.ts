@@ -1,8 +1,37 @@
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ThemeMode } from "@drone/shared";
 import { BrowserWindow, nativeTheme, shell } from "electron";
 
 const __dirname = import.meta.dirname;
+const ALLOWED_EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
+
+/** 仅允许通过系统浏览器/邮件客户端打开 http(s) 与 mailto 外链，阻断 file/javascript/data 等危险协议 */
+export function isAllowedExternalUrl(rawUrl: string): boolean {
+	try {
+		return ALLOWED_EXTERNAL_PROTOCOLS.has(new URL(rawUrl).protocol);
+	} catch {
+		return false;
+	}
+}
+
+/** 仅允许主窗口导航到自身开发服务器同源地址或打包后的 renderer/index.html（兼容 ?theme= 与 #hash） */
+export function isAllowedAppNavigation(
+	targetUrl: string,
+	rendererFilePath: string,
+	devServerUrl?: string,
+): boolean {
+	try {
+		const target = new URL(targetUrl);
+		if (devServerUrl) {
+			return target.origin === new URL(devServerUrl).origin;
+		}
+		if (target.protocol !== "file:") return false;
+		return resolve(fileURLToPath(target)) === resolve(rendererFilePath);
+	} catch {
+		return false;
+	}
+}
 
 /** 窗口启动底色跟随主题，避免深色模式下启动白闪（也是开屏动画的底色）。与 renderer bg-canvas 同色 */
 function windowBackground(theme: "dark" | "light"): string {
@@ -67,9 +96,25 @@ export function createWindow(theme: "dark" | "light" = "light", hidden = false):
 		if (!hidden) window.show();
 	});
 
+	const rendererHtmlPath = join(__dirname, "../renderer/index.html");
+
 	window.webContents.setWindowOpenHandler((details) => {
-		void shell.openExternal(details.url);
+		if (isAllowedExternalUrl(details.url)) {
+			void shell.openExternal(details.url);
+		} else {
+			console.warn("[window] blocked external URL with disallowed protocol:", details.url);
+		}
 		return { action: "deny" };
+	});
+
+	window.webContents.on("will-navigate", (event, targetUrl) => {
+		if (isAllowedAppNavigation(targetUrl, rendererHtmlPath, process.env.ELECTRON_RENDERER_URL)) return;
+		event.preventDefault();
+		if (isAllowedExternalUrl(targetUrl)) {
+			void shell.openExternal(targetUrl);
+		} else {
+			console.warn("[window] blocked main-window navigation:", targetUrl);
+		}
 	});
 
 	// 已解析主题经 query 传给 renderer（bootstrap-theme.ts 首帧前写入 data-theme）
@@ -78,7 +123,7 @@ export function createWindow(theme: "dark" | "light" = "light", hidden = false):
 		url.searchParams.set("theme", theme);
 		void window.loadURL(url.toString());
 	} else {
-		void window.loadFile(join(__dirname, "../renderer/index.html"), { search: `theme=${theme}` });
+		void window.loadFile(rendererHtmlPath, { search: `theme=${theme}` });
 	}
 
 	return window;
