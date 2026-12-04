@@ -17,7 +17,7 @@ module.exports = async function verifyDesktopRelease(context) {
 	const platform = context?.electronPlatformName ?? process.platform;
 	const arch = context ? Arch[context.arch] : process.arch;
 	await stagePluginRuntime(platform, arch);
-	// The MCP runtime (pi-mcp-adapter) ships in the installer; refuse to package without it.
+	// Verify staged pi-packages match package.json/package-lock.json (MCP uses Pi 1.7 native runtime).
 	runNode("stage-pi-packages.mjs", ["--check"]);
 	// The bundled pure Pi extensions must be the locked Release assets (tag, SHA-256, entries).
 	runNode("stage-extension-packages.mjs", ["--check"]);

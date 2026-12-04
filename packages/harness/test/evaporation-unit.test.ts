@@ -126,7 +126,7 @@ describe("evaporation extension (pi-core:host.context-evicted + drone-evap-batch
 			events: bus,
 			on: (event: string, fn: (event: unknown, ctx: unknown) => unknown) => {
 				handlers.set(event, fn);
-				return () => {};
+				return () => undefined;
 			},
 			appendEntry: (type: string, data: unknown) => appended.push({ type, data }),
 		} as unknown as ExtensionAPI;

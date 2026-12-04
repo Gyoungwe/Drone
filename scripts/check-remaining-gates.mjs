@@ -1,16 +1,10 @@
 #!/usr/bin/env node
 
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const adapter = resolve(root, "packages/desktop/pi-packages/node_modules/pi-mcp-adapter/index.ts");
-if (!existsSync(adapter)) {
-	console.error("[check:remaining-gates] pi-mcp-adapter is not staged; run npm run stage:pi-packages first");
-	process.exit(2);
-}
 
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 const commands = [

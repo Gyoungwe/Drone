@@ -63,7 +63,9 @@ describe("harness entry bridge", () => {
 		]);
 		expect(derived).toEqual([{ sessionId: "s1", event: { type: "context_evaporated", count: 3 } }]);
 	});
+});
 
+describe("harness host event bus channels", () => {
 	it("wires drone:knowledge-review/v1 and drone:delivery-check/v1 on createHostEventBus", () => {
 		const schedule = vi.fn();
 		const deps = {

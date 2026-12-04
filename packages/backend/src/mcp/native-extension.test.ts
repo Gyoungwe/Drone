@@ -23,7 +23,7 @@ const roots: string[] = [];
 afterEach(async () => {
 	vi.unstubAllEnvs();
 	for (const root of roots.splice(0)) {
-		await rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 }).catch(() => {});
+		await rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 }).catch(() => undefined);
 	}
 });
 
@@ -113,64 +113,67 @@ describe("Pi 1.7 native MCP SDK exports and config loader", () => {
 	});
 });
 
+async function startNativeMcpTestSession() {
+	const root = await makeTempRoot("native-sdk-");
+	const cwd = join(root, "project");
+	const agentDir = join(root, "agent");
+	const homeDir = join(root, "home");
+	vi.stubEnv("HOME", homeDir);
+	vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+	await Promise.all([
+		mkdir(cwd, { recursive: true }),
+		mkdir(agentDir, { recursive: true }),
+		mkdir(homeDir, { recursive: true }),
+	]);
+	await writeFile(
+		join(agentDir, "mcp.json"),
+		JSON.stringify({
+			mcpServers: {
+				echo: { command: process.execPath, args: [FIXTURE] },
+				off: { command: process.execPath, args: [FIXTURE], enabled: false },
+			},
+		}),
+	);
+	const statuses: McpStatus[] = [];
+	const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: false });
+	const resourceLoader = new DefaultResourceLoader({
+		cwd,
+		agentDir,
+		settingsManager,
+		extensionFactories: [
+			createToolSearchExtension(),
+			createNativeMcpExtension({ agentDir }),
+			createMcpPolicyExtension({ agentDir }),
+			(pi) => {
+				pi.events.on(MCP_STATUS_EVENT, (payload: unknown) => {
+					statuses.push(payload as McpStatus);
+				});
+			},
+		],
+	});
+	await resourceLoader.reload();
+	expect(resourceLoader.getExtensions().errors).toEqual([]);
+	const runtime = await ModelRuntime.create({
+		authPath: join(agentDir, "auth.json"),
+		modelsPath: null,
+		modelsStorePath: join(agentDir, "models-cache.json"),
+		allowModelNetwork: false,
+		refreshOnCreate: false,
+	});
+	const { session } = await createAgentSession({
+		cwd,
+		agentDir,
+		settingsManager,
+		resourceLoader,
+		modelRuntime: runtime,
+		sessionManager: SessionManager.inMemory(cwd),
+	});
+	return { session, statuses };
+}
+
 describe("Pi 1.7 native MCP end-to-end session parity", () => {
 	it("connects stdio fixture, reports McpStatus, respects enabled:false and enforces blockedTools", async () => {
-		const root = await makeTempRoot("native-sdk-");
-		const cwd = join(root, "project");
-		const agentDir = join(root, "agent");
-		const homeDir = join(root, "home");
-		vi.stubEnv("HOME", homeDir);
-		vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
-		await Promise.all([
-			mkdir(cwd, { recursive: true }),
-			mkdir(agentDir, { recursive: true }),
-			mkdir(homeDir, { recursive: true }),
-		]);
-		await writeFile(
-			join(agentDir, "mcp.json"),
-			JSON.stringify({
-				mcpServers: {
-					echo: { command: process.execPath, args: [FIXTURE] },
-					off: { command: process.execPath, args: [FIXTURE], enabled: false },
-				},
-			}),
-		);
-
-		const statuses: McpStatus[] = [];
-		const settingsManager = SettingsManager.create(cwd, agentDir, { projectTrusted: false });
-		const resourceLoader = new DefaultResourceLoader({
-			cwd,
-			agentDir,
-			settingsManager,
-			extensionFactories: [
-				createToolSearchExtension(),
-				createNativeMcpExtension({ agentDir }),
-				createMcpPolicyExtension({ agentDir }),
-				(pi) => {
-					pi.events.on(MCP_STATUS_EVENT, (payload: unknown) => {
-						statuses.push(payload as McpStatus);
-					});
-				},
-			],
-		});
-		await resourceLoader.reload();
-		expect(resourceLoader.getExtensions().errors).toEqual([]);
-
-		const runtime = await ModelRuntime.create({
-			authPath: join(agentDir, "auth.json"),
-			modelsPath: null,
-			modelsStorePath: join(agentDir, "models-cache.json"),
-			allowModelNetwork: false,
-			refreshOnCreate: false,
-		});
-		const { session } = await createAgentSession({
-			cwd,
-			agentDir,
-			settingsManager,
-			resourceLoader,
-			modelRuntime: runtime,
-			sessionManager: SessionManager.inMemory(cwd),
-		});
+		const { session, statuses } = await startNativeMcpTestSession();
 		try {
 			await session.bindExtensions({});
 			const deadline = Date.now() + 15_000;
@@ -194,10 +197,8 @@ describe("Pi 1.7 native MCP end-to-end session parity", () => {
 				toolCount: 0,
 				disabled: true,
 			});
-
 			const allTools = session.getAllTools();
-			const echoTool = allTools.find((tool) => tool.name === "mcp__echo__echo");
-			expect(echoTool?.exposure).toBe("deferred");
+			expect(allTools.find((tool) => tool.name === "mcp__echo__echo")?.exposure).toBe("deferred");
 			expect(allTools.some((tool) => tool.name.startsWith("mcp__off__"))).toBe(false);
 		} finally {
 			session.dispose();

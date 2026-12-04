@@ -51,7 +51,9 @@ describe("without a usable keychain", () => {
 		for (const id of ["literature", "knowledge"])
 			expect(roster.find((item) => item.bot.id === id)?.bot).toMatchObject({ state: "ready", issues: [] });
 	});
+});
 
+describe("without a usable keychain: delivery & key rotation", () => {
 	it("refuses analysis results and delivers ordinary files exactly as before", async () => {
 		const signed = await signedGate();
 		cleanups.push(signed.cleanup);

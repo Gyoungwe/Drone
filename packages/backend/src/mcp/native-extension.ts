@@ -86,6 +86,129 @@ function applyProblemNotice(message: string, tracked: Map<string, TrackedServer>
 	return changed;
 }
 
+function findToolOwner(tracked: Map<string, TrackedServer>, toolName: string): TrackedServer | undefined {
+	let best: TrackedServer | undefined;
+	for (const server of tracked.values()) {
+		const prefix = `mcp__${server.namespace}__`;
+		if (toolName.startsWith(prefix) && (!best || server.namespace.length > best.namespace.length)) {
+			best = server;
+		}
+	}
+	return best;
+}
+
+function wrapContextForProblems<T extends ExtensionContext>(
+	ctx: T,
+	tracked: Map<string, TrackedServer>,
+	schedulePublish: () => void,
+): T {
+	const ui = ctx.ui;
+	if (!ui) return ctx;
+	const wrappedUi = new Proxy(ui, {
+		get(target, prop, receiver) {
+			if (prop === "notify") {
+				return (message: string, level?: "info" | "warning" | "error") => {
+					if (applyProblemNotice(message, tracked)) schedulePublish();
+					return target.notify(message, level);
+				};
+			}
+			return Reflect.get(target, prop, receiver);
+		},
+	});
+	return new Proxy(ctx, {
+		get(target, prop, receiver) {
+			if (prop === "ui") return wrappedUi;
+			return Reflect.get(target, prop, receiver);
+		},
+	});
+}
+
+function recordRegisteredTool(
+	definition: ToolDefinition,
+	tracked: Map<string, TrackedServer>,
+	state: { hasResources: boolean },
+	schedulePublish: () => void,
+): void {
+	if (RESOURCE_TOOLS.has(definition.name)) {
+		const nextResources = definition.exposure !== "hidden";
+		if (nextResources !== state.hasResources) {
+			state.hasResources = nextResources;
+			schedulePublish();
+		}
+		return;
+	}
+	if (!definition.name.startsWith("mcp__")) return;
+	const owner = findToolOwner(tracked, definition.name);
+	if (!owner) return;
+	if (definition.exposure === "hidden") {
+		owner.tools.delete(definition.name);
+		owner.directTools.delete(definition.name);
+	} else {
+		owner.tools.add(definition.name);
+		if (definition.exposure === "direct") owner.directTools.add(definition.name);
+		else owner.directTools.delete(definition.name);
+		if (!owner.disabled) owner.status = "connected";
+	}
+	schedulePublish();
+}
+
+function resetTrackedServers(
+	tracked: Map<string, TrackedServer>,
+	loaded: ReturnType<typeof loadNativeMcpConfig>["loaded"],
+	blockedProjectServers: string[],
+): void {
+	tracked.clear();
+	for (const entry of loaded.servers) {
+		const disabled = entry.config.enabled === false;
+		tracked.set(entry.name, {
+			name: entry.name,
+			namespace: mcpNamespaceKey(entry.name),
+			status: disabled ? "disabled" : "not-connected",
+			disabled,
+			tools: new Set(),
+			directTools: new Set(),
+		});
+	}
+	for (const name of blockedProjectServers) {
+		if (tracked.has(name)) continue;
+		tracked.set(name, {
+			name,
+			namespace: mcpNamespaceKey(name),
+			status: "blocked",
+			disabled: false,
+			tools: new Set(),
+			directTools: new Set(),
+			blockedReason: "project server requires trust",
+		});
+	}
+}
+
+function createWrappedMcpPi(
+	pi: ExtensionAPI,
+	tracked: Map<string, TrackedServer>,
+	state: { hasResources: boolean },
+	schedulePublish: () => void,
+): ExtensionAPI {
+	return new Proxy(pi, {
+		get(target, prop, receiver) {
+			if (prop === "registerTool") {
+				return (definition: ToolDefinition) => {
+					recordRegisteredTool(definition, tracked, state, schedulePublish);
+					return target.registerTool(definition);
+				};
+			}
+			if (prop === "on") {
+				return (event: string, handler: (ev: unknown, ctx: ExtensionContext) => unknown) =>
+					(target.on as (e: string, h: (ev: unknown, ctx: ExtensionContext) => unknown) => void)(
+						event,
+						(ev, ctx) => handler(ev, wrapContextForProblems(ctx, tracked, schedulePublish)),
+					);
+			}
+			return Reflect.get(target, prop, receiver);
+		},
+	}) as ExtensionAPI;
+}
+
 /**
  * Drone host wrapper around Pi 1.7's native `createMcpExtension`.
  * Defaults omitted `exposure` to `"deferred"` (matching `tool_search`), respects project trust,
@@ -94,95 +217,19 @@ function applyProblemNotice(message: string, tracked: Map<string, TrackedServer>
 export function createNativeMcpExtension(options: NativeMcpExtensionOptions = {}): InlineExtension {
 	return (pi) => {
 		const tracked = new Map<string, TrackedServer>();
+		const state = { hasResources: false };
 		let currentCwd = "";
-		let hasResources = false;
 		let emitScheduled = false;
-
-		const publishNow = () => {
-			emitScheduled = false;
-			const snapshot = buildStatusSnapshot(tracked, hasResources);
-			pi.events.emit(MCP_STATUS_EVENT, snapshot);
-			if (currentCwd) options.onStatus?.(currentCwd, snapshot);
-		};
 		const schedulePublish = () => {
 			if (emitScheduled) return;
 			emitScheduled = true;
-			queueMicrotask(publishNow);
-		};
-
-		const findOwner = (toolName: string): TrackedServer | undefined => {
-			let best: TrackedServer | undefined;
-			for (const server of tracked.values()) {
-				const prefix = `mcp__${server.namespace}__`;
-				if (toolName.startsWith(prefix) && (!best || server.namespace.length > best.namespace.length)) {
-					best = server;
-				}
-			}
-			return best;
-		};
-
-		const wrapContext = <T extends ExtensionContext>(ctx: T): T => {
-			const ui = ctx.ui;
-			if (!ui) return ctx;
-			const wrappedUi = new Proxy(ui, {
-				get(target, prop, receiver) {
-					if (prop === "notify") {
-						return (message: string, level?: "info" | "warning" | "error") => {
-							if (applyProblemNotice(message, tracked)) schedulePublish();
-							return target.notify(message, level);
-						};
-					}
-					return Reflect.get(target, prop, receiver);
-				},
-			});
-			return new Proxy(ctx, {
-				get(target, prop, receiver) {
-					if (prop === "ui") return wrappedUi;
-					return Reflect.get(target, prop, receiver);
-				},
+			queueMicrotask(() => {
+				emitScheduled = false;
+				const snapshot = buildStatusSnapshot(tracked, state.hasResources);
+				pi.events.emit(MCP_STATUS_EVENT, snapshot);
+				if (currentCwd) options.onStatus?.(currentCwd, snapshot);
 			});
 		};
-
-		const wrappedPi = new Proxy(pi, {
-			get(target, prop, receiver) {
-				if (prop === "registerTool") {
-					return (definition: ToolDefinition) => {
-						if (RESOURCE_TOOLS.has(definition.name)) {
-							const nextResources = definition.exposure !== "hidden";
-							if (nextResources !== hasResources) {
-								hasResources = nextResources;
-								schedulePublish();
-							}
-						} else if (definition.name.startsWith("mcp__")) {
-							const owner = findOwner(definition.name);
-							if (owner) {
-								if (definition.exposure === "hidden") {
-									owner.tools.delete(definition.name);
-									owner.directTools.delete(definition.name);
-								} else {
-									owner.tools.add(definition.name);
-									if (definition.exposure === "direct") owner.directTools.add(definition.name);
-									else owner.directTools.delete(definition.name);
-									if (!owner.disabled) owner.status = "connected";
-								}
-								schedulePublish();
-							}
-						}
-						return target.registerTool(definition);
-					};
-				}
-				if (prop === "on") {
-					return (event: string, handler: (ev: unknown, ctx: ExtensionContext) => unknown) => {
-						return (target.on as (e: string, h: (ev: unknown, ctx: ExtensionContext) => unknown) => void)(
-							event,
-							(ev, ctx) => handler(ev, wrapContext(ctx)),
-						);
-					};
-				}
-				return Reflect.get(target, prop, receiver);
-			},
-		}) as ExtensionAPI;
-
 		const { agentDir: configuredAgentDir, defaultExposure, onStatus: _onStatus, ...mcpOptions } = options;
 		const factory = createMcpExtension({
 			...mcpOptions,
@@ -194,35 +241,12 @@ export function createNativeMcpExtension(options: NativeMcpExtensionOptions = {}
 					projectTrusted: ctx.isProjectTrusted(),
 					defaultExposure,
 				});
-				tracked.clear();
-				hasResources = false;
-				for (const entry of loaded.servers) {
-					const disabled = entry.config.enabled === false;
-					tracked.set(entry.name, {
-						name: entry.name,
-						namespace: mcpNamespaceKey(entry.name),
-						status: disabled ? "disabled" : "not-connected",
-						disabled,
-						tools: new Set(),
-						directTools: new Set(),
-					});
-				}
-				for (const name of blockedProjectServers) {
-					if (tracked.has(name)) continue;
-					tracked.set(name, {
-						name,
-						namespace: mcpNamespaceKey(name),
-						status: "blocked",
-						disabled: false,
-						tools: new Set(),
-						directTools: new Set(),
-						blockedReason: "project server requires trust",
-					});
-				}
+				state.hasResources = false;
+				resetTrackedServers(tracked, loaded, blockedProjectServers);
 				schedulePublish();
 				return loaded;
 			},
 		});
-		factory(wrappedPi);
+		factory(createWrappedMcpPi(pi, tracked, state, schedulePublish));
 	};
 }

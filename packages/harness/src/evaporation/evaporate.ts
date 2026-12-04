@@ -74,6 +74,86 @@ export interface EvapResult {
  * 蒸发一次 context 钩子的 wire。
  * 无蒸发时返回原数组引用；有蒸发时返回新数组，决策在 `state.decisions` 原地单调升级。
  */
+interface EvapPassContext {
+	parts: EvapPartInfo[];
+	levels: ResolvedLevel[];
+	decisions: EvapState["decisions"];
+	protIdx: Set<number>;
+	cum: Float64Array;
+	config: EvapConfig;
+	windowTokens: number;
+	offset: number;
+}
+
+function rebuildCumulative(ctx: EvapPassContext): void {
+	for (let i = 0; i < ctx.parts.length; i++) {
+		const info = ctx.parts[i];
+		if (!info) continue;
+		const level = resolveLevel(info, ctx.decisions);
+		ctx.levels[i] = level;
+		ctx.cum[i + 1] = (ctx.cum[i] ?? 0) + tokensForLevel(info, level);
+	}
+}
+
+function applyEvapBatch(ctx: EvapPassContext, targetPct: number, level: EvapLevel): number {
+	const n = ctx.parts.length;
+	let tok = ctx.cum[n] ?? 0;
+	let count = 0;
+	for (let i = 0; i < n; i++) {
+		if (((tok + ctx.offset) / ctx.windowTokens) * 100 < targetPct) break;
+		const info = ctx.parts[i];
+		if (!info || ctx.protIdx.has(i) || info.pinned === true) continue;
+		if (level === "snip") {
+			if (ctx.levels[i] !== "full") continue;
+			const canSnip =
+				(info.cls === "read" && info.tSnip < info.tFull) ||
+				((info.cls === "command" || info.cls === "external") &&
+					info.bytes > ctx.config.headTailThreshold &&
+					info.tSnip < info.tFull) ||
+				(info.cls === "userText" && info.tFold < info.tFull);
+			if (!canSnip) continue;
+			tok -= tokensForLevel(info, "full") - tokensForLevel(info, "snip");
+			raiseDecision(ctx.decisions, info.key, "snip");
+			count++;
+		} else {
+			if (ctx.levels[i] === "stub") continue;
+			if (info.cls !== "image" && !isToolResultCls(info.cls)) continue;
+			if (!stubbableNow(info, ctx.config)) continue;
+			tok -= tokensForLevel(info, ctx.levels[i] ?? "full") - info.tStub;
+			raiseDecision(ctx.decisions, info.key, "stub");
+			count++;
+		}
+	}
+	return count;
+}
+
+function trimAssistantParts(ctx: EvapPassContext, targetPct: number): number {
+	const n = ctx.parts.length;
+	let tok = ctx.cum[n] ?? 0;
+	let count = 0;
+	for (let i = 0; i < n; i++) {
+		if (((tok + ctx.offset) / ctx.windowTokens) * 100 < targetPct) break;
+		const info = ctx.parts[i];
+		if (info?.cls !== "assistantText" || ctx.levels[i] !== "full" || ctx.protIdx.has(i)) continue;
+		if (info.tTrim >= info.tFull) continue;
+		tok -= info.tFull - info.tTrim;
+		raiseDecision(ctx.decisions, info.key, "snip");
+		count++;
+	}
+	return count;
+}
+
+function buildProtectedSet(parts: EvapPartInfo[], cum: Float64Array, protectionTokens: number): Set<number> {
+	const protIdx = new Set<number>();
+	for (let i = zoneStartIdx(parts.length, cum, protectionTokens); i < parts.length; i++) protIdx.add(i);
+	let lastErr = -1;
+	for (let i = 0; i < parts.length; i++) {
+		if (parts[i]?.isError === true) lastErr = i;
+	}
+	if (lastErr >= 0) protIdx.add(lastErr);
+	return protIdx;
+}
+
 export function evaporateWire(
 	messages: EvapWireMessage[],
 	state: EvapState,
@@ -83,7 +163,6 @@ export function evaporateWire(
 	const parts = extractParts(messages, config);
 	const n = parts.length;
 	const decisions = state.decisions;
-
 	const cum = new Float64Array(n + 1);
 	const rawCum = new Float64Array(n + 1);
 	let cacheHits = 0;
@@ -97,117 +176,54 @@ export function evaporateWire(
 		cum[i + 1] = (cum[i] ?? 0) + tokensForLevel(info, level);
 		rawCum[i + 1] = (rawCum[i] ?? 0) + info.tFull;
 	}
-	const rebuildCum = () => {
-		for (let i = 0; i < n; i++) {
-			const info = parts[i];
-			if (!info) continue;
-			const level = resolveLevel(info, decisions);
-			levels[i] = level;
-			cum[i + 1] = (cum[i] ?? 0) + tokensForLevel(info, level);
-		}
-	};
-
-	const protIdx = new Set<number>();
-	for (let i = zoneStartIdx(n, cum, config.protectionTokens); i < n; i++) protIdx.add(i);
-	let lastErr = -1;
-	for (let i = 0; i < n; i++) {
-		if (parts[i]?.isError === true) lastErr = i;
-	}
-	if (lastErr >= 0) protIdx.add(lastErr);
-
+	const protIdx = buildProtectedSet(parts, cum, config.protectionTokens);
 	const wireTokens0 = n > 0 ? (cum[n] ?? 0) : 0;
 	const offset = ctx.usageTokens != null ? Math.max(0, ctx.usageTokens - wireTokens0) : 0;
-	const pct =
-		ctx.usageTokens != null
-			? (ctx.usageTokens / ctx.windowTokens) * 100
-			: (wireTokens0 / ctx.windowTokens) * 100;
+	const pct = ((ctx.usageTokens ?? wireTokens0) / ctx.windowTokens) * 100;
+	const pass: EvapPassContext = {
+		parts,
+		levels,
+		decisions,
+		protIdx,
+		cum,
+		config,
+		windowTokens: ctx.windowTokens,
+		offset,
+	};
 
-	let tier = 0;
-	if (pct >= config.tiers.snip) tier = 1;
-	if (pct >= config.tiers.prune) tier = 2;
-
+	let tier = pct >= config.tiers.prune ? 2 : pct >= config.tiers.snip ? 1 : 0;
 	let snipped = 0;
 	let pruned = 0;
-
-	const applyBatch = (targetPct: number, level: EvapLevel): void => {
-		let tok = cum[n] ?? 0;
-		for (let i = 0; i < n; i++) {
-			if (((tok + offset) / ctx.windowTokens) * 100 < targetPct) break;
-			const info = parts[i];
-			if (!info || protIdx.has(i) || info.pinned === true) continue;
-			if (level === "snip") {
-				if (levels[i] === undefined || levels[i] !== "full") continue;
-				let target: ResolvedLevel | null = null;
-				if (info.cls === "read" && info.tSnip < info.tFull) target = "snip";
-				else if (
-					(info.cls === "command" || info.cls === "external") &&
-					info.bytes > config.headTailThreshold &&
-					info.tSnip < info.tFull
-				)
-					target = "snip";
-				else if (info.cls === "userText" && info.tFold < info.tFull) target = "snip";
-				if (!target) continue;
-				tok -= tokensForLevel(info, "full") - tokensForLevel(info, target);
-				raiseDecision(decisions, info.key, "snip");
-				snipped++;
-			} else {
-				if (levels[i] === "stub") continue;
-				if (info.cls !== "image" && !isToolResultCls(info.cls)) continue;
-				if (!stubbableNow(info, config)) continue;
-				tok -= tokensForLevel(info, levels[i] ?? "full") - info.tStub;
-				raiseDecision(decisions, info.key, "stub");
-				pruned++;
-			}
-		}
-	};
-
 	if (tier === 2) {
-		applyBatch(config.tiers.snip - HYSTERESIS_PCT, "snip");
-		rebuildCum();
-		applyBatch(config.tiers.prune - HYSTERESIS_PCT, "stub");
-		rebuildCum();
+		snipped += applyEvapBatch(pass, config.tiers.snip - HYSTERESIS_PCT, "snip");
+		rebuildCumulative(pass);
+		pruned += applyEvapBatch(pass, config.tiers.prune - HYSTERESIS_PCT, "stub");
+		rebuildCumulative(pass);
 		if (config.trimAssistantText) {
-			let tok = cum[n] ?? 0;
-			for (let i = 0; i < n; i++) {
-				if (((tok + offset) / ctx.windowTokens) * 100 < config.tiers.prune - HYSTERESIS_PCT) break;
-				const info = parts[i];
-				if (
-					info?.cls !== "assistantText" ||
-					levels[i] === undefined ||
-					levels[i] !== "full" ||
-					protIdx.has(i)
-				)
-					continue;
-				if (info.tTrim >= info.tFull) continue;
-				tok -= info.tFull - info.tTrim;
-				raiseDecision(decisions, info.key, "snip");
-				snipped++;
-			}
-			rebuildCum();
+			snipped += trimAssistantParts(pass, config.tiers.prune - HYSTERESIS_PCT);
+			rebuildCumulative(pass);
 		}
 	} else if (tier === 1) {
-		applyBatch(config.tiers.snip - HYSTERESIS_PCT, "snip");
-		rebuildCum();
+		snipped += applyEvapBatch(pass, config.tiers.snip - HYSTERESIS_PCT, "snip");
+		rebuildCumulative(pass);
 	}
-
-	if ((((cum[n] ?? 0) + offset) / ctx.windowTokens) * 100 >= config.tiers.summarize) {
-		tier = 3;
-	}
+	if ((((cum[n] ?? 0) + offset) / ctx.windowTokens) * 100 >= config.tiers.summarize) tier = 3;
 
 	const messages2 = rebuildWire(messages, parts, decisions, config);
-
 	const wireEstTokens = n > 0 ? (cum[n] ?? 0) : 0;
-	const batch: EvapBatchInfo = {
-		tier,
-		usagePct: pct,
-		wireEstTokens,
-		snipped,
-		pruned,
-		savedEstTokens: n > 0 ? (rawCum[n] ?? 0) - (cum[n] ?? 0) : 0,
-		cacheHits,
-		mapSize: decisions.size,
+	return {
+		messages: messages2,
+		batch: {
+			tier,
+			usagePct: pct,
+			wireEstTokens,
+			snipped,
+			pruned,
+			savedEstTokens: n > 0 ? (rawCum[n] ?? 0) - (cum[n] ?? 0) : 0,
+			cacheHits,
+			mapSize: decisions.size,
+		},
 	};
-	return { messages: messages2, batch };
 }
 
 /** wire + 状态 → part 视图（与 evaporateWire 内部同源提取，顺序稳定） */

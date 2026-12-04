@@ -23,7 +23,7 @@ function dependencies(): SessionExtensionDependencies {
 	};
 }
 
-const HOST_TOOLS = ["deliver_files", "set_status", "todo"];
+const HOST_TOOLS = ["set_status", "todo"];
 
 describe("core tool wiring", () => {
 	it("registers the host's UI tools once each and no memory tool, with no core plugin", async () => {

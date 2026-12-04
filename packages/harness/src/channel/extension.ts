@@ -38,182 +38,178 @@ export interface ChannelExtensionOptions {
  * Registers the `channel_*` collaboration tools and non-recursive polling watcher.
  * Default root is `<agentDir>/drone/channel`, usable in both Drone and plain Pi.
  */
-export function registerChannelExtension(pi: ExtensionAPI, options: ChannelExtensionOptions = {}): void {
-	const resolveAgentDir = () => options.agentDir ?? getAgentDir();
-	const resolveRoot = () => options.channelRoot ?? defaultChannelRoot(resolveAgentDir());
-	const enabled = options.isEnabled ?? (() => readChannelWatchEnabled(resolveAgentDir()));
-	const guard = new LoopGuard({ now: options.now });
-	const sendWake =
-		options.sendWake ?? ((text: string) => pi.sendUserMessage(text, { deliverAs: "followUp" }));
+interface ChannelRuntime {
+	readonly pi: ExtensionAPI;
+	readonly options: ChannelExtensionOptions;
+	readonly resolveRoot: () => string;
+	readonly enabled: () => boolean;
+	readonly guard: LoopGuard;
+	readonly sendWake: (text: string) => void;
+	readonly subscriptions: Set<string>;
+	active: boolean;
+	watcher: ChannelWatcher | null;
+	lastCtx: ExtensionContext | null;
+	toolsBound: boolean;
+}
 
-	let active = false;
-	let watcher: ChannelWatcher | null = null;
-	let lastCtx: ExtensionContext | null = null;
-	let toolsBound = false;
-	const subscriptions = new Set<string>();
+function notifyChannel(rt: ChannelRuntime, text: string): void {
+	try {
+		if (rt.options.notify) {
+			rt.options.notify(text);
+			return;
+		}
+		rt.lastCtx?.ui?.notify?.(text, "warning");
+	} catch {
+		// best effort
+	}
+}
 
-	const notify = (text: string): void => {
-		try {
-			if (options.notify) {
-				options.notify(text);
+function persistSubscriptions(rt: ChannelRuntime): void {
+	try {
+		rt.pi.appendEntry(SUBSCRIPTION_CUSTOM_TYPE, buildSubsPayload(rt.subscriptions));
+	} catch {
+		// best effort
+	}
+}
+
+function handleChannelWatchEvent(rt: ChannelRuntime, event: ChannelWatchEvent): void {
+	try {
+		if (!rt.active || !rt.subscriptions.has(event.topic)) return;
+		if (basename(event.relPath) !== MESSAGES_FILE) return;
+		const root = rt.resolveRoot();
+		const abs = join(root, event.relPath);
+		void (async () => {
+			let hash: string;
+			try {
+				hash = contentHash(await readFile(abs, "utf8"));
+			} catch {
 				return;
 			}
-			lastCtx?.ui?.notify?.(text, "warning");
-		} catch {
-			// best effort
-		}
-	};
+			if (!rt.guard.shouldDeliver(event.topic, event.relPath, hash, abs).deliver) return;
+			rt.sendWake(buildWakeMessage(event.topic, new Date(), root));
+			if (rt.guard.recordDelivered(event.topic, event.relPath, hash)) {
+				notifyChannel(
+					rt,
+					`channel-watch：频道 [${event.topic}] 10 分钟内互触发达到上限，已暂停该频道的自动唤醒（防 token 环烧）。如需恢复，让模型重新执行 channel_subscribe(${event.topic})。`,
+				);
+			}
+		})();
+	} catch {
+		// best effort
+	}
+}
 
-	const persist = (): void => {
-		try {
-			pi.appendEntry(SUBSCRIPTION_CUSTOM_TYPE, buildSubsPayload(subscriptions));
-		} catch {
-			// best effort
-		}
-	};
+async function ensureChannelWatcher(rt: ChannelRuntime): Promise<void> {
+	if (rt.watcher) return;
+	const w = new ChannelWatcher({
+		channelRoot: rt.resolveRoot(),
+		onEvent: (event) => handleChannelWatchEvent(rt, event),
+		debounceMs: rt.options.debounceMs,
+		pollIntervalMs: rt.options.pollIntervalMs,
+	});
+	await w.start();
+	rt.watcher = w;
+}
 
-	const onWatchEvent = (event: ChannelWatchEvent): void => {
-		try {
-			if (!active || !subscriptions.has(event.topic)) return;
-			if (basename(event.relPath) !== MESSAGES_FILE) return;
-			const root = resolveRoot();
-			const abs = join(root, event.relPath);
-			void (async () => {
-				let hash: string;
-				try {
-					hash = contentHash(await readFile(abs, "utf8"));
-				} catch {
-					return;
-				}
-				const decision = guard.shouldDeliver(event.topic, event.relPath, hash, abs);
-				if (!decision.deliver) return;
-				sendWake(buildWakeMessage(event.topic, new Date(), root));
-				const pausedNow = guard.recordDelivered(event.topic, event.relPath, hash);
-				if (pausedNow) {
-					notify(
-						`channel-watch：频道 [${event.topic}] 10 分钟内互触发达到上限，已暂停该频道的自动唤醒（防 token 环烧）。如需恢复，让模型重新执行 channel_subscribe(${event.topic})。`,
-					);
-				}
-			})();
-		} catch {
-			// best effort
-		}
-	};
+function stopChannelWatcher(rt: ChannelRuntime): void {
+	if (!rt.watcher) return;
+	rt.watcher.stop();
+	rt.watcher = null;
+}
 
-	const ensureWatcher = async (): Promise<void> => {
-		if (watcher) return;
-		const w = new ChannelWatcher({
-			channelRoot: resolveRoot(),
-			onEvent: onWatchEvent,
-			debounceMs: options.debounceMs,
-			pollIntervalMs: options.pollIntervalMs,
-		});
-		await w.start();
-		watcher = w;
-	};
-
-	const stopWatcher = (): void => {
-		if (watcher) {
-			watcher.stop();
-			watcher = null;
-		}
-	};
-
-	const bindTools = (): void => {
-		if (toolsBound) return;
-		toolsBound = true;
-		for (const tool of makeChannelTools({
-			channelRoot: resolveRoot(),
-			getSubscriptions: () => new Set(subscriptions),
-			async subscribe(topic) {
-				const invalid = validateTopic(topic);
-				if (invalid) return { ok: false, error: invalid };
-				const resumed = guard.isPaused(topic);
-				guard.resumeTopic(topic);
-				subscriptions.add(topic);
-				persist();
-				await ensureChannelRoot(resolveRoot());
-				await ensureWatcher();
-				return { ok: true, resumed };
-			},
-			async post(topic, message, closed) {
-				try {
-					const sessionId = lastCtx?.sessionManager.getSessionId();
-					const file = await appendPost(resolveRoot(), { topic, message, closed, sessionId });
-					guard.markSelfWrite(file);
-					return { ok: true };
-				} catch (err) {
-					return { ok: false, error: err instanceof Error ? err.message : String(err) };
-				}
-			},
-			unsubscribe(topic) {
-				if (!subscriptions.delete(topic)) return { ok: false, error: `未订阅频道 [${topic}]` };
-				guard.forgetTopic(topic);
-				persist();
-				if (subscriptions.size === 0) stopWatcher();
+function bindChannelTools(rt: ChannelRuntime): void {
+	if (rt.toolsBound) return;
+	rt.toolsBound = true;
+	for (const tool of makeChannelTools({
+		channelRoot: rt.resolveRoot(),
+		getSubscriptions: () => new Set(rt.subscriptions),
+		async subscribe(topic) {
+			const invalid = validateTopic(topic);
+			if (invalid) return { ok: false, error: invalid };
+			const resumed = rt.guard.isPaused(topic);
+			rt.guard.resumeTopic(topic);
+			rt.subscriptions.add(topic);
+			persistSubscriptions(rt);
+			await ensureChannelRoot(rt.resolveRoot());
+			await ensureChannelWatcher(rt);
+			return { ok: true, resumed };
+		},
+		async post(topic, message, closed) {
+			try {
+				const sessionId = rt.lastCtx?.sessionManager.getSessionId();
+				const file = await appendPost(rt.resolveRoot(), { topic, message, closed, sessionId });
+				rt.guard.markSelfWrite(file);
 				return { ok: true };
-			},
-			pausedTopics: () => guard.pausedTopicList(),
-		})) {
-			pi.registerTool(tool);
-		}
+			} catch (err) {
+				return { ok: false, error: err instanceof Error ? err.message : String(err) };
+			}
+		},
+		unsubscribe(topic) {
+			if (!rt.subscriptions.delete(topic)) return { ok: false, error: `未订阅频道 [${topic}]` };
+			rt.guard.forgetTopic(topic);
+			persistSubscriptions(rt);
+			if (rt.subscriptions.size === 0) stopChannelWatcher(rt);
+			return { ok: true };
+		},
+		pausedTopics: () => rt.guard.pausedTopicList(),
+	})) {
+		rt.pi.registerTool(tool);
+	}
+}
+
+export function registerChannelExtension(pi: ExtensionAPI, options: ChannelExtensionOptions = {}): void {
+	const resolveAgentDir = () => options.agentDir ?? getAgentDir();
+	const rt: ChannelRuntime = {
+		pi,
+		options,
+		resolveRoot: () => options.channelRoot ?? defaultChannelRoot(resolveAgentDir()),
+		enabled: options.isEnabled ?? (() => readChannelWatchEnabled(resolveAgentDir())),
+		guard: new LoopGuard({ now: options.now }),
+		sendWake: options.sendWake ?? ((text: string) => pi.sendUserMessage(text, { deliverAs: "followUp" })),
+		subscriptions: new Set<string>(),
+		active: false,
+		watcher: null,
+		lastCtx: null,
+		toolsBound: false,
 	};
 
 	pi.on("session_start", async (_event, ctx) => {
 		try {
-			if (!enabled()) {
-				active = false;
+			if (!rt.enabled()) {
+				rt.active = false;
 				return;
 			}
-			active = true;
-			lastCtx = ctx;
-			await ensureChannelRoot(resolveRoot());
+			rt.active = true;
+			rt.lastCtx = ctx;
+			await ensureChannelRoot(rt.resolveRoot());
 			try {
-				const restored = restoreSubscriptions(ctx.sessionManager.getEntries());
-				for (const topic of restored) subscriptions.add(topic);
+				for (const topic of restoreSubscriptions(ctx.sessionManager.getEntries()))
+					rt.subscriptions.add(topic);
 			} catch {
 				// empty subscriptions fallback
 			}
-			if (subscriptions.size > 0) {
-				await ensureWatcher();
-			}
-			bindTools();
+			if (rt.subscriptions.size > 0) await ensureChannelWatcher(rt);
+			bindChannelTools(rt);
 		} catch {
-			active = false;
+			rt.active = false;
 		}
 	});
-
 	pi.on("input", (event) => {
-		try {
-			if (event.source === "extension") return;
-			guard.noteUserMessage();
-			return undefined;
-		} catch {
-			return undefined;
-		}
+		if (event.source !== "extension") rt.guard.noteUserMessage();
+		return undefined;
 	});
-
 	pi.on("tool_call", (event, ctx) => {
-		try {
-			if (event.toolName !== "write" && event.toolName !== "edit") return undefined;
-			const input = event.input as { path?: unknown; file?: unknown };
-			const raw = typeof input?.path === "string" ? input.path : input?.file;
-			if (typeof raw !== "string" || raw.length === 0) return undefined;
-			const abs = isAbsolute(raw) ? raw : resolve(ctx.cwd, raw);
-			guard.markSelfWrite(abs);
-			return undefined;
-		} catch {
-			return undefined;
+		if (event.toolName !== "write" && event.toolName !== "edit") return undefined;
+		const input = event.input as { path?: unknown; file?: unknown };
+		const raw = typeof input?.path === "string" ? input.path : input?.file;
+		if (typeof raw === "string" && raw.length > 0) {
+			rt.guard.markSelfWrite(isAbsolute(raw) ? raw : resolve(ctx.cwd, raw));
 		}
+		return undefined;
 	});
-
 	pi.on("session_shutdown", () => {
-		try {
-			stopWatcher();
-			guard.reset();
-			active = false;
-		} catch {
-			// best effort
-		}
+		stopChannelWatcher(rt);
+		rt.guard.reset();
+		rt.active = false;
 	});
 }

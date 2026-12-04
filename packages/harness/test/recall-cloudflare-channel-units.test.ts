@@ -67,7 +67,7 @@ describe("cloudflare ask hook", () => {
 		registerCloudflareAsk({
 			on: (name: string, fn: (e: unknown, ctx: unknown) => Promise<unknown>) => {
 				handlers.set(name, fn);
-				return () => {};
+				return () => undefined;
 			},
 		} as unknown as ExtensionAPI);
 		const skipped = await handlers.get("tool_result")?.(
@@ -90,10 +90,10 @@ describe("channel extension & non-recursive polling watcher", () => {
 		const pi = {
 			on: (name: string, fn: (e: unknown, ctx: unknown) => unknown) => {
 				handlers.set(name, fn);
-				return () => {};
+				return () => undefined;
 			},
 			registerTool: (tool: ToolDefinition) => tools.set(tool.name, tool),
-			appendEntry: () => {},
+			appendEntry: () => undefined,
 			sendUserMessage: (text: string) => wakes.push(text),
 		} as unknown as ExtensionAPI;
 
@@ -177,13 +177,19 @@ describe("DRONE_HARNESS_DISABLE switch control", () => {
 				events: createEventBus(),
 				on: (event: string) => {
 					registered.push(`on:${event}`);
-					return () => {};
+					return () => undefined;
 				},
 				registerTool: (tool: { name: string }) => registered.push(`tool:${tool.name}`),
 				registerCommand: (name: string) => registered.push(`cmd:${name}`),
 			} as unknown as ExtensionAPI;
 			droneHarness(pi);
-			expect(registered).toEqual([]);
+			// Non-security harness units are disabled, while permissions guard stays active.
+			expect(registered.filter((item) => item.startsWith("tool:"))).toEqual([]);
+			expect(registered).not.toContain("on:before_agent_start");
+			expect(registered).not.toContain("on:context");
+			expect(registered).not.toContain("on:agent_before_settle");
+			expect(registered).toContain("cmd:mode");
+			expect(registered).toContain("on:tool_call");
 		} finally {
 			if (prev === undefined) delete process.env.DRONE_HARNESS_DISABLE;
 			else process.env.DRONE_HARNESS_DISABLE = prev;

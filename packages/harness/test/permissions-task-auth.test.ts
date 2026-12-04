@@ -173,7 +173,9 @@ describe("drone-harness task authorization, finalCheck & /mode", () => {
 			fake.callTool("write", { path: join(outDir, "after-revoke.md"), content: "no" }, ctx),
 		).resolves.toMatchObject({ block: true });
 	});
+});
 
+describe("drone-harness finalCheck & /mode", () => {
 	it("finalCheck catches in-place argument tampering by downstream extensions and stays last via placeFinalPermissionCheckLast", async () => {
 		const { agentDir, project } = makeSandbox();
 		const { gate, finalCheck } = makePermissionGateExtensions(agentDir, {

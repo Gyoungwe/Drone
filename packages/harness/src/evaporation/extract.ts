@@ -230,6 +230,35 @@ function extractAssistantParts(msg: EvapWireMessage, messageIndex: number): Evap
 	return out;
 }
 
+function toolResultTokens(
+	cls: ReturnType<typeof classifyTool>,
+	text: string,
+	config: EvapConfig,
+): { tFull: number; tSnip: number; tStub: number } {
+	const lines = text.split("\n");
+	const tFull = estTokens(text);
+	let tSnip = tFull;
+	let tStub = tFull;
+	if (cls === "read") {
+		const ht = headTailTokens(lines, READ_HEAD, READ_TAIL);
+		tSnip = ht < 0 ? tFull : ht;
+		tStub = MARKER_TOKENS;
+	} else if (cls === "command" || cls === "external") {
+		if (text.length > config.headTailThreshold) {
+			const ht = headTailTokens(lines, config.headLines, config.tailLines);
+			tSnip = ht < 0 ? tFull : ht;
+		}
+		tStub =
+			cls === "external"
+				? estTokens(lines[0] ?? "") + EXTERNAL_MARKER_TOKENS
+				: (lines.length > STUB_TAIL + 2 ? estTokens(lines.slice(-STUB_TAIL).join("\n")) : tFull) +
+					MARKER_TOKENS;
+	} else if (cls === "editWrite" && text.length > config.headTailThreshold) {
+		tStub = estTokens(lines.slice(-STUB_TAIL).join("\n")) + MARKER_TOKENS;
+	}
+	return { tFull, tSnip, tStub };
+}
+
 function extractToolResultParts(
 	msg: EvapWireMessage,
 	messageIndex: number,
@@ -249,77 +278,54 @@ function extractToolResultParts(
 		typeof tr.details === "object" &&
 		tr.details !== null &&
 		(tr.details as { compactionProtected?: unknown }).compactionProtected === true;
-	const out: EvapPartInfo[] = [];
 	const textBlocks: Array<{ index: number; text: string }> = [];
-	let imageIdx = 0;
 	for (let i = 0; i < blocks.length; i++) {
 		const b = blocks[i];
 		if (isEvapTextBlock(b)) textBlocks.push({ index: i, text: b.text });
 	}
 	const text = textBlocks.map((tb) => tb.text).join("\n");
 	const cls = pinned ? "protected" : classifyTool(toolName, config.protectedTools);
-	const lines = text.split("\n");
-	const bytes = text.length;
-	const tFull = estTokens(text);
-	let tSnip = tFull;
-	let tStub = tFull;
-	if (cls === "read") {
-		const ht = headTailTokens(lines, READ_HEAD, READ_TAIL);
-		tSnip = ht < 0 ? tFull : ht;
-		tStub = MARKER_TOKENS;
-	} else if (cls === "command" || cls === "external") {
-		if (bytes > config.headTailThreshold) {
-			const ht = headTailTokens(lines, config.headLines, config.tailLines);
-			tSnip = ht < 0 ? tFull : ht;
-		}
-		tStub =
-			cls === "external"
-				? estTokens(lines[0] ?? "") + EXTERNAL_MARKER_TOKENS
-				: (lines.length > STUB_TAIL + 2 ? estTokens(lines.slice(-STUB_TAIL).join("\n")) : tFull) +
-					MARKER_TOKENS;
-	} else if (cls === "editWrite" && bytes > config.headTailThreshold) {
-		tStub = estTokens(lines.slice(-STUB_TAIL).join("\n")) + MARKER_TOKENS;
-	}
-	out.push({
-		cls,
-		kind: "trText",
-		key: toolCallId ? `tr:${toolCallId}` : `tr:noid:${sha12(text)}`,
-		messageIndex,
-		blockIndex: textBlocks.length > 0 ? (textBlocks[0]?.index ?? -1) : -1,
-		toolCallId,
-		toolName,
-		isError: tr.isError === true,
-		pinned,
-		text,
-		tFull,
-		tSnip,
-		tStub,
-		tFold: tFull,
-		tTrim: tFull,
-		stubbable: cls !== "protected",
-		bytes,
-	});
+	const { tFull, tSnip, tStub } = toolResultTokens(cls, text, config);
+	const out: EvapPartInfo[] = [
+		{
+			cls,
+			kind: "trText",
+			key: toolCallId ? `tr:${toolCallId}` : `tr:noid:${sha12(text)}`,
+			messageIndex,
+			blockIndex: textBlocks.length > 0 ? (textBlocks[0]?.index ?? -1) : -1,
+			toolCallId,
+			toolName,
+			isError: tr.isError === true,
+			pinned,
+			text,
+			tFull,
+			tSnip,
+			tStub,
+			tFold: tFull,
+			tTrim: tFull,
+			stubbable: cls !== "protected",
+			bytes: text.length,
+		},
+	];
+	let imageIdx = 0;
 	for (let i = 0; i < blocks.length; i++) {
-		const b = blocks[i];
-		if (isEvapImageBlock(b)) {
-			out.push({
-				cls: "image",
-				kind: "trImage",
-				key: `tr:${toolCallId}:img${imageIdx}`,
-				messageIndex,
-				blockIndex: i,
-				toolCallId,
-				toolName,
-				tFull: IMAGE_FULL_TOKENS,
-				tSnip: IMAGE_FULL_TOKENS,
-				tStub: IMAGE_STUB_TOKENS,
-				tFold: IMAGE_FULL_TOKENS,
-				tTrim: IMAGE_FULL_TOKENS,
-				stubbable: true,
-				bytes: 0,
-			});
-			imageIdx++;
-		}
+		if (!isEvapImageBlock(blocks[i])) continue;
+		out.push({
+			cls: "image",
+			kind: "trImage",
+			key: `tr:${toolCallId}:img${imageIdx++}`,
+			messageIndex,
+			blockIndex: i,
+			toolCallId,
+			toolName,
+			tFull: IMAGE_FULL_TOKENS,
+			tSnip: IMAGE_FULL_TOKENS,
+			tStub: IMAGE_STUB_TOKENS,
+			tFold: IMAGE_FULL_TOKENS,
+			tTrim: IMAGE_FULL_TOKENS,
+			stubbable: true,
+			bytes: 0,
+		});
 	}
 	return out;
 }

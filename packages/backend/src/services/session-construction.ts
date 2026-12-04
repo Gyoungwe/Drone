@@ -5,6 +5,7 @@ import type {
 	CreateAgentSessionOptions,
 	CreateAgentSessionResult,
 } from "@earendil-works/pi-coding-agent";
+import droneHarness from "@gyoungwe/drone-harness";
 import { agentWorkRoot } from "@gyoungwe/drone-harness/channel";
 import { MAIN_BOT_ID } from "../bots/identity";
 import { type MainBotSource, mainBotLayers, mainBotModel } from "../bots/main-bot";
@@ -133,7 +134,10 @@ export class SessionConstructionService {
 		};
 		const harnessDeps =
 			desktop && bundlesPiCore(harness.bundled()) ? { ...harness.deps(), mainIdentity } : harness.deps();
+		const bundledHarness =
+			Boolean(desktop) && harness.bundled().some((pkg) => pkg.name === "@gyoungwe/drone-harness");
 		const extensionFactories = [
+			...(readOnly || bundledHarness ? [] : [{ name: "drone-harness-package", factory: droneHarness }]),
 			createToolSearchExtension(),
 			...(readOnly
 				? []

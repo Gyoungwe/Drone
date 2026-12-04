@@ -117,7 +117,7 @@ export const zhSettingsConnections = {
 		disabled: "已禁用",
 		blocked: "待批准",
 		runtimeMissing:
-			"MCP 运行组件未安装：此版本没有带上 pi-mcp-adapter，mcp.json 里的服务器不会启动，Agent 也拿不到 MCP 工具。请重新安装或升级 Drone。",
+			"MCP 运行时不可用：此版本未能初始化 Pi 内置 MCP 运行时，mcp.json 里的服务器不会启动，Agent 也拿不到 MCP 工具。请重新安装或升级 Drone。",
 		runtimeStarting:
 			"MCP 运行时未启动：还没有收到这个项目的运行时状态。打开或新建一个会话后会自动启动；如果一直如此，请查看日志 main.log。",
 		presetSetupOpen: "打开扩展页面",

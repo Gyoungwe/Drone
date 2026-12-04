@@ -75,7 +75,9 @@ describe("MCP policy extension (blockedTools & vaultWritePolicy)", () => {
 		expect(evaluateMcpPolicy("mcp__research_zotero__zotero_search_items", {}, policies)).toBeUndefined();
 		expect(evaluateMcpPolicy("bash", {}, policies)).toBeUndefined();
 	});
+});
 
+describe("MCP policy extension (vaultWritePolicy & lifecycle)", () => {
 	it("enforces vaultWritePolicy managed-block-only and read-only", () => {
 		const policies = new Map([
 			[
@@ -123,7 +125,9 @@ describe("MCP policy extension (blockedTools & vaultWritePolicy)", () => {
 			),
 		).toMatch(/vaultWritePolicy="read-only"/);
 	});
+});
 
+describe("MCP policy extension lifecycle", () => {
 	it("hides blocked MCP tools on before_agent_start and blocks them on tool_call", async () => {
 		const root = await makeTempDir("policy-ext-");
 		const agentDir = join(root, "agent");

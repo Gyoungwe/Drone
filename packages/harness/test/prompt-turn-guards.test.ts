@@ -23,7 +23,7 @@ function makeMockPi() {
 	const pi = {
 		on: (event: string, fn: (event: unknown, ctx: unknown) => unknown) => {
 			handlers.set(event, fn);
-			return () => {};
+			return () => undefined;
 		},
 		registerCommand: (name: string, def: { handler: (args: string, ctx: unknown) => Promise<void> }) => {
 			commands.set(name, def);

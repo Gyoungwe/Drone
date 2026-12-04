@@ -36,6 +36,26 @@ export interface WorkOptions {
 	task?: string;
 }
 
+function makeGateDeliver(bots: BotRuntime, cwd: string) {
+	const bus = createEventBus();
+	const deliveryGate = new DeliveryGate(bots.handoffs);
+	bus.on(DELIVERY_CHECK_CHANNEL, (payload) => {
+		const req = payload as DeliveryCheckRequest;
+		req.claim();
+		void deliveryGate
+			.check(req.paths, req.ref, req.cwd)
+			.then((reviewed) => req.reply({ ok: true, reviewed: Object.fromEntries(reviewed) }))
+			.catch((error: unknown) =>
+				req.reply({ ok: false, error: error instanceof Error ? error.message : String(error) }),
+			);
+	});
+	const deliverTool = makeDeliverFilesTool(bus);
+	return (files: Array<{ path: string }>, extra: Record<string, unknown> = {}) =>
+		deliverTool.execute(`call-${randomUUID()}`, { files, ...extra } as never, undefined, undefined, {
+			cwd,
+		} as never);
+}
+
 export async function gateHost(options: { maxRuns?: number; keychain?: TestKeychain | null } = {}) {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-review-gate-")));
 	const agentDir = join(root, "agent");
@@ -84,23 +104,7 @@ export async function gateHost(options: { maxRuns?: number; keychain?: TestKeych
 			finish: (aborted = false) => handle?.finish({ exitCode: 0, artifactPaths: {} }, aborted),
 		};
 	};
-	const bus = createEventBus();
-	const deliveryGate = new DeliveryGate(bots.handoffs);
-	bus.on(DELIVERY_CHECK_CHANNEL, (payload) => {
-		const req = payload as DeliveryCheckRequest;
-		req.claim();
-		void deliveryGate
-			.check(req.paths, req.ref, req.cwd)
-			.then((reviewed) => req.reply({ ok: true, reviewed: Object.fromEntries(reviewed) }))
-			.catch((error: unknown) =>
-				req.reply({ ok: false, error: error instanceof Error ? error.message : String(error) }),
-			);
-	});
-	const deliverTool = makeDeliverFilesTool(bus);
-	const deliver = (files: Array<{ path: string }>, extra: Record<string, unknown> = {}) =>
-		deliverTool.execute(`call-${randomUUID()}`, { files, ...extra } as never, undefined, undefined, {
-			cwd,
-		} as never);
+	const deliver = makeGateDeliver(bots, cwd);
 	return {
 		root,
 		keychain,

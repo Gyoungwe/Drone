@@ -71,8 +71,8 @@ function createFakePi(events = createBus()) {
 			list.push(fn);
 			hooks.set(name, list);
 		},
-		registerCommand() {},
-		appendEntry() {},
+		registerCommand: () => undefined,
+		appendEntry: () => undefined,
 	} as unknown as ExtensionAPI;
 
 	return {
@@ -162,7 +162,9 @@ describe("drone-harness permissions rules & UI fail-closed", () => {
 		const auditLines = readFileSync(permissionAuditPath(agentDir), "utf8").trim().split("\n");
 		expect(JSON.parse(auditLines.at(-1) as string)).toMatchObject({ tool: "bash", action: "deny" });
 	});
+});
 
+describe("drone-harness permissions bash-chain, irreversible & bot-guard", () => {
 	it("blocks bash-chain, irreversible, download-exec, bot-approvals, memory writes, and protects .pi/agents from auto-approve", async () => {
 		const { agentDir, project } = makeSandbox();
 		const prompts: Array<{ prompt: string; choices: string[]; blockedKind?: string }> = [];
@@ -209,7 +211,9 @@ describe("drone-harness permissions rules & UI fail-closed", () => {
 		expect(memoryBlock).toMatchObject({ block: true });
 		expect(memoryBlock?.reason).toContain("memory_save");
 	});
+});
 
+describe("drone-harness permissions UI fail-closed & remember choices", () => {
 	it("fails closed when hasUI is false, when select cancels (undefined), or when select throws", async () => {
 		const { agentDir, project } = makeSandbox();
 		const fake = createFakePi();

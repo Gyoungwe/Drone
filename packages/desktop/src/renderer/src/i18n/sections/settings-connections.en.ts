@@ -128,7 +128,7 @@ export const enSettingsConnections: typeof zhSettingsConnections = {
 		disabled: "Disabled",
 		blocked: "Needs approval",
 		runtimeMissing:
-			"MCP component is not installed: this build does not include pi-mcp-adapter, so servers in mcp.json never start and the research assistant gets no MCP tools. Reinstall or update Drone.",
+			"MCP runtime is unavailable: this build could not initialize Pi's built-in MCP runtime, so servers in mcp.json will not start and the research assistant gets no MCP tools. Reinstall or update Drone.",
 		runtimeStarting:
 			"MCP component has not started: this project has not reported a running status yet. It starts when you open or create a session; if this persists, check main.log.",
 		presetSetupOpen: "Open extension page",

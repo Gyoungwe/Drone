@@ -55,7 +55,7 @@ describe("StorageRegistry", () => {
 				sites.push(file);
 			}
 		}
-		expect(sites).toHaveLength(29);
+		expect(sites).toHaveLength(27);
 	});
 
 	it("does not register optional discovery storage in the base host", () => {

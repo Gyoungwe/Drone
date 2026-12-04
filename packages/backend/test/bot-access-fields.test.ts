@@ -238,7 +238,9 @@ describe("permission full", () => {
 		if (typeof gate === "function" || !("factory" in gate)) throw new Error("expected inline extension");
 		const handlers: ((event: ToolCallEvent, ctx: ExtensionContext) => Promise<unknown>)[] = [];
 		gate.factory({
-			on: (_event: string, handler: never) => handlers.push(handler),
+			on: (event: string, handler: never) => {
+				if (event === "tool_call") handlers.push(handler);
+			},
 		} as unknown as ExtensionAPI);
 		const ctx = { cwd, ui: { confirm: async () => false } } as unknown as ExtensionContext;
 		const call = (toolName: string, input: Record<string, unknown>) =>

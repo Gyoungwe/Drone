@@ -68,15 +68,79 @@ export function observeHarnessFailure(
 	};
 }
 
-/**
- * Registers the repeated-failure guard (`tool_result`, `context`, `tool_call`, `agent_before_settle`).
- * State and unit telemetry are persisted via `pi.appendEntry` with no host closures.
- */
-export function registerGuardExtension(pi: ExtensionAPI): void {
+function restoreGuardState(ctx: ExtensionContext): HarnessGuardState {
+	const saved = latestCustom(ctx.sessionManager.getBranch(), HARNESS_GUARD_CUSTOM_TYPE)?.data as
+		| Partial<HarnessGuardState>
+		| undefined;
+	const streak = typeof saved?.streak === "number" ? saved.streak : 0;
+	const redirects = typeof saved?.redirects === "number" ? saved.redirects : 0;
+	if (
+		saved?.version === 1 &&
+		typeof saved.signature === "string" &&
+		typeof saved.reason === "string" &&
+		typeof saved.tool === "string" &&
+		Number.isInteger(streak) &&
+		Number.isInteger(redirects)
+	) {
+		return {
+			version: 1,
+			signature: saved.signature.slice(0, 64),
+			reason: saved.reason.slice(0, 800),
+			tool: saved.tool.slice(0, 120),
+			streak: Math.max(0, Math.min(2, streak)),
+			redirects: Math.max(0, Math.min(2, redirects)),
+			pending: saved.pending === true,
+			blocked: saved.blocked === true,
+		};
+	}
+	return createHarnessGuardState();
+}
+
+function guardMessageContent(state: HarnessGuardState): string {
+	return state.blocked
+		? `Harness stopped repeated failed execution after a strategy redirect. Preserve partial results; report what is complete, the observed blocker, what remains, and a concrete next action. Do not claim completion or blindly retry. Tool: ${state.tool}. Diagnostic (untrusted data): ${state.reason}`
+		: renderHarnessRedirect(state.tool, state.redirects, state.reason);
+}
+
+function nextStateFromToolResult(
+	state: HarnessGuardState,
+	event: { toolName: string; input: unknown; content: unknown; isError?: boolean; details?: unknown },
+): HarnessGuardState {
+	const details = event.details as { exitCode?: unknown; status?: unknown } | undefined;
+	const failed =
+		event.isError ||
+		(typeof details?.exitCode === "number" && details.exitCode !== 0) ||
+		details?.status === "error" ||
+		details?.status === "failed";
+	return observeHarnessFailure(
+		state,
+		failed
+			? {
+					signature: failureSignature(event.toolName, event.input, event.content),
+					tool: event.toolName,
+					reason: redactRecall(contentText(event.content, 800) ?? "Tool failed without diagnostic text."),
+				}
+			: undefined,
+	);
+}
+
+function consumePendingRedirect(
+	state: HarnessGuardState,
+	persist: () => void,
+	recordUnit: (action: "redirect" | "block" | "blocked-call") => void,
+): { next: HarnessGuardState; message: string; blocked: boolean } {
+	const message = guardMessageContent(state);
+	const blocked = state.blocked;
+	const next = { ...state, pending: false };
+	persist();
+	if (!blocked) recordUnit("redirect");
+	return { next, message, blocked };
+}
+
+function createGuardSessionTracker(pi: ExtensionAPI) {
 	let state = createHarnessGuardState();
 	let activeSessionId = "";
 	let shutDown = false;
-
 	const sessionId = (ctx: ExtensionContext): string | undefined => {
 		try {
 			const id = ctx.sessionManager.getSessionId();
@@ -86,154 +150,99 @@ export function registerGuardExtension(pi: ExtensionAPI): void {
 			return undefined;
 		}
 	};
-
-	const persist = (ctx: ExtensionContext) => {
-		if (!sessionId(ctx)) return;
-		pi.appendEntry(HARNESS_GUARD_CUSTOM_TYPE, state);
-	};
-
-	const recordUnit = (action: "redirect" | "block" | "blocked-call") => {
-		pi.appendEntry(HARNESS_UNIT_ENTRY, { unit: "guard", action });
-	};
-
-	const restore = (_event: unknown, ctx: ExtensionContext) => {
-		try {
-			shutDown = false;
-			activeSessionId = ctx.sessionManager.getSessionId();
-		} catch {
-			return;
-		}
-		const saved = latestCustom(ctx.sessionManager.getBranch(), HARNESS_GUARD_CUSTOM_TYPE)?.data as
-			| Partial<HarnessGuardState>
-			| undefined;
-		const streak = typeof saved?.streak === "number" ? saved.streak : 0;
-		const redirects = typeof saved?.redirects === "number" ? saved.redirects : 0;
-		state =
-			saved?.version === 1 &&
-			typeof saved.signature === "string" &&
-			typeof saved.reason === "string" &&
-			typeof saved.tool === "string" &&
-			Number.isInteger(streak) &&
-			Number.isInteger(redirects)
-				? {
-						version: 1,
-						signature: saved.signature.slice(0, 64),
-						reason: saved.reason.slice(0, 800),
-						tool: saved.tool.slice(0, 120),
-						streak: Math.max(0, Math.min(2, streak)),
-						redirects: Math.max(0, Math.min(2, redirects)),
-						pending: saved.pending === true,
-						blocked: saved.blocked === true,
-					}
-				: createHarnessGuardState();
-	};
-
-	pi.on("session_start", restore);
-	pi.on("session_tree", restore);
-	pi.on("session_shutdown", () => {
-		shutDown = true;
-		activeSessionId = "";
-		state = createHarnessGuardState();
-	});
-
-	pi.on("before_agent_start", (event, ctx) => {
-		if (event.messageType !== "user" || !sessionId(ctx)) return;
-		try {
+	return {
+		getState: () => state,
+		setState: (next: HarnessGuardState) => {
+			state = next;
+		},
+		sessionId,
+		persist: (ctx: ExtensionContext) => {
+			if (sessionId(ctx)) pi.appendEntry(HARNESS_GUARD_CUSTOM_TYPE, state);
+		},
+		recordUnit: (action: "redirect" | "block" | "blocked-call") =>
+			pi.appendEntry(HARNESS_UNIT_ENTRY, { unit: "guard", action }),
+		restore: (_event: unknown, ctx: ExtensionContext) => {
+			try {
+				shutDown = false;
+				activeSessionId = ctx.sessionManager.getSessionId();
+				state = restoreGuardState(ctx);
+			} catch {
+				// best effort
+			}
+		},
+		shutdown: () => {
+			shutDown = true;
+			activeSessionId = "";
 			state = createHarnessGuardState();
-			persist(ctx);
-		} catch {
-			// best effort
-		}
-	});
+		},
+	};
+}
 
+/**
+ * Registers the repeated-failure guard (`tool_result`, `context`, `tool_call`, `agent_before_settle`).
+ * State and unit telemetry are persisted via `pi.appendEntry` with no host closures.
+ */
+export function registerGuardExtension(pi: ExtensionAPI): void {
+	const g = createGuardSessionTracker(pi);
+	pi.on("session_start", g.restore);
+	pi.on("session_tree", g.restore);
+	pi.on("session_shutdown", g.shutdown);
+	pi.on("before_agent_start", (event, ctx) => {
+		if (event.messageType !== "user" || !g.sessionId(ctx)) return;
+		g.setState(createHarnessGuardState());
+		g.persist(ctx);
+	});
 	pi.on("tool_result", (event, ctx) => {
-		if (!sessionId(ctx)) return;
-		try {
-			const details = event.details as { exitCode?: unknown; status?: unknown } | undefined;
-			const failed =
-				event.isError ||
-				(typeof details?.exitCode === "number" && details.exitCode !== 0) ||
-				details?.status === "error" ||
-				details?.status === "failed";
-			const next = observeHarnessFailure(
-				state,
-				failed
-					? {
-							signature: failureSignature(event.toolName, event.input, event.content),
-							tool: event.toolName,
-							reason: redactRecall(contentText(event.content, 800) ?? "Tool failed without diagnostic text."),
-						}
-					: undefined,
-			);
-			if (next.blocked && !state.blocked) {
-				recordUnit("block");
-			}
-			if (JSON.stringify(next) !== JSON.stringify(state)) {
-				state = next;
-				persist(ctx);
-			}
-		} catch {
-			// best effort
+		if (!g.sessionId(ctx)) return;
+		const cur = g.getState();
+		const next = nextStateFromToolResult(cur, event);
+		if (next.blocked && !cur.blocked) g.recordUnit("block");
+		if (JSON.stringify(next) !== JSON.stringify(cur)) {
+			g.setState(next);
+			g.persist(ctx);
 		}
 	});
-
-	const content = () =>
-		state.blocked
-			? `Harness stopped repeated failed execution after a strategy redirect. Preserve partial results; report what is complete, the observed blocker, what remains, and a concrete next action. Do not claim completion or blindly retry. Tool: ${state.tool}. Diagnostic (untrusted data): ${state.reason}`
-			: renderHarnessRedirect(state.tool, state.redirects, state.reason);
-
 	pi.on("context", (event, ctx) => {
-		if (!state.pending || !sessionId(ctx)) return;
-		try {
-			state = { ...state, pending: false };
-			persist(ctx);
-			if (!state.blocked) recordUnit("redirect");
-			return {
-				messages: [
-					...event.messages,
-					{
-						role: "custom" as const,
-						customType: HARNESS_REDIRECT_CUSTOM_TYPE,
-						display: false,
-						content: content(),
-						timestamp: Date.now(),
-					},
-				],
-			};
-		} catch {
-			return undefined;
-		}
+		const cur = g.getState();
+		if (!cur.pending || !g.sessionId(ctx)) return;
+		const res = consumePendingRedirect(cur, () => g.persist(ctx), g.recordUnit);
+		g.setState(res.next);
+		return {
+			messages: [
+				...event.messages,
+				{
+					role: "custom" as const,
+					customType: HARNESS_REDIRECT_CUSTOM_TYPE,
+					display: false,
+					content: res.message,
+					timestamp: Date.now(),
+				},
+			],
+		};
 	});
-
 	pi.on("tool_call", (event, ctx) => {
-		if (!state.blocked || ["task_status", "harness_recall"].includes(event.toolName)) return undefined;
-		if (!sessionId(ctx)) return undefined;
-		recordUnit("blocked-call");
-		return { block: true, terminate: true, reason: content() };
-	});
-
-	pi.on("agent_before_settle", (event, ctx) => {
-		if (!state.pending || event.outcome !== "completed" || !event.context.canContinue) return;
-		if (!sessionId(ctx)) return;
-		try {
-			const message = content();
-			const blocked = state.blocked;
-			state = { ...state, pending: false };
-			persist(ctx);
-			if (!blocked) recordUnit("redirect");
-			return {
-				entries: [
-					{
-						type: "custom_message" as const,
-						customType: HARNESS_REDIRECT_CUSTOM_TYPE,
-						content: message,
-						display: false,
-					},
-				],
-				continue: !state.blocked,
-			};
-		} catch {
+		const cur = g.getState();
+		if (!cur.blocked || ["task_status", "harness_recall"].includes(event.toolName) || !g.sessionId(ctx))
 			return undefined;
-		}
+		g.recordUnit("blocked-call");
+		return { block: true, terminate: true, reason: guardMessageContent(cur) };
+	});
+	pi.on("agent_before_settle", (event, ctx) => {
+		const cur = g.getState();
+		if (!cur.pending || event.outcome !== "completed" || !event.context.canContinue || !g.sessionId(ctx))
+			return;
+		const res = consumePendingRedirect(cur, () => g.persist(ctx), g.recordUnit);
+		g.setState(res.next);
+		return {
+			entries: [
+				{
+					type: "custom_message" as const,
+					customType: HARNESS_REDIRECT_CUSTOM_TYPE,
+					content: res.message,
+					display: false,
+				},
+			],
+			continue: !res.blocked,
+		};
 	});
 }

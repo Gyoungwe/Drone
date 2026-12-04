@@ -87,6 +87,30 @@ function createModeAccessors(
 	return { getMode, manualProjectEdits, irreversibleMode };
 }
 
+function attachHostPermissionEvents(
+	events: PermissionEventBus | undefined,
+	getSessionId: () => string | undefined,
+	pushed: Partial<PermissionModeState>,
+): (() => void)[] {
+	if (!events) return [];
+	return [
+		events.on(PERMISSION_STATE_CHANNEL, (raw) => {
+			const req = raw as Partial<PermissionStateRequest> | null;
+			if (req?.v !== 1 || typeof req.answer !== "function") return;
+			req.answer({ managedByHost: true });
+		}),
+		subscribePermissionMode(events, getSessionId, (patch) => Object.assign(pushed, patch)),
+	];
+}
+
+function applyRestoredMode(modeState: PermissionModeState, ctx: ExtensionContext): void {
+	const restored = restoreModeFromBranch(ctx);
+	if (restored?.mode) modeState.mode = restored.mode;
+	if (typeof restored?.manualProjectEdits === "boolean") {
+		modeState.manualProjectEdits = restored.manualProjectEdits;
+	}
+}
+
 /**
  * 门控与链尾复核：同一会话的两个扩展共用一份求值。
  * finalCheck 必须是最后加载的扩展（placeFinalPermissionCheckLast 保证）。
@@ -114,24 +138,11 @@ export function makePermissionGateExtensions(
 			const pushed: Partial<PermissionModeState> = {};
 			const accessors = createModeAccessors(options, pushed);
 			let currentSessionId: string | undefined;
-			const events = pi.events as PermissionEventBus | undefined;
-			const detach: (() => void)[] = [];
-
-			if (events) {
-				detach.push(
-					events.on(PERMISSION_STATE_CHANNEL, (raw) => {
-						const req = raw as Partial<PermissionStateRequest> | null;
-						if (req?.v !== 1 || typeof req.answer !== "function") return;
-						req.answer({ managedByHost: true });
-					}),
-					subscribePermissionMode(
-						events,
-						() => currentSessionId,
-						(patch) => Object.assign(pushed, patch),
-					),
-				);
-			}
-
+			const detach = attachHostPermissionEvents(
+				pi.events as PermissionEventBus | undefined,
+				() => currentSessionId,
+				pushed,
+			);
 			const check = (event: ToolCallEvent, ctx: ExtensionContext) =>
 				evaluatePermissionCall(event, ctx, {
 					agentDir,
@@ -201,14 +212,13 @@ export function registerPermissions(
 	let managedByHost = false;
 	let sessionId: string | undefined;
 	let projectRoot: string | null = options?.projectRoot ? resolve(options.projectRoot) : null;
-	let detach: (() => void)[] = [];
-
+	const detach: (() => void)[] = [];
 	const stopListeners = () => {
-		for (const off of detach) off();
-		detach = [];
+		for (const off of detach.splice(0)) off();
 	};
 
-	const syncSession = (ctx: ExtensionContext) => {
+	registerModeCommand(pi, modeState);
+	pi.on("session_start", (_event, ctx) => {
 		stopListeners();
 		sessionId = ctx.sessionManager?.getSessionId();
 		if (!options?.projectRoot && ctx.cwd) projectRoot = resolve(ctx.cwd);
@@ -216,42 +226,25 @@ export function registerPermissions(
 		const hostState = queryPermissionState(events, sessionId);
 		managedByHost = hostState?.managedByHost === true;
 		if (hostState?.mode) modeState.mode = hostState.mode;
-		if (typeof hostState?.manualProjectEdits === "boolean") {
+		if (typeof hostState?.manualProjectEdits === "boolean")
 			modeState.manualProjectEdits = hostState.manualProjectEdits;
-		}
 		if (hostState?.irreversibleMode) modeState.irreversibleMode = hostState.irreversibleMode;
-		if (!hostState?.mode) {
-			const restored = restoreModeFromBranch(ctx);
-			if (restored?.mode) modeState.mode = restored.mode;
-			if (typeof restored?.manualProjectEdits === "boolean") {
-				modeState.manualProjectEdits = restored.manualProjectEdits;
-			}
-		}
-		if (events) {
+		if (!hostState?.mode) applyRestoredMode(modeState, ctx);
+		if (!events) return;
+		detach.push(
+			subscribePermissionMode(
+				events,
+				() => sessionId,
+				(patch) => Object.assign(modeState, patch),
+			),
+		);
+		if (!managedByHost && sessionId && ctx.cwd) {
 			detach.push(
-				subscribePermissionMode(
-					events,
-					() => sessionId,
-					(patch) => Object.assign(modeState, patch),
-				),
+				...attachTaskAuthorizationListeners(events, authorizations, { id: sessionId, cwd: ctx.cwd }),
 			);
-			if (!managedByHost && sessionId && ctx.cwd) {
-				detach.push(
-					...attachTaskAuthorizationListeners(events, authorizations, { id: sessionId, cwd: ctx.cwd }),
-				);
-			}
-		}
-	};
-
-	registerModeCommand(pi, modeState);
-	pi.on("session_start", (_event, ctx) => syncSession(ctx));
-	pi.on("session_tree", (_event, ctx) => {
-		const restored = restoreModeFromBranch(ctx);
-		if (restored?.mode) modeState.mode = restored.mode;
-		if (typeof restored?.manualProjectEdits === "boolean") {
-			modeState.manualProjectEdits = restored.manualProjectEdits;
 		}
 	});
+	pi.on("session_tree", (_event, ctx) => applyRestoredMode(modeState, ctx));
 	pi.on("tool_call", async (event, ctx) => {
 		if (managedByHost) return;
 		return evaluatePermissionCall(event, ctx, {
@@ -273,6 +266,5 @@ export function registerPermissions(
 		sessionAllowed.clear();
 		if (sessionId) authorizations.forget(sessionId);
 	});
-
 	return { authorizations, getModeState: () => ({ ...modeState }) };
 }

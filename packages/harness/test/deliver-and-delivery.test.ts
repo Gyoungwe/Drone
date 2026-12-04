@@ -86,43 +86,43 @@ describe("deliver_files (plain Pi vs host DeliveryGate contract)", () => {
 	});
 });
 
-describe("delivery extension (drone:knowledge-review/v1 + appendEntry)", () => {
-	function makeTaskBranch(completed: boolean) {
-		return [
-			{
-				type: "custom_message",
-				customType: "drone-task-status",
-				details: {
-					taskView: {
-						version: 2,
-						revision: 1,
-						activeTaskId: "t1",
-						limits: { totalCalls: 10 },
-						tasks: [
-							{
-								id: "t1",
-								goal: "Produce report",
-								state: completed ? "completed" : "running",
-								budget: { calls: 2 },
-								milestones: [
-									{
-										id: "m1",
-										title: "Report",
-										state: completed ? "completed" : "pending",
-										dependsOn: [],
-										acceptance: { kind: "file", path: "out/report.md" },
-									},
-								],
-								operations: [],
-								actions: [],
-							},
-						],
-					},
+function makeTaskBranch(completed: boolean) {
+	return [
+		{
+			type: "custom_message",
+			customType: "drone-task-status",
+			details: {
+				taskView: {
+					version: 2,
+					revision: 1,
+					activeTaskId: "t1",
+					limits: { totalCalls: 10 },
+					tasks: [
+						{
+							id: "t1",
+							goal: "Produce report",
+							state: completed ? "completed" : "running",
+							budget: { calls: 2 },
+							milestones: [
+								{
+									id: "m1",
+									title: "Report",
+									state: completed ? "completed" : "pending",
+									dependsOn: [],
+									acceptance: { kind: "file", path: "out/report.md" },
+								},
+							],
+							operations: [],
+							actions: [],
+						},
+					],
 				},
 			},
-		];
-	}
+		},
+	];
+}
 
+describe("delivery extension (drone:knowledge-review/v1 + appendEntry)", () => {
 	it("emits drone:knowledge-review/v1 for completed milestones and works cleanly without a host listener", () => {
 		const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
 		const appended: Array<{ type: string; data: unknown }> = [];
@@ -134,7 +134,7 @@ describe("delivery extension (drone:knowledge-review/v1 + appendEntry)", () => {
 			events: bus,
 			on: (event: string, fn: (event: unknown, ctx: unknown) => unknown) => {
 				handlers.set(event, fn);
-				return () => {};
+				return () => undefined;
 			},
 			appendEntry: (type: string, data: unknown) => appended.push({ type, data }),
 		} as unknown as ExtensionAPI;
@@ -171,9 +171,9 @@ describe("delivery extension (drone:knowledge-review/v1 + appendEntry)", () => {
 			events: bus,
 			on: (event: string, fn: (event: unknown, ctx: unknown) => unknown) => {
 				handlers.set(event, fn);
-				return () => {};
+				return () => undefined;
 			},
-			appendEntry: () => {},
+			appendEntry: () => undefined,
 		} as unknown as ExtensionAPI;
 
 		registerDeliveryExtension(pi);

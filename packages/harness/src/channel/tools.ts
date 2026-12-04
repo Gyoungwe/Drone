@@ -38,8 +38,8 @@ function textResult(text: string): { content: Array<{ type: "text"; text: string
 	return { content: [{ type: "text", text }], details: undefined };
 }
 
-export function makeChannelTools(deps: ChannelToolDeps): ToolDefinition[] {
-	const subscribe: ToolDefinition<typeof subscribeParams> = {
+function makeSubscribeTool(deps: ChannelToolDeps): ToolDefinition<typeof subscribeParams> {
+	return {
 		name: "channel_subscribe",
 		label: "Subscribe channel",
 		description:
@@ -64,8 +64,10 @@ export function makeChannelTools(deps: ChannelToolDeps): ToolDefinition[] {
 			);
 		},
 	};
+}
 
-	const unsubscribe: ToolDefinition<typeof unsubscribeParams> = {
+function makeUnsubscribeTool(deps: ChannelToolDeps): ToolDefinition<typeof unsubscribeParams> {
+	return {
 		name: "channel_unsubscribe",
 		label: "Unsubscribe channel",
 		description: "退订一个协作频道，不再接收该频道的消息唤醒。",
@@ -78,8 +80,10 @@ export function makeChannelTools(deps: ChannelToolDeps): ToolDefinition[] {
 			return textResult(`已退订频道 [${topic}]。`);
 		},
 	};
+}
 
-	const post: ToolDefinition<typeof postParams> = {
+function makePostTool(deps: ChannelToolDeps): ToolDefinition<typeof postParams> {
+	return {
 		name: "channel_post",
 		label: "Post channel message",
 		description:
@@ -105,8 +109,10 @@ export function makeChannelTools(deps: ChannelToolDeps): ToolDefinition[] {
 			return textResult(lines.join("\n"));
 		},
 	};
+}
 
-	const list: ToolDefinition<ReturnType<typeof Type.Object>> = {
+function makeListTool(deps: ChannelToolDeps): ToolDefinition<ReturnType<typeof Type.Object>> {
+	return {
 		name: "channel_list",
 		label: "List channels",
 		annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
@@ -136,6 +142,8 @@ export function makeChannelTools(deps: ChannelToolDeps): ToolDefinition[] {
 			return textResult([`频道根：${root}`, ...lines].join("\n"));
 		},
 	};
+}
 
-	return [subscribe, unsubscribe, post, list];
+export function makeChannelTools(deps: ChannelToolDeps): ToolDefinition[] {
+	return [makeSubscribeTool(deps), makeUnsubscribeTool(deps), makePostTool(deps), makeListTool(deps)];
 }

@@ -200,6 +200,73 @@ function actionIssue(path: string, value: unknown): PermissionSettingsIssue {
 	};
 }
 
+function validateRuleEntries(rules: PermissionRules, issues: PermissionSettingsIssue[]): void {
+	for (const [tool, rule] of Object.entries(rules)) {
+		if (rule === undefined) continue;
+		const path = `rules.${tool}`;
+		if (tool.trim() === "") {
+			issues.push({ code: "empty-pattern", path, message: "工具名不能为空" });
+			continue;
+		}
+		if (NUMERIC_KEY.test(tool))
+			issues.push({ code: "numeric-key", path, message: `${path}: 纯数字键会被引擎重排，不能作为工具名` });
+		if (typeof rule === "string") {
+			if (!ACTIONS.has(rule)) issues.push(actionIssue(path, rule));
+			continue;
+		}
+		if (typeof rule !== "object" || rule === null || Array.isArray(rule)) {
+			issues.push({ code: "shape", path, message: `${path}: 规则必须是动作或「模式 → 动作」表` });
+			continue;
+		}
+		for (const [pattern, action] of Object.entries(rule)) {
+			const patternPath = `${path}.${pattern}`;
+			if (pattern.trim() === "")
+				issues.push({ code: "empty-pattern", path: patternPath, message: `${path}: 模式不能为空` });
+			if (NUMERIC_KEY.test(pattern))
+				issues.push({
+					code: "numeric-key",
+					path: patternPath,
+					message: `${patternPath}: 纯数字模式会被引擎重排`,
+				});
+			if (typeof action !== "string" || !ACTIONS.has(action)) issues.push(actionIssue(patternPath, action));
+		}
+	}
+}
+
+function validateBashSelfProtection(bash: PermissionRules["bash"], issues: PermissionSettingsIssue[]): void {
+	if (typeof bash !== "object" || bash === null) {
+		issues.push({
+			code: "self-protection",
+			path: "rules.bash",
+			message: "bash 必须是模式表并包含自保护模式（*permissions.json* 等 = ask）",
+		});
+		return;
+	}
+	for (const pattern of PERMISSION_SELF_PROTECTION_PATTERNS) {
+		const action = bash[pattern];
+		if (action === undefined || action === "allow") {
+			issues.push({
+				code: "self-protection",
+				path: `rules.bash.${pattern}`,
+				message: `自保护模式 ${pattern} 必须存在且不能为 allow`,
+			});
+			continue;
+		}
+		const sample = pattern.replace(/\*/g, "x");
+		let effective: string | undefined;
+		for (const [candidate, candidateAction] of Object.entries(bash)) {
+			if (matchPattern(candidate, sample)) effective = candidateAction;
+		}
+		if (effective === "allow") {
+			issues.push({
+				code: "self-protection",
+				path: `rules.bash.${pattern}`,
+				message: `自保护模式 ${pattern} 被其后的 allow 模式覆盖（后命中生效），请把它移到表尾`,
+			});
+		}
+	}
+}
+
 export function validateConfig(config: PermissionConfig): PermissionSettingsIssue[] {
 	const issues: PermissionSettingsIssue[] = [];
 	if (typeof config !== "object" || config === null) {
@@ -222,70 +289,8 @@ export function validateConfig(config: PermissionConfig): PermissionSettingsIssu
 		issues.push({ code: "shape", path: "rules", message: "rules 必须是对象" });
 		return issues;
 	}
-	for (const [tool, rule] of Object.entries(rules)) {
-		if (rule === undefined) continue;
-		const path = `rules.${tool}`;
-		if (tool.trim() === "") {
-			issues.push({ code: "empty-pattern", path, message: "工具名不能为空" });
-			continue;
-		}
-		if (NUMERIC_KEY.test(tool)) {
-			issues.push({ code: "numeric-key", path, message: `${path}: 纯数字键会被引擎重排，不能作为工具名` });
-		}
-		if (typeof rule === "string") {
-			if (!ACTIONS.has(rule)) issues.push(actionIssue(path, rule));
-			continue;
-		}
-		if (typeof rule !== "object" || rule === null || Array.isArray(rule)) {
-			issues.push({ code: "shape", path, message: `${path}: 规则必须是动作或「模式 → 动作」表` });
-			continue;
-		}
-		for (const [pattern, action] of Object.entries(rule)) {
-			const patternPath = `${path}.${pattern}`;
-			if (pattern.trim() === "")
-				issues.push({ code: "empty-pattern", path: patternPath, message: `${path}: 模式不能为空` });
-			if (NUMERIC_KEY.test(pattern)) {
-				issues.push({
-					code: "numeric-key",
-					path: patternPath,
-					message: `${patternPath}: 纯数字模式会被引擎重排`,
-				});
-			}
-			if (typeof action !== "string" || !ACTIONS.has(action)) issues.push(actionIssue(patternPath, action));
-		}
-	}
-	const bash = rules.bash;
-	if (typeof bash !== "object" || bash === null) {
-		issues.push({
-			code: "self-protection",
-			path: "rules.bash",
-			message: "bash 必须是模式表并包含自保护模式（*permissions.json* 等 = ask）",
-		});
-	} else {
-		for (const pattern of PERMISSION_SELF_PROTECTION_PATTERNS) {
-			const action = bash[pattern];
-			if (action === undefined || action === "allow") {
-				issues.push({
-					code: "self-protection",
-					path: `rules.bash.${pattern}`,
-					message: `自保护模式 ${pattern} 必须存在且不能为 allow`,
-				});
-				continue;
-			}
-			const sample = pattern.replace(/\*/g, "x");
-			let effective: string | undefined;
-			for (const [candidate, candidateAction] of Object.entries(bash)) {
-				if (matchPattern(candidate, sample)) effective = candidateAction;
-			}
-			if (effective === "allow") {
-				issues.push({
-					code: "self-protection",
-					path: `rules.bash.${pattern}`,
-					message: `自保护模式 ${pattern} 被其后的 allow 模式覆盖（后命中生效），请把它移到表尾`,
-				});
-			}
-		}
-	}
+	validateRuleEntries(rules, issues);
+	validateBashSelfProtection(rules.bash, issues);
 	return issues;
 }
 
