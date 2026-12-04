@@ -55,19 +55,19 @@ function stubPi() {
 
 describe("V2 context page (T734)", () => {
 	const stub = stubPi();
-	it("shows the total meter, separates memory into its own block, and lists regular categories", async () => {
-		render(<ContextView />);
+	it("shows the total meter and renders memory inline with other categories using its distinct accent tone", async () => {
+		const { container } = render(<ContextView />);
 		expect(await screen.findByText("已用 38.4k / 200k")).toBeTruthy();
 		expect(screen.getByText("分项为估算，已按真实用量校准")).toBeTruthy();
-		const memoryBlock = screen.getByTestId("v2-ctx-memory");
-		expect(memoryBlock.dataset.category).toBe("memory");
-		expect(within(memoryBlock).getByText("记忆注入")).toBeTruthy();
-		const rows = within(screen.getByTestId("v2-ctx-list"))
+		expect(screen.queryByTestId("v2-ctx-memory")).toBeNull();
+		const list = screen.getByTestId("v2-ctx-list");
+		const rows = within(list)
 			.getAllByRole("listitem")
 			.map((li) => li.dataset.category);
 		expect(rows).toEqual([
 			"system",
 			"instructions",
+			"memory",
 			"skills",
 			"builtinTools",
 			"extensionTools",
@@ -78,7 +78,9 @@ describe("V2 context page (T734)", () => {
 			"reserve",
 			"free",
 		]);
-		expect(rows).not.toContain("memory");
+		const memoryRow = list.querySelector<HTMLLIElement>('li[data-category="memory"]');
+		expect(memoryRow?.querySelector(".v2-ctx-swatch.tone-memory")).toBeTruthy();
+		expect(container.querySelector(".v2-ctx-bar > span.tone-memory")).toBeTruthy();
 		expect(screen.getByText("工具调用与输出")).toBeTruthy();
 	});
 
@@ -125,13 +127,14 @@ describe("V2 context page: segment text on demand (T734)", () => {
 
 	it("shows a note instead of memory text when the host withholds it", async () => {
 		render(<ContextView />);
-		const memory = within(await screen.findByTestId("v2-ctx-memory"));
+		const memoryRow = (await screen.findByText("记忆注入")).closest("li") as HTMLElement;
+		const memory = within(memoryRow);
 		fireEvent.click(memory.getByRole("button", { name: /记忆注入/ }));
 		fireEvent.click(memory.getAllByRole("button", { name: /记忆/ })[1] as HTMLElement);
 		expect(await memory.findByText("项目未受信任，记忆原文不显示")).toBeTruthy();
 	});
 
-	it("omits the memory block when breakdown has no memory category", async () => {
+	it("omits the memory row when breakdown has no memory category", async () => {
 		const base = contextBreakdownFixture();
 		stub.pi.getContextBreakdown.mockResolvedValue({
 			...base,
@@ -140,6 +143,10 @@ describe("V2 context page: segment text on demand (T734)", () => {
 		render(<ContextView />);
 		expect(await screen.findByText("系统提示词")).toBeTruthy();
 		expect(screen.queryByTestId("v2-ctx-memory")).toBeNull();
+		const rows = within(screen.getByTestId("v2-ctx-list"))
+			.getAllByRole("listitem")
+			.map((li) => li.dataset.category);
+		expect(rows).not.toContain("memory");
 	});
 
 	it("shows when a large original segment was truncated", async () => {

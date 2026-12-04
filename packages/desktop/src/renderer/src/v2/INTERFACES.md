@@ -123,7 +123,7 @@
 - 交付产物 `<DeliverablesSection files sessionId confirmTrash? defaultLayout? />`：支持「卡片 / 清单」切换，提供预览、系统打开与全部打开。
 - 底部状态行 `<V2TurnFooter timing? usage? running replyText? onOpenContext />`：左侧上下文用量按钮（点击打开右栏「文件与上下文」）与「复制正文」，右侧等宽耗时 · 缓存命中 · 费用。
 - 右侧栏（挂载在 `WorkbenchShell` 的 `side` / `sideHeader`）：`<SidePaneTabs tab onTab />` + `<SidePaneContent tab ... />` 双页签——「执行轨迹」（步骤进度、已静默过滤的系统事件、本轮交付产物）与「文件与上下文」（工作目录 `FoldersTree` + `<ContextView />`）；点链接时附带「预览」页签（`ResourceSidebar`）。
-- 上下文 `<ContextView />`：`memory` 分项剥离为独立样式块 `<MemoryContextBlock />`（`v2-ctx-memory`，细边框 + 左侧墨色竖线 + 记忆徽标），其余分项保留在 `v2-ctx-list`，均支持按需取原文与未受信任脱敏提示。
+- 上下文 `<ContextView />`：`memory` 与其余分项同层显示在 `v2-ctx-list` 中，通过独立语义色 `.tone-memory`（`--color-accent`）与提示词/工具/对话区分（同时作用于行色块与顶部进度条分段），均支持按需取原文与未受信任脱敏提示。
   数据 `useContextBreakdown(sessionId)`（`hooks/use-context-usage.ts`，与 `useContextUsage` 共用 `CONTEXT_REFRESH_EVENTS` 七种事件刷新，不轮询）→ 宿主 `getContextBreakdown(sessionId): ContextBreakdown`；原文 `getContextSegment(sessionId, segmentId): ContextSegmentText`（已按 `redactRecall` 脱敏；单段文字最多 50,000 字符、图片总数据最多 2,000,000 字符且最多 8 张，`truncated` 表示有省略；`withheld` = 不受信任项目的记忆）。类型在 `@drone/shared` 的 `host-api/context-breakdown.ts`。
   类别 13 个：系统提示词 / 说明文件 / 记忆注入 / 技能 / 内置工具 / 扩展工具 / MCP 工具 / 用户消息（含上传的图片张数）/ 助手回复与思考 / 工具调用与输出 / 压缩摘要 / 自动压缩预留 / 空闲。三组色走语义 Token 混色：提示词类 = `--color-ink` 深浅，工具声明 = `--color-stream-mid`，对话 = `--color-stream-head`，预留斜纹、空闲留白。纯逻辑 `context-model.ts`（`formatTokens / segmentLabel`），样例 `fixtures/context-breakdown.ts`。文案 `message.v2.panel.ctx.*`（`i18n/sections/context-view.{zh,en}.ts`）。
   纯逻辑 `pane-model.ts`（`outputFolders / folderOf`），数据 `usePaneContext()`；行模板 `<TileRow icon name note? title? onClick? />` 供后续同类清单复用。
