@@ -80,12 +80,6 @@
 	margin-left: auto;
 }
 
-.v2-composer-actions > .v2-icon-btn,
-.v2-composer-actions > .v2-submit,
-.v2-chip-btn > :not(.v2-chip-text) {
-	flex: none;
-}
-
 .v2-composer-model,
 .v2-composer-model > div,
 .v2-composer-model button {
@@ -212,6 +206,12 @@
 .v2-submit:disabled {
 	opacity: 0.4;
 	cursor: not-allowed;
+}
+
+.v2-composer-actions > .v2-icon-btn,
+.v2-composer-actions > .v2-submit,
+.v2-chip-btn > :not(.v2-chip-text) {
+	flex: none;
 }
 
 /* 菜单模板的第二行说明（权限档位含义等） */

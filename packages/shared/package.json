@@ -10,7 +10,8 @@
 	"types": "./src/index.ts",
 	"exports": {
 		".": "./src/index.ts",
-		"./causality": "./src/causality.ts"
+		"./causality": "./src/causality.ts",
+		"./stable-json": "./src/stable-json.ts"
 	},
 	"scripts": {
 		"typecheck": "tsc --noEmit",

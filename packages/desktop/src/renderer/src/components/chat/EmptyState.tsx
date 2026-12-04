@@ -1,4 +1,5 @@
 import { useI18nStore, useT } from "../../i18n";
+import { formatClock } from "../../lib/format";
 
 type GreetingSlot = "dawn" | "morning" | "noon" | "afternoon" | "evening" | "lateNight";
 
@@ -9,12 +10,6 @@ function greetingSlot(hour: number): GreetingSlot {
 	if (hour >= 14 && hour < 18) return "afternoon";
 	if (hour >= 18 && hour < 22) return "evening";
 	return "lateNight";
-}
-
-function formatClock(now: Date): string {
-	const hh = String(now.getHours()).padStart(2, "0");
-	const mm = String(now.getMinutes()).padStart(2, "0");
-	return `${hh}:${mm}`;
 }
 
 function formatDateLine(now: Date, lang: "zh" | "en"): string {

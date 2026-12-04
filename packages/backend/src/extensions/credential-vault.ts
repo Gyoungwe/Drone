@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { readFile } from "node:fs/promises";
 import { type Static, Type } from "typebox";
 import { Check } from "typebox/value";
+import { atomicWriteFile } from "../atomic-write";
 import type { KeyProtector } from "../storage/host-signing-key";
 
 /** WebDAV secrets match only the normalized origin they were saved for. */
@@ -87,10 +87,7 @@ export class HostCredentialVault {
 	private async write(data: VaultData): Promise<void> {
 		const protector = this.usable();
 		if (!protector) throw new Error("No usable system keychain; credentials cannot be saved");
-		await mkdir(dirname(this.file), { recursive: true });
-		const temporary = `${this.file}.${process.pid}.tmp`;
-		await writeFile(temporary, protector.encryptString(JSON.stringify(data)), { mode: 0o600 });
-		await rename(temporary, this.file);
+		await atomicWriteFile(this.file, protector.encryptString(JSON.stringify(data)), { mode: 0o600 });
 		const back = await this.read();
 		if (JSON.stringify(back) !== JSON.stringify(data)) throw new Error("Credential vault read-back mismatch");
 	}

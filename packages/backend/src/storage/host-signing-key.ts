@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { readFile, rm } from "node:fs/promises";
+import { atomicWriteFile } from "../atomic-write";
 import { createLogger } from "../log";
 
 const log = createLogger("host-key");
@@ -169,14 +169,7 @@ async function loadKey(options: HostSigningKeyOptions): Promise<Loaded> {
 async function createKey(protector: KeyProtector, file: string): Promise<Buffer> {
 	const key = randomBytes(KEY_BYTES);
 	const sealed = protector.encryptString(key.toString("base64"));
-	await mkdir(dirname(file), { recursive: true });
-	const temp = `${file}.${process.pid}.tmp`;
-	try {
-		await writeFile(temp, sealed, { mode: 0o600, flag: "wx" });
-		await rename(temp, file);
-	} finally {
-		await rm(temp, { force: true });
-	}
+	await atomicWriteFile(file, sealed, { mode: 0o600 });
 	log.info("host signing key created");
 	return key;
 }

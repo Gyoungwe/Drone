@@ -1,6 +1,7 @@
 import "./resource-reader.css";
 import {
 	filePreviewDirectory,
+	formatBytes,
 	isLocalResourceTarget,
 	type ResourcePreviewResult,
 	resourceFormat,
@@ -28,12 +29,6 @@ function isExternalProtocol(href: string): boolean {
 
 function dataUrl(result: ResourcePreviewResult): string | null {
 	return result.data ? `data:${result.mimeType};base64,${result.data}` : null;
-}
-
-function formatBytes(size: number): string {
-	if (size < 1024) return `${size} B`;
-	if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
-	return `${(size / 1024 / 1024).toFixed(1)} MB`;
 }
 
 export function ResourceSidebar({

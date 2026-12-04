@@ -1,6 +1,6 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { readFileSync } from "node:fs";
+import { readFile, rm } from "node:fs/promises";
+import { atomicWriteFile, atomicWriteFileSync } from "./atomic-write";
 import { createLogger } from "./log";
 
 const log = createLogger("json-store");
@@ -119,38 +119,14 @@ export class JsonStore<T> {
 
 	/** 同目录 tmp + rename 原子写；失败清理 tmp 后重抛（跨卷 EXDEV 不可能发生在同目录 rename） */
 	private async writeInternal(value: T, beforeCommit?: () => Promise<void>): Promise<void> {
-		const dir = dirname(this.path);
-		await mkdir(dir, { recursive: true });
-		const tmp = join(
-			dir,
-			`.${basename(this.path)}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`,
-		);
-		try {
-			await writeFile(tmp, `${this.serialize(value)}\n`, { encoding: "utf8", mode: this.mode, flag: "wx" });
-			await beforeCommit?.();
-			await rename(tmp, this.path);
-		} catch (err) {
-			const [cleanup] = await Promise.allSettled([rm(tmp, { force: true })]);
-			if (cleanup.status === "rejected")
-				throw new AggregateError([err, cleanup.reason], "JSON write and temporary cleanup failed");
-			throw err;
-		}
+		await atomicWriteFile(this.path, `${this.serialize(value)}\n`, {
+			mode: this.mode,
+			beforeCommit,
+		});
 	}
 
 	private writeInternalSync(value: T): void {
-		const dir = dirname(this.path);
-		mkdirSync(dir, { recursive: true });
-		const tmp = join(
-			dir,
-			`.${basename(this.path)}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`,
-		);
-		try {
-			writeFileSync(tmp, `${this.serialize(value)}\n`, { encoding: "utf8", mode: this.mode });
-			renameSync(tmp, this.path);
-		} catch (err) {
-			rmSync(tmp, { force: true });
-			throw err;
-		}
+		atomicWriteFileSync(this.path, `${this.serialize(value)}\n`, { mode: this.mode });
 	}
 
 	/** 读取：缺失/损坏回退 default（损坏记 warn），其他 IO 错误上抛 */

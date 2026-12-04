@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { atomicWriteFileSync } from "../atomic-write";
 
 /**
  * 持久化消息队列（借鉴 Pi Durable 的 pi.inbox：durable submissions，按 requestId 去重）。
@@ -108,10 +108,7 @@ export class DurableInbox {
 	}
 
 	private save(): void {
-		mkdirSync(dirname(this.path), { recursive: true });
-		const tmp = `${this.path}.${process.pid}.tmp`;
-		writeFileSync(tmp, `${JSON.stringify(this.state)}\n`);
-		renameSync(tmp, this.path);
+		atomicWriteFileSync(this.path, `${JSON.stringify(this.state)}\n`);
 	}
 }
 

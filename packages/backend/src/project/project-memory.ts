@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { atomicWriteFileSync } from "../atomic-write";
 import { canModify, isClaim, type MemoryClaim } from "../memory/author";
 import { writeMemoryFileSafely } from "../memory/file-safety";
 
@@ -87,12 +88,6 @@ export function renderMemoryIndex(entries: MemoryFile[]): string {
 	return `# Memory index\n\n${lines.join("\n")}\n`;
 }
 
-function atomicWrite(path: string, text: string): void {
-	const tmp = `${path}.${process.pid}.tmp`;
-	writeFileSync(tmp, text, "utf8");
-	renameSync(tmp, path);
-}
-
 const isEntryFile = (file: string) => /^[^\\/]+\.md$/.test(file) && file !== MEMORY_INDEX;
 
 /** 一个记忆目录里的条目，带原文（算摘要用）。 */
@@ -117,7 +112,7 @@ export function listMemories(cwd: string): MemoryFile[] {
 }
 
 export function rebuildMemoryIndex(dir: string): void {
-	atomicWrite(join(dir, MEMORY_INDEX), renderMemoryIndex(listMemoryDir(dir)));
+	atomicWriteFileSync(join(dir, MEMORY_INDEX), renderMemoryIndex(listMemoryDir(dir)), { mkdir: false });
 }
 
 /** 已有的同名条目能否被这次写入覆盖（缺省：按文件头作者判断）。 */
@@ -150,7 +145,7 @@ export function writeMemoryEntry(
 }
 
 /**
- * 兼容入口（`plugin-api` 的 CoreHostPort.writeMemory 同形）：没有会话身份，按「早期记录」落盘（不写作者），
+ * 兼容入口（无会话身份时按「早期记录」落盘，不写作者）：
  * 只覆盖同样没有作者的同名条目；有作者的同名条目不动，另起文件名。返回文件名。
  */
 export function writeMemory(cwd: string, entry: MemoryEntry): string {

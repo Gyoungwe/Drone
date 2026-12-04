@@ -1,12 +1,4 @@
-import {
-	copyFileSync,
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	renameSync,
-	statSync,
-	writeFileSync,
-} from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import type {
 	PermissionAuditTailEntry,
@@ -35,6 +27,7 @@ import {
 	serializeConfig,
 	validateConfig,
 } from "@gyoungwe/drone-harness";
+import { atomicWriteFileSync } from "../atomic-write";
 import { createLogger } from "../log";
 
 const log = createLogger("permission-settings");
@@ -92,9 +85,7 @@ function writeAtomically(path: string, content: string): void {
 			log.warn("permissions.json.bak 备份失败（继续写入）", err);
 		}
 	}
-	const tmp = `${path}.${process.pid}.tmp`;
-	writeFileSync(tmp, content, "utf-8");
-	renameSync(tmp, path);
+	atomicWriteFileSync(path, content, { mkdir: false });
 }
 
 /**
