@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createEventBus } from "@earendil-works/pi-coding-agent";
@@ -101,8 +101,7 @@ function makeBotService(bots: BotHostRuntime): BotService {
 		getSubagentThinking: async () => undefined,
 		setSubagentThinking: async () => emptyPrefs,
 	};
-	const dispatch = {} as DispatchServicePort;
-	return new BotService(bots, models, dispatch, () => true);
+	return new BotService(bots, models, {} as DispatchServicePort, () => true);
 }
 
 async function confirmViaBus(
@@ -306,4 +305,80 @@ it("clears persisted signature record when BotService.remove deletes a custom bo
 	expect(await confirmViaBus(makeRuntime(dir, protector, piBots), dir, payload)).toMatchObject({
 		approved: false,
 	});
+});
+
+it("evicts stale in-memory digest on overwrite, rejects symlink replay, and serializes concurrent writes", async () => {
+	const dir = makeTempDir();
+	const botA = join(dir, "custom.md");
+	const botB = join(dir, "other.md");
+	const [v1, v2, contentB] = [
+		"---\nid: custom\nname: Custom\n---\nV1.\n",
+		"---\nid: custom\nname: Custom\n---\nV2.\n",
+		"---\nid: other\nname: Other\n---\nB.\n",
+	];
+	writeFileSync(botA, v1);
+	writeFileSync(botB, contentB);
+	const [sha1, sha2, shaB] = [sha256Text(v1), sha256Text(v2), sha256Text(contentB)];
+	const { protector } = makeMemoryProtector(true);
+	const runtime = makeRuntime(dir, protector);
+
+	await runtime.rememberConfirmation(botA, sha1);
+	writeFileSync(botA, v2);
+	await runtime.rememberConfirmation(botA, sha2);
+	expect(runtime.isConfirmed(botA, sha1)).toBe(false);
+	expect(runtime.isConfirmed(join(dir, "sub", "..", "custom.md"), sha2)).toBe(true);
+
+	const aliasPath = join(dir, "alias.md");
+	symlinkSync(botA, aliasPath);
+	expect(runtime.hasSignedCandidate(aliasPath, sha2)).toBe(false);
+	expect(
+		await confirmViaBus(makeRuntime(dir, protector), dir, {
+			botId: "alias",
+			name: "Alias",
+			sourcePath: aliasPath,
+			sha256: sha2,
+		}),
+	).toMatchObject({ approved: false });
+
+	await Promise.all([runtime.rememberConfirmation(botA, sha2), runtime.rememberConfirmation(botB, shaB)]);
+	const restarted = makeRuntime(dir, protector);
+	expect(restarted.hasSignedCandidate(botA, sha2)).toBe(true);
+	expect(restarted.hasSignedCandidate(botB, shaB)).toBe(true);
+});
+
+it("fails closed without crashing when keyProtector throws during recall or remember", async () => {
+	const dir = makeTempDir();
+	const botPath = join(dir, "custom.md");
+	const content = "---\nid: custom\nname: Custom\n---\nHello.\n";
+	writeFileSync(botPath, content);
+	const sha256 = sha256Text(content);
+	await makeRuntime(dir, makeMemoryProtector(true).protector).rememberConfirmation(botPath, sha256);
+
+	const boom = () => {
+		throw new Error("keychain crashed");
+	};
+	const brokenProtector: KeyProtector = {
+		isEncryptionAvailable: boom,
+		encryptString: boom,
+		decryptString: boom,
+	};
+	const piBots = makePiBotsSource(() => [{ id: "custom", name: "Custom", path: botPath }]);
+	const brokenRuntime = makeRuntime(dir, brokenProtector, piBots);
+	expect(await brokenRuntime.recallConfirmed(botPath, sha256)).toBe(false);
+	expect((await makeBotService(brokenRuntime).list({}))[0]).toMatchObject({
+		id: "custom",
+		approval: "pending",
+		confirmedBefore: false,
+	});
+	// Interactive confirm still succeeds in-memory even when signing throws.
+	const prompt = vi.fn(async () => true);
+	expect(
+		await confirmViaBus(
+			brokenRuntime,
+			dir,
+			{ botId: "custom", name: "Custom", sourcePath: botPath, sha256 },
+			prompt,
+		),
+	).toEqual({ approved: true });
+	expect(brokenRuntime.isConfirmed(botPath, sha256)).toBe(true);
 });

@@ -35,6 +35,9 @@ describe("reply language", () => {
 		process.env.DRONE_REPLY_LANGUAGE = "zh";
 		expect(getReplyLanguage()).toBe("zh");
 		setReplyLanguage("en");
+		expect(process.env.PI_CORE_REPLY_LANGUAGE).toBe("en");
+		expect(process.env.PI_RESEARCH_REPLY_LANGUAGE).toBe("en");
+		expect(getReplyLanguage()).toBe("en");
 		clearReplyLanguage();
 		expect(process.env.PI_CORE_REPLY_LANGUAGE).toBeUndefined();
 		expect(process.env.PI_RESEARCH_REPLY_LANGUAGE).toBeUndefined();

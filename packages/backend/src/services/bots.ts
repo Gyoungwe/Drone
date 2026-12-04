@@ -266,7 +266,7 @@ export class BotService implements BotServicePort {
 
 	private async recallCandidates(entries: PiBotsDefinition[]): Promise<void> {
 		for (const entry of entries) {
-			if (entry.bundled || !entry.sourcePath || !entry.sha256) continue;
+			if (entry.bundled || entry.verificationError || !entry.sourcePath || !entry.sha256) continue;
 			if (this.bots.isConfirmed(entry.sourcePath, entry.sha256)) continue;
 			if (!this.bots.hasSignedCandidate(entry.sourcePath, entry.sha256)) continue;
 			await this.bots.recallConfirmed(entry.sourcePath, entry.sha256);

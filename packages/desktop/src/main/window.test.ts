@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => {
 	const show = vi.fn();
 	let openHandler: WindowOpenHandler | undefined;
 	let willNavigateHandler: WillNavigateHandler | undefined;
+	let willRedirectHandler: WillNavigateHandler | undefined;
 
 	class MockBrowserWindow {
 		readonly webContents = {
@@ -24,6 +25,7 @@ const mocks = vi.hoisted(() => {
 			},
 			on: (event: string, listener: WillNavigateHandler) => {
 				if (event === "will-navigate") willNavigateHandler = listener;
+				if (event === "will-redirect") willRedirectHandler = listener;
 				webContentsOn(event, listener);
 			},
 		};
@@ -48,9 +50,11 @@ const mocks = vi.hoisted(() => {
 		MockBrowserWindow,
 		getOpenHandler: () => openHandler,
 		getWillNavigateHandler: () => willNavigateHandler,
+		getWillRedirectHandler: () => willRedirectHandler,
 		resetHandlers: () => {
 			openHandler = undefined;
 			willNavigateHandler = undefined;
+			willRedirectHandler = undefined;
 		},
 	};
 });
@@ -64,18 +68,26 @@ vi.mock("electron", () => ({
 import { createWindow, isAllowedAppNavigation, isAllowedExternalUrl } from "./window";
 
 describe("isAllowedExternalUrl", () => {
-	it("allows http, https, and mailto URLs", () => {
+	it("allows http, https, and mailto URLs including mixed case and surrounding spaces", () => {
 		expect(isAllowedExternalUrl("https://example.com/docs?q=1#top")).toBe(true);
+		expect(isAllowedExternalUrl("HTTP://EXAMPLE.COM/path")).toBe(true);
+		expect(isAllowedExternalUrl("  https://example.com/trimmed  ")).toBe(true);
 		expect(isAllowedExternalUrl("http://localhost:8080/preview")).toBe(true);
 		expect(isAllowedExternalUrl("mailto:researcher@example.edu")).toBe(true);
 	});
 
-	it("blocks dangerous or malformed URLs", () => {
+	it("blocks dangerous, control-char, custom-scheme, or malformed URLs", () => {
 		expect(isAllowedExternalUrl("file:///etc/passwd")).toBe(false);
 		expect(isAllowedExternalUrl("javascript:alert(1)")).toBe(false);
+		expect(isAllowedExternalUrl("JavaScript:alert(1)")).toBe(false);
+		expect(isAllowedExternalUrl("  javascript:alert(1)  ")).toBe(false);
 		expect(isAllowedExternalUrl("data:text/html,<script>alert(1)</script>")).toBe(false);
 		expect(isAllowedExternalUrl("smb://fileserver/share")).toBe(false);
+		expect(isAllowedExternalUrl("vscode://extension/open")).toBe(false);
+		expect(isAllowedExternalUrl("ht\ttp://example.com")).toBe(false);
+		expect(isAllowedExternalUrl("https://example.com\r\nfoo")).toBe(false);
 		expect(isAllowedExternalUrl("not a url")).toBe(false);
+		expect(isAllowedExternalUrl("   ")).toBe(false);
 		expect(isAllowedExternalUrl("")).toBe(false);
 	});
 });
@@ -90,19 +102,25 @@ describe("isAllowedAppNavigation", () => {
 		);
 		expect(isAllowedAppNavigation("http://localhost:5173/subpath", rendererFile, devUrl)).toBe(true);
 		expect(isAllowedAppNavigation("https://evil.test/", rendererFile, devUrl)).toBe(false);
+		expect(isAllowedAppNavigation("http://localhost:5173.evil.com/", rendererFile, devUrl)).toBe(false);
 		expect(isAllowedAppNavigation("http://localhost:5174/", rendererFile, devUrl)).toBe(false);
 		expect(isAllowedAppNavigation("file:///etc/passwd", rendererFile, devUrl)).toBe(false);
 		expect(isAllowedAppNavigation("javascript:alert(1)", rendererFile, devUrl)).toBe(false);
+		// Opaque-origin devServerUrl must never match opaque-origin targets ("null" === "null").
+		expect(isAllowedAppNavigation("javascript:alert(1)", rendererFile, "file:///app/index.html")).toBe(false);
+		expect(isAllowedAppNavigation("data:text/html,hi", rendererFile, "file:///app/index.html")).toBe(false);
 	});
 
 	it("allows renderer index.html with query/hash in packaged mode and blocks other targets", () => {
 		const rendererUrl = pathToFileURL(rendererFile).toString();
 		expect(isAllowedAppNavigation(`${rendererUrl}?theme=dark#route`, rendererFile)).toBe(true);
 		expect(isAllowedAppNavigation(rendererUrl, rendererFile)).toBe(true);
+		expect(isAllowedAppNavigation(`${rendererUrl}/../evil.html`, rendererFile)).toBe(false);
 		expect(isAllowedAppNavigation("file:///etc/passwd", rendererFile)).toBe(false);
 		expect(isAllowedAppNavigation("https://evil.test", rendererFile)).toBe(false);
 		expect(isAllowedAppNavigation("javascript:alert(1)", rendererFile)).toBe(false);
 		expect(isAllowedAppNavigation("not-a-url", rendererFile)).toBe(false);
+		expect(isAllowedAppNavigation("", rendererFile)).toBe(false);
 	});
 });
 
@@ -141,13 +159,11 @@ describe("createWindow navigation and window-open guards", () => {
 		const willNavigate = mocks.getWillNavigateHandler();
 		expect(willNavigate).toBeDefined();
 
-		// External https link: prevent in-window navigation and open externally.
 		const extPrevent = vi.fn();
 		willNavigate?.({ preventDefault: extPrevent }, "https://example.com/article");
 		expect(extPrevent).toHaveBeenCalledTimes(1);
 		expect(mocks.openExternal).toHaveBeenCalledWith("https://example.com/article");
 
-		// Dangerous protocols: prevent navigation and never call openExternal.
 		mocks.openExternal.mockClear();
 		const filePrevent = vi.fn();
 		willNavigate?.({ preventDefault: filePrevent }, "file:///etc/passwd");
@@ -158,7 +174,6 @@ describe("createWindow navigation and window-open guards", () => {
 		expect(jsPrevent).toHaveBeenCalledTimes(1);
 		expect(mocks.openExternal).not.toHaveBeenCalled();
 
-		// Legitimate packaged renderer URL: allow navigation without preventDefault.
 		const loadedFile = mocks.loadFile.mock.calls[0]?.[0];
 		expect(loadedFile).toBeTypeOf("string");
 		if (!loadedFile) throw new Error("expected loadFile to be called with renderer path");
@@ -170,21 +185,48 @@ describe("createWindow navigation and window-open guards", () => {
 		expect(selfPrevent).not.toHaveBeenCalled();
 		expect(mocks.openExternal).not.toHaveBeenCalled();
 	});
+});
 
-	it("allows same-origin dev server navigation in will-navigate", () => {
+describe("createWindow dev-server navigation and redirect guards", () => {
+	const originalDevUrl = process.env.ELECTRON_RENDERER_URL;
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.resetHandlers();
 		process.env.ELECTRON_RENDERER_URL = "http://localhost:5173";
+	});
+
+	afterEach(() => {
+		if (originalDevUrl === undefined) delete process.env.ELECTRON_RENDERER_URL;
+		else process.env.ELECTRON_RENDERER_URL = originalDevUrl;
+	});
+
+	it("allows same-origin dev server navigation and guards will-redirect", () => {
 		createWindow("light", true);
 		const willNavigate = mocks.getWillNavigateHandler();
+		const willRedirect = mocks.getWillRedirectHandler();
 		expect(willNavigate).toBeDefined();
+		expect(willRedirect).toBeDefined();
 
 		const selfPrevent = vi.fn();
 		willNavigate?.({ preventDefault: selfPrevent }, "http://localhost:5173/?theme=light#home");
 		expect(selfPrevent).not.toHaveBeenCalled();
-		expect(mocks.openExternal).not.toHaveBeenCalled();
 
 		const extPrevent = vi.fn();
 		willNavigate?.({ preventDefault: extPrevent }, "https://docs.example.com");
 		expect(extPrevent).toHaveBeenCalledTimes(1);
 		expect(mocks.openExternal).toHaveBeenCalledWith("https://docs.example.com");
+
+		mocks.openExternal.mockClear();
+		const redirectPrevent = vi.fn();
+		willRedirect?.({ preventDefault: redirectPrevent }, "https://redirect.example.com");
+		expect(redirectPrevent).toHaveBeenCalledTimes(1);
+		expect(mocks.openExternal).toHaveBeenCalledWith("https://redirect.example.com");
+
+		mocks.openExternal.mockClear();
+		const evilRedirectPrevent = vi.fn();
+		willRedirect?.({ preventDefault: evilRedirectPrevent }, "file:///etc/passwd");
+		expect(evilRedirectPrevent).toHaveBeenCalledTimes(1);
+		expect(mocks.openExternal).not.toHaveBeenCalled();
 	});
 });

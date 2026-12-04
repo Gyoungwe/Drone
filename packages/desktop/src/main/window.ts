@@ -6,10 +6,21 @@ import { BrowserWindow, nativeTheme, shell } from "electron";
 const __dirname = import.meta.dirname;
 const ALLOWED_EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 
-/** 仅允许通过系统浏览器/邮件客户端打开 http(s) 与 mailto 外链，阻断 file/javascript/data 等危险协议 */
+function hasAsciiControlChars(value: string): boolean {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code < 0x20 || code === 0x7f) return true;
+	}
+	return false;
+}
+
+/** 仅允许通过系统浏览器/邮件客户端打开 http(s) 与 mailto 外链，阻断 file/javascript/data 等危险协议与控制字符 */
 export function isAllowedExternalUrl(rawUrl: string): boolean {
+	if (typeof rawUrl !== "string" || hasAsciiControlChars(rawUrl)) return false;
+	const trimmed = rawUrl.trim();
+	if (!trimmed) return false;
 	try {
-		return ALLOWED_EXTERNAL_PROTOCOLS.has(new URL(rawUrl).protocol);
+		return ALLOWED_EXTERNAL_PROTOCOLS.has(new URL(trimmed).protocol);
 	} catch {
 		return false;
 	}
@@ -21,16 +32,28 @@ export function isAllowedAppNavigation(
 	rendererFilePath: string,
 	devServerUrl?: string,
 ): boolean {
+	if (typeof targetUrl !== "string" || hasAsciiControlChars(targetUrl)) return false;
+	const trimmed = targetUrl.trim();
+	if (!trimmed) return false;
 	try {
-		const target = new URL(targetUrl);
+		const target = new URL(trimmed);
 		if (devServerUrl) {
-			return target.origin === new URL(devServerUrl).origin;
+			const dev = new URL(devServerUrl);
+			if (dev.protocol !== "http:" && dev.protocol !== "https:") return false;
+			return target.origin !== "null" && target.origin === dev.origin;
 		}
 		if (target.protocol !== "file:") return false;
 		return resolve(fileURLToPath(target)) === resolve(rendererFilePath);
 	} catch {
 		return false;
 	}
+}
+
+function openExternalSafely(rawUrl: string): void {
+	const cleaned = rawUrl.trim();
+	void shell.openExternal(cleaned).catch((error: unknown) => {
+		console.warn("[window] failed to open external URL:", cleaned, error);
+	});
 }
 
 /** 窗口启动底色跟随主题，避免深色模式下启动白闪（也是开屏动画的底色）。与 renderer bg-canvas 同色 */
@@ -97,25 +120,27 @@ export function createWindow(theme: "dark" | "light" = "light", hidden = false):
 	});
 
 	const rendererHtmlPath = join(__dirname, "../renderer/index.html");
+	const guardMainNavigation = (event: Electron.Event, targetUrl: string): void => {
+		if (isAllowedAppNavigation(targetUrl, rendererHtmlPath, process.env.ELECTRON_RENDERER_URL)) return;
+		event.preventDefault();
+		if (isAllowedExternalUrl(targetUrl)) {
+			openExternalSafely(targetUrl);
+		} else {
+			console.warn("[window] blocked main-window navigation:", targetUrl);
+		}
+	};
 
 	window.webContents.setWindowOpenHandler((details) => {
 		if (isAllowedExternalUrl(details.url)) {
-			void shell.openExternal(details.url);
+			openExternalSafely(details.url);
 		} else {
 			console.warn("[window] blocked external URL with disallowed protocol:", details.url);
 		}
 		return { action: "deny" };
 	});
 
-	window.webContents.on("will-navigate", (event, targetUrl) => {
-		if (isAllowedAppNavigation(targetUrl, rendererHtmlPath, process.env.ELECTRON_RENDERER_URL)) return;
-		event.preventDefault();
-		if (isAllowedExternalUrl(targetUrl)) {
-			void shell.openExternal(targetUrl);
-		} else {
-			console.warn("[window] blocked main-window navigation:", targetUrl);
-		}
-	});
+	window.webContents.on("will-navigate", guardMainNavigation);
+	window.webContents.on("will-redirect", guardMainNavigation);
 
 	// 已解析主题经 query 传给 renderer（bootstrap-theme.ts 首帧前写入 data-theme）
 	if (process.env.ELECTRON_RENDERER_URL) {

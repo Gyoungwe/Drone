@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
 import type { PermissionMode } from "@drone/shared";
 import type { BotHostRuntime } from "../bots/host-runtime";
 import { createLogger } from "../log";
@@ -134,13 +135,14 @@ async function resolveApprovalConfirm(
 }
 
 function attachApprovalConfirm(bus: EventBus, deps: PiBotsHostDeps): () => void {
+	const inFlight = new Map<string, Promise<{ approved: boolean; reason?: string }>>();
 	return bus.on(PI_BOTS_EVENTS.approvalConfirm, (raw) => {
 		if (!isV1(raw) || typeof raw.reply !== "function") return;
 		const botId = typeof raw.botId === "string" ? raw.botId : "unknown";
 		const name = typeof raw.name === "string" ? raw.name : botId;
-		const sourcePath = typeof raw.sourcePath === "string" ? raw.sourcePath : "";
+		const sourcePath = typeof raw.sourcePath === "string" ? raw.sourcePath.trim() : "";
 		const sourceKind = typeof raw.sourceKind === "string" ? raw.sourceKind : "unknown";
-		const sha256 = typeof raw.sha256 === "string" ? raw.sha256 : "";
+		const sha256 = typeof raw.sha256 === "string" ? raw.sha256.trim() : "";
 		const tools = Array.isArray(raw.tools) ? raw.tools.map(String) : [];
 		const prompt = typeof raw.prompt === "string" ? raw.prompt : "";
 		const verificationError = typeof raw.verificationError === "string" ? raw.verificationError : undefined;
@@ -152,18 +154,26 @@ function attachApprovalConfirm(bus: EventBus, deps: PiBotsHostDeps): () => void 
 			});
 			return;
 		}
-		raw.reply(
-			resolveApprovalConfirm(deps, {
-				botId,
-				name,
-				sourcePath,
-				sourceKind,
-				sha256,
-				tools,
-				prompt,
-				verificationError,
-			}),
-		);
+		const key = `${resolve(sourcePath)}\0${sha256}`;
+		const existing = inFlight.get(key);
+		if (existing) {
+			raw.reply(existing);
+			return;
+		}
+		const pending = resolveApprovalConfirm(deps, {
+			botId,
+			name,
+			sourcePath,
+			sourceKind,
+			sha256,
+			tools,
+			prompt,
+			verificationError,
+		}).finally(() => {
+			if (inFlight.get(key) === pending) inFlight.delete(key);
+		});
+		inFlight.set(key, pending);
+		raw.reply(pending);
 	});
 }
 
