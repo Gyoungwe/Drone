@@ -50,7 +50,7 @@ export function SideToggleButton({
 }
 
 /** 根据容器宽度自动判定宽屏嵌入式 / 窄屏浮层抽屉（无手动切换按钮）。 */
-export function useShellCompact(ref: RefObject<HTMLDivElement | null>): boolean {
+function useShellCompact(ref: RefObject<HTMLDivElement | null>): boolean {
 	const [compact, setCompact] = useState(
 		() =>
 			typeof window !== "undefined" && window.innerWidth > 0 && window.innerWidth < SHELL_COMPACT_BREAKPOINT,

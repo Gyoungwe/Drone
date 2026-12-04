@@ -74,7 +74,7 @@ function removeControlTool(streaming: NonNullable<SessionTranscriptState["stream
 }
 
 /** 面板运行状态 → 运行卡基础状态 */
-export function panelRunUiStatus(status: SubagentPanelRun["status"]): SubagentRunUi["status"] {
+function panelRunUiStatus(status: SubagentPanelRun["status"]): SubagentRunUi["status"] {
 	if (status === "error") return "error";
 	return status === "done" || status === "aborted" ? "done" : "running";
 }

@@ -5,7 +5,6 @@ import type { UIMessage } from "../../stores/transcript";
 import { MessageItem } from "./MessageItem";
 
 vi.mock("../../i18n", () => ({ useT: () => (key: string) => key }));
-vi.mock("../session/session-status", () => ({ useAgentActive: () => false }));
 vi.mock("../../plugins/Slot", () => ({
 	Slot: ({ props, fallback: Fallback }: any) => <Fallback {...props} />,
 }));

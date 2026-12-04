@@ -14,7 +14,7 @@ import {
 	evaluateMultiqcJson,
 	evaluateMultiqcText,
 	FakeCommandRunner,
-	FakeRemoteRunner,
+	FakeWorkflowRemoteRunner,
 	previewWorkflow,
 	RNASEQ_COMMIT,
 	RNASEQ_CONTAINER_DIGEST,
@@ -265,7 +265,7 @@ describe("authorization and runner seams", () => {
 		).toBe(false);
 		expect(checkJobAuthorization(readyJob, "stale").ok).toBe(false);
 
-		const runner = new FakeRemoteRunner();
+		const runner = new FakeWorkflowRemoteRunner();
 		void directScheduler.start(readyJob, runner);
 		expect(runner.requests).toHaveLength(1);
 		void runner.request({ operation: "start", jobId: "job-1", payload: { executor: "direct" } });

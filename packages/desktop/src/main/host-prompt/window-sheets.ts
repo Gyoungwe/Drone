@@ -1,11 +1,4 @@
-import {
-	type BrowserWindow,
-	dialog,
-	type MessageBoxOptions,
-	type MessageBoxReturnValue,
-	type OpenDialogOptions,
-	type OpenDialogReturnValue,
-} from "electron";
+import type { BrowserWindow } from "electron";
 import type { HostPromptRequest } from "./host-prompt-page";
 import { openHostPrompt } from "./host-prompt-window";
 
@@ -69,33 +62,6 @@ function oneSheetAt<T>(
 		if (queues.get(window) === closed) queues.delete(window);
 	});
 	return raceAbort(result, signal, canceled);
-}
-
-/** A message box sheet; one aborted or whose window closed fails closed without showing. */
-export function showMessageBoxSheet(
-	window: BrowserWindow,
-	options: MessageBoxOptions,
-): Promise<MessageBoxReturnValue> {
-	return oneSheetAt(
-		window,
-		() => dialog.showMessageBox(window, options),
-		() => ({ response: options.cancelId ?? -1, checkboxChecked: false }),
-		options.signal,
-	);
-}
-
-/** An open panel sheet, shown once every earlier host sheet on the window has closed. */
-export function showOpenDialogSheet(
-	window: BrowserWindow,
-	options: OpenDialogOptions & { signal?: AbortSignal },
-): Promise<OpenDialogReturnValue> {
-	const { signal, ...dialogOptions } = options;
-	return oneSheetAt(
-		window,
-		() => dialog.showOpenDialog(window, dialogOptions),
-		() => ({ canceled: true, filePaths: [] }),
-		signal,
-	);
 }
 
 /** 宿主独立授权窗（产品弹窗样式），与本窗口上的其它宿主对话框排队；取消或窗口已关闭即拒绝。 */

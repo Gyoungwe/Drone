@@ -3,7 +3,7 @@
 // 用法：npx tsx scripts/replay-evaporation.mts [--data <dir>] [--out <dir>] [--configs grid|<逗号名单>]
 //       [--only <文件名子串>] [--limit N] [--debug] [--core]
 // 数据默认指向 .local/replay-data/sessions（副本），绝不读写正式 ~/.pi/agent/sessions。
-// --core：mono 变体改用 packages/backend/src/tools/context-evaporation/ 的蒸发核心
+// --core：mono 变体改用 packages/harness/src/evaporation/ 的蒸发核心
 // （evaporateWire + inspectParts）驱动模拟——离线/在线同构验证（arch §9），
 // 与既有基准逐字节比对。runner 侧对 wire 做基线同口径预处理：剥 ACP 标签、
 // 丢弃 toolResult 图片 block（基线 Part 模型不计，核心本身支持图片蒸发）。
@@ -21,12 +21,12 @@ import { homedir } from "node:os";
 import {
 	evaporateWire,
 	inspectParts,
-} from "../packages/backend/src/tools/context-evaporation/evaporate.ts";
+} from "../packages/harness/src/evaporation/evaporate.ts";
 import {
 	createEvapState,
 	type EvapConfig,
 	type EvapWireMessage,
-} from "../packages/backend/src/tools/context-evaporation/types.ts";
+} from "../packages/harness/src/evaporation/types.ts";
 
 // ---------- CLI ----------
 

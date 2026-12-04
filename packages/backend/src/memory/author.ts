@@ -18,8 +18,6 @@ export type MemoryLayer = "project" | "global";
 /** 全局层观察在 SQLite 里的 project_id（真实项目 id 是绝对路径，不会与它相同）。 */
 export const GLOBAL_PROJECT_ID = "@global";
 
-export const botAuthor = (botId: string): string => `bot:${botId}`;
-
 export function authorKind(author: MemoryAuthor): "bot" | "user" | "system" | "legacy" {
 	if (!author) return "legacy";
 	if (author === USER_AUTHOR) return "user";
@@ -63,6 +61,3 @@ export function assertCanModify(
 		`${MEMORY_ERROR_CODES.notYours}: ${what} ${owner}; only its author or the user can change it. Write a new entry that refers to it instead.`,
 	);
 }
-
-/** 记忆工具的名字：主会话里常驻（不随能力路由开关），有身份的子 bot 也总能拿到。 */
-export const MEMORY_TOOL_NAMES = ["memory_save"] as const;

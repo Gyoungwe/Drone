@@ -303,6 +303,3 @@ export function boundedRunnerResponse(
 }
 
 export type FixedCommandExecutor = (argv: readonly string[], stdin: string) => Promise<CommandResult>;
-
-/** Compatibility alias for the B3 fake runner API. */
-export const FakeRemoteRunner = FakeWorkflowRemoteRunner;

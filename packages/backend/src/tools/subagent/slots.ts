@@ -38,16 +38,6 @@ export function onNativeSlotReleased(listener: () => void): () => void {
 	return () => releaseListeners.delete(listener);
 }
 
-export function nativeSubagentSlotCounts(cwd: string): { active: number; project: number } {
-	return { active, project: byProject.get(resolve(cwd)) ?? 0 };
-}
-
-/** Only the host's live native run can lend its slot to a nested plugin invocation. */
-export function inheritNativeSubagentSlot(cwd: string): (() => void) | undefined {
-	const run = nativeRuns.getStore();
-	if (run?.held && run.key === resolve(cwd)) return () => undefined;
-	return undefined;
-}
 /** 本项目并发上限（.pi/research-workspace.json maxConcurrentSubagents ∈ 1–3，缺省 3）；面板「运行槽」展示同源 */
 export async function nativeSubagentProjectLimit(cwd: string): Promise<number> {
 	try {

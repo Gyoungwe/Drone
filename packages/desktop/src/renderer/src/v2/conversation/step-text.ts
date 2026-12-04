@@ -1,7 +1,12 @@
 import type { MilestoneLabel } from "../../components/shell/splash/draw-milestones";
 import type { useT } from "../../i18n";
-import type { StreamTick } from "./HorizonStream";
 import type { ProcessStep, RunModel, RunState } from "./process-model";
+
+export interface StreamTick {
+	at: number;
+	done: boolean;
+	warn: boolean;
+}
 
 type T = ReturnType<typeof useT>;
 

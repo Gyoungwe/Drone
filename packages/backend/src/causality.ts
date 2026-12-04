@@ -3,7 +3,6 @@ import {
 	type CausalEnvelope,
 	type CausalId,
 	causalId,
-	childCausalEnvelope,
 	createCausalEnvelope,
 	type RunAttemptId,
 	runAttemptId,
@@ -19,11 +18,4 @@ export function newEventId(): CausalId {
 
 export function rootCausalEnvelope(id = newRunAttemptId()): CausalEnvelope {
 	return createCausalEnvelope({ eventId: newEventId(), runAttemptId: id });
-}
-
-export function nextCausalEnvelope(
-	parent: CausalEnvelope | undefined,
-	input: { readonly runAttemptId?: RunAttemptId } = {},
-): CausalEnvelope | undefined {
-	return childCausalEnvelope(parent, { eventId: newEventId(), ...input });
 }

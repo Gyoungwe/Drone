@@ -97,14 +97,6 @@ describe("StorageRegistry", () => {
 			userDataDir: "/tmp/drone-user-data",
 			knowledgeDir: "/tmp/drone-knowledge",
 		});
-		expect(entries.get("desktop-ui-plugins-config")).toMatchObject({
-			path: "/tmp/drone-user-data/ui-plugins.json",
-			owner: "desktop/ui-plugins",
-		});
-		expect(entries.get("desktop-ui-plugins")).toMatchObject({
-			path: "/tmp/drone-user-data/ui-plugins",
-			owner: "desktop/ui-plugins",
-		});
 		expect(entries.get("desktop-research-skill-repositories")).toMatchObject({
 			path: "/tmp/drone-user-data/research-skills/repositories.json",
 			owner: "desktop/research-skill-repositories",
