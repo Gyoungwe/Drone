@@ -93,6 +93,10 @@ jobs:
       - run: npm ci --prefer-offline --no-audit --no-fund
       - run: npm run prepare:test
       - run: npm run stage:pi-packages
+      - name: Stage bundled extension packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run stage:extension-packages
       # 发版前必跑：用假 electron 真实加载 preload（v0.29.0 白屏回归），失败即阻断发布
       - name: Preload real-load (required)
         run: npm run test:preload
