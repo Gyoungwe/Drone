@@ -12,10 +12,12 @@ import type { Model } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { assertBotDispatchable, childSkills, childToolAllowlist } from "../../bots/dispatch";
 import type { BotRunInputContext } from "../../bots/run-tracker";
+import type { SshHostEntry } from "../../compute/ssh-host-config";
 import { makeHarnessExtension } from "../../extensions/harness";
 import type { HarnessHost } from "../../extensions/harness-host";
 import { handoffChildTools, promptWithHandoff } from "../../handoffs/child";
 import type { PermissionGate, PermissionRequestMeta } from "../../permissions/gate";
+import type { AskGate } from "../../session/ask-gate";
 import { createSessionExtensionDiagnostics } from "../../session/extension-errors";
 import { projectKnowledgeEvent } from "../../session/knowledge-publication";
 import type { SessionTraces } from "../../session/traces";
@@ -34,11 +36,13 @@ import {
 	SettingsManager,
 } from "../../session-engine/sdk";
 import { globalToolManifest, ToolManifest } from "../manifest";
-import { makeSshTool } from "../ssh";
-import { makeStatusTool } from "../status";
-import { makeWebFetchTool } from "../webfetch";
 import type { SubagentDefinition, SubagentMcpAccess } from "./agents";
-import { childExtensionOptions, childIdentity } from "./child-extensions";
+import {
+	activateAllowedDeferredTools,
+	childExtensionOptions,
+	childIdentity,
+	createChildEventBus,
+} from "./child-extensions";
 import { type ChildGateDeps, makeChildPermissionGate } from "./child-gate";
 import { withNativeSubagentSlot } from "./slots";
 
@@ -103,6 +107,8 @@ export interface RunSubagentDeps extends ChildGateDeps {
 	/** 设置页的 per-agent 覆盖；无配置时返回 undefined 并继续走 frontmatter / 父模型。 */
 	getSubagentModel: (agentName: string) => Promise<string | undefined>;
 	gate: PermissionGate;
+	askGate?: Pick<AskGate, "ask"> & { boundSessionId?: () => string };
+	listSshHosts?: () => Promise<SshHostEntry[]>;
 	traces: SessionTraces;
 	/** Forward child events with their own identity. Without a host stream, only SDK events enter trace. */
 	onEvent?: (sessionId: string, event: SessionEvent) => void;
@@ -407,22 +413,14 @@ async function runSubagentInSlot(deps: RunSubagentDeps, input: RunSubagentInput)
 		},
 	};
 	const customTools: ToolDefinition[] = [contactSupervisorTool, ...handoffChildTools(deps, input)];
-	customTools.unshift(makeStatusTool() as ToolDefinition);
-	if (safeTools.includes("webfetch")) customTools.push(makeWebFetchTool());
-	if (safeTools.includes("ssh"))
-		customTools.push(
-			makeSshTool({
-				confirm: (title, message) => childGateConfirm(title, message, { kind: "command" }),
-			}) as ToolDefinition,
-		);
 	const childPermission = makeChildPermissionGate(deps, agentDir, input, childGateConfirm);
-	// Read-only child: bundled extensions load only their read-only entries (trusted projects), and
-	// third-party packages listed in the bot's `extensions:` only theirs; packages without one stay out.
+	const childEventBus = createChildEventBus(deps, input, agentDir, childGateConfirm);
 	const harness = input.projectTrusted ? deps.extensionHarness : undefined;
 	const resourceLoader = new DefaultResourceLoader({
 		cwd: input.cwd,
 		agentDir,
 		settingsManager: childSettings,
+		eventBus: childEventBus,
 		noExtensions: true,
 		...childExtensionOptions({
 			cwd: input.cwd,
@@ -464,6 +462,7 @@ async function runSubagentInSlot(deps: RunSubagentDeps, input: RunSubagentInput)
 		settingsManager: childSettings,
 		resourceLoader,
 	});
+	activateAllowedDeferredTools(session, safeTools);
 	const diagnostics = createSessionExtensionDiagnostics(session, deps.traces);
 	const result: SingleResult = {
 		agent: input.agent.name,
@@ -616,6 +615,7 @@ async function runSubagentInSlot(deps: RunSubagentDeps, input: RunSubagentInput)
 			mode: "rpc",
 			onError: diagnostics.onError,
 		});
+		activateAllowedDeferredTools(session, safeTools);
 		// Set the title before the first progress notification and model event.
 		session.setSessionName(subagentSessionName(input.agent.name, input.task));
 		// sessionFile 已在创建时落盘；先通知父工具/UI，用户即可在首个模型事件前进入实时子会话。

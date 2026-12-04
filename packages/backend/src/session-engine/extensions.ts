@@ -22,10 +22,15 @@ import {
 } from "@gyoungwe/drone-harness";
 import { mainReadableLayers } from "../bots/bot-memory";
 import type { SessionBotHost } from "../bots/runtime";
+import type { SshHostEntry } from "../compute/ssh-host-config";
 import { type DispatchSuggest, dispatchSuggestionExtension } from "../decisions/bot-dispatch";
-import { bundlesPiCore } from "../extensions/bundled";
 import type { HarnessHost } from "../extensions/harness-host";
 import { answerHarnessModelSettings, type HostModelSettings } from "../extensions/harness-model-settings";
+import {
+	answerLabToolsRemotePolicy,
+	answerLabToolsSshHosts,
+	answerPiCoreAsk,
+} from "../extensions/host-bus-handlers";
 import { makeHandoffCandidatesTool } from "../handoffs/candidates-tool";
 import { DeliveryGate } from "../handoffs/delivery-gate";
 import { createLogger } from "../log";
@@ -41,21 +46,8 @@ import { canonicalProjectId } from "../project-id";
 import type { AskGate } from "../session/ask-gate";
 import type { ContextInjections } from "../session/context-injections";
 import type { SessionTraces } from "../session/traces";
-import { makeAskUserTool } from "../tools/ask-user";
-import { makeBioDatabaseTool } from "../tools/bio/databases";
-import { makeBioExtension } from "../tools/bio/extension";
-import { makeEnvRegistryTool } from "../tools/bio/registry-tool";
-import { makeBioEnvironmentTool } from "../tools/bio/tool";
-import { makeComputeRouteTool } from "../tools/compute-route";
 import { bindToolManifestEvents } from "../tools/manifest";
-import { makeRemoteCommandPolicy } from "../tools/remote-command";
-import { makeShowImageTool } from "../tools/show-image";
-import { makeSshHostsTool, makeSshTool, type SshHostEntry } from "../tools/ssh";
-import { makeStatusTool } from "../tools/status";
 import { makeSubagentTool } from "../tools/subagent";
-import { makeTodoTool } from "../tools/todo";
-import { makeTodoReminderExtension } from "../tools/todo-reminder";
-import { makeWebFetchTool } from "../tools/webfetch";
 import { makeMemoryExtension, SUMMARY_SYSTEM_PROMPT } from "./harness/memory";
 import { summaryModel } from "./summary-model";
 
@@ -86,7 +78,6 @@ export interface SessionExtensionDependencies {
 	harnessContext?: boolean;
 	harness?: Partial<Record<HarnessUnit, boolean>>;
 	subagentPreferBuiltin?: boolean;
-	webFetch?: boolean | { allowRanges?: string[] };
 	tools?: string[];
 	customTools?: ToolDefinition[];
 	desktopIntegration?: {
@@ -126,48 +117,15 @@ export interface SessionExtensionDependencies {
 	suggestDispatch?: DispatchSuggest;
 }
 
-/** SSH and the remote bio probes: remote commands follow the bash rules of the session's mode (T690). */
-function remoteTools(deps: SessionExtensionDependencies, gate: PermissionGate): ToolDefinition[] {
-	const hosts = deps.listSshHosts ? { hosts: deps.listSshHosts } : {};
-	const remote = {
-		...hosts,
-		policy: makeRemoteCommandPolicy({
-			agentDir: getAgentDir(),
-			mode: (sessionId) => (sessionId && deps.parentMode?.(sessionId)) || "default",
-		}),
-		confirm: (title: string, message: string, meta?: { sessionOnly: true }) =>
-			gate.confirm(title, message, { kind: "command", ...meta }),
-	};
-	return [
-		makeSshTool(remote) as ToolDefinition,
-		...(deps.listSshHosts ? [makeSshHostsTool(deps.listSshHosts)] : []),
-		makeBioEnvironmentTool({ ...remote, agentDir: getAgentDir() }) as ToolDefinition,
-		makeEnvRegistryTool({ ...remote, agentDir: getAgentDir() }) as ToolDefinition,
-	];
-}
-
 /** Build host-owned tools once per session. This module is the only place where
  * the lifecycle layer knows how the built-in Drone tools are wired together. */
 export function buildSessionCustomTools(
 	deps: SessionExtensionDependencies,
 	gate: PermissionGate,
-	askGate: Pick<AskGate, "ask">,
+	askGate: Pick<AskGate, "ask"> & { boundSessionId?: () => string },
 ): ToolDefinition[] {
 	const tools = [...(deps.customTools ?? [])];
-	if (deps.webFetch !== false)
-		tools.push(makeWebFetchTool(typeof deps.webFetch === "object" ? deps.webFetch : undefined));
-	tools.push(makeAskUserTool({ ask: (request, signal) => askGate.ask(request, signal) }));
-	// Declaration-only compute routing. It produces a bounded workflow plan;
-	// submission remains behind the desktop approval and compute preflight gates.
-	tools.push(makeComputeRouteTool());
-	tools.push(makeShowImageTool());
 	if (deps.bots) tools.push(makeHandoffCandidatesTool(deps.bots.handoffs, gate) as ToolDefinition);
-	tools.push(...remoteTools(deps, gate));
-	tools.push(makeBioDatabaseTool() as ToolDefinition);
-	// Live status is host-owned; file memory belongs to pi-core, and so does `todo` when it is bundled
-	// (a same-named custom tool here would replace its tool in the session).
-	const piCore = !!deps.desktopIntegration && bundlesPiCore(deps.extensionHarness?.bundled() ?? []);
-	tools.push(makeStatusTool() as ToolDefinition, ...(piCore ? [] : [makeTodoTool() as ToolDefinition]));
 	if (deps.subagentPreferBuiltin !== false) {
 		tools.push(
 			makeSubagentTool({
@@ -176,6 +134,8 @@ export function buildSessionCustomTools(
 				getSubagentModel: deps.getSubagentModel,
 				...(deps.bots ? { discover: deps.bots.discover, bots: deps.bots } : {}),
 				gate,
+				askGate,
+				...(deps.listSshHosts ? { listSshHosts: deps.listSshHosts } : {}),
 				traces: deps.traces,
 				onEvent: deps.onEvent,
 				registerLiveChild: deps.registerLiveChild,
@@ -186,12 +146,22 @@ export function buildSessionCustomTools(
 	return tools;
 }
 
+export interface HostEventBusBridge {
+	askGate?: Pick<AskGate, "ask"> & { boundSessionId?: () => string };
+	confirm?: PermissionConfirm;
+	modeRef?: PermissionModeRef;
+}
+
 /**
  * The host's own Pi event bus for one project load, handed to DefaultResourceLoader (`eventBus`).
  * Host listeners attach before any extension loads, so no inline forwarding factory is needed:
  * extensions that ask for the runtime or announce tool manifests during init reach the host directly.
  */
-export function createHostEventBus(deps: SessionExtensionDependencies, cwd: string): EventBus {
+export function createHostEventBus(
+	deps: SessionExtensionDependencies,
+	cwd: string,
+	bridge?: HostEventBusBridge,
+): EventBus {
 	const bus = createEventBus();
 	bindToolManifestEvents(bus);
 	bus.on("drone:runtime/request/v1", () =>
@@ -238,6 +208,14 @@ export function createHostEventBus(deps: SessionExtensionDependencies, cwd: stri
 		});
 	}
 	if (deps.harnessModelSettings) answerHarnessModelSettings(bus, deps.harnessModelSettings);
+	if (bridge?.askGate) answerPiCoreAsk(bus, { askGate: bridge.askGate });
+	if (deps.listSshHosts) answerLabToolsSshHosts(bus, deps.listSshHosts);
+	answerLabToolsRemotePolicy(bus, {
+		agentDir: getAgentDir(),
+		mode: (sessionId) => (sessionId && deps.parentMode?.(sessionId)) || bridge?.modeRef?.current || "default",
+		expectedSessionId: () => bridge?.askGate?.boundSessionId?.() || undefined,
+		confirm: bridge?.confirm,
+	});
 	return bus;
 }
 
@@ -296,8 +274,6 @@ export function buildSessionExtensionFactories(
 			}),
 		);
 	}
-	factories.push(makeTodoReminderExtension());
-	factories.push(makeBioExtension());
 	// The loader appends further factories; placeFinalPermissionCheckLast keeps this one last.
 	if (permission) factories.push(permission.finalCheck);
 	return factories;

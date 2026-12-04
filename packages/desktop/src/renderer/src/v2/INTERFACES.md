@@ -90,7 +90,8 @@
   （`settings/v2-prefs.ts`，localStorage `drone.v2.prefs`：`{ homeHorizon, readerFontSize: 14 | 15 | 16 }`），
   `useApplyV2Prefs()` 在 AppV2 把它们落到根节点：`data-home-horizon` 控制 `.v2-home-meadow`，`--v2-reader-font-size` 控制 `.markdown-body`。
 - 模型提供商：主推理模型 = 新任务默认（`loadDefaultModel / setDefaultModel`，没有进行中的会话时走 `setCurrentModel`，否则只写 ui-state）；
-  轻量摘要模型 `getPi().getSummaryModel / setSummaryModel(provider/model | null)`（后端用于会话记忆摘要，不进公开 `ModelPrefs`）。
+  轻量摘要模型 `getPi().getSummaryModel / setSummaryModel(provider/model | null)`（后端用于会话记忆摘要，不进公开 `ModelPrefs`）；
+  搜索模型 `getPi().getSearchModel / setSearchModel(provider/model | null)`（读写共享 `settings.json` 的 `pi-research.searchModel`，清空回落 `deepseek/deepseek-flash`）。
   提供商行 `ProviderRow({ provider, onEdit })`：厂商图标复用 `ProviderVendorIcon`（`.v2-prov-icon` 去框只留线描），状态 `providerStatus(provider, testResult)`；
   连通检测 `checkProvider(id)`（`provider-checks.ts`：结果沿用 store 的 `testResults`，界面实测往返 ms 存 `useProviderChecks.latency`），
   `checkPhase(result)` → 进行态（「正在检测连通…」+ `StreamBar`）/ 完成态（绿点按 `--ease-growth` 点亮 + 一圈光晕，「连通正常 · 模型 已回复 · N ms」）/ 失败（原因 + 「编辑」升为主按钮）。

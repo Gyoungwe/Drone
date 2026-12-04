@@ -16,8 +16,10 @@ import {
 	type SubagentResultRecord,
 	subagentResultRecordFromUnknown,
 } from "@drone/shared";
+import type { SshHostEntry } from "../../compute/ssh-host-config";
 import { type BriefedTask, briefedPanelTask } from "../../handoffs/brief";
 import { PermissionGate, type PermissionRequestMeta } from "../../permissions/gate";
+import type { AskGate } from "../../session/ask-gate";
 import { type AgentSession, getAgentDir } from "../../session-engine/sdk";
 import { discoverAgents as discoverAgentsDefault } from "./agents";
 import {
@@ -41,15 +43,13 @@ export interface SubagentPanelSessionContext {
 	readOnly: boolean;
 	projectTrusted: boolean;
 	gate: PermissionGate;
+	askGate?: AskGate;
+	listSshHosts?: () => Promise<SshHostEntry[]>;
 }
-
 export interface SubagentPanelServiceOptions {
-	/** runner 依赖（gate 由每次派发按父会话注入并包一层归因） */
 	runner: Omit<RunSubagentDeps, "gate">;
 	resolveSession: (sessionId: string) => SubagentPanelSessionContext | undefined;
-	/** 推送 `subagent_run` 事件到父会话订阅方 */
 	emit: (sessionId: string, event: Extract<SessionEvent, { type: "subagent_run" }>) => void;
-	/** 可注入（测试）：运行器 / 发现器 / 时钟 / 目录 */
 	run?: (deps: RunSubagentDeps, input: RunSubagentInput) => Promise<SingleResult>;
 	discover?: typeof discoverAgentsDefault;
 	projectLimit?: (cwd: string) => Promise<number>;
@@ -331,7 +331,7 @@ export class SubagentPanelService {
 		let failure: string | undefined;
 		try {
 			result = await this.run(
-				{ ...this.options.runner, gate },
+				{ ...this.options.runner, gate, askGate: ctx.askGate, listSshHosts: ctx.listSshHosts },
 				{
 					agent,
 					...(brief ? { brief } : {}),

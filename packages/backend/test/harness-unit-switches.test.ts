@@ -5,7 +5,6 @@ import { buildSessionCustomTools } from "../src/session-engine/extensions";
 const baseDeps = {
 	runtime: {},
 	traces: { recordCustom: () => undefined },
-	webFetch: false,
 	subagentPreferBuiltin: false,
 	getModelRuntime: async () => ({}),
 	getSubagentModel: async () => undefined,
@@ -21,11 +20,11 @@ function toolNames(harness?: Record<string, boolean>) {
 }
 
 describe("harness unit switches", () => {
-	it("keeps host-owned UI tools when recall is disabled", () => {
+	it("registers no retired host tools when recall is disabled", () => {
 		const names = toolNames({ recall: false });
 		expect(names).not.toContain("harness_recall");
-		expect(names).toContain("ask_user");
-		expect(names).toContain("set_status");
+		expect(names).not.toContain("ask_user");
+		expect(names).not.toContain("set_status");
 	});
 
 	it.each(["context", "guard", "delivery"] as const)("disables only the selected %s package unit", (unit) => {

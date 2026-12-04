@@ -149,6 +149,8 @@ export class SessionService extends SessionServiceApi {
 				readOnly: entry.readOnly === true,
 				projectTrusted: entry.session.settingsManager.isProjectTrusted(),
 				gate,
+				askGate: entry.questionGate,
+				...(this.options.listSshHosts ? { listSshHosts: this.options.listSshHosts } : {}),
 			};
 		},
 		emit: (sessionId, event) => this.emitEvent(sessionId, event),
@@ -191,7 +193,10 @@ export class SessionService extends SessionServiceApi {
 	/** 设置页（provider/模型/凭证配置）服务 */
 	readonly settings = new SettingsService(() => this.getModelRuntime());
 	/** 用户级模型可见性与子代理模型偏好（独立于 CLI 共用 settings.json）。 */
-	readonly models = new ModelSettingsService(join(droneDir(getAgentDir()), "model-prefs.json"));
+	readonly models = new ModelSettingsService(
+		join(droneDir(getAgentDir()), "model-prefs.json"),
+		getAgentDir(),
+	);
 	/** provider 交互登录服务（OAuth + api_key 交互，如 Google Vertex），事件经 onLoginEvent 分发 */
 	readonly login = new LoginService({
 		getRuntime: () => this.getModelRuntime(),
@@ -223,7 +228,6 @@ export class SessionService extends SessionServiceApi {
 			harnessContext: this.options.harnessContext,
 			harness: this.options.harness,
 			subagentPreferBuiltin: this.options.subagentPreferBuiltin,
-			webFetch: this.options.webFetch,
 			tools: this.options.tools,
 			customTools: this.options.customTools,
 			desktopIntegration: this.options.desktopIntegration,

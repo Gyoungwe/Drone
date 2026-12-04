@@ -131,7 +131,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		canAsk: () => service.trustHandlers.size > 0,
 		buildExtensions: (cwd, confirm, modeRef) =>
 			buildSessionExtensionFactories(service.sessionExtensionDependencies(), cwd, confirm, modeRef),
-		createEventBus: (cwd) => createHostEventBus(service.sessionExtensionDependencies(), cwd),
+		createEventBus: (cwd, bridge) => createHostEventBus(service.sessionExtensionDependencies(), cwd, bridge),
 		projectTrust: options.projectTrust,
 		desktopIntegration: options.desktopIntegration,
 		bundledExtensions: () => service.harness.bundled(),

@@ -8,11 +8,13 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { type Static, Type } from "typebox";
 import { confirmBotsForDispatch } from "../../bots/dispatch";
+import type { SshHostEntry } from "../../compute/ssh-host-config";
 import type { HarnessHost } from "../../extensions/harness-host";
 import { launchTasks, requireBriefs } from "../../handoffs/brief";
 import { reviewFilesForAll, reviewFilesParam } from "../../handoffs/review-scope";
 import { requirePlaybook } from "../../handoffs/work-extras";
 import type { PermissionGate } from "../../permissions/gate";
+import type { AskGate } from "../../session/ask-gate";
 import type { SessionTraces } from "../../session/traces";
 import { discoverAgents, findAgent } from "./agents";
 import type { ChildGateDeps } from "./child-gate";
@@ -97,6 +99,8 @@ export interface MakeSubagentToolDeps extends ChildGateDeps {
 	getModelRuntime: () => Promise<ModelRuntime>;
 	getSubagentModel: (agentName: string) => Promise<string | undefined>;
 	gate: PermissionGate;
+	askGate?: Pick<AskGate, "ask"> & { boundSessionId?: () => string };
+	listSshHosts?: () => Promise<SshHostEntry[]>;
 	traces: SessionTraces;
 	/** 把运行中子会话事件转发给桌面会话订阅方。 */
 	onEvent?: (sessionId: string, event: SessionEvent) => void;

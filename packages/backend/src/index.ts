@@ -219,30 +219,3 @@ export {
 	type StorageSensitivity,
 	type StorageState,
 } from "./storage/registry";
-export { makeShowImageTool, resolveShowImagePath, type ShowImageDetails } from "./tools/show-image";
-export {
-	buildSshArgs,
-	makeSshTool,
-	resolveSshKeyPath,
-	runLocalSsh,
-	type SshApproval,
-	type SshRunner,
-	type SshRunnerOptions,
-	type SshRunnerResult,
-	type SshToolDetails,
-	type SshToolOptions,
-	type SshToolParams,
-} from "./tools/ssh";
-export { makeTodoReminderExtension } from "./tools/todo-reminder";
-export {
-	assertPublicUrl,
-	type Cidr,
-	FAKE_IP_CIDR,
-	htmlToText,
-	ipInCidr,
-	isPublicIp,
-	makeWebFetchTool,
-	parseCidr,
-	type WebFetchDetails,
-	type WebFetchOptions,
-} from "./tools/webfetch";

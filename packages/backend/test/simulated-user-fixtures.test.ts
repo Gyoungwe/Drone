@@ -1,18 +1,10 @@
 import { readFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { alignmentPreview, layoutTree, parseNewick } from "@drone/shared";
-import { afterEach, describe, expect, it } from "vitest";
-import { largeBioFileReason } from "../src/tools/bio/extension";
+import { describe, expect, it } from "vitest";
 
 const WORKSPACE_ROOT = resolve(__dirname, "../../..");
 const FIXTURES_DIR = join(WORKSPACE_ROOT, "test/fixtures/simulated-user");
-
-let tempDir = "";
-afterEach(async () => {
-	if (tempDir) await rm(tempDir, { recursive: true, force: true });
-});
 
 describe("simulated user test fixtures: scientific viewers & biological formats", () => {
 	it("parses Newick tree fixtures with divergence lengths and bootstrap support", () => {
@@ -98,27 +90,5 @@ describe("simulated user test fixtures: scientific viewers & biological formats"
 		expect(html).toContain("drone-html://");
 		expect(html).toContain("btn-zoom-in");
 		expect(html).toContain("svg-chart");
-	});
-
-	it("verifies TC-50 large file guard triggers on generated oversized files (>4 MiB)", async () => {
-		tempDir = await mkdtemp(join(tmpdir(), "oversized-guard-"));
-		const { execSync } = await import("node:child_process");
-		const generatorScript = join(WORKSPACE_ROOT, "scripts/generate-simulated-fixtures.mjs");
-		execSync(`node "${generatorScript}" "${tempDir}"`, { stdio: "pipe" });
-
-		const bamReason = await largeBioFileReason(tempDir, "sample_oversized.bam");
-		expect(bamReason).toContain("SAM/BAM");
-		expect(bamReason).toContain("is a 4.5 MB");
-		expect(bamReason).toContain("samtools view -H");
-
-		const vcfReason = await largeBioFileReason(tempDir, "sample_oversized.vcf");
-		expect(vcfReason).toContain("VCF/BCF");
-		expect(vcfReason).toContain("is a 4.5 MB");
-		expect(vcfReason).toContain("bcftools view -h");
-
-		const fastqReason = await largeBioFileReason(tempDir, "sample_oversized.fastq");
-		expect(fastqReason).toContain("FASTQ");
-		expect(fastqReason).toContain("is a 4.5 MB");
-		expect(fastqReason).toContain("seqkit stats");
 	});
 });

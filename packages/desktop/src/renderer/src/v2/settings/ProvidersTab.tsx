@@ -7,11 +7,13 @@ import { useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
 import {
 	loadDefaultModel,
+	loadSearchModel,
 	loadSummaryModel,
 	type ModelRef,
 	parseRef,
 	refKey,
 	setDefaultModel,
+	setSearchModel,
 	setSummaryModel,
 } from "./default-models";
 import { ProviderEditor } from "./ProviderEditor";
@@ -33,6 +35,41 @@ function useModelOptions() {
 				.filter((m) => m.authed)
 				.map((m) => ({ value: `${m.provider}/${m.id}`, label: `${m.providerName} · ${m.label}` })),
 		[models],
+	);
+}
+
+function SearchModelRow({ t, options }: { t: T; options: Array<{ value: string; label: string }> }) {
+	const [search, setSearch] = useState("");
+	useEffect(() => {
+		void loadSearchModel().then(setSearch).catch(fail);
+	}, []);
+	const searchOptions = useMemo(() => {
+		const base = [{ value: "", label: t("settings.v2.providers.searchDefault") }, ...options];
+		return search && !options.some((opt) => opt.value === search)
+			? [...base, { value: search, label: search }]
+			: base;
+	}, [options, search, t]);
+	return (
+		<SettingRow
+			title={t("settings.v2.providers.search")}
+			hint={t("settings.v2.providers.searchHint")}
+			control={
+				<Select
+					label={t("settings.v2.providers.search")}
+					disabled={options.length === 0 && !search}
+					value={search}
+					options={searchOptions}
+					onChange={(value) =>
+						void setSearchModel(parseRef(value))
+							.then((saved) => {
+								setSearch(saved);
+								pushToast("info", "settings.v2.saved", t("settings.v2.providers.search"));
+							})
+							.catch(fail)
+					}
+				/>
+			}
+		/>
 	);
 }
 
@@ -90,6 +127,7 @@ function DefaultModelRows({ t }: { t: T }) {
 					/>
 				}
 			/>
+			<SearchModelRow t={t} options={options} />
 		</Rows>
 	);
 }

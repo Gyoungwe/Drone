@@ -31,10 +31,18 @@ async function setup() {
 	runtime.registerNativeProvider(faux.provider);
 	vi.spyOn(runtime, "hasConfiguredAuth").mockReturnValue(true);
 	const records = [];
-	const extensionHarness = await bundledExtensionHarness(cwd, "pi-evidence", ["probe_tool"], {
-		outputs: { probe_tool: "probe ran" },
-		onCall: () => records.push({ called: true }),
-	});
+	const extensionHarness = await bundledExtensionHarness(
+		cwd,
+		"pi-evidence",
+		["probe_tool", "deferred_probe", "set_status"],
+		{
+			outputs: { probe_tool: "probe ran", deferred_probe: "deferred ran", set_status: "status updated" },
+			deferred: ["deferred_probe"],
+			onCall: (name) => {
+				if (name === "probe_tool" || name === "deferred_probe") records.push({ name, called: true });
+			},
+		},
+	);
 	onTestFinished(() => {
 		vi.restoreAllMocks();
 		vi.unstubAllEnvs();
@@ -85,7 +93,16 @@ it("(a) hides an unlisted bundled read-only extension tool and the extension nev
 	// Positive control: listing the tool makes the same package tool reachable.
 	const listed = await run(state, ["read", "probe_tool"], [{ name: "probe_tool", args: {} }]);
 	expect(listed).toEqual([{ tool: "probe_tool", isError: false, text: "probe ran" }]);
-	expect(state.records).toEqual([{ called: true }]);
+	expect(state.records).toEqual([{ name: "probe_tool", called: true }]);
+}, 60_000);
+
+it("(a2) activates deferred bundled extension tools when listed in the bot allowlist", async () => {
+	const state = await setup();
+	const hidden = await run(state, ["read"], [{ name: "deferred_probe", args: {} }]);
+	expect(hidden).toEqual([{ tool: "deferred_probe", isError: true, text: "Tool deferred_probe not found" }]);
+	const listed = await run(state, ["read", "deferred_probe"], [{ name: "deferred_probe", args: {} }]);
+	expect(listed).toEqual([{ tool: "deferred_probe", isError: false, text: "deferred ran" }]);
+	expect(state.records).toEqual([{ name: "deferred_probe", called: true }]);
 }, 60_000);
 
 it("(b) always gives set_status and contact_supervisor, even when the definition does not list them", async () => {

@@ -1,7 +1,8 @@
 import type { McpStatus } from "@drone/shared";
 import { afterEach, describe, expect, it } from "vitest";
+import { LAB_TOOLS_SSH_HOSTS_TOPIC } from "../src/extensions/host-bus-handlers";
 import type { SessionRegistry } from "../src/session/registry";
-import { buildSessionCustomTools } from "../src/session-engine/extensions";
+import { buildSessionCustomTools, createHostEventBus } from "../src/session-engine/extensions";
 import { SessionService } from "../src/session-service";
 
 const backends: SessionService[] = [];
@@ -83,9 +84,12 @@ describe("MCP host wiring", () => {
 		await backend.reloadMcpSessions("/projects/b");
 		expect(reloaded).toEqual(["b"]);
 	});
+});
 
-	it("registers ssh_hosts whenever the host provides a registry (ssh guideline references it)", () => {
-		const backend = make({ listSshHosts: async () => [] });
+describe("pi-lab-tools host event bus wiring", () => {
+	it("answers pi-lab-tools:ssh-hosts/v1 when the host provides a registry and drops legacy ssh tools", async () => {
+		const hosts = [{ alias: "hpc", displayName: "HPC Cluster", kind: "ssh" }];
+		const backend = make({ listSshHosts: async () => hosts });
 		const deps = backend.sessionExtensionDependencies();
 		expect(deps.listSshHosts).toBeTypeOf("function");
 		const names = buildSessionCustomTools(
@@ -93,7 +97,20 @@ describe("MCP host wiring", () => {
 			{ confirm: async () => true } as never,
 			{ ask: async () => "" } as never,
 		).map((tool) => tool.name);
-		expect(names).toContain("ssh");
-		expect(names).toContain("ssh_hosts");
+		expect(names).not.toContain("ssh");
+		expect(names).not.toContain("ssh_hosts");
+		const bus = createHostEventBus(deps, "/tmp");
+		let claimed = false;
+		const replied = await new Promise<unknown>((resolve) => {
+			bus.emit(LAB_TOOLS_SSH_HOSTS_TOPIC, {
+				v: 1,
+				claim: () => {
+					claimed = true;
+				},
+				reply: resolve,
+			});
+		});
+		expect(claimed).toBe(true);
+		expect(replied).toEqual(hosts);
 	});
 });

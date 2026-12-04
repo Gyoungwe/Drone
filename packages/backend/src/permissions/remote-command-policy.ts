@@ -1,15 +1,10 @@
 import { resolve } from "node:path";
 import type { PermissionMode } from "@drone/shared";
-import { PermissionAuditLog, permissionAuditPath } from "../permissions/audit";
-import { loadPermissionConfig } from "../permissions/config";
-import { irreversibleCommand, irreversibleMessage } from "../permissions/irreversible";
-import {
-	bashAskTitle,
-	evaluateBashCommand,
-	evaluateBashSegment,
-	memoryVerdict,
-} from "../permissions/pattern";
 import { loadWorkspaces } from "../project/workspace-store";
+import { PermissionAuditLog, permissionAuditPath } from "./audit";
+import { loadPermissionConfig } from "./config";
+import { irreversibleCommand, irreversibleMessage } from "./irreversible";
+import { bashAskTitle, evaluateBashCommand, evaluateBashSegment, memoryVerdict } from "./pattern";
 
 /**
  * 远程命令（ssh 工具与生信探测）按本机 bash 的同一套规则求值（T690）：同一份 permissions.json 的 bash 规则、
@@ -90,42 +85,4 @@ export function makeRemoteCommandPolicy(options: {
 		const ask = bashAskTitle(command, verdict.pending, evaluated.segment);
 		return { action, title: toSshKey(ask.title), sessionOnly: ask.sessionOnly };
 	};
-}
-
-/** 没有接线（测试、纯 Node 宿主）时每条都问，且只在本会话记住。 */
-export const askEveryRemoteCommand: RemoteCommandPolicy = (command) => ({
-	action: "ask",
-	title: `${SSH_KEY}${command}`,
-	sessionOnly: true,
-});
-
-/** 远程审批回调（会话审批栏）；sessionOnly = 「总是允许」只在本会话记住这一条。 */
-export type RemoteApproval = (
-	title: string,
-	message: string,
-	meta?: { sessionOnly: true },
-) => Promise<boolean>;
-
-/** 工具执行上下文里取会话目录与会话 id（测试里可缺省）。 */
-export function remoteContext(ctx: unknown): RemoteCommandContext {
-	const value = ctx as { cwd?: string; sessionManager?: { getSessionId(): string } } | undefined;
-	return { projectRoot: value?.cwd, sessionId: value?.sessionManager?.getSessionId() };
-}
-
-/** 规则放行就不问；要问就经审批栏问（没有回调 = 拒绝）；deny 直接拒。 */
-export async function approveRemoteCommand(input: {
-	tool: string;
-	command: string;
-	context: RemoteCommandContext;
-	details: readonly string[];
-	policy?: RemoteCommandPolicy;
-	confirm?: RemoteApproval;
-}): Promise<void> {
-	const verdict = (input.policy ?? askEveryRemoteCommand)(input.command, input.context);
-	if (verdict.action === "allow") return;
-	if (verdict.action === "deny") throw new Error(`${input.tool}: ${verdict.reason}`);
-	const message = [verdict.reason, ...input.details].filter(Boolean).join("\n");
-	const meta = verdict.sessionOnly ? ({ sessionOnly: true } as const) : undefined;
-	const approved = input.confirm ? await input.confirm(verdict.title, message, meta) : false;
-	if (!approved) throw new Error(`${input.tool}: user approval required`);
 }

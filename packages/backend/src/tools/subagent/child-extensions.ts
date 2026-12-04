@@ -9,9 +9,21 @@ import {
 	isReadonlyEntry,
 } from "../../extensions/bundled";
 import type { BotIdentity } from "../../extensions/harness";
+import {
+	answerLabToolsRemotePolicy,
+	answerLabToolsSshHosts,
+	answerPiCoreAsk,
+} from "../../extensions/host-bus-handlers";
+import type { PermissionRequestMeta } from "../../permissions/gate";
 import { insidePath, listedPackageRoots, thirdPartyPackages } from "../../session-engine/package-allowlist";
-import type { LoadExtensionsResult, SettingsManager } from "../../session-engine/sdk";
-import type { RunSubagentInput } from "./runner";
+import {
+	type AgentSession,
+	createEventBus,
+	type EventBus,
+	type LoadExtensionsResult,
+	type SettingsManager,
+} from "../../session-engine/sdk";
+import type { RunSubagentDeps, RunSubagentInput } from "./runner";
 
 interface ChildExtensionInput {
 	cwd: string;
@@ -91,4 +103,49 @@ export function childIdentity(
 			...(bot.memory ? { defaultLayer: bot.memory } : {}),
 		};
 	};
+}
+
+/** Per-child Pi event bus answering pi-core ask and pi-lab-tools host requests. */
+export function createChildEventBus(
+	deps: Pick<RunSubagentDeps, "askGate" | "listSshHosts" | "parentMode">,
+	input: Pick<RunSubagentInput, "agent" | "parentSessionId">,
+	agentDir: string,
+	confirm: (title: string, message: string, meta?: PermissionRequestMeta) => Promise<boolean>,
+): EventBus {
+	const bus = createEventBus();
+	if (deps.askGate) {
+		answerPiCoreAsk(bus, {
+			askGate: deps.askGate,
+			titlePrefix: `[${input.agent.name}] `,
+			allowChildSession: true,
+		});
+	}
+	if (deps.listSshHosts) answerLabToolsSshHosts(bus, deps.listSshHosts);
+	answerLabToolsRemotePolicy(bus, {
+		agentDir,
+		mode: () => (input.parentSessionId && deps.parentMode?.(input.parentSessionId)) || "default",
+		confirm,
+	});
+	return bus;
+}
+
+/**
+ * Activate any registered deferred tools allowed by the bot's tool allowlist.
+ * Domain extensions 1.0.1 register tools with `exposure: "deferred"`, while bot children
+ * run without `tool_search` and rely on their static allowlist.
+ */
+export function activateAllowedDeferredTools(
+	session: Pick<AgentSession, "getAllTools" | "getActiveToolNames" | "setActiveToolsByName">,
+	allowlist: readonly string[],
+): string[] {
+	if (!allowlist.length) return [];
+	const allowed = new Set(allowlist);
+	const active = session.getActiveToolNames();
+	const activeSet = new Set(active);
+	const added = session
+		.getAllTools()
+		.map((tool) => tool.name)
+		.filter((name) => allowed.has(name) && !activeSet.has(name));
+	if (added.length > 0) session.setActiveToolsByName([...active, ...added]);
+	return added;
 }

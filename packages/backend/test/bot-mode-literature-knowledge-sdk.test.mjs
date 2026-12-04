@@ -67,8 +67,9 @@ const WRITE_TOOLS = [
 	"research_delegate_knowledge",
 	"knowledge_submit",
 ];
-const ALWAYS = ["set_status", "contact_supervisor", "handoff_report"];
-// memory_save comes only from pi-core's read-only entry (T756); the stand-in extensions here have none.
+const ALWAYS = ["contact_supervisor", "handoff_report"];
+// set_status, webfetch and memory_save belong to pi-core / pi-research read-only entries (T756/T764/T770);
+// the minimal stand-in extensions here do not register them.
 const MEMORY = [];
 
 /**
@@ -169,8 +170,8 @@ it("literature: read-only child, candidates come back signed, the host writes th
 	const s = {};
 	await h.turn("Read the scATAC batch paper closely and keep what matters", literatureScript(s));
 
-	// Acceptance 1: exactly the definition's tools (plugin reads + host tools), and no write tool.
-	const definition = ["read", "grep", "find", "ls", ...RESEARCH_CHILD_TOOLS, "webfetch"];
+	// Acceptance 1: exactly the definition's available tools (plugin reads + host tools), and no write tool.
+	const definition = ["read", "grep", "find", "ls", ...RESEARCH_CHILD_TOOLS];
 	expect(new Set(s.childTools)).toEqual(new Set([...definition, ...ALWAYS, ...MEMORY]));
 	for (const name of WRITE_TOOLS) expect(s.childTools).not.toContain(name);
 	expect(s.first).toContain("## Playbook: literature-close-reading");

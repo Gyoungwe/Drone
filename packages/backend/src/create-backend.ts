@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { ComputeHost, ComputeSshConfigHost, DroneRuntime } from "@drone/shared";
 import { createDefaultComputeExecutor } from "./compute/default-executor";
+import type { SshHostEntry } from "./compute/ssh-host-config";
 import type { DecisionModelServicePort } from "./decisions/decision-point";
 import type { DiagnosticsServicePort } from "./diagnostics";
 import { startHostDispatch } from "./dispatch/host";
@@ -38,7 +39,6 @@ import type { LoginServicePort } from "./settings/login";
 import type { ModelSettingsServicePort } from "./settings/models";
 import type { SettingsServicePort } from "./settings/settings";
 import { droneDir, migrateDronePrivateFiles } from "./storage/drone-dir";
-import type { SshHostEntry } from "./tools/ssh";
 import { applyStoredZoteroLocalKey } from "./zotero/local-write";
 
 export type { MemoryServicePort } from "./services/memory-port";

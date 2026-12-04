@@ -60,6 +60,8 @@ export function registerSettingsIpc(
 		setBackgroundReviewerModel: (enabled) => models.setBackgroundReviewerModel(enabled),
 		getSummaryModel: async () => (await models.getSummaryModel()) ?? null,
 		setSummaryModel: (modelRef) => models.setSummaryModel(modelRef),
+		getSearchModel: async () => (await models.getSearchModel()) ?? null,
+		setSearchModel: (modelRef) => models.setSearchModel(modelRef),
 		listSubagents: () => subagents.listAvailable(),
 		startProviderLogin: (loginId, providerId) => login.startLogin(loginId, providerId),
 		cancelProviderLogin: (loginId) => login.cancel(loginId),

@@ -9,11 +9,7 @@ import * as sdk from "../src/session-engine/sdk";
 import { SessionService } from "../src/session-service";
 import { runSubagent } from "../src/tools/subagent/runner";
 
-const childStatusTool = vi.hoisted(() => ({ current: undefined }));
-vi.mock("../src/tools/status", async (original) => {
-	const actual = await original();
-	return { ...actual, makeStatusTool: () => childStatusTool.current ?? actual.makeStatusTool() };
-});
+const childStatusTool = { current: undefined };
 
 it("delivers official notifications from real created/restored sessions and revokes old contexts", async () => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-generic-notify-")));
@@ -113,6 +109,7 @@ it("delivers official notifications from real created/restored sessions and revo
 			),
 		).toHaveLength(2);
 	} finally {
+		childStatusTool.current = undefined;
 		off();
 		for (const entry of backend.registry.list()) await backend.closeSession(entry.session.sessionId);
 		backend.dispose();
@@ -158,7 +155,10 @@ it("forwards real child SDK notifications with child identity through the host e
 	let child;
 	const create = sdk.createAgentSession;
 	vi.spyOn(sdk, "createAgentSession").mockImplementation(async (options) => {
-		const value = await create(options);
+		const nextOptions = childStatusTool.current
+			? { ...options, customTools: [childStatusTool.current, ...(options.customTools ?? [])] }
+			: options;
+		const value = await create(nextOptions);
 		child = value.session;
 		return value;
 	});
@@ -174,7 +174,7 @@ it("forwards real child SDK notifications with child identity through the host e
 			fauxAssistantMessage(fauxToolCall("read", { path })),
 			fauxAssistantMessage("Child completed."),
 		]);
-		// The child gets the host's set_status; this probe replaces it to exercise the child UI context.
+		// Inject a probe tool into the child session to exercise the child UI context.
 		childStatusTool.current = {
 			name: "set_status",
 			label: "Notify child",
@@ -265,6 +265,7 @@ it("forwards real child SDK notifications with child identity through the host e
 			event: { type: "extension_notification", severity: "info", message: "parent still alive" },
 		});
 	} finally {
+		childStatusTool.current = undefined;
 		off();
 		for (const entry of backend.registry.list()) await backend.closeSession(entry.session.sessionId);
 		backend.dispose();

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
-import { basename, isAbsolute, relative, sep } from "node:path";
+import { homedir } from "node:os";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
 	HANDOFF_EXCERPT_MAX,
 	type HandoffDroppedFinding,
@@ -8,8 +9,16 @@ import {
 	type HandoffFinding,
 	type HandoffQuestion,
 } from "@drone/shared";
-import { resolveShowImagePath } from "../tools/show-image";
 import type { CandidateInput } from "./candidates";
+
+const UNICODE_SPACES = /[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000\uFEFF]/g;
+
+function resolveEvidencePath(rawPath: string, cwd: string, home: string = homedir()): string {
+	let p = rawPath.replace(UNICODE_SPACES, " ");
+	if (p === "~") p = home;
+	else if (p.startsWith("~/")) p = join(home, p.slice(2));
+	return isAbsolute(p) ? p : resolve(cwd, p);
+}
 
 /** 模型交来的一条依据（扁平对象：按 kind 取各自的定位字段，宿主再收成判别联合）。 */
 export interface EvidenceInput {
@@ -78,7 +87,7 @@ export const within = (root: string, path: string) => {
 
 /** 解析符号链接后落在范围内的文件 → 相对工作目录的路径；否则 undefined（不区分原因）。 */
 export async function scopedFile(raw: string, scope: EvidenceScope): Promise<string | undefined> {
-	const real = await realpath(resolveShowImagePath(raw, scope.cwd)).catch(() => undefined);
+	const real = await realpath(resolveEvidencePath(raw, scope.cwd)).catch(() => undefined);
 	const cwd = await realpath(scope.cwd).catch(() => undefined);
 	if (!real || !cwd) return undefined;
 	const roots = await Promise.all(scope.roots.map((root) => realpath(root).catch(() => undefined)));
