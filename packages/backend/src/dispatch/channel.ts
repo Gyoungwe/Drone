@@ -1,11 +1,10 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { MESSAGES_FILE, validateTopic } from "@gyoungwe/drone-harness/channel";
 import { BOT_ID_PATTERN } from "../bots/identity";
 import { createLogger } from "../log";
 import { droneDir } from "../storage/drone-dir";
-import { validateTopic } from "../tools/channel-watch/init";
-import { MESSAGES_FILE } from "../tools/channel-watch/post";
 
 const log = createLogger("global-channel");
 

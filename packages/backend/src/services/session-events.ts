@@ -2,6 +2,7 @@ import type { DroneRuntime, SessionEvent } from "@drone/shared";
 import { sanitizeProviderError } from "@drone/shared";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { slimBulkyEvent, slimMessageUpdate } from "../session/event-slim";
+import { bridgeHarnessEntry } from "../session/harness-entry-bridge";
 import type { ModelWaitMonitor } from "../session/model-wait";
 import type { EventRateTracker } from "../session/rates";
 import type { SessionTools } from "../session/skill-toggles";
@@ -42,6 +43,9 @@ export class SessionEventService {
 		const projected = this.deps.projectDelivery ? this.deps.projectDelivery(sessionId, input) : input;
 		if (!projected) return;
 		let event = projected;
+		if (event.type === "entry_appended") {
+			bridgeHarnessEntry(sessionId, event, this.deps.traces, (sid, derived) => this.emit(sid, derived));
+		}
 		this.deps.runtime.knowledge.reviewer?.observe?.(sessionId, event);
 		if (event.type === "auto_retry_start")
 			event = {

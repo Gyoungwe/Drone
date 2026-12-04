@@ -1,6 +1,43 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { registerChannelExtension } from "./channel/index.ts";
+import { registerCloudflareAsk } from "./cloudflare/index.ts";
+import { registerDeliverFiles } from "./deliver-files/index.ts";
+import { registerDeliveryExtension } from "./delivery/index.ts";
+import { registerEvapExtension } from "./evaporation/index.ts";
+import { registerGuardExtension } from "./guards/index.ts";
+import { registerPromptExtension } from "./prompt/index.ts";
+import { registerRecallTool } from "./recall/index.ts";
 import { registerRouter } from "./router/extension.ts";
+import { registerTurnContext } from "./turn-context/index.ts";
+import { resolvePackageHarnessUnits } from "./units.ts";
 
+export { registerChannelExtension } from "./channel/index.ts";
+export { registerCloudflareAsk } from "./cloudflare/index.ts";
+export {
+	DELIVER_TOOL,
+	DELIVERY_CHECK_CHANNEL,
+	type DeliveryCheckRequest,
+	type DeliveryCheckResponse,
+	makeDeliverFilesTool,
+	registerDeliverFiles,
+} from "./deliver-files/index.ts";
+export {
+	DELIVERY_CUSTOM_TYPE,
+	KNOWLEDGE_REVIEW_CHANNEL,
+	type KnowledgeReviewEvent,
+	registerDeliveryExtension,
+} from "./delivery/index.ts";
+export {
+	CONTEXT_EVICTED_EVENT,
+	EVAP_BATCH_ENTRY,
+	type EvapBatchInfo,
+	registerEvapExtension,
+} from "./evaporation/index.ts";
+export {
+	HARNESS_GUARD_CUSTOM_TYPE,
+	HARNESS_REDIRECT_CUSTOM_TYPE,
+	registerGuardExtension,
+} from "./guards/index.ts";
 export {
 	DEFAULT_JEV_MODEL,
 	DEFAULT_JEV_THRESHOLD,
@@ -8,6 +45,16 @@ export {
 	MODEL_SETTINGS_CHANNEL,
 	type ModelSettingsRequest,
 } from "./models/settings.ts";
+export {
+	ANSWER_MODE_CUSTOM_TYPE,
+	HARNESS_CHECKPOINT_CUSTOM_TYPE,
+	HARNESS_CHECKPOINT_ENTRY,
+	HARNESS_CONTRACT_ENTRY,
+	HARNESS_PROMPT_SECTION,
+	HARNESS_UNIT_ENTRY,
+	registerPromptExtension,
+} from "./prompt/index.ts";
+export { makeHarnessRecallTool, redactRecall, registerRecallTool } from "./recall/index.ts";
 export {
 	DEFAULT_POLL_INTERVAL_MS,
 	RESIDENT_SKILLS,
@@ -17,8 +64,31 @@ export {
 export { EXPANDED_ENTRY, type ExpandedRecord } from "./router/expand.ts";
 export { HINT_MESSAGE, HINT_THRESHOLD, registerRouter } from "./router/extension.ts";
 export { CONTRIBUTE_CHANNEL, type ContributeRequest, LOAD_TOOL } from "./router/router.ts";
+export {
+	registerTurnContext,
+	TURN_CONTEXT_CUSTOM_TYPE,
+	TURN_META_ENTRY,
+} from "./turn-context/index.ts";
+export {
+	HARNESS_PACKAGE_UNITS,
+	type HarnessPackageUnit,
+	type HarnessPackageUnitState,
+	resolvePackageHarnessUnits,
+} from "./units.ts";
 
 /** Pi package entry: `pi install <path-to-packages/harness>` loads this with default options. */
 export default function droneHarness(pi: ExtensionAPI): void {
-	registerRouter(pi);
+	const { units } = resolvePackageHarnessUnits();
+	if (units.router) registerRouter(pi);
+	if (units.context) {
+		registerPromptExtension(pi, { familyPrompt: units.familyPrompt });
+		registerTurnContext(pi);
+	}
+	if (units.guard) registerGuardExtension(pi);
+	if (units.delivery) registerDeliveryExtension(pi);
+	if (units.deliverFiles) registerDeliverFiles(pi);
+	if (units.recall) registerRecallTool(pi);
+	if (units.cloudflare) registerCloudflareAsk(pi);
+	if (units.channel) registerChannelExtension(pi);
+	if (units.evap) registerEvapExtension(pi);
 }

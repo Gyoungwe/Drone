@@ -3,10 +3,15 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HandoffReviewFile } from "@drone/shared";
+import { createEventBus } from "@earendil-works/pi-coding-agent";
+import {
+	DELIVERY_CHECK_CHANNEL,
+	type DeliveryCheckRequest,
+	makeDeliverFilesTool,
+} from "@gyoungwe/drone-harness/deliver-files";
 import { BotRuntime } from "../../src/bots/runtime";
 import { DeliveryGate } from "../../src/handoffs/delivery-gate";
 import type { ReportInput } from "../../src/handoffs/evidence";
-import { makeDeliverFilesTool } from "../../src/tools/deliver-files";
 import type { SubagentDefinition } from "../../src/tools/subagent/agents";
 import { SHIPPED_BOTS } from "./bundled-bots";
 import { type TestKeychain, testKeychain } from "./test-keychain";
@@ -79,7 +84,19 @@ export async function gateHost(options: { maxRuns?: number; keychain?: TestKeych
 			finish: (aborted = false) => handle?.finish({ exitCode: 0, artifactPaths: {} }, aborted),
 		};
 	};
-	const deliverTool = makeDeliverFilesTool(new DeliveryGate(bots.handoffs));
+	const bus = createEventBus();
+	const deliveryGate = new DeliveryGate(bots.handoffs);
+	bus.on(DELIVERY_CHECK_CHANNEL, (payload) => {
+		const req = payload as DeliveryCheckRequest;
+		req.claim();
+		void deliveryGate
+			.check(req.paths, req.ref, req.cwd)
+			.then((reviewed) => req.reply({ ok: true, reviewed: Object.fromEntries(reviewed) }))
+			.catch((error: unknown) =>
+				req.reply({ ok: false, error: error instanceof Error ? error.message : String(error) }),
+			);
+	});
+	const deliverTool = makeDeliverFilesTool(bus);
 	const deliver = (files: Array<{ path: string }>, extra: Record<string, unknown> = {}) =>
 		deliverTool.execute(`call-${randomUUID()}`, { files, ...extra } as never, undefined, undefined, {
 			cwd,
