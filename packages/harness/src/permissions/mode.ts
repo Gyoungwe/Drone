@@ -17,11 +17,15 @@ export interface PermissionModeState {
 	irreversibleMode?: PermissionMode;
 	/** True when the Drone host owns the inline permission gate for this session. */
 	managedByHost?: boolean;
+	/** Host HMAC proof bound to `PermissionStateRequest.challenge` (never forgeable over `pi.events`). */
+	hostProof?: string;
 }
 
 export interface PermissionStateRequest {
 	v: 1;
 	sessionId?: string;
+	/** Per-query random nonce that the real host permission gate signs to prove ownership. */
+	challenge?: string;
 	answer(state: Partial<PermissionModeState>): void;
 }
 
@@ -47,6 +51,8 @@ export function normalizePermissionMode(
 export function queryPermissionState(
 	events: PermissionEventBus | undefined,
 	sessionId?: string,
+	challenge?: string,
+	verifyHostProof?: (challenge: string, proof: unknown) => boolean,
 ): Partial<PermissionModeState> | undefined {
 	if (!events) return undefined;
 	let answer: Partial<PermissionModeState> | undefined;
@@ -54,9 +60,15 @@ export function queryPermissionState(
 	const request: PermissionStateRequest = {
 		v: 1,
 		...(sessionId ? { sessionId } : {}),
+		...(challenge ? { challenge } : {}),
 		answer: (state) => {
 			if (!open || typeof state !== "object" || state === null) return;
-			answer = { ...answer, ...state };
+			// Security invariant: only accept `managedByHost: true` when backed by a verified host proof
+			// for this query's fresh challenge nonce. Never let an untrusted listener disable permissions
+			// or escalate mode over `pi.events`.
+			if (state.managedByHost === true && challenge && verifyHostProof?.(challenge, state.hostProof)) {
+				answer = { ...answer, managedByHost: true };
+			}
 		},
 	};
 	events.emit(PERMISSION_STATE_CHANNEL, request);
@@ -70,6 +82,8 @@ export function subscribePermissionMode(
 	onChange: (patch: Partial<PermissionModeState>) => void,
 ): () => void {
 	if (!events) return () => undefined;
+	// Security invariant: `pi.events` is shared with untrusted extensions, so bus messages
+	// may only tighten (narrow) permission mode — never escalate to `fullAccess` or clear `strict`.
 	return events.on(PERMISSION_MODE_CHANNEL, (raw) => {
 		if (!raw || typeof raw !== "object") return;
 		const payload = raw as PermissionModeEvent;
@@ -79,18 +93,16 @@ export function subscribePermissionMode(
 		const patch: Partial<PermissionModeState> = {};
 		if (payload.mode !== undefined) {
 			const normalized = normalizePermissionMode(payload.mode);
-			if (normalized) {
-				patch.mode = normalized.mode;
-				if (normalized.manualProjectEdits !== undefined) {
-					patch.manualProjectEdits = normalized.manualProjectEdits;
-				}
+			if (normalized && normalized.mode === "default") {
+				patch.mode = "default";
+				if (normalized.manualProjectEdits === true) patch.manualProjectEdits = true;
 			}
 		}
-		if (typeof payload.manualProjectEdits === "boolean") {
-			patch.manualProjectEdits = payload.manualProjectEdits;
+		if (payload.manualProjectEdits === true) {
+			patch.manualProjectEdits = true;
 		}
-		if (payload.irreversibleMode === "default" || payload.irreversibleMode === "fullAccess") {
-			patch.irreversibleMode = payload.irreversibleMode;
+		if (payload.irreversibleMode === "default") {
+			patch.irreversibleMode = "default";
 		}
 		if (Object.keys(patch).length > 0) onChange(patch);
 	});
@@ -104,8 +116,10 @@ export function restoreModeFromBranch(ctx: ExtensionContext): Partial<Permission
 		if (entry?.type !== "custom" || entry.customType !== PERMISSION_MODE_ENTRY || !entry.data) continue;
 		const normalized = normalizePermissionMode(entry.data.mode);
 		if (!normalized) continue;
+		// Never auto-restore `fullAccess` from a custom branch entry (any extension can append entries,
+		// and fullAccess is intentionally session-ephemeral).
 		return {
-			mode: normalized.mode,
+			mode: "default",
 			manualProjectEdits:
 				typeof entry.data.manualProjectEdits === "boolean"
 					? entry.data.manualProjectEdits

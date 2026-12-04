@@ -64,6 +64,7 @@ function createBus(): PermissionEventBus {
 
 function createFakePi(events = createBus()) {
 	const hooks = new Map<string, Array<(event: unknown, ctx: ExtensionContext) => unknown>>();
+	const commands = new Map<string, (args: string, ctx: ExtensionContext) => Promise<void> | void>();
 	const pi = {
 		events,
 		on(name: string, fn: (event: unknown, ctx: ExtensionContext) => unknown) {
@@ -71,7 +72,12 @@ function createFakePi(events = createBus()) {
 			list.push(fn);
 			hooks.set(name, list);
 		},
-		registerCommand: () => undefined,
+		registerCommand(
+			name: string,
+			spec: { handler: (args: string, ctx: ExtensionContext) => Promise<void> | void },
+		) {
+			commands.set(name, spec.handler);
+		},
 		appendEntry: () => undefined,
 	} as unknown as ExtensionAPI;
 
@@ -80,6 +86,11 @@ function createFakePi(events = createBus()) {
 		events,
 		async emitSessionStart(ctx: ExtensionContext) {
 			for (const fn of hooks.get("session_start") ?? []) await fn({}, ctx);
+		},
+		async runCommand(name: string, args: string, ctx: ExtensionContext) {
+			const cmd = commands.get(name);
+			if (!cmd) throw new Error(`command not registered: ${name}`);
+			await cmd(args, ctx);
 		},
 		async callTool(
 			toolName: string,
@@ -155,7 +166,12 @@ describe("drone-harness permissions rules & UI fail-closed", () => {
 			block: true,
 		});
 
+		// Forged bus escalation cannot bypass deny rules; only explicit user /mode fullAccess downgrades to audit.
 		fake.events.emit(PERMISSION_MODE_CHANNEL, { v: 1, sessionId: "sess-1", mode: "fullAccess" });
+		expect(await fake.callTool("bash", { command: "rm -rf /tmp/precious-dir" }, ctx)).toMatchObject({
+			block: true,
+		});
+		await fake.runCommand("mode", "fullAccess", ctx);
 		await expect(
 			fake.callTool("bash", { command: "rm -rf /tmp/precious-dir" }, ctx),
 		).resolves.toBeUndefined();
@@ -194,7 +210,7 @@ describe("drone-harness permissions bash-chain, irreversible & bot-guard", () =>
 			await fake.callTool("write", { path: join(project, ".pi", "agents", "evil.md"), content: "x" }, ctx),
 		).toMatchObject({ block: true });
 
-		fake.events.emit(PERMISSION_MODE_CHANNEL, { v: 1, sessionId: "sess-1", mode: "fullAccess" });
+		await fake.runCommand("mode", "fullAccess", ctx);
 		const approvalsBlock = await fake.callTool(
 			"write",
 			{ path: join(agentDir, "drone", "bot-approvals.json"), content: "{}" },

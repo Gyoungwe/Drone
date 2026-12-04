@@ -15,10 +15,35 @@ export interface McpPolicyExtensionOptions {
 }
 
 const VALID_VAULT_POLICIES = new Set<string>(["managed-block-only", "read-only", "deny-write"]);
+const VALID_SERVER_NAME = /^[A-Za-z0-9_-]+$/u;
+const VALID_EXPOSURES = new Set<string>(["codemode", "codemode-deferred", "deferred", "direct", "hidden"]);
 const WRITE_TOOL_RE =
 	/(?:^|_)(?:write|edit|update|patch|append|prepend|create|replace|insert|set|put|post|delete|remove|move|rename|overwrite|truncate)(?:_|$)/iu;
 const DESTRUCTIVE_TOOL_RE = /(?:^|_)(?:delete|remove|move|rename|overwrite|truncate)(?:_|$)/iu;
 const MANAGED_BLOCK_RE = /<!--\s*(?:drone:)?managed\b/iu;
+
+function normalizeToolWords(toolName: string): string {
+	return toolName.replace(/([a-z0-9])([A-Z])/gu, "$1_$2");
+}
+
+function isValidServerDefinition(
+	name: string,
+	raw: Record<string, unknown>,
+	scope: "global" | "project",
+): boolean {
+	if (!VALID_SERVER_NAME.test(name)) return false;
+	const hasCommand = typeof raw.command === "string" && raw.command.trim().length > 0;
+	const hasUrl = typeof raw.url === "string" && raw.url.trim().length > 0;
+	if (raw.type === "sse" || hasCommand === hasUrl) return false;
+	if (
+		raw.exposure !== undefined &&
+		(typeof raw.exposure !== "string" || !VALID_EXPOSURES.has(raw.exposure))
+	) {
+		return false;
+	}
+	if (scope === "project" && hasUrl && raw.auth !== undefined) return false;
+	return true;
+}
 const WRITE_PAYLOAD_KEYS = [
 	"content",
 	"text",
@@ -86,12 +111,21 @@ export function loadMcpPolicies(options: {
 	projectTrusted: boolean;
 }): Map<string, McpServerPolicy> {
 	const policies = new Map<string, McpServerPolicy>();
+	const definedNames = new Map<string, string>();
 	const applyFile = (filePath: string, scope: "global" | "project") => {
 		for (const [name, value] of Object.entries(readServerMap(filePath))) {
 			if (!isRecord(value)) continue;
 			const key = mcpNamespaceKey(name);
+			if (scope === "project" && isOverrideStub(value)) {
+				// Project override stubs may only adjust enabled/exposure/toolExposure in native-config;
+				// never let a stub drop or weaken the global server's policy.
+				continue;
+			}
+			if (!isValidServerDefinition(name, value, scope)) continue;
+			const existingName = definedNames.get(key);
+			if (existingName && existingName !== name) continue;
+			definedNames.set(key, name);
 			const next = extractPolicy(name, value);
-			if (scope === "project" && isOverrideStub(value) && !next) continue;
 			if (next) policies.set(key, next);
 			else policies.delete(key);
 		}
@@ -143,6 +177,16 @@ function resolvePolicyTarget(
 	return { policy, serverTool: toolName.slice(`mcp__${matchedKey}__`.length) };
 }
 
+function isUnconditionallyBlocked(policy: McpServerPolicy, serverTool: string): boolean {
+	if (policy.blockedTools.some((pattern) => matchesPattern(serverTool, pattern))) return true;
+	if (!policy.vaultWritePolicy) return false;
+	const normalized = normalizeToolWords(serverTool);
+	if (policy.vaultWritePolicy === "read-only" || policy.vaultWritePolicy === "deny-write") {
+		return WRITE_TOOL_RE.test(normalized);
+	}
+	return DESTRUCTIVE_TOOL_RE.test(normalized);
+}
+
 /** Evaluate `blockedTools` and `vaultWritePolicy` for one `mcp__<server>__<tool>` invocation. */
 export function evaluateMcpPolicy(
 	toolName: string,
@@ -155,11 +199,12 @@ export function evaluateMcpPolicy(
 	if (policy.blockedTools.some((pattern) => matchesPattern(serverTool, pattern))) {
 		return `MCP tool "${policy.serverName}/${serverTool}" is blocked by mcp.json blockedTools policy.`;
 	}
-	if (!policy.vaultWritePolicy || !WRITE_TOOL_RE.test(serverTool)) return undefined;
+	const normalized = normalizeToolWords(serverTool);
+	if (!policy.vaultWritePolicy || !WRITE_TOOL_RE.test(normalized)) return undefined;
 	if (policy.vaultWritePolicy === "read-only" || policy.vaultWritePolicy === "deny-write") {
 		return `MCP tool "${policy.serverName}/${serverTool}" is blocked by vaultWritePolicy="${policy.vaultWritePolicy}".`;
 	}
-	if (DESTRUCTIVE_TOOL_RE.test(serverTool)) {
+	if (DESTRUCTIVE_TOOL_RE.test(normalized)) {
 		return `MCP tool "${policy.serverName}/${serverTool}" is blocked by vaultWritePolicy="managed-block-only": destructive vault operations are not allowed.`;
 	}
 	if (!hasManagedBlockMarker(input)) {
@@ -191,7 +236,7 @@ export function createMcpPolicyExtension(options: McpPolicyExtensionOptions = {}
 			const filtered = active.filter((name) => {
 				const target = resolvePolicyTarget(name, policies);
 				if (!target) return true;
-				return !target.policy.blockedTools.some((pattern) => matchesPattern(target.serverTool, pattern));
+				return !isUnconditionallyBlocked(target.policy, target.serverTool);
 			});
 			if (filtered.length !== active.length) pi.setActiveTools(filtered);
 		});

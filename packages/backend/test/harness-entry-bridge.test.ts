@@ -98,8 +98,8 @@ describe("harness host event bus channels", () => {
 			cwd: "/tmp/T779a",
 			claim: () => {
 				claimed = true;
+				return vi.fn();
 			},
-			reply: vi.fn(),
 		};
 		bus.emit(DELIVERY_CHECK_CHANNEL, req);
 		expect(claimed).toBe(false);

@@ -126,13 +126,13 @@ function nextStateFromToolResult(
 
 function consumePendingRedirect(
 	state: HarnessGuardState,
-	persist: () => void,
+	applyAndPersist: (next: HarnessGuardState) => void,
 	recordUnit: (action: "redirect" | "block" | "blocked-call") => void,
 ): { next: HarnessGuardState; message: string; blocked: boolean } {
 	const message = guardMessageContent(state);
 	const blocked = state.blocked;
 	const next = { ...state, pending: false };
-	persist();
+	applyAndPersist(next);
 	if (!blocked) recordUnit("redirect");
 	return { next, message, blocked };
 }
@@ -205,8 +205,14 @@ export function registerGuardExtension(pi: ExtensionAPI): void {
 	pi.on("context", (event, ctx) => {
 		const cur = g.getState();
 		if (!cur.pending || !g.sessionId(ctx)) return;
-		const res = consumePendingRedirect(cur, () => g.persist(ctx), g.recordUnit);
-		g.setState(res.next);
+		const res = consumePendingRedirect(
+			cur,
+			(next) => {
+				g.setState(next);
+				g.persist(ctx);
+			},
+			g.recordUnit,
+		);
 		return {
 			messages: [
 				...event.messages,
@@ -231,8 +237,14 @@ export function registerGuardExtension(pi: ExtensionAPI): void {
 		const cur = g.getState();
 		if (!cur.pending || event.outcome !== "completed" || !event.context.canContinue || !g.sessionId(ctx))
 			return;
-		const res = consumePendingRedirect(cur, () => g.persist(ctx), g.recordUnit);
-		g.setState(res.next);
+		const res = consumePendingRedirect(
+			cur,
+			(next) => {
+				g.setState(next);
+				g.persist(ctx);
+			},
+			g.recordUnit,
+		);
 		return {
 			entries: [
 				{

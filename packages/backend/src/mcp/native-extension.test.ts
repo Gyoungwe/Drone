@@ -48,7 +48,12 @@ describe("Pi 1.7 native MCP SDK exports and config loader", () => {
 		await mkdir(join(cwd, ".pi"), { recursive: true });
 		const userRaw = {
 			mcpServers: {
-				echo: { command: "node", args: ["a.js"], blockedTools: ["danger"] },
+				echo: {
+					command: "node",
+					args: ["a.js"],
+					blockedTools: ["danger"],
+					toolExposure: { danger: "direct" },
+				},
 				legacyOff: { command: "node", args: ["b.js"], disabled: true },
 				remote: { url: "https://example.test/mcp", transport: "http", httpTransport: "streamable-http" },
 			},
@@ -84,7 +89,9 @@ describe("Pi 1.7 native MCP SDK exports and config loader", () => {
 		// Disk file is untouched.
 		expect(JSON.parse(await readFile(join(agentDir, "mcp.json"), "utf8"))).toEqual(userRaw);
 	});
+});
 
+describe("McpService project override merging", () => {
 	it("McpService merges Pi native project override-only entries without losing global transport", async () => {
 		const root = await makeTempRoot("service-override-");
 		const agentDir = join(root, "agent");

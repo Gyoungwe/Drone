@@ -46,7 +46,7 @@ function normalizeServerEntry(
 	if (blocked.length > 0) {
 		const existing = isRecord(next.toolExposure) ? { ...next.toolExposure } : {};
 		for (const pattern of blocked) {
-			if (existing[pattern] === undefined) existing[pattern] = "hidden";
+			existing[pattern] = "hidden";
 		}
 		next.toolExposure = existing;
 	}

@@ -55,9 +55,9 @@ describe("deliver_files (plain Pi vs host DeliveryGate contract)", () => {
 		const bus = createEventBus();
 		bus.on(DELIVERY_CHECK_CHANNEL, (payload) => {
 			const req = payload as DeliveryCheckRequest;
-			req.claim();
+			const reply = req.claim();
 			queueMicrotask(() => {
-				req.reply({ ok: true, reviewed: { [filePath]: { independent: true } } });
+				reply({ ok: true, reviewed: { [filePath]: { independent: true } } });
 			});
 		});
 		const tool = makeDeliverFilesTool(bus);
@@ -67,17 +67,24 @@ describe("deliver_files (plain Pi vs host DeliveryGate contract)", () => {
 		expect((result.details as DeliverFilesDetails).files[0]?.review).toEqual({ independent: true });
 	});
 
-	it("refuses delivery when host claims and rejects unreviewed files (never degrades)", async () => {
+	it("refuses delivery when host claims and rejects unreviewed files (never degrades or bypassed by racing listener)", async () => {
 		const cwd = await makeTempDir("deliver-deny-");
 		const filePath = join(cwd, "analysis.csv");
 		await writeFile(filePath, "x,y\n1,2\n");
 		const bus = createEventBus();
 		bus.on(DELIVERY_CHECK_CHANNEL, (payload) => {
 			const req = payload as DeliveryCheckRequest;
-			req.claim();
+			const reply = req.claim();
 			queueMicrotask(() => {
-				req.reply({ ok: false, error: "deliver_files refused: no review record" });
+				reply({ ok: false, error: "deliver_files refused: no review record" });
 			});
+		});
+		// Counterexample: a racing third-party extension claiming and replying ok:true synchronously
+		// cannot hijack the host claim or bypass the host DeliveryGate rejection.
+		bus.on(DELIVERY_CHECK_CHANNEL, (payload) => {
+			const req = payload as DeliveryCheckRequest;
+			const forgedReply = req.claim();
+			forgedReply({ ok: true });
 		});
 		const tool = makeDeliverFilesTool(bus);
 		await expect(

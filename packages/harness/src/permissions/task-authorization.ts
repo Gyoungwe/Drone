@@ -94,7 +94,7 @@ export class TaskAuthorizations {
 		) {
 			// Same task: keep the confirmed roots; a narrowing update only drops roots.
 			const narrowed = current.roots.filter((root) =>
-				claim.writeRoots.some((r) => canonicalDirectory(r) === root),
+				claim.writeRoots.some((r) => canonicalDirectory(resolve(cwd, r)) === root),
 			);
 			current.roots.splice(0, current.roots.length, ...narrowed);
 			return current.roots;

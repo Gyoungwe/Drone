@@ -222,19 +222,18 @@ export function createHostEventBus(deps: SessionExtensionDependencies, cwd: stri
 				!Array.isArray(req.paths) ||
 				typeof req.ref !== "string" ||
 				typeof req.cwd !== "string" ||
-				typeof req.claim !== "function" ||
-				typeof req.reply !== "function"
+				typeof req.claim !== "function"
 			) {
 				return;
 			}
-			req.claim();
+			const reply = req.claim();
 			void deliveryGate
 				.check(req.paths, req.ref, req.cwd)
 				.then((reviewed) => {
-					req.reply?.({ ok: true, reviewed: Object.fromEntries(reviewed) });
+					reply({ ok: true, reviewed: Object.fromEntries(reviewed) });
 				})
 				.catch((error: unknown) => {
-					req.reply?.({ ok: false, error: error instanceof Error ? error.message : String(error) });
+					reply({ ok: false, error: error instanceof Error ? error.message : String(error) });
 				});
 		});
 	}

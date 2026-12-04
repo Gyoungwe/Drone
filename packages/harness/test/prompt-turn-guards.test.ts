@@ -141,6 +141,9 @@ describe("guards extension", () => {
 			messages: Array<{ customType: string }>;
 		};
 		expect(redirect.messages[0]?.customType).toBe(HARNESS_REDIRECT_CUSTOM_TYPE);
+		const latestPersisted = [...appended].reverse().find((entry) => entry.type === HARNESS_GUARD_CUSTOM_TYPE)
+			?.data as { pending?: boolean } | undefined;
+		expect(latestPersisted?.pending).toBe(false);
 
 		fail();
 		fail();

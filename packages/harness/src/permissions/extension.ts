@@ -1,3 +1,4 @@
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type {
@@ -59,6 +60,42 @@ export interface RegisterPermissionsOptions {
 }
 
 const finalChecks = new WeakSet<InlineExtension>();
+const HOST_GATE_SECRET_KEY = Symbol.for("@gyoungwe/drone-harness/host-permission-secret@1");
+
+function hostGateSecret(): Buffer {
+	const holder = globalThis as Record<PropertyKey, unknown>;
+	const existing = holder[HOST_GATE_SECRET_KEY];
+	if (Buffer.isBuffer(existing)) return existing;
+	const secret = randomBytes(32);
+	Object.defineProperty(holder, HOST_GATE_SECRET_KEY, {
+		value: secret,
+		writable: false,
+		configurable: false,
+		enumerable: false,
+	});
+	return secret;
+}
+
+function signHostGateChallenge(challenge: string): string {
+	return createHmac("sha256", hostGateSecret()).update(challenge).digest("hex");
+}
+
+function verifyHostGateProof(challenge: string, proof: unknown): boolean {
+	if (typeof proof !== "string" || proof.length === 0) return false;
+	const expected = Buffer.from(signHostGateChallenge(challenge), "utf8");
+	const actual = Buffer.from(proof, "utf8");
+	return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
+
+function attachHostPermissionStateResponder(events: PermissionEventBus | undefined): () => void {
+	if (!events) return () => undefined;
+	return events.on(PERMISSION_STATE_CHANNEL, (raw) => {
+		const req = raw as Partial<PermissionStateRequest> | null;
+		if (req?.v !== 1 || typeof req.answer !== "function" || typeof req.challenge !== "string") return;
+		if (req.challenge.length < 16) return;
+		req.answer({ managedByHost: true, hostProof: signHostGateChallenge(req.challenge) });
+	});
+}
 
 /**
  * 把复核扩展移到列表末尾（其余顺序不变）。SDK 先加载路径扩展，再按此顺序加载内联扩展，
@@ -75,32 +112,12 @@ function defaultAgentDir(): string {
 	return process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
 }
 
-function createModeAccessors(
-	options: PermissionGateOptions | undefined,
-	pushed: Partial<PermissionModeState>,
-) {
-	const getMode = (): PermissionMode => pushed.mode ?? options?.getMode?.() ?? "default";
-	const manualProjectEdits = (): boolean =>
-		pushed.manualProjectEdits ?? options?.manualProjectEdits?.() ?? false;
+function createModeAccessors(options: PermissionGateOptions | undefined) {
+	const getMode = (): PermissionMode => options?.getMode?.() ?? "default";
+	const manualProjectEdits = (): boolean => options?.manualProjectEdits?.() ?? false;
 	const irreversibleMode = (): PermissionMode =>
-		pushed.irreversibleMode ?? (options?.irreversibleMode ?? options?.getMode)?.() ?? getMode();
+		(options?.irreversibleMode ?? options?.getMode)?.() ?? getMode();
 	return { getMode, manualProjectEdits, irreversibleMode };
-}
-
-function attachHostPermissionEvents(
-	events: PermissionEventBus | undefined,
-	getSessionId: () => string | undefined,
-	pushed: Partial<PermissionModeState>,
-): (() => void)[] {
-	if (!events) return [];
-	return [
-		events.on(PERMISSION_STATE_CHANNEL, (raw) => {
-			const req = raw as Partial<PermissionStateRequest> | null;
-			if (req?.v !== 1 || typeof req.answer !== "function") return;
-			req.answer({ managedByHost: true });
-		}),
-		subscribePermissionMode(events, getSessionId, (patch) => Object.assign(pushed, patch)),
-	];
 }
 
 function applyRestoredMode(modeState: PermissionModeState, ctx: ExtensionContext): void {
@@ -135,14 +152,11 @@ export function makePermissionGateExtensions(
 			const loadWorkspaces = createWorkspacesLoader(agentDir);
 			const audit = new PermissionAuditLog(permissionAuditPath(agentDir));
 			const sessionAllowed = new Set<string>();
-			const pushed: Partial<PermissionModeState> = {};
-			const accessors = createModeAccessors(options, pushed);
-			let currentSessionId: string | undefined;
-			const detach = attachHostPermissionEvents(
-				pi.events as PermissionEventBus | undefined,
-				() => currentSessionId,
-				pushed,
-			);
+			const accessors = createModeAccessors(options);
+			// Respond to `drone:permission.state/v1` only by signing the per-query random challenge nonce
+			// with the process-internal secret so third-party extensions on `pi.events` cannot forge
+			// `managedByHost: true`. Host mode never subscribes to untrusted `drone:permission.mode/v1`.
+			const detachHostState = attachHostPermissionStateResponder(pi.events as PermissionEventBus | undefined);
 			const check = (event: ToolCallEvent, ctx: ExtensionContext) =>
 				evaluatePermissionCall(event, ctx, {
 					agentDir,
@@ -157,9 +171,6 @@ export function makePermissionGateExtensions(
 				});
 			evaluate = check;
 
-			pi.on("session_start", (_event, ctx) => {
-				currentSessionId = ctx.sessionManager?.getSessionId();
-			});
 			pi.on("tool_call", async (event, ctx) => {
 				const result = await check(event, ctx);
 				if (!result) {
@@ -171,7 +182,7 @@ export function makePermissionGateExtensions(
 			pi.on("session_shutdown", () => {
 				approvals.clear();
 				sessionAllowed.clear();
-				for (const off of detach.splice(0)) off();
+				detachHostState();
 			});
 		},
 	};
@@ -185,8 +196,14 @@ export function makePermissionGateExtensions(
 				if (!approval || !evaluate) {
 					return { block: true, reason: `Permission gate did not evaluate this ${event.toolName} call.` };
 				}
-				if (evaluatedText(event.toolName, approval.input) === approval.evaluated) return;
-				return evaluate({ ...event, input: approval.input }, ctx);
+				const currentInput = (event.input ?? {}) as Record<string, unknown>;
+				if (evaluatedText(event.toolName, currentInput) !== approval.evaluated) {
+					return evaluate({ ...event, input: currentInput }, ctx);
+				}
+				if (evaluatedText(event.toolName, approval.input) !== approval.evaluated) {
+					return evaluate({ ...event, input: approval.input }, ctx);
+				}
+				return;
 			});
 		},
 	};
@@ -196,7 +213,8 @@ export function makePermissionGateExtensions(
 
 /**
  * Pure Pi package entry for permission gate + `/mode` + `pi-core:task.authorized` bridge.
- * Yields to a host-owned inline `permission-gate` when `drone:permission.state/v1` answers `managedByHost: true`.
+ * Yields to a host-owned inline `permission-gate` ONLY when `makePermissionGateExtensions`
+ * registered itself on this exact `pi.events` instance (never via untrusted bus replies).
  */
 export function registerPermissions(
 	pi: ExtensionAPI,
@@ -223,13 +241,10 @@ export function registerPermissions(
 		sessionId = ctx.sessionManager?.getSessionId();
 		if (!options?.projectRoot && ctx.cwd) projectRoot = resolve(ctx.cwd);
 		const events = pi.events as PermissionEventBus | undefined;
-		const hostState = queryPermissionState(events, sessionId);
+		const challenge = randomBytes(16).toString("hex");
+		const hostState = queryPermissionState(events, sessionId, challenge, verifyHostGateProof);
 		managedByHost = hostState?.managedByHost === true;
-		if (hostState?.mode) modeState.mode = hostState.mode;
-		if (typeof hostState?.manualProjectEdits === "boolean")
-			modeState.manualProjectEdits = hostState.manualProjectEdits;
-		if (hostState?.irreversibleMode) modeState.irreversibleMode = hostState.irreversibleMode;
-		if (!hostState?.mode) applyRestoredMode(modeState, ctx);
+		applyRestoredMode(modeState, ctx);
 		if (!events) return;
 		detach.push(
 			subscribePermissionMode(

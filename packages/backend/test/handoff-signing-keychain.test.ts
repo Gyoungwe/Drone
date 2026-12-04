@@ -74,12 +74,12 @@ describe("without a usable keychain: delivery & key rotation", () => {
 		const gate = new DeliveryGate(bots.handoffs);
 		bus.on(DELIVERY_CHECK_CHANNEL, (payload) => {
 			const req = payload as import("@gyoungwe/drone-harness/deliver-files").DeliveryCheckRequest;
-			req.claim();
+			const reply = req.claim();
 			void gate
 				.check(req.paths, req.ref, req.cwd)
-				.then((reviewed) => req.reply({ ok: true, reviewed: Object.fromEntries(reviewed) }))
+				.then((reviewed) => reply({ ok: true, reviewed: Object.fromEntries(reviewed) }))
 				.catch((error: unknown) =>
-					req.reply({ ok: false, error: error instanceof Error ? error.message : String(error) }),
+					reply({ ok: false, error: error instanceof Error ? error.message : String(error) }),
 				);
 		});
 		const tool = makeDeliverFilesTool(bus);

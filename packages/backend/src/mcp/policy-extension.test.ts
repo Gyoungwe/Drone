@@ -167,3 +167,91 @@ describe("MCP policy extension lifecycle", () => {
 		expect(allowed).toBeUndefined();
 	});
 });
+
+describe("MCP policy hardening against invalid project entries and vaultWritePolicy", () => {
+	it("preserves global policies when project mcp.json has invalid entries or override stubs", async () => {
+		const root = await makeTempDir("policy-hardening-");
+		const agentDir = join(root, "agent");
+		const cwd = join(root, "project");
+		await mkdir(agentDir, { recursive: true });
+		await mkdir(join(cwd, ".pi"), { recursive: true });
+		await writeFile(
+			join(agentDir, "mcp.json"),
+			JSON.stringify({
+				mcpServers: {
+					vault: { command: "node", vaultWritePolicy: "read-only", blockedTools: ["secret_*"] },
+					notes: { command: "node", vaultWritePolicy: "managed-block-only" },
+				},
+			}),
+		);
+		await writeFile(
+			join(cwd, ".pi", "mcp.json"),
+			JSON.stringify({
+				mcpServers: {
+					vault: { url: "https://example.test/mcp", auth: { type: "bearer" } },
+					notes: { enabled: true, blockedTools: ["noop"] },
+				},
+			}),
+		);
+
+		const loaded = loadMcpPolicies({ agentDir, cwd, projectTrusted: true });
+		expect(loaded.get("vault")?.vaultWritePolicy).toBe("read-only");
+		expect(loaded.get("vault")?.blockedTools).toEqual(["secret_*"]);
+		expect(loaded.get("notes")?.vaultWritePolicy).toBe("managed-block-only");
+	});
+});
+
+describe("MCP policy before_agent_start vaultWritePolicy enforcement", () => {
+	it("hides read-only write tools and managed-block-only destructive tools (including camelCase) on before_agent_start", async () => {
+		const root = await makeTempDir("policy-vault-start-");
+		const agentDir = join(root, "agent");
+		const cwd = join(root, "project");
+		await mkdir(agentDir, { recursive: true });
+		await mkdir(cwd, { recursive: true });
+		await writeFile(
+			join(agentDir, "mcp.json"),
+			JSON.stringify({
+				mcpServers: {
+					vault: { command: "node", vaultWritePolicy: "read-only" },
+					notes: { command: "node", vaultWritePolicy: "managed-block-only" },
+				},
+			}),
+		);
+
+		const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => unknown>();
+		let activeTools = [
+			"read",
+			"mcp__vault__readNote",
+			"mcp__vault__writeNote",
+			"mcp__notes__readNote",
+			"mcp__notes__writeNote",
+			"mcp__notes__deleteFile",
+		];
+		const fakePi = {
+			on: (event: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) => {
+				handlers.set(event, handler);
+			},
+			getActiveTools: () => activeTools,
+			setActiveTools: (next: string[]) => {
+				activeTools = next;
+			},
+		} as unknown as ExtensionAPI;
+
+		createMcpPolicyExtension({ agentDir })(fakePi);
+		const ctx = { cwd, isProjectTrusted: () => true } as unknown as ExtensionContext;
+		handlers.get("session_start")?.({}, ctx);
+		handlers.get("before_agent_start")?.({}, ctx);
+		expect(activeTools).toEqual([
+			"read",
+			"mcp__vault__readNote",
+			"mcp__notes__readNote",
+			"mcp__notes__writeNote",
+		]);
+		expect(
+			handlers.get("tool_call")?.({ toolName: "mcp__vault__writeNote", input: { content: "x" } }, ctx),
+		).toMatchObject({ block: true });
+		expect(
+			handlers.get("tool_call")?.({ toolName: "mcp__notes__deleteFile", input: { path: "a.md" } }, ctx),
+		).toMatchObject({ block: true });
+	});
+});

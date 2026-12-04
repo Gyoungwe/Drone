@@ -24,8 +24,12 @@ export interface DeliveryCheckRequest {
 	paths: string[];
 	ref: string;
 	cwd: string;
-	claim(): void;
-	reply(response: DeliveryCheckResponse): void;
+	/**
+	 * Claim responsibility for checking this delivery synchronously during `emit`.
+	 * Returns a private single-use reply callback for this claimer so another listener on
+	 * `pi.events` cannot race or spoof `{ ok: true }` to bypass the host DeliveryGate.
+	 */
+	claim(): (response: DeliveryCheckResponse) => void;
 }
 
 export const deliverFilesParams = Type.Object({
@@ -68,7 +72,8 @@ export function resolveDeliverPath(rawPath: string, cwd: string, home: string = 
 /**
  * Request host delivery-gate verification over `pi.events` (`drone:delivery-check/v1`).
  * - If no host listener calls `claim()` synchronously (plain Pi), resolves to `{ ok: true }`.
- * - If claimed (Drone host), awaits `reply(response)`. A host rejection is never degraded.
+ * - Each `claim()` receives a private single-use `reply` callback; all claimers must reply
+ *   and any `{ ok: false }` rejects delivery (never degraded or bypassed by another listener).
  */
 async function checkWithHost(
 	events: Pick<EventBus, "emit"> | undefined,
@@ -77,29 +82,36 @@ async function checkWithHost(
 	cwd: string,
 ): Promise<DeliveryCheckResponse> {
 	if (!events) return { ok: true };
-	let claimed = false;
-	let settled = false;
-	let resolveReply!: (response: DeliveryCheckResponse) => void;
-	const pending = new Promise<DeliveryCheckResponse>((res) => {
-		resolveReply = res;
-	});
+	const claims: Promise<DeliveryCheckResponse>[] = [];
 	const request: DeliveryCheckRequest = {
 		v: 1,
 		paths,
 		ref,
 		cwd,
 		claim() {
-			claimed = true;
-		},
-		reply(response) {
-			if (settled) return;
-			settled = true;
-			resolveReply(response);
+			let settled = false;
+			let resolveClaim!: (response: DeliveryCheckResponse) => void;
+			claims.push(
+				new Promise<DeliveryCheckResponse>((res) => {
+					resolveClaim = res;
+				}),
+			);
+			return (response) => {
+				if (settled) return;
+				settled = true;
+				resolveClaim(response);
+			};
 		},
 	};
 	events.emit(DELIVERY_CHECK_CHANNEL, request);
-	if (!claimed) return { ok: true };
-	return pending;
+	if (claims.length === 0) return { ok: true };
+	const responses = await Promise.all(claims);
+	const mergedReviewed: Record<string, { independent: boolean }> = {};
+	for (const response of responses) {
+		if (!response.ok) return response;
+		if (response.reviewed) Object.assign(mergedReviewed, response.reviewed);
+	}
+	return Object.keys(mergedReviewed).length > 0 ? { ok: true, reviewed: mergedReviewed } : { ok: true };
 }
 
 /**
