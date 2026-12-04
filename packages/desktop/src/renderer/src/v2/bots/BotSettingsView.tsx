@@ -8,6 +8,7 @@ import { type BotRow, useBotsStore } from "../../stores/bots";
 import { useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
 import { askConfirm } from "../confirm-store";
+import { WorkbenchShell } from "../shell/WorkbenchShell";
 import "../settings/settings.css";
 import "./bots.css";
 import { BotRail } from "./BotRail";
@@ -169,21 +170,23 @@ export function BotSettingsView() {
 		}
 	};
 	return (
-		<div className="v2-bot-view" data-testid="v2-bot-settings">
-			<BotRail
-				rows={rows}
-				selectedKey={row?.key ?? null}
-				onSelect={(key) => useBotsStore.getState().select(key)}
-				onCreate={() => setCreating(true)}
-			/>
-			{row && <DetailPane key={row.key} row={row} cwd={cwd} />}
-			{creating && (
-				<CreateBotModal
-					busy={busy}
-					onClose={() => setCreating(false)}
-					onCreate={(input) => void create(input)}
+		<WorkbenchShell>
+			<div className="v2-bot-view" data-testid="v2-bot-settings">
+				<BotRail
+					rows={rows}
+					selectedKey={row?.key ?? null}
+					onSelect={(key) => useBotsStore.getState().select(key)}
+					onCreate={() => setCreating(true)}
 				/>
-			)}
-		</div>
+				{row && <DetailPane key={row.key} row={row} cwd={cwd} />}
+				{creating && (
+					<CreateBotModal
+						busy={busy}
+						onClose={() => setCreating(false)}
+						onCreate={(input) => void create(input)}
+					/>
+				)}
+			</div>
+		</WorkbenchShell>
 	);
 }

@@ -1,6 +1,8 @@
+import { useT } from "../../i18n";
 import { StreamBar } from "../settings/parts";
+import { WorkbenchShell } from "../shell/WorkbenchShell";
 import { DocReader } from "./DocReader";
-import { Inspector } from "./Inspector";
+import { InspectorBody, InspectorHeader } from "./Inspector";
 import { KnowledgeList } from "./KnowledgeList";
 import { MemoryLayer } from "./MemoryLayer";
 import { LayerToolbar, PageHead } from "./PageHead";
@@ -16,8 +18,7 @@ import "./knowledge-svg.css";
 import "./knowledge-panels.css";
 
 /**
- * V2「知识与记忆」三层工作台（负责人原型 KnowledgeWikiMemoryView，静态原型：只有示例数据，不接宿主）：
- * 中栏 = 知识库（原料仓 + 原知识阅读器）↔ Wiki 概念网络（弹簧物理图谱 / 词条目录）↔ 记忆；右栏 = 关联溯源。
+ * V2「知识与记忆」三层工作台：统一挂在 WorkbenchShell 下（14px 圆角主框 + 自适应右侧关联溯源栏，无半透明蒙层）。
  */
 
 function LayerBody({ view }: { view: KnView }) {
@@ -28,9 +29,16 @@ function LayerBody({ view }: { view: KnView }) {
 }
 
 export function KnowledgeMemoryView({ initialLayer = "wiki" }: { initialLayer?: CognitiveLayer }) {
+	const t = useT();
 	const view = useKnView(initialLayer);
 	return (
-		<div className="v2-kn" data-testid="knowledge-memory-view">
+		<WorkbenchShell
+			testId="knowledge-memory-view"
+			className="v2-kn"
+			sideLabel={t("memoryPage.v2.inspector.label")}
+			sideHeader={<InspectorHeader view={view} />}
+			side={<InspectorBody view={view} />}
+		>
 			<main className="v2-kn-sheet">
 				<div className="v2-kn-col">
 					<PageHead view={view} />
@@ -41,7 +49,6 @@ export function KnowledgeMemoryView({ initialLayer = "wiki" }: { initialLayer?: 
 					<LayerBody view={view} />
 				</div>
 			</main>
-			<Inspector view={view} />
-		</div>
+		</WorkbenchShell>
 	);
 }

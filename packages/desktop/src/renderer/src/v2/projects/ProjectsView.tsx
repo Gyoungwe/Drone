@@ -7,6 +7,7 @@ import { selectHosts, useComputeStore } from "../../stores/compute";
 import { useProjectsStore } from "../../stores/projects";
 import { startTaskIn } from "../project-actions";
 import { StatusChip } from "../settings/parts";
+import { WorkbenchShell } from "../shell/WorkbenchShell";
 import "../settings/settings.css";
 import "../bots/bots.css";
 import "./projects.css";
@@ -254,42 +255,44 @@ export function ProjectsView() {
 	const { selected, all, rail } = view;
 	const total = all.reduce((sum, g) => sum + g.sessions.length, 0);
 	return (
-		<div className="v2-bot-view v2-proj" data-testid="v2-projects">
-			<ProjectRail
-				rail={rail}
-				selectedCwd={selected?.cwd ?? null}
-				root={workspaceRoot(rail.active.map((g) => g.cwd))}
-				total={total}
-				onSelect={(cwd) => useProjectsStore.getState().select(cwd)}
-				onCreate={() => setCreating(true)}
-			/>
-			<main className="v2-bot-main">
-				{view.loadError && <LoadError error={view.loadError} t={t} />}
-				{selected ? (
-					<ProjectHub
-						key={selected.cwd}
-						group={selected}
-						groups={all}
-						liveOf={view.liveOf}
-						hosts={hosts}
-						archived={selected.cwd in view.archived}
-					/>
-				) : (
-					!view.loadError && (
-						<p className="v2-proj-empty">
-							{t(view.loaded ? "workbench.v2Projects.emptyActive" : "workbench.v2Projects.loading")}
-						</p>
-					)
-				)}
-			</main>
-			{creating && (
-				<CreateProjectModal
-					hosts={hosts}
-					busy={busy}
-					onClose={() => setCreating(false)}
-					onCreate={(i) => void create(i)}
+		<WorkbenchShell>
+			<div className="v2-bot-view v2-proj" data-testid="v2-projects">
+				<ProjectRail
+					rail={rail}
+					selectedCwd={selected?.cwd ?? null}
+					root={workspaceRoot(rail.active.map((g) => g.cwd))}
+					total={total}
+					onSelect={(cwd) => useProjectsStore.getState().select(cwd)}
+					onCreate={() => setCreating(true)}
 				/>
-			)}
-		</div>
+				<main className="v2-bot-main">
+					{view.loadError && <LoadError error={view.loadError} t={t} />}
+					{selected ? (
+						<ProjectHub
+							key={selected.cwd}
+							group={selected}
+							groups={all}
+							liveOf={view.liveOf}
+							hosts={hosts}
+							archived={selected.cwd in view.archived}
+						/>
+					) : (
+						!view.loadError && (
+							<p className="v2-proj-empty">
+								{t(view.loaded ? "workbench.v2Projects.emptyActive" : "workbench.v2Projects.loading")}
+							</p>
+						)
+					)}
+				</main>
+				{creating && (
+					<CreateProjectModal
+						hosts={hosts}
+						busy={busy}
+						onClose={() => setCreating(false)}
+						onCreate={(i) => void create(i)}
+					/>
+				)}
+			</div>
+		</WorkbenchShell>
 	);
 }

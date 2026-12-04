@@ -171,7 +171,7 @@ function ContextMeter({ breakdown, sessionId, t }: { breakdown: ContextBreakdown
 }
 
 /**
- * 右侧栏「上下文」页（T734）：顶部总量条，下面按类别列出分项（token 数与占比），
+ * 右侧栏「上下文」页（T734）：顶部总量条，下面按类别同层列出全部分项（含独立配色 `.tone-memory` 的记忆注入，token 数与占比），
  * 点开一类看各段，再点开一段看原文（按需向宿主取、已脱敏，只在本机显示）。
  * 在 7 种上下文刷新事件之后重读，不轮询。
  */
@@ -185,7 +185,7 @@ export function ContextView() {
 	return (
 		<div className="v2-ctx" data-testid="v2-ctx">
 			<ContextMeter breakdown={breakdown} sessionId={sessionId} t={t} />
-			<ul className="v2-ctx-list">
+			<ul className="v2-ctx-list" data-testid="v2-ctx-list">
 				{breakdown.categories.map((category) => (
 					<CategoryRow key={category.id} sessionId={sessionId} category={category} t={t} />
 				))}

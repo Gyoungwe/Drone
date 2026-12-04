@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { BackgroundNotice } from "../../components/schedule/BackgroundNotice";
 import { useT } from "../../i18n";
 import { StreamBar } from "../settings/parts";
+import { WorkbenchShell } from "../shell/WorkbenchShell";
 import "../settings/settings.css";
 import "../skills/skills.css";
 import { DayHeader, type MonthCursor, MonthGrid } from "./ScheduleCalendar";
@@ -137,37 +138,39 @@ export function SchedulePage() {
 		history: () => <ScheduleHistory rows={history} bots={data.bots} now={now} onOpen={page.setDetail} />,
 	};
 	return (
-		<div className="v2-cap-view" data-testid="v2-schedule">
-			<div className="v2-cap-col">
-				<PageHead onCreate={() => page.setEditor({ kind: "create" })} />
-				<Toolbar
-					tab={page.tab}
-					onTab={page.setTab}
-					counts={{ list: data.items.length, history: history.length }}
-					query={page.query}
-					onQuery={page.setQuery}
-					botId={page.botId}
-					onBot={page.setBotId}
-					bots={editableBots}
-				/>
-				<StreamBar active={trial.running.size > 0 || !data.remote} />
-				<BackgroundNotice bots={data.bots} />
-				{data.error ? (
-					<div className="v2-cap-error" role="alert">
-						{t("schedule.v2.loadFailed", { detail: data.error })}{" "}
-						<button type="button" className="v2-cap-btn is-small" onClick={data.retry}>
-							{t("schedule.v2.retry")}
-						</button>
-					</div>
-				) : (
-					views[page.tab]()
+		<WorkbenchShell>
+			<div className="v2-cap-view" data-testid="v2-schedule">
+				<div className="v2-cap-col">
+					<PageHead onCreate={() => page.setEditor({ kind: "create" })} />
+					<Toolbar
+						tab={page.tab}
+						onTab={page.setTab}
+						counts={{ list: data.items.length, history: history.length }}
+						query={page.query}
+						onQuery={page.setQuery}
+						botId={page.botId}
+						onBot={page.setBotId}
+						bots={editableBots}
+					/>
+					<StreamBar active={trial.running.size > 0 || !data.remote} />
+					<BackgroundNotice bots={data.bots} />
+					{data.error ? (
+						<div className="v2-cap-error" role="alert">
+							{t("schedule.v2.loadFailed", { detail: data.error })}{" "}
+							<button type="button" className="v2-cap-btn is-small" onClick={data.retry}>
+								{t("schedule.v2.retry")}
+							</button>
+						</div>
+					) : (
+						views[page.tab]()
+					)}
+				</div>
+				{page.editor && (
+					<ScheduleEditor target={page.editor} bots={editableBots} onClose={() => page.setEditor(null)} />
 				)}
+				{page.detail && <RunDetailModal row={page.detail} onClose={() => page.setDetail(null)} />}
 			</div>
-			{page.editor && (
-				<ScheduleEditor target={page.editor} bots={editableBots} onClose={() => page.setEditor(null)} />
-			)}
-			{page.detail && <RunDetailModal row={page.detail} onClose={() => page.setDetail(null)} />}
-		</div>
+		</WorkbenchShell>
 	);
 }
 

@@ -1,12 +1,14 @@
 import type { TurnTiming } from "@drone/shared";
 import { useT } from "../../i18n";
 import { formatDuration } from "../../lib/format";
+import { useBotsStore } from "../../stores/bots";
 import { useSessionsStore } from "../../stores/sessions";
 import type { UIToolCall } from "../../stores/transcript";
+import { BotAvatar, resolveBotAvatar } from "../bots/BotAvatar";
 import { Markdown } from "./Markdown";
 import { MetaGroup, type MetaItem } from "./MetaGroup";
 
-/** 助手消息体：元数据（思考/工具，折叠）+ Markdown 正文 + 打字指示器 */
+/** 助手消息体：单行助手头（bot 名 · 模型 · N 步 · N 项产物）+ 元数据 + Markdown 正文 + 打字指示器 */
 export function AssistantMessage({
 	text,
 	thinking,
@@ -15,6 +17,7 @@ export function AssistantMessage({
 	metaInGroup = false,
 	turnTiming,
 	turnStepCount,
+	turnArtifactCount = 0,
 }: {
 	text: string;
 	thinking: string;
@@ -26,29 +29,50 @@ export function AssistantMessage({
 	turnTiming?: TurnTiming;
 	/** Total tool steps observed in this turn, including tools rendered in a neighbouring meta group. */
 	turnStepCount?: number;
+	/** Total deliverables produced in this turn. */
+	turnArtifactCount?: number;
 }) {
 	const t = useT();
 	const model = useSessionsStore((s) => s.currentModel);
+	const mainBot = useBotsStore((s) => s.rows.find((row) => row.bot.main)?.bot);
 	const items: MetaItem[] = [];
 	if (!metaInGroup && (thinking || tools.length > 0)) items.push({ thinking, tools });
+	const steps = turnStepCount ?? tools.length + (thinking ? 1 : 0);
 	const runSummary =
 		turnTiming?.endedAt !== undefined
 			? t("message.runSummary", {
 					duration: formatDuration(turnTiming.endedAt - turnTiming.startedAt),
-					count: turnStepCount ?? tools.length + (thinking ? 1 : 0),
+					count: steps,
 				})
-			: t("message.stepsSummary", { count: turnStepCount ?? tools.length + (thinking ? 1 : 0) });
+			: t("message.stepsSummary", { count: steps });
+	const botLabel = mainBot?.name ?? t("message.assistant");
+	const modelLabel = model?.modelId;
 
 	return (
 		<div className="flex flex-col gap-2">
-			<div className="flex items-center gap-2 text-[11px] text-ink-faint" data-testid="assistant-header">
-				<span
-					className="grid h-5 w-5 place-items-center rounded-full bg-ink text-[10px] text-on-ink"
-					aria-hidden="true"
-				>
-					✦
-				</span>
-				<span className="font-medium text-ink-2">{model?.modelId ?? t("message.assistant")}</span>
+			<div
+				className="flex items-center justify-between gap-2 text-[12px] text-ink-faint"
+				data-testid="assistant-header"
+			>
+				<div className="flex min-w-0 items-center gap-2">
+					{mainBot ? (
+						<BotAvatar kind={resolveBotAvatar(mainBot.avatar, mainBot.name)} size={24} />
+					) : (
+						<span
+							className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-ink text-[10px] text-on-ink"
+							aria-hidden="true"
+						>
+							✦
+						</span>
+					)}
+					<span className="truncate font-semibold text-ink">{botLabel}</span>
+					{modelLabel && <span className="truncate font-mono text-[11px] text-ink-faint">{modelLabel}</span>}
+				</div>
+				{(steps > 0 || turnArtifactCount > 0) && (
+					<span className="shrink-0 font-mono text-[11px] text-ink-faint tabular-nums">
+						{t("message.v2.headerMeta", { steps, artifacts: turnArtifactCount })}
+					</span>
+				)}
 			</div>
 			{(turnTiming || tools.length > 0 || thinking) && (
 				<div className="assistant-run-summary" data-testid="assistant-run-summary">

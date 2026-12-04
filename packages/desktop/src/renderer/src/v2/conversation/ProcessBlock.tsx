@@ -1,11 +1,9 @@
-import { useMemo, useState } from "react";
-import { ChevronDownIcon } from "../../components/icons";
+import { useState } from "react";
 import { useT } from "../../i18n";
-import { HorizonStream } from "./HorizonStream";
 import { useHostPromptStore } from "./host-prompt";
 import type { ProcessStep, RunModel } from "./process-model";
 import { StepKindChip } from "./StepKindChip";
-import { runHeadline, stepStatusText, stepTitle, streamTicks } from "./step-text";
+import { runHeadline, stepStatusText, stepTitle } from "./step-text";
 
 type T = ReturnType<typeof useT>;
 
@@ -83,20 +81,60 @@ function StepRow({
 	);
 }
 
+function DecisionStrip({
+	run,
+	hostPrompt,
+	onInspect,
+	t,
+}: {
+	run: RunModel;
+	hostPrompt: boolean;
+	onInspect?: (stepId: string) => void;
+	t: T;
+}) {
+	if (run.state !== "waiting" && run.state !== "error") return null;
+	const isErr = run.state === "error";
+	const failing = isErr
+		? run.steps.findLast((s) => s.status === "error")
+		: run.steps.findLast((s) => s.status === "active");
+	const title = isErr ? t("message.v2.strip.errorTitle") : t("message.v2.strip.waitingTitle");
+	const desc = isErr
+		? failing?.output || failing?.target || t("message.v2.state.error")
+		: hostPrompt
+			? t("message.v2.step.waitNative")
+			: t("message.v2.step.waitHint");
+	return (
+		<div
+			className={`v2-decision-strip${isErr ? " is-err" : ""}`}
+			role={isErr ? "alert" : "status"}
+			data-testid="v2-decision-strip"
+		>
+			<div className="v2-decision-head">
+				<span>{title}</span>
+				<span className="v2-decision-tag">{t(`message.v2.state.${run.state}`)}</span>
+			</div>
+			<p className="v2-decision-desc">{desc}</p>
+			{onInspect && failing && (
+				<button type="button" className="v2-link-btn is-strong" onClick={() => onInspect(failing.id)}>
+					{t("message.v2.strip.inspectTrace")}
+				</button>
+			)}
+		</div>
+	);
+}
+
 /**
- * 消息流里的过程块（负责人 ProcessBlock 原型）：状态点 + 标题 + 百分比 → 行内流光地平线 →
- * 1px 细线时间轴（种类芯片、进行态 / 完成态标题、等宽对象、耗时）。流光线只在运行 / 等你定时出现，跑完就收起。等你定时节点转琥珀并提示确认卡位置；
- * 运行结束自动收起时间轴（用户手动展开 / 收起后不再自动变）。
+ * 消息流里的过程块：一行摘要 + 2px 进度线（运行中有流光效果）+ 可展开的带徽标步骤列表；
+ * 等待决定或出错时合并成一条提示条。运行结束自动收起步骤列表（用户手动切换后不再自动变）。
  */
 export function ProcessBlock({ run, onInspect }: { run: RunModel; onInspect?: (stepId: string) => void }) {
 	const t = useT();
 	const live = run.state === "running" || run.state === "waiting";
 	const [collapsed, setCollapsed] = useState<boolean | null>(null);
 	const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
-	const ticks = useMemo(() => streamTicks(run), [run]);
-	// 等的是系统授权对话框（插件任务授权）时，提示去对话框确认而不是看下方确认卡
 	const hostPrompt = useHostPromptStore((s) => s.open);
 	const folded = collapsed ?? !live;
+	const pct = Math.round(run.progress * 100);
 	const toggleStep = (id: string) =>
 		setExpanded((prev) => {
 			const next = new Set(prev);
@@ -110,32 +148,26 @@ export function ProcessBlock({ run, onInspect }: { run: RunModel; onInspect?: (s
 			data-testid="v2-process-block"
 			aria-label={t("message.v2.panel.trail")}
 		>
-			<div className="v2-process-head">
+			<button
+				type="button"
+				className="v2-process-head v2-process-toggle"
+				aria-expanded={!folded}
+				onClick={() => setCollapsed(!folded)}
+			>
 				<span className="v2-process-headline">
 					<RunDot state={run.state} />
 					<span className="v2-process-title">{runHeadline(run, t)}</span>
 				</span>
-				<span className="v2-process-tools">
-					<span className={`v2-process-pct${run.state === "done" ? " is-done" : ""}`}>
-						{Math.round(run.progress * 100)}%
-					</span>
-					<button
-						type="button"
-						className="v2-icon-btn"
-						onClick={() => setCollapsed(!folded)}
-						title={folded ? t("message.v2.expand") : t("message.v2.collapse")}
-						aria-label={folded ? t("message.v2.expand") : t("message.v2.collapse")}
-					>
-						<ChevronDownIcon size={14} className={folded ? "-rotate-90" : ""} />
-					</button>
+				<span className={`v2-process-pct is-${run.state}`}>
+					{pct}% {folded ? "▸" : "▾"}
 				</span>
+			</button>
+			<div className="v2-progress-rail" data-testid={live ? "v2-horizon-stream" : "v2-progress-rail"}>
+				<div className={`v2-progress-fill is-${run.state}`} style={{ width: `${pct}%` }}>
+					{run.state === "running" && <div className="v2-progress-shimmer" />}
+				</div>
 			</div>
-			{live && <HorizonStream progress={run.progress} state={run.state} ticks={ticks} />}
-			{run.state === "waiting" && (
-				<p className="v2-process-wait">
-					{hostPrompt ? t("message.v2.step.waitNative") : t("message.v2.step.waitHint")}
-				</p>
-			)}
+			<DecisionStrip run={run} hostPrompt={hostPrompt} onInspect={onInspect} t={t} />
 			{!folded && (
 				<div className="v2-steps">
 					{run.steps.map((step, i) => (

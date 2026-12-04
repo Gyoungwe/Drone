@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { HomeGreeting } from "../../components/chat/EmptyState";
 import { MeadowLine } from "../../components/ui/MeadowLine";
 import { useUiStore } from "../../stores/ui";
+import { WorkbenchShell } from "../shell/WorkbenchShell";
 import { ResearchComposer } from "./ResearchComposer";
 
 /**
@@ -19,14 +20,16 @@ export function HomeBlock() {
 	}, []);
 
 	return (
-		<section className="v2-home" data-testid="v2-home">
-			<div className="v2-home-stack">
-				<HomeGreeting now={now} />
-				<div className="v2-home-input">
-					<ResearchComposer />
-					<MeadowLine className="v2-home-meadow" />
+		<WorkbenchShell>
+			<section className="v2-home" data-testid="v2-home">
+				<div className="v2-home-stack">
+					<HomeGreeting now={now} />
+					<div className="v2-home-input">
+						<ResearchComposer />
+						<MeadowLine className="v2-home-meadow" />
+					</div>
 				</div>
-			</div>
-		</section>
+			</section>
+		</WorkbenchShell>
 	);
 }
