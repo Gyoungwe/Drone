@@ -37,9 +37,8 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 	service.permissions = options.permissions ?? new PermissionSettingsService();
 	service.mcp = new McpService({
 		onServerEnabled: (cwd) => service.reloadMcpSessions(cwd),
-		runtimeBundled: Boolean(options.desktopIntegration?.mcpRuntimePath),
 	});
-	// pi-mcp-adapter ignores legacy `disabled: true` in ~/.pi/agent/mcp.json; rewrite it as `enabled: false`
+	// Pi native MCP honours `enabled: false` (ignoring legacy `disabled: true`); rewrite legacy flags
 	// once at startup so servers the user turned off (or /zotero-setup registered off) really stay off.
 	void service.mcp
 		.normalizeLegacyUserConfig()

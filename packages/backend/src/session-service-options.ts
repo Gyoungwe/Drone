@@ -61,7 +61,5 @@ export interface SessionServiceOptions {
 		/** `node_modules` roots holding the bundled pure Pi extensions (first root that has them wins). */
 		extensionPackageRoots?: string[];
 		additionalPromptTemplatePaths?: string[];
-		/** Entry file of the bundled MCP runtime (pi-mcp-adapter/index.ts); loaded as an extension. */
-		mcpRuntimePath?: string;
 	};
 }

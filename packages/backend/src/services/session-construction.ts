@@ -11,6 +11,8 @@ import { bundlesPiCore } from "../extensions/bundled";
 import { makeHarnessExtension } from "../extensions/harness";
 import type { HarnessHost } from "../extensions/harness-host";
 import { createLogger } from "../log";
+import { createNativeMcpExtension } from "../mcp/native-extension";
+import { createMcpPolicyExtension } from "../mcp/policy-extension";
 import type { PermissionConfirm } from "../permissions/extension";
 import type { ProjectResourceLoader } from "../project/trust-loader";
 import { AskGate } from "../session/ask-gate";
@@ -133,7 +135,13 @@ export class SessionConstructionService {
 			desktop && bundlesPiCore(harness.bundled()) ? { ...harness.deps(), mainIdentity } : harness.deps();
 		const extensionFactories = [
 			createToolSearchExtension(),
-			...(readOnly ? [] : [makeHarnessExtension(harnessDeps, "main")]),
+			...(readOnly
+				? []
+				: [
+						createNativeMcpExtension(),
+						createMcpPolicyExtension(),
+						makeHarnessExtension(harnessDeps, "main"),
+					]),
 		];
 		return {
 			gate,
