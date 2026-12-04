@@ -328,3 +328,14 @@ test("a package the host offers through its catalog is ratcheted too", (context)
 	assert.equal(result.status, 1, result.stderr);
 	assert.match(result.stderr, /hostCatalogEntries: @gyoungwe\/pi-evidence/);
 });
+
+test("missing plugins.lock.json is treated as an empty lock", (context) => {
+	const { root, write, run } = fixture(context);
+	write("package.json", "{}");
+	const findings = collectZeroDomainFindings(root);
+	assert.deepEqual(findings.lockEntries, []);
+	assert.deepEqual(findings.builtinEntries, []);
+	const result = run();
+	assert.equal(result.status, 0, result.stderr);
+	assert.equal(JSON.parse(result.stdout).status, "ZERO");
+});

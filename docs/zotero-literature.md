@@ -64,7 +64,7 @@ Pi-format files accept only `command`, `args`, `env`, `cwd`, `url`, `headers`, `
 }
 ```
 
-Web API credentials are not written into `mcp.json` or injected from Drone settings. MCP and research connectors see only the Web API variables the user sets in the environment: `ZOTERO_API_KEY`, `ZOTERO_LIBRARY_ID` / `ZOTERO_USER_ID`, and `ZOTERO_LIBRARY_TYPE`. Plugin credentials are available to managed pi-research tools only. Set `ZOTERO_LIBRARY_TYPE` to pyzotero's singular spelling (`user` / `group`); pyzotero appends the "s" itself, so plural `users` produces `https://api.zotero.org/userss/<id>` (404) in zotero-mcp / zotero-cli. Drone's own Zotero channels accept both spellings. `.mcp.example.json` shows the adapter-format (`.mcp.json`) equivalent.
+Web API credentials are not written into `mcp.json` or injected from Drone settings. MCP and research connectors see only the Web API variables the user sets in the environment: `ZOTERO_API_KEY`, `ZOTERO_LIBRARY_ID` / `ZOTERO_USER_ID`, and `ZOTERO_LIBRARY_TYPE`. Plugin credentials are available to authorized host-brokered extension requests only. Set `ZOTERO_LIBRARY_TYPE` to pyzotero's singular spelling (`user` / `group`); pyzotero appends the "s" itself, so plural `users` produces `https://api.zotero.org/userss/<id>` (404) in zotero-mcp / zotero-cli. Drone's own Zotero channels accept both spellings. Pi `1.7.0` native MCP reads `mcpServers` directly from `~/.pi/agent/mcp.json` (user scope) or `<project>/.pi/mcp.json` (project scope) using the JSON shape above; the legacy `pi-mcp-adapter` `.mcp.json` / `.mcp.example.json` format is retired.
 
 ## Writing to Zotero
 

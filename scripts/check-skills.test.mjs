@@ -101,7 +101,7 @@ test("collectTools ignores *.test.* and *.spec.* files under src/", () => {
 test("the repository's own skills pass without staged extension packages", () => {
 	const problems = runCheck({
 		skills: ["packages/desktop/resources/skills", "packages/harness/skills"],
-		tools: ["packages", "vendor/plugins"],
+		tools: ["packages"],
 	}).problems;
 	assert.deepEqual(problems, []);
 });
@@ -109,7 +109,7 @@ test("the repository's own skills pass without staged extension packages", () =>
 test("the repository's own skills pass", () => {
 	const problems = runCheck({
 		skills: ["packages/desktop/resources/skills", "packages/harness/skills"],
-		tools: ["packages", "vendor/plugins", "packages/desktop/extension-packages/node_modules/@gyoungwe"],
+		tools: ["packages", "packages/desktop/extension-packages/node_modules/@gyoungwe"],
 	}).problems;
 	assert.deepEqual(problems, []);
 });
