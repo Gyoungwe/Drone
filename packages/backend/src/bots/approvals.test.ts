@@ -7,10 +7,11 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { DispatchServicePort } from "../dispatch/service";
 import { attachPiBotsHostListeners, PI_BOTS_EVENTS } from "../extensions/pi-bots-host";
 import type { PiBotsDefinition, PiBotsStoreLibrary, PiBotsStoreSource } from "../extensions/pi-bots-store";
+import { JsonStore } from "../json-store";
 import { BotService } from "../services/bots";
 import { droneDir } from "../storage/drone-dir";
 import type { KeyProtector } from "../storage/host-signing-key";
-import { BOT_APPROVALS_FILE, type BotApprovalRecord } from "./approvals";
+import { BOT_APPROVALS_FILE, type BotApprovalRecord, BotApprovalStore } from "./approvals";
 import { BotHostRuntime } from "./host-runtime";
 
 const roots: string[] = [];
@@ -381,4 +382,18 @@ it("fails closed without crashing when keyProtector throws during recall or reme
 		),
 	).toEqual({ approved: true });
 	expect(brokenRuntime.isConfirmed(botPath, sha256)).toBe(true);
+});
+
+it("keeps BotApprovalStore write queue healthy after a failed disk write", async () => {
+	const dir = makeTempDir();
+	const store = new BotApprovalStore(dir);
+	const [a, b, sa, sb] = [join(dir, "a.md"), join(dir, "b.md"), "a".repeat(64), "b".repeat(64)];
+	const spy = vi.spyOn(JsonStore.prototype, "write").mockRejectedValueOnce(new Error("EACCES"));
+	try {
+		await Promise.all([store.remember(a, sa, "1".repeat(64)), store.remember(b, sb, "2".repeat(64))]);
+	} finally {
+		spy.mockRestore();
+	}
+	expect(store.hasSignedCandidate(a, sa)).toBe(false);
+	expect(store.hasSignedCandidate(b, sb)).toBe(true);
 });

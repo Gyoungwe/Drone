@@ -123,8 +123,18 @@ export interface BotConfirmationOptions {
  */
 export class BotConfirmations {
 	private readonly confirmed = new Map<string, string>();
+	private readonly revisions = new Map<string, number>();
 
 	constructor(private readonly options: BotConfirmationOptions = {}) {}
+
+	private bumpRevision(file: string): void {
+		this.revisions.set(file, (this.revisions.get(file) ?? 0) + 1);
+	}
+
+	/** 单调版本号：用于检测在途确认弹窗期间该路径是否被 save/approve/forget 变更。 */
+	revision(path: string | undefined): number {
+		return path?.trim() ? (this.revisions.get(resolve(path)) ?? 0) : 0;
+	}
 
 	has(path: string | undefined, digest: string | undefined): boolean {
 		return !!path?.trim() && !!digest?.trim() && this.confirmed.get(resolve(path)) === digest;
@@ -132,12 +142,16 @@ export class BotConfirmations {
 
 	add(path: string, digest: string): void {
 		if (!path.trim() || !digest.trim()) return;
-		this.confirmed.set(resolve(path), digest);
+		const file = resolve(path);
+		this.confirmed.set(file, digest);
+		this.bumpRevision(file);
 	}
 
 	async forget(path: string): Promise<void> {
 		if (!path.trim()) return;
-		this.confirmed.delete(resolve(path));
+		const file = resolve(path);
+		this.confirmed.delete(file);
+		this.bumpRevision(file);
 		const store = this.options.store?.();
 		if (store) await store.forget(path);
 	}

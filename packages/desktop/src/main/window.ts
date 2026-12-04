@@ -5,6 +5,7 @@ import { BrowserWindow, nativeTheme, shell } from "electron";
 
 const __dirname = import.meta.dirname;
 const ALLOWED_EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
+const ALLOWED_SUBFRAME_REDIRECT_PROTOCOLS = new Set(["http:", "https:", "drone-html:"]);
 
 function hasAsciiControlChars(value: string): boolean {
 	for (let i = 0; i < value.length; i += 1) {
@@ -44,6 +45,18 @@ export function isAllowedAppNavigation(
 		}
 		if (target.protocol !== "file:") return false;
 		return resolve(fileURLToPath(target)) === resolve(rendererFilePath);
+	} catch {
+		return false;
+	}
+}
+
+/** 子框架（如侧栏网页预览或 drone-html:// 交互图）重定向仅允许安全协议，且绝不转交系统浏览器外开 */
+export function isAllowedSubframeRedirect(rawUrl: string): boolean {
+	if (typeof rawUrl !== "string" || hasAsciiControlChars(rawUrl)) return false;
+	const trimmed = rawUrl.trim();
+	if (!trimmed) return false;
+	try {
+		return ALLOWED_SUBFRAME_REDIRECT_PROTOCOLS.has(new URL(trimmed).protocol);
 	} catch {
 		return false;
 	}
@@ -120,7 +133,22 @@ export function createWindow(theme: "dark" | "light" = "light", hidden = false):
 	});
 
 	const rendererHtmlPath = join(__dirname, "../renderer/index.html");
-	const guardMainNavigation = (event: Electron.Event, targetUrl: string): void => {
+	const guardMainNavigation = (
+		event: Electron.Event & { isMainFrame?: boolean; url?: string },
+		legacyUrl?: string,
+		_isInPlace?: boolean,
+		legacyIsMainFrame?: boolean,
+	): void => {
+		const targetUrl = typeof event.url === "string" ? event.url : (legacyUrl ?? "");
+		const isMainFrame =
+			typeof event.isMainFrame === "boolean" ? event.isMainFrame : (legacyIsMainFrame ?? true);
+		if (!isMainFrame) {
+			if (!isAllowedSubframeRedirect(targetUrl)) {
+				event.preventDefault();
+				console.warn("[window] blocked subframe redirect:", targetUrl);
+			}
+			return;
+		}
 		if (isAllowedAppNavigation(targetUrl, rendererHtmlPath, process.env.ELECTRON_RENDERER_URL)) return;
 		event.preventDefault();
 		if (isAllowedExternalUrl(targetUrl)) {

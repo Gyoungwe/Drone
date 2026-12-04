@@ -91,6 +91,10 @@ export class BotHostRuntime {
 		return this.confirmations.has(sourcePath, sha256);
 	}
 
+	confirmationRevision(sourcePath: string): number {
+		return this.confirmations.revision(sourcePath);
+	}
+
 	confirm(sourcePath: string, sha256: string): void {
 		this.confirmations.add(sourcePath, sha256);
 		this.notifyConfirmed();

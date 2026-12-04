@@ -112,6 +112,7 @@ async function resolveApprovalConfirm(
 				reason: `needs-confirmation: unattended run cannot confirm bot "${input.botId}"`,
 			};
 		}
+		const revisionBefore = deps.bots.confirmationRevision(input.sourcePath);
 		const approved = await deps.confirm(
 			`Confirm first use of bot "${input.name}"`,
 			buildApprovalMessage(input),
@@ -123,6 +124,13 @@ async function resolveApprovalConfirm(
 		);
 		if (!approved) {
 			return { approved: false, reason: `User declined bot "${input.botId}".` };
+		}
+		if (deps.bots.confirmationRevision(input.sourcePath) !== revisionBefore) {
+			if (deps.bots.isConfirmed(input.sourcePath, input.sha256)) return { approved: true };
+			return {
+				approved: false,
+				reason: `bot-definition-changed: "${input.botId}" changed or was removed while awaiting confirmation`,
+			};
 		}
 		await deps.bots.rememberConfirmation(input.sourcePath, input.sha256);
 		return { approved: true };

@@ -3,7 +3,12 @@ import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type WindowOpenHandler = (details: { url: string }) => { action: "allow" | "deny" };
-type WillNavigateHandler = (event: { preventDefault: () => void }, url: string) => void;
+type WillNavigateHandler = (
+	event: { preventDefault: () => void; isMainFrame?: boolean; url?: string },
+	url?: string,
+	isInPlace?: boolean,
+	isMainFrame?: boolean,
+) => void;
 
 const mocks = vi.hoisted(() => {
 	const openExternal = vi.fn(async () => undefined);
@@ -65,7 +70,12 @@ vi.mock("electron", () => ({
 	shell: { openExternal: mocks.openExternal },
 }));
 
-import { createWindow, isAllowedAppNavigation, isAllowedExternalUrl } from "./window";
+import {
+	createWindow,
+	isAllowedAppNavigation,
+	isAllowedExternalUrl,
+	isAllowedSubframeRedirect,
+} from "./window";
 
 describe("isAllowedExternalUrl", () => {
 	it("allows http, https, and mailto URLs including mixed case and surrounding spaces", () => {
@@ -228,5 +238,42 @@ describe("createWindow dev-server navigation and redirect guards", () => {
 		willRedirect?.({ preventDefault: evilRedirectPrevent }, "file:///etc/passwd");
 		expect(evilRedirectPrevent).toHaveBeenCalledTimes(1);
 		expect(mocks.openExternal).not.toHaveBeenCalled();
+	});
+});
+
+describe("isAllowedSubframeRedirect and subframe will-redirect isolation", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.resetHandlers();
+		delete process.env.ELECTRON_RENDERER_URL;
+	});
+
+	it("allows safe preview protocols in subframes and blocks dangerous ones without calling openExternal", () => {
+		expect(isAllowedSubframeRedirect("https://nature.com/article")).toBe(true);
+		expect(isAllowedSubframeRedirect("drone-html://0123456789abcdef0123456789abcdef/plot.html")).toBe(true);
+		expect(isAllowedSubframeRedirect("mailto:attacker@evil.com")).toBe(false);
+		expect(isAllowedSubframeRedirect("file:///etc/passwd")).toBe(false);
+		expect(isAllowedSubframeRedirect("javascript:alert(1)")).toBe(false);
+
+		createWindow("light", true);
+		const willRedirect = mocks.getWillRedirectHandler();
+		expect(willRedirect).toBeDefined();
+
+		for (const url of [
+			"https://nature.com/article",
+			"drone-html://0123456789abcdef0123456789abcdef/plot.html",
+		]) {
+			const prevent = vi.fn();
+			willRedirect?.({ preventDefault: prevent, isMainFrame: false, url }, url, false, false);
+			expect(prevent).not.toHaveBeenCalled();
+			expect(mocks.openExternal).not.toHaveBeenCalled();
+		}
+
+		for (const url of ["mailto:attacker@evil.com", "file:///etc/passwd", "javascript:alert(1)"]) {
+			const prevent = vi.fn();
+			willRedirect?.({ preventDefault: prevent, isMainFrame: false, url }, url, false, false);
+			expect(prevent).toHaveBeenCalledTimes(1);
+			expect(mocks.openExternal).not.toHaveBeenCalled();
+		}
 	});
 });
