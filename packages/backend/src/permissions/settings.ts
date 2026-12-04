@@ -18,26 +18,24 @@ import type {
 	PermissionSettingsSaveResult,
 	PermissionSettingsSnapshot,
 } from "@drone/shared";
-import { createLogger } from "../log";
-import { permissionAuditPath } from "./audit";
-import { collectBashCandidates } from "./bash-chain";
 import {
+	collectBashCandidates,
 	DEFAULT_PERMISSION_CONFIG,
-	mergeWithDefaults,
-	type PermissionConfig,
-	parseConfig,
-	permissionConfigPath,
-	serializeConfig,
-	validateConfig,
-} from "./config";
-import {
 	evaluateBashCommand,
 	evaluateRules,
 	evaluateSegment,
 	matchPattern,
 	matchTextFor,
+	mergeWithDefaults,
+	type PermissionConfig,
 	type PermissionRules,
-} from "./pattern";
+	parseConfig,
+	permissionAuditPath,
+	permissionConfigPath,
+	serializeConfig,
+	validateConfig,
+} from "@gyoungwe/drone-harness";
+import { createLogger } from "../log";
 
 const log = createLogger("permission-settings");
 

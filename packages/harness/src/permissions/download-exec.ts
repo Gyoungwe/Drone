@@ -1,5 +1,5 @@
-import { extractSubstitutions, splitShellSegments } from "./bash-chain";
-import { base, commandWords, shellWords } from "./command-words";
+import { extractSubstitutions, splitShellSegments } from "./bash-chain.ts";
+import { base, commandWords, shellWords } from "./command-words.ts";
 
 /**
  * Download-then-run (T679): code fetched from the network runs before anyone can read it. Pure; reuses the

@@ -1,7 +1,8 @@
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { BOT_APPROVALS_FILE } from "../bots/approvals";
-import { matchTextFor, toolTargetPath } from "./pattern";
-import { canonicalTarget } from "./task-consent";
+import { matchTextFor, toolTargetPath } from "./pattern.ts";
+import { canonicalTarget } from "./task-consent.ts";
+
+export const BOT_APPROVALS_FILE = "bot-approvals.json";
 
 /**
  * bot 与记忆的写入闸门（与会话权限模式无关，完全放行模式下也生效）：
@@ -29,8 +30,7 @@ async function canonical(path: string): Promise<string> {
 /**
  * 记忆文件夹（T661）：任一项目的 `.pi/memory`、`.pi/pi-core/memory`，以及程序数据目录下的
  * `<agentDir>/memory`（观察库）与 `<agentDir>/pi-core/memory`（pi-core 全局记忆）。
- * write / edit 落在这里一律拦下（记忆工具会记作者、能撤销）。挡不住 bash 拼路径、直接用 sqlite3 改库；
- * 这些改动靠内容摘要在读取时标成「被外部改过」（memory/integrity.ts），不是靠这道闸门。
+ * write / edit 落在这里一律拦下（记忆工具会记作者、能撤销）。
  */
 const folded = process.platform === "darwin" || process.platform === "win32";
 const fold = (path: string) => (folded ? path.toLowerCase() : path);
@@ -55,7 +55,7 @@ async function isMemoryPath(agentDir: string, path: string): Promise<boolean> {
 
 /**
  * 工具调用里任何位置提到确认记录文件即拦下。只是提示性的：变量拼名、通配符等都能绕过；
- * 绕过它也只能改摘要、改不出有效签名（见 bots/approvals.ts），所以不能让定义变得可派发。
+ * 绕过它也只能改摘要、改不出有效签名，所以不能让定义变得可派发。
  */
 export function touchesBotApprovalRecord(toolName: string, input: Record<string, unknown>): boolean {
 	const text = (matchTextFor(toolName, input) ?? JSON.stringify(input)).toLowerCase();

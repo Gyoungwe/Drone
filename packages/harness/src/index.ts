@@ -5,6 +5,7 @@ import { registerDeliverFiles } from "./deliver-files/index.ts";
 import { registerDeliveryExtension } from "./delivery/index.ts";
 import { registerEvapExtension } from "./evaporation/index.ts";
 import { registerGuardExtension } from "./guards/index.ts";
+import { registerPermissions } from "./permissions/extension.ts";
 import { registerPromptExtension } from "./prompt/index.ts";
 import { registerRecallTool } from "./recall/index.ts";
 import { registerRouter } from "./router/extension.ts";
@@ -45,6 +46,7 @@ export {
 	MODEL_SETTINGS_CHANNEL,
 	type ModelSettingsRequest,
 } from "./models/settings.ts";
+export * from "./permissions/index.ts";
 export {
 	ANSWER_MODE_CUSTOM_TYPE,
 	HARNESS_CHECKPOINT_CUSTOM_TYPE,
@@ -91,4 +93,6 @@ export default function droneHarness(pi: ExtensionAPI): void {
 	if (units.cloudflare) registerCloudflareAsk(pi);
 	if (units.channel) registerChannelExtension(pi);
 	if (units.evap) registerEvapExtension(pi);
+	// Security invariant: permissions guard is always registered and never disabled via DRONE_HARNESS_DISABLE.
+	registerPermissions(pi);
 }

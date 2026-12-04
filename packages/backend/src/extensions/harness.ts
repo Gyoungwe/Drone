@@ -3,7 +3,7 @@ import { createLogger } from "../log";
 import type { ExtensionAPI, ExtensionContext, InlineExtension, ToolDefinition } from "../session-engine/sdk";
 import type { HostCredentialVault } from "./credential-vault";
 import type { EventBus, HostEventHub } from "./host-events";
-import type { TaskAuthorizations } from "./task-authorization";
+import { attachTaskAuthorizationListeners, type TaskAuthorizations } from "./task-authorization";
 
 const log = createLogger("harness");
 
@@ -123,37 +123,9 @@ function memoryListeners(bus: EventBus, deps: HarnessDeps, session: Session): ((
 }
 
 function taskListeners(bus: EventBus, deps: HarnessDeps, session: Session): (() => void)[] {
-	return [
-		bus.on("pi-core:task.authorized", (raw) => {
-			if (!isPayload(raw) || raw.sessionId !== session.id) return;
-			const claim = raw.authorization as {
-				taskId?: unknown;
-				writeRoots?: unknown;
-				contractHash?: unknown;
-			} | null;
-			if (claim === null) {
-				deps.authorizations.apply(session.id, session.cwd, null);
-				return;
-			}
-			if (
-				typeof claim?.taskId !== "string" ||
-				typeof claim.contractHash !== "string" ||
-				!Array.isArray(claim.writeRoots) ||
-				!claim.writeRoots.every((root) => typeof root === "string")
-			)
-				return;
-			const roots = deps.authorizations.apply(session.id, session.cwd, {
-				taskId: claim.taskId,
-				contractHash: claim.contractHash,
-				writeRoots: claim.writeRoots as string[],
-			});
-			log.info("task authorization", session.id, { taskId: claim.taskId, roots: roots.length });
-		}),
-		bus.on("pi-core:task.read-check", (raw) => {
-			if (!isPayload(raw) || raw.sessionId !== session.id || typeof raw.path !== "string") return;
-			replyOf(raw)?.(deps.authorizations.allowsRead(session.id, raw.path));
-		}),
-	];
+	return attachTaskAuthorizationListeners(bus, deps.authorizations, session, ({ taskId, roots }) => {
+		log.info("task authorization", session.id, { taskId, roots });
+	});
 }
 
 /**
