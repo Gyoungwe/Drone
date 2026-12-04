@@ -2,60 +2,53 @@
 /**
  * Dual-engine lifecycle hook (Antigravity `.agents/hooks.json` + Claude Code `.claude/settings.json`)
  * for GoogleChrome/modern-web-guidance:
- *   1. SessionStart: throttled (12h) version check & non-blocking auto-update of CLI + global skills.
+ *   1. SessionStart: throttled (12h) version check & auto-update of CLI + global skills.
  *   2. PreToolUse / PostToolUse / Stop: enforces consulting `modern-web-guidance` (search + retrieve)
  *      before editing renderer UI files (`packages/desktop/src/renderer/**`) and verifies edits before stop.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { isMainModule } from "../../scripts/is-main-module.mjs";
+import {
+	extractMwgInvocations,
+	hookEnv,
+	maybeAutoUpdate,
+	readJsonSafe,
+	stateRoot,
+	TWELVE_HOURS_MS,
+	writeJsonSafe,
+} from "./modern-web-guidance-support.mjs";
 
 const REPO_FALLBACK = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
 const UI_PREFIX = "packages/desktop/src/renderer/";
 const UI_EXT_RE = /\.(?:tsx|jsx|css|html)$/;
 const UI_SKIP_RE = /(?:^|\/)(?:__tests__|i18n)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/;
 
-function hookEnv() {
-	const localBin = join(homedir(), ".local", "bin");
-	const curPath = process.env.PATH ?? "";
-	return {
-		...process.env,
-		DISABLE_TELEMETRY: "1",
-		PATH: curPath.includes(localBin) ? curPath : `${localBin}:${curPath}`,
-	};
-}
-
-function stateRoot() {
-	return process.env.DRONE_MWG_STATE_DIR || join(homedir(), ".cache", "drone-modern-web-guidance");
-}
-
-function readJsonSafe(filePath) {
+function canonicalizeNearest(target) {
+	const resolved = resolve(target);
 	try {
-		return JSON.parse(readFileSync(filePath, "utf8"));
+		return realpathSync(resolved);
 	} catch {
-		return null;
+		const parent = dirname(resolved);
+		return parent === resolved ? resolved : join(canonicalizeNearest(parent), basename(resolved));
 	}
 }
 
-function writeJsonSafe(filePath, data) {
-	mkdirSync(dirname(filePath), { recursive: true });
-	writeFileSync(filePath, `${JSON.stringify(data, null, "\t")}\n`, "utf8");
-}
-
 function resolveWorktreeContext(startCwd) {
-	const base = resolve(startCwd || process.env.CLAUDE_PROJECT_DIR || REPO_FALLBACK);
+	const base = canonicalizeNearest(startCwd || process.env.CLAUDE_PROJECT_DIR || REPO_FALLBACK);
 	try {
-		const root = execFileSync("git", ["rev-parse", "--show-toplevel"], {
-			cwd: base,
-			encoding: "utf8",
-			stdio: ["ignore", "pipe", "ignore"],
-		}).trim();
+		const root = canonicalizeNearest(
+			execFileSync("git", ["rev-parse", "--show-toplevel"], {
+				cwd: base,
+				encoding: "utf8",
+				stdio: ["ignore", "pipe", "ignore"],
+			}).trim(),
+		);
 		const headSha = execFileSync("git", ["rev-parse", "HEAD"], {
 			cwd: root,
 			encoding: "utf8",
@@ -68,7 +61,7 @@ function resolveWorktreeContext(startCwd) {
 }
 
 function receiptPath(root) {
-	const digest = createHash("sha256").update(root).digest("hex").slice(0, 16);
+	const digest = createHash("sha256").update(canonicalizeNearest(root)).digest("hex").slice(0, 16);
 	return join(stateRoot(), "receipts", `${digest}.json`);
 }
 
@@ -103,22 +96,18 @@ export function isUiTargetFile(relPath) {
 	return norm.startsWith(UI_PREFIX) && UI_EXT_RE.test(norm) && !UI_SKIP_RE.test(norm);
 }
 
-function canonicalizeNearest(target) {
-	const resolved = resolve(target);
-	try {
-		return realpathSync(resolved);
-	} catch {
-		const parent = dirname(resolved);
-		return parent === resolved ? resolved : join(canonicalizeNearest(parent), basename(resolved));
-	}
-}
-
-function toRepoRelPath(root, rawPath) {
+function toRepoRelPath(root, rawPath, baseDir = root) {
 	if (!rawPath || typeof rawPath !== "string") return "";
-	return relative(canonicalizeNearest(root), canonicalizeNearest(resolve(root, rawPath))).replaceAll(
+	return relative(canonicalizeNearest(root), canonicalizeNearest(resolve(baseDir, rawPath))).replaceAll(
 		"\\",
 		"/",
 	);
+}
+
+function extractToolPath(payload) {
+	const args = payload.toolCall?.args ?? {};
+	const input = payload.tool_input ?? {};
+	return args.Path ?? args.TargetFile ?? args.AbsolutePath ?? input.file_path ?? input.path ?? "";
 }
 
 function uniquePush(list, value) {
@@ -128,16 +117,10 @@ function uniquePush(list, value) {
 function recordToolObservation(ctx, commandLine, filePath) {
 	const receipt = loadReceipt(ctx);
 	let touched = false;
-	if (commandLine && /modern-web-guidance/.test(commandLine)) {
-		for (const m of commandLine.matchAll(
-			/modern-web-guidance(?:\S*)\s+(search|retrieve|legacy-scan)(?:\s+([^\n;&|]+))?/g,
-		)) {
-			const sub = m[1];
-			const arg = (m[2] ?? sub).trim().slice(0, 120);
-			if (sub === "search") uniquePush(receipt.searches, arg);
-			else uniquePush(receipt.retrieves, arg);
-			touched = true;
-		}
+	for (const hit of extractMwgInvocations(commandLine)) {
+		if (hit.sub === "retrieve") uniquePush(receipt.retrieves, hit.arg);
+		else uniquePush(receipt.searches, hit.arg);
+		touched = true;
 	}
 	const normRead = (filePath ?? "").replaceAll("\\", "/");
 	const guideMatch = normRead.match(/modern-web-guidance\/.*guides\/(.+\.md)$/);
@@ -146,82 +129,6 @@ function recordToolObservation(ctx, commandLine, filePath) {
 		touched = true;
 	}
 	if (touched) saveReceipt(ctx, receipt);
-}
-
-function localCliVersion(env) {
-	const res = spawnSync("modern-web-guidance", ["--version"], {
-		env,
-		encoding: "utf8",
-		timeout: 3000,
-	});
-	return res.status === 0 ? res.stdout.trim() : null;
-}
-
-function ensureGeminiSkillLinks() {
-	const srcBase = join(homedir(), ".agents", "skills");
-	const dstBase = join(homedir(), ".gemini", "config", "skills");
-	mkdirSync(dstBase, { recursive: true });
-	for (const name of ["modern-web-guidance", "chrome-extensions"]) {
-		const src = join(srcBase, name);
-		const dst = join(dstBase, name);
-		if (existsSync(src) && !existsSync(dst)) {
-			try {
-				symlinkSync(src, dst);
-			} catch {
-				// Ignore concurrent symlink creation race.
-			}
-		}
-	}
-}
-
-function runUpgradeInstall(env, skillExists) {
-	const regEnv = { ...env, npm_config_registry: "https://registry.npmjs.org" };
-	const npmRes = spawnSync("npm", ["install", "-g", "modern-web-guidance@latest"], {
-		env: regEnv,
-		encoding: "utf8",
-		timeout: 25000,
-	});
-	const skillArgs = skillExists
-		? ["-y", "skills", "update", "modern-web-guidance", "-g", "-y"]
-		: ["-y", "skills", "add", "GoogleChrome/modern-web-guidance", "--skill", "*", "-g", "-a", "*", "-y"];
-	spawnSync("npx", skillArgs, { env: regEnv, encoding: "utf8", timeout: 30000 });
-	ensureGeminiSkillLinks();
-	return npmRes.status === 0;
-}
-
-function maybeAutoUpdate(force = false) {
-	const env = hookEnv();
-	const stateFile = join(stateRoot(), "update-state.json");
-	const intervalMs = Number(process.env.DRONE_MWG_UPDATE_INTERVAL_MS ?? TWELVE_HOURS_MS);
-	const prev = readJsonSafe(stateFile);
-	const skillMd = join(homedir(), ".agents", "skills", "modern-web-guidance", "SKILL.md");
-	const skillExists = existsSync(skillMd);
-	const curVer = localCliVersion(env);
-	if (!force && curVer && skillExists && prev && Date.now() - prev.checkedAt < intervalMs) {
-		return { updated: false, version: curVer, throttled: true };
-	}
-	if (process.env.DRONE_MWG_SKIP_NETWORK === "1") {
-		writeJsonSafe(stateFile, { checkedAt: Date.now(), version: curVer, skippedNetwork: true });
-		return { updated: false, version: curVer, skippedNetwork: true };
-	}
-	const view = spawnSync("npm", ["view", "modern-web-guidance", "version"], {
-		env: { ...env, npm_config_registry: "https://registry.npmjs.org" },
-		encoding: "utf8",
-		timeout: 5000,
-	});
-	const remoteVer = view.status === 0 ? view.stdout.trim() : null;
-	if (!remoteVer) {
-		writeJsonSafe(stateFile, { checkedAt: Date.now(), version: curVer, offline: true });
-		return { updated: false, version: curVer, offline: true };
-	}
-	if (curVer === remoteVer && skillExists) {
-		writeJsonSafe(stateFile, { checkedAt: Date.now(), version: curVer });
-		return { updated: false, version: curVer };
-	}
-	const ok = runUpgradeInstall(env, skillExists);
-	const finalVer = ok ? remoteVer : curVer;
-	writeJsonSafe(stateFile, { checkedAt: Date.now(), version: finalVer, previousVersion: curVer });
-	return { updated: ok, from: curVer, to: remoteVer };
 }
 
 function buildMissingGuidanceMessage(relPath, receipt) {
@@ -256,9 +163,12 @@ function runStopUiVerification(root, uiFiles) {
 	];
 	const failures = [];
 	for (const [cmd, args] of checks) {
-		const res = spawnSync(cmd, args, { cwd: root, env, encoding: "utf8", timeout: 120000 });
+		const res = spawnSync(cmd, args, { cwd: root, env, encoding: "utf8", timeout: 55000 });
 		if (res.status !== 0) {
-			failures.push(`$ ${cmd} ${args.join(" ")}\n${res.stdout ?? ""}${res.stderr ?? ""}`.slice(-3000));
+			const errLine = res.error ? `${res.error.message}\n` : "";
+			failures.push(
+				`$ ${cmd} ${args.join(" ")}\n${errLine}${res.stdout ?? ""}${res.stderr ?? ""}`.slice(-3000),
+			);
 		}
 	}
 	return failures;
@@ -267,6 +177,7 @@ function runStopUiVerification(root, uiFiles) {
 function emitDecision(engine, event, outcome) {
 	if (engine === "claude") {
 		if (outcome.block) console.error(outcome.reason);
+		else if (event === "SessionStart" && outcome.notice) console.log(outcome.notice);
 		process.exit(outcome.block ? 2 : 0);
 	}
 	const agyMap = {
@@ -279,10 +190,19 @@ function emitDecision(engine, event, outcome) {
 	process.stdout.write(`${JSON.stringify(agyMap[event] ?? {})}\n`);
 }
 
+function isToolError(payload) {
+	if (payload.error || payload.is_error) return true;
+	const resp = payload.tool_response;
+	if (resp && typeof resp === "object") {
+		if (resp.is_error) return true;
+		if (typeof resp.exit_code === "number" && resp.exit_code !== 0) return true;
+	}
+	return false;
+}
+
 function handlePreToolUse(engine, ctx, payload) {
-	const rawPath =
-		payload.toolCall?.args?.Path ?? payload.tool_input?.file_path ?? payload.tool_input?.path ?? "";
-	const relPath = toRepoRelPath(ctx.root, rawPath);
+	const baseDir = payload.cwd ? resolve(payload.cwd) : ctx.root;
+	const relPath = toRepoRelPath(ctx.root, extractToolPath(payload), baseDir);
 	if (!isUiTargetFile(relPath)) return emitDecision(engine, "PreToolUse", { block: false });
 	const receipt = loadReceipt(ctx);
 	if (isConfirmed(receipt)) return emitDecision(engine, "PreToolUse", { block: false });
@@ -293,7 +213,12 @@ function handlePreToolUse(engine, ctx, payload) {
 }
 
 function handleStop(engine, ctx, payload) {
-	if (payload.continuationActive || payload.stop_hook_active) {
+	if (
+		payload.continuationActive ||
+		payload.stop_hook_active ||
+		payload.error ||
+		(payload.terminationReason && payload.terminationReason !== "NO_TOOL_CALL")
+	) {
 		return emitDecision(engine, "Stop", { block: false });
 	}
 	const uiFiles = listChangedUiFiles(ctx.root);
@@ -325,11 +250,9 @@ function handleHookInvocation(engine, event, payload) {
 		return emitDecision(engine, event, { block: false, notice });
 	}
 	if (event === "PostToolUse") {
-		if (!payload.error) {
+		if (!isToolError(payload)) {
 			const cmd = payload.toolCall?.args?.CommandLine ?? payload.tool_input?.command ?? "";
-			const fp =
-				payload.toolCall?.args?.Path ?? payload.tool_input?.file_path ?? payload.tool_input?.path ?? "";
-			recordToolObservation(ctx, cmd, fp);
+			recordToolObservation(ctx, cmd, extractToolPath(payload));
 		}
 		return emitDecision(engine, event, { block: false });
 	}
@@ -339,20 +262,21 @@ function handleHookInvocation(engine, event, payload) {
 }
 
 function runCliCommand(values) {
-	const ctx = resolveWorktreeContext(values.cwd);
+	const ctx = resolveWorktreeContext(typeof values.cwd === "string" ? values.cwd : process.cwd());
 	if (values["auto-update"]) {
 		console.log(JSON.stringify(maybeAutoUpdate(Boolean(values.force))));
 		return true;
 	}
 	if (values["ack-trivial"] !== undefined) {
+		const reason = typeof values["ack-trivial"] === "string" ? values["ack-trivial"].trim() : "";
 		const receipt = loadReceipt(ctx);
-		receipt.trivialAck = values["ack-trivial"] || "trivial-ui-edit";
+		receipt.trivialAck = reason || "trivial-ui-edit";
 		console.log(JSON.stringify(saveReceipt(ctx, receipt)));
 		return true;
 	}
-	if (values.record) {
+	if (typeof values.record === "string" && values.record.trim()) {
 		const receipt = loadReceipt(ctx);
-		uniquePush(receipt.retrieves, values.record);
+		uniquePush(receipt.retrieves, values.record.trim());
 		console.log(JSON.stringify(saveReceipt(ctx, receipt)));
 		return true;
 	}
@@ -362,6 +286,17 @@ function runCliCommand(values) {
 		return true;
 	}
 	return false;
+}
+
+function readStdinPayload() {
+	if (process.stdin.isTTY) return {};
+	try {
+		const raw = readFileSync(0, "utf8").trim();
+		const parsed = raw ? JSON.parse(raw) : {};
+		return parsed && typeof parsed === "object" ? parsed : {};
+	} catch {
+		return {};
+	}
 }
 
 function main() {
@@ -379,13 +314,14 @@ function main() {
 		},
 	});
 	if (runCliCommand(values)) return;
-	const raw = process.stdin.isTTY ? "" : readFileSync(0, "utf8").trim();
-	const payload = raw ? (JSON.parse(raw) ?? {}) : {};
-	const engine = values.engine ?? (payload.hook_event_name ? "claude" : "agy");
-	const event = values.event ?? payload.hookEventName ?? payload.hook_event_name ?? "";
+	const payload = readStdinPayload();
+	const engine =
+		typeof values.engine === "string" ? values.engine : payload.hook_event_name ? "claude" : "agy";
+	const event =
+		typeof values.event === "string"
+			? values.event
+			: (payload.hookEventName ?? payload.hook_event_name ?? "");
 	handleHookInvocation(engine, event, payload);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-	main();
-}
+if (isMainModule(import.meta.url)) main();

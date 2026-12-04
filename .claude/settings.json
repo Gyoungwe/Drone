@@ -6,7 +6,7 @@
 					{
 						"type": "command",
 						"command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/modern-web-guidance-hook.mjs\" --engine claude --event SessionStart",
-						"timeout": 30
+						"timeout": 60
 					}
 				]
 			}

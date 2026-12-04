@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
@@ -179,4 +179,217 @@ test("SessionStart runs update check and writes throttled update-state.json", (t
 	assert.equal(statusRes.status, 0);
 	const parsed = JSON.parse(statusRes.stdout);
 	assert.equal(typeof parsed.update?.checkedAt, "number");
+});
+
+test("invoking hook through a symlink still runs and gates UI edits", (t) => {
+	const { root, stateDir } = makeTempGitRepo(t);
+	const linkDir = mkdtempSync(join(tmpdir(), "drone-mwg-link-"));
+	t.after(() => rmSync(linkDir, { recursive: true, force: true }));
+	const linkScript = join(linkDir, "hook-link.mjs");
+	symlinkSync(HOOK_SCRIPT, linkScript);
+
+	const res = spawnSync(process.execPath, [linkScript, "--engine", "agy", "--event", "PreToolUse"], {
+		input: JSON.stringify({
+			cwd: root,
+			toolCall: {
+				name: "edit_file",
+				args: { Path: join(root, "packages/desktop/src/renderer/src/v2/AppV2.tsx") },
+			},
+		}),
+		encoding: "utf8",
+		env: { ...process.env, DRONE_MWG_STATE_DIR: stateDir },
+	});
+	assert.equal(res.status, 0);
+	assert.equal(JSON.parse(res.stdout).decision, "deny");
+});
+
+test("resolves relative paths against subdirectory cwd and unifies symlinked worktree receipts", (t) => {
+	const { root, stateDir } = makeTempGitRepo(t);
+	const desktopDir = join(root, "packages/desktop");
+	mkdirSync(desktopDir, { recursive: true });
+	const aliasDir = mkdtempSync(join(tmpdir(), "drone-mwg-alias-"));
+	t.after(() => rmSync(aliasDir, { recursive: true, force: true }));
+	const rootAlias = join(aliasDir, "repo-link");
+	symlinkSync(realpathSync(root), rootAlias);
+
+	const denied = invokeHook({
+		engine: "agy",
+		event: "PreToolUse",
+		stateDir,
+		payload: {
+			cwd: desktopDir,
+			toolCall: { name: "edit_file", args: { Path: "src/renderer/src/v2/AppV2.tsx" } },
+		},
+	});
+	assert.equal(JSON.parse(denied.stdout).decision, "deny");
+
+	invokeHook({
+		engine: "agy",
+		event: "PostToolUse",
+		stateDir,
+		payload: {
+			cwd: rootAlias,
+			toolCall: { name: "run_command", args: { CommandLine: 'modern-web-guidance retrieve "dialog"' } },
+		},
+	});
+	const allowed = invokeHook({
+		engine: "agy",
+		event: "PreToolUse",
+		stateDir,
+		payload: {
+			cwd: desktopDir,
+			toolCall: { name: "edit_file", args: { Path: "src/renderer/src/v2/AppV2.tsx" } },
+		},
+	});
+	assert.deepEqual(JSON.parse(allowed.stdout), { decision: "allow" });
+});
+
+test("rejects spoofed, flag-only, legacy-scan, and failed retrieve commands", (t) => {
+	const { root, stateDir } = makeTempGitRepo(t);
+	const target = join(root, "packages/desktop/src/renderer/src/v2/Dialog.tsx");
+	for (const cmd of [
+		'echo "modern-web-guidance retrieve dialog"',
+		'rg "modern-web-guidance retrieve" .',
+		"# modern-web-guidance retrieve dialog",
+		"modern-web-guidance retrieve --help",
+		"modern-web-guidance retrieve",
+		"modern-web-guidance retrieve > /tmp/out.md",
+		"modern-web-guidance legacy-scan packages/desktop/src/renderer",
+	]) {
+		invokeHook({
+			engine: "agy",
+			event: "PostToolUse",
+			stateDir,
+			payload: { cwd: root, toolCall: { name: "run_command", args: { CommandLine: cmd } } },
+		});
+	}
+	invokeHook({
+		engine: "claude",
+		event: "PostToolUse",
+		stateDir,
+		payload: {
+			cwd: root,
+			tool_input: { command: 'modern-web-guidance retrieve "dialog"' },
+			tool_response: { is_error: true, exit_code: 1 },
+		},
+	});
+	const denied = invokeHook({
+		engine: "agy",
+		event: "PreToolUse",
+		stateDir,
+		payload: { cwd: root, toolCall: { name: "replace_file_content", args: { TargetFile: target } } },
+	});
+	assert.equal(JSON.parse(denied.stdout).decision, "deny");
+});
+
+test("accepts flag-before-subcommand retrieve and Antigravity view_file guide reads", (t) => {
+	const { root, stateDir } = makeTempGitRepo(t);
+	const target = join(root, "packages/desktop/src/renderer/src/v2/Dialog.tsx");
+	invokeHook({
+		engine: "claude",
+		event: "PostToolUse",
+		stateDir,
+		payload: {
+			cwd: root,
+			tool_input: {
+				command: 'npx -y modern-web-guidance@latest --skill-version 2026_11_26 retrieve "dialog"',
+			},
+			tool_response: { is_error: false, exit_code: 0 },
+		},
+	});
+	const allowedCli = invokeHook({
+		engine: "agy",
+		event: "PreToolUse",
+		stateDir,
+		payload: { cwd: root, toolCall: { name: "replace_file_content", args: { TargetFile: target } } },
+	});
+	assert.deepEqual(JSON.parse(allowedCli.stdout), { decision: "allow" });
+
+	const { root: root2, stateDir: stateDir2 } = makeTempGitRepo(t);
+	invokeHook({
+		engine: "agy",
+		event: "PostToolUse",
+		stateDir: stateDir2,
+		payload: {
+			cwd: root2,
+			toolCall: {
+				name: "view_file",
+				args: { AbsolutePath: "/tmp/modern-web-guidance/guides/html/dialog.md" },
+			},
+		},
+	});
+	const allowedView = invokeHook({
+		engine: "agy",
+		event: "PreToolUse",
+		stateDir: stateDir2,
+		payload: {
+			cwd: root2,
+			toolCall: {
+				name: "edit_file",
+				args: { Path: join(root2, "packages/desktop/src/renderer/src/v2/Dialog.tsx") },
+			},
+		},
+	});
+	assert.deepEqual(JSON.parse(allowedView.stdout), { decision: "allow" });
+});
+
+test("Stop honors non-normal Antigravity termination reasons and Claude stop_hook_active", (t) => {
+	const { root, stateDir } = makeTempGitRepo(t);
+	const uiFile = join(root, "packages/desktop/src/renderer/src/v2/Pane.tsx");
+	mkdirSync(dirname(uiFile), { recursive: true });
+	writeFileSync(uiFile, "export const Pane = () => null;\n", "utf8");
+
+	for (const payload of [
+		{ cwd: root, terminationReason: "USER_CANCELED" },
+		{ cwd: root, terminationReason: "ERROR", error: "boom" },
+	]) {
+		const res = invokeHook({ engine: "agy", event: "Stop", stateDir, payload });
+		assert.equal(JSON.parse(res.stdout).decision, "");
+	}
+	const normalStop = invokeHook({
+		engine: "agy",
+		event: "Stop",
+		stateDir,
+		payload: { cwd: root, terminationReason: "NO_TOOL_CALL", continuationActive: false },
+	});
+	assert.equal(JSON.parse(normalStop.stdout).decision, "continue");
+
+	const claudeGuarded = invokeHook({
+		engine: "claude",
+		event: "Stop",
+		stateDir,
+		payload: { cwd: root, stop_hook_active: true },
+	});
+	assert.equal(claudeGuarded.status, 0);
+});
+
+test("SessionStart throttles recent offline check; hook tolerates malformed stdin and empty CLI flags", (t) => {
+	const { root, stateDir } = makeTempGitRepo(t);
+	mkdirSync(stateDir, { recursive: true });
+	writeFileSync(
+		join(stateDir, "update-state.json"),
+		JSON.stringify({ checkedAt: Date.now(), version: null, offline: true }),
+		"utf8",
+	);
+	const autoRes = spawnSync(process.execPath, [HOOK_SCRIPT, "--auto-update", "--cwd", root], {
+		env: { ...process.env, DRONE_MWG_STATE_DIR: stateDir },
+		encoding: "utf8",
+	});
+	assert.equal(autoRes.status, 0);
+	assert.equal(JSON.parse(autoRes.stdout).throttled, true);
+
+	const badJson = spawnSync(process.execPath, [HOOK_SCRIPT, "--engine", "agy", "--event", "PreToolUse"], {
+		input: "{not-valid-json",
+		encoding: "utf8",
+		env: { ...process.env, DRONE_MWG_STATE_DIR: stateDir },
+	});
+	assert.equal(badJson.status, 0);
+	assert.deepEqual(JSON.parse(badJson.stdout), { decision: "allow" });
+
+	const bareAck = spawnSync(process.execPath, [HOOK_SCRIPT, "--cwd", root, "--ack-trivial"], {
+		env: { ...process.env, DRONE_MWG_STATE_DIR: stateDir },
+		encoding: "utf8",
+	});
+	assert.equal(bareAck.status, 0);
+	assert.equal(JSON.parse(bareAck.stdout).trivialAck, "trivial-ui-edit");
 });
