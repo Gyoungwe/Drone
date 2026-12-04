@@ -28,11 +28,13 @@ it("takes each bundled package from the first root holding it: staged extensions
 	const workspace = modules({ "@gyoungwe/drone-harness": "0.1.0", "@gyoungwe/pi-core": "0.0.1" });
 	const found = readBundledExtensions([staged, workspace]);
 	expect(found.map((pkg) => [pkg.name, pkg.version])).toEqual([
+		["@gyoungwe/drone-harness", "0.1.0"],
 		["@gyoungwe/pi-core", "1.0.0"],
 		["@gyoungwe/pi-research", "2.0.0"],
-		["@gyoungwe/drone-harness", "0.1.0"],
 	]);
-	expect(bundledExtensionPaths(found, "main")).toContain(
+	// Harness must come first in main sessions so its before_agent_start narrows skills before other extensions
+	// read event.systemPrompt.
+	expect(bundledExtensionPaths(found, "main")[0]).toBe(
 		join(workspace, "@gyoungwe/drone-harness", "index.ts"),
 	);
 	// The harness has no read-only entry, so bot children never load the router.

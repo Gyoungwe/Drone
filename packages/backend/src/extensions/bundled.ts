@@ -7,6 +7,10 @@ import { join } from "node:path";
  * come from each installed package's own `pi.extensions`; this list grants no runtime capability.
  */
 export const BUNDLED_EXTENSIONS = [
+	// The harness (capability index, routing, briefs) must load first so its before_agent_start narrows
+	// `systemPromptOptions.skills` before downstream bundled extensions read `event.systemPrompt` and
+	// lock in a forced prompt string.
+	{ name: "@gyoungwe/drone-harness", key: "drone-harness" },
 	{ name: "@gyoungwe/pi-core", key: "pi-core" },
 	{ name: "@gyoungwe/pi-knowledge", key: "pi-knowledge" },
 	{ name: "@gyoungwe/pi-research", key: "pi-research" },
@@ -14,8 +18,6 @@ export const BUNDLED_EXTENSIONS = [
 	{ name: "@gyoungwe/pi-discovery", key: "pi-discovery" },
 	{ name: "@gyoungwe/pi-analysis", key: "pi-analysis" },
 	{ name: "@gyoungwe/pi-evidence", key: "pi-evidence" },
-	// The harness (capability index, routing, briefs) is built in this repo and staged beside them.
-	{ name: "@gyoungwe/drone-harness", key: "drone-harness" },
 ] as const;
 
 export type BundledExtensionName = (typeof BUNDLED_EXTENSIONS)[number]["name"];
