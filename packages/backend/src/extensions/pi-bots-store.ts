@@ -275,10 +275,10 @@ export interface PiBotsStoreLibrary {
 	readHandoff(id: string, agentDir?: string): PiBotsHandoffRecord | undefined;
 	listHandoffs(filter?: PiBotsHandoffFilter, agentDir?: string): PiBotsHandoffRecord[];
 	findLatestReviewHandoff(
-		options?: { rootRunId?: string; files?: readonly string[] },
+		query?: { filePath?: string; runId?: string },
 		agentDir?: string,
 	): PiBotsHandoffRecord | undefined;
-	verifyHandoffFiles(handoff: PiBotsHandoffRecord): { unchanged: boolean; changedFiles: string[] };
+	verifyHandoffFiles(handoff: PiBotsHandoffRecord): { filesUnchanged: boolean; changedFiles: string[] };
 	listRunRecords(filter?: PiBotsRunFilter, agentDir?: string): PiBotsRunRecord[];
 	readRunRecord(runId: string, agentDir?: string): PiBotsRunRecord | undefined;
 	readItems(filter?: PiBotsItemFilter, agentDir?: string): PiBotsItemRecord[];

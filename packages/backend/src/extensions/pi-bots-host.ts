@@ -52,7 +52,8 @@ function attachBundledVerify(bus: EventBus, bots: BotHostRuntime): () => void {
 		const sourcePath =
 			typeof raw.path === "string" ? raw.path : typeof raw.sourcePath === "string" ? raw.sourcePath : "";
 		const sha256 = typeof raw.sha256 === "string" ? raw.sha256 : "";
-		const res = bots.verifyBundled(sourcePath, sha256);
+		const botId = typeof raw.botId === "string" ? raw.botId : undefined;
+		const res = bots.verifyBundled(sourcePath, sha256, botId);
 		raw.reply({
 			verified: res.ok,
 			...(res.error ? { reason: res.error } : {}),

@@ -49,8 +49,8 @@ export class BotHostRuntime {
 		return this.options.piBots.store();
 	}
 
-	verifyBundled(sourcePath: string, sha256: string): BundledVerifyResult {
-		return verifyBundledBotDigest(this.bundled(), sourcePath, sha256);
+	verifyBundled(sourcePath: string, sha256: string, botId?: string): BundledVerifyResult {
+		return verifyBundledBotDigest(this.bundled(), sourcePath, sha256, botId);
 	}
 
 	async readRoster(options: { cwd?: string; projectTrusted?: boolean } = {}): Promise<PiBotsDefinition[]> {
@@ -69,7 +69,7 @@ export class BotHostRuntime {
 		});
 		return roster.map((bot) => {
 			if (!bot.bundled) return bot;
-			const result = this.verifyBundled(bot.sourcePath, bot.sha256);
+			const result = this.verifyBundled(bot.sourcePath, bot.sha256, bot.id);
 			return result.ok
 				? { ...bot, bundledVerified: true }
 				: {

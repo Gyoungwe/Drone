@@ -180,7 +180,9 @@ export async function spawnBotChildSession(
 		getMode: () => effectiveMode,
 		irreversibleMode: () =>
 			effectiveMode === "fullAccess" &&
-			(!req.parentSessionId || deps.parentMode?.(req.parentSessionId) === "fullAccess")
+			req.parentSessionId !== undefined &&
+			req.parentSessionId.length > 0 &&
+			deps.parentMode?.(req.parentSessionId) === "fullAccess"
 				? "fullAccess"
 				: "default",
 	});

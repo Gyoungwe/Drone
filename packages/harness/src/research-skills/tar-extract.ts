@@ -253,11 +253,21 @@ async function streamTarEntries(
 		gnuPath: null,
 		eof: false,
 	};
-	const stream = createReadStream(archivePath).pipe(createGunzip());
-	for await (const chunk of stream) {
-		if (state.eof) continue;
-		state.buffer = Buffer.concat([state.buffer, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)]);
-		await drainTarBuffer(state, shouldReadBody, onEntry);
+	const source = createReadStream(archivePath);
+	const gunzip = createGunzip();
+	source.on("error", (err) => {
+		gunzip.destroy(err);
+	});
+	source.pipe(gunzip);
+	try {
+		for await (const chunk of gunzip) {
+			if (state.eof) continue;
+			state.buffer = Buffer.concat([state.buffer, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)]);
+			await drainTarBuffer(state, shouldReadBody, onEntry);
+		}
+	} finally {
+		source.destroy();
+		gunzip.destroy();
 	}
 	if (state.remaining > 0 || state.metaType !== null || state.buffer.length > 0) {
 		throw new Error("Malformed tar archive: unexpected end of stream");

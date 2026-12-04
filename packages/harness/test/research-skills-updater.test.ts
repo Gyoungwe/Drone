@@ -291,10 +291,26 @@ describe("tar-extract traversal, link, and duplicate counterexamples", () => {
 
 describe("tar-extract hidden-path, malformed-header, and license counterexamples", () => {
 	it("rejects hidden dot-paths, malformed headers, and multiline/empty licenses", async () => {
-		const { resolveSkillLicense } = await import("../src/research-skills/index.ts");
+		const { resolveSkillLicense, scanArchiveSkills, getOfficialResearchSkillSource } = await import(
+			"../src/research-skills/index.ts"
+		);
 		expect(resolveSkillLicense("---\nname: x\nlicense: |\n  Proprietary\n---\n", "MIT")).toBe("");
 		expect(resolveSkillLicense('---\nname: x\nlicense: ""\n---\n', "MIT")).toBe("");
+		expect(resolveSkillLicense("---\nname: x\nlicense: MIT # not actually MIT\n---\n", "MIT")).toBe(
+			"MIT # not actually MIT",
+		);
+		expect(isPermissiveLicense(resolveSkillLicense("---\nname: x\nlicense: \"MIT'\n---\n", "MIT"))).toBe(
+			false,
+		);
 		expect(resolveSkillLicense("---\r\nname: x\r\nlicense: MIT\r\n---\r\n", "Apache-2.0")).toBe("MIT");
+
+		// Missing archive file must propagate ENOENT via promise rejection, not uncaught stream error.
+		await expect(
+			scanArchiveSkills(
+				join(makeTempDir(), "does-not-exist.tar.gz"),
+				getOfficialResearchSkillSource("scientific"),
+			),
+		).rejects.toThrow(/ENOENT/);
 
 		await expect(
 			extractSciTestArchive(

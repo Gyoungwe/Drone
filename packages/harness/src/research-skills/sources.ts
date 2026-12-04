@@ -75,7 +75,10 @@ export function frontmatterField(text: string, field: string): string | null {
 	const match = new RegExp(`^${escaped}:[ \\t]*(.*?)[ \\t]*$`, "mu").exec(block);
 	const raw = match?.[1];
 	if (!raw || raw[0] === "|" || raw[0] === ">") return null;
-	const unquoted = raw.replace(/^["']|["']$/gu, "").trim();
+	const isQuoted =
+		(raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2) ||
+		(raw.startsWith("'") && raw.endsWith("'") && raw.length >= 2);
+	const unquoted = (isQuoted ? raw.slice(1, -1) : raw).trim();
 	return unquoted || null;
 }
 

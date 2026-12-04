@@ -113,6 +113,36 @@ it("verifies bundled digests, enforces approval confirmation, and bridges slots"
 	detach();
 });
 
+it("rejects same-directory symlink aliases and mismatched botId on bundled.verify/v1", async () => {
+	const dir = makeTempDir();
+	const botFile = join(dir, "review.md");
+	const content = "---\nid: review\nname: review\n---\nReview prompt.\n";
+	writeFileSync(botFile, content);
+	const digest = bundledDigest(content);
+	const sameDirAlias = join(dir, "alias.md");
+	symlinkSync(botFile, sameDirAlias);
+	const bots = new BotHostRuntime({
+		agentDir: () => dir,
+		bundled: () => ({ dir, digests: { "alias.md": digest, "review.md": digest } }),
+	});
+	expect(bots.verifyBundled(sameDirAlias, digest)).toMatchObject({ ok: false });
+	const bus = createEventBus();
+	const detach = attachPiBotsHostListeners(bus, {
+		bots,
+		cwd: dir,
+		getModelRuntime: async () => ({}) as never,
+		getSubagentModel: async () => undefined,
+		projectTrusted: () => true,
+	});
+	expect(
+		await request(bus, PI_BOTS_EVENTS.bundledVerify, { botId: "analysis", path: botFile, sha256: digest }),
+	).toMatchObject({ verified: false, ok: false });
+	expect(
+		await request(bus, PI_BOTS_EVENTS.bundledVerify, { botId: "review", path: botFile, sha256: digest }),
+	).toEqual({ verified: true, ok: true });
+	detach();
+});
+
 it("signs and verifies handoff payloads via host keychain", async () => {
 	const dir = makeTempDir();
 	const keychain = {

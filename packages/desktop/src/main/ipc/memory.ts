@@ -4,7 +4,7 @@ import { BrowserWindow } from "electron";
 import { bindContract, type ContractImplementation } from "./bind-contract";
 
 /** 记忆页的改动类方法只接受应用主窗口主框架的调用（插件框架与其它 webContents 被拒）。 */
-const MUTATIONS = new Set<string>(MEMORY_USER_MUTATIONS);
+const MUTATIONS = new Set<string>([...MEMORY_USER_MUTATIONS, "setEnabled", "clear", "remove", "promote"]);
 
 function assertMainFrame(event: unknown, method: string): void {
 	const invokeEvent = event as { sender?: Electron.WebContents; senderFrame?: Electron.WebFrameMain | null };

@@ -41,6 +41,7 @@ export function verifyBundledBotDigest(
 	bundled: BundledBots | undefined,
 	sourcePath: string,
 	sha256: string,
+	botId?: string,
 ): BundledVerifyResult {
 	if (!bundled) {
 		return { ok: false, error: "No bundled bot manifest is configured on this host." };
@@ -55,6 +56,15 @@ export function verifyBundledBotDigest(
 		return { ok: false, error: `Bundled bot path is outside shipped directory: ${sourcePath}` };
 	}
 	const key = rel.replaceAll("\\", "/");
+	if (botId !== undefined) {
+		const normalizedId = botId.trim();
+		if (!normalizedId || key !== `${normalizedId}.md`) {
+			return {
+				ok: false,
+				error: `Bundled bot id "${botId}" does not match manifest path "${key}".`,
+			};
+		}
+	}
 	if (!Object.hasOwn(bundled.digests, key)) {
 		return { ok: false, error: `Bundled bot "${key}" is not listed in the shipped manifest.` };
 	}
@@ -73,6 +83,9 @@ export function verifyBundledBotDigest(
 	const realRel = relative(realRoot, realTarget);
 	if (!realRel || isAbsolute(realRel) || realRel === ".." || realRel.startsWith(`..${sep}`)) {
 		return { ok: false, error: `Bundled bot symlink escapes shipped directory: ${sourcePath}` };
+	}
+	if (realRel.replaceAll("\\", "/") !== key) {
+		return { ok: false, error: `Bundled bot symlink target mismatch: ${sourcePath}` };
 	}
 	let rawContent: string;
 	try {
