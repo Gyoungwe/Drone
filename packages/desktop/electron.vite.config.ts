@@ -22,6 +22,7 @@ const config: UserConfig = {
 			alias: {
 				"@drone/backend": resolve(__dirname, "../backend/src/index.ts"),
 				"@drone/shared/causality": resolve(__dirname, "../shared/src/causality.ts"),
+				"@drone/shared/stable-json": resolve(__dirname, "../shared/src/stable-json.ts"),
 				"@drone/shared": resolve(__dirname, "../shared/src/index.ts"),
 				"@gyoungwe/drone-harness/research-skills": resolve(
 					__dirname,

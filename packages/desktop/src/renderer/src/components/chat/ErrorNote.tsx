@@ -2,6 +2,7 @@ import { ERROR_CODES, errorCardActions, errorCodeOf, findContinuePoint, type UiE
 import { useMemo, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { type MessageKey, useT } from "../../i18n";
+import { formatClock } from "../../lib/format";
 import { useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
 import { useTranscriptStore } from "../../stores/transcript";
@@ -101,7 +102,7 @@ export function ErrorNote({
 		}
 	};
 
-	const meta = `${t(`error.meta.${error.source}`)} · ${formatTime(error.timestamp)}`;
+	const meta = `${t(`error.meta.${error.source}`)} · ${formatClock(error.timestamp)}`;
 	const severityClass =
 		error.severity === "warning" ? "text-warn" : error.severity === "info" ? "text-info" : "text-err";
 
@@ -243,16 +244,4 @@ export function ErrorNote({
 			</div>
 		</details>
 	);
-}
-
-function formatTime(timestamp: number): string {
-	try {
-		return new Date(timestamp).toLocaleTimeString(undefined, {
-			hour: "2-digit",
-			minute: "2-digit",
-			hour12: false,
-		});
-	} catch {
-		return "";
-	}
 }

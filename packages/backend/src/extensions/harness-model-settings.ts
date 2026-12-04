@@ -1,24 +1,15 @@
 import type { EventBus } from "@earendil-works/pi-coding-agent";
+import {
+	type HostModelSettings,
+	MODEL_SETTINGS_CHANNEL,
+	type ModelSettingsRequest,
+} from "@gyoungwe/drone-harness";
 import { createDecisionStore } from "../decisions/store";
 import { createLogger } from "../log";
 
 const log = createLogger("harness");
 
-/**
- * The harness's versioned model-settings request (`MODEL_SETTINGS_CHANNEL` in packages/harness/src/models/
- * settings.ts, which owns the contract). The host only answers; a contract test checks both sides agree.
- */
-export const HARNESS_MODEL_SETTINGS_CHANNEL = "drone:harness/model-settings/v1";
-
-export interface HostModelSettings {
-	jev?: { model?: string; apiKey: string };
-	summaryModel?: string;
-}
-
-interface ModelSettingsRequest {
-	v: 1;
-	answer(settings: HostModelSettings): void;
-}
+export { type HostModelSettings, MODEL_SETTINGS_CHANNEL as HARNESS_MODEL_SETTINGS_CHANNEL };
 
 /** Pi's provider id for TypeSafe's hosted Jev (the decision model's `typesafe-system-one` API). */
 const JEV_PROVIDER = "typesafe";
@@ -61,7 +52,7 @@ export function answerHarnessModelSettings(bus: EventBus, read: () => Promise<Ho
 			(error: unknown) => log.warn("harness model settings not read", { error: String(error) }),
 		);
 	refresh();
-	bus.on(HARNESS_MODEL_SETTINGS_CHANNEL, (request) => {
+	bus.on(MODEL_SETTINGS_CHANNEL, (request) => {
 		if (!isRequest(request)) return;
 		request.answer(latest.value);
 		refresh();

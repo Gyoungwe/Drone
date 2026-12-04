@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { type MessageKey, useT } from "../../i18n";
+import { formatClock, formatDuration, formatTokenCount } from "../../lib/format";
 import type { SubagentRunUi } from "../../stores/transcript";
 import { ChevronDownIcon } from "../icons";
 import { InlineSubagentTranscript } from "./InlineSubagentTranscript";
@@ -23,12 +24,6 @@ function displayName(name: string): string {
 	return name.charAt(0).toUpperCase() + name.slice(1);
 }
 
-function formatTokens(value: number): string {
-	if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-	if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
-	return String(value);
-}
-
 const PHASE_KEYS = {
 	planning: "message.subagent.phase.planning",
 	"literature-search": "message.subagent.phase.literature-search",
@@ -47,16 +42,6 @@ function phaseLabel(t: ReturnType<typeof useT>, phase?: string): string | null {
 	if (!phase) return null;
 	const key = PHASE_KEYS[phase as keyof typeof PHASE_KEYS];
 	return key ? t(key) : phase;
-}
-
-function formatDuration(ms: number): string {
-	const seconds = Math.max(0, Math.floor(ms / 1000));
-	if (seconds < 60) return `${seconds}s`;
-	const minutes = Math.floor(seconds / 60);
-	const rest = seconds % 60;
-	if (minutes < 60) return `${minutes}m ${rest}s`;
-	const hours = Math.floor(minutes / 60);
-	return `${hours}h ${minutes % 60}m`;
 }
 
 function supervisorReasonLabel(t: ReturnType<typeof useT>, reason: string): string {
@@ -234,11 +219,13 @@ function SubagentRunRow({ run }: { run: SubagentRunUi }) {
 					{run.model && <span className="min-w-0 truncate font-mono">{run.model}</span>}
 					{run.handoffId && <span className="shrink-0 font-mono text-ink-dim">#{run.handoffId}</span>}
 					{run.tokens != null && run.tokens > 0 && (
-						<span className="shrink-0">{t("message.subagent.tokens", { n: formatTokens(run.tokens) })}</span>
+						<span className="shrink-0">
+							{t("message.subagent.tokens", { n: formatTokenCount(run.tokens, { kSuffix: "K" }) })}
+						</span>
 					)}
 					{run.startedAt != null && (
 						<span className="shrink-0">
-							{t("message.subagent.runtime", { n: formatDuration(now - run.startedAt) })}
+							{t("message.subagent.runtime", { n: formatDuration(now - run.startedAt, { pad: false }) })}
 						</span>
 					)}
 					{expandable && (
@@ -304,11 +291,6 @@ function SubagentRunRow({ run }: { run: SubagentRunUi }) {
 			{expanded && expandable && <InlineSubagentTranscript run={run} />}
 		</div>
 	);
-}
-
-function formatClock(ts: number): string {
-	const d = new Date(ts);
-	return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
 export function SubagentRunCard({ runs }: { runs: SubagentRunUi[] }) {

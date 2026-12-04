@@ -14,6 +14,7 @@ import {
 	evaporateWire,
 	IMAGE_STUB_TEXT,
 	inspectParts,
+	RESEARCH_CONTEXT_EVICTED_EVENT,
 	readContextManagerMode,
 	readEvapConfig,
 	registerEvapExtension,
@@ -120,7 +121,9 @@ describe("evaporation extension (pi-core:host.context-evicted + drone-evap-batch
 		const appended: Array<{ type: string; data: unknown }> = [];
 		const bus = createEventBus();
 		const evictedEvents: unknown[] = [];
+		const researchEvictedEvents: unknown[] = [];
 		bus.on(CONTEXT_EVICTED_EVENT, (payload) => evictedEvents.push(payload));
+		bus.on(RESEARCH_CONTEXT_EVICTED_EVENT, (payload) => researchEvictedEvents.push(payload));
 
 		const pi = {
 			events: bus,
@@ -165,5 +168,6 @@ describe("evaporation extension (pi-core:host.context-evicted + drone-evap-batch
 		expect(out).toBeDefined();
 		expect(appended.some((e) => e.type === EVAP_BATCH_ENTRY)).toBe(true);
 		expect(evictedEvents).toEqual([{ v: 1, sessionId: "sess-evap", toolCallIds: ["tc-evict-1"] }]);
+		expect(researchEvictedEvents).toEqual([{ v: 1, sessionId: "sess-evap", toolCallIds: ["tc-evict-1"] }]);
 	});
 });

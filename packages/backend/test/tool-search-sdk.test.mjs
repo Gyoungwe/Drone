@@ -9,8 +9,8 @@ import {
 	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
+import { permissionConfigPath } from "@gyoungwe/drone-harness";
 import { afterEach, expect, it, vi } from "vitest";
-import { permissionConfigPath } from "../src/permissions/config";
 import { SessionTraces } from "../src/session/traces";
 import { createToolSearchExtension, TOOL_SEARCH_TOOL_NAME } from "../src/session-engine/sdk";
 import { SessionService } from "../src/session-service";

@@ -1,6 +1,5 @@
+import { type IrreversibleKind, irreversibleCommand, shellWords } from "@gyoungwe/drone-harness";
 import { describe, expect, it } from "vitest";
-import { shellWords } from "../src/permissions/command-words";
-import { type IrreversibleKind, irreversibleCommand } from "../src/permissions/irreversible";
 
 const kindOf = (command: string) => irreversibleCommand(command)?.kind;
 

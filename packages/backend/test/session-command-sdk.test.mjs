@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,7 +59,6 @@ async function setup() {
 	const backend = createBackend({
 		projectTrust: false,
 		webFetch: false,
-		subagentPreferBuiltin: false,
 		desktopIntegration: {
 			appendSystemPrompt: [],
 			additionalExtensionPaths: [extensionPath],
@@ -199,7 +199,15 @@ it("rejects the real handled receipt when durable queue reconciliation cannot be
 	await service.prompt(meta.sessionId, "Start held background response");
 	await vi.waitFor(() => expect(session.isStreaming && faux.state.callCount === 1).toBe(true));
 	const path = inboxPath(session.sessionFile);
-	const obstruction = `${path}.${process.pid}.tmp`;
+	const obstruction = `${path}.fail-sync`;
+	const inbox = inboxFor(session.sessionFile);
+	const origSave = inbox.save.bind(inbox);
+	vi.spyOn(inbox, "save").mockImplementation(() => {
+		if (existsSync(obstruction)) {
+			throw Object.assign(new Error("EISDIR: illegal operation on a directory"), { code: "EISDIR" });
+		}
+		return origSave();
+	});
 	try {
 		await expect(
 			service.prompt(

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { TaskAuthorizations } from "@gyoungwe/drone-harness";
 import { createLogger } from "../log";
 import type { ToolDefinition } from "../session-engine/sdk";
 import { droneDir } from "../storage/drone-dir";
@@ -11,7 +12,6 @@ import { KnowledgeReader } from "./knowledge-reader";
 import { MemoryReceiptLedger } from "./memory-receipts";
 import { PiBotsStoreLoader } from "./pi-bots-store";
 import { PiCoreLibraryLoader } from "./pi-core-library";
-import { TaskAuthorizations } from "./task-authorization";
 
 const log = createLogger("harness");
 

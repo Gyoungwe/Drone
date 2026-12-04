@@ -7,6 +7,7 @@ import type {
 } from "@drone/shared";
 import { type Dispatch, type SetStateAction, useCallback, useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
+import { stripIpcErrorPrefix } from "../../lib/format";
 import { useSessionsStore } from "../../stores/sessions";
 import type { KbData } from "./types";
 import { EMPTY_DATA, noteSections, vaultData } from "./vault-data";
@@ -29,10 +30,7 @@ const GRAPH_LIMIT = 160;
 const RECENT_LIMIT = 40;
 
 const message = (error: unknown) =>
-	(error instanceof Error ? error.message : String(error)).replace(
-		/^Error invoking remote method '[^']+': /,
-		"",
-	);
+	stripIpcErrorPrefix(error instanceof Error ? error.message : String(error));
 
 function read<T>(cwd: string | null, query: KnowledgeReadRequest["query"], input?: unknown): Promise<T> {
 	return getPi().knowledgeRead({

@@ -24,7 +24,7 @@ const isRecord = (value: unknown): value is Json =>
 const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
 
 /** The recorded compute job behind a reproducible artifact of the caller's own project. */
-export function originalJobOf(provenance: unknown, projectId: string): { jobId: string; artifact: Json } {
+function originalJobOf(provenance: unknown, projectId: string): { jobId: string; artifact: Json } {
 	if (!isRecord(provenance) || provenance.reproducibility !== "reproducible")
 		throw new Error("Artifact is not reproducible");
 	const artifact = provenance.artifact;

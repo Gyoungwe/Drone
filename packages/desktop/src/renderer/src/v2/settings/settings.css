@@ -747,7 +747,7 @@
 	.v2-prov-chip .v2-set-chip-dot,
 	.v2-prov-result,
 	.v2-prov-result-dot,
-	.v2-prov-result-dot::after {
+	.v2-prov-result.is-ok .v2-prov-result-dot::after {
 		animation: none;
 	}
 }

@@ -2,6 +2,7 @@ import type { AvailableModel, PermissionMode, SavedTabs, SessionMeta } from "@dr
 import { messagesToUIMessages } from "@drone/shared";
 import { create } from "zustand";
 import { getPi } from "../api";
+import { stripIpcErrorPrefix } from "../lib/format";
 import { optimisticUpdate } from "../lib/optimistic";
 import { clampThinkingLevel } from "../lib/thinking";
 import { COMPOSER_FOCUS_EVENT, useDraftStore } from "./drafts";
@@ -96,10 +97,9 @@ function applyBackendPermissionMode(sessionId: string, mode: PermissionMode): vo
 
 /** toast detail 展示：剥掉 Electron IPC 包装前缀（`Error invoking remote method 'x': Error: `），截断只留首段 */
 function errText(error: unknown): string | undefined {
-	let message = error instanceof Error ? error.message : typeof error === "string" ? error : undefined;
-	if (!message) return undefined;
-	message = message.replace(/^Error invoking remote method '[^']+':\s*/i, "").replace(/^Error:\s*/i, "");
-	return message.length > 140 ? `${message.slice(0, 140)}…` : message;
+	const raw = error instanceof Error ? error.message : typeof error === "string" ? error : undefined;
+	const clean = raw ? stripIpcErrorPrefix(raw) : undefined;
+	return clean && clean.length > 140 ? `${clean.slice(0, 140)}…` : clean;
 }
 
 /** 并发恢复互斥：StrictMode 下 bootstrap effect 会并行调用 restoreTabs */

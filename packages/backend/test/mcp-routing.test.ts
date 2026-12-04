@@ -40,31 +40,4 @@ describe("native MCP host routing and status forwarding", () => {
 		bus.emit(MCP_STATUS_EVENT, snapshot);
 		expect(seen).toEqual([{ cwd: "/tmp/T778/project", status: snapshot }]);
 	});
-
-	it("keeps legacy pi-mcp-adapter/status/v1 listener working during transition", () => {
-		const seen: Array<{ cwd: string; status: McpStatus }> = [];
-		const bus = createHostEventBus(
-			{
-				runtime: {} as SessionExtensionDependencies["runtime"],
-				traces: {} as SessionExtensionDependencies["traces"],
-				getModelRuntime: async () => ({}) as never,
-				getSubagentModel: async () => undefined,
-				onEvent: () => undefined,
-				setMcpStatus: (cwd, status) => seen.push({ cwd, status }),
-			},
-			"/tmp/T778/legacy",
-		);
-		const snapshot: McpStatus = {
-			version: 1,
-			servers: [],
-			totalTools: 0,
-			totalResources: 0,
-			connectedCount: 0,
-			disabledCount: 0,
-			runtime: "running",
-		};
-		bus.emit("pi-mcp-adapter/status/v1", snapshot);
-		expect(seen).toHaveLength(1);
-		expect(seen[0]?.cwd).toBe("/tmp/T778/legacy");
-	});
 });

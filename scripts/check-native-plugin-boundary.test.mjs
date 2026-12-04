@@ -67,4 +67,9 @@ test("a host requiring domain packages cannot receive a clean static result", (c
 	const clear = inventoryNativePluginBoundary(root);
 	assert.equal(clear.status, "STATIC_CLEAR_RUNTIME_UNVERIFIED");
 	assert.equal(clear.runtimeAcceptance, "NOT_RUN");
+
+	rmSync(join(root, "plugins.lock.json"));
+	const withoutLock = inventoryNativePluginBoundary(root);
+	assert.equal(withoutLock.status, "STATIC_CLEAR_RUNTIME_UNVERIFIED");
+	assert.deepEqual(withoutLock.findings, []);
 });

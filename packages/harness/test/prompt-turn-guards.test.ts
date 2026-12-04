@@ -36,16 +36,61 @@ function makeMockPi() {
 	return { pi, handlers, commands, appended };
 }
 
+function makePromptCtx(notify = vi.fn()) {
+	return {
+		model: { provider: "anthropic", id: "claude-sonnet" },
+		sessionManager: { getSessionId: () => "s-prompt", getBranch: () => [] as unknown[] },
+		ui: { notify },
+	};
+}
+
+function makeActiveTaskCtx(baseCtx: ReturnType<typeof makePromptCtx>) {
+	return {
+		...baseCtx,
+		sessionManager: {
+			getSessionId: () => "s-prompt",
+			getBranch: () => [
+				{
+					type: "custom_message",
+					id: "m-task",
+					customType: "drone-task-status",
+					content: "task running",
+					details: {
+						taskView: {
+							version: 2,
+							revision: 1,
+							activeTaskId: "t1",
+							limits: { totalCalls: 10 },
+							tasks: [
+								{
+									id: "t1",
+									goal: "Run DESeq2 analysis",
+									state: "running",
+									budget: { calls: 1 },
+									milestones: [
+										{
+											title: "Export DE table",
+											state: "pending",
+											acceptance: { path: "out/de.csv" },
+										},
+									],
+									operations: [],
+									actions: [],
+								},
+							],
+						},
+					},
+				},
+			],
+		},
+	};
+}
+
 describe("prompt extension (sections injection, /answer-mode, appendEntry)", () => {
 	it("injects into systemPromptOptions.sections without replacing systemPrompt, and supports /answer-mode", async () => {
 		const { pi, handlers, commands, appended } = makeMockPi();
 		registerPromptExtension(pi);
-		const notify = vi.fn();
-		const ctx = {
-			model: { provider: "anthropic", id: "claude-sonnet" },
-			sessionManager: { getSessionId: () => "s-prompt", getBranch: () => [] },
-			ui: { notify },
-		};
+		const ctx = makePromptCtx();
 		handlers.get("session_start")?.({}, ctx);
 
 		// Switch answer-mode to academic
@@ -65,20 +110,32 @@ describe("prompt extension (sections injection, /answer-mode, appendEntry)", () 
 			ctx,
 		);
 		expect(result).toBeUndefined();
+		expect(sections[HARNESS_PROMPT_SECTION]).toContain("Research harness contract:");
 		expect(sections[HARNESS_PROMPT_SECTION]).toContain("Answer mode: academic");
+		expect(sections[HARNESS_PROMPT_SECTION]).not.toContain("Scientific contract:");
+		expect(sections[HARNESS_PROMPT_SECTION]).not.toContain("Response contract:");
+		expect(sections[HARNESS_PROMPT_SECTION]).not.toContain("Harness posture:");
 		expect(appended.some((e) => e.type === HARNESS_CONTRACT_ENTRY)).toBe(true);
-		expect(
-			appended.some(
-				(e) => e.type === HARNESS_UNIT_ENTRY && (e.data as { unit?: string }).unit === "familyPrompt",
-			),
-		).toBe(true);
+		expect(appended.some((e) => e.type === HARNESS_UNIT_ENTRY)).toBe(false);
+	});
 
-		// context appends checkpoint entry and message
-		const ctxResult = handlers.get("context")?.({ messages: [] }, ctx) as {
-			messages: Array<{ customType?: string }>;
+	it("skips empty checkpoint skeleton on ordinary Q&A and injects it when an active TaskView exists", () => {
+		const { pi, handlers, appended } = makeMockPi();
+		registerPromptExtension(pi);
+		const ctx = makePromptCtx();
+		handlers.get("session_start")?.({}, ctx);
+
+		expect(handlers.get("context")?.({ messages: [] }, ctx)).toBeUndefined();
+		expect(appended.some((e) => e.type === HARNESS_CHECKPOINT_ENTRY)).toBe(false);
+
+		const taskCtxResult = handlers.get("context")?.({ messages: [] }, makeActiveTaskCtx(ctx)) as {
+			messages: Array<{ customType?: string; content?: string }>;
 		};
-		expect(ctxResult.messages.at(-1)?.customType).toBe(HARNESS_CHECKPOINT_CUSTOM_TYPE);
+		expect(taskCtxResult.messages.at(-1)?.customType).toBe(HARNESS_CHECKPOINT_CUSTOM_TYPE);
+		expect(taskCtxResult.messages.at(-1)?.content).toContain("Export DE table: out/de.csv");
+		expect(taskCtxResult.messages.at(-1)?.content).toContain("drone-task-status: task running");
 		expect(appended.some((e) => e.type === HARNESS_CHECKPOINT_ENTRY)).toBe(true);
+		expect(appended.some((e) => e.type === HARNESS_UNIT_ENTRY)).toBe(false);
 	});
 });
 

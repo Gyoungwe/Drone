@@ -1,6 +1,7 @@
 import type { SubagentPanelRun } from "@drone/shared";
 import { useState } from "react";
 import { useT } from "../../i18n";
+import { formatClock, formatDuration, formatTokenCount } from "../../lib/format";
 import { COMPOSER_FOCUS_EVENT, useDraftStore } from "../../stores/drafts";
 import type { SubagentRunUi } from "../../stores/transcript";
 import { ChevronDownIcon } from "../icons";
@@ -8,26 +9,6 @@ import { citeRunText } from "../panel/subagents-form";
 import { Button } from "../ui/Button";
 import { InlineSubagentTranscript } from "./InlineSubagentTranscript";
 import { SubagentAvatar } from "./SubagentAvatar";
-
-function formatTokens(value: number): string {
-	if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-	if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
-	return String(value);
-}
-
-function formatDuration(ms: number): string {
-	const seconds = Math.max(0, Math.floor(ms / 1000));
-	if (seconds < 60) return `${seconds}s`;
-	const minutes = Math.floor(seconds / 60);
-	const rest = seconds % 60;
-	if (minutes < 60) return `${minutes}m ${rest}s`;
-	return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-}
-
-function formatClock(ts: number): string {
-	const d = new Date(ts);
-	return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
 
 /**
  * 面板派发运行的结果卡（聊天里同一张卡在完成时换成这张）：头像眯眼笑 + 摘要 + 引用到输入框 +
@@ -37,7 +18,8 @@ function formatClock(ts: number): string {
 export function SubagentResultCard({ run, panel }: { run: SubagentRunUi; panel: SubagentPanelRun }) {
 	const t = useT();
 	const [expanded, setExpanded] = useState(false);
-	const duration = panel.startedAt && panel.endedAt ? formatDuration(panel.endedAt - panel.startedAt) : null;
+	const duration =
+		panel.startedAt && panel.endedAt ? formatDuration(panel.endedAt - panel.startedAt, { pad: false }) : null;
 	const summary = (panel.content ?? "").trim();
 	const cite = () => {
 		const text = citeRunText(
@@ -85,7 +67,9 @@ export function SubagentResultCard({ run, panel }: { run: SubagentRunUi; panel: 
 					<span className="ml-auto flex shrink-0 items-center gap-2 text-[11px] text-ink-faint">
 						{duration && <span>{duration}</span>}
 						{panel.tokens != null && panel.tokens > 0 && (
-							<span>{t("message.subagent.tokens", { n: formatTokens(panel.tokens) })}</span>
+							<span>
+								{t("message.subagent.tokens", { n: formatTokenCount(panel.tokens, { kSuffix: "K" }) })}
+							</span>
 						)}
 					</span>
 				</div>

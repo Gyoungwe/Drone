@@ -4,6 +4,7 @@ import { ContextInjections } from "../../session/context-injections";
 import {
 	cleanMemoryText,
 	estimateTokens,
+	MEMORY_PROMPT_SECTION,
 	makeMemoryExtension,
 	observeToolResult,
 	renderMemoryBlock,
@@ -51,10 +52,16 @@ function session(
 	return {
 		tools,
 		manager: ctx.sessionManager,
-		prompt: async (prompt: string, systemPrompt = "base") =>
-			(await handlers.before_agent_start?.({ messageType: "user", prompt, systemPrompt }, ctx)) as
-				| { systemPrompt: string }
-				| undefined,
+		prompt: async (prompt: string, systemPrompt = "base", includeSections = true) => {
+			const sections: Record<string, string> = {};
+			const result = await handlers.before_agent_start?.(
+				includeSections
+					? { messageType: "user", prompt, systemPrompt, systemPromptOptions: { sections } }
+					: { messageType: "user", prompt, systemPrompt },
+				ctx,
+			);
+			return { result, sections };
+		},
 		end: (messages: unknown[]) => handlers.agent_end?.({ messages }, ctx),
 		tool: (event: Record<string, unknown>) =>
 			handlers.tool_result?.({ input: {}, content: [], isError: false, ...event }, ctx),
@@ -107,27 +114,36 @@ describe("memory capture rules", () => {
 });
 
 describe("memory extension", () => {
-	it("captures in one session and injects into the next, stable across turns", async () => {
+	it("captures in one session and injects into sections without overriding systemPrompt, stable across turns", async () => {
 		store = new MemoryStore(":memory:");
 		const first = session("s1");
-		expect(await first.prompt("做差异表达分析")).toBeUndefined();
+		const firstTurn = await first.prompt("做差异表达分析");
+		expect(firstTurn.result).toBeUndefined();
+		expect(firstTurn.sections[MEMORY_PROMPT_SECTION]).toBeUndefined();
 		first.tool({ toolCallId: "c1", toolName: "write", input: { path: "deseq2.R" } });
 
 		const next = session("s2");
 		const turn1 = await next.prompt("继续差异表达");
-		expect(turn1?.systemPrompt).toContain("修改 deseq2.R");
-		expect(turn1?.systemPrompt.startsWith("base\n\n# 相关记忆")).toBe(true);
+		expect(turn1.result).toBeUndefined();
+		expect(turn1.sections[MEMORY_PROMPT_SECTION]).toContain("修改 deseq2.R");
+		expect(turn1.sections[MEMORY_PROMPT_SECTION]?.startsWith("# 相关记忆")).toBe(true);
 		expect(store.status("p1").lastLoaded).toBeGreaterThan(0);
-		expect((await next.prompt("下一步", "base"))?.systemPrompt).toBe(turn1?.systemPrompt);
+		const turn2 = await next.prompt("下一步", "base");
+		expect(turn2.result).toBeUndefined();
+		expect(turn2.sections[MEMORY_PROMPT_SECTION]).toBe(turn1.sections[MEMORY_PROMPT_SECTION]);
 	});
 
 	it("records the injected block for the context breakdown (T734)", async () => {
 		store = new MemoryStore(":memory:");
 		session("s1").tool({ toolCallId: "c1", toolName: "write", input: { path: "deseq2.R" } });
 		const injections = new ContextInjections();
+		const noSections = session("s2-nosec", true, undefined, undefined, injections);
+		await noSections.prompt("继续差异表达", "base", false);
+		expect(injections.memoryBlock(noSections.manager)).toBeUndefined();
 		const next = session("s2", true, undefined, undefined, injections);
 		const turn = await next.prompt("继续差异表达");
-		expect(injections.memoryBlock(next.manager)).toBe(turn?.systemPrompt.slice("base\n\n".length));
+		expect(turn.result).toBeUndefined();
+		expect(injections.memoryBlock(next.manager)).toBe(turn.sections[MEMORY_PROMPT_SECTION]);
 	});
 
 	it("injects nothing and captures nothing when the project is off", async () => {
@@ -135,7 +151,9 @@ describe("memory extension", () => {
 		session("s1").tool({ toolCallId: "c1", toolName: "write", input: { path: "a.R" } });
 		store.setEnabled("p1", false);
 		const s2 = session("s2");
-		expect(await s2.prompt("a.R")).toBeUndefined();
+		const turn = await s2.prompt("a.R");
+		expect(turn.result).toBeUndefined();
+		expect(turn.sections[MEMORY_PROMPT_SECTION]).toBeUndefined();
 		s2.tool({ toolCallId: "c2", toolName: "write", input: { path: "b.R" } });
 		expect(store.status("p1")).toMatchObject({ count: 1, lastLoaded: 0 });
 	});
@@ -145,7 +163,9 @@ describe("memory extension", () => {
 		const s = session("s1");
 		store.close();
 		expect(() => s.tool({ toolCallId: "c1", toolName: "write", input: { path: "a.R" } })).not.toThrow();
-		expect(await s.prompt("hi")).toBeUndefined();
+		const turn = await s.prompt("hi");
+		expect(turn.result).toBeUndefined();
+		expect(turn.sections[MEMORY_PROMPT_SECTION]).toBeUndefined();
 		store = new MemoryStore(":memory:");
 	});
 
@@ -153,7 +173,9 @@ describe("memory extension", () => {
 		store = new MemoryStore(":memory:");
 		session("s1").tool({ toolCallId: "c1", toolName: "write", input: { path: "a.R" } });
 		const s2 = session("s2", false);
-		expect(await s2.prompt("a.R")).toBeUndefined();
+		const turn = await s2.prompt("a.R");
+		expect(turn.result).toBeUndefined();
+		expect(turn.sections[MEMORY_PROMPT_SECTION]).toBeUndefined();
 		s2.tool({ toolCallId: "c2", toolName: "write", input: { path: "b.R" } });
 		expect(store.status("p1").count).toBe(1);
 	});
@@ -167,7 +189,9 @@ describe("memory extension", () => {
 			content: [{ type: "text", text: "Error: 样本数不足" }],
 		});
 		const s2 = session("s2");
-		const block = (await s2.prompt("差异分析"))!.systemPrompt;
+		const turn = await s2.prompt("差异分析");
+		expect(turn.result).toBeUndefined();
+		const block = turn.sections[MEMORY_PROMPT_SECTION]!;
 		expect(block).toContain("Rscript deseq2.R");
 		expect(block).not.toMatch(/m:\d|\[m:|memory_get|memory_search/);
 		expect(Object.keys(s2.tools)).toEqual([]);
@@ -182,14 +206,18 @@ describe("memory extension", () => {
 			text: "比较 DESeq2 与 edgeR 的收缩估计".repeat(3),
 		}));
 		const s2 = session("s2", true, undefined, async () => many);
-		const out = (await s2.prompt("差异表达"))!.systemPrompt;
+		const turn = await s2.prompt("差异表达");
+		expect(turn.result).toBeUndefined();
+		const out = turn.sections[MEMORY_PROMPT_SECTION]!;
 		expect(out.indexOf("修改 deseq2.R")).toBeLessThan(out.indexOf("[[Library/Papers/p0.md]]"));
-		expect(estimateTokens(out.slice("base\n\n".length))).toBeLessThanOrEqual(600);
+		expect(estimateTokens(out)).toBeLessThanOrEqual(600);
 		expect(out).not.toContain("p39.md");
 		const failing = session("s3", true, undefined, async () => {
 			throw new Error("kb down");
 		});
-		expect((await failing.prompt("差异表达"))?.systemPrompt).toContain("修改 deseq2.R");
+		const fallback = await failing.prompt("差异表达");
+		expect(fallback.result).toBeUndefined();
+		expect(fallback.sections[MEMORY_PROMPT_SECTION]).toContain("修改 deseq2.R");
 	});
 
 	it("renderMemoryBlock reports memory and knowledge counts without ids", () => {

@@ -1,10 +1,17 @@
 import { resolve } from "node:path";
 import type { PermissionMode } from "@drone/shared";
+import {
+	bashAskTitle,
+	evaluateBashCommand,
+	evaluateBashSegment,
+	irreversibleCommand,
+	irreversibleMessage,
+	loadPermissionConfig,
+	memoryVerdict,
+	PermissionAuditLog,
+	permissionAuditPath,
+} from "@gyoungwe/drone-harness";
 import { loadWorkspaces } from "../project/workspace-store";
-import { PermissionAuditLog, permissionAuditPath } from "./audit";
-import { loadPermissionConfig } from "./config";
-import { irreversibleCommand, irreversibleMessage } from "./irreversible";
-import { bashAskTitle, evaluateBashCommand, evaluateBashSegment, memoryVerdict } from "./pattern";
 
 /**
  * 远程命令（ssh 工具与生信探测）按本机 bash 的同一套规则求值（T690）：同一份 permissions.json 的 bash 规则、

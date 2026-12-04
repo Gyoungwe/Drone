@@ -12,11 +12,14 @@ import { createPermissionConfigLoader, type PermissionMode } from "./config.ts";
 import type { PermissionConfirm } from "./confirm.ts";
 import { evaluatedText, evaluatePermissionCall } from "./evaluate.ts";
 import {
+	activeSessionModeState,
+	claimSessionOwner,
 	PERMISSION_STATE_CHANNEL,
 	type PermissionModeState,
 	type PermissionStateRequest,
 	queryPermissionState,
 	registerModeCommand,
+	releaseSessionOwner,
 	restoreModeFromBranch,
 	subscribePermissionMode,
 } from "./mode.ts";
@@ -57,6 +60,8 @@ export interface RegisterPermissionsOptions {
 	projectRoot?: string;
 	authorizations?: TaskAuthorizations;
 	confirm?: PermissionConfirm;
+	/** Register the interactive `/mode` slash command (disable on readonly peer entries to avoid Pi renaming `/mode` to `/mode:1` & `/mode:2`). */
+	registerCommand?: boolean;
 }
 
 const finalChecks = new WeakSet<InlineExtension>();
@@ -249,23 +254,87 @@ export function makePermissionGateExtensions(
 	return { gate, finalCheck };
 }
 
+type RegisterPermissionsHandle = {
+	authorizations: TaskAuthorizations;
+	getModeState: () => PermissionModeState;
+};
+
+const registeredPermissionPis = new WeakMap<object, RegisterPermissionsHandle>();
+
+function activateSessionGate(
+	pi: ExtensionAPI,
+	ctx: ExtensionContext,
+	sessionId: string | undefined,
+	getSessionId: () => string | undefined,
+	modeState: PermissionModeState,
+	authorizations: TaskAuthorizations,
+	detach: (() => void)[],
+): boolean {
+	const events = pi.events as PermissionEventBus | undefined;
+	const challenge = randomBytes(16).toString("hex");
+	const hostState = queryPermissionState(events, sessionId, challenge, (nonce, proof) =>
+		verifyHostGateProof(nonce, sessionId, proof),
+	);
+	const managedByHost = hostState?.managedByHost === true;
+	applyRestoredMode(modeState, ctx);
+	if (!events) return managedByHost;
+	detach.push(subscribePermissionMode(events, getSessionId, (patch) => Object.assign(modeState, patch)));
+	if (!managedByHost && sessionId && ctx.cwd) {
+		detach.push(...attachTaskAuthorizationListeners(events, authorizations, { id: sessionId, cwd: ctx.cwd }));
+	}
+	return managedByHost;
+}
+
+function createGateEvalOptions(
+	agentDir: string,
+	getProjectRoot: () => string | null,
+	modeState: PermissionModeState,
+	authorizations: TaskAuthorizations,
+	confirm?: PermissionConfirm,
+) {
+	return {
+		agentDir,
+		projectRoot: getProjectRoot,
+		loadConfig: createPermissionConfigLoader(agentDir),
+		loadWorkspaces: createWorkspacesLoader(agentDir),
+		audit: new PermissionAuditLog(permissionAuditPath(agentDir)),
+		sessionAllowed: new Set<string>(),
+		getMode: () => modeState.mode,
+		manualProjectEdits: () => modeState.manualProjectEdits,
+		irreversibleMode: () => modeState.irreversibleMode ?? modeState.mode,
+		taskWriteRoots: (id: string | undefined) => authorizations.writeRoots(id),
+		confirm,
+	};
+}
+
 /**
  * Pure Pi package entry for permission gate + `/mode` + `pi-core:task.authorized` bridge.
+ * Deduped per `ExtensionAPI` and per `(pi.events, sessionId)` so loading both main and readonly
+ * entries in one session activates once without blocking sibling sessions that share an event bus.
  * Yields to a host-owned inline `permission-gate` ONLY when `makePermissionGateExtensions`
  * registered itself on this exact `pi.events` instance (never via untrusted bus replies).
  */
 export function registerPermissions(
 	pi: ExtensionAPI,
 	options?: RegisterPermissionsOptions,
-): { authorizations: TaskAuthorizations; getModeState: () => PermissionModeState } {
+): RegisterPermissionsHandle {
+	const existing = registeredPermissionPis.get(pi as unknown as object);
+	if (existing) return existing;
+
+	const bus = pi.events as unknown as object | undefined;
+	const owner = Symbol("permissions");
 	const agentDir = options?.agentDir ?? defaultAgentDir();
 	const authorizations = options?.authorizations ?? new TaskAuthorizations();
-	const loadConfig = createPermissionConfigLoader(agentDir);
-	const loadWorkspaces = createWorkspacesLoader(agentDir);
-	const audit = new PermissionAuditLog(permissionAuditPath(agentDir));
-	const sessionAllowed = new Set<string>();
 	const modeState: PermissionModeState = { mode: "default", manualProjectEdits: false };
+	const evalOptions = createGateEvalOptions(
+		agentDir,
+		() => projectRoot,
+		modeState,
+		authorizations,
+		options?.confirm,
+	);
 	let managedByHost = false;
+	let shadowedByPeer = false;
 	let sessionId: string | undefined;
 	let projectRoot: string | null = options?.projectRoot ? resolve(options.projectRoot) : null;
 	const detach: (() => void)[] = [];
@@ -273,53 +342,46 @@ export function registerPermissions(
 		for (const off of detach.splice(0)) off();
 	};
 
-	registerModeCommand(pi, modeState);
+	if (options?.registerCommand !== false) {
+		registerModeCommand(pi, () => activeSessionModeState(bus, sessionId, modeState));
+	}
 	pi.on("session_start", (_event, ctx) => {
 		stopListeners();
+		releaseSessionOwner(bus, sessionId, owner);
 		sessionId = ctx.sessionManager?.getSessionId();
+		shadowedByPeer = !claimSessionOwner(bus, sessionId, owner, modeState);
+		if (shadowedByPeer) return;
 		if (!options?.projectRoot && ctx.cwd) projectRoot = resolve(ctx.cwd);
-		const events = pi.events as PermissionEventBus | undefined;
-		const challenge = randomBytes(16).toString("hex");
-		const hostState = queryPermissionState(events, sessionId, challenge, (nonce, proof) =>
-			verifyHostGateProof(nonce, sessionId, proof),
+		managedByHost = activateSessionGate(
+			pi,
+			ctx,
+			sessionId,
+			() => sessionId,
+			modeState,
+			authorizations,
+			detach,
 		);
-		managedByHost = hostState?.managedByHost === true;
-		applyRestoredMode(modeState, ctx);
-		if (!events) return;
-		detach.push(
-			subscribePermissionMode(
-				events,
-				() => sessionId,
-				(patch) => Object.assign(modeState, patch),
-			),
-		);
-		if (!managedByHost && sessionId && ctx.cwd) {
-			detach.push(
-				...attachTaskAuthorizationListeners(events, authorizations, { id: sessionId, cwd: ctx.cwd }),
-			);
-		}
 	});
-	pi.on("session_tree", (_event, ctx) => applyRestoredMode(modeState, ctx));
+	pi.on("session_tree", (_event, ctx) => {
+		if (!shadowedByPeer) applyRestoredMode(modeState, ctx);
+	});
 	pi.on("tool_call", async (event, ctx) => {
-		if (managedByHost) return;
-		return evaluatePermissionCall(event, ctx, {
-			agentDir,
-			projectRoot: () => projectRoot,
-			loadConfig,
-			loadWorkspaces,
-			audit,
-			sessionAllowed,
-			getMode: () => modeState.mode,
-			manualProjectEdits: () => modeState.manualProjectEdits,
-			irreversibleMode: () => modeState.irreversibleMode ?? modeState.mode,
-			taskWriteRoots: (id) => authorizations.writeRoots(id),
-			confirm: options?.confirm,
-		});
+		if (managedByHost || shadowedByPeer) return;
+		return evaluatePermissionCall(event, ctx, evalOptions);
 	});
 	pi.on("session_shutdown", () => {
 		stopListeners();
-		sessionAllowed.clear();
+		releaseSessionOwner(bus, sessionId, owner);
+		managedByHost = false;
+		shadowedByPeer = false;
+		evalOptions.sessionAllowed.clear();
 		if (sessionId) authorizations.forget(sessionId);
+		sessionId = undefined;
 	});
-	return { authorizations, getModeState: () => ({ ...modeState }) };
+	const handle: RegisterPermissionsHandle = {
+		authorizations,
+		getModeState: () => ({ ...activeSessionModeState(bus, sessionId, modeState) }),
+	};
+	registeredPermissionPis.set(pi as unknown as object, handle);
+	return handle;
 }

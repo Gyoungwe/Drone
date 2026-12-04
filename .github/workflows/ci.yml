@@ -155,7 +155,6 @@ jobs:
       - run: npm test -w @drone/shared
       - run: npm test -w @drone/desktop
       - run: npm test -w @drone/compute
-      - run: npm run check:tasks-runtime
       - run: npm run test:upgrade
       # The installer ships pi-packages/node_modules; verify the mapping, pins and that the adapter loads.
       - run: npm run stage:pi-packages

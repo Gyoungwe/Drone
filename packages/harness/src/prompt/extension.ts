@@ -19,11 +19,8 @@ import {
 	HARNESS_CHECKPOINT_CUSTOM_TYPE,
 	HARNESS_CHECKPOINT_ENTRY,
 	HARNESS_CONTRACT_ENTRY,
-	HARNESS_STATUS_CUSTOM_TYPE,
-	HARNESS_UNIT_ENTRY,
 	type HarnessCheckpoint,
 	type HarnessContractFingerprint,
-	type HarnessPosture,
 	type HarnessSourceRef,
 	renderHarnessCheckpoint,
 	renderHarnessPromptLayer,
@@ -37,17 +34,9 @@ const ANSWER_MODE_LABEL: Record<AnswerMode, string> = {
 	academic: "学术回答 / academic",
 };
 
-const DEFAULT_POSTURE: HarnessPosture = {
-	effort: "normal",
-	delegation: "standard",
-	autonomy: "balanced",
-	mode: "execute",
-};
-
 export const HARNESS_PROMPT_SECTION = "drone-harness";
 
 export interface PromptExtensionOptions {
-	getPosture?: (ctx: ExtensionContext) => HarnessPosture;
 	getSkills?: (ctx: ExtensionContext) => readonly string[];
 	familyPrompt?: boolean;
 }
@@ -89,13 +78,12 @@ export function checkpointFromBranch(
 		["todo-reminder", "todo"],
 		["drone-subagent-result", "subagent"],
 	] as const) {
-		const message = [...messages]
-			.reverse()
-			.find(
-				(item) =>
-					item.customType === customType ||
-					(kind === "task" && String(item.customType).startsWith("plugin-notice:")),
-			);
+		const message = [...messages].reverse().find(
+			(item) =>
+				item.customType === customType ||
+				// Keep reading historical `plugin-notice:<plugin>` task notices (matched in shared/task-status.ts).
+				(kind === "task" && String(item.customType).startsWith("plugin-notice:")),
+		);
 		if (!message) continue;
 		const content = contentText(message.content);
 		if (content) findings.push(`${customType}: ${content}`);
@@ -172,9 +160,7 @@ function resetPromptState(state: PromptState, ctx: ExtensionContext): void {
 	state.lastCheckpoint = "";
 	state.cachedMessage = undefined;
 	const records = customRecords(branch).reverse();
-	const saved = records.find(
-		(entry) => entry.customType === HARNESS_CONTRACT_ENTRY || entry.customType === HARNESS_STATUS_CUSTOM_TYPE,
-	);
+	const saved = records.find((entry) => entry.customType === HARNESS_CONTRACT_ENTRY);
 	state.lastContract =
 		boundedText((saved?.data as { fingerprint?: unknown } | undefined)?.fingerprint, 64) ?? "";
 	const savedMode = records.find((entry) => entry.customType === ANSWER_MODE_CUSTOM_TYPE)?.data as
@@ -229,14 +215,11 @@ function handlePromptBeforeAgentStart(
 		state.objective = prompt;
 		state.needsCheckpoint = true;
 	}
-	const posture = options.getPosture?.(ctx) ?? DEFAULT_POSTURE;
 	const skills = options.getSkills?.(ctx) ?? [];
 	const family =
 		options.familyPrompt === false ? null : resolveHarnessModelFamily(ctx.model?.provider, ctx.model?.id);
 	const layer = renderHarnessPromptLayer(
 		family,
-		posture,
-		undefined,
 		skills,
 		resolveAnswerMode(userPrompt ?? state.objective, state.answerMode),
 	);
@@ -249,7 +232,6 @@ function handlePromptBeforeAgentStart(
 		state.lastContract = contract.fingerprint;
 		pi.appendEntry(HARNESS_CONTRACT_ENTRY, contract);
 	}
-	if (family) pi.appendEntry(HARNESS_UNIT_ENTRY, { unit: "familyPrompt", action: "inject", family });
 	return useSections ? undefined : { systemPrompt: combinedPrompt };
 }
 
@@ -259,7 +241,15 @@ function handlePromptContext(
 	messages: readonly Record<string, unknown>[],
 	ctx: ExtensionContext,
 ) {
-	const checkpoint = checkpointFromBranch(state.objective, state.epoch, ctx.sessionManager.getBranch());
+	const branch = ctx.sessionManager.getBranch();
+	const view = taskViewFromBranch(branch);
+	const hasActiveTask = Boolean(view?.tasks.some((item) => item.id === view.activeTaskId));
+	const checkpoint = checkpointFromBranch(state.objective, state.epoch, branch);
+	if (!hasActiveTask && state.epoch <= 0 && checkpoint.findings.length === 0) {
+		state.cachedMessage = undefined;
+		state.needsCheckpoint = false;
+		return undefined;
+	}
 	const fingerprint = checkpointFingerprint(checkpoint);
 	if (!state.needsCheckpoint && fingerprint === state.lastCheckpoint && state.cachedMessage) {
 		return messages.some(
@@ -283,7 +273,6 @@ function handlePromptContext(
 	};
 	state.cachedMessage = message;
 	pi.appendEntry(HARNESS_CHECKPOINT_ENTRY, checkpoint);
-	pi.appendEntry(HARNESS_UNIT_ENTRY, { unit: "context", action: "checkpoint" });
 	return { messages: [...messages, message] };
 }
 

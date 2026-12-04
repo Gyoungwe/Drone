@@ -9,8 +9,8 @@ import type {
 	ToolCallEvent,
 	ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
+import { makePermissionGateExtensions, type PermissionModeRef } from "@gyoungwe/drone-harness";
 import { describe, expect, it } from "vitest";
-import { makePermissionGateExtensions, type PermissionModeRef } from "../src/permissions/extension";
 import { addAllowedPattern, loadWorkspaces, workspaceConfigPath } from "../src/project/workspace-store";
 import { ApprovalService, projectMemoryPattern } from "../src/services/approvals";
 import { SessionPermissionService } from "../src/services/session-permissions";

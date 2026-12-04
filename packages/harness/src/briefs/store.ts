@@ -39,7 +39,7 @@ export class BriefStoreCorruptedError extends Error {
 }
 
 /** Returning undefined deletes the entry; returning `current` leaves it as is. */
-export type BriefChange = (current: BriefEntry | undefined) => BriefEntry | undefined;
+type BriefChange = (current: BriefEntry | undefined) => BriefEntry | undefined;
 
 export interface BriefStore {
 	read(): Record<string, BriefEntry>;

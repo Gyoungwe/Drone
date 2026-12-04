@@ -15,7 +15,7 @@
  *
  * Usage: node scripts/check-skills.mjs [--skills <dir>]… [--tools <dir>]… [--sources <research-skill-sources.json>]
  * With no --skills/--tools it checks this repository's own skills (desktop skills and bot playbooks) against
- * tools in packages/ and vendor/plugins/.
+ * tools in packages/ and staged extension packages.
  * The extension repository can run it from a Drone checkout, e.g.
  *   node ../Drone/scripts/check-skills.mjs --skills packages --tools packages \
  *     --tools ../Drone/packages/harness/src --sources packages/pi-research-skills/research-skill-sources.json
@@ -31,11 +31,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const DOMAINS_FILE = join(ROOT, "packages/harness/src/router/domains.ts");
 /** Host-owned skills. Vendored extension skills are release copies: the extension repository checks them. */
 const DEFAULT_SKILL_ROOTS = ["packages/desktop/resources/skills", "packages/harness/skills"];
-const DEFAULT_TOOL_ROOTS = [
-	"packages",
-	"vendor/plugins",
-	"packages/desktop/extension-packages/node_modules/@gyoungwe",
-];
+const DEFAULT_TOOL_ROOTS = ["packages", "packages/desktop/extension-packages/node_modules/@gyoungwe"];
 /** Pi built-ins with an underscore (others never look like a tool reference here). */
 const PI_BUILTIN_TOOLS = ["tool_search", "apply_patch"];
 /** `name: "x_y"` in a tool definition, or a `…TOOL… = "x_y"` constant that one refers to. */

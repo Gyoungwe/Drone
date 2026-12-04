@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import {
 	diagnoseExternalMcpServer,
 	MCP_PRESETS,
@@ -11,6 +11,7 @@ import {
 	type McpRuntimeState,
 	type McpStatus,
 } from "@drone/shared";
+import { atomicWriteFile } from "../atomic-write";
 import { getAgentDir } from "../session-engine/sdk";
 
 type RawServer = Record<string, unknown>;
@@ -433,10 +434,6 @@ export class McpService implements McpServicePort {
 	}
 
 	private async writeRaw(path: string, value: Record<string, unknown>): Promise<void> {
-		await mkdir(dirname(path), { recursive: true });
-		const tempPath = `${path}.${process.pid}.tmp`;
-		await writeFile(tempPath, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-		await chmod(tempPath, 0o600);
-		await rename(tempPath, path);
+		await atomicWriteFile(path, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
 	}
 }

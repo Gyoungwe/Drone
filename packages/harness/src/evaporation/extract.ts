@@ -10,9 +10,9 @@ import type {
 } from "./types.ts";
 
 /** 「[输出已淘汰：…]」类标记行 token */
-export const MARKER_TOKENS = 30;
+const MARKER_TOKENS = 30;
 /** external 类 stub 标记 token */
-export const EXTERNAL_MARKER_TOKENS = 40;
+const EXTERNAL_MARKER_TOKENS = 40;
 /** 用户贴的代码块折叠字节门槛 */
 export const FOLD_BLOCK_MIN_BYTES = 512;
 /** 用户代码块折叠保留头行数 */
@@ -73,7 +73,7 @@ function trimAssistantTokens(text: string): number {
 	return estTokens(sents.slice(0, 2).join("")) + MARKER_TOKENS;
 }
 
-export function classifyTool(toolName: string | undefined, protectedTools: string[]): EvapClass {
+function classifyTool(toolName: string | undefined, protectedTools: string[]): EvapClass {
 	switch (toolName) {
 		case "read":
 			return "read";
@@ -105,7 +105,7 @@ export function isEvapTextBlock(b: unknown): b is EvapTextBlock {
 	);
 }
 
-export function isEvapImageBlock(b: unknown): b is EvapImageBlock {
+function isEvapImageBlock(b: unknown): b is EvapImageBlock {
 	return (
 		typeof b === "object" &&
 		b !== null &&

@@ -15,7 +15,8 @@ import type {
 	ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
-import {
+import droneHarnessReadOnly from "../src/index.readonly.ts";
+import droneHarness, {
 	PERMISSION_MODE_CHANNEL,
 	PERMISSION_OPTION_DENY,
 	PERMISSION_OPTION_ONCE,
@@ -84,6 +85,8 @@ function createFakePi(events = createBus()) {
 	return {
 		pi,
 		events,
+		hooks,
+		commands,
 		async emitSessionStart(ctx: ExtensionContext) {
 			for (const fn of hooks.get("session_start") ?? []) await fn({}, ctx);
 		},
@@ -104,6 +107,46 @@ function createFakePi(events = createBus()) {
 				if (res?.block) return res;
 			}
 			return undefined;
+		},
+	};
+}
+
+function makeRecordingPi(events = createBus()) {
+	const commandRegistrations: string[] = [];
+	const hooks = new Map<string, Array<(event: unknown, ctx: ExtensionContext) => unknown>>();
+	const pi = {
+		events,
+		on(name: string, fn: (event: unknown, ctx: ExtensionContext) => unknown) {
+			const list = hooks.get(name) ?? [];
+			list.push(fn);
+			hooks.set(name, list);
+			return () => undefined;
+		},
+		registerCommand: (name: string) => commandRegistrations.push(name),
+		registerTool: () => undefined,
+		appendEntry: () => undefined,
+	} as unknown as ExtensionAPI;
+	return { pi, events, commandRegistrations, hooks };
+}
+
+async function withHarnessDisableAll<T>(fn: () => Promise<T>): Promise<T> {
+	const prevDisable = process.env.DRONE_HARNESS_DISABLE;
+	process.env.DRONE_HARNESS_DISABLE = "all";
+	try {
+		return await fn();
+	} finally {
+		if (prevDisable === undefined) delete process.env.DRONE_HARNESS_DISABLE;
+		else process.env.DRONE_HARNESS_DISABLE = prevDisable;
+	}
+}
+
+function countOnceSelect() {
+	let calls = 0;
+	return {
+		count: () => calls,
+		select: async () => {
+			calls += 1;
+			return PERMISSION_OPTION_ONCE;
 		},
 	};
 }
@@ -284,7 +327,9 @@ describe("drone-harness permissions UI fail-closed & remember choices", () => {
 		const saved = JSON.parse(readFileSync(workspaceConfigPath(agentDir), "utf8"));
 		expect(saved.projects[project].allowed).toContain("bash: npm publish*");
 	});
+});
 
+describe("drone-harness permissions legacy fallback & deduplication", () => {
 	it("falls back to reading legacy <agentDir>/permissions.json when drone/permissions.json does not exist", async () => {
 		const { agentDir, project } = makeSandbox();
 		writeFileSync(join(agentDir, "permissions.json"), JSON.stringify({ rules: { custom_tool: "deny" } }));
@@ -293,5 +338,58 @@ describe("drone-harness permissions UI fail-closed & remember choices", () => {
 		const ctx = makeCtx({ cwd: project, hasUI: false });
 		await fake.emitSessionStart(ctx);
 		await expect(fake.callTool("custom_tool", {}, ctx)).resolves.toMatchObject({ block: true });
+	});
+
+	it("deduplicates direct double-call and single-ExtensionAPI dual-entry load", async () => {
+		const { agentDir, project } = makeSandbox();
+		const direct = makeRecordingPi();
+		const first = registerPermissions(direct.pi, { agentDir, projectRoot: project });
+		expect(registerPermissions(direct.pi, { agentDir, projectRoot: project })).toBe(first);
+		expect(direct.commandRegistrations.filter((n) => n === "mode")).toHaveLength(1);
+		expect(direct.hooks.get("tool_call") ?? []).toHaveLength(1);
+		expect(direct.hooks.get("session_start") ?? []).toHaveLength(1);
+
+		await withHarnessDisableAll(async () => {
+			const entry = makeRecordingPi();
+			droneHarness(entry.pi);
+			droneHarnessReadOnly(entry.pi);
+			expect(entry.commandRegistrations.filter((n) => n === "mode")).toHaveLength(1);
+			expect(entry.hooks.get("tool_call") ?? []).toHaveLength(1);
+
+			const selector = countOnceSelect();
+			const ctx = makeCtx({ cwd: project, select: selector.select });
+			for (const fn of entry.hooks.get("session_start") ?? []) await fn({}, ctx);
+			for (const fn of entry.hooks.get("tool_call") ?? [])
+				await fn(
+					{ type: "tool_call", toolCallId: "tc-dup", toolName: "bash", input: { command: "git push" } },
+					ctx,
+				);
+			expect(selector.count()).toBe(1);
+		});
+	});
+});
+
+describe("drone-harness permissions shared-bus split ExtensionAPI deduplication", () => {
+	it("registers /mode once, prompts once, and syncs /mode across reverse-order split ExtensionAPI peers", async () => {
+		const { project } = makeSandbox();
+		await withHarnessDisableAll(async () => {
+			const sharedBus = createBus();
+			const mainFake = createFakePi(sharedBus);
+			const readonlyFake = createFakePi(sharedBus);
+			droneHarness(mainFake.pi);
+			droneHarnessReadOnly(readonlyFake.pi);
+			expect(mainFake.commands.has("mode")).toBe(true);
+			expect(readonlyFake.commands.has("mode")).toBe(false);
+			const selector = countOnceSelect();
+			const splitCtx = makeCtx({ cwd: project, sessionId: "sess-split-api", select: selector.select });
+			await readonlyFake.emitSessionStart(splitCtx);
+			await mainFake.emitSessionStart(splitCtx);
+			await readonlyFake.callTool("bash", { command: "git push" }, splitCtx, "tc-split-1");
+			await mainFake.callTool("bash", { command: "git push" }, splitCtx, "tc-split-1");
+			expect(selector.count()).toBe(1);
+			await mainFake.runCommand("mode", "fullAccess", splitCtx);
+			await readonlyFake.callTool("bash", { command: "git push" }, splitCtx, "tc-split-2");
+			expect(selector.count()).toBe(1);
+		});
 	});
 });

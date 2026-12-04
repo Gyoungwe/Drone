@@ -1,4 +1,14 @@
 export {
+	makePermissionGateExtensions,
+	type PermissionAuditEntry,
+	PermissionAuditLog,
+	type PermissionConfirm,
+	type PermissionGateExtensions,
+	type PermissionGateOptions,
+	type PermissionModeRef,
+	permissionAuditPath,
+} from "@gyoungwe/drone-harness";
+export {
 	downloadSkillMarkdown,
 	parseSkillMarkdown,
 	type SkillMarkdownDownload,
@@ -81,18 +91,6 @@ export {
 	validateConfig,
 	writePermissionSettings,
 } from "./permissions";
-export {
-	type PermissionAuditEntry,
-	PermissionAuditLog,
-	permissionAuditPath,
-} from "./permissions/audit";
-export {
-	makePermissionGateExtensions,
-	type PermissionConfirm,
-	type PermissionGateExtensions,
-	type PermissionGateOptions,
-	type PermissionModeRef,
-} from "./permissions/extension";
 export { PermissionGate, type PermissionRequestMeta, type PermissionResponder } from "./permissions/gate";
 export { createProjectAgentsService, type ProjectAgentsService } from "./project/project-agents";
 export { createProjectRoster, type ProjectRoster } from "./project/project-roster";

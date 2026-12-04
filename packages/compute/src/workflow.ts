@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { stableStringify } from "@drone/shared";
 import type {
 	ComputeWorkflowSpec,
 	ComputeWorkflowStep,
@@ -78,18 +79,10 @@ export function referenceKey(reference: WorkflowReference): string {
 	return `step:${reference.step}.${reference.output}`;
 }
 
-export function stableJson(value: unknown): string {
-	if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
-	if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-	const object = value as Record<string, unknown>;
-	return `{${Object.keys(object)
-		.sort()
-		.map((key) => `${JSON.stringify(key)}:${stableJson(object[key])}`)
-		.join(",")}}`;
-}
+export { stableStringify as stableJson };
 
 export function workflowSpecHash(spec: ComputeWorkflowSpec): string {
-	return createHash("sha256").update(stableJson(spec)).digest("hex");
+	return createHash("sha256").update(stableStringify(spec)).digest("hex");
 }
 
 const idPattern = /^[a-z][a-z0-9_-]*$/;

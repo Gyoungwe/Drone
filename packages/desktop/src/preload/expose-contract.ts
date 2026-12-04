@@ -1,6 +1,6 @@
 import type { ClientOf, DomainContract } from "@drone/shared";
 import { channelOf } from "@drone/shared";
-import { contextBridge, ipcRenderer } from "electron";
+import { ipcRenderer } from "electron";
 
 interface IpcRendererLike {
 	invoke(channel: string, ...args: unknown[]): Promise<unknown>;
@@ -76,12 +76,4 @@ export function exposeContract<TContract extends DomainContract>(
 	const client = api as ClientOf<TContract>;
 	if (options.bridge) options.bridge.exposeInMainWorld(options.globalName ?? contract.name, client);
 	return client;
-}
-
-/** Convenience entry point for standalone preload modules. */
-export function exposeContractInMainWorld<TContract extends DomainContract>(
-	contract: TContract,
-	globalName = contract.name,
-): ClientOf<TContract> {
-	return exposeContract(contract, { bridge: contextBridge, globalName });
 }

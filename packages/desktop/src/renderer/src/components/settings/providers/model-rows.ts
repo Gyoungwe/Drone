@@ -1,4 +1,5 @@
 import type { CustomProviderModelInput } from "@drone/shared";
+import { formatTokenCount as formatCompactTokenCount } from "../../../lib/format";
 
 /** 模型行编辑器的一行：数字字段保留原文（支持 k 后缀），提交时才解析 */
 export interface ModelRow {
@@ -32,7 +33,7 @@ export function parseTokenCount(raw: string): number | null {
 
 /** 数字 → 行内显示：整千折叠为 k（256000 → "256k"），否则原样 */
 export function formatTokenCount(value: number): string {
-	return value >= 1000 && value % 1000 === 0 ? `${value / 1000}k` : String(value);
+	return formatCompactTokenCount(value, { exactThousandsOnly: true });
 }
 
 /**

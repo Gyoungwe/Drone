@@ -255,7 +255,7 @@ describe("PackageService lifecycle receipts", () => {
 
 it("keeps v1 extension code in every session of the running app until restart (Pi package loading, T762)", async () => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-sdk-package-lifecycle-")));
-	const { backend, name, host, transition } = await sdkPackageFixture(root);
+	const { backend, name } = await sdkPackageFixture(root);
 	try {
 		const idle = await backend.createSession({});
 		const streaming = await backend.createSession({});
@@ -272,10 +272,9 @@ it("keeps v1 extension code in every session of the running app until restart (P
 				cwd: idle.cwd,
 			}),
 		);
-		const receipt = await backend.packages.updatePackage(name, host);
+		const receipt = await backend.packages.updatePackage(name);
 		expect(receipt).toMatchObject({ effect: "app-restart", version: "2.0.0" });
 		expect(receipt.deferredSessionIds).toEqual([idle.sessionId, streaming.sessionId]);
-		expect(transition).not.toHaveBeenCalled();
 		const [fresh, reopened] = await Promise.all([
 			backend.createSession({}),
 			backend.openSession(historicalFile),
@@ -310,7 +309,7 @@ it("keeps v1 extension code in every session of the running app until restart (P
 
 it("defers a user package update only in sessions that select its scope", async () => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-sdk-package-scope-")));
-	const { backend, name, host, cwd } = await sdkPackageFixture(root);
+	const { backend, name, cwd } = await sdkPackageFixture(root);
 	try {
 		await writePiPackage(join(cwd, ".pi", "npm", "node_modules", name), "3.0.0", "fixture_v3");
 		await writeFile(join(cwd, ".pi", "settings.json"), JSON.stringify({ packages: [`npm:${name}`] }));
@@ -324,7 +323,7 @@ it("defers a user package update only in sessions that select its scope", async 
 		);
 		const project = await backend.createSession({ cwd });
 		const user = await backend.createSession({ cwd: filtered });
-		const receipt = await backend.packages.updatePackage(name, host);
+		const receipt = await backend.packages.updatePackage(name);
 		expect(receipt).toMatchObject({
 			status: "succeeded",
 			scope: "user",

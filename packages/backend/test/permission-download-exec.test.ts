@@ -1,5 +1,5 @@
+import { irreversibleCommand, irreversibleMessage } from "@gyoungwe/drone-harness";
 import { describe, expect, it } from "vitest";
-import { irreversibleCommand, irreversibleMessage } from "../src/permissions/irreversible";
 
 // Recognition only: these strings are handed to a pure function and never run.
 const URL = "https://example.com/install.sh";

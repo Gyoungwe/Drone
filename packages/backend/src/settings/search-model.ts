@@ -1,7 +1,7 @@
-import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { atomicWriteFile } from "../atomic-write";
 
 const RESEARCH_KEY = "pi-research";
 const MODEL_REF_RE = /^[^/\s]+\/\S+$/;
@@ -62,15 +62,7 @@ export async function writeSearchModel(agentDir: string, modelRef: string | null
 		else delete existing[RESEARCH_KEY];
 	}
 	const serialized = `${JSON.stringify(existing, null, 2)}\n`;
-	await mkdir(dirname(path), { recursive: true });
-	const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
-	try {
-		await writeFile(tmp, serialized, "utf8");
-		await rename(tmp, path);
-	} catch (error) {
-		await rm(tmp, { force: true }).catch(() => undefined);
-		throw error;
-	}
+	await atomicWriteFile(path, serialized);
 	const readback = await readFile(path, "utf8");
 	if (readback !== serialized) throw new Error(`settings.json write did not read back: ${path}`);
 	return clean || null;

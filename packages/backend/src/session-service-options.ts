@@ -25,8 +25,6 @@ export interface SessionServiceOptions {
 	harness?: Partial<Record<HarnessUnit, boolean>>;
 	/** 是否启用项目信任门控（false 时所有项目自动信任，项目资源直接加载；供无人值守场景用） */
 	projectTrust?: boolean;
-	/** 内置 subagent 优先于第三方 subagent 扩展（默认 true） */
-	subagentPreferBuiltin?: boolean;
 	/** 桌面端 userData 根目录，用于诊断存储清单；不读取其中的文件内容。 */
 	userDataDir?: string;
 	/** Host-owned runtime container; omitted only for direct compatibility construction. */
@@ -49,8 +47,8 @@ export interface SessionServiceOptions {
 	hostKeyProtector?: import("./storage/host-signing-key").KeyProtector;
 	/**
 	 * 桌面端集成（Electron 专用；纯 CLI 环境不传）：
-	 * appendSystemPrompt = 追加进每次会话系统提示词的段落（如「你运行在 Drone 桌面端，界面可被 UI 插件定制」）；
-	 * additionalSkillPaths = 额外技能目录（如随包分发的 drone-ui-plugin skill，描述原生进可用技能清单）。
+	 * appendSystemPrompt = 追加进每次会话系统提示词的段落；
+	 * additionalSkillPaths = 额外技能目录（描述原生进可用技能清单）。
 	 */
 	desktopIntegration?: {
 		appendSystemPrompt: string[];

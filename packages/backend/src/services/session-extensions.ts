@@ -28,7 +28,6 @@ export class SessionExtensionsService {
 			runtime: this.host.runtime,
 			permissionGates: this.host.options.permissionGates,
 			permissionExtension: this.host.options.permissionExtension,
-			subagentPreferBuiltin: this.host.options.subagentPreferBuiltin,
 			tools: this.host.options.tools,
 			customTools: this.host.options.customTools,
 			desktopIntegration: this.host.options.desktopIntegration,

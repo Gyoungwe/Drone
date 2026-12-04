@@ -166,7 +166,7 @@ async function run() {
 			width: 1280,
 			height: 800,
 			sources: ["packages/desktop/src/renderer/src/v2/skills/SkillsView.tsx"],
-			markers: ["v2-skills", "uiPluginsSetPluginEnabled"],
+			markers: ["v2-skills", "listConfiguredPackages", "getLoadedResources"],
 		},
 		{
 			id: "hosts",
@@ -209,59 +209,79 @@ async function run() {
 		);
 	}
 
-	const manifests = [
-		"packages/desktop/resources/ui-plugins/examples/overlay-pet/plugin.json",
-		"packages/desktop/resources/ui-plugins/examples/terminal-tool-card/plugin.json",
-		"packages/desktop/resources/ui-plugins/examples/token-meter/plugin.json",
-	];
-	const pluginNames = [];
-	let pluginManifestOk = true;
-	for (const rel of manifests) {
-		try {
-			const manifest = JSON.parse(await readText(sourcePath(repoRoot, rel)));
-			const valid =
-				typeof manifest.name === "string" &&
-				/^[a-z0-9][a-z0-9-]*$/u.test(manifest.name) &&
-				manifest.version === "0.1.0" &&
-				manifest.droneUi === 1 &&
-				typeof manifest.main === "string" &&
-				(manifest.headless === true ||
-					typeof manifest.contributions === "object" ||
-					typeof manifest.slots === "object");
-			pluginManifestOk &&= valid;
-			if (valid) pluginNames.push(manifest.name);
-		} catch {
-			pluginManifestOk = false;
-		}
+	const lockRel = "packages/desktop/extension-packages/extensions.lock.json";
+	const extensionNames = [];
+	let lockValid = false;
+	try {
+		const entries = Object.entries(JSON.parse(await readText(sourcePath(repoRoot, lockRel)))?.packages ?? {});
+		lockValid =
+			entries.length === 9 &&
+			entries.every(
+				([name, e]) =>
+					name.startsWith("@gyoungwe/") &&
+					typeof e?.version === "string" &&
+					e.version.length > 0 &&
+					typeof e?.asset === "string" &&
+					e.asset.endsWith(".tgz") &&
+					/^[0-9a-f]{64}$/u.test(String(e?.sha256 ?? "")),
+			);
+		if (lockValid) extensionNames.push(...entries.map(([name]) => name));
+	} catch {
+		lockValid = false;
 	}
-	const pluginSourcePaths = [
-		"packages/desktop/src/main/ui-plugins/config-merge.ts",
-		"packages/desktop/src/main/ipc/ui-plugins.ts",
-		"packages/desktop/src/renderer/src/stores/ui-plugins.ts",
+	const extensionSourcePaths = [
+		"packages/harness/package.json",
+		"packages/harness/src/index.ts",
+		"packages/desktop/src/main/ipc/packages.ts",
 	];
-	const pluginSource = (await Promise.all(pluginSourcePaths.map(sourceText))).join("\n");
-	const pluginMarkers = ["setMaster", "setPluginEnabled", "uiPluginsSetEnabled", "uiPluginsSetPluginEnabled"];
-	const pluginCompiledMarkers = ["uiPluginsSetEnabled", "uiPluginsSetPluginEnabled", "uiPluginsAssignSlot"];
-	const pluginOk =
-		pluginManifestOk &&
-		(await exists(sourcePath(repoRoot, "packages/desktop/resources/ui-plugins/SPEC.md"))) &&
-		(await exists(sourcePath(repoRoot, "packages/desktop/resources/ui-plugins/drone-ui.d.ts"))) &&
-		pluginMarkers.every((marker) => pluginSource.includes(marker)) &&
-		pluginCompiledMarkers.every((marker) => compiledText.includes(marker));
+	const extensionSource = (await Promise.all(extensionSourcePaths.map(sourceText))).join("\n");
+	const extensionSourceMarkers = [
+		'"@gyoungwe/drone-harness"',
+		"droneHarness",
+		"registerPackagesIpc",
+		"listConfiguredPackages",
+		"installPackage",
+	];
+	const extensionCompiledMarkers = ["listConfiguredPackages", "installPackage", "searchCatalog"];
+	const stagedOk =
+		!strict ||
+		(
+			await Promise.all(
+				extensionNames.map((name) =>
+					exists(
+						sourcePath(repoRoot, `packages/desktop/extension-packages/node_modules/${name}/package.json`),
+					),
+				),
+			)
+		).every(Boolean);
+	const extensionOk =
+		lockValid &&
+		stagedOk &&
+		extensionSourceMarkers.every((marker) => extensionSource.includes(marker)) &&
+		extensionCompiledMarkers.every((marker) => compiledText.includes(marker));
 	addCheck(
-		"ui-plugin-toggle-contract",
-		pluginOk ? "PASS" : "FAIL",
-		pluginOk
-			? `validated ${pluginNames.length} plugin manifests plus master/per-plugin enable IPC in source and preload`
-			: "UI plugin manifest, resource, source or compiled toggle contract is incomplete",
-		{ pluginNames, sourcePaths: pluginSourcePaths, markers: pluginMarkers.concat(pluginCompiledMarkers) },
+		"extension-packages-harness-contract",
+		extensionOk ? "PASS" : "FAIL",
+		extensionOk
+			? `validated ${extensionNames.length} locked pure Pi extensions, @gyoungwe/drone-harness and packages IPC`
+			: "extension lock, @gyoungwe/drone-harness or packages IPC contract is incomplete",
+		{
+			lockPath: lockRel,
+			extensionNames,
+			sourcePaths: extensionSourcePaths,
+			markers: extensionSourceMarkers.concat(extensionCompiledMarkers),
+			strictStagedChecked: strict,
+		},
 	);
 
-	// Shipped skills plus the bundled bot definitions (extraResources bots → <resources>/bots).
-	// channel-pickup/design-handoff are development-only and not shipped (T762).
-	const skillPaths = ["ui-plugins/skills/drone-ui-plugin/SKILL.md"]
-		.concat(["main", "literature", "knowledge", "analysis", "review"].map((id) => `bots/${id}.md`))
-		.map((rel) => `packages/desktop/resources/${rel}`);
+	// Shipped harness agents and resident skills bundled via @gyoungwe/drone-harness.
+	const skillPaths = ["main", "literature", "knowledge", "analysis", "review"]
+		.map((id) => `packages/harness/agents/${id}.md`)
+		.concat(
+			["main-delegate", "main-deliver", "result-review"].map(
+				(id) => `packages/harness/skills/${id}/SKILL.md`,
+			),
+		);
 	const skillExistence = (
 		await Promise.all(skillPaths.map((rel) => exists(sourcePath(repoRoot, rel))))
 	).every(Boolean);
@@ -275,7 +295,7 @@ async function run() {
 		"skills-resource-contract",
 		skillOk ? "PASS" : "FAIL",
 		skillOk
-			? `verified ${skillPaths.length} shipped skill / bot definition files and loaded-resource projection`
+			? `verified ${skillPaths.length} harness agent / skill definition files and loaded-resource projection`
 			: "skill resource or loaded-resource contract is incomplete",
 		{ paths: skillPaths, sourcePaths: skillSourcePaths },
 	);
@@ -301,8 +321,7 @@ async function run() {
 	);
 
 	const connectorSourcePaths = [
-		"packages/backend/src/knowledge/webdav.ts",
-		"packages/backend/src/knowledge/webdav-sync.ts",
+		"packages/backend/src/institutional/status.ts",
 		"packages/backend/src/services/zotero.ts",
 		"packages/shared/src/research-skill-sources.json",
 	];
@@ -315,7 +334,7 @@ async function run() {
 		"connector-readonly-contract",
 		connectorOk ? "PASS" : "FAIL",
 		connectorOk
-			? "WebDAV/Zotero/Protocols.io connector sources and declarations are present"
+			? "Institutional/Zotero/Protocols.io connector sources and declarations are present"
 			: "connector source declaration is incomplete",
 		{ sourcePaths: connectorSourcePaths, markers: connectorMarkers },
 	);
@@ -330,7 +349,7 @@ async function run() {
 	const memorySource = (await Promise.all(memorySourcePaths.map(sourceText))).join("\n");
 	const memoryOk =
 		memorySourcePaths.every((rel) => sourceTextCache.has(rel) && sourceTextCache.get(rel).length > 0) &&
-		["memoryGetStatus", "memoryList", "memoryPromote"].every(
+		["registerMemoryIpc", "memoryEntries", "memoryFindBySource"].every(
 			(marker) => memorySource.includes(marker) || compiledText.includes(marker),
 		);
 	addCheck(
@@ -343,12 +362,13 @@ async function run() {
 	);
 
 	const redlineSourcePaths = [
-		"packages/shared/src/analysis-orchestration.ts",
+		"packages/harness/src/deliver-files/review-gate.ts",
 		"packages/shared/src/transcript/run-inspector.ts",
 	];
 	const redlineSource = (await Promise.all(redlineSourcePaths.map(sourceText))).join("\n");
 	const redlineOk =
 		redlineSourcePaths.every((rel) => sourceTextCache.has(rel) && sourceTextCache.get(rel).length > 0) &&
+		redlineSource.includes("checkReviewViaPiBots") &&
 		redlineSource.includes("publication") &&
 		compiledText.includes("publication") &&
 		compiledText.includes("evidence");
@@ -356,9 +376,9 @@ async function run() {
 		"result-redline-contract",
 		redlineOk ? "PASS" : "FAIL",
 		redlineOk
-			? "publication/evidence redline source and renderer projection are present"
+			? "review-gate and publication/evidence redline source and renderer projection are present"
 			: "result redline source or compiled projection is incomplete",
-		{ sourcePaths: redlineSourcePaths, markers: ["publication", "evidence"] },
+		{ sourcePaths: redlineSourcePaths, markers: ["checkReviewViaPiBots", "publication", "evidence"] },
 	);
 
 	const failCount = report.checks.filter((item) => item.status === "FAIL").length;

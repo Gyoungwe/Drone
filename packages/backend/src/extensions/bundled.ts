@@ -22,7 +22,7 @@ export const BUNDLED_EXTENSIONS = [
 	{ name: "@gyoungwe/pi-evidence", key: "pi-evidence" },
 ] as const;
 
-export type BundledExtensionName = (typeof BUNDLED_EXTENSIONS)[number]["name"];
+type BundledExtensionName = (typeof BUNDLED_EXTENSIONS)[number]["name"];
 
 /** Read-only entries are the files whose base name ends in `.readonly.<ext>` (T732). */
 export const isReadonlyEntry = (entry: string) => /\.readonly\.[cm]?[jt]s$/u.test(entry);
@@ -87,13 +87,6 @@ export function bundledExtensionPaths(
 ): string[] {
 	return packages.flatMap((pkg) => (kind === "main" ? pkg.entries : pkg.entries.filter(isReadonlyEntry)));
 }
-
-/**
- * Whether pi-core is bundled: it then owns `memory_save`, `todo` and the file-memory index of main
- * sessions, and the host registers or injects none of them (SDK custom tools would replace its tools).
- */
-export const bundlesPiCore = (packages: readonly BundledExtensionPackage[]) =>
-	packages.some((pkg) => pkg.key === "pi-core");
 
 export const bundledSkillPaths = (packages: readonly BundledExtensionPackage[]) =>
 	packages.flatMap((pkg) => pkg.skills);
