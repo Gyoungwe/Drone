@@ -28,7 +28,7 @@ export const DOMAIN_TABLE = [
 	{ id: "external-apps", label: "外部应用与 MCP" },
 ] as const;
 
-export type DomainId = (typeof DOMAIN_TABLE)[number]["id"];
+type DomainId = (typeof DOMAIN_TABLE)[number]["id"];
 
 interface DomainRules {
 	strong: RegExp;

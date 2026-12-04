@@ -14,7 +14,13 @@ import type {
 	ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { createEventBus, getAgentDir } from "@earendil-works/pi-coding-agent";
-import { KNOWLEDGE_REVIEW_CHANNEL, type KnowledgeReviewEvent } from "@gyoungwe/drone-harness";
+import {
+	KNOWLEDGE_REVIEW_CHANNEL,
+	type KnowledgeReviewEvent,
+	makePermissionGateExtensions,
+	type PermissionConfirm,
+	type PermissionModeRef,
+} from "@gyoungwe/drone-harness";
 import type { BotHostRuntime } from "../bots/host-runtime";
 import type { SshHostEntry } from "../compute/ssh-host-config";
 import type { HarnessHost } from "../extensions/harness-host";
@@ -28,11 +34,6 @@ import { attachPiBotsHostListeners } from "../extensions/pi-bots-host";
 import { createLogger } from "../log";
 import { MCP_STATUS_EVENT } from "../mcp/native-extension";
 import type { MemoryStore } from "../memory/store";
-import {
-	makePermissionGateExtensions,
-	type PermissionConfirm,
-	type PermissionModeRef,
-} from "../permissions/extension";
 import type { PermissionGate } from "../permissions/gate";
 import { canonicalProjectId } from "../project-id";
 import type { AskGate } from "../session/ask-gate";
@@ -66,7 +67,6 @@ export interface SessionExtensionDependencies {
 	permissionExtension?: boolean;
 	harnessContext?: boolean;
 	harness?: Partial<Record<HarnessUnit, boolean>>;
-	subagentPreferBuiltin?: boolean;
 	tools?: string[];
 	customTools?: ToolDefinition[];
 	desktopIntegration?: {
@@ -88,7 +88,6 @@ export interface SessionExtensionDependencies {
 	listSshHosts?: () => Promise<SshHostEntry[]>;
 	memory?: MemoryStore;
 	contextInjections?: ContextInjections;
-	onDecision?: (sessionId: string, event: unknown) => void;
 	parentMode?: (parentSessionId: string) => PermissionMode;
 	projectTrusted?: (cwd: string) => boolean;
 	onWaitChanged?: (payload: Record<string, unknown>) => void;
@@ -98,11 +97,7 @@ export interface SessionExtensionDependencies {
 }
 
 /** Build host-owned tools once per session (subagent & handoff_candidates are owned by @gyoungwe/pi-bots). */
-export function buildSessionCustomTools(
-	deps: SessionExtensionDependencies,
-	_gate: PermissionGate,
-	_askGate: Pick<AskGate, "ask"> & { boundSessionId?: () => string },
-): ToolDefinition[] {
+export function buildSessionCustomTools(deps: SessionExtensionDependencies): ToolDefinition[] {
 	return [...(deps.customTools ?? [])];
 }
 
@@ -130,8 +125,6 @@ export function createHostEventBus(
 		if (payload && typeof payload === "object") deps.setMcpStatus(cwd, payload as McpStatus);
 	};
 	bus.on(MCP_STATUS_EVENT, forwardMcpStatus);
-	bus.on("pi-mcp-adapter/status/v1", forwardMcpStatus);
-	bus.on("drone:decision-record/v1", (payload) => deps.onDecision?.(cwd, payload));
 	bus.on(KNOWLEDGE_REVIEW_CHANNEL, (payload) => {
 		if (!payload || typeof payload !== "object") return;
 		const event = payload as Partial<KnowledgeReviewEvent>;

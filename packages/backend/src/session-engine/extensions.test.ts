@@ -1,8 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
-import { PermissionGate } from "../permissions/gate";
+import { describe, expect, it } from "vitest";
 import { createDroneRuntime } from "../runtime";
 import { SessionTraces } from "../session/traces";
 import { buildSessionCustomTools, createHostEventBus, type SessionExtensionDependencies } from "./extensions";
@@ -11,7 +10,6 @@ import { DefaultResourceLoader, SettingsManager } from "./sdk";
 function dependencies(): SessionExtensionDependencies {
 	return {
 		runtime: createDroneRuntime(),
-		subagentPreferBuiltin: false,
 		getModelRuntime: async () => {
 			throw new Error("not used in this test");
 		},
@@ -39,9 +37,7 @@ const RETIRED_HOST_TOOLS = [
 describe("core tool wiring", () => {
 	it("registers no retired host tools or memory tools when extensions own them", async () => {
 		const deps = dependencies();
-		const tools = buildSessionCustomTools(deps, new PermissionGate(() => undefined), {
-			ask: vi.fn(async () => ({ kind: "cancel" as const })),
-		}).map((tool) => tool.name);
+		const tools = buildSessionCustomTools(deps).map((tool) => tool.name);
 		for (const name of RETIRED_HOST_TOOLS) expect(tools).not.toContain(name);
 		// File memory belongs to pi-core only (T756); observation memory has no tools.
 		expect(tools.filter((tool) => tool.startsWith("memory_"))).toEqual([]);
@@ -53,8 +49,7 @@ describe("host event bus (T762)", () => {
 	it("is the loader's pi.events: extensions reach the host during init without an inline forwarder", async () => {
 		const root = mkdtempSync(join(tmpdir(), "drone-host-bus-"));
 		const deps = dependencies();
-		const decisions: unknown[] = [];
-		const bus = createHostEventBus({ ...deps, onDecision: (_cwd, payload) => decisions.push(payload) }, root);
+		const bus = createHostEventBus(deps, root);
 		const received: unknown[] = [];
 		const loader = new DefaultResourceLoader({
 			cwd: root,
@@ -67,13 +62,11 @@ describe("host event bus (T762)", () => {
 				(pi) => {
 					pi.events.on("drone:runtime/v1", (payload) => received.push(payload));
 					pi.events.emit("drone:runtime/request/v1", { version: 1 });
-					pi.events.emit("drone:decision-record/v1", { id: "d1" });
 				},
 			],
 		});
 		await loader.reload();
 		expect(received).toEqual([{ version: 1, runtime: deps.runtime }]);
-		expect(decisions).toEqual([{ id: "d1" }]);
 		await deps.runtime.dispose();
 		rmSync(root, { recursive: true, force: true });
 	});

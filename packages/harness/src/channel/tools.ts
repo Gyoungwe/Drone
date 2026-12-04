@@ -42,6 +42,7 @@ function makeSubscribeTool(deps: ChannelToolDeps): ToolDefinition<typeof subscri
 	return {
 		name: "channel_subscribe",
 		label: "Subscribe channel",
+		exposure: "deferred",
 		description:
 			"订阅一个协作频道。订阅后另一会话用 channel_post 向该频道发消息时，本会话会收到一行唤醒提醒。topic 为频道目录名。",
 		promptSnippet: "channel_subscribe({ topic }) — 订阅协作频道，接收文件更新唤醒",
@@ -70,6 +71,7 @@ function makeUnsubscribeTool(deps: ChannelToolDeps): ToolDefinition<typeof unsub
 	return {
 		name: "channel_unsubscribe",
 		label: "Unsubscribe channel",
+		exposure: "deferred",
 		description: "退订一个协作频道，不再接收该频道的消息唤醒。",
 		promptSnippet: "channel_unsubscribe({ topic }) — 退订频道",
 		parameters: unsubscribeParams,
@@ -86,6 +88,7 @@ function makePostTool(deps: ChannelToolDeps): ToolDefinition<typeof postParams> 
 	return {
 		name: "channel_post",
 		label: "Post channel message",
+		exposure: "deferred",
 		description:
 			"向协作频道发一条消息（追加到频道目录的 MESSAGES.md）。订阅该频道的会话会自动收到唤醒查收。closed=true 表示任务/频道终态，订阅方查收后将退订。",
 		promptSnippet: "channel_post({ topic, message, closed? }) — 向频道发消息并唤醒订阅者",
@@ -115,6 +118,7 @@ function makeListTool(deps: ChannelToolDeps): ToolDefinition<ReturnType<typeof T
 	return {
 		name: "channel_list",
 		label: "List channels",
+		exposure: "deferred",
 		annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 		description: "列出全部协作频道与本会话的订阅状态（含因频繁互触发被暂停的频道）。",
 		promptSnippet: "channel_list() — 列出频道与订阅状态",

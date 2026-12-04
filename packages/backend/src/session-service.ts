@@ -196,7 +196,6 @@ export class SessionService extends SessionServiceApi {
 			permissionExtension: this.options.permissionExtension,
 			harnessContext: this.options.harnessContext,
 			harness: this.options.harness,
-			subagentPreferBuiltin: this.options.subagentPreferBuiltin,
 			tools: this.options.tools,
 			customTools: this.options.customTools,
 			desktopIntegration: this.options.desktopIntegration,
@@ -222,7 +221,6 @@ export class SessionService extends SessionServiceApi {
 			// prompt guideline tells the model to call ssh_hosts, so it must be present whenever the host has a registry.
 			...(this.options.listSshHosts ? { listSshHosts: this.options.listSshHosts } : {}),
 			...(this.options.memory ? { memory: this.options.memory } : {}),
-			onDecision: (sessionId, event) => this.decisions.publish(event, this.registry.get(sessionId)?.cwd),
 			parentMode: this.parentMode,
 			projectTrusted: (cwd) => this.projectTrust.store.get(cwd) ?? this.options.projectTrust === false,
 			onWaitChanged: (payload) => this.onPiBotsWaitChanged?.(payload),

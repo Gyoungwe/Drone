@@ -5,7 +5,7 @@ import { canonicalProjectId } from "../project-id";
 const log = createLogger("host-events");
 
 /** Host facts Drone publishes to pi-inquiry (pi-inquiry README "Host events"). */
-export const HOST_EVENT_TOPICS = {
+const HOST_EVENT_TOPICS = {
 	"inquiry.compute": "pi-inquiry:host.compute",
 	"inquiry.task-terminal": "pi-inquiry:host.task-terminal",
 	"inquiry.local-execution": "pi-inquiry:host.local-execution",

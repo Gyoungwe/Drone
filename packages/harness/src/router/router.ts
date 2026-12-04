@@ -39,7 +39,7 @@ export function requireConfig(state: RouterState): RouterConfig {
 	return state.config;
 }
 
-export function requireModels(state: RouterState): ModelLayer {
+function requireModels(state: RouterState): ModelLayer {
 	state.models ??= createModelLayer(requireConfig(state).agentDir);
 	return state.models;
 }

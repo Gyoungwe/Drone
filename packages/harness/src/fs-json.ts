@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { dirname } from "node:path";
 
 /** Strip single-line/block comments and trailing commas for forgiving JSONC parsing. */
-export function stripJsonC(raw: string): string {
+function stripJsonC(raw: string): string {
 	return raw
 		.replace(/^\s*\/\/.*$/gm, "")
 		.replace(/\/\*[\s\S]*?\*\//g, "")
@@ -10,7 +10,7 @@ export function stripJsonC(raw: string): string {
 }
 
 /** Parse a JSON/JSONC object; returns null if invalid or not a plain object. */
-export function parseJsonObject(raw: string): Record<string, unknown> | null {
+function parseJsonObject(raw: string): Record<string, unknown> | null {
 	for (const candidate of [raw, stripJsonC(raw)]) {
 		try {
 			const parsed = JSON.parse(candidate) as unknown;

@@ -9,6 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { TaskAuthorizations } from "@gyoungwe/drone-harness";
 import { afterEach, describe, expect, it } from "vitest";
 import { HostCredentialVault, normalizeWebdavOrigin } from "./credential-vault";
 import { KNOWLEDGE_CREDENTIAL_BRAND, makeHarnessExtension, RESEARCH_CREDENTIAL_BRAND } from "./harness";
@@ -16,7 +17,6 @@ import { HostEventHub } from "./host-events";
 import { MemoryReceiptLedger } from "./memory-receipts";
 import type { PiCoreLibrary } from "./pi-core-library";
 import { verifyRunDirectory } from "./sandbox-run-tool";
-import { TaskAuthorizations } from "./task-authorization";
 
 const roots: string[] = [];
 afterEach(() => {

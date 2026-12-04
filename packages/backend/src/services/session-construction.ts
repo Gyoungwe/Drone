@@ -5,6 +5,7 @@ import type {
 	CreateAgentSessionOptions,
 	CreateAgentSessionResult,
 } from "@earendil-works/pi-coding-agent";
+import type { PermissionConfirm } from "@gyoungwe/drone-harness";
 import droneHarness from "@gyoungwe/drone-harness";
 import { agentWorkRoot } from "@gyoungwe/drone-harness/channel";
 import { MAIN_BOT_ID } from "../bots/catalog";
@@ -13,7 +14,6 @@ import type { HarnessHost } from "../extensions/harness-host";
 import { createLogger } from "../log";
 import { createNativeMcpExtension } from "../mcp/native-extension";
 import { createMcpPolicyExtension } from "../mcp/policy-extension";
-import type { PermissionConfirm } from "../permissions/extension";
 import type { ProjectResourceLoader } from "../project/trust-loader";
 import { AskGate } from "../session/ask-gate";
 import { inboxFor, observeInbox } from "../session/durable-inbox";
@@ -161,7 +161,7 @@ export class SessionConstructionService {
 		start: (options: CreateAgentSessionOptions) => Promise<CreateAgentSessionResult>,
 	): Promise<AgentSession> {
 		const prepared = this.prepare(cwd, readOnly);
-		const { gate, askGate, skills } = prepared;
+		const { skills } = prepared;
 		const agentDir = getAgentDir();
 		let created: AgentSession | undefined;
 		try {
@@ -176,7 +176,7 @@ export class SessionConstructionService {
 				excludeTools: [...excludedBuiltinTools()],
 				// On by default; a host `tools` allowlist without it, or the bot runner, leaves it out.
 				tools: [`+${TOOL_SEARCH_TOOL_NAME}`],
-				customTools: buildSessionCustomTools(this.host.sessionExtensionDependencies(), gate, askGate),
+				customTools: buildSessionCustomTools(this.host.sessionExtensionDependencies()),
 			});
 			created = session;
 			this.bindTools(session, extensionsResult, skills);

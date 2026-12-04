@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { estTokens } from "../evaporation/estimate.ts";
 import type { IndexedEntry } from "./classify.ts";
 import { DOMAINS, type DomainDefinition, OTHER_DOMAIN } from "./domains.ts";
 
@@ -13,8 +14,7 @@ const SKILL_DESCRIPTION_LIMIT = 1024;
  * Pi's own chars/4 estimate undercounts Chinese text, which most of these sections are.
  */
 export function estimateTokens(text: string): number {
-	const cjk = text.match(/[\u3000-\u9fff\uac00-\ud7af\uff00-\uffef]/g)?.length ?? 0;
-	return cjk + Math.ceil((text.length - cjk) / 4);
+	return estTokens(text, 1);
 }
 
 export function domainFile(indexDir: string, domainId: string): string {

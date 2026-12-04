@@ -12,6 +12,7 @@ export {
 	EVAP_BATCH_ENTRY,
 	type EvapExtensionOptions,
 	LEGACY_CONTEXT_EVICTED_EVENT,
+	RESEARCH_CONTEXT_EVICTED_EVENT,
 	registerEvapExtension,
 } from "./extension.ts";
 export { IMAGE_STUB_TEXT } from "./render.ts";

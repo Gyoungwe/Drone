@@ -15,12 +15,12 @@ export interface JevAccess {
 	model: string;
 }
 
-export const JEV_TIMEOUT_MS = 8_000;
+const JEV_TIMEOUT_MS = 8_000;
 const NAME_LIMIT = 200;
 const DESCRIPTION_LIMIT = 1_000;
 /** D4: the user's sentence is cut to this before it leaves. */
 export const TURN_TEXT_LIMIT = 2_000;
-export const NO_DOMAIN = "none";
+const NO_DOMAIN = "none";
 
 /**
  * Jev through Pi's model registry. Off (undefined) unless the user supplied a key: the host's answer, or Pi's
@@ -71,7 +71,7 @@ export const ENTRY_QUESTION = {
 	criteria: domainCriteria(),
 };
 
-export const TURN_QUESTION = {
+const TURN_QUESTION = {
 	instructions: "Which research capability domain does the user's `message` need, if any?",
 	criteria: { ...domainCriteria(), [NO_DOMAIN]: "Not about any of these domains" },
 };

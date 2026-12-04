@@ -15,7 +15,8 @@ import type {
 	ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
-import {
+import droneHarnessReadOnly from "../src/index.readonly.ts";
+import droneHarness, {
 	PERMISSION_MODE_CHANNEL,
 	PERMISSION_OPTION_DENY,
 	PERMISSION_OPTION_ONCE,
@@ -293,5 +294,105 @@ describe("drone-harness permissions UI fail-closed & remember choices", () => {
 		const ctx = makeCtx({ cwd: project, hasUI: false });
 		await fake.emitSessionStart(ctx);
 		await expect(fake.callTool("custom_tool", {}, ctx)).resolves.toMatchObject({ block: true });
+	});
+
+	it("deduplicates registerPermissions per pi.events bus when both main and readonly entries load", async () => {
+		const { agentDir, project } = makeSandbox();
+		const events = createBus();
+		const commandRegistrations: string[] = [];
+		const hookCounts = new Map<string, number>();
+		const hooks = new Map<string, Array<(event: unknown, ctx: ExtensionContext) => unknown>>();
+		const pi = {
+			events,
+			on(name: string, fn: (event: unknown, ctx: ExtensionContext) => unknown) {
+				hookCounts.set(name, (hookCounts.get(name) ?? 0) + 1);
+				const list = hooks.get(name) ?? [];
+				list.push(fn);
+				hooks.set(name, list);
+				return () => undefined;
+			},
+			registerCommand(name: string) {
+				commandRegistrations.push(name);
+			},
+			registerTool: () => undefined,
+			appendEntry: () => undefined,
+		} as unknown as ExtensionAPI;
+
+		// Direct double-call on the same bus registers once and returns the same handle.
+		const first = registerPermissions(pi, { agentDir, projectRoot: project });
+		const second = registerPermissions(pi, { agentDir, projectRoot: project });
+		expect(second).toBe(first);
+		expect(commandRegistrations.filter((name) => name === "mode")).toHaveLength(1);
+		expect(hookCounts.get("tool_call")).toBe(1);
+		expect(hookCounts.get("session_start")).toBe(1);
+
+		// Calling both entrypoints on a fresh shared bus also registers /mode and tool_call once.
+		const prevDisable = process.env.DRONE_HARNESS_DISABLE;
+		process.env.DRONE_HARNESS_DISABLE = "all";
+		try {
+			const entryBus = createBus();
+			const entryCommands: string[] = [];
+			const entryHooks = new Map<string, Array<(event: unknown, ctx: ExtensionContext) => unknown>>();
+			const entryPi = {
+				events: entryBus,
+				on(name: string, fn: (event: unknown, ctx: ExtensionContext) => unknown) {
+					const list = entryHooks.get(name) ?? [];
+					list.push(fn);
+					entryHooks.set(name, list);
+					return () => undefined;
+				},
+				registerCommand(name: string) {
+					entryCommands.push(name);
+				},
+				registerTool: () => undefined,
+				appendEntry: () => undefined,
+			} as unknown as ExtensionAPI;
+
+			droneHarness(entryPi);
+			droneHarnessReadOnly(entryPi);
+			expect(entryCommands.filter((name) => name === "mode")).toHaveLength(1);
+			expect(entryHooks.get("tool_call") ?? []).toHaveLength(1);
+
+			let selectCalls = 0;
+			const ctx = makeCtx({
+				cwd: project,
+				select: async () => {
+					selectCalls += 1;
+					return PERMISSION_OPTION_ONCE;
+				},
+			});
+			for (const fn of entryHooks.get("session_start") ?? []) await fn({}, ctx);
+			for (const fn of entryHooks.get("tool_call") ?? []) {
+				await fn(
+					{ type: "tool_call", toolCallId: "tc-dup", toolName: "bash", input: { command: "git push" } },
+					ctx,
+				);
+			}
+			expect(selectCalls).toBe(1);
+
+			// Two separate ExtensionAPI instances (Pi loader per-entry APIs) on one shared bus & sessionId also prompt once.
+			const sharedBus = createBus();
+			const mainFake = createFakePi(sharedBus);
+			const readonlyFake = createFakePi(sharedBus);
+			droneHarness(mainFake.pi);
+			droneHarnessReadOnly(readonlyFake.pi);
+			let splitSelectCalls = 0;
+			const splitCtx = makeCtx({
+				cwd: project,
+				sessionId: "sess-split-api",
+				select: async () => {
+					splitSelectCalls += 1;
+					return PERMISSION_OPTION_ONCE;
+				},
+			});
+			await mainFake.emitSessionStart(splitCtx);
+			await readonlyFake.emitSessionStart(splitCtx);
+			await mainFake.callTool("bash", { command: "git push" }, splitCtx, "tc-split-1");
+			await readonlyFake.callTool("bash", { command: "git push" }, splitCtx, "tc-split-1");
+			expect(splitSelectCalls).toBe(1);
+		} finally {
+			if (prevDisable === undefined) delete process.env.DRONE_HARNESS_DISABLE;
+			else process.env.DRONE_HARNESS_DISABLE = prevDisable;
+		}
 	});
 });

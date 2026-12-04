@@ -8,6 +8,7 @@ import type {
 	ToolCallEvent,
 	ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
+import { makePermissionGateExtensions, type PermissionConfirm } from "@gyoungwe/drone-harness";
 import { describe, expect, it } from "vitest";
 import {
 	bashAskTitle,
@@ -16,7 +17,6 @@ import {
 	memoryVerdict,
 	type PermissionRule,
 } from "../src/permissions";
-import { makePermissionGateExtensions, type PermissionConfirm } from "../src/permissions/extension";
 import { PermissionGate, type PermissionRequestMeta } from "../src/permissions/gate";
 import { addAllowedPattern } from "../src/project/workspace-store";
 

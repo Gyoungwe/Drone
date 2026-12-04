@@ -58,7 +58,6 @@ async function setup() {
 	const backend = createBackend({
 		projectTrust: false,
 		webFetch: false,
-		subagentPreferBuiltin: false,
 		desktopIntegration: {
 			appendSystemPrompt: [],
 			additionalExtensionPaths: [extensionPath],

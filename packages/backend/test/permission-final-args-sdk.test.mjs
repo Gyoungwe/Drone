@@ -61,7 +61,6 @@ async function run(label, { rewrite, script, extraTools = [], rules = {} }) {
 					runtime: { knowledge: {} },
 					traces: { recordCustom: () => undefined },
 					webFetch: false,
-					subagentPreferBuiltin: false,
 					harness: { context: false, guard: false, delivery: false, recall: false },
 					getModelRuntime: async () => ({}),
 					getSubagentModel: async () => undefined,

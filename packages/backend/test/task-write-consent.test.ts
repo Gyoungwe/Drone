@@ -1,9 +1,8 @@
 import { link, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { makePermissionGateExtensions, taskWriteAllowed } from "@gyoungwe/drone-harness";
 import { afterEach, expect, it, vi } from "vitest";
-import { makePermissionGateExtensions } from "../src/permissions/extension";
-import { taskWriteAllowed } from "../src/permissions/task-consent";
 
 const dirs: string[] = [];
 afterEach(async () => {

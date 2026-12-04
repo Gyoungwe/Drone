@@ -1,8 +1,8 @@
 import { realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute as isPathAbsolute, resolve } from "node:path";
+import { isRmSegment, isTemporaryPath, rmSegmentExempt, temporaryRoots } from "@gyoungwe/drone-harness";
 import { describe, expect, it } from "vitest";
-import { isRmSegment, isTemporaryPath, rmSegmentExempt, temporaryRoots } from "../src/permissions/tmp-zone";
 
 /** 模拟项目根：非临时区的绝对路径（判定纯词法，不要求存在） */
 const PROJECT = "/Users/dev/project";

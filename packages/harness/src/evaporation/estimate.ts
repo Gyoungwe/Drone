@@ -19,12 +19,12 @@ export function isCJKCode(cp: number): boolean {
 	);
 }
 
-/** 中文 ≈ 1.7 token/字，其余 ≈ 1 token/4 字符 */
-export function estTokens(s: string): number {
+/** 默认中文 ≈ 1.7 token/字（可按调用方传入 cjkWeight），其余 ≈ 1 token/4 字符 */
+export function estTokens(s: string, cjkWeight = 1.7): number {
 	if (!s) return 0;
 	let cjk = 0;
 	for (let i = 0; i < s.length; i++) {
 		if (isCJKCode(s.charCodeAt(i))) cjk++;
 	}
-	return Math.ceil(cjk * 1.7 + (s.length - cjk) / 4);
+	return Math.ceil(cjk * cjkWeight + (s.length - cjk) / 4);
 }

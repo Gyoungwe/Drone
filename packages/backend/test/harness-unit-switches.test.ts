@@ -5,18 +5,14 @@ import { buildSessionCustomTools } from "../src/session-engine/extensions";
 const baseDeps = {
 	runtime: {},
 	traces: { recordCustom: () => undefined },
-	subagentPreferBuiltin: false,
 	getModelRuntime: async () => ({}),
 	getSubagentModel: async () => undefined,
 	onEvent: () => undefined,
 	setMcpStatus: () => undefined,
 };
 
-const gate = { confirm: async () => true } as any;
-const askGate = { ask: async () => "" } as any;
-
 function toolNames(harness?: Record<string, boolean>) {
-	return buildSessionCustomTools({ ...baseDeps, harness } as any, gate, askGate).map((tool) => tool.name);
+	return buildSessionCustomTools({ ...baseDeps, harness } as any).map((tool) => tool.name);
 }
 
 describe("harness unit switches", () => {

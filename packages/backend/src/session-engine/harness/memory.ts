@@ -1,15 +1,17 @@
 import { createHash } from "node:crypto";
+import { redactRecall } from "@gyoungwe/drone-harness/recall";
 import { createLogger } from "../../log";
 import type { MemoryLayer } from "../../memory/author";
 import type { MemoryHit, MemoryObservation, MemoryStore } from "../../memory/store";
 import type { ContextInjections } from "../../session/context-injections";
 import type { InlineExtension } from "../sdk";
-import { redactRecall } from "./recall";
 
 const log = createLogger("memory");
 
 /** 注入块 token 上限（审阅定稿：≤600）。 */
-export const MEMORY_INJECT_BUDGET = 600;
+const MEMORY_INJECT_BUDGET = 600;
+
+export const MEMORY_PROMPT_SECTION = "drone-memory";
 
 /** 粗估 token：中日韩一字约 1 token，其余约 4 字符 1 token；宁多估不少估。 */
 export function estimateTokens(text: string): number {
@@ -187,9 +189,16 @@ export function makeMemoryExtension({
 		name: "memory",
 		factory: (pi) => {
 			let block: string | null = null;
-			const inject = (systemPrompt: string, sessionManager: object) => {
-				if (block) injections?.recordMemory(sessionManager, block);
-				return block ? { systemPrompt: `${systemPrompt}\n\n${block}` } : undefined;
+			const inject = (
+				event: { systemPromptOptions?: { sections: Record<string, string> } },
+				sessionManager: object,
+			) => {
+				if (!block) return undefined;
+				injections?.recordMemory(sessionManager, block);
+				if (event.systemPromptOptions?.sections) {
+					event.systemPromptOptions.sections[MEMORY_PROMPT_SECTION] = block;
+				}
+				return undefined;
 			};
 			const add = (
 				sessionId: string,
@@ -204,7 +213,7 @@ export function makeMemoryExtension({
 			pi.on("before_agent_start", async (event, ctx) => {
 				if (!trusted(ctx)) return undefined;
 				// Only a user prompt is memory input; an extension triggerTurn run reuses the recalled block.
-				if (event.messageType !== "user") return inject(event.systemPrompt, ctx.sessionManager);
+				if (event.messageType !== "user") return inject(event, ctx.sessionManager);
 				const sessionId = ctx.sessionManager.getSessionId();
 				const prompt = cleanMemoryText(event.prompt, 200);
 				if (prompt) {
@@ -239,7 +248,7 @@ export function makeMemoryExtension({
 						log.warn("memory recall failed", { error: String(error) });
 					}
 				}
-				return inject(event.systemPrompt, ctx.sessionManager);
+				return inject(event, ctx.sessionManager);
 			});
 			pi.on("agent_end", (event, ctx) => {
 				if (!summarize || !trusted(ctx)) return undefined;

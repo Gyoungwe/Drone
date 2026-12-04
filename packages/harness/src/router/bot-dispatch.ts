@@ -1,12 +1,10 @@
-export const DISPATCH_SUGGESTION_TYPE = "drone-dispatch-suggestion" as const;
-
-export interface BotDispatchRoute {
+interface BotDispatchRoute {
 	readonly botId: string;
 	readonly playbook: string;
 }
 
 /** Maps routed capability domain IDs to specialist bot playbooks (suggestion only; never auto-dispatches). */
-export const DOMAIN_TO_BOT_ROUTE: Readonly<Record<string, BotDispatchRoute>> = {
+const DOMAIN_TO_BOT_ROUTE: Readonly<Record<string, BotDispatchRoute>> = {
 	"literature-web": { botId: "literature", playbook: "literature-quick-check" },
 	"knowledge-base": { botId: "knowledge", playbook: "knowledge-search-check" },
 	genomics: { botId: "analysis", playbook: "differential-expression" },

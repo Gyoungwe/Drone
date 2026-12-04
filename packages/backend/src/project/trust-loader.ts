@@ -1,14 +1,14 @@
 import {
+	type PermissionConfirm,
+	type PermissionModeRef,
+	placeFinalPermissionCheckLast,
+} from "@gyoungwe/drone-harness";
+import {
 	type BundledExtensionPackage,
 	bundledExtensionPaths,
 	bundledSkillPaths,
 } from "../extensions/bundled";
 import { createLogger } from "../log";
-import {
-	type PermissionConfirm,
-	type PermissionModeRef,
-	placeFinalPermissionCheckLast,
-} from "../permissions/extension";
 import type { PermissionGate } from "../permissions/gate";
 import { replyLanguagePrompt } from "../reply-language";
 import type { AskGate } from "../session/ask-gate";

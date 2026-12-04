@@ -18,7 +18,7 @@ interface CacheFile {
 }
 
 /** Concurrency for entry classification (§4.3: at most four in flight). */
-export const JEV_CONCURRENCY = 4;
+const JEV_CONCURRENCY = 4;
 
 export function jevCacheFile(agentDir: string): string {
 	return join(agentDir, "drone", "jev-domains.json");
@@ -53,7 +53,7 @@ async function readCache(file: string): Promise<CacheFile> {
 	return { v: 1, answers: {} };
 }
 
-export function entryCacheKey(jev: JevAccess, entry: CapabilityEntry): string {
+function entryCacheKey(jev: JevAccess, entry: CapabilityEntry): string {
 	const state = entryState(entry);
 	return fingerprintOf([jev.model, state.kind ?? "", state.name ?? "", state.description ?? ""]);
 }

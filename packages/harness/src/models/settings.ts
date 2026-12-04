@@ -42,7 +42,7 @@ export interface FileModelSettings {
 	summaryModel?: string;
 }
 
-export function parseModelRef(ref: string): ModelRef | undefined {
+function parseModelRef(ref: string): ModelRef | undefined {
 	const slash = ref.indexOf("/");
 	return slash > 0 && slash < ref.length - 1
 		? { provider: ref.slice(0, slash), model: ref.slice(slash + 1) }
