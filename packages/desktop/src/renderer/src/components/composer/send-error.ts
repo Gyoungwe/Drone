@@ -1,4 +1,4 @@
-import { buildLlmUiError, classifyLlmError, DETAIL_MAX_LENGTH, type UiError } from "@drone/shared";
+import { buildLlmUiError, classifyLlmError, truncateDetail, type UiError } from "@drone/shared";
 
 /**
  * 发送路径失败 → UiError（Composer 内联条 data 源）。
@@ -29,9 +29,4 @@ export function buildSendUiError(message: string, now: number = Date.now()): UiE
 		...(generic ? { code: "SEND_FAILED" } : {}),
 		titleKey: generic ? "error.title.sendFailed" : cls.titleKey,
 	};
-}
-
-function truncateDetail(detail: string): string {
-	if (detail.length <= DETAIL_MAX_LENGTH) return detail;
-	return `${[...detail].slice(0, DETAIL_MAX_LENGTH).join("")}\n…[已截断]`;
 }

@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from "react";
 import { useT } from "../../i18n";
+import { formatTokenCount } from "../../lib/format";
 import type { UIMessage } from "../../stores/transcript";
 
 /** 上下文压缩分割线：──── 状态文字 ────（codex/opencode 式）；done 态摘要可点击展开 */
@@ -63,7 +64,7 @@ export function SystemMessage({ message }: { message: Extract<UIMessage, { kind:
 	}
 	const tokens =
 		compact.tokensBefore != null && compact.tokensAfter != null
-			? ` · ${formatTokens(compact.tokensBefore)} → ${formatTokens(compact.tokensAfter)}`
+			? ` · ${formatTokenCount(compact.tokensBefore, { millions: false })} → ${formatTokenCount(compact.tokensAfter, { millions: false })}`
 			: "";
 	return (
 		<div>
@@ -105,9 +106,4 @@ function CompactionDivider({
 			<span className="h-px flex-1 bg-border" />
 		</div>
 	);
-}
-
-function formatTokens(n: number): string {
-	if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
-	return String(n);
 }

@@ -207,12 +207,12 @@
 	list-style: none;
 }
 
-.v2-toast-detail li {
+.v2-toast-detail ul li {
 	position: relative;
 	padding-left: var(--space-3);
 }
 
-.v2-toast-detail li::before {
+.v2-toast-detail ul li::before {
 	content: "";
 	position: absolute;
 	top: 8px;

@@ -11,7 +11,7 @@ export type SceneFrame = Omit<SplashFrame, "lead" | "now">;
  * draw 返回 false 表示画面已经稳定（如完成后的长大动画播完），逐帧循环随即停下。
  */
 export function useSceneCanvas(
-	draw: (frame: SceneFrame, nowMs: number) => boolean | void,
+	draw: ((frame: SceneFrame, nowMs: number) => boolean) | ((frame: SceneFrame, nowMs: number) => void),
 	animate: boolean,
 	min: { w: number; h: number },
 ) {

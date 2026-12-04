@@ -1,11 +1,12 @@
 import type { ContextSegmentInfo } from "@drone/shared";
 import type { MessageKey } from "../../i18n";
+import { formatTokenCount } from "../../lib/format";
 
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
 
 /** 12345 → 12.3k；100k 以上不带小数。 */
 export function formatTokens(n: number): string {
-	return n >= 1000 ? `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1)}k` : String(n);
+	return formatTokenCount(n, { millions: false, roundAbove100k: true });
 }
 
 const SECTION_NAMES = new Set([

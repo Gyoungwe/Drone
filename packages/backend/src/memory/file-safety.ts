@@ -10,6 +10,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { basename, isAbsolute, join, relative } from "node:path";
+import { atomicWriteFileSync } from "../atomic-write";
 
 /**
  * K5 for Drone-owned memory files: a delete moves the entry into a recoverable trash slot, and an
@@ -92,9 +93,7 @@ export function writeMemoryFileSafely(
 ): MemoryTrashRecord | undefined {
 	const target = join(dir, file);
 	const backup = existsSync(target) ? keep(dir, file, "overwrite", operationId) : undefined;
-	const tmp = `${target}.${process.pid}.${operationId}.tmp`;
-	writeFileSync(tmp, text, "utf8");
-	renameSync(tmp, target);
+	atomicWriteFileSync(target, text, { mkdir: false });
 	if (sha256(readFileSync(target)) !== sha256(text))
 		throw new Error(`memory write did not read back: ${file}`);
 	return backup;

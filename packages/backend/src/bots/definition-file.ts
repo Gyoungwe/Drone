@@ -1,7 +1,6 @@
-import { randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readFile } from "node:fs/promises";
 import { type BotDraft, type BotMemoryAccess, DEFAULT_BOT_MEMORY_ACCESS } from "@drone/shared";
+import { atomicWriteFile } from "../atomic-write";
 
 /**
  * 写定义文件（只由用户经 Bot 页的保存 / 复制到达）。YAML 头每个值都写成 JSON（YAML 1.2 的子集），
@@ -48,15 +47,7 @@ export function serializeDefinition(fields: DefinitionFileFields): string {
 
 /** 同目录临时文件 + rename 原子写，写后回读核对内容。 */
 export async function writeDefinitionFile(path: string, content: string): Promise<void> {
-	await mkdir(dirname(path), { recursive: true });
-	const tmp = join(dirname(path), `.bot-${randomBytes(6).toString("hex")}.tmp`);
-	try {
-		await writeFile(tmp, content, { encoding: "utf8", flag: "wx" });
-		await rename(tmp, path);
-	} catch (error) {
-		await rm(tmp, { force: true });
-		throw error;
-	}
+	await atomicWriteFile(path, content);
 	if ((await readFile(path, "utf8")) !== content)
 		throw new Error(`Bot definition readback mismatch: ${path}`);
 }
