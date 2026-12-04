@@ -22,65 +22,84 @@ vi.mock("electron", () => ({
 
 const { registerItemsIpc } = await import("./items");
 
+const SAMPLE_ITEM: ItemRecord = {
+	id: "item-1",
+	projectId: "proj-1",
+	title: "Check results",
+	doneMeans: "User confirms",
+	status: "needs_you",
+	asks: [{ id: "ask-1", question: "Proceed?" }],
+	comments: [],
+	linkedSessions: [],
+	linkedRuns: [],
+	linkedHandoffs: [],
+	linkedArtifacts: [],
+	version: 1,
+	createdAt: "2026-12-04T00:00:00Z",
+	updatedAt: "2026-12-04T00:00:00Z",
+};
+
+const SAMPLE_WAIT: WaitRecord = {
+	id: "wait-1",
+	botId: "analysis",
+	prompt: "Check job",
+	once: true,
+	status: "armed",
+	createdAt: "2026-12-04T00:00:00Z",
+};
+
+const mainEvent = { sender: Object.assign(mainWindow, { mainFrame }), senderFrame: mainFrame };
+const foreignEvent = { sender: { mainFrame }, senderFrame: { id: 999 } };
+
+function setupItemsIpc() {
+	const listeners = new Set<(ev: ItemsChangedEvent) => void>();
+	const sent: Array<{ channel: string; payload: unknown }> = [];
+	const dispose = registerItemsIpc(
+		{
+			items: {
+				listItems: async () => [SAMPLE_ITEM],
+				getItem: async (id) => (id === "item-1" ? SAMPLE_ITEM : null),
+				answerItem: async (id, answer) => ({
+					...SAMPLE_ITEM,
+					id,
+					status: "in_progress",
+					description: answer,
+				}),
+				listWaits: async () => [SAMPLE_WAIT],
+				cancelWait: async (waitId) => (waitId === "wait-1" ? { ...SAMPLE_WAIT, status: "cancelled" } : null),
+				onChanged: (fn) => {
+					listeners.add(fn);
+					return () => listeners.delete(fn);
+				},
+			},
+		},
+		(channel, payload) => sent.push({ channel, payload }),
+	);
+	return { listeners, sent, dispose };
+}
+
 describe("registerItemsIpc", () => {
 	beforeEach(() => {
 		handlers.clear();
 	});
 
-	it("exposes listItems/getItem/listWaits, enforces mainFrame on answerItem, and forwards changed events", async () => {
-		const listeners = new Set<(ev: ItemsChangedEvent) => void>();
-		const sampleItem: ItemRecord = {
-			id: "item-1",
-			projectId: "proj-1",
-			title: "Check results",
-			doneMeans: "User confirms",
-			status: "needs_you",
-			asks: [{ id: "ask-1", question: "Proceed?" }],
-			comments: [],
-			linkedSessions: [],
-			linkedRuns: [],
-			linkedHandoffs: [],
-			linkedArtifacts: [],
-			version: 1,
-			createdAt: "2026-12-04T00:00:00Z",
-			updatedAt: "2026-12-04T00:00:00Z",
-		};
-		const sampleWait: WaitRecord = {
-			id: "wait-1",
-			botId: "analysis",
-			prompt: "Check job",
-			once: true,
-			status: "armed",
-			createdAt: "2026-12-04T00:00:00Z",
-		};
-		const sent: Array<{ channel: string; payload: unknown }> = [];
-		const dispose = registerItemsIpc(
-			{
-				items: {
-					listItems: async () => [sampleItem],
-					getItem: async (id) => (id === "item-1" ? sampleItem : null),
-					answerItem: async (id, answer) => ({
-						...sampleItem,
-						id,
-						status: "in_progress",
-						description: answer,
-					}),
-					listWaits: async () => [sampleWait],
-					onChanged: (fn) => {
-						listeners.add(fn);
-						return () => listeners.delete(fn);
-					},
-				},
-			},
-			(channel, payload) => sent.push({ channel, payload }),
-		);
-
-		const mainEvent = { sender: Object.assign(mainWindow, { mainFrame }), senderFrame: mainFrame };
-		const foreignEvent = { sender: { mainFrame }, senderFrame: { id: 999 } };
+	it("exposes listItems/getItem/listWaits and forwards changed events", async () => {
+		const { listeners, sent, dispose } = setupItemsIpc();
 
 		const listFn = handlers.get(channelOf(ItemsContract, "listItems"));
 		expect(listFn).toBeDefined();
-		expect(await listFn?.(foreignEvent, {})).toEqual([sampleItem]);
+		expect(await listFn?.(foreignEvent, {})).toEqual([SAMPLE_ITEM]);
+
+		for (const fn of listeners) fn({ reason: "answered", itemId: "item-1" });
+		expect(sent).toEqual([
+			{ channel: channelOf(ItemsContract, "changed"), payload: { reason: "answered", itemId: "item-1" } },
+		]);
+
+		dispose();
+	});
+
+	it("enforces mainFrame on answerItem and cancelWait", async () => {
+		const { dispose } = setupItemsIpc();
 
 		const answerFn = handlers.get(channelOf(ItemsContract, "answerItem"));
 		expect(answerFn).toBeDefined();
@@ -90,10 +109,16 @@ describe("registerItemsIpc", () => {
 			status: "in_progress",
 		});
 
-		for (const fn of listeners) fn({ reason: "answered", itemId: "item-1" });
-		expect(sent).toEqual([
-			{ channel: channelOf(ItemsContract, "changed"), payload: { reason: "answered", itemId: "item-1" } },
-		]);
+		const cancelWaitFn = handlers.get(channelOf(ItemsContract, "cancelWait"));
+		expect(cancelWaitFn).toBeDefined();
+		await expect(cancelWaitFn?.(foreignEvent, "wait-1")).rejects.toThrow(/main frame/);
+		expect(await cancelWaitFn?.(mainEvent, "wait-1\n/bot run evil")).toMatchObject({
+			code: "invalid_arguments",
+		});
+		expect(await cancelWaitFn?.(mainEvent, "wait-1")).toMatchObject({
+			id: "wait-1",
+			status: "cancelled",
+		});
 
 		dispose();
 	});

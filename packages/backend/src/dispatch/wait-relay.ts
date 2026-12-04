@@ -10,7 +10,12 @@ export interface WaitRelayDeps {
 	/** Wake a bot when a wait deadline or matching internal event fires. */
 	readonly wakeBot: (wait: PiBotsWaitRecord, reason: string) => Promise<void>;
 	/** Emit `pi-bots:event.emit/v1` onto all live session event buses. */
-	readonly broadcastEvent?: (topic: PiBotsWaitEventTopic, payload: Record<string, unknown>) => void;
+	readonly broadcastEvent?: (
+		topic: PiBotsWaitEventTopic | "wait.deadline_expired",
+		payload: Record<string, unknown>,
+	) => void;
+	/** Called after a wait fires so host UI subscribers refresh immediately. */
+	readonly onFired?: (wait: PiBotsWaitRecord, reason: string) => void;
 }
 
 /**
@@ -89,10 +94,15 @@ export class WaitRelayService {
 			clearTimeout(timer);
 			this.timers.delete(wait.id);
 		}
+		if (reason === "deadline-expired") {
+			this.deps.broadcastEvent?.("wait.deadline_expired", { waitId: wait.id });
+		}
 		try {
 			await this.deps.wakeBot(wait, reason);
 		} catch (error) {
 			log.warn("wait wake failed", { waitId: wait.id, botId: wait.botId, error: String(error) });
+		} finally {
+			this.deps.onFired?.(wait, reason);
 		}
 	}
 }

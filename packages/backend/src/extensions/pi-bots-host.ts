@@ -37,6 +37,7 @@ export interface PiBotsHostDeps {
 	readonly confirm?: (title: string, message: string, meta?: PermissionRequestMeta) => Promise<boolean>;
 	readonly traces?: SessionTraces;
 	readonly parentMode?: (parentSessionId: string) => PermissionMode;
+	readonly parentModel?: (parentSessionId: string) => ReturnType<ModelRuntime["getModel"]>;
 	readonly projectTrusted: () => boolean;
 	readonly onWaitChanged?: (payload: Record<string, unknown>) => void;
 	readonly onWaitTriggered?: (payload: Record<string, unknown>) => void;
@@ -302,6 +303,7 @@ function attachSessionSpawn(bus: EventBus, deps: PiBotsHostDeps): () => void {
 					askGate: deps.askGate,
 					traces: deps.traces,
 					parentMode: deps.parentMode,
+					parentModel: deps.parentModel,
 					projectTrusted: deps.projectTrusted(),
 					agentDir: deps.bots.agentDir(),
 				},

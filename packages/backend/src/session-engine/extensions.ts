@@ -89,10 +89,12 @@ export interface SessionExtensionDependencies {
 	memory?: MemoryStore;
 	contextInjections?: ContextInjections;
 	parentMode?: (parentSessionId: string) => PermissionMode;
+	parentModel?: (parentSessionId: string) => ReturnType<ModelRuntime["getModel"]>;
 	projectTrusted?: (cwd: string) => boolean;
 	onWaitChanged?: (payload: Record<string, unknown>) => void;
 	onWaitTriggered?: (payload: Record<string, unknown>) => void;
 	onItemAnswered?: (payload: Record<string, unknown>) => void;
+	onSshActivity?: (event: unknown) => void;
 	onEventBusCreated?: (cwd: string, bus: EventBus) => void;
 }
 
@@ -147,6 +149,7 @@ export function createHostEventBus(
 			confirm: bridge?.confirm,
 			traces: deps.traces,
 			parentMode: deps.parentMode,
+			parentModel: deps.parentModel,
 			projectTrusted: () => deps.projectTrusted?.(cwd) ?? true,
 			onWaitChanged: deps.onWaitChanged,
 			onWaitTriggered: deps.onWaitTriggered,
@@ -156,6 +159,11 @@ export function createHostEventBus(
 	if (deps.harnessModelSettings) answerHarnessModelSettings(bus, deps.harnessModelSettings);
 	if (bridge?.askGate) answerPiCoreAsk(bus, { askGate: bridge.askGate, allowChildSession: true });
 	if (deps.listSshHosts) answerLabToolsSshHosts(bus, deps.listSshHosts);
+	if (deps.onSshActivity) {
+		bus.on("pi-lab-tools:ssh-activity/v1", (ev) => {
+			deps.onSshActivity?.(ev);
+		});
+	}
 	answerLabToolsRemotePolicy(bus, {
 		agentDir: getAgentDir(),
 		mode: (sessionId) => {

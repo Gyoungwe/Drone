@@ -39,6 +39,8 @@ export interface BotChildSessionHandle {
 	abort(): Promise<void>;
 	dispose(): void;
 	getLastAssistantText(): string | undefined;
+	getLastStopReason(): string | undefined;
+	getLastErrorMessage(): string | undefined;
 	getTokenUsage(): number;
 }
 
@@ -66,6 +68,7 @@ export interface SpawnBotChildDeps {
 	readonly askGate?: Pick<AskGate, "ask"> & { boundSessionId?: () => string };
 	readonly traces?: SessionTraces;
 	readonly parentMode?: (parentSessionId: string) => PermissionMode;
+	readonly parentModel?: (parentSessionId: string) => ReturnType<ModelRuntime["getModel"]>;
 	readonly projectTrusted: boolean;
 	readonly agentDir?: string;
 }
@@ -137,6 +140,45 @@ function createDegradedChildUi(
 	} as unknown as ExtensionUIContext;
 }
 
+/** Tracks the final assistant message outcome across multi-turn child tool loops. */
+export function createChildMessageTracker() {
+	let lastText = "";
+	let lastStopReason: string | undefined;
+	let lastErrorMessage: string | undefined;
+	return {
+		resetTurn() {
+			lastStopReason = undefined;
+			lastErrorMessage = undefined;
+		},
+		onEvent(event: unknown) {
+			const rec = event as {
+				type?: string;
+				message?: { role?: string; content?: unknown; stopReason?: unknown; errorMessage?: unknown };
+			};
+			if (rec.type !== "message_end" || rec.message?.role !== "assistant") return;
+			lastStopReason = typeof rec.message.stopReason === "string" ? rec.message.stopReason : undefined;
+			const errMsg = typeof rec.message.errorMessage === "string" ? rec.message.errorMessage.trim() : "";
+			lastErrorMessage = errMsg || undefined;
+			if (Array.isArray(rec.message.content)) {
+				const text = rec.message.content
+					.filter(
+						(part): part is { type: "text"; text: string } =>
+							Boolean(part) &&
+							typeof part === "object" &&
+							(part as { type?: string }).type === "text" &&
+							typeof (part as { text?: unknown }).text === "string",
+					)
+					.map((part) => part.text)
+					.join("\n");
+				if (text) lastText = text;
+			}
+		},
+		getLastAssistantText: () => lastText || undefined,
+		getLastStopReason: () => lastStopReason,
+		getLastErrorMessage: () => lastErrorMessage,
+	};
+}
+
 /**
  * Assemble a host-controlled child `AgentSession` for `@gyoungwe/pi-bots` (`pi-bots:session.spawn/v1`).
  *
@@ -154,7 +196,9 @@ export async function spawnBotChildSession(
 	const agentDir = deps.agentDir ?? getAgentDir();
 	const runtime = await deps.getModelRuntime();
 	const overrideModel = await deps.getSubagentModel(req.botName ?? req.botId);
-	const model = await resolveModel(runtime, overrideModel ?? req.model, undefined);
+	const requestedModel = overrideModel?.trim() || req.model?.trim() || undefined;
+	const fallbackModel = req.parentSessionId ? deps.parentModel?.(req.parentSessionId) : undefined;
+	const model = await resolveModel(runtime, requestedModel, fallbackModel);
 	const childDir = join(subagentSessionsRoot(agentDir), projectSlug(req.cwd));
 	await mkdir(childDir, { recursive: true });
 
@@ -231,32 +275,14 @@ export async function spawnBotChildSession(
 		activateAllowedDeferredTools(session, req.tools);
 	};
 
-	let lastText = "";
-	const unsub = session.subscribe((event) => {
-		const rec = event as { type?: string; message?: { role?: string; content?: unknown } };
-		if (
-			rec.type === "message_end" &&
-			rec.message?.role === "assistant" &&
-			Array.isArray(rec.message.content)
-		) {
-			const text = rec.message.content
-				.filter(
-					(part): part is { type: "text"; text: string } =>
-						Boolean(part) &&
-						typeof part === "object" &&
-						(part as { type?: string }).type === "text" &&
-						typeof (part as { text?: unknown }).text === "string",
-				)
-				.map((part) => part.text)
-				.join("\n");
-			if (text) lastText = text;
-		}
-	});
+	const tracker = createChildMessageTracker();
+	const unsub = session.subscribe((event) => tracker.onEvent(event));
 
 	return {
 		sessionId: session.sessionId,
 		prompt: async (text: string) => {
 			await ensureBound();
+			tracker.resetTurn();
 			await session.prompt(text);
 		},
 		subscribe: (listener) => session.subscribe(listener as never),
@@ -266,7 +292,9 @@ export async function spawnBotChildSession(
 			diagnostics?.dispose();
 			session.dispose();
 		},
-		getLastAssistantText: () => lastText || undefined,
+		getLastAssistantText: tracker.getLastAssistantText,
+		getLastStopReason: tracker.getLastStopReason,
+		getLastErrorMessage: tracker.getLastErrorMessage,
 		getTokenUsage: () => session.getSessionStats().tokens.total,
 	};
 }

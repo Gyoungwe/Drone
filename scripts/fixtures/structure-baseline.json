@@ -6,7 +6,7 @@
 	"class-extends\tpackages/desktop/src/main/app-lifecycle.test.ts": 1,
 	"class-extends\tpackages/desktop/src/renderer/src/components/AppErrorBoundary.tsx": 2,
 	"file-lines\tpackages/backend/src/mcp/service.ts": 439,
-	"file-lines\tpackages/backend/src/services/compute-adapter.ts": 1001,
+	"file-lines\tpackages/backend/src/services/compute-adapter.ts": 973,
 	"file-lines\tpackages/backend/src/services/compute.ts": 738,
 	"file-lines\tpackages/backend/src/services/execution-route.ts": 483,
 	"file-lines\tpackages/backend/src/session-engine/antigravity/oauth.ts": 574,
