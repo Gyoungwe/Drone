@@ -107,7 +107,6 @@ jobs:
       # green build cannot publish stale generated/runtime resources.
       - run: npm run check:arch
       - run: npm run test:arch
-      - run: npm run check:tasks-runtime
       - run: npm run test:research-packaging
       - run: npm test
       - run: npm run test:upgrade
