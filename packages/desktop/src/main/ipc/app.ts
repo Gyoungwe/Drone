@@ -16,7 +16,12 @@ import { previewLocalFile, resolveConfinedResourcePath, resolveResourcePath } fr
 import { formalKnowledgeVault } from "../formal-knowledge";
 import { defaultHostEnvDeps, probeHostEnvironment } from "../host-env";
 import { issueHtmlPreviewUrl } from "../html-preview-protocol";
-import { checkResearchSkillUpdates, restartForResearchSkills } from "../research-skill-updater";
+import {
+	checkResearchSkillUpdates,
+	getResearchSkillStatus,
+	restartForResearchSkills,
+	updateResearchSkills,
+} from "../research-skill-updater";
 import {
 	addSkillRepository,
 	checkSkillRepository,
@@ -145,7 +150,9 @@ export function registerAppIpc(): void {
 		checkForUpdates: () => checkForUpdates(),
 		downloadUpdate: () => downloadUpdate(),
 		installUpdate: () => installUpdate(),
+		getResearchSkillStatus: () => getResearchSkillStatus(),
 		checkResearchSkills: () => checkResearchSkillUpdates(),
+		updateResearchSkills: () => updateResearchSkills(),
 		restartForResearchSkills: () => restartForResearchSkills(),
 		listSkillRepositories: () => listSkillRepositories(),
 		previewSkillUrl: (url) => previewSkillUrl(url),

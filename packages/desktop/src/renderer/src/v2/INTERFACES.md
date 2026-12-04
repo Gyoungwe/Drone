@@ -167,7 +167,8 @@
   宿主内置 / 第一方插件（`isHostPlugin`：`@gyoungwe/*`、内置包名）不受名单管，不出点亮条，注「宿主内置插件，所有助手可用」（`noStrip: "builtin"`）。技能源不出点亮条。
   `AssignContext = { skillNames, extensionNames, mcpNames }`。
   `isLit / blocksUnlight / assignmentPatch / stripBots / bulkTargets / allLit`；「全部」= 点亮所有未亮的可改 bot，全亮时全部熄灭。动作与提示在 `skills/skill-actions.ts`（`toggleAssignment / toggleAll / openBot / removeCapability / installRecommended`）。
-- 行（`skills/CapabilityRow.tsx`）：名称 + 等宽类型 + 警示胶囊（需配置 / 未检测到 Zotero）+ 说明；右侧点亮条（`BotAvatar size=24`，灰度 = 未分配）+ 跳转 Bot（`select(key)` + `setView("bots")`）+ 管理 / 配置 / 收起；
+- 行（`skills/CapabilityRow.tsx`）：名称 + 等宽类型 + 警示胶囊（需配置 / 未检测到 Zotero / 技能源有更新）+ 说明；右侧点亮条（`BotAvatar size=24`，灰度 = 未分配）+ 跳转 Bot（`select(key)` + `setView("bots")`）+ 自定义技能源行内「检查更新 / 更新」（`checkSkillRepository` / `updateSkillRepository`）+ 管理 / 配置 / 收起；
+- 官方研究技能包操作行（`skills/OfficialResearchPacksBar.tsx`，复用 `v2-cap-item` / `v2-cap-row` / `v2-cap-btn`）：挂在「已安装」全部与技能分类顶部，绑定 `useResearchSkillUpdateStore`（`getResearchSkillStatus` 只读本地状态不联网；显式点击触发 `checkResearchSkills` / `updateResearchSkills`，安装至 `<agentDir>/skills/research-packs/{nature,scientific}` 并刷新列表）。
   行内抽屉：只读地址、卸载（技能源 `removeSkillRepository`、插件 `removeConfiguredPackage`）或停用 / 重新启用 MCP（`setMcpServerEnabled`），先 `askConfirm`；MCP「打开配置文件」；连接器「打开配置」= 现有面板
   （`ConfigPanelModal`：Zotero / 机构访问；WebDAV → `openWith("knowledge")`）。其它页发来的 `capabilityDrawer` 请求落到对应分类或面板。
 - 从 URL 添加（`skills/AddFromUrlModal.tsx` + `url-install.ts`，`EditorialModal`）：单个 SKILL.md → `previewSkillUrl` 核对名称 / 说明 / 实际地址 / SHA-256 →

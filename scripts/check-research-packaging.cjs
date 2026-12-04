@@ -1,49 +1,61 @@
-// Exercise electron-builder's actual extraResources matcher/copier in a temporary directory.
-// Does not build/publish an installer or overwrite a running app's output.
+// Verify desktop packaging does not bundle third-party research skill packs and keeps
+// the harness package + beforePack release gate intact.
 const assert = require("node:assert/strict");
-const { createHash } = require("node:crypto");
 const fs = require("node:fs");
-const { tmpdir } = require("node:os");
 const path = require("node:path");
 const { load } = require("js-yaml");
-const { FileMatcher, copyFiles } = require("app-builder-lib/out/fileMatcher.js");
-async function main() {
-	const desktop = path.resolve(__dirname, "../packages/desktop");
-	const config = load(fs.readFileSync(path.join(desktop, "electron-builder.yml"), "utf8"));
-	const entries = config.extraResources.filter((e) => e.from.startsWith("resources/research-skills/"));
-	const directories = entries.filter((e) => e.to.split("/").length === 2);
-	assert.deepEqual(directories.map((e) => e.to).sort(), [
-		"research-skills/nature",
-		"research-skills/scientific",
-	]);
-	await require("./verify-desktop-release.cjs")();
-	const temporary = fs.mkdtempSync(path.join(tmpdir(), "research-release-copy-"));
-	try {
-		const matchers = entries.map(
-			(e) => new FileMatcher(path.join(desktop, e.from), path.join(temporary, e.to), (s) => s, e.filter),
-		);
-		await copyFiles(matchers, undefined, false);
-		for (const entry of directories) {
-			const root = path.join(temporary, entry.to);
-			const receipt = JSON.parse(fs.readFileSync(path.join(root, ".drone-pack.json"), "utf8"));
-			for (const [relative, expected] of Object.entries(receipt.files)) {
-				assert.equal(
-					createHash("sha256")
-						.update(fs.readFileSync(path.join(root, relative)))
-						.digest("hex"),
-					expected,
-					relative,
-				);
-			}
-			console.log(
-				`${entry.to}: copied and verified ${receipt.skills.length} skills / ${Object.keys(receipt.files).length} source files plus receipt`,
-			);
-		}
-	} finally {
-		fs.rmSync(temporary, { recursive: true, force: true });
-	}
+
+function main() {
+	const root = path.resolve(__dirname, "..");
+	const desktop = path.join(root, "packages/desktop");
+	const builder = load(fs.readFileSync(path.join(desktop, "electron-builder.yml"), "utf8"));
+	const researchEntries = (builder.extraResources ?? []).filter(
+		(entry) =>
+			typeof entry.from === "string" &&
+			(entry.from.includes("research-skills") || String(entry.to ?? "").includes("research-skills")),
+	);
+	assert.deepEqual(
+		researchEntries,
+		[],
+		"electron-builder.yml must not bundle third-party research-skills packs",
+	);
+	assert.equal(builder.beforePack, "../../scripts/verify-desktop-release.cjs");
+	const harnessEntry = (builder.extraResources ?? []).find(
+		(entry) => entry.to === "harness-package/node_modules/@gyoungwe/drone-harness",
+	);
+	assert.ok(harnessEntry, "electron-builder.yml must bundle @gyoungwe/drone-harness");
+
+	const desktopPkg = JSON.parse(fs.readFileSync(path.join(desktop, "package.json"), "utf8"));
+	const distScript = String(desktopPkg.scripts?.dist ?? "");
+	assert.ok(
+		!distScript.includes("sync-research-skills.py"),
+		"desktop dist must not call sync-research-skills.py",
+	);
+	assert.ok(distScript.includes("stage-pi-packages.mjs"), "desktop dist must keep stage-pi-packages.mjs");
+	assert.ok(
+		distScript.includes("stage-extension-packages.mjs"),
+		"desktop dist must keep stage-extension-packages.mjs",
+	);
+
+	const releaseWorkflow = fs.readFileSync(path.join(root, ".github/workflows/release.yml"), "utf8");
+	assert.ok(
+		!releaseWorkflow.includes("sync-research-skills.py"),
+		"release.yml must not invoke sync-research-skills.py",
+	);
+	assert.equal(
+		fs.existsSync(path.join(root, ".github/workflows/update-research-skills.yml")),
+		false,
+		"weekly update-research-skills.yml workflow must be removed",
+	);
+
+	console.log(
+		"research-skills packaging check passed: no third-party research-skills bundled; harness & release gate intact",
+	);
 }
-main().catch((error) => {
+
+try {
+	main();
+} catch (error) {
 	console.error(error);
 	process.exitCode = 1;
-});
+}

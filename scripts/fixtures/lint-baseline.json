@@ -59,7 +59,6 @@
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/main/index.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/main/ipc/app.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/main/ipc/subagents.test.ts": 1,
-	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/main/research-skill-updater.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/chat/activity-ticker.test.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/chat/center-orb-draw.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/chat/CenterOrb.tsx": 1,
