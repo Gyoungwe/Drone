@@ -5,6 +5,7 @@ import type {
 	CreateAgentSessionOptions,
 	CreateAgentSessionResult,
 } from "@earendil-works/pi-coding-agent";
+import { agentWorkRoot } from "@gyoungwe/drone-harness/channel";
 import { MAIN_BOT_ID } from "../bots/identity";
 import { type MainBotSource, mainBotLayers, mainBotModel } from "../bots/main-bot";
 import { bundlesPiCore } from "../extensions/bundled";
@@ -36,7 +37,6 @@ import { buildSessionCustomTools, type SessionExtensionDependencies } from "../s
 import { createToolSearchExtension, TOOL_SEARCH_TOOL_NAME } from "../session-engine/sdk";
 import type { SessionServiceOptions } from "../session-service";
 import type { StorageRegistry } from "../storage/registry";
-import { agentWorkRoot } from "../tools/channel-watch";
 import { globalToolManifest, ToolManifest } from "../tools/manifest";
 import { isSubagentSessionPath } from "../tools/subagent";
 import { applySubagentMutex } from "../tools/subagent/mutex";

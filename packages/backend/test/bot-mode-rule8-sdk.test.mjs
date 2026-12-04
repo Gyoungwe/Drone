@@ -2,12 +2,11 @@ import { randomBytes } from "node:crypto";
 import { appendFile, mkdir } from "node:fs/promises";
 import { Server } from "node:net";
 import { join } from "node:path";
+import { channelRoot, MESSAGES_FILE } from "@gyoungwe/drone-harness/channel";
 import { afterEach, expect, it, vi } from "vitest";
 import { globalChannelRoot, hostEntry } from "../src/dispatch/channel";
 import { startHostDispatch } from "../src/dispatch/host";
 import { createBackgroundJobsService } from "../src/services/p5-background-jobs-service";
-import { channelRoot } from "../src/tools/channel-watch/init";
-import { MESSAGES_FILE } from "../src/tools/channel-watch/post";
 import { botModeHost, call, say } from "./fixtures/bot-mode-host.mjs";
 
 // T673 scenario 8 (rule 8 is a later ticket; today only: no unsigned outside entry wakes a bot). With the

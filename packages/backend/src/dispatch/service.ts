@@ -16,12 +16,11 @@ import {
 	type RoutineTarget,
 	USER_CHANNEL_TOPIC,
 } from "@drone/shared";
+import { MESSAGES_FILE, validateTopic } from "@gyoungwe/drone-harness/channel";
 import { BOT_ID_PATTERN } from "../bots/identity";
 import { pendingCandidates } from "../handoffs/candidates";
 import type { HandoffServicePort } from "../handoffs/recorder";
 import { createLogger } from "../log";
-import { validateTopic } from "../tools/channel-watch/init";
-import { MESSAGES_FILE } from "../tools/channel-watch/post";
 import { buildCatchUp } from "./catch-up";
 import { GlobalChannelWatcher, globalChannelRoot, hostEntry } from "./channel";
 import { type DispatchHost, HostDispatcher } from "./dispatcher";

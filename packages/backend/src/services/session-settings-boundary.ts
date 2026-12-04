@@ -8,9 +8,9 @@ import type {
 	PermissionSettingsSaveResult,
 	PermissionSettingsSnapshot,
 } from "@drone/shared";
+import { readChannelWatchEnabled, writeChannelWatchEnabled } from "@gyoungwe/drone-harness/channel";
+import { readContextManagerMode, writeContextManagerMode } from "@gyoungwe/drone-harness/evaporation";
 import { getAgentDir } from "../session-engine/engine";
-import { readChannelWatchEnabled, writeChannelWatchEnabled } from "../tools/channel-watch";
-import { readContextManagerMode, writeContextManagerMode } from "../tools/context-evaporation";
 import type { PermissionSettingsService } from "./permissions";
 import type { SessionPermissionService } from "./session-permissions";
 

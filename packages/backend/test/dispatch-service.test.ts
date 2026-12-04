@@ -2,6 +2,7 @@ import { appendFile, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DispatchEvent, HandoffRecord } from "@drone/shared";
+import { formatPostEntry } from "@gyoungwe/drone-harness/channel";
 import { afterEach, expect, it, vi } from "vitest";
 import type { BotEntry } from "../src/bots/catalog";
 import { GlobalChannelWatcher, globalChannelRoot, hostEntry, parseMessages } from "../src/dispatch/channel";
@@ -9,7 +10,6 @@ import type { DispatchHost, DispatchRunInput } from "../src/dispatch/dispatcher"
 import { unattendedGate } from "../src/dispatch/host";
 import { routineIds } from "../src/dispatch/routines";
 import { DispatchService } from "../src/dispatch/service";
-import { formatPostEntry } from "../src/tools/channel-watch/post";
 
 // T663 acceptance 1 (wiring), 8 (paging), 9 (catch-up) and 11 (watcher) on the service with a fake
 // runner: a message in the global channel addressed to a bot starts one host-briefed run; the catch-up
