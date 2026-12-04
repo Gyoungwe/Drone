@@ -90,7 +90,7 @@ export async function readSshConfig(path: string | undefined, alias: string): Pr
 export function resolveIdentityFile(path: string): string {
 	const expanded = resolve(expandHome(path));
 	const rel = relative(resolve(join(homedir(), ".ssh")), expanded);
-	if (rel.startsWith("../") || isAbsolute(rel))
+	if (!rel || rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") || isAbsolute(rel))
 		throw new ComputeTransportError("unsafe-key-path", "IdentityFile must be inside ~/.ssh");
 	return expanded;
 }

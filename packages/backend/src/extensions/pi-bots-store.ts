@@ -207,6 +207,7 @@ export interface PiBotsWaitRecord {
 	itemId?: string;
 	botId: string;
 	projectId?: string;
+	projectDir?: string;
 	eventTopic?: PiBotsWaitEventTopic;
 	matchFilter?: Record<string, string>;
 	deadlineAt?: string;
@@ -263,6 +264,7 @@ interface PiBotsItemFilter {
 interface PiBotsWaitFilter {
 	botId?: string;
 	projectId?: string;
+	projectDir?: string;
 	itemId?: string;
 	status?: PiBotsWaitStatus;
 	eventTopic?: PiBotsWaitEventTopic;

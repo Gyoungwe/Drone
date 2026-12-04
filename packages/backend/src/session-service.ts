@@ -88,6 +88,7 @@ export class SessionService extends SessionServiceApi {
 	onPiBotsWaitChanged?: (payload: Record<string, unknown>) => void;
 	onPiBotsWaitTriggered?: (payload: Record<string, unknown>) => void;
 	onPiBotsItemAnswered?: (payload: Record<string, unknown>) => void;
+	onSshActivity?: (event: unknown) => void;
 	readonly liveSubagents = new Map<
 		string,
 		{
@@ -107,6 +108,7 @@ export class SessionService extends SessionServiceApi {
 	/** Per-session permission mode boundary; modes stay in memory and reset on close/restart. */
 	readonly sessionPermissions = new SessionPermissionService();
 	private readonly parentMode = (id: string) => this.sessionPermissions.getMode(id);
+	private readonly parentModel = (id: string) => this.registry.get(id)?.session.model;
 	/** 项目信任决策记录（~/.pi/agent/trust.json，与 CLI 共享）+ 信任请求门控 */
 	readonly projectTrust!: ProjectTrustService;
 	/** Durable-state inventory used by the metadata-only diagnostics endpoint. */
@@ -222,10 +224,12 @@ export class SessionService extends SessionServiceApi {
 			...(this.options.listSshHosts ? { listSshHosts: this.options.listSshHosts } : {}),
 			...(this.options.memory ? { memory: this.options.memory } : {}),
 			parentMode: this.parentMode,
+			parentModel: this.parentModel,
 			projectTrusted: (cwd) => this.projectTrust.store.get(cwd) ?? this.options.projectTrust === false,
 			onWaitChanged: (payload) => this.onPiBotsWaitChanged?.(payload),
 			onWaitTriggered: (payload) => this.onPiBotsWaitTriggered?.(payload),
 			onItemAnswered: (payload) => this.onPiBotsItemAnswered?.(payload),
+			onSshActivity: (event) => this.onSshActivity?.(event),
 			onEventBusCreated: (_cwd, bus) => {
 				this.activeEventBuses.add(bus);
 			},

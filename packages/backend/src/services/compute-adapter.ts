@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { access, constants } from "node:fs/promises";
 import { join } from "node:path";
-import type { HostCapability, HostProfile, JobRecord } from "@drone/compute";
+import type { HostProfile, JobRecord } from "@drone/compute";
 import type {
 	ComputeHealthSnapshot,
 	ComputeHost,
@@ -20,6 +20,16 @@ import { JsonStore } from "../json-store";
 import { getAgentDir } from "../session-engine/engine";
 import type { StorageRegistry } from "../storage/registry";
 import type { ComputeExecutor, ComputeService, ComputeServicePort } from "./compute";
+import {
+	applySshActivityToHost,
+	applySshProbeToHost,
+	defaultComputeHost,
+	normalizePersistedHost,
+	parseSshActivityEvent,
+	probeHostViaOpenSsh,
+	projectRunnerProbeHost,
+	type SshProbeRunner,
+} from "./compute-ssh-probe";
 
 export interface ComputeJobFilter {
 	states?: readonly ComputeJob["state"][];
@@ -46,6 +56,8 @@ export interface ComputeHostAdapterOptions {
 	authorizeRemoteOperation?: (operation: ComputeRemoteOperation) => Promise<void>;
 	/** Read-only projection of the local user's OpenSSH host aliases. */
 	listSshConfig?: () => Promise<ComputeSshConfigHost[]>;
+	/** Optional pure-SSH probe runner (injected by tests to avoid spawning real `ssh`). */
+	sshProbeRunner?: SshProbeRunner;
 }
 
 export interface ComputeHostAdapter {
@@ -57,6 +69,7 @@ export interface ComputeHostAdapter {
 	saveHost(input: ComputeHostInput): Promise<ComputeHost>;
 	removeHost(id: ComputeId): Promise<void>;
 	probeHost(id: ComputeId): Promise<ComputeHost>;
+	recordSshActivity?(event: unknown): Promise<void>;
 	getHealthSnapshot(): Promise<ComputeHealthSnapshot>;
 	listJobs(filter?: ComputeJobFilter): Promise<ComputeJob[]>;
 	getJob(id: ComputeId): Promise<ComputeJob | null>;
@@ -104,11 +117,6 @@ function iso(value: unknown, fallback = new Date().toISOString()): string {
 function unavailable(operation: string, cause?: unknown): Error {
 	const suffix = cause instanceof Error && cause.message ? `: ${cause.message}` : "";
 	return new Error(`Compute service unavailable for ${operation}${suffix}`);
-}
-
-function profileKind(profile: HostProfile): ComputeHost["kind"] {
-	if (profile.alias === "local" || profile.host === "local") return "local";
-	return "ssh";
 }
 
 function statusOf(job: JobRecord): string {
@@ -214,38 +222,6 @@ function operationKey(operation: ComputeRemoteOperation): string {
 	return JSON.stringify(operation);
 }
 
-function capabilityNames(capability: HostCapability): ComputeHost["capabilities"] {
-	const result: ComputeHost["capabilities"] = [
-		{
-			name: "runner",
-			version: capability.runnerVersion,
-			available: true,
-			details: `protocol v${capability.protocolVersion}`,
-		},
-		{
-			name: "scheduler",
-			available: capability.scheduler !== "unsupported",
-			details: capability.scheduler,
-		},
-	];
-	if (capability.containerRuntime)
-		result.push({ name: "container", version: capability.containerRuntime, available: true });
-	if (capability.nextflowVersion)
-		result.push({ name: "nextflow", version: capability.nextflowVersion, available: true });
-	return result;
-}
-
-function capabilityResources(capability: HostCapability): ComputeHost["resources"] {
-	const resources: NonNullable<ComputeHost["resources"]> = {};
-	if (typeof capability.cpuCount === "number" && Number.isFinite(capability.cpuCount))
-		resources.cpuCores = Math.max(1, Math.floor(capability.cpuCount));
-	if (typeof capability.memoryBytes === "number" && Number.isFinite(capability.memoryBytes))
-		resources.memoryBytes = Math.max(0, Math.floor(capability.memoryBytes));
-	if (typeof capability.diskBytes === "number" && Number.isFinite(capability.diskBytes))
-		resources.diskFreeBytes = Math.max(0, Math.floor(capability.diskBytes));
-	return Object.keys(resources).length > 0 ? resources : undefined;
-}
-
 function computeJob(job: JobRecord): ComputeJob {
 	const row = asRecord(job);
 	const spec = asRecord(row.spec);
@@ -322,6 +298,7 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 	private readonly approved = new Set<string>();
 	private readonly authorize?: (operation: ComputeRemoteOperation) => Promise<void>;
 	private readonly sshConfig?: () => Promise<ComputeSshConfigHost[]>;
+	private readonly sshProbeRunner?: SshProbeRunner;
 	private unsubscribeService?: () => void;
 	private initPromise?: Promise<void>;
 	private initialized = false;
@@ -331,6 +308,7 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 		this.service = options.service;
 		this.authorize = options.authorizeRemoteOperation;
 		this.sshConfig = options.listSshConfig;
+		this.sshProbeRunner = options.sshProbeRunner;
 		const agentDir = options.agentDir ?? getAgentDir();
 		const path = join(agentDir, "drone", "compute", "desktop-hosts.json");
 		if (options.storage && !options.storage.get(HOST_METADATA_STORAGE_ID))
@@ -354,7 +332,7 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 		this.initPromise = (async () => {
 			await this.service.init();
 			for (const value of await this.metadataStore.read()) {
-				const host = this.normalizePersistedHost(value);
+				const host = normalizePersistedHost(value);
 				if (host) this.metadata.set(host.alias, host);
 			}
 			this.unsubscribeService = this.service.onEvent((event) => {
@@ -402,7 +380,7 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 		await this.init();
 		const profile = await this.service.getHost(id);
 		if (!profile) return null;
-		await this.syncMetadata([profile]);
+		await this.syncMetadata([profile], false);
 		return this.projectHost(profile);
 	}
 
@@ -447,7 +425,7 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 		const old = this.metadata.get(stored.alias);
 		const timestamp = new Date().toISOString();
 		const host: ComputeHost = {
-			...(old ?? this.defaultHost(stored)),
+			...(old ?? defaultComputeHost(stored)),
 			id: stored.alias,
 			alias: stored.alias,
 			displayName: input.displayName,
@@ -477,39 +455,55 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 
 	async probeHost(id: ComputeId): Promise<ComputeHost> {
 		await this.init();
-		await this.requireRunner("host probe", "probeHost");
+		const profile = await this.service.getHost(id);
+		if (!profile) throw new Error(`Compute host not found: ${id}`);
+		const existing = this.projectHost(profile);
+		const isRemoteSsh = existing.kind === "ssh" || existing.kind === "scheduler";
+		const runnerAvailable = this.hasRunnerMethod("probeHost");
+		if (!isRemoteSsh) await this.requireRunner("host probe", "probeHost");
+		if (runnerAvailable) {
+			try {
+				const capability = await this.service.probeHost(id);
+				return await this.saveProbedHost(projectRunnerProbeHost(existing, capability));
+			} catch (error) {
+				if (!isRemoteSsh) {
+					await this.recordProbeFailure(id, error);
+					throw unavailable("host probe", error);
+				}
+			}
+		}
 		try {
-			const capability = await this.service.probeHost(id);
-			const profile = await this.service.getHost(id);
-			if (!profile) throw new Error(`Compute host not found: ${id}`);
-			const existing = this.projectHost(profile);
-			const details = [
-				`runner ${capability.runnerVersion}`,
-				`protocol v${capability.protocolVersion}`,
-				`scheduler ${capability.scheduler}`,
-				...(capability.nextflowVersion ? [`Nextflow ${capability.nextflowVersion}`] : []),
-			].join("; ");
-			const updated: ComputeHost = {
-				...existing,
-				authState: "ready",
-				health: {
-					status: capability.scheduler === "unsupported" ? "degraded" : "healthy",
-					checkedAt: iso(capability.probedAt),
-					version: capability.runnerVersion,
-					details,
-				},
-				capabilities: capabilityNames(capability),
-				...(capabilityResources(capability) ? { resources: capabilityResources(capability) } : {}),
-				updatedAt: new Date().toISOString(),
-			};
-			this.metadata.set(updated.alias, updated);
-			await this.persistMetadata();
-			this.emitHealth();
-			return structuredClone(updated);
+			const summary = await probeHostViaOpenSsh(profile, this.sshProbeRunner);
+			return await this.saveProbedHost(applySshProbeToHost(existing, summary));
 		} catch (error) {
 			await this.recordProbeFailure(id, error);
 			throw unavailable("host probe", error);
 		}
+	}
+
+	async recordSshActivity(raw: unknown): Promise<void> {
+		const event = parseSshActivityEvent(raw);
+		if (!event) return;
+		await this.init();
+		const profiles = await this.service.listHosts();
+		const matched = profiles.find(
+			(p) =>
+				p.alias === event.host ||
+				p.alias === event.alias ||
+				p.host === event.host ||
+				(event.endpoint && p.host === event.endpoint),
+		);
+		if (matched && (matched.alias === "local" || matched.host === "local")) return;
+		const profile =
+			matched ??
+			(await this.service.upsertHost({
+				alias: event.alias,
+				host: event.endpoint ?? event.host,
+				...(event.port ? { port: event.port } : {}),
+				...(event.user ? { username: event.user } : {}),
+				transport: "openssh",
+			}));
+		await this.saveProbedHost(applySshActivityToHost(this.projectHost(profile), event));
 	}
 
 	async getHealthSnapshot(): Promise<ComputeHealthSnapshot> {
@@ -777,68 +771,46 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 		await this.authorizeRemoteOperation(operation);
 	}
 
-	private async requireRunner(operation: string, method: keyof ComputeExecutor): Promise<void> {
+	private hasRunnerMethod(method: keyof ComputeExecutor): boolean {
 		const service = this.service as ComputeService & {
 			hasExecutor?: () => boolean;
 			hasExecutorMethod?: (name: keyof ComputeExecutor) => boolean;
 		};
-		if (service.hasExecutor && !service.hasExecutor()) throw unavailable(operation);
-		if (service.hasExecutorMethod && !service.hasExecutorMethod(method)) throw unavailable(operation);
+		if (service.hasExecutor && !service.hasExecutor()) return false;
+		if (service.hasExecutorMethod && !service.hasExecutorMethod(method)) return false;
+		return true;
 	}
 
-	private defaultHost(profile: HostProfile): ComputeHost {
-		const timestamp = new Date().toISOString();
-		return {
-			id: profile.alias,
-			alias: profile.alias,
-			displayName: profile.alias,
-			kind: profileKind(profile),
-			...(profile.host ? { endpoint: profile.host } : {}),
-			...(profile.port ? { port: profile.port } : {}),
-			...(profile.username ? { user: profile.username } : {}),
-			authState: "not_configured",
-			managed: true,
-			health: { status: "unknown", details: "Host has not been probed." },
-			capabilities: [],
-			createdAt: timestamp,
-			updatedAt: timestamp,
-		};
+	private async requireRunner(operation: string, method: keyof ComputeExecutor): Promise<void> {
+		if (!this.hasRunnerMethod(method)) throw unavailable(operation);
+	}
+
+	private async saveProbedHost(updated: ComputeHost): Promise<ComputeHost> {
+		this.metadata.set(updated.alias, updated);
+		await this.persistMetadata();
+		this.emitHealth();
+		return structuredClone(updated);
 	}
 
 	private projectHost(profile: HostProfile): ComputeHost {
 		const existing = this.metadata.get(profile.alias);
 		if (existing) return structuredClone(existing);
-		return this.defaultHost(profile);
+		return defaultComputeHost(profile);
 	}
 
-	private normalizePersistedHost(value: unknown): PersistedHost | undefined {
-		const row = asRecord(value);
-		if (
-			typeof row.alias !== "string" ||
-			typeof row.id !== "string" ||
-			typeof row.displayName !== "string" ||
-			!row.health ||
-			!Array.isArray(row.capabilities)
-		)
-			return undefined;
-		return value as PersistedHost;
-	}
-
-	private async syncMetadata(profiles?: readonly HostProfile[]): Promise<void> {
+	private async syncMetadata(profiles?: readonly HostProfile[], prune = true): Promise<void> {
 		const values = profiles ?? (await this.service.listHosts());
-		const aliases = new Set(values.map((profile) => profile.alias));
 		let changed = false;
 		for (const profile of values) {
-			if (!this.metadata.has(profile.alias)) {
-				this.metadata.set(profile.alias, this.defaultHost(profile));
-				changed = true;
-			}
+			if (this.metadata.has(profile.alias)) continue;
+			this.metadata.set(profile.alias, defaultComputeHost(profile));
+			changed = true;
 		}
-		for (const alias of this.metadata.keys()) {
-			if (!aliases.has(alias)) {
-				this.metadata.delete(alias);
-				changed = true;
-			}
+		const aliases = prune ? new Set(values.map((profile) => profile.alias)) : undefined;
+		for (const alias of aliases ? this.metadata.keys() : []) {
+			if (aliases?.has(alias)) continue;
+			this.metadata.delete(alias);
+			changed = true;
 		}
 		if (changed) await this.persistMetadata();
 	}

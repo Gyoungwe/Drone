@@ -137,6 +137,7 @@ export function makeDeliverFilesTool(
 		description:
 			"Hand finished deliverables (reports, figures, tables, notebooks) to the user as cards they can open. Call once at the end of a task with the final files only — not intermediate or scratch files.",
 		promptSnippet: "deliver_files({files:[{path,title,description}]})",
+		annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 		parameters: deliverFilesParams,
 		execute: async (
 			toolCallId,

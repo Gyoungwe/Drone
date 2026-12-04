@@ -1,0 +1,192 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import type { BotHostRuntime } from "../bots/host-runtime";
+import { resolveWaitCwd } from "../create-backend";
+import type { PiBotsStoreLibrary, PiBotsWaitRecord } from "../extensions/pi-bots-store";
+import { ItemsService } from "../services/items";
+import { createHostEventBus } from "../session-engine/extensions";
+import { createChildMessageTracker, resolveModel } from "../tools/subagent/runner";
+import { WaitRelayService } from "./wait-relay";
+
+function makeBotsRuntime(store: Partial<PiBotsStoreLibrary>, agentDir = "/tmp/agent"): BotHostRuntime {
+	return {
+		agentDir: () => agentDir,
+		store: async () => store as PiBotsStoreLibrary,
+	} as unknown as BotHostRuntime;
+}
+
+describe("WaitRelayService & ItemsService.cancelWait", () => {
+	it("broadcasts wait.deadline_expired and invokes onFired when a deadline wait expires", async () => {
+		const wait: PiBotsWaitRecord = {
+			id: "wait-deadline-1",
+			botId: "analysis",
+			projectDir: "/tmp/project-a",
+			deadlineAt: new Date(Date.now() - 1000).toISOString(),
+			prompt: "Check results",
+			once: true,
+			status: "armed",
+			createdAt: new Date(Date.now() - 5000).toISOString(),
+		};
+		const broadcastEvent = vi.fn();
+		const wakeBot = vi.fn(async () => undefined);
+		const onFired = vi.fn();
+		const relay = new WaitRelayService({
+			bots: makeBotsRuntime({ listArmedWaits: () => [wait] }),
+			broadcastEvent,
+			wakeBot,
+			onFired,
+		});
+		await relay.refresh();
+		await vi.waitFor(() => expect(onFired).toHaveBeenCalledTimes(1));
+		expect(broadcastEvent).toHaveBeenCalledWith("wait.deadline_expired", { waitId: "wait-deadline-1" });
+		expect(wakeBot).toHaveBeenCalledWith(wait, "deadline-expired");
+		expect(onFired).toHaveBeenCalledWith(wait, "deadline-expired");
+		relay.stop();
+	});
+
+	it("cancels an armed wait via /wait cancel, refreshes relay, and notifies listeners", async () => {
+		let current: PiBotsWaitRecord = {
+			id: "wait-cancel-1",
+			botId: "analysis",
+			projectDir: "/tmp/project-b",
+			prompt: "Wait for job",
+			once: true,
+			status: "armed",
+			createdAt: "2026-12-05T00:00:00Z",
+		};
+		const sendWaitCommand = vi.fn(async () => {
+			current = { ...current, status: "cancelled" };
+		});
+		const onWaitCancelled = vi.fn();
+		const events: unknown[] = [];
+		const items = new ItemsService({
+			bots: makeBotsRuntime({
+				readWait: (id) => (id === current.id ? current : undefined),
+			}),
+			sendAnswerCommand: async () => undefined,
+			sendWaitCommand,
+			onWaitCancelled,
+		});
+		items.onChanged((ev) => events.push(ev));
+
+		const result = await items.cancelWait("wait-cancel-1");
+		expect(sendWaitCommand).toHaveBeenCalledWith(
+			expect.objectContaining({ id: "wait-cancel-1", projectDir: "/tmp/project-b" }),
+			"/wait cancel wait-cancel-1",
+		);
+		expect(result?.status).toBe("cancelled");
+		expect(onWaitCancelled).toHaveBeenCalledWith("wait-cancel-1");
+		expect(events).toEqual([{ reason: "wait-changed", waitId: "wait-cancel-1" }]);
+		expect(await items.cancelWait("missing-wait")).toBeNull();
+	});
+});
+
+describe("parent model inheritance & ssh-activity event bus wiring", () => {
+	it("inherits parent fallback model when no override/request model is specified", async () => {
+		const parentModel = { id: "claude-sonnet-4-5", provider: "anthropic" } as never;
+		const runtime = {
+			getModel: () => undefined,
+			getAvailable: async () => [],
+		} as never;
+		expect(await resolveModel(runtime, undefined, parentModel)).toBe(parentModel);
+		expect(await resolveModel(runtime, "missing/model", parentModel)).toBe(parentModel);
+	});
+
+	it("forwards pi-lab-tools:ssh-activity/v1 events from the host event bus", () => {
+		const seen: unknown[] = [];
+		const bus = createHostEventBus(
+			{
+				runtime: { knowledge: {} } as never,
+				getModelRuntime: async () => ({}) as never,
+				getSubagentModel: async () => undefined,
+				traces: {} as never,
+				onEvent: () => undefined,
+				setMcpStatus: () => undefined,
+				onSshActivity: (ev) => seen.push(ev),
+			},
+			"/tmp/project",
+		);
+		const payload = { v: 1, host: "dell", status: "healthy" };
+		bus.emit("pi-lab-tools:ssh-activity/v1", payload);
+		expect(seen).toEqual([payload]);
+	});
+});
+
+describe("counterexamples: waitId injection, resolveWaitCwd & multi-turn child errors", () => {
+	it("rejects slash-command/argument injection in cancelWait before invoking sendWaitCommand", async () => {
+		const sendWaitCommand = vi.fn(async () => undefined);
+		const tamperedWait: PiBotsWaitRecord = {
+			id: "wait-1\n/bot run evil",
+			botId: "analysis",
+			prompt: "x",
+			once: true,
+			status: "armed",
+			createdAt: "2026-12-05T00:00:00Z",
+		};
+		const items = new ItemsService({
+			bots: makeBotsRuntime({
+				readWait: (id) => (id === "wait-tampered" ? tamperedWait : undefined),
+			}),
+			sendAnswerCommand: async () => undefined,
+			sendWaitCommand,
+		});
+		for (const badId of ["wait-1\n/bot run evil", "wait-1 --all", "-flag", "../escape", "wait 1"]) {
+			await expect(items.cancelWait(badId)).rejects.toThrow("wait-id-invalid");
+		}
+		await expect(items.cancelWait("wait-tampered")).rejects.toThrow("wait-id-invalid");
+		expect(sendWaitCommand).not.toHaveBeenCalled();
+	});
+
+	it("falls back safely when wait.projectDir is missing, a file, relative, or contains NUL", () => {
+		const dir = mkdtempSync(join(tmpdir(), "drone-wait-cwd-"));
+		const specialDir = join(dir, "proj with spaces & $HOME");
+		const filePath = join(dir, "not-a-dir.txt");
+		try {
+			writeFileSync(filePath, "hi");
+			expect(resolveWaitCwd(dir, "/fallback")).toBe(dir);
+			expect(resolveWaitCwd(join(dir, "missing"), "/fallback")).toBe("/fallback");
+			expect(resolveWaitCwd(filePath, "/fallback")).toBe("/fallback");
+			expect(resolveWaitCwd(".", "/fallback")).toBe("/fallback");
+			expect(resolveWaitCwd(`${dir}\0extra`, "/fallback")).toBe("/fallback");
+			expect(resolveWaitCwd(specialDir, "/fallback")).toBe("/fallback");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("tracks final assistant stopReason and errorMessage cleanly across multi-turn retries", () => {
+		const tracker = createChildMessageTracker();
+		// Turn 1: toolCall succeeds with text; Turn 2: final assistant errors
+		tracker.onEvent({
+			type: "message_end",
+			message: { role: "assistant", stopReason: "toolUse", content: [{ type: "text", text: "Checking" }] },
+		});
+		tracker.onEvent({
+			type: "message_end",
+			message: { role: "assistant", stopReason: "error", errorMessage: "401 expired", content: [] },
+		});
+		expect(tracker.getLastStopReason()).toBe("error");
+		expect(tracker.getLastErrorMessage()).toBe("401 expired");
+		expect(tracker.getLastAssistantText()).toBe("Checking");
+
+		// Turn 3: retry succeeds -> stale errorMessage must clear
+		tracker.onEvent({
+			type: "message_end",
+			message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Recovered" }] },
+		});
+		expect(tracker.getLastStopReason()).toBe("stop");
+		expect(tracker.getLastErrorMessage()).toBeUndefined();
+		expect(tracker.getLastAssistantText()).toBe("Recovered");
+
+		// New prompt turn resets prior stopReason/errorMessage
+		tracker.onEvent({
+			type: "message_end",
+			message: { role: "assistant", stopReason: "error", errorMessage: "transient" },
+		});
+		tracker.resetTurn();
+		expect(tracker.getLastStopReason()).toBeUndefined();
+		expect(tracker.getLastErrorMessage()).toBeUndefined();
+	});
+});

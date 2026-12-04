@@ -93,6 +93,7 @@ export const WaitRecordSchema = Type.Object(
 		itemId: Type.Optional(Type.String()),
 		botId: Type.String({ minLength: 1 }),
 		projectId: Type.Optional(Type.String()),
+		projectDir: Type.Optional(Type.String()),
 		eventTopic: Type.Optional(WaitEventTopicSchema),
 		matchFilter: Type.Optional(Type.Record(Type.String(), Type.String())),
 		deadlineAt: Type.Optional(Type.String()),
@@ -111,6 +112,7 @@ export const WaitFilterSchema = Type.Object(
 	{
 		botId: Type.Optional(Type.String({ minLength: 1 })),
 		projectId: Type.Optional(Type.String({ minLength: 1 })),
+		projectDir: Type.Optional(Type.String({ minLength: 1 })),
 		itemId: Type.Optional(Type.String({ minLength: 1 })),
 		status: Type.Optional(WaitStatusSchema),
 		eventTopic: Type.Optional(WaitEventTopicSchema),
@@ -151,6 +153,13 @@ export const ItemsContract = defineDomain("items", {
 			result: Type.Array(WaitRecordSchema),
 			access: "desktop",
 		},
+		cancelWait: {
+			args: Type.Tuple([
+				Type.String({ minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" }),
+			]),
+			result: Type.Union([WaitRecordSchema, Type.Null()]),
+			access: "desktop",
+		},
 	},
 	events: {
 		changed: { payload: ItemsChangedEventSchema },
@@ -158,12 +167,13 @@ export const ItemsContract = defineDomain("items", {
 });
 
 /** Main-frame-only mutations for items. */
-export const ITEMS_USER_MUTATIONS = ["answerItem"] as const;
+export const ITEMS_USER_MUTATIONS = ["answerItem", "cancelWait"] as const;
 
 export interface ItemsApi {
 	listItems(filter?: ItemFilter): Promise<ItemRecord[]>;
 	getItem(itemId: string): Promise<ItemRecord | null>;
 	answerItem(itemId: string, choiceOrText: string): Promise<ItemRecord | null>;
 	listWaits(filter?: WaitFilter): Promise<WaitRecord[]>;
+	cancelWait(waitId: string): Promise<WaitRecord | null>;
 	onItemsChanged(cb: (event: ItemsChangedEvent) => void): () => void;
 }

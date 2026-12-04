@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { existsSync, statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import type { ComputeHost, ComputeSshConfigHost, DroneRuntime } from "@drone/shared";
 import { createDefaultComputeExecutor } from "./compute/default-executor";
 import type { SshHostEntry } from "./compute/ssh-host-config";
@@ -128,6 +129,18 @@ export interface BackendOptions extends SessionServiceOptions {
 	legacyInquiryDir?: string;
 }
 
+export function resolveWaitCwd(projectDir: string | undefined, fallback: string): string {
+	const dir = typeof projectDir === "string" ? projectDir.trim() : "";
+	if (dir && !dir.includes("\0") && isAbsolute(dir)) {
+		try {
+			if (existsSync(dir) && statSync(dir).isDirectory()) return dir;
+		} catch {
+			/* fall back to default cwd */
+		}
+	}
+	return fallback;
+}
+
 /**
  * Transitional composition root for the v2 migration.
  *
@@ -201,6 +214,9 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 			...(options.computeSshConfig ? { listSshConfig: options.computeSshConfig } : {}),
 		});
 	listComputeHosts = () => computeAdapter.listHosts();
+	sessions.onSshActivity = (event) => {
+		void computeAdapter.recordSshActivity?.(event).catch(() => undefined);
+	};
 	const detachInquiryComputeEvents = attachInquiryHostComposition(
 		sessions,
 		compute,
@@ -215,6 +231,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		runtime.compute = { service: compute, adapter: computeAdapter };
 	}
 	void computeAdapter.init?.();
+	let waitRelay!: WaitRelayService;
 	const items = new ItemsService({
 		bots: sessions.bots,
 		sendAnswerCommand: async (item, command) => {
@@ -233,18 +250,41 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 				await sessions.closeSession(created.sessionId).catch(() => undefined);
 			}
 		},
-	});
-	const waitRelay = new WaitRelayService({
-		bots: sessions.bots,
-		broadcastEvent: (topic, payload) => sessions.broadcastPiBotsEvent(topic, payload),
-		wakeBot: async (wait) => {
-			const cwd = options.defaultCwd ?? dailyWorkspaceDir();
+		sendWaitCommand: async (wait, command) => {
+			const existing = sessions.registry.list().find((entry) => !entry.readOnly);
+			if (existing) {
+				await sessions.prompt(existing.session.sessionId, command);
+				return;
+			}
+			const cwd = resolveWaitCwd(wait.projectDir, options.defaultCwd ?? dailyWorkspaceDir());
 			const created = await sessions.createSession({ cwd });
 			try {
+				await sessions.prompt(created.sessionId, command);
+			} finally {
+				await sessions.closeSession(created.sessionId).catch(() => undefined);
+			}
+		},
+		onWaitCancelled: () => {
+			void waitRelay.refresh();
+		},
+	});
+	waitRelay = new WaitRelayService({
+		bots: sessions.bots,
+		broadcastEvent: (topic, payload) => sessions.broadcastPiBotsEvent(topic, payload),
+		wakeBot: async (wait, reason) => {
+			const cwd = resolveWaitCwd(wait.projectDir, options.defaultCwd ?? dailyWorkspaceDir());
+			const created = await sessions.createSession({ cwd });
+			try {
+				if (reason === "deadline-expired") {
+					sessions.broadcastPiBotsEvent("wait.deadline_expired", { waitId: wait.id });
+				}
 				await sessions.prompt(created.sessionId, `/bot run ${wait.botId} --source schedule ${wait.prompt}`);
 			} finally {
 				await sessions.closeSession(created.sessionId).catch(() => undefined);
 			}
+		},
+		onFired: (wait) => {
+			items.notify({ reason: "wait-triggered", waitId: wait.id });
 		},
 	});
 	sessions.onPiBotsWaitChanged = (payload) => {
