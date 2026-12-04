@@ -123,7 +123,7 @@ function HistoryEntry({ entry, index }: { entry: HandoffHistoryEntry; index: num
 }
 
 /** 提交过不止一次或结论改过：标出来，可展开看历次提交。 */
-export function HandoffHistory({ record }: { record: HandoffRecord }) {
+function HandoffHistory({ record }: { record: HandoffRecord }) {
 	const t = useT();
 	const [open, setOpen] = useState(false);
 	const count = record.history.length;

@@ -12,9 +12,16 @@ const config: KnipConfig = {
 				"src/main/index.ts",
 				"src/preload/index.ts",
 				"src/renderer/src/main.tsx",
+				"src/renderer/src/vendor/stream-monaco-stub.ts",
 				"scripts/**/*.{mjs,ts,tsx}",
 			],
 			project: ["src/**/*.{ts,tsx}", "scripts/**/*.{mjs,ts,tsx}"],
+			// pi-ai is kept external via electron-vite externalizeDepsPlugin; tailwindcss is imported from globals.css.
+			ignoreDependencies: ["@earendil-works/pi-ai", "tailwindcss"],
+		},
+		"packages/backend": {
+			entry: ["src/decisions/calibrate-cli.ts"],
+			project: ["src/**/*.{ts,tsx,mts,mjs}", "test/**/*.{ts,tsx,mts,mjs}"],
 		},
 		"packages/*": {
 			project: ["src/**/*.{ts,tsx,mts,mjs}", "test/**/*.{ts,tsx,mts,mjs}"],
@@ -22,7 +29,7 @@ const config: KnipConfig = {
 	},
 	// Agent-invoked CLIs/libraries with no static import in the repo.
 	ignoreDependencies: ["@ast-grep/cli", "ts-morph"],
-	ignore: ["**/out/**", "**/dist/**", "packages/*/src/runtime-compiled/**"],
+	ignore: ["**/out/**", "**/dist/**"],
 };
 
 export default config;

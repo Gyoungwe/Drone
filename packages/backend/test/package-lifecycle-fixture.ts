@@ -2,7 +2,6 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { LoadedResources } from "@drone/shared";
 import { expect, vi } from "vitest";
-import type { PackageReplacementHost } from "../src/services/package-replacement";
 import { sessionSidecarDir } from "../src/session/intent-journal";
 import { SessionService } from "../src/session-service";
 
@@ -48,17 +47,7 @@ await mkdir(dirname(dest),{recursive:true});await cp(${JSON.stringify(candidate)
 	vi.stubEnv("PI_CODING_AGENT_DIR", agent);
 	vi.stubEnv("DRONE_KNOWLEDGE_DIR", join(root, "knowledge"));
 	const backend = new SessionService({ defaultCwd: cwd, projectTrust: false });
-	const transition = vi.fn();
-	const host = {
-		inspect: async () => ({ sources: [] }),
-		transition: async (_location, _sources, action) => {
-			transition();
-			return action(false, vi.fn());
-		},
-		probe: vi.fn(),
-		rescan: vi.fn(),
-	} satisfies PackageReplacementHost;
-	return { backend, name, host, transition, cwd };
+	return { backend, name, cwd };
 }
 
 export function expectSessionPackage(

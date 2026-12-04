@@ -4,8 +4,6 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export const MAIN_BOT_ID = "main";
 export const SCOUT_BOT_ID = "scout";
-export const ANALYSIS_BOT_ID = "analysis";
-export const REVIEW_BOT_ID = "review";
 export const BOT_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/u;
 
 export function generateBotId(): string {
@@ -17,7 +15,6 @@ export function bundledDigest(content: string): string {
 }
 
 export const userBotsDir = (agentDir: string): string => join(agentDir, "agents");
-export const projectBotsDir = (cwd: string): string => join(cwd, ".pi", "agents");
 
 /**
  * Shipped bot definitions: directory + compiled digest manifest (`bundled-bots-manifest.ts`).

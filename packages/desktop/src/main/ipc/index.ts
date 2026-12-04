@@ -1,11 +1,5 @@
 import type { BackendServices } from "@drone/backend";
-import type {
-	AskRequest,
-	AskResolved,
-	PermissionRequest,
-	PermissionResolved,
-	TrustRequest,
-} from "@drone/shared";
+import type { AskRequest, PermissionRequest, PermissionResolved, TrustRequest } from "@drone/shared";
 import {
 	AppContract,
 	channelOf,
@@ -14,7 +8,7 @@ import {
 	SessionsContract,
 	SettingsContract,
 } from "@drone/shared";
-import { BrowserWindow, webContents } from "electron";
+import { BrowserWindow } from "electron";
 import { onResearchSkillUpdateState } from "../research-skill-updater";
 import { onUpdateState } from "../updater";
 import { registerAppIpc } from "./app";
@@ -46,27 +40,8 @@ export function sendToRenderer(channel: string, payload: unknown): void {
 	}
 }
 
-/** Question events use the original approving window, including completion after cancellation. */
-export function createSessionQuestionTransport(ownerId: number) {
-	return {
-		ownerId,
-		send: (request: AskRequest): boolean => {
-			const contents = webContents.fromId(ownerId);
-			if (!contents || contents.isDestroyed()) return false;
-			contents.send(channelOf(PermissionsContract, "askRequest"), request);
-			return true;
-		},
-		resolved: (result: AskResolved): void => {
-			const contents = webContents.fromId(ownerId);
-			if (contents && !contents.isDestroyed()) {
-				contents.send(channelOf(PermissionsContract, "askResolved"), result);
-			}
-		},
-	};
-}
-
 /**
- * IPC 注册组合入口：按域拆在 ./sessions ./settings ./permissions ./subagents ./packages ./app ./ui-plugins 等文件，
+ * IPC 注册组合入口：按域拆在 ./sessions ./settings ./permissions ./subagents ./packages ./app 等文件，
  * 这里只做拼装 + backend/updater 事件转发到 renderer。
  */
 export function registerIpc(backendServices: BackendServices): void {

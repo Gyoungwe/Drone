@@ -208,7 +208,3 @@ export function selectHosts(state: ComputeState): ComputeHost[] {
 export function selectJobs(state: ComputeState): ComputeJob[] {
 	return state.jobs.length ? state.jobs : EMPTY_JOBS;
 }
-
-export function selectOnboarding(state: ComputeState): ComputeOnboardingStatus[] {
-	return state.onboarding.length ? state.onboarding : EMPTY_ONBOARDING;
-}
