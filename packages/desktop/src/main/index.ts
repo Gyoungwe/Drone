@@ -1,4 +1,3 @@
-import { resolveBundledMcpRuntime } from "./mcp-runtime";
 import { bundledPresetDir, installBundledPresetOnFirstRun } from "./preset-installer";
 import { researchSkillPackPaths } from "./research-skill-packs";
 import { configureResearchSkillUpdater, readResearchSkillPackInstall } from "./research-skill-updater";
@@ -217,13 +216,6 @@ app.whenReady().then(async () => {
 	}
 	configureResearchSkillUpdater(app.getPath("userData"));
 	configureSkillRepositoryManager(app.getPath("userData"));
-	// Bundled pi packages (the MCP runtime), staged by scripts/stage-pi-packages.mjs.
-	const piPackagesRoot = app.isPackaged
-		? join(process.resourcesPath, "pi-packages", "node_modules")
-		: join(import.meta.dirname, "../../pi-packages/node_modules");
-	const { mcpRuntimePath, warnings: mcpWarnings } = resolveBundledMcpRuntime(piPackagesRoot);
-	for (const warning of mcpWarnings) log.warn(warning);
-	if (mcpRuntimePath) log.info("MCP runtime bundled", mcpRuntimePath);
 	const installedResearchSkills = readResearchSkillPackInstall(app.getPath("userData"));
 	for (const warning of installedResearchSkills.warnings) log.warn(warning);
 	const researchSkillPacks = researchSkillPackPaths(bundledResourcePath("research-skills"), {
@@ -265,7 +257,6 @@ app.whenReady().then(async () => {
 				...installedResearchSkills.additionalSkillPaths,
 			],
 			additionalPromptTemplatePaths: researchSkillPacks.promptPaths,
-			...(mcpRuntimePath ? { mcpRuntimePath } : {}),
 		},
 	});
 	await backendServices.sessions.init();

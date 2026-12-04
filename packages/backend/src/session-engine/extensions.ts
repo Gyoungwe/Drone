@@ -23,6 +23,7 @@ import { answerHarnessModelSettings, type HostModelSettings } from "../extension
 import { makeHandoffCandidatesTool } from "../handoffs/candidates-tool";
 import { DeliveryGate } from "../handoffs/delivery-gate";
 import { createLogger } from "../log";
+import { MCP_STATUS_EVENT } from "../mcp/native-extension";
 import type { MemoryStore } from "../memory/store";
 import {
 	makePermissionGateExtensions,
@@ -209,9 +210,11 @@ export function createHostEventBus(deps: SessionExtensionDependencies, cwd: stri
 	bus.on("drone:runtime/request/v1", () =>
 		bus.emit("drone:runtime/v1", { version: 1, runtime: deps.runtime }),
 	);
-	bus.on("pi-mcp-adapter/status/v1", (payload) => {
+	const forwardMcpStatus = (payload: unknown) => {
 		if (payload && typeof payload === "object") deps.setMcpStatus(cwd, payload as McpStatus);
-	});
+	};
+	bus.on(MCP_STATUS_EVENT, forwardMcpStatus);
+	bus.on("pi-mcp-adapter/status/v1", forwardMcpStatus);
 	bus.on("drone:decision-record/v1", (payload) => deps.onDecision?.(cwd, payload));
 	if (deps.harnessModelSettings) answerHarnessModelSettings(bus, deps.harnessModelSettings);
 	return bus;

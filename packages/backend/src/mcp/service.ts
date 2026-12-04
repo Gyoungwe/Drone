@@ -20,9 +20,9 @@ interface ConfigSource {
 	path: string;
 	scope: McpScope;
 	/**
-	 * Pi's own `mcp.json` pair: a project `.pi/mcp.json` entry REPLACES the global
-	 * `<agentDir>/mcp.json` entry with the same name (other sources merge field by field),
-	 * matching pi-mcp-adapter's `loadMcpConfigWithSources`.
+	 * Pi's native `mcp.json` pair (`<agentDir>/mcp.json` and `<project>/.pi/mcp.json`):
+	 * a project entry with `command`/`url`/`type` replaces the global entry with the same name;
+	 * an override-only project entry (without `command`/`url`/`type`) overrides `enabled`/`exposure`/`toolExposure`.
 	 */
 	piMcp?: "global" | "project";
 }
@@ -35,7 +35,7 @@ export interface McpServiceOptions {
 	 * project; undefined means every open session (user-level config affects all projects).
 	 */
 	onServerEnabled?: (cwd?: string) => Promise<void>;
-	/** Whether this host bundles/loads an MCP runtime (pi-mcp-adapter). */
+	/** Whether an MCP runtime is mounted (defaults to true for Pi 1.7 native MCP). */
 	runtimeBundled?: boolean;
 }
 
@@ -59,14 +59,8 @@ function isDisableStub(server: unknown): boolean {
 }
 
 /**
- * Explicit enabled-state of one raw entry, in the dialect of the file that holds it:
- * - Pi's own `mcp.json` pair (`<agentDir>/mcp.json`, `.pi/mcp.json`): pi-mcp-adapter 5.x translates
- *   only `enabled: false` into a disabled server and IGNORES `disabled`. Older Drone builds and
- *   `/zotero-setup` wrote `disabled: true` there; it is still read as the user's intent (back-compat)
- *   and rewritten as `enabled: false` on the next toggle / startup normalization.
- * - Every other source (`.mcp.json`, `~/.config/mcp/mcp.json`, `mcp-adapter.json`): the adapter's own
- *   format, where only a literal `disabled: true` disables.
- * Returns undefined when the entry does not set the state.
+ * Explicit enabled-state of one raw entry: Pi's `mcp.json` uses `enabled: false` (and honours
+ * legacy `disabled: true`); legacy adapter files use `disabled: true`.
  */
 export function rawServerDisabled(server: RawServer, piFormat: boolean): boolean | undefined {
 	if (piFormat) {
@@ -95,19 +89,29 @@ export function withServerEnabled(server: RawServer, enabled: boolean, piFormat:
 	return next;
 }
 
-/**
- * Rewrite legacy `disabled` flags in a Pi-format server map (`disabled: true` → `enabled: false`,
- * `disabled: false` → removed). Returns true when something changed.
- */
+/** Rewrite legacy `disabled` and redundant `transport`/`httpTransport` flags in Pi `mcp.json`. */
 export function normalizeLegacyPiServers(servers: Record<string, unknown>): boolean {
 	let changed = false;
 	for (const [name, raw] of Object.entries(servers)) {
 		if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
-		const server = raw as RawServer;
-		if (!Object.hasOwn(server, "disabled")) continue;
-		const disabled = rawServerDisabled(server, true) === true;
-		servers[name] = withServerEnabled(server, !disabled, true);
-		changed = true;
+		let server = raw as RawServer;
+		let dirty = false;
+		if (Object.hasOwn(server, "disabled")) {
+			server = withServerEnabled(server, rawServerDisabled(server, true) !== true, true);
+			dirty = true;
+		}
+		if (
+			(typeof server.url === "string" || typeof server.command === "string") &&
+			(Object.hasOwn(server, "transport") || Object.hasOwn(server, "httpTransport"))
+		) {
+			const { transport: _t, httpTransport: _ht, ...rest } = server;
+			server = rest;
+			dirty = true;
+		}
+		if (dirty) {
+			servers[name] = server;
+			changed = true;
+		}
 	}
 	return changed;
 }
@@ -224,10 +228,10 @@ export class McpService implements McpServicePort {
 		this.agentDir = options.agentDir ?? getAgentDir();
 		this.homeDir = options.homeDir ?? homedir();
 		this.onServerEnabled = options.onServerEnabled;
-		this.runtimeBundled = options.runtimeBundled === true;
+		this.runtimeBundled = options.runtimeBundled !== false;
 	}
 
-	/** Same precedence order as pi-mcp-adapter 5.x (later sources win). */
+	/** Pi native `mcp.json` sources plus read-only compatibility for legacy adapter configs. */
 	private sources(cwd?: string): ConfigSource[] {
 		const sources: ConfigSource[] = [
 			{ path: join(this.homeDir, ".config", "mcp", "mcp.json"), scope: "user" },
@@ -281,17 +285,25 @@ export class McpService implements McpServicePort {
 		const loaded = await this.readSources(cwd);
 		const sources = loaded.map((item) => item.source);
 		const merged = new Map<string, { server: RawServer; source: ConfigSource; disabled: boolean }>();
-		const piProjectNames = new Set(
-			Object.keys(loaded.find((item) => item.source.piMcp === "project")?.servers ?? {}),
+		const piProjectServers = loaded.find((item) => item.source.piMcp === "project")?.servers ?? {};
+		const piProjectFullNames = new Set(
+			Object.entries(piProjectServers)
+				.filter(([, raw]) => {
+					const rec = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as RawServer) : undefined;
+					return (
+						rec !== undefined &&
+						(rec.command !== undefined || rec.url !== undefined || rec.type !== undefined)
+					);
+				})
+				.map(([name]) => name),
 		);
 
 		for (const { source, servers } of loaded) {
 			for (const [name, raw] of Object.entries(servers)) {
 				if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
-				// pi-mcp-adapter: the project .pi/mcp.json entry replaces the global mcp.json one.
-				if (source.piMcp === "global" && piProjectNames.has(name)) continue;
+				// Pi native: a full project `.pi/mcp.json` entry replaces the global entry; an override-only entry merges.
+				if (source.piMcp === "global" && piProjectFullNames.has(name)) continue;
 				const previous = merged.get(name);
-				// Later sources win the enabled-state only when they set it explicitly (adapter merge semantics).
 				const explicit = rawServerDisabled(raw as RawServer, source.piMcp !== undefined);
 				merged.set(name, {
 					server: mergeServer(previous?.server, raw as RawServer),
@@ -305,7 +317,7 @@ export class McpService implements McpServicePort {
 			[...sources]
 				.reverse()
 				.find((source) => !source.path.endsWith("mcp-adapter.json") && existsSync(source.path))?.path ??
-			(cwd ? join(resolve(cwd), ".mcp.json") : join(this.agentDir, "mcp.json"));
+			(cwd ? join(resolve(cwd), ".pi", "mcp.json") : join(this.agentDir, "mcp.json"));
 		const servers = [...merged.entries()].map(([name, { server, source, disabled }]) => ({
 			name,
 			transport: transportOf(server),
@@ -324,16 +336,7 @@ export class McpService implements McpServicePort {
 		};
 	}
 
-	/**
-	 * Toggle a server in the file that owns its definition (the highest-precedence source that
-	 * defines it with more than an enabled-state). Never writes partial `{ disabled }`/`{ enabled }`
-	 * entries: in pi's project `.pi/mcp.json` such a stub REPLACES the global definition and leaves a
-	 * server without command/url. Stubs left by older builds are removed while toggling.
-	 *
-	 * The state is written in the dialect pi-mcp-adapter 5.x honours for the owning file: `enabled: false`
-	 * (removed to enable) in Pi's `mcp.json` pair, `disabled: true` elsewhere. Legacy `disabled` flags in
-	 * Pi files are normalized on the way.
-	 */
+	/** Toggle a server in its owning config file, writing `enabled: false` in Pi `mcp.json`. */
 	async setServerEnabled(name: string, enabled: boolean, cwd?: string): Promise<McpConfigSnapshot> {
 		const loaded = await this.readSources(cwd);
 		const definers = loaded.filter(({ servers }) => Object.hasOwn(servers, name));
@@ -387,10 +390,7 @@ export class McpService implements McpServicePort {
 	}
 
 	/**
-	 * One-shot startup migration of the user-level Pi config (`<agentDir>/mcp.json`): legacy
-	 * `disabled: true` entries written by older Drone builds / `/zotero-setup` are ignored by
-	 * pi-mcp-adapter 5.x (so "disabled" servers still started). Rewrites them as `enabled: false`.
-	 * Project files are never touched here. Returns true when the file was rewritten.
+	 * One-shot startup migration of `<agentDir>/mcp.json` legacy flags (`disabled` / `transport`); project files untouched.
 	 */
 	async normalizeLegacyUserConfig(): Promise<boolean> {
 		const path = join(this.agentDir, "mcp.json");
