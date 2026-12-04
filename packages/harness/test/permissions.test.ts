@@ -85,6 +85,7 @@ function createFakePi(events = createBus()) {
 	return {
 		pi,
 		events,
+		hooks,
 		async emitSessionStart(ctx: ExtensionContext) {
 			for (const fn of hooks.get("session_start") ?? []) await fn({}, ctx);
 		},
@@ -105,6 +106,46 @@ function createFakePi(events = createBus()) {
 				if (res?.block) return res;
 			}
 			return undefined;
+		},
+	};
+}
+
+function makeRecordingPi(events = createBus()) {
+	const commandRegistrations: string[] = [];
+	const hooks = new Map<string, Array<(event: unknown, ctx: ExtensionContext) => unknown>>();
+	const pi = {
+		events,
+		on(name: string, fn: (event: unknown, ctx: ExtensionContext) => unknown) {
+			const list = hooks.get(name) ?? [];
+			list.push(fn);
+			hooks.set(name, list);
+			return () => undefined;
+		},
+		registerCommand: (name: string) => commandRegistrations.push(name),
+		registerTool: () => undefined,
+		appendEntry: () => undefined,
+	} as unknown as ExtensionAPI;
+	return { pi, events, commandRegistrations, hooks };
+}
+
+async function withHarnessDisableAll<T>(fn: () => Promise<T>): Promise<T> {
+	const prevDisable = process.env.DRONE_HARNESS_DISABLE;
+	process.env.DRONE_HARNESS_DISABLE = "all";
+	try {
+		return await fn();
+	} finally {
+		if (prevDisable === undefined) delete process.env.DRONE_HARNESS_DISABLE;
+		else process.env.DRONE_HARNESS_DISABLE = prevDisable;
+	}
+}
+
+function countOnceSelect() {
+	let calls = 0;
+	return {
+		count: () => calls,
+		select: async () => {
+			calls += 1;
+			return PERMISSION_OPTION_ONCE;
 		},
 	};
 }
@@ -285,7 +326,9 @@ describe("drone-harness permissions UI fail-closed & remember choices", () => {
 		const saved = JSON.parse(readFileSync(workspaceConfigPath(agentDir), "utf8"));
 		expect(saved.projects[project].allowed).toContain("bash: npm publish*");
 	});
+});
 
+describe("drone-harness permissions legacy fallback & deduplication", () => {
 	it("falls back to reading legacy <agentDir>/permissions.json when drone/permissions.json does not exist", async () => {
 		const { agentDir, project } = makeSandbox();
 		writeFileSync(join(agentDir, "permissions.json"), JSON.stringify({ rules: { custom_tool: "deny" } }));
@@ -296,103 +339,51 @@ describe("drone-harness permissions UI fail-closed & remember choices", () => {
 		await expect(fake.callTool("custom_tool", {}, ctx)).resolves.toMatchObject({ block: true });
 	});
 
-	it("deduplicates registerPermissions per pi.events bus when both main and readonly entries load", async () => {
+	it("deduplicates direct double-call and single-ExtensionAPI dual-entry load", async () => {
 		const { agentDir, project } = makeSandbox();
-		const events = createBus();
-		const commandRegistrations: string[] = [];
-		const hookCounts = new Map<string, number>();
-		const hooks = new Map<string, Array<(event: unknown, ctx: ExtensionContext) => unknown>>();
-		const pi = {
-			events,
-			on(name: string, fn: (event: unknown, ctx: ExtensionContext) => unknown) {
-				hookCounts.set(name, (hookCounts.get(name) ?? 0) + 1);
-				const list = hooks.get(name) ?? [];
-				list.push(fn);
-				hooks.set(name, list);
-				return () => undefined;
-			},
-			registerCommand(name: string) {
-				commandRegistrations.push(name);
-			},
-			registerTool: () => undefined,
-			appendEntry: () => undefined,
-		} as unknown as ExtensionAPI;
+		const direct = makeRecordingPi();
+		const first = registerPermissions(direct.pi, { agentDir, projectRoot: project });
+		expect(registerPermissions(direct.pi, { agentDir, projectRoot: project })).toBe(first);
+		expect(direct.commandRegistrations.filter((n) => n === "mode")).toHaveLength(1);
+		expect(direct.hooks.get("tool_call") ?? []).toHaveLength(1);
+		expect(direct.hooks.get("session_start") ?? []).toHaveLength(1);
 
-		// Direct double-call on the same bus registers once and returns the same handle.
-		const first = registerPermissions(pi, { agentDir, projectRoot: project });
-		const second = registerPermissions(pi, { agentDir, projectRoot: project });
-		expect(second).toBe(first);
-		expect(commandRegistrations.filter((name) => name === "mode")).toHaveLength(1);
-		expect(hookCounts.get("tool_call")).toBe(1);
-		expect(hookCounts.get("session_start")).toBe(1);
+		await withHarnessDisableAll(async () => {
+			const entry = makeRecordingPi();
+			droneHarness(entry.pi);
+			droneHarnessReadOnly(entry.pi);
+			expect(entry.commandRegistrations.filter((n) => n === "mode")).toHaveLength(1);
+			expect(entry.hooks.get("tool_call") ?? []).toHaveLength(1);
 
-		// Calling both entrypoints on a fresh shared bus also registers /mode and tool_call once.
-		const prevDisable = process.env.DRONE_HARNESS_DISABLE;
-		process.env.DRONE_HARNESS_DISABLE = "all";
-		try {
-			const entryBus = createBus();
-			const entryCommands: string[] = [];
-			const entryHooks = new Map<string, Array<(event: unknown, ctx: ExtensionContext) => unknown>>();
-			const entryPi = {
-				events: entryBus,
-				on(name: string, fn: (event: unknown, ctx: ExtensionContext) => unknown) {
-					const list = entryHooks.get(name) ?? [];
-					list.push(fn);
-					entryHooks.set(name, list);
-					return () => undefined;
-				},
-				registerCommand(name: string) {
-					entryCommands.push(name);
-				},
-				registerTool: () => undefined,
-				appendEntry: () => undefined,
-			} as unknown as ExtensionAPI;
-
-			droneHarness(entryPi);
-			droneHarnessReadOnly(entryPi);
-			expect(entryCommands.filter((name) => name === "mode")).toHaveLength(1);
-			expect(entryHooks.get("tool_call") ?? []).toHaveLength(1);
-
-			let selectCalls = 0;
-			const ctx = makeCtx({
-				cwd: project,
-				select: async () => {
-					selectCalls += 1;
-					return PERMISSION_OPTION_ONCE;
-				},
-			});
-			for (const fn of entryHooks.get("session_start") ?? []) await fn({}, ctx);
-			for (const fn of entryHooks.get("tool_call") ?? []) {
+			const selector = countOnceSelect();
+			const ctx = makeCtx({ cwd: project, select: selector.select });
+			for (const fn of entry.hooks.get("session_start") ?? []) await fn({}, ctx);
+			for (const fn of entry.hooks.get("tool_call") ?? [])
 				await fn(
 					{ type: "tool_call", toolCallId: "tc-dup", toolName: "bash", input: { command: "git push" } },
 					ctx,
 				);
-			}
-			expect(selectCalls).toBe(1);
+			expect(selector.count()).toBe(1);
+		});
+	});
+});
 
-			// Two separate ExtensionAPI instances (Pi loader per-entry APIs) on one shared bus & sessionId also prompt once.
+describe("drone-harness permissions shared-bus split ExtensionAPI deduplication", () => {
+	it("prompts once when separate ExtensionAPI instances share a bus and sessionId", async () => {
+		const { project } = makeSandbox();
+		await withHarnessDisableAll(async () => {
 			const sharedBus = createBus();
 			const mainFake = createFakePi(sharedBus);
 			const readonlyFake = createFakePi(sharedBus);
 			droneHarness(mainFake.pi);
 			droneHarnessReadOnly(readonlyFake.pi);
-			let splitSelectCalls = 0;
-			const splitCtx = makeCtx({
-				cwd: project,
-				sessionId: "sess-split-api",
-				select: async () => {
-					splitSelectCalls += 1;
-					return PERMISSION_OPTION_ONCE;
-				},
-			});
+			const selector = countOnceSelect();
+			const splitCtx = makeCtx({ cwd: project, sessionId: "sess-split-api", select: selector.select });
 			await mainFake.emitSessionStart(splitCtx);
 			await readonlyFake.emitSessionStart(splitCtx);
 			await mainFake.callTool("bash", { command: "git push" }, splitCtx, "tc-split-1");
 			await readonlyFake.callTool("bash", { command: "git push" }, splitCtx, "tc-split-1");
-			expect(splitSelectCalls).toBe(1);
-		} finally {
-			if (prevDisable === undefined) delete process.env.DRONE_HARNESS_DISABLE;
-			else process.env.DRONE_HARNESS_DISABLE = prevDisable;
-		}
+			expect(selector.count()).toBe(1);
+		});
 	});
 });

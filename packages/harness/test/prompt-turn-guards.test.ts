@@ -36,16 +36,61 @@ function makeMockPi() {
 	return { pi, handlers, commands, appended };
 }
 
+function makePromptCtx(notify = vi.fn()) {
+	return {
+		model: { provider: "anthropic", id: "claude-sonnet" },
+		sessionManager: { getSessionId: () => "s-prompt", getBranch: () => [] as unknown[] },
+		ui: { notify },
+	};
+}
+
+function makeActiveTaskCtx(baseCtx: ReturnType<typeof makePromptCtx>) {
+	return {
+		...baseCtx,
+		sessionManager: {
+			getSessionId: () => "s-prompt",
+			getBranch: () => [
+				{
+					type: "custom_message",
+					id: "m-task",
+					customType: "drone-task-status",
+					content: "task running",
+					details: {
+						taskView: {
+							version: 2,
+							revision: 1,
+							activeTaskId: "t1",
+							limits: { totalCalls: 10 },
+							tasks: [
+								{
+									id: "t1",
+									goal: "Run DESeq2 analysis",
+									state: "running",
+									budget: { calls: 1 },
+									milestones: [
+										{
+											title: "Export DE table",
+											state: "pending",
+											acceptance: { path: "out/de.csv" },
+										},
+									],
+									operations: [],
+									actions: [],
+								},
+							],
+						},
+					},
+				},
+			],
+		},
+	};
+}
+
 describe("prompt extension (sections injection, /answer-mode, appendEntry)", () => {
 	it("injects into systemPromptOptions.sections without replacing systemPrompt, and supports /answer-mode", async () => {
 		const { pi, handlers, commands, appended } = makeMockPi();
 		registerPromptExtension(pi);
-		const notify = vi.fn();
-		const ctx = {
-			model: { provider: "anthropic", id: "claude-sonnet" },
-			sessionManager: { getSessionId: () => "s-prompt", getBranch: () => [] },
-			ui: { notify },
-		};
+		const ctx = makePromptCtx();
 		handlers.get("session_start")?.({}, ctx);
 
 		// Switch answer-mode to academic
@@ -72,53 +117,18 @@ describe("prompt extension (sections injection, /answer-mode, appendEntry)", () 
 		expect(sections[HARNESS_PROMPT_SECTION]).not.toContain("Harness posture:");
 		expect(appended.some((e) => e.type === HARNESS_CONTRACT_ENTRY)).toBe(true);
 		expect(appended.some((e) => e.type === HARNESS_UNIT_ENTRY)).toBe(false);
+	});
 
-		// Ordinary Q&A without active task, compaction, or findings skips empty checkpoint skeleton
-		const plainCtxResult = handlers.get("context")?.({ messages: [] }, ctx);
-		expect(plainCtxResult).toBeUndefined();
+	it("skips empty checkpoint skeleton on ordinary Q&A and injects it when an active TaskView exists", () => {
+		const { pi, handlers, appended } = makeMockPi();
+		registerPromptExtension(pi);
+		const ctx = makePromptCtx();
+		handlers.get("session_start")?.({}, ctx);
+
+		expect(handlers.get("context")?.({ messages: [] }, ctx)).toBeUndefined();
 		expect(appended.some((e) => e.type === HARNESS_CHECKPOINT_ENTRY)).toBe(false);
 
-		// Active TaskView triggers <drone-context-checkpoint> injection and persistence
-		const taskCtx = {
-			...ctx,
-			sessionManager: {
-				getSessionId: () => "s-prompt",
-				getBranch: () => [
-					{
-						type: "custom_message",
-						id: "m-task",
-						customType: "drone-task-status",
-						content: "task running",
-						details: {
-							taskView: {
-								version: 2,
-								revision: 1,
-								activeTaskId: "t1",
-								limits: { totalCalls: 10 },
-								tasks: [
-									{
-										id: "t1",
-										goal: "Run DESeq2 analysis",
-										state: "running",
-										budget: { calls: 1 },
-										milestones: [
-											{
-												title: "Export DE table",
-												state: "pending",
-												acceptance: { path: "out/de.csv" },
-											},
-										],
-										operations: [],
-										actions: [],
-									},
-								],
-							},
-						},
-					},
-				],
-			},
-		};
-		const taskCtxResult = handlers.get("context")?.({ messages: [] }, taskCtx) as {
+		const taskCtxResult = handlers.get("context")?.({ messages: [] }, makeActiveTaskCtx(ctx)) as {
 			messages: Array<{ customType?: string; content?: string }>;
 		};
 		expect(taskCtxResult.messages.at(-1)?.customType).toBe(HARNESS_CHECKPOINT_CUSTOM_TYPE);

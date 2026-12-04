@@ -276,6 +276,52 @@ function releaseSessionOwner(bus: object | undefined, sessionId: string | undefi
 	if (bySession?.get(sessionId) === owner) bySession.delete(sessionId);
 }
 
+function activateSessionGate(
+	pi: ExtensionAPI,
+	ctx: ExtensionContext,
+	sessionId: string | undefined,
+	getSessionId: () => string | undefined,
+	modeState: PermissionModeState,
+	authorizations: TaskAuthorizations,
+	detach: (() => void)[],
+): boolean {
+	const events = pi.events as PermissionEventBus | undefined;
+	const challenge = randomBytes(16).toString("hex");
+	const hostState = queryPermissionState(events, sessionId, challenge, (nonce, proof) =>
+		verifyHostGateProof(nonce, sessionId, proof),
+	);
+	const managedByHost = hostState?.managedByHost === true;
+	applyRestoredMode(modeState, ctx);
+	if (!events) return managedByHost;
+	detach.push(subscribePermissionMode(events, getSessionId, (patch) => Object.assign(modeState, patch)));
+	if (!managedByHost && sessionId && ctx.cwd) {
+		detach.push(...attachTaskAuthorizationListeners(events, authorizations, { id: sessionId, cwd: ctx.cwd }));
+	}
+	return managedByHost;
+}
+
+function createGateEvalOptions(
+	agentDir: string,
+	getProjectRoot: () => string | null,
+	modeState: PermissionModeState,
+	authorizations: TaskAuthorizations,
+	confirm?: PermissionConfirm,
+) {
+	return {
+		agentDir,
+		projectRoot: getProjectRoot,
+		loadConfig: createPermissionConfigLoader(agentDir),
+		loadWorkspaces: createWorkspacesLoader(agentDir),
+		audit: new PermissionAuditLog(permissionAuditPath(agentDir)),
+		sessionAllowed: new Set<string>(),
+		getMode: () => modeState.mode,
+		manualProjectEdits: () => modeState.manualProjectEdits,
+		irreversibleMode: () => modeState.irreversibleMode ?? modeState.mode,
+		taskWriteRoots: (id: string | undefined) => authorizations.writeRoots(id),
+		confirm,
+	};
+}
+
 /**
  * Pure Pi package entry for permission gate + `/mode` + `pi-core:task.authorized` bridge.
  * Deduped per `ExtensionAPI` and per `(pi.events, sessionId)` so loading both main and readonly
@@ -294,11 +340,14 @@ export function registerPermissions(
 	const owner = Symbol("permissions");
 	const agentDir = options?.agentDir ?? defaultAgentDir();
 	const authorizations = options?.authorizations ?? new TaskAuthorizations();
-	const loadConfig = createPermissionConfigLoader(agentDir);
-	const loadWorkspaces = createWorkspacesLoader(agentDir);
-	const audit = new PermissionAuditLog(permissionAuditPath(agentDir));
-	const sessionAllowed = new Set<string>();
 	const modeState: PermissionModeState = { mode: "default", manualProjectEdits: false };
+	const evalOptions = createGateEvalOptions(
+		agentDir,
+		() => projectRoot,
+		modeState,
+		authorizations,
+		options?.confirm,
+	);
 	let managedByHost = false;
 	let shadowedByPeer = false;
 	let sessionId: string | undefined;
@@ -316,51 +365,28 @@ export function registerPermissions(
 		shadowedByPeer = !claimSessionOwner(bus, sessionId, owner);
 		if (shadowedByPeer) return;
 		if (!options?.projectRoot && ctx.cwd) projectRoot = resolve(ctx.cwd);
-		const events = pi.events as PermissionEventBus | undefined;
-		const challenge = randomBytes(16).toString("hex");
-		const hostState = queryPermissionState(events, sessionId, challenge, (nonce, proof) =>
-			verifyHostGateProof(nonce, sessionId, proof),
+		managedByHost = activateSessionGate(
+			pi,
+			ctx,
+			sessionId,
+			() => sessionId,
+			modeState,
+			authorizations,
+			detach,
 		);
-		managedByHost = hostState?.managedByHost === true;
-		applyRestoredMode(modeState, ctx);
-		if (!events) return;
-		detach.push(
-			subscribePermissionMode(
-				events,
-				() => sessionId,
-				(patch) => Object.assign(modeState, patch),
-			),
-		);
-		if (!managedByHost && sessionId && ctx.cwd) {
-			detach.push(
-				...attachTaskAuthorizationListeners(events, authorizations, { id: sessionId, cwd: ctx.cwd }),
-			);
-		}
 	});
 	pi.on("session_tree", (_event, ctx) => {
 		if (!shadowedByPeer) applyRestoredMode(modeState, ctx);
 	});
 	pi.on("tool_call", async (event, ctx) => {
 		if (managedByHost || shadowedByPeer) return;
-		return evaluatePermissionCall(event, ctx, {
-			agentDir,
-			projectRoot: () => projectRoot,
-			loadConfig,
-			loadWorkspaces,
-			audit,
-			sessionAllowed,
-			getMode: () => modeState.mode,
-			manualProjectEdits: () => modeState.manualProjectEdits,
-			irreversibleMode: () => modeState.irreversibleMode ?? modeState.mode,
-			taskWriteRoots: (id) => authorizations.writeRoots(id),
-			confirm: options?.confirm,
-		});
+		return evaluatePermissionCall(event, ctx, evalOptions);
 	});
 	pi.on("session_shutdown", () => {
 		stopListeners();
 		releaseSessionOwner(bus, sessionId, owner);
 		shadowedByPeer = false;
-		sessionAllowed.clear();
+		evalOptions.sessionAllowed.clear();
 		if (sessionId) authorizations.forget(sessionId);
 	});
 	const handle: RegisterPermissionsHandle = { authorizations, getModeState: () => ({ ...modeState }) };

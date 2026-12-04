@@ -9,17 +9,13 @@ import type {
 	ToolCallEvent,
 	ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
+import type { PermissionAuditEntry, PermissionConfirm } from "@gyoungwe/drone-harness";
 import * as tmpZone from "@gyoungwe/drone-harness";
-import {
-	makePermissionGateExtensions,
-	type PermissionAuditEntry,
-	type PermissionConfirm,
-	permissionAuditPath,
-	permissionConfigPath,
-} from "@gyoungwe/drone-harness";
 import { describe, expect, it, vi } from "vitest";
 import { PermissionGate } from "../src/permissions/gate";
 import { workspaceConfigPath } from "../src/project/workspace-store";
+
+const { makePermissionGateExtensions, permissionAuditPath, permissionConfigPath } = tmpZone;
 
 type ToolCallHandler = ExtensionHandler<ToolCallEvent, ToolCallEventResult>;
 
