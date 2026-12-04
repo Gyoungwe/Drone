@@ -42,6 +42,7 @@ const PI_BUILTIN_TOOLS = ["tool_search", "apply_patch"];
 const TOOL_NAME_LITERAL =
 	/\bname:\s*["'`]([a-z][a-z0-9]*_[a-z0-9_]+)["'`]|\b[A-Z0-9_]*TOOL[A-Z0-9_]*\s*=\s*["'`]([a-z][a-z0-9]*_[a-z0-9_]+)["'`]/g;
 const CODE_EXT = new Set([".ts", ".mts", ".js", ".mjs", ".cjs"]);
+const TEST_FILE = /\.(?:test|spec)\.[^/\\]+$/u;
 const SKIP_DIRS = new Set(["node_modules", ".git", "out", "coverage", "test", "tests", "__tests__"]);
 
 function walk(dir, visit) {
@@ -69,7 +70,7 @@ export function collectTools(roots) {
 	const tools = new Set(PI_BUILTIN_TOOLS);
 	for (const root of roots)
 		walk(root, (file) => {
-			if (!CODE_EXT.has(extname(file)) || file.endsWith(".d.ts")) return;
+			if (!CODE_EXT.has(extname(file)) || file.endsWith(".d.ts") || TEST_FILE.test(file)) return;
 			for (const match of readFileSync(file, "utf8").matchAll(TOOL_NAME_LITERAL))
 				tools.add(match[1] ?? match[2]);
 		});

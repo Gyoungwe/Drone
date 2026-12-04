@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
-import { readDomainTable, runCheck } from "./check-skills.mjs";
+import { collectTools, readDomainTable, runCheck } from "./check-skills.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "check-skills-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -85,6 +85,25 @@ test("--sources catches a harness domain table that drifted from research-skill-
 	assert.deepEqual(check("good", same), []);
 	const drifted = put("sources/drifted.json", JSON.stringify({ domains: [...table.slice(1), table[0]] }));
 	assert.match(check("good", drifted).join("\n"), /DOMAIN_TABLE differs/);
+});
+
+test("collectTools ignores *.test.* and *.spec.* files under src/", () => {
+	const dir = join(root, "ignore-tests");
+	put("ignore-tests/src/real.ts", 'pi.registerTool({ name: "real_tool" });\n');
+	put("ignore-tests/src/foo.test.ts", 'const fake = { name: "research_fake" };\n');
+	put("ignore-tests/src/bar.spec.mts", 'const fake2 = { name: "knowledge_fake" };\n');
+	const tools = collectTools([dir]);
+	assert.equal(tools.has("real_tool"), true);
+	assert.equal(tools.has("research_fake"), false);
+	assert.equal(tools.has("knowledge_fake"), false);
+});
+
+test("the repository's own skills pass without staged extension packages", () => {
+	const problems = runCheck({
+		skills: ["packages/desktop/resources/skills", "packages/harness/skills"],
+		tools: ["packages", "vendor/plugins"],
+	}).problems;
+	assert.deepEqual(problems, []);
 });
 
 test("the repository's own skills pass", () => {
