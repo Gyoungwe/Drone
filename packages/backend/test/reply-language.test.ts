@@ -24,9 +24,22 @@ describe("reply language", () => {
 		expect(normalizeReplyLanguage("fr")).toBeUndefined();
 		expect(normalizeReplyLanguage(undefined)).toBeUndefined();
 		expect(setReplyLanguage("zh-Hans")).toBe("zh");
-		expect(process.env.DRONE_REPLY_LANGUAGE).toBe("zh");
+		expect(process.env.PI_CORE_REPLY_LANGUAGE).toBe("zh");
+		expect(process.env.PI_RESEARCH_REPLY_LANGUAGE).toBe("zh");
+		expect(process.env.DRONE_REPLY_LANGUAGE).toBeUndefined();
 		expect(setReplyLanguage("klingon")).toBe("zh");
 		expect(getReplyLanguage()).toBe("zh");
+	});
+
+	it("falls back to legacy DRONE_REPLY_LANGUAGE on read and clears all three env vars", () => {
+		process.env.DRONE_REPLY_LANGUAGE = "zh";
+		expect(getReplyLanguage()).toBe("zh");
+		setReplyLanguage("en");
+		clearReplyLanguage();
+		expect(process.env.PI_CORE_REPLY_LANGUAGE).toBeUndefined();
+		expect(process.env.PI_RESEARCH_REPLY_LANGUAGE).toBeUndefined();
+		expect(process.env.DRONE_REPLY_LANGUAGE).toBeUndefined();
+		expect(getReplyLanguage()).toBeUndefined();
 	});
 
 	it("hostText defaults to English and switches to Chinese for zh", () => {
