@@ -117,22 +117,26 @@ function WikiInspector({ view, node }: { view: KnView; node: WikiNode }) {
 	);
 }
 
-export function Inspector({ view }: { view: KnView }) {
+export function InspectorHeader({ view }: { view: KnView }) {
 	const t = useT();
 	const { inspectedDoc: doc, inspectedWiki: wiki } = view.derived;
 	const dot = doc ? "accent" : wiki?.solidified ? "ok" : "accent";
 	return (
-		<aside className="v2-kn-aside" aria-label={t("memoryPage.v2.inspector.label")}>
-			<div className="v2-kn-aside-head">
-				<div className="v2-kn-aside-title">
-					<span className="v2-kn-legend-dot" data-dot={dot} />
-					<span>{doc ? doc.title : `[[${wiki?.slug ?? ""}]]`}</span>
-				</div>
-				<span className="v2-kn-aside-sync">{t("memoryPage.v2.inspector.sync")}</span>
+		<>
+			<div className="v2-kn-aside-title">
+				<span className="v2-kn-legend-dot" data-dot={dot} />
+				<span>{doc ? doc.title : `[[${wiki?.slug ?? ""}]]`}</span>
 			</div>
-			<div className="v2-kn-aside-body">
-				{doc ? <DocInspector view={view} doc={doc} /> : wiki && <WikiInspector view={view} node={wiki} />}
-			</div>
-		</aside>
+			<span className="v2-kn-aside-sync">{t("memoryPage.v2.inspector.sync")}</span>
+		</>
+	);
+}
+
+export function InspectorBody({ view }: { view: KnView }) {
+	const { inspectedDoc: doc, inspectedWiki: wiki } = view.derived;
+	return (
+		<div className="v2-kn-aside-body">
+			{doc ? <DocInspector view={view} doc={doc} /> : wiki && <WikiInspector view={view} node={wiki} />}
+		</div>
 	);
 }

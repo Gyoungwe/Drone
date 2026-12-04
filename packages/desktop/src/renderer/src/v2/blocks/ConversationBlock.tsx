@@ -1,81 +1,148 @@
-import type { ProcessSegment, UIMessage } from "@drone/shared";
+import type { DeliveredFile, ProcessSegment, UIMessage } from "@drone/shared";
 import { useCallback, useEffect, useState } from "react";
 import { MessageList } from "../../components/chat/MessageList";
 import { useT } from "../../i18n";
+import { isDailyCwd } from "../../lib/daily";
 import { useSessionsStore } from "../../stores/sessions";
 import { useUiStore } from "../../stores/ui";
+import { DeliverablesSection } from "../conversation/DeliverablesSection";
 import { ProcessBlock, RunDot } from "../conversation/ProcessBlock";
 import { deriveRun } from "../conversation/process-model";
 import { SessionMeadow } from "../conversation/SessionMeadow";
-import { PaneToggle, SidePane } from "../conversation/SidePane";
+import { type RightPanelTab, SidePaneContent, SidePaneTabs } from "../conversation/SidePane";
 import { meadowLabels } from "../conversation/step-text";
 import { useConversationRun, useWaitingTitle } from "../conversation/use-conversation-run";
+import { V2TurnFooter } from "../conversation/V2TurnFooter";
 import { WithheldNote } from "../conversation/WithheldNote";
 import { withheldKind } from "../conversation/withheld";
 import { askTrashConfirm } from "../product-confirms";
+import { WorkbenchShell } from "../shell/WorkbenchShell";
 import { ResearchComposer } from "./ResearchComposer";
 import "../conversation/conversation.css";
+import "../conversation/conversation-prose.css";
 
-/** 右侧栏的开合、跟随与聚焦：点「在边栏展开」= 打开并聚焦该步、暂停跟随；点对话里的链接 = 打开并预览 */
+const baseName = (path: string) => path.split(/[\\/]/u).filter(Boolean).at(-1) ?? path;
+
+/** 右侧栏的开合、页签、跟随与聚焦：点「在边栏展开」= 打开执行轨迹；点「上下文」= 打开文件与上下文；点链接 = 打开预览 */
 function useSyncPanelState() {
-	const [open, setOpen] = useState(true);
+	const [open, setOpen] = useState<boolean | undefined>(undefined);
+	const [tab, setTab] = useState<RightPanelTab>("trace");
 	const preview = useUiStore((s) => s.resourcePreview);
 	useEffect(() => {
-		if (preview) setOpen(true);
+		if (preview) {
+			setTab("preview");
+			setOpen(true);
+		} else {
+			setTab((prev) => (prev === "preview" ? "trace" : prev));
+		}
 	}, [preview]);
 	const [autoSync, setAutoSync] = useState(true);
 	const [focused, setFocused] = useState<string | null>(null);
 	const inspect = useCallback((stepId: string) => {
 		setFocused(stepId);
 		setAutoSync(false);
+		setTab("trace");
 		setOpen(true);
 	}, []);
-	// 边栏里点步骤：展开着就收起（同时停止跟随，免得进行中的一步又自己弹开），没展开就展开
+	const openTab = useCallback((next: RightPanelTab) => {
+		setTab(next);
+		setOpen(true);
+	}, []);
 	const toggle = useCallback((stepId: string, wasOpen: boolean) => {
 		setAutoSync(false);
 		setFocused(wasOpen ? null : stepId);
 	}, []);
-	return { open, setOpen, autoSync, setAutoSync, focused, inspect, toggle };
+	return { open, setOpen, tab, setTab, openTab, autoSync, setAutoSync, focused, inspect, toggle };
 }
 
-/**
- * V2 会话页（负责人 ProcessBlockWithSyncPanel 原型）：左侧对话（消息流里的过程块换成 V2 过程块）
- * + 底部研究输入框与会话草坪（随本轮状态生长），右侧栏（边栏 / 预览同级）。本轮模型见 useConversationRun。
- */
 /** 被宿主拦下正文的回复换成说明卡；其余消息走默认呈现 */
 function renderWithheld(message: UIMessage) {
 	const kind = withheldKind(message);
 	return kind ? <WithheldNote kind={kind} /> : undefined;
 }
 
+/**
+ * V2 会话页：挂在统一 WorkbenchShell 下，中央对话区含助手单行头、2px 流光进度与步骤摘要、
+ * 出版物排版、交付产物卡片/清单切换与底部状态行；右栏双页签「执行轨迹」/「文件与上下文」。
+ */
 export function ConversationBlock() {
 	const t = useT();
 	const sessionId = useSessionsStore((s) => s.activeSessionId);
+	const cwd = useSessionsStore((s) => s.cwd);
+	const model = useSessionsStore((s) => s.currentModel);
 	const { run, segment } = useConversationRun(sessionId);
 	const waitingTitle = useWaitingTitle(sessionId);
 	const panel = useSyncPanelState();
 	const state = run?.state ?? "done";
-	// 每个过程块各自推模型；只有最后一段（本轮）在运行时带上待确认标题
-	const renderProcess = (row: ProcessSegment) => (
-		<ProcessBlock
-			run={deriveRun(row, row.key === segment?.key ? waitingTitle : undefined)}
-			onInspect={panel.inspect}
-		/>
+	const projectLabel = !cwd || isDailyCwd(cwd) ? t("message.v2.panel.dailyRoot") : baseName(cwd);
+
+	const renderProcess = (row: ProcessSegment) => {
+		const derived = deriveRun(row, row.key === segment?.key ? waitingTitle : undefined);
+		return (
+			<>
+				<ProcessBlock run={derived} onInspect={panel.inspect} />
+				{derived.artifacts.length > 0 && (
+					<DeliverablesSection
+						files={derived.artifacts}
+						sessionId={sessionId}
+						confirmTrash={askTrashConfirm}
+					/>
+				)}
+			</>
+		);
+	};
+
+	const renderDeliveries = (files: DeliveredFile[], sid: string | null) => (
+		<DeliverablesSection files={files} sessionId={sid} confirmTrash={askTrashConfirm} />
 	);
+
+	const header = (
+		<>
+			<span className="v2-convo-state">
+				<RunDot state={state} />
+				{t(`message.v2.state.${state}`)}
+			</span>
+			<span className="v2-convo-meta">
+				{model?.modelId ? `${projectLabel} · ${model.modelId}` : projectLabel}
+			</span>
+		</>
+	);
+
 	return (
-		<section className="v2-convo" data-testid="v2-conversation">
+		<WorkbenchShell
+			testId="v2-conversation"
+			className="v2-convo"
+			header={header}
+			sideOpen={panel.open}
+			onSideOpenChange={panel.setOpen}
+			sideHeader={<SidePaneTabs tab={panel.tab} onTab={panel.setTab} />}
+			side={
+				<SidePaneContent
+					tab={panel.tab}
+					run={run}
+					focusedStepId={panel.focused}
+					autoSync={panel.autoSync}
+					onToggleAutoSync={panel.setAutoSync}
+					onFocusStep={panel.inspect}
+					onToggleStep={panel.toggle}
+				/>
+			}
+		>
 			<div className="v2-convo-main">
-				<header className="v2-convo-head">
-					<span className="v2-convo-state">
-						<RunDot state={state} />
-						{t(`message.v2.state.${state}`)}
-					</span>
-					{!panel.open && <PaneToggle open={false} onClick={() => panel.setOpen(true)} />}
-				</header>
 				<div className="v2-convo-list">
 					<MessageList
 						renderProcess={renderProcess}
 						renderMessage={renderWithheld}
+						renderDeliveries={renderDeliveries}
+						renderTurnFooter={(info) => (
+							<V2TurnFooter
+								timing={info.timing}
+								usage={info.usage}
+								running={info.running}
+								replyText={info.replyText}
+								onOpenContext={() => panel.openTab("context")}
+							/>
+						)}
 						confirmTrash={askTrashConfirm}
 					/>
 				</div>
@@ -84,17 +151,6 @@ export function ConversationBlock() {
 					<SessionMeadow progress={run?.progress ?? 1} state={state} labels={meadowLabels(run, t)} />
 				</div>
 			</div>
-			{panel.open && (
-				<SidePane
-					run={run}
-					focusedStepId={panel.focused}
-					autoSync={panel.autoSync}
-					onToggleAutoSync={panel.setAutoSync}
-					onFocusStep={panel.inspect}
-					onToggleStep={panel.toggle}
-					onClose={() => panel.setOpen(false)}
-				/>
-			)}
-		</section>
+		</WorkbenchShell>
 	);
 }

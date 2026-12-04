@@ -268,6 +268,7 @@ export function ChatCodeBlock({ node }: ChatCodeBlockProps) {
 			    `.code-block-header > div:first-child { display:none }` 藏掉库的语言胶囊，
 			    若再包一层 div，复制按钮会被这条规则一起藏掉。 */}
 			<div className="code-block-header">
+				<span className="chat-code-title">{isDiff ? "diff" : language}</span>
 				<button
 					type="button"
 					className="code-action-btn chat-code-copy"

@@ -1,0 +1,148 @@
+/*
+ * V2 统一主页面外壳：中间 14px 圆角细边框主卡片 + 同款右侧边栏卡片（8px 外间距）。
+ * 宽屏（>=1024px）右栏嵌入右侧（352px）；窄屏（<1024px）右栏自动改为浮在主框上的抽屉，不加半透明蒙层。
+ * 颜色全部走语义 Token，4px 网格。
+ */
+
+.v2-shell {
+	position: relative;
+	display: flex;
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	gap: 8px;
+	padding: 8px;
+	overflow: hidden;
+	background: var(--color-canvas);
+	color: var(--color-ink);
+	font-family: var(--v2-font-ui, inherit);
+}
+
+.v2-shell-main {
+	display: flex;
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	flex-direction: column;
+	overflow: hidden;
+	border: 1px solid var(--color-border);
+	border-radius: 14px;
+	background: var(--color-surface);
+}
+
+.v2-shell-head {
+	display: flex;
+	height: 40px;
+	flex: none;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	padding: 0 var(--space-3) 0 var(--space-4);
+	border-bottom: 1px solid var(--color-border);
+	user-select: none;
+}
+
+.v2-shell-head-main {
+	display: flex;
+	min-width: 0;
+	flex: 1;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+}
+
+.v2-shell-body {
+	display: flex;
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	flex-direction: column;
+	overflow: hidden;
+}
+
+/* 纯图标三点三线开关按钮 */
+.v2-shell-toggle,
+.v2-shell-close {
+	display: inline-flex;
+	width: 26px;
+	height: 26px;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	border: 1px solid transparent;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--color-ink-dim);
+	cursor: pointer;
+	transition:
+		background-color 140ms var(--ease-editorial, ease),
+		border-color 140ms var(--ease-editorial, ease),
+		color 140ms var(--ease-editorial, ease);
+}
+
+.v2-shell-toggle:hover,
+.v2-shell-close:hover {
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+
+.v2-shell-toggle.is-open {
+	border-color: var(--color-border);
+	background: var(--highlight);
+	color: var(--color-ink);
+}
+
+.v2-shell-close svg {
+	width: 14px;
+	height: 14px;
+}
+
+/* 右侧边栏卡片：宽屏嵌入 352px，窄屏浮在主框上无蒙层抽屉 */
+.v2-shell-aside {
+	display: flex;
+	width: 352px;
+	flex: none;
+	flex-direction: column;
+	overflow: hidden;
+	border: 1px solid var(--color-border);
+	border-radius: 14px;
+	background: var(--color-surface);
+}
+
+.v2-shell-aside.is-drawer {
+	position: absolute;
+	top: 8px;
+	right: 8px;
+	bottom: 8px;
+	z-index: 30;
+	width: min(336px, calc(100% - 16px));
+	border-color: var(--color-border-strong);
+	box-shadow: var(--shadow-pop);
+}
+
+.v2-shell-aside-head {
+	display: flex;
+	height: 42px;
+	flex: none;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	padding: 0 var(--space-3);
+	border-bottom: 1px solid var(--color-border);
+}
+
+.v2-shell-aside-title {
+	display: flex;
+	min-width: 0;
+	flex: 1;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.v2-shell-aside-body {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+	flex-direction: column;
+	overflow: hidden;
+}

@@ -2,6 +2,7 @@ import type { ComputeHost, ComputeJob } from "@drone/shared";
 import { useState } from "react";
 import { useT } from "../../i18n";
 import { selectHosts, selectJobs, useComputeStore } from "../../stores/compute";
+import { WorkbenchShell } from "../shell/WorkbenchShell";
 import { AddHostModal } from "./AddHostModal";
 import { LocalDetail, RemoteDetail } from "./HostDetail";
 import { HostRail, type RailHost } from "./HostRail";
@@ -59,40 +60,42 @@ export function HostsView() {
 	const selected = remote.find((host) => host.id === selectedId);
 	const runningJobs = jobs.filter((job) => job.state === "running").length;
 	return (
-		<div className="v2-bot-view v2-hosts" data-testid="v2-hosts">
-			<HostRail
-				local={[localRail(local, jobs, localIds, t)]}
-				remote={remote.map((host) => remoteRail(host, jobs, actions.probingId, t))}
-				selectedId={selected ? selected.id : LOCAL_HOST_ID}
-				runningJobs={runningJobs}
-				onSelect={setSelectedId}
-				onAdd={() => actions.setAdding("open")}
-			/>
-			<main className="v2-bot-main">
-				{selected ? (
-					<RemoteDetail
-						host={selected}
-						probing={actions.probingId === selected.id}
-						jobs={jobsForHost(jobs, selected.id)}
-						onProbe={() => void actions.probeRemote(selected)}
-						onRemove={() => void actions.remove(selected)}
-					/>
-				) : (
-					<LocalDetail
-						env={local.env}
-						loading={local.loading}
-						jobs={localIds.flatMap((id) => jobsForHost(jobs, id))}
-						onProbe={() => void actions.probeLocal()}
+		<WorkbenchShell>
+			<div className="v2-bot-view v2-hosts" data-testid="v2-hosts">
+				<HostRail
+					local={[localRail(local, jobs, localIds, t)]}
+					remote={remote.map((host) => remoteRail(host, jobs, actions.probingId, t))}
+					selectedId={selected ? selected.id : LOCAL_HOST_ID}
+					runningJobs={runningJobs}
+					onSelect={setSelectedId}
+					onAdd={() => actions.setAdding("open")}
+				/>
+				<main className="v2-bot-main">
+					{selected ? (
+						<RemoteDetail
+							host={selected}
+							probing={actions.probingId === selected.id}
+							jobs={jobsForHost(jobs, selected.id)}
+							onProbe={() => void actions.probeRemote(selected)}
+							onRemove={() => void actions.remove(selected)}
+						/>
+					) : (
+						<LocalDetail
+							env={local.env}
+							loading={local.loading}
+							jobs={localIds.flatMap((id) => jobsForHost(jobs, id))}
+							onProbe={() => void actions.probeLocal()}
+						/>
+					)}
+				</main>
+				{actions.adding !== "closed" && (
+					<AddHostModal
+						busy={actions.adding === "busy"}
+						onClose={() => actions.setAdding("closed")}
+						onSubmit={(form) => void actions.add(form)}
 					/>
 				)}
-			</main>
-			{actions.adding !== "closed" && (
-				<AddHostModal
-					busy={actions.adding === "busy"}
-					onClose={() => actions.setAdding("closed")}
-					onSubmit={(form) => void actions.add(form)}
-				/>
-			)}
-		</div>
+			</div>
+		</WorkbenchShell>
 	);
 }

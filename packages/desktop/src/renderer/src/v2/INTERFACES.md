@@ -19,6 +19,7 @@
 | 品牌锁字 | `<WordmarkLockup size? eyebrow? title? subtitle? status? />`（`components/ui/WordmarkLockup.tsx`；`size: "hero" \| "compact"`，`status: "loading" \| "done" \| "idle"` 决定状态点颜色） | 启动动画（hero）；关于页等用 compact（新任务首页按负责人定沿用原时钟问候，不用锁字） |
 | 静止草坪 | `<MeadowLine className? />`（`components/ui/MeadowLine.tsx`；画布复用启动动画的 `attachCanvas` 与 `renderMeadowStill(frame)`：同一条地平线、128 株草叶与 10 处剪影，定格在播完的样子，取语义 Token 随主题重画；高 88px，透明度由调用方控制） | 新任务首页输入框下方；后续空状态 / 收尾处 |
 | 资源简介薄层 | 宿主 `getResourceBriefs(items) / generateResourceBriefs(items ≤6) / setResourceBrief(key, zh)`（`shared/host-api/resource-briefs.ts`，键 `${kind}:${id}` = 行 id，kind ∈ skill / repo / mcp / plugin / tool）；渲染端 `useResourceBriefs(items, ready)` 合上未过期简介（行模型带 `briefInput` 与 `brief?`）、`useBriefStore`（`progress` 供 `StreamBar` + 「正在生成中文简介 n/N」、`enqueue` 供安装流程）、抽屉部件 `<BriefEditor input original />`；输入构造统一用 `skills/brief-inputs.ts` | 技能与连接页的行说明与管理抽屉；之后 Bot 页能力清单直接复用 |
+| 统一主页面外壳 | `<WorkbenchShell header? side? sideHeader? sideLabel? sideOpen? onSideOpenChange? defaultSideOpen? testId? className?>`（`v2/shell/WorkbenchShell.tsx` + `workbench-shell.css`）：中间主框与右侧栏均为 `14px` 圆角细边框卡片（`8px` 外间距）；宽屏（`>=1024px`）右栏嵌入 `352px`，窄屏（`<1024px`）自动改为浮在主框上的无蒙层抽屉；顶栏内置纯图标三点三线开关 `<SideToggleButton />`，右栏标题行内置关闭按钮 | 全部 V2 主页面：首页、会话、项目空间、Bot、主机、技能、知识与记忆、日程（设置页 `SettingsSheet` 同步 `14px` 圆角无暗色蒙层） |
 
 ## 首页（`blocks/HomeBlock`）
 
@@ -117,14 +118,12 @@
   `state: "running" | "waiting" | "done" | "stopped" | "error"`，进度 `estimateProgress(state, done, active, total)`（运行中 <1，完成 = 1，停止 / 出错 = 完成步数 / 全部步数），产物 = `deliver_files` 交付文件。
 - 数据接线：`useConversationRun(sessionId)`（与消息流同一管线 `buildChatRows → groupProcessRows` 取最后一个过程段）、`useWaitingTitle(sessionId)`（系统授权框标题 > 待批权限「动作 · 对象」> 提问）。
 - 系统授权框（插件任务授权，决定只在系统对话框里做）：主进程 `app:hostPromptEvent { open, title }` → `useHostPromptStore`（`conversation/host-prompt.ts`，`ConfirmLayer` 挂 `useHostPromptBridge()`），开着时本轮显示「等你定」并提示去系统对话框确认。
-- 过程块 `<ProcessBlock run onInspect? />`：经 `MessageList` 新插槽 `renderProcess(segment)` 换掉旧过程块；状态点 + 标题 + 百分比 → `HorizonStream` → 细线时间轴（`StepKindChip`）。
-- 流光地平线 `<HorizonStream progress state ticks />`：复用启动动画 `drawHorizonProgress`，`toneFor(palette, state)` 换色（等你定琥珀、停止 / 出错灰）。
-- 右侧栏 `<SidePane {...SyncPanelProps} onClose />`：「边栏」与「预览」同级标签；开合按钮 `<PaneToggle open onClick />` 与左边栏折叠按钮同款（`workbench-nav-collapse` 样式、`PanelRightIcon` 镜像），开着在页签行右端、收起后在会话顶栏同一位置，中线与左边栏折叠按钮同线。点对话里的超链接（Markdown / 交付卡 → `useUiStore.openResourcePreview`）自动打开并切到预览，
-  预览复用旧资源阅读器 `ResourceSidebar`（本地文件按类型、网页、外部协议），`.v2-preview` 换成 V2 外观；关掉预览（`clearResourcePreview`）回到边栏。
-- 边栏 `<SyncPanel run focusedStepId autoSync onToggleAutoSync onFocusStep onToggleStep renderers? />`（样式 `conversation/sync-panel.css`，平铺在画布上与左边栏同层）：三节可折叠 `<Fold title tool? />`——
-  **进度** `ProgressList`（`PaneProgress.tsx`）：有任务清单（`transcript.todos`，todo 工具）就列清单，没有就列本轮步骤；序号圆：完成 = 墨底对勾 + 删除线，进行中 = 墨线圈加粗，未开始 = 灰底序号，等你定琥珀、失败红；步骤行点开看对象 / 正文 / 输出，再点收起（`onToggleStep(id, open)`，同时停止跟随）。「跟随」只在运行且没有清单时出现。
-  **工作目录** `FoldersTree cwd folders`：本会话交付过的文件（`collectDeliveries`）按相对文件夹分组，最近的文件夹默认展开；文件行 = 方形图标格 + 「名 · 扩展名」，点开 = 右侧栏预览。说明文件不在这里列（在上下文页「说明文件」分项）。
-  **上下文** `<ContextView />`（T734，`conversation/ContextView.tsx` + `context-view.css`）：上下文构成。顶部总量条 `ContextMeter`（接替旧界面的 `ContextUsageMeter`：已用 / 窗口、分段色条、估算说明、「压缩」= `compact(sessionId)`），下面按类别列分项（色块 · 名称 · token · 占比），点开一类看各段（种类 · 名称 / 摘录 · token），再点开一段才取原文。
+- 过程块 `<ProcessBlock run onInspect? />`：一行摘要 + `2px` 进度线（运行中流光动画 `v2-progress-shimmer`，点开展示带 `StepKindChip` 徽标的步骤列表）；等待决定或出错时合并为单条 `<DecisionStrip />` 提示条。
+- 出版物排版（`conversation/conversation-prose.css`）：H2 下划线、学术三线表（数字列右对齐等宽）、代码块常驻语言标题与复制按钮（`ChatCodeBlock`）、引用块左侧竖线。
+- 交付产物 `<DeliverablesSection files sessionId confirmTrash? defaultLayout? />`：支持「卡片 / 清单」切换，提供预览、系统打开与全部打开。
+- 底部状态行 `<V2TurnFooter timing? usage? running replyText? onOpenContext />`：左侧上下文用量按钮（点击打开右栏「文件与上下文」）与「复制正文」，右侧等宽耗时 · 缓存命中 · 费用。
+- 右侧栏（挂载在 `WorkbenchShell` 的 `side` / `sideHeader`）：`<SidePaneTabs tab onTab />` + `<SidePaneContent tab ... />` 双页签——「执行轨迹」（步骤进度、已静默过滤的系统事件、本轮交付产物）与「文件与上下文」（工作目录 `FoldersTree` + `<ContextView />`）；点链接时附带「预览」页签（`ResourceSidebar`）。
+- 上下文 `<ContextView />`：`memory` 分项剥离为独立样式块 `<MemoryContextBlock />`（`v2-ctx-memory`，细边框 + 左侧墨色竖线 + 记忆徽标），其余分项保留在 `v2-ctx-list`，均支持按需取原文与未受信任脱敏提示。
   数据 `useContextBreakdown(sessionId)`（`hooks/use-context-usage.ts`，与 `useContextUsage` 共用 `CONTEXT_REFRESH_EVENTS` 七种事件刷新，不轮询）→ 宿主 `getContextBreakdown(sessionId): ContextBreakdown`；原文 `getContextSegment(sessionId, segmentId): ContextSegmentText`（已按 `redactRecall` 脱敏；单段文字最多 50,000 字符、图片总数据最多 2,000,000 字符且最多 8 张，`truncated` 表示有省略；`withheld` = 不受信任项目的记忆）。类型在 `@drone/shared` 的 `host-api/context-breakdown.ts`。
   类别 13 个：系统提示词 / 说明文件 / 记忆注入 / 技能 / 内置工具 / 扩展工具 / MCP 工具 / 用户消息（含上传的图片张数）/ 助手回复与思考 / 工具调用与输出 / 压缩摘要 / 自动压缩预留 / 空闲。三组色走语义 Token 混色：提示词类 = `--color-ink` 深浅，工具声明 = `--color-stream-mid`，对话 = `--color-stream-head`，预留斜纹、空闲留白。纯逻辑 `context-model.ts`（`formatTokens / segmentLabel`），样例 `fixtures/context-breakdown.ts`。文案 `message.v2.panel.ctx.*`（`i18n/sections/context-view.{zh,en}.ts`）。
   纯逻辑 `pane-model.ts`（`outputFolders / folderOf`），数据 `usePaneContext()`；行模板 `<TileRow icon name note? title? onClick? />` 供后续同类清单复用。

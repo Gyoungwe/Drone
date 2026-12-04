@@ -251,18 +251,24 @@ describe("V2 SidePane (sidebar and preview are peers)", () => {
 		vi.stubGlobal("React", React);
 	});
 
-	it("shows the sidebar until a link is clicked, then switches to the preview of that link", () => {
+	it("shows the dual-tab sidebar until a link is clicked, then switches to the preview of that link", () => {
 		render(<SidePane {...props} />);
 		expect(screen.getByTestId("v2-sync-panel")).toBeTruthy();
+		expect(screen.getByRole("tab", { name: "执行轨迹" })).toBeTruthy();
+		expect(screen.getByRole("tab", { name: "文件与上下文" })).toBeTruthy();
 		expect(screen.queryByRole("tab", { name: /预览/ })).toBeNull();
+
+		fireEvent.click(screen.getByRole("tab", { name: "文件与上下文" }));
+		expect(screen.getByTestId("v2-pane-folders")).toBeTruthy();
+		expect(screen.getByTestId("v2-pane-context")).toBeTruthy();
 
 		act(() => useUiStore.getState().openResourcePreview({ href: "results/volcano.pdf", label: "火山图" }));
 		expect(screen.getByTestId("v2-preview").textContent).toContain("results/volcano.pdf");
 		// T727: Delete in the preview's file menu asks in the product dialog, not window.confirm
 		expect(screen.getByTestId("resource-reader").dataset.confirm).toBe("askTrashConfirm");
-		expect(screen.getByRole("tab", { name: /预览/ }).textContent).toContain("火山图");
+		expect(screen.getByRole("tab", { name: /火山图/ })).toBeTruthy();
 
-		fireEvent.click(screen.getByRole("tab", { name: "边栏" }));
+		fireEvent.click(screen.getByRole("tab", { name: "执行轨迹" }));
 		expect(screen.getByTestId("v2-sync-panel")).toBeTruthy();
 	});
 

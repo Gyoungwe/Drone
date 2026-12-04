@@ -1,13 +1,7 @@
 import {
-	exampleTaskCommand,
-	exampleTaskForDirection,
 	getSkillCategory,
-	resolveWorkflowStage,
 	type SlashCommandInfo,
 	skillCatalogSearchText,
-	WORKFLOW_DIRECTIONS,
-	WORKFLOW_STAGES,
-	type WorkflowDirection,
 	workflowProfile,
 } from "@drone/shared";
 
@@ -102,78 +96,15 @@ export function filterCommands(
 	return [...rest, ...prefixSkills, ...substringSkills, ...descriptionSkills];
 }
 
-/** UI-only navigation: never serialized as a prompt or sent as an SDK command. */
-export interface WorkflowMenuCommand extends SlashCommandInfo {
-	workflowNavigation?: WorkflowDirection;
-	workflowStage?: string;
-	/** Built-in example task id: picking it opens the example dialog instead of inserting a command. */
-	exampleTask?: string;
-}
-/** The direction's example row: same real command as its opening stage, disabled when that skill is absent. */
-function exampleMenuItems(commands: SlashCommandInfo[], direction: WorkflowDirection): WorkflowMenuCommand[] {
-	const example = exampleTaskForDirection(direction);
-	if (!example) return [];
-	const name = exampleTaskCommand(example);
-	const actual = commands.find((c) => c.name === name && c.supported && c.source === "skill");
-	return [
-		actual
-			? { ...actual, exampleTask: example.id }
-			: { name, source: "skill", supported: false, description: "", exampleTask: example.id },
-	];
-}
-export function workflowMenuItems(
-	commands: SlashCommandInfo[],
-	direction?: WorkflowDirection | null,
-): WorkflowMenuCommand[] {
-	if (direction)
-		return [
-			...WORKFLOW_STAGES.filter((s) => s.direction === direction).map((stage): WorkflowMenuCommand => {
-				const actual = resolveWorkflowStage(stage, commands);
-				return actual
-					? { ...actual, workflowStage: stage.id }
-					: {
-							name: `unavailable:${stage.id}`,
-							source: "extension",
-							supported: false,
-							description: "",
-							workflowStage: stage.id,
-						};
-			}),
-			...exampleMenuItems(commands, direction),
-		];
-	// An empty/unrelated SDK catalog must not pretend that the integration is installed.
-	if (
-		!commands.some(
-			(c) =>
-				c.source === "skill" &&
-				workflowProfile(c.name)?.direction &&
-				workflowProfile(c.name)?.direction !== "internal",
-		)
-	)
-		return [];
-	return WORKFLOW_DIRECTIONS.map((direction) => ({
-		name: `workflow:${direction.id}`,
-		source: "extension",
-		supported: true,
-		description: "",
-		workflowNavigation: direction.id,
-	}));
-}
-export type SlashMenuGroup = SlashCommandInfo["source"] | "setup" | "support" | "workflow";
-const MENU_GROUP_ORDER: SlashMenuGroup[] = ["workflow", ...SOURCE_ORDER, "setup", "support"];
+export type SlashMenuGroup = SlashCommandInfo["source"] | "setup" | "support";
+const MENU_GROUP_ORDER: SlashMenuGroup[] = [...SOURCE_ORDER, "setup", "support"];
 /** A single ordering function for DOM, keyboard Enter and Tab; no visual/runtime index mismatch. */
 export function groupCommands(
 	commands: SlashCommandInfo[],
 	query: string,
 	showSpecialized = false,
-	direction?: WorkflowDirection | null,
-): Array<{ source: SlashMenuGroup; items: WorkflowMenuCommand[] }> {
-	const buckets = new Map<SlashMenuGroup, WorkflowMenuCommand[]>();
-	if (!query && !showSpecialized) {
-		const navigation = workflowMenuItems(commands, direction);
-		if (navigation.length) buckets.set("workflow", navigation);
-		if (direction) return [{ source: "workflow", items: navigation }];
-	}
+): Array<{ source: SlashMenuGroup; items: SlashCommandInfo[] }> {
+	const buckets = new Map<SlashMenuGroup, SlashCommandInfo[]>();
 	for (const command of filterCommands(commands, query, showSpecialized)) {
 		const source: SlashMenuGroup =
 			command.source === "skill" && ["setup", "support"].includes(getSkillCategory(command.name))
@@ -192,7 +123,6 @@ export function menuCommands(
 	commands: SlashCommandInfo[],
 	query: string,
 	showSpecialized = false,
-	direction?: WorkflowDirection | null,
-): WorkflowMenuCommand[] {
-	return groupCommands(commands, query, showSpecialized, direction).flatMap((group) => group.items);
+): SlashCommandInfo[] {
+	return groupCommands(commands, query, showSpecialized).flatMap((group) => group.items);
 }

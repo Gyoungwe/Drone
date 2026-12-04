@@ -20,6 +20,7 @@ export const MessageItem = memo(function MessageItem({
 	sessionId = null,
 	turnTiming,
 	turnStepCount,
+	turnArtifactCount,
 }: {
 	message: UIMessage;
 	streaming?: boolean;
@@ -33,6 +34,8 @@ export const MessageItem = memo(function MessageItem({
 	turnTiming?: TurnTiming;
 	/** 轮次内真实工具步数；工具可能被合并到正文前的 MetaGroup。 */
 	turnStepCount?: number;
+	/** 轮次内交付产物数。 */
+	turnArtifactCount?: number;
 }) {
 	const t = useT();
 	const [previewIndex, setPreviewIndex] = useState<number | null>(null);
@@ -106,6 +109,7 @@ export const MessageItem = memo(function MessageItem({
 				metaInGroup={metaInGroup}
 				turnTiming={turnTiming}
 				turnStepCount={turnStepCount}
+				turnArtifactCount={turnArtifactCount}
 			/>
 			{/* 操作行（仅轮次最后一段正文）：复制正文 + 从此处分叉；agent 回复结束后出现 */}
 			{!streaming && message.text && showActions && (
