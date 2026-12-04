@@ -7,11 +7,7 @@ export interface SubagentLaunchInput {
 	cwd?: string;
 }
 
-/**
- * Normalize model-emitted subagent launch args. Models occasionally emit both a direct
- * agent/task and a tasks[] fanout even though the schema describes them as exclusive.
- * Treat that shape as intentional fanout, merge both sources, and de-duplicate exact lanes.
- */
+/** Normalize model-emitted subagent launch args (merging direct agent/task and tasks[] fanout). */
 export function normalizeSubagentLaunchInputs(args: unknown): SubagentLaunchInput[] {
 	const raw = (args ?? {}) as {
 		action?: unknown;
@@ -93,6 +89,13 @@ export interface SubagentRunData {
 	} | null;
 	/** 面板派发的运行携带全量面板记录（排队 / 中止 / 上下文状态等只有面板运行才有） */
 	panel?: SubagentPanelRun;
+	runId?: string;
+	parentRunId?: string;
+	from?: string;
+	to?: string;
+	round?: number;
+	verdict?: "pass" | "issue" | "blocked";
+	handoffId?: string;
 }
 
 /**
@@ -103,59 +106,35 @@ export function isSubagentToolName(name: string): boolean {
 	return name === "subagent" || name.startsWith("subagent_");
 }
 
-/**
- * 从工具结果 details 提取子代理运行数据。
- * 结构检测（不依赖工具名）：details.results 数组且至少一项带 agent/sessionFile → 返回运行组，否则 null。
- * 兼容 pi-subagents 及遵循同约定的社区扩展：
- * - 同步/foreground：details.results[]（agent/task/exitCode/usage/model/artifactPaths.jsonlPath）
- * - 后台并行：subagent_wait 的 details.completions[].results[]（agent/success/artifactPaths.outputPath 可能是子会话 jsonl）
- */
+/** 从工具结果 details 提取子代理运行数据（兼容 results[]、completions[] 与 pi-bots 扁平 details）。 */
 export function extractSubagentRuns(details: unknown): SubagentRunData[] | null {
-	const d = details as
-		| {
-				results?: unknown[];
-				completions?: unknown[];
-				artifacts?: { dir?: unknown };
-		  }
-		| null
-		| undefined;
-	if (!d) return null;
+	const d = details as Record<string, unknown> | null | undefined;
+	if (!d || typeof d !== "object") return null;
 	const runs: SubagentRunData[] = [];
-	const artifactsDir = typeof d.artifacts?.dir === "string" ? d.artifacts.dir : undefined;
+	const artifactsDir =
+		typeof (d.artifacts as { dir?: unknown } | undefined)?.dir === "string"
+			? (d.artifacts as { dir: string }).dir
+			: undefined;
 
-	const pushRun = (
-		agent: unknown,
-		rest: {
-			sessionId?: unknown;
-			task?: unknown;
-			model?: unknown;
-			exitCode?: unknown;
-			error?: unknown;
-			sessionFile?: unknown;
-			tokens?: unknown;
-			statusText?: unknown;
-			statusPhase?: unknown;
-			parentSessionId?: unknown;
-			attempt?: unknown;
-			artifactRefs?: unknown;
-			evidenceRefs?: unknown;
-			currentAction?: unknown;
-			currentTool?: unknown;
-			startedAt?: unknown;
-			lastSteerAt?: unknown;
-			supervisorRequest?: unknown;
-		},
-	) => {
+	const pushRun = (agent: unknown, rest: Record<string, unknown>) => {
 		if (typeof agent !== "string") return;
 		const sessionFile = typeof rest.sessionFile === "string" ? rest.sessionFile : undefined;
 		const task = typeof rest.task === "string" && rest.task.length > 0 ? rest.task : undefined;
 		const exitCode = typeof rest.exitCode === "number" ? rest.exitCode : undefined;
 		const error = typeof rest.error === "string" && rest.error.length > 0 ? rest.error : undefined;
+		const rawVerdict = rest.verdict;
+		const verdict =
+			rawVerdict === "pass" || rawVerdict === "issue" || rawVerdict === "blocked" ? rawVerdict : undefined;
+		const rawStatus = rest.status;
+		const status: "done" | "error" =
+			rawStatus === "failed" || rawStatus === "error" || (exitCode != null && exitCode !== 0) || error
+				? "error"
+				: "done";
 		runs.push({
 			agent,
 			sessionId: typeof rest.sessionId === "string" ? rest.sessionId : undefined,
 			task,
-			status: exitCode != null && exitCode !== 0 ? "error" : error ? "error" : "done",
+			status,
 			model: typeof rest.model === "string" ? rest.model : undefined,
 			tokens: typeof rest.tokens === "number" ? rest.tokens : undefined,
 			exitCode,
@@ -175,6 +154,13 @@ export function extractSubagentRuns(details: unknown): SubagentRunData[] | null 
 			currentTool: typeof rest.currentTool === "string" ? rest.currentTool : undefined,
 			startedAt: typeof rest.startedAt === "number" ? rest.startedAt : undefined,
 			lastSteerAt: typeof rest.lastSteerAt === "number" ? rest.lastSteerAt : undefined,
+			runId: typeof rest.runId === "string" ? rest.runId : undefined,
+			parentRunId: typeof rest.parentRunId === "string" ? rest.parentRunId : undefined,
+			from: typeof rest.from === "string" ? rest.from : undefined,
+			to: typeof rest.to === "string" ? rest.to : undefined,
+			round: typeof rest.round === "number" ? rest.round : undefined,
+			verdict,
+			handoffId: typeof rest.handoffId === "string" ? rest.handoffId : undefined,
 			supervisorRequest: (() => {
 				if (rest.supervisorRequest === null) return null;
 				const value = rest.supervisorRequest as Record<string, unknown> | undefined;
@@ -260,13 +246,24 @@ export function extractSubagentRuns(details: unknown): SubagentRunData[] | null 
 			artifactRefs: r.artifactRefs,
 			evidenceRefs: r.evidenceRefs,
 			supervisorRequest: r.supervisorRequest,
+			runId: r.runId,
+			parentRunId: r.parentRunId,
+			from: r.from,
+			to: r.to,
+			round: r.round,
+			verdict: r.verdict,
+			handoffId: r.handoffId,
+			status: r.status,
 		});
+	}
+	if (runs.length === 0 && (typeof d.runId === "string" || typeof d.to === "string")) {
+		const target = typeof d.to === "string" ? d.to : typeof d.agent === "string" ? d.agent : "subagent";
+		pushRun(target, d);
 	}
 	return runs.length > 0 ? runs : null;
 }
 
 /* ───────────────────────── 子智能体面板（会话内专属派发） ───────────────────────── */
-
 /** 子智能体定义来源：内置（Drone）/ 用户（~/.pi/agent/agents）/ 项目（.pi/agents） */
 export type SubagentPanelSource = "builtin" | "user" | "project";
 

@@ -1,5 +1,6 @@
 import type { SessionMeta } from "@drone/shared";
 import { type DragEvent, type MouseEvent, useMemo, useState } from "react";
+import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { ChevronRightIcon, CoffeeIcon, PlusIcon, ProjectsIcon, SortIcon } from "../../components/icons";
 import { useContextMenuStore } from "../../components/ui/ContextMenu";
 import {
@@ -7,11 +8,13 @@ import {
 	useSidebarSessionsData,
 } from "../../components/workbench/SidebarSessions";
 import { useI18nStore, useT } from "../../i18n";
+import { useBotsStore } from "../../stores/bots";
 import { useKnowledgeStore } from "../../stores/knowledge";
 import { useProjectsStore } from "../../stores/projects";
 import { useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
 import { useUiStore } from "../../stores/ui";
+import { resolveSessionBot } from "../bot-session";
 import { buildMoveMenu, buildSortMenu, moveSessionTo, openProjectMenu } from "../project-actions";
 import { buildSidebarSessionMenu } from "../session-menu";
 import { useSidebarPrefs } from "../sidebar-prefs";
@@ -35,6 +38,8 @@ function SessionRow({
 	onMenu: (event: MouseEvent, session: SessionMeta) => void;
 }) {
 	const t = useT();
+	const botRows = useBotsStore((s) => s.rows);
+	const sessionBot = resolveSessionBot(session.botId, botRows);
 	const open = () => {
 		if (!session.sessionFile) return;
 		useKnowledgeStore.getState().close();
@@ -59,7 +64,18 @@ function SessionRow({
 			>
 				{live === "running" && <span className="session-live-spin shrink-0" aria-hidden="true" />}
 				{live === "awaiting" && <span className="session-live-dot shrink-0" aria-hidden="true" />}
+				{sessionBot && (
+					<span
+						className="v2-side-session-bot"
+						data-testid="v2-side-session-bot"
+						data-bot-id={sessionBot.id}
+						title={sessionBot.name}
+					>
+						<BotAvatar kind={resolveBotAvatar(sessionBot.avatar, sessionBot.name)} size={24} />
+					</span>
+				)}
 				<span className="v2-side-session-name">{session.name ?? t("projects.untitled")}</span>
+				{sessionBot && <span className="v2-side-session-bot-tag">{sessionBot.name}</span>}
 			</button>
 		</li>
 	);

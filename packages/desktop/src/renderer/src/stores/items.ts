@@ -1,0 +1,113 @@
+import type { ItemFilter, ItemRecord, WaitRecord } from "@drone/shared";
+import { create } from "zustand";
+import { getPi } from "../api";
+
+export interface GroupedItems {
+	needsYou: ItemRecord[];
+	active: ItemRecord[];
+	done: ItemRecord[];
+}
+
+/** 按「等你定 / 进行中与等待中 / 已完成」分组，组内按更新时间新到旧排序。 */
+export function groupItems(items: readonly ItemRecord[]): GroupedItems {
+	const sorted = [...items].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+	const needsYou: ItemRecord[] = [];
+	const active: ItemRecord[] = [];
+	const done: ItemRecord[] = [];
+	for (const item of sorted) {
+		if (item.status === "needs_you") needsYou.push(item);
+		else if (item.status === "in_progress" || item.status === "waiting") active.push(item);
+		else done.push(item);
+	}
+	return { needsYou, active, done };
+}
+
+/** 将处于 armed 状态的 waits 按 itemId 聚合，供等待中/进行中事项展示触发条件与截止时间。 */
+export function armedWaitsByItem(waits: readonly WaitRecord[]): Record<string, WaitRecord[]> {
+	const map: Record<string, WaitRecord[]> = {};
+	for (const wait of waits) {
+		if (wait.status !== "armed" || !wait.itemId) continue;
+		const list = map[wait.itemId] ?? [];
+		list.push(wait);
+		map[wait.itemId] = list;
+	}
+	return map;
+}
+
+interface ItemsStoreState {
+	items: ItemRecord[];
+	waits: WaitRecord[];
+	needsYouCount: number;
+	loading: boolean;
+	loaded: boolean;
+	error: string | null;
+	answeringId: string | null;
+	load: (filter?: ItemFilter) => Promise<void>;
+	answer: (itemId: string, choiceOrText: string) => Promise<ItemRecord | null>;
+	subscribe: () => () => void;
+}
+
+export const useItemsStore = create<ItemsStoreState>((set, get) => ({
+	items: [],
+	waits: [],
+	needsYouCount: 0,
+	loading: false,
+	loaded: false,
+	error: null,
+	answeringId: null,
+
+	load: async (filter) => {
+		set({ loading: true, error: null });
+		try {
+			const pi = getPi();
+			if (typeof pi?.listItems !== "function") {
+				set({ items: [], waits: [], needsYouCount: 0, loading: false, loaded: true, error: null });
+				return;
+			}
+			const [items, waits] = await Promise.all([
+				pi.listItems(filter),
+				typeof pi.listWaits === "function"
+					? pi.listWaits({ status: "armed" }).catch(() => [] as WaitRecord[])
+					: Promise.resolve([] as WaitRecord[]),
+			]);
+			const needsYouCount = items.filter((item) => item.status === "needs_you").length;
+			set({ items, waits, needsYouCount, loading: false, loaded: true, error: null });
+		} catch (error) {
+			set({
+				loading: false,
+				loaded: true,
+				error: error instanceof Error ? error.message : String(error),
+			});
+		}
+	},
+
+	answer: async (itemId, choiceOrText) => {
+		const trimmed = choiceOrText.trim();
+		if (!trimmed) return null;
+		set({ answeringId: itemId, error: null });
+		try {
+			const updated = await getPi().answerItem(itemId, trimmed);
+			await get().load();
+			set({ answeringId: null });
+			return updated;
+		} catch (error) {
+			set({
+				answeringId: null,
+				error: error instanceof Error ? error.message : String(error),
+			});
+			throw error;
+		}
+	},
+
+	subscribe: () => {
+		try {
+			const pi = getPi();
+			if (typeof pi?.onItemsChanged !== "function") return () => undefined;
+			return pi.onItemsChanged(() => {
+				void get().load();
+			});
+		} catch {
+			return () => undefined;
+		}
+	},
+}));

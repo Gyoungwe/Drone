@@ -1,10 +1,13 @@
 import type { DeliveredFile, ProcessSegment, UIMessage } from "@drone/shared";
 import { useCallback, useEffect, useState } from "react";
+import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { MessageList } from "../../components/chat/MessageList";
 import { useT } from "../../i18n";
 import { isDailyCwd } from "../../lib/daily";
+import { useBotsStore } from "../../stores/bots";
 import { useSessionsStore } from "../../stores/sessions";
 import { useUiStore } from "../../stores/ui";
+import { resolveSessionBot } from "../bot-session";
 import { DeliverablesSection } from "../conversation/DeliverablesSection";
 import { ProcessBlock, RunDot } from "../conversation/ProcessBlock";
 import { deriveRun } from "../conversation/process-model";
@@ -61,6 +64,43 @@ function renderWithheld(message: UIMessage) {
 	return kind ? <WithheldNote kind={kind} /> : undefined;
 }
 
+function ConversationHeader({
+	state,
+	projectLabel,
+	modelId,
+}: {
+	state: "running" | "waiting" | "done" | "stopped" | "error";
+	projectLabel: string;
+	modelId?: string;
+}) {
+	const t = useT();
+	const cwd = useSessionsStore((s) => s.cwd);
+	const sessionBotId = useSessionsStore(
+		(s) => s.sessions.find((x) => x.sessionId === s.activeSessionId)?.botId,
+	);
+	const botRows = useBotsStore((s) => s.rows);
+	const botsLoaded = useBotsStore((s) => s.loaded);
+	useEffect(() => {
+		if (!botsLoaded) void useBotsStore.getState().load(cwd);
+	}, [botsLoaded, cwd]);
+	const sessionBot = resolveSessionBot(sessionBotId, botRows);
+	return (
+		<>
+			<span className="v2-convo-state">
+				<RunDot state={state} />
+				{t(`message.v2.state.${state}`)}
+			</span>
+			{sessionBot && (
+				<span className="v2-convo-bot" data-testid="v2-convo-bot" data-bot-id={sessionBot.id}>
+					<BotAvatar kind={resolveBotAvatar(sessionBot.avatar, sessionBot.name)} size={24} />
+					<span>{sessionBot.name}</span>
+				</span>
+			)}
+			<span className="v2-convo-meta">{modelId ? `${projectLabel} · ${modelId}` : projectLabel}</span>
+		</>
+	);
+}
+
 /**
  * V2 会话页：挂在统一 WorkbenchShell 下，中央对话区含助手单行头、2px 流光进度与步骤摘要、
  * 出版物排版、交付产物卡片/清单切换与底部状态行；右栏双页签「执行轨迹」/「文件与上下文」。
@@ -96,23 +136,11 @@ export function ConversationBlock() {
 		<DeliverablesSection files={files} sessionId={sid} confirmTrash={askTrashConfirm} />
 	);
 
-	const header = (
-		<>
-			<span className="v2-convo-state">
-				<RunDot state={state} />
-				{t(`message.v2.state.${state}`)}
-			</span>
-			<span className="v2-convo-meta">
-				{model?.modelId ? `${projectLabel} · ${model.modelId}` : projectLabel}
-			</span>
-		</>
-	);
-
 	return (
 		<WorkbenchShell
 			testId="v2-conversation"
 			className="v2-convo"
-			header={header}
+			header={<ConversationHeader state={state} projectLabel={projectLabel} modelId={model?.modelId} />}
 			sideOpen={panel.open}
 			onSideOpenChange={panel.setOpen}
 			sideHeader={<SidePaneTabs tab={panel.tab} onTab={panel.setTab} />}

@@ -85,6 +85,8 @@ export const zhWorkbench = {
 		pickFolder: "选择其他文件夹…",
 		projectLocked: "已开始的任务不能换项目，可在侧栏右键「移动到项目」",
 		leadBot: "主助手",
+		botPickerHint: "选择对话助手（默认主助手）",
+		manageBots: "管理助手…",
 		trustBlocked: "这个项目还没有受信任，消息没有发出",
 		trustBlockedDetail: "未信任的项目不运行项目里的插件和设置，回复会被拦下。信任后再发送即可，草稿还在。",
 		trustGranted: "已信任这个项目",

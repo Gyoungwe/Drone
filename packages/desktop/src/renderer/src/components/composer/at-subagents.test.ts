@@ -105,8 +105,8 @@ describe("atAgentAvailability", () => {
 	it("未信任项目里的项目级 → untrusted（任何路径都不可派发）", () => {
 		expect(atAgentAvailability(AGENTS[2] as SubagentPanelAgent)).toBe("untrusted");
 	});
-	it("受信任项目的项目级 → needs_panel（每次派发都要勾选信任，转面板）", () => {
-		expect(atAgentAvailability(AGENTS[3] as SubagentPanelAgent)).toBe("needs_panel");
+	it("受信任项目的项目级 → ready（B2a 切流后走 /bot ask 由扩展包处理首用确认）", () => {
+		expect(atAgentAvailability(AGENTS[3] as SubagentPanelAgent)).toBe("ready");
 	});
 });
 

@@ -68,8 +68,20 @@ export function SubagentResultCard({ run, panel }: { run: SubagentRunUi; panel: 
 				<div className="flex min-w-0 items-center gap-2">
 					<SubagentAvatar name={panel.agent} source={panel.source} size="lg" state="done" />
 					<span className="truncate text-[13px] font-semibold text-ink">
-						{t("message.subagent.result", { agent: panel.agent })}
+						{run.from && run.to
+							? `${run.from} → ${run.to}`
+							: t("message.subagent.result", { agent: panel.agent })}
 					</span>
+					{run.round != null && (
+						<span className="shrink-0 rounded-full border border-border/60 px-2 py-0.5 text-[11px] text-ink-dim">
+							{t("message.v2.panel.chainRound", { n: run.round })}
+						</span>
+					)}
+					{run.verdict && (
+						<span className="shrink-0 rounded-full border border-border/60 px-2 py-0.5 text-[11px] font-medium text-ink-2">
+							{t(`handoffs.verdict.${run.verdict}`)}
+						</span>
+					)}
 					<span className="ml-auto flex shrink-0 items-center gap-2 text-[11px] text-ink-faint">
 						{duration && <span>{duration}</span>}
 						{panel.tokens != null && panel.tokens > 0 && (

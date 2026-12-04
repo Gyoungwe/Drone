@@ -1,4 +1,10 @@
-import type { HandoffHistoryEntry, HandoffRecord, HandoffReport, HandoffVerdict } from "@drone/shared";
+import type {
+	HandoffHistoryEntry,
+	HandoffRecord,
+	HandoffReport,
+	HandoffStepStatus,
+	HandoffVerdict,
+} from "@drone/shared";
 import { useState } from "react";
 import { useT } from "../../i18n";
 import { useHandoffAttentionStore } from "../../stores/handoff-attention";
@@ -151,6 +157,51 @@ export function HandoffHistory({ record }: { record: HandoffRecord }) {
 	);
 }
 
+const STEP_TONE: Record<HandoffStepStatus, string> = {
+	done: "border-ok/50 text-ok",
+	skipped: "border-border text-ink-dim",
+	blocked: "border-err/50 text-err",
+};
+
+function ReportSteps({ report }: { report: HandoffReport }) {
+	const t = useT();
+	const steps = report.steps ?? [];
+	const summary = report.stepsSummary;
+	if (!steps.length && !summary?.incomplete) return null;
+	const ordered = [...steps].sort((a, b) => a.n - b.n);
+	return (
+		<div className="mt-2" data-testid="handoff-report-steps">
+			<p className="text-[11px] text-ink-faint">{t("handoffs.report.steps")}</p>
+			{summary?.incomplete && (
+				<div
+					className="mt-1 rounded border border-warn/50 bg-warn/5 px-2 py-1 text-[11px] text-warn"
+					role="alert"
+					data-testid="handoff-steps-incomplete"
+				>
+					{summary.missingSteps?.length
+						? t("handoffs.report.stepsIncompleteMissing", {
+								steps: summary.missingSteps.map((n) => `#${n}`).join(", "),
+							})
+						: (summary.incompleteReason ?? t("handoffs.report.stepsIncomplete"))}
+				</div>
+			)}
+			{ordered.length > 0 && (
+				<ol className="mt-1 space-y-1 text-ink-2">
+					{ordered.map((step) => (
+						<li key={step.n} className="flex items-start gap-2 text-[11px]" data-testid="handoff-step-row">
+							<span className="shrink-0 font-mono text-ink-faint">#{step.n}</span>
+							<span className={`shrink-0 rounded-full border px-2 leading-4 ${STEP_TONE[step.status]}`}>
+								{t(`handoffs.report.stepStatus.${step.status}`)}
+							</span>
+							{step.note && <BotText text={step.note} className="min-w-0 flex-1 text-ink-2" />}
+						</li>
+					))}
+				</ol>
+			)}
+		</div>
+	);
+}
+
 /** 回报：bot 交的（结论、摘要、依据、意见、等你定、没被采纳的意见数）或宿主代记；还没回报时说明正在工作或没做成。 */
 export function HandoffReportBlock({ record, running }: { record: HandoffRecord; running: boolean }) {
 	const t = useT();
@@ -177,6 +228,7 @@ export function HandoffReportBlock({ record, running }: { record: HandoffRecord;
 					{t("handoffs.report.title", { result: t(`handoffs.verdict.${report.verdict}`) })}
 				</p>
 				<BotText text={report.summary} className="mt-1 block text-ink-2" />
+				<ReportSteps report={report} />
 				<EvidenceList items={report.evidence} cwd={record.projectDir} />
 				{report.findings.length > 0 && (
 					<div className="mt-2">

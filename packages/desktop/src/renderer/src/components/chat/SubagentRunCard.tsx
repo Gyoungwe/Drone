@@ -161,7 +161,19 @@ function SubagentRunRow({ run }: { run: SubagentRunUi }) {
 					) : (
 						<span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ok" />
 					)}
-					<span className="truncate text-[13px] font-semibold text-ink">{displayName(run.agent)}</span>
+					<span className="truncate text-[13px] font-semibold text-ink">
+						{run.from && run.to ? `${run.from} → ${run.to}` : displayName(run.agent)}
+					</span>
+					{run.round != null && (
+						<span className="shrink-0 rounded-full border border-border/60 px-2 py-0.5 text-[11px] text-ink-dim">
+							{t("message.v2.panel.chainRound", { n: run.round })}
+						</span>
+					)}
+					{run.verdict && (
+						<span className="shrink-0 rounded-full border border-border/60 px-2 py-0.5 text-[11px] font-medium text-ink-2">
+							{t(`handoffs.verdict.${run.verdict}`)}
+						</span>
+					)}
 					<span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-[11px] text-ink-faint">
 						{stateLabel}
 					</span>
@@ -220,6 +232,7 @@ function SubagentRunRow({ run }: { run: SubagentRunUi }) {
 
 				<div className="mt-2 flex min-w-0 items-center gap-2 text-[11px] text-ink-faint">
 					{run.model && <span className="min-w-0 truncate font-mono">{run.model}</span>}
+					{run.handoffId && <span className="shrink-0 font-mono text-ink-dim">#{run.handoffId}</span>}
 					{run.tokens != null && run.tokens > 0 && (
 						<span className="shrink-0">{t("message.subagent.tokens", { n: formatTokens(run.tokens) })}</span>
 					)}

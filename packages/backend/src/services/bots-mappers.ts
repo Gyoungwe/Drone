@@ -67,6 +67,8 @@ export function mapHandoffRecord(record: PiBotsHandoffRecord): HandoffRecord {
 			submissions: 1,
 			submittedAt: createdAt,
 			author: "bot",
+			...(record.steps ? { steps: record.steps } : {}),
+			...(record.stepsSummary ? { stepsSummary: record.stepsSummary } : {}),
 		},
 		history: [],
 		gateRefs: [],

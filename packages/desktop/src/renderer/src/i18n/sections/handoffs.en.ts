@@ -33,6 +33,14 @@ export const enHandoffs: typeof zhHandoffs = {
 		working: "Working now; no report yet.",
 		noReport: "Did not get done: no report came back.",
 		dropped: "{count} points were not accepted because they had no grounds.",
+		steps: "Execution steps",
+		stepsIncomplete: "Reported step checklist is incomplete.",
+		stepsIncompleteMissing: "Missing steps: {steps}",
+		stepStatus: {
+			done: "Done",
+			skipped: "Skipped",
+			blocked: "Blocked",
+		},
 	},
 	host: {
 		badge: "Noted by Drone",

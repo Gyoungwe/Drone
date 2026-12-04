@@ -33,14 +33,7 @@ function latestOpenAICodexModel(models: AvailableModel[]): AvailableModel | unde
 	return undefined;
 }
 
-/**
- * Choose the initial model after a provider/catalog refresh.
- *
- * The current Pi catalog appends GPT-6.1 Sol to the Codex catalog, while an
- * older catalog starts with GPT-5.3 Codex Spark. Keep an explicit user choice intact, but
- * migrate that known automatic default and prefer the newest Codex model for
- * a newly authenticated account.
- */
+/** Choose the initial model after a provider/catalog refresh, migrating legacy Codex defaults. */
 export function chooseInitialModel(
 	models: AvailableModel[],
 	savedModel: ModelRef | null,
@@ -141,7 +134,11 @@ interface SessionsStore {
 	trustVersion: number;
 	/** 按会话权限模式（缺 key = default；draft id 为 key 的条目是 renderer 内存态，转正时由 ensureSession 应用到后端） */
 	permissionModes: Record<string, PermissionMode>;
-	createSession: (cwd?: string, replaceDraftId?: string) => Promise<string | undefined>; // 新会话 id
+	createSession: (
+		cwd?: string,
+		replaceDraftId?: string,
+		initialBotId?: string,
+	) => Promise<string | undefined>;
 	/** 新建草稿会话 tab：不触后端、不落盘（空 tab 重启后自动消失），发送首条消息时才用其 cwd 真正创建 */
 	createDraftSession: (cwd?: string) => void;
 	/** 设置新会话的目标项目目录；活跃 tab 是 draft 时同步更新其条目（切 tab 往返不丢选择） */
@@ -177,7 +174,7 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 	trustVersion: 0,
 	permissionModes: {},
 
-	createSession: async (cwd, replaceDraftId) => {
+	createSession: async (cwd, replaceDraftId, initialBotId) => {
 		const targetCwd = cwd ?? get().cwd;
 		if (!targetCwd) return;
 		try {
@@ -185,15 +182,14 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 				cwd: targetCwd,
 				...get().currentModel,
 				thinkingLevel: get().thinkingLevel,
+				...(initialBotId ? { initialBotId } : {}),
 			});
 			set((state) => ({
-				// draft 转正式会话：原地替换保持 tab 位置；普通新建则追加
 				sessions: replaceDraftId
 					? state.sessions.map((s) => (s.sessionId === replaceDraftId ? meta : s))
 					: [...state.sessions, meta],
 				activeSessionId: meta.sessionId,
 				cwd: targetCwd,
-				// draft 键下的权限模式由 ensureSession 在创建后应用到新 id，这里顺手满档防泄漏
 				permissionModes: replaceDraftId
 					? Object.fromEntries(Object.entries(state.permissionModes).filter(([id]) => id !== replaceDraftId))
 					: state.permissionModes,

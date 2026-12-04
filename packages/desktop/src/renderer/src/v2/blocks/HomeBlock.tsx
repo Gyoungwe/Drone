@@ -3,6 +3,7 @@ import { HomeGreeting } from "../../components/chat/EmptyState";
 import { MeadowLine } from "../../components/ui/MeadowLine";
 import { useUiStore } from "../../stores/ui";
 import { WorkbenchShell } from "../shell/WorkbenchShell";
+import { ItemsPanel } from "./ItemsPanel";
 import { ResearchComposer } from "./ResearchComposer";
 
 /**
@@ -27,6 +28,7 @@ export function HomeBlock() {
 					<div className="v2-home-input">
 						<ResearchComposer />
 						<MeadowLine className="v2-home-meadow" />
+						<ItemsPanel />
 					</div>
 				</div>
 			</section>

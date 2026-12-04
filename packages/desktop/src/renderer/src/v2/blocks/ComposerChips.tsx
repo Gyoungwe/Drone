@@ -11,8 +11,10 @@ import { isDraftSessionId, useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
 import { useUiStore } from "../../stores/ui";
+import { resolveSessionBot, useDraftBotStore } from "../bot-session";
 import {
 	buildAllowedMenu,
+	buildBotChoiceMenu,
 	buildPermissionMenu,
 	buildProjectChoiceMenu,
 	type ProjectChoice,
@@ -63,28 +65,49 @@ function ProjectChip() {
 	);
 }
 
-/** 主助手芯片：名册里的主 bot（昆虫形象 +「昆虫 · 主助手」），点开 Bot 页 */
-function LeadBotChip() {
+/** 对话助手芯片：新任务可选主助手或任一已启用专职 bot；已开始会话显示当前会话的 bot */
+function BotPickerChip() {
 	const t = useT();
 	const cwd = useSessionsStore((s) => s.cwd);
+	const locked = useSessionsStore((s) => Boolean(s.activeSessionId) && !isDraftSessionId(s.activeSessionId));
+	const sessionBotId = useSessionsStore(
+		(s) => s.sessions.find((x) => x.sessionId === s.activeSessionId)?.botId,
+	);
+	const draftBotId = useDraftBotStore((s) => s.draftBotId);
+	const setDraftBotId = useDraftBotStore((s) => s.setDraftBotId);
 	const loaded = useBotsStore((s) => s.loaded);
-	const lead = useBotsStore((s) => s.rows.find((row) => row.bot.main)?.bot);
+	const rows = useBotsStore((s) => s.rows);
+	const lead = rows.find((row) => row.bot.main)?.bot;
 	useEffect(() => {
 		if (!loaded) void useBotsStore.getState().load(cwd);
 	}, [loaded, cwd]);
-	const kind = resolveBotAvatar(lead?.avatar, lead?.name ?? "main");
-	// 主 bot 的 name 是内部标识（如 main）：显示「昆虫 · 主助手」（视觉规范的昆虫编队）
-	const name = `${t(`workbench.v2Composer.insect.${kind}`)} · ${t("workbench.v2Composer.leadBot")}`;
+	const activeBot = resolveSessionBot(locked ? sessionBotId : draftBotId, rows);
+	const kind = activeBot
+		? resolveBotAvatar(activeBot.avatar, activeBot.name)
+		: resolveBotAvatar(lead?.avatar, lead?.name ?? "main");
+	const name = activeBot
+		? activeBot.name
+		: `${t(`workbench.v2Composer.insect.${kind}`)} · ${t("workbench.v2Composer.leadBot")}`;
+	const openBotsPage = () => useUiStore.getState().setView("bots");
 	return (
 		<button
 			type="button"
-			className="v2-chip-btn is-bot"
-			title={name}
-			onClick={() => useUiStore.getState().setView("bots")}
+			className={`v2-chip-btn is-bot${activeBot ? " is-specialized" : ""}`}
+			title={locked ? name : t("workbench.v2Composer.botPickerHint")}
+			onClick={(e) => {
+				if (locked) {
+					openBotsPage();
+					return;
+				}
+				const bots = rows.map((row) => row.bot);
+				openBelow(e, buildBotChoiceMenu(draftBotId, bots, t, setDraftBotId, openBotsPage));
+			}}
 			data-testid="v2-composer-bot"
+			data-bot-id={activeBot?.id ?? "main"}
 		>
 			<BotAvatar kind={kind} size={24} />
 			<span className="v2-chip-text">{name}</span>
+			{!locked && <ChevronDownIcon size={11} />}
 		</button>
 	);
 }
@@ -160,7 +183,7 @@ export function ComposerChips() {
 	return (
 		<div className="v2-composer-chips">
 			<ProjectChip />
-			<LeadBotChip />
+			<BotPickerChip />
 			<PermissionChip />
 		</div>
 	);

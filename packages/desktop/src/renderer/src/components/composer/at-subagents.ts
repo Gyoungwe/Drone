@@ -68,7 +68,6 @@ export type AtAgentAvailability = "ready" | "needs_panel" | "untrusted";
 
 export function atAgentAvailability(agent: SubagentPanelAgent): AtAgentAvailability {
 	if (!agent.trusted) return "untrusted";
-	if (agent.source === "project") return "needs_panel";
 	return "ready";
 }
 

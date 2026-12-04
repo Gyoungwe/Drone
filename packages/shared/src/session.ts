@@ -1,4 +1,5 @@
 import type { AgentSessionEvent as PiAgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { BotProposalDetails } from "./host-api/bots";
 import type { ProgressDisplay } from "./progress-display";
 import type { RouteHint } from "./route-hint";
 import type { SkillInvocationDisplay } from "./skill-invocation";
@@ -21,17 +22,14 @@ export interface BackgroundSettings {
 	dim: number;
 }
 
-/** 应用 UI 状态持久化（重启恢复用，主进程写 userData/ui-state.json）：新会话复用上次的模型/思考级别；主题与背景设置 */
+/** 应用 UI 状态持久化（重启恢复用，主进程写 userData/ui-state.json）。 */
 export interface UiState {
 	currentModel: { provider: string; modelId: string } | null;
 	thinkingLevel: string;
 	theme: ThemeMode;
 	background: BackgroundSettings;
-	/** 中央状态动画开关（任务运行时对话区中央显示放大 orb，盖文字层之上 + 半透明遮罩压暗身后文字；与状态行小 orb 解耦；旧版本文件缺省为 false） */
 	centerOrbEnabled: boolean;
-	/** 界面语言：渲染进程经 UiStateSave 推给主进程/后端，决定 Agent 的回复语言规则与宿主文案 */
 	language?: "zh" | "en";
-	/** 桌面端偏好（P11）；缺省按 DEFAULT_DESKTOP_PREFS */
 	desktop?: import("./desktop-prefs").DesktopPrefs;
 }
 
@@ -78,18 +76,13 @@ export interface SessionToolCall {
 	blockIndex?: number;
 	id: string;
 	name: string;
-	/** 参数（JSON 字符串） */
 	args: string;
-	/** 执行输出 */
 	output: string;
-	/** unified patch（仅 edit 工具成功时从 toolResult.details.patch 提取；历史回放 diff 侧栏用） */
 	diff?: string;
-	/** 工具执行结束时刻（jsonl toolResult entry 的 timestamp；历史回放轮次计时用） */
 	endedAt?: number;
-	/** 工具开始执行时刻（历史回放推导：所属 assistant entry 的落盘时刻 = 模型输出结束、工具开始执行；
-	 * 无 entry 时间或推导结果不合理时缺省 → 不显示步骤时长） */
 	startedAt?: number;
 	isError: boolean;
+	details?: unknown;
 }
 
 /** 历史 user 消息（打开历史会话时回放用；不依赖 pi 内部类型） */
@@ -150,6 +143,12 @@ export type SessionMessage =
 			/** subagent 工具调用的结果（独立消息，不进工具卡折叠区） */
 			role: "subagent";
 			runs: SubagentRunData[];
+			timestamp: number;
+	  }
+	| {
+			/** B4b：bot_propose 提议卡片（custom entry `pi-bots:proposal`） */
+			role: "botProposal";
+			proposal: BotProposalDetails;
 			timestamp: number;
 	  };
 

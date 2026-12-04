@@ -250,3 +250,20 @@
 - 纯逻辑 `project-model.ts`：`railGroups / withResidentDaily / pickSelected / filterSessions / countLive / projectDeliveries / projectScheduleCount / workspaceRoot / extOf`；动作 `project-space-actions.ts`：`enterSession / fileActionIn / archiveProject / createProject`（名册登记失败提示 `createFailed`；简介 / 默认主机等信任确认后再写）/ `saveProjectAgents(cwd, text, t)`（先确认，取消返回 null）。
 - 如实降级：知识资料与 Wiki 数量 =「待接知识扩展」；交付只含本次已加载会话；AGENTS.md 已信任可在应用内编辑（≤64 KB，保存前确认「会读进每次会话的上下文」），未信任只读（不读正文），超限只给「用默认编辑器打开」；日常空间不存课题元数据；模板「即将支持」；默认主机与常用 Bot 只是课题标注。浏览只做只读查询，不弹信任窗、不写偏好；改信任走「复核信任…」→ `reviewProjectTrust`（TrustDialog）。
 - 文案：`workbench.v2Projects.*`（`i18n/sections/projects-v2.*.ts`）。
+
+
+## Bot B2–B4 渲染端切流（T783b）
+
+- **独立 Bot 会话与 `@bot` 切流（`v2/bot-session.ts`、`blocks/ComposerChips`、`bots/BotSettingsView`、`blocks/ConversationBlock`、`blocks/SidebarProjects`）**：
+  - 草稿态助手状态：`useDraftBotStore { draftBotId, setDraftBotId, reset }`；启动独立会话动作：`startBotSession(botId, cwd?)`（调用 `window.pi.createSession({ ..., initialBotId })` 并切入会话页）；会话身份解析：`resolveSessionBot(botId, rows)`。
+  - 芯片菜单：`buildBotChoiceMenu(selectedBotId, bots, t, onPick, onManage)`（复用 `ContextMenu` 菜单模板），挂在 `ComposerChips` 的 `BotPickerChip`；`BotSettingsView` 详情头新增「发起独立会话」按钮；非 `main` 会话在 `ConversationBlock` 顶栏、`SidebarProjects` 侧栏会话行与 `AssistantMessage` 助手头展示对应 `BotAvatar` 与名称。
+  - `@bot` 切流：`use-composer-controller.ts` 直接从 `useBotsStore` 读已启用非主 bot；`use-composer-send.ts` 改发 `/bot ask <id> <task>` 进当前会话，不再走已退役的旧面板 `dispatchSubagents` 通道。
+- **链式轨迹与 `handoff_report.steps`（`conversation/chain-trajectory.ts`、`conversation/ChainTrajectorySection.tsx`、`conversation/SyncPanel.tsx`、`components/bots/HandoffReport.tsx`）**：
+  - 纯函数 `extractChainNodes(steps)` / `extractChainNodesFromRuns(runs, existing)` / `orderChainNodes(nodes)` 解析 `subagent` `details`（`runId` / `parentRunId` / `from` / `to` / `round` / `verdict` / `status` / `handoffId`）；`SyncPanel` 执行轨迹页签内按父子缩进展示，点击「查看交接结论」复用 `EditorialModal` + `HandoffCard`。
+  - `HandoffReportBlock` 渲染结构化 `report.steps`（`#n`、`done`/`skipped`/`blocked` 徽标与 `note`），并在 `stepsSummary.incomplete` 时显示缺失步骤警示条。
+- **研究事项与「等你定」（`stores/items.ts`、`blocks/ItemsPanel.tsx`、`blocks/HomeBlock.tsx`）**：
+  - `useItemsStore { items, waits, needsYouCount, loading, loaded, answeringId, load, answer, subscribe }` + 纯分组 `groupItems` / `armedWaitsByItem`（对接 `window.pi.{listItems,listWaits,answerItem,onItemsChanged}`）。
+  - `ItemsPanel` 挂在 `HomeBlock`（无事项时安静收敛），按「等你定 / 进行中与等待中 / 已完成」分段；`needs_you` 展示 `doneMeans`、`ask.question`、快速选项（高亮 `recommended`）与自定义回复框；`waiting`/`in_progress` 展示 `waitingOn` 与 armed `waits`（`eventTopic` / `deadlineAt`）。
+- **双向溯源记忆与 Bot 提议卡片（`knowledge/{MemoryLayer,MemoryRow,MemoryEditor,use-memory-layer}`、`conversation/BotProposalCard.tsx`）**：
+  - `MemoryRow` 展示 `entry.sources` 溯源标签，点击触发同源反查；`MemoryLayer` 新增「按来源反查」条调用 `useMemorySourceSearch` → `window.pi.memoryFindBySource`；`MemoryEditor` 支持查看与增删 `sources`。
+  - `BotProposalCard` 识别 `BOT_PROPOSAL_CUSTOM_TYPE`（`"pi-bots:proposal"`，挂在 `MessageItem` 与 `AssistantMessage`），展示草稿元数据、冲突提示与可折叠 Markdown 预览，确认创建调用 `window.pi.createBotFromProposal`（冲突走 `askConfirm` 弹窗模板），成功后刷新 `useBotsStore` 并提供「打开 Bot 设置 / 立即对话」快捷按钮。

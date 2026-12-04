@@ -32,6 +32,14 @@ export const zhHandoffs = {
 		working: "正在工作，还没交回报。",
 		noReport: "没做成：没有收到回报。",
 		dropped: "有 {count} 条意见因为没有依据没被采纳。",
+		steps: "执行步骤",
+		stepsIncomplete: "回报的步骤清单不完整，请核对缺失步骤。",
+		stepsIncompleteMissing: "缺少步骤：{steps}",
+		stepStatus: {
+			done: "已完成",
+			skipped: "已跳过",
+			blocked: "受阻",
+		},
 	},
 	host: {
 		badge: "Drone 代记",

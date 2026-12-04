@@ -8,6 +8,7 @@ import {
 	summarizeToolArgs,
 	type UIToolCall,
 } from "@drone/shared";
+import { type ChainNode, extractChainNodes } from "./chain-trajectory";
 
 /**
  * 会话页过程模型（负责人 ProcessBlockWithSyncPanel 原型的数据层）：把一轮的过程段
@@ -52,6 +53,8 @@ export interface ProcessStep {
 	detail: string;
 	/** 工具输出（截断） */
 	output: string;
+	/** 结构化工具结果 details（如 subagent 链式轨迹） */
+	details?: unknown;
 }
 
 export type RunState = "running" | "waiting" | "done" | "stopped" | "error";
@@ -69,6 +72,8 @@ export interface RunModel {
 	/** 标题：等你定时的确认标题 / 运行中的实时状态或最新阶段说明 / 完成时的最新阶段说明 */
 	headline?: string;
 	artifacts: ProcessArtifact[];
+	/** B2b：本轮 subagent 调用的父子链式轨迹 */
+	chain?: ChainNode[];
 }
 
 const OUTPUT_LIMIT = 1200;
@@ -105,6 +110,7 @@ function toolStep(id: string, tool: UIToolCall): ProcessStep {
 		endedAt: tool.endedAt,
 		detail: tool.args,
 		output: tool.output.length > OUTPUT_LIMIT ? `${tool.output.slice(0, OUTPUT_LIMIT)}…` : tool.output,
+		...(tool.details !== undefined ? { details: tool.details } : {}),
 	};
 }
 
@@ -202,5 +208,6 @@ export function deriveRun(segment: ProcessSegment, waitingTitle?: string): RunMo
 		doneCount,
 		headline,
 		artifacts: artifactsOf(steps),
+		chain: extractChainNodes(steps),
 	};
 }

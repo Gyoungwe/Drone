@@ -41,6 +41,11 @@ export function messagesToUIMessages(messages: SessionMessage[]): UIMessage[] {
 			});
 			continue;
 		}
+		if (m.role === "botProposal") {
+			flushError();
+			ui.push({ kind: "botProposal", id, proposal: m.proposal, timestamp: m.timestamp });
+			continue;
+		}
 		if (m.role === "user") {
 			flushError();
 			const text = m.text;
@@ -71,6 +76,7 @@ export function messagesToUIMessages(messages: SessionMessage[]): UIMessage[] {
 			...(tool.diff ? { diff: tool.diff } : {}),
 			...(tool.endedAt !== undefined ? { endedAt: tool.endedAt } : {}),
 			...(tool.startedAt !== undefined ? { startedAt: tool.startedAt } : {}),
+			...(tool.details !== undefined ? { details: tool.details } : {}),
 			state: tool.isError ? "error" : "done",
 		}));
 		const assistant: UIMessage = {

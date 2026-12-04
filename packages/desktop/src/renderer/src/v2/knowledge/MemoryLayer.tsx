@@ -1,4 +1,9 @@
-import type { MemoryEntryView } from "@drone/shared";
+import {
+	MEMORY_SOURCE_KINDS,
+	type MemoryEntryView,
+	type MemorySource,
+	type MemorySourceKind,
+} from "@drone/shared";
 import { useState } from "react";
 import { useT } from "../../i18n";
 import { askConfirm } from "../confirm-store";
@@ -6,7 +11,7 @@ import { ListHint } from "./KnParts";
 import { MemoryEditor, type MemoryEditorMode } from "./MemoryEditor";
 import { MemoryRow } from "./MemoryRow";
 import type { KnView } from "./use-kn-view";
-import { entryKey, type MemoryLayerData, matchesQuery } from "./use-memory-layer";
+import { entryKey, type MemoryLayerData, matchesQuery, useMemorySourceSearch } from "./use-memory-layer";
 
 /** 记忆层（真实数据）：本项目与全局两层，按页内搜索过滤；记一条 / 改 / 删，改动后给可点的撤销，清空本项目自动记录。 */
 
@@ -16,6 +21,7 @@ function Section({
 	total,
 	memory,
 	onEdit,
+	onPickSource,
 	action,
 }: {
 	title: string;
@@ -23,6 +29,7 @@ function Section({
 	total: number;
 	memory: MemoryLayerData;
 	onEdit: (entry: MemoryEntryView) => void;
+	onPickSource?: (source: MemorySource) => void;
 	action?: React.ReactNode;
 }) {
 	const t = useT();
@@ -45,6 +52,7 @@ function Section({
 							busy={page.busy}
 							onEdit={() => onEdit(entry)}
 							onDelete={() => void page.remove(entry)}
+							onPickSource={onPickSource}
 						/>
 					))}
 				</div>
@@ -112,10 +120,12 @@ function Layers({
 	memory,
 	query,
 	onEdit,
+	onPickSource,
 }: {
 	memory: MemoryLayerData;
 	query: string;
 	onEdit: (e: MemoryEntryView) => void;
+	onPickSource: (source: MemorySource) => void;
 }) {
 	const t = useT();
 	const { cwd, project, global } = memory;
@@ -129,6 +139,7 @@ function Layers({
 					total={project.length}
 					memory={memory}
 					onEdit={onEdit}
+					onPickSource={onPickSource}
 					action={<ClearButton memory={memory} />}
 				/>
 			) : (
@@ -140,12 +151,21 @@ function Layers({
 				total={global.length}
 				memory={memory}
 				onEdit={onEdit}
+				onPickSource={onPickSource}
 			/>
 		</>
 	);
 }
 
-function Body({ view, onEdit }: { view: KnView; onEdit: (e: MemoryEntryView) => void }) {
+function Body({
+	view,
+	onEdit,
+	onPickSource,
+}: {
+	view: KnView;
+	onEdit: (e: MemoryEntryView) => void;
+	onPickSource: (source: MemorySource) => void;
+}) {
 	const t = useT();
 	const { page } = view.memory;
 	if (page.loadError)
@@ -158,15 +178,133 @@ function Body({ view, onEdit }: { view: KnView; onEdit: (e: MemoryEntryView) => 
 			</p>
 		);
 	if (!page.entries) return <p className="v2-kn-faint">{t("memoryPage.loading")}</p>;
-	return <Layers memory={view.memory} query={view.nav.query} onEdit={onEdit} />;
+	return <Layers memory={view.memory} query={view.nav.query} onEdit={onEdit} onPickSource={onPickSource} />;
+}
+
+function SourceFilterBar({
+	sourceKind,
+	sourceRef,
+	loading,
+	hasActive,
+	onKindChange,
+	onRefChange,
+	onSubmit,
+	onClear,
+}: {
+	sourceKind: MemorySourceKind | "";
+	sourceRef: string;
+	loading: boolean;
+	hasActive: boolean;
+	onKindChange: (kind: MemorySourceKind | "") => void;
+	onRefChange: (ref: string) => void;
+	onSubmit: () => void;
+	onClear: () => void;
+}) {
+	const t = useT();
+	return (
+		<form
+			className="v2-kn-source-filter"
+			data-testid="v2-kn-source-filter"
+			onSubmit={(e) => {
+				e.preventDefault();
+				onSubmit();
+			}}
+		>
+			<select
+				className="v2-kn-source-select"
+				aria-label={t("memoryPage.v2.memory.sourceKindLabel")}
+				value={sourceKind}
+				onChange={(e) => onKindChange(e.target.value as MemorySourceKind | "")}
+			>
+				<option value="">{t("memoryPage.v2.memory.sourceKindAll")}</option>
+				{MEMORY_SOURCE_KINDS.map((k) => (
+					<option key={k} value={k}>
+						{t(`memoryPage.v2.memory.sourceKind.${k}`)}
+					</option>
+				))}
+			</select>
+			<input
+				type="text"
+				className="v2-kn-source-input"
+				value={sourceRef}
+				placeholder={t("memoryPage.v2.memory.sourceFilterPlaceholder")}
+				onChange={(e) => onRefChange(e.target.value)}
+			/>
+			<button
+				type="submit"
+				className="v2-cap-btn is-small"
+				disabled={loading || !sourceRef.trim()}
+				data-testid="v2-kn-source-search-btn"
+			>
+				{t("memoryPage.v2.memory.sourceSearch")}
+			</button>
+			{hasActive && (
+				<button type="button" className="v2-kn-link" onClick={onClear}>
+					{t("memoryPage.v2.memory.sourceClear")}
+				</button>
+			)}
+		</form>
+	);
+}
+
+function SourceResultsOrBody({
+	view,
+	sourceSearch,
+	onEdit,
+	onPickSource,
+	onClearSource,
+}: {
+	view: KnView;
+	sourceSearch: ReturnType<typeof useMemorySourceSearch>;
+	onEdit: (entry: MemoryEntryView) => void;
+	onPickSource: (source: MemorySource) => void;
+	onClearSource: () => void;
+}) {
+	const t = useT();
+	if (sourceSearch.activeQuery && sourceSearch.results !== null) {
+		return (
+			<Section
+				title={t("memoryPage.v2.memory.sourceResultsTitle", {
+					ref: sourceSearch.activeQuery.ref,
+					count: sourceSearch.results.length,
+				})}
+				items={sourceSearch.results}
+				total={sourceSearch.results.length}
+				memory={view.memory}
+				onEdit={onEdit}
+				onPickSource={onPickSource}
+				action={
+					<button type="button" className="v2-kn-link" onClick={onClearSource}>
+						{t("memoryPage.v2.memory.sourceClear")}
+					</button>
+				}
+			/>
+		);
+	}
+	return <Body view={view} onEdit={onEdit} onPickSource={onPickSource} />;
 }
 
 export function MemoryLayer({ view }: { view: KnView }) {
 	const t = useT();
 	const memory = view.memory;
 	const [editor, setEditor] = useState<MemoryEditorMode | null>(null);
+	const [sourceKind, setSourceKind] = useState<MemorySourceKind | "">("");
+	const [sourceRef, setSourceRef] = useState("");
+	const sourceSearch = useMemorySourceSearch(memory.cwd);
 	const close = () => setEditor(null);
 	const after = (done: Promise<boolean>) => void done.then((ok) => ok && close());
+	const runSourceSearch = (kind: MemorySourceKind | "", ref: string) =>
+		void sourceSearch.search(kind ? { kind, ref } : { ref });
+	const pickSource = (source: MemorySource) => {
+		setSourceKind(source.kind);
+		setSourceRef(source.ref);
+		runSourceSearch(source.kind, source.ref);
+	};
+	const clearSource = () => {
+		setSourceKind("");
+		setSourceRef("");
+		sourceSearch.clear();
+	};
 	return (
 		<>
 			<div className="v2-kn-memory-bar">
@@ -183,8 +321,29 @@ export function MemoryLayer({ view }: { view: KnView }) {
 					{t("memoryPage.v2.memory.add")}
 				</button>
 			</div>
+			<SourceFilterBar
+				sourceKind={sourceKind}
+				sourceRef={sourceRef}
+				loading={sourceSearch.loading}
+				hasActive={Boolean(sourceSearch.activeQuery)}
+				onKindChange={setSourceKind}
+				onRefChange={setSourceRef}
+				onSubmit={() => runSourceSearch(sourceKind, sourceRef)}
+				onClear={clearSource}
+			/>
 			<Notice memory={memory} />
-			<Body view={view} onEdit={(entry) => setEditor({ kind: "edit", entry })} />
+			{sourceSearch.error && (
+				<p className="v2-kn-memory-error" role="alert">
+					{sourceSearch.error}
+				</p>
+			)}
+			<SourceResultsOrBody
+				view={view}
+				sourceSearch={sourceSearch}
+				onEdit={(entry) => setEditor({ kind: "edit", entry })}
+				onPickSource={pickSource}
+				onClearSource={clearSource}
+			/>
 			{editor && (
 				<MemoryEditor
 					mode={editor}

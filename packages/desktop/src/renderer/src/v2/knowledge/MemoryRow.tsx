@@ -1,4 +1,4 @@
-import type { BotSummary, MemoryEntryView } from "@drone/shared";
+import type { BotSummary, MemoryEntryView, MemorySource } from "@drone/shared";
 import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { cleanBotText } from "../../components/bots/BotText";
 import { formatRunTime } from "../../components/bots/bot-format";
@@ -49,18 +49,48 @@ function Meta({ entry, bots }: { entry: MemoryEntryView; bots: readonly BotSumma
 	);
 }
 
+function Sources({
+	sources,
+	onPickSource,
+}: {
+	sources?: readonly MemorySource[];
+	onPickSource?: (source: MemorySource) => void;
+}) {
+	const t = useT();
+	if (!sources?.length) return null;
+	return (
+		<div className="v2-kn-memory-sources" data-testid="v2-kn-memory-sources">
+			{sources.map((src) => (
+				<button
+					key={`${src.kind}:${src.ref}`}
+					type="button"
+					className="v2-kn-source-chip"
+					data-testid="v2-kn-source-chip"
+					title={`${src.kind}: ${src.ref}`}
+					onClick={() => onPickSource?.(src)}
+				>
+					<span className="v2-kn-source-kind">{t(`memoryPage.v2.memory.sourceKind.${src.kind}`)}</span>
+					<span className="v2-kn-source-ref">{src.label || src.ref}</span>
+				</button>
+			))}
+		</div>
+	);
+}
+
 export function MemoryRow({
 	entry,
 	bots,
 	busy,
 	onEdit,
 	onDelete,
+	onPickSource,
 }: {
 	entry: MemoryEntryView;
 	bots: readonly BotSummary[];
 	busy: boolean;
 	onEdit: () => void;
 	onDelete: () => void;
+	onPickSource?: (source: MemorySource) => void;
 }) {
 	const t = useT();
 	const title = cleanBotText(entry.title, true);
@@ -78,6 +108,7 @@ export function MemoryRow({
 				</span>
 			</div>
 			{entry.body.trim() && <p className="v2-kn-memory-body">{cleanBotText(entry.body, true)}</p>}
+			<Sources sources={entry.sources} onPickSource={onPickSource} />
 			<Meta entry={entry} bots={bots} />
 		</div>
 	);

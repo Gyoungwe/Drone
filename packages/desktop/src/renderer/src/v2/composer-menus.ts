@@ -1,7 +1,8 @@
-import type { PermissionMode } from "@drone/shared";
+import type { BotSummary, PermissionMode } from "@drone/shared";
 import type { ContextMenuGroups } from "../components/ui/ContextMenu";
 import type { useT } from "../i18n";
 import { useSessionsStore } from "../stores/sessions";
+import { MAIN_BOT_ID } from "./bot-session";
 
 type T = ReturnType<typeof useT>;
 
@@ -90,5 +91,45 @@ export function buildAllowedMenu(
 			label: t("workbench.v2Composer.allowedRevoke", { pattern }),
 			onSelect: () => onRevoke(pattern),
 		})),
+	];
+}
+
+/** 输入框「对话助手」菜单（菜单模板）：默认主助手 + 其余已启用专职 bot + 管理助手入口 */
+export function buildBotChoiceMenu(
+	selectedBotId: string | null,
+	bots: readonly BotSummary[],
+	t: T,
+	onPick: (botId: string | null) => void,
+	onManage: () => void,
+): ContextMenuGroups {
+	const effective = selectedBotId ?? MAIN_BOT_ID;
+	const enabled = bots.filter((bot) => bot.enabled && bot.state !== "invalid" && bot.state !== "conflict");
+	const ordered = [...enabled].sort((a, b) => Number(b.main) - Number(a.main));
+	const items =
+		ordered.length > 0
+			? ordered.map((bot) => ({
+					id: `bot:${bot.id}`,
+					label: bot.main ? t("workbench.v2Composer.leadBot") : bot.name,
+					hint: bot.description || undefined,
+					checked: bot.main ? effective === MAIN_BOT_ID : effective === bot.id,
+					onSelect: () => onPick(bot.main ? null : bot.id),
+				}))
+			: [
+					{
+						id: `bot:${MAIN_BOT_ID}`,
+						label: t("workbench.v2Composer.leadBot"),
+						checked: true,
+						onSelect: () => onPick(null),
+					},
+				];
+	return [
+		items,
+		[
+			{
+				id: "bot:manage",
+				label: t("workbench.v2Composer.manageBots"),
+				onSelect: onManage,
+			},
+		],
 	];
 }

@@ -2,6 +2,7 @@ import type { TurnTiming } from "@drone/shared";
 import { memo, useState } from "react";
 import { useT } from "../../i18n";
 import type { UIMessage } from "../../stores/transcript";
+import { BotProposalCard } from "../../v2/conversation/BotProposalCard";
 import { AssistantMessage } from "./AssistantMessage";
 import { ErrorNote } from "./ErrorNote";
 import { ImagePreviewOverlay, imageSrc } from "./ImagePreview";
@@ -84,6 +85,10 @@ export const MessageItem = memo(function MessageItem({
 
 	if (message.kind === "subagent") {
 		return <SubagentRunCard runs={message.runs} />;
+	}
+
+	if (message.kind === "botProposal") {
+		return <BotProposalCard details={message.proposal} />;
 	}
 
 	if (message.kind === "error") {

@@ -87,6 +87,8 @@ export const enWorkbench: typeof zhWorkbench = {
 		pickFolder: "Choose another folder…",
 		projectLocked: "A started task cannot change project; use Move to project in the sidebar",
 		leadBot: "Lead assistant",
+		botPickerHint: "Choose conversation bot (default: lead assistant)",
+		manageBots: "Manage bots…",
 		trustBlocked: "This project is not trusted, so the message was not sent",
 		trustBlockedDetail:
 			"Untrusted projects do not run project plugins or settings, so replies are held back. Trust the project and send again; your draft is kept.",
