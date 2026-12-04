@@ -21,7 +21,7 @@ export function registerHarnessAgentsDir(pi: ExtensionAPI, agentsDir = HARNESS_A
 		const payload = raw as { v?: unknown; reply?: unknown };
 		if (payload.v !== 1 || typeof payload.reply !== "function") return;
 		payload.reply({
-			dir: agentsDir,
+			dirs: [agentsDir],
 			protectedIds: [...PROTECTED_BOT_IDS],
 		});
 	});

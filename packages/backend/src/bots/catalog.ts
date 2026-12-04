@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import { readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 export const MAIN_BOT_ID = "main";
@@ -44,6 +45,9 @@ export function verifyBundledBotDigest(
 	if (!bundled) {
 		return { ok: false, error: "No bundled bot manifest is configured on this host." };
 	}
+	if (!sourcePath || !sha256) {
+		return { ok: false, error: "Bundled bot verification requires non-empty path and sha256." };
+	}
 	const root = resolve(bundled.dir);
 	const target = resolve(sourcePath);
 	const rel = relative(root, target);
@@ -51,11 +55,37 @@ export function verifyBundledBotDigest(
 		return { ok: false, error: `Bundled bot path is outside shipped directory: ${sourcePath}` };
 	}
 	const key = rel.replaceAll("\\", "/");
+	if (!Object.hasOwn(bundled.digests, key)) {
+		return { ok: false, error: `Bundled bot "${key}" is not listed in the shipped manifest.` };
+	}
 	const expected = bundled.digests[key];
 	if (!expected) {
 		return { ok: false, error: `Bundled bot "${key}" is not listed in the shipped manifest.` };
 	}
-	if (expected !== sha256) {
+	let realRoot: string;
+	let realTarget: string;
+	try {
+		realRoot = realpathSync(root);
+		realTarget = realpathSync(target);
+	} catch {
+		return { ok: false, error: `Bundled bot file does not exist: ${sourcePath}` };
+	}
+	const realRel = relative(realRoot, realTarget);
+	if (!realRel || isAbsolute(realRel) || realRel === ".." || realRel.startsWith(`..${sep}`)) {
+		return { ok: false, error: `Bundled bot symlink escapes shipped directory: ${sourcePath}` };
+	}
+	let rawContent: string;
+	try {
+		rawContent = readFileSync(realTarget, "utf8");
+	} catch {
+		return { ok: false, error: `Bundled bot file could not be read: ${sourcePath}` };
+	}
+	const onDiskLfDigest = bundledDigest(rawContent);
+	if (onDiskLfDigest !== expected) {
+		return { ok: false, error: `Bundled bot "${key}" digest mismatch on disk (tampered or stale).` };
+	}
+	const rawDigest = createHash("sha256").update(rawContent, "utf8").digest("hex");
+	if (sha256 !== expected && sha256 !== rawDigest) {
 		return { ok: false, error: `Bundled bot "${key}" digest mismatch (tampered or stale).` };
 	}
 	return { ok: true };

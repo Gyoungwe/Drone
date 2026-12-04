@@ -28,23 +28,7 @@ export function unattendedGate(): PermissionGate {
 
 async function readRoster(bots: BotHostRuntime): Promise<PiBotsDefinition[]> {
 	try {
-		const store = await bots.store();
-		const bundled = bots.bundled();
-		return store.readBotRoster({
-			projectTrusted: false,
-			agentDir: bots.agentDir(),
-			...(bundled
-				? {
-						bundledDirs: [
-							{
-								dir: bundled.dir,
-								protectedIds: ["main", "analysis", "knowledge", "literature", "review"],
-							},
-						],
-						verifyBundled: (bot) => bots.verifyBundled(bot.sourcePath, bot.sha256),
-					}
-				: {}),
-		});
+		return await bots.readRoster({ projectTrusted: false });
 	} catch {
 		return [];
 	}

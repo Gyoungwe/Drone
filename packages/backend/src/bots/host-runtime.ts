@@ -1,9 +1,11 @@
 import { join, resolve } from "node:path";
-import type { PiBotsStoreLibrary, PiBotsStoreSource } from "../extensions/pi-bots-store";
+import type { PiBotsDefinition, PiBotsStoreLibrary, PiBotsStoreSource } from "../extensions/pi-bots-store";
 import { HandoffSigning } from "../handoffs/signature";
 import { getAgentDir } from "../session-engine/engine";
 import { HOST_SIGNING_KEY_FILE, HostSigningKey, type KeyProtector } from "../storage/host-signing-key";
 import { type BundledBots, type BundledVerifyResult, verifyBundledBotDigest } from "./catalog";
+
+const PROTECTED_BUNDLED_BOT_IDS = ["main", "analysis", "knowledge", "literature", "review"];
 
 export interface BotHostRuntimeOptions {
 	readonly agentDir?: () => string;
@@ -49,6 +51,34 @@ export class BotHostRuntime {
 
 	verifyBundled(sourcePath: string, sha256: string): BundledVerifyResult {
 		return verifyBundledBotDigest(this.bundled(), sourcePath, sha256);
+	}
+
+	async readRoster(options: { cwd?: string; projectTrusted?: boolean } = {}): Promise<PiBotsDefinition[]> {
+		const store = await this.store();
+		const bundled = this.bundled();
+		const roster = store.readBotRoster({
+			cwd: options.cwd ?? "",
+			projectTrusted: Boolean(options.cwd && options.projectTrusted),
+			agentDir: this.agentDir(),
+			...(bundled
+				? {
+						extraBundledDirs: [bundled.dir],
+						protectedIds: [...PROTECTED_BUNDLED_BOT_IDS],
+					}
+				: {}),
+		});
+		return roster.map((bot) => {
+			if (!bot.bundled) return bot;
+			const result = this.verifyBundled(bot.sourcePath, bot.sha256);
+			return result.ok
+				? { ...bot, bundledVerified: true }
+				: {
+						...bot,
+						bundled: false,
+						bundledVerified: false,
+						verificationError: result.error ?? "Bundled bot failed host digest verification",
+					};
+		});
 	}
 
 	isConfirmed(sourcePath: string, sha256: string): boolean {

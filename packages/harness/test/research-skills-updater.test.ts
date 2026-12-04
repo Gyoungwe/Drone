@@ -229,3 +229,97 @@ describe("createResearchSkillUpdater safety and rollback", () => {
 		expect(afterRollback.scientific?.commit).toBe(SCI_V1);
 	});
 });
+
+async function extractSciTestArchive(buf: Buffer) {
+	const { extractAllowedPack, getOfficialResearchSkillSource, scanArchiveSkills } = await import(
+		"../src/research-skills/index.ts"
+	);
+	const sci = getOfficialResearchSkillSource("scientific");
+	const dir = makeTempDir("tar-sec-");
+	const archivePath = join(dir, "test.tar.gz");
+	writeFileSync(archivePath, buf);
+	const scan = await scanArchiveSkills(archivePath, sci);
+	return extractAllowedPack(archivePath, sci, scan.allowed, join(dir, "stage"));
+}
+
+describe("tar-extract traversal, link, and duplicate counterexamples", () => {
+	it("rejects PAX/GNU path traversal, hard links, and case-insensitive duplicates", async () => {
+		const utf8Rec = "comment=中文测试\n";
+		const utf8Prefix = `${Buffer.byteLength(utf8Rec) + String(Buffer.byteLength(utf8Rec) + 3).length + 1} ${utf8Rec}`;
+		const pathRec = "path=pkg/../../.ssh/id_rsa\n";
+		const pathPrefix = `${Buffer.byteLength(pathRec) + String(Buffer.byteLength(pathRec) + 3).length + 1} ${pathRec}`;
+		await expect(
+			extractSciTestArchive(
+				buildTarGz([
+					{ name: "pax", typeFlag: 120, content: `${utf8Prefix}${pathPrefix}` },
+					{ name: "pkg/placeholder", content: "secret" },
+				]),
+			),
+		).rejects.toThrow(/Unsafe archive path/);
+
+		await expect(
+			extractSciTestArchive(
+				buildTarGz([
+					{ name: "././@LongLink", typeFlag: 76, content: "pkg/../../escape.txt\0" },
+					{ name: "pkg/placeholder", content: "x" },
+				]),
+			),
+		).rejects.toThrow(/Unsafe archive path/);
+
+		await expect(
+			extractSciTestArchive(
+				buildTarGz([
+					{ name: "sci/LICENSE.md", content: "MIT\n" },
+					{ name: "sci/skills/scanpy/SKILL.md", content: "---\nname: scanpy\n---\nOK\n" },
+					{ name: "sci/skills/scanpy/hl", typeFlag: 49 },
+				]),
+			),
+		).rejects.toThrow(/non-regular file refused/);
+
+		await expect(
+			extractSciTestArchive(
+				buildTarGz([
+					{ name: "sci/LICENSE.md", content: "MIT\n" },
+					{ name: "sci/skills/scanpy/SKILL.md", content: "---\nname: scanpy\n---\nOK\n" },
+					{ name: "sci/skills/scanpy/Notes.md", content: "a" },
+					{ name: "sci/skills/scanpy/notes.md", content: "b" },
+				]),
+			),
+		).rejects.toThrow(/duplicate archive path/);
+	});
+});
+
+describe("tar-extract hidden-path, malformed-header, and license counterexamples", () => {
+	it("rejects hidden dot-paths, malformed headers, and multiline/empty licenses", async () => {
+		const { resolveSkillLicense } = await import("../src/research-skills/index.ts");
+		expect(resolveSkillLicense("---\nname: x\nlicense: |\n  Proprietary\n---\n", "MIT")).toBe("");
+		expect(resolveSkillLicense('---\nname: x\nlicense: ""\n---\n', "MIT")).toBe("");
+		expect(resolveSkillLicense("---\r\nname: x\r\nlicense: MIT\r\n---\r\n", "Apache-2.0")).toBe("MIT");
+
+		await expect(
+			extractSciTestArchive(
+				buildTarGz([
+					{ name: "sci/.github/workflows/ci.yml", content: "name: ci\n" },
+					{ name: "sci/LICENSE.md", content: "MIT\n" },
+					{ name: "sci/skills/.hidden/SKILL.md", content: "---\nname: hidden\n---\nNO\n" },
+				]),
+			),
+		).rejects.toThrow(/hidden skill path refused/);
+
+		await expect(
+			extractSciTestArchive(
+				buildTarGz([
+					{ name: "sci/.gitignore", content: "node_modules\n" },
+					{ name: "sci/LICENSE.md", content: "MIT\n" },
+					{ name: "sci/skills/scanpy/SKILL.md", content: "---\nname: scanpy\n---\nOK\n" },
+					{ name: "sci/skills/scanpy/.env", content: "SECRET=1\n" },
+				]),
+			),
+		).rejects.toThrow(/hidden archive path refused/);
+
+		const corruptHeader = Buffer.alloc(1024, 0);
+		corruptHeader.write("sci/LICENSE.md", 0, "utf8");
+		corruptHeader.write("0000000\0", 148, 8, "ascii");
+		await expect(extractSciTestArchive(gzipSync(corruptHeader))).rejects.toThrow(/Malformed tar header/);
+	});
+});

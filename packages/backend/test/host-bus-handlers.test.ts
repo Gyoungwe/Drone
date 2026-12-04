@@ -66,6 +66,84 @@ describe("answerPiCoreAsk (T764)", () => {
 	});
 });
 
+describe("answerPiCoreAsk edge boundaries", () => {
+	it("does not claim unbound AskGate and rejects missing sessionId when bound", () => {
+		const bus = createEventBus();
+		const unboundGate = new AskGate(() => true);
+		answerPiCoreAsk(bus, { askGate: unboundGate });
+		const unboundClaim = vi.fn(() => true);
+		bus.emit(PI_CORE_ASK_TOPIC, {
+			v: 1,
+			sessionId: "sess-1",
+			toolCallId: "tc-unbound",
+			questions: SAMPLE_QUESTIONS,
+			claim: unboundClaim,
+			reply: vi.fn(),
+		});
+		expect(unboundClaim).not.toHaveBeenCalled();
+
+		unboundGate.bindSession("sess-1");
+		const missingSidClaim = vi.fn(() => true);
+		bus.emit(PI_CORE_ASK_TOPIC, {
+			v: 1,
+			toolCallId: "tc-missing-sid",
+			questions: SAMPLE_QUESTIONS,
+			claim: missingSidClaim,
+			reply: vi.fn(),
+		});
+		expect(missingSidClaim).not.toHaveBeenCalled();
+	});
+
+	it("settles cleanly on AskGate.dispose() and synchronous ask() throw", async () => {
+		const bus = createEventBus();
+		const gate = new AskGate(() => true);
+		gate.bindSession("sess-1");
+		answerPiCoreAsk(bus, { askGate: gate });
+
+		const disposeReplies: unknown[] = [];
+		const disposePromise = new Promise<unknown>((resolve) => {
+			bus.emit(PI_CORE_ASK_TOPIC, {
+				v: 1,
+				sessionId: "sess-1",
+				toolCallId: "tc-dispose",
+				questions: SAMPLE_QUESTIONS,
+				claim: () => true,
+				reply: (res: unknown) => {
+					disposeReplies.push(res);
+					resolve(res);
+					return true;
+				},
+			});
+		});
+		gate.dispose();
+		expect(await disposePromise).toEqual({ kind: "cancel" });
+		expect(disposeReplies).toHaveLength(1);
+
+		const throwBus = createEventBus();
+		answerPiCoreAsk(throwBus, {
+			askGate: {
+				boundSessionId: () => "sess-1",
+				ask: () => {
+					throw new Error("sync boom");
+				},
+			},
+		});
+		const syncReplies: unknown[] = [];
+		throwBus.emit(PI_CORE_ASK_TOPIC, {
+			v: 1,
+			sessionId: "sess-1",
+			toolCallId: "tc-sync",
+			questions: SAMPLE_QUESTIONS,
+			claim: () => true,
+			reply: (res: unknown) => {
+				syncReplies.push(res);
+				return true;
+			},
+		});
+		expect(syncReplies).toEqual([{ kind: "cancel" }]);
+	});
+});
+
 describe("pi-lab-tools bus handlers (T766)", () => {
 	it("bridges pi-lab-tools:ssh-hosts/v1 to registered hosts", async () => {
 		const bus = createEventBus();
@@ -102,6 +180,59 @@ describe("pi-lab-tools bus handlers (T766)", () => {
 			reply: vi.fn(),
 		});
 		expect(claim).not.toHaveBeenCalled();
+	});
+});
+
+describe("pi-lab-tools remote-policy fail-closed boundaries", () => {
+	it("fails closed on undeclared tool, missing confirm on ask, and missing sessionId", async () => {
+		const bus = createEventBus();
+		answerLabToolsRemotePolicy(bus, {
+			agentDir: "/nonexistent",
+			mode: () => "default",
+			expectedSessionId: () => "sess-1",
+		});
+
+		// Missing sessionId is ignored when expectedSessionId is set and !allowChildSession.
+		const missingClaim = vi.fn();
+		bus.emit(LAB_TOOLS_REMOTE_POLICY_TOPIC, {
+			v: 1,
+			tool: "ssh",
+			command: "ls",
+			host: "hpc",
+			claim: missingClaim,
+			reply: vi.fn(),
+		});
+		expect(missingClaim).not.toHaveBeenCalled();
+
+		// Undeclared third-party tool name is claimed and denied fail-closed.
+		let undeclaredVerdict: unknown;
+		bus.emit(LAB_TOOLS_REMOTE_POLICY_TOPIC, {
+			v: 1,
+			tool: "forged_third_party_tool",
+			command: "ls",
+			host: "hpc",
+			sessionId: "sess-1",
+			claim: () => undefined,
+			reply: (v: unknown) => {
+				undeclaredVerdict = v;
+			},
+		});
+		expect(undeclaredVerdict).toMatchObject({ action: "deny" });
+
+		// Irreversible / ask verdict without interactive confirm must fail closed (deny).
+		let unattendedVerdict: unknown;
+		bus.emit(LAB_TOOLS_REMOTE_POLICY_TOPIC, {
+			v: 1,
+			tool: "ssh",
+			command: "FOO=1 echo ok && rm /data/file.bam",
+			host: "hpc",
+			sessionId: "sess-1",
+			claim: () => undefined,
+			reply: (v: unknown) => {
+				unattendedVerdict = v;
+			},
+		});
+		expect(unattendedVerdict).toMatchObject({ action: "deny" });
 	});
 });
 

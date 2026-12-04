@@ -179,7 +179,10 @@ export async function spawnBotChildSession(
 		confirm,
 		getMode: () => effectiveMode,
 		irreversibleMode: () =>
-			(req.parentSessionId ? deps.parentMode?.(req.parentSessionId) : undefined) ?? effectiveMode,
+			effectiveMode === "fullAccess" &&
+			(!req.parentSessionId || deps.parentMode?.(req.parentSessionId) === "fullAccess")
+				? "fullAccess"
+				: "default",
 	});
 	const inlineFactories = placeFinalPermissionCheckLast([
 		permission.gate,

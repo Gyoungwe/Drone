@@ -287,7 +287,12 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 			markHandled: (id) => botService.handoffs.markHandled(id),
 		},
 	});
-	botService = new BotService(sessions.bots, sessions.models, dispatch);
+	botService = new BotService(
+		sessions.bots,
+		sessions.models,
+		dispatch,
+		(cwd) => sessions.projectTrust.store.get(cwd) ?? options.projectTrust === false,
+	);
 	return {
 		extensionCredentials: sessions.harness.credentials,
 		knowledgeRead: sessions.harness.knowledge,

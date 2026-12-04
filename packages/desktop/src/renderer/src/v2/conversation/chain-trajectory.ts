@@ -139,7 +139,7 @@ export function extractChainNodesFromRuns(
 			to: run.to ?? run.agent,
 			...(run.round ? { round: run.round } : {}),
 			...(run.verdict ? { verdict: run.verdict } : {}),
-			status: run.status,
+			status: asStatus(run.status, "done"),
 			...(run.handoffId ? { handoffId: run.handoffId } : {}),
 			...(run.task ? { task: run.task } : {}),
 		});

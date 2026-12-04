@@ -66,7 +66,7 @@ export class WaitRelayService {
 		const armed = store.listArmedWaits(this.deps.bots.agentDir());
 		for (const wait of armed) {
 			if (wait.eventTopic !== topic || this.firedIds.has(wait.id)) continue;
-			if (!store.matchWaitFilter(wait.matchFilter, payload)) continue;
+			if (!store.matchWaitFilter(wait, payload)) continue;
 			await this.fireWait(wait, `event:${topic}`);
 		}
 	}

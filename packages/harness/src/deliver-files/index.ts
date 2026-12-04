@@ -13,6 +13,7 @@ export const DELIVER_TOOL = "deliver_files" as const;
 export const MAX_DELIVERED_FILES = 12;
 export const DELIVERY_CHECK_CHANNEL = "drone:delivery-check/v1" as const;
 export const PI_BOTS_HANDOFF_QUERY_CHANNEL = "pi-bots:handoff.query/v1" as const;
+export const PI_BOTS_HANDOFF_VERIFY_CHANNEL = "pi-bots:handoff.verify/v1" as const;
 
 interface PiBotsHandoffQueryReply {
 	found?: boolean;
@@ -47,6 +48,19 @@ async function queryPiBotsReview(
 	return { claimed: true, value: (await replies[0]) as PiBotsHandoffQueryReply };
 }
 
+async function hasHostHandoffVerifier(events: Pick<EventBus, "emit"> | undefined): Promise<boolean> {
+	if (!events) return false;
+	let claimed = false;
+	const reply = Object.freeze((_value: unknown) => {
+		claimed = true;
+	});
+	events.emit(
+		PI_BOTS_HANDOFF_VERIFY_CHANNEL,
+		Object.freeze({ v: 1, handoffId: "", runId: "", payload: {}, signature: "", reply }),
+	);
+	return claimed;
+}
+
 async function checkReviewViaPiBots(
 	events: Pick<EventBus, "emit"> | undefined,
 	paths: readonly string[],
@@ -60,6 +74,7 @@ async function checkReviewViaPiBots(
 	if (analysisPaths.length === 0) return { ok: true };
 	const reviewed: Record<string, { independent: boolean }> = {};
 	let unsignedReview = false;
+	let hostVerifierPresent: boolean | undefined;
 	for (const filePath of analysisPaths) {
 		const query = await queryPiBotsReview(events, filePath);
 		if (!query.claimed) return { ok: true };
@@ -97,6 +112,13 @@ async function checkReviewViaPiBots(
 			}
 			reviewed[filePath] = { independent: true };
 		} else {
+			hostVerifierPresent ??= await hasHostHandoffVerifier(events);
+			if (hostVerifierPresent) {
+				return {
+					ok: false,
+					error: `deliver_files refused: review handoff for ${filePath} is unsigned, but this host requires signed reviews.`,
+				};
+			}
 			unsignedReview = true;
 			reviewed[filePath] = { independent: false };
 		}

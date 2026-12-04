@@ -26,15 +26,17 @@ function NeedsYouCard({
 }: {
 	item: ItemRecord;
 	busy: boolean;
-	onAnswer: (itemId: string, answer: string) => void;
+	onAnswer: (itemId: string, answer: string) => Promise<boolean>;
 }) {
 	const t = useT();
 	const [custom, setCustom] = useState("");
 	const openAsk = item.asks.find((ask) => !ask.answer) ?? item.asks.at(-1);
 	const submit = () => {
-		if (!custom.trim() || busy) return;
-		onAnswer(item.id, custom.trim());
-		setCustom("");
+		const trimmed = custom.trim();
+		if (!trimmed || busy) return;
+		void onAnswer(item.id, trimmed).then((ok) => {
+			if (ok) setCustom("");
+		});
 	};
 	return (
 		<article className="v2-item-card is-needs-you" data-testid="v2-item-needs-you" data-item-id={item.id}>
@@ -63,7 +65,7 @@ function NeedsYouCard({
 										disabled={busy}
 										className={`v2-item-opt${recommended ? " is-recommended" : ""}`}
 										data-testid={recommended ? "v2-item-opt-recommended" : "v2-item-opt"}
-										onClick={() => onAnswer(item.id, opt)}
+										onClick={() => void onAnswer(item.id, opt)}
 									>
 										<span>{opt}</span>
 										{recommended && <span className="v2-item-rec-tag">{t("home.items.recommended")}</span>}
@@ -145,6 +147,43 @@ function StatusItemCard({ item, waits }: { item: ItemRecord; waits: readonly Wai
 	);
 }
 
+function ItemsTabBar({
+	tab,
+	counts,
+	onSelect,
+}: {
+	tab: ItemsTab;
+	counts: { needsYou: number; active: number; done: number };
+	onSelect: (next: ItemsTab) => void;
+}) {
+	const t = useT();
+	const tabs: Array<{ id: ItemsTab; label: string; warn?: boolean }> = [
+		{
+			id: "needs_you",
+			label: t("home.items.tabNeedsYou", { count: counts.needsYou }),
+			warn: counts.needsYou > 0,
+		},
+		{ id: "active", label: t("home.items.tabActive", { count: counts.active }) },
+		{ id: "done", label: t("home.items.tabDone", { count: counts.done }) },
+	];
+	return (
+		<div className="v2-items-tabs" role="tablist">
+			{tabs.map((entry) => (
+				<button
+					key={entry.id}
+					type="button"
+					role="tab"
+					aria-selected={tab === entry.id}
+					className={`v2-items-tab${tab === entry.id ? " is-active" : ""}${entry.warn ? " has-warn" : ""}`}
+					onClick={() => onSelect(entry.id)}
+				>
+					{entry.label}
+				</button>
+			))}
+		</div>
+	);
+}
+
 /**
  * B3 主页「等你定 / 研究事项」聚合区块：
  * 有待定项或活跃事项时呈现极简细线卡片与分段筛选；完全无事项时安静收敛不渲染。
@@ -172,15 +211,18 @@ export function ItemsPanel() {
 
 	if (!loaded || items.length === 0) return null;
 
-	const handleAnswer = (itemId: string, answer: string) => {
-		void useItemsStore
+	const handleAnswer = (itemId: string, answer: string): Promise<boolean> =>
+		useItemsStore
 			.getState()
 			.answer(itemId, answer)
-			.then(() => pushToast("info", "home.items.answered"))
-			.catch((err) =>
-				pushToast("error", "home.items.answerFailed", err instanceof Error ? err.message : String(err)),
-			);
-	};
+			.then(() => {
+				pushToast("info", "home.items.answered");
+				return true;
+			})
+			.catch((err) => {
+				pushToast("error", "home.items.answerFailed", err instanceof Error ? err.message : String(err));
+				return false;
+			});
 
 	const visible = tab === "needs_you" ? grouped.needsYou : tab === "active" ? grouped.active : grouped.done;
 
@@ -188,35 +230,15 @@ export function ItemsPanel() {
 		<section className="v2-items-panel" data-testid="v2-items-panel" aria-label={t("home.items.title")}>
 			<header className="v2-items-head">
 				<span className="v2-items-heading">{t("home.items.title")}</span>
-				<div className="v2-items-tabs" role="tablist">
-					<button
-						type="button"
-						role="tab"
-						aria-selected={tab === "needs_you"}
-						className={`v2-items-tab${tab === "needs_you" ? " is-active" : ""}${grouped.needsYou.length > 0 ? " has-warn" : ""}`}
-						onClick={() => setTab("needs_you")}
-					>
-						{t("home.items.tabNeedsYou", { count: grouped.needsYou.length })}
-					</button>
-					<button
-						type="button"
-						role="tab"
-						aria-selected={tab === "active"}
-						className={`v2-items-tab${tab === "active" ? " is-active" : ""}`}
-						onClick={() => setTab("active")}
-					>
-						{t("home.items.tabActive", { count: grouped.active.length })}
-					</button>
-					<button
-						type="button"
-						role="tab"
-						aria-selected={tab === "done"}
-						className={`v2-items-tab${tab === "done" ? " is-active" : ""}`}
-						onClick={() => setTab("done")}
-					>
-						{t("home.items.tabDone", { count: grouped.done.length })}
-					</button>
-				</div>
+				<ItemsTabBar
+					tab={tab}
+					counts={{
+						needsYou: grouped.needsYou.length,
+						active: grouped.active.length,
+						done: grouped.done.length,
+					}}
+					onSelect={setTab}
+				/>
 			</header>
 			{visible.length === 0 ? (
 				<p className="v2-items-empty">{t("home.items.emptyTab")}</p>

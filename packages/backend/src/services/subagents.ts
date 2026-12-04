@@ -30,23 +30,7 @@ export class SubagentService implements SubagentServicePort {
 	async listAvailable(): Promise<SubagentInfo[]> {
 		if (!this.bots) return [];
 		try {
-			const store = await this.bots.store();
-			const bundled = this.bots.bundled();
-			const roster = store.readBotRoster({
-				cwd: this.defaultCwd,
-				projectTrusted: false,
-				agentDir: this.bots.agentDir(),
-				...(bundled
-					? {
-							bundledDirs: [
-								{
-									dir: bundled.dir,
-									protectedIds: ["main", "analysis", "knowledge", "literature", "review"],
-								},
-							],
-						}
-					: {}),
-			});
+			const roster = await this.bots.readRoster({ cwd: this.defaultCwd, projectTrusted: false });
 			return roster
 				.filter((bot) => bot.sourceKind !== "project")
 				.map((bot) => ({

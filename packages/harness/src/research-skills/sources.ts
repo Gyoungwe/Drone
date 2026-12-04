@@ -59,20 +59,35 @@ export function isPermissiveLicense(licenseText: string): boolean {
 	return PERMISSIVE_LICENSE_SET.has(licenseText);
 }
 
+function frontmatterBlock(text: string): string | null {
+	const normalized = text.replace(/\r\n/gu, "\n");
+	if (!normalized.startsWith("---\n")) return null;
+	const end = normalized.indexOf("\n---", 3);
+	if (end < 0) return null;
+	return normalized.slice(4, end);
+}
+
 /** Read one top-level scalar from SKILL.md YAML frontmatter without evaluating YAML. */
 export function frontmatterField(text: string, field: string): string | null {
-	if (!text.startsWith("---")) return null;
-	const end = text.indexOf("\n---", 3);
-	if (end < 0) return null;
+	const block = frontmatterBlock(text);
+	if (block === null) return null;
 	const escaped = field.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-	const match = new RegExp(`^${escaped}:[ \\t]*(.*?)[ \\t]*$`, "mu").exec(text.slice(3, end));
+	const match = new RegExp(`^${escaped}:[ \\t]*(.*?)[ \\t]*$`, "mu").exec(block);
 	const raw = match?.[1];
 	if (!raw || raw[0] === "|" || raw[0] === ">") return null;
 	const unquoted = raw.replace(/^["']|["']$/gu, "").trim();
 	return unquoted || null;
 }
 
-/** Frontmatter `license:` takes precedence; otherwise inherit the repository default license. */
+/**
+ * Frontmatter `license:` takes precedence; otherwise inherit the repository default license.
+ * If an explicit `license:` key is present in frontmatter but empty/multiline/unparseable,
+ * fail closed (return `""`) rather than inheriting a permissive default license.
+ */
 export function resolveSkillLicense(skillMarkdown: string, sourceDefaultLicense: string): string {
-	return frontmatterField(skillMarkdown, "license") ?? sourceDefaultLicense;
+	const block = frontmatterBlock(skillMarkdown);
+	if (block !== null && /^license:[ \t]*/mu.test(block)) {
+		return frontmatterField(skillMarkdown, "license") ?? "";
+	}
+	return sourceDefaultLicense;
 }

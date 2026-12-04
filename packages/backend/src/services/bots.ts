@@ -65,6 +65,7 @@ export class BotService implements BotServicePort {
 		private readonly bots: BotHostRuntime,
 		private readonly models: ModelOverrides,
 		readonly dispatch: DispatchServicePort,
+		private readonly projectTrusted?: (cwd: string) => boolean,
 	) {
 		this.handoffs = {
 			get: async (idOrRunId: string) => {
@@ -232,24 +233,8 @@ export class BotService implements BotServicePort {
 	}
 
 	private async readRoster(cwd?: string): Promise<PiBotsDefinition[]> {
-		const store = await this.bots.store();
-		const bundled = this.bots.bundled();
-		return store.readBotRoster({
-			cwd,
-			projectTrusted: Boolean(cwd),
-			agentDir: this.bots.agentDir(),
-			...(bundled
-				? {
-						bundledDirs: [
-							{
-								dir: bundled.dir,
-								protectedIds: ["main", "analysis", "knowledge", "literature", "review"],
-							},
-						],
-						verifyBundled: (bot) => this.bots.verifyBundled(bot.sourcePath, bot.sha256),
-					}
-				: {}),
-		});
+		const trusted = Boolean(cwd && (this.projectTrusted ? this.projectTrusted(cwd) : true));
+		return this.bots.readRoster({ cwd, projectTrusted: trusted });
 	}
 
 	private newPath(id: string): string {

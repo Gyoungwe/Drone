@@ -49,9 +49,16 @@ const isV1 = (raw: unknown): raw is BusPayload & { reply?: (value: unknown) => v
 function attachBundledVerify(bus: EventBus, bots: BotHostRuntime): () => void {
 	return bus.on(PI_BOTS_EVENTS.bundledVerify, (raw) => {
 		if (!isV1(raw) || typeof raw.reply !== "function") return;
-		const sourcePath = typeof raw.sourcePath === "string" ? raw.sourcePath : "";
+		const sourcePath =
+			typeof raw.path === "string" ? raw.path : typeof raw.sourcePath === "string" ? raw.sourcePath : "";
 		const sha256 = typeof raw.sha256 === "string" ? raw.sha256 : "";
-		raw.reply(bots.verifyBundled(sourcePath, sha256));
+		const res = bots.verifyBundled(sourcePath, sha256);
+		raw.reply({
+			verified: res.ok,
+			...(res.error ? { reason: res.error } : {}),
+			ok: res.ok,
+			...(res.error ? { error: res.error } : {}),
+		});
 	});
 }
 
@@ -67,7 +74,14 @@ function attachApprovalConfirm(bus: EventBus, deps: PiBotsHostDeps): () => void 
 		const prompt = typeof raw.prompt === "string" ? raw.prompt : "";
 		const verificationError = typeof raw.verificationError === "string" ? raw.verificationError : undefined;
 
-		if (sourcePath && sha256 && deps.bots.isConfirmed(sourcePath, sha256)) {
+		if (!sourcePath || !sha256) {
+			raw.reply({
+				approved: false,
+				reason: `invalid-confirmation-request: missing sourcePath or sha256 for bot "${botId}"`,
+			});
+			return;
+		}
+		if (deps.bots.isConfirmed(sourcePath, sha256)) {
 			raw.reply({ approved: true });
 			return;
 		}
@@ -94,10 +108,11 @@ function attachApprovalConfirm(bus: EventBus, deps: PiBotsHostDeps): () => void 
 			deps
 				.confirm(`Confirm first use of bot "${name}"`, message, {
 					kind: "bot-definition",
+					explicit: true,
 					sessionOnly: true,
 				})
 				.then((approved) => {
-					if (approved && sourcePath && sha256) deps.bots.confirm(sourcePath, sha256);
+					if (approved) deps.bots.confirm(sourcePath, sha256);
 					return approved ? { approved: true } : { approved: false, reason: `User declined bot "${botId}".` };
 				})
 				.catch((error: unknown) => ({
@@ -142,15 +157,29 @@ function attachSlotBridge(bus: EventBus, cwd: string): () => void {
 	});
 }
 
+function handoffSignPayload(raw: BusPayload): unknown {
+	if (raw.payload !== undefined) return raw.payload;
+	return {
+		id: raw.handoffId,
+		runId: raw.runId,
+		botId: raw.botId,
+		verdict: raw.verdict,
+		reviewedFiles: raw.reviewedFiles,
+	};
+}
+
 function attachHandoffSigning(bus: EventBus, bots: BotHostRuntime): (() => void)[] {
 	return [
 		bus.on(PI_BOTS_EVENTS.handoffSign, (raw) => {
 			if (!isV1(raw) || typeof raw.reply !== "function") return;
+			const payload = handoffSignPayload(raw);
 			raw.reply(
 				bots.signing.ready().then((available) => {
 					if (!available) return { signed: false };
-					const signature = bots.signing.signPayload(raw.payload);
-					return signature ? { signed: true, signature, signatureKeyId: "host-keychain" } : { signed: false };
+					const signature = bots.signing.signPayload(payload);
+					return signature
+						? { signed: true, signature, keyId: "host-keychain", signatureKeyId: "host-keychain" }
+						: { signed: false };
 				}),
 			);
 		}),
@@ -174,6 +203,7 @@ function attachSessionSpawn(bus: EventBus, deps: PiBotsHostDeps): () => void {
 		const runContext = (raw.runContext ?? {}) as {
 			depth?: unknown;
 			parentHasUser?: unknown;
+			background?: unknown;
 			bot?: { name?: unknown };
 		};
 		const botId = typeof raw.botId === "string" ? raw.botId : "bot";
@@ -191,8 +221,12 @@ function attachSessionSpawn(bus: EventBus, deps: PiBotsHostDeps): () => void {
 			: [];
 		const model = typeof raw.model === "string" ? raw.model : undefined;
 		const parentSessionId = typeof raw.parentSessionId === "string" ? raw.parentSessionId : undefined;
-		const depth = typeof runContext.depth === "number" ? runContext.depth : 1;
-		const parentHasUser = runContext.parentHasUser === true;
+		const depth =
+			typeof runContext.depth === "number" && Number.isInteger(runContext.depth) && runContext.depth >= 1
+				? runContext.depth
+				: 2;
+		const isBackground = raw.background === true || runContext.background === true;
+		const parentHasUser = runContext.parentHasUser === true && !isBackground && Boolean(deps.gate);
 		const permission = raw.permission === "full" ? "full" : "ask";
 
 		raw.reply(

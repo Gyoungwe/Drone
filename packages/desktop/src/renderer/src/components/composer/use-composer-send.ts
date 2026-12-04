@@ -71,6 +71,7 @@ export async function ensureActiveSession(): Promise<string | null> {
 export function useComposerSend(options: UseComposerSendOptions) {
 	const t = useT();
 	const [sending, setSending] = useState(false);
+	const sendingRef = useRef(false);
 	const [error, setErrorState] = useState<UiError | null>(null);
 	const [feedback, setFeedback] = useState<{ message: string; tone: "info" | "warn" } | null>(null);
 	const feedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -138,7 +139,7 @@ export function useComposerSend(options: UseComposerSendOptions) {
 	 */
 	const dispatchToSubagent = async (agent: string) => {
 		const { text, images, attachments, quotes, activeSessionId } = options;
-		if (sending) return;
+		if (sending || sendingRef.current) return;
 		const task = subagentTaskText({ text, attachments, quotes });
 		if (!task) {
 			showFeedback(t("composer.subagentTaskRequired", { agent }), "warn");
@@ -148,39 +149,48 @@ export function useComposerSend(options: UseComposerSendOptions) {
 			showFeedback(t("composer.subagentNoImages"), "warn");
 			return;
 		}
-		const trustCwd = sendTargetCwd(activeSessionId);
-		if (!(await confirmTrustBeforeSend(trustCwd))) return;
-		const sessionId =
-			!activeSessionId || isDraftSessionId(activeSessionId) ? await ensureSession() : activeSessionId;
-		if (!sessionId) {
-			showFeedback(t("composer.subagentNoSession"), "warn");
-			return;
-		}
 		const matched = useBotsStore
 			.getState()
 			.rows.find((row) => row.bot.id === agent || row.bot.name === agent)?.bot;
-		const botRef = matched?.id ?? agent;
-		setSending(true);
-		setError(null);
-		options.setText("");
-		options.setSubagent(null);
-		options.setAttachments([]);
-		options.setQuotes([]);
+		const botRef = (matched?.id ?? agent).trim();
+		if (!botRef || /\s/u.test(botRef)) {
+			setError(t("panel.subagents.dispatchFailed", { error: `Invalid bot target: ${agent}` }));
+			return;
+		}
+		sendingRef.current = true;
 		try {
-			const ids = newPromptIds();
-			const receipt = await getPi().prompt(sessionId, `/bot ask ${botRef} ${task}`, [], ids);
-			if (!receiptMatches(receipt, ids)) console.warn("[prompt] receipt id mismatch", ids, receipt);
-			showFeedback(t("composer.subagentDispatched", { agent }));
-		} catch (err) {
-			setError(
-				t("panel.subagents.dispatchFailed", { error: err instanceof Error ? err.message : String(err) }),
-			);
-			options.setSubagent(agent);
-			options.setAttachments(attachments);
-			options.setQuotes(quotes);
-			if (text.trim()) options.setText(text);
+			const trustCwd = sendTargetCwd(activeSessionId);
+			if (!(await confirmTrustBeforeSend(trustCwd))) return;
+			const sessionId =
+				!activeSessionId || isDraftSessionId(activeSessionId) ? await ensureSession() : activeSessionId;
+			if (!sessionId) {
+				showFeedback(t("composer.subagentNoSession"), "warn");
+				return;
+			}
+			setSending(true);
+			setError(null);
+			options.setText("");
+			options.setSubagent(null);
+			options.setAttachments([]);
+			options.setQuotes([]);
+			try {
+				const ids = newPromptIds();
+				const receipt = await getPi().prompt(sessionId, `/bot ask ${botRef} ${task}`, [], ids);
+				if (!receiptMatches(receipt, ids)) console.warn("[prompt] receipt id mismatch", ids, receipt);
+				showFeedback(t("composer.subagentDispatched", { agent }));
+			} catch (err) {
+				setError(
+					t("panel.subagents.dispatchFailed", { error: err instanceof Error ? err.message : String(err) }),
+				);
+				options.setSubagent(agent);
+				options.setAttachments(attachments);
+				options.setQuotes(quotes);
+				if (text.trim()) options.setText(text);
+			} finally {
+				setSending(false);
+			}
 		} finally {
-			setSending(false);
+			sendingRef.current = false;
 		}
 	};
 

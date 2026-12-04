@@ -11,7 +11,11 @@ import {
 	registerCandidateAdopt,
 	registerHarnessAgentsDir,
 } from "../src/bots/index.ts";
-import { makeDeliverFilesTool, PI_BOTS_HANDOFF_QUERY_CHANNEL } from "../src/deliver-files/index.ts";
+import {
+	makeDeliverFilesTool,
+	PI_BOTS_HANDOFF_QUERY_CHANNEL,
+	PI_BOTS_HANDOFF_VERIFY_CHANNEL,
+} from "../src/deliver-files/index.ts";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -45,7 +49,7 @@ it("replies once to pi-bots:agents.dirs/v1 with harness agents dir and protected
 	registerHarnessAgentsDir(pi); // deduped
 	const replies: unknown[] = [];
 	events.emit(AGENTS_DIRS_EVENT, { v: 1, reply: (val: unknown) => replies.push(val) });
-	expect(replies).toEqual([{ dir: HARNESS_AGENTS_DIR, protectedIds: [...PROTECTED_BOT_IDS] }]);
+	expect(replies).toEqual([{ dirs: [HARNESS_AGENTS_DIR], protectedIds: [...PROTECTED_BOT_IDS] }]);
 });
 
 it("handles pi-bots:candidate.adopt/v1 for note, wiki, and structured zotero candidates", async () => {
@@ -131,4 +135,24 @@ it("allows plain-Pi unsigned review pass with annotation and refuses invalid hos
 			note: "signature-mismatch",
 		}),
 	).rejects.toThrow(/signature.*invalid/i);
+
+	// When a host handoff verifier is attached on the bus, unsigned review handoffs MUST be refused.
+	const hostBus = createEventBus();
+	hostBus.on(PI_BOTS_HANDOFF_QUERY_CHANNEL, (raw) => {
+		(raw as { reply?: (v: unknown) => void }).reply?.({
+			found: true,
+			handoff: { id: "ho-forged", bundledReview: true, verdict: "pass" },
+			signed: false,
+			filesUnchanged: true,
+			changedFiles: [],
+		});
+	});
+	hostBus.on(PI_BOTS_HANDOFF_VERIFY_CHANNEL, (raw) => {
+		(raw as { reply?: (v: unknown) => void }).reply?.({ valid: false, reason: "signature-mismatch" });
+	});
+	await expect(
+		makeDeliverFilesTool(hostBus).execute("tc-2", { files: [{ path: resultFile }] }, undefined, undefined, {
+			cwd,
+		} as never),
+	).rejects.toThrow(/unsigned.*requires signed reviews/i);
 });

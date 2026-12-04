@@ -15,7 +15,7 @@ vi.mock("../../api", () => ({
 
 import { HandoffReportBlock } from "../../components/bots/HandoffReport";
 import { ChainTrajectorySection } from "./ChainTrajectorySection";
-import { extractChainNodes } from "./chain-trajectory";
+import { extractChainNodes, orderChainNodes } from "./chain-trajectory";
 import type { ProcessStep } from "./process-model";
 
 afterEach(() => cleanup());
@@ -132,5 +132,22 @@ describe("B2b chain-trajectory & HandoffReport.steps", () => {
 		expect(screen.getByTestId("handoff-report-steps")).toBeTruthy();
 		expect(screen.getAllByTestId("handoff-step-row")).toHaveLength(2);
 		expect(screen.getByTestId("handoff-steps-incomplete").textContent).toContain("#3");
+	});
+
+	it("converges safely on cyclic parentRunId, orphan nodes, and unknown status", () => {
+		const ordered = orderChainNodes([
+			{ id: "a", runId: "a", parentRunId: "b", from: "main", to: "analysis", status: "done" },
+			{ id: "b", runId: "b", parentRunId: "a", from: "analysis", to: "review", status: "done" },
+			{
+				id: "orphan",
+				runId: "orphan",
+				parentRunId: "missing",
+				from: "main",
+				to: "literature",
+				status: "done",
+			},
+		]);
+		expect(ordered.map((n) => n.runId).sort()).toEqual(["a", "b", "orphan"]);
+		expect(ordered.find((n) => n.runId === "orphan")?.depth).toBe(0);
 	});
 });

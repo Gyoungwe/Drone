@@ -165,8 +165,12 @@ export function createHostEventBus(
 	if (deps.listSshHosts) answerLabToolsSshHosts(bus, deps.listSshHosts);
 	answerLabToolsRemotePolicy(bus, {
 		agentDir: getAgentDir(),
-		mode: (sessionId) => (sessionId && deps.parentMode?.(sessionId)) || bridge?.modeRef?.current || "default",
+		mode: (sessionId) => {
+			const bound = bridge?.askGate?.boundSessionId?.();
+			return bound && sessionId === bound ? (bridge?.modeRef?.current ?? "default") : "default";
+		},
 		expectedSessionId: () => bridge?.askGate?.boundSessionId?.() || undefined,
+		allowChildSession: true,
 		confirm: bridge?.confirm,
 	});
 	deps.onEventBusCreated?.(cwd, bus);

@@ -1,13 +1,15 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createEventBus } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, it } from "vitest";
 import { bundledDigest } from "../bots/catalog";
 import { BotHostRuntime } from "../bots/host-runtime";
+import { WaitRelayService } from "../dispatch/wait-relay";
 import { readBundledExtensions } from "../extensions/bundled";
 import { attachPiBotsHostListeners, PI_BOTS_EVENTS } from "../extensions/pi-bots-host";
 import { PiBotsStoreLoader } from "../extensions/pi-bots-store";
+import { PermissionGate } from "../permissions/gate";
 import { resolveChildPermissionMode } from "../tools/subagent/runner";
 
 const roots: string[] = [];
@@ -58,12 +60,36 @@ it("verifies bundled digests, enforces approval confirmation, and bridges slots"
 		getSubagentModel: async () => undefined,
 		projectTrusted: () => true,
 	});
-	expect(await request(bus, PI_BOTS_EVENTS.bundledVerify, { sourcePath: botFile, sha256: digest })).toEqual({
+	expect(await request(bus, PI_BOTS_EVENTS.bundledVerify, { path: botFile, sha256: digest })).toEqual({
+		verified: true,
 		ok: true,
 	});
 	expect(
-		await request(bus, PI_BOTS_EVENTS.bundledVerify, { sourcePath: botFile, sha256: "0".repeat(64) }),
-	).toMatchObject({ ok: false });
+		await request(bus, PI_BOTS_EVENTS.bundledVerify, { path: botFile, sha256: "0".repeat(64) }),
+	).toMatchObject({ verified: false, ok: false });
+	// Path traversal and symlink escape fail closed even with a valid digest.
+	expect(
+		await request(bus, PI_BOTS_EVENTS.bundledVerify, {
+			path: join(dir, "..", "outside.md"),
+			sha256: digest,
+		}),
+	).toMatchObject({ verified: false, ok: false });
+	const outsideDir = makeTempDir();
+	const outsideFile = join(outsideDir, "escaped.md");
+	writeFileSync(outsideFile, content);
+	const symlinkBot = join(dir, "analysis.md");
+	symlinkSync(outsideFile, symlinkBot);
+	const botsWithSymlink = new BotHostRuntime({
+		agentDir: () => dir,
+		bundled: () => ({ dir, digests: { "analysis.md": digest, "review.md": digest } }),
+	});
+	expect(botsWithSymlink.verifyBundled(symlinkBot, digest)).toMatchObject({ ok: false });
+	// 1-byte tamper on disk fails closed even if caller passes old digest.
+	writeFileSync(botFile, `${content} `);
+	expect(await request(bus, PI_BOTS_EVENTS.bundledVerify, { path: botFile, sha256: digest })).toMatchObject({
+		verified: false,
+		ok: false,
+	});
 	expect(
 		await request(bus, PI_BOTS_EVENTS.approvalConfirm, {
 			botId: "custom",
@@ -108,11 +134,21 @@ it("signs and verifies handoff payloads via host keychain", async () => {
 		projectTrusted: () => true,
 	});
 	const payload = { id: "ho-1", runId: "r1", botId: "review", verdict: "pass", reviewedFiles: [] };
-	const signed = (await request(bus, PI_BOTS_EVENTS.handoffSign, { payload })) as {
+	// Test real @gyoungwe/pi-bots flat handoff.sign/v1 payload shape -> verifies via handoff.verify/v1 payload!
+	const signed = (await request(bus, PI_BOTS_EVENTS.handoffSign, {
+		handoffId: payload.id,
+		runId: payload.runId,
+		botId: payload.botId,
+		verdict: payload.verdict,
+		isReview: true,
+		reviewedFiles: payload.reviewedFiles,
+	})) as {
 		signed: boolean;
 		signature?: string;
+		keyId?: string;
 	};
 	expect(signed.signed).toBe(true);
+	expect(signed.keyId).toBe("host-keychain");
 	expect(await request(bus, PI_BOTS_EVENTS.handoffVerify, { payload, signature: signed.signature })).toEqual({
 		valid: true,
 	});
@@ -125,7 +161,81 @@ it("signs and verifies handoff payloads via host keychain", async () => {
 	detach();
 });
 
-it("loads staged @gyoungwe/pi-bots/store dynamically", async () => {
+it("enforces explicit confirmation on approval.confirm/v1 (unattended fail-closed & no same-title bypass)", async () => {
+	const dir = makeTempDir();
+	const bots = new BotHostRuntime({ agentDir: () => dir });
+	const seenMetas: Array<{ explicit?: boolean; kind?: string }> = [];
+	// Gate with canAsk() === false simulates unattended/background run.
+	const unattended = new PermissionGate(
+		() => {
+			throw new Error("must not prompt when canAsk is false");
+		},
+		undefined,
+		() => false,
+	);
+	const bus1 = createEventBus();
+	attachPiBotsHostListeners(bus1, {
+		bots,
+		cwd: dir,
+		getModelRuntime: async () => ({}) as never,
+		getSubagentModel: async () => undefined,
+		projectTrusted: () => true,
+		confirm: (title, msg, meta) => {
+			seenMetas.push(meta ?? {});
+			return unattended.confirm(title, msg, meta);
+		},
+	});
+	const res1 = await request(bus1, PI_BOTS_EVENTS.approvalConfirm, {
+		botId: "custom",
+		name: "Helper",
+		sourcePath: join(dir, "custom.md"),
+		sourceKind: "user",
+		sha256: "a".repeat(64),
+		tools: ["read"],
+		prompt: "Hello",
+	});
+	expect(res1).toMatchObject({ approved: false });
+	expect(seenMetas[0]).toMatchObject({ kind: "bot-definition", explicit: true });
+
+	// Interactive gate: even if user clicked allowSession on first digest, modified sha256 MUST re-prompt!
+	let promptCount = 0;
+	const interactive = new PermissionGate((req) => {
+		promptCount += 1;
+		interactive.respond(req.id, promptCount === 1 ? "allowSession" : "deny");
+	});
+	const bus2 = createEventBus();
+	attachPiBotsHostListeners(bus2, {
+		bots,
+		cwd: dir,
+		getModelRuntime: async () => ({}) as never,
+		getSubagentModel: async () => undefined,
+		projectTrusted: () => true,
+		confirm: (title, msg, meta) => interactive.confirm(title, msg, meta),
+	});
+	const first = await request(bus2, PI_BOTS_EVENTS.approvalConfirm, {
+		botId: "custom",
+		name: "Helper",
+		sourcePath: join(dir, "custom.md"),
+		sourceKind: "user",
+		sha256: "b".repeat(64),
+		tools: ["read"],
+		prompt: "v1",
+	});
+	expect(first).toEqual({ approved: true });
+	const tampered = await request(bus2, PI_BOTS_EVENTS.approvalConfirm, {
+		botId: "custom",
+		name: "Helper",
+		sourcePath: join(dir, "custom.md"),
+		sourceKind: "user",
+		sha256: "c".repeat(64),
+		tools: ["read"],
+		prompt: "v2 tampered",
+	});
+	expect(tampered).toMatchObject({ approved: false });
+	expect(promptCount).toBe(2);
+});
+
+it("loads staged @gyoungwe/pi-bots/store dynamically, discovers verified bundled bots, and filters waits", async () => {
 	const extModules = resolve(import.meta.dirname, "../../../desktop/extension-packages/node_modules");
 	const packages = readBundledExtensions([extModules]);
 	const loader = new PiBotsStoreLoader(() => packages.find((pkg) => pkg.key === "pi-bots"));
@@ -134,4 +244,53 @@ it("loads staged @gyoungwe/pi-bots/store dynamically", async () => {
 	expect(typeof store.readItems).toBe("function");
 	expect(typeof store.listArmedWaits).toBe("function");
 	expect(store.BOT_PROPOSAL_CUSTOM_TYPE).toBe("pi-bots:proposal");
+
+	// Verify BotHostRuntime.readRoster discovers bundled bots via extraBundledDirs and verifies digests.
+	const dir = makeTempDir();
+	const bundledDir = makeTempDir();
+	const reviewText = "---\nid: review\nname: review\ncalls: []\n---\nReview.\n";
+	writeFileSync(join(bundledDir, "review.md"), reviewText);
+	const bots = new BotHostRuntime({
+		agentDir: () => dir,
+		bundled: () => ({ dir: bundledDir, digests: { "review.md": bundledDigest(reviewText) } }),
+		piBots: loader,
+	});
+	const roster = await bots.readRoster({ projectTrusted: false });
+	expect(roster.find((b) => b.id === "review")).toMatchObject({ bundled: true, bundledVerified: true });
+
+	// Verify WaitRelayService passes the WaitRecord (not wait.matchFilter) to store.matchWaitFilter.
+	const woken: string[] = [];
+	const waitStore = {
+		...store,
+		listArmedWaits: () => [
+			{
+				id: "w-match",
+				botId: "analysis",
+				eventTopic: "compute.job_finished" as const,
+				matchFilter: { jobId: "job-1" },
+				prompt: "check",
+				once: true as const,
+				status: "armed" as const,
+				createdAt: new Date().toISOString(),
+			},
+			{
+				id: "w-other",
+				botId: "analysis",
+				eventTopic: "compute.job_finished" as const,
+				matchFilter: { jobId: "job-2" },
+				prompt: "check",
+				once: true as const,
+				status: "armed" as const,
+				createdAt: new Date().toISOString(),
+			},
+		],
+	};
+	const relay = new WaitRelayService({
+		bots: new BotHostRuntime({ agentDir: () => dir, piBots: { store: async () => waitStore } }),
+		wakeBot: async (w) => {
+			woken.push(w.id);
+		},
+	});
+	await relay.emitInternalEvent("compute.job_finished", { jobId: "job-1", status: "succeeded" });
+	expect(woken).toEqual(["w-match"]);
 });

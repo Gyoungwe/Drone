@@ -12,6 +12,7 @@ import {
 export const MAX_EXTRACTED_BYTES = 150 * 1024 * 1024;
 export const MAX_SINGLE_FILE_BYTES = 32 * 1024 * 1024;
 const MAX_SKILL_MD_BYTES = 2 * 1024 * 1024;
+const MAX_META_BYTES = 1 * 1024 * 1024;
 
 export interface DiscoveredSkill {
 	name: string;
@@ -41,40 +42,75 @@ interface TarParserState {
 	chunks: Buffer[];
 	paxPath: string | null;
 	gnuPath: string | null;
+	eof: boolean;
 }
 
 export function safeRelativePath(raw: string): string | null {
-	if (!raw || raw.startsWith("/") || raw.includes("\\") || raw.includes(":")) return null;
+	if (!raw || raw.startsWith("/") || raw.includes("\\") || raw.includes(":") || raw.includes("\0"))
+		return null;
 	const parts = raw.split("/").filter((part) => part.length > 0);
 	if (!parts.length || parts.some((part) => part === "." || part === "..")) return null;
 	return parts.join("/");
 }
 
 export function archiveRelativePath(raw: string): string | null {
-	if (!raw || raw.startsWith("/") || raw.includes("\\") || raw.includes(":")) return null;
+	if (!raw || raw.startsWith("/") || raw.includes("\\") || raw.includes(":") || raw.includes("\0"))
+		return null;
 	const parts = raw.replace(/\/+$/u, "").split("/");
 	if (parts.some((part) => !part || part === "." || part === "..") || parts.length < 2) return null;
 	return safeRelativePath(parts.slice(1).join("/"));
 }
 
+const hasHiddenSegment = (rel: string): boolean => rel.split("/").some((part) => part.startsWith("."));
+
 function tarString(header: Buffer, start: number, end: number): string {
 	return header.subarray(start, end).toString("utf8").replace(/\0.*$/u, "");
 }
 
+function validateTarChecksum(header: Buffer): void {
+	const raw = tarString(header, 148, 156).trim();
+	if (!raw || !/^[0-7]+$/u.test(raw)) {
+		throw new Error("Malformed tar header: invalid checksum field");
+	}
+	const expected = Number.parseInt(raw, 8);
+	let unsignedSum = 0;
+	let signedSum = 0;
+	for (let i = 0; i < 512; i++) {
+		const byte = i >= 148 && i < 156 ? 0x20 : (header[i] ?? 0);
+		unsignedSum += byte;
+		signedSum += byte > 127 ? byte - 256 : byte;
+	}
+	if (expected !== unsignedSum && expected !== signedSum) {
+		throw new Error("Malformed tar header: checksum mismatch");
+	}
+}
+
 function tarSize(header: Buffer): number {
 	const text = tarString(header, 124, 136).trim().replace(/\0/gu, "");
-	return text ? Number.parseInt(text, 8) : 0;
+	if (!text) return 0;
+	if (!/^[0-7]+$/u.test(text)) {
+		throw new Error(`Malformed tar header: invalid octal size "${text}"`);
+	}
+	const parsed = Number.parseInt(text, 8);
+	if (!Number.isSafeInteger(parsed) || parsed < 0) {
+		throw new Error("Malformed tar header: size out of range");
+	}
+	return parsed;
 }
 
 function parsePaxPath(payload: Buffer): string | null {
-	const text = payload.toString("utf8");
 	let offset = 0;
-	while (offset < text.length) {
-		const space = text.indexOf(" ", offset);
+	while (offset < payload.length) {
+		const space = payload.indexOf(0x20, offset);
 		if (space < 0) break;
-		const len = Number.parseInt(text.slice(offset, space), 10);
-		if (!Number.isFinite(len) || len <= 0) break;
-		const record = text.slice(space + 1, offset + len).replace(/\n$/u, "");
+		const lenText = payload.subarray(offset, space).toString("ascii");
+		if (!/^\d+$/u.test(lenText)) break;
+		const len = Number.parseInt(lenText, 10);
+		if (!Number.isSafeInteger(len) || len <= space - offset || offset + len > payload.length) break;
+		const record = payload
+			.subarray(space + 1, offset + len)
+			.toString("utf8")
+			.replace(/\n$/u, "");
 		if (record.startsWith("path=")) return record.slice(5);
 		offset += len;
 	}
@@ -120,9 +156,11 @@ async function consumeTarHeader(
 	onEntry: (entry: TarEntry, body: Buffer | null) => Promise<void> | void,
 ): Promise<boolean> {
 	if (header.every((byte) => byte === 0)) {
+		state.eof = true;
 		state.buffer = Buffer.alloc(0);
 		return false;
 	}
+	validateTarChecksum(header);
 	const typeFlag = header[156] ?? 0;
 	const size = tarSize(header);
 	state.currentSize = size;
@@ -130,6 +168,9 @@ async function consumeTarHeader(
 	state.padding = 0;
 	state.chunks = [];
 	if (isMetadataType(typeFlag)) {
+		if (size > MAX_META_BYTES) {
+			throw new Error("Malformed tar header: extended metadata exceeds size limit");
+		}
 		state.metaType = typeFlag;
 		state.entry = null;
 		state.collectBody = false;
@@ -139,7 +180,13 @@ async function consumeTarHeader(
 	const rawPath = headerRawPath(header, state.paxPath, state.gnuPath);
 	state.paxPath = null;
 	state.gnuPath = null;
-	if (rawPath.startsWith("/") || rawPath.includes("\\") || rawPath.includes(":") || rawPath.includes("..")) {
+	if (
+		rawPath.startsWith("/") ||
+		rawPath.includes("\\") ||
+		rawPath.includes(":") ||
+		rawPath.includes("\0") ||
+		rawPath.includes("..")
+	) {
 		throw new Error(`Unsafe archive path: ${rawPath}`);
 	}
 	const relativePath = archiveRelativePath(rawPath);
@@ -160,7 +207,7 @@ async function drainTarBuffer(
 	shouldReadBody: (entry: TarEntry) => boolean,
 	onEntry: (entry: TarEntry, body: Buffer | null) => Promise<void> | void,
 ): Promise<void> {
-	while (true) {
+	while (!state.eof) {
 		if (state.remaining > 0) {
 			const take = Math.min(state.remaining, state.buffer.length);
 			if (!take) break;
@@ -204,11 +251,16 @@ async function streamTarEntries(
 		chunks: [],
 		paxPath: null,
 		gnuPath: null,
+		eof: false,
 	};
 	const stream = createReadStream(archivePath).pipe(createGunzip());
 	for await (const chunk of stream) {
+		if (state.eof) continue;
 		state.buffer = Buffer.concat([state.buffer, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)]);
 		await drainTarBuffer(state, shouldReadBody, onEntry);
+	}
+	if (state.remaining > 0 || state.metaType !== null || state.buffer.length > 0) {
+		throw new Error("Malformed tar archive: unexpected end of stream");
 	}
 	await finishTarBody(state, onEntry);
 }
@@ -231,6 +283,9 @@ export async function scanArchiveSkills(
 		archivePath,
 		(entry) => {
 			if (!isSkillMarkdownPath(entry.relativePath)) return false;
+			if (hasHiddenSegment(entry.relativePath)) {
+				throw new Error(`${source.id}: hidden skill path refused (${entry.relativePath})`);
+			}
 			if (entry.size > MAX_SKILL_MD_BYTES) {
 				throw new Error(`${source.id}: SKILL.md exceeds size limit (${entry.relativePath})`);
 			}
@@ -238,6 +293,9 @@ export async function scanArchiveSkills(
 		},
 		(entry, body) => {
 			if (!isSkillMarkdownPath(entry.relativePath)) return;
+			if (hasHiddenSegment(entry.relativePath)) {
+				throw new Error(`${source.id}: hidden skill path refused (${entry.relativePath})`);
+			}
 			if (!isRegularType(entry.typeFlag)) {
 				throw new Error(`${source.id}: non-regular SKILL.md refused (${entry.relativePath})`);
 			}
@@ -272,13 +330,23 @@ export async function extractAllowedPack(
 		archivePath,
 		(entry) => {
 			if (!matches(entry.relativePath)) return false;
+			if (hasHiddenSegment(entry.relativePath)) {
+				throw new Error(`${source.id}: hidden archive path refused (${entry.relativePath})`);
+			}
 			if (entry.size > MAX_SINGLE_FILE_BYTES) {
 				throw new Error(`${source.id}: archive file exceeds 32 MB limit (${entry.relativePath})`);
+			}
+			if (extractedBytes + entry.size > MAX_EXTRACTED_BYTES) {
+				throw new Error(`${source.id}: extracted files exceed size limit`);
 			}
 			return true;
 		},
 		async (entry, body) => {
-			if (!matches(entry.relativePath) || isDirectoryType(entry.typeFlag)) return;
+			if (!matches(entry.relativePath)) return;
+			if (hasHiddenSegment(entry.relativePath)) {
+				throw new Error(`${source.id}: hidden archive path refused (${entry.relativePath})`);
+			}
+			if (isDirectoryType(entry.typeFlag)) return;
 			if (!isRegularType(entry.typeFlag)) {
 				throw new Error(`${source.id}: non-regular file refused (${entry.relativePath})`);
 			}

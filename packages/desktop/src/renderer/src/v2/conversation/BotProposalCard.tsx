@@ -1,5 +1,5 @@
 import type { BotDetail, BotProposalDetails } from "@drone/shared";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { getPi } from "../../api";
 import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { useT } from "../../i18n";
@@ -98,26 +98,28 @@ export function BotProposalCard({ details }: { details: BotProposalDetails }) {
 	const { draft, conflicts, markdown } = details;
 	const [showPreview, setShowPreview] = useState(false);
 	const [creating, setCreating] = useState(false);
+	const creatingRef = useRef(false);
 	const [created, setCreated] = useState<BotDetail | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const hasConflict = conflicts.length > 0;
 
 	const handleCreate = async () => {
-		if (creating || created) return;
-		let overwrite = false;
-		if (hasConflict) {
-			const ok = await askConfirm({
-				title: t("bots.v2.proposal.overwriteTitle", { name: draft.name }),
-				body: t("bots.v2.proposal.overwriteBody", { conflicts: conflicts.join("、") }),
-				confirmLabel: t("bots.v2.proposal.overwriteConfirm"),
-				danger: true,
-			});
-			if (!ok) return;
-			overwrite = true;
-		}
+		if (creating || creatingRef.current || created) return;
+		creatingRef.current = true;
 		setCreating(true);
 		setError(null);
 		try {
+			let overwrite = false;
+			if (hasConflict) {
+				const ok = await askConfirm({
+					title: t("bots.v2.proposal.overwriteTitle", { name: draft.name }),
+					body: t("bots.v2.proposal.overwriteBody", { conflicts: conflicts.join("、") }),
+					confirmLabel: t("bots.v2.proposal.overwriteConfirm"),
+					danger: true,
+				});
+				if (!ok) return;
+				overwrite = true;
+			}
 			const saved = await getPi().createBotFromProposal({ draft, overwrite });
 			setCreated(saved);
 			await useBotsStore.getState().load(cwd);
@@ -127,6 +129,7 @@ export function BotProposalCard({ details }: { details: BotProposalDetails }) {
 			setError(msg);
 			pushToast("error", "bots.v2.failed", msg);
 		} finally {
+			creatingRef.current = false;
 			setCreating(false);
 		}
 	};

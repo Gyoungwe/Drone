@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 const RESEARCH_KEY = "pi-research";
@@ -48,9 +48,11 @@ export async function writeSearchModel(agentDir: string, modelRef: string | null
 		if (!isPlainObject(parsed)) throw new Error("Refusing to overwrite non-object settings.json");
 		existing = { ...parsed };
 	}
-	const prevSection = isPlainObject(existing[RESEARCH_KEY])
-		? { ...(existing[RESEARCH_KEY] as Record<string, unknown>) }
-		: {};
+	const rawSection = existing[RESEARCH_KEY];
+	if (rawSection !== undefined && !isPlainObject(rawSection)) {
+		throw new Error(`Refusing to overwrite non-object "${RESEARCH_KEY}" section in settings.json`);
+	}
+	const prevSection = rawSection ? { ...rawSection } : {};
 	if (clean) {
 		prevSection.searchModel = clean;
 		existing[RESEARCH_KEY] = prevSection;
@@ -62,8 +64,13 @@ export async function writeSearchModel(agentDir: string, modelRef: string | null
 	const serialized = `${JSON.stringify(existing, null, 2)}\n`;
 	await mkdir(dirname(path), { recursive: true });
 	const tmp = `${path}.${process.pid}.${randomUUID()}.tmp`;
-	await writeFile(tmp, serialized, "utf8");
-	await rename(tmp, path);
+	try {
+		await writeFile(tmp, serialized, "utf8");
+		await rename(tmp, path);
+	} catch (error) {
+		await rm(tmp, { force: true }).catch(() => undefined);
+		throw error;
+	}
 	const readback = await readFile(path, "utf8");
 	if (readback !== serialized) throw new Error(`settings.json write did not read back: ${path}`);
 	return clean || null;

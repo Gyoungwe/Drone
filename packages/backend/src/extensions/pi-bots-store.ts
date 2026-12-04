@@ -229,11 +229,11 @@ export interface PiBotsStorePaths {
 }
 
 export interface PiBotsRosterOptions {
-	cwd?: string;
-	projectTrusted?: boolean;
+	cwd: string;
+	projectTrusted: boolean;
 	agentDir?: string;
-	bundledDirs?: readonly { dir: string; protectedIds?: readonly string[] }[];
-	verifyBundled?: (bot: PiBotsDefinition) => { ok: boolean; error?: string };
+	extraBundledDirs?: string[];
+	protectedIds?: string[];
 }
 
 export interface PiBotsHandoffFilter {
@@ -286,7 +286,7 @@ export interface PiBotsStoreLibrary {
 	readWaits(filter?: PiBotsWaitFilter, agentDir?: string): PiBotsWaitRecord[];
 	readWait(id: string, agentDir?: string): PiBotsWaitRecord | undefined;
 	listArmedWaits(agentDir?: string): PiBotsWaitRecord[];
-	matchWaitFilter(filter: Record<string, string> | undefined, payload: Record<string, unknown>): boolean;
+	matchWaitFilter(wait: PiBotsWaitRecord, payload: Record<string, unknown>): boolean;
 	getPiBotsPaths(agentDir?: string): PiBotsStorePaths;
 	parseBotMarkdown(
 		raw: string,

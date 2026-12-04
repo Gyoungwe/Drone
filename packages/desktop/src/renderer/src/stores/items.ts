@@ -83,7 +83,7 @@ export const useItemsStore = create<ItemsStoreState>((set, get) => ({
 
 	answer: async (itemId, choiceOrText) => {
 		const trimmed = choiceOrText.trim();
-		if (!trimmed) return null;
+		if (!trimmed || get().answeringId === itemId) return null;
 		set({ answeringId: itemId, error: null });
 		try {
 			const updated = await getPi().answerItem(itemId, trimmed);

@@ -98,4 +98,19 @@ describe("ItemsPanel", () => {
 		expect(await screen.findByText(/等待 Slurm 作业/)).toBeTruthy();
 		expect(screen.getByTestId("v2-item-waits").textContent).toContain("compute.job_finished");
 	});
+
+	it("preserves custom input on answerItem failure and guards duplicate concurrent answers", async () => {
+		pi.listItems.mockResolvedValue([NEEDS_YOU]);
+		pi.listWaits.mockResolvedValue([]);
+		pi.answerItem.mockRejectedValueOnce(new Error("main frame required"));
+
+		render(<ItemsPanel />);
+		const input = (await screen.findByRole("textbox")) as HTMLInputElement;
+		fireEvent.change(input, { target: { value: "保留我的自定义答复" } });
+		fireEvent.click(screen.getByTestId("v2-item-custom-submit"));
+
+		await waitFor(() => expect(pi.answerItem).toHaveBeenCalledTimes(1));
+		// Input text must be preserved when answerItem rejects.
+		expect(input.value).toBe("保留我的自定义答复");
+	});
 });

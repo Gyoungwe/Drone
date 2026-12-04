@@ -46,6 +46,8 @@ export interface AnswerPiCoreAskOptions {
 	allowChildSession?: boolean;
 }
 
+const ALLOWED_LAB_REMOTE_TOOLS = new Set(["ssh", "bio_environment", "bio_env_registry"]);
+
 /**
  * Bridge `@gyoungwe/pi-core`'s `pi-core:ask/v1` event bus request to Drone's `AskGate`.
  * Synchronously claims the request before awaiting user input, and cancels on abort or error.
@@ -63,18 +65,29 @@ export function answerPiCoreAsk(bus: EventBus, options: AnswerPiCoreAskOptions):
 		) {
 			return;
 		}
-		const bound = options.askGate.boundSessionId?.();
-		if (
-			!options.allowChildSession &&
-			bound &&
-			typeof payload.sessionId === "string" &&
-			payload.sessionId !== bound
-		) {
-			return;
+		if (options.askGate.boundSessionId) {
+			const bound = options.askGate.boundSessionId();
+			if (!bound) return;
+			if (
+				!options.allowChildSession &&
+				(typeof payload.sessionId !== "string" || payload.sessionId !== bound)
+			) {
+				return;
+			}
 		}
 		const claim = payload.claim as () => boolean;
-		const reply = payload.reply as (response: AskResponse & { reason?: string }) => boolean;
+		const rawReply = payload.reply as (response: AskResponse & { reason?: string }) => boolean;
 		if (!claim()) return;
+		let replied = false;
+		const reply = (response: AskResponse & { reason?: string }) => {
+			if (replied) return false;
+			replied = true;
+			try {
+				return rawReply(response);
+			} catch {
+				return false;
+			}
+		};
 		const signal = payload.signal instanceof AbortSignal ? payload.signal : undefined;
 		if (signal?.aborted) {
 			reply({ kind: "cancel", reason: "aborted" });
@@ -85,8 +98,9 @@ export function answerPiCoreAsk(bus: EventBus, options: AnswerPiCoreAskOptions):
 		const title = options.titlePrefix ? `${options.titlePrefix}${rawTitle ?? "Questions"}` : rawTitle;
 		const kind: AskRequest["kind"] | undefined =
 			payload.kind === "clarification" || payload.kind === "authorization" ? payload.kind : undefined;
-		void options.askGate
-			.ask(
+		let askPromise: Promise<AskResponse>;
+		try {
+			askPromise = options.askGate.ask(
 				{
 					toolCallId: payload.toolCallId,
 					...(title ? { title } : {}),
@@ -94,15 +108,19 @@ export function answerPiCoreAsk(bus: EventBus, options: AnswerPiCoreAskOptions):
 					questions: payload.questions as AskQuestion[],
 				},
 				signal,
-			)
-			.then(
-				(response) => {
-					reply(response);
-				},
-				() => {
-					reply({ kind: "cancel" });
-				},
 			);
+		} catch {
+			reply({ kind: "cancel" });
+			return;
+		}
+		void askPromise.then(
+			(response) => {
+				reply(response);
+			},
+			() => {
+				reply({ kind: "cancel" });
+			},
+		);
 	});
 }
 
@@ -131,6 +149,8 @@ export interface AnswerLabToolsRemotePolicyOptions {
 	agentDir: string;
 	mode: (sessionId: string | undefined) => PermissionMode;
 	expectedSessionId?: () => string | undefined;
+	/** Allow child bot sessions sharing the parent's EventBus to be gated by host remote policy. */
+	allowChildSession?: boolean;
 	confirm?: (title: string, message: string, meta?: PermissionRequestMeta) => Promise<boolean>;
 }
 
@@ -138,6 +158,7 @@ export interface AnswerLabToolsRemotePolicyOptions {
  * Bridge `@gyoungwe/pi-lab-tools`'s `pi-lab-tools:remote-policy/v1` request to Drone's remote-command policy.
  * When the policy evaluates to `ask` and a host `confirm` callback is provided, asks with `kind: "command"`
  * and `sessionOnly` semantics identical to the retired host SSH/bio tools before replying allow/deny.
+ * Fails closed (`deny`) on undeclared tools, missing/empty fields, or `ask` without interactive confirmation.
  */
 export function answerLabToolsRemotePolicy(
 	bus: EventBus,
@@ -147,31 +168,46 @@ export function answerLabToolsRemotePolicy(
 	return bus.on(LAB_TOOLS_REMOTE_POLICY_TOPIC, (raw: unknown) => {
 		if (!raw || typeof raw !== "object") return;
 		const payload = raw as LabToolsRemotePolicyPayload;
-		if (
-			payload.v !== 1 ||
-			typeof payload.tool !== "string" ||
-			typeof payload.command !== "string" ||
-			typeof payload.host !== "string" ||
-			typeof payload.claim !== "function" ||
-			typeof payload.reply !== "function"
-		) {
+		if (payload.v !== 1 || typeof payload.claim !== "function" || typeof payload.reply !== "function") {
 			return;
 		}
 		const expected = options.expectedSessionId?.();
-		if (expected && typeof payload.sessionId === "string" && payload.sessionId !== expected) return;
+		if (
+			!options.allowChildSession &&
+			expected &&
+			(typeof payload.sessionId !== "string" || payload.sessionId !== expected)
+		) {
+			return;
+		}
 		const claim = payload.claim as () => void;
 		const reply = payload.reply as (verdict: {
 			action: "allow" | "deny" | "ask";
 			title?: string;
 			reason?: string;
 		}) => void;
+		if (
+			typeof payload.tool !== "string" ||
+			!ALLOWED_LAB_REMOTE_TOOLS.has(payload.tool) ||
+			typeof payload.command !== "string" ||
+			!payload.command.trim() ||
+			typeof payload.host !== "string" ||
+			!payload.host.trim()
+		) {
+			claim();
+			reply({ action: "deny", reason: "invalid or undeclared remote policy request" });
+			return;
+		}
 		claim();
 		const verdict = evaluate(payload.command, {
 			projectRoot: typeof payload.cwd === "string" ? payload.cwd : undefined,
 			sessionId: typeof payload.sessionId === "string" ? payload.sessionId : undefined,
 		});
-		if (verdict.action !== "ask" || !options.confirm) {
+		if (verdict.action !== "ask") {
 			reply(verdict);
+			return;
+		}
+		if (!options.confirm) {
+			reply({ action: "deny", reason: "user approval required (no interactive confirmation available)" });
 			return;
 		}
 		const message = [
