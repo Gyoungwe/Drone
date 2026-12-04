@@ -41,7 +41,11 @@
 
 - **视觉规范**：[visual-language.md](docs/design/visual-language.md)（Quiet Monochrome Research Workbench v2：去框化细线、植物线描、克制流光、昆虫编队、出版物级字标）。重写任何界面前先过其中的「防走偏自检清单」；启动动画定稿见 [splash.md](docs/design/splash.md)。
 - **接口说明与共用模板**登记在 [`v2/INTERFACES.md`](packages/desktop/src/renderer/src/v2/INTERFACES.md)：做完一组界面补一节（积木、props / store / 动作函数、用了哪些模板）；同类界面先复用其中模板（菜单、输入弹窗、确认弹窗、提示条、弹层正文、品牌锁字）。
-- 扩展 Token 放 `styles/drone-tokens.css`（`globals.css` 体积冻结）；颜色一律走语义 Token，不写死明暗色值。
+- **扩展 Token** 放 `styles/drone-tokens.css`（`globals.css` 体积冻结）；颜色一律走语义 Token，不写死明暗色值。
+- **现代 Web 平台优先（[`GoogleChrome/modern-web-guidance`](https://github.com/GoogleChrome/modern-web-guidance) 强制流程）**：
+  1. **改前先查**：修改任何前端 UI 文件（`packages/desktop/src/renderer/**/*.{tsx,jsx,css,html}`，不含单测与 `i18n/`）前，**必须先**执行 `DISABLE_TELEMETRY=1 modern-web-guidance search "<2-5 word English query>"` 并 `retrieve "<guide-id>"` 读取标准方案（仓库根 [`.mwgrc`](.mwgrc) 已锁定 `baseline: "limited"` + `allowVolatileFeatures: true` 适配 **Electron 43.3 / Chromium 150**，优先采用原生 `<dialog closedby>`、`Popover`、`Top Layer`、CSS Anchor Positioning、`@container`、`CSS.highlights`、`field-sizing: content`、`content-visibility: auto` 等能力，**不写旧版浏览器兼容兜底或重型第三方 UI 库**）。
+  2. **双引擎 Hook 强制守卫**：[`.agents/hooks.json`](.agents/hooks.json)（Antigravity）与 [`.claude/settings.json`](.claude/settings.json)（Claude Code）均已挂载 [`.claude/hooks/modern-web-guidance-hook.mjs`](.claude/hooks/modern-web-guidance-hook.mjs)——`SessionStart` 每 12 小时自动检查并静默升级本机 `modern-web-guidance` CLI 与全局 Skill；`PreToolUse` / `PostToolUse` / `Stop` 自动核验改 UI 前是否已完成指南检索（纯文案/重命名可执行 `node .claude/hooks/modern-web-guidance-hook.mjs --ack-trivial "<原因>"` 显式登记），并在收尾时强制跑 Biome、结构棘轮与 `@drone/desktop` 类型校验。
+  3. **改完验证与前后对比铁律**：实现后须逐条核对所检索的 `modern-web-guidance` 指南，通过静态/单测/构建检查，并启动真实开发版采集**改前 vs 改后两个版本的实机对比截图**（截完图立即干净退出开发版 Electron/Vite 进程），经负责人点头确认后再合入。
 
 ## 反膨胀红线（必须遵守）
 
