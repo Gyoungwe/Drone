@@ -92,11 +92,7 @@ describe("pi-lab-tools host event bus wiring", () => {
 		const backend = make({ listSshHosts: async () => hosts });
 		const deps = backend.sessionExtensionDependencies();
 		expect(deps.listSshHosts).toBeTypeOf("function");
-		const names = buildSessionCustomTools(
-			deps,
-			{ confirm: async () => true } as never,
-			{ ask: async () => "" } as never,
-		).map((tool) => tool.name);
+		const names = buildSessionCustomTools(deps).map((tool) => tool.name);
 		expect(names).not.toContain("ssh");
 		expect(names).not.toContain("ssh_hosts");
 		const bus = createHostEventBus(deps, "/tmp");

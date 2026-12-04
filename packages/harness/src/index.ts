@@ -41,6 +41,7 @@ export {
 	CONTEXT_EVICTED_EVENT,
 	EVAP_BATCH_ENTRY,
 	type EvapBatchInfo,
+	RESEARCH_CONTEXT_EVICTED_EVENT,
 	registerEvapExtension,
 } from "./evaporation/index.ts";
 export {

@@ -13,15 +13,15 @@ export interface PiCoreLocation {
 	readonly projectPath?: string;
 }
 
-export type PiCoreMemorySourceKind = "doi" | "zotero" | "wiki" | "handoff" | "artifact" | "url" | "note";
+type PiCoreMemorySourceKind = "doi" | "zotero" | "wiki" | "handoff" | "artifact" | "url" | "note";
 
-export interface PiCoreMemorySource {
+interface PiCoreMemorySource {
 	kind: PiCoreMemorySourceKind;
 	ref: string;
 	label?: string;
 }
 
-export interface PiCoreMemorySourceQuery {
+interface PiCoreMemorySourceQuery {
 	kind?: PiCoreMemorySourceKind;
 	ref: string;
 }
@@ -50,13 +50,13 @@ export interface PiCoreRevision {
 	afterHash: string | null;
 }
 
-export interface PiCoreChange {
+interface PiCoreChange {
 	revisionId: number;
 	file: string;
 	hash: string | null;
 }
 
-export interface PiCoreUserInput {
+interface PiCoreUserInput {
 	type: string;
 	name: string;
 	description?: string;

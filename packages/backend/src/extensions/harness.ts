@@ -1,8 +1,8 @@
+import { attachTaskAuthorizationListeners, type TaskAuthorizations } from "@gyoungwe/drone-harness";
 import { createLogger } from "../log";
 import type { ExtensionAPI, ExtensionContext, InlineExtension, ToolDefinition } from "../session-engine/sdk";
 import type { HostCredentialVault } from "./credential-vault";
 import type { EventBus, HostEventHub } from "./host-events";
-import { attachTaskAuthorizationListeners, type TaskAuthorizations } from "./task-authorization";
 
 const log = createLogger("harness");
 
@@ -109,7 +109,7 @@ function taskListeners(bus: EventBus, deps: HarnessDeps, session: Session): (() 
  */
 export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): InlineExtension {
 	return {
-		name: "drone-harness",
+		name: "drone-host",
 		factory: (pi: ExtensionAPI) => {
 			if (kind === "main") for (const tool of deps.tools ?? []) pi.registerTool(tool);
 			let detach: (() => void)[] = [];

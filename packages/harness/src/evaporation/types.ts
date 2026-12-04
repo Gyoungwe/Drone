@@ -76,19 +76,19 @@ export interface EvapImageBlock {
 	[k: string]: unknown;
 }
 
-export interface EvapUserMessage {
+interface EvapUserMessage {
 	role: "user";
 	content: string | (EvapTextBlock | EvapImageBlock)[];
 	[k: string]: unknown;
 }
 
-export interface EvapAssistantMessage {
+interface EvapAssistantMessage {
 	role: "assistant";
 	content: unknown[];
 	[k: string]: unknown;
 }
 
-export interface EvapToolResultMessage {
+interface EvapToolResultMessage {
 	role: "toolResult";
 	toolCallId: string;
 	toolName: string;

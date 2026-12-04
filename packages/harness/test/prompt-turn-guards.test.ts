@@ -65,20 +65,67 @@ describe("prompt extension (sections injection, /answer-mode, appendEntry)", () 
 			ctx,
 		);
 		expect(result).toBeUndefined();
+		expect(sections[HARNESS_PROMPT_SECTION]).toContain("Research harness contract:");
 		expect(sections[HARNESS_PROMPT_SECTION]).toContain("Answer mode: academic");
+		expect(sections[HARNESS_PROMPT_SECTION]).not.toContain("Scientific contract:");
+		expect(sections[HARNESS_PROMPT_SECTION]).not.toContain("Response contract:");
+		expect(sections[HARNESS_PROMPT_SECTION]).not.toContain("Harness posture:");
 		expect(appended.some((e) => e.type === HARNESS_CONTRACT_ENTRY)).toBe(true);
-		expect(
-			appended.some(
-				(e) => e.type === HARNESS_UNIT_ENTRY && (e.data as { unit?: string }).unit === "familyPrompt",
-			),
-		).toBe(true);
+		expect(appended.some((e) => e.type === HARNESS_UNIT_ENTRY)).toBe(false);
 
-		// context appends checkpoint entry and message
-		const ctxResult = handlers.get("context")?.({ messages: [] }, ctx) as {
-			messages: Array<{ customType?: string }>;
+		// Ordinary Q&A without active task, compaction, or findings skips empty checkpoint skeleton
+		const plainCtxResult = handlers.get("context")?.({ messages: [] }, ctx);
+		expect(plainCtxResult).toBeUndefined();
+		expect(appended.some((e) => e.type === HARNESS_CHECKPOINT_ENTRY)).toBe(false);
+
+		// Active TaskView triggers <drone-context-checkpoint> injection and persistence
+		const taskCtx = {
+			...ctx,
+			sessionManager: {
+				getSessionId: () => "s-prompt",
+				getBranch: () => [
+					{
+						type: "custom_message",
+						id: "m-task",
+						customType: "drone-task-status",
+						content: "task running",
+						details: {
+							taskView: {
+								version: 2,
+								revision: 1,
+								activeTaskId: "t1",
+								limits: { totalCalls: 10 },
+								tasks: [
+									{
+										id: "t1",
+										goal: "Run DESeq2 analysis",
+										state: "running",
+										budget: { calls: 1 },
+										milestones: [
+											{
+												title: "Export DE table",
+												state: "pending",
+												acceptance: { path: "out/de.csv" },
+											},
+										],
+										operations: [],
+										actions: [],
+									},
+								],
+							},
+						},
+					},
+				],
+			},
 		};
-		expect(ctxResult.messages.at(-1)?.customType).toBe(HARNESS_CHECKPOINT_CUSTOM_TYPE);
+		const taskCtxResult = handlers.get("context")?.({ messages: [] }, taskCtx) as {
+			messages: Array<{ customType?: string; content?: string }>;
+		};
+		expect(taskCtxResult.messages.at(-1)?.customType).toBe(HARNESS_CHECKPOINT_CUSTOM_TYPE);
+		expect(taskCtxResult.messages.at(-1)?.content).toContain("Export DE table: out/de.csv");
+		expect(taskCtxResult.messages.at(-1)?.content).toContain("drone-task-status: task running");
 		expect(appended.some((e) => e.type === HARNESS_CHECKPOINT_ENTRY)).toBe(true);
+		expect(appended.some((e) => e.type === HARNESS_UNIT_ENTRY)).toBe(false);
 	});
 });
 

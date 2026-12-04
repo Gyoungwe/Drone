@@ -8,13 +8,13 @@ import type { BundledExtensionPackage } from "./bundled";
  * The package itself owns the schema; Drone loads `dist/store.mjs` dynamically
  * from the staged/bundled package root, never importing from `node_modules`.
  */
-export type PiBotsPermission = "ask" | "full";
-export type PiBotsMemoryLayer = "project" | "global";
-export type PiBotsMemoryAccessLevel = "off" | "read" | "readwrite";
-export type PiBotsMemoryAccess = Partial<Record<PiBotsMemoryLayer, PiBotsMemoryAccessLevel>>;
-export type PiBotsSourceKind = "project" | "user" | "bundled";
+type PiBotsPermission = "ask" | "full";
+type PiBotsMemoryLayer = "project" | "global";
+type PiBotsMemoryAccessLevel = "off" | "read" | "readwrite";
+type PiBotsMemoryAccess = Partial<Record<PiBotsMemoryLayer, PiBotsMemoryAccessLevel>>;
+type PiBotsSourceKind = "project" | "user" | "bundled";
 
-export interface PiBotsScheduleEntry {
+interface PiBotsScheduleEntry {
 	cron?: string;
 	prompt?: string;
 	enabled?: boolean;
@@ -46,7 +46,7 @@ export interface PiBotsDefinition {
 	verificationError?: string;
 }
 
-export interface PiBotsHandoffBrief {
+interface PiBotsHandoffBrief {
 	goal: string;
 	scope: string;
 	acceptance: string;
@@ -54,9 +54,9 @@ export interface PiBotsHandoffBrief {
 	report: string;
 }
 
-export type PiBotsHandoffVerdict = "pass" | "issue" | "blocked";
+type PiBotsHandoffVerdict = "pass" | "issue" | "blocked";
 
-export interface PiBotsEvidencePointer {
+interface PiBotsEvidencePointer {
 	path: string;
 	lineStart?: number;
 	lineEnd?: number;
@@ -64,14 +64,14 @@ export interface PiBotsEvidencePointer {
 	note?: string;
 }
 
-export interface PiBotsHandoffFinding {
+interface PiBotsHandoffFinding {
 	message: string;
 	evidence: PiBotsEvidencePointer[];
 }
 
-export type PiBotsCandidateStatus = "pending" | "adopted" | "rejected";
+type PiBotsCandidateStatus = "pending" | "adopted" | "rejected";
 
-export interface PiBotsHandoffCandidate {
+interface PiBotsHandoffCandidate {
 	id: string;
 	kind: string;
 	title: string;
@@ -82,20 +82,20 @@ export interface PiBotsHandoffCandidate {
 	decisionNote?: string;
 }
 
-export interface PiBotsReviewedFileDigest {
+interface PiBotsReviewedFileDigest {
 	path: string;
 	sha256: string;
 }
 
-export type PiBotsHandoffStepStatus = "done" | "skipped" | "blocked";
+type PiBotsHandoffStepStatus = "done" | "skipped" | "blocked";
 
-export interface PiBotsHandoffStep {
+interface PiBotsHandoffStep {
 	n: number;
 	status: PiBotsHandoffStepStatus;
 	note?: string;
 }
 
-export interface PiBotsHandoffStepsSummary {
+interface PiBotsHandoffStepsSummary {
 	reported: number;
 	done: number;
 	skipped: number;
@@ -131,7 +131,7 @@ export interface PiBotsHandoffRecord {
 	createdAt: string;
 }
 
-export type PiBotsRunStatus = "running" | "completed" | "failed" | "aborted";
+type PiBotsRunStatus = "running" | "completed" | "failed" | "aborted";
 
 export interface PiBotsRunRecord {
 	v: 1;
@@ -157,9 +157,9 @@ export interface PiBotsRunRecord {
 	finishedAt?: string;
 }
 
-export type PiBotsItemStatus = "in_progress" | "waiting" | "needs_you" | "done" | "cancelled";
+type PiBotsItemStatus = "in_progress" | "waiting" | "needs_you" | "done" | "cancelled";
 
-export interface PiBotsItemAsk {
+interface PiBotsItemAsk {
 	id: string;
 	question: string;
 	options?: string[];
@@ -168,14 +168,14 @@ export interface PiBotsItemAsk {
 	answeredAt?: string;
 }
 
-export interface PiBotsItemComment {
+interface PiBotsItemComment {
 	id: string;
 	author: string;
 	text: string;
 	createdAt: string;
 }
 
-export interface PiBotsItemRecord {
+interface PiBotsItemRecord {
 	id: string;
 	projectId: string;
 	title: string;
@@ -200,7 +200,7 @@ export type PiBotsWaitEventTopic =
 	| "zotero.item_added"
 	| "knowledge.changed";
 
-export type PiBotsWaitStatus = "armed" | "fired" | "expired" | "cancelled";
+type PiBotsWaitStatus = "armed" | "fired" | "expired" | "cancelled";
 
 export interface PiBotsWaitRecord {
 	id: string;
@@ -218,7 +218,7 @@ export interface PiBotsWaitRecord {
 	firedReason?: string;
 }
 
-export interface PiBotsStorePaths {
+interface PiBotsStorePaths {
 	agentDir: string;
 	dataDir: string;
 	handoffsDir: string;
@@ -228,7 +228,7 @@ export interface PiBotsStorePaths {
 	userAgentsDir: string;
 }
 
-export interface PiBotsRosterOptions {
+interface PiBotsRosterOptions {
 	cwd: string;
 	projectTrusted: boolean;
 	agentDir?: string;
@@ -236,7 +236,7 @@ export interface PiBotsRosterOptions {
 	protectedIds?: string[];
 }
 
-export interface PiBotsHandoffFilter {
+interface PiBotsHandoffFilter {
 	runId?: string;
 	rootRunId?: string;
 	botId?: string;
@@ -245,7 +245,7 @@ export interface PiBotsHandoffFilter {
 	limit?: number;
 }
 
-export interface PiBotsRunFilter {
+interface PiBotsRunFilter {
 	rootRunId?: string;
 	parentRunId?: string;
 	parentSessionId?: string;
@@ -254,13 +254,13 @@ export interface PiBotsRunFilter {
 	limit?: number;
 }
 
-export interface PiBotsItemFilter {
+interface PiBotsItemFilter {
 	projectId?: string;
 	status?: PiBotsItemStatus | readonly PiBotsItemStatus[];
 	limit?: number;
 }
 
-export interface PiBotsWaitFilter {
+interface PiBotsWaitFilter {
 	botId?: string;
 	projectId?: string;
 	itemId?: string;

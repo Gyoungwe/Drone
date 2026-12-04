@@ -5,8 +5,8 @@ import { fingerprintOf } from "../router/entries.ts";
  * D3 one-line Chinese briefs, moved from the host's `backend/src/resource-briefs/brief-text.ts` (same prompt,
  * keys, fingerprints and acceptance rules, so the host's existing brief file carries over unchanged).
  */
-export const BRIEF_KINDS = ["skill", "repo", "mcp", "plugin", "tool"] as const;
-export type BriefKind = (typeof BRIEF_KINDS)[number];
+const BRIEF_KINDS = ["skill", "repo", "mcp", "plugin", "tool"] as const;
+type BriefKind = (typeof BRIEF_KINDS)[number];
 
 export interface BriefInput {
 	kind: BriefKind;
@@ -19,9 +19,9 @@ export interface BriefInput {
 /** Longest brief, in characters (user edits obey it too). */
 export const BRIEF_MAX = 60;
 /** Most Han characters a model brief may have. */
-export const BRIEF_MAX_HAN = 40;
+const BRIEF_MAX_HAN = 40;
 /** The description is cut to this before it leaves. */
-export const BRIEF_SOURCE_MAX = 2000;
+const BRIEF_SOURCE_MAX = 2000;
 const NAME_MAX = 300;
 
 export const BRIEF_SYSTEM_PROMPT = [

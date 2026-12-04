@@ -9,8 +9,8 @@ import type {
 	ToolCallEvent,
 	ToolCallEventResult,
 } from "@earendil-works/pi-coding-agent";
+import { makePermissionGateExtensions } from "@gyoungwe/drone-harness";
 import { describe, expect, it } from "vitest";
-import { makePermissionGateExtensions } from "../src/permissions/extension";
 
 type Handler = ExtensionHandler<ToolCallEvent, ToolCallEventResult>;
 

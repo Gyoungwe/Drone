@@ -38,6 +38,7 @@ describe("recall tool", () => {
 		const tool = makeHarnessRecallTool({
 			appendEntry: (type: string, data: unknown) => appended.push({ type, data }),
 		} as unknown as ExtensionAPI);
+		expect(tool.exposure).toBe("deferred");
 		const res = await tool.execute("1", { query: "alpha" }, undefined, undefined, {
 			cwd: "/tmp/T779a",
 			isProjectTrusted: () => false,
@@ -108,6 +109,9 @@ describe("channel extension & non-recursive polling watcher", () => {
 		expect(tools.has("channel_post")).toBe(true);
 		expect(tools.has("channel_list")).toBe(true);
 		expect(tools.has("channel_unsubscribe")).toBe(true);
+		for (const name of ["channel_subscribe", "channel_unsubscribe", "channel_post", "channel_list"]) {
+			expect(tools.get(name)?.exposure).toBe("deferred");
+		}
 
 		const subRes = await tools
 			.get("channel_subscribe")

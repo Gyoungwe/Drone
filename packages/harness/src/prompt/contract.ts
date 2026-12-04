@@ -4,7 +4,6 @@
  */
 
 export const HARNESS_CHECKPOINT_CUSTOM_TYPE = "drone-harness-checkpoint-v1" as const;
-export const HARNESS_STATUS_CUSTOM_TYPE = "drone-harness-status-v1" as const;
 export const HARNESS_CONTRACT_ENTRY = "drone-harness-contract" as const;
 export const HARNESS_CHECKPOINT_ENTRY = "drone-harness-checkpoint" as const;
 export const HARNESS_UNIT_ENTRY = "drone-harness-unit" as const;
@@ -14,14 +13,6 @@ export type AnswerMode = "auto" | "quick" | "academic";
 export const ANSWER_MODES: readonly AnswerMode[] = ["auto", "quick", "academic"];
 
 export type HarnessModelFamily = "anthropic" | "gemini" | "gpt" | "codex" | "gpt-astra" | "default";
-export type HarnessSpecialistRole = "ml" | "biology" | "physics" | "chemistry" | "data" | "general";
-
-export interface HarnessPosture {
-	effort: "normal" | "ultra";
-	delegation: "off" | "light" | "standard" | "high";
-	autonomy: "interactive" | "balanced" | "autonomous";
-	mode?: "plan" | "execute";
-}
 
 export type HarnessSourceKind =
 	| "task"
@@ -66,33 +57,14 @@ export interface HarnessContractFingerprint {
 }
 
 export const HARNESS_CONTRACT = [
-	"Drone harness contract:",
-	"- Inspect before assuming: read the relevant files, specifications, and tool results before choosing a method.",
-	"- Verify important claims, numbers, and outputs against current evidence or measured results.",
-	"- Preserve source data and existing work; keep partial results and state the blocker when a step fails.",
-	"- Track the requested deliverables and check the final files under the conditions that will consume them.",
-	"- Report evidence and limitations, unresolved questions, and the next observable action precisely.",
-	"- Use the available tools and permissions; do not claim work, evidence, or review that did not happen.",
-	"- Keep progress updates concise and public. The final answer follows the answer mode below; for code or file work it also names the changed files and checks run.",
-	"- Private reasoning stays private; expose actions, observations, decisions, and conclusions that the evidence supports.",
-].join("\n");
-
-export const SCIENCE_CONTRACT = [
-	"Scientific contract:",
-	"- Inspect relevant files, data, and source records before assuming or fitting.",
-	"- Keep observations, interpretations, hypotheses, and unknowns separate.",
-	"- Check numbers and generated outputs against the current source or a fresh run.",
-	"- Preserve source data and write new results beside existing work; do not silently overwrite or delete.",
+	"Research harness contract:",
+	"- Inspect relevant files, data, and tool outputs before assuming or choosing a method.",
+	"- Separate observations, interpretations, hypotheses, and unknowns; verify claims, numbers, and outputs against current sources or fresh runs.",
 	"- Treat simulated data, teacher outputs, pseudo-labels, and self-generated validators as assumptions, not real-world error checks.",
-	"- State missing evidence, failed checks, and remaining limitations in the final answer.",
-].join("\n");
-
-export const RESPONSE_CONTRACT = [
-	"Response contract:",
-	"- Progress narration between tools is short and only reports a new observation, choice, result, or blocker.",
-	"- The final answer is the user-facing answer; its length and structure follow the answer mode.",
-	"- Never claim a file was saved, a source was read, or a check passed unless the host returned that evidence.",
-	"- Keep private reasoning private; expose observable actions, evidence, decisions, and conclusions.",
+	"- Preserve source data and existing work: write new results beside existing files rather than silently overwriting, keep partial results on failure, and verify final deliverables under their target conditions.",
+	"- Never claim a file was saved, a source was read, a check passed, or a review occurred unless returned by tool evidence; state blockers, failed checks, and limitations plainly.",
+	"- Keep progress updates between tools brief (new observation, decision, result, or blocker); format the final answer per the answer mode below (naming changed files and checks run for code/file work).",
+	"- Keep private reasoning private; surface only evidence-backed actions, observations, decisions, and conclusions.",
 ].join("\n");
 
 export const OVERLOOKED_POINTS_RULE =
@@ -196,42 +168,11 @@ function sourceLines(sources: readonly HarnessSourceRef[] | undefined): string[]
 	});
 }
 
-export function renderHarnessPosture(posture: HarnessPosture): string {
-	const effort = posture.effort === "ultra" ? "ULTRA" : "NORMAL";
-	const mode =
-		posture.mode === "plan" ? "Plan mode is read-only." : "Execute only within the active permissions.";
-	const delegation =
-		posture.delegation === "off"
-			? "Keep the work in the lead conversation."
-			: posture.delegation === "light"
-				? "Delegate at most one genuinely independent branch."
-				: posture.delegation === "high"
-					? "Parallelize independent branches when each has a clear handoff."
-					: "Delegate independent branches when it shortens the path; integrate their evidence here.";
-	const autonomy =
-		posture.autonomy === "interactive"
-			? "Ask before planning or consequential choices."
-			: posture.autonomy === "autonomous"
-				? "Choose routine and consequential paths; ask only when authority or input is missing."
-				: "Choose safe reversible paths; ask when ambiguity materially changes scope or outcome.";
-	return [
-		`Harness posture: effort ${effort}. ${effort === "ULTRA" ? "Investigate an independent branch only when it can materially change the result." : "Stay focused and add branches only when they materially help."}`,
-		`Delegation: ${posture.delegation}. ${delegation}`,
-		`Independence: ${posture.autonomy}. ${autonomy}`,
-		`${mode} The permission mode remains authoritative.`,
-	].join("\n");
-}
-
 export function renderHarnessPromptLayer(
 	family: HarnessModelFamily | null,
-	posture: HarnessPosture,
-	role?: HarnessSpecialistRole,
 	skills: readonly string[] = [],
 	answerMode?: Exclude<AnswerMode, "auto">,
 ): string {
-	const roleText = role
-		? `Specialist handoff: you are the ${role} specialist. Return only Outcome, Findings, Evidence, Changes and outputs, Verification, Limitations, and Next action when those fields have content. Do not delegate or ask the user.`
-		: "";
 	const skillText = skills.length
 		? `Loaded skill index:\n${skills
 				.slice(0, ITEM_COUNT_LIMIT)
@@ -241,12 +182,8 @@ export function renderHarnessPromptLayer(
 	return [
 		family ? `Model family guidance (${family}): ${FAMILY_GUIDANCE[family]}` : "",
 		HARNESS_CONTRACT,
-		SCIENCE_CONTRACT,
-		RESPONSE_CONTRACT,
 		answerMode ? answerModeContract(answerMode) : "",
-		roleText,
 		skillText,
-		renderHarnessPosture(posture),
 	]
 		.filter(Boolean)
 		.join("\n\n");

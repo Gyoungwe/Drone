@@ -4,10 +4,10 @@ import { type Static, Type } from "typebox";
 import { hostText } from "../reply-language";
 import type { ToolDefinition } from "../session-engine/sdk";
 
-export type SandboxLanguage = "python" | "r";
-export type SandboxClassification = "public" | "internal" | "controlled" | "restricted";
+type SandboxLanguage = "python" | "r";
+type SandboxClassification = "public" | "internal" | "controlled" | "restricted";
 
-export interface SandboxRunInput {
+interface SandboxRunInput {
 	readonly requestId: string;
 	readonly language: SandboxLanguage;
 	readonly code: string;
@@ -19,7 +19,7 @@ export interface SandboxRunInput {
 	readonly dataClassification: SandboxClassification;
 }
 
-export interface SandboxRunOutcome {
+interface SandboxRunOutcome {
 	readonly exitCode: number;
 	readonly outputs: readonly { text: string; contentKind: string; classification: SandboxClassification }[];
 	readonly durationMs: number;

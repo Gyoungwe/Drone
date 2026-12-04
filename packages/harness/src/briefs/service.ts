@@ -24,7 +24,7 @@ export interface BriefView {
 	fresh: boolean;
 	updatedAt: number;
 }
-export type BriefResult = { key: string; brief?: BriefView; error?: string };
+type BriefResult = { key: string; brief?: BriefView; error?: string };
 export type BriefGeneration = { status: "unavailable" } | { status: "ok"; results: BriefResult[] };
 
 /** Items per `generate` call, as in the host's UI contract; `fill` has no cap. */

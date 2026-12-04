@@ -249,15 +249,49 @@ export function makePermissionGateExtensions(
 	return { gate, finalCheck };
 }
 
+type RegisterPermissionsHandle = {
+	authorizations: TaskAuthorizations;
+	getModeState: () => PermissionModeState;
+};
+
+const registeredPermissionPis = new WeakMap<object, RegisterPermissionsHandle>();
+const activeSessionOwners = new WeakMap<object, Map<string, symbol>>();
+
+function claimSessionOwner(bus: object | undefined, sessionId: string | undefined, owner: symbol): boolean {
+	if (!bus || !sessionId) return true;
+	let bySession = activeSessionOwners.get(bus);
+	if (!bySession) {
+		bySession = new Map();
+		activeSessionOwners.set(bus, bySession);
+	}
+	const current = bySession.get(sessionId);
+	if (current && current !== owner) return false;
+	bySession.set(sessionId, owner);
+	return true;
+}
+
+function releaseSessionOwner(bus: object | undefined, sessionId: string | undefined, owner: symbol): void {
+	if (!bus || !sessionId) return;
+	const bySession = activeSessionOwners.get(bus);
+	if (bySession?.get(sessionId) === owner) bySession.delete(sessionId);
+}
+
 /**
  * Pure Pi package entry for permission gate + `/mode` + `pi-core:task.authorized` bridge.
+ * Deduped per `ExtensionAPI` and per `(pi.events, sessionId)` so loading both main and readonly
+ * entries in one session activates once without blocking sibling sessions that share an event bus.
  * Yields to a host-owned inline `permission-gate` ONLY when `makePermissionGateExtensions`
  * registered itself on this exact `pi.events` instance (never via untrusted bus replies).
  */
 export function registerPermissions(
 	pi: ExtensionAPI,
 	options?: RegisterPermissionsOptions,
-): { authorizations: TaskAuthorizations; getModeState: () => PermissionModeState } {
+): RegisterPermissionsHandle {
+	const existing = registeredPermissionPis.get(pi as unknown as object);
+	if (existing) return existing;
+
+	const bus = pi.events as unknown as object | undefined;
+	const owner = Symbol("permissions");
 	const agentDir = options?.agentDir ?? defaultAgentDir();
 	const authorizations = options?.authorizations ?? new TaskAuthorizations();
 	const loadConfig = createPermissionConfigLoader(agentDir);
@@ -266,6 +300,7 @@ export function registerPermissions(
 	const sessionAllowed = new Set<string>();
 	const modeState: PermissionModeState = { mode: "default", manualProjectEdits: false };
 	let managedByHost = false;
+	let shadowedByPeer = false;
 	let sessionId: string | undefined;
 	let projectRoot: string | null = options?.projectRoot ? resolve(options.projectRoot) : null;
 	const detach: (() => void)[] = [];
@@ -276,7 +311,10 @@ export function registerPermissions(
 	registerModeCommand(pi, modeState);
 	pi.on("session_start", (_event, ctx) => {
 		stopListeners();
+		releaseSessionOwner(bus, sessionId, owner);
 		sessionId = ctx.sessionManager?.getSessionId();
+		shadowedByPeer = !claimSessionOwner(bus, sessionId, owner);
+		if (shadowedByPeer) return;
 		if (!options?.projectRoot && ctx.cwd) projectRoot = resolve(ctx.cwd);
 		const events = pi.events as PermissionEventBus | undefined;
 		const challenge = randomBytes(16).toString("hex");
@@ -299,9 +337,11 @@ export function registerPermissions(
 			);
 		}
 	});
-	pi.on("session_tree", (_event, ctx) => applyRestoredMode(modeState, ctx));
+	pi.on("session_tree", (_event, ctx) => {
+		if (!shadowedByPeer) applyRestoredMode(modeState, ctx);
+	});
 	pi.on("tool_call", async (event, ctx) => {
-		if (managedByHost) return;
+		if (managedByHost || shadowedByPeer) return;
 		return evaluatePermissionCall(event, ctx, {
 			agentDir,
 			projectRoot: () => projectRoot,
@@ -318,8 +358,12 @@ export function registerPermissions(
 	});
 	pi.on("session_shutdown", () => {
 		stopListeners();
+		releaseSessionOwner(bus, sessionId, owner);
+		shadowedByPeer = false;
 		sessionAllowed.clear();
 		if (sessionId) authorizations.forget(sessionId);
 	});
-	return { authorizations, getModeState: () => ({ ...modeState }) };
+	const handle: RegisterPermissionsHandle = { authorizations, getModeState: () => ({ ...modeState }) };
+	registeredPermissionPis.set(pi as unknown as object, handle);
+	return handle;
 }

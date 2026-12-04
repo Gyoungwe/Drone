@@ -3,12 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PermissionMode } from "@drone/shared";
 import { createEventBus } from "@earendil-works/pi-coding-agent";
+import { permissionConfigPath } from "@gyoungwe/drone-harness";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	answerLabToolsRemotePolicy,
 	LAB_TOOLS_REMOTE_POLICY_TOPIC,
 } from "../src/extensions/host-bus-handlers";
-import { permissionConfigPath } from "../src/permissions/config";
 import { makeRemoteCommandPolicy } from "../src/permissions/remote-command-policy";
 import { addAllowedPattern } from "../src/project/workspace-store";
 
