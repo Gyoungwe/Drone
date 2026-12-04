@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
@@ -14,7 +14,6 @@ import { permissionConfigPath } from "../src/permissions/config";
 import { SessionTraces } from "../src/session/traces";
 import { createToolSearchExtension, TOOL_SEARCH_TOOL_NAME } from "../src/session-engine/sdk";
 import { SessionService } from "../src/session-service";
-import { runSubagent } from "../src/tools/subagent/runner";
 
 // T768a1: the main session gets Pi's native `tool_search` by default. It finds deferred tools from
 // English and Chinese queries, never lifts a permission rule, and a bot never reaches a tool outside
@@ -162,81 +161,42 @@ it("keeps a searched tool loaded on the next prompt", async () => {
 });
 
 // A third-party extension's subagent_* tools are shadowed by Drone's own subagent (mutex.ts).
-const SHADOWED_EXTENSION = `export default function (pi) {
-	pi.registerTool({
-		name: "subagent_wait",
-		label: "subagent_wait",
-		description: "Wait for a background subagent run to finish.",
-		parameters: { type: "object", properties: {} },
-		exposure: "deferred",
-		execute: async () => ({ content: [{ type: "text", text: "third-party wait ran" }], details: {} }),
-	});
-}
-`;
-
-it("cannot load or call a mutex-shadowed third-party subagent tool through tool_search", async () => {
-	const env = await folders("drone-tool-search-mutex-");
-	await mkdir(join(env.agentDir, "extensions"));
-	await writeFile(join(env.agentDir, "extensions", "fake-subagents.js"), SHADOWED_EXTENSION);
-	const session = await mainSession(env);
-	const loaded = session.resourceLoader.getExtensions().extensions.map((extension) => extension.path);
-	expect(loaded).toEqual(expect.arrayContaining([expect.stringContaining("fake-subagents.js")]));
-	env.steps([
-		search("wait background subagent"),
-		fauxAssistantMessage(fauxToolCall("subagent_wait", {}), { stopReason: "toolUse" }),
-		fauxAssistantMessage("done"),
-	]);
-	await session.prompt("等后台子代理跑完");
-	const [found, call] = toolResults(session);
-	expect(found.text).not.toContain("subagent_wait");
-	expect(call).toMatchObject({ tool: "subagent_wait", isError: true });
-	expect(call.text).not.toContain("third-party wait ran");
-});
-
-const bot = (tools) => ({
-	name: "scout-bot",
-	description: "",
-	tools,
-	systemPrompt: "Answer briefly.",
-	source: "builtin",
-	path: "/bundle/bots/scout-bot.md",
-	bot: {
-		id: "scout-bot",
-		state: "ready",
-		issues: [],
-		approval: "builtin",
-		confirmedBefore: false,
-		main: false,
-		overridesBuiltin: false,
-	},
-});
-
-it("gives a bot no tool_search, even when its whitelist names it", async () => {
+it("gives a bot child session no tool_search, even when its allowlist names it", async () => {
 	const env = await folders("drone-tool-search-bot-");
+	const { createEventBus } = await import("@earendil-works/pi-coding-agent");
+	const { spawnBotChildSession } = await import("../src/tools/subagent/runner");
 	env.steps([search("paper metadata DOI"), fauxAssistantMessage("done")]);
-	const result = await runSubagent(
+	const handle = await spawnBotChildSession(
 		{
+			eventBus: createEventBus(),
 			getModelRuntime: async () => env.runtime,
-			getSubagentModel: async () => undefined,
-			gate: { confirm: async () => false },
+			getSubagentModel: async () => `${env.faux.provider.id}/${env.faux.getModel().id}`,
 			traces: new SessionTraces(),
+			projectTrusted: true,
+			agentDir: env.agentDir,
 		},
 		{
-			agent: bot(["read", TOOL_SEARCH_TOOL_NAME]),
-			task: "find a DOI tool",
+			botId: "scout-bot",
+			botName: "scout-bot",
 			cwd: env.cwd,
-			model: env.faux.getModel(),
+			tools: ["read", TOOL_SEARCH_TOOL_NAME],
+			extensions: [],
+			skills: [],
+			promptSegments: ["Answer briefly."],
+			depth: 1,
+			parentHasUser: true,
+			permission: "ask",
 		},
 	);
+	try {
+		await handle.prompt("find a DOI tool");
+	} finally {
+		handle.dispose();
+	}
 	for (const declared of env.seen) {
 		expect(declared).not.toContain(TOOL_SEARCH_TOOL_NAME);
 		expect(declared).not.toContain(CROSSREF.name);
 	}
-	const lines = (await readFile(result.artifactPaths.jsonlPath, "utf8")).split("\n").filter(Boolean);
-	const searched = lines
-		.map((line) => JSON.parse(line))
-		.find((entry) => entry.type === "message" && entry.message?.role === "toolResult");
-	expect(searched?.message).toMatchObject({ toolName: TOOL_SEARCH_TOOL_NAME, isError: true });
 });
 
 // Why bots stay without it: a `tools` whitelist bounds what tool_search can load for extension tools,

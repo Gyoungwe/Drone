@@ -72,6 +72,18 @@ export class SessionRegistry {
 				// 文件不存在/异常回退当前时刻
 			}
 		}
+		let botId: string | undefined;
+		try {
+			const branch = session.sessionManager.getBranch();
+			for (const item of branch) {
+				if (item.type === "custom" && item.customType === "pi-bots:identity") {
+					const data = item.data as { v?: unknown; botId?: unknown } | undefined;
+					if (data?.v === 1 && typeof data.botId === "string" && data.botId) botId = data.botId;
+				}
+			}
+		} catch {
+			/* ignore */
+		}
 		return {
 			sessionId: session.sessionId,
 			sessionFile: session.sessionFile,
@@ -84,6 +96,7 @@ export class SessionRegistry {
 			messageCount: session.messages.length,
 			createdAt,
 			readOnly: entry.readOnly || undefined,
+			...(botId ? { botId } : {}),
 		};
 	}
 

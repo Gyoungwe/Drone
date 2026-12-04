@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { CHANNEL_MESSAGE_MAX, type DispatchEvent, USER_CHANNEL_TOPIC } from "@drone/shared";
 import { afterEach, expect, it } from "vitest";
-import type { BotEntry } from "../src/bots/catalog";
 import { globalChannelRoot } from "../src/dispatch/channel";
 import type { DispatchHost, DispatchRunInput } from "../src/dispatch/dispatcher";
 import { DispatchService } from "../src/dispatch/service";
@@ -18,23 +17,15 @@ afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
-const bot = (id: string, source: BotEntry["source"]): BotEntry => ({
+const bot = (id: string, source: "builtin" | "user"): DispatchBotDescriptor => ({
+	id,
 	name: id,
-	description: "",
-	tools: ["read"],
-	systemPrompt: "",
-	source,
-	path: `/defs/${id}.md`,
-	bot: {
-		id,
-		state: source === "builtin" ? "ready" : "unapproved",
-		issues: [],
-		approval: source === "builtin" ? "builtin" : "pending",
-		digest: "d".repeat(64),
-		confirmedBefore: false,
-		main: false,
-		overridesBuiltin: false,
-	},
+	enabled: true,
+	bundled: source === "builtin",
+	bundledVerified: source === "builtin",
+	idDerived: false,
+	sourcePath: `/defs/${id}.md`,
+	sha256: "d".repeat(64),
 });
 
 async function setup() {
@@ -93,7 +84,7 @@ it("signs the user's message, writes it to the global channel and wakes only the
 		/^## \S+ · host · sig=[0-9a-f]{64}\n\n@literature\n看看今天的新预印本\n@mine 也顺便看一下\n/u,
 	);
 	expect(runs).toHaveLength(1);
-	expect(runs[0]?.agent.bot.id).toBe("literature");
+	expect(runs[0]?.bot.id).toBe("literature");
 	expect(runs[0]?.trigger).toMatchObject({
 		by: "host",
 		source: "channel",
@@ -124,7 +115,7 @@ it("strips control and direction characters, and refuses empty or over-long text
 	const done = nextKind("completed");
 	await service.postUserMessage({ botId: "literature", text: "\u0007看‮看\u001b[31m新文献⁦" });
 	await done;
-	expect(runs[0]?.brief.goal).toBe("@literature\n看看[31m新文献");
+	expect(runs[0]?.prompt).toBe("@literature\n看看[31m新文献");
 	const before = await readFile(file, "utf8");
 	await expect(service.postUserMessage({ botId: "literature", text: "\u0007‮ \n" })).rejects.toThrow(
 		/^channel-message-empty:/u,

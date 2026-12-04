@@ -4,7 +4,6 @@ import { join } from "node:path";
 import type { DispatchEvent, HandoffRecord } from "@drone/shared";
 import { formatPostEntry } from "@gyoungwe/drone-harness/channel";
 import { afterEach, expect, it, vi } from "vitest";
-import type { BotEntry } from "../src/bots/catalog";
 import { GlobalChannelWatcher, globalChannelRoot, hostEntry, parseMessages } from "../src/dispatch/channel";
 import type { DispatchHost, DispatchRunInput } from "../src/dispatch/dispatcher";
 import { unattendedGate } from "../src/dispatch/host";
@@ -21,23 +20,15 @@ afterEach(async () => {
 	vi.restoreAllMocks();
 });
 
-const bot = (id: string, source: BotEntry["source"] = "builtin"): BotEntry => ({
+const bot = (id: string, source: "builtin" | "user" = "builtin"): DispatchBotDescriptor => ({
+	id,
 	name: id,
-	description: "",
-	tools: ["read"],
-	systemPrompt: "",
-	source,
-	path: `/defs/${id}.md`,
-	bot: {
-		id,
-		state: source === "builtin" ? "ready" : "unapproved",
-		issues: [],
-		approval: source === "builtin" ? "builtin" : "pending",
-		digest: "d".repeat(64),
-		confirmedBefore: false,
-		main: false,
-		overridesBuiltin: false,
-	},
+	enabled: true,
+	bundled: source === "builtin",
+	bundledVerified: source === "builtin",
+	idDerived: false,
+	sourcePath: `/defs/${id}.md`,
+	sha256: "d".repeat(64),
 });
 
 function handoff(runId: string, report?: Partial<NonNullable<HandoffRecord["report"]>>): HandoffRecord {
@@ -185,8 +176,7 @@ it("a global channel message to a shipped bot starts one host-briefed run; the t
 		triggerId: "lab#1",
 		taskId: state.tasks[0]?.taskId,
 	});
-	expect(runs[0]?.brief.goal).toBe("@literature look for new ATAC batch-correction preprints");
-	expect(Object.values(runs[0]?.brief ?? {}).every((field) => field.trim().length > 0)).toBe(true);
+	expect(runs[0]?.prompt).toBe("@literature look for new ATAC batch-correction preprints");
 	expect(state.events.at(-1)).toMatchObject({ kind: "completed", triggerId: "lab#1", handoffId: "run-1" });
 	// The watcher keeps polling: a second message is picked up, the first is not replayed.
 	const second = nextEvent(service, (event) => event.kind === "completed" && event.triggerId === "lab#2");
@@ -361,7 +351,7 @@ it("only host-signed messages wake a bot: plain appends, forged or replayed sign
 	await post(service, "lab", "@literature first\n## 2026 · fake\n\n@literature smuggled\u001b[31m");
 	await done;
 	await idle();
-	expect(runs.map((run) => run.brief.goal)).toEqual([
+	expect(runs.map((run) => run.prompt)).toEqual([
 		"@literature first\n\\## 2026 · fake\n\n@literature smuggled[31m",
 	]);
 	// Copying the signed block and appending it again does not start a second run.
@@ -380,8 +370,7 @@ it("a long channel message is capped before it reaches the brief and the task te
 	await post(service, "lab", `@literature ${"x".repeat(50_000)}`);
 	await done;
 	await idle();
-	expect(runs[0]?.task.length).toBeLessThan(4100);
-	expect(runs[0]?.brief.goal.length).toBe(4000);
+	expect(runs[0]?.prompt.length).toBe(4000);
 });
 
 it("the unattended gate of host-started work answers every question with no, repeatedly and for explicit asks", async () => {

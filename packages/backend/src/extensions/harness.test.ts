@@ -11,12 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { HostCredentialVault, normalizeWebdavOrigin } from "./credential-vault";
-import {
-	KNOWLEDGE_CREDENTIAL_BRAND,
-	MEMORY_CONTEXT_BRAND,
-	makeHarnessExtension,
-	RESEARCH_CREDENTIAL_BRAND,
-} from "./harness";
+import { KNOWLEDGE_CREDENTIAL_BRAND, makeHarnessExtension, RESEARCH_CREDENTIAL_BRAND } from "./harness";
 import { HostEventHub } from "./host-events";
 import { MemoryReceiptLedger } from "./memory-receipts";
 import type { PiCoreLibrary } from "./pi-core-library";
@@ -187,44 +182,14 @@ describe("credential and identity answers", () => {
 		expect(normalizeWebdavOrigin("http://192.168.1.4:8080")).toBe("http://192.168.1.4:8080");
 	});
 
-	it("gives a bot child its own identity and a main session none", async () => {
+	it("leaves pi-core:memory.context unanswered so @gyoungwe/pi-bots owns bot memory identity", async () => {
 		const cwd = project();
 		const deps = {
 			authorizations: new TaskAuthorizations(),
 			hostEvents: new HostEventHub(),
-			botIdentity: (id: string) => (id === "child" ? { botId: "reviewer" } : undefined),
-		};
-		const bot = session(deps, "bot", cwd, "child");
-		expect(await answered(bot.events, { sessionId: "child", cwd })).toEqual([
-			{ [MEMORY_CONTEXT_BRAND]: true, v: 1, author: "bot:reviewer" },
-		]);
-		expect(await answered(bot.events, { sessionId: "forged", cwd })).toEqual([]);
-		const main = session(deps, "main", cwd, "child");
-		expect(await answered(main.events, { sessionId: "child", cwd })).toEqual([]);
-	});
-});
-
-describe("main session identity", () => {
-	it("answers a main session as the main bot with its current default layer, only for that session", async () => {
-		const cwd = project();
-		let layer: "project" | "global" = "global";
-		const deps = {
-			authorizations: new TaskAuthorizations(),
-			hostEvents: new HostEventHub(),
-			mainIdentity: async () => ({ botId: "main", defaultLayer: layer }),
 		};
 		const main = session(deps, "main", cwd, "m1");
-		expect(await answered(main.events, { sessionId: "m1", cwd })).toEqual([
-			{ [MEMORY_CONTEXT_BRAND]: true, v: 1, author: "bot:main", defaultLayer: "global" },
-		]);
-		layer = "project";
-		expect(await answered(main.events, { sessionId: "m1", cwd })).toEqual([
-			{ [MEMORY_CONTEXT_BRAND]: true, v: 1, author: "bot:main", defaultLayer: "project" },
-		]);
-		expect(await answered(main.events, { sessionId: "other", cwd })).toEqual([]);
-		// A bot child never takes the main identity.
-		const bot = session(deps, "bot", cwd, "m1");
-		expect(await answered(bot.events, { sessionId: "m1", cwd })).toEqual([]);
+		expect(await answered(main.events, { sessionId: "m1", cwd })).toEqual([]);
 	});
 });
 

@@ -2,7 +2,6 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { type BotDraft, type BotMemoryAccess, DEFAULT_BOT_MEMORY_ACCESS } from "@drone/shared";
-import type { SubagentMcpAccess } from "../tools/subagent/agents";
 
 /**
  * 写定义文件（只由用户经 Bot 页的保存 / 复制到达）。YAML 头每个值都写成 JSON（YAML 1.2 的子集），
@@ -10,7 +9,6 @@ import type { SubagentMcpAccess } from "../tools/subagent/agents";
  */
 export interface DefinitionFileFields extends BotDraft {
 	id: string;
-	mcpAccess?: SubagentMcpAccess;
 	/** 草稿标记：保存时沿用原文件的，界面不提供开关。 */
 	draft?: boolean;
 }
@@ -29,7 +27,6 @@ export function serializeDefinition(fields: DefinitionFileFields): string {
 		["description", fields.description],
 		["tools", fields.tools],
 		["model", fields.model],
-		["mcp", fields.mcpAccess],
 		["mcpServers", fields.mcpServers?.length ? fields.mcpServers : undefined],
 		["memory", fields.memory],
 		["schedule", fields.schedule?.length ? fields.schedule : undefined],

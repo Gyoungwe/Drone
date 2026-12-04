@@ -12,6 +12,7 @@
 	"types": "./src/index.ts",
 	"exports": {
 		".": "./src/index.ts",
+		"./bots": "./src/bots/index.ts",
 		"./briefs": "./src/briefs/index.ts",
 		"./channel": "./src/channel/index.ts",
 		"./cloudflare": "./src/cloudflare/index.ts",
@@ -20,13 +21,18 @@
 		"./evaporation": "./src/evaporation/index.ts",
 		"./guards": "./src/guards/index.ts",
 		"./prompt": "./src/prompt/index.ts",
+		"./readonly": "./src/index.readonly.ts",
 		"./recall": "./src/recall/index.ts",
 		"./research-skills": "./src/research-skills/index.ts",
 		"./turn-context": "./src/turn-context/index.ts"
 	},
 	"pi": {
 		"extensions": [
-			"./src/index.ts"
+			"./src/index.ts",
+			"./src/index.readonly.ts"
+		],
+		"skills": [
+			"./skills"
 		]
 	},
 	"scripts": {

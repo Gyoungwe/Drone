@@ -18,7 +18,10 @@ export function devCollaborationSkillPaths(): string[] {
 
 /** 随包 bot 定义：目录 + 编进代码的摘要清单；后端只把清单相符的文件当作自带。 */
 export function bundledBots(): { dir: string; digests: Readonly<Record<string, string>> } {
-	return { dir: bundledResourcePath("bots"), digests: BUNDLED_BOT_DIGESTS };
+	const dir = app.isPackaged
+		? join(process.resourcesPath, "harness-package/node_modules/@gyoungwe/drone-harness/agents")
+		: join(import.meta.dirname, "../../../harness/agents");
+	return { dir, digests: BUNDLED_BOT_DIGESTS };
 }
 
 /**

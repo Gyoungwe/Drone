@@ -4,7 +4,7 @@ import { BrowserWindow } from "electron";
 import { bindContract, type ContractImplementation } from "./bind-contract";
 
 /** 改动 bot 定义与确认状态的方法只接受应用主窗口主框架的调用（插件框架与其它 webContents 被拒）。 */
-const MUTATIONS = new Set(["save", "copyBuiltin", "remove", "approve"]);
+const MUTATIONS = new Set(["save", "copyBuiltin", "remove", "approve", "createFromProposal"]);
 
 function assertMainFrame(event: unknown, method: string): void {
 	const invokeEvent = event as { sender?: Electron.WebContents; senderFrame?: Electron.WebFrameMain | null };
@@ -30,6 +30,7 @@ export function registerBotsIpc(services: Pick<BackendServices, "bots">): () => 
 		remove: (id) => bots.remove(id),
 		approve: (input) => bots.approve(input),
 		runs: (query) => bots.runs(query),
+		createFromProposal: (input) => bots.createFromProposal(input),
 	};
 	return bindContract(BotsContract, implementation, {
 		beforeInvoke: (event, _contract, method) => {

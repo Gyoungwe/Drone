@@ -109,7 +109,7 @@ const fileInput = (title: string) =>
 
 describe("memory bar port", () => {
 	it("writes file entries through pi-core and notes through the host store", async () => {
-		const { project, port, calls, ledger } = world();
+		const { project, port, calls } = world();
 		const file = await port.create(project, fileInput("批次效应"));
 		const note = await port.create(project, { ...fileInput("S5 剔除"), kind: "note" });
 		expect(calls).toEqual(["save:project"]);

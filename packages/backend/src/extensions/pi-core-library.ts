@@ -13,6 +13,19 @@ export interface PiCoreLocation {
 	readonly projectPath?: string;
 }
 
+export type PiCoreMemorySourceKind = "doi" | "zotero" | "wiki" | "handoff" | "artifact" | "url" | "note";
+
+export interface PiCoreMemorySource {
+	kind: PiCoreMemorySourceKind;
+	ref: string;
+	label?: string;
+}
+
+export interface PiCoreMemorySourceQuery {
+	kind?: PiCoreMemorySourceKind;
+	ref: string;
+}
+
 export interface PiCoreEntry {
 	file: string;
 	name: string;
@@ -21,6 +34,7 @@ export interface PiCoreEntry {
 	body: string;
 	author: string | null;
 	claim: "fact" | "judgment" | null;
+	sources?: PiCoreMemorySource[];
 	externallyModified: boolean;
 	hash: string;
 }
@@ -48,6 +62,7 @@ export interface PiCoreUserInput {
 	description?: string;
 	body: string;
 	claim?: "fact" | "judgment";
+	sources?: readonly PiCoreMemorySource[];
 	file?: string;
 }
 
@@ -57,6 +72,10 @@ export interface PiCoreLibrary {
 	forgetMemoryAsUser(location: PiCoreLocation, file: string): PiCoreChange | null;
 	undoMemoryRevision(location: PiCoreLocation, revisionId: number): PiCoreChange;
 	memoryHistory(location: PiCoreLocation, file?: string): { revisions: PiCoreRevision[] };
+	findMemoriesBySource(
+		location: PiCoreLocation,
+		query: PiCoreMemorySourceQuery,
+	): { v: 1; layer: "project" | "global"; matches: PiCoreEntry[] };
 }
 
 async function importLibrary(pkg: BundledExtensionPackage): Promise<PiCoreLibrary> {

@@ -89,8 +89,8 @@ test("--sources catches a harness domain table that drifted from research-skill-
 
 test("the repository's own skills pass", () => {
 	const problems = runCheck({
-		skills: ["packages/desktop/resources/skills", "packages/desktop/resources/bots/playbooks"],
-		tools: ["packages", "vendor/plugins"],
+		skills: ["packages/desktop/resources/skills", "packages/harness/skills"],
+		tools: ["packages", "vendor/plugins", "packages/desktop/extension-packages/node_modules/@gyoungwe"],
 	}).problems;
 	assert.deepEqual(problems, []);
 });

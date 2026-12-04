@@ -181,6 +181,7 @@ export {
 	runRnaseqFixture,
 } from "./services/execution-route";
 export { InstitutionalService, type InstitutionalServicePort } from "./services/institutional";
+export { ItemsService, type ItemsServicePort } from "./services/items";
 export {
 	isNpmSpawnEnoent,
 	NPM_NOT_FOUND_SENTINEL,

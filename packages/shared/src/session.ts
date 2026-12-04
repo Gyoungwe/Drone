@@ -47,22 +47,15 @@ export interface SessionMeta {
 	/** 会话文件路径（持久化会话）；内存会话为 undefined */
 	sessionFile?: string;
 	cwd: string;
-	/** 会话标题（用户设置或自动生成） */
 	name?: string;
 	modelLabel?: string;
-	/** 会话当前使用的模型（活跃会话才有值；未选择为 null） */
 	model?: SessionModelRef | null;
-	/** 会话当前思考级别（活跃会话才有值；未选择为 null） */
 	thinkingLevel?: string | null;
-	/** 是否仍在内存中活跃（否则是历史会话） */
 	active: boolean;
-	/** 只读会话（subagent 产物检视，spec §8.1）：禁用输入/fork/撤回/模型切换 */
 	readOnly?: boolean;
-	/** 消息条数（用于历史列表展示） */
+	botId?: string;
 	messageCount: number;
-	/** 创建时间（unix 毫秒） */
 	createdAt: number;
-	/** 最后活动时间（unix 毫秒，历史会话列表排序/分组用） */
 	modifiedAt?: number;
 }
 
@@ -220,6 +213,8 @@ export interface CreateSessionOptions {
 	provider?: string;
 	modelId?: string;
 	thinkingLevel?: string;
+	/** 新建会话时的初始 bot 身份（缺省 `main`；非 `main` 时创建后自动发送 `/bot use <id>`）。 */
+	initialBotId?: string;
 }
 
 /** 权限确认请求（由 backend 的 uiContext.confirm 桥接产生） */

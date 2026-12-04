@@ -46,4 +46,14 @@ export class HandoffSigning {
 	verify(record: HandoffRecord): boolean {
 		return this.key?.verify(DOMAIN, canonicalJson(unsigned(record)), record.signature) ?? false;
 	}
+
+	/** 签发任意规范化 JSON 负载（供 `pi-bots:handoff.sign/v1` 使用）。 */
+	signPayload(payload: unknown): string | undefined {
+		return this.key?.sign(DOMAIN, canonicalJson(payload));
+	}
+
+	/** 核对任意规范化 JSON 负载签名（供 `pi-bots:handoff.verify/v1` 使用）。 */
+	verifyPayload(payload: unknown, signature: string | undefined): boolean {
+		return this.key?.verify(DOMAIN, canonicalJson(payload), signature) ?? false;
+	}
 }

@@ -22,7 +22,7 @@ import {
 	subagentPanelRawMessages,
 	toSessionMessages,
 } from "../session/messages";
-import { isSubagentSessionPath } from "../tools/subagent";
+import { isSubagentSessionPath } from "../tools/subagent/runner";
 
 export interface SessionMessageHost {
 	runtime: DroneRuntime;
@@ -37,7 +37,6 @@ export interface SessionMessageHost {
 		exportHtml(session: AgentSession): Promise<string>;
 		exportJsonl(session: AgentSession): Promise<string>;
 	};
-	subagentPanel: { listRuns(id: string): Array<{ runId: string }> };
 	listAllSessions: () => Promise<SessionMeta[]>;
 	openSession: (path: string) => Promise<SessionMeta>;
 	requireSession: (id: string) => {
@@ -73,9 +72,7 @@ export class SessionMessageService {
 			live = projectKnowledgeSnapshot(raw, persisted, this.host.runtime, true);
 		}
 		const merged = panelRecords.length > 0 ? mergeRawByTimestamp(live, panelRecords) : live;
-		const messages = toSessionMessages(merged, {
-			liveSubagentRunIds: new Set(this.host.subagentPanel.listRuns(sessionId).map((run) => run.runId)),
-		});
+		const messages = toSessionMessages(merged);
 		assignEntryIds(messages, branch);
 		assignToolStartTimes(messages, branch);
 		return messages;

@@ -26,7 +26,6 @@ import type { SessionServiceOptions } from "../session-service";
 import type { ModelSettingsService } from "../settings/models";
 import type { SettingsService } from "../settings/settings";
 import type { StorageRegistry } from "../storage/registry";
-import type { SubagentPanelService } from "../tools/subagent";
 import type { ApprovalDecision, ApprovalService } from "./approvals";
 import type { PackageService } from "./packages";
 import type { PermissionSettingsService } from "./permissions";
@@ -67,8 +66,8 @@ export interface SessionHost {
 	readonly loginHandlers: Set<(payload: LoginEventPayload) => void>;
 	readonly mcpHandlers: Set<(cwd: string, status: McpStatus) => void>;
 	readonly liveSubagents: Map<string, LiveSubagentControl>;
-	/** Bot catalog, main bot, run index and session → bot identity. */
-	readonly bots: import("../bots/runtime").BotRuntime;
+	/** Bot host runtime (bundled verification, confirmations, signing, pi-bots/store). */
+	readonly bots: import("../bots/host-runtime").BotHostRuntime;
 	mcp: McpService;
 	permissions: PermissionSettingsService;
 	approvals: ApprovalService;
@@ -80,7 +79,6 @@ export interface SessionHost {
 	readonly traces: SessionTraces;
 	readonly contextInjections: ContextInjections;
 	storage: StorageRegistry;
-	readonly subagentPanel: SubagentPanelService;
 	readonly streamGuard: StreamGuard;
 	readonly recovery: SessionRecovery;
 	readonly modelWait: ModelWaitMonitor;

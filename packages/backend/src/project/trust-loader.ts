@@ -9,6 +9,7 @@ import {
 	type PermissionModeRef,
 	placeFinalPermissionCheckLast,
 } from "../permissions/extension";
+import type { PermissionGate } from "../permissions/gate";
 import { replyLanguagePrompt } from "../reply-language";
 import type { AskGate } from "../session/ask-gate";
 import { bundledWinsOptions } from "../session-engine/package-allowlist";
@@ -36,6 +37,7 @@ type DesktopIntegration = NonNullable<
 /** ProjectResourceLoader.load 的会话选项（主 bot 的角色、工作方案等）。 */
 type TrustLoadOptions = {
 	askTrust?: boolean;
+	gate?: PermissionGate;
 	askGate?: AskGate;
 	confirm?: PermissionConfirm;
 	modeRef?: PermissionModeRef;
@@ -102,7 +104,12 @@ export class ProjectResourceLoader {
 			/** The host's event bus for one load (pi.events of every extension in it). */
 			createEventBus?: (
 				cwd: string,
-				bridge?: { askGate?: AskGate; confirm?: PermissionConfirm; modeRef?: PermissionModeRef },
+				bridge?: {
+					gate?: PermissionGate;
+					askGate?: AskGate;
+					confirm?: PermissionConfirm;
+					modeRef?: PermissionModeRef;
+				},
 			) => EventBus;
 			/** false 时所有项目自动信任（无人值守场景） */
 			projectTrust?: boolean;
@@ -138,6 +145,7 @@ export class ProjectResourceLoader {
 		const desktop = desktopLoaderOptions(this.deps.desktopIntegration, cwd, bundled);
 		const appSkillPaths = (desktop as { additionalSkillPaths?: string[] }).additionalSkillPaths ?? [];
 		const eventBus = this.deps.createEventBus?.(cwd, {
+			gate: options?.gate,
 			askGate: options?.askGate,
 			confirm: options?.confirm,
 			modeRef: options?.modeRef,

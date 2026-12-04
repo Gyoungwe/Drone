@@ -4,8 +4,7 @@ import { join } from "node:path";
 import type { BotScheduleEntry } from "@drone/shared";
 import { Cron } from "croner";
 import { afterEach, expect, it, vi } from "vitest";
-import type { BotEntry } from "../src/bots/catalog";
-import { type DispatchHost, HostDispatcher } from "../src/dispatch/dispatcher";
+import { type DispatchBotDescriptor, type DispatchHost, HostDispatcher } from "../src/dispatch/dispatcher";
 import { type RoutineBot, RoutineClock } from "../src/dispatch/intake";
 import { dueBetween, nextDue, planRoutine, routineIds, routinePattern } from "../src/dispatch/routines";
 import { DispatchStore } from "../src/dispatch/store";
@@ -133,21 +132,15 @@ async function clockSetup(schedule: BotScheduleEntry[]) {
 	await mkdir(join(root, "agent"));
 	const now = { value: Date.parse("2026-11-30T00:00:30Z") };
 	const runs: string[] = [];
-	const bot: BotEntry = {
+	const bot: DispatchBotDescriptor = {
+		id: "literature",
 		name: "literature",
-		description: "",
-		tools: ["read"],
-		systemPrompt: "",
-		source: "builtin",
-		bot: {
-			id: "literature",
-			state: "ready",
-			issues: [],
-			approval: "builtin",
-			confirmedBefore: false,
-			main: false,
-			overridesBuiltin: false,
-		},
+		enabled: true,
+		bundled: true,
+		bundledVerified: true,
+		idDerived: false,
+		sourcePath: "/defs/literature.md",
+		sha256: "d".repeat(64),
 	};
 	const host: DispatchHost = {
 		findBot: async () => bot,

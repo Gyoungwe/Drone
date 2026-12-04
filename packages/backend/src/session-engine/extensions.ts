@@ -14,16 +14,9 @@ import type {
 	ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { createEventBus, getAgentDir } from "@earendil-works/pi-coding-agent";
-import {
-	DELIVERY_CHECK_CHANNEL,
-	type DeliveryCheckRequest,
-	KNOWLEDGE_REVIEW_CHANNEL,
-	type KnowledgeReviewEvent,
-} from "@gyoungwe/drone-harness";
-import { mainReadableLayers } from "../bots/bot-memory";
-import type { SessionBotHost } from "../bots/runtime";
+import { KNOWLEDGE_REVIEW_CHANNEL, type KnowledgeReviewEvent } from "@gyoungwe/drone-harness";
+import type { BotHostRuntime } from "../bots/host-runtime";
 import type { SshHostEntry } from "../compute/ssh-host-config";
-import { type DispatchSuggest, dispatchSuggestionExtension } from "../decisions/bot-dispatch";
 import type { HarnessHost } from "../extensions/harness-host";
 import { answerHarnessModelSettings, type HostModelSettings } from "../extensions/harness-model-settings";
 import {
@@ -31,8 +24,7 @@ import {
 	answerLabToolsSshHosts,
 	answerPiCoreAsk,
 } from "../extensions/host-bus-handlers";
-import { makeHandoffCandidatesTool } from "../handoffs/candidates-tool";
-import { DeliveryGate } from "../handoffs/delivery-gate";
+import { attachPiBotsHostListeners } from "../extensions/pi-bots-host";
 import { createLogger } from "../log";
 import { MCP_STATUS_EVENT } from "../mcp/native-extension";
 import type { MemoryStore } from "../memory/store";
@@ -47,7 +39,6 @@ import type { AskGate } from "../session/ask-gate";
 import type { ContextInjections } from "../session/context-injections";
 import type { SessionTraces } from "../session/traces";
 import { bindToolManifestEvents } from "../tools/manifest";
-import { makeSubagentTool } from "../tools/subagent";
 import { makeMemoryExtension, SUMMARY_SYSTEM_PROMPT } from "./harness/memory";
 import { summaryModel } from "./summary-model";
 
@@ -70,11 +61,9 @@ type LiveChildControl = {
 };
 
 export interface SessionExtensionDependencies {
-	/** Host-owned runtime shared with first-party .pi extensions through a versioned event. */
 	runtime: DroneRuntime;
 	permissionGates?: boolean;
 	permissionExtension?: boolean;
-	/** Host-owned bounded prompt/checkpoint contract; enabled by default. */
 	harnessContext?: boolean;
 	harness?: Partial<Record<HarnessUnit, boolean>>;
 	subagentPreferBuiltin?: boolean;
@@ -84,78 +73,48 @@ export interface SessionExtensionDependencies {
 		additionalExtensionPaths?: string[];
 		additionalPromptTemplatePaths?: string[];
 	};
-	/** Bundled pure Pi extensions; bot children load their read-only entries. */
 	extensionHarness?: HarnessHost;
 	getModelRuntime: () => Promise<ModelRuntime>;
 	getSubagentModel: (agentName: string) => Promise<string | undefined>;
-	/** Bot catalog and run index for the subagent tool (bundled definitions, confirmation, identity). */
-	bots?: SessionBotHost;
+	bots?: BotHostRuntime;
 	getSubagentThinking?: (agentName: string) => Promise<ModelThinkingLevel | undefined>;
-	/** 设置 › 模型提供商的轻量摘要模型（provider/model）；缺省 = 用会话当前模型做记忆摘要 */
 	getSummaryModel?: () => Promise<string | undefined>;
-	/** The harness's Jev key and summary model, answered on each session's own bus (T770). */
 	harnessModelSettings?: () => Promise<HostModelSettings>;
 	traces: SessionTraces;
 	onEvent: (sessionId: string, event: SessionEvent) => void;
 	registerLiveChild?: (sessionId: string, control: LiveChildControl) => () => void;
-	/** Child-only registry for running subagents; never listed, reopened or reloaded. */
-	/** Host task grants: approved write directories of a session's current task. */
 	taskWriteRoots?: (sessionId: string | undefined) => readonly string[] | undefined;
-	/** Per-session read decision published by the permission gate (see PermissionGateOptions). */
 	setMcpStatus: (cwd: string, status: McpStatus) => void;
-	/** 已登记的远程主机（设置 › 高级 › SSH 主机）；缺省则 ssh 只认 ~/.ssh/config 与直接主机名 */
 	listSshHosts?: () => Promise<SshHostEntry[]>;
-	/** 观察记忆库（随 recall 单元启用）；缺省不捕获、不注入。 */
 	memory?: MemoryStore;
-	/** 记忆注入块的会话账本，上下文构成读取（T734）。 */
 	contextInjections?: ContextInjections;
-	/** Successful agent-made decisions emitted by first-party task/literature extensions. */
 	onDecision?: (sessionId: string, event: unknown) => void;
-	/** The parent session's mode for its children's fixed irreversible-command list (child-gate.ts). */
 	parentMode?: (parentSessionId: string) => PermissionMode;
-	/** Decision-model delegation suggestion put into the main session's context (decisions/bot-dispatch.ts). */
-	suggestDispatch?: DispatchSuggest;
+	projectTrusted?: (cwd: string) => boolean;
+	onWaitChanged?: (payload: Record<string, unknown>) => void;
+	onWaitTriggered?: (payload: Record<string, unknown>) => void;
+	onItemAnswered?: (payload: Record<string, unknown>) => void;
+	onEventBusCreated?: (cwd: string, bus: EventBus) => void;
 }
 
-/** Build host-owned tools once per session. This module is the only place where
- * the lifecycle layer knows how the built-in Drone tools are wired together. */
+/** Build host-owned tools once per session (subagent & handoff_candidates are owned by @gyoungwe/pi-bots). */
 export function buildSessionCustomTools(
 	deps: SessionExtensionDependencies,
-	gate: PermissionGate,
-	askGate: Pick<AskGate, "ask"> & { boundSessionId?: () => string },
+	_gate: PermissionGate,
+	_askGate: Pick<AskGate, "ask"> & { boundSessionId?: () => string },
 ): ToolDefinition[] {
-	const tools = [...(deps.customTools ?? [])];
-	if (deps.bots) tools.push(makeHandoffCandidatesTool(deps.bots.handoffs, gate) as ToolDefinition);
-	if (deps.subagentPreferBuiltin !== false) {
-		tools.push(
-			makeSubagentTool({
-				...(deps.extensionHarness ? { extensionHarness: deps.extensionHarness } : {}),
-				getModelRuntime: deps.getModelRuntime,
-				getSubagentModel: deps.getSubagentModel,
-				...(deps.bots ? { discover: deps.bots.discover, bots: deps.bots } : {}),
-				gate,
-				askGate,
-				...(deps.listSshHosts ? { listSshHosts: deps.listSshHosts } : {}),
-				traces: deps.traces,
-				onEvent: deps.onEvent,
-				registerLiveChild: deps.registerLiveChild,
-				parentMode: deps.parentMode,
-			}),
-		);
-	}
-	return tools;
+	return [...(deps.customTools ?? [])];
 }
 
 export interface HostEventBusBridge {
+	gate?: PermissionGate;
 	askGate?: Pick<AskGate, "ask"> & { boundSessionId?: () => string };
 	confirm?: PermissionConfirm;
 	modeRef?: PermissionModeRef;
 }
 
 /**
- * The host's own Pi event bus for one project load, handed to DefaultResourceLoader (`eventBus`).
- * Host listeners attach before any extension loads, so no inline forwarding factory is needed:
- * extensions that ask for the runtime or announce tool manifests during init reach the host directly.
+ * The host's own Pi event bus for one project load, shared by the main session and all child bot sessions.
  */
 export function createHostEventBus(
 	deps: SessionExtensionDependencies,
@@ -184,31 +143,25 @@ export function createHostEventBus(
 		});
 	});
 	if (deps.bots) {
-		const deliveryGate = new DeliveryGate(deps.bots.handoffs);
-		bus.on(DELIVERY_CHECK_CHANNEL, (payload) => {
-			if (!payload || typeof payload !== "object") return;
-			const req = payload as Partial<DeliveryCheckRequest>;
-			if (
-				!Array.isArray(req.paths) ||
-				typeof req.ref !== "string" ||
-				typeof req.cwd !== "string" ||
-				typeof req.claim !== "function"
-			) {
-				return;
-			}
-			const reply = req.claim();
-			void deliveryGate
-				.check(req.paths, req.ref, req.cwd)
-				.then((reviewed) => {
-					reply({ ok: true, reviewed: Object.fromEntries(reviewed) });
-				})
-				.catch((error: unknown) => {
-					reply({ ok: false, error: error instanceof Error ? error.message : String(error) });
-				});
+		attachPiBotsHostListeners(bus, {
+			bots: deps.bots,
+			cwd,
+			extensionHarness: deps.extensionHarness,
+			getModelRuntime: deps.getModelRuntime,
+			getSubagentModel: deps.getSubagentModel,
+			gate: bridge?.gate,
+			askGate: bridge?.askGate,
+			confirm: bridge?.confirm,
+			traces: deps.traces,
+			parentMode: deps.parentMode,
+			projectTrusted: () => deps.projectTrusted?.(cwd) ?? true,
+			onWaitChanged: deps.onWaitChanged,
+			onWaitTriggered: deps.onWaitTriggered,
+			onItemAnswered: deps.onItemAnswered,
 		});
 	}
 	if (deps.harnessModelSettings) answerHarnessModelSettings(bus, deps.harnessModelSettings);
-	if (bridge?.askGate) answerPiCoreAsk(bus, { askGate: bridge.askGate });
+	if (bridge?.askGate) answerPiCoreAsk(bus, { askGate: bridge.askGate, allowChildSession: true });
 	if (deps.listSshHosts) answerLabToolsSshHosts(bus, deps.listSshHosts);
 	answerLabToolsRemotePolicy(bus, {
 		agentDir: getAgentDir(),
@@ -216,6 +169,7 @@ export function createHostEventBus(
 		expectedSessionId: () => bridge?.askGate?.boundSessionId?.() || undefined,
 		confirm: bridge?.confirm,
 	});
+	deps.onEventBusCreated?.(cwd, bus);
 	return bus;
 }
 
@@ -239,19 +193,13 @@ export function buildSessionExtensionFactories(
 				})
 			: undefined;
 	if (permission) factories.push(permission.gate);
-	if (deps.suggestDispatch)
-		factories.push(
-			dispatchSuggestionExtension(deps.suggestDispatch, cwd, () => modeRef?.current ?? "default"),
-		);
 	if (harness.recall && deps.memory) {
-		// 会话创建时预热模型偏好缓存：摘要时只读内存，不在 agent_end 之后插入一次磁盘 I/O（会改变后台摘要与下一轮的先后）
 		const preferencesLoaded = deps.getSummaryModel?.();
 		factories.push(
 			makeMemoryExtension({
 				store: deps.memory,
 				projectId: canonicalProjectId(cwd),
 				injections: deps.contextInjections,
-				...(deps.bots ? { layers: mainReadableLayers(deps.bots) } : {}),
 				summarize: async (transcript, model) => {
 					if (!model) return "";
 					await preferencesLoaded;
@@ -274,7 +222,6 @@ export function buildSessionExtensionFactories(
 			}),
 		);
 	}
-	// The loader appends further factories; placeFinalPermissionCheckLast keeps this one last.
 	if (permission) factories.push(permission.finalCheck);
 	return factories;
 }

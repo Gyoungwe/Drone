@@ -10,25 +10,32 @@ import {
 	type BotScope,
 	type BotSummary,
 	type BotTarget,
+	type CreateBotFromProposalInput,
+	DEFAULT_BOT_MEMORY_ACCESS,
+	type HandoffPage,
+	type HandoffQuery,
+	type HandoffRecord,
 	PROTECTED_KNOWLEDGE_AGENTS,
 	type SigningStatus,
 } from "@drone/shared";
-import { BotApprovalStore } from "../bots/approvals";
-import { type BotEntry, loadBundledBots, userBotsDir } from "../bots/catalog";
-import { botEnabled, botMemoryAccess, botPermission } from "../bots/definition";
+import { BOT_ID_PATTERN, generateBotId, MAIN_BOT_ID, SCOUT_BOT_ID, userBotsDir } from "../bots/catalog";
 import { serializeDefinition, writeDefinitionFile } from "../bots/definition-file";
-import { BOT_ID_PATTERN, definitionDigest, generateBotId, MAIN_BOT_ID, SCOUT_BOT_ID } from "../bots/identity";
-import type { BotRuntime } from "../bots/runtime";
+import type { BotHostRuntime } from "../bots/host-runtime";
 import type { DispatchServicePort } from "../dispatch/service";
-import type { HandoffServicePort } from "../handoffs/recorder";
+import type { PiBotsDefinition } from "../extensions/pi-bots-store";
 import type { ModelSettingsServicePort } from "../settings/models";
+import { mapBotSummary, mapHandoffRecord, mapRunRecord } from "./bots-mappers";
 
-/** 原因码：经名册保存的定义不能用宿主保留的编号（今天只有 scout）。 */
 export const BOT_ID_RESERVED = "bot-id-reserved";
-/** 原因码：主 bot 就是对话本身，不能停用。 */
 export const BOT_MAIN_CANNOT_DISABLE = "bot-main-cannot-disable";
 
-/** 渲染端 Bot 页的宿主边界（只经主进程 IPC 到达；没有任何模型工具或插件能力指向它）。 */
+export interface HandoffServicePort {
+	get(runId: string): Promise<HandoffRecord | null>;
+	list(query: HandoffQuery): Promise<HandoffPage>;
+	markHandled(runId: string): Promise<HandoffRecord>;
+	onChanged(listener: (record: HandoffRecord) => void): () => void;
+}
+
 export interface BotServicePort {
 	list(scope: BotScope): Promise<BotSummary[]>;
 	get(target: BotTarget): Promise<BotDetail | null>;
@@ -37,13 +44,10 @@ export interface BotServicePort {
 	remove(id: string): Promise<boolean>;
 	approve(input: BotApproveInput): Promise<BotSummary>;
 	runs(query: BotRunQuery): Promise<BotRunPage>;
-	/** 交接记录（任务书与回报）：按运行 id 取、分页列出、标记闸门引用、变化订阅。 */
+	createFromProposal(input: CreateBotFromProposalInput): Promise<BotDetail>;
 	readonly handoffs: HandoffServicePort;
-	/** 宿主分派器（T663）：留痕、追赶摘要、日程、睡醒核对。 */
 	readonly dispatch: DispatchServicePort;
-	/** 宿主签名是否可用及原因（T671：界面据此说明钥匙串或密钥文件的问题）。 */
 	signingStatus(): Promise<SigningStatus>;
-	/** 用户二次确认后重置签名密钥：已有交接记录全部无法核对。 */
 	resetSigningKey(): Promise<SigningStatus>;
 }
 
@@ -54,25 +58,68 @@ type ModelOverrides = Pick<
 
 export class BotService implements BotServicePort {
 	readonly handoffs: HandoffServicePort;
+	private readonly handoffListeners = new Set<(record: HandoffRecord) => void>();
+	private readonly handledHandoffs = new Map<string, number>();
 
 	constructor(
-		private readonly bots: BotRuntime,
+		private readonly bots: BotHostRuntime,
 		private readonly models: ModelOverrides,
 		readonly dispatch: DispatchServicePort,
 	) {
-		this.handoffs = bots.handoffs;
+		this.handoffs = {
+			get: async (idOrRunId: string) => {
+				const store = await this.bots.store();
+				const agentDir = this.bots.agentDir();
+				const found =
+					store.readHandoff(idOrRunId, agentDir) ??
+					store.listHandoffs({ runId: idOrRunId, limit: 1 }, agentDir)[0];
+				if (!found) return null;
+				const mapped = mapHandoffRecord(found);
+				const handledAt = this.handledHandoffs.get(mapped.handoffId);
+				return handledAt && mapped.report
+					? { ...mapped, handled: { at: handledAt, submittedAt: mapped.report.submittedAt } }
+					: mapped;
+			},
+			list: async (query: HandoffQuery): Promise<HandoffPage> => {
+				const store = await this.bots.store();
+				const agentDir = this.bots.agentDir();
+				const botId = "botId" in query ? query.botId : undefined;
+				const all = store.listHandoffs({ ...(botId ? { botId } : {}) }, agentDir);
+				const offset = query.offset ?? 0;
+				const limit = query.limit ?? 50;
+				const items = all.slice(offset, offset + limit).map(mapHandoffRecord);
+				return { handoffs: items, total: all.length, offset };
+			},
+			markHandled: async (idOrRunId: string) => {
+				const record = await this.handoffs.get(idOrRunId);
+				if (!record?.report) throw new Error(`handoff-not-found: ${idOrRunId}`);
+				const at = Date.now();
+				this.handledHandoffs.set(record.handoffId, at);
+				const updated: HandoffRecord = {
+					...record,
+					handled: { at, submittedAt: record.report.submittedAt },
+				};
+				for (const listener of this.handoffListeners) listener(updated);
+				return updated;
+			},
+			onChanged: (listener) => {
+				this.handoffListeners.add(listener);
+				return () => this.handoffListeners.delete(listener);
+			},
+		};
 	}
 
 	async list(scope: BotScope): Promise<BotSummary[]> {
-		return (await this.bots.catalog(scope.cwd, !!scope.cwd)).map((entry) => this.summary(entry));
+		const roster = await this.readRoster(scope.cwd);
+		return roster.map((entry) => this.summary(entry));
 	}
 
 	async get(target: BotTarget): Promise<BotDetail | null> {
-		const entry = await this.find(target.id, target.cwd);
-		return entry ? this.detail(entry) : null;
+		const roster = await this.readRoster(target.cwd);
+		const found = roster.find((entry) => entry.id === target.id);
+		return found ? this.detail(found) : null;
 	}
 
-	/** 新建或修改用户级定义；保存即用户确认这份内容。改名时把按名字存的模型覆盖迁到新名字。 */
 	async save(draft: BotDraft): Promise<BotDetail> {
 		const name = draft.name.trim();
 		if (!name) throw new Error("bot-name-missing: a bot needs a name");
@@ -86,71 +133,84 @@ export class BotService implements BotServicePort {
 			throw new Error(
 				`${BOT_MAIN_CANNOT_DISABLE}: the main bot is the conversation itself and cannot be disabled`,
 			);
-		const catalog = await this.bots.catalog(undefined, false);
-		const current = draft.id ? catalog.find((entry) => entry.bot.id === draft.id) : undefined;
-		const user = current?.source === "user" ? current : undefined;
+		const roster = await this.readRoster(undefined);
+		const current = draft.id ? roster.find((entry) => entry.id === draft.id) : undefined;
+		const user = current?.sourceKind === "user" ? current : undefined;
 		const id = draft.id ?? generateBotId();
-		const path = user?.path ?? this.newPath(id);
-		const content = serializeDefinition({
-			...draft,
-			id,
-			name,
-			...(user?.mcpAccess ? { mcpAccess: user.mcpAccess } : {}),
-			...(user?.bot.draft ? { draft: true } : {}),
-		});
+		const path = user?.sourcePath ?? this.newPath(id);
+		const content = serializeDefinition({ ...draft, id, name });
 		await writeDefinitionFile(path, content);
-		await this.bots.confirm(path, definitionDigest(content));
+		const store = await this.bots.store();
+		this.bots.confirm(path, store.sha256Text(content));
 		if (current && current.name !== name) await this.moveModelOverrides(current.name, name);
 		return this.readBack(id);
 	}
 
-	/** 复制自带定义成同 id 的用户级定义（覆盖自带；删掉自己的就回到自带的）。 */
+	async createFromProposal(input: CreateBotFromProposalInput): Promise<BotDetail> {
+		const { draft } = input;
+		const id = draft.id.trim();
+		if (!BOT_ID_PATTERN.test(id)) throw new Error(`bot-id-invalid: ${id}`);
+		const dir = userBotsDir(this.bots.agentDir());
+		const targetPath = join(dir, `${id}.md`);
+		if (existsSync(targetPath) && !input.overwrite) {
+			throw new Error(`bot-already-exists: ${id}`);
+		}
+		return this.save({
+			id,
+			name: draft.name,
+			description: draft.description,
+			tools: draft.tools,
+			skills: draft.skills,
+			extensions: draft.extensions,
+			...(draft.memory ? { memory: draft.memory } : {}),
+			memoryAccess: {
+				global: draft.memoryAccess.global ?? DEFAULT_BOT_MEMORY_ACCESS.global,
+				project: draft.memoryAccess.project ?? DEFAULT_BOT_MEMORY_ACCESS.project,
+			},
+			permission: draft.permission,
+			...(draft.avatar ? { avatar: draft.avatar } : {}),
+			prompt: draft.body,
+		});
+	}
+
 	async copyBuiltin(id: string): Promise<BotDetail> {
-		const catalog = await this.bots.catalog(undefined, false);
-		const existing = catalog.find((entry) => entry.bot.id === id && entry.source === "user");
+		const roster = await this.readRoster(undefined);
+		const existing = roster.find((entry) => entry.id === id && entry.sourceKind === "user");
 		if (existing) return this.detail(existing);
-		const builtin = await this.builtinEntry(id);
-		if (!builtin?.path) throw new Error(`bot-not-builtin: ${id} is not a bundled bot`);
-		const content = await readFile(builtin.path, "utf8");
+		const builtin = roster.find((entry) => entry.id === id && entry.sourceKind === "bundled");
+		if (!builtin?.sourcePath) throw new Error(`bot-not-builtin: ${id} is not a bundled bot`);
+		const content = await readFile(builtin.sourcePath, "utf8");
 		const path = this.newPath(id);
 		await writeDefinitionFile(path, content);
-		await this.bots.confirm(path, definitionDigest(content));
+		const store = await this.bots.store();
+		this.bots.confirm(path, store.sha256Text(content));
 		return this.readBack(id);
 	}
 
 	async remove(id: string): Promise<boolean> {
-		const entry = (await this.bots.catalog(undefined, false)).find(
-			(candidate) => candidate.bot.id === id && candidate.source === "user",
-		);
-		if (!entry?.path) return false;
-		await rm(entry.path);
-		await this.approvals().forget(entry.path);
-		return !existsSync(entry.path);
+		const roster = await this.readRoster(undefined);
+		const entry = roster.find((candidate) => candidate.id === id && candidate.sourceKind === "user");
+		if (!entry?.sourcePath) return false;
+		await rm(entry.sourcePath);
+		this.bots.forgetConfirmation(entry.sourcePath);
+		return !existsSync(entry.sourcePath);
 	}
 
-	/** 在本进程内确认一份用户级 / 项目级定义：只确认界面看到的那份内容（摘要不一致就拒绝）。 */
 	async approve(input: BotApproveInput): Promise<BotSummary> {
-		const catalog = await this.bots.catalog(input.cwd, !!input.cwd);
-		const entry = catalog.find(
-			(candidate) => candidate.bot.id === input.id && candidate.source !== "builtin",
-		);
-		if (!entry?.path) throw new Error(`bot-not-found: ${input.id}`);
-		if (entry.bot.issues.some((issue) => issue.code === "bundled-unverified"))
-			throw new Error(
-				`bot-bundled-unverified: ${input.id} is not a shipped definition and cannot be confirmed`,
-			);
-		const content = await readFile(entry.path, "utf8");
-		if (definitionDigest(content) !== input.digest)
+		const roster = await this.readRoster(input.cwd);
+		const entry = roster.find((candidate) => candidate.id === input.id && candidate.sourceKind !== "bundled");
+		if (!entry?.sourcePath) throw new Error(`bot-not-found: ${input.id}`);
+		const content = await readFile(entry.sourcePath, "utf8");
+		const store = await this.bots.store();
+		const digest = store.sha256Text(content);
+		if (digest !== input.digest)
 			throw new Error(`bot-definition-changed: ${input.id} changed after it was shown; review it again`);
-		await this.bots.confirm(entry.path, input.digest);
-		const after = (await this.bots.catalog(input.cwd, !!input.cwd)).find(
-			(candidate) => candidate.path === entry.path,
-		);
+		this.bots.confirm(entry.sourcePath, digest);
+		const after = (await this.readRoster(input.cwd)).find((c) => c.sourcePath === entry.sourcePath);
 		if (!after) throw new Error(`bot-not-found: ${input.id}`);
 		return this.summary(after);
 	}
 
-	/** 只报已知结果，不为查询去碰钥匙串（打开 Bot 页、设置页时调用）；没用过签名时是 unknown。 */
 	async signingStatus(): Promise<SigningStatus> {
 		return { state: this.bots.signingKey.known() };
 	}
@@ -159,12 +219,37 @@ export class BotService implements BotServicePort {
 		return { state: await this.bots.signingKey.reset() };
 	}
 
-	runs(query: BotRunQuery): Promise<BotRunPage> {
-		return this.bots.index().list(query.botId, query.offset ?? 0, query.limit ?? 50);
+	async runs(query: BotRunQuery): Promise<BotRunPage> {
+		const store = await this.bots.store();
+		const all = store.listRunRecords({ to: query.botId }, this.bots.agentDir());
+		const offset = query.offset ?? 0;
+		const limit = query.limit ?? 50;
+		return {
+			runs: all.slice(offset, offset + limit).map(mapRunRecord),
+			total: all.length,
+			offset,
+		};
 	}
 
-	private approvals(): BotApprovalStore {
-		return new BotApprovalStore(this.bots.agentDir());
+	private async readRoster(cwd?: string): Promise<PiBotsDefinition[]> {
+		const store = await this.bots.store();
+		const bundled = this.bots.bundled();
+		return store.readBotRoster({
+			cwd,
+			projectTrusted: Boolean(cwd),
+			agentDir: this.bots.agentDir(),
+			...(bundled
+				? {
+						bundledDirs: [
+							{
+								dir: bundled.dir,
+								protectedIds: ["main", "analysis", "knowledge", "literature", "review"],
+							},
+						],
+						verifyBundled: (bot) => this.bots.verifyBundled(bot.sourcePath, bot.sha256),
+					}
+				: {}),
+		});
 	}
 
 	private newPath(id: string): string {
@@ -173,24 +258,14 @@ export class BotService implements BotServicePort {
 		return existsSync(base) ? join(dir, `${id}-${Date.now().toString(36)}.md`) : base;
 	}
 
-	private async builtinEntry(id: string): Promise<BotEntry | undefined> {
-		const bundled = this.bots.bundled();
-		return bundled ? (await loadBundledBots(bundled)).find((entry) => entry.bot.id === id) : undefined;
-	}
-
 	private async readBack(id: string): Promise<BotDetail> {
-		const entry = (await this.bots.catalog(undefined, false)).find(
-			(candidate) => candidate.bot.id === id && candidate.source === "user",
+		const entry = (await this.readRoster(undefined)).find(
+			(candidate) => candidate.id === id && candidate.sourceKind === "user",
 		);
 		if (!entry) throw new Error(`Bot definition readback failed: ${id}`);
 		return this.detail(entry);
 	}
 
-	private async find(id: string, cwd?: string): Promise<BotEntry | undefined> {
-		return (await this.bots.catalog(cwd, !!cwd)).find((entry) => entry.bot.id === id);
-	}
-
-	/** 改名：按名字存的模型 / 思考覆盖跟着挪到新名字（键的语义不变，知识插件按名字调用不受影响）。 */
 	private async moveModelOverrides(from: string, to: string): Promise<void> {
 		const model = await this.models.getSubagentModel(from);
 		if (model && !(await this.models.getSubagentModel(to))) await this.models.setSubagentModel(to, model);
@@ -201,38 +276,11 @@ export class BotService implements BotServicePort {
 		if (thinking) await this.models.setSubagentThinking(from, null);
 	}
 
-	private summary(entry: BotEntry): BotSummary {
-		const bot = entry.bot;
-		return {
-			id: bot.id,
-			name: entry.name,
-			description: entry.description,
-			source: entry.source,
-			...(bot.avatar ? { avatar: bot.avatar } : {}),
-			approval: bot.approval,
-			confirmedBefore: bot.confirmedBefore,
-			state: bot.state,
-			issues: bot.issues,
-			...(entry.model ? { model: entry.model } : {}),
-			tools: [...entry.tools],
-			...(bot.memory ? { memory: bot.memory } : {}),
-			enabled: botEnabled(bot),
-			memoryAccess: botMemoryAccess(bot),
-			permission: botPermission(bot),
-			...(entry.mcpServers?.length ? { mcpServers: [...entry.mcpServers] } : {}),
-			...(bot.skills ? { skills: [...bot.skills] } : {}),
-			...(bot.extensions ? { extensions: [...bot.extensions] } : {}),
-			schedule: bot.schedule ?? [],
-			playbooks: bot.playbooks ?? [],
-			working: this.bots.runs.isWorking(bot.id),
-			main: bot.main,
-			overridesBuiltin: bot.overridesBuiltin,
-			...(bot.digest ? { digest: bot.digest } : {}),
-			...(entry.path ? { path: entry.path } : {}),
-		};
+	private summary(entry: PiBotsDefinition): BotSummary {
+		return mapBotSummary(entry, (sourcePath, sha256) => this.bots.isConfirmed(sourcePath, sha256));
 	}
 
-	private detail(entry: BotEntry): BotDetail {
-		return { ...this.summary(entry), prompt: entry.systemPrompt };
+	private detail(entry: PiBotsDefinition): BotDetail {
+		return { ...this.summary(entry), prompt: entry.prompt };
 	}
 }

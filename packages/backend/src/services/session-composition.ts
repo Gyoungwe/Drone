@@ -62,7 +62,6 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 			modelWait: service.modelWait,
 			traces: service.traces,
 			sessionTools: service.sessionTools,
-			subagentPanel: service.subagentPanel,
 			hasSession: (sessionId) => service.registry.has(sessionId),
 			abort: (sessionId) => service.abort(sessionId),
 			log,
@@ -72,7 +71,6 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		runtime: service.runtime,
 		registry: service.registry,
 		sessionEngine: service.sessionEngine,
-		subagentPanel: service.subagentPanel,
 		listAllSessions: () => service.listAllSessions(),
 		openSession: (path) => service.openSession(path),
 		requireSession: (id) => service.requireSession(id),
@@ -101,7 +99,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		sessionPermissions: service.sessionPermissions,
 		log,
 	});
-	service.subagents = new SubagentService(service.subagentPanel, options.defaultCwd, service.bots.discover);
+	service.subagents = new SubagentService(service.bots, options.defaultCwd);
 	service.storage = createDefaultStorageRegistry({
 		agentDir: getAgentDir(),
 		userDataDir: options.userDataDir,
@@ -148,7 +146,6 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		projectLoader: service.projectLoader,
 		packageVersions,
 		harness: service.harness,
-		bots: service.bots,
 		getModelRuntime: () => service.getModelRuntime(),
 		sessionExtensionDependencies: () => service.sessionExtensionDependencies(),
 		registerAskGate: (id, gate) => service.registerAskGate(id, gate),

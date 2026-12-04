@@ -35,6 +35,7 @@ export function registerMemoryIpc(services: Pick<BackendServices, "memory">): ()
 		delete: (cwd, ref) => memory.delete(cwd, ref),
 		undo: (cwd, target) => memory.undo(cwd, target),
 		clearProject: (cwd, options) => memory.clearProject(cwd, options),
+		findBySource: (cwd, query) => memory.findBySource(cwd, query),
 	};
 	return bindContract(MemoryContract, implementation, {
 		beforeInvoke: (event, _contract, method) => {

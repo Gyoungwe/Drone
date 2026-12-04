@@ -30,11 +30,12 @@ import { isMainModule } from "./is-main-module.mjs";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const DOMAINS_FILE = join(ROOT, "packages/harness/src/router/domains.ts");
 /** Host-owned skills. Vendored extension skills are release copies: the extension repository checks them. */
-const DEFAULT_SKILL_ROOTS = [
-	"packages/desktop/resources/skills",
-	"packages/desktop/resources/bots/playbooks",
+const DEFAULT_SKILL_ROOTS = ["packages/desktop/resources/skills", "packages/harness/skills"];
+const DEFAULT_TOOL_ROOTS = [
+	"packages",
+	"vendor/plugins",
+	"packages/desktop/extension-packages/node_modules/@gyoungwe",
 ];
-const DEFAULT_TOOL_ROOTS = ["packages", "vendor/plugins"];
 /** Pi built-ins with an underscore (others never look like a tool reference here). */
 const PI_BUILTIN_TOOLS = ["tool_search", "apply_patch"];
 /** `name: "x_y"` in a tool definition, or a `…TOOL… = "x_y"` constant that one refers to. */

@@ -1,0 +1,271 @@
+import { randomUUID } from "node:crypto";
+import type { PermissionMode } from "@drone/shared";
+import type { BotHostRuntime } from "../bots/host-runtime";
+import { createLogger } from "../log";
+import type { PermissionGate, PermissionRequestMeta } from "../permissions/gate";
+import type { AskGate } from "../session/ask-gate";
+import type { SessionTraces } from "../session/traces";
+import type { EventBus, ModelRuntime } from "../session-engine/sdk";
+import { spawnBotChildSession } from "../tools/subagent/runner";
+import { acquireNativeSubagentSlot, runAsBackground } from "../tools/subagent/slots";
+import type { HarnessHost } from "./harness-host";
+
+const log = createLogger("pi-bots-host");
+
+export const PI_BOTS_EVENTS = Object.freeze({
+	bundledVerify: "pi-bots:bundled.verify/v1",
+	approvalConfirm: "pi-bots:approval.confirm/v1",
+	slot: "pi-bots:slot/v1",
+	sessionSpawn: "pi-bots:session.spawn/v1",
+	handoffSign: "pi-bots:handoff.sign/v1",
+	handoffVerify: "pi-bots:handoff.verify/v1",
+	itemAnswered: "pi-bots:item.answered/v1",
+	waitChanged: "pi-bots:wait.changed/v1",
+	waitTriggered: "pi-bots:wait.triggered/v1",
+	eventEmit: "pi-bots:event.emit/v1",
+});
+
+export interface PiBotsHostDeps {
+	readonly bots: BotHostRuntime;
+	readonly cwd: string;
+	readonly extensionHarness?: HarnessHost;
+	readonly getModelRuntime: () => Promise<ModelRuntime>;
+	readonly getSubagentModel: (agentName: string) => Promise<string | undefined>;
+	readonly gate?: PermissionGate;
+	readonly askGate?: Pick<AskGate, "ask"> & { boundSessionId?: () => string };
+	readonly confirm?: (title: string, message: string, meta?: PermissionRequestMeta) => Promise<boolean>;
+	readonly traces?: SessionTraces;
+	readonly parentMode?: (parentSessionId: string) => PermissionMode;
+	readonly projectTrusted: () => boolean;
+	readonly onWaitChanged?: (payload: Record<string, unknown>) => void;
+	readonly onWaitTriggered?: (payload: Record<string, unknown>) => void;
+	readonly onItemAnswered?: (payload: Record<string, unknown>) => void;
+}
+
+type BusPayload = Record<string, unknown>;
+const isV1 = (raw: unknown): raw is BusPayload & { reply?: (value: unknown) => void } =>
+	Boolean(raw) && typeof raw === "object" && (raw as BusPayload).v === 1;
+
+function attachBundledVerify(bus: EventBus, bots: BotHostRuntime): () => void {
+	return bus.on(PI_BOTS_EVENTS.bundledVerify, (raw) => {
+		if (!isV1(raw) || typeof raw.reply !== "function") return;
+		const sourcePath = typeof raw.sourcePath === "string" ? raw.sourcePath : "";
+		const sha256 = typeof raw.sha256 === "string" ? raw.sha256 : "";
+		raw.reply(bots.verifyBundled(sourcePath, sha256));
+	});
+}
+
+function attachApprovalConfirm(bus: EventBus, deps: PiBotsHostDeps): () => void {
+	return bus.on(PI_BOTS_EVENTS.approvalConfirm, (raw) => {
+		if (!isV1(raw) || typeof raw.reply !== "function") return;
+		const botId = typeof raw.botId === "string" ? raw.botId : "unknown";
+		const name = typeof raw.name === "string" ? raw.name : botId;
+		const sourcePath = typeof raw.sourcePath === "string" ? raw.sourcePath : "";
+		const sourceKind = typeof raw.sourceKind === "string" ? raw.sourceKind : "unknown";
+		const sha256 = typeof raw.sha256 === "string" ? raw.sha256 : "";
+		const tools = Array.isArray(raw.tools) ? raw.tools.map(String) : [];
+		const prompt = typeof raw.prompt === "string" ? raw.prompt : "";
+		const verificationError = typeof raw.verificationError === "string" ? raw.verificationError : undefined;
+
+		if (sourcePath && sha256 && deps.bots.isConfirmed(sourcePath, sha256)) {
+			raw.reply({ approved: true });
+			return;
+		}
+		if (!deps.confirm) {
+			raw.reply({
+				approved: false,
+				reason: `needs-confirmation: unattended run cannot confirm bot "${botId}"`,
+			});
+			return;
+		}
+
+		const message = [
+			`Bot: ${name} (id: ${botId})`,
+			`Source: ${sourcePath} (${sourceKind}) — may have been written by an assistant`,
+			`SHA-256: ${sha256}`,
+			`Tools: ${tools.join(", ") || "(none)"}`,
+			...(verificationError ? [`Warning: ${verificationError}`] : []),
+			"",
+			"Full prompt:",
+			prompt,
+		].join("\n");
+
+		raw.reply(
+			deps
+				.confirm(`Confirm first use of bot "${name}"`, message, {
+					kind: "bot-definition",
+					sessionOnly: true,
+				})
+				.then((approved) => {
+					if (approved && sourcePath && sha256) deps.bots.confirm(sourcePath, sha256);
+					return approved ? { approved: true } : { approved: false, reason: `User declined bot "${botId}".` };
+				})
+				.catch((error: unknown) => ({
+					approved: false,
+					reason: error instanceof Error ? error.message : String(error),
+				})),
+		);
+	});
+}
+
+function attachSlotBridge(bus: EventBus, cwd: string): () => void {
+	const leases = new Map<string, () => void>();
+	return bus.on(PI_BOTS_EVENTS.slot, (raw) => {
+		if (!isV1(raw) || typeof raw.reply !== "function") return;
+		const action = raw.action;
+		if (action === "acquire") {
+			const background = raw.background === true;
+			const acquire = () => acquireNativeSubagentSlot(cwd, undefined);
+			raw.reply(
+				(background ? runAsBackground(acquire) : acquire())
+					.then((release) => {
+						const leaseId = randomUUID();
+						leases.set(leaseId, release);
+						return { granted: true, leaseId };
+					})
+					.catch((error: unknown) => ({
+						granted: false,
+						reason: error instanceof Error ? error.message : String(error),
+					})),
+			);
+			return;
+		}
+		if (action === "release") {
+			const leaseId = typeof raw.leaseId === "string" ? raw.leaseId : "";
+			const release = leases.get(leaseId);
+			if (release) {
+				leases.delete(leaseId);
+				release();
+			}
+			raw.reply({ released: true });
+		}
+	});
+}
+
+function attachHandoffSigning(bus: EventBus, bots: BotHostRuntime): (() => void)[] {
+	return [
+		bus.on(PI_BOTS_EVENTS.handoffSign, (raw) => {
+			if (!isV1(raw) || typeof raw.reply !== "function") return;
+			raw.reply(
+				bots.signing.ready().then((available) => {
+					if (!available) return { signed: false };
+					const signature = bots.signing.signPayload(raw.payload);
+					return signature ? { signed: true, signature, signatureKeyId: "host-keychain" } : { signed: false };
+				}),
+			);
+		}),
+		bus.on(PI_BOTS_EVENTS.handoffVerify, (raw) => {
+			if (!isV1(raw) || typeof raw.reply !== "function") return;
+			const signature = typeof raw.signature === "string" ? raw.signature : undefined;
+			raw.reply(
+				bots.signing.ready().then((available) => {
+					if (!available) return { valid: false, reason: "signing-unavailable" };
+					const valid = bots.signing.verifyPayload(raw.payload, signature);
+					return valid ? { valid: true } : { valid: false, reason: "signature-mismatch" };
+				}),
+			);
+		}),
+	];
+}
+
+function attachSessionSpawn(bus: EventBus, deps: PiBotsHostDeps): () => void {
+	return bus.on(PI_BOTS_EVENTS.sessionSpawn, (raw) => {
+		if (!isV1(raw) || typeof raw.reply !== "function") return;
+		const runContext = (raw.runContext ?? {}) as {
+			depth?: unknown;
+			parentHasUser?: unknown;
+			bot?: { name?: unknown };
+		};
+		const botId = typeof raw.botId === "string" ? raw.botId : "bot";
+		const botName = typeof runContext.bot?.name === "string" ? runContext.bot.name : botId;
+		const cwd = typeof raw.cwd === "string" ? raw.cwd : deps.cwd;
+		const tools = Array.isArray(raw.tools) ? raw.tools.filter((t): t is string => typeof t === "string") : [];
+		const extensions = Array.isArray(raw.extensions)
+			? raw.extensions.filter((e): e is string => typeof e === "string")
+			: [];
+		const skills = Array.isArray(raw.skills)
+			? raw.skills.filter((s): s is string => typeof s === "string")
+			: [];
+		const promptSegments = Array.isArray(raw.promptSegments)
+			? raw.promptSegments.filter((p): p is string => typeof p === "string")
+			: [];
+		const model = typeof raw.model === "string" ? raw.model : undefined;
+		const parentSessionId = typeof raw.parentSessionId === "string" ? raw.parentSessionId : undefined;
+		const depth = typeof runContext.depth === "number" ? runContext.depth : 1;
+		const parentHasUser = runContext.parentHasUser === true;
+		const permission = raw.permission === "full" ? "full" : "ask";
+
+		raw.reply(
+			spawnBotChildSession(
+				{
+					eventBus: bus,
+					extensionHarness: deps.extensionHarness,
+					getModelRuntime: deps.getModelRuntime,
+					getSubagentModel: deps.getSubagentModel,
+					gate: deps.gate,
+					askGate: deps.askGate,
+					traces: deps.traces,
+					parentMode: deps.parentMode,
+					projectTrusted: deps.projectTrusted(),
+					agentDir: deps.bots.agentDir(),
+				},
+				{
+					botId,
+					botName,
+					cwd,
+					tools,
+					extensions,
+					skills,
+					model,
+					promptSegments,
+					parentSessionId,
+					depth,
+					parentHasUser,
+					permission,
+				},
+			)
+				.then((session) => ({ session }))
+				.catch((error: unknown) => {
+					log.error("pi-bots session spawn failed", { botId, error: String(error) });
+					throw error;
+				}),
+		);
+	});
+}
+
+/**
+ * Attach all Drone host responders for `@gyoungwe/pi-bots` onto the shared `eventBus`.
+ */
+export function attachPiBotsHostListeners(bus: EventBus, deps: PiBotsHostDeps): () => void {
+	const offs: Array<() => void> = [
+		attachBundledVerify(bus, deps.bots),
+		attachApprovalConfirm(bus, deps),
+		attachSlotBridge(bus, deps.cwd),
+		...attachHandoffSigning(bus, deps.bots),
+		attachSessionSpawn(bus, deps),
+	];
+	if (deps.onWaitChanged) {
+		offs.push(
+			bus.on(PI_BOTS_EVENTS.waitChanged, (raw) => {
+				if (isV1(raw)) deps.onWaitChanged?.(raw);
+			}),
+		);
+	}
+	if (deps.onWaitTriggered) {
+		offs.push(
+			bus.on(PI_BOTS_EVENTS.waitTriggered, (raw) => {
+				if (isV1(raw)) deps.onWaitTriggered?.(raw);
+			}),
+		);
+	}
+	if (deps.onItemAnswered) {
+		offs.push(
+			bus.on(PI_BOTS_EVENTS.itemAnswered, (raw) => {
+				if (isV1(raw)) deps.onItemAnswered?.(raw);
+			}),
+		);
+	}
+	return () => {
+		for (const off of offs) off();
+	};
+}

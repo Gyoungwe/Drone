@@ -8,10 +8,11 @@ import type {
 	TrustRequest,
 } from "@drone/shared";
 import type { Model } from "@earendil-works/pi-ai";
-import { BotRuntime } from "./bots/runtime";
+import { BotHostRuntime } from "./bots/host-runtime";
 import { createDecisionPoint } from "./decisions/decision-point";
 import { createDecisionLandings, type DecisionLandings } from "./decisions/landings";
 import { readHarnessModelSettings } from "./extensions/harness-model-settings";
+import { PI_BOTS_EVENTS } from "./extensions/pi-bots-host";
 import { createLogger } from "./log";
 import type { McpService } from "./mcp/service";
 import type { ProjectResourceLoader } from "./project/trust-loader";
@@ -52,7 +53,6 @@ import { ModelSettingsService } from "./settings/models";
 import { SettingsService } from "./settings/settings";
 import { droneDir } from "./storage/drone-dir";
 import type { StorageRegistry } from "./storage/registry";
-import { SubagentPanelService } from "./tools/subagent";
 
 const _log = createLogger("backend");
 
@@ -83,7 +83,11 @@ export class SessionService extends SessionServiceApi {
 	readonly decisions = new DecisionFanout();
 	/** Decision point (small model judgments with deterministic fallbacks); settings via BackendServices. */
 	readonly decisionModel = createDecisionPoint({ agentDir: () => getAgentDir() });
-	readonly landings: DecisionLandings = createDecisionLandings(this.decisionModel, this);
+	readonly landings: DecisionLandings = createDecisionLandings(this.decisionModel);
+	readonly activeEventBuses = new Set<import("./session-engine/sdk").EventBus>();
+	onPiBotsWaitChanged?: (payload: Record<string, unknown>) => void;
+	onPiBotsWaitTriggered?: (payload: Record<string, unknown>) => void;
+	onPiBotsItemAnswered?: (payload: Record<string, unknown>) => void;
 	readonly liveSubagents = new Map<
 		string,
 		{
@@ -114,47 +118,12 @@ export class SessionService extends SessionServiceApi {
 	readonly askGates = new Map<string, Set<AskGate>>();
 	readonly traces = new SessionTraces();
 	readonly contextInjections = new ContextInjections();
-	/** Bot catalog (bundled + user + project definitions), main bot, run index and session identity. */
-	readonly bots = new BotRuntime({
+	/** Bot host runtime (bundled verification, confirmations, keychain signing, pi-bots/store). */
+	readonly bots = new BotHostRuntime({
 		bundled: () => this.options.bundledBots,
-		isPrimarySession: (sessionId) => this.registry.has(sessionId) && !this.registry.get(sessionId)?.readOnly,
-		memory: () => this.options.memory,
 		keyProtector: () => this.options.hostKeyProtector,
 		keyDir: () => this.options.userDataDir,
-	});
-	readonly subagentPanel = new SubagentPanelService({
-		discover: (cwd, options) => this.bots.discover(cwd, options),
-		runner: {
-			bots: this.bots,
-			parentMode: this.parentMode,
-			extensionHarness: this.harness,
-			getModelRuntime: () => this.getModelRuntime(),
-			getSubagentModel: (agentName) => this.modelSettings.getSubagentModel(agentName),
-			traces: this.traces,
-			onEvent: (sessionId, event) => this.emitEvent(sessionId, event),
-			registerLiveChild: (sessionId, control) => {
-				this.liveSubagents.set(sessionId, control);
-				return () => {
-					if (this.liveSubagents.get(sessionId) === control) this.liveSubagents.delete(sessionId);
-				};
-			},
-		},
-		resolveSession: (sessionId) => {
-			const entry = this.registry.get(sessionId);
-			const gate = this.approvals?.getGate(sessionId);
-			if (!entry || !gate) return undefined;
-			return {
-				session: entry.session,
-				cwd: entry.cwd,
-				readOnly: entry.readOnly === true,
-				projectTrusted: entry.session.settingsManager.isProjectTrusted(),
-				gate,
-				askGate: entry.questionGate,
-				...(this.options.listSshHosts ? { listSshHosts: this.options.listSshHosts } : {}),
-			};
-		},
-		emit: (sessionId, event) => this.emitEvent(sessionId, event),
-		log: createLogger("backend"),
+		piBots: this.harness.piBots,
 	});
 	readonly streamGuard = new StreamGuard();
 	readonly recovery = new SessionRecovery();
@@ -255,8 +224,25 @@ export class SessionService extends SessionServiceApi {
 			...(this.options.memory ? { memory: this.options.memory } : {}),
 			onDecision: (sessionId, event) => this.decisions.publish(event, this.registry.get(sessionId)?.cwd),
 			parentMode: this.parentMode,
-			suggestDispatch: this.landings.suggestDispatch,
+			projectTrusted: (cwd) => this.projectTrust.store.get(cwd) ?? this.options.projectTrust === false,
+			onWaitChanged: (payload) => this.onPiBotsWaitChanged?.(payload),
+			onWaitTriggered: (payload) => this.onPiBotsWaitTriggered?.(payload),
+			onItemAnswered: (payload) => this.onPiBotsItemAnswered?.(payload),
+			onEventBusCreated: (_cwd, bus) => {
+				this.activeEventBuses.add(bus);
+			},
 		};
+	}
+
+	/** Broadcast an internal `pi-bots:event.emit/v1` event onto all active session buses (B3). */
+	broadcastPiBotsEvent(topic: string, payload: Record<string, unknown>): void {
+		for (const bus of this.activeEventBuses) {
+			try {
+				bus.emit(PI_BOTS_EVENTS.eventEmit, { v: 1, topic, payload });
+			} catch {
+				/* isolate bus listener failures */
+			}
+		}
 	}
 
 	onDecision(handler: (event: unknown) => void): () => void {

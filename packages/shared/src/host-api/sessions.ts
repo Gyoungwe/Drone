@@ -23,6 +23,7 @@ const CreateSessionOptionsSchema = Type.Object(
 		provider: Type.Optional(Id),
 		modelId: Type.Optional(Id),
 		thinkingLevel: Type.Optional(Id),
+		initialBotId: Type.Optional(Id),
 	},
 	{ additionalProperties: false },
 );
@@ -50,6 +51,7 @@ const SessionMetaSchema = Type.Object(
 		),
 		thinkingLevel: Type.Optional(Type.Union([Type.String(), Type.Null()])),
 		readOnly: Type.Optional(Type.Boolean()),
+		botId: Type.Optional(Type.String()),
 		modifiedAt: Type.Optional(Type.Number()),
 	},
 	{ additionalProperties: false },

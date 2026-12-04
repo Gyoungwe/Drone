@@ -1,23 +1,22 @@
 import { realpathSync } from "node:fs";
-import type { DroneRuntime } from "@drone/shared";
-import type { BotEntry } from "../bots/catalog";
-import { botEnabled } from "../bots/definition";
-import type { BotRuntime } from "../bots/runtime";
+import type { BotScheduleEntry, DroneRuntime } from "@drone/shared";
+import type { BotHostRuntime } from "../bots/host-runtime";
 import { createRoutineScreen, type RoutineScreen } from "../decisions/routine-screening";
+import type { PiBotsDefinition } from "../extensions/pi-bots-store";
 import { createLogger } from "../log";
 import { dailyWorkspaceDir } from "../memory/placement";
 import { PermissionGate } from "../permissions/gate";
+import type { HandoffServicePort } from "../services/bots";
 import { createBackgroundJobsGate } from "../services/p5-background-jobs-service";
 import { getAgentDir, hasTrustRequiringProjectResources } from "../session-engine/sdk";
 import type { SessionService } from "../session-service";
-import { type RunSubagentDeps, runSubagent } from "../tools/subagent/runner";
-import type { DispatchHost, DispatchRunInput, DispatchRunResult } from "./dispatcher";
+import type { DispatchBotDescriptor, DispatchHost, DispatchRunInput, DispatchRunResult } from "./dispatcher";
 import type { RoutineBot } from "./intake";
 import { DispatchService } from "./service";
 
 const log = createLogger("dispatch-host");
 
-/** 后台工作没有人在场：子会话里需要询问的操作一律拒绝，不弹任何窗（bot 确认也不会到这里，分派器先判）。 */
+/** 后台工作没有人在场：子会话里需要询问的操作一律拒绝，不弹任何窗。 */
 export function unattendedGate(): PermissionGate {
 	const gate: PermissionGate = new PermissionGate(
 		(request) => gate.respond(request.id, "deny"),
@@ -27,39 +26,64 @@ export function unattendedGate(): PermissionGate {
 	return gate;
 }
 
-/** 同一个 bot 编号在名册里可能有自带与用户覆盖两份：用户的那份在前。 */
-async function rosterById(bots: BotRuntime): Promise<Map<string, BotEntry>> {
-	const byId = new Map<string, BotEntry>();
-	const catalog = await bots.catalog(undefined, false);
-	for (const entry of [...catalog].sort(
-		(a, b) => Number(a.source === "builtin") - Number(b.source === "builtin"),
-	))
-		if (!byId.has(entry.bot.id)) byId.set(entry.bot.id, entry);
-	return byId;
+async function readRoster(bots: BotHostRuntime): Promise<PiBotsDefinition[]> {
+	try {
+		const store = await bots.store();
+		const bundled = bots.bundled();
+		return store.readBotRoster({
+			projectTrusted: false,
+			agentDir: bots.agentDir(),
+			...(bundled
+				? {
+						bundledDirs: [
+							{
+								dir: bundled.dir,
+								protectedIds: ["main", "analysis", "knowledge", "literature", "review"],
+							},
+						],
+						verifyBundled: (bot) => bots.verifyBundled(bot.sourcePath, bot.sha256),
+					}
+				: {}),
+		});
+	} catch {
+		return [];
+	}
 }
 
-/**
- * 有例行任务的 bot（用户级与自带，编号去重后）。停用的 bot 的每条例行任务都按关着交出去：
- * 不触发、不进「即将运行」，游标照关掉的任务清掉（重新启用时不补跑停用期间错过的）。
- */
-export async function routineBots(bots: BotRuntime): Promise<RoutineBot[]> {
-	return [...(await rosterById(bots)).values()]
-		.filter((entry) => entry.bot.schedule?.length)
+function toDescriptor(bot: PiBotsDefinition): DispatchBotDescriptor {
+	return {
+		id: bot.id,
+		name: bot.name,
+		enabled: bot.enabled,
+		bundled: bot.bundled,
+		bundledVerified: bot.bundledVerified,
+		idDerived: bot.idDerived,
+		sourcePath: bot.sourcePath,
+		sha256: bot.sha256,
+		...(bot.verificationError ? { verificationError: bot.verificationError } : {}),
+	};
+}
+
+/** 有例行任务的 bot（用户级与自带，编号去重后）。 */
+export async function routineBots(bots: BotHostRuntime): Promise<RoutineBot[]> {
+	const roster = await readRoster(bots);
+	return roster
+		.filter((entry) => entry.schedule.length > 0)
 		.map((entry) => {
-			const schedule = entry.bot.schedule ?? [];
+			const schedule = entry.schedule as unknown as BotScheduleEntry[];
 			return {
-				botId: entry.bot.id,
+				botId: entry.id,
 				botName: entry.name,
-				schedule: botEnabled(entry.bot) ? schedule : schedule.map((item) => ({ ...item, enabled: false })),
+				schedule: entry.enabled ? schedule : schedule.map((item) => ({ ...item, enabled: false })),
 			};
 		});
 }
 
 export interface HostDispatchDeps {
 	agentDir: string;
-	bots: BotRuntime;
-	/** 运行器依赖（不含 bots 与 gate：分派器自己给无人值守的闸门）。 */
-	runner: Omit<RunSubagentDeps, "bots" | "gate">;
+	bots: BotHostRuntime;
+	/** Execute `/bot run <id> --source channel|schedule <prompt>` in a session for `cwd`. */
+	runBotCommand: (input: DispatchRunInput) => Promise<DispatchRunResult>;
 	/** 项目信任决定（trust.json）；判定见 unattendedProjectTrusted。 */
 	trustDecision: (realDir: string) => boolean | null;
 	dailyDir?: string;
@@ -67,10 +91,6 @@ export interface HostDispatchDeps {
 	screen?: RoutineScreen;
 }
 
-/**
- * 无人值守的项目信任：保存过的决定优先（保存过「不信任」就不跑，对齐 Pi 1.6+）；
- * 没做过决定时，只有不含需要信任的资源的目录才算受信任（无人可问，不按 defaultProjectTrust 放宽）。
- */
 export function unattendedProjectTrusted(
 	dir: string,
 	trustDecision: HostDispatchDeps["trustDecision"],
@@ -78,62 +98,60 @@ export function unattendedProjectTrusted(
 	return trustDecision(realpathSync(dir)) ?? !hasTrustRequiringProjectResources(dir);
 }
 
-/** 宿主能力：名册、本进程内的确认（只读）、后台开关与用量、信任、日常空间、运行器与交接回读。 */
+/** 宿主能力：名册、本进程内的确认（只读）、后台开关与用量、信任、日常空间、`/bot run` 唤醒。 */
 export function createHostDispatchHost(deps: HostDispatchDeps): DispatchHost {
 	const backgroundJobs = createBackgroundJobsGate({ agentDir: deps.agentDir, clock: () => new Date() });
-	const gate = unattendedGate();
 	return {
-		findBot: async (botId) => (await rosterById(deps.bots)).get(botId),
-		isConfirmed: (bot) => deps.bots.confirmations.has(bot.path, bot.bot.digest),
+		findBot: async (botId) => {
+			const found = (await readRoster(deps.bots)).find((b) => b.id === botId);
+			return found ? toDescriptor(found) : undefined;
+		},
+		isConfirmed: (bot) => deps.bots.isConfirmed(bot.sourcePath, bot.sha256),
 		background: (cwd) => backgroundJobs.getStatus(cwd),
 		recordUsage: (cwd, usage) => backgroundJobs.recordUsage(cwd, usage),
 		projectTrusted: (dir) => unattendedProjectTrusted(dir, deps.trustDecision),
 		dailyDir: deps.dailyDir ?? dailyWorkspaceDir(),
 		...(deps.screen ? { screen: deps.screen } : {}),
-		run: async (input: DispatchRunInput): Promise<DispatchRunResult> => {
-			const result = await runSubagent(
-				{ ...deps.runner, bots: deps.bots, gate },
-				{ ...input, projectTrusted: true },
-			);
-			const run = result.sessionId ? await deps.bots.index().findByChildSession(result.sessionId) : undefined;
-			const handoff = run?.handoffId ? await deps.bots.handoffs.get(run.handoffId) : null;
-			return {
-				exitCode: result.exitCode,
-				...(result.error ? { error: result.error } : {}),
-				usage: result.usage,
-				handoff,
-			};
-		},
+		run: (input) => deps.runBotCommand(input),
 	};
 }
 
 /**
  * 应用启动时起一份分派器（频道监听、例行任务定时、启动恢复），随后端销毁时停；用户确认
- * bot 后重新判定等确认的任务。`dailyDiscovery: false`（不要后台计时器的后端）只装不启动。
+ * bot 后重新判定等确认的任务。后台唤醒统一发送 `/bot run <id> --source channel|schedule <prompt>`。
  */
 export function startHostDispatch(
 	sessions: SessionService,
 	runtime: Pick<DroneRuntime, "registerDisposable">,
-	options: { dailyDiscovery?: boolean },
+	options: { dailyDiscovery?: boolean; handoffs: Pick<HandoffServicePort, "get" | "markHandled"> },
 ): DispatchService {
 	const agentDir = getAgentDir();
 	const host = createHostDispatchHost({
 		agentDir,
 		bots: sessions.bots,
-		runner: {
-			extensionHarness: sessions.harness,
-			getModelRuntime: () => sessions.getModelRuntime(),
-			getSubagentModel: (agentName) => sessions.modelSettings.getSubagentModel(agentName),
-			traces: sessions.traces,
-		},
 		trustDecision: (dir) => sessions.projectTrust.store.get(dir),
 		screen: createRoutineScreen(sessions.decisionModel),
+		runBotCommand: async (input) => {
+			const meta = await sessions.createSession({ cwd: input.cwd });
+			try {
+				const command = `/bot run ${input.bot.id} --source ${input.source} ${input.prompt}`;
+				await sessions.prompt(meta.sessionId, command);
+				return { exitCode: 0 };
+			} catch (error) {
+				return {
+					exitCode: 1,
+					error: error instanceof Error ? error.message : String(error),
+				};
+			} finally {
+				await sessions.closeSession(meta.sessionId).catch(() => undefined);
+			}
+		},
 	});
 	const service = new DispatchService({
 		agentDir,
 		host,
 		routineBots: () => routineBots(sessions.bots),
-		handoffs: sessions.bots.handoffs,
+		handoffs: options.handoffs,
 	});
 	const unsubscribe = sessions.bots.onConfirmed(() => void service.confirmed());
 	runtime.registerDisposable?.({

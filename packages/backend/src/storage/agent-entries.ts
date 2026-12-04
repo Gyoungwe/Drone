@@ -16,6 +16,7 @@ export const AGENT_DIR_ENTRIES: readonly (readonly [string, string, string, Stor
 	["agent-host-credentials", "drone-host-credentials.bin", "extensions/credential-vault", "secret"],
 	["agent-memory-receipts", "drone/drone-memory-receipts.jsonl", "extensions/memory-receipts", "private"],
 	["agent-ext-pi-core", "pi-core", "extension:@gyoungwe/pi-core", "private"],
+	["agent-ext-pi-bots", "pi-bots", "extension:@gyoungwe/pi-bots", "private"],
 	["agent-ext-pi-knowledge", "pi-knowledge", "extension:@gyoungwe/pi-knowledge", "private"],
 	["agent-ext-pi-research", "pi-research", "extension:@gyoungwe/pi-research", "private"],
 	["agent-ext-pi-inquiry", "pi-inquiry", "extension:@gyoungwe/pi-inquiry", "private"],
