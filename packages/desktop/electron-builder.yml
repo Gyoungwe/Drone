@@ -58,13 +58,6 @@ extraResources:
   # them, and a user-level definition with the same id overrides one until the user deletes it.
   - from: "resources/bots"
     to: "bots"
-  # Reviewed built-in research sources. Each pack is pinned and receipt-verified before packaging.
-  - from: "resources/research-skills/nature"
-    to: "research-skills/nature"
-    filter: ["**/*", ".drone-pack.json"]
-  - from: "resources/research-skills/scientific"
-    to: "research-skills/scientific"
-    filter: ["**/*", ".drone-pack.json"]
   # Bundled pi packages (exact pins in pi-packages/package.json + package-lock.json), staged by
   # scripts/stage-pi-packages.mjs; MCP uses Pi 1.7 native runtime (pi-mcp-adapter retired in T778).
   - from: "pi-packages/node_modules"

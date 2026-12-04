@@ -21,6 +21,7 @@
 		"./guards": "./src/guards/index.ts",
 		"./prompt": "./src/prompt/index.ts",
 		"./recall": "./src/recall/index.ts",
+		"./research-skills": "./src/research-skills/index.ts",
 		"./turn-context": "./src/turn-context/index.ts"
 	},
 	"pi": {

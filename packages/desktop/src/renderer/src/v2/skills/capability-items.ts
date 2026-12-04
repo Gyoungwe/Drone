@@ -53,6 +53,10 @@ export interface CapItem {
 	address?: string;
 	config?: ConfigTarget;
 	remove?: RemoveAction;
+	/** 自定义技能源 ID：供行内「检查更新 / 更新」按钮调用。 */
+	repoId?: string;
+	/** 该技能源当前是否已检测到上游更新。 */
+	repoUpdateAvailable?: boolean;
 	/** 资源简介薄层的输入（连接器与宿主工具本来就是中文说明，没有）。 */
 	briefInput?: ResourceBriefInput;
 	/** 已生成且未过期的中文简介：有就作为行说明，原文放进悬停与管理抽屉。 */
@@ -96,8 +100,11 @@ function skillItems(src: CapSources, t: T): CapItem[] {
 		description: t("skillsConnections.repositoryMeta", { count: repo.skillCount, license: repo.license }),
 		assign: null,
 		noStrip: "repo",
+		warn: repo.updateAvailable ? "skillsConnections.v2.repoUpdateAvailable" : undefined,
 		address: repo.source,
 		remove: { kind: "repo", id: repo.id },
+		repoId: repo.id,
+		repoUpdateAvailable: Boolean(repo.updateAvailable),
 		briefInput: repoBriefInput(repo),
 	}));
 	return [...items, ...repos];

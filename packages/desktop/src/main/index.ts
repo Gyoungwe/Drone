@@ -214,7 +214,8 @@ app.whenReady().then(async () => {
 		process.env.PYTHONUTF8 ||= "1";
 		process.env.PYTHONIOENCODING ||= "utf-8";
 	}
-	configureResearchSkillUpdater(app.getPath("userData"));
+	const agentDir = process.env.PI_CODING_AGENT_DIR || join(app.getPath("home"), ".pi", "agent");
+	configureResearchSkillUpdater({ agentDir, userDataDir: app.getPath("userData") });
 	configureSkillRepositoryManager(app.getPath("userData"));
 	const installedResearchSkills = readResearchSkillPackInstall(app.getPath("userData"));
 	for (const warning of installedResearchSkills.warnings) log.warn(warning);
@@ -224,7 +225,6 @@ app.whenReady().then(async () => {
 		sourcePins: installedResearchSkills.sourcePins,
 	});
 	for (const warning of researchSkillPacks.warnings) log.warn(warning);
-	const agentDir = process.env.PI_CODING_AGENT_DIR || join(app.getPath("home"), ".pi", "agent");
 	const presetDir = bundledPresetDir(app.isPackaged, process.resourcesPath);
 	await installBundledPresetOnFirstRun({ presetDir, userDataDir: app.getPath("userData"), agentDir }).catch(
 		(error) => log.error("Bundled preset install failed", error),

@@ -142,3 +142,19 @@ export async function installRecommended(item: RecItem): Promise<void> {
 	}
 	pushToast("info", "skillsConnections.v2.addedToast", item.name);
 }
+
+/** 手动检查单个自定义技能源的变更并给出提示。 */
+export async function checkSkillRepo(id: string, name: string): Promise<void> {
+	const result = await getPi().checkSkillRepository(id);
+	const detail =
+		result.changedFiles.length > 0
+			? tr("skillsConnections.v2.repoCheckChanges", { count: result.changedFiles.length })
+			: tr("skillsConnections.v2.repoCheckUpToDate");
+	pushToast("info", "skillsConnections.v2.repoCheck", `${name} · ${detail}`);
+}
+
+/** 手动更新单个自定义技能源并给出提示。 */
+export async function updateSkillRepo(id: string, name: string): Promise<void> {
+	await getPi().updateSkillRepository(id);
+	pushToast("info", "skillsConnections.v2.repoUpdatedToast", name);
+}

@@ -37,8 +37,6 @@ export function researchSkillPackPaths(
 		const directory = options.sourceRoots?.[sourceId] ?? join(root, sourceId);
 		const pin = sourceId === "academic" ? undefined : options.sourcePins?.[sourceId];
 		if (!existsSync(directory)) {
-			if (source.id !== "academic")
-				warnings.push(`Research skills ${source.id} missing; run npm run skills:sync.`);
 			continue;
 		}
 		try {
