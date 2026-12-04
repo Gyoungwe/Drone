@@ -1,6 +1,6 @@
-// Verify the bundled pi packages (MCP runtime) end up loadable in the desktop app.
+// Verify bundled pi packages and Pi 1.7 native MCP runtime wiring.
 //
-//   node scripts/check-pi-packages.mjs                    config mapping + staged tree + load smoke
+//   node scripts/check-pi-packages.mjs                    config mapping + staged tree + native MCP load smoke
 //   node scripts/check-pi-packages.mjs --packaged <dist>  the same against every packaged app in <dist>
 //                                                         (e.g. dist/linux-unpacked/resources, *.app/Contents/Resources)
 import assert from "node:assert/strict";
@@ -12,7 +12,6 @@ import { parse } from "yaml";
 import { PI_PACKAGES_DIR, verifyStaged } from "./stage-pi-packages.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const RUNTIME = "pi-mcp-adapter";
 
 function builderMapping() {
 	const config = parse(readFileSync(join(root, "packages/desktop/electron-builder.yml"), "utf8"));
@@ -24,27 +23,23 @@ function builderMapping() {
 		"desktop main loads <resources>/pi-packages/node_modules",
 	);
 	assert(entry.filter?.includes("**/*"), "pi-packages extraResources filter must include **/*");
-	const main = readFileSync(join(root, "packages/desktop/src/main/index.ts"), "utf8");
-	assert.match(
-		main,
-		/join\(process\.resourcesPath, "pi-packages", "node_modules"\)/,
-		"main must resolve the shipped path",
+	const manifest = JSON.parse(readFileSync(join(PI_PACKAGES_DIR, "package.json"), "utf8"));
+	assert.equal(
+		manifest.dependencies?.["pi-mcp-adapter"],
+		undefined,
+		"pi-packages/package.json must not pin retired pi-mcp-adapter",
 	);
-	const pinned = JSON.parse(readFileSync(join(PI_PACKAGES_DIR, "package.json"), "utf8")).dependencies[
-		RUNTIME
-	];
-	assert.match(pinned ?? "", /^\d+\.\d+\.\d+$/u, `pi-packages/package.json must pin ${RUNTIME} exactly`);
 	const shared = readFileSync(join(root, "packages/shared/src/mcp.ts"), "utf8");
 	assert(
-		shared.includes(`MCP_RUNTIME_VERSION = "${pinned}"`),
-		"MCP_RUNTIME_VERSION must match the pinned adapter",
+		shared.includes('MCP_RUNTIME_KIND = "pi-native"'),
+		'packages/shared/src/mcp.ts must declare MCP_RUNTIME_KIND = "pi-native"',
 	);
 }
 
-async function loadSmoke(nodeModules) {
-	const { DefaultResourceLoader, SettingsManager } = await import("@earendil-works/pi-coding-agent");
-	const pkg = JSON.parse(readFileSync(join(nodeModules, RUNTIME, "package.json"), "utf8"));
-	const entry = join(nodeModules, RUNTIME, pkg.pi.extensions[0]);
+async function loadSmoke() {
+	const { createMcpExtension, DefaultResourceLoader, SettingsManager } = await import(
+		"@earendil-works/pi-coding-agent"
+	);
 	const temp = mkdtempSync(join(tmpdir(), "drone-pi-packages-"));
 	const previous = process.env.PI_CODING_AGENT_DIR;
 	process.env.PI_CODING_AGENT_DIR = join(temp, "agent");
@@ -55,15 +50,13 @@ async function loadSmoke(nodeModules) {
 			settingsManager: SettingsManager.inMemory(),
 			noExtensions: true,
 			noSkills: true,
-			additionalExtensionPaths: [entry],
+			extensionFactories: [createMcpExtension()],
 		});
 		await loader.reload();
 		const { extensions, errors } = loader.getExtensions();
-		assert.deepEqual(errors, [], `bundled ${RUNTIME} failed to load`);
-		const runtime = extensions.find((extension) => extension.path === entry);
-		assert(runtime, `bundled ${RUNTIME} extension not loaded from ${entry}`);
-		assert(runtime.tools.has("mcp"), `bundled ${RUNTIME} did not register the mcp proxy tool`);
-		assert(runtime.commands.has("mcp"), `bundled ${RUNTIME} did not register /mcp`);
+		assert.deepEqual(errors, [], "Pi 1.7 native MCP extension failed to load");
+		const runtime = extensions.find((extension) => extension.commands.has("mcp"));
+		assert(runtime, "Pi 1.7 native MCP extension did not register /mcp");
 	} finally {
 		if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
 		else process.env.PI_CODING_AGENT_DIR = previous;
@@ -92,12 +85,12 @@ if (packagedArg >= 0) {
 	for (const resources of targets) {
 		const nodeModules = join(resources, "pi-packages", "node_modules");
 		const versions = verifyStaged(nodeModules);
-		await loadSmoke(nodeModules);
+		await loadSmoke();
 		console.log(`[check-pi-packages] ${resources}: ${JSON.stringify(versions)}`);
 	}
 } else {
 	const nodeModules = join(PI_PACKAGES_DIR, "node_modules");
 	const versions = verifyStaged(nodeModules);
-	await loadSmoke(nodeModules);
+	await loadSmoke();
 	console.log(`[check-pi-packages] staged ${JSON.stringify(versions)}`);
 }

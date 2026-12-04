@@ -113,7 +113,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run prepare:test
-      # Bundled MCP runtime (pinned pi-mcp-adapter); the SDK suite loads it like the packaged app.
+      # Stage any pinned pi-packages (MCP uses Pi 1.7 native runtime).
       - run: npm run stage:pi-packages
       # Bundled pure Pi extensions (locked Release assets, SHA-checked); the bot-memory and
       # memory-promote SDK tests run against the real locked pi-core.

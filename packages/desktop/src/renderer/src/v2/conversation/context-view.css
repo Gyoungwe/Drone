@@ -1,7 +1,7 @@
 /*
  * 右侧栏「上下文」页（T734）：总量条 + 分项列表 + 按需展开的原文。
  * 去框化：没有卡片外框，层级靠 1px 细线、垂直引线与 4px 网格；数字一律等宽 tabular-nums。
- * 分项三组色：提示词类 = 墨色深浅，工具声明 = 流光中段，对话 = 流光前端；全部经语义 Token 混色，亮暗两套自动适配。
+ * 分项配色：提示词类 = 墨色深浅，记忆注入 = 独立强调色（--color-accent），工具声明 = 流光中段，对话 = 流光前端；全部经语义 Token 混色，亮暗两套自动适配。
  */
 
 .v2-ctx {
@@ -72,7 +72,7 @@
 	background: color-mix(in srgb, var(--color-ink) 72%, transparent);
 }
 .tone-memory {
-	background: color-mix(in srgb, var(--color-ink) 52%, transparent);
+	background: var(--color-accent);
 }
 .tone-skills {
 	background: color-mix(in srgb, var(--color-ink) 34%, transparent);

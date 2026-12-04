@@ -5,6 +5,7 @@ import { useCatalogStore } from "../../stores/catalog";
 import { useSettingsStore } from "../../stores/settings";
 import { useUiStore } from "../../stores/ui";
 import { StreamBar } from "../settings/parts";
+import { WorkbenchShell } from "../shell/WorkbenchShell";
 import "../settings/settings.css";
 import { AddFromUrlModal } from "./AddFromUrlModal";
 import { AddPluginModal } from "./AddPluginModal";
@@ -111,37 +112,39 @@ export function SkillsView() {
 		void data.refresh();
 	};
 	return (
-		<div className="v2-cap-view" data-testid="v2-skills">
-			<div className="v2-cap-col">
-				<PageHead onUrl={() => page.setModal("url")} onPlugin={() => page.setModal("plugin")} />
-				<Toolbar
-					tab={page.tab}
-					onTab={page.setTab}
-					counts={{ installed: installed.length, recommended: recommended.filter((r) => !r.added).length }}
-					query={page.query}
-					onQuery={page.setQuery}
-					botKey={page.botKey}
-					onBot={page.setBotKey}
-					rows={rows}
-				/>
-				<CategoryBar value={page.category} counts={countByCategory(pool)} onChange={page.setCategory} />
-				<StreamBar active={data.loading || briefProgress !== null} />
-				{briefProgress && (
-					<p className="v2-cap-brief-progress">{t("skillsConnections.v2.brief.progress", briefProgress)}</p>
+		<WorkbenchShell>
+			<div className="v2-cap-view" data-testid="v2-skills">
+				<div className="v2-cap-col">
+					<PageHead onUrl={() => page.setModal("url")} onPlugin={() => page.setModal("plugin")} />
+					<Toolbar
+						tab={page.tab}
+						onTab={page.setTab}
+						counts={{ installed: installed.length, recommended: recommended.filter((r) => !r.added).length }}
+						query={page.query}
+						onQuery={page.setQuery}
+						botKey={page.botKey}
+						onBot={page.setBotKey}
+						rows={rows}
+					/>
+					<CategoryBar value={page.category} counts={countByCategory(pool)} onChange={page.setCategory} />
+					<StreamBar active={data.loading || briefProgress !== null} />
+					{briefProgress && (
+						<p className="v2-cap-brief-progress">{t("skillsConnections.v2.brief.progress", briefProgress)}</p>
+					)}
+					{data.error && <p className="v2-cap-error">{data.error}</p>}
+					<CapabilityList items={visible} grouped={page.category === "all"} env={env} />
+				</div>
+				{page.modal === "url" && (
+					<AddFromUrlModal
+						onClose={() => page.setModal(null)}
+						onDone={(kind) => done(kind === "mcp" ? "mcp" : "skill")}
+					/>
 				)}
-				{data.error && <p className="v2-cap-error">{data.error}</p>}
-				<CapabilityList items={visible} grouped={page.category === "all"} env={env} />
+				{page.modal === "plugin" && (
+					<AddPluginModal onClose={() => page.setModal(null)} onDone={() => done("plugin")} />
+				)}
+				{page.panel && <ConfigPanelModal target={page.panel} onClose={() => page.setPanel(null)} />}
 			</div>
-			{page.modal === "url" && (
-				<AddFromUrlModal
-					onClose={() => page.setModal(null)}
-					onDone={(kind) => done(kind === "mcp" ? "mcp" : "skill")}
-				/>
-			)}
-			{page.modal === "plugin" && (
-				<AddPluginModal onClose={() => page.setModal(null)} onDone={() => done("plugin")} />
-			)}
-			{page.panel && <ConfigPanelModal target={page.panel} onClose={() => page.setPanel(null)} />}
-		</div>
+		</WorkbenchShell>
 	);
 }

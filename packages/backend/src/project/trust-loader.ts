@@ -1,4 +1,3 @@
-import { dirname, resolve } from "node:path";
 import {
 	type BundledExtensionPackage,
 	bundledExtensionPaths,
@@ -33,7 +32,6 @@ export type ExtensionFactoryBuilder = (
 type DesktopIntegration = NonNullable<
 	ConstructorParameters<typeof ProjectResourceLoader>[0]["desktopIntegration"]
 >;
-type LoadedExtensions = ReturnType<DefaultResourceLoader["getExtensions"]>;
 /** ProjectResourceLoader.load 的会话选项（主 bot 的角色、工作方案等）。 */
 type TrustLoadOptions = {
 	askTrust?: boolean;
@@ -46,38 +44,16 @@ type TrustLoadOptions = {
 	skillPaths?: readonly string[];
 };
 
-const MCP_RUNTIME_SEGMENT = /[\\/]pi-mcp-adapter[\\/]/;
-
-/**
- * Keep exactly one MCP runtime: the host-bundled pi-mcp-adapter wins over copies a user or
- * project installed through pi packages (`npm:pi-mcp-adapter`), which would otherwise register
- * the same `mcp` tool and `/mcp` command twice.
- */
-export function preferBundledMcpRuntime(bundledPath: string) {
-	const bundledDir = dirname(resolve(bundledPath));
-	return (base: LoadedExtensions): LoadedExtensions => {
-		const extensions = base.extensions.filter((extension) => {
-			if (extension.path.startsWith("<inline:")) return true;
-			const path = resolve(extension.path);
-			if (!MCP_RUNTIME_SEGMENT.test(path)) return true;
-			const keep = path.startsWith(bundledDir);
-			if (!keep) log.info("ignored duplicate MCP runtime; using the bundled one", path);
-			return keep;
-		});
-		return extensions.length === base.extensions.length ? base : { ...base, extensions };
-	};
-}
-
 export function desktopLoaderOptions(
 	integration: DesktopIntegration | undefined,
-	cwd?: string,
+	_cwd?: string,
 	bundled: readonly BundledExtensionPackage[] = [],
 ) {
 	if (!integration) return {};
-	const { mcpRuntimePath, extensionPackageRoots: _roots, ...rest } = integration;
+	const { extensionPackageRoots: _roots, ...rest } = integration;
 	// Bundled pure Pi extensions load every declared entry (full + read-only) like plain Pi packages.
 	// The UI language can change between sessions; read it on every (re)load.
-	const options = {
+	return {
 		...rest,
 		additionalExtensionPaths: [
 			...(rest.additionalExtensionPaths ?? []),
@@ -86,12 +62,6 @@ export function desktopLoaderOptions(
 		additionalSkillPaths: [...(rest.additionalSkillPaths ?? []), ...bundledSkillPaths(bundled)],
 		// File memory and its index belong to pi-core.
 		appendSystemPrompt: [...rest.appendSystemPrompt, ...replyLanguagePrompt()],
-	};
-	if (!mcpRuntimePath) return options;
-	return {
-		...options,
-		additionalExtensionPaths: [...(options.additionalExtensionPaths ?? []), mcpRuntimePath],
-		extensionsOverride: preferBundledMcpRuntime(mcpRuntimePath),
 	};
 }
 
@@ -138,8 +108,6 @@ export class ProjectResourceLoader {
 				additionalExtensionPaths?: string[];
 				extensionPackageRoots?: string[];
 				additionalPromptTemplatePaths?: string[];
-				academicPiRoot?: string;
-				mcpRuntimePath?: string;
 			};
 			/** Bundled pure Pi extensions (main sessions load all their entries). */
 			bundledExtensions?: () => readonly BundledExtensionPackage[];
@@ -171,7 +139,11 @@ export class ProjectResourceLoader {
 			settingsManager,
 			...(eventBus ? { eventBus } : {}),
 			...desktop,
-			...bundledWinsOptions({ cwd, agentDir, settingsManager }, bundledSkillPaths(bundled), desktop),
+			...bundledWinsOptions(
+				{ cwd, agentDir, settingsManager },
+				{ skillDirs: bundledSkillPaths(bundled), roots: bundled.map((pkg) => pkg.root) },
+				desktop,
+			),
 			additionalSkillPaths: [...appSkillPaths, ...(options?.skillPaths ?? [])],
 			// Order: SDK base, desktop notes, reply language, main bot role.
 			appendSystemPromptOverride: (base: string[]) => [...base, ...(options?.appendSystemPrompt ?? [])],
@@ -182,7 +154,6 @@ export class ProjectResourceLoader {
 			]),
 		});
 		await this.reloadWithTrust(cwd, settingsManager, resourceLoader, options?.askTrust);
-		this.assertAcademicOwner(resourceLoader);
 		return { settingsManager, resourceLoader };
 	}
 
@@ -211,17 +182,6 @@ export class ProjectResourceLoader {
 				return trusted;
 			},
 		});
-	}
-
-	private assertAcademicOwner(loader: DefaultResourceLoader): void {
-		if (!this.deps.desktopIntegration?.academicPiRoot) return;
-		const duplicate = loader
-			.getExtensions()
-			.extensions.find((e) => !e.path.startsWith("<inline:") && e.commands.has("ars-pi-start"));
-		if (duplicate)
-			throw new Error(
-				`ARS is already registered by ${duplicate.path}. Do not run the standalone wrapper alongside the Drone ARS bridge; remove one installation explicitly.`,
-			);
 	}
 
 	/**

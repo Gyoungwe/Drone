@@ -1,12 +1,12 @@
 import type { UiError } from "../errors";
 import type { ProgressDisplay } from "../progress-display";
 import type { PublicProgressStep } from "../public-timeline";
+import type { RouteHint } from "../route-hint";
 import type { ImageInput, ModelWaitEvent } from "../session";
 import type { SkillInvocationDisplay } from "../skill-invocation";
 import type { SubagentPanelRun } from "../subagent";
 import type { TaskView } from "../task-workbench";
 import type { TodoItem } from "../todo";
-import type { TurnRoute } from "../turn-route";
 import type { ReportedUsage } from "../usage-display";
 
 /** SDK 自动重试（auto_retry_start）即时信息：状态行文案 + 出现/清除时机都来自事件流 */
@@ -90,7 +90,7 @@ export type UIMessage =
 			/** Display origin only; grants no task or publication authority. */
 			readonly hostStatus?: true;
 			taskView?: TaskView;
-			route?: TurnRoute;
+			route?: RouteHint;
 			cycleId?: string;
 			usage?: ReportedUsage;
 			progress?: ProgressDisplay;

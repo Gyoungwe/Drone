@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES, npmPackageName } from "@drone/shared";
 import type { ExtensionFactory, LoadSkillsResult } from "@earendil-works/pi-coding-agent";
@@ -101,7 +102,11 @@ function isDiscoveredHostEntry(autoDirs: readonly string[], path: string): boole
 	const dir = autoDirs.find((candidate) => insidePath(candidate, path));
 	if (!dir || !existsSync(path)) return false;
 	const real = realpathSync(path);
-	const stop = insidePath(realOrSelf(dir), real) ? realOrSelf(dir) : undefined;
+	return nearestIsHostPackage(real, insidePath(realOrSelf(dir), real) ? realOrSelf(dir) : undefined);
+}
+
+/** Whether the nearest package.json (or plugin.manifest.json) at or above `real`'s folder is a host package. */
+function nearestIsHostPackage(real: string, stop: string | undefined): boolean {
 	for (let at = dirname(real); ; at = dirname(at)) {
 		if (existsSync(join(at, "package.json")) || existsSync(join(at, "plugin.manifest.json"))) {
 			const manifest = manifestOf(at);
@@ -109,6 +114,38 @@ function isDiscoveredHostEntry(autoDirs: readonly string[], path: string): boole
 		}
 		if (at === stop || dirname(at) === at) return false;
 	}
+}
+
+/** Plain paths in settings' top-level `extensions`: the user's resolve from agentDir, the project's from `<cwd>/.pi`. */
+function configuredExtensionPaths(scope: {
+	cwd: string;
+	agentDir: string;
+	settingsManager: SettingsManager;
+}) {
+	const plain = (entries: unknown, base: string) =>
+		(Array.isArray(entries) ? entries : []).flatMap((raw) => {
+			const entry = typeof raw === "string" ? raw.trim() : "";
+			if (!entry || /^[!+-]|[*?[]/u.test(entry)) return [];
+			return [entry.startsWith("~") ? join(homedir(), entry.slice(1)) : resolve(base, entry)];
+		});
+	return [
+		...plain(scope.settingsManager.getGlobalSettings().extensions, scope.agentDir),
+		...plain(scope.settingsManager.getProjectSettings().extensions, join(scope.cwd, ".pi")),
+	];
+}
+
+/**
+ * An extension loaded from a path written in settings' top-level `extensions` that is a host package copy:
+ * a configured folder is its own boundary, a configured file looks up to its nearest package.json. The
+ * App's own bundled roots never count.
+ */
+function isConfiguredHostEntry(configured: readonly string[], bundledRoots: readonly string[], path: string) {
+	const entry = configured.find((candidate) => insidePath(candidate, path));
+	if (!entry || !existsSync(path)) return false;
+	const real = realpathSync(path);
+	if (bundledRoots.some((root) => insidePath(root, real))) return false;
+	const top = realOrSelf(entry);
+	return nearestIsHostPackage(real, statSync(top).isDirectory() && insidePath(top, real) ? top : undefined);
 }
 
 /** Package folders Pi auto-discovers in `<agentDir>/extensions/` and `<cwd>/.pi/extensions/`. */
@@ -149,16 +186,19 @@ export function shadowedHostPackageRoots(cwd: string, agentDir: string, settings
  */
 export function bundledWinsOptions(
 	scope: { cwd: string; agentDir: string; settingsManager: SettingsManager },
-	bundledSkillDirs: readonly string[],
+	bundled: { skillDirs: readonly string[]; roots: readonly string[] },
 	base: PackageLoaderBase,
 ): Required<PackageLoaderBase> & { skillsOverride: SkillsOverride } {
 	const { cwd, agentDir, settingsManager } = scope;
+	const bundledSkillDirs = bundled.skillDirs;
 	const shadowed = () => shadowedHostPackageRoots(cwd, agentDir, settingsManager);
 	const inside = (roots: readonly string[], path: string | undefined) =>
 		path !== undefined && roots.some((root) => insidePath(root, path));
 	const autoDirs = autoExtensionDirs(cwd, agentDir);
 	const blocked = (roots: readonly string[], path: string) =>
-		inside(roots, path) || isDiscoveredHostEntry(autoDirs, path);
+		inside(roots, path) ||
+		isDiscoveredHostEntry(autoDirs, path) ||
+		isConfiguredHostEntry(configuredExtensionPaths(scope), bundled.roots, path);
 	const { extensionFactoryForPath: factory, extensionsOverride: override } = base;
 	return {
 		extensionFactoryForPath: async (path) =>

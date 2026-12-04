@@ -4,6 +4,7 @@
 		"lib": ["ES2023"],
 		"types": ["node"],
 		"declaration": false,
+		"allowImportingTsExtensions": true,
 		"baseUrl": "."
 	},
 	"include": ["src", "types"]

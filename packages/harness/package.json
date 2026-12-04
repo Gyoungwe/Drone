@@ -11,7 +11,17 @@
 	"main": "./src/index.ts",
 	"types": "./src/index.ts",
 	"exports": {
-		".": "./src/index.ts"
+		".": "./src/index.ts",
+		"./briefs": "./src/briefs/index.ts",
+		"./channel": "./src/channel/index.ts",
+		"./cloudflare": "./src/cloudflare/index.ts",
+		"./deliver-files": "./src/deliver-files/index.ts",
+		"./delivery": "./src/delivery/index.ts",
+		"./evaporation": "./src/evaporation/index.ts",
+		"./guards": "./src/guards/index.ts",
+		"./prompt": "./src/prompt/index.ts",
+		"./recall": "./src/recall/index.ts",
+		"./turn-context": "./src/turn-context/index.ts"
 	},
 	"pi": {
 		"extensions": [

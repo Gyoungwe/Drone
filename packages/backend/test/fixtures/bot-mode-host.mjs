@@ -116,7 +116,6 @@ async function backendFor(paths, options = {}) {
 			: {}),
 		...(options.customTools ? { customTools: options.customTools } : {}),
 		projectTrust: false,
-		lazyCapabilities: false,
 		bundledBots: { dir: paths.bundledDir, digests: paths.digests },
 		memory,
 		hostKeyProtector: testKeychain(),

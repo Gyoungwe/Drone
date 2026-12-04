@@ -67,7 +67,6 @@ export type PackageManagerFactory = (cwd: string) => PackageManager;
 export interface PackageServiceDependencies {
 	registry: SessionRegistry;
 	defaultCwd?: string;
-	onSessionReloaded?: (sessionId: string) => void;
 	traces?: Pick<SessionTraces, "recordCustom">;
 	packageVersions?: SessionPackageVersions;
 	packageManagerFactory: PackageManagerFactory;
@@ -349,7 +348,6 @@ export class PackageService implements PackageServicePort {
 			}
 			try {
 				await entry.session.reload();
-				this.deps.onSessionReloaded?.(entry.session.sessionId);
 				reloaded.push(entry.session.sessionId);
 			} catch (err) {
 				log.warn("session reload failed", entry.session.sessionId, err);

@@ -5,21 +5,6 @@
 .v2-kn {
 	--kn-ok-bg: color-mix(in oklab, var(--color-ok) 11%, transparent);
 	--kn-select: var(--highlight);
-	flex: 1;
-	min-height: 0;
-	display: flex;
-	flex-direction: column;
-	gap: var(--space-2);
-	padding: var(--space-2);
-	background: var(--color-canvas);
-	color: var(--color-ink);
-	font-family: var(--v2-font-ui, inherit);
-}
-
-@media (min-width: 1024px) {
-	.v2-kn {
-		flex-direction: row;
-	}
 }
 
 .v2-kn-sheet {
@@ -31,8 +16,6 @@
 	align-items: center;
 	overflow-y: auto;
 	padding: var(--space-6) var(--space-7) var(--space-10);
-	border: 1px solid var(--color-border);
-	border-radius: var(--radius-xl);
 	background: var(--color-surface);
 }
 

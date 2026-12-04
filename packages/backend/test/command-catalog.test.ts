@@ -1,9 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parse } from "yaml";
-import { normalizeAlwaysWith } from "../src/capabilities/skill-frontmatter";
 import {
 	presentExtensionCommands,
 	slashCommandsForLoader,
@@ -64,38 +59,4 @@ describe("owned aliases are folded, not deleted or guessed", () => {
 		const active = { resourceLoader: loader, extensionRunner: { getRegisteredCommands: () => rows } };
 		expect(slashCommandsForSession(active as never)).toEqual(slashCommandsForLoader(loader as never));
 	});
-});
-
-it("parses skill frontmatter alwaysWith declarations from installed skill files", async () => {
-	const root = await mkdtemp(join(tmpdir(), "drone-command-catalog-skills-"));
-	try {
-		const fixtures = [
-			{
-				name: "synthetic-vault",
-				frontmatter: "name: synthetic-vault\ndescription: Manage local vault\nalwaysWith:\n  - research\n",
-				body: "Use /vault-setup to initialize.",
-			},
-			{
-				name: "synthetic-workflow",
-				frontmatter: "name: synthetic-workflow\ndescription: Research loop\nalwaysWith: research\n",
-				body: "Use /workflow-setup to start.",
-			},
-		];
-		for (const item of fixtures) {
-			const dir = join(root, item.name);
-			await mkdir(dir, { recursive: true });
-			const path = join(dir, "SKILL.md");
-			await writeFile(path, `---\n${item.frontmatter}---\n\n${item.body}\n`, "utf8");
-			const text = await readFile(path, "utf8");
-			const frontmatter = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-			expect(frontmatter).not.toBeNull();
-			if (!frontmatter?.[1]) throw new Error(`Missing frontmatter: ${item.name}`);
-			const metadata = parse(frontmatter[1]) as { name?: string; description?: string; alwaysWith?: unknown };
-			expect(metadata.name).toBe(item.name);
-			expect(typeof metadata.description).toBe("string");
-			expect(normalizeAlwaysWith(metadata.alwaysWith).has("research")).toBe(true);
-		}
-	} finally {
-		await rm(root, { recursive: true, force: true });
-	}
 });

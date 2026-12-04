@@ -11,7 +11,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { AGENT_DIR_ENTRIES } from "./agent-entries";
-import { DRONE_PRIVATE_ENTRIES, migrateDronePrivateFiles, moveVerified } from "./drone-dir";
+import {
+	DRONE_PRIVATE_ENTRIES,
+	migrateDronePrivateFiles,
+	moveVerified,
+	RENAMED_DRONE_ENTRIES,
+} from "./drone-dir";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -110,8 +115,11 @@ describe("session sidecars and the storage registry (T762)", () => {
 
 	it("registers every migrated entry under drone/", () => {
 		const paths = AGENT_DIR_ENTRIES.map(([, path]) => path);
-		for (const name of DRONE_PRIVATE_ENTRIES)
+		const renamed = new Map<string, string>(RENAMED_DRONE_ENTRIES);
+		for (const old of DRONE_PRIVATE_ENTRIES) {
+			const name = renamed.get(old) ?? old;
 			expect(paths.some((path) => path === `drone/${name}` || path.startsWith(`drone/${name}/`))).toBe(true);
+		}
 		expect(
 			paths.filter(
 				(path) => !path.startsWith("drone/") && DRONE_PRIVATE_ENTRIES.some((n) => path.startsWith(n)),
@@ -133,5 +141,15 @@ describe("pi-core memory an earlier T762 build moved (BATCH1 re-review)", () => 
 		expect(read(join(dir, "memory", "global", "prefs.md"))).toBe("user memory");
 		expect(readdirSync(join(dir, "memory"))).toEqual(["global"]);
 		expect(readdirSync(join(dir, "drone", "memory"))).toEqual(["memory.db"]);
+	});
+});
+
+describe("resource briefs move to the harness's file (T770)", () => {
+	it("hands the host's resource briefs to the harness's file, from the root or from drone/ (T770)", () => {
+		const dir = agentDir();
+		writeFileSync(join(dir, "drone-resource-briefs.json"), "briefs");
+		migrateDronePrivateFiles(dir);
+		expect(read(join(dir, "drone", "resource-briefs.json"))).toBe("briefs");
+		expect(readdirSync(join(dir, "drone"))).toEqual(["resource-briefs.json"]);
 	});
 });

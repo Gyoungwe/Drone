@@ -172,7 +172,7 @@ describe("the main session loads like plain Pi, except user copies of host packa
 		const loader = new DefaultResourceLoader({
 			...scope,
 			additionalSkillPaths: bundledSkills,
-			...bundledWinsOptions(scope, bundledSkills, {}),
+			...bundledWinsOptions(scope, { skillDirs: bundledSkills, roots: [] }, {}),
 		});
 		await loader.reload();
 		return loader;
@@ -248,7 +248,10 @@ describe("bundled wins over auto-discovered copies (BATCH1 review)", () => {
 		writeFileSync(join(world.official, "index.ts"), "throw new Error('old host package ran');\n");
 		const settingsManager = world.settings();
 		const scope = { cwd: world.project, agentDir: world.agentDir, settingsManager };
-		const loader = new DefaultResourceLoader({ ...scope, ...bundledWinsOptions(scope, [], {}) });
+		const loader = new DefaultResourceLoader({
+			...scope,
+			...bundledWinsOptions(scope, { skillDirs: [], roots: [] }, {}),
+		});
 		await loader.reload();
 		expect(loader.getExtensions().errors).toEqual([]);
 		expect(loadedPaths(loader).filter((path) => path.startsWith(copy))).toEqual([]);
@@ -265,7 +268,10 @@ describe("bundled wins over host copies reached through symlinks, the folder its
 	const load = async (world: ReturnType<typeof packageWorld>) => {
 		const settingsManager = world.settings();
 		const scope = { cwd: world.project, agentDir: world.agentDir, settingsManager };
-		const loader = new DefaultResourceLoader({ ...scope, ...bundledWinsOptions(scope, [], {}) });
+		const loader = new DefaultResourceLoader({
+			...scope,
+			...bundledWinsOptions(scope, { skillDirs: [], roots: [] }, {}),
+		});
 		await loader.reload();
 		return loader;
 	};

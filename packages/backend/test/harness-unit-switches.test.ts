@@ -1,5 +1,6 @@
+import { resolvePackageHarnessUnits } from "@gyoungwe/drone-harness";
 import { describe, expect, it } from "vitest";
-import { buildSessionCustomTools, buildSessionExtensionFactories } from "../src/session-engine/extensions";
+import { buildSessionCustomTools } from "../src/session-engine/extensions";
 
 const baseDeps = {
 	runtime: {},
@@ -19,29 +20,19 @@ function toolNames(harness?: Record<string, boolean>) {
 	return buildSessionCustomTools({ ...baseDeps, harness } as any, gate, askGate).map((tool) => tool.name);
 }
 
-function extensionNames(harness?: Record<string, boolean>) {
-	return buildSessionExtensionFactories({ ...baseDeps, harness } as any, "/tmp/drone", undefined).map(
-		(factory) => (factory as { name?: string }).name,
-	);
-}
-
 describe("harness unit switches", () => {
-	it("removes only the selected recall tool", () => {
+	it("keeps host-owned UI tools when recall is disabled", () => {
 		const names = toolNames({ recall: false });
 		expect(names).not.toContain("harness_recall");
 		expect(names).toContain("ask_user");
 		expect(names).toContain("set_status");
 	});
 
-	it.each([
-		["context", "harness-context"],
-		["guard", "harness-guard"],
-		["delivery", "harness-delivery"],
-	] as const)("removes only the selected %s extension", (unit, removed) => {
-		const names = extensionNames({ [unit]: false });
-		expect(names).not.toContain(removed);
-		for (const other of ["harness-context", "harness-guard", "harness-delivery"]) {
-			if (other !== removed) expect(names).toContain(other);
+	it.each(["context", "guard", "delivery"] as const)("disables only the selected %s package unit", (unit) => {
+		const { units } = resolvePackageHarnessUnits({ [unit]: false });
+		expect(units[unit]).toBe(false);
+		for (const other of ["context", "guard", "delivery"] as const) {
+			if (other !== unit) expect(units[other]).toBe(true);
 		}
 	});
 });

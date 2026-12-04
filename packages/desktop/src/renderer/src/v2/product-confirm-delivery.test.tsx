@@ -13,7 +13,12 @@ vi.mock("../components/chat/MessageList", () => ({
 		return null;
 	},
 }));
-vi.mock("./conversation/SidePane", () => ({ SidePane: () => null, PaneToggle: () => null }));
+vi.mock("./conversation/SidePane", () => ({
+	SidePane: () => null,
+	SidePaneTabs: () => null,
+	SidePaneContent: () => null,
+	PaneToggle: () => null,
+}));
 vi.mock("./blocks/ResearchComposer", () => ({ ResearchComposer: () => null }));
 vi.mock("./conversation/SessionMeadow", () => ({ SessionMeadow: () => null }));
 

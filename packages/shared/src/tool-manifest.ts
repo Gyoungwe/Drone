@@ -1,8 +1,6 @@
-import { CAPABILITY_IDS, type CapabilityId } from "./capabilities";
-
 /**
  * 工具清单元数据（挂钩 1）——扩展在 `pi.registerTool({ ..., drone: {...} })` 时一次声明，
- * 宿主各处（能力路由 / 只读文献模式 / 只读恢复 / 子代理排除 / 状态条文案 / 回执日志）都从这里读，
+ * 宿主各处（只读恢复 / 子代理排除 / 状态条文案 / 回执日志）都从这里读，
  * 不再在核心代码里维护按工具名硬编码的集合与正则。
  *
  * 后端通过 `session.getToolDefinition(name).drone` 读取（pi 原样保存注册对象）；
@@ -25,7 +23,6 @@ export interface ToolFamilyMeta {
 	match: string;
 	label?: string;
 	readOnly?: boolean;
-	capabilities?: CapabilityId[];
 	activity?: ToolActivity;
 }
 
@@ -34,12 +31,8 @@ export type ToolReplayPolicy = "safe" | "unsafe";
 export interface DroneToolMeta {
 	/** Successful execution produces a reviewable deliverable (explicit opt-in for extensions). */
 	deliverable?: boolean;
-	/** 无副作用的只读工具（任务工作台不记为效果操作；只读文献复用模式默认放行） */
+	/** 无副作用的只读工具（任务工作台不记为效果操作） */
 	readOnly?: boolean;
-	/** 只读文献复用模式（read-only library）下可用；缺省等于 readOnly（有副作用但该模式必需的工具显式声明） */
-	libraryMode?: boolean;
-	/** 能力路由：任一能力激活时启用该工具；缺省时按核心启发式推断 */
-	capabilities?: CapabilityId[];
 	/** 只读恢复（恢复上一未完成回答）时允许重放 */
 	recoverySafe?: boolean;
 	/**
@@ -78,25 +71,17 @@ export function normalizeToolActivity(value: unknown): ToolActivity | undefined 
 	return { text, phase, ...(verb ? { verb } : {}), ...(queryKeys?.length ? { queryKeys } : {}) };
 }
 
-function normalizeCapabilities(value: unknown): CapabilityId[] | undefined {
-	if (!Array.isArray(value)) return undefined;
-	const ids = value.filter((id): id is CapabilityId => CAPABILITY_IDS.includes(id as CapabilityId));
-	return CAPABILITY_IDS.filter((id) => ids.includes(id));
-}
-
 export function normalizeToolFamily(value: unknown): ToolFamilyMeta | undefined {
 	if (!value || typeof value !== "object") return undefined;
 	const raw = value as Record<string, unknown>;
 	const match = clip(raw.match, 80)?.toLowerCase();
 	if (!match) return undefined;
 	const label = clip(raw.label, 60);
-	const capabilities = normalizeCapabilities(raw.capabilities);
 	const activity = normalizeToolActivity(raw.activity);
 	return {
 		match,
 		...(label ? { label } : {}),
 		...(typeof raw.readOnly === "boolean" ? { readOnly: raw.readOnly } : {}),
-		...(capabilities ? { capabilities } : {}),
 		...(activity ? { activity } : {}),
 	};
 }
@@ -107,7 +92,6 @@ export function readDroneToolMeta(definition: unknown): DroneToolMeta | undefine
 		definition && typeof definition === "object" ? (definition as { drone?: unknown }).drone : undefined;
 	if (!raw || typeof raw !== "object") return undefined;
 	const d = raw as Record<string, unknown>;
-	const capabilities = normalizeCapabilities(d.capabilities);
 	const activity = normalizeToolActivity(d.activity);
 	const families = Array.isArray(d.families)
 		? d.families.map(normalizeToolFamily).filter((f): f is ToolFamilyMeta => !!f)
@@ -116,8 +100,6 @@ export function readDroneToolMeta(definition: unknown): DroneToolMeta | undefine
 	return {
 		...(typeof d.deliverable === "boolean" ? { deliverable: d.deliverable } : {}),
 		...(typeof d.readOnly === "boolean" ? { readOnly: d.readOnly } : {}),
-		...(typeof d.libraryMode === "boolean" ? { libraryMode: d.libraryMode } : {}),
-		...(capabilities ? { capabilities } : {}),
 		...(typeof d.recoverySafe === "boolean" ? { recoverySafe: d.recoverySafe } : {}),
 		...(d.replay === "safe" || d.replay === "unsafe" ? { replay: d.replay } : {}),
 		...(d.subagent === "exclude" || d.subagent === "inherit" ? { subagent: d.subagent } : {}),

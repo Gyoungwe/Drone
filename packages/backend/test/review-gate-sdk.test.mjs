@@ -53,7 +53,6 @@ async function host() {
 	const memory = new MemoryStore(join(agentDir, "drone", "memory", "memory.db"));
 	const backend = new SessionService({
 		projectTrust: false,
-		lazyCapabilities: false,
 		bundledBots: SHIPPED_BOTS,
 		memory,
 		// T666: analysis and review are dispatchable only with a working keychain to sign handoff records.

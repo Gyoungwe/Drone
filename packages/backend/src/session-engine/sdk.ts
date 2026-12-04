@@ -25,6 +25,7 @@ export type {
 	AgentSession,
 	AgentSessionEvent,
 	AgentToolResult,
+	CodemodeExtensionOptions,
 	CreateAgentSessionOptions,
 	CreateAgentSessionResult,
 	DefaultProjectTrust,
@@ -32,9 +33,16 @@ export type {
 	Extension,
 	ExtensionAPI,
 	ExtensionContext,
+	ExtensionFactory,
 	ExtensionUIContext,
 	InlineExtension,
 	LoadExtensionsResult,
+	LoadedMcpConfig,
+	McpExposure,
+	McpExtensionOptions,
+	McpServerConfig,
+	McpServerEntry,
+	McpTransportFactory,
 	ModelRuntime,
 	ProjectTrustStore,
 	ProjectTrustUpdate,
@@ -47,6 +55,8 @@ export type {
 } from "@earendil-works/pi-coding-agent";
 export {
 	createAgentSession,
+	createCodemodeExtension,
+	createMcpExtension,
 	createToolSearchExtension,
 	DefaultPackageManager,
 	DefaultResourceLoader,
@@ -60,6 +70,9 @@ export {
 	Theme,
 	VERSION,
 } from "@earendil-works/pi-coding-agent";
+export type McpServerConfigPatch = Parameters<
+	NonNullable<import("@earendil-works/pi-coding-agent").McpExtensionOptions["updateConfig"]>
+>[1];
 /** Pi's built-in `tool_search`: loads `deferred`/`codemode` tools the session already registered. */
 export const TOOL_SEARCH_TOOL_NAME = "tool_search";
 export { createAntigravityProvider } from "./antigravity/provider";

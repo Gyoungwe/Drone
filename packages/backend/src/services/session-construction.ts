@@ -5,14 +5,16 @@ import type {
 	CreateAgentSessionOptions,
 	CreateAgentSessionResult,
 } from "@earendil-works/pi-coding-agent";
+import droneHarness from "@gyoungwe/drone-harness";
+import { agentWorkRoot } from "@gyoungwe/drone-harness/channel";
 import { MAIN_BOT_ID } from "../bots/identity";
 import { type MainBotSource, mainBotLayers, mainBotModel } from "../bots/main-bot";
-import { CapabilityResourceLoader, SkillVisibility } from "../capabilities/resource-loader";
-import { CapabilityRuntime } from "../capabilities/runtime";
 import { bundlesPiCore } from "../extensions/bundled";
 import { makeHarnessExtension } from "../extensions/harness";
 import type { HarnessHost } from "../extensions/harness-host";
 import { createLogger } from "../log";
+import { createNativeMcpExtension } from "../mcp/native-extension";
+import { createMcpPolicyExtension } from "../mcp/policy-extension";
 import type { PermissionConfirm } from "../permissions/extension";
 import type { ProjectResourceLoader } from "../project/trust-loader";
 import { AskGate } from "../session/ask-gate";
@@ -27,20 +29,16 @@ import {
 } from "../session/interrupted-tools";
 import { autoNameSession } from "../session/naming";
 import type { SessionRegistry } from "../session/registry";
+import { type SessionTools, SkillToggleLoader, SkillToggles } from "../session/skill-toggles";
 import type { SessionTraces } from "../session/traces";
 import { makeUiContext } from "../session/ui-context";
 import { excludedBuiltinTools } from "../session-engine/builtin-tools";
 import { getAgentDir, type ModelRuntime, type SessionEngine } from "../session-engine/engine";
-import {
-	buildSessionCustomTools,
-	makeCapabilitySessionExtension,
-	type SessionExtensionDependencies,
-} from "../session-engine/extensions";
+import { buildSessionCustomTools, type SessionExtensionDependencies } from "../session-engine/extensions";
 import { createToolSearchExtension, TOOL_SEARCH_TOOL_NAME } from "../session-engine/sdk";
 import type { SessionServiceOptions } from "../session-service";
 import type { StorageRegistry } from "../storage/registry";
-import { agentWorkRoot } from "../tools/channel-watch";
-import { globalToolManifest } from "../tools/manifest";
+import { globalToolManifest, ToolManifest } from "../tools/manifest";
 import { isSubagentSessionPath } from "../tools/subagent";
 import { applySubagentMutex } from "../tools/subagent/mutex";
 import type { ApprovalService } from "./approvals";
@@ -55,7 +53,7 @@ export interface SessionConstructionHost {
 	readonly registry: SessionRegistry;
 	readonly approvals: ApprovalService;
 	readonly sessionPermissions: SessionPermissionService;
-	readonly capabilityRuntimes: Map<string, CapabilityRuntime>;
+	readonly sessionTools: Map<string, SessionTools>;
 	readonly traces: SessionTraces;
 	readonly storage: Pick<StorageRegistry, "registerDiscoveredRoot">;
 	readonly projectLoader: ProjectResourceLoader;
@@ -125,12 +123,8 @@ export class SessionConstructionService {
 		const askGate = new AskGate((req) => this.host.dispatchAskRequest(req));
 		const confirm: PermissionConfirm = (title, message, meta) => gate.confirm(title, message, meta);
 		const modeRef = this.host.sessionPermissions.createMode();
-		const skillVisibility = new SkillVisibility();
+		const skills = new SkillToggles();
 		const desktop = this.host.options.desktopIntegration;
-		const capabilities =
-			this.host.options.lazyCapabilities === false && !desktop?.academicPiRoot
-				? undefined
-				: new CapabilityRuntime(skillVisibility);
 		// Only a bundled pi-core writes main-session memory, as the main bot (its `memory` layer, re-read
 		// on each answer); otherwise nobody is answered.
 		const harness = this.host.harness;
@@ -140,18 +134,25 @@ export class SessionConstructionService {
 		};
 		const harnessDeps =
 			desktop && bundlesPiCore(harness.bundled()) ? { ...harness.deps(), mainIdentity } : harness.deps();
+		const bundledHarness =
+			Boolean(desktop) && harness.bundled().some((pkg) => pkg.name === "@gyoungwe/drone-harness");
 		const extensionFactories = [
+			...(readOnly || bundledHarness ? [] : [{ name: "drone-harness-package", factory: droneHarness }]),
 			createToolSearchExtension(),
-			...(readOnly ? [] : [makeHarnessExtension(harnessDeps, "main")]),
-			...(capabilities ? [makeCapabilitySessionExtension(capabilities, desktop?.academicPiRoot)] : []),
+			...(readOnly
+				? []
+				: [
+						createNativeMcpExtension(),
+						createMcpPolicyExtension(),
+						makeHarnessExtension(harnessDeps, "main"),
+					]),
 		];
 		return {
 			gate,
 			askGate,
 			confirm,
 			modeRef,
-			skillVisibility,
-			capabilities,
+			skills,
 			extensionFactories,
 		};
 	}
@@ -162,7 +163,7 @@ export class SessionConstructionService {
 		start: (options: CreateAgentSessionOptions) => Promise<CreateAgentSessionResult>,
 	): Promise<AgentSession> {
 		const prepared = this.prepare(cwd, readOnly);
-		const { gate, askGate, capabilities, skillVisibility } = prepared;
+		const { gate, askGate, skills } = prepared;
 		const agentDir = getAgentDir();
 		let created: AgentSession | undefined;
 		try {
@@ -171,9 +172,7 @@ export class SessionConstructionService {
 				...(readOnly ? {} : await mainBotLayers(this.host.bots)),
 			});
 			const packageVersions = capturedPackageVersions(baseLoader, agentDir);
-			const resourceLoader = capabilities
-				? new CapabilityResourceLoader(baseLoader, skillVisibility)
-				: baseLoader;
+			const resourceLoader = new SkillToggleLoader(baseLoader, skills);
 			const { session, extensionsResult } = await start({
 				settingsManager,
 				resourceLoader,
@@ -184,15 +183,10 @@ export class SessionConstructionService {
 				],
 				// On by default; a host `tools` allowlist without it, or the bot runner, leaves it out.
 				tools: [`+${TOOL_SEARCH_TOOL_NAME}`],
-				customTools: buildSessionCustomTools(
-					this.host.sessionExtensionDependencies(),
-					gate,
-					askGate,
-					capabilities,
-				),
+				customTools: buildSessionCustomTools(this.host.sessionExtensionDependencies(), gate, askGate),
 			});
 			created = session;
-			this.bindCapabilities(session, extensionsResult, capabilities);
+			this.bindTools(session, extensionsResult, skills);
 			await this.register(session, cwd, readOnly, prepared, packageVersions);
 			return session;
 		} catch (error) {
@@ -201,10 +195,14 @@ export class SessionConstructionService {
 		}
 	}
 
-	private bindCapabilities(
+	/**
+	 * Tool visibility belongs to Pi and the harness (deferred tools, tool_search, capability_load); the host
+	 * keeps the subagent mutex, the user's skill switches and the session's tool manifest.
+	 */
+	private bindTools(
 		session: AgentSession,
 		extensions: CreateAgentSessionResult["extensionsResult"],
-		capabilities?: CapabilityRuntime,
+		skills: SkillToggles,
 	): void {
 		const mutex = applySubagentMutex(session, extensions, this.host.options.subagentPreferBuiltin !== false);
 		if (mutex.shadowed.length > 0) {
@@ -216,13 +214,7 @@ export class SessionConstructionService {
 					tools: shadowed.tools,
 				});
 		}
-		if (!capabilities) return;
-		capabilities.bind(session, {
-			excludedToolNames: mutex.shadowed.flatMap((item) => item.tools),
-			extraAlwaysOn: [TOOL_SEARCH_TOOL_NAME, ...(this.host.options.tools ?? [])],
-		});
-		capabilities.setContextWindow(session.model?.contextWindow);
-		this.host.capabilityRuntimes.set(session.sessionId, capabilities);
+		this.host.sessionTools.set(session.sessionId, { manifest: new ToolManifest(session), skills });
 	}
 
 	private async register(
@@ -295,7 +287,7 @@ export class SessionConstructionService {
 		const causality = createSessionCausalityContext();
 		const recordIntent = bindToolIntentJournal(
 			session,
-			this.host.capabilityRuntimes.get(session.sessionId)?.tools,
+			this.host.sessionTools.get(session.sessionId)?.manifest,
 			() => causality.current(),
 		);
 		return session.subscribe((event) => {

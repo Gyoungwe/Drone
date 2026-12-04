@@ -280,36 +280,24 @@ async function run() {
 		{ paths: skillPaths, sourcePaths: skillSourcePaths },
 	);
 
-	const bundleManifestPath = "packages/desktop/pi-packages/package.json";
-	const bundleManifest = JSON.parse(await readText(sourcePath(repoRoot, bundleManifestPath)));
-	const bundleSourcePaths = [
-		"packages/desktop/src/main/mcp-runtime.ts",
-		"packages/desktop/src/main/index.ts",
+	const mcpSourcePaths = [
+		"packages/backend/src/session-engine/sdk.ts",
+		"packages/backend/src/mcp/native-extension.ts",
+		"packages/backend/src/mcp/policy-extension.ts",
+		"packages/backend/src/services/session-construction.ts",
 	];
-	const bundleSource = (await Promise.all(bundleSourcePaths.map(sourceText))).join("\n");
-	const mcpVersion = bundleSource.match(/BUNDLED_MCP_RUNTIME[^=]*=\s*\{[^}]*version:\s*"([^"]+)"/u)?.[1];
+	const mcpSource = (await Promise.all(mcpSourcePaths.map(sourceText))).join("\n");
 	const mcpContractOk =
-		bundleManifest.dependencies?.["pi-mcp-adapter"] === mcpVersion &&
-		bundleSource.includes("mcpRuntimePath") &&
-		compiledText.includes("mcpRuntimePath");
+		mcpSource.includes("createMcpExtension") &&
+		mcpSource.includes("createNativeMcpExtension") &&
+		mcpSource.includes("createMcpPolicyExtension");
 	addCheck(
 		"mcp-resource-contract",
 		mcpContractOk ? "PASS" : "FAIL",
 		mcpContractOk
-			? "MCP runtime package declaration, manifest pin and host runtime path are present"
-			: "MCP runtime contract is incomplete",
-		{ sourcePaths: bundleSourcePaths, package: "pi-mcp-adapter" },
-	);
-	const stagedMcp = await exists(
-		join(desktopRoot, "pi-packages", "node_modules", "pi-mcp-adapter", "package.json"),
-	);
-	addCheck(
-		"mcp-staged-runtime",
-		stagedMcp ? "PASS" : strict ? "FAIL" : "NOT_RUN",
-		stagedMcp
-			? "staged pi-mcp-adapter package is present"
-			: "npm run build does not stage pi packages; run npm run stage:pi-packages or npm run dist for this optional check",
-		{ path: "packages/desktop/pi-packages/node_modules/pi-mcp-adapter/package.json" },
+			? "Pi 1.7 native MCP extension and policy extension are wired into main session construction"
+			: "native MCP runtime contract is incomplete",
+		{ sourcePaths: mcpSourcePaths, runtime: "pi-native" },
 	);
 
 	const connectorSourcePaths = [

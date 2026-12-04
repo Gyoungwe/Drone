@@ -37,7 +37,7 @@ export const en: Messages = {
 		title: "Six workflow directions",
 		hint: "Choose the task and current stage. One primary workflow per stage; specialists load on demand. Browsing does not enable tools or run tasks.",
 		advanced: "Advanced: all original research tools ({count})",
-		compact: "Back to six directions",
+		compact: "Hide specialized tools",
 		back: "Back to directions",
 		chooseStage: "Choose a stage →",
 		unavailable: "No eligible command registered in this session",

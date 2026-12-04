@@ -4,11 +4,7 @@
  */
 
 .v2-convo {
-	flex: 1;
-	min-height: 0;
-	display: flex;
-	gap: var(--space-2);
-	padding: var(--space-2);
+	font-family: var(--v2-font-ui, inherit);
 }
 
 .v2-convo-main {
@@ -98,6 +94,15 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--space-3);
+}
+
+.v2-process-toggle {
+	width: 100%;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	text-align: left;
+	cursor: pointer;
 }
 
 .v2-process-headline {

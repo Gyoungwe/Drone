@@ -44,7 +44,6 @@ it("delivers official notifications from real created/restored sessions and revo
 	vi.spyOn(modelRuntime, "hasConfiguredAuth").mockReturnValue(true);
 	const backend = new SessionService({
 		projectTrust: false,
-		lazyCapabilities: false,
 		tools: ["read"],
 		desktopIntegration: {
 			appendSystemPrompt: [],
@@ -144,7 +143,6 @@ it("forwards real child SDK notifications with child identity through the host e
 	vi.spyOn(modelRuntime, "hasConfiguredAuth").mockReturnValue(true);
 	const backend = new SessionService({
 		projectTrust: false,
-		lazyCapabilities: false,
 		tools: ["read"],
 		desktopIntegration: {
 			appendSystemPrompt: [],

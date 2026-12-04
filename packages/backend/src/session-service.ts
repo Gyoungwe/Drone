@@ -9,9 +9,9 @@ import type {
 } from "@drone/shared";
 import type { Model } from "@earendil-works/pi-ai";
 import { BotRuntime } from "./bots/runtime";
-import type { CapabilityRuntime } from "./capabilities/runtime";
 import { createDecisionPoint } from "./decisions/decision-point";
 import { createDecisionLandings, type DecisionLandings } from "./decisions/landings";
+import { readHarnessModelSettings } from "./extensions/harness-model-settings";
 import { createLogger } from "./log";
 import type { McpService } from "./mcp/service";
 import type { ProjectResourceLoader } from "./project/trust-loader";
@@ -41,6 +41,7 @@ import { ModelWaitMonitor } from "./session/model-wait";
 import { EventRateTracker } from "./session/rates";
 import { SessionRecovery } from "./session/recovery";
 import { type EventForwarder, SessionRegistry } from "./session/registry";
+import type { SessionTools } from "./session/skill-toggles";
 import { StreamGuard } from "./session/stream-guard";
 import { SessionTraces } from "./session/traces";
 import { getAgentDir, type ModelRuntime, SessionEngine } from "./session-engine/engine";
@@ -109,7 +110,7 @@ export class SessionService extends SessionServiceApi {
 	readonly storage!: StorageRegistry;
 	/** Host-facing subagent boundary; the panel implementation remains private. */
 	readonly subagents!: SubagentService;
-	readonly capabilityRuntimes = new Map<string, CapabilityRuntime>();
+	readonly sessionTools = new Map<string, SessionTools>();
 	readonly askGates = new Map<string, Set<AskGate>>();
 	readonly traces = new SessionTraces();
 	readonly contextInjections = new ContextInjections();
@@ -232,6 +233,8 @@ export class SessionService extends SessionServiceApi {
 			getSubagentModel: (agentName) => this.modelSettings.getSubagentModel(agentName),
 			getSubagentThinking: (agentName) => this.modelSettings.getSubagentThinking(agentName),
 			getSummaryModel: () => this.modelSettings.getSummaryModel(),
+			harnessModelSettings: () =>
+				readHarnessModelSettings(getAgentDir, () => this.modelSettings.getSummaryModel()),
 			traces: this.traces,
 			onEvent: (sessionId, event) => this.emitEvent(sessionId, event),
 			registerLiveChild: (sessionId, control) => {
@@ -333,13 +336,6 @@ export class SessionService extends SessionServiceApi {
 		} catch (error) {
 			_log.error("权限决策持久化失败（agent 已放行，本次决策不记忆）", decision.requestId, error);
 		}
-	}
-
-	reapplyCapabilities(sessionId: string): void {
-		const runtime = this.capabilityRuntimes.get(sessionId);
-		if (!runtime || !this.registry.get(sessionId)) return;
-		const changed = runtime.activate([]);
-		_log.info("capability tools reapplied after reload", sessionId, changed.state.footprint);
 	}
 
 	/** Runtime status flows through the resource service, which owns the onMcpStatus subscribers. */

@@ -1,0 +1,42 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it } from "vitest";
+import { bundledExtensionPaths, readBundledExtensions } from "./bundled";
+
+const roots: string[] = [];
+afterEach(() => {
+	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function modules(packages: Record<string, string>): string {
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "drone-bundled-")));
+	roots.push(root);
+	for (const [name, version] of Object.entries(packages)) {
+		const at = join(root, name);
+		mkdirSync(at, { recursive: true });
+		writeFileSync(
+			join(at, "package.json"),
+			JSON.stringify({ name, version, pi: { extensions: ["./index.ts"] } }),
+		);
+	}
+	return root;
+}
+
+it("takes each bundled package from the first root holding it: staged extensions, then the workspace harness", () => {
+	const staged = modules({ "@gyoungwe/pi-core": "1.0.0", "@gyoungwe/pi-research": "2.0.0" });
+	const workspace = modules({ "@gyoungwe/drone-harness": "0.1.0", "@gyoungwe/pi-core": "0.0.1" });
+	const found = readBundledExtensions([staged, workspace]);
+	expect(found.map((pkg) => [pkg.name, pkg.version])).toEqual([
+		["@gyoungwe/drone-harness", "0.1.0"],
+		["@gyoungwe/pi-core", "1.0.0"],
+		["@gyoungwe/pi-research", "2.0.0"],
+	]);
+	// Harness must come first in main sessions so its before_agent_start narrows skills before other extensions
+	// read event.systemPrompt.
+	expect(bundledExtensionPaths(found, "main")[0]).toBe(
+		join(workspace, "@gyoungwe/drone-harness", "index.ts"),
+	);
+	// The harness has no read-only entry, so bot children never load the router.
+	expect(bundledExtensionPaths(found, "bot")).toEqual([]);
+});

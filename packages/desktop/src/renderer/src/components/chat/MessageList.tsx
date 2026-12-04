@@ -2,6 +2,7 @@ import {
 	buildChatRows,
 	type ChatRow,
 	DELIVER_TOOL,
+	type DeliveredFile,
 	deriveRunInspectors,
 	deriveTurnChanges,
 	deriveTurnTimings,
@@ -10,6 +11,8 @@ import {
 	isAwaitingFirstOutput,
 	type ProcessSegment,
 	parseDeliveryArgs,
+	type TurnTiming,
+	type UsageDisplayTotal,
 } from "@drone/shared";
 import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../../i18n";
@@ -27,6 +30,7 @@ import { RetryNote } from "./RetryNote";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { SubagentRunCard } from "./SubagentRunCard";
 import { TurnFooter } from "./TurnFooter";
+import { deriveTurnDisplayMeta } from "./turn-meta";
 import { useShownWorking } from "./use-shown-working";
 
 /** 距底 ≤ 此值视为「在底部」，自动恢复跟随 */
@@ -44,12 +48,24 @@ const BOTTOM_THRESHOLD = 48;
 export function MessageList({
 	renderProcess,
 	renderMessage,
+	renderDeliveries,
+	renderTurnFooter,
 	confirmTrash,
 }: {
 	/** 过程段的外观由外壳决定（V2 传自己的过程块）；不传用旧界面的 ProcessBlock（逐行渲染子行） */
 	renderProcess?: (segment: ProcessSegment) => React.ReactNode;
 	/** 外壳接管个别消息（V2：被宿主拦下的回复换成说明卡）；返回 undefined 用默认呈现 */
 	renderMessage?: (message: UIMessage) => React.ReactNode | undefined;
+	/** 外壳接管本轮交付产物区（V2：卡片/清单切换 + 预览/打开/全部打开） */
+	renderDeliveries?: (files: DeliveredFile[], sessionId: string | null) => React.ReactNode;
+	/** 外壳接管轮末底部状态行（V2：上下文按钮 + 复制正文 + 耗时/缓存/费用） */
+	renderTurnFooter?: (info: {
+		turnIndex: number;
+		timing?: TurnTiming;
+		usage?: UsageDisplayTotal;
+		running: boolean;
+		replyText?: string;
+	}) => React.ReactNode;
 	/** 交付卡右键「删除」的确认（V2 传产品弹窗）；不传用系统框（旧界面） */
 	confirmTrash?: ConfirmTrash;
 } = {}) {
@@ -171,6 +187,7 @@ export function MessageList({
 		}
 		return map;
 	}, [transcript.messages, turnTimings]);
+	const turnMetaByIndex = useMemo(() => deriveTurnDisplayMeta(transcript.messages), [transcript.messages]);
 	const turnBaselineRef = useRef({ sid: activeSessionId, count: 0 });
 	if (turnBaselineRef.current.sid !== activeSessionId) {
 		turnBaselineRef.current = { sid: activeSessionId, count: turnTimings.length };
@@ -199,6 +216,19 @@ export function MessageList({
 		if (row.kind === "turnDiff") {
 			// 已完成轮次保留上提 16px，和普通消息的 8px 净距对齐；运行轮 / 紧邻折叠组的轮不上提
 			const turnIndex = row.timing?.turnIndex ?? row.changes?.turnIndex ?? -1;
+			if (renderTurnFooter) {
+				return (
+					<div key={row.key}>
+						{renderTurnFooter({
+							turnIndex,
+							timing: row.timing,
+							usage: turnIndex >= 0 ? turnUsages[turnIndex] : undefined,
+							running: row.running,
+							replyText: turnIndex >= 0 ? turnMetaByIndex.replies.get(turnIndex) : undefined,
+						})}
+					</div>
+				);
+			}
 			return (
 				<div key={row.key} className={row.running || row.afterMetaGroup ? undefined : "-mt-4"}>
 					<TurnFooter
@@ -229,11 +259,15 @@ export function MessageList({
 							subagentCount={row.subagentCount}
 							statusText={row.statusText}
 						/>
-						<DeliveryCards
-							files={delivered}
-							sessionId={activeSessionId ? String(activeSessionId) : null}
-							confirmTrash={confirmTrash}
-						/>
+						{renderDeliveries ? (
+							renderDeliveries(delivered, activeSessionId ? String(activeSessionId) : null)
+						) : (
+							<DeliveryCards
+								files={delivered}
+								sessionId={activeSessionId ? String(activeSessionId) : null}
+								confirmTrash={confirmTrash}
+							/>
+						)}
 					</div>
 				);
 			return (
@@ -275,6 +309,16 @@ export function MessageList({
 									: turnTimingByMessageId.get(row.message.id);
 								const count = timing ? turnInspectors[timing.turnIndex]?.tools.length : 0;
 								return count ? count : undefined;
+							})()
+						: undefined
+				}
+				turnArtifactCount={
+					row.message.kind === "assistant"
+						? (() => {
+								const timing = row.streaming
+									? turnTimings[turnTimings.length - 1]
+									: turnTimingByMessageId.get(row.message.id);
+								return timing ? (turnMetaByIndex.artifactCounts.get(timing.turnIndex) ?? 0) : 0;
 							})()
 						: undefined
 				}

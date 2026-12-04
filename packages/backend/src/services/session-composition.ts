@@ -37,9 +37,8 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 	service.permissions = options.permissions ?? new PermissionSettingsService();
 	service.mcp = new McpService({
 		onServerEnabled: (cwd) => service.reloadMcpSessions(cwd),
-		runtimeBundled: Boolean(options.desktopIntegration?.mcpRuntimePath),
 	});
-	// pi-mcp-adapter ignores legacy `disabled: true` in ~/.pi/agent/mcp.json; rewrite it as `enabled: false`
+	// Pi native MCP honours `enabled: false` (ignoring legacy `disabled: true`); rewrite legacy flags
 	// once at startup so servers the user turned off (or /zotero-setup registered off) really stay off.
 	void service.mcp
 		.normalizeLegacyUserConfig()
@@ -62,7 +61,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 			eventRates: service.eventRates,
 			modelWait: service.modelWait,
 			traces: service.traces,
-			capabilityRuntimes: service.capabilityRuntimes,
+			sessionTools: service.sessionTools,
 			subagentPanel: service.subagentPanel,
 			hasSession: (sessionId) => service.registry.has(sessionId),
 			abort: (sessionId) => service.abort(sessionId),
@@ -85,7 +84,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		modelWait: service.modelWait,
 		eventRates: service.eventRates,
 		registry: service.registry,
-		capabilityRuntimes: service.capabilityRuntimes,
+		sessionTools: service.sessionTools,
 		approvals: service.approvals,
 		contextInjections: service.contextInjections,
 		getModelRuntime: () => service.getModelRuntime(),
@@ -122,7 +121,6 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 	service.packages = new PackageAdmin({
 		registry: service.registry,
 		defaultCwd: options.defaultCwd,
-		onSessionReloaded: (sessionId) => service.reapplyCapabilities(sessionId),
 		traces: service.traces,
 		packageVersions,
 		...(options.isBuiltinPackage ? { isBuiltinPackage: options.isBuiltinPackage } : {}),
@@ -144,7 +142,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		registry: service.registry,
 		approvals: service.approvals,
 		sessionPermissions: service.sessionPermissions,
-		capabilityRuntimes: service.capabilityRuntimes,
+		sessionTools: service.sessionTools,
 		traces: service.traces,
 		storage: service.storage,
 		projectLoader: service.projectLoader,
@@ -163,12 +161,11 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		options: service.options,
 		registry: service.registry,
 		sessionEngine: service.sessionEngine,
-		capabilityRuntimes: service.capabilityRuntimes,
+		sessionTools: service.sessionTools,
 		mcp: service.mcp,
 		projectLoader: service.projectLoader,
 		packageVersions,
 		requireSession: (id) => service.requireSession(id),
-		reapplyCapabilities: (id) => service.reapplyCapabilities(id),
 		log,
 	});
 	service.extensions = new SessionExtensionsService({

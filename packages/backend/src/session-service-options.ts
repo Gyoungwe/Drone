@@ -13,8 +13,6 @@ export interface SessionServiceOptions {
 	tools?: string[];
 	/** 额外自定义工具 */
 	customTools?: ToolDefinition[];
-	/** Tool/Skill 能力按需暴露（默认 true）；false 保留 SDK 全量工具行为，供兼容/测试。 */
-	lazyCapabilities?: boolean;
 	/** 重开会话发现最近被中断的 safe 工具时，自动发起只读恢复重跑（默认 true）。 */
 	autoResumeInterrupted?: boolean;
 	/** 是否启用权限确认门控（false 时 confirm 直接通过） */
@@ -63,8 +61,5 @@ export interface SessionServiceOptions {
 		/** `node_modules` roots holding the bundled pure Pi extensions (first root that has them wins). */
 		extensionPackageRoots?: string[];
 		additionalPromptTemplatePaths?: string[];
-		academicPiRoot?: string;
-		/** Entry file of the bundled MCP runtime (pi-mcp-adapter/index.ts); loaded as an extension. */
-		mcpRuntimePath?: string;
 	};
 }

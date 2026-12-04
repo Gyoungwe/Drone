@@ -23,9 +23,9 @@ export interface McpServerStatus {
 
 /**
  * MCP runtime state as seen by the host:
- * - `missing`: no MCP runtime (pi-mcp-adapter) is bundled/loaded, so mcp.json is never read.
- * - `starting`: the runtime is bundled but has not reported status for this project yet.
- * - `running`: the runtime reported at least one status snapshot.
+ * - `missing`: no MCP runtime is mounted for this host.
+ * - `starting`: Pi native MCP is enabled but has not reported status for this project yet.
+ * - `running`: the MCP runtime reported at least one status snapshot.
  */
 export type McpRuntimeState = "missing" | "starting" | "running";
 
@@ -62,10 +62,8 @@ export interface McpStatusEvent {
 	status: McpStatus;
 }
 
-/** Bundled MCP runtime: the desktop installer ships this exact pi package (see packages/desktop/pi-packages). */
-export const MCP_RUNTIME_PACKAGE = "pi-mcp-adapter";
-/** pi-mcp-adapter 5.1.0 is compatible with Drone's Pi 1.7.0 runtime baseline (peer ^1.0.0). */
-export const MCP_RUNTIME_VERSION = "5.1.0";
+/** MCP runtime implementation: Pi 1.7 built-in MCP extension (no external adapter package). */
+export const MCP_RUNTIME_KIND = "pi-native" as const;
 
 const SERVER_STATUSES: ReadonlySet<string> = new Set<McpServerRuntimeStatus>([
 	"connected",
@@ -82,7 +80,8 @@ function count(value: unknown): number {
 }
 
 /**
- * Reduce a runtime status snapshot (pi-mcp-adapter `pi-mcp-adapter/status/v1`) to the host contract.
+ * Reduce a runtime status snapshot (Pi native MCP `drone:mcp/status/v1` or legacy
+ * `pi-mcp-adapter/status/v1`) to the host contract.
  * Unknown fields are dropped and unknown server states become `not-connected`, so a newer
  * runtime can never break the strict IPC schema. Returns null for payloads that are not snapshots.
  */

@@ -1,9 +1,9 @@
 import type { AgentSessionEvent as PiAgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import type { ProgressDisplay } from "./progress-display";
+import type { RouteHint } from "./route-hint";
 import type { SkillInvocationDisplay } from "./skill-invocation";
 import type { SubagentPanelRun, SubagentRunData } from "./subagent";
 import type { TaskView } from "./task-workbench";
-import type { TurnRoute } from "./turn-route";
 import type { ReportedUsage } from "./usage-display";
 
 /** 顶栏打开的会话持久化（重启恢复用，由主进程写入 userData/tabs.json） */
@@ -124,8 +124,8 @@ export interface SessionAssistantMessage {
 	role: "assistant";
 	hostStatus?: true;
 	taskView?: TaskView;
-	/** Per-turn routing explanation. Empty text; the card renders `route`. */
-	route?: TurnRoute;
+	/** The harness's per-turn routing hint. Empty text; the card renders `route`. */
+	route?: RouteHint;
 	text: string;
 	thinking: string;
 	tools: SessionToolCall[];

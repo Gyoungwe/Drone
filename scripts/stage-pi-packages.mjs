@@ -3,8 +3,9 @@
 //   node scripts/stage-pi-packages.mjs           install from the committed lockfile (idempotent)
 //   node scripts/stage-pi-packages.mjs --check   verify the staged tree only (no network)
 //
-// electron-builder copies pi-packages/node_modules to <resources>/pi-packages/node_modules and the
-// desktop main process loads pi-mcp-adapter from there as the MCP runtime extension.
+// electron-builder copies pi-packages/node_modules to <resources>/pi-packages/node_modules.
+// After T778 retired pi-mcp-adapter in favour of Pi 1.7 native MCP, an empty dependencies map is
+// staged as an empty directory without hitting the network.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -57,8 +58,10 @@ function findSymlinks(dir, found = []) {
 export function verifyStaged(nodeModules = modules) {
 	const manifest = readJson(join(PI_PACKAGES_DIR, "package.json"));
 	const lock = readJson(join(PI_PACKAGES_DIR, "package-lock.json"));
+	const dependencies = manifest.dependencies ?? {};
+	if (Object.keys(dependencies).length === 0) return {};
 	const versions = {};
-	for (const [name, pinned] of Object.entries(manifest.dependencies)) {
+	for (const [name, pinned] of Object.entries(dependencies)) {
 		if (!/^\d+\.\d+\.\d+$/.test(pinned))
 			throw new Error(`${name} must be pinned to an exact version, got ${pinned}`);
 		const pkgPath = join(nodeModules, name, "package.json");
@@ -118,7 +121,13 @@ function addDarwinNatives(lock) {
 }
 
 export function stage({ force = false } = {}) {
+	const manifest = readJson(join(PI_PACKAGES_DIR, "package.json"));
 	const hash = lockHash();
+	if (Object.keys(manifest.dependencies ?? {}).length === 0) {
+		mkdirSync(modules, { recursive: true });
+		writeFileSync(marker, `${JSON.stringify({ hash, platform: process.platform, versions: {} }, null, 2)}\n`);
+		return {};
+	}
 	if (
 		!force &&
 		existsSync(marker) &&

@@ -47,7 +47,7 @@ await mkdir(dirname(dest),{recursive:true});await cp(${JSON.stringify(candidate)
 	);
 	vi.stubEnv("PI_CODING_AGENT_DIR", agent);
 	vi.stubEnv("DRONE_KNOWLEDGE_DIR", join(root, "knowledge"));
-	const backend = new SessionService({ defaultCwd: cwd, projectTrust: false, lazyCapabilities: false });
+	const backend = new SessionService({ defaultCwd: cwd, projectTrust: false });
 	const transition = vi.fn();
 	const host = {
 		inspect: async () => ({ sources: [] }),

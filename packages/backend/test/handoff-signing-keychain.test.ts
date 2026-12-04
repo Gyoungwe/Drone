@@ -51,7 +51,9 @@ describe("without a usable keychain", () => {
 		for (const id of ["literature", "knowledge"])
 			expect(roster.find((item) => item.bot.id === id)?.bot).toMatchObject({ state: "ready", issues: [] });
 	});
+});
 
+describe("without a usable keychain: delivery & key rotation", () => {
 	it("refuses analysis results and delivers ordinary files exactly as before", async () => {
 		const signed = await signedGate();
 		cleanups.push(signed.cleanup);
@@ -63,9 +65,24 @@ describe("without a usable keychain", () => {
 			bundled: () => SHIPPED_BOTS,
 			keyProtector: () => testKeychain({ available: false }),
 		});
-		const { makeDeliverFilesTool } = await import("../src/tools/deliver-files");
+		const { createEventBus } = await import("@earendil-works/pi-coding-agent");
+		const { DELIVERY_CHECK_CHANNEL, makeDeliverFilesTool } = await import(
+			"@gyoungwe/drone-harness/deliver-files"
+		);
 		const { DeliveryGate } = await import("../src/handoffs/delivery-gate");
-		const tool = makeDeliverFilesTool(new DeliveryGate(bots.handoffs));
+		const bus = createEventBus();
+		const gate = new DeliveryGate(bots.handoffs);
+		bus.on(DELIVERY_CHECK_CHANNEL, (payload) => {
+			const req = payload as import("@gyoungwe/drone-harness/deliver-files").DeliveryCheckRequest;
+			const reply = req.claim();
+			void gate
+				.check(req.paths, req.ref, req.cwd)
+				.then((reviewed) => reply({ ok: true, reviewed: Object.fromEntries(reviewed) }))
+				.catch((error: unknown) =>
+					reply({ ok: false, error: error instanceof Error ? error.message : String(error) }),
+				);
+		});
+		const tool = makeDeliverFilesTool(bus);
 		const deliver = (path: string) =>
 			tool.execute("call-1", { files: [{ path }] } as never, undefined, undefined, {
 				cwd: signed.cwd,

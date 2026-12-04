@@ -7,6 +7,10 @@ import { join } from "node:path";
  * come from each installed package's own `pi.extensions`; this list grants no runtime capability.
  */
 export const BUNDLED_EXTENSIONS = [
+	// The harness (capability index, routing, briefs) must load first so its before_agent_start narrows
+	// `systemPromptOptions.skills` before downstream bundled extensions read `event.systemPrompt` and
+	// lock in a forced prompt string.
+	{ name: "@gyoungwe/drone-harness", key: "drone-harness" },
 	{ name: "@gyoungwe/pi-core", key: "pi-core" },
 	{ name: "@gyoungwe/pi-knowledge", key: "pi-knowledge" },
 	{ name: "@gyoungwe/pi-research", key: "pi-research" },
@@ -61,15 +65,17 @@ function describe(
 }
 
 /**
- * The bundled packages found under the first install root that holds any of them (the read-only
- * resource copy in a packaged app, the staged copy in development). Missing packages are skipped.
+ * Each bundled package from the first install root that holds it (the read-only resource copies in a
+ * packaged app, the staged copy and the workspace harness in development). Missing packages are skipped.
  */
 export function readBundledExtensions(roots: readonly string[]): BundledExtensionPackage[] {
-	for (const modules of roots) {
-		const found = BUNDLED_EXTENSIONS.flatMap((spec) => describe(modules, spec) ?? []);
-		if (found.length) return found;
-	}
-	return [];
+	return BUNDLED_EXTENSIONS.flatMap((spec) => {
+		for (const modules of roots) {
+			const found = describe(modules, spec);
+			if (found) return [found];
+		}
+		return [];
+	});
 }
 
 /** Main sessions load every declared entry; bot child sessions only the read-only ones. */

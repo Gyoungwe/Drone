@@ -16,8 +16,6 @@ export {
 	type TreeLayoutNode,
 	type TreeNode,
 } from "./bio-preview-format";
-export * from "./capabilities";
-export * from "./capability-skills";
 export * from "./causality";
 export * from "./compute";
 export * from "./context-meta";
@@ -57,7 +55,6 @@ export * from "./packages";
 export * from "./permission-settings";
 export * from "./plugin-admission";
 export * from "./plugin-sources";
-export * from "./process-lanes";
 export * from "./progress-display";
 export * from "./project-id";
 export * from "./public-timeline";
@@ -83,6 +80,7 @@ export {
 	TEXT_PREVIEW_BYTES,
 	tablePreview,
 } from "./resource-preview-format";
+export * from "./route-hint";
 export * from "./run-state";
 export * from "./runtime";
 export * from "./search-palette";
@@ -99,7 +97,6 @@ export * from "./todo";
 export * from "./tool-manifest";
 export * from "./transcript";
 export * from "./transcript/run-inspector";
-export * from "./turn-route";
 export * from "./update";
 export * from "./update-guard";
 export * from "./usage-display";

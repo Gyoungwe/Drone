@@ -1,10 +1,11 @@
 import type { DroneRuntime, SessionEvent } from "@drone/shared";
 import { sanitizeProviderError } from "@drone/shared";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
-import type { CapabilityRuntime } from "../capabilities/runtime";
 import { slimBulkyEvent, slimMessageUpdate } from "../session/event-slim";
+import { bridgeHarnessEntry } from "../session/harness-entry-bridge";
 import type { ModelWaitMonitor } from "../session/model-wait";
 import type { EventRateTracker } from "../session/rates";
+import type { SessionTools } from "../session/skill-toggles";
 import type { StreamGuard } from "../session/stream-guard";
 import type { SessionTraces } from "../session/traces";
 import { createEventPipeline, type Stage } from "../session-engine/event-pipeline";
@@ -20,7 +21,7 @@ export interface SessionEventServiceDeps {
 	eventRates: EventRateTracker;
 	modelWait: ModelWaitMonitor;
 	traces: SessionTraces;
-	capabilityRuntimes: Map<string, CapabilityRuntime>;
+	sessionTools: Map<string, SessionTools>;
 	subagentPanel: SubagentPanelService;
 	hasSession: (sessionId: string) => boolean;
 	abort: (sessionId: string) => Promise<void>;
@@ -42,6 +43,9 @@ export class SessionEventService {
 		const projected = this.deps.projectDelivery ? this.deps.projectDelivery(sessionId, input) : input;
 		if (!projected) return;
 		let event = projected;
+		if (event.type === "entry_appended") {
+			bridgeHarnessEntry(sessionId, event, this.deps.traces, (sid, derived) => this.emit(sid, derived));
+		}
 		this.deps.runtime.knowledge.reviewer?.observe?.(sessionId, event);
 		if (event.type === "auto_retry_start")
 			event = {
@@ -53,7 +57,7 @@ export class SessionEventService {
 			this.deps.log.info("session renamed", sessionId, { name: event.name });
 		if (event.type === "message_update") event = slimMessageUpdate(event);
 		if (event.type === "tool_execution_start" && !event.hostActivity) {
-			const activity = (this.deps.capabilityRuntimes.get(sessionId)?.tools ?? globalToolManifest).activity(
+			const activity = (this.deps.sessionTools.get(sessionId)?.manifest ?? globalToolManifest).activity(
 				event.toolName,
 				event.args,
 			);

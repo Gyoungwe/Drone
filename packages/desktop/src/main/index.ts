@@ -1,4 +1,3 @@
-import { resolveBundledMcpRuntime } from "./mcp-runtime";
 import { bundledPresetDir, installBundledPresetOnFirstRun } from "./preset-installer";
 import { researchSkillPackPaths } from "./research-skill-packs";
 import { configureResearchSkillUpdater, readResearchSkillPackInstall } from "./research-skill-updater";
@@ -217,13 +216,6 @@ app.whenReady().then(async () => {
 	}
 	configureResearchSkillUpdater(app.getPath("userData"));
 	configureSkillRepositoryManager(app.getPath("userData"));
-	// Bundled pi packages (the MCP runtime), staged by scripts/stage-pi-packages.mjs.
-	const piPackagesRoot = app.isPackaged
-		? join(process.resourcesPath, "pi-packages", "node_modules")
-		: join(import.meta.dirname, "../../pi-packages/node_modules");
-	const { mcpRuntimePath, warnings: mcpWarnings } = resolveBundledMcpRuntime(piPackagesRoot);
-	for (const warning of mcpWarnings) log.warn(warning);
-	if (mcpRuntimePath) log.info("MCP runtime bundled", mcpRuntimePath);
 	const installedResearchSkills = readResearchSkillPackInstall(app.getPath("userData"));
 	for (const warning of installedResearchSkills.warnings) log.warn(warning);
 	const researchSkillPacks = researchSkillPackPaths(bundledResourcePath("research-skills"), {
@@ -237,10 +229,13 @@ app.whenReady().then(async () => {
 	await installBundledPresetOnFirstRun({ presetDir, userDataDir: app.getPath("userData"), agentDir }).catch(
 		(error) => log.error("Bundled preset install failed", error),
 	);
-	// Bundled pure Pi extensions: read-only resource copy when packaged, the staged copy in development.
-	const extensionPackagesRoot = app.isPackaged
-		? join(process.resourcesPath, "extension-packages", "node_modules")
-		: join(import.meta.dirname, "../../extension-packages/node_modules");
+	// Bundled pure Pi extensions: read-only resource copies when packaged; in development the staged copy
+	// and the workspace link to packages/harness.
+	const extensionPackageRoots = app.isPackaged
+		? ["extension-packages", "harness-package"].map((dir) => join(process.resourcesPath, dir, "node_modules"))
+		: ["../../extension-packages/node_modules", "../../../../node_modules"].map((dir) =>
+				join(import.meta.dirname, dir),
+			);
 	backendServices = createBackend({
 		userDataDir: app.getPath("userData"),
 		// Bot mode: read-only bundled bot definitions and the keychain that seals the host signing key (T666).
@@ -254,7 +249,7 @@ app.whenReady().then(async () => {
 		// 桌面端集成：研究 skill 目录 + 开发版专用的协作 skill 目录 + 系统提示词段落
 		desktopIntegration: {
 			appendSystemPrompt: desktopSystemPrompt(),
-			extensionPackageRoots: [extensionPackagesRoot],
+			extensionPackageRoots,
 			additionalSkillPaths: [
 				// 开发协作 skill（channel-pickup/design-handoff）：只在开发版加载，安装包不带
 				...devCollaborationSkillPaths(),
@@ -262,8 +257,6 @@ app.whenReady().then(async () => {
 				...installedResearchSkills.additionalSkillPaths,
 			],
 			additionalPromptTemplatePaths: researchSkillPacks.promptPaths,
-			academicPiRoot: researchSkillPacks.academicPiRoot,
-			...(mcpRuntimePath ? { mcpRuntimePath } : {}),
 		},
 	});
 	await backendServices.sessions.init();

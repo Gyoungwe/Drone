@@ -1,4 +1,6 @@
 import type { ContextBreakdown } from "@drone/shared";
+import { estTokens } from "@gyoungwe/drone-harness/evaporation";
+import { redactRecall } from "@gyoungwe/drone-harness/recall";
 import { describe, expect, it } from "vitest";
 import {
 	type BreakdownSession,
@@ -9,8 +11,6 @@ import {
 } from "../src/session/context-breakdown";
 import { ContextInjections } from "../src/session/context-injections";
 import { parseRenderedPrompt, type ToolSource, toolCategory } from "../src/session/context-segments";
-import { redactRecall } from "../src/session-engine/harness/recall";
-import { estTokens } from "../src/tools/context-evaporation/estimate";
 
 const SECTIONS = {
 	preamble: "You are a research assistant.",

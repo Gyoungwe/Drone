@@ -33,7 +33,7 @@ export const zh = {
 		title: "六方向工作流",
 		hint: "先选任务方向与当前阶段；每阶段一个主流程，专业技能按需加载。浏览不会启用工具或执行任务。",
 		advanced: "高级：全部原始技能（{count}）",
-		compact: "返回六方向浏览",
+		compact: "收起高级技能",
 		back: "返回六方向",
 		chooseStage: "选择当前阶段 →",
 		unavailable: "当前会话未注册可用命令",

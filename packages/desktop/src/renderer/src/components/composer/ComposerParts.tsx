@@ -68,8 +68,6 @@ export function ComposerMenus({ c }: { c: ComposerController }) {
 				<SlashMenu
 					commands={slash.slashCommands}
 					showSpecialized={slash.showSpecialized}
-					workflowDirection={slash.workflowDirection}
-					onBackToWorkflows={slash.backToWorkflows}
 					onToggleSpecialized={slash.toggleSpecialized}
 					query={slash.slashQuery}
 					selectedIndex={slash.slashSelected}

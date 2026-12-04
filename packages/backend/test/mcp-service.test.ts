@@ -153,9 +153,8 @@ describe("McpService", () => {
 			JSON.stringify({ mcpServers: { zotero: { disabled: true }, local: { command: "local-mcp" } } }),
 		);
 		const service = new McpService({ agentDir: dir, homeDir });
-		// Same replace semantics as the runtime: the stub wins and the server has no transport.
 		expect((await service.getConfig(cwd)).servers.find((server) => server.name === "zotero")).toMatchObject({
-			transport: "unknown",
+			transport: "stdio",
 			disabled: true,
 			scope: "project",
 		});
@@ -283,14 +282,14 @@ describe("McpService", () => {
 		expect(result.servers.find((server) => server.name === "docs")?.disabled).toBe(false);
 	});
 
-	it("normalizes legacy disabled flags in the user-level Pi config once, leaving project files alone", async () => {
+	it("normalizes legacy disabled and transport fields in the user-level Pi config once", async () => {
 		const dir = await mkdtemp(join(tmpdir(), "drone-mcp-agent-"));
 		const path = join(dir, "mcp.json");
 		await writeFile(
 			path,
 			JSON.stringify({
 				mcpServers: {
-					zotero: { command: "zotero-mcp", disabled: true, env: { A: "1" } },
+					zotero: { command: "zotero-mcp", disabled: true, env: { A: "1" }, transport: "stdio" },
 					ok: { command: "x" },
 				},
 			}),
@@ -320,16 +319,17 @@ describe("McpService", () => {
 		expect(JSON.parse(text).mcpServers.zotero).toEqual({ command: "z", enabled: false });
 	});
 
-	it("reports the runtime as missing or starting until it publishes a status", () => {
-		expect(new McpService({ agentDir, homeDir }).getStatus("/projects/x").runtime).toBe("missing");
-		const bundled = new McpService({ agentDir, homeDir, runtimeBundled: true });
-		expect(bundled.getStatus("/projects/x").runtime).toBe("starting");
-		bundled.setStatus(
+	it("defaults runtime to starting for native Pi MCP and transitions to running on status report", () => {
+		const off = new McpService({ agentDir, homeDir, runtimeBundled: false });
+		expect(off.getStatus("/projects/x").runtime).toBe("missing");
+		const native = new McpService({ agentDir, homeDir });
+		expect(native.getStatus("/projects/x").runtime).toBe("starting");
+		native.setStatus(
 			{ version: 1, servers: [], totalTools: 0, totalResources: 0, connectedCount: 0, disabledCount: 0 },
 			"/projects/x",
 		);
-		expect(bundled.getStatus("/projects/x").runtime).toBe("running");
-		expect(bundled.getStatus("/projects/y").runtime).toBe("starting");
+		expect(native.getStatus("/projects/x").runtime).toBe("running");
+		expect(native.getStatus("/projects/y").runtime).toBe("starting");
 	});
 });
 
