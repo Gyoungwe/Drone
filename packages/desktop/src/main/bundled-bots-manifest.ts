@@ -2,28 +2,28 @@
 // src/main/bundled-bots.test.ts` (packages/desktop). Do not edit by hand; the same test fails when stale.
 /** 随包 bot 定义清单（文件名 → 换行统一为 LF 后的 sha256），编进主进程代码（asar）。 */
 export const BUNDLED_BOT_DIGESTS: Readonly<Record<string, string>> = {
-	"analysis.md": "584d8ba659b6fc0875a1365e06d8f6e16a10bf2855ab5d900feb3af9cc04e2ad",
-	"knowledge.md": "e531ec58ce93e8f7f6fc87abd77933f948705ce076c73ab806be3836cf07635f",
-	"literature.md": "2342d975e090e433cf54db68084bdb905dff6cccb1a869f65c4671c0a5a6f848",
-	"main.md": "faac1e16e781917c44f9108b1cfca217b10d2e0f63ea02965fc74921a8d8a317",
+	"analysis.md": "53bfabad22b17f3142ec6ac4693f1ded091b48dc11a26574bd7add9d4c1c6e77",
+	"knowledge.md": "b08e45ead3c8b55bdaa8826d0b8526dc0ff4b71df62462fd4112323fd915f526",
+	"literature.md": "caef4d66338dee4fd28653bdecd168089440c5443a01065d247c9ad9d8d73a9e",
+	"main.md": "31a86af2800c67373754febd97dcd31e4c1dd21ff9e903fe0154179959355387",
 	"playbooks/differential-expression/SKILL.md":
-		"e207d443fafb95f55e8b198cdc2e27c663b390372d7aebf6344a9422134a5cf1",
+		"dfeb1d0db341af564e53e12356bbce1ee987690a898941bbd0769696289167d1",
 	"playbooks/knowledge-explainer/SKILL.md":
-		"945148239f8745e009db981a5e4fce7ccf9eae13b680a228782c1460a297eda6",
+		"b54a38217c13594df8da29fc679dbb97830cc8a9c3fd72a6fdc7e1e452ae16cd",
 	"playbooks/knowledge-search-check/SKILL.md":
-		"a02f243fa870917c68e121bf07fc7780deb6aa40b143989aaa441820d68354e0",
+		"aecf9ca8f0c51841e63b044f00981a7b33123b5ef5f596cf97a541056b9793d4",
 	"playbooks/knowledge-wiki-proposal/SKILL.md":
-		"55b01c1eb9feab16b147a05f6ccb0d65dc6d907c0a21639bc272700d6f2c69c8",
+		"e0dee0404da5fb8be6e66cfa2c81f196705748b89fb81c1f2a6ff9fe24ae47b0",
 	"playbooks/literature-close-reading/SKILL.md":
-		"da8365b3ab564d3c6c88f50124efc24f127ab50816d2128383a71c318973f827",
+		"9a9a5e4b1d7ecd87d7cff63d49730c05f75d99e0ab9be75e708c4338679bb02f",
 	"playbooks/literature-quick-check/SKILL.md":
-		"8a2bacfb78f63751e8b22f8b37049551264976d74fa7d4defd1ea700e9c2a427",
+		"3022324b688114ce86a6a3998455f05fc6319a7f77a2c79a16068907a49f989f",
 	"playbooks/literature-systematic-review/SKILL.md":
-		"a04f05fd3d7ad12787527a7cd3d06016bfaa93039188e67e4bf3270633d2dd84",
-	"playbooks/main-candidates/SKILL.md": "a2f627c72f2baa7fbe1a3899e526e67a9428b66ad05037e636b2963293e74325",
-	"playbooks/main-catch-up/SKILL.md": "469addfe29ebe54d6b510c2e51a0d71c4d1074cdb601e4e8f1e2c1eb814eaeb9",
-	"playbooks/main-delegate/SKILL.md": "c31dbb1c852ce341d930a2564b9f5e90727b718961e2c922b2e8794a0014d752",
-	"playbooks/main-deliver/SKILL.md": "e94207f6d201ed0e186cb03afff14c63cf9d3125c47766ba9099fdd317d490d5",
-	"playbooks/result-review/SKILL.md": "d3a474730cb1a596cae7584386427c6580403b1b11e38571419ef019eb183e47",
-	"review.md": "2c68a60258898b48215b715c0bab86f404e3383a32b6a3e209a242fa290e1034",
+		"bd984f9698ccc37212b5e22e7d906015585bb6fd908c45ec7774edea0174aec8",
+	"playbooks/main-candidates/SKILL.md": "762646d401411f93e7d492da774ec97aa3dc2030fed5d9bfeaa037ea1a93533a",
+	"playbooks/main-catch-up/SKILL.md": "bb44e6d7023a886eff8dc3b91ea65b0daab8811ba0046371e71881f57d8b2be5",
+	"playbooks/main-delegate/SKILL.md": "98b8efa48b1a84539844efdfc7f18cebfa81f6e6d1650c8a27393688c8cc5ad1",
+	"playbooks/main-deliver/SKILL.md": "c5ccda21ec0d5158c843cea777f6d90b9fdf6fe019c47acb7127e78f583e28b2",
+	"playbooks/result-review/SKILL.md": "70bb5da39c0ec28475d060fecfcf13bfae066479f6424745f7ed17ca78660242",
+	"review.md": "d1f3a8182392075260e535417c24f1ace84b82819a69ee0baa3197300d1d098a",
 };

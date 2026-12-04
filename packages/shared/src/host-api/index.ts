@@ -7,6 +7,7 @@ import type { DispatchApi } from "./dispatch";
 import type { ExtensionCredentialsApi } from "./extension-credentials";
 import type { HandoffsApi } from "./handoffs";
 import type { InstitutionalApi } from "./institutional";
+import type { ItemsApi } from "./items";
 import type { KnowledgeReadApi } from "./knowledge-read";
 import type { McpApi } from "./mcp";
 import type { MemoryApi } from "./memory";
@@ -30,6 +31,7 @@ export * from "./extension-credentials";
 export * from "./handoff-evidence";
 export * from "./handoffs";
 export * from "./institutional";
+export * from "./items";
 export * from "./knowledge-read";
 export * from "./mcp";
 export * from "./memory";
@@ -54,6 +56,7 @@ export interface PiApi
 		BotsApi,
 		HandoffsApi,
 		DispatchApi,
+		ItemsApi,
 		InstitutionalApi,
 		MemoryApi,
 		McpApi,

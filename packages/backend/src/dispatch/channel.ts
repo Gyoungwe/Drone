@@ -2,7 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { MESSAGES_FILE, validateTopic } from "@gyoungwe/drone-harness/channel";
-import { BOT_ID_PATTERN } from "../bots/identity";
+import { BOT_ID_PATTERN } from "../bots/catalog";
 import { createLogger } from "../log";
 import { droneDir } from "../storage/drone-dir";
 

@@ -6,6 +6,7 @@
  * - mapping.ts  messagesToUIMessages（历史消息回放映射）
  */
 
+export { extractBotProposalMessage, parseBotProposalDetails } from "./bot-proposal";
 export {
 	buildChatRows,
 	type ChatRow,

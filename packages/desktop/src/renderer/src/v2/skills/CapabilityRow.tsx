@@ -14,7 +14,15 @@ import {
 } from "./assignment";
 import { BriefEditor } from "./BriefEditor";
 import type { CapItem, ConfigTarget } from "./capability-items";
-import { openBot, removeCapability, reportFailure, toggleAll, toggleAssignment } from "./skill-actions";
+import {
+	checkSkillRepo,
+	openBot,
+	removeCapability,
+	reportFailure,
+	toggleAll,
+	toggleAssignment,
+	updateSkillRepo,
+} from "./skill-actions";
 
 export interface RowEnv {
 	rows: readonly BotRow[];
@@ -201,6 +209,40 @@ const NOTE_KEYS = {
 	repo: "skillsConnections.v2.repoNote",
 } as const;
 
+function RepoUpdateButtons({ item, env }: { item: CapItem; env: RowEnv }) {
+	const t = useT();
+	const [busy, setBusy] = useState<"check" | "update" | null>(null);
+	const repoId = item.repoId;
+	if (!repoId) return null;
+	const run = (mode: "check" | "update", work: () => Promise<void>) => {
+		setBusy(mode);
+		void work()
+			.then(env.onChanged)
+			.catch(reportFailure)
+			.finally(() => setBusy(null));
+	};
+	return (
+		<>
+			<button
+				type="button"
+				className="v2-cap-btn is-small"
+				disabled={busy !== null}
+				onClick={() => run("check", () => checkSkillRepo(repoId, item.name))}
+			>
+				{busy === "check" ? t("skillsConnections.v2.repoChecking") : t("skillsConnections.v2.repoCheck")}
+			</button>
+			<button
+				type="button"
+				className={`v2-cap-btn is-small${item.repoUpdateAvailable ? " is-primary" : ""}`}
+				disabled={busy !== null}
+				onClick={() => run("update", () => updateSkillRepo(repoId, item.name))}
+			>
+				{busy === "update" ? t("skillsConnections.v2.repoUpdating") : t("skillsConnections.v2.repoUpdate")}
+			</button>
+		</>
+	);
+}
+
 /** 已安装列表的一行：名称 + 等宽类型 + 提示胶囊 + 说明；右侧点亮条与管理按钮。 */
 export function CapabilityRow({ item, env }: { item: CapItem; env: RowEnv }) {
 	const t = useT();
@@ -236,6 +278,7 @@ export function CapabilityRow({ item, env }: { item: CapItem; env: RowEnv }) {
 					) : (
 						item.noStrip && <span className="v2-cap-note">{t(NOTE_KEYS[item.noStrip])}</span>
 					)}
+					{item.repoId && <RepoUpdateButtons item={item} env={env} />}
 					<button type="button" className="v2-cap-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
 						{manage}
 					</button>

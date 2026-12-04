@@ -121,6 +121,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: npm run stage:extension-packages
+      - name: Check skills against staged extensions
+        run: node scripts/check-skills.mjs
       - run: npm run test:sdk
 
   desktop:

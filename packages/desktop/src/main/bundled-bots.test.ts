@@ -4,19 +4,26 @@ import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
 import { BUNDLED_BOT_DIGESTS } from "./bundled-bots-manifest";
 
-const BOTS = resolve(import.meta.dirname, "../../resources/bots");
+const HARNESS = resolve(import.meta.dirname, "../../../harness");
+const AGENTS = join(HARNESS, "agents");
+const SKILLS = join(HARNESS, "skills");
 const MANIFEST = resolve(import.meta.dirname, "bundled-bots-manifest.ts");
 
-/** 自带定义（`*.md`）与随包工作方案（`playbooks/<名字>/SKILL.md`）用同一份清单。 */
+/** 自带定义（`agents/*.md`）与随包工作方案（`skills/<名字>/SKILL.md`）用同一份清单。 */
 function actualDigests(): Record<string, string> {
-	const playbooks = readdirSync(join(BOTS, "playbooks")).map((name) => `playbooks/${name}/SKILL.md`);
+	const agents = readdirSync(AGENTS)
+		.filter((name) => name.endsWith(".md"))
+		.map((name) => [name, join(AGENTS, name)] as const);
+	const playbooks = readdirSync(SKILLS).map(
+		(name) => [`playbooks/${name}/SKILL.md`, join(SKILLS, name, "SKILL.md")] as const,
+	);
 	return Object.fromEntries(
-		[...readdirSync(BOTS).filter((name) => name.endsWith(".md")), ...playbooks].sort().map((name) => [
-			name,
-			createHash("sha256")
-				.update(readFileSync(join(BOTS, name), "utf8").replace(/\r\n/g, "\n"))
-				.digest("hex"),
-		]),
+		[...agents, ...playbooks]
+			.sort(([a], [b]) => a.localeCompare(b))
+			.map(([key, file]) => [
+				key,
+				createHash("sha256").update(readFileSync(file, "utf8").replace(/\r\n/g, "\n")).digest("hex"),
+			]),
 	);
 }
 

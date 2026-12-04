@@ -307,6 +307,10 @@ export const enSettings: typeof zhSettings = {
 			summary: "Light summary model",
 			summaryHint: "Used for background summaries such as session memory; unset follows the session model",
 			followSession: "Follow the session model",
+			search: "Search model",
+			searchHint:
+				"Model used by web_search (defaults to deepseek/deepseek-flash); choose default to fall back",
+			searchDefault: "Default (deepseek/deepseek-flash)",
 			noModels: "No models yet; configure a provider below first",
 			endpointsGroup: "Endpoints and keys",
 			connected: "Connected",

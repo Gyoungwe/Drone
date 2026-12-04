@@ -54,17 +54,6 @@ extraResources:
   - from: "../../node_modules/@earendil-works/pi-coding-agent/dist/modes/interactive/assets"
     to: "pi-package/dist/modes/interactive/assets"
   # 开发协作 skill（resources/skills：channel-pickup/design-handoff）只在开发版加载，安装包不带（T762）
-  # Bundled bot definitions (read-only): main reads them via process.resourcesPath/bots; upgrades replace
-  # them, and a user-level definition with the same id overrides one until the user deletes it.
-  - from: "resources/bots"
-    to: "bots"
-  # Reviewed built-in research sources. Each pack is pinned and receipt-verified before packaging.
-  - from: "resources/research-skills/nature"
-    to: "research-skills/nature"
-    filter: ["**/*", ".drone-pack.json"]
-  - from: "resources/research-skills/scientific"
-    to: "research-skills/scientific"
-    filter: ["**/*", ".drone-pack.json"]
   # Bundled pi packages (exact pins in pi-packages/package.json + package-lock.json), staged by
   # scripts/stage-pi-packages.mjs; MCP uses Pi 1.7 native runtime (pi-mcp-adapter retired in T778).
   - from: "pi-packages/node_modules"
@@ -80,7 +69,7 @@ extraResources:
   # as-is; Pi's loader aliases its only dependencies (pi-coding-agent, typebox).
   - from: "../harness"
     to: "harness-package/node_modules/@gyoungwe/drone-harness"
-    filter: ["package.json", "src/**/*"]
+    filter: ["package.json", "src/**/*", "agents/**/*", "skills/**/*"]
   # Optional bundled preset staged by scripts/stage-preset.mjs (D-P6-1=A).
   # Empty directory when unconfigured; preset-installer treats absent preset.json as a no-op.
   - from: "bundled-preset"

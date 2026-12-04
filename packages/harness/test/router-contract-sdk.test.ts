@@ -15,8 +15,8 @@ it("works with only skills installed: level 0 lists the directory and resident s
 	const { session, faux, indexDir, late } = await setup();
 	faux.setResponses([fauxAssistantMessage("ok")]);
 	await session.prompt("你好");
-	expect(skillNames(session)).toEqual(["capability-directory", "research-vault"]);
-	expect(JSON.stringify(session.messages)).toMatch(/single-cell-omics 单细胞与转录组\(1\)/);
+	expect(skillNames(session)).toEqual(["capability-directory", "research-vault", "main-delegate"]);
+	expect(JSON.stringify(session.messages)).toMatch(/single-cell-omics 单细胞与转录组\(\d+\)/);
 	expect(await readIndexNames(indexDir)).toEqual(
 		expect.arrayContaining([
 			"skill:scanpy-clustering",

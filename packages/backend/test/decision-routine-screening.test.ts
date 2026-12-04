@@ -2,7 +2,6 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { BotEntry } from "../src/bots/catalog";
 import { DECISION_QUESTIONS, ROUTINE_RUN_MIN_SCORE } from "../src/decisions/questions";
 import { createRoutineScreen, type RoutineScreen } from "../src/decisions/routine-screening";
 import { type DispatchHost, HostDispatcher } from "../src/dispatch/dispatcher";
@@ -68,24 +67,17 @@ describe("routine screening landing", () => {
 	});
 });
 
-function bot(id: string): BotEntry {
+function bot(id: string): DispatchBotDescriptor {
 	return {
+		id,
 		name: id,
-		description: "",
-		tools: ["read"],
-		systemPrompt: "Answer.",
-		source: "builtin",
-		path: `/defs/${id}.md`,
-		bot: {
-			id,
-			state: "ready",
-			issues: [],
-			approval: "builtin",
-			confirmedBefore: false,
-			main: false,
-			overridesBuiltin: false,
-		},
-	} as BotEntry;
+		enabled: true,
+		bundled: true,
+		bundledVerified: true,
+		idDerived: false,
+		sourcePath: `/defs/${id}.md`,
+		sha256: "d".repeat(64),
+	};
 }
 
 async function dispatcherWith(screen: RoutineScreen | undefined) {

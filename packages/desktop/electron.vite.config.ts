@@ -7,7 +7,9 @@ import { withTencilDev } from "./scripts/tencil-dev";
 
 const config: UserConfig = {
 	main: {
-		plugins: [externalizeDepsPlugin({ exclude: ["@drone/backend", "@drone/shared"] })],
+		plugins: [
+			externalizeDepsPlugin({ exclude: ["@drone/backend", "@drone/shared", "@gyoungwe/drone-harness"] }),
+		],
 		build: {
 			rollupOptions: {
 				// ssh2 has an optional cpu-features native module. Keep the package
@@ -21,6 +23,10 @@ const config: UserConfig = {
 				"@drone/backend": resolve(__dirname, "../backend/src/index.ts"),
 				"@drone/shared/causality": resolve(__dirname, "../shared/src/causality.ts"),
 				"@drone/shared": resolve(__dirname, "../shared/src/index.ts"),
+				"@gyoungwe/drone-harness/research-skills": resolve(
+					__dirname,
+					"../harness/src/research-skills/index.ts",
+				),
 			},
 		},
 	},

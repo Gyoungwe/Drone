@@ -90,7 +90,8 @@
   （`settings/v2-prefs.ts`，localStorage `drone.v2.prefs`：`{ homeHorizon, readerFontSize: 14 | 15 | 16 }`），
   `useApplyV2Prefs()` 在 AppV2 把它们落到根节点：`data-home-horizon` 控制 `.v2-home-meadow`，`--v2-reader-font-size` 控制 `.markdown-body`。
 - 模型提供商：主推理模型 = 新任务默认（`loadDefaultModel / setDefaultModel`，没有进行中的会话时走 `setCurrentModel`，否则只写 ui-state）；
-  轻量摘要模型 `getPi().getSummaryModel / setSummaryModel(provider/model | null)`（后端用于会话记忆摘要，不进公开 `ModelPrefs`）。
+  轻量摘要模型 `getPi().getSummaryModel / setSummaryModel(provider/model | null)`（后端用于会话记忆摘要，不进公开 `ModelPrefs`）；
+  搜索模型 `getPi().getSearchModel / setSearchModel(provider/model | null)`（读写共享 `settings.json` 的 `pi-research.searchModel`，清空回落 `deepseek/deepseek-flash`）。
   提供商行 `ProviderRow({ provider, onEdit })`：厂商图标复用 `ProviderVendorIcon`（`.v2-prov-icon` 去框只留线描），状态 `providerStatus(provider, testResult)`；
   连通检测 `checkProvider(id)`（`provider-checks.ts`：结果沿用 store 的 `testResults`，界面实测往返 ms 存 `useProviderChecks.latency`），
   `checkPhase(result)` → 进行态（「正在检测连通…」+ `StreamBar`）/ 完成态（绿点按 `--ease-growth` 点亮 + 一圈光晕，「连通正常 · 模型 已回复 · N ms」）/ 失败（原因 + 「编辑」升为主按钮）。
@@ -166,7 +167,8 @@
   宿主内置 / 第一方插件（`isHostPlugin`：`@gyoungwe/*`、内置包名）不受名单管，不出点亮条，注「宿主内置插件，所有助手可用」（`noStrip: "builtin"`）。技能源不出点亮条。
   `AssignContext = { skillNames, extensionNames, mcpNames }`。
   `isLit / blocksUnlight / assignmentPatch / stripBots / bulkTargets / allLit`；「全部」= 点亮所有未亮的可改 bot，全亮时全部熄灭。动作与提示在 `skills/skill-actions.ts`（`toggleAssignment / toggleAll / openBot / removeCapability / installRecommended`）。
-- 行（`skills/CapabilityRow.tsx`）：名称 + 等宽类型 + 警示胶囊（需配置 / 未检测到 Zotero）+ 说明；右侧点亮条（`BotAvatar size=24`，灰度 = 未分配）+ 跳转 Bot（`select(key)` + `setView("bots")`）+ 管理 / 配置 / 收起；
+- 行（`skills/CapabilityRow.tsx`）：名称 + 等宽类型 + 警示胶囊（需配置 / 未检测到 Zotero / 技能源有更新）+ 说明；右侧点亮条（`BotAvatar size=24`，灰度 = 未分配）+ 跳转 Bot（`select(key)` + `setView("bots")`）+ 自定义技能源行内「检查更新 / 更新」（`checkSkillRepository` / `updateSkillRepository`）+ 管理 / 配置 / 收起；
+- 官方研究技能包操作行（`skills/OfficialResearchPacksBar.tsx`，复用 `v2-cap-item` / `v2-cap-row` / `v2-cap-btn`）：挂在「已安装」全部与技能分类顶部，绑定 `useResearchSkillUpdateStore`（`getResearchSkillStatus` 只读本地状态不联网；显式点击触发 `checkResearchSkills` / `updateResearchSkills`，安装至 `<agentDir>/skills/research-packs/{nature,scientific}` 并刷新列表）。
   行内抽屉：只读地址、卸载（技能源 `removeSkillRepository`、插件 `removeConfiguredPackage`）或停用 / 重新启用 MCP（`setMcpServerEnabled`），先 `askConfirm`；MCP「打开配置文件」；连接器「打开配置」= 现有面板
   （`ConfigPanelModal`：Zotero / 机构访问；WebDAV → `openWith("knowledge")`）。其它页发来的 `capabilityDrawer` 请求落到对应分类或面板。
 - 从 URL 添加（`skills/AddFromUrlModal.tsx` + `url-install.ts`，`EditorialModal`）：单个 SKILL.md → `previewSkillUrl` 核对名称 / 说明 / 实际地址 / SHA-256 →
@@ -248,3 +250,20 @@
 - 纯逻辑 `project-model.ts`：`railGroups / withResidentDaily / pickSelected / filterSessions / countLive / projectDeliveries / projectScheduleCount / workspaceRoot / extOf`；动作 `project-space-actions.ts`：`enterSession / fileActionIn / archiveProject / createProject`（名册登记失败提示 `createFailed`；简介 / 默认主机等信任确认后再写）/ `saveProjectAgents(cwd, text, t)`（先确认，取消返回 null）。
 - 如实降级：知识资料与 Wiki 数量 =「待接知识扩展」；交付只含本次已加载会话；AGENTS.md 已信任可在应用内编辑（≤64 KB，保存前确认「会读进每次会话的上下文」），未信任只读（不读正文），超限只给「用默认编辑器打开」；日常空间不存课题元数据；模板「即将支持」；默认主机与常用 Bot 只是课题标注。浏览只做只读查询，不弹信任窗、不写偏好；改信任走「复核信任…」→ `reviewProjectTrust`（TrustDialog）。
 - 文案：`workbench.v2Projects.*`（`i18n/sections/projects-v2.*.ts`）。
+
+
+## Bot B2–B4 渲染端切流（T783b）
+
+- **独立 Bot 会话与 `@bot` 切流（`v2/bot-session.ts`、`blocks/ComposerChips`、`bots/BotSettingsView`、`blocks/ConversationBlock`、`blocks/SidebarProjects`）**：
+  - 草稿态助手状态：`useDraftBotStore { draftBotId, setDraftBotId, reset }`；启动独立会话动作：`startBotSession(botId, cwd?)`（调用 `window.pi.createSession({ ..., initialBotId })` 并切入会话页）；会话身份解析：`resolveSessionBot(botId, rows)`。
+  - 芯片菜单：`buildBotChoiceMenu(selectedBotId, bots, t, onPick, onManage)`（复用 `ContextMenu` 菜单模板），挂在 `ComposerChips` 的 `BotPickerChip`；`BotSettingsView` 详情头新增「发起独立会话」按钮；非 `main` 会话在 `ConversationBlock` 顶栏、`SidebarProjects` 侧栏会话行与 `AssistantMessage` 助手头展示对应 `BotAvatar` 与名称。
+  - `@bot` 切流：`use-composer-controller.ts` 直接从 `useBotsStore` 读已启用非主 bot；`use-composer-send.ts` 改发 `/bot ask <id> <task>` 进当前会话，不再走已退役的旧面板 `dispatchSubagents` 通道。
+- **链式轨迹与 `handoff_report.steps`（`conversation/chain-trajectory.ts`、`conversation/ChainTrajectorySection.tsx`、`conversation/SyncPanel.tsx`、`components/bots/HandoffReport.tsx`）**：
+  - 纯函数 `extractChainNodes(steps)` / `extractChainNodesFromRuns(runs, existing)` / `orderChainNodes(nodes)` 解析 `subagent` `details`（`runId` / `parentRunId` / `from` / `to` / `round` / `verdict` / `status` / `handoffId`）；`SyncPanel` 执行轨迹页签内按父子缩进展示，点击「查看交接结论」复用 `EditorialModal` + `HandoffCard`。
+  - `HandoffReportBlock` 渲染结构化 `report.steps`（`#n`、`done`/`skipped`/`blocked` 徽标与 `note`），并在 `stepsSummary.incomplete` 时显示缺失步骤警示条。
+- **研究事项与「等你定」（`stores/items.ts`、`blocks/ItemsPanel.tsx`、`blocks/HomeBlock.tsx`）**：
+  - `useItemsStore { items, waits, needsYouCount, loading, loaded, answeringId, load, answer, subscribe }` + 纯分组 `groupItems` / `armedWaitsByItem`（对接 `window.pi.{listItems,listWaits,answerItem,onItemsChanged}`）。
+  - `ItemsPanel` 挂在 `HomeBlock`（无事项时安静收敛），按「等你定 / 进行中与等待中 / 已完成」分段；`needs_you` 展示 `doneMeans`、`ask.question`、快速选项（高亮 `recommended`）与自定义回复框；`waiting`/`in_progress` 展示 `waitingOn` 与 armed `waits`（`eventTopic` / `deadlineAt`）。
+- **双向溯源记忆与 Bot 提议卡片（`knowledge/{MemoryLayer,MemoryRow,MemoryEditor,use-memory-layer}`、`conversation/BotProposalCard.tsx`）**：
+  - `MemoryRow` 展示 `entry.sources` 溯源标签，点击触发同源反查；`MemoryLayer` 新增「按来源反查」条调用 `useMemorySourceSearch` → `window.pi.memoryFindBySource`；`MemoryEditor` 支持查看与增删 `sources`。
+  - `BotProposalCard` 识别 `BOT_PROPOSAL_CUSTOM_TYPE`（`"pi-bots:proposal"`，挂在 `MessageItem` 与 `AssistantMessage`），展示草稿元数据、冲突提示与可折叠 Markdown 预览，确认创建调用 `window.pi.createBotFromProposal`（冲突走 `askConfirm` 弹窗模板），成功后刷新 `useBotsStore` 并提供「打开 Bot 设置 / 立即对话」快捷按钮。

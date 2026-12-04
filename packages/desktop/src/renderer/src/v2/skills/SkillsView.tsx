@@ -21,6 +21,7 @@ import {
 	countByCategory,
 	filterItems,
 } from "./capability-items";
+import { OfficialResearchPacksBar } from "./OfficialResearchPacksBar";
 import { buildRecommended, type RecItem } from "./recommended";
 import { CapabilityList, CategoryBar, PageHead, Toolbar, type ViewTab } from "./SkillsParts";
 import { useSkillsData } from "./use-skills-data";
@@ -132,6 +133,9 @@ export function SkillsView() {
 						<p className="v2-cap-brief-progress">{t("skillsConnections.v2.brief.progress", briefProgress)}</p>
 					)}
 					{data.error && <p className="v2-cap-error">{data.error}</p>}
+					{page.tab === "installed" && (page.category === "all" || page.category === "skill") && (
+						<OfficialResearchPacksBar onInstalled={() => void data.refresh()} />
+					)}
 					<CapabilityList items={visible} grouped={page.category === "all"} env={env} />
 				</div>
 				{page.modal === "url" && (

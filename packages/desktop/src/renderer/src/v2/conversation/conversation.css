@@ -596,3 +596,163 @@
 	line-height: 20px;
 	color: var(--color-ink-dim);
 }
+
+/* B2a: 会话顶栏专职 Bot 标识 */
+.v2-convo-bot {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 2px 8px 2px 4px;
+	border-radius: 999px;
+	border: 1px solid var(--color-border);
+	background: var(--color-surface);
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--color-ink);
+}
+
+/* B4b: 对话内 Bot 提议卡片（pi-bots:proposal） */
+.v2-proposal-card {
+	border: 1px solid var(--color-border-strong);
+	border-radius: 12px;
+	background: var(--color-surface);
+	padding: 14px 16px;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.v2-proposal-head {
+	display: flex;
+	align-items: flex-start;
+	gap: 10px;
+}
+.v2-proposal-title {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	font-size: 14px;
+	font-weight: 600;
+	color: var(--color-ink);
+}
+.v2-proposal-id {
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
+	font-size: 11px;
+	font-weight: 400;
+	color: var(--color-ink-faint);
+}
+.v2-proposal-badge {
+	font-size: 11px;
+	font-weight: 500;
+	padding: 1px 7px;
+	border-radius: 999px;
+	border: 1px solid var(--color-border);
+	color: var(--color-ink-dim);
+}
+.v2-proposal-desc {
+	margin: 3px 0 0;
+	font-size: 12.5px;
+	color: var(--color-ink-2);
+}
+.v2-proposal-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 6px 14px;
+	margin: 0;
+	padding: 8px 0;
+	border-top: 1px solid var(--color-border);
+	border-bottom: 1px solid var(--color-border);
+	font-size: 12px;
+}
+.v2-proposal-grid dt {
+	font-size: 11px;
+	color: var(--color-ink-faint);
+}
+.v2-proposal-grid dd {
+	margin: 2px 0 0;
+	color: var(--color-ink-2);
+	overflow-wrap: anywhere;
+}
+.v2-proposal-mono {
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
+	font-size: 11.5px;
+}
+.v2-proposal-conflict {
+	padding: 6px 10px;
+	border-radius: 8px;
+	border: 1px solid var(--color-warn-border, var(--color-warn));
+	background: var(--color-warn-bg);
+	font-size: 12px;
+	color: var(--color-warn);
+}
+.v2-proposal-preview-wrap {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.v2-proposal-toggle {
+	align-self: flex-start;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	font-size: 12px;
+	color: var(--color-ink-dim);
+	cursor: pointer;
+}
+.v2-proposal-toggle:hover {
+	color: var(--color-ink);
+	text-decoration: underline;
+}
+.v2-proposal-preview {
+	margin: 0;
+	padding: 10px 12px;
+	border-radius: 8px;
+	border: 1px solid var(--color-border);
+	background: var(--color-surface-2);
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
+	font-size: 11.5px;
+	line-height: 1.5;
+	color: var(--color-ink-2);
+	white-space: pre-wrap;
+	max-height: 220px;
+	overflow-y: auto;
+}
+.v2-proposal-error {
+	margin: 0;
+	font-size: 12px;
+	color: var(--color-err);
+}
+.v2-proposal-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+.v2-proposal-created {
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--color-ok);
+	margin-right: auto;
+}
+.v2-proposal-btn {
+	padding: 5px 12px;
+	border-radius: 8px;
+	border: 1px solid var(--color-border-strong);
+	background: var(--color-surface);
+	color: var(--color-ink);
+	font-size: 12px;
+	font-weight: 500;
+	cursor: pointer;
+}
+.v2-proposal-btn:hover:not(:disabled) {
+	background: var(--color-hover);
+}
+.v2-proposal-btn.is-primary {
+	border-color: var(--color-ink);
+	background: var(--color-ink);
+	color: var(--color-on-ink);
+}
+.v2-proposal-btn:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}

@@ -1,4 +1,3 @@
-import type { BotMemoryAccess } from "@drone/shared";
 import { createLogger } from "../log";
 import type { ExtensionAPI, ExtensionContext, InlineExtension, ToolDefinition } from "../session-engine/sdk";
 import type { HostCredentialVault } from "./credential-vault";
@@ -10,13 +9,6 @@ const log = createLogger("harness");
 /** Brands the extensions export; `Symbol.for` makes them the same symbol without importing the package. */
 export const KNOWLEDGE_CREDENTIAL_BRAND = Symbol.for("@gyoungwe/pi-knowledge/credential@1");
 export const RESEARCH_CREDENTIAL_BRAND = Symbol.for("@gyoungwe/pi-research/credential@1");
-export const MEMORY_CONTEXT_BRAND = Symbol.for("@gyoungwe/pi-core/memory-context@1");
-
-export interface BotIdentity {
-	readonly botId: string;
-	readonly defaultLayer?: "project" | "global";
-	readonly access?: BotMemoryAccess;
-}
 
 export interface MemoryChange {
 	readonly action: string;
@@ -32,10 +24,6 @@ export interface HarnessDeps {
 	readonly credentials?: Pick<HostCredentialVault, "webdav" | "zotero">;
 	readonly authorizations: TaskAuthorizations;
 	readonly hostEvents: HostEventHub;
-	/** Bot identity of a child session the host itself started; undefined for everything else. */
-	readonly botIdentity?: (sessionId: string) => BotIdentity | undefined;
-	/** The main bot, re-read on every pi-core answer in main sessions (`memory_save` writes as `bot:main`). */
-	readonly mainIdentity?: () => Promise<BotIdentity>;
 	/** pi-core memory change receipts (verified by the receiver against pi-core history). */
 	readonly onMemoryChanged?: (sessionId: string, cwd: string, change: MemoryChange) => void;
 	readonly onDecision?: (sessionId: string, record: Record<string, unknown>) => void;
@@ -91,22 +79,8 @@ function credentialListeners(bus: EventBus, deps: HarnessDeps): (() => void)[] {
 	];
 }
 
-const memoryContext = (identity: BotIdentity) => ({
-	[MEMORY_CONTEXT_BRAND]: true,
-	v: 1,
-	author: `bot:${identity.botId}`,
-	...(identity.defaultLayer ? { defaultLayer: identity.defaultLayer } : {}),
-	...(identity.access ? { access: identity.access } : {}),
-});
-
 function memoryListeners(bus: EventBus, deps: HarnessDeps, session: Session): (() => void)[] {
 	return [
-		bus.on("pi-core:memory.context", (raw) => {
-			if (!isPayload(raw) || raw.sessionId !== session.id) return;
-			const identity = session.kind === "bot" ? deps.botIdentity?.(session.id) : deps.mainIdentity?.();
-			if (!identity) return;
-			replyOf(raw)?.(Promise.resolve(identity).then(memoryContext));
-		}),
 		bus.on("pi-core:memory.changed", (raw) => {
 			if (!isPayload(raw) || raw.sessionId !== session.id) return;
 			const { action, layer, file, revisionId, hash } = raw;

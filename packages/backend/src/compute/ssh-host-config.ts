@@ -7,6 +7,15 @@ import { droneDir } from "../storage/drone-dir";
 import { ComputeTransportError } from "./compute-operation-lifetime";
 import { type DefaultComputeExecutorOptions, expandHome } from "./runner-helpers";
 
+/** 设置 › 高级 › SSH 主机里登记的远程主机（来自计算主机登记表） */
+export interface SshHostEntry {
+	alias: string;
+	displayName: string;
+	kind: string;
+	platform?: string;
+	status?: string;
+}
+
 interface SshConfigValues {
 	hostName?: string;
 	user?: string;

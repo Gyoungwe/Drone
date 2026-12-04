@@ -313,3 +313,87 @@ button.v2-tile-row:hover {
 .v2-tile-note {
 	color: var(--color-ink-faint);
 }
+
+/* B2b: SyncPanel 子代理链式轨迹 */
+.v2-chain-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.v2-chain-row {
+	border-left: 2px solid var(--color-border-strong);
+	padding: 4px 8px;
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+}
+.v2-chain-row.is-pass {
+	border-left-color: var(--color-ok);
+}
+.v2-chain-row.is-issue {
+	border-left-color: var(--color-warn);
+}
+.v2-chain-row.is-blocked {
+	border-left-color: var(--color-err);
+}
+.v2-chain-row.is-running {
+	border-left-color: var(--color-stream-mid, var(--color-accent));
+}
+.v2-chain-main {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	font-size: 12px;
+}
+.v2-chain-route {
+	font-weight: 600;
+	color: var(--color-ink);
+}
+.v2-chain-round {
+	font-size: 11px;
+	color: var(--color-ink-faint);
+}
+.v2-chain-verdict {
+	margin-left: auto;
+	font-size: 11px;
+	padding: 0 6px;
+	border-radius: 999px;
+	border: 1px solid var(--color-border);
+	color: var(--color-ink-dim);
+}
+.v2-chain-verdict.is-pass {
+	border-color: var(--color-ok);
+	color: var(--color-ok);
+}
+.v2-chain-verdict.is-issue {
+	border-color: var(--color-warn);
+	color: var(--color-warn);
+}
+.v2-chain-verdict.is-blocked {
+	border-color: var(--color-err);
+	color: var(--color-err);
+}
+.v2-chain-task {
+	margin: 0;
+	font-size: 11.5px;
+	color: var(--color-ink-dim);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.v2-chain-handoff-btn {
+	align-self: flex-start;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	font-size: 11px;
+	color: var(--color-accent);
+	cursor: pointer;
+}
+.v2-chain-handoff-btn:hover {
+	text-decoration: underline;
+}

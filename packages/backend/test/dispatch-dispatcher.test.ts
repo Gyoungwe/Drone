@@ -3,8 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DISPATCH_EVENTS_MAX } from "@drone/shared";
 import { afterEach, expect, it, vi } from "vitest";
-import type { BotEntry } from "../src/bots/catalog";
-import { type DispatchHost, type DispatchRunInput, HostDispatcher } from "../src/dispatch/dispatcher";
+import {
+	type DispatchBotDescriptor,
+	type DispatchHost,
+	type DispatchRunInput,
+	HostDispatcher,
+} from "../src/dispatch/dispatcher";
 import { DISPATCH_FILE, DispatchStore, type NewTask } from "../src/dispatch/store";
 import {
 	acquireNativeSubagentSlot,
@@ -24,27 +28,20 @@ afterEach(async () => {
 
 function entry(
 	id: string,
-	extra: Partial<BotEntry["bot"]> = {},
-	source: BotEntry["source"] = "builtin",
-): BotEntry {
+	extra: { state?: string; enabled?: boolean } = {},
+	source: "builtin" | "user" = "builtin",
+): DispatchBotDescriptor {
 	return {
+		id,
 		name: `${id}-name`,
-		description: "",
-		tools: ["read"],
-		systemPrompt: "Answer.",
-		source,
-		path: `/defs/${id}.md`,
-		bot: {
-			id,
-			state: "ready",
-			issues: [],
-			approval: source === "builtin" ? "builtin" : "pending",
-			digest: "d".repeat(64),
-			confirmedBefore: false,
-			main: false,
-			overridesBuiltin: false,
-			...extra,
-		},
+		enabled: extra.enabled ?? true,
+		bundled: source === "builtin",
+		bundledVerified: source === "builtin",
+		idDerived: false,
+		sourcePath: `/defs/${id}.md`,
+		sha256: "d".repeat(64),
+		...(extra.state === "draft" ? { draft: true } : {}),
+		...(extra.state === "invalid" ? { verificationError: "bot-invalid" } : {}),
 	};
 }
 
@@ -65,7 +62,7 @@ async function setup(options: { hold?: boolean } = {}) {
 	const agentDir = join(root, "agent");
 	const dailyDir = join(root, "daily");
 	await mkdir(agentDir);
-	const bots = new Map<string, BotEntry>([
+	const bots = new Map<string, DispatchBotDescriptor>([
 		["literature", entry("literature")],
 		["analysis", entry("analysis")],
 		["mine", entry("mine", { state: "unapproved" }, "user")],
@@ -78,7 +75,7 @@ async function setup(options: { hold?: boolean } = {}) {
 	const runs: DispatchRunInput[] = [];
 	const host: DispatchHost = {
 		findBot: async (id) => bots.get(id),
-		isConfirmed: (bot) => confirmed.has(bot.bot.id),
+		isConfirmed: (bot) => confirmed.has(bot.id),
 		background: async () => status,
 		recordUsage: vi.fn(async () => undefined),
 		projectTrusted: (dir) => trusted.has(dir),
@@ -281,7 +278,7 @@ it("runs without a project in the daily space and never creates .pi there; an un
 	await settled();
 	expect(runs[0]).toMatchObject({ cwd: dailyDir, noProject: true });
 	expect(runs[0]?.trigger).toMatchObject({ by: "host", source: "channel", triggerId: "general#1" });
-	expect(runs[0]?.brief.goal).toBe("message 1 for literature");
+	expect(runs[0]?.prompt).toBe("message 1 for literature");
 	await expect(readFile(join(dailyDir, ".pi"))).rejects.toMatchObject({ code: "ENOENT" });
 	const project = join(root, "untrusted");
 	await mkdir(project);

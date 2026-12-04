@@ -39,6 +39,38 @@ const items = Type.Unsafe<MemoryListItem[]>(Type.Array(MemoryListItemSchema));
 const LayerSchema = Type.Union([Type.Literal("project"), Type.Literal("global")]);
 const ClaimSchema = Type.Union([Type.Literal("fact"), Type.Literal("judgment")]);
 
+/** B4: structured provenance link (`@gyoungwe/pi-core@1.1.0`). */
+export const MEMORY_SOURCE_KINDS = ["doi", "zotero", "wiki", "handoff", "artifact", "url", "note"] as const;
+export const MemorySourceKindSchema = Type.Union([
+	Type.Literal("doi"),
+	Type.Literal("zotero"),
+	Type.Literal("wiki"),
+	Type.Literal("handoff"),
+	Type.Literal("artifact"),
+	Type.Literal("url"),
+	Type.Literal("note"),
+]);
+export type MemorySourceKind = Static<typeof MemorySourceKindSchema>;
+
+export const MemorySourceSchema = Type.Object(
+	{
+		kind: MemorySourceKindSchema,
+		ref: Type.String({ minLength: 1, maxLength: 500 }),
+		label: Type.Optional(Type.String({ maxLength: 200 })),
+	},
+	{ additionalProperties: false },
+);
+export type MemorySource = Static<typeof MemorySourceSchema>;
+
+export const MemorySourceQuerySchema = Type.Object(
+	{
+		kind: Type.Optional(MemorySourceKindSchema),
+		ref: Type.String({ minLength: 1, maxLength: 500 }),
+	},
+	{ additionalProperties: false },
+);
+export type MemorySourceQuery = Static<typeof MemorySourceQuerySchema>;
+
 /** 记忆页里一条条目的引用：文件型（.pi/memory 或全局目录里的文件名）或观察（m: 编号）。 */
 export const MemoryEntryRefSchema = Type.Union([
 	Type.Object(
@@ -85,6 +117,7 @@ export const MemoryEntryViewSchema = Type.Object(
 		updatedAt: Type.Optional(Type.Integer({ minimum: 0 })),
 		sessionId: Type.Optional(Type.String()),
 		promotedTo: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+		sources: Type.Optional(Type.Array(MemorySourceSchema)),
 	},
 	{ additionalProperties: false },
 );
@@ -118,6 +151,7 @@ export const MemoryCreateInputSchema = Type.Object(
 				Type.Literal("reference"),
 			]),
 		),
+		sources: Type.Optional(Type.Array(MemorySourceSchema, { maxItems: 16 })),
 	},
 	{ additionalProperties: false },
 );
@@ -130,6 +164,7 @@ export const MemoryEditPatchSchema = Type.Object(
 		description: Type.Optional(Type.String({ maxLength: 200 })),
 		body: Type.Optional(Type.String({ maxLength: 20000 })),
 		claim: Type.Optional(ClaimSchema),
+		sources: Type.Optional(Type.Array(MemorySourceSchema, { maxItems: 16 })),
 	},
 	{ additionalProperties: false },
 );
@@ -214,6 +249,12 @@ export const MemoryContract = defineDomain("memory", {
 			),
 			access: "desktop",
 		},
+		/** B4：按来源引用反向查找关联的记忆条目（项目层 + 全局层）。 */
+		findBySource: {
+			args: Type.Tuple([cwdArg, MemorySourceQuerySchema]),
+			result: Type.Array(MemoryEntryViewSchema),
+			access: "desktop",
+		},
 	},
 });
 
@@ -259,4 +300,6 @@ export interface MemoryApi {
 		cwd: string,
 		options: { confirm: true },
 	): Promise<{ cleared: number; revisionId?: number }>;
+	/** B4：按来源引用反向查找记忆条目。 */
+	memoryFindBySource(cwd: string | null, query: MemorySourceQuery): Promise<MemoryEntryView[]>;
 }

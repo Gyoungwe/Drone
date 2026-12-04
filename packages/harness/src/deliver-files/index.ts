@@ -8,10 +8,16 @@ import type {
 	ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import {
+	checkReviewViaPiBots,
+	PI_BOTS_HANDOFF_QUERY_CHANNEL,
+	PI_BOTS_HANDOFF_VERIFY_CHANNEL,
+} from "./review-gate.ts";
 
 export const DELIVER_TOOL = "deliver_files" as const;
 export const MAX_DELIVERED_FILES = 12;
 export const DELIVERY_CHECK_CHANNEL = "drone:delivery-check/v1" as const;
+export { PI_BOTS_HANDOFF_QUERY_CHANNEL, PI_BOTS_HANDOFF_VERIFY_CHANNEL };
 
 export interface DeliveryCheckResponse {
 	ok: boolean;
@@ -165,17 +171,28 @@ export function makeDeliverFilesTool(
 			if (!check.ok) {
 				throw new Error(check.error || "deliver_files refused by host delivery gate.");
 			}
-			if (check.reviewed) {
+			const piBotsCheck = check.reviewed
+				? { ok: true, unsignedReview: false }
+				: await checkReviewViaPiBots(
+						events,
+						files.map((file) => file.path),
+					);
+			if (!piBotsCheck.ok) {
+				throw new Error(piBotsCheck.error || "deliver_files refused by review delivery gate.");
+			}
+			const reviewMap = check.reviewed ?? piBotsCheck.reviewed;
+			if (reviewMap) {
 				for (const file of files) {
-					const review = check.reviewed[file.path];
+					const review = reviewMap[file.path];
 					if (review) file.review = review;
 				}
 			}
+			const unsignedSuffix = piBotsCheck.unsignedReview ? "（未签名复核）" : "";
 			return {
 				content: [
 					{
 						type: "text",
-						text: `Delivered ${files.length} file(s) to the user: ${files.map((f) => f.title).join(", ")}`,
+						text: `Delivered ${files.length} file(s) to the user: ${files.map((f) => f.title).join(", ")}${unsignedSuffix}`,
 					},
 				],
 				details: { files },

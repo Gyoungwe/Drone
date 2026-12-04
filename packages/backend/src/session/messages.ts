@@ -1,4 +1,6 @@
 import {
+	BOT_PROPOSAL_CUSTOM_TYPE,
+	extractBotProposalMessage,
 	extractSubagentRuns,
 	type ImageInput,
 	isSubagentRunSettled,
@@ -21,10 +23,7 @@ import {
 } from "@drone/shared";
 import { parseSessionEntries, type SessionEntry, type SessionManager } from "../session-engine/sdk";
 
-/**
- * pi 消息 → 中立 SessionMessage 的纯函数集（历史回放 / fork / recall / 导出共用）。
- * 不依赖 PiBackend 实例状态，可独立单测（见 test/recall.test.ts）。
- */
+/** pi 消息 → 中立 SessionMessage 的纯函数集（历史回放 / fork / recall / 导出共用）。 */
 
 /** 消息 content 块（pi-ai 结构，仅读取所需字段） */
 export interface ContentBlock {
@@ -218,7 +217,6 @@ export function readSessionMessagesFromContent(
 	return toSessionMessages(project ? project(raw) : raw);
 }
 
-/** 子智能体面板的 custom entry（派发 / 结果记录，模型不可见）→ 中立 raw custom 消息；其余返回 null */
 function subagentPanelRawMessage(entry: {
 	type: string;
 	customType?: unknown;
@@ -226,7 +224,11 @@ function subagentPanelRawMessage(entry: {
 	timestamp?: string;
 }): RawMessage | null {
 	if (entry.type !== "custom" || typeof entry.customType !== "string") return null;
-	if (entry.customType !== SUBAGENT_DISPATCH_CUSTOM_TYPE && entry.customType !== SUBAGENT_RESULT_CUSTOM_TYPE)
+	if (
+		entry.customType !== SUBAGENT_DISPATCH_CUSTOM_TYPE &&
+		entry.customType !== SUBAGENT_RESULT_CUSTOM_TYPE &&
+		entry.customType !== BOT_PROPOSAL_CUSTOM_TYPE
+	)
 		return null;
 	return {
 		role: "custom",
@@ -235,17 +237,10 @@ function subagentPanelRawMessage(entry: {
 		timestamp: entry.timestamp ? new Date(entry.timestamp).getTime() : Date.now(),
 	};
 }
-
-/** 会话树分支里的面板记录（live 会话的 session.messages 不含 custom entry，需另行并回消息流） */
 export function subagentPanelRawMessages(branch: readonly SessionEntry[]): RawMessage[] {
 	return branch.map(subagentPanelRawMessage).filter((message): message is RawMessage => message !== null);
 }
-
 export interface ToSessionMessagesOptions {
-	/**
-	 * 仍在进程内运行的面板 runId：回放时这些运行保持原状态；其余未到终态的运行按「已中止」
-	 * （进程重启 / 会话重开时子会话已不存在）显示。
-	 */
 	liveSubagentRunIds?: ReadonlySet<string>;
 }
 
@@ -321,6 +316,11 @@ export function toSessionMessages(
 					{ ...record.run, contextState: record.run.followUp ? "delivered" : "none" },
 					raw.timestamp ?? Date.now(),
 				);
+			continue;
+		}
+		const botProposal = extractBotProposalMessage(raw);
+		if (botProposal) {
+			out.push({ role: "botProposal", ...botProposal });
 			continue;
 		}
 		const report = taskStatusDisplay(raw);

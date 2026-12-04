@@ -9,7 +9,9 @@ import {
 	type PermissionModeRef,
 	placeFinalPermissionCheckLast,
 } from "../permissions/extension";
+import type { PermissionGate } from "../permissions/gate";
 import { replyLanguagePrompt } from "../reply-language";
+import type { AskGate } from "../session/ask-gate";
 import { bundledWinsOptions } from "../session-engine/package-allowlist";
 import type { EventBus, InlineExtension, ProjectTrustStore } from "../session-engine/sdk";
 import { DefaultResourceLoader, getAgentDir, SettingsManager } from "../session-engine/sdk";
@@ -35,6 +37,8 @@ type DesktopIntegration = NonNullable<
 /** ProjectResourceLoader.load 的会话选项（主 bot 的角色、工作方案等）。 */
 type TrustLoadOptions = {
 	askTrust?: boolean;
+	gate?: PermissionGate;
+	askGate?: AskGate;
 	confirm?: PermissionConfirm;
 	modeRef?: PermissionModeRef;
 	extensionFactories?: InlineExtension[];
@@ -98,7 +102,15 @@ export class ProjectResourceLoader {
 			/** 按会话的 confirm 通道拼装内置扩展（开关逻辑在调用方） */
 			buildExtensions: ExtensionFactoryBuilder;
 			/** The host's event bus for one load (pi.events of every extension in it). */
-			createEventBus?: (cwd: string) => EventBus;
+			createEventBus?: (
+				cwd: string,
+				bridge?: {
+					gate?: PermissionGate;
+					askGate?: AskGate;
+					confirm?: PermissionConfirm;
+					modeRef?: PermissionModeRef;
+				},
+			) => EventBus;
 			/** false 时所有项目自动信任（无人值守场景） */
 			projectTrust?: boolean;
 			/** 桌面端集成：追加系统提示词段落 + 额外技能目录（透传给 DefaultResourceLoader） */
@@ -132,7 +144,12 @@ export class ProjectResourceLoader {
 		const bundled = this.deps.bundledExtensions?.() ?? [];
 		const desktop = desktopLoaderOptions(this.deps.desktopIntegration, cwd, bundled);
 		const appSkillPaths = (desktop as { additionalSkillPaths?: string[] }).additionalSkillPaths ?? [];
-		const eventBus = this.deps.createEventBus?.(cwd);
+		const eventBus = this.deps.createEventBus?.(cwd, {
+			gate: options?.gate,
+			askGate: options?.askGate,
+			confirm: options?.confirm,
+			modeRef: options?.modeRef,
+		});
 		const resourceLoader = new DefaultResourceLoader({
 			cwd,
 			agentDir,

@@ -56,6 +56,7 @@ export type {
 export {
 	createAgentSession,
 	createCodemodeExtension,
+	createEventBus,
 	createMcpExtension,
 	createToolSearchExtension,
 	DefaultPackageManager,

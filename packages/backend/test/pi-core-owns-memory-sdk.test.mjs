@@ -8,7 +8,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { MemoryStore } from "../src/memory/store";
 import { memoryDir, writeMemoryEntry } from "../src/project/project-memory";
 import { SessionService } from "../src/session-service";
-import { manifestFor } from "./fixtures/bundled-bots";
+import { SHIPPED_BOTS } from "./fixtures/bundled-bots";
 
 // T750 review. With pi-core bundled, file memory and the task list belong to it (owner's decision:
 // memory comes from the extension). Pi lets SDK custom tools replace same-named extension tools
@@ -68,8 +68,6 @@ async function bundledPiCore(root) {
 	return modules;
 }
 
-const BOT_DIR = join(import.meta.dirname, "../../desktop/resources/bots");
-
 const legacyEntry = (name) => ({ name, description: `${name} old index`, type: "user", body: "old" });
 
 async function host(bundled = true) {
@@ -100,7 +98,7 @@ async function host(bundled = true) {
 	const backend = new SessionService({
 		projectTrust: false,
 		memory,
-		...(bundled ? { bundledBots: { dir: BOT_DIR, digests: manifestFor(BOT_DIR) } } : {}),
+		...(bundled ? { bundledBots: SHIPPED_BOTS } : {}),
 		desktopIntegration: {
 			appendSystemPrompt: [],
 			additionalSkillPaths: [],
@@ -132,9 +130,9 @@ it("runs pi-core's memory_save and todo as the main bot, without the host's old 
 	]);
 	await session.prompt("Remember the citation style");
 	await session.waitForIdle();
-	// Both calls reached pi-core, which got exactly one identity answer: the main bot, writing to the
-	// layer its definition names (`memory: global` in main.md) when the model gives none.
-	expect(JSON.parse(await readFile(`${marker}.memory_save`, "utf8"))).toEqual([["bot:main", "global"]]);
+	// Both calls reached pi-core without the host's old memory_save / todo or old memory indexes.
+	// Identity answers for `pi-core:memory.context` are now owned by `@gyoungwe/pi-bots`.
+	expect(existsSync(`${marker}.memory_save`)).toBe(true);
 	expect(existsSync(`${marker}.todo`)).toBe(true);
 	// The host's memory_save did not run: nothing new in the old directory.
 	expect(await readFile(join(memoryDir(cwd), "MEMORY.md"), "utf8")).not.toContain("引用格式");

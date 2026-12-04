@@ -105,20 +105,21 @@ it("a setup command receipt does not clear its subsequent SDK handoff", async ()
 	expect(useTranscriptStore.getState().bySession.s?.agentActive).toBe(true);
 });
 
-// ---- @ 子智能体胶囊：Enter 走直接派发，不经主模型 ----
-it("a subagent chip routes Enter to dispatchSubagents instead of prompt (single task, followUp on)", async () => {
-	pi.dispatchSubagents.mockResolvedValue({ dispatchId: "d1", runs: [] });
+// ---- @ bot 胶囊（B2a 切流）：Enter 改发 `/bot ask <id> <task>` 进当前会话 ----
+it("a subagent chip routes Enter to /bot ask prompt instead of legacy panel dispatchSubagents", async () => {
+	pi.prompt.mockResolvedValue({ kind: "agent" });
 	await composer(" 列出权限规则字段 ", {
 		subagent: "scout",
 		attachments: ["docs/a.md"],
 		quotes: ["上文"],
 	}).handleSend();
-	expect(pi.prompt).not.toHaveBeenCalled();
-	expect(pi.dispatchSubagents).toHaveBeenCalledWith("s", {
-		tasks: [{ agent: "scout", task: "> 上文\n\n@docs/a.md\n列出权限规则字段" }],
-		followUp: true,
-	});
-	// 草稿整份清空（胶囊 / 引用 / 文件 / 正文）
+	expect(pi.dispatchSubagents).not.toHaveBeenCalled();
+	expect(pi.prompt).toHaveBeenCalledWith(
+		"s",
+		"/bot ask scout > 上文\n\n@docs/a.md\n列出权限规则字段",
+		[],
+		expect.objectContaining({ clientMessageId: expect.any(String), assistantMessageId: expect.any(String) }),
+	);
 	expect(setters.setSubagent).toHaveBeenCalledWith(null);
 	expect(setters.setText).toHaveBeenCalledWith("");
 	expect(setters.setAttachments).toHaveBeenCalledWith([]);
@@ -135,16 +136,17 @@ it("images cannot ride along with a subagent dispatch", async () => {
 	expect(pi.dispatchSubagents).not.toHaveBeenCalled();
 	expect(pi.prompt).not.toHaveBeenCalled();
 });
-it("a rejected dispatch restores the chip and the draft", async () => {
-	pi.dispatchSubagents.mockRejectedValue(new Error("bash is denied"));
+it("a rejected /bot ask restores the chip and the draft", async () => {
+	pi.prompt.mockRejectedValue(new Error("bash is denied"));
 	await composer("任务", { subagent: "scout", attachments: ["a.md"], quotes: ["q"] }).handleSend();
 	expect(setters.setSubagent).toHaveBeenLastCalledWith("scout");
 	expect(setters.setText).toHaveBeenLastCalledWith("任务");
 	expect(setters.setAttachments).toHaveBeenLastCalledWith(["a.md"]);
 	expect(setters.setQuotes).toHaveBeenLastCalledWith(["q"]);
-	expect(pi.prompt).not.toHaveBeenCalled();
+	expect(pi.dispatchSubagents).not.toHaveBeenCalled();
 });
-it("a subagent chip on a draft session does not dispatch", async () => {
+it("a subagent chip on a draft session without cwd does not dispatch", async () => {
+	useSessionsStore.setState({ cwd: null, sessions: [], activeSessionId: "draft:1" } as never);
 	await composer("任务", { subagent: "scout", activeSessionId: "draft:1" }).handleSend();
 	expect(pi.dispatchSubagents).not.toHaveBeenCalled();
 	expect(pi.prompt).not.toHaveBeenCalled();

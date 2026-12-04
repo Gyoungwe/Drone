@@ -33,6 +33,7 @@ test("SHA256SUMS must list the asset exactly once", () => {
 
 test("entry filter keeps only the main and read-only dist entries and requires the read-only one", () => {
 	checkEntries("p", ["./dist/index.mjs", "./dist/index.readonly.mjs"]);
+	checkEntries("p", ["./dist/extension.mjs", "./dist/index.readonly.mjs"]);
 	checkEntries("p", ["./dist/index.readonly.mjs"]);
 	assert.throws(() => checkEntries("p", ["./dist/index.mjs"]), /no read-only entry/);
 	assert.throws(() => checkEntries("p", ["./dist/index.readonly.mjs", "./suite.mjs"]), /outside/);

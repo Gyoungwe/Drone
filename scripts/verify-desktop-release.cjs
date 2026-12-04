@@ -26,9 +26,4 @@ module.exports = async function verifyDesktopRelease(context) {
 	if (process.env.DRONE_PRESET_MANIFEST) {
 		runNode("stage-preset.mjs", [process.env.DRONE_PRESET_MANIFEST, "--out", presetDir, "--check"]);
 	}
-	execFileSync(
-		process.env.PYTHON || "python",
-		[join(__dirname, "sync-research-skills.py"), "--sources", "nature", "scientific", "--check"],
-		{ cwd: root, stdio: "inherit" },
-	);
 };

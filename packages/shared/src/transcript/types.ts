@@ -1,4 +1,5 @@
 import type { UiError } from "../errors";
+import type { BotProposalDetails } from "../host-api/bots";
 import type { ProgressDisplay } from "../progress-display";
 import type { PublicProgressStep } from "../public-timeline";
 import type { RouteHint } from "../route-hint";
@@ -68,6 +69,13 @@ export interface SubagentRunUi {
 	} | null;
 	/** 面板派发运行的全量记录（排队 / 中止 / 上下文状态 / 审批归因；模型调用的运行没有） */
 	panel?: SubagentPanelRun;
+	runId?: string;
+	parentRunId?: string;
+	from?: string;
+	to?: string;
+	round?: number;
+	verdict?: "pass" | "issue" | "blocked";
+	handoffId?: string;
 }
 
 /** 单条 UI 消息 */
@@ -144,6 +152,13 @@ export type UIMessage =
 			id: string;
 			runs: SubagentRunUi[];
 			timestamp: number;
+	  }
+	| {
+			/** B4b：bot_propose 提议卡片（custom entry `pi-bots:proposal`） */
+			kind: "botProposal";
+			id: string;
+			proposal: BotProposalDetails;
+			timestamp: number;
 	  };
 
 /** 上下文压缩系统消息状态（compaction_start → compaction_end 更新同一条） */
@@ -177,6 +192,8 @@ export interface UIToolCall {
 	/** content 块绝对索引（toolcall_start 时记录）：与 StreamingState.textBlockIndex 比较判定「正文前/正文后」，
 	 * 保住同 turn 内 text→toolCall 交错的时序；历史回放消息由 backend 预拆分，不带此字段 */
 	blockIndex?: number;
+	/** 结构化工具结果 details（用于 subagent 链式轨迹与 bot_propose 提议卡片） */
+	details?: unknown;
 }
 
 /** 预览活动条目：事件流按首次到达顺序追加，只服务 live preview，不写入历史。 */

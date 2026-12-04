@@ -11,7 +11,6 @@ import { DefaultResourceLoader, SettingsManager } from "./sdk";
 function dependencies(): SessionExtensionDependencies {
 	return {
 		runtime: createDroneRuntime(),
-		webFetch: false,
 		subagentPreferBuiltin: false,
 		getModelRuntime: async () => {
 			throw new Error("not used in this test");
@@ -23,15 +22,27 @@ function dependencies(): SessionExtensionDependencies {
 	};
 }
 
-const HOST_TOOLS = ["set_status", "todo"];
+const RETIRED_HOST_TOOLS = [
+	"ask_user",
+	"set_status",
+	"todo",
+	"webfetch",
+	"ssh",
+	"ssh_hosts",
+	"show_image",
+	"compute_route",
+	"bio_databases",
+	"bio_environment",
+	"bio_env_registry",
+];
 
 describe("core tool wiring", () => {
-	it("registers the host's UI tools once each and no memory tool, with no core plugin", async () => {
+	it("registers no retired host tools or memory tools when extensions own them", async () => {
 		const deps = dependencies();
 		const tools = buildSessionCustomTools(deps, new PermissionGate(() => undefined), {
 			ask: vi.fn(async () => ({ kind: "cancel" as const })),
 		}).map((tool) => tool.name);
-		for (const name of HOST_TOOLS) expect(tools.filter((tool) => tool === name)).toHaveLength(1);
+		for (const name of RETIRED_HOST_TOOLS) expect(tools).not.toContain(name);
 		// File memory belongs to pi-core only (T756); observation memory has no tools.
 		expect(tools.filter((tool) => tool.startsWith("memory_"))).toEqual([]);
 		await deps.runtime.dispose();

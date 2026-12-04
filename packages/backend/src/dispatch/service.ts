@@ -17,16 +17,95 @@ import {
 	USER_CHANNEL_TOPIC,
 } from "@drone/shared";
 import { MESSAGES_FILE, validateTopic } from "@gyoungwe/drone-harness/channel";
-import { BOT_ID_PATTERN } from "../bots/identity";
-import { pendingCandidates } from "../handoffs/candidates";
-import type { HandoffServicePort } from "../handoffs/recorder";
+import { BOT_ID_PATTERN } from "../bots/catalog";
 import { createLogger } from "../log";
-import { buildCatchUp } from "./catch-up";
+import type { HandoffServicePort } from "../services/bots";
 import { GlobalChannelWatcher, globalChannelRoot, hostEntry } from "./channel";
 import { type DispatchHost, HostDispatcher } from "./dispatcher";
 import { type RoutineBot, RoutineClock, stripChannelControls, takeChannelMessages } from "./intake";
 import { dueBetween, routineIds } from "./routines";
-import { DispatchStore, waitsForUser } from "./store";
+import { type DispatchState, DispatchStore, waitsForUser } from "./store";
+
+const HAPPENED_KINDS = new Set<CatchUpItem["kind"]>([
+	"completed",
+	"failed",
+	"skipped",
+	"rejected",
+	"missed",
+	"interrupted",
+]);
+
+function buildCatchUpFromState(state: DispatchState, seenAt: number): CatchUp {
+	const waiting: CatchUpItem[] = [];
+	const waitingIds = new Set<string>();
+	for (const task of state.tasks) {
+		if (!waitsForUser(task)) continue;
+		waitingIds.add(task.taskId);
+		const kind: CatchUpItem["kind"] =
+			task.state === "awaiting-confirmation"
+				? "awaiting-confirmation"
+				: task.verdict === "issue"
+					? "issue"
+					: task.verdict === "blocked"
+						? "blocked"
+						: "candidates";
+		waiting.push({
+			taskId: task.taskId,
+			kind,
+			botId: task.botId,
+			botName: task.botName,
+			source: task.source,
+			goal: task.goal,
+			at: task.createdAt,
+			project: task.project ?? null,
+			...(task.handoffId ? { handoffId: task.handoffId } : {}),
+			...(task.summary ? { summary: task.summary } : {}),
+			...(task.reason ? { reason: task.reason } : {}),
+			...(task.questions?.length ? { questions: task.questions } : {}),
+			...(task.candidates ? { candidates: task.candidates } : {}),
+		});
+	}
+	waiting.sort((a, b) => b.at - a.at);
+	const happened: CatchUpItem[] = [];
+	for (const ev of state.events.slice().reverse()) {
+		if (ev.at <= seenAt) continue;
+		if (ev.taskId && waitingIds.has(ev.taskId)) continue;
+		if (!HAPPENED_KINDS.has(ev.kind as CatchUpItem["kind"])) continue;
+		happened.push({
+			taskId: ev.taskId ?? "",
+			kind: ev.kind as CatchUpItem["kind"],
+			botId: ev.botId,
+			botName: ev.botName,
+			source: ev.source,
+			goal: ev.goal,
+			at: ev.at,
+			project: ev.project ?? null,
+			...(ev.handoffId ? { handoffId: ev.handoffId } : {}),
+			...(ev.summary ? { summary: ev.summary } : {}),
+			...(ev.reason ? { reason: ev.reason } : {}),
+			...(ev.routineName ? { routineName: ev.routineName } : {}),
+			...(ev.topic ? { topic: ev.topic } : {}),
+			...(ev.missedCount !== undefined ? { missedCount: ev.missedCount } : {}),
+			...(ev.decision ? { decision: ev.decision } : {}),
+		});
+	}
+	return { since: seenAt, waiting, happened };
+}
+
+function pendingCandidateCount(
+	record: {
+		report?: { candidates?: ReadonlyArray<unknown> };
+		adoptions?: ReadonlyArray<{ index?: number }>;
+	} | null,
+): number {
+	const candidates = record?.report?.candidates ?? [];
+	const adoptedIndices = new Set((record?.adoptions ?? []).map((a) => a.index));
+	return candidates.filter((c, index) => {
+		if (adoptedIndices.has(index)) return false;
+		const rec = c as { decision?: unknown; status?: unknown };
+		return !rec.decision && rec.status !== "adopted" && rec.status !== "rejected";
+	}).length;
+}
 
 const log = createLogger("dispatch-service");
 
@@ -146,7 +225,7 @@ export class DispatchService implements DispatchServicePort {
 
 	async catchUp(): Promise<CatchUp> {
 		const state = await this.store.read();
-		const catchUp = buildCatchUp(state, state.seenAt);
+		const catchUp = buildCatchUpFromState(state, state.seenAt);
 		const handled = await Promise.all(catchUp.waiting.map((item) => this.settled(item)));
 		return { ...catchUp, waiting: catchUp.waiting.filter((_, index) => !handled[index]) };
 	}
@@ -155,7 +234,7 @@ export class DispatchService implements DispatchServicePort {
 	private async settled(item: CatchUpItem): Promise<boolean> {
 		if (await this.reportHandled(item.handoffId)) return true;
 		if (item.kind !== "candidates" || !item.handoffId) return false;
-		return pendingCandidates(await this.options.handoffs.get(item.handoffId)) === 0;
+		return pendingCandidateCount(await this.options.handoffs.get(item.handoffId)) === 0;
 	}
 
 	/** 交接记录里的「已处理」对得上它当前那份回报（bot 重交后不算）。 */

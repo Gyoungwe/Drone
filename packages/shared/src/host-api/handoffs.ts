@@ -104,6 +104,38 @@ export const HandoffHostReasonSchema = Type.Union([
 ]);
 export type HandoffHostReason = Static<typeof HandoffHostReasonSchema>;
 
+export const HandoffStepStatusSchema = Type.Union([
+	Type.Literal("done"),
+	Type.Literal("skipped"),
+	Type.Literal("blocked"),
+]);
+export type HandoffStepStatus = Static<typeof HandoffStepStatusSchema>;
+
+export const HandoffStepSchema = Type.Object(
+	{
+		n: Type.Integer({ minimum: 1 }),
+		status: HandoffStepStatusSchema,
+		note: Type.Optional(Type.String({ maxLength: 1000 })),
+	},
+	{ additionalProperties: false },
+);
+export type HandoffStep = Static<typeof HandoffStepSchema>;
+
+export const HandoffStepsSummarySchema = Type.Object(
+	{
+		reported: Type.Integer({ minimum: 0 }),
+		done: Type.Integer({ minimum: 0 }),
+		skipped: Type.Integer({ minimum: 0 }),
+		blocked: Type.Integer({ minimum: 0 }),
+		expected: Type.Optional(Type.Integer({ minimum: 0 })),
+		missingSteps: Type.Optional(Type.Array(Type.Integer({ minimum: 1 }))),
+		incomplete: Type.Boolean(),
+		incompleteReason: Type.Optional(Type.String({ maxLength: 500 })),
+	},
+	{ additionalProperties: false },
+);
+export type HandoffStepsSummary = Static<typeof HandoffStepsSummarySchema>;
+
 export const HandoffReportSchema = Type.Object(
 	{
 		verdict: HandoffVerdictSchema,
@@ -122,6 +154,9 @@ export const HandoffReportSchema = Type.Object(
 		submittedAt: Type.Number(),
 		/** 候选（T676，只增）：bot 想留下、由用户在主会话里决定写不写的东西；没有就不带。 */
 		candidates: Type.Optional(Type.Array(HandoffCandidateSchema, { maxItems: HANDOFF_CANDIDATES_MAX })),
+		/** B2b：结构化步骤清单与完整度摘要（来自 `@gyoungwe/pi-bots` `handoff_report.steps`）。 */
+		steps: Type.Optional(Type.Array(HandoffStepSchema)),
+		stepsSummary: Type.Optional(HandoffStepsSummarySchema),
 	},
 	{ additionalProperties: false },
 );

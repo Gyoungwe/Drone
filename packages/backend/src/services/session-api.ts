@@ -53,8 +53,6 @@ export class SessionServiceApi extends SessionSettingsApi {
 		},
 	});
 	async init(): Promise<void> {
-		// Runs left `running` by the previous process are marked interrupted (kept, not deleted).
-		await this.host.bots.recoverInterruptedRuns();
 		// Retired managed-plugin WebDAV / Zotero slots move into the keychain vault once; the old file stays for rollback.
 		await this.harness.credentials
 			.migrateLegacy(join(getAgentDir(), "plugin-credentials.json"))
@@ -88,8 +86,6 @@ export class SessionServiceApi extends SessionSettingsApi {
 		this.host.registry.revoke(sessionId);
 		this.host.modelWait.cleanup(sessionId);
 		await this.host.lifecycle.close(sessionId, {
-			// 面板派发的子会话随父会话关闭一起中止（登记表清空，不再推送事件）
-			beforeDispose: (id: string) => this.host.subagentPanel.disposeSession(id),
 			afterEngineDispose: (id: string) => {
 				this.host.approvals.remove(id);
 				for (const askGate of this.host.askGates.get(id) ?? []) askGate.dispose();

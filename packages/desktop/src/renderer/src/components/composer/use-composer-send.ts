@@ -3,12 +3,13 @@ import { newPromptIds, receiptMatches } from "@drone/shared";
 import { useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
+import { useBotsStore } from "../../stores/bots";
 import { confirmTrustBeforeSend, sendTargetCwd } from "../../stores/project-trust";
 import { isDraftSessionId, useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
-import { useSubagentsStore } from "../../stores/subagents";
 import { pushToast } from "../../stores/toasts";
 import { useTranscriptStore } from "../../stores/transcript";
+import { useDraftBotStore } from "../../v2/bot-session";
 import { subagentTaskText } from "./at-subagents";
 import { buildQuoteBlock } from "./quote";
 import { buildSendUiError } from "./send-error";
@@ -48,8 +49,12 @@ export async function ensureActiveSession(): Promise<string | null> {
 	const pendingMode = current ? state.permissionModes[current] : undefined;
 	const targetCwd = draftCwd ?? state.cwd;
 	if (!targetCwd) return null;
-	const created = await useSessionsStore.getState().createSession(targetCwd, current ?? undefined);
+	const draftBotId = useDraftBotStore.getState().draftBotId ?? undefined;
+	const created = await useSessionsStore
+		.getState()
+		.createSession(targetCwd, current ?? undefined, draftBotId);
 	if (created) {
+		useDraftBotStore.getState().reset();
 		// 失败仅 toast（store 内已提示+回滚），不阻塞发送
 		if (pendingMode && pendingMode !== "default") {
 			await useSessionsStore.getState().setSessionPermissionMode(created, pendingMode);
@@ -66,6 +71,7 @@ export async function ensureActiveSession(): Promise<string | null> {
 export function useComposerSend(options: UseComposerSendOptions) {
 	const t = useT();
 	const [sending, setSending] = useState(false);
+	const sendingRef = useRef(false);
 	const [error, setErrorState] = useState<UiError | null>(null);
 	const [feedback, setFeedback] = useState<{ message: string; tone: "info" | "warn" } | null>(null);
 	const feedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -128,13 +134,12 @@ export function useComposerSend(options: UseComposerSendOptions) {
 	};
 
 	/**
-	 * @ 子智能体胶囊路径（S9）：正文作为任务直接派发给它（= 面板表单的单任务派发），不经主模型、
-	 * 不占 followUp 排队位；结果按 followUp 语义在主模型空闲时进入上下文。工作目录 = 会话 cwd，必需工具不填。
-	 * 派发不需要主模型空闲，所以 streaming / compacting 都不拦；图片没有派发通道，提示移除。
+	 * @ bot 胶囊路径（B2a 切流）：不再走已退役的旧面板 subagent 通道，
+	 * 而是向当前会话发送 `/bot ask <id> <prompt>` 指令，由 `@gyoungwe/pi-bots` 真实执行。
 	 */
 	const dispatchToSubagent = async (agent: string) => {
 		const { text, images, attachments, quotes, activeSessionId } = options;
-		if (sending) return;
+		if (sending || sendingRef.current) return;
 		const task = subagentTaskText({ text, attachments, quotes });
 		if (!task) {
 			showFeedback(t("composer.subagentTaskRequired", { agent }), "warn");
@@ -144,32 +149,48 @@ export function useComposerSend(options: UseComposerSendOptions) {
 			showFeedback(t("composer.subagentNoImages"), "warn");
 			return;
 		}
-		if (!activeSessionId || isDraftSessionId(activeSessionId)) {
-			showFeedback(t("composer.subagentNoSession"), "warn");
+		const matched = useBotsStore
+			.getState()
+			.rows.find((row) => row.bot.id === agent || row.bot.name === agent)?.bot;
+		const botRef = (matched?.id ?? agent).trim();
+		if (!botRef || /\s/u.test(botRef)) {
+			setError(t("panel.subagents.dispatchFailed", { error: `Invalid bot target: ${agent}` }));
 			return;
 		}
-		setSending(true);
-		setError(null);
-		// 与普通发送一致：先清草稿，失败时整份回填（胶囊 / 引用 / 正文）
-		options.setText("");
-		options.setSubagent(null);
-		options.setAttachments([]);
-		options.setQuotes([]);
+		sendingRef.current = true;
 		try {
-			await useSubagentsStore
-				.getState()
-				.dispatch(activeSessionId, { tasks: [{ agent, task }], followUp: true });
-			showFeedback(t("composer.subagentDispatched", { agent }));
-		} catch (err) {
-			setError(
-				t("panel.subagents.dispatchFailed", { error: err instanceof Error ? err.message : String(err) }),
-			);
-			options.setSubagent(agent);
-			options.setAttachments(attachments);
-			options.setQuotes(quotes);
-			if (text.trim()) options.setText(text);
+			const trustCwd = sendTargetCwd(activeSessionId);
+			if (!(await confirmTrustBeforeSend(trustCwd))) return;
+			const sessionId =
+				!activeSessionId || isDraftSessionId(activeSessionId) ? await ensureSession() : activeSessionId;
+			if (!sessionId) {
+				showFeedback(t("composer.subagentNoSession"), "warn");
+				return;
+			}
+			setSending(true);
+			setError(null);
+			options.setText("");
+			options.setSubagent(null);
+			options.setAttachments([]);
+			options.setQuotes([]);
+			try {
+				const ids = newPromptIds();
+				const receipt = await getPi().prompt(sessionId, `/bot ask ${botRef} ${task}`, [], ids);
+				if (!receiptMatches(receipt, ids)) console.warn("[prompt] receipt id mismatch", ids, receipt);
+				showFeedback(t("composer.subagentDispatched", { agent }));
+			} catch (err) {
+				setError(
+					t("panel.subagents.dispatchFailed", { error: err instanceof Error ? err.message : String(err) }),
+				);
+				options.setSubagent(agent);
+				options.setAttachments(attachments);
+				options.setQuotes(quotes);
+				if (text.trim()) options.setText(text);
+			} finally {
+				setSending(false);
+			}
 		} finally {
-			setSending(false);
+			sendingRef.current = false;
 		}
 	};
 

@@ -1,11 +1,9 @@
 import { statSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
-import type { DispatchEvent, HandoffBrief, HandoffRecord, HandoffTrigger } from "@drone/shared";
-import type { BotEntry } from "../bots/catalog";
-import { botEnabled } from "../bots/definition";
+import type { DispatchEvent, HandoffRecord, HandoffTrigger } from "@drone/shared";
+import { MAIN_BOT_ID } from "../bots/catalog";
 import type { RoutineScreen, RoutineScreening } from "../decisions/routine-screening";
-import { isNumberedBot } from "../handoffs/brief";
 import { createLogger } from "../log";
 import type { SubagentUsage } from "../tools/subagent/runner";
 import {
@@ -14,16 +12,30 @@ import {
 	onNativeSlotReleased,
 	runAsBackground,
 } from "../tools/subagent/slots";
-import { hostBrief, hostTaskText } from "./brief";
 import { type DispatchStore, type DispatchTask, type DispatchTxn, eventOf } from "./store";
 
 const log = createLogger("dispatch");
 
+/** Minimal bot descriptor read from `@gyoungwe/pi-bots/store` for host dispatch decisions. */
+export interface DispatchBotDescriptor {
+	readonly id: string;
+	readonly name: string;
+	readonly enabled: boolean;
+	readonly bundled: boolean;
+	readonly bundledVerified: boolean;
+	readonly idDerived: boolean;
+	readonly sourcePath: string;
+	readonly sha256: string;
+	readonly draft?: boolean;
+	readonly verificationError?: string;
+}
+
 export interface DispatchRunInput {
-	agent: BotEntry;
-	task: string;
+	bot: DispatchBotDescriptor;
+	/** Raw prompt text; the host sends `/bot run <botId> --source channel|schedule <prompt>`. */
+	prompt: string;
+	source: "channel" | "schedule";
 	cwd: string;
-	brief: HandoffBrief;
 	trigger: HandoffTrigger;
 	/** 没有项目（日常空间）：运行索引与交接里的项目一栏为空。 */
 	noProject: boolean;
@@ -40,10 +52,10 @@ export interface DispatchRunResult {
 
 /** 分派器用到的宿主能力（组合根注入；测试换成假的）。 */
 export interface DispatchHost {
-	/** 名册里的 bot（用户级与自带；草稿也要返回，好记「被拒」）。 */
-	findBot(botId: string): Promise<BotEntry | undefined>;
+	/** 名册里的 bot（用户级与自带）。 */
+	findBot(botId: string): Promise<DispatchBotDescriptor | undefined>;
 	/** 用户在本进程内确认过这份内容（自带的不需要）。只读：分派器从不替用户确认。 */
-	isConfirmed(bot: BotEntry): boolean;
+	isConfirmed(bot: DispatchBotDescriptor): boolean;
 	/** 后台任务开关与每日用量（按工作区）。 */
 	background(cwd: string): Promise<{ enabled: boolean; exhausted: boolean }>;
 	recordUsage(cwd: string, usage: SubagentUsage): Promise<void>;
@@ -61,7 +73,7 @@ type Held = Partial<DispatchTask> & {
 	state: "rejected" | "skipped" | "awaiting-confirmation" | "queued";
 	decision?: DispatchEvent["decision"];
 };
-type Start = { start: true; bot: BotEntry; cwd: string; screened?: RoutineScreening };
+type Start = { start: true; bot: DispatchBotDescriptor; cwd: string; screened?: RoutineScreening };
 
 /** 不起工作的原因（原因码 + 一句英文；界面按原因码出文案）。 */
 const REASONS = {
@@ -179,12 +191,11 @@ export class HostDispatcher {
 	private async decide(task: DispatchTask): Promise<Held | Start> {
 		const bot = await this.host.findBot(task.botId);
 		if (!bot) return { state: "rejected", reason: REASONS.notFound };
-		if (bot.bot.main) return { state: "rejected", reason: REASONS.main };
-		if (bot.bot.state === "draft") return { state: "rejected", reason: REASONS.draft };
-		if (!botEnabled(bot.bot)) return { state: "rejected", reason: REASONS.disabled };
-		if (bot.bot.state === "invalid" || bot.bot.state === "conflict")
-			return { state: "rejected", reason: REASONS.notReady };
-		if (!isNumberedBot(bot)) return { state: "rejected", reason: REASONS.unnumbered };
+		if (bot.id === MAIN_BOT_ID) return { state: "rejected", reason: REASONS.main };
+		if (bot.draft) return { state: "rejected", reason: REASONS.draft };
+		if (!bot.enabled) return { state: "rejected", reason: REASONS.disabled };
+		if (bot.verificationError) return { state: "rejected", reason: REASONS.notReady };
+		if (bot.idDerived) return { state: "rejected", reason: REASONS.unnumbered };
 		const cwd = task.project ?? this.host.dailyDir;
 		if (task.project) {
 			if (!isDirectory(task.project)) return { state: "skipped", reason: REASONS.projectMissing };
@@ -194,7 +205,7 @@ export class HostDispatcher {
 		const background = await this.host.background(cwd);
 		if (!background.enabled) return { state: "skipped", reason: REASONS.off };
 		if (background.exhausted) return { state: "skipped", reason: REASONS.limit };
-		if (bot.bot.approval !== "builtin" && !this.host.isConfirmed(bot))
+		if (!(bot.bundled && bot.bundledVerified) && !this.host.isConfirmed(bot))
 			return { state: "awaiting-confirmation", reason: REASONS.confirm };
 		if (this.running.size >= BACKGROUND_SLOT_LIMIT || !backgroundSlotFree())
 			return { state: "queued", reason: REASONS.slots };
@@ -245,7 +256,7 @@ export class HostDispatcher {
 		);
 	}
 
-	private async work(task: DispatchTask, bot: BotEntry, cwd: string): Promise<void> {
+	private async work(task: DispatchTask, bot: DispatchBotDescriptor, cwd: string): Promise<void> {
 		let outcome: Outcome;
 		const controller = new AbortController();
 		this.aborts.add(controller);
@@ -255,10 +266,10 @@ export class HostDispatcher {
 			if (!task.project) await mkdir(cwd, { recursive: true });
 			const result = await runAsBackground(() =>
 				this.host.run({
-					agent: bot,
-					task: hostTaskText(task),
+					bot,
+					prompt: task.goal.slice(0, 4000),
+					source: task.source,
 					cwd,
-					brief: hostBrief(task),
 					trigger: { by: "host", source: task.source, triggerId: task.triggerId, taskId: task.taskId },
 					noProject: !task.project,
 					signal: controller.signal,

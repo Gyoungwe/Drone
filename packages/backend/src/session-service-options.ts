@@ -4,7 +4,7 @@ import type { PermissionSettingsService } from "./services/permissions";
 
 export interface SessionServiceOptions {
 	/** 已登记的远程主机目录（由组合根接到计算主机登记表），供 ssh / ssh_hosts 工具使用 */
-	listSshHosts?: () => Promise<import("./tools/ssh").SshHostEntry[]>;
+	listSshHosts?: () => Promise<import("./compute/ssh-host-config").SshHostEntry[]>;
 	/** 观察记忆库；缺省不捕获、不注入。 */
 	memory?: import("./memory/store").MemoryStore;
 	/** 默认工作目录（createSession 未指定时使用） */
@@ -25,8 +25,6 @@ export interface SessionServiceOptions {
 	harness?: Partial<Record<HarnessUnit, boolean>>;
 	/** 是否启用项目信任门控（false 时所有项目自动信任，项目资源直接加载；供无人值守场景用） */
 	projectTrust?: boolean;
-	/** 是否内置 webfetch 工具（默认 true）；传对象可配置 CIDR 放行 */
-	webFetch?: boolean | { allowRanges?: string[] };
 	/** 内置 subagent 优先于第三方 subagent 扩展（默认 true） */
 	subagentPreferBuiltin?: boolean;
 	/** 桌面端 userData 根目录，用于诊断存储清单；不读取其中的文件内容。 */

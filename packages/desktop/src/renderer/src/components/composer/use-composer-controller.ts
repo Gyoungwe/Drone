@@ -1,13 +1,12 @@
 import type { ImageInput, SubagentPanelAgent } from "@drone/shared";
-import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSessionReadOnly } from "../../hooks/use-session-state";
 import { useT } from "../../i18n";
+import { useBotsStore } from "../../stores/bots";
 import { COMPOSER_FOCUS_EVENT } from "../../stores/drafts";
-import { isDraftSessionId, useSessionsStore } from "../../stores/sessions";
-import { useSubagentsStore } from "../../stores/subagents";
+import { useSessionsStore } from "../../stores/sessions";
 import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
-import { useUiStore } from "../../stores/ui";
-import { atAgentAvailability, restoreSubagentText } from "./at-subagents";
+import { restoreSubagentText } from "./at-subagents";
 import { composerRunActive } from "./composer-run";
 import { caretAtStart } from "./slash-pill";
 import { useAtCompletion } from "./use-at-completion";
@@ -42,17 +41,32 @@ function useComposerModel() {
 	};
 }
 
-/** @ 子智能体候选（S9）：只对真实、非只读会话提供，数据 = 面板同一份快照（store TTL 缓存） */
-function useSubagentChoices(activeSessionId: string | null, readOnly: boolean) {
-	const sessionKnown = useSessionsStore((s) => s.sessions.some((x) => x.sessionId === s.activeSessionId));
-	const dispatchable = sessionKnown && !readOnly && !isDraftSessionId(activeSessionId);
-	const agents = useSubagentsStore((s) =>
-		activeSessionId ? (s.agentsBySession[activeSessionId]?.snapshot?.agents ?? EMPTY_AGENTS) : EMPTY_AGENTS,
-	);
-	const loadAgents = useSubagentsStore((s) => s.loadAgents);
+/** @ bot 候选（B2a）：直接读名册 `useBotsStore` 中已启用的非主 bot，选中后走 `/bot ask <id>` */
+function useSubagentChoices(cwd: string | null, readOnly: boolean) {
+	const dispatchable = !readOnly;
+	const rows = useBotsStore((s) => s.rows);
+	const loaded = useBotsStore((s) => s.loaded);
+	const agents = useMemo<readonly SubagentPanelAgent[]>(() => {
+		if (!rows.length) return EMPTY_AGENTS;
+		return rows
+			.filter(
+				(row) =>
+					!row.bot.main && row.bot.enabled && row.bot.state !== "invalid" && row.bot.state !== "conflict",
+			)
+			.map((row) => ({
+				name: row.bot.id,
+				description: row.bot.description || row.bot.name,
+				source: row.bot.source,
+				tools: row.bot.tools,
+				...(row.bot.model ? { model: row.bot.model } : {}),
+				mcpAccess: "read-local" as const,
+				trusted: true,
+				...(row.bot.path ? { path: row.bot.path } : {}),
+			}));
+	}, [rows]);
 	const ensureAgents = useCallback(() => {
-		if (activeSessionId && dispatchable) void loadAgents(activeSessionId);
-	}, [activeSessionId, dispatchable, loadAgents]);
+		if (!loaded && dispatchable) void useBotsStore.getState().load(cwd);
+	}, [loaded, dispatchable, cwd]);
 	return { dispatchable, agents, ensureAgents };
 }
 
@@ -164,9 +178,8 @@ function useComposerMenus(ctx: {
 	send: ReturnType<typeof useComposerSend>;
 	textareaRef: RefObject<HTMLTextAreaElement | null>;
 }) {
-	const t = useT();
 	const { model, draft, send, textareaRef } = ctx;
-	const choices = useSubagentChoices(model.activeSessionId, model.readOnly);
+	const choices = useSubagentChoices(model.cwd, model.readOnly);
 	const slash = useSlashMenu({
 		activeSessionId: model.activeSessionId,
 		cwd: model.cwd,
@@ -196,12 +209,6 @@ function useComposerMenus(ctx: {
 		setText: draft.setText,
 		setAttachments: draft.setAttachments,
 		onPickSubagent: (agent) => {
-			if (atAgentAvailability(agent) === "needs_panel") {
-				useSubagentsStore.getState().setDraftAgent(agent.name);
-				useUiStore.getState().openPanel("subagents");
-				send.showFeedback(t("composer.subagentNeedsPanel", { agent: agent.name }));
-				return;
-			}
 			draft.setSubagent(agent.name);
 		},
 		textareaRef,

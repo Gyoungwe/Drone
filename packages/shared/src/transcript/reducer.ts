@@ -21,6 +21,7 @@ import {
 import { taskStatusDisplay } from "../task-status";
 import { extractTodos, TODO_TOOL_NAME } from "../todo";
 import { reportedUsage } from "../usage-display";
+import { appendBotProposal, extractBotProposalMessage, extractToolProposal } from "./bot-proposal";
 import {
 	emptyStreaming,
 	extractEditPatch,
@@ -49,8 +50,7 @@ const STATUS_TOOL_NAME = "set_status";
 function cleanStatusText(value: unknown): string | null {
 	if (typeof value !== "string") return null;
 	const text = value.replace(/\s+/g, " ").trim();
-	if (!text) return null;
-	return [...text].slice(0, 30).join("");
+	return text ? [...text].slice(0, 30).join("") : null;
 }
 
 function removeControlTool(streaming: NonNullable<SessionTranscriptState["streaming"]>, toolCallId: string) {
@@ -73,11 +73,10 @@ function removeControlTool(streaming: NonNullable<SessionTranscriptState["stream
 	};
 }
 
-/** 面板运行状态 → 运行卡基础状态（排队 / 需要回复 / 等待审批都算 running；已中止按中性完成态显示） */
+/** 面板运行状态 → 运行卡基础状态 */
 export function panelRunUiStatus(status: SubagentPanelRun["status"]): SubagentRunUi["status"] {
 	if (status === "error") return "error";
-	if (status === "done" || status === "aborted") return "done";
-	return "running";
+	return status === "done" || status === "aborted" ? "done" : "running";
 }
 
 function panelRunToUi(run: SubagentPanelRun, key: string): SubagentRunUi {
@@ -460,11 +459,21 @@ export function reduceEvent(state: SessionTranscriptState, event: SessionEvent):
 			};
 		}
 		case "message_end": {
-			// 面板结果 custom 消息进入上下文（followUp 被主模型消费）：同一张卡改成「已进入上下文」
 			if (event.message.role === "custom" && event.message.customType === SUBAGENT_RESULT_CUSTOM_TYPE) {
 				const record = subagentResultRecordFromUnknown(event.message.details);
 				return record ? upsertPanelRun(state, { ...record.run, contextState: "delivered" }) : state;
 			}
+			const proposalMsg = extractBotProposalMessage(event.message);
+			if (proposalMsg)
+				return {
+					...state,
+					messages: appendBotProposal(
+						state.messages,
+						proposalMsg.proposal,
+						newMessageId(),
+						proposalMsg.timestamp,
+					),
+				};
 			const report = taskStatusDisplay(event.message);
 			if (report) {
 				if (state.messages.some((message) => message.id === report.id)) return state;
@@ -628,8 +637,7 @@ export function reduceEvent(state: SessionTranscriptState, event: SessionEvent):
 					},
 				};
 			}
-			// subagent：单代理或 parallel tasks 都从折叠区移出建独立工作中行；
-			// management（action）/workflowScript（可能后台）/subagent_wait 不走独立行。
+			// subagent：单代理或 parallel tasks 移出折叠区建独立工作中行
 			const runInputs = event.toolName === "subagent" ? normalizeSubagentLaunchInputs(event.args) : [];
 			if (runInputs.length > 0) {
 				const start = streaming.subagentRuns.length;
@@ -639,8 +647,6 @@ export function reduceEvent(state: SessionTranscriptState, event: SessionEvent):
 					task: typeof input.task === "string" && input.task.length > 0 ? input.task : undefined,
 					status: "running",
 				}));
-				// ticker 摘条（spec §9.0）：subagent 不进 Working 预览行——toolcall_start 已在
-				// activity 留了 `c${blockIndex}` 条目，移出折叠区时同步摘除
 				const removedTool = streaming.tools.find((t) => t.id === event.toolCallId);
 				const activity =
 					removedTool?.blockIndex != null
@@ -760,11 +766,8 @@ export function reduceEvent(state: SessionTranscriptState, event: SessionEvent):
 				];
 				return { ...state, streaming: { ...streaming, progressEntries } };
 			}
-			if (state.researchStatus.host?.toolCallId === event.toolCallId) {
+			if (state.researchStatus.host?.toolCallId === event.toolCallId)
 				state = { ...state, researchStatus: { ...state.researchStatus, host: null } };
-			}
-			// todo 工具：全量替换会话任务列表（含空数组=清空）。不随 turn_end 清理、
-			// 不被 loadHistory 重置 —— 在 streaming 守卫之前处理，容错无流式容器的情况
 			let next = state;
 			if (event.toolName === TODO_TOOL_NAME && !event.isError) {
 				const todos = extractTodos((event.result as { details?: unknown } | null | undefined)?.details);
@@ -777,7 +780,6 @@ export function reduceEvent(state: SessionTranscriptState, event: SessionEvent):
 			);
 			const placement = streaming.subagentByToolCallId[event.toolCallId];
 			if (placement !== undefined || (extracted && extracted.length > 0)) {
-				// 独立子代理行：已知占位更新 / 结构检测兜底；一次调用可有多个子代理（fanout）
 				const start = placement?.start ?? streaming.subagentRuns.length;
 				const count = placement?.count ?? 0;
 				const before = streaming.subagentRuns.slice(0, start);
@@ -792,7 +794,6 @@ export function reduceEvent(state: SessionTranscriptState, event: SessionEvent):
 								task: placeholder.task,
 								status: event.isError ? ("error" as const) : ("done" as const),
 							}));
-				// ticker 摘条（兑底分支同 spec §9.0）：start 未建占位时工具仍在折叠区/activity 里
 				const endedTool = streaming.tools.find((t) => t.id === event.toolCallId);
 				const activity =
 					endedTool?.blockIndex != null
@@ -808,23 +809,23 @@ export function reduceEvent(state: SessionTranscriptState, event: SessionEvent):
 					},
 				};
 			}
-			// edit 工具成功 → 存 unified patch（turn-diff chip / diff 侧栏数据源）
 			const editPatch = event.toolName === "edit" && !event.isError ? extractEditPatch(event.result) : null;
+			const toolProposal = extractToolProposal(event.toolName, event.isError, event.result);
 			const tools = streaming.tools.map((t) =>
 				t.id === event.toolCallId
 					? {
 							...t,
 							state: (event.isError ? "error" : "done") as "error" | "done",
-							// 执行结束时刻（轮次计时 deriveTurnTimings 的结束分量）
 							endedAt: Date.now(),
 							...(editPatch ? { diff: editPatch } : {}),
+							...(toolProposal ? { details: toolProposal } : {}),
 						}
 					: t,
 			);
-			// show_image：图片先入 pendingImages 缓冲，turn_end 固化时排在 assistant 消息之后
 			const shown = event.toolName === "show_image" && !event.isError ? extractShowImage(event.result) : null;
 			return {
 				...next,
+				messages: appendBotProposal(next.messages, toolProposal, newMessageId()),
 				streaming: {
 					...streaming,
 					tools,
@@ -833,7 +834,6 @@ export function reduceEvent(state: SessionTranscriptState, event: SessionEvent):
 			};
 		}
 		case "auto_retry_start":
-			// 自动重试瞬时状态行（不落卡；成功恢复不留痕，最终失败由 turn_end/agent_end 落卡）
 			return {
 				...state,
 				modelWait: null,

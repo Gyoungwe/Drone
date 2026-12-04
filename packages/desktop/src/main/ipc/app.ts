@@ -16,7 +16,12 @@ import { previewLocalFile, resolveConfinedResourcePath, resolveResourcePath } fr
 import { formalKnowledgeVault } from "../formal-knowledge";
 import { defaultHostEnvDeps, probeHostEnvironment } from "../host-env";
 import { issueHtmlPreviewUrl } from "../html-preview-protocol";
-import { checkResearchSkillUpdates, restartForResearchSkills } from "../research-skill-updater";
+import {
+	checkResearchSkillUpdates,
+	getResearchSkillStatus,
+	restartForResearchSkills,
+	updateResearchSkills,
+} from "../research-skill-updater";
 import {
 	addSkillRepository,
 	checkSkillRepository,
@@ -34,6 +39,43 @@ import { materializeSaveContent } from "./save-content";
 /** 项目仓库地址（帮助跳转 + 关于页） */
 const REPO_URL = "https://github.com/Gyoungwe/Drone";
 const MAX_DROPPED_ATTACHMENT_BYTES = 100 * 1024 * 1024;
+
+/** 写盘、联网更新、外部打开与文件对话框操作仅接受应用主窗口主框架调用。 */
+const APP_MUTATIONS = new Set([
+	"openExternal",
+	"saveFigureAnnotations",
+	"importDroppedFile",
+	"resourceOpenExternal",
+	"setAttentionBadge",
+	"fileAction",
+	"saveTabs",
+	"saveUiState",
+	"pickBackgroundImage",
+	"checkForUpdates",
+	"downloadUpdate",
+	"installUpdate",
+	"checkResearchSkills",
+	"updateResearchSkills",
+	"restartForResearchSkills",
+	"addSkillRepository",
+	"checkSkillRepository",
+	"updateSkillRepository",
+	"removeSkillRepository",
+	"saveFileDialog",
+	"pickPath",
+	"pickDirectory",
+]);
+
+function assertMainFrame(event: unknown, method: string): void {
+	const invokeEvent = event as { sender?: Electron.WebContents; senderFrame?: Electron.WebFrameMain | null };
+	if (
+		!invokeEvent.sender ||
+		!BrowserWindow.fromWebContents(invokeEvent.sender) ||
+		invokeEvent.senderFrame !== invokeEvent.sender.mainFrame
+	) {
+		throw new Error(`App ${method} requires the application main frame`);
+	}
+}
 
 /**
  * 应用域：窗口级功能（不依赖会话状态的部分也在此，诊断读取通过显式 service port）。
@@ -145,7 +187,9 @@ export function registerAppIpc(): void {
 		checkForUpdates: () => checkForUpdates(),
 		downloadUpdate: () => downloadUpdate(),
 		installUpdate: () => installUpdate(),
+		getResearchSkillStatus: () => getResearchSkillStatus(),
 		checkResearchSkills: () => checkResearchSkillUpdates(),
+		updateResearchSkills: () => updateResearchSkills(),
 		restartForResearchSkills: () => restartForResearchSkills(),
 		listSkillRepositories: () => listSkillRepositories(),
 		previewSkillUrl: (url) => previewSkillUrl(url),
@@ -190,5 +234,9 @@ export function registerAppIpc(): void {
 		formalKnowledgeVault: () =>
 			formalKnowledgeVault({ isPackaged: app.isPackaged, userData: app.getPath("userData") }),
 	};
-	bindContract(AppContract, implementation);
+	bindContract(AppContract, implementation, {
+		beforeInvoke: (event, _contract, method) => {
+			if (APP_MUTATIONS.has(method)) assertMainFrame(event, method);
+		},
+	});
 }

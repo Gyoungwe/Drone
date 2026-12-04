@@ -301,6 +301,50 @@ const RunQuerySchema = Type.Object(
 	{ additionalProperties: false },
 );
 
+/** B4: custom entry type emitted by `@gyoungwe/pi-bots` `bot_propose` tool. */
+export const BOT_PROPOSAL_CUSTOM_TYPE = "pi-bots:proposal" as const;
+
+export const BotProposalDraftSchema = Type.Object(
+	{
+		id: Type.String({ minLength: 1, maxLength: 64 }),
+		name: Type.String({ minLength: 1, maxLength: 80 }),
+		description: Type.String({ maxLength: 500 }),
+		tools: Type.Array(Type.String()),
+		skills: Type.Array(Type.String()),
+		extensions: Type.Array(Type.String()),
+		memory: Type.Optional(BotMemoryLayerSchema),
+		memoryAccess: Type.Partial(BotMemoryAccessSchema),
+		permission: BotPermissionSchema,
+		calls: Type.Union([Type.Literal("*"), Type.Array(Type.String())]),
+		avatar: Type.Optional(Type.String()),
+		body: Type.String(),
+	},
+	{ additionalProperties: false },
+);
+export type BotProposalDraft = Static<typeof BotProposalDraftSchema>;
+
+export const BotProposalDetailsSchema = Type.Object(
+	{
+		v: Type.Literal(1),
+		kind: Type.Literal("bot-proposal"),
+		draft: BotProposalDraftSchema,
+		markdown: Type.String(),
+		targetPath: Type.String(),
+		conflicts: Type.Array(Type.String()),
+	},
+	{ additionalProperties: false },
+);
+export type BotProposalDetails = Static<typeof BotProposalDetailsSchema>;
+
+const CreateFromProposalSchema = Type.Object(
+	{
+		draft: BotProposalDraftSchema,
+		overwrite: Type.Optional(Type.Boolean()),
+	},
+	{ additionalProperties: false },
+);
+export type CreateBotFromProposalInput = Static<typeof CreateFromProposalSchema>;
+
 /**
  * Bot Host API：只从渲染端用户操作经 IPC 到达；模型工具与插件能力都不暴露这些方法。
  */
@@ -313,6 +357,7 @@ export const BotsContract = defineDomain("bots", {
 		remove: { args: Type.Tuple([Type.String({ minLength: 1 })]), result: Type.Boolean() },
 		approve: { args: Type.Tuple([ApproveSchema]), result: BotSummarySchema },
 		runs: { args: Type.Tuple([RunQuerySchema]), result: BotRunPageSchema },
+		createFromProposal: { args: Type.Tuple([CreateFromProposalSchema]), result: BotDetailSchema },
 	},
 });
 
@@ -335,4 +380,6 @@ export interface BotsApi {
 	approveBot(input: BotApproveInput): Promise<BotSummary>;
 	/** 按 bot 查运行索引（新到旧分页）。 */
 	listBotRuns(query: BotRunQuery): Promise<BotRunPage>;
+	/** B4：主框架确认后从 `bot_propose` 草稿创建用户级 bot。 */
+	createBotFromProposal(input: CreateBotFromProposalInput): Promise<BotDetail>;
 }

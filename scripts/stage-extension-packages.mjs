@@ -15,7 +15,7 @@ import { isMainModule } from "./is-main-module.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const EXTENSION_PACKAGES_DIR = join(root, "packages/desktop/extension-packages");
-const ENTRY = /^\.\/dist\/index(?:\.readonly)?\.mjs$/u;
+const ENTRY = /^\.\/dist\/(?:index(?:\.readonly)?|extension)\.mjs$/u;
 const LEGACY = ["plugin.manifest.json", "ui"];
 
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));

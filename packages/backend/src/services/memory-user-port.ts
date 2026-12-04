@@ -4,6 +4,7 @@ import type {
 	MemoryEntries,
 	MemoryEntryRef,
 	MemoryEntryView,
+	MemorySourceQuery,
 	MemoryUndoTarget,
 } from "@drone/shared";
 import type {
@@ -28,6 +29,7 @@ export interface MemoryUserPort {
 	edit(cwd: string | null, ref: MemoryEntryRef, patch: MemoryEditPatch): Promise<{ revisionId?: number }>;
 	delete(cwd: string | null, ref: MemoryEntryRef): Promise<{ removed: boolean; revisionId?: number }>;
 	undo(cwd: string | null, target: MemoryUndoTarget): Promise<{ revisionId?: number }>;
+	findBySource(cwd: string | null, query: MemorySourceQuery): Promise<MemoryEntryView[]>;
 }
 
 function provenance(author: MemoryAuthor, claim: MemoryClaim | null | undefined) {
@@ -67,6 +69,7 @@ function fileView(
 		),
 		...(created ? { createdAt: Date.parse(created.at) } : {}),
 		...(updated ? { updatedAt: Date.parse(updated.at) } : {}),
+		...(entry.sources?.length ? { sources: entry.sources } : {}),
 	};
 }
 
@@ -119,8 +122,28 @@ async function createEntry(
 		description: input.description?.trim() || input.title,
 		body: input.body,
 		claim: input.claim,
+		...(input.sources?.length ? { sources: input.sources } : {}),
 	});
 	return { ref: { layer: input.layer, kind: "file", file: change.file }, ...receipt(change) };
+}
+
+async function findEntriesBySource(
+	piCore: PiCoreSource,
+	cwd: string | null,
+	query: MemorySourceQuery,
+): Promise<MemoryEntryView[]> {
+	const lib = await piCore.lib();
+	const results: MemoryEntryView[] = [];
+	const searchLayer = (layer: "project" | "global") => {
+		const location = locate(layer, cwd);
+		const { revisions } = lib.memoryHistory(location);
+		for (const entry of lib.findMemoriesBySource(location, query).matches) {
+			results.push(fileView(layer, entry, revisions));
+		}
+	};
+	if (cwd !== null && projectLayerAvailable(cwd)) searchLayer("project");
+	searchLayer("global");
+	return results;
 }
 
 export function createMemoryUserPort(ledger: MemoryLedger, piCore: PiCoreSource): MemoryUserPort {
@@ -147,6 +170,7 @@ export function createMemoryUserPort(ledger: MemoryLedger, piCore: PiCoreSource)
 		const entry = lib.listMemories(location).entries.find((item) => item.file === ref.file);
 		if (!entry) throw new Error(`No such memory entry: ${ref.file}`);
 		const claim = patch.claim ?? entry.claim ?? undefined;
+		const sources = patch.sources ?? entry.sources;
 		return receipt(
 			lib.saveMemoryAsUser(location, {
 				file: ref.file,
@@ -155,6 +179,7 @@ export function createMemoryUserPort(ledger: MemoryLedger, piCore: PiCoreSource)
 				description: patch.description ?? entry.description,
 				body: patch.body ?? entry.body,
 				...(claim ? { claim } : {}),
+				...(sources?.length ? { sources } : {}),
 			}),
 		);
 	};
@@ -181,5 +206,6 @@ export function createMemoryUserPort(ledger: MemoryLedger, piCore: PiCoreSource)
 			target.kind === "observation"
 				? undoRevision(ledger, USER_AUTHOR, cwd, target.revisionId)
 				: receipt((await piCore.lib()).undoMemoryRevision(locate(target.layer, cwd), target.revisionId)),
+		findBySource: (cwd, query) => findEntriesBySource(piCore, cwd, query),
 	};
 }

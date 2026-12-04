@@ -57,12 +57,12 @@ function fixture(id: string, acknowledgment = false) {
 	writeFileSync(join(root, id, ".drone-pack.json"), JSON.stringify(receipt));
 	return { root, skills, receipt };
 }
-it("loads only pinned explicit skill paths and preserves original names", () => {
+it("loads only pinned explicit skill paths and preserves original names without warning on absent packs", () => {
 	const { root } = fixture("nature");
 	const result = researchSkillPackPaths(root);
 	expect(result.paths).toHaveLength(20);
 	expect(result.paths.some((p) => p.endsWith("SKILL.md"))).toBe(true);
-	expect(result.warnings.join(" ")).toContain("scientific missing");
+	expect(result.warnings).toEqual([]);
 });
 it("keeps restricted scientific skills out of the default bundle", () => {
 	const { root } = fixture("scientific");
@@ -114,10 +114,10 @@ it("requires both explicit ARS inclusion and its license acknowledgment", () => 
 	expect(loaded.academicPiRoot).toBe(join(root, "academic"));
 	expect(researchSkillPackPaths(root).paths).toEqual([]);
 });
-it("packages only the two built-in research sources and enforces release preflight", () => {
+it("does not bundle third-party research skill packs in electron-builder and enforces release preflight", () => {
 	const config = readFileSync(new URL("../../electron-builder.yml", import.meta.url), "utf8");
-	expect(config).toContain('from: "resources/research-skills/nature"');
-	expect(config).toContain('from: "resources/research-skills/scientific"');
+	expect(config).not.toContain('from: "resources/research-skills/nature"');
+	expect(config).not.toContain('from: "resources/research-skills/scientific"');
 	expect(config).not.toContain('from: "resources/research-skills/academic"');
 	expect(config).toContain('beforePack: "../../scripts/verify-desktop-release.cjs"');
 	expect(config).toContain('from: "bundled-preset"');

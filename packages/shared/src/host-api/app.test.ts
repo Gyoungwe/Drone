@@ -67,7 +67,9 @@ describe("AppContract", () => {
 			"hostPromptEvent",
 		]);
 		expect(channelOf(AppContract, "formalKnowledgeVault")).toBe("app:managedVaultRoot");
+		expect(channelOf(AppContract, "getResearchSkillStatus")).toBe("skillPacks:status");
 		expect(channelOf(AppContract, "checkResearchSkills")).toBe("skillPacks:check");
+		expect(channelOf(AppContract, "updateResearchSkills")).toBe("skillPacks:update");
 		expect(channelOf(AppContract, "restartForResearchSkills")).toBe("skillPacks:restart");
 		expect(channelOf(AppContract, "researchSkillUpdateEvent")).toBe("skillPacks:updateEvent");
 	});

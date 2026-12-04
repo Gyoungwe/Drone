@@ -5,16 +5,13 @@ import type {
 	SubagentPanelRun,
 	SubagentPanelSnapshot,
 } from "@drone/shared";
-import { discoverAgents } from "../tools/subagent";
-import type { SubagentPanelService } from "../tools/subagent/panel";
+import type { BotHostRuntime } from "../bots/host-runtime";
 
 /**
- * Host-facing subagent boundary.
- *
- * The panel runner remains responsible for session-scoped validation,
- * permission attribution and queueing.  This service only exposes the stable
- * operations consumed by desktop (and future hosts), so those adapters do not
- * need to reach through SessionService for subagent state.
+ * Compatibility subagent boundary during B2–B4 backend cutover (T783a).
+ * Panel dispatch is retired in favor of `@gyoungwe/pi-bots` (`/bot ask`, `subagent` tool);
+ * `listAvailable` and `listRuns` read from `@gyoungwe/pi-bots/store` so existing desktop UI stays green
+ * until T783b replaces the V2 UI surfaces.
  */
 export interface SubagentServicePort {
 	listAvailable(): Promise<SubagentInfo[]>;
@@ -26,36 +23,105 @@ export interface SubagentServicePort {
 
 export class SubagentService implements SubagentServicePort {
 	constructor(
-		private readonly panel: SubagentPanelService,
+		private readonly bots?: BotHostRuntime,
 		private readonly defaultCwd?: string,
-		private readonly discover: typeof discoverAgents = discoverAgents,
 	) {}
 
-	/** User-visible agents for the settings picker (project agents stay hidden). */
 	async listAvailable(): Promise<SubagentInfo[]> {
-		const agents = await this.discover(this.defaultCwd ?? process.cwd(), { projectTrusted: false });
-		return agents
-			.filter((agent) => agent.source !== "project")
-			.map(({ name, description, source }) => ({
-				name,
-				description,
-				source: source === "builtin" ? "builtin" : "user",
-			}));
+		if (!this.bots) return [];
+		try {
+			const roster = await this.bots.readRoster({ cwd: this.defaultCwd, projectTrusted: false });
+			return roster
+				.filter((bot) => bot.sourceKind !== "project")
+				.map((bot) => ({
+					name: bot.name,
+					description: bot.description,
+					source: bot.sourceKind === "bundled" ? "builtin" : "user",
+				}));
+		} catch {
+			return [];
+		}
 	}
 
-	listSession(sessionId: string): Promise<SubagentPanelSnapshot> {
-		return this.panel.listAgents(sessionId);
+	async listSession(sessionId: string): Promise<SubagentPanelSnapshot> {
+		const agents = await this.listAvailable();
+		const cwd = this.defaultCwd ?? process.cwd();
+		const agentDir = this.bots?.agentDir() ?? "";
+		return {
+			sessionId,
+			cwd,
+			agents: agents.map((a) => ({
+				name: a.name,
+				description: a.description,
+				source: a.source,
+				tools: [],
+				disabled: false,
+				mcpAccess: "none" as const,
+				trusted: true,
+			})),
+			maxConcurrent: 3,
+			projectTrusted: true,
+			userAgentsDir: agentDir ? `${agentDir}/agents` : "",
+			projectAgentsDir: `${cwd}/.pi/agents`,
+			readOnly: false,
+		};
 	}
 
-	dispatch(sessionId: string, input: SubagentDispatchInput): Promise<SubagentDispatchReceipt> {
-		return this.panel.dispatch(sessionId, input);
+	async dispatch(_sessionId: string, _input: SubagentDispatchInput): Promise<SubagentDispatchReceipt> {
+		throw new Error("subagent-panel-retired: use /bot ask <id> <prompt> or the subagent tool");
 	}
 
-	abort(runId: string): Promise<boolean> {
-		return Promise.resolve(this.panel.abort(runId));
+	async abort(_runId: string): Promise<boolean> {
+		return false;
 	}
 
-	listRuns(sessionId: string): Promise<SubagentPanelRun[]> {
-		return Promise.resolve(this.panel.listRuns(sessionId));
+	async listRuns(sessionId: string): Promise<SubagentPanelRun[]> {
+		if (!this.bots) return [];
+		try {
+			const store = await this.bots.store();
+			const records = store.listRunRecords({ parentSessionId: sessionId }, this.bots.agentDir());
+			return records.map((rec) => {
+				const startedAt = Date.parse(rec.startedAt) || Date.now();
+				return {
+					runId: rec.runId,
+					dispatchId: rec.rootRunId,
+					parentSessionId: rec.parentSessionId ?? sessionId,
+					agent: rec.to,
+					task: rec.task,
+					source: "user" as const,
+					cwd: rec.cwd,
+					requiredTools: [],
+					status:
+						rec.status === "completed"
+							? "done"
+							: rec.status === "failed"
+								? "error"
+								: rec.status === "aborted"
+									? "aborted"
+									: "running",
+					createdAt: startedAt,
+					startedAt,
+					...(rec.finishedAt ? { finishedAt: Date.parse(rec.finishedAt) || Date.now() } : {}),
+					...(rec.summary ? { content: rec.summary } : {}),
+					childSessionId: rec.sessionId,
+					attempt: rec.round,
+					followUp: false,
+					contextState: "none" as const,
+					pendingApprovalIds: [],
+					usage: {
+						input: 0,
+						output: 0,
+						cacheRead: 0,
+						cacheWrite: 0,
+						cost: 0,
+						totalTokens: { tokens: rec.tokenUsage },
+					},
+					artifactPaths: {},
+					exitCode: rec.status === "completed" ? 0 : rec.status === "running" ? undefined : 1,
+				};
+			});
+		} catch {
+			return [];
+		}
 	}
 }

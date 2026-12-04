@@ -42,3 +42,16 @@ export async function loadSummaryModel(): Promise<string> {
 export async function setSummaryModel(ref: ModelRef | null): Promise<string> {
 	return (await getPi().setSummaryModel(ref ? refKey(ref) : null)) ?? "";
 }
+
+/** pi-research web_search 默认搜索模型 */
+export const DEFAULT_SEARCH_MODEL = "deepseek/deepseek-flash";
+
+/** 搜索模型（settings.json 的 pi-research.searchModel）；"" = 回落默认 deepseek/deepseek-flash */
+export async function loadSearchModel(): Promise<string> {
+	return (await getPi().getSearchModel()) ?? "";
+}
+
+/** 写入并返回写后的值（provider/model 或 ""） */
+export async function setSearchModel(ref: ModelRef | null): Promise<string> {
+	return (await getPi().setSearchModel(ref ? refKey(ref) : null)) ?? "";
+}

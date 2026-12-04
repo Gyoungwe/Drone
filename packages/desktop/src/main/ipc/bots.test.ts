@@ -47,6 +47,7 @@ function service() {
 		remove: vi.fn(async () => true),
 		approve: vi.fn(async () => summary),
 		runs: vi.fn(async () => ({ runs: [], total: 0, offset: 0 })),
+		createFromProposal: vi.fn(async () => ({ ...summary, source: "user" as const, prompt: "p" })),
 	};
 }
 
@@ -85,24 +86,59 @@ describe("registerBotsIpc", () => {
 		await call("remove", event, "bot-1");
 		await call("approve", event, { id: "bot-1", digest: "a".repeat(64) });
 		await call("runs", event, { botId: "literature" });
+		await call("createFromProposal", event, {
+			draft: {
+				id: "bot-p1",
+				name: "Helper",
+				description: "",
+				tools: ["read"],
+				skills: [],
+				extensions: [],
+				memoryAccess: { project: "read", global: "off" },
+				permission: "ask",
+				calls: [],
+				body: "Help",
+			},
+			overwrite: false,
+		});
 		for (const method of Object.keys(bots) as Array<keyof typeof bots>)
 			expect(bots[method]).toHaveBeenCalledTimes(1);
 	});
+});
 
-	it("rejects confirmation and edits from anything but the application main frame", async () => {
+describe("registerBotsIpc main-frame protection", () => {
+	beforeEach(() => {
+		mocks.handlers.clear();
+		mocks.windows.clear();
+	});
+
+	it("rejects confirmation, edits, and createFromProposal from non-main frames", async () => {
 		const bots = service();
 		registerBotsIpc({ bots } as unknown as Pick<BackendServices, "bots">);
 		const event = mainFrameEvent();
 		const pluginFrame = { sender: event.sender, senderFrame: {} };
+		const draft = {
+			id: "bot-p1",
+			name: "Helper",
+			description: "",
+			tools: ["read"],
+			skills: [],
+			extensions: [],
+			memoryAccess: { project: "read", global: "off" },
+			permission: "ask",
+			calls: [],
+			body: "Help",
+		};
 		await expect(call("approve", pluginFrame, { id: "bot-1", digest: "a".repeat(64) })).rejects.toThrow(
 			/main frame/,
 		);
 		await expect(
 			call("save", { sender: {} }, { name: "x", description: "", prompt: "", tools: [] }),
 		).rejects.toThrow(/main frame/);
+		await expect(call("createFromProposal", pluginFrame, { draft })).rejects.toThrow(/main frame/);
 		expect(bots.approve).not.toHaveBeenCalled();
 		expect(bots.save).not.toHaveBeenCalled();
-		// Reading the roster is allowed from any renderer frame.
+		expect(bots.createFromProposal).not.toHaveBeenCalled();
 		await expect(call("list", pluginFrame, {})).resolves.toEqual([summary]);
 	});
 });

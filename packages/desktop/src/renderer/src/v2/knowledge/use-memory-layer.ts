@@ -1,4 +1,6 @@
-import type { MemoryEntryView } from "@drone/shared";
+import type { MemoryEntryView, MemorySourceQuery } from "@drone/shared";
+import { useCallback, useState } from "react";
+import { getPi } from "../../api";
 import { useMemoryPage } from "../../components/memory/use-memory-page";
 import { useSessionsStore } from "../../stores/sessions";
 import { useKnowledgeTarget } from "./memory-target";
@@ -20,7 +22,50 @@ export interface MemoryLayerData {
 export function matchesQuery(entry: MemoryEntryView, query: string): boolean {
 	const q = query.trim().toLowerCase();
 	if (!q) return true;
-	return `${entry.title} ${entry.description} ${entry.body}`.toLowerCase().includes(q);
+	const sourceText = (entry.sources ?? []).map((s) => `${s.kind} ${s.ref} ${s.label ?? ""}`).join(" ");
+	return `${entry.title} ${entry.description} ${entry.body} ${sourceText}`.toLowerCase().includes(q);
+}
+
+/** B4a：按来源反查记忆条目（`window.pi.memoryFindBySource`），仅在提交来源过滤时查询。 */
+export function useMemorySourceSearch(cwd: string | null) {
+	const [activeQuery, setActiveQuery] = useState<MemorySourceQuery | null>(null);
+	const [results, setResults] = useState<MemoryEntryView[] | null>(null);
+	const [loading, setLoading] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+
+	const search = useCallback(
+		async (query: MemorySourceQuery) => {
+			const ref = query.ref.trim();
+			if (!ref) {
+				setActiveQuery(null);
+				setResults(null);
+				setError(null);
+				return;
+			}
+			const normalized: MemorySourceQuery = query.kind ? { kind: query.kind, ref } : { ref };
+			setActiveQuery(normalized);
+			setLoading(true);
+			setError(null);
+			try {
+				const matched = await getPi().memoryFindBySource(cwd, normalized);
+				setResults(matched);
+			} catch (err) {
+				setError(err instanceof Error ? err.message : String(err));
+				setResults([]);
+			} finally {
+				setLoading(false);
+			}
+		},
+		[cwd],
+	);
+
+	const clear = useCallback(() => {
+		setActiveQuery(null);
+		setResults(null);
+		setError(null);
+	}, []);
+
+	return { activeQuery, results, loading, error, search, clear };
 }
 
 export function useMemoryLayer(): MemoryLayerData {

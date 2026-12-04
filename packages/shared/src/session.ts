@@ -1,4 +1,5 @@
 import type { AgentSessionEvent as PiAgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { BotProposalDetails } from "./host-api/bots";
 import type { ProgressDisplay } from "./progress-display";
 import type { RouteHint } from "./route-hint";
 import type { SkillInvocationDisplay } from "./skill-invocation";
@@ -21,17 +22,14 @@ export interface BackgroundSettings {
 	dim: number;
 }
 
-/** 应用 UI 状态持久化（重启恢复用，主进程写 userData/ui-state.json）：新会话复用上次的模型/思考级别；主题与背景设置 */
+/** 应用 UI 状态持久化（重启恢复用，主进程写 userData/ui-state.json）。 */
 export interface UiState {
 	currentModel: { provider: string; modelId: string } | null;
 	thinkingLevel: string;
 	theme: ThemeMode;
 	background: BackgroundSettings;
-	/** 中央状态动画开关（任务运行时对话区中央显示放大 orb，盖文字层之上 + 半透明遮罩压暗身后文字；与状态行小 orb 解耦；旧版本文件缺省为 false） */
 	centerOrbEnabled: boolean;
-	/** 界面语言：渲染进程经 UiStateSave 推给主进程/后端，决定 Agent 的回复语言规则与宿主文案 */
 	language?: "zh" | "en";
-	/** 桌面端偏好（P11）；缺省按 DEFAULT_DESKTOP_PREFS */
 	desktop?: import("./desktop-prefs").DesktopPrefs;
 }
 
@@ -47,22 +45,15 @@ export interface SessionMeta {
 	/** 会话文件路径（持久化会话）；内存会话为 undefined */
 	sessionFile?: string;
 	cwd: string;
-	/** 会话标题（用户设置或自动生成） */
 	name?: string;
 	modelLabel?: string;
-	/** 会话当前使用的模型（活跃会话才有值；未选择为 null） */
 	model?: SessionModelRef | null;
-	/** 会话当前思考级别（活跃会话才有值；未选择为 null） */
 	thinkingLevel?: string | null;
-	/** 是否仍在内存中活跃（否则是历史会话） */
 	active: boolean;
-	/** 只读会话（subagent 产物检视，spec §8.1）：禁用输入/fork/撤回/模型切换 */
 	readOnly?: boolean;
-	/** 消息条数（用于历史列表展示） */
+	botId?: string;
 	messageCount: number;
-	/** 创建时间（unix 毫秒） */
 	createdAt: number;
-	/** 最后活动时间（unix 毫秒，历史会话列表排序/分组用） */
 	modifiedAt?: number;
 }
 
@@ -85,18 +76,13 @@ export interface SessionToolCall {
 	blockIndex?: number;
 	id: string;
 	name: string;
-	/** 参数（JSON 字符串） */
 	args: string;
-	/** 执行输出 */
 	output: string;
-	/** unified patch（仅 edit 工具成功时从 toolResult.details.patch 提取；历史回放 diff 侧栏用） */
 	diff?: string;
-	/** 工具执行结束时刻（jsonl toolResult entry 的 timestamp；历史回放轮次计时用） */
 	endedAt?: number;
-	/** 工具开始执行时刻（历史回放推导：所属 assistant entry 的落盘时刻 = 模型输出结束、工具开始执行；
-	 * 无 entry 时间或推导结果不合理时缺省 → 不显示步骤时长） */
 	startedAt?: number;
 	isError: boolean;
+	details?: unknown;
 }
 
 /** 历史 user 消息（打开历史会话时回放用；不依赖 pi 内部类型） */
@@ -157,6 +143,12 @@ export type SessionMessage =
 			/** subagent 工具调用的结果（独立消息，不进工具卡折叠区） */
 			role: "subagent";
 			runs: SubagentRunData[];
+			timestamp: number;
+	  }
+	| {
+			/** B4b：bot_propose 提议卡片（custom entry `pi-bots:proposal`） */
+			role: "botProposal";
+			proposal: BotProposalDetails;
 			timestamp: number;
 	  };
 
@@ -220,6 +212,8 @@ export interface CreateSessionOptions {
 	provider?: string;
 	modelId?: string;
 	thinkingLevel?: string;
+	/** 新建会话时的初始 bot 身份（缺省 `main`；非 `main` 时创建后自动发送 `/bot use <id>`）。 */
+	initialBotId?: string;
 }
 
 /** 权限确认请求（由 backend 的 uiContext.confirm 桥接产生） */

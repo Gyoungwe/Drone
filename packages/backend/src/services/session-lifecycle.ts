@@ -1,7 +1,7 @@
 import type { SessionMeta } from "@drone/shared";
 import type { RegisteredSession, SessionRegistry } from "../session/registry";
 import type { SessionEngine } from "../session-engine/engine";
-import { isSubagentSessionPath } from "../tools/subagent";
+import { isSubagentSessionPath } from "../tools/subagent/runner";
 
 export interface SessionLifecycleCloseHooks {
 	/** Cleanup owned by the host before disposing the SDK session. */

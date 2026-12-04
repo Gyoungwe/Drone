@@ -1,22 +1,13 @@
-import type { BotRuntime } from "../bots/runtime";
-import { createDispatchSuggestion, type DispatchSuggest } from "./bot-dispatch";
 import type { DecisionPoint } from "./decision-point";
 
-/** What the landings read from the host, lazily (the host may still be under construction). */
-export interface DecisionLandingHost {
-	readonly bots: Pick<BotRuntime, "discover">;
-}
-
-/** The decision-model landing on the main bot; it only ever tightens the base. */
+/**
+ * Decision-model landings on the host.
+ * Bot dispatch suggestions now live in `@gyoungwe/drone-harness` (`router/bot-dispatch.ts`).
+ */
 export interface DecisionLandings {
-	readonly suggestDispatch: DispatchSuggest;
+	readonly point: DecisionPoint;
 }
 
-export function createDecisionLandings(point: DecisionPoint, host: DecisionLandingHost): DecisionLandings {
-	return {
-		suggestDispatch: createDispatchSuggestion({
-			point,
-			discover: (cwd) => host.bots.discover(cwd, { projectTrusted: false }),
-		}),
-	};
+export function createDecisionLandings(point: DecisionPoint): DecisionLandings {
+	return { point };
 }

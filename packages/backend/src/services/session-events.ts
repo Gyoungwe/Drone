@@ -10,7 +10,6 @@ import type { StreamGuard } from "../session/stream-guard";
 import type { SessionTraces } from "../session/traces";
 import { createEventPipeline, type Stage } from "../session-engine/event-pipeline";
 import { globalToolManifest } from "../tools/manifest";
-import type { SubagentPanelService } from "../tools/subagent";
 
 type EventHandler = (sessionId: string, event: SessionEvent) => void;
 
@@ -22,7 +21,6 @@ export interface SessionEventServiceDeps {
 	modelWait: ModelWaitMonitor;
 	traces: SessionTraces;
 	sessionTools: Map<string, SessionTools>;
-	subagentPanel: SubagentPanelService;
 	hasSession: (sessionId: string) => boolean;
 	abort: (sessionId: string) => Promise<void>;
 	log: {
@@ -114,7 +112,6 @@ export class SessionEventService {
 				name: "fanout",
 				failMode: "open",
 				run: (current, sid) => {
-					this.deps.subagentPanel.observe(sid, current);
 					for (const handler of this.handlers) {
 						try {
 							handler(sid, current);

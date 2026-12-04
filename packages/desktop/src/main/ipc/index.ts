@@ -26,6 +26,7 @@ import { registerDispatchIpc } from "./dispatch";
 import { registerExtensionCredentialsIpc } from "./extension-credentials";
 import { registerHandoffsIpc } from "./handoffs";
 import { registerInstitutionalIpc } from "./institutional";
+import { registerItemsIpc } from "./items";
 import { registerKnowledgeReadIpc } from "./knowledge-read";
 import { registerMcpIpc } from "./mcp";
 import { registerMemoryIpc } from "./memory";
@@ -77,6 +78,7 @@ export function registerIpc(backendServices: BackendServices): void {
 	registerBotsIpc(backendServices);
 	registerHandoffsIpc(backendServices, sendToRenderer);
 	registerDispatchIpc(backendServices, sendToRenderer);
+	registerItemsIpc(backendServices, sendToRenderer);
 	registerKnowledgeReadIpc(backendServices);
 	registerComputeIpc(backendServices, sendToRenderer);
 	registerPackagesIpc(backendServices);

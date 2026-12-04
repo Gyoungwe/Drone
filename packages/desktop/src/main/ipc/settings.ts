@@ -6,7 +6,40 @@ import type {
 	SubagentThinkingLevel,
 } from "@drone/shared";
 import { SettingsContract } from "@drone/shared";
+import { BrowserWindow } from "electron";
 import { bindContract, type ContractImplementation } from "./bind-contract";
+
+/** 设置写入、凭据与模型配置变更仅接受应用主窗口主框架调用（插件 webview 与副框架被拒）。 */
+const SETTINGS_MUTATIONS = new Set([
+	"saveApiKey",
+	"removeCredential",
+	"addCustomProvider",
+	"updateCustomProvider",
+	"removeCustomProvider",
+	"setProviderBaseUrl",
+	"testProvider",
+	"setModelHidden",
+	"setModelsHidden",
+	"setSubagentModel",
+	"setSubagentThinking",
+	"setBackgroundReviewerModel",
+	"setSummaryModel",
+	"setSearchModel",
+	"startProviderLogin",
+	"cancelProviderLogin",
+	"respondProviderLogin",
+]);
+
+function assertMainFrame(event: unknown, method: string): void {
+	const invokeEvent = event as { sender?: Electron.WebContents; senderFrame?: Electron.WebFrameMain | null };
+	if (
+		!invokeEvent.sender ||
+		!BrowserWindow.fromWebContents(invokeEvent.sender) ||
+		invokeEvent.senderFrame !== invokeEvent.sender.mainFrame
+	) {
+		throw new Error(`Settings ${method} requires the application main frame`);
+	}
+}
 
 /** 设置域：provider 设置 + MCP + 权限门控配置 + 项目信任应答 */
 export function registerSettingsIpc(
@@ -60,10 +93,16 @@ export function registerSettingsIpc(
 		setBackgroundReviewerModel: (enabled) => models.setBackgroundReviewerModel(enabled),
 		getSummaryModel: async () => (await models.getSummaryModel()) ?? null,
 		setSummaryModel: (modelRef) => models.setSummaryModel(modelRef),
+		getSearchModel: async () => (await models.getSearchModel()) ?? null,
+		setSearchModel: (modelRef) => models.setSearchModel(modelRef),
 		listSubagents: () => subagents.listAvailable(),
 		startProviderLogin: (loginId, providerId) => login.startLogin(loginId, providerId),
 		cancelProviderLogin: (loginId) => login.cancel(loginId),
 		respondProviderLogin: (loginId, promptId, value) => login.respond(loginId, promptId, value),
 	};
-	bindContract(SettingsContract, implementation);
+	bindContract(SettingsContract, implementation, {
+		beforeInvoke: (event, _contract, method) => {
+			if (SETTINGS_MUTATIONS.has(method)) assertMainFrame(event, method);
+		},
+	});
 }

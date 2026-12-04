@@ -181,6 +181,7 @@ export {
 	runRnaseqFixture,
 } from "./services/execution-route";
 export { InstitutionalService, type InstitutionalServicePort } from "./services/institutional";
+export { ItemsService, type ItemsServicePort } from "./services/items";
 export {
 	isNpmSpawnEnoent,
 	NPM_NOT_FOUND_SENTINEL,
@@ -219,30 +220,3 @@ export {
 	type StorageSensitivity,
 	type StorageState,
 } from "./storage/registry";
-export { makeShowImageTool, resolveShowImagePath, type ShowImageDetails } from "./tools/show-image";
-export {
-	buildSshArgs,
-	makeSshTool,
-	resolveSshKeyPath,
-	runLocalSsh,
-	type SshApproval,
-	type SshRunner,
-	type SshRunnerOptions,
-	type SshRunnerResult,
-	type SshToolDetails,
-	type SshToolOptions,
-	type SshToolParams,
-} from "./tools/ssh";
-export { makeTodoReminderExtension } from "./tools/todo-reminder";
-export {
-	assertPublicUrl,
-	type Cidr,
-	FAKE_IP_CIDR,
-	htmlToText,
-	ipInCidr,
-	isPublicIp,
-	makeWebFetchTool,
-	parseCidr,
-	type WebFetchDetails,
-	type WebFetchOptions,
-} from "./tools/webfetch";

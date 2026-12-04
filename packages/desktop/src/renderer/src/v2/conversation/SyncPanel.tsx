@@ -1,8 +1,12 @@
 import { basenameOf, type DeliveredFile, localResourceHref } from "@drone/shared";
 import { type ReactNode, useEffect, useMemo, useRef } from "react";
 import { useT } from "../../i18n";
+import { useSessionsStore } from "../../stores/sessions";
+import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
+import { ChainTrajectorySection } from "./ChainTrajectorySection";
 import { ContextView } from "./ContextView";
+import { extractChainNodesFromRuns } from "./chain-trajectory";
 import { ProgressList } from "./PaneProgress";
 import { Fold, FoldersTree } from "./PaneSections";
 import { outputFolders } from "./pane-model";
@@ -70,6 +74,87 @@ function TraceArtifacts({ files, cwd }: { files: readonly DeliveredFile[]; cwd: 
 	);
 }
 
+function useSessionChainNodes(run: RunModel | null) {
+	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
+	const transcript = useTranscriptStore((s) => selectTranscript(s, activeSessionId));
+	return useMemo(() => {
+		const msgRuns = transcript.messages.flatMap((m) => (m.kind === "subagent" ? m.runs : []));
+		const streamRuns = transcript.streaming?.subagentRuns ?? [];
+		return extractChainNodesFromRuns([...msgRuns, ...streamRuns], run?.chain ?? []);
+	}, [transcript.messages, transcript.streaming, run?.chain]);
+}
+
+function TraceFolds(props: {
+	run: RunModel | null;
+	focused: string | null;
+	onToggleStep: (stepId: string, open: boolean) => void;
+	renderers?: Partial<Record<StepKind, StepDetailRenderer>>;
+	itemRef: (id: string) => (el: HTMLLIElement | null) => void;
+	follow: ReactNode;
+	view: SyncPanelView;
+	turnArtifacts: readonly DeliveredFile[];
+	ctx: ReturnType<typeof usePaneContext>;
+	chainNodes: ReturnType<typeof useSessionChainNodes>;
+}) {
+	const t = useT();
+	const { ctx, chainNodes, view, turnArtifacts } = props;
+	return (
+		<>
+			<Fold title={t("message.v2.panel.progress")} tool={props.follow} testId="v2-pane-progress">
+				<ProgressList
+					todos={ctx.todos}
+					run={props.run}
+					focused={props.focused}
+					onToggleStep={props.onToggleStep}
+					renderers={props.renderers}
+					itemRef={props.itemRef}
+					empty={t("message.v2.panel.noSteps")}
+				/>
+			</Fold>
+			{chainNodes.length > 0 && (
+				<Fold
+					title={t("message.v2.panel.chainTitle")}
+					tool={<span className="v2-art-count">{chainNodes.length}</span>}
+					testId="v2-pane-chain"
+				>
+					<ChainTrajectorySection nodes={chainNodes} />
+				</Fold>
+			)}
+			{ctx.filteredEvents.length > 0 && (
+				<Fold
+					title={t("message.v2.panel.filteredEvents")}
+					tool={
+						<span className="v2-art-count">
+							{t("message.v2.panel.filteredCount", { count: ctx.filteredEvents.length })}
+						</span>
+					}
+					testId="v2-pane-filtered"
+				>
+					<ul className="v2-trace-list">
+						{ctx.filteredEvents.map((ev, idx) => (
+							// biome-ignore lint/suspicious/noArrayIndexKey: filtered event list is append-only
+							<li key={idx}>• {ev}</li>
+						))}
+					</ul>
+				</Fold>
+			)}
+			{view === "trace" && (
+				<Fold
+					title={t("message.v2.deliverables.title")}
+					tool={
+						<span className="v2-art-count">
+							{t("message.v2.deliverables.count", { count: turnArtifacts.length })}
+						</span>
+					}
+					testId="v2-pane-artifacts"
+				>
+					<TraceArtifacts files={turnArtifacts} cwd={ctx.cwd} />
+				</Fold>
+			)}
+		</>
+	);
+}
+
 /**
  * 右侧「边栏」：按页签分「执行轨迹」（步骤、已静默过滤的系统事件、本轮交付产物）
  * 与「文件与上下文」（工作目录、上下文占用与分项）。
@@ -86,6 +171,7 @@ export function SyncPanel({
 	const t = useT();
 	const ctx = usePaneContext();
 	const steps = run?.steps ?? [];
+	const chainNodes = useSessionChainNodes(run);
 	const running = run?.state === "running" || run?.state === "waiting";
 	const live = steps.findLast((s) => s.status === "active")?.id ?? null;
 	const focused = autoSync ? (live ?? focusedStepId) : focusedStepId;
@@ -111,50 +197,18 @@ export function SyncPanel({
 			aria-label={t("message.v2.panel.title")}
 		>
 			{showTrace && (
-				<>
-					<Fold title={t("message.v2.panel.progress")} tool={follow} testId="v2-pane-progress">
-						<ProgressList
-							todos={ctx.todos}
-							run={run}
-							focused={focused}
-							onToggleStep={onToggleStep}
-							renderers={renderers}
-							itemRef={itemRef}
-							empty={t("message.v2.panel.noSteps")}
-						/>
-					</Fold>
-					{ctx.filteredEvents.length > 0 && (
-						<Fold
-							title={t("message.v2.panel.filteredEvents")}
-							tool={
-								<span className="v2-art-count">
-									{t("message.v2.panel.filteredCount", { count: ctx.filteredEvents.length })}
-								</span>
-							}
-							testId="v2-pane-filtered"
-						>
-							<ul className="v2-trace-list">
-								{ctx.filteredEvents.map((ev, idx) => (
-									// biome-ignore lint/suspicious/noArrayIndexKey: filtered event list is append-only
-									<li key={idx}>• {ev}</li>
-								))}
-							</ul>
-						</Fold>
-					)}
-					{view === "trace" && (
-						<Fold
-							title={t("message.v2.deliverables.title")}
-							tool={
-								<span className="v2-art-count">
-									{t("message.v2.deliverables.count", { count: turnArtifacts.length })}
-								</span>
-							}
-							testId="v2-pane-artifacts"
-						>
-							<TraceArtifacts files={turnArtifacts} cwd={ctx.cwd} />
-						</Fold>
-					)}
-				</>
+				<TraceFolds
+					run={run}
+					focused={focused}
+					onToggleStep={onToggleStep}
+					renderers={renderers}
+					itemRef={itemRef}
+					follow={follow}
+					view={view}
+					turnArtifacts={turnArtifacts}
+					ctx={ctx}
+					chainNodes={chainNodes}
+				/>
 			)}
 			{showContext && (
 				<>

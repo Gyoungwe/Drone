@@ -1,11 +1,14 @@
 import { join } from "node:path";
 import type { ComputeHost, ComputeSshConfigHost, DroneRuntime } from "@drone/shared";
 import { createDefaultComputeExecutor } from "./compute/default-executor";
+import type { SshHostEntry } from "./compute/ssh-host-config";
 import type { DecisionModelServicePort } from "./decisions/decision-point";
 import type { DiagnosticsServicePort } from "./diagnostics";
 import { startHostDispatch } from "./dispatch/host";
+import { WaitRelayService } from "./dispatch/wait-relay";
 import { attachInquiryHostComposition, attachLocalExecutionRecorder } from "./inquiry-host-composition";
 import type { McpServicePort } from "./mcp/service";
+import { dailyWorkspaceDir } from "./memory/placement";
 import { MemoryStore } from "./memory/store";
 import { canonicalProjectId } from "./project-id";
 import { createDroneRuntime } from "./runtime";
@@ -18,6 +21,7 @@ import {
 	createComputeServiceAdapter,
 } from "./services/compute-adapter";
 import type { InstitutionalServicePort } from "./services/institutional";
+import { ItemsService, type ItemsServicePort } from "./services/items";
 import { createMemoryServicePort, type MemoryServicePort } from "./services/memory-port";
 import {
 	type BackgroundJobsServicePort,
@@ -38,7 +42,6 @@ import type { LoginServicePort } from "./settings/login";
 import type { ModelSettingsServicePort } from "./settings/models";
 import type { SettingsServicePort } from "./settings/settings";
 import { droneDir, migrateDronePrivateFiles } from "./storage/drone-dir";
-import type { SshHostEntry } from "./tools/ssh";
 import { applyStoredZoteroLocalKey } from "./zotero/local-write";
 
 export type { MemoryServicePort } from "./services/memory-port";
@@ -82,6 +85,8 @@ export interface BackendServices {
 	subagents: SubagentServicePort;
 	/** Bot roster, definitions, confirmation and run index (renderer Bots page only). */
 	bots: BotServicePort;
+	/** B3 Research Items & Waits (reads from @gyoungwe/pi-bots/store, answers via /item answer). */
+	items: ItemsServicePort;
 	/** Project trust store and interactive trust gate. */
 	projectTrust: ProjectTrustService;
 	/** Long-running remote compute jobs, persisted independently from sessions. */
@@ -210,7 +215,84 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		runtime.compute = { service: compute, adapter: computeAdapter };
 	}
 	void computeAdapter.init?.();
-	const dispatch = startHostDispatch(sessions, runtime, options);
+	const items = new ItemsService({
+		bots: sessions.bots,
+		sendAnswerCommand: async (item, command) => {
+			const existing = item.linkedSessions
+				.map((id) => sessions.registry.get(id))
+				.find((entry) => entry && !entry.readOnly);
+			if (existing) {
+				await sessions.prompt(existing.session.sessionId, command);
+				return;
+			}
+			const cwd = options.defaultCwd ?? dailyWorkspaceDir();
+			const created = await sessions.createSession({ cwd });
+			try {
+				await sessions.prompt(created.sessionId, command);
+			} finally {
+				await sessions.closeSession(created.sessionId).catch(() => undefined);
+			}
+		},
+	});
+	const waitRelay = new WaitRelayService({
+		bots: sessions.bots,
+		broadcastEvent: (topic, payload) => sessions.broadcastPiBotsEvent(topic, payload),
+		wakeBot: async (wait) => {
+			const cwd = options.defaultCwd ?? dailyWorkspaceDir();
+			const created = await sessions.createSession({ cwd });
+			try {
+				await sessions.prompt(created.sessionId, `/bot run ${wait.botId} --source schedule ${wait.prompt}`);
+			} finally {
+				await sessions.closeSession(created.sessionId).catch(() => undefined);
+			}
+		},
+	});
+	sessions.onPiBotsWaitChanged = (payload) => {
+		void waitRelay.refresh();
+		items.notify({
+			reason: "wait-changed",
+			...(typeof payload.waitId === "string" ? { waitId: payload.waitId } : {}),
+		});
+	};
+	sessions.onPiBotsWaitTriggered = (payload) => {
+		items.notify({
+			reason: "wait-triggered",
+			...(typeof payload.waitId === "string" ? { waitId: payload.waitId } : {}),
+		});
+	};
+	sessions.onPiBotsItemAnswered = (payload) => {
+		items.notify({
+			reason: "item-answered",
+			...(typeof payload.itemId === "string" ? { itemId: payload.itemId } : {}),
+		});
+	};
+	const detachComputeWaits = compute.onEvent((event) => {
+		if (
+			event.type === "status" &&
+			event.status &&
+			["succeeded", "failed", "cancelled"].includes(event.status)
+		) {
+			void waitRelay.emitInternalEvent("compute.job_finished", {
+				jobId: event.jobId,
+				status: event.status,
+			});
+		}
+	});
+	if (options.dailyDiscovery !== false) void waitRelay.refresh();
+	let botService!: BotService;
+	const dispatch = startHostDispatch(sessions, runtime, {
+		...options,
+		handoffs: {
+			get: (id) => botService.handoffs.get(id),
+			markHandled: (id) => botService.handoffs.markHandled(id),
+		},
+	});
+	botService = new BotService(
+		sessions.bots,
+		sessions.models,
+		dispatch,
+		(cwd) => sessions.projectTrust.store.get(cwd) ?? options.projectTrust === false,
+	);
 	return {
 		extensionCredentials: sessions.harness.credentials,
 		knowledgeRead: sessions.harness.knowledge,
@@ -230,7 +312,8 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		zotero: sessions.zotero,
 		institutional: sessions.institutional,
 		subagents: sessions.subagents,
-		bots: new BotService(sessions.bots, sessions.models, dispatch),
+		bots: botService,
+		items,
 		projectTrust: sessions.projectTrust,
 		compute,
 		backgroundJobs,
@@ -238,6 +321,8 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		memory: createMemoryServicePort(memory, sessions.harness.piCore),
 		computeAdapter,
 		dispose: async () => {
+			waitRelay.stop();
+			detachComputeWaits();
 			detachInquiryComputeEvents();
 			await sessions.dispose();
 			await compute.dispose();

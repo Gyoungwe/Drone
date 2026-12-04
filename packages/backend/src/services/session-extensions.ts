@@ -29,7 +29,6 @@ export class SessionExtensionsService {
 			permissionGates: this.host.options.permissionGates,
 			permissionExtension: this.host.options.permissionExtension,
 			subagentPreferBuiltin: this.host.options.subagentPreferBuiltin,
-			webFetch: this.host.options.webFetch,
 			tools: this.host.options.tools,
 			customTools: this.host.options.customTools,
 			desktopIntegration: this.host.options.desktopIntegration,

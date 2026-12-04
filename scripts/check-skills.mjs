@@ -30,17 +30,19 @@ import { isMainModule } from "./is-main-module.mjs";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const DOMAINS_FILE = join(ROOT, "packages/harness/src/router/domains.ts");
 /** Host-owned skills. Vendored extension skills are release copies: the extension repository checks them. */
-const DEFAULT_SKILL_ROOTS = [
-	"packages/desktop/resources/skills",
-	"packages/desktop/resources/bots/playbooks",
+const DEFAULT_SKILL_ROOTS = ["packages/desktop/resources/skills", "packages/harness/skills"];
+const DEFAULT_TOOL_ROOTS = [
+	"packages",
+	"vendor/plugins",
+	"packages/desktop/extension-packages/node_modules/@gyoungwe",
 ];
-const DEFAULT_TOOL_ROOTS = ["packages", "vendor/plugins"];
 /** Pi built-ins with an underscore (others never look like a tool reference here). */
 const PI_BUILTIN_TOOLS = ["tool_search", "apply_patch"];
 /** `name: "x_y"` in a tool definition, or a `…TOOL… = "x_y"` constant that one refers to. */
 const TOOL_NAME_LITERAL =
 	/\bname:\s*["'`]([a-z][a-z0-9]*_[a-z0-9_]+)["'`]|\b[A-Z0-9_]*TOOL[A-Z0-9_]*\s*=\s*["'`]([a-z][a-z0-9]*_[a-z0-9_]+)["'`]/g;
 const CODE_EXT = new Set([".ts", ".mts", ".js", ".mjs", ".cjs"]);
+const TEST_FILE = /\.(?:test|spec)\.[^/\\]+$/u;
 const SKIP_DIRS = new Set(["node_modules", ".git", "out", "coverage", "test", "tests", "__tests__"]);
 
 function walk(dir, visit) {
@@ -68,7 +70,7 @@ export function collectTools(roots) {
 	const tools = new Set(PI_BUILTIN_TOOLS);
 	for (const root of roots)
 		walk(root, (file) => {
-			if (!CODE_EXT.has(extname(file)) || file.endsWith(".d.ts")) return;
+			if (!CODE_EXT.has(extname(file)) || file.endsWith(".d.ts") || TEST_FILE.test(file)) return;
 			for (const match of readFileSync(file, "utf8").matchAll(TOOL_NAME_LITERAL))
 				tools.add(match[1] ?? match[2]);
 		});

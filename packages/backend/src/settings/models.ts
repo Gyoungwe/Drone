@@ -1,5 +1,7 @@
+import { dirname } from "node:path";
 import type { ModelPrefs, SubagentThinkingLevel } from "@drone/shared";
 import { ModelPrefsService } from "./model-prefs";
+import { readSearchModel, writeSearchModel } from "./search-model";
 
 /**
  * Model settings domain service.
@@ -18,14 +20,18 @@ export interface ModelSettingsServicePort {
 	setBackgroundReviewerModel(enabled: boolean): Promise<ModelPrefs>;
 	setSummaryModel(modelRef: string | null): Promise<string | null>;
 	getSummaryModel(): Promise<string | undefined>;
+	getSearchModel(): Promise<string | null>;
+	setSearchModel(modelRef: string | null): Promise<string | null>;
 	getSubagentThinking(agent: string): Promise<SubagentThinkingLevel | undefined>;
 }
 
 export class ModelSettingsService implements ModelSettingsServicePort {
 	private readonly prefs: ModelPrefsService;
+	private readonly agentDir: string;
 
-	constructor(configPath: string) {
+	constructor(configPath: string, agentDir?: string) {
 		this.prefs = new ModelPrefsService(configPath);
+		this.agentDir = agentDir ?? dirname(dirname(configPath));
 	}
 
 	getPrefs(): Promise<ModelPrefs> {
@@ -66,5 +72,13 @@ export class ModelSettingsService implements ModelSettingsServicePort {
 
 	getSummaryModel(): Promise<string | undefined> {
 		return this.prefs.getSummaryModel();
+	}
+
+	getSearchModel(): Promise<string | null> {
+		return readSearchModel(this.agentDir);
+	}
+
+	setSearchModel(modelRef: string | null): Promise<string | null> {
+		return writeSearchModel(this.agentDir, modelRef);
 	}
 }

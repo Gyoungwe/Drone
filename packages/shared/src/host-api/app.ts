@@ -178,7 +178,12 @@ export const AppContract = defineDomain("app", {
 		checkForUpdates: { args: Type.Tuple([]), result: Type.Void() },
 		downloadUpdate: { args: Type.Tuple([]), result: Type.Void() },
 		installUpdate: { args: Type.Tuple([]), result: Type.Void() },
+		getResearchSkillStatus: {
+			args: Type.Tuple([]),
+			result: Type.Unsafe<ResearchSkillUpdateState>({ type: "object" }),
+		},
 		checkResearchSkills: { args: Type.Tuple([]), result: Type.Void() },
+		updateResearchSkills: { args: Type.Tuple([]), result: Type.Void() },
 		restartForResearchSkills: { args: Type.Tuple([]), result: Type.Void() },
 		listSkillRepositories: { args: Type.Tuple([]), result: SkillRepositoryListSchema },
 		previewSkillUrl: {
@@ -223,7 +228,9 @@ export const AppContract = defineDomain("app", {
 	},
 	channels: {
 		formalKnowledgeVault: "app:managedVaultRoot",
+		getResearchSkillStatus: "skillPacks:status",
 		checkResearchSkills: "skillPacks:check",
+		updateResearchSkills: "skillPacks:update",
 		restartForResearchSkills: "skillPacks:restart",
 		researchSkillUpdateEvent: "skillPacks:updateEvent",
 	},
@@ -290,8 +297,12 @@ export interface AppApi {
 	installUpdate(): Promise<void>;
 	/** 订阅更新状态（checking/available/downloading/downloaded/error）；返回取消函数 */
 	onUpdateEvent(cb: (state: UpdateState) => void): () => void;
+	/** 读取官方 Nature/Scientific 技能包当前本地安装状态（不联网） */
+	getResearchSkillStatus(): Promise<ResearchSkillUpdateState>;
 	/** 用户显式检查内置 Nature/Scientific 技能包更新；状态经事件推送 */
 	checkResearchSkills(): Promise<void>;
+	/** 用户显式下载并安装/更新 Nature/Scientific 技能包至 Pi 原生 skills 目录 */
+	updateResearchSkills(): Promise<void>;
 	/** 重启应用以载入已安装的研究技能包 */
 	restartForResearchSkills(): Promise<void>;
 	/** 订阅内置研究技能更新状态 */

@@ -2,7 +2,6 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import type { BotEntry } from "../src/bots/catalog";
 import { type DispatchHost, type DispatchRunInput, HostDispatcher } from "../src/dispatch/dispatcher";
 import { DISPATCH_FILE, DispatchStore, type NewTask } from "../src/dispatch/store";
 import { withNativeSubagentSlot } from "../src/tools/subagent/slots";
@@ -15,23 +14,15 @@ afterEach(() => {
 	for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
 
-const shipped = (id: string): BotEntry => ({
+const shipped = (id: string): DispatchBotDescriptor => ({
+	id,
 	name: id,
-	description: "",
-	tools: ["read"],
-	systemPrompt: "",
-	source: "builtin",
-	path: `/defs/${id}.md`,
-	bot: {
-		id,
-		state: "ready",
-		issues: [],
-		approval: "builtin",
-		digest: "d".repeat(64),
-		confirmedBefore: false,
-		main: false,
-		overridesBuiltin: false,
-	},
+	enabled: true,
+	bundled: true,
+	bundledVerified: true,
+	idDerived: false,
+	sourcePath: `/defs/${id}.md`,
+	sha256: "d".repeat(64),
 });
 
 async function setup() {

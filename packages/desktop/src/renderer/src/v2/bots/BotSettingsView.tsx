@@ -7,6 +7,7 @@ import { useT } from "../../i18n";
 import { type BotRow, useBotsStore } from "../../stores/bots";
 import { useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
+import { startBotSession } from "../bot-session";
 import { askConfirm } from "../confirm-store";
 import { WorkbenchShell } from "../shell/WorkbenchShell";
 import "../settings/settings.css";
@@ -31,10 +32,12 @@ function DetailHeader({
 	detail,
 	readOnly,
 	onToggle,
+	onStartChat,
 }: {
 	detail: BotDetail;
 	readOnly: boolean;
 	onToggle: (on: boolean) => void;
+	onStartChat: () => void;
 }) {
 	const t = useT();
 	return (
@@ -47,6 +50,16 @@ function DetailHeader({
 				</div>
 				<div className="v2-bot-role">{detail.description}</div>
 			</div>
+			{detail.enabled && detail.state !== "invalid" && detail.state !== "conflict" && (
+				<button
+					type="button"
+					className="v2-bot-btn is-primary"
+					onClick={onStartChat}
+					data-testid="v2-bot-new-chat"
+				>
+					{t("bots.v2.newChat")}
+				</button>
+			)}
 			<span className="v2-bot-switch" title={detail.main ? t("bots.v2.mainCannotDisable") : undefined}>
 				{detail.enabled ? t("bots.v2.enabled") : t("bots.v2.disabled")}
 				<Switch
@@ -117,7 +130,12 @@ function DetailPane({ row, cwd }: { row: BotRow; cwd: string | null }) {
 	return (
 		<main className="v2-bot-main" data-testid="v2-bot-detail">
 			<div className="v2-bot-col">
-				<DetailHeader detail={detail} readOnly={readOnly} onToggle={(enabled) => void save({ enabled })} />
+				<DetailHeader
+					detail={detail}
+					readOnly={readOnly}
+					onToggle={(enabled) => void save({ enabled })}
+					onStartChat={() => void startBotSession(detail.id, cwd)}
+				/>
 				<ApproveBar row={row} onDone={reload} />
 				{mode !== "editable" && (
 					<p className="v2-bot-note">

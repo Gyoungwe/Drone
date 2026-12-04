@@ -1,9 +1,11 @@
-import type { TurnTiming } from "@drone/shared";
+import { parseBotProposalDetails, type TurnTiming } from "@drone/shared";
 import { useT } from "../../i18n";
 import { formatDuration } from "../../lib/format";
 import { useBotsStore } from "../../stores/bots";
 import { useSessionsStore } from "../../stores/sessions";
 import type { UIToolCall } from "../../stores/transcript";
+import { resolveSessionBot } from "../../v2/bot-session";
+import { BotProposalCard } from "../../v2/conversation/BotProposalCard";
 import { BotAvatar, resolveBotAvatar } from "../bots/BotAvatar";
 import { Markdown } from "./Markdown";
 import { MetaGroup, type MetaItem } from "./MetaGroup";
@@ -34,7 +36,13 @@ export function AssistantMessage({
 }) {
 	const t = useT();
 	const model = useSessionsStore((s) => s.currentModel);
-	const mainBot = useBotsStore((s) => s.rows.find((row) => row.bot.main)?.bot);
+	const sessionBotId = useSessionsStore(
+		(s) => s.sessions?.find((x) => x.sessionId === s.activeSessionId)?.botId,
+	);
+	const botRows = useBotsStore((s) => s.rows ?? []);
+	const mainBot = botRows.find((row) => row.bot.main)?.bot;
+	const activeBot = resolveSessionBot(sessionBotId, botRows);
+	const displayBot = activeBot ?? mainBot;
 	const items: MetaItem[] = [];
 	if (!metaInGroup && (thinking || tools.length > 0)) items.push({ thinking, tools });
 	const steps = turnStepCount ?? tools.length + (thinking ? 1 : 0);
@@ -45,9 +53,13 @@ export function AssistantMessage({
 					count: steps,
 				})
 			: t("message.stepsSummary", { count: steps });
-	const botLabel = mainBot?.name ?? t("message.assistant");
+	const botLabel = displayBot?.name ?? t("message.assistant");
 	const modelLabel = model?.modelId;
 
+	const proposals = tools
+		.filter((tool) => tool.name === "bot_propose")
+		.map((tool) => parseBotProposalDetails(tool.details))
+		.filter((item): item is NonNullable<typeof item> => item !== null);
 	return (
 		<div className="flex flex-col gap-2">
 			<div
@@ -55,8 +67,8 @@ export function AssistantMessage({
 				data-testid="assistant-header"
 			>
 				<div className="flex min-w-0 items-center gap-2">
-					{mainBot ? (
-						<BotAvatar kind={resolveBotAvatar(mainBot.avatar, mainBot.name)} size={24} />
+					{displayBot ? (
+						<BotAvatar kind={resolveBotAvatar(displayBot.avatar, displayBot.name)} size={24} />
 					) : (
 						<span
 							className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-ink text-[10px] text-on-ink"
@@ -80,6 +92,9 @@ export function AssistantMessage({
 				</div>
 			)}
 			{items.length > 0 && <MetaGroup items={items} working={Boolean(streaming) && !text} />}
+			{proposals.map((proposal) => (
+				<BotProposalCard key={`${proposal.draft.id}:${proposal.targetPath}`} details={proposal} />
+			))}
 			{text && <Markdown text={text} streaming={streaming} />}
 			{streaming && !text && !thinking && tools.length === 0 && (
 				<div className="flex items-center gap-1 text-ink-faint">

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { ProviderInfo } from "@drone/shared";
 import { describe, expect, it } from "vitest";
-import { parseRef, refKey } from "./default-models";
+import { DEFAULT_SEARCH_MODEL, parseRef, refKey } from "./default-models";
 import { providerStatus } from "./ProviderRow";
 import { resolveSettingsTab } from "./settings-tabs";
 import { applyV2Prefs, DEFAULT_V2_PREFS, parseV2Prefs } from "./v2-prefs";
@@ -57,5 +57,6 @@ describe("model refs", () => {
 		expect(refKey({ provider: "deepseek", modelId: "v4/flash" })).toBe("deepseek/v4/flash");
 		expect(parseRef("deepseek/v4/flash")).toEqual({ provider: "deepseek", modelId: "v4/flash" });
 		expect(parseRef("")).toBeNull();
+		expect(DEFAULT_SEARCH_MODEL).toBe("deepseek/deepseek-flash");
 	});
 });

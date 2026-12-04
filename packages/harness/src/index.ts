@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { registerCandidateAdopt, registerHarnessAgentsDir } from "./bots/index.ts";
 import { registerChannelExtension } from "./channel/index.ts";
 import { registerCloudflareAsk } from "./cloudflare/index.ts";
 import { registerDeliverFiles } from "./deliver-files/index.ts";
@@ -12,6 +13,14 @@ import { registerRouter } from "./router/extension.ts";
 import { registerTurnContext } from "./turn-context/index.ts";
 import { resolvePackageHarnessUnits } from "./units.ts";
 
+export {
+	AGENTS_DIRS_EVENT,
+	CANDIDATE_ADOPT_EVENT,
+	HARNESS_AGENTS_DIR,
+	PROTECTED_BOT_IDS,
+	registerCandidateAdopt,
+	registerHarnessAgentsDir,
+} from "./bots/index.ts";
 export { registerChannelExtension } from "./channel/index.ts";
 export { registerCloudflareAsk } from "./cloudflare/index.ts";
 export {
@@ -93,6 +102,8 @@ export default function droneHarness(pi: ExtensionAPI): void {
 	if (units.cloudflare) registerCloudflareAsk(pi);
 	if (units.channel) registerChannelExtension(pi);
 	if (units.evap) registerEvapExtension(pi);
+	registerHarnessAgentsDir(pi);
+	registerCandidateAdopt(pi);
 	// Security invariant: permissions guard is always registered and never disabled via DRONE_HARNESS_DISABLE.
 	registerPermissions(pi);
 }

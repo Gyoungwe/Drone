@@ -5,10 +5,11 @@ import { droneDir } from "../storage/drone-dir";
 import type { KeyProtector } from "../storage/host-signing-key";
 import { type BundledExtensionPackage, readBundledExtensions } from "./bundled";
 import { HostCredentialVault } from "./credential-vault";
-import type { BotIdentity, HarnessDeps } from "./harness";
+import type { HarnessDeps } from "./harness";
 import { HostEventHub } from "./host-events";
 import { KnowledgeReader } from "./knowledge-reader";
 import { MemoryReceiptLedger } from "./memory-receipts";
+import { PiBotsStoreLoader } from "./pi-bots-store";
 import { PiCoreLibraryLoader } from "./pi-core-library";
 import { TaskAuthorizations } from "./task-authorization";
 
@@ -39,6 +40,8 @@ export class HarnessHost {
 	readonly knowledge: KnowledgeReader;
 	/** pi-core's memory library (V2 记忆栏, memory receipts). */
 	readonly piCore = new PiCoreLibraryLoader(() => this.bundled().find((pkg) => pkg.key === "pi-core"));
+	/** pi-bots read-only store subpath (roster, handoffs, runs, items, waits). */
+	readonly piBots = new PiBotsStoreLoader(() => this.bundled().find((pkg) => pkg.key === "pi-bots"));
 	private readonly receipts: MemoryReceiptLedger;
 	private tools: readonly ToolDefinition[] = [];
 	private packages: BundledExtensionPackage[] | undefined;
@@ -64,13 +67,12 @@ export class HarnessHost {
 		this.tools = tools;
 	}
 
-	deps(botIdentity?: (sessionId: string) => BotIdentity | undefined): HarnessDeps {
+	deps(): HarnessDeps {
 		return {
 			credentials: this.credentials,
 			authorizations: this.authorizations,
 			hostEvents: this.hostEvents,
 			tools: this.tools,
-			...(botIdentity ? { botIdentity } : {}),
 			onMemoryChanged: (sessionId, cwd, change) => {
 				void this.receipts
 					.record(sessionId, cwd, change)

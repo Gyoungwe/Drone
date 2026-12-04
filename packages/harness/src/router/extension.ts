@@ -9,6 +9,7 @@ import type {
 import { Type } from "typebox";
 import { classifyTurn, createJev } from "../models/jev.ts";
 import { DEFAULT_JEV_THRESHOLD, type ModelSettings, resolveModelSettings } from "../models/settings.ts";
+import { botDispatchSuggestion } from "./bot-dispatch.ts";
 import { diagnosticLines } from "./classify.ts";
 import { type RouterOptions, residentSkillNames, resolveRouterConfig } from "./config.ts";
 import { domainById } from "./domains.ts";
@@ -112,7 +113,11 @@ async function beforeAgentStart(
 		named: turn.namedNames,
 	});
 	if (!turn.hint) return undefined;
-	const content = hintText(domainsOf(turn.hint.domains), turn.hint.expanded);
+	const baseContent = hintText(domainsOf(turn.hint.domains), turn.hint.expanded);
+	const confidence =
+		typeof turn.hint.details.confidence === "number" ? turn.hint.details.confidence : undefined;
+	const botSuggestion = botDispatchSuggestion(turn.hint.domains, confidence);
+	const content = botSuggestion ? `${baseContent}\n${botSuggestion}` : baseContent;
 	return { message: { customType: HINT_MESSAGE, content, display: false, details: turn.hint.details } };
 }
 

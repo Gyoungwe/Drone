@@ -8,6 +8,7 @@ import {
 	ExtensionCredentialsContract,
 	HandoffsContract,
 	InstitutionalContract,
+	ItemsContract,
 	KnowledgeReadContract,
 	McpContract,
 	MemoryContract,
@@ -37,6 +38,7 @@ const subagentsClient = exposeContract(SubagentsContract);
 const botsClient = exposeContract(BotsContract);
 const handoffsClient = exposeContract(HandoffsContract);
 const dispatchClient = exposeContract(DispatchContract);
+const itemsClient = exposeContract(ItemsContract);
 const packagesClient = exposeContract(PackagesContract);
 const institutionalClient = exposeContract(InstitutionalContract);
 const extensionCredentialsClient = exposeContract(ExtensionCredentialsContract);
@@ -62,6 +64,12 @@ const invokeApi = {
 	deleteBot: botsClient.remove,
 	approveBot: botsClient.approve,
 	listBotRuns: botsClient.runs,
+	createBotFromProposal: botsClient.createFromProposal,
+	listItems: itemsClient.listItems,
+	getItem: itemsClient.getItem,
+	answerItem: itemsClient.answerItem,
+	listWaits: itemsClient.listWaits,
+	onItemsChanged: itemsClient.onChanged,
 	getHandoff: handoffsClient.get,
 	listHandoffs: handoffsClient.list,
 	markHandoffHandled: handoffsClient.markHandled,
@@ -83,6 +91,7 @@ const invokeApi = {
 	memoryDelete: invoke(memoryClient, "delete"),
 	memoryUndo: invoke(memoryClient, "undo"),
 	memoryClearProject: invoke(memoryClient, "clearProject"),
+	memoryFindBySource: invoke(memoryClient, "findBySource"),
 	getMcpStatus: invoke(mcpClient, "getStatus"),
 	getMcpConfig: invoke(mcpClient, "getConfig"),
 	setMcpServerEnabled: invoke(mcpClient, "setServerEnabled"),
