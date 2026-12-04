@@ -106,12 +106,16 @@ async function checkWithHost(
 	events.emit(DELIVERY_CHECK_CHANNEL, request);
 	if (claims.length === 0) return { ok: true };
 	const responses = await Promise.all(claims);
-	const mergedReviewed: Record<string, { independent: boolean }> = {};
 	for (const response of responses) {
 		if (!response.ok) return response;
-		if (response.reviewed) Object.assign(mergedReviewed, response.reviewed);
 	}
-	return Object.keys(mergedReviewed).length > 0 ? { ok: true, reviewed: mergedReviewed } : { ok: true };
+	// Only the first claimer (host DeliveryGate, attached before any extensions load) may supply
+	// `reviewed` trust badges; later listeners may still veto via `{ ok: false }` but cannot forge
+	// or overwrite `independent: true`.
+	const hostReviewed = responses[0]?.reviewed;
+	return hostReviewed && Object.keys(hostReviewed).length > 0
+		? { ok: true, reviewed: { ...hostReviewed } }
+		: { ok: true };
 }
 
 /**

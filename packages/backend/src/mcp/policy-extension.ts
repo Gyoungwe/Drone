@@ -23,7 +23,10 @@ const DESTRUCTIVE_TOOL_RE = /(?:^|_)(?:delete|remove|move|rename|overwrite|trunc
 const MANAGED_BLOCK_RE = /<!--\s*(?:drone:)?managed\b/iu;
 
 function normalizeToolWords(toolName: string): string {
-	return toolName.replace(/([a-z0-9])([A-Z])/gu, "$1_$2");
+	return toolName
+		.replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+		.replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+		.replace(/[^A-Za-z0-9_]+/gu, "_");
 }
 
 function isValidServerDefinition(

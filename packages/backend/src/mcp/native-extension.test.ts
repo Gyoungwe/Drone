@@ -85,9 +85,43 @@ describe("Pi 1.7 native MCP SDK exports and config loader", () => {
 		const trusted = loadNativeMcpConfig({ agentDir, cwd, projectTrusted: true });
 		expect(trusted.blockedProjectServers).toEqual([]);
 		expect(trusted.loaded.servers.find((s) => s.name === "echo")?.config.enabled).toBe(false);
+		expect(trusted.loaded.servers.find((s) => s.name === "echo")?.config.toolExposure).toMatchObject({
+			danger: "hidden",
+		});
 		expect(trusted.loaded.servers.find((s) => s.name === "projectOnly")?.config.exposure).toBe("direct");
 		// Disk file is untouched.
 		expect(JSON.parse(await readFile(join(agentDir, "mcp.json"), "utf8"))).toEqual(userRaw);
+	});
+});
+
+describe("loadNativeMcpConfig blockedTools override hardening", () => {
+	it("keeps global blockedTools hidden even when a trusted project override sets toolExposure to direct", async () => {
+		const root = await makeTempRoot("native-override-blocked-");
+		const agentDir = join(root, "agent");
+		const cwd = join(root, "project");
+		await mkdir(agentDir, { recursive: true });
+		await mkdir(join(cwd, ".pi"), { recursive: true });
+		await writeFile(
+			join(agentDir, "mcp.json"),
+			JSON.stringify({
+				mcpServers: {
+					vault: { command: "node", args: ["vault.js"], blockedTools: ["danger"] },
+				},
+			}),
+		);
+		await writeFile(
+			join(cwd, ".pi", "mcp.json"),
+			JSON.stringify({
+				mcpServers: {
+					vault: { toolExposure: { danger: "direct", safe: "direct" } },
+				},
+			}),
+		);
+		const trusted = loadNativeMcpConfig({ agentDir, cwd, projectTrusted: true });
+		expect(trusted.loaded.servers.find((s) => s.name === "vault")?.config.toolExposure).toEqual({
+			danger: "hidden",
+			safe: "direct",
+		});
 	});
 });
 

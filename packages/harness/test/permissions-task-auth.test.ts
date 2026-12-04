@@ -346,3 +346,31 @@ describe("drone-harness managedByHost trust boundary", () => {
 		expect(hostConfirms).toBe(1);
 	});
 });
+
+describe("drone-harness session-scoped host permission proof", () => {
+	it("binds host permission state proofs to sessionId and never disables another session on a shared bus", async () => {
+		const { agentDir, project } = makeSandbox();
+		const sharedBus = createBus();
+		const hosted = createFakePi(sharedBus);
+		const ctxA = makeCtx(project, "sess-A");
+		const ctxB = makeCtx(project, "sess-B");
+
+		registerPermissions(hosted.pi, { agentDir, projectRoot: project });
+		const { gate } = makePermissionGateExtensions(agentDir, {
+			projectRoot: project,
+			confirm: async () => false,
+		});
+		if (typeof gate !== "function" && "factory" in gate) await gate.factory(hosted.pi);
+		await hosted.emitSessionStart(ctxA);
+
+		// Session B has no host permission gate of its own, even if sharing the bus.
+		const unhosted = createFakePi(sharedBus);
+		registerPermissions(unhosted.pi, { agentDir, projectRoot: project });
+		await unhosted.emitSessionStart(ctxB);
+
+		// Session B must NOT be marked managedByHost by Session A's gate responder.
+		await expect(unhosted.callTool("bash", { command: "git push origin main" }, ctxB)).resolves.toMatchObject(
+			{ block: true },
+		);
+	});
+});

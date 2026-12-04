@@ -76,24 +76,39 @@ function hostGateSecret(): Buffer {
 	return secret;
 }
 
-function signHostGateChallenge(challenge: string): string {
-	return createHmac("sha256", hostGateSecret()).update(challenge).digest("hex");
+function signHostGateChallenge(challenge: string, sessionId?: string): string {
+	return createHmac("sha256", hostGateSecret())
+		.update(`${sessionId ?? ""}\0${challenge}`)
+		.digest("hex");
 }
 
-function verifyHostGateProof(challenge: string, proof: unknown): boolean {
+function verifyHostGateProof(challenge: string, sessionId: string | undefined, proof: unknown): boolean {
 	if (typeof proof !== "string" || proof.length === 0) return false;
-	const expected = Buffer.from(signHostGateChallenge(challenge), "utf8");
+	const expected = Buffer.from(signHostGateChallenge(challenge, sessionId), "utf8");
 	const actual = Buffer.from(proof, "utf8");
 	return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
-function attachHostPermissionStateResponder(events: PermissionEventBus | undefined): () => void {
+function attachHostPermissionStateResponder(
+	events: PermissionEventBus | undefined,
+	getBoundSessionId: () => string | undefined,
+	bindSessionId: (id: string) => void,
+): () => void {
 	if (!events) return () => undefined;
 	return events.on(PERMISSION_STATE_CHANNEL, (raw) => {
 		const req = raw as Partial<PermissionStateRequest> | null;
 		if (req?.v !== 1 || typeof req.answer !== "function" || typeof req.challenge !== "string") return;
 		if (req.challenge.length < 16) return;
-		req.answer({ managedByHost: true, hostProof: signHostGateChallenge(req.challenge) });
+		const boundSessionId = getBoundSessionId();
+		if (boundSessionId !== undefined) {
+			if (req.sessionId !== boundSessionId) return;
+		} else if (typeof req.sessionId === "string" && req.sessionId.length > 0) {
+			bindSessionId(req.sessionId);
+		}
+		req.answer({
+			managedByHost: true,
+			hostProof: signHostGateChallenge(req.challenge, req.sessionId),
+		});
 	});
 }
 
@@ -128,6 +143,40 @@ function applyRestoredMode(modeState: PermissionModeState, ctx: ExtensionContext
 	}
 }
 
+function createFinalCheckExtension(
+	approvals: Map<string, { input: Record<string, unknown>; evaluated: string }>,
+	getEvaluate: () =>
+		| ((
+				event: ToolCallEvent,
+				ctx: ExtensionContext,
+		  ) => Promise<{ block: boolean; reason: string } | undefined>)
+		| undefined,
+): InlineExtension {
+	const finalCheck: InlineExtension = {
+		name: "permission-final-check",
+		factory: (pi) => {
+			pi.on("tool_call", async (event, ctx) => {
+				const approval = approvals.get(event.toolCallId);
+				approvals.delete(event.toolCallId);
+				const evaluate = getEvaluate();
+				if (!approval || !evaluate) {
+					return { block: true, reason: `Permission gate did not evaluate this ${event.toolName} call.` };
+				}
+				const currentInput = (event.input ?? {}) as Record<string, unknown>;
+				if (evaluatedText(event.toolName, currentInput) !== approval.evaluated) {
+					return evaluate({ ...event, input: currentInput }, ctx);
+				}
+				if (evaluatedText(event.toolName, approval.input) !== approval.evaluated) {
+					return evaluate({ ...event, input: approval.input }, ctx);
+				}
+				return;
+			});
+		},
+	};
+	finalChecks.add(finalCheck);
+	return finalCheck;
+}
+
 /**
  * 门控与链尾复核：同一会话的两个扩展共用一份求值。
  * finalCheck 必须是最后加载的扩展（placeFinalPermissionCheckLast 保证）。
@@ -153,10 +202,18 @@ export function makePermissionGateExtensions(
 			const audit = new PermissionAuditLog(permissionAuditPath(agentDir));
 			const sessionAllowed = new Set<string>();
 			const accessors = createModeAccessors(options);
-			// Respond to `drone:permission.state/v1` only by signing the per-query random challenge nonce
-			// with the process-internal secret so third-party extensions on `pi.events` cannot forge
-			// `managedByHost: true`. Host mode never subscribes to untrusted `drone:permission.mode/v1`.
-			const detachHostState = attachHostPermissionStateResponder(pi.events as PermissionEventBus | undefined);
+			let boundSessionId: string | undefined;
+			const detachHostState = attachHostPermissionStateResponder(
+				pi.events as PermissionEventBus | undefined,
+				() => boundSessionId,
+				(id) => {
+					boundSessionId = id;
+				},
+			);
+			pi.on("session_start", (_event, ctx) => {
+				const id = ctx.sessionManager?.getSessionId();
+				if (id) boundSessionId = id;
+			});
 			const check = (event: ToolCallEvent, ctx: ExtensionContext) =>
 				evaluatePermissionCall(event, ctx, {
 					agentDir,
@@ -180,6 +237,7 @@ export function makePermissionGateExtensions(
 				return result;
 			});
 			pi.on("session_shutdown", () => {
+				boundSessionId = undefined;
 				approvals.clear();
 				sessionAllowed.clear();
 				detachHostState();
@@ -187,27 +245,7 @@ export function makePermissionGateExtensions(
 		},
 	};
 
-	const finalCheck: InlineExtension = {
-		name: "permission-final-check",
-		factory: (pi) => {
-			pi.on("tool_call", async (event, ctx) => {
-				const approval = approvals.get(event.toolCallId);
-				approvals.delete(event.toolCallId);
-				if (!approval || !evaluate) {
-					return { block: true, reason: `Permission gate did not evaluate this ${event.toolName} call.` };
-				}
-				const currentInput = (event.input ?? {}) as Record<string, unknown>;
-				if (evaluatedText(event.toolName, currentInput) !== approval.evaluated) {
-					return evaluate({ ...event, input: currentInput }, ctx);
-				}
-				if (evaluatedText(event.toolName, approval.input) !== approval.evaluated) {
-					return evaluate({ ...event, input: approval.input }, ctx);
-				}
-				return;
-			});
-		},
-	};
-	finalChecks.add(finalCheck);
+	const finalCheck = createFinalCheckExtension(approvals, () => evaluate);
 	return { gate, finalCheck };
 }
 
@@ -242,7 +280,9 @@ export function registerPermissions(
 		if (!options?.projectRoot && ctx.cwd) projectRoot = resolve(ctx.cwd);
 		const events = pi.events as PermissionEventBus | undefined;
 		const challenge = randomBytes(16).toString("hex");
-		const hostState = queryPermissionState(events, sessionId, challenge, verifyHostGateProof);
+		const hostState = queryPermissionState(events, sessionId, challenge, (nonce, proof) =>
+			verifyHostGateProof(nonce, sessionId, proof),
+		);
 		managedByHost = hostState?.managedByHost === true;
 		applyRestoredMode(modeState, ctx);
 		if (!events) return;

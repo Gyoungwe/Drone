@@ -26,6 +26,19 @@ function readJsonFile(path: string, errors: string[]): Record<string, unknown> |
 	}
 }
 
+function applyBlockedToolExposure(raw: Record<string, unknown>): Record<string, unknown> {
+	const blocked = [
+		...(Array.isArray(raw.blockedTools) ? raw.blockedTools : []),
+		...(Array.isArray(raw.excludeTools) ? raw.excludeTools : []),
+	].filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+	if (blocked.length === 0) return raw;
+	const existing = isRecord(raw.toolExposure) ? { ...raw.toolExposure } : {};
+	for (const pattern of blocked) {
+		existing[pattern] = "hidden";
+	}
+	return { ...raw, toolExposure: existing };
+}
+
 function normalizeServerEntry(
 	raw: Record<string, unknown>,
 	defaultExposure: McpExposure,
@@ -39,18 +52,7 @@ function normalizeServerEntry(
 		delete next.httpTransport;
 	}
 	if (next.exposure === undefined) next.exposure = defaultExposure;
-	const blocked = [
-		...(Array.isArray(raw.blockedTools) ? raw.blockedTools : []),
-		...(Array.isArray(raw.excludeTools) ? raw.excludeTools : []),
-	].filter((item): item is string => typeof item === "string" && item.trim().length > 0);
-	if (blocked.length > 0) {
-		const existing = isRecord(next.toolExposure) ? { ...next.toolExposure } : {};
-		for (const pattern of blocked) {
-			existing[pattern] = "hidden";
-		}
-		next.toolExposure = existing;
-	}
-	return next;
+	return applyBlockedToolExposure(next);
 }
 
 function validateEntry(
@@ -128,7 +130,12 @@ export function loadNativeMcpConfig(options: {
 				} else if (extra.length > 0) {
 					errors.push(`${path}: server "${name}": an override can only set enabled, exposure, toolExposure`);
 				} else {
-					const merged = validateEntry(name, { ...base.config, ...normalizedOverride }, scope);
+					const baseConfig = base.config as unknown as Record<string, unknown>;
+					const mergedRaw: Record<string, unknown> = { ...baseConfig, ...normalizedOverride };
+					if (isRecord(baseConfig.toolExposure) && isRecord(normalizedOverride.toolExposure)) {
+						mergedRaw.toolExposure = { ...baseConfig.toolExposure, ...normalizedOverride.toolExposure };
+					}
+					const merged = validateEntry(name, applyBlockedToolExposure(mergedRaw), scope);
 					if (typeof merged === "string") errors.push(`${path}: ${merged}`);
 					else servers.set(name, { ...base, config: merged, override: path });
 				}

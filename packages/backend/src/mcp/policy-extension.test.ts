@@ -223,9 +223,13 @@ describe("MCP policy before_agent_start vaultWritePolicy enforcement", () => {
 			"read",
 			"mcp__vault__readNote",
 			"mcp__vault__writeNote",
+			"mcp__vault__HTTPPost",
+			"mcp__vault__write-note",
 			"mcp__notes__readNote",
 			"mcp__notes__writeNote",
 			"mcp__notes__deleteFile",
+			"mcp__notes__XMLDeleteNode",
+			"mcp__notes__vault.remove",
 		];
 		const fakePi = {
 			on: (event: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) => {
@@ -251,7 +255,19 @@ describe("MCP policy before_agent_start vaultWritePolicy enforcement", () => {
 			handlers.get("tool_call")?.({ toolName: "mcp__vault__writeNote", input: { content: "x" } }, ctx),
 		).toMatchObject({ block: true });
 		expect(
+			handlers.get("tool_call")?.({ toolName: "mcp__vault__HTTPPost", input: { content: "x" } }, ctx),
+		).toMatchObject({ block: true });
+		expect(
+			handlers.get("tool_call")?.({ toolName: "mcp__vault__write-note", input: { content: "x" } }, ctx),
+		).toMatchObject({ block: true });
+		expect(
 			handlers.get("tool_call")?.({ toolName: "mcp__notes__deleteFile", input: { path: "a.md" } }, ctx),
+		).toMatchObject({ block: true });
+		expect(
+			handlers.get("tool_call")?.({ toolName: "mcp__notes__XMLDeleteNode", input: { path: "a.md" } }, ctx),
+		).toMatchObject({ block: true });
+		expect(
+			handlers.get("tool_call")?.({ toolName: "mcp__notes__vault.remove", input: { path: "a.md" } }, ctx),
 		).toMatchObject({ block: true });
 	});
 });
