@@ -194,8 +194,8 @@ export function makeMemoryExtension({
 				sessionManager: object,
 			) => {
 				if (!block) return undefined;
-				injections?.recordMemory(sessionManager, block);
 				if (event.systemPromptOptions?.sections) {
+					injections?.recordMemory(sessionManager, block);
 					event.systemPromptOptions.sections[MEMORY_PROMPT_SECTION] = block;
 				}
 				return undefined;

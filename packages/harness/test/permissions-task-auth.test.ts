@@ -372,5 +372,11 @@ describe("drone-harness session-scoped host permission proof", () => {
 		await expect(unhosted.callTool("bash", { command: "git push origin main" }, ctxB)).resolves.toMatchObject(
 			{ block: true },
 		);
+
+		// Shutdown resets managedByHost so post-shutdown tool calls fail closed instead of bypassing permissions.
+		await hosted.emitSessionShutdown(ctxA);
+		await expect(hosted.callTool("bash", { command: "git push origin main" }, ctxA)).resolves.toMatchObject({
+			block: true,
+		});
 	});
 });

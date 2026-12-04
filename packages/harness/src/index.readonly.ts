@@ -9,5 +9,5 @@ import { registerPermissions } from "./permissions/extension.ts";
  */
 export default function droneHarnessReadOnly(pi: ExtensionAPI): void {
 	registerHarnessAgentsDir(pi);
-	registerPermissions(pi);
+	registerPermissions(pi, { registerCommand: false });
 }

@@ -86,6 +86,7 @@ function createFakePi(events = createBus()) {
 		pi,
 		events,
 		hooks,
+		commands,
 		async emitSessionStart(ctx: ExtensionContext) {
 			for (const fn of hooks.get("session_start") ?? []) await fn({}, ctx);
 		},
@@ -369,7 +370,7 @@ describe("drone-harness permissions legacy fallback & deduplication", () => {
 });
 
 describe("drone-harness permissions shared-bus split ExtensionAPI deduplication", () => {
-	it("prompts once when separate ExtensionAPI instances share a bus and sessionId", async () => {
+	it("registers /mode once, prompts once, and syncs /mode across reverse-order split ExtensionAPI peers", async () => {
 		const { project } = makeSandbox();
 		await withHarnessDisableAll(async () => {
 			const sharedBus = createBus();
@@ -377,12 +378,17 @@ describe("drone-harness permissions shared-bus split ExtensionAPI deduplication"
 			const readonlyFake = createFakePi(sharedBus);
 			droneHarness(mainFake.pi);
 			droneHarnessReadOnly(readonlyFake.pi);
+			expect(mainFake.commands.has("mode")).toBe(true);
+			expect(readonlyFake.commands.has("mode")).toBe(false);
 			const selector = countOnceSelect();
 			const splitCtx = makeCtx({ cwd: project, sessionId: "sess-split-api", select: selector.select });
-			await mainFake.emitSessionStart(splitCtx);
 			await readonlyFake.emitSessionStart(splitCtx);
-			await mainFake.callTool("bash", { command: "git push" }, splitCtx, "tc-split-1");
+			await mainFake.emitSessionStart(splitCtx);
 			await readonlyFake.callTool("bash", { command: "git push" }, splitCtx, "tc-split-1");
+			await mainFake.callTool("bash", { command: "git push" }, splitCtx, "tc-split-1");
+			expect(selector.count()).toBe(1);
+			await mainFake.runCommand("mode", "fullAccess", splitCtx);
+			await readonlyFake.callTool("bash", { command: "git push" }, splitCtx, "tc-split-2");
 			expect(selector.count()).toBe(1);
 		});
 	});

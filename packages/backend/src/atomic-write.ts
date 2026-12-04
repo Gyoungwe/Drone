@@ -57,7 +57,11 @@ export function atomicWriteFileSync(
 		if (options.mode !== undefined) chmodSync(tmp, options.mode);
 		renameSync(tmp, targetPath);
 	} catch (err) {
-		rmSync(tmp, { force: true });
+		try {
+			rmSync(tmp, { force: true });
+		} catch (cleanupErr) {
+			throw new AggregateError([err, cleanupErr], "Atomic write and temporary cleanup failed");
+		}
 		throw err;
 	}
 }

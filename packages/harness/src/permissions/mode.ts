@@ -131,17 +131,18 @@ export function restoreModeFromBranch(ctx: ExtensionContext): Partial<Permission
 
 export function registerModeCommand(
 	pi: ExtensionAPI,
-	state: PermissionModeState,
+	state: PermissionModeState | (() => PermissionModeState),
 	onUpdate?: (next: PermissionModeState) => void,
 ): void {
 	if (typeof pi.registerCommand !== "function") return;
 	pi.registerCommand("mode", {
 		description: "Show or switch permission mode (default | auto | fullAccess | strict)",
 		handler: async (args, ctx) => {
+			const current = typeof state === "function" ? state() : state;
 			const arg = (args ?? "").trim();
 			if (!arg) {
 				const label =
-					state.mode === "fullAccess" ? "fullAccess" : state.manualProjectEdits ? "strict" : "default";
+					current.mode === "fullAccess" ? "fullAccess" : current.manualProjectEdits ? "strict" : "default";
 				if (ctx.hasUI) ctx.ui.notify(`Permission mode: ${label}`, "info");
 				return;
 			}
@@ -155,17 +156,56 @@ export function registerModeCommand(
 				}
 				return;
 			}
-			state.mode = normalized.mode;
-			state.manualProjectEdits = Boolean(normalized.manualProjectEdits);
-			onUpdate?.(state);
+			current.mode = normalized.mode;
+			current.manualProjectEdits = Boolean(normalized.manualProjectEdits);
+			onUpdate?.(current);
 			if (typeof pi.appendEntry === "function") {
 				pi.appendEntry(PERMISSION_MODE_ENTRY, {
 					v: 1,
-					mode: state.mode,
-					manualProjectEdits: state.manualProjectEdits,
+					mode: current.mode,
+					manualProjectEdits: current.manualProjectEdits,
 				});
 			}
 			if (ctx.hasUI) ctx.ui.notify(`Permission mode set to ${arg}.`, "info");
 		},
 	});
+}
+
+type SessionOwner = { owner: symbol; modeState: PermissionModeState };
+const activeSessionOwners = new WeakMap<object, Map<string, SessionOwner>>();
+
+export function claimSessionOwner(
+	bus: object | undefined,
+	sessionId: string | undefined,
+	owner: symbol,
+	modeState: PermissionModeState,
+): boolean {
+	if (!bus || !sessionId) return true;
+	let bySession = activeSessionOwners.get(bus);
+	if (!bySession) {
+		bySession = new Map();
+		activeSessionOwners.set(bus, bySession);
+	}
+	const current = bySession.get(sessionId);
+	if (current && current.owner !== owner) return false;
+	bySession.set(sessionId, { owner, modeState });
+	return true;
+}
+
+export function releaseSessionOwner(
+	bus: object | undefined,
+	sessionId: string | undefined,
+	owner: symbol,
+): void {
+	if (!bus || !sessionId) return;
+	const bySession = activeSessionOwners.get(bus);
+	if (bySession?.get(sessionId)?.owner === owner) bySession.delete(sessionId);
+}
+
+export function activeSessionModeState(
+	bus: object | undefined,
+	sessionId: string | undefined,
+	fallback: PermissionModeState,
+): PermissionModeState {
+	return (bus && sessionId ? activeSessionOwners.get(bus)?.get(sessionId)?.modeState : undefined) ?? fallback;
 }

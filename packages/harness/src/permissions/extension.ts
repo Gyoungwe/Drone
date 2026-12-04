@@ -12,11 +12,14 @@ import { createPermissionConfigLoader, type PermissionMode } from "./config.ts";
 import type { PermissionConfirm } from "./confirm.ts";
 import { evaluatedText, evaluatePermissionCall } from "./evaluate.ts";
 import {
+	activeSessionModeState,
+	claimSessionOwner,
 	PERMISSION_STATE_CHANNEL,
 	type PermissionModeState,
 	type PermissionStateRequest,
 	queryPermissionState,
 	registerModeCommand,
+	releaseSessionOwner,
 	restoreModeFromBranch,
 	subscribePermissionMode,
 } from "./mode.ts";
@@ -57,6 +60,8 @@ export interface RegisterPermissionsOptions {
 	projectRoot?: string;
 	authorizations?: TaskAuthorizations;
 	confirm?: PermissionConfirm;
+	/** Register the interactive `/mode` slash command (disable on readonly peer entries to avoid Pi renaming `/mode` to `/mode:1` & `/mode:2`). */
+	registerCommand?: boolean;
 }
 
 const finalChecks = new WeakSet<InlineExtension>();
@@ -255,26 +260,6 @@ type RegisterPermissionsHandle = {
 };
 
 const registeredPermissionPis = new WeakMap<object, RegisterPermissionsHandle>();
-const activeSessionOwners = new WeakMap<object, Map<string, symbol>>();
-
-function claimSessionOwner(bus: object | undefined, sessionId: string | undefined, owner: symbol): boolean {
-	if (!bus || !sessionId) return true;
-	let bySession = activeSessionOwners.get(bus);
-	if (!bySession) {
-		bySession = new Map();
-		activeSessionOwners.set(bus, bySession);
-	}
-	const current = bySession.get(sessionId);
-	if (current && current !== owner) return false;
-	bySession.set(sessionId, owner);
-	return true;
-}
-
-function releaseSessionOwner(bus: object | undefined, sessionId: string | undefined, owner: symbol): void {
-	if (!bus || !sessionId) return;
-	const bySession = activeSessionOwners.get(bus);
-	if (bySession?.get(sessionId) === owner) bySession.delete(sessionId);
-}
 
 function activateSessionGate(
 	pi: ExtensionAPI,
@@ -357,12 +342,14 @@ export function registerPermissions(
 		for (const off of detach.splice(0)) off();
 	};
 
-	registerModeCommand(pi, modeState);
+	if (options?.registerCommand !== false) {
+		registerModeCommand(pi, () => activeSessionModeState(bus, sessionId, modeState));
+	}
 	pi.on("session_start", (_event, ctx) => {
 		stopListeners();
 		releaseSessionOwner(bus, sessionId, owner);
 		sessionId = ctx.sessionManager?.getSessionId();
-		shadowedByPeer = !claimSessionOwner(bus, sessionId, owner);
+		shadowedByPeer = !claimSessionOwner(bus, sessionId, owner, modeState);
 		if (shadowedByPeer) return;
 		if (!options?.projectRoot && ctx.cwd) projectRoot = resolve(ctx.cwd);
 		managedByHost = activateSessionGate(
@@ -385,11 +372,16 @@ export function registerPermissions(
 	pi.on("session_shutdown", () => {
 		stopListeners();
 		releaseSessionOwner(bus, sessionId, owner);
+		managedByHost = false;
 		shadowedByPeer = false;
 		evalOptions.sessionAllowed.clear();
 		if (sessionId) authorizations.forget(sessionId);
+		sessionId = undefined;
 	});
-	const handle: RegisterPermissionsHandle = { authorizations, getModeState: () => ({ ...modeState }) };
+	const handle: RegisterPermissionsHandle = {
+		authorizations,
+		getModeState: () => ({ ...activeSessionModeState(bus, sessionId, modeState) }),
+	};
 	registeredPermissionPis.set(pi as unknown as object, handle);
 	return handle;
 }

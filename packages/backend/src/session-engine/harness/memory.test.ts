@@ -52,10 +52,12 @@ function session(
 	return {
 		tools,
 		manager: ctx.sessionManager,
-		prompt: async (prompt: string, systemPrompt = "base") => {
+		prompt: async (prompt: string, systemPrompt = "base", includeSections = true) => {
 			const sections: Record<string, string> = {};
 			const result = await handlers.before_agent_start?.(
-				{ messageType: "user", prompt, systemPrompt, systemPromptOptions: { sections } },
+				includeSections
+					? { messageType: "user", prompt, systemPrompt, systemPromptOptions: { sections } }
+					: { messageType: "user", prompt, systemPrompt },
 				ctx,
 			);
 			return { result, sections };
@@ -135,6 +137,9 @@ describe("memory extension", () => {
 		store = new MemoryStore(":memory:");
 		session("s1").tool({ toolCallId: "c1", toolName: "write", input: { path: "deseq2.R" } });
 		const injections = new ContextInjections();
+		const noSections = session("s2-nosec", true, undefined, undefined, injections);
+		await noSections.prompt("继续差异表达", "base", false);
+		expect(injections.memoryBlock(noSections.manager)).toBeUndefined();
 		const next = session("s2", true, undefined, undefined, injections);
 		const turn = await next.prompt("继续差异表达");
 		expect(turn.result).toBeUndefined();
