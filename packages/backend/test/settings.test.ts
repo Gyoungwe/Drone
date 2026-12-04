@@ -16,6 +16,7 @@ vi.mock("node:fs/promises", () => ({
 	}),
 	// JsonStore 同目录 tmp+rename 原子写所需的配套原语（内存 Map 模拟）
 	mkdir: vi.fn(async () => {}),
+	chmod: vi.fn(async () => undefined),
 	rename: vi.fn(async (from: string, to: string) => {
 		const value = files.get(from);
 		if (value === undefined) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
