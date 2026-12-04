@@ -5,7 +5,7 @@ export const BUNDLED_BOT_DIGESTS: Readonly<Record<string, string>> = {
 	"analysis.md": "53bfabad22b17f3142ec6ac4693f1ded091b48dc11a26574bd7add9d4c1c6e77",
 	"knowledge.md": "b08e45ead3c8b55bdaa8826d0b8526dc0ff4b71df62462fd4112323fd915f526",
 	"literature.md": "caef4d66338dee4fd28653bdecd168089440c5443a01065d247c9ad9d8d73a9e",
-	"main.md": "31a86af2800c67373754febd97dcd31e4c1dd21ff9e903fe0154179959355387",
+	"main.md": "7e4916b16c65b3e5d9bd59fb394b367118b26ed9623edf442f52056362cfc73f",
 	"playbooks/differential-expression/SKILL.md":
 		"dfeb1d0db341af564e53e12356bbce1ee987690a898941bbd0769696289167d1",
 	"playbooks/knowledge-explainer/SKILL.md":
