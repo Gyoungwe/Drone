@@ -16,10 +16,12 @@ import {
 	setSearchModel,
 	setSummaryModel,
 } from "./default-models";
+import { OAuthQuickBar, startProviderLoginAndCheck } from "./ProviderAuthSection";
 import { ProviderEditor } from "./ProviderEditor";
 import { ProviderRow } from "./ProviderRow";
 import { GroupLabel, PanelHeader, Rows, Select, SettingRow } from "./parts";
 import { checkProvider } from "./provider-checks";
+import { sortLoginProviders, supportsInteractiveLogin } from "./provider-editor";
 
 type T = ReturnType<typeof useT>;
 
@@ -136,15 +138,21 @@ const NEW_CUSTOM = "__custom__";
 type Editing = { provider: ProviderInfo | null } | null;
 
 /**
- * 列表：已配置 / 自定义的提供商常驻；「添加提供商…」里选官方提供商或自定义兼容端点，打开编辑弹窗。
- * 保存成功即关弹窗并检测连通（行内进行态 → 完成态）。
+ * 列表：已配置 / 自定义的提供商常驻；未配置的官方 OAuth / 云认证提供商以快捷胶囊栏置顶一键登录；
+ * 「添加提供商…」按官方账号登录与 API 密钥分组，打开编辑弹窗。保存或登录成功即自动检测连通。
  */
 function ProviderList({ t }: { t: T }) {
 	const providers = useSettingsStore((s) => s.providers);
 	const [editing, setEditing] = useState<Editing>(null);
 	const shown = providers.filter((p) => p.configured || p.custom);
 	const rest = providers.filter((p) => !shown.includes(p));
+	const restLogin = useMemo(() => sortLoginProviders(rest.filter(supportsInteractiveLogin)), [rest]);
+	const restApiKey = useMemo(() => rest.filter((p) => !supportsInteractiveLogin(p)), [rest]);
 	const edit = (provider: ProviderInfo | null) => setEditing({ provider });
+	const startLogin = (provider: ProviderInfo) => {
+		setEditing(null);
+		void startProviderLoginAndCheck(provider).catch(fail);
+	};
 	return (
 		<>
 			<Rows>
@@ -152,25 +160,45 @@ function ProviderList({ t }: { t: T }) {
 					<ProviderRow key={p.id} provider={p} onEdit={edit} />
 				))}
 			</Rows>
+			<OAuthQuickBar providers={restLogin} onLogin={startLogin} />
 			<div className="v2-set-add">
-				<Select
-					label={t("settings.v2.providers.add")}
+				<select
+					className="v2-set-select"
+					aria-label={t("settings.v2.providers.add")}
 					value=""
-					options={[
-						{ value: "", label: t("settings.v2.providers.add") },
-						{ value: NEW_CUSTOM, label: t("settings.v2.providers.addCustom") },
-						...rest.map((p) => ({ value: p.id, label: p.name })),
-					]}
-					onChange={(id) => {
+					onChange={(e) => {
+						const id = e.target.value;
 						if (id === NEW_CUSTOM) edit(null);
 						else if (id) edit(rest.find((p) => p.id === id) ?? null);
 					}}
-				/>
+				>
+					<option value="">{t("settings.v2.providers.add")}</option>
+					<option value={NEW_CUSTOM}>{t("settings.v2.providers.addCustom")}</option>
+					{restLogin.length > 0 && (
+						<optgroup label={t("settings.v2.providers.optgroupOAuth")}>
+							{restLogin.map((p) => (
+								<option key={p.id} value={p.id}>
+									{p.name}
+								</option>
+							))}
+						</optgroup>
+					)}
+					{restApiKey.length > 0 && (
+						<optgroup label={t("settings.v2.providers.optgroupApiKey")}>
+							{restApiKey.map((p) => (
+								<option key={p.id} value={p.id}>
+									{p.name}
+								</option>
+							))}
+						</optgroup>
+					)}
+				</select>
 			</div>
 			{editing && (
 				<ProviderEditor
 					provider={editing.provider}
 					onClose={() => setEditing(null)}
+					onStartLogin={startLogin}
 					onSaved={(id) => {
 						setEditing(null);
 						void checkProvider(id).catch(fail);

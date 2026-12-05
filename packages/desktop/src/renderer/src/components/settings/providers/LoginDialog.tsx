@@ -1,14 +1,54 @@
 import type { LoginAuthPrompt } from "@drone/shared";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { getPi } from "../../../api";
 import { useT } from "../../../i18n";
-import { useProviderLoginStore } from "../../../stores/provider-login";
+import { isSafeHttpUrl, useProviderLoginStore } from "../../../stores/provider-login";
 import { Button } from "../../ui/Button";
 import { EditorialModal } from "../../ui/EditorialModal";
 import { PromptKbd } from "../../ui/PromptCard";
 
+function openSafeExternal(url: string): void {
+	if (!isSafeHttpUrl(url)) return;
+	void getPi().openExternal(url);
+}
+
+function CopyButton({ value, label }: { value: string; label: string }) {
+	const t = useT();
+	const [copied, setCopied] = useState(false);
+	const mountedRef = useRef(true);
+	const timerRef = useRef<number | null>(null);
+	useEffect(
+		() => () => {
+			mountedRef.current = false;
+			if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+		},
+		[],
+	);
+	const copy = () => {
+		if (!navigator.clipboard?.writeText) return;
+		void navigator.clipboard
+			.writeText(value)
+			.then(() => {
+				if (!mountedRef.current) return;
+				if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+				setCopied(true);
+				timerRef.current = window.setTimeout(() => {
+					timerRef.current = null;
+					if (mountedRef.current) setCopied(false);
+				}, 1800);
+			})
+			.catch(() => undefined);
+	};
+	return (
+		<Button size="sm" variant="secondary" type="button" onClick={copy}>
+			{copied ? t("settings.v2.providers.copied") : label}
+		</Button>
+	);
+}
+
 /**
  * 交互登录对话框：渲染 backend LoginService 桥接来的 AuthInteraction 事件。
- * 状态机：auth_url（自动开浏览器 + 手动粘贴兜底）/ device_code（验证码 + SDK 轮询）/
+ * 状态机：auth_url（自动开浏览器 + 手动粘贴兜底）/ device_code（验证码 + 复制 + SDK 轮询）/
  * select·text·manual_code 提示 / progress·info 状态行 / error 保留展示。
  * 覆盖两种形态：OAuth 订阅登录 + api_key 交互登录（如 Google Vertex 的 ADC/服务账号）。
  * SDK 提示文案为英文原文（provider 自带），对话框框架文案走 i18n。
@@ -63,20 +103,29 @@ export function LoginDialog() {
 			}
 		>
 			<div className="space-y-3">
-				{/* 设备码：验证码 + 验证链接，SDK 侧自行轮询 */}
+				{/* 设备码：验证码 + 复制按钮 + 验证链接，SDK 侧自行轮询 */}
 				{deviceCode && (
 					<div className="rounded-lg border border-border bg-canvas/70 px-3 py-3">
 						<p className="text-[11px] text-ink-faint">{t("settings.login.deviceCodeHint")}</p>
-						<p className="mt-1 select-all text-center font-mono text-lg font-semibold tracking-widest text-ink">
-							{deviceCode.userCode}
-						</p>
-						<button
-							type="button"
-							className="mt-1 block w-full truncate text-center text-xs text-ink-dim underline underline-offset-2 hover:text-ink"
-							onClick={() => void window.pi.openExternal(deviceCode.verificationUri)}
-						>
-							{deviceCode.verificationUri}
-						</button>
+						<div className="mt-2 flex items-center justify-center gap-2">
+							<p className="select-all font-mono text-lg font-semibold tracking-widest text-ink">
+								{deviceCode.userCode}
+							</p>
+							<CopyButton value={deviceCode.userCode} label={t("settings.v2.providers.copyCode")} />
+						</div>
+						{isSafeHttpUrl(deviceCode.verificationUri) ? (
+							<button
+								type="button"
+								className="mt-1 block w-full truncate text-center text-xs text-ink-dim underline underline-offset-2 hover:text-ink"
+								onClick={() => openSafeExternal(deviceCode.verificationUri)}
+							>
+								{deviceCode.verificationUri}
+							</button>
+						) : (
+							<p className="mt-1 block w-full truncate text-center text-xs text-ink-dim">
+								{deviceCode.verificationUri}
+							</p>
+						)}
 						{deviceCode.expiresInSeconds ? (
 							<p className="mt-1 text-center text-[11px] text-ink-faint">
 								{t("settings.login.deviceCodeExpires", {
@@ -87,18 +136,40 @@ export function LoginDialog() {
 					</div>
 				)}
 
-				{/* 浏览器授权：已自动打开，URL 可点击/复制兜底 */}
+				{/* 浏览器授权：已自动打开，URL 校验 http(s) 后可点击重开或复制兜底 */}
 				{authUrl && (
 					<div className="rounded-lg border border-border bg-canvas/70 px-3 py-3">
 						<p className="text-xs text-ink-2">{t("settings.login.browserHint")}</p>
-						<button
-							type="button"
-							className="mt-1 block w-full truncate text-left font-mono text-[11px] text-ink-dim underline underline-offset-2 hover:text-ink"
-							title={authUrl.url}
-							onClick={() => void window.pi.openExternal(authUrl.url)}
-						>
-							{authUrl.url}
-						</button>
+						{isSafeHttpUrl(authUrl.url) ? (
+							<button
+								type="button"
+								className="mt-1 block w-full truncate text-left font-mono text-[11px] text-ink-dim underline underline-offset-2 hover:text-ink"
+								title={authUrl.url}
+								onClick={() => openSafeExternal(authUrl.url)}
+							>
+								{authUrl.url}
+							</button>
+						) : (
+							<p
+								className="mt-1 block w-full truncate text-left font-mono text-[11px] text-ink-dim"
+								title={authUrl.url}
+							>
+								{authUrl.url}
+							</p>
+						)}
+						<div className="mt-2 flex items-center gap-2">
+							{isSafeHttpUrl(authUrl.url) && (
+								<Button
+									size="sm"
+									variant="secondary"
+									type="button"
+									onClick={() => openSafeExternal(authUrl.url)}
+								>
+									{t("settings.v2.providers.openBrowser")}
+								</Button>
+							)}
+							<CopyButton value={authUrl.url} label={t("settings.v2.providers.copyUrl")} />
+						</div>
 						{authUrl.instructions && (
 							<p className="mt-1 text-[11px] text-ink-faint">{authUrl.instructions}</p>
 						)}
@@ -114,6 +185,7 @@ export function LoginDialog() {
 								<Button
 									key={option.id}
 									variant="primary"
+									type="button"
 									className="justify-start text-left"
 									onClick={() => respond(option.id)}
 								>
@@ -132,26 +204,35 @@ export function LoginDialog() {
 					<PromptInput key={pendingPrompt.promptId} prompt={prompt} onSubmit={respond} />
 				)}
 
-				{/* info 链接 */}
-				{infoLinks && infoLinks.length > 0 && (
+				{/* info 链接（仅允许 http(s) 协议） */}
+				{infoLinks && infoLinks.filter((link) => isSafeHttpUrl(link.url)).length > 0 && (
 					<div className="flex flex-wrap gap-2">
-						{infoLinks.map((link) => (
-							<button
-								key={link.url}
-								type="button"
-								className="text-xs text-ink-dim underline underline-offset-2 hover:text-ink"
-								onClick={() => void window.pi.openExternal(link.url)}
-							>
-								{link.label ?? link.url}
-							</button>
-						))}
+						{infoLinks
+							.filter((link) => isSafeHttpUrl(link.url))
+							.map((link) => (
+								<button
+									key={link.url}
+									type="button"
+									className="text-xs text-ink-dim underline underline-offset-2 hover:text-ink"
+									onClick={() => openSafeExternal(link.url)}
+								>
+									{link.label ?? link.url}
+								</button>
+							))}
 					</div>
 				)}
 
 				{/* 状态行：等待中 spinner + 最新 progress/info 文案 */}
 				{!login.error && (
-					<div className="flex items-center gap-2 text-[11px] text-ink-faint">
-						<span className="h-3 w-3 shrink-0 animate-spin rounded-full border-[1.5px] border-current border-t-transparent" />
+					<div
+						className="flex items-center gap-2 text-[11px] text-ink-faint"
+						role="status"
+						aria-live="polite"
+					>
+						<span
+							className="h-3 w-3 shrink-0 animate-spin rounded-full border-[1.5px] border-current border-t-transparent"
+							aria-hidden="true"
+						/>
 						<span className="truncate">
 							{login.statusLine ??
 								t(
@@ -164,7 +245,7 @@ export function LoginDialog() {
 				)}
 
 				{login.error && (
-					<p className="rounded-lg bg-err/10 px-3 py-2 text-[12px] break-all text-err">
+					<p className="rounded-lg bg-err/10 px-3 py-2 text-[12px] break-all text-err" role="alert">
 						{t("settings.login.failed")}：{login.error}
 					</p>
 				)}
@@ -182,6 +263,7 @@ function PromptInput({
 	onSubmit: (value: string) => void;
 }) {
 	const t = useT();
+	const inputId = useId();
 	const [input, setInput] = useState("");
 	const inputRef = useRef<HTMLInputElement>(null);
 	useEffect(() => {
@@ -194,21 +276,32 @@ function PromptInput({
 		if (!allowEmpty && !input.trim()) return;
 		onSubmit(input.trim());
 	};
+	const placeholder =
+		prompt.placeholder ??
+		(prompt.type === "manual_code" ? t("settings.v2.providers.manualCodePlaceholder") : undefined);
 
 	return (
 		<div className="mt-3">
-			<p className="text-[12px] text-ink-2">{prompt.message}</p>
+			<label htmlFor={inputId} className="block text-[12px] text-ink-2">
+				{prompt.message}
+			</label>
 			<div className="mt-2 flex items-center gap-2">
 				<input
+					id={inputId}
 					ref={inputRef}
 					type={prompt.type === "secret" ? "password" : "text"}
 					className="min-w-0 flex-1 rounded-lg border border-border px-3 py-2 text-[12px] outline-none focus:border-ink-faint"
-					placeholder={prompt.placeholder}
+					placeholder={placeholder}
+					autoCorrect="off"
+					autoCapitalize="none"
+					spellCheck={false}
 					value={input}
 					onChange={(e) => setInput(e.target.value)}
-					onKeyDown={(e) => e.key === "Enter" && submit()}
+					onKeyDown={(e) => {
+						if (e.key === "Enter" && !e.nativeEvent.isComposing) submit();
+					}}
 				/>
-				<Button variant="primary" onClick={submit} disabled={!allowEmpty && !input.trim()}>
+				<Button variant="primary" type="button" onClick={submit} disabled={!allowEmpty && !input.trim()}>
 					{t("settings.login.submit")}
 				</Button>
 			</div>

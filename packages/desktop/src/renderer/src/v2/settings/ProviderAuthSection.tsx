@@ -1,0 +1,106 @@
+import type { ProviderInfo } from "@drone/shared";
+import { ProviderVendorIcon } from "../../components/settings/providers/ProviderVendorIcon";
+import { useT } from "../../i18n";
+import { useProviderLoginStore } from "../../stores/provider-login";
+import { useSettingsStore } from "../../stores/settings";
+import { StatusChip } from "./parts";
+import { checkProvider } from "./provider-checks";
+import { isPureOAuthProvider } from "./provider-editor";
+
+/** 发起官方 OAuth / 云账号交互登录；登录并刷新凭证成功后自动跑一次连通检测 */
+export async function startProviderLoginAndCheck(provider: ProviderInfo): Promise<void> {
+	const prevProviders = useSettingsStore.getState().providers;
+	const outcome = (await useProviderLoginStore.getState().startProviderLogin(provider)) as
+		| boolean
+		| undefined;
+	if (outcome === false || useProviderLoginStore.getState().login?.error) return;
+	const nextProviders = useSettingsStore.getState().providers;
+	const updated = nextProviders.find((p) => p.id === provider.id);
+	if ((outcome === true || nextProviders !== prevProviders) && updated?.configured) {
+		await checkProvider(provider.id);
+	}
+}
+
+/** 编辑弹窗顶部的官方账号 / 云认证一键登录区块 */
+export function ProviderAuthCard({
+	provider,
+	disabled,
+	onLogin,
+}: {
+	provider: ProviderInfo;
+	disabled?: boolean;
+	onLogin: (provider: ProviderInfo) => void;
+}) {
+	const t = useT();
+	const isOAuth = Boolean(provider.oauth);
+	const pureOAuth = isPureOAuthProvider(provider);
+	const title = isOAuth
+		? t("settings.v2.providers.oauthSectionTitle")
+		: t("settings.v2.providers.cloudAuthSectionTitle");
+	const hint =
+		provider.oauth?.loginLabel ??
+		(isOAuth ? t("settings.v2.providers.oauthHint") : t("settings.v2.providers.cloudAuthHint"));
+	const badgeText =
+		provider.authLabel ??
+		(provider.configured ? t("settings.v2.providers.signedIn") : t("settings.v2.providers.notSignedIn"));
+	const actionLabel = provider.configured
+		? t("settings.v2.providers.reloginOrSwitch")
+		: isOAuth
+			? t("settings.v2.providers.loginWithOfficial")
+			: t("settings.v2.providers.loginWithCloud");
+
+	return (
+		<div className="v2-prov-auth-card" data-testid="v2-provider-auth-card">
+			<div className="v2-prov-auth-head">
+				<span className="v2-prov-auth-title">{title}</span>
+				<StatusChip tone={provider.configured ? "ok" : "idle"}>{badgeText}</StatusChip>
+			</div>
+			<p className="v2-prov-auth-hint">{hint}</p>
+			<div className="v2-prov-auth-actions">
+				<button
+					type="button"
+					className="v2-set-btn is-primary"
+					disabled={disabled}
+					onClick={() => onLogin(provider)}
+				>
+					{actionLabel}
+				</button>
+			</div>
+			{pureOAuth && <p className="v2-prov-auth-note">{t("settings.v2.providers.pureOAuthNote")}</p>}
+		</div>
+	);
+}
+
+/** 未配置官方 OAuth / 云认证提供商的快捷登录胶囊栏（免去在 40+ 列表中翻找） */
+export function OAuthQuickBar({
+	providers,
+	onLogin,
+}: {
+	providers: readonly ProviderInfo[];
+	onLogin: (provider: ProviderInfo) => void;
+}) {
+	const t = useT();
+	if (providers.length === 0) return null;
+	return (
+		<div className="v2-prov-quick" data-testid="v2-oauth-quick-bar">
+			<div className="v2-prov-quick-label">{t("settings.v2.providers.quickOAuthLabel")}</div>
+			<div className="v2-prov-quick-list">
+				{providers.map((provider) => (
+					<button
+						key={provider.id}
+						type="button"
+						className="v2-prov-quick-pill"
+						data-testid={`v2-oauth-quick-${provider.id}`}
+						aria-label={t("settings.v2.providers.quickLoginAria", { name: provider.name })}
+						onClick={() => onLogin(provider)}
+					>
+						<span className="v2-prov-quick-icon" aria-hidden="true">
+							<ProviderVendorIcon providerId={provider.id} name={provider.name} baseUrl={provider.baseUrl} />
+						</span>
+						<span>{provider.name}</span>
+					</button>
+				))}
+			</div>
+		</div>
+	);
+}

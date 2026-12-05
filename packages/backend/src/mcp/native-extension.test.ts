@@ -125,6 +125,82 @@ describe("loadNativeMcpConfig blockedTools override hardening", () => {
 	});
 });
 
+describe("Pi 1.8 MCP exposure alias and protocol validation", () => {
+	it("normalizes codemode-deferred to codemode and validates MCP 2026-07-28 protocol", async () => {
+		const root = await makeTempRoot("native-pi18-");
+		const agentDir = join(root, "agent");
+		const cwd = join(root, "project");
+		await mkdir(agentDir, { recursive: true });
+		await mkdir(join(cwd, ".pi"), { recursive: true });
+		await writeFile(
+			join(agentDir, "mcp.json"),
+			JSON.stringify({
+				mcpServers: {
+					legacy: {
+						command: "node",
+						args: ["legacy.js"],
+						exposure: "codemode-deferred",
+						toolExposure: { query: "codemode-deferred" },
+					},
+					modern: {
+						url: "https://mcp.example.test/v2",
+						protocol: "2026-07-28",
+					},
+					badProto: {
+						url: "https://mcp.example.test/bad",
+						protocol: "2024-11-05",
+					},
+				},
+			}),
+		);
+		await writeFile(
+			join(cwd, ".pi", "mcp.json"),
+			JSON.stringify({
+				mcpServers: {
+					modern: { exposure: "codemode-deferred", toolExposure: { ping: "codemode-deferred" } },
+				},
+			}),
+		);
+
+		const result = loadNativeMcpConfig({ agentDir, cwd, projectTrusted: true });
+		const legacy = result.loaded.servers.find((s) => s.name === "legacy");
+		expect(legacy?.config).toMatchObject({
+			exposure: "codemode",
+			toolExposure: { query: "codemode" },
+		});
+		const modern = result.loaded.servers.find((s) => s.name === "modern");
+		expect(modern?.config).toMatchObject({
+			protocol: "2026-07-28",
+			exposure: "codemode",
+			toolExposure: { ping: "codemode" },
+		});
+		expect(result.loaded.servers.find((s) => s.name === "badProto")).toBeUndefined();
+		expect(result.loaded.errors.some((err) => err.includes("invalid protocol"))).toBe(true);
+	});
+
+	it("strips prototype-pollution keys and rejects invalid toolExposure values", async () => {
+		const root = await makeTempRoot("native-proto-");
+		const agentDir = join(root, "agent");
+		const cwd = join(root, "project");
+		await mkdir(agentDir, { recursive: true });
+		await mkdir(join(cwd, ".pi"), { recursive: true });
+		await writeFile(
+			join(agentDir, "mcp.json"),
+			'{"mcpServers":{"safe":{"command":"node","args":["a.js"],"blockedTools":["__proto__","constructor","danger"],"toolExposure":{"__proto__":{"polluted":true},"constructor":"codemode-deferred","query":"codemode-deferred"}},"badTool":{"command":"node","args":["b.js"],"toolExposure":{"query":"invalid-mode"}}}}',
+		);
+
+		const result = loadNativeMcpConfig({ agentDir, cwd, projectTrusted: true });
+		const safe = result.loaded.servers.find((s) => s.name === "safe");
+		const toolExposure = safe?.config.toolExposure as Record<string, unknown> | undefined;
+		expect(toolExposure).toEqual({ query: "codemode", danger: "hidden" });
+		expect(Object.getPrototypeOf(toolExposure)).toBe(Object.prototype);
+		expect((toolExposure as { polluted?: unknown } | undefined)?.polluted).toBeUndefined();
+		expect(({} as { polluted?: unknown }).polluted).toBeUndefined();
+		expect(result.loaded.servers.find((s) => s.name === "badTool")).toBeUndefined();
+		expect(result.loaded.errors.some((err) => err.includes("invalid toolExposure"))).toBe(true);
+	});
+});
+
 describe("McpService project override merging", () => {
 	it("McpService merges Pi native project override-only entries without losing global transport", async () => {
 		const root = await makeTempRoot("service-override-");

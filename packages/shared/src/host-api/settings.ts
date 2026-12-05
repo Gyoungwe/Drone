@@ -1,5 +1,6 @@
 import { Type } from "typebox";
 import type {
+	AntigravityUpdateResult,
 	CustomProviderInput,
 	CustomProviderUpdateInput,
 	ListProvidersOptions,
@@ -8,6 +9,7 @@ import type {
 	ModelPrefs,
 	ProviderInfo,
 	ProviderTestResult,
+	RuntimeEnvironmentStatus,
 	SubagentInfo,
 	SubagentThinkingLevel,
 } from "../settings";
@@ -186,6 +188,14 @@ export const SettingsContract = defineDomain("settings", {
 		},
 		cancelProviderLogin: { args: Type.Tuple([StringId]), result: Type.Void() },
 		respondProviderLogin: { args: Type.Tuple([StringId, StringId, Type.String()]), result: Type.Void() },
+		getRuntimeEnvironmentStatus: {
+			args: Type.Tuple([]),
+			result: Type.Unsafe<RuntimeEnvironmentStatus>({ type: "object" }),
+		},
+		updateAntigravityRuntime: {
+			args: Type.Tuple([]),
+			result: Type.Unsafe<AntigravityUpdateResult>({ type: "object" }),
+		},
 	},
 	events: { loginEvent: Type.Unsafe<LoginEventPayload>({ type: "object" }) },
 });
@@ -232,6 +242,10 @@ export interface SettingsApi {
 	respondProviderLogin(loginId: string, promptId: string, value: string): Promise<void>;
 	/** 订阅登录流程事件（event/prompt/prompt-cancel，按 loginId 归属）；返回取消函数 */
 	onProviderLoginEvent(cb: (payload: LoginEventPayload) => void): () => void;
+	/** 读取内置 Pi 内核、本机 Pi CLI 与 Antigravity 运行时/账户状态 */
+	getRuntimeEnvironmentStatus(): Promise<RuntimeEnvironmentStatus>;
+	/** 手动检查并更新 Antigravity 运行时 */
+	updateAntigravityRuntime(): Promise<AntigravityUpdateResult>;
 }
 
 export type SettingsSchemaTypes = {
@@ -246,4 +260,12 @@ export type SettingsSchemaTypes = {
 	setSummaryModel: [modelRef: string | null];
 	setSearchModel: [modelRef: string | null];
 };
-export type { LoginResult, ModelPrefs, ProviderInfo, ProviderTestResult, SubagentInfo };
+export type {
+	AntigravityUpdateResult,
+	LoginResult,
+	ModelPrefs,
+	ProviderInfo,
+	ProviderTestResult,
+	RuntimeEnvironmentStatus,
+	SubagentInfo,
+};

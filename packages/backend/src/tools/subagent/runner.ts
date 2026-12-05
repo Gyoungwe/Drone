@@ -12,6 +12,7 @@ import type { SessionTraces } from "../../session/traces";
 import { makeUiContext } from "../../session/ui-context";
 import {
 	createAgentSession,
+	createAntigravityAcpExtensionFactory,
 	DefaultResourceLoader,
 	type EventBus,
 	type ExtensionUIContext,
@@ -31,6 +32,25 @@ export interface SubagentUsage {
 	totalTokens: { tokens: number };
 }
 
+export interface BotChildUsageRecord {
+	readonly provider: string;
+	readonly model: string;
+	readonly usage: {
+		readonly input: number;
+		readonly output: number;
+		readonly cacheRead: number;
+		readonly cacheWrite: number;
+		readonly totalTokens: number;
+		readonly cost: {
+			readonly input: number;
+			readonly output: number;
+			readonly cacheRead: number;
+			readonly cacheWrite: number;
+			readonly total: number;
+		};
+	};
+}
+
 /** Host handle returned to `@gyoungwe/pi-bots` via `pi-bots:session.spawn/v1`. */
 export interface BotChildSessionHandle {
 	readonly sessionId: string;
@@ -42,6 +62,30 @@ export interface BotChildSessionHandle {
 	getLastStopReason(): string | undefined;
 	getLastErrorMessage(): string | undefined;
 	getTokenUsage(): number;
+	getUsageRecord?(): BotChildUsageRecord | undefined;
+}
+
+/** Build a Pi 1.8 `pi.appendUsage()`-compatible usage summary from child session stats. */
+export function buildChildUsageRecord(
+	stats: {
+		tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
+		cost: number;
+	},
+	model: { provider: string; id: string } | undefined,
+): BotChildUsageRecord | undefined {
+	if (!model || !Number.isFinite(stats.tokens.total) || stats.tokens.total <= 0) return undefined;
+	return {
+		provider: model.provider,
+		model: model.id,
+		usage: {
+			input: stats.tokens.input,
+			output: stats.tokens.output,
+			cacheRead: stats.tokens.cacheRead,
+			cacheWrite: stats.tokens.cacheWrite,
+			totalTokens: stats.tokens.total,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: stats.cost },
+		},
+	};
 }
 
 export interface SpawnBotChildRequest {
@@ -231,6 +275,7 @@ export async function spawnBotChildSession(
 				: "default",
 	});
 	const inlineFactories = placeFinalPermissionCheckLast([
+		createAntigravityAcpExtensionFactory(),
 		permission.gate,
 		...(deps.extensionHarness ? [makeHarnessExtension(deps.extensionHarness.deps(), "bot")] : []),
 		permission.finalCheck,
@@ -296,5 +341,6 @@ export async function spawnBotChildSession(
 		getLastStopReason: tracker.getLastStopReason,
 		getLastErrorMessage: tracker.getLastErrorMessage,
 		getTokenUsage: () => session.getSessionStats().tokens.total,
+		getUsageRecord: () => buildChildUsageRecord(session.getSessionStats(), session.model),
 	};
 }

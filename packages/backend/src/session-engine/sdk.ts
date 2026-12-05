@@ -54,3 +54,8 @@ export {
 } from "@earendil-works/pi-coding-agent";
 /** Pi's built-in `tool_search`: loads `deferred`/`codemode` tools the session already registered. */
 export const TOOL_SEARCH_TOOL_NAME = "tool_search";
+export {
+	ANTIGRAVITY_ACP_PROVIDER_ID,
+	clearAntigravityAcpCredentialsForProvider,
+	createAntigravityAcpExtensionFactory,
+} from "./antigravity-acp";

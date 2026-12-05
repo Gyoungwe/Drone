@@ -136,3 +136,24 @@ describe("Settings & App IPC main-frame protection", () => {
 		expect(mocks.updateResearchSkills).toHaveBeenCalledTimes(1);
 	});
 });
+
+describe("Antigravity runtime IPC main-frame protection", () => {
+	beforeEach(() => {
+		mocks.handlers.clear();
+		mocks.windows.clear();
+	});
+
+	it("rejects updateAntigravityRuntime from non-main frames", async () => {
+		registerSettingsIpc({} as never, {
+			settings: {} as never,
+			models: {} as never,
+			login: {} as never,
+			subagents: {} as never,
+		});
+		const main = makeMainFrameEvent();
+		const subframe = { sender: main.sender, senderFrame: {} };
+		const updateAgyHandler = mocks.handlers.get(channelOf(SettingsContract, "updateAntigravityRuntime"));
+		expect(updateAgyHandler).toBeDefined();
+		await expect(updateAgyHandler?.(subframe)).rejects.toThrow(/main frame/);
+	});
+});

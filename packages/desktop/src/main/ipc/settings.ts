@@ -1,4 +1,9 @@
-import type { BackendServices, SessionServicePort } from "@drone/backend";
+import {
+	type BackendServices,
+	getRuntimeEnvironmentStatus,
+	type SessionServicePort,
+	updateAntigravityRuntime,
+} from "@drone/backend";
 import type {
 	CustomProviderInput,
 	CustomProviderUpdateInput,
@@ -28,6 +33,7 @@ const SETTINGS_MUTATIONS = new Set([
 	"startProviderLogin",
 	"cancelProviderLogin",
 	"respondProviderLogin",
+	"updateAntigravityRuntime",
 ]);
 
 function assertMainFrame(event: unknown, method: string): void {
@@ -99,6 +105,8 @@ export function registerSettingsIpc(
 		startProviderLogin: (loginId, providerId) => login.startLogin(loginId, providerId),
 		cancelProviderLogin: (loginId) => login.cancel(loginId),
 		respondProviderLogin: (loginId, promptId, value) => login.respond(loginId, promptId, value),
+		getRuntimeEnvironmentStatus: () => getRuntimeEnvironmentStatus(),
+		updateAntigravityRuntime: () => updateAntigravityRuntime(),
 	};
 	bindContract(SettingsContract, implementation, {
 		beforeInvoke: (event, _contract, method) => {

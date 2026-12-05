@@ -1,18 +1,22 @@
 import type { ProviderInfo } from "@drone/shared";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ModelRowsEditor } from "../../components/settings/providers/ModelRowsEditor";
 import { ProviderVendorIcon } from "../../components/settings/providers/ProviderVendorIcon";
 import { EditorialModal, type EditorialModalAction } from "../../components/ui/EditorialModal";
 import { useT } from "../../i18n";
 import { useSettingsStore } from "../../stores/settings";
+import { pushToast } from "../../stores/toasts";
 import { PopupText } from "../blocks/PopupText";
 import { askConfirm } from "../confirm-store";
+import { ProviderAuthCard, startProviderLoginAndCheck } from "./ProviderAuthSection";
 import {
 	apiOptions,
 	canSave,
 	editorMode,
 	initialForm,
+	isPureOAuthProvider,
 	type ProviderForm,
+	supportsInteractiveLogin,
 	toCustomInput,
 } from "./provider-editor";
 
@@ -99,46 +103,73 @@ type Setter = (
 	field: "id" | "name" | "baseUrl" | "api" | "apiKey",
 ) => (e: { target: { value: string } }) => void;
 
-/** 表单主体：官方只有端点 + 密钥；自定义多 ID / 显示名 / 协议 / 模型列表；保存错误留在弹窗里 */
+/** 表单主体：官方支持 OAuth/云认证的先展示一键登录卡，再展示分隔线与端点+密钥（纯 OAuth 隐藏密钥区）；自定义含 ID/协议/模型列表 */
 function EditorForm({
+	provider,
 	mode,
 	form,
 	set,
-	configured,
+	busy,
 	error,
+	onLogin,
 	onModels,
 	t,
 }: {
+	provider: ProviderInfo | null;
 	mode: ReturnType<typeof editorMode>;
 	form: ProviderForm;
 	set: Setter;
-	configured: boolean;
+	busy: boolean;
 	error: string | null;
+	onLogin: (provider: ProviderInfo) => void;
 	onModels: (models: ProviderForm["models"]) => void;
 	t: T;
 }) {
+	const showAuthCard = Boolean(provider && supportsInteractiveLogin(provider));
+	const pureOAuth = isPureOAuthProvider(provider);
+	const configured = provider?.configured === true;
+
 	return (
 		<div className="v2-set-form">
-			{mode === "builtin" ? (
-				<Field label="Base URL" hint={t("settings.v2.providers.baseUrlOfficial")}>
-					<input
-						className="v2-set-input"
-						value={form.baseUrl}
-						placeholder={t("settings.v2.providers.official")}
-						onChange={set("baseUrl")}
-					/>
-				</Field>
-			) : (
-				<CustomFields form={form} set={set} locked={mode === "custom"} t={t} />
-			)}
-			<Field label="API Key" hint={configured ? t("settings.v2.providers.keepKey") : undefined}>
-				<input className="v2-set-input" type="password" value={form.apiKey} onChange={set("apiKey")} />
-			</Field>
-			{mode !== "builtin" && (
-				<div className="v2-set-field">
-					<span className="v2-set-field-label">{t("settings.v2.providers.models")}</span>
-					<ModelRowsEditor rows={form.models} onChange={onModels} />
+			{provider && showAuthCard && <ProviderAuthCard provider={provider} disabled={busy} onLogin={onLogin} />}
+			{showAuthCard && !pureOAuth && (
+				<div className="v2-prov-divider" data-testid="v2-provider-divider">
+					<span>{t("settings.v2.providers.orApiKeyDivider")}</span>
 				</div>
+			)}
+			{!pureOAuth && (
+				<>
+					{mode === "builtin" ? (
+						<Field label="Base URL" hint={t("settings.v2.providers.baseUrlOfficial")}>
+							<input
+								className="v2-set-input"
+								value={form.baseUrl}
+								placeholder={t("settings.v2.providers.official")}
+								autoCorrect="off"
+								autoCapitalize="none"
+								spellCheck={false}
+								onChange={set("baseUrl")}
+							/>
+						</Field>
+					) : (
+						<CustomFields form={form} set={set} locked={mode === "custom"} t={t} />
+					)}
+					<Field label="API Key" hint={configured ? t("settings.v2.providers.keepKey") : undefined}>
+						<input
+							className="v2-set-input"
+							type="password"
+							autoComplete="off"
+							value={form.apiKey}
+							onChange={set("apiKey")}
+						/>
+					</Field>
+					{mode !== "builtin" && (
+						<div className="v2-set-field">
+							<span className="v2-set-field-label">{t("settings.v2.providers.models")}</span>
+							<ModelRowsEditor rows={form.models} onChange={onModels} />
+						</div>
+					)}
+				</>
 			)}
 			{error && (
 				<div className="v2-set-form-error" role="alert">
@@ -149,6 +180,92 @@ function EditorForm({
 	);
 }
 
+function buildEditorActions({
+	provider,
+	mode,
+	form,
+	pureOAuth,
+	busy,
+	t,
+	onClose,
+	onSubmit,
+	onRemove,
+}: {
+	provider: ProviderInfo | null;
+	mode: ReturnType<typeof editorMode>;
+	form: ProviderForm;
+	pureOAuth: boolean;
+	busy: boolean;
+	t: T;
+	onClose: () => void;
+	onSubmit: () => void;
+	onRemove: (target: ProviderInfo) => void;
+}): EditorialModalAction[] {
+	const actions: EditorialModalAction[] = [
+		{ label: t("common.cancel"), variant: "secondary", onClick: onClose },
+	];
+	if (!pureOAuth) {
+		actions.push({
+			label: t("settings.v2.providers.saveAndTest"),
+			variant: "primary",
+			type: "submit",
+			disabled: busy || !canSave(mode, form),
+			onClick: onSubmit,
+		});
+	}
+	if (provider && (provider.custom || provider.configured)) {
+		actions.unshift({
+			label: t(provider.custom ? "settings.v2.providers.delete" : "settings.v2.providers.removeKey"),
+			variant: "destructive",
+			disabled: busy,
+			onClick: () => onRemove(provider),
+		});
+	}
+	return actions;
+}
+
+function editorModalCopy(provider: ProviderInfo | null, mode: ReturnType<typeof editorMode>, t: T) {
+	return {
+		title: provider
+			? t("settings.v2.providers.editTitle", { name: provider.name })
+			: t("settings.v2.providers.newTitle"),
+		subtitle:
+			mode === "builtin"
+				? t("settings.v2.providers.builtinEditHint")
+				: t("settings.v2.providers.customEditHint"),
+		badgeText:
+			mode === "builtin" ? t("settings.v2.providers.badgeOfficial") : t("settings.v2.providers.badgeCustom"),
+	};
+}
+
+function useGuardedTask() {
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	const mountedRef = useRef(true);
+	const busyRef = useRef(false);
+	useEffect(
+		() => () => {
+			mountedRef.current = false;
+		},
+		[],
+	);
+	const run = (task: () => Promise<void>) => {
+		if (busyRef.current) return;
+		busyRef.current = true;
+		setBusy(true);
+		setError(null);
+		void task()
+			.catch((e: unknown) => {
+				if (mountedRef.current) setError(e instanceof Error ? e.message : String(e));
+			})
+			.finally(() => {
+				busyRef.current = false;
+				if (mountedRef.current) setBusy(false);
+			});
+	};
+	return { busy, error, run };
+}
+
 /**
  * 编辑提供商（弹窗卡片模板 EditorialModal）：图标 + 官方 / 自定义标签；保存成功回调 onSaved(id) 由调用方触发连通检测。
  * provider = null 表示新增自定义兼容端点。
@@ -157,62 +274,47 @@ export function ProviderEditor({
 	provider,
 	onClose,
 	onSaved,
+	onStartLogin,
 }: {
 	provider: ProviderInfo | null;
 	onClose: () => void;
 	onSaved: (providerId: string) => void;
+	onStartLogin?: (provider: ProviderInfo) => void;
 }) {
 	const t = useT();
 	const mode = editorMode(provider);
+	const pureOAuth = isPureOAuthProvider(provider);
 	const [form, setForm] = useState(() => initialForm(provider));
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<string | null>(null);
+	const { busy, error, run } = useGuardedTask();
 	const set: Setter = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
-	const run = (task: () => Promise<void>) => {
-		setBusy(true);
-		setError(null);
-		void task()
-			.catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
-			.finally(() => setBusy(false));
-	};
 	const submit = () => run(async () => onSaved(await save(provider, form)));
-	const actions: EditorialModalAction[] = [
-		{ label: t("common.cancel"), variant: "secondary", onClick: onClose },
-		{
-			label: t("settings.v2.providers.saveAndTest"),
-			variant: "primary",
-			type: "submit",
-			disabled: busy || !canSave(mode, form),
-			onClick: submit,
-		},
-	];
-	if (provider && (provider.custom || provider.configured))
-		actions.unshift({
-			label: t(provider.custom ? "settings.v2.providers.delete" : "settings.v2.providers.removeKey"),
-			variant: "destructive",
-			disabled: busy,
-			onClick: () => run(async () => void ((await removeProvider(provider, t)) && onClose())),
-		});
+	const handleLogin = (target: ProviderInfo) => {
+		if (onStartLogin) return onStartLogin(target);
+		onClose();
+		void startProviderLoginAndCheck(target).catch((e: unknown) =>
+			pushToast("error", "contextMenu.failed", e instanceof Error ? e.message : String(e)),
+		);
+	};
+	const actions = buildEditorActions({
+		provider,
+		mode,
+		form,
+		pureOAuth,
+		busy,
+		t,
+		onClose,
+		onSubmit: submit,
+		onRemove: (target) => run(async () => void ((await removeProvider(target, t)) && onClose())),
+	});
+	const copy = editorModalCopy(provider, mode, t);
 	return (
 		<EditorialModal
 			open
 			size="lg"
 			testId="v2-provider-editor"
 			onClose={onClose}
-			onSubmit={submit}
-			title={
-				provider
-					? t("settings.v2.providers.editTitle", { name: provider.name })
-					: t("settings.v2.providers.newTitle")
-			}
-			subtitle={
-				mode === "builtin"
-					? t("settings.v2.providers.builtinEditHint")
-					: t("settings.v2.providers.customEditHint")
-			}
-			badgeText={
-				mode === "builtin" ? t("settings.v2.providers.badgeOfficial") : t("settings.v2.providers.badgeCustom")
-			}
+			onSubmit={pureOAuth ? undefined : submit}
+			{...copy}
 			leadingMark={
 				<span className="v2-prov-icon">
 					<ProviderVendorIcon providerId={form.id || "custom"} name={form.name} baseUrl={form.baseUrl} />
@@ -221,11 +323,13 @@ export function ProviderEditor({
 			actions={actions}
 		>
 			<EditorForm
+				provider={provider}
 				mode={mode}
 				form={form}
 				set={set}
-				configured={provider?.configured === true}
+				busy={busy}
 				error={error}
+				onLogin={handleLogin}
 				onModels={(models) => setForm((f) => ({ ...f, models }))}
 				t={t}
 			/>

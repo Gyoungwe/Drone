@@ -1,0 +1,118 @@
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	createEventBus,
+	DefaultResourceLoader,
+	getAgentDir,
+	SettingsManager,
+} from "@earendil-works/pi-coding-agent";
+import { expect, it, vi } from "vitest";
+import { LoginService } from "../settings/login";
+import { SettingsService } from "../settings/settings";
+import {
+	ANTIGRAVITY_ACP_PROVIDER_ID,
+	clearAntigravityAcpCredentialsForProvider,
+	createAntigravityAcpExtensionFactory,
+	resolveAntigravityAcpExtensionPath,
+} from "./antigravity-acp";
+import { SessionEngine } from "./engine";
+
+it("resolves the official pi-antigravity-acp-provider extension entry on disk", () => {
+	const entryPath = resolveAntigravityAcpExtensionPath();
+	expect(entryPath).toMatch(/pi-antigravity-acp-provider[/\\]extensions[/\\]index\.ts$/);
+	expect(existsSync(entryPath)).toBe(true);
+});
+
+it("exposes antigravity-acp with OAuth login in SettingsService and LoginService without an open session", async () => {
+	const engine = new SessionEngine();
+	const runtime = await engine.getModelRuntime();
+	const settings = new SettingsService(async () => runtime);
+
+	const providers = await settings.listProviders();
+	const agy = providers.find((provider) => provider.id === ANTIGRAVITY_ACP_PROVIDER_ID);
+	expect(agy).toBeDefined();
+	expect(agy?.name).toBe("Google Antigravity (ACP)");
+	expect(Boolean(agy?.oauth)).toBe(true);
+	expect(agy?.models.length).toBeGreaterThan(0);
+
+	// Pi 1.8.0 attaches default single-step apiKey.login to all builtin providers; only true multi-step
+	// cloud auth providers should expose apiKeyLogin so plain API-key providers stay in the API-key group.
+	expect(providers.find((provider) => provider.id === "deepseek")?.apiKeyLogin).toBeUndefined();
+	expect(providers.find((provider) => provider.id === "google-vertex")?.apiKeyLogin).toBe(true);
+	expect(providers.find((provider) => provider.id === "amazon-bedrock")?.apiKeyLogin).toBe(true);
+
+	const loginSpy = vi.spyOn(runtime, "login").mockResolvedValue({
+		type: "oauth",
+		access: "marker",
+		refresh: "marker",
+		expires: Number.MAX_SAFE_INTEGER,
+	});
+	try {
+		const loginService = new LoginService({
+			getRuntime: async () => runtime,
+			send: vi.fn(),
+		});
+		const result = await loginService.startLogin("login-1", ANTIGRAVITY_ACP_PROVIDER_ID);
+		expect(result).toEqual({ ok: true });
+		expect(loginSpy).toHaveBeenCalledWith(
+			ANTIGRAVITY_ACP_PROVIDER_ID,
+			"oauth",
+			expect.objectContaining({
+				notify: expect.any(Function),
+				prompt: expect.any(Function),
+			}),
+		);
+	} finally {
+		loginSpy.mockRestore();
+	}
+});
+
+it("forwards provider, permission tool, commands, and lifecycle hooks via inline extension factory", async () => {
+	const loader = new DefaultResourceLoader({
+		cwd: process.cwd(),
+		agentDir: getAgentDir(),
+		settingsManager: SettingsManager.inMemory(),
+		eventBus: createEventBus(),
+		noExtensions: true,
+		noSkills: true,
+		noPromptTemplates: true,
+		noThemes: true,
+		noContextFiles: true,
+		extensionFactories: [createAntigravityAcpExtensionFactory()],
+	});
+	await loader.reload();
+	const loaded = loader.getExtensions();
+	expect(loaded.errors).toEqual([]);
+	expect(
+		loaded.runtime.pendingNativeProviderRegistrations.some(
+			(entry) => entry.provider.id === ANTIGRAVITY_ACP_PROVIDER_ID,
+		),
+	).toBe(true);
+	const extension = loaded.extensions[0];
+	expect(extension).toBeDefined();
+	expect(extension?.tools.has("antigravity_acp_permission")).toBe(true);
+	expect(extension?.commands.has("antigravity-acp")).toBe(true);
+	expect(extension?.commands.has("gemini-acp")).toBe(true);
+	expect(extension?.handlers.get("session_start")?.length ?? 0).toBeGreaterThan(0);
+	expect(extension?.handlers.get("session_shutdown")?.length ?? 0).toBeGreaterThan(0);
+});
+
+it("clears profile-scoped credentials only for antigravity-acp", async () => {
+	const agentDir = await mkdtemp(join(tmpdir(), "drone-agy-acp-"));
+	const profileDir = join(agentDir, "antigravity-acp-provider", "gemini", "antigravity-acp");
+	const tokenFile = join(profileDir, "acp_token.json");
+	try {
+		await mkdir(profileDir, { recursive: true });
+		await writeFile(tokenFile, JSON.stringify({ refresh_token: "test" }), "utf8");
+
+		await clearAntigravityAcpCredentialsForProvider("openai-codex", agentDir);
+		expect(existsSync(tokenFile)).toBe(true);
+
+		await clearAntigravityAcpCredentialsForProvider(ANTIGRAVITY_ACP_PROVIDER_ID, agentDir);
+		expect(existsSync(profileDir)).toBe(false);
+	} finally {
+		await rm(agentDir, { recursive: true, force: true });
+	}
+});

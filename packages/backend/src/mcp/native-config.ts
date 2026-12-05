@@ -5,7 +5,42 @@ import { mcpNamespaceKey } from "./policy-extension";
 
 const OVERRIDE_KEYS = new Set(["enabled", "exposure", "toolExposure"]);
 const VALID_NAME = /^[A-Za-z0-9_-]+$/u;
-const VALID_EXPOSURES = new Set<string>(["codemode", "codemode-deferred", "deferred", "direct", "hidden"]);
+const VALID_EXPOSURES = new Set<string>(["codemode", "deferred", "direct", "hidden"]);
+const VALID_PROTOCOLS = new Set<string>(["2026-07-28", "auto"]);
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function normalizeExposure(value: unknown): unknown {
+	return value === "codemode-deferred" ? "codemode" : value;
+}
+
+function setSafeExposure(target: Record<string, unknown>, key: string, value: unknown): void {
+	if (FORBIDDEN_KEYS.has(key)) return;
+	Object.defineProperty(target, key, {
+		value,
+		enumerable: true,
+		writable: true,
+		configurable: true,
+	});
+}
+
+function mergeSafeToolExposure(
+	base: Record<string, unknown>,
+	override: Record<string, unknown>,
+): Record<string, unknown> {
+	const merged: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(base)) setSafeExposure(merged, key, value);
+	for (const [key, value] of Object.entries(override)) setSafeExposure(merged, key, value);
+	return merged;
+}
+
+function normalizeToolExposure(raw: unknown): unknown {
+	if (!isRecord(raw)) return raw;
+	const next: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(raw)) {
+		setSafeExposure(next, key, normalizeExposure(value));
+	}
+	return next;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -32,9 +67,14 @@ function applyBlockedToolExposure(raw: Record<string, unknown>): Record<string, 
 		...(Array.isArray(raw.excludeTools) ? raw.excludeTools : []),
 	].filter((item): item is string => typeof item === "string" && item.trim().length > 0);
 	if (blocked.length === 0) return raw;
-	const existing = isRecord(raw.toolExposure) ? { ...raw.toolExposure } : {};
+	const existing: Record<string, unknown> = {};
+	if (isRecord(raw.toolExposure)) {
+		for (const [key, value] of Object.entries(raw.toolExposure)) {
+			setSafeExposure(existing, key, value);
+		}
+	}
 	for (const pattern of blocked) {
-		existing[pattern] = "hidden";
+		setSafeExposure(existing, pattern, "hidden");
 	}
 	return { ...raw, toolExposure: existing };
 }
@@ -51,7 +91,8 @@ function normalizeServerEntry(
 		delete next.transport;
 		delete next.httpTransport;
 	}
-	if (next.exposure === undefined) next.exposure = defaultExposure;
+	next.exposure = next.exposure === undefined ? defaultExposure : normalizeExposure(next.exposure);
+	if (next.toolExposure !== undefined) next.toolExposure = normalizeToolExposure(next.toolExposure);
 	return applyBlockedToolExposure(next);
 }
 
@@ -70,6 +111,20 @@ function validateEntry(
 		(typeof raw.exposure !== "string" || !VALID_EXPOSURES.has(raw.exposure))
 	) {
 		return `server "${name}": invalid exposure`;
+	}
+	if (raw.toolExposure !== undefined) {
+		if (!isRecord(raw.toolExposure)) return `server "${name}": invalid toolExposure`;
+		for (const [tool, value] of Object.entries(raw.toolExposure)) {
+			if (FORBIDDEN_KEYS.has(tool) || typeof value !== "string" || !VALID_EXPOSURES.has(value)) {
+				return `server "${name}": invalid toolExposure`;
+			}
+		}
+	}
+	if (
+		raw.protocol !== undefined &&
+		(typeof raw.protocol !== "string" || !VALID_PROTOCOLS.has(raw.protocol))
+	) {
+		return `server "${name}": invalid protocol`;
 	}
 	if (scope === "project" && hasUrl && raw.auth !== undefined) {
 		return `server "${name}": auth is only allowed in the global mcp.json`;
@@ -124,6 +179,12 @@ export function loadNativeMcpConfig(options: {
 					normalizedOverride.enabled = false;
 				}
 				delete normalizedOverride.disabled;
+				if (normalizedOverride.exposure !== undefined) {
+					normalizedOverride.exposure = normalizeExposure(normalizedOverride.exposure);
+				}
+				if (normalizedOverride.toolExposure !== undefined) {
+					normalizedOverride.toolExposure = normalizeToolExposure(normalizedOverride.toolExposure);
+				}
 				const extra = Object.keys(normalizedOverride).filter((key) => !OVERRIDE_KEYS.has(key));
 				if (!base) {
 					errors.push(`${path}: server "${name}" needs "command" or "url", or a global server to override`);
@@ -133,7 +194,10 @@ export function loadNativeMcpConfig(options: {
 					const baseConfig = base.config as unknown as Record<string, unknown>;
 					const mergedRaw: Record<string, unknown> = { ...baseConfig, ...normalizedOverride };
 					if (isRecord(baseConfig.toolExposure) && isRecord(normalizedOverride.toolExposure)) {
-						mergedRaw.toolExposure = { ...baseConfig.toolExposure, ...normalizedOverride.toolExposure };
+						mergedRaw.toolExposure = mergeSafeToolExposure(
+							baseConfig.toolExposure,
+							normalizedOverride.toolExposure,
+						);
 					}
 					const merged = validateEntry(name, applyBlockedToolExposure(mergedRaw), scope);
 					if (typeof merged === "string") errors.push(`${path}: ${merged}`);

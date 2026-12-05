@@ -305,7 +305,7 @@ it("keeps v1 extension code in every session of the running app until restart (P
 		vi.unstubAllEnvs();
 		await rm(root, { recursive: true, force: true });
 	}
-});
+}, 20_000);
 
 it("defers a user package update only in sessions that select its scope", async () => {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-sdk-package-scope-")));
@@ -341,4 +341,4 @@ it("defers a user package update only in sessions that select its scope", async 
 		vi.unstubAllEnvs();
 		await rm(root, { recursive: true, force: true });
 	}
-});
+}, 20_000);

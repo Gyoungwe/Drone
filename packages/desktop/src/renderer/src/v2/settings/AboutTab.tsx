@@ -1,11 +1,21 @@
-import type { AppInfo } from "@drone/shared";
-import { useEffect, useState } from "react";
+import type { AntigravityUpdateResult, AppInfo, RuntimeEnvironmentStatus } from "@drone/shared";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { WordmarkLockup } from "../../components/ui/WordmarkLockup";
 import { useT } from "../../i18n";
 import { useUpdateStore } from "../../stores/update";
 import { updateAction } from "../update-action";
 import { GroupLabel, Rows, SettingRow, StreamBar } from "./parts";
+
+function isTrustedDownloadUrl(raw: string | undefined): raw is string {
+	if (!raw) return false;
+	try {
+		const parsed = new URL(raw);
+		return parsed.protocol === "https:" && parsed.hostname === "antigravity.google";
+	} catch {
+		return false;
+	}
+}
 
 /** 静态地平线小景：天文太阳 + 起伏地平线 + 蒲公英 / 石块 / 嫩枝 / 麦穗（1px 线描，全部走语义 Token） */
 function HorizonVignette() {
@@ -90,16 +100,173 @@ function VersionRow({ info }: { info: AppInfo | null }) {
 	);
 }
 
-/** 关于：品牌锁字 + 地平线小景 / 版本与检查更新 / 内置编队 / 数据去向 */
+/** Pi 内核行：展示内置 Pi SDK 版本与可选的本机 Pi CLI 版本 */
+function PiKernelRow({ env }: { env: RuntimeEnvironmentStatus | null }) {
+	const t = useT();
+	const hintText = !env
+		? "…"
+		: env.piCliVersion
+			? t("settings.v2.about.piKernelHintWithCli", { sdk: env.piSdkVersion, cli: env.piCliVersion })
+			: t("settings.v2.about.piKernelHint", { sdk: env.piSdkVersion });
+	return (
+		<SettingRow
+			testId="v2-about-pi-kernel"
+			title={t("settings.v2.about.piKernel")}
+			hint={<span className="v2-set-mono">{hintText}</span>}
+			control={env ? <span className="v2-set-badge">{`SDK v${env.piSdkVersion}`}</span> : undefined}
+		/>
+	);
+}
+
+function formatAntigravitySummary(env: RuntimeEnvironmentStatus | null, t: ReturnType<typeof useT>): string {
+	if (!env) return "…";
+	const agy = env.antigravity;
+	const versionLabel =
+		agy.source === "agy-cli"
+			? agy.version
+				? `agy ${agy.version}`
+				: "agy CLI"
+			: agy.source === "managed-acp"
+				? agy.version
+					? `ACP ${agy.version}`
+					: "ACP"
+				: t("settings.v2.about.antigravityNotDetected");
+	const authLabel = !agy.loggedIn
+		? t("settings.v2.about.antigravityNotSignedIn")
+		: agy.account
+			? t("settings.v2.about.antigravitySignedInAs", { account: agy.account })
+			: agy.authMode === "profile-oauth"
+				? t("settings.v2.about.antigravitySignedInProfile")
+				: agy.authMode === "api-key"
+					? t("settings.v2.about.antigravitySignedInApiKey")
+					: t("settings.v2.about.antigravitySignedInLocal");
+	return `${versionLabel} · ${authLabel}`;
+}
+
+/** Google Antigravity 运行时行：自动识别本机版本与登录账户，并提供手动更新与官网下载入口 */
+function AntigravityRow({
+	env,
+	onRefreshEnv,
+}: {
+	env: RuntimeEnvironmentStatus | null;
+	onRefreshEnv: () => Promise<void>;
+}) {
+	const t = useT();
+	const [updating, setUpdating] = useState(false);
+	const [updateResult, setUpdateResult] = useState<AntigravityUpdateResult | null>(null);
+	const mountedRef = useRef(true);
+	const updatingRef = useRef(false);
+
+	useEffect(
+		() => () => {
+			mountedRef.current = false;
+		},
+		[],
+	);
+
+	const handleUpdate = useCallback(async () => {
+		if (updatingRef.current) return;
+		updatingRef.current = true;
+		setUpdating(true);
+		try {
+			const result = await getPi().updateAntigravityRuntime();
+			if (!mountedRef.current) return;
+			setUpdateResult(result);
+			await onRefreshEnv();
+		} catch (error) {
+			if (!mountedRef.current) return;
+			setUpdateResult({
+				ok: false,
+				updated: false,
+				version: env?.antigravity.version ?? null,
+				message: error instanceof Error ? error.message : String(error),
+			});
+		} finally {
+			updatingRef.current = false;
+			if (mountedRef.current) setUpdating(false);
+		}
+	}, [env?.antigravity.version, onRefreshEnv]);
+
+	const actionLabel = updating
+		? t("settings.v2.about.antigravityUpdating")
+		: env && !env.antigravity.installed
+			? t("settings.v2.about.antigravityInstallUpdate")
+			: t("settings.v2.about.antigravityCheckUpdate");
+	const downloadUrl = isTrustedDownloadUrl(updateResult?.downloadUrl) ? updateResult.downloadUrl : undefined;
+
+	return (
+		<SettingRow
+			testId="v2-about-antigravity"
+			title={t("settings.v2.about.antigravity")}
+			hint={<span className="v2-set-mono">{formatAntigravitySummary(env, t)}</span>}
+			control={
+				<>
+					<button
+						type="button"
+						className="v2-set-btn"
+						disabled={updating}
+						onClick={() => void handleUpdate()}
+					>
+						{actionLabel}
+					</button>
+					{downloadUrl && (
+						<button
+							type="button"
+							className="v2-set-btn"
+							onClick={() => void getPi().openExternal(downloadUrl)}
+						>
+							{t("settings.v2.about.antigravityDownload")}
+						</button>
+					)}
+				</>
+			}
+		>
+			{updateResult?.message && (
+				<p className="v2-set-row-hint" role="status" aria-live="polite">
+					{updateResult.message}
+				</p>
+			)}
+			<StreamBar active={updating} />
+		</SettingRow>
+	);
+}
+
+/** 关于：品牌锁字 + 地平线小景 / 版本与检查更新 / Pi 内核 / Antigravity / 内置编队 / 数据去向 */
 export function AboutTab() {
 	const t = useT();
 	const [info, setInfo] = useState<AppInfo | null>(null);
+	const [env, setEnv] = useState<RuntimeEnvironmentStatus | null>(null);
+	const mountedRef = useRef(true);
+	const envSeqRef = useRef(0);
+
+	const refreshEnv = useCallback(async () => {
+		const seq = ++envSeqRef.current;
+		try {
+			const status = await getPi().getRuntimeEnvironmentStatus();
+			if (mountedRef.current && seq === envSeqRef.current) setEnv(status);
+		} catch {
+			if (mountedRef.current && seq === envSeqRef.current) setEnv(null);
+		}
+	}, []);
+
 	useEffect(() => {
+		mountedRef.current = true;
+		let cancelled = false;
 		void getPi()
 			.getAppInfo()
-			.then(setInfo)
-			.catch(() => setInfo(null));
-	}, []);
+			.then((data) => {
+				if (!cancelled) setInfo(data);
+			})
+			.catch(() => {
+				if (!cancelled) setInfo(null);
+			});
+		void refreshEnv();
+		return () => {
+			cancelled = true;
+			mountedRef.current = false;
+		};
+	}, [refreshEnv]);
+
 	return (
 		<section role="tabpanel" aria-label={t("settings.v2.tab.about")} data-testid="v2-settings-about">
 			<div className="v2-set-about-hero">
@@ -114,6 +281,8 @@ export function AboutTab() {
 			<GroupLabel>{t("settings.v2.about.group")}</GroupLabel>
 			<Rows>
 				<VersionRow info={info} />
+				<PiKernelRow env={env} />
+				<AntigravityRow env={env} onRefreshEnv={refreshEnv} />
 				<SettingRow
 					title={t("settings.v2.about.squadron")}
 					hint={t("settings.v2.about.squadronHint")}

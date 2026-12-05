@@ -7,10 +7,18 @@ import type {
 	ProviderTestResult,
 } from "@drone/shared";
 import { JsonStore } from "../json-store";
-import { builtinProviders, getAgentDir, type ModelRuntime } from "../session-engine/sdk";
+import {
+	builtinProviders,
+	clearAntigravityAcpCredentialsForProvider,
+	getAgentDir,
+	type ModelRuntime,
+} from "../session-engine/sdk";
 
-/** 内置 provider id 集合：models.json 里配置的 ID 命中它 = 「覆写内置」（有官方模型列表可共享），否则是全新自定义 provider */
+/** 内置 provider id 集合与需多步云交互认证（非单步 API Key 提示）的云提供商集合 */
 const BUILTIN_PROVIDER_IDS = new Set(builtinProviders().map((p) => p.id));
+const INTERACTIVE_CLOUD_AUTH_IDS = new Set(["google-vertex", "amazon-bedrock"]);
+const cloudAuthField = (id: string, customIds: ReadonlySet<string>, login: unknown) =>
+	!customIds.has(id) && INTERACTIVE_CLOUD_AUTH_IDS.has(id) && login ? { apiKeyLogin: true as const } : {};
 
 /** drone 表单管理的字段（用户输入决定，可被清空删除）；其余顶层字段（pi 手写的 apiKey/headers/compat 等）更新时保留，防编辑丢配置 */
 const MANAGED_PROVIDER_FIELDS = ["name", "baseUrl", "api", "models"] as const;
@@ -138,9 +146,8 @@ export class SettingsService implements SettingsServicePort {
 								isSubscription: provider.auth.oauth.isSubscription,
 							}
 						: undefined,
-					// 交互式 api_key 登录（如 Google Vertex：API key/ADC/服务账号三选一）能力标记：UI 据此显示「登录」入口
-					// （与自定义 provider 无关：自定义 provider 的 compose auth 会无条件造出 login，入口由表单承担）
-					...(provider.auth.apiKey?.login ? { apiKeyLogin: true } : {}),
+					// 多步云交互认证（Vertex/Bedrock）；排除 Pi 1.8 默认单步 API Key 提示及自定义 provider
+					...cloudAuthField(provider.id, customIds, provider.auth.apiKey?.login),
 					// 自定义 provider 回填 baseUrl/api，编辑表单预填用（key 永不回读）
 					...(customEntry
 						? {
@@ -189,25 +196,17 @@ export class SettingsService implements SettingsServicePort {
 
 	/** 移除凭证：走 SDK logout（同步清理运行时内存态与 auth.json；直接删文件会让内存视图残留） */
 	async removeCredential(providerId: string): Promise<void> {
-		const runtime = await this.getRuntime();
-		await runtime.logout(providerId);
+		await (await this.getRuntime()).logout(providerId);
+		await clearAntigravityAcpCredentialsForProvider(providerId);
 		await this.refreshLocalModels();
 	}
 
-	/**
-	 * 空模型列表的合法性：覆写内置 provider（ID 为内置）时可留空以共享其官方模型列表
-	 * （SDK applyModelsJson 语义：无 models 时内置模型全保留、只覆写 baseUrl）；
-	 * 全新 provider 空模型无意义（SDK 会加载出零模型 provider），直接拒绝。
-	 * 注意必须用 BUILTIN_PROVIDER_IDS 判断而非 runtime.getProvider(id)——后者对 models.json
-	 * 里已注册的自定义 provider 也返回真值，「编辑已有自定义 provider 时清空模型」会漏拦。
-	 */
+	/** 覆写内置 provider 时允许留空模型列表以沿用官方模型；全新自定义 provider 必须声明模型。 */
 	private assertModelsMeaningful(id: string, models: readonly { id: string }[]): void {
-		if (models.length > 0) return;
-		if (!BUILTIN_PROVIDER_IDS.has(id)) {
-			throw new Error(
-				`${id} 不是内置 provider，留空模型列表无法使用；覆写内置 provider（如 openai）请用其 ID 并留空模型，即沿用官方模型列表`,
-			);
-		}
+		if (models.length > 0 || BUILTIN_PROVIDER_IDS.has(id)) return;
+		throw new Error(
+			`${id} 不是内置 provider，留空模型列表无法使用；覆写内置 provider（如 openai）请用其 ID 并留空模型，即沿用官方模型列表`,
+		);
 	}
 
 	/** 校验并构建 models.json 条目（add/update 共用）；id 由调用方单独校验 */

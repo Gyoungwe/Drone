@@ -10,7 +10,7 @@ import {
 	ProjectTrustStore,
 	SessionManager,
 } from "@earendil-works/pi-coding-agent";
-import { createAntigravityProvider } from "./antigravity/provider";
+import { registerAntigravityAcpProvider } from "./antigravity-acp";
 
 /**
  * SDK boundary for session lifecycle operations.
@@ -27,8 +27,8 @@ export class SessionEngine {
 	async getModelRuntime(): Promise<ModelRuntime> {
 		if (this.modelRuntime) return this.modelRuntime;
 		if (!this.modelPromise) {
-			this.modelPromise = ModelRuntime.create().then((runtime) => {
-				runtime.registerNativeProvider(createAntigravityProvider());
+			this.modelPromise = ModelRuntime.create().then(async (runtime) => {
+				await registerAntigravityAcpProvider(runtime);
 				return runtime;
 			});
 		}

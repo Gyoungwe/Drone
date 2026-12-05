@@ -22,7 +22,8 @@ import type { McpServicePort } from "./service";
  */
 const MAX_MANIFEST_BYTES = 64 * 1024;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u;
-const SERVER_KEYS = new Set(["command", "args", "url", "description"]);
+const SERVER_KEYS = new Set(["command", "args", "url", "description", "protocol"]);
+const VALID_PROTOCOLS = new Set(["2026-07-28", "auto"]);
 const CREDENTIAL_KEYS = new Set(["env", "headers", "auth", "bearerToken", "oauth"]);
 
 type ManifestRecord = Record<string, unknown>;
@@ -67,7 +68,18 @@ function serverFrom(name: unknown, entry: ManifestRecord, description: unknown):
 	if (hasCommand === (entry.url !== undefined))
 		throw new Error("MCP manifest must declare exactly one of command or url");
 	const text = description === undefined ? undefined : boundedText(description, "description", 1000);
-	const base = { name, ...(text ? { description: text.trim() } : {}) };
+	let protocol: "2026-07-28" | "auto" | undefined;
+	if (entry.protocol !== undefined) {
+		if (typeof entry.protocol !== "string" || !VALID_PROTOCOLS.has(entry.protocol)) {
+			throw new Error("MCP manifest protocol is invalid");
+		}
+		protocol = entry.protocol as "2026-07-28" | "auto";
+	}
+	const base = {
+		name,
+		...(text ? { description: text.trim() } : {}),
+		...(protocol ? { protocol } : {}),
+	};
 	if (!hasCommand) {
 		if (entry.args !== undefined) throw new Error("MCP manifest args require a command");
 		return { ...base, transport: "http", url: parseHttpsUrl(boundedText(entry.url, "url", 4096)).href };
@@ -145,9 +157,10 @@ function userConfigStore(path: string): JsonStore<ManifestRecord> {
 }
 
 function configEntry(server: McpManifestServer): ManifestRecord {
+	const protocol = server.protocol ? { protocol: server.protocol } : {};
 	return server.transport === "stdio"
-		? { command: server.command, args: server.args ?? [] }
-		: { url: server.url };
+		? { command: server.command, args: server.args ?? [], ...protocol }
+		: { url: server.url, ...protocol };
 }
 
 async function writeServer(path: string, server: McpManifestServer): Promise<void> {

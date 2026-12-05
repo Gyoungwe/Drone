@@ -101,6 +101,7 @@ const McpManifestServerSchema = Type.Object(
 		command: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
 		args: Type.Optional(Type.Array(Type.String({ maxLength: 1024 }), { maxItems: 64 })),
 		url: Type.Optional(Type.String({ minLength: 9, maxLength: 4096 })),
+		protocol: Type.Optional(Type.Union([Type.Literal("2026-07-28"), Type.Literal("auto")])),
 	},
 	{ additionalProperties: false },
 );
