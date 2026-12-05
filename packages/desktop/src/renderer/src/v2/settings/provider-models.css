@@ -1,6 +1,6 @@
 /*
- * 提供商可用模型胶囊选择 + 单模型配置弹层（ProviderModelPicker / ModelConfigPopover）。
- * 去框化：胶囊细线描边，启用 = 墨色描边 + 柔底 + ✓，隐藏 = 淡墨虚化；颜色一律语义 Token。
+ * 提供商可用模型胶囊选择 + 下方内联单模型测试与属性配置面板（ProviderModelPicker / ModelInlinePanel）。
+ * 去框化：胶囊细线描边，启用 = 墨色描边 + 柔底 + ✓，隐藏 = 淡墨虚化，当前选中目标 = 实线墨色高亮；颜色一律语义 Token。
  */
 
 .v2-pm {
@@ -42,6 +42,11 @@
 	height: 28px;
 }
 
+.v2-pm-sync-btn {
+	border-color: var(--color-ink-dim);
+	color: var(--color-ink);
+}
+
 .v2-pm-count {
 	margin-inline-start: auto;
 	color: var(--color-ink-faint);
@@ -53,7 +58,7 @@
 	display: flex;
 	flex-wrap: wrap;
 	gap: 6px;
-	max-height: 280px;
+	max-height: 220px;
 	margin: 0;
 	padding: 2px;
 	overflow-y: auto;
@@ -73,15 +78,36 @@
 		opacity 120ms ease;
 }
 
-.v2-pm-item:has(.v2-pm-chip.is-off) {
+.v2-pm-item.is-off {
 	border-color: var(--color-border);
 	background: transparent;
 	opacity: 0.62;
 }
 
+.v2-pm-item.is-active {
+	border-color: var(--color-ink);
+	box-shadow: 0 0 0 1px var(--color-ink);
+	opacity: 1;
+}
+
 .v2-pm-item:hover {
 	border-color: var(--color-ink-dim);
 	opacity: 1;
+}
+
+.v2-pm-toggle {
+	display: inline-grid;
+	place-items: center;
+	width: 22px;
+	height: 26px;
+	padding: 0 0 0 4px;
+	border: 0;
+	border-radius: 999px 0 0 999px;
+	background: transparent;
+	color: var(--color-ink);
+	font: inherit;
+	font-size: 11px;
+	cursor: pointer;
 }
 
 .v2-pm-chip {
@@ -90,9 +116,9 @@
 	gap: 6px;
 	min-width: 0;
 	height: 26px;
-	padding: 0 4px 0 10px;
+	padding: 0 10px 0 4px;
 	border: 0;
-	border-radius: 999px 0 0 999px;
+	border-radius: 0 999px 999px 0;
 	background: transparent;
 	color: var(--color-ink);
 	font: inherit;
@@ -103,13 +129,6 @@
 
 .v2-pm-chip.is-off {
 	color: var(--color-ink-dim);
-}
-
-.v2-pm-check {
-	display: inline-block;
-	width: 10px;
-	color: var(--color-ink);
-	font-size: 11px;
 }
 
 .v2-pm-name {
@@ -133,24 +152,8 @@
 	background: var(--color-canvas);
 }
 
-.v2-pm-more {
-	display: inline-grid;
-	place-items: center;
-	width: 24px;
-	height: 26px;
-	border: 0;
-	border-radius: 0 999px 999px 0;
-	background: transparent;
-	color: var(--color-ink-faint);
-	cursor: pointer;
-}
-
-.v2-pm-more:hover {
-	color: var(--color-ink);
-}
-
+.v2-pm-toggle:focus-visible,
 .v2-pm-chip:focus-visible,
-.v2-pm-more:focus-visible,
 .v2-pm-preset:focus-visible {
 	outline: 2px solid var(--color-ink);
 	outline-offset: 1px;
@@ -206,73 +209,90 @@
 	resize: none;
 }
 
-/* ---------- 单模型弹层（顶层 popover + CSS 锚点定位，翻转防溢出） ---------- */
-.v2-pm-anchor {
-	position: fixed;
-	width: 0;
-	height: 0;
-	anchor-name: --v2-pm-anchor;
-	pointer-events: none;
-}
-
-.v2-pm-pop {
-	position-anchor: --v2-pm-anchor;
-	position-area: block-end span-inline-end;
-	position-try-fallbacks:
-		flip-inline,
-		flip-block,
-		flip-block flip-inline;
-	inset: auto;
-	width: min(320px, calc(100dvw - 32px));
-	max-height: calc(100dvh - 64px);
-	margin: 8px;
-	padding: var(--space-3);
-	overflow-y: auto;
-	border: 1px solid var(--color-border);
-	border-radius: var(--radius-md);
-	background: var(--color-surface);
+/* ---------- 模型列表正下方：内联单模型测试与属性配置面板（零弹窗） ---------- */
+.v2-pm-inline-panel {
+	display: grid;
+	gap: var(--space-2);
+	padding: var(--space-2) 0 0;
+	border-top: 1px solid var(--color-border);
 	color: var(--color-ink);
-	box-shadow: var(--shadow-pop);
 	font-size: 12px;
 }
 
-.v2-pm-pop:popover-open {
-	display: grid;
-	gap: var(--space-3);
-}
-
-.v2-pm-pop-head {
-	display: grid;
-	gap: 2px;
-}
-
-.v2-pm-pop-title {
-	font-size: 13px;
-	font-weight: 600;
-}
-
-.v2-pm-pop-id {
-	color: var(--color-ink-dim);
-	font-family: var(--v2-font-mono, ui-monospace), monospace;
-	font-size: 11px;
-	overflow-wrap: anywhere;
-}
-
-.v2-pm-pop-test,
-.v2-pm-pop-row,
-.v2-pm-pop-actions {
+.v2-pm-inline-row {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
 	gap: var(--space-2);
 }
 
-.v2-pm-pop-row {
-	justify-content: space-between;
+.v2-pm-inline-target {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+	min-width: 0;
 }
 
-.v2-pm-pop-actions {
-	justify-content: flex-end;
+.v2-pm-inline-select {
+	width: auto;
+	min-width: 140px;
+	max-width: 220px;
+	height: 28px;
+	padding-block: 0;
+	font-size: 12px;
+}
+
+.v2-pm-inline-id {
+	color: var(--color-ink-dim);
+	font-family: var(--v2-font-mono, ui-monospace), monospace;
+	font-size: 11px;
+	overflow-wrap: anywhere;
+}
+
+.v2-pm-inline-test-actions {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+	margin-inline-start: auto;
+}
+
+.v2-pm-inline-test-actions .v2-set-btn,
+.v2-pm-inline-actions .v2-set-btn {
+	height: 28px;
+}
+
+.v2-pm-inline-config-row {
+	padding-top: var(--space-1);
+	border-top: 1px dashed var(--color-border);
+}
+
+.v2-pm-inline-switch,
+.v2-pm-inline-ctx {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.v2-pm-inline-label {
+	color: var(--color-ink-2);
+	font-size: 12px;
+	white-space: nowrap;
+}
+
+.v2-pm-inline-ctx-input {
+	width: 108px;
+	height: 26px;
+	font-size: 12px;
+}
+
+.v2-pm-inline-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	margin-inline-start: auto;
 }
 
 .v2-pm-test {
@@ -286,13 +306,8 @@
 	color: var(--color-err);
 }
 
-.v2-pm-pop-field {
-	display: grid;
-	gap: var(--space-2);
-}
-
 .v2-pm-presets {
-	display: flex;
+	display: inline-flex;
 	flex-wrap: wrap;
 	gap: 4px;
 }
@@ -316,7 +331,7 @@
 	color: var(--color-on-ink);
 }
 
-.v2-pm-pop-error {
+.v2-pm-inline-error {
 	color: var(--color-err);
 	font-size: 11px;
 }

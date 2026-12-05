@@ -1,6 +1,5 @@
-import type { ProviderInfo } from "@drone/shared";
+import type { ProviderInfo, ProviderModelInfo } from "@drone/shared";
 import { type ReactNode, useId } from "react";
-import { ModelRowsEditor } from "../../components/settings/providers/ModelRowsEditor";
 import type { useT } from "../../i18n";
 import { useSettingsStore } from "../../stores/settings";
 import { PopupText } from "../blocks/PopupText";
@@ -106,11 +105,89 @@ function CustomFields({ form, set, locked, t }: { form: ProviderForm; set: Sette
 	);
 }
 
+function draftProviderFromForm(form: ProviderForm): ProviderInfo {
+	const id = form.id.trim();
+	return {
+		id,
+		name: form.name.trim() || id,
+		custom: true,
+		configured: false,
+		baseUrl: form.baseUrl.trim() || undefined,
+		api: form.api,
+		models: form.models
+			.filter((row) => row.id.trim())
+			.map((row) => ({
+				id: row.id.trim(),
+				name: row.id.trim(),
+				reasoning: row.reasoning || undefined,
+				contextWindow: row.contextWindow ? Number(row.contextWindow) || undefined : undefined,
+				maxTokens: row.maxTokens ? Number(row.maxTokens) || undefined : undefined,
+				imageInput: row.imageInput || undefined,
+			})),
+	};
+}
+
 export type Setter = (
 	field: "id" | "name" | "baseUrl" | "api" | "apiKey",
 ) => (e: { target: { value: string } }) => void;
 
-/** 表单主体：官方支持 OAuth/云认证的先展示一键登录卡，再展示分隔线与端点+密钥（纯 OAuth 隐藏密钥区）；自定义含 ID/协议/模型列表 */
+function EndpointAndKeyFields(p: {
+	mode: ReturnType<typeof editorMode>;
+	form: ProviderForm;
+	set: Setter;
+	configured: boolean;
+	t: T;
+}) {
+	const baseUrlId = useId();
+	const baseUrlHintId = useId();
+	const apiKeyId = useId();
+	const apiKeyHintId = useId();
+	return (
+		<>
+			{p.mode === "builtin" ? (
+				<Field
+					id={baseUrlId}
+					hintId={baseUrlHintId}
+					label="Base URL"
+					hint={p.t("settings.v2.providers.baseUrlOfficial")}
+				>
+					<input
+						id={baseUrlId}
+						aria-describedby={baseUrlHintId}
+						className="v2-set-input"
+						value={p.form.baseUrl}
+						placeholder={p.t("settings.v2.providers.official")}
+						autoCorrect="off"
+						autoCapitalize="none"
+						spellCheck={false}
+						onChange={p.set("baseUrl")}
+					/>
+				</Field>
+			) : (
+				<CustomFields form={p.form} set={p.set} locked={p.mode === "custom"} t={p.t} />
+			)}
+			<Field
+				id={apiKeyId}
+				hintId={p.configured ? apiKeyHintId : undefined}
+				label="API Key"
+				hint={p.configured ? p.t("settings.v2.providers.keepKey") : undefined}
+			>
+				<input
+					id={apiKeyId}
+					aria-describedby={p.configured ? apiKeyHintId : undefined}
+					className="v2-set-input"
+					type="password"
+					autoComplete="off"
+					spellCheck={false}
+					value={p.form.apiKey}
+					onChange={p.set("apiKey")}
+				/>
+			</Field>
+		</>
+	);
+}
+
+/** 表单主体：官方支持 OAuth/云认证的先展示一键登录卡，再展示端点+密钥（纯 OAuth 隐藏密钥区）；下方统一由 ProviderModelPicker 管理模型 */
 export function EditorForm({
 	provider,
 	mode,
@@ -119,8 +196,8 @@ export function EditorForm({
 	busy,
 	error,
 	onLogin,
-	onModels,
 	onModelsAdded,
+	onSynced,
 	t,
 }: {
 	provider: ProviderInfo | null;
@@ -130,21 +207,15 @@ export function EditorForm({
 	busy: boolean;
 	error: string | null;
 	onLogin: (provider: ProviderInfo) => void;
-	onModels: (models: ProviderForm["models"]) => void;
 	onModelsAdded: (ids: string[]) => void;
+	onSynced: (models: ProviderModelInfo[]) => void;
 	t: T;
 }) {
-	const baseUrlId = useId();
-	const baseUrlHintId = useId();
-	const apiKeyId = useId();
-	const apiKeyHintId = useId();
 	const showAuthCard = Boolean(provider && supportsInteractiveLogin(provider));
 	const pureOAuth = isPureOAuthProvider(provider);
-	const configured = provider?.configured === true;
-	// 模型胶囊读 store 里的最新 provider（覆写 / 追加模型后即时刷新），弹窗打开时的快照只作回退
-	const live = useSettingsStore((s) =>
-		provider ? s.providers.find((p) => p.id === provider.id) : undefined,
-	);
+	const lookupId = (provider?.id ?? form.id).trim();
+	const live = useSettingsStore((s) => (lookupId ? s.providers.find((p) => p.id === lookupId) : undefined));
+	const pickerProvider = live ?? provider ?? draftProviderFromForm(form);
 
 	return (
 		<div className="v2-set-form">
@@ -155,55 +226,21 @@ export function EditorForm({
 				</div>
 			)}
 			{!pureOAuth && (
-				<>
-					{mode === "builtin" ? (
-						<Field
-							id={baseUrlId}
-							hintId={baseUrlHintId}
-							label="Base URL"
-							hint={t("settings.v2.providers.baseUrlOfficial")}
-						>
-							<input
-								id={baseUrlId}
-								aria-describedby={baseUrlHintId}
-								className="v2-set-input"
-								value={form.baseUrl}
-								placeholder={t("settings.v2.providers.official")}
-								autoCorrect="off"
-								autoCapitalize="none"
-								spellCheck={false}
-								onChange={set("baseUrl")}
-							/>
-						</Field>
-					) : (
-						<CustomFields form={form} set={set} locked={mode === "custom"} t={t} />
-					)}
-					<Field
-						id={apiKeyId}
-						hintId={configured ? apiKeyHintId : undefined}
-						label="API Key"
-						hint={configured ? t("settings.v2.providers.keepKey") : undefined}
-					>
-						<input
-							id={apiKeyId}
-							aria-describedby={configured ? apiKeyHintId : undefined}
-							className="v2-set-input"
-							type="password"
-							autoComplete="off"
-							spellCheck={false}
-							value={form.apiKey}
-							onChange={set("apiKey")}
-						/>
-					</Field>
-					{mode !== "builtin" && (
-						<div className="v2-set-field">
-							<span className="v2-set-field-label">{t("settings.v2.providers.models")}</span>
-							<ModelRowsEditor rows={form.models} onChange={onModels} />
-						</div>
-					)}
-				</>
+				<EndpointAndKeyFields
+					mode={mode}
+					form={form}
+					set={set}
+					configured={provider?.configured === true}
+					t={t}
+				/>
 			)}
-			{provider && <ProviderModelPicker provider={live ?? provider} onModelsAdded={onModelsAdded} />}
+			<ProviderModelPicker
+				provider={pickerProvider}
+				draft={{ id: form.id, name: form.name, baseUrl: form.baseUrl, apiKey: form.apiKey, api: form.api }}
+				persisted={Boolean(live ?? provider)}
+				onModelsAdded={onModelsAdded}
+				onSynced={onSynced}
+			/>
 			{error && (
 				<div className="v2-set-form-error" role="alert">
 					<PopupText text={error} />

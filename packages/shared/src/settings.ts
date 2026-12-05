@@ -71,6 +71,21 @@ export interface ProviderModelOverrideInput {
 	maxTokens?: number | null;
 }
 
+/** 同步上游模型列表请求（允许传入尚未保存的草稿 baseUrl/apiKey/api/name） */
+export interface SyncProviderModelsInput {
+	providerId: string;
+	baseUrl?: string;
+	apiKey?: string;
+	api?: string;
+	name?: string;
+}
+
+/** 同步上游模型列表结果 */
+export interface SyncProviderModelsResult {
+	synced: number;
+	total: number;
+}
+
 /** provider 的订阅登录（OAuth）能力标记（来自 SDK `provider.auth.oauth`） */
 export interface ProviderOAuthInfo {
 	/** SDK 提供的登录选项文案（如 "Sign in with SuperGrok or X Premium"） */

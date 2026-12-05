@@ -24,13 +24,12 @@ const isObject = (value: unknown): value is JsonObject =>
 const hasImage = (input: unknown) => Array.isArray(input) && input.includes("image");
 
 /**
- * 是否算「自定义 / 覆写端点」条目：非内置 id，或内置 id 但声明了 baseUrl / models。
- * 只有 modelOverrides（或 apiKey/headers）的内置条目仍按官方提供商处理，避免编辑器误入自定义模式。
+ * 是否算「自定义 / 覆写端点」条目：非内置 id，或内置 id 但声明了 baseUrl。
+ * 只有 modelOverrides / 同步模型列表（或 apiKey/headers）的内置条目仍按官方提供商处理，避免编辑器误入自定义模式。
  */
 export function customProviderIds(providers: JsonObject, builtinIds: ReadonlySet<string>): Set<string> {
 	const isCustom = (id: string, entry: unknown) =>
-		!builtinIds.has(id) ||
-		(isObject(entry) && (typeof entry.baseUrl === "string" || Array.isArray(entry.models)));
+		!builtinIds.has(id) || (isObject(entry) && typeof entry.baseUrl === "string");
 	return new Set(Object.keys(providers).filter((id) => isCustom(id, providers[id])));
 }
 

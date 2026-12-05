@@ -18,6 +18,8 @@ import type {
 	RuntimeEnvironmentStatus,
 	SubagentInfo,
 	SubagentThinkingLevel,
+	SyncProviderModelsInput,
+	SyncProviderModelsResult,
 } from "../settings";
 import { defineDomain } from "./define";
 
@@ -48,6 +50,23 @@ const ModelOverrideInput = Type.Object(
 		imageInput: Type.Optional(Type.Union([Type.Boolean(), Type.Null()])),
 		contextWindow: NullableInt(1024),
 		maxTokens: NullableInt(1),
+	},
+	{ additionalProperties: false },
+);
+const SyncProviderModelsInputSchema = Type.Object(
+	{
+		providerId: StringId,
+		baseUrl: Type.Optional(Type.String()),
+		apiKey: Type.Optional(Type.String()),
+		api: Type.Optional(Type.String()),
+		name: Type.Optional(Type.String()),
+	},
+	{ additionalProperties: false },
+);
+const SyncProviderModelsResultSchema = Type.Object(
+	{
+		synced: Type.Integer({ minimum: 0 }),
+		total: Type.Integer({ minimum: 0 }),
 	},
 	{ additionalProperties: false },
 );
@@ -186,6 +205,10 @@ export const SettingsContract = defineDomain("settings", {
 			result: Type.Void(),
 		},
 		setProviderModelOverride: { args: Type.Tuple([ModelOverrideInput]), result: Type.Void() },
+		syncProviderModels: {
+			args: Type.Tuple([SyncProviderModelsInputSchema]),
+			result: Type.Unsafe<SyncProviderModelsResult>(SyncProviderModelsResultSchema),
+		},
 		testProvider: {
 			args: Type.Union([Type.Tuple([StringId]), Type.Tuple([StringId, StringId])]),
 			result: Type.Unsafe<ProviderTestResult>(ProviderTestResultSchema),
@@ -263,6 +286,8 @@ export interface SettingsApi {
 	testProvider(providerId: string, modelId?: string): Promise<ProviderTestResult>;
 	/** 单模型属性覆写（图片输入 / 上下文窗口 / 最大输出）；写 models.json 后立即刷新运行时模型 */
 	setProviderModelOverride(input: ProviderModelOverrideInput): Promise<void>;
+	/** 从上游端点拉取模型列表并合并落盘到 models.json（保留已有覆写），随后刷新本地模型目录 */
+	syncProviderModels(input: SyncProviderModelsInput): Promise<SyncProviderModelsResult>;
 	/** 读取用户级模型可见性与子代理模型偏好 */
 	getModelPrefs(): Promise<ModelPrefs>;
 	/** 设置模型在选择器中的可见性；隐藏不影响已经选中的会话运行 */
@@ -313,6 +338,7 @@ export type SettingsSchemaTypes = {
 	updateCustomProvider: [input: CustomProviderUpdateInput];
 	setProviderBaseUrl: [providerId: string, baseUrl: string, apiKey?: string];
 	setProviderModelOverride: [input: ProviderModelOverrideInput];
+	syncProviderModels: [input: SyncProviderModelsInput];
 	setSubagentThinking: [agent: string, level: SubagentThinkingLevel | null];
 	setBackgroundReviewerModel: [enabled: boolean];
 	setSummaryModel: [modelRef: string | null];
@@ -334,4 +360,6 @@ export type {
 	ProviderTestResult,
 	RuntimeEnvironmentStatus,
 	SubagentInfo,
+	SyncProviderModelsInput,
+	SyncProviderModelsResult,
 };
