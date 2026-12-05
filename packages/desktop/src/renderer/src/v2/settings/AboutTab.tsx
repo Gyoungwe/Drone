@@ -76,12 +76,15 @@ function VersionRow({ info }: { info: AppInfo | null }) {
 	const state = useUpdateStore((s) => s.state);
 	const item = updateAction(state, info, t);
 	const busy = state?.phase === "checking" || state?.phase === "downloading";
+	const versionText = info
+		? `Drone ${info.version}（Electron ${info.electron} · ${info.platform}-${info.arch}）`
+		: "…";
 	return (
 		<SettingRow
 			title={t("settings.v2.about.version")}
 			hint={
-				<span className="v2-set-mono">
-					{info ? `Drone ${info.version}（Electron ${info.electron} · ${info.platform}-${info.arch}）` : "…"}
+				<span className="v2-set-mono block truncate" title={info ? versionText : undefined}>
+					{versionText}
 				</span>
 			}
 			control={
@@ -112,7 +115,11 @@ function PiKernelRow({ env }: { env: RuntimeEnvironmentStatus | null }) {
 		<SettingRow
 			testId="v2-about-pi-kernel"
 			title={t("settings.v2.about.piKernel")}
-			hint={<span className="v2-set-mono">{hintText}</span>}
+			hint={
+				<span className="v2-set-mono block truncate" title={env ? hintText : undefined}>
+					{hintText}
+				</span>
+			}
 			control={env ? <span className="v2-set-badge">{`SDK v${env.piSdkVersion}`}</span> : undefined}
 		/>
 	);
@@ -194,11 +201,16 @@ function AntigravityRow({
 			: t("settings.v2.about.antigravityCheckUpdate");
 	const downloadUrl = isTrustedDownloadUrl(updateResult?.downloadUrl) ? updateResult.downloadUrl : undefined;
 
+	const summary = formatAntigravitySummary(env, t);
 	return (
 		<SettingRow
 			testId="v2-about-antigravity"
 			title={t("settings.v2.about.antigravity")}
-			hint={<span className="v2-set-mono">{formatAntigravitySummary(env, t)}</span>}
+			hint={
+				<span className="v2-set-mono block truncate" title={env ? summary : undefined}>
+					{summary}
+				</span>
+			}
 			control={
 				<>
 					<button
@@ -268,7 +280,13 @@ export function AboutTab() {
 	}, [refreshEnv]);
 
 	return (
-		<section role="tabpanel" aria-label={t("settings.v2.tab.about")} data-testid="v2-settings-about">
+		<section
+			id="v2-settings-panel-about"
+			role="tabpanel"
+			aria-labelledby="v2-settings-tab-about"
+			aria-label={t("settings.v2.tab.about")}
+			data-testid="v2-settings-about"
+		>
 			<div className="v2-set-about-hero">
 				<WordmarkLockup
 					size="compact"

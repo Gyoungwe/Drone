@@ -10,7 +10,7 @@ export interface GroupedItems {
 
 /** 按「等你定 / 进行中与等待中 / 已完成」分组，组内按更新时间新到旧排序。 */
 export function groupItems(items: readonly ItemRecord[]): GroupedItems {
-	const sorted = [...items].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+	const sorted = items.toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 	const needsYou: ItemRecord[] = [];
 	const active: ItemRecord[] = [];
 	const done: ItemRecord[] = [];

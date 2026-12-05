@@ -46,6 +46,8 @@ export function ModelRowsEditor({
 		return (
 			<Tooltip label={tooltip} className="w-[4.5rem] shrink-0">
 				<input
+					aria-label={tooltip}
+					aria-invalid={invalid || undefined}
 					className={`${inputClass} text-center ${invalid ? "border-err" : ""}`}
 					placeholder={placeholder}
 					value={value}
@@ -75,7 +77,11 @@ export function ModelRowsEditor({
 				// biome-ignore lint/suspicious/noArrayIndexKey: 行编辑器无稳定标识
 				<div key={i} className="mb-2 flex items-center gap-2">
 					<input
+						aria-label={t("settings.providers.customModelId")}
 						className={`${inputClass} min-w-0 flex-1`}
+						autoCorrect="off"
+						autoCapitalize="none"
+						spellCheck={false}
 						placeholder={t("settings.providers.customModelId")}
 						value={row.id}
 						onChange={(e) => setRow(i, { id: e.target.value })}

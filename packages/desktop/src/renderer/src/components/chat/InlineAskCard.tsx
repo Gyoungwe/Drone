@@ -206,7 +206,7 @@ export function InlineAskCard({
 						value={draft.custom}
 						onChange={(e) => update({ custom: e.target.value, skipped: false })}
 						onKeyDown={(e) => {
-							if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+							if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
 								e.preventDefault();
 								next();
 							}

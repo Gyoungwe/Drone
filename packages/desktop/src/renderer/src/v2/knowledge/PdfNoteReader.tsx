@@ -23,7 +23,7 @@ interface PdfZoomProps {
 function PdfZoomControls({ scale, fitWidth, rendering, onScale, onFitWidth }: PdfZoomProps) {
 	const t = useT();
 	const pct = Math.round(scale * 100);
-	const stepDown = () => onScale([...ZOOM_STEPS].reverse().find((s) => s < scale - 0.01) ?? ZOOM_MIN);
+	const stepDown = () => onScale(ZOOM_STEPS.findLast((s) => s < scale - 0.01) ?? ZOOM_MIN);
 	const stepUp = () => onScale(ZOOM_STEPS.find((s) => s > scale + 0.01) ?? ZOOM_MAX);
 	const isPreset = ZOOM_STEPS.includes(scale as (typeof ZOOM_STEPS)[number]);
 	return (

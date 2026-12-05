@@ -246,9 +246,13 @@ function SubagentRunRow({ run }: { run: SubagentRunUi }) {
 						<div className="mt-2 flex gap-2">
 							<input
 								value={reply}
+								aria-label={t("message.subagent.replyPlaceholder")}
 								onChange={(e) => setReply(e.target.value)}
 								onKeyDown={(e) => {
-									if (e.key === "Enter" && !e.shiftKey) void sendReply();
+									if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+										e.preventDefault();
+										void sendReply();
+									}
 								}}
 								placeholder={t("message.subagent.replyPlaceholder")}
 								className="min-w-0 flex-1 rounded-md border border-border bg-surface px-2 py-2 text-xs text-ink outline-none focus:border-accent"
@@ -270,9 +274,13 @@ function SubagentRunRow({ run }: { run: SubagentRunUi }) {
 				<div className="mx-3 mb-2 flex gap-2">
 					<input
 						value={guide}
+						aria-label={t("message.subagent.guidePlaceholder")}
 						onChange={(e) => setGuide(e.target.value)}
 						onKeyDown={(e) => {
-							if (e.key === "Enter" && !e.shiftKey) void sendGuide();
+							if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+								e.preventDefault();
+								void sendGuide();
+							}
 						}}
 						placeholder={t("message.subagent.guidePlaceholder")}
 						className="min-w-0 flex-1 rounded-md border border-border bg-surface px-2 py-2 text-xs text-ink outline-none focus:border-accent"

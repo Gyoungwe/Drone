@@ -103,7 +103,7 @@ const QUICK_OAUTH_ORDER: Readonly<Record<string, number>> = {
 };
 
 export function sortLoginProviders(providers: readonly ProviderInfo[]): ProviderInfo[] {
-	return [...providers].sort((a, b) => {
+	return providers.toSorted((a, b) => {
 		const rankA = QUICK_OAUTH_ORDER[a.id] ?? 99;
 		const rankB = QUICK_OAUTH_ORDER[b.id] ?? 99;
 		if (rankA !== rankB) return rankA - rankB;

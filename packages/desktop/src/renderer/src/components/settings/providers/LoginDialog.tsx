@@ -298,7 +298,10 @@ function PromptInput({
 					value={input}
 					onChange={(e) => setInput(e.target.value)}
 					onKeyDown={(e) => {
-						if (e.key === "Enter" && !e.nativeEvent.isComposing) submit();
+						if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+							e.preventDefault();
+							submit();
+						}
 					}}
 				/>
 				<Button variant="primary" type="button" onClick={submit} disabled={!allowEmpty && !input.trim()}>

@@ -111,7 +111,7 @@ function nodesFromGraph(graph: VaultGraphView, docIds: ReadonlySet<string>): Wik
 		related.set(edge.source, [...(related.get(edge.source) ?? []), edge.target]);
 		related.set(edge.target, [...(related.get(edge.target) ?? []), edge.source]);
 	}
-	const sorted = [...graph.nodes].sort((a, b) => b.degree - a.degree);
+	const sorted = graph.nodes.toSorted((a, b) => b.degree - a.degree);
 	const hubCut = sorted[Math.min(2, sorted.length - 1)]?.degree ?? 0;
 	return sorted.map((node, index) => {
 		const hub = node.degree > 0 && node.degree >= hubCut;

@@ -132,7 +132,9 @@ export function AppearanceTab() {
 	const t = useT();
 	return (
 		<section
+			id="v2-settings-panel-appearance"
 			role="tabpanel"
+			aria-labelledby="v2-settings-tab-appearance"
 			aria-label={t("settings.v2.tab.appearance")}
 			data-testid="v2-settings-appearance"
 		>

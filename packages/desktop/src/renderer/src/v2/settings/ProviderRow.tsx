@@ -39,7 +39,14 @@ function modelLabel(provider: ProviderInfo, modelId: string | undefined): string
 function CheckLine({ provider, test, t }: { provider: ProviderInfo; test: TestState; t: T }) {
 	const ms = useProviderChecks((s) => s.latency[provider.id]);
 	const phase = checkPhase(test);
-	if (phase === "idle") return <div className="v2-set-row-hint">{hintFor(provider, t)}</div>;
+	if (phase === "idle") {
+		const hint = hintFor(provider, t);
+		return (
+			<div className="v2-set-row-hint truncate" title={hint}>
+				{hint}
+			</div>
+		);
+	}
 	if (phase === "testing")
 		return (
 			<>
@@ -95,12 +102,16 @@ export function ProviderRow({
 			</span>
 			<div className="v2-set-row-main">
 				<div className="v2-set-row-title">
-					<span>{provider.name}</span>
+					<span className="min-w-0 truncate">{provider.name}</span>
 					<span key={status.key} className={`v2-prov-chip is-${status.tone}`}>
 						<StatusChip tone={status.tone}>{t(status.key)}</StatusChip>
 					</span>
 					{provider.configured && provider.authLabel && (
-						<span className="v2-prov-auth-badge" data-testid={`v2-provider-auth-${provider.id}`}>
+						<span
+							className="v2-prov-auth-badge"
+							title={provider.authLabel}
+							data-testid={`v2-provider-auth-${provider.id}`}
+						>
 							{provider.authLabel}
 						</span>
 					)}

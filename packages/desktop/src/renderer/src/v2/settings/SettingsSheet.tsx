@@ -72,9 +72,11 @@ function Rail({
 					{V2_SETTINGS_TABS.map((key) => (
 						<button
 							key={key}
+							id={`v2-settings-tab-${key}`}
 							type="button"
 							role="tab"
 							aria-selected={tab === key}
+							aria-controls={`v2-settings-panel-${key}`}
 							className={`v2-set-tab${tab === key ? " is-active" : ""}`}
 							onClick={() => onTab(key)}
 						>

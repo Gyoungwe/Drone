@@ -216,7 +216,13 @@ export function ProvidersTab() {
 		void useSettingsStore.getState().refresh();
 	}, []);
 	return (
-		<section role="tabpanel" aria-label={t("settings.v2.tab.providers")} data-testid="v2-settings-providers">
+		<section
+			id="v2-settings-panel-providers"
+			role="tabpanel"
+			aria-labelledby="v2-settings-tab-providers"
+			aria-label={t("settings.v2.tab.providers")}
+			data-testid="v2-settings-providers"
+		>
 			<PanelHeader
 				title={t("settings.v2.tab.providers")}
 				description={t("settings.v2.providers.description")}
