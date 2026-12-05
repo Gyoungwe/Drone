@@ -222,3 +222,52 @@ describe("Floating toolbar clamping & narrow-canvas safety", () => {
 		expect(bar.querySelectorAll("button").length).toBe(5);
 	});
 });
+
+function stubSelectionForNode(textNode: Text, selectedText: string) {
+	const rect = { top: 80, left: 40, width: 100, height: 16, right: 140, bottom: 96, x: 40, y: 80 };
+	const range = { commonAncestorContainer: textNode, getBoundingClientRect: () => rect } as unknown as Range;
+	vi.spyOn(window, "getSelection").mockReturnValue({
+		isCollapsed: false,
+		rangeCount: 1,
+		toString: () => selectedText,
+		getRangeAt: () => range,
+		removeAllRanges: vi.fn(),
+	} as unknown as Selection);
+}
+
+describe("LiteratureView cross-paper translation isolation", () => {
+	it("cancels and dismisses an open translation popover when switching to a different paper", async () => {
+		let resolvePaperA!: (val: { translation: string; terms: []; modelUsed: string }) => void;
+		const paperAPromise = new Promise<{ translation: string; terms: []; modelUsed: string }>((r) => {
+			resolvePaperA = r;
+		});
+		installMockPi({ translateLiteratureSelection: vi.fn().mockImplementationOnce(() => paperAPromise) });
+
+		act(() => {
+			useUiStore.getState().openLiteratureReader({ path: "/papers/paper-a.md", title: "Paper A" });
+		});
+		render(<LiteratureView />);
+		await waitFor(() => expect(screen.getByTestId("lit-md-canvas")).toBeTruthy());
+
+		stubSelectionForNode(screen.getByTestId("mock-md").firstChild as Text, "TOX drives");
+		fireEvent.mouseUp(screen.getByTestId("lit-md-canvas"));
+		fireEvent.click(await screen.findByTestId("sel-bar-translate"));
+		expect(screen.getByTestId("lit-translation-popover")).toBeTruthy();
+
+		act(() => {
+			useUiStore.getState().openLiteratureReader({ path: "/papers/paper-b.md", title: "Paper B" });
+		});
+		await waitFor(() => expect(screen.queryByTestId("lit-translation-popover")).toBeNull());
+
+		await act(async () => {
+			resolvePaperA({
+				translation: "Paper A stale translation",
+				terms: [],
+				modelUsed: "deepseek/deepseek-chat",
+			});
+			await Promise.resolve();
+		});
+		expect(screen.queryByTestId("lit-translation-popover")).toBeNull();
+		vi.restoreAllMocks();
+	});
+});

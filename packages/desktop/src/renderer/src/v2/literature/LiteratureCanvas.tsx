@@ -106,6 +106,11 @@ function usePdfCanvasState(props: SharedCanvasCallbacks, unavailable: string) {
 	);
 	const translation = useInlineTranslation({ title: paper.title });
 	useAutoTranslateSelection(autoTranslate, hl.selection, translation.translate);
+	useEffect(() => {
+		void paper.path;
+		void st.page;
+		translation.close();
+	}, [paper.path, st.page, translation.close]);
 	useEffect(() => onPageMeta(st.page, st.pdf?.numPages ?? null), [onPageMeta, st.page, st.pdf?.numPages]);
 	useEffect(() => {
 		if (!jumpPageNonce) return;

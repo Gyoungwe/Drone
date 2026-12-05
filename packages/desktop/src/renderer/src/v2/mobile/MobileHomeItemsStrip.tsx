@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { useT } from "../../i18n";
 import { groupItems, useItemsStore } from "../../stores/items";
+import { useMobileLinkPrefs } from "../settings/mobile-link-prefs";
 import { useMobileNavStore } from "./use-mobile-layout";
 
 /**
@@ -11,6 +12,7 @@ export function MobileHomeItemsStrip() {
 	const t = useT();
 	const items = useItemsStore((s) => s.items);
 	const loaded = useItemsStore((s) => s.loaded);
+	const readonly = useMobileLinkPrefs((s) => s.accessMode === "readonly");
 
 	useEffect(() => {
 		void useItemsStore.getState().load();
@@ -32,7 +34,8 @@ export function MobileHomeItemsStrip() {
 	const heading = hasNeedsYou
 		? t("mobileV2.inbox.homeStripNeedsYou", { count: grouped.needsYou.length })
 		: t("mobileV2.inbox.homeStripActive", { count: grouped.active.length });
-	const actionLabel = hasNeedsYou ? t("mobileV2.inbox.homeStripDecide") : t("mobileV2.inbox.homeStripView");
+	const actionLabel =
+		hasNeedsYou && !readonly ? t("mobileV2.inbox.homeStripDecide") : t("mobileV2.inbox.homeStripView");
 
 	return (
 		<aside

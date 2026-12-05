@@ -65,9 +65,14 @@ function makeMainFrameEvent() {
 function setupGuardedSettings() {
 	const setSearchModel = vi.fn(async (ref: string | null) => ref);
 	const setTranslationModel = vi.fn(async (ref: string | null) => ref);
+	const translateLiteratureSelection = vi.fn(async () => ({
+		translation: "译文",
+		terms: [],
+		modelUsed: "deepseek/deepseek-chat",
+	}));
 	const saveApiKey = vi.fn(async () => undefined);
 	const noop = vi.fn(async () => undefined);
-	registerSettingsIpc({} as never, {
+	registerSettingsIpc({ translateLiteratureSelection } as never, {
 		settings: {
 			listProviders: vi.fn(async () => []),
 			saveApiKey,
@@ -95,7 +100,7 @@ function setupGuardedSettings() {
 		login: { startLogin: noop, cancel: noop, respond: noop } as never,
 		subagents: { listAvailable: vi.fn(async () => []) } as never,
 	});
-	return { setSearchModel, setTranslationModel, saveApiKey };
+	return { setSearchModel, setTranslationModel, translateLiteratureSelection, saveApiKey };
 }
 
 describe("Settings & App IPC main-frame protection", () => {
@@ -106,28 +111,38 @@ describe("Settings & App IPC main-frame protection", () => {
 		mocks.checkResearchSkillUpdates.mockClear();
 	});
 
-	it("rejects setSearchModel, setTranslationModel and saveApiKey from non-main frames while allowing main frame", async () => {
-		const { setSearchModel, setTranslationModel, saveApiKey } = setupGuardedSettings();
+	it("rejects setSearchModel, setTranslationModel, translateLiteratureSelection and saveApiKey from non-main frames while allowing main frame", async () => {
+		const { setSearchModel, setTranslationModel, translateLiteratureSelection, saveApiKey } =
+			setupGuardedSettings();
 
 		const main = makeMainFrameEvent();
 		const subframe = { sender: main.sender, senderFrame: {} };
 		const setSearchHandler = mocks.handlers.get(channelOf(SettingsContract, "setSearchModel"));
 		const setTranslationHandler = mocks.handlers.get(channelOf(SettingsContract, "setTranslationModel"));
+		const translateHandler = mocks.handlers.get(channelOf(SettingsContract, "translateLiteratureSelection"));
 		const saveKeyHandler = mocks.handlers.get(channelOf(SettingsContract, "saveApiKey"));
 
 		await expect(setSearchHandler?.(subframe, "deepseek/deepseek-chat")).rejects.toThrow(/main frame/);
 		await expect(setTranslationHandler?.(subframe, "deepseek/deepseek-chat")).rejects.toThrow(/main frame/);
+		await expect(
+			translateHandler?.(subframe, { text: "TOX drives exhaustion", mode: "translate" }),
+		).rejects.toThrow(/main frame/);
 		await expect(saveKeyHandler?.({ sender: {} }, "openai", "sk-test")).rejects.toThrow(/main frame/);
 		expect(setSearchModel).not.toHaveBeenCalled();
 		expect(setTranslationModel).not.toHaveBeenCalled();
+		expect(translateLiteratureSelection).not.toHaveBeenCalled();
 		expect(saveApiKey).not.toHaveBeenCalled();
 
 		await expect(setSearchHandler?.(main, "deepseek/deepseek-chat")).resolves.toBe("deepseek/deepseek-chat");
 		await expect(setTranslationHandler?.(main, "anthropic/claude-haiku")).resolves.toBe(
 			"anthropic/claude-haiku",
 		);
+		await expect(
+			translateHandler?.(main, { text: "TOX drives exhaustion", mode: "translate" }),
+		).resolves.toMatchObject({ translation: "译文" });
 		expect(setSearchModel).toHaveBeenCalledWith("deepseek/deepseek-chat");
 		expect(setTranslationModel).toHaveBeenCalledWith("anthropic/claude-haiku");
+		expect(translateLiteratureSelection).toHaveBeenCalledTimes(1);
 	});
 
 	it("rejects updateResearchSkills from non-main frames while allowing main frame and read-only status", async () => {

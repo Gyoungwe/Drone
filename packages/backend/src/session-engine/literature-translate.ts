@@ -8,6 +8,7 @@ import type {
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 
 export const LITERATURE_TRANSLATE_MAX_CHARS = 4000;
+export const LITERATURE_TRANSLATE_TIMEOUT_MS = 30_000;
 const MAX_TITLE_CHARS = 240;
 const MAX_TERMS = 12;
 const MAX_OUTPUT_TOKENS = 1200;
@@ -25,6 +26,7 @@ export interface LiteratureTranslateDeps {
 	getTranslationModelRef: () => Promise<string | null>;
 	getSummaryModelRef: () => Promise<string | undefined>;
 	getPrimaryModelRef?: () => Promise<string | null>;
+	timeoutMs?: number;
 }
 
 function lookupModelRef(
@@ -147,25 +149,51 @@ export async function translateLiteratureSelection(
 	deps: LiteratureTranslateDeps,
 	input: LiteratureTranslateInput,
 ): Promise<LiteratureTranslateResult> {
+	if (input.mode !== "translate" && input.mode !== "explain") {
+		throw new Error(`Unsupported literature translation mode: ${String(input.mode)}`);
+	}
+	const targetLanguage: LiteratureTargetLanguage = input.targetLanguage ?? "zh";
+	if (targetLanguage !== "zh" && targetLanguage !== "en") {
+		throw new Error(`Unsupported literature target language: ${String(targetLanguage)}`);
+	}
 	const raw = input.text.trim();
 	if (!raw) throw new Error("Selection text is empty");
 	const boundedText = raw.slice(0, LITERATURE_TRANSLATE_MAX_CHARS);
 	const title = input.title?.trim().slice(0, MAX_TITLE_CHARS);
-	const targetLanguage: LiteratureTargetLanguage = input.targetLanguage ?? "zh";
 
 	const runtime = await deps.getRuntime();
 	const { model, modelUsed } = await resolveTranslationModel(runtime, deps);
 
 	const userContent = title ? `Paper title: ${title}\n\nSelected passage:\n${boundedText}` : boundedText;
-	const response = await runtime.completeSimple(
-		model,
-		{
-			systemPrompt: buildSystemPrompt(input.mode, targetLanguage),
-			messages: [{ role: "user", content: userContent, timestamp: Date.now() }],
-		},
-		{ maxTokens: MAX_OUTPUT_TOKENS, maxRetries: 0 },
-	);
+	const timeoutMs = deps.timeoutMs ?? LITERATURE_TRANSLATE_TIMEOUT_MS;
+	const controller = new AbortController();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const deadline = new Promise<never>((_resolve, reject) => {
+		timer = setTimeout(() => {
+			controller.abort();
+			reject(new Error(`Translation model request timed out after ${timeoutMs}ms`));
+		}, timeoutMs);
+	});
+	let response: Awaited<ReturnType<LiteratureTranslateRuntime["completeSimple"]>>;
+	try {
+		response = await Promise.race([
+			runtime.completeSimple(
+				model,
+				{
+					systemPrompt: buildSystemPrompt(input.mode, targetLanguage),
+					messages: [{ role: "user", content: userContent, timestamp: Date.now() }],
+				},
+				{ maxTokens: MAX_OUTPUT_TOKENS, maxRetries: 0, signal: controller.signal, timeoutMs },
+			),
+			deadline,
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
 
+	if (controller.signal.aborted) {
+		throw new Error(`Translation model request timed out after ${timeoutMs}ms`);
+	}
 	if (response.stopReason === "error" || response.stopReason === "aborted") {
 		throw new Error(
 			String(response.errorMessage || `translation model ${response.stopReason}`).slice(0, 300),

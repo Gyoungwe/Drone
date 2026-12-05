@@ -234,6 +234,7 @@ function LiteratureDropBody({ s }: { s: ReturnType<typeof useLiteratureViewState
 			)}
 			{s.paper ? (
 				<LiteratureCanvas
+					key={s.paper.path}
 					paper={s.paper}
 					autoTranslate={s.prefs.autoTranslate}
 					jumpPageNonce={s.page.jump}

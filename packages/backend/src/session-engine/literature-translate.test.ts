@@ -167,4 +167,41 @@ describe("literature-translate input boundaries and JSON parsing", () => {
 			terms: [],
 		});
 	});
+
+	it("rejects invalid mode/targetLanguage and aborts hung requests on timeout", async () => {
+		let capturedSignal: AbortSignal | undefined;
+		const hangingRuntime: LiteratureTranslateRuntime = {
+			getModel: () => makeModel("openai", "gpt-4o"),
+			completeSimple: vi.fn(
+				async (_model, _ctx, opts?: { signal?: AbortSignal }) =>
+					new Promise((_resolve, reject) => {
+						capturedSignal = opts?.signal;
+						opts?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+					}),
+			) as unknown as LiteratureTranslateRuntime["completeSimple"],
+		};
+		const deps = {
+			getRuntime: async () => hangingRuntime,
+			getTranslationModelRef: async () => null,
+			getSummaryModelRef: async () => undefined,
+			getPrimaryModelRef: async () => "openai/gpt-4o",
+			timeoutMs: 25,
+		};
+
+		await expect(
+			translateLiteratureSelection(deps, { text: "TOX", mode: "invalid" as never }),
+		).rejects.toThrow(/Unsupported literature translation mode/);
+		await expect(
+			translateLiteratureSelection(deps, {
+				text: "TOX",
+				mode: "translate",
+				targetLanguage: "fr" as never,
+			}),
+		).rejects.toThrow(/Unsupported literature target language/);
+
+		await expect(translateLiteratureSelection(deps, { text: "TOX", mode: "translate" })).rejects.toThrow(
+			/timed out/,
+		);
+		expect(capturedSignal?.aborted).toBe(true);
+	});
 });

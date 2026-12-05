@@ -3,9 +3,11 @@ import type { ItemRecord } from "@drone/shared";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ContextMenuView } from "../../components/ui/ContextMenu";
 import { useI18nStore } from "../../i18n";
 import { useItemsStore } from "../../stores/items";
 import { HomeBlock } from "../blocks/HomeBlock";
+import { useMobileLinkPrefs } from "../settings/mobile-link-prefs";
 import { NeedsYouDecisionCard } from "./MobileDecisionCard";
 import { useMobileNavStore } from "./use-mobile-layout";
 
@@ -55,6 +57,7 @@ const LONG_ITEM: ItemRecord = {
 beforeEach(() => {
 	vi.clearAllMocks();
 	useI18nStore.setState({ language: "zh" });
+	useMobileLinkPrefs.setState({ enabled: true, accessMode: "collaborate" });
 	useMobileNavStore.setState({ tab: "chat", hubSection: "projects", forcedPreview: true, drawerOpen: false });
 	useItemsStore.setState({
 		items: [],
@@ -114,5 +117,50 @@ describe("Mobile HomeBlock & ClampableText", () => {
 		fireEvent.click(toggle);
 		expect(desc.getAttribute("data-clamped")).toBe("true");
 		expect(toggle.getAttribute("aria-expanded")).toBe("false");
+	});
+
+	it("uses view-only CTA label in MobileHomeItemsStrip when mobile accessMode is readonly", async () => {
+		useMobileLinkPrefs.setState({ enabled: true, accessMode: "readonly" });
+		render(<HomeBlock />);
+
+		const btn = await screen.findByTestId("v2-mobile-home-items-goto");
+		expect(btn.textContent).toBe("查看 →");
+		expect(btn.textContent).not.toContain("拍板");
+	});
+});
+
+function makeRect(width: number, height: number): DOMRect {
+	return { left: 0, top: 0, right: width, bottom: height, width, height, x: 0, y: 0, toJSON: () => ({}) };
+}
+
+describe("ContextMenu upward flip submenu recalculation", () => {
+	it("recalculates ContextMenu upward flip when groups grow at the same anchor", () => {
+		let menuHeight = 140;
+		const protoSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+			this: HTMLElement,
+		) {
+			return this.dataset.testid === "context-menu" ? makeRect(260, menuHeight) : makeRect(0, 0);
+		});
+		Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
+		Object.defineProperty(window, "innerHeight", { value: 844, configurable: true });
+
+		const group1 = [[{ id: "a", label: "Mode A", onSelect: vi.fn() }]];
+		const group2 = [
+			[
+				{ id: "b1", label: "Allowed 1", onSelect: vi.fn() },
+				{ id: "b2", label: "Allowed 2", onSelect: vi.fn() },
+				{ id: "b3", label: "Allowed 3", onSelect: vi.fn() },
+			],
+		];
+
+		const { rerender } = render(
+			<ContextMenuView x={40} y={760} anchorTop={720} groups={group1} onClose={vi.fn()} />,
+		);
+		expect(screen.getByTestId("context-menu").style.top).toBe("572px");
+
+		menuHeight = 280;
+		rerender(<ContextMenuView x={40} y={760} anchorTop={720} groups={group2} onClose={vi.fn()} />);
+		expect(screen.getByTestId("context-menu").style.top).toBe("432px");
+		protoSpy.mockRestore();
 	});
 });

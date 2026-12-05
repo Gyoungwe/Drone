@@ -15,7 +15,7 @@ import { SettingsContract } from "@drone/shared";
 import { BrowserWindow } from "electron";
 import { bindContract, type ContractImplementation } from "./bind-contract";
 
-/** 设置写入、凭据与模型配置变更仅接受应用主窗口主框架调用（插件 webview 与副框架被拒）。 */
+/** 设置写入、凭据、模型配置变更与消耗模型额度的补全仅接受应用主窗口主框架调用（插件 webview 与副框架被拒）。 */
 const SETTINGS_MUTATIONS = new Set([
 	"saveApiKey",
 	"removeCredential",
@@ -32,6 +32,7 @@ const SETTINGS_MUTATIONS = new Set([
 	"setSummaryModel",
 	"setSearchModel",
 	"setTranslationModel",
+	"translateLiteratureSelection",
 	"startProviderLogin",
 	"cancelProviderLogin",
 	"respondProviderLogin",

@@ -72,6 +72,7 @@ export function ContextMenuView({
 	useDialogLayer(onClose);
 	// 贴边翻转：菜单不超出窗口，窄屏或贴近底部导航栏时自动向上展开
 	useLayoutEffect(() => {
+		void groups;
 		const el = ref.current;
 		if (!el || typeof window === "undefined") return;
 		const r = el.getBoundingClientRect();
@@ -86,7 +87,7 @@ export function ContextMenuView({
 				? Math.max(8, anchorTop - r.height - 8)
 				: Math.max(4, Math.min(y, bottomLimit - r.height));
 		setPos({ x: nextX, y: nextY });
-	}, [x, y, anchorTop]);
+	}, [x, y, anchorTop, groups]);
 	useEffect(() => {
 		ref.current?.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus();
 		const onDown = (e: PointerEvent) => {

@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { readSearchModel, writeSearchModel } from "./search-model";
 import { readTranslationModel, writeTranslationModel } from "./translation-model";
 
 const tempDirs: string[] = [];
@@ -73,5 +74,24 @@ describe("translation-model settings persistence", () => {
 		writeFileSync(join(dir, "settings.json"), "{ broken json");
 		expect(await readTranslationModel(dir)).toBeNull();
 		await expect(writeTranslationModel(dir, "openai/gpt-4o-mini")).rejects.toThrow("corrupt settings.json");
+	});
+
+	it("serializes concurrent writes to settings.json without lost updates or readback mismatches", async () => {
+		const dir = makeAgentDir();
+		writeFileSync(join(dir, "settings.json"), JSON.stringify({ theme: "paper" }), "utf8");
+
+		await Promise.all([
+			writeSearchModel(dir, "deepseek/deepseek-flash"),
+			writeTranslationModel(dir, "anthropic/claude-3-5-haiku"),
+		]);
+
+		expect(await readSearchModel(dir)).toBe("deepseek/deepseek-flash");
+		expect(await readTranslationModel(dir)).toBe("anthropic/claude-3-5-haiku");
+		const saved = JSON.parse(await readFile(join(dir, "settings.json"), "utf8")) as Record<string, unknown>;
+		expect(saved).toEqual({
+			theme: "paper",
+			"pi-research": { searchModel: "deepseek/deepseek-flash" },
+			drone: { translationModel: "anthropic/claude-3-5-haiku" },
+		});
 	});
 });

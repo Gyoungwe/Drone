@@ -1,5 +1,5 @@
 import MarkdownRender from "markstream-react";
-import { Fragment, type MouseEvent, useCallback, useMemo, useRef } from "react";
+import { Fragment, type MouseEvent, useCallback, useEffect, useMemo, useRef } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { stripYamlFrontmatter } from "../../lib/format";
@@ -193,6 +193,10 @@ export function SectionList({
 	const containerRef = useRef<HTMLDivElement>(null);
 	const hl = useReaderHighlights(doc.id, containerRef, sections[0]?.page ?? "MD", sections.length);
 	const translation = useInlineTranslation({ title: doc.title });
+	useEffect(() => {
+		void doc.id;
+		translation.close();
+	}, [doc.id, translation.close]);
 	return (
 		<div ref={containerRef} className="v2-kn-sections">
 			<SelectionFloatBar

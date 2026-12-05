@@ -175,6 +175,10 @@ export function usePdfPageRender(opts: {
 	return { pageSize, spans, rendering };
 }
 
+function normalizePage(page: number): number {
+	return Number.isFinite(page) && page >= 1 ? Math.floor(page) : 1;
+}
+
 export function usePdfReaderState(
 	pdfPath: string,
 	resolveRoot: (() => Promise<string | null>) | undefined,
@@ -183,13 +187,13 @@ export function usePdfReaderState(
 	canvasRef: RefObject<HTMLCanvasElement | null>,
 	initialPage = 1,
 ) {
-	const [page, setPage] = useState(() => Math.max(1, initialPage));
+	const [page, setPage] = useState(() => normalizePage(initialPage));
 	const [scale, setScale] = useState(1);
 	const [fitWidth, setFitWidth] = useState(true);
 	const [baseWidth, setBaseWidth] = useState(612);
 	useEffect(() => {
 		void pdfPath;
-		setPage(Math.max(1, initialPage));
+		setPage(normalizePage(initialPage));
 	}, [pdfPath, initialPage]);
 	const { pdf, loading, error, setError } = usePdfDocument(pdfPath, resolveRoot, unavailableMsg);
 	const computeFitScale = useCallback(

@@ -1,4 +1,4 @@
-import { type RefObject, useRef } from "react";
+import { type RefObject, useEffect, useRef } from "react";
 import { useT } from "../../i18n";
 import { TranslationPopover } from "../literature/TranslationPopover";
 import { useInlineTranslation } from "../literature/use-inline-translation";
@@ -223,6 +223,11 @@ export function PdfNoteReader({ view, doc, pdfPath }: { view: KnView; doc: KbDoc
 		`${st.pdf ? "ready" : "loading"}:${st.page}:${st.scale}:${st.spans.length}`,
 	);
 	const translation = useInlineTranslation({ title: doc.title });
+	useEffect(() => {
+		void doc.id;
+		void st.page;
+		translation.close();
+	}, [doc.id, st.page, translation.close]);
 	if (st.loading) {
 		return (
 			<div className="v2-kn-pdf-state" role="status">
