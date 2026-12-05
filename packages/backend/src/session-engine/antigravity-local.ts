@@ -18,7 +18,7 @@ export const ANTIGRAVITY_DOWNLOAD_URL = "https://antigravity.google/download";
 const SECURITY_CLI = "/usr/bin/security";
 const WEBSITE_UPDATE_MSG = "当前安装渠道需从官网安装包更新";
 const updateState = { inFlight: null as Promise<AntigravityUpdateResult> | null };
-const keychainCache = { at: 0, value: false };
+const keychainCache = { homeDir: "", at: 0, value: false };
 
 export interface AntigravityLocalOptions {
 	agentDir?: string;
@@ -50,7 +50,7 @@ export function createPiJiti(): { import(id: string): Promise<unknown> } {
 	const jitiMod = jitiRequire("jiti") as {
 		createJiti: (id: string, opts?: Record<string, unknown>) => { import(id: string): Promise<unknown> };
 	};
-	return jitiMod.createJiti(import.meta.url, { interopDefault: true });
+	return jitiMod.createJiti(import.meta.url, { interopDefault: true, fsCache: true });
 }
 
 export function resolveAntigravityPackageDir(): string {
@@ -164,7 +164,9 @@ export function hasLocalCliLoginSync(
 	options: Pick<AntigravityLocalOptions, "homeDir" | "platform"> = {},
 ): boolean {
 	const homeDir = options.homeDir ?? homedir();
-	if (hasNonEmptyRefreshToken(join(homeDir, ".gemini", "oauth_creds.json"))) return true;
+	const geminiDir = join(homeDir, ".gemini");
+	if (!existsSync(geminiDir)) return false;
+	if (hasNonEmptyRefreshToken(join(geminiDir, "oauth_creds.json"))) return true;
 	if ((options.platform ?? process.platform) !== "darwin") return false;
 	try {
 		execFileSync(SECURITY_CLI, ["find-generic-password", "-s", "gemini", "-a", "antigravity"], {
@@ -198,16 +200,28 @@ export function ensureAntigravityAcpConfig(
 	}
 }
 
-async function probeKeychain(platform: NodeJS.Platform, execFn: ExecFileLike, useCache: boolean) {
-	if (platform !== "darwin") return false;
+async function probeKeychain(
+	homeDir: string,
+	platform: NodeJS.Platform,
+	execFn: ExecFileLike,
+	useCache: boolean,
+) {
+	if (platform !== "darwin" || !existsSync(join(homeDir, ".gemini"))) return false;
 	const now = Date.now();
-	if (useCache && keychainCache.at > 0 && now - keychainCache.at < 15_000) return keychainCache.value;
+	if (
+		useCache &&
+		keychainCache.homeDir === homeDir &&
+		keychainCache.at > 0 &&
+		now - keychainCache.at < 15_000
+	) {
+		return keychainCache.value;
+	}
 	const args = ["find-generic-password", "-s", "gemini", "-a", "antigravity"];
 	const ok = await execFn(SECURITY_CLI, args, { timeout: 3_000 }).then(
 		() => true,
 		() => false,
 	);
-	if (useCache) Object.assign(keychainCache, { at: now, value: ok });
+	if (useCache) Object.assign(keychainCache, { homeDir, at: now, value: ok });
 	return ok;
 }
 
@@ -233,7 +247,7 @@ export async function detectAntigravityStatus(
 		return { ...base, loggedIn: true, account: null, authMode: "profile-oauth" };
 	const keychainOk = options.keychainHasEntry
 		? await options.keychainHasEntry("gemini", "antigravity")
-		: await probeKeychain(platform, execFn, !options.execFile);
+		: await probeKeychain(homeDir, platform, execFn, !options.execFile);
 	if (keychainOk || hasNonEmptyRefreshToken(join(homeDir, ".gemini", "oauth_creds.json"))) {
 		const active = readSmallJson(join(homeDir, ".gemini", "google_accounts.json"))?.active;
 		const account = typeof active === "string" && active.trim() ? active.trim() : null;

@@ -382,3 +382,15 @@ it("does not synthesize LOCAL_AGY_LOGIN_MARKER when detected authMode is not loc
 		).toBeUndefined();
 	}
 });
+
+it("skips darwin keychain probe when homeDir/.gemini does not exist", async () => {
+	const homeDir = await makeTempDir("drone-home-");
+	const agentDir = await makeTempDir("drone-agent-");
+	const execFile = vi.fn(async () => ({ stdout: "", stderr: "" }));
+	const base = { agentDir, homeDir, env: { PATH: "" }, platform: "darwin" as const, includeVersion: false };
+	expect((await detectAntigravityStatus({ ...base, execFile })).authMode).toBe("none");
+	expect(execFile).not.toHaveBeenCalled();
+	await mkdir(join(homeDir, ".gemini"), { recursive: true });
+	expect((await detectAntigravityStatus({ ...base, execFile })).authMode).toBe("local-cli");
+	expect(execFile).toHaveBeenCalledTimes(1);
+});
