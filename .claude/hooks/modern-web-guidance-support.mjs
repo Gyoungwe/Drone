@@ -271,6 +271,12 @@ export function runLegacyScan(root, uiFiles, env) {
 			encoding: "utf8",
 			timeout: 20000,
 		});
+		if (res.error?.code === "ENOENT") {
+			process.stderr.write(
+				"[modern-web-guidance] 未检测到全局 modern-web-guidance，跳过 legacy-scan（安装：npm install -g modern-web-guidance）。\n",
+			);
+			break;
+		}
 		if (res.error || !res.stdout) continue;
 		let parsed = null;
 		try {

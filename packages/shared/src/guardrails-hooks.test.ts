@@ -242,3 +242,27 @@ describe("anti-reinvent-hook Stop oxlint and jscpd gates", () => {
 		expect(JSON.parse(allowed.stdout)).toEqual({ decision: "" });
 	});
 });
+
+describe("anti-reinvent-hook missing binaries", () => {
+	it("degrades safely without blocking Stop when oxlint and jscpd binaries are missing", () => {
+		const { repoDir, stateDir } = initRepoWithOriginMain();
+		const emptyHome = makeTempDir("drone-guard-empty-home-");
+		mkdirSync(join(repoDir, "src"), { recursive: true });
+		writeFileSync(
+			join(repoDir, "src/clean.ts"),
+			`${Array.from({ length: 30 }, (_, i) => `export const v${i} = ${i};`).join("\n")}\n`,
+			"utf8",
+		);
+
+		const res = runHook(ANTI_HOOK, ["--engine", "agy", "--event", "Stop"], {
+			cwd: repoDir,
+			stateDir,
+			stdin: { cwd: repoDir, hookEventName: "Stop", terminationReason: "NO_TOOL_CALL" },
+			extraEnv: { HOME: emptyHome, PATH: "/usr/bin:/bin" },
+		});
+		expect(res.status).toBe(0);
+		expect(JSON.parse(res.stdout)).toEqual({ decision: "" });
+		expect(res.stderr).toContain("oxlint");
+		expect(res.stderr).toContain("jscpd");
+	});
+});
