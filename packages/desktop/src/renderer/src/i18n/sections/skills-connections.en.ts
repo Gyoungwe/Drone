@@ -215,7 +215,7 @@ export const enSkillsConnections: typeof zhSkillsConnections = {
 	connectorAccessReadOnly: "Read-only · No external writes",
 	connectorAccessReadWrite: "Read/Write · External mutations",
 	connectorCredLocalApi: "Local API / write grant",
-	connectorCredSaved: "System keychain / saved password",
+	connectorCredSaved: "Local credentials (0600) / saved password",
 	connectorCredBrowser: "Institutional browser session",
 	connectorCredNone: "No credentials required",
 	connectorBackendNote:

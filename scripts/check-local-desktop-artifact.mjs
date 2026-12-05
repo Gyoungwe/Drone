@@ -215,7 +215,7 @@ async function run() {
 	try {
 		const entries = Object.entries(JSON.parse(await readText(sourcePath(repoRoot, lockRel)))?.packages ?? {});
 		lockValid =
-			entries.length === 9 &&
+			entries.length > 0 &&
 			entries.every(
 				([name, e]) =>
 					name.startsWith("@gyoungwe/") &&

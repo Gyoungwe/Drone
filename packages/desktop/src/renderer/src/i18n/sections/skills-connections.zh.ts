@@ -199,7 +199,7 @@ export const zhSkillsConnections = {
 	connectorAccessReadOnly: "只读 · 无外部副作用",
 	connectorAccessReadWrite: "读写 · 可写入本地/远端库",
 	connectorCredLocalApi: "本地 API / 授权令牌",
-	connectorCredSaved: "系统钥匙串 / 独立密码",
+	connectorCredSaved: "本机凭据（0600） / 独立密码",
 	connectorCredBrowser: "机构登录会话",
 	connectorCredNone: "无需凭据",
 	connectorBackendNote:

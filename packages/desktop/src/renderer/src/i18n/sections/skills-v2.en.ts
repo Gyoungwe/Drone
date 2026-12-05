@@ -121,7 +121,7 @@ export const enSkillsV2: typeof zhSkillsV2 = {
 	openConfigFile: "Open config file",
 	openSettings: "Open settings",
 	configSubtitle:
-		"Secrets go to the system keychain, never into settings or logs; addresses and switches stay in Drone settings",
+		"Secrets are saved in local credentials (0600), never into settings or logs; addresses and switches stay in Drone settings",
 	uninstallTitle: "Uninstall “{name}”?",
 	uninstallBody: "No bot will be able to use it afterwards; you can add it again later.",
 	disableTitle: "Disable MCP server “{name}”?",
@@ -200,7 +200,7 @@ export const enSkillsV2: typeof zhSkillsV2 = {
 		on: "Saved",
 		off: "Not saved",
 		noKeychain:
-			"No usable system keychain on this machine, so nothing can be saved; the extension falls back to its own settings or environment.",
+			"Local credentials (0600) storage is unavailable in this host, so nothing can be saved; the extension falls back to its own settings or environment.",
 		apiKey: "Web API key",
 		libraryType: "Library type",
 		user: "Personal",
@@ -208,7 +208,7 @@ export const enSkillsV2: typeof zhSkillsV2 = {
 		libraryId: "Library ID",
 		localApiKey: "Local Zotero key",
 		localHint: "Only needed to write through the Zotero app on this machine.",
-		save: "Save to keychain",
+		save: "Save credentials",
 		forget: "Forget saved login",
 		institutionName: "Institution",
 		ezproxy: "EZproxy template",

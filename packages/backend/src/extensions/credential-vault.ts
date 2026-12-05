@@ -59,9 +59,9 @@ function isLocalHost(hostname: string): boolean {
 }
 
 /**
- * WebDAV / Zotero secrets kept by the host and encrypted with the system keychain (Electron
- * `safeStorage`, injected). Secrets never enter settings, `process.env`, logs or tool details.
- * Without a usable keychain nothing is stored and every lookup answers `null`.
+ * WebDAV / Zotero secrets kept by the host and persisted with `0600` permissions via the injected
+ * `KeyProtector` (local `0600` file protector on desktop). Secrets never enter settings, `process.env`,
+ * logs or tool details. Without a usable protector nothing is stored and every lookup answers `null`.
  */
 export class HostCredentialVault {
 	constructor(

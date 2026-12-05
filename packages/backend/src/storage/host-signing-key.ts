@@ -5,14 +5,14 @@ import { createLogger } from "../log";
 
 const log = createLogger("host-key");
 
-/** 宿主签名密钥文件（程序数据目录下；内容是系统钥匙串保护的密文）。 */
-export const HOST_SIGNING_KEY_FILE = "host-signing-key.bin";
+/** 宿主签名密钥文件（程序数据目录下，由 0600 权限文件或可插拔 KeyProtector 保护）。 */
+export const HOST_SIGNING_KEY_FILE = "host-signing-key.key";
 const KEY_BYTES = 32;
 const SIGNATURE = /^[0-9a-f]{64}$/;
 
 /**
- * 系统钥匙串保护的加解密（Electron `safeStorage` 的子集，组合根注入；后端不依赖 Electron）。
- * Linux 上 `getSelectedStorageBackend()` 为 basic_text / unknown 时等于没有保护，按不可用处理。
+ * 密钥存储保护接口（组合根注入；后端不依赖 Electron，默认使用本机 0600 文件保护器，保留接口供测试/可插拔替换）。
+ * Linux 上 `getSelectedStorageBackend()` 为 basic_text / unknown 时按不可用处理。
  */
 export interface KeyProtector {
 	isEncryptionAvailable(): boolean;
@@ -20,6 +20,17 @@ export interface KeyProtector {
 	decryptString(encrypted: Buffer): string;
 	getSelectedStorageBackend?(): string;
 }
+
+/**
+ * 本机 0600 文件保护器（对齐原生 Pi ~/.pi/agent/auth.json 安全模型，不触碰系统钥匙串）：
+ * 依赖操作系统用户目录与 atomicWriteFile(..., { mode: 0o600 }) 权限隔离。
+ */
+export const localFileKeyProtector: KeyProtector = {
+	isEncryptionAvailable: () => true,
+	encryptString: (plainText: string) => Buffer.from(plainText, "utf8"),
+	decryptString: (encrypted: Buffer) => encrypted.toString("utf8"),
+	getSelectedStorageBackend: () => "local_file_0600",
+};
 
 export interface HostSigningKeyOptions {
 	/** 密钥文件的位置（按需求值：组合根的程序数据目录）。 */
@@ -32,13 +43,12 @@ export interface HostSigningKeyOptions {
 }
 
 /**
- * 宿主签名密钥（T666）：第一次需要时生成 32 字节随机密钥，经系统钥匙串加密存进程序数据目录；
- * 运行期间只在本进程内存里。对外只有「签名」与「核对」（以及是否可用），不提供取出密钥的方法，
- * 不写日志、不经 IPC。用途按 `domain` 区分（交接记录、以后的跨启动确认各用各的前缀）。
+ * 宿主签名密钥（T666 / T802）：第一次需要时生成 32 字节随机密钥，经注入的 KeyProtector（桌面端默认本机
+ * `0600` 权限文件保护器）原子写入程序数据目录；运行期间只在本进程内存里。对外只有「签名」与「核对」
+ * （以及是否可用），不提供取出密钥的方法，不写日志、不经 IPC。用途按 `domain` 区分（交接记录、以后的跨启动确认各用各的前缀）。
  *
- * 安全口径：签名挡住在 Drone 之外随手改记录；挡不住能先解出密钥再重签的进程（未加固的安装包上，
- * 同一用户的进程可以借 Drone 的可执行文件调用钥匙串；Windows 的 DPAPI 对同一用户的进程不设防）。
- * 那要靠安装包加固（fuses 与正式签名），不在这里。
+ * 安全口径：签名挡住在 Drone 之外随手改记录；依赖操作系统用户目录与 `0600` 文件权限隔离，
+ * 不调用系统钥匙串，避免开源 ad-hoc 构建升级时反复弹出钥匙串授权框。
  */
 export class HostSigningKey {
 	// JS 私有字段：实例上没有任何属性或方法能拿到密钥本身。
