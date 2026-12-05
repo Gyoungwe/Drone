@@ -76,7 +76,7 @@ afterEach(() => {
 });
 
 describe("modern-web-guidance-hook hardening", () => {
-	it("blocks Stop for committed UI files off origin/main until retrieve is recorded, and catches legacy-scan bugs", () => {
+	it("blocks Stop for committed UI files off origin/main until retrieve is recorded", () => {
 		const { repoDir, stateDir } = initRepoWithOriginMain();
 		const uiRel = "packages/desktop/src/renderer/src/SampleInput.tsx";
 		const uiAbs = join(repoDir, uiRel);
@@ -112,12 +112,24 @@ describe("modern-web-guidance-hook hardening", () => {
 		});
 		expect(passed.status).toBe(0);
 		expect(JSON.parse(passed.stdout)).toEqual({ decision: "" });
+	});
 
+	it("catches legacy-scan bugs on Stop even after retrieve is recorded", () => {
+		const { repoDir, stateDir } = initRepoWithOriginMain();
+		const uiRel = "packages/desktop/src/renderer/src/SampleInput.tsx";
+		const uiAbs = join(repoDir, uiRel);
+		mkdirSync(dirname(uiAbs), { recursive: true });
 		writeFileSync(
 			uiAbs,
 			'export const SampleInput = ({ send }: { send: () => void }) => <textarea onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />;\n',
 			"utf8",
 		);
+		const rec = runHook(MWG_HOOK, ["--record", "ime-safe-enter-submit", "--cwd", repoDir], {
+			cwd: repoDir,
+			stateDir,
+		});
+		expect(rec.status).toBe(0);
+
 		const legacyBlocked = runHook(MWG_HOOK, ["--engine", "agy", "--event", "Stop"], {
 			cwd: repoDir,
 			stateDir,
