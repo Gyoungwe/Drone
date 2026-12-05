@@ -1,4 +1,4 @@
-import type { BotDetail, BotMemoryMode, BotPermission, MemoryEntryView } from "@drone/shared";
+import type { BotDetail, BotMemoryMode, BotPermission } from "@drone/shared";
 import { useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
@@ -6,7 +6,7 @@ import { useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
 import { GroupLabel, Rows, Segmented, Select, SettingRow } from "../settings/parts";
-import { type BotMemory, BotMemoryFiles, docCounts } from "./BotSideMemorySection";
+import { type BotMemory, BotMemoryDocCard, docCounts } from "./BotSideMemorySection";
 import type { BotPatch } from "./bot-actions";
 
 type T = ReturnType<typeof useT>;
@@ -170,20 +170,18 @@ function memoryOptions(t: T) {
 
 export function MemorySection({
 	detail,
+	cwd,
 	readOnly,
 	save,
 	memory,
-	onOpenEntry,
-	onCreateMemory,
-	onManage,
+	onOpenMemoryDoc,
 }: {
 	detail: BotDetail;
+	cwd: string | null;
 	readOnly: boolean;
 	save: Save;
 	memory: BotMemory;
-	onOpenEntry: (entry: MemoryEntryView) => void;
-	onCreateMemory: () => void;
-	onManage: () => void;
+	onOpenMemoryDoc: () => void;
 }) {
 	const t = useT();
 	const access = detail.memoryAccess;
@@ -235,7 +233,7 @@ export function MemorySection({
 					}
 				/>
 			</Rows>
-			<BotMemoryFiles memory={memory} onOpen={onOpenEntry} onCreate={onCreateMemory} onManage={onManage} />
+			<BotMemoryDocCard cwd={cwd} memory={memory} onOpen={onOpenMemoryDoc} />
 		</>
 	);
 }

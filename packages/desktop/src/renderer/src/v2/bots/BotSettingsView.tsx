@@ -130,10 +130,9 @@ interface DetailPaneProps {
 	bot: BotDetailState;
 	memory: BotMemory;
 	onOpenDoc: (target: BotDocTarget) => void;
-	onOpenMemory: () => void;
 }
 
-function DetailPane({ row, cwd, bot, memory, onOpenDoc, onOpenMemory }: DetailPaneProps) {
+function DetailPane({ row, cwd, bot, memory, onOpenDoc }: DetailPaneProps) {
 	const t = useT();
 	const { detail, saving, save } = bot;
 	const reload = () => void useBotsStore.getState().load(cwd);
@@ -166,14 +165,11 @@ function DetailPane({ row, cwd, bot, memory, onOpenDoc, onOpenMemory }: DetailPa
 				/>
 				<MemorySection
 					detail={detail}
+					cwd={cwd}
 					readOnly={readOnly}
 					save={(p) => void save(p)}
 					memory={memory}
-					onOpenEntry={(entry) => onOpenDoc({ kind: "memory", entry })}
-					onCreateMemory={() =>
-						onOpenDoc({ kind: "memory-create", projectAvailable: memory.projectAvailable })
-					}
-					onManage={onOpenMemory}
+					onOpenMemoryDoc={() => onOpenDoc({ kind: "memory-doc" })}
 				/>
 				<PermissionSection detail={detail} readOnly={readOnly} save={(p) => void save(p)} />
 				<ScheduleSummary detail={detail} />
@@ -268,10 +264,6 @@ export function BotSettingsView() {
 		doc.setTarget(target);
 		setSideOpen(true);
 	};
-	const focusMemory = () => {
-		doc.focusMemory();
-		setSideOpen(true);
-	};
 	return (
 		<WorkbenchShell
 			side={
@@ -301,15 +293,7 @@ export function BotSettingsView() {
 					onCreate={() => setCreating(true)}
 				/>
 				{row && (
-					<DetailPane
-						key={row.key}
-						row={row}
-						cwd={cwd}
-						bot={bot}
-						memory={memory}
-						onOpenDoc={openDoc}
-						onOpenMemory={focusMemory}
-					/>
+					<DetailPane key={row.key} row={row} cwd={cwd} bot={bot} memory={memory} onOpenDoc={openDoc} />
 				)}
 				{creating && (
 					<CreateBotModal

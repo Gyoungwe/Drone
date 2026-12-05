@@ -4,8 +4,8 @@ import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { formatClock } from "../../lib/format";
 import { type BotRow, useBotsStore } from "../../stores/bots";
-import { type BotDocTarget, MemoryDoc, SoulDoc } from "./BotSideDocPane";
-import { type BotMemory, BotSideMemorySection, docCounts, memoryEntryKey } from "./BotSideMemorySection";
+import { type BotDocTarget, SoulDoc, UnifiedMemoryDoc } from "./BotSideDocPane";
+import { type BotMemory, BotSideMemorySection, docCounts } from "./BotSideMemorySection";
 
 /** 右栏要用到的 soul.md：正文、是否只读与保存（内置 Bot 保存时自动先复制成用户版）。 */
 export interface BotSoulDoc {
@@ -103,15 +103,8 @@ export function BotSidePane({
 				onBack={() => onDocTarget(null)}
 			/>
 		);
-	if (docTarget && docTarget.kind !== "soul")
-		return (
-			<MemoryDoc
-				key={docTarget.kind === "memory" ? memoryEntryKey(docTarget.entry) : "create"}
-				target={docTarget}
-				memory={memory}
-				onTarget={onDocTarget}
-			/>
-		);
+	if (docTarget?.kind === "memory-doc")
+		return <UnifiedMemoryDoc memory={memory} onBack={() => onDocTarget(null)} />;
 
 	return (
 		<div className="v2-side-pane" data-testid="v2-bot-side-pane">
@@ -140,8 +133,7 @@ export function BotSidePane({
 				cwd={cwd}
 				memory={memory}
 				focusSignal={memoryFocus}
-				onOpen={(entry) => onDocTarget({ kind: "memory", entry })}
-				onCreate={() => onDocTarget({ kind: "memory-create", projectAvailable: memory.projectAvailable })}
+				onOpen={() => onDocTarget({ kind: "memory-doc" })}
 			/>
 
 			<section className="v2-side-section" data-testid="v2-bot-side-runs">

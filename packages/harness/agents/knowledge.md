@@ -7,7 +7,7 @@ memory: global
 memory-access: { project: read, global: readwrite }
 permission: ask
 calls: "*"
-tools: [read, grep, find, ls, set_status, contact_supervisor, knowledge_search, knowledge_status, research_prepare_knowledge, research_search_knowledge, research_read_knowledge, research_check_answer, research_restore_evidence, research_wiki_review_status, research_knowledge_status, research_topics, research_resume_topic, research_task_status, research_search_explainers]
+tools: [read, grep, find, ls, set_status, contact_supervisor, memory_save, knowledge_search, knowledge_status, research_prepare_knowledge, research_search_knowledge, research_read_knowledge, research_check_answer, research_restore_evidence, research_wiki_review_status, research_knowledge_status, research_topics, research_resume_topic, research_task_status, research_search_explainers]
 skills: [knowledge-search-check, knowledge-wiki-proposal, knowledge-explainer]
 schedule: []
 enabled: true

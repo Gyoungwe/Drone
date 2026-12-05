@@ -1,32 +1,13 @@
-import type {
-	MemoryCreateInput,
-	MemoryEditPatch,
-	MemoryEntries,
-	MemoryEntryRef,
-	MemoryEntryView,
-} from "@drone/shared";
-import { useCallback, useEffect, useRef, useState } from "react";
+import type { MemoryEntries } from "@drone/shared";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getPi } from "../../api";
-import { formatRunTime } from "../../components/bots/bot-format";
 import { useT } from "../../i18n";
 import { stripIpcErrorPrefix } from "../../lib/format";
 import { pushToast } from "../../stores/toasts";
 import { askConfirm } from "../confirm-store";
 import { sortByRecent } from "../knowledge/memory-sort";
 import { openKnowledgeFor } from "../knowledge/memory-target";
-
-export function memoryEntryKey(entry: MemoryEntryView): string {
-	return `${entry.layer}:${entry.ref.kind === "file" ? entry.ref.file : entry.ref.id}`;
-}
-
-/** 记忆条目对应的 .md 文件名：文件型取真实文件名，索引/旧条目统一展示 MEMORY.md。 */
-export function memoryFileName(entry: MemoryEntryView): string {
-	if (entry.ref.kind === "file") {
-		const base = entry.ref.file.split(/[\\/]/u).pop() ?? entry.ref.file;
-		return base.endsWith(".md") ? base : `${base}.md`;
-	}
-	return "MEMORY.md";
-}
+import { serializeUnifiedMemoryDoc, syncUnifiedMemoryDoc, unifiedMemorySummary } from "./unified-memory-doc";
 
 /** 文档正文的行数与字数统计（空文档为 0 行 · 0 字）。 */
 export function docCounts(text: string | undefined): { lines: number; chars: number } {
@@ -60,207 +41,169 @@ function useMemoryList(cwd: string | null) {
 	return { entries, reload };
 }
 
-/** Bot 右栏的记忆数据与增删改：列表按时间最新排序，操作返回是否成功，供右栏文档检视器切回预览。 */
+/** Bot 页的统一记忆文档状态与无损双向保存（合成为一整篇 MEMORY.md，底层存储格式不变）。 */
 export function useBotMemory(cwd: string | null) {
 	const t = useT();
 	const { entries, reload } = useMemoryList(cwd);
 	const [busy, setBusy] = useState(false);
 	const pi = getPi();
-	const run = async <R,>(
-		work: () => Promise<R>,
-		toastKey: "memoryCreated" | "memorySaved" | "memoryDeleted",
-	): Promise<R | null> => {
+	const global = useMemo(() => sortByRecent(entries?.global ?? []), [entries]);
+	const project = useMemo(
+		() => sortByRecent((entries?.projectAvailable ? entries.project : null) ?? []),
+		[entries],
+	);
+	const projectAvailable = Boolean(entries?.projectAvailable);
+	const unifiedDoc = useMemo(
+		() => serializeUnifiedMemoryDoc({ global, project, projectAvailable }),
+		[global, project, projectAvailable],
+	);
+
+	const canWrite =
+		typeof pi.memoryEdit === "function" ||
+		typeof pi.memoryCreate === "function" ||
+		typeof pi.memoryDelete === "function";
+
+	const saveUnifiedDoc = async (editedMarkdown: string): Promise<boolean> => {
 		setBusy(true);
 		try {
-			const result = await work();
+			const original = [...global, ...project];
+			const result = await syncUnifiedMemoryDoc(
+				editedMarkdown,
+				original,
+				{
+					edit: async (entry, patch) => {
+						await pi.memoryEdit(cwd, entry.ref, patch);
+					},
+					create: async (input) => {
+						await pi.memoryCreate(cwd, input);
+					},
+					remove: async (entry) => {
+						await pi.memoryDelete(cwd, entry.ref);
+					},
+				},
+				{
+					projectAvailable,
+					confirmDelete: (removed) =>
+						askConfirm({
+							title: t("bots.v2.memoryDocDeleteTitle"),
+							body: t("bots.v2.memoryDocDeleteBody", { count: removed.length }),
+							confirmLabel: t("bots.v2.side.memoryDelete"),
+							danger: true,
+						}),
+				},
+			);
+			if (result.cancelled) return false;
 			reload();
-			pushToast("info", `bots.v2.side.${toastKey}`);
-			return result;
+			pushToast("info", "bots.v2.memoryDocSaved");
+			return true;
 		} catch (error) {
 			const msg = stripIpcErrorPrefix(error instanceof Error ? error.message : String(error));
 			pushToast("error", "bots.v2.side.memoryFailed", msg);
-			return null;
+			return false;
 		} finally {
 			setBusy(false);
 		}
 	};
-	const create = (input: MemoryCreateInput): Promise<MemoryEntryRef | null> =>
-		run(() => pi.memoryCreate(cwd, input).then((r) => r.ref), "memoryCreated");
-	const edit = async (entry: MemoryEntryView, patch: MemoryEditPatch): Promise<boolean> =>
-		(await run(() => pi.memoryEdit(cwd, entry.ref, patch).then(() => true), "memorySaved")) === true;
-	const remove = async (entry: MemoryEntryView): Promise<boolean> => {
-		const ok = await askConfirm({
-			title: t("bots.v2.side.memoryDeleteTitle"),
-			body: t("bots.v2.side.memoryDeleteBody", { title: entry.title }),
-			confirmLabel: t("bots.v2.side.memoryDelete"),
-			danger: true,
-		});
-		if (!ok) return false;
-		return (await run(() => pi.memoryDelete(cwd, entry.ref).then(() => true), "memoryDeleted")) === true;
-	};
+
 	return {
-		global: sortByRecent(entries?.global ?? []),
-		project: sortByRecent((entries?.projectAvailable ? entries.project : null) ?? []),
-		projectAvailable: Boolean(entries?.projectAvailable),
+		global,
+		project,
+		projectAvailable,
+		unifiedDoc,
 		busy,
-		canCreate: typeof pi.memoryCreate === "function",
-		canEdit: typeof pi.memoryEdit === "function",
-		canDelete: typeof pi.memoryDelete === "function",
-		create,
-		edit,
-		remove,
+		canWrite,
+		saveUnifiedDoc,
 	};
 }
 
 export type BotMemory = ReturnType<typeof useBotMemory>;
 
-function MemoryLinkList({
-	label,
-	items,
-	onOpen,
-}: {
-	label: string;
-	items: readonly MemoryEntryView[];
-	onOpen: (entry: MemoryEntryView) => void;
-}) {
+/** 中栏 MEMORY.md 总文档卡片：与 soul.md 上下呼应，点击右侧直接整篇编辑。 */
+export function BotMemoryDocCard(props: { cwd: string | null; memory: BotMemory; onOpen: () => void }) {
 	const t = useT();
-	if (items.length === 0) return <p className="v2-side-meta">{label}</p>;
+	const counts = docCounts(props.memory.unifiedDoc);
+	const all = [...props.memory.project, ...props.memory.global];
+	const summary = unifiedMemorySummary(all);
 	return (
-		<>
-			<p className="v2-side-meta">{label}</p>
-			<ul className="v2-side-list">
-				{items.map((entry) => {
-					const at = entry.updatedAt ?? entry.createdAt;
-					const file = memoryFileName(entry);
-					return (
-						<li key={memoryEntryKey(entry)} className="v2-side-row" data-testid="v2-bot-side-memory-item">
-							<div className="v2-side-row-top">
-								<button
-									type="button"
-									className="v2-side-link v2-bot-soul-link v2-side-row-title"
-									title={t("bots.v2.memoryLinkTitle", { file })}
-									onClick={() => onOpen(entry)}
-								>
-									{file}
-								</button>
-								<span className="v2-side-time">{at ? formatRunTime(at) : t("bots.v2.doc.noTime")}</span>
-							</div>
-							<p className="v2-side-row-sub" title={entry.title}>
-								{entry.title}
-							</p>
-						</li>
-					);
-				})}
-			</ul>
-		</>
-	);
-}
-
-/** 中栏记忆 .md 文件超链接清单：与 soul.md 同款样式，点击右侧直接打开编辑。 */
-export function BotMemoryFiles(props: {
-	memory: BotMemory;
-	onOpen: (entry: MemoryEntryView) => void;
-	onCreate: () => void;
-	onManage: () => void;
-}) {
-	const t = useT();
-	const files = [...props.memory.project, ...props.memory.global];
-	return (
-		<div className="v2-bot-mem-files" data-testid="v2-bot-memory-files">
-			{files.length > 0 ? (
-				files.map((entry) => {
-					const file = memoryFileName(entry);
-					const layerKey =
-						entry.layer === "project" ? "memoryPage.layer.projectShort" : "memoryPage.layer.global";
-					return (
-						<div key={memoryEntryKey(entry)} className="v2-bot-mem-file">
-							<div className="v2-bot-mem-file-head">
-								<button
-									type="button"
-									className="v2-bot-link v2-bot-soul-link"
-									title={t("bots.v2.memoryLinkTitle", { file })}
-									onClick={() => props.onOpen(entry)}
-								>
-									{file}
-								</button>
-								<span className="v2-bot-tag">{t(layerKey)}</span>
-								<span className="v2-bot-soul-path tabular-nums">
-									{t("bots.v2.soulCount", docCounts(entry.body))}
-								</span>
-							</div>
-							<span className="v2-bot-mem-file-title" title={entry.title}>
-								{entry.title}
-							</span>
-						</div>
-					);
-				})
-			) : (
-				<p className="v2-bot-note">{t("bots.v2.memoryFilesEmpty")}</p>
-			)}
-			<div className="v2-bot-mem-actions">
-				{props.memory.canCreate && (
-					<button type="button" className="v2-bot-link v2-bot-mem-link" onClick={props.onCreate}>
-						{t("bots.v2.memoryNewMd")}
-					</button>
-				)}
-				<button type="button" className="v2-bot-link v2-bot-mem-link" onClick={props.onManage}>
+		<div className="v2-bot-soul v2-bot-mem-card" data-testid="v2-bot-memory-card">
+			<div className="v2-bot-soul-main">
+				<button
+					type="button"
+					className="v2-bot-link v2-bot-soul-link"
+					title={t("bots.v2.memoryDocLinkTitle")}
+					onClick={props.onOpen}
+				>
+					MEMORY.md
+				</button>
+				<span className="v2-bot-soul-path tabular-nums">
+					{t("bots.v2.memoryDocMeta", {
+						global: props.memory.global.length,
+						project: props.memory.project.length,
+						lines: counts.lines,
+						chars: counts.chars,
+					})}
+				</span>
+				<p className="v2-bot-soul-summary">{summary || t("bots.v2.memoryDocEmpty")}</p>
+			</div>
+			<span className="v2-bot-soul-actions">
+				<button type="button" onClick={props.onOpen}>
+					{t("bots.v2.soulViewSide")}
+				</button>
+				<button type="button" onClick={() => openKnowledgeFor(props.cwd ?? "", "memory")}>
 					{t("bots.v2.memoryManageLink")}
 				</button>
-			</div>
+			</span>
 		</div>
 	);
 }
+
+/** 右栏默认摘要态：与 soul.md 并列的单条 MEMORY.md 总文档入口。 */
 export function BotSideMemorySection({
 	cwd,
 	memory,
 	focusSignal,
 	onOpen,
-	onCreate,
 }: {
 	cwd: string | null;
 	memory: BotMemory;
 	focusSignal: number;
-	onOpen: (entry: MemoryEntryView) => void;
-	onCreate: () => void;
+	onOpen: () => void;
 }) {
 	const t = useT();
 	const ref = useRef<HTMLElement>(null);
 	useEffect(() => {
 		if (focusSignal > 0) ref.current?.scrollIntoView?.({ block: "start", behavior: "smooth" });
 	}, [focusSignal]);
-	const total = memory.global.length + memory.project.length;
+	const counts = docCounts(memory.unifiedDoc);
 	return (
 		<section ref={ref} className="v2-side-section" data-testid="v2-bot-side-memory">
 			<div className="v2-side-head">
-				<span>
-					{t("bots.v2.side.memoryTitle")} <span className="v2-side-count">{total}</span>
-				</span>
-				<span className="v2-side-head-actions">
-					{memory.canCreate && (
-						<button type="button" className="v2-side-action" onClick={onCreate}>
-							{t("bots.v2.side.memoryAdd")}
-						</button>
-					)}
-					<button
-						type="button"
-						className="v2-side-action"
-						onClick={() => openKnowledgeFor(cwd ?? "", "memory")}
-					>
-						{t("bots.v2.side.memoryManageAll")}
-					</button>
-				</span>
+				<span>{t("bots.v2.side.memoryDocOpen")}</span>
+				<button
+					type="button"
+					className="v2-side-action"
+					onClick={() => openKnowledgeFor(cwd ?? "", "memory")}
+				>
+					{t("bots.v2.side.memoryManageAll")}
+				</button>
 			</div>
-			{total === 0 && <p className="v2-side-empty">{t("bots.v2.side.memoryEmpty")}</p>}
-			<MemoryLinkList
-				label={t("bots.v2.side.memoryProjectCount", { count: memory.project.length })}
-				items={memory.project}
-				onOpen={onOpen}
-			/>
-			<MemoryLinkList
-				label={t("bots.v2.side.memoryGlobalCount", { count: memory.global.length })}
-				items={memory.global}
-				onOpen={onOpen}
-			/>
+			<div className="v2-side-row-top">
+				<button
+					type="button"
+					className="v2-side-link v2-bot-soul-link"
+					title={t("bots.v2.memoryDocLinkTitle")}
+					onClick={onOpen}
+				>
+					MEMORY.md
+				</button>
+				<span className="v2-side-time tabular-nums">{t("bots.v2.soulCount", counts)}</span>
+			</div>
+			<p className="v2-side-meta">
+				{t("bots.v2.side.memoryCounts", {
+					global: memory.global.length,
+					project: memory.project.length,
+				})}
+			</p>
 		</section>
 	);
 }
