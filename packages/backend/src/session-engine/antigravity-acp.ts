@@ -124,7 +124,8 @@ function localAuthSourceLabel(status: Pick<AntigravityDetectedStatus, "account">
  */
 export function wrapAntigravityProvider<TApi extends Api>(
 	provider: Provider<TApi>,
-	detectStatus: () => Promise<AntigravityDetectedStatus> = () => detectAntigravityStatus(),
+	detectStatus: () => Promise<AntigravityDetectedStatus> = () =>
+		detectAntigravityStatus({ includeVersion: false }),
 ): Provider<TApi> {
 	if (provider.id !== ANTIGRAVITY_ACP_PROVIDER_ID) return provider;
 	const baseOAuth = provider.auth?.oauth;

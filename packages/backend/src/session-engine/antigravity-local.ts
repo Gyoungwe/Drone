@@ -18,12 +18,14 @@ export const ANTIGRAVITY_DOWNLOAD_URL = "https://antigravity.google/download";
 const SECURITY_CLI = "/usr/bin/security";
 const WEBSITE_UPDATE_MSG = "当前安装渠道需从官网安装包更新";
 const updateState = { inFlight: null as Promise<AntigravityUpdateResult> | null };
+const keychainCache = { at: 0, value: false };
 
 export interface AntigravityLocalOptions {
 	agentDir?: string;
 	homeDir?: string;
 	env?: NodeJS.ProcessEnv;
 	platform?: NodeJS.Platform;
+	includeVersion?: boolean;
 	execFile?: ExecFileLike;
 	keychainHasEntry?: (service: string, account: string) => Promise<boolean>;
 	updateManagedRuntime?: () => Promise<{ version: string; changed: boolean }>;
@@ -39,13 +41,12 @@ export interface AntigravityDetectedStatus {
 	binaryPath: string | null;
 }
 
+const piPkgJsonPath = () =>
+	resolve(dirname(resolveAntigravityPackageDir()), "@earendil-works/pi-coding-agent/package.json");
+
 export function createPiJiti(): { import(id: string): Promise<unknown> } {
-	const req = createRequire(import.meta.url);
-	const piPkgPath = resolve(
-		dirname(resolveAntigravityPackageDir()),
-		"@earendil-works/pi-coding-agent/package.json",
-	);
-	const jitiRequire = existsSync(piPkgPath) ? createRequire(piPkgPath) : req;
+	const piPkgPath = piPkgJsonPath();
+	const jitiRequire = existsSync(piPkgPath) ? createRequire(piPkgPath) : createRequire(import.meta.url);
 	const jitiMod = jitiRequire("jiti") as {
 		createJiti: (id: string, opts?: Record<string, unknown>) => { import(id: string): Promise<unknown> };
 	};
@@ -58,11 +59,7 @@ export function resolveAntigravityPackageDir(): string {
 
 export function readPiSdkVersion(): string {
 	try {
-		const pkgPath = resolve(
-			dirname(resolveAntigravityPackageDir()),
-			"@earendil-works/pi-coding-agent/package.json",
-		);
-		const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { version?: unknown };
+		const pkg = JSON.parse(readFileSync(piPkgJsonPath(), "utf8")) as { version?: unknown };
 		if (typeof pkg.version === "string" && pkg.version.trim()) return pkg.version.trim();
 	} catch {
 		// Fall back to imported SDK constant.
@@ -201,16 +198,17 @@ export function ensureAntigravityAcpConfig(
 	}
 }
 
-async function probeKeychain(platform: NodeJS.Platform, execFn: ExecFileLike): Promise<boolean> {
+async function probeKeychain(platform: NodeJS.Platform, execFn: ExecFileLike, useCache: boolean) {
 	if (platform !== "darwin") return false;
-	try {
-		await execFn(SECURITY_CLI, ["find-generic-password", "-s", "gemini", "-a", "antigravity"], {
-			timeout: 3_000,
-		});
-		return true;
-	} catch {
-		return false;
-	}
+	const now = Date.now();
+	if (useCache && keychainCache.at > 0 && now - keychainCache.at < 15_000) return keychainCache.value;
+	const args = ["find-generic-password", "-s", "gemini", "-a", "antigravity"];
+	const ok = await execFn(SECURITY_CLI, args, { timeout: 3_000 }).then(
+		() => true,
+		() => false,
+	);
+	if (useCache) Object.assign(keychainCache, { at: now, value: ok });
+	return ok;
 }
 
 export async function detectAntigravityStatus(
@@ -225,14 +223,17 @@ export async function detectAntigravityStatus(
 	const agyBin = resolveLocalAgyBinary({ homeDir, env, platform });
 	const managedVersion = agyBin ? null : readManagedAcpVersion(homeDir);
 	const source = agyBin ? "agy-cli" : managedVersion ? "managed-acp" : "none";
-	const version = agyBin ? await detectCommandVersion(agyBin, execFn, 4_000) : managedVersion;
+	const version =
+		agyBin && options.includeVersion !== false
+			? await detectCommandVersion(agyBin, execFn, 4_000)
+			: managedVersion;
 	const base = { installed: source !== "none", source, version, binaryPath: agyBin } as const;
 
 	if (hasProfileOAuthToken(agentDir))
 		return { ...base, loggedIn: true, account: null, authMode: "profile-oauth" };
 	const keychainOk = options.keychainHasEntry
 		? await options.keychainHasEntry("gemini", "antigravity")
-		: await probeKeychain(platform, execFn);
+		: await probeKeychain(platform, execFn, !options.execFile);
 	if (keychainOk || hasNonEmptyRefreshToken(join(homeDir, ".gemini", "oauth_creds.json"))) {
 		const active = readSmallJson(join(homeDir, ".gemini", "google_accounts.json"))?.active;
 		const account = typeof active === "string" && active.trim() ? active.trim() : null;
