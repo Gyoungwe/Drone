@@ -322,3 +322,79 @@ describe("counterexamples: waitId injection, resolveWaitCwd & multi-turn child e
 		expect(tracker.getLastErrorMessage()).toBeUndefined();
 	});
 });
+
+function seedCloseItemFixture(dir: string) {
+	const itemsFile = join(dir, "items.json");
+	const waitsFile = join(dir, "waits.json");
+	const none: string[] = [];
+	const activeItem = {
+		id: "item:close-1",
+		projectId: "/tmp/proj",
+		title: "等待 Slurm 比对完成",
+		doneMeans: "导出差异基因表",
+		status: "waiting" as const,
+		waitingOn: "Slurm #102",
+		asks: [],
+		comments: [],
+		linkedSessions: ["s-1"],
+		linkedRuns: none,
+		linkedHandoffs: none,
+		linkedArtifacts: none,
+		version: 2,
+		createdAt: "2026-12-05T00:00:00Z",
+		updatedAt: "2026-12-05T01:00:00Z",
+	};
+	const armedWait: PiBotsWaitRecord = {
+		id: "wait-for-item",
+		itemId: activeItem.id,
+		botId: "analysis",
+		prompt: "继续分析",
+		once: true,
+		status: "armed",
+		createdAt: "2026-12-05T00:00:00Z",
+	};
+	const waits = {
+		[armedWait.id]: armedWait,
+		"wait-other": { ...armedWait, id: "wait-other", itemId: "item-other" },
+	};
+	writeFileSync(itemsFile, JSON.stringify({ v: 1, items: { [activeItem.id]: activeItem } }), "utf8");
+	writeFileSync(waitsFile, JSON.stringify({ v: 1, waits }), "utf8");
+	return { itemsFile, waitsFile, itemId: activeItem.id };
+}
+
+describe("ItemsService.closeItem", () => {
+	it("cancels an active item and its armed waits, then removes the record when closed again", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "drone-item-close-"));
+		const { itemsFile, waitsFile, itemId } = seedCloseItemFixture(dir);
+		try {
+			const onWaitCancelled = vi.fn();
+			const events: unknown[] = [];
+			const svc = new ItemsService({
+				bots: makeBotsRuntime({ getPiBotsPaths: () => makePaths(dir, waitsFile) }, dir),
+				sendAnswerCommand: async () => undefined,
+				onWaitCancelled,
+			});
+			svc.onChanged((ev) => events.push(ev));
+			const closed = await svc.closeItem(itemId);
+			expect(closed).toMatchObject({ status: "cancelled", version: 3 });
+			expect(closed?.waitingOn).toBeUndefined();
+			expect(onWaitCancelled.mock.calls).toEqual([["wait-for-item"]]);
+			const waitsAfter = JSON.parse(readFileSync(waitsFile, "utf8")).waits as Record<
+				string,
+				PiBotsWaitRecord
+			>;
+			expect(waitsAfter["wait-for-item"]?.status).toBe("cancelled");
+			expect(waitsAfter["wait-other"]?.status).toBe("armed");
+			expect(await svc.closeItem(itemId)).toBeNull();
+			expect(JSON.parse(readFileSync(itemsFile, "utf8")).items[itemId]).toBeUndefined();
+			expect(events).toEqual([
+				{ reason: "closed", itemId },
+				{ reason: "closed", itemId },
+			]);
+			expect(await svc.closeItem("item-missing")).toBeNull();
+			await expect(svc.closeItem("../escape")).rejects.toThrow("item-id-invalid");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});

@@ -8,6 +8,12 @@ import { useProjectsStore } from "../../stores/projects";
 import { useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
 import { useUiStore } from "../../stores/ui";
+import {
+	confirmAndCloseItem,
+	getItemJumpKind,
+	isTerminalItem,
+	jumpToItemResult,
+} from "../blocks/item-navigation";
 import { useMobileLinkPrefs } from "../settings/mobile-link-prefs";
 import { NeedsYouDecisionCard } from "./MobileDecisionCard";
 import { useMobileNavStore } from "./use-mobile-layout";
@@ -20,6 +26,7 @@ interface ActivityEntry {
 	badge: string;
 	tone: "active" | "done" | "warn";
 	sessionId?: string;
+	item?: ItemRecord;
 }
 
 function buildActivities(
@@ -33,7 +40,8 @@ function buildActivities(
 		subtitle: item.waitingOn ?? item.doneMeans,
 		badge: t(`home.items.status.${item.status}`),
 		tone: item.status === "done" || item.status === "cancelled" ? "done" : "active",
-		sessionId: item.linkedSessions[0],
+		sessionId: item.linkedSessions.at(-1),
+		item,
 	}));
 	const botEntries: ActivityEntry[] = runs.slice(0, 4).map((run) => ({
 		id: `run:${run.runId}`,
@@ -101,10 +109,16 @@ function SummaryCard({
 
 function ActivitySection({
 	activities,
-	onOpenSession,
+	readonly,
+	closingId,
+	onOpenEntry,
+	onCloseItem,
 }: {
 	activities: readonly ActivityEntry[];
-	onOpenSession: (sessionId?: string) => void;
+	readonly: boolean;
+	closingId: string | null;
+	onOpenEntry: (entry: ActivityEntry) => void;
+	onCloseItem: (item: ItemRecord) => void;
 }) {
 	const t = useT();
 	return (
@@ -115,19 +129,29 @@ function ActivitySection({
 			) : (
 				<div className="v2-m-activity-list">
 					{activities.map((entry) => (
-						<button
-							key={entry.id}
-							type="button"
-							className="v2-m-activity-row"
-							onClick={() => onOpenSession(entry.sessionId)}
-						>
-							<span className={`v2-m-dot is-${entry.tone}`} aria-hidden="true" />
-							<span className="v2-m-activity-main">
-								<span className="v2-m-activity-title">{entry.title}</span>
-								{entry.subtitle && <span className="v2-m-activity-sub">{entry.subtitle}</span>}
-							</span>
-							<span className="v2-m-activity-badge">{entry.badge}</span>
-						</button>
+						<div key={entry.id} className="v2-m-activity-item">
+							<button type="button" className="v2-m-activity-row" onClick={() => onOpenEntry(entry)}>
+								<span className={`v2-m-dot is-${entry.tone}`} aria-hidden="true" />
+								<span className="v2-m-activity-main">
+									<span className="v2-m-activity-title">{entry.title}</span>
+									{entry.subtitle && <span className="v2-m-activity-sub">{entry.subtitle}</span>}
+								</span>
+								<span className="v2-m-activity-badge">{entry.badge}</span>
+							</button>
+							{entry.item && !readonly && (
+								<button
+									type="button"
+									className="v2-item-action-btn is-close"
+									data-testid="v2-mobile-item-close"
+									disabled={closingId === entry.item.id}
+									onClick={() => entry.item && onCloseItem(entry.item)}
+								>
+									{isTerminalItem(entry.item)
+										? t("mobileV2.inbox.removeItem")
+										: t("mobileV2.inbox.closeItem")}
+								</button>
+							)}
+						</div>
 					))}
 				</div>
 			)}
@@ -138,13 +162,17 @@ function ActivitySection({
 function NeedsYouSection({
 	items,
 	answeringId,
+	closingId,
 	readonly,
 	onAnswer,
+	onClose,
 }: {
 	items: readonly ItemRecord[];
 	answeringId: string | null;
+	closingId: string | null;
 	readonly: boolean;
 	onAnswer: (itemId: string, answer: string) => Promise<boolean>;
+	onClose: (item: ItemRecord) => void;
 }) {
 	const t = useT();
 	return (
@@ -157,15 +185,52 @@ function NeedsYouSection({
 				</div>
 			) : (
 				<div className="v2-m-card-list">
-					{items.map((item) => (
-						<NeedsYouDecisionCard
-							key={item.id}
-							item={item}
-							busy={answeringId === item.id}
-							readonly={readonly}
-							onAnswer={onAnswer}
-						/>
-					))}
+					{items.map((item) => {
+						const jumpKind = getItemJumpKind(item);
+						const jumpLabel =
+							jumpKind === "result"
+								? t("mobileV2.inbox.jumpResult")
+								: jumpKind === "task"
+									? t("mobileV2.inbox.jumpTask")
+									: jumpKind === "project"
+										? t("mobileV2.inbox.jumpProject")
+										: null;
+						return (
+							<div key={item.id} className="v2-m-card-wrap">
+								<NeedsYouDecisionCard
+									item={item}
+									busy={answeringId === item.id || closingId === item.id}
+									readonly={readonly}
+									onAnswer={onAnswer}
+								/>
+								{(jumpLabel || !readonly) && (
+									<div className="v2-item-actions">
+										{jumpLabel && (
+											<button
+												type="button"
+												className="v2-item-action-btn is-jump"
+												data-testid="v2-mobile-item-jump"
+												onClick={() => void jumpToItemResult(item, { mobile: true })}
+											>
+												{jumpLabel}
+											</button>
+										)}
+										{!readonly && (
+											<button
+												type="button"
+												className="v2-item-action-btn is-close"
+												data-testid="v2-mobile-item-close"
+												disabled={closingId === item.id}
+												onClick={() => onClose(item)}
+											>
+												{t("mobileV2.inbox.closeItem")}
+											</button>
+										)}
+									</div>
+								)}
+							</div>
+						);
+					})}
 				</div>
 			)}
 		</div>
@@ -175,6 +240,7 @@ function NeedsYouSection({
 function useMobileInboxData(t: ReturnType<typeof useT>) {
 	const items = useItemsStore((s) => s.items);
 	const answeringId = useItemsStore((s) => s.answeringId);
+	const closingId = useItemsStore((s) => s.closingId);
 	const loadItems = useItemsStore((s) => s.load);
 	const subscribeItems = useItemsStore((s) => s.subscribe);
 	const answerItem = useItemsStore((s) => s.answer);
@@ -208,11 +274,15 @@ function useMobileInboxData(t: ReturnType<typeof useT>) {
 		() => buildActivities([...grouped.active, ...grouped.done], recentRuns, t),
 		[grouped.active, grouped.done, recentRuns, t],
 	);
-	return { grouped, runningBotsCount, activities, answeringId, answerItem };
+	return { grouped, runningBotsCount, activities, answeringId, closingId, answerItem };
 }
 
-function openMobileSession(sessionId?: string): void {
-	if (sessionId) useSessionsStore.getState().switchSession(sessionId);
+function openMobileEntry(entry: ActivityEntry): void {
+	if (entry.item) {
+		void jumpToItemResult(entry.item, { mobile: true });
+		return;
+	}
+	if (entry.sessionId) useSessionsStore.getState().switchSession(entry.sessionId);
 	useUiStore.getState().setView("chat");
 	useMobileNavStore.getState().setTab("chat");
 }
@@ -221,7 +291,12 @@ function openMobileSession(sessionId?: string): void {
 export function MobileInboxView() {
 	const t = useT();
 	const readonly = useMobileLinkPrefs((s) => s.accessMode === "readonly");
-	const { grouped, runningBotsCount, activities, answeringId, answerItem } = useMobileInboxData(t);
+	const { grouped, runningBotsCount, activities, answeringId, closingId, answerItem } = useMobileInboxData(t);
+
+	const handleCloseItem = (item: ItemRecord) => {
+		if (useMobileLinkPrefs.getState().accessMode === "readonly") return;
+		void confirmAndCloseItem(item, t);
+	};
 
 	const handleAnswer = async (itemId: string, text: string): Promise<boolean> => {
 		if (useMobileLinkPrefs.getState().accessMode === "readonly") return false;
@@ -259,10 +334,18 @@ export function MobileInboxView() {
 			<NeedsYouSection
 				items={grouped.needsYou}
 				answeringId={answeringId}
+				closingId={closingId}
 				readonly={readonly}
 				onAnswer={handleAnswer}
+				onClose={handleCloseItem}
 			/>
-			<ActivitySection activities={activities} onOpenSession={openMobileSession} />
+			<ActivitySection
+				activities={activities}
+				readonly={readonly}
+				closingId={closingId}
+				onOpenEntry={openMobileEntry}
+				onCloseItem={handleCloseItem}
+			/>
 		</section>
 	);
 }

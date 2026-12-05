@@ -49,24 +49,20 @@
 	color: var(--color-ink);
 	background: var(--color-hover);
 }
-
 .v2-items-tab.is-active {
 	border-color: var(--color-border-strong);
 	background: var(--color-surface);
 	color: var(--color-ink);
 	font-weight: 500;
 }
-
 .v2-items-tab.has-warn:not(.is-active) {
 	color: var(--color-warn);
 }
-
 .v2-items-list {
 	display: flex;
 	flex-direction: column;
 	gap: 8px;
 }
-
 .v2-items-empty {
 	margin: 4px 0;
 	font-size: 12px;
@@ -102,15 +98,12 @@
 	border-radius: 50%;
 	flex-shrink: 0;
 }
-
 .v2-item-dot.is-warn {
 	background: var(--color-warn);
 }
-
 .v2-item-dot.is-active {
 	background: var(--color-accent);
 }
-
 .v2-item-dot.is-done {
 	background: var(--color-ok);
 }
@@ -358,4 +351,77 @@
 .v2-items-more-btn:hover {
 	background: var(--color-hover);
 	color: var(--color-ink);
+}
+.v2-items-head-right,
+.v2-item-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex-wrap: wrap;
+}
+.v2-items-collapse-btn,
+.v2-items-expand-btn,
+.v2-item-action-btn {
+	padding: 2px 8px;
+	border-radius: 999px;
+	border: 1px solid var(--color-border);
+	background: transparent;
+	color: var(--color-ink-dim);
+	font: inherit;
+	font-size: 11px;
+	line-height: 1.5;
+	cursor: pointer;
+	transition:
+		background 120ms ease,
+		color 120ms ease,
+		border-color 120ms ease;
+}
+.v2-items-collapse-btn:hover,
+.v2-items-expand-btn:hover,
+.v2-item-action-btn:hover:not(:disabled) {
+	background: var(--color-hover);
+	border-color: var(--color-border-strong);
+	color: var(--color-ink);
+}
+.v2-items-collapse-btn:focus-visible,
+.v2-items-expand-btn:focus-visible,
+.v2-item-action-btn:focus-visible {
+	outline: 2px solid var(--color-accent);
+	outline-offset: 2px;
+}
+.v2-item-action-btn.is-jump {
+	color: var(--color-ink-2);
+	font-weight: 500;
+}
+.v2-item-action-btn:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+.v2-items-collapsed-bar {
+	width: 100%;
+	margin-top: 10px;
+	padding: 7px 12px;
+	border: 1px solid var(--color-border);
+	border-radius: 999px;
+	background: var(--color-surface);
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 12px;
+	color: var(--color-ink-2);
+}
+.v2-items-collapsed-bar.is-warn {
+	border-color: color-mix(in srgb, var(--color-warn) 45%, var(--color-border));
+}
+.v2-items-collapsed-text {
+	flex: 1;
+	min-inline-size: 0;
+}
+.v2-items-new-badge {
+	padding: 1px 7px;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--color-warn) 14%, transparent);
+	color: var(--color-warn);
+	font-size: 11px;
+	font-weight: 600;
 }

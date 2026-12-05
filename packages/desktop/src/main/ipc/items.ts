@@ -27,6 +27,7 @@ export function registerItemsIpc(
 		listItems: (filter) => items.listItems(filter),
 		getItem: (itemId) => items.getItem(itemId),
 		answerItem: (itemId, choiceOrText) => items.answerItem(itemId, choiceOrText),
+		closeItem: (itemId) => items.closeItem(itemId),
 		listWaits: (filter) => items.listWaits(filter),
 		cancelWait: (waitId) => items.cancelWait(waitId),
 		triggerWaitNow: (waitId) => items.triggerWaitNow(waitId),
