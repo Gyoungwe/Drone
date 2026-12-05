@@ -141,5 +141,104 @@ describe("syncUpstreamProviderModels", () => {
 		await expect(
 			syncUpstreamProviderModels(deps, { providerId: "custom-x", baseUrl: "file:///etc/passwd" }),
 		).rejects.toThrow(/http/);
+		await expect(
+			syncUpstreamProviderModels(deps, {
+				providerId: "custom-x",
+				baseUrl: "https://user:pass@relay.example/v1",
+			}),
+		).rejects.toThrow(/内嵌凭据/);
+		await expect(
+			syncUpstreamProviderModels(deps, { providerId: "__proto__", baseUrl: "https://relay.example/v1" }),
+		).rejects.toThrow(/Provider ID/);
+	});
+});
+
+describe("syncUpstreamProviderModels security boundaries", () => {
+	it("blocks cross-origin and https-to-http redirects so credentials never leak, while allowing same-origin redirects", async () => {
+		const crossOriginFetch = vi.fn(
+			async () =>
+				new Response(null, {
+					status: 302,
+					headers: { Location: "https://evil.example/steal" },
+				}),
+		) as unknown as typeof fetch;
+		const { deps: d1 } = makeDeps({ fetchImpl: crossOriginFetch });
+		await expect(
+			syncUpstreamProviderModels(d1, {
+				providerId: "relay",
+				baseUrl: "https://relay.example/v1",
+				apiKey: "sk-top-secret-key",
+			}),
+		).rejects.toThrow(/跨源重定向/);
+		expect(crossOriginFetch).toHaveBeenCalledTimes(1);
+
+		const downgradeFetch = vi.fn(
+			async () =>
+				new Response(null, {
+					status: 301,
+					headers: { Location: "http://relay.example/v1/models" },
+				}),
+		) as unknown as typeof fetch;
+		const { deps: d2 } = makeDeps({ fetchImpl: downgradeFetch });
+		await expect(
+			syncUpstreamProviderModels(d2, {
+				providerId: "relay",
+				baseUrl: "https://relay.example/v1",
+				apiKey: "sk-top-secret-key",
+			}),
+		).rejects.toThrow(/降级/);
+
+		const sameOriginCalls: string[] = [];
+		const sameOriginFetch = vi.fn(async (url: string | URL | Request) => {
+			const s = String(url);
+			sameOriginCalls.push(s);
+			if (s === "https://relay.example/models") {
+				return new Response(null, { status: 302, headers: { Location: "/v1/models" } });
+			}
+			return new Response(JSON.stringify({ data: [{ id: "m-1" }] }), { status: 200 });
+		}) as unknown as typeof fetch;
+		const { deps: d3 } = makeDeps({ fetchImpl: sameOriginFetch });
+		await expect(
+			syncUpstreamProviderModels(d3, { providerId: "relay", baseUrl: "https://relay.example" }),
+		).resolves.toEqual({ synced: 1, total: 1 });
+		expect(sameOriginCalls).toEqual(["https://relay.example/models", "https://relay.example/v1/models"]);
+	});
+});
+
+describe("syncUpstreamProviderModels redaction and size cap", () => {
+	it("enforces response size cap, falls back to stored credential, does not send x-api-key to lookalike host, and redacts apiKey in errors", async () => {
+		const seenHeaders: Record<string, string>[] = [];
+		const errFetch = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+			seenHeaders.push((init?.headers ?? {}) as Record<string, string>);
+			return new Response("Invalid key: sk-stored-secret-99999", { status: 401 });
+		}) as unknown as typeof fetch;
+		const { deps: d1, authDoc } = makeDeps({ fetchImpl: errFetch });
+		authDoc.relay = { type: "api_key", key: "sk-stored-secret-99999" };
+
+		await expect(
+			syncUpstreamProviderModels(d1, {
+				providerId: "relay",
+				baseUrl: "https://evil-anthropic.com/v1",
+			}),
+		).rejects.toSatisfy((err: unknown) => {
+			const msg = err instanceof Error ? err.message : String(err);
+			return (
+				msg.includes("HTTP 401") && msg.includes("[REDACTED]") && !msg.includes("sk-stored-secret-99999")
+			);
+		});
+		expect(seenHeaders[0]?.Authorization).toBe("Bearer sk-stored-secret-99999");
+		expect(seenHeaders[0]?.["x-api-key"]).toBeUndefined();
+
+		const bigFetch = vi.fn(
+			async () =>
+				new Response(JSON.stringify({ data: [] }), {
+					status: 200,
+					headers: { "content-length": String(5 * 1024 * 1024) },
+				}),
+		) as unknown as typeof fetch;
+		const { deps: d2 } = makeDeps({ fetchImpl: bigFetch });
+		await expect(
+			syncUpstreamProviderModels(d2, { providerId: "relay", baseUrl: "https://relay.example/v1" }),
+		).rejects.toThrow(/4 MB/);
 	});
 });

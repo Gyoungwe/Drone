@@ -1,5 +1,6 @@
 import type { BackendServices, SessionServicePort } from "@drone/backend";
 import { type PackageLifecycleReceipt, PackagesContract } from "@drone/shared";
+import { BrowserWindow } from "electron";
 import { latestPackageVersions, registryPluginMetadata } from "../package-versions";
 import { updateInstalledSkill } from "../skill-updater";
 import { bindContract, type ContractImplementation } from "./bind-contract";
@@ -7,9 +8,10 @@ import { bindContract, type ContractImplementation } from "./bind-contract";
 const PACKAGES_MUTATIONS = new Set(["updateInstalledSkill"]);
 
 function assertMainFrame(event: unknown, method: string): void {
-	const invokeEvent = event as { sender?: { mainFrame?: unknown }; senderFrame?: unknown } | undefined;
+	const invokeEvent = event as { sender?: Electron.WebContents; senderFrame?: Electron.WebFrameMain | null };
 	if (
-		!invokeEvent?.sender?.mainFrame ||
+		!invokeEvent?.sender ||
+		!BrowserWindow.fromWebContents(invokeEvent.sender) ||
 		!invokeEvent.senderFrame ||
 		invokeEvent.senderFrame !== invokeEvent.sender.mainFrame
 	) {

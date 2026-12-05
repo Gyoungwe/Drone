@@ -99,5 +99,90 @@ describe("durable memory bulk block", () => {
 		expect(out.count).toBeGreaterThan(0);
 		expect(out.count).toBeLessThan(40);
 		expect(estimateTokens(out.text)).toBeLessThanOrEqual(500);
+
+		const hugeCjk = renderDurableMemoryBlock(
+			[
+				{
+					layer: "project",
+					title: "超长中文单条记忆",
+					body: "中文单字按一个词元估算，截断后也绝对不能突破预算上限。".repeat(120),
+					claim: "fact",
+					updatedAt: 100,
+				},
+			],
+			500,
+		);
+		expect(hugeCjk.count).toBe(1);
+		expect(estimateTokens(hugeCjk.text)).toBeLessThanOrEqual(500);
+	});
+});
+
+describe("durable memory ordering", () => {
+	it("orders memories by latest revision timestamp regardless of revision array order", async () => {
+		const entries: PiCoreEntry[] = [
+			{
+				file: "older.md",
+				name: "较早条目",
+				description: "",
+				type: "project",
+				body: "较早正文",
+				author: "user",
+				claim: "fact",
+				externallyModified: false,
+				hash: "h1",
+			},
+			{
+				file: "newer.md",
+				name: "较新条目",
+				description: "",
+				type: "project",
+				body: "较新正文",
+				author: "user",
+				claim: "fact",
+				externallyModified: false,
+				hash: "h2",
+			},
+		];
+		const lib: Pick<PiCoreLibrary, "listMemories" | "memoryHistory"> = {
+			listMemories: (loc) => ({ entries: loc.layer === "global" ? entries : [] }),
+			memoryHistory: () => ({
+				revisions: [
+					{
+						id: 3,
+						at: "2026-12-06T03:00:00Z",
+						actor: "user",
+						action: "save",
+						file: "newer.md",
+						before: "a",
+						afterHash: "h2",
+					},
+					{
+						id: 2,
+						at: "2026-12-05T03:00:00Z",
+						actor: "user",
+						action: "save",
+						file: "older.md",
+						before: null,
+						afterHash: "h1",
+					},
+					{
+						id: 1,
+						at: "2026-12-01T03:00:00Z",
+						actor: "user",
+						action: "save",
+						file: "newer.md",
+						before: null,
+						afterHash: "h0",
+					},
+				],
+			}),
+		};
+		const res = await loadDurableMemoryBlock({
+			piCore: { lib: async () => lib as PiCoreLibrary },
+			cwd: null,
+			allowedLayers: ["global"],
+			botId: "main",
+		});
+		expect(res.text.indexOf("较新条目")).toBeLessThan(res.text.indexOf("较早条目"));
 	});
 });

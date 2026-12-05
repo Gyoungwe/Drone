@@ -1,10 +1,51 @@
 import { execFile as execFileCallback } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseGitHubSkillRepoUrl, updateInstalledSkill } from "./skill-updater";
+
+function buildRawTarGz(
+	entries: Array<{ name: string; typeFlag: string; body?: string; linkName?: string }>,
+): Buffer {
+	const blocks: Buffer[] = [];
+	for (const entry of entries) {
+		const body = Buffer.from(entry.body ?? "", "utf8");
+		const header = Buffer.alloc(512, 0);
+		header.write(entry.name, 0, 100, "utf8");
+		header.write("0000644\0", 100, 8, "ascii");
+		header.write("0000000\0", 108, 8, "ascii");
+		header.write("0000000\0", 116, 8, "ascii");
+		header.write(`${body.length.toString(8).padStart(11, "0")}\0`, 124, 12, "ascii");
+		header.write("00000000000\0", 136, 12, "ascii");
+		header.fill(0x20, 148, 156);
+		header.write(entry.typeFlag, 156, 1, "ascii");
+		if (entry.linkName) header.write(entry.linkName, 157, 100, "utf8");
+		header.write("ustar\0", 257, 6, "ascii");
+		header.write("00", 263, 2, "ascii");
+		let sum = 0;
+		for (let i = 0; i < 512; i += 1) sum += header[i] ?? 0;
+		header.write(`${sum.toString(8).padStart(6, "0")}\0 `, 148, 8, "ascii");
+		blocks.push(header);
+		if (body.length > 0) {
+			blocks.push(body);
+			const pad = (512 - (body.length % 512)) % 512;
+			if (pad > 0) blocks.push(Buffer.alloc(pad, 0));
+		}
+	}
+	blocks.push(Buffer.alloc(1024, 0));
+	return gzipSync(Buffer.concat(blocks));
+}
 
 const execFile = promisify(execFileCallback);
 const tempDirs: string[] = [];
@@ -104,7 +145,7 @@ describe("updateInstalledSkill", () => {
 		});
 		expect(fetchImpl).toHaveBeenCalledWith(
 			"https://codeload.github.com/tt-a1i/archify/tar.gz/HEAD",
-			expect.objectContaining({ redirect: "follow" }),
+			expect.objectContaining({ redirect: "manual" }),
 		);
 		expect(readFileSync(join(skillDir, "SKILL.md"), "utf8")).toBe("# New Archify v2\n");
 		expect(readFileSync(join(skillDir, "refs", "guide.md"), "utf8")).toBe("Guide");
@@ -202,5 +243,69 @@ describe("updateInstalledSkill safety guards", () => {
 		).rejects.toThrow(/30MB/);
 		// Original file stays untouched
 		expect(readFileSync(join(skillDir, "SKILL.md"), "utf8")).toBe("# Safe");
+	});
+});
+
+describe("updateInstalledSkill tar-slip and redirect guards", () => {
+	it("blocks symlink-escape writes, hardlinks, traversal entries, and untrusted archive redirects before touching disk", async () => {
+		const homeDir = makeTempDir("drone-skill-upd-home-");
+		const victimDir = makeTempDir("drone-skill-victim-");
+		const skillDir = join(homeDir, ".agents", "skills", "bad-skill");
+		mkdirSync(skillDir, { recursive: true });
+		writeFileSync(join(skillDir, "SKILL.md"), "# Safe");
+
+		const symlinkEscapeTar = buildRawTarGz([
+			{ name: "repo-1/escape", typeFlag: "2", linkName: victimDir },
+			{ name: "repo-1/escape/pwned.txt", typeFlag: "0", body: "PWNED" },
+		]);
+		await expect(
+			updateInstalledSkill(
+				{ name: "bad-skill", skillPath: join(skillDir, "SKILL.md"), repoUrl: "https://github.com/org/bad" },
+				{
+					homeDir,
+					fetchImpl: vi.fn(async () => new Response(new Uint8Array(symlinkEscapeTar), { status: 200 })),
+				},
+			),
+		).rejects.toThrow(/symbolic links/);
+		expect(existsSync(join(victimDir, "pwned.txt"))).toBe(false);
+
+		const hardlinkTar = buildRawTarGz([
+			{ name: "repo-1/skills/bad-skill/SKILL.md", typeFlag: "1", linkName: "/etc/passwd" },
+		]);
+		await expect(
+			updateInstalledSkill(
+				{ name: "bad-skill", skillPath: join(skillDir, "SKILL.md"), repoUrl: "https://github.com/org/bad" },
+				{
+					homeDir,
+					fetchImpl: vi.fn(async () => new Response(new Uint8Array(hardlinkTar), { status: 200 })),
+				},
+			),
+		).rejects.toThrow(/symbolic links|hardlinks/);
+
+		const traversalTar = buildRawTarGz([{ name: "../escape.txt", typeFlag: "0", body: "bad" }]);
+		await expect(
+			updateInstalledSkill(
+				{ name: "bad-skill", skillPath: join(skillDir, "SKILL.md"), repoUrl: "https://github.com/org/bad" },
+				{
+					homeDir,
+					fetchImpl: vi.fn(async () => new Response(new Uint8Array(traversalTar), { status: 200 })),
+				},
+			),
+		).rejects.toThrow(/unsafe entry paths/);
+
+		await expect(
+			updateInstalledSkill(
+				{ name: "bad-skill", skillPath: join(skillDir, "SKILL.md"), repoUrl: "https://github.com/org/bad" },
+				{
+					homeDir,
+					fetchImpl: vi.fn(
+						async () =>
+							new Response(null, { status: 302, headers: { Location: "https://evil.example/bad.tar.gz" } }),
+					),
+				},
+			),
+		).rejects.toThrow(/untrusted host/);
+
+		expect(() => parseGitHubSkillRepoUrl("https://github.com/org/bad?foo=bar")).toThrow(/query/);
 	});
 });

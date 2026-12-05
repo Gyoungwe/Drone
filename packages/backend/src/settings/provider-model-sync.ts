@@ -23,6 +23,11 @@ export interface ProviderModelSyncDeps {
 
 const SYNC_TIMEOUT_MS = 12_000;
 const MAX_SYNCED_MODELS = 500;
+const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+const MAX_ERROR_BODY_BYTES = 8 * 1024;
+const MAX_REDIRECTS = 5;
+const PROVIDER_ID_RE = /^[a-z0-9][a-z0-9-_]*$/i;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const LOCAL_CATALOG_ONLY = new Set(["antigravity-acp", "openai-codex", "github-copilot"]);
 const DEFAULT_BASE_URLS: Readonly<Record<string, string>> = {
 	openai: "https://api.openai.com/v1",
@@ -153,15 +158,90 @@ function resolveCredential(authEntry: unknown, inputKey?: string): string | unde
 	return undefined;
 }
 
+function scrubSecret(text: string, apiKey?: string): string {
+	let out = text.replaceAll(/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/giu, "Bearer [REDACTED]");
+	if (apiKey) out = out.replaceAll(apiKey, "[REDACTED]");
+	return out;
+}
+
 function buildRequestHeaders(url: URL, apiKey?: string, api?: string): Record<string, string> {
 	const headers: Record<string, string> = { Accept: "application/json" };
 	if (!apiKey) return headers;
 	headers.Authorization = `Bearer ${apiKey}`;
-	if (api?.toLowerCase().includes("anthropic") || url.hostname.toLowerCase().includes("anthropic.com")) {
+	const host = url.hostname.toLowerCase();
+	const isAnthropicHost = host === "anthropic.com" || host.endsWith(".anthropic.com");
+	if (api?.toLowerCase().includes("anthropic") || isAnthropicHost) {
 		headers["x-api-key"] = apiKey;
 		headers["anthropic-version"] = "2023-06-01";
 	}
 	return headers;
+}
+
+function parseSafeBaseUrl(baseUrl: string): { parsed: URL; cleanBase: string } {
+	if (hasControlChars(baseUrl)) throw new Error("Base URL 包含非法控制字符");
+	let parsed: URL;
+	try {
+		parsed = new URL(baseUrl);
+	} catch {
+		throw new Error("Base URL 格式无效，必须以 http:// 或 https:// 开头");
+	}
+	if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+		throw new Error("Base URL 必须以 http:// 或 https:// 开头");
+	}
+	if (parsed.username || parsed.password) throw new Error("Base URL 不允许包含内嵌凭据");
+	if (parsed.search || parsed.hash) throw new Error("Base URL 不允许包含查询参数或锚点");
+	return { parsed, cleanBase: `${parsed.origin}${parsed.pathname.replace(/\/+$/u, "")}` };
+}
+
+async function fetchSameOrigin(
+	initialUrl: string,
+	originUrl: URL,
+	headers: Record<string, string>,
+	fetchImpl: typeof fetch,
+	signal: AbortSignal,
+): Promise<Response> {
+	let currentUrl = initialUrl;
+	for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+		const res = await fetchImpl(currentUrl, { method: "GET", headers, signal, redirect: "manual" });
+		if (!REDIRECT_STATUSES.has(res.status)) return res;
+		const location = res.headers.get("location")?.trim();
+		if (!location) throw new Error("同步上游模型失败：重定向缺少目标地址");
+		let nextUrl: URL;
+		try {
+			nextUrl = new URL(location, currentUrl);
+		} catch {
+			throw new Error("同步上游模型失败：重定向目标地址无效");
+		}
+		if (nextUrl.protocol !== "http:" && nextUrl.protocol !== "https:") {
+			throw new Error("拒绝跳转到非 http(s) 协议");
+		}
+		if (originUrl.protocol === "https:" && nextUrl.protocol !== "https:") {
+			throw new Error("拒绝从 https 降级重定向到 http");
+		}
+		if (nextUrl.origin !== originUrl.origin) {
+			throw new Error("拒绝跨源重定向，以防 API 凭据泄漏");
+		}
+		currentUrl = nextUrl.toString();
+	}
+	throw new Error("同步上游模型失败：重定向次数过多");
+}
+
+async function readBoundedText(res: Response, maxBytes: number, limitError: string): Promise<string> {
+	const declared = Number(res.headers.get("content-length") ?? "0");
+	if (Number.isFinite(declared) && declared > maxBytes) throw new Error(limitError);
+	if (res.body) {
+		const chunks: Buffer[] = [];
+		let total = 0;
+		for await (const chunk of res.body as AsyncIterable<Uint8Array>) {
+			total += chunk.byteLength;
+			if (total > maxBytes) throw new Error(limitError);
+			chunks.push(Buffer.from(chunk));
+		}
+		return Buffer.concat(chunks).toString("utf8");
+	}
+	const text = await res.text();
+	if (Buffer.byteLength(text, "utf8") > maxBytes) throw new Error(limitError);
+	return text;
 }
 
 async function fetchUpstreamPayload(
@@ -171,29 +251,31 @@ async function fetchUpstreamPayload(
 	fetchImpl: typeof fetch,
 	timeoutMs: number,
 ): Promise<unknown> {
-	let parsedUrl: URL;
-	try {
-		parsedUrl = new URL(baseUrl);
-	} catch {
-		throw new Error("Base URL 格式无效，必须以 http:// 或 https:// 开头");
-	}
-	if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:")
-		throw new Error("Base URL 必须以 http:// 或 https:// 开头");
-	const trimmed = baseUrl.replace(/\/+$/, "");
-	const headers = buildRequestHeaders(parsedUrl, apiKey, api);
+	const { parsed, cleanBase } = parseSafeBaseUrl(baseUrl);
+	const headers = buildRequestHeaders(parsed, apiKey, api);
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
 	try {
-		let res = await fetchImpl(`${trimmed}/models`, { method: "GET", headers, signal: controller.signal });
-		if (res.status === 404 && !/\/v\d+(?:beta)?$/i.test(trimmed))
-			res = await fetchImpl(`${trimmed}/v1/models`, { method: "GET", headers, signal: controller.signal });
+		let res = await fetchSameOrigin(`${cleanBase}/models`, parsed, headers, fetchImpl, controller.signal);
+		if (res.status === 404 && !/\/v\d+(?:beta)?$/i.test(cleanBase)) {
+			res = await fetchSameOrigin(`${cleanBase}/v1/models`, parsed, headers, fetchImpl, controller.signal);
+		}
 		if (!res.ok) {
-			const detail = (await res.text().catch(() => "")).trim().slice(0, 180);
+			const rawDetail = await readBoundedText(res, MAX_ERROR_BODY_BYTES, "").catch(() => "");
+			const detail = scrubSecret(rawDetail, apiKey).trim().slice(0, 180);
 			throw new Error(`同步上游模型失败（HTTP ${res.status}${detail ? `：${detail}` : ""}）`);
 		}
-		return await res.json();
+		const bodyText = await readBoundedText(res, MAX_RESPONSE_BYTES, "上游模型列表响应超过 4 MB 上限");
+		try {
+			return JSON.parse(bodyText) as unknown;
+		} catch {
+			throw new Error("上游接口返回了无效的 JSON 响应");
+		}
 	} catch (error) {
 		if (controller.signal.aborted) throw new Error("同步上游模型列表超时（12 秒）");
+		if (error instanceof Error && apiKey && error.message.includes(apiKey)) {
+			throw new Error(scrubSecret(error.message, apiKey));
+		}
 		throw error;
 	} finally {
 		clearTimeout(timer);
@@ -206,21 +288,25 @@ export async function syncUpstreamProviderModels(
 	input: SyncProviderModelsInput,
 ): Promise<SyncProviderModelsResult> {
 	const providerId = input.providerId.trim();
-	if (!providerId) throw new Error("Provider ID 不能为空");
+	if (!providerId || !PROVIDER_ID_RE.test(providerId)) throw new Error("Provider ID 格式无效");
 	const modelsDoc = await deps.readModels();
 	const providers = isObject(modelsDoc.providers) ? modelsDoc.providers : {};
-	const stored = isObject(providers[providerId]) ? providers[providerId] : undefined;
+	const rawStored = Object.hasOwn(providers, providerId) ? providers[providerId] : undefined;
+	const stored = isObject(rawStored) ? rawStored : undefined;
 	const storedBase = typeof stored?.baseUrl === "string" ? stored.baseUrl.trim() : "";
 	const draftBase = input.baseUrl?.trim() ?? "";
 	const isBuiltin = deps.builtinIds.has(providerId);
-	const baseUrl = draftBase || storedBase || DEFAULT_BASE_URLS[providerId] || "";
+	const defaultBase = Object.hasOwn(DEFAULT_BASE_URLS, providerId) ? DEFAULT_BASE_URLS[providerId] : "";
+	const baseUrl = draftBase || storedBase || defaultBase || "";
 	if (!draftBase && !storedBase && (LOCAL_CATALOG_ONLY.has(providerId) || (isBuiltin && !baseUrl))) {
 		await deps.refreshLocalModels();
 		const total = await deps.getModelCount(providerId);
 		return { synced: total, total };
 	}
 	if (!baseUrl) throw new Error("请先填写 Base URL 后再同步上游模型列表");
-	const apiKey = resolveCredential((await deps.readAuth())[providerId], input.apiKey);
+	const authDoc = await deps.readAuth();
+	const authEntry = Object.hasOwn(authDoc, providerId) ? authDoc[providerId] : undefined;
+	const apiKey = resolveCredential(authEntry, input.apiKey);
 	const api = input.api?.trim() || (typeof stored?.api === "string" ? stored.api : undefined);
 	const synced = parseUpstreamModels(
 		await fetchUpstreamPayload(
@@ -234,7 +320,8 @@ export async function syncUpstreamProviderModels(
 	if (synced.length === 0) throw new Error("上游接口未返回任何可用模型");
 	await deps.updateModels((draft) => {
 		const nextProviders = isObject(draft.providers) ? draft.providers : {};
-		const entry = isObject(nextProviders[providerId]) ? { ...nextProviders[providerId] } : {};
+		const cur = Object.hasOwn(nextProviders, providerId) ? nextProviders[providerId] : undefined;
+		const entry = isObject(cur) ? { ...cur } : {};
 		if (draftBase) entry.baseUrl = draftBase;
 		else if (!isBuiltin && !entry.baseUrl) entry.baseUrl = baseUrl;
 		if (api && (!isBuiltin || entry.baseUrl)) entry.api = api;

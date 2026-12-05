@@ -108,6 +108,22 @@ function parseEntryHeading(rawHeading: string, currentLayer: MemoryLayer) {
 	return { layer, refKey, title: rest, claim };
 }
 
+function matchFenceToggle(
+	line: string,
+	openFence: { char: "`" | "~"; len: number } | null,
+): { next: { char: "`" | "~"; len: number } | null; matched: boolean } {
+	const m = /^\s*(`{3,}|~{3,})(.*)$/u.exec(line);
+	if (!m) return { next: openFence, matched: false };
+	const seq = m[1] ?? "";
+	const char = seq[0] as "`" | "~";
+	const rest = (m[2] ?? "").trim();
+	if (!openFence) return { next: { char, len: seq.length }, matched: true };
+	if (char === openFence.char && seq.length >= openFence.len && rest === "") {
+		return { next: null, matched: true };
+	}
+	return { next: openFence, matched: false };
+}
+
 /** 将编辑后的整篇 MEMORY.md 文档解析为小节列表。 */
 export function parseUnifiedMemoryDoc(
 	markdown: string,
@@ -116,6 +132,7 @@ export function parseUnifiedMemoryDoc(
 	const lines = markdown.replaceAll("\r\n", "\n").split("\n");
 	const sections: ParsedMemorySection[] = [];
 	let currentLayer: MemoryLayer = defaultLayer;
+	let openFence: { char: "`" | "~"; len: number } | null = null;
 	let active: {
 		layer: MemoryLayer;
 		refKey: string | null;
@@ -126,7 +143,7 @@ export function parseUnifiedMemoryDoc(
 
 	const flush = () => {
 		if (!active) return;
-		if (active.title) {
+		if (active.title || active.refKey) {
 			sections.push({
 				layer: active.layer,
 				refKey: active.refKey,
@@ -139,6 +156,16 @@ export function parseUnifiedMemoryDoc(
 	};
 
 	for (const line of lines) {
+		const fence = matchFenceToggle(line, openFence);
+		if (fence.matched) {
+			openFence = fence.next;
+			if (active) active.body.push(line);
+			continue;
+		}
+		if (openFence) {
+			if (active) active.body.push(line);
+			continue;
+		}
 		const h1 = /^#\s+(.+)$/u.exec(line);
 		if (h1) {
 			const detected = detectLayerHeading(h1[1] ?? "");
@@ -179,15 +206,17 @@ export function diffUnifiedMemoryDoc(
 		const existing = sec.refKey ? byKey.get(sec.refKey) : undefined;
 		if (existing && sec.refKey && !seen.has(sec.refKey)) {
 			seen.add(sec.refKey);
+			const origTitle = (existing.title ?? "").trim();
+			const nextTitle = sec.title || origTitle;
 			const origClaim: MemoryClaim = existing.claim ?? existing.reviewAs ?? "fact";
 			const origBody = (existing.body ?? "").replaceAll("\r\n", "\n").trim();
-			if (sec.title !== (existing.title ?? "").trim() || sec.body !== origBody || sec.claim !== origClaim) {
+			if (nextTitle !== origTitle || sec.body !== origBody || sec.claim !== origClaim) {
 				edits.push({
 					entry: existing,
-					patch: { title: sec.title, body: sec.body, claim: sec.claim },
+					patch: { title: nextTitle, body: sec.body, claim: sec.claim },
 				});
 			}
-		} else {
+		} else if (sec.title) {
 			const layer: MemoryLayer = sec.layer === "project" && !options.projectAvailable ? "global" : sec.layer;
 			creates.push({
 				layer,

@@ -141,3 +141,53 @@ describe("unified-memory-doc sync", () => {
 		expect(remove).not.toHaveBeenCalled();
 	});
 });
+
+describe("unified-memory-doc fenced code blocks and edge cases", () => {
+	it("preserves # and ## headings inside fenced code blocks, handles duplicate titles, and avoids silent deletion when title is blanked", () => {
+		const codeEntry = makeEntry({
+			layer: "global",
+			ref: { layer: "global", kind: "file", file: "script.md" },
+			title: "差异表达命令模板",
+			body: "```bash\n# 全局注释\n## Step 1\nRscript run_deseq2.R\n```",
+			claim: "fact",
+		});
+		const md = serializeUnifiedMemoryDoc({
+			global: [codeEntry, GLOBAL_ENTRY],
+			project: [],
+			projectAvailable: false,
+		});
+		expect(diffUnifiedMemoryDoc(md, [codeEntry, GLOBAL_ENTRY], { projectAvailable: false })).toEqual({
+			edits: [],
+			creates: [],
+			deletes: [],
+		});
+
+		const withSameTitleAndBlankedRef = [
+			"# 全局记忆",
+			"",
+			"## [fact] <!-- ref:global:file:pdf.md -->",
+			GLOBAL_ENTRY.body,
+			"",
+			"## 差异表达命令模板 [fact] <!-- ref:global:file:script.md -->",
+			codeEntry.body,
+			"",
+			"## 差异表达命令模板",
+			"新增同名补充规则。",
+		].join("\n");
+		const diff = diffUnifiedMemoryDoc(withSameTitleAndBlankedRef, [codeEntry, GLOBAL_ENTRY], {
+			projectAvailable: false,
+		});
+		expect(diff.deletes).toEqual([]);
+		expect(diff.edits).toEqual([]);
+		expect(diff.creates).toEqual([
+			{
+				layer: "global",
+				kind: "file",
+				type: "project",
+				title: "差异表达命令模板",
+				body: "新增同名补充规则。",
+				claim: "fact",
+			},
+		]);
+	});
+});

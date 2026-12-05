@@ -48,7 +48,9 @@ function updatedAtByFile(
 	for (const rev of revisions) {
 		if (rev.action === "forget") continue;
 		const ts = Date.parse(rev.at);
-		if (Number.isFinite(ts)) map.set(rev.file, ts);
+		if (!Number.isFinite(ts)) continue;
+		const prev = map.get(rev.file);
+		if (prev === undefined || ts > prev) map.set(rev.file, ts);
 	}
 	return map;
 }
@@ -81,6 +83,17 @@ function formatLine(item: DurableMemoryItem): string {
 	return item.body ? `${head}：${item.body}` : head;
 }
 
+function truncateLineToBudget(prefix: string, line: string, budget: number): string {
+	let low = 0;
+	let high = line.length;
+	while (low < high) {
+		const mid = Math.ceil((low + high) / 2);
+		if (estimateTokens(`${prefix}${line.slice(0, mid)}…`) <= budget) low = mid;
+		else high = mid - 1;
+	}
+	return low > 0 ? `${line.slice(0, low)}…` : "";
+}
+
 /** 将多层长期记忆条目渲染为单块完整正文，按最新优先在预算内全量拼入。 */
 export function renderDurableMemoryBlock(
 	items: readonly DurableMemoryItem[],
@@ -101,10 +114,12 @@ export function renderDurableMemoryBlock(
 			const line = `\n${formatLine(item)}`;
 			if (estimateTokens(text + section + line) > budget) {
 				if (count === 0 && added === 0) {
-					const maxChars = Math.max(80, (budget - estimateTokens(text + section)) * 2);
-					section += `${line.slice(0, maxChars)}…`;
-					added++;
-					count++;
+					const truncated = truncateLineToBudget(text + section, line, budget);
+					if (truncated) {
+						section += truncated;
+						added++;
+						count++;
+					}
 				}
 				break;
 			}

@@ -317,7 +317,7 @@
   - `useSettingsStore.syncProviderModels` 对接 `SettingsContract.syncProviderModels`（主帧守卫 IPC → `provider-model-sync.ts`）一键同步上游模型列表并保留现有启用与覆写偏好。
 - **技能真实仓库超链接与单技能更新（T806d，`backend/services/skill-repository-url.ts`、`CapabilityRow`、`SkillPreviewPane`、`skill-actions.ts`、`main/skill-updater.ts`）**：
   - `skill-repository-url.ts` 结合 `realpathSync`、worktree `commondir`、`.skill-lock.json` 与 `repositories.json` 解析技能真实上游仓库，不再一刀切误标「用户自己」。
-  - `CapabilityRow` 行内直接展示可点击的 `owner/repo ↗` 仓库超链接，并与 `SkillPreviewPane` 顶栏共享 `[更新]` 按钮（`updateSkillItem` → `PackagesContract.updateInstalledSkill` 主帧守卫 `skill-updater.ts`）。
+  - `CapabilityRow` 行内直接展示可点击的 `owner/repo ↗` 仓库超链接，并与 `SkillPreviewPane` 底部操作栏共享 `[更新]` 按钮（`updateSkillItem` → `PackagesContract.updateInstalledSkill` 主帧守卫 `skill-updater.ts`）。
 - **Bot 页统一单条 `MEMORY.md` 总文档与实时行列字数（T806e，`v2/bots/{unified-memory-doc.ts,BotSideMemorySection.tsx,BotSidePane.tsx,BotSideDocPane.tsx}`、`backend/session-engine/harness/durable-memory-block.ts`）**：
   - `unified-memory-doc.ts`（`serializeUnifiedMemoryDoc / parseUnifiedMemoryDoc / diffUnifiedMemoryDoc / syncUnifiedMemoryDoc`）将全部记忆条目无损双向同步为单篇 Markdown 总文档 `MEMORY.md`。
-  - `BotSidePane` 与 `BotMemoryDocCard` 并列呈现 `soul.md` 与单条总文档 `MEMORY.md` 摘要卡片；点击后由 `BotSideDocPane` 直接进入编辑态（只读自带 Bot 保持预览态），底栏 `.v2-bot-doc-foot` 实时显示 `{lines} 行 · {chars} 字`；后端主/子会话经 `durable-memory-block.ts` 整块读取完整持久记忆并加固记忆生成链路。
+  - `BotSidePane` 与 `BotMemoryDocCard` 并列呈现 `soul.md` 与单条总文档 `MEMORY.md` 摘要卡片；点击后由 `BotSideDocPane` 直接进入编辑态（只读项目 Bot 保持预览态，内置 Bot 首次保存先复制为用户覆盖版，不改写随包原件），底栏 `.v2-bot-doc-foot` 实时显示 `{lines} 行 · {chars} 字`；后端主/子会话经 `durable-memory-block.ts` 整块读取完整持久记忆并加固记忆生成链路。

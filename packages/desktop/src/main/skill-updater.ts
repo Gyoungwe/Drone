@@ -1,15 +1,21 @@
-import { execFile as execFileCallback } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { promisify } from "node:util";
 import type { UpdateInstalledSkillInput, UpdateInstalledSkillResult } from "@drone/shared";
 import { isWithin } from "./skill-repository-sources";
+import { extractSafeTarGz } from "./skill-tar-extract";
 
-const execFile = promisify(execFileCallback);
 const MAX_BYTES = 30 * 1024 * 1024;
+const MAX_REDIRECTS = 5;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const ALLOWED_ARCHIVE_HOSTS = new Set([
+	"codeload.github.com",
+	"github.com",
+	"objects.githubusercontent.com",
+	"release-assets.githubusercontent.com",
+]);
 const SEG_RE = /^[A-Za-z0-9_.-]+$/u;
 const REF_RE = /^[A-Za-z0-9._/-]+$/u;
 const hasCtrl = (s: string) => [...s].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f);
@@ -39,8 +45,8 @@ export function parseGitHubSkillRepoUrl(rawUrl: string): ParsedGitHubRepo {
 	const url = new URL(trimmed);
 	if (url.protocol !== "https:" || url.hostname.toLowerCase() !== "github.com")
 		throw new Error("Only https://github.com/<owner>/<repo> URLs are supported for skill updates");
-	if (url.username || url.password || url.hash)
-		throw new Error("GitHub repository URL must not include credentials or fragments");
+	if (url.username || url.password || url.search || url.hash)
+		throw new Error("GitHub repository URL must not include credentials, query strings, or fragments");
 	const segs = url.pathname.split("/").filter(Boolean);
 	const [owner = "", rawRepo = ""] = segs;
 	const repo = rawRepo.replace(/\.git$/u, "");
@@ -50,10 +56,19 @@ export function parseGitHubSkillRepoUrl(rawUrl: string): ParsedGitHubRepo {
 	let ref = "HEAD";
 	let subpath: string | undefined;
 	if (segs[2] === "tree" && segs.length >= 4) {
-		ref = decodeURIComponent(segs[3] ?? "");
+		try {
+			ref = decodeURIComponent(segs[3] ?? "");
+		} catch {
+			throw new Error("GitHub ref is invalid");
+		}
 		if (!REF_RE.test(ref) || ref.includes("..")) throw new Error("GitHub ref is invalid");
 		if (segs.length > 4) {
-			const parts = segs.slice(4).map((p) => decodeURIComponent(p));
+			let parts: string[];
+			try {
+				parts = segs.slice(4).map((p) => decodeURIComponent(p));
+			} catch {
+				throw new Error("GitHub skill subpath is invalid");
+			}
 			if (parts.some((p) => !p || p === "." || p === ".." || /[\\/]/u.test(p) || hasCtrl(p)))
 				throw new Error("GitHub skill subpath is invalid");
 			subpath = parts.join("/");
@@ -101,23 +116,52 @@ async function resolveSafeTargetDir(skillPath: string, homeDir: string, agentDir
 	return realTarget;
 }
 
+async function fetchArchiveWithSafeRedirects(initialUrl: string, fetchImpl: typeof fetch): Promise<Response> {
+	let currentUrl = initialUrl;
+	for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+		const res = await fetchImpl(currentUrl, {
+			signal: AbortSignal.timeout(15_000),
+			redirect: "manual",
+		});
+		if (!REDIRECT_STATUSES.has(res.status)) return res;
+		const location = res.headers.get("location")?.trim();
+		if (!location) throw new Error("Skill archive redirect missing Location header");
+		let nextUrl: URL;
+		try {
+			nextUrl = new URL(location, currentUrl);
+		} catch {
+			throw new Error("Skill archive redirect URL is invalid");
+		}
+		if (nextUrl.protocol !== "https:" || !ALLOWED_ARCHIVE_HOSTS.has(nextUrl.hostname.toLowerCase())) {
+			throw new Error("Skill archive redirect to untrusted host refused");
+		}
+		currentUrl = nextUrl.toString();
+	}
+	throw new Error("Skill archive exceeded maximum redirects");
+}
+
 async function downloadTarball(parsed: ParsedGitHubRepo, outPath: string, fetchImpl: typeof fetch) {
 	const ref = parsed.ref === "HEAD" ? "HEAD" : encodeURIComponent(parsed.ref);
-	const res = await fetchImpl(`https://codeload.github.com/${parsed.owner}/${parsed.repo}/tar.gz/${ref}`, {
-		signal: AbortSignal.timeout(15_000),
-		redirect: "follow",
-	});
+	const initialUrl = `https://codeload.github.com/${parsed.owner}/${parsed.repo}/tar.gz/${ref}`;
+	const res = await fetchArchiveWithSafeRedirects(initialUrl, fetchImpl);
 	if (!res.ok) throw new Error(`Failed to download skill archive (HTTP ${res.status})`);
 	if (Number(res.headers.get("content-length") ?? "0") > MAX_BYTES)
 		throw new Error("Skill archive exceeds 30MB size limit");
-	const chunks: Buffer[] = [];
-	let bytes = 0;
-	for await (const chunk of (res.body ?? []) as AsyncIterable<Uint8Array>) {
-		bytes += chunk.byteLength;
-		if (bytes > MAX_BYTES) throw new Error("Skill archive exceeds 30MB size limit");
-		chunks.push(Buffer.from(chunk));
+	let payload: Buffer;
+	if (res.body) {
+		const chunks: Buffer[] = [];
+		let bytes = 0;
+		for await (const chunk of res.body as AsyncIterable<Uint8Array>) {
+			bytes += chunk.byteLength;
+			if (bytes > MAX_BYTES) throw new Error("Skill archive exceeds 30MB size limit");
+			chunks.push(Buffer.from(chunk));
+		}
+		payload = Buffer.concat(chunks);
+	} else {
+		payload = Buffer.from(await res.arrayBuffer());
+		if (payload.byteLength > MAX_BYTES) throw new Error("Skill archive exceeds 30MB size limit");
 	}
-	await fsp.writeFile(outPath, chunks.length ? Buffer.concat(chunks) : Buffer.from(await res.arrayBuffer()));
+	await fsp.writeFile(outPath, payload);
 }
 
 async function collectFiles(dir: string): Promise<string[]> {
@@ -236,14 +280,7 @@ export async function updateInstalledSkill(
 		const extractDir = join(workDir, "extract");
 		await fsp.mkdir(extractDir, { recursive: true });
 		await downloadTarball(parsed, tarball, deps?.fetchImpl ?? fetch);
-		const { stdout } = await execFile("tar", ["-tzf", tarball], { maxBuffer: 8 * 1024 * 1024 });
-		if (
-			stdout
-				.split(/\r?\n/u)
-				.some((e) => e.startsWith("/") || e.replaceAll("\\", "/").split("/").includes(".."))
-		)
-			throw new Error("Skill archive contains unsafe entry paths");
-		await execFile("tar", ["-xzf", tarball, "-C", extractDir]);
+		await extractSafeTarGz(tarball, extractDir, { maxExtractedBytes: MAX_BYTES });
 		const keys = [...new Set([input.name, basename(targetDir)])];
 		const sourceDir = await locateSourceDir(
 			extractDir,
