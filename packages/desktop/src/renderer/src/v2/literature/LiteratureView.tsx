@@ -1,4 +1,5 @@
 import "./literature.css";
+import "./literature-popover.css";
 import { type DragEvent, type MouseEvent, useCallback, useRef, useState } from "react";
 import { type ContextMenuGroups, useContextMenuStore } from "../../components/ui/ContextMenu";
 import { useT } from "../../i18n";
@@ -261,6 +262,7 @@ export function LiteratureView() {
 	return (
 		<WorkbenchShell
 			testId="v2-literature"
+			className="v2-lit-shell"
 			header={
 				<LiteratureTopbar
 					paper={s.paper}

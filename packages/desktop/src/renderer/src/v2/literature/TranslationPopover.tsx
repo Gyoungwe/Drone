@@ -1,6 +1,8 @@
-import "./literature.css";
+import "./literature-popover.css";
 import type { LiteratureTranslateResult } from "@drone/shared";
+import type { CSSProperties } from "react";
 import { useT } from "../../i18n";
+import { clampFloatingLeft } from "../knowledge/use-reader-highlights";
 import { StreamBar } from "../settings/parts";
 import type { InlineTranslationState } from "./use-inline-translation";
 
@@ -115,7 +117,8 @@ export function TranslationPopover({
 	const titleKey =
 		state.mode === "explain" ? "literature.popover.explainTitle" : "literature.popover.translateTitle";
 	const clampedTop = Math.max(12, state.top + 44);
-	const clampedLeft = Math.max(16, state.left);
+	const clampedLeft = clampFloatingLeft(state.left, state.containerWidth, 220, 12);
+	const popStyle = { top: `${clampedTop}px`, "--float-left": `${clampedLeft}px` } as CSSProperties;
 
 	return (
 		<section
@@ -123,7 +126,7 @@ export function TranslationPopover({
 			role="dialog"
 			aria-label={t(titleKey)}
 			data-testid="lit-translation-popover"
-			style={{ top: `${clampedTop}px`, left: `${clampedLeft}px` }}
+			style={popStyle}
 			onMouseDown={(e) => e.stopPropagation()}
 		>
 			<header className="v2-lit-pop-head">

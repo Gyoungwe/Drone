@@ -24,6 +24,7 @@ export interface InlineTranslationState {
 	pageOrRange: string;
 	top: number;
 	left: number;
+	containerWidth?: number;
 	loading: boolean;
 	error: string | null;
 	result: LiteratureTranslateResult | null;
@@ -97,6 +98,7 @@ function dispatchTranslationRequest(params: {
 		pageOrRange: selection.pageOrRange,
 		top: selection.top,
 		left: selection.left,
+		containerWidth: selection.containerWidth,
 	};
 	if (cached) {
 		setActive({ ...base, loading: false, error: null, result: cached, fromCache: true });
@@ -186,7 +188,13 @@ export function useInlineTranslation(opts: { title?: string; targetLanguage?: Li
 	const retry = useCallback(() => {
 		if (!active) return;
 		translate(
-			{ text: active.text, pageOrRange: active.pageOrRange, top: active.top, left: active.left },
+			{
+				text: active.text,
+				pageOrRange: active.pageOrRange,
+				top: active.top,
+				left: active.left,
+				containerWidth: active.containerWidth,
+			},
 			active.mode,
 			true,
 		);

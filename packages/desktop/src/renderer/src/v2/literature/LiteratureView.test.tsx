@@ -7,6 +7,8 @@ import { useI18nStore } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
 import { useUiStore } from "../../stores/ui";
+import { SelectionFloatBar } from "../knowledge/ReaderHighlightBar";
+import { clampFloatingLeft } from "../knowledge/use-reader-highlights";
 import { ProvidersTab } from "../settings/ProvidersTab";
 import { LiteratureView } from "./LiteratureView";
 import { TranslationModelChip } from "./TranslationModelChip";
@@ -189,5 +191,34 @@ describe("TranslationModelChip & LiteratureView", () => {
 		await waitFor(() =>
 			expect(screen.getByTestId("lit-translation-model-chip").textContent).toContain("DeepSeek V3"),
 		);
+	});
+});
+
+describe("Floating toolbar clamping & narrow-canvas safety", () => {
+	it("clamps SelectionFloatBar left coordinate within container edges and centers on narrow stages", () => {
+		expect(clampFloatingLeft(10, 800, 185, 12)).toBe(197);
+		expect(clampFloatingLeft(790, 800, 185, 12)).toBe(603);
+		expect(clampFloatingLeft(400, 800, 185, 12)).toBe(400);
+		expect(clampFloatingLeft(320, 350, 185, 12)).toBe(175);
+
+		render(
+			<SelectionFloatBar
+				selection={{
+					text: "TOX drives exhaustion",
+					pageOrRange: "p.1",
+					top: 40,
+					left: 790,
+					containerWidth: 800,
+				}}
+				onHighlight={vi.fn()}
+				onClear={vi.fn()}
+				onTranslate={vi.fn()}
+				onSaveMemory={vi.fn()}
+				onAskDragonfly={vi.fn()}
+			/>,
+		);
+		const bar = screen.getByTestId("kn-selection-toolbar");
+		expect(bar.style.getPropertyValue("--float-left")).toBe("603px");
+		expect(bar.querySelectorAll("button").length).toBe(5);
 	});
 });

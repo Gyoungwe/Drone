@@ -1,8 +1,10 @@
 import type { LiteratureTranslateMode } from "@drone/shared";
+import type { CSSProperties } from "react";
 import { useT } from "../../i18n";
 import type { KbDocument, ReaderHighlight } from "./types";
 import type { KnView } from "./use-kn-view";
 import type { ActiveSelection } from "./use-reader-highlights";
+import { clampFloatingLeft } from "./use-reader-highlights";
 
 /** 阅读器划词浮动工具条与已标注高亮条（文献阅读台与知识库 MD/PDF 共用）。 */
 
@@ -33,13 +35,15 @@ export function SelectionFloatBar({
 		else if (doc && view) void view.actions.saveSelectionMemory(doc, selection.text, selection.pageOrRange);
 		onClear();
 	};
+	const safeLeft = clampFloatingLeft(selection.left, selection.containerWidth, onTranslate ? 185 : 110, 12);
+	const barStyle = { top: `${selection.top}px`, "--float-left": `${safeLeft}px` } as CSSProperties;
 	return (
 		<div
 			className="v2-kn-sel-bar"
 			role="toolbar"
 			aria-label={t("memoryPage.v2.reader.selectionToolbar")}
 			data-testid="kn-selection-toolbar"
-			style={{ top: `${selection.top}px`, left: `${selection.left}px` }}
+			style={barStyle}
 		>
 			{onTranslate && (
 				<>

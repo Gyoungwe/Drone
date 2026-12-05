@@ -195,11 +195,28 @@ export function usePdfReaderState(
 	const computeFitScale = useCallback(
 		(naturalWidth: number) => {
 			const stageWidth = stageRef.current?.clientWidth || 720;
-			const usable = Math.max(280, stageWidth - 32);
-			return Math.min(2.5, Math.max(0.5, Math.round((usable / naturalWidth) * 100) / 100));
+			const usable = Math.max(220, stageWidth - 28);
+			return Math.min(2.5, Math.max(0.45, Math.round((usable / naturalWidth) * 100) / 100));
 		},
 		[stageRef],
 	);
+	useEffect(() => {
+		const el = stageRef.current;
+		if (!pdf || !fitWidth || !el || typeof ResizeObserver === "undefined") return;
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		const observer = new ResizeObserver(() => {
+			if (timer) clearTimeout(timer);
+			timer = setTimeout(() => {
+				const next = computeFitScale(baseWidth);
+				setScale((prev) => (Math.abs(next - prev) > 0.03 ? next : prev));
+			}, 80);
+		});
+		observer.observe(el);
+		return () => {
+			if (timer) clearTimeout(timer);
+			observer.disconnect();
+		};
+	}, [baseWidth, computeFitScale, fitWidth, stageRef, pdf]);
 	const render = usePdfPageRender({
 		pdf,
 		page,
