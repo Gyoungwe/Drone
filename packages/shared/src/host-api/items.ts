@@ -158,6 +158,13 @@ export const ItemsContract = defineDomain("items", {
 			result: Type.Union([ItemRecordSchema, Type.Null()]),
 			access: "desktop",
 		},
+		closeItem: {
+			args: Type.Tuple([
+				Type.String({ minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$" }),
+			]),
+			result: Type.Union([ItemRecordSchema, Type.Null()]),
+			access: "desktop",
+		},
 		listWaits: {
 			args: Type.Tuple([Type.Optional(WaitFilterSchema)]),
 			result: Type.Array(WaitRecordSchema),
@@ -189,12 +196,19 @@ export const ItemsContract = defineDomain("items", {
 });
 
 /** Main-frame-only mutations for items. */
-export const ITEMS_USER_MUTATIONS = ["answerItem", "cancelWait", "triggerWaitNow", "updateWait"] as const;
+export const ITEMS_USER_MUTATIONS = [
+	"answerItem",
+	"closeItem",
+	"cancelWait",
+	"triggerWaitNow",
+	"updateWait",
+] as const;
 
 export interface ItemsApi {
 	listItems(filter?: ItemFilter): Promise<ItemRecord[]>;
 	getItem(itemId: string): Promise<ItemRecord | null>;
 	answerItem(itemId: string, choiceOrText: string): Promise<ItemRecord | null>;
+	closeItem(itemId: string): Promise<ItemRecord | null>;
 	listWaits(filter?: WaitFilter): Promise<WaitRecord[]>;
 	cancelWait(waitId: string): Promise<WaitRecord | null>;
 	triggerWaitNow(waitId: string): Promise<WaitRecord | null>;

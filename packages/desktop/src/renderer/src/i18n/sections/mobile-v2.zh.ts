@@ -51,6 +51,11 @@ export const zhMobileV2 = {
 		homeStripActive: "研究事项 · {count} 项进行中",
 		homeStripDecide: "去拍板 →",
 		homeStripView: "查看 →",
+		jumpResult: "查看结果 ↗",
+		jumpTask: "进入任务 ↗",
+		jumpProject: "打开项目 ↗",
+		closeItem: "关闭",
+		removeItem: "移除",
 	},
 	hub: {
 		tabsLabel: "项目与工具分区",

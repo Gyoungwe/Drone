@@ -65,6 +65,7 @@ function setupItemsIpc() {
 					status: "in_progress",
 					description: answer,
 				}),
+				closeItem: async (id) => (id === "item-1" ? { ...SAMPLE_ITEM, id, status: "cancelled" } : null),
 				listWaits: async () => [SAMPLE_WAIT],
 				cancelWait: async (waitId) => (waitId === "wait-1" ? { ...SAMPLE_WAIT, status: "cancelled" } : null),
 				triggerWaitNow: async (waitId) =>
@@ -111,6 +112,17 @@ describe("registerItemsIpc", () => {
 		expect(await answerFn?.(mainEvent, "item-1", "yes")).toMatchObject({
 			id: "item-1",
 			status: "in_progress",
+		});
+
+		const closeFn = handlers.get(channelOf(ItemsContract, "closeItem"));
+		expect(closeFn).toBeDefined();
+		await expect(closeFn?.(foreignEvent, "item-1")).rejects.toThrow(/main frame/);
+		expect(await closeFn?.(mainEvent, "item-1\n/bad")).toMatchObject({
+			code: "invalid_arguments",
+		});
+		expect(await closeFn?.(mainEvent, "item-1")).toMatchObject({
+			id: "item-1",
+			status: "cancelled",
 		});
 
 		const cancelWaitFn = handlers.get(channelOf(ItemsContract, "cancelWait"));

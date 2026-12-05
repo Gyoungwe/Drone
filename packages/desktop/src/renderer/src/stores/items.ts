@@ -34,6 +34,25 @@ export function armedWaitsByItem(waits: readonly WaitRecord[]): Record<string, W
 	return map;
 }
 
+const PANEL_COLLAPSED_KEY = "drone.v2.homeItemsPanelCollapsed";
+
+function readPanelCollapsed(): boolean {
+	try {
+		return sessionStorage.getItem(PANEL_COLLAPSED_KEY) === "1";
+	} catch {
+		return false;
+	}
+}
+
+function writePanelCollapsed(collapsed: boolean): void {
+	try {
+		if (collapsed) sessionStorage.setItem(PANEL_COLLAPSED_KEY, "1");
+		else sessionStorage.removeItem(PANEL_COLLAPSED_KEY);
+	} catch {
+		/* ignore storage unavailable */
+	}
+}
+
 interface ItemsStoreState {
 	items: ItemRecord[];
 	waits: WaitRecord[];
@@ -42,9 +61,31 @@ interface ItemsStoreState {
 	loaded: boolean;
 	error: string | null;
 	answeringId: string | null;
+	closingId: string | null;
+	panelCollapsed: boolean;
 	load: (filter?: ItemFilter) => Promise<void>;
 	answer: (itemId: string, choiceOrText: string) => Promise<ItemRecord | null>;
+	closeItem: (itemId: string) => Promise<ItemRecord | null>;
+	setPanelCollapsed: (collapsed: boolean) => void;
 	subscribe: () => () => void;
+}
+
+async function fetchItemsSnapshot(
+	filter?: ItemFilter,
+): Promise<{ items: ItemRecord[]; waits: WaitRecord[] }> {
+	const pi = getPi();
+	if (typeof pi?.listItems !== "function") return { items: [], waits: [] };
+	const [items, waits] = await Promise.all([
+		pi.listItems(filter),
+		typeof pi.listWaits === "function"
+			? pi.listWaits({ status: "armed" }).catch(() => [] as WaitRecord[])
+			: Promise.resolve([] as WaitRecord[]),
+	]);
+	return { items, waits };
+}
+
+function toErrorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
 }
 
 export const useItemsStore = create<ItemsStoreState>((set, get) => ({
@@ -55,29 +96,17 @@ export const useItemsStore = create<ItemsStoreState>((set, get) => ({
 	loaded: false,
 	error: null,
 	answeringId: null,
+	closingId: null,
+	panelCollapsed: readPanelCollapsed(),
 
 	load: async (filter) => {
 		set({ loading: true, error: null });
 		try {
-			const pi = getPi();
-			if (typeof pi?.listItems !== "function") {
-				set({ items: [], waits: [], needsYouCount: 0, loading: false, loaded: true, error: null });
-				return;
-			}
-			const [items, waits] = await Promise.all([
-				pi.listItems(filter),
-				typeof pi.listWaits === "function"
-					? pi.listWaits({ status: "armed" }).catch(() => [] as WaitRecord[])
-					: Promise.resolve([] as WaitRecord[]),
-			]);
+			const { items, waits } = await fetchItemsSnapshot(filter);
 			const needsYouCount = items.filter((item) => item.status === "needs_you").length;
 			set({ items, waits, needsYouCount, loading: false, loaded: true, error: null });
 		} catch (error) {
-			set({
-				loading: false,
-				loaded: true,
-				error: error instanceof Error ? error.message : String(error),
-			});
+			set({ loading: false, loaded: true, error: toErrorMessage(error) });
 		}
 	},
 
@@ -91,12 +120,34 @@ export const useItemsStore = create<ItemsStoreState>((set, get) => ({
 			set({ answeringId: null });
 			return updated;
 		} catch (error) {
-			set({
-				answeringId: null,
-				error: error instanceof Error ? error.message : String(error),
-			});
+			set({ answeringId: null, error: toErrorMessage(error) });
 			throw error;
 		}
+	},
+
+	closeItem: async (itemId) => {
+		const trimmed = itemId.trim();
+		if (!trimmed || get().closingId === trimmed) return null;
+		set({ closingId: trimmed, error: null });
+		try {
+			const pi = getPi();
+			if (typeof pi?.closeItem !== "function") {
+				set({ closingId: null });
+				return null;
+			}
+			const updated = await pi.closeItem(trimmed);
+			await get().load();
+			set({ closingId: null });
+			return updated;
+		} catch (error) {
+			set({ closingId: null, error: toErrorMessage(error) });
+			throw error;
+		}
+	},
+
+	setPanelCollapsed: (collapsed) => {
+		writePanelCollapsed(collapsed);
+		set({ panelCollapsed: collapsed });
 	},
 
 	subscribe: () => {
