@@ -1,6 +1,6 @@
 /*
  * V2 统一主页面外壳：中间 14px 圆角细边框主卡片 + 同款右侧边栏卡片（8px 外间距）。
- * 宽屏（>=1024px）右栏嵌入右侧（352px）；窄屏（<1024px）右栏自动改为浮在主框上的抽屉，不加半透明蒙层。
+ * 桌面端全尺寸左中右同图层内嵌并排挤压重排（默认 340px，可拖拽调宽）。
  * 颜色全部走语义 Token，4px 网格。
  */
 
@@ -21,10 +21,11 @@
 .v2-shell-main {
 	position: relative;
 	display: flex;
-	flex: 1;
-	min-width: 0;
-	min-height: 0;
+	flex: 1 1 0%;
+	min-inline-size: 0;
+	min-block-size: 0;
 	flex-direction: column;
+	container-type: inline-size;
 	overflow: hidden;
 	border: 1px solid var(--color-border);
 	border-radius: 14px;
@@ -54,8 +55,7 @@
 	align-items: center;
 }
 
-.v2-shell.has-side:not(.is-side-open) .v2-shell-head,
-.v2-shell.has-side.is-compact .v2-shell-head {
+.v2-shell.has-side:not(.is-side-open) .v2-shell-head {
 	padding-inline-end: 46px;
 }
 
@@ -138,27 +138,18 @@
 	background: var(--color-ink);
 }
 
-/* 右侧边栏卡片：宽屏嵌入（默认 352px，可拖拽调宽），窄屏浮在主框上无蒙层抽屉 */
+/* 右侧边栏卡片：桌面端全尺寸同图层内嵌并排（默认 340px，可拖拽调宽） */
 .v2-shell-aside {
 	display: flex;
-	width: 352px;
+	inline-size: 340px;
 	flex: none;
+	min-inline-size: 0;
+	min-block-size: 0;
 	flex-direction: column;
 	overflow: hidden;
 	border: 1px solid var(--color-border);
 	border-radius: 14px;
 	background: var(--color-surface);
-}
-
-.v2-shell-aside.is-drawer {
-	position: absolute;
-	top: 4px;
-	right: 10px;
-	bottom: 10px;
-	z-index: 30;
-	width: min(336px, calc(100% - 20px));
-	border-color: var(--color-border-strong);
-	box-shadow: var(--shadow-pop);
 }
 
 .v2-shell-aside-head {

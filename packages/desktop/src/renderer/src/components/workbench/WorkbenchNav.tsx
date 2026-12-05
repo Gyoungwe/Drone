@@ -108,7 +108,7 @@ function isNarrowViewport(): boolean {
 	);
 }
 
-/** 窄窗口（<940px）自动折叠为图标轨，不改写用户宽屏偏好；拉回宽屏后自动恢复用户偏好 */
+/** 窄窗口（<900px）自动折叠为图标轨，不改写用户宽屏偏好；拉回宽屏后自动恢复用户偏好 */
 function useResponsiveSidebarCollapsed() {
 	const [prefCollapsed, setPrefCollapsed] = useState(() => readInitialSidebarCollapsed());
 	const [isNarrow, setIsNarrow] = useState(isNarrowViewport);

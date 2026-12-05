@@ -23,14 +23,14 @@ export const MAX_SIDEBAR_WIDTH = 360;
 /** 宽屏默认展开断点（px） */
 export const SIDEBAR_WIDE_BREAKPOINT = 1100;
 /** 窗口缩窄至此断点以下时自动折叠为 56px 图标轨（不改写用户宽屏偏好） */
-export const SIDEBAR_AUTO_COLLAPSE_BREAKPOINT = 940;
+export const SIDEBAR_AUTO_COLLAPSE_BREAKPOINT = 900;
 const SORTS: ReadonlySet<ProjectSort> = new Set(["recent", "name", "count"]);
 export const DEFAULT_SIDEBAR_PREFS: SidebarPrefs = { sort: "recent", aliases: {}, hidden: {} };
 
 export function maxSidebarWidth(viewportWidth?: number): number {
 	const vw = viewportWidth ?? (typeof window !== "undefined" ? window.innerWidth : 0);
 	if (vw <= 0) return MAX_SIDEBAR_WIDTH;
-	return Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.floor(vw * 0.25)));
+	return Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.floor(vw * 0.3)));
 }
 
 export function clampSidebarWidth(width: number, viewportWidth?: number): number {
@@ -76,10 +76,15 @@ function useWindowResizeAndBlur(opts: {
 	const { reclampOnWindowResize, dragging, clamp, preferredWidthRef, setWidth, settleDrag } = opts;
 	useEffect(() => {
 		if (!reclampOnWindowResize || typeof window === "undefined") return undefined;
-		const onResize = () => setWidth(() => clamp(preferredWidthRef.current));
-		window.addEventListener("resize", onResize);
-		return () => window.removeEventListener("resize", onResize);
-	}, [clamp, preferredWidthRef, reclampOnWindowResize, setWidth]);
+		const reclamp = () =>
+			setWidth((cur) => {
+				const next = clamp(preferredWidthRef.current);
+				return cur === next ? cur : next;
+			});
+		if (!dragging) reclamp();
+		window.addEventListener("resize", reclamp);
+		return () => window.removeEventListener("resize", reclamp);
+	}, [clamp, dragging, preferredWidthRef, reclampOnWindowResize, setWidth]);
 
 	useEffect(() => {
 		if (!dragging || typeof window === "undefined") return undefined;

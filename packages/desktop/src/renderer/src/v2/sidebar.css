@@ -266,12 +266,12 @@
 	white-space: nowrap;
 }
 
-/* 共用内分栏 <ResizableRail>：桌面端按 --v2-rail-w 定宽，右边缘 6px 拖拽热区，悬停 / 拖拽显现 1px 墨线 */
+/* 共用内分栏 <ResizableRail>：桌面端按 --v2-rail-w 定宽，仅以视口 38% 兜底防撑爆，右边缘 6px 拖拽热区 */
 .v2-rail-resizable {
 	position: relative;
 	display: flex;
 	flex: none;
-	inline-size: clamp(176px, var(--v2-rail-w), 32%);
+	inline-size: clamp(160px, var(--v2-rail-w), 38dvw);
 	min-block-size: 0;
 }
 
@@ -320,7 +320,7 @@
 	outline: none;
 }
 
-@media (width < 768px) {
+@media (width < 640px) {
 	.v2-rail-resizable {
 		display: contents;
 	}

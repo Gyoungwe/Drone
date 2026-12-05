@@ -36,7 +36,7 @@ export function ResizableRail({
 		(width: number) => {
 			if (!Number.isFinite(width)) return defaultWidth;
 			const vw = typeof window !== "undefined" ? window.innerWidth : 0;
-			const effectiveMax = vw > 0 ? Math.max(min, Math.min(max, Math.floor(vw * 0.26))) : max;
+			const effectiveMax = vw > 0 ? Math.max(min, Math.min(max, Math.floor(vw * 0.38))) : max;
 			return Math.round(Math.max(min, Math.min(width, effectiveMax)));
 		},
 		[defaultWidth, max, min],
