@@ -249,7 +249,7 @@ describe("V2 skills and connections — install", () => {
 		await waitFor(() =>
 			expect(pi.addSkillRepository).toHaveBeenCalledWith({
 				kind: "url",
-				source: url,
+				source: `${url}?final`,
 				license: "MIT",
 				sha256: SHA,
 			}),

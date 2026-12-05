@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useI18nStore, useT } from "../../i18n";
 import { useBotsStore } from "../../stores/bots";
 import { useCatalogStore } from "../../stores/catalog";
+import { COMPOSER_FOCUS_EVENT, NEW_SESSION_DRAFT_KEY, useDraftStore } from "../../stores/drafts";
+import { useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
 import { useUiStore } from "../../stores/ui";
 import { StreamBar } from "../settings/parts";
@@ -109,6 +111,18 @@ function useSkillsModel(page: ReturnType<typeof usePageState>) {
 	return { rows, data, installed, recommended, pool, visible, briefProgress, ctx, selectedItem };
 }
 
+function launchStudioCreateWithAi(prompt: string): void {
+	const key = useSessionsStore.getState().activeSessionId ?? NEW_SESSION_DRAFT_KEY;
+	useDraftStore.getState().updateDraft(key, (draft) => ({
+		...draft,
+		text: prompt,
+		slashCommand: null,
+		subagent: null,
+	}));
+	useUiStore.getState().setView("chat");
+	window.dispatchEvent(new Event(COMPOSER_FOCUS_EVENT));
+}
+
 /**
  * V2「技能与连接」（负责人原型 SkillsAndConnectionsView）：单栏编排 + 默认收起的右侧详情预览栏。
  */
@@ -146,7 +160,11 @@ export function SkillsView() {
 		>
 			<div className="v2-cap-view" data-testid="v2-skills">
 				<div className="v2-cap-col">
-					<PageHead onUrl={() => page.setModal("url")} onPlugin={() => page.setModal("plugin")} />
+					<PageHead
+						onUrl={() => page.setModal("url")}
+						onCreateWithAi={() => launchStudioCreateWithAi(t("skillsConnections.v2.createWithAiPrompt"))}
+						onPlugin={() => page.setModal("plugin")}
+					/>
 					<Toolbar
 						tab={page.tab}
 						onTab={page.setTab}

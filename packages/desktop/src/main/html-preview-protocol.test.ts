@@ -76,3 +76,49 @@ describe("interactive HTML preview protocol", () => {
 		expect(a).toBe(b);
 	});
 });
+
+describe("interactive HTML preview protocol — host theme injection", () => {
+	it("injects zero-specificity host theme variables for ?theme=dark and ?theme=light while preserving CSP", async () => {
+		await writeFile(
+			join(root, "dashboard.html"),
+			"<!doctype html><html><head><title>Volcano</title></head><body><main>hi</main></body></html>",
+		);
+		const url = await issueHtmlPreviewUrl(join(root, "dashboard.html"));
+
+		const darkRes = await handleHtmlPreviewRequest(new Request(`${url}?theme=dark`));
+		expect(darkRes.status).toBe(200);
+		expect(darkRes.headers.get("content-security-policy")).toBe(HTML_PREVIEW_CSP);
+		const darkHtml = await darkRes.text();
+		expect(darkHtml).toContain('<head><style id="drone-host-theme">:where(:root){color-scheme:dark;');
+		expect(darkHtml).toContain("--color-surface:oklch(26.9% 0 0)");
+		expect(darkHtml).toContain("--primary:#7c9cff");
+
+		const lightRes = await handleHtmlPreviewRequest(new Request(`${url}?theme=light`));
+		expect(lightRes.status).toBe(200);
+		expect(lightRes.headers.get("content-security-policy")).toBe(HTML_PREVIEW_CSP);
+		const lightHtml = await lightRes.text();
+		expect(lightHtml).toContain('<head><style id="drone-host-theme">:where(:root){color-scheme:light;');
+		expect(lightHtml).toContain("--color-surface:#ffffff");
+		expect(lightHtml).toContain("--primary:#2563eb");
+	});
+
+	it("prepends host theme style when HTML has no <head> and leaves non-HTML assets untouched", async () => {
+		await mkdir(join(root, "fig"), { recursive: true });
+		await writeFile(join(root, "fig", "fragment.htm"), "<div>chart</div>");
+		const jsBytes = Buffer.from("console.log('raw-js');\n", "utf8");
+		await writeFile(join(root, "fig", "app.js"), jsBytes);
+		const url = await issueHtmlPreviewUrl(join(root, "fig", "fragment.htm"));
+
+		const htmRes = await handleHtmlPreviewRequest(new Request(`${url}?theme=dark`));
+		expect(htmRes.status).toBe(200);
+		expect(await htmRes.text()).toMatch(
+			/^<style id="drone-host-theme">:where\(:root\)\{color-scheme:dark;.*<\/style><div>chart<\/div>$/,
+		);
+
+		const jsUrl = `${url.replace("fragment.htm", "app.js")}?theme=dark`;
+		const jsRes = await handleHtmlPreviewRequest(new Request(jsUrl));
+		expect(jsRes.status).toBe(200);
+		expect(jsRes.headers.get("content-security-policy")).toBe(HTML_PREVIEW_CSP);
+		expect(Buffer.from(await jsRes.arrayBuffer()).equals(jsBytes)).toBe(true);
+	});
+});

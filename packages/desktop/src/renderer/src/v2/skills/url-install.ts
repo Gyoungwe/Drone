@@ -6,6 +6,7 @@ import { pushToast } from "../../stores/toasts";
 import { askRestartConfirm } from "../product-confirms";
 import { mcpBriefInput, repoBriefInput, skillBriefInput } from "./brief-inputs";
 import { useBriefStore } from "./brief-store";
+import { resolveSkillRepoSource, resolveSkillUrlCandidates } from "./skill-source-shorthand";
 
 /** 从 URL 添加的三种去向：单个 SKILL.md、Git 技能源、MCP 清单。 */
 export type UrlKind = "skill" | "skillRepo" | "mcp";
@@ -33,11 +34,23 @@ async function install(draft: UrlDraft, preview: UrlPreview | null): Promise<voi
 	}
 	if (draft.kind === "skill") {
 		if (preview?.kind !== "skill") return;
-		const repo = await pi.addSkillRepository({ kind: "url", source, license, sha256: preview.data.sha256 });
+		const repo = await pi.addSkillRepository({
+			kind: "url",
+			source: preview.data.finalUrl || preview.data.url,
+			license,
+			sha256: preview.data.sha256,
+		});
 		useBriefStore.getState().enqueue([skillBriefInput(preview.data), repoBriefInput(repo)]);
 		pushToast("info", "skillsConnections.v2.url.addedSkill", preview.data.name);
 	} else {
-		const repo = await pi.addSkillRepository({ kind: "git", source, license });
+		const resolved = resolveSkillRepoSource(source);
+		const repo = await pi.addSkillRepository({
+			kind: "git",
+			source: resolved.source,
+			...(resolved.ref ? { ref: resolved.ref } : {}),
+			...(resolved.subpath ? { subpath: resolved.subpath } : {}),
+			license,
+		});
 		useBriefStore.getState().enqueue([repoBriefInput(repo)]);
 		pushToast("info", "skillsConnections.v2.url.addedRepo", repo.name);
 	}
@@ -75,8 +88,21 @@ export function useUrlInstall(onDone: (kind: UrlKind) => void) {
 	const read = () =>
 		work(async () => {
 			const url = draft.url.trim();
-			if (draft.kind === "mcp") setPreview({ kind: "mcp", data: await getPi().previewMcpManifest(url) });
-			else setPreview({ kind: "skill", data: await getPi().previewSkillUrl(url) });
+			if (draft.kind === "mcp") {
+				setPreview({ kind: "mcp", data: await getPi().previewMcpManifest(url) });
+				return;
+			}
+			const candidates = resolveSkillUrlCandidates(url);
+			let lastError: unknown;
+			for (const candidate of candidates) {
+				try {
+					setPreview({ kind: "skill", data: await getPi().previewSkillUrl(candidate) });
+					return;
+				} catch (err) {
+					lastError = err;
+				}
+			}
+			throw lastError ?? new Error("Missing URL");
 		});
 
 	const confirm = () =>

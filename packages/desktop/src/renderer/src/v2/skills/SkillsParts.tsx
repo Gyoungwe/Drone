@@ -8,7 +8,15 @@ import { installRecommended, reportFailure } from "./skill-actions";
 
 export type ViewTab = "installed" | "recommended";
 
-export function PageHead({ onUrl, onPlugin }: { onUrl: () => void; onPlugin: () => void }) {
+export function PageHead({
+	onUrl,
+	onCreateWithAi,
+	onPlugin,
+}: {
+	onUrl: () => void;
+	onCreateWithAi: () => void;
+	onPlugin: () => void;
+}) {
 	const t = useT();
 	return (
 		<header className="v2-cap-head">
@@ -19,6 +27,9 @@ export function PageHead({ onUrl, onPlugin }: { onUrl: () => void; onPlugin: () 
 			<div className="v2-cap-head-actions">
 				<button type="button" className="v2-cap-btn is-round" onClick={onUrl}>
 					{t("skillsConnections.v2.addFromUrl")}
+				</button>
+				<button type="button" className="v2-cap-btn is-round" onClick={onCreateWithAi}>
+					{t("skillsConnections.v2.createWithAi")}
 				</button>
 				<button type="button" className="v2-cap-btn is-primary is-round" onClick={onPlugin}>
 					+ {t("skillsConnections.v2.addPlugin")}

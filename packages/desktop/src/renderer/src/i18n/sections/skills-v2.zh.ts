@@ -3,6 +3,9 @@ export const zhSkillsV2 = {
 	title: "技能与连接",
 	subtitle: "管理技能、连接、MCP 与 Pi 插件；点亮右侧昆虫图标即可直接分配给对应 Bot",
 	addFromUrl: "从 URL 添加",
+	createWithAi: "AI 生成 / 编排",
+	createWithAiPrompt:
+		"请先用 studio_check 查重，再按需帮我创建或编排 Skill / Pi 扩展 / MCP / Hook / 右栏现代交互 HTML 视图，交付前运行 studio_verify 校验。\n\n具体需求：",
 	addPlugin: "添加插件",
 	installed: "已安装",
 	recommended: "精选推荐",
@@ -120,10 +123,15 @@ export const zhSkillsV2 = {
 	add: "添加",
 	adding: "添加中…",
 	url: {
-		subtitle: "先读取并核对内容，确认后才写入宿主库",
+		subtitle: "支持直接粘贴 owner/repo@skill、owner/repo 简写或完整 URL；先读取核对，确认后才写入宿主库",
 		kind: "归属分类",
 		kinds: { skill: "技能 · 单个 SKILL.md", skillRepo: "技能源 · Git 仓库", mcp: "MCP · 清单 JSON" },
 		link: "链接",
+		placeholder: {
+			skill: "owner/repo@skill-name 或 https://raw.githubusercontent.com/org/repo/main/skills/name/SKILL.md",
+			skillRepo: "owner/repo 或 https://github.com/org/skills/tree/main/skills",
+			mcp: "https://example.org/mcp/server.json",
+		},
 		license: "许可协议",
 		licenseHint: "如 MIT / Apache-2.0 / 作者授权",
 		read: "读取并核对",

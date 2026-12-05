@@ -6,6 +6,9 @@ export const enSkillsV2: typeof zhSkillsV2 = {
 	subtitle:
 		"Manage skills, connections, MCP and Pi plugins; light an insect on the right to assign it to that bot",
 	addFromUrl: "Add from URL",
+	createWithAi: "Create with AI",
+	createWithAiPrompt:
+		"First run studio_check to check existing capabilities, then help me create or orchestrate a Skill / Pi extension / MCP / Hook / modern interactive HTML view as needed, and run studio_verify before delivery.\n\nGoal: ",
 	addPlugin: "Add plugin",
 	installed: "Installed",
 	recommended: "Recommended",
@@ -131,7 +134,8 @@ export const enSkillsV2: typeof zhSkillsV2 = {
 	add: "Add",
 	adding: "Adding…",
 	url: {
-		subtitle: "Read and check the content first; nothing is written until you confirm",
+		subtitle:
+			"Paste owner/repo@skill, owner/repo shorthand or a full URL; content is read and checked before writing",
 		kind: "Category",
 		kinds: {
 			skill: "Skill · one SKILL.md",
@@ -139,6 +143,11 @@ export const enSkillsV2: typeof zhSkillsV2 = {
 			mcp: "MCP · manifest JSON",
 		},
 		link: "Link",
+		placeholder: {
+			skill: "owner/repo@skill-name or https://raw.githubusercontent.com/org/repo/main/skills/name/SKILL.md",
+			skillRepo: "owner/repo or https://github.com/org/skills/tree/main/skills",
+			mcp: "https://example.org/mcp/server.json",
+		},
 		license: "License",
 		licenseHint: "e.g. MIT / Apache-2.0 / author permission",
 		read: "Read and check",
