@@ -8,6 +8,7 @@ import type {
 	CustomProviderInput,
 	CustomProviderUpdateInput,
 	ListProvidersOptions,
+	LiteratureTranslateInput,
 	SubagentThinkingLevel,
 } from "@drone/shared";
 import { SettingsContract } from "@drone/shared";
@@ -30,6 +31,7 @@ const SETTINGS_MUTATIONS = new Set([
 	"setBackgroundReviewerModel",
 	"setSummaryModel",
 	"setSearchModel",
+	"setTranslationModel",
 	"startProviderLogin",
 	"cancelProviderLogin",
 	"respondProviderLogin",
@@ -47,14 +49,11 @@ function assertMainFrame(event: unknown, method: string): void {
 	}
 }
 
-/** 设置域：provider 设置 + MCP + 权限门控配置 + 项目信任应答 */
-export function registerSettingsIpc(
+function resolveSettingsServices(
 	backendOrServices: BackendServices | SessionServicePort,
 	services?: Pick<BackendServices, "settings" | "models" | "login" | "subagents">,
-): void {
+) {
 	const backend = "sessions" in backendOrServices ? backendOrServices.sessions : backendOrServices;
-	// Prefer explicit domain services from the composition root. The structural
-	// fallback only supports older host adapters that expose the same services.
 	const hostServices = services ?? ("sessions" in backendOrServices ? backendOrServices : undefined);
 	const legacy = backend as SessionServicePort & {
 		listSubagents?: BackendServices["subagents"]["listAvailable"];
@@ -81,6 +80,15 @@ export function registerSettingsIpc(
 				: undefined);
 	if (!settings || !models || !login || !subagents)
 		throw new Error("Settings services are required by the desktop host");
+	return { settings, models, login, subagents };
+}
+
+/** 设置域：provider 设置 + MCP + 权限门控配置 + 项目信任应答 */
+export function registerSettingsIpc(
+	backendOrServices: BackendServices | SessionServicePort,
+	services?: Pick<BackendServices, "settings" | "models" | "login" | "subagents">,
+): void {
+	const { settings, models, login, subagents } = resolveSettingsServices(backendOrServices, services);
 	const implementation: ContractImplementation<typeof SettingsContract> = {
 		listProviders: (...args) => settings.listProviders(args[0] as ListProvidersOptions | undefined),
 		saveApiKey: (providerId, key) => settings.saveApiKey(providerId, key),
@@ -101,6 +109,14 @@ export function registerSettingsIpc(
 		setSummaryModel: (modelRef) => models.setSummaryModel(modelRef),
 		getSearchModel: async () => (await models.getSearchModel()) ?? null,
 		setSearchModel: (modelRef) => models.setSearchModel(modelRef),
+		getTranslationModel: async () => (await models.getTranslationModel()) ?? null,
+		setTranslationModel: (modelRef) => models.setTranslationModel(modelRef),
+		translateLiteratureSelection: (input) => {
+			if (!("translateLiteratureSelection" in backendOrServices)) {
+				throw new Error("Literature translation service is unavailable");
+			}
+			return backendOrServices.translateLiteratureSelection(input as LiteratureTranslateInput);
+		},
 		listSubagents: () => subagents.listAvailable(),
 		startProviderLogin: (loginId, providerId) => login.startLogin(loginId, providerId),
 		cancelProviderLogin: (loginId) => login.cancel(loginId),

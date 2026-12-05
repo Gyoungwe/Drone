@@ -62,6 +62,42 @@ function makeMainFrameEvent() {
 	return { sender, senderFrame: mainFrame };
 }
 
+function setupGuardedSettings() {
+	const setSearchModel = vi.fn(async (ref: string | null) => ref);
+	const setTranslationModel = vi.fn(async (ref: string | null) => ref);
+	const saveApiKey = vi.fn(async () => undefined);
+	const noop = vi.fn(async () => undefined);
+	registerSettingsIpc({} as never, {
+		settings: {
+			listProviders: vi.fn(async () => []),
+			saveApiKey,
+			removeCredential: noop,
+			addCustomProvider: noop,
+			updateCustomProvider: noop,
+			removeCustomProvider: noop,
+			setProviderBaseUrl: noop,
+			testProvider: vi.fn(async () => ({ ok: true })),
+		} as never,
+		models: {
+			getPrefs: vi.fn(async () => ({ hidden: {}, subagents: {} })),
+			setModelHidden: noop,
+			setModelsHidden: noop,
+			setSubagentModel: noop,
+			setSubagentThinking: noop,
+			setBackgroundReviewerModel: noop,
+			getSummaryModel: vi.fn(async () => null),
+			setSummaryModel: vi.fn(async () => null),
+			getSearchModel: vi.fn(async () => null),
+			setSearchModel,
+			getTranslationModel: vi.fn(async () => null),
+			setTranslationModel,
+		} as never,
+		login: { startLogin: noop, cancel: noop, respond: noop } as never,
+		subagents: { listAvailable: vi.fn(async () => []) } as never,
+	});
+	return { setSearchModel, setTranslationModel, saveApiKey };
+}
+
 describe("Settings & App IPC main-frame protection", () => {
 	beforeEach(() => {
 		mocks.handlers.clear();
@@ -70,54 +106,28 @@ describe("Settings & App IPC main-frame protection", () => {
 		mocks.checkResearchSkillUpdates.mockClear();
 	});
 
-	it("rejects setSearchModel and saveApiKey from non-main frames while allowing main frame", async () => {
-		const setSearchModel = vi.fn(async (ref: string | null) => ref);
-		const saveApiKey = vi.fn(async () => undefined);
-		registerSettingsIpc({} as never, {
-			settings: {
-				listProviders: vi.fn(async () => []),
-				saveApiKey,
-				removeCredential: vi.fn(async () => undefined),
-				addCustomProvider: vi.fn(async () => undefined),
-				updateCustomProvider: vi.fn(async () => undefined),
-				removeCustomProvider: vi.fn(async () => undefined),
-				setProviderBaseUrl: vi.fn(async () => undefined),
-				testProvider: vi.fn(async () => ({ ok: true })),
-			} as never,
-			models: {
-				getPrefs: vi.fn(async () => ({ hidden: {}, subagents: {} })),
-				setModelHidden: vi.fn(async () => undefined),
-				setModelsHidden: vi.fn(async () => undefined),
-				setSubagentModel: vi.fn(async () => undefined),
-				setSubagentThinking: vi.fn(async () => undefined),
-				setBackgroundReviewerModel: vi.fn(async () => undefined),
-				getSummaryModel: vi.fn(async () => null),
-				setSummaryModel: vi.fn(async () => null),
-				getSearchModel: vi.fn(async () => null),
-				setSearchModel,
-			} as never,
-			login: {
-				startLogin: vi.fn(async () => undefined),
-				cancel: vi.fn(async () => undefined),
-				respond: vi.fn(async () => undefined),
-			} as never,
-			subagents: { listAvailable: vi.fn(async () => []) } as never,
-		});
+	it("rejects setSearchModel, setTranslationModel and saveApiKey from non-main frames while allowing main frame", async () => {
+		const { setSearchModel, setTranslationModel, saveApiKey } = setupGuardedSettings();
 
 		const main = makeMainFrameEvent();
 		const subframe = { sender: main.sender, senderFrame: {} };
 		const setSearchHandler = mocks.handlers.get(channelOf(SettingsContract, "setSearchModel"));
+		const setTranslationHandler = mocks.handlers.get(channelOf(SettingsContract, "setTranslationModel"));
 		const saveKeyHandler = mocks.handlers.get(channelOf(SettingsContract, "saveApiKey"));
-		expect(setSearchHandler).toBeDefined();
-		expect(saveKeyHandler).toBeDefined();
 
 		await expect(setSearchHandler?.(subframe, "deepseek/deepseek-chat")).rejects.toThrow(/main frame/);
+		await expect(setTranslationHandler?.(subframe, "deepseek/deepseek-chat")).rejects.toThrow(/main frame/);
 		await expect(saveKeyHandler?.({ sender: {} }, "openai", "sk-test")).rejects.toThrow(/main frame/);
 		expect(setSearchModel).not.toHaveBeenCalled();
+		expect(setTranslationModel).not.toHaveBeenCalled();
 		expect(saveApiKey).not.toHaveBeenCalled();
 
 		await expect(setSearchHandler?.(main, "deepseek/deepseek-chat")).resolves.toBe("deepseek/deepseek-chat");
+		await expect(setTranslationHandler?.(main, "anthropic/claude-haiku")).resolves.toBe(
+			"anthropic/claude-haiku",
+		);
 		expect(setSearchModel).toHaveBeenCalledWith("deepseek/deepseek-chat");
+		expect(setTranslationModel).toHaveBeenCalledWith("anthropic/claude-haiku");
 	});
 
 	it("rejects updateResearchSkills from non-main frames while allowing main frame and read-only status", async () => {

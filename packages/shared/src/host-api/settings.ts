@@ -4,6 +4,11 @@ import type {
 	CustomProviderInput,
 	CustomProviderUpdateInput,
 	ListProvidersOptions,
+	LiteratureTargetLanguage,
+	LiteratureTranslateInput,
+	LiteratureTranslateMode,
+	LiteratureTranslateResult,
+	LiteratureTranslateTerm,
 	LoginEventPayload,
 	LoginResult,
 	ModelPrefs,
@@ -126,6 +131,25 @@ const ProviderTestResultSchema = Type.Object(
 	{ ok: Type.Boolean(), error: Type.Optional(Type.String()), modelId: Type.Optional(Type.String()) },
 	{ additionalProperties: false },
 );
+const LiteratureTranslateInputSchema = Type.Object(
+	{
+		text: Type.String(),
+		mode: Type.Union([Type.Literal("translate"), Type.Literal("explain")]),
+		title: Type.Optional(Type.String()),
+		targetLanguage: Type.Optional(Type.Union([Type.Literal("zh"), Type.Literal("en")])),
+	},
+	{ additionalProperties: false },
+);
+const LiteratureTranslateResultSchema = Type.Object(
+	{
+		translation: Type.String(),
+		terms: Type.Array(
+			Type.Object({ term: Type.String(), meaning: Type.String() }, { additionalProperties: false }),
+		),
+		modelUsed: Type.String(),
+	},
+	{ additionalProperties: false },
+);
 
 /** Provider, model preference, and interactive login host API. */
 export const SettingsContract = defineDomain("settings", {
@@ -181,6 +205,15 @@ export const SettingsContract = defineDomain("settings", {
 			args: Type.Tuple([Type.Union([Type.String(), Type.Null()])]),
 			result: Type.Union([Type.String(), Type.Null()]),
 		},
+		getTranslationModel: { args: Type.Tuple([]), result: Type.Union([Type.String(), Type.Null()]) },
+		setTranslationModel: {
+			args: Type.Tuple([Type.Union([Type.String(), Type.Null()])]),
+			result: Type.Union([Type.String(), Type.Null()]),
+		},
+		translateLiteratureSelection: {
+			args: Type.Tuple([LiteratureTranslateInputSchema]),
+			result: Type.Unsafe<LiteratureTranslateResult>(LiteratureTranslateResultSchema),
+		},
 		listSubagents: { args: Type.Tuple([]), result: Type.Array(SubagentInfoSchema) },
 		startProviderLogin: {
 			args: Type.Tuple([StringId, StringId]),
@@ -232,6 +265,12 @@ export interface SettingsApi {
 	getSearchModel(): Promise<string | null>;
 	/** 设置联网搜索模型；null = 恢复默认 deepseek/deepseek-flash。返回写入后的值。 */
 	setSearchModel(modelRef: string | null): Promise<string | null>;
+	/** 文献翻译模型 provider/model（drone.translationModel）；null = 自动沿用轻量摘要模型或主推理模型。 */
+	getTranslationModel(): Promise<string | null>;
+	/** 设置文献翻译模型；null = 自动沿用轻量摘要模型或主推理模型。返回写入后的值。 */
+	setTranslationModel(modelRef: string | null): Promise<string | null>;
+	/** 文献划词学术翻译 / 精解（直连轻量补全，仅发送选区片段与可选文献标题）。 */
+	translateLiteratureSelection(input: LiteratureTranslateInput): Promise<LiteratureTranslateResult>;
 	/** 列内置与用户级 subagent 定义（不读项目级定义） */
 	listSubagents(): Promise<SubagentInfo[]>;
 	/** 启动 provider 交互登录（OAuth 浏览器/设备码流 · api_key 提示/选择流）；事件经 onProviderLoginEvent 推送，promise 在流程结束时 resolve（取消不算错误） */
@@ -259,9 +298,16 @@ export type SettingsSchemaTypes = {
 	setBackgroundReviewerModel: [enabled: boolean];
 	setSummaryModel: [modelRef: string | null];
 	setSearchModel: [modelRef: string | null];
+	setTranslationModel: [modelRef: string | null];
+	translateLiteratureSelection: [input: LiteratureTranslateInput];
 };
 export type {
 	AntigravityUpdateResult,
+	LiteratureTargetLanguage,
+	LiteratureTranslateInput,
+	LiteratureTranslateMode,
+	LiteratureTranslateResult,
+	LiteratureTranslateTerm,
 	LoginResult,
 	ModelPrefs,
 	ProviderInfo,

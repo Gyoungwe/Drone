@@ -17,6 +17,7 @@ import { BotSettingsView } from "./bots/BotSettingsView";
 import { HostsView } from "./hosts/HostsView";
 import { KnowledgeMemoryView } from "./knowledge/KnowledgeMemoryView";
 import { useKnowledgeTarget } from "./knowledge/memory-target";
+import { LiteratureView } from "./literature/LiteratureView";
 import { OnboardingModal } from "./onboarding/OnboardingModal";
 import { useOnboardingStore } from "./onboarding/onboarding-model";
 import { ProjectsView } from "./projects/ProjectsView";
@@ -47,6 +48,7 @@ function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
 	if (route.kind === "schedule") return <SchedulePage />;
 	if (route.kind === "hosts") return <HostsView />;
 	if (route.kind === "projects") return <ProjectsView />;
+	if (route.kind === "literature") return <LiteratureView />;
 	return <KnowledgeMemoryView key={route.layer} initialLayer={route.layer} />;
 }
 

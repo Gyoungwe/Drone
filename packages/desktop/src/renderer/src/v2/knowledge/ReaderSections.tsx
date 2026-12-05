@@ -3,6 +3,8 @@ import { Fragment, type MouseEvent, useCallback, useMemo, useRef } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { stripYamlFrontmatter } from "../../lib/format";
+import { TranslationPopover } from "../literature/TranslationPopover";
+import { useInlineTranslation } from "../literature/use-inline-translation";
 import { PageRule } from "./KnParts";
 import { HighlightStrip, SelectionFloatBar } from "./ReaderHighlightBar";
 import type { AnnDataSummary, KbDocument, ReaderSection, WikiNode } from "./types";
@@ -190,6 +192,7 @@ export function SectionList({
 }) {
 	const containerRef = useRef<HTMLDivElement>(null);
 	const hl = useReaderHighlights(doc.id, containerRef, sections[0]?.page ?? "MD", sections.length);
+	const translation = useInlineTranslation({ title: doc.title });
 	return (
 		<div ref={containerRef} className="v2-kn-sections">
 			<SelectionFloatBar
@@ -198,6 +201,15 @@ export function SectionList({
 				view={view}
 				onHighlight={hl.addHighlight}
 				onClear={hl.clearSelection}
+				onTranslate={(sel, mode) => translation.translate(sel, mode)}
+			/>
+			<TranslationPopover
+				state={translation.active}
+				onClose={translation.close}
+				onRetry={translation.retry}
+				onSaveMemory={({ sourceText, pageOrRange, result }) => {
+					void view.actions.saveSelectionMemory(doc, `${sourceText}\n\n${result.translation}`, pageOrRange);
+				}}
 			/>
 			<HighlightStrip highlights={hl.highlights} doc={doc} view={view} onRemove={hl.removeHighlight} />
 			{sections.map((sec) => (

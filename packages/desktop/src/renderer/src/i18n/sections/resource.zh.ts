@@ -1,6 +1,8 @@
 export const zhResource = {
 	backToChanges: "← 变更",
 	openExternal: "外部打开",
+	openInLiterature: "精读",
+	openInLiteratureHint: "在文献阅读台精读",
 	externalProtocol: "此链接需要交给系统应用打开。",
 	previewFailed: "无法在侧栏预览此资源",
 	loading: "正在加载资源…",

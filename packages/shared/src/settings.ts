@@ -188,3 +188,26 @@ export interface AntigravityUpdateResult {
 	message: string;
 	downloadUrl?: string;
 }
+
+export type LiteratureTranslateMode = "translate" | "explain";
+export type LiteratureTargetLanguage = "zh" | "en";
+
+/** 文献划词学术翻译 / 精解请求（仅发送用户显式划取的片段与可选标题，绝不上传整本手稿）。 */
+export interface LiteratureTranslateInput {
+	text: string;
+	mode: LiteratureTranslateMode;
+	title?: string;
+	targetLanguage?: LiteratureTargetLanguage;
+}
+
+export interface LiteratureTranslateTerm {
+	term: string;
+	meaning: string;
+}
+
+/** 文献划词学术翻译 / 精解结果（含提取的专业术语双语对照与实际生效模型）。 */
+export interface LiteratureTranslateResult {
+	translation: string;
+	terms: LiteratureTranslateTerm[];
+	modelUsed: string;
+}
