@@ -16,6 +16,7 @@ const allowed = new Set([
 const optional = new Set([
 	"@gyoungwe/pi-evidence",
 	"@gyoungwe/pi-connectors",
+	"@gyoungwe/pi-studio",
 	"@gyoungwe/desktop-ui-pack",
 	"@gyoungwe/research-suite",
 ]);

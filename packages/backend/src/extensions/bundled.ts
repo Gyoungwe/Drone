@@ -14,6 +14,7 @@ export const BUNDLED_EXTENSIONS = [
 	{ name: "@gyoungwe/pi-bots", key: "pi-bots" },
 	{ name: "@gyoungwe/pi-core", key: "pi-core" },
 	{ name: "@gyoungwe/pi-lab-tools", key: "pi-lab-tools" },
+	{ name: "@gyoungwe/pi-studio", key: "pi-studio" },
 	{ name: "@gyoungwe/pi-knowledge", key: "pi-knowledge" },
 	{ name: "@gyoungwe/pi-research", key: "pi-research" },
 	{ name: "@gyoungwe/pi-inquiry", key: "pi-inquiry" },

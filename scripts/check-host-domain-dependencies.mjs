@@ -11,6 +11,7 @@ export const optionalPluginPackages = new Set([
 	"@gyoungwe/pi-analysis",
 	"@gyoungwe/pi-connectors",
 	"@gyoungwe/pi-evidence",
+	"@gyoungwe/pi-studio",
 	"@gyoungwe/research-suite",
 ]);
 

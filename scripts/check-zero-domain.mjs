@@ -15,6 +15,7 @@ const domainPackages = new Set([
 	"@gyoungwe/pi-evidence",
 	"@gyoungwe/pi-knowledge",
 	"@gyoungwe/pi-research",
+	"@gyoungwe/pi-studio",
 ]);
 const hostDependencies = new Set([...domainPackages, "@drone/extensions", "@drone/research"]);
 /**
