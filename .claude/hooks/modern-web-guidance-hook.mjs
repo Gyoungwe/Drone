@@ -6,19 +6,24 @@
  *   2. PreToolUse / PostToolUse / Stop: enforces consulting `modern-web-guidance` (search + retrieve)
  *      before editing renderer UI files (`packages/desktop/src/renderer/**`) and verifies edits before stop.
  */
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
 import { isMainModule } from "../../scripts/is-main-module.mjs";
 import {
+	canonicalizeNearest,
+	dispatchHookMain,
+	emitDecision,
 	extractMwgInvocations,
+	extractToolPath,
 	hookEnv,
+	listChangedRepoFiles,
 	maybeAutoUpdate,
 	readJsonSafe,
+	resolveWorktreeContext,
+	runLegacyScan,
 	stateRoot,
 	TWELVE_HOURS_MS,
 	writeJsonSafe,
@@ -29,37 +34,6 @@ const UI_PREFIX = "packages/desktop/src/renderer/";
 const UI_EXT_RE = /\.(?:tsx|jsx|css|html)$/;
 const UI_SKIP_RE = /(?:^|\/)(?:__tests__|i18n)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/;
 
-function canonicalizeNearest(target) {
-	const resolved = resolve(target);
-	try {
-		return realpathSync(resolved);
-	} catch {
-		const parent = dirname(resolved);
-		return parent === resolved ? resolved : join(canonicalizeNearest(parent), basename(resolved));
-	}
-}
-
-function resolveWorktreeContext(startCwd) {
-	const base = canonicalizeNearest(startCwd || process.env.CLAUDE_PROJECT_DIR || REPO_FALLBACK);
-	try {
-		const root = canonicalizeNearest(
-			execFileSync("git", ["rev-parse", "--show-toplevel"], {
-				cwd: base,
-				encoding: "utf8",
-				stdio: ["ignore", "pipe", "ignore"],
-			}).trim(),
-		);
-		const headSha = execFileSync("git", ["rev-parse", "HEAD"], {
-			cwd: root,
-			encoding: "utf8",
-			stdio: ["ignore", "pipe", "ignore"],
-		}).trim();
-		return { root, headSha };
-	} catch {
-		return { root: base, headSha: "unknown" };
-	}
-}
-
 function receiptPath(root) {
 	const digest = createHash("sha256").update(canonicalizeNearest(root)).digest("hex").slice(0, 16);
 	return join(stateRoot(), "receipts", `${digest}.json`);
@@ -67,11 +41,13 @@ function receiptPath(root) {
 
 function loadReceipt(ctx) {
 	const saved = readJsonSafe(receiptPath(ctx.root));
-	if (saved && saved.headSha === ctx.headSha && Date.now() - Number(saved.updatedAt) < TWELVE_HOURS_MS) {
+	const sameBranch = !saved?.branch || !ctx.branch || saved.branch === ctx.branch;
+	if (saved && sameBranch && Date.now() - Number(saved.updatedAt) < TWELVE_HOURS_MS) {
 		return saved;
 	}
 	return {
 		worktreeRoot: ctx.root,
+		branch: ctx.branch,
 		headSha: ctx.headSha,
 		updatedAt: Date.now(),
 		searches: [],
@@ -82,7 +58,13 @@ function loadReceipt(ctx) {
 }
 
 function saveReceipt(ctx, receipt) {
-	const next = { ...receipt, worktreeRoot: ctx.root, headSha: ctx.headSha, updatedAt: Date.now() };
+	const next = {
+		...receipt,
+		worktreeRoot: ctx.root,
+		branch: ctx.branch,
+		headSha: ctx.headSha,
+		updatedAt: Date.now(),
+	};
 	writeJsonSafe(receiptPath(ctx.root), next);
 	return next;
 }
@@ -102,12 +84,6 @@ function toRepoRelPath(root, rawPath, baseDir = root) {
 		"\\",
 		"/",
 	);
-}
-
-function extractToolPath(payload) {
-	const args = payload.toolCall?.args ?? {};
-	const input = payload.tool_input ?? {};
-	return args.Path ?? args.TargetFile ?? args.AbsolutePath ?? input.file_path ?? input.path ?? "";
 }
 
 function uniquePush(list, value) {
@@ -139,29 +115,19 @@ function buildMissingGuidanceMessage(relPath, receipt) {
 }
 
 function listChangedUiFiles(root) {
-	try {
-		const splitNull = (buf) => buf.toString("utf8").split("\0").filter(Boolean);
-		const tracked = splitNull(execFileSync("git", ["diff", "--name-only", "-z", "HEAD"], { cwd: root }));
-		const untracked = splitNull(
-			execFileSync("git", ["ls-files", "--others", "--exclude-standard", "-z"], { cwd: root }),
-		);
-		return [...new Set([...tracked, ...untracked])].filter(
-			(f) => isUiTargetFile(f) && existsSync(join(root, f)),
-		);
-	} catch {
-		return [];
-	}
+	return listChangedRepoFiles(root).filter((f) => isUiTargetFile(f));
 }
 
 function runStopUiVerification(root, uiFiles) {
 	if (process.env.DRONE_MWG_SKIP_STOP_VERIFY === "1") return [];
 	const env = hookEnv();
+	const failures = [...runLegacyScan(root, uiFiles, env)];
+	if (process.env.DRONE_MWG_SKIP_REPO_CHECKS === "1") return failures;
 	const checks = [
 		["npx", ["biome", "check", "--no-errors-on-unmatched", ...uiFiles]],
 		["node", ["scripts/check-structure.mjs"]],
 		["npm", ["run", "typecheck", "-w", "packages/desktop"]],
 	];
-	const failures = [];
 	for (const [cmd, args] of checks) {
 		const res = spawnSync(cmd, args, { cwd: root, env, encoding: "utf8", timeout: 55000 });
 		if (res.status !== 0) {
@@ -172,22 +138,6 @@ function runStopUiVerification(root, uiFiles) {
 		}
 	}
 	return failures;
-}
-
-function emitDecision(engine, event, outcome) {
-	if (engine === "claude") {
-		if (outcome.block) console.error(outcome.reason);
-		else if (event === "SessionStart" && outcome.notice) console.log(outcome.notice);
-		process.exit(outcome.block ? 2 : 0);
-	}
-	const agyMap = {
-		SessionStart: outcome.notice
-			? { injectSteps: [{ systemMessage: { systemMessage: outcome.notice } }] }
-			: {},
-		PreToolUse: outcome.block ? { decision: "deny", reason: outcome.reason } : { decision: "allow" },
-		Stop: outcome.block ? { decision: "continue", reason: outcome.reason } : { decision: "" },
-	};
-	process.stdout.write(`${JSON.stringify(agyMap[event] ?? {})}\n`);
 }
 
 function isToolError(payload) {
@@ -241,7 +191,7 @@ function handleStop(engine, ctx, payload) {
 }
 
 function handleHookInvocation(engine, event, payload) {
-	const ctx = resolveWorktreeContext(payload.cwd);
+	const ctx = resolveWorktreeContext(payload.cwd, REPO_FALLBACK);
 	if (event === "SessionStart") {
 		const up = maybeAutoUpdate(false);
 		const notice = up.updated
@@ -262,7 +212,10 @@ function handleHookInvocation(engine, event, payload) {
 }
 
 function runCliCommand(values) {
-	const ctx = resolveWorktreeContext(typeof values.cwd === "string" ? values.cwd : process.cwd());
+	const ctx = resolveWorktreeContext(
+		typeof values.cwd === "string" ? values.cwd : process.cwd(),
+		REPO_FALLBACK,
+	);
 	if (values["auto-update"]) {
 		console.log(JSON.stringify(maybeAutoUpdate(Boolean(values.force))));
 		return true;
@@ -288,40 +241,10 @@ function runCliCommand(values) {
 	return false;
 }
 
-function readStdinPayload() {
-	if (process.stdin.isTTY) return {};
-	try {
-		const raw = readFileSync(0, "utf8").trim();
-		const parsed = raw ? JSON.parse(raw) : {};
-		return parsed && typeof parsed === "object" ? parsed : {};
-	} catch {
-		return {};
-	}
+if (isMainModule(import.meta.url)) {
+	dispatchHookMain(
+		{ "ack-trivial": { type: "string" }, record: { type: "string" } },
+		runCliCommand,
+		handleHookInvocation,
+	);
 }
-
-function main() {
-	const { values } = parseArgs({
-		strict: false,
-		options: {
-			"auto-update": { type: "boolean" },
-			force: { type: "boolean" },
-			"ack-trivial": { type: "string" },
-			record: { type: "string" },
-			status: { type: "boolean" },
-			cwd: { type: "string" },
-			engine: { type: "string" },
-			event: { type: "string" },
-		},
-	});
-	if (runCliCommand(values)) return;
-	const payload = readStdinPayload();
-	const engine =
-		typeof values.engine === "string" ? values.engine : payload.hook_event_name ? "claude" : "agy";
-	const event =
-		typeof values.event === "string"
-			? values.event
-			: (payload.hookEventName ?? payload.hook_event_name ?? "");
-	handleHookInvocation(engine, event, payload);
-}
-
-if (isMainModule(import.meta.url)) main();

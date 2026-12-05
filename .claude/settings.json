@@ -7,6 +7,11 @@
 						"type": "command",
 						"command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/modern-web-guidance-hook.mjs\" --engine claude --event SessionStart",
 						"timeout": 60
+					},
+					{
+						"type": "command",
+						"command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/anti-reinvent-hook.mjs\" --engine claude --event SessionStart",
+						"timeout": 60
 					}
 				]
 			}
@@ -18,6 +23,11 @@
 					{
 						"type": "command",
 						"command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/modern-web-guidance-hook.mjs\" --engine claude --event PreToolUse",
+						"timeout": 10
+					},
+					{
+						"type": "command",
+						"command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/anti-reinvent-hook.mjs\" --engine claude --event PreToolUse",
 						"timeout": 10
 					}
 				]
@@ -42,6 +52,11 @@
 						"type": "command",
 						"command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/modern-web-guidance-hook.mjs\" --engine claude --event Stop",
 						"timeout": 180
+					},
+					{
+						"type": "command",
+						"command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/anti-reinvent-hook.mjs\" --engine claude --event Stop",
+						"timeout": 120
 					},
 					{
 						"type": "command",
