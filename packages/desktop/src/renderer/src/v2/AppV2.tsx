@@ -38,6 +38,7 @@ import "./v2.css";
 import "./popups.css";
 import "./sidebar.css";
 import "./mobile/mobile.css";
+import "./mobile/mobile-pages.css";
 
 /** 主区：按侧栏目的地显示对应积木。 */
 function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
