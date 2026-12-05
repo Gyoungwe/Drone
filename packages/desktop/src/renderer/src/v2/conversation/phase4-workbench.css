@@ -1,0 +1,357 @@
+/* Phase 4 桌面端科研工作台富界面样式（全部走语义 Token，自动适配亮暗主题，零浮动遮罩） */
+
+/* 1. 实验与统计方案审批卡（container-type: inline-size + @container） */
+.v2-study-card {
+	container-type: inline-size;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 14px 16px;
+	border: 1px solid var(--color-border-strong);
+	border-radius: 12px;
+	background: var(--color-surface);
+}
+.v2-study-head,
+.v2-study-title-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 10px;
+}
+.v2-study-head {
+	justify-content: space-between;
+}
+.v2-study-title {
+	margin: 0;
+	font-size: 14px;
+	font-weight: 600;
+	color: var(--color-ink);
+}
+.v2-study-badge {
+	padding: 1px 7px;
+	border: 1px solid var(--color-border);
+	border-radius: 999px;
+	font-size: 11px;
+	color: var(--color-ink-dim);
+}
+.v2-study-hash {
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	color: var(--color-ink-faint);
+}
+.v2-study-grid {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 8px 16px;
+	margin: 0;
+	padding: 10px 0;
+	border-block: 1px solid var(--color-border);
+	font-size: 12px;
+}
+@container (min-width: 440px) {
+	.v2-study-grid {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+.v2-study-grid dt {
+	font-size: 11px;
+	color: var(--color-ink-faint);
+}
+.v2-study-grid dd {
+	margin: 2px 0 0;
+	color: var(--color-ink-2);
+	overflow-wrap: anywhere;
+}
+.v2-study-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+.v2-study-chip {
+	padding: 1px 7px;
+	border: 1px solid var(--color-border);
+	border-radius: 999px;
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	color: var(--color-ink-2);
+}
+.v2-study-chip.is-warn {
+	border-color: var(--color-warn-border, var(--color-warn));
+	color: var(--color-warn);
+}
+.v2-study-warn {
+	margin: 0;
+	padding: 6px 10px;
+	border: 1px solid var(--color-warn-border, var(--color-warn));
+	border-radius: 8px;
+	background: var(--color-warn-bg);
+	font-size: 12px;
+	color: var(--color-warn);
+}
+.v2-study-disclosure {
+	font-size: 12px;
+	color: var(--color-ink-2);
+}
+.v2-study-disclosure > summary {
+	cursor: pointer;
+	color: var(--color-ink-dim);
+	user-select: none;
+}
+.v2-study-disclosure-body {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin-top: 6px;
+	padding-left: 10px;
+	border-left: 1px solid var(--color-border);
+	font-size: 11.5px;
+}
+.v2-study-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 8px;
+}
+.v2-study-btn {
+	padding: 5px 12px;
+	border: 1px solid var(--color-border-strong);
+	border-radius: 8px;
+	background: transparent;
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--color-ink-2);
+	cursor: pointer;
+}
+.v2-study-btn:hover:not(:disabled) {
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+.v2-study-btn.is-primary {
+	border-color: var(--color-ink);
+	background: var(--color-ink);
+	color: var(--color-on-ink, var(--color-canvas));
+}
+.v2-study-btn.is-primary:hover:not(:disabled) {
+	opacity: 0.9;
+}
+.v2-study-btn:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+.v2-study-link {
+	padding: 0;
+	border: 0;
+	background: transparent;
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
+	font-size: 11px;
+	color: var(--color-accent);
+	cursor: pointer;
+	text-align: left;
+}
+.v2-study-link:hover {
+	text-decoration: underline;
+}
+
+/* 2. 四位一体证据溯源核查台 */
+.v2-prov {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+}
+.v2-prov-filter {
+	inline-size: 100%;
+	padding: 5px 8px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: var(--color-canvas);
+	font-size: 11.5px;
+	color: var(--color-ink);
+}
+.v2-prov-card {
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-canvas);
+}
+.v2-prov-summary {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	padding: 8px 10px;
+	cursor: pointer;
+	list-style: none;
+}
+.v2-prov-summary::-webkit-details-marker {
+	display: none;
+}
+.v2-prov-claim-text {
+	font-size: 12px;
+	font-weight: 500;
+	line-height: 17px;
+	color: var(--color-ink);
+}
+.v2-prov-meta-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
+	font-size: 10.5px;
+	font-variant-numeric: tabular-nums;
+	color: var(--color-ink-faint);
+}
+.v2-prov-tiers {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	margin: 0 10px 10px 14px;
+	padding: 8px 0 0 10px;
+	border-top: 1px solid var(--color-border);
+	border-left: 1px solid var(--color-border-strong);
+}
+.v2-prov-tier {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	font-size: 11.5px;
+	color: var(--color-ink-2);
+}
+.v2-prov-tier-label {
+	font-size: 10.5px;
+	font-weight: 600;
+	color: var(--color-ink-faint);
+}
+.v2-prov-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 2px;
+}
+.v2-prov-chip-btn {
+	padding: 2px 7px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: transparent;
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
+	font-size: 10.5px;
+	color: var(--color-ink-2);
+	cursor: pointer;
+}
+.v2-prov-chip-btn:hover {
+	border-color: var(--color-border-strong);
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+.v2-prov-excerpt {
+	margin: 2px 0 0;
+	padding-left: 8px;
+	border-left: 2px solid var(--color-border);
+	font-size: 11px;
+	line-height: 16px;
+	color: var(--color-ink-dim);
+}
+
+/* 3. 上下文六项占比与课题预算护栏条 */
+.v2-ctx-buckets {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 4px 10px;
+	padding: 0 var(--space-2) var(--space-2);
+	border-bottom: 1px solid var(--color-border);
+	font-size: 11px;
+}
+.v2-ctx-bucket-item {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	color: var(--color-ink-dim);
+}
+.v2-budget-bar {
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+	padding: 6px var(--space-2) var(--space-2);
+	border-bottom: 1px solid var(--color-border);
+	font-size: 11.5px;
+}
+.v2-budget-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	color: var(--color-ink-2);
+	font-variant-numeric: tabular-nums;
+}
+.v2-budget-badge {
+	padding: 1px 6px;
+	border: 1px solid var(--color-border);
+	border-radius: 999px;
+	font-size: 10.5px;
+	color: var(--color-ink-dim);
+}
+.v2-budget-bar.is-warn .v2-budget-badge {
+	border-color: var(--color-warn-border, var(--color-warn));
+	color: var(--color-warn);
+}
+.v2-budget-bar.is-paused .v2-budget-badge {
+	border-color: var(--color-danger, var(--color-warn));
+	color: var(--color-danger, var(--color-warn));
+}
+.v2-budget-meter {
+	inline-size: 100%;
+	block-size: 6px;
+	appearance: none;
+	border-radius: 3px;
+	overflow: hidden;
+}
+.v2-budget-meter::-webkit-meter-bar {
+	background: var(--color-hover);
+	border-radius: 3px;
+}
+.v2-budget-meter::-webkit-meter-optimum-value {
+	background: var(--color-stream-mid);
+}
+.v2-budget-meter::-webkit-meter-suboptimum-value {
+	background: var(--color-stream-head);
+}
+.v2-budget-meter::-webkit-meter-even-less-good-value {
+	background: var(--color-danger, var(--color-warn));
+}
+.v2-budget-hint {
+	margin: 0;
+	font-size: 11px;
+	color: var(--color-ink-dim);
+}
+
+/* 4. 生物安全误拒答一键切模提示条 */
+.v2-biosafety-banner {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 12px;
+	margin-top: 8px;
+	padding: 9px 12px;
+	border: 1px solid var(--color-warn-border, var(--color-border-strong));
+	border-radius: 10px;
+	background: var(--color-warn-bg, var(--color-surface));
+	font-size: 12px;
+	color: var(--color-ink-2);
+}
+.v2-biosafety-copy {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-inline-size: 0;
+	flex: 1 1 220px;
+}
+.v2-biosafety-title {
+	font-weight: 600;
+	color: var(--color-ink);
+}
+.v2-biosafety-meta {
+	font-size: 11px;
+	color: var(--color-ink-dim);
+}

@@ -5,6 +5,7 @@ import { useSessionsStore } from "../../stores/sessions";
 import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
 import { ChainTrajectorySection } from "./ChainTrajectorySection";
+import { ClaimEvidenceInspector, useProvenanceChains } from "./ClaimEvidenceInspector";
 import { ContextView } from "./ContextView";
 import { extractChainNodesFromRuns } from "./chain-trajectory";
 import { TodoChecklist } from "./PaneProgress";
@@ -111,6 +112,7 @@ export function SyncPanel({ run = null }: SyncPanelProps) {
 	const t = useT();
 	const ctx = usePaneContext();
 	const chainNodes = useSessionChainNodes(run);
+	const provenanceChains = useProvenanceChains();
 	const folders = useMemo(() => outputFolders(ctx.deliveries, ctx.cwd), [ctx.deliveries, ctx.cwd]);
 	const turnArtifacts = run?.artifacts.length ? run.artifacts : ctx.deliveries;
 
@@ -132,6 +134,20 @@ export function SyncPanel({ run = null }: SyncPanelProps) {
 			)}
 			<Fold title={t("message.v2.panel.folders")} testId="v2-pane-folders">
 				<FoldersTree cwd={ctx.cwd} folders={folders} />
+			</Fold>
+			<Fold
+				title={t("message.v2.phase4.provenance.title")}
+				tool={
+					provenanceChains.length > 0 ? (
+						<span className="v2-art-count">
+							{t("message.v2.phase4.provenance.count", { count: provenanceChains.length })}
+						</span>
+					) : undefined
+				}
+				testId="v2-pane-provenance"
+				defaultOpen={provenanceChains.length > 0}
+			>
+				<ClaimEvidenceInspector chains={provenanceChains} />
 			</Fold>
 			<Fold title={t("message.v2.panel.context")} testId="v2-pane-context">
 				<ContextView />

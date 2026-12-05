@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import { clampThinkingLevel, THINKING_LEVELS } from "../../lib/thinking";
 import { useSessionsStore } from "../../stores/sessions";
+import { MODEL_PICKER_FOCUS_EVENT } from "../../v2/conversation/BiosafetyFallbackBanner";
 import { ChevronDownIcon, WarningIcon } from "../icons";
 import { ModelPicker } from "./ModelPicker";
 import { PermissionPicker } from "./PermissionPicker";
@@ -32,6 +33,25 @@ function RunConfigMenu({ menuId, openDown }: { menuId: string; openDown: boolean
 	);
 }
 
+function useModelPickerFocus(
+	ref: React.RefObject<HTMLDivElement | null>,
+	triggerRef: React.RefObject<HTMLButtonElement | null>,
+	setOpenDown: (v: boolean) => void,
+	setOpen: (v: boolean) => void,
+) {
+	useEffect(() => {
+		const onFocusPicker = () => {
+			if (ref.current) {
+				setOpenDown(window.innerHeight - ref.current.getBoundingClientRect().bottom >= 210);
+			}
+			setOpen(true);
+			triggerRef.current?.focus();
+		};
+		window.addEventListener(MODEL_PICKER_FOCUS_EVENT, onFocusPicker);
+		return () => window.removeEventListener(MODEL_PICKER_FOCUS_EVENT, onFocusPicker);
+	}, [ref, triggerRef, setOpenDown, setOpen]);
+}
+
 /**
  * 合并的「模型 · 强度」按钮（ClawsGO 式）：底栏只占一个 pill，点开是菜单，
  * 每行向右展开原有的选择列表（ModelPicker / ThinkingPicker 的 row 变体，逻辑不复制）。
@@ -41,6 +61,7 @@ export function RunConfigPicker() {
 	const [open, setOpen] = useState(false);
 	const [openDown, setOpenDown] = useState(false);
 	const ref = useRef<HTMLDivElement>(null);
+	const triggerRef = useRef<HTMLButtonElement>(null);
 	const menuId = useId();
 	const models = useSessionsStore((s) => s.models);
 	const currentModel = useSessionsStore((s) => s.currentModel);
@@ -63,6 +84,8 @@ export function RunConfigPicker() {
 			window.removeEventListener("keydown", onKeyDown);
 		};
 	}, [open]);
+
+	useModelPickerFocus(ref, triggerRef, setOpenDown, setOpen);
 
 	const effective = activeSession?.model ?? currentModel;
 	const model = effective
@@ -89,6 +112,7 @@ export function RunConfigPicker() {
 	return (
 		<div ref={ref} className="relative flex min-w-0 items-center gap-1" data-testid="run-config-picker">
 			<button
+				ref={triggerRef}
 				type="button"
 				className="flex max-w-[260px] items-center gap-2 rounded-lg px-2 py-1 text-xs text-ink-dim transition-colors hover:bg-hover hover:text-ink"
 				onClick={toggle}

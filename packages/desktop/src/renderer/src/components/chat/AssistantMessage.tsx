@@ -6,6 +6,7 @@ import { useSessionsStore } from "../../stores/sessions";
 import type { UIToolCall } from "../../stores/transcript";
 import { resolveSessionBot } from "../../v2/bot-session";
 import { BotProposalCard } from "../../v2/conversation/BotProposalCard";
+import { extractStudyPlansFromTools, StudyPlanGateCard } from "../../v2/conversation/StudyPlanGateCard";
 import { BotAvatar, resolveBotAvatar } from "../bots/BotAvatar";
 import { Markdown } from "./Markdown";
 import { MetaGroup, type MetaItem } from "./MetaGroup";
@@ -60,6 +61,7 @@ export function AssistantMessage({
 		.filter((tool) => tool.name === "bot_propose")
 		.map((tool) => parseBotProposalDetails(tool.details))
 		.filter((item): item is NonNullable<typeof item> => item !== null);
+	const studyPlans = extractStudyPlansFromTools(tools);
 	return (
 		<div className="flex flex-col gap-2">
 			<div
@@ -94,6 +96,9 @@ export function AssistantMessage({
 			{items.length > 0 && <MetaGroup items={items} working={Boolean(streaming) && !text} />}
 			{proposals.map((proposal) => (
 				<BotProposalCard key={`${proposal.draft.id}:${proposal.targetPath}`} details={proposal} />
+			))}
+			{studyPlans.map((plan) => (
+				<StudyPlanGateCard key={`${plan.hypothesisId}:${plan.planSha256}`} details={plan} />
 			))}
 			{text && <Markdown text={text} streaming={streaming} />}
 			{streaming && !text && !thinking && tools.length === 0 && (

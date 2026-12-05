@@ -1,4 +1,5 @@
 import { zhContextView } from "./context-view.zh";
+import { zhPhase4Workbench } from "./phase4-workbench.zh";
 
 export const zhMessage = {
 	copy: "复制",
@@ -199,6 +200,7 @@ export const zhMessage = {
 			collab: { pending: "正在协同与撰写", done: "协同完成" },
 			deliver: { pending: "正在整理交付", done: "成果已交付" },
 		},
+		phase4: zhPhase4Workbench,
 	},
 	contextEvaporated: "已精简 {count} 条旧工具结果",
 };
