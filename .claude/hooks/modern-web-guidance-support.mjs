@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
 
@@ -18,8 +18,15 @@ export function hookEnv() {
 	return {
 		...process.env,
 		DISABLE_TELEMETRY: "1",
-		PATH: curPath.includes(localBin) ? curPath : `${localBin}:${curPath}`,
+		PATH: curPath.includes(localBin) ? curPath : `${localBin}${delimiter}${curPath}`,
 	};
+}
+
+export function spawnTool(defaultBin, scriptEnvVar, args, opts) {
+	const scriptPath = (opts?.env?.[scriptEnvVar] ?? process.env[scriptEnvVar] ?? "").trim();
+	return scriptPath
+		? spawnSync(process.execPath, [scriptPath, ...args], opts)
+		: spawnSync(defaultBin, args, opts);
 }
 
 export function stateRoot() {
@@ -144,7 +151,11 @@ export function extractMwgInvocations(commandLine) {
 }
 
 function localCliVersion(env) {
-	const res = spawnSync("modern-web-guidance", ["--version"], { env, encoding: "utf8", timeout: 3000 });
+	const res = spawnTool("modern-web-guidance", "DRONE_MWG_BIN_SCRIPT", ["--version"], {
+		env,
+		encoding: "utf8",
+		timeout: 3000,
+	});
 	return res.status === 0 ? res.stdout.trim() : null;
 }
 
@@ -265,7 +276,7 @@ export function listChangedRepoFiles(root) {
 export function runLegacyScan(root, uiFiles, env) {
 	const findings = [];
 	for (const relPath of uiFiles) {
-		const res = spawnSync("modern-web-guidance", ["legacy-scan", relPath, "--json"], {
+		const res = spawnTool("modern-web-guidance", "DRONE_MWG_BIN_SCRIPT", ["legacy-scan", relPath, "--json"], {
 			cwd: root,
 			env,
 			encoding: "utf8",

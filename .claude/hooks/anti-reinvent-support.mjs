@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import {
 	hookEnv,
 	readJsonSafe,
+	spawnTool,
 	stateRoot,
 	TWELVE_HOURS_MS,
 	writeJsonSafe,
@@ -241,7 +242,7 @@ function resolveConfig(root, filename) {
 
 export function runOxlintCheck(root, files, env) {
 	const cfg = resolveConfig(root, ".oxlintrc.json");
-	const res = spawnSync("oxlint", ["-c", cfg, "--deny-warnings", ...files], {
+	const res = spawnTool("oxlint", "DRONE_OXLINT_BIN_SCRIPT", ["-c", cfg, "--deny-warnings", ...files], {
 		cwd: root,
 		env,
 		encoding: "utf8",
@@ -292,8 +293,9 @@ export function runJscpdCheck(root, files, env) {
 	const outDir = mkdtempSync(join(tmpdir(), "drone-jscpd-"));
 	try {
 		const absFiles = files.map((f) => resolve(root, f));
-		const res = spawnSync(
+		const res = spawnTool(
 			"jscpd",
+			"DRONE_JSCPD_BIN_SCRIPT",
 			["--config", cfg, "--output", outDir, "--reporters", "json", "--silent", ...absFiles],
 			{ cwd: root, env, encoding: "utf8", timeout: 30000 },
 		);

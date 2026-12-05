@@ -9,12 +9,105 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const MWG_HOOK = join(REPO_ROOT, ".claude/hooks/modern-web-guidance-hook.mjs");
 const ANTI_HOOK = join(REPO_ROOT, ".claude/hooks/anti-reinvent-hook.mjs");
 
+const MWG_STUB_SRC = [
+	'import { readFileSync } from "node:fs";',
+	'import { resolve } from "node:path";',
+	"const [sub, relPath] = process.argv.slice(2);",
+	'if (sub === "--version") { process.stdout.write("1.0.0-stub\\n"); process.exit(0); }',
+	'if (sub !== "legacy-scan" || !relPath) { process.stdout.write(\'{"totalFindings":0,"guides":[]}\\n\'); process.exit(0); }',
+	'const src = readFileSync(resolve(process.cwd(), relPath), "utf8");',
+	'const hit = src.includes("onKeyDown") && src.includes("Enter") && !src.includes("isComposing");',
+	'const out = hit ? { totalFindings: 1, guides: [{ guideId: "ime-safe-enter-submit", retrieveCommand: "modern-web-guidance retrieve ime-safe-enter-submit", rules: [{ ruleId: "enter-composing", findings: [{ line: 1, message: "Guard Enter with isComposing" }] }] }] } : { totalFindings: 0, guides: [] };',
+	'process.stdout.write(JSON.stringify(out) + "\\n");',
+].join("\n");
+
+const OXLINT_STUB_SRC = [
+	'import { readFileSync } from "node:fs";',
+	'import { resolve } from "node:path";',
+	"const args = process.argv.slice(2);",
+	"const files = [];",
+	"for (let i = 0; i < args.length; i++) {",
+	'  if (args[i] === "-c") { i++; continue; }',
+	'  if (!args[i].startsWith("-")) files.push(args[i]);',
+	"}",
+	"for (const file of files) {",
+	'  const src = readFileSync(resolve(process.cwd(), file), "utf8");',
+	'  if (src.includes("new Date().getTime()")) {',
+	'    process.stdout.write(file + ": unicorn(prefer-date-now): Use Date.now()\\n");',
+	"    process.exit(1);",
+	"  }",
+	"}",
+].join("\n");
+
+const JSCPD_STUB_SRC = [
+	'import { readFileSync, writeFileSync } from "node:fs";',
+	'import { join } from "node:path";',
+	"const args = process.argv.slice(2);",
+	'let outDir = "";',
+	"const files = [];",
+	"for (let i = 0; i < args.length; i++) {",
+	'  if (args[i] === "--output") { outDir = args[++i] ?? ""; continue; }',
+	'  if (args[i] === "--config" || args[i] === "--reporters") { i++; continue; }',
+	'  if (!args[i].startsWith("-")) files.push(args[i]);',
+	"}",
+	"const seen = new Map();",
+	"let dup = null;",
+	"for (const file of files) {",
+	'  const text = readFileSync(file, "utf8");',
+	'  const lines = text.split("\\n").length;',
+	"  if (lines < 25) continue;",
+	"  const prev = seen.get(text);",
+	"  if (prev) { dup = { firstFile: { name: prev, start: 1, end: lines }, secondFile: { name: file, start: 1, end: lines }, lines, tokens: 120 }; break; }",
+	"  seen.set(text, file);",
+	"}",
+	"const report = dup ? { statistics: { total: { clones: 1 } }, duplicates: [dup] } : { statistics: { total: { clones: 0 } }, duplicates: [] };",
+	'writeFileSync(join(outDir, "jscpd-report.json"), JSON.stringify(report), "utf8");',
+].join("\n");
+
 const tempDirs: string[] = [];
 
 function makeTempDir(prefix: string): string {
 	const dir = mkdtempSync(join(tmpdir(), prefix));
 	tempDirs.push(dir);
 	return dir;
+}
+
+function createHermeticEnv(): Record<string, string> {
+	const stubDir = makeTempDir("drone-guard-stubs-");
+	const emptyHome = makeTempDir("drone-guard-home-");
+	const manifestsDir = join(stubDir, "manifests");
+	mkdirSync(manifestsDir, { recursive: true });
+	const mwgStub = join(stubDir, "mwg-stub.mjs");
+	const oxlintStub = join(stubDir, "oxlint-stub.mjs");
+	const jscpdStub = join(stubDir, "jscpd-stub.mjs");
+	writeFileSync(mwgStub, `${MWG_STUB_SRC}\n`, "utf8");
+	writeFileSync(oxlintStub, `${OXLINT_STUB_SRC}\n`, "utf8");
+	writeFileSync(jscpdStub, `${JSCPD_STUB_SRC}\n`, "utf8");
+	writeFileSync(
+		join(manifestsDir, "native.json"),
+		JSON.stringify({
+			mappings: { "node-fetch": { replacements: ["fetch"] } },
+			replacements: { fetch: { id: "fetch", type: "native" } },
+		}),
+		"utf8",
+	);
+	writeFileSync(
+		join(manifestsDir, "micro-utilities.json"),
+		JSON.stringify({
+			mappings: { "is-odd": { replacements: ["is-odd-inline"] } },
+			replacements: {
+				"is-odd-inline": { id: "n % 2 !== 0", type: "simple", description: "Use modulo operator" },
+			},
+		}),
+		"utf8",
+	);
+	return {
+		HOME: emptyHome,
+		DRONE_E18E_MANIFEST_DIR: manifestsDir,
+		DRONE_MWG_BIN_SCRIPT: mwgStub,
+		DRONE_OXLINT_BIN_SCRIPT: oxlintStub,
+		DRONE_JSCPD_BIN_SCRIPT: jscpdStub,
+	};
 }
 
 function git(cwd: string, args: string[]): string {
@@ -60,6 +153,7 @@ function runHook(
 		input: opts.stdin ? JSON.stringify(opts.stdin) : undefined,
 		env: {
 			...process.env,
+			...createHermeticEnv(),
 			DRONE_MWG_STATE_DIR: opts.stateDir,
 			DRONE_MWG_SKIP_NETWORK: "1",
 			DRONE_MWG_SKIP_REPO_CHECKS: "1",
@@ -258,7 +352,13 @@ describe("anti-reinvent-hook missing binaries", () => {
 			cwd: repoDir,
 			stateDir,
 			stdin: { cwd: repoDir, hookEventName: "Stop", terminationReason: "NO_TOOL_CALL" },
-			extraEnv: { HOME: emptyHome, PATH: "/usr/bin:/bin" },
+			extraEnv: {
+				HOME: emptyHome,
+				PATH: "/usr/bin:/bin",
+				DRONE_MWG_BIN_SCRIPT: "",
+				DRONE_OXLINT_BIN_SCRIPT: "",
+				DRONE_JSCPD_BIN_SCRIPT: "",
+			},
 		});
 		expect(res.status).toBe(0);
 		expect(JSON.parse(res.stdout)).toEqual({ decision: "" });
