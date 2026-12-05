@@ -53,6 +53,19 @@ describe("parseMcpManifest", () => {
 			transport: "http",
 			url: "https://mcp.example.test/sse",
 		});
+		const withProtocol = parseMcpManifest(
+			JSON.stringify({
+				mcpServers: {
+					modern: { url: "https://mcp.example.test/v2", protocol: "2026-07-28" },
+				},
+			}),
+		);
+		expect(withProtocol).toEqual({
+			name: "modern",
+			transport: "http",
+			url: "https://mcp.example.test/v2",
+			protocol: "2026-07-28",
+		});
 	});
 
 	it("rejects credentials, ambiguity and unsafe values at the boundary", () => {
@@ -73,6 +86,9 @@ describe("parseMcpManifest", () => {
 		expect(() => parseMcpManifest(JSON.stringify({ name: "a", command: "x", cwd: "/" }))).toThrow(
 			/not supported/u,
 		);
+		expect(() =>
+			parseMcpManifest(JSON.stringify({ name: "a", url: "https://a.test", protocol: "2024-11-05" })),
+		).toThrow(/protocol/u);
 		expect(() => parseMcpManifest("not json")).toThrow(/valid JSON/u);
 	});
 });

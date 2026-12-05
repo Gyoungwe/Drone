@@ -1,5 +1,6 @@
 import type { zhSettings } from "./settings.zh";
 import { enSettingsConnections } from "./settings-connections.en";
+import { enSettingsV2About } from "./settings-v2-about.en";
 
 export const enSettings: typeof zhSettings = {
 	navGroup: { identity: "Identity", capability: "Capabilities", resource: "Resources", general: "General" },
@@ -325,6 +326,26 @@ export const enSettings: typeof zhSettings = {
 			saveAndTest: "Save and test",
 			test: "Test",
 			login: "Sign in",
+			relogin: "Sign in again",
+			reloginOrSwitch: "Sign in again / switch account",
+			loginWithOfficial: "Sign in with official account",
+			loginWithCloud: "Sign in with cloud account",
+			oauthSectionTitle: "Official account sign-in",
+			cloudAuthSectionTitle: "Cloud interactive authentication",
+			cloudAuthHint: "Supports interactive cloud sign-in (ADC / service account / credential chain)",
+			signedIn: "Signed in",
+			notSignedIn: "Not signed in",
+			pureOAuthNote: "This provider uses official subscription sign-in only; no API key is needed.",
+			orApiKeyDivider: "Or use an API key / custom compatible endpoint",
+			quickOAuthLabel: "Quick official sign-in (OAuth / subscription)",
+			quickLoginAria: "Sign in with {name}",
+			optgroupOAuth: "Official sign-in (OAuth / Cloud)",
+			optgroupApiKey: "API key providers",
+			copyCode: "Copy code",
+			copyUrl: "Copy link",
+			copied: "Copied",
+			openBrowser: "Open in browser",
+			manualCodePlaceholder: "Paste the callback URL or authorization code…",
 			add: "Add a provider…",
 			addCustom: "Custom compatible endpoint…",
 			edit: "Edit",
@@ -354,18 +375,7 @@ export const enSettings: typeof zhSettings = {
 			okReply: "Connected · {model} replied · {ms} ms",
 			failReason: "Connection failed: {error}",
 		},
-		about: {
-			description: "Version, built-in assistants and where your data goes",
-			group: "Version and privacy",
-			version: "Desktop version",
-			squadron: "Built-in insect squadron",
-			squadronHint:
-				"Bee (main) · Dragonfly (literature) · Beetle (analysis) · Mantis (review) · Ant (knowledge)",
-			privacy: "Local-first data",
-			privacyHint:
-				"Sessions, notes and knowledge indexes stay in your workspace; only requests you start go to the chosen model provider",
-			privacyBadge: "Local-first",
-		},
+		about: enSettingsV2About,
 	},
 	...enSettingsConnections,
 };

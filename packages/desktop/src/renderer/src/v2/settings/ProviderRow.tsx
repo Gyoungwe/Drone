@@ -1,11 +1,12 @@
 import type { ProviderInfo, ProviderTestResult } from "@drone/shared";
 import { ProviderVendorIcon } from "../../components/settings/providers/ProviderVendorIcon";
 import { type MessageKey, useT } from "../../i18n";
-import { useProviderLoginStore } from "../../stores/provider-login";
 import { useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
+import { startProviderLoginAndCheck } from "./ProviderAuthSection";
 import { type ChipTone, StatusChip, StreamBar } from "./parts";
 import { checkPhase, checkProvider, useProviderChecks } from "./provider-checks";
+import { supportsInteractiveLogin } from "./provider-editor";
 
 type T = ReturnType<typeof useT>;
 type TestState = ProviderTestResult | "testing" | undefined;
@@ -20,12 +21,10 @@ export function providerStatus(provider: ProviderInfo, test: TestState): { tone:
 		: { tone: "idle", key: "settings.v2.providers.off" };
 }
 
-/** 订阅登录（OAuth）走登录流程；其余在编辑弹窗里填端点与密钥 */
-const usesLogin = (p: ProviderInfo) => Boolean(p.oauth);
-
 function hintFor(provider: ProviderInfo, t: T): string {
 	if (provider.custom) return `${t("settings.v2.providers.customHint")} · ${provider.baseUrl ?? ""}`;
-	if (usesLogin(provider)) return provider.oauth?.loginLabel ?? t("settings.v2.providers.oauthHint");
+	if (provider.oauth) return provider.oauth.loginLabel ?? t("settings.v2.providers.oauthHint");
+	if (provider.apiKeyLogin) return t("settings.v2.providers.cloudAuthHint");
 	if (provider.baseUrl) return `${t("settings.v2.providers.relayHint")} · ${provider.baseUrl}`;
 	return t("settings.v2.providers.officialHint");
 }
@@ -69,7 +68,7 @@ function CheckLine({ provider, test, t }: { provider: ProviderInfo; test: TestSt
 	);
 }
 
-/** 一行提供商：厂商图标 + 名称 + 状态 / 进行态或完成态 / 测试 · 编辑（订阅型未登录时为登录） */
+/** 一行提供商：厂商图标 + 名称 + 状态与认证来源 / 进行态或完成态 / 登录·重登·测试·编辑 */
 export function ProviderRow({
 	provider,
 	onEdit,
@@ -79,11 +78,16 @@ export function ProviderRow({
 }) {
 	const t = useT();
 	const test = useSettingsStore((s) => s.testResults[provider.id]);
-	const startLogin = useProviderLoginStore((s) => s.startProviderLogin);
 	const status = providerStatus(provider, test);
+	const phase = checkPhase(test);
 	const fail = (error: unknown) =>
 		pushToast("error", "contextMenu.failed", error instanceof Error ? error.message : String(error));
-	const needsLogin = usesLogin(provider) && !provider.configured;
+	const canLogin = supportsInteractiveLogin(provider);
+	const needsLogin = canLogin && !provider.configured;
+	const showRelogin =
+		canLogin && provider.configured && (phase === "fail" || provider.authSource === "oauth");
+	const startLogin = () => void startProviderLoginAndCheck(provider).catch(fail);
+
 	return (
 		<div className="v2-set-row v2-prov-row" data-testid={`v2-provider-${provider.id}`}>
 			<span className="v2-prov-icon">
@@ -95,27 +99,43 @@ export function ProviderRow({
 					<span key={status.key} className={`v2-prov-chip is-${status.tone}`}>
 						<StatusChip tone={status.tone}>{t(status.key)}</StatusChip>
 					</span>
+					{provider.configured && provider.authLabel && (
+						<span className="v2-prov-auth-badge" data-testid={`v2-provider-auth-${provider.id}`}>
+							{provider.authLabel}
+						</span>
+					)}
 				</div>
 				<CheckLine provider={provider} test={test} t={t} />
 			</div>
 			<div className="v2-set-row-control">
 				{needsLogin ? (
-					<button type="button" className="v2-set-btn" onClick={() => void startLogin(provider).catch(fail)}>
+					<button type="button" className="v2-set-btn is-primary" onClick={startLogin}>
 						{t("settings.v2.providers.login")}
 					</button>
 				) : (
-					<button
-						type="button"
-						className="v2-set-btn"
-						disabled={test === "testing" || !provider.configured}
-						onClick={() => void checkProvider(provider.id).catch(fail)}
-					>
-						{t("settings.v2.providers.test")}
-					</button>
+					<>
+						{showRelogin && (
+							<button
+								type="button"
+								className={`v2-set-btn${phase === "fail" ? " is-primary" : ""}`}
+								onClick={startLogin}
+							>
+								{t("settings.v2.providers.relogin")}
+							</button>
+						)}
+						<button
+							type="button"
+							className="v2-set-btn"
+							disabled={test === "testing" || !provider.configured}
+							onClick={() => void checkProvider(provider.id).catch(fail)}
+						>
+							{t("settings.v2.providers.test")}
+						</button>
+					</>
 				)}
 				<button
 					type="button"
-					className={`v2-set-btn${checkPhase(test) === "fail" ? " is-primary" : ""}`}
+					className={`v2-set-btn${phase === "fail" && !showRelogin ? " is-primary" : ""}`}
 					onClick={() => onEdit(provider)}
 				>
 					{t("settings.v2.providers.edit")}

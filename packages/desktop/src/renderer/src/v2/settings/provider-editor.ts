@@ -72,3 +72,41 @@ export function toCustomInput(form: ProviderForm): CustomProviderInput {
 export function apiOptions(current: string): readonly string[] {
 	return (KNOWN_APIS as readonly string[]).includes(current) ? KNOWN_APIS : [current, ...KNOWN_APIS];
 }
+
+/** 支持交互式登录（官方 OAuth 订阅或云账号交互认证；自定义兼容端点除外） */
+export function supportsInteractiveLogin(provider: ProviderInfo | null | undefined): boolean {
+	return Boolean(provider && !provider.custom && (provider.oauth || provider.apiKeyLogin));
+}
+
+/** 纯 OAuth 订阅提供商（无 API Key 接入模式，不强迫填写 API Key） */
+const PURE_OAUTH_PROVIDER_IDS: ReadonlySet<string> = new Set(["openai-codex", "github-copilot"]);
+
+export function isPureOAuthProvider(provider: ProviderInfo | null | undefined): boolean {
+	if (!provider || provider.custom) return false;
+	return Boolean(provider.oauth) && PURE_OAUTH_PROVIDER_IDS.has(provider.id);
+}
+
+/** 快捷登录栏与下拉分组排序权重：常用官方 OAuth 与云认证置顶 */
+const QUICK_OAUTH_ORDER: Readonly<Record<string, number>> = {
+	"antigravity-acp": 0,
+	anthropic: 1,
+	openai: 2,
+	"openai-codex": 3,
+	"github-copilot": 4,
+	openrouter: 5,
+	"kimi-coding": 6,
+	xai: 7,
+	meta: 8,
+	radius: 9,
+	"google-vertex": 10,
+	"amazon-bedrock": 11,
+};
+
+export function sortLoginProviders(providers: readonly ProviderInfo[]): ProviderInfo[] {
+	return [...providers].sort((a, b) => {
+		const rankA = QUICK_OAUTH_ORDER[a.id] ?? 99;
+		const rankB = QUICK_OAUTH_ORDER[b.id] ?? 99;
+		if (rankA !== rankB) return rankA - rankB;
+		return a.name.localeCompare(b.name);
+	});
+}

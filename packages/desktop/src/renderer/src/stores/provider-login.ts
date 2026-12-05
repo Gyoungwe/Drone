@@ -26,11 +26,22 @@ export interface LoginFlowState {
 	error?: string;
 }
 
+/** 校验外链协议仅允许 http: / https:（阻止 javascript: / file: / data: 等注入） */
+export function isSafeHttpUrl(raw: string | undefined): boolean {
+	if (!raw) return false;
+	try {
+		const parsed = new URL(raw);
+		return parsed.protocol === "https:" || parsed.protocol === "http:";
+	} catch {
+		return false;
+	}
+}
+
 interface ProviderLoginStore {
 	/** 进行中的订阅登录流程（同一时刻一个；null = 无） */
 	login: LoginFlowState | null;
-	/** 启动 provider 交互登录（OAuth / api_key）；事件驱动 login 状态机，结束自动收尾 */
-	startProviderLogin: (provider: ProviderInfo) => Promise<void>;
+	/** 启动 provider 交互登录（OAuth / api_key）；事件驱动 login 状态机，结束返回是否登录成功 */
+	startProviderLogin: (provider: ProviderInfo) => Promise<boolean>;
 	/** 应答登录中的输入/选择提示 */
 	respondLoginPrompt: (value: string) => void;
 	/** 取消进行中的登录（invoke 收尾时统一清空状态） */
@@ -43,7 +54,7 @@ export const useProviderLoginStore = create<ProviderLoginStore>((set, get) => ({
 	login: null,
 
 	startProviderLogin: async (provider) => {
-		if (get().login) return;
+		if (get().login) return false;
 		const loginId = `login-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 		set({
 			login: {
@@ -73,7 +84,7 @@ export const useProviderLoginStore = create<ProviderLoginStore>((set, get) => ({
 			const event = payload.event;
 			if (event.type === "auth_url") {
 				set({ login: { ...state, authUrl: { url: event.url, instructions: event.instructions } } });
-				if (!browserOpened) {
+				if (!browserOpened && isSafeHttpUrl(event.url)) {
 					browserOpened = true;
 					void getPi().openExternal(event.url);
 				}
@@ -97,24 +108,27 @@ export const useProviderLoginStore = create<ProviderLoginStore>((set, get) => ({
 		try {
 			const result = await getPi().startProviderLogin(loginId, provider.id);
 			if (result.ok) {
-				set({ login: null });
+				if (get().login?.loginId === loginId) set({ login: null });
 				// 凭证已持久化并同步运行时：刷新 provider 徽章 + 模型选择器
 				await useSettingsStore.getState().refresh();
 				await useSessionsStore.getState().loadModels();
-			} else if (result.cancelled) {
-				set({ login: null });
-			} else {
-				const state = get().login;
-				if (state) {
-					set({
-						login: { ...state, pendingPrompt: undefined, error: result.error ?? "unknown error" },
-					});
-				}
+				return true;
 			}
-		} catch (error) {
-			// invoke 层错误（并发守卫等）：保留对话框展示
+			if (result.cancelled) {
+				if (get().login?.loginId === loginId) set({ login: null });
+				return false;
+			}
 			const state = get().login;
-			if (state) {
+			if (state?.loginId === loginId) {
+				set({
+					login: { ...state, pendingPrompt: undefined, error: result.error ?? "unknown error" },
+				});
+			}
+			return false;
+		} catch (error) {
+			// invoke 层错误（并发守卫等）：仅在当前仍归属本次 loginId 时保留对话框展示
+			const state = get().login;
+			if (state?.loginId === loginId) {
 				set({
 					login: {
 						...state,
@@ -123,6 +137,7 @@ export const useProviderLoginStore = create<ProviderLoginStore>((set, get) => ({
 					},
 				});
 			}
+			return false;
 		} finally {
 			unsubscribe();
 		}
@@ -134,16 +149,17 @@ export const useProviderLoginStore = create<ProviderLoginStore>((set, get) => ({
 	respondLoginPrompt: async (value) => {
 		const state = get().login;
 		if (!state?.pendingPrompt) return;
+		const { loginId } = state;
 		const { promptId } = state.pendingPrompt;
 		try {
-			await getPi().respondProviderLogin(state.loginId, promptId, value);
+			await getPi().respondProviderLogin(loginId, promptId, value);
 			set((s) => {
-				if (!s.login?.pendingPrompt || s.login.pendingPrompt.promptId !== promptId) return {};
+				if (s.login?.loginId !== loginId || s.login.pendingPrompt?.promptId !== promptId) return {};
 				return { login: { ...s.login, pendingPrompt: undefined } };
 			});
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
-			set((s) => (s.login ? { login: { ...s.login, error: message } } : {}));
+			set((s) => (s.login?.loginId === loginId ? { login: { ...s.login, error: message } } : {}));
 		}
 	},
 

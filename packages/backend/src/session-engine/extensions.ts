@@ -40,6 +40,7 @@ import type { AskGate } from "../session/ask-gate";
 import type { ContextInjections } from "../session/context-injections";
 import type { SessionTraces } from "../session/traces";
 import { bindToolManifestEvents } from "../tools/manifest";
+import { createAntigravityAcpExtensionFactory } from "./antigravity-acp";
 import { makeMemoryExtension, SUMMARY_SYSTEM_PROMPT } from "./harness/memory";
 import { summaryModel } from "./summary-model";
 
@@ -186,7 +187,7 @@ export function buildSessionExtensionFactories(
 	modeRef?: PermissionModeRef,
 ): InlineExtension[] {
 	const harness = resolveSessionHarnessUnits(deps);
-	const factories: InlineExtension[] = [];
+	const factories: InlineExtension[] = [createAntigravityAcpExtensionFactory()];
 	const permission =
 		deps.permissionGates !== false && deps.permissionExtension !== false
 			? makePermissionGateExtensions(getAgentDir(), {

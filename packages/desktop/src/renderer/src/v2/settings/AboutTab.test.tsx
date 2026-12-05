@@ -1,0 +1,173 @@
+// @vitest-environment jsdom
+import type { AntigravityUpdateResult, AppInfo, RuntimeEnvironmentStatus } from "@drone/shared";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useI18nStore } from "../../i18n";
+import { useUpdateStore } from "../../stores/update";
+import { AboutTab } from "./AboutTab";
+
+vi.stubGlobal("React", React);
+
+const piMock = vi.hoisted(() => ({
+	getAppInfo: vi.fn<() => Promise<AppInfo>>(),
+	getRuntimeEnvironmentStatus: vi.fn<() => Promise<RuntimeEnvironmentStatus>>(),
+	updateAntigravityRuntime: vi.fn<() => Promise<AntigravityUpdateResult>>(),
+	openExternal: vi.fn<(url: string) => Promise<void>>(),
+}));
+
+vi.mock("../../api", () => ({
+	getPi: () => piMock,
+}));
+
+const sampleAppInfo: AppInfo = {
+	name: "Drone",
+	version: "0.35.0",
+	electron: "43.3.0",
+	chrome: "150.0.0",
+	node: "22.23.0",
+	platform: "darwin",
+	arch: "arm64",
+	repoUrl: "https://github.com/Gyoungwe/Drone",
+};
+
+const sampleEnv: RuntimeEnvironmentStatus = {
+	piSdkVersion: "1.8.0",
+	piCliVersion: "1.8.0",
+	antigravity: {
+		installed: true,
+		source: "agy-cli",
+		version: "1.5.23",
+		loggedIn: true,
+		account: "wimerdebrie@gmail.com",
+		authMode: "local-cli",
+	},
+};
+
+beforeEach(() => {
+	useI18nStore.setState({ language: "zh" });
+	useUpdateStore.setState({ state: null });
+	piMock.getAppInfo.mockReset().mockResolvedValue(sampleAppInfo);
+	piMock.getRuntimeEnvironmentStatus.mockReset().mockResolvedValue(sampleEnv);
+	piMock.updateAntigravityRuntime.mockReset();
+	piMock.openExternal.mockReset().mockResolvedValue(undefined);
+});
+
+afterEach(() => {
+	cleanup();
+});
+
+describe("V2 AboutTab", () => {
+	it("shows Pi SDK 1.8.0 + local CLI and local agy 1.5.23 with signed-in Google account", async () => {
+		render(<AboutTab />);
+
+		await waitFor(() => {
+			expect(screen.getByTestId("v2-about-pi-kernel").textContent).toContain("Pi SDK 1.8.0");
+		});
+		const piRow = screen.getByTestId("v2-about-pi-kernel");
+		expect(piRow.textContent).toContain("本机 CLI 1.8.0");
+		expect(piRow.textContent).toContain("SDK v1.8.0");
+
+		const agyRow = screen.getByTestId("v2-about-antigravity");
+		expect(agyRow.textContent).toContain("agy 1.5.23");
+		expect(agyRow.textContent).toContain("已登录 wimerdebrie@gmail.com");
+	});
+
+	it("runs manual update and refreshes runtime status on success", async () => {
+		piMock.updateAntigravityRuntime.mockResolvedValue({
+			ok: true,
+			updated: true,
+			version: "1.5.24",
+			message: "已更新至 agy 1.5.24",
+		});
+		piMock.getRuntimeEnvironmentStatus.mockResolvedValueOnce(sampleEnv).mockResolvedValueOnce({
+			...sampleEnv,
+			antigravity: { ...sampleEnv.antigravity, version: "1.5.24" },
+		});
+
+		render(<AboutTab />);
+		await waitFor(() => {
+			expect(screen.getByTestId("v2-about-antigravity").textContent).toContain("agy 1.5.23");
+		});
+
+		fireEvent.click(screen.getByRole("button", { name: "检查并更新" }));
+
+		await waitFor(() => {
+			expect(screen.getByRole("status").textContent).toBe("已更新至 agy 1.5.24");
+		});
+		expect(piMock.updateAntigravityRuntime).toHaveBeenCalledTimes(1);
+		expect(piMock.getRuntimeEnvironmentStatus).toHaveBeenCalledTimes(2);
+		expect(screen.getByTestId("v2-about-antigravity").textContent).toContain("agy 1.5.24");
+	});
+
+	it("shows website download button when self-update returns downloadUrl", async () => {
+		const downloadUrl = "https://antigravity.google/download";
+		piMock.updateAntigravityRuntime.mockResolvedValue({
+			ok: false,
+			updated: false,
+			version: "1.5.23",
+			message: "当前安装渠道需从官网安装包更新",
+			downloadUrl,
+		});
+
+		render(<AboutTab />);
+		await waitFor(() => {
+			expect(screen.getByTestId("v2-about-antigravity").textContent).toContain("agy 1.5.23");
+		});
+
+		fireEvent.click(screen.getByRole("button", { name: "检查并更新" }));
+
+		const downloadBtn = await screen.findByRole("button", { name: "前往官网下载" });
+		expect(screen.getByRole("status").textContent).toContain("官网安装包");
+
+		fireEvent.click(downloadBtn);
+		expect(piMock.openExternal).toHaveBeenCalledWith(downloadUrl);
+	});
+});
+
+describe("V2 AboutTab concurrency and security", () => {
+	it("blocks same-tick double-click re-entry, ignores untrusted downloadUrl, and drops stale env refresh", async () => {
+		let resolveInitialEnv: ((value: RuntimeEnvironmentStatus) => void) | undefined;
+		let resolveUpdate: ((value: AntigravityUpdateResult) => void) | undefined;
+		piMock.getRuntimeEnvironmentStatus
+			.mockImplementationOnce(
+				() =>
+					new Promise<RuntimeEnvironmentStatus>((resolve) => {
+						resolveInitialEnv = resolve;
+					}),
+			)
+			.mockResolvedValueOnce({
+				...sampleEnv,
+				antigravity: { ...sampleEnv.antigravity, version: "1.5.24" },
+			});
+		piMock.updateAntigravityRuntime.mockImplementation(
+			() =>
+				new Promise<AntigravityUpdateResult>((resolve) => {
+					resolveUpdate = resolve;
+				}),
+		);
+
+		render(<AboutTab />);
+		const updateBtn = screen.getByRole("button", { name: "检查并更新" });
+		fireEvent.click(updateBtn);
+		fireEvent.click(updateBtn);
+		expect(piMock.updateAntigravityRuntime).toHaveBeenCalledTimes(1);
+
+		resolveUpdate?.({
+			ok: false,
+			updated: false,
+			version: "1.5.24",
+			message: "更新失败",
+			downloadUrl: "javascript:alert(1)",
+		});
+		await waitFor(() => {
+			expect(screen.getByTestId("v2-about-antigravity").textContent).toContain("agy 1.5.24");
+		});
+		expect(screen.queryByRole("button", { name: "前往官网下载" })).toBeNull();
+
+		// Stale initial status resolving late must not overwrite newer version 1.5.24.
+		resolveInitialEnv?.(sampleEnv);
+		await new Promise((r) => setTimeout(r, 20));
+		expect(screen.getByTestId("v2-about-antigravity").textContent).toContain("agy 1.5.24");
+	});
+});

@@ -165,3 +165,26 @@ export interface ProviderTestResult {
 	/** 测试时实际使用的模型 */
 	modelId?: string;
 }
+
+/** 内置 Pi 内核、本机 Pi CLI 与 Antigravity 运行时/登录状态（零密钥字段） */
+export interface RuntimeEnvironmentStatus {
+	piSdkVersion: string;
+	piCliVersion: string | null;
+	antigravity: {
+		installed: boolean;
+		source: "agy-cli" | "managed-acp" | "none";
+		version: string | null;
+		loggedIn: boolean;
+		account: string | null;
+		authMode: "profile-oauth" | "local-cli" | "api-key" | "none";
+	};
+}
+
+/** 手动检查或更新 Antigravity 运行时的结构化反馈 */
+export interface AntigravityUpdateResult {
+	ok: boolean;
+	updated: boolean;
+	version: string | null;
+	message: string;
+	downloadUrl?: string;
+}

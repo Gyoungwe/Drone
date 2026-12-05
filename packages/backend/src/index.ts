@@ -204,6 +204,10 @@ export {
 } from "./session/messages";
 export { type RegisteredSession, SessionRegistry } from "./session/registry";
 export { TraceRecorder } from "./session/trace";
+export {
+	getRuntimeEnvironmentStatus,
+	updateAntigravityRuntime,
+} from "./session-engine/antigravity-local";
 export { SessionEngine } from "./session-engine/engine";
 export { LoginService, type LoginServiceDeps, type LoginServicePort } from "./settings/login";
 export { ModelPrefsService } from "./settings/model-prefs";
