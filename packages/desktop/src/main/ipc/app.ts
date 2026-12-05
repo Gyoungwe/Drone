@@ -14,7 +14,7 @@ import { getFigureAnnotations, saveFigureAnnotations } from "../figure-annotatio
 import { ensureExternalOpenSucceeded, runFileAction } from "../file-actions";
 import { previewLocalFile, resolveConfinedResourcePath, resolveResourcePath } from "../file-preview";
 import { formalKnowledgeVault } from "../formal-knowledge";
-import { defaultHostEnvDeps, probeHostEnvironment } from "../host-env";
+import { bootstrapBioEnv, defaultHostEnvDeps, probeHostEnvironment } from "../host-env";
 import { issueHtmlPreviewUrl } from "../html-preview-protocol";
 import { readKnowledgeVaultConfig, writeKnowledgeVaultConfig } from "../pi-onboarding-settings";
 import {
@@ -147,6 +147,7 @@ export function registerAppIpc(): void {
 			);
 		},
 		hostEnvironment: () => probeHostEnvironment(defaultHostEnvDeps(app.getPath("home"))),
+		bootstrapBioEnv: (req) => bootstrapBioEnv(req, { homeDir: app.getPath("home") }),
 		fileAction: (action, target, cwd, arg) =>
 			runFileAction(
 				{

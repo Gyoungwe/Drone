@@ -1,7 +1,10 @@
 import { execFile } from "node:child_process";
-import { statfs } from "node:fs/promises";
+import { access, mkdir, readdir, statfs } from "node:fs/promises";
 import * as os from "node:os";
+import { join, resolve } from "node:path";
 import {
+	type BioEnvBootstrapRequest,
+	type BioEnvBootstrapResult,
 	countNpmPackages,
 	countPipPackages,
 	type HostEnvironment,
@@ -23,6 +26,7 @@ export interface HostEnvDeps {
 	};
 	diskPath: string;
 	statfs: (path: string) => Promise<{ blocks: number; bsize: number; bavail: number }>;
+	listDroneEnvs?: () => Promise<string[]>;
 	now: () => Date;
 }
 
@@ -72,7 +76,7 @@ async function run(deps: HostEnvDeps, c: HostProbeCommand): Promise<string | nul
 export async function probeHostEnvironment(deps: HostEnvDeps): Promise<HostEnvironment> {
 	const cpus = deps.os.cpus();
 	const load = deps.platform === "win32" ? null : (deps.os.loadavg()[0] ?? null);
-	const [tools, pip, npm, disk, vmStat] = await Promise.all([
+	const [tools, pip, npm, disk, vmStat, droneEnvs] = await Promise.all([
 		Promise.all(
 			hostProbeCommands(deps.platform).map(async (c) => {
 				const out = await run(deps, c);
@@ -88,6 +92,7 @@ export async function probeHostEnvironment(deps: HostEnvDeps): Promise<HostEnvir
 		deps.platform === "darwin"
 			? run(deps, { id: "vm_stat", label: "vm_stat", command: "vm_stat", args: [] })
 			: Promise.resolve(null),
+		deps.listDroneEnvs ? deps.listDroneEnvs().catch(() => []) : Promise.resolve([]),
 	]);
 	const totalMemory = deps.os.totalmem();
 	const darwinAvailable = vmStat ? parseVmStatAvailableBytes(vmStat) : null;
@@ -110,9 +115,90 @@ export async function probeHostEnvironment(deps: HostEnvDeps): Promise<HostEnvir
 		},
 		disk,
 		tools,
+		droneEnvs,
 		pythonPackages: pip ? countPipPackages(pip) : null,
 		npmPackages: npm ? countNpmPackages(npm) : null,
 		probedAt: deps.now().toISOString(),
+	};
+}
+
+const SAFE_ENV_NAME = /^[a-z0-9][a-z0-9._-]{0,47}$/;
+
+export async function listIsolatedDroneEnvs(homeDir: string): Promise<string[]> {
+	try {
+		const entries = await readdir(join(homeDir, ".drone", "envs"), { withFileTypes: true });
+		return entries
+			.filter((entry) => entry.isDirectory() && SAFE_ENV_NAME.test(entry.name))
+			.map((entry) => entry.name)
+			.sort();
+	} catch {
+		return [];
+	}
+}
+
+export interface BioEnvBootstrapDeps {
+	homeDir: string;
+	runCommand?: (command: string, args: string[]) => Promise<{ ok: boolean; output: string }>;
+}
+
+const defaultBootstrapRun = (command: string, args: string[]): Promise<{ ok: boolean; output: string }> =>
+	new Promise((resolveExec) => {
+		execFile(
+			command,
+			args,
+			{
+				timeout: 120_000,
+				windowsHide: true,
+				maxBuffer: 8 * 1024 * 1024,
+				shell: process.platform === "win32",
+			},
+			(error, stdout, stderr) => {
+				const output = `${stdout}${stderr}`.trim();
+				resolveExec({ ok: !error, output: output || (error ? error.message : "") });
+			},
+		);
+	});
+
+/** Strictly creates an isolated bio environment inside `~/.drone/envs/<envName>` without touching system Python/R. */
+export async function bootstrapBioEnv(
+	req: BioEnvBootstrapRequest,
+	deps: BioEnvBootstrapDeps,
+): Promise<BioEnvBootstrapResult> {
+	const envName = req.envName.trim();
+	if (!SAFE_ENV_NAME.test(envName)) {
+		return { ok: false, envName, envPath: "", manager: req.manager, message: "Invalid environment name" };
+	}
+	const envsRoot = resolve(deps.homeDir, ".drone", "envs");
+	const envPath = resolve(envsRoot, envName);
+	if (!envPath.startsWith(`${envsRoot}${process.platform === "win32" ? "\\" : "/"}`)) {
+		return { ok: false, envName, envPath: "", manager: req.manager, message: "Path escapes ~/.drone/envs" };
+	}
+	await mkdir(envsRoot, { recursive: true });
+	try {
+		await access(envPath);
+		return {
+			ok: true,
+			envName,
+			envPath,
+			manager: req.manager,
+			alreadyExists: true,
+			message: "Environment already exists",
+		};
+	} catch {
+		// Not yet created.
+	}
+	const runner = deps.runCommand ?? defaultBootstrapRun;
+	const [cmd, args] =
+		req.manager === "uv"
+			? ["uv", ["venv", envPath]]
+			: ["micromamba", ["create", "-y", "-p", envPath, "python=3.11"]];
+	const result = await runner(cmd, args);
+	return {
+		ok: result.ok,
+		envName,
+		envPath,
+		manager: req.manager,
+		message: result.ok ? `Created ${envPath}` : result.output || `${cmd} failed`,
 	};
 }
 
@@ -123,6 +209,7 @@ export function defaultHostEnvDeps(diskPath: string): HostEnvDeps {
 		os,
 		diskPath,
 		statfs: (p) => statfs(p),
+		listDroneEnvs: () => listIsolatedDroneEnvs(diskPath),
 		now: () => new Date(),
 	};
 }

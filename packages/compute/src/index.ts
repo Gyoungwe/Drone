@@ -10,6 +10,7 @@ export * from "./repair";
 export * from "./rnaseq";
 export * from "./runner";
 export * from "./schedulers/direct";
+export * from "./schedulers/hpc";
 export * from "./transport";
 export * from "./types";
 export * from "./workflow";

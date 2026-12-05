@@ -1,5 +1,13 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { type HostEnvDeps, parseVmStatAvailableBytes, probeHostEnvironment } from "./host-env";
+import {
+	bootstrapBioEnv,
+	type HostEnvDeps,
+	parseVmStatAvailableBytes,
+	probeHostEnvironment,
+} from "./host-env";
 
 function deps(platform: string, outputs: Record<string, string | null>): HostEnvDeps & { calls: string[] } {
 	const calls: string[] = [];
@@ -86,5 +94,28 @@ describe("parseVmStatAvailableBytes", () => {
 	it("returns null for unrecognised output", () => {
 		expect(parseVmStatAvailableBytes("command not found")).toBeNull();
 		expect(parseVmStatAvailableBytes("Mach Virtual Memory Statistics: (page size of 4096 bytes)")).toBeNull();
+	});
+});
+
+describe("bootstrapBioEnv", () => {
+	it("creates an isolated env strictly inside ~/.drone/envs and rejects traversal", async () => {
+		const homeDir = mkdtempSync(join(tmpdir(), "drone-bio-env-"));
+		const invoked: Array<{ cmd: string; args: string[] }> = [];
+		const ok = await bootstrapBioEnv(
+			{ envName: "bio-core", manager: "uv" },
+			{
+				homeDir,
+				runCommand: async (cmd, args) => {
+					invoked.push({ cmd, args });
+					return { ok: true, output: "created" };
+				},
+			},
+		);
+		expect(ok.ok).toBe(true);
+		expect(ok.envPath).toBe(join(homeDir, ".drone", "envs", "bio-core"));
+		expect(invoked).toEqual([{ cmd: "uv", args: ["venv", join(homeDir, ".drone", "envs", "bio-core")] }]);
+
+		const bad = await bootstrapBioEnv({ envName: "../escape", manager: "uv" }, { homeDir });
+		expect(bad.ok).toBe(false);
 	});
 });
