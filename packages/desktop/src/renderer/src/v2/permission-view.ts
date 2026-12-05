@@ -52,7 +52,7 @@ export function toPermissionView(request: PermissionRequest): PermissionView {
 	const [, tool = "", pattern = ""] = toolMatch;
 	const action = ACTIONS[tool] ?? (request.kind === "path" ? "path" : "other");
 	// 最后一段是实际命令 / 路径；只有一段且与模式相同时同样当作对象
-	const subject = paragraphs.length > 0 ? (paragraphs[paragraphs.length - 1] ?? pattern) : pattern;
+	const subject = paragraphs.length > 0 ? (paragraphs.at(-1) ?? pattern) : pattern;
 	const notes = paragraphs.slice(0, -1).join("\n\n");
 	return {
 		action,

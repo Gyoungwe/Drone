@@ -163,7 +163,7 @@ export function deriveProjects(state: Pick<ProjectsStore, "allSessions" | "added
 	const byCwd = new Map<string, ProjectEntry>();
 	for (const session of state.allSessions) {
 		if (!session.cwd || isDailyCwd(session.cwd)) continue;
-		const name = session.cwd.split("/").filter(Boolean).pop() ?? session.cwd;
+		const name = session.cwd.split("/").findLast(Boolean) ?? session.cwd;
 		const modified = session.modifiedAt ?? session.createdAt;
 		const existing = byCwd.get(session.cwd);
 		if (existing) {
@@ -188,7 +188,7 @@ export function deriveProjects(state: Pick<ProjectsStore, "allSessions" | "added
 		} else {
 			byCwd.set(cwd, {
 				cwd,
-				name: cwd.split("/").filter(Boolean).pop() ?? cwd,
+				name: cwd.split("/").findLast(Boolean) ?? cwd,
 				sessionCount: 0,
 				lastActive: 0,
 				addedIndex: idx,
@@ -200,7 +200,7 @@ export function deriveProjects(state: Pick<ProjectsStore, "allSessions" | "added
 
 function matchesSessionQuery(session: SessionMeta, query: string): boolean {
 	if (!query) return true;
-	const dir = session.cwd.split(/[\\/]/u).filter(Boolean).pop()?.toLowerCase() ?? "";
+	const dir = session.cwd.split(/[\\/]/u).findLast(Boolean)?.toLowerCase() ?? "";
 	return (
 		(session.name ?? "").toLowerCase().includes(query) ||
 		session.sessionId.toLowerCase().includes(query) ||

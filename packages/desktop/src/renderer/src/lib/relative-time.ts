@@ -17,5 +17,5 @@ export function relativeTime(ms: number, language: "zh" | "en", now = Date.now()
 
 /** 目录名：取路径末级（Windows / POSIX 都可） */
 export function dirName(cwd: string): string {
-	return cwd.replaceAll("\\", "/").split("/").filter(Boolean).pop() ?? cwd;
+	return cwd.replaceAll("\\", "/").split("/").findLast(Boolean) ?? cwd;
 }

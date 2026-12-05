@@ -12,13 +12,16 @@ export type BotAvatarSize = 24 | 40 | 54 | 132 | 168;
 export function resolveBotAvatar(avatar: string | undefined, name: string): BotAvatarKind {
 	if (avatar && (BOT_AVATAR_KINDS as readonly string[]).includes(avatar)) return avatar as BotAvatarKind;
 	let hash = 5381;
-	for (let i = 0; i < name.length; i++) hash = ((hash << 5) + hash + name.charCodeAt(i)) | 0;
+	for (let i = 0; i < name.length; i++) {
+		// oxlint-disable-next-line unicorn/prefer-math-trunc -- djb2 requires 32-bit integer wrap, not float truncation
+		hash = ((hash << 5) + hash + name.charCodeAt(i)) | 0;
+	}
 	return BOT_AVATAR_KINDS[Math.abs(hash) % BOT_AVATAR_KINDS.length] ?? "bee";
 }
 
 /** React 的 useId 含 `:`/`«»` 等字符；只留字母数字，前缀仍保证同页唯一。 */
 function instanceIds(raw: string) {
-	const base = `bot-av-${raw.replace(/[^a-zA-Z0-9]/g, "")}`;
+	const base = `bot-av-${raw.replaceAll(/[^a-zA-Z0-9]/g, "")}`;
 	return { soft: `${base}-soft`, clip: `${base}-clip` };
 }
 

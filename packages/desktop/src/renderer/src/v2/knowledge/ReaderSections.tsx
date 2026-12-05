@@ -33,7 +33,7 @@ function findWikiTarget(nodes: readonly WikiNode[], target: string): WikiNode | 
 const DANGEROUS_SCHEME = /^\s*(?:javascript|data|vbscript|file):/i;
 
 function escapeMdLabel(text: string): string {
-	return text.replace(/[\\[\]]/g, "\\$&");
+	return text.replaceAll(/[\\[\]]/g, "\\$&");
 }
 
 function encodeWikiTarget(target: string): string {
@@ -46,7 +46,7 @@ export function preprocessWikiLinks(text: string, highlight: boolean): string {
 	return segments
 		.map((seg, idx) => {
 			if (idx % 2 === 1) return seg;
-			return seg.replace(
+			return seg.replaceAll(
 				/\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/g,
 				(_m, rawTarget: string, rawLabel?: string) => {
 					const target = rawTarget.trim();

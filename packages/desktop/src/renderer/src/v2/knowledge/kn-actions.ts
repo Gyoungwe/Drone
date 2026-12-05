@@ -59,7 +59,7 @@ export function focusWiki(ctx: KnCtx, wikiId: string, toWiki: boolean): void {
 }
 
 function toTitle(raw: string, fallback: string): string {
-	const single = raw.replace(/\s+/g, " ").trim();
+	const single = raw.replaceAll(/\s+/g, " ").trim();
 	const chosen = single || fallback;
 	return chosen.length > 120 ? `${chosen.slice(0, 117)}…` : chosen;
 }

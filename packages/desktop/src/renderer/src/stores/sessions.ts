@@ -412,7 +412,7 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 					}),
 				);
 				if (opened.length === 0) return;
-				const lastOpened = opened[opened.length - 1];
+				const lastOpened = opened.at(-1);
 				if (!lastOpened) return;
 				set((state) => {
 					const existing = state.sessions.filter((s) => !opened.some((o) => o.sessionId === s.sessionId));

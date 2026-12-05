@@ -28,7 +28,7 @@ export function detectFileExt(filePath: string): KbFileExt {
 function resolveRelativePdf(rawLink: string, notePath: string): string {
 	const cleaned = rawLink
 		.trim()
-		.replace(/^["'<]|["'>]$/g, "")
+		.replaceAll(/^["'<]|["'>]$/g, "")
 		.replace(/#.*$/, "")
 		.split("|")[0]
 		?.trim();

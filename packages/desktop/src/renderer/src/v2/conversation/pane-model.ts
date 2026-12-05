@@ -32,8 +32,8 @@ export function outputFile(file: DeliveredFile): OutputFile {
 
 /** 路径相对工作目录的文件夹部分（工作目录外的绝对路径保留原目录）。 */
 export function folderOf(path: string, cwd: string | null): string {
-	const norm = path.replace(/\\/g, "/");
-	const root = cwd?.replace(/\\/g, "/").replace(/\/+$/, "");
+	const norm = path.replaceAll("\\", "/");
+	const root = cwd?.replaceAll("\\", "/").replace(/\/+$/, "");
 	const rel = root && norm.startsWith(`${root}/`) ? norm.slice(root.length + 1) : norm;
 	const cut = rel.lastIndexOf("/");
 	return cut > 0 ? rel.slice(0, cut) : ".";

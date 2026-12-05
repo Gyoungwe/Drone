@@ -193,9 +193,7 @@ export function MessageList({
 		turnBaselineRef.current = { sid: activeSessionId, count: turnTimings.length };
 	}
 	const enteringTurn =
-		turnTimings.length > turnBaselineRef.current.count
-			? (turnTimings[turnTimings.length - 1]?.turnIndex ?? null)
-			: null;
+		turnTimings.length > turnBaselineRef.current.count ? (turnTimings.at(-1)?.turnIndex ?? null) : null;
 
 	// 行序列由 shared buildChatRows 产出（与 shared 分组逻辑一致）；此处只做行模型 → JSX 映射。
 	// useMemo：滚动/跟随等本组件局部 state 翻转不重跑（历史长会话单次 ~60µs+）；transcript 每
@@ -297,16 +295,14 @@ export function MessageList({
 				turnTiming={
 					row.message.kind === "assistant"
 						? row.streaming
-							? turnTimings[turnTimings.length - 1]
+							? turnTimings.at(-1)
 							: turnTimingByMessageId.get(row.message.id)
 						: undefined
 				}
 				turnStepCount={
 					row.message.kind === "assistant"
 						? (() => {
-								const timing = row.streaming
-									? turnTimings[turnTimings.length - 1]
-									: turnTimingByMessageId.get(row.message.id);
+								const timing = row.streaming ? turnTimings.at(-1) : turnTimingByMessageId.get(row.message.id);
 								const count = timing ? turnInspectors[timing.turnIndex]?.tools.length : 0;
 								return count ? count : undefined;
 							})()
@@ -315,9 +311,7 @@ export function MessageList({
 				turnArtifactCount={
 					row.message.kind === "assistant"
 						? (() => {
-								const timing = row.streaming
-									? turnTimings[turnTimings.length - 1]
-									: turnTimingByMessageId.get(row.message.id);
+								const timing = row.streaming ? turnTimings.at(-1) : turnTimingByMessageId.get(row.message.id);
 								return timing ? (turnMetaByIndex.artifactCounts.get(timing.turnIndex) ?? 0) : 0;
 							})()
 						: undefined

@@ -21,12 +21,12 @@ function isHiddenChar(code: number): boolean {
  */
 export function cleanBotText(text: string, oneLine = false): string {
 	let out = "";
-	for (const ch of text.replace(/\r\n?/gu, "\n")) {
+	for (const ch of text.replaceAll(/\r\n?/gu, "\n")) {
 		const code = ch.codePointAt(0) ?? 0;
 		if (oneLine && (code === 0x0a || code === 0x09 || code === 0x2028 || code === 0x2029)) out += " ";
 		else if (!isHiddenChar(code)) out += ch;
 	}
-	return oneLine ? out.replace(/ {2,}/gu, " ").trim() : out;
+	return oneLine ? out.replaceAll(/ {2,}/gu, " ").trim() : out;
 }
 
 /**

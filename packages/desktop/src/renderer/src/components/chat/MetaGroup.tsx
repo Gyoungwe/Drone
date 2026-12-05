@@ -168,7 +168,7 @@ export const MetaGroup = memo(function MetaGroup({
 		for (let i = items.length - 1; i >= 0; i--) {
 			const activity = items[i]?.activity;
 			if (activity && activity.length > 0) {
-				return activity[activity.length - 1];
+				return activity.at(-1);
 			}
 		}
 		return undefined;

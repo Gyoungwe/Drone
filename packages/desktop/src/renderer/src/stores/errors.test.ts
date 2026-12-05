@@ -116,6 +116,7 @@ describe("buildLlmUiError — 信封构造", () => {
 		const err = buildLlmUiError(long);
 		expect(err.detail).toBeDefined();
 		// 若半个代理对被切开，JSON 序列化会炸；这里能正常断言即证明未切
-		expect(JSON.parse(JSON.stringify(err as UiError))).toBeDefined();
+		const serialized = JSON.stringify(err as UiError);
+		expect(JSON.parse(serialized)).toBeDefined();
 	});
 });

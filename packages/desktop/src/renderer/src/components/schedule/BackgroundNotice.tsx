@@ -18,7 +18,7 @@ export function routineWorkspaces(bots: readonly BotSummary[], dailyDir: string)
 	return [dailyDir, ...new Set(projects.filter((project) => project && project !== dailyDir))];
 }
 
-const baseName = (path: string) => path.split(/[\\/]/u).filter(Boolean).at(-1) ?? path;
+const baseName = (path: string) => path.split(/[\\/]/u).findLast(Boolean) ?? path;
 
 function useSwitches(bots: readonly BotSummary[]) {
 	const [daily, setDaily] = useState<string | null>(null);

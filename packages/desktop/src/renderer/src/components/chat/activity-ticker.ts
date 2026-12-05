@@ -46,7 +46,7 @@ export function createActivityTicker(options: Partial<typeof ACTIVITY_TICKER_DEF
 
 	const ingest = (items: ActivitySlot[], now: number): ActivityTickerSnapshot => {
 		latestItems = items;
-		const latest = items[items.length - 1];
+		const latest = items.at(-1);
 		if (!latest) {
 			// 活动清空（turn 提交后间隙）→ 回 fallback
 			currentId = null;
@@ -61,7 +61,7 @@ export function createActivityTicker(options: Partial<typeof ACTIVITY_TICKER_DEF
 	};
 
 	const tick = (now: number): ActivityTickerSnapshot => {
-		const latest = latestItems[latestItems.length - 1];
+		const latest = latestItems.at(-1);
 		if (latest && latest.id !== currentId) switchTo(latest.id, now);
 		return snapshot(null);
 	};

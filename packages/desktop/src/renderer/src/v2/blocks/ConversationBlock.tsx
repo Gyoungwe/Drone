@@ -24,7 +24,7 @@ import { ResearchComposer } from "./ResearchComposer";
 import "../conversation/conversation.css";
 import "../conversation/conversation-prose.css";
 
-const baseName = (path: string) => path.split(/[\\/]/u).filter(Boolean).at(-1) ?? path;
+const baseName = (path: string) => path.split(/[\\/]/u).findLast(Boolean) ?? path;
 
 /** 右侧栏的开合、页签、跟随与聚焦：点「在边栏展开」= 打开执行轨迹；点「上下文」= 打开文件与上下文；点链接 = 打开预览 */
 function useSyncPanelState() {

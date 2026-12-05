@@ -5,7 +5,7 @@ import type { PreviewRendererProps } from "../preview-registry";
 /** Mermaid：懒加载 mermaid（strict 安全级别，禁 HTML 标签与点击回调），渲染为 SVG。 */
 export function MermaidViewer({ result }: PreviewRendererProps) {
 	const t = useT();
-	const id = useId().replace(/[^a-zA-Z0-9]/g, "");
+	const id = useId().replaceAll(/[^a-zA-Z0-9]/g, "");
 	const [svg, setSvg] = useState<string | null>(null);
 	const [failed, setFailed] = useState(false);
 	useEffect(() => {

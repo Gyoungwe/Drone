@@ -47,7 +47,7 @@ export function parsePopupText(source: string): PopupBlock[] {
 			return;
 		}
 		for (const chunk of segment.split(/\n\s*\n/)) {
-			const trimmed = chunk.replace(/^\n+|\s+$/g, "");
+			const trimmed = chunk.replaceAll(/^\n+|\s+$/g, "");
 			if (trimmed) blocks.push(parseParagraph(trimmed));
 		}
 	});

@@ -20,10 +20,10 @@ export const useKnowledgeTarget = create<KnowledgeTargetStore>((set) => ({
 	set: (target) => set(target),
 }));
 
-const KNOWLEDGE_VIEWS: readonly string[] = ["knowledge", "memory"];
+const KNOWLEDGE_VIEWS: ReadonlySet<string> = new Set(["knowledge", "memory"]);
 
 useUiStore.subscribe((state, prev) => {
-	if (state.view !== prev.view && !KNOWLEDGE_VIEWS.includes(state.view))
+	if (state.view !== prev.view && !KNOWLEDGE_VIEWS.has(state.view))
 		useKnowledgeTarget.getState().set({ cwd: null, layer: null });
 });
 
