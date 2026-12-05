@@ -1,0 +1,242 @@
+/*
+ * V2 手机端全量一级工作台页面、弹层菜单与权限确认卡窄屏精修（390x844 零挤压、零横向溢出，<= 350 行）
+ */
+
+/* ---------- 1. 对话中浮动权限确认卡（PermissionCard / ConfirmLayer） ---------- */
+.v2-canvas.is-mobile .v2-perm-slot {
+	inset-inline: 8px;
+	inset-block-end: 8px;
+	max-inline-size: calc(100% - 16px);
+}
+.v2-canvas.is-mobile .v2-perm {
+	max-block-size: min(56dvh, 380px);
+	overflow-y: auto;
+	padding: 12px 14px;
+}
+.v2-canvas.is-mobile .v2-perm-subject {
+	max-inline-size: 100%;
+	overflow-x: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.v2-canvas.is-mobile .v2-perm-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.v2-canvas.is-mobile .v2-perm-actions button {
+	min-block-size: 40px;
+	flex: 1 1 auto;
+}
+
+/* ---------- 2. 弹层菜单与弹窗（ContextMenu / EditorialModal，支持 portal 到 body） ---------- */
+@media (max-width: 767px) {
+	:root[data-ui="v2"] .context-menu {
+		max-inline-size: calc(100vw - 24px);
+		max-block-size: min(65dvh, 420px);
+		overflow-y: auto;
+	}
+	.context-menu-item {
+		min-block-size: 40px;
+		white-space: normal;
+	}
+	.v2-ed-modal,
+	[role="dialog"].v2-ed-modal {
+		max-inline-size: calc(100vw - 24px);
+		max-block-size: calc(100dvh - 32px);
+	}
+}
+
+/* ---------- 3. Bot / 项目空间 / 主机 顶部紧凑横向切换条（替代 240px 竖栏） ---------- */
+.v2-canvas.is-mobile .v2-bot-view {
+	display: flex;
+	flex-direction: column;
+	min-inline-size: 0;
+	overflow-x: hidden;
+	overflow-y: auto;
+}
+.v2-canvas.is-mobile .v2-bot-rail {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	flex: none;
+	inline-size: 100%;
+	max-block-size: none;
+	padding: 8px 12px;
+	border-inline-end: 0;
+	border-block-end: 1px solid var(--color-border);
+	overflow: visible;
+}
+.v2-canvas.is-mobile .v2-bot-rail-head {
+	margin-block-end: 0;
+	padding-block-end: 4px;
+}
+.v2-canvas.is-mobile .v2-bot-rail-sub,
+.v2-canvas.is-mobile .v2-bot-rail-foot,
+.v2-canvas.is-mobile .v2-bot-group-label {
+	display: none;
+}
+.v2-canvas.is-mobile .v2-bot-rail > div:not(.v2-bot-rail-head) {
+	display: flex;
+	flex-direction: row;
+	flex-wrap: nowrap;
+	gap: 6px;
+	overflow-x: auto;
+	scrollbar-width: none;
+	padding-block: 2px;
+}
+.v2-canvas.is-mobile .v2-bot-item {
+	flex: none;
+	inline-size: auto;
+	min-block-size: 38px;
+	padding: 6px 10px;
+	border: 1px solid var(--color-border);
+	border-radius: 999px;
+	background: var(--color-surface);
+}
+.v2-canvas.is-mobile .v2-bot-item.is-active {
+	border-color: var(--color-ink);
+	background: var(--color-hover);
+}
+.v2-canvas.is-mobile .v2-bot-item-role {
+	display: none;
+}
+.v2-canvas.is-mobile .v2-bot-item-name {
+	white-space: nowrap;
+}
+
+/* ---------- 4. Bot 设置详情页（彻底修复 .v2-bot-head 窄屏挤压成竖条） ---------- */
+.v2-canvas.is-mobile .v2-bot-main {
+	min-inline-size: 0;
+	padding: 16px 12px 24px;
+	overflow: visible;
+}
+.v2-canvas.is-mobile .v2-bot-col {
+	max-inline-size: 100%;
+	min-inline-size: 0;
+}
+.v2-canvas.is-mobile .v2-bot-head {
+	flex-wrap: wrap;
+	align-items: flex-start;
+	gap: 12px;
+}
+.v2-canvas.is-mobile .v2-bot-head > .min-w-0 {
+	flex: 1 1 200px;
+	min-inline-size: 0;
+}
+.v2-canvas.is-mobile .v2-bot-role {
+	white-space: normal;
+	overflow-wrap: break-word;
+	line-height: 19px;
+}
+.v2-canvas.is-mobile .v2-bot-head > .v2-bot-btn,
+.v2-canvas.is-mobile .v2-bot-head > .v2-bot-switch {
+	margin-block-start: 4px;
+}
+.v2-canvas.is-mobile .v2-bot-input.is-wide,
+.v2-canvas.is-mobile .v2-bot-input {
+	max-inline-size: 100%;
+	inline-size: 100%;
+}
+.v2-canvas.is-mobile .v2-bot-soul-bar,
+.v2-canvas.is-mobile .v2-bot-soul-foot,
+.v2-canvas.is-mobile .v2-bot-approve,
+.v2-canvas.is-mobile .v2-bot-delete {
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+/* ---------- 5. 项目空间（ProjectsView） ---------- */
+.v2-canvas.is-mobile .v2-proj-head {
+	flex-wrap: wrap;
+	align-items: flex-start;
+	gap: 12px;
+}
+.v2-canvas.is-mobile .v2-proj-head > .min-w-0 {
+	flex: 1 1 220px;
+	min-inline-size: 0;
+}
+.v2-canvas.is-mobile .v2-proj-primary {
+	inline-size: 100%;
+	min-block-size: 40px;
+	justify-content: center;
+}
+.v2-canvas.is-mobile .v2-proj-kpis {
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.v2-canvas.is-mobile .v2-proj-tabs {
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+
+/* ---------- 6. 知识与记忆（KnowledgeMemoryView） ---------- */
+.v2-canvas.is-mobile .v2-kn-sheet {
+	padding: 14px 12px 24px;
+	min-inline-size: 0;
+}
+.v2-canvas.is-mobile .v2-kn-head,
+.v2-canvas.is-mobile .v2-kn-toolbar {
+	flex-wrap: wrap;
+	gap: 10px;
+}
+.v2-canvas.is-mobile .v2-kn-pills {
+	flex-wrap: wrap;
+	max-inline-size: 100%;
+}
+.v2-canvas.is-mobile .v2-kn-search {
+	inline-size: 100%;
+	max-inline-size: 100%;
+}
+.v2-canvas.is-mobile .v2-kn-search input {
+	inline-size: 100%;
+}
+.v2-canvas.is-mobile .v2-kn-row {
+	flex-wrap: wrap;
+	min-inline-size: 0;
+}
+
+/* ---------- 7. 技能与连接（SkillsView）与 日程（SchedulePage） ---------- */
+.v2-canvas.is-mobile .v2-cap-view {
+	padding: 16px 12px 28px;
+	min-inline-size: 0;
+	overflow-x: hidden;
+}
+.v2-canvas.is-mobile .v2-cap-col {
+	max-inline-size: 100%;
+	min-inline-size: 0;
+}
+.v2-canvas.is-mobile .v2-cap-head {
+	gap: 12px;
+	padding-block-end: 14px;
+}
+.v2-canvas.is-mobile .v2-cap-head-actions {
+	inline-size: 100%;
+}
+.v2-canvas.is-mobile .v2-cap-search {
+	inline-size: 100%;
+	min-block-size: 36px;
+}
+.v2-canvas.is-mobile .v2-cap-toolbar-right {
+	inline-size: 100%;
+}
+.v2-canvas.is-mobile .v2-cap-row {
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 10px;
+}
+.v2-canvas.is-mobile .v2-cap-actions {
+	inline-size: 100%;
+	justify-content: flex-start;
+}
+.v2-canvas.is-mobile .v2-sch-grid {
+	min-inline-size: 0;
+	overflow-x: hidden;
+}
+.v2-canvas.is-mobile .v2-sch-cell {
+	min-block-size: 54px;
+	padding: 4px 3px;
+}
+.v2-canvas.is-mobile .v2-sch-chip {
+	font-size: 10px;
+	padding: 1px 3px;
+}

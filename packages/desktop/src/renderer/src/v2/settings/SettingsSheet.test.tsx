@@ -26,7 +26,7 @@ describe("V2 SettingsSheet", () => {
 		expect(screen.queryByTestId("v2-settings")).toBeNull();
 	});
 
-	it("shows exactly the three design categories and the version in the rail", () => {
+	it("shows the three design categories and the version in the rail", () => {
 		render(<SettingsSheet version="0.33.4" />);
 		open("appearance");
 		expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["外观", "模型提供商", "关于"]);

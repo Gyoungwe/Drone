@@ -1,22 +1,52 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import React from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { useI18nStore } from "../../i18n";
+import { useSettingsStore } from "../../stores/settings";
+import { useUiStore } from "../../stores/ui";
 import {
 	readInitialSidebarCollapsed,
 	SIDEBAR_COLLAPSE_KEY,
 	SIDEBAR_WIDE_BREAKPOINT,
 	writeSidebarCollapsed,
 } from "../../v2/sidebar-prefs";
-import { isPrimaryNavActive, WORKBENCH_NAV_ORDER } from "./WorkbenchNav";
+import { isPrimaryNavActive, WORKBENCH_NAV_ORDER, WorkbenchNav } from "./WorkbenchNav";
+
+vi.stubGlobal("React", React);
 
 afterEach(() => {
+	cleanup();
 	localStorage.clear();
+	useUiStore.setState({ view: "chat" });
+	useSettingsStore.setState({ open: false });
 });
 
 describe("pluginized workbench navigation", () => {
-	it("keeps the primary entries (Projects after New task, before Bots) ahead of the project tree", () => {
-		expect(WORKBENCH_NAV_ORDER).toEqual(["newTask", "projects", "bots", "knowledge", "skills", "hosts"]);
+	it("keeps the primary entries (Projects -> Literature -> Bots) ahead of the project tree", () => {
+		expect(WORKBENCH_NAV_ORDER).toEqual([
+			"newTask",
+			"projects",
+			"literature",
+			"bots",
+			"knowledge",
+			"skills",
+			"hosts",
+		]);
 	});
+});
 
+describe("literature nav entry", () => {
+	it("highlights Literature only on the literature view", () => {
+		const base = { settingsOpen: false, settingsCategory: "models" } as const;
+		expect(isPrimaryNavActive("literature", { ...base, view: "literature" })).toBe(true);
+		expect(isPrimaryNavActive("literature", { ...base, view: "literature", settingsOpen: true })).toBe(false);
+		expect(isPrimaryNavActive("literature", { ...base, view: "projects" })).toBe(false);
+		expect(isPrimaryNavActive("projects", { ...base, view: "literature" })).toBe(false);
+	});
+});
+
+describe("workbench nav active states", () => {
 	it("highlights Projects only on the project space page", () => {
 		const base = { settingsOpen: false, settingsCategory: "models" } as const;
 		expect(isPrimaryNavActive("projects", { ...base, view: "projects" })).toBe(true);
@@ -75,5 +105,24 @@ describe("pluginized workbench navigation", () => {
 		writeSidebarCollapsed(false);
 		expect(localStorage.getItem(SIDEBAR_COLLAPSE_KEY)).toBe("0");
 		expect(readInitialSidebarCollapsed(960)).toBe(false);
+	});
+});
+
+describe("WorkbenchNav Mobile Link entry", () => {
+	it("renders Mobile Link immediately below Schedule and switches to mobile view on click", () => {
+		useI18nStore.setState({ language: "zh" });
+		render(React.createElement(WorkbenchNav, { sessions: null, account: null }));
+		const nav = screen.getByRole("navigation");
+		const buttons = Array.from(nav.querySelectorAll("button"));
+		const labels = buttons.map((btn) => btn.textContent?.trim());
+		const scheduleIdx = labels.indexOf("日程");
+		const mobileIdx = labels.indexOf("手机互联");
+		expect(scheduleIdx).toBeGreaterThan(-1);
+		expect(mobileIdx).toBe(scheduleIdx + 1);
+
+		const mobileBtn = screen.getByTestId("workbench-nav-mobile");
+		fireEvent.click(mobileBtn);
+		expect(useUiStore.getState().view).toBe("mobile");
+		expect(mobileBtn.getAttribute("aria-current")).toBe("page");
 	});
 });

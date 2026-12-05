@@ -4,12 +4,14 @@ import { create } from "zustand";
 export type AppView =
 	| "chat"
 	| "projects"
+	| "literature"
 	| "knowledge"
 	| "skills"
 	| "hosts"
 	| "bots"
 	| "memory"
 	| "schedule"
+	| "mobile"
 	| `plugin:${string}`;
 
 /** Knowledge view tabs are owned by the full-screen page (there is no nested tab bar). */
@@ -45,6 +47,14 @@ export function visiblePanelTabs(show: { subagents: boolean; compute: boolean })
 
 /** 「过程」页签内的两个视图：运行过程泳道 / 文件变更 */
 export type ProcessView = "lanes" | "changes";
+
+export interface LiteratureReaderTarget {
+	path: string;
+	title?: string;
+	page?: number;
+	cwd?: string;
+	nonce: number;
+}
 
 /** chip → 面板跳转目标（nonce 保证重复跳同文件也重触发） */
 export interface ResourcePreviewTarget {
@@ -134,6 +144,11 @@ interface UiStore {
 	processFocus: ProcessFocus | null;
 	focusProcessTurn: (turnIndex: number) => void;
 	clearProcessFocus: () => void;
+
+	/** 从对话右栏预览一键跳入专职文献阅读台精读 */
+	literatureTarget: LiteratureReaderTarget | null;
+	openLiteratureReader: (target: Omit<LiteratureReaderTarget, "nonce">) => void;
+	clearLiteratureTarget: () => void;
 }
 
 const storedIdleOpen = readStorage(STORAGE_OPEN);
@@ -202,4 +217,12 @@ export const useUiStore = create<UiStore>((set, get) => ({
 			processFocus: { turnIndex, nonce: (state.processFocus?.nonce ?? 0) + 1 },
 		})),
 	clearProcessFocus: () => set({ processFocus: null }),
+
+	literatureTarget: null,
+	openLiteratureReader: (target) =>
+		set((state) => ({
+			view: "literature",
+			literatureTarget: { ...target, nonce: (state.literatureTarget?.nonce ?? 0) + 1 },
+		})),
+	clearLiteratureTarget: () => set({ literatureTarget: null }),
 }));

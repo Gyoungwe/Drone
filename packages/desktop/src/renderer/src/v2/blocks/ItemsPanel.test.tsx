@@ -63,6 +63,34 @@ const WAIT_REC: WaitRecord = {
 	createdAt: "2026-12-04T09:00:00Z",
 };
 
+const LONG_COPY =
+	"这是一段超过一百二十个字的科研背景与完成标准说明，包含单细胞测序批次校正参数、差异基因显著性筛选阈值、通路富集结果复核以及图表导出格式要求，用于验证桌面端默认两行截断并在点击展开全文后完整显示。";
+
+function buildFourLongItems(): ItemRecord[] {
+	const result: ItemRecord[] = [];
+	for (const idx of [1, 2, 3, 4]) {
+		result.push({
+			...NEEDS_YOU,
+			id: `item-many-${idx}`,
+			title: `待定事项 #${idx}`,
+			description: idx === 1 ? LONG_COPY : undefined,
+			doneMeans: idx === 1 ? LONG_COPY : "完成结果校验",
+			asks: [
+				{
+					id: `ask-${idx}`,
+					question: idx === 1 ? LONG_COPY : "请确认方案",
+					options: [
+						"采用完整默认阈值 padj < 0.05 且 |log2FC| >= 1.0 并导出全部结果图表",
+						"放宽至 FDR < 0.10 重新计算",
+					],
+					recommended: 0,
+				},
+			],
+		});
+	}
+	return result;
+}
+
 beforeEach(() => {
 	vi.clearAllMocks();
 	useItemsStore.setState({
@@ -132,5 +160,30 @@ describe("ItemsPanel", () => {
 		// Non-composing Enter MUST submit
 		fireEvent.keyDown(input, { key: "Enter", isComposing: false, keyCode: 13 });
 		await waitFor(() => expect(pi.answerItem).toHaveBeenCalledWith("item-decision", "使用新阈值"));
+	});
+
+	it("clamps long fields, stacks long options, and folds lists with more than 3 items", async () => {
+		pi.listItems.mockResolvedValue(buildFourLongItems());
+		pi.listWaits.mockResolvedValue([]);
+
+		render(<ItemsPanel />);
+		const cards = await screen.findAllByTestId("v2-item-needs-you");
+		expect(cards).toHaveLength(3);
+		expect(cards[0]?.querySelector(".v2-item-options")?.className).toContain("is-stacked");
+
+		const desc = screen.getByTestId("v2-item-desc");
+		const descToggle = screen.getByTestId("v2-item-desc-toggle");
+		expect(desc.getAttribute("data-clamped")).toBe("true");
+		fireEvent.click(descToggle);
+		expect(desc.getAttribute("data-clamped")).toBe("false");
+		fireEvent.click(descToggle);
+		expect(desc.getAttribute("data-clamped")).toBe("true");
+
+		const moreBtn = screen.getByTestId("v2-items-more-toggle");
+		expect(moreBtn.getAttribute("aria-expanded")).toBe("false");
+		fireEvent.click(moreBtn);
+		expect(screen.getAllByTestId("v2-item-needs-you")).toHaveLength(4);
+		fireEvent.click(moreBtn);
+		expect(screen.getAllByTestId("v2-item-needs-you")).toHaveLength(3);
 	});
 });

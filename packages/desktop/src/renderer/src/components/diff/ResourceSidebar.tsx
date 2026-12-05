@@ -43,6 +43,7 @@ export function ResourceSidebar({
 	const setPanelOpen = useUiStore((s) => s.setPanelOpen);
 	const showDiff = useUiStore((s) => s.showDiffSidebar);
 	const openPreview = useUiStore((s) => s.openResourcePreview);
+	const openLiteratureReader = useUiStore((s) => s.openLiteratureReader);
 	const [mode, setMode] = useState<"preview" | "source">("preview");
 	const [zoom, setZoom] = useState(1);
 	const [imageError, setImageError] = useState(false);
@@ -100,6 +101,9 @@ export function ResourceSidebar({
 	const src = result ? dataUrl(result) : null;
 	const format = resourceFormat(result?.name || "");
 	const initialPage = pdfPageFromFragment(target.fragment);
+	const canDeepRead = Boolean(
+		result && !web && !externalProtocol && /\.(pdf|md|markdown)$/i.test(result.path),
+	);
 
 	return (
 		<>
@@ -121,6 +125,24 @@ export function ResourceSidebar({
 				>
 					{title}
 				</span>
+				{canDeepRead && result && (
+					<button
+						type="button"
+						className="resource-open"
+						title={t("resource.openInLiteratureHint")}
+						data-testid="resource-open-literature"
+						onClick={() =>
+							openLiteratureReader({
+								path: result.path,
+								title,
+								page: initialPage,
+								cwd: target.cwd,
+							})
+						}
+					>
+						{t("resource.openInLiterature")}
+					</button>
+				)}
 				<button type="button" className="resource-open" onClick={openExternal}>
 					{t("resource.openExternal")}
 				</button>

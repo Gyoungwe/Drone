@@ -142,7 +142,7 @@ function Sheet({ version }: { version: string }) {
 }
 
 /**
- * V2 系统设置（严格四类：外观 / 模型提供商 / 快捷键 / 关于），开合沿用 useSettingsStore：
+ * V2 系统设置（严格三类：外观 / 模型提供商 / 关于），开合沿用 useSettingsStore：
  * openWith(category) 的旧分类经 resolveSettingsTab 落到对应分页；每次打开都按当时的分类重新定位。
  */
 export function SettingsSheet({ version }: { version: string }) {

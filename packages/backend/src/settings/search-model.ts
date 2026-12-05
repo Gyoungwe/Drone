@@ -1,29 +1,10 @@
-import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { atomicWriteFile } from "../atomic-write";
+import { readAgentJsonModelField, writeAgentJsonModelField } from "./agent-json-field";
 
 const RESEARCH_KEY = "pi-research";
-const MODEL_REF_RE = /^[^/\s]+\/\S+$/;
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
 
 /** Read `"pi-research".searchModel` from Pi's shared `<agentDir>/settings.json`. */
-export async function readSearchModel(agentDir: string): Promise<string | null> {
-	const path = join(agentDir, "settings.json");
-	if (!existsSync(path)) return null;
-	try {
-		const parsed = JSON.parse(await readFile(path, "utf8")) as unknown;
-		if (!isPlainObject(parsed)) return null;
-		const section = parsed[RESEARCH_KEY];
-		if (!isPlainObject(section)) return null;
-		const value = typeof section.searchModel === "string" ? section.searchModel.trim() : "";
-		return value || null;
-	} catch {
-		return null;
-	}
+export function readSearchModel(agentDir: string): Promise<string | null> {
+	return readAgentJsonModelField(agentDir, RESEARCH_KEY, "searchModel");
 }
 
 /**
@@ -31,39 +12,6 @@ export async function readSearchModel(agentDir: string): Promise<string | null> 
  * atomic write + readback, refuses to overwrite corrupt settings.json). Passing `null` or empty
  * string removes `searchModel` so the research extension falls back to `deepseek/deepseek-flash`.
  */
-export async function writeSearchModel(agentDir: string, modelRef: string | null): Promise<string | null> {
-	const clean = modelRef?.trim() ?? "";
-	if (clean && !MODEL_REF_RE.test(clean)) throw new Error("search model must be provider/model");
-	const path = join(agentDir, "settings.json");
-	let existing: Record<string, unknown> = {};
-	if (existsSync(path)) {
-		let parsed: unknown;
-		try {
-			parsed = JSON.parse(await readFile(path, "utf8"));
-		} catch (error) {
-			throw new Error(
-				`Refusing to overwrite corrupt settings.json: ${error instanceof Error ? error.message : String(error)}`,
-			);
-		}
-		if (!isPlainObject(parsed)) throw new Error("Refusing to overwrite non-object settings.json");
-		existing = { ...parsed };
-	}
-	const rawSection = existing[RESEARCH_KEY];
-	if (rawSection !== undefined && !isPlainObject(rawSection)) {
-		throw new Error(`Refusing to overwrite non-object "${RESEARCH_KEY}" section in settings.json`);
-	}
-	const prevSection = rawSection ? { ...rawSection } : {};
-	if (clean) {
-		prevSection.searchModel = clean;
-		existing[RESEARCH_KEY] = prevSection;
-	} else {
-		delete prevSection.searchModel;
-		if (Object.keys(prevSection).length > 0) existing[RESEARCH_KEY] = prevSection;
-		else delete existing[RESEARCH_KEY];
-	}
-	const serialized = `${JSON.stringify(existing, null, 2)}\n`;
-	await atomicWriteFile(path, serialized);
-	const readback = await readFile(path, "utf8");
-	if (readback !== serialized) throw new Error(`settings.json write did not read back: ${path}`);
-	return clean || null;
+export function writeSearchModel(agentDir: string, modelRef: string | null): Promise<string | null> {
+	return writeAgentJsonModelField(agentDir, RESEARCH_KEY, "searchModel", modelRef, "search model");
 }

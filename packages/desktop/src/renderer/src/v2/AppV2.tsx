@@ -17,10 +17,19 @@ import { BotSettingsView } from "./bots/BotSettingsView";
 import { HostsView } from "./hosts/HostsView";
 import { KnowledgeMemoryView } from "./knowledge/KnowledgeMemoryView";
 import { useKnowledgeTarget } from "./knowledge/memory-target";
+import { LiteratureView } from "./literature/LiteratureView";
+import { MobileHubView } from "./mobile/MobileHubView";
+import { MobileInboxView } from "./mobile/MobileInboxView";
+import { MobileSidebarDrawer } from "./mobile/MobileSidebarDrawer";
+import { MobileTabBar } from "./mobile/MobileTabBar";
+import { MobileTopBar } from "./mobile/MobileTopBar";
+import { useIsMobileLayout, useMobileNavStore } from "./mobile/use-mobile-layout";
 import { OnboardingModal } from "./onboarding/OnboardingModal";
 import { useOnboardingStore } from "./onboarding/onboarding-model";
 import { ProjectsView } from "./projects/ProjectsView";
 import { SchedulePage } from "./schedule/SchedulePage";
+import { MobileLinkView } from "./settings/MobileLinkTab";
+import { useMobileLinkPrefs } from "./settings/mobile-link-prefs";
 import { SettingsSheet } from "./settings/SettingsSheet";
 import { useApplyV2Prefs } from "./settings/v2-prefs";
 import { ConfirmHostProvider } from "./shell/WorkbenchShell";
@@ -29,6 +38,9 @@ import { resolveV2Route } from "./v2-route";
 import "./v2.css";
 import "./popups.css";
 import "./sidebar.css";
+import "./mobile/mobile.css";
+import "./mobile/mobile-pages.css";
+import "./mobile/mobile-overflow.css";
 
 /** 主区：按侧栏目的地显示对应积木。 */
 function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
@@ -45,8 +57,10 @@ function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
 	if (route.kind === "bots") return <BotSettingsView />;
 	if (route.kind === "skills") return <SkillsView />;
 	if (route.kind === "schedule") return <SchedulePage />;
+	if (route.kind === "mobile") return <MobileLinkView />;
 	if (route.kind === "hosts") return <HostsView />;
 	if (route.kind === "projects") return <ProjectsView />;
+	if (route.kind === "literature") return <LiteratureView />;
 	return <KnowledgeMemoryView key={route.layer} initialLayer={route.layer} />;
 }
 
@@ -90,8 +104,16 @@ function OnboardingTriggerButton() {
  */
 export function AppV2() {
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
+	const view = useUiStore((s) => s.view);
+	const isMobile = useIsMobileLayout();
+	const mobileReadonly = useMobileLinkPrefs((s) => s.accessMode === "readonly");
+	const mobileTab = useMobileNavStore((s) => s.tab);
+	const syncFromUiView = useMobileNavStore((s) => s.syncFromUiView);
 	useAppBootstrap();
 	useApplyV2Prefs();
+	useEffect(() => {
+		if (isMobile) syncFromUiView(view);
+	}, [isMobile, view, syncFromUiView]);
 	// 弹层换肤范围：portal 到 body 的弹窗也要吃到 V2 样式（popups.css 用 :root[data-ui="v2"]）
 	useEffect(() => {
 		document.documentElement.dataset.ui = "v2";
@@ -100,21 +122,48 @@ export function AppV2() {
 		};
 	}, []);
 	return (
-		<div className="v2-canvas" data-testid="app-v2">
-			<div className="v2-drag-bar" />
-			<div className="v2-frame">
-				<WorkbenchNav
-					sessions={<SidebarProjects />}
-					footerAction={<OnboardingTriggerButton />}
-					account={<SettingsButton />}
-				/>
-				<ConfirmHostProvider>
-					<main className="v2-stage">
-						<V2Main activeSessionId={activeSessionId} />
-						<ConfirmLayer sessionId={activeSessionId} />
-					</main>
-				</ConfirmHostProvider>
-			</div>
+		<div
+			className={`v2-canvas${isMobile ? " is-mobile" : ""}${isMobile && mobileReadonly ? " is-readonly" : ""}`}
+			data-testid="app-v2"
+		>
+			{isMobile ? (
+				<>
+					<MobileTopBar />
+					<ConfirmHostProvider>
+						<main className="v2-m-stage">
+							{view === "literature" ? (
+								<LiteratureView />
+							) : mobileTab === "inbox" ? (
+								<MobileInboxView />
+							) : mobileTab === "hub" ? (
+								<MobileHubView />
+							) : (
+								<V2Main activeSessionId={activeSessionId} />
+							)}
+							{!mobileReadonly && <ConfirmLayer sessionId={activeSessionId} />}
+						</main>
+					</ConfirmHostProvider>
+					<MobileTabBar />
+					<MobileSidebarDrawer />
+				</>
+			) : (
+				<>
+					<div className="v2-drag-bar" />
+					<div className="v2-frame">
+						<WorkbenchNav
+							sessions={<SidebarProjects />}
+							footerAction={<OnboardingTriggerButton />}
+							account={<SettingsButton />}
+						/>
+						<ConfirmHostProvider>
+							<main className="v2-stage">
+								<V2Main activeSessionId={activeSessionId} />
+								<ConfirmLayer sessionId={activeSessionId} />
+							</main>
+						</ConfirmHostProvider>
+					</div>
+				</>
+			)}
 			<SettingsSheet version={import.meta.env.DRONE_VERSION} />
 			<OnboardingModal />
 			<ExampleTaskDialog />

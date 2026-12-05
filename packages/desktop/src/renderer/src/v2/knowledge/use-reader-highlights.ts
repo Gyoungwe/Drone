@@ -16,6 +16,21 @@ export interface ActiveSelection {
 	pageOrRange: string;
 	top: number;
 	left: number;
+	containerWidth?: number;
+}
+
+/** Clamp a horizontally centered floating overlay (`translateX(-50%)`) within `[margin, containerWidth - margin]`. */
+export function clampFloatingLeft(
+	rawLeft: number,
+	containerWidth: number | undefined,
+	halfWidth: number,
+	margin = 12,
+): number {
+	if (!containerWidth || containerWidth <= 0) return Math.max(margin, rawLeft);
+	const minLeft = margin + halfWidth;
+	const maxLeft = containerWidth - margin - halfWidth;
+	if (maxLeft <= minLeft) return containerWidth / 2;
+	return Math.min(Math.max(minLeft, rawLeft), maxLeft);
 }
 
 function readStored(): Record<string, ReaderHighlight[]> {
@@ -103,6 +118,7 @@ function readSelectionIn(root: HTMLElement | null, fallbackPage: string): Active
 		pageOrRange: resolvePageLabel(range.commonAncestorContainer, fallbackPage),
 		top: Math.max(8, rect.top - box.top - 42),
 		left: Math.min(Math.max(12, rect.left - box.left + rect.width / 2), Math.max(12, box.width - 12)),
+		containerWidth: box.width,
 	};
 }
 

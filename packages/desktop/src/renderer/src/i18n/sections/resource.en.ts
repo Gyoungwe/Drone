@@ -3,6 +3,8 @@ import type { zhResource } from "./resource.zh";
 export const enResource: typeof zhResource = {
 	backToChanges: "← Changes",
 	openExternal: "Open externally",
+	openInLiterature: "Deep read",
+	openInLiteratureHint: "Open in Literature Reader",
 	externalProtocol: "This link needs to be opened by a system application.",
 	previewFailed: "This resource cannot be previewed in the sidebar",
 	loading: "Loading resource…",

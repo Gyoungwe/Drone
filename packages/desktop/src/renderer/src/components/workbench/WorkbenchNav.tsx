@@ -6,6 +6,7 @@ import { type SettingsCategory, useSettingsStore } from "../../stores/settings";
 import { type AppView, useUiStore } from "../../stores/ui";
 import { readInitialSidebarCollapsed, writeSidebarCollapsed } from "../../v2/sidebar-prefs";
 import {
+	BookOpenLinearIcon,
 	BotIcon,
 	ComposeIcon,
 	HostServerIcon,
@@ -14,9 +15,9 @@ import {
 	ProjectsIcon,
 	PuzzleIcon,
 } from "../icons";
-import { ScheduleNavItem } from "./MemoryNavItem";
+import { MobileLinkNavItem, ScheduleNavItem } from "./MemoryNavItem";
 
-type PrimaryNavKey = "newTask" | "projects" | "bots" | "knowledge" | "skills" | "hosts";
+type PrimaryNavKey = "newTask" | "projects" | "literature" | "bots" | "knowledge" | "skills" | "hosts";
 const SKILLS_SETTINGS_CATEGORIES: ReadonlySet<string> = new Set(["skills", "mcp", "zotero", "extensions"]);
 const HOST_SETTINGS_CATEGORIES: ReadonlySet<string> = new Set(["compute", "workflows"]);
 
@@ -26,6 +27,7 @@ export function isPrimaryNavActive(
 ): boolean {
 	if (key === "newTask") return state.view === "chat" && !state.settingsOpen;
 	if (key === "projects") return state.view === "projects" && !state.settingsOpen;
+	if (key === "literature") return state.view === "literature" && !state.settingsOpen;
 	if (key === "bots") return state.view === "bots" && !state.settingsOpen;
 	if (key === "knowledge") return state.view === "knowledge" || state.view === "memory";
 	if (key === "skills")
@@ -45,6 +47,7 @@ const PRIMARY_ITEMS: ReadonlyArray<{
 }> = [
 	{ key: "newTask", icon: ComposeIcon, label: "newTask" },
 	{ key: "projects", icon: ProjectsIcon, label: "projects" },
+	{ key: "literature", icon: BookOpenLinearIcon, label: "literature" },
 	{ key: "bots", icon: BotIcon, label: "bots" },
 	{ key: "knowledge", icon: KnowledgeNavIcon, label: "knowledge" },
 	{ key: "skills", icon: PuzzleIcon, label: "skills" },
@@ -141,6 +144,7 @@ export function WorkbenchNav({
 					);
 				})}
 				<ScheduleNavItem />
+				<MobileLinkNavItem />
 			</nav>
 			{!collapsed && sessions}
 			<div className="workbench-nav-footer">

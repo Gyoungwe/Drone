@@ -8,8 +8,10 @@ import { enFirstRun } from "./sections/first-run.en";
 import { enFlow } from "./sections/flow.en";
 import { enHandoffs } from "./sections/handoffs.en";
 import { enHome } from "./sections/home.en";
+import { enLiteratureV2 } from "./sections/literature-v2.en";
 import { enMemoryPage } from "./sections/memory-page.en";
 import { enMessage } from "./sections/message.en";
+import { enMobileV2 } from "./sections/mobile-v2.en";
 import { enPanel } from "./sections/panel.en";
 import { enResource } from "./sections/resource.en";
 import { enSchedule } from "./sections/schedule.en";
@@ -113,8 +115,9 @@ export const en: Messages = {
 	handoffs: enHandoffs,
 	schedule: enSchedule,
 	catchUp: enCatchUp,
+	literature: enLiteratureV2,
 	memoryPage: enMemoryPage,
-
+	mobileV2: enMobileV2,
 	skillsConnections: enSkillsConnections,
 	researchBrowser: {
 		eyebrow: "Research materials",
@@ -155,7 +158,6 @@ export const en: Messages = {
 		deleteClosure: "create/readback/delete verified",
 		deleted: "temporary object deleted and verified",
 		defaultTitle: "Research material",
-
 		hint: "Prepare a bounded write plan first. External writes always need a fresh approval.",
 		unavailable: "No write adapter is available",
 		authorized: "authorized host port",
@@ -167,7 +169,6 @@ export const en: Messages = {
 		confirm: "This will write to the external connector. Continue?",
 		executed: "External write completed and receipt recorded",
 	},
-
 	update: {
 		confirmRunning:
 			"{count} turn(s) are still running. Restarting to install the update will interrupt them. Restart anyway?",

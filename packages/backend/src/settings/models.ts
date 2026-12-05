@@ -2,6 +2,7 @@ import { dirname } from "node:path";
 import type { ModelPrefs, SubagentThinkingLevel } from "@drone/shared";
 import { ModelPrefsService } from "./model-prefs";
 import { readSearchModel, writeSearchModel } from "./search-model";
+import { readTranslationModel, writeTranslationModel } from "./translation-model";
 
 /**
  * Model settings domain service.
@@ -22,6 +23,8 @@ export interface ModelSettingsServicePort {
 	getSummaryModel(): Promise<string | undefined>;
 	getSearchModel(): Promise<string | null>;
 	setSearchModel(modelRef: string | null): Promise<string | null>;
+	getTranslationModel(): Promise<string | null>;
+	setTranslationModel(modelRef: string | null): Promise<string | null>;
 	getSubagentThinking(agent: string): Promise<SubagentThinkingLevel | undefined>;
 }
 
@@ -80,5 +83,13 @@ export class ModelSettingsService implements ModelSettingsServicePort {
 
 	setSearchModel(modelRef: string | null): Promise<string | null> {
 		return writeSearchModel(this.agentDir, modelRef);
+	}
+
+	getTranslationModel(): Promise<string | null> {
+		return readTranslationModel(this.agentDir);
+	}
+
+	setTranslationModel(modelRef: string | null): Promise<string | null> {
+		return writeTranslationModel(this.agentDir, modelRef);
 	}
 }

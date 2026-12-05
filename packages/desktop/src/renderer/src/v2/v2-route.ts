@@ -8,8 +8,10 @@ export type V2Route =
 	| { kind: "bots" }
 	| { kind: "skills" }
 	| { kind: "schedule" }
+	| { kind: "mobile" }
 	| { kind: "hosts" }
 	| { kind: "projects" }
+	| { kind: "literature" }
 	| { kind: "knowledge"; layer: CognitiveLayer };
 
 /**
@@ -24,8 +26,10 @@ export function resolveV2Route(
 	if (view === "bots") return { kind: "bots" };
 	if (view === "skills") return { kind: "skills" };
 	if (view === "schedule") return { kind: "schedule" };
+	if (view === "mobile") return { kind: "mobile" };
 	if (view === "hosts") return { kind: "hosts" };
 	if (view === "projects") return { kind: "projects" };
+	if (view === "literature") return { kind: "literature" };
 	// 知识库与记忆合成一页（三层：知识库 / Wiki / 记忆）；旧「记忆」入口进同一页的记忆层
 	if (view === "knowledge") return { kind: "knowledge", layer: knowledgeLayer ?? "knowledge" };
 	if (view === "memory") return { kind: "knowledge", layer: "memory" };

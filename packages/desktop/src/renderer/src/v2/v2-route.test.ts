@@ -17,8 +17,12 @@ describe("resolveV2Route", () => {
 		expect(resolveV2Route("memory", true)).toEqual({ kind: "knowledge", layer: "memory" });
 		expect(resolveV2Route("hosts", true)).toEqual({ kind: "hosts" });
 		expect(resolveV2Route("schedule", true)).toEqual({ kind: "schedule" });
+		expect(resolveV2Route("mobile", true)).toEqual({ kind: "mobile" });
+		expect(resolveV2Route("mobile", false)).toEqual({ kind: "mobile" });
 		expect(resolveV2Route("projects", true)).toEqual({ kind: "projects" });
 		expect(resolveV2Route("projects", false)).toEqual({ kind: "projects" });
+		expect(resolveV2Route("literature", true)).toEqual({ kind: "literature" });
+		expect(resolveV2Route("literature", false)).toEqual({ kind: "literature" });
 	});
 
 	it("opens the knowledge page on the layer another page asked for (project space → Wiki)", () => {

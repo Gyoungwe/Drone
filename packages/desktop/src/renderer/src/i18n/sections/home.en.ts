@@ -107,6 +107,10 @@ export const enHome: typeof zhHome = {
 		answerFailed: "Failed to reply",
 		emptyTab: "No items in this group.",
 		deadline: "Due {time}",
+		expandText: "Show more",
+		collapseText: "Show less",
+		showMoreItems: "Show {count} more",
+		showLessItems: "Show fewer",
 		status: {
 			in_progress: "In progress",
 			waiting: "Waiting",

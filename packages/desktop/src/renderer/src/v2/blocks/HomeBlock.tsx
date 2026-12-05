@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { HomeGreeting } from "../../components/chat/EmptyState";
 import { MeadowLine } from "../../components/ui/MeadowLine";
 import { useUiStore } from "../../stores/ui";
+import { MobileHomeItemsStrip } from "../mobile/MobileHomeItemsStrip";
+import { useIsMobileLayout } from "../mobile/use-mobile-layout";
 import { WorkbenchShell } from "../shell/WorkbenchShell";
 import { ItemsPanel } from "./ItemsPanel";
 import { ResearchComposer } from "./ResearchComposer";
@@ -13,6 +15,7 @@ import { ResearchComposer } from "./ResearchComposer";
  */
 export function HomeBlock() {
 	const [now, setNow] = useState(() => new Date());
+	const isMobile = useIsMobileLayout();
 
 	useEffect(() => {
 		useUiStore.getState().setPanelOpen(false);
@@ -28,7 +31,7 @@ export function HomeBlock() {
 					<div className="v2-home-input">
 						<ResearchComposer />
 						<MeadowLine className="v2-home-meadow" />
-						<ItemsPanel />
+						{isMobile ? <MobileHomeItemsStrip /> : <ItemsPanel />}
 					</div>
 				</div>
 			</section>

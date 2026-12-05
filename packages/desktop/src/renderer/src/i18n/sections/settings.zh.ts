@@ -253,7 +253,7 @@ export const zhSettings = {
 		title: "系统设置",
 		subtitle: "外观与模型",
 		footer: "Monochrome v2",
-		tab: { appearance: "外观", providers: "模型提供商", about: "关于" },
+		tab: { appearance: "外观", providers: "模型提供商", mobile: "手机互联", about: "关于" },
 		moved: "「{name}」已移到「技能与连接」，V2 的这一页还没搭好；先在这里看外观设置。",
 		saved: "设置已更新",
 		appearance: {
@@ -292,6 +292,9 @@ export const zhSettings = {
 			search: "搜索模型",
 			searchHint: "web_search 联网搜索使用的模型，默认 deepseek/deepseek-flash；选默认或清空即回落该模型",
 			searchDefault: "默认（deepseek/deepseek-flash）",
+			translation: "文献翻译模型",
+			translationHint: "用于文献阅读与知识库划词翻译；未单独指定时自动沿用轻量摘要模型或主模型",
+			translationAuto: "自动（跟随轻量摘要 / 主模型）",
 			noModels: "还没有可用模型，先在下面配置一个提供商",
 			endpointsGroup: "接口端点与密钥",
 			connected: "已连通",

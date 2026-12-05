@@ -8,8 +8,10 @@ import { zhFirstRun } from "./sections/first-run.zh";
 import { zhFlow } from "./sections/flow.zh";
 import { zhHandoffs } from "./sections/handoffs.zh";
 import { zhHome } from "./sections/home.zh";
+import { zhLiteratureV2 } from "./sections/literature-v2.zh";
 import { zhMemoryPage } from "./sections/memory-page.zh";
 import { zhMessage } from "./sections/message.zh";
+import { zhMobileV2 } from "./sections/mobile-v2.zh";
 import { zhPanel } from "./sections/panel.zh";
 import { zhResource } from "./sections/resource.zh";
 import { zhSchedule } from "./sections/schedule.zh";
@@ -107,7 +109,9 @@ export const zh = {
 	handoffs: zhHandoffs,
 	schedule: zhSchedule,
 	catchUp: zhCatchUp,
+	literature: zhLiteratureV2,
 	memoryPage: zhMemoryPage,
+	mobileV2: zhMobileV2,
 
 	skillsConnections: zhSkillsConnections,
 	researchBrowser: {

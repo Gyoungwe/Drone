@@ -252,6 +252,13 @@
 - 文案：`workbench.v2Projects.*`（`i18n/sections/projects-v2.*.ts`）。
 
 
+## 文献阅读（`literature/LiteratureView`，T799）
+
+- 挂载：侧栏一级入口「文献阅读」（`WorkbenchNav`，在「项目空间」之后、Bot 之前，`BookOpenLinearIcon`）→ `resolveV2Route("literature") → { kind: "literature" }`；对话右栏 `ResourceSidebar` 预览本地 `.pdf`/`.md` 时提供「精读」按钮调用 `useUiStore.getState().openLiteratureReader({ path, title, page, cwd })` 一键跳转。
+- 独立翻译模型：`useTranslationModelStore`（`literature/translation-model-store.ts`）统一封装 `getPi().getTranslationModel / setTranslationModel`（读写 `<agentDir>/settings.json` 下 `"drone".translationModel`），供 `settings/ProvidersTab` 第 4 行「文献翻译模型」与阅读器顶栏 `<TranslationModelChip />` 共用，双处实时同步；未配置时后端按 `translationModel → summaryModel → primaryModel` 三级回退。
+- 共享精读与划词翻译核：100% 复用 `knowledge/{use-pdf-reader,use-reader-highlights,PdfNoteReader,ReaderHighlightBar}` 与新增 `literature/{use-inline-translation,TranslationPopover}`（64 条 LRU 缓存、`AbortController` 取消过期请求、`Escape` 关闭、2px `StreamBar`、术语双语芯片、钉入右栏译注、存为项目记忆），同时赋能「文献阅读」与「知识与记忆」阅读器。
+- 外壳与伴读栏：`WorkbenchShell`（`defaultSideOpen`）+ `<LiteratureSidePane />`（译注与摘录按页码排序、点击跳页 + 伴读动作一键派发 `literature` Bot）。样式 `literature/literature.css`（`v2-lit-*`），文案 `literature.*`（`i18n/sections/literature-v2.*.ts`）。
+
 ## Bot B2–B4 渲染端切流（T783b）
 
 - **独立 Bot 会话与 `@bot` 切流（`v2/bot-session.ts`、`blocks/ComposerChips`、`bots/BotSettingsView`、`blocks/ConversationBlock`、`blocks/SidebarProjects`）**：

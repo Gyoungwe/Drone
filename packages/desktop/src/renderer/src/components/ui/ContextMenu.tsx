@@ -22,9 +22,9 @@ interface PromptRequest {
 }
 
 interface ContextMenuStore {
-	menu: { x: number; y: number; groups: ContextMenuGroups } | null;
+	menu: { x: number; y: number; anchorTop?: number; groups: ContextMenuGroups } | null;
 	prompt: PromptRequest | null;
-	open: (x: number, y: number, groups: ContextMenuGroups) => void;
+	open: (x: number, y: number, groups: ContextMenuGroups, anchorTop?: number) => void;
 	close: () => void;
 	askText: (request: PromptRequest) => void;
 	closePrompt: () => void;
@@ -33,7 +33,8 @@ interface ContextMenuStore {
 export const useContextMenuStore = create<ContextMenuStore>((set) => ({
 	menu: null,
 	prompt: null,
-	open: (x, y, groups) => set({ menu: { x, y, groups: groups.filter((g) => g.length > 0) } }),
+	open: (x, y, groups, anchorTop) =>
+		set({ menu: { x, y, anchorTop, groups: groups.filter((g) => g.length > 0) } }),
 	close: () => set({ menu: null }),
 	askText: (prompt) => set({ prompt, menu: null }),
 	closePrompt: () => set({ prompt: null }),
@@ -56,27 +57,37 @@ export function contextMenuHandler(build: () => ContextMenuGroups) {
 export function ContextMenuView({
 	x,
 	y,
+	anchorTop,
 	groups,
 	onClose,
 }: {
 	x: number;
 	y: number;
+	anchorTop?: number;
 	groups: ContextMenuGroups;
 	onClose: () => void;
 }) {
 	const ref = useRef<HTMLDivElement>(null);
 	const [pos, setPos] = useState({ x, y });
 	useDialogLayer(onClose);
-	// 贴边翻转：菜单不超出窗口
+	// 贴边翻转：菜单不超出窗口，窄屏或贴近底部导航栏时自动向上展开
 	useLayoutEffect(() => {
+		void groups;
 		const el = ref.current;
 		if (!el || typeof window === "undefined") return;
 		const r = el.getBoundingClientRect();
-		setPos({
-			x: Math.max(4, Math.min(x, window.innerWidth - r.width - 4)),
-			y: Math.max(4, Math.min(y, window.innerHeight - r.height - 4)),
-		});
-	}, [x, y]);
+		const marginX = window.innerWidth < 768 ? 12 : 4;
+		const tabBar = document.querySelector(".v2-m-tabbar");
+		const tabBarTop = tabBar ? tabBar.getBoundingClientRect().top : 0;
+		const bottomLimit = tabBarTop > 0 ? tabBarTop - 8 : window.innerHeight - 4;
+		const nextX = Math.max(marginX, Math.min(x, window.innerWidth - r.width - marginX));
+		const overflowsBottom = y + r.height > bottomLimit;
+		const nextY =
+			overflowsBottom && anchorTop !== undefined
+				? Math.max(8, anchorTop - r.height - 8)
+				: Math.max(4, Math.min(y, bottomLimit - r.height));
+		setPos({ x: nextX, y: nextY });
+	}, [x, y, anchorTop, groups]);
 	useEffect(() => {
 		ref.current?.querySelector<HTMLButtonElement>("button:not([disabled])")?.focus();
 		const onDown = (e: PointerEvent) => {
