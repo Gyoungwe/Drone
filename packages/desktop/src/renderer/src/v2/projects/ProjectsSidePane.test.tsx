@@ -220,3 +220,42 @@ describe("V2 ProjectsView session outline (T805c)", () => {
 		expect(await side.findByText("这个会话还没载入，进入会话后即可查看目录")).toBeTruthy();
 	});
 });
+
+describe("V2 ProjectsView session outline from session files (T805c)", () => {
+	it("reads an unopened history session's outline from its .jsonl file via previewFile", async () => {
+		withOutlineSessions();
+		const jsonl = [
+			JSON.stringify({ type: "session", id: "s2" }),
+			JSON.stringify({ type: "message", message: { role: "user", content: "先看数据分布\n细节" } }),
+			JSON.stringify({
+				type: "message",
+				message: {
+					role: "assistant",
+					content: [
+						{ type: "text", text: "好" },
+						{
+							type: "toolCall",
+							id: "c1",
+							name: "deliver_files",
+							arguments: { files: [{ path: "/work/rna-seq/out/qc.html", title: "QC 报告" }] },
+						},
+					],
+				},
+			}),
+			JSON.stringify({
+				type: "message",
+				message: { role: "user", content: [{ type: "text", text: "再画箱线图" }] },
+			}),
+			"{broken",
+		].join("\n");
+		const previewFile = vi.fn(async () => ({ kind: "text", path: "/tmp/s2.jsonl", text: jsonl }));
+		vi.stubGlobal("pi", { ...window.pi, previewFile });
+		render(<ProjectsView />);
+		const side = within(await screen.findByTestId("v2-project-side-toc"));
+		fireEvent.click(side.getAllByTestId("v2-proj-session-toc-btn")[1] as HTMLElement);
+		expect(await side.findByText("#1 先看数据分布")).toBeTruthy();
+		expect(side.getByText("#2 再画箱线图")).toBeTruthy();
+		expect(side.getByText("QC 报告")).toBeTruthy();
+		expect(previewFile).toHaveBeenCalledWith("/tmp/s2.jsonl", "/work/rna-seq", false);
+	});
+});

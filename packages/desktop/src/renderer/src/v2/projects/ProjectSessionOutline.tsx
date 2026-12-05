@@ -11,6 +11,7 @@ import { useT } from "../../i18n";
 import { useTranscriptStore } from "../../stores/transcript";
 import type { Live } from "./project-model";
 import { enterSession } from "./project-space-actions";
+import { tocFromJsonl } from "./session-jsonl-toc";
 
 /**
  * 项目空间「会话目录」（T805c）：按时间段（进行中 / 今天 / 近 7 天 / 更早）分组导航，
@@ -47,16 +48,40 @@ export interface SessionToc {
 }
 
 /** 对话目录：每条用户提问取首行（截断 80 字）编号；交付文件按交付记录。 */
-export function tocFromMessages(messages: readonly UIMessage[]): SessionToc {
-	const turns = messages
-		.flatMap((m) => (m.kind === "user" ? [m.text.trim().split("\n")[0] ?? ""] : []))
+/** 提问首行编号（截断 80 字）+ 交付文件（缺标题用文件名）。 */
+function buildToc(
+	questions: readonly string[],
+	files: readonly { path: string; title?: string }[],
+): SessionToc {
+	const turns = questions
 		.filter((text) => text.length > 0)
 		.map((text, i) => ({ index: i + 1, text: text.length > 80 ? `${text.slice(0, 79)}…` : text }));
-	const files = collectDeliveries(messages).map((f) => ({
-		path: f.path,
-		title: f.title || basenameOf(f.path),
-	}));
-	return { turns, files };
+	return { turns, files: files.map((f) => ({ path: f.path, title: f.title || basenameOf(f.path) })) };
+}
+
+/** 对话目录：每条用户提问取首行编号；交付文件按交付记录。 */
+export function tocFromMessages(messages: readonly UIMessage[]): SessionToc {
+	const questions = messages.flatMap((m) => (m.kind === "user" ? [m.text.trim().split("\n")[0] ?? ""] : []));
+	return buildToc(questions, collectDeliveries(messages));
+}
+
+/** 后端没打开的历史会话：读会话文件文本解析目录（previewFile 不限定在项目目录内）。 */
+async function tocFromSessionFile(session: SessionMeta): Promise<SessionToc> {
+	if (!session.sessionFile) throw new Error("session has no file");
+	const preview = await getPi().previewFile(session.sessionFile, session.cwd, false);
+	if (typeof preview.text !== "string") throw new Error("session file is not readable as text");
+	const parsed = tocFromJsonl(preview.text);
+	return buildToc(parsed.questions, parsed.files);
+}
+
+async function readToc(session: SessionMeta): Promise<SessionToc> {
+	const loaded = useTranscriptStore.getState().bySession[session.sessionId]?.messages;
+	if (loaded?.length) return tocFromMessages(loaded);
+	// 历史会话没在后端打开时 getSessionMessages 会报错：改读会话文件
+	const messages = await getPi()
+		.getSessionMessages(session.sessionId)
+		.catch(() => null);
+	return messages ? tocFromMessages(messagesToUIMessages(messages)) : tocFromSessionFile(session);
 }
 
 /** 读过的目录按「会话编号:修改时间」缓存在内存里，会话有新消息时自动失效。 */
@@ -66,11 +91,7 @@ async function loadToc(session: SessionMeta): Promise<SessionToc> {
 	const key = `${session.sessionId}:${session.modifiedAt ?? session.createdAt}`;
 	const cached = tocCache.get(key);
 	if (cached) return cached;
-	const loaded = useTranscriptStore.getState().bySession[session.sessionId]?.messages;
-	const messages = loaded?.length
-		? loaded
-		: messagesToUIMessages(await getPi().getSessionMessages(session.sessionId));
-	const toc = tocFromMessages(messages);
+	const toc = await readToc(session);
 	tocCache.set(key, toc);
 	return toc;
 }
@@ -86,7 +107,7 @@ function useSessionToc(session: SessionMeta): TocState {
 			.then((toc) => {
 				if (live) setState({ status: "ready", toc });
 			})
-			// 没打开过的历史会话后端读不到消息：如实提示进入会话后再看
+			// 会话文件也读不出：如实提示进入会话后再看
 			.catch(() => {
 				if (live) setState({ status: "unavailable" });
 			});
