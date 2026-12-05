@@ -105,7 +105,38 @@
 	color: var(--color-ink);
 }
 
-/* 右侧边栏卡片：宽屏嵌入 352px，窄屏浮在主框上无蒙层抽屉 */
+/* 右侧边栏拖拽调宽分隔条（6px 隐形热区，悬停/拖拽显示 1.5px 墨色高亮线） */
+.v2-shell-resizer {
+	position: relative;
+	flex: none;
+	inline-size: 6px;
+	margin-inline: -7px;
+	z-index: 20;
+	cursor: col-resize;
+	touch-action: none;
+	-webkit-user-select: none;
+	user-select: none;
+}
+
+.v2-shell-resizer::after {
+	content: "";
+	position: absolute;
+	inset-block: 10px;
+	inset-inline-start: 50%;
+	inline-size: 1.5px;
+	transform: translateX(-50%);
+	border-radius: 999px;
+	background: transparent;
+	transition: background-color 140ms var(--ease-editorial, ease);
+}
+
+.v2-shell-resizer:hover::after,
+.v2-shell-resizer:focus-visible::after,
+.v2-shell-resizer.is-dragging::after {
+	background: var(--color-ink);
+}
+
+/* 右侧边栏卡片：宽屏嵌入（默认 352px，可拖拽调宽），窄屏浮在主框上无蒙层抽屉 */
 .v2-shell-aside {
 	display: flex;
 	width: 352px;
@@ -142,9 +173,11 @@
 .v2-shell-aside-title {
 	display: flex;
 	min-width: 0;
+	min-inline-size: 0;
 	flex: 1;
 	align-items: center;
 	gap: var(--space-2);
+	overflow: hidden;
 }
 
 .v2-shell-aside-body {

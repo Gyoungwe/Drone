@@ -1,9 +1,39 @@
 /* V2 侧栏：Orca 风格清晰分隔（右边界细线 + 宽屏默认 248px 项目/会话栏 + 折叠为 56px 图标轨） */
 
 :root[data-ui="v2"] .workbench-nav {
+	position: relative;
 	border-right: 1px solid var(--color-border);
 	background: var(--sidebar, var(--color-canvas));
 	overscroll-behavior: contain;
+}
+
+.v2-left-nav-resizer {
+	position: absolute;
+	inset-block: 0;
+	inset-inline-end: 0;
+	inline-size: 6px;
+	z-index: 20;
+	cursor: col-resize;
+	touch-action: none;
+	-webkit-user-select: none;
+	user-select: none;
+}
+
+.v2-left-nav-resizer::after {
+	content: "";
+	position: absolute;
+	inset-block: 8px;
+	inset-inline-end: 0;
+	inline-size: 1.5px;
+	border-radius: 999px;
+	background: transparent;
+	transition: background-color 140ms var(--ease-editorial, ease);
+}
+
+.v2-left-nav-resizer:hover::after,
+.v2-left-nav-resizer:focus-visible::after,
+.v2-left-nav-resizer.is-dragging::after {
+	background: var(--color-ink);
 }
 
 :root[data-ui="v2"] .workbench-nav:not(.is-wide) {

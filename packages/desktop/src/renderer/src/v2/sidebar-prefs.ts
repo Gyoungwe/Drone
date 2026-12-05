@@ -1,3 +1,4 @@
+import { type KeyboardEvent, type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
 import { create } from "zustand";
 
 /** V2 侧栏的本地偏好：项目排序、项目显示名、从列表移除的项目。只存本机，不改磁盘上的文件夹。 */
@@ -14,10 +15,123 @@ export interface SidebarPrefs {
 const KEY = "drone.v2.sidebar";
 /** V2 左侧栏折叠状态键（迁移自旧键 drone.sidebar.collapsed，避免宽屏默认收起） */
 export const SIDEBAR_COLLAPSE_KEY = "drone.v2.sidebar.collapsed";
+/** V2 左侧栏展开宽度键（px） */
+export const SIDEBAR_WIDTH_KEY = "drone.v2.sidebar.width";
+export const DEFAULT_SIDEBAR_WIDTH = 248;
+export const MIN_SIDEBAR_WIDTH = 196;
+export const MAX_SIDEBAR_WIDTH = 360;
 /** 宽屏默认展开断点（px） */
 export const SIDEBAR_WIDE_BREAKPOINT = 1100;
 const SORTS: ReadonlySet<ProjectSort> = new Set(["recent", "name", "count"]);
 export const DEFAULT_SIDEBAR_PREFS: SidebarPrefs = { sort: "recent", aliases: {}, hidden: {} };
+
+export function clampSidebarWidth(width: number): number {
+	if (!Number.isFinite(width)) return DEFAULT_SIDEBAR_WIDTH;
+	return Math.round(Math.max(MIN_SIDEBAR_WIDTH, Math.min(width, MAX_SIDEBAR_WIDTH)));
+}
+
+export function readInitialSidebarWidth(): number {
+	try {
+		const raw = typeof localStorage !== "undefined" ? localStorage.getItem(SIDEBAR_WIDTH_KEY) : null;
+		if (raw !== null) {
+			const parsed = Number(raw);
+			if (Number.isFinite(parsed) && parsed > 0) return clampSidebarWidth(parsed);
+		}
+	} catch {
+		// 存储不可用：使用默认宽度
+	}
+	return DEFAULT_SIDEBAR_WIDTH;
+}
+
+export function writeSidebarWidth(width: number): void {
+	try {
+		if (typeof localStorage !== "undefined") {
+			localStorage.setItem(SIDEBAR_WIDTH_KEY, String(clampSidebarWidth(width)));
+		}
+	} catch {
+		// 存储不可用：只在本次会话生效
+	}
+}
+
+/** 通用水平拖拽调宽 Hook（Pointer Capture + 键盘方向键 + 双击恢复默认，左/右边栏共用） */
+export function useHorizontalResize(opts: {
+	direction: "left-edge" | "right-edge";
+	defaultWidth: number;
+	readInitial: () => number;
+	clamp: (width: number) => number;
+	persist: (width: number) => void;
+	reclampOnWindowResize?: boolean;
+}) {
+	const { direction, defaultWidth, readInitial, clamp, persist, reclampOnWindowResize = false } = opts;
+	const sign = direction === "left-edge" ? -1 : 1;
+	const [width, setWidth] = useState<number>(() => readInitial());
+	const [dragging, setDragging] = useState(false);
+	const dragRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
+
+	const commit = useCallback(
+		(next: number) => {
+			const clamped = clamp(next);
+			setWidth(clamped);
+			persist(clamped);
+		},
+		[clamp, persist],
+	);
+
+	useEffect(() => {
+		if (!reclampOnWindowResize || typeof window === "undefined") return undefined;
+		const onResize = () => setWidth((cur) => clamp(cur));
+		window.addEventListener("resize", onResize);
+		return () => window.removeEventListener("resize", onResize);
+	}, [clamp, reclampOnWindowResize]);
+
+	const finishDrag = useCallback(
+		(event: PointerEvent<HTMLDivElement>) => {
+			const active = dragRef.current;
+			if (!active || active.pointerId !== event.pointerId) return;
+			dragRef.current = null;
+			setDragging(false);
+			commit(active.startWidth + sign * (event.clientX - active.startX));
+			if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+				event.currentTarget.releasePointerCapture?.(event.pointerId);
+			}
+		},
+		[commit, sign],
+	);
+
+	return {
+		width,
+		dragging,
+		resizerProps: {
+			onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
+				if (event.button !== 0) return;
+				event.preventDefault();
+				dragRef.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: width };
+				setDragging(true);
+				event.currentTarget.setPointerCapture?.(event.pointerId);
+			},
+			onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
+				const active = dragRef.current;
+				if (!active || active.pointerId !== event.pointerId) return;
+				setWidth(clamp(active.startWidth + sign * (event.clientX - active.startX)));
+			},
+			onPointerUp: finishDrag,
+			onPointerCancel: finishDrag,
+			onLostPointerCapture: () => {
+				if (!dragRef.current) return;
+				dragRef.current = null;
+				setDragging(false);
+			},
+			onDoubleClick: () => commit(defaultWidth),
+			onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
+				const delta = event.key === "ArrowRight" ? 16 * sign : event.key === "ArrowLeft" ? -16 * sign : 0;
+				if (delta !== 0 || event.key === "Home") {
+					event.preventDefault();
+					commit(event.key === "Home" ? defaultWidth : width + delta);
+				}
+			},
+		},
+	};
+}
 
 /** 读取 V2 左侧栏初始折叠态：未显式写入时，>=1100px 默认展开，忽略旧键 drone.sidebar.collapsed=1。 */
 export function readInitialSidebarCollapsed(viewportWidth?: number): boolean {

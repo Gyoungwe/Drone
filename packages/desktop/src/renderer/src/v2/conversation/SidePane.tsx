@@ -1,12 +1,10 @@
-import { useEffect, useState } from "react";
+import { basenameOf } from "@drone/shared";
 import { ResourceSidebar } from "../../components/diff/ResourceSidebar";
-import { CloseIcon, PanelRightIcon } from "../../components/icons";
+import { PanelRightIcon } from "../../components/icons";
 import { useT } from "../../i18n";
-import { useUiStore } from "../../stores/ui";
+import { type ResourcePreviewTarget, useUiStore } from "../../stores/ui";
 import { askTrashConfirm } from "../product-confirms";
 import { SyncPanel, type SyncPanelProps } from "./SyncPanel";
-
-export type RightPanelTab = "trace" | "context" | "preview";
 
 /** 右侧栏开合按钮（保留兼容导出） */
 export function PaneToggle({ open, onClick }: { open: boolean; onClick: () => void }) {
@@ -26,92 +24,59 @@ export function PaneToggle({ open, onClick }: { open: boolean; onClick: () => vo
 	);
 }
 
-/** 会话右栏双页签标题栏：「执行轨迹」与「文件与上下文」（有预览目标时附带「预览」页签） */
-export function SidePaneTabs({ tab, onTab }: { tab: RightPanelTab; onTab: (next: RightPanelTab) => void }) {
+/** 打开产物/文件预览时的单行顶栏：左侧「← 返回」，中间严格单行省略号显示产物/文件名 */
+export function PreviewPaneHeader({ target, onBack }: { target: ResourcePreviewTarget; onBack: () => void }) {
 	const t = useT();
-	const preview = useUiStore((s) => s.resourcePreview);
-	const clearPreview = useUiStore((s) => s.clearResourcePreview);
-	const showing: RightPanelTab = tab === "preview" && !preview ? "trace" : tab;
+	const title = target.label?.trim() || basenameOf(target.href) || t("message.v2.panel.preview");
 	return (
-		<div className="v2-pane-pills" role="tablist">
+		<div className="v2-preview-head" data-testid="v2-preview-header">
 			<button
 				type="button"
-				role="tab"
-				aria-selected={showing === "trace"}
-				className={`v2-pane-pill${showing === "trace" ? " is-active" : ""}`}
-				onClick={() => onTab("trace")}
+				className="v2-preview-back"
+				onClick={onBack}
+				data-testid="v2-preview-back"
+				aria-label={t("message.v2.panel.backToSidebar")}
 			>
-				{t("message.v2.panel.traceTab")}
+				<span aria-hidden="true">←</span>
+				<span>{t("message.v2.panel.back")}</span>
 			</button>
-			<button
-				type="button"
-				role="tab"
-				aria-selected={showing === "context"}
-				className={`v2-pane-pill${showing === "context" ? " is-active" : ""}`}
-				onClick={() => onTab("context")}
-			>
-				{t("message.v2.panel.contextTab")}
-			</button>
-			{preview && (
-				<span className={`v2-pane-pill-wrap${showing === "preview" ? " is-active" : ""}`}>
-					<button
-						type="button"
-						role="tab"
-						aria-selected={showing === "preview"}
-						className="v2-pane-pill"
-						onClick={() => onTab("preview")}
-					>
-						<span className="truncate">{preview.label ?? t("message.v2.panel.preview")}</span>
-					</button>
-					<button
-						type="button"
-						className="v2-pane-tab-x"
-						onClick={clearPreview}
-						aria-label={t("message.v2.panel.closePreview")}
-						title={t("message.v2.panel.closePreview")}
-					>
-						<CloseIcon />
-					</button>
-				</span>
-			)}
+			<span className="v2-preview-head-title" title={title} data-testid="v2-preview-title">
+				{title}
+			</span>
 		</div>
 	);
 }
 
-/** 会话右栏内容区：按页签切换「执行轨迹」「文件与上下文」「预览」。 */
-export function SidePaneContent({ tab, ...sync }: Omit<SyncPanelProps, "view"> & { tab: RightPanelTab }) {
+/** 会话右栏内容区：有预览目标时展示产物/文件预览，否则展示统一单栏（Task + 文件 + 上下文）。 */
+export function SidePaneContent(sync: SyncPanelProps) {
 	const preview = useUiStore((s) => s.resourcePreview);
-	const showing: RightPanelTab = tab === "preview" && !preview ? "trace" : tab;
-	if (showing === "preview" && preview) {
+	if (preview) {
 		return (
 			<div className="v2-preview" data-testid="v2-preview">
-				<ResourceSidebar target={preview} confirmTrash={askTrashConfirm} />
+				<ResourceSidebar target={preview} confirmTrash={askTrashConfirm} hideHeaderTitle />
 			</div>
 		);
 	}
-	return <SyncPanel {...sync} view={showing === "context" ? "context" : "trace"} />;
+	return <SyncPanel {...sync} />;
 }
 
-/** 独立使用的会话右侧栏组件（内置页签状态与关闭按钮）。 */
-export function SidePane({
-	onClose,
-	defaultTab = "trace",
-	...sync
-}: Omit<SyncPanelProps, "view"> & { onClose: () => void; defaultTab?: RightPanelTab }) {
+/** 独立使用的会话右侧栏组件（默认无标题单栏；打开预览时显示单行文件名与返回按钮）。 */
+export function SidePane({ onClose, ...sync }: SyncPanelProps & { onClose: () => void }) {
 	const preview = useUiStore((s) => s.resourcePreview);
-	const [tab, setTab] = useState<RightPanelTab>(preview ? "preview" : defaultTab);
-	useEffect(() => {
-		if (preview) setTab("preview");
-		else setTab((prev) => (prev === "preview" ? "trace" : prev));
-	}, [preview]);
-	const showing: RightPanelTab = tab === "preview" && !preview ? "trace" : tab;
+	const clearPreview = useUiStore((s) => s.clearResourcePreview);
 	return (
-		<aside className="v2-pane" data-testid="v2-side-pane" data-tab={showing}>
-			<div className="v2-pane-tabs">
-				<SidePaneTabs tab={showing} onTab={setTab} />
-				<PaneToggle open onClick={onClose} />
-			</div>
-			<SidePaneContent {...sync} tab={showing} />
+		<aside className="v2-pane" data-testid="v2-side-pane" data-mode={preview ? "preview" : "panel"}>
+			{preview ? (
+				<div className="v2-pane-tabs">
+					<PreviewPaneHeader target={preview} onBack={clearPreview} />
+					<PaneToggle open onClick={onClose} />
+				</div>
+			) : (
+				<div className="v2-pane-head-minimal">
+					<PaneToggle open onClick={onClose} />
+				</div>
+			)}
+			<SidePaneContent {...sync} />
 		</aside>
 	);
 }
