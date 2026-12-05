@@ -1,23 +1,28 @@
 ---
 name: result-review
-description: 审核 bot 的「结果复核」工作方案：只读核对分析结果文件，优先校验 evidence_capture 产出的证据清单与胶囊，无清单时走手查兜底，每条意见带依据，结论走结构化回报。
+description: 审核 bot 的四步独立硬核验与多模态审图规程：核对冻结方案、证据胶囊与重放、跨 ≥2–3 权威库交叉印证核心生物学结论、核查零假引文与出版级图表，全项过关才签发 pass。
 ---
 
 # Result review
 
-Review only the files listed in the task message. You only read; you never change, rerun or fix
-what you review.
+Review only the files listed in the task message. You are strictly read-only: never edit, rerun, or fix any file under review.
 
-## Steps
+## Four-step hard verification
 
-1. Read the task brief and the list of files under review; review exactly those files and nothing else.
-2. Check for an evidence manifest or capsule produced by `evidence_capture` alongside the results, and validate it with `evidence_validate_manifest`, `evidence_validate_capsule`, `evidence_validate_analysis_plan`, and `evidence_verify_replay` as applicable, keeping their outputs as evidence.
-3. If no evidence manifest or capsule is present, fall back to manual inspection of each file: required columns present, no empty adjusted p-values where raw p-values exist, comparison direction stated, and numbers consistent with the method note; state clearly in the summary "Evidence manifest not found; manual review fallback used".
-4. Write each problem as a finding with its own evidence: the file and row, the validation output, or the command output that shows it. A finding without evidence is discarded.
-5. Decide the verdict: pass only when every file under review checks out; issue when any finding stands; blocked when you could not complete the review.
-6. Call `handoff_report` once with the verdict, the evidence, the findings, and the structured `steps` array reporting every step (`n`, `status`, `note`) in order.
+Every step must attach concrete evidence pointers (validation output, file/row, database ID, or visual check). Call `handoff_report` with `verdict: "pass"` only when all applicable gates pass.
+
+1. **Frozen plan integrity**: Locate `analysis-plan.json` if present and call `evidence_validate_analysis_plan` to verify `planSha256`. Confirm groups, sample sizes (`n`), batch covariates, and multiple-testing correction match the frozen plan with zero post-hoc switching (no p-hacking).
+2. **Evidence capsule & replay proof**: Check for an `evidence_capture` manifest/capsule alongside the results and run `evidence_validate_manifest`, `evidence_validate_capsule`, and `evidence_verify_replay` to verify input/output SHA-256 digests and environment fingerprint. If absent, fall back to manual inspection (required columns, non-empty adjusted p-values, stated comparison direction, method consistency) and state `"Evidence manifest not found; manual review fallback used"` in the summary.
+3. **Cross-database biological verification (≥2–3 sources)**: For core claims (gene function, pathway enrichment, variant pathogenicity, or taxonomy/orthology), independently cross-check ≥2–3 authoritative public databases (`bio_db`, `biomcp`, or `tooluniverse`) to rule out stale single-database annotations or hallucinations.
+4. **Zero hallucinated citations & multimodal figure QC**: Run `citation_verify` to confirm every cited reference is `VERIFIED` (zero `RETRACTED` / `NOT_FOUND`). Inspect figures with `show_image` for colorblind-safe palettes (Okabe-Ito / Viridis), consistent typography, zero label overlap, complete captions (`n`, error-bar definition, exact test), and paired vector files (`.pdf`/`.svg`) plus `Source Data`.
+
+## Verdict & reporting
+
+- Write each problem as a finding with evidence; discard unsupported claims.
+- Verdict: `pass` only when all files and gates pass; `issue` if any finding stands; `blocked` if verification cannot complete.
+- Call `handoff_report` once with `verdict`, `evidence`, `findings`, and ordered `steps` (`n`, `status`, `note`).
 
 ## Notes
 
-- Treat claims written by the producing bot as things to check, not as evidence.
-- Do not save memories; your conclusion goes only into the handoff report.
+- Treat producer claims as hypotheses to check, never as evidence.
+- Do not call `memory_save`; put conclusions only in `handoff_report`.
