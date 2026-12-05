@@ -4,7 +4,15 @@ import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { formatClock } from "../../lib/format";
 import { type BotRow, useBotsStore } from "../../stores/bots";
-import { BotSideMemorySection } from "./BotSideMemorySection";
+import { type BotDocTarget, MemoryDoc, SoulDoc } from "./BotSideDocPane";
+import { BotSideMemorySection, memoryEntryKey, useBotMemory } from "./BotSideMemorySection";
+
+/** 右栏要用到的 soul.md：正文、是否只读与保存（内置 Bot 保存时自动先复制成用户版）。 */
+export interface BotSoulDoc {
+	prompt: string;
+	readOnly: boolean;
+	save: (prompt: string) => Promise<boolean>;
+}
 
 function useBotRuns(row: BotRow): BotRunRecord[] {
 	const fallback = useBotsStore((s) => s.lastRuns[row.key] ?? null);
@@ -63,15 +71,66 @@ function runTone(status: BotRunRecord["status"]): string {
 }
 
 /**
- * Bot 设置页宽屏右侧辅助栏：展示选中 Bot 的最近运行记录（准确区分失败/完成）、日程与等待事件、记忆范围摘要。
+ * Bot 设置页宽屏右侧辅助栏：顶置 soul.md 入口与记忆条目（标题即超链接），其下最近运行、日程与等待；
+ * 点开 soul.md 或记忆时整栏换成同一套 Markdown 渲染 / 编辑 / 保存检视器（BotSideDocPane）。
  */
-export function BotSidePane({ row, cwd }: { row: BotRow; cwd: string | null }) {
+export function BotSidePane({
+	row,
+	cwd,
+	soul,
+	docTarget,
+	onDocTarget,
+	memoryFocus,
+}: {
+	row: BotRow;
+	cwd: string | null;
+	soul: BotSoulDoc | null;
+	docTarget: BotDocTarget | null;
+	onDocTarget: (next: BotDocTarget | null) => void;
+	memoryFocus: number;
+}) {
 	const t = useT();
 	const runs = useBotRuns(row);
 	const waits = useBotWaits(row.bot.id);
+	const memory = useBotMemory(cwd);
+	if (docTarget?.kind === "soul" && soul)
+		return (
+			<SoulDoc
+				prompt={soul.prompt}
+				readOnly={soul.readOnly}
+				onSave={soul.save}
+				onBack={() => onDocTarget(null)}
+			/>
+		);
+	if (docTarget && docTarget.kind !== "soul")
+		return (
+			<MemoryDoc
+				key={docTarget.kind === "memory" ? memoryEntryKey(docTarget.entry) : "create"}
+				target={docTarget}
+				memory={memory}
+				onTarget={onDocTarget}
+			/>
+		);
 
 	return (
 		<div className="v2-side-pane" data-testid="v2-bot-side-pane">
+			<section className="v2-side-section" data-testid="v2-bot-side-soul">
+				<div className="v2-side-head">
+					<span>{t("bots.v2.side.soulOpen")}</span>
+				</div>
+				<button type="button" className="v2-side-link" onClick={() => onDocTarget({ kind: "soul" })}>
+					soul.md
+				</button>
+			</section>
+
+			<BotSideMemorySection
+				cwd={cwd}
+				memory={memory}
+				focusSignal={memoryFocus}
+				onOpen={(entry) => onDocTarget({ kind: "memory", entry })}
+				onCreate={() => onDocTarget({ kind: "memory-create", projectAvailable: memory.projectAvailable })}
+			/>
+
 			<section className="v2-side-section" data-testid="v2-bot-side-runs">
 				<div className="v2-side-head">
 					<span>{t("bots.v2.side.runsTitle")}</span>
@@ -136,8 +195,6 @@ export function BotSidePane({ row, cwd }: { row: BotRow; cwd: string | null }) {
 					<p className="v2-side-empty">{t("bots.v2.side.scheduleEmpty")}</p>
 				)}
 			</section>
-
-			<BotSideMemorySection cwd={cwd} />
 		</div>
 	);
 }

@@ -139,4 +139,16 @@ export const enProjectsV2: typeof zhProjectsV2 = {
 	sideVault: "Knowledge Vault",
 	sideVaultBound: "{label} ({count} notes)",
 	sideVaultUnbound: "Vault not bound",
+	toc: {
+		title: "Session outline",
+		button: "Outline",
+		navLabel: "Jump to sessions by time",
+		bucket: { live: "Active", today: "Today", week: "Last 7 days", older: "Earlier" },
+		loading: "Reading the outline…",
+		unavailable: "This session is not loaded yet; enter it to see its outline",
+		empty: "No questions yet",
+		files: "Delivered files",
+		turn: "#{index} {text}",
+		messages: "{count} msgs",
+	},
 };

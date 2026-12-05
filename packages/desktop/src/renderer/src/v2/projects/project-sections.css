@@ -246,3 +246,82 @@
 		row-gap: var(--space-3);
 	}
 }
+
+/* ---------- 会话目录（T805c）：时间段导航、行内对话目录 ---------- */
+.v2-proj-toc-nav {
+	margin-bottom: var(--space-2);
+}
+
+.v2-proj-toc-nav button:disabled {
+	opacity: 0.4;
+	cursor: default;
+}
+
+.v2-proj-list > .v2-proj-session-toc {
+	border-top: 0;
+	padding: 0 0 var(--space-3) var(--space-4);
+}
+
+.v2-proj-toc {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	padding-inline-start: var(--space-3);
+	border-inline-start: 1px solid var(--color-border);
+}
+
+.v2-proj-toc-turns {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.v2-proj-toc-item,
+.v2-proj-toc-file {
+	max-inline-size: 100%;
+	overflow: hidden;
+	padding: 1px 0;
+	border: 0;
+	background: transparent;
+	font-size: 12px;
+	line-height: 18px;
+	text-align: start;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--color-ink-2);
+	cursor: pointer;
+}
+
+.v2-proj-toc-item:hover,
+.v2-proj-toc-file:hover {
+	color: var(--color-ink);
+	text-decoration: underline;
+}
+
+.v2-proj-toc-files {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--space-1) var(--space-2);
+	font-size: 11px;
+	color: var(--color-ink-faint);
+}
+
+.v2-proj-toc-file {
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
+	font-size: 11px;
+}
+
+.v2-proj-toc-note {
+	margin: 0;
+	font-size: 12px;
+	color: var(--color-ink-faint);
+}
+
+.v2-proj-toc-btn {
+	flex-shrink: 0;
+	white-space: nowrap;
+}

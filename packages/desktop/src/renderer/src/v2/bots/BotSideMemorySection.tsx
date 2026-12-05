@@ -1,20 +1,53 @@
-import type { MemoryCreateInput, MemoryEditPatch, MemoryEntries, MemoryEntryView } from "@drone/shared";
-import { useCallback, useEffect, useState } from "react";
+import type {
+	MemoryCreateInput,
+	MemoryEditPatch,
+	MemoryEntries,
+	MemoryEntryRef,
+	MemoryEntryView,
+} from "@drone/shared";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
+import { formatRunTime } from "../../components/bots/bot-format";
 import { useT } from "../../i18n";
 import { stripIpcErrorPrefix } from "../../lib/format";
 import { pushToast } from "../../stores/toasts";
 import { askConfirm } from "../confirm-store";
-import { MemoryEditor, type MemoryEditorMode } from "../knowledge/MemoryEditor";
+import { sortByRecent } from "../knowledge/memory-sort";
 import { openKnowledgeFor } from "../knowledge/memory-target";
 
-function entryKey(entry: MemoryEntryView): string {
+export function memoryEntryKey(entry: MemoryEntryView): string {
 	return `${entry.layer}:${entry.ref.kind === "file" ? entry.ref.file : entry.ref.id}`;
 }
 
-function entrySummary(entry: MemoryEntryView): string {
-	const raw = (entry.body || entry.description || "").replaceAll(/\s+/g, " ").trim();
-	return raw.length > 120 ? `${raw.slice(0, 117)}…` : raw;
+/** 右栏记忆编辑草稿。 */
+export interface MemoryDraft {
+	layer: MemoryCreateInput["layer"];
+	claim: MemoryCreateInput["claim"];
+	title: string;
+	body: string;
+}
+
+/** 新建成功后用草稿拼一条预览条目，让右栏直接切回渲染视图（列表随后重读）。 */
+export function draftPreviewEntry(ref: MemoryEntryRef, draft: MemoryDraft): MemoryEntryView {
+	const now = Date.now();
+	return {
+		ref,
+		layer: draft.layer,
+		kind: "file",
+		title: draft.title.trim(),
+		description: "",
+		body: draft.body,
+		type: "project",
+		author: null,
+		authorKind: "user",
+		claim: draft.claim,
+		legacy: false,
+		reviewAs: draft.claim,
+		externallyModified: false,
+		userEdited: false,
+		createdAt: now,
+		updatedAt: now,
+	};
 }
 
 function reportMemoryFail(error: unknown): void {
@@ -48,121 +81,126 @@ function useMemoryList(cwd: string | null) {
 	return { entries, reload };
 }
 
-function useMemoryCrud(cwd: string | null, reload: () => void) {
+/** Bot 右栏的记忆数据与增删改：列表按时间最新排序，操作返回是否成功，供右栏文档检视器切回预览。 */
+export function useBotMemory(cwd: string | null) {
 	const t = useT();
-	const [editor, setEditor] = useState<MemoryEditorMode | null>(null);
+	const { entries, reload } = useMemoryList(cwd);
 	const [busy, setBusy] = useState(false);
 	const pi = getPi();
-	const canCreate = typeof pi.memoryCreate === "function";
-	const canEdit = typeof pi.memoryEdit === "function";
-	const canDelete = typeof pi.memoryDelete === "function";
-
-	const run = async (
-		work: () => Promise<void>,
+	const run = async <R,>(
+		work: () => Promise<R>,
 		toastKey: "memoryCreated" | "memorySaved" | "memoryDeleted",
-	) => {
+	): Promise<R | null> => {
 		setBusy(true);
 		try {
-			await work();
-			setEditor(null);
+			const result = await work();
 			reload();
 			pushToast("info", `bots.v2.side.${toastKey}`);
+			return result;
 		} catch (error) {
 			reportMemoryFail(error);
+			return null;
 		} finally {
 			setBusy(false);
 		}
 	};
-
-	const onCreate = (input: MemoryCreateInput) => {
-		if (canCreate) void run(() => pi.memoryCreate(cwd, input).then(() => undefined), "memoryCreated");
-	};
-	const onEdit = (entry: MemoryEntryView, patch: MemoryEditPatch) => {
-		if (canEdit) void run(() => pi.memoryEdit(cwd, entry.ref, patch).then(() => undefined), "memorySaved");
-	};
-	const onDelete = async (entry: MemoryEntryView) => {
-		if (!canDelete || busy) return;
+	const create = (input: MemoryCreateInput): Promise<MemoryEntryRef | null> =>
+		run(() => pi.memoryCreate(cwd, input).then((r) => r.ref), "memoryCreated");
+	const edit = async (entry: MemoryEntryView, patch: MemoryEditPatch): Promise<boolean> =>
+		(await run(() => pi.memoryEdit(cwd, entry.ref, patch).then(() => true), "memorySaved")) === true;
+	const remove = async (entry: MemoryEntryView): Promise<boolean> => {
 		const ok = await askConfirm({
 			title: t("bots.v2.side.memoryDeleteTitle"),
 			body: t("bots.v2.side.memoryDeleteBody", { title: entry.title }),
 			confirmLabel: t("bots.v2.side.memoryDelete"),
 			danger: true,
 		});
-		if (ok) await run(() => pi.memoryDelete(cwd, entry.ref).then(() => undefined), "memoryDeleted");
+		if (!ok) return false;
+		return (await run(() => pi.memoryDelete(cwd, entry.ref).then(() => true), "memoryDeleted")) === true;
 	};
-
-	return { editor, setEditor, busy, canCreate, canEdit, canDelete, onCreate, onEdit, onDelete };
+	return {
+		global: sortByRecent(entries?.global ?? []),
+		project: sortByRecent((entries?.projectAvailable ? entries.project : null) ?? []),
+		projectAvailable: Boolean(entries?.projectAvailable),
+		busy,
+		canCreate: typeof pi.memoryCreate === "function",
+		canEdit: typeof pi.memoryEdit === "function",
+		canDelete: typeof pi.memoryDelete === "function",
+		create,
+		edit,
+		remove,
+	};
 }
 
-function MemoryItemRow(props: {
-	entry: MemoryEntryView;
-	busy: boolean;
-	canEdit: boolean;
-	canDelete: boolean;
-	onEdit: () => void;
-	onDelete: () => void;
+export type BotMemory = ReturnType<typeof useBotMemory>;
+
+function MemoryLinkList({
+	label,
+	items,
+	onOpen,
+}: {
+	label: string;
+	items: readonly MemoryEntryView[];
+	onOpen: (entry: MemoryEntryView) => void;
 }) {
 	const t = useT();
-	const { entry } = props;
-	const summary = entrySummary(entry);
+	if (items.length === 0) return <p className="v2-side-meta">{label}</p>;
 	return (
-		<li className="v2-side-row" data-testid="v2-bot-side-memory-item">
-			<div className="v2-side-row-top">
-				<span className="v2-side-row-title" title={entry.title}>
-					{entry.title}
-				</span>
-				<span className="v2-side-badge">
-					{t(entry.layer === "project" ? "memoryPage.layer.projectShort" : "memoryPage.layer.global")}
-				</span>
-			</div>
-			{summary && <p className="v2-side-mem-body">{summary}</p>}
-			{(props.canEdit || props.canDelete) && (
-				<div className="v2-side-mem-foot">
-					{props.canEdit && (
-						<button type="button" className="v2-side-action" disabled={props.busy} onClick={props.onEdit}>
-							{t("bots.v2.side.memoryEdit")}
-						</button>
-					)}
-					{props.canDelete && (
-						<button
-							type="button"
-							className="v2-side-action is-danger"
-							disabled={props.busy}
-							onClick={props.onDelete}
-						>
-							{t("bots.v2.side.memoryDelete")}
-						</button>
-					)}
-				</div>
-			)}
-		</li>
+		<>
+			<p className="v2-side-meta">{label}</p>
+			<ul className="v2-side-list">
+				{items.map((entry) => {
+					const at = entry.updatedAt ?? entry.createdAt;
+					return (
+						<li key={memoryEntryKey(entry)} className="v2-side-row" data-testid="v2-bot-side-memory-item">
+							<div className="v2-side-row-top">
+								<button
+									type="button"
+									className="v2-side-link v2-side-row-title"
+									title={entry.title}
+									onClick={() => onOpen(entry)}
+								>
+									{entry.title}
+								</button>
+								<span className="v2-side-time">{at ? formatRunTime(at) : t("bots.v2.doc.noTime")}</span>
+							</div>
+						</li>
+					);
+				})}
+			</ul>
+		</>
 	);
 }
 
-/** Bot 右侧辅助栏「记忆条目」区块：支持直接新建、编辑、删除与跳转到知识与记忆页。 */
-export function BotSideMemorySection({ cwd }: { cwd: string | null }) {
+/** Bot 右栏「记忆条目」区块：标题即超链接，点开在右栏文档检视器里渲染 / 编辑；分节标出全局与项目条数。 */
+export function BotSideMemorySection({
+	cwd,
+	memory,
+	focusSignal,
+	onOpen,
+	onCreate,
+}: {
+	cwd: string | null;
+	memory: BotMemory;
+	focusSignal: number;
+	onOpen: (entry: MemoryEntryView) => void;
+	onCreate: () => void;
+}) {
 	const t = useT();
-	const { entries, reload } = useMemoryList(cwd);
-	const crud = useMemoryCrud(cwd, reload);
-	const globalEntries = entries?.global ?? [];
-	const projectEntries = (entries?.projectAvailable ? entries.project : null) ?? [];
-	const allEntries = [...projectEntries, ...globalEntries];
-
+	const ref = useRef<HTMLElement>(null);
+	useEffect(() => {
+		if (focusSignal > 0) ref.current?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+	}, [focusSignal]);
+	const total = memory.global.length + memory.project.length;
 	return (
-		<section className="v2-side-section" data-testid="v2-bot-side-memory">
+		<section ref={ref} className="v2-side-section" data-testid="v2-bot-side-memory">
 			<div className="v2-side-head">
 				<span>
-					{t("bots.v2.side.memoryTitle")} <span className="v2-side-count">{allEntries.length}</span>
+					{t("bots.v2.side.memoryTitle")} <span className="v2-side-count">{total}</span>
 				</span>
 				<span className="v2-side-head-actions">
-					{crud.canCreate && (
-						<button
-							type="button"
-							className="v2-side-action"
-							onClick={() =>
-								crud.setEditor({ kind: "create", projectAvailable: Boolean(entries?.projectAvailable) })
-							}
-						>
+					{memory.canCreate && (
+						<button type="button" className="v2-side-action" onClick={onCreate}>
 							{t("bots.v2.side.memoryAdd")}
 						</button>
 					)}
@@ -175,35 +213,17 @@ export function BotSideMemorySection({ cwd }: { cwd: string | null }) {
 					</button>
 				</span>
 			</div>
-			<p className="v2-side-meta">
-				{t("bots.v2.side.memoryCounts", { global: globalEntries.length, project: projectEntries.length })}
-			</p>
-			{allEntries.length > 0 ? (
-				<ul className="v2-side-list">
-					{allEntries.map((entry) => (
-						<MemoryItemRow
-							key={entryKey(entry)}
-							entry={entry}
-							busy={crud.busy}
-							canEdit={crud.canEdit}
-							canDelete={crud.canDelete}
-							onEdit={() => crud.setEditor({ kind: "edit", entry })}
-							onDelete={() => void crud.onDelete(entry)}
-						/>
-					))}
-				</ul>
-			) : (
-				<p className="v2-side-empty">{t("bots.v2.side.memoryEmpty")}</p>
-			)}
-			{crud.editor && (
-				<MemoryEditor
-					mode={crud.editor}
-					busy={crud.busy}
-					onClose={() => crud.setEditor(null)}
-					onCreate={crud.onCreate}
-					onEdit={crud.onEdit}
-				/>
-			)}
+			{total === 0 && <p className="v2-side-empty">{t("bots.v2.side.memoryEmpty")}</p>}
+			<MemoryLinkList
+				label={t("bots.v2.side.memoryProjectCount", { count: memory.project.length })}
+				items={memory.project}
+				onOpen={onOpen}
+			/>
+			<MemoryLinkList
+				label={t("bots.v2.side.memoryGlobalCount", { count: memory.global.length })}
+				items={memory.global}
+				onOpen={onOpen}
+			/>
 		</section>
 	);
 }

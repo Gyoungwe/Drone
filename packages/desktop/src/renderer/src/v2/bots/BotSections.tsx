@@ -95,55 +95,65 @@ function nameProps(draft: ReturnType<typeof useDraftText>) {
 	};
 }
 
+/** soul.md 摘要：去掉标题行后的前两行正文。 */
+function soulSummary(prompt: string): string {
+	return prompt
+		.split("\n")
+		.map((line) => line.trim())
+		.filter((line) => line && !line.startsWith("#"))
+		.slice(0, 2)
+		.join(" ");
+}
+
+/** 中栏 soul.md 设置行：超链接 + 路径 / 统计 / 摘要；点开在右栏渲染、编辑与保存（与记忆同一形式）。 */
 export function SoulSection({
 	detail,
-	readOnly,
-	save,
+	onOpen,
 	onRestore,
 }: {
 	detail: BotDetail;
-	readOnly: boolean;
-	save: Save;
+	onOpen: () => void;
 	onRestore?: () => void;
 }) {
 	const t = useT();
-	const soul = useDraftText(detail.prompt, (next) => save({ prompt: next }));
 	const openInEditor = () =>
 		detail.path && void getPi().fileAction("openInEditor", detail.path, null, null).catch(fail);
+	const shortPath = detail.path?.split(/[\\/]/u).slice(-2).join("/");
+	const summary = soulSummary(detail.prompt);
 	return (
 		<>
 			<GroupLabel>{t("bots.v2.groupSoul")}</GroupLabel>
-			<div className="v2-bot-soul">
-				<div className="v2-bot-soul-bar">
-					<span className="v2-bot-soul-path">{detail.path ?? "soul.md"}</span>
-					<span className="v2-bot-soul-actions">
-						{detail.path && (
-							<button type="button" onClick={openInEditor}>
-								{t("bots.v2.openEditor")}
-							</button>
-						)}
-						{onRestore && (
-							<button type="button" onClick={onRestore}>
-								{t("bots.v2.restoreDefault")}
-							</button>
-						)}
+			<div className="v2-bot-soul" data-testid="v2-bot-soul-row">
+				<div className="v2-bot-soul-main">
+					<button
+						type="button"
+						className="v2-bot-link v2-bot-soul-link"
+						title={t("bots.v2.soulLinkTitle")}
+						onClick={onOpen}
+					>
+						soul.md
+					</button>
+					<span className="v2-bot-soul-path tabular-nums" title={detail.path ?? undefined}>
+						{shortPath ? `${shortPath} · ` : ""}
+						{t("bots.v2.soulCount", { lines: detail.prompt.split("\n").length, chars: detail.prompt.length })}
 					</span>
+					{summary && <p className="v2-bot-soul-summary">{summary}</p>}
 				</div>
-				<textarea
-					className="v2-bot-soul-text"
-					spellCheck={false}
-					aria-label={t("bots.v2.soulLabel")}
-					readOnly={readOnly}
-					value={soul.value}
-					onChange={(e) => soul.onChange(e.target.value)}
-					onBlur={soul.onBlur}
-				/>
-				<div className="v2-bot-soul-foot tabular-nums">
-					<span>{t("bots.v2.soulFooter")}</span>
-					<span>
-						{t("bots.v2.soulCount", { lines: soul.value.split("\n").length, chars: soul.value.length })}
-					</span>
-				</div>
+				<span className="v2-bot-soul-actions">
+					<button type="button" onClick={onOpen}>
+						{t("bots.v2.soulViewSide")}
+					</button>
+					{detail.path && (
+						<button type="button" onClick={openInEditor}>
+							{t("bots.v2.openEditor")}
+						</button>
+					)}
+					{onRestore && (
+						<button type="button" onClick={onRestore}>
+							{t("bots.v2.restoreDefault")}
+						</button>
+					)}
+				</span>
 			</div>
 		</>
 	);
@@ -161,10 +171,12 @@ export function MemorySection({
 	detail,
 	readOnly,
 	save,
+	onManage,
 }: {
 	detail: BotDetail;
 	readOnly: boolean;
 	save: Save;
+	onManage: () => void;
 }) {
 	const t = useT();
 	const access = detail.memoryAccess;
@@ -214,6 +226,9 @@ export function MemorySection({
 					}
 				/>
 			</Rows>
+			<button type="button" className="v2-bot-link v2-bot-mem-link" onClick={onManage}>
+				{t("bots.v2.memoryManageLink")}
+			</button>
 		</>
 	);
 }

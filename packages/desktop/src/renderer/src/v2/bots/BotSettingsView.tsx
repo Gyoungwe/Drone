@@ -14,8 +14,9 @@ import "../settings/settings.css";
 import "./bots.css";
 import { BotRail } from "./BotRail";
 import { BasicsSection, MemorySection, PermissionSection, ScheduleSummary, SoulSection } from "./BotSections";
-import { BotSidePane } from "./BotSidePane";
-import { botEditability, createBot, restoreBuiltinBot } from "./bot-actions";
+import type { BotDocTarget } from "./BotSideDocPane";
+import { BotSidePane, type BotSoulDoc } from "./BotSidePane";
+import { botEditability, createBot, restoreBuiltinBot, saveBotPatch } from "./bot-actions";
 import { CapabilitySection } from "./CapabilitySection";
 import { CreateBotModal, type NewBotInput } from "./CreateBotModal";
 import { useBotDetail } from "./use-bot-detail";
@@ -120,9 +121,23 @@ function DeleteRow({ detail, onDeleted }: { detail: BotDetail; onDeleted: () => 
 	);
 }
 
-function DetailPane({ row, cwd }: { row: BotRow; cwd: string | null }) {
+type BotDetailState = ReturnType<typeof useBotDetail>;
+
+function DetailPane({
+	row,
+	cwd,
+	bot,
+	onOpenSoul,
+	onOpenMemory,
+}: {
+	row: BotRow;
+	cwd: string | null;
+	bot: BotDetailState;
+	onOpenSoul: () => void;
+	onOpenMemory: () => void;
+}) {
 	const t = useT();
-	const { detail, saving, save } = useBotDetail(row, cwd);
+	const { detail, saving, save } = bot;
 	const reload = () => void useBotsStore.getState().load(cwd);
 	if (!detail) return <main className="v2-bot-main" />;
 	const mode = botEditability(detail);
@@ -146,13 +161,17 @@ function DetailPane({ row, cwd }: { row: BotRow; cwd: string | null }) {
 				<BasicsSection detail={detail} readOnly={readOnly} save={(p) => void save(p)} />
 				<SoulSection
 					detail={detail}
-					readOnly={readOnly}
-					save={(p) => void save(p)}
+					onOpen={onOpenSoul}
 					onRestore={
 						detail.overridesBuiltin ? () => void restoreBuiltinBot(detail, cwd).catch(fail) : undefined
 					}
 				/>
-				<MemorySection detail={detail} readOnly={readOnly} save={(p) => void save(p)} />
+				<MemorySection
+					detail={detail}
+					readOnly={readOnly}
+					save={(p) => void save(p)}
+					onManage={onOpenMemory}
+				/>
 				<PermissionSection detail={detail} readOnly={readOnly} save={(p) => void save(p)} />
 				<ScheduleSummary detail={detail} />
 				<CapabilitySection detail={detail} readOnly={readOnly} save={(p) => void save(p)} />
@@ -162,27 +181,45 @@ function DetailPane({ row, cwd }: { row: BotRow; cwd: string | null }) {
 	);
 }
 
-const WIDE_SIDE_BREAKPOINT = 1180;
+/** 右栏 soul.md 保存：返回是否成功，好让检视器切回渲染视图（内置 Bot 由 saveBotPatch 先复制成用户版）。 */
+function soulDocFor(bot: BotDetailState, cwd: string | null): BotSoulDoc | null {
+	const { detail, setDetail } = bot;
+	if (!detail) return null;
+	const save = async (prompt: string) => {
+		try {
+			const saved = await saveBotPatch(detail, { prompt }, cwd);
+			setDetail(saved);
+			useBotsStore.getState().select(saved.id);
+			return true;
+		} catch (error) {
+			fail(error);
+			return false;
+		}
+	};
+	return { prompt: detail.prompt, readOnly: botEditability(detail) === "read-only", save };
+}
 
-/**
- * V2 Bot 设置页（负责人设计稿 BotSettingsView，接真实名册与定义文件）：
- * 左栏名册（insect-art 形象），中栏逐项配置（适度放宽），宽屏右栏可收起 Bot 摘要（运行 / 日程 / 记忆）。
- */
-export function BotSettingsView() {
-	const t = useT();
-	const cwd = useSessionsStore((s) => s.cwd);
-	const rows = useBotsStore((s) => s.rows);
-	const selectedKey = useBotsStore((s) => s.selectedKey);
+/** 右栏检视目标按选中 Bot 记：换 Bot 自动回到摘要。 */
+function useDocTarget(rowKey: string | null) {
+	const [doc, setDoc] = useState<{ key: string | null; target: BotDocTarget | null }>({
+		key: null,
+		target: null,
+	});
+	const [memoryFocus, setMemoryFocus] = useState(0);
+	return {
+		target: doc.key === rowKey ? doc.target : null,
+		setTarget: (target: BotDocTarget | null) => setDoc({ key: rowKey, target }),
+		memoryFocus,
+		focusMemory: () => {
+			setDoc({ key: rowKey, target: null });
+			setMemoryFocus((n) => n + 1);
+		},
+	};
+}
+
+function useCreateBot(cwd: string | null) {
 	const [creating, setCreating] = useState(false);
 	const [busy, setBusy] = useState(false);
-	const [sideOpen, setSideOpen] = useState(
-		() =>
-			typeof window === "undefined" || window.innerWidth === 0 || window.innerWidth >= WIDE_SIDE_BREAKPOINT,
-	);
-	useEffect(() => {
-		void useBotsStore.getState().load(cwd);
-	}, [cwd]);
-	const row = rows.find((r) => r.key === selectedKey) ?? rows.find((r) => r.bot.main) ?? rows[0] ?? null;
 	const create = async (input: NewBotInput) => {
 		setBusy(true);
 		try {
@@ -195,9 +232,51 @@ export function BotSettingsView() {
 			setBusy(false);
 		}
 	};
+	return { creating, setCreating, busy, create };
+}
+
+const WIDE_SIDE_BREAKPOINT = 1180;
+const wideByDefault = () =>
+	typeof window === "undefined" || window.innerWidth === 0 || window.innerWidth >= WIDE_SIDE_BREAKPOINT;
+
+/**
+ * V2 Bot 设置页（负责人设计稿 BotSettingsView，接真实名册与定义文件）：
+ * 左栏名册（insect-art 形象），中栏逐项配置（适度放宽），宽屏右栏可收起 Bot 摘要（运行 / 日程 / 记忆）。
+ */
+export function BotSettingsView() {
+	const t = useT();
+	const cwd = useSessionsStore((s) => s.cwd);
+	const rows = useBotsStore((s) => s.rows);
+	const selectedKey = useBotsStore((s) => s.selectedKey);
+	const { creating, setCreating, busy, create } = useCreateBot(cwd);
+	const [sideOpen, setSideOpen] = useState(wideByDefault);
+	useEffect(() => {
+		void useBotsStore.getState().load(cwd);
+	}, [cwd]);
+	const row = rows.find((r) => r.key === selectedKey) ?? rows.find((r) => r.bot.main) ?? rows[0] ?? null;
+	const loaded = useBotDetail(row, cwd);
+	const bot = loaded.detail?.id === row?.bot.id ? loaded : { ...loaded, detail: null };
+	const soul = soulDocFor(bot, cwd);
+	const doc = useDocTarget(row?.key ?? null);
+	const openDoc = (target: BotDocTarget | null) => {
+		doc.setTarget(target);
+		setSideOpen(true);
+	};
 	return (
 		<WorkbenchShell
-			side={row ? <BotSidePane key={row.key} row={row} cwd={cwd} /> : undefined}
+			side={
+				row ? (
+					<BotSidePane
+						key={row.key}
+						row={row}
+						cwd={cwd}
+						soul={soul}
+						docTarget={doc.target}
+						onDocTarget={openDoc}
+						memoryFocus={doc.memoryFocus}
+					/>
+				) : undefined
+			}
 			sideHeader={<span className="v2-side-pane-title">{t("bots.v2.side.title")}</span>}
 			sideLabel={t("bots.v2.side.title")}
 			sideOpen={sideOpen}
@@ -210,7 +289,19 @@ export function BotSettingsView() {
 					onSelect={(key) => useBotsStore.getState().select(key)}
 					onCreate={() => setCreating(true)}
 				/>
-				{row && <DetailPane key={row.key} row={row} cwd={cwd} />}
+				{row && (
+					<DetailPane
+						key={row.key}
+						row={row}
+						cwd={cwd}
+						bot={bot}
+						onOpenSoul={() => openDoc({ kind: "soul" })}
+						onOpenMemory={() => {
+							doc.focusMemory();
+							setSideOpen(true);
+						}}
+					/>
+				)}
 				{creating && (
 					<CreateBotModal
 						busy={busy}
