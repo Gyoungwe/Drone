@@ -282,3 +282,23 @@ export const useSidebarPrefs = create<SidebarPrefsStore>((set, get) => {
 		hide: (cwd) => save({ hidden: { ...get().hidden, [cwd]: Date.now() } }),
 	};
 });
+
+/** 按 storageKey 读写内分栏宽度（ResizableRail 用）；存储不可用或值无效时回到默认宽度。 */
+export function readRailWidth(key: string, fallback: number, clamp: (width: number) => number): number {
+	try {
+		const raw = typeof localStorage !== "undefined" ? localStorage.getItem(key) : null;
+		const parsed = raw === null ? Number.NaN : Number(raw);
+		if (Number.isFinite(parsed) && parsed > 0) return clamp(parsed);
+	} catch {
+		// 存储不可用：使用默认宽度
+	}
+	return clamp(fallback);
+}
+
+export function writeRailWidth(key: string, width: number): void {
+	try {
+		if (typeof localStorage !== "undefined") localStorage.setItem(key, String(width));
+	} catch {
+		// 存储不可用：只在本次会话生效
+	}
+}

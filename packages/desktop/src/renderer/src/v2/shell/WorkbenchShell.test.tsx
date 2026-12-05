@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkbenchNav } from "../../components/workbench/WorkbenchNav";
 import { useI18nStore } from "../../i18n";
 import { SIDEBAR_COLLAPSE_KEY, SIDEBAR_WIDTH_KEY } from "../sidebar-prefs";
+import { ResizableRail } from "./ResizableRail";
 import {
 	ConfirmHostProvider,
 	DEFAULT_RIGHT_SIDE_WIDTH,
@@ -244,5 +245,59 @@ describe("WorkbenchShell drag resize lifecycle guards", () => {
 			</WorkbenchShell>,
 		);
 		expect(screen.getByTestId("v2-side-resizer").className).not.toContain("is-dragging");
+	});
+});
+
+describe("ResizableRail (shared inner-rail template)", () => {
+	const KEY = "drone.v2.rail.test";
+	const renderRail = () =>
+		render(
+			<ResizableRail storageKey={KEY} defaultWidth={232} min={180} max={380} testId="v2-test-rail-resizer">
+				<nav className="v2-bot-rail">左栏</nav>
+			</ResizableRail>,
+		);
+	const railWidth = () =>
+		(screen.getByTestId("v2-test-rail-resizer").parentElement as HTMLElement).style.getPropertyValue(
+			"--v2-rail-w",
+		);
+	beforeEach(() => localStorage.removeItem(KEY));
+
+	it("drags the right edge, clamps to range, persists, and double-click resets", () => {
+		renderRail();
+		const resizer = screen.getByTestId("v2-test-rail-resizer");
+		expect(resizer.getAttribute("role")).toBe("separator");
+		expect(railWidth()).toBe("232px");
+
+		fireEvent.pointerDown(resizer, { button: 0, pointerId: 7, clientX: 232 });
+		expect(resizer.className).toContain("is-dragging");
+		fireEvent.pointerMove(resizer, { pointerId: 7, clientX: 300 });
+		fireEvent.pointerUp(resizer, { pointerId: 7, clientX: 300 });
+		expect(railWidth()).toBe("300px");
+		expect(localStorage.getItem(KEY)).toBe("300");
+		expect(resizer.className).not.toContain("is-dragging");
+
+		fireEvent.pointerDown(resizer, { button: 0, pointerId: 8, clientX: 300 });
+		fireEvent.pointerUp(resizer, { pointerId: 8, clientX: 900 });
+		expect(localStorage.getItem(KEY)).toBe("380");
+
+		fireEvent.doubleClick(resizer);
+		expect(railWidth()).toBe("232px");
+		expect(localStorage.getItem(KEY)).toBe("232");
+	});
+
+	it("nudges with arrow keys, restores a saved width and ignores invalid storage", () => {
+		localStorage.setItem(KEY, "250");
+		const { unmount } = renderRail();
+		const resizer = screen.getByTestId("v2-test-rail-resizer");
+		expect(railWidth()).toBe("250px");
+		fireEvent.keyDown(resizer, { key: "ArrowRight" });
+		expect(railWidth()).toBe("266px");
+		fireEvent.keyDown(resizer, { key: "ArrowLeft" });
+		fireEvent.keyDown(resizer, { key: "ArrowLeft" });
+		expect(localStorage.getItem(KEY)).toBe("234");
+		unmount();
+		localStorage.setItem(KEY, "abc");
+		renderRail();
+		expect(railWidth()).toBe("232px");
 	});
 });

@@ -2,6 +2,7 @@ import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { PlusIcon } from "../../components/icons";
 import { useT } from "../../i18n";
 import type { BotRow } from "../../stores/bots";
+import { ResizableRail } from "../shell/ResizableRail";
 
 function RailItem({ row, active, onSelect }: { row: BotRow; active: boolean; onSelect: () => void }) {
 	const { bot } = row;
@@ -78,39 +79,47 @@ export function BotRail({
 	const custom = rows.filter((r) => r.bot.source === "user" && !r.bot.overridesBuiltin);
 	const enabled = rows.filter((r) => r.bot.enabled).length;
 	return (
-		<nav className="v2-bot-rail" aria-label={t("bots.v2.title")}>
-			<div className="v2-bot-rail-head">
-				<div>
-					<div className="v2-bot-rail-title">{t("bots.v2.title")}</div>
-					<div className="v2-bot-rail-sub">{t("bots.v2.subtitle")}</div>
+		<ResizableRail
+			storageKey="drone.v2.rail.bots"
+			defaultWidth={232}
+			min={180}
+			max={380}
+			testId="v2-bot-rail-resizer"
+		>
+			<nav className="v2-bot-rail" aria-label={t("bots.v2.title")}>
+				<div className="v2-bot-rail-head">
+					<div>
+						<div className="v2-bot-rail-title">{t("bots.v2.title")}</div>
+						<div className="v2-bot-rail-sub">{t("bots.v2.subtitle")}</div>
+					</div>
+					<button type="button" className="v2-bot-new" onClick={onCreate}>
+						<PlusIcon size={12} />
+						{t("bots.v2.newBot")}
+					</button>
 				</div>
-				<button type="button" className="v2-bot-new" onClick={onCreate}>
-					<PlusIcon size={12} />
-					{t("bots.v2.newBot")}
-				</button>
-			</div>
-			<RailGroup
-				label={t("bots.v2.builtinGroup")}
-				rows={builtin}
-				selectedKey={selectedKey}
-				onSelect={onSelect}
-			/>
-			<RailGroup
-				label={t("bots.v2.projectGroup")}
-				rows={project}
-				selectedKey={selectedKey}
-				onSelect={onSelect}
-			/>
-			<RailGroup
-				label={t("bots.v2.customGroup")}
-				rows={custom}
-				selectedKey={selectedKey}
-				onSelect={onSelect}
-				empty={t("bots.v2.emptyCustom")}
-			/>
-			<div className="v2-bot-rail-foot tabular-nums">
-				{t("bots.v2.footer", { enabled, total: rows.length })}
-			</div>
-		</nav>
+				<RailGroup
+					label={t("bots.v2.builtinGroup")}
+					rows={builtin}
+					selectedKey={selectedKey}
+					onSelect={onSelect}
+				/>
+				<RailGroup
+					label={t("bots.v2.projectGroup")}
+					rows={project}
+					selectedKey={selectedKey}
+					onSelect={onSelect}
+				/>
+				<RailGroup
+					label={t("bots.v2.customGroup")}
+					rows={custom}
+					selectedKey={selectedKey}
+					onSelect={onSelect}
+					empty={t("bots.v2.emptyCustom")}
+				/>
+				<div className="v2-bot-rail-foot tabular-nums">
+					{t("bots.v2.footer", { enabled, total: rows.length })}
+				</div>
+			</nav>
+		</ResizableRail>
 	);
 }

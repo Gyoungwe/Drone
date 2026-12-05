@@ -189,12 +189,10 @@ export const enMessage: typeof zhMessage = {
 			layoutLabel: "Deliverables layout",
 		},
 		footer: {
-			context: "Context {used} ({pct}%)",
 			contextShort: "Context {used}",
 			contextDefault: "Files & context",
 			copyBody: "Copy reply",
 			copied: "Copied",
-			cacheHit: "Cache {pct}%",
 		},
 		meadow: {
 			search: { pending: "Gathering sources", done: "Sources gathered" },

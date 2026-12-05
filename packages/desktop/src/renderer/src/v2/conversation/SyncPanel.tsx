@@ -68,7 +68,6 @@ function TaskSection({
 	const total = ctx.todos.length;
 	const done = ctx.todos.filter((item) => item.status === "completed").length;
 	const inProgress = ctx.todos.some((item) => item.status === "in_progress");
-	const pct = total > 0 ? Math.round((done / total) * 100) : 0;
 	const barState = total === 0 ? "idle" : done === total ? "done" : inProgress ? "running" : "pending";
 	return (
 		<section className={`v2-task-card is-${barState}`} data-testid="v2-task-summary">
@@ -81,14 +80,9 @@ function TaskSection({
 				)}
 			</div>
 			{total > 0 ? (
-				<>
-					<div className="v2-task-bar" aria-hidden="true">
-						<div className={`v2-task-bar-fill is-${barState}`} style={{ width: `${pct}%` }} />
-					</div>
-					<div className="v2-task-checklist">
-						<TodoChecklist todos={ctx.todos} />
-					</div>
-				</>
+				<div className="v2-task-checklist">
+					<TodoChecklist todos={ctx.todos} />
+				</div>
 			) : (
 				<p className="v2-sync-empty" data-testid="v2-task-empty">
 					{t("message.v2.panel.noTodos")}

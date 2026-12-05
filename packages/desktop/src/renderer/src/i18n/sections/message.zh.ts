@@ -188,12 +188,10 @@ export const zhMessage = {
 			layoutLabel: "产物排列方式",
 		},
 		footer: {
-			context: "上下文 {used} ({pct}%)",
 			contextShort: "上下文 {used}",
 			contextDefault: "文件与上下文",
 			copyBody: "复制正文",
 			copied: "已复制",
-			cacheHit: "缓存命中 {pct}%",
 		},
 		meadow: {
 			search: { pending: "正在检索资料", done: "资料已找齐" },
