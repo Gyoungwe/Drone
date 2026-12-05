@@ -273,7 +273,11 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 				await sessions.closeSession(created.sessionId).catch(() => undefined);
 			}
 		},
+		triggerWaitNow: (wait) => waitRelay.triggerNow(wait),
 		onWaitCancelled: () => {
+			void waitRelay.refresh();
+		},
+		onWaitUpdated: () => {
 			void waitRelay.refresh();
 		},
 	});

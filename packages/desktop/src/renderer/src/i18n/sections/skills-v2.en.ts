@@ -8,7 +8,7 @@ export const enSkillsV2: typeof zhSkillsV2 = {
 	addFromUrl: "Add from URL",
 	createWithAi: "Create with AI",
 	createWithAiPrompt:
-		"First run studio_check to check existing capabilities, then help me create or orchestrate a Skill / Pi extension / MCP / Hook / modern interactive HTML view as needed, and run studio_verify before delivery.\n\nGoal: ",
+		"First run studio_check to check existing capabilities on this machine, then help me generate or import the needed Skill, Pi extension, MCP server, or Hook resource, and run studio_verify before delivery.\n\nResource I want to create: ",
 	addPlugin: "Add plugin",
 	installed: "Installed",
 	recommended: "Recommended",

@@ -153,6 +153,7 @@ describe("SkillsView — git tree shorthand and AI create entry", () => {
 			const draft = useDraftStore.getState().bySession[NEW_SESSION_DRAFT_KEY];
 			expect(draft?.text).toContain("studio_check");
 			expect(draft?.text).toContain("studio_verify");
+			expect(draft?.text).not.toMatch(/HTML/i);
 			expect(onFocus).toHaveBeenCalledTimes(1);
 		} finally {
 			window.removeEventListener(COMPOSER_FOCUS_EVENT, onFocus);

@@ -1,9 +1,10 @@
-import type { BotRunRecord, MemoryEntries, WaitRecord } from "@drone/shared";
+import type { BotRunRecord, WaitRecord } from "@drone/shared";
 import { useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { formatClock } from "../../lib/format";
 import { type BotRow, useBotsStore } from "../../stores/bots";
+import { BotSideMemorySection } from "./BotSideMemorySection";
 
 function useBotRuns(row: BotRow): BotRunRecord[] {
 	const fallback = useBotsStore((s) => s.lastRuns[row.key] ?? null);
@@ -54,29 +55,6 @@ function useBotWaits(botId: string): WaitRecord[] {
 	return waits;
 }
 
-function useBotMemorySummary(cwd: string | null): MemoryEntries | null {
-	const [entries, setEntries] = useState<MemoryEntries | null>(null);
-	useEffect(() => {
-		let live = true;
-		const pi = getPi();
-		if (typeof pi.memoryEntries !== "function") {
-			setEntries(null);
-			return;
-		}
-		pi.memoryEntries(cwd ?? "")
-			.then((data) => {
-				if (live) setEntries(data);
-			})
-			.catch(() => {
-				if (live) setEntries(null);
-			});
-		return () => {
-			live = false;
-		};
-	}, [cwd]);
-	return entries;
-}
-
 function runTone(status: BotRunRecord["status"]): string {
 	if (status === "done") return "is-done";
 	if (status === "running") return "is-running";
@@ -91,10 +69,6 @@ export function BotSidePane({ row, cwd }: { row: BotRow; cwd: string | null }) {
 	const t = useT();
 	const runs = useBotRuns(row);
 	const waits = useBotWaits(row.bot.id);
-	const memory = useBotMemorySummary(cwd);
-	const globalEntries = memory?.global ?? [];
-	const projectEntries = (memory?.projectAvailable ? memory.project : null) ?? [];
-	const previewEntries = [...projectEntries, ...globalEntries].slice(0, 4);
 
 	return (
 		<div className="v2-side-pane" data-testid="v2-bot-side-pane">
@@ -163,34 +137,7 @@ export function BotSidePane({ row, cwd }: { row: BotRow; cwd: string | null }) {
 				)}
 			</section>
 
-			<section className="v2-side-section" data-testid="v2-bot-side-memory">
-				<div className="v2-side-head">
-					<span>{t("bots.v2.side.memoryTitle")}</span>
-					<span className="v2-side-count">{globalEntries.length + projectEntries.length}</span>
-				</div>
-				<p className="v2-side-meta">
-					{t("bots.v2.side.memoryCounts", {
-						global: globalEntries.length,
-						project: projectEntries.length,
-					})}
-				</p>
-				{previewEntries.length > 0 ? (
-					<ul className="v2-side-list">
-						{previewEntries.map((entry) => (
-							<li
-								key={`${entry.layer}:${entry.ref.kind === "file" ? entry.ref.file : entry.title}`}
-								className="v2-side-row"
-							>
-								<span className="v2-side-row-title" title={entry.title}>
-									{entry.title}
-								</span>
-							</li>
-						))}
-					</ul>
-				) : (
-					<p className="v2-side-empty">{t("bots.v2.side.memoryEmpty")}</p>
-				)}
-			</section>
+			<BotSideMemorySection cwd={cwd} />
 		</div>
 	);
 }

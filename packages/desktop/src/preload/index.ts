@@ -70,6 +70,8 @@ const invokeApi = {
 	answerItem: itemsClient.answerItem,
 	listWaits: itemsClient.listWaits,
 	cancelWait: itemsClient.cancelWait,
+	triggerWaitNow: itemsClient.triggerWaitNow,
+	updateWait: itemsClient.updateWait,
 	onItemsChanged: itemsClient.onChanged,
 	getHandoff: handoffsClient.get,
 	listHandoffs: handoffsClient.list,

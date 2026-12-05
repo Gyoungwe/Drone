@@ -5,7 +5,7 @@ export const zhSkillsV2 = {
 	addFromUrl: "从 URL 添加",
 	createWithAi: "AI 生成 / 编排",
 	createWithAiPrompt:
-		"请先用 studio_check 查重，再按需帮我创建或编排 Skill / Pi 扩展 / MCP / Hook / 右栏现代交互 HTML 视图，交付前运行 studio_verify 校验。\n\n具体需求：",
+		"请先用 studio_check 查重本机已有能力，再帮我生成或导入所需的 Skill、Pi 扩展、MCP 服务或 Hook 资源，交付前用 studio_verify 校验。\n\n我想生成的资源需求：",
 	addPlugin: "添加插件",
 	installed: "已安装",
 	recommended: "精选推荐",

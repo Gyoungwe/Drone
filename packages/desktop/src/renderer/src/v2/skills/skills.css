@@ -26,6 +26,11 @@
 	padding-bottom: var(--space-5);
 }
 
+.v2-cap-head > div:first-child {
+	min-width: 0;
+	flex: 1 1 280px;
+}
+
 .v2-cap-h1 {
 	font-size: 20px;
 	line-height: 28px;
@@ -38,6 +43,10 @@
 	font-size: 12.5px;
 	line-height: 18px;
 	color: var(--color-ink-dim);
+}
+
+.v2-cap-head-actions {
+	flex-shrink: 0;
 }
 
 .v2-cap-head-actions,
@@ -363,6 +372,7 @@
 
 /* 按钮 */
 .v2-cap-btn {
+	flex-shrink: 0;
 	height: 28px;
 	padding: 0 11px;
 	border: 1px solid var(--color-border);

@@ -29,6 +29,8 @@ export function registerItemsIpc(
 		answerItem: (itemId, choiceOrText) => items.answerItem(itemId, choiceOrText),
 		listWaits: (filter) => items.listWaits(filter),
 		cancelWait: (waitId) => items.cancelWait(waitId),
+		triggerWaitNow: (waitId) => items.triggerWaitNow(waitId),
+		updateWait: (input) => items.updateWait(input),
 	};
 	const unbind = bindContract(ItemsContract, implementation, {
 		beforeInvoke: (event, _contract, method) => {

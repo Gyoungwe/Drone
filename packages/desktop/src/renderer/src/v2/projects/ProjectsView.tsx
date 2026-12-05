@@ -192,14 +192,7 @@ function ProjectHub(props: {
 			<Head group={group} host={host} archived={props.archived} />
 			<KpiStrip items={kpis} onTab={setTab} />
 			<Tabs tab={tab} onTab={setTab} />
-			{tab === "overview" && (
-				<ProjectOverviewTab
-					group={group}
-					groups={props.groups}
-					liveOf={props.liveOf}
-					deliveries={deliveries}
-				/>
-			)}
+			{tab === "overview" && <ProjectOverviewTab group={group} groups={props.groups} liveOf={props.liveOf} />}
 			{tab === "knowledge" && <ProjectKnowledgeTab group={group} memory={memory} />}
 			{tab === "config" && (
 				<ProjectConfigTab

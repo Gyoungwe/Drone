@@ -274,7 +274,12 @@ export class BotService implements BotServicePort {
 	}
 
 	private summary(entry: PiBotsDefinition): BotSummary {
-		return mapBotSummary(entry, (sourcePath, sha256) => this.bots.isConfirmed(sourcePath, sha256));
+		const overridesBuiltin = entry.sourceKind === "user" && this.bots.hasBundledId(entry.id);
+		return mapBotSummary(
+			entry,
+			(sourcePath, sha256) => this.bots.isConfirmed(sourcePath, sha256),
+			overridesBuiltin,
+		);
 	}
 
 	private detail(entry: PiBotsDefinition): BotDetail {

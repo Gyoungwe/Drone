@@ -76,6 +76,10 @@ export class WaitRelayService {
 		}
 	}
 
+	async triggerNow(wait: PiBotsWaitRecord): Promise<void> {
+		await this.fireWait(wait, "manual-trigger");
+	}
+
 	stop(): void {
 		this.stopped = true;
 		this.clearTimers();

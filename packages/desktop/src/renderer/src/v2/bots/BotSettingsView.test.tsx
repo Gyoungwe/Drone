@@ -7,6 +7,7 @@ import { useI18nStore } from "../../i18n";
 import { useBotsStore } from "../../stores/bots";
 import { useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
+import { useConfirmStore } from "../confirm-store";
 import { BotSettingsView } from "./BotSettingsView";
 
 vi.stubGlobal("React", React);
@@ -163,5 +164,83 @@ describe("V2 bot settings side pane", () => {
 
 		fireEvent.click(screen.getByTestId("v2-side-toggle"));
 		expect(screen.queryByTestId("v2-bot-side-pane")).toBeNull();
+	});
+});
+
+const SAMPLE_MEM_ENTRY = {
+	ref: { layer: "global" as const, kind: "file" as const, file: "pdf.md" },
+	layer: "global" as const,
+	kind: "file" as const,
+	title: "优先输出 PDF 图表",
+	description: "",
+	body: "导出高分辨率矢量 PDF",
+	type: "project" as const,
+	author: "user",
+	authorKind: "user" as const,
+	claim: "fact" as const,
+	legacy: false,
+	reviewAs: "fact" as const,
+	externallyModified: false,
+	userEdited: false,
+};
+
+function setupSideMemoryHost() {
+	Object.defineProperty(window, "innerWidth", { value: 1440, configurable: true });
+	useConfirmStore.setState({ pending: null });
+	const bridge = setup();
+	const memoryCreate = vi.fn(async () => ({
+		ref: { layer: "global" as const, kind: "file" as const, file: "new.md" },
+	}));
+	const memoryEdit = vi.fn(async () => ({ revisionId: 2 }));
+	const memoryDelete = vi.fn(async () => ({ removed: true }));
+	vi.stubGlobal("pi", {
+		...bridge,
+		fileAction: vi.fn(async () => null),
+		listBotRuns: vi.fn(async () => ({ runs: [], total: 0, offset: 0 })),
+		listWaits: vi.fn(async () => []),
+		memoryEntries: vi.fn(async () => ({ global: [SAMPLE_MEM_ENTRY], project: [], projectAvailable: false })),
+		memoryCreate,
+		memoryEdit,
+		memoryDelete,
+	});
+	return { memoryCreate, memoryEdit, memoryDelete };
+}
+
+describe("V2 bot settings side pane — memory editing", () => {
+	it("allows creating, editing and deleting memory entries directly from the bot side pane", async () => {
+		const { memoryCreate, memoryEdit, memoryDelete } = setupSideMemoryHost();
+		render(<BotSettingsView />);
+		const memSec = within(await screen.findByTestId("v2-bot-side-pane")).getByTestId("v2-bot-side-memory");
+		expect(await within(memSec).findByText("优先输出 PDF 图表")).toBeTruthy();
+
+		fireEvent.click(within(memSec).getByRole("button", { name: "编辑" }));
+		fireEvent.change(await screen.findByDisplayValue("优先输出 PDF 图表"), {
+			target: { value: "优先输出矢量 PDF 图表" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "保存" }));
+		await waitFor(() =>
+			expect(memoryEdit).toHaveBeenCalledWith(
+				null,
+				{ layer: "global", kind: "file", file: "pdf.md" },
+				expect.objectContaining({ title: "优先输出矢量 PDF 图表" }),
+			),
+		);
+
+		fireEvent.click(within(memSec).getByRole("button", { name: "+ 新建" }));
+		fireEvent.change(await screen.findByLabelText("标题"), { target: { value: "绘图字体规范" } });
+		fireEvent.click(screen.getByRole("button", { name: "保存" }));
+		await waitFor(() =>
+			expect(memoryCreate).toHaveBeenCalledWith(
+				null,
+				expect.objectContaining({ title: "绘图字体规范", layer: "global" }),
+			),
+		);
+
+		fireEvent.click(within(memSec).getByRole("button", { name: "删除" }));
+		await waitFor(() => expect(useConfirmStore.getState().pending).not.toBeNull());
+		useConfirmStore.getState().settle(true);
+		await waitFor(() =>
+			expect(memoryDelete).toHaveBeenCalledWith(null, { layer: "global", kind: "file", file: "pdf.md" }),
+		);
 	});
 });

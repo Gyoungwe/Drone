@@ -83,6 +83,60 @@ describe("WaitRelayService & ItemsService.cancelWait", () => {
 	});
 });
 
+function makePaths(dir: string, waitsFile: string) {
+	return {
+		agentDir: dir,
+		dataDir: dir,
+		handoffsDir: dir,
+		runsFile: join(dir, "runs.json"),
+		itemsFile: join(dir, "items.json"),
+		waitsFile,
+		userAgentsDir: join(dir, "agents"),
+	} as ReturnType<PiBotsStoreLibrary["getPiBotsPaths"]>;
+}
+
+describe("ItemsService.updateWait & triggerWaitNow", () => {
+	it("updates wait deadline atomically and triggers an armed wait immediately", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "drone-wait-mutate-"));
+		const waitsFile = join(dir, "waits.json");
+		const initial: PiBotsWaitRecord = {
+			id: "wait-edit-1",
+			botId: "literature",
+			projectDir: "/tmp/proj",
+			deadlineAt: "2026-12-06T01:00:00.000Z",
+			prompt: "检索文献",
+			once: true,
+			status: "armed",
+			createdAt: "2026-12-05T00:00:00.000Z",
+		};
+		writeFileSync(waitsFile, JSON.stringify({ v: 1, waits: { [initial.id]: initial } }), "utf8");
+		try {
+			const onWaitUpdated = vi.fn();
+			const triggerWaitNow = vi.fn(async () => undefined);
+			const items = new ItemsService({
+				bots: makeBotsRuntime({ getPiBotsPaths: () => makePaths(dir, waitsFile) }, dir),
+				sendAnswerCommand: async () => undefined,
+				triggerWaitNow,
+				onWaitUpdated,
+			});
+
+			const updated = await items.updateWait({ id: "wait-edit-1", deadlineAt: "2026-12-08T02:30:00.000Z" });
+			expect(updated?.deadlineAt).toBe("2026-12-08T02:30:00.000Z");
+			expect(onWaitUpdated).toHaveBeenCalledWith("wait-edit-1");
+
+			const fired = await items.triggerWaitNow("wait-edit-1");
+			expect(fired?.status).toBe("fired");
+			expect(fired?.firedReason).toBe("manual-trigger");
+			expect(triggerWaitNow).toHaveBeenCalledWith(
+				expect.objectContaining({ id: "wait-edit-1", status: "fired" }),
+			);
+			await expect(items.triggerWaitNow("wait-edit-1")).rejects.toThrow("wait-not-armed");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
 describe("parent model inheritance & ssh-activity event bus wiring", () => {
 	it("inherits parent fallback model when no override/request model is specified", async () => {
 		const parentModel = { id: "claude-sonnet-4-5", provider: "anthropic" } as never;

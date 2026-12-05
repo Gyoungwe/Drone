@@ -8,14 +8,7 @@ import { deriveSessions, useProjectsStore } from "../../stores/projects";
 import { buildMoveMenu } from "../project-actions";
 import { buildSidebarSessionMenu } from "../session-menu";
 import { StatusChip } from "../settings/parts";
-import { ProjectDeliveries } from "./ProjectDeliveries";
-import {
-	countLive,
-	filterSessions,
-	type Live,
-	type ProjectDelivery,
-	type SessionFilter,
-} from "./project-model";
+import { countLive, filterSessions, type Live, type SessionFilter } from "./project-model";
 import { enterSession } from "./project-space-actions";
 
 type T = ReturnType<typeof useT>;
@@ -179,17 +172,11 @@ function SessionsSection(props: {
 	);
 }
 
-/** 子页签「概览与会话」：会话列表 + 近期交付产物 */
+/** 子页签「概览与会话」：专注展示课题研究会话列表（交付产物仅在右侧辅助栏展示） */
 export function ProjectOverviewTab(props: {
 	group: SidebarProjectGroupData;
 	groups: readonly SidebarProjectGroupData[];
 	liveOf: (id: string) => Live;
-	deliveries: ProjectDelivery[];
 }) {
-	return (
-		<>
-			<SessionsSection group={props.group} groups={props.groups} liveOf={props.liveOf} />
-			<ProjectDeliveries group={props.group} deliveries={props.deliveries} />
-		</>
-	);
+	return <SessionsSection group={props.group} groups={props.groups} liveOf={props.liveOf} />;
 }

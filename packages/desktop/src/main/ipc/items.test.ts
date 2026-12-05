@@ -67,6 +67,10 @@ function setupItemsIpc() {
 				}),
 				listWaits: async () => [SAMPLE_WAIT],
 				cancelWait: async (waitId) => (waitId === "wait-1" ? { ...SAMPLE_WAIT, status: "cancelled" } : null),
+				triggerWaitNow: async (waitId) =>
+					waitId === "wait-1" ? { ...SAMPLE_WAIT, status: "fired", firedReason: "manual-trigger" } : null,
+				updateWait: async (input) =>
+					input.id === "wait-1" ? { ...SAMPLE_WAIT, deadlineAt: input.deadlineAt } : null,
 				onChanged: (fn) => {
 					listeners.add(fn);
 					return () => listeners.delete(fn);
@@ -118,6 +122,26 @@ describe("registerItemsIpc", () => {
 		expect(await cancelWaitFn?.(mainEvent, "wait-1")).toMatchObject({
 			id: "wait-1",
 			status: "cancelled",
+		});
+
+		const triggerFn = handlers.get(channelOf(ItemsContract, "triggerWaitNow"));
+		expect(triggerFn).toBeDefined();
+		await expect(triggerFn?.(foreignEvent, "wait-1")).rejects.toThrow(/main frame/);
+		expect(await triggerFn?.(mainEvent, "wait-1")).toMatchObject({
+			id: "wait-1",
+			status: "fired",
+		});
+
+		const updateFn = handlers.get(channelOf(ItemsContract, "updateWait"));
+		expect(updateFn).toBeDefined();
+		await expect(
+			updateFn?.(foreignEvent, { id: "wait-1", deadlineAt: "2026-12-07T01:00:00.000Z" }),
+		).rejects.toThrow(/main frame/);
+		expect(
+			await updateFn?.(mainEvent, { id: "wait-1", deadlineAt: "2026-12-07T01:00:00.000Z" }),
+		).toMatchObject({
+			id: "wait-1",
+			deadlineAt: "2026-12-07T01:00:00.000Z",
 		});
 
 		dispose();
