@@ -5,12 +5,6 @@ import { type UrlKind, type UrlPreview, useUrlInstall } from "./url-install";
 
 const KINDS: readonly UrlKind[] = ["skill", "skillRepo", "mcp"];
 
-const PLACEHOLDER: Record<UrlKind, string> = {
-	skill: "https://raw.githubusercontent.com/org/repo/main/skills/name/SKILL.md",
-	skillRepo: "https://github.com/org/skills.git",
-	mcp: "https://example.org/mcp/server.json",
-};
-
 function Fact({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
 	return (
 		<div className="v2-cap-fact">
@@ -114,7 +108,7 @@ export function AddFromUrlModal({
 					<input
 						className="v2-cap-field"
 						value={draft.url}
-						placeholder={PLACEHOLDER[draft.kind]}
+						placeholder={t(`skillsConnections.v2.url.placeholder.${draft.kind}`)}
 						onChange={(e) => flow.edit({ url: e.target.value })}
 					/>
 				</label>

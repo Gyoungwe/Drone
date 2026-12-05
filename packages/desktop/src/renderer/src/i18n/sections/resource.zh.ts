@@ -20,8 +20,8 @@ export const zhResource = {
 	},
 	html: {
 		staticNotice: "隔离 HTML 预览：脚本、外部子资源、链接跳转和表单已禁用。",
-		interactive: "运行交互内容",
-		static: "静态预览",
+		interactive: "交互预览",
+		static: "静态沙盒",
 		interactiveNotice:
 			"交互模式：脚本在无同源、无网络的沙箱中运行，只能读取该文件所在目录；外部 CDN 资源不会加载。",
 		interactiveFailed: "无法以交互模式打开：{error}",

@@ -6,7 +6,7 @@ import ts from "typescript";
 import { isMainModule } from "./is-main-module.mjs";
 
 const DOMAIN_PACKAGE =
-	/^(@drone\/(?:knowledge|tasks|research|discovery|inquiry)|@gyoungwe\/(?:pi-core|pi-knowledge|pi-research|pi-analysis|pi-evidence|pi-connectors|research-suite|desktop-ui-pack))(?:\/|$)/;
+	/^(@drone\/(?:knowledge|tasks|research|discovery|inquiry)|@gyoungwe\/(?:pi-core|pi-knowledge|pi-research|pi-analysis|pi-evidence|pi-connectors|pi-studio|research-suite|desktop-ui-pack))(?:\/|$)/;
 const DOMAIN_BUILD =
 	/(?:build:pi-(?:core|research)|fetch:plugins|fetch-plugins|build-pi-(?:core|research)|sync-research-skills|verify-research-release)/;
 const DOMAIN_RESOURCE = /(?:research-workbench|research-skills|vendor\/plugins|\.pi\/(?:extensions|skills))/;

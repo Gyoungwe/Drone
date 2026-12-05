@@ -6,6 +6,7 @@
 		"@gyoungwe/pi-core": "file:tarballs/gyoungwe-pi-core-1.1.1.tgz",
 		"@gyoungwe/pi-bots": "file:tarballs/gyoungwe-pi-bots-0.1.1.tgz",
 		"@gyoungwe/pi-lab-tools": "file:tarballs/gyoungwe-pi-lab-tools-0.1.1.tgz",
+		"@gyoungwe/pi-studio": "file:tarballs/gyoungwe-pi-studio-0.1.0.tgz",
 		"@gyoungwe/pi-knowledge": "file:tarballs/gyoungwe-pi-knowledge-1.0.2.tgz",
 		"@gyoungwe/pi-research": "file:tarballs/gyoungwe-pi-research-1.0.1.tgz",
 		"@gyoungwe/pi-inquiry": "file:tarballs/gyoungwe-pi-inquiry-1.0.1.tgz",

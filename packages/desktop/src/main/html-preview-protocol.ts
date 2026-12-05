@@ -28,6 +28,62 @@ export const HTML_PREVIEW_CSP = [
 const MAX_BYTES = 32 * 1024 * 1024;
 const MAX_ROOTS = 32;
 
+export type HtmlPreviewTheme = "light" | "dark";
+
+const HOST_THEME_VARS: Record<HtmlPreviewTheme, string> = {
+	light: [
+		"color-scheme:light",
+		"--color-canvas:#fafafa",
+		"--color-bg:#fafafa",
+		"--color-surface:#ffffff",
+		"--color-ink:#0a0a0a",
+		"--color-muted:#737373",
+		"--color-border:#e5e5e5",
+		"--color-accent:#2563eb",
+		"--background:#fafafa",
+		"--foreground:#0a0a0a",
+		"--card:#ffffff",
+		"--border:#e5e5e5",
+		"--primary:#2563eb",
+	].join(";"),
+	dark: [
+		"color-scheme:dark",
+		"--color-canvas:oklch(20.5% 0 0)",
+		"--color-bg:oklch(20.5% 0 0)",
+		"--color-surface:oklch(26.9% 0 0)",
+		"--color-ink:oklch(98.5% 0 0)",
+		"--color-muted:oklch(70.8% 0 0)",
+		"--color-border:oklch(100% 0 0 / 0.1)",
+		"--color-accent:#7c9cff",
+		"--background:oklch(20.5% 0 0)",
+		"--foreground:oklch(98.5% 0 0)",
+		"--card:oklch(26.9% 0 0)",
+		"--border:oklch(100% 0 0 / 0.1)",
+		"--primary:#7c9cff",
+	].join(";"),
+};
+
+function hostThemeTag(theme: HtmlPreviewTheme): string {
+	return `<style id="drone-host-theme">:where(:root){${HOST_THEME_VARS[theme]};}</style>`;
+}
+
+/** 将零特异性宿主主题变量注入 HTML <head> 起始处（若无 <head> 则置于 <!doctype> 之后），不覆盖页面显式 :root 定义。 */
+export function injectHostTheme(html: string, theme: HtmlPreviewTheme): string {
+	const tag = hostThemeTag(theme);
+	const headMatch = /<head\b[^>]*>/i.exec(html);
+	const bodyOrScriptMatch = /<(?:body|script)\b/i.exec(html);
+	if (headMatch && (!bodyOrScriptMatch || headMatch.index < bodyOrScriptMatch.index)) {
+		const insertAt = headMatch.index + headMatch[0].length;
+		return `${html.slice(0, insertAt)}${tag}${html.slice(insertAt)}`;
+	}
+	const doctypeMatch = /^\s*<!doctype[^>]*>/i.exec(html);
+	if (doctypeMatch) {
+		const insertAt = doctypeMatch.index + doctypeMatch[0].length;
+		return `${html.slice(0, insertAt)}${tag}${html.slice(insertAt)}`;
+	}
+	return `${tag}${html}`;
+}
+
 const MIME: Record<string, string> = {
 	".html": "text/html; charset=utf-8",
 	".htm": "text/html; charset=utf-8",
@@ -108,10 +164,18 @@ export async function handleHtmlPreviewRequest(request: Request): Promise<Respon
 		if (!info.isFile()) return denied(404, "not found");
 		if (info.size > MAX_BYTES) return denied(413, "file too large for preview");
 		const body = await readFile(real);
-		return new Response(body, {
+		const ext = extname(real).toLowerCase();
+		const themeParam = url.searchParams.get("theme");
+		const theme: HtmlPreviewTheme | null =
+			themeParam === "dark" || themeParam === "light" ? themeParam : null;
+		const payload =
+			(ext === ".html" || ext === ".htm") && theme
+				? Buffer.from(injectHostTheme(body.toString("utf8"), theme), "utf8")
+				: body;
+		return new Response(payload, {
 			status: 200,
 			headers: {
-				"content-type": MIME[extname(real).toLowerCase()] ?? "application/octet-stream",
+				"content-type": MIME[ext] ?? "application/octet-stream",
 				"content-security-policy": HTML_PREVIEW_CSP,
 				"x-content-type-options": "nosniff",
 				"cache-control": "no-store",

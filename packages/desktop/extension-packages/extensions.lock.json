@@ -23,6 +23,13 @@
 			"asset": "gyoungwe-pi-lab-tools-0.1.1.tgz",
 			"sha256": "c9cdf09a9b8a98a8691095037e3eeb2a82983e8f2687bf043bb55c12f70b98b2"
 		},
+		"@gyoungwe/pi-studio": {
+			"version": "0.1.0",
+			"tag": "pi-studio-v0.1.0",
+			"commit": "34bea57a7a051e14509d0b22d7fccbb5093ce126",
+			"asset": "gyoungwe-pi-studio-0.1.0.tgz",
+			"sha256": "30d90fe90c46f6d6efd7c13ddc1b382ac144a62164400372cf7f51b95832c977"
+		},
 		"@gyoungwe/pi-knowledge": {
 			"version": "1.0.2",
 			"tag": "pi-knowledge-v1.0.2",

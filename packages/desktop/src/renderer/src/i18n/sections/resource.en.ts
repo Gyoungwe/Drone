@@ -25,8 +25,8 @@ export const enResource: typeof zhResource = {
 	html: {
 		staticNotice:
 			"Isolated HTML preview: scripts, remote subresources, link navigation and forms are disabled.",
-		interactive: "Run interactive content",
-		static: "Static preview",
+		interactive: "Interactive preview",
+		static: "Static sandbox",
 		interactiveNotice:
 			"Interactive mode: scripts run in a sandbox with no app origin and no network, reading only the file's own folder; remote CDN assets will not load.",
 		interactiveFailed: "Cannot open interactively: {error}",
