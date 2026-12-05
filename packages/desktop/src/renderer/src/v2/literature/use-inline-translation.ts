@@ -71,6 +71,13 @@ function buildCacheKey(
 	return `${mode}|${modelKey || "auto"}|${targetLanguage}|${text}`;
 }
 
+export interface InlineTranslationResultPayload {
+	sourceText: string;
+	pageOrRange: string;
+	mode: LiteratureTranslateMode;
+	result: LiteratureTranslateResult;
+}
+
 function dispatchTranslationRequest(params: {
 	selection: ActiveSelection;
 	mode: LiteratureTranslateMode;
@@ -81,9 +88,20 @@ function dispatchTranslationRequest(params: {
 	abortRef: MutableRefObject<AbortController | null>;
 	seqRef: MutableRefObject<number>;
 	setActive: Dispatch<SetStateAction<InlineTranslationState | null>>;
+	onResultRef: MutableRefObject<((payload: InlineTranslationResultPayload) => void) | undefined>;
 }): void {
-	const { selection, mode, bypassCache, modelRef, title, targetLanguage, abortRef, seqRef, setActive } =
-		params;
+	const {
+		selection,
+		mode,
+		bypassCache,
+		modelRef,
+		title,
+		targetLanguage,
+		abortRef,
+		seqRef,
+		setActive,
+		onResultRef,
+	} = params;
 	const trimmed = selection.text.trim();
 	if (!trimmed) return;
 
@@ -102,6 +120,7 @@ function dispatchTranslationRequest(params: {
 	};
 	if (cached) {
 		setActive({ ...base, loading: false, error: null, result: cached, fromCache: true });
+		onResultRef.current?.({ sourceText: trimmed, pageOrRange: selection.pageOrRange, mode, result: cached });
 		return;
 	}
 
@@ -129,6 +148,7 @@ function dispatchTranslationRequest(params: {
 					? { ...prev, loading: false, error: null, result, fromCache: false }
 					: prev,
 			);
+			onResultRef.current?.({ sourceText: trimmed, pageOrRange: selection.pageOrRange, mode, result });
 		})
 		.catch((error: unknown) => {
 			if (controller.signal.aborted || seqRef.current !== seq) return;
@@ -143,12 +163,18 @@ function dispatchTranslationRequest(params: {
  * - AbortController + monotonic sequence guard cancels superseded requests cleanly
  * - Escape key dismisses the active popover
  */
-export function useInlineTranslation(opts: { title?: string; targetLanguage?: LiteratureTargetLanguage }) {
-	const { title, targetLanguage = "zh" } = opts;
+export function useInlineTranslation(opts: {
+	title?: string;
+	targetLanguage?: LiteratureTargetLanguage;
+	onResult?: (payload: InlineTranslationResultPayload) => void;
+}) {
+	const { title, targetLanguage = "zh", onResult } = opts;
 	const modelRef = useTranslationModelStore((s) => s.modelRef);
 	const [active, setActive] = useState<InlineTranslationState | null>(null);
 	const abortRef = useRef<AbortController | null>(null);
 	const seqRef = useRef(0);
+	const onResultRef = useRef(onResult);
+	onResultRef.current = onResult;
 
 	const close = useCallback(() => {
 		seqRef.current += 1;
@@ -180,6 +206,7 @@ export function useInlineTranslation(opts: { title?: string; targetLanguage?: Li
 				abortRef,
 				seqRef,
 				setActive,
+				onResultRef,
 			});
 		},
 		[modelRef, targetLanguage, title],

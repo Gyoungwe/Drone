@@ -1,22 +1,29 @@
 import { useT } from "../../i18n";
 import type { ReaderHighlight } from "../knowledge/types";
+import type { OpenLiteraturePaper } from "./LiteratureCanvas";
+import { LiteratureDragonflyPane } from "./LiteratureDragonflyPane";
 import type { PinnedTranslationNote } from "./literature-storage";
 
-export type LiteratureSideTab = "notes" | "actions";
+export type LiteratureSideTab = "notes" | "dragonfly" | "actions";
 
 export interface LiteratureSidePaneProps {
 	tab: LiteratureSideTab;
-	paper: { path: string; title: string; ext: "PDF" | "MD" } | null;
+	paper: OpenLiteraturePaper | null;
 	currentPage: number;
 	numPages: number | null;
 	notes: readonly PinnedTranslationNote[];
 	highlights: readonly ReaderHighlight[];
+	companionSessionId: string | null;
+	companionSending: boolean;
 	onJumpPage: (page: number) => void;
 	onRemoveNote: (id: string) => void;
 	onSaveNoteMemory: (note: PinnedTranslationNote) => void;
 	onRemoveHighlight: (id: string) => void;
 	onSaveHighlightMemory: (item: ReaderHighlight) => void;
 	onAskPrompt: (prompt: string) => void;
+	onSendFollowUp: (text: string) => void;
+	onAbortDragonfly: () => void;
+	onOpenCompanionInChat: () => void;
 }
 
 function parsePageNum(pageOrRange: string): number | null {
@@ -206,6 +213,19 @@ function HighlightsSection({
 
 export function LiteratureSidePane(props: LiteratureSidePaneProps) {
 	const t = useT();
+	if (props.tab === "dragonfly") {
+		return (
+			<LiteratureDragonflyPane
+				paper={props.paper}
+				sessionId={props.companionSessionId}
+				sending={props.companionSending}
+				onSendFollowUp={props.onSendFollowUp}
+				onAbort={props.onAbortDragonfly}
+				onOpenInChat={props.onOpenCompanionInChat}
+				onQuickAsk={props.onAskPrompt}
+			/>
+		);
+	}
 	if (props.tab === "actions") return <ActionsSideTab {...props} />;
 	const orderedNotes = sortNotesByPage(props.notes);
 	return (

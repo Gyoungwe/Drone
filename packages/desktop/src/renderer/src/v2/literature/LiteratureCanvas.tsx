@@ -27,7 +27,7 @@ interface SharedCanvasCallbacks {
 	jumpPageNonce?: { page: number; nonce: number } | null;
 	onPageMeta: (page: number, numPages: number | null) => void;
 	onHighlightsSync: (items: readonly ReaderHighlight[], removeFn: (id: string) => void) => void;
-	onPinNote: (payload: {
+	onAutoNote: (payload: {
 		sourceText: string;
 		pageOrRange: string;
 		mode: "translate" | "explain";
@@ -104,7 +104,7 @@ function usePdfCanvasState(props: SharedCanvasCallbacks, unavailable: string) {
 		`p.${st.page}`,
 		`${st.pdf ? "ready" : "loading"}:${st.page}:${st.scale}:${st.spans.length}`,
 	);
-	const translation = useInlineTranslation({ title: paper.title });
+	const translation = useInlineTranslation({ title: paper.title, onResult: props.onAutoNote });
 	useAutoTranslateSelection(autoTranslate, hl.selection, translation.translate);
 	useEffect(() => {
 		void paper.path;
@@ -162,7 +162,6 @@ function PdfLiteratureCanvas(props: SharedCanvasCallbacks) {
 				spans={st.spans}
 				hl={hl}
 				translation={translation}
-				onPinNote={props.onPinNote}
 				onSaveSelectionMemory={(text, loc) => props.onSaveMemory(text, loc)}
 				onSaveTranslatedMemory={({ sourceText, pageOrRange, result }) =>
 					props.onSaveMemory(sourceText, pageOrRange, result.translation)
@@ -174,13 +173,12 @@ function PdfLiteratureCanvas(props: SharedCanvasCallbacks) {
 }
 
 function MdLiteratureCanvas(props: SharedCanvasCallbacks) {
-	const { paper, autoTranslate, onPageMeta, onHighlightsSync, onPinNote, onSaveMemory, onAskDragonfly } =
-		props;
+	const { paper, autoTranslate, onPageMeta, onHighlightsSync, onSaveMemory, onAskDragonfly } = props;
 	const t = useT();
 	const containerRef = useRef<HTMLDivElement>(null);
 	const { content, error } = useMarkdownContent(paper, onPageMeta, t("literature.mdUnavailable"));
 	const hl = useReaderHighlights(`lit:${paper.path}`, containerRef, "MD", content?.length ?? 0);
-	const translation = useInlineTranslation({ title: paper.title });
+	const translation = useInlineTranslation({ title: paper.title, onResult: props.onAutoNote });
 
 	useAutoTranslateSelection(autoTranslate, hl.selection, translation.translate);
 	useEffect(
@@ -214,10 +212,10 @@ function MdLiteratureCanvas(props: SharedCanvasCallbacks) {
 				state={translation.active}
 				onClose={translation.close}
 				onRetry={translation.retry}
-				onPinNote={onPinNote}
 				onSaveMemory={({ sourceText, pageOrRange, result }) =>
 					onSaveMemory(sourceText, pageOrRange, result.translation)
 				}
+				onAskDragonfly={onAskDragonfly}
 			/>
 			<div className="v2-kn-md-body markdown-body select-text">
 				<MarkdownRender content={content} final fade={false} deferNodesUntilVisible={false} />

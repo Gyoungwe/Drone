@@ -15,8 +15,11 @@ const pi = {
 
 vi.mock("../api", () => ({ getPi: () => pi }));
 
+import { setDailyDirForTest } from "../lib/daily";
 import { useBotsStore } from "../stores/bots";
 import { useSessionsStore } from "../stores/sessions";
+import { useTranscriptStore } from "../stores/transcript";
+import { useUiStore } from "../stores/ui";
 import { ComposerChips } from "./blocks/ComposerChips";
 import { resolveSessionBot, startBotSession, useDraftBotStore } from "./bot-session";
 
@@ -135,5 +138,47 @@ describe("B2a bot-session & ComposerChips", () => {
 		});
 		rerender(<ComposerChips />);
 		expect(screen.getByTestId("v2-composer-bot").getAttribute("data-bot-id")).toBe("literature");
+	});
+});
+
+describe("startBotSession inline mode", () => {
+	it("keeps current view, active session, and falls back to daily dir when navigate & activateInMainChat are false", async () => {
+		setDailyDirForTest("/home/test/.drone/daily");
+		useUiStore.setState({ view: "literature" });
+		useSessionsStore.setState({
+			activeSessionId: "s-main-1",
+			cwd: "/work/rna",
+			sessions: [
+				{
+					sessionId: "s-main-1",
+					cwd: "/work/rna",
+					active: true,
+					messageCount: 1,
+					createdAt: 1,
+				},
+			],
+		});
+		pi.createSession.mockResolvedValue({
+			sessionId: "s-lit-inline",
+			cwd: "/home/test/.drone/daily",
+			active: true,
+			messageCount: 0,
+			createdAt: Date.now(),
+			botId: "literature",
+		});
+
+		const id = await startBotSession("literature", null, {
+			navigate: false,
+			activateInMainChat: false,
+		});
+		expect(id).toBe("s-lit-inline");
+		expect(pi.createSession).toHaveBeenCalledWith(
+			expect.objectContaining({ cwd: "/home/test/.drone/daily", initialBotId: "literature" }),
+		);
+		expect(useUiStore.getState().view).toBe("literature");
+		expect(useSessionsStore.getState().activeSessionId).toBe("s-main-1");
+		expect(useSessionsStore.getState().cwd).toBe("/work/rna");
+		expect(useTranscriptStore.getState().bySession["s-lit-inline"]).toBeDefined();
+		setDailyDirForTest(null);
 	});
 });

@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { getPi } from "../api";
-import { getDailyDirCached } from "../lib/daily";
+import { getDailyDirCached, initDailyDir } from "../lib/daily";
 import type { BotRow } from "../stores/bots";
 import { useProjectsStore } from "../stores/projects";
 import { useSessionsStore } from "../stores/sessions";
@@ -46,10 +46,24 @@ export function resolveSessionBot(
 	};
 }
 
-/** 从 Bot 设置页或提议卡片直接发起某个 bot 的独立会话并切入会话页。 */
-export async function startBotSession(botId: string, cwd?: string | null): Promise<string | undefined> {
+export interface StartBotSessionOptions {
+	/** 是否切到主对话页（默认 true，保持 Bot 页「发起独立会话」行为）。 */
+	navigate?: boolean;
+	/** 是否把新会话设为主对话页 activeSessionId 并更新全局 cwd（默认 true）。 */
+	activateInMainChat?: boolean;
+}
+
+/** 从 Bot 设置页、提议卡片或伴读面板发起某个 bot 的会话。 */
+export async function startBotSession(
+	botId: string,
+	cwd?: string | null,
+	options?: StartBotSessionOptions,
+): Promise<string | undefined> {
 	const sessions = useSessionsStore.getState();
-	const targetCwd = cwd ?? sessions.cwd ?? getDailyDirCached();
+	const navigate = options?.navigate ?? true;
+	const activateInMainChat = options?.activateInMainChat ?? true;
+	const targetCwd =
+		cwd ?? (activateInMainChat ? sessions.cwd : null) ?? getDailyDirCached() ?? (await initDailyDir());
 	if (!targetCwd) {
 		pushToast("warning", "toast.sessionCreateFailed");
 		return undefined;
@@ -64,12 +78,11 @@ export async function startBotSession(botId: string, cwd?: string | null): Promi
 		const enriched = botId && botId !== MAIN_BOT_ID && !meta.botId ? { ...meta, botId } : meta;
 		useSessionsStore.setState((state) => ({
 			sessions: [...state.sessions, enriched],
-			activeSessionId: enriched.sessionId,
-			cwd: targetCwd,
+			...(activateInMainChat ? { activeSessionId: enriched.sessionId, cwd: targetCwd } : {}),
 		}));
 		useTranscriptStore.getState().resetSession(enriched.sessionId);
-		useDraftBotStore.getState().reset();
-		useUiStore.getState().setView("chat");
+		if (activateInMainChat) useDraftBotStore.getState().reset();
+		if (navigate) useUiStore.getState().setView("chat");
 		void useProjectsStore.getState().load();
 		return enriched.sessionId;
 	} catch (error) {
