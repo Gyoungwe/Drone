@@ -7,6 +7,9 @@ import { startProviderLoginAndCheck } from "./ProviderAuthSection";
 import { checkPhase, checkProvider, useProviderChecks } from "./provider-checks";
 import {
 	apiOptions,
+	appendCustomModels,
+	appendModelRows,
+	canAppendModels,
 	canSave,
 	editorMode,
 	initialForm,
@@ -15,6 +18,15 @@ import {
 	supportsInteractiveLogin,
 	toCustomInput,
 } from "./provider-editor";
+import {
+	filterLatestPerFamily,
+	filterModels,
+	formatContextWindow,
+	formatTokens,
+	modelFamily,
+	parseContextWindow,
+	splitModelIds,
+} from "./provider-model-filter";
 
 const custom: ProviderInfo = {
 	id: "youngwe",
@@ -105,7 +117,7 @@ describe("provider auth classification", () => {
 		expect(supportsInteractiveLogin(custom)).toBe(false);
 		expect(supportsInteractiveLogin({ ...custom, apiKeyLogin: true })).toBe(false);
 		expect(isPureOAuthProvider(oauthProv)).toBe(true);
-		expect(isPureOAuthProvider(antigravity)).toBe(false);
+		expect(isPureOAuthProvider(antigravity)).toBe(true);
 		expect(isPureOAuthProvider(vertex)).toBe(false);
 		expect(sortLoginProviders([vertex, oauthProv, antigravity]).map((p) => p.id)).toEqual([
 			"antigravity-acp",
@@ -228,5 +240,96 @@ describe("provider login stale settlement guard", () => {
 			useProviderLoginStore.setState({ login: null });
 			(window as unknown as { pi?: unknown }).pi = origPi;
 		}
+	});
+});
+
+const ids = (models: { id: string }[]) => models.map((m) => m.id);
+const catalog = [
+	"claude-opus-5-5",
+	"claude-opus-5",
+	"claude-sonnet-4-5-20250929",
+	"claude-sonnet-5-5",
+	"claude-3-5-haiku-20241022",
+	"claude-haiku-5-5",
+	"gpt-5.1",
+	"gpt-6-sol",
+	"gpt-6.1-sol",
+	"o4-mini",
+	"o3-mini",
+	"gemini-2.5-pro",
+	"gemini-3-pro-preview",
+	"gemini-2.5-flash",
+].map((id, i) => ({ id, name: id.toUpperCase(), usageTokens: i % 3 === 0 ? 0 : i * 10 }));
+
+describe("provider model picker logic", () => {
+	it("detects product families and keeps the newest of each", () => {
+		expect(modelFamily("claude-3-5-sonnet-20241022")).toEqual({
+			family: "claude-sonnet",
+			version: [3, 5],
+			date: 20241022,
+		});
+		expect(modelFamily("anthropic/claude-opus-5-5").family).toBe("claude-opus");
+		expect(modelFamily("deepseek-v3.2").family).toBe("deepseek");
+		expect(ids(filterLatestPerFamily(catalog))).toEqual([
+			"claude-opus-5-5",
+			"claude-sonnet-5-5",
+			"claude-haiku-5-5",
+			"gpt-5.1",
+			"gpt-6.1-sol",
+			"o4-mini",
+			"gemini-3-pro-preview",
+			"gemini-2.5-flash",
+		]);
+	});
+
+	it("filters by selection, usage (descending) and search", () => {
+		const hidden = new Set(["gpt-5.1", "o3-mini"]);
+		expect(filterModels(catalog, "all", hidden)).toHaveLength(catalog.length);
+		expect(ids(filterModels(catalog, "selected", hidden))).not.toContain("gpt-5.1");
+		const used = filterModels(catalog, "usage", hidden);
+		expect(used.every((m) => (m.usageTokens ?? 0) > 0)).toBe(true);
+		expect(used.map((m) => m.usageTokens)).toEqual(
+			[...used.map((m) => m.usageTokens)].sort((a, b) => (b ?? 0) - (a ?? 0)),
+		);
+		expect(ids(filterModels(catalog, "all", hidden, " GEMINI-2.5 "))).toEqual([
+			"gemini-2.5-pro",
+			"gemini-2.5-flash",
+		]);
+	});
+});
+
+describe("provider model picker formatting", () => {
+	it("formats usage / context badges and parses context input", () => {
+		expect(formatTokens(999)).toBe("999");
+		expect(formatTokens(1234)).toBe("1.2k");
+		expect(formatTokens(2_213_244_526)).toBe("2.2B");
+		expect(formatContextWindow(200_000)).toBe("200k");
+		expect(formatContextWindow(1_000_000)).toBe("1M");
+		expect(formatContextWindow(1_048_576)).toBe("1M");
+		expect(formatContextWindow(131_072)).toBe("128k");
+		expect(parseContextWindow("200k")).toBe(200_000);
+		expect(parseContextWindow("1.5M")).toBe(1_500_000);
+		expect(parseContextWindow("200,000")).toBe(200_000);
+		expect(parseContextWindow("100")).toBeNull();
+		expect(parseContextWindow("20m")).toBeNull();
+		expect(parseContextWindow("abc")).toBeNull();
+	});
+
+	it("splits pasted model ids and appends them to stored custom models", () => {
+		expect(splitModelIds("a, b\nc，a\n gpt-x ", ["gpt-x"])).toEqual(["a", "b", "c"]);
+		expect(canAppendModels(custom)).toBe(true);
+		expect(canAppendModels({ ...custom, api: undefined })).toBe(false);
+		expect(appendCustomModels(custom, ["new-1"])).toMatchObject({
+			id: "youngwe",
+			baseUrl: custom.baseUrl,
+			models: [...(custom.customModels ?? []), { id: "new-1" }],
+		});
+		expect(appendCustomModels(custom, []).apiKey).toBeUndefined();
+		expect(
+			appendModelRows(
+				[{ id: "", contextWindow: "", maxTokens: "", reasoning: false, imageInput: false }],
+				["x"],
+			),
+		).toEqual([{ id: "x", contextWindow: "", maxTokens: "", reasoning: false, imageInput: false }]);
 	});
 });

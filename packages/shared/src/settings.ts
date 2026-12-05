@@ -47,14 +47,28 @@ export interface SubagentInfo {
 export interface ProviderModelInfo {
 	id: string;
 	name: string;
-	/** 是否支持思考/推理（自定义 provider 从 models.json 原文回填，编辑预填用） */
+	/** 是否支持思考/推理（运行时生效值：models.json 覆写优先，否则 SDK 目录值） */
 	reasoning?: boolean;
-	/** 上下文窗口 tokens（同上，未设置则为 undefined，SDK 缺省 128000） */
+	/** 上下文窗口 tokens（运行时生效值） */
 	contextWindow?: number;
-	/** 最大输出 tokens（同上，SDK 缺省 16384） */
+	/** 最大输出 tokens（运行时生效值） */
 	maxTokens?: number;
-	/** 支持图片输入（同上，SDK 缺省仅文本） */
+	/** 支持图片输入（运行时生效值） */
 	imageInput?: boolean;
+	/** models.json 对该模型做过手动属性覆写（modelOverrides 或自定义模型的 input/contextWindow/maxTokens） */
+	hasOverride?: boolean;
+	/** 本机会话历史累计 token 用量（<agentDir>/sessions 汇总；0 / 缺省 = 未用过） */
+	usageTokens?: number;
+}
+
+/** 单模型属性覆写（写 models.json；null = 清除该项覆写、恢复 SDK 默认，缺省 = 不改） */
+export interface ProviderModelOverrideInput {
+	providerId: string;
+	modelId: string;
+	imageInput?: boolean | null;
+	/** 1024 ≤ n ≤ 10_000_000 */
+	contextWindow?: number | null;
+	maxTokens?: number | null;
 }
 
 /** provider 的订阅登录（OAuth）能力标记（来自 SDK `provider.auth.oauth`） */

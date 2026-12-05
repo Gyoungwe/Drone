@@ -91,8 +91,8 @@ export function ProviderRow({
 		pushToast("error", "contextMenu.failed", error instanceof Error ? error.message : String(error));
 	const canLogin = supportsInteractiveLogin(provider);
 	const needsLogin = canLogin && !provider.configured;
-	const showRelogin =
-		canLogin && provider.configured && (phase === "fail" || provider.authSource === "oauth");
+	// 已配置的交互登录提供商始终可重登 / 切换账号（Antigravity 本机登录态的 authSource 不是 "oauth"）
+	const showRelogin = canLogin && provider.configured;
 	const startLogin = () => void startProviderLoginAndCheck(provider).catch(fail);
 
 	return (

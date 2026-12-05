@@ -13,6 +13,7 @@ import type {
 	LoginResult,
 	ModelPrefs,
 	ProviderInfo,
+	ProviderModelOverrideInput,
 	ProviderTestResult,
 	RuntimeEnvironmentStatus,
 	SubagentInfo,
@@ -33,6 +34,20 @@ const ProviderModel = Type.Object(
 		contextWindow: Type.Optional(Type.Number({ minimum: 0 })),
 		maxTokens: Type.Optional(Type.Number({ minimum: 0 })),
 		imageInput: Type.Optional(Type.Boolean()),
+		hasOverride: Type.Optional(Type.Boolean()),
+		usageTokens: Type.Optional(Type.Number({ minimum: 0 })),
+	},
+	{ additionalProperties: false },
+);
+const NullableInt = (minimum: number) =>
+	Type.Optional(Type.Union([Type.Integer({ minimum, maximum: 10_000_000 }), Type.Null()]));
+const ModelOverrideInput = Type.Object(
+	{
+		providerId: StringId,
+		modelId: StringId,
+		imageInput: Type.Optional(Type.Union([Type.Boolean(), Type.Null()])),
+		contextWindow: NullableInt(1024),
+		maxTokens: NullableInt(1),
 	},
 	{ additionalProperties: false },
 );
@@ -170,6 +185,7 @@ export const SettingsContract = defineDomain("settings", {
 			]),
 			result: Type.Void(),
 		},
+		setProviderModelOverride: { args: Type.Tuple([ModelOverrideInput]), result: Type.Void() },
 		testProvider: {
 			args: Type.Union([Type.Tuple([StringId]), Type.Tuple([StringId, StringId])]),
 			result: Type.Unsafe<ProviderTestResult>(ProviderTestResultSchema),
@@ -245,6 +261,8 @@ export interface SettingsApi {
 	/** 内置 provider 的可选 baseUrl 覆写（pi 官方语义：不写 models，共享官方模型列表）；baseUrl 空串 = 清除覆写回官方 */
 	setProviderBaseUrl(providerId: string, baseUrl: string, apiKey?: string): Promise<void>;
 	testProvider(providerId: string, modelId?: string): Promise<ProviderTestResult>;
+	/** 单模型属性覆写（图片输入 / 上下文窗口 / 最大输出）；写 models.json 后立即刷新运行时模型 */
+	setProviderModelOverride(input: ProviderModelOverrideInput): Promise<void>;
 	/** 读取用户级模型可见性与子代理模型偏好 */
 	getModelPrefs(): Promise<ModelPrefs>;
 	/** 设置模型在选择器中的可见性；隐藏不影响已经选中的会话运行 */
@@ -294,6 +312,7 @@ export type SettingsSchemaTypes = {
 	addCustomProvider: [input: CustomProviderInput];
 	updateCustomProvider: [input: CustomProviderUpdateInput];
 	setProviderBaseUrl: [providerId: string, baseUrl: string, apiKey?: string];
+	setProviderModelOverride: [input: ProviderModelOverrideInput];
 	setSubagentThinking: [agent: string, level: SubagentThinkingLevel | null];
 	setBackgroundReviewerModel: [enabled: boolean];
 	setSummaryModel: [modelRef: string | null];
@@ -311,6 +330,7 @@ export type {
 	LoginResult,
 	ModelPrefs,
 	ProviderInfo,
+	ProviderModelOverrideInput,
 	ProviderTestResult,
 	RuntimeEnvironmentStatus,
 	SubagentInfo,

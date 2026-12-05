@@ -153,7 +153,7 @@ describe("V2 ProviderEditor", () => {
 });
 
 describe("V2 ProviderEditor OAuth & Cloud Auth", () => {
-	it("shows official OAuth login card + dual-mode divider for antigravity-acp and triggers login", () => {
+	it("treats antigravity-acp as key-less OAuth: login card + model picker, no endpoint/key fields", () => {
 		const onStartLogin = vi.fn();
 		render(
 			<ProviderEditor
@@ -166,9 +166,9 @@ describe("V2 ProviderEditor OAuth & Cloud Auth", () => {
 		expect(screen.getByTestId("v2-provider-auth-card").textContent).toContain(
 			"Sign in with Google Antigravity",
 		);
-		expect(screen.getByTestId("v2-provider-divider").textContent).toContain(
-			"或使用 API Key / 自定义兼容端点",
-		);
+		expect(screen.queryByTestId("v2-provider-divider")).toBeNull();
+		expect(screen.queryByLabelText("API Key")).toBeNull();
+		expect(screen.getByTestId("v2-provider-model-picker")).toBeTruthy();
 		fireEvent.click(screen.getByRole("button", { name: "使用官方账号登录" }));
 		expect(onStartLogin).toHaveBeenCalledWith(antigravity);
 	});
@@ -222,6 +222,15 @@ describe("V2 OAuth Quick Bar & Expired Re-Login", () => {
 
 		fireEvent.click(screen.getByRole("button", { name: "重新登录" }));
 		await waitFor(() => expect(startProviderLogin).toHaveBeenCalledWith(expiredOAuth));
+	});
+
+	it("always offers Re-login for configured interactive providers (Antigravity local CLI login)", async () => {
+		const startProviderLogin = vi.fn(async () => true);
+		useProviderLoginStore.setState({ startProviderLogin });
+		const local = { ...antigravity, configured: true, authSource: "本机已登录 (a@b.c)" };
+		render(<ProviderRow provider={local} onEdit={vi.fn()} />);
+		fireEvent.click(screen.getByRole("button", { name: "重新登录" }));
+		await waitFor(() => expect(startProviderLogin).toHaveBeenCalledWith(local));
 	});
 
 	it("exposes Login button directly on ProviderRow for unconfigured google-vertex apiKeyLogin", async () => {
