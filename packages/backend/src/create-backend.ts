@@ -1,6 +1,12 @@
 import { existsSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import type { ComputeHost, ComputeSshConfigHost, DroneRuntime } from "@drone/shared";
+import type {
+	ComputeHost,
+	ComputeSshConfigHost,
+	DroneRuntime,
+	LiteratureTranslateInput,
+	LiteratureTranslateResult,
+} from "@drone/shared";
 import { createDefaultComputeExecutor } from "./compute/default-executor";
 import type { SshHostEntry } from "./compute/ssh-host-config";
 import type { DecisionModelServicePort } from "./decisions/decision-point";
@@ -37,6 +43,7 @@ import type { SubagentServicePort } from "./services/subagents";
 import type { ZoteroServicePort } from "./services/zotero";
 import type { SessionEngine } from "./session-engine/engine";
 import { getAgentDir } from "./session-engine/engine";
+import { createLiteratureTranslator } from "./session-engine/literature-translate";
 import { SessionService, type SessionServiceOptions } from "./session-service";
 import type { SessionServicePort } from "./session-service-port";
 import type { LoginServicePort } from "./settings/login";
@@ -99,6 +106,8 @@ export interface BackendServices {
 	decisionModel: DecisionModelServicePort;
 	/** Renderer-facing projection over the durable B1 compute service. */
 	computeAdapter: ComputeHostAdapter;
+	/** Lightweight academic selection translation / explanation using 3-tier model fallback. */
+	translateLiteratureSelection(input: LiteratureTranslateInput): Promise<LiteratureTranslateResult>;
 	dispose(): Promise<void>;
 }
 
@@ -360,6 +369,15 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		decisionModel: sessions.decisionModel,
 		memory: createMemoryServicePort(memory, sessions.harness.piCore),
 		computeAdapter,
+		translateLiteratureSelection: createLiteratureTranslator({
+			getRuntime: () => sessions.getModelRuntime(),
+			getTranslationModelRef: () => sessions.models.getTranslationModel(),
+			getSummaryModelRef: () => sessions.models.getSummaryModel(),
+			getPrimaryModelRef: async () => {
+				const m = sessions.registry.list().find((e) => e.session.model)?.session.model;
+				return m ? `${m.provider}/${m.id}` : null;
+			},
+		}),
 		dispose: async () => {
 			waitRelay.stop();
 			detachComputeWaits();

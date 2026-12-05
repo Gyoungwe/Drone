@@ -312,6 +312,10 @@ export const enSettings: typeof zhSettings = {
 			searchHint:
 				"Model used by web_search (defaults to deepseek/deepseek-flash); choose default to fall back",
 			searchDefault: "Default (deepseek/deepseek-flash)",
+			translation: "Literature translation model",
+			translationHint:
+				"Used for inline selection translation in Literature and Knowledge readers; unset falls back to the light summary or primary model",
+			translationAuto: "Auto (summary / primary model)",
 			noModels: "No models yet; configure a provider below first",
 			endpointsGroup: "Endpoints and keys",
 			connected: "Connected",

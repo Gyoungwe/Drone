@@ -211,6 +211,12 @@ function useMobileInboxData(t: ReturnType<typeof useT>) {
 	return { grouped, runningBotsCount, activities, answeringId, answerItem };
 }
 
+function openMobileSession(sessionId?: string): void {
+	if (sessionId) useSessionsStore.getState().switchSession(sessionId);
+	useUiStore.getState().setView("chat");
+	useMobileNavStore.getState().setTab("chat");
+}
+
 /** 底部第 1 栏「等你定」移动首页：真实接入 items 与 bots 数据，支持触控拍板与一键追赶摘要。 */
 export function MobileInboxView() {
 	const t = useT();
@@ -242,12 +248,6 @@ export function MobileInboxView() {
 		requestAnimationFrame(() => window.dispatchEvent(new Event(COMPOSER_FOCUS_EVENT)));
 	};
 
-	const openSession = (sessionId?: string) => {
-		if (sessionId) useSessionsStore.getState().switchSession(sessionId);
-		useUiStore.getState().setView("chat");
-		useMobileNavStore.getState().setTab("chat");
-	};
-
 	return (
 		<section className="v2-m-inbox" data-testid="v2-mobile-inbox">
 			<SummaryCard
@@ -262,7 +262,7 @@ export function MobileInboxView() {
 				readonly={readonly}
 				onAnswer={handleAnswer}
 			/>
-			<ActivitySection activities={activities} onOpenSession={openSession} />
+			<ActivitySection activities={activities} onOpenSession={openMobileSession} />
 		</section>
 	);
 }

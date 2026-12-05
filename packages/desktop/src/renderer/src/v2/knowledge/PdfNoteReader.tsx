@@ -1,5 +1,7 @@
 import { type RefObject, useRef } from "react";
 import { useT } from "../../i18n";
+import { TranslationPopover } from "../literature/TranslationPopover";
+import { useInlineTranslation } from "../literature/use-inline-translation";
 import { HighlightStrip, SelectionFloatBar } from "./ReaderHighlightBar";
 import type { KbDocument } from "./types";
 import type { KnView } from "./use-kn-view";
@@ -74,7 +76,7 @@ function PdfZoomControls({ scale, fitWidth, rendering, onScale, onFitWidth }: Pd
 	);
 }
 
-function PdfToolbar(props: {
+export function PdfToolbar(props: {
 	page: number;
 	numPages: number;
 	scale: number;
@@ -120,19 +122,48 @@ function PdfToolbar(props: {
 	);
 }
 
-function PdfPageStage(props: {
+export function PdfPageStage(props: {
 	stageRef: RefObject<HTMLDivElement | null>;
 	canvasRef: RefObject<HTMLCanvasElement | null>;
 	page: number;
 	numPages: number;
 	pageSize: { width: number; height: number };
 	spans: readonly PdfTextSpan[];
-	doc: KbDocument;
-	view: KnView;
+	doc?: KbDocument;
+	view?: KnView;
 	hl: ReturnType<typeof useReaderHighlights>;
+	translation?: ReturnType<typeof useInlineTranslation>;
+	onSaveSelectionMemory?: (text: string, pageOrRange: string) => void;
+	onSaveTranslatedMemory?: (payload: {
+		sourceText: string;
+		pageOrRange: string;
+		result: { translation: string; terms: Array<{ term: string; meaning: string }>; modelUsed: string };
+	}) => void;
+	onPinNote?: (payload: {
+		sourceText: string;
+		pageOrRange: string;
+		mode: "translate" | "explain";
+		result: { translation: string; terms: Array<{ term: string; meaning: string }>; modelUsed: string };
+	}) => void;
+	onAskDragonfly?: (selection: { text: string; pageOrRange: string }) => void;
 }) {
 	const t = useT();
-	const { stageRef, canvasRef, page, numPages, pageSize, spans, doc, view, hl } = props;
+	const {
+		stageRef,
+		canvasRef,
+		page,
+		numPages,
+		pageSize,
+		spans,
+		doc,
+		view,
+		hl,
+		translation,
+		onSaveSelectionMemory,
+		onSaveTranslatedMemory,
+		onPinNote,
+		onAskDragonfly,
+	} = props;
 	return (
 		<div ref={stageRef} className="v2-kn-pdf-stage" data-page-range={`p.${page}`}>
 			<SelectionFloatBar
@@ -141,7 +172,19 @@ function PdfPageStage(props: {
 				view={view}
 				onHighlight={hl.addHighlight}
 				onClear={hl.clearSelection}
+				onTranslate={translation ? (sel, mode) => translation.translate(sel, mode) : undefined}
+				onSaveMemory={onSaveSelectionMemory}
+				onAskDragonfly={onAskDragonfly}
 			/>
+			{translation && (
+				<TranslationPopover
+					state={translation.active}
+					onClose={translation.close}
+					onRetry={translation.retry}
+					onPinNote={onPinNote}
+					onSaveMemory={onSaveTranslatedMemory}
+				/>
+			)}
 			<div
 				className="v2-kn-pdf-page"
 				style={{ width: `${pageSize.width}px`, height: `${pageSize.height}px` }}
@@ -179,6 +222,7 @@ export function PdfNoteReader({ view, doc, pdfPath }: { view: KnView; doc: KbDoc
 		`p.${st.page}`,
 		`${st.pdf ? "ready" : "loading"}:${st.page}:${st.scale}:${st.spans.length}`,
 	);
+	const translation = useInlineTranslation({ title: doc.title });
 	if (st.loading) {
 		return (
 			<div className="v2-kn-pdf-state" role="status">
@@ -216,6 +260,10 @@ export function PdfNoteReader({ view, doc, pdfPath }: { view: KnView; doc: KbDoc
 				doc={doc}
 				view={view}
 				hl={hl}
+				translation={translation}
+				onSaveTranslatedMemory={({ sourceText, pageOrRange, result }) => {
+					void view.actions.saveSelectionMemory(doc, `${sourceText}\n\n${result.translation}`, pageOrRange);
+				}}
 			/>
 		</div>
 	);

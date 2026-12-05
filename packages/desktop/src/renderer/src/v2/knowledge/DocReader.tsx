@@ -1,5 +1,6 @@
 import { type CSSProperties, useEffect, useState } from "react";
 import { useT } from "../../i18n";
+import { TranslationModelChip } from "../literature/TranslationModelChip";
 import { TrashButton } from "./KnParts";
 import { PdfNoteReader } from "./PdfNoteReader";
 import { AnnDataBody, CsvBody, SectionList } from "./ReaderSections";
@@ -109,6 +110,7 @@ function ReaderTopbar({
 					</div>
 				)}
 				{mode === "md" && <MdZoomControls view={view} />}
+				<TranslationModelChip />
 				<button
 					type="button"
 					className="v2-cap-btn is-small"

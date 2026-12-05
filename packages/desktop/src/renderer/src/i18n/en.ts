@@ -8,6 +8,7 @@ import { enFirstRun } from "./sections/first-run.en";
 import { enFlow } from "./sections/flow.en";
 import { enHandoffs } from "./sections/handoffs.en";
 import { enHome } from "./sections/home.en";
+import { enLiteratureV2 } from "./sections/literature-v2.en";
 import { enMemoryPage } from "./sections/memory-page.en";
 import { enMessage } from "./sections/message.en";
 import { enMobileV2 } from "./sections/mobile-v2.en";
@@ -114,6 +115,7 @@ export const en: Messages = {
 	handoffs: enHandoffs,
 	schedule: enSchedule,
 	catchUp: enCatchUp,
+	literature: enLiteratureV2,
 	memoryPage: enMemoryPage,
 	mobileV2: enMobileV2,
 	skillsConnections: enSkillsConnections,

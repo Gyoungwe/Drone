@@ -62,7 +62,7 @@ async function extractTextSpans(
 
 export function usePdfDocument(
 	pdfPath: string,
-	resolveVaultRoot: () => Promise<string | null>,
+	resolveRoot: (() => Promise<string | null>) | undefined,
 	unavailableMsg: string,
 ) {
 	const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
@@ -75,8 +75,8 @@ export function usePdfDocument(
 		setPdf(null);
 		setLoading(true);
 		setError(null);
-		void resolveVaultRoot()
-			.then((vaultRoot) => getPi().previewFile(pdfPath, vaultRoot ?? undefined, false))
+		void Promise.resolve(resolveRoot ? resolveRoot() : null)
+			.then((root) => getPi().previewFile(pdfPath, root ?? undefined, false))
 			.then((res) => {
 				if (cancelled) return;
 				if (!res.data) throw new Error(unavailableMsg);
@@ -103,7 +103,7 @@ export function usePdfDocument(
 			cancelled = true;
 			if (loadingTask) void loadingTask.destroy().catch(() => undefined);
 		};
-	}, [pdfPath, resolveVaultRoot, unavailableMsg]);
+	}, [pdfPath, resolveRoot, unavailableMsg]);
 
 	return { pdf, loading, error, setError };
 }
@@ -177,28 +177,46 @@ export function usePdfPageRender(opts: {
 
 export function usePdfReaderState(
 	pdfPath: string,
-	resolveVaultRoot: () => Promise<string | null>,
+	resolveRoot: (() => Promise<string | null>) | undefined,
 	unavailableMsg: string,
 	stageRef: RefObject<HTMLDivElement | null>,
 	canvasRef: RefObject<HTMLCanvasElement | null>,
+	initialPage = 1,
 ) {
-	const [page, setPage] = useState(1);
+	const [page, setPage] = useState(() => Math.max(1, initialPage));
 	const [scale, setScale] = useState(1);
 	const [fitWidth, setFitWidth] = useState(true);
 	const [baseWidth, setBaseWidth] = useState(612);
 	useEffect(() => {
 		void pdfPath;
-		setPage(1);
-	}, [pdfPath]);
-	const { pdf, loading, error, setError } = usePdfDocument(pdfPath, resolveVaultRoot, unavailableMsg);
+		setPage(Math.max(1, initialPage));
+	}, [pdfPath, initialPage]);
+	const { pdf, loading, error, setError } = usePdfDocument(pdfPath, resolveRoot, unavailableMsg);
 	const computeFitScale = useCallback(
 		(naturalWidth: number) => {
 			const stageWidth = stageRef.current?.clientWidth || 720;
-			const usable = Math.max(280, stageWidth - 32);
-			return Math.min(2.5, Math.max(0.5, Math.round((usable / naturalWidth) * 100) / 100));
+			const usable = Math.max(220, stageWidth - 28);
+			return Math.min(2.5, Math.max(0.45, Math.round((usable / naturalWidth) * 100) / 100));
 		},
 		[stageRef],
 	);
+	useEffect(() => {
+		const el = stageRef.current;
+		if (!pdf || !fitWidth || !el || typeof ResizeObserver === "undefined") return;
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		const observer = new ResizeObserver(() => {
+			if (timer) clearTimeout(timer);
+			timer = setTimeout(() => {
+				const next = computeFitScale(baseWidth);
+				setScale((prev) => (Math.abs(next - prev) > 0.03 ? next : prev));
+			}, 80);
+		});
+		observer.observe(el);
+		return () => {
+			if (timer) clearTimeout(timer);
+			observer.disconnect();
+		};
+	}, [baseWidth, computeFitScale, fitWidth, stageRef, pdf]);
 	const render = usePdfPageRender({
 		pdf,
 		page,

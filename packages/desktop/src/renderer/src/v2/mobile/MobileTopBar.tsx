@@ -82,11 +82,13 @@ function useTopBarTitle() {
 				? t("mobileV2.nav.knowledge")
 				: tab === "hub"
 					? t("mobileV2.nav.hub")
-					: view === "skills"
-						? t("workbench.nav.skills")
-						: view === "mobile"
-							? t("mobileV2.settings.title")
-							: sessionTitle;
+					: view === "literature"
+						? t("workbench.nav.literature")
+						: view === "skills"
+							? t("workbench.nav.skills")
+							: view === "mobile"
+								? t("mobileV2.settings.title")
+								: sessionTitle;
 	return { title, inConversation, streaming };
 }
 

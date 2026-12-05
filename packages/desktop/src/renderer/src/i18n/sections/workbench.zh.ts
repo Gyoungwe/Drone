@@ -11,6 +11,7 @@ export const zhWorkbench = {
 		knowledge: "知识库",
 		knowledgeMemory: "知识与记忆",
 		projectSpace: "项目空间",
+		literature: "文献阅读",
 		skills: "技能与连接",
 		hosts: "主机",
 		projectsAll: "全部",

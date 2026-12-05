@@ -12,6 +12,7 @@ export const enWorkbench: typeof zhWorkbench = {
 		knowledge: "Knowledge",
 		knowledgeMemory: "Knowledge & memory",
 		projectSpace: "Projects",
+		literature: "Literature",
 		skills: "Skills & connections",
 		hosts: "Hosts",
 		projectsAll: "All",

@@ -5,6 +5,7 @@ import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
+import { useTranslationModelStore } from "../literature/translation-model-store";
 import {
 	loadDefaultModel,
 	loadSearchModel,
@@ -75,6 +76,41 @@ function SearchModelRow({ t, options }: { t: T; options: Array<{ value: string; 
 	);
 }
 
+function TranslationModelRow({ t, options }: { t: T; options: Array<{ value: string; label: string }> }) {
+	const translation = useTranslationModelStore((s) => s.modelRef);
+	const loaded = useTranslationModelStore((s) => s.loaded);
+	useEffect(() => {
+		if (!loaded) void useTranslationModelStore.getState().load().catch(fail);
+	}, [loaded]);
+	const translationOptions = useMemo(() => {
+		const base = [{ value: "", label: t("settings.v2.providers.translationAuto") }, ...options];
+		return translation && !options.some((opt) => opt.value === translation)
+			? [...base, { value: translation, label: translation }]
+			: base;
+	}, [options, translation, t]);
+	return (
+		<SettingRow
+			title={t("settings.v2.providers.translation")}
+			hint={t("settings.v2.providers.translationHint")}
+			control={
+				<Select
+					label={t("settings.v2.providers.translation")}
+					disabled={options.length === 0 && !translation}
+					value={translation}
+					options={translationOptions}
+					onChange={(value) =>
+						void useTranslationModelStore
+							.getState()
+							.set(value || null)
+							.then(() => pushToast("info", "settings.v2.saved", t("settings.v2.providers.translation")))
+							.catch(fail)
+					}
+				/>
+			}
+		/>
+	);
+}
+
 function DefaultModelRows({ t }: { t: T }) {
 	const options = useModelOptions();
 	const [summary, setSummary] = useState("");
@@ -130,6 +166,7 @@ function DefaultModelRows({ t }: { t: T }) {
 				}
 			/>
 			<SearchModelRow t={t} options={options} />
+			<TranslationModelRow t={t} options={options} />
 		</Rows>
 	);
 }

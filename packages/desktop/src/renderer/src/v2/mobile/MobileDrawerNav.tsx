@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import {
+	BookOpenLinearIcon,
 	BotIcon,
 	CalendarIcon,
 	HostServerIcon,
@@ -83,6 +84,13 @@ function buildDrawerEntries(
 			target: "projects",
 		},
 		{
+			id: "literature",
+			label: t("workbench.nav.literature"),
+			active: tab !== "inbox" && view === "literature",
+			icon: <BookOpenLinearIcon size={16} />,
+			target: "literature",
+		},
+		{
 			id: "bots",
 			label: t("workbench.nav.bots"),
 			active: tab === "hub" && view === "bots",
@@ -136,6 +144,7 @@ function navigateDrawerTarget(target: AppView | "inbox"): void {
 	} else if (target === "knowledge") nav.setTab("knowledge");
 	else {
 		useUiStore.getState().setView(target);
+		nav.syncFromUiView(target);
 		nav.setDrawerOpen(false);
 	}
 }

@@ -99,4 +99,29 @@ describe("MobileSidebarDrawer", () => {
 		fireEvent.keyDown(document, { key: "Escape" });
 		expect(useMobileNavStore.getState().drawerOpen).toBe(false);
 	});
+
+	it("lists Literature immediately below Projects and switches out of inbox/hub to literature view", () => {
+		useMobileNavStore.setState({ tab: "inbox", drawerOpen: false });
+		render(
+			<>
+				<MobileTopBar />
+				<MobileSidebarDrawer />
+			</>,
+		);
+
+		fireEvent.click(screen.getByTestId("v2-mobile-menu-btn"));
+		const nav = screen.getByRole("navigation", { name: "工作台入口" });
+		const buttons = Array.from(nav.querySelectorAll("button"));
+		const testIds = buttons.map((btn) => btn.getAttribute("data-testid"));
+		const projectsIdx = testIds.indexOf("v2-m-drawer-nav-projects");
+		const literatureIdx = testIds.indexOf("v2-m-drawer-nav-literature");
+		expect(projectsIdx).toBeGreaterThan(-1);
+		expect(literatureIdx).toBe(projectsIdx + 1);
+
+		fireEvent.click(screen.getByTestId("v2-m-drawer-nav-literature"));
+		expect(useUiStore.getState().view).toBe("literature");
+		expect(useMobileNavStore.getState().tab).toBe("chat");
+		expect(useMobileNavStore.getState().drawerOpen).toBe(false);
+		expect(screen.getByTestId("v2-mobile-topbar").textContent).toContain("文献阅读");
+	});
 });

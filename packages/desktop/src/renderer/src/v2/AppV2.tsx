@@ -17,6 +17,7 @@ import { BotSettingsView } from "./bots/BotSettingsView";
 import { HostsView } from "./hosts/HostsView";
 import { KnowledgeMemoryView } from "./knowledge/KnowledgeMemoryView";
 import { useKnowledgeTarget } from "./knowledge/memory-target";
+import { LiteratureView } from "./literature/LiteratureView";
 import { MobileHubView } from "./mobile/MobileHubView";
 import { MobileInboxView } from "./mobile/MobileInboxView";
 import { MobileSidebarDrawer } from "./mobile/MobileSidebarDrawer";
@@ -59,6 +60,7 @@ function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
 	if (route.kind === "mobile") return <MobileLinkView />;
 	if (route.kind === "hosts") return <HostsView />;
 	if (route.kind === "projects") return <ProjectsView />;
+	if (route.kind === "literature") return <LiteratureView />;
 	return <KnowledgeMemoryView key={route.layer} initialLayer={route.layer} />;
 }
 
@@ -129,7 +131,9 @@ export function AppV2() {
 					<MobileTopBar />
 					<ConfirmHostProvider>
 						<main className="v2-m-stage">
-							{mobileTab === "inbox" ? (
+							{view === "literature" ? (
+								<LiteratureView />
+							) : mobileTab === "inbox" ? (
 								<MobileInboxView />
 							) : mobileTab === "hub" ? (
 								<MobileHubView />

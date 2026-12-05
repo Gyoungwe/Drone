@@ -38,7 +38,8 @@ interface MobileNavStore {
 }
 
 function viewToMobileState(view: AppView): { tab: MobileTab; hubSection?: MobileHubSection } | null {
-	if (view === "chat" || view === "skills" || view === "mobile") return { tab: "chat" };
+	if (view === "chat" || view === "skills" || view === "mobile" || view === "literature")
+		return { tab: "chat" };
 	if (view === "knowledge" || view === "memory") return { tab: "knowledge" };
 	if (view === "projects" || view === "bots" || view === "schedule" || view === "hosts") {
 		return { tab: "hub", hubSection: view };

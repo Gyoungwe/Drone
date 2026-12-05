@@ -345,6 +345,11 @@ export function KnowledgeNavIcon({ size = 16, className }: IconProps) {
 	return <Hi icon={BookOpen01Icon} size={size} className={className} />;
 }
 
+/** 文献精读线性图标（与侧栏线性图标族统一） */
+export function BookOpenLinearIcon({ size = 16, className }: IconProps) {
+	return <Hi icon={BookOpen01Icon} size={size} className={className} />;
+}
+
 /** 主机/算力服务器线性图标 */
 export function HostServerIcon({ size = 16, className }: IconProps) {
 	return <Hi icon={CloudServerIcon} size={size} className={className} />;

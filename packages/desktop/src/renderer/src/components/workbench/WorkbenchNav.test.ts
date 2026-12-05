@@ -23,10 +23,30 @@ afterEach(() => {
 });
 
 describe("pluginized workbench navigation", () => {
-	it("keeps the primary entries (Projects after New task, before Bots) ahead of the project tree", () => {
-		expect(WORKBENCH_NAV_ORDER).toEqual(["newTask", "projects", "bots", "knowledge", "skills", "hosts"]);
+	it("keeps the primary entries (Projects -> Literature -> Bots) ahead of the project tree", () => {
+		expect(WORKBENCH_NAV_ORDER).toEqual([
+			"newTask",
+			"projects",
+			"literature",
+			"bots",
+			"knowledge",
+			"skills",
+			"hosts",
+		]);
 	});
+});
 
+describe("literature nav entry", () => {
+	it("highlights Literature only on the literature view", () => {
+		const base = { settingsOpen: false, settingsCategory: "models" } as const;
+		expect(isPrimaryNavActive("literature", { ...base, view: "literature" })).toBe(true);
+		expect(isPrimaryNavActive("literature", { ...base, view: "literature", settingsOpen: true })).toBe(false);
+		expect(isPrimaryNavActive("literature", { ...base, view: "projects" })).toBe(false);
+		expect(isPrimaryNavActive("projects", { ...base, view: "literature" })).toBe(false);
+	});
+});
+
+describe("workbench nav active states", () => {
 	it("highlights Projects only on the project space page", () => {
 		const base = { settingsOpen: false, settingsCategory: "models" } as const;
 		expect(isPrimaryNavActive("projects", { ...base, view: "projects" })).toBe(true);
