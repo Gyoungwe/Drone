@@ -99,6 +99,8 @@ const invokeApi = {
 	addMcpPreset: invoke(mcpClient, "addPreset"),
 	previewMcpManifest: invoke(mcpClient, "previewManifest"),
 	addMcpFromManifest: invoke(mcpClient, "addFromManifest"),
+	removeMcpServer: invoke(mcpClient, "removeServer"),
+	removeUserSkill: invoke(mcpClient, "removeUserSkill"),
 	openMcpConfig: invoke(mcpClient, "openConfig"),
 	...settingsMethods,
 	getPermissionConfig: permissionsClient.getConfig,

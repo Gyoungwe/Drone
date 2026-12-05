@@ -1,10 +1,10 @@
-import type { ComputeHost } from "@drone/shared";
+import type { ComputeHost, ComputeSshConfigHost } from "@drone/shared";
 import { useState } from "react";
 import { useT } from "../../i18n";
 import { useComputeStore } from "../../stores/compute";
 import { pushToast } from "../../stores/toasts";
 import { askConfirm } from "../confirm-store";
-import { type HostForm, hostInputFromForm, LOCAL_HOST_ID } from "./host-model";
+import { type HostForm, hostInputFromForm, hostInputFromSshConfig, LOCAL_HOST_ID } from "./host-model";
 import type { LocalEnv } from "./use-local-env";
 
 const errText = (reason: unknown) => (reason instanceof Error ? reason.message : String(reason));
@@ -17,6 +17,7 @@ export function useHostActions(local: LocalEnv, select: (id: string) => void) {
 	const t = useT();
 	const [probingId, setProbingId] = useState<string | null>(null);
 	const [adding, setAdding] = useState<"closed" | "open" | "busy">("closed");
+	const [adoptingAlias, setAdoptingAlias] = useState<string | null>(null);
 
 	const probeRemote = async (host: ComputeHost) => {
 		setProbingId(host.id);
@@ -73,5 +74,19 @@ export function useHostActions(local: LocalEnv, select: (id: string) => void) {
 		pushToast("info", "panel.compute.v2.removed", host.displayName);
 	};
 
-	return { probingId, probeRemote, probeLocal, adding, setAdding, add, remove };
+	const adoptSshHost = async (entry: ComputeSshConfigHost) => {
+		setAdoptingAlias(entry.alias);
+		try {
+			const saved = await useComputeStore.getState().saveHost(hostInputFromSshConfig(entry));
+			select(saved.id);
+			pushToast("info", "panel.compute.v2.added", saved.displayName);
+			await probeRemote(saved);
+		} catch (reason) {
+			pushToast("error", "panel.compute.v2.addFailed", errText(reason));
+		} finally {
+			setAdoptingAlias(null);
+		}
+	};
+
+	return { probingId, probeRemote, probeLocal, adding, setAdding, add, remove, adoptingAlias, adoptSshHost };
 }

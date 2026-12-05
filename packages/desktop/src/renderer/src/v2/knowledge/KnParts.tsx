@@ -63,3 +63,51 @@ export function PageRule({ label }: { label: string }) {
 export function pickAll<T extends { id: string }>(list: readonly T[], ids: readonly string[]): T[] {
 	return ids.flatMap((id) => list.find((item) => item.id === id) ?? []);
 }
+
+/** 知识库文档、Wiki 词条与记忆条目的统一删除按钮（回收站图标 + 可访问标签）。 */
+export function TrashButton({
+	label,
+	title,
+	disabled,
+	compact,
+	onClick,
+}: {
+	label: string;
+	title?: string;
+	disabled?: boolean;
+	compact?: boolean;
+	onClick: () => void;
+}) {
+	return (
+		<button
+			type="button"
+			className={compact ? "v2-kn-del-btn is-compact" : "v2-kn-del-btn"}
+			aria-label={label}
+			title={title ?? label}
+			disabled={disabled}
+			onClick={(e) => {
+				e.stopPropagation();
+				onClick();
+			}}
+		>
+			<svg
+				width="13"
+				height="13"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				strokeWidth="1.8"
+				strokeLinecap="round"
+				strokeLinejoin="round"
+				aria-hidden="true"
+			>
+				<path d="M3 6h18" />
+				<path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+				<path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+				<line x1="10" y1="11" x2="10" y2="17" />
+				<line x1="14" y1="11" x2="14" y2="17" />
+			</svg>
+			<span>{label}</span>
+		</button>
+	);
+}

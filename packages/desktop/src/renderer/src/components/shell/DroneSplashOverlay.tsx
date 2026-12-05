@@ -111,8 +111,12 @@ export function DroneSplashOverlay(props: DroneSplashOverlayProps) {
 			aria-label={copy.ariaLabel}
 			data-testid="drone-splash"
 			data-phase={phase}
-			style={{ top: `${insetTopPx}px`, transitionDuration: `${SPLASH_FADE_MS}ms` }}
-			className={`fixed inset-x-0 bottom-0 z-50 flex select-none flex-col items-center justify-between bg-canvas px-5 pt-6 pb-5 text-ink transition-opacity ease-(--ease-editorial) ${
+			style={{
+				top: `${insetTopPx}px`,
+				paddingTop: "clamp(88px, 15vh, 168px)",
+				transitionDuration: `${SPLASH_FADE_MS}ms`,
+			}}
+			className={`fixed inset-x-0 bottom-0 z-50 flex select-none flex-col items-center justify-between bg-canvas px-5 pb-5 text-ink transition-opacity ease-(--ease-editorial) ${
 				phase === "fading" ? "pointer-events-none opacity-0" : "opacity-100"
 			} ${className}`}
 		>

@@ -2,17 +2,22 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	handlers: new Map<string, (...args: unknown[]) => unknown>(),
+	windows: new Set<unknown>(),
 	removeHandler: vi.fn((channel: string) => mocks.handlers.delete(channel)),
 	openPath: vi.fn(async () => ""),
+	trashItem: vi.fn(async () => undefined),
 }));
 
 vi.mock("electron", () => ({
+	BrowserWindow: {
+		fromWebContents: (sender: unknown) => (mocks.windows.has(sender) ? {} : null),
+	},
 	ipcMain: {
 		handle: (channel: string, handler: (...args: unknown[]) => unknown) =>
 			mocks.handlers.set(channel, handler),
 		removeHandler: mocks.removeHandler,
 	},
-	shell: { openPath: mocks.openPath },
+	shell: { openPath: mocks.openPath, trashItem: mocks.trashItem },
 }));
 
 import { channelOf, McpContract } from "@drone/shared";
@@ -38,8 +43,10 @@ const config = { path: "/tmp/.mcp.json", cwd: null, servers: [] };
 describe("registerMcpIpc", () => {
 	beforeEach(() => {
 		mocks.handlers.clear();
+		mocks.windows.clear();
 		mocks.removeHandler.mockClear();
 		mocks.openPath.mockClear();
+		mocks.trashItem.mockClear();
 	});
 
 	it("routes status and config through the MCP contract", async () => {
@@ -102,5 +109,49 @@ describe("registerMcpIpc", () => {
 		registerMcpIpc(backend, { mcp });
 		await handlerFor("setServerEnabled")({}, "docs", true, undefined);
 		expect(mcp.setServerEnabled).toHaveBeenCalledWith("docs", true, undefined);
+	});
+});
+
+describe("registerMcpIpc destructive main-frame guards", () => {
+	beforeEach(() => {
+		mocks.handlers.clear();
+		mocks.windows.clear();
+		mocks.removeHandler.mockClear();
+		mocks.openPath.mockClear();
+		mocks.trashItem.mockClear();
+	});
+
+	it("enforces main-frame protection on removeServer and removeUserSkill", async () => {
+		const mainFrame = {};
+		const sender = { mainFrame };
+		mocks.windows.add(sender);
+		const mainEvent = { sender, senderFrame: mainFrame };
+		const subframeEvent = { sender, senderFrame: {} };
+
+		const mcp = {
+			getStatus: vi.fn(() => status),
+			getConfig: vi.fn(async () => config),
+			setServerEnabled: vi.fn(async () => config),
+			removeServer: vi.fn(async () => config),
+			removeUserSkill: vi.fn(
+				async (skillPath: string, _cwd?: string, trash?: (p: string) => Promise<void>) => {
+					await trash?.(skillPath);
+				},
+			),
+		};
+		registerMcpIpc({ sessions: {}, mcp } as unknown as Parameters<typeof registerMcpIpc>[0]);
+
+		await expect(handlerFor("removeServer")(subframeEvent, "pubmed", undefined)).rejects.toThrow(
+			/main frame/,
+		);
+		await expect(
+			handlerFor("removeUserSkill")(subframeEvent, "/home/u/.pi/agent/skills/s/SKILL.md", undefined),
+		).rejects.toThrow(/main frame/);
+		expect(mcp.removeServer).not.toHaveBeenCalled();
+		expect(mcp.removeUserSkill).not.toHaveBeenCalled();
+
+		await expect(handlerFor("removeServer")(mainEvent, "pubmed", undefined)).resolves.toEqual(config);
+		await handlerFor("removeUserSkill")(mainEvent, "/home/u/.pi/agent/skills/s/SKILL.md", undefined);
+		expect(mocks.trashItem).toHaveBeenCalledWith("/home/u/.pi/agent/skills/s/SKILL.md");
 	});
 });

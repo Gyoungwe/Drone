@@ -74,3 +74,26 @@ export function markSplashPlayed(version: string): void {
 		// 存储不可用时静默降级：下次启动按首次处理
 	}
 }
+
+const splashRuntime = { active: false };
+const splashListeners = new Set<() => void>();
+
+/** 开屏动画当前是否正在播放（未挂载 SplashHost 时默认为 false，不影响独立单测） */
+export function isSplashActive(): boolean {
+	return splashRuntime.active;
+}
+
+/** 由 SplashHost 同步更新开屏动画活跃状态 */
+export function setSplashActive(active: boolean): void {
+	if (splashRuntime.active === active) return;
+	splashRuntime.active = active;
+	for (const listener of splashListeners) listener();
+}
+
+/** 订阅开屏动画活跃状态变化（兼容 React useSyncExternalStore） */
+export function subscribeSplashActive(listener: () => void): () => void {
+	splashListeners.add(listener);
+	return () => {
+		splashListeners.delete(listener);
+	};
+}

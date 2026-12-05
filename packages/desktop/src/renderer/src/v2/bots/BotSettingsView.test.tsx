@@ -105,3 +105,63 @@ describe("V2 bot settings", () => {
 		expect(draft).not.toHaveProperty("id");
 	});
 });
+
+const SAMPLE_RUNS = [
+	{
+		runId: "r-err",
+		botId: "analysis",
+		botName: "独角仙",
+		source: "builtin" as const,
+		projectDir: "/work/rna",
+		startedAt: 1_700_000_000_000,
+		status: "error" as const,
+		error: "Rscript exit code 1",
+	},
+	{
+		runId: "r-ok",
+		botId: "analysis",
+		botName: "独角仙",
+		source: "builtin" as const,
+		projectDir: "/work/rna",
+		startedAt: 1_699_999_000_000,
+		status: "done" as const,
+	},
+];
+
+describe("V2 bot settings side pane", () => {
+	it("renders failed/completed runs, schedules and memory summary on wide viewports and collapses", async () => {
+		Object.defineProperty(window, "innerWidth", { value: 1440, configurable: true });
+		const bridge = setup();
+		vi.stubGlobal("pi", {
+			...bridge,
+			fileAction: vi.fn(async () => null),
+			listBotRuns: vi.fn(async ({ botId }: { botId: string }) =>
+				botId === "analysis" ? { runs: SAMPLE_RUNS, total: 2, offset: 0 } : { runs: [], total: 0, offset: 0 },
+			),
+			listWaits: vi.fn(async () => []),
+			memoryEntries: vi.fn(async () => ({
+				global: [
+					{
+						ref: { layer: "global" as const, kind: "file" as const, file: "pdf.md" },
+						layer: "global" as const,
+						title: "优先输出 PDF 图表",
+						updatedAt: 1,
+					},
+				],
+				project: [],
+				projectAvailable: false,
+			})),
+		});
+		render(<BotSettingsView />);
+		await openBot("独角仙");
+		const side = await screen.findByTestId("v2-bot-side-pane");
+		expect(await within(side).findByText("失败")).toBeTruthy();
+		expect(within(side).getByText("已完成")).toBeTruthy();
+		expect(within(side).getByText("Rscript exit code 1")).toBeTruthy();
+		expect(within(side).getByText("晨报")).toBeTruthy();
+		expect(await within(side).findByText("优先输出 PDF 图表")).toBeTruthy();
+
+		fireEvent.click(screen.getByTestId("v2-side-toggle"));
+		expect(screen.queryByTestId("v2-bot-side-pane")).toBeNull();
+	});
+});

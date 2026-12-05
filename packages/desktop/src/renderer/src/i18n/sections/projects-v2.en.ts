@@ -121,4 +121,22 @@ export const enProjectsV2: typeof zhProjectsV2 = {
 	createMetaFailed: "Study added, but its description and default host were not saved",
 	createMetaUntrusted:
 		"Study added; the project is not trusted, so its description and default host were not written",
+	sideTitle: "Project summary",
+	sideItems: "Open items",
+	sideItemsEmpty: "No open items in this project",
+	sideItemStatus: {
+		in_progress: "In progress",
+		waiting: "Waiting",
+		needs_you: "Needs you",
+		done: "Done",
+		cancelled: "Cancelled",
+	},
+	sideDeliverables: "Recent deliverables",
+	sideDeliverablesEmpty: "No deliverables from loaded sessions",
+	sideResources: "Compute & Vault",
+	sideHost: "Default host",
+	sideTrust: "Trust",
+	sideVault: "Knowledge Vault",
+	sideVaultBound: "{label} ({count} notes)",
+	sideVaultUnbound: "Vault not bound",
 };

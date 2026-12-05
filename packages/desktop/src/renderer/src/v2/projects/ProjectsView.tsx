@@ -17,6 +17,7 @@ import { ProjectConfigTab } from "./ProjectConfigTab";
 import { ProjectKnowledgeTab } from "./ProjectKnowledgeTab";
 import { ProjectOverviewTab } from "./ProjectOverviewTab";
 import { ProjectRail } from "./ProjectRail";
+import { ProjectSidePane } from "./ProjectSidePane";
 import { type ProjectTab, projectScheduleCount, workspaceRoot } from "./project-model";
 import { createProject, failToast, type NewProjectInput } from "./project-space-actions";
 import { useAgentsFile, useProjectTrustState } from "./use-project-files";
@@ -240,22 +241,34 @@ function useCreate(onDone: () => void) {
 	return { busy, create };
 }
 
+const WIDE_SIDE_BREAKPOINT = 1180;
+
 /**
  * V2 项目空间（负责人 ProjectsView 原型，接真实数据）：左栏 = 课题目录（Bot 页同一左栏模板），
- * 右栏 = 项目中心。后端还没有的能力（项目级资料、交付历史、模板）如实降级为空状态。
+ * 中栏 = 适度放宽的项目中心，宽屏右栏 = 可收起的项目概览辅助栏（事项 / 交付 / 算力与 Vault）。
  */
 export function ProjectsView() {
 	const t = useT();
 	const view = useProjectsView();
 	const hosts = useComputeStore(selectHosts);
 	const [creating, setCreating] = useState(false);
+	const [sideOpen, setSideOpen] = useState(
+		() =>
+			typeof window === "undefined" || window.innerWidth === 0 || window.innerWidth >= WIDE_SIDE_BREAKPOINT,
+	);
 	const { busy, create } = useCreate(() => setCreating(false));
 	// T742 时期存在本机的课题元数据：打开项目空间时一次性迁到后端（每次运行只迁一次，失败的留到下次）
 	useEffect(() => void migrateLocalProjectMeta(), []);
 	const { selected, all, rail } = view;
 	const total = all.reduce((sum, g) => sum + g.sessions.length, 0);
 	return (
-		<WorkbenchShell>
+		<WorkbenchShell
+			side={selected ? <ProjectSidePane key={selected.cwd} group={selected} hosts={hosts} /> : undefined}
+			sideHeader={<span className="v2-side-pane-title">{t("workbench.v2Projects.sideTitle")}</span>}
+			sideLabel={t("workbench.v2Projects.sideTitle")}
+			sideOpen={sideOpen}
+			onSideOpenChange={setSideOpen}
+		>
 			<div className="v2-bot-view v2-proj" data-testid="v2-projects">
 				<ProjectRail
 					rail={rail}

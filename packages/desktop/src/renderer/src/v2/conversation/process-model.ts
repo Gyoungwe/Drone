@@ -5,10 +5,11 @@ import {
 	type DeliveredFile,
 	type ProcessSegment,
 	parseDeliveryArgs,
+	type SubagentRunUi,
 	summarizeToolArgs,
 	type UIToolCall,
 } from "@drone/shared";
-import { type ChainNode, extractChainNodes } from "./chain-trajectory";
+import { type ChainNode, extractChainNodes, extractChainNodesFromRuns } from "./chain-trajectory";
 
 /**
  * 会话页过程模型（负责人 ProcessBlockWithSyncPanel 原型的数据层）：把一轮的过程段
@@ -74,6 +75,8 @@ export interface RunModel {
 	artifacts: ProcessArtifact[];
 	/** B2b：本轮 subagent 调用的父子链式轨迹 */
 	chain?: ChainNode[];
+	/** 本轮内嵌的子代理运行记录（单轮过程归并后在统一过程块下展示） */
+	subagentRuns?: SubagentRunUi[];
 }
 
 const OUTPUT_LIMIT = 1200;
@@ -160,10 +163,40 @@ export function stepsFromRows(rows: readonly ChatRow[]): ProcessStep[] {
 	return rows.flatMap((row) => (row.kind === "metaGroup" ? stepsFromGroup(row) : []));
 }
 
-function runState(segment: ProcessSegment, steps: ProcessStep[], waiting: boolean): RunState {
+function subagentRunsFromRows(rows: readonly ChatRow[]): SubagentRunUi[] {
+	return rows.flatMap((row) =>
+		row.kind === "streamingSubagents"
+			? row.runs
+			: row.kind === "message" && row.message.kind === "subagent"
+				? row.message.runs
+				: [],
+	);
+}
+
+function tailSubagentFailed(rows: readonly ChatRow[]): boolean {
+	const last = rows.at(-1);
+	if (!last) return false;
+	const runs =
+		last.kind === "streamingSubagents"
+			? last.runs
+			: last.kind === "message" && last.message.kind === "subagent"
+				? last.message.runs
+				: [];
+	return runs.some((r) => r.status === "error");
+}
+
+function runState(
+	segment: ProcessSegment,
+	steps: ProcessStep[],
+	subagentRuns: readonly SubagentRunUi[],
+	waiting: boolean,
+): RunState {
 	if (segment.working) return waiting ? "waiting" : "running";
 	if (segment.stopped) return "stopped";
-	return steps.some((s) => s.status === "error") && steps.at(-1)?.status === "error" ? "error" : "done";
+	if (steps.at(-1)?.status === "error") return "error";
+	if (tailSubagentFailed(segment.rows)) return "error";
+	if (steps.length === 0 && subagentRuns.some((r) => r.status === "error")) return "error";
+	return "done";
 }
 
 /**
@@ -192,7 +225,8 @@ function artifactsOf(steps: ProcessStep[]): ProcessArtifact[] {
  */
 export function deriveRun(segment: ProcessSegment, waitingTitle?: string): RunModel {
 	const steps = stepsFromRows(segment.rows);
-	const state = runState(segment, steps, Boolean(waitingTitle));
+	const subagentRuns = subagentRunsFromRows(segment.rows);
+	const state = runState(segment, steps, subagentRuns, Boolean(waitingTitle));
 	const doneCount = steps.filter((s) => s.status === "done").length;
 	const active = steps.filter((s) => s.status === "active").length;
 	const headline =
@@ -208,6 +242,7 @@ export function deriveRun(segment: ProcessSegment, waitingTitle?: string): RunMo
 		doneCount,
 		headline,
 		artifacts: artifactsOf(steps),
-		chain: extractChainNodes(steps),
+		chain: extractChainNodesFromRuns(subagentRuns, extractChainNodes(steps)),
+		...(subagentRuns.length > 0 ? { subagentRuns } : {}),
 	};
 }

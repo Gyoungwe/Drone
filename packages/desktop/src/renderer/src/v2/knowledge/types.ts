@@ -8,9 +8,19 @@ export type CognitiveLayer = "knowledge" | "wiki" | "memory";
 export type WikiSubView = "graph" | "index";
 export type KbFileExt = "PDF" | "H5AD" | "CSV" | "MD";
 export type KbCategory = KbFileExt | "all";
+export type WikiCategory = "concept" | "paper" | "software" | "project" | "note";
+export type WikiFilter = "concept" | "all" | "paper" | "software" | "project" | "note";
 export type WikiNodeTier = "hub" | "satellite";
 export type WikiNodeTone = "ok" | "accent" | "warn";
 export type WikiEdgeKind = "causal" | "evidence" | "qc" | "delivery";
+
+export interface ReaderHighlight {
+	id: string;
+	docId: string;
+	text: string;
+	pageOrRange: string;
+	createdAt: number;
+}
 
 export interface ReaderSection {
 	page: string;
@@ -47,6 +57,8 @@ export interface KbDocument {
 	wikiIds: string[];
 	memoryIds: string[];
 	excerpt: string;
+	/** 关联的本地 PDF 路径（.pdf 文档本身或 .md 笔记引用的附件 PDF）。 */
+	pdfPath?: string;
 	readerSections?: ReaderSection[];
 	anndata?: AnnDataSummary;
 	csvColumns?: string[];
@@ -58,6 +70,8 @@ export interface WikiNode {
 	id: string;
 	slug: string;
 	kind: string;
+	category?: WikiCategory;
+	tags?: string[];
 	tier: WikiNodeTier;
 	tone: WikiNodeTone;
 	x: number;

@@ -1,4 +1,4 @@
-import type { BotSummary, DispatchEvent, UpcomingRun } from "@drone/shared";
+import type { BotSummary, DispatchEvent, UpcomingRun, WaitRecord } from "@drone/shared";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getPi } from "../../api";
 import { useBotsStore } from "../../stores/bots";
@@ -20,7 +20,9 @@ async function upcomingBetween(from: number, to: number): Promise<UpcomingRun[]>
 	return pages.flat();
 }
 
-type Remote = { upcoming: UpcomingRun[]; events: DispatchEvent[] };
+type Remote = { upcoming: UpcomingRun[]; events: DispatchEvent[]; waits: WaitRecord[] };
+
+const EMPTY_WAITS: WaitRecord[] = [];
 
 /**
  * 日程页的数据：名册（`useBotsStore`，保存后它自己会重读）里各 bot 的日程；
@@ -46,19 +48,27 @@ export function useScheduleData(span: { from: number; to: number }, now: number)
 	// biome-ignore lint/correctness/useExhaustiveDependencies: shape（定义变了）与 attempt（重试）只用来触发重读
 	useEffect(() => {
 		let live = true;
+		const pi = getPi();
 		const load = () =>
-			Promise.all([upcomingBetween(from, to), getPi().listDispatchEvents({ limit: 200 })])
-				.then(([upcoming, page]) => {
+			Promise.all([
+				upcomingBetween(from, to),
+				pi.listDispatchEvents({ limit: 200 }),
+				typeof pi.listWaits === "function" ? pi.listWaits({ status: "armed" }) : Promise.resolve(EMPTY_WAITS),
+			])
+				.then(([upcoming, page, waits]) => {
 					if (!live) return;
-					setRemote({ upcoming, events: page.events });
+					setRemote({ upcoming, events: page.events, waits });
 					setError(null);
 				})
 				.catch((failure: unknown) => live && setError(String(failure)));
 		void load();
-		const off = getPi().onDispatchChanged(() => void load());
+		const offDispatch = pi.onDispatchChanged(() => void load());
+		const offItems =
+			typeof pi.onItemsChanged === "function" ? pi.onItemsChanged(() => void load()) : undefined;
 		return () => {
 			live = false;
-			off();
+			offDispatch();
+			offItems?.();
 		};
 	}, [from, to, shape, attempt]);
 
@@ -66,5 +76,5 @@ export function useScheduleData(span: { from: number; to: number }, now: number)
 		setAttempt((n) => n + 1);
 		void useBotsStore.getState().load(cwd);
 	}, [cwd]);
-	return { bots, items, remote, error: error ?? rosterError, retry };
+	return { bots, items, waits: remote?.waits ?? EMPTY_WAITS, remote, error: error ?? rosterError, retry };
 }

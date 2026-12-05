@@ -13,6 +13,7 @@ import "../settings/settings.css";
 import "../skills/skills.css";
 import "./knowledge.css";
 import "./knowledge-reader.css";
+import "./knowledge-pdf.css";
 import "./knowledge-graph.css";
 import "./knowledge-svg.css";
 import "./knowledge-panels.css";

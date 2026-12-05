@@ -36,13 +36,32 @@
 
 .v2-proj-rail-foot {
 	display: flex;
+	align-items: center;
 	justify-content: space-between;
 	gap: var(--space-2);
+	min-inline-size: 0;
+}
+
+.v2-proj-rail-foot > .truncate {
+	flex: 1 1 auto;
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.v2-proj-rail-foot > :not(.truncate) {
+	flex-shrink: 0;
+	white-space: nowrap;
 }
 
 /* ---------- 抬头 ---------- */
+.v2-proj .v2-bot-main {
+	padding: var(--space-6) clamp(var(--space-5), 3vw, var(--space-8)) var(--space-10);
+}
+
 .v2-proj-col {
-	max-width: 740px;
+	max-width: 920px;
 }
 
 .v2-proj-head {
@@ -82,9 +101,23 @@
 
 .v2-proj-path {
 	display: flex;
+	align-items: center;
 	gap: var(--space-2);
-	min-width: 0;
+	min-inline-size: 0;
 	margin-top: var(--space-2);
+}
+
+.v2-proj-path > .truncate {
+	flex: 0 1 auto;
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.v2-proj-path > :not(.truncate) {
+	flex-shrink: 0;
+	white-space: nowrap;
 }
 
 .v2-proj-primary {

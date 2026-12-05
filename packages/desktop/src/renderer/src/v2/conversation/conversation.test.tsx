@@ -158,6 +158,24 @@ describe("V2 ProcessBlock", () => {
 		fireEvent.click(screen.getByRole("button", { name: "在边栏展开" }));
 		expect(onInspect).toHaveBeenCalledWith("a");
 	});
+
+	it("renders unified turn subagent runs inside the single process block with V2 insect avatars", () => {
+		render(
+			<ProcessBlock
+				run={run({
+					state: "done",
+					progress: 1,
+					headline: undefined,
+					subagentRuns: [
+						{ key: "r1", agent: "review", from: "main", to: "review", task: "独立复核", status: "done" },
+					],
+				})}
+			/>,
+		);
+		expect(screen.getAllByTestId("v2-process-block")).toHaveLength(1);
+		expect(screen.getByTestId("subagent-run-row").textContent).toContain("main → review");
+		expect(screen.getByTestId("bot-avatar")).toBeTruthy();
+	});
 });
 
 describe("V2 SyncPanel", () => {
@@ -226,6 +244,48 @@ describe("V2 SyncPanel", () => {
 		expect(screen.queryByRole("button", { name: /跟随/ })).toBeNull();
 		fireEvent.click(context.getByRole("button", { name: /^上下文/ }));
 		expect(context.queryByText("说明文件")).toBeNull();
+	});
+});
+
+describe("V2 SyncPanel Orca task card", () => {
+	const props = {
+		focusedStepId: null,
+		autoSync: true,
+		onToggleAutoSync: vi.fn(),
+		onFocusStep: vi.fn(),
+		onToggleStep: vi.fn(),
+	};
+	beforeEach(() => {
+		useSessionsStore.setState({ activeSessionId: "s1", cwd: "/work/Bre基因家族分析" });
+		vi.stubGlobal("pi", {
+			onEvent: vi.fn(() => () => undefined),
+			getContextBreakdown: vi.fn(async () => contextBreakdownFixture()),
+		});
+		useTranscriptStore.setState({
+			bySession: { s1: { ...emptyTranscript(), pendingPermissions: [] } },
+		});
+	});
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.stubGlobal("React", React);
+	});
+
+	it("renders the top task summary card with deliverables and hides raw JSON until expanded", () => {
+		const doneRun = run({
+			state: "done",
+			progress: 1,
+			doneCount: 2,
+			steps: [
+				step("a", { status: "done", detail: '{"very_long_key":"raw_json_payload"}' }),
+				step("b", { status: "done", detail: '{"cmd":"ls"}' }),
+			],
+			artifacts: [{ stepId: "b", path: "results/summary.md", title: "分析摘要" }],
+		});
+		render(<SyncPanel {...props} run={doneRun} view="trace" />);
+		const summary = screen.getByTestId("v2-task-summary");
+		expect(summary.textContent).toContain("本轮完成");
+		expect(summary.textContent).toContain("分析摘要");
+		expect(screen.queryByText(/raw_json_payload/)).toBeNull();
 	});
 });
 
@@ -300,5 +360,18 @@ describe("system authorization dialog (kept native, shown as waiting)", () => {
 		useHostPromptStore.setState({ open: true, title: "开始执行这个任务？" });
 		render(<ProcessBlock run={run({ state: "waiting" })} />);
 		expect(screen.getByText("请在系统对话框中确认")).toBeTruthy();
+	});
+
+	it("shows failed subagent statusText in DecisionStrip when no tool step failed", () => {
+		render(
+			<ProcessBlock
+				run={run({
+					state: "error",
+					steps: [step("s1", { status: "done" })],
+					subagentRuns: [{ key: "r1", agent: "review", task: "复核", status: "error", statusText: "OOM" }],
+				})}
+			/>,
+		);
+		expect(screen.getByTestId("v2-decision-strip").textContent).toContain("OOM");
 	});
 });

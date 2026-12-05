@@ -1,6 +1,7 @@
 import type { ProgressDisplay } from "../progress-display";
 import type { ChatRow } from "./chat-rows";
 import { type SummarySegment, summarizeCategories } from "./meta-summary";
+import type { SubagentRunUi, UIMessage } from "./types";
 
 /**
  * 过程块（ProcessBlock）：把一轮里「阶段说明 + 折叠工具组」这些连续的过程性行折成一个可整体收起的段。
@@ -46,8 +47,20 @@ function isProgressRow(row: ChatRow): row is Extract<ChatRow, { kind: "message" 
 	);
 }
 
+type SubagentRow =
+	| Extract<ChatRow, { kind: "streamingSubagents" }>
+	| (Extract<ChatRow, { kind: "message" }> & { message: Extract<UIMessage, { kind: "subagent" }> });
+
+function isSubagentRow(row: ChatRow): row is SubagentRow {
+	return row.kind === "streamingSubagents" || (row.kind === "message" && row.message.kind === "subagent");
+}
+
+function subagentRunsOf(row: SubagentRow): readonly SubagentRunUi[] {
+	return row.kind === "streamingSubagents" ? row.runs : row.message.runs;
+}
+
 function isProcessRow(row: ChatRow): boolean {
-	return row.kind === "metaGroup" || isProgressRow(row);
+	return row.kind === "metaGroup" || isProgressRow(row) || isSubagentRow(row);
 }
 
 function isStoppedRow(row: ChatRow | undefined): boolean {
@@ -56,14 +69,16 @@ function isStoppedRow(row: ChatRow | undefined): boolean {
 
 function buildSegment(rows: ChatRow[], stoppedAfter = false): ProcessSegment {
 	const metaRows = rows.filter((r): r is Extract<ChatRow, { kind: "metaGroup" }> => r.kind === "metaGroup");
+	const subagentRuns = rows.filter(isSubagentRow).flatMap(subagentRunsOf);
 	const items = metaRows.flatMap((r) => r.items);
-	const subagents = metaRows.reduce((sum, r) => sum + r.subagentCount, 0);
+	const metaSubagents = metaRows.reduce((sum, r) => sum + r.subagentCount, 0);
+	const subagents = Math.max(metaSubagents, subagentRuns.length);
 	const categories = summarizeCategories(items, subagents);
 	const tools = categories.filter((c) => c.category !== "subagent").reduce((sum, c) => sum + c.count, 0);
 	const stageRows = rows.filter(isProgressRow);
 	const last = stageRows[stageRows.length - 1];
 	const latestStage = last && last.message.kind === "assistant" ? last.message.progress : undefined;
-	const working = metaRows.some((r) => r.working);
+	const working = metaRows.some((r) => r.working) || subagentRuns.some((r) => r.status === "running");
 	const statusText = [...metaRows].reverse().find((r) => r.statusText)?.statusText;
 	return {
 		kind: "process",
@@ -82,7 +97,7 @@ function buildSegment(rows: ChatRow[], stoppedAfter = false): ProcessSegment {
 
 /**
  * 把 buildChatRows 的行序列折成「结论行 + 过程段」。
- * 只有一条 metaGroup 且没有阶段说明的段保持原行（避免一行套一行）。
+ * 只有一条 metaGroup 且没有阶段说明的段保持原行（避免一行套一行）；纯子代理行（无工具/阶段）亦保持原行。
  */
 export function groupProcessRows(rows: ChatRow[]): ChatRowOrProcess[] {
 	const out: ChatRowOrProcess[] = [];
@@ -90,7 +105,9 @@ export function groupProcessRows(rows: ChatRow[]): ChatRowOrProcess[] {
 	const flush = (next?: ChatRow) => {
 		if (pending.length === 0) return;
 		const stoppedAfter = isStoppedRow(next);
-		if (pending.length === 1 && pending[0]?.kind === "metaGroup" && !stoppedAfter) {
+		if (pending.every(isSubagentRow)) {
+			out.push(...pending);
+		} else if (pending.length === 1 && pending[0]?.kind === "metaGroup" && !stoppedAfter) {
 			out.push(pending[0]);
 		} else {
 			out.push(buildSegment(pending, stoppedAfter));

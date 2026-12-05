@@ -1,15 +1,24 @@
 import type { SubagentPanelSource } from "@drone/shared";
-import {
-	type SubagentAvatarSize,
-	type SubagentAvatarState,
-	subagentAvatarClassName,
-	subagentSourceBadge,
-} from "./subagent-avatar";
+import { useBotsStore } from "../../stores/bots";
+import { BotAvatar, type BotAvatarSize, type BotRing, resolveBotAvatar } from "../bots/BotAvatar";
+import type { SubagentAvatarSize, SubagentAvatarState } from "./subagent-avatar";
+
+const SIZE_MAP: Record<SubagentAvatarSize, BotAvatarSize> = {
+	sm: 24,
+	md: 24,
+	lg: 40,
+};
+
+function ringForState(state: SubagentAvatarState): BotRing {
+	if (state === "running") return "working";
+	if (state === "waiting" || state === "queued") return "waiting";
+	if (state === "error") return "failed";
+	return "none";
+}
 
 /**
- * 子智能体专属形象：无人机脸（两只眼睛）+ 名称哈希定色 + 来源角标；表情 = 状态（data-state 驱动
- * 纯 CSS 动画，见 styles/subagents.css；prefers-reduced-motion 时全部静止）。主模型与用户没有形象——
- * 它只属于子智能体，聊天 / 面板 / 审批坞里同一只头像构成它在会话里的「行踪」。
+ * 对话与面板内子智能体头像：统一渲染 V2 昆虫编队形象（BotAvatar），
+ * 优先按名册配置的 avatar 字段映射，缺省时按名称稳定哈希到五种昆虫之一。
  */
 export function SubagentAvatar({
 	name,
@@ -26,15 +35,19 @@ export function SubagentAvatar({
 	className?: string;
 	title?: string;
 }) {
+	const avatar = useBotsStore(
+		(s) => s.rows.find((row) => row.bot.id === name || row.bot.name === name)?.bot.avatar,
+	);
+	const kind = resolveBotAvatar(avatar, name);
 	return (
 		<span
-			className={subagentAvatarClassName(name, size, className)}
+			className={className ? `inline-flex shrink-0 ${className}` : "inline-flex shrink-0"}
 			data-state={state}
 			data-testid="subagent-avatar"
 			aria-hidden="true"
 			title={title}
 		>
-			<span className="sa-av-c">{subagentSourceBadge(source)}</span>
+			<BotAvatar kind={kind} size={SIZE_MAP[size]} ring={ringForState(state)} source={source} />
 		</span>
 	);
 }

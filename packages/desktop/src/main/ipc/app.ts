@@ -16,6 +16,7 @@ import { previewLocalFile, resolveConfinedResourcePath, resolveResourcePath } fr
 import { formalKnowledgeVault } from "../formal-knowledge";
 import { defaultHostEnvDeps, probeHostEnvironment } from "../host-env";
 import { issueHtmlPreviewUrl } from "../html-preview-protocol";
+import { readKnowledgeVaultConfig, writeKnowledgeVaultConfig } from "../pi-onboarding-settings";
 import {
 	checkResearchSkillUpdates,
 	getResearchSkillStatus,
@@ -64,6 +65,7 @@ const APP_MUTATIONS = new Set([
 	"saveFileDialog",
 	"pickPath",
 	"pickDirectory",
+	"saveKnowledgeVaultConfig",
 ]);
 
 function assertMainFrame(event: unknown, method: string): void {
@@ -233,6 +235,8 @@ export function registerAppIpc(): void {
 		},
 		formalKnowledgeVault: () =>
 			formalKnowledgeVault({ isPackaged: app.isPackaged, userData: app.getPath("userData") }),
+		getKnowledgeVaultConfig: () => readKnowledgeVaultConfig(),
+		saveKnowledgeVaultConfig: (config) => writeKnowledgeVaultConfig(config),
 	};
 	bindContract(AppContract, implementation, {
 		beforeInvoke: (event, _contract, method) => {

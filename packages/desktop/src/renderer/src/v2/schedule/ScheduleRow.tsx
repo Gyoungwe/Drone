@@ -1,8 +1,9 @@
+import type { BotSummary, WaitRecord } from "@drone/shared";
 import { scheduleRhythm } from "../../components/bots/bot-format";
 import { Switch } from "../../components/ui/Switch";
 import { useT } from "../../i18n";
 import { BotMark, StatusTag } from "./ScheduleParts";
-import { type HistoryRow, type ScheduleItem, shortWhen } from "./schedule-model";
+import { type HistoryRow, type ScheduleItem, shortWhen, waitDeadlineMs } from "./schedule-model";
 
 const baseName = (path: string) => path.split(/[\\/]/u).filter(Boolean).at(-1) ?? path;
 
@@ -100,6 +101,69 @@ export function ScheduleRow({
 						aria-label={t("schedule.v2.toggle")}
 						onCheckedChange={(on) => env.onToggle(item, on)}
 					/>
+				</div>
+			</div>
+		</div>
+	);
+}
+
+/** 一条待触发的 bot_wait（一次性定时或事件等待）：带徽章、绑定 Bot、项目目录与一键取消。 */
+export function WaitRow({
+	wait,
+	bot,
+	now,
+	cancelling,
+	onCancel,
+}: {
+	wait: WaitRecord;
+	bot?: BotSummary;
+	now: number;
+	cancelling: boolean;
+	onCancel: (wait: WaitRecord) => void;
+}) {
+	const t = useT();
+	const due = waitDeadlineMs(wait);
+	const badgeKey = wait.eventTopic ? "schedule.v2.waitEvent" : "schedule.v2.waitOneShot";
+	return (
+		<div className="v2-cap-item v2-sch-row" data-testid="v2-schedule-wait-row">
+			<div className="v2-cap-row is-top">
+				{bot && <BotMark bot={bot} on={bot.enabled} />}
+				<div className="v2-cap-main">
+					<div className="v2-cap-title">
+						<span className="v2-cap-name">{wait.prompt}</span>
+						<span className="v2-sch-chip">{t(badgeKey)}</span>
+						<span className="v2-sch-chip" title={wait.projectDir}>
+							{wait.projectDir ? baseName(wait.projectDir) : t("schedule.v2.daily")}
+						</span>
+					</div>
+					<div className="v2-sch-meta tabular-nums">
+						<span>
+							{t("schedule.v2.runner")}
+							<strong>{bot?.name ?? wait.botId}</strong>
+						</span>
+						{due !== null && (
+							<>
+								<span className="v2-sch-sep">·</span>
+								<span>{t("schedule.v2.waitDue", { when: shortWhen(due, now) })}</span>
+							</>
+						)}
+						{wait.eventTopic && (
+							<>
+								<span className="v2-sch-sep">·</span>
+								<span>{t("schedule.v2.waitTopic", { topic: wait.eventTopic })}</span>
+							</>
+						)}
+					</div>
+				</div>
+				<div className="v2-cap-actions">
+					<button
+						type="button"
+						className="v2-cap-danger"
+						disabled={cancelling}
+						onClick={() => onCancel(wait)}
+					>
+						{cancelling ? t("schedule.v2.waitCancelling") : t("schedule.v2.waitCancel")}
+					</button>
 				</div>
 			</div>
 		</div>

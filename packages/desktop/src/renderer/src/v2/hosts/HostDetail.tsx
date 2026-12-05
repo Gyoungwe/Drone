@@ -22,6 +22,7 @@ function HostHeader({
 	kindLabel,
 	line,
 	probing,
+	probeLabel,
 	onProbe,
 }: {
 	name: string;
@@ -29,6 +30,7 @@ function HostHeader({
 	kindLabel: string;
 	line: string;
 	probing: boolean;
+	probeLabel?: string;
 	onProbe: () => void;
 }) {
 	const t = useT();
@@ -44,7 +46,7 @@ function HostHeader({
 					<div className="v2-host-endpoint v2-host-mono">{line}</div>
 				</div>
 				<button type="button" className="v2-host-btn" disabled={probing} onClick={onProbe}>
-					{probing ? t("panel.compute.v2.probing") : t("panel.compute.v2.probe")}
+					{probing ? t("panel.compute.v2.probing") : (probeLabel ?? t("panel.compute.v2.probe"))}
 				</button>
 			</header>
 			<StreamBar active={probing} />
@@ -153,6 +155,16 @@ export function RemoteDetail({
 	const line = `${endpointLine(host)}${latency != null ? ` · ${t("panel.compute.v2.latency", { ms: Math.round(latency) })}` : ""}`;
 	const kindLabel =
 		host.kind === "scheduler" ? t("panel.compute.v2.schedulerKind") : t("panel.compute.v2.sshKind");
+	const envRows: [string, ReactNode][] = [
+		[t("panel.compute.v2.hardware"), resourceLine(host)],
+		[t("panel.compute.v2.software"), toolLine(host)],
+		[t("panel.compute.v2.workspace"), host.workspaceRoot],
+		[t("panel.compute.v2.system"), [host.platform, host.arch].filter(Boolean).join(" · ")],
+		...(host.health.status !== "offline" && host.health.details
+			? ([[t("panel.compute.v2.probeDetails"), host.health.details]] as [string, ReactNode][])
+			: []),
+		[t("panel.compute.v2.lastCheck"), host.health.checkedAt?.replace("T", " ").slice(0, 16)],
+	];
 	return (
 		<div className="v2-bot-col" data-testid="v2-host-detail">
 			<HostHeader
@@ -161,6 +173,7 @@ export function RemoteDetail({
 				kindLabel={kindLabel}
 				line={line}
 				probing={probing}
+				probeLabel={host.kind === "ssh" ? t("panel.compute.v2.sshProbeRefresh") : undefined}
 				onProbe={onProbe}
 			/>
 			{host.health.status === "offline" && host.health.details && (
@@ -170,16 +183,10 @@ export function RemoteDetail({
 				</div>
 			)}
 			<GroupLabel>{t("panel.compute.v2.loadTitle")}</GroupLabel>
-			<p className="v2-host-note">{t("panel.compute.v2.loadLocalOnly")}</p>
-			<EnvRows
-				rows={[
-					[t("panel.compute.v2.hardware"), resourceLine(host)],
-					[t("panel.compute.v2.software"), toolLine(host)],
-					[t("panel.compute.v2.workspace"), host.workspaceRoot],
-					[t("panel.compute.v2.system"), [host.platform, host.arch].filter(Boolean).join(" · ")],
-					[t("panel.compute.v2.lastCheck"), host.health.checkedAt?.replace("T", " ").slice(0, 16)],
-				]}
-			/>
+			<p className="v2-host-note">
+				{host.kind === "ssh" ? t("panel.compute.v2.sshPureMode") : t("panel.compute.v2.loadLocalOnly")}
+			</p>
+			<EnvRows rows={envRows} />
 			<HostJobs jobs={jobs} />
 			<div className="v2-host-remove">
 				<span>{t("panel.compute.v2.removeHint")}</span>

@@ -1,0 +1,313 @@
+::highlight(drone-reader-hl) {
+	background-color: color-mix(in oklab, var(--color-warn) 28%, transparent);
+	color: var(--color-ink);
+}
+
+.v2-kn-md-zoom,
+.v2-kn-wiki-cats,
+.v2-kn-wiki-tags {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.v2-kn-md-zoom {
+	display: inline-flex;
+	gap: 2px;
+}
+
+.v2-kn-sections {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-4);
+}
+
+.v2-kn-md-body {
+	font-size: calc(0.9375rem * var(--reader-scale, 1));
+	line-height: 1.7;
+	text-wrap: pretty;
+	overflow-wrap: break-word;
+	color: var(--color-ink-2);
+}
+
+.v2-kn-md-body .markdown-body {
+	font-size: inherit;
+	line-height: inherit;
+}
+
+.v2-kn-md-body a[href^="drone-wiki://"] {
+	padding: 0 2px;
+	border-bottom: 1.5px dashed var(--color-ok);
+	color: var(--color-ink);
+	font-weight: 500;
+	text-decoration: none;
+}
+
+.v2-kn-md-body a[href^="drone-wiki://"]:hover {
+	background: var(--kn-ok-bg);
+}
+
+.v2-kn-sel-bar {
+	position: absolute;
+	z-index: 12;
+	transform: translateX(-50%);
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	padding: 4px 6px;
+	border: 1px solid var(--color-border-strong);
+	border-radius: 999px;
+	background: var(--color-surface);
+	box-shadow: 0 6px 20px color-mix(in oklab, var(--color-ink) 12%, transparent);
+}
+
+.v2-kn-hl-strip {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	padding: var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-canvas);
+}
+
+.v2-kn-hl-head,
+.v2-kn-pdf-page-ind {
+	font-size: 0.74rem;
+	color: var(--color-ink-dim);
+}
+
+.v2-kn-hl-head {
+	font-weight: 600;
+}
+
+.v2-kn-hl-list,
+.v2-kn-pdf {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+}
+
+.v2-kn-pdf {
+	gap: var(--space-3);
+}
+
+.v2-kn-hl-item {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+	font-size: 0.78rem;
+}
+
+.v2-kn-hl-mark {
+	padding: 1px 6px;
+	border-radius: 4px;
+	background: color-mix(in oklab, var(--color-warn) 22%, transparent);
+	color: var(--color-ink);
+	max-inline-size: 48ch;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.v2-kn-hl-del {
+	min-inline-size: 24px;
+	min-block-size: 24px;
+	border: 0;
+	border-radius: 4px;
+	background: none;
+	color: var(--color-ink-dim);
+	cursor: pointer;
+}
+
+.v2-kn-hl-del:hover {
+	background: var(--color-hover);
+	color: var(--color-err);
+}
+
+.v2-kn-pdf-bar {
+	position: sticky;
+	top: 0;
+	z-index: 4;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	padding: var(--space-2) var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-canvas);
+}
+
+.v2-kn-pdf-zoom-select {
+	min-block-size: 26px;
+	padding: 0 var(--space-2);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: var(--color-surface);
+	color: var(--color-ink);
+	font: 0.75rem / 1 var(--v2-font-mono, var(--font-mono));
+}
+
+.v2-kn-pdf-stage {
+	position: relative;
+	display: flex;
+	justify-content: center;
+	overflow: auto;
+	padding: var(--space-4);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-canvas);
+	max-block-size: 68vh;
+}
+
+.v2-kn-pdf-page {
+	position: relative;
+	flex-shrink: 0;
+	box-shadow: 0 2px 12px color-mix(in oklab, var(--color-ink) 10%, transparent);
+	background: var(--color-surface);
+}
+
+.v2-kn-pdf-page canvas {
+	display: block;
+}
+
+.v2-kn-pdf-text-layer {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	user-select: text;
+	line-height: 1;
+}
+
+.v2-kn-pdf-text-layer > span {
+	position: absolute;
+	color: transparent;
+	white-space: pre;
+	cursor: text;
+}
+
+.v2-kn-pdf-text-layer > span::selection {
+	background: color-mix(in oklab, var(--color-accent) 28%, transparent);
+}
+
+.v2-kn-pdf-state {
+	padding: var(--space-8) var(--space-4);
+	text-align: center;
+	font-size: 0.82rem;
+	color: var(--color-ink-dim);
+}
+
+.v2-kn-pdf-state.is-error {
+	color: var(--color-err);
+}
+
+.v2-kn-wiki-filters {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	padding: var(--space-2) var(--space-4);
+	border-bottom: 1px solid var(--color-border);
+	background: var(--color-surface);
+}
+
+.v2-kn-cat-pill,
+.v2-kn-tag-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	min-block-size: 24px;
+	padding: 2px 10px;
+	border: 1px solid var(--color-border);
+	border-radius: 999px;
+	background: var(--color-canvas);
+	color: var(--color-ink-2);
+	font: inherit;
+	font-size: 0.72rem;
+	cursor: pointer;
+}
+
+.v2-kn-cat-pill.is-on,
+.v2-kn-tag-pill.is-on {
+	border-color: var(--color-ink);
+	background: var(--color-ink);
+	color: var(--color-on-ink);
+}
+
+.v2-kn-cat-pill.is-on .v2-kn-cat-count {
+	color: inherit;
+	opacity: 0.8;
+}
+
+.v2-kn-dir-group {
+	border-bottom: 1px solid var(--color-border);
+	padding: var(--space-2) 0;
+}
+
+.v2-kn-dir-group:last-child {
+	border-bottom: 0;
+}
+
+.v2-kn-dir-summary {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: var(--space-2) 0;
+	font-size: 0.78rem;
+	font-weight: 600;
+	color: var(--color-ink);
+	cursor: pointer;
+	list-style: none;
+}
+
+.v2-kn-dir-summary::-webkit-details-marker {
+	display: none;
+}
+
+.v2-kn-dir-title::before {
+	content: "▸ ";
+	color: var(--color-ink-dim);
+}
+
+.v2-kn-dir-group[open] .v2-kn-dir-title::before {
+	content: "▾ ";
+}
+
+.v2-kn-del-btn {
+	display: inline-flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: 4px;
+	min-inline-size: 24px;
+	min-block-size: 26px;
+	padding: 0 var(--space-2);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: var(--color-surface);
+	color: var(--color-ink-2);
+	font: inherit;
+	font-size: 0.75rem;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.v2-kn-del-btn.is-compact {
+	min-block-size: 24px;
+	padding: 0 7px;
+	font-size: 0.72rem;
+}
+
+.v2-kn-del-btn:hover:not(:disabled) {
+	border-color: var(--color-err);
+	color: var(--color-err);
+	background: color-mix(in oklab, var(--color-err) 8%, transparent);
+}
+
+.v2-kn-del-btn:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}

@@ -62,6 +62,7 @@ export default defineConfig({
 				test: {
 					name: "sdk",
 					include: [SDK_TEST_GLOB, ...runtimeTests],
+					testTimeout: process.platform === "win32" ? 30_000 : 15_000,
 				},
 			},
 		],

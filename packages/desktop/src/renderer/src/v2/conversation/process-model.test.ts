@@ -118,6 +118,25 @@ describe("deriveRun", () => {
 	it("is stopped when the user stopped the turn", () => {
 		expect(deriveRun(segment([], { stopped: true })).state).toBe("stopped");
 	});
+
+	it("preserves error state when a trailing merged subagent fails after completed tools", () => {
+		const failedSubagent = {
+			kind: "message" as const,
+			key: "sa-err",
+			message: {
+				kind: "subagent" as const,
+				id: "sa-err",
+				timestamp: 2,
+				runs: [{ key: "r1", agent: "review", task: "复核", status: "error" as const, statusText: "OOM" }],
+			},
+			metaInGroup: false,
+			showActions: false,
+			streaming: false,
+		};
+		const model = deriveRun(segment([group("g", [{ tools: [tool("read", "{}", "done")] }]), failedSubagent]));
+		expect(model.state).toBe("error");
+		expect(model.subagentRuns).toHaveLength(1);
+	});
 });
 
 describe("estimateProgress", () => {

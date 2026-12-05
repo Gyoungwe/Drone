@@ -51,7 +51,16 @@ function Section({
 							bots={page.bots}
 							busy={page.busy}
 							onEdit={() => onEdit(entry)}
-							onDelete={() => void page.remove(entry)}
+							onDelete={() => {
+								void askConfirm({
+									title: t("memoryPage.v2.delete.memoryTitle", { title: entry.title }),
+									body: t("memoryPage.v2.delete.memoryBody"),
+									confirmLabel: t("memoryPage.v2.delete.memoryConfirm"),
+									danger: true,
+								}).then((ok) => {
+									if (ok) void page.remove(entry);
+								});
+							}}
 							onPickSource={onPickSource}
 						/>
 					))}

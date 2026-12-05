@@ -6,8 +6,22 @@
 export type WordmarkStatus = "loading" | "done" | "idle";
 
 const SIZE = {
-	hero: { title: "text-[44px] leading-[48px]", rule: "w-11", gap: "mt-2" },
-	compact: { title: "text-[26px] leading-[32px]", rule: "w-8", gap: "mt-1" },
+	hero: {
+		eyebrow: "mb-2 text-[12px] leading-4",
+		dot: "h-2 w-2",
+		title: "text-[64px] leading-[68px]",
+		subtitle: "text-[15px] leading-6 tracking-[0.08em]",
+		rule: "w-16",
+		gap: "mt-3",
+	},
+	compact: {
+		eyebrow: "mb-1 text-[11px] leading-4",
+		dot: "h-1.5 w-1.5",
+		title: "text-[26px] leading-[32px]",
+		subtitle: "text-[13px] leading-5 tracking-[0.06em]",
+		rule: "w-8",
+		gap: "mt-1",
+	},
 } as const;
 
 const DOT: Record<WordmarkStatus, string> = {
@@ -33,9 +47,11 @@ export function WordmarkLockup({
 	return (
 		<div className="flex flex-col items-center text-center" data-testid="wordmark-lockup">
 			{eyebrow && (
-				<div className="mb-1 inline-flex items-center gap-2 font-mono text-[11px] leading-4 tracking-[0.08em] text-ink-dim tabular-nums">
+				<div
+					className={`${s.eyebrow} inline-flex items-center gap-2 font-mono tracking-[0.08em] text-ink-dim tabular-nums`}
+				>
 					<span
-						className={`h-1.5 w-1.5 rounded-full transition-colors duration-200 ${DOT[status]}`}
+						className={`${s.dot} rounded-full transition-colors duration-200 ${DOT[status]}`}
 						data-status={status}
 						aria-hidden="true"
 					/>
@@ -46,7 +62,7 @@ export function WordmarkLockup({
 			{subtitle && (
 				<div className={`${s.gap} flex items-center gap-3`}>
 					<span className={`h-px ${s.rule} bg-border-strong`} aria-hidden="true" />
-					<span className="text-[13px] leading-5 tracking-[0.06em] text-ink-dim">{subtitle}</span>
+					<span className={`${s.subtitle} text-ink-dim`}>{subtitle}</span>
 					<span className={`h-px ${s.rule} bg-border-strong`} aria-hidden="true" />
 				</div>
 			)}

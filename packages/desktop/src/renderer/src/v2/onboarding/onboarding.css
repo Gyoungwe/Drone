@@ -1,0 +1,427 @@
+/*
+ * V2 精简三步首次启动初始化引导（原生 <dialog> + 顶层模态 + 滚动链隔离）。
+ * 严格遵循 modern-web-guidance: dialog & prevent-page-scroll-under-modal-dialog。
+ */
+
+dialog.v2-onboarding {
+	inset: 0;
+	margin: auto;
+	padding: 0;
+	border: 1px solid var(--color-border-strong, var(--color-border));
+	border-radius: 16px;
+	background: var(--color-surface);
+	color: var(--color-ink);
+	font-family: var(--v2-font-ui, system-ui, sans-serif);
+	inline-size: min(560px, calc(100vw - 32px));
+	max-block-size: min(84dvh, calc(100dvh - 32px));
+	box-shadow: var(--v2-pop-shadow, 0 18px 48px -18px oklch(0 0 0 / 0.28));
+}
+
+dialog.v2-onboarding[open] {
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+}
+
+dialog.v2-onboarding:modal {
+	overscroll-behavior: contain;
+}
+
+dialog.v2-onboarding:focus,
+dialog.v2-onboarding:focus-visible {
+	outline: none;
+}
+
+dialog.v2-onboarding :focus-visible {
+	outline: 1.5px solid var(--v2-ink-muted, color-mix(in oklab, var(--color-ink) 35%, transparent));
+	outline-offset: 2px;
+}
+
+.v2-ob-close:focus:not(:focus-visible) {
+	outline: none;
+}
+
+dialog.v2-onboarding::backdrop {
+	overflow: hidden;
+	overscroll-behavior: contain;
+	background: oklch(0 0 0 / 0.24);
+}
+
+[data-theme="dark"] dialog.v2-onboarding::backdrop {
+	background: rgb(9 17 29 / 0.65);
+}
+
+.v2-ob-head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--space-3);
+	padding: var(--space-4) var(--space-5) var(--space-3);
+	border-bottom: 1px solid var(--color-border);
+	flex-shrink: 0;
+}
+
+.v2-ob-head-meta {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-inline-size: 0;
+}
+
+.v2-ob-step-badge {
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.03em;
+	color: var(--color-ink-faint);
+}
+
+.v2-ob-title {
+	margin: 0;
+	font-size: 16px;
+	font-weight: 600;
+	line-height: 1.35;
+	color: var(--color-ink);
+}
+
+.v2-ob-close {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	inline-size: 28px;
+	block-size: 28px;
+	border: 0;
+	border-radius: var(--radius-md);
+	background: transparent;
+	color: var(--color-ink-dim);
+	cursor: pointer;
+	flex-shrink: 0;
+}
+
+.v2-ob-close:hover {
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+
+.v2-ob-steps {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: var(--space-2);
+	padding: var(--space-3) var(--space-5) 0;
+	flex-shrink: 0;
+}
+
+.v2-ob-step-bar {
+	block-size: 3px;
+	border-radius: 999px;
+	background: var(--color-border);
+	transition: background-color 140ms ease;
+}
+
+.v2-ob-step-bar.is-active {
+	background: var(--color-ink);
+}
+
+.v2-ob-body {
+	flex: 1 1 auto;
+	min-block-size: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-gutter: stable;
+	padding: var(--space-4) var(--space-5);
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-3);
+}
+
+.v2-ob-subtitle {
+	margin: 0;
+	font-size: 13px;
+	line-height: 1.55;
+	color: var(--color-ink-dim);
+}
+
+.v2-ob-summary-bar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.v2-ob-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+}
+
+.v2-ob-provider-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	padding: var(--space-2) var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-lg);
+	background: var(--color-canvas);
+}
+
+.v2-ob-provider-info {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-inline-size: 0;
+	flex: 1 1 200px;
+}
+
+.v2-ob-provider-name {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	font-size: 13px;
+	font-weight: 500;
+	color: var(--color-ink);
+}
+
+.v2-ob-probe-msg {
+	font-size: 12px;
+	color: var(--color-ink-dim);
+	overflow-wrap: anywhere;
+}
+
+.v2-ob-probe-msg.is-ok {
+	color: var(--color-ok, var(--color-ink));
+}
+
+.v2-ob-probe-msg.is-warn {
+	color: var(--color-warn);
+}
+
+.v2-ob-probe-msg.is-err {
+	color: var(--color-err);
+}
+
+.v2-ob-muted-group {
+	font-size: 12px;
+	color: var(--color-ink-faint);
+	line-height: 1.5;
+}
+
+.v2-ob-add-provider {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.v2-ob-select {
+	flex: 1 1 auto;
+	min-inline-size: 0;
+	block-size: 32px;
+	padding-inline: var(--space-3) var(--space-6);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-canvas);
+	color: var(--color-ink);
+	font: 400 13px / 20px var(--v2-font-ui, system-ui, sans-serif);
+	cursor: pointer;
+}
+
+.v2-ob-select:hover {
+	border-color: var(--color-border-strong, var(--color-ink-dim));
+}
+
+.v2-ob-select:focus-visible {
+	border-color: var(--color-ink-dim);
+}
+
+.v2-ob-option {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-3);
+	padding: var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-lg);
+	background: var(--color-canvas);
+	cursor: pointer;
+	transition: border-color 140ms ease;
+}
+
+.v2-ob-option.is-selected {
+	border-color: var(--color-ink);
+}
+
+.v2-ob-option input[type="radio"] {
+	margin-block-start: 3px;
+	flex-shrink: 0;
+}
+
+.v2-ob-option-content {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-inline-size: 0;
+	flex: 1;
+}
+
+.v2-ob-option-title {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--color-ink);
+}
+
+.v2-ob-option-desc {
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--color-ink-dim);
+}
+
+.v2-ob-path-box {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+	margin-block-start: var(--space-2);
+}
+
+.v2-ob-path-text {
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
+	font-size: 12px;
+	color: var(--color-ink-2);
+	overflow-wrap: anywhere;
+}
+
+.v2-ob-env-box,
+.v2-ob-email-box {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	padding: var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-lg);
+	background: var(--color-canvas);
+}
+
+.v2-ob-env-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+}
+
+.v2-ob-env-hw {
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
+	font-size: 11px;
+	color: var(--color-ink-dim);
+}
+
+.v2-ob-env-tools {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+
+.v2-ob-env-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 2px 8px;
+	border: 1px solid var(--color-border);
+	border-radius: 999px;
+	background: var(--color-surface);
+	font-size: 12px;
+	line-height: 18px;
+	color: var(--color-ink);
+	white-space: nowrap;
+}
+
+.v2-ob-env-badge.is-missing {
+	color: var(--color-ink-faint);
+}
+
+.v2-ob-env-dot {
+	inline-size: 6px;
+	block-size: 6px;
+	border-radius: 999px;
+	background: var(--color-border-strong, var(--color-ink-faint));
+	flex-shrink: 0;
+}
+
+.v2-ob-env-dot.is-ok {
+	background: var(--color-ok, #16a34a);
+}
+
+.v2-ob-env-ver {
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
+	font-size: 11px;
+	color: var(--color-ink-dim);
+}
+
+.v2-ob-env-badge.is-missing .v2-ob-env-ver {
+	color: var(--color-ink-faint);
+}
+
+.v2-ob-env-ssh {
+	margin: 0;
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--color-ink-dim);
+}
+
+.v2-ob-email-box .v2-ob-option-desc {
+	margin: 0;
+}
+
+.v2-ob-email-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.v2-ob-input {
+	flex: 1 1 220px;
+	min-inline-size: 0;
+	block-size: 32px;
+	padding-inline: var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+	color: var(--color-ink);
+	font: 400 13px / 20px var(--v2-font-ui, system-ui, sans-serif);
+}
+
+.v2-ob-input:hover {
+	border-color: var(--color-border-strong, var(--color-ink-dim));
+}
+
+.v2-ob-input:focus-visible {
+	border-color: var(--color-ink-dim);
+}
+
+.v2-ob-error {
+	margin: 0;
+	padding: var(--space-2) var(--space-3);
+	border-radius: var(--radius-md);
+	background: var(--color-err-bg);
+	color: var(--color-err);
+	font-size: 12px;
+}
+
+.v2-ob-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	padding: var(--space-3) var(--space-5);
+	border-top: 1px solid var(--color-border);
+	flex-shrink: 0;
+}
+
+.v2-ob-foot-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+}

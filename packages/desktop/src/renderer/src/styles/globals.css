@@ -3442,7 +3442,7 @@ code {
 	background: var(--sidebar);
 }
 .workbench-nav {
-	border-right-color: transparent;
+	border-right: 1px solid var(--color-border);
 	background: transparent;
 }
 .workbench-nav-item {

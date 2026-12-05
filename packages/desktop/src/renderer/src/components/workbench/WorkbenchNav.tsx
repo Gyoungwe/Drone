@@ -4,6 +4,7 @@ import { useKnowledgeStore } from "../../stores/knowledge";
 import { useSessionsStore } from "../../stores/sessions";
 import { type SettingsCategory, useSettingsStore } from "../../stores/settings";
 import { type AppView, useUiStore } from "../../stores/ui";
+import { readInitialSidebarCollapsed, writeSidebarCollapsed } from "../../v2/sidebar-prefs";
 import {
 	BotIcon,
 	ComposeIcon,
@@ -55,7 +56,6 @@ export const WORKBENCH_NAV_ORDER: readonly PrimaryNavKey[] = Object.freeze(
 	PRIMARY_ITEMS.map(({ key }) => key),
 );
 
-const COLLAPSE_KEY = "drone.sidebar.collapsed";
 /** 文案键与入口键不同名的几项 */
 const NAV_LABELS: Partial<Record<PrimaryNavKey, "knowledgeMemory" | "projectSpace">> = {
 	knowledge: "knowledgeMemory",
@@ -80,23 +80,22 @@ function selectPrimary(key: PrimaryNavKey): void {
  * 左侧研究工作台导航：一级入口 + 日程；项目与会话区、底部账户区由外壳注入（V2 的积木）。
  * 不显示任何数字（入口角标、主机数、项目会话数、相对时间）。
  */
-export function WorkbenchNav({ sessions, account }: { sessions: ReactNode; account: ReactNode }) {
+export function WorkbenchNav({
+	sessions,
+	account,
+	footerAction,
+}: {
+	sessions: ReactNode;
+	account: ReactNode;
+	footerAction?: ReactNode;
+}) {
 	const t = useT();
-	const [collapsed, setCollapsed] = useState(() => {
-		try {
-			return localStorage.getItem(COLLAPSE_KEY) === "1";
-		} catch {
-			return false;
-		}
-	});
+	const [collapsed, setCollapsed] = useState(() => readInitialSidebarCollapsed());
 	const toggleCollapsed = () =>
 		setCollapsed((v) => {
-			try {
-				localStorage.setItem(COLLAPSE_KEY, v ? "0" : "1");
-			} catch {
-				// 存储不可用：只在本次会话生效
-			}
-			return !v;
+			const next = !v;
+			writeSidebarCollapsed(next);
+			return next;
 		});
 	const view = useUiStore((s) => s.view);
 	const settingsOpen = useSettingsStore((s) => s.open);
@@ -108,17 +107,22 @@ export function WorkbenchNav({ sessions, account }: { sessions: ReactNode; accou
 			className={`workbench-nav${collapsed ? "" : " is-wide"}`}
 			aria-label={t("workbench.nav.title")}
 			data-testid="workbench-nav"
+			data-collapsed={collapsed ? "true" : "false"}
 		>
-			<button
-				type="button"
-				className="workbench-nav-collapse"
-				onClick={toggleCollapsed}
-				title={collapsed ? t("workbench.nav.expand") : t("workbench.nav.collapse")}
-				aria-label={collapsed ? t("workbench.nav.expand") : t("workbench.nav.collapse")}
-				aria-expanded={!collapsed}
-			>
-				<PanelLeftIcon size={16} />
-			</button>
+			<div className="workbench-nav-header">
+				{!collapsed && <span className="workbench-nav-section-title">{t("workbench.nav.primaryGroup")}</span>}
+				<button
+					type="button"
+					className="workbench-nav-collapse"
+					onClick={toggleCollapsed}
+					title={collapsed ? t("workbench.nav.expand") : t("workbench.nav.collapse")}
+					aria-label={collapsed ? t("workbench.nav.expand") : t("workbench.nav.collapse")}
+					aria-expanded={!collapsed}
+					data-testid="workbench-nav-collapse"
+				>
+					<PanelLeftIcon size={16} />
+				</button>
+			</div>
 			<nav className="workbench-nav-list" aria-label={t("workbench.nav.title")}>
 				{PRIMARY_ITEMS.map(({ key, icon: Icon, label }) => {
 					const active = isPrimaryNavActive(key, { view, settingsOpen, settingsCategory });
@@ -140,7 +144,10 @@ export function WorkbenchNav({ sessions, account }: { sessions: ReactNode; accou
 				<ScheduleNavItem />
 			</nav>
 			{!collapsed && sessions}
-			{account}
+			<div className="workbench-nav-footer">
+				{footerAction}
+				{account}
+			</div>
 		</aside>
 	);
 }

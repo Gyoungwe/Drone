@@ -1,5 +1,5 @@
 import { useT } from "../../i18n";
-import { FileBadge, ListHint, pickAll, WikiChip } from "./KnParts";
+import { FileBadge, ListHint, pickAll, TrashButton, WikiChip } from "./KnParts";
 import type { KbCategory, KbDocument } from "./types";
 import type { KnView } from "./use-kn-view";
 
@@ -34,6 +34,7 @@ function DocRow({ view, doc }: { view: KnView; doc: KbDocument }) {
 	const t = useT();
 	const { actions } = view;
 	const selected = view.nav.selectedDocId === doc.id;
+	const canDelete = view.vault.kind === "ready";
 	return (
 		<div className="v2-kn-doc" data-selected={selected || undefined}>
 			<button
@@ -63,9 +64,16 @@ function DocRow({ view, doc }: { view: KnView; doc: KbDocument }) {
 				<button type="button" className="v2-cap-btn" onClick={() => actions.openReader(doc.id)}>
 					{t("memoryPage.v2.kb.read")}
 				</button>
-				<button type="button" className="v2-cap-btn" onClick={() => actions.antExtract(doc)}>
+				<button type="button" className="v2-cap-btn" onClick={() => void actions.antExtract(doc)}>
 					{t("memoryPage.v2.kb.extract")}
 				</button>
+				<TrashButton
+					label={t("memoryPage.v2.delete.button")}
+					title={canDelete ? t("memoryPage.v2.delete.trashDocHint") : t("memoryPage.v2.delete.unboundReason")}
+					disabled={!canDelete}
+					compact
+					onClick={() => void actions.deleteVaultFile(doc.id, doc.title)}
+				/>
 			</div>
 		</div>
 	);

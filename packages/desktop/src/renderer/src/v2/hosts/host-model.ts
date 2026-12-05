@@ -2,6 +2,7 @@ import {
 	type ComputeHost,
 	type ComputeHostInput,
 	type ComputeJob,
+	type ComputeSshConfigHost,
 	formatBytes,
 	type HostEnvironment,
 	usagePercent,
@@ -168,5 +169,49 @@ export function hostInputFromForm(form: HostForm): ComputeHostInput | null {
 		...(user ? { user } : {}),
 		...(form.identityFile.trim() ? { identityFile: form.identityFile.trim() } : {}),
 		...(form.workspaceRoot.trim() ? { workspaceRoot: form.workspaceRoot.trim() } : {}),
+	};
+}
+
+function sanitizeSshAlias(raw: string): string {
+	return (
+		raw
+			.replace(ALIAS_UNSAFE, "-")
+			.replace(/^-+|-+$/g, "")
+			.slice(0, 64) || "host"
+	);
+}
+
+/** 筛出 `~/.ssh/config` 里尚未纳入主机名册的别名（按原始/规整 alias 与 endpoint 去重）。 */
+export function unaddedSshConfigHosts(
+	sshHosts: readonly ComputeSshConfigHost[],
+	existing: readonly ComputeHost[],
+): ComputeSshConfigHost[] {
+	const aliases = new Set(existing.map((h) => h.alias.toLowerCase()));
+	const endpoints = new Set(
+		existing.map((h) => h.endpoint?.toLowerCase()).filter((v): v is string => Boolean(v)),
+	);
+	return sshHosts.filter((entry) => {
+		const aliasKey = entry.alias.toLowerCase();
+		const sanitizedKey = sanitizeSshAlias(entry.alias).toLowerCase();
+		const hostKey = entry.hostname?.toLowerCase();
+		if (aliases.has(aliasKey) || aliases.has(sanitizedKey) || endpoints.has(aliasKey)) return false;
+		if (hostKey && endpoints.has(hostKey)) return false;
+		return true;
+	});
+}
+
+/** `~/.ssh/config` 发现条目 → saveHost 参数（只保留别名/地址/端口/用户/密钥路径）。 */
+export function hostInputFromSshConfig(entry: ComputeSshConfigHost): ComputeHostInput {
+	const alias = sanitizeSshAlias(entry.alias);
+	return {
+		alias,
+		displayName: entry.alias,
+		kind: "ssh",
+		endpoint: entry.hostname ?? entry.alias,
+		...(entry.port && Number.isInteger(entry.port) && entry.port >= 1 && entry.port <= 65_535
+			? { port: entry.port }
+			: {}),
+		...(entry.user ? { user: entry.user } : {}),
+		...(entry.identityFiles[0] ? { identityFile: entry.identityFiles[0] } : {}),
 	};
 }

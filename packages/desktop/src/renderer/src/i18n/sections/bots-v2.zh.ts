@@ -121,4 +121,22 @@ export const zhBotsV2 = {
 		overwriteBody: "将覆盖现有定义（{conflicts}），此操作不可撤销。",
 		overwriteConfirm: "确认覆写",
 	},
+	side: {
+		title: "Bot 摘要",
+		runsTitle: "最近运行",
+		runsEmpty: "暂无运行记录",
+		runStatus: {
+			running: "运行中",
+			done: "已完成",
+			error: "失败",
+			aborted: "已中止",
+			interrupted: "已中断",
+		},
+		scheduleTitle: "日程与等待",
+		scheduleEmpty: "暂无定时任务或等待事件",
+		waitsLabel: "等待触发",
+		memoryTitle: "记忆范围摘要",
+		memoryCounts: "全局 {global} 条 · 项目 {project} 条",
+		memoryEmpty: "暂无可见记忆条目",
+	},
 };

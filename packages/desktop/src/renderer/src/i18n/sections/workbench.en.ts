@@ -28,6 +28,8 @@ export const enWorkbench: typeof zhWorkbench = {
 		recentEmpty: "No recent sessions yet.",
 		expand: "Expand sidebar",
 		collapse: "Collapse to icons",
+		setupGuide: "Setup guide",
+		primaryGroup: "Workbench",
 	},
 	v2Popup: {
 		fromSource: "From {source}",

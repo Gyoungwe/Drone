@@ -100,7 +100,31 @@
 	color: var(--color-ink-faint);
 }
 
-/* 确认坞：贴底，内联提问卡 / 工具审批出现时才有高度 */
+/* 浮动确认层：在当前主工作区正中呈现（跨全屏/非全屏与左右边栏开合状态稳定居中） */
 .v2-confirm-dock {
-	flex-shrink: 0;
+	position: absolute;
+	inset: 0;
+	z-index: 45;
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	align-items: center;
+	gap: var(--space-2);
+	padding: clamp(16px, 4vh, 36px) clamp(16px, 4vw, 32px);
+	pointer-events: none;
+}
+
+.v2-confirm-dock:not(:empty) {
+	background: color-mix(in oklab, var(--color-canvas) 45%, transparent);
+	backdrop-filter: blur(1.5px);
+}
+
+.v2-confirm-dock > * {
+	pointer-events: auto;
+	inline-size: min(560px, 100%);
+	display: flex;
+	flex-direction: column;
+	flex: 0 1 auto;
+	min-block-size: 0;
+	max-block-size: min(76vh, calc(100% - 32px));
 }

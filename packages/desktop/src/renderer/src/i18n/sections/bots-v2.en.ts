@@ -123,4 +123,22 @@ export const enBotsV2 = {
 		overwriteBody: "This will replace the existing definition ({conflicts}) and cannot be undone.",
 		overwriteConfirm: "Overwrite",
 	},
+	side: {
+		title: "Bot summary",
+		runsTitle: "Recent runs",
+		runsEmpty: "No runs recorded yet",
+		runStatus: {
+			running: "Running",
+			done: "Done",
+			error: "Failed",
+			aborted: "Aborted",
+			interrupted: "Interrupted",
+		},
+		scheduleTitle: "Schedules & waits",
+		scheduleEmpty: "No scheduled routines or active waits",
+		waitsLabel: "Armed waits",
+		memoryTitle: "Scoped memory",
+		memoryCounts: "Global {global} · Project {project}",
+		memoryEmpty: "No visible memory entries",
+	},
 };

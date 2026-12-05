@@ -1,8 +1,10 @@
 import { useState } from "react";
+import { BotAvatar, type BotRing, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { HandoffCard } from "../../components/bots/HandoffCard";
 import { useHandoff } from "../../components/bots/use-handoff";
 import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useT } from "../../i18n";
+import { useBotsStore } from "../../stores/bots";
 import type { ChainNode } from "./chain-trajectory";
 
 function HandoffModal({ handoffId, onClose }: { handoffId: string; onClose: () => void }) {
@@ -22,9 +24,17 @@ function HandoffModal({ handoffId, onClose }: { handoffId: string; onClose: () =
 	);
 }
 
-/** B2b：执行轨迹页签内的多层子代理链式调用视图（按 parentRunId 缩进，可点开对应 handoff 结论）。 */
+function ringForNode(node: ChainNode): BotRing {
+	if (node.status === "running") return "working";
+	if (node.status === "error" || node.verdict === "blocked") return "failed";
+	if (node.verdict === "issue") return "waiting";
+	return "none";
+}
+
+/** B2b：执行轨迹页签内的紧凑子代理联动列表（单行 V2 昆虫头像 + 状态徽标 + 可展开任务详情与 handoff 结论）。 */
 export function ChainTrajectorySection({ nodes }: { nodes: readonly ChainNode[] }) {
 	const t = useT();
+	const botRows = useBotsStore((s) => s.rows);
 	const [inspectHandoffId, setInspectHandoffId] = useState<string | null>(null);
 	if (!nodes.length) return null;
 	return (
@@ -48,16 +58,23 @@ export function ChainTrajectorySection({ nodes }: { nodes: readonly ChainNode[] 
 							: node.status === "error"
 								? t("message.subagent.failed")
 								: t("message.subagent.done");
+					const matchedAvatar = botRows.find((row) => row.bot.id === node.to || row.bot.name === node.to)?.bot
+						.avatar;
 					return (
 						<li
 							key={node.id}
 							className={`v2-chain-row ${tone}`}
-							style={{ paddingLeft: `${8 + node.depth * 14}px` }}
+							style={{ paddingLeft: `${8 + node.depth * 12}px` }}
 							data-testid="v2-chain-node"
 							data-depth={node.depth}
 						>
 							<div className="v2-chain-main">
-								<span className="v2-chain-route">
+								<BotAvatar
+									kind={resolveBotAvatar(matchedAvatar, node.to)}
+									size={24}
+									ring={ringForNode(node)}
+								/>
+								<span className="v2-chain-route" title={`${node.from} → ${node.to}`}>
 									{node.from} → {node.to}
 								</span>
 								{node.round != null && (
@@ -67,16 +84,25 @@ export function ChainTrajectorySection({ nodes }: { nodes: readonly ChainNode[] 
 								)}
 								<span className={`v2-chain-verdict ${tone}`}>{verdictLabel}</span>
 							</div>
-							{node.task && <p className="v2-chain-task">{node.task}</p>}
-							{node.handoffId && (
-								<button
-									type="button"
-									className="v2-chain-handoff-btn"
-									data-testid="v2-chain-open-handoff"
-									onClick={() => setInspectHandoffId(node.handoffId ?? null)}
-								>
-									{t("message.v2.panel.viewHandoff")}
-								</button>
+							{(node.task || node.handoffId) && (
+								<div className="v2-chain-foot">
+									{node.task && (
+										<details className="v2-chain-details">
+											<summary className="v2-chain-summary">{node.task}</summary>
+											<p className="v2-chain-brief">{node.task}</p>
+										</details>
+									)}
+									{node.handoffId && (
+										<button
+											type="button"
+											className="v2-chain-handoff-btn"
+											data-testid="v2-chain-open-handoff"
+											onClick={() => setInspectHandoffId(node.handoffId ?? null)}
+										>
+											{t("message.v2.panel.viewHandoff")}
+										</button>
+									)}
+								</div>
 							)}
 						</li>
 					);
