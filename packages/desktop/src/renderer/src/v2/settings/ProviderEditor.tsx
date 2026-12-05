@@ -1,5 +1,6 @@
-import type { ProviderInfo } from "@drone/shared";
+import type { ProviderInfo, ProviderModelInfo } from "@drone/shared";
 import { useEffect, useRef, useState } from "react";
+import { modelsToRows } from "../../components/settings/providers/model-rows";
 import { ProviderVendorIcon } from "../../components/settings/providers/ProviderVendorIcon";
 import { EditorialModal, type EditorialModalAction } from "../../components/ui/EditorialModal";
 import { useT } from "../../i18n";
@@ -28,7 +29,8 @@ async function save(provider: ProviderInfo | null, form: ProviderForm): Promise<
 		return provider.id;
 	}
 	const input = toCustomInput(form);
-	await (provider ? store.updateCustom(input) : store.addCustom(input));
+	const alreadyPersisted = Boolean(provider) || store.providers.some((p) => p.id === input.id && p.custom);
+	await (alreadyPersisted ? store.updateCustom(input) : store.addCustom(input));
 	return input.id;
 }
 
@@ -199,8 +201,22 @@ export function ProviderEditor({
 				busy={busy}
 				error={error}
 				onLogin={handleLogin}
-				onModels={(models) => setForm((f) => ({ ...f, models }))}
 				onModelsAdded={(ids) => setForm((f) => ({ ...f, models: appendModelRows(f.models, ids) }))}
+				onSynced={(models: ProviderModelInfo[]) =>
+					setForm((f) => ({
+						...f,
+						models: modelsToRows(
+							models.map((m) => ({
+								id: m.id,
+								name: m.name !== m.id ? m.name : undefined,
+								reasoning: m.reasoning,
+								contextWindow: m.contextWindow,
+								maxTokens: m.maxTokens,
+								imageInput: m.imageInput,
+							})),
+						),
+					}))
+				}
 				t={t}
 			/>
 		</EditorialModal>

@@ -48,4 +48,23 @@ describe("SettingsContract", () => {
 		expect(Check(args, [{ providerId: "", modelId: "gpt-5" }])).toBe(false);
 		expect(Check(args, [{ providerId: "openai", modelId: "gpt-5", extra: 1 }])).toBe(false);
 	});
+
+	it("validates syncProviderModels channel and optional draft fields", () => {
+		const args = SettingsContract.methods.syncProviderModels.args;
+		expect(channelOf(SettingsContract, "syncProviderModels")).toBe("settings:syncProviderModels");
+		expect(Check(args, [{ providerId: "openai" }])).toBe(true);
+		expect(
+			Check(args, [
+				{
+					providerId: "relay",
+					baseUrl: "https://relay.example/v1",
+					apiKey: "sk-123",
+					api: "openai-completions",
+					name: "Relay",
+				},
+			]),
+		).toBe(true);
+		expect(Check(args, [{ providerId: "" }])).toBe(false);
+		expect(Check(args, [{ providerId: "openai", unknownField: true }])).toBe(false);
+	});
 });

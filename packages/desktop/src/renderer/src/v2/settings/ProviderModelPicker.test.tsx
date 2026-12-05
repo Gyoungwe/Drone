@@ -29,14 +29,12 @@ const anthropic: ProviderInfo = {
 const setModelHidden = vi.fn(async () => undefined);
 const setModelsHidden = vi.fn(async () => undefined);
 const setModelOverride = vi.fn(async () => undefined);
+const syncProviderModels = vi.fn(async () => ({ synced: 3, total: 3 }));
 
 beforeEach(() => {
-	// jsdom 没有 Popover API：补最小实现（真实 Electron 走原生顶层 + light dismiss）
-	HTMLElement.prototype.showPopover ??= function showPopover(this: HTMLElement) {
-		this.dataset.open = "";
-	};
 	useI18nStore.setState({ language: "zh" });
 	useSettingsStore.setState({
+		providers: [anthropic],
 		modelPrefs: {
 			hiddenModels: { anthropic: ["claude-opus-5"] },
 			subagentModels: {},
@@ -46,6 +44,7 @@ beforeEach(() => {
 		setModelHidden,
 		setModelsHidden,
 		setModelOverride,
+		syncProviderModels,
 	});
 });
 afterEach(() => {
@@ -54,24 +53,46 @@ afterEach(() => {
 });
 
 const chip = (id: string) => screen.getByTestId(`v2-model-chip-${id}`);
+const toggle = (id: string) => screen.getByTestId(`v2-model-toggle-${id}`);
 
 describe("V2 ProviderModelPicker", () => {
-	it("renders enabled/hidden chips with usage + image badges and a descriptive tooltip", () => {
+	it("renders enabled/hidden chips with usage + image badges, no popover, and inline panel below", () => {
 		render(<ProviderModelPicker provider={anthropic} />);
-		expect(chip("claude-opus-5-5").getAttribute("aria-pressed")).toBe("true");
-		expect(chip("claude-opus-5").getAttribute("aria-pressed")).toBe("false");
+		expect(toggle("claude-opus-5-5").getAttribute("aria-pressed")).toBe("true");
+		expect(toggle("claude-opus-5").getAttribute("aria-pressed")).toBe("false");
 		expect(chip("claude-opus-5-5").textContent).toContain("2.2B");
 		expect(chip("claude-sonnet-5-5").textContent).toContain("图");
 		const tip = chip("claude-sonnet-5-5").getAttribute("title") ?? "";
 		expect(tip).toContain("claude-sonnet-5-5");
-		expect(tip).toContain("右键可单独测试");
+		expect(tip).toContain("在下方直接测试");
 		expect(screen.getByText("已选 2 / 3")).toBeTruthy();
+		expect(screen.queryByTestId("v2-model-config-popover")).toBeNull();
+		expect(screen.getByTestId("v2-model-inline-panel")).toBeTruthy();
 	});
 
-	it("left click toggles one model; filters drive Select all / Select none", () => {
-		render(<ProviderModelPicker provider={anthropic} />);
-		fireEvent.click(chip("claude-opus-5"));
+	it("left check toggles one model; filters drive Select all / Select none; sync button calls syncProviderModels with draft", async () => {
+		const onSynced = vi.fn();
+		render(
+			<ProviderModelPicker
+				provider={anthropic}
+				draft={{ id: "anthropic", baseUrl: "https://relay.example/v1", apiKey: "sk-draft" }}
+				onSynced={onSynced}
+			/>,
+		);
+		fireEvent.click(toggle("claude-opus-5"));
 		expect(setModelHidden).toHaveBeenCalledWith("anthropic", "claude-opus-5", false);
+
+		fireEvent.click(screen.getByTestId("v2-sync-upstream-models"));
+		await waitFor(() =>
+			expect(syncProviderModels).toHaveBeenCalledWith({
+				providerId: "anthropic",
+				baseUrl: "https://relay.example/v1",
+				apiKey: "sk-draft",
+				api: undefined,
+				name: undefined,
+			}),
+		);
+		expect(onSynced).toHaveBeenCalledWith(anthropic.models);
 
 		fireEvent.click(screen.getByRole("button", { name: "仅看用量" }));
 		expect(screen.queryByTestId("v2-model-chip-claude-opus-5")).toBeNull();
@@ -92,20 +113,20 @@ describe("V2 ProviderModelPicker", () => {
 	});
 });
 
-describe("V2 ModelConfigPopover", () => {
-	it("right click opens the model popover: single test, image switch and context window save", async () => {
+describe("V2 ModelInlinePanel", () => {
+	it("selects a model chip to test alone and save image/context overrides inline without any popup", async () => {
 		render(<ProviderModelPicker provider={anthropic} />);
-		fireEvent.contextMenu(chip("claude-opus-5"), { clientX: 40, clientY: 60 });
-		const pop = within(screen.getByTestId("v2-model-config-popover"));
-		expect(pop.getByText("claude-opus-5")).toBeTruthy();
+		fireEvent.click(chip("claude-opus-5"));
+		const panel = within(screen.getByTestId("v2-model-inline-panel"));
+		expect(panel.getByText("claude-opus-5")).toBeTruthy();
 
-		fireEvent.click(pop.getByRole("button", { name: "单独测试这个模型" }));
+		fireEvent.click(panel.getByTestId("v2-test-selected-model"));
 		expect(testProvider).toHaveBeenCalledWith("anthropic", "claude-opus-5");
-		await waitFor(() => expect(pop.getByRole("alert").textContent).toContain("401 unauthorized"));
+		await waitFor(() => expect(panel.getByRole("alert").textContent).toContain("401 unauthorized"));
 
-		fireEvent.click(pop.getByRole("switch", { name: "图片模型（支持视觉 / 图片输入）" }));
-		fireEvent.click(pop.getByRole("button", { name: "1M" }));
-		fireEvent.click(pop.getByRole("button", { name: "保存模型设置" }));
+		fireEvent.click(panel.getByRole("switch", { name: "图片模型（支持图片输入）" }));
+		fireEvent.click(panel.getByRole("button", { name: "1M" }));
+		fireEvent.click(panel.getByRole("button", { name: "保存模型设置" }));
 		await waitFor(() =>
 			expect(setModelOverride).toHaveBeenCalledWith({
 				providerId: "anthropic",
@@ -114,20 +135,19 @@ describe("V2 ModelConfigPopover", () => {
 				contextWindow: 1_000_000,
 			}),
 		);
-		await waitFor(() => expect(screen.queryByTestId("v2-model-config-popover")).toBeNull());
+		expect(screen.queryByTestId("v2-model-config-popover")).toBeNull();
 	});
 
-	it("rejects invalid context input, restores defaults and closes on Escape", async () => {
+	it("rejects invalid context input and restores defaults inline", async () => {
 		const overridden = {
 			...anthropic,
 			models: [{ id: "claude-opus-5", name: "Claude Opus 5", contextWindow: 2048, hasOverride: true }],
 		};
 		render(<ProviderModelPicker provider={overridden} />);
-		fireEvent.click(screen.getByRole("button", { name: "设置 Claude Opus 5" }));
-		const pop = within(screen.getByTestId("v2-model-config-popover"));
-		fireEvent.change(pop.getByRole("textbox"), { target: { value: "12" } });
-		expect(pop.getByRole("button", { name: "保存模型设置" })).toHaveProperty("disabled", true);
-		fireEvent.click(pop.getByRole("button", { name: "恢复默认参数" }));
+		const panel = within(screen.getByTestId("v2-model-inline-panel"));
+		fireEvent.change(panel.getByRole("textbox"), { target: { value: "12" } });
+		expect(panel.getByRole("button", { name: "保存模型设置" })).toHaveProperty("disabled", true);
+		fireEvent.click(panel.getByRole("button", { name: "恢复默认参数" }));
 		await waitFor(() =>
 			expect(setModelOverride).toHaveBeenCalledWith({
 				providerId: "anthropic",
@@ -137,12 +157,5 @@ describe("V2 ModelConfigPopover", () => {
 				maxTokens: null,
 			}),
 		);
-		fireEvent.click(screen.getByRole("button", { name: "设置 Claude Opus 5" }));
-		fireEvent.keyDown(window, { key: "Escape" });
-		expect(screen.queryByTestId("v2-model-config-popover")).toBeNull();
-		fireEvent.contextMenu(chip("claude-opus-5"), { clientX: 40, clientY: 60 });
-		expect(screen.getByTestId("v2-model-config-popover")).toBeTruthy();
-		fireEvent.pointerDown(document.body);
-		expect(screen.queryByTestId("v2-model-config-popover")).toBeNull();
 	});
 });

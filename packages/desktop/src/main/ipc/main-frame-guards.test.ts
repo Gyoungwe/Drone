@@ -72,6 +72,7 @@ function setupGuardedSettings() {
 	}));
 	const saveApiKey = vi.fn(async () => undefined);
 	const setProviderModelOverride = vi.fn(async () => undefined);
+	const syncProviderModels = vi.fn(async () => ({ synced: 3, total: 3 }));
 	const noop = vi.fn(async () => undefined);
 	registerSettingsIpc({ translateLiteratureSelection } as never, {
 		settings: {
@@ -83,6 +84,7 @@ function setupGuardedSettings() {
 			removeCustomProvider: noop,
 			setProviderBaseUrl: noop,
 			setProviderModelOverride,
+			syncProviderModels,
 			testProvider: vi.fn(async () => ({ ok: true })),
 		} as never,
 		models: {
@@ -108,6 +110,7 @@ function setupGuardedSettings() {
 		translateLiteratureSelection,
 		saveApiKey,
 		setProviderModelOverride,
+		syncProviderModels,
 	};
 }
 
@@ -206,6 +209,19 @@ describe("Antigravity runtime IPC main-frame protection", () => {
 		const updateAgyHandler = mocks.handlers.get(channelOf(SettingsContract, "updateAntigravityRuntime"));
 		expect(updateAgyHandler).toBeDefined();
 		await expect(updateAgyHandler?.(subframe)).rejects.toThrow(/main frame/);
+	});
+
+	it("guards syncProviderModels to the main frame and validates its payload", async () => {
+		const { syncProviderModels } = setupGuardedSettings();
+		const main = makeMainFrameEvent();
+		const handler = mocks.handlers.get(channelOf(SettingsContract, "syncProviderModels"));
+		const input = { providerId: "relay", baseUrl: "https://relay.example/v1", apiKey: "sk-1" };
+		await expect(handler?.({ sender: main.sender, senderFrame: {} }, input)).rejects.toThrow(/main frame/);
+		expect(syncProviderModels).not.toHaveBeenCalled();
+		await expect(handler?.(main, { providerId: "" })).resolves.toMatchObject({ code: "invalid_arguments" });
+		expect(syncProviderModels).not.toHaveBeenCalled();
+		await expect(handler?.(main, input)).resolves.toEqual({ synced: 3, total: 3 });
+		expect(syncProviderModels).toHaveBeenCalledWith(input);
 	});
 });
 

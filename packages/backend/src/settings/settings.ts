@@ -6,6 +6,8 @@ import type {
 	ProviderInfo,
 	ProviderModelOverrideInput,
 	ProviderTestResult,
+	SyncProviderModelsInput,
+	SyncProviderModelsResult,
 } from "@drone/shared";
 import { JsonStore } from "../json-store";
 import {
@@ -23,6 +25,7 @@ import {
 	ModelUsageIndex,
 	toCustomModelInput,
 } from "./provider-model-overrides";
+import { syncUpstreamProviderModels } from "./provider-model-sync";
 
 /** 内置 provider id 集合与需多步云交互认证（非单步 API Key 提示）的云提供商集合 */
 const BUILTIN_PROVIDER_IDS = new Set(builtinProviders().map((p) => p.id));
@@ -63,11 +66,7 @@ async function readJsonFile(path: string): Promise<JsonObject> {
 	return jsonStoreFor(path).read();
 }
 
-/**
- * Provider / 模型可视化配置服务。
- * auth.json 与 models.json 由 pi 读取（本服务负责写入），
- * 写完统一经 ModelRuntime.refresh() 让运行中的会话生效。
- */
+/** Provider / 模型可视化配置服务：写 auth.json 与 models.json 后经 ModelRuntime.refresh() 生效。 */
 export interface SettingsServicePort {
 	listProviders(options?: ListProvidersOptions): Promise<ProviderInfo[]>;
 	saveApiKey(providerId: string, key: string): Promise<void>;
@@ -78,6 +77,7 @@ export interface SettingsServicePort {
 	setProviderBaseUrl(providerId: string, baseUrl: string, apiKey?: string): Promise<void>;
 	testProvider(providerId: string, modelId?: string): Promise<ProviderTestResult>;
 	setProviderModelOverride(input: ProviderModelOverrideInput): Promise<void>;
+	syncProviderModels(input: SyncProviderModelsInput): Promise<SyncProviderModelsResult>;
 }
 
 export class SettingsService implements SettingsServicePort {
@@ -131,7 +131,6 @@ export class SettingsService implements SettingsServicePort {
 					id: provider.id,
 					name: provider.name || provider.id,
 					custom: customIds.has(provider.id),
-					// 覆写 = models.json 条目存在、有 baseUrl 且 id 为内置（仅填 key 不算覆写）；全新 id = 真自定义
 					overridesBuiltin:
 						(customIds.has(provider.id) &&
 							typeof customEntry?.baseUrl === "string" &&
@@ -140,25 +139,20 @@ export class SettingsService implements SettingsServicePort {
 					configured: status.configured,
 					authSource: status.source,
 					authLabel: status.label,
-					// 订阅登录（OAuth）能力标记：UI 据此显示「订阅登录」入口（如 ChatGPT Plus/Pro、Claude Pro/Max）
 					oauth: provider.auth.oauth
 						? {
 								loginLabel: provider.auth.oauth.loginLabel,
 								isSubscription: provider.auth.oauth.isSubscription,
 							}
 						: undefined,
-					// 多步云交互认证（Vertex/Bedrock）；排除 Pi 1.8 默认单步 API Key 提示及自定义 provider
 					...cloudAuthField(provider.id, customIds, provider.auth.apiKey?.login),
-					// 自定义 provider 回填 baseUrl/api，编辑表单预填用（key 永不回读）
 					...(customEntry
 						? {
 								baseUrl: typeof customEntry.baseUrl === "string" ? customEntry.baseUrl : undefined,
 								api: typeof customEntry.api === "string" ? customEntry.api : undefined,
-								// 已在 models.json 落盘的自定义模型定义：编辑表单预填用（区别于 runtime 全量 models）
 								customModels: [...customModelMeta(customEntry).values()].map(toCustomModelInput),
 							}
 						: {}),
-					// 运行时生效值（SDK 已叠加 models.json 覆写）+ 覆写标记 + 本机会话累计用量
 					models: runtime
 						.getModels(provider.id)
 						.map((model) => describeModel(model, entry, usage, provider.id)),
@@ -204,7 +198,6 @@ export class SettingsService implements SettingsServicePort {
 			...(input.name?.trim() ? { name: input.name.trim() } : {}),
 			baseUrl: input.baseUrl.trim(),
 			api: input.api.trim(),
-			// 模型留空不写 models 键：SDK 按「共享内置模型列表、仅覆写 baseUrl」处理（官方语义）
 			...(models.length > 0
 				? {
 						models: models.map((m) => {
@@ -216,7 +209,6 @@ export class SettingsService implements SettingsServicePort {
 									throw new Error(`模型 ${m.id.trim()} 的 ${field} 必须是正数`);
 								}
 							}
-							// 缺省字段不写进 models.json，跟随 SDK 默认（reasoning:false / 128000 / 16384 / 仅文本）
 							return {
 								id: m.id.trim(),
 								...(m.name?.trim() ? { name: m.name.trim() } : {}),
@@ -258,11 +250,7 @@ export class SettingsService implements SettingsServicePort {
 		await this.refreshLocalModels();
 	}
 
-	/**
-	 * 更新已存在的自定义 provider（name/baseUrl/api/models 全覆盖式更新）。
-	 * ID 是主键（models.json/auth.json/会话模型引用都按它关联），不可修改。
-	 * Key 语义：留空 = 保持不变；填写 = 替换（删除凭证走行上的「移除凭证」/「删除」）。
-	 */
+	/** 更新已存在的自定义 provider（ID 不可改；apiKey 留空保持不变） */
 	async updateCustomProvider(input: CustomProviderUpdateInput): Promise<void> {
 		const id = input.id.trim();
 		if (!id) throw new Error("Provider ID 不能为空");
@@ -292,13 +280,7 @@ export class SettingsService implements SettingsServicePort {
 		await this.refreshLocalModels();
 	}
 
-	/**
-	 * 内置 provider 的可选 baseUrl 覆写（pi 官方「Overriding Built-in Providers」语义：
-	 * 不写 models，共享官方模型列表，仅替换端点）。只管理 providers[id].baseUrl 一个字段，
-	 * 条目已有其他字段（pi 手写的 apiKey/headers 等）原样保留；baseUrl 空串 = 删除整条
-	 * 回官方（含 pi 手写字段——语义即「回到官方」），但保留单模型 modelOverrides。
-	 * key 逻辑：apiKey 非空写 auth.json（删除凭证走行上的「移除凭证」）。
-	 */
+	/** 内置 provider 可选 baseUrl 覆写（空串回官方并保留 modelOverrides；apiKey 非空写 auth.json） */
 	async setProviderBaseUrl(providerId: string, baseUrl: string, apiKey?: string): Promise<void> {
 		const id = providerId.trim();
 		if (!id) throw new Error("Provider ID 不能为空");
@@ -362,6 +344,24 @@ export class SettingsService implements SettingsServicePort {
 			draft.providers = providers;
 		});
 		await this.refreshLocalModels();
+	}
+
+	/**
+	 * 同步上游模型列表并合并落盘到 models.json（保留已有覆写），随后刷新本地运行时模型目录。
+	 */
+	async syncProviderModels(input: SyncProviderModelsInput): Promise<SyncProviderModelsResult> {
+		return syncUpstreamProviderModels(
+			{
+				builtinIds: BUILTIN_PROVIDER_IDS,
+				readAuth: () => readJsonFile(this.authPath),
+				readModels: () => readJsonFile(this.modelsJsonPath),
+				updateModels: (mutator) => jsonStoreFor(this.modelsJsonPath).update(mutator),
+				updateAuth: (mutator) => jsonStoreFor(this.authPath, 0o600).update(mutator),
+				refreshLocalModels: () => this.refreshLocalModels(),
+				getModelCount: async (providerId) => (await this.getRuntime()).getModels(providerId).length,
+			},
+			input,
+		);
 	}
 
 	/** 真实发一个最小请求验证凭证可用 */
