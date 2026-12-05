@@ -71,6 +71,7 @@ function setupGuardedSettings() {
 		modelUsed: "deepseek/deepseek-chat",
 	}));
 	const saveApiKey = vi.fn(async () => undefined);
+	const setProviderModelOverride = vi.fn(async () => undefined);
 	const noop = vi.fn(async () => undefined);
 	registerSettingsIpc({ translateLiteratureSelection } as never, {
 		settings: {
@@ -81,6 +82,7 @@ function setupGuardedSettings() {
 			updateCustomProvider: noop,
 			removeCustomProvider: noop,
 			setProviderBaseUrl: noop,
+			setProviderModelOverride,
 			testProvider: vi.fn(async () => ({ ok: true })),
 		} as never,
 		models: {
@@ -100,7 +102,13 @@ function setupGuardedSettings() {
 		login: { startLogin: noop, cancel: noop, respond: noop } as never,
 		subagents: { listAvailable: vi.fn(async () => []) } as never,
 	});
-	return { setSearchModel, setTranslationModel, translateLiteratureSelection, saveApiKey };
+	return {
+		setSearchModel,
+		setTranslationModel,
+		translateLiteratureSelection,
+		saveApiKey,
+		setProviderModelOverride,
+	};
 }
 
 describe("Settings & App IPC main-frame protection", () => {
@@ -143,6 +151,21 @@ describe("Settings & App IPC main-frame protection", () => {
 		expect(setSearchModel).toHaveBeenCalledWith("deepseek/deepseek-chat");
 		expect(setTranslationModel).toHaveBeenCalledWith("anthropic/claude-haiku");
 		expect(translateLiteratureSelection).toHaveBeenCalledTimes(1);
+	});
+
+	it("guards setProviderModelOverride to the main frame and validates its payload", async () => {
+		const { setProviderModelOverride } = setupGuardedSettings();
+		const main = makeMainFrameEvent();
+		const handler = mocks.handlers.get(channelOf(SettingsContract, "setProviderModelOverride"));
+		const input = { providerId: "openai", modelId: "gpt-5", imageInput: true, contextWindow: 200_000 };
+		await expect(handler?.({ sender: main.sender, senderFrame: {} }, input)).rejects.toThrow(/main frame/);
+		expect(setProviderModelOverride).not.toHaveBeenCalled();
+		await expect(handler?.(main, { ...input, contextWindow: 10 })).resolves.toMatchObject({
+			code: "invalid_arguments",
+		});
+		expect(setProviderModelOverride).not.toHaveBeenCalled();
+		await handler?.(main, input);
+		expect(setProviderModelOverride).toHaveBeenCalledWith(input);
 	});
 
 	it("rejects updateResearchSkills from non-main frames while allowing main frame and read-only status", async () => {

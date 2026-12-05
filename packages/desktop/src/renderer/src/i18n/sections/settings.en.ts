@@ -1,5 +1,6 @@
 import type { zhSettings } from "./settings.zh";
 import { enSettingsConnections } from "./settings-connections.en";
+import { enSettingsProviderModels } from "./settings-provider-models.en";
 import { enSettingsV2About } from "./settings-v2-about.en";
 
 export const enSettings: typeof zhSettings = {
@@ -380,6 +381,7 @@ export const enSettings: typeof zhSettings = {
 			failReason: "Connection failed: {error}",
 		},
 		about: enSettingsV2About,
+		modelPicker: enSettingsProviderModels,
 	},
 	...enSettingsConnections,
 };

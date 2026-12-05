@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import { readFile, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import type { Api, Provider } from "@earendil-works/pi-ai";
@@ -10,6 +10,7 @@ import {
 	getAgentDir,
 	type ModelRuntime,
 } from "@earendil-works/pi-coding-agent";
+import { atomicWriteFile } from "../atomic-write";
 import {
 	type AntigravityDetectedStatus,
 	createPiJiti,
@@ -114,6 +115,24 @@ function createLocalConnectionFactory(ConnectionCtor: AcpConnectionCtor): AcpCon
 	};
 }
 
+const profileCredentialDir = (agentDir: string) =>
+	join(agentDir, "antigravity-acp-provider", "gemini", "antigravity-acp");
+
+/**
+ * 重新登录 / 切换账号前移走旧 `acp_token.json`，强制拉起全新 Google 授权；
+ * 返回失败回滚：授权取消或出错且未生成新 token 时，原子恢复原登录态（0600）。
+ */
+async function stashProfileToken(agentDir: string): Promise<() => Promise<void>> {
+	const tokenPath = join(profileCredentialDir(agentDir), "acp_token.json");
+	if (!existsSync(tokenPath)) return async () => undefined;
+	const backup = await readFile(tokenPath);
+	await rm(tokenPath, { force: true });
+	return async () => {
+		if (existsSync(tokenPath)) return;
+		await atomicWriteFile(tokenPath, backup, { mode: 0o600, dirMode: 0o700 });
+	};
+}
+
 function localAuthSourceLabel(status: Pick<AntigravityDetectedStatus, "account">): string {
 	return status.account ? `本机已登录 (${status.account})` : "本机 Antigravity 登录";
 }
@@ -126,6 +145,7 @@ export function wrapAntigravityProvider<TApi extends Api>(
 	provider: Provider<TApi>,
 	detectStatus: () => Promise<AntigravityDetectedStatus> = () =>
 		detectAntigravityStatus({ includeVersion: false }),
+	agentDir: () => string = getAgentDir,
 ): Provider<TApi> {
 	if (provider.id !== ANTIGRAVITY_ACP_PROVIDER_ID) return provider;
 	const baseOAuth = provider.auth?.oauth;
@@ -138,7 +158,13 @@ export function wrapAntigravityProvider<TApi extends Api>(
 				async login(interaction: Parameters<typeof baseOAuth.login>[0]) {
 					runtimeState.activeInteractiveLogins += 1;
 					try {
-						return await baseOAuth.login(interaction);
+						const restore = await stashProfileToken(agentDir());
+						try {
+							return await baseOAuth.login(interaction);
+						} catch (error) {
+							await restore();
+							throw error;
+						}
 					} finally {
 						runtimeState.activeInteractiveLogins = Math.max(0, runtimeState.activeInteractiveLogins - 1);
 					}
@@ -257,8 +283,7 @@ export function createAntigravityAcpExtensionFactory(): ExtensionFactory {
  * accounts does not reuse the previously cached `acp_token.json`.
  */
 export async function clearAntigravityAcpProfileCredentials(agentDir = getAgentDir()): Promise<void> {
-	const profileDir = join(agentDir, "antigravity-acp-provider", "gemini", "antigravity-acp");
-	await rm(profileDir, { recursive: true, force: true });
+	await rm(profileCredentialDir(agentDir), { recursive: true, force: true });
 }
 
 export async function clearAntigravityAcpCredentialsForProvider(

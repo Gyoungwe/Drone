@@ -7,6 +7,7 @@ import type {
 	LoadedSkill,
 	ModelPrefs,
 	ProviderInfo,
+	ProviderModelOverrideInput,
 	ProviderTestResult,
 	ResourceDiagnosticInfo,
 	SessionPackageVersion,
@@ -83,6 +84,8 @@ interface SettingsStore {
 	/** 内置 provider 的可选 baseUrl 覆写（留空 = 清除覆写回官方） */
 	setProviderBaseUrl: (providerId: string, baseUrl: string, apiKey?: string) => Promise<void>;
 	test: (providerId: string) => Promise<void>;
+	/** 单模型属性覆写（图片输入 / 上下文窗口）；写盘后刷新 provider 列表与模型选择器 */
+	setModelOverride: (input: ProviderModelOverrideInput) => Promise<void>;
 	setModelHidden: (provider: string, modelId: string, hidden: boolean) => Promise<void>;
 	setModelsHidden: (provider: string, modelIds: string[], hidden: boolean) => Promise<void>;
 	setSubagentModel: (agent: string, modelRef: string | null) => Promise<void>;
@@ -94,6 +97,13 @@ interface SettingsStore {
 	setContextManagerMode: (mode: ContextManagerMode) => Promise<void>;
 	setChannelWatchEnabled: (enabled: boolean) => Promise<void>;
 }
+
+const emptyModelPrefs = (): ModelPrefs => ({
+	hiddenModels: {},
+	subagentModels: {},
+	subagentThinking: {},
+	backgroundReviewerModel: false,
+});
 
 export const useSettingsStore = create<SettingsStore>((set, get) => {
 	let resourceRequest = 0;
@@ -319,14 +329,14 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
 			}
 		},
 
+		setModelOverride: async (input) => {
+			await getPi().setProviderModelOverride(input);
+			await afterMutation();
+		},
+
 		setModelHidden: async (provider, modelId, hidden) => {
 			const previous = get().modelPrefs;
-			const base: ModelPrefs = previous ?? {
-				hiddenModels: {},
-				subagentModels: {},
-				subagentThinking: {},
-				backgroundReviewerModel: false,
-			};
+			const base = previous ?? emptyModelPrefs();
 			const ids = new Set(base.hiddenModels[provider] ?? []);
 			if (hidden) ids.add(modelId);
 			else ids.delete(modelId);
@@ -352,12 +362,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
 
 		setModelsHidden: async (provider, modelIds, hidden) => {
 			const previous = get().modelPrefs;
-			const base: ModelPrefs = previous ?? {
-				hiddenModels: {},
-				subagentModels: {},
-				subagentThinking: {},
-				backgroundReviewerModel: false,
-			};
+			const base = previous ?? emptyModelPrefs();
 			const hiddenSet = new Set(base.hiddenModels[provider] ?? []);
 			for (const id of modelIds) {
 				if (hidden) hiddenSet.add(id);
@@ -405,12 +410,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
 
 		setBackgroundReviewerModel: async (enabled) => {
 			const previous = get().modelPrefs;
-			const base: ModelPrefs = previous ?? {
-				hiddenModels: {},
-				subagentModels: {},
-				subagentThinking: {},
-				backgroundReviewerModel: false,
-			};
+			const base = previous ?? emptyModelPrefs();
 			await optimisticUpdate({
 				apply: () => set({ modelPrefs: { ...base, backgroundReviewerModel: enabled } }),
 				sync: async () => {
