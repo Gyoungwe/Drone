@@ -1,8 +1,8 @@
 import type { SettingsCategory } from "../../stores/settings";
 
-/** V2 设置三类：外观 / 模型提供商 / 关于 */
-export type V2SettingsTab = "appearance" | "providers" | "about";
-export const V2_SETTINGS_TABS: readonly V2SettingsTab[] = ["appearance", "providers", "about"];
+/** V2 设置四类：外观 / 模型提供商 / 手机互联 / 关于 */
+export type V2SettingsTab = "appearance" | "providers" | "mobile" | "about";
+export const V2_SETTINGS_TABS: readonly V2SettingsTab[] = ["appearance", "providers", "mobile", "about"];
 
 /**
  * 旧设置分类 → V2 分页（openWith 的调用方不用改）。通用并入外观（语言在外观里）；

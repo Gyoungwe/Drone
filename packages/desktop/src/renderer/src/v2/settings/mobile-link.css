@@ -1,0 +1,146 @@
+/* V2 桌面端「设置 › 手机互联」专属样式（独立拆分，避免膨胀 settings.css） */
+
+.v2-mlink-pair-card {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-4);
+	margin-block-start: var(--space-3);
+	padding: var(--space-4);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-lg);
+	background: var(--color-canvas);
+}
+
+.v2-mlink-pair-card.is-dim {
+	opacity: 0.85;
+}
+
+.v2-mlink-qr-box {
+	flex: none;
+	padding: var(--space-2);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+}
+
+.v2-mlink-qr-svg {
+	display: block;
+	shape-rendering: crispEdges;
+}
+
+.v2-mlink-pair-info {
+	display: flex;
+	min-inline-size: 0;
+	flex: 1;
+	flex-direction: column;
+	gap: var(--space-2);
+}
+
+.v2-mlink-otp-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.v2-mlink-otp-label {
+	font-size: 12px;
+	color: var(--color-ink-dim);
+}
+
+.v2-mlink-otp-code {
+	padding: 2px var(--space-2);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: var(--color-surface);
+	font:
+		600 13px / 18px var(--v2-font-mono, ui-monospace),
+		monospace;
+	font-variant-numeric: tabular-nums;
+	color: var(--color-ink);
+}
+
+.v2-mlink-otp-ttl {
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	color: var(--color-ink-dim);
+}
+
+.v2-mlink-otp-ttl.is-expired {
+	color: var(--color-warn);
+}
+
+.v2-mlink-note {
+	margin: 0;
+	font-size: 12px;
+	line-height: 18px;
+	color: var(--color-ink-dim);
+	text-wrap: pretty;
+}
+
+.v2-mlink-pair-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	margin-block-start: var(--space-1);
+}
+
+.v2-mlink-isolated {
+	margin-block-start: var(--space-3);
+	padding: var(--space-4);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-lg);
+	background: var(--color-canvas);
+}
+
+.v2-mlink-isolated-title {
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 18px;
+	color: var(--color-ink);
+}
+
+.v2-mlink-isolated-hint {
+	margin: var(--space-1) 0 var(--space-3);
+	font-size: 12px;
+	line-height: 18px;
+	color: var(--color-ink-dim);
+}
+
+.v2-mlink-isolated-badges {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+
+.v2-mlink-badge {
+	display: inline-flex;
+	align-items: center;
+	min-block-size: 24px;
+	padding-inline: var(--space-2);
+	border: 1px solid var(--color-border);
+	border-radius: 999px;
+	background: var(--color-surface);
+	font-size: 11px;
+	font-weight: 500;
+	color: var(--color-ink-2);
+}
+
+.v2-mlink-devices-empty {
+	padding: var(--space-4);
+	border: 1px dashed var(--color-border);
+	border-radius: var(--radius-lg);
+	background: var(--color-canvas);
+	font-size: 12px;
+	line-height: 18px;
+	color: var(--color-ink-dim);
+}
+
+.v2-canvas.is-mobile .v2-mlink-pair-card {
+	flex-direction: column;
+	align-items: stretch;
+}
+
+.v2-canvas.is-mobile .v2-mlink-qr-box {
+	align-self: flex-start;
+}

@@ -9,6 +9,7 @@ import { SettingsSheet } from "./SettingsSheet";
 vi.stubGlobal("React", React);
 vi.mock("./AppearanceTab", () => ({ AppearanceTab: () => <div data-testid="tab-appearance" /> }));
 vi.mock("./ProvidersTab", () => ({ ProvidersTab: () => <div data-testid="tab-providers" /> }));
+vi.mock("./MobileLinkTab", () => ({ MobileLinkTab: () => <div data-testid="tab-mobile" /> }));
 vi.mock("./AboutTab", () => ({ AboutTab: () => <div data-testid="tab-about" /> }));
 
 /** 只设开合与分类（openWith 还会经 IPC 刷新数据，界面测试不需要） */
@@ -26,10 +27,15 @@ describe("V2 SettingsSheet", () => {
 		expect(screen.queryByTestId("v2-settings")).toBeNull();
 	});
 
-	it("shows exactly the three design categories and the version in the rail", () => {
+	it("shows the four design categories and the version in the rail", () => {
 		render(<SettingsSheet version="0.33.4" />);
 		open("appearance");
-		expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["外观", "模型提供商", "关于"]);
+		expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+			"外观",
+			"模型提供商",
+			"手机互联",
+			"关于",
+		]);
 		expect(screen.getByTestId("tab-appearance")).toBeTruthy();
 		expect(screen.getByTestId("v2-settings").textContent).toContain("v0.33.4");
 	});

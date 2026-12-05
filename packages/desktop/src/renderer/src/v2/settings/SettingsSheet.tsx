@@ -5,6 +5,7 @@ import { useT } from "../../i18n";
 import { useSettingsStore } from "../../stores/settings";
 import { AboutTab } from "./AboutTab";
 import { AppearanceTab } from "./AppearanceTab";
+import { MobileLinkTab } from "./MobileLinkTab";
 import { ProvidersTab } from "./ProvidersTab";
 import { resolveSettingsTab, V2_SETTINGS_TABS, type V2SettingsTab } from "./settings-tabs";
 import "./settings.css";
@@ -34,6 +35,13 @@ const TAB_ICONS: Record<V2SettingsTab, () => ReactNode> = {
 			</>,
 		),
 	providers: () => icon(<path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" />),
+	mobile: () =>
+		icon(
+			<>
+				<rect x="6" y="2" width="12" height="20" rx="2.5" />
+				<line x1="12" y1="18" x2="12.01" y2="18" />
+			</>,
+		),
 	about: () =>
 		icon(
 			<>
@@ -46,6 +54,7 @@ const TAB_ICONS: Record<V2SettingsTab, () => ReactNode> = {
 const PANELS: Record<V2SettingsTab, () => ReactNode> = {
 	appearance: AppearanceTab,
 	providers: ProvidersTab,
+	mobile: MobileLinkTab,
 	about: AboutTab,
 };
 
