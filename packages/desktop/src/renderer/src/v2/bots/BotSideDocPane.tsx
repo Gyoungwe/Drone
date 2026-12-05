@@ -1,4 +1,4 @@
-import type { MemoryEntryView } from "@drone/shared";
+import type { MemoryCreateInput, MemoryEntryRef, MemoryEntryView } from "@drone/shared";
 import MarkdownRender from "markstream-react";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { formatRunTime } from "../../components/bots/bot-format";
@@ -6,12 +6,19 @@ import { useT } from "../../i18n";
 import { pushToast } from "../../stores/toasts";
 import { useMemoryTypeLabel } from "../knowledge/MemorySortBar";
 import { Segmented } from "../settings/parts";
-import { type BotMemory, draftPreviewEntry, type MemoryDraft } from "./BotSideMemorySection";
+import { type BotMemory, docCounts, memoryFileName } from "./BotSideMemorySection";
+
+interface MemoryDraft {
+	layer: MemoryCreateInput["layer"];
+	claim: MemoryCreateInput["claim"];
+	title: string;
+	body: string;
+}
 
 /** 右栏检视目标：soul.md、某条记忆、或新建记忆（三者共用同一套「渲染 / 编辑 / 保存」面板）。 */
 export type BotDocTarget =
 	| { kind: "soul" }
-	| { kind: "memory"; entry: MemoryEntryView }
+	| { kind: "memory"; entry: MemoryEntryView; editing?: boolean }
 	| { kind: "memory-create"; projectAvailable: boolean };
 
 type Layer = MemoryDraft["layer"];
@@ -22,6 +29,8 @@ function DocShell(props: {
 	editing: boolean;
 	busy: boolean;
 	saveBlock: string | null;
+	counts: { lines: number; chars: number };
+	footerActions?: ReactNode;
 	onBack: () => void;
 	onToggle: () => void;
 	onSave: () => void;
@@ -57,6 +66,12 @@ function DocShell(props: {
 				</button>
 			</div>
 			<div className="v2-bot-doc-body">{props.children}</div>
+			<div className="v2-bot-doc-foot">
+				<span className="v2-bot-doc-counts tabular-nums" data-testid="v2-bot-doc-counts">
+					{t("bots.v2.soulCount", props.counts)}
+				</span>
+				{props.footerActions && <span className="v2-bot-doc-foot-actions">{props.footerActions}</span>}
+			</div>
 		</div>
 	);
 }
@@ -74,7 +89,7 @@ function Rendered({ content }: { content: string }) {
 	);
 }
 
-/** soul.md 检视器：默认渲染；编辑后点保存（内置 Bot 由 save 自动先复制成用户版）。 */
+/** soul.md 编辑器：点击直接进入编辑（只读除外），顶栏可切预览，底栏实时显示行数与字数。 */
 export function SoulDoc(props: {
 	prompt: string;
 	readOnly: boolean;
@@ -83,7 +98,7 @@ export function SoulDoc(props: {
 }) {
 	const t = useT();
 	const [draft, setDraft] = useState(props.prompt);
-	const [editing, setEditing] = useState(false);
+	const [editing, setEditing] = useState(!props.readOnly);
 	const [busy, setBusy] = useState(false);
 	useEffect(() => setDraft(props.prompt), [props.prompt]);
 	const save = async () => {
@@ -103,6 +118,7 @@ export function SoulDoc(props: {
 			editing={editing}
 			busy={busy}
 			saveBlock={saveBlock}
+			counts={docCounts(draft)}
 			onBack={props.onBack}
 			onToggle={() => setEditing((on) => !on)}
 			onSave={() => void save()}
@@ -119,11 +135,30 @@ export function SoulDoc(props: {
 			) : (
 				<Rendered content={draft} />
 			)}
-			<p className="v2-side-meta tabular-nums">
-				{t("bots.v2.soulCount", { lines: draft.split("\n").length, chars: draft.length })}
-			</p>
 		</DocShell>
 	);
+}
+
+function draftPreviewEntry(ref: MemoryEntryRef, draft: MemoryDraft): MemoryEntryView {
+	const now = Date.now();
+	return {
+		ref,
+		layer: draft.layer,
+		kind: "file",
+		title: draft.title.trim(),
+		description: "",
+		body: draft.body,
+		type: "project",
+		author: null,
+		authorKind: "user",
+		claim: draft.claim,
+		legacy: false,
+		reviewAs: draft.claim,
+		externallyModified: false,
+		userEdited: false,
+		createdAt: now,
+		updatedAt: now,
+	};
 }
 
 function initialForm(target: Exclude<BotDocTarget, { kind: "soul" }>): MemoryDraft {
@@ -199,7 +234,7 @@ function MemoryFields({
 	);
 }
 
-/** 记忆检视器：与 soul.md 同一面板；顶部层级 / 类型 / 时间胶囊，底部删除。 */
+/** 记忆编辑器：与 soul.md 共用面板，点开默认进入编辑；顶栏显示 .md 文件名，底栏实时显示行数/字数与删除。 */
 export function MemoryDoc(props: {
 	target: Exclude<BotDocTarget, { kind: "soul" }>;
 	memory: BotMemory;
@@ -210,13 +245,15 @@ export function MemoryDoc(props: {
 	const { target, memory } = props;
 	const entry = target.kind === "memory" ? target.entry : null;
 	const [form, setForm] = useState(() => initialForm(target));
-	const [editing, setEditing] = useState(entry === null);
+	const [editing, setEditing] = useState(
+		target.kind === "memory" ? (target.editing ?? memory.canEdit) : true,
+	);
 	const save = async () => {
 		if (!form.title.trim() || memory.busy) return;
 		const fields = { title: form.title.trim(), body: form.body, claim: form.claim };
 		if (!entry) {
 			const ref = await memory.create({ ...fields, layer: form.layer, kind: "file", type: "project" });
-			if (ref) props.onTarget({ kind: "memory", entry: draftPreviewEntry(ref, form) });
+			if (ref) props.onTarget({ kind: "memory", entry: draftPreviewEntry(ref, form), editing: false });
 			return;
 		}
 		if (!(await memory.edit(entry, fields))) return;
@@ -229,12 +266,24 @@ export function MemoryDoc(props: {
 	else if (!form.title.trim()) saveBlock = t("bots.v2.doc.titleLabel");
 	else if (entry && sameDraft(form, initialForm(target))) saveBlock = t("bots.v2.doc.unchanged");
 	const at = entry?.updatedAt ?? entry?.createdAt;
+	const deleteBtn = entry && memory.canDelete && (
+		<button
+			type="button"
+			className="v2-side-action is-danger"
+			disabled={memory.busy}
+			onClick={() => void memory.remove(entry).then((ok) => ok && props.onTarget(null))}
+		>
+			{t("bots.v2.side.memoryDelete")}
+		</button>
+	);
 	return (
 		<DocShell
-			title={entry ? form.title || entry.title : t("bots.v2.doc.newMemory")}
+			title={entry ? memoryFileName(entry) : t("bots.v2.doc.newMemory")}
 			editing={editing}
 			busy={memory.busy}
 			saveBlock={saveBlock}
+			counts={docCounts(form.body)}
+			footerActions={deleteBtn}
 			onBack={() => props.onTarget(null)}
 			onToggle={() => setEditing((on) => !on)}
 			onSave={() => void save()}
@@ -257,18 +306,6 @@ export function MemoryDoc(props: {
 				/>
 			) : (
 				<Rendered content={form.body} />
-			)}
-			{entry && memory.canDelete && (
-				<div className="v2-side-mem-foot">
-					<button
-						type="button"
-						className="v2-side-action is-danger"
-						disabled={memory.busy}
-						onClick={() => void memory.remove(entry).then((ok) => ok && props.onTarget(null))}
-					>
-						{t("bots.v2.side.memoryDelete")}
-					</button>
-				</div>
 			)}
 		</DocShell>
 	);

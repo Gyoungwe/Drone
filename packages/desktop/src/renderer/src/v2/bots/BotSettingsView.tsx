@@ -15,6 +15,7 @@ import "./bots.css";
 import { BotRail } from "./BotRail";
 import { BasicsSection, MemorySection, PermissionSection, ScheduleSummary, SoulSection } from "./BotSections";
 import type { BotDocTarget } from "./BotSideDocPane";
+import { type BotMemory, useBotMemory } from "./BotSideMemorySection";
 import { BotSidePane, type BotSoulDoc } from "./BotSidePane";
 import { botEditability, createBot, restoreBuiltinBot, saveBotPatch } from "./bot-actions";
 import { CapabilitySection } from "./CapabilitySection";
@@ -123,19 +124,16 @@ function DeleteRow({ detail, onDeleted }: { detail: BotDetail; onDeleted: () => 
 
 type BotDetailState = ReturnType<typeof useBotDetail>;
 
-function DetailPane({
-	row,
-	cwd,
-	bot,
-	onOpenSoul,
-	onOpenMemory,
-}: {
+interface DetailPaneProps {
 	row: BotRow;
 	cwd: string | null;
 	bot: BotDetailState;
-	onOpenSoul: () => void;
+	memory: BotMemory;
+	onOpenDoc: (target: BotDocTarget) => void;
 	onOpenMemory: () => void;
-}) {
+}
+
+function DetailPane({ row, cwd, bot, memory, onOpenDoc, onOpenMemory }: DetailPaneProps) {
 	const t = useT();
 	const { detail, saving, save } = bot;
 	const reload = () => void useBotsStore.getState().load(cwd);
@@ -161,7 +159,7 @@ function DetailPane({
 				<BasicsSection detail={detail} readOnly={readOnly} save={(p) => void save(p)} />
 				<SoulSection
 					detail={detail}
-					onOpen={onOpenSoul}
+					onOpen={() => onOpenDoc({ kind: "soul" })}
 					onRestore={
 						detail.overridesBuiltin ? () => void restoreBuiltinBot(detail, cwd).catch(fail) : undefined
 					}
@@ -170,6 +168,11 @@ function DetailPane({
 					detail={detail}
 					readOnly={readOnly}
 					save={(p) => void save(p)}
+					memory={memory}
+					onOpenEntry={(entry) => onOpenDoc({ kind: "memory", entry })}
+					onCreateMemory={() =>
+						onOpenDoc({ kind: "memory-create", projectAvailable: memory.projectAvailable })
+					}
 					onManage={onOpenMemory}
 				/>
 				<PermissionSection detail={detail} readOnly={readOnly} save={(p) => void save(p)} />
@@ -239,6 +242,18 @@ const WIDE_SIDE_BREAKPOINT = 1180;
 const wideByDefault = () =>
 	typeof window === "undefined" || window.innerWidth === 0 || window.innerWidth >= WIDE_SIDE_BREAKPOINT;
 
+function useBotViewState(cwd: string | null) {
+	const rows = useBotsStore((s) => s.rows);
+	const selectedKey = useBotsStore((s) => s.selectedKey);
+	useEffect(() => {
+		void useBotsStore.getState().load(cwd);
+	}, [cwd]);
+	const row = rows.find((r) => r.key === selectedKey) ?? rows.find((r) => r.bot.main) ?? rows[0] ?? null;
+	const loaded = useBotDetail(row, cwd);
+	const bot = loaded.detail?.id === row?.bot.id ? loaded : { ...loaded, detail: null };
+	return { rows, row, bot, memory: useBotMemory(cwd), doc: useDocTarget(row?.key ?? null) };
+}
+
 /**
  * V2 Bot 设置页（负责人设计稿 BotSettingsView，接真实名册与定义文件）：
  * 左栏名册（insect-art 形象），中栏逐项配置（适度放宽），宽屏右栏可收起 Bot 摘要（运行 / 日程 / 记忆）。
@@ -246,20 +261,15 @@ const wideByDefault = () =>
 export function BotSettingsView() {
 	const t = useT();
 	const cwd = useSessionsStore((s) => s.cwd);
-	const rows = useBotsStore((s) => s.rows);
-	const selectedKey = useBotsStore((s) => s.selectedKey);
 	const { creating, setCreating, busy, create } = useCreateBot(cwd);
 	const [sideOpen, setSideOpen] = useState(wideByDefault);
-	useEffect(() => {
-		void useBotsStore.getState().load(cwd);
-	}, [cwd]);
-	const row = rows.find((r) => r.key === selectedKey) ?? rows.find((r) => r.bot.main) ?? rows[0] ?? null;
-	const loaded = useBotDetail(row, cwd);
-	const bot = loaded.detail?.id === row?.bot.id ? loaded : { ...loaded, detail: null };
-	const soul = soulDocFor(bot, cwd);
-	const doc = useDocTarget(row?.key ?? null);
+	const { rows, row, bot, memory, doc } = useBotViewState(cwd);
 	const openDoc = (target: BotDocTarget | null) => {
 		doc.setTarget(target);
+		setSideOpen(true);
+	};
+	const focusMemory = () => {
+		doc.focusMemory();
 		setSideOpen(true);
 	};
 	return (
@@ -270,7 +280,8 @@ export function BotSettingsView() {
 						key={row.key}
 						row={row}
 						cwd={cwd}
-						soul={soul}
+						soul={soulDocFor(bot, cwd)}
+						memory={memory}
 						docTarget={doc.target}
 						onDocTarget={openDoc}
 						memoryFocus={doc.memoryFocus}
@@ -295,11 +306,9 @@ export function BotSettingsView() {
 						row={row}
 						cwd={cwd}
 						bot={bot}
-						onOpenSoul={() => openDoc({ kind: "soul" })}
-						onOpenMemory={() => {
-							doc.focusMemory();
-							setSideOpen(true);
-						}}
+						memory={memory}
+						onOpenDoc={openDoc}
+						onOpenMemory={focusMemory}
 					/>
 				)}
 				{creating && (
