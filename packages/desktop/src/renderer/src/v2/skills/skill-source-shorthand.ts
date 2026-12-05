@@ -12,7 +12,7 @@ const OWNER_REPO_SEGMENT = /^[A-Za-z0-9_.-]+$/;
 const SKILL_SHORTHAND = /^([^/\s@]+)\/([^/\s@]+)@([^\s@]+)$/;
 const REPO_SHORTHAND = /^([^/\s@]+)\/([^/\s@]+)$/;
 const URL_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
-const SCP_GIT_URL = /^[\w.-]+@[\w.-]+:[^/\\\s].*$/;
+const SCP_GIT_URL = /^[A-Za-z0-9_][\w.-]*@[A-Za-z0-9][\w.-]*:([A-Za-z0-9._/-]+)$/;
 
 export interface ResolvedSkillRepoSource {
 	source: string;
@@ -136,7 +136,12 @@ export function resolveSkillRepoSource(rawInput: string): ResolvedSkillRepoSourc
 	const input = rawInput.trim();
 	if (!input) return { source: "" };
 
-	if (SCP_GIT_URL.test(input)) {
+	const scpMatch = SCP_GIT_URL.exec(input);
+	if (scpMatch) {
+		const repoPath = scpMatch[1] ?? "";
+		if (hasUnsafePathSegment(repoPath.split("/"))) {
+			throw new Error("Invalid path segment in SCP Git URL");
+		}
 		return { source: input };
 	}
 

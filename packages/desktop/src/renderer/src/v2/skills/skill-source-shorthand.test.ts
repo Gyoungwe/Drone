@@ -84,6 +84,11 @@ describe("skill-source-shorthand security boundaries", () => {
 			"https://user:pass@github.com/owner/repo.git",
 			"https://github.com/owner/repo/tree/main/skills/%2e%2e/etc",
 			"https://github.com/owner/repo/tree/main/skills//empty",
+			"-oProxyCommand=id@host:repo.git",
+			"git@-github.com:owner/repo.git",
+			"git@github.com:owner/../../etc/passwd",
+			"git@github.com:owner/./repo.git",
+			"git@github.com:owner/repo with space.git",
 		]) {
 			expect(() => resolveSkillRepoSource(badRepo)).toThrow();
 		}
