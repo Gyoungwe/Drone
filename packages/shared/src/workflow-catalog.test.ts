@@ -11,8 +11,8 @@ import {
 describe("reviewed six-direction catalog", () => {
 	it("covers every locked skill plus exactly seven first-party skills, without deleting or renaming sources", () => {
 		expect(WORKFLOW_DIRECTIONS).toHaveLength(6);
-		expect(WORKFLOW_PROFILES).toHaveLength(197);
-		expect(new Set(WORKFLOW_PROFILES.map((p) => p.name)).size).toBe(197);
+		expect(WORKFLOW_PROFILES).toHaveLength(269);
+		expect(new Set(WORKFLOW_PROFILES.map((p) => p.name)).size).toBe(269);
 		expect(WORKFLOW_PROFILES.filter((p) => p.source === "project")).toHaveLength(7);
 		for (const source of RESEARCH_SKILL_SOURCES)
 			for (const skill of source.skills) expect(workflowProfile(skill.name)?.source).toBe(source.id);

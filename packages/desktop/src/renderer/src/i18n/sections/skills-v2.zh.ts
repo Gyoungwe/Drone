@@ -20,6 +20,7 @@ export const zhSkillsV2 = {
 		mcp: "MCP",
 		plugin: "Pi 插件（Extensions & Packages）",
 	},
+	nonBioSection: "其他非生信学科技能（{count}）",
 	type: { repo: "技能源", connector: "连接器", plugin: "Pi 插件" },
 	empty: "该条件下暂无匹配项，可切换筛选或点击右上角「从 URL 添加」",
 	loading: "正在读取…",
@@ -76,7 +77,7 @@ export const zhSkillsV2 = {
 	originLocalShort: "本地",
 	officialPacks: {
 		title: "官方研究技能包",
-		type: "Nature · Scientific",
+		type: "Nature · Scientific · Office · Bio",
 		notInstalled: "尚未下载；点击「检查更新」或「安装 / 更新」按宽松许可证白名单下载至 Pi 原生技能目录",
 		packInstalled: "{id} {commit}（{count} 项）",
 		packNotInstalled: "{id} 未下载",

@@ -148,7 +148,7 @@ describe("createResearchSkillUpdater check and install", () => {
 		});
 		const event = await updater.checkUpdates();
 		expect(event.phase).toBe("available");
-		expect(calls).toHaveLength(4);
+		expect(calls).toHaveLength(10);
 		expect(calls[1]).toContain("commits/main.atom");
 	});
 
@@ -169,6 +169,9 @@ describe("createResearchSkillUpdater check and install", () => {
 			if (url.includes("api.github.com/repos/K-Dense-AI/scientific-agent-skills")) {
 				return new Response(JSON.stringify({ sha: SCI_V1 }), { status: 200 });
 			}
+			if (url.includes("api.github.com/repos/")) {
+				return new Response(JSON.stringify({ sha: SCI_V1 }), { status: 200 });
+			}
 			if (url.includes(`tar.gz/${NATURE_V1}`)) return tarResponse(archives.natureV1);
 			if (url.includes(`tar.gz/${NATURE_V2}`)) return tarResponse(archives.natureV2);
 			return tarResponse(archives.sciV1);
@@ -178,7 +181,7 @@ describe("createResearchSkillUpdater check and install", () => {
 			fetchImpl,
 			now: () => "2026-12-04T00:00:00.000Z",
 		});
-		expect((await updater.updatePacks()).phase).toBe("ready");
+		expect((await updater.updatePacks(["nature", "scientific"])).phase).toBe("ready");
 		expect(readInstalledResearchSkills(agentDir).nature?.commit).toBe(NATURE_V1);
 		expect(existsSync(join(researchSkillActiveDir(agentDir, "scientific"), "skills/proprietary-tool"))).toBe(
 			false,
@@ -188,7 +191,7 @@ describe("createResearchSkillUpdater check and install", () => {
 
 		currentNatureCommit = NATURE_V2;
 		expect((await updater.checkUpdates()).phase).toBe("available");
-		expect((await updater.updatePacks()).phase).toBe("ready");
+		expect((await updater.updatePacks(["nature", "scientific"])).phase).toBe("ready");
 		const discovered2 = loadSkillsFromDir({ dir: join(agentDir, "skills"), source: "user" });
 		expect(discovered2.skills.map((s) => s.name).sort()).toEqual([
 			"my-personal",
@@ -213,15 +216,19 @@ describe("createResearchSkillUpdater safety and rollback", () => {
 			if (url.includes("api.github.com/repos/K-Dense-AI/scientific-agent-skills")) {
 				return new Response(JSON.stringify({ sha: failSci ? "b".repeat(40) : SCI_V1 }), { status: 200 });
 			}
+			if (url.includes("api.github.com/repos/")) {
+				return new Response(JSON.stringify({ sha: SCI_V1 }), { status: 200 });
+			}
 			return tarResponse(
 				url.includes("nature-skills") ? archives.natureV1 : failSci ? archives.badSymlinkSci : archives.sciV1,
 			);
 		};
 		const updater = createResearchSkillUpdater({ agentDir, fetchImpl });
-		expect((await updater.updatePacks()).phase).toBe("ready");
+		expect((await updater.updatePacks(["nature", "scientific"])).phase).toBe("ready");
 
 		failSci = true;
-		const failed = await updater.updatePacks();
+		await updater.checkUpdates();
+		const failed = await updater.updatePacks(["nature", "scientific"]);
 		expect(failed.phase).toBe("error");
 		if (failed.phase === "error") expect(failed.message).toContain("non-regular file refused");
 		const afterRollback = readInstalledResearchSkills(agentDir);

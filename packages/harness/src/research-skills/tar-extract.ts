@@ -283,7 +283,11 @@ async function streamTarEntries(
 	await finishTarBody(state, onEntry);
 }
 
-const isSkillMarkdownPath = (rel: string): boolean => rel.startsWith("skills/") && rel.endsWith("/SKILL.md");
+const isSkillMarkdownPath = (rel: string, source: OfficialResearchSkillSource): boolean => {
+	if (!rel.endsWith("/SKILL.md")) return false;
+	const prefixes = source.allowedPathPrefixes ?? ["skills/"];
+	return prefixes.some((prefix) => rel.startsWith(prefix));
+};
 
 function fallbackSkillName(relativePath: string): string {
 	const parts = relativePath.split("/");
@@ -296,11 +300,12 @@ export async function scanArchiveSkills(
 	source: OfficialResearchSkillSource,
 ): Promise<ArchiveSkillScan> {
 	const allowed: DiscoveredSkill[] = [];
+	const excludedNames = new Set(source.excludedSkillNames ?? []);
 	let excludedCount = 0;
 	await streamTarEntries(
 		archivePath,
 		(entry) => {
-			if (!isSkillMarkdownPath(entry.relativePath)) return false;
+			if (!isSkillMarkdownPath(entry.relativePath, source)) return false;
 			if (hasHiddenSegment(entry.relativePath)) {
 				throw new Error(`${source.id}: hidden skill path refused (${entry.relativePath})`);
 			}
@@ -310,7 +315,7 @@ export async function scanArchiveSkills(
 			return true;
 		},
 		(entry, body) => {
-			if (!isSkillMarkdownPath(entry.relativePath)) return;
+			if (!isSkillMarkdownPath(entry.relativePath, source)) return;
 			if (hasHiddenSegment(entry.relativePath)) {
 				throw new Error(`${source.id}: hidden skill path refused (${entry.relativePath})`);
 			}
@@ -327,6 +332,10 @@ export async function scanArchiveSkills(
 				return;
 			}
 			const name = frontmatterField(text, "name") ?? fallbackSkillName(entry.relativePath);
+			if (excludedNames.has(name)) {
+				excludedCount += 1;
+				return;
+			}
 			allowed.push({ name, path: entry.relativePath, license });
 		},
 	);
@@ -352,7 +361,7 @@ export async function extractAllowedPack(
 		(entry) => {
 			if (!matches(entry.relativePath)) return false;
 			if (isIgnoredDotfile(entry.relativePath)) return false;
-			if (hasHiddenSegment(entry.relativePath)) {
+			if (!licenseSet.has(entry.relativePath) && hasHiddenSegment(entry.relativePath)) {
 				throw new Error(`${source.id}: hidden archive path refused (${entry.relativePath})`);
 			}
 			if (entry.size > MAX_SINGLE_FILE_BYTES) {
@@ -369,7 +378,7 @@ export async function extractAllowedPack(
 				throw new Error(`${source.id}: non-regular file refused (${entry.relativePath})`);
 			}
 			if (isIgnoredDotfile(entry.relativePath) && isRegularType(entry.typeFlag)) return;
-			if (hasHiddenSegment(entry.relativePath)) {
+			if (!licenseSet.has(entry.relativePath) && hasHiddenSegment(entry.relativePath)) {
 				throw new Error(`${source.id}: hidden archive path refused (${entry.relativePath})`);
 			}
 			if (isDirectoryType(entry.typeFlag)) return;

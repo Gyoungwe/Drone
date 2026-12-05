@@ -32,7 +32,7 @@ export function buildRecommended(
 		id: `preset:${preset.id}`,
 		category: "mcp",
 		name: preset.label[language],
-		type: `MCP · ${preset.packageName}`,
+		type: preset.license ? `MCP · ${preset.packageName} · ${preset.license}` : `MCP · ${preset.packageName}`,
 		description: preset.description[language],
 		added: servers.has(preset.name),
 		install: { kind: "preset", id: preset.id },

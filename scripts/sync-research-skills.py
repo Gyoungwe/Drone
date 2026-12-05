@@ -249,19 +249,23 @@ def install(source, destination, acknowledge=False, commercial_permission=False,
     print(f"{source['id']}: verified {count} skills / {files} files; upstream code was not executed")
 
 
+RELEASE_SOURCES = ('nature', 'scientific', 'anthropic-office', 'openai-bio', 'bioskills')
+ALL_SOURCES = (*RELEASE_SOURCES, 'academic')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--sources', nargs='+', choices=['nature', 'scientific', 'academic'], default=['nature', 'scientific'])
+    parser.add_argument('--sources', nargs='+', choices=ALL_SOURCES, default=list(RELEASE_SOURCES))
     authorization = parser.add_mutually_exclusive_group()
     authorization.add_argument('--acknowledge-noncommercial', action='store_true', help='Acknowledge the ARS CC BY-NC 4.0 NonCommercial terms; also the release basis (noncommercial distribution only, recipients are bound by the same terms)')
     authorization.add_argument('--acknowledge-commercial-permission', action='store_true', help='Record that a separately held permission from the upstream author covers this use instead of the noncommercial grant; this flag grants no license')
     parser.add_argument('--cache-dir', type=Path, default=CACHE, help=f'Pinned archive cache directory (default: {CACHE})')
     parser.add_argument('--offline', action='store_true', help='Restore from an existing verified archive cache; refuse network access and missing entries')
     parser.add_argument('--check', action='store_true', help='Offline checksum validation; no downloads or writes')
-    parser.add_argument('--for-release', action='store_true', help='Verify the Nature + Scientific release sources; academic is development-only. This does not grant rights.')
+    parser.add_argument('--for-release', action='store_true', help='Verify the default permissive release sources; academic is development-only. This does not grant rights.')
     args = parser.parse_args()
-    if args.for_release and (not args.check or set(args.sources) != {'nature', 'scientific'}):
-        parser.error('--for-release requires --check --sources nature scientific')
+    if args.for_release and (not args.check or set(args.sources) != set(RELEASE_SOURCES)):
+        parser.error(f"--for-release requires --check --sources {' '.join(RELEASE_SOURCES)}")
     lock = json.loads(LOCK.read_text(encoding='utf-8'))
     for source in lock['sources']:
         if source['id'] not in args.sources:

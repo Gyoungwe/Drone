@@ -399,14 +399,13 @@ export class McpService implements McpServicePort {
 			value["mcp-servers"] !== undefined && value.mcpServers === undefined ? "mcp-servers" : "mcpServers";
 		const servers = serverMap(value);
 		const existing = servers[preset.name];
-		if (existing && typeof existing === "object" && !Array.isArray(existing)) {
-			const { disabled: _disabled, enabled: _enabled, ...rest } = existing as RawServer;
-			servers[preset.name] = isDisableStub(existing)
-				? { command: preset.server.command, args: [...preset.server.args] }
-				: rest;
-		} else {
-			servers[preset.name] = { command: preset.server.command, args: [...preset.server.args] };
-		}
+		const { command, args, exposure } = preset.server;
+		const next = { command, args: [...args], ...(exposure ? { exposure } : {}) };
+		const isObj = existing && typeof existing === "object" && !Array.isArray(existing);
+		servers[preset.name] =
+			isObj && !isDisableStub(existing)
+				? (({ disabled: _d, enabled: _e, ...rest }) => rest)(existing as RawServer)
+				: next;
 		normalizeLegacyPiServers(servers);
 		value[key] = servers;
 		await this.writeRaw(path, value);

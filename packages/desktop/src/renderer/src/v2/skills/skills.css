@@ -837,3 +837,22 @@
 	flex-wrap: wrap;
 	gap: 8px;
 }
+
+/* 非生信学科技能默认折叠区（原生 <details>，保持去框化细线风格） */
+.v2-cap-nonbio {
+	margin-top: var(--space-3);
+	border-top: 1px dashed var(--color-border);
+}
+
+.v2-cap-nonbio-summary {
+	padding: var(--space-2) 0;
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--color-ink-dim);
+	cursor: pointer;
+	user-select: none;
+}
+
+.v2-cap-nonbio-summary:hover {
+	color: var(--color-ink);
+}
