@@ -1,3 +1,4 @@
+import { scanSkillMarkdown } from "@gyoungwe/drone-harness/guards";
 import {
 	decodeUtf8Text,
 	downloadHttps,
@@ -55,6 +56,15 @@ export async function downloadSkillMarkdown(
 		accept: "text/markdown, text/plain;q=0.9, */*;q=0.1",
 		fetcher,
 	});
-	const { name, description } = parseSkillMarkdown(decodeUtf8Text(download.bytes));
+	const text = decodeUtf8Text(download.bytes);
+	const scan = scanSkillMarkdown(text, download.finalUrl);
+	if (scan.blocked) {
+		const reasons = scan.findings
+			.filter((item) => item.severity === "critical")
+			.map((item) => item.message)
+			.join("; ");
+		throw new Error(`SKILL.md failed static security scan: ${reasons}`);
+	}
+	const { name, description } = parseSkillMarkdown(text);
 	return { ...download, name, description };
 }

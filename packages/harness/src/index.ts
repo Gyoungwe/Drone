@@ -5,7 +5,12 @@ import { registerCloudflareAsk } from "./cloudflare/index.ts";
 import { registerDeliverFiles } from "./deliver-files/index.ts";
 import { registerDeliveryExtension } from "./delivery/index.ts";
 import { registerEvapExtension } from "./evaporation/index.ts";
-import { registerGuardExtension } from "./guards/index.ts";
+import {
+	registerBiosafetyRefusalDetector,
+	registerCostCircuitBreaker,
+	registerGuardExtension,
+	registerSkillMcpScanner,
+} from "./guards/index.ts";
 import { registerPermissions } from "./permissions/extension.ts";
 import { registerPromptExtension } from "./prompt/index.ts";
 import { registerRecallTool } from "./recall/index.ts";
@@ -45,9 +50,42 @@ export {
 	registerEvapExtension,
 } from "./evaporation/index.ts";
 export {
+	BIOSAFETY_REFUSAL_ENTRY,
+	type BiosafetyRefusalDetectorOptions,
+	type BiosafetyRefusalDiagnosis,
+	type BiosafetyRefusalInput,
+	type BiosafetyRefusalReason,
+	buildBiosafetyRefusalNotice,
+	COST_GUARD_ENTRY,
+	type CostBudgetConfig,
+	type CostCircuitBreakerOptions,
+	type CostGuardState,
+	computeBranchCostUsd,
+	createCostGuardState,
+	DEFAULT_FALLBACK_MODELS,
+	DEFAULT_MAX_USD,
+	DEFAULT_STEP_USD,
+	DEFAULT_WARN_USD,
+	detectFalseBiosafetyRefusal,
+	extractCostFromMessage,
+	extractCostFromToolResult,
+	extractCostFromUsage,
 	HARNESS_GUARD_CUSTOM_TYPE,
 	HARNESS_REDIRECT_CUSTOM_TYPE,
+	isExternalSkill,
+	type McpToolScanInput,
+	registerBiosafetyRefusalDetector,
+	registerCostCircuitBreaker,
 	registerGuardExtension,
+	registerSkillMcpScanner,
+	resolveCostBudgetConfig,
+	type SecurityScanFinding,
+	type SecurityScanResult,
+	type SecurityScanSeverity,
+	SKILL_MCP_SCAN_ENTRY,
+	type SkillMcpScannerOptions,
+	scanMcpToolDefinitions,
+	scanSkillMarkdown,
 } from "./guards/index.ts";
 export {
 	DEFAULT_JEV_MODEL,
@@ -96,7 +134,12 @@ export default function droneHarness(pi: ExtensionAPI): void {
 		registerPromptExtension(pi, { familyPrompt: units.familyPrompt });
 		registerTurnContext(pi);
 	}
-	if (units.guard) registerGuardExtension(pi);
+	if (units.guard) {
+		registerGuardExtension(pi);
+		registerCostCircuitBreaker(pi);
+		registerBiosafetyRefusalDetector(pi);
+		registerSkillMcpScanner(pi);
+	}
 	if (units.delivery) registerDeliveryExtension(pi);
 	if (units.deliverFiles) registerDeliverFiles(pi);
 	if (units.recall) registerRecallTool(pi);

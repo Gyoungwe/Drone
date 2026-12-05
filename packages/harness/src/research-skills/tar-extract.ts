@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { createReadStream, promises as fs } from "node:fs";
 import { dirname, join } from "node:path";
 import { createGunzip } from "node:zlib";
+import { scanSkillMarkdown } from "../guards/skill-mcp-scanner.ts";
 import {
 	frontmatterField,
 	isPermissiveLicense,
@@ -318,7 +319,10 @@ export async function scanArchiveSkills(
 			}
 			const text = (body ?? Buffer.alloc(0)).toString("utf8");
 			const license = resolveSkillLicense(text, source.defaultLicense);
-			if (!isPermissiveLicense(license)) {
+			if (
+				!isPermissiveLicense(license) ||
+				scanSkillMarkdown(text, `${source.id}:${entry.relativePath}`).blocked
+			) {
 				excludedCount += 1;
 				return;
 			}

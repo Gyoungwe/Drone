@@ -4,6 +4,46 @@ import { contentText, latestCustom } from "../prompt/branch.ts";
 import { HARNESS_UNIT_ENTRY } from "../prompt/contract.ts";
 import { redactRecall } from "../recall/index.ts";
 
+export {
+	BIOSAFETY_REFUSAL_ENTRY,
+	type BiosafetyRefusalDetectorOptions,
+	type BiosafetyRefusalDiagnosis,
+	type BiosafetyRefusalInput,
+	type BiosafetyRefusalReason,
+	buildBiosafetyRefusalNotice,
+	DEFAULT_FALLBACK_MODELS,
+	detectFalseBiosafetyRefusal,
+	registerBiosafetyRefusalDetector,
+} from "./biosafety-refusal-detector.ts";
+export {
+	COST_GUARD_ENTRY,
+	type CostBudgetConfig,
+	type CostCircuitBreakerOptions,
+	type CostGuardState,
+	computeBranchCostUsd,
+	createCostGuardState,
+	DEFAULT_MAX_USD,
+	DEFAULT_STEP_USD,
+	DEFAULT_WARN_USD,
+	extractCostFromMessage,
+	extractCostFromToolResult,
+	extractCostFromUsage,
+	registerCostCircuitBreaker,
+	resolveCostBudgetConfig,
+} from "./cost-circuit-breaker.ts";
+export {
+	isExternalSkill,
+	type McpToolScanInput,
+	registerSkillMcpScanner,
+	type SecurityScanFinding,
+	type SecurityScanResult,
+	type SecurityScanSeverity,
+	SKILL_MCP_SCAN_ENTRY,
+	type SkillMcpScannerOptions,
+	scanMcpToolDefinitions,
+	scanSkillMarkdown,
+} from "./skill-mcp-scanner.ts";
+
 export const HARNESS_GUARD_CUSTOM_TYPE = "drone-harness-guard-v1" as const;
 export const HARNESS_REDIRECT_CUSTOM_TYPE = "drone-harness-redirect-v1" as const;
 
