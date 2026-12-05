@@ -142,7 +142,7 @@ test("other generated artifact classes keep the 50 KiB byte ratchet even at zero
 	for (const result of [worktree, staged]) {
 		assert.equal(result.status, 1);
 		for (const path of paths)
-			assert.match(result.stderr, new RegExp(`产物拦截.*${path.replace(/\./g, "\\.")}`));
+			assert.match(result.stderr, new RegExp(`产物拦截.*${path.replaceAll(".", "\\.")}`));
 	}
 });
 

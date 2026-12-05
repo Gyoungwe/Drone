@@ -27,8 +27,8 @@ const absent = (error: unknown): undefined => {
 export function noteSlug(title: string): string {
 	const dashed = title
 		.toLowerCase()
-		.replace(/[^\p{L}\p{N}]+/gu, "-")
-		.replace(/^-+|-+$/gu, "");
+		.replaceAll(/[^\p{L}\p{N}]+/gu, "-")
+		.replaceAll(/^-+|-+$/gu, "");
 	const slug = Array.from(dashed).slice(0, 60).join("").replace(/-+$/u, "");
 	return slug || "note";
 }

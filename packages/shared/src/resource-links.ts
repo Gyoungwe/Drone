@@ -22,7 +22,7 @@ export function localResourceHref(path: string): string | undefined {
 	const normalized = path.replaceAll("\\", "/");
 	const encoded = normalized
 		.split("/")
-		.map((s) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`))
+		.map((s) => encodeURIComponent(s).replaceAll(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`))
 		.join("/");
 	if (/^[a-z]:\//i.test(normalized)) return `file:///${normalized.slice(0, 2)}${encoded.slice(4)}`;
 	return normalized.startsWith("/") ? `file://${encoded}` : `./${encoded}`;
@@ -44,7 +44,7 @@ export function splitResourceLink(href: string): { href: string; fragment?: stri
 export function resourceHeadingId(fragment: string): string {
 	return `resource-heading-${fragment
 		.toLowerCase()
-		.replace(/[^\p{L}\p{N}_-]+/gu, "-")
-		.replace(/^-|-$/g, "")
+		.replaceAll(/[^\p{L}\p{N}_-]+/gu, "-")
+		.replaceAll(/^-|-$/g, "")
 		.slice(0, 120)}`;
 }

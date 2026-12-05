@@ -139,7 +139,7 @@ it("no model tool, session extension or plugin path can reach the user's send me
 			const path = join(dir, entry.name);
 			if (entry.isDirectory()) await walk(path);
 			else if (
-				/\.ts$/u.test(entry.name) &&
+				entry.name.endsWith(".ts") &&
 				/postUserMessage|\.post\(USER_CHANNEL_TOPIC/u.test(await readFile(path, "utf8"))
 			)
 				hits.push(relative(src, path));

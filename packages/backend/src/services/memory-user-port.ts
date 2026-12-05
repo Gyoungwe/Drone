@@ -53,7 +53,7 @@ function fileView(
 ): MemoryEntryView {
 	const own = history.filter((revision) => revision.file === entry.file);
 	const created = own.find((revision) => revision.action === "save" && revision.before === null);
-	const updated = own.filter((revision) => revision.action !== "forget").at(-1);
+	const updated = own.findLast((revision) => revision.action !== "forget");
 	return {
 		ref: { layer, kind: "file", file: entry.file },
 		layer,

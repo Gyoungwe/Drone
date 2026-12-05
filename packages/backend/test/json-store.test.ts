@@ -101,7 +101,7 @@ describe("JsonStore async", () => {
 			path,
 			storageId: "test-json-store",
 			defaultValue: () => ({}),
-			parse: (raw) => JSON.parse(raw.replace(/\/\/[^\n"]*(?=\n)/g, "")) as Record<string, unknown>,
+			parse: (raw) => JSON.parse(raw.replaceAll(/\/\/[^\n"]*(?=\n)/g, "")) as Record<string, unknown>,
 		});
 		await expect(s.read()).resolves.toEqual({ a: 1 });
 	});

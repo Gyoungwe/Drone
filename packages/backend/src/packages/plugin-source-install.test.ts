@@ -119,7 +119,7 @@ describe("git / local Pi plugin sources: manifest containment and conflict resil
 				{ name: "bad-skill", pi: { extensions: ["./extensions/ok.ts"], skills: ["../outside-skill"] } },
 			],
 		] as const) {
-			const dir = join(root, label.replace(/\s+/g, "-"));
+			const dir = join(root, label.replaceAll(/\s+/g, "-"));
 			await mkdir(join(dir, "extensions"), { recursive: true });
 			await writeFile(join(dir, "extensions", "ok.ts"), "export default () => {};\n");
 			await writeFile(join(dir, "package.json"), JSON.stringify(manifest));

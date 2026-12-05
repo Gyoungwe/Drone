@@ -166,7 +166,7 @@ export class SessionResourceService {
 	/** 扩展显示名：`<inline:N>` 原样，目录式扩展取最后一段（剥 index.ts 后缀） */
 	private extensionDisplayName(path: string): string {
 		const cleaned = path.replace(/\/index\.(ts|js)$/, "");
-		const base = cleaned.split("/").filter(Boolean).pop();
+		const base = cleaned.split("/").findLast(Boolean);
 		return base ?? path;
 	}
 

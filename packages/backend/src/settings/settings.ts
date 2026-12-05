@@ -32,7 +32,7 @@ const OPENAI_CODEX_PROBE_MODELS = ["gpt-6.1-sol", "gpt-6-sol", "gpt-6-astra"] as
 
 /** models.json 支持 JSONC 注释；写入时统一输出纯 JSON */
 function stripJsonComments(raw: string): string {
-	return raw.replace(/\/\/[^\n"]*(?=\n)/g, "").replace(/\/\*[\s\S]*?\*\//g, "");
+	return raw.replaceAll(/\/\/[^\n"]*(?=\n)/g, "").replaceAll(/\/\*[\s\S]*?\*\//g, "");
 }
 
 /** auth/models 的 JsonStore：JSONC 读侧 + 损坏时 read 回退 {}（写入拒损坏由 update 保证） */

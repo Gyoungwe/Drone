@@ -26,7 +26,7 @@ interface SshConfigValues {
 
 function globMatches(pattern: string, value: string): boolean {
 	const escaped = pattern
-		.replace(/[.+^${}()|[\]\\]/gu, "\\$&")
+		.replaceAll(/[.+^${}()|[\]\\]/gu, "\\$&")
 		.replaceAll("*", ".*")
 		.replaceAll("?", ".");
 	return new RegExp(`^${escaped}$`, "u").test(value);
@@ -73,7 +73,7 @@ export async function readSshConfig(path: string | undefined, alias: string): Pr
 				if (!result.port && /^\d+$/u.test(value)) result.port = Number(value);
 				break;
 			case "identityfile":
-				if (!result.identityFile) result.identityFile = expandHome(value.replace(/^"|"$/gu, ""));
+				if (!result.identityFile) result.identityFile = expandHome(value.replaceAll(/^"|"$/gu, ""));
 				break;
 			case "proxyjump":
 				if (!result.proxyJump && value !== "none")

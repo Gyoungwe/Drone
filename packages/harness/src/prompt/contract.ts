@@ -139,7 +139,7 @@ const CHECKPOINT_LIMIT = 8_000;
 
 function normalize(value: unknown, limit = ITEM_LIMIT): string {
 	if (typeof value !== "string") return "";
-	const compact = value.replace(/\s+/gu, " ").trim();
+	const compact = value.replaceAll(/\s+/gu, " ").trim();
 	return compact.length > limit ? `${compact.slice(0, Math.max(0, limit - 1))}…` : compact;
 }
 

@@ -72,7 +72,7 @@ export class InstitutionalService implements InstitutionalServicePort {
 					via: candidate.via,
 				};
 			} catch (error) {
-				if (candidate === candidates[candidates.length - 1]) {
+				if (candidate === candidates.at(-1)) {
 					return {
 						url,
 						proxiedUrl: proxiedUrl || undefined,

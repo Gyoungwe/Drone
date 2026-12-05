@@ -40,7 +40,7 @@ export function sanitizeProviderError(value: string): string {
 	return truncateDetail(
 		value
 			.slice(0, 8192)
-			.replace(/https?:\/\/[^\s<>"']+/gi, (raw) => {
+			.replaceAll(/https?:\/\/[^\s<>"']+/gi, (raw) => {
 				try {
 					const url = new URL(raw);
 					url.username = "";
@@ -52,12 +52,12 @@ export function sanitizeProviderError(value: string): string {
 					return "[URL omitted]";
 				}
 			})
-			.replace(/bearer\s+[^\s,;"']+/gi, "Bearer [redacted]")
-			.replace(
+			.replaceAll(/bearer\s+[^\s,;"']+/gi, "Bearer [redacted]")
+			.replaceAll(
 				/(["']?(?:api[_-]?key|access[_-]?token|refresh[_-]?token|token|password|secret|authorization|cookie)["']?\s*[=:]\s*)(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s,;]+)/gi,
 				"$1[redacted]",
 			)
-			.replace(/\b(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]{8,}/g, "[redacted]")
+			.replaceAll(/\b(?:sk-|ghp_|github_pat_)[A-Za-z0-9_-]{8,}/g, "[redacted]")
 			.split("")
 			.map((c) => (c.charCodeAt(0) < 32 ? " " : c))
 			.join(""),

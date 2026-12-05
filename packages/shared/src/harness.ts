@@ -49,7 +49,7 @@ export function resolveHarnessUnits(
 		.split(",")
 		.map((value) => value.trim())
 		.filter(Boolean)
-		.map((value) => value.replace(/\s+/gu, "").toLowerCase());
+		.map((value) => value.replaceAll(/\s+/gu, "").toLowerCase());
 	const disableAll = disabled.includes("all");
 	if (!legacyDisabled && disableAll) for (const unit of HARNESS_UNITS) units[unit] = false;
 	for (const key of disabled) {

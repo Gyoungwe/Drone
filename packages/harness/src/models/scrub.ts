@@ -42,8 +42,8 @@ function redact(text: string): string {
 /** Scrub, fold whitespace and cut to `limit` characters (an ellipsis marks the cut). */
 export function scrub(text: string, limit: number): string {
 	// biome-ignore lint/suspicious/noControlCharactersInRegex: stripping control characters is the point.
-	const clean = redact(text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, ""))
-		.replace(/\s+/g, " ")
+	const clean = redact(text.replaceAll(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, ""))
+		.replaceAll(/\s+/g, " ")
 		.trim();
 	return clean.length > limit ? `${clean.slice(0, limit - 1)}…` : clean;
 }

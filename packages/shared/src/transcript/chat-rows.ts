@@ -233,7 +233,7 @@ export function buildChatRows(
 			timing: timingByTurn?.get(turnIndex),
 			running,
 			// 前一行是折叠组（纯工具轮/被打断轮无正文，组自带 -mb-4 对消 gap）→ chip 不再上提
-			afterMetaGroup: rows[rows.length - 1]?.kind === "metaGroup",
+			afterMetaGroup: rows.at(-1)?.kind === "metaGroup",
 			entering: turnIndex === enteringTurn,
 		});
 	};

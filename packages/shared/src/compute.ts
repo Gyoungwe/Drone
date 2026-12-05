@@ -356,7 +356,7 @@ function pathWithin(root: string, candidate: string): boolean {
 	const segments = (value: string): string[] | null => {
 		if (!value.startsWith("/") || value.includes("\0")) return null;
 		const result: string[] = [];
-		for (const segment of value.replace(/\\/g, "/").split("/")) {
+		for (const segment of value.replaceAll("\\", "/").split("/")) {
 			if (!segment || segment === ".") continue;
 			if (segment === "..") return null;
 			result.push(segment);

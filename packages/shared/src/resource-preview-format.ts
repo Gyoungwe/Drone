@@ -262,7 +262,7 @@ export function sequencePreview(
 				if (records.length >= 20) break;
 				current = { name: line.slice(1).slice(0, 500), sequence: "", length: 0 };
 			} else if (current) {
-				const seq = line.replace(/\s/g, "");
+				const seq = line.replaceAll(/\s/g, "");
 				current.length += seq.length;
 				current.sequence = (current.sequence + seq).slice(0, 600);
 			} else if (!warnings.length) warnings.push("序列前缺少 FASTA 标题（>）；无标题片段不计为记录。");

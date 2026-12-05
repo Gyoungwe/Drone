@@ -20,7 +20,7 @@ const value = (flag) => {
 	return next;
 };
 const root = fileURLToPath(new URL("../", import.meta.url));
-const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+const stamp = new Date().toISOString().replaceAll(/[:.]/g, "-");
 const reportPath = resolve(root, value("--report") || `.local/release-validation/${stamp}/report.json`);
 await mkdir(dirname(reportPath), { recursive: true });
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";

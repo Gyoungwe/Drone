@@ -251,7 +251,7 @@ export class DefaultComputeExecutor implements ComputeExecutor {
 				const source =
 					transport instanceof LocalRunnerTransport
 						? path
-						: `${root}/runs/${job.remoteId ?? job.jobId}/outputs/${path}`.replace(/\/+/gu, "/");
+						: `${root}/runs/${job.remoteId ?? job.jobId}/outputs/${path}`.replaceAll(/\/+/gu, "/");
 				return transport.download({ source, maxBytes: limit });
 			});
 		}

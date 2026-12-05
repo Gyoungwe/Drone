@@ -194,7 +194,7 @@ export function readRawMessagesFromContent(content: string): RawMessage[] {
 		if (entry.type !== "session") byId.set(entry.id, entry);
 	}
 	const branch: (typeof entries)[number][] = [];
-	let cursor = entries.length > 0 ? entries[entries.length - 1] : null;
+	let cursor = entries.length > 0 ? entries.at(-1) : null;
 	while (cursor && cursor.type !== "session") {
 		branch.unshift(cursor);
 		cursor = cursor.parentId ? (byId.get(cursor.parentId) ?? null) : null;

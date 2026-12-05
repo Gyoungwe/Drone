@@ -35,8 +35,8 @@ export class LoopGuard {
 	}
 
 	private canonicalPath(path: string): string {
-		const portable = path.replace(/[\\/]+/g, "/");
-		const normalized = normalize(resolve(portable)).replace(/\\/g, "/");
+		const portable = path.replaceAll(/[\\/]+/g, "/");
+		const normalized = normalize(resolve(portable)).replaceAll("\\", "/");
 		return process.platform === "win32" || /^[A-Za-z]:\//.test(normalized)
 			? normalized.toLowerCase()
 			: normalized;

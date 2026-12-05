@@ -130,7 +130,7 @@ export function isSubagentSessionPath(filePath: string, agentDir?: string): bool
 }
 
 function projectSlug(cwd: string): string {
-	const slug = cwd.replace(/[^A-Za-z0-9._-]+/gu, "-").replace(/^-+|-+$/gu, "");
+	const slug = cwd.replaceAll(/[^A-Za-z0-9._-]+/gu, "-").replaceAll(/^-+|-+$/gu, "");
 	return slug || "default";
 }
 

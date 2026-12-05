@@ -49,7 +49,7 @@ const STATUS_TOOL_NAME = "set_status";
 
 function cleanStatusText(value: unknown): string | null {
 	if (typeof value !== "string") return null;
-	const text = value.replace(/\s+/g, " ").trim();
+	const text = value.replaceAll(/\s+/g, " ").trim();
 	return text ? [...text].slice(0, 30).join("") : null;
 }
 
@@ -344,7 +344,7 @@ export function reduceEvent(state: SessionTranscriptState, event: SessionEvent):
 		}
 		case "context_evaporated": {
 			if (!(event.count > 0)) return state;
-			const last = state.messages[state.messages.length - 1];
+			const last = state.messages.at(-1);
 			if (last?.kind === "system" && last.evaporated) {
 				const merged = { ...last, evaporated: { count: last.evaporated.count + event.count } };
 				return { ...state, messages: [...state.messages.slice(0, -1), merged] };

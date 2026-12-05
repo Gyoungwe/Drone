@@ -39,7 +39,7 @@ function lineNumber(text, offset) {
 	return text.slice(0, offset).split("\n").length;
 }
 function addFinding(findings, rule, file, line, detail) {
-	const normalized = detail.replace(/\s+/g, " ").trim();
+	const normalized = detail.replaceAll(/\s+/g, " ").trim();
 	findings.push({ rule, file: displayPath(file), line, detail: normalized });
 }
 function canonical(finding) {
@@ -98,7 +98,7 @@ function scanSdkImports(file, text, rel, findings) {
 }
 
 function scanFile(file, text, rel, findings) {
-	const isRenderer = /^packages\/desktop\/src\/renderer\//.test(rel);
+	const isRenderer = rel.startsWith("packages/desktop/src/renderer/");
 	const domain = rel.match(/^packages\/(knowledge|tasks|research)\//)?.[1];
 	scanSdkImports(file, text, rel, findings);
 
@@ -142,7 +142,7 @@ function scanFile(file, text, rel, findings) {
 
 	// R9 (UI 追平 U1): renderer 组件的 className 只用语义 token —— 禁止 Tailwind 调色板类
 	// （red-600、amber-500…）和任意值 6 位 hex（text-[#c9d3f5]）。canvas/图表的数据配色常量不在此列。
-	if (/^packages\/desktop\/src\/renderer\/.*\.tsx$/.test(rel) && !/\.test\.tsx$/.test(rel)) {
+	if (/^packages\/desktop\/src\/renderer\/.*\.tsx$/.test(rel) && !rel.endsWith(".test.tsx")) {
 		const palette =
 			/\b(?:bg|text|border|ring|fill|stroke|outline|from|to|via|divide|decoration|accent)-(?:red|rose|amber|yellow|orange|green|emerald|lime|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|slate|gray|zinc|neutral|stone)-\d{2,3}\b|-\[#[0-9a-fA-F]{6}\]/g;
 		for (const match of text.matchAll(palette)) {
@@ -241,7 +241,7 @@ async function scanPluginDist(findings) {
 	const packagesRoot = join(ROOT, "packages");
 	if (!existsSync(packagesRoot)) return;
 	for (const entry of await readdir(packagesRoot, { withFileTypes: true })) {
-		if (!entry.isDirectory() || !/^pi-/.test(entry.name)) continue;
+		if (!entry.isDirectory() || !entry.name.startsWith("pi-")) continue;
 		const dist = join(packagesRoot, entry.name, "dist");
 		if (!existsSync(dist)) continue;
 		const files = await walk(dist, []);

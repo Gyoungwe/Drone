@@ -12,7 +12,7 @@ const clean = (raw: unknown, limit: number) =>
 				.split("")
 				.map((char) => (char.charCodeAt(0) < 32 ? " " : char))
 				.join("")
-				.replace(/\s+/g, " ")
+				.replaceAll(/\s+/g, " ")
 				.trim()
 				.slice(0, limit)
 		: "";

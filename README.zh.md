@@ -50,10 +50,10 @@ Drone 在 Electron 主进程中直接内嵌官方 `@earendil-works/pi-coding-age
 
 | 扩展包 | 版本 | 领域职责 |
 | --- | --- | --- |
-| [`@gyoungwe/pi-core`](https://github.com/Gyoungwe/drone-pi-extensions) | `1.1.0` | 通用任务生命周期、回复语言同步与核心宿主协议辅助 |
-| [`@gyoungwe/pi-bots`](https://github.com/Gyoungwe/drone-pi-extensions) | `0.1.0` | Bot 名册定义、同行委派契约与签名 handoff 记录 |
-| [`@gyoungwe/pi-lab-tools`](https://github.com/Gyoungwe/drone-pi-extensions) | `0.1.0` | 科研实验工具与本地工具编排 |
-| [`@gyoungwe/pi-knowledge`](https://github.com/Gyoungwe/drone-pi-extensions) | `1.0.1` | 本地知识库索引、笔记管理与 WebDAV 云同步 |
+| [`@gyoungwe/pi-core`](https://github.com/Gyoungwe/drone-pi-extensions) | `1.1.1` | 通用任务生命周期、回复语言同步与核心宿主协议辅助 |
+| [`@gyoungwe/pi-bots`](https://github.com/Gyoungwe/drone-pi-extensions) | `0.1.1` | Bot 名册定义、同行委派契约与签名 handoff 记录 |
+| [`@gyoungwe/pi-lab-tools`](https://github.com/Gyoungwe/drone-pi-extensions) | `0.1.1` | 科研实验工具与本地工具编排 |
+| [`@gyoungwe/pi-knowledge`](https://github.com/Gyoungwe/drone-pi-extensions) | `1.0.2` | 本地知识库索引、笔记管理与 WebDAV 云同步 |
 | [`@gyoungwe/pi-research`](https://github.com/Gyoungwe/drone-pi-extensions) | `1.0.1` | 文献检索、`pi-research.searchModel` 路由与机构全文归档 |
 | [`@gyoungwe/pi-inquiry`](https://github.com/Gyoungwe/drone-pi-extensions) | `1.0.1` | 结构化研究立项、假说构建与调研循环 |
 | [`@gyoungwe/pi-discovery`](https://github.com/Gyoungwe/drone-pi-extensions) | `1.0.1` | 只读文献与数据集发现工作流 |

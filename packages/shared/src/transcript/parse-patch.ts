@@ -28,7 +28,7 @@ export function parsePatch(patch: string): PatchHunk[] {
 	if (typeof patch !== "string" || patch.length === 0) return [];
 	const raw = patch.split("\n");
 	// 末尾换行产生的空串不是任何行（unified 的 ctx 行恒带前导空格）
-	if (raw[raw.length - 1] === "") raw.pop();
+	if (raw.at(-1) === "") raw.pop();
 	const hunks: PatchHunk[] = [];
 	let current: PatchHunk | null = null;
 	let oldNo = 0;

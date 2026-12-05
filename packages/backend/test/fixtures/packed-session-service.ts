@@ -66,7 +66,7 @@ export async function callPackedSdk(
 	]);
 	await session.prompt("Use only the requested Inquiry operation on synthetic test data.");
 	await session.waitForIdle();
-	const receipt = session.messages.filter((message) => message.role === "toolResult").at(-1);
+	const receipt = session.messages.findLast((message) => message.role === "toolResult");
 	if (!receipt) throw new Error("Actual SDK did not append a tool result");
 	return receipt;
 }

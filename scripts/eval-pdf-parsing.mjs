@@ -33,15 +33,15 @@ const fixturesDir = dirname(manifestPath);
 const referenceDir = join(fixturesDir, "reference");
 
 function normalize(value) {
-	return value.replace(/\s+/g, " ").trim();
+	return value.replaceAll(/\s+/g, " ").trim();
 }
 function bodyOnly(value) {
 	const normalized = normalize(value);
 	return normalized.split(/\b(?:references|bibliography|参考文献)\b/i, 1)[0];
 }
 function characterRecall(reference, actual) {
-	const expected = bodyOnly(reference).replace(/[^\p{L}\p{N}]/gu, "");
-	const observed = bodyOnly(actual).replace(/[^\p{L}\p{N}]/gu, "");
+	const expected = bodyOnly(reference).replaceAll(/[^\p{L}\p{N}]/gu, "");
+	const observed = bodyOnly(actual).replaceAll(/[^\p{L}\p{N}]/gu, "");
 	if (!expected) return null;
 	const counts = new Map();
 	for (const char of observed) counts.set(char, (counts.get(char) || 0) + 1);
@@ -122,7 +122,7 @@ async function parseGrobid(filePath) {
 		});
 		if (!response.ok) return { status: "unavailable", reason: `GROBID HTTP ${response.status}` };
 		const xml = await response.text();
-		return { status: "ok", text: xml.replace(/<[^>]+>/g, " "), pages: null };
+		return { status: "ok", text: xml.replaceAll(/<[^>]+>/g, " "), pages: null };
 	} catch (error) {
 		return { status: "unavailable", reason: error instanceof Error ? error.message : String(error) };
 	} finally {

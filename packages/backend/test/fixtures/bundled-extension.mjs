@@ -22,7 +22,7 @@ export async function bundledExtensionHarness(
 		JSON.stringify({ name: `@gyoungwe/${name}`, version: "1.0.0", pi }),
 	);
 	await writeFile(join(root, "dist", "index.mjs"), "export default function () {}\n");
-	const callKey = `__bundledExtensionCalls_${name.replace(/\W/g, "_")}`;
+	const callKey = `__bundledExtensionCalls_${name.replaceAll(/\W/g, "_")}`;
 	globalThis[callKey] = onCall ?? (() => undefined);
 	await writeFile(
 		join(root, "dist", "index.readonly.mjs"),

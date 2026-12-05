@@ -101,9 +101,9 @@ describe("skill repository manager", () => {
 		// and corrupt the only file to verify that startup refuses modified content.
 		const managed = join(userData, "research-skills", "repositories");
 		const { readdir } = await import("node:fs/promises");
-		const dirs = (await readdir(managed)).filter((name) => !name.startsWith("."));
+		const dir = (await readdir(managed)).find((name) => !name.startsWith("."));
 		expect(internal?.id).toBe(repository.id);
-		await writeFile(join(managed, dirs[0] as string, "skills", "demo", "SKILL.md"), "tampered");
+		await writeFile(join(managed, dir as string, "skills", "demo", "SKILL.md"), "tampered");
 		const loaded = readSkillRepositoryInstall(userData);
 		expect(loaded.paths).toEqual([]);
 		expect(loaded.warnings.join(" ")).toContain("Modified skill");

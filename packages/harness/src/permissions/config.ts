@@ -252,7 +252,7 @@ function validateBashSelfProtection(bash: PermissionRules["bash"], issues: Permi
 			});
 			continue;
 		}
-		const sample = pattern.replace(/\*/g, "x");
+		const sample = pattern.replaceAll("*", "x");
 		let effective: string | undefined;
 		for (const [candidate, candidateAction] of Object.entries(bash)) {
 			if (matchPattern(candidate, sample)) effective = candidateAction;

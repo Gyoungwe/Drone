@@ -31,8 +31,8 @@ export class SessionRecovery {
 				new Error("Wait for the active task and queued messages; recovery never adds a follow-up"),
 			);
 		const messages = session.messages;
-		const last = messages.filter((m) => m.role === "assistant").at(-1);
-		const user = messages.filter((m) => m.role === "user").at(-1);
+		const last = messages.findLast((m) => m.role === "assistant");
+		const user = messages.findLast((m) => m.role === "user");
 		if (
 			!last ||
 			!user ||

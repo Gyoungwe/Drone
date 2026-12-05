@@ -69,7 +69,7 @@ export interface DeliverFilesDetails {
 const UNICODE_SPACES = /[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000\uFEFF]/g;
 
 export function resolveDeliverPath(rawPath: string, cwd: string, home: string = homedir()): string {
-	let p = rawPath.replace(UNICODE_SPACES, " ");
+	let p = rawPath.replaceAll(UNICODE_SPACES, " ");
 	if (p === "~") p = home;
 	else if (p.startsWith("~/")) p = join(home, p.slice(2));
 	return isAbsolute(p) ? p : resolve(cwd, p);

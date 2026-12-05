@@ -27,26 +27,26 @@ const KNOWN_CUSTOM = new Map<string, HarnessSourceKind>([
 /** Text only. Thinking blocks, arbitrary extension state, and raw tool logs never enter recall. */
 export function redactRecall(text: string): string {
 	return text
-		.replace(
+		.replaceAll(
 			/-----BEGIN [^-]*(?:PRIVATE KEY|CREDENTIAL)[^-]*-----[\s\S]*?(?:-----END [^-]+-----|$)/giu,
 			"[redacted key]",
 		)
-		.replace(/\b(?:sk-|gh[pousr]_|github_pat_|AKIA)[A-Za-z0-9_-]{12,}\b/gu, "[redacted token]")
-		.replace(
+		.replaceAll(/\b(?:sk-|gh[pousr]_|github_pat_|AKIA)[A-Za-z0-9_-]{12,}\b/gu, "[redacted token]")
+		.replaceAll(
 			/(\\?["'])--?(?:api[_-]?key|access[_-]?token|token|secret|password|authorization|credential)(?:\\?["'])\s*,\s*(\\?["'])[^"'\\]*(\\?["'])/giu,
 			"$1$2[redacted]$3",
 		)
-		.replace(
+		.replaceAll(
 			/(--?(?:api[_-]?key|access[_-]?token|token|secret|password|authorization|credential)(?:\s+|=))(?:"[^"]*"|'[^']*'|[^\s,;]+)/giu,
 			"$1[redacted]",
 		)
-		.replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9+/=_~.-]+/giu, "[redacted authorization]")
-		.replace(
+		.replaceAll(/\b(?:Bearer|Basic)\s+[A-Za-z0-9+/=_~.-]+/giu, "[redacted authorization]")
+		.replaceAll(
 			/((?:api[_-]?key|token|secret|password|authorization|credential)\s*["']?\s*[:=]\s*)["']?[^\s,"'<>[\]]+["']?/giu,
 			"$1[redacted]",
 		)
-		.replace(/\[redacted\]\s+token\]/giu, "[redacted token]")
-		.replace(/https?:\/\/[^\s<>()"']+/giu, (url) => {
+		.replaceAll(/\[redacted\]\s+token\]/giu, "[redacted token]")
+		.replaceAll(/https?:\/\/[^\s<>()"']+/giu, (url) => {
 			try {
 				const parsed = new URL(url);
 				parsed.username = "";

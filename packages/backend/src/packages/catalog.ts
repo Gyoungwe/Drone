@@ -15,12 +15,12 @@ const VALID_TYPES = new Set(["extension", "skill", "prompt", "theme"]);
 /** 解码卡片 HTML 里的常见实体（描述文本用） */
 export function decodeHtmlEntities(text: string): string {
 	return text
-		.replace(/&amp;/g, "&")
-		.replace(/&lt;/g, "<")
-		.replace(/&gt;/g, ">")
-		.replace(/&quot;/g, '"')
-		.replace(/&#0?39;|&#x27;/g, "'")
-		.replace(/&nbsp;/g, " ");
+		.replaceAll("&amp;", "&")
+		.replaceAll("&lt;", "<")
+		.replaceAll("&gt;", ">")
+		.replaceAll("&quot;", '"')
+		.replaceAll(/&#0?39;|&#x27;/g, "'")
+		.replaceAll("&nbsp;", " ");
 }
 
 function pick(html: string, pattern: RegExp): string {
@@ -58,7 +58,7 @@ export function parseCatalogHtml(html: string): { packages: CatalogPackage[]; to
 		if (pkg) packages.push(pkg);
 	}
 	const totalText = pick(html, /\d+-\d+\s*\/\s*([\d,]+)/);
-	const total = totalText ? Number(totalText.replace(/,/g, "")) : packages.length;
+	const total = totalText ? Number(totalText.replaceAll(",", "")) : packages.length;
 	return { packages, total };
 }
 

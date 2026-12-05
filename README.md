@@ -50,10 +50,10 @@ Nine version-pinned extensions are bundled via [`packages/desktop/extension-pack
 
 | Extension Package | Version | Domain Responsibility |
 | --- | --- | --- |
-| [`@gyoungwe/pi-core`](https://github.com/Gyoungwe/drone-pi-extensions) | `1.1.0` | Shared task lifecycle, reply-language mirroring, and core host protocol helpers |
-| [`@gyoungwe/pi-bots`](https://github.com/Gyoungwe/drone-pi-extensions) | `0.1.0` | Bot roster definitions, delegation contracts, and signed handoff records |
-| [`@gyoungwe/pi-lab-tools`](https://github.com/Gyoungwe/drone-pi-extensions) | `0.1.0` | Scientific lab utilities and local tool orchestration |
-| [`@gyoungwe/pi-knowledge`](https://github.com/Gyoungwe/drone-pi-extensions) | `1.0.1` | Local knowledge vault indexing, notes, and WebDAV sync |
+| [`@gyoungwe/pi-core`](https://github.com/Gyoungwe/drone-pi-extensions) | `1.1.1` | Shared task lifecycle, reply-language mirroring, and core host protocol helpers |
+| [`@gyoungwe/pi-bots`](https://github.com/Gyoungwe/drone-pi-extensions) | `0.1.1` | Bot roster definitions, delegation contracts, and signed handoff records |
+| [`@gyoungwe/pi-lab-tools`](https://github.com/Gyoungwe/drone-pi-extensions) | `0.1.1` | Scientific lab utilities and local tool orchestration |
+| [`@gyoungwe/pi-knowledge`](https://github.com/Gyoungwe/drone-pi-extensions) | `1.0.2` | Local knowledge vault indexing, notes, and WebDAV sync |
 | [`@gyoungwe/pi-research`](https://github.com/Gyoungwe/drone-pi-extensions) | `1.0.1` | Literature search, `pi-research.searchModel` routing, and institutional archival |
 | [`@gyoungwe/pi-inquiry`](https://github.com/Gyoungwe/drone-pi-extensions) | `1.0.1` | Structured research scoping, hypothesis formulation, and inquiry loops |
 | [`@gyoungwe/pi-discovery`](https://github.com/Gyoungwe/drone-pi-extensions) | `1.0.1` | Read-only literature & dataset discovery workflows |

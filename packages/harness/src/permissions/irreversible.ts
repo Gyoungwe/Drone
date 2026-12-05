@@ -214,8 +214,8 @@ function firstHit(command: string, remote: boolean, depth: number): Irreversible
 export function irreversibleCommand(command: string): IrreversibleHit | undefined {
 	// Process substitution `<(…)`/`>(…)` runs like `$(…)`; rewritten here only, not in the shared split.
 	// A backslash-newline (odd run of backslashes) joins lines, as bash does: `curl … |\⏎sh`.
-	const joined = command.replace(/(\\+)\r?\n/g, (all, slashes: string) =>
+	const joined = command.replaceAll(/(\\+)\r?\n/g, (all, slashes: string) =>
 		slashes.length % 2 === 1 ? slashes.slice(1) : all,
 	);
-	return firstHit(joined.replace(/[<>]\(/g, "$("), false, 0);
+	return firstHit(joined.replaceAll(/[<>]\(/g, "$("), false, 0);
 }

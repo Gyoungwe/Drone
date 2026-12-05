@@ -22,7 +22,7 @@ export function ruleHint(prompt: string): RuleHint | undefined {
 }
 
 function escapeRegExp(text: string): string {
-	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	return text.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 const EXPANDED_SKILL = /^<skill name="([^"]+)" location="[^"]+">\n[\s\S]*?\n<\/skill>(?:\n\n)?/;

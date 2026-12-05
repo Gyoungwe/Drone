@@ -167,7 +167,7 @@ export function scrubCommand(input: string): ScrubResult {
 		counts[kind] = (counts[kind] ?? 0) + 1;
 	};
 	// A backslash-newline is a line continuation; joined, a flag and its value can't straddle lines.
-	const visible = stripControls(input.replace(/\r\n/g, "\n"), count).replace(/\\\n/g, "");
+	const visible = stripControls(input.replaceAll("\r\n", "\n"), count).replaceAll("\\\n", "");
 	const bodies = scrubHereStrings(scrubHeredocs(visible, count), count);
 	const text = scrubLongArguments(scrubLongLiterals(redactSecrets(bodies, count), count), count);
 	return { text: text.slice(0, input.length + SCRUB_SLACK), counts };

@@ -25,7 +25,7 @@ export interface ModelHints {
 const BRIEF_LIMIT = 80;
 
 function briefOf(description: string): string {
-	const flat = description.replace(/\s+/g, " ").trim();
+	const flat = description.replaceAll(/\s+/g, " ").trim();
 	const sentence = flat.match(/^(.+?[。！？.!?])(?:\s|$)/)?.[1] ?? flat;
 	return sentence.length > BRIEF_LIMIT ? `${sentence.slice(0, BRIEF_LIMIT - 1)}…` : sentence;
 }
@@ -73,7 +73,7 @@ function placeEntry(
 		return { domain: entry.declaredDomain, domainSource: "declared" };
 	if (override && DOMAIN_IDS.has(override)) return { domain: override, domainSource: "override" };
 	if (hints.domain && DOMAIN_IDS.has(hints.domain)) return { domain: hints.domain, domainSource: "model" };
-	const rule = ruleDomain(`${entry.name.replace(/[-_]/g, " ")} ${entry.description} ${entry.origin}`);
+	const rule = ruleDomain(`${entry.name.replaceAll(/[-_]/g, " ")} ${entry.description} ${entry.origin}`);
 	if (rule) return { domain: rule, domainSource: "rule" };
 	return { domain: fallbackDomain(entry), domainSource: "fallback" };
 }

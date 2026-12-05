@@ -29,7 +29,7 @@ export function knowledgeLinkLabel(path: string): string {
 	const stem = bare.split("/").pop() || bare;
 	// Drop a trailing content-hash segment (>=12 hex chars) added at import time.
 	const withoutHash = stem.replace(/-[0-9a-f]{12,}$/i, "");
-	const base = (withoutHash || stem).replace(/[-_]+/g, " ");
+	const base = (withoutHash || stem).replaceAll(/[-_]+/g, " ");
 	if (base.length <= 40) return base;
 	// Cut on a word boundary so a truncated label stays readable.
 	const cut = base.slice(0, 40);
@@ -38,7 +38,7 @@ export function knowledgeLinkLabel(path: string): string {
 }
 export function knowledgeLinksForDisplay(markdown: string): string {
 	// Consume fenced/inline code before recognizing a Vault link.
-	return markdown.replace(
+	return markdown.replaceAll(
 		/(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:\n\1[^\n]*|$)|(`+)[\s\S]*?\2|\[\[([^\]\n]+)\]\]/g,
 		(whole, _fence, _inline, inner: string | undefined) => {
 			if (!inner) return whole;
@@ -48,8 +48,8 @@ export function knowledgeLinksForDisplay(markdown: string): string {
 			const path = raw.endsWith(".md") ? raw : `${raw}.md`,
 				href = PREFIX + encodeURIComponent(path);
 			if (!parseKnowledgeHref(href)) return whole;
-			const label = (labels.join("|") || knowledgeLinkLabel(path)).replace(/[[\]<>]/g, "");
-			const title = path.replace(/"/g, '\\"');
+			const label = (labels.join("|") || knowledgeLinkLabel(path)).replaceAll(/[[\]<>]/g, "");
+			const title = path.replaceAll('"', '\\"');
 			return `[${label}](${href} "${title}")`;
 		},
 	);

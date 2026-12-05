@@ -60,7 +60,7 @@ export function isPermissiveLicense(licenseText: string): boolean {
 }
 
 function frontmatterBlock(text: string): string | null {
-	const normalized = text.replace(/\r\n/gu, "\n");
+	const normalized = text.replaceAll("\r\n", "\n");
 	if (!normalized.startsWith("---\n")) return null;
 	const end = normalized.indexOf("\n---", 3);
 	if (end < 0) return null;
@@ -71,7 +71,7 @@ function frontmatterBlock(text: string): string | null {
 export function frontmatterField(text: string, field: string): string | null {
 	const block = frontmatterBlock(text);
 	if (block === null) return null;
-	const escaped = field.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+	const escaped = field.replaceAll(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 	const match = new RegExp(`^${escaped}:[ \\t]*(.*?)[ \\t]*$`, "mu").exec(block);
 	const raw = match?.[1];
 	if (!raw || raw[0] === "|" || raw[0] === ">") return null;
