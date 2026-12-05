@@ -2,19 +2,17 @@
 
 .v2-lit-topbar {
 	display: flex;
-	flex-wrap: nowrap;
+	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
-	gap: var(--space-2);
+	gap: 6px var(--space-2);
 	inline-size: 100%;
 	min-inline-size: 0;
-	overflow-x: auto;
-	scrollbar-width: none;
 }
 
 .v2-lit-topbar-group {
 	display: flex;
-	flex-wrap: nowrap;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: 6px;
 	min-inline-size: 0;
@@ -22,7 +20,7 @@
 }
 
 .v2-lit-topbar-group:first-child {
-	flex: 1 1 auto;
+	flex: 1 1 200px;
 	overflow: hidden;
 }
 

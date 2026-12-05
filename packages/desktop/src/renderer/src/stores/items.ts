@@ -76,7 +76,7 @@ async function fetchItemsSnapshot(
 	const pi = getPi();
 	if (typeof pi?.listItems !== "function") return { items: [], waits: [] };
 	const [items, waits] = await Promise.all([
-		pi.listItems(filter),
+		pi.listItems(filter ?? {}),
 		typeof pi.listWaits === "function"
 			? pi.listWaits({ status: "armed" }).catch(() => [] as WaitRecord[])
 			: Promise.resolve([] as WaitRecord[]),
