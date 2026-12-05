@@ -5,27 +5,77 @@ import { useT } from "../../i18n";
 import { selectTranscript, type UIMessage, useTranscriptStore } from "../../stores/transcript";
 import { StreamBar } from "../settings/parts";
 import type { OpenLiteraturePaper } from "./LiteratureCanvas";
+import { JumpSourceButton } from "./LiteratureOutlineBox";
+import type { CompanionAnchor } from "./literature-storage";
+import { useTrailFocus } from "./passage-jump";
+import type { TrailEntry } from "./use-reading-trail";
 
 export interface LiteratureDragonflyPaneProps {
 	paper: OpenLiteraturePaper | null;
 	sessionId: string | null;
 	sending: boolean;
+	anchors: readonly CompanionAnchor[];
+	trail: readonly TrailEntry[];
+	focus: { id: string; nonce: number } | null;
+	onJumpSource: (pageOrRange: string, text: string) => void;
 	onSendFollowUp: (text: string) => void;
 	onAbort: () => void;
 	onOpenInChat: () => void;
 	onQuickAsk: (prompt: string) => void;
 }
 
-function DragonflyMessageBubble({ msg }: { msg: UIMessage }) {
-	const t = useT();
-	if (msg.kind === "user") {
-		return (
-			<article className="v2-lit-df-msg is-user" data-testid="lit-dragonfly-msg-user">
-				<span className="v2-lit-df-role">{t("literature.side.dragonflyYou")}</span>
-				<p className="v2-lit-df-user-text">{msg.text}</p>
-			</article>
-		);
+/** 按发送文本把伴读锚点与会话中的用户提问逐条对位（每个锚点只用一次）。 */
+export function matchAnchorsToMessages(
+	messages: readonly UIMessage[],
+	anchors: readonly CompanionAnchor[],
+): Map<string, CompanionAnchor> {
+	const used = new Set<string>();
+	const out = new Map<string, CompanionAnchor>();
+	for (const msg of messages) {
+		if (msg.kind !== "user") continue;
+		const hit = anchors.find((a) => !used.has(a.id) && a.promptText.trim() === msg.text.trim());
+		if (!hit) continue;
+		used.add(hit.id);
+		out.set(msg.id, hit);
 	}
+	return out;
+}
+
+interface AnchorBadge {
+	anchor: CompanionAnchor;
+	seq: number;
+	onJump: () => void;
+}
+
+function UserBubble({ text, badge }: { text: string; badge?: AnchorBadge }) {
+	const t = useT();
+	return (
+		<article
+			className="v2-lit-df-msg is-user"
+			data-testid="lit-dragonfly-msg-user"
+			data-trail-id={badge?.anchor.id}
+		>
+			<span className="v2-lit-df-role">
+				{t("literature.side.dragonflyYou")}
+				{badge && (
+					<span className="v2-lit-df-anchor" data-testid="lit-dragonfly-anchor">
+						<span className="v2-lit-outline-seq">#{badge.seq}</span>
+						<span className="v2-lit-note-page">{badge.anchor.pageOrRange}</span>
+						<JumpSourceButton onClick={badge.onJump} />
+					</span>
+				)}
+			</span>
+			{badge?.anchor.sourceText && (
+				<blockquote className="v2-lit-note-src">{badge.anchor.sourceText}</blockquote>
+			)}
+			<p className="v2-lit-df-user-text">{text}</p>
+		</article>
+	);
+}
+
+function DragonflyMessageBubble({ msg, badge }: { msg: UIMessage; badge?: AnchorBadge }) {
+	const t = useT();
+	if (msg.kind === "user") return <UserBubble text={msg.text} badge={badge} />;
 	if (msg.kind === "assistant") {
 		if (!msg.text.trim()) return null;
 		return (
@@ -49,31 +99,36 @@ function DragonflyMessageBubble({ msg }: { msg: UIMessage }) {
 	return null;
 }
 
-function DragonflyEmptyBody({
-	paper,
+/** 原「伴读动作」页签精简为蜻蜓面板顶部的快捷提问芯片。 */
+function QuickAskChips({
+	disabled,
 	onQuickAsk,
 }: {
-	paper: OpenLiteraturePaper | null;
+	disabled: boolean;
 	onQuickAsk: (prompt: string) => void;
 }) {
 	const t = useT();
-	if (!paper) return <p className="v2-lit-side-empty">{t("literature.side.noDocHint")}</p>;
 	const actions = [
-		t("literature.side.actionDesign"),
-		t("literature.side.actionMethods"),
-		t("literature.side.actionCritique"),
+		{ label: t("literature.side.chipDesign"), prompt: t("literature.side.actionDesign") },
+		{ label: t("literature.side.chipMethods"), prompt: t("literature.side.actionMethods") },
+		{ label: t("literature.side.chipCritique"), prompt: t("literature.side.actionCritique") },
 	];
 	return (
-		<div className="v2-lit-df-empty">
-			<p className="v2-lit-side-empty">{t("literature.side.dragonflyEmpty")}</p>
-			<div className="v2-lit-action-list">
-				{actions.map((prompt) => (
-					<button key={prompt} type="button" className="v2-lit-action-btn" onClick={() => onQuickAsk(prompt)}>
-						{prompt}
-					</button>
-				))}
-			</div>
-		</div>
+		<fieldset className="v2-lit-df-chips" aria-label={t("literature.side.actionsHeading")}>
+			{actions.map((item) => (
+				<button
+					key={item.label}
+					type="button"
+					className="v2-lit-df-chip"
+					data-testid="lit-dragonfly-quick"
+					title={item.prompt}
+					disabled={disabled}
+					onClick={() => onQuickAsk(item.prompt)}
+				>
+					{item.label}
+				</button>
+			))}
+		</fieldset>
 	);
 }
 
@@ -154,6 +209,10 @@ export function LiteratureDragonflyPane({
 	paper,
 	sessionId,
 	sending,
+	anchors,
+	trail,
+	focus,
+	onJumpSource,
 	onSendFollowUp,
 	onAbort,
 	onOpenInChat,
@@ -173,9 +232,18 @@ export function LiteratureDragonflyPane({
 		if (el) el.scrollTop = el.scrollHeight;
 	}, [msgCount, streamText]);
 
+	useTrailFocus(feedRef, focus);
 	const visibleMessages = entry.messages.filter(
 		(msg) => msg.kind === "user" || msg.kind === "assistant" || msg.kind === "error",
 	);
+	const anchorByMsg = matchAnchorsToMessages(visibleMessages, anchors);
+	const seqById = new Map(trail.map((item) => [item.id, item.seq]));
+	const badgeFor = (msgId: string): AnchorBadge | undefined => {
+		const anchor = anchorByMsg.get(msgId);
+		if (!anchor) return undefined;
+		const onJump = () => onJumpSource(anchor.pageOrRange, anchor.sourceText);
+		return { anchor, seq: seqById.get(anchor.id) ?? 0, onJump };
+	};
 
 	return (
 		<div className="v2-lit-df-pane" data-testid="lit-side-dragonfly">
@@ -193,13 +261,16 @@ export function LiteratureDragonflyPane({
 				)}
 			</header>
 			<StreamBar active={busy} />
+			<QuickAskChips disabled={!paper || busy} onQuickAsk={onQuickAsk} />
 			<div ref={feedRef} className="v2-lit-df-feed">
 				{visibleMessages.length === 0 && !streamText && !busy ? (
-					<DragonflyEmptyBody paper={paper} onQuickAsk={onQuickAsk} />
+					<p className="v2-lit-side-empty">
+						{paper ? t("literature.side.dragonflyEmpty") : t("literature.side.noDocHint")}
+					</p>
 				) : (
 					<>
 						{visibleMessages.map((msg) => (
-							<DragonflyMessageBubble key={msg.id} msg={msg} />
+							<DragonflyMessageBubble key={msg.id} msg={msg} badge={badgeFor(msg.id)} />
 						))}
 						{streamText && (
 							<article className="v2-lit-df-msg is-assistant" data-testid="lit-dragonfly-streaming">

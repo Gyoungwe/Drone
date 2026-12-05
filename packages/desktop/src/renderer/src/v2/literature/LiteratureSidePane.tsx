@@ -1,23 +1,37 @@
+import "./literature-trail.css";
+import { useRef } from "react";
 import { useT } from "../../i18n";
 import type { ReaderHighlight } from "../knowledge/types";
 import type { OpenLiteraturePaper } from "./LiteratureCanvas";
 import { LiteratureDragonflyPane } from "./LiteratureDragonflyPane";
-import type { PinnedTranslationNote } from "./literature-storage";
+import { LiteratureOutlineBox } from "./LiteratureOutlineBox";
+import { HighlightsSection, type TrailNoteActions, TrailNoteCard } from "./LiteratureTrailCards";
+import type { PaperSection } from "./literature-sections";
+import type { CompanionAnchor, PinnedTranslationNote } from "./literature-storage";
+import { parsePageNum, useTrailFocus } from "./passage-jump";
+import type { TrailOrder } from "./use-literature-prefs";
+import type { TrailEntry } from "./use-reading-trail";
 
-export type LiteratureSideTab = "notes" | "dragonfly" | "actions";
+export type LiteratureSideTab = "notes" | "dragonfly";
 
-export interface LiteratureSidePaneProps {
+export interface LiteratureSidePaneProps extends TrailNoteActions {
 	tab: LiteratureSideTab;
 	paper: OpenLiteraturePaper | null;
 	currentPage: number;
 	numPages: number | null;
 	notes: readonly PinnedTranslationNote[];
+	anchors: readonly CompanionAnchor[];
+	trail: readonly TrailEntry[];
+	sections: readonly PaperSection[];
 	highlights: readonly ReaderHighlight[];
+	trailOrder: TrailOrder;
+	focus: { id: string; nonce: number } | null;
 	companionSessionId: string | null;
 	companionSending: boolean;
+	onTrailOrder: (order: TrailOrder) => void;
+	onFocusEntry: (entry: TrailEntry) => void;
+	onJumpSection: (section: PaperSection) => void;
 	onJumpPage: (page: number) => void;
-	onRemoveNote: (id: string) => void;
-	onSaveNoteMemory: (note: PinnedTranslationNote) => void;
 	onRemoveHighlight: (id: string) => void;
 	onSaveHighlightMemory: (item: ReaderHighlight) => void;
 	onAskPrompt: (prompt: string) => void;
@@ -26,238 +40,96 @@ export interface LiteratureSidePaneProps {
 	onOpenCompanionInChat: () => void;
 }
 
-function parsePageNum(pageOrRange: string): number | null {
-	const m = /^p\.(\d+)$/i.exec(pageOrRange.trim());
-	return m ? Number(m[1]) : null;
-}
-
-function sortNotesByPage(notes: readonly PinnedTranslationNote[]): PinnedTranslationNote[] {
+function orderNotes(notes: readonly PinnedTranslationNote[], order: TrailOrder): PinnedTranslationNote[] {
+	if (order === "reading") return notes.toSorted((a, b) => a.createdAt - b.createdAt);
 	return notes.toSorted((a, b) => {
 		const pa = parsePageNum(a.pageOrRange) ?? Number.MAX_SAFE_INTEGER;
 		const pb = parsePageNum(b.pageOrRange) ?? Number.MAX_SAFE_INTEGER;
-		return pa !== pb ? pa - pb : b.createdAt - a.createdAt;
+		return pa !== pb ? pa - pb : a.createdAt - b.createdAt;
 	});
 }
 
-function ActionsSideTab({
-	paper,
-	currentPage,
-	numPages,
-	onAskPrompt,
-}: Pick<LiteratureSidePaneProps, "paper" | "currentPage" | "numPages" | "onAskPrompt">) {
+function NotesTab(props: LiteratureSidePaneProps) {
 	const t = useT();
-	const actions = [
-		t("literature.side.actionDesign"),
-		t("literature.side.actionMethods"),
-		t("literature.side.actionCritique"),
-	];
+	const listRef = useRef<HTMLDivElement>(null);
+	useTrailFocus(listRef, props.tab === "notes" ? props.focus : null);
+	const seqById = new Map(props.trail.map((entry) => [entry.id, entry.seq]));
+	const ordered = orderNotes(props.notes, props.trailOrder);
+	const nextOrder: TrailOrder = props.trailOrder === "reading" ? "page" : "reading";
 	return (
-		<div className="v2-lit-side" data-testid="lit-side-actions">
-			{!paper ? (
-				<p className="v2-lit-side-empty">{t("literature.side.noDocHint")}</p>
-			) : (
-				<>
-					<dl className="v2-lit-meta-list">
-						<div className="v2-lit-meta-row">
-							<dt>{t("literature.side.metaPath")}</dt>
-							<dd title={paper.path}>{paper.path}</dd>
-						</div>
-						{numPages !== null && (
-							<div className="v2-lit-meta-row">
-								<dt>{t("literature.side.metaPages")}</dt>
-								<dd className="v2-lit-mono">{numPages}</dd>
-							</div>
-						)}
-						<div className="v2-lit-meta-row">
-							<dt>{t("literature.side.metaCurrent")}</dt>
-							<dd className="v2-lit-mono">{paper.ext === "PDF" ? `p.${currentPage}` : "MD"}</dd>
-						</div>
-					</dl>
-					<div className="v2-lit-side-group">
-						<h3 className="v2-lit-side-heading">{t("literature.side.actionsHeading")}</h3>
-						<div className="v2-lit-action-list">
-							{actions.map((prompt) => (
-								<button
-									key={prompt}
-									type="button"
-									className="v2-lit-action-btn"
-									onClick={() => onAskPrompt(prompt)}
-								>
-									{prompt}
-								</button>
-							))}
-						</div>
-					</div>
-				</>
-			)}
-		</div>
-	);
-}
-
-function PinnedNoteCard({
-	note,
-	onJumpPage,
-	onRemoveNote,
-	onSaveNoteMemory,
-}: {
-	note: PinnedTranslationNote;
-	onJumpPage: (page: number) => void;
-	onRemoveNote: (id: string) => void;
-	onSaveNoteMemory: (note: PinnedTranslationNote) => void;
-}) {
-	const t = useT();
-	const pageNum = parsePageNum(note.pageOrRange);
-	return (
-		<article className="v2-lit-note-card" data-testid="lit-pinned-note">
-			<div className="v2-lit-note-head">
-				{pageNum !== null ? (
-					<button
-						type="button"
-						className="v2-lit-note-page"
-						title={t("literature.side.jumpPage", { page: note.pageOrRange })}
-						onClick={() => onJumpPage(pageNum)}
-					>
-						{note.pageOrRange}
-					</button>
-				) : (
-					<span className="v2-lit-note-page">{note.pageOrRange}</span>
-				)}
-				<span className="v2-lit-note-model">{note.modelUsed.split("/").pop() ?? note.modelUsed}</span>
-				<button
-					type="button"
-					className="v2-lit-note-del"
-					aria-label={t("literature.side.removeNote")}
-					onClick={() => onRemoveNote(note.id)}
-				>
-					×
-				</button>
-			</div>
-			<blockquote className="v2-lit-note-src">{note.sourceText}</blockquote>
-			<p className="v2-lit-note-tr">{note.translation}</p>
-			{note.terms.length > 0 && (
-				<div className="v2-lit-note-terms">
-					{note.terms.map((item) => (
-						<span key={`${item.term}:${item.meaning}`} className="v2-lit-term-chip is-compact">
-							<strong>{item.term}</strong>
-							<span>{item.meaning}</span>
-						</span>
-					))}
-				</div>
-			)}
-			<div className="v2-lit-note-foot">
-				<button type="button" className="v2-lit-link-btn" onClick={() => onSaveNoteMemory(note)}>
-					{t("literature.popover.saveMemory")}
-				</button>
-			</div>
-		</article>
-	);
-}
-
-function HighlightsSection({
-	highlights,
-	onJumpPage,
-	onRemoveHighlight,
-	onSaveHighlightMemory,
-}: Pick<
-	LiteratureSidePaneProps,
-	"highlights" | "onJumpPage" | "onRemoveHighlight" | "onSaveHighlightMemory"
->) {
-	const t = useT();
-	return (
-		<section className="v2-lit-side-group" aria-label={t("literature.side.highlightsHeading")}>
-			<h3 className="v2-lit-side-heading">
-				{t("literature.side.highlightsHeading")}
-				{highlights.length > 0 && <span className="v2-lit-count">{highlights.length}</span>}
-			</h3>
-			{highlights.length === 0 ? (
-				<p className="v2-lit-side-empty">{t("literature.side.highlightsEmpty")}</p>
-			) : (
-				<div className="v2-lit-hl-list">
-					{highlights.map((item) => {
-						const pageNum = parsePageNum(item.pageOrRange);
-						return (
-							<div key={item.id} className="v2-lit-hl-row">
-								<mark className="v2-lit-hl-text">{item.text}</mark>
-								<div className="v2-lit-hl-meta">
-									{pageNum !== null ? (
-										<button type="button" className="v2-lit-note-page" onClick={() => onJumpPage(pageNum)}>
-											{item.pageOrRange}
-										</button>
-									) : (
-										<span className="v2-lit-note-page">{item.pageOrRange}</span>
-									)}
-									<button
-										type="button"
-										className="v2-lit-link-btn"
-										onClick={() => onSaveHighlightMemory(item)}
-									>
-										{t("memoryPage.v2.reader.saveAsMemory")}
-									</button>
-									<button
-										type="button"
-										className="v2-lit-note-del"
-										aria-label={t("memoryPage.v2.reader.removeHighlight")}
-										onClick={() => onRemoveHighlight(item.id)}
-									>
-										×
-									</button>
-								</div>
-							</div>
-						);
-					})}
-				</div>
-			)}
-		</section>
-	);
-}
-
-export function LiteratureSidePane(props: LiteratureSidePaneProps) {
-	const t = useT();
-	if (props.tab === "dragonfly") {
-		return (
-			<LiteratureDragonflyPane
-				key={props.paper?.path ?? "none"}
-				paper={props.paper}
-				sessionId={props.companionSessionId}
-				sending={props.companionSending}
-				onSendFollowUp={props.onSendFollowUp}
-				onAbort={props.onAbortDragonfly}
-				onOpenInChat={props.onOpenCompanionInChat}
-				onQuickAsk={props.onAskPrompt}
-			/>
-		);
-	}
-	if (props.tab === "actions") return <ActionsSideTab {...props} />;
-	const orderedNotes = sortNotesByPage(props.notes);
-	return (
-		<div className="v2-lit-side" data-testid="lit-side-notes">
+		<div ref={listRef} className="v2-lit-side" data-testid="lit-side-notes">
 			<section className="v2-lit-side-group" aria-label={t("literature.side.notesHeading")}>
 				<h3 className="v2-lit-side-heading">
 					{t("literature.side.notesHeading")}
-					{orderedNotes.length > 0 && <span className="v2-lit-count">{orderedNotes.length}</span>}
+					{ordered.length > 0 && <span className="v2-lit-count">{ordered.length}</span>}
+					<button
+						type="button"
+						className="v2-lit-order-btn"
+						data-testid="lit-trail-order"
+						data-order={props.trailOrder}
+						title={t("literature.trail.orderHint")}
+						onClick={() => props.onTrailOrder(nextOrder)}
+					>
+						{props.trailOrder === "reading"
+							? t("literature.trail.orderReading")
+							: t("literature.trail.orderPage")}
+					</button>
 				</h3>
-				{orderedNotes.length === 0 ? (
+				{ordered.length === 0 ? (
 					<p className="v2-lit-side-empty">{t("literature.side.notesEmpty")}</p>
 				) : (
 					<div className="v2-lit-note-list">
-						{orderedNotes.map((note) => (
-							<PinnedNoteCard
-								key={note.id}
-								note={note}
-								onJumpPage={props.onJumpPage}
-								onRemoveNote={props.onRemoveNote}
-								onSaveNoteMemory={props.onSaveNoteMemory}
-							/>
+						{ordered.map((note) => (
+							<TrailNoteCard key={note.id} note={note} seq={seqById.get(note.id) ?? 0} actions={props} />
 						))}
 					</div>
 				)}
 			</section>
 			<HighlightsSection
 				highlights={props.highlights}
-				onJumpPage={props.onJumpPage}
+				onJumpSource={props.onJumpSource}
 				onRemoveHighlight={props.onRemoveHighlight}
 				onSaveHighlightMemory={props.onSaveHighlightMemory}
 			/>
+		</div>
+	);
+}
+
+/** 右栏：顶部常驻目录导览 + 「阅读记录 / 蜻蜓伴读」双页签内容。 */
+export function LiteratureSidePane(props: LiteratureSidePaneProps) {
+	return (
+		<div className="v2-lit-side-stack">
+			{props.paper && (
+				<LiteratureOutlineBox
+					trail={props.trail}
+					sections={props.sections}
+					isPdf={props.paper.ext === "PDF"}
+					numPages={props.numPages}
+					currentPage={props.currentPage}
+					onFocusEntry={props.onFocusEntry}
+					onJumpSource={props.onJumpSource}
+					onJumpSection={props.onJumpSection}
+					onJumpPage={props.onJumpPage}
+				/>
+			)}
+			{props.tab === "dragonfly" ? (
+				<LiteratureDragonflyPane
+					key={props.paper?.path ?? "none"}
+					paper={props.paper}
+					sessionId={props.companionSessionId}
+					sending={props.companionSending}
+					anchors={props.anchors}
+					trail={props.trail}
+					focus={props.focus}
+					onJumpSource={props.onJumpSource}
+					onSendFollowUp={props.onSendFollowUp}
+					onAbort={props.onAbortDragonfly}
+					onOpenInChat={props.onOpenCompanionInChat}
+					onQuickAsk={props.onAskPrompt}
+				/>
+			) : (
+				<NotesTab {...props} />
+			)}
 		</div>
 	);
 }

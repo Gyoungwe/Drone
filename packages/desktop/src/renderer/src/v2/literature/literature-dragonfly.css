@@ -35,12 +35,6 @@
 	overscroll-behavior: contain;
 }
 
-.v2-lit-df-empty {
-	display: flex;
-	flex-direction: column;
-	gap: var(--space-3);
-}
-
 .v2-lit-df-msg {
 	display: flex;
 	flex-direction: column;
