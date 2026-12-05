@@ -14,7 +14,7 @@ import {
 	ProjectsIcon,
 	PuzzleIcon,
 } from "../icons";
-import { ScheduleNavItem } from "./MemoryNavItem";
+import { MobileLinkNavItem, ScheduleNavItem } from "./MemoryNavItem";
 
 type PrimaryNavKey = "newTask" | "projects" | "bots" | "knowledge" | "skills" | "hosts";
 const SKILLS_SETTINGS_CATEGORIES: ReadonlySet<string> = new Set(["skills", "mcp", "zotero", "extensions"]);
@@ -141,6 +141,7 @@ export function WorkbenchNav({
 					);
 				})}
 				<ScheduleNavItem />
+				<MobileLinkNavItem />
 			</nav>
 			{!collapsed && sessions}
 			<div className="workbench-nav-footer">

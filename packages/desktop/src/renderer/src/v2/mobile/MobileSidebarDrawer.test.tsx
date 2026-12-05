@@ -1,0 +1,102 @@
+// @vitest-environment jsdom
+import type { SessionMeta } from "@drone/shared";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useI18nStore } from "../../i18n";
+import { useItemsStore } from "../../stores/items";
+import { useProjectsStore } from "../../stores/projects";
+import { useSessionsStore } from "../../stores/sessions";
+import { useSettingsStore } from "../../stores/settings";
+import { useUiStore } from "../../stores/ui";
+import { useMobileLinkPrefs } from "../settings/mobile-link-prefs";
+import { MobileSidebarDrawer } from "./MobileSidebarDrawer";
+import { MobileTopBar } from "./MobileTopBar";
+import { useMobileNavStore } from "./use-mobile-layout";
+
+vi.stubGlobal("React", React);
+
+const sampleSession: SessionMeta = {
+	sessionId: "sess-hcc-1",
+	name: "GSE214092 批次校正与 DESeq2 差异分析",
+	cwd: "/tmp/projects/肝癌免疫微环境",
+	sessionFile: "/tmp/sessions/sess-hcc-1.jsonl",
+	createdAt: Date.parse("2026-12-05T08:00:00.000Z"),
+	modifiedAt: Date.parse("2026-12-05T09:00:00.000Z"),
+	messageCount: 4,
+	active: false,
+	botId: "main",
+};
+
+beforeEach(() => {
+	useI18nStore.setState({ language: "zh" });
+	useMobileLinkPrefs.setState({ enabled: true, accessMode: "collaborate" });
+	useMobileNavStore.setState({
+		tab: "chat",
+		hubSection: "projects",
+		drawerOpen: false,
+		forcedPreview: false,
+	});
+	useUiStore.setState({ view: "chat" });
+	useSettingsStore.setState({ open: false });
+	useItemsStore.setState({ needsYouCount: 2 });
+	useSessionsStore.setState({
+		activeSessionId: "sess-other",
+		cwd: "/tmp/projects/肝癌免疫微环境",
+		sessions: [sampleSession],
+	});
+	useProjectsStore.setState({
+		loaded: true,
+		addedProjects: ["/tmp/projects/肝癌免疫微环境"],
+		allSessions: [sampleSession],
+		selectedCwd: "/tmp/projects/肝癌免疫微环境",
+	});
+});
+
+afterEach(() => {
+	cleanup();
+});
+
+describe("MobileSidebarDrawer", () => {
+	it("opens from MobileTopBar menu button, switches session and closes automatically", () => {
+		const openSession = vi.fn().mockResolvedValue(undefined);
+		useProjectsStore.setState({ openSession });
+		render(
+			<>
+				<MobileTopBar />
+				<MobileSidebarDrawer />
+			</>,
+		);
+
+		expect(screen.queryByTestId("v2-mobile-drawer")).toBeNull();
+		fireEvent.click(screen.getByTestId("v2-mobile-menu-btn"));
+		expect(screen.getByTestId("v2-mobile-drawer")).toBeTruthy();
+
+		const sessionBtn = screen.getByTestId("v2-m-drawer-session-sess-hcc-1");
+		fireEvent.click(sessionBtn);
+
+		expect(openSession).toHaveBeenCalledWith(sampleSession);
+		expect(useUiStore.getState().view).toBe("chat");
+		expect(useMobileNavStore.getState().drawerOpen).toBe(false);
+		expect(screen.queryByTestId("v2-mobile-drawer")).toBeNull();
+	});
+
+	it("navigates to workbench entries and closes on Escape", () => {
+		render(
+			<>
+				<MobileTopBar />
+				<MobileSidebarDrawer />
+			</>,
+		);
+
+		fireEvent.click(screen.getByTestId("v2-mobile-menu-btn"));
+		fireEvent.click(screen.getByTestId("v2-m-drawer-nav-mobile"));
+		expect(useUiStore.getState().view).toBe("mobile");
+		expect(useMobileNavStore.getState().drawerOpen).toBe(false);
+
+		fireEvent.click(screen.getByTestId("v2-mobile-menu-btn"));
+		expect(screen.getByTestId("v2-mobile-drawer")).toBeTruthy();
+		fireEvent.keyDown(document, { key: "Escape" });
+		expect(useMobileNavStore.getState().drawerOpen).toBe(false);
+	});
+});

@@ -1,6 +1,6 @@
 import type { SettingsCategory } from "../../stores/settings";
 
-/** V2 设置三类：外观 / 模型提供商 / 关于 */
+/** V2 设置三类：外观 / 模型提供商 / 关于（手机互联已升格为左侧栏一级整页入口） */
 export type V2SettingsTab = "appearance" | "providers" | "about";
 export const V2_SETTINGS_TABS: readonly V2SettingsTab[] = ["appearance", "providers", "about"];
 

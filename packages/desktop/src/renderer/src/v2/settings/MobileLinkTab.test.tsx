@@ -1,0 +1,133 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import React from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useI18nStore } from "../../i18n";
+import { useSettingsStore } from "../../stores/settings";
+import { useMobileNavStore } from "../mobile/use-mobile-layout";
+import { MobileLinkView } from "./MobileLinkTab";
+import {
+	DEFAULT_MOBILE_LINK_PREFS,
+	generatePairingOtp,
+	MOBILE_LINK_STORAGE_KEY,
+	parseMobileLinkPrefs,
+	useMobileLinkPrefs,
+} from "./mobile-link-prefs";
+
+vi.stubGlobal("React", React);
+
+beforeEach(() => {
+	localStorage.clear();
+	useI18nStore.setState({ language: "zh" });
+	useMobileLinkPrefs.setState(DEFAULT_MOBILE_LINK_PREFS);
+	useMobileNavStore.setState({ forcedPreview: false, tab: "inbox" });
+	useSettingsStore.setState({ open: true, category: "appearance" });
+});
+
+afterEach(() => {
+	cleanup();
+});
+
+describe("mobile-link-prefs", () => {
+	it("validates stored fields and falls back on malformed JSON", () => {
+		expect(parseMobileLinkPrefs(null)).toEqual(DEFAULT_MOBILE_LINK_PREFS);
+		expect(parseMobileLinkPrefs("{broken")).toEqual(DEFAULT_MOBILE_LINK_PREFS);
+		expect(
+			parseMobileLinkPrefs(
+				JSON.stringify({
+					enabled: true,
+					accessMode: "readonly",
+					channels: { lan: false, tailscale: true, cloudflareTunnel: true },
+				}),
+			),
+		).toEqual({
+			enabled: true,
+			accessMode: "readonly",
+			channels: { lan: false, tailscale: true, cloudflareTunnel: true },
+		});
+		expect(
+			parseMobileLinkPrefs(JSON.stringify({ enabled: "yes", accessMode: "admin", channels: "bad" })),
+		).toEqual(DEFAULT_MOBILE_LINK_PREFS);
+	});
+
+	it("blocks prototype pollution payloads and returns isolated default clones", () => {
+		const poisoned = parseMobileLinkPrefs(
+			'{"__proto__":{"polluted":true},"constructor":{"prototype":{"polluted":true}},"enabled":true,"accessMode":"readonly","channels":{"__proto__":{"lan":false},"lan":false}}',
+		);
+		expect(poisoned).toEqual({
+			enabled: true,
+			accessMode: "readonly",
+			channels: { lan: false, tailscale: true, cloudflareTunnel: false },
+		});
+		expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+		expect(Object.hasOwn(poisoned, "polluted")).toBe(false);
+
+		const a = parseMobileLinkPrefs(null);
+		a.channels.lan = false;
+		expect(DEFAULT_MOBILE_LINK_PREFS.channels.lan).toBe(true);
+		expect(parseMobileLinkPrefs(null).channels.lan).toBe(true);
+	});
+
+	it("generates unbiased pairing OTP strictly via CSPRNG rejection sampling", () => {
+		const spy = vi.spyOn(globalThis.crypto, "getRandomValues").mockImplementation((arr) => {
+			const bytes = arr as Uint8Array;
+			// Leading 250..255 must be rejected to avoid modulo bias; next 6 bytes yield 1,2,3,4,5,6.
+			bytes.set([255, 254, 253, 252, 251, 250, 11, 22, 33, 44, 55, 66]);
+			return arr;
+		});
+		try {
+			expect(generatePairingOtp()).toBe("DRN-123-456");
+			expect(spy).toHaveBeenCalledTimes(1);
+		} finally {
+			spy.mockRestore();
+		}
+	});
+});
+
+describe("MobileLinkView", () => {
+	it("persists toggles and access mode changes to localStorage and wires explicit labels", () => {
+		render(<MobileLinkView />);
+
+		expect(screen.getByTestId("v2-mobile-link")).toBeTruthy();
+		expect(screen.getByTestId("v2-settings-mobile")).toBeTruthy();
+		expect(screen.getByTestId("v2-mlink-desktop-only").textContent).toContain("API / OAuth");
+		expect(screen.getByTestId("v2-mlink-devices-empty")).toBeTruthy();
+
+		// Explicit <label htmlFor> association for all 4 switches
+		for (const [text, id] of [
+			["启用手机端网页互联", "v2-mlink-enable"],
+			["局域网直连（Wi-Fi / 热点）", "v2-mlink-lan"],
+			["Tailscale 跨网直连与 iPhone 推送", "v2-mlink-tailscale"],
+			["临时 Cloudflare Tunnel 应急通道", "v2-mlink-cloudflare"],
+		] as const) {
+			const label = screen.getByText(text);
+			expect(label.tagName).toBe("LABEL");
+			expect(label.getAttribute("for")).toBe(id);
+		}
+
+		const enableSwitch = screen.getByRole("switch", { name: "启用手机端网页互联" });
+		fireEvent.click(enableSwitch);
+		expect(useMobileLinkPrefs.getState().enabled).toBe(true);
+
+		fireEvent.click(screen.getByRole("button", { name: "仅观察只读" }));
+		expect(useMobileLinkPrefs.getState().accessMode).toBe("readonly");
+
+		const stored = parseMobileLinkPrefs(localStorage.getItem(MOBILE_LINK_STORAGE_KEY));
+		expect(stored.enabled).toBe(true);
+		expect(stored.accessMode).toBe("readonly");
+	});
+
+	it("regenerates one-time pairing code and toggles mobile preview", () => {
+		render(<MobileLinkView />);
+
+		const otpNode = screen.getByTestId("v2-mlink-otp-code");
+		expect(otpNode.textContent).toMatch(/^DRN-\d{3}-\d{3}$/);
+
+		fireEvent.click(screen.getByTestId("v2-mlink-refresh-otp"));
+		expect(screen.getByTestId("v2-mlink-otp-code").textContent).toMatch(/^DRN-\d{3}-\d{3}$/);
+
+		fireEvent.click(screen.getByTestId("v2-mlink-preview-mobile"));
+		expect(useMobileNavStore.getState().forcedPreview).toBe(true);
+		expect(useSettingsStore.getState().open).toBe(false);
+	});
+});

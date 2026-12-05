@@ -103,6 +103,10 @@ export const zhHome = {
 		answerFailed: "回复失败",
 		emptyTab: "这一分组暂无事项。",
 		deadline: "截止 {time}",
+		expandText: "展开全文",
+		collapseText: "收起",
+		showMoreItems: "展开其余 {count} 项",
+		showLessItems: "收起列表",
 		status: {
 			in_progress: "进行中",
 			waiting: "等待中",

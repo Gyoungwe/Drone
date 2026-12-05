@@ -115,7 +115,15 @@ export function DialogLayer() {
 	const close = useContextMenuStore((s) => s.close);
 	return (
 		<>
-			{menu && <ContextMenuView x={menu.x} y={menu.y} groups={menu.groups} onClose={close} />}
+			{menu && (
+				<ContextMenuView
+					x={menu.x}
+					y={menu.y}
+					anchorTop={menu.anchorTop}
+					groups={menu.groups}
+					onClose={close}
+				/>
+			)}
 			<PromptHost />
 			<ConfirmHost />
 		</>

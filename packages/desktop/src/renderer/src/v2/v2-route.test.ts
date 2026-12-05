@@ -17,6 +17,8 @@ describe("resolveV2Route", () => {
 		expect(resolveV2Route("memory", true)).toEqual({ kind: "knowledge", layer: "memory" });
 		expect(resolveV2Route("hosts", true)).toEqual({ kind: "hosts" });
 		expect(resolveV2Route("schedule", true)).toEqual({ kind: "schedule" });
+		expect(resolveV2Route("mobile", true)).toEqual({ kind: "mobile" });
+		expect(resolveV2Route("mobile", false)).toEqual({ kind: "mobile" });
 		expect(resolveV2Route("projects", true)).toEqual({ kind: "projects" });
 		expect(resolveV2Route("projects", false)).toEqual({ kind: "projects" });
 	});

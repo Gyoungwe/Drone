@@ -81,6 +81,8 @@
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
+	min-inline-size: 0;
+	overflow-wrap: break-word;
 }
 
 .v2-item-card.is-needs-you {
@@ -120,6 +122,7 @@
 	font-size: 13px;
 	font-weight: 600;
 	color: var(--color-ink);
+	overflow-wrap: break-word;
 }
 
 .v2-item-badge {
@@ -136,6 +139,7 @@
 	color: var(--color-warn);
 }
 
+.v2-item-desc,
 .v2-item-done-means,
 .v2-item-wait-line {
 	margin: 0;
@@ -171,20 +175,39 @@
 	gap: 6px;
 }
 
+.v2-item-options.is-stacked {
+	flex-direction: column;
+	align-items: stretch;
+}
+
 .v2-item-opt {
 	display: inline-flex;
 	align-items: center;
 	gap: 6px;
-	padding: 5px 10px;
+	max-inline-size: 100%;
+	min-inline-size: 0;
+	padding: 6px 10px;
 	border-radius: 8px;
 	border: 1px solid var(--color-border);
 	background: var(--color-surface);
 	color: var(--color-ink);
 	font-size: 12px;
+	line-height: 1.45;
+	white-space: normal;
+	text-align: start;
 	cursor: pointer;
 	transition:
 		background 120ms ease,
 		border-color 120ms ease;
+}
+
+.v2-item-options.is-stacked .v2-item-opt {
+	justify-content: space-between;
+}
+
+.v2-item-opt-text {
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
 }
 
 .v2-item-opt:hover:not(:disabled) {
@@ -199,6 +222,7 @@
 }
 
 .v2-item-rec-tag {
+	flex-shrink: 0;
 	font-size: 10px;
 	padding: 0 5px;
 	border-radius: 999px;
@@ -265,4 +289,73 @@
 
 .v2-item-mono {
 	font-family: var(--font-mono);
+}
+
+/* 长段文本 2 行折叠与展开按钮（桌面与手机共用） */
+.v2-clamp-wrap {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 2px;
+	min-inline-size: 0;
+}
+
+.v2-clamp-text {
+	max-inline-size: 100%;
+	overflow-wrap: anywhere;
+}
+
+.v2-clamp-text:not(.is-expanded) {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+}
+
+.v2-clamp-toggle {
+	display: inline-flex;
+	align-items: center;
+	min-block-size: 24px;
+	padding: 0 2px;
+	border: 0;
+	background: transparent;
+	color: var(--color-ink-dim);
+	font: inherit;
+	font-size: 11.5px;
+	font-weight: 500;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	cursor: pointer;
+}
+
+.v2-clamp-toggle:hover {
+	color: var(--color-ink);
+}
+
+.v2-clamp-toggle.is-mobile {
+	min-block-size: 36px;
+	padding: 4px 2px;
+	font-size: 12.5px;
+}
+
+.v2-items-more-btn {
+	align-self: stretch;
+	min-block-size: 34px;
+	padding: 6px 12px;
+	border: 1px dashed var(--color-border-strong);
+	border-radius: 9px;
+	background: transparent;
+	color: var(--color-ink-2);
+	font: inherit;
+	font-size: 12px;
+	font-weight: 500;
+	cursor: pointer;
+	transition:
+		background 120ms ease,
+		color 120ms ease;
+}
+
+.v2-items-more-btn:hover {
+	background: var(--color-hover);
+	color: var(--color-ink);
 }

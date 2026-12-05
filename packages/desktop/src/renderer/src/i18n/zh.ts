@@ -10,6 +10,7 @@ import { zhHandoffs } from "./sections/handoffs.zh";
 import { zhHome } from "./sections/home.zh";
 import { zhMemoryPage } from "./sections/memory-page.zh";
 import { zhMessage } from "./sections/message.zh";
+import { zhMobileV2 } from "./sections/mobile-v2.zh";
 import { zhPanel } from "./sections/panel.zh";
 import { zhResource } from "./sections/resource.zh";
 import { zhSchedule } from "./sections/schedule.zh";
@@ -108,6 +109,7 @@ export const zh = {
 	schedule: zhSchedule,
 	catchUp: zhCatchUp,
 	memoryPage: zhMemoryPage,
+	mobileV2: zhMobileV2,
 
 	skillsConnections: zhSkillsConnections,
 	researchBrowser: {
