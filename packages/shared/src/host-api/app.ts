@@ -53,6 +53,14 @@ export interface ImportedAttachment {
 	bytes: number;
 }
 
+/** pi-knowledge 与 pi-research 引导配置（写入 ~/.pi/agent/settings.json） */
+export interface KnowledgeVaultConfig {
+	vault: string | null;
+	enabled: boolean;
+	contactEmail?: string | null;
+	suggestedEmail?: string | null;
+}
+
 const AppInfoSchema = Type.Object(
 	{
 		name: Type.String(),
@@ -88,6 +96,15 @@ const ImportedAttachmentSchema = Type.Object(
 	{ additionalProperties: false },
 );
 const NullableString = Type.Union([Type.String(), Type.Null()]);
+const KnowledgeVaultConfigSchema = Type.Object(
+	{
+		vault: NullableString,
+		enabled: Type.Boolean(),
+		contactEmail: Type.Optional(NullableString),
+		suggestedEmail: Type.Optional(NullableString),
+	},
+	{ additionalProperties: false },
+);
 
 export const AppContract = defineDomain("app", {
 	methods: {
@@ -219,6 +236,14 @@ export const AppContract = defineDomain("app", {
 		},
 		pickDirectory: { args: Type.Tuple([]), result: NullableString },
 		formalKnowledgeVault: { args: Type.Tuple([]), result: NullableString },
+		getKnowledgeVaultConfig: {
+			args: Type.Tuple([]),
+			result: Type.Unsafe<KnowledgeVaultConfig>(KnowledgeVaultConfigSchema),
+		},
+		saveKnowledgeVaultConfig: {
+			args: Type.Tuple([Type.Unsafe<KnowledgeVaultConfig>(KnowledgeVaultConfigSchema)]),
+			result: Type.Unsafe<KnowledgeVaultConfig>(KnowledgeVaultConfigSchema),
+		},
 	},
 	events: {
 		updateEvent: Type.Unsafe<UpdateState>({ type: "object" }),
@@ -273,6 +298,10 @@ export interface AppApi {
 	pickDirectory(): Promise<string | null>;
 	/** 开发版隔离配置时返回正式版知识库 Vault；正式版或无关联返回 null */
 	formalKnowledgeVault(): Promise<string | null>;
+	/** 读取 ~/.pi/agent/settings.json 中的 pi-knowledge 配置 */
+	getKnowledgeVaultConfig(): Promise<KnowledgeVaultConfig>;
+	/** 原子写入 ~/.pi/agent/settings.json 中的 pi-knowledge 配置（支持显式暂不启用） */
+	saveKnowledgeVaultConfig(config: KnowledgeVaultConfig): Promise<KnowledgeVaultConfig>;
 	/** 用系统浏览器打开链接 */
 	openExternal(url: string): Promise<void>;
 	/** 读取应用信息（版本/运行时/仓库地址） */

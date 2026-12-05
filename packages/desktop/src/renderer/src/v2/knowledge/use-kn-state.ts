@@ -1,7 +1,15 @@
 import { useCallback, useMemo, useState } from "react";
 import { neighborSet } from "./geometry";
-import { filterDocs, filterNodes } from "./kn-mutations";
-import type { CognitiveLayer, KbCategory, KbData, KbDocument, WikiNode, WikiSubView } from "./types";
+import { filterDocs, filterNodes, focusGraphNodes } from "./kn-mutations";
+import type {
+	CognitiveLayer,
+	KbCategory,
+	KbData,
+	KbDocument,
+	WikiFilter,
+	WikiNode,
+	WikiSubView,
+} from "./types";
 import { EMPTY_DATA } from "./vault-data";
 
 /** 页面导航与选择状态（一个对象，`patch` 合并更新）。 */
@@ -9,6 +17,9 @@ export interface NavState {
 	layer: CognitiveLayer;
 	subView: WikiSubView;
 	kbCat: KbCategory;
+	wikiCat: WikiFilter;
+	wikiTag: string;
+	wikiExpandAll: boolean;
 	query: string;
 	selectedWikiId: string;
 	hoveredWikiId: string | null;
@@ -16,6 +27,7 @@ export interface NavState {
 	readingDocId: string | null;
 	highlight: boolean;
 	comfort: boolean;
+	readerZoom: number;
 	linkMode: boolean;
 	physicsOn: boolean;
 	streaming: boolean;
@@ -28,6 +40,9 @@ function initialNav(layer: CognitiveLayer): NavState {
 		layer,
 		subView: "graph",
 		kbCat: "all",
+		wikiCat: "concept",
+		wikiTag: "",
+		wikiExpandAll: false,
 		query: "",
 		selectedWikiId: "",
 		hoveredWikiId: null,
@@ -35,6 +50,7 @@ function initialNav(layer: CognitiveLayer): NavState {
 		readingDocId: null,
 		highlight: true,
 		comfort: false,
+		readerZoom: 100,
 		linkMode: false,
 		physicsOn: true,
 		streaming: false,
@@ -54,7 +70,12 @@ export function useKnState(initialLayer: CognitiveLayer) {
 /** 由数据与导航推出的列表与当前检视对象。 */
 export interface KnDerived {
 	docs: KbDocument[];
+	/** 图谱当前渲染的节点（大图时自动聚焦 Hub + 1-hop 邻域，可展开全部）。 */
 	nodes: WikiNode[];
+	/** 分类与标签筛选后的完整 Wiki 节点列表（供目录视图与计数用）。 */
+	filteredNodes: WikiNode[];
+	/** 图谱聚焦模式下被折叠隐藏的节点数。 */
+	hiddenGraphCount: number;
 	visibleIds: Set<string>;
 	focusId: string;
 	neighbors: Set<string>;
@@ -69,18 +90,27 @@ const byId = <T extends { id: string }>(list: readonly T[], id: string | null) =
 export function useKnDerived(data: KbData, nav: NavState): KnDerived {
 	const q = nav.query.trim().toLowerCase();
 	const docs = useMemo(() => filterDocs(data.docs, nav.kbCat, q), [data.docs, nav.kbCat, q]);
-	const nodes = useMemo(() => filterNodes(data.nodes, q), [data.nodes, q]);
+	const filteredNodes = useMemo(
+		() => filterNodes(data.nodes, q, nav.wikiCat, nav.wikiTag),
+		[data.nodes, q, nav.wikiCat, nav.wikiTag],
+	);
+	const nodes = useMemo(
+		() => focusGraphNodes(filteredNodes, data.edges, nav.selectedWikiId, nav.wikiExpandAll),
+		[filteredNodes, data.edges, nav.selectedWikiId, nav.wikiExpandAll],
+	);
 	const visibleIds = useMemo(() => new Set(nodes.map((n) => n.id)), [nodes]);
 	const focusId = nav.hoveredWikiId ?? nav.selectedWikiId;
 	const neighbors = useMemo(() => neighborSet(data.edges, focusId), [data.edges, focusId]);
 	return {
 		docs,
 		nodes,
+		filteredNodes,
+		hiddenGraphCount: Math.max(0, filteredNodes.length - nodes.length),
 		visibleIds,
 		focusId,
 		neighbors,
 		inspectedDoc: byId(data.docs, nav.selectedDocId),
-		inspectedWiki: byId(data.nodes, nav.selectedWikiId) ?? data.nodes[0] ?? null,
+		inspectedWiki: byId(data.nodes, nav.selectedWikiId) ?? filteredNodes[0] ?? data.nodes[0] ?? null,
 		readingDoc: byId(data.docs, nav.readingDocId),
 	};
 }

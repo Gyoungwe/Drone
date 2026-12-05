@@ -40,6 +40,7 @@ vi.mock("../components/session/TrustDialog", () => ({
 vi.mock("../components/chat/InlineAskCard", () => ({ InlineAskCard: () => null }));
 vi.mock("../components/tasks/ExampleTaskDialog", () => ({ ExampleTaskDialog: () => null }));
 vi.mock("./settings/SettingsSheet", () => ({ SettingsSheet: () => null }));
+vi.mock("./onboarding/OnboardingModal", () => ({ OnboardingModal: () => null }));
 vi.mock("./conversation/host-prompt", () => ({ useHostPromptBridge: () => undefined }));
 vi.mock("./blocks/ConversationBlock", () => ({
 	ConversationBlock: () => <div data-testid="conversation" />,
@@ -95,6 +96,7 @@ describe("AppV2 home block", () => {
 		render(<AppV2 />);
 
 		expect(screen.getByTestId("permission-card")).toBeTruthy();
+		expect(screen.getByTestId("v2-confirm-dock").dataset.floating).toBe("true");
 		expect(screen.getByTestId("ask-dialog")).toBeTruthy();
 		expect(screen.getByTestId("trust-dialog")).toBeTruthy();
 		expect(calls.dock.at(-1)).toBe("s-2");

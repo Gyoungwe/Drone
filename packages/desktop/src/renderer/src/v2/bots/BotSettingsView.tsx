@@ -14,6 +14,7 @@ import "../settings/settings.css";
 import "./bots.css";
 import { BotRail } from "./BotRail";
 import { BasicsSection, MemorySection, PermissionSection, ScheduleSummary, SoulSection } from "./BotSections";
+import { BotSidePane } from "./BotSidePane";
 import { botEditability, createBot, restoreBuiltinBot } from "./bot-actions";
 import { CapabilitySection } from "./CapabilitySection";
 import { CreateBotModal, type NewBotInput } from "./CreateBotModal";
@@ -161,16 +162,23 @@ function DetailPane({ row, cwd }: { row: BotRow; cwd: string | null }) {
 	);
 }
 
+const WIDE_SIDE_BREAKPOINT = 1180;
+
 /**
  * V2 Bot 设置页（负责人设计稿 BotSettingsView，接真实名册与定义文件）：
- * 左栏名册（insect-art 形象），右栏逐项配置，每项修改直接写回定义文件（自带的先复制成你的版本）。
+ * 左栏名册（insect-art 形象），中栏逐项配置（适度放宽），宽屏右栏可收起 Bot 摘要（运行 / 日程 / 记忆）。
  */
 export function BotSettingsView() {
+	const t = useT();
 	const cwd = useSessionsStore((s) => s.cwd);
 	const rows = useBotsStore((s) => s.rows);
 	const selectedKey = useBotsStore((s) => s.selectedKey);
 	const [creating, setCreating] = useState(false);
 	const [busy, setBusy] = useState(false);
+	const [sideOpen, setSideOpen] = useState(
+		() =>
+			typeof window === "undefined" || window.innerWidth === 0 || window.innerWidth >= WIDE_SIDE_BREAKPOINT,
+	);
 	useEffect(() => {
 		void useBotsStore.getState().load(cwd);
 	}, [cwd]);
@@ -188,7 +196,13 @@ export function BotSettingsView() {
 		}
 	};
 	return (
-		<WorkbenchShell>
+		<WorkbenchShell
+			side={row ? <BotSidePane key={row.key} row={row} cwd={cwd} /> : undefined}
+			sideHeader={<span className="v2-side-pane-title">{t("bots.v2.side.title")}</span>}
+			sideLabel={t("bots.v2.side.title")}
+			sideOpen={sideOpen}
+			onSideOpenChange={setSideOpen}
+		>
 			<div className="v2-bot-view" data-testid="v2-bot-settings">
 				<BotRail
 					rows={rows}

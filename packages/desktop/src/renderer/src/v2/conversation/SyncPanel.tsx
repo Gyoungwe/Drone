@@ -7,10 +7,11 @@ import { useUiStore } from "../../stores/ui";
 import { ChainTrajectorySection } from "./ChainTrajectorySection";
 import { ContextView } from "./ContextView";
 import { extractChainNodesFromRuns } from "./chain-trajectory";
-import { ProgressList } from "./PaneProgress";
+import { ProgressList, TodoChecklist } from "./PaneProgress";
 import { Fold, FoldersTree } from "./PaneSections";
 import { outputFolders } from "./pane-model";
 import type { ProcessStep, RunModel, StepKind } from "./process-model";
+import { runHeadline } from "./step-text";
 import { usePaneContext } from "./use-pane-context";
 import "./sync-panel.css";
 
@@ -84,6 +85,71 @@ function useSessionChainNodes(run: RunModel | null) {
 	}, [transcript.messages, transcript.streaming, run?.chain]);
 }
 
+function keyedEvents(events: readonly string[]): Array<{ key: string; text: string }> {
+	const seen = new Map<string, number>();
+	return events.map((text) => {
+		const count = seen.get(text) ?? 0;
+		seen.set(text, count + 1);
+		return { key: `${text}#${count}`, text };
+	});
+}
+
+function TaskSummaryCard({
+	run,
+	ctx,
+	turnArtifacts,
+	showDeliverables,
+}: {
+	run: RunModel | null;
+	ctx: ReturnType<typeof usePaneContext>;
+	turnArtifacts: readonly DeliveredFile[];
+	showDeliverables: boolean;
+}) {
+	const t = useT();
+	const state = run?.state ?? "done";
+	const pct = Math.round((run?.progress ?? (ctx.todos.length ? 0 : 1)) * 100);
+	const doneTodos = ctx.todos.filter((item) => item.status === "completed").length;
+	const title = run ? runHeadline(run, t) : t("message.v2.panel.taskCardTitle");
+	const summaryCount = ctx.todos.length
+		? t("message.v2.panel.taskChecklistCount", { done: doneTodos, total: ctx.todos.length })
+		: run?.steps.length
+			? t("message.v2.panel.taskStepsCount", { done: run.doneCount, total: run.steps.length })
+			: t("message.v2.panel.noSteps");
+	return (
+		<section className={`v2-task-card is-${state}`} data-testid="v2-task-summary">
+			<div className="v2-task-head">
+				<span className="v2-task-title" title={title}>
+					{title}
+				</span>
+				<span className={`v2-task-pill is-${state}`}>{t(`message.v2.state.${state}`)}</span>
+			</div>
+			<div className="v2-task-bar" aria-hidden="true">
+				<div className={`v2-task-bar-fill is-${state}`} style={{ width: `${pct}%` }} />
+			</div>
+			<div className="v2-task-meta">
+				<span>{summaryCount}</span>
+				<span className="tabular-nums">{pct}%</span>
+			</div>
+			{ctx.todos.length > 0 && (
+				<div className="v2-task-checklist">
+					<TodoChecklist todos={ctx.todos} />
+				</div>
+			)}
+			{showDeliverables && (
+				<div className="v2-task-deliverables" data-testid="v2-pane-artifacts">
+					<div className="v2-task-subhead">
+						<span>{t("message.v2.deliverables.title")}</span>
+						<span className="v2-art-count">
+							{t("message.v2.deliverables.count", { count: turnArtifacts.length })}
+						</span>
+					</div>
+					<TraceArtifacts files={turnArtifacts} cwd={ctx.cwd} />
+				</div>
+			)}
+		</section>
+	);
+}
+
 function TraceFolds(props: {
 	run: RunModel | null;
 	focused: string | null;
@@ -97,20 +163,16 @@ function TraceFolds(props: {
 	chainNodes: ReturnType<typeof useSessionChainNodes>;
 }) {
 	const t = useT();
-	const { ctx, chainNodes, view, turnArtifacts } = props;
+	const { ctx, chainNodes, view, turnArtifacts, run } = props;
+	const stepCount = run?.steps.length ?? 0;
 	return (
 		<>
-			<Fold title={t("message.v2.panel.progress")} tool={props.follow} testId="v2-pane-progress">
-				<ProgressList
-					todos={ctx.todos}
-					run={props.run}
-					focused={props.focused}
-					onToggleStep={props.onToggleStep}
-					renderers={props.renderers}
-					itemRef={props.itemRef}
-					empty={t("message.v2.panel.noSteps")}
-				/>
-			</Fold>
+			<TaskSummaryCard
+				run={run}
+				ctx={ctx}
+				turnArtifacts={turnArtifacts}
+				showDeliverables={view === "trace" || turnArtifacts.length > 0}
+			/>
 			{chainNodes.length > 0 && (
 				<Fold
 					title={t("message.v2.panel.chainTitle")}
@@ -120,6 +182,28 @@ function TraceFolds(props: {
 					<ChainTrajectorySection nodes={chainNodes} />
 				</Fold>
 			)}
+			<Fold
+				title={t("message.v2.panel.progress")}
+				tool={
+					<span className="v2-fold-tools">
+						{stepCount > 0 && <span className="v2-art-count">{stepCount}</span>}
+						{props.follow}
+					</span>
+				}
+				testId="v2-pane-progress"
+				defaultOpen={ctx.todos.length === 0 || props.focused !== null}
+			>
+				<ProgressList
+					todos={ctx.todos}
+					run={props.run}
+					focused={props.focused}
+					onToggleStep={props.onToggleStep}
+					renderers={props.renderers}
+					itemRef={props.itemRef}
+					empty={t("message.v2.panel.noSteps")}
+					hideTodos
+				/>
+			</Fold>
 			{ctx.filteredEvents.length > 0 && (
 				<Fold
 					title={t("message.v2.panel.filteredEvents")}
@@ -129,26 +213,13 @@ function TraceFolds(props: {
 						</span>
 					}
 					testId="v2-pane-filtered"
+					defaultOpen={false}
 				>
 					<ul className="v2-trace-list">
-						{ctx.filteredEvents.map((ev, idx) => (
-							// biome-ignore lint/suspicious/noArrayIndexKey: filtered event list is append-only
-							<li key={idx}>• {ev}</li>
+						{keyedEvents(ctx.filteredEvents).map((ev) => (
+							<li key={ev.key}>• {ev.text}</li>
 						))}
 					</ul>
-				</Fold>
-			)}
-			{view === "trace" && (
-				<Fold
-					title={t("message.v2.deliverables.title")}
-					tool={
-						<span className="v2-art-count">
-							{t("message.v2.deliverables.count", { count: turnArtifacts.length })}
-						</span>
-					}
-					testId="v2-pane-artifacts"
-				>
-					<TraceArtifacts files={turnArtifacts} cwd={ctx.cwd} />
 				</Fold>
 			)}
 		</>

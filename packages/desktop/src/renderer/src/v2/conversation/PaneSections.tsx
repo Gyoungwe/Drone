@@ -8,8 +8,14 @@ import type { OutputFile, OutputFolder } from "./pane-model";
 const baseName = (path: string) => path.split(/[\\/]/u).filter(Boolean).at(-1) ?? path;
 
 /** 一节：标题 + 折叠箭头（点标题收起 / 展开），右侧可挂小工具；节与节之间一条细线 */
-export function Fold(props: { title: string; tool?: ReactNode; children: ReactNode; testId?: string }) {
-	const [open, setOpen] = useState(true);
+export function Fold(props: {
+	title: string;
+	tool?: ReactNode;
+	children: ReactNode;
+	testId?: string;
+	defaultOpen?: boolean;
+}) {
+	const [open, setOpen] = useState(props.defaultOpen ?? true);
 	return (
 		<section className="v2-fold" data-testid={props.testId}>
 			<div className="v2-fold-head">

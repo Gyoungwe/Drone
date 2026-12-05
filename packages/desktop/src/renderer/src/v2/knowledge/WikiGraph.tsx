@@ -34,6 +34,18 @@ function GraphHud({ view }: { view: KnView }) {
 			<button type="button" className="v2-kn-hud-btn" onClick={actions.addNode}>
 				{t("memoryPage.v2.wiki.addNode")}
 			</button>
+			{(view.derived.hiddenGraphCount > 0 || nav.wikiExpandAll) && (
+				<button
+					type="button"
+					className="v2-kn-hud-btn"
+					data-on={nav.wikiExpandAll || undefined}
+					onClick={() => view.patch((n) => ({ wikiExpandAll: !n.wikiExpandAll }))}
+				>
+					{nav.wikiExpandAll
+						? t("memoryPage.v2.wiki.focusNeighborhood")
+						: t("memoryPage.v2.wiki.expandAll", { count: view.derived.hiddenGraphCount })}
+				</button>
+			)}
 		</div>
 	);
 }

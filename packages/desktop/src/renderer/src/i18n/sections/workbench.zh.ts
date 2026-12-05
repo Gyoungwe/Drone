@@ -27,6 +27,8 @@ export const zhWorkbench = {
 		recentEmpty: "还没有最近会话。",
 		expand: "展开侧栏",
 		collapse: "收起为图标",
+		setupGuide: "初始化引导",
+		primaryGroup: "工作台",
 	},
 	v2Popup: {
 		fromSource: "来自 {source}",

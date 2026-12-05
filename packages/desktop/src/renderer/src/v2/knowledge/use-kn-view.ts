@@ -4,9 +4,12 @@ import { useKnowledgeStore } from "../../stores/knowledge";
 import {
 	antExtract,
 	citePassage,
+	deleteVaultFile,
 	focusWiki,
 	type KnCtx,
+	openInExternalEditor,
 	openReader,
+	saveSelectionMemory,
 	solidifyNode,
 	switchLayer,
 } from "./kn-actions";
@@ -24,9 +27,13 @@ export interface KnActions {
 	switchLayer: (layer: CognitiveLayer) => void;
 	openReader: (docId: string) => void;
 	focusWiki: (wikiId: string, toWiki: boolean) => void;
-	antExtract: (doc: KbDocument | undefined) => void;
-	citePassage: (doc: KbDocument, passage: string) => void;
-	solidifyNode: (node: WikiNode) => void;
+	antExtract: (doc: KbDocument | undefined) => Promise<void>;
+	citePassage: (doc: KbDocument, passage: string, pageOrRange?: string) => Promise<void>;
+	saveSelectionMemory: (doc: KbDocument, selectedText: string, pageOrRange: string) => Promise<void>;
+	solidifyNode: (node: WikiNode) => Promise<void>;
+	openInExternalEditor: (targetPath: string, opts?: { openDefault?: boolean }) => Promise<void>;
+	deleteVaultFile: (targetPath: string, title: string) => Promise<void>;
+	resolveVaultRoot: () => Promise<string | null>;
 	createLink: (sourceId: string, targetId: string) => void;
 	radialFocus: (centerId: string) => void;
 	addNode: () => void;
@@ -56,8 +63,12 @@ function bindActions(ctx: KnCtx): KnActions {
 		openReader: (docId) => openReader(ctx, docId),
 		focusWiki: (wikiId, toWiki) => focusWiki(ctx, wikiId, toWiki),
 		antExtract: (doc) => antExtract(ctx, doc),
-		citePassage: (doc, passage) => citePassage(ctx, doc, passage),
+		citePassage: (doc, passage, pageOrRange) => citePassage(ctx, doc, passage, pageOrRange),
+		saveSelectionMemory: (doc, text, loc) => saveSelectionMemory(ctx, doc, text, loc),
 		solidifyNode: (node) => solidifyNode(ctx, node),
+		openInExternalEditor: (targetPath, opts) => openInExternalEditor(ctx, targetPath, opts),
+		deleteVaultFile: (targetPath, title) => deleteVaultFile(ctx, targetPath, title),
+		resolveVaultRoot: () => ctx.vaultSource.resolveVaultRoot(),
 		createLink: (sourceId, targetId) => createLink(ctx, sourceId, targetId),
 		radialFocus: (centerId) => radialFocus(ctx, centerId),
 		addNode: () => addNode(ctx),
@@ -79,7 +90,19 @@ export function useKnView(initialLayer: CognitiveLayer): KnView {
 		onNodeTap: (id) => patch({ selectedDocId: null, selectedWikiId: id }),
 	});
 	const source = useVaultData(setData);
-	const bound = bindActions({ data, setData, nav, patch, physics, t });
+	const memory = useMemoryLayer();
+	const bound = bindActions({
+		data,
+		setData,
+		nav,
+		patch,
+		physics,
+		t,
+		cwd: memory.cwd,
+		projectMemoryAvailable: memory.project !== null,
+		reloadMemory: memory.page.reload,
+		vaultSource: source,
+	});
 	const actions: KnActions = {
 		...bound,
 		openReader: (docId) => {
@@ -100,6 +123,5 @@ export function useKnView(initialLayer: CognitiveLayer): KnView {
 		patch({ selectedDocId: note, readingDocId: note, layer: "knowledge", linkMode: false });
 		readNote(note);
 	}, [ready, pending, setData, patch, readNote]);
-	const memory = useMemoryLayer();
 	return { data, nav, patch, derived, physics, cam, panning, actions, memory, vault: source.status };
 }

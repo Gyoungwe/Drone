@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useT } from "../../i18n";
-import { markSplashPlayed, shouldPlaySplash, splashMode } from "../../splash";
+import { markSplashPlayed, setSplashActive, shouldPlaySplash, splashMode } from "../../splash";
 import { DroneSplashOverlay, type SplashCopy } from "./DroneSplashOverlay";
 
 const MILESTONE_KEYS = ["search", "analyze", "write", "publish"] as const;
@@ -31,6 +31,10 @@ export function SplashHost({ version }: { version: string }) {
 	const [mode] = useState(() => splashMode(version));
 	const [open, setOpen] = useState(() => shouldPlaySplash());
 	const [skip, setSkip] = useState(false);
+	useLayoutEffect(() => {
+		setSplashActive(open);
+		return () => setSplashActive(false);
+	}, [open]);
 	useEffect(() => {
 		if (!open) return;
 		const onKey = (event: KeyboardEvent) => {

@@ -12,8 +12,35 @@ export interface SidebarPrefs {
 }
 
 const KEY = "drone.v2.sidebar";
+/** V2 左侧栏折叠状态键（迁移自旧键 drone.sidebar.collapsed，避免宽屏默认收起） */
+export const SIDEBAR_COLLAPSE_KEY = "drone.v2.sidebar.collapsed";
+/** 宽屏默认展开断点（px） */
+export const SIDEBAR_WIDE_BREAKPOINT = 1100;
 const SORTS: readonly ProjectSort[] = ["recent", "name", "count"];
 export const DEFAULT_SIDEBAR_PREFS: SidebarPrefs = { sort: "recent", aliases: {}, hidden: {} };
+
+/** 读取 V2 左侧栏初始折叠态：未显式写入时，>=1100px 默认展开，忽略旧键 drone.sidebar.collapsed=1。 */
+export function readInitialSidebarCollapsed(viewportWidth?: number): boolean {
+	try {
+		const saved = typeof localStorage !== "undefined" ? localStorage.getItem(SIDEBAR_COLLAPSE_KEY) : null;
+		if (saved === "1") return true;
+		if (saved === "0") return false;
+	} catch {
+		// 存储不可用：按视口宽度回退
+	}
+	const width = viewportWidth ?? (typeof window !== "undefined" ? window.innerWidth : 0);
+	return width > 0 && width < SIDEBAR_WIDE_BREAKPOINT;
+}
+
+export function writeSidebarCollapsed(collapsed: boolean): void {
+	try {
+		if (typeof localStorage !== "undefined") {
+			localStorage.setItem(SIDEBAR_COLLAPSE_KEY, collapsed ? "1" : "0");
+		}
+	} catch {
+		// 存储不可用：只在本次会话生效
+	}
+}
 
 function stringRecord<V>(value: unknown, keep: (v: unknown) => v is V): Record<string, V> {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return {};

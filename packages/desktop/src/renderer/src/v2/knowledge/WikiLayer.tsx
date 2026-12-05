@@ -1,9 +1,10 @@
 import { useT } from "../../i18n";
 import type { WikiSubView } from "./types";
 import type { KnView } from "./use-kn-view";
+import { WikiFilterBar, WikiGroupedDirectory } from "./WikiCategorySidebar";
 import { WikiGraph } from "./WikiGraph";
 
-/** Wiki 网络层：图例 + 交互图谱 / 词条目录切换，下接图谱或目录。 */
+/** Wiki 网络层：图例 + 交互图谱 / 可折叠分类目录切换 + 多维分类标签筛选。 */
 
 const LEGEND = [
 	{ key: "hub", dot: "hub" },
@@ -44,35 +45,12 @@ function WikiTopbar({ view }: { view: KnView }) {
 	);
 }
 
-function WikiIndex({ view }: { view: KnView }) {
-	const t = useT();
-	return (
-		<div className="v2-kn-index">
-			{view.derived.nodes.map((n) => (
-				<div key={n.id} className="v2-kn-index-row">
-					<div className="v2-kn-index-text">
-						<div className="v2-kn-row">
-							<span className="v2-kn-index-slug">[[{n.slug}]]</span>
-							<span className="v2-kn-tag">{n.kind}</span>
-							{n.tier === "hub" && <span className="v2-kn-tag">{t("memoryPage.v2.wiki.hubTag")}</span>}
-							{n.solidified && <span className="v2-kn-ok-tag">{t("memoryPage.v2.wiki.solidTag")}</span>}
-						</div>
-						<p>{n.summary}</p>
-					</div>
-					<button type="button" className="v2-cap-btn" onClick={() => view.actions.focusWiki(n.id, false)}>
-						{t("memoryPage.v2.wiki.viewLinks")}
-					</button>
-				</div>
-			))}
-		</div>
-	);
-}
-
 export function WikiLayer({ view }: { view: KnView }) {
 	return (
 		<div className="v2-kn-wiki">
 			<WikiTopbar view={view} />
-			{view.nav.subView === "graph" ? <WikiGraph view={view} /> : <WikiIndex view={view} />}
+			<WikiFilterBar view={view} />
+			{view.nav.subView === "graph" ? <WikiGraph view={view} /> : <WikiGroupedDirectory view={view} />}
 		</div>
 	);
 }

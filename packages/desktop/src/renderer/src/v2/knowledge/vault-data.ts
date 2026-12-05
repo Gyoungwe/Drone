@@ -5,7 +5,7 @@ import type {
 	VaultOverviewView,
 	VaultRecentView,
 } from "@drone/shared";
-import type { KbData, KbDocument, ReaderSection, WikiEdge, WikiNode } from "./types";
+import type { KbData, KbDocument, KbFileExt, ReaderSection, WikiCategory, WikiEdge, WikiNode } from "./types";
 
 /**
  * pi-knowledge 读话题的视图模型 → 工作台三层数据（纯函数）。知识库 = 最近笔记（按类目合并去重），
@@ -16,15 +16,84 @@ export const EMPTY_DATA: KbData = { docs: [], nodes: [], edges: [], memories: []
 
 const CENTER = { x: 385, y: 230 };
 
+/** 按路径后缀识别资料类型，不再写死 MD。 */
+export function detectFileExt(filePath: string): KbFileExt {
+	const lower = filePath.trim().toLowerCase();
+	if (lower.endsWith(".pdf")) return "PDF";
+	if (lower.endsWith(".h5ad")) return "H5AD";
+	if (lower.endsWith(".csv") || lower.endsWith(".tsv")) return "CSV";
+	return "MD";
+}
+
+function resolveRelativePdf(rawLink: string, notePath: string): string {
+	const cleaned = rawLink
+		.trim()
+		.replace(/^["'<]|["'>]$/g, "")
+		.replace(/#.*$/, "")
+		.split("|")[0]
+		?.trim();
+	if (!cleaned) return "";
+	if (cleaned.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(cleaned)) return cleaned;
+	if (cleaned.includes("/")) return cleaned.replace(/^\.\//, "");
+	const dirIdx = notePath.lastIndexOf("/");
+	return dirIdx > 0 ? `${notePath.slice(0, dirIdx + 1)}${cleaned}` : cleaned;
+}
+
+/** 从笔记 frontmatter 或正文链接中提取关联的本地 PDF 路径。 */
+export function extractLinkedPdf(text: string, notePath: string): string | undefined {
+	if (notePath.toLowerCase().endsWith(".pdf")) return notePath;
+	const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+	if (fmMatch?.[1]) {
+		const fmPdf = /^(?:pdf|attachment|pdf_path|file)\s*:\s*(.+?\.pdf)\s*$/im.exec(fmMatch[1]);
+		if (fmPdf?.[1]) {
+			const resolved = resolveRelativePdf(fmPdf[1], notePath);
+			if (resolved) return resolved;
+		}
+	}
+	const wikiPdf = /!?\[\[([^\]|\n]+\.pdf)(?:\|[^\]]*)?\]\]/i.exec(text);
+	if (wikiPdf?.[1]) {
+		const resolved = resolveRelativePdf(wikiPdf[1], notePath);
+		if (resolved) return resolved;
+	}
+	const mdPdf = /\[[^\]]*\]\(([^)\n]+\.pdf(?:#[^)\n]*)?)\)/i.exec(text);
+	if (mdPdf?.[1] && !/^https?:\/\//i.test(mdPdf[1].trim())) {
+		const resolved = resolveRelativePdf(mdPdf[1], notePath);
+		if (resolved) return resolved;
+	}
+	return undefined;
+}
+
+/** 按 kind 与路径前缀对 Wiki 节点分类：概念页 / 文献 / 软件 / 项目 / 其他笔记。 */
+export function classifyWikiNode(node: { kind: string; path?: string; id?: string }): WikiCategory {
+	const kind = node.kind.trim().toLowerCase();
+	const path = (node.path ?? node.id ?? "").trim();
+	if (kind === "wiki" || kind === "concept" || /^wiki\//i.test(path)) return "concept";
+	if (kind === "paper" || /(?:^|\/)papers\//i.test(path)) return "paper";
+	if (kind === "software" || /(?:^|\/)software\//i.test(path)) return "software";
+	if (kind === "project" || /(?:^|\/)projects\//i.test(path)) return "project";
+	return "note";
+}
+
+function deriveTags(path: string, kind: string): string[] {
+	const tags = new Set<string>();
+	const cleanKind = kind.trim();
+	if (cleanKind) tags.add(cleanKind);
+	const segments = path.split("/").filter(Boolean);
+	if (segments.length > 1 && segments[0]) tags.add(segments[0]);
+	return [...tags];
+}
+
 export function docFromNote(note: VaultNoteView, inGraph: boolean): KbDocument {
+	const ext = detectFileExt(note.path);
 	return {
 		id: note.path,
-		ext: "MD",
+		ext,
 		title: note.title || note.path,
 		meta: `${note.kind} · ${note.path}`,
 		wikiIds: inGraph ? [note.path] : [],
 		memoryIds: [],
 		excerpt: "",
+		...(ext === "PDF" ? { pdfPath: note.path } : {}),
 	};
 }
 
@@ -48,12 +117,15 @@ function nodesFromGraph(graph: VaultGraphView, docIds: ReadonlySet<string>): Wik
 		const hub = node.degree > 0 && node.degree >= hubCut;
 		const angle = (index / Math.max(sorted.length, 1)) * Math.PI * 2;
 		const radius = hub ? 90 : 170;
+		const category = classifyWikiNode(node);
 		return {
 			id: node.path,
 			slug: node.title || node.path,
 			kind: node.kind,
+			category,
+			tags: deriveTags(node.path, node.kind),
 			tier: hub ? "hub" : "satellite",
-			tone: "ok",
+			tone: category === "concept" ? "accent" : "ok",
 			x: Math.round(CENTER.x + Math.cos(angle) * radius * 1.5),
 			y: Math.round(CENTER.y + Math.sin(angle) * radius * 0.8),
 			summary: node.path,

@@ -3,6 +3,7 @@ import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { cleanBotText } from "../../components/bots/BotText";
 import { formatRunTime } from "../../components/bots/bot-format";
 import { useT } from "../../i18n";
+import { TrashButton } from "./KnParts";
 
 /** 记忆层一行：标题 + 内容（两行截断），下方一行淡字：类型、谁记的、时间、状态；右侧改 / 删。 */
 
@@ -102,9 +103,7 @@ export function MemoryRow({
 					<button type="button" className="v2-kn-link" disabled={busy} onClick={onEdit}>
 						{t("memoryPage.edit")}
 					</button>
-					<button type="button" className="v2-kn-link" disabled={busy} onClick={onDelete}>
-						{t("memoryPage.delete")}
-					</button>
+					<TrashButton label={t("memoryPage.delete")} disabled={busy} compact onClick={onDelete} />
 				</span>
 			</div>
 			{entry.body.trim() && <p className="v2-kn-memory-body">{cleanBotText(entry.body, true)}</p>}

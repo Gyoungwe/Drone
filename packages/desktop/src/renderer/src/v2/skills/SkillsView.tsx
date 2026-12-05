@@ -23,6 +23,7 @@ import {
 } from "./capability-items";
 import { OfficialResearchPacksBar } from "./OfficialResearchPacksBar";
 import { buildRecommended, type RecItem } from "./recommended";
+import { SkillPreviewPane } from "./SkillPreviewPane";
 import { CapabilityList, CategoryBar, PageHead, Toolbar, type ViewTab } from "./SkillsParts";
 import { useSkillsData } from "./use-skills-data";
 import "./skills.css";
@@ -58,6 +59,7 @@ function usePageState() {
 	const [botKey, setBotKey] = useState("");
 	const [modal, setModal] = useState<"url" | "plugin" | null>(null);
 	const [panel, setPanel] = useState<PanelTarget | null>(null);
+	const [selectedId, setSelectedId] = useState<string | null>(null);
 	return {
 		tab,
 		setTab,
@@ -71,20 +73,17 @@ function usePageState() {
 		setModal,
 		panel,
 		setPanel,
+		selectedId,
+		setSelectedId,
 	};
 }
 
-/**
- * V2「技能与连接」（负责人原型 SkillsAndConnectionsView）：单栏编排——标题与两个添加入口、已安装 / 精选推荐、
- * 搜索与 bot 筛选、细线分类条；每行右侧点亮昆虫即把这条能力分配给对应 bot（写回 bot 定义）。
- */
-export function SkillsView() {
+function useSkillsModel(page: ReturnType<typeof usePageState>) {
 	const t = useT();
 	const language = useI18nStore((s) => s.language);
 	const rows = useBotsStore((s) => s.rows);
 	const configured = useCatalogStore((s) => s.configuredPackages);
 	const data = useSkillsData();
-	const page = usePageState();
 	const catalog = useExtensionCatalog(page.tab === "recommended");
 	useDrawerRequest(page.setCategory, page.setPanel);
 	const { sources } = data;
@@ -97,15 +96,38 @@ export function SkillsView() {
 		[sources.mcpConfig, catalog, configured, language],
 	);
 	const pool: readonly (CapItem | RecItem)[] = page.tab === "installed" ? installed : recommended;
-	const filter = {
-		category: page.category,
-		query: page.query,
-		botKey: page.tab === "installed" ? page.botKey : "",
-	};
-	const visible = filterItems(pool, filter, rows, ctx);
+	const visible = filterItems(
+		pool,
+		{ category: page.category, query: page.query, botKey: page.tab === "installed" ? page.botKey : "" },
+		rows,
+		ctx,
+	);
+	const selectedItem =
+		page.tab === "installed" && page.selectedId
+			? (installed.find((item) => item.id === page.selectedId) ?? null)
+			: null;
+	return { rows, data, installed, recommended, pool, visible, briefProgress, ctx, selectedItem };
+}
+
+/**
+ * V2「技能与连接」（负责人原型 SkillsAndConnectionsView）：单栏编排 + 默认收起的右侧详情预览栏。
+ */
+export function SkillsView() {
+	const t = useT();
+	const page = usePageState();
+	const { rows, data, installed, recommended, pool, visible, briefProgress, ctx, selectedItem } =
+		useSkillsModel(page);
 	const onConfig = (target: ConfigTarget) =>
 		target === "knowledge" ? useSettingsStore.getState().openWith("knowledge") : page.setPanel(target);
-	const env: RowEnv = { rows, ctx, cwd: data.cwd, onChanged: () => void data.refresh(), onConfig };
+	const env: RowEnv = {
+		rows,
+		ctx,
+		cwd: data.cwd,
+		onChanged: () => void data.refresh(),
+		onConfig,
+		selectedId: selectedItem?.id ?? null,
+		onSelect: (item) => page.setSelectedId((prev) => (prev === item.id ? null : item.id)),
+	};
 	const done = (category: Category) => {
 		page.setModal(null);
 		page.setTab("installed");
@@ -113,7 +135,15 @@ export function SkillsView() {
 		void data.refresh();
 	};
 	return (
-		<WorkbenchShell>
+		<WorkbenchShell
+			side={selectedItem ? <SkillPreviewPane item={selectedItem} env={env} /> : undefined}
+			sideHeader={selectedItem?.name}
+			sideLabel={t("skillsConnections.v2.preview.label")}
+			sideOpen={Boolean(selectedItem)}
+			onSideOpenChange={(open) => {
+				if (!open) page.setSelectedId(null);
+			}}
+		>
 			<div className="v2-cap-view" data-testid="v2-skills">
 				<div className="v2-cap-col">
 					<PageHead onUrl={() => page.setModal("url")} onPlugin={() => page.setModal("plugin")} />

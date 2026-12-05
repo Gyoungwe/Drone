@@ -97,7 +97,7 @@ describe("groupProcessRows", () => {
 		expect(seg.statusText).toBe("正在搜索 src");
 	});
 
-	it("never swallows conclusion rows (user, text, subagent, turnDiff)", () => {
+	it("never swallows conclusion rows (user, text, turnDiff)", () => {
 		const turnDiff: ChatRow = {
 			kind: "turnDiff",
 			key: "turn-diff-0",
@@ -107,6 +107,98 @@ describe("groupProcessRows", () => {
 		};
 		const out = groupProcessRows([user("u1"), meta("g1", []), progress("a1", "x"), text("a2"), turnDiff]);
 		expect(out.map((r) => r.kind)).toEqual(["message", "process", "message", "turnDiff"]);
+	});
+
+	it("merges tool phase -> subagent run -> delivery tool phase into one unified process segment", () => {
+		const subagentRow: ChatRow = {
+			kind: "message",
+			key: "sa1",
+			message: {
+				kind: "subagent",
+				id: "sa1",
+				timestamp: 2,
+				runs: [
+					{
+						key: "r1",
+						agent: "review",
+						from: "main",
+						to: "review",
+						task: "独立复核",
+						status: "done",
+					},
+				],
+			},
+			metaInGroup: false,
+			showActions: false,
+			streaming: false,
+		};
+		const out = groupProcessRows([
+			user("u1"),
+			meta("g1", [tool("read", "t1")]),
+			subagentRow,
+			meta("g2", [tool("deliver_artifact", "t2")]),
+			text("a3"),
+		]);
+		expect(out.map((r) => r.kind)).toEqual(["message", "process", "message"]);
+		const seg = out[1];
+		if (seg?.kind !== "process") throw new Error("expected unified process segment");
+		expect(seg.rows).toHaveLength(3);
+		expect(seg.tools).toBe(2);
+		expect(seg.subagents).toBe(1);
+		expect(seg.working).toBe(false);
+	});
+
+	it("keeps standalone subagent rows ungrouped and marks working when a subagent is running", () => {
+		const runningSubagent: ChatRow = {
+			kind: "streamingSubagents",
+			key: "streaming-subagents",
+			runs: [{ key: "r2", agent: "literature", task: "检索文献", status: "running" }],
+		};
+		const standalone = groupProcessRows([user("u1"), runningSubagent]);
+		expect(standalone.map((r) => r.kind)).toEqual(["message", "streamingSubagents"]);
+
+		const live = groupProcessRows([user("u2"), meta("g1", [tool("read", "t1")]), runningSubagent]);
+		expect(live.map((r) => r.kind)).toEqual(["message", "process"]);
+		expect(live[1]?.kind === "process" && live[1].working).toBe(true);
+	});
+
+	it("never merges subagent process rows across separate turns", () => {
+		const sa = (id: string): ChatRow => ({
+			kind: "message",
+			key: id,
+			message: {
+				kind: "subagent",
+				id,
+				timestamp: 2,
+				runs: [{ key: `r-${id}`, agent: "review", task: "复核", status: "done" }],
+			},
+			metaInGroup: false,
+			showActions: false,
+			streaming: false,
+		});
+		const out = groupProcessRows([
+			user("u1"),
+			meta("g1", [tool("read", "t1")]),
+			sa("sa1"),
+			text("a1"),
+			user("u2"),
+			meta("g2", [tool("edit", "t2")]),
+			sa("sa2"),
+			text("a2"),
+		]);
+		expect(out.map((r) => r.kind)).toEqual([
+			"message",
+			"process",
+			"message",
+			"message",
+			"process",
+			"message",
+		]);
+		const seg1 = out[1];
+		const seg2 = out[4];
+		if (seg1?.kind !== "process" || seg2?.kind !== "process") throw new Error("expected 2 process segments");
+		expect(seg1.rows).toHaveLength(2);
+		expect(seg2.rows).toHaveLength(2);
 	});
 
 	it("preserves domain metadata messages for their installed UI owner between process segments", () => {

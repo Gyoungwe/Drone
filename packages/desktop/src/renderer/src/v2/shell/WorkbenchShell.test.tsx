@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
-import { WorkbenchShell } from "./WorkbenchShell";
+import { ConfirmHostProvider, useConfirmHost, WorkbenchShell } from "./WorkbenchShell";
 
 vi.stubGlobal("React", React);
 
@@ -33,7 +33,7 @@ afterEach(() => {
 });
 
 describe("WorkbenchShell", () => {
-	it("embeds the right panel on wide screens and toggles via the icon-only button and close button", () => {
+	it("embeds the right panel on wide screens and toggles via the unified top-right control slot", () => {
 		render(
 			<WorkbenchShell
 				testId="shell"
@@ -49,15 +49,24 @@ describe("WorkbenchShell", () => {
 		expect(screen.getByTestId("v2-shell-aside").dataset.mode).toBe("embedded");
 		expect(screen.getByTestId("side-body")).toBeTruthy();
 
-		// Close button in right panel header closes it
-		fireEvent.click(within(screen.getByTestId("v2-shell-aside")).getByRole("button", { name: "收起边栏" }));
-		expect(screen.queryByTestId("v2-shell-aside")).toBeNull();
+		// No redundant close button inside the right panel header
+		expect(
+			within(screen.getByTestId("v2-shell-aside")).queryByRole("button", { name: "收起边栏" }),
+		).toBeNull();
 
-		// Pure icon toggle button in top header reopens it
-		const toggle = screen.getByTestId("v2-side-toggle");
+		// Unified top-right toggle closes and reopens the right pane
+		const slot = screen.getByTestId("v2-shell-top-right");
+		const toggle = within(slot).getByTestId("v2-side-toggle");
 		expect(toggle.textContent).toBe("");
+		expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+		fireEvent.click(toggle);
+		expect(screen.queryByTestId("v2-shell-aside")).toBeNull();
+		expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
 		fireEvent.click(toggle);
 		expect(screen.getByTestId("v2-shell-aside")).toBeTruthy();
+		expect(toggle.getAttribute("aria-expanded")).toBe("true");
 	});
 
 	it("switches to an overlay drawer (without a scrim) when width drops below 1024px", () => {
@@ -93,5 +102,28 @@ describe("WorkbenchShell", () => {
 		expect(screen.getByTestId("only-main")).toBeTruthy();
 		expect(screen.queryByTestId("v2-side-toggle")).toBeNull();
 		expect(screen.queryByTestId("v2-shell-aside")).toBeNull();
+	});
+
+	it("registers .v2-shell-main as the confirm host and clears it on unmount", () => {
+		function HostProbe() {
+			const host = useConfirmHost();
+			return <span data-testid="host-probe">{host?.dataset.confirmHost ?? "none"}</span>;
+		}
+		const { rerender } = render(
+			<ConfirmHostProvider>
+				<WorkbenchShell testId="shell-host">
+					<div>主区</div>
+				</WorkbenchShell>
+				<HostProbe />
+			</ConfirmHostProvider>,
+		);
+		expect(screen.getByTestId("host-probe").textContent).toBe("true");
+
+		rerender(
+			<ConfirmHostProvider>
+				<HostProbe />
+			</ConfirmHostProvider>,
+		);
+		expect(screen.getByTestId("host-probe").textContent).toBe("none");
 	});
 });

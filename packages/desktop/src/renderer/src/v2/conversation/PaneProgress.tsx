@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { CheckIcon } from "../../components/icons";
 import { useT } from "../../i18n";
 import type { ProcessStep, RunModel } from "./process-model";
+import { StepKindChip } from "./StepKindChip";
 import type { StepDetailRenderer } from "./SyncPanel";
 import { stepStatusText, stepTitle } from "./step-text";
 
@@ -13,7 +14,7 @@ type Mark = "done" | "active" | "waiting" | "pending" | "error";
 function Marker({ mark, n }: { mark: Mark; n: number }) {
 	return (
 		<span className={`v2-prog-mark is-${mark}`} aria-hidden="true">
-			{mark === "done" ? <CheckIcon size={12} /> : mark === "error" ? "!" : n}
+			{mark === "done" ? <CheckIcon size={11} /> : mark === "error" ? "!" : n}
 		</span>
 	);
 }
@@ -29,18 +30,39 @@ function TodoRow({ todo, n }: { todo: TodoItem; n: number }) {
 	);
 }
 
-/** 展开后的明细：对象（路径 / 命令）、过程正文、输出。行上只留标题与耗时。 */
+function keyedTodos(todos: readonly TodoItem[]): Array<{ key: string; todo: TodoItem; n: number }> {
+	const seen = new Map<string, number>();
+	return todos.map((todo, idx) => {
+		const count = seen.get(todo.content) ?? 0;
+		seen.set(todo.content, count + 1);
+		return { key: `${todo.content}#${count}`, todo, n: idx + 1 };
+	});
+}
+
+/** 任务清单（Done means / checklist）：放在顶部主卡中优先展示 */
+export function TodoChecklist({ todos }: { todos: readonly TodoItem[] }) {
+	if (!todos.length) return null;
+	return (
+		<ol className="v2-prog" data-testid="v2-progress-todos">
+			{keyedTodos(todos).map(({ key, todo, n }) => (
+				<TodoRow key={key} todo={todo} n={n} />
+			))}
+		</ol>
+	);
+}
+
+/** 展开后的明细：对象（路径 / 命令）、过程正文、输出；所有代码块严格限高滚动与折行，不撑破宽。 */
 function StepDetail({ step, t }: { step: ProcessStep; t: T }) {
 	return (
 		<>
 			{step.target && <span className="v2-sync-target">{step.target}</span>}
 			{step.detail && (
-				<pre className={`v2-code-block${step.kind === "thinking" ? " is-prose" : ""}`}>{step.detail}</pre>
+				<pre className={`v2-sync-code${step.kind === "thinking" ? " is-prose" : ""}`}>{step.detail}</pre>
 			)}
 			{step.output && (
 				<>
 					<span className="v2-step-detail-label">{t("message.v2.step.output")}</span>
-					<pre className="v2-code-block">{step.output}</pre>
+					<pre className="v2-sync-code">{step.output}</pre>
 				</>
 			)}
 		</>
@@ -71,9 +93,13 @@ function StepRow(props: {
 			data-testid="v2-sync-step"
 			data-focused={open}
 		>
-			<button type="button" className="v2-prog-row" aria-expanded={open} onClick={props.onToggle}>
+			<button type="button" className="v2-prog-row is-compact" aria-expanded={open} onClick={props.onToggle}>
 				<Marker mark={mark} n={props.n} />
-				<span className="v2-prog-text">{stepTitle(step, t)}</span>
+				<StepKindChip kind={step.kind} />
+				<span className="v2-prog-main">
+					<span className="v2-prog-text">{stepTitle(step, t)}</span>
+					{step.target && <span className="v2-prog-target">{step.target}</span>}
+				</span>
 				<span className="v2-prog-meta">{stepStatusText(step, run.state, t)}</span>
 			</button>
 			{open && (
@@ -86,7 +112,7 @@ function StepRow(props: {
 }
 
 /**
- * 「进度」的内容：有任务清单（todo 工具）就列清单；没有就列本轮的步骤（点开看对象与输出，再点收起）。
+ * 紧凑单行步骤列表：默认折叠细节（无原始 JSON 墙），点单行按需展开参数与输出。
  */
 export function ProgressList(props: {
 	todos: readonly TodoItem[];
@@ -96,17 +122,10 @@ export function ProgressList(props: {
 	renderers?: Partial<Record<ProcessStep["kind"], StepDetailRenderer>>;
 	itemRef: (id: string) => (el: HTMLLIElement | null) => void;
 	empty: ReactNode;
+	hideTodos?: boolean;
 }) {
 	const { run } = props;
-	if (props.todos.length)
-		return (
-			<ol className="v2-prog" data-testid="v2-progress-todos">
-				{props.todos.map((todo, i) => (
-					// biome-ignore lint/suspicious/noArrayIndexKey: 清单整表替换、内容可重复，序号就是它的身份
-					<TodoRow key={`${i}:${todo.content}`} todo={todo} n={i + 1} />
-				))}
-			</ol>
-		);
+	if (!props.hideTodos && props.todos.length) return <TodoChecklist todos={props.todos} />;
 	if (!run?.steps.length) return <p className="v2-sync-empty">{props.empty}</p>;
 	return (
 		<ol className="v2-prog">

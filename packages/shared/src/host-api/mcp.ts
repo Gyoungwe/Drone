@@ -187,6 +187,22 @@ export const McpContract = defineDomain("mcp", {
 			args: Type.Tuple([ManifestUrlSchema, Sha256Schema]),
 			result: McpManifestReceiptSchema,
 		},
+		/** Remove a configured MCP server from project `.pi/mcp.json` or user `<agentDir>/mcp.json`. */
+		removeServer: {
+			args: Type.Union([
+				Type.Tuple([Type.String({ minLength: 1 })]),
+				Type.Tuple([Type.String({ minLength: 1 }), Type.Union([Type.String(), Type.Undefined()])]),
+			]),
+			result: Type.Unsafe<McpConfigSnapshot>(ConfigSchema),
+		},
+		/** Safely trash/remove a direct user/project skill folder under `<agentDir>/skills/` or `<cwd>/.pi/skills/`. */
+		removeUserSkill: {
+			args: Type.Union([
+				Type.Tuple([Type.String({ minLength: 1 })]),
+				Type.Tuple([Type.String({ minLength: 1 }), Type.Union([Type.String(), Type.Undefined()])]),
+			]),
+			result: Type.Void(),
+		},
 	},
 	events: {
 		event: Type.Unsafe<McpStatusEvent>(
@@ -206,6 +222,10 @@ export interface McpApi {
 	previewMcpManifest(url: string): Promise<McpManifestPreview>;
 	/** 用户确认后安装：重新下载并校验预览时的 SHA-256，写入用户级 mcp.json，重载会话并回读 */
 	addMcpFromManifest(url: string, sha256: string): Promise<McpManifestReceipt>;
+	/** 从项目或用户级 mcp.json 移除指定 MCP 服务器并回读配置 */
+	removeMcpServer(name: string, cwd?: string): Promise<McpConfigSnapshot>;
+	/** 安全移除用户/项目级单个技能目录（移入回收站） */
+	removeUserSkill(skillPath: string, cwd?: string): Promise<void>;
 	onMcpEvent(cb: (event: McpStatusEvent) => void): () => void;
 }
 
@@ -217,6 +237,8 @@ export type McpSchemaTypes = {
 	addPreset: [id: McpPreset["id"]];
 	previewManifest: [url: string];
 	addFromManifest: [url: string, sha256: string];
+	removeServer: [name: string, cwd?: string];
+	removeUserSkill: [skillPath: string, cwd?: string];
 };
 
 export type { McpConfigSnapshot, McpStatus };

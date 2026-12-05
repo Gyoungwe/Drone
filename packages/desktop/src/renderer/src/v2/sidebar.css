@@ -1,20 +1,83 @@
-/* V2 侧栏「项目」区：字号与上方主导航一致（12–13px），工具按钮 24px 方块，拖入目标整行高亮 */
+/* V2 侧栏：Orca 风格清晰分隔（右边界细线 + 宽屏默认 248px 项目/会话栏 + 折叠为 56px 图标轨） */
+
+:root[data-ui="v2"] .workbench-nav {
+	border-right: 1px solid var(--color-border);
+	background: var(--sidebar, var(--color-canvas));
+	overscroll-behavior: contain;
+}
+
+:root[data-ui="v2"] .workbench-nav:not(.is-wide) {
+	inline-size: 56px;
+	align-items: center;
+	padding: var(--space-2) var(--space-1) var(--space-3);
+}
+
+:root[data-ui="v2"] .workbench-nav.is-wide {
+	inline-size: 248px;
+	align-items: stretch;
+	padding: var(--space-2) var(--space-2) var(--space-3);
+}
+
+.workbench-nav-header {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-block-size: 28px;
+	flex-shrink: 0;
+	margin-block-end: var(--space-1);
+}
+
+.workbench-nav.is-wide .workbench-nav-header {
+	justify-content: space-between;
+	padding-inline: var(--space-2) 0;
+}
+
+.workbench-nav-section-title {
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.03em;
+	color: var(--color-ink-faint);
+	user-select: none;
+}
+
+.workbench-nav-footer {
+	margin-block-start: auto;
+	padding-block-start: var(--space-2);
+	border-top: 1px solid var(--color-border);
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	flex-shrink: 0;
+}
+
+.workbench-nav-footer .workbench-nav-account {
+	margin-top: 0;
+	padding-top: 0;
+	border-top: 0;
+}
 
 .v2-side {
 	display: flex;
 	flex-direction: column;
 	gap: var(--space-1);
+	margin-block-start: var(--space-2);
+	padding-block-start: var(--space-2);
+	border-top: 1px solid var(--color-border);
+	overscroll-behavior: contain;
+	scrollbar-gutter: stable;
 }
 
 .v2-side-running {
-	margin-bottom: var(--space-2);
+	margin-bottom: var(--space-1);
+	padding-bottom: var(--space-2);
+	border-bottom: 1px solid var(--color-border);
 }
 
 .v2-side-head {
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
-	margin: var(--space-3) 0 var(--space-1);
+	margin: var(--space-1) 0;
 	padding-right: var(--space-1);
 }
 

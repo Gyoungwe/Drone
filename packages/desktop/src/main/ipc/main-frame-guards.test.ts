@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -155,5 +158,110 @@ describe("Antigravity runtime IPC main-frame protection", () => {
 		const updateAgyHandler = mocks.handlers.get(channelOf(SettingsContract, "updateAntigravityRuntime"));
 		expect(updateAgyHandler).toBeDefined();
 		await expect(updateAgyHandler?.(subframe)).rejects.toThrow(/main frame/);
+	});
+});
+
+describe("saveKnowledgeVaultConfig security & atomic persistence", () => {
+	beforeEach(() => {
+		mocks.handlers.clear();
+		mocks.windows.clear();
+	});
+
+	it("validates main-frame, directory paths, and corruption-safe concurrent writes", async () => {
+		const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
+		const workDir = await mkdtemp(join(tmpdir(), "drone-app-vault-"));
+		const agentDir = join(workDir, "agent");
+		const vaultA = join(workDir, "vault-a");
+		const vaultB = join(workDir, "vault-b");
+		const regularFile = join(workDir, "not-a-dir.txt");
+		await mkdir(agentDir, { recursive: true });
+		await mkdir(vaultA, { recursive: true });
+		await mkdir(vaultB, { recursive: true });
+		await writeFile(regularFile, "plain", "utf8");
+		process.env.PI_CODING_AGENT_DIR = agentDir;
+
+		try {
+			registerAppIpc();
+			const main = makeMainFrameEvent();
+			const subframe = { sender: main.sender, senderFrame: {} };
+			const saveHandler = mocks.handlers.get(channelOf(AppContract, "saveKnowledgeVaultConfig"));
+			const getHandler = mocks.handlers.get(channelOf(AppContract, "getKnowledgeVaultConfig"));
+			expect(saveHandler).toBeDefined();
+			expect(getHandler).toBeDefined();
+
+			await expect(saveHandler?.(subframe, { vault: vaultA, enabled: true })).rejects.toThrow(/main frame/);
+			await expect(saveHandler?.(main, { vault: "relative/vault", enabled: true })).rejects.toThrow();
+			await expect(saveHandler?.(main, { vault: `${vaultA}\0`, enabled: true })).rejects.toThrow();
+			await expect(saveHandler?.(main, { vault: regularFile, enabled: true })).rejects.toThrow(/directory/);
+			await expect(saveHandler?.(main, { vault: join(workDir, "missing"), enabled: true })).rejects.toThrow();
+			await expect(saveHandler?.(main, { vault: null, enabled: true })).rejects.toThrow(/required/);
+
+			const settingsPath = join(agentDir, "settings.json");
+			await writeFile(settingsPath, "{broken-json", "utf8");
+			await expect(saveHandler?.(main, { vault: vaultA, enabled: true })).rejects.toThrow();
+			expect(await readFile(settingsPath, "utf8")).toBe("{broken-json");
+
+			await writeFile(
+				settingsPath,
+				JSON.stringify({ packages: ["npm:@gyoungwe/knowledge"], providers: { anthropic: { ok: true } } }),
+				"utf8",
+			);
+			await Promise.all([
+				saveHandler?.(main, { vault: vaultA, enabled: true }),
+				saveHandler?.(main, { vault: vaultB, enabled: true, contactEmail: "lab@university.edu" }),
+			]);
+			const saved = JSON.parse(await readFile(settingsPath, "utf8")) as Record<string, unknown>;
+			expect(saved.packages).toEqual(["npm:@gyoungwe/knowledge"]);
+			expect(saved.providers).toEqual({ anthropic: { ok: true } });
+			expect(saved["pi-knowledge"]).toEqual({ enabled: true, dir: vaultB, vault: vaultB });
+			expect(saved["pi-research"]).toEqual({ contactEmail: "lab@university.edu" });
+			expect((await readdir(agentDir)).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+			await expect(getHandler?.(main)).resolves.toMatchObject({
+				vault: vaultB,
+				enabled: true,
+				contactEmail: "lab@university.edu",
+			});
+		} finally {
+			if (prevAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = prevAgentDir;
+			await rm(workDir, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("saveKnowledgeVaultConfig research contactEmail guards", () => {
+	beforeEach(() => {
+		mocks.handlers.clear();
+		mocks.windows.clear();
+	});
+
+	it("rejects invalid contactEmail and clears pi-research section when emptied", async () => {
+		const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
+		const workDir = await mkdtemp(join(tmpdir(), "drone-app-email-"));
+		const agentDir = join(workDir, "agent");
+		const vault = join(workDir, "vault");
+		await mkdir(agentDir, { recursive: true });
+		await mkdir(vault, { recursive: true });
+		process.env.PI_CODING_AGENT_DIR = agentDir;
+		try {
+			registerAppIpc();
+			const main = makeMainFrameEvent();
+			const saveHandler = mocks.handlers.get(channelOf(AppContract, "saveKnowledgeVaultConfig"));
+			await expect(
+				saveHandler?.(main, { vault, enabled: true, contactEmail: "not-an-email" }),
+			).rejects.toThrow(/valid email/i);
+			await saveHandler?.(main, { vault, enabled: true, contactEmail: "oa@lab.edu" });
+			await saveHandler?.(main, { vault: null, enabled: false, contactEmail: "" });
+			const cleared = JSON.parse(await readFile(join(agentDir, "settings.json"), "utf8")) as Record<
+				string,
+				unknown
+			>;
+			expect(cleared["pi-knowledge"]).toEqual({ enabled: false });
+			expect(cleared["pi-research"]).toBeUndefined();
+		} finally {
+			if (prevAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = prevAgentDir;
+			await rm(workDir, { recursive: true, force: true });
+		}
 	});
 });

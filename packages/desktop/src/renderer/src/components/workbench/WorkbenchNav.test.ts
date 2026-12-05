@@ -1,6 +1,16 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+	readInitialSidebarCollapsed,
+	SIDEBAR_COLLAPSE_KEY,
+	SIDEBAR_WIDE_BREAKPOINT,
+	writeSidebarCollapsed,
+} from "../../v2/sidebar-prefs";
 import { isPrimaryNavActive, WORKBENCH_NAV_ORDER } from "./WorkbenchNav";
+
+afterEach(() => {
+	localStorage.clear();
+});
 
 describe("pluginized workbench navigation", () => {
 	it("keeps the primary entries (Projects after New task, before Bots) ahead of the project tree", () => {
@@ -49,5 +59,21 @@ describe("pluginized workbench navigation", () => {
 		expect(
 			isPrimaryNavActive("hosts", { view: "chat", settingsOpen: false, settingsCategory: "compute" }),
 		).toBe(false);
+	});
+
+	it("ignores legacy drone.sidebar.collapsed=1 and expands by default on wide viewports", () => {
+		localStorage.setItem("drone.sidebar.collapsed", "1");
+		expect(readInitialSidebarCollapsed(SIDEBAR_WIDE_BREAKPOINT)).toBe(false);
+		expect(readInitialSidebarCollapsed(1440)).toBe(false);
+		expect(readInitialSidebarCollapsed(960)).toBe(true);
+	});
+
+	it("respects explicit V2 sidebar collapse preference", () => {
+		writeSidebarCollapsed(true);
+		expect(localStorage.getItem(SIDEBAR_COLLAPSE_KEY)).toBe("1");
+		expect(readInitialSidebarCollapsed(1440)).toBe(true);
+		writeSidebarCollapsed(false);
+		expect(localStorage.getItem(SIDEBAR_COLLAPSE_KEY)).toBe("0");
+		expect(readInitialSidebarCollapsed(960)).toBe(false);
 	});
 });

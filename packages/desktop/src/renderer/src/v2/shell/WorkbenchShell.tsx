@@ -1,7 +1,39 @@
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import { CloseIcon } from "../../components/icons";
+import {
+	createContext,
+	type ReactNode,
+	type RefObject,
+	useCallback,
+	useContext,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { useT } from "../../i18n";
 import "./workbench-shell.css";
+
+interface ConfirmHostContextValue {
+	host: HTMLElement | null;
+	register: (el: HTMLElement) => () => void;
+}
+
+const ConfirmHostContext = createContext<ConfirmHostContextValue | null>(null);
+
+/** 为 ConfirmLayer 提供主卡片挂载宿主：存在 WorkbenchShell 时挂载到 .v2-shell-main，否则回退到 .v2-stage。 */
+export function ConfirmHostProvider({ children }: { children: ReactNode }) {
+	const [host, setHost] = useState<HTMLElement | null>(null);
+	const register = useCallback((el: HTMLElement) => {
+		setHost(el);
+		return () => setHost((prev) => (prev === el ? null : prev));
+	}, []);
+	const value = useMemo(() => ({ host, register }), [host, register]);
+	return <ConfirmHostContext.Provider value={value}>{children}</ConfirmHostContext.Provider>;
+}
+
+export function useConfirmHost(): HTMLElement | null {
+	return useContext(ConfirmHostContext)?.host ?? null;
+}
 
 /** 窄屏断点（px）：低于此宽度时右侧栏从嵌入式（352px）自动切换为浮在主框上的抽屉。 */
 export const SHELL_COMPACT_BREAKPOINT = 1024;
@@ -25,7 +57,7 @@ export function SideToggleButton({
 			onClick={onClick}
 			title={title}
 			aria-label={title}
-			aria-pressed={open}
+			aria-expanded={open}
 			data-testid="v2-side-toggle"
 		>
 			<svg
@@ -112,6 +144,13 @@ export function WorkbenchShell({
 }: WorkbenchShellProps) {
 	const t = useT();
 	const shellRef = useRef<HTMLDivElement>(null);
+	const mainRef = useRef<HTMLDivElement>(null);
+	const confirmHostCtx = useContext(ConfirmHostContext);
+	useLayoutEffect(() => {
+		const el = mainRef.current;
+		if (!el || !confirmHostCtx) return;
+		return confirmHostCtx.register(el);
+	}, [confirmHostCtx]);
 	const compact = useShellCompact(shellRef);
 	const controlled = sideOpen !== undefined;
 	const [internalOpen, setInternalOpen] = useState(() => defaultSideOpen ?? !compact);
@@ -131,15 +170,19 @@ export function WorkbenchShell({
 	return (
 		<div
 			ref={shellRef}
-			className={`v2-shell${compact ? " is-compact" : ""}${className ? ` ${className}` : ""}`}
+			className={`v2-shell${compact ? " is-compact" : ""}${hasSide ? " has-side" : ""}${open ? " is-side-open" : ""}${className ? ` ${className}` : ""}`}
 			data-testid={testId}
 			data-shell-mode={compact ? "compact" : "wide"}
 		>
-			<div className="v2-shell-main">
+			{hasSide && (
+				<div className="v2-shell-top-right" data-testid="v2-shell-top-right">
+					<SideToggleButton open={open} onClick={() => setOpen(!open)} />
+				</div>
+			)}
+			<div ref={mainRef} className="v2-shell-main" data-confirm-host="true">
 				{showHeader && (
 					<header className="v2-shell-head">
 						<div className="v2-shell-head-main">{header}</div>
-						{hasSide && <SideToggleButton open={open} onClick={() => setOpen(!open)} />}
 					</header>
 				)}
 				<div className="v2-shell-body">{children}</div>
@@ -151,18 +194,11 @@ export function WorkbenchShell({
 					data-testid="v2-shell-aside"
 					data-mode={compact ? "drawer" : "embedded"}
 				>
-					<div className="v2-shell-aside-head">
-						<div className="v2-shell-aside-title">{sideHeader}</div>
-						<button
-							type="button"
-							className="v2-shell-close"
-							onClick={() => setOpen(false)}
-							aria-label={t("message.v2.panel.close")}
-							title={t("message.v2.panel.close")}
-						>
-							<CloseIcon />
-						</button>
-					</div>
+					{sideHeader && (
+						<div className="v2-shell-aside-head">
+							<div className="v2-shell-aside-title">{sideHeader}</div>
+						</div>
+					)}
 					<div className="v2-shell-aside-body">{side}</div>
 				</aside>
 			)}

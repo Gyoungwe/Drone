@@ -56,3 +56,10 @@ export function formatClock(value: number | Date): string {
 export function stripIpcErrorPrefix(message: string): string {
 	return message.replace(/^Error invoking remote method '[^']+':\s*/i, "").replace(/^Error:\s*/i, "");
 }
+
+const YAML_FRONTMATTER_RE = /^(?:\uFEFF)?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/;
+
+/** 剥离 Markdown 开头 YAML frontmatter（`--- ... ---`），避免被解析器误渲染为 Setext 二级标题。 */
+export function stripYamlFrontmatter(markdown: string): string {
+	return markdown.replace(YAML_FRONTMATTER_RE, "").replace(/^(?:\r?\n)+/, "");
+}

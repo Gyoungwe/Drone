@@ -1,4 +1,7 @@
+import type { SubagentRunUi } from "@drone/shared";
 import { useState } from "react";
+import { SubagentAvatar } from "../../components/chat/SubagentAvatar";
+import { avatarStateForPanelStatus, avatarStateForRunUi } from "../../components/chat/subagent-avatar";
 import { useT } from "../../i18n";
 import { useHostPromptStore } from "./host-prompt";
 import type { ProcessStep, RunModel } from "./process-model";
@@ -97,9 +100,14 @@ function DecisionStrip({
 	const failing = isErr
 		? run.steps.findLast((s) => s.status === "error")
 		: run.steps.findLast((s) => s.status === "active");
+	const failingSubagent = isErr ? run.subagentRuns?.findLast((r) => r.status === "error") : undefined;
 	const title = isErr ? t("message.v2.strip.errorTitle") : t("message.v2.strip.waitingTitle");
 	const desc = isErr
-		? failing?.output || failing?.target || t("message.v2.state.error")
+		? failing?.output ||
+			failing?.target ||
+			failingSubagent?.statusText ||
+			failingSubagent?.task ||
+			t("message.v2.state.error")
 		: hostPrompt
 			? t("message.v2.step.waitNative")
 			: t("message.v2.step.waitHint");
@@ -119,6 +127,44 @@ function DecisionStrip({
 					{t("message.v2.strip.inspectTrace")}
 				</button>
 			)}
+		</div>
+	);
+}
+
+function SubagentRunsStrip({ runs, t }: { runs: readonly SubagentRunUi[]; t: T }) {
+	return (
+		<div className="mt-2 space-y-2" data-testid="v2-process-subagents">
+			{runs.map((item) => {
+				const avatarState = item.panel
+					? avatarStateForPanelStatus(item.panel.status)
+					: avatarStateForRunUi(item.status, { expectsReply: item.supervisorRequest?.expectsReply === true });
+				const statusLabel =
+					item.status === "running"
+						? t("message.subagent.running")
+						: item.status === "error"
+							? t("message.subagent.failed")
+							: t("message.subagent.done");
+				const label = item.from && item.to ? `${item.from} → ${item.to}` : item.agent;
+				return (
+					<div
+						key={item.key}
+						className="flex min-w-0 items-center gap-2 rounded-lg border border-border/60 bg-surface/40 px-3 py-2 text-xs"
+						data-testid="subagent-run-row"
+					>
+						<SubagentAvatar
+							name={item.to ?? item.agent}
+							source={item.panel?.source}
+							size="md"
+							state={avatarState}
+						/>
+						<span className="truncate font-medium text-ink">{label}</span>
+						{item.task && <span className="min-w-0 flex-1 truncate text-ink-dim">{item.task}</span>}
+						<span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-[11px] text-ink-faint">
+							{statusLabel}
+						</span>
+					</div>
+				);
+			})}
 		</div>
 	);
 }
@@ -184,6 +230,7 @@ export function ProcessBlock({ run, onInspect }: { run: RunModel; onInspect?: (s
 					))}
 				</div>
 			)}
+			{run.subagentRuns && run.subagentRuns.length > 0 && <SubagentRunsStrip runs={run.subagentRuns} t={t} />}
 		</section>
 	);
 }

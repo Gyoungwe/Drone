@@ -1,4 +1,4 @@
-import type { BotScheduleEntry, BotSummary, DispatchEvent, UpcomingRun } from "@drone/shared";
+import type { BotScheduleEntry, BotSummary, DispatchEvent, UpcomingRun, WaitRecord } from "@drone/shared";
 
 /** 一条日程 = 某个 bot 定义里的第 index 条例行任务（立即试跑、编辑、删除都按 botId + index 指向它）。 */
 export interface ScheduleItem {
@@ -142,16 +142,50 @@ export interface DayChip {
 	tone: "ok" | "warn" | "plan";
 }
 
+/** 解析 bot_wait 截止时刻（毫秒）；无截止或非法返回 null。 */
+export function waitDeadlineMs(wait: WaitRecord): number | null {
+	if (!wait.deadlineAt) return null;
+	const ms = Date.parse(wait.deadlineAt);
+	return Number.isFinite(ms) ? ms : null;
+}
+
+/** 过滤待触发的 bot_wait：仅保留 armed，按 botId 与搜索词（提示词 / 事件主题 / 目录）过滤。 */
+export function filterWaits(waits: readonly WaitRecord[], query: string, botId: string): WaitRecord[] {
+	const q = lower(query.trim());
+	return waits.filter(
+		(wait) =>
+			wait.status === "armed" &&
+			(!botId || wait.botId === botId) &&
+			(!q ||
+				lower(wait.prompt).includes(q) ||
+				(wait.eventTopic ? lower(wait.eventTopic).includes(q) : false) ||
+				(wait.projectDir ? lower(wait.projectDir).includes(q) : false)),
+	);
+}
+
+/** 某天落在该格的 armed bot_wait：有 deadlineAt 按截止日落格，纯事件等待落在今天。 */
+export function waitsOnDay(waits: readonly WaitRecord[], day: number, now: number): WaitRecord[] {
+	const today = dayStart(now);
+	return waits.filter((wait) => {
+		if (wait.status !== "armed") return false;
+		const due = waitDeadlineMs(wait);
+		return due !== null ? dayStart(due) === day : day === today;
+	});
+}
+
 /**
- * 每天的格子内容：运行记录按结束时刻落格；应触发时刻只取现在以后、且属于（筛选后）日程表的。
- * 同一天按时刻排序。
+ * 每天的格子内容：运行记录按结束时刻落格；应触发时刻只取现在以后、且属于（筛选后）日程表的；
+ * 待触发的 bot_wait 按截止日（纯事件等待落今天）合流进月历。同一天按时刻排序。
  */
 export function dayChips(
 	items: readonly ScheduleItem[],
 	upcoming: readonly UpcomingRun[],
 	history: readonly HistoryRow[],
 	now: number,
+	waits: readonly WaitRecord[] = [],
+	bots: readonly BotSummary[] = [],
 ): Map<number, DayChip[]> {
+	const botNames = new Map(bots.map((bot) => [bot.id, bot.name]));
 	const chips: DayChip[] = [
 		...history.map((row) => ({
 			id: `h${row.id}`,
@@ -167,6 +201,15 @@ export function dayChips(
 				at: run.at,
 				botId: run.botId,
 				botName: run.botName,
+				tone: "plan" as const,
+			})),
+		...waits
+			.filter((wait) => wait.status === "armed")
+			.map((wait) => ({
+				id: `w${wait.id}`,
+				at: waitDeadlineMs(wait) ?? now,
+				botId: wait.botId,
+				botName: botNames.get(wait.botId) ?? wait.botId,
 				tone: "plan" as const,
 			})),
 	];

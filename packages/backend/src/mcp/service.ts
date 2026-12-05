@@ -1,5 +1,4 @@
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import {
@@ -13,8 +12,16 @@ import {
 } from "@drone/shared";
 import { atomicWriteFile } from "../atomic-write";
 import { getAgentDir } from "../session-engine/sdk";
+import {
+	isDisableStub,
+	type RawServer,
+	readRaw,
+	removeMcpServerFromSources,
+	removeUserSkillDir,
+	serverMap,
+	transportOf,
+} from "./remove-server";
 
-type RawServer = Record<string, unknown>;
 type McpScope = McpConfigServer["scope"];
 
 interface ConfigSource {
@@ -50,13 +57,6 @@ function emptyStatus(runtime?: McpRuntimeState): McpStatus {
 		disabledCount: 0,
 		...(runtime ? { runtime } : {}),
 	};
-}
-
-/** True for entries that only toggle `disabled`/`enabled` (older Drone builds wrote these into `.pi/mcp.json`). */
-function isDisableStub(server: unknown): boolean {
-	if (!server || typeof server !== "object" || Array.isArray(server)) return false;
-	const keys = Object.keys(server);
-	return keys.length > 0 && keys.every((key) => key === "disabled" || key === "enabled");
 }
 
 /**
@@ -170,31 +170,6 @@ export function describeMcpStatusChange(
 	return lines;
 }
 
-function transportOf(server: RawServer): McpConfigServer["transport"] {
-	if (typeof server.command === "string") return "stdio";
-	if (typeof server.url === "string") return "http";
-	if (typeof server.socket === "string") return "socket";
-	return "unknown";
-}
-
-function serverMap(value: Record<string, unknown>): Record<string, unknown> {
-	const servers = value.mcpServers ?? value["mcp-servers"];
-	return servers && typeof servers === "object" && !Array.isArray(servers)
-		? (servers as Record<string, unknown>)
-		: {};
-}
-
-async function readRaw(path: string): Promise<Record<string, unknown>> {
-	if (!existsSync(path)) return {};
-	// Windows PowerShell 5 (`Set-Content -Encoding UTF8`) writes a BOM, which JSON.parse rejects.
-	const text = (await readFile(path, "utf8")).replace(/^\uFEFF/, "");
-	const value: unknown = JSON.parse(text);
-	if (!value || typeof value !== "object" || Array.isArray(value)) {
-		throw new Error(`${path} must contain an object`);
-	}
-	return value as Record<string, unknown>;
-}
-
 function mergeServer(base: RawServer | undefined, next: RawServer): RawServer {
 	const merged = { ...base, ...next };
 	if (typeof next.command === "string") {
@@ -215,6 +190,12 @@ export interface McpServicePort {
 	getConfig(cwd?: string): Promise<McpConfigSnapshot>;
 	setServerEnabled(name: string, enabled: boolean, cwd?: string): Promise<McpConfigSnapshot>;
 	addPreset?(id: McpPreset["id"], cwd?: string): Promise<McpConfigSnapshot>;
+	removeServer?(name: string, cwd?: string): Promise<McpConfigSnapshot>;
+	removeUserSkill?(
+		skillPath: string,
+		cwd?: string,
+		trashItem?: (path: string) => Promise<void>,
+	): Promise<void>;
 }
 
 export class McpService implements McpServicePort {
@@ -431,6 +412,25 @@ export class McpService implements McpServicePort {
 		await this.writeRaw(path, value);
 		await this.onServerEnabled?.();
 		return this.getConfig(cwd);
+	}
+
+	/**
+	 * Remove a configured MCP server from project `.pi/mcp.json` or user `<agentDir>/mcp.json`.
+	 */
+	async removeServer(name: string, cwd?: string): Promise<McpConfigSnapshot> {
+		const { projectScoped } = await removeMcpServerFromSources({
+			name,
+			agentDir: this.agentDir,
+			cwd,
+			writeRaw: (path, value) => this.writeRaw(path, value),
+		});
+		await this.onServerEnabled?.(projectScoped && cwd ? cwd : undefined);
+		return this.getConfig(cwd);
+	}
+
+	async removeUserSkill(skillPath: string, cwd?: string, trashItem?: (path: string) => Promise<void>) {
+		await removeUserSkillDir(skillPath, this.agentDir, cwd, trashItem);
+		await this.onServerEnabled?.(cwd);
 	}
 
 	private async writeRaw(path: string, value: Record<string, unknown>): Promise<void> {

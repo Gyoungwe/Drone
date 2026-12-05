@@ -1,12 +1,13 @@
-import type { ComputeHost, ComputeJob } from "@drone/shared";
-import { useState } from "react";
+import type { ComputeHost, ComputeJob, ComputeSshConfigHost } from "@drone/shared";
+import { useEffect, useMemo, useState } from "react";
+import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { selectHosts, selectJobs, useComputeStore } from "../../stores/compute";
 import { WorkbenchShell } from "../shell/WorkbenchShell";
 import { AddHostModal } from "./AddHostModal";
 import { LocalDetail, RemoteDetail } from "./HostDetail";
 import { HostRail, type RailHost } from "./HostRail";
-import { hostTone, isActiveJob, jobsForHost, LOCAL_HOST_ID } from "./host-model";
+import { hostTone, isActiveJob, jobsForHost, LOCAL_HOST_ID, unaddedSshConfigHosts } from "./host-model";
 import { useHostActions } from "./use-host-actions";
 import { type LocalEnv, useLocalEnv } from "./use-local-env";
 import "../bots/bots.css";
@@ -54,9 +55,31 @@ export function HostsView() {
 	const jobs = useComputeStore(selectJobs);
 	const local = useLocalEnv();
 	const [selectedId, setSelectedId] = useState(LOCAL_HOST_ID);
+	const [sshConfigHosts, setSshConfigHosts] = useState<ComputeSshConfigHost[]>([]);
 	const actions = useHostActions(local, setSelectedId);
+
+	useEffect(() => {
+		void useComputeStore.getState().refresh();
+		let live = true;
+		const pi = getPi();
+		if (typeof pi.listSshConfig === "function") {
+			void pi
+				.listSshConfig()
+				.then((list) => {
+					if (live) setSshConfigHosts(Array.isArray(list) ? list : []);
+				})
+				.catch(() => {
+					if (live) setSshConfigHosts([]);
+				});
+		}
+		return () => {
+			live = false;
+		};
+	}, []);
+
 	const localIds = hosts.filter((host) => host.kind === "local").map((host) => host.id);
 	const remote = hosts.filter((host) => host.kind !== "local");
+	const discovered = useMemo(() => unaddedSshConfigHosts(sshConfigHosts, remote), [sshConfigHosts, remote]);
 	const selected = remote.find((host) => host.id === selectedId);
 	const runningJobs = jobs.filter((job) => job.state === "running").length;
 	return (
@@ -65,10 +88,13 @@ export function HostsView() {
 				<HostRail
 					local={[localRail(local, jobs, localIds, t)]}
 					remote={remote.map((host) => remoteRail(host, jobs, actions.probingId, t))}
+					discovered={discovered}
+					adoptingAlias={actions.adoptingAlias}
 					selectedId={selected ? selected.id : LOCAL_HOST_ID}
 					runningJobs={runningJobs}
 					onSelect={setSelectedId}
 					onAdd={() => actions.setAdding("open")}
+					onAdoptSsh={(entry) => void actions.adoptSshHost(entry)}
 				/>
 				<main className="v2-bot-main">
 					{selected ? (

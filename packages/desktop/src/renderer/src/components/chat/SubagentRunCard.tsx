@@ -136,7 +136,7 @@ function SubagentRunRow({ run }: { run: SubagentRunUi }) {
 				className={`w-full px-3 py-3 text-left transition-colors ${expandable ? "cursor-pointer hover:bg-hover" : "cursor-default"}`}
 			>
 				<div className="flex min-w-0 items-center gap-2">
-					<SubagentAvatar name={run.agent} source={panel?.source} size="lg" state={avatarState} />
+					<SubagentAvatar name={run.to ?? run.agent} source={panel?.source} size="md" state={avatarState} />
 					{run.status === "running" && !aborted ? (
 						<span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-accent" />
 					) : failed ? (

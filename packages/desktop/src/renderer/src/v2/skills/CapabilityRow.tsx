@@ -21,6 +21,7 @@ import {
 	reportFailure,
 	toggleAll,
 	toggleAssignment,
+	toggleMcpServer,
 	updateSkillRepo,
 } from "./skill-actions";
 
@@ -31,6 +32,10 @@ export interface RowEnv {
 	/** 增删改之后重读列表 */
 	onChanged: () => void;
 	onConfig: (target: ConfigTarget) => void;
+	/** 当前右侧预览栏选中的条目 id */
+	selectedId?: string | null;
+	/** 点击条目展开/切换右侧预览栏 */
+	onSelect?: (item: CapItem) => void;
 }
 
 function lightTitle(t: ReturnType<typeof useT>, row: BotRow, lit: boolean, blocked: boolean) {
@@ -73,7 +78,7 @@ function LightButton({
 }
 
 /** 点亮条：「全部」+ 每个已启用 bot 一只昆虫（亮 = 已分配，灰 = 未分配）+ 跳转 Bot 页。 */
-function BotStrip({ item, assign, env }: { item: CapItem; assign: Assignment; env: RowEnv }) {
+export function BotStrip({ item, assign, env }: { item: CapItem; assign: Assignment; env: RowEnv }) {
 	const t = useT();
 	const [busy, setBusy] = useState(false);
 	const shown = stripBots(env.rows, assign);
@@ -140,23 +145,84 @@ function JumpButton({ botKey }: { botKey: string }) {
 	);
 }
 
-function removeLabel(item: CapItem, t: ReturnType<typeof useT>) {
-	if (item.remove?.kind !== "mcp") return t("skillsConnections.v2.uninstall");
-	return t(item.remove.disabled ? "skillsConnections.v2.enable" : "skillsConnections.v2.disable");
+function deleteButtonLabel(item: CapItem, t: ReturnType<typeof useT>) {
+	if (item.remove?.kind === "package" || item.remove?.kind === "repo") {
+		return t("skillsConnections.v2.uninstallBtn");
+	}
+	return t("skillsConnections.v2.deleteBtn");
 }
 
-/** 行下展开的安静抽屉：只读地址 + 卸载 / 停用 + 前往 Bot 设置页 + 现有配置入口。 */
-function InlineDrawer({ item, env }: { item: CapItem; env: RowEnv }) {
+/** 统一删除 / 卸载按钮：可删项走二次确认，内置项置灰并提示不可删除原因。 */
+export function DeleteButton({
+	item,
+	env,
+	compact = false,
+}: {
+	item: CapItem;
+	env: RowEnv;
+	compact?: boolean;
+}) {
 	const t = useT();
 	const [busy, setBusy] = useState(false);
-	const mainKey = env.rows.find((row) => row.bot.main)?.key;
-	const remove = () => {
+	const label = deleteButtonLabel(item, t);
+	if (!item.remove) {
+		const reason = t("skillsConnections.v2.builtinImmutable");
+		return (
+			<button
+				type="button"
+				className={`v2-cap-danger${compact ? " is-small" : ""}`}
+				disabled
+				title={reason}
+				aria-label={`${label}（${reason}）`}
+				data-testid={`v2-cap-delete-${item.id}`}
+			>
+				{label}
+			</button>
+		);
+	}
+	const onRemove = () => {
 		setBusy(true);
 		void removeCapability(item, env.cwd)
 			.then((done) => done && env.onChanged())
 			.catch(reportFailure)
 			.finally(() => setBusy(false));
 	};
+	return (
+		<button
+			type="button"
+			className={`v2-cap-danger${compact ? " is-small" : ""}`}
+			disabled={busy}
+			onClick={onRemove}
+			data-testid={`v2-cap-delete-${item.id}`}
+		>
+			{label}
+		</button>
+	);
+}
+
+/** MCP 启停按钮（与删除分离，停用前确认，重新启用直接生效）。 */
+export function McpToggleButton({ item, env }: { item: CapItem; env: RowEnv }) {
+	const t = useT();
+	const [busy, setBusy] = useState(false);
+	if (!item.toggleMcp) return null;
+	const onToggle = () => {
+		setBusy(true);
+		void toggleMcpServer(item, env.cwd)
+			.then((done) => done && env.onChanged())
+			.catch(reportFailure)
+			.finally(() => setBusy(false));
+	};
+	return (
+		<button type="button" className="v2-cap-btn is-small" disabled={busy} onClick={onToggle}>
+			{t(item.toggleMcp.disabled ? "skillsConnections.v2.enable" : "skillsConnections.v2.disable")}
+		</button>
+	);
+}
+
+/** 行下展开的安静抽屉：只读地址 + 启停 / 卸载 + 前往 Bot 设置页 + 现有配置入口。 */
+function InlineDrawer({ item, env }: { item: CapItem; env: RowEnv }) {
+	const t = useT();
+	const mainKey = env.rows.find((row) => row.bot.main)?.key;
 	const { config } = item;
 	return (
 		<div className="v2-cap-drawer" data-testid="v2-cap-drawer">
@@ -173,11 +239,8 @@ function InlineDrawer({ item, env }: { item: CapItem; env: RowEnv }) {
 			)}
 			<div className="v2-cap-drawer-foot">
 				<div className="v2-cap-drawer-left">
-					{item.remove && (
-						<button type="button" className="v2-cap-danger" disabled={busy} onClick={remove}>
-							{removeLabel(item, t)}
-						</button>
-					)}
+					<McpToggleButton item={item} env={env} />
+					<DeleteButton item={item} env={env} />
 					{mainKey && (
 						<button type="button" className="v2-cap-btn is-small" onClick={() => openBot(mainKey)}>
 							{t("skillsConnections.v2.gotoBot")}
@@ -247,15 +310,21 @@ function RepoUpdateButtons({ item, env }: { item: CapItem; env: RowEnv }) {
 export function CapabilityRow({ item, env }: { item: CapItem; env: RowEnv }) {
 	const t = useT();
 	const [open, setOpen] = useState(false);
+	const selected = env.selectedId === item.id;
 	const manage = open
 		? t("skillsConnections.v2.collapse")
 		: item.warn
 			? t("skillsConnections.v2.configure")
 			: t("skillsConnections.v2.manage");
 	return (
-		<div className="v2-cap-item" data-testid={`v2-cap-${item.id}`}>
+		<div className={`v2-cap-item${selected ? " is-selected" : ""}`} data-testid={`v2-cap-${item.id}`}>
 			<div className="v2-cap-row">
-				<div className="v2-cap-main">
+				<button
+					type="button"
+					className="v2-cap-main v2-cap-main-btn"
+					aria-pressed={selected}
+					onClick={() => env.onSelect?.(item)}
+				>
 					<div className="v2-cap-title">
 						<span className="v2-cap-name">{item.name}</span>
 						<span className="v2-cap-type">{item.type}</span>
@@ -271,7 +340,7 @@ export function CapabilityRow({ item, env }: { item: CapItem; env: RowEnv }) {
 							{item.brief ?? item.description}
 						</div>
 					)}
-				</div>
+				</button>
 				<div className="v2-cap-actions">
 					{item.assign ? (
 						<BotStrip item={item} assign={item.assign} env={env} />
@@ -279,6 +348,8 @@ export function CapabilityRow({ item, env }: { item: CapItem; env: RowEnv }) {
 						item.noStrip && <span className="v2-cap-note">{t(NOTE_KEYS[item.noStrip])}</span>
 					)}
 					{item.repoId && <RepoUpdateButtons item={item} env={env} />}
+					<McpToggleButton item={item} env={env} />
+					<DeleteButton item={item} env={env} compact />
 					<button type="button" className="v2-cap-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
 						{manage}
 					</button>

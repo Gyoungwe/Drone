@@ -34,9 +34,20 @@ export type NoStripReason = "builtin" | "webdav" | "repo";
 /** 「配置」打开的现有配置入口。 */
 export type ConfigTarget = "zotero" | "institutional" | "knowledge";
 export type RemoveAction =
+	| { kind: "skill"; path: string }
 	| { kind: "repo"; id: string }
 	| { kind: "package"; source: string; scope: "user" | "project" }
-	| { kind: "mcp"; name: string; disabled: boolean };
+	| { kind: "mcp"; name: string };
+
+export interface McpPreviewMeta {
+	transport: string;
+	status: string;
+	toolCount: number;
+	disabled: boolean;
+	command?: string;
+	url?: string;
+	sourcePath: string;
+}
 
 /** 已安装列表的一行。 */
 export interface CapItem {
@@ -49,8 +60,16 @@ export interface CapItem {
 	assign: Assignment | null;
 	noStrip?: NoStripReason;
 	warn?: MessageKey;
-	/** 抽屉里只读的地址 / 路径 / 命令 */
+	/** 抽屉与右侧预览栏里只读的地址 / 路径 / 命令 */
 	address?: string;
+	/** 来源范围标签（用户级 / 本项目 / 内置） */
+	scopeLabel?: string;
+	/** 是否可作为 SKILL.md 正文预览 */
+	isSkillDoc?: boolean;
+	/** MCP 启停开关（与删除分离） */
+	toggleMcp?: { name: string; disabled: boolean };
+	/** MCP 详情预览元信息 */
+	mcpMeta?: McpPreviewMeta;
 	config?: ConfigTarget;
 	remove?: RemoveAction;
 	/** 自定义技能源 ID：供行内「检查更新 / 更新」按钮调用。 */
@@ -75,12 +94,30 @@ export interface CapSources {
 	pluginSources: readonly PackageSourceRecord[];
 }
 
+const REMOVABLE_SKILL_SOURCES = new Set(["user", "project", "local", "auto", "settings", "cli"]);
+
+const isRemovableSkill = (skill: LoadedSkill, managedRepoSources: ReadonlySet<string>): boolean => {
+	if (skill.repository && managedRepoSources.has(skill.repository)) return false;
+	if (skill.source === "builtin" || isHostPlugin(skill.source)) return false;
+	const normPath = skill.path.replaceAll("\\", "/");
+	if (normPath.includes("/node_modules/") || normPath.includes("/extension-packages/")) return false;
+	const hasUserOrProjectScope =
+		skill.scope === "user" ||
+		skill.scope === "project" ||
+		skill.source === "user" ||
+		skill.source === "project";
+	if (!hasUserOrProjectScope) return false;
+	return REMOVABLE_SKILL_SOURCES.has(skill.source);
+};
+
 function skillItems(src: CapSources, t: T): CapItem[] {
+	const managedRepoSources = new Set(src.repositories.map((repo) => repo.source));
 	const seen = new Set<string>();
 	const items: CapItem[] = [];
 	for (const skill of src.skills ?? []) {
 		if (seen.has(skill.name)) continue;
 		seen.add(skill.name);
+		const removable = isRemovableSkill(skill, managedRepoSources);
 		items.push({
 			id: `skill:${skill.name}`,
 			category: "skill",
@@ -89,6 +126,14 @@ function skillItems(src: CapSources, t: T): CapItem[] {
 			description: skill.description,
 			assign: { kind: "skill", name: skill.name },
 			address: skill.path,
+			scopeLabel:
+				removable && (skill.scope === "project" || skill.source === "project")
+					? t("skillsConnections.v2.scopeProject")
+					: removable
+						? t("skillsConnections.v2.scopeUser")
+						: t("skillsConnections.v2.preview.scopeBuiltin"),
+			isSkillDoc: true,
+			remove: removable ? { kind: "skill", path: skill.path } : undefined,
 			briefInput: skillBriefInput(skill),
 		});
 	}
@@ -102,6 +147,7 @@ function skillItems(src: CapSources, t: T): CapItem[] {
 		noStrip: "repo",
 		warn: repo.updateAvailable ? "skillsConnections.v2.repoUpdateAvailable" : undefined,
 		address: repo.source,
+		scopeLabel: t("skillsConnections.v2.scopeUser"),
 		remove: { kind: "repo", id: repo.id },
 		repoId: repo.id,
 		repoUpdateAvailable: Boolean(repo.updateAvailable),
@@ -136,6 +182,7 @@ function connectorItems(src: CapSources, t: T): CapItem[] {
 		...(spec.followsKnowledge ? { noStrip: "webdav" as const } : {}),
 		warn: connectorWarn(spec, src),
 		address: spec.tools.join(" · "),
+		scopeLabel: t("skillsConnections.v2.preview.scopeBuiltin"),
 		config: CONNECTOR_CONFIG[spec.id],
 	}));
 }
@@ -147,16 +194,31 @@ function mcpItems(src: CapSources, t: T): CapItem[] {
 		const state = server.disabled
 			? t("skillsConnections.v2.mcpDisabled")
 			: t("skillsConnections.v2.mcpTools", { count: live?.toolCount ?? 0 });
+		const scopeLabel =
+			server.scope === "project"
+				? t("skillsConnections.v2.scopeProject")
+				: t("skillsConnections.v2.scopeUser");
 		return {
 			id: `mcp:${server.name}`,
 			category: "mcp" as const,
 			name: server.name,
 			type: `MCP · ${server.transport}`,
-			description: `${state} · ${server.scope === "project" ? t("skillsConnections.v2.scopeProject") : t("skillsConnections.v2.scopeUser")}`,
+			description: `${state} · ${scopeLabel}`,
 			assign: { kind: "mcp" as const, name: server.name },
 			warn: live?.status === "needs-auth" ? ("skillsConnections.v2.needsSetup" as const) : undefined,
 			address: server.command ?? server.url ?? server.sourcePath,
-			remove: { kind: "mcp" as const, name: server.name, disabled: server.disabled },
+			scopeLabel,
+			toggleMcp: { name: server.name, disabled: server.disabled },
+			mcpMeta: {
+				transport: server.transport,
+				status: live?.status ?? (server.disabled ? "disabled" : "not-connected"),
+				toolCount: live?.toolCount ?? 0,
+				disabled: server.disabled,
+				command: server.command,
+				url: server.url,
+				sourcePath: server.sourcePath,
+			},
+			remove: { kind: "mcp" as const, name: server.name },
 			briefInput: mcpBriefInput(server),
 		};
 	});
@@ -182,7 +244,12 @@ function pluginItems(src: CapSources, t: T): CapItem[] {
 			assign: host ? null : { kind: "extension" as const, name },
 			...(host ? { noStrip: "builtin" as const } : {}),
 			address: origin,
-			remove: { kind: "package" as const, source: pkg.source, scope: pkg.scope },
+			scopeLabel: host
+				? t("skillsConnections.v2.preview.scopeBuiltin")
+				: pkg.scope === "project"
+					? t("skillsConnections.v2.scopeProject")
+					: t("skillsConnections.v2.scopeUser"),
+			remove: host ? undefined : { kind: "package" as const, source: pkg.source, scope: pkg.scope },
 			briefInput: pluginBriefInput(pkg, record),
 		};
 	});

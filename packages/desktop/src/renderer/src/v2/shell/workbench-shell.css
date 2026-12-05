@@ -19,6 +19,7 @@
 }
 
 .v2-shell-main {
+	position: relative;
 	display: flex;
 	flex: 1;
 	min-width: 0;
@@ -42,6 +43,20 @@
 	user-select: none;
 }
 
+/* 统一收敛到窗口右上角外侧控制区的右侧栏开关 */
+.v2-shell-top-right {
+	position: absolute;
+	inset-block-start: 16px;
+	inset-inline-end: 16px;
+	z-index: 40;
+	display: flex;
+	align-items: center;
+}
+
+.v2-shell.has-side:not(.is-side-open) .v2-shell-head {
+	padding-inline-end: 44px;
+}
+
 .v2-shell-head-main {
 	display: flex;
 	min-width: 0;
@@ -61,8 +76,7 @@
 }
 
 /* 纯图标三点三线开关按钮 */
-.v2-shell-toggle,
-.v2-shell-close {
+.v2-shell-toggle {
 	display: inline-flex;
 	width: 26px;
 	height: 26px;
@@ -80,8 +94,7 @@
 		color 140ms var(--ease-editorial, ease);
 }
 
-.v2-shell-toggle:hover,
-.v2-shell-close:hover {
+.v2-shell-toggle:hover {
 	background: var(--color-hover);
 	color: var(--color-ink);
 }
@@ -90,11 +103,6 @@
 	border-color: var(--color-border);
 	background: var(--highlight);
 	color: var(--color-ink);
-}
-
-.v2-shell-close svg {
-	width: 14px;
-	height: 14px;
 }
 
 /* 右侧边栏卡片：宽屏嵌入 352px，窄屏浮在主框上无蒙层抽屉 */
@@ -122,12 +130,12 @@
 
 .v2-shell-aside-head {
 	display: flex;
-	height: 42px;
+	height: 40px;
 	flex: none;
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--space-2);
-	padding: 0 var(--space-3);
+	padding: 0 44px 0 var(--space-3);
 	border-bottom: 1px solid var(--color-border);
 }
 
@@ -145,4 +153,5 @@
 	min-height: 0;
 	flex-direction: column;
 	overflow: hidden;
+	overscroll-behavior: contain;
 }

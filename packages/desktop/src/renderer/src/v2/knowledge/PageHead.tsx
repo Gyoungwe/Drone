@@ -15,7 +15,7 @@ export function PageHead({ view }: { view: KnView }) {
 				<button
 					type="button"
 					className="v2-cap-btn is-round"
-					onClick={() => view.actions.antExtract(view.data.docs[0])}
+					onClick={() => void view.actions.antExtract(view.data.docs[0])}
 				>
 					{t("memoryPage.v2.antExtract")}
 				</button>

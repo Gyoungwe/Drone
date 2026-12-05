@@ -70,13 +70,17 @@ export function openBot(key: string) {
 
 async function runRemoval(action: RemoveAction, cwd: string | null) {
 	const pi = getPi();
+	if (action.kind === "skill") {
+		await pi.removeUserSkill(action.path, cwd ?? undefined);
+		return;
+	}
 	if (action.kind === "repo") {
 		await pi.removeSkillRepository(action.id);
 		await restartForResearchSkillsWithGuard(askRestartConfirm);
 		return;
 	}
 	if (action.kind === "mcp") {
-		await pi.setMcpServerEnabled(action.name, action.disabled, cwd ?? undefined);
+		await pi.removeMcpServer(action.name, cwd ?? undefined);
 		return;
 	}
 	const catalog = useCatalogStore.getState();
@@ -85,30 +89,54 @@ async function runRemoval(action: RemoveAction, cwd: string | null) {
 	if (error) throw new Error(error);
 }
 
-/** 卸载 / 停用前用确认弹窗模板；重新启用 MCP 不用确认。返回是否真的做了。 */
-export async function removeCapability(item: CapItem, cwd: string | null): Promise<boolean> {
-	const action = item.remove;
-	if (!action) return false;
-	const reenable = action.kind === "mcp" && action.disabled;
-	if (!reenable) {
-		const mcp = action.kind === "mcp";
+/** 启停 MCP 服务：停用前确认，重新启用直接生效。 */
+export async function toggleMcpServer(item: CapItem, cwd: string | null): Promise<boolean> {
+	const toggle = item.toggleMcp;
+	if (!toggle) return false;
+	if (!toggle.disabled) {
 		const ok = await askConfirm({
-			title: tr(mcp ? "skillsConnections.v2.disableTitle" : "skillsConnections.v2.uninstallTitle", {
-				name: item.name,
-			}),
-			body: tr(mcp ? "skillsConnections.v2.disableBody" : "skillsConnections.v2.uninstallBody"),
-			confirmLabel: tr(mcp ? "skillsConnections.v2.disable" : "skillsConnections.v2.uninstall"),
-			danger: !mcp,
+			title: tr("skillsConnections.v2.disableTitle", { name: item.name }),
+			body: tr("skillsConnections.v2.disableBody"),
+			confirmLabel: tr("skillsConnections.v2.disable"),
+			danger: false,
 		});
 		if (!ok) return false;
 	}
+	await getPi().setMcpServerEnabled(toggle.name, toggle.disabled, cwd ?? undefined);
+	pushToast(
+		"info",
+		toggle.disabled ? "skillsConnections.v2.enabledToast" : "skillsConnections.v2.disabledToast",
+		item.name,
+	);
+	return true;
+}
+
+/** 统一删除 / 卸载：用户技能、MCP 服务、技能源与第三方插件均走确认弹窗。返回是否真的执行。 */
+export async function removeCapability(item: CapItem, cwd: string | null): Promise<boolean> {
+	const action = item.remove;
+	if (!action) return false;
+	const isDelete = action.kind === "skill" || action.kind === "mcp";
+	const bodyKey =
+		action.kind === "skill"
+			? "skillsConnections.v2.deleteSkillBody"
+			: action.kind === "mcp"
+				? "skillsConnections.v2.deleteMcpBody"
+				: "skillsConnections.v2.uninstallBody";
+	const ok = await askConfirm({
+		title: tr(isDelete ? "skillsConnections.v2.deleteTitle" : "skillsConnections.v2.uninstallTitle", {
+			name: item.name,
+		}),
+		body: tr(bodyKey),
+		confirmLabel: tr(isDelete ? "skillsConnections.v2.deleteBtn" : "skillsConnections.v2.uninstall"),
+		danger: true,
+	});
+	if (!ok) return false;
 	await runRemoval(action, cwd);
-	const title = reenable
-		? "skillsConnections.v2.enabledToast"
-		: action.kind === "mcp"
-			? "skillsConnections.v2.disabledToast"
-			: "skillsConnections.v2.removedToast";
-	pushToast("info", title, item.name);
+	pushToast(
+		"info",
+		isDelete ? "skillsConnections.v2.deletedToast" : "skillsConnections.v2.removedToast",
+		item.name,
+	);
 	return true;
 }
 
