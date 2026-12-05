@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useT } from "../../i18n";
 import { useKnowledgeStore } from "../../stores/knowledge";
 import { useSessionsStore } from "../../stores/sessions";
@@ -11,6 +11,7 @@ import {
 	MIN_SIDEBAR_WIDTH,
 	readInitialSidebarCollapsed,
 	readInitialSidebarWidth,
+	SIDEBAR_AUTO_COLLAPSE_BREAKPOINT,
 	useHorizontalResize,
 	writeSidebarCollapsed,
 	writeSidebarWidth,
@@ -95,7 +96,50 @@ function useLeftNavResize() {
 		readInitial: readInitialSidebarWidth,
 		clamp: clampSidebarWidth,
 		persist: writeSidebarWidth,
+		reclampOnWindowResize: true,
 	});
+}
+
+function isNarrowViewport(): boolean {
+	return (
+		typeof window !== "undefined" &&
+		window.innerWidth > 0 &&
+		window.innerWidth < SIDEBAR_AUTO_COLLAPSE_BREAKPOINT
+	);
+}
+
+/** 窄窗口（<940px）自动折叠为图标轨，不改写用户宽屏偏好；拉回宽屏后自动恢复用户偏好 */
+function useResponsiveSidebarCollapsed() {
+	const [prefCollapsed, setPrefCollapsed] = useState(() => readInitialSidebarCollapsed());
+	const [isNarrow, setIsNarrow] = useState(isNarrowViewport);
+	const [narrowOverrideOpen, setNarrowOverrideOpen] = useState(false);
+
+	useEffect(() => {
+		if (typeof window === "undefined") return undefined;
+		const onResize = () => {
+			const nextNarrow = isNarrowViewport();
+			setIsNarrow((prev) => {
+				if (prev !== nextNarrow) setNarrowOverrideOpen(false);
+				return nextNarrow;
+			});
+		};
+		window.addEventListener("resize", onResize);
+		return () => window.removeEventListener("resize", onResize);
+	}, []);
+
+	const collapsed = isNarrow ? !narrowOverrideOpen : prefCollapsed;
+	const toggleCollapsed = () => {
+		if (isNarrow) {
+			setNarrowOverrideOpen((v) => !v);
+			return;
+		}
+		setPrefCollapsed((v) => {
+			const next = !v;
+			writeSidebarCollapsed(next);
+			return next;
+		});
+	};
+	return { collapsed, toggleCollapsed };
 }
 
 /**
@@ -112,14 +156,8 @@ export function WorkbenchNav({
 	footerAction?: ReactNode;
 }) {
 	const t = useT();
-	const [collapsed, setCollapsed] = useState(() => readInitialSidebarCollapsed());
+	const { collapsed, toggleCollapsed } = useResponsiveSidebarCollapsed();
 	const navResize = useLeftNavResize();
-	const toggleCollapsed = () =>
-		setCollapsed((v) => {
-			const next = !v;
-			writeSidebarCollapsed(next);
-			return next;
-		});
 	const view = useUiStore((s) => s.view);
 	const settingsOpen = useSettingsStore((s) => s.open);
 	const settingsCategory = useSettingsStore((s) => s.category);

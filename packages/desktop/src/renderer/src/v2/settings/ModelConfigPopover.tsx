@@ -123,6 +123,16 @@ function ContextField({ value, onChange, t }: { value: string; onChange: (v: str
 	);
 }
 
+function clampPopoverAnchor(anchor: PopoverAnchor): PopoverAnchor {
+	if (typeof window === "undefined") return anchor;
+	const maxX = window.innerWidth > 0 ? Math.max(16, window.innerWidth - 16) : anchor.x;
+	const maxY = window.innerHeight > 0 ? Math.max(48, window.innerHeight - 16) : anchor.y;
+	return {
+		x: Math.min(Math.max(16, anchor.x), maxX),
+		y: Math.min(Math.max(48, anchor.y), maxY),
+	};
+}
+
 /** 单模型操作与配置弹层：单独测试 + 图片输入开关 + 上下文窗口（写 models.json modelOverrides） */
 export function ModelConfigPopover({
 	providerId,
@@ -169,9 +179,11 @@ export function ModelConfigPopover({
 		else onClose();
 	};
 
+	const safeAnchor = clampPopoverAnchor(anchor);
+
 	return createPortal(
 		<>
-			<span className="v2-pm-anchor" style={{ left: anchor.x, top: anchor.y }} aria-hidden="true" />
+			<span className="v2-pm-anchor" style={{ left: safeAnchor.x, top: safeAnchor.y }} aria-hidden="true" />
 			<div
 				ref={ref}
 				popover="manual"

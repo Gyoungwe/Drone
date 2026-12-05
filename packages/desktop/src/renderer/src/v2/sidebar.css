@@ -271,7 +271,7 @@
 	position: relative;
 	display: flex;
 	flex: none;
-	inline-size: var(--v2-rail-w);
+	inline-size: clamp(176px, var(--v2-rail-w), 32%);
 	min-block-size: 0;
 }
 

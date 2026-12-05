@@ -22,12 +22,20 @@ export const MIN_SIDEBAR_WIDTH = 196;
 export const MAX_SIDEBAR_WIDTH = 360;
 /** 宽屏默认展开断点（px） */
 export const SIDEBAR_WIDE_BREAKPOINT = 1100;
+/** 窗口缩窄至此断点以下时自动折叠为 56px 图标轨（不改写用户宽屏偏好） */
+export const SIDEBAR_AUTO_COLLAPSE_BREAKPOINT = 940;
 const SORTS: ReadonlySet<ProjectSort> = new Set(["recent", "name", "count"]);
 export const DEFAULT_SIDEBAR_PREFS: SidebarPrefs = { sort: "recent", aliases: {}, hidden: {} };
 
-export function clampSidebarWidth(width: number): number {
+export function maxSidebarWidth(viewportWidth?: number): number {
+	const vw = viewportWidth ?? (typeof window !== "undefined" ? window.innerWidth : 0);
+	if (vw <= 0) return MAX_SIDEBAR_WIDTH;
+	return Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.floor(vw * 0.25)));
+}
+
+export function clampSidebarWidth(width: number, viewportWidth?: number): number {
 	if (!Number.isFinite(width)) return DEFAULT_SIDEBAR_WIDTH;
-	return Math.round(Math.max(MIN_SIDEBAR_WIDTH, Math.min(width, MAX_SIDEBAR_WIDTH)));
+	return Math.round(Math.max(MIN_SIDEBAR_WIDTH, Math.min(width, maxSidebarWidth(viewportWidth))));
 }
 
 export function readInitialSidebarWidth(): number {
@@ -61,16 +69,17 @@ function useWindowResizeAndBlur(opts: {
 	reclampOnWindowResize: boolean;
 	dragging: boolean;
 	clamp: (width: number) => number;
+	preferredWidthRef: { current: number };
 	setWidth: (fn: (cur: number) => number) => void;
 	settleDrag: () => void;
 }): void {
-	const { reclampOnWindowResize, dragging, clamp, setWidth, settleDrag } = opts;
+	const { reclampOnWindowResize, dragging, clamp, preferredWidthRef, setWidth, settleDrag } = opts;
 	useEffect(() => {
 		if (!reclampOnWindowResize || typeof window === "undefined") return undefined;
-		const onResize = () => setWidth((cur) => clamp(cur));
+		const onResize = () => setWidth(() => clamp(preferredWidthRef.current));
 		window.addEventListener("resize", onResize);
 		return () => window.removeEventListener("resize", onResize);
-	}, [clamp, reclampOnWindowResize, setWidth]);
+	}, [clamp, preferredWidthRef, reclampOnWindowResize, setWidth]);
 
 	useEffect(() => {
 		if (!dragging || typeof window === "undefined") return undefined;
@@ -144,6 +153,7 @@ export function useHorizontalResize(opts: {
 	const [dragging, setDragging] = useState(false);
 	const dragRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
 	const latestWidthRef = useRef(width);
+	const preferredWidthRef = useRef(width);
 	const resizerElRef = useRef<HTMLDivElement | null>(null);
 	latestWidthRef.current = width;
 
@@ -151,6 +161,7 @@ export function useHorizontalResize(opts: {
 		(next: number) => {
 			const clamped = clamp(next);
 			latestWidthRef.current = clamped;
+			preferredWidthRef.current = clamped;
 			setWidth(clamped);
 			persist(clamped);
 		},
@@ -169,7 +180,14 @@ export function useHorizontalResize(opts: {
 		[commit],
 	);
 
-	useWindowResizeAndBlur({ reclampOnWindowResize, dragging, clamp, setWidth, settleDrag });
+	useWindowResizeAndBlur({
+		reclampOnWindowResize,
+		dragging,
+		clamp,
+		preferredWidthRef,
+		setWidth,
+		settleDrag,
+	});
 
 	const bindResizerRef = useCallback(
 		(node: HTMLDivElement | null) => {

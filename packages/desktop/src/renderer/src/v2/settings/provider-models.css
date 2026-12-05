@@ -223,9 +223,9 @@
 		flip-block,
 		flip-block flip-inline;
 	inset: auto;
-	width: min(320px, calc(100vw - 16px));
-	max-height: calc(100vh - 16px);
-	margin: 4px;
+	width: min(320px, calc(100dvw - 32px));
+	max-height: calc(100dvh - 64px);
+	margin: 8px;
 	padding: var(--space-3);
 	overflow-y: auto;
 	border: 1px solid var(--color-border);

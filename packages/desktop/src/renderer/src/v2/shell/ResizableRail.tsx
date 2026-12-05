@@ -33,8 +33,12 @@ export function ResizableRail({
 }: ResizableRailProps) {
 	const t = useT();
 	const clamp = useCallback(
-		(width: number) =>
-			Number.isFinite(width) ? Math.round(Math.max(min, Math.min(width, max))) : defaultWidth,
+		(width: number) => {
+			if (!Number.isFinite(width)) return defaultWidth;
+			const vw = typeof window !== "undefined" ? window.innerWidth : 0;
+			const effectiveMax = vw > 0 ? Math.max(min, Math.min(max, Math.floor(vw * 0.26))) : max;
+			return Math.round(Math.max(min, Math.min(width, effectiveMax)));
+		},
 		[defaultWidth, max, min],
 	);
 	const readInitial = useCallback(
@@ -48,6 +52,7 @@ export function ResizableRail({
 		readInitial,
 		clamp,
 		persist,
+		reclampOnWindowResize: true,
 	});
 	const label = ariaLabel ?? t("workbench.v2Sidebar.resizeRail");
 	return (

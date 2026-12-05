@@ -19,15 +19,15 @@ export const DEFAULT_RIGHT_SIDE_WIDTH = 352;
 export const MIN_RIGHT_SIDE_WIDTH = 260;
 export const MAX_RIGHT_SIDE_WIDTH = 720;
 
-export function maxRightSideWidth(viewportWidth?: number): number {
-	const vw = viewportWidth ?? (typeof window !== "undefined" ? window.innerWidth : 0);
-	if (vw <= 0) return MAX_RIGHT_SIDE_WIDTH;
-	return Math.max(MIN_RIGHT_SIDE_WIDTH, Math.min(MAX_RIGHT_SIDE_WIDTH, Math.floor(vw * 0.58)));
+export function maxRightSideWidth(shellWidth?: number): number {
+	const w = shellWidth ?? (typeof window !== "undefined" ? window.innerWidth : 0);
+	if (w <= 0) return MAX_RIGHT_SIDE_WIDTH;
+	return Math.max(MIN_RIGHT_SIDE_WIDTH, Math.min(MAX_RIGHT_SIDE_WIDTH, Math.floor(w * 0.4)));
 }
 
-export function clampRightSideWidth(width: number, viewportWidth?: number): number {
+export function clampRightSideWidth(width: number, shellWidth?: number): number {
 	if (!Number.isFinite(width)) return DEFAULT_RIGHT_SIDE_WIDTH;
-	return Math.round(Math.max(MIN_RIGHT_SIDE_WIDTH, Math.min(width, maxRightSideWidth(viewportWidth))));
+	return Math.round(Math.max(MIN_RIGHT_SIDE_WIDTH, Math.min(width, maxRightSideWidth(shellWidth))));
 }
 
 function readRightSideWidth(): number {
@@ -53,12 +53,16 @@ function writeRightSideWidth(width: number): void {
 	}
 }
 
-function useRightSideResize() {
+function useRightSideResize(shellWidth: number) {
+	const clamp = useCallback(
+		(width: number) => clampRightSideWidth(width, shellWidth > 0 ? shellWidth : undefined),
+		[shellWidth],
+	);
 	return useHorizontalResize({
 		direction: "left-edge",
 		defaultWidth: DEFAULT_RIGHT_SIDE_WIDTH,
 		readInitial: readRightSideWidth,
-		clamp: clampRightSideWidth,
+		clamp,
 		persist: writeRightSideWidth,
 		reclampOnWindowResize: true,
 	});
@@ -86,8 +90,10 @@ export function useConfirmHost(): HTMLElement | null {
 	return useContext(ConfirmHostContext)?.host ?? null;
 }
 
-/** 窄屏断点（px）：低于此宽度时右侧栏从嵌入式（352px）自动切换为浮在主框上的抽屉。 */
-export const SHELL_COMPACT_BREAKPOINT = 1024;
+/** 窄屏断点（px）：低于此宽度时右侧栏从嵌入式自动切换为浮在主框上的抽屉。 */
+export const SHELL_COMPACT_BREAKPOINT = 980;
+/** 含内分栏的三栏页面窄屏断点（px），避免非全屏下中栏被夹窄。 */
+export const SHELL_THREE_COL_COMPACT_BREAKPOINT = 1140;
 
 /** 纯图标三点三线开关按钮（无文字），用于展开或收起右侧边栏。 */
 export function SideToggleButton({
@@ -132,16 +138,28 @@ export function SideToggleButton({
 	);
 }
 
-/** 根据容器宽度自动判定宽屏嵌入式 / 窄屏浮层抽屉（无手动切换按钮）。 */
-function useShellCompact(ref: RefObject<HTMLDivElement | null>): boolean {
-	const [compact, setCompact] = useState(
-		() =>
-			typeof window !== "undefined" && window.innerWidth > 0 && window.innerWidth < SHELL_COMPACT_BREAKPOINT,
-	);
+/** 根据容器宽度自动判定宽屏嵌入式 / 窄屏浮层抽屉，并同步上报容器宽度用于右栏比例上限。 */
+function useShellMetrics(
+	ref: RefObject<HTMLDivElement | null>,
+	compactBreakpoint?: number,
+): { compact: boolean; shellWidth: number } {
+	const [shellWidth, setShellWidth] = useState(0);
+	const [compact, setCompact] = useState(() => {
+		const bp = compactBreakpoint ?? SHELL_COMPACT_BREAKPOINT;
+		return typeof window !== "undefined" && window.innerWidth > 0 && window.innerWidth < bp;
+	});
 	useEffect(() => {
 		const el = ref.current;
+		const resolveBreakpoint = () => {
+			if (compactBreakpoint !== undefined) return compactBreakpoint;
+			return el?.querySelector(".v2-rail-resizable")
+				? SHELL_THREE_COL_COMPACT_BREAKPOINT
+				: SHELL_COMPACT_BREAKPOINT;
+		};
 		const update = (width: number) => {
-			if (width > 0) setCompact(width < SHELL_COMPACT_BREAKPOINT);
+			if (width <= 0) return;
+			setShellWidth(width);
+			setCompact(width < resolveBreakpoint());
 		};
 		if (el && typeof ResizeObserver !== "undefined") {
 			const observer = new ResizeObserver((entries) => {
@@ -155,8 +173,8 @@ function useShellCompact(ref: RefObject<HTMLDivElement | null>): boolean {
 		const onResize = () => update(window.innerWidth);
 		window.addEventListener("resize", onResize);
 		return () => window.removeEventListener("resize", onResize);
-	}, [ref]);
-	return compact;
+	}, [compactBreakpoint, ref]);
+	return { compact, shellWidth };
 }
 
 export interface WorkbenchShellProps {
@@ -173,13 +191,44 @@ export interface WorkbenchShellProps {
 	sideOpen?: boolean;
 	onSideOpenChange?: (open: boolean) => void;
 	defaultSideOpen?: boolean;
+	/** 自定义紧凑态断点（px）；未传时单栏页 980px，含内分栏的三栏页 1140px。 */
+	compactBreakpoint?: number;
 	testId?: string;
 	className?: string;
 }
 
+function useShellSideOpen(
+	compact: boolean,
+	sideOpen: boolean | undefined,
+	defaultSideOpen: boolean | undefined,
+	onSideOpenChange: ((open: boolean) => void) | undefined,
+) {
+	const controlled = sideOpen !== undefined;
+	const [internalOpen, setInternalOpen] = useState(() => defaultSideOpen ?? !compact);
+	const prevCompactRef = useRef(compact);
+	const onSideOpenChangeRef = useRef(onSideOpenChange);
+	onSideOpenChangeRef.current = onSideOpenChange;
+	useEffect(() => {
+		const prevCompact = prevCompactRef.current;
+		prevCompactRef.current = compact;
+		if (!prevCompact && compact) {
+			setInternalOpen(false);
+			onSideOpenChangeRef.current?.(false);
+			return;
+		}
+		if (!controlled) setInternalOpen(!compact);
+	}, [compact, controlled]);
+	const open = controlled ? sideOpen : internalOpen;
+	const setOpen = (next: boolean) => {
+		if (!controlled) setInternalOpen(next);
+		onSideOpenChange?.(next);
+	};
+	return { open, setOpen };
+}
+
 /**
- * V2 统一主页面外壳：中间主框为 14px 圆角细边框卡片（8px 外间距），右侧栏同款圆角卡片；
- * 宽屏嵌入右侧（352px），窄屏自动浮在主框上作为无蒙层抽屉。
+ * V2 统一主页面外壳：中间主框为 14px 圆角细边框卡片，右侧栏同款圆角卡片；
+ * 宽屏嵌入右侧（上限 40% 容器宽），窄屏自动浮在主框上作为无蒙层抽屉。
  */
 export function WorkbenchShell({
 	children,
@@ -190,6 +239,7 @@ export function WorkbenchShell({
 	sideOpen,
 	onSideOpenChange,
 	defaultSideOpen,
+	compactBreakpoint,
 	testId,
 	className = "",
 }: WorkbenchShellProps) {
@@ -202,19 +252,11 @@ export function WorkbenchShell({
 		if (!el || !confirmHostCtx) return;
 		return confirmHostCtx.register(el);
 	}, [confirmHostCtx]);
-	const compact = useShellCompact(shellRef);
-	const sideResize = useRightSideResize();
-	const controlled = sideOpen !== undefined;
-	const [internalOpen, setInternalOpen] = useState(() => defaultSideOpen ?? !compact);
-	useEffect(() => {
-		if (!controlled) setInternalOpen(!compact);
-	}, [compact, controlled]);
-
-	const open = controlled ? sideOpen : internalOpen;
-	const setOpen = (next: boolean) => {
-		if (!controlled) setInternalOpen(next);
-		onSideOpenChange?.(next);
-	};
+	const { compact, shellWidth } = useShellMetrics(shellRef, compactBreakpoint);
+	const sideResize = useRightSideResize(shellWidth);
+	const effectiveMaxSide = maxRightSideWidth(shellWidth > 0 ? shellWidth : undefined);
+	const effectiveSideWidth = clampRightSideWidth(sideResize.width, shellWidth > 0 ? shellWidth : undefined);
+	const { open, setOpen } = useShellSideOpen(compact, sideOpen, defaultSideOpen, onSideOpenChange);
 
 	const hasSide = side !== undefined && side !== null;
 	const showHeader = header !== undefined || hasSide;
@@ -247,8 +289,8 @@ export function WorkbenchShell({
 					tabIndex={0}
 					aria-label={t("message.v2.panel.resizeSide")}
 					aria-valuemin={MIN_RIGHT_SIDE_WIDTH}
-					aria-valuemax={maxRightSideWidth()}
-					aria-valuenow={sideResize.width}
+					aria-valuemax={effectiveMaxSide}
+					aria-valuenow={effectiveSideWidth}
 					title={t("message.v2.panel.resizeSide")}
 					className={`v2-shell-resizer${sideResize.dragging ? " is-dragging" : ""}`}
 					data-testid="v2-side-resizer"
@@ -258,7 +300,7 @@ export function WorkbenchShell({
 			{hasSide && open && (
 				<aside
 					className={`v2-shell-aside${compact ? " is-drawer" : ""}`}
-					style={!compact ? { width: `${sideResize.width}px` } : undefined}
+					style={!compact ? { width: `${effectiveSideWidth}px` } : undefined}
 					aria-label={sideLabel ?? t("message.v2.panel.title")}
 					data-testid="v2-shell-aside"
 					data-mode={compact ? "drawer" : "embedded"}

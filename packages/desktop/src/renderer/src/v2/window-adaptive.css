@@ -1,0 +1,120 @@
+/*
+ * T805g 非全屏窗口与全屏切换自适应样式（容器查询 + 流体留白 + 安全边距）。
+ * 配合 WorkbenchNav / ResizableRail / WorkbenchShell 三级联动，消除各页面、表格与弹窗顶到窗口/卡片边界。
+ */
+
+/* ---------- 1. 主会话与新任务首页呼吸留白 ---------- */
+.v2-convo-main {
+	container-type: inline-size;
+}
+
+.v2-convo-list .chat-scrollbar > div {
+	padding-inline: clamp(20px, 5cqi, 48px);
+}
+
+.v2-convo-foot {
+	padding-inline: clamp(20px, 5cqi, 48px);
+}
+
+.v2-convo-list .chat-scrollbar > div > *,
+.v2-convo-foot .v2-composer {
+	max-inline-size: min(760px, 100%);
+}
+
+.v2-convo .markdown-body table {
+	display: block;
+	max-width: 100%;
+	overflow-x: auto;
+}
+
+.v2-convo-meta {
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.v2-home {
+	container-type: inline-size;
+	padding: clamp(20px, 4dvh, 40px) clamp(20px, 5cqi, 48px) clamp(24px, 4dvh, 40px);
+}
+
+/* ---------- 2. 业务页中栏 @container 窄窗自适应 ---------- */
+.v2-bot-main,
+.v2-cap-view {
+	container-type: inline-size;
+	padding-inline: clamp(18px, 4cqi, 32px);
+}
+
+.v2-set-main {
+	container-type: inline-size;
+	padding: clamp(20px, 3.5cqi, 28px) clamp(20px, 4.5cqi, 36px) 32px;
+}
+
+@container (max-width: 580px) {
+	.v2-proj-kpis {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		row-gap: 12px;
+	}
+
+	.v2-proj-kpi:nth-child(odd) {
+		padding-left: 0;
+		border-left: 0;
+	}
+
+	.v2-set-row,
+	.v2-cap-row,
+	.v2-bot-head,
+	.v2-bot-approve,
+	.v2-bot-delete {
+		flex-wrap: wrap;
+		gap: 10px 16px;
+	}
+
+	.v2-bot-fields {
+		flex-wrap: wrap;
+		max-inline-size: 100%;
+	}
+
+	.v2-bot-input,
+	.v2-bot-input.is-wide {
+		max-inline-size: 100%;
+	}
+}
+
+/* ---------- 3. 弹窗、设置抽屉与初始化引导的非全屏安全边距（避让 macOS 红绿灯与窗口四边） ---------- */
+.v2-set-scrim,
+.em-backdrop {
+	padding: max(44px, 5dvh) clamp(18px, 4dvw, 40px) clamp(18px, 4dvh, 32px);
+}
+
+.v2-set-sheet {
+	width: min(920px, calc(100dvw - 36px));
+	height: min(700px, calc(100dvh - 68px));
+}
+
+@media (max-width: 760px) {
+	.v2-set-rail {
+		width: 168px;
+	}
+}
+
+.em-card {
+	max-width: min(600px, calc(100dvw - 36px));
+	max-height: calc(100dvh - 68px);
+}
+
+.em-card.em-size-sm {
+	max-width: min(420px, calc(100dvw - 36px));
+}
+
+.em-card.em-size-md {
+	max-width: min(500px, calc(100dvw - 36px));
+}
+
+dialog.v2-onboarding {
+	inline-size: min(560px, calc(100dvw - 40px));
+	max-block-size: calc(100dvh - 72px);
+	inset: 44px 20px 28px 20px;
+	margin: auto;
+}

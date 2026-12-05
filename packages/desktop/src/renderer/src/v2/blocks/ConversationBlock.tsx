@@ -20,14 +20,16 @@ import { V2TurnFooter } from "../conversation/V2TurnFooter";
 import { WithheldNote } from "../conversation/WithheldNote";
 import { withheldKind } from "../conversation/withheld";
 import { askTrashConfirm } from "../product-confirms";
-import { SHELL_COMPACT_BREAKPOINT, WorkbenchShell } from "../shell/WorkbenchShell";
+import { WorkbenchShell } from "../shell/WorkbenchShell";
 import { ResearchComposer } from "./ResearchComposer";
 import "../conversation/conversation.css";
 import "../conversation/conversation-prose.css";
 
 const baseName = (path: string) => path.split(/[\\/]/u).findLast(Boolean) ?? path;
 
-/** 右侧栏开合控制：点预览/上下文/展开时打开；新建 task 在桌面宽屏下自动展开；切会话时自动清旧预览 */
+const AUTO_OPEN_TODO_MIN_WIDTH = 1260;
+
+/** 右侧栏开合控制：点预览/上下文/展开时打开；新建 task 仅在足够宽的桌面窗口自动展开；切会话时自动清旧预览 */
 function useSyncPanelState(sessionId: string | null) {
 	const [open, setOpen] = useState<boolean | undefined>(undefined);
 	const preview = useUiStore((s) => s.resourcePreview);
@@ -51,7 +53,7 @@ function useSyncPanelState(sessionId: string | null) {
 	useEffect(() => {
 		const prev = prevTodoCountRef.current;
 		prevTodoCountRef.current = todoCount;
-		const wide = typeof window === "undefined" || window.innerWidth >= SHELL_COMPACT_BREAKPOINT;
+		const wide = typeof window === "undefined" || window.innerWidth >= AUTO_OPEN_TODO_MIN_WIDTH;
 		if (prev === 0 && todoCount > 0 && wide) setOpen(true);
 	}, [todoCount]);
 

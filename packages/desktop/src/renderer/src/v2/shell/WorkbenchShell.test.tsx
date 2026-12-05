@@ -263,6 +263,7 @@ describe("ResizableRail (shared inner-rail template)", () => {
 	beforeEach(() => localStorage.removeItem(KEY));
 
 	it("drags the right edge, clamps to range, persists, and double-click resets", () => {
+		Object.defineProperty(window, "innerWidth", { value: 1500, configurable: true, writable: true });
 		renderRail();
 		const resizer = screen.getByTestId("v2-test-rail-resizer");
 		expect(resizer.getAttribute("role")).toBe("separator");
@@ -278,6 +279,14 @@ describe("ResizableRail (shared inner-rail template)", () => {
 
 		fireEvent.pointerDown(resizer, { button: 0, pointerId: 8, clientX: 300 });
 		fireEvent.pointerUp(resizer, { pointerId: 8, clientX: 900 });
+		expect(localStorage.getItem(KEY)).toBe("380");
+
+		// Narrowing window reclamps displayed width to 26% of viewport without clobbering preference
+		act(() => {
+			Object.defineProperty(window, "innerWidth", { value: 1000, configurable: true, writable: true });
+			window.dispatchEvent(new Event("resize"));
+		});
+		expect(railWidth()).toBe("260px");
 		expect(localStorage.getItem(KEY)).toBe("380");
 
 		fireEvent.doubleClick(resizer);
@@ -299,5 +308,71 @@ describe("ResizableRail (shared inner-rail template)", () => {
 		localStorage.setItem(KEY, "abc");
 		renderRail();
 		expect(railWidth()).toBe("232px");
+	});
+});
+
+describe("Non-fullscreen adaptive layout coordination (T805g)", () => {
+	it("auto-closes a controlled right panel when transitioning from wide to compact and allows manual reopen", () => {
+		const onChange = vi.fn();
+		const { rerender } = render(
+			<WorkbenchShell
+				testId="shell-controlled"
+				sideOpen
+				onSideOpenChange={onChange}
+				side={<div data-testid="side-body">内容</div>}
+			>
+				<div>主区</div>
+			</WorkbenchShell>,
+		);
+		expect(screen.getByTestId("v2-shell-aside")).toBeTruthy();
+
+		// Shrink shell below 980px -> transitions wide -> compact and calls onSideOpenChange(false)
+		act(() => {
+			observerState.callback?.([{ contentRect: { width: 880 } }]);
+		});
+		expect(onChange).toHaveBeenCalledWith(false);
+
+		rerender(
+			<WorkbenchShell
+				testId="shell-controlled"
+				sideOpen={false}
+				onSideOpenChange={onChange}
+				side={<div data-testid="side-body">内容</div>}
+			>
+				<div>主区</div>
+			</WorkbenchShell>,
+		);
+		expect(screen.queryByTestId("v2-shell-aside")).toBeNull();
+
+		// User can still explicitly reopen the drawer in compact mode
+		fireEvent.click(screen.getByTestId("v2-side-toggle"));
+		expect(onChange).toHaveBeenCalledWith(true);
+	});
+
+	it("auto-collapses WorkbenchNav below 940px without altering localStorage and restores when widened", () => {
+		localStorage.setItem(SIDEBAR_COLLAPSE_KEY, "0");
+		render(<WorkbenchNav sessions={<div>sessions</div>} account={<div>account</div>} />);
+		const nav = screen.getByTestId("workbench-nav");
+		expect(nav.dataset.collapsed).toBe("false");
+
+		// Shrink below 940px -> collapses to icon rail, localStorage stays "0"
+		act(() => {
+			Object.defineProperty(window, "innerWidth", { value: 900, configurable: true, writable: true });
+			window.dispatchEvent(new Event("resize"));
+		});
+		expect(nav.dataset.collapsed).toBe("true");
+		expect(localStorage.getItem(SIDEBAR_COLLAPSE_KEY)).toBe("0");
+
+		// User can temporarily expand in narrow mode without writing localStorage
+		fireEvent.click(screen.getByTestId("workbench-nav-collapse"));
+		expect(nav.dataset.collapsed).toBe("false");
+		expect(localStorage.getItem(SIDEBAR_COLLAPSE_KEY)).toBe("0");
+
+		// Expanding back to >= 940px restores wide-screen preference
+		act(() => {
+			Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true, writable: true });
+			window.dispatchEvent(new Event("resize"));
+		});
+		expect(nav.dataset.collapsed).toBe("false");
 	});
 });
