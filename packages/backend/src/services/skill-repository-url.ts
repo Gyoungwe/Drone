@@ -1,6 +1,6 @@
-import { closeSync, existsSync, openSync, readFileSync, readSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { RESEARCH_SKILL_SOURCES, researchSkillProfile } from "@drone/shared";
 
 export interface ResolvedSkillRepository {
@@ -17,6 +17,7 @@ export interface SkillRepositoryInput {
 export interface SkillRepositoryResolveOptions {
 	homeDir?: string;
 	agentDir?: string;
+	userDataDir?: string;
 }
 
 interface SkillLockEntry {
@@ -33,7 +34,7 @@ interface StoredSkillRepoEntry {
 
 const OWNER_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const SCP_GIT_RE = /^(?:[A-Za-z0-9_.-]+@)([A-Za-z0-9.-]+):([^#\s?]+)$/u;
-const MAX_ANCESTOR_LEVELS = 6;
+const MAX_ANCESTOR_LEVELS = 8;
 const FRONTMATTER_READ_BYTES = 4096;
 
 function hasAsciiControlChars(value: string): boolean {
@@ -91,6 +92,22 @@ function readJsonFile(path: string): unknown {
 	}
 }
 
+function safeRealpath(filePath: string): string | undefined {
+	if (!isAbsolute(filePath)) return undefined;
+	try {
+		return realpathSync(filePath);
+	} catch {
+		return undefined;
+	}
+}
+
+function candidatePaths(filePath: string): string[] {
+	if (!isAbsolute(filePath)) return [];
+	const resolved = resolve(filePath);
+	const real = safeRealpath(resolved);
+	return real && real !== resolved ? [resolved, real] : [resolved];
+}
+
 function loadSkillLock(homeDir: string): Record<string, SkillLockEntry> {
 	const parsed = readJsonFile(join(homeDir, ".agents", ".skill-lock.json"));
 	if (!parsed || typeof parsed !== "object") return {};
@@ -98,8 +115,7 @@ function loadSkillLock(homeDir: string): Record<string, SkillLockEntry> {
 	return skills && typeof skills === "object" ? (skills as Record<string, SkillLockEntry>) : {};
 }
 
-function loadCustomSkillRepos(agentDir: string): StoredSkillRepoEntry[] {
-	const parsed = readJsonFile(join(agentDir, "drone", "skill-repositories.json"));
+function parseRepoList(parsed: unknown): StoredSkillRepoEntry[] {
 	if (Array.isArray(parsed)) return parsed as StoredSkillRepoEntry[];
 	if (parsed && typeof parsed === "object") {
 		const list = (parsed as { repositories?: unknown }).repositories;
@@ -108,38 +124,96 @@ function loadCustomSkillRepos(agentDir: string): StoredSkillRepoEntry[] {
 	return [];
 }
 
-function resolveFromOfficialPacks(name: string, filePath: string): ResolvedSkillRepository | undefined {
-	const normalizedPath = filePath.replaceAll("\\", "/");
+function defaultUserDataDirs(homeDir: string): string[] {
+	const dirs: string[] = [];
+	if (process.env.DRONE_USER_DATA_DIR) dirs.push(process.env.DRONE_USER_DATA_DIR);
+	if (process.platform === "darwin") {
+		dirs.push(join(homeDir, "Library", "Application Support", "Drone"));
+		dirs.push(join(homeDir, "Library", "Application Support", "drone"));
+	} else if (process.platform === "win32" && process.env.APPDATA) {
+		dirs.push(join(process.env.APPDATA, "Drone"));
+	} else {
+		dirs.push(join(homeDir, ".config", "Drone"));
+	}
+	return dirs;
+}
+
+function loadCustomSkillRepos(
+	agentDir: string,
+	homeDir: string,
+	userDataDir?: string,
+): StoredSkillRepoEntry[] {
+	const paths = [
+		join(agentDir, "drone", "skill-repositories.json"),
+		...(userDataDir
+			? [join(userDataDir, "research-skills", "repositories.json")]
+			: defaultUserDataDirs(homeDir).map((dir) => join(dir, "research-skills", "repositories.json"))),
+	];
+	const repos: StoredSkillRepoEntry[] = [];
+	for (const filePath of paths) {
+		repos.push(...parseRepoList(readJsonFile(filePath)));
+	}
+	return repos;
+}
+
+function resolveFromOfficialPacks(
+	name: string,
+	paths: readonly string[],
+): ResolvedSkillRepository | undefined {
 	const profile = researchSkillProfile(name);
-	const sourceEntry = profile
-		? RESEARCH_SKILL_SOURCES.find((entry) => entry.id === profile.source)
-		: RESEARCH_SKILL_SOURCES.find((entry) =>
-				entry.skills.some(
-					(skill) =>
-						normalizedPath.endsWith(`/${skill.path}`) ||
-						normalizedPath.endsWith(`/skills/${skill.name}/SKILL.md`),
-				),
-			);
-	if (!sourceEntry) return undefined;
-	const locked = profile ?? sourceEntry.skills.find((skill) => normalizedPath.endsWith(`/${skill.path}`));
-	return {
-		repository: `https://github.com/${sourceEntry.repository}`,
-		...(locked?.path ? { path: locked.path } : {}),
-	};
+	if (profile) {
+		const sourceEntry = RESEARCH_SKILL_SOURCES.find((entry) => entry.id === profile.source);
+		if (sourceEntry) {
+			return {
+				repository: `https://github.com/${sourceEntry.repository}`,
+				...(profile.path ? { path: profile.path } : {}),
+			};
+		}
+	}
+	for (const candidate of paths) {
+		const normalizedPath = candidate.replaceAll("\\", "/");
+		const sourceEntry = RESEARCH_SKILL_SOURCES.find((entry) =>
+			entry.skills.some(
+				(skill) =>
+					normalizedPath.endsWith(`/${skill.path}`) ||
+					normalizedPath.endsWith(`/skills/${skill.name}/SKILL.md`),
+			),
+		);
+		if (!sourceEntry) continue;
+		const locked = sourceEntry.skills.find(
+			(skill) =>
+				normalizedPath.endsWith(`/${skill.path}`) ||
+				normalizedPath.endsWith(`/skills/${skill.name}/SKILL.md`),
+		);
+		return {
+			repository: `https://github.com/${sourceEntry.repository}`,
+			...(locked?.path ? { path: locked.path } : {}),
+		};
+	}
+	return undefined;
 }
 
 function resolveFromSkillLock(
 	name: string,
+	paths: readonly string[],
 	lock: Record<string, SkillLockEntry>,
 ): ResolvedSkillRepository | undefined {
-	const entry = Object.hasOwn(lock, name) ? lock[name] : undefined;
-	if (!entry || typeof entry !== "object") return undefined;
-	const repository =
-		(typeof entry.sourceUrl === "string" ? normalizeRepositoryUrl(entry.sourceUrl) : undefined) ??
-		(typeof entry.source === "string" ? normalizeRepositoryUrl(entry.source, true) : undefined);
-	if (!repository) return undefined;
-	const relPath = typeof entry.skillPath === "string" ? entry.skillPath.replace(/^\/+/u, "") : undefined;
-	return { repository, ...(relPath ? { path: relPath } : {}) };
+	const keys = new Set<string>([name]);
+	for (const candidate of paths) {
+		const dirName = basename(dirname(candidate));
+		if (dirName) keys.add(dirName);
+	}
+	for (const key of keys) {
+		const entry = Object.hasOwn(lock, key) ? lock[key] : undefined;
+		if (!entry || typeof entry !== "object") continue;
+		const repository =
+			(typeof entry.sourceUrl === "string" ? normalizeRepositoryUrl(entry.sourceUrl) : undefined) ??
+			(typeof entry.source === "string" ? normalizeRepositoryUrl(entry.source, true) : undefined);
+		if (!repository) continue;
+		const relPath = typeof entry.skillPath === "string" ? entry.skillPath.replace(/^\/+/u, "") : undefined;
+		return { repository, ...(relPath ? { path: relPath } : {}) };
+	}
+	return undefined;
 }
 
 function isWithinDir(filePath: string, rootDir: string): boolean {
@@ -149,15 +223,22 @@ function isWithinDir(filePath: string, rootDir: string): boolean {
 
 function resolveFromCustomRepos(
 	input: SkillRepositoryInput,
+	paths: readonly string[],
 	repos: readonly StoredSkillRepoEntry[],
 ): ResolvedSkillRepository | undefined {
-	const resolvedFile = isAbsolute(input.filePath) ? resolve(input.filePath) : undefined;
 	for (const repo of repos) {
 		const sourceUrl = typeof repo.source === "string" ? normalizeRepositoryUrl(repo.source, true) : undefined;
 		if (!sourceUrl) continue;
-		if (resolvedFile && typeof repo.installRoot === "string" && isWithinDir(resolvedFile, repo.installRoot)) {
-			const rel = relative(resolve(repo.installRoot), resolvedFile).replaceAll("\\", "/");
-			return { repository: sourceUrl, ...(rel ? { path: rel } : {}) };
+		if (typeof repo.installRoot === "string") {
+			const roots = candidatePaths(repo.installRoot);
+			for (const candidate of paths) {
+				for (const root of roots) {
+					if (isWithinDir(candidate, root)) {
+						const rel = relative(root, candidate).replaceAll("\\", "/");
+						return { repository: sourceUrl, ...(rel ? { path: rel } : {}) };
+					}
+				}
+			}
 		}
 		if (repo.name === input.name) return { repository: sourceUrl };
 	}
@@ -186,12 +267,41 @@ function parseGitOriginUrl(gitConfigPath: string): string | undefined {
 	return undefined;
 }
 
-function resolveFromAncestors(filePath: string, homeDir: string): ResolvedSkillRepository | undefined {
+function resolveGitConfigPath(repoRoot: string): string | undefined {
+	const dotGit = join(repoRoot, ".git");
+	if (!existsSync(dotGit)) return undefined;
+	try {
+		const info = statSync(dotGit);
+		if (info.isDirectory()) return join(dotGit, "config");
+		if (!info.isFile()) return undefined;
+		const pointer = readFileSync(dotGit, "utf8")
+			.match(/^gitdir:\s*(.+)$/mu)?.[1]
+			?.trim();
+		if (!pointer) return undefined;
+		const gitDir = isAbsolute(pointer) ? pointer : resolve(repoRoot, pointer);
+		const directConfig = join(gitDir, "config");
+		if (existsSync(directConfig)) return directConfig;
+		const commonDirPath = join(gitDir, "commondir");
+		if (!existsSync(commonDirPath)) return undefined;
+		const commonRel = readFileSync(commonDirPath, "utf8").trim();
+		if (!commonRel) return undefined;
+		return join(resolve(gitDir, commonRel), "config");
+	} catch {
+		return undefined;
+	}
+}
+
+function resolveFromSinglePathAncestors(
+	filePath: string,
+	resolvedHome: string,
+): ResolvedSkillRepository | undefined {
 	if (!isAbsolute(filePath)) return undefined;
-	const resolvedHome = resolve(homeDir);
+	const homeReal = safeRealpath(resolvedHome) ?? resolvedHome;
+	const withinHome = isWithinDir(filePath, resolvedHome) || isWithinDir(filePath, homeReal);
 	let current = resolve(dirname(filePath));
 	for (let i = 0; i < MAX_ANCESTOR_LEVELS; i++) {
-		if (current === resolvedHome) break;
+		if (current === resolvedHome || current === homeReal) break;
+		if (withinHome && !isWithinDir(current, resolvedHome) && !isWithinDir(current, homeReal)) break;
 		const pkg = readJsonFile(join(current, "package.json")) as
 			| { repository?: string | { url?: string }; homepage?: string }
 			| undefined;
@@ -202,11 +312,24 @@ function resolveFromAncestors(filePath: string, homeDir: string): ResolvedSkillR
 				(typeof pkg.homepage === "string" ? normalizeHttpUrl(pkg.homepage) : undefined);
 			if (repoUrl) return { repository: repoUrl };
 		}
-		const gitOrigin = parseGitOriginUrl(join(current, ".git", "config"));
+		const gitConfig = resolveGitConfigPath(current);
+		const gitOrigin = gitConfig ? parseGitOriginUrl(gitConfig) : undefined;
 		if (gitOrigin) return { repository: gitOrigin };
 		const parent = dirname(current);
 		if (parent === current) break;
 		current = parent;
+	}
+	return undefined;
+}
+
+function resolveFromAncestors(
+	paths: readonly string[],
+	homeDir: string,
+): ResolvedSkillRepository | undefined {
+	const resolvedHome = resolve(homeDir);
+	for (const candidate of paths) {
+		const hit = resolveFromSinglePathAncestors(candidate, resolvedHome);
+		if (hit) return hit;
 	}
 	return undefined;
 }
@@ -246,13 +369,17 @@ export function createSkillRepositoryResolver(
 	const homeDir = options?.homeDir ?? homedir();
 	const agentDir = options?.agentDir ?? process.env.PI_CODING_AGENT_DIR ?? join(homeDir, ".pi", "agent");
 	const skillLock = loadSkillLock(homeDir);
-	const customRepos = loadCustomSkillRepos(agentDir);
-	return (input) =>
-		resolveFromOfficialPacks(input.name, input.filePath) ??
-		resolveFromSkillLock(input.name, skillLock) ??
-		resolveFromCustomRepos(input, customRepos) ??
-		resolveFromAncestors(input.filePath, homeDir) ??
-		resolveFromFrontmatter(input.filePath);
+	const customRepos = loadCustomSkillRepos(agentDir, homeDir, options?.userDataDir);
+	return (input) => {
+		const paths = candidatePaths(input.filePath);
+		return (
+			resolveFromOfficialPacks(input.name, paths) ??
+			resolveFromSkillLock(input.name, paths, skillLock) ??
+			resolveFromCustomRepos(input, paths, customRepos) ??
+			resolveFromAncestors(paths, homeDir) ??
+			resolveFromFrontmatter(input.filePath)
+		);
+	};
 }
 
 export function resolveSkillRepository(

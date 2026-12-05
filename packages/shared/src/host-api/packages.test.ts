@@ -159,3 +159,34 @@ it("validates git / local plugin source requests and the confirmed integrity", (
 	expect(Check(previewPluginSource.result, preview)).toBe(true);
 	expect(Check(previewPluginSource.result, { ...preview, integrity: "short" })).toBe(false);
 });
+
+it("validates updateInstalledSkill arguments and results", () => {
+	const { updateInstalledSkill } = PackagesContract.methods;
+	expect(channelOf(PackagesContract, "updateInstalledSkill")).toBe("packages:updateInstalledSkill");
+	expect(
+		Check(updateInstalledSkill.args, [
+			{
+				name: "archify",
+				skillPath: "/Users/u/.agents/skills/archify/SKILL.md",
+				repoUrl: "https://github.com/tt-a1i/archify",
+			},
+		]),
+	).toBe(true);
+	expect(
+		Check(updateInstalledSkill.args, [{ name: "", skillPath: "/a", repoUrl: "https://github.com/a/b" }]),
+	).toBe(false);
+	expect(
+		Check(updateInstalledSkill.result, {
+			name: "archify",
+			repository: "https://github.com/tt-a1i/archify",
+			updatedFiles: 3,
+		}),
+	).toBe(true);
+	expect(
+		Check(updateInstalledSkill.result, {
+			name: "archify",
+			repository: "https://github.com/tt-a1i/archify",
+			updatedFiles: -1,
+		}),
+	).toBe(false);
+});

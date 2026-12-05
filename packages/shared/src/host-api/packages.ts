@@ -207,6 +207,26 @@ const PackageSourceInstallResultSchema = Type.Object(
 );
 export type PackageSourceInstallResult = Static<typeof PackageSourceInstallResultSchema>;
 
+export const UpdateInstalledSkillInputSchema = Type.Object(
+	{
+		name: Type.String({ minLength: 1, maxLength: 256 }),
+		skillPath: Type.String({ minLength: 1, maxLength: 4096 }),
+		repoUrl: Type.String({ minLength: 1, maxLength: 4096 }),
+	},
+	{ additionalProperties: false },
+);
+export type UpdateInstalledSkillInput = Static<typeof UpdateInstalledSkillInputSchema>;
+
+export const UpdateInstalledSkillResultSchema = Type.Object(
+	{
+		name: Type.String({ minLength: 1, maxLength: 256 }),
+		repository: Type.String({ minLength: 1, maxLength: 4096 }),
+		updatedFiles: Type.Integer({ minimum: 0 }),
+	},
+	{ additionalProperties: false },
+);
+export type UpdateInstalledSkillResult = Static<typeof UpdateInstalledSkillResultSchema>;
+
 /** Host API contract for pi.dev community package discovery and management. */
 export const PackagesContract = defineDomain("packages", {
 	methods: {
@@ -267,6 +287,11 @@ export const PackagesContract = defineDomain("packages", {
 			args: Type.Tuple([]),
 			result: Type.Array(PackageSourceRecordSchema),
 		},
+		/** Update a single installed GitHub-backed skill under ~/.agents/skills or ~/.pi/agent/skills. */
+		updateInstalledSkill: {
+			args: Type.Tuple([UpdateInstalledSkillInputSchema]),
+			result: UpdateInstalledSkillResultSchema,
+		},
 	},
 });
 
@@ -291,6 +316,8 @@ export interface PackagesApi {
 	installPluginSource(request: PackageSourceRequest, integrity: string): Promise<PackageSourceInstallResult>;
 	/** 已安装 git / 本地插件的完整性记录 */
 	listPluginSources(): Promise<PackageSourceRecord[]>;
+	/** 从上游 GitHub 仓库更新单个已安装技能目录（仅限用户技能目录，绝不覆写本地源码工作树） */
+	updateInstalledSkill(input: UpdateInstalledSkillInput): Promise<UpdateInstalledSkillResult>;
 }
 
 /** Schema-derived package types retained for adapters that need explicit signatures. */

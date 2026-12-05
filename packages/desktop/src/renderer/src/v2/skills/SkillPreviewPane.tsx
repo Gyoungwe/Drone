@@ -3,8 +3,8 @@ import { useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { stripYamlFrontmatter } from "../../lib/format";
-import { DeleteButton, McpToggleButton, type RowEnv } from "./CapabilityRow";
-import type { CapItem } from "./capability-items";
+import { DeleteButton, McpToggleButton, type RowEnv, SkillUpdateButton } from "./CapabilityRow";
+import { type CapItem, formatRepoDisplay } from "./capability-items";
 
 function SkillDocBody({ text }: { text: string }) {
 	return (
@@ -16,16 +16,6 @@ function SkillDocBody({ text }: { text: string }) {
 
 function isLocalFilePath(value: string): boolean {
 	return /^(?:[/~]|[A-Za-z]:[\\/])/u.test(value);
-}
-
-function formatRepoDisplay(url: string): string {
-	if (!URL.canParse(url)) return url;
-	const parsed = new URL(url);
-	const segments = parsed.pathname.split("/").filter(Boolean);
-	if (parsed.hostname.toLowerCase() === "github.com" && segments.length >= 2) {
-		return `${segments[0]}/${segments[1]}`;
-	}
-	return `${parsed.host}${parsed.pathname.replace(/\/+$/u, "")}`;
 }
 
 interface DocState {
@@ -96,8 +86,8 @@ function PreviewFacts({ item, cwd }: { item: CapItem; cwd: string | null }) {
 				</div>
 			) : item.isSkillDoc ? (
 				<PreviewFact
-					label={t("skillsConnections.v2.preview.repo")}
-					value={t("skillsConnections.v2.preview.repoCreatedByYou")}
+					label={t("skillsConnections.v2.preview.origin")}
+					value={item.originLabel ?? t("skillsConnections.v2.originLocal")}
 				/>
 			) : null}
 			{mcp && (
@@ -192,6 +182,7 @@ export function SkillPreviewPane({ item, env }: { item: CapItem; env: RowEnv }) 
 
 			<div className="v2-cap-preview-foot">
 				<div className="v2-cap-drawer-left">
+					<SkillUpdateButton item={item} env={env} />
 					<McpToggleButton item={item} env={env} />
 					<DeleteButton item={item} env={env} />
 				</div>
