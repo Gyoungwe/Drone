@@ -19,7 +19,7 @@
 | 品牌锁字 | `<WordmarkLockup size? eyebrow? title? subtitle? status? />`（`components/ui/WordmarkLockup.tsx`；`size: "hero" \| "compact"`，`status: "loading" \| "done" \| "idle"` 决定状态点颜色） | 启动动画（hero）；关于页等用 compact（新任务首页按负责人定沿用原时钟问候，不用锁字） |
 | 静止草坪 | `<MeadowLine className? />`（`components/ui/MeadowLine.tsx`；画布复用启动动画的 `attachCanvas` 与 `renderMeadowStill(frame)`：同一条地平线、128 株草叶与 10 处剪影，定格在播完的样子，取语义 Token 随主题重画；高 88px，透明度由调用方控制） | 新任务首页输入框下方；后续空状态 / 收尾处 |
 | 资源简介薄层 | 宿主 `getResourceBriefs(items) / generateResourceBriefs(items ≤6) / setResourceBrief(key, zh)`（`shared/host-api/resource-briefs.ts`，键 `${kind}:${id}` = 行 id，kind ∈ skill / repo / mcp / plugin / tool）；渲染端 `useResourceBriefs(items, ready)` 合上未过期简介（行模型带 `briefInput` 与 `brief?`）、`useBriefStore`（`progress` 供 `StreamBar` + 「正在生成中文简介 n/N」、`enqueue` 供安装流程）、抽屉部件 `<BriefEditor input original />`；输入构造统一用 `skills/brief-inputs.ts` | 技能与连接页的行说明与管理抽屉；之后 Bot 页能力清单直接复用 |
-| 统一主页面外壳 | `<WorkbenchShell header? side? sideHeader? sideLabel? sideOpen? onSideOpenChange? defaultSideOpen? compactBreakpoint? testId? className?>`（`v2/shell/WorkbenchShell.tsx` + `workbench-shell.css`）：中间主框与右侧栏均为 `14px` 圆角细边框卡片（`4px 10px 10px` 呼吸边、`8px` 间距）；宽屏右栏嵌入（默认 `352px`，上限 `min(720px, 40% 容器宽)`），单栏 `<980px` / 含内分栏三栏 `<1140px` 自动改为浮在主框上的无蒙层抽屉（跨宽→窄断点自动收起，紧凑态仍可手动打开）；顶栏内置纯图标三点三线开关 `<SideToggleButton />` | 全部 V2 主页面：首页、会话、项目空间、Bot、主机、技能、知识与记忆、日程（设置页 `SettingsSheet` 同步 `14px` 圆角无暗色蒙层） |
+| 统一主页面外壳 | `<WorkbenchShell header? side? sideHeader? sideLabel? sideOpen? onSideOpenChange? defaultSideOpen? compactBreakpoint? testId? className?>`（`v2/shell/WorkbenchShell.tsx` + `workbench-shell.css`）：中间主框与右侧栏均为 `14px` 圆角细边框卡片（`4px 10px 10px` 呼吸边、`8px` 间距）；桌面端（`>=640px`）恒为同图层 `data-mode="embedded"` 静态 flex 挤压（默认 `352px`，拖拽上限随视口钳制；仅 `<640px` 移动端保留抽屉，见三轮 T806a）；顶栏内置纯图标三点三线开关 `<SideToggleButton />` | 全部 V2 主页面：首页、会话、项目空间、Bot、主机、技能、知识与记忆、日程（设置页 `SettingsSheet` 同步 `14px` 圆角无暗色蒙层） |
 
 ## 首页（`blocks/HomeBlock`）
 
@@ -97,7 +97,7 @@
   `checkPhase(result)` → 进行态（「正在检测连通…」+ `StreamBar`）/ 完成态（绿点按 `--ease-growth` 点亮 + 一圈光晕，「连通正常 · 模型 已回复 · N ms」）/ 失败（原因 + 「编辑」升为主按钮）。
   编辑 `ProviderEditor({ provider | null, onClose, onSaved(id) })`：弹窗卡片模板 `EditorialModal`（`leadingMark` = 厂商图标，`badgeText` 官方 / 自定义），
   表单纯逻辑 `provider-editor.ts`（`editorMode / initialForm / canSave / toCustomInput / apiOptions`）；官方 = `setProviderBaseUrl`（空端点回官方、空密钥不改）+ 移除密钥 `removeCredential`；
-  自定义 = `addCustom / updateCustom`（ID 锁定）+ 删除 `removeCustom`，模型行复用 `ModelRowsEditor`；危险操作先 `askConfirm`；保存后关弹窗并 `checkProvider`。
+  自定义 = `addCustom / updateCustom`（ID 锁定）+ 删除 `removeCustom`（模型配置已由三轮 T806c `ProviderModelPicker` + `ModelInlinePanel` 替代旧 `ModelRowsEditor`）；危险操作先 `askConfirm`；保存后关弹窗并 `checkProvider`。
   「添加提供商…」= 官方提供商或「自定义兼容端点…」，都进同一个编辑弹窗；订阅型未登录显示「登录」（`startProviderLogin`，`LoginDialog` 随页挂载）。
 - 关于：`WordmarkLockup size="compact"` + 静态地平线小景；检查更新按钮用 `updateAction(state, appInfo, t)`（`update-action.ts`：检查 → 下载 vX / 去发布页 → 下载中 → 重启以安装，随 `useUpdateStore` 变化）。
 - 提示：每次改动用提示条模板 `pushToast("info", "settings.v2.saved", detail)`。
@@ -296,14 +296,28 @@
   - `BotSideDocPane({ target, onClose, ... })` 统一承接 `soul.md` 与记忆条目右栏预览/编辑/保存（共用 `DocShell` + `<MarkdownRender final fade={false} />` + `field-sizing: content`），中栏 `SoulSection` 改为超链接摘要行；记忆改动走 `useBotMemory`，soul 保存走 `saveBotPatch`。
   - `MemorySortBar`（复用 `Segmented`，状态 `memory-sort.ts` 持久化至 `localStorage["drone.v2.memory.sort"]`）提供按分组/时间/来源排序并展示条数徽标。
   - `ProjectSessionOutline` 提供时间分桶（进行中/今天/近 7 天/更早）与行内/右栏会话目录；读取顺序为已载入 transcript → `getSessionMessages` → `previewFile` 解析 `.jsonl`（`session-jsonl-toc.ts`）。
-- **模型提供商重登、胶囊筛选与单模型配置（T805d，`v2/settings/{ProviderEditorForm,ProviderModelPicker,ModelConfigPopover}`）**：
-  - `ProviderRow` 对已配置交互登录提供商常显 `[重新登录]`；`ProviderModelPicker({ provider, onModelsAdded })` 读取 `useSettingsStore.modelPrefs`，提供四档胶囊筛选（供应商列表 / 仅所选 / 每系最新 / 仅看用量）、搜索、`全选/全不选` 与右键/按钮打开配置。
-  - `ModelConfigPopover({ providerId, model, anchor, test, onTest, onClose })` 采用顶层 `popover="manual"` + 外部 `pointerdown` / `Escape` 关闭，支持单模型连通测试（`testProvider(providerId, modelId)`）、图片输入开关与上下文窗口覆写（`setModelOverride` → `models.json` `modelOverrides`）；复用 `EditorialModal`、`PopupText`、`Switch`、`pushToast`。
-- **技能上游仓库跳转与纯净预览（T805e，`v2/skills/{SkillPreviewPane,CapabilityRow,capability-items}`）**：
-  - 后端 `skill-repository-url.ts` 5 级解析上游仓库 URL 与来源标签；`SkillPreviewPane` 展示「来源仓库 / 用户自己」+ 仓库跳转按钮，移除中段冗余 Bot 分配与简介保存表单，直接渲染 `SKILL.md` 正文。
+- **模型提供商重登、胶囊筛选与单模型配置（T805d，`v2/settings/{ProviderEditorForm,ProviderModelPicker}`；旧 `ModelConfigPopover` 已于三轮 T806c 替换为内联 `ModelInlinePanel`）**：
+  - `ProviderRow` 对已配置交互登录提供商常显 `[重新登录]`；`ProviderModelPicker({ provider, onModelsAdded })` 读取 `useSettingsStore.modelPrefs`，提供四档胶囊筛选（供应商列表 / 仅所选 / 每系最新 / 仅看用量）、搜索、`全选/全不选` 与选中聚焦配置。
+  - 原 `ModelConfigPopover` 浮窗已于 T806c 彻底移除，改为平铺于 `.v2-pm-chips` 正下方的 `ModelInlinePanel`（见下方三轮细修小节）。
+- **技能上游仓库跳转与纯净预览（T805e，`v2/skills/{SkillPreviewPane,CapabilityRow,capability-items}`；T806d 进一步补齐行内真实仓库超链接与单技能更新）**：
+  - 后端 `skill-repository-url.ts` 解析上游仓库 URL 与来源标签；`SkillPreviewPane` 展示来源仓库跳转按钮，移除中段冗余 Bot 分配与简介保存表单，直接渲染 `SKILL.md` 正文。
 - **首页研究事项关闭、收起与跳转结果页（T805f，`v2/blocks/{ItemsPanel,item-navigation}` + `stores/items.ts`）**：
   - `useItemsStore` 新增 `closingId`、`panelCollapsed`（`sessionStorage` 持久化）、`closeItem(itemId)`（IPC `items:closeItem` 主帧守卫）与 `setPanelCollapsed`。
   - `ItemsPanel` 顶栏新增 `[收起 ×]`（收起态显示紧凑药丸条与新 `needs_you` 徽标），卡片新增 `[查看结果 ↗ / 进入任务 ↗ / 打开项目 ↗]`（`jumpToItemResult` 三级回退：会话+自动预览最新产物 / 仅产物预览 / 项目空间）与 `[关闭 / 移除]`（未结项走 `askConfirm`）；`MobileInboxView` 同步补齐。
-- **非全屏窗口与全屏切换自适应（T805g，`main/window.ts`、`WorkbenchNav`、`WorkbenchShell`、`window-adaptive.css`、`ModelConfigPopover`）**：
-  - 初始窗口 `computeInitialWindowSize(workArea?)` 按主显示器工作区 `86%` 留白计算舒适非全屏尺寸；三级侧栏联动（`WorkbenchNav <940px` 自动折叠为图标轨且不改写偏好、`ResizableRail` 按 `26vw` 重钳制、`WorkbenchShell` 单栏 `<980px` / 三栏 `<1140px` 切浮层抽屉并在真实宽→窄缩放时自动收起右栏，紧凑态初挂与手动触发仍保留抽屉打开）。
-  - `window-adaptive.css` 为 `.v2-convo-main` / `.v2-home` / `.v2-bot-main` / `.v2-cap-view` / `.v2-set-main` 启用 `container-type: inline-size` 与 `clamp()` 流体留白、`@container (max-width: 580px)` 2×2 KPI 与行内折行，以及弹窗/设置抽屉/引导框避让 macOS 红绿灯（`44px`）与 `ModelConfigPopover` 视口坐标钳制。
+- **非全屏窗口与全屏切换自适应（T805g，`main/window.ts`、`WorkbenchNav`、`WorkbenchShell`、`window-adaptive.css`）**：
+  - 初始窗口 `computeInitialWindowSize(workArea?)` 按主显示器工作区 `86%` 留白计算舒适非全屏尺寸；原 `<980px`/`<1140px` 桌面浮层抽屉与 `ModelConfigPopover` 视口钳制已分别由三轮 T806a（全桌面 `>=640px` 同图层 `embedded` 三栏挤压）与 T806c（内联 `ModelInlinePanel`）替代。
+  - `window-adaptive.css` 为 `.v2-convo-main` / `.v2-home` / `.v2-bot-main` / `.v2-cap-view` / `.v2-set-main` 启用 `container-type: inline-size` 与 `clamp()` 流体留白、`@container (max-width: 580px)` 2×2 KPI 与行内折行，以及弹窗/设置抽屉/引导框避让 macOS 红绿灯（`44px`）。
+
+## 三轮细修共用积木与接口（T806a / T806c / T806d / T806e）
+
+- **桌面端全尺寸左中右同图层挤压与三轨拖拽（T806a，`WorkbenchShell`、`WorkbenchNav`、`ResizableRail`、`useHorizontalResize`）**：
+  - `WorkbenchShell` 在桌面端（`>=640px`）恒为 `data-mode="embedded"` 静态 flex 同平面挤压，彻底移除桌面端右栏浮层抽屉，仅 `<640px` 移动端保留抽屉；`WorkbenchNav`、`ResizableRail`（`38vw` 上限动态钳制）与 `WorkbenchShell` 右栏统一复用 `useHorizontalResize` 实现三道分栏指针拖拽调宽与视口重钳制。
+- **提供商内联模型测试/配置面板与上游同步（T806c，`v2/settings/ModelInlinePanel.tsx`、`ProviderModelPicker`、`stores/settings.ts`）**：
+  - `ModelInlinePanel` 平铺于 `.v2-pm-chips` 正下方，承接单模型与已选模型批量连通测试、`Switch` 图片输入模型开关、`Segmented`/自定义输入上下文窗口覆写，彻底移除 `ModelConfigPopover` 弹出子窗与 `ModelRowsEditor`。
+  - `useSettingsStore.syncProviderModels` 对接 `SettingsContract.syncProviderModels`（主帧守卫 IPC → `provider-model-sync.ts`）一键同步上游模型列表并保留现有启用与覆写偏好。
+- **技能真实仓库超链接与单技能更新（T806d，`backend/services/skill-repository-url.ts`、`CapabilityRow`、`SkillPreviewPane`、`skill-actions.ts`、`main/skill-updater.ts`）**：
+  - `skill-repository-url.ts` 结合 `realpathSync`、worktree `commondir`、`.skill-lock.json` 与 `repositories.json` 解析技能真实上游仓库，不再一刀切误标「用户自己」。
+  - `CapabilityRow` 行内直接展示可点击的 `owner/repo ↗` 仓库超链接，并与 `SkillPreviewPane` 顶栏共享 `[更新]` 按钮（`updateSkillItem` → `PackagesContract.updateInstalledSkill` 主帧守卫 `skill-updater.ts`）。
+- **Bot 页统一单条 `MEMORY.md` 总文档与实时行列字数（T806e，`v2/bots/{unified-memory-doc.ts,BotSideMemorySection.tsx,BotSidePane.tsx,BotSideDocPane.tsx}`、`backend/session-engine/harness/durable-memory-block.ts`）**：
+  - `unified-memory-doc.ts`（`serializeUnifiedMemoryDoc / parseUnifiedMemoryDoc / diffUnifiedMemoryDoc / syncUnifiedMemoryDoc`）将全部记忆条目无损双向同步为单篇 Markdown 总文档 `MEMORY.md`。
+  - `BotSidePane` 与 `BotMemoryDocCard` 并列呈现 `soul.md` 与单条总文档 `MEMORY.md` 摘要卡片；点击后由 `BotSideDocPane` 直接进入编辑态（只读自带 Bot 保持预览态），底栏 `.v2-bot-doc-foot` 实时显示 `{lines} 行 · {chars} 字`；后端主/子会话经 `durable-memory-block.ts` 整块读取完整持久记忆并加固记忆生成链路。

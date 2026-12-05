@@ -223,7 +223,11 @@ export async function updateInstalledSkill(
 	deps?: SkillUpdaterDeps,
 ): Promise<UpdateInstalledSkillResult> {
 	const homeDir = deps?.homeDir ?? homedir();
-	const agentDir = deps?.agentDir ?? process.env.PI_CODING_AGENT_DIR ?? join(homeDir, ".pi", "agent");
+	const agentDir =
+		deps?.agentDir ??
+		(deps?.homeDir
+			? join(homeDir, ".pi", "agent")
+			: (process.env.PI_CODING_AGENT_DIR ?? join(homeDir, ".pi", "agent")));
 	const parsed = parseGitHubSkillRepoUrl(input.repoUrl);
 	const targetDir = await resolveSafeTargetDir(input.skillPath, homeDir, agentDir);
 	const workDir = await fsp.mkdtemp(join(tmpdir(), "drone-skill-update-"));
