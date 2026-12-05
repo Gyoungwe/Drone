@@ -47,6 +47,10 @@ export const zhMobileV2 = {
 		openSession: "进入对话",
 		answerSuccess: "已提交决定",
 		answerFailed: "提交失败",
+		homeStripNeedsYou: "等你定 · {count} 项待拍板",
+		homeStripActive: "研究事项 · {count} 项进行中",
+		homeStripDecide: "去拍板 →",
+		homeStripView: "查看 →",
 	},
 	hub: {
 		tabsLabel: "项目与工具分区",

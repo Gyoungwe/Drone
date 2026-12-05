@@ -20,13 +20,13 @@ import {
 	type ProjectChoice,
 } from "../composer-menus";
 
-/** 菜单在芯片正下方展开（菜单模板只认左上角坐标） */
+/** 菜单在芯片正下方展开；若下方空间不足（如手机端或贴近底栏），传 anchorTop 向上翻转 */
 const openBelow = (
 	e: MouseEvent<HTMLButtonElement>,
 	groups: Parameters<ReturnType<typeof useContextMenuStore.getState>["open"]>[2],
 ) => {
 	const r = e.currentTarget.getBoundingClientRect();
-	useContextMenuStore.getState().open(r.left, r.bottom + 6, groups);
+	useContextMenuStore.getState().open(r.left, r.bottom + 6, groups, r.top);
 };
 
 /** 项目芯片：新任务可选日常空间 / 已有项目 / 其他文件夹；已开始的任务只显示所在项目（锁定） */
@@ -65,6 +65,8 @@ function ProjectChip() {
 	);
 }
 
+const openBotsPage = () => useUiStore.getState().setView("bots");
+
 /** 对话助手芯片：新任务可选主助手或任一已启用专职 bot；已开始会话显示当前会话的 bot */
 function BotPickerChip() {
 	const t = useT();
@@ -88,7 +90,6 @@ function BotPickerChip() {
 	const name = activeBot
 		? activeBot.name
 		: `${t(`workbench.v2Composer.insect.${kind}`)} · ${t("workbench.v2Composer.leadBot")}`;
-	const openBotsPage = () => useUiStore.getState().setView("bots");
 	return (
 		<button
 			type="button"
@@ -118,6 +119,7 @@ const failed = (error: unknown) => pushToast("error", "contextMenu.failed", Stri
 async function openPermissionMenu(
 	x: number,
 	y: number,
+	anchorTop: number,
 	cwd: string | null,
 	build: (allowed?: { count: number; onOpen: () => void }) => ContextMenuGroups,
 	t: ReturnType<typeof useT>,
@@ -135,8 +137,8 @@ async function openPermissionMenu(
 			.then(() => pushToast("info", "workbench.v2Composer.allowedRevoked", pattern))
 			.catch(failed);
 	};
-	const onOpen = () => menu.open(x, y, buildAllowedMenu(patterns, revoke, t));
-	menu.open(x, y, build({ count: patterns.length, onOpen }));
+	const onOpen = () => menu.open(x, y, buildAllowedMenu(patterns, revoke, t), anchorTop);
+	menu.open(x, y, build({ count: patterns.length, onOpen }), anchorTop);
 }
 
 /** 权限芯片：默认（推荐）/ 完全放行（警示色），只作用于当前会话；内置检查关闭时禁用 */
@@ -163,6 +165,7 @@ function PermissionChip() {
 				void openPermissionMenu(
 					r.left,
 					r.bottom + 6,
+					r.top,
 					cwd,
 					(allowed) => buildPermissionMenu(mode, pick, t, allowed),
 					t,

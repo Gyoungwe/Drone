@@ -39,11 +39,12 @@
 	display: flex;
 	flex-direction: column;
 	align-items: center;
-	padding: var(--space-10) var(--space-8);
+	padding: var(--space-10) var(--space-8) 40px;
 }
 
 .v2-home-stack {
-	margin: auto 0;
+	margin-block: auto;
+	min-block-size: min-content;
 	width: 100%;
 	display: flex;
 	flex-direction: column;

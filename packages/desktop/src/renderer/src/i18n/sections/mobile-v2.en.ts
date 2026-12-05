@@ -50,6 +50,10 @@ export const enMobileV2: MobileV2Messages = {
 		openSession: "Open chat",
 		answerSuccess: "Decision submitted",
 		answerFailed: "Failed to submit",
+		homeStripNeedsYou: "Needs you · {count} waiting",
+		homeStripActive: "Research items · {count} active",
+		homeStripDecide: "Decide →",
+		homeStripView: "View →",
 	},
 	hub: {
 		tabsLabel: "Projects and tools sections",

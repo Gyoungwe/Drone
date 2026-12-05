@@ -1,6 +1,7 @@
 import type { ItemRecord } from "@drone/shared";
 import { useEffect, useId, useRef, useState } from "react";
 import { useT } from "../../i18n";
+import { ClampableText } from "../blocks/ClampableText";
 
 function DecisionReplyRow({
 	busy,
@@ -103,16 +104,32 @@ export function NeedsYouDecisionCard({
 				<span className="v2-m-dot is-warn" aria-hidden="true" />
 				<h3 className="v2-m-card-title">{item.title}</h3>
 			</div>
-			{item.description && <p className="v2-m-card-desc">{item.description}</p>}
+			{item.description && (
+				<ClampableText
+					text={item.description}
+					className="v2-m-card-desc"
+					mobile
+					testId="v2-mobile-card-desc"
+				/>
+			)}
 			{item.doneMeans && (
-				<p className="v2-m-card-meta">
-					<span>{t("mobileV2.inbox.doneMeans")}</span>
-					{item.doneMeans}
-				</p>
+				<ClampableText
+					text={item.doneMeans}
+					prefix={t("mobileV2.inbox.doneMeans")}
+					prefixClassName="v2-m-meta-label"
+					className="v2-m-card-meta"
+					mobile
+					testId="v2-mobile-card-done-means"
+				/>
 			)}
 			{openAsk && (
 				<div className="v2-m-ask">
-					<p className="v2-m-ask-q">{openAsk.question}</p>
+					<ClampableText
+						text={openAsk.question}
+						className="v2-m-ask-q"
+						mobile
+						testId="v2-mobile-ask-question"
+					/>
 					{!readonly && openAsk.options && openAsk.options.length > 0 && (
 						<div className="v2-m-options">
 							{openAsk.options.map((opt, idx) => {
