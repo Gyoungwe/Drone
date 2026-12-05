@@ -133,6 +133,9 @@ function initialForm(target: Exclude<BotDocTarget, { kind: "soul" }>): MemoryDra
 	return { layer: entry.layer, claim: entry.claim ?? entry.reviewAs, title: entry.title, body: entry.body };
 }
 
+const sameDraft = (a: MemoryDraft, b: MemoryDraft) =>
+	a.title === b.title && a.body === b.body && a.claim === b.claim && a.layer === b.layer;
+
 function MemoryFields({
 	form,
 	layers,
@@ -224,6 +227,7 @@ export function MemoryDoc(props: {
 	let saveBlock: string | null = null;
 	if (!canWrite) saveBlock = t("bots.v2.doc.readOnly");
 	else if (!form.title.trim()) saveBlock = t("bots.v2.doc.titleLabel");
+	else if (entry && sameDraft(form, initialForm(target))) saveBlock = t("bots.v2.doc.unchanged");
 	const at = entry?.updatedAt ?? entry?.createdAt;
 	return (
 		<DocShell

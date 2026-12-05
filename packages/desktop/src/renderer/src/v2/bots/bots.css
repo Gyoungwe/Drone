@@ -296,6 +296,7 @@
 	text-decoration: underline;
 	text-decoration-color: var(--color-border-strong);
 	text-underline-offset: 3px;
+	text-align: start;
 	cursor: pointer;
 }
 
@@ -877,7 +878,12 @@
 
 .v2-bot-doc-form {
 	padding-top: 0;
+	align-items: stretch;
 	color: var(--color-ink-dim);
+}
+
+.v2-bot-doc-form .v2-bot-input {
+	width: 100%;
 }
 
 .v2-bot-doc-chips {
