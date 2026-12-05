@@ -55,36 +55,6 @@
 	color: var(--color-ink-faint);
 }
 
-.v2-task-bar {
-	height: 3px;
-	border-radius: 999px;
-	background: var(--color-hover);
-	overflow: hidden;
-}
-
-.v2-task-bar-fill {
-	height: 100%;
-	border-radius: 999px;
-	background: var(--color-ink);
-	transition: width 180ms ease;
-}
-
-.v2-task-bar-fill.is-running {
-	background: var(--color-stream-mid, var(--color-accent));
-}
-
-.v2-task-bar-fill.is-done {
-	background: var(--color-ok);
-}
-
-.v2-task-bar-fill.is-waiting {
-	background: var(--color-warn);
-}
-
-.v2-task-bar-fill.is-error {
-	background: var(--color-err);
-}
-
 .v2-task-meta {
 	display: flex;
 	align-items: center;

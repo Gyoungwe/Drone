@@ -1,5 +1,6 @@
 import type { AgentSessionEvent as PiAgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import type { BotProposalDetails } from "./host-api/bots";
+import type { LoadedSkill } from "./loaded-resources";
 import type { ProgressDisplay } from "./progress-display";
 import type { RouteHint } from "./route-hint";
 import type { SkillInvocationDisplay } from "./skill-invocation";
@@ -33,8 +34,7 @@ export interface UiState {
 	desktop?: import("./desktop-prefs").DesktopPrefs;
 }
 
-/** 会话元数据（IPC 往返用，独立于 pi 内部类型） */
-/** 会话模型引用（provider + 模型 id） */
+/** 会话元数据（IPC 往返用，独立于 pi 内部类型）与模型引用 */
 export interface SessionModelRef {
 	provider: string;
 	modelId: string;
@@ -189,6 +189,7 @@ export interface SlashCommandInfo {
 	source: SlashCommandSource;
 	/** 内置命令是否已在桌面端实现（模板/skill/扩展命令恒为 true，SDK 原生处理） */
 	supported: boolean;
+	skill?: LoadedSkill;
 }
 
 /** 当前模型上下文使用情况（圆环进度条用；percent/tokens 为 null 表示未知，如刚压缩后） */
@@ -216,8 +217,7 @@ export interface CreateSessionOptions {
 	initialBotId?: string;
 }
 
-/** 权限确认请求（由 backend 的 uiContext.confirm 桥接产生） */
-/** 请求类别：path=路径类工具，command=命令类，bot-definition=非自带 bot 定义的启动确认（只由宿主填，界面不响应回车并显示正文），other=其余 */
+/** 权限确认请求类别（由 backend 的 uiContext.confirm 桥接产生） */
 export type PermissionRequestKind = "path" | "command" | "bot-definition" | "other";
 
 export interface PermissionRequest {

@@ -166,12 +166,24 @@
 
 .v2-cap-main-btn {
 	border: 0;
-	padding: 0;
+	padding: 2px 6px;
+	margin: -2px -6px;
+	border-radius: var(--radius-sm);
 	background: transparent;
 	color: inherit;
 	font: inherit;
 	text-align: left;
 	cursor: pointer;
+	transition: background-color 140ms ease;
+}
+
+.v2-cap-main-btn:hover {
+	background: var(--color-hover);
+}
+
+.v2-cap-main-btn:focus-visible {
+	outline: 2px solid var(--color-ink);
+	outline-offset: 2px;
 }
 
 .v2-cap-item.is-selected {
@@ -364,10 +376,15 @@
 	cursor: pointer;
 }
 
-.v2-cap-jump:hover {
+.v2-cap-jump:hover:not(:disabled) {
 	border-color: var(--color-border);
 	background: var(--color-hover);
 	color: var(--color-ink);
+}
+
+.v2-cap-jump:disabled {
+	opacity: 0.35;
+	cursor: not-allowed;
 }
 
 /* 按钮 */
@@ -447,11 +464,78 @@
 }
 
 /* 右侧详情预览栏 */
+.v2-cap-side-head {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-width: 0;
+	width: 100%;
+}
+
+.v2-cap-side-back {
+	flex-shrink: 0;
+	border: 0;
+	padding: 2px 6px;
+	margin-left: -6px;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--color-ink-dim);
+	font: inherit;
+	font-size: 12px;
+	cursor: pointer;
+}
+
+.v2-cap-side-back:hover {
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+
+.v2-cap-side-name {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: 500;
+}
+
+.v2-cap-side-repo {
+	flex-shrink: 0;
+}
+
 .v2-cap-preview {
 	display: flex;
 	flex-direction: column;
 	gap: var(--space-4);
 	padding: var(--space-4);
+}
+
+.v2-cap-fact-link {
+	border: 0;
+	padding: 0;
+	background: transparent;
+	color: var(--color-ink);
+	text-align: left;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	cursor: pointer;
+}
+
+.v2-cap-fact-link:hover {
+	opacity: 0.78;
+}
+
+.v2-cap-fact-path {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--space-2);
+	min-width: 0;
+}
+
+.v2-cap-doc-md {
+	color: var(--color-ink);
+	overflow-wrap: anywhere;
 }
 
 .v2-cap-preview-head {

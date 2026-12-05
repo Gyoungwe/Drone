@@ -1,6 +1,7 @@
 import { CoffeeIcon, PlusIcon, ProjectsIcon } from "../../components/icons";
 import type { SidebarProjectGroupData } from "../../components/workbench/SidebarSessions";
 import { useT } from "../../i18n";
+import { ResizableRail } from "../shell/ResizableRail";
 import type { ProjectRailGroups } from "./project-model";
 import { useProjectMeta } from "./use-project-meta";
 
@@ -85,42 +86,50 @@ export function ProjectRail({
 }) {
 	const t = useT();
 	return (
-		<nav className="v2-bot-rail v2-proj-rail" aria-label={t("workbench.v2Projects.title")}>
-			<div className="v2-bot-rail-head">
-				<div>
-					<div className="v2-bot-rail-title">{t("workbench.v2Projects.title")}</div>
-					<div className="v2-bot-rail-sub">{t("workbench.v2Projects.subtitle")}</div>
+		<ResizableRail
+			storageKey="drone.v2.rail.projects"
+			defaultWidth={232}
+			min={180}
+			max={380}
+			testId="v2-project-rail-resizer"
+		>
+			<nav className="v2-bot-rail v2-proj-rail" aria-label={t("workbench.v2Projects.title")}>
+				<div className="v2-bot-rail-head">
+					<div>
+						<div className="v2-bot-rail-title">{t("workbench.v2Projects.title")}</div>
+						<div className="v2-bot-rail-sub">{t("workbench.v2Projects.subtitle")}</div>
+					</div>
+					<button type="button" className="v2-bot-new" onClick={onCreate}>
+						<PlusIcon size={12} />
+						{t("workbench.v2Projects.newProject")}
+					</button>
 				</div>
-				<button type="button" className="v2-bot-new" onClick={onCreate}>
-					<PlusIcon size={12} />
-					{t("workbench.v2Projects.newProject")}
-				</button>
-			</div>
-			<RailGroup
-				label={t("workbench.v2Projects.activeGroup")}
-				groups={rail.active}
-				selectedCwd={selectedCwd}
-				onSelect={onSelect}
-				empty={t("workbench.v2Projects.emptyActive")}
-			/>
-			<RailGroup
-				label={t("workbench.v2Projects.residentGroup")}
-				groups={rail.resident}
-				selectedCwd={selectedCwd}
-				onSelect={onSelect}
-			/>
-			<RailGroup
-				label={t("workbench.v2Projects.archivedGroup")}
-				groups={rail.archived}
-				selectedCwd={selectedCwd}
-				onSelect={onSelect}
-			/>
-			<div className="v2-bot-rail-foot v2-proj-rail-foot tabular-nums">
-				<span className="truncate" title={root ?? undefined}>
-					{root ?? "—"}
-				</span>
-				<span>{t("workbench.v2Projects.sessionTotal", { count: total })}</span>
-			</div>
-		</nav>
+				<RailGroup
+					label={t("workbench.v2Projects.activeGroup")}
+					groups={rail.active}
+					selectedCwd={selectedCwd}
+					onSelect={onSelect}
+					empty={t("workbench.v2Projects.emptyActive")}
+				/>
+				<RailGroup
+					label={t("workbench.v2Projects.residentGroup")}
+					groups={rail.resident}
+					selectedCwd={selectedCwd}
+					onSelect={onSelect}
+				/>
+				<RailGroup
+					label={t("workbench.v2Projects.archivedGroup")}
+					groups={rail.archived}
+					selectedCwd={selectedCwd}
+					onSelect={onSelect}
+				/>
+				<div className="v2-bot-rail-foot v2-proj-rail-foot tabular-nums">
+					<span className="truncate" title={root ?? undefined}>
+						{root ?? "—"}
+					</span>
+					<span>{t("workbench.v2Projects.sessionTotal", { count: total })}</span>
+				</div>
+			</nav>
+		</ResizableRail>
 	);
 }

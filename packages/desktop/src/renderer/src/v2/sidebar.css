@@ -265,3 +265,67 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+
+/* 共用内分栏 <ResizableRail>：桌面端按 --v2-rail-w 定宽，右边缘 6px 拖拽热区，悬停 / 拖拽显现 1px 墨线 */
+.v2-rail-resizable {
+	position: relative;
+	display: flex;
+	flex: none;
+	inline-size: var(--v2-rail-w);
+	min-block-size: 0;
+}
+
+.v2-rail-resizable > :not(.v2-rail-resizer) {
+	flex: 1 1 auto;
+	inline-size: auto;
+	min-inline-size: 0;
+}
+
+.v2-rail-resizable.is-dragging {
+	cursor: col-resize;
+	-webkit-user-select: none;
+	user-select: none;
+}
+
+.v2-rail-resizer {
+	position: absolute;
+	inset-block: 0;
+	inset-inline-end: -3px;
+	inline-size: 6px;
+	z-index: 20;
+	cursor: col-resize;
+	touch-action: none;
+	-webkit-user-select: none;
+	user-select: none;
+}
+
+.v2-rail-resizer::after {
+	content: "";
+	position: absolute;
+	inset-block: 0;
+	inset-inline-start: 50%;
+	inline-size: 1px;
+	translate: -50% 0;
+	background: transparent;
+	transition: background-color 140ms var(--ease-editorial, ease);
+}
+
+.v2-rail-resizer:hover::after,
+.v2-rail-resizer:focus-visible::after,
+.v2-rail-resizer.is-dragging::after {
+	background: var(--color-ink);
+}
+
+.v2-rail-resizer:focus-visible {
+	outline: none;
+}
+
+@media (width < 768px) {
+	.v2-rail-resizable {
+		display: contents;
+	}
+
+	.v2-rail-resizer {
+		display: none;
+	}
+}

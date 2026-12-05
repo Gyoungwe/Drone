@@ -170,7 +170,7 @@ function SubagentRunsStrip({ runs, t }: { runs: readonly SubagentRunUi[]; t: T }
 }
 
 /**
- * 消息流里的过程块：一行摘要 + 2px 进度线（运行中有流光效果）+ 可展开的带徽标步骤列表；
+ * 消息流里的过程块：一行摘要（无百分比数字）+ 仅运行中显示的 2px 流光细线 + 可展开的带徽标步骤列表；
  * 等待决定或出错时合并成一条提示条。运行结束自动收起步骤列表（用户手动切换后不再自动变）。
  */
 export function ProcessBlock({ run, onInspect }: { run: RunModel; onInspect?: (stepId: string) => void }) {
@@ -204,15 +204,17 @@ export function ProcessBlock({ run, onInspect }: { run: RunModel; onInspect?: (s
 					<RunDot state={run.state} />
 					<span className="v2-process-title">{runHeadline(run, t)}</span>
 				</span>
-				<span className={`v2-process-pct is-${run.state}`}>
-					{pct}% {folded ? "▸" : "▾"}
+				<span className="v2-process-caret" aria-hidden="true">
+					{folded ? "▸" : "▾"}
 				</span>
 			</button>
-			<div className="v2-progress-rail" data-testid={live ? "v2-horizon-stream" : "v2-progress-rail"}>
-				<div className={`v2-progress-fill is-${run.state}`} style={{ width: `${pct}%` }}>
-					{run.state === "running" && <div className="v2-progress-shimmer" />}
+			{run.state === "running" && (
+				<div className="v2-progress-rail" data-testid="v2-horizon-stream" aria-hidden="true">
+					<div className="v2-progress-fill is-running" style={{ width: `${pct}%` }}>
+						<div className="v2-progress-shimmer" />
+					</div>
 				</div>
-			</div>
+			)}
 			<DecisionStrip run={run} hostPrompt={hostPrompt} onInspect={onInspect} t={t} />
 			{!folded && (
 				<div className="v2-steps">

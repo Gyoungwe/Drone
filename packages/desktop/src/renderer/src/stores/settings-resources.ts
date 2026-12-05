@@ -5,9 +5,11 @@ export function skillsFromSlashCommands(commands: readonly SlashCommandInfo[]): 
 	const seen = new Set<string>();
 	return commands.flatMap((command) => {
 		if (command.source !== "skill" || !command.name.startsWith("skill:")) return [];
-		const name = command.name.slice("skill:".length);
+		const fallbackName = command.name.slice("skill:".length);
+		const name = command.skill?.name || fallbackName;
 		if (!name || seen.has(name)) return [];
 		seen.add(name);
+		if (command.skill) return [command.skill];
 		return [
 			{
 				name,

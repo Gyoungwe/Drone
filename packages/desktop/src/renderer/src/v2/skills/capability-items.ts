@@ -9,7 +9,7 @@ import type {
 	SkillRepositoryRecord,
 	ZoteroStatus,
 } from "@drone/shared";
-import { DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES } from "@drone/shared";
+import { DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES, npmPackageName } from "@drone/shared";
 import { BOT_CONNECTOR_SPECS, type BotConnectorSpec } from "../../components/bots/BotConnectorPicker";
 import type { MessageKey, useT } from "../../i18n";
 import type { BotRow } from "../../stores/bots";
@@ -62,6 +62,8 @@ export interface CapItem {
 	warn?: MessageKey;
 	/** 抽屉与右侧预览栏里只读的地址 / 路径 / 命令 */
 	address?: string;
+	/** 可在浏览器打开的上游仓库 / 包主页地址（Skill / 技能源 / Pi 插件） */
+	repoUrl?: string;
 	/** 来源范围标签（用户级 / 本项目 / 内置） */
 	scopeLabel?: string;
 	/** 是否可作为 SKILL.md 正文预览 */
@@ -92,6 +94,60 @@ export interface CapSources {
 	configured: readonly ConfiguredPackageInfo[] | null;
 	/** Git / 本地装的插件记录（按安装目录对上 configured 的 source） */
 	pluginSources: readonly PackageSourceRecord[];
+}
+
+const OWNER_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
+const GITHUB_REPO_RE = /^https:\/\/github\.com\/[^/]+\/[^/]+$/iu;
+
+function normalizeWebRepoUrl(raw: string | undefined, allowShorthand = false): string | undefined {
+	const text = raw?.trim() ?? "";
+	if (!text) return undefined;
+	const withoutGitPlus = text.startsWith("git+") ? text.slice(4) : text;
+	if (/^github:/iu.test(withoutGitPlus)) {
+		const slug = withoutGitPlus
+			.slice(7)
+			.replace(/\.git$/u, "")
+			.replaceAll(/^\/+|\/+$/gu, "");
+		return OWNER_REPO_RE.test(slug) ? `https://github.com/${slug}` : undefined;
+	}
+	const scp = withoutGitPlus.match(/^(?:[A-Za-z0-9_.-]+@)([A-Za-z0-9.-]+):([^#\s?]+)$/u);
+	if (scp?.[1] && scp[2]) {
+		const path = scp[2].replace(/\.git$/u, "").replaceAll(/^\/+|\/+$/gu, "");
+		return `https://${scp[1]}/${path}`;
+	}
+	if (allowShorthand) {
+		const cleaned = withoutGitPlus.replace(/\.git$/u, "");
+		if (OWNER_REPO_RE.test(cleaned)) return `https://github.com/${cleaned}`;
+	}
+	if (!URL.canParse(withoutGitPlus)) return undefined;
+	const parsed = new URL(withoutGitPlus);
+	if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return undefined;
+	const cleanPath = parsed.pathname.replace(/\/+$/u, "").replace(/\.git$/u, "");
+	return `${parsed.protocol}//${parsed.host}${cleanPath}`;
+}
+
+function resolveSkillRepoUrl(skill: LoadedSkill): string | undefined {
+	const repo = normalizeWebRepoUrl(skill.repository);
+	if (!repo) return undefined;
+	if (!skill.repositoryPath || !GITHUB_REPO_RE.test(repo)) return repo;
+	const dirPath = skill.repositoryPath
+		.replaceAll("\\", "/")
+		.replaceAll(/^\/+|\/+$/gu, "")
+		.replace(/\/SKILL\.md$/iu, "");
+	if (!dirPath) return repo;
+	const encoded = dirPath.split("/").filter(Boolean).map(encodeURIComponent).join("/");
+	return encoded ? `${repo}/tree/HEAD/${encoded}` : repo;
+}
+
+function resolvePluginRepoUrl(
+	pkg: ConfiguredPackageInfo,
+	record: PackageSourceRecord | undefined,
+): string | undefined {
+	const fromRecord = normalizeWebRepoUrl(record?.source, true);
+	if (fromRecord) return fromRecord;
+	const npm = npmPackageName(pkg.source);
+	if (npm) return `https://www.npmjs.com/package/${npm}`;
+	return normalizeWebRepoUrl(pkg.source, false);
 }
 
 const REMOVABLE_SKILL_SOURCES = new Set(["user", "project", "local", "auto", "settings", "cli"]);
@@ -126,6 +182,7 @@ function skillItems(src: CapSources, t: T): CapItem[] {
 			description: skill.description,
 			assign: { kind: "skill", name: skill.name },
 			address: skill.path,
+			repoUrl: resolveSkillRepoUrl(skill),
 			scopeLabel:
 				removable && (skill.scope === "project" || skill.source === "project")
 					? t("skillsConnections.v2.scopeProject")
@@ -147,6 +204,7 @@ function skillItems(src: CapSources, t: T): CapItem[] {
 		noStrip: "repo",
 		warn: repo.updateAvailable ? "skillsConnections.v2.repoUpdateAvailable" : undefined,
 		address: repo.source,
+		repoUrl: normalizeWebRepoUrl(repo.source, true),
 		scopeLabel: t("skillsConnections.v2.scopeUser"),
 		remove: { kind: "repo", id: repo.id },
 		repoId: repo.id,
@@ -244,6 +302,7 @@ function pluginItems(src: CapSources, t: T): CapItem[] {
 			assign: host ? null : { kind: "extension" as const, name },
 			...(host ? { noStrip: "builtin" as const } : {}),
 			address: origin,
+			repoUrl: resolvePluginRepoUrl(pkg, record),
 			scopeLabel: host
 				? t("skillsConnections.v2.preview.scopeBuiltin")
 				: pkg.scope === "project"

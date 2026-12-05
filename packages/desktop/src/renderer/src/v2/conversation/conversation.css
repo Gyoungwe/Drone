@@ -128,20 +128,16 @@
 	gap: var(--space-2);
 }
 
-.v2-process-pct,
 .v2-step-status,
 .v2-step-target {
 	font-family: var(--v2-font-mono, ui-monospace, monospace);
 	font-variant-numeric: tabular-nums;
 }
 
-.v2-process-pct {
+.v2-process-caret {
+	flex: none;
 	font-size: 12px;
 	color: var(--color-ink-dim);
-}
-.v2-process-pct.is-done {
-	font-weight: 600;
-	color: var(--color-ink);
 }
 
 .v2-stream {

@@ -62,7 +62,7 @@ describe("DeliverablesSection", () => {
 });
 
 describe("V2TurnFooter", () => {
-	it("shows context usage button, copies reply text, and displays duration, cache hit and cost", async () => {
+	it("shows context usage button, copies reply text, and displays duration and cost without any percentage", async () => {
 		const onOpenContext = vi.fn();
 		render(
 			<V2TurnFooter
@@ -84,7 +84,7 @@ describe("V2TurnFooter", () => {
 			/>,
 		);
 
-		const ctxBtn = await screen.findByRole("button", { name: "上下文 24.2k (2.4%)" });
+		const ctxBtn = await screen.findByRole("button", { name: "上下文 24.2k" });
 		fireEvent.click(ctxBtn);
 		expect(onOpenContext).toHaveBeenCalledOnce();
 
@@ -93,7 +93,8 @@ describe("V2TurnFooter", () => {
 
 		const footer = screen.getByTestId("v2-turn-footer");
 		expect(footer.textContent).toContain("9s");
-		expect(footer.textContent).toContain("缓存命中 92.5%");
+		expect(footer.textContent).not.toContain("缓存命中");
+		expect(footer.textContent).not.toContain("%");
 		expect(footer.textContent).toContain("$0.005");
 	});
 });

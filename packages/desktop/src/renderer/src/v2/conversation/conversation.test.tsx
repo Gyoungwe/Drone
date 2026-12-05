@@ -136,11 +136,12 @@ describe("step text", () => {
 });
 
 describe("V2 ProcessBlock", () => {
-	it("shows headline, percentage and the step timeline with pending/done titles while running", () => {
+	it("shows headline (no percentage) and the step timeline with pending/done titles while running", () => {
 		render(<ProcessBlock run={run()} />);
 		const block = screen.getByTestId("v2-process-block");
 		expect(block.textContent).toContain("正在运行分析");
-		expect(block.textContent).toContain("50%");
+		expect(block.textContent).not.toContain("%");
+		expect(screen.getByTestId("v2-horizon-stream")).toBeTruthy();
 		const steps = screen.getAllByTestId("v2-process-step");
 		expect(steps.map((s) => s.dataset.status)).toEqual(["done", "active"]);
 		expect(steps[0]?.textContent).toContain("已读取");
@@ -150,11 +151,14 @@ describe("V2 ProcessBlock", () => {
 	it("points to the confirmation card while waiting; once done folds the timeline and drops the stream line", () => {
 		const { rerender } = render(<ProcessBlock run={run({ state: "waiting" })} />);
 		expect(screen.getByText("确认卡在下方输入框处")).toBeTruthy();
-		expect(screen.getByTestId("v2-horizon-stream")).toBeTruthy();
+		expect(screen.queryByTestId("v2-horizon-stream")).toBeNull();
 		rerender(<ProcessBlock run={run({ state: "done", progress: 1, headline: undefined })} />);
 		expect(screen.queryAllByTestId("v2-process-step")).toHaveLength(0);
 		expect(screen.queryByTestId("v2-horizon-stream")).toBeNull();
-		expect(screen.getByTestId("v2-process-block").textContent).toContain("本轮已完成");
+		const block = screen.getByTestId("v2-process-block");
+		expect(block.textContent).toContain("本轮已完成");
+		expect(block.textContent).not.toContain("%");
+		expect(block.querySelector(".v2-progress-rail")).toBeNull();
 	});
 
 	it("expands a step's arguments and output, and asks the panel to inspect it", () => {
@@ -225,6 +229,8 @@ describe("V2 SyncPanel (unified single column: Task + Files + Context)", () => {
 			"v2-prog-row is-pending",
 		]);
 		expect(rows[2]?.textContent).toBe("3汇总结果");
+		expect(screen.getByTestId("v2-task-summary").querySelector(".v2-task-bar")).toBeNull();
+		expect(screen.getByTestId("v2-task-summary").textContent).toContain("1/3");
 		// No execution trace steps or filtered system events fold
 		expect(screen.queryByTestId("v2-pane-progress")).toBeNull();
 		expect(screen.queryByTestId("v2-sync-step")).toBeNull();
