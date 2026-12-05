@@ -28,7 +28,7 @@ export function RescheduleWaitModal({
 	const t = useT();
 	const [value, setValue] = useState(() => toLocalDateTimeInput(wait.deadlineAt));
 	const parsed = value ? Date.parse(value) : Number.NaN;
-	const valid = Number.isFinite(parsed);
+	const valid = Number.isFinite(parsed) && parsed > Date.now();
 	const { title } = extractWaitTitle(wait.prompt);
 
 	const submit = () => {

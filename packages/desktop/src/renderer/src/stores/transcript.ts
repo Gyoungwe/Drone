@@ -49,6 +49,7 @@ function parseTodoArray(list: unknown): TodoItem[] | null {
 		const parsed = parseTodoItem(entry);
 		if (parsed) items.push(parsed);
 	}
+	if (list.length > 0 && items.length === 0) return null;
 	return items;
 }
 

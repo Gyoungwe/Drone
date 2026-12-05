@@ -91,3 +91,53 @@ describe("T804a optimistic todo sync and history backfill", () => {
 		]);
 	});
 });
+
+describe("T804a todo malformed payload & session isolation guards", () => {
+	beforeEach(() => {
+		useTranscriptStore.setState({ bySession: {} });
+	});
+
+	it("ignores malformed non-empty todo arrays without wiping existing todos and isolates sessions", () => {
+		const store = useTranscriptStore.getState();
+		store.applyEvent("s-a", {
+			type: "tool_execution_start",
+			toolCallId: "tc-a1",
+			toolName: "todo",
+			args: { todos: [{ content: "任务 A", status: "in_progress" }] },
+		} as unknown as AgentSessionEvent);
+		store.applyEvent("s-b", {
+			type: "tool_execution_start",
+			toolCallId: "tc-b1",
+			toolName: "todo",
+			args: { todos: [{ content: "任务 B", status: "pending" }] },
+		} as unknown as AgentSessionEvent);
+
+		// Malformed non-empty payload must not wipe s-a's existing todos
+		store.applyEvent("s-a", {
+			type: "tool_execution_update",
+			toolCallId: "tc-a1",
+			toolName: "todo",
+			args: { todos: [null, { broken: true }] },
+			partialResult: "partial",
+		} as unknown as AgentSessionEvent);
+		expect(useTranscriptStore.getState().bySession["s-a"]?.todos).toEqual([
+			{ content: "任务 A", status: "in_progress" },
+		]);
+		expect(useTranscriptStore.getState().bySession["s-b"]?.todos).toEqual([
+			{ content: "任务 B", status: "pending" },
+		]);
+
+		// Explicit empty array clears only s-a
+		store.applyEvent("s-a", {
+			type: "tool_execution_end",
+			toolCallId: "tc-a1",
+			toolName: "todo",
+			isError: false,
+			result: { details: { todos: [] } },
+		} as unknown as AgentSessionEvent);
+		expect(useTranscriptStore.getState().bySession["s-a"]?.todos).toEqual([]);
+		expect(useTranscriptStore.getState().bySession["s-b"]?.todos).toEqual([
+			{ content: "任务 B", status: "pending" },
+		]);
+	});
+});

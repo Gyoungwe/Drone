@@ -216,6 +216,7 @@ export function LiteratureSidePane(props: LiteratureSidePaneProps) {
 	if (props.tab === "dragonfly") {
 		return (
 			<LiteratureDragonflyPane
+				key={props.paper?.path ?? "none"}
 				paper={props.paper}
 				sessionId={props.companionSessionId}
 				sending={props.companionSending}

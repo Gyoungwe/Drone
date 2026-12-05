@@ -163,8 +163,11 @@ async function loadKey(options: HostSigningKeyOptions): Promise<Loaded> {
 			throw error;
 		});
 		if (!stored) return { key: await createKey(protector, file), state: "ok" };
-		const key = Buffer.from(protector.decryptString(stored), "base64");
-		if (key.length !== KEY_BYTES) throw new Error("unexpected key length");
+		const decoded = protector.decryptString(stored);
+		const key = Buffer.from(decoded, "base64");
+		if (key.length !== KEY_BYTES || key.toString("base64") !== decoded) {
+			throw new Error("unexpected key format");
+		}
 		return { key, state: "ok" };
 	} catch (error) {
 		// 读不了、解不开（钥匙串里的条目被删或换了、文件被改）或写不进：签名整体关闭，不覆盖已有文件。
@@ -179,7 +182,7 @@ async function loadKey(options: HostSigningKeyOptions): Promise<Loaded> {
 async function createKey(protector: KeyProtector, file: string): Promise<Buffer> {
 	const key = randomBytes(KEY_BYTES);
 	const sealed = protector.encryptString(key.toString("base64"));
-	await atomicWriteFile(file, sealed, { mode: 0o600 });
+	await atomicWriteFile(file, sealed, { mode: 0o600, dirMode: 0o700 });
 	log.info("host signing key created");
 	return key;
 }

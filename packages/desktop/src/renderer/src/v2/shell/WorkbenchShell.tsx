@@ -46,7 +46,7 @@ function readRightSideWidth(): number {
 function writeRightSideWidth(width: number): void {
 	try {
 		if (typeof localStorage !== "undefined") {
-			localStorage.setItem(RIGHT_SIDE_WIDTH_KEY, String(width));
+			localStorage.setItem(RIGHT_SIDE_WIDTH_KEY, String(clampRightSideWidth(width)));
 		}
 	} catch {
 		// 存储不可用：仅本次会话生效

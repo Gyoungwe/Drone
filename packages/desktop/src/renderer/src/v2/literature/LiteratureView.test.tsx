@@ -55,6 +55,7 @@ function installMockPi(overrides: Record<string, unknown> = {}) {
 		listAllSessions: vi.fn(async () => []),
 		listProjectAllowed: vi.fn(async () => []),
 		getDailyDir: vi.fn(async () => "/home/test/.drone/daily"),
+		saveTabs: vi.fn(async () => undefined),
 		...overrides,
 	};
 	(window as unknown as { pi: typeof pi }).pi = pi;

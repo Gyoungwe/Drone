@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -131,6 +131,84 @@ describe("ItemsService.updateWait & triggerWaitNow", () => {
 				expect.objectContaining({ id: "wait-edit-1", status: "fired" }),
 			);
 			await expect(items.triggerWaitNow("wait-edit-1")).rejects.toThrow("wait-not-armed");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
+function seedTwoArmedWaits(waitsFile: string, deadlineAt: string) {
+	const make = (id: string, botId: string, prompt: string): PiBotsWaitRecord => ({
+		id,
+		botId,
+		projectDir: "/tmp/proj",
+		deadlineAt,
+		prompt,
+		once: true,
+		status: "armed",
+		createdAt: new Date().toISOString(),
+	});
+	const w1 = make("wait-race-1", "literature", "任务1");
+	const w2 = make("wait-race-2", "analysis", "任务2");
+	writeFileSync(waitsFile, JSON.stringify({ v: 1, waits: { [w1.id]: w1, [w2.id]: w2 } }), "utf8");
+	return { w1, w2 };
+}
+
+describe("ItemsService wait bounds & concurrency guards", () => {
+	it("rejects invalid/past/far-future deadlines and empty patches", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "drone-wait-bounds-"));
+		const waitsFile = join(dir, "waits.json");
+		const { w1 } = seedTwoArmedWaits(waitsFile, new Date(Date.now() + 2 * 3_600_000).toISOString());
+		try {
+			const items = new ItemsService({
+				bots: makeBotsRuntime({ getPiBotsPaths: () => makePaths(dir, waitsFile) }, dir),
+				sendAnswerCommand: async () => undefined,
+				triggerWaitNow: async () => undefined,
+			});
+			await expect(items.updateWait({ id: w1.id, deadlineAt: "not-a-date" })).rejects.toThrow(
+				"wait-deadline-invalid",
+			);
+			await expect(items.updateWait({ id: w1.id, deadlineAt: "1" })).rejects.toThrow("wait-deadline-invalid");
+			await expect(
+				items.updateWait({ id: w1.id, deadlineAt: new Date(Date.now() - 60_000).toISOString() }),
+			).rejects.toThrow("wait-deadline-past");
+			await expect(items.updateWait({ id: w1.id, deadlineAt: "9999-12-31T23:59:59.000Z" })).rejects.toThrow(
+				"wait-deadline-too-far",
+			);
+			await expect(items.updateWait({ id: w1.id })).rejects.toThrow("wait-update-empty");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("deduplicates concurrent triggerWaitNow and serializes concurrent waits.json mutations", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "drone-wait-race-"));
+		const waitsFile = join(dir, "waits.json");
+		const futureB = new Date(Date.now() + 4 * 3_600_000).toISOString();
+		const { w1, w2 } = seedTwoArmedWaits(waitsFile, new Date(Date.now() + 2 * 3_600_000).toISOString());
+		try {
+			const triggerWaitNow = vi.fn(async () => {
+				await new Promise((r) => setTimeout(r, 20));
+			});
+			const items = new ItemsService({
+				bots: makeBotsRuntime({ getPiBotsPaths: () => makePaths(dir, waitsFile) }, dir),
+				sendAnswerCommand: async () => undefined,
+				triggerWaitNow,
+			});
+			const [firstTrigger, secondTrigger, updatedW2] = await Promise.allSettled([
+				items.triggerWaitNow(w1.id),
+				items.triggerWaitNow(w1.id),
+				items.updateWait({ id: w2.id, deadlineAt: futureB }),
+			]);
+			expect(firstTrigger.status).toBe("fulfilled");
+			expect(secondTrigger.status).toBe("rejected");
+			expect(updatedW2.status).toBe("fulfilled");
+			expect(triggerWaitNow).toHaveBeenCalledTimes(1);
+			const persisted = JSON.parse(readFileSync(waitsFile, "utf8")) as {
+				waits: Record<string, PiBotsWaitRecord>;
+			};
+			expect(persisted.waits[w1.id]?.status).toBe("fired");
+			expect(persisted.waits[w2.id]?.deadlineAt).toBe(futureB);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}

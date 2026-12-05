@@ -53,6 +53,82 @@ export function writeSidebarWidth(width: number): void {
 	}
 }
 
+function releaseCaptureSafely(el: HTMLDivElement | null, pointerId: number): void {
+	if (el?.hasPointerCapture?.(pointerId)) el.releasePointerCapture?.(pointerId);
+}
+
+function useWindowResizeAndBlur(opts: {
+	reclampOnWindowResize: boolean;
+	dragging: boolean;
+	clamp: (width: number) => number;
+	setWidth: (fn: (cur: number) => number) => void;
+	settleDrag: () => void;
+}): void {
+	const { reclampOnWindowResize, dragging, clamp, setWidth, settleDrag } = opts;
+	useEffect(() => {
+		if (!reclampOnWindowResize || typeof window === "undefined") return undefined;
+		const onResize = () => setWidth((cur) => clamp(cur));
+		window.addEventListener("resize", onResize);
+		return () => window.removeEventListener("resize", onResize);
+	}, [clamp, reclampOnWindowResize, setWidth]);
+
+	useEffect(() => {
+		if (!dragging || typeof window === "undefined") return undefined;
+		const onBlur = () => settleDrag();
+		window.addEventListener("blur", onBlur);
+		return () => window.removeEventListener("blur", onBlur);
+	}, [dragging, settleDrag]);
+}
+
+function buildResizerProps(params: {
+	sign: 1 | -1;
+	width: number;
+	defaultWidth: number;
+	clamp: (width: number) => number;
+	commit: (next: number) => void;
+	settleDrag: (finalWidth?: number) => void;
+	setDragging: (dragging: boolean) => void;
+	setWidth: (next: number) => void;
+	dragRef: { current: { pointerId: number; startX: number; startWidth: number } | null };
+	latestWidthRef: { current: number };
+	bindResizerRef: (node: HTMLDivElement | null) => void;
+}) {
+	const { sign, width, defaultWidth, clamp, commit, settleDrag, setDragging, setWidth, dragRef } = params;
+	const finishDrag = (event: PointerEvent<HTMLDivElement>) => {
+		const active = dragRef.current;
+		if (!active || active.pointerId !== event.pointerId) return;
+		settleDrag(active.startWidth + sign * (event.clientX - active.startX));
+	};
+	return {
+		ref: params.bindResizerRef,
+		onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
+			if (event.button !== 0) return;
+			event.preventDefault();
+			dragRef.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: width };
+			setDragging(true);
+			event.currentTarget.setPointerCapture?.(event.pointerId);
+		},
+		onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
+			const active = dragRef.current;
+			if (!active || active.pointerId !== event.pointerId) return;
+			const next = clamp(active.startWidth + sign * (event.clientX - active.startX));
+			params.latestWidthRef.current = next;
+			setWidth(next);
+		},
+		onPointerUp: finishDrag,
+		onPointerCancel: finishDrag,
+		onLostPointerCapture: () => settleDrag(),
+		onDoubleClick: () => commit(defaultWidth),
+		onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
+			const delta = event.key === "ArrowRight" ? 16 * sign : event.key === "ArrowLeft" ? -16 * sign : 0;
+			if (delta !== 0 || event.key === "Home") {
+				event.preventDefault();
+				commit(event.key === "Home" ? defaultWidth : width + delta);
+			}
+		},
+	};
+}
+
 /** 通用水平拖拽调宽 Hook（Pointer Capture + 键盘方向键 + 双击恢复默认，左/右边栏共用） */
 export function useHorizontalResize(opts: {
 	direction: "left-edge" | "right-edge";
@@ -63,73 +139,62 @@ export function useHorizontalResize(opts: {
 	reclampOnWindowResize?: boolean;
 }) {
 	const { direction, defaultWidth, readInitial, clamp, persist, reclampOnWindowResize = false } = opts;
-	const sign = direction === "left-edge" ? -1 : 1;
+	const sign: 1 | -1 = direction === "left-edge" ? -1 : 1;
 	const [width, setWidth] = useState<number>(() => readInitial());
 	const [dragging, setDragging] = useState(false);
 	const dragRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
+	const latestWidthRef = useRef(width);
+	const resizerElRef = useRef<HTMLDivElement | null>(null);
+	latestWidthRef.current = width;
 
 	const commit = useCallback(
 		(next: number) => {
 			const clamped = clamp(next);
+			latestWidthRef.current = clamped;
 			setWidth(clamped);
 			persist(clamped);
 		},
 		[clamp, persist],
 	);
 
-	useEffect(() => {
-		if (!reclampOnWindowResize || typeof window === "undefined") return undefined;
-		const onResize = () => setWidth((cur) => clamp(cur));
-		window.addEventListener("resize", onResize);
-		return () => window.removeEventListener("resize", onResize);
-	}, [clamp, reclampOnWindowResize]);
-
-	const finishDrag = useCallback(
-		(event: PointerEvent<HTMLDivElement>) => {
+	const settleDrag = useCallback(
+		(finalWidth?: number) => {
 			const active = dragRef.current;
-			if (!active || active.pointerId !== event.pointerId) return;
+			if (!active) return;
 			dragRef.current = null;
 			setDragging(false);
-			commit(active.startWidth + sign * (event.clientX - active.startX));
-			if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
-				event.currentTarget.releasePointerCapture?.(event.pointerId);
-			}
+			commit(finalWidth ?? latestWidthRef.current);
+			releaseCaptureSafely(resizerElRef.current, active.pointerId);
 		},
-		[commit, sign],
+		[commit],
+	);
+
+	useWindowResizeAndBlur({ reclampOnWindowResize, dragging, clamp, setWidth, settleDrag });
+
+	const bindResizerRef = useCallback(
+		(node: HTMLDivElement | null) => {
+			if (!node && dragRef.current) settleDrag();
+			resizerElRef.current = node;
+		},
+		[settleDrag],
 	);
 
 	return {
 		width,
 		dragging,
-		resizerProps: {
-			onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
-				if (event.button !== 0) return;
-				event.preventDefault();
-				dragRef.current = { pointerId: event.pointerId, startX: event.clientX, startWidth: width };
-				setDragging(true);
-				event.currentTarget.setPointerCapture?.(event.pointerId);
-			},
-			onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
-				const active = dragRef.current;
-				if (!active || active.pointerId !== event.pointerId) return;
-				setWidth(clamp(active.startWidth + sign * (event.clientX - active.startX)));
-			},
-			onPointerUp: finishDrag,
-			onPointerCancel: finishDrag,
-			onLostPointerCapture: () => {
-				if (!dragRef.current) return;
-				dragRef.current = null;
-				setDragging(false);
-			},
-			onDoubleClick: () => commit(defaultWidth),
-			onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
-				const delta = event.key === "ArrowRight" ? 16 * sign : event.key === "ArrowLeft" ? -16 * sign : 0;
-				if (delta !== 0 || event.key === "Home") {
-					event.preventDefault();
-					commit(event.key === "Home" ? defaultWidth : width + delta);
-				}
-			},
-		},
+		resizerProps: buildResizerProps({
+			sign,
+			width,
+			defaultWidth,
+			clamp,
+			commit,
+			settleDrag,
+			setDragging,
+			setWidth,
+			dragRef,
+			latestWidthRef,
+			bindResizerRef,
+		}),
 	};
 }
 

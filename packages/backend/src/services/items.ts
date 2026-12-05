@@ -1,7 +1,5 @@
-import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readFile } from "node:fs/promises";
 import type {
 	ItemFilter,
 	ItemRecord,
@@ -10,6 +8,7 @@ import type {
 	WaitRecord,
 	WaitUpdateInput,
 } from "@drone/shared";
+import { atomicWriteFile } from "../atomic-write";
 import type { BotHostRuntime } from "../bots/host-runtime";
 
 export interface ItemsServicePort {
@@ -38,6 +37,8 @@ export interface ItemsServiceDeps {
 }
 
 const WAIT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
+const ISO_DEADLINE_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/u;
+const MAX_WAIT_HORIZON_MS = 5 * 365 * 24 * 60 * 60 * 1000;
 
 interface WaitsIndexFile {
 	v: 1;
@@ -52,11 +53,10 @@ async function readWaitsIndexFile(waitsFile: string): Promise<WaitsIndexFile> {
 }
 
 async function writeWaitsIndexFileAtomic(waitsFile: string, index: WaitsIndexFile): Promise<void> {
-	const dir = dirname(waitsFile);
-	await mkdir(dir, { recursive: true });
-	const tmp = join(dir, `.tmp-waits-${randomBytes(6).toString("hex")}.json`);
-	await writeFile(tmp, `${JSON.stringify(index, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-	await rename(tmp, waitsFile);
+	await atomicWriteFile(waitsFile, `${JSON.stringify(index, null, 2)}\n`, {
+		mode: 0o600,
+		dirMode: 0o700,
+	});
 }
 
 function validateWaitId(waitId: string): string {
@@ -67,9 +67,13 @@ function validateWaitId(waitId: string): string {
 	return trimmed;
 }
 
-function parseValidIsoDeadline(raw: string): string {
-	const ms = Date.parse(raw.trim());
+function parseValidIsoDeadline(raw: string, now = Date.now()): string {
+	const trimmed = raw.trim();
+	if (!ISO_DEADLINE_PATTERN.test(trimmed)) throw new Error(`wait-deadline-invalid: ${raw}`);
+	const ms = Date.parse(trimmed);
 	if (!Number.isFinite(ms)) throw new Error(`wait-deadline-invalid: ${raw}`);
+	if (ms <= now) throw new Error(`wait-deadline-past: ${raw}`);
+	if (ms > now + MAX_WAIT_HORIZON_MS) throw new Error(`wait-deadline-too-far: ${raw}`);
 	return new Date(ms).toISOString();
 }
 
@@ -79,8 +83,19 @@ function parseValidIsoDeadline(raw: string): string {
  */
 export class ItemsService implements ItemsServicePort {
 	private readonly listeners = new Set<(event: ItemsChangedEvent) => void>();
+	private readonly triggeringWaits = new Set<string>();
+	private waitsMutationQueue: Promise<void> = Promise.resolve();
 
 	constructor(private readonly deps: ItemsServiceDeps) {}
+
+	private runSerializedWaits<T>(work: () => Promise<T>): Promise<T> {
+		const next = this.waitsMutationQueue.then(work, work);
+		this.waitsMutationQueue = next.then(
+			() => undefined,
+			() => undefined,
+		);
+		return next;
+	}
 
 	async listItems(filter?: ItemFilter): Promise<ItemRecord[]> {
 		const store = await this.deps.bots.store();
@@ -128,24 +143,35 @@ export class ItemsService implements ItemsServicePort {
 	async triggerWaitNow(waitId: string): Promise<WaitRecord | null> {
 		const trimmed = validateWaitId(waitId);
 		if (!this.deps.triggerWaitNow) throw new Error("wait-trigger-unavailable: wait trigger bridge missing");
-		const store = await this.deps.bots.store();
-		const agentDir = this.deps.bots.agentDir();
-		const { waitsFile } = store.getPiBotsPaths(agentDir);
-		const index = await readWaitsIndexFile(waitsFile);
-		const current = Object.hasOwn(index.waits, trimmed) ? index.waits[trimmed] : undefined;
-		if (!current) return null;
-		if (current.status !== "armed") throw new Error(`wait-not-armed: ${trimmed} is ${current.status}`);
-		const fired: WaitRecord = {
-			...current,
-			status: "fired",
-			firedAt: new Date().toISOString(),
-			firedReason: "manual-trigger",
-		};
-		index.waits[trimmed] = fired;
-		await writeWaitsIndexFileAtomic(waitsFile, index);
-		await this.deps.triggerWaitNow(fired);
-		this.notify({ reason: "wait-triggered", waitId: trimmed });
-		return fired;
+		if (this.triggeringWaits.has(trimmed)) {
+			throw new Error(`wait-not-armed: ${trimmed} is already triggering`);
+		}
+		this.triggeringWaits.add(trimmed);
+		try {
+			const fired = await this.runSerializedWaits(async () => {
+				const store = await this.deps.bots.store();
+				const { waitsFile } = store.getPiBotsPaths(this.deps.bots.agentDir());
+				const index = await readWaitsIndexFile(waitsFile);
+				const current = Object.hasOwn(index.waits, trimmed) ? index.waits[trimmed] : undefined;
+				if (!current) return null;
+				if (current.status !== "armed") throw new Error(`wait-not-armed: ${trimmed} is ${current.status}`);
+				const record: WaitRecord = {
+					...current,
+					status: "fired",
+					firedAt: new Date().toISOString(),
+					firedReason: "manual-trigger",
+				};
+				index.waits[trimmed] = record;
+				await writeWaitsIndexFileAtomic(waitsFile, index);
+				return record;
+			});
+			if (!fired) return null;
+			await this.deps.triggerWaitNow(fired);
+			this.notify({ reason: "wait-triggered", waitId: trimmed });
+			return fired;
+		} finally {
+			this.triggeringWaits.delete(trimmed);
+		}
 	}
 
 	async updateWait(input: WaitUpdateInput): Promise<WaitRecord | null> {
@@ -153,20 +179,26 @@ export class ItemsService implements ItemsServicePort {
 		const nextDeadline = input.deadlineAt !== undefined ? parseValidIsoDeadline(input.deadlineAt) : undefined;
 		const nextPrompt = input.prompt !== undefined ? input.prompt.trim() : undefined;
 		if (nextPrompt !== undefined && !nextPrompt) throw new Error("wait-prompt-empty: prompt cannot be empty");
-		const store = await this.deps.bots.store();
-		const agentDir = this.deps.bots.agentDir();
-		const { waitsFile } = store.getPiBotsPaths(agentDir);
-		const index = await readWaitsIndexFile(waitsFile);
-		const current = Object.hasOwn(index.waits, trimmed) ? index.waits[trimmed] : undefined;
-		if (!current) return null;
-		if (current.status !== "armed") throw new Error(`wait-not-armed: ${trimmed} is ${current.status}`);
-		const updated: WaitRecord = {
-			...current,
-			...(nextDeadline !== undefined ? { deadlineAt: nextDeadline } : {}),
-			...(nextPrompt !== undefined ? { prompt: nextPrompt } : {}),
-		};
-		index.waits[trimmed] = updated;
-		await writeWaitsIndexFileAtomic(waitsFile, index);
+		if (nextDeadline === undefined && nextPrompt === undefined) {
+			throw new Error("wait-update-empty: deadlineAt or prompt is required");
+		}
+		const updated = await this.runSerializedWaits(async () => {
+			const store = await this.deps.bots.store();
+			const { waitsFile } = store.getPiBotsPaths(this.deps.bots.agentDir());
+			const index = await readWaitsIndexFile(waitsFile);
+			const current = Object.hasOwn(index.waits, trimmed) ? index.waits[trimmed] : undefined;
+			if (!current) return null;
+			if (current.status !== "armed") throw new Error(`wait-not-armed: ${trimmed} is ${current.status}`);
+			const record: WaitRecord = {
+				...current,
+				...(nextDeadline !== undefined ? { deadlineAt: nextDeadline } : {}),
+				...(nextPrompt !== undefined ? { prompt: nextPrompt } : {}),
+			};
+			index.waits[trimmed] = record;
+			await writeWaitsIndexFileAtomic(waitsFile, index);
+			return record;
+		});
+		if (!updated) return null;
 		this.deps.onWaitUpdated?.(trimmed);
 		this.notify({ reason: "wait-changed", waitId: trimmed });
 		return updated;

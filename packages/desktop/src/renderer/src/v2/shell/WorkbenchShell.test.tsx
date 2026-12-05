@@ -206,3 +206,43 @@ describe("WorkbenchShell & WorkbenchNav drag resize (T804a)", () => {
 		expect(localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe("248");
 	});
 });
+
+describe("WorkbenchShell drag resize lifecycle guards", () => {
+	it("settles dragging on window blur or mid-drag unmount and clamps out-of-range localStorage widths", () => {
+		localStorage.setItem(RIGHT_SIDE_WIDTH_KEY, "99999");
+		const { rerender } = render(
+			<WorkbenchShell testId="shell-blur" sideOpen side={<div data-testid="side-body">内容</div>}>
+				<div>主区</div>
+			</WorkbenchShell>,
+		);
+		const aside = screen.getByTestId("v2-shell-aside");
+		expect(Number.parseInt(aside.style.width, 10)).toBeLessThanOrEqual(720);
+
+		const resizer = screen.getByTestId("v2-side-resizer");
+		fireEvent.pointerDown(resizer, { button: 0, pointerId: 3, clientX: 800 });
+		fireEvent.pointerMove(resizer, { pointerId: 3, clientX: 720 });
+		expect(resizer.className).toContain("is-dragging");
+
+		// Blur mid-drag clears dragging state and persists width
+		act(() => {
+			window.dispatchEvent(new Event("blur"));
+		});
+		expect(resizer.className).not.toContain("is-dragging");
+		expect(localStorage.getItem(RIGHT_SIDE_WIDTH_KEY)).toBe(String(Number.parseInt(aside.style.width, 10)));
+
+		// Unmounting resizer mid-drag resets dragging state cleanly when remounted
+		fireEvent.pointerDown(resizer, { button: 0, pointerId: 4, clientX: 800 });
+		expect(resizer.className).toContain("is-dragging");
+		rerender(
+			<WorkbenchShell testId="shell-blur" sideOpen={false} side={<div data-testid="side-body">内容</div>}>
+				<div>主区</div>
+			</WorkbenchShell>,
+		);
+		rerender(
+			<WorkbenchShell testId="shell-blur" sideOpen side={<div data-testid="side-body">内容</div>}>
+				<div>主区</div>
+			</WorkbenchShell>,
+		);
+		expect(screen.getByTestId("v2-side-resizer").className).not.toContain("is-dragging");
+	});
+});

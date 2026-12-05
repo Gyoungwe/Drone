@@ -1,5 +1,5 @@
 import type { LiteratureTranslateMode, LiteratureTranslateResult } from "@drone/shared";
-import { type Dispatch, type SetStateAction, useCallback, useEffect, useState } from "react";
+import { type Dispatch, type SetStateAction, useCallback, useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { getDailyDirCached, initDailyDir } from "../../lib/daily";
@@ -21,17 +21,30 @@ import {
 	savePinnedNotes,
 } from "./literature-storage";
 
-function normalizeDir(dir: string): string {
-	return dir.replaceAll("\\", "/").replace(/\/+$/, "");
+function normalizePosixPath(input: string): string {
+	const raw = input.replaceAll("\\", "/");
+	const parts = raw.split("/");
+	const stack: string[] = [];
+	const leadingSlash = raw.startsWith("/");
+	for (const part of parts) {
+		if (!part || part === ".") continue;
+		if (part === "..") {
+			if (stack.length > 0 && stack.at(-1) !== "..") stack.pop();
+			else if (!leadingSlash) stack.push("..");
+			continue;
+		}
+		stack.push(part);
+	}
+	return `${leadingSlash ? "/" : ""}${stack.join("/")}`;
 }
 
 /** 仅当文献路径确实位于显式传入的项目目录内时保留项目 cwd，否则一律视为独立文献（不继承无关项目）。 */
 export function resolveScopedPaperCwd(paperPath: string, candidateCwd?: string | null): string | undefined {
 	const trimmed = candidateCwd?.trim();
 	if (!trimmed) return undefined;
-	const normCwd = normalizeDir(trimmed);
-	const normPaper = paperPath.replaceAll("\\", "/");
-	if (!normCwd || !normPaper.startsWith(`${normCwd}/`)) return undefined;
+	const normCwd = normalizePosixPath(trimmed);
+	const normPaper = normalizePosixPath(paperPath);
+	if (!normCwd || normCwd === "/" || !normPaper.startsWith(`${normCwd}/`)) return undefined;
 	return trimmed;
 }
 
@@ -193,34 +206,75 @@ async function resolveCompanionCwd(paper: OpenLiteraturePaper): Promise<string |
 	return getDailyDirCached() ?? (await initDailyDir());
 }
 
+function adjustPaperSendCount(
+	prev: Record<string, number>,
+	path: string,
+	delta: 1 | -1,
+): Record<string, number> {
+	const next = (prev[path] ?? 0) + delta;
+	if (next > 0) return { ...prev, [path]: next };
+	const { [path]: _done, ...rest } = prev;
+	return rest;
+}
+
+function useCompanionSessionCreator(
+	activePaperPath: string | null,
+	companionSessionId: string | null,
+	bindCompanionSession: (paperPath: string, sessionId: string) => void,
+) {
+	const creatingRef = useRef(new Map<string, Promise<string | undefined>>());
+	return useCallback(
+		async (activePaper: OpenLiteraturePaper): Promise<string | undefined> => {
+			if (
+				activePaper.path === activePaperPath &&
+				companionSessionId !== null &&
+				useSessionsStore.getState().sessions.some((s) => s.sessionId === companionSessionId)
+			) {
+				return companionSessionId;
+			}
+			const inflight = creatingRef.current.get(activePaper.path);
+			if (inflight) return inflight;
+			const work = (async () => {
+				const targetCwd = await resolveCompanionCwd(activePaper);
+				const sid = await startBotSession("literature", targetCwd, {
+					navigate: false,
+					activateInMainChat: false,
+				});
+				if (sid) bindCompanionSession(activePaper.path, sid);
+				return sid;
+			})().finally(() => {
+				creatingRef.current.delete(activePaper.path);
+			});
+			creatingRef.current.set(activePaper.path, work);
+			return work;
+		},
+		[activePaperPath, bindCompanionSession, companionSessionId],
+	);
+}
+
 function useInlineCompanionSender(params: {
+	activePaperPath: string | null;
 	companionSessionId: string | null;
 	bindCompanionSession: (paperPath: string, sessionId: string) => void;
 	setSideTab: (tab: LiteratureSideTab) => void;
 	setSideOpen: (open: boolean) => void;
 }) {
-	const { companionSessionId, bindCompanionSession, setSideTab, setSideOpen } = params;
-	const [companionSending, setCompanionSending] = useState(false);
+	const { activePaperPath, companionSessionId, bindCompanionSession, setSideTab, setSideOpen } = params;
+	const [sendingByPaper, setSendingByPaper] = useState<Record<string, number>>({});
+	const ensureCompanionSession = useCompanionSessionCreator(
+		activePaperPath,
+		companionSessionId,
+		bindCompanionSession,
+	);
 
 	const sendInlinePrompt = useCallback(
 		async (activePaper: OpenLiteraturePaper, promptText: string) => {
 			setSideOpen(true);
 			setSideTab("dragonfly");
-			setCompanionSending(true);
+			setSendingByPaper((prev) => adjustPaperSendCount(prev, activePaper.path, 1));
 			try {
-				const hasExisting =
-					companionSessionId !== null &&
-					useSessionsStore.getState().sessions.some((s) => s.sessionId === companionSessionId);
-				let sid = hasExisting ? companionSessionId : undefined;
-				if (!sid) {
-					const targetCwd = await resolveCompanionCwd(activePaper);
-					sid = await startBotSession("literature", targetCwd, {
-						navigate: false,
-						activateInMainChat: false,
-					});
-					if (!sid) return;
-					bindCompanionSession(activePaper.path, sid);
-				}
+				const sid = await ensureCompanionSession(activePaper);
+				if (!sid) return;
 				useTranscriptStore.getState().markAgentActive(sid, true);
 				try {
 					await getPi().prompt(sid, promptText);
@@ -228,24 +282,38 @@ function useInlineCompanionSender(params: {
 					useTranscriptStore.getState().markAgentActive(sid, false);
 				}
 			} finally {
-				setCompanionSending(false);
+				setSendingByPaper((prev) => adjustPaperSendCount(prev, activePaper.path, -1));
 			}
 		},
-		[bindCompanionSession, companionSessionId, setSideOpen, setSideTab],
+		[ensureCompanionSession, setSideOpen, setSideTab],
 	);
 
+	const companionSending = activePaperPath !== null && (sendingByPaper[activePaperPath] ?? 0) > 0;
 	return { companionSending, sendInlinePrompt };
 }
 
 function openCompanionSessionInChat(companionSessionId: string | null) {
 	if (!companionSessionId) return;
-	const found = useSessionsStore.getState().sessions.find((s) => s.sessionId === companionSessionId);
-	useSessionsStore.setState((state) => ({
-		activeSessionId: companionSessionId,
-		cwd: found?.cwd ?? state.cwd,
-	}));
+	const sessions = useSessionsStore.getState();
+	if (!sessions.sessions.some((s) => s.sessionId === companionSessionId)) return;
+	sessions.switchSession(companionSessionId);
 	useTranscriptStore.getState().markCompletionSeen(companionSessionId);
 	useUiStore.getState().setView("chat");
+}
+
+function pickLiteratureFile(openPaper: (target: { path: string }) => void): void {
+	void getPi()
+		.pickPath("file")
+		.then((picked) => {
+			if (picked) openPaper({ path: picked });
+		})
+		.catch((error: unknown) => {
+			pushToast(
+				"error",
+				"literature.toast.openFailed",
+				error instanceof Error ? error.message : String(error),
+			);
+		});
 }
 
 function buildAskPrompt(
@@ -273,69 +341,46 @@ export function useLiteratureDispatchActions(params: {
 }) {
 	const { paper, currentPage, openPaper, companionSessionId } = params;
 	const t = useT();
-	const { companionSending, sendInlinePrompt } = useInlineCompanionSender(params);
-
-	const pickLocalFile = useCallback(() => {
-		void getPi()
-			.pickPath("file")
-			.then((picked) => {
-				if (picked) openPaper({ path: picked });
-			})
-			.catch((error: unknown) => {
-				pushToast(
-					"error",
-					"literature.toast.openFailed",
-					error instanceof Error ? error.message : String(error),
-				);
-			});
-	}, [openPaper]);
-
+	const { companionSending, sendInlinePrompt } = useInlineCompanionSender({
+		...params,
+		activePaperPath: paper?.path ?? null,
+	});
+	const pickLocalFile = useCallback(() => pickLiteratureFile(openPaper), [openPaper]);
 	const handleAskDragonfly = useCallback(
 		(instruction?: string, selection?: { text: string; pageOrRange: string }) => {
 			if (!paper) return;
-			const promptText = buildAskPrompt(
-				paper,
-				currentPage,
-				t("literature.side.actionDesign"),
-				instruction,
-				selection,
-			);
-			void sendInlinePrompt(paper, promptText);
+			const fallback = t("literature.side.actionDesign");
+			void sendInlinePrompt(paper, buildAskPrompt(paper, currentPage, fallback, instruction, selection));
 		},
 		[currentPage, paper, sendInlinePrompt, t],
 	);
-
 	const handleSendFollowUp = useCallback(
 		(text: string) => {
 			if (!paper) return;
-			const hasExisting =
+			const live =
 				companionSessionId !== null &&
 				useSessionsStore.getState().sessions.some((s) => s.sessionId === companionSessionId);
 			const loc = paper.ext === "PDF" ? `p.${currentPage}` : "MD";
-			void sendInlinePrompt(paper, hasExisting ? text : `@${paper.path} (${loc})\n\n${text}`);
+			void sendInlinePrompt(paper, live ? text : `@${paper.path} (${loc})\n\n${text}`);
 		},
 		[companionSessionId, currentPage, paper, sendInlinePrompt],
 	);
-
 	const handleAbortDragonfly = useCallback(() => {
 		if (companionSessionId)
 			void getPi()
 				.abort(companionSessionId)
 				.catch(() => undefined);
 	}, [companionSessionId]);
-
 	const handleOpenCompanionInChat = useCallback(
 		() => openCompanionSessionInChat(companionSessionId),
 		[companionSessionId],
 	);
-
 	const handleSaveMemory = useCallback(
 		(sourceText: string, pageOrRange: string, translation?: string) => {
 			if (paper) saveLiteratureMemory(paper.cwd ?? null, paper, sourceText, pageOrRange, translation);
 		},
 		[paper],
 	);
-
 	return {
 		companionSending,
 		pickLocalFile,

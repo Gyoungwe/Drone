@@ -87,7 +87,10 @@ export class HostCredentialVault {
 	private async write(data: VaultData): Promise<void> {
 		const protector = this.usable();
 		if (!protector) throw new Error("No usable system keychain; credentials cannot be saved");
-		await atomicWriteFile(this.file, protector.encryptString(JSON.stringify(data)), { mode: 0o600 });
+		await atomicWriteFile(this.file, protector.encryptString(JSON.stringify(data)), {
+			mode: 0o600,
+			dirMode: 0o700,
+		});
 		const back = await this.read();
 		if (JSON.stringify(back) !== JSON.stringify(data)) throw new Error("Credential vault read-back mismatch");
 	}

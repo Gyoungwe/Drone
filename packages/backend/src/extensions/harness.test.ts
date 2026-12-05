@@ -196,14 +196,17 @@ describe("credential and identity answers", () => {
 });
 
 describe("local 0600 credential vault (T802)", () => {
-	it("persists drone-host-credentials.json with 0600 mode using localFileKeyProtector", async () => {
-		const dir = project();
+	it("persists drone-host-credentials.json with 0700 parent dir, 0600 mode, and rejects malformed JSON", async () => {
+		const dir = join(project(), "nested-agent");
 		const file = join(dir, "drone-host-credentials.json");
 		const vault = new HostCredentialVault(file, () => localFileKeyProtector);
 		expect((await vault.status()).keychain).toBe(true);
 		await vault.saveWebdav("https://dav.example.org", "ana", "pw");
 		await vault.saveZotero({ apiKey: "k", libraryType: "user", libraryId: "42" });
-		if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
+		if (process.platform !== "win32") {
+			expect(statSync(dir).mode & 0o777).toBe(0o700);
+			expect(statSync(file).mode & 0o777).toBe(0o600);
+		}
 		expect(await vault.status()).toEqual({
 			keychain: true,
 			webdavOrigins: ["https://dav.example.org"],
@@ -215,6 +218,9 @@ describe("local 0600 credential vault (T802)", () => {
 			password: "pw",
 		});
 		expect(await vault.zotero()).toEqual({ apiKey: "k", libraryType: "user", libraryId: "42" });
+
+		writeFileSync(file, "{corrupt json", "utf8");
+		await expect(vault.read()).rejects.toThrow();
 	});
 });
 

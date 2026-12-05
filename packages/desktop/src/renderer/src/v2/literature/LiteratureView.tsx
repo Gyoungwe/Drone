@@ -3,6 +3,7 @@ import "./literature-popover.css";
 import { type DragEvent, type MouseEvent, useCallback, useRef, useState } from "react";
 import { type ContextMenuGroups, useContextMenuStore } from "../../components/ui/ContextMenu";
 import { useT } from "../../i18n";
+import { useSessionsStore } from "../../stores/sessions";
 import type { ReaderHighlight } from "../knowledge/types";
 import { WorkbenchShell } from "../shell/WorkbenchShell";
 import { LiteratureCanvas, LiteratureEmptyState, type OpenLiteraturePaper } from "./LiteratureCanvas";
@@ -205,7 +206,10 @@ function useLiteratureViewState() {
 	const bindCompanionSession = useCallback((paperPath: string, sessionId: string) => {
 		setCompanionByPaper((prev) => ({ ...prev, [paperPath]: sessionId }));
 	}, []);
-	const companionSessionId = paper ? (companionByPaper[paper.path] ?? null) : null;
+	const rawCompanionId = paper ? (companionByPaper[paper.path] ?? null) : null;
+	const companionSessionId = useSessionsStore((state) =>
+		rawCompanionId && state.sessions.some((s) => s.sessionId === rawCompanionId) ? rawCompanionId : null,
+	);
 	const noteActions = useLiteratureNoteActions(paper, setNotes, prefs.setSideTab, prefs.setSideOpen);
 	const dispatch = useLiteratureDispatchActions({
 		paper,
