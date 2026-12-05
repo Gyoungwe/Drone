@@ -310,11 +310,8 @@
 	font-size: 13px;
 }
 
-.v2-bot-mem-link {
-	margin-top: var(--space-2);
-	font-size: 12px;
-	font-weight: 500;
-	color: var(--color-ink-dim);
+.v2-bot-mem-card {
+	margin-top: var(--space-3);
 }
 
 .v2-bot-soul-path {
@@ -837,11 +834,16 @@
 	cursor: not-allowed;
 }
 
-/* ---------- 右栏文档检视器：soul.md 与记忆共用（T805c） ---------- */
+/* ---------- 右栏文档检视器：soul.md 与记忆共用（T805c / T806b） ---------- */
+.v2-bot-doc {
+	flex: 1;
+	min-height: 0;
+	padding-bottom: 0;
+	overflow: hidden;
+}
+
 .v2-bot-doc-bar {
-	position: sticky;
-	top: 0;
-	z-index: 1;
+	flex: none;
 	display: flex;
 	align-items: center;
 	gap: var(--space-1);
@@ -856,6 +858,7 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
 	font-size: 12px;
 	font-weight: 600;
 	color: var(--color-ink);
@@ -867,19 +870,47 @@
 	color: var(--color-on-ink);
 }
 
-.v2-bot-doc-body,
-.v2-bot-doc-form {
+.v2-bot-doc-body {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
 	display: flex;
 	flex-direction: column;
 	gap: var(--space-2);
-	padding-top: var(--space-3);
+	padding: var(--space-3) 0;
 	font-size: 12px;
 }
 
 .v2-bot-doc-form {
-	padding-top: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
 	align-items: stretch;
+	font-size: 12px;
 	color: var(--color-ink-dim);
+}
+
+.v2-bot-doc-foot {
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	padding: var(--space-2) 0 var(--space-3);
+	border-top: 1px solid var(--color-border);
+	background: var(--color-surface);
+}
+
+.v2-bot-doc-counts {
+	font: 400 11px / 16px var(--v2-font-mono, ui-monospace, monospace);
+	font-variant-numeric: tabular-nums;
+	color: var(--color-ink-dim);
+}
+
+.v2-bot-doc-foot-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
 }
 
 .v2-bot-doc-form .v2-bot-input {
@@ -917,12 +948,4 @@
 .v2-bot-doc-text:focus-visible {
 	outline: 2px solid var(--color-ink-dim);
 	outline-offset: 1px;
-}
-
-.v2-side-mem-foot {
-	display: flex;
-	align-items: center;
-	justify-content: flex-end;
-	gap: var(--space-1);
-	margin-top: 4px;
 }

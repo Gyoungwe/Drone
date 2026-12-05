@@ -1,0 +1,247 @@
+import type { MemoryCreateInput, MemoryEditPatch, MemoryEntryView } from "@drone/shared";
+
+type MemoryLayer = "global" | "project";
+type MemoryClaim = "fact" | "judgment";
+
+export interface UnifiedMemoryInput {
+	readonly global: readonly MemoryEntryView[];
+	readonly project: readonly MemoryEntryView[];
+	readonly projectAvailable: boolean;
+}
+
+export interface ParsedMemorySection {
+	readonly layer: MemoryLayer;
+	readonly refKey: string | null;
+	readonly title: string;
+	readonly claim: MemoryClaim;
+	readonly body: string;
+}
+
+export interface UnifiedMemoryDiff {
+	readonly edits: ReadonlyArray<{ entry: MemoryEntryView; patch: MemoryEditPatch }>;
+	readonly creates: readonly MemoryCreateInput[];
+	readonly deletes: readonly MemoryEntryView[];
+}
+
+export interface UnifiedMemorySyncOps {
+	readonly edit: (entry: MemoryEntryView, patch: MemoryEditPatch) => Promise<void>;
+	readonly create: (input: MemoryCreateInput) => Promise<void>;
+	readonly remove: (entry: MemoryEntryView) => Promise<void>;
+}
+
+export interface UnifiedMemorySyncResult {
+	readonly edited: number;
+	readonly created: number;
+	readonly deleted: number;
+	readonly cancelled: boolean;
+}
+
+const REF_RE = /<!--\s*ref:(global|project):(file|observation):([^>]+?)\s*-->\s*$/u;
+const CLAIM_RE = /\s*\[(fact|judgment)\]\s*$/iu;
+
+export function refKeyOf(entry: MemoryEntryView): string {
+	return entry.ref.kind === "file"
+		? `${entry.layer}:file:${entry.ref.file}`
+		: `${entry.layer}:observation:${entry.ref.id}`;
+}
+
+function formatEntryBlock(entry: MemoryEntryView): string {
+	const claim: MemoryClaim = entry.claim ?? entry.reviewAs ?? "fact";
+	const head = `## ${(entry.title ?? "").trim()} [${claim}] <!-- ref:${refKeyOf(entry)} -->`;
+	const body = (entry.body ?? "").replaceAll("\r\n", "\n").trim();
+	return body ? `${head}\n${body}` : head;
+}
+
+/** 将全局与项目长期记忆合成为一整篇结构化 Markdown 文档（MEMORY.md）。 */
+export function serializeUnifiedMemoryDoc(input: UnifiedMemoryInput): string {
+	const sections: string[] = [];
+	const globalBlocks = input.global.map(formatEntryBlock);
+	sections.push(globalBlocks.length > 0 ? `# 全局记忆\n\n${globalBlocks.join("\n\n")}` : "# 全局记忆");
+
+	if (input.projectAvailable || input.project.length > 0) {
+		const projectBlocks = input.project.map(formatEntryBlock);
+		sections.push(
+			projectBlocks.length > 0 ? `# 本项目记忆\n\n${projectBlocks.join("\n\n")}` : "# 本项目记忆",
+		);
+	}
+	return sections.join("\n\n");
+}
+
+function detectLayerHeading(heading: string): MemoryLayer | null {
+	if (/项目|project/iu.test(heading)) return "project";
+	if (/全局|global/iu.test(heading)) return "global";
+	return null;
+}
+
+function trimBlankLines(lines: readonly string[]): string {
+	let start = 0;
+	let end = lines.length;
+	while (start < end && lines[start]?.trim() === "") start++;
+	while (end > start && lines[end - 1]?.trim() === "") end--;
+	return lines.slice(start, end).join("\n");
+}
+
+function parseEntryHeading(rawHeading: string, currentLayer: MemoryLayer) {
+	let rest = rawHeading.trim();
+	let refKey: string | null = null;
+	let layer = currentLayer;
+
+	const refMatch = REF_RE.exec(rest);
+	if (refMatch) {
+		const refLayer = refMatch[1] as MemoryLayer;
+		const kind = refMatch[2];
+		const id = refMatch[3]?.trim() ?? "";
+		if (id) {
+			refKey = `${refLayer}:${kind}:${id}`;
+			layer = refLayer;
+		}
+		rest = rest.slice(0, refMatch.index).trim();
+	}
+
+	let claim: MemoryClaim = "fact";
+	const claimMatch = CLAIM_RE.exec(rest);
+	if (claimMatch) {
+		claim = claimMatch[1]?.toLowerCase() === "judgment" ? "judgment" : "fact";
+		rest = rest.slice(0, claimMatch.index).trim();
+	}
+
+	return { layer, refKey, title: rest, claim };
+}
+
+/** 将编辑后的整篇 MEMORY.md 文档解析为小节列表。 */
+export function parseUnifiedMemoryDoc(
+	markdown: string,
+	defaultLayer: MemoryLayer = "global",
+): ParsedMemorySection[] {
+	const lines = markdown.replaceAll("\r\n", "\n").split("\n");
+	const sections: ParsedMemorySection[] = [];
+	let currentLayer: MemoryLayer = defaultLayer;
+	let active: {
+		layer: MemoryLayer;
+		refKey: string | null;
+		title: string;
+		claim: MemoryClaim;
+		body: string[];
+	} | null = null;
+
+	const flush = () => {
+		if (!active) return;
+		if (active.title) {
+			sections.push({
+				layer: active.layer,
+				refKey: active.refKey,
+				title: active.title,
+				claim: active.claim,
+				body: trimBlankLines(active.body),
+			});
+		}
+		active = null;
+	};
+
+	for (const line of lines) {
+		const h1 = /^#\s+(.+)$/u.exec(line);
+		if (h1) {
+			const detected = detectLayerHeading(h1[1] ?? "");
+			if (detected) {
+				flush();
+				currentLayer = detected;
+				continue;
+			}
+		}
+		const h2 = /^##\s+(.+)$/u.exec(line);
+		if (h2) {
+			flush();
+			const meta = parseEntryHeading(h2[1] ?? "", currentLayer);
+			active = { ...meta, body: [] };
+			continue;
+		}
+		if (active) active.body.push(line);
+	}
+	flush();
+	return sections;
+}
+
+/** 对比编辑后的 MEMORY.md 与原有条目，算出需要原地修改、新增和删除的操作集合。 */
+export function diffUnifiedMemoryDoc(
+	editedMarkdown: string,
+	originalEntries: readonly MemoryEntryView[],
+	options: { projectAvailable: boolean },
+): UnifiedMemoryDiff {
+	const byKey = new Map<string, MemoryEntryView>();
+	for (const entry of originalEntries) byKey.set(refKeyOf(entry), entry);
+
+	const parsed = parseUnifiedMemoryDoc(editedMarkdown, options.projectAvailable ? "project" : "global");
+	const seen = new Set<string>();
+	const edits: Array<{ entry: MemoryEntryView; patch: MemoryEditPatch }> = [];
+	const creates: MemoryCreateInput[] = [];
+
+	for (const sec of parsed) {
+		const existing = sec.refKey ? byKey.get(sec.refKey) : undefined;
+		if (existing && sec.refKey && !seen.has(sec.refKey)) {
+			seen.add(sec.refKey);
+			const origClaim: MemoryClaim = existing.claim ?? existing.reviewAs ?? "fact";
+			const origBody = (existing.body ?? "").replaceAll("\r\n", "\n").trim();
+			if (sec.title !== (existing.title ?? "").trim() || sec.body !== origBody || sec.claim !== origClaim) {
+				edits.push({
+					entry: existing,
+					patch: { title: sec.title, body: sec.body, claim: sec.claim },
+				});
+			}
+		} else {
+			const layer: MemoryLayer = sec.layer === "project" && !options.projectAvailable ? "global" : sec.layer;
+			creates.push({
+				layer,
+				kind: "file",
+				type: "project",
+				title: sec.title,
+				body: sec.body,
+				claim: sec.claim,
+			});
+		}
+	}
+
+	const deletes = originalEntries.filter((entry) => !seen.has(refKeyOf(entry)));
+	return { edits, creates, deletes };
+}
+
+/** 无损双向同步：把整篇 MEMORY.md 的增删改写回底层条目存储，保持底层格式不变。 */
+export async function syncUnifiedMemoryDoc(
+	editedMarkdown: string,
+	originalEntries: readonly MemoryEntryView[],
+	ops: UnifiedMemorySyncOps,
+	options: {
+		projectAvailable: boolean;
+		confirmDelete?: (entries: readonly MemoryEntryView[]) => Promise<boolean>;
+	},
+): Promise<UnifiedMemorySyncResult> {
+	const diff = diffUnifiedMemoryDoc(editedMarkdown, originalEntries, {
+		projectAvailable: options.projectAvailable,
+	});
+	if (diff.deletes.length > 0 && options.confirmDelete) {
+		const ok = await options.confirmDelete(diff.deletes);
+		if (!ok) return { edited: 0, created: 0, deleted: 0, cancelled: true };
+	}
+	for (const item of diff.edits) await ops.edit(item.entry, item.patch);
+	for (const item of diff.creates) await ops.create(item);
+	for (const item of diff.deletes) await ops.remove(item);
+	return {
+		edited: diff.edits.length,
+		created: diff.creates.length,
+		deleted: diff.deletes.length,
+		cancelled: false,
+	};
+}
+
+/** 提取中栏 MEMORY.md 卡片的前两行摘要。 */
+export function unifiedMemorySummary(entries: readonly MemoryEntryView[]): string {
+	return entries
+		.slice(0, 2)
+		.map((entry) => {
+			const firstBody = (entry.body ?? "")
+				.split("\n")
+				.map((line) => line.trim())
+				.find((line) => line && !line.startsWith("#"));
+			return firstBody ? `${entry.title}：${firstBody}` : entry.title;
+		})
+		.join(" · ");
+}

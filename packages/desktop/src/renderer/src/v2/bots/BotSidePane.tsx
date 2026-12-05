@@ -4,8 +4,8 @@ import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { formatClock } from "../../lib/format";
 import { type BotRow, useBotsStore } from "../../stores/bots";
-import { type BotDocTarget, MemoryDoc, SoulDoc } from "./BotSideDocPane";
-import { BotSideMemorySection, memoryEntryKey, useBotMemory } from "./BotSideMemorySection";
+import { type BotDocTarget, SoulDoc, UnifiedMemoryDoc } from "./BotSideDocPane";
+import { type BotMemory, BotSideMemorySection, docCounts } from "./BotSideMemorySection";
 
 /** 右栏要用到的 soul.md：正文、是否只读与保存（内置 Bot 保存时自动先复制成用户版）。 */
 export interface BotSoulDoc {
@@ -78,6 +78,7 @@ export function BotSidePane({
 	row,
 	cwd,
 	soul,
+	memory,
 	docTarget,
 	onDocTarget,
 	memoryFocus,
@@ -85,6 +86,7 @@ export function BotSidePane({
 	row: BotRow;
 	cwd: string | null;
 	soul: BotSoulDoc | null;
+	memory: BotMemory;
 	docTarget: BotDocTarget | null;
 	onDocTarget: (next: BotDocTarget | null) => void;
 	memoryFocus: number;
@@ -92,7 +94,6 @@ export function BotSidePane({
 	const t = useT();
 	const runs = useBotRuns(row);
 	const waits = useBotWaits(row.bot.id);
-	const memory = useBotMemory(cwd);
 	if (docTarget?.kind === "soul" && soul)
 		return (
 			<SoulDoc
@@ -102,15 +103,8 @@ export function BotSidePane({
 				onBack={() => onDocTarget(null)}
 			/>
 		);
-	if (docTarget && docTarget.kind !== "soul")
-		return (
-			<MemoryDoc
-				key={docTarget.kind === "memory" ? memoryEntryKey(docTarget.entry) : "create"}
-				target={docTarget}
-				memory={memory}
-				onTarget={onDocTarget}
-			/>
-		);
+	if (docTarget?.kind === "memory-doc")
+		return <UnifiedMemoryDoc memory={memory} onBack={() => onDocTarget(null)} />;
 
 	return (
 		<div className="v2-side-pane" data-testid="v2-bot-side-pane">
@@ -118,17 +112,28 @@ export function BotSidePane({
 				<div className="v2-side-head">
 					<span>{t("bots.v2.side.soulOpen")}</span>
 				</div>
-				<button type="button" className="v2-side-link" onClick={() => onDocTarget({ kind: "soul" })}>
-					soul.md
-				</button>
+				<div className="v2-side-row-top">
+					<button
+						type="button"
+						className="v2-side-link v2-bot-soul-link"
+						title={t("bots.v2.soulLinkTitle")}
+						onClick={() => onDocTarget({ kind: "soul" })}
+					>
+						soul.md
+					</button>
+					{soul && (
+						<span className="v2-side-time tabular-nums">
+							{t("bots.v2.soulCount", docCounts(soul.prompt))}
+						</span>
+					)}
+				</div>
 			</section>
 
 			<BotSideMemorySection
 				cwd={cwd}
 				memory={memory}
 				focusSignal={memoryFocus}
-				onOpen={(entry) => onDocTarget({ kind: "memory", entry })}
-				onCreate={() => onDocTarget({ kind: "memory-create", projectAvailable: memory.projectAvailable })}
+				onOpen={() => onDocTarget({ kind: "memory-doc" })}
 			/>
 
 			<section className="v2-side-section" data-testid="v2-bot-side-runs">

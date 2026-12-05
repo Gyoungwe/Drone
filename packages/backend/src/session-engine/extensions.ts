@@ -41,6 +41,7 @@ import type { ContextInjections } from "../session/context-injections";
 import type { SessionTraces } from "../session/traces";
 import { bindToolManifestEvents } from "../tools/manifest";
 import { createAntigravityAcpExtensionFactory } from "./antigravity-acp";
+import { loadDurableMemoryBlock } from "./harness/durable-memory-block";
 import { makeMemoryExtension, SUMMARY_SYSTEM_PROMPT } from "./harness/memory";
 import { summaryModel } from "./summary-model";
 
@@ -201,11 +202,37 @@ export function buildSessionExtensionFactories(
 	if (permission) factories.push(permission.gate);
 	if (harness.recall && deps.memory) {
 		const preferencesLoaded = deps.getSummaryModel?.();
+		const piCore = deps.extensionHarness?.piCore;
+		const mainLayers = deps.bots
+			? async (): Promise<readonly ("project" | "global")[]> => {
+					try {
+						const roster = await deps.bots?.readRoster({
+							cwd,
+							projectTrusted: deps.projectTrusted?.(cwd) ?? true,
+						});
+						const main = roster?.find((entry) => entry.id === "main");
+						if (!main?.memoryAccess) return ["project", "global"];
+						const allowed: Array<"project" | "global"> = [];
+						if (main.memoryAccess.project !== "off") allowed.push("project");
+						if (main.memoryAccess.global !== "off") allowed.push("global");
+						return allowed;
+					} catch {
+						return ["project", "global"];
+					}
+				}
+			: undefined;
 		factories.push(
 			makeMemoryExtension({
 				store: deps.memory,
 				projectId: canonicalProjectId(cwd),
 				injections: deps.contextInjections,
+				...(mainLayers ? { layers: mainLayers } : {}),
+				...(piCore
+					? {
+							durableMemory: (allowedLayers) =>
+								loadDurableMemoryBlock({ piCore, cwd, allowedLayers, botId: "main" }),
+						}
+					: {}),
 				summarize: async (transcript, model) => {
 					if (!model) return "";
 					await preferencesLoaded;
@@ -217,8 +244,9 @@ export function buildSessionExtensionFactories(
 							systemPrompt: SUMMARY_SYSTEM_PROMPT,
 							messages: [{ role: "user", content: transcript, timestamp: Date.now() }],
 						},
-						{ maxTokens: 500, maxRetries: 0 },
+						{ maxTokens: 500, maxRetries: 1 },
 					);
+					if (response.stopReason === "error" || response.stopReason === "aborted") return "";
 					return (response.content as Array<{ type: string; text?: string }>)
 						.filter((part) => part.type === "text")
 						.map((part) => part.text ?? "")

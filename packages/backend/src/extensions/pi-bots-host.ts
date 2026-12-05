@@ -260,42 +260,47 @@ function attachHandoffSigning(bus: EventBus, bots: BotHostRuntime): (() => void)
 	];
 }
 
+const strList = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+
+function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
+	const runContext = (raw.runContext ?? {}) as {
+		depth?: unknown;
+		parentHasUser?: unknown;
+		background?: unknown;
+		bot?: { name?: unknown; memoryAccess?: { project?: unknown; global?: unknown } };
+	};
+	const botId = typeof raw.botId === "string" ? raw.botId : "bot";
+	const depth =
+		typeof runContext.depth === "number" && Number.isInteger(runContext.depth) && runContext.depth >= 1
+			? runContext.depth
+			: 2;
+	const isBackground = raw.background === true || runContext.background === true;
+	return {
+		botId,
+		botName: typeof runContext.bot?.name === "string" ? runContext.bot.name : botId,
+		cwd: typeof raw.cwd === "string" ? raw.cwd : deps.cwd,
+		tools: strList(raw.tools),
+		extensions: strList(raw.extensions),
+		skills: strList(raw.skills),
+		promptSegments: strList(raw.promptSegments),
+		model: typeof raw.model === "string" ? raw.model : undefined,
+		memoryAccess: runContext.bot?.memoryAccess,
+		parentSessionId: typeof raw.parentSessionId === "string" ? raw.parentSessionId : undefined,
+		depth,
+		parentHasUser: runContext.parentHasUser === true && !isBackground && Boolean(deps.gate),
+		permission: (raw.permission === "full" ? "full" : "ask") as "ask" | "full",
+	};
+}
+
 function attachSessionSpawn(bus: EventBus, deps: PiBotsHostDeps): () => void {
 	return bus.on(PI_BOTS_EVENTS.sessionSpawn, (raw) => {
 		if (!isV1(raw) || typeof raw.reply !== "function") return;
-		const runContext = (raw.runContext ?? {}) as {
-			depth?: unknown;
-			parentHasUser?: unknown;
-			background?: unknown;
-			bot?: { name?: unknown };
-		};
-		const botId = typeof raw.botId === "string" ? raw.botId : "bot";
-		const botName = typeof runContext.bot?.name === "string" ? runContext.bot.name : botId;
-		const cwd = typeof raw.cwd === "string" ? raw.cwd : deps.cwd;
-		const tools = Array.isArray(raw.tools) ? raw.tools.filter((t): t is string => typeof t === "string") : [];
-		const extensions = Array.isArray(raw.extensions)
-			? raw.extensions.filter((e): e is string => typeof e === "string")
-			: [];
-		const skills = Array.isArray(raw.skills)
-			? raw.skills.filter((s): s is string => typeof s === "string")
-			: [];
-		const promptSegments = Array.isArray(raw.promptSegments)
-			? raw.promptSegments.filter((p): p is string => typeof p === "string")
-			: [];
-		const model = typeof raw.model === "string" ? raw.model : undefined;
-		const parentSessionId = typeof raw.parentSessionId === "string" ? raw.parentSessionId : undefined;
-		const depth =
-			typeof runContext.depth === "number" && Number.isInteger(runContext.depth) && runContext.depth >= 1
-				? runContext.depth
-				: 2;
-		const isBackground = raw.background === true || runContext.background === true;
-		const parentHasUser = runContext.parentHasUser === true && !isBackground && Boolean(deps.gate);
-		const permission = raw.permission === "full" ? "full" : "ask";
-
+		const req = parseSessionSpawnReq(raw, deps);
 		raw.reply(
 			spawnBotChildSession(
 				{
 					eventBus: bus,
+					bots: deps.bots,
 					extensionHarness: deps.extensionHarness,
 					getModelRuntime: deps.getModelRuntime,
 					getSubagentModel: deps.getSubagentModel,
@@ -307,24 +312,11 @@ function attachSessionSpawn(bus: EventBus, deps: PiBotsHostDeps): () => void {
 					projectTrusted: deps.projectTrusted(),
 					agentDir: deps.bots.agentDir(),
 				},
-				{
-					botId,
-					botName,
-					cwd,
-					tools,
-					extensions,
-					skills,
-					model,
-					promptSegments,
-					parentSessionId,
-					depth,
-					parentHasUser,
-					permission,
-				},
+				req,
 			)
 				.then((session) => ({ session }))
 				.catch((error: unknown) => {
-					log.error("pi-bots session spawn failed", { botId, error: String(error) });
+					log.error("pi-bots session spawn failed", { botId: req.botId, error: String(error) });
 					throw error;
 				}),
 		);

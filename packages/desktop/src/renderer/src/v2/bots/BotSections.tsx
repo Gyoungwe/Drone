@@ -6,6 +6,7 @@ import { useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
 import { GroupLabel, Rows, Segmented, Select, SettingRow } from "../settings/parts";
+import { type BotMemory, BotMemoryDocCard, docCounts } from "./BotSideMemorySection";
 import type { BotPatch } from "./bot-actions";
 
 type T = ReturnType<typeof useT>;
@@ -135,7 +136,7 @@ export function SoulSection({
 					</button>
 					<span className="v2-bot-soul-path tabular-nums" title={detail.path ?? undefined}>
 						{shortPath ? `${shortPath} · ` : ""}
-						{t("bots.v2.soulCount", { lines: detail.prompt.split("\n").length, chars: detail.prompt.length })}
+						{t("bots.v2.soulCount", docCounts(detail.prompt))}
 					</span>
 					{summary && <p className="v2-bot-soul-summary">{summary}</p>}
 				</div>
@@ -169,19 +170,28 @@ function memoryOptions(t: T) {
 
 export function MemorySection({
 	detail,
+	cwd,
 	readOnly,
 	save,
-	onManage,
+	memory,
+	onOpenMemoryDoc,
 }: {
 	detail: BotDetail;
+	cwd: string | null;
 	readOnly: boolean;
 	save: Save;
-	onManage: () => void;
+	memory: BotMemory;
+	onOpenMemoryDoc: () => void;
 }) {
 	const t = useT();
 	const access = detail.memoryAccess;
 	const set = (layer: "global" | "project") => (mode: BotMemoryMode) =>
 		!readOnly && save({ memoryAccess: { ...access, [layer]: mode } });
+	const opts = memoryOptions(t);
+	const layers = [
+		{ value: "project" as const, label: t("bots.v2.layerProject") },
+		{ value: "global" as const, label: t("bots.v2.layerGlobal") },
+	];
 	return (
 		<>
 			<GroupLabel>{t("bots.v2.groupMemory")}</GroupLabel>
@@ -193,7 +203,7 @@ export function MemorySection({
 						<Segmented
 							label={t("bots.v2.memGlobal")}
 							value={access.global}
-							options={memoryOptions(t)}
+							options={opts}
 							onChange={set("global")}
 						/>
 					}
@@ -205,7 +215,7 @@ export function MemorySection({
 						<Segmented
 							label={t("bots.v2.memProject")}
 							value={access.project}
-							options={memoryOptions(t)}
+							options={opts}
 							onChange={set("project")}
 						/>
 					}
@@ -217,18 +227,13 @@ export function MemorySection({
 						<Segmented
 							label={t("bots.v2.memLayer")}
 							value={detail.memory ?? "project"}
-							options={[
-								{ value: "project", label: t("bots.v2.layerProject") },
-								{ value: "global", label: t("bots.v2.layerGlobal") },
-							]}
-							onChange={(memory) => !readOnly && save({ memory })}
+							options={layers}
+							onChange={(m) => !readOnly && save({ memory: m })}
 						/>
 					}
 				/>
 			</Rows>
-			<button type="button" className="v2-bot-link v2-bot-mem-link" onClick={onManage}>
-				{t("bots.v2.memoryManageLink")}
-			</button>
+			<BotMemoryDocCard cwd={cwd} memory={memory} onOpen={onOpenMemoryDoc} />
 		</>
 	);
 }

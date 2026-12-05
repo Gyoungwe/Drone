@@ -11,8 +11,11 @@ import {
 	turnTranscript,
 } from "./memory";
 
-let store: MemoryStore;
-afterEach(() => store?.close());
+let store: MemoryStore | undefined;
+afterEach(() => {
+	store?.close();
+	store = undefined;
+});
 
 type Tool = {
 	name: string;
@@ -35,7 +38,7 @@ function session(
 	};
 	(
 		makeMemoryExtension({
-			store,
+			store: store as MemoryStore,
 			projectId: "p1",
 			...(summarize ? { summarize } : {}),
 			...(related ? { relatedKnowledge: related } : {}),
@@ -268,13 +271,86 @@ describe("memory extension", () => {
 		expect(seen).toHaveLength(2);
 	});
 
-	it("summary failure never throws", async () => {
+	it("summary failure never throws and skips turns without a normal assistant reply", async () => {
 		store = new MemoryStore(":memory:");
-		const s = session("s1", true, async () => {
+		const called: string[] = [];
+		const s = session("s1", true, async (t) => {
+			called.push(t);
 			throw new Error("boom");
 		});
 		expect(() => s.end([{ role: "user", content: "hi" }])).not.toThrow();
+		expect(() =>
+			s.end([
+				{ role: "user", content: "hi" },
+				{ role: "assistant", stopReason: "error", content: [{ type: "text", text: "API 500" }] },
+			]),
+		).not.toThrow();
+		expect(() =>
+			s.end([
+				{ role: "user", content: "hi" },
+				{ role: "assistant", stopReason: "aborted", content: [{ type: "text", text: "中断" }] },
+			]),
+		).not.toThrow();
 		await new Promise((r) => setTimeout(r, 0));
-		expect(turnTranscript([{ role: "user", content: "hi" }])).toBe("用户：hi");
+		expect(called).toEqual([]);
+		expect(turnTranscript([{ role: "user", content: "hi" }])).toBe("");
+		expect(
+			turnTranscript([
+				{ role: "user", content: "hi" },
+				{ role: "assistant", stopReason: "error", content: "failed" },
+			]),
+		).toBe("");
+		expect(
+			turnTranscript([
+				{ role: "user", content: "hi" },
+				{ role: "assistant", content: "收到" },
+			]),
+		).toBe("用户：hi\n助手：收到");
+		expect(() =>
+			s.end([
+				{ role: "user", content: "hi" },
+				{ role: "assistant", content: "收到" },
+			]),
+		).not.toThrow();
+		await new Promise((r) => setTimeout(r, 0));
+		expect(called).toEqual(["用户：hi\n助手：收到"]);
+	});
+
+	it("injects full durable memory block alongside recalled observations in one section", async () => {
+		store = new MemoryStore(":memory:");
+		session("s1").tool({ toolCallId: "c1", toolName: "write", input: { path: "plot.R" } });
+		const injections = new ContextInjections();
+		const handlers: Record<string, (event: unknown, ctx: unknown) => unknown> = {};
+		const pi = {
+			on: (name: string, fn: (event: unknown, ctx: unknown) => unknown) => (handlers[name] = fn),
+			registerTool: () => undefined,
+		};
+		(
+			makeMemoryExtension({
+				store,
+				projectId: "p1",
+				injections,
+				durableMemory: async (allowed) => ({
+					text: `# 长期记忆（已完整加载，直接使用，无需再逐条调用工具读取）\n## 全局记忆\n- **绘图口径** [fact]：使用 Arial 字体（${allowed.join(",")}）`,
+					count: 1,
+				}),
+			}) as { factory: (pi: never) => void }
+		).factory(pi as never);
+		const ctx = {
+			sessionManager: { getSessionId: () => "s2" },
+			isProjectTrusted: () => true,
+			model: { id: "m" },
+		};
+		const sections: Record<string, string> = {};
+		await handlers.before_agent_start?.(
+			{ messageType: "user", prompt: "画图", systemPrompt: "base", systemPromptOptions: { sections } },
+			ctx,
+		);
+		const out = sections[MEMORY_PROMPT_SECTION] ?? "";
+		expect(out).toContain("# 长期记忆（已完整加载，直接使用，无需再逐条调用工具读取）");
+		expect(out).toContain("绘图口径");
+		expect(out).toContain("修改 plot.R");
+		expect(injections.memoryBlock(ctx.sessionManager)).toBe(out);
+		expect(store.status("p1").lastLoaded).toBe(2);
 	});
 });
