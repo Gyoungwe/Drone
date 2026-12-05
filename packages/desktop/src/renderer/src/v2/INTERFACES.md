@@ -123,7 +123,7 @@
 - 出版物排版（`conversation/conversation-prose.css`）：H2 下划线、学术三线表（数字列右对齐等宽）、代码块常驻语言标题与复制按钮（`ChatCodeBlock`）、引用块左侧竖线。
 - 交付产物 `<DeliverablesSection files sessionId confirmTrash? defaultLayout? />`：支持「卡片 / 清单」切换，提供预览、系统打开与全部打开。
 - 底部状态行 `<V2TurnFooter timing? usage? running replyText? onOpenContext />`：左侧上下文用量按钮（点击打开右栏「文件与上下文」）与「复制正文」，右侧等宽耗时 · 缓存命中 · 费用。
-- 右侧栏（挂载在 `WorkbenchShell` 的 `side` / `sideHeader`）：`<SidePaneTabs tab onTab />` + `<SidePaneContent tab ... />` 双页签——「执行轨迹」（步骤进度、已静默过滤的系统事件、本轮交付产物）与「文件与上下文」（工作目录 `FoldersTree` + `<ContextView />`）；点链接时附带「预览」页签（`ResourceSidebar`）。
+- 右侧栏（挂载在 `WorkbenchShell` 的 `side` / `sideHeader`）：`<SidePaneContent ... />` 无标题单栏（T804a，见下文「本批共用积木」的 `SyncPanel`）；点链接时切为预览（`ResourceSidebar` + `PreviewPaneHeader`）。
 - 上下文 `<ContextView />`：`memory` 与其余分项同层显示在 `v2-ctx-list` 中，通过独立语义色 `.tone-memory`（`--color-accent`）与提示词/工具/对话区分（同时作用于行色块与顶部进度条分段），均支持按需取原文与未受信任脱敏提示。
   数据 `useContextBreakdown(sessionId)`（`hooks/use-context-usage.ts`，与 `useContextUsage` 共用 `CONTEXT_REFRESH_EVENTS` 七种事件刷新，不轮询）→ 宿主 `getContextBreakdown(sessionId): ContextBreakdown`；原文 `getContextSegment(sessionId, segmentId): ContextSegmentText`（已按 `redactRecall` 脱敏；单段文字最多 50,000 字符、图片总数据最多 2,000,000 字符且最多 8 张，`truncated` 表示有省略；`withheld` = 不受信任项目的记忆）。类型在 `@drone/shared` 的 `host-api/context-breakdown.ts`。
   类别 13 个：系统提示词 / 说明文件 / 记忆注入 / 技能 / 内置工具 / 扩展工具 / MCP 工具 / 用户消息（含上传的图片张数）/ 助手回复与思考 / 工具调用与输出 / 压缩摘要 / 自动压缩预留 / 空闲。三组色走语义 Token 混色：提示词类 = `--color-ink` 深浅，工具声明 = `--color-stream-mid`，对话 = `--color-stream-head`，预留斜纹、空闲留白。纯逻辑 `context-model.ts`（`formatTokens / segmentLabel`），样例 `fixtures/context-breakdown.ts`。文案 `message.v2.panel.ctx.*`（`i18n/sections/context-view.{zh,en}.ts`）。
@@ -242,7 +242,7 @@
 - 挂载：侧栏一级入口「项目空间」（`WorkbenchNav`，在「新任务」之后、Bot 之前，`ProjectsIcon`）与项目右键「打开项目空间」→ `resolveV2Route("projects") → { kind: "projects" }`。侧栏原有项目 / 会话树不变。
 - 模板：Bot 页「左栏 + 详情」（`v2-bot-view / v2-bot-rail / v2-bot-item / v2-bot-main / v2-bot-btn / v2-bot-chips / v2-bot-input / v2-bot-form`）；设置页原语 `GroupLabel / Rows / SettingRow / Select / StatusChip`；新建用 `EditorialModal`，归档与保存 AGENTS.md 用 `askConfirm`，结果走 `pushToast`，常用 Bot 用 `BotAvatar`。样式 `projects.css`（抬头 / 摘要 / 页签）+ `project-sections.css`（分节 / 行 / 空状态），全走语义 Token。
 - 部件：`ProjectRail({ rail, selectedCwd, root, total, onSelect, onCreate })`（进行中的课题 / 常驻空间 / 已归档 + 底部工作区目录与总会话数）；右栏 `ProjectHub` = 抬头（名称、阶段、简介、路径、默认算力、「在此项目新建会话」）→ 4 项细线摘要 → 子页签
-  `ProjectOverviewTab`（会话筛选 全部 / 进行·待回复 / 其余 + 搜索 `deriveSessions` + 折叠，行菜单 = 侧栏会话菜单；`ProjectDeliveries`）、`ProjectKnowledgeTab`（资料待接 + 项目记忆）、`ProjectConfigTab`（简介 / 阶段、默认主机、访达、信任、常用 Bot、`ProjectAgentsFile`、归档）；`CreateProjectModal({ hosts, busy, onClose, onCreate })`。
+  `ProjectOverviewTab`（只放课题研究会话：筛选 全部 / 进行·待回复 / 其余 + 搜索 `deriveSessions` + 折叠，行菜单 = 侧栏会话菜单；T804c 起中栏不再渲染 `ProjectDeliveries`，交付产物统一收敛在右侧辅助栏 `ProjectSidePane`「近期交付」）、`ProjectKnowledgeTab`（资料待接 + 项目记忆）、`ProjectConfigTab`（简介 / 阶段、默认主机、访达、信任、常用 Bot、`ProjectAgentsFile`、归档）；`CreateProjectModal({ hosts, busy, onClose, onCreate })`。
 - 数据（`use-projects-view.ts`）：`useProjectsView()` = 侧栏同一份分组（`useSidebarSessionsData` → `arrangeProjectGroups`）+ 常驻日常空间 + 归档分组 + 选中项；`useProjectsLoad`（另读 `listAllSessions`，失败显示原因与重试）；
   `useProjectMemory(cwd)`（`memoryEntries`）、`useProjectDeliveries(ids)`（只汇总已加载会话的 `deliver_files`）、`useProjectBots(cwd)`（`useBotsStore.load`）；主机 `useComputeStore(selectHosts)`。
   `use-project-files.ts`：`useProjectTrustState(cwd)`（只读 `getProjectTrust`）、`useAgentsFile(cwd, trusted) → { state, replace }`（后端 `readProjectAgents`；状态 loading / untrusted / missing / tooLarge / error / ok）。
@@ -256,8 +256,17 @@
 
 - 挂载：侧栏一级入口「文献阅读」（`WorkbenchNav`，在「项目空间」之后、Bot 之前，`BookOpenLinearIcon`）→ `resolveV2Route("literature") → { kind: "literature" }`；对话右栏 `ResourceSidebar` 预览本地 `.pdf`/`.md` 时提供「精读」按钮调用 `useUiStore.getState().openLiteratureReader({ path, title, page, cwd })` 一键跳转。
 - 独立翻译模型：`useTranslationModelStore`（`literature/translation-model-store.ts`）统一封装 `getPi().getTranslationModel / setTranslationModel`（读写 `<agentDir>/settings.json` 下 `"drone".translationModel`），供 `settings/ProvidersTab` 第 4 行「文献翻译模型」与阅读器顶栏 `<TranslationModelChip />` 共用，双处实时同步；未配置时后端按 `translationModel → summaryModel → primaryModel` 三级回退。
-- 共享精读与划词翻译核：100% 复用 `knowledge/{use-pdf-reader,use-reader-highlights,PdfNoteReader,ReaderHighlightBar}` 与新增 `literature/{use-inline-translation,TranslationPopover}`（64 条 LRU 缓存、`AbortController` 取消过期请求、`Escape` 关闭、2px `StreamBar`、术语双语芯片、钉入右栏译注、存为项目记忆），同时赋能「文献阅读」与「知识与记忆」阅读器。
-- 外壳与伴读栏：`WorkbenchShell`（`defaultSideOpen`）+ `<LiteratureSidePane />`（译注与摘录按页码排序、点击跳页 + 伴读动作一键派发 `literature` Bot）。样式 `literature/literature.css`（`v2-lit-*`），文案 `literature.*`（`i18n/sections/literature-v2.*.ts`）。
+- 共享精读与划词翻译核：100% 复用 `knowledge/{use-pdf-reader,use-reader-highlights,PdfNoteReader,ReaderHighlightBar}` 与新增 `literature/{use-inline-translation,TranslationPopover}`（64 条 LRU 缓存、`AbortController` 取消过期请求、`Escape` 关闭、2px `StreamBar`、术语双语芯片、存为项目记忆）；T804b 起译文经 `upsertAutoNote`（`use-literature-actions.ts`）按原文自动去重写入并展开右栏「译注与摘录」，不再手动「钉入右栏」，同时赋能「文献阅读」与「知识与记忆」阅读器。
+- 外壳与伴读栏：`WorkbenchShell`（`defaultSideOpen`）+ `<LiteratureSidePane />`（译注与摘录按页码排序、点击跳页 + 伴读动作一键派发 `literature` Bot）。
+- 内联「问蜻蜓」（T804b）：`startBotSession("literature", scopedCwd, { navigate: false, activateInMainChat: false })` 建会话但不跳离阅读页，对话在本页右栏 `<LiteratureDragonflyPane />`（`literature-dragonfly.css`）内联进行；独立文献（无项目）的 `scopedCwd` 归属 `~/.drone/daily`。样式 `literature/literature.css`（`v2-lit-*`），文案 `literature.*`（`i18n/sections/literature-v2.*.ts`）。
+
+## 本批共用积木（T804a / T804c）
+
+- 边栏拖拽调宽 `useHorizontalResize(opts)`（`v2/sidebar-prefs.ts`）：Pointer Capture 拖动 + 双击重置 + 方向键微调，宽度持久化为本机偏好；`WorkbenchShell` 右栏（`260px–min(720px,58vw)`）与 `WorkbenchNav` 左栏（`196px–360px`）共用，新边栏直接复用。
+- 会话右栏 `SyncPanel`（无标题单栏，已移除「执行轨迹」页签）：依次「当前任务」`TodoChecklist`（实时 `todo`，`stores/transcript.ts` 派生；有链式派发时下接 `ChainTrajectorySection`）→ 交付产物 / 工作目录 `FoldersTree` → `<ContextView />`。
+- 预览头 `<PreviewPaneHeader target onBack />`（`conversation/SidePane.tsx`）：`← 返回` + 单行省略产物名；切会话自动 `clearResourcePreview()`。
+- Bot 右栏记忆直编 `BotSideMemorySection`（`v2/bots/BotSideMemorySection.tsx`）：复用 `MemoryEditor` 与 `memoryCreate / memoryEdit / memoryDelete`，行内「编辑 / 删除」+ 顶栏「新建 / 全部管理」。
+- 日程结构化事件卡 `WaitEventCard` + `RescheduleWaitModal`（`v2/schedule/`，样式 `wait-card.css`）：提炼单行标题、长指令折叠后用 `<MarkdownRender />` 渲染；动作 `triggerWaitNowSchedule / rescheduleWaitSchedule / cancelWaitSchedule`（`schedule-actions.ts`，宿主 `triggerWaitNow / updateWait / cancelWait`；改时间走 `EditorialModal`，取消先 `askConfirm`）。
 
 ## Bot B2–B4 渲染端切流（T783b）
 
@@ -266,7 +275,7 @@
   - 芯片菜单：`buildBotChoiceMenu(selectedBotId, bots, t, onPick, onManage)`（复用 `ContextMenu` 菜单模板），挂在 `ComposerChips` 的 `BotPickerChip`；`BotSettingsView` 详情头新增「发起独立会话」按钮；非 `main` 会话在 `ConversationBlock` 顶栏、`SidebarProjects` 侧栏会话行与 `AssistantMessage` 助手头展示对应 `BotAvatar` 与名称。
   - `@bot` 切流：`use-composer-controller.ts` 直接从 `useBotsStore` 读已启用非主 bot；`use-composer-send.ts` 改发 `/bot ask <id> <task>` 进当前会话，不再走已退役的旧面板 `dispatchSubagents` 通道。
 - **链式轨迹与 `handoff_report.steps`（`conversation/chain-trajectory.ts`、`conversation/ChainTrajectorySection.tsx`、`conversation/SyncPanel.tsx`、`components/bots/HandoffReport.tsx`）**：
-  - 纯函数 `extractChainNodes(steps)` / `extractChainNodesFromRuns(runs, existing)` / `orderChainNodes(nodes)` 解析 `subagent` `details`（`runId` / `parentRunId` / `from` / `to` / `round` / `verdict` / `status` / `handoffId`）；`SyncPanel` 执行轨迹页签内按父子缩进展示，点击「查看交接结论」复用 `EditorialModal` + `HandoffCard`。
+  - 纯函数 `extractChainNodes(steps)` / `extractChainNodesFromRuns(runs, existing)` / `orderChainNodes(nodes)` 解析 `subagent` `details`（`runId` / `parentRunId` / `from` / `to` / `round` / `verdict` / `status` / `handoffId`）；`SyncPanel`「当前任务」下按父子缩进展示，点击「查看交接结论」复用 `EditorialModal` + `HandoffCard`。
   - `HandoffReportBlock` 渲染结构化 `report.steps`（`#n`、`done`/`skipped`/`blocked` 徽标与 `note`），并在 `stepsSummary.incomplete` 时显示缺失步骤警示条。
 - **研究事项与「等你定」（`stores/items.ts`、`blocks/ItemsPanel.tsx`、`blocks/HomeBlock.tsx`）**：
   - `useItemsStore { items, waits, needsYouCount, loading, loaded, answeringId, load, answer, subscribe }` + 纯分组 `groupItems` / `armedWaitsByItem`（对接 `window.pi.{listItems,listWaits,answerItem,onItemsChanged}`）。
