@@ -2,10 +2,10 @@
 // src/main/bundled-bots.test.ts` (packages/desktop). Do not edit by hand; the same test fails when stale.
 /** 随包 bot 定义清单（文件名 → 换行统一为 LF 后的 sha256），编进主进程代码（asar）。 */
 export const BUNDLED_BOT_DIGESTS: Readonly<Record<string, string>> = {
-	"analysis.md": "f75b7728e75fac4ce1c1f1c2b164353a40470fd14a3c41aaa4403e8f1eaf2286",
-	"knowledge.md": "7d39a5587f29a94817c5c43b0b0e2471c0ebd34d408b3569b03d791c927d2659",
-	"literature.md": "81d26510b9f6204dcf339b634b94d0d45666f294b1cfe4f8faf7a7772f8f4de0",
-	"main.md": "7e4916b16c65b3e5d9bd59fb394b367118b26ed9623edf442f52056362cfc73f",
+	"analysis.md": "d83ba08dc698e8d5a89e9e02c2321fd6f11f615192a46987f75a8b0be20ef33c",
+	"knowledge.md": "2bc403f8345167b85c0903b9488acf787b9d7cc71940cce9d706393376c26e1d",
+	"literature.md": "ae53420107845273c3b85c7829c81cd9a82b0a3c0ba0deab9b0ca9cd211b6cc2",
+	"main.md": "92118c3882639e1cd1813ff4f4465d12d395697efa7cd06c370a5bae1762d216",
 	"playbooks/differential-expression/SKILL.md":
 		"dfeb1d0db341af564e53e12356bbce1ee987690a898941bbd0769696289167d1",
 	"playbooks/knowledge-explainer/SKILL.md":
@@ -25,5 +25,5 @@ export const BUNDLED_BOT_DIGESTS: Readonly<Record<string, string>> = {
 	"playbooks/main-delegate/SKILL.md": "98b8efa48b1a84539844efdfc7f18cebfa81f6e6d1650c8a27393688c8cc5ad1",
 	"playbooks/main-deliver/SKILL.md": "c5ccda21ec0d5158c843cea777f6d90b9fdf6fe019c47acb7127e78f583e28b2",
 	"playbooks/result-review/SKILL.md": "70bb5da39c0ec28475d060fecfcf13bfae066479f6424745f7ed17ca78660242",
-	"review.md": "d1f3a8182392075260e535417c24f1ace84b82819a69ee0baa3197300d1d098a",
+	"review.md": "f261317d8cdcc064997db8d5f9a13f2263ba56e0b6474c2ef0ecdb7bbc0d4770",
 };

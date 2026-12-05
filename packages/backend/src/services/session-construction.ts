@@ -39,6 +39,13 @@ import type { StorageRegistry } from "../storage/registry";
 import { globalToolManifest, ToolManifest } from "../tools/manifest";
 import { isSubagentSessionPath } from "../tools/subagent/runner";
 import type { ApprovalService } from "./approvals";
+import {
+	applyMainBotInitialTools,
+	demoteMainSessionToolsOverride,
+	MAIN_SESSION_DEFAULT_TOOL_MODIFIERS,
+	MAIN_SESSION_RETIRED_TOOLS,
+	mainSessionCoreExtensions,
+} from "./session-codemode-and-tools";
 import { capturedPackageVersions, type SessionPackageVersions } from "./session-package-versions";
 import type { SessionPermissionService } from "./session-permissions";
 
@@ -93,6 +100,9 @@ export class SessionConstructionService {
 					.catch((error: unknown) =>
 						log.warn("initialBotId switch failed", session.sessionId, { initialBotId, error: String(error) }),
 					);
+			} else if (!this.host.options.tools) {
+				const extDeps = this.host.sessionExtensionDependencies();
+				await applyMainBotInitialTools(session, cwd, extDeps.bots, extDeps.projectTrusted?.(cwd) ?? true);
 			}
 			log.info("session created", session.sessionId, { cwd, ...(initialBotId ? { initialBotId } : {}) });
 			return this.host.toMetaOrThrow(session.sessionId);
@@ -140,6 +150,7 @@ export class SessionConstructionService {
 			...(readOnly
 				? []
 				: [
+						...mainSessionCoreExtensions(),
 						createNativeMcpExtension(),
 						createMcpPolicyExtension(),
 						makeHarnessExtension(harnessDeps, "main"),
@@ -167,15 +178,20 @@ export class SessionConstructionService {
 		try {
 			const { settingsManager, resourceLoader: baseLoader } = await this.host.projectLoader.load(cwd, {
 				...prepared,
+				...(!readOnly && !this.host.options.tools
+					? { extensionsOverride: demoteMainSessionToolsOverride }
+					: {}),
 			});
 			const packageVersions = capturedPackageVersions(baseLoader, agentDir);
 			const resourceLoader = new SkillToggleLoader(baseLoader, skills);
 			const { session, extensionsResult } = await start({
 				settingsManager,
 				resourceLoader,
-				excludeTools: [...excludedBuiltinTools()],
+				excludeTools: readOnly
+					? [...excludedBuiltinTools()]
+					: [...excludedBuiltinTools(), ...MAIN_SESSION_RETIRED_TOOLS],
 				// On by default; a host `tools` allowlist without it, or the bot runner, leaves it out.
-				tools: [`+${TOOL_SEARCH_TOOL_NAME}`],
+				tools: readOnly ? [`+${TOOL_SEARCH_TOOL_NAME}`] : [...MAIN_SESSION_DEFAULT_TOOL_MODIFIERS],
 				customTools: buildSessionCustomTools(this.host.sessionExtensionDependencies()),
 			});
 			created = session;

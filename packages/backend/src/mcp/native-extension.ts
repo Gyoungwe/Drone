@@ -21,6 +21,8 @@ export interface NativeMcpExtensionOptions extends Omit<McpExtensionOptions, "lo
 	readonly agentDir?: string;
 	/** Default tool exposure when omitted in `mcp.json` (Drone defaults to `"deferred"` for `tool_search`). */
 	readonly defaultExposure?: McpExposure;
+	/** Optional server-name allowlist (used by bot child sessions with `mcpServers: [...]`). */
+	readonly allowServers?: readonly string[];
 	/** Optional direct callback for status updates in addition to emitting `MCP_STATUS_EVENT`. */
 	readonly onStatus?: (cwd: string, status: McpStatus) => void;
 }
@@ -230,17 +232,33 @@ export function createNativeMcpExtension(options: NativeMcpExtensionOptions = {}
 				if (currentCwd) options.onStatus?.(currentCwd, snapshot);
 			});
 		};
-		const { agentDir: configuredAgentDir, defaultExposure, onStatus: _onStatus, ...mcpOptions } = options;
+		const {
+			agentDir: configuredAgentDir,
+			defaultExposure,
+			allowServers,
+			onStatus: _onStatus,
+			...mcpOptions
+		} = options;
+		const allowedSet = allowServers ? new Set(allowServers) : undefined;
 		const factory = createMcpExtension({
 			...mcpOptions,
 			loadConfig: (ctx) => {
 				currentCwd = ctx.cwd;
-				const { loaded, blockedProjectServers } = loadNativeMcpConfig({
+				const result = loadNativeMcpConfig({
 					agentDir: configuredAgentDir ?? getAgentDir(),
 					cwd: ctx.cwd,
 					projectTrusted: ctx.isProjectTrusted(),
 					defaultExposure,
 				});
+				const loaded = allowedSet
+					? {
+							...result.loaded,
+							servers: result.loaded.servers.filter((entry) => allowedSet.has(entry.name)),
+						}
+					: result.loaded;
+				const blockedProjectServers = allowedSet
+					? result.blockedProjectServers.filter((name) => allowedSet.has(name))
+					: result.blockedProjectServers;
 				state.hasResources = false;
 				resetTrackedServers(tracked, loaded, blockedProjectServers);
 				schedulePublish();

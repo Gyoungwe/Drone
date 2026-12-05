@@ -7,7 +7,7 @@ memory: global
 memory-access: { project: readwrite, global: readwrite }
 permission: ask
 calls: "*"
-tools: [read, grep, find, ls, subagent, ask_user, set_status, deliver_files, handoff_candidates, item_open, item_update, item_note, item_close, item_list, item_show, bot_wait, bot_propose, bot_roster, todo, memory_save, task_status, task_plan, task_wait, task_reconcile, task_evidence_restore, workbench_status, inquiry_read, web_search, fetch_content]
+tools: [read, bash, edit, write, grep, find, ls, subagent, ask_user, deliver_files, capability_load, tool_search, codemode, todo, memory_save, show_image, bot_roster]
 skills: [main-delegate, main-catch-up, main-deliver, main-candidates]
 schedule: []
 enabled: true

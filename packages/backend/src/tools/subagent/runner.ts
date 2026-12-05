@@ -28,6 +28,7 @@ import {
 	SettingsManager,
 } from "../../session-engine/sdk";
 import { activateAllowedDeferredTools, childExtensionOptions } from "./child-extensions";
+import { childMcpExtensions, resolveChildMcpServers } from "./child-mcp";
 
 export interface SubagentUsage {
 	input: number;
@@ -101,6 +102,8 @@ export interface SpawnBotChildRequest {
 	readonly tools: readonly string[];
 	readonly extensions: readonly string[];
 	readonly skills: readonly string[];
+	readonly mcpServers?: readonly string[];
+	readonly sourcePath?: string;
 	readonly model?: string;
 	readonly promptSegments: readonly string[];
 	readonly memoryAccess?: MemoryAccessLike;
@@ -260,9 +263,12 @@ export async function spawnBotChildSession(
 		cwd: req.cwd,
 		agentDir,
 		settings: settingsManager,
+		botId: req.botId,
+		tools: req.tools,
 		allow: req.extensions,
 		bundled,
 	});
+	const mcpServers = await resolveChildMcpServers(req, deps);
 	const effectiveMode = resolveChildPermissionMode(req);
 	const botLabel = req.botName ?? req.botId;
 	const gate = deps.gate;
@@ -285,6 +291,7 @@ export async function spawnBotChildSession(
 	const inlineFactories = placeFinalPermissionCheckLast([
 		createAntigravityAcpExtensionFactory(),
 		permission.gate,
+		...childMcpExtensions(mcpServers, agentDir),
 		...(deps.extensionHarness ? [makeHarnessExtension(deps.extensionHarness.deps(), "bot")] : []),
 		permission.finalCheck,
 	]);

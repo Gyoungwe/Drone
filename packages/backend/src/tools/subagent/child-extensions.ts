@@ -13,10 +13,44 @@ interface ChildExtensionInput {
 	cwd: string;
 	agentDir: string;
 	settings: SettingsManager;
+	/** Target bot id (used to guarantee `review` stays physically read-only). */
+	botId?: string;
+	/** Declared tool allowlist of the child bot. */
+	tools?: readonly string[];
 	/** The bot's `extensions:` list (third-party Pi packages); missing or empty = none. */
 	allow: readonly string[] | undefined;
 	/** Bundled pure Pi extensions (empty for untrusted projects). */
 	bundled: readonly BundledExtensionPackage[];
+}
+
+/** Write/execution tools (excluding `memory_save`) that require full domain extension entries in child bots. */
+const CHILD_EXEC_TOOLS = new Set([
+	"write",
+	"edit",
+	"bash",
+	"powershell",
+	"analysis_run",
+	"evidence_capture",
+	"ssh",
+	"bio_environment",
+	"bio_env_registry",
+	"omics_fetch",
+	"compute_rerun",
+	"compute_sandbox_run",
+]);
+
+/**
+ * Only non-`review` bots that explicitly declare write/execution tools (beyond `memory_save`) load
+ * full domain extension entries. `review` and pure read-only bots (`literature`, `knowledge`) stay
+ * strictly limited to `*.readonly.*` entries for physical read-only isolation.
+ */
+export function childNeedsExecExtensions(
+	botId: string | undefined,
+	tools: readonly string[] | undefined,
+): boolean {
+	if (botId?.trim().toLowerCase() === "review") return false;
+	if (!tools?.length) return false;
+	return tools.some((tool) => CHILD_EXEC_TOOLS.has(tool));
 }
 
 /** The read-only entries a third-party package lists in `pi.extensions`; none means it does not load. */
@@ -48,20 +82,29 @@ const piCoreOwnsMemorySave =
 	};
 
 /**
- * Extension sources of a read-only bot child session: the read-only entries of the bundled
- * extensions and of the third-party packages listed in the bot's `extensions:`.
+ * Extension sources of a bot child session: `review` and pure read-only bots load only `*.readonly.*`
+ * entries; non-`review` bots with declared write/execution tools (e.g. `analysis`) load full bundled
+ * domain entries alongside complementary `.readonly` entries, while third-party packages stay read-only.
  */
 export function childExtensionOptions(input: ChildExtensionInput) {
 	const listed = input.allow?.length
 		? listedPackageRoots(thirdPartyPackages(input.cwd, input.agentDir, input.settings), input.allow)
 		: [];
-	const paths = [...bundledExtensionPaths(input.bundled, "bot"), ...listed.flatMap(readonlyEntries)];
+	const allowExec = childNeedsExecExtensions(input.botId, input.tools);
+	const paths = [
+		...bundledExtensionPaths(input.bundled, allowExec ? "bot-exec" : "bot"),
+		...listed.flatMap(readonlyEntries),
+	];
 	if (!paths.length) return {};
 	return {
 		additionalExtensionPaths: paths,
 		extensionFactoryForPath: async (path: string) => {
 			if (!paths.some((entry) => insidePath(entry, path)))
-				throw new Error("A bot session loads only read-only extension entries");
+				throw new Error(
+					allowExec
+						? "A bot session loads only allowed extension entries"
+						: "A bot session loads only read-only extension entries",
+				);
 			return undefined;
 		},
 		extensionsOverride: piCoreOwnsMemorySave(input.bundled),

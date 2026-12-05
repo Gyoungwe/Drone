@@ -7,7 +7,7 @@ memory: project
 memory-access: { project: readwrite, global: read }
 permission: ask
 calls: "*"
-tools: [read, grep, find, ls, write, edit, bash, set_status, contact_supervisor, memory_save, analysis_list_adapters, analysis_assess_readiness, analysis_prepare_evidence, analysis_run, evidence_capture, compute_route, ssh, ssh_hosts, bio_environment, bio_env_registry, bio_db, show_image]
+tools: [read, grep, find, ls, write, edit, bash, contact_supervisor, handoff_report, subagent, memory_save, analysis_list_adapters, analysis_assess_readiness, analysis_prepare_evidence, analysis_run, evidence_capture, compute_route, ssh, ssh_hosts, bio_environment, bio_env_registry, bio_db, show_image]
 skills: [differential-expression]
 schedule: []
 enabled: true

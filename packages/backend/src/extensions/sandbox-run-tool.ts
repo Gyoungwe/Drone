@@ -93,6 +93,7 @@ export function makeSandboxRunTool(port: SandboxRunPort): ToolDefinition {
 		label: "Compute · sandbox run",
 		description:
 			"Run approved Python or R code in the host's bounded container (network disabled, writes only to the run directory). Called by pi-discovery.",
+		exposure: "deferred",
 		parameters,
 		execute: async (_id, raw, signal, _update, ctx) => {
 			const input = raw as Static<typeof parameters>;
