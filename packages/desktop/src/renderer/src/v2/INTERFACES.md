@@ -283,3 +283,24 @@
 - **双向溯源记忆与 Bot 提议卡片（`knowledge/{MemoryLayer,MemoryRow,MemoryEditor,use-memory-layer}`、`conversation/BotProposalCard.tsx`）**：
   - `MemoryRow` 展示 `entry.sources` 溯源标签，点击触发同源反查；`MemoryLayer` 新增「按来源反查」条调用 `useMemorySourceSearch` → `window.pi.memoryFindBySource`；`MemoryEditor` 支持查看与增删 `sources`。
   - `BotProposalCard` 识别 `BOT_PROPOSAL_CUSTOM_TYPE`（`"pi-bots:proposal"`，挂在 `MessageItem` 与 `AssistantMessage`），展示草稿元数据、冲突提示与可折叠 Markdown 预览，确认创建调用 `window.pi.createBotFromProposal`（冲突走 `askConfirm` 弹窗模板），成功后刷新 `useBotsStore` 并提供「打开 Bot 设置 / 立即对话」快捷按钮。
+
+## 二轮细修共用积木与接口（T805a–T805f）
+
+- **统一内分栏拖拽容器 `ResizableRail`（T805a，`v2/shell/ResizableRail.tsx` + `sidebar-prefs.ts`）**：
+  - Props：`{ prefKey, defaultWidth, min, max, label, className?, style?, children }`，底层复用 `useHorizontalResize`（Pointer Capture 拖动、双击重置、方向键微调 + `localStorage` 持久化）；`BotRail`、`ProjectRail`、`HostRail` 与 `SettingsSheet` 共用。
+  - 会话去冗：`SyncPanel` 移除任务进度条（仅保留 `done/total` 计数），`ProcessBlock` 与 `V2TurnFooter` 移除耗时/上下文百分比展示。
+- **文献阅读记录与目录导览（T805b，`v2/literature/{LiteratureTopbar,LiteratureOutlineBox,LiteratureTrailCards,use-reading-trail,passage-jump}`）**：
+  - `useReadingTrail(paperKey)` 维护无悬浮弹窗的按序阅读记录（`#1, #2…`，含原文摘录、译文、页码与高亮关联）；`useLiteraturePrefs` 持久化 `[划词即译]` 与 `[译后高亮]` 开关。
+  - `LiteratureOutlineBox`（原生 `<details>` 折叠）在右栏顶置「阅读目录」与「文章章节」（`literature-sections.ts`），点击记录或 `[跳至原文 ↵]` 经 `passage-jump.ts` 滚动至目标页并触发脉冲定位。
+- **Bot 右栏文档、记忆排序与项目会话目录（T805c，`v2/bots/BotSideDocPane.tsx`、`v2/knowledge/MemorySortBar.tsx`、`v2/projects/ProjectSessionOutline.tsx`）**：
+  - `BotSideDocPane({ target, onClose, ... })` 统一承接 `soul.md` 与记忆条目右栏预览/编辑/保存（共用 `DocShell` + `<MarkdownRender final fade={false} />` + `field-sizing: content`），中栏 `SoulSection` 改为超链接摘要行；记忆改动走 `useBotMemory`，soul 保存走 `saveBotPatch`。
+  - `MemorySortBar`（复用 `Segmented`，状态 `memory-sort.ts` 持久化至 `localStorage["drone.v2.memory.sort"]`）提供按分组/时间/来源排序并展示条数徽标。
+  - `ProjectSessionOutline` 提供时间分桶（进行中/今天/近 7 天/更早）与行内/右栏会话目录；读取顺序为已载入 transcript → `getSessionMessages` → `previewFile` 解析 `.jsonl`（`session-jsonl-toc.ts`）。
+- **模型提供商重登、胶囊筛选与单模型配置（T805d，`v2/settings/{ProviderEditorForm,ProviderModelPicker,ModelConfigPopover}`）**：
+  - `ProviderRow` 对已配置交互登录提供商常显 `[重新登录]`；`ProviderModelPicker({ provider, onModelsAdded })` 读取 `useSettingsStore.modelPrefs`，提供四档胶囊筛选（供应商列表 / 仅所选 / 每系最新 / 仅看用量）、搜索、`全选/全不选` 与右键/按钮打开配置。
+  - `ModelConfigPopover({ providerId, model, anchor, test, onTest, onClose })` 采用顶层 `popover="manual"` + 外部 `pointerdown` / `Escape` 关闭，支持单模型连通测试（`testProvider(providerId, modelId)`）、图片输入开关与上下文窗口覆写（`setModelOverride` → `models.json` `modelOverrides`）；复用 `EditorialModal`、`PopupText`、`Switch`、`pushToast`。
+- **技能上游仓库跳转与纯净预览（T805e，`v2/skills/{SkillPreviewPane,CapabilityRow,capability-items}`）**：
+  - 后端 `skill-repository-url.ts` 5 级解析上游仓库 URL 与来源标签；`SkillPreviewPane` 展示「来源仓库 / 用户自己」+ 仓库跳转按钮，移除中段冗余 Bot 分配与简介保存表单，直接渲染 `SKILL.md` 正文。
+- **首页研究事项关闭、收起与跳转结果页（T805f，`v2/blocks/{ItemsPanel,item-navigation}` + `stores/items.ts`）**：
+  - `useItemsStore` 新增 `closingId`、`panelCollapsed`（`sessionStorage` 持久化）、`closeItem(itemId)`（IPC `items:closeItem` 主帧守卫）与 `setPanelCollapsed`。
+  - `ItemsPanel` 顶栏新增 `[收起 ×]`（收起态显示紧凑药丸条与新 `needs_you` 徽标），卡片新增 `[查看结果 ↗ / 进入任务 ↗ / 打开项目 ↗]`（`jumpToItemResult` 三级回退：会话+自动预览最新产物 / 仅产物预览 / 项目空间）与 `[关闭 / 移除]`（未结项走 `askConfirm`）；`MobileInboxView` 同步补齐。
