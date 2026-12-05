@@ -338,4 +338,28 @@ describe("tar-extract hidden-path, malformed-header, and license counterexamples
 		corruptHeader.write("0000000\0", 148, 8, "ascii");
 		await expect(extractSciTestArchive(gzipSync(corruptHeader))).rejects.toThrow(/Malformed tar header/);
 	});
+
+	it("skips harmless VCS dotfiles under skill folders while still refusing hidden dirs", async () => {
+		const hashes = await extractSciTestArchive(
+			buildTarGz([
+				{ name: "sci/LICENSE.md", content: "MIT\n" },
+				{ name: "sci/skills/scanpy/SKILL.md", content: "---\nname: scanpy\n---\nOK\n" },
+				{ name: "sci/skills/scanpy/.gitattributes", content: "* text=auto\n" },
+				{ name: "sci/skills/scanpy/.gitignore", content: "*.tmp\n" },
+				{ name: "sci/skills/scanpy/.DS_Store", content: "junk\n" },
+				{ name: "sci/skills/scanpy/.editorconfig", content: "root = true\n" },
+			]),
+		);
+		expect(Object.keys(hashes).sort()).toEqual(["LICENSE.md", "skills/scanpy/SKILL.md"]);
+
+		await expect(
+			extractSciTestArchive(
+				buildTarGz([
+					{ name: "sci/LICENSE.md", content: "MIT\n" },
+					{ name: "sci/skills/scanpy/SKILL.md", content: "---\nname: scanpy\n---\nOK\n" },
+					{ name: "sci/skills/scanpy/.git/.gitignore", content: "x\n" },
+				]),
+			),
+		).rejects.toThrow(/hidden archive path refused/);
+	});
 });

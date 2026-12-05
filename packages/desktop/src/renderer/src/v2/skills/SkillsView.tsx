@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { getPi } from "../../api";
 import { useI18nStore, useT } from "../../i18n";
 import { useBotsStore } from "../../stores/bots";
 import { useCatalogStore } from "../../stores/catalog";
@@ -123,6 +124,37 @@ function launchStudioCreateWithAi(prompt: string): void {
 	window.dispatchEvent(new Event(COMPOSER_FOCUS_EVENT));
 }
 
+function PreviewSideHeader({ item, onClose }: { item: CapItem; onClose: () => void }) {
+	const t = useT();
+	const repoUrl = item.repoUrl;
+	return (
+		<div className="v2-cap-side-head">
+			<button
+				type="button"
+				className="v2-cap-side-back"
+				onClick={onClose}
+				data-testid="v2-skill-preview-close"
+			>
+				← {t("skillsConnections.v2.preview.close")}
+			</button>
+			<span className="v2-cap-side-name" title={item.name}>
+				{item.name}
+			</span>
+			{repoUrl && (
+				<button
+					type="button"
+					className="v2-cap-btn is-small v2-cap-side-repo"
+					title={t("skillsConnections.v2.jumpRepo", { url: repoUrl })}
+					onClick={() => void getPi().openResourceExternal(repoUrl)}
+					data-testid="v2-skill-preview-repo"
+				>
+					{t("skillsConnections.v2.preview.repoBtn")}
+				</button>
+			)}
+		</div>
+	);
+}
+
 /**
  * V2「技能与连接」（负责人原型 SkillsAndConnectionsView）：单栏编排 + 默认收起的右侧详情预览栏。
  */
@@ -151,7 +183,11 @@ export function SkillsView() {
 	return (
 		<WorkbenchShell
 			side={selectedItem ? <SkillPreviewPane item={selectedItem} env={env} /> : undefined}
-			sideHeader={selectedItem?.name}
+			sideHeader={
+				selectedItem ? (
+					<PreviewSideHeader item={selectedItem} onClose={() => page.setSelectedId(null)} />
+				) : undefined
+			}
 			sideLabel={t("skillsConnections.v2.preview.label")}
 			sideOpen={Boolean(selectedItem)}
 			onSideOpenChange={(open) => {

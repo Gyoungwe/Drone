@@ -1,4 +1,4 @@
-import type { SlashCommandInfo } from "@drone/shared";
+import type { LoadedSkill, SlashCommandInfo } from "@drone/shared";
 import type {
 	AgentSession,
 	Extension,
@@ -56,13 +56,28 @@ function templateCommands(loader: ResourceLoader): SlashCommandInfo[] {
 	}));
 }
 
+type LoaderSkill = ReturnType<ResourceLoader["getSkills"]>["skills"][number];
+export type SlashSkillResolver = (skill: LoaderSkill) => LoadedSkill;
+
+function defaultLoadedSkill(skill: LoaderSkill): LoadedSkill {
+	return {
+		name: skill.name,
+		description: skill.description,
+		scope: skill.sourceInfo.scope,
+		source: skill.sourceInfo.source,
+		path: skill.filePath,
+		disableModelInvocation: skill.disableModelInvocation,
+	};
+}
+
 /** skill 命令映射（会话/无会话两态共用） */
-function skillCommands(loader: ResourceLoader): SlashCommandInfo[] {
+function skillCommands(loader: ResourceLoader, resolveSkill?: SlashSkillResolver): SlashCommandInfo[] {
 	return loader.getSkills().skills.map((skill) => ({
 		name: `skill:${skill.name}`,
 		description: skill.description,
 		source: "skill",
 		supported: true,
+		skill: resolveSkill ? resolveSkill(skill) : defaultLoadedSkill(skill),
 	}));
 }
 
@@ -134,22 +149,28 @@ function extensionCommands(extensions: Extension[]): SlashCommandInfo[] {
 }
 
 /** 会话态清单：内置 + 模板 + skill + 扩展命令（runner 反映 bindExtensions 后的运行时注册与重名去重） */
-export function slashCommandsForSession(session: AgentSession): SlashCommandInfo[] {
+export function slashCommandsForSession(
+	session: AgentSession,
+	resolveSkill?: SlashSkillResolver,
+): SlashCommandInfo[] {
 	const extensions = presentExtensionCommands(session.extensionRunner.getRegisteredCommands());
 	return [
 		...BUILTIN_SLASH_COMMANDS,
 		...templateCommands(session.resourceLoader),
-		...skillCommands(session.resourceLoader),
+		...skillCommands(session.resourceLoader, resolveSkill),
 		...extensions,
 	];
 }
 
 /** 无会话态清单（draft 补全数据源）：只依赖 DefaultResourceLoader，扩展命令取加载期注册 */
-export function slashCommandsForLoader(loader: ResourceLoader): SlashCommandInfo[] {
+export function slashCommandsForLoader(
+	loader: ResourceLoader,
+	resolveSkill?: SlashSkillResolver,
+): SlashCommandInfo[] {
 	return [
 		...BUILTIN_SLASH_COMMANDS,
 		...templateCommands(loader),
-		...skillCommands(loader),
+		...skillCommands(loader, resolveSkill),
 		...extensionCommands(loader.getExtensions().extensions),
 	];
 }

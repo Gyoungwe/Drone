@@ -105,6 +105,40 @@ const RecallResultSchema = Type.Object(
 	{ additionalProperties: false },
 );
 
+const LoadedSkillSchema = Type.Object(
+	{
+		name: Id,
+		description: Type.String(),
+		scope: Type.Union([Type.Literal("user"), Type.Literal("project"), Type.Literal("temporary")]),
+		source: Type.String(),
+		path: Type.String(),
+		repository: Type.Optional(Type.String()),
+		repositoryCommit: Type.Optional(Type.String()),
+		repositoryPath: Type.Optional(Type.String()),
+		disableModelInvocation: Type.Boolean(),
+	},
+	{ additionalProperties: false },
+);
+
+const SlashCommandInfoSchema = Type.Object(
+	{
+		aliases: Type.Optional(Type.Array(Type.String())),
+		ownerSkill: Type.Optional(Type.String()),
+		name: Type.String(),
+		description: Type.String(),
+		argumentHint: Type.Optional(Type.String()),
+		source: Type.Union([
+			Type.Literal("builtin"),
+			Type.Literal("template"),
+			Type.Literal("skill"),
+			Type.Literal("extension"),
+		]),
+		supported: Type.Boolean(),
+		skill: Type.Optional(LoadedSkillSchema),
+	},
+	{ additionalProperties: false },
+);
+
 // The remaining result payloads are deliberately opaque at the transport edge. Their
 // structural types remain authoritative in shared/src/session.ts; this keeps the
 // migration from duplicating large SDK-shaped payloads while still validating the
@@ -176,10 +210,13 @@ export const SessionsContract = defineDomain("sessions", {
 		getContextSegment: { args: Type.Tuple([Id, Id]), result: ObjectResult<ContextSegmentText>() },
 		clearQueue: { args: Type.Tuple([Id]), result: QueuedMessagesSchema },
 		getFollowUpMessages: { args: Type.Tuple([Id]), result: Type.Array(Type.String()) },
-		listSlashCommands: { args: Type.Tuple([Id]), result: ArrayResult<SlashCommandInfo>() },
+		listSlashCommands: {
+			args: Type.Tuple([Id]),
+			result: Type.Array(Type.Unsafe<SlashCommandInfo>(SlashCommandInfoSchema)),
+		},
 		listSlashCommandsForCwd: {
 			args: Type.Union([Type.Tuple([]), Type.Tuple([Type.String({ minLength: 1 })])]),
-			result: ArrayResult<SlashCommandInfo>(),
+			result: Type.Array(Type.Unsafe<SlashCommandInfo>(SlashCommandInfoSchema)),
 		},
 		setSessionName: { args: Type.Tuple([Id, Type.String()]), result: Type.Void() },
 		exportSession: { args: Type.Tuple([Id, ExportFormatSchema]), result: Type.String() },

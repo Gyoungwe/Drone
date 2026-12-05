@@ -94,3 +94,30 @@ it("validates explicit command names separately from model prompt text", () => {
 	expect(Check(SessionsContract.methods.command.args, ["session", "/task-action"])).toBe(false);
 	expect(Check(SessionsContract.methods.command.args, ["session", "task action"])).toBe(false);
 });
+
+it("validates slash command results with and without optional LoadedSkill metadata", () => {
+	const basic = { name: "compact", description: "Compress", source: "builtin", supported: true };
+	const withSkill = {
+		name: "skill:archify",
+		description: "Diagrams",
+		source: "skill",
+		supported: true,
+		skill: {
+			name: "archify",
+			description: "Diagrams",
+			scope: "user",
+			source: "auto",
+			path: "/home/u/.agents/skills/archify/SKILL.md",
+			repository: "https://github.com/tt-a1i/archify",
+			repositoryPath: "archify/SKILL.md",
+			disableModelInvocation: false,
+		},
+	};
+	expect(Check(SessionsContract.methods.listSlashCommands.result, [basic, withSkill])).toBe(true);
+	expect(Check(SessionsContract.methods.listSlashCommandsForCwd.result, [withSkill])).toBe(true);
+	expect(
+		Check(SessionsContract.methods.listSlashCommandsForCwd.result, [
+			{ ...withSkill, skill: { ...withSkill.skill, scope: "invalid" } },
+		]),
+	).toBe(false);
+});

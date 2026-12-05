@@ -77,7 +77,7 @@ function LightButton({
 	);
 }
 
-/** 点亮条：「全部」+ 每个已启用 bot 一只昆虫（亮 = 已分配，灰 = 未分配）+ 跳转 Bot 页。 */
+/** 点亮条：「全部」+ 每个已启用 bot 一只昆虫（亮 = 已分配，灰 = 未分配）+ 跳转上游仓库。 */
 export function BotStrip({ item, assign, env }: { item: CapItem; assign: Assignment; env: RowEnv }) {
 	const t = useT();
 	const [busy, setBusy] = useState(false);
@@ -89,8 +89,6 @@ export function BotStrip({ item, assign, env }: { item: CapItem; assign: Assignm
 			.catch(reportFailure)
 			.finally(() => setBusy(false));
 	};
-	const jumpKey =
-		shown.find((row) => isLit(assign, row.bot, env.ctx) && canEdit(row.bot))?.key ?? shown[0]?.key;
 	return (
 		<div className="v2-cap-assign">
 			<button
@@ -114,20 +112,28 @@ export function BotStrip({ item, assign, env }: { item: CapItem; assign: Assignm
 					/>
 				))}
 			</fieldset>
-			{jumpKey && <JumpButton botKey={jumpKey} />}
+			<RepoJumpButton item={item} />
 		</div>
 	);
 }
 
-function JumpButton({ botKey }: { botKey: string }) {
+function RepoJumpButton({ item }: { item: CapItem }) {
 	const t = useT();
+	const repoUrl = item.repoUrl;
+	const label = repoUrl
+		? t("skillsConnections.v2.jumpRepo", { url: repoUrl })
+		: t("skillsConnections.v2.jumpRepoLocal");
 	return (
 		<button
 			type="button"
 			className="v2-cap-jump"
-			title={t("skillsConnections.v2.jumpBot")}
-			aria-label={t("skillsConnections.v2.jumpBot")}
-			onClick={() => openBot(botKey)}
+			title={label}
+			aria-label={label}
+			disabled={!repoUrl}
+			data-testid={`v2-cap-repo-${item.id}`}
+			onClick={() => {
+				if (repoUrl) void getPi().openResourceExternal(repoUrl);
+			}}
 		>
 			<svg
 				width="13"
@@ -345,7 +351,10 @@ export function CapabilityRow({ item, env }: { item: CapItem; env: RowEnv }) {
 					{item.assign ? (
 						<BotStrip item={item} assign={item.assign} env={env} />
 					) : (
-						item.noStrip && <span className="v2-cap-note">{t(NOTE_KEYS[item.noStrip])}</span>
+						<>
+							{item.noStrip && <span className="v2-cap-note">{t(NOTE_KEYS[item.noStrip])}</span>}
+							{item.repoUrl && <RepoJumpButton item={item} />}
+						</>
 					)}
 					{item.repoId && <RepoUpdateButtons item={item} env={env} />}
 					<McpToggleButton item={item} env={env} />

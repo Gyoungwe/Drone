@@ -24,7 +24,17 @@ const userSkill: LoadedSkill = {
 	scope: "user",
 	source: "auto",
 	repository: "https://github.com/example/enclosing-workspace",
+	repositoryPath: "skills/my-rna-skill/SKILL.md",
 	path: "/home/u/.pi/agent/skills/my-rna-skill/SKILL.md",
+	disableModelInvocation: false,
+};
+
+const localOnlySkill: LoadedSkill = {
+	name: "local-draft-skill",
+	description: "纯本地自建技能",
+	scope: "user",
+	source: "local",
+	path: "/home/u/.pi/agent/skills/local-draft-skill/SKILL.md",
 	disableModelInvocation: false,
 };
 
@@ -87,6 +97,8 @@ function setup() {
 		removeUserSkill: vi.fn(async () => undefined),
 		removeMcpServer: vi.fn(async () => ({ ...mcpConfig, servers: [] })),
 		setMcpServerEnabled: vi.fn(async () => mcpConfig),
+		openResourceExternal: vi.fn(async () => undefined),
+		fileAction: vi.fn(async () => null),
 	};
 	vi.stubGlobal("pi", pi);
 	return pi;
@@ -95,7 +107,10 @@ function setup() {
 beforeEach(() => {
 	useI18nStore.setState({ language: "zh" });
 	useSessionsStore.setState({ cwd: null });
-	useSettingsStore.setState({ skills: [userSkill, builtinSkill], refresh: async () => undefined });
+	useSettingsStore.setState({
+		skills: [userSkill, localOnlySkill, builtinSkill],
+		refresh: async () => undefined,
+	});
 	useCatalogStore.setState({
 		configuredPackages: [{ source: "npm:@gyoungwe/knowledge", scope: "user" }],
 		refreshConfiguredPackages: async () => undefined,
@@ -124,11 +139,43 @@ describe("V2 skills — collapsible right preview pane & unified delete", () => 
 		expect(within(aside).getByText("用户级")).toBeTruthy();
 		expect(await within(aside).findByText(/Runs DESeq2 quality checks/)).toBeTruthy();
 		expect(within(aside).queryByText(/Frontmatter line/)).toBeNull();
+		// 右栏精简：不再展示 Bot 分配条与简介编辑区
+		expect(within(aside).queryByTestId("v2-cap-brief")).toBeNull();
+		expect(within(aside).queryByText("Bot 分配")).toBeNull();
 
-		const closeBtn = screen.getByTestId("v2-side-toggle");
-		expect(closeBtn).toBeTruthy();
-		fireEvent.click(closeBtn);
+		// 来源仓库链接与顶部「仓库 ↗」均可跳转上游仓库
+		const expectedRepoUrl = "https://github.com/example/enclosing-workspace/tree/HEAD/skills/my-rna-skill";
+		fireEvent.click(within(aside).getByTestId("v2-skill-preview-repo-link"));
+		expect(pi.openResourceExternal).toHaveBeenCalledWith(expectedRepoUrl);
+		fireEvent.click(within(aside).getByTestId("v2-skill-preview-repo"));
+		expect(pi.openResourceExternal).toHaveBeenCalledTimes(2);
+
+		// 「← 关闭」按钮关闭预览栏
+		fireEvent.click(within(aside).getByTestId("v2-skill-preview-close"));
 		await waitFor(() => expect(screen.queryByTestId("v2-shell-aside")).toBeNull());
+	});
+
+	it("opens skill upstream repository from row jump button and shows Created by you for local skills", async () => {
+		const pi = setup();
+		render(<SkillsView />);
+
+		const repoBtn = await screen.findByTestId("v2-cap-repo-skill:my-rna-skill");
+		expect(repoBtn.hasAttribute("disabled")).toBe(false);
+		fireEvent.click(repoBtn);
+		expect(pi.openResourceExternal).toHaveBeenCalledWith(
+			"https://github.com/example/enclosing-workspace/tree/HEAD/skills/my-rna-skill",
+		);
+
+		const localRepoBtn = await screen.findByTestId("v2-cap-repo-skill:local-draft-skill");
+		expect(localRepoBtn.hasAttribute("disabled")).toBe(true);
+		expect(localRepoBtn.getAttribute("title")).toBe("本地技能（无关联远程仓库）");
+
+		const localRow = await screen.findByTestId("v2-cap-skill:local-draft-skill");
+		fireEvent.click(within(localRow).getByText("local-draft-skill"));
+		const aside = await screen.findByTestId("v2-shell-aside");
+		expect(within(aside).getByText("来源仓库")).toBeTruthy();
+		expect(within(aside).getByText("用户自己")).toBeTruthy();
+		expect(within(aside).queryByTestId("v2-skill-preview-repo")).toBeNull();
 	});
 
 	it("deletes user skill and MCP server only after confirmation", async () => {
