@@ -71,6 +71,32 @@ function buildCacheKey(
 	return `${mode}|${modelKey || "auto"}|${targetLanguage}|${text}`;
 }
 
+/** 无界面翻译请求（共享 LRU 缓存），供文献页右栏阅读足迹直接调用。 */
+export async function requestLiteratureTranslation(input: {
+	text: string;
+	mode: LiteratureTranslateMode;
+	modelRef: string;
+	title?: string;
+	targetLanguage?: LiteratureTargetLanguage;
+	bypassCache?: boolean;
+}): Promise<LiteratureTranslateResult> {
+	const { text, mode, modelRef, title, targetLanguage = "zh", bypassCache = false } = input;
+	const cacheKey = buildCacheKey(text, mode, modelRef, targetLanguage);
+	const cached = bypassCache ? undefined : sharedTranslationCache.get(cacheKey);
+	if (cached) return cached;
+	const pi = getPi();
+	if (typeof pi.translateLiteratureSelection !== "function")
+		throw new Error("Translation API is unavailable");
+	const result = await pi.translateLiteratureSelection({
+		text,
+		mode,
+		...(title ? { title } : {}),
+		targetLanguage,
+	});
+	sharedTranslationCache.set(cacheKey, result);
+	return result;
+}
+
 export interface InlineTranslationResultPayload {
 	sourceText: string;
 	pageOrRange: string;

@@ -1,5 +1,4 @@
-import type { LiteratureTranslateMode, LiteratureTranslateResult } from "@drone/shared";
-import { type Dispatch, type SetStateAction, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { getDailyDirCached, initDailyDir } from "../../lib/daily";
@@ -12,13 +11,11 @@ import type { ReaderHighlight } from "../knowledge/types";
 import type { OpenLiteraturePaper } from "./LiteratureCanvas";
 import type { LiteratureSideTab } from "./LiteratureSidePane";
 import {
+	type CompanionAnchor,
 	derivePaperTitle,
 	detectLiteratureExt,
-	type PinnedTranslationNote,
 	type RecentPaper,
-	readPinnedNotes,
 	recordRecentPaper,
-	savePinnedNotes,
 } from "./literature-storage";
 
 function normalizePosixPath(input: string): string {
@@ -84,7 +81,6 @@ export function usePaperLoader(
 	setPaper: (next: OpenLiteraturePaper) => void,
 	setCurrentPage: (page: number) => void,
 	setNumPages: (n: number | null) => void,
-	setNotes: (notes: PinnedTranslationNote[]) => void,
 	setHighlights: (items: readonly ReaderHighlight[]) => void,
 	setRecent: (items: RecentPaper[]) => void,
 ) {
@@ -111,7 +107,6 @@ export function usePaperLoader(
 			setPaper(nextPaper);
 			setCurrentPage(target.page ?? 1);
 			setNumPages(null);
-			setNotes(readPinnedNotes(target.path));
 			setHighlights([]);
 			setRecent(
 				recordRecentPaper({
@@ -124,7 +119,7 @@ export function usePaperLoader(
 				}),
 			);
 		},
-		[setCurrentPage, setHighlights, setNotes, setNumPages, setPaper, setRecent, t],
+		[setCurrentPage, setHighlights, setNumPages, setPaper, setRecent, t],
 	);
 
 	useEffect(() => {
@@ -134,71 +129,6 @@ export function usePaperLoader(
 	}, [clearLiteratureTarget, literatureTarget, openPaper]);
 
 	return openPaper;
-}
-
-export interface AutoNotePayload {
-	sourceText: string;
-	pageOrRange: string;
-	mode: LiteratureTranslateMode;
-	result: LiteratureTranslateResult;
-}
-
-export function useLiteratureNoteActions(
-	paper: OpenLiteraturePaper | null,
-	setNotes: Dispatch<SetStateAction<PinnedTranslationNote[]>>,
-	setSideTab: (tab: LiteratureSideTab) => void,
-	setSideOpen: (open: boolean) => void,
-) {
-	const upsertAutoNote = useCallback(
-		(payload: AutoNotePayload) => {
-			if (!paper) return;
-			const trimmedSource = payload.sourceText.trim();
-			if (!trimmedSource) return;
-			const now = Date.now();
-			setNotes((prev) => {
-				const idx = prev.findIndex(
-					(item) =>
-						item.path === paper.path &&
-						item.pageOrRange === payload.pageOrRange &&
-						item.mode === payload.mode &&
-						item.sourceText.trim() === trimmedSource,
-				);
-				const existing = idx >= 0 ? prev[idx] : undefined;
-				const nextNote: PinnedTranslationNote = {
-					id: existing ? existing.id : `note_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-					path: paper.path,
-					pageOrRange: payload.pageOrRange,
-					mode: payload.mode,
-					sourceText: trimmedSource,
-					translation: payload.result.translation,
-					terms: payload.result.terms,
-					modelUsed: payload.result.modelUsed,
-					createdAt: now,
-				};
-				const rest = idx >= 0 ? prev.filter((_, i) => i !== idx) : prev;
-				const next = [nextNote, ...rest];
-				savePinnedNotes(paper.path, next);
-				return next;
-			});
-			setSideOpen(true);
-			setSideTab("notes");
-		},
-		[paper, setNotes, setSideOpen, setSideTab],
-	);
-
-	const handleRemoveNote = useCallback(
-		(id: string) => {
-			if (!paper) return;
-			setNotes((prev) => {
-				const next = prev.filter((item) => item.id !== id);
-				savePinnedNotes(paper.path, next);
-				return next;
-			});
-		},
-		[paper, setNotes],
-	);
-
-	return { upsertAutoNote, handleRemoveNote };
 }
 
 async function resolveCompanionCwd(paper: OpenLiteraturePaper): Promise<string | null> {
@@ -316,6 +246,10 @@ function pickLiteratureFile(openPaper: (target: { path: string }) => void): void
 		});
 }
 
+function currentLoc(paper: OpenLiteraturePaper, currentPage: number): string {
+	return paper.ext === "PDF" ? `p.${currentPage}` : "MD";
+}
+
 function buildAskPrompt(
 	paper: OpenLiteraturePaper,
 	currentPage: number,
@@ -323,7 +257,7 @@ function buildAskPrompt(
 	instruction?: string,
 	selection?: { text: string; pageOrRange: string },
 ): string {
-	const loc = selection?.pageOrRange ?? (paper.ext === "PDF" ? `p.${currentPage}` : "MD");
+	const loc = selection?.pageOrRange ?? currentLoc(paper, currentPage);
 	const parts = [`@${paper.path} (${loc})`];
 	if (selection?.text) parts.push(`\n> ${selection.text.slice(0, 600)}`);
 	parts.push(`\n${instruction ?? fallbackInstruction}`);
@@ -338,8 +272,9 @@ export function useLiteratureDispatchActions(params: {
 	bindCompanionSession: (paperPath: string, sessionId: string) => void;
 	setSideTab: (tab: LiteratureSideTab) => void;
 	setSideOpen: (open: boolean) => void;
+	onAnchor: (anchor: Pick<CompanionAnchor, "pageOrRange" | "sourceText" | "prompt" | "promptText">) => void;
 }) {
-	const { paper, currentPage, openPaper, companionSessionId } = params;
+	const { paper, currentPage, openPaper, companionSessionId, onAnchor } = params;
 	const t = useT();
 	const { companionSending, sendInlinePrompt } = useInlineCompanionSender({
 		...params,
@@ -349,10 +284,17 @@ export function useLiteratureDispatchActions(params: {
 	const handleAskDragonfly = useCallback(
 		(instruction?: string, selection?: { text: string; pageOrRange: string }) => {
 			if (!paper) return;
-			const fallback = t("literature.side.actionDesign");
-			void sendInlinePrompt(paper, buildAskPrompt(paper, currentPage, fallback, instruction, selection));
+			const prompt = instruction ?? t("literature.side.actionDesign");
+			const promptText = buildAskPrompt(paper, currentPage, prompt, instruction, selection);
+			onAnchor({
+				pageOrRange: selection?.pageOrRange ?? currentLoc(paper, currentPage),
+				sourceText: selection?.text.trim() ?? "",
+				prompt: prompt.slice(0, 140),
+				promptText,
+			});
+			void sendInlinePrompt(paper, promptText);
 		},
-		[currentPage, paper, sendInlinePrompt, t],
+		[currentPage, onAnchor, paper, sendInlinePrompt, t],
 	);
 	const handleSendFollowUp = useCallback(
 		(text: string) => {
@@ -360,10 +302,12 @@ export function useLiteratureDispatchActions(params: {
 			const live =
 				companionSessionId !== null &&
 				useSessionsStore.getState().sessions.some((s) => s.sessionId === companionSessionId);
-			const loc = paper.ext === "PDF" ? `p.${currentPage}` : "MD";
-			void sendInlinePrompt(paper, live ? text : `@${paper.path} (${loc})\n\n${text}`);
+			const loc = currentLoc(paper, currentPage);
+			const promptText = live ? text : `@${paper.path} (${loc})\n\n${text}`;
+			onAnchor({ pageOrRange: loc, sourceText: "", prompt: text.slice(0, 140), promptText });
+			void sendInlinePrompt(paper, promptText);
 		},
-		[companionSessionId, currentPage, paper, sendInlinePrompt],
+		[companionSessionId, currentPage, onAnchor, paper, sendInlinePrompt],
 	);
 	const handleAbortDragonfly = useCallback(() => {
 		if (companionSessionId)

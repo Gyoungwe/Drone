@@ -1,3 +1,4 @@
+import type { LiteratureTranslateMode } from "@drone/shared";
 import { type RefObject, useEffect, useRef } from "react";
 import { useT } from "../../i18n";
 import { TranslationPopover } from "../literature/TranslationPopover";
@@ -6,7 +7,7 @@ import { HighlightStrip, SelectionFloatBar } from "./ReaderHighlightBar";
 import type { KbDocument } from "./types";
 import type { KnView } from "./use-kn-view";
 import { type PdfTextSpan, usePdfReaderState } from "./use-pdf-reader";
-import { useReaderHighlights } from "./use-reader-highlights";
+import { type ActiveSelection, useReaderHighlights } from "./use-reader-highlights";
 
 /** 知识库 PDF 真渲染阅读器：支持 50%–250% 缩放、适应页宽、页码导航与可划词高亮文本层。 */
 
@@ -133,6 +134,9 @@ export function PdfPageStage(props: {
 	view?: KnView;
 	hl: ReturnType<typeof useReaderHighlights>;
 	translation?: ReturnType<typeof useInlineTranslation>;
+	/** 文献页等宿主自管译文去向时：不渲染浮动译文弹窗，划词「译 / 释」改走 onTranslate。 */
+	hideTranslationPopover?: boolean;
+	onTranslate?: (selection: ActiveSelection, mode: LiteratureTranslateMode) => void;
 	onSaveSelectionMemory?: (text: string, pageOrRange: string) => void;
 	onSaveTranslatedMemory?: (payload: {
 		sourceText: string;
@@ -159,6 +163,7 @@ export function PdfPageStage(props: {
 		view,
 		hl,
 		translation,
+		hideTranslationPopover,
 		onSaveSelectionMemory,
 		onSaveTranslatedMemory,
 		onPinNote,
@@ -172,11 +177,13 @@ export function PdfPageStage(props: {
 				view={view}
 				onHighlight={hl.addHighlight}
 				onClear={hl.clearSelection}
-				onTranslate={translation ? (sel, mode) => translation.translate(sel, mode) : undefined}
+				onTranslate={
+					props.onTranslate ?? (translation ? (sel, mode) => translation.translate(sel, mode) : undefined)
+				}
 				onSaveMemory={onSaveSelectionMemory}
 				onAskDragonfly={onAskDragonfly}
 			/>
-			{translation && (
+			{translation && !hideTranslationPopover && (
 				<TranslationPopover
 					state={translation.active}
 					onClose={translation.close}

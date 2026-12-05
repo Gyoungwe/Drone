@@ -64,6 +64,7 @@ function installMockPi(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
 	localStorage.clear();
+	Element.prototype.scrollIntoView = vi.fn(async () => undefined);
 	clearInlineTranslationCache();
 	useI18nStore.setState({ language: "zh" });
 	useTranslationModelStore.setState({ modelRef: "", loaded: false });
@@ -251,8 +252,8 @@ function stubSelectionForNode(textNode: Text, selectedText: string) {
 	} as unknown as Selection);
 }
 
-describe("LiteratureView cross-paper translation isolation", () => {
-	it("cancels and dismisses an open translation popover when switching to a different paper", async () => {
+describe("T805b popover-free reading trail", () => {
+	it("streams selection translations into the right pane without a popover and isolates paper switches", async () => {
 		let resolvePaperA!: (val: { translation: string; terms: []; modelUsed: string }) => void;
 		const paperAPromise = new Promise<{ translation: string; terms: []; modelUsed: string }>((r) => {
 			resolvePaperA = r;
@@ -268,22 +269,26 @@ describe("LiteratureView cross-paper translation isolation", () => {
 		stubSelectionForNode(screen.getByTestId("mock-md").firstChild as Text, "TOX drives");
 		fireEvent.mouseUp(screen.getByTestId("lit-md-canvas"));
 		fireEvent.click(await screen.findByTestId("sel-bar-translate"));
-		expect(screen.getByTestId("lit-translation-popover")).toBeTruthy();
+		expect(screen.queryByTestId("lit-translation-popover")).toBeNull();
+		expect(screen.queryByTestId("kn-selection-toolbar")).toBeNull();
+		expect(screen.getByTestId("lit-pinned-note").dataset.status).toBe("pending");
 
 		act(() => {
 			useUiStore.getState().openLiteratureReader({ path: "/papers/paper-b.md", title: "Paper B" });
 		});
-		await waitFor(() => expect(screen.queryByTestId("lit-translation-popover")).toBeNull());
+		await waitFor(() => expect(screen.queryByTestId("lit-pinned-note")).toBeNull());
 
 		await act(async () => {
 			resolvePaperA({
-				translation: "Paper A stale translation",
+				translation: "Paper A late translation",
 				terms: [],
 				modelUsed: "deepseek/deepseek-chat",
 			});
 			await Promise.resolve();
 		});
-		expect(screen.queryByTestId("lit-translation-popover")).toBeNull();
+		expect(screen.queryByTestId("lit-pinned-note")).toBeNull();
+		const stored = JSON.parse(localStorage.getItem("drone:v2:lit:notes") ?? "{}");
+		expect(stored["/papers/paper-a.md"][0].translation).toBe("Paper A late translation");
 		vi.restoreAllMocks();
 	});
 });
@@ -306,31 +311,43 @@ function seedProjectSessionForCompanionTest() {
 	});
 }
 
-describe("T804b auto right-pane translation", () => {
-	it("automatically writes selection translations into the right notes pane, expands side pane, and deduplicates repeats", async () => {
+describe("T805b reading-order trail", () => {
+	it("expands the side pane, drops repeats within 2s, and appends later re-reads in reading order", async () => {
 		installMockPi();
+		const nowSpy = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
 		act(() => {
 			useUiStore.getState().openLiteratureReader({ path: "/papers/tox-2025.md", title: "TOX Paper" });
 		});
 		render(<LiteratureView />);
 		await waitFor(() => expect(screen.getByTestId("lit-md-canvas")).toBeTruthy());
-
 		fireEvent.click(screen.getByTestId("v2-side-toggle"));
 		expect(screen.queryByTestId("lit-side-notes")).toBeNull();
 
-		stubSelectionForNode(screen.getByTestId("mock-md").firstChild as Text, "TOX drives exhaustion");
-		fireEvent.mouseUp(screen.getByTestId("lit-md-canvas"));
-		fireEvent.click(await screen.findByTestId("sel-bar-translate"));
-
-		await waitFor(() => expect(screen.getByTestId("lit-side-notes")).toBeTruthy());
-		expect(screen.getAllByTestId("lit-pinned-note")).toHaveLength(1);
+		const textNode = screen.getByTestId("mock-md").firstChild as Text;
+		const translateSelection = async (text: string) => {
+			stubSelectionForNode(textNode, text);
+			fireEvent.mouseUp(screen.getByTestId("lit-md-canvas"));
+			fireEvent.click(await screen.findByTestId("sel-bar-translate"));
+		};
+		await translateSelection("TOX drives exhaustion");
+		await waitFor(() => expect(screen.getByTestId("lit-pinned-note").dataset.status).toBe("done"));
 		expect(screen.getByTestId("lit-pinned-note").textContent).toContain("译文：TOX drives exhaustion");
-		expect(screen.queryByTestId("lit-popover-pin")).toBeNull();
-		expect(screen.getByTestId("lit-popover-auto-synced")).toBeTruthy();
+		await translateSelection("TOX drives exhaustion");
+		expect(screen.getAllByTestId("lit-pinned-note")).toHaveLength(1);
 
-		fireEvent.mouseUp(screen.getByTestId("lit-md-canvas"));
-		fireEvent.click(await screen.findByTestId("sel-bar-translate"));
-		await waitFor(() => expect(screen.getAllByTestId("lit-pinned-note")).toHaveLength(1));
+		nowSpy.mockReturnValue(1_003_000);
+		await translateSelection("BH FDR");
+		nowSpy.mockReturnValue(1_006_000);
+		await translateSelection("TOX drives exhaustion");
+		await waitFor(() => expect(screen.getAllByTestId("lit-pinned-note")).toHaveLength(3));
+		const cards = screen.getAllByTestId("lit-pinned-note").map((el) => el.textContent ?? "");
+		expect(cards[0]).toContain("#1");
+		expect(cards[1]).toContain("#2");
+		expect(cards[1]).toContain("BH FDR");
+		expect(cards[2]).toContain("#3");
+		expect(screen.getByTestId("lit-trail-order").dataset.order).toBe("reading");
+		fireEvent.click(screen.getByTestId("lit-trail-order"));
+		expect(screen.getByTestId("lit-trail-order").dataset.order).toBe("page");
 		vi.restoreAllMocks();
 	});
 });
