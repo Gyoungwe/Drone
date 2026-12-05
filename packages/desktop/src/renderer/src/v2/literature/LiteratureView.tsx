@@ -3,7 +3,6 @@ import "./literature-popover.css";
 import { type DragEvent, type MouseEvent, useCallback, useRef, useState } from "react";
 import { type ContextMenuGroups, useContextMenuStore } from "../../components/ui/ContextMenu";
 import { useT } from "../../i18n";
-import { useSessionsStore } from "../../stores/sessions";
 import type { ReaderHighlight } from "../knowledge/types";
 import { WorkbenchShell } from "../shell/WorkbenchShell";
 import { LiteratureCanvas, LiteratureEmptyState, type OpenLiteraturePaper } from "./LiteratureCanvas";
@@ -18,6 +17,7 @@ import {
 } from "./literature-storage";
 import { TranslationModelChip } from "./TranslationModelChip";
 import {
+	resolveScopedPaperCwd,
 	useLiteratureDispatchActions,
 	useLiteratureNoteActions,
 	usePaperLoader,
@@ -128,6 +128,7 @@ function LiteratureSideTabs({
 				type="button"
 				role="tab"
 				aria-selected={tab === "notes"}
+				data-testid="lit-tab-notes"
 				className={`v2-lit-side-tab${tab === "notes" ? " is-active" : ""}`}
 				onClick={() => onChange("notes")}
 			>
@@ -136,7 +137,18 @@ function LiteratureSideTabs({
 			<button
 				type="button"
 				role="tab"
+				aria-selected={tab === "dragonfly"}
+				data-testid="lit-tab-dragonfly"
+				className={`v2-lit-side-tab${tab === "dragonfly" ? " is-active" : ""}`}
+				onClick={() => onChange("dragonfly")}
+			>
+				{t("literature.side.tabDragonfly")}
+			</button>
+			<button
+				type="button"
+				role="tab"
 				aria-selected={tab === "actions"}
+				data-testid="lit-tab-actions"
 				className={`v2-lit-side-tab${tab === "actions" ? " is-active" : ""}`}
 				onClick={() => onChange("actions")}
 			>
@@ -149,36 +161,61 @@ function LiteratureSideTabs({
 function initialPaper(): OpenLiteraturePaper | null {
 	const first = readRecentPapers()[0];
 	return first
-		? { path: first.path, title: first.title, ext: first.ext, cwd: first.cwd, initialPage: first.lastPage }
+		? {
+				path: first.path,
+				title: first.title,
+				ext: first.ext,
+				cwd: resolveScopedPaperCwd(first.path, first.cwd),
+				initialPage: first.lastPage,
+			}
 		: null;
 }
 
+function useLiteraturePrefs() {
+	const [autoTranslate, setAutoTranslate] = useState(() => readAutoTranslatePref());
+	const [sideTab, setSideTab] = useState<LiteratureSideTab>("notes");
+	const [sideOpen, setSideOpen] = useState(true);
+	const [dragging, setDragging] = useState(false);
+	return {
+		autoTranslate,
+		setAutoTranslate,
+		sideTab,
+		setSideTab,
+		sideOpen,
+		setSideOpen,
+		dragging,
+		setDragging,
+	};
+}
+
 function useLiteratureViewState() {
-	const cwd = useSessionsStore((s) => s.cwd);
 	const [recent, setRecent] = useState<RecentPaper[]>(() => readRecentPapers());
 	const [paper, setPaper] = useState<OpenLiteraturePaper | null>(initialPaper);
 	const [currentPage, setCurrentPage] = useState(1);
 	const [numPages, setNumPages] = useState<number | null>(null);
 	const [jumpPageNonce, setJumpPageNonce] = useState<{ page: number; nonce: number } | null>(null);
-	const [autoTranslate, setAutoTranslate] = useState(() => readAutoTranslatePref());
-	const [sideTab, setSideTab] = useState<LiteratureSideTab>("notes");
+	const prefs = useLiteraturePrefs();
+	const [companionByPaper, setCompanionByPaper] = useState<Record<string, string>>({});
 	const [notes, setNotes] = useState<PinnedTranslationNote[]>(() =>
 		paper ? readPinnedNotes(paper.path) : [],
 	);
 	const [highlights, setHighlights] = useState<readonly ReaderHighlight[]>([]);
-	const [dragging, setDragging] = useState(false);
 	const removeHighlightRef = useRef<(id: string) => void>(() => undefined);
-	const openPaper = usePaperLoader(
-		cwd,
-		setPaper,
-		setCurrentPage,
-		setNumPages,
-		setNotes,
-		setHighlights,
-		setRecent,
-	);
-	const noteActions = useLiteratureNoteActions(paper, setNotes, setSideTab);
-	const dispatch = useLiteratureDispatchActions(cwd, paper, currentPage, openPaper);
+	const openPaper = usePaperLoader(setPaper, setCurrentPage, setNumPages, setNotes, setHighlights, setRecent);
+	const bindCompanionSession = useCallback((paperPath: string, sessionId: string) => {
+		setCompanionByPaper((prev) => ({ ...prev, [paperPath]: sessionId }));
+	}, []);
+	const companionSessionId = paper ? (companionByPaper[paper.path] ?? null) : null;
+	const noteActions = useLiteratureNoteActions(paper, setNotes, prefs.setSideTab, prefs.setSideOpen);
+	const dispatch = useLiteratureDispatchActions({
+		paper,
+		currentPage,
+		openPaper,
+		companionSessionId,
+		bindCompanionSession,
+		setSideTab: prefs.setSideTab,
+		setSideOpen: prefs.setSideOpen,
+	});
 	const handlePageMeta = useCallback((page: number, total: number | null) => {
 		setCurrentPage(page);
 		setNumPages(total);
@@ -192,16 +229,17 @@ function useLiteratureViewState() {
 	);
 	const handleDrop = (event: DragEvent<HTMLDivElement>) => {
 		event.preventDefault();
-		setDragging(false);
+		prefs.setDragging(false);
 		const file = event.dataTransfer.files?.[0];
 		const droppedPath = file ? extractDroppedFilePath(file) : null;
-		if (droppedPath && file) openPaper({ path: droppedPath, title: file.name, cwd: cwd ?? undefined });
+		if (droppedPath && file) openPaper({ path: droppedPath, title: file.name });
 	};
 	return {
 		recent,
 		paper,
+		companionSessionId,
 		page: { current: currentPage, total: numPages, jump: jumpPageNonce, setJump: setJumpPageNonce },
-		prefs: { autoTranslate, setAutoTranslate, sideTab, setSideTab, dragging, setDragging },
+		prefs,
 		notes,
 		highlights,
 		removeHighlightRef,
@@ -240,7 +278,7 @@ function LiteratureDropBody({ s }: { s: ReturnType<typeof useLiteratureViewState
 					jumpPageNonce={s.page.jump}
 					onPageMeta={s.handlePageMeta}
 					onHighlightsSync={s.handleHighlightsSync}
-					onPinNote={s.handlePinNote}
+					onAutoNote={s.upsertAutoNote}
 					onSaveMemory={s.handleSaveMemory}
 					onAskDragonfly={(sel) => s.handleAskDragonfly(undefined, sel)}
 				/>
@@ -283,7 +321,8 @@ export function LiteratureView() {
 			}
 			sideHeader={<LiteratureSideTabs tab={s.prefs.sideTab} onChange={s.prefs.setSideTab} />}
 			sideLabel={t("literature.side.label")}
-			defaultSideOpen
+			sideOpen={s.prefs.sideOpen}
+			onSideOpenChange={s.prefs.setSideOpen}
 			side={
 				<LiteratureSidePane
 					tab={s.prefs.sideTab}
@@ -292,12 +331,17 @@ export function LiteratureView() {
 					numPages={s.page.total}
 					notes={s.notes}
 					highlights={s.highlights}
+					companionSessionId={s.companionSessionId}
+					companionSending={s.companionSending}
 					onJumpPage={(page) => s.page.setJump((prev) => ({ page, nonce: (prev?.nonce ?? 0) + 1 }))}
 					onRemoveNote={s.handleRemoveNote}
 					onSaveNoteMemory={(note) => s.handleSaveMemory(note.sourceText, note.pageOrRange, note.translation)}
 					onRemoveHighlight={(id) => s.removeHighlightRef.current(id)}
 					onSaveHighlightMemory={(item) => s.handleSaveMemory(item.text, item.pageOrRange)}
 					onAskPrompt={(prompt) => s.handleAskDragonfly(prompt)}
+					onSendFollowUp={s.handleSendFollowUp}
+					onAbortDragonfly={s.handleAbortDragonfly}
+					onOpenCompanionInChat={s.handleOpenCompanionInChat}
 				/>
 			}
 		>
