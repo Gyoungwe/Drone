@@ -28,14 +28,17 @@ interface MobileNavStore {
 	tab: MobileTab;
 	hubSection: MobileHubSection;
 	forcedPreview: boolean;
+	drawerOpen: boolean;
 	setTab: (tab: MobileTab) => void;
 	setHubSection: (section: MobileHubSection) => void;
 	setForcedPreview: (forced: boolean) => void;
+	setDrawerOpen: (open: boolean) => void;
+	toggleDrawer: () => void;
 	syncFromUiView: (view: AppView) => void;
 }
 
 function viewToMobileState(view: AppView): { tab: MobileTab; hubSection?: MobileHubSection } | null {
-	if (view === "chat") return { tab: "chat" };
+	if (view === "chat" || view === "skills" || view === "mobile") return { tab: "chat" };
 	if (view === "knowledge" || view === "memory") return { tab: "knowledge" };
 	if (view === "projects" || view === "bots" || view === "schedule" || view === "hosts") {
 		return { tab: "hub", hubSection: view };
@@ -47,9 +50,10 @@ export const useMobileNavStore = create<MobileNavStore>((set, get) => ({
 	tab: "inbox",
 	hubSection: "projects",
 	forcedPreview: hasMobileQueryParam(),
+	drawerOpen: false,
 
 	setTab: (tab) => {
-		set({ tab });
+		set({ tab, drawerOpen: false });
 		if (tab === "chat" || tab === "inbox") {
 			useUiStore.getState().setView("chat");
 		} else if (tab === "knowledge") {
@@ -60,12 +64,12 @@ export const useMobileNavStore = create<MobileNavStore>((set, get) => ({
 	},
 
 	setHubSection: (hubSection) => {
-		set({ tab: "hub", hubSection });
+		set({ tab: "hub", hubSection, drawerOpen: false });
 		useUiStore.getState().setView(hubSection);
 	},
 
 	setForcedPreview: (forcedPreview) => {
-		set({ forcedPreview });
+		set({ forcedPreview, drawerOpen: false });
 		if (typeof window !== "undefined" && typeof window.history?.replaceState === "function") {
 			try {
 				const url = new URL(window.location.href);
@@ -78,16 +82,21 @@ export const useMobileNavStore = create<MobileNavStore>((set, get) => ({
 		}
 	},
 
+	setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
+
+	toggleDrawer: () => set((state) => ({ drawerOpen: !state.drawerOpen })),
+
 	syncFromUiView: (view) => {
 		const mapped = viewToMobileState(view);
 		if (!mapped) return;
 		set((state) => {
 			if (state.tab === "inbox" && view === "chat") return state;
 			const nextHub = mapped.hubSection ?? state.hubSection;
-			if (state.tab === mapped.tab && state.hubSection === nextHub) return state;
+			if (state.tab === mapped.tab && state.hubSection === nextHub && !state.drawerOpen) return state;
 			return {
 				tab: mapped.tab,
 				hubSection: nextHub,
+				drawerOpen: false,
 			};
 		});
 	},

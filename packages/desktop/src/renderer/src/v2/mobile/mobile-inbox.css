@@ -18,26 +18,26 @@
 	display: flex;
 	flex-direction: column;
 	gap: 12px;
-	padding: 16px;
-	border: 1px solid var(--color-border);
-	border-radius: 14px;
-	background: var(--color-surface);
+	padding-block-end: 16px;
+	border-block-end: 1px solid var(--color-border);
 }
 
 .v2-m-summary-stats {
 	display: grid;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 12px;
+	border-block: 1px solid var(--color-border);
 }
 
 .v2-m-stat {
 	display: flex;
 	flex-direction: column;
 	gap: 4px;
-	padding: 12px;
-	border: 1px solid var(--color-border);
-	border-radius: var(--radius-md);
-	background: var(--color-canvas);
+	padding: 12px 4px;
+}
+
+.v2-m-stat + .v2-m-stat {
+	padding-inline-start: 16px;
+	border-inline-start: 1px solid var(--color-border);
 }
 
 .v2-m-stat-val {

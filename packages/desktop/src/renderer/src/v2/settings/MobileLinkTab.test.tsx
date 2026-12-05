@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { useSettingsStore } from "../../stores/settings";
 import { useMobileNavStore } from "../mobile/use-mobile-layout";
-import { MobileLinkTab } from "./MobileLinkTab";
+import { MobileLinkView } from "./MobileLinkTab";
 import {
 	DEFAULT_MOBILE_LINK_PREFS,
 	generatePairingOtp,
@@ -84,10 +84,11 @@ describe("mobile-link-prefs", () => {
 	});
 });
 
-describe("MobileLinkTab", () => {
+describe("MobileLinkView", () => {
 	it("persists toggles and access mode changes to localStorage and wires explicit labels", () => {
-		render(<MobileLinkTab />);
+		render(<MobileLinkView />);
 
+		expect(screen.getByTestId("v2-mobile-link")).toBeTruthy();
 		expect(screen.getByTestId("v2-settings-mobile")).toBeTruthy();
 		expect(screen.getByTestId("v2-mlink-desktop-only").textContent).toContain("API / OAuth");
 		expect(screen.getByTestId("v2-mlink-devices-empty")).toBeTruthy();
@@ -117,7 +118,7 @@ describe("MobileLinkTab", () => {
 	});
 
 	it("regenerates one-time pairing code and toggles mobile preview", () => {
-		render(<MobileLinkTab />);
+		render(<MobileLinkView />);
 
 		const otpNode = screen.getByTestId("v2-mlink-otp-code");
 		expect(otpNode.textContent).toMatch(/^DRN-\d{3}-\d{3}$/);

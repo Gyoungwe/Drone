@@ -1,30 +1,29 @@
-/* V2 桌面端「设置 › 手机互联」专属样式（独立拆分，避免膨胀 settings.css） */
+/* V2 桌面端「手机互联」整页工作台专属样式（对齐 SkillsView / SchedulePage 单栏 820px + 右栏细线秩序） */
 
-.v2-mlink-pair-card {
+.v2-mlink-col {
+	max-inline-size: 820px;
+}
+
+.v2-mlink-pair-strip {
 	display: flex;
-	align-items: flex-start;
-	gap: var(--space-4);
+	align-items: center;
+	gap: var(--space-5);
 	margin-block-start: var(--space-3);
 	padding: var(--space-4);
 	border: 1px solid var(--color-border);
-	border-radius: var(--radius-lg);
+	border-radius: var(--radius-md);
 	background: var(--color-canvas);
 }
 
-.v2-mlink-pair-card.is-dim {
-	opacity: 0.85;
-}
-
-.v2-mlink-qr-box {
-	flex: none;
-	padding: var(--space-2);
-	border: 1px solid var(--color-border);
-	border-radius: var(--radius-md);
-	background: var(--color-surface);
+.v2-mlink-pair-strip.is-dim {
+	opacity: 0.86;
 }
 
 .v2-mlink-qr-svg {
 	display: block;
+	flex: none;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
 	shape-rendering: crispEdges;
 }
 
@@ -60,16 +59,6 @@
 	color: var(--color-ink);
 }
 
-.v2-mlink-otp-ttl {
-	font-size: 11px;
-	font-variant-numeric: tabular-nums;
-	color: var(--color-ink-dim);
-}
-
-.v2-mlink-otp-ttl.is-expired {
-	color: var(--color-warn);
-}
-
 .v2-mlink-note {
 	margin: 0;
 	font-size: 12px;
@@ -78,69 +67,121 @@
 	text-wrap: pretty;
 }
 
-.v2-mlink-pair-actions {
-	display: flex;
-	flex-wrap: wrap;
-	gap: var(--space-2);
-	margin-block-start: var(--space-1);
+.v2-mlink-devices-empty {
+	margin: 0;
+	padding-block: var(--space-4);
+	border-block-start: 1px solid var(--color-border);
+	border-block-end: 1px solid var(--color-border);
+	font-size: 12.5px;
+	line-height: 19px;
+	color: var(--color-ink-dim);
+	text-wrap: pretty;
 }
 
-.v2-mlink-isolated {
-	margin-block-start: var(--space-3);
-	padding: var(--space-4);
-	border: 1px solid var(--color-border);
-	border-radius: var(--radius-lg);
-	background: var(--color-canvas);
-}
-
-.v2-mlink-isolated-title {
-	font-size: 12px;
+/* ---------- 右侧辅助栏：连接概览与桌面独占安全边界 ---------- */
+.v2-mlink-side-head-title {
+	font-size: 12.5px;
 	font-weight: 600;
-	line-height: 18px;
 	color: var(--color-ink);
 }
 
-.v2-mlink-isolated-hint {
-	margin: var(--space-1) 0 var(--space-3);
-	font-size: 12px;
-	line-height: 18px;
-	color: var(--color-ink-dim);
+.v2-mlink-side {
+	display: flex;
+	flex: 1;
+	min-block-size: 0;
+	flex-direction: column;
+	gap: var(--space-6);
+	overflow-y: auto;
+	padding: var(--space-4);
 }
 
-.v2-mlink-isolated-badges {
+.v2-mlink-side-sec {
 	display: flex;
-	flex-wrap: wrap;
+	flex-direction: column;
 	gap: var(--space-2);
 }
 
-.v2-mlink-badge {
-	display: inline-flex;
-	align-items: center;
-	min-block-size: 24px;
-	padding-inline: var(--space-2);
-	border: 1px solid var(--color-border);
-	border-radius: 999px;
-	background: var(--color-surface);
+.v2-mlink-side-label {
+	margin: 0;
 	font-size: 11px;
-	font-weight: 500;
-	color: var(--color-ink-2);
-}
-
-.v2-mlink-devices-empty {
-	padding: var(--space-4);
-	border: 1px dashed var(--color-border);
-	border-radius: var(--radius-lg);
-	background: var(--color-canvas);
-	font-size: 12px;
-	line-height: 18px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
 	color: var(--color-ink-dim);
 }
 
-.v2-canvas.is-mobile .v2-mlink-pair-card {
+.v2-mlink-side-rows {
+	display: flex;
 	flex-direction: column;
-	align-items: stretch;
+	border-block-start: 1px solid var(--color-border);
 }
 
-.v2-canvas.is-mobile .v2-mlink-qr-box {
-	align-self: flex-start;
+.v2-mlink-side-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	padding-block: var(--space-3);
+	border-block-end: 1px solid var(--color-border);
+	font-size: 12px;
+}
+
+.v2-mlink-side-key {
+	flex: none;
+	color: var(--color-ink-dim);
+}
+
+.v2-mlink-side-val {
+	min-inline-size: 0;
+	text-align: end;
+	color: var(--color-ink);
+	overflow-wrap: break-word;
+}
+
+.v2-mlink-side-hint {
+	margin: 0;
+	font-size: 12px;
+	line-height: 18px;
+	color: var(--color-ink-dim);
+	text-wrap: pretty;
+}
+
+.v2-mlink-boundary-list {
+	display: flex;
+	flex-direction: column;
+	margin: var(--space-1) 0 0;
+	padding: 0;
+	list-style: none;
+	border-block-start: 1px solid var(--color-border);
+}
+
+.v2-mlink-boundary-item {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	padding-block: var(--space-2);
+	border-block-end: 1px solid var(--color-border);
+	font-size: 12px;
+	line-height: 18px;
+	color: var(--color-ink-2);
+}
+
+.v2-mlink-boundary-dot {
+	flex: none;
+	inline-size: 5px;
+	block-size: 5px;
+	border-radius: 999px;
+	background: var(--color-ink-faint);
+}
+
+.v2-mlink-side-meta {
+	margin: var(--space-1) 0 0;
+	font-family: var(--v2-font-mono, ui-monospace), monospace;
+	font-size: 11px;
+	line-height: 16px;
+	color: var(--color-ink-dim);
+}
+
+.v2-canvas.is-mobile .v2-mlink-pair-strip {
+	flex-direction: column;
+	align-items: flex-start;
 }

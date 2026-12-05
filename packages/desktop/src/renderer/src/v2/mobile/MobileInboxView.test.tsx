@@ -134,7 +134,7 @@ describe("MobileInboxView", () => {
 		expect(screen.queryByTestId("v2-mobile-opt-recommended")).toBeNull();
 		expect(screen.queryByTestId("v2-mobile-catchup-btn")).toBeNull();
 		expect(screen.queryByTestId("v2-mobile-new-task")).toBeNull();
-		expect(screen.getByTestId("v2-mobile-mode-pill").textContent).toContain("仅只读");
+		expect(screen.getByTestId("v2-mobile-mode-pill").textContent).toContain("仅观察");
 	});
 });
 

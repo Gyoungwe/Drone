@@ -10,6 +10,7 @@ export type AppView =
 	| "bots"
 	| "memory"
 	| "schedule"
+	| "mobile"
 	| `plugin:${string}`;
 
 /** Knowledge view tabs are owned by the full-screen page (there is no nested tab bar). */

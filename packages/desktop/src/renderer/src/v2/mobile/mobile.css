@@ -43,11 +43,6 @@
 	gap: var(--space-2);
 }
 
-.v2-m-brand-mark {
-	flex: none;
-	color: var(--color-ink);
-}
-
 .v2-m-topbar-title {
 	min-inline-size: 0;
 	overflow: hidden;
@@ -66,35 +61,16 @@
 	gap: 4px;
 }
 
-.v2-m-mode-pill {
+.v2-m-readonly-tag {
 	display: inline-flex;
 	align-items: center;
-	gap: 4px;
-	min-block-size: 24px;
-	padding-inline: 8px;
-	border: 1px solid var(--color-border);
+	padding: 2px 8px;
+	border: 1px solid var(--color-warn);
 	border-radius: 999px;
-	background: var(--color-surface);
 	font-size: 11px;
 	font-weight: 500;
-	color: var(--color-ink-2);
-	white-space: nowrap;
-}
-
-.v2-m-mode-pill.is-readonly {
-	border-color: var(--color-warn);
 	color: var(--color-warn);
-}
-
-.v2-m-mode-dot {
-	inline-size: 6px;
-	block-size: 6px;
-	border-radius: 999px;
-	background: var(--color-ok);
-}
-
-.v2-m-mode-pill.is-readonly .v2-m-mode-dot {
-	background: var(--color-warn);
+	white-space: nowrap;
 }
 
 .v2-m-icon-btn,

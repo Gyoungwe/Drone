@@ -19,6 +19,7 @@ import { KnowledgeMemoryView } from "./knowledge/KnowledgeMemoryView";
 import { useKnowledgeTarget } from "./knowledge/memory-target";
 import { MobileHubView } from "./mobile/MobileHubView";
 import { MobileInboxView } from "./mobile/MobileInboxView";
+import { MobileSidebarDrawer } from "./mobile/MobileSidebarDrawer";
 import { MobileTabBar } from "./mobile/MobileTabBar";
 import { MobileTopBar } from "./mobile/MobileTopBar";
 import { useIsMobileLayout, useMobileNavStore } from "./mobile/use-mobile-layout";
@@ -26,6 +27,7 @@ import { OnboardingModal } from "./onboarding/OnboardingModal";
 import { useOnboardingStore } from "./onboarding/onboarding-model";
 import { ProjectsView } from "./projects/ProjectsView";
 import { SchedulePage } from "./schedule/SchedulePage";
+import { MobileLinkView } from "./settings/MobileLinkTab";
 import { useMobileLinkPrefs } from "./settings/mobile-link-prefs";
 import { SettingsSheet } from "./settings/SettingsSheet";
 import { useApplyV2Prefs } from "./settings/v2-prefs";
@@ -52,6 +54,7 @@ function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
 	if (route.kind === "bots") return <BotSettingsView />;
 	if (route.kind === "skills") return <SkillsView />;
 	if (route.kind === "schedule") return <SchedulePage />;
+	if (route.kind === "mobile") return <MobileLinkView />;
 	if (route.kind === "hosts") return <HostsView />;
 	if (route.kind === "projects") return <ProjectsView />;
 	return <KnowledgeMemoryView key={route.layer} initialLayer={route.layer} />;
@@ -135,6 +138,7 @@ export function AppV2() {
 						</main>
 					</ConfirmHostProvider>
 					<MobileTabBar />
+					<MobileSidebarDrawer />
 				</>
 			) : (
 				<>
