@@ -32,7 +32,7 @@ export function parseWatchFilename(filename: string | Buffer | null): ChannelWat
 	if (segments.length === 0) return null;
 	const topic = segments[0];
 	if (!topic || topic.startsWith(".")) return null;
-	const last = segments[segments.length - 1] ?? topic;
+	const last = segments.at(-1) ?? topic;
 	if (last.startsWith(".")) return null;
 	return { topic, relPath: segments.join("/") };
 }

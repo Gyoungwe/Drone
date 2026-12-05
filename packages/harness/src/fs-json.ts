@@ -4,9 +4,9 @@ import { dirname } from "node:path";
 /** Strip single-line/block comments and trailing commas for forgiving JSONC parsing. */
 function stripJsonC(raw: string): string {
 	return raw
-		.replace(/^\s*\/\/.*$/gm, "")
-		.replace(/\/\*[\s\S]*?\*\//g, "")
-		.replace(/,\s*([}\]])/g, "$1");
+		.replaceAll(/^\s*\/\/.*$/gm, "")
+		.replaceAll(/\/\*[\s\S]*?\*\//g, "")
+		.replaceAll(/,\s*([}\]])/g, "$1");
 }
 
 /** Parse a JSON/JSONC object; returns null if invalid or not a plain object. */

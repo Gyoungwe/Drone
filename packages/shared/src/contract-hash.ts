@@ -53,7 +53,7 @@ export function sha256(text: string): string {
 				((words[i - 16] ?? 0) +
 					(rotate(x, 7) ^ rotate(x, 18) ^ (x >>> 3)) +
 					(words[i - 7] ?? 0) +
-					(rotate(y, 17) ^ rotate(y, 19) ^ (y >>> 10))) |
+					(rotate(y, 17) ^ rotate(y, 19) ^ (y >>> 10))) >>>
 				0;
 		}
 		let [a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0] = state;
@@ -63,19 +63,19 @@ export function sha256(text: string): string {
 					(rotate(e, 6) ^ rotate(e, 11) ^ rotate(e, 25)) +
 					((e & f) ^ (~e & g)) +
 					(constants[i] ?? 0) +
-					(words[i] ?? 0)) |
+					(words[i] ?? 0)) >>>
 				0;
-			const t2 = ((rotate(a, 2) ^ rotate(a, 13) ^ rotate(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+			const t2 = ((rotate(a, 2) ^ rotate(a, 13) ^ rotate(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
 			h = g;
 			g = f;
 			f = e;
-			e = (d + t1) | 0;
+			e = (d + t1) >>> 0;
 			d = c;
 			c = b;
 			b = a;
-			a = (t1 + t2) | 0;
+			a = (t1 + t2) >>> 0;
 		}
-		for (const [i, value] of [a, b, c, d, e, f, g, h].entries()) state[i] = ((state[i] ?? 0) + value) | 0;
+		for (const [i, value] of [a, b, c, d, e, f, g, h].entries()) state[i] = ((state[i] ?? 0) + value) >>> 0;
 	}
 	return state.map((value) => (value >>> 0).toString(16).padStart(8, "0")).join("");
 }

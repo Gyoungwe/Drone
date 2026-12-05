@@ -76,7 +76,7 @@ function buildSegment(rows: ChatRow[], stoppedAfter = false): ProcessSegment {
 	const categories = summarizeCategories(items, subagents);
 	const tools = categories.filter((c) => c.category !== "subagent").reduce((sum, c) => sum + c.count, 0);
 	const stageRows = rows.filter(isProgressRow);
-	const last = stageRows[stageRows.length - 1];
+	const last = stageRows.at(-1);
 	const latestStage = last && last.message.kind === "assistant" ? last.message.progress : undefined;
 	const working = metaRows.some((r) => r.working) || subagentRuns.some((r) => r.status === "running");
 	const statusText = [...metaRows].reverse().find((r) => r.statusText)?.statusText;

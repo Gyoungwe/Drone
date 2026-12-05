@@ -50,7 +50,7 @@ const SEGMENT_IMAGE_COUNT_LIMIT = 8;
 const LABEL_MAX = 60;
 
 /** 名称与摘录脱敏后截短；说明文件的标签是完整路径（界面要用它打开文件），不截。 */
-const clip = (text: string) => redactRecall(text).replace(/\s+/gu, " ").trim().slice(0, LABEL_MAX);
+const clip = (text: string) => redactRecall(text).replaceAll(/\s+/gu, " ").trim().slice(0, LABEL_MAX);
 
 function category(
 	id: ContextCategoryId,

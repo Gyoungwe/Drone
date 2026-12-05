@@ -10,7 +10,7 @@ type ParsedHost = Omit<ComputeSshConfigHost, "source">;
 
 function words(value: string): string[] {
 	return (value.match(/(?:[^\s"]+|"[^"]*")+/g) ?? [])
-		.map((item) => item.replace(/^"|"$/g, ""))
+		.map((item) => item.replaceAll(/^"|"$/g, ""))
 		.filter(Boolean);
 }
 

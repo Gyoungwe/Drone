@@ -24,7 +24,7 @@ function sanitizeUrlForBrief(raw: string | undefined, hostOnly = false): string 
 	return hostOnly ? "" : trimmed.replace(/[?#].*$/su, "").replace(/^[^/@]*@/u, "");
 }
 
-const lastSegment = (path: string) => path.split(/[\\/]/u).filter(Boolean).pop() ?? "";
+const lastSegment = (path: string) => path.split(/[\\/]/u).findLast(Boolean) ?? "";
 
 /** 命令只取可执行文件名（不带路径和参数，防止 --api-key / 私密文件路径出境；整行写在 command 里的也只取第一段）。 */
 function commandBasename(command: string | undefined): string {

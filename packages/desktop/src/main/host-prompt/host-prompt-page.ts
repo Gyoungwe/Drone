@@ -47,11 +47,11 @@ const PALETTE = {
 
 export const HOST_PROMPT_WIDTH = 520;
 
-const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+const escapeHtml = (text: string) => text.replaceAll(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 
 /** 绝对路径用等宽小字（先转义，路径里不会出现被转义的字符） */
 const PATH = /((?:~|\/)(?:[\w.\-~]+\/)+[\w.\-~]*)/g;
-const inline = (text: string) => escapeHtml(text).replace(PATH, "<code>$1</code>");
+const inline = (text: string) => escapeHtml(text).replaceAll(PATH, "<code>$1</code>");
 
 /** 段首「标签：」（2–10 个字、不含空格）加粗 */
 const LABEL = /^([^：:\s]{2,10})[：:]\s*(.*)$/;

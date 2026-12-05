@@ -161,7 +161,7 @@ export class TraceRecorder {
 	private async rotateNow(): Promise<void> {
 		try {
 			const dir = dirname(this.filePath);
-			const ts = new Date().toISOString().replace(/[:.]/g, "-");
+			const ts = new Date().toISOString().replaceAll(/[:.]/g, "-");
 			await rename(this.filePath, join(dir, `trace-${this.sessionId}.${ts}.jsonl`));
 			this.sizeBytes = 0;
 			await sweepArchived(dir, this.sessionId);
@@ -196,7 +196,7 @@ async function rotateIfLarge(
 	try {
 		const { size } = await stat(filePath);
 		if (size < maxBytes) return;
-		const ts = new Date().toISOString().replace(/[:.]/g, "-");
+		const ts = new Date().toISOString().replaceAll(/[:.]/g, "-");
 		await rename(filePath, join(dir, `trace-${sessionId}.${ts}.jsonl`));
 	} catch {
 		// 不存在/失败都无需处理

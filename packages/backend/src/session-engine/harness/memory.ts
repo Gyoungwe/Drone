@@ -22,8 +22,8 @@ export function estimateTokens(text: string): number {
 
 /** 入库前清洗：去掉 <private>…</private>，脱敏密钥，压成一行并截断。 */
 export function cleanMemoryText(text: string, max: number): string {
-	const flat = redactRecall(text.replace(/<private>[\s\S]*?(?:<\/private>|$)/giu, " "))
-		.replace(/\s+/gu, " ")
+	const flat = redactRecall(text.replaceAll(/<private>[\s\S]*?(?:<\/private>|$)/giu, " "))
+		.replaceAll(/\s+/gu, " ")
 		.trim();
 	return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }

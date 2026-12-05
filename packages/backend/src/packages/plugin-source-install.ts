@@ -216,7 +216,7 @@ export class PackageSourceInstaller {
 	}
 
 	private async promote(stage: string, identity: ReturnType<typeof identityOf>): Promise<string> {
-		const slug = identity.packageName.replace(/^@/u, "").replace(/[^a-z0-9.-]+/giu, "-");
+		const slug = identity.packageName.replace(/^@/u, "").replaceAll(/[^a-z0-9.-]+/giu, "-");
 		const installPath = join(this.root, `${slug}-${identity.integrity.slice(0, 12)}`);
 		if (existsSync(installPath)) throw new Error("This plugin source is already staged; remove it first");
 		await rename(stage, installPath);

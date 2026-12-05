@@ -132,7 +132,7 @@ describe("local bounded file reads without Electron or scientific validation", (
 		await expect(
 			previewLocalFile(await fixture("cut.csv.gz", bytes.subarray(0, bytes.length - 6))),
 		).rejects.toThrow("Cannot decode");
-		bytes[bytes.length - 8] = ((bytes[bytes.length - 8] || 0) + 1) % 256;
+		bytes[bytes.length - 8] = ((bytes.at(-8) || 0) + 1) % 256;
 		await expect(previewLocalFile(await fixture("crc.csv.gz", bytes))).rejects.toThrow("Cannot decode");
 	});
 	it("keeps images/PDF bounded and SVG available as both image and source", async () => {

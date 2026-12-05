@@ -11,7 +11,7 @@ export function generateBotId(): string {
 }
 
 export function bundledDigest(content: string): string {
-	return createHash("sha256").update(content.replace(/\r\n/gu, "\n"), "utf8").digest("hex");
+	return createHash("sha256").update(content.replaceAll("\r\n", "\n"), "utf8").digest("hex");
 }
 
 export const userBotsDir = (agentDir: string): string => join(agentDir, "agents");

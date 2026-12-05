@@ -38,7 +38,7 @@ export function matchPattern(pattern: string, text: string): boolean {
 		.map((ch) => {
 			if (ch === "*") return ".*";
 			if (ch === "?") return ".";
-			return ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+			return ch.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
 		})
 		.join("");
 	return new RegExp(`^${regex}$`).test(text);
@@ -190,7 +190,7 @@ function windowsShellPath(path: string): string {
 export function toolTargetPath(raw: string, base: string | undefined): string | null {
 	const windows = process.platform === "win32";
 	const paths = windows ? win32 : posix;
-	let path = raw.replace(UNICODE_SPACES, " ");
+	let path = raw.replaceAll(UNICODE_SPACES, " ");
 	if (path.startsWith("@")) path = path.slice(1);
 	if (windows) path = windowsShellPath(path);
 	if (path === "~") path = homedir();

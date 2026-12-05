@@ -27,7 +27,7 @@ const PRIMARY_KEYS = [
 const MAX = 120;
 
 const clip = (value: string, limit = MAX): string => {
-	const flat = value.replace(/\s+/g, " ").trim();
+	const flat = value.replaceAll(/\s+/g, " ").trim();
 	return flat.length > limit ? `${flat.slice(0, limit - 1)}…` : flat;
 };
 

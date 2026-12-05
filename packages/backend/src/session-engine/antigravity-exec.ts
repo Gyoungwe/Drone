@@ -85,17 +85,17 @@ export function sanitizeUpdateError(error: unknown): string {
 		(typeof rec?.stderr === "string" && rec.stderr.trim()) ||
 		(error instanceof Error ? error.message : String(error));
 	const cleaned = raw
-		.replace(ANSI_ESCAPE_RE, "")
-		.replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/giu, "Bearer [REDACTED]")
-		.replace(/\bya29\.[A-Za-z0-9._-]+/gu, "[REDACTED]")
-		.replace(/\bAIza[A-Za-z0-9_-]{10,}/gu, "[REDACTED]")
-		.replace(
+		.replaceAll(ANSI_ESCAPE_RE, "")
+		.replaceAll(/\bBearer\s+[A-Za-z0-9._~+/=-]+/giu, "Bearer [REDACTED]")
+		.replaceAll(/\bya29\.[A-Za-z0-9._-]+/gu, "[REDACTED]")
+		.replaceAll(/\bAIza[A-Za-z0-9_-]{10,}/gu, "[REDACTED]")
+		.replaceAll(
 			/\b(access_token|refresh_token|id_token|api[_-]?key|token|secret|password)\b(\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}]+)/giu,
 			"$1$2[REDACTED]",
 		)
 		.split(/\r?\n/u)
 		.map((line) => line.trim())
 		.find((line) => line.length > 0 && !line.startsWith("Command failed:"));
-	const summary = (cleaned ?? "未知错误").replace(/\s+/gu, " ").trim();
+	const summary = (cleaned ?? "未知错误").replaceAll(/\s+/gu, " ").trim();
 	return summary.length > MAX_ERROR_LEN ? `${summary.slice(0, MAX_ERROR_LEN)}…` : summary;
 }

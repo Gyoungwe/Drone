@@ -55,7 +55,7 @@ describe("volume", () => {
 		expect([y.width, y.height]).toEqual([4, 2]);
 		expect(y.values[0]).toBe(120); // 顶行 = 最高 z
 		const x = volumeSlice(vol, "x", 99); // 越界夹紧
-		expect(x.values[x.values.length - 1]).toBe(3 + 20);
+		expect(x.values.at(-1)).toBe(3 + 20);
 		expect(volumeMip(vol).values[0]).toBe(100);
 		expect(sliceToRgba(z, vol.min, vol.max).length).toBe(4 * 3 * 4);
 	});

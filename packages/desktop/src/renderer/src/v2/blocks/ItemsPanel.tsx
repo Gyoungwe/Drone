@@ -78,12 +78,13 @@ function NeedsYouCard({
 						<input
 							type="text"
 							className="v2-item-input"
+							aria-label={t("home.items.customPlaceholder")}
 							value={custom}
 							disabled={busy}
 							placeholder={t("home.items.customPlaceholder")}
 							onChange={(e) => setCustom(e.target.value)}
 							onKeyDown={(e) => {
-								if (e.key === "Enter" && !e.shiftKey) {
+								if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
 									e.preventDefault();
 									submit();
 								}

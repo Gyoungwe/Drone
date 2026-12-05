@@ -5,7 +5,7 @@ import { useT } from "../../i18n";
 import { BotMark, StatusTag } from "./ScheduleParts";
 import { type HistoryRow, type ScheduleItem, shortWhen, waitDeadlineMs } from "./schedule-model";
 
-const baseName = (path: string) => path.split(/[\\/]/u).filter(Boolean).at(-1) ?? path;
+const baseName = (path: string) => path.split(/[\\/]/u).findLast(Boolean) ?? path;
 
 export interface RowEnv {
 	now: number;

@@ -36,7 +36,7 @@ it("renders headings, inline formatting, GFM tables, and read-only task lists", 
 	expect(container.querySelector("p del")?.textContent).toBe("deleted");
 	expect(container.querySelector("p code")?.textContent).toBe("inline");
 	expect(container.querySelector(".resource-table-scroll table tbody tr strong")?.textContent).toBe("Cell");
-	const tasks = screen.getAllByRole("listitem").map((item) => item.textContent?.replace(/\s+/g, " "));
+	const tasks = screen.getAllByRole("listitem").map((item) => item.textContent?.replaceAll(/\s+/g, " "));
 	expect(tasks).toEqual(["☑ done", "☐ pending"]);
 	expect(container.querySelector("input")).toBeNull();
 });

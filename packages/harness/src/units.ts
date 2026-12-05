@@ -73,7 +73,7 @@ export function resolvePackageHarnessUnits(
 		.split(",")
 		.map((value) => value.trim())
 		.filter(Boolean)
-		.map((value) => value.replace(/\s+/gu, "").toLowerCase());
+		.map((value) => value.replaceAll(/\s+/gu, "").toLowerCase());
 	if (disabled.includes("all")) {
 		for (const unit of HARNESS_PACKAGE_UNITS) units[unit] = false;
 	}

@@ -86,7 +86,7 @@ function validateTarChecksum(header: Buffer): void {
 }
 
 function tarSize(header: Buffer): number {
-	const text = tarString(header, 124, 136).trim().replace(/\0/gu, "");
+	const text = tarString(header, 124, 136).trim().replaceAll("\0", "");
 	if (!text) return 0;
 	if (!/^[0-7]+$/u.test(text)) {
 		throw new Error(`Malformed tar header: invalid octal size "${text}"`);
@@ -279,7 +279,7 @@ const isSkillMarkdownPath = (rel: string): boolean => rel.startsWith("skills/") 
 
 function fallbackSkillName(relativePath: string): string {
 	const parts = relativePath.split("/");
-	return parts[parts.length - 2] ?? "unknown";
+	return parts.at(-2) ?? "unknown";
 }
 
 /** Pass 1: discover SKILL.md entries in the archive and filter live by permissive license allowlist. */

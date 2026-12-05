@@ -11,7 +11,7 @@ export interface DeliveredFile {
 }
 
 export function basenameOf(path: string): string {
-	return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+	return path.split(/[\\/]/).findLast(Boolean) ?? path;
 }
 
 /** 解析工具参数（流式中途可能是不完整 JSON → 返回空）。 */

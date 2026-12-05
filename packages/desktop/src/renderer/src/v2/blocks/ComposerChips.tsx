@@ -47,7 +47,7 @@ function ProjectChip() {
 	const daily = isDailyCwd(cwd);
 	const name = daily
 		? t("projects.daily")
-		: (cwd?.split(/[\\/]/).filter(Boolean).pop() ?? t("projects.selectProject"));
+		: (cwd?.split(/[\\/]/).findLast(Boolean) ?? t("projects.selectProject"));
 	const Icon = daily ? CoffeeIcon : ProjectsIcon;
 	return (
 		<button

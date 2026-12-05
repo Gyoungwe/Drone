@@ -31,10 +31,10 @@
 
 | 扩展包 | 锁定版本 | 职责定位 |
 |---|---|---|
-| `@gyoungwe/pi-core` | `1.1.0` | 核心项目记忆、状态与基础工具 |
-| `@gyoungwe/pi-bots` | `0.1.0` | Bot B1–B4 名册、同行委派、独立 Review Bot 与签名 Handoff |
-| `@gyoungwe/pi-lab-tools` | `0.1.0` | 实验与通用科研辅助工具 |
-| `@gyoungwe/pi-knowledge` | `1.0.1` | 本地知识库、Vault 读写与 WebDAV 同步 |
+| `@gyoungwe/pi-core` | `1.1.1` | 核心项目记忆、状态与基础工具 |
+| `@gyoungwe/pi-bots` | `0.1.1` | Bot B1–B4 名册、同行委派、独立 Review Bot 与签名 Handoff |
+| `@gyoungwe/pi-lab-tools` | `0.1.1` | 实验与通用科研辅助工具 |
+| `@gyoungwe/pi-knowledge` | `1.0.2` | 本地知识库、Vault 读写与 WebDAV 同步 |
 | `@gyoungwe/pi-research` | `1.0.1` | 文献检索、Zotero 写入与对账 |
 | `@gyoungwe/pi-inquiry` | `1.0.1` | 研究问题拆解与证据综合 |
 | `@gyoungwe/pi-discovery` | `1.0.1` | 文献雷达与发现流 |

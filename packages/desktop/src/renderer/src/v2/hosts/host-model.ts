@@ -64,17 +64,17 @@ export function gaugeTone(pct: number | null): "warn" | "ok" | "ink" {
 	return pct <= 35 ? "ok" : "ink";
 }
 
-const ACTIVE: readonly ComputeJob["state"][] = ["running", "queued"];
+const ACTIVE: ReadonlySet<ComputeJob["state"]> = new Set(["running", "queued"]);
 
 /** 某台主机的作业：进行中 / 排队在前，其余按更新时间倒序 */
 export function jobsForHost(jobs: readonly ComputeJob[], hostId: string): ComputeJob[] {
-	const rank = (job: ComputeJob) => (ACTIVE.includes(job.state) ? 0 : 1);
+	const rank = (job: ComputeJob) => (ACTIVE.has(job.state) ? 0 : 1);
 	return jobs
 		.filter((job) => job.hostId === hostId)
 		.sort((a, b) => rank(a) - rank(b) || b.updatedAt.localeCompare(a.updatedAt));
 }
 
-export const isActiveJob = (job: ComputeJob) => ACTIVE.includes(job.state);
+export const isActiveJob = (job: ComputeJob) => ACTIVE.has(job.state);
 
 /** 作业进度百分比：有任务计数才算，否则 undefined（不画假进度） */
 export function jobPercent(job: ComputeJob): number | undefined {
@@ -156,8 +156,8 @@ export function hostInputFromForm(form: HostForm): ComputeHostInput | null {
 	if (!endpoint) return null;
 	const alias =
 		endpoint
-			.replace(ALIAS_UNSAFE, "-")
-			.replace(/^-+|-+$/g, "")
+			.replaceAll(ALIAS_UNSAFE, "-")
+			.replaceAll(/^-+|-+$/g, "")
 			.slice(0, 64) || "host";
 	const port = Number(form.port);
 	return {
@@ -175,8 +175,8 @@ export function hostInputFromForm(form: HostForm): ComputeHostInput | null {
 function sanitizeSshAlias(raw: string): string {
 	return (
 		raw
-			.replace(ALIAS_UNSAFE, "-")
-			.replace(/^-+|-+$/g, "")
+			.replaceAll(ALIAS_UNSAFE, "-")
+			.replaceAll(/^-+|-+$/g, "")
 			.slice(0, 64) || "host"
 	);
 }

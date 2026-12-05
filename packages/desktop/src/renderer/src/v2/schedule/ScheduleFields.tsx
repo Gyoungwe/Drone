@@ -9,7 +9,7 @@ import { Segmented } from "../settings/parts";
 type Patch = (next: Partial<BotScheduleEntry>) => void;
 type Frequency = BotScheduleEntry["frequency"];
 const FREQUENCIES: readonly Frequency[] = ["daily", "weekly", "hourly", "monthly"];
-const baseName = (path: string) => path.split(/[\\/]/u).filter(Boolean).at(-1) ?? path;
+const baseName = (path: string) => path.split(/[\\/]/u).findLast(Boolean) ?? path;
 
 /** 执行 bot：形象 + 名字的胶囊，单选。 */
 export function BotPicker({

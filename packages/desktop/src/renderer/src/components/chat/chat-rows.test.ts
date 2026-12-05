@@ -299,12 +299,12 @@ describe("turnDiff chip 行（桌面路径）", () => {
 			agentActive: true,
 		};
 		const rows = buildChatRows(t, "s1", 1, { turnChanges: [changes(0)], enteringTurn: null });
-		const tail = rows[rows.length - 1];
+		const tail = rows.at(-1);
 		// 轮末 assistant 无正文 → 收进折叠组，tail chip 前一行是 metaGroup
 		if (tail?.kind !== "turnDiff") throw new Error(`expect turnDiff, got ${tail?.kind}`);
 		expect(tail.running).toBe(true);
 		expect(tail.afterMetaGroup).toBe(true);
-		expect(rows[rows.length - 2]?.kind).toBe("metaGroup");
+		expect(rows.at(-2)?.kind).toBe("metaGroup");
 	});
 
 	it("不传 turnChanges 不生成 turnDiff 行（旧路径零行为变化）", () => {

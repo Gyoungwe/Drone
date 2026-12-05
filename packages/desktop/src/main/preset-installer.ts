@@ -152,7 +152,7 @@ function packageUnits(entry: PresetPackage, files: Map<string, TarFile>): Unit[]
 	const pkg = packageJson(files, "package.json");
 	if (pkg?.name !== entry.name || pkg.version !== entry.version)
 		throw invalid(`${entry.archive} package identity did not match`);
-	const bundled: unknown[] = [pkg.bundleDependencies, pkg.bundledDependencies].flat();
+	const bundled: Set<unknown> = new Set([pkg.bundleDependencies, pkg.bundledDependencies].flat());
 	const nested = new Map<string, Map<string, TarFile>>();
 	for (const [path, file] of files) {
 		const [, name, rest] = NESTED.exec(path) ?? [];
@@ -161,7 +161,7 @@ function packageUnits(entry: PresetPackage, files: Map<string, TarFile>): Unit[]
 	}
 	const promoted = [...nested].flatMap(([name, subFiles]): Unit[] => {
 		const sub = packageJson(subFiles, "package.json");
-		const plugin = subFiles.has("plugin.manifest.json") || bundled.includes(name);
+		const plugin = subFiles.has("plugin.manifest.json") || bundled.has(name);
 		const valid = plugin && isPackageName(name) && name === name.toLowerCase() && sub?.name === name;
 		return valid && isPackageVersion(sub.version) ? [{ name, version: sub.version, files: subFiles }] : [];
 	});
@@ -199,8 +199,10 @@ async function register(agentDir: string, units: readonly Unit[]): Promise<void>
 	const pinned = Object.fromEntries(units.map(({ name, version }) => [name, version]));
 	const packages: unknown[] = Array.isArray(settings.packages) ? settings.packages : [];
 	const sources = packages.map((item) => (typeof item === "string" ? item : record(item)?.source));
-	const names = sources.map((source) => (typeof source === "string" ? npmPackageName(source) : undefined));
-	const added = units.filter(({ name }) => !names.includes(name)).map(({ name }) => `npm:${name}`);
+	const names = new Set(
+		sources.map((source) => (typeof source === "string" ? npmPackageName(source) : undefined)),
+	);
+	const added = units.filter(({ name }) => !names.has(name)).map(({ name }) => `npm:${name}`);
 	await writeObject(npmPath, { ...npm, dependencies: { ...pinned, ...record(npm.dependencies) } });
 	await writeObject(settingsPath, { ...settings, packages: [...packages, ...added] });
 }

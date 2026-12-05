@@ -16,7 +16,7 @@ const KEY = "drone.v2.sidebar";
 export const SIDEBAR_COLLAPSE_KEY = "drone.v2.sidebar.collapsed";
 /** 宽屏默认展开断点（px） */
 export const SIDEBAR_WIDE_BREAKPOINT = 1100;
-const SORTS: readonly ProjectSort[] = ["recent", "name", "count"];
+const SORTS: ReadonlySet<ProjectSort> = new Set(["recent", "name", "count"]);
 export const DEFAULT_SIDEBAR_PREFS: SidebarPrefs = { sort: "recent", aliases: {}, hidden: {} };
 
 /** 读取 V2 左侧栏初始折叠态：未显式写入时，>=1100px 默认展开，忽略旧键 drone.sidebar.collapsed=1。 */
@@ -59,7 +59,7 @@ export function parseSidebarPrefs(raw: string | null): SidebarPrefs {
 	if (!data || typeof data !== "object") return DEFAULT_SIDEBAR_PREFS;
 	const record = data as Record<string, unknown>;
 	return {
-		sort: SORTS.includes(record.sort as ProjectSort) ? (record.sort as ProjectSort) : "recent",
+		sort: SORTS.has(record.sort as ProjectSort) ? (record.sort as ProjectSort) : "recent",
 		aliases: stringRecord(record.aliases, (v): v is string => typeof v === "string" && v.trim() !== ""),
 		hidden: stringRecord(record.hidden, (v): v is number => typeof v === "number" && Number.isFinite(v)),
 	};

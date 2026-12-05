@@ -75,7 +75,7 @@ export function record(value: unknown): HarnessBranchEntry | undefined {
 
 export function boundedText(value: unknown, limit = 1_200): string | undefined {
 	if (typeof value !== "string") return undefined;
-	const text = value.replace(/\s+/gu, " ").trim();
+	const text = value.replaceAll(/\s+/gu, " ").trim();
 	return text ? (text.length > limit ? `${text.slice(0, limit - 1)}…` : text) : undefined;
 }
 

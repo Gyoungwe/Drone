@@ -22,7 +22,7 @@ function actualDigests(): Record<string, string> {
 			.sort(([a], [b]) => a.localeCompare(b))
 			.map(([key, file]) => [
 				key,
-				createHash("sha256").update(readFileSync(file, "utf8").replace(/\r\n/g, "\n")).digest("hex"),
+				createHash("sha256").update(readFileSync(file, "utf8").replaceAll("\r\n", "\n")).digest("hex"),
 			]),
 	);
 }

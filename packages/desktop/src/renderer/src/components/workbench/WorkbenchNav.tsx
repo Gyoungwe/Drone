@@ -17,8 +17,8 @@ import {
 import { ScheduleNavItem } from "./MemoryNavItem";
 
 type PrimaryNavKey = "newTask" | "projects" | "bots" | "knowledge" | "skills" | "hosts";
-const SKILLS_SETTINGS_CATEGORIES: readonly string[] = ["skills", "mcp", "zotero", "extensions"];
-const HOST_SETTINGS_CATEGORIES: readonly string[] = ["compute", "workflows"];
+const SKILLS_SETTINGS_CATEGORIES: ReadonlySet<string> = new Set(["skills", "mcp", "zotero", "extensions"]);
+const HOST_SETTINGS_CATEGORIES: ReadonlySet<string> = new Set(["compute", "workflows"]);
 
 export function isPrimaryNavActive(
 	key: PrimaryNavKey,
@@ -31,11 +31,10 @@ export function isPrimaryNavActive(
 	if (key === "skills")
 		return (
 			state.view === "skills" ||
-			(state.settingsOpen && SKILLS_SETTINGS_CATEGORIES.includes(state.settingsCategory))
+			(state.settingsOpen && SKILLS_SETTINGS_CATEGORIES.has(state.settingsCategory))
 		);
 	return (
-		state.view === "hosts" ||
-		(state.settingsOpen && HOST_SETTINGS_CATEGORIES.includes(state.settingsCategory))
+		state.view === "hosts" || (state.settingsOpen && HOST_SETTINGS_CATEGORIES.has(state.settingsCategory))
 	);
 }
 

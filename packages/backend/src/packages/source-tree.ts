@@ -181,8 +181,8 @@ export async function copySingleFile(file: string, target: string): Promise<Tree
 	const slug = name
 		.slice(0, -extension.length)
 		.toLowerCase()
-		.replace(/[^a-z0-9]+/gu, "-")
-		.replace(/^-|-$/gu, "");
+		.replaceAll(/[^a-z0-9]+/gu, "-")
+		.replaceAll(/^-|-$/gu, "");
 	const stats: TreeStats = { files: 0, bytes: 0 };
 	await mkdir(target, { recursive: true });
 	await copyFileCounted(await realpath(file), join(target, name), stats);

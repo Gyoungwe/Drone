@@ -82,7 +82,7 @@ export function translate(
 ): string {
 	const template = resolve(language, key) ?? key;
 	if (!params) return template;
-	return template.replace(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? `{${name}}`));
+	return template.replaceAll(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? `{${name}}`));
 }
 
 /** 可选翻译：键不存在时返回 null（供扩展贡献的回执卡 / 状态记号回退到原文）。 */

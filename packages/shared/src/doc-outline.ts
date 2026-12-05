@@ -20,17 +20,17 @@ const LATEX_LEVEL: Record<string, number> = {
 
 function cleanLatex(text: string): string {
 	return text
-		.replace(/\\(?:textbf|textit|emph|texttt|underline)\{([^}]*)\}/g, "$1")
-		.replace(/\\(?:cite|ref|eqref|label)\{[^}]*\}/g, "[…]")
-		.replace(/~/g, " ")
-		.replace(/\\[a-zA-Z]+\*?(\[[^\]]*\])?/g, "")
-		.replace(/[{}]/g, "")
-		.replace(/\s+/g, " ")
+		.replaceAll(/\\(?:textbf|textit|emph|texttt|underline)\{([^}]*)\}/g, "$1")
+		.replaceAll(/\\(?:cite|ref|eqref|label)\{[^}]*\}/g, "[…]")
+		.replaceAll("~", " ")
+		.replaceAll(/\\[a-zA-Z]+\*?(\[[^\]]*\])?/g, "")
+		.replaceAll(/[{}]/g, "")
+		.replaceAll(/\s+/g, " ")
 		.trim();
 }
 
 export function latexOutline(source: string): DocOutline {
-	const body = source.replace(/(^|[^\\])%.*$/gm, "$1");
+	const body = source.replaceAll(/(^|[^\\])%.*$/gm, "$1");
 	const title = /\\title\{([^}]*)\}/.exec(body)?.[1];
 	const main = body.includes("\\begin{document}")
 		? body.slice(body.indexOf("\\begin{document}") + 16, body.indexOf("\\end{document}") >>> 0 || undefined)
@@ -57,11 +57,11 @@ export function latexOutline(source: string): DocOutline {
 
 export function typstOutline(source: string): DocOutline {
 	const blocks: DocBlock[] = [];
-	const lines = source.replace(/\/\/.*$/gm, "").split(/\r?\n/);
+	const lines = source.replaceAll(/\/\/.*$/gm, "").split(/\r?\n/);
 	let para: string[] = [];
 	const flush = () => {
-		const text = para.join(" ").replace(/\s+/g, " ").trim();
-		if (text) blocks.push({ kind: "paragraph", text: text.replace(/[*_]/g, "") });
+		const text = para.join(" ").replaceAll(/\s+/g, " ").trim();
+		if (text) blocks.push({ kind: "paragraph", text: text.replaceAll(/[*_]/g, "") });
 		para = [];
 	};
 	let title: string | undefined;
@@ -80,9 +80,9 @@ export function typstOutline(source: string): DocOutline {
 				text: math
 					.join("\n")
 					.trim()
-					.replace(/^\$\s*|\s*\$$/g, ""),
+					.replaceAll(/^\$\s*|\s*\$$/g, ""),
 			});
-		} else if (/^#/.test(line)) {
+		} else if (line.startsWith("#")) {
 			flush();
 			title ??= /title:\s*"([^"]+)"/.exec(line)?.[1] ?? /^#title\[(.*)\]/.exec(line)?.[1];
 		} else if (!line.trim()) flush();

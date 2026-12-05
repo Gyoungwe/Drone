@@ -10,7 +10,10 @@ export const SUBAGENT_HUES = 8;
 /** djb2：同名任何时刻同色（跨会话 / 跨进程稳定，不依赖注册顺序） */
 export function subagentHue(name: string): number {
 	let hash = 5381;
-	for (let i = 0; i < name.length; i++) hash = ((hash << 5) + hash + name.charCodeAt(i)) | 0;
+	for (let i = 0; i < name.length; i++) {
+		// oxlint-disable-next-line unicorn/prefer-math-trunc -- djb2 requires 32-bit integer wrap, not float truncation
+		hash = ((hash << 5) + hash + name.charCodeAt(i)) | 0;
+	}
 	return Math.abs(hash) % SUBAGENT_HUES;
 }
 

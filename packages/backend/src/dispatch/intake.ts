@@ -10,7 +10,7 @@ const log = createLogger("dispatch-intake");
 const MAX_GOAL = CHANNEL_MESSAGE_MAX;
 /** 去掉控制符与双向控制符（保留换行与制表）；用户从界面发的消息也按这一条清洗。 */
 export const stripChannelControls = (body: string) =>
-	body.replace(/(?![\n\t])[\p{Cc}\p{Zl}\p{Zp}\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, "");
+	body.replaceAll(/(?![\n\t])[\p{Cc}\p{Zl}\p{Zp}\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, "");
 const cleanGoal = (body: string) => stripChannelControls(body).slice(0, MAX_GOAL);
 
 /**

@@ -116,7 +116,7 @@ export function failPackageOperation(
 	const message = missingNpm
 		? `${NPM_NOT_FOUND_SENTINEL}: npm executable not found on PATH (install Node.js, then restart the app)`
 		: (error instanceof Error ? error.message : String(error))
-				.replace(/([A-Z_]*(?:TOKEN|PASSWORD|SECRET|API[_-]?KEY)[A-Z_]*\s*[=:]\s*)\S+/giu, "$1[redacted]")
+				.replaceAll(/([A-Z_]*(?:TOKEN|PASSWORD|SECRET|API[_-]?KEY)[A-Z_]*\s*[=:]\s*)\S+/giu, "$1[redacted]")
 				.slice(0, 1000);
 	receipt.status = "failed";
 	receipt.effect = "current-session";

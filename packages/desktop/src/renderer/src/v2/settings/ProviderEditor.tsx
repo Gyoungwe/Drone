@@ -1,5 +1,5 @@
 import type { ProviderInfo } from "@drone/shared";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { ModelRowsEditor } from "../../components/settings/providers/ModelRowsEditor";
 import { ProviderVendorIcon } from "../../components/settings/providers/ProviderVendorIcon";
 import { EditorialModal, type EditorialModalAction } from "../../components/ui/EditorialModal";
@@ -22,14 +22,31 @@ import {
 
 type T = ReturnType<typeof useT>;
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+function Field({
+	id,
+	hintId,
+	label,
+	hint,
+	children,
+}: {
+	id: string;
+	hintId?: string;
+	label: string;
+	hint?: string;
+	children: ReactNode;
+}) {
 	return (
-		// biome-ignore lint/a11y/noLabelWithoutControl: the control is passed as children and wrapped by this label
-		<label className="v2-set-field">
-			<span className="v2-set-field-label">{label}</span>
+		<div className="v2-set-field">
+			<label className="v2-set-field-label" htmlFor={id}>
+				{label}
+			</label>
 			{children}
-			{hint && <span className="v2-set-field-hint">{hint}</span>}
-		</label>
+			{hint && (
+				<span id={hintId} className="v2-set-field-hint">
+					{hint}
+				</span>
+			)}
+		</div>
 	);
 }
 
@@ -63,14 +80,35 @@ async function removeProvider(provider: ProviderInfo, t: T): Promise<boolean> {
 }
 
 function CustomFields({ form, set, locked, t }: { form: ProviderForm; set: Setter; locked: boolean; t: T }) {
+	const idInput = useId();
+	const idHint = useId();
+	const nameInput = useId();
+	const urlInput = useId();
+	const apiInput = useId();
 	return (
 		<>
 			<div className="v2-set-field-grid">
-				<Field label="ID" hint={locked ? t("settings.v2.providers.idLocked") : undefined}>
-					<input className="v2-set-input" value={form.id} disabled={locked} onChange={set("id")} />
-				</Field>
-				<Field label={t("settings.v2.providers.displayName")}>
+				<Field
+					id={idInput}
+					hintId={locked ? idHint : undefined}
+					label="ID"
+					hint={locked ? t("settings.v2.providers.idLocked") : undefined}
+				>
 					<input
+						id={idInput}
+						aria-describedby={locked ? idHint : undefined}
+						className="v2-set-input"
+						autoCorrect="off"
+						autoCapitalize="none"
+						spellCheck={false}
+						value={form.id}
+						disabled={locked}
+						onChange={set("id")}
+					/>
+				</Field>
+				<Field id={nameInput} label={t("settings.v2.providers.displayName")}>
+					<input
+						id={nameInput}
 						className="v2-set-field-text"
 						value={form.name}
 						placeholder={form.id}
@@ -78,16 +116,20 @@ function CustomFields({ form, set, locked, t }: { form: ProviderForm; set: Sette
 					/>
 				</Field>
 			</div>
-			<Field label="Base URL">
+			<Field id={urlInput} label="Base URL">
 				<input
+					id={urlInput}
 					className="v2-set-input"
+					autoCorrect="off"
+					autoCapitalize="none"
+					spellCheck={false}
 					value={form.baseUrl}
 					placeholder="https://…/v1"
 					onChange={set("baseUrl")}
 				/>
 			</Field>
-			<Field label={t("settings.v2.providers.api")}>
-				<select className="v2-set-select" value={form.api} onChange={set("api")}>
+			<Field id={apiInput} label={t("settings.v2.providers.api")}>
+				<select id={apiInput} className="v2-set-select" value={form.api} onChange={set("api")}>
 					{apiOptions(form.api).map((api) => (
 						<option key={api} value={api}>
 							{api}
@@ -125,6 +167,10 @@ function EditorForm({
 	onModels: (models: ProviderForm["models"]) => void;
 	t: T;
 }) {
+	const baseUrlId = useId();
+	const baseUrlHintId = useId();
+	const apiKeyId = useId();
+	const apiKeyHintId = useId();
 	const showAuthCard = Boolean(provider && supportsInteractiveLogin(provider));
 	const pureOAuth = isPureOAuthProvider(provider);
 	const configured = provider?.configured === true;
@@ -140,8 +186,15 @@ function EditorForm({
 			{!pureOAuth && (
 				<>
 					{mode === "builtin" ? (
-						<Field label="Base URL" hint={t("settings.v2.providers.baseUrlOfficial")}>
+						<Field
+							id={baseUrlId}
+							hintId={baseUrlHintId}
+							label="Base URL"
+							hint={t("settings.v2.providers.baseUrlOfficial")}
+						>
 							<input
+								id={baseUrlId}
+								aria-describedby={baseUrlHintId}
 								className="v2-set-input"
 								value={form.baseUrl}
 								placeholder={t("settings.v2.providers.official")}
@@ -154,11 +207,19 @@ function EditorForm({
 					) : (
 						<CustomFields form={form} set={set} locked={mode === "custom"} t={t} />
 					)}
-					<Field label="API Key" hint={configured ? t("settings.v2.providers.keepKey") : undefined}>
+					<Field
+						id={apiKeyId}
+						hintId={configured ? apiKeyHintId : undefined}
+						label="API Key"
+						hint={configured ? t("settings.v2.providers.keepKey") : undefined}
+					>
 						<input
+							id={apiKeyId}
+							aria-describedby={configured ? apiKeyHintId : undefined}
 							className="v2-set-input"
 							type="password"
 							autoComplete="off"
+							spellCheck={false}
 							value={form.apiKey}
 							onChange={set("apiKey")}
 						/>

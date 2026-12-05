@@ -203,7 +203,7 @@ function drawCompanions(f: SplashFrame): void {
 /** 伴飞小虫 + 五位助手（从队尾画到领航，机头对齐地平线切线；进出画面时渐隐） */
 export function drawSquadron(f: SplashFrame): void {
 	drawCompanions(f);
-	for (const bot of [...SQUADRON].reverse()) {
+	for (const bot of SQUADRON.toReversed()) {
 		const t = f.lead + bot.dt;
 		if (t < -0.02 || t > 1.04) continue;
 		const ct = clamp(t, 0, 1);

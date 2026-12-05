@@ -201,7 +201,7 @@ it("with catch-up on, only the latest missed due time runs", async () => {
 	const state = await idle();
 	const [id] = routineIds("literature", [hourly]);
 	expect(runs).toEqual([`${id}@2026-11-30T03:00:00.000Z`]);
-	expect(state.events.filter((event) => event.kind === "missed")[0]?.missedCount).toBe(3);
+	expect(state.events.find((event) => event.kind === "missed")?.missedCount).toBe(3);
 });
 
 it("the same due time starts once, and an on-time check fires it", async () => {

@@ -57,7 +57,7 @@ function readDisk(path: string): DiskState {
 }
 
 function clone(config: PermissionConfig): PermissionSettings {
-	return JSON.parse(JSON.stringify(config)) as PermissionSettings;
+	return structuredClone(config) as PermissionSettings;
 }
 
 export function readPermissionSettings(agentDir: string): PermissionSettingsSnapshot {

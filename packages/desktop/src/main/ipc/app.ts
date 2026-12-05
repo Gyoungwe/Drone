@@ -112,7 +112,7 @@ export function registerAppIpc(): void {
 				throw new Error("Dropped file is larger than the 100 MB session attachment limit");
 			const safeSession =
 				String(sessionId)
-					.replace(/[^a-zA-Z0-9_-]/g, "_")
+					.replaceAll(/[^a-zA-Z0-9_-]/g, "_")
 					.slice(0, 120) || "session";
 			const directory = join(app.getPath("userData"), "session-attachments", safeSession);
 			await mkdir(directory, { recursive: true });

@@ -33,7 +33,7 @@ const mac = (key: Buffer, topic: string, head: string, body: string) =>
  * 消息核对不过。正文行首的 `## ` 转义成 `\## `，一条消息不会被切成两条。
  */
 export function hostEntry(key: Buffer, topic: string, message: string, at = new Date()): string {
-	const body = message.trim().replace(/^## /gm, "\\## ");
+	const body = message.trim().replaceAll(/^## /gm, "\\## ");
 	const head = `## ${at.toISOString()} · host`;
 	return `${head} · sig=${mac(key, topic, head, body).toString("hex")}\n\n${body}\n\n---\n`;
 }

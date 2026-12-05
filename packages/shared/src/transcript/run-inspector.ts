@@ -54,7 +54,7 @@ function object(value: unknown): Record<string, unknown> | null {
 }
 function outputObject(text: string): Record<string, unknown> | null {
 	if (!text || text.length > 1_000_000) return null;
-	const trimmed = text.trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
+	const trimmed = text.trim().replaceAll(/^```(?:json)?\s*|\s*```$/g, "");
 	try {
 		return object(JSON.parse(trimmed));
 	} catch {

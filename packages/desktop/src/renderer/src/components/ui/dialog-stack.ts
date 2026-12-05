@@ -28,7 +28,7 @@ export const dialogStack = {
 		emit();
 	},
 	top(): Entry | undefined {
-		return stack[stack.length - 1];
+		return stack.at(-1);
 	},
 	depth(id: string): number {
 		return stack.findIndex((item) => item.id === id);
@@ -38,7 +38,7 @@ export const dialogStack = {
 	},
 	/** Handle Escape for the top layer only. Returns true when a surface consumed it. */
 	escape(): boolean {
-		const top = stack[stack.length - 1];
+		const top = stack.at(-1);
 		if (!top?.onEscape) return Boolean(top);
 		top.onEscape();
 		return true;

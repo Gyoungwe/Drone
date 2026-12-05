@@ -71,7 +71,7 @@ export function deriveTurnTimings(messages: UIMessage[], runEndedAt?: number): T
 
 	// 最后一轮定格：固化戳不回退（仅当其构成有效结束时刻时采纳）
 	if (runEndedAt !== undefined && timings.length > 0) {
-		const last = timings[timings.length - 1];
+		const last = timings.at(-1);
 		if (last && runEndedAt > last.startedAt && (last.endedAt === undefined || runEndedAt > last.endedAt)) {
 			timings[timings.length - 1] = { ...last, endedAt: runEndedAt };
 		}

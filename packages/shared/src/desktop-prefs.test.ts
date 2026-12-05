@@ -19,7 +19,8 @@ describe("desktop prefs (P11)", () => {
 	});
 	it("round-trips through JSON", () => {
 		const p = { ...DEFAULT_DESKTOP_PREFS, menuBarIcon: true, downloadDir: "/tmp/x" };
-		expect(normalizeDesktopPrefs(JSON.parse(JSON.stringify(p)))).toEqual(p);
+		const serialized = JSON.stringify(p);
+		expect(normalizeDesktopPrefs(JSON.parse(serialized))).toEqual(p);
 	});
 	it("login start opens hidden and forces a tray", () => {
 		const on = { ...DEFAULT_DESKTOP_PREFS, openAtLogin: true };

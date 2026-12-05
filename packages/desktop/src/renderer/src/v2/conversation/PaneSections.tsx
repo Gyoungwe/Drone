@@ -5,7 +5,7 @@ import { isDailyCwd } from "../../lib/daily";
 import { useUiStore } from "../../stores/ui";
 import type { OutputFile, OutputFolder } from "./pane-model";
 
-const baseName = (path: string) => path.split(/[\\/]/u).filter(Boolean).at(-1) ?? path;
+const baseName = (path: string) => path.split(/[\\/]/u).findLast(Boolean) ?? path;
 
 /** 一节：标题 + 折叠箭头（点标题收起 / 展开），右侧可挂小工具；节与节之间一条细线 */
 export function Fold(props: {

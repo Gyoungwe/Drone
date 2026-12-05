@@ -17,6 +17,6 @@ export function buildQuoteBlock(quotes: string[]): string {
 
 /** 引用胶囊摘要：折叠全部空白为单空格并截断（Tooltip 展示同款文本） */
 export function quoteSummary(quote: string, max = 160): string {
-	const flat = quote.replace(/\s+/g, " ").trim();
+	const flat = quote.replaceAll(/\s+/g, " ").trim();
 	return flat.length > max ? `${flat.slice(0, max)}…` : flat;
 }

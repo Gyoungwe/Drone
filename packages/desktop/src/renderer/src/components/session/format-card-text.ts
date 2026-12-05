@@ -21,7 +21,7 @@ function markerAfterColon(value: string): MarkerSpec | undefined {
 }
 
 function formatLine(line: string): string {
-	const normalized = line.replace(/[ \t]+/g, " ").trim();
+	const normalized = line.replaceAll(/[ \t]+/g, " ").trim();
 	if (!normalized) return "";
 
 	const colonMarker = markerAfterColon(normalized);
@@ -32,7 +32,7 @@ function formatLine(line: string): string {
 	const withColonBreak = colonMarker
 		? normalized.replace(new RegExp(`([:：])[ \t]*(?=${marker.pattern.source})`), "$1\n")
 		: normalized;
-	return withColonBreak.replace(new RegExp(`[ \t]+(?=${marker.pattern.source})`, "g"), "\n");
+	return withColonBreak.replaceAll(new RegExp(`[ \t]+(?=${marker.pattern.source})`, "g"), "\n");
 }
 
 /**
@@ -40,5 +40,5 @@ function formatLine(line: string): string {
  * Existing newlines are preserved; a line is split only when its list shape is unambiguous.
  */
 export function formatCardText(value: string): string {
-	return value.replace(/\r\n?/g, "\n").split("\n").map(formatLine).join("\n").trim();
+	return value.replaceAll(/\r\n?/g, "\n").split("\n").map(formatLine).join("\n").trim();
 }

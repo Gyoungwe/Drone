@@ -25,7 +25,7 @@ function projectDisplayNames(
 			const name = base(project);
 			if ((counts.get(name) ?? 0) < 2) return [project.cwd, name];
 			const parts = project.cwd.replace(/[\\/]+$/u, "").split(/[\\/]/u);
-			const parent = parts.length >= 2 ? parts[parts.length - 2] : "";
+			const parent = parts.length >= 2 ? parts.at(-2) : "";
 			return [project.cwd, parent ? `${parent}/${name}` : name];
 		}),
 	);

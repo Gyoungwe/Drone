@@ -29,5 +29,5 @@ export function arrangeProjectGroups(
 		name: (a, b) => a.label.localeCompare(b.label, locale) || byRecent(a, b),
 		count: (a, b) => b.sessions.length - a.sessions.length || byRecent(a, b),
 	};
-	return [...daily, ...[...projects].sort(compare[prefs.sort])];
+	return [...daily, ...projects.toSorted(compare[prefs.sort])];
 }

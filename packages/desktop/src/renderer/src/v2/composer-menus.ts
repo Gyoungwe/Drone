@@ -104,7 +104,7 @@ export function buildBotChoiceMenu(
 ): ContextMenuGroups {
 	const effective = selectedBotId ?? MAIN_BOT_ID;
 	const enabled = bots.filter((bot) => bot.enabled && bot.state !== "invalid" && bot.state !== "conflict");
-	const ordered = [...enabled].sort((a, b) => Number(b.main) - Number(a.main));
+	const ordered = enabled.toSorted((a, b) => Number(b.main) - Number(a.main));
 	const items =
 		ordered.length > 0
 			? ordered.map((bot) => ({

@@ -17,9 +17,9 @@ const PATH_TOKEN = /(^|[\s(])((?:~\/|\/)[\w.~/-]+)/g;
 const NAMED_LIST = /^([^"]*?):\s+("[\s\S]*)$/;
 const NAMED_ITEM = /^"([^"]+)":\s*([\s\S]*)$/;
 
-const shortenHome = (text: string) => text.replace(HOME, "~");
+const shortenHome = (text: string) => text.replaceAll(HOME, "~");
 const codePaths = (text: string) =>
-	text.replace(PATH_TOKEN, (_m, lead: string, path: string) => `${lead}\`${path}\``);
+	text.replaceAll(PATH_TOKEN, (_m, lead: string, path: string) => `${lead}\`${path}\``);
 
 /** 「"名称": a, b; "名称": c.」→ 列表项「`名称`：a、b」；不是这种写法就返回 undefined */
 function namedItems(text: string): string[] | undefined {

@@ -168,7 +168,7 @@ function ReportSteps({ report }: { report: HandoffReport }) {
 	const steps = report.steps ?? [];
 	const summary = report.stepsSummary;
 	if (!steps.length && !summary?.incomplete) return null;
-	const ordered = [...steps].sort((a, b) => a.n - b.n);
+	const ordered = steps.toSorted((a, b) => a.n - b.n);
 	return (
 		<div className="mt-2" data-testid="handoff-report-steps">
 			<p className="text-[11px] text-ink-faint">{t("handoffs.report.steps")}</p>

@@ -34,10 +34,10 @@ const MAX_DIAGNOSTIC_STRING = 2048;
 
 export function redactDiagnosticText(value: string): string {
 	return diagnosticText(value, 8192)
-		.replace(SECRET_KEY_PATTERN, (_match, key: string) => `${key}=[REDACTED]`)
-		.replace(BEARER_PATTERN, "Bearer [REDACTED]")
-		.replace(SENSITIVE_PATH_PATTERN, (_match, key: string) => `${key}=<redacted-path>`)
-		.replace(SECRET_PEM_PATTERN, "[REDACTED PEM]");
+		.replaceAll(SECRET_KEY_PATTERN, (_match, key: string) => `${key}=[REDACTED]`)
+		.replaceAll(BEARER_PATTERN, "Bearer [REDACTED]")
+		.replaceAll(SENSITIVE_PATH_PATTERN, (_match, key: string) => `${key}=<redacted-path>`)
+		.replaceAll(SECRET_PEM_PATTERN, "[REDACTED PEM]");
 }
 
 /** Keep paths useful for diagnostics without leaking a user's home directory. */
@@ -46,7 +46,7 @@ function redactDiagnosticPath(value: string): string {
 	if (!normalized.startsWith("/") && !normalized.startsWith("~/") && !/^[A-Za-z]:\//.test(normalized)) {
 		return normalized;
 	}
-	const basename = normalized.split("/").filter(Boolean).at(-1);
+	const basename = normalized.split("/").findLast(Boolean);
 	return basename ? `<redacted>/${basename}` : "<redacted>";
 }
 

@@ -32,7 +32,7 @@ function makeAgentDir(): string {
 }
 
 function clone(config: PermissionConfig): PermissionConfig {
-	return JSON.parse(JSON.stringify(config)) as PermissionConfig;
+	return structuredClone(config);
 }
 
 describe("parseConfig · autoApproveProjectEdits", () => {
@@ -71,9 +71,8 @@ describe("serializeConfig", () => {
 		const config = clone(DEFAULT_PERMISSION_CONFIG);
 		config.outside.read = "ask";
 		(config.rules.bash as Record<string, string>)["docker *"] = "ask";
-		const back = mergeWithDefaults(
-			parseConfig(JSON.parse(JSON.stringify(serializeConfig(config, { enabled: true })))),
-		);
+		const serialized = JSON.stringify(serializeConfig(config, { enabled: true }));
+		const back = mergeWithDefaults(parseConfig(JSON.parse(serialized)));
 		expect(back).toEqual(config);
 	});
 });

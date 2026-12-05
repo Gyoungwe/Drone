@@ -14,7 +14,7 @@ export interface TreeNode {
 
 /** 解析 Newick；失败抛出带位置的错误 */
 export function parseNewick(text: string): TreeNode {
-	const source = text.replace(/\[[^\]]*\]/g, "").trim();
+	const source = text.replaceAll(/\[[^\]]*\]/g, "").trim();
 	let i = 0;
 	let count = 0;
 	const skip = () => {
@@ -122,7 +122,7 @@ export function layoutTree(root: TreeNode): TreeLayout {
 			const ys = node.children.map((child) =>
 				walk(child, id, x + (hasLengths ? Math.max(0, child.length ?? 0) : 1)),
 			);
-			entry.y = ((ys[0] ?? 0) + (ys[ys.length - 1] ?? 0)) / 2;
+			entry.y = ((ys[0] ?? 0) + (ys.at(-1) ?? 0)) / 2;
 		}
 		depth = Math.max(depth, x);
 		return entry.y;
@@ -173,7 +173,7 @@ export function alignmentPreview(text: string, ext: string): AlignmentPreview {
 					clipped = true;
 					break;
 				}
-			} else if (current) map.set(current, (map.get(current) ?? "") + line.replace(/\s/g, ""));
+			} else if (current) map.set(current, (map.get(current) ?? "") + line.replaceAll(/\s/g, ""));
 		}
 	} else if (/^#\s*STOCKHOLM/i.test(first) || ["sto", "stk", "stockholm"].includes(ext)) {
 		format = "stockholm";
@@ -190,11 +190,11 @@ export function alignmentPreview(text: string, ext: string): AlignmentPreview {
 		body.forEach((line, index) => {
 			if (index < declared) {
 				const match = /^(\S+)\s+(.*)$/.exec(line.trim());
-				if (!collect(order, map, match?.[1] ?? `seq${index + 1}`, (match?.[2] ?? "").replace(/\s/g, "")))
+				if (!collect(order, map, match?.[1] ?? `seq${index + 1}`, (match?.[2] ?? "").replaceAll(/\s/g, "")))
 					clipped = true;
 			} else {
 				const name = order[(index - declared) % Math.max(1, order.length)];
-				if (name) map.set(name, (map.get(name) ?? "") + line.replace(/\s/g, ""));
+				if (name) map.set(name, (map.get(name) ?? "") + line.replaceAll(/\s/g, ""));
 			}
 		});
 	} else {

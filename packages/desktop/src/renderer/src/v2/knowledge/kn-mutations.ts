@@ -108,7 +108,7 @@ export function focusGraphNodes(
 
 /** `[[词条]]` 标记换回纯文本（摘录为记忆时用）。 */
 export function stripWikiMarks(text: string): string {
-	return text.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, target: string, label?: string) =>
+	return text.replaceAll(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, target: string, label?: string) =>
 		(label ?? target).trim(),
 	);
 }

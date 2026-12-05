@@ -13,12 +13,12 @@ const PLAYED_KEY = "pi-splash-played";
 
 export type SplashMode = "full" | "fast";
 export type SplashPreference = "auto" | SplashMode | "off";
-const PREFERENCES: readonly SplashPreference[] = ["auto", "full", "fast", "off"];
+const PREFERENCES: ReadonlySet<SplashPreference> = new Set(["auto", "full", "fast", "off"]);
 
 export function getSplashPreference(): SplashPreference {
 	try {
 		const stored = localStorage.getItem(SPLASH_PREF_KEY);
-		if (PREFERENCES.includes(stored as SplashPreference)) return stored as SplashPreference;
+		if (PREFERENCES.has(stored as SplashPreference)) return stored as SplashPreference;
 		return localStorage.getItem(SPLASH_DISABLED_KEY) === "1" ? "off" : "auto";
 	} catch {
 		return "auto";

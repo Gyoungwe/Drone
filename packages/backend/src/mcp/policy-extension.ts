@@ -24,9 +24,9 @@ const MANAGED_BLOCK_RE = /<!--\s*(?:drone:)?managed\b/iu;
 
 function normalizeToolWords(toolName: string): string {
 	return toolName
-		.replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
-		.replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
-		.replace(/[^A-Za-z0-9_]+/gu, "_");
+		.replaceAll(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+		.replaceAll(/([a-z0-9])([A-Z])/gu, "$1_$2")
+		.replaceAll(/[^A-Za-z0-9_]+/gu, "_");
 }
 
 function isValidServerDefinition(
@@ -65,7 +65,7 @@ const WRITE_PAYLOAD_KEYS = [
 ] as const;
 
 export function mcpNamespaceKey(serverName: string): string {
-	return serverName.replace(/[^A-Za-z0-9_]/gu, "_");
+	return serverName.replaceAll(/[^A-Za-z0-9_]/gu, "_");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -139,13 +139,13 @@ export function loadMcpPolicies(options: {
 }
 
 function matchesPattern(toolName: string, pattern: string): boolean {
-	const sanitized = pattern.replace(/[^A-Za-z0-9_*]/gu, "_");
+	const sanitized = pattern.replaceAll(/[^A-Za-z0-9_*]/gu, "_");
 	const test = (candidate: string) => {
 		if (!candidate.includes("*")) return toolName === candidate;
 		const regex = new RegExp(
 			`^${candidate
 				.split("*")
-				.map((part) => part.replace(/[.+?^${}()|[\]\\]/gu, "\\$&"))
+				.map((part) => part.replaceAll(/[.+?^${}()|[\]\\]/gu, "\\$&"))
 				.join(".*")}$`,
 			"u",
 		);

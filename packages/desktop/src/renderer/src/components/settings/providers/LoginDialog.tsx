@@ -205,7 +205,7 @@ export function LoginDialog() {
 				)}
 
 				{/* info 链接（仅允许 http(s) 协议） */}
-				{infoLinks && infoLinks.filter((link) => isSafeHttpUrl(link.url)).length > 0 && (
+				{infoLinks?.some((link) => isSafeHttpUrl(link.url)) && (
 					<div className="flex flex-wrap gap-2">
 						{infoLinks
 							.filter((link) => isSafeHttpUrl(link.url))
@@ -298,7 +298,10 @@ function PromptInput({
 					value={input}
 					onChange={(e) => setInput(e.target.value)}
 					onKeyDown={(e) => {
-						if (e.key === "Enter" && !e.nativeEvent.isComposing) submit();
+						if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+							e.preventDefault();
+							submit();
+						}
 					}}
 				/>
 				<Button variant="primary" type="button" onClick={submit} disabled={!allowEmpty && !input.trim()}>

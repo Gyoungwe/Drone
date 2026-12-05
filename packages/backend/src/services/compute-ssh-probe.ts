@@ -236,8 +236,8 @@ function sanitizeSshAlias(raw: string): string | null {
 	if (!lower || FORBIDDEN_HOST_KEYS.has(lower)) return null;
 	const cleaned = raw
 		.trim()
-		.replace(/[^A-Za-z0-9._-]+/gu, "-")
-		.replace(/^[^A-Za-z0-9]+|-+$/gu, "")
+		.replaceAll(/[^A-Za-z0-9._-]+/gu, "-")
+		.replaceAll(/^[^A-Za-z0-9]+|-+$/gu, "")
 		.slice(0, 64);
 	if (!cleaned || FORBIDDEN_HOST_KEYS.has(cleaned.toLowerCase())) return null;
 	return cleaned;

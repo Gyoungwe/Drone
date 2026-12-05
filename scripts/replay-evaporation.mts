@@ -100,7 +100,7 @@ function estTokens(s: string): number {
 }
 
 function stripAcp(text: string): string {
-	return text.replace(ACP_TAG_RE, "");
+	return text.replaceAll(ACP_TAG_RE, "");
 }
 
 // ---------- 数据模型 ----------
@@ -200,7 +200,7 @@ function mainChain(entries: Entry[]): Entry[] {
 function extractPathsFromCommand(cmd: string): string[] {
 	const paths = new Set<string>();
 	for (const raw of cmd.split(/\s+/)) {
-		const t = raw.replace(/^["']+|["',;:]+$/g, "");
+		const t = raw.replaceAll(/^["']+|["',;:]+$/g, "");
 		if (!t || t.startsWith("-") || t.includes("://") || t.length < 3) continue;
 		if (!t.includes("/")) continue;
 		if (/^[A-Za-z0-9_-]+$/.test(t)) continue; // 无路径分隔的纯命令名
@@ -990,7 +990,7 @@ interface MisEvictStats {
 
 function basename(p: string): string {
 	const segs = p.split("/");
-	return segs[segs.length - 1] || p;
+	return segs.at(-1) || p;
 }
 
 function analyzeMisEviction(s: ChainSession, res: SessionSimResult): MisEvictStats {
@@ -1263,9 +1263,9 @@ function aggregate(
 			if (r.t1Cross !== undefined && r.stepsRec.length > r.t1Cross + 10) {
 				const c = r.t1Cross;
 				const wireAtCross = r.stepsRec[c].wire;
-				const wireFinal = r.stepsRec[r.stepsRec.length - 1].wire;
+				const wireFinal = r.stepsRec.at(-1).wire;
 				const rawAtCross = rawTokensAtStep(s, r.stepsRec[c].step);
-				const rawFinalAtLast = rawTokensAtStep(s, r.stepsRec[r.stepsRec.length - 1].step);
+				const rawFinalAtLast = rawTokensAtStep(s, r.stepsRec.at(-1).step);
 				const stepsAfter = r.stepsRec.length - c;
 				const evapSlope = (wireFinal - wireAtCross) / stepsAfter;
 				const rawSlope = (rawFinalAtLast - rawAtCross) / stepsAfter;

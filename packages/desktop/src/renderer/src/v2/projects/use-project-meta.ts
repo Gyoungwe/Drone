@@ -37,7 +37,7 @@ const EMPTY_META: ProjectMeta = {};
 function text(v: unknown, max: number, singleLine = false): string | undefined {
 	if (typeof v !== "string") return undefined;
 	// biome-ignore lint/suspicious/noControlCharactersInRegex: 单行字段要把控制字符折掉
-	const value = (singleLine ? v.replace(/[\u0000-\u001f\u007f]+/gu, " ") : v).trim().slice(0, max).trim();
+	const value = (singleLine ? v.replaceAll(/[\u0000-\u001f\u007f]+/gu, " ") : v).trim().slice(0, max).trim();
 	return value || undefined;
 }
 

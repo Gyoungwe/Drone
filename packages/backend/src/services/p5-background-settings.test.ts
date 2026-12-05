@@ -70,7 +70,7 @@ it("removes a workspace row when both settings return to defaults", () => {
 	expect(readFileSync(path)).toStrictEqual(original);
 });
 
-it.each([0, -1, 1.5, NaN, Number.MAX_SAFE_INTEGER + 1])(
+it.each([0, -1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1])(
 	"rejects an invalid limit %s without writing",
 	(limit) => {
 		const { path, open } = fixture();

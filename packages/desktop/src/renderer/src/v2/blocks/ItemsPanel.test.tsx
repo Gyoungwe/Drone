@@ -113,4 +113,24 @@ describe("ItemsPanel", () => {
 		// Input text must be preserved when answerItem rejects.
 		expect(input.value).toBe("保留我的自定义答复");
 	});
+
+	it("ignores Enter during CJK IME composition and submits on non-composing Enter", async () => {
+		pi.listItems.mockResolvedValue([NEEDS_YOU]);
+		pi.listWaits.mockResolvedValue([]);
+		pi.answerItem.mockResolvedValue({ ...NEEDS_YOU, status: "in_progress" });
+
+		render(<ItemsPanel />);
+		const input = (await screen.findByRole("textbox")) as HTMLInputElement;
+		fireEvent.change(input, { target: { value: "使用新阈值" } });
+
+		// IME composing (nativeEvent.isComposing = true) must NOT submit
+		fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+		// Safari/WebKit fallback (keyCode = 229) must NOT submit
+		fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+		expect(pi.answerItem).not.toHaveBeenCalled();
+
+		// Non-composing Enter MUST submit
+		fireEvent.keyDown(input, { key: "Enter", isComposing: false, keyCode: 13 });
+		await waitFor(() => expect(pi.answerItem).toHaveBeenCalledWith("item-decision", "使用新阈值"));
+	});
 });

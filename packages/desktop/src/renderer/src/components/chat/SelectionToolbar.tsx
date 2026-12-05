@@ -138,7 +138,7 @@ export function SelectionToolbar({ containerRef }: { containerRef: React.RefObje
 	const continueInNewChat = async () => {
 		if (!pending || busy || forking || !activeSessionId || isDraftSessionId(activeSessionId)) return;
 		const messages = useTranscriptStore.getState().bySession[activeSessionId]?.messages ?? [];
-		const lastAssistant = [...messages].reverse().find((m) => m.kind === "assistant");
+		const lastAssistant = messages.findLast((m) => m.kind === "assistant");
 		if (!lastAssistant) return;
 		const quote = pending.text;
 		const ref = lastAssistant.entryId
