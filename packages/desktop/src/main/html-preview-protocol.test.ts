@@ -121,4 +121,23 @@ describe("interactive HTML preview protocol — host theme injection", () => {
 		expect(jsRes.headers.get("content-security-policy")).toBe(HTML_PREVIEW_CSP);
 		expect(Buffer.from(await jsRes.arrayBuffer()).equals(jsBytes)).toBe(true);
 	});
+
+	it("preserves standards mode after <!doctype html> without <head> and ignores arbitrary ?theme values", async () => {
+		const noHeadHtml = '<!doctype html><html><body><script>const tag = "<head>";</script></body></html>';
+		await writeFile(join(root, "standards.html"), noHeadHtml);
+		const url = await issueHtmlPreviewUrl(join(root, "standards.html"));
+
+		const darkRes = await handleHtmlPreviewRequest(new Request(`${url}?theme=dark`));
+		expect(darkRes.status).toBe(200);
+		const darkHtml = await darkRes.text();
+		expect(darkHtml.startsWith('<!doctype html><style id="drone-host-theme">')).toBe(true);
+		expect(darkHtml).toContain('const tag = "<head>";');
+
+		const evilThemeRes = await handleHtmlPreviewRequest(
+			new Request(`${url}?theme=${encodeURIComponent("dark}<script>alert(1)</script>")}`),
+		);
+		expect(evilThemeRes.status).toBe(200);
+		expect(evilThemeRes.headers.get("content-security-policy")).toBe(HTML_PREVIEW_CSP);
+		expect(await evilThemeRes.text()).toBe(noHeadHtml);
+	});
 });

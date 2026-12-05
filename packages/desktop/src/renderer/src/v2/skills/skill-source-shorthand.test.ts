@@ -48,5 +48,44 @@ describe("skill-source-shorthand", () => {
 		expect(resolveSkillRepoSource("https://git.example.org/lab/skills.git")).toEqual({
 			source: "https://git.example.org/lab/skills.git",
 		});
+		expect(resolveSkillRepoSource("git@github.com:anthropics/skills.git")).toEqual({
+			source: "git@github.com:anthropics/skills.git",
+		});
+	});
+});
+
+describe("skill-source-shorthand security boundaries", () => {
+	it("preserves slash-containing branches in GitHub blob URLs and rejects traversal, empty segments, credentials, and unsafe schemes", () => {
+		expect(
+			resolveSkillUrlCandidates("https://github.com/anthropics/skills/blob/feature/v2/skills/bio/SKILL.md"),
+		).toEqual(["https://raw.githubusercontent.com/anthropics/skills/feature/v2/skills/bio/SKILL.md"]);
+
+		for (const badSkill of [
+			"../evil@skill",
+			"owner/..@skill",
+			"owner/repo@../secret",
+			"owner/repo@a//b",
+			"owner/repo@/leading",
+			"http://example.org/SKILL.md",
+			"file:///etc/passwd",
+			"javascript:alert(1)",
+			"https://user:pass@github.com/owner/repo/blob/main/SKILL.md",
+			"https://github.com/owner/repo/blob/main/skills/%2e%2e/secret/SKILL.md",
+		]) {
+			expect(() => resolveSkillUrlCandidates(badSkill)).toThrow();
+		}
+
+		for (const badRepo of [
+			"../evil",
+			"owner/..",
+			"http://github.com/owner/repo.git",
+			"file:///tmp/repo",
+			"javascript:alert(1)",
+			"https://user:pass@github.com/owner/repo.git",
+			"https://github.com/owner/repo/tree/main/skills/%2e%2e/etc",
+			"https://github.com/owner/repo/tree/main/skills//empty",
+		]) {
+			expect(() => resolveSkillRepoSource(badRepo)).toThrow();
+		}
 	});
 });

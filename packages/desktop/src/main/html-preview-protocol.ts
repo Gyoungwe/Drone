@@ -67,11 +67,12 @@ function hostThemeTag(theme: HtmlPreviewTheme): string {
 	return `<style id="drone-host-theme">:where(:root){${HOST_THEME_VARS[theme]};}</style>`;
 }
 
-/** 将零特异性宿主主题变量注入 HTML <head> 起始处（若无 <head> 则前置注入），不覆盖页面显式 :root 定义。 */
+/** 将零特异性宿主主题变量注入 HTML <head> 起始处（若无 <head> 则置于 <!doctype> 之后），不覆盖页面显式 :root 定义。 */
 export function injectHostTheme(html: string, theme: HtmlPreviewTheme): string {
 	const tag = hostThemeTag(theme);
 	const headMatch = /<head\b[^>]*>/i.exec(html);
-	if (headMatch) {
+	const bodyOrScriptMatch = /<(?:body|script)\b/i.exec(html);
+	if (headMatch && (!bodyOrScriptMatch || headMatch.index < bodyOrScriptMatch.index)) {
 		const insertAt = headMatch.index + headMatch[0].length;
 		return `${html.slice(0, insertAt)}${tag}${html.slice(insertAt)}`;
 	}
