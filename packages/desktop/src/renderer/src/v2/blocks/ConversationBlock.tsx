@@ -31,7 +31,9 @@ const AUTO_OPEN_TODO_MIN_WIDTH = 1260;
 
 /** 右侧栏开合控制：点预览/上下文/展开时打开；新建 task 仅在足够宽的桌面窗口自动展开；切会话时自动清旧预览 */
 function useSyncPanelState(sessionId: string | null) {
-	const [open, setOpen] = useState<boolean | undefined>(undefined);
+	const [open, setOpen] = useState<boolean | undefined>(() =>
+		useUiStore.getState().resourcePreview ? true : undefined,
+	);
 	const preview = useUiStore((s) => s.resourcePreview);
 	const clearPreview = useUiStore((s) => s.clearResourcePreview);
 	const todoCount = useTranscriptStore((s) => selectTranscript(s, sessionId).todos.length);

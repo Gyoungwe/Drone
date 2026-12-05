@@ -1,6 +1,6 @@
 import { closeSync, existsSync, openSync, readFileSync, readSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { RESEARCH_SKILL_SOURCES, researchSkillProfile } from "@drone/shared";
 
 export interface ResolvedSkillRepository {
@@ -36,8 +36,17 @@ const SCP_GIT_RE = /^(?:[A-Za-z0-9_.-]+@)([A-Za-z0-9.-]+):([^#\s?]+)$/u;
 const MAX_ANCESTOR_LEVELS = 6;
 const FRONTMATTER_READ_BYTES = 4096;
 
+function hasAsciiControlChars(value: string): boolean {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code < 0x20 || code === 0x7f) return true;
+	}
+	return false;
+}
+
 /** Normalize a Git remote, GitHub shorthand, or HTTP(S) URL into a safe browser URL. */
 export function normalizeRepositoryUrl(raw: string, allowShorthand = false): string | undefined {
+	if (hasAsciiControlChars(raw)) return undefined;
 	const text = raw.trim().replace(/^git\+/u, "");
 	if (!text) return undefined;
 	if (/^github:/iu.test(text)) {
@@ -66,7 +75,7 @@ export function normalizeRepositoryUrl(raw: string, allowShorthand = false): str
 }
 
 function normalizeHttpUrl(raw: string): string | undefined {
-	if (!URL.canParse(raw)) return undefined;
+	if (hasAsciiControlChars(raw) || !URL.canParse(raw)) return undefined;
 	const parsed = new URL(raw);
 	if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || !parsed.hostname) return undefined;
 	const cleanPath = parsed.pathname.replace(/\/+$/u, "").replace(/\.git$/u, "");
@@ -123,7 +132,7 @@ function resolveFromSkillLock(
 	name: string,
 	lock: Record<string, SkillLockEntry>,
 ): ResolvedSkillRepository | undefined {
-	const entry = lock[name];
+	const entry = Object.hasOwn(lock, name) ? lock[name] : undefined;
 	if (!entry || typeof entry !== "object") return undefined;
 	const repository =
 		(typeof entry.sourceUrl === "string" ? normalizeRepositoryUrl(entry.sourceUrl) : undefined) ??
@@ -142,11 +151,11 @@ function resolveFromCustomRepos(
 	input: SkillRepositoryInput,
 	repos: readonly StoredSkillRepoEntry[],
 ): ResolvedSkillRepository | undefined {
-	const resolvedFile = resolve(input.filePath);
+	const resolvedFile = isAbsolute(input.filePath) ? resolve(input.filePath) : undefined;
 	for (const repo of repos) {
 		const sourceUrl = typeof repo.source === "string" ? normalizeRepositoryUrl(repo.source, true) : undefined;
 		if (!sourceUrl) continue;
-		if (typeof repo.installRoot === "string" && isWithinDir(resolvedFile, repo.installRoot)) {
+		if (resolvedFile && typeof repo.installRoot === "string" && isWithinDir(resolvedFile, repo.installRoot)) {
 			const rel = relative(resolve(repo.installRoot), resolvedFile).replaceAll("\\", "/");
 			return { repository: sourceUrl, ...(rel ? { path: rel } : {}) };
 		}
@@ -178,6 +187,7 @@ function parseGitOriginUrl(gitConfigPath: string): string | undefined {
 }
 
 function resolveFromAncestors(filePath: string, homeDir: string): ResolvedSkillRepository | undefined {
+	if (!isAbsolute(filePath)) return undefined;
 	const resolvedHome = resolve(homeDir);
 	let current = resolve(dirname(filePath));
 	for (let i = 0; i < MAX_ANCESTOR_LEVELS; i++) {
@@ -202,7 +212,7 @@ function resolveFromAncestors(filePath: string, homeDir: string): ResolvedSkillR
 }
 
 function resolveFromFrontmatter(filePath: string): ResolvedSkillRepository | undefined {
-	if (!existsSync(filePath)) return undefined;
+	if (!isAbsolute(filePath) || !existsSync(filePath)) return undefined;
 	let fd: number | undefined;
 	try {
 		fd = openSync(filePath, "r");

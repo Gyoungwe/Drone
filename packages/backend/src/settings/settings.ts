@@ -45,8 +45,8 @@ function stripJsonComments(raw: string): string {
 	return raw.replaceAll(/\/\/[^\n"]*(?=\n)/g, "").replaceAll(/\/\*[\s\S]*?\*\//g, "");
 }
 
-/** auth/models 的 JsonStore：JSONC 读侧 + 损坏时 read 回退 {}（写入拒损坏由 update 保证） */
-function jsonStoreFor(path: string, mode?: number): JsonStore<JsonObject> {
+/** auth/models 的 JsonStore：JSONC 读侧 + 损坏时 read 回退 {}（写入拒损坏由 update 保证，默认 0600 防密钥泄露） */
+function jsonStoreFor(path: string, mode = 0o600): JsonStore<JsonObject> {
 	const storageId =
 		path.endsWith("/auth.json") || path.endsWith("\\auth.json") ? "agent-auth" : "agent-models";
 	return new JsonStore<JsonObject>({

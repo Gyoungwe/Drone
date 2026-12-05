@@ -33,10 +33,12 @@ describe("normalizeRepositoryUrl", () => {
 		expect(normalizeRepositoryUrl("owner/repo", true)).toBe("https://github.com/owner/repo");
 	});
 
-	it("rejects unsafe protocols and invalid shorthands", () => {
+	it("rejects unsafe protocols, control characters, and invalid shorthands", () => {
 		expect(normalizeRepositoryUrl("javascript:alert(1)")).toBeUndefined();
 		expect(normalizeRepositoryUrl("file:///etc/passwd")).toBeUndefined();
 		expect(normalizeRepositoryUrl("owner/repo", false)).toBeUndefined();
+		expect(normalizeRepositoryUrl("https://github.com/org/repo\r\n/evil")).toBeUndefined();
+		expect(normalizeRepositoryUrl("git@github.com:org/repo\u0000")).toBeUndefined();
 	});
 });
 
@@ -137,5 +139,15 @@ describe("resolveSkillRepository ancestor and frontmatter fallbacks", () => {
 		expect(resolveSkillRepository({ name: "custom-skill", filePath, source: "local" }, { homeDir })).toEqual({
 			repository: "https://example.org/custom-skill",
 		});
+	});
+
+	it("ignores synthetic/relative paths and prototype keys without climbing process.cwd()", () => {
+		const homeDir = makeTempDir("drone-skill-home-");
+		expect(
+			resolveSkillRepository({ name: "toString", filePath: "<loader:user>", source: "user" }, { homeDir }),
+		).toBeUndefined();
+		expect(
+			resolveSkillRepository({ name: "draft", filePath: "relative/SKILL.md", source: "local" }, { homeDir }),
+		).toBeUndefined();
 	});
 });

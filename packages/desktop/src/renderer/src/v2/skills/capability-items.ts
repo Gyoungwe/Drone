@@ -99,8 +99,17 @@ export interface CapSources {
 const OWNER_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const GITHUB_REPO_RE = /^https:\/\/github\.com\/[^/]+\/[^/]+$/iu;
 
+function hasControlChars(value: string): boolean {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code < 0x20 || code === 0x7f) return true;
+	}
+	return false;
+}
+
 function normalizeWebRepoUrl(raw: string | undefined, allowShorthand = false): string | undefined {
-	const text = raw?.trim() ?? "";
+	if (!raw || hasControlChars(raw)) return undefined;
+	const text = raw.trim();
 	if (!text) return undefined;
 	const withoutGitPlus = text.startsWith("git+") ? text.slice(4) : text;
 	if (/^github:/iu.test(withoutGitPlus)) {
@@ -111,17 +120,17 @@ function normalizeWebRepoUrl(raw: string | undefined, allowShorthand = false): s
 		return OWNER_REPO_RE.test(slug) ? `https://github.com/${slug}` : undefined;
 	}
 	const scp = withoutGitPlus.match(/^(?:[A-Za-z0-9_.-]+@)([A-Za-z0-9.-]+):([^#\s?]+)$/u);
-	if (scp?.[1] && scp[2]) {
-		const path = scp[2].replace(/\.git$/u, "").replaceAll(/^\/+|\/+$/gu, "");
-		return `https://${scp[1]}/${path}`;
-	}
-	if (allowShorthand) {
+	const candidate =
+		scp?.[1] && scp[2]
+			? `https://${scp[1]}/${scp[2].replace(/\.git$/u, "").replaceAll(/^\/+|\/+$/gu, "")}`
+			: withoutGitPlus;
+	if (!scp && allowShorthand) {
 		const cleaned = withoutGitPlus.replace(/\.git$/u, "");
 		if (OWNER_REPO_RE.test(cleaned)) return `https://github.com/${cleaned}`;
 	}
-	if (!URL.canParse(withoutGitPlus)) return undefined;
-	const parsed = new URL(withoutGitPlus);
-	if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return undefined;
+	if (!URL.canParse(candidate)) return undefined;
+	const parsed = new URL(candidate);
+	if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || !parsed.hostname) return undefined;
 	const cleanPath = parsed.pathname.replace(/\/+$/u, "").replace(/\.git$/u, "");
 	return `${parsed.protocol}//${parsed.host}${cleanPath}`;
 }
@@ -133,9 +142,11 @@ function resolveSkillRepoUrl(skill: LoadedSkill): string | undefined {
 	const dirPath = skill.repositoryPath
 		.replaceAll("\\", "/")
 		.replaceAll(/^\/+|\/+$/gu, "")
-		.replace(/\/SKILL\.md$/iu, "");
+		.replace(/(?:^|\/)SKILL\.md$/iu, "");
 	if (!dirPath) return repo;
-	const encoded = dirPath.split("/").filter(Boolean).map(encodeURIComponent).join("/");
+	const segments = dirPath.split("/").filter(Boolean);
+	if (segments.some((segment) => segment === "." || segment === "..")) return repo;
+	const encoded = segments.map(encodeURIComponent).join("/");
 	return encoded ? `${repo}/tree/HEAD/${encoded}` : repo;
 }
 

@@ -361,14 +361,14 @@ export async function extractAllowedPack(
 		},
 		async (entry, body) => {
 			if (!matches(entry.relativePath)) return;
-			if (isIgnoredDotfile(entry.relativePath)) return;
+			if (!isDirectoryType(entry.typeFlag) && !isRegularType(entry.typeFlag)) {
+				throw new Error(`${source.id}: non-regular file refused (${entry.relativePath})`);
+			}
+			if (isIgnoredDotfile(entry.relativePath) && isRegularType(entry.typeFlag)) return;
 			if (hasHiddenSegment(entry.relativePath)) {
 				throw new Error(`${source.id}: hidden archive path refused (${entry.relativePath})`);
 			}
 			if (isDirectoryType(entry.typeFlag)) return;
-			if (!isRegularType(entry.typeFlag)) {
-				throw new Error(`${source.id}: non-regular file refused (${entry.relativePath})`);
-			}
 			const lowered = entry.relativePath.toLowerCase();
 			if (seen.has(lowered)) throw new Error(`${source.id}: duplicate archive path (${entry.relativePath})`);
 			seen.add(lowered);

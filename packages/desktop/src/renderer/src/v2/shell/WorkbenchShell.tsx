@@ -138,28 +138,40 @@ export function SideToggleButton({
 	);
 }
 
+function resolveShellBreakpoint(el: HTMLDivElement | null, compactBreakpoint?: number): number {
+	if (compactBreakpoint !== undefined) return compactBreakpoint;
+	return el?.querySelector(".v2-rail-resizable")
+		? SHELL_THREE_COL_COMPACT_BREAKPOINT
+		: SHELL_COMPACT_BREAKPOINT;
+}
+
 /** 根据容器宽度自动判定宽屏嵌入式 / 窄屏浮层抽屉，并同步上报容器宽度用于右栏比例上限。 */
 function useShellMetrics(
 	ref: RefObject<HTMLDivElement | null>,
 	compactBreakpoint?: number,
-): { compact: boolean; shellWidth: number } {
-	const [shellWidth, setShellWidth] = useState(0);
-	const [compact, setCompact] = useState(() => {
+): { compact: boolean; shellWidth: number; fromResize: boolean } {
+	const [metrics, setMetrics] = useState(() => {
 		const bp = compactBreakpoint ?? SHELL_COMPACT_BREAKPOINT;
-		return typeof window !== "undefined" && window.innerWidth > 0 && window.innerWidth < bp;
+		const initialCompact = typeof window !== "undefined" && window.innerWidth > 0 && window.innerWidth < bp;
+		return { compact: initialCompact, shellWidth: 0, fromResize: false };
 	});
+	useLayoutEffect(() => {
+		const el = ref.current;
+		if (!el || el.clientWidth <= 0) return;
+		const width = el.clientWidth;
+		const nextCompact = width < resolveShellBreakpoint(el, compactBreakpoint);
+		setMetrics({ compact: nextCompact, shellWidth: width, fromResize: false });
+	}, [compactBreakpoint, ref]);
 	useEffect(() => {
 		const el = ref.current;
-		const resolveBreakpoint = () => {
-			if (compactBreakpoint !== undefined) return compactBreakpoint;
-			return el?.querySelector(".v2-rail-resizable")
-				? SHELL_THREE_COL_COMPACT_BREAKPOINT
-				: SHELL_COMPACT_BREAKPOINT;
-		};
 		const update = (width: number) => {
 			if (width <= 0) return;
-			setShellWidth(width);
-			setCompact(width < resolveBreakpoint());
+			const nextCompact = width < resolveShellBreakpoint(el, compactBreakpoint);
+			setMetrics((prev) =>
+				prev.compact === nextCompact && prev.shellWidth === width
+					? prev
+					: { compact: nextCompact, shellWidth: width, fromResize: true },
+			);
 		};
 		if (el && typeof ResizeObserver !== "undefined") {
 			const observer = new ResizeObserver((entries) => {
@@ -174,7 +186,7 @@ function useShellMetrics(
 		window.addEventListener("resize", onResize);
 		return () => window.removeEventListener("resize", onResize);
 	}, [compactBreakpoint, ref]);
-	return { compact, shellWidth };
+	return metrics;
 }
 
 export interface WorkbenchShellProps {
@@ -199,6 +211,7 @@ export interface WorkbenchShellProps {
 
 function useShellSideOpen(
 	compact: boolean,
+	fromResize: boolean,
 	sideOpen: boolean | undefined,
 	defaultSideOpen: boolean | undefined,
 	onSideOpenChange: ((open: boolean) => void) | undefined,
@@ -211,13 +224,13 @@ function useShellSideOpen(
 	useEffect(() => {
 		const prevCompact = prevCompactRef.current;
 		prevCompactRef.current = compact;
-		if (!prevCompact && compact) {
+		if (!prevCompact && compact && fromResize) {
 			setInternalOpen(false);
 			onSideOpenChangeRef.current?.(false);
 			return;
 		}
 		if (!controlled) setInternalOpen(!compact);
-	}, [compact, controlled]);
+	}, [compact, controlled, fromResize]);
 	const open = controlled ? sideOpen : internalOpen;
 	const setOpen = (next: boolean) => {
 		if (!controlled) setInternalOpen(next);
@@ -252,11 +265,17 @@ export function WorkbenchShell({
 		if (!el || !confirmHostCtx) return;
 		return confirmHostCtx.register(el);
 	}, [confirmHostCtx]);
-	const { compact, shellWidth } = useShellMetrics(shellRef, compactBreakpoint);
+	const { compact, shellWidth, fromResize } = useShellMetrics(shellRef, compactBreakpoint);
 	const sideResize = useRightSideResize(shellWidth);
 	const effectiveMaxSide = maxRightSideWidth(shellWidth > 0 ? shellWidth : undefined);
 	const effectiveSideWidth = clampRightSideWidth(sideResize.width, shellWidth > 0 ? shellWidth : undefined);
-	const { open, setOpen } = useShellSideOpen(compact, sideOpen, defaultSideOpen, onSideOpenChange);
+	const { open, setOpen } = useShellSideOpen(
+		compact,
+		fromResize,
+		sideOpen,
+		defaultSideOpen,
+		onSideOpenChange,
+	);
 
 	const hasSide = side !== undefined && side !== null;
 	const showHeader = header !== undefined || hasSide;

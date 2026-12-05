@@ -67,7 +67,7 @@ export function tocFromMessages(messages: readonly UIMessage[]): SessionToc {
 
 /** 后端没打开的历史会话：读会话文件文本解析目录（previewFile 不限定在项目目录内）。 */
 async function tocFromSessionFile(session: SessionMeta): Promise<SessionToc> {
-	if (!session.sessionFile) throw new Error("session has no file");
+	if (!session.sessionFile?.endsWith(".jsonl")) throw new Error("session has no readable jsonl file");
 	const preview = await getPi().previewFile(session.sessionFile, session.cwd, false);
 	if (typeof preview.text !== "string") throw new Error("session file is not readable as text");
 	const parsed = tocFromJsonl(preview.text);

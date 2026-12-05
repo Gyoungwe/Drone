@@ -51,6 +51,7 @@ interface LoadedAcpModules {
 
 const runtimeState = {
 	activeInteractiveLogins: 0,
+	loginQueue: Promise.resolve(),
 	modulesPromise: undefined as Promise<LoadedAcpModules> | undefined,
 };
 
@@ -137,6 +138,16 @@ function localAuthSourceLabel(status: Pick<AntigravityDetectedStatus, "account">
 	return status.account ? `本机已登录 (${status.account})` : "本机 Antigravity 登录";
 }
 
+/** Serialize interactive Antigravity OAuth relogins so a cancelled login restores before the next stashes. */
+function enqueueInteractiveLogin<T>(work: () => Promise<T>): Promise<T> {
+	const next = runtimeState.loginQueue.then(work, work);
+	runtimeState.loginQueue = next.then(
+		() => undefined,
+		() => undefined,
+	);
+	return next;
+}
+
 /**
  * Wrap the upstream `antigravity-acp` provider so local `agy` CLI logins are automatically
  * recognized for auth check/resolve and model discovery without duplicating tokens.
@@ -155,19 +166,26 @@ export function wrapAntigravityProvider<TApi extends Api>(
 	const wrappedOAuth = baseOAuth
 		? {
 				...baseOAuth,
-				async login(interaction: Parameters<typeof baseOAuth.login>[0]) {
-					runtimeState.activeInteractiveLogins += 1;
-					try {
-						const restore = await stashProfileToken(agentDir());
+				login(interaction: Parameters<typeof baseOAuth.login>[0]) {
+					return enqueueInteractiveLogin(async () => {
+						const signal =
+							interaction && typeof interaction === "object" && "signal" in interaction
+								? (interaction as { signal?: AbortSignal }).signal
+								: undefined;
+						if (signal?.aborted) throw new Error("Login cancelled");
+						runtimeState.activeInteractiveLogins += 1;
 						try {
-							return await baseOAuth.login(interaction);
-						} catch (error) {
-							await restore();
-							throw error;
+							const restore = await stashProfileToken(agentDir());
+							try {
+								return await baseOAuth.login(interaction);
+							} catch (error) {
+								await restore();
+								throw error;
+							}
+						} finally {
+							runtimeState.activeInteractiveLogins = Math.max(0, runtimeState.activeInteractiveLogins - 1);
 						}
-					} finally {
-						runtimeState.activeInteractiveLogins = Math.max(0, runtimeState.activeInteractiveLogins - 1);
-					}
+					});
 				},
 			}
 		: undefined;

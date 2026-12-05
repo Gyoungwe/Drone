@@ -154,3 +154,44 @@ it("relogin stashes the old acp_token.json and restores it only when the new log
 		await rm(agentDir, { recursive: true, force: true });
 	}
 });
+
+it("serializes overlapping relogins so a cancelled first attempt restores before the second stashes", async () => {
+	const agentDir = await mkdtemp(join(tmpdir(), "drone-agy-race-"));
+	const tokenFile = join(agentDir, "antigravity-acp-provider", "gemini", "antigravity-acp", "acp_token.json");
+	const order: string[] = [];
+	let releaseFirst!: () => void;
+	const firstGate = new Promise<void>((resolve) => {
+		releaseFirst = resolve;
+	});
+	const login = vi.fn(async (attempt: { id: string; signal?: AbortSignal }) => {
+		order.push(`${attempt.id}:start:${existsSync(tokenFile)}`);
+		if (attempt.id === "first") {
+			await firstGate;
+			throw new Error("Login cancelled");
+		}
+		throw new Error("Login cancelled");
+	});
+	const provider = wrapAntigravityProvider(
+		{ id: ANTIGRAVITY_ACP_PROVIDER_ID, auth: { oauth: { login } } } as never,
+		async () => ({ authMode: "none" }) as never,
+		() => agentDir,
+	);
+	const runLogin = (attempt: { id: string; signal?: AbortSignal }) =>
+		(provider.auth as unknown as { oauth: { login(i: unknown): Promise<unknown> } }).oauth.login(attempt);
+	try {
+		await mkdir(dirname(tokenFile), { recursive: true });
+		await writeFile(tokenFile, JSON.stringify({ refresh_token: "old" }), "utf8");
+
+		const p1 = runLogin({ id: "first" });
+		const p2 = runLogin({ id: "second" });
+		releaseFirst();
+		await expect(p1).rejects.toThrow(/cancelled/);
+		await expect(p2).rejects.toThrow(/cancelled/);
+
+		expect(order).toEqual(["first:start:false", "second:start:false"]);
+		expect(JSON.parse(await readFile(tokenFile, "utf8"))).toEqual({ refresh_token: "old" });
+		expect((await stat(tokenFile)).mode & 0o777).toBe(0o600);
+	} finally {
+		await rm(agentDir, { recursive: true, force: true });
+	}
+});

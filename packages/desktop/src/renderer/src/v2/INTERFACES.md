@@ -19,7 +19,7 @@
 | 品牌锁字 | `<WordmarkLockup size? eyebrow? title? subtitle? status? />`（`components/ui/WordmarkLockup.tsx`；`size: "hero" \| "compact"`，`status: "loading" \| "done" \| "idle"` 决定状态点颜色） | 启动动画（hero）；关于页等用 compact（新任务首页按负责人定沿用原时钟问候，不用锁字） |
 | 静止草坪 | `<MeadowLine className? />`（`components/ui/MeadowLine.tsx`；画布复用启动动画的 `attachCanvas` 与 `renderMeadowStill(frame)`：同一条地平线、128 株草叶与 10 处剪影，定格在播完的样子，取语义 Token 随主题重画；高 88px，透明度由调用方控制） | 新任务首页输入框下方；后续空状态 / 收尾处 |
 | 资源简介薄层 | 宿主 `getResourceBriefs(items) / generateResourceBriefs(items ≤6) / setResourceBrief(key, zh)`（`shared/host-api/resource-briefs.ts`，键 `${kind}:${id}` = 行 id，kind ∈ skill / repo / mcp / plugin / tool）；渲染端 `useResourceBriefs(items, ready)` 合上未过期简介（行模型带 `briefInput` 与 `brief?`）、`useBriefStore`（`progress` 供 `StreamBar` + 「正在生成中文简介 n/N」、`enqueue` 供安装流程）、抽屉部件 `<BriefEditor input original />`；输入构造统一用 `skills/brief-inputs.ts` | 技能与连接页的行说明与管理抽屉；之后 Bot 页能力清单直接复用 |
-| 统一主页面外壳 | `<WorkbenchShell header? side? sideHeader? sideLabel? sideOpen? onSideOpenChange? defaultSideOpen? testId? className?>`（`v2/shell/WorkbenchShell.tsx` + `workbench-shell.css`）：中间主框与右侧栏均为 `14px` 圆角细边框卡片（`8px` 外间距）；宽屏（`>=1024px`）右栏嵌入 `352px`，窄屏（`<1024px`）自动改为浮在主框上的无蒙层抽屉；顶栏内置纯图标三点三线开关 `<SideToggleButton />`，右栏标题行内置关闭按钮 | 全部 V2 主页面：首页、会话、项目空间、Bot、主机、技能、知识与记忆、日程（设置页 `SettingsSheet` 同步 `14px` 圆角无暗色蒙层） |
+| 统一主页面外壳 | `<WorkbenchShell header? side? sideHeader? sideLabel? sideOpen? onSideOpenChange? defaultSideOpen? compactBreakpoint? testId? className?>`（`v2/shell/WorkbenchShell.tsx` + `workbench-shell.css`）：中间主框与右侧栏均为 `14px` 圆角细边框卡片（`4px 10px 10px` 呼吸边、`8px` 间距）；宽屏右栏嵌入（默认 `352px`，上限 `min(720px, 40% 容器宽)`），单栏 `<980px` / 含内分栏三栏 `<1140px` 自动改为浮在主框上的无蒙层抽屉（跨宽→窄断点自动收起，紧凑态仍可手动打开）；顶栏内置纯图标三点三线开关 `<SideToggleButton />` | 全部 V2 主页面：首页、会话、项目空间、Bot、主机、技能、知识与记忆、日程（设置页 `SettingsSheet` 同步 `14px` 圆角无暗色蒙层） |
 
 ## 首页（`blocks/HomeBlock`）
 
@@ -262,7 +262,7 @@
 
 ## 本批共用积木（T804a / T804c）
 
-- 边栏拖拽调宽 `useHorizontalResize(opts)`（`v2/sidebar-prefs.ts`）：Pointer Capture 拖动 + 双击重置 + 方向键微调，宽度持久化为本机偏好；`WorkbenchShell` 右栏（`260px–min(720px,58vw)`）与 `WorkbenchNav` 左栏（`196px–360px`）共用，新边栏直接复用。
+- 边栏拖拽调宽 `useHorizontalResize(opts)`（`v2/sidebar-prefs.ts`）：Pointer Capture 拖动 + 双击重置 + 方向键微调，宽度持久化为本机偏好，支持 `reclampOnWindowResize` 在窗口缩窄时按当前视口动态重算展示宽度而不覆盖宽屏偏好；`WorkbenchShell` 右栏（`260px–min(720px,40%容器宽)`）、`WorkbenchNav` 左栏（`196px–min(360px,25vw)`，`<940px` 自动折叠为 `56px` 图标轨）与 `ResizableRail`（`min–min(max,26vw)`）共用。
 - 会话右栏 `SyncPanel`（无标题单栏，已移除「执行轨迹」页签）：依次「当前任务」`TodoChecklist`（实时 `todo`，`stores/transcript.ts` 派生；有链式派发时下接 `ChainTrajectorySection`）→ 交付产物 / 工作目录 `FoldersTree` → `<ContextView />`。
 - 预览头 `<PreviewPaneHeader target onBack />`（`conversation/SidePane.tsx`）：`← 返回` + 单行省略产物名；切会话自动 `clearResourcePreview()`。
 - Bot 右栏记忆直编 `BotSideMemorySection`（`v2/bots/BotSideMemorySection.tsx`）：复用 `MemoryEditor` 与 `memoryCreate / memoryEdit / memoryDelete`，行内「编辑 / 删除」+ 顶栏「新建 / 全部管理」。
@@ -284,10 +284,10 @@
   - `MemoryRow` 展示 `entry.sources` 溯源标签，点击触发同源反查；`MemoryLayer` 新增「按来源反查」条调用 `useMemorySourceSearch` → `window.pi.memoryFindBySource`；`MemoryEditor` 支持查看与增删 `sources`。
   - `BotProposalCard` 识别 `BOT_PROPOSAL_CUSTOM_TYPE`（`"pi-bots:proposal"`，挂在 `MessageItem` 与 `AssistantMessage`），展示草稿元数据、冲突提示与可折叠 Markdown 预览，确认创建调用 `window.pi.createBotFromProposal`（冲突走 `askConfirm` 弹窗模板），成功后刷新 `useBotsStore` 并提供「打开 Bot 设置 / 立即对话」快捷按钮。
 
-## 二轮细修共用积木与接口（T805a–T805f）
+## 二轮细修共用积木与接口（T805a–T805g）
 
-- **统一内分栏拖拽容器 `ResizableRail`（T805a，`v2/shell/ResizableRail.tsx` + `sidebar-prefs.ts`）**：
-  - Props：`{ prefKey, defaultWidth, min, max, label, className?, style?, children }`，底层复用 `useHorizontalResize`（Pointer Capture 拖动、双击重置、方向键微调 + `localStorage` 持久化）；`BotRail`、`ProjectRail`、`HostRail` 与 `SettingsSheet` 共用。
+- **统一内分栏拖拽容器 `ResizableRail`（T805a / T805g，`v2/shell/ResizableRail.tsx` + `sidebar-prefs.ts` + `sidebar.css`）**：
+  - Props：`{ storageKey, defaultWidth, min, max, testId, ariaLabel?, className?, children }`，底层复用 `useHorizontalResize`（Pointer Capture 拖动、双击重置、方向键微调 + `localStorage` 持久化 + `reclampOnWindowResize` 随视口 `26vw` 重钳制，CSS `clamp(176px, var(--v2-rail-w), 32%)`）；`BotRail`、`ProjectRail`、`HostRail` 与 `SettingsSheet` 共用。
   - 会话去冗：`SyncPanel` 移除任务进度条（仅保留 `done/total` 计数），`ProcessBlock` 与 `V2TurnFooter` 移除耗时/上下文百分比展示。
 - **文献阅读记录与目录导览（T805b，`v2/literature/{LiteratureTopbar,LiteratureOutlineBox,LiteratureTrailCards,use-reading-trail,passage-jump}`）**：
   - `useReadingTrail(paperKey)` 维护无悬浮弹窗的按序阅读记录（`#1, #2…`，含原文摘录、译文、页码与高亮关联）；`useLiteraturePrefs` 持久化 `[划词即译]` 与 `[译后高亮]` 开关。
@@ -304,3 +304,6 @@
 - **首页研究事项关闭、收起与跳转结果页（T805f，`v2/blocks/{ItemsPanel,item-navigation}` + `stores/items.ts`）**：
   - `useItemsStore` 新增 `closingId`、`panelCollapsed`（`sessionStorage` 持久化）、`closeItem(itemId)`（IPC `items:closeItem` 主帧守卫）与 `setPanelCollapsed`。
   - `ItemsPanel` 顶栏新增 `[收起 ×]`（收起态显示紧凑药丸条与新 `needs_you` 徽标），卡片新增 `[查看结果 ↗ / 进入任务 ↗ / 打开项目 ↗]`（`jumpToItemResult` 三级回退：会话+自动预览最新产物 / 仅产物预览 / 项目空间）与 `[关闭 / 移除]`（未结项走 `askConfirm`）；`MobileInboxView` 同步补齐。
+- **非全屏窗口与全屏切换自适应（T805g，`main/window.ts`、`WorkbenchNav`、`WorkbenchShell`、`window-adaptive.css`、`ModelConfigPopover`）**：
+  - 初始窗口 `computeInitialWindowSize(workArea?)` 按主显示器工作区 `86%` 留白计算舒适非全屏尺寸；三级侧栏联动（`WorkbenchNav <940px` 自动折叠为图标轨且不改写偏好、`ResizableRail` 按 `26vw` 重钳制、`WorkbenchShell` 单栏 `<980px` / 三栏 `<1140px` 切浮层抽屉并在真实宽→窄缩放时自动收起右栏，紧凑态初挂与手动触发仍保留抽屉打开）。
+  - `window-adaptive.css` 为 `.v2-convo-main` / `.v2-home` / `.v2-bot-main` / `.v2-cap-view` / `.v2-set-main` 启用 `container-type: inline-size` 与 `clamp()` 流体留白、`@container (max-width: 580px)` 2×2 KPI 与行内折行，以及弹窗/设置抽屉/引导框避让 macOS 红绿灯（`44px`）与 `ModelConfigPopover` 视口坐标钳制。

@@ -375,4 +375,24 @@ describe("Non-fullscreen adaptive layout coordination (T805g)", () => {
 		});
 		expect(nav.dataset.collapsed).toBe("false");
 	});
+
+	it("keeps a controlled drawer open on initial compact mount when window is wide but shell is narrower than 980px", () => {
+		Object.defineProperty(window, "innerWidth", { value: 1100, configurable: true, writable: true });
+		const widthSpy = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(852);
+		const onChange = vi.fn();
+		const props = { testId: "shell-compact-init", sideOpen: true, onSideOpenChange: onChange };
+		try {
+			render(
+				<WorkbenchShell {...props} side={<div>预览</div>}>
+					主区
+				</WorkbenchShell>,
+			);
+			act(() => observerState.callback?.([{ contentRect: { width: 852 } }]));
+			expect(screen.getByTestId("shell-compact-init").dataset.shellMode).toBe("compact");
+			expect(onChange).not.toHaveBeenCalled();
+			expect(screen.getByTestId("v2-shell-aside").dataset.mode).toBe("drawer");
+		} finally {
+			widthSpy.mockRestore();
+		}
+	});
 });

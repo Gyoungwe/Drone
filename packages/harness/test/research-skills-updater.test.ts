@@ -361,5 +361,15 @@ describe("tar-extract hidden-path, malformed-header, and license counterexamples
 				]),
 			),
 		).rejects.toThrow(/hidden archive path refused/);
+
+		await expect(
+			extractSciTestArchive(
+				buildTarGz([
+					{ name: "sci/LICENSE.md", content: "MIT\n" },
+					{ name: "sci/skills/scanpy/SKILL.md", content: "---\nname: scanpy\n---\nOK\n" },
+					{ name: "sci/skills/scanpy/.gitignore", typeFlag: 50 },
+				]),
+			),
+		).rejects.toThrow(/non-regular file refused/);
 	});
 });

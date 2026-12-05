@@ -207,3 +207,29 @@ describe("V2 skills — collapsible right preview pane & unified delete", () => 
 		}
 	});
 });
+
+describe("SkillsView repository URL sanitization", () => {
+	it("sanitizes traversal repositoryPath segments and rejects control-char URLs", async () => {
+		const pi = setup();
+		useSettingsStore.setState({
+			skills: [
+				{
+					...userSkill,
+					name: "traversal-skill",
+					repository: "https://github.com/example/repo",
+					repositoryPath: "../../etc/passwd",
+				},
+				{
+					...userSkill,
+					name: "ctrl-skill",
+					repository: "https://github.com/example/repo\r\n",
+				},
+			],
+		});
+		render(<SkillsView />);
+		fireEvent.click(await screen.findByTestId("v2-cap-repo-skill:traversal-skill"));
+		expect(pi.openResourceExternal).toHaveBeenCalledWith("https://github.com/example/repo");
+		const ctrlBtn = await screen.findByTestId("v2-cap-repo-skill:ctrl-skill");
+		expect(ctrlBtn.hasAttribute("disabled")).toBe(true);
+	});
+});
