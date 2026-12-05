@@ -4,7 +4,17 @@ import { useKnowledgeStore } from "../../stores/knowledge";
 import { useSessionsStore } from "../../stores/sessions";
 import { type SettingsCategory, useSettingsStore } from "../../stores/settings";
 import { type AppView, useUiStore } from "../../stores/ui";
-import { readInitialSidebarCollapsed, writeSidebarCollapsed } from "../../v2/sidebar-prefs";
+import {
+	clampSidebarWidth,
+	DEFAULT_SIDEBAR_WIDTH,
+	MAX_SIDEBAR_WIDTH,
+	MIN_SIDEBAR_WIDTH,
+	readInitialSidebarCollapsed,
+	readInitialSidebarWidth,
+	useHorizontalResize,
+	writeSidebarCollapsed,
+	writeSidebarWidth,
+} from "../../v2/sidebar-prefs";
 import {
 	BookOpenLinearIcon,
 	BotIcon,
@@ -78,6 +88,16 @@ function selectPrimary(key: PrimaryNavKey): void {
 	ui.setView(key);
 }
 
+function useLeftNavResize() {
+	return useHorizontalResize({
+		direction: "right-edge",
+		defaultWidth: DEFAULT_SIDEBAR_WIDTH,
+		readInitial: readInitialSidebarWidth,
+		clamp: clampSidebarWidth,
+		persist: writeSidebarWidth,
+	});
+}
+
 /**
  * 左侧研究工作台导航：一级入口 + 日程；项目与会话区、底部账户区由外壳注入（V2 的积木）。
  * 不显示任何数字（入口角标、主机数、项目会话数、相对时间）。
@@ -93,6 +113,7 @@ export function WorkbenchNav({
 }) {
 	const t = useT();
 	const [collapsed, setCollapsed] = useState(() => readInitialSidebarCollapsed());
+	const navResize = useLeftNavResize();
 	const toggleCollapsed = () =>
 		setCollapsed((v) => {
 			const next = !v;
@@ -107,6 +128,7 @@ export function WorkbenchNav({
 	return (
 		<aside
 			className={`workbench-nav${collapsed ? "" : " is-wide"}`}
+			style={!collapsed ? { inlineSize: `${navResize.width}px` } : undefined}
 			aria-label={t("workbench.nav.title")}
 			data-testid="workbench-nav"
 			data-collapsed={collapsed ? "true" : "false"}
@@ -151,6 +173,22 @@ export function WorkbenchNav({
 				{footerAction}
 				{account}
 			</div>
+			{!collapsed && (
+				/* biome-ignore lint/a11y/useSemanticElements: interactive drag resizer uses focusable div separator */
+				<div
+					role="separator"
+					aria-orientation="vertical"
+					tabIndex={0}
+					aria-label={t("message.v2.panel.resizeLeftNav")}
+					aria-valuemin={MIN_SIDEBAR_WIDTH}
+					aria-valuemax={MAX_SIDEBAR_WIDTH}
+					aria-valuenow={navResize.width}
+					title={t("message.v2.panel.resizeLeftNav")}
+					className={`v2-left-nav-resizer${navResize.dragging ? " is-dragging" : ""}`}
+					data-testid="v2-left-nav-resizer"
+					{...navResize.resizerProps}
+				/>
+			)}
 		</aside>
 	);
 }

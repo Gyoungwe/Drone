@@ -1,61 +1,65 @@
 import type { DeliveredFile, ProcessSegment, UIMessage } from "@drone/shared";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { MessageList } from "../../components/chat/MessageList";
 import { useT } from "../../i18n";
 import { isDailyCwd } from "../../lib/daily";
 import { useBotsStore } from "../../stores/bots";
 import { useSessionsStore } from "../../stores/sessions";
+import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
 import { resolveSessionBot } from "../bot-session";
 import { DeliverablesSection } from "../conversation/DeliverablesSection";
 import { ProcessBlock, RunDot } from "../conversation/ProcessBlock";
 import { deriveRun } from "../conversation/process-model";
 import { SessionMeadow } from "../conversation/SessionMeadow";
-import { type RightPanelTab, SidePaneContent, SidePaneTabs } from "../conversation/SidePane";
+import { PreviewPaneHeader, SidePaneContent } from "../conversation/SidePane";
 import { meadowLabels } from "../conversation/step-text";
 import { useConversationRun, useWaitingTitle } from "../conversation/use-conversation-run";
 import { V2TurnFooter } from "../conversation/V2TurnFooter";
 import { WithheldNote } from "../conversation/WithheldNote";
 import { withheldKind } from "../conversation/withheld";
 import { askTrashConfirm } from "../product-confirms";
-import { WorkbenchShell } from "../shell/WorkbenchShell";
+import { SHELL_COMPACT_BREAKPOINT, WorkbenchShell } from "../shell/WorkbenchShell";
 import { ResearchComposer } from "./ResearchComposer";
 import "../conversation/conversation.css";
 import "../conversation/conversation-prose.css";
 
 const baseName = (path: string) => path.split(/[\\/]/u).findLast(Boolean) ?? path;
 
-/** 右侧栏的开合、页签、跟随与聚焦：点「在边栏展开」= 打开执行轨迹；点「上下文」= 打开文件与上下文；点链接 = 打开预览 */
-function useSyncPanelState() {
+/** 右侧栏开合控制：点预览/上下文/展开时打开；新建 task 在桌面宽屏下自动展开；切会话时自动清旧预览 */
+function useSyncPanelState(sessionId: string | null) {
 	const [open, setOpen] = useState<boolean | undefined>(undefined);
-	const [tab, setTab] = useState<RightPanelTab>("trace");
 	const preview = useUiStore((s) => s.resourcePreview);
+	const clearPreview = useUiStore((s) => s.clearResourcePreview);
+	const todoCount = useTranscriptStore((s) => selectTranscript(s, sessionId).todos.length);
+	const prevSessionIdRef = useRef<string | null>(sessionId);
+	const prevTodoCountRef = useRef<number>(todoCount);
+
 	useEffect(() => {
-		if (preview) {
-			setTab("preview");
-			setOpen(true);
-		} else {
-			setTab((prev) => (prev === "preview" ? "trace" : prev));
+		if (prevSessionIdRef.current !== sessionId) {
+			prevSessionIdRef.current = sessionId;
+			prevTodoCountRef.current = todoCount;
+			useUiStore.getState().clearResourcePreview();
 		}
+	}, [sessionId, todoCount]);
+
+	useEffect(() => {
+		if (preview) setOpen(true);
 	}, [preview]);
-	const [autoSync, setAutoSync] = useState(true);
-	const [focused, setFocused] = useState<string | null>(null);
-	const inspect = useCallback((stepId: string) => {
-		setFocused(stepId);
-		setAutoSync(false);
-		setTab("trace");
+
+	useEffect(() => {
+		const prev = prevTodoCountRef.current;
+		prevTodoCountRef.current = todoCount;
+		const wide = typeof window === "undefined" || window.innerWidth >= SHELL_COMPACT_BREAKPOINT;
+		if (prev === 0 && todoCount > 0 && wide) setOpen(true);
+	}, [todoCount]);
+
+	const openPanel = useCallback(() => {
 		setOpen(true);
 	}, []);
-	const openTab = useCallback((next: RightPanelTab) => {
-		setTab(next);
-		setOpen(true);
-	}, []);
-	const toggle = useCallback((stepId: string, wasOpen: boolean) => {
-		setAutoSync(false);
-		setFocused(wasOpen ? null : stepId);
-	}, []);
-	return { open, setOpen, tab, setTab, openTab, autoSync, setAutoSync, focused, inspect, toggle };
+
+	return { open, setOpen, preview, clearPreview, openPanel };
 }
 
 /** 被宿主拦下正文的回复换成说明卡；其余消息走默认呈现 */
@@ -103,7 +107,8 @@ function ConversationHeader({
 
 /**
  * V2 会话页：挂在统一 WorkbenchShell 下，中央对话区含助手单行头、2px 流光进度与步骤摘要、
- * 出版物排版、交付产物卡片/清单切换与底部状态行；右栏双页签「执行轨迹」/「文件与上下文」。
+ * 出版物排版、交付产物卡片/清单切换与底部状态行；右栏为无标题统一单栏（Task + 文件 + 上下文），
+ * 打开产物预览时顶栏单行显示文件名与返回按钮。
  */
 export function ConversationBlock() {
 	const t = useT();
@@ -112,7 +117,7 @@ export function ConversationBlock() {
 	const model = useSessionsStore((s) => s.currentModel);
 	const { run, segment } = useConversationRun(sessionId);
 	const waitingTitle = useWaitingTitle(sessionId);
-	const panel = useSyncPanelState();
+	const panel = useSyncPanelState(sessionId);
 	const state = run?.state ?? "done";
 	const projectLabel = !cwd || isDailyCwd(cwd) ? t("message.v2.panel.dailyRoot") : baseName(cwd);
 
@@ -120,7 +125,7 @@ export function ConversationBlock() {
 		const derived = deriveRun(row, row.key === segment?.key ? waitingTitle : undefined);
 		return (
 			<>
-				<ProcessBlock run={derived} onInspect={panel.inspect} />
+				<ProcessBlock run={derived} onInspect={panel.openPanel} />
 				{derived.artifacts.length > 0 && (
 					<DeliverablesSection
 						files={derived.artifacts}
@@ -143,18 +148,10 @@ export function ConversationBlock() {
 			header={<ConversationHeader state={state} projectLabel={projectLabel} modelId={model?.modelId} />}
 			sideOpen={panel.open}
 			onSideOpenChange={panel.setOpen}
-			sideHeader={<SidePaneTabs tab={panel.tab} onTab={panel.setTab} />}
-			side={
-				<SidePaneContent
-					tab={panel.tab}
-					run={run}
-					focusedStepId={panel.focused}
-					autoSync={panel.autoSync}
-					onToggleAutoSync={panel.setAutoSync}
-					onFocusStep={panel.inspect}
-					onToggleStep={panel.toggle}
-				/>
+			sideHeader={
+				panel.preview ? <PreviewPaneHeader target={panel.preview} onBack={panel.clearPreview} /> : undefined
 			}
+			side={<SidePaneContent run={run} />}
 		>
 			<div className="v2-convo-main">
 				<div className="v2-convo-list">
@@ -168,7 +165,7 @@ export function ConversationBlock() {
 								usage={info.usage}
 								running={info.running}
 								replyText={info.replyText}
-								onOpenContext={() => panel.openTab("context")}
+								onOpenContext={panel.openPanel}
 							/>
 						)}
 						confirmTrash={askTrashConfirm}

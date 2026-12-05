@@ -11,7 +11,58 @@ import {
 	useState,
 } from "react";
 import { useT } from "../../i18n";
+import { useHorizontalResize } from "../sidebar-prefs";
 import "./workbench-shell.css";
+
+export const RIGHT_SIDE_WIDTH_KEY = "drone.v2.rightSideWidth";
+export const DEFAULT_RIGHT_SIDE_WIDTH = 352;
+export const MIN_RIGHT_SIDE_WIDTH = 260;
+export const MAX_RIGHT_SIDE_WIDTH = 720;
+
+export function maxRightSideWidth(viewportWidth?: number): number {
+	const vw = viewportWidth ?? (typeof window !== "undefined" ? window.innerWidth : 0);
+	if (vw <= 0) return MAX_RIGHT_SIDE_WIDTH;
+	return Math.max(MIN_RIGHT_SIDE_WIDTH, Math.min(MAX_RIGHT_SIDE_WIDTH, Math.floor(vw * 0.58)));
+}
+
+export function clampRightSideWidth(width: number, viewportWidth?: number): number {
+	if (!Number.isFinite(width)) return DEFAULT_RIGHT_SIDE_WIDTH;
+	return Math.round(Math.max(MIN_RIGHT_SIDE_WIDTH, Math.min(width, maxRightSideWidth(viewportWidth))));
+}
+
+function readRightSideWidth(): number {
+	try {
+		const raw = typeof localStorage !== "undefined" ? localStorage.getItem(RIGHT_SIDE_WIDTH_KEY) : null;
+		if (raw !== null) {
+			const parsed = Number(raw);
+			if (Number.isFinite(parsed) && parsed > 0) return clampRightSideWidth(parsed);
+		}
+	} catch {
+		// 存储不可用时使用默认宽度
+	}
+	return clampRightSideWidth(DEFAULT_RIGHT_SIDE_WIDTH);
+}
+
+function writeRightSideWidth(width: number): void {
+	try {
+		if (typeof localStorage !== "undefined") {
+			localStorage.setItem(RIGHT_SIDE_WIDTH_KEY, String(width));
+		}
+	} catch {
+		// 存储不可用：仅本次会话生效
+	}
+}
+
+function useRightSideResize() {
+	return useHorizontalResize({
+		direction: "left-edge",
+		defaultWidth: DEFAULT_RIGHT_SIDE_WIDTH,
+		readInitial: readRightSideWidth,
+		clamp: clampRightSideWidth,
+		persist: writeRightSideWidth,
+		reclampOnWindowResize: true,
+	});
+}
 
 interface ConfirmHostContextValue {
 	host: HTMLElement | null;
@@ -152,6 +203,7 @@ export function WorkbenchShell({
 		return confirmHostCtx.register(el);
 	}, [confirmHostCtx]);
 	const compact = useShellCompact(shellRef);
+	const sideResize = useRightSideResize();
 	const controlled = sideOpen !== undefined;
 	const [internalOpen, setInternalOpen] = useState(() => defaultSideOpen ?? !compact);
 	useEffect(() => {
@@ -187,9 +239,26 @@ export function WorkbenchShell({
 				)}
 				<div className="v2-shell-body">{children}</div>
 			</div>
+			{hasSide && open && !compact && (
+				/* biome-ignore lint/a11y/useSemanticElements: interactive drag resizer uses focusable div separator */
+				<div
+					role="separator"
+					aria-orientation="vertical"
+					tabIndex={0}
+					aria-label={t("message.v2.panel.resizeSide")}
+					aria-valuemin={MIN_RIGHT_SIDE_WIDTH}
+					aria-valuemax={maxRightSideWidth()}
+					aria-valuenow={sideResize.width}
+					title={t("message.v2.panel.resizeSide")}
+					className={`v2-shell-resizer${sideResize.dragging ? " is-dragging" : ""}`}
+					data-testid="v2-side-resizer"
+					{...sideResize.resizerProps}
+				/>
+			)}
 			{hasSide && open && (
 				<aside
 					className={`v2-shell-aside${compact ? " is-drawer" : ""}`}
+					style={!compact ? { width: `${sideResize.width}px` } : undefined}
 					aria-label={sideLabel ?? t("message.v2.panel.title")}
 					data-testid="v2-shell-aside"
 					data-mode={compact ? "drawer" : "embedded"}

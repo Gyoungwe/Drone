@@ -2,8 +2,16 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { WorkbenchNav } from "../../components/workbench/WorkbenchNav";
 import { useI18nStore } from "../../i18n";
-import { ConfirmHostProvider, useConfirmHost, WorkbenchShell } from "./WorkbenchShell";
+import { SIDEBAR_COLLAPSE_KEY, SIDEBAR_WIDTH_KEY } from "../sidebar-prefs";
+import {
+	ConfirmHostProvider,
+	DEFAULT_RIGHT_SIDE_WIDTH,
+	RIGHT_SIDE_WIDTH_KEY,
+	useConfirmHost,
+	WorkbenchShell,
+} from "./WorkbenchShell";
 
 vi.stubGlobal("React", React);
 
@@ -19,10 +27,20 @@ class FakeResizeObserver {
 	disconnect = vi.fn();
 }
 
+function createFakePointerEvent(type: string, init: MouseEventInit & { pointerId?: number } = {}) {
+	const ev = new MouseEvent(type, init);
+	Object.defineProperty(ev, "pointerId", { value: init.pointerId ?? 1 });
+	return ev;
+}
+
 beforeEach(() => {
 	useI18nStore.setState({ language: "zh" });
+	localStorage.removeItem(RIGHT_SIDE_WIDTH_KEY);
+	localStorage.removeItem(SIDEBAR_WIDTH_KEY);
+	localStorage.removeItem(SIDEBAR_COLLAPSE_KEY);
 	observerState.callback = null;
 	vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+	vi.stubGlobal("PointerEvent", createFakePointerEvent);
 	Object.defineProperty(window, "innerWidth", { value: 1280, configurable: true, writable: true });
 });
 
@@ -125,5 +143,66 @@ describe("WorkbenchShell", () => {
 			</ConfirmHostProvider>,
 		);
 		expect(screen.getByTestId("host-probe").textContent).toBe("none");
+	});
+});
+
+describe("WorkbenchShell & WorkbenchNav drag resize (T804a)", () => {
+	it("omits .v2-shell-aside-head when sideHeader is undefined", () => {
+		render(
+			<WorkbenchShell testId="shell-headerless" side={<div data-testid="side-body">内容</div>}>
+				<div>主区</div>
+			</WorkbenchShell>,
+		);
+		const aside = screen.getByTestId("v2-shell-aside");
+		expect(aside.querySelector(".v2-shell-aside-head")).toBeNull();
+	});
+
+	it("supports dragging and double-click resetting the right sidebar width with persistence", () => {
+		render(
+			<WorkbenchShell testId="shell-resize" side={<div data-testid="side-body">内容</div>}>
+				<div>主区</div>
+			</WorkbenchShell>,
+		);
+		const resizer = screen.getByTestId("v2-side-resizer");
+		const aside = screen.getByTestId("v2-shell-aside");
+		expect(aside.style.width).toBe(`${DEFAULT_RIGHT_SIDE_WIDTH}px`);
+
+		// Drag left by 120px -> increases width from 352 to 472
+		fireEvent.pointerDown(resizer, { button: 0, pointerId: 1, clientX: 800 });
+		fireEvent.pointerMove(resizer, { pointerId: 1, clientX: 680 });
+		fireEvent.pointerUp(resizer, { pointerId: 1, clientX: 680 });
+		expect(aside.style.width).toBe("472px");
+		expect(localStorage.getItem(RIGHT_SIDE_WIDTH_KEY)).toBe("472");
+
+		// Double-click resets to default 352px
+		fireEvent.doubleClick(resizer);
+		expect(aside.style.width).toBe(`${DEFAULT_RIGHT_SIDE_WIDTH}px`);
+		expect(localStorage.getItem(RIGHT_SIDE_WIDTH_KEY)).toBe(String(DEFAULT_RIGHT_SIDE_WIDTH));
+
+		// Compact mode hides the resizer
+		act(() => {
+			observerState.callback?.([{ contentRect: { width: 840 } }]);
+		});
+		expect(screen.queryByTestId("v2-side-resizer")).toBeNull();
+	});
+
+	it("supports dragging and double-click resetting the left WorkbenchNav width", () => {
+		localStorage.setItem(SIDEBAR_COLLAPSE_KEY, "0");
+		render(<WorkbenchNav sessions={<div>sessions</div>} account={<div>account</div>} />);
+		const nav = screen.getByTestId("workbench-nav");
+		const resizer = screen.getByTestId("v2-left-nav-resizer");
+		expect(nav.style.inlineSize).toBe("248px");
+
+		// Drag right by 60px -> 308px
+		fireEvent.pointerDown(resizer, { button: 0, pointerId: 2, clientX: 248 });
+		fireEvent.pointerMove(resizer, { pointerId: 2, clientX: 308 });
+		fireEvent.pointerUp(resizer, { pointerId: 2, clientX: 308 });
+		expect(nav.style.inlineSize).toBe("308px");
+		expect(localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe("308");
+
+		// Double-click resets to 248px
+		fireEvent.doubleClick(resizer);
+		expect(nav.style.inlineSize).toBe("248px");
+		expect(localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBe("248");
 	});
 });

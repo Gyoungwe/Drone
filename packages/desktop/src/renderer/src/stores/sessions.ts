@@ -8,6 +8,7 @@ import { clampThinkingLevel } from "../lib/thinking";
 import { COMPOSER_FOCUS_EVENT, useDraftStore } from "./drafts";
 import { pushToast } from "./toasts";
 import { useTranscriptStore } from "./transcript";
+import { useUiStore } from "./ui";
 
 /** 草稿会话 id 前缀：新会话 tab 的占位条目，只存在于 renderer 内存，后端永远不会看到 */
 export const DRAFT_SESSION_PREFIX = "draft:";
@@ -64,8 +65,7 @@ export function chooseInitialModel(
 
 /**
  * 打开会话时同步四件套：消息历史（可选跳过 live 态）、排队队列、todo 面板、权限模式。
- * 取数并行（各写 store 不同字段，无交叉读），应用顺序保持 history → queue → todos。
- * 权限模式对齐后端真值：关 tab 重开后端已归零 default，拉回防 stale（spec permission-mode D1）。
+ * 取数并行，应用顺序保持 history → queue → todos；权限模式对齐后端真值（spec permission-mode D1）。
  */
 async function loadSessionBundle(sessionId: string, opts?: { skipHistoryIfLive?: boolean }): Promise<void> {
 	// skip 判定在入口一次性取值：并行发起 IPC 前先确定是否跳过历史（agent 运行中保流式态，见 openFromHistory 注释）
@@ -195,6 +195,7 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 					: state.permissionModes,
 			}));
 			useTranscriptStore.getState().resetSession(meta.sessionId);
+			useUiStore.getState().clearResourcePreview();
 			persistTabs(get());
 			// 侧栏「最近」读 ProjectsStore 的磁盘历史：新建后刷新，立即可见
 			void import("./projects").then(({ useProjectsStore }) => useProjectsStore.getState().load());
@@ -233,7 +234,7 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 			activeSessionId: draft.sessionId,
 			cwd: targetCwd,
 		}));
-		// 不 persistTabs：draft 无 sessionFile 本就会被过滤，tabs.json 保持指向最近的真实会话
+		useUiStore.getState().clearResourcePreview();
 	},
 
 	setDraftCwd: (cwd) => {
@@ -258,11 +259,12 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 	},
 
 	switchSession: (sessionId) => {
+		const changed = get().activeSessionId !== sessionId;
 		set((state) => {
 			const session = state.sessions.find((s) => s.sessionId === sessionId);
 			return { activeSessionId: sessionId, cwd: session?.cwd ?? state.cwd };
 		});
-		// 切到 draft 不落盘：tabs.json 保持指向最近的真实会话（draft 重启后本就会消失）
+		if (changed) useUiStore.getState().clearResourcePreview();
 		if (!isDraftSessionId(sessionId)) persistTabs(get());
 	},
 
@@ -298,7 +300,9 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 				return;
 			}
 		}
+		const wasActive = get().activeSessionId === sessionId;
 		useTranscriptStore.getState().resetSession(sessionId);
+		if (wasActive) useUiStore.getState().clearResourcePreview();
 		set((state) => {
 			const sessions = state.sessions.filter((s) => s.sessionId !== sessionId);
 			const activeSessionId =
@@ -323,8 +327,7 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 				activeSessionId: meta.sessionId,
 				cwd: meta.cwd,
 			}));
-			// 运行中子会话的事件已按其 sessionId 实时转发；保留已有流式态，
-			// 否则会在点击卡片时把 agent_start 建立的进度视图重置为静态历史。
+			useUiStore.getState().clearResourcePreview();
 			await loadSessionBundle(meta.sessionId, { skipHistoryIfLive: true });
 			persistTabs(get());
 			void import("./projects").then(({ useProjectsStore }) => useProjectsStore.getState().load());
@@ -344,6 +347,7 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 				sessions: [...state.sessions.filter((s) => s.sessionId !== meta.sessionId), meta],
 				activeSessionId: meta.sessionId,
 			}));
+			useUiStore.getState().clearResourcePreview();
 			await loadSessionBundle(meta.sessionId);
 			persistTabs(get());
 			void import("./projects").then(({ useProjectsStore }) => useProjectsStore.getState().load());
@@ -472,11 +476,7 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 		}
 	},
 
-	/**
-	 * 切换当前会话的模型：更新全局默认（新会话用）+ 当前会话（只影响该会话），并同步 SDK。
-	 * 乐观更新，SDK 同步失败回滚 + toast（范式同 setSessionPermissionMode）——
-	 * 动作反馈属 toast，不进会话错误卡、不跨会话残留。
-	 */
+	/** 切换当前会话的模型（乐观更新，失败回滚 + toast）。 */
 	setCurrentModel: async (provider, modelId) => {
 		const { activeSessionId } = get();
 		const previousModel = get().currentModel;

@@ -34,10 +34,13 @@ function dataUrl(result: ResourcePreviewResult): string | null {
 export function ResourceSidebar({
 	target,
 	confirmTrash,
+	hideHeaderTitle = false,
 }: {
 	target: ResourcePreviewTarget;
 	/** 删除确认（V2 传产品弹窗）；缺省系统框 */
 	confirmTrash?: ConfirmTrash;
+	/** V2 预览顶栏已单行展示文件名时隐藏内部重复标题，仅保留紧凑操作按钮 */
+	hideHeaderTitle?: boolean;
 }) {
 	const t = useT();
 	const setPanelOpen = useUiStore((s) => s.setPanelOpen);
@@ -107,24 +110,26 @@ export function ResourceSidebar({
 
 	return (
 		<>
-			<div className="diff-side-head border-b border-border">
+			<div className={`diff-side-head border-b border-border${hideHeaderTitle ? " is-compact-actions" : ""}`}>
 				<button type="button" className="resource-back" onClick={showDiff}>
 					{t("resource.backToChanges")}
 				</button>
-				{/* biome-ignore lint/a11y/noStaticElementInteractions: right-click menu duplicates toolbar actions */}
-				<span
-					className="resource-title"
-					title={title}
-					onContextMenu={
-						result
-							? contextMenuHandler(() =>
-									buildFileMenu({ path: result.path, cwd: target.cwd }, t, confirmTrash),
-								)
-							: undefined
-					}
-				>
-					{title}
-				</span>
+				{!hideHeaderTitle && (
+					/* biome-ignore lint/a11y/noStaticElementInteractions: right-click menu duplicates toolbar actions */
+					<span
+						className="resource-title"
+						title={title}
+						onContextMenu={
+							result
+								? contextMenuHandler(() =>
+										buildFileMenu({ path: result.path, cwd: target.cwd }, t, confirmTrash),
+									)
+								: undefined
+						}
+					>
+						{title}
+					</span>
+				)}
 				{canDeepRead && result && (
 					<button
 						type="button"
