@@ -29,9 +29,11 @@ export function MobileHubView() {
 					return (
 						<button
 							key={item.id}
+							id={`v2-mobile-hub-tab-${item.id}`}
 							type="button"
 							role="tab"
 							aria-selected={active}
+							aria-controls="v2-mobile-hub-panel"
 							className={`v2-m-hub-pill${active ? " is-active" : ""}`}
 							data-testid={`v2-mobile-hub-${item.id}`}
 							onClick={() => setSection(item.id)}
@@ -41,7 +43,12 @@ export function MobileHubView() {
 					);
 				})}
 			</div>
-			<div className="v2-m-hub-body">
+			<div
+				id="v2-mobile-hub-panel"
+				role="tabpanel"
+				aria-labelledby={`v2-mobile-hub-tab-${section}`}
+				className="v2-m-hub-body"
+			>
 				{section === "projects" && <ProjectsView />}
 				{section === "bots" && <BotSettingsView />}
 				{section === "schedule" && <SchedulePage />}

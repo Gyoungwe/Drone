@@ -120,13 +120,12 @@ function ChannelsSection() {
 			<GroupLabel>{t("mobileV2.settings.channelsGroup")}</GroupLabel>
 			<Rows>
 				<SettingRow
-					title={t("mobileV2.settings.lanTitle")}
+					title={<label htmlFor="v2-mlink-lan">{t("mobileV2.settings.lanTitle")}</label>}
 					hint={t("mobileV2.settings.lanHint")}
 					control={
 						<Switch
 							id="v2-mlink-lan"
 							checked={channels.lan}
-							aria-label={t("mobileV2.settings.lanTitle")}
 							onCheckedChange={(next) => {
 								setChannel("lan", next);
 								notifySaved(t("mobileV2.settings.lanTitle"));
@@ -135,13 +134,12 @@ function ChannelsSection() {
 					}
 				/>
 				<SettingRow
-					title={t("mobileV2.settings.tailscaleTitle")}
+					title={<label htmlFor="v2-mlink-tailscale">{t("mobileV2.settings.tailscaleTitle")}</label>}
 					hint={t("mobileV2.settings.tailscaleHint")}
 					control={
 						<Switch
 							id="v2-mlink-tailscale"
 							checked={channels.tailscale}
-							aria-label={t("mobileV2.settings.tailscaleTitle")}
 							onCheckedChange={(next) => {
 								setChannel("tailscale", next);
 								notifySaved(t("mobileV2.settings.tailscaleTitle"));
@@ -150,13 +148,12 @@ function ChannelsSection() {
 					}
 				/>
 				<SettingRow
-					title={t("mobileV2.settings.cloudflareTitle")}
+					title={<label htmlFor="v2-mlink-cloudflare">{t("mobileV2.settings.cloudflareTitle")}</label>}
 					hint={t("mobileV2.settings.cloudflareHint")}
 					control={
 						<Switch
 							id="v2-mlink-cloudflare"
 							checked={channels.cloudflareTunnel}
-							aria-label={t("mobileV2.settings.cloudflareTitle")}
 							onCheckedChange={(next) => {
 								setChannel("cloudflareTunnel", next);
 								notifySaved(t("mobileV2.settings.cloudflareTitle"));
@@ -233,13 +230,12 @@ export function MobileLinkTab() {
 			<GroupLabel>{t("mobileV2.settings.pairingGroup")}</GroupLabel>
 			<Rows>
 				<SettingRow
-					title={t("mobileV2.settings.enableTitle")}
+					title={<label htmlFor="v2-mlink-enable">{t("mobileV2.settings.enableTitle")}</label>}
 					hint={t("mobileV2.settings.enableHint")}
 					control={
 						<Switch
 							id="v2-mlink-enable"
 							checked={enabled}
-							aria-label={t("mobileV2.settings.enableTitle")}
 							onCheckedChange={(next) => {
 								setEnabled(next);
 								notifySaved(t("mobileV2.settings.enableTitle"));

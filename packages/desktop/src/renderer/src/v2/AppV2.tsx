@@ -26,6 +26,7 @@ import { OnboardingModal } from "./onboarding/OnboardingModal";
 import { useOnboardingStore } from "./onboarding/onboarding-model";
 import { ProjectsView } from "./projects/ProjectsView";
 import { SchedulePage } from "./schedule/SchedulePage";
+import { useMobileLinkPrefs } from "./settings/mobile-link-prefs";
 import { SettingsSheet } from "./settings/SettingsSheet";
 import { useApplyV2Prefs } from "./settings/v2-prefs";
 import { ConfirmHostProvider } from "./shell/WorkbenchShell";
@@ -98,6 +99,7 @@ export function AppV2() {
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
 	const view = useUiStore((s) => s.view);
 	const isMobile = useIsMobileLayout();
+	const mobileReadonly = useMobileLinkPrefs((s) => s.accessMode === "readonly");
 	const mobileTab = useMobileNavStore((s) => s.tab);
 	const syncFromUiView = useMobileNavStore((s) => s.syncFromUiView);
 	useAppBootstrap();
@@ -113,7 +115,10 @@ export function AppV2() {
 		};
 	}, []);
 	return (
-		<div className={`v2-canvas${isMobile ? " is-mobile" : ""}`} data-testid="app-v2">
+		<div
+			className={`v2-canvas${isMobile ? " is-mobile" : ""}${isMobile && mobileReadonly ? " is-readonly" : ""}`}
+			data-testid="app-v2"
+		>
 			{isMobile ? (
 				<>
 					<MobileTopBar />
@@ -126,7 +131,7 @@ export function AppV2() {
 							) : (
 								<V2Main activeSessionId={activeSessionId} />
 							)}
-							<ConfirmLayer sessionId={activeSessionId} />
+							{!mobileReadonly && <ConfirmLayer sessionId={activeSessionId} />}
 						</main>
 					</ConfirmHostProvider>
 					<MobileTabBar />

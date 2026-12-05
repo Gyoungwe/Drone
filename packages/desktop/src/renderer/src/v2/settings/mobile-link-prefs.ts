@@ -30,32 +30,46 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function cloneDefaultPrefs(): MobileLinkPrefs {
+	return {
+		enabled: DEFAULT_MOBILE_LINK_PREFS.enabled,
+		accessMode: DEFAULT_MOBILE_LINK_PREFS.accessMode,
+		channels: { ...DEFAULT_MOBILE_LINK_PREFS.channels },
+	};
+}
+
+function readOwnBoolean(record: Record<string, unknown>, key: string, fallback: boolean): boolean {
+	if (!Object.hasOwn(record, key)) return fallback;
+	const value = record[key];
+	return typeof value === "boolean" ? value : fallback;
+}
+
 export function parseMobileLinkPrefs(raw: string | null): MobileLinkPrefs {
-	if (!raw) return DEFAULT_MOBILE_LINK_PREFS;
+	if (!raw) return cloneDefaultPrefs();
 	try {
 		const parsed: unknown = JSON.parse(raw);
-		if (!isRecord(parsed)) return DEFAULT_MOBILE_LINK_PREFS;
-		const enabled = typeof parsed.enabled === "boolean" ? parsed.enabled : DEFAULT_MOBILE_LINK_PREFS.enabled;
+		if (!isRecord(parsed)) return cloneDefaultPrefs();
+		const enabled = readOwnBoolean(parsed, "enabled", DEFAULT_MOBILE_LINK_PREFS.enabled);
+		const rawMode = Object.hasOwn(parsed, "accessMode") ? parsed.accessMode : undefined;
 		const accessMode: MobileAccessMode =
-			parsed.accessMode === "collaborate" || parsed.accessMode === "readonly"
-				? parsed.accessMode
-				: DEFAULT_MOBILE_LINK_PREFS.accessMode;
-		const ch = isRecord(parsed.channels) ? parsed.channels : {};
+			rawMode === "collaborate" || rawMode === "readonly" ? rawMode : DEFAULT_MOBILE_LINK_PREFS.accessMode;
+		const rawChannels = Object.hasOwn(parsed, "channels") ? parsed.channels : undefined;
+		const ch = isRecord(rawChannels) ? rawChannels : {};
 		return {
 			enabled,
 			accessMode,
 			channels: {
-				lan: typeof ch.lan === "boolean" ? ch.lan : DEFAULT_MOBILE_LINK_PREFS.channels.lan,
-				tailscale:
-					typeof ch.tailscale === "boolean" ? ch.tailscale : DEFAULT_MOBILE_LINK_PREFS.channels.tailscale,
-				cloudflareTunnel:
-					typeof ch.cloudflareTunnel === "boolean"
-						? ch.cloudflareTunnel
-						: DEFAULT_MOBILE_LINK_PREFS.channels.cloudflareTunnel,
+				lan: readOwnBoolean(ch, "lan", DEFAULT_MOBILE_LINK_PREFS.channels.lan),
+				tailscale: readOwnBoolean(ch, "tailscale", DEFAULT_MOBILE_LINK_PREFS.channels.tailscale),
+				cloudflareTunnel: readOwnBoolean(
+					ch,
+					"cloudflareTunnel",
+					DEFAULT_MOBILE_LINK_PREFS.channels.cloudflareTunnel,
+				),
 			},
 		};
 	} catch {
-		return DEFAULT_MOBILE_LINK_PREFS;
+		return cloneDefaultPrefs();
 	}
 }
 
@@ -78,18 +92,25 @@ function writeStoredPrefs(prefs: MobileLinkPrefs): void {
 	}
 }
 
-/** 生成 6 位分组一次性配对码预览（如 DRN-482-917），仅作本地 60s 预览演示。 */
+/** 使用 CSPRNG + 拒绝采样生成无偏 6 位分组一次性配对码预览（如 DRN-482-917），仅作本地 60s 预览演示。 */
 export function generatePairingOtp(): string {
-	const bytes = new Uint8Array(6);
-	if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
-		crypto.getRandomValues(bytes);
-	} else {
-		for (let i = 0; i < bytes.length; i += 1) {
-			bytes[i] = Math.floor(Math.random() * 256);
+	const cryptoObj = globalThis.crypto;
+	if (!cryptoObj || typeof cryptoObj.getRandomValues !== "function") {
+		throw new Error("Secure random generator (crypto.getRandomValues) is unavailable");
+	}
+	const digits: string[] = [];
+	const buf = new Uint8Array(12);
+	while (digits.length < 6) {
+		cryptoObj.getRandomValues(buf);
+		for (const byte of buf) {
+			if (byte < 250) {
+				digits.push(String(byte % 10));
+				if (digits.length === 6) break;
+			}
 		}
 	}
-	const digits = Array.from(bytes, (b) => String(b % 10)).join("");
-	return `DRN-${digits.slice(0, 3)}-${digits.slice(3, 6)}`;
+	const code = digits.join("");
+	return `DRN-${code.slice(0, 3)}-${code.slice(3, 6)}`;
 }
 
 export interface QrPreviewCell {

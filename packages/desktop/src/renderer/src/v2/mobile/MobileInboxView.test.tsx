@@ -11,6 +11,7 @@ import { useSessionsStore } from "../../stores/sessions";
 import { useUiStore } from "../../stores/ui";
 import { useMobileLinkPrefs } from "../settings/mobile-link-prefs";
 import { MobileInboxView } from "./MobileInboxView";
+import { MobileTopBar } from "./MobileTopBar";
 import { useMobileNavStore } from "./use-mobile-layout";
 
 vi.stubGlobal("React", React);
@@ -116,16 +117,77 @@ describe("MobileInboxView", () => {
 		expect(useDraftStore.getState().bySession[NEW_SESSION_DRAFT_KEY]?.text).toContain("外出期间");
 	});
 
-	it("hides decision controls in readonly mode", async () => {
+	it("hides decision controls and top-bar new-task button in readonly mode", async () => {
 		act(() => {
 			useMobileLinkPrefs.setState({ accessMode: "readonly" });
 		});
-		render(<MobileInboxView />);
+		render(
+			<>
+				<MobileTopBar />
+				<MobileInboxView />
+			</>,
+		);
 
 		await waitFor(() => {
 			expect(screen.getByTestId("v2-mobile-needs-you-card")).toBeTruthy();
 		});
 		expect(screen.queryByTestId("v2-mobile-opt-recommended")).toBeNull();
 		expect(screen.queryByTestId("v2-mobile-catchup-btn")).toBeNull();
+		expect(screen.queryByTestId("v2-mobile-new-task")).toBeNull();
+		expect(screen.getByTestId("v2-mobile-mode-pill").textContent).toContain("仅只读");
+	});
+});
+
+describe("MobileInboxView guards & navigation", () => {
+	it("guards CJK IME composition Enter and prevents rapid double-submit re-entrancy", async () => {
+		let resolveAnswer!: (value: ItemRecord) => void;
+		mocks.answerItem.mockImplementation(
+			() =>
+				new Promise<ItemRecord>((resolve) => {
+					resolveAnswer = resolve;
+				}),
+		);
+		render(<MobileInboxView />);
+
+		await waitFor(() => {
+			expect(screen.getByTestId("v2-mobile-needs-you-card")).toBeTruthy();
+		});
+
+		const input = screen.getByLabelText("输入补充说明或直接回复…") as HTMLInputElement;
+		expect(input.id).toBeTruthy();
+		fireEvent.change(input, { target: { value: "使用主分析方案" } });
+
+		// CJK IME composing Enter (isComposing / keyCode 229) must NOT submit
+		fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+		fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+		expect(mocks.answerItem).not.toHaveBeenCalled();
+
+		// Rapid double-Enter + button click before async answer resolves must submit exactly once
+		fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
+		fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
+		fireEvent.click(screen.getByTestId("v2-mobile-opt-recommended"));
+		expect(mocks.answerItem).toHaveBeenCalledTimes(1);
+		expect(mocks.answerItem).toHaveBeenCalledWith("item-1", "使用主分析方案");
+
+		mocks.listItems.mockResolvedValueOnce([]);
+		await act(async () => {
+			resolveAnswer({ ...sampleNeedsYou, status: "in_progress" });
+		});
+		await waitFor(() => {
+			expect(screen.getByTestId("v2-mobile-inbox-empty")).toBeTruthy();
+		});
+	});
+
+	it("syncs ui view when switching to hub so opening a chat session transitions back to chat", () => {
+		useMobileNavStore.getState().setTab("hub");
+		expect(useUiStore.getState().view).toBe("projects");
+
+		useMobileNavStore.getState().setHubSection("bots");
+		expect(useUiStore.getState().view).toBe("bots");
+
+		// Simulate ProjectsView / BotSettingsView navigating to chat via useUiStore.setView("chat")
+		useUiStore.getState().setView("chat");
+		useMobileNavStore.getState().syncFromUiView(useUiStore.getState().view);
+		expect(useMobileNavStore.getState().tab).toBe("chat");
 	});
 });

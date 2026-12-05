@@ -43,22 +43,25 @@ function viewToMobileState(view: AppView): { tab: MobileTab; hubSection?: Mobile
 	return null;
 }
 
-export const useMobileNavStore = create<MobileNavStore>((set) => ({
+export const useMobileNavStore = create<MobileNavStore>((set, get) => ({
 	tab: "inbox",
 	hubSection: "projects",
 	forcedPreview: hasMobileQueryParam(),
 
 	setTab: (tab) => {
 		set({ tab });
-		if (tab === "chat") {
+		if (tab === "chat" || tab === "inbox") {
 			useUiStore.getState().setView("chat");
 		} else if (tab === "knowledge") {
 			useUiStore.getState().setView("knowledge");
+		} else if (tab === "hub") {
+			useUiStore.getState().setView(get().hubSection);
 		}
 	},
 
 	setHubSection: (hubSection) => {
 		set({ tab: "hub", hubSection });
+		useUiStore.getState().setView(hubSection);
 	},
 
 	setForcedPreview: (forcedPreview) => {
@@ -80,9 +83,11 @@ export const useMobileNavStore = create<MobileNavStore>((set) => ({
 		if (!mapped) return;
 		set((state) => {
 			if (state.tab === "inbox" && view === "chat") return state;
+			const nextHub = mapped.hubSection ?? state.hubSection;
+			if (state.tab === mapped.tab && state.hubSection === nextHub) return state;
 			return {
 				tab: mapped.tab,
-				hubSection: mapped.hubSection ?? state.hubSection,
+				hubSection: nextHub,
 			};
 		});
 	},

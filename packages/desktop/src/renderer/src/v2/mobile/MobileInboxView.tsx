@@ -11,6 +11,7 @@ import { useUiStore } from "../../stores/ui";
 import { useMobileLinkPrefs } from "../settings/mobile-link-prefs";
 import { NeedsYouDecisionCard } from "./MobileDecisionCard";
 import { useMobileNavStore } from "./use-mobile-layout";
+import "./mobile-inbox.css";
 
 interface ActivityEntry {
 	id: string;
@@ -217,8 +218,10 @@ export function MobileInboxView() {
 	const { grouped, runningBotsCount, activities, answeringId, answerItem } = useMobileInboxData(t);
 
 	const handleAnswer = async (itemId: string, text: string): Promise<boolean> => {
+		if (useMobileLinkPrefs.getState().accessMode === "readonly") return false;
 		try {
-			await answerItem(itemId, text);
+			const updated = await answerItem(itemId, text);
+			if (!updated) return false;
 			pushToast("info", "mobileV2.inbox.answerSuccess");
 			return true;
 		} catch (error) {
@@ -229,6 +232,7 @@ export function MobileInboxView() {
 	};
 
 	const handleCatchUp = () => {
+		if (useMobileLinkPrefs.getState().accessMode === "readonly") return;
 		const draftKey = useSessionsStore.getState().activeSessionId ?? NEW_SESSION_DRAFT_KEY;
 		useDraftStore
 			.getState()

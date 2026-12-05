@@ -83,7 +83,10 @@ export function MobileTopBar() {
 					? t("mobileV2.nav.hub")
 					: (activeProjectName ?? t("mobileV2.topBar.defaultTitle"));
 
+	const readonly = accessMode === "readonly";
+
 	const handleNewTask = () => {
+		if (readonly) return;
 		useSessionsStore.getState().createDraftSession();
 		useUiStore.getState().setView("chat");
 		setTab("chat");
@@ -92,8 +95,6 @@ export function MobileTopBar() {
 	const handleOpenSettings = () => {
 		useSettingsStore.getState().openWith("appearance");
 	};
-
-	const readonly = accessMode === "readonly";
 
 	return (
 		<header className="v2-m-topbar" data-testid="v2-mobile-topbar">
@@ -111,21 +112,24 @@ export function MobileTopBar() {
 						type="button"
 						className="v2-m-exit-btn"
 						aria-label={t("mobileV2.topBar.exitPreview")}
+						title={t("mobileV2.topBar.exitPreview")}
 						onClick={() => setForcedPreview(false)}
 					>
-						×
+						<span aria-hidden="true">×</span>
 					</button>
 				)}
-				<button
-					type="button"
-					className="v2-m-icon-btn"
-					aria-label={t("mobileV2.topBar.newTask")}
-					title={t("mobileV2.topBar.newTask")}
-					data-testid="v2-mobile-new-task"
-					onClick={handleNewTask}
-				>
-					<PlusGlyph />
-				</button>
+				{!readonly && (
+					<button
+						type="button"
+						className="v2-m-icon-btn"
+						aria-label={t("mobileV2.topBar.newTask")}
+						title={t("mobileV2.topBar.newTask")}
+						data-testid="v2-mobile-new-task"
+						onClick={handleNewTask}
+					>
+						<PlusGlyph />
+					</button>
+				)}
 				<button
 					type="button"
 					className="v2-m-icon-btn"

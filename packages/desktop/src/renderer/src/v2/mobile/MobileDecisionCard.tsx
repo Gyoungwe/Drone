@@ -1,5 +1,5 @@
 import type { ItemRecord } from "@drone/shared";
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useT } from "../../i18n";
 
 function DecisionReplyRow({
@@ -10,20 +10,31 @@ function DecisionReplyRow({
 	onSubmit: (text: string) => Promise<boolean>;
 }) {
 	const t = useT();
+	const replyId = useId();
 	const [reply, setReply] = useState("");
+	const mountedRef = useRef(true);
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+		};
+	}, []);
 	const submit = () => {
 		const trimmed = reply.trim();
 		if (!trimmed || busy) return;
 		void onSubmit(trimmed).then((ok) => {
-			if (ok) setReply("");
+			if (ok && mountedRef.current) setReply("");
 		});
 	};
 	return (
 		<div className="v2-m-reply-row">
+			<label className="sr-only" htmlFor={replyId}>
+				{t("mobileV2.inbox.answerPlaceholder")}
+			</label>
 			<input
+				id={replyId}
 				type="text"
 				className="v2-m-reply-input"
-				aria-label={t("mobileV2.inbox.answerPlaceholder")}
 				placeholder={t("mobileV2.inbox.answerPlaceholder")}
 				value={reply}
 				disabled={busy}
@@ -61,6 +72,30 @@ export function NeedsYouDecisionCard({
 	onAnswer: (itemId: string, answer: string) => Promise<boolean>;
 }) {
 	const t = useT();
+	const submittingRef = useRef(false);
+	const mountedRef = useRef(true);
+	const [localBusy, setLocalBusy] = useState(false);
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+		};
+	}, []);
+
+	const effectiveBusy = busy || localBusy;
+	const submitAnswer = async (answer: string): Promise<boolean> => {
+		const trimmed = answer.trim();
+		if (!trimmed || readonly || effectiveBusy || submittingRef.current) return false;
+		submittingRef.current = true;
+		setLocalBusy(true);
+		try {
+			return await onAnswer(item.id, trimmed);
+		} finally {
+			submittingRef.current = false;
+			if (mountedRef.current) setLocalBusy(false);
+		}
+	};
+
 	const openAsk = item.asks.find((ask) => !ask.answer) ?? item.asks.at(-1);
 	return (
 		<article className="v2-m-card is-needs-you" data-testid="v2-mobile-needs-you-card" data-item-id={item.id}>
@@ -86,10 +121,10 @@ export function NeedsYouDecisionCard({
 									<button
 										key={opt}
 										type="button"
-										disabled={busy}
+										disabled={effectiveBusy}
 										className={`v2-m-opt-btn${rec ? " is-recommended" : ""}`}
 										data-testid={rec ? "v2-mobile-opt-recommended" : "v2-mobile-opt"}
-										onClick={() => void onAnswer(item.id, opt)}
+										onClick={() => void submitAnswer(opt)}
 									>
 										<span>{opt}</span>
 										{rec && <span className="v2-m-rec-pill">{t("mobileV2.inbox.recommended")}</span>}
@@ -98,7 +133,7 @@ export function NeedsYouDecisionCard({
 							})}
 						</div>
 					)}
-					{!readonly && <DecisionReplyRow busy={busy} onSubmit={(text) => onAnswer(item.id, text)} />}
+					{!readonly && <DecisionReplyRow busy={effectiveBusy} onSubmit={submitAnswer} />}
 				</div>
 			)}
 		</article>
