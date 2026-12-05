@@ -91,6 +91,95 @@ describe("resolveSkillRepository", () => {
 	});
 });
 
+describe("resolveSkillRepository symlinks and desktop repositories", () => {
+	it("follows symlink realpath into a git repo or worktree and matches lock by realpath dir name", async () => {
+		const { symlinkSync } = await import("node:fs");
+		const homeDir = makeTempDir("drone-skill-home-");
+		const worktreeRoot = join(homeDir, "worktrees", "drone-wt");
+		const commonGit = join(homeDir, "main-repo", ".git");
+		const wtGitDir = join(commonGit, "worktrees", "drone-wt");
+		mkdirSync(wtGitDir, { recursive: true });
+		writeFileSync(
+			join(commonGit, "config"),
+			'[remote "origin"]\n\turl = git@github.com:Gyoungwe/Drone.git\n',
+		);
+		writeFileSync(join(wtGitDir, "commondir"), "../..\n");
+		mkdirSync(join(worktreeRoot, ".agents", "skills", "drone-maintenance"), { recursive: true });
+		writeFileSync(join(worktreeRoot, ".git"), `gitdir: ${wtGitDir}\n`);
+		const realSkillFile = join(worktreeRoot, ".agents", "skills", "drone-maintenance", "SKILL.md");
+		writeFileSync(realSkillFile, "# Drone Maintenance");
+
+		const piSkills = join(homeDir, ".pi", "agent", "skills");
+		mkdirSync(piSkills, { recursive: true });
+		const linkDir = join(piSkills, "drone-maintenance-link");
+		symlinkSync(join(worktreeRoot, ".agents", "skills", "drone-maintenance"), linkDir);
+
+		expect(
+			resolveSkillRepository(
+				{ name: "drone-maintenance", filePath: join(linkDir, "SKILL.md"), source: "user" },
+				{ homeDir },
+			),
+		).toEqual({
+			repository: "https://github.com/Gyoungwe/Drone",
+		});
+	});
+
+	it("matches .skill-lock.json by symlink realpath directory name", async () => {
+		const { symlinkSync } = await import("node:fs");
+		const homeDir = makeTempDir("drone-skill-home-");
+		const piSkills = join(homeDir, ".pi", "agent", "skills");
+		mkdirSync(piSkills, { recursive: true });
+		const realLockDir = join(homeDir, "external", "archify");
+		mkdirSync(realLockDir, { recursive: true });
+		writeFileSync(join(realLockDir, "SKILL.md"), "# Archify");
+		const aliasDir = join(piSkills, "my-archify-alias");
+		symlinkSync(realLockDir, aliasDir);
+		mkdirSync(join(homeDir, ".agents"), { recursive: true });
+		writeFileSync(
+			join(homeDir, ".agents", ".skill-lock.json"),
+			JSON.stringify({
+				skills: {
+					archify: { source: "tt-a1i/archify", skillPath: "archify/SKILL.md" },
+				},
+			}),
+		);
+		expect(
+			resolveSkillRepository(
+				{ name: "my-archify-alias", filePath: join(aliasDir, "SKILL.md"), source: "user" },
+				{ homeDir },
+			),
+		).toEqual({
+			repository: "https://github.com/tt-a1i/archify",
+			path: "archify/SKILL.md",
+		});
+	});
+});
+
+describe("resolveSkillRepository desktop userData repositories", () => {
+	it("resolves from <userDataDir>/research-skills/repositories.json", () => {
+		const homeDir = makeTempDir("drone-skill-home-");
+		const userDataDir = join(homeDir, "AppData");
+		const installRoot = join(userDataDir, "research-skills", "repositories", "repo1");
+		mkdirSync(join(installRoot, "cellchat"), { recursive: true });
+		const filePath = join(installRoot, "cellchat", "SKILL.md");
+		writeFileSync(filePath, "# CellChat");
+		writeFileSync(
+			join(userDataDir, "research-skills", "repositories.json"),
+			JSON.stringify({
+				version: 1,
+				repositories: [{ name: "cellchat-pack", source: "https://github.com/org/cellchat", installRoot }],
+			}),
+		);
+
+		expect(
+			resolveSkillRepository({ name: "cellchat", filePath, source: "local" }, { homeDir, userDataDir }),
+		).toEqual({
+			repository: "https://github.com/org/cellchat",
+			path: "cellchat/SKILL.md",
+		});
+	});
+});
+
 describe("resolveSkillRepository ancestor and frontmatter fallbacks", () => {
 	it("resolves from ancestor .git/config and stops before homeDir", () => {
 		const homeDir = makeTempDir("drone-skill-home-");

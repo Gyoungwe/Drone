@@ -2,8 +2,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { useConfirmStore } from "../confirm-store";
+import type { CapItem } from "./capability-items";
 import type { RecItem } from "./recommended";
-import { installRecommended } from "./skill-actions";
+import { installRecommended, updateSkillItem } from "./skill-actions";
 
 const pi = {
 	latestPackageVersions: vi.fn(
@@ -11,6 +12,17 @@ const pi = {
 			Object.fromEntries(names.map((n) => [n, "2.3.0"])),
 	),
 	installPackage: vi.fn(async () => ({ status: "failed", error: { message: "stop after install" } })),
+	updateSkillRepository: vi.fn(async () => ({
+		repository: { id: "r1" },
+		changedFiles: [],
+		restartedRequired: true,
+	})),
+	updateResearchSkills: vi.fn(async () => undefined),
+	updateInstalledSkill: vi.fn(async () => ({
+		name: "archify",
+		repository: "https://github.com/tt-a1i/archify",
+		updatedFiles: 3,
+	})),
 };
 
 const item: RecItem = {
@@ -61,4 +73,43 @@ it("installs nothing when the user cancels or npm has no such package", async ()
 	pi.latestPackageVersions.mockResolvedValueOnce({ "pi-lab-notes": null });
 	await expect(installRecommended(item)).rejects.toThrow(/not found/);
 	expect(pi.installPackage).not.toHaveBeenCalled();
+});
+
+it("routes updateSkillItem across custom repo, official pack, and GitHub skill targets", async () => {
+	const base: CapItem = {
+		id: "skill:archify",
+		category: "skill",
+		name: "archify",
+		type: "Skill",
+		description: "",
+		assign: null,
+	};
+	expect(await updateSkillItem(base)).toBe(false);
+
+	expect(
+		await updateSkillItem({ ...base, skillUpdate: { kind: "repo", repoId: "r1", repoLabel: "org/pack" } }),
+	).toBe(true);
+	expect(pi.updateSkillRepository).toHaveBeenCalledWith("r1");
+
+	expect(await updateSkillItem({ ...base, skillUpdate: { kind: "official", repoLabel: "org/nature" } })).toBe(
+		true,
+	);
+	expect(pi.updateResearchSkills).toHaveBeenCalledOnce();
+
+	expect(
+		await updateSkillItem({
+			...base,
+			skillUpdate: {
+				kind: "github",
+				skillPath: "/Users/u/.agents/skills/archify/SKILL.md",
+				repoUrl: "https://github.com/tt-a1i/archify",
+				repoLabel: "tt-a1i/archify",
+			},
+		}),
+	).toBe(true);
+	expect(pi.updateInstalledSkill).toHaveBeenCalledWith({
+		name: "archify",
+		skillPath: "/Users/u/.agents/skills/archify/SKILL.md",
+		repoUrl: "https://github.com/tt-a1i/archify",
+	});
 });

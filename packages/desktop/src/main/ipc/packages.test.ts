@@ -2,6 +2,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	handlers: new Map<string, (...args: unknown[]) => unknown>(),
+	updateInstalledSkill: vi.fn(async () => ({
+		name: "archify",
+		repository: "https://github.com/tt-a1i/archify",
+		updatedFiles: 2,
+	})),
+}));
+
+vi.mock("../skill-updater", () => ({
+	updateInstalledSkill: mocks.updateInstalledSkill,
 }));
 
 vi.mock("electron", () => ({
@@ -81,5 +90,29 @@ describe("registerPackagesIpc", () => {
 		registerPackagesIpc({ packages: service }, undefined, changed);
 		await expect(packageHandler("updatePackage")({}, failed.packageName)).resolves.toEqual(failed);
 		expect(changed).toHaveBeenCalledExactlyOnceWith(failed);
+	});
+
+	it("guards updateInstalledSkill behind the main renderer frame", async () => {
+		mocks.updateInstalledSkill.mockClear();
+		const service = packageServiceMock();
+		registerPackagesIpc({ packages: service });
+		const handler = packageHandler("updateInstalledSkill");
+		const input = {
+			name: "archify",
+			skillPath: "/Users/u/.agents/skills/archify/SKILL.md",
+			repoUrl: "https://github.com/tt-a1i/archify",
+		};
+		const mainFrame = {};
+		const childEvent = { sender: { mainFrame }, senderFrame: {} };
+		await expect(handler(childEvent, input)).rejects.toThrow(/main renderer frame/);
+		expect(mocks.updateInstalledSkill).not.toHaveBeenCalled();
+
+		const mainEvent = { sender: { mainFrame }, senderFrame: mainFrame };
+		await expect(handler(mainEvent, input)).resolves.toEqual({
+			name: "archify",
+			repository: "https://github.com/tt-a1i/archify",
+			updatedFiles: 2,
+		});
+		expect(mocks.updateInstalledSkill).toHaveBeenCalledExactlyOnceWith(input);
 	});
 });

@@ -200,6 +200,103 @@
 	gap: var(--space-2);
 }
 
+.v2-cap-title-btn {
+	display: inline-flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	border: 0;
+	padding: 2px 6px;
+	margin: -2px -6px;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+	transition: background-color 140ms ease;
+}
+
+.v2-cap-title-btn:hover {
+	background: var(--color-hover);
+}
+
+.v2-cap-title-btn:focus-visible,
+.v2-cap-desc-btn:focus-visible,
+.v2-cap-origin-link:focus-visible {
+	outline: 2px solid var(--color-ink);
+	outline-offset: 2px;
+}
+
+.v2-cap-origin-link {
+	display: inline-flex;
+	align-items: center;
+	max-width: 260px;
+	padding: 1px 6px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: var(--color-canvas);
+	color: var(--color-ink-dim);
+	font-family: var(--v2-font-mono, ui-monospace), monospace;
+	font-size: 11px;
+	line-height: 16px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	cursor: pointer;
+	transition:
+		border-color 140ms ease,
+		color 140ms ease,
+		background-color 140ms ease,
+		scale 140ms ease-out;
+}
+
+.v2-cap-origin-link:hover {
+	border-color: var(--color-border-strong);
+	background: var(--color-hover);
+	color: var(--color-ink);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+.v2-cap-origin-link:active {
+	scale: 0.98;
+}
+
+.v2-cap-origin-tag {
+	display: inline-flex;
+	align-items: center;
+	padding: 1px 6px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--color-ink-faint);
+	font-size: 10.5px;
+	line-height: 16px;
+	white-space: nowrap;
+}
+
+.v2-cap-desc-btn {
+	display: -webkit-box;
+	width: 100%;
+	border: 0;
+	padding: 2px 6px;
+	margin: 3px -6px -2px;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	font: inherit;
+	font-size: 12px;
+	line-height: 18px;
+	color: var(--color-ink-dim);
+	text-align: left;
+	cursor: pointer;
+	transition: background-color 140ms ease;
+}
+
+.v2-cap-desc-btn:hover {
+	background: var(--color-hover);
+}
+
 .v2-cap-name {
 	font-size: 13.5px;
 	line-height: 20px;

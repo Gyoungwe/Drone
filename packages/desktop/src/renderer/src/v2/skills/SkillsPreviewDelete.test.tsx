@@ -99,6 +99,17 @@ function setup() {
 		setMcpServerEnabled: vi.fn(async () => mcpConfig),
 		openResourceExternal: vi.fn(async () => undefined),
 		fileAction: vi.fn(async () => null),
+		updateInstalledSkill: vi.fn(async () => ({
+			name: "my-rna-skill",
+			repository: "https://github.com/example/enclosing-workspace",
+			updatedFiles: 2,
+		})),
+		updateResearchSkills: vi.fn(async () => undefined),
+		updateSkillRepository: vi.fn(async () => ({
+			repository: { id: "r1" },
+			changedFiles: [],
+			restartedRequired: true,
+		})),
 	};
 	vi.stubGlobal("pi", pi);
 	return pi;
@@ -154,28 +165,54 @@ describe("V2 skills — collapsible right preview pane & unified delete", () => 
 		fireEvent.click(within(aside).getByTestId("v2-skill-preview-close"));
 		await waitFor(() => expect(screen.queryByTestId("v2-shell-aside")).toBeNull());
 	});
+});
 
-	it("opens skill upstream repository from row jump button and shows Created by you for local skills", async () => {
+describe("V2 skills — inline origin links, local labels & update button", () => {
+	it("shows inline repo hyperlink and update button for repo skills, and real local origin labels for non-repo skills", async () => {
 		const pi = setup();
 		render(<SkillsView />);
 
-		const repoBtn = await screen.findByTestId("v2-cap-repo-skill:my-rna-skill");
-		expect(repoBtn.hasAttribute("disabled")).toBe(false);
-		fireEvent.click(repoBtn);
+		// 行内直接显示可点击的仓库超链接 owner/repo ↗
+		const originLink = await screen.findByTestId("v2-cap-origin-skill:my-rna-skill");
+		expect(originLink.tagName).toBe("BUTTON");
+		expect(originLink.textContent).toBe("example/enclosing-workspace ↗");
+		fireEvent.click(originLink);
 		expect(pi.openResourceExternal).toHaveBeenCalledWith(
 			"https://github.com/example/enclosing-workspace/tree/HEAD/skills/my-rna-skill",
 		);
 
-		const localRepoBtn = await screen.findByTestId("v2-cap-repo-skill:local-draft-skill");
-		expect(localRepoBtn.hasAttribute("disabled")).toBe(true);
-		expect(localRepoBtn.getAttribute("title")).toBe("本地技能（无关联远程仓库）");
+		// 行内右侧提供一键「更新」按钮，点击触发 updateInstalledSkill
+		const updateBtn = await screen.findByTestId("v2-cap-update-skill:my-rna-skill");
+		expect(updateBtn.textContent).toBe("更新");
+		fireEvent.click(updateBtn);
+		await waitFor(() =>
+			expect(pi.updateInstalledSkill).toHaveBeenCalledWith({
+				name: "my-rna-skill",
+				skillPath: userSkill.path,
+				repoUrl: "https://github.com/example/enclosing-workspace/tree/HEAD/skills/my-rna-skill",
+			}),
+		);
+
+		// 无仓库技能：本地目录显示「本地」，内置技能显示「内置」，不再错误显示「用户自己」
+		const localOrigin = await screen.findByTestId("v2-cap-origin-skill:local-draft-skill");
+		expect(localOrigin.textContent).toBe("本地");
+		expect(screen.queryByTestId("v2-cap-update-skill:local-draft-skill")).toBeNull();
+		const builtinOrigin = await screen.findByTestId("v2-cap-origin-skill:core-builtin");
+		expect(builtinOrigin.textContent).toBe("内置");
 
 		const localRow = await screen.findByTestId("v2-cap-skill:local-draft-skill");
 		fireEvent.click(within(localRow).getByText("local-draft-skill"));
 		const aside = await screen.findByTestId("v2-shell-aside");
-		expect(within(aside).getByText("来源仓库")).toBeTruthy();
-		expect(within(aside).getByText("用户自己")).toBeTruthy();
+		expect(within(aside).getByText("技能来源")).toBeTruthy();
+		expect(within(aside).getByText("本地目录")).toBeTruthy();
+		expect(within(aside).queryByText("用户自己")).toBeNull();
 		expect(within(aside).queryByTestId("v2-skill-preview-repo")).toBeNull();
+
+		// 点击仓库技能时右栏底部也包含「更新」按钮
+		const repoRow = await screen.findByTestId("v2-cap-skill:my-rna-skill");
+		fireEvent.click(within(repoRow).getByText("my-rna-skill"));
+		const repoAside = await screen.findByTestId("v2-shell-aside");
+		expect(within(repoAside).getByTestId("v2-cap-update-skill:my-rna-skill")).toBeTruthy();
 	});
 
 	it("deletes user skill and MCP server only after confirmation", async () => {

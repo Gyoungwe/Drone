@@ -1,7 +1,21 @@
 import type { BackendServices, SessionServicePort } from "@drone/backend";
 import { type PackageLifecycleReceipt, PackagesContract } from "@drone/shared";
 import { latestPackageVersions, registryPluginMetadata } from "../package-versions";
+import { updateInstalledSkill } from "../skill-updater";
 import { bindContract, type ContractImplementation } from "./bind-contract";
+
+const PACKAGES_MUTATIONS = new Set(["updateInstalledSkill"]);
+
+function assertMainFrame(event: unknown, method: string): void {
+	const invokeEvent = event as { sender?: { mainFrame?: unknown }; senderFrame?: unknown } | undefined;
+	if (
+		!invokeEvent?.sender?.mainFrame ||
+		!invokeEvent.senderFrame ||
+		invokeEvent.senderFrame !== invokeEvent.sender.mainFrame
+	) {
+		throw new Error(`packages:${method} is only allowed from the main renderer frame`);
+	}
+}
 
 type PackageServices = Pick<BackendServices, "packages">;
 type ResolvedPackageService = Omit<BackendServices["packages"], "rollbackPackage"> &
@@ -76,6 +90,11 @@ export function registerPackagesIpc(
 		listPluginSources: () => requireSourceMethod(packages.listPluginSources?.bind(packages))(),
 		latestPackageVersions: (names) => latestPackageVersions(names),
 		pluginPackageMetadata: (names) => registryPluginMetadata(names),
+		updateInstalledSkill: (input) => updateInstalledSkill(input),
 	});
-	bindContract(PackagesContract, implementation);
+	bindContract(PackagesContract, implementation, {
+		beforeInvoke(event, _contract, method) {
+			if (PACKAGES_MUTATIONS.has(method)) assertMainFrame(event, method);
+		},
+	});
 }
