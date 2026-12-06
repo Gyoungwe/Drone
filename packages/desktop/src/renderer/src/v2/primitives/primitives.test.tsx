@@ -112,9 +112,9 @@ describe("V2 shared primitives — filter pills, chips & banners", () => {
 });
 
 describe("V2 shared primitives — fold, popover & sheet", () => {
-	it("Fold renders native details/summary and InlineBanner sets status/alert role", () => {
+	it("Fold renders native details/summary, preserves uncontrolled toggle across rerenders, and InlineBanner sets status/alert role", () => {
 		const onToggle = vi.fn();
-		render(
+		const { rerender } = render(
 			<div>
 				<Fold summary="高级设置" defaultOpen onToggle={onToggle} testId="fold-1">
 					<p>折叠正文</p>
@@ -127,7 +127,34 @@ describe("V2 shared primitives — fold, popover & sheet", () => {
 				</InlineBanner>
 			</div>,
 		);
-		expect(screen.getByTestId("fold-1").tagName).toBe("DETAILS");
+		const fold = screen.getByTestId("fold-1") as HTMLDetailsElement;
+		expect(fold.tagName).toBe("DETAILS");
+		expect(fold.open).toBe(true);
+		fold.open = false;
+		fireEvent(fold, new Event("toggle"));
+		expect(onToggle).toHaveBeenCalledWith(false);
+		rerender(
+			<div>
+				<Fold summary="高级设置 (更新)" defaultOpen onToggle={onToggle} testId="fold-1">
+					<p>折叠正文</p>
+				</Fold>
+			</div>,
+		);
+		expect((screen.getByTestId("fold-1") as HTMLDetailsElement).open).toBe(false);
+		expect(screen.queryByTestId("banner-1")).toBeNull();
+	});
+
+	it("InlineBanner maps warn/err to alert and info/ok to status", () => {
+		render(
+			<div>
+				<InlineBanner tone="warn" title="注意" testId="banner-1">
+					需要确认
+				</InlineBanner>
+				<InlineBanner tone="info" testId="banner-2">
+					提示信息
+				</InlineBanner>
+			</div>,
+		);
 		expect(screen.getByTestId("banner-1").getAttribute("role")).toBe("alert");
 		expect(screen.getByTestId("banner-2").getAttribute("role")).toBe("status");
 	});

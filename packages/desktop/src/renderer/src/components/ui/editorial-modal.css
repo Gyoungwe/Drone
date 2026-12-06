@@ -20,11 +20,15 @@ dialog.em-dialog {
 	outline: none;
 }
 
-dialog.em-dialog[open] {
+dialog.em-dialog[open]:not([hidden]) {
 	display: flex;
 	flex-direction: column;
 	overflow: hidden;
 	animation: em-in 200ms var(--ease-editorial, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+dialog.em-dialog[hidden] {
+	display: none;
 }
 
 dialog.em-dialog:modal {

@@ -1,6 +1,6 @@
 import type { SubagentRunUi } from "@drone/shared";
 import MarkdownRender from "markstream-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useId, useMemo, useRef, useState } from "react";
 import { SubagentAvatar } from "../../components/chat/SubagentAvatar";
 import { avatarStateForPanelStatus, avatarStateForRunUi } from "../../components/chat/subagent-avatar";
 import { useT } from "../../i18n";
@@ -28,6 +28,7 @@ function runStatusLabel(item: SubagentRunUi, t: T): string {
 
 function HoverPreviewCard({
 	id,
+	anchorName,
 	label,
 	tone,
 	statusLabel,
@@ -38,6 +39,7 @@ function HoverPreviewCard({
 	t,
 }: {
 	id: string;
+	anchorName: string;
 	label: string;
 	tone: string;
 	statusLabel: string;
@@ -52,6 +54,8 @@ function HoverPreviewCard({
 			id={id}
 			mode="manual"
 			open
+			anchorName={anchorName}
+			placement="bottom-start"
 			ariaLabel={label}
 			className="v2-subrun-hovercard"
 			testId="subagent-hover-preview"
@@ -196,6 +200,7 @@ function SubagentRunPreviewRow({
 	const [expanded, setExpanded] = useState(false);
 	const hover = useHoverDelay(expanded);
 	const tooltipId = useId();
+	const anchorName = `--subrun-${tooltipId.replace(/[^a-zA-Z0-9_-]/gu, "")}`;
 	const avatarState = item.panel
 		? avatarStateForPanelStatus(item.panel.status)
 		: avatarStateForRunUi(item.status, { expectsReply: item.supervisorRequest?.expectsReply === true });
@@ -211,6 +216,7 @@ function SubagentRunPreviewRow({
 			<button
 				type="button"
 				className={`v2-subrun-row ${tone}`}
+				style={{ anchorName } as CSSProperties}
 				data-testid="subagent-run-row"
 				aria-expanded={expanded}
 				aria-describedby={hover.open ? tooltipId : undefined}
@@ -241,6 +247,7 @@ function SubagentRunPreviewRow({
 			{hover.open && !expanded && (
 				<HoverPreviewCard
 					id={tooltipId}
+					anchorName={anchorName}
 					label={label}
 					tone={tone}
 					statusLabel={statusLabel}

@@ -165,12 +165,16 @@ function ModalFooter({
 }
 
 /** 同步原生 <dialog> 的 showModal() 生命周期与初始焦点定位（兼容 jsdom 无 showModal） */
-function useNativeModalSync(dialogRef: React.RefObject<HTMLDialogElement | null>) {
+function useNativeModalSync(
+	dialogRef: React.RefObject<HTMLDialogElement | null>,
+	closingByCleanupRef: React.RefObject<boolean>,
+) {
 	useEffect(() => {
 		const el = dialogRef.current;
 		if (!el) return;
+		closingByCleanupRef.current = false;
 		const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-		if (!el.open) {
+		if (!el.open && el.isConnected) {
 			if (typeof el.showModal === "function") el.showModal();
 			else el.setAttribute("open", "");
 		}
@@ -180,11 +184,12 @@ function useNativeModalSync(dialogRef: React.RefObject<HTMLDialogElement | null>
 			)?.focus();
 		}
 		return () => {
+			closingByCleanupRef.current = true;
 			if (el.open && typeof el.close === "function") el.close();
 			else el.removeAttribute("open");
 			if (previous?.isConnected) previous.focus();
 		};
-	}, [dialogRef]);
+	}, [dialogRef, closingByCleanupRef]);
 }
 
 export function EditorialModal(props: EditorialModalProps) {
@@ -251,16 +256,20 @@ function OpenModal({
 	const t = useT();
 	const titleId = useId();
 	const dialogRef = useRef<HTMLDialogElement | null>(null);
-	const closedRef = useRef(false);
+	const closingByCleanupRef = useRef(false);
+	const closingRef = useRef(false);
 	const requestClose = onClose
 		? () => {
-				if (closedRef.current) return;
-				closedRef.current = true;
+				if (closingRef.current) return;
+				closingRef.current = true;
+				queueMicrotask(() => {
+					closingRef.current = false;
+				});
 				onClose();
 			}
 		: undefined;
 	const layer = useDialogLayer(requestClose);
-	useNativeModalSync(dialogRef);
+	useNativeModalSync(dialogRef, closingByCleanupRef);
 
 	const closedby = !requestClose ? "none" : closeOnBackdropClick ? "any" : "closerequest";
 	const hint = footerHint ?? (requestClose ? t("workbench.modal.escHint") : "");
@@ -287,7 +296,9 @@ function OpenModal({
 				event.preventDefault();
 				if (requestClose) requestClose();
 			}}
-			onClose={() => {
+			onClose={(event) => {
+				if (closingByCleanupRef.current) return;
+				if (typeof event.currentTarget.showModal === "function" && event.currentTarget.open) return;
 				if (requestClose) requestClose();
 			}}
 		>

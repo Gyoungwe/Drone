@@ -1,31 +1,17 @@
-/* V2 系统设置：右上角常驻关闭胶囊按钮 + Jev 决策模型配置区（全语义 Token） */
+/* V2 系统设置：右上角常驻关闭按钮（8px V2Button）+ Jev 决策模型配置区（全语义 Token） */
 
 .v2-set-close {
 	position: absolute;
 	top: var(--space-4);
 	right: var(--space-5);
 	z-index: 2;
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	height: 30px;
 	padding: 0 9px 0 11px;
-	border: 1px solid var(--color-border-strong);
-	border-radius: 999px;
+	border-color: var(--color-border-strong);
 	background: var(--color-canvas);
 	color: var(--color-ink-2);
-	font: inherit;
-	font-size: 12px;
-	font-weight: 500;
-	line-height: 1;
-	cursor: pointer;
-	transition:
-		border-color 120ms ease,
-		background 120ms ease,
-		color 120ms ease;
 }
 
-.v2-set-close:hover {
+.v2-set-close:hover:not(:disabled) {
 	border-color: var(--color-ink);
 	background: var(--color-hover);
 	color: var(--color-ink);

@@ -81,7 +81,10 @@ dialog.em-sheet.v2-set-sheet {
 
 .v2-set-rail-foot {
 	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
 	justify-content: space-between;
+	gap: 2px 8px;
 	padding: var(--space-3) var(--space-2) 0;
 	border-top: 1px solid var(--color-border);
 	font:
@@ -89,6 +92,10 @@ dialog.em-sheet.v2-set-sheet {
 		monospace;
 	font-variant-numeric: tabular-nums;
 	color: var(--color-ink-faint);
+}
+
+.v2-set-rail-foot > span {
+	white-space: nowrap;
 }
 
 /* ---------- 右侧内容 ---------- */

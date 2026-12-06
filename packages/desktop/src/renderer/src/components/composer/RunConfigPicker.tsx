@@ -36,7 +36,6 @@ function RunConfigMenu({ menuId, openDown }: { menuId: string; openDown: boolean
 
 function useModelPickerFocus(
 	ref: React.RefObject<HTMLDivElement | null>,
-	triggerRef: React.RefObject<HTMLButtonElement | null>,
 	setOpenDown: (v: boolean) => void,
 	setOpen: (v: boolean) => void,
 ) {
@@ -46,11 +45,11 @@ function useModelPickerFocus(
 				setOpenDown(window.innerHeight - ref.current.getBoundingClientRect().bottom >= 210);
 			}
 			setOpen(true);
-			triggerRef.current?.focus();
+			ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
 		};
 		window.addEventListener(MODEL_PICKER_FOCUS_EVENT, onFocusPicker);
 		return () => window.removeEventListener(MODEL_PICKER_FOCUS_EVENT, onFocusPicker);
-	}, [ref, triggerRef, setOpenDown, setOpen]);
+	}, [ref, setOpenDown, setOpen]);
 }
 
 function useDismissOnOutside(
@@ -105,12 +104,11 @@ export function RunConfigPicker() {
 	const [open, setOpen] = useState(false);
 	const [openDown, setOpenDown] = useState(false);
 	const ref = useRef<HTMLDivElement>(null);
-	const triggerRef = useRef<HTMLButtonElement>(null);
 	const menuId = useId();
 	const { modelLabel, levelText, fullAccess } = useRunConfigSummary();
 
 	useDismissOnOutside(open, ref, setOpen);
-	useModelPickerFocus(ref, triggerRef, setOpenDown, setOpen);
+	useModelPickerFocus(ref, setOpenDown, setOpen);
 
 	const toggle = () => {
 		setOpen((v) => {

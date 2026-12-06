@@ -5,6 +5,7 @@ import React, { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { dialogStack } from "./dialog-stack";
 import { EditorialModal } from "./EditorialModal";
+import { EditorialSheet } from "./EditorialSheet";
 
 vi.mock("../../i18n", () => ({
 	useT: () => (key: string) => key,
@@ -104,4 +105,61 @@ it("TrustDialog answers by option index and lands focus on the safe choice", asy
 	expect(document.activeElement?.textContent).toBe("trust.deny");
 	fireEvent.click(screen.getByText("trust.trust"));
 	expect(onRespond).toHaveBeenCalledWith("t", 0);
+});
+
+it("EditorialSheet + nested EditorialModal follow LIFO Escape and restore focus to the sheet trigger", () => {
+	function Harness() {
+		const [sheetOpen, setSheetOpen] = useState(true);
+		const [modalOpen, setModalOpen] = useState(false);
+		return (
+			<EditorialSheet open={sheetOpen} onClose={() => setSheetOpen(false)} ariaLabel="设置" testId="sheet">
+				<button type="button" onClick={() => setModalOpen(true)}>
+					open-nested
+				</button>
+				<EditorialModal open={modalOpen} title="编辑模型" testId="nested" onClose={() => setModalOpen(false)}>
+					<button type="button">nested-action</button>
+				</EditorialModal>
+			</EditorialSheet>
+		);
+	}
+	render(<Harness />);
+	const trigger = screen.getByText("open-nested");
+	trigger.focus();
+	fireEvent.click(trigger);
+	expect(screen.getByTestId("nested")).toBeTruthy();
+
+	act(() => {
+		fireEvent.keyDown(document, { key: "Escape" });
+	});
+	expect(screen.queryByTestId("nested")).toBeNull();
+	expect(screen.getByTestId("sheet")).toBeTruthy();
+	expect(document.activeElement).toBe(trigger);
+
+	act(() => {
+		fireEvent.keyDown(document, { key: "Escape" });
+	});
+	expect(screen.queryByTestId("sheet")).toBeNull();
+});
+
+it("ignores stale close events while native dialog is still open and does not deadlock if onClose keeps modal open", async () => {
+	const onClose = vi.fn();
+	render(<ModalSurface name="retryable" onClose={onClose} />);
+	const dialog = screen.getByTestId("retryable") as HTMLDialogElement;
+	dialog.showModal = () => dialog.setAttribute("open", "");
+	dialog.setAttribute("open", "");
+
+	// Stale StrictMode close event arriving while dialog is still open must be ignored
+	fireEvent(dialog, new Event("close"));
+	expect(onClose).not.toHaveBeenCalled();
+
+	// Same-gesture cancel + close deduplicates to a single onClose
+	fireEvent(dialog, new Event("cancel", { cancelable: true }));
+	dialog.removeAttribute("open");
+	fireEvent(dialog, new Event("close"));
+	expect(onClose).toHaveBeenCalledTimes(1);
+
+	// After microtask, if modal stayed mounted (e.g. failed async cancel), user can still retry closing
+	await Promise.resolve();
+	fireEvent.keyDown(document, { key: "Escape" });
+	expect(onClose).toHaveBeenCalledTimes(2);
 });

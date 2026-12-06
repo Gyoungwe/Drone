@@ -239,10 +239,14 @@ function OpenMobileDrawer({ onClose }: { onClose: () => void }) {
 	const t = useT();
 	const readonly = useMobileLinkPrefs((s) => s.accessMode === "readonly");
 	const dialogRef = useRef<HTMLDialogElement>(null);
-	const closedRef = useRef(false);
+	const closingByCleanupRef = useRef(false);
+	const closingRef = useRef(false);
 	const close = () => {
-		if (closedRef.current) return;
-		closedRef.current = true;
+		if (closingRef.current) return;
+		closingRef.current = true;
+		queueMicrotask(() => {
+			closingRef.current = false;
+		});
 		onClose();
 	};
 	useDialogLayer(close);
@@ -250,12 +254,14 @@ function OpenMobileDrawer({ onClose }: { onClose: () => void }) {
 	useEffect(() => {
 		const el = dialogRef.current;
 		if (!el) return;
-		if (!el.open) {
+		closingByCleanupRef.current = false;
+		if (!el.open && el.isConnected) {
 			if (typeof el.showModal === "function") el.showModal();
 			else el.setAttribute("open", "");
 		}
 		el.focus();
 		return () => {
+			closingByCleanupRef.current = true;
 			if (el.open && typeof el.close === "function") el.close();
 			else el.removeAttribute("open");
 		};
@@ -288,7 +294,11 @@ function OpenMobileDrawer({ onClose }: { onClose: () => void }) {
 				event.preventDefault();
 				close();
 			}}
-			onClose={close}
+			onClose={(event) => {
+				if (closingByCleanupRef.current) return;
+				if (typeof event.currentTarget.showModal === "function" && event.currentTarget.open) return;
+				close();
+			}}
 		>
 			<DrawerHeader readonly={readonly} onNewTask={handleNewTask} onClose={close} />
 			<div className="v2-m-drawer-body">

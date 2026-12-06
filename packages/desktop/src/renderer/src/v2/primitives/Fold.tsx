@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import "./primitives.css";
 
 export interface FoldProps {
@@ -26,13 +26,20 @@ export function Fold({
 	testId,
 	children,
 }: FoldProps) {
+	const controlled = open !== undefined;
+	const [uncontrolledOpen, setUncontrolledOpen] = useState<boolean | undefined>(defaultOpen);
+	const resolvedOpen = controlled ? open : uncontrolledOpen;
 	return (
 		<details
 			name={name}
-			open={open ?? defaultOpen}
+			open={resolvedOpen}
 			data-testid={testId}
 			className={`v2-fold${className ? ` ${className}` : ""}`}
-			onToggle={(event) => onToggle?.(event.currentTarget.open)}
+			onToggle={(event) => {
+				const next = event.currentTarget.open;
+				if (!controlled) setUncontrolledOpen(next);
+				if (next !== Boolean(resolvedOpen)) onToggle?.(next);
+			}}
 		>
 			<summary className="v2-fold-summary">
 				<span className="v2-fold-label">{summary}</span>

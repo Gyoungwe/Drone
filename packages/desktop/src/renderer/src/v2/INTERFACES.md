@@ -20,7 +20,7 @@
 | 品牌锁字 | `<WordmarkLockup size? eyebrow? title? subtitle? status? />`（`components/ui/WordmarkLockup.tsx`；`size: "hero" \| "compact"`，`status: "loading" \| "done" \| "idle"` 决定状态点颜色） | 启动动画（hero）；关于页等用 compact（新任务首页按负责人定沿用原时钟问候，不用锁字） |
 | 静止草坪 | `<MeadowLine className? />`（`components/ui/MeadowLine.tsx`；画布复用启动动画的 `attachCanvas` 与 `renderMeadowStill(frame)`：同一条地平线、128 株草叶与 10 处剪影，定格在播完的样子，取语义 Token 随主题重画；高 88px，透明度由调用方控制） | 新任务首页输入框下方；后续空状态 / 收尾处 |
 | 资源简介薄层 | 宿主 `getResourceBriefs(items) / generateResourceBriefs(items ≤6) / setResourceBrief(key, zh)`（`shared/host-api/resource-briefs.ts`，键 `${kind}:${id}` = 行 id，kind ∈ skill / repo / mcp / plugin / tool）；渲染端 `useResourceBriefs(items, ready)` 合上未过期简介（行模型带 `briefInput` 与 `brief?`）、`useBriefStore`（`progress` 供 `StreamBar` + 「正在生成中文简介 n/N」、`enqueue` 供安装流程）、抽屉部件 `<BriefEditor input original />`；输入构造统一用 `skills/brief-inputs.ts` | 技能与连接页的行说明与管理抽屉；之后 Bot 页能力清单直接复用 |
-| 统一主页面外壳 | `<WorkbenchShell header? side? sideHeader? sideLabel? sideOpen? onSideOpenChange? defaultSideOpen? compactBreakpoint? testId? className?>`（`v2/shell/WorkbenchShell.tsx` + `workbench-shell.css`）：中间主框与右侧栏均为 `14px` 圆角细边框卡片（`4px 10px 10px` 呼吸边、`8px` 间距）；桌面端（`>=640px`）恒为同图层 `data-mode="embedded"` 静态 flex 挤压（默认 `352px`，拖拽上限随视口钳制；仅 `<640px` 移动端保留抽屉，见三轮 T806a）；顶栏内置纯图标三点三线开关 `<SideToggleButton />` | 全部 V2 主页面：首页、会话、项目空间、Bot、主机、技能、知识与记忆、日程（设置页 `SettingsSheet` 同步 `14px` 圆角无暗色蒙层） |
+| 统一主页面外壳 | `<WorkbenchShell header? side? sideHeader? sideLabel? sideOpen? onSideOpenChange? defaultSideOpen? compactBreakpoint? testId? className?>`（`v2/shell/WorkbenchShell.tsx` + `workbench-shell.css`）：中间主框与右侧栏均为 `14px` 圆角细边框卡片（`4px 10px 10px` 呼吸边、`8px` 间距）；桌面端（`>767px`）恒为同图层 `data-mode="embedded"` 静态 flex 挤压（默认 `340px`，拖拽上限随视口钳制；仅 `<=767px` / `.v2-canvas.is-mobile` 移动端退化为全宽覆盖抽屉）；顶栏内置纯图标三点三线开关 `<SideToggleButton />` | 全部 V2 主页面：首页、会话、项目空间、Bot、主机、技能、知识与记忆、日程（设置页 `SettingsSheet` 同步 `14px` 圆角无暗色蒙层） |
 
 ### V2 统一几何文法总表（8 级圆角与形态强约束）
 
@@ -42,15 +42,15 @@
 | 1 | `EditorialModal` / `EditorialSheet` | `open`, `title`, `onClose?`, `subtitle?`, `tone?`, `size?`, `actions?`, `footer?`, `closeOnBackdropClick?`, `testId?` |
 | 2 | `V2Button` | `variant?: "primary"\|"secondary"\|"ghost"\|"destructive"\|"link"`, `size?: "xs"\|"sm"\|"md"\|"touch"`, `iconOnly?: boolean`（+ `ButtonHTMLAttributes`） |
 | 3 | `Segmented` | `value`, `options: { value, label, count?: number }[]`, `onChange`, `label`, `size?: "sm"\|"md"`, `fullWidth?: boolean` |
-| 4 | `UnderlineTabs` | `tabs: { id, label, count?: number }[]`, `value`, `onChange`, `ariaLabel?`, `className?` |
-| 5 | `Switch` | `checked`, `onChange`, `disabled?`, `label?`, `id?`, `testId?` |
-| 6 | `Select` | `value`, `options: { value, label, disabled?: boolean }[]`, `onChange`, `label`, `size?: "sm"\|"md"`, `placeholder?`, `className?` |
-| 7 | `StatusChip` | `tone: "ok"\|"idle"\|"err"\|"working"\|"warn"`, `children`, `className?` |
-| 8 | `FilterPillGroup` | `mode: "single"\|"multi"`, `items: { id, label, count?, suffix?, active }[]`, `onToggle`, `ariaLabel?`, `className?` |
-| 9 | `ActionChip` | `icon?`, `label`, `trailing?`, `caret?: boolean`, `active?: boolean`, `onClick?`, `title?`, `className?` |
-| 10 | `MetaTag` / `CountBadge` | `MetaTag`: `tone?: "default"\|"muted"\|"ok"\|"warn"\|"err"`, `href?`, `onClick?`, `children`; `CountBadge`: `count`, `tone?: "default"\|"warn"`, `testId?` |
-| 11 | `PopoverCard` / `ContextMenu` | `PopoverCard`: `open`, `onClose?`, `mode?: "auto"\|"manual"`, `anchorName?`, `placement?`, `children`; `ContextMenu`: `useContextMenuStore().open(x, y, groups)` |
-| 12 | `Fold` / `InlineBanner` | `Fold`: `summary`, `defaultOpen?`, `open?`, `onToggle?`, `children`; `InlineBanner`: `tone: "info"\|"warn"\|"err"\|"ok"`, `actions?`, `testId?`, `children` |
+| 4 | `UnderlineTabs` | `tabs: { id, label, count?: number, disabled?: boolean }[]`, `value`, `onChange`, `ariaLabel`, `className?`, `testId?` |
+| 5 | `Switch` | `checked`, `onCheckedChange`, `indeterminate?`, `disabled?`（+ `ComponentProps<"button">`） |
+| 6 | `Select` | `value`, `options: { value, label }[]`, `onChange`, `label`, `disabled?`, `size?: "sm"\|"md"`, `placeholder?`, `className?` |
+| 7 | `StatusChip` | `tone: "ok"\|"idle"\|"err"\|"working"\|"warn"`, `children` |
+| 8 | `FilterPillGroup` | `mode?: "single"\|"multi"`, `items: { id, label, count?, suffix?, active, disabled?, title? }[]`, `onToggle`, `ariaLabel`, `className?`, `testId?` |
+| 9 | `ActionChip` | `icon?`, `label`, `trailing?`, `caret?: boolean`, `active?: boolean`（+ `ButtonHTMLAttributes`） |
+| 10 | `MetaTag` / `CountBadge` | `MetaTag`: `tone?: "default"\|"accent"\|"warn"`, `href?`, `onClick?`, `title?`, `className?`, `testId?`, `children`; `CountBadge`: `count`, `tone?: "default"\|"warn"`, `ariaLabel?`, `className?`, `testId?` |
+| 11 | `PopoverCard` / `ContextMenu` | `PopoverCard`: `id?`, `open?`, `onOpenChange?`, `mode?: "auto"\|"manual"`, `anchorName?`, `placement?`, `ariaLabel?`, `className?`, `testId?`, `children`; `ContextMenu`: `useContextMenuStore().open(x, y, groups)` |
+| 12 | `Fold` / `InlineBanner` | `Fold`: `summary`, `trailing?`, `name?`, `defaultOpen?`, `open?`, `onToggle?`, `className?`, `testId?`, `children`; `InlineBanner`: `tone?: "info"\|"warn"\|"err"\|"ok"`, `title?`, `actions?`, `className?`, `testId?`, `children?` |
 
 ## 首页（`blocks/HomeBlock`）
 
@@ -115,7 +115,7 @@
   权限 / 插件 / 技能 / MCP / 知识库 / Zotero / 主机等挪去「技能与连接」，页面顶部说明去向（`moved`）。快捷键页已删（V2 不接快捷键，T726）。
 - 排版原语（`settings/parts.tsx`，各分页只拼这些）：`PanelHeader / GroupLabel / Rows / SettingRow({ title, hint?, control?, children? })`、
   `Segmented({ value, options, onChange, label })`、`Select(...)`、`StatusChip({ tone: "ok" | "idle" | "err" | "working" | "warn" })`、
-  `StreamBar({ active })`（2px 流光，只在检测 / 检查更新时出现）；样式 `settings/settings.css`（`v2-set-*`）与 `settings/decision-model.css`（右上角常驻胶囊关闭按钮 `.v2-set-close` 挂在 `.v2-set-sheet` 壳体上不随右侧滚动，`13px CloseIcon` + 「关闭」 + `ESC` 键帽，`data-testid="v2-settings-close"`）。
+  `StreamBar({ active })`（2px 流光，只在检测 / 检查更新时出现）；样式 `settings/settings.css`（`v2-set-*`）与 `settings/decision-model.css`（右上角常驻 `V2Button` 关闭按钮 `.v2-set-close`，统一 `var(--radius-md)` 8px 圆角，挂在 `.v2-set-sheet` 壳体上不随右侧滚动，`13px CloseIcon` + 「关闭」 + `ESC` 键帽，`data-testid="v2-settings-close"`）。
 - Jev 决策模型（`settings/DecisionModelSection` + `settings/DecisionModelFields` + `settings/decision-model-form.ts` + `settings/decision-model.css`，挂在 `ProvidersTab`「默认模型分配」与「接口端点与密钥」之间）：
   复用 `Rows / SettingRow / Segmented / StatusChip / StreamBar`、`askConfirm` 与 `pushToast`，对接桌面独占契约 `getPi().getDecisionModelSettings / saveDecisionModelSettings / setDecisionModelApiKey / clearDecisionModelApiKey / testDecisionModelConnection`；
   仅配置 TypeSafe API 密钥与「关闭 / 启用」开关（官方端点 `https://api.typesafe.ai/v1/`、滚动别名 `jev-latest` 与超时内部写死）；提供「检测连接与状态」按钮并在保存新密钥后自动探测生效模型版本（`resolvedModel`）与往返耗时；面板内置 3 个实际生效科研决策点与数据安全边界说明；文案在 `settings-provider-models.{zh,en}.ts`（`settings.v2.modelPicker.decisionModel.*`）。

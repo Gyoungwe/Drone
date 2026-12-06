@@ -29,11 +29,15 @@ function OpenSheet({
 	children,
 }: Omit<EditorialSheetProps, "open">) {
 	const dialogRef = useRef<HTMLDialogElement | null>(null);
-	const closedRef = useRef(false);
+	const closingByCleanupRef = useRef(false);
+	const closingRef = useRef(false);
 	const requestClose = onClose
 		? () => {
-				if (closedRef.current) return;
-				closedRef.current = true;
+				if (closingRef.current) return;
+				closingRef.current = true;
+				queueMicrotask(() => {
+					closingRef.current = false;
+				});
 				onClose();
 			}
 		: undefined;
@@ -42,13 +46,15 @@ function OpenSheet({
 	useEffect(() => {
 		const el = dialogRef.current;
 		if (!el) return;
+		closingByCleanupRef.current = false;
 		const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-		if (!el.open) {
+		if (!el.open && el.isConnected) {
 			if (typeof el.showModal === "function") el.showModal();
 			else el.setAttribute("open", "");
 		}
 		el.focus();
 		return () => {
+			closingByCleanupRef.current = true;
 			if (el.open && typeof el.close === "function") el.close();
 			else el.removeAttribute("open");
 			if (previous?.isConnected) previous.focus();
@@ -67,14 +73,12 @@ function OpenSheet({
 			data-testid={testId}
 			className={`em-sheet${className ? ` ${className}` : ""}`}
 			onCancel={(event) => {
-				if (!requestClose) {
-					event.preventDefault();
-					return;
-				}
 				event.preventDefault();
-				requestClose();
+				if (requestClose) requestClose();
 			}}
-			onClose={() => {
+			onClose={(event) => {
+				if (closingByCleanupRef.current) return;
+				if (typeof event.currentTarget.showModal === "function" && event.currentTarget.open) return;
 				if (requestClose) requestClose();
 			}}
 		>
