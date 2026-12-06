@@ -2,6 +2,7 @@ import { createLogger } from "../log";
 import type { ExtensionAPI, ExtensionContext, InlineExtension, ToolDefinition } from "../session-engine/sdk";
 import type { HostCredentialVault } from "./credential-vault";
 import type { EventBus, HostEventHub } from "./host-events";
+import { attachJevHostAwareness, type JevHostDecisionModel } from "./jev-host-awareness";
 
 const log = createLogger("harness");
 
@@ -26,6 +27,8 @@ export interface HarnessDeps {
 	readonly onMemoryChanged?: (sessionId: string, cwd: string, change: MemoryChange) => void;
 	/** Host tools offered to extensions (`compute_rerun`, `compute_sandbox_run`); main sessions only. */
 	readonly tools?: readonly ToolDefinition[];
+	/** Read-only Jev settings & probe port for main-session host awareness. */
+	readonly decisionModel?: JevHostDecisionModel;
 }
 
 type Payload = Record<string, unknown>;
@@ -98,7 +101,10 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 	return {
 		name: "drone-host",
 		factory: (pi: ExtensionAPI) => {
-			if (kind === "main") for (const tool of deps.tools ?? []) pi.registerTool(tool);
+			if (kind === "main") {
+				for (const tool of deps.tools ?? []) pi.registerTool(tool);
+				if (deps.decisionModel) attachJevHostAwareness(pi, deps.decisionModel);
+			}
 			let detach: (() => void)[] = [];
 			let auditedEntries = 0;
 			const stop = () => {

@@ -147,7 +147,8 @@ export function pickLatestJevModel(payload: unknown): string | undefined {
 		.map((item) => {
 			if (typeof item === "string") return item.trim();
 			if (typeof item === "object" && item !== null) {
-				const id = (item as Record<string, unknown>).id ?? (item as Record<string, unknown>).model;
+				const record = item as Record<string, unknown>;
+				const id = record.name ?? record.id ?? record.model;
 				return typeof id === "string" ? id.trim() : "";
 			}
 			return "";

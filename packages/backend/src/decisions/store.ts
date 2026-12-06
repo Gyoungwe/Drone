@@ -9,10 +9,11 @@ import { droneDir } from "../storage/drone-dir";
 import type { DecisionUsage } from "./client";
 import type { DecisionQuestionId, DecisionValue } from "./questions";
 
-/** Fixed official TypeSafe System One endpoint, rolling alias, and real-time timeout. */
+/** Fixed official TypeSafe System One endpoint, rolling alias, and real-time timeouts. */
 export const JEV_OFFICIAL_BASE_URL = "https://api.typesafe.ai/v1/";
 export const JEV_MODEL_ALIAS = "jev-latest";
-export const JEV_DECISION_TIMEOUT_MS = 1500;
+export const JEV_DECISION_TIMEOUT_MS = 4500;
+export const JEV_PROBE_TIMEOUT_MS = 6000;
 
 /** Persisted decision-model settings in decision-model.json (endpoint/model/timeout are host-fixed). */
 export interface StoredDecisionSettings {
