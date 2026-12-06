@@ -1,7 +1,8 @@
 import { type ComputeHost, type ComputeJob, formatBytes, type HostEnvironment } from "@drone/shared";
 import type { ReactNode } from "react";
 import { useT } from "../../i18n";
-import { GroupLabel, StatusChip, StreamBar } from "../settings/parts";
+import { MetaTag, StatusChip, V2Button } from "../primitives";
+import { GroupLabel, StreamBar } from "../settings/parts";
 import { EnvironmentDoctorCard } from "./EnvironmentDoctorCard";
 import { HostJobs } from "./HostJobs";
 import {
@@ -42,13 +43,13 @@ function HostHeader({
 					<div className="v2-bot-name">
 						<span className="truncate">{name}</span>
 						<StatusChip tone={CHIP_TONE[tone]}>{t(`panel.compute.v2.status.${tone}`)}</StatusChip>
-						<span className="v2-bot-tag">{kindLabel}</span>
+						<MetaTag>{kindLabel}</MetaTag>
 					</div>
 					<div className="v2-host-endpoint v2-host-mono">{line}</div>
 				</div>
-				<button type="button" className="v2-host-btn" disabled={probing} onClick={onProbe}>
+				<V2Button size="sm" disabled={probing} onClick={onProbe}>
 					{probing ? t("panel.compute.v2.probing") : (probeLabel ?? t("panel.compute.v2.probe"))}
-				</button>
+				</V2Button>
 			</header>
 			<StreamBar active={probing} />
 		</>
@@ -216,9 +217,9 @@ export function RemoteDetail({
 			/>
 			<div className="v2-host-remove">
 				<span>{t("panel.compute.v2.removeHint")}</span>
-				<button type="button" className="v2-host-btn is-danger" onClick={onRemove}>
+				<V2Button size="sm" variant="destructive" onClick={onRemove}>
 					{t("panel.compute.v2.remove")}
-				</button>
+				</V2Button>
 			</div>
 		</div>
 	);

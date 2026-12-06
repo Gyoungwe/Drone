@@ -1,6 +1,7 @@
 import type { LiteratureTranslateMode } from "@drone/shared";
 import type { CSSProperties } from "react";
 import { useT } from "../../i18n";
+import { V2Button } from "../primitives";
 import type { KbDocument, ReaderHighlight } from "./types";
 import type { KnView } from "./use-kn-view";
 import type { ActiveSelection } from "./use-reader-highlights";
@@ -47,29 +48,27 @@ export function SelectionFloatBar({
 		>
 			{onTranslate && (
 				<>
-					<button
-						type="button"
-						className="v2-cap-btn is-primary is-small"
+					<V2Button
+						size="sm"
+						variant="primary"
 						data-testid="sel-bar-translate"
 						onMouseDown={(e) => e.preventDefault()}
 						onClick={() => onTranslate(selection, "translate")}
 					>
 						{t("literature.toolbar.translate")}
-					</button>
-					<button
-						type="button"
-						className="v2-cap-btn is-small"
+					</V2Button>
+					<V2Button
+						size="sm"
 						data-testid="sel-bar-explain"
 						onMouseDown={(e) => e.preventDefault()}
 						onClick={() => onTranslate(selection, "explain")}
 					>
 						{t("literature.toolbar.explain")}
-					</button>
+					</V2Button>
 				</>
 			)}
-			<button
-				type="button"
-				className="v2-cap-btn is-small"
+			<V2Button
+				size="sm"
 				onMouseDown={(e) => e.preventDefault()}
 				onClick={() => {
 					onHighlight(selection.text, selection.pageOrRange);
@@ -77,21 +76,20 @@ export function SelectionFloatBar({
 				}}
 			>
 				{t("memoryPage.v2.reader.highlightSelection")}
-			</button>
+			</V2Button>
 			{(onSaveMemory || (doc && view)) && (
-				<button
-					type="button"
-					className={`v2-cap-btn is-small${onTranslate ? "" : " is-primary"}`}
+				<V2Button
+					size="sm"
+					variant={onTranslate ? "secondary" : "primary"}
 					onMouseDown={(e) => e.preventDefault()}
 					onClick={handleSaveMemory}
 				>
 					{t("memoryPage.v2.reader.saveAsMemory")}
-				</button>
+				</V2Button>
 			)}
 			{onAskDragonfly && (
-				<button
-					type="button"
-					className="v2-cap-btn is-small"
+				<V2Button
+					size="sm"
 					data-testid="sel-bar-ask-dragonfly"
 					onMouseDown={(e) => e.preventDefault()}
 					onClick={() => {
@@ -100,7 +98,7 @@ export function SelectionFloatBar({
 					}}
 				>
 					{t("literature.toolbar.askDragonfly")}
-				</button>
+				</V2Button>
 			)}
 		</div>
 	);

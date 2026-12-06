@@ -1,6 +1,7 @@
 import { PROJECT_AGENTS_MAX_BYTES } from "@drone/shared";
 import { useState } from "react";
 import { useT } from "../../i18n";
+import { V2Button } from "../primitives";
 import { failToast, fileActionIn, saveProjectAgents } from "./project-space-actions";
 import { AGENTS_FILE, type AgentsFileState, type AgentsFileView } from "./use-project-files";
 
@@ -73,17 +74,12 @@ function Editor({
 			/>
 			<div className="v2-proj-actions">
 				{tooLong && <span className="v2-proj-note is-err">{t("workbench.v2Projects.agentsTooLong")}</span>}
-				<button type="button" className="v2-bot-btn" disabled={busy} onClick={onDone}>
+				<V2Button size="sm" disabled={busy} onClick={onDone}>
 					{t("common.cancel")}
-				</button>
-				<button
-					type="button"
-					className="v2-bot-btn is-primary"
-					disabled={busy || tooLong}
-					onClick={() => void save()}
-				>
+				</V2Button>
+				<V2Button size="sm" variant="primary" disabled={busy || tooLong} onClick={() => void save()}>
 					{t("workbench.v2Projects.agentsSave")}
-				</button>
+				</V2Button>
 			</div>
 		</>
 	);
@@ -117,22 +113,18 @@ export function ProjectAgentsFile({ cwd, view }: { cwd: string; view: AgentsFile
 					<Body state={state} />
 					{state.status !== "loading" && state.status !== "error" && (
 						<div className="v2-proj-actions">
-							<button type="button" className="v2-bot-btn" onClick={() => fileActionIn(cwd, "reveal")}>
+							<V2Button size="sm" onClick={() => fileActionIn(cwd, "reveal")}>
 								{t("workbench.v2Projects.reveal")}
-							</button>
+							</V2Button>
 							{(state.status === "ok" || state.status === "tooLarge") && (
-								<button
-									type="button"
-									className="v2-bot-btn"
-									onClick={() => fileActionIn(cwd, "openDefault", AGENTS_FILE)}
-								>
+								<V2Button size="sm" onClick={() => fileActionIn(cwd, "openDefault", AGENTS_FILE)}>
 									{t("workbench.v2Projects.openEditor")}
-								</button>
+								</V2Button>
 							)}
 							{editable && (
-								<button type="button" className="v2-bot-btn" onClick={() => setEditing(true)}>
+								<V2Button size="sm" onClick={() => setEditing(true)}>
 									{t("workbench.v2Projects.agentsEdit")}
-								</button>
+								</V2Button>
 							)}
 						</div>
 					)}

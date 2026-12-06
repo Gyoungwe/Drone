@@ -148,7 +148,7 @@ describe("V2 skills — two-level repository directory", () => {
 
 		useUpdateStore.setState({ state: { phase: "available", version: "1.9.0", manual: false } });
 		const droneUpdateBtn = droneGroup.getByRole("button", { name: "更新" });
-		await waitFor(() => expect(droneUpdateBtn.className).toContain("is-primary"));
+		await waitFor(() => expect(droneUpdateBtn.className).toContain("v2-btn--primary"));
 		fireEvent.click(droneUpdateBtn);
 		await waitFor(() => expect(pi.downloadUpdate).toHaveBeenCalledOnce());
 

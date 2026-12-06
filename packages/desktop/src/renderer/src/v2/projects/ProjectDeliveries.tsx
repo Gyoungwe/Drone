@@ -1,5 +1,6 @@
 import type { SidebarProjectGroupData } from "../../components/workbench/SidebarSessions";
 import { useT } from "../../i18n";
+import { MetaTag, V2Button } from "../primitives";
 import { extOf, type ProjectDelivery } from "./project-model";
 import { fileActionIn } from "./project-space-actions";
 
@@ -29,20 +30,16 @@ export function ProjectDeliveries({
 						<li key={file.path} className="v2-proj-session">
 							<div className="v2-proj-session-main">
 								<div className="v2-proj-session-title">
-									<span className="v2-proj-tag">{extOf(file.path)}</span>
+									<MetaTag>{extOf(file.path)}</MetaTag>
 									<span className="truncate">{file.title}</span>
 								</div>
 								<div className="v2-proj-mono truncate" title={file.path}>
 									{file.description ? `${file.description} · ${file.path}` : file.path}
 								</div>
 							</div>
-							<button
-								type="button"
-								className="v2-bot-btn"
-								onClick={() => fileActionIn(group.cwd, "openDefault", file.path)}
-							>
+							<V2Button size="sm" onClick={() => fileActionIn(group.cwd, "openDefault", file.path)}>
 								{t("workbench.v2Projects.open")}
-							</button>
+							</V2Button>
 						</li>
 					))}
 				</ul>

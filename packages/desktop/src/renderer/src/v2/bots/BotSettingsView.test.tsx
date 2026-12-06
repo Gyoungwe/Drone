@@ -91,7 +91,13 @@ describe("V2 bot settings", () => {
 		expect(await detail.findByText(/设为完全放行/)).toBeTruthy();
 
 		expect(detail.queryAllByRole("button", { name: "移除" })).toHaveLength(0);
-		fireEvent.click(detail.getByRole("button", { name: /内置工具/ }));
+		const toolsSummary = detail.getByText(/内置工具/);
+		fireEvent.click(toolsSummary);
+		const toolsFold = toolsSummary.closest("details");
+		if (toolsFold) {
+			toolsFold.open = true;
+			fireEvent(toolsFold, new Event("toggle"));
+		}
 		fireEvent.click(detail.getAllByRole("button", { name: "移除" })[0] as HTMLElement);
 		await waitFor(() => expect(bridge.saveBot.mock.calls.at(-1)?.[0]?.tools).toEqual(["grep"]));
 	});

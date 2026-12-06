@@ -1,4 +1,5 @@
 import { useI18nStore, useT } from "../../i18n";
+import { Segmented } from "../primitives";
 import { parseTimeMinutes } from "./manual-plans";
 import { clock, type DayChip, dayStart } from "./schedule-model";
 
@@ -58,19 +59,18 @@ function WeekTimelineHeader(props: {
 				</span>
 			</div>
 			<div className="v2-sch-cal-controls">
-				<fieldset className="v2-sch-unit-pills" aria-label={props.isEn ? "Calendar unit" : "日历单位"}>
-					<button
-						type="button"
-						className="v2-sch-unit-pill"
-						aria-pressed="false"
-						onClick={props.onSwitchMonth}
-					>
-						{props.isEn ? "Month" : "月"}
-					</button>
-					<button type="button" className="v2-sch-unit-pill" aria-pressed="true">
-						{props.isEn ? "Week" : "周"}
-					</button>
-				</fieldset>
+				<Segmented
+					size="sm"
+					label={props.isEn ? "Calendar unit" : "日历单位"}
+					value="week"
+					options={[
+						{ value: "month", label: props.isEn ? "Month" : "月" },
+						{ value: "week", label: props.isEn ? "Week" : "周" },
+					]}
+					onChange={(next) => {
+						if (next === "month") props.onSwitchMonth();
+					}}
+				/>
 				<div className="v2-sch-cal-nav">
 					<button
 						type="button"

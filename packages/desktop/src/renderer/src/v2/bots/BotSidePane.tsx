@@ -6,6 +6,7 @@ import { formatClock } from "../../lib/format";
 import { type BotRow, useBotsStore } from "../../stores/bots";
 import { useSessionsStore } from "../../stores/sessions";
 import { useUiStore } from "../../stores/ui";
+import { type ChipTone, StatusChip } from "../primitives";
 import { type BotDocTarget, SoulDoc, UnifiedMemoryDoc } from "./BotSideDocPane";
 import { type BotMemory, BotSideMemorySection, docCounts } from "./BotSideMemorySection";
 
@@ -65,11 +66,11 @@ function useBotWaits(botId: string): WaitRecord[] {
 	return waits;
 }
 
-function runTone(status: BotRunRecord["status"]): string {
-	if (status === "done") return "is-done";
-	if (status === "running") return "is-running";
-	if (status === "error") return "is-error";
-	return "is-aborted";
+function runTone(status: BotRunRecord["status"]): ChipTone {
+	if (status === "done") return "ok";
+	if (status === "running") return "working";
+	if (status === "error") return "err";
+	return "idle";
 }
 
 async function openRunSession(run: BotRunRecord): Promise<void> {
@@ -112,7 +113,7 @@ function RunRow({ run }: { run: BotRunRecord }) {
 				<span className="v2-side-time">{formatClock(run.startedAt)}</span>
 			</div>
 			<div className="v2-side-run-meta">
-				<span className={`v2-side-badge ${runTone(run.status)}`}>{statusLabel}</span>
+				<StatusChip tone={runTone(run.status)}>{statusLabel}</StatusChip>
 				{summaryText && (
 					<span className="v2-side-row-sub" title={summaryText}>
 						{summaryText}
@@ -255,7 +256,7 @@ export function BotSidePane({
 						{waits.map((wait) => (
 							<li key={wait.id} className="v2-side-row">
 								<div className="v2-side-row-top">
-									<span className="v2-side-badge is-running">{t("bots.v2.side.waitsLabel")}</span>
+									<StatusChip tone="working">{t("bots.v2.side.waitsLabel")}</StatusChip>
 									{wait.eventTopic && <span className="v2-side-time">{wait.eventTopic}</span>}
 								</div>
 								<p className="v2-side-row-sub" title={wait.prompt}>

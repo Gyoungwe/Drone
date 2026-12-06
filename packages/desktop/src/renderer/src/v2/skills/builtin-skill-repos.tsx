@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef } from "react";
 import type { Language } from "../../i18n";
 import { useI18nStore } from "../../i18n";
 import { useResearchSkillUpdateStore } from "../../stores/research-skill-update";
+import { V2Button } from "../primitives";
 import type { CapItem } from "./capability-items";
 import { reportFailure } from "./skill-actions";
 
@@ -139,17 +140,17 @@ export function BuiltinPackButtons({ pack }: { pack: BuiltinPackMeta }) {
 	const primaryLabel = pack.installed ? (isZh ? "更新" : "Update") : isZh ? "安装" : "Install";
 	return (
 		<>
-			<button type="button" className="v2-cap-btn is-small" disabled={pack.busy} onClick={onCheck}>
+			<V2Button size="sm" disabled={pack.busy} onClick={onCheck}>
 				{isZh ? "检查更新" : "Check updates"}
-			</button>
-			<button
-				type="button"
-				className={`v2-cap-btn is-small${!pack.installed || pack.updateAvailable ? " is-primary" : ""}`}
+			</V2Button>
+			<V2Button
+				size="sm"
+				variant={!pack.installed || pack.updateAvailable ? "primary" : "secondary"}
 				disabled={pack.busy}
 				onClick={onUpdate}
 			>
 				{primaryLabel}
-			</button>
+			</V2Button>
 		</>
 	);
 }

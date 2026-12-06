@@ -6,6 +6,7 @@ import { useCatalogStore } from "../../stores/catalog";
 import { COMPOSER_FOCUS_EVENT, NEW_SESSION_DRAFT_KEY, useDraftStore } from "../../stores/drafts";
 import { useSessionsStore } from "../../stores/sessions";
 import { useUiStore } from "../../stores/ui";
+import { V2Button } from "../primitives";
 import { StreamBar } from "../settings/parts";
 import { WorkbenchShell } from "../shell/WorkbenchShell";
 import "../settings/settings.css";
@@ -164,15 +165,15 @@ function PreviewSideHeader({ item, onClose }: { item: CapItem; onClose: () => vo
 				{item.name}
 			</span>
 			{repoUrl && (
-				<button
-					type="button"
-					className="v2-cap-btn is-small v2-cap-side-repo"
+				<V2Button
+					size="sm"
+					className="v2-cap-side-repo"
 					title={t("skillsConnections.v2.jumpRepo", { url: repoUrl })}
 					onClick={() => void getPi().openResourceExternal(repoUrl)}
 					data-testid="v2-skill-preview-repo"
 				>
 					{t("skillsConnections.v2.preview.repoBtn")}
-				</button>
+				</V2Button>
 			)}
 		</div>
 	);

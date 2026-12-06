@@ -1,4 +1,5 @@
 import { useI18nStore, useT } from "../../i18n";
+import { Segmented, V2Button } from "../primitives";
 import { SectionLabel } from "./ScheduleParts";
 import { clock, type DayChip, dayStart } from "./schedule-model";
 
@@ -44,20 +45,18 @@ function MonthBar({
 			</div>
 			<div className="v2-sch-cal-controls">
 				{onSwitchWeek && (
-					<fieldset className="v2-sch-unit-pills" aria-label={isEn ? "Calendar unit" : "日历单位"}>
-						<button type="button" className="v2-sch-unit-pill" aria-pressed="true">
-							{isEn ? "Month" : "月"}
-						</button>
-						<button
-							type="button"
-							className="v2-sch-unit-pill"
-							aria-pressed="false"
-							onClick={onSwitchWeek}
-							data-testid="v2-schedule-unit-week"
-						>
-							{isEn ? "Week" : "周"}
-						</button>
-					</fieldset>
+					<Segmented
+						size="sm"
+						label={isEn ? "Calendar unit" : "日历单位"}
+						value="month"
+						options={[
+							{ value: "month", label: isEn ? "Month" : "月" },
+							{ value: "week", label: isEn ? "Week" : "周" },
+						]}
+						onChange={(next) => {
+							if (next === "week") onSwitchWeek();
+						}}
+					/>
 				)}
 				<div className="v2-sch-cal-nav">
 					<button
@@ -208,9 +207,9 @@ export function DayHeader({ day, count, onCreate }: { day: number; count: number
 				label={t("schedule.v2.dayTitle", { month: d.getMonth() + 1, day: d.getDate(), weekday })}
 				count={t("schedule.v2.dayCount", { n: count })}
 			/>
-			<button type="button" className="v2-cap-btn is-small" onClick={onCreate}>
+			<V2Button size="sm" onClick={onCreate}>
 				{t("schedule.v2.createOnDay")}
-			</button>
+			</V2Button>
 		</div>
 	);
 }

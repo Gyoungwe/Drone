@@ -4,6 +4,7 @@ import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { stripIpcErrorPrefix } from "../../lib/format";
 import { pushToast } from "../../stores/toasts";
+import { V2Button } from "../primitives";
 import { SettingRow, StatusChip } from "../settings/parts";
 
 function useWebdavForm(
@@ -124,18 +125,17 @@ export function WebdavCredentialRows({
 							onChange={(e) => form.setPass(e.target.value)}
 							data-testid="v2-kb-webdav-pass"
 						/>
-						<button type="button" className="v2-cap-btn" disabled={!canSave} onClick={() => void form.save()}>
+						<V2Button size="sm" disabled={!canSave} onClick={() => void form.save()}>
 							{t("skillsConnections.v2.cred.save")}
-						</button>
+						</V2Button>
 						{hasSaved && (
-							<button
-								type="button"
-								className="v2-cap-btn"
+							<V2Button
+								size="sm"
 								disabled={busy || form.saving}
 								onClick={() => void form.clear(origins[0] ?? "")}
 							>
 								{t("skillsConnections.v2.cred.forget")}
-							</button>
+							</V2Button>
 						)}
 					</div>
 				}

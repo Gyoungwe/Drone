@@ -287,12 +287,13 @@ describe("KnowledgeMemoryView memory sorting (T805c)", () => {
 		window.pi.memoryEntries = vi.fn(async () => ({ projectAvailable: false, project: [], global: SORTABLE }));
 		render(<KnowledgeMemoryView initialLayer="memory" />);
 		await screen.findByText("全局记忆 · 4 条");
-		fireEvent.click(screen.getByRole("button", { name: "按时间最新" }));
+		const sortSelect = within(screen.getByTestId("v2-kn-memory-sort")).getByRole("combobox");
+		fireEvent.change(sortSelect, { target: { value: "recent" } });
 		expect(screen.queryAllByTestId("v2-kn-memory-group-head")).toHaveLength(0);
 		expect(rowTitles()[0]).toContain("新反馈");
 		expect(rowTitles()[1]).toContain("参考文献");
 		expect(localStorage.getItem(MEMORY_SORT_KEY)).toBe("recent");
-		fireEvent.click(screen.getByRole("button", { name: "按来源条数" }));
+		fireEvent.change(sortSelect, { target: { value: "sources" } });
 		expect(rowTitles()[0]).toContain("参考文献");
 		expect(rowTitles()[1]).toContain("新反馈");
 	});

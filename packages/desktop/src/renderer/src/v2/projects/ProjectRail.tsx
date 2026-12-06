@@ -1,6 +1,7 @@
 import { CoffeeIcon, PlusIcon, ProjectsIcon } from "../../components/icons";
 import type { SidebarProjectGroupData } from "../../components/workbench/SidebarSessions";
 import { useT } from "../../i18n";
+import { V2Button } from "../primitives";
 import { ResizableRail } from "../shell/ResizableRail";
 import type { ProjectRailGroups } from "./project-model";
 import { useProjectMeta } from "./use-project-meta";
@@ -99,10 +100,10 @@ export function ProjectRail({
 						<div className="v2-bot-rail-title">{t("workbench.v2Projects.title")}</div>
 						<div className="v2-bot-rail-sub">{t("workbench.v2Projects.subtitle")}</div>
 					</div>
-					<button type="button" className="v2-bot-new" onClick={onCreate}>
+					<V2Button size="xs" onClick={onCreate}>
 						<PlusIcon size={12} />
 						{t("workbench.v2Projects.newProject")}
-					</button>
+					</V2Button>
 				</div>
 				<RailGroup
 					label={t("workbench.v2Projects.activeGroup")}

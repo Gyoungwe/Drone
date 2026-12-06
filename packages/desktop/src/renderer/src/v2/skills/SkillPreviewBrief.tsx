@@ -1,6 +1,7 @@
 import { RESOURCE_BRIEF_MAX, type ResourceBriefInput, resourceBriefKey } from "@drone/shared";
 import { useEffect, useMemo, useState } from "react";
 import { useT } from "../../i18n";
+import { StatusChip, V2Button } from "../primitives";
 import { useBriefStore } from "./brief-store";
 import type { CapItem } from "./capability-items";
 import { reportFailure } from "./skill-actions";
@@ -52,18 +53,18 @@ function PreviewZhBriefEditor(p: {
 				}}
 			/>
 			<div className="v2-cap-zh-brief-edit-actions">
-				<button type="button" className="v2-cap-btn is-small" disabled={p.busy} onClick={p.onCancel}>
+				<V2Button size="sm" disabled={p.busy} onClick={p.onCancel}>
 					{t("skillsConnections.previewBrief.cancel")}
-				</button>
-				<button
-					type="button"
-					className="v2-cap-btn is-primary is-small"
+				</V2Button>
+				<V2Button
+					size="sm"
+					variant="primary"
 					disabled={p.busy}
 					onClick={p.onSave}
 					data-testid="v2-skill-preview-brief-save"
 				>
 					{t("skillsConnections.previewBrief.save")}
-				</button>
+				</V2Button>
 			</div>
 		</div>
 	);
@@ -126,7 +127,9 @@ function PreviewZhBriefHead(p: {
 		<div className="v2-cap-zh-brief-head">
 			<div className="v2-cap-zh-brief-title">
 				<h3 className="v2-cap-preview-h3">{t("skillsConnections.previewBrief.title")}</h3>
-				<span className="v2-cap-zh-brief-badge">{t(p.badgeKey)}</span>
+				<StatusChip tone={p.badgeKey === "skillsConnections.previewBrief.badgeGenerating" ? "working" : "ok"}>
+					{t(p.badgeKey)}
+				</StatusChip>
 			</div>
 			{p.canEdit && (
 				<div className="v2-cap-zh-brief-actions">

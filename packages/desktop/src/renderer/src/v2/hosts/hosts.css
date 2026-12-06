@@ -66,12 +66,6 @@
 	background: var(--color-hover);
 }
 
-.v2-host-btn.is-adopt {
-	height: 24px;
-	padding: 0 var(--space-2);
-	font-size: 11px;
-}
-
 /* ---------- 右栏页头 ---------- */
 .v2-host-head {
 	align-items: flex-start;
@@ -84,46 +78,6 @@
 	white-space: nowrap;
 	font-size: 12px;
 	color: var(--color-ink-dim);
-}
-
-.v2-host-btn {
-	flex: none;
-	height: 28px;
-	padding: 0 var(--space-3);
-	border: 1px solid var(--color-border);
-	border-radius: var(--radius-md);
-	background: var(--color-surface);
-	font-size: 12px;
-	font-weight: 500;
-	color: var(--color-ink);
-	cursor: pointer;
-	transition:
-		background 120ms ease,
-		border-color 120ms ease;
-}
-
-.v2-host-btn:hover:not(:disabled) {
-	border-color: var(--color-border-strong);
-	background: var(--color-hover);
-}
-
-.v2-host-btn:disabled {
-	cursor: default;
-	opacity: 0.45;
-}
-
-.v2-host-btn.is-quiet,
-.v2-host-btn.is-danger {
-	border-color: transparent;
-	background: transparent;
-	color: var(--color-ink-dim);
-}
-
-.v2-host-btn.is-quiet:hover,
-.v2-host-btn.is-danger:hover {
-	border-color: var(--color-err);
-	background: var(--color-err-bg);
-	color: var(--color-err);
 }
 
 /* 上次检测失败：一句人话标题 + 淡色原始原因（细线左边框，不套框） */

@@ -4,6 +4,7 @@ import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { pushToast } from "../../stores/toasts";
 import { askConfirm } from "../confirm-store";
+import { InlineBanner, V2Button } from "../primitives";
 import { MemoryConsolidateModal } from "./MemoryConsolidateModal";
 import { MemoryEditor, type MemoryEditorMode } from "./MemoryEditor";
 import { MemoryLayerBar, MemorySourceFilterBar, type MemoryViewMode } from "./MemoryLayerBar";
@@ -83,32 +84,28 @@ function Notice({ memory }: { memory: MemoryLayerData }) {
 	const t = useT();
 	const { page } = memory;
 	const notice = page.notice;
-	if (page.actionError)
-		return (
-			<p className="v2-kn-memory-error" role="alert">
-				{page.actionError}
-			</p>
-		);
+	if (page.actionError) return <InlineBanner tone="err">{page.actionError}</InlineBanner>;
 	if (!notice) return null;
 	const { undo } = notice;
 	return (
-		<div className="v2-kn-memory-notice" role="status">
+		<InlineBanner
+			tone="info"
+			actions={
+				<>
+					{undo !== null && (
+						<V2Button variant="link" size="xs" disabled={page.busy} onClick={() => void page.undo(undo)}>
+							{t("memoryPage.toast.undo")}
+						</V2Button>
+					)}
+					<V2Button variant="link" size="xs" onClick={page.dismiss}>
+						{t("memoryPage.v2.memory.dismiss")}
+					</V2Button>
+				</>
+			}
+		>
 			<span>{notice.text}</span>
-			{notice.noRecord && <span className="v2-kn-faint">{t("memoryPage.toast.noRecord")}</span>}
-			{undo !== null && (
-				<button
-					type="button"
-					className="v2-kn-link"
-					disabled={page.busy}
-					onClick={() => void page.undo(undo)}
-				>
-					{t("memoryPage.toast.undo")}
-				</button>
-			)}
-			<button type="button" className="v2-kn-link" onClick={page.dismiss}>
-				{t("memoryPage.v2.memory.dismiss")}
-			</button>
-		</div>
+			{notice.noRecord && <span className="v2-kn-faint"> {t("memoryPage.toast.noRecord")}</span>}
+		</InlineBanner>
 	);
 }
 
@@ -127,9 +124,9 @@ function ClearButton({ memory }: { memory: MemoryLayerData }) {
 		if (ok) await page.clear(cwd);
 	};
 	return (
-		<button type="button" className="v2-kn-link" disabled={page.busy} onClick={() => void clear()}>
+		<V2Button variant="link" size="xs" disabled={page.busy} onClick={() => void clear()}>
 			{t("memoryPage.v2.memory.clear")}
-		</button>
+		</V2Button>
 	);
 }
 

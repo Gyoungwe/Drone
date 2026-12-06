@@ -3,6 +3,7 @@ import { getPi } from "../../api";
 import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { useT } from "../../i18n";
 import type { BotRow } from "../../stores/bots";
+import { MetaTag, V2Button } from "../primitives";
 import {
 	type AssignContext,
 	type Assignment,
@@ -188,14 +189,13 @@ export function McpToggleButton({ item, env }: { item: CapItem; env: RowEnv }) {
 	const { busy, run } = useBusyAction();
 	if (!item.toggleMcp) return null;
 	return (
-		<button
-			type="button"
-			className="v2-cap-btn is-small"
+		<V2Button
+			size="sm"
 			disabled={busy}
 			onClick={() => run(() => toggleMcpServer(item, env.cwd), env.onChanged)}
 		>
 			{t(item.toggleMcp.disabled ? "skillsConnections.v2.enable" : "skillsConnections.v2.disable")}
-		</button>
+		</V2Button>
 	);
 }
 
@@ -213,16 +213,15 @@ export function SkillUpdateButton({
 	const target = item.skillUpdate;
 	if (!target) return null;
 	return (
-		<button
-			type="button"
-			className={`v2-cap-btn${compact ? " is-small" : ""}`}
+		<V2Button
+			size={compact ? "sm" : "md"}
 			disabled={busy}
 			title={t("skillsConnections.v2.skillUpdateTitle", { name: item.name, repo: target.repoLabel })}
 			onClick={() => run(() => updateSkillItem(item), env.onChanged)}
 			data-testid={`v2-cap-update-${item.id}`}
 		>
 			{busy ? t("skillsConnections.v2.skillUpdating") : t("skillsConnections.v2.skillUpdate")}
-		</button>
+		</V2Button>
 	);
 }
 
@@ -248,24 +247,20 @@ function InlineDrawer({ item, env }: { item: CapItem; env: RowEnv }) {
 					<McpToggleButton item={item} env={env} />
 					<DeleteButton item={item} env={env} />
 					{mainKey && (
-						<button type="button" className="v2-cap-btn is-small" onClick={() => openBot(mainKey)}>
+						<V2Button size="sm" onClick={() => openBot(mainKey)}>
 							{t("skillsConnections.v2.gotoBot")}
-						</button>
+						</V2Button>
 					)}
 				</div>
 				{item.category === "mcp" && (
-					<button
-						type="button"
-						className="v2-cap-btn"
-						onClick={() => void getPi().openMcpConfig(env.cwd ?? undefined)}
-					>
+					<V2Button size="sm" onClick={() => void getPi().openMcpConfig(env.cwd ?? undefined)}>
 						{t("skillsConnections.v2.openConfigFile")}
-					</button>
+					</V2Button>
 				)}
 				{config && (
-					<button type="button" className="v2-cap-btn is-primary" onClick={() => env.onConfig(config)}>
+					<V2Button size="sm" variant="primary" onClick={() => env.onConfig(config)}>
 						{t("skillsConnections.v2.openSettings")}
-					</button>
+					</V2Button>
 				)}
 			</div>
 		</div>
@@ -290,9 +285,9 @@ function RowOriginBadge({ item }: { item: CapItem }) {
 	}
 	if (!item.originShort) return null;
 	return (
-		<span className="v2-cap-origin-tag" title={item.originLabel} data-testid={`v2-cap-origin-${item.id}`}>
+		<MetaTag title={item.originLabel} testId={`v2-cap-origin-${item.id}`}>
 			{item.originShort}
-		</span>
+		</MetaTag>
 	);
 }
 function RepoUpdateButtons({ item, env }: { item: CapItem; env: RowEnv }) {
@@ -309,22 +304,21 @@ function RepoUpdateButtons({ item, env }: { item: CapItem; env: RowEnv }) {
 	};
 	return (
 		<>
-			<button
-				type="button"
-				className="v2-cap-btn is-small"
+			<V2Button
+				size="sm"
 				disabled={busy !== null}
 				onClick={() => run("check", () => checkSkillRepo(repoId, item.name))}
 			>
 				{busy === "check" ? t("skillsConnections.v2.repoChecking") : t("skillsConnections.v2.repoCheck")}
-			</button>
-			<button
-				type="button"
-				className={`v2-cap-btn is-small${item.repoUpdateAvailable ? " is-primary" : ""}`}
+			</V2Button>
+			<V2Button
+				size="sm"
+				variant={item.repoUpdateAvailable ? "primary" : "secondary"}
 				disabled={busy !== null}
 				onClick={() => run("update", () => updateSkillRepo(repoId, item.name))}
 			>
 				{busy === "update" ? t("skillsConnections.v2.repoUpdating") : t("skillsConnections.v2.repoUpdate")}
-			</button>
+			</V2Button>
 		</>
 	);
 }
@@ -385,9 +379,9 @@ export function CapabilityRow({ item, env }: { item: CapItem; env: RowEnv }) {
 					<SkillUpdateButton item={item} env={env} compact />
 					<McpToggleButton item={item} env={env} />
 					{!item.builtinPack && <DeleteButton item={item} env={env} compact />}
-					<button type="button" className="v2-cap-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
+					<V2Button size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>
 						{manage}
-					</button>
+					</V2Button>
 				</div>
 			</div>
 			{open && <InlineDrawer item={item} env={env} />}

@@ -67,14 +67,20 @@ describe("T839c — Bot tool grouping", () => {
 		vi.stubGlobal("pi", { ...bridge, fileAction: vi.fn(async () => null) });
 		render(<BotSettingsView />);
 		const detail = within(await screen.findByTestId("v2-bot-detail"));
-		fireEvent.click(await detail.findByRole("button", { name: /内置工具/ }));
+		const toolsSummary = await detail.findByText(/内置工具/);
+		fireEvent.click(toolsSummary);
+		const toolsFold = toolsSummary.closest("details");
+		if (toolsFold) {
+			toolsFold.open = true;
+			fireEvent(toolsFold, new Event("toggle"));
+		}
 		expect(detail.getByText("委派子助手执行任务")).toBeTruthy();
-		expect(detail.getByText("多代理与任务编排", { selector: ".v2-bot-tag" })).toBeTruthy();
-		expect(detail.getByText("能力工坊 Studio", { selector: ".v2-bot-tag" })).toBeTruthy();
-		expect(detail.getByText("生信分析与实验工具", { selector: ".v2-bot-tag" })).toBeTruthy();
-		expect(detail.getByText("证据溯源与复核", { selector: ".v2-bot-tag" })).toBeTruthy();
-		expect(detail.getByText("文献与知识库", { selector: ".v2-bot-tag" })).toBeTruthy();
-		expect(detail.getByText("记忆与课题管理", { selector: ".v2-bot-tag" })).toBeTruthy();
+		expect(detail.getByText("多代理与任务编排", { selector: ".v2-mtag" })).toBeTruthy();
+		expect(detail.getByText("能力工坊 Studio", { selector: ".v2-mtag" })).toBeTruthy();
+		expect(detail.getByText("生信分析与实验工具", { selector: ".v2-mtag" })).toBeTruthy();
+		expect(detail.getByText("证据溯源与复核", { selector: ".v2-mtag" })).toBeTruthy();
+		expect(detail.getByText("文献与知识库", { selector: ".v2-mtag" })).toBeTruthy();
+		expect(detail.getByText("记忆与课题管理", { selector: ".v2-mtag" })).toBeTruthy();
 		expect(detail.queryByText(/不在 Drone 自带清单里的方法/)).toBeNull();
 		expect(detail.queryByText("未分组")).toBeNull();
 	});

@@ -2,6 +2,7 @@ import type { BotSummary, WaitRecord } from "@drone/shared";
 import MarkdownRender from "markstream-react";
 import { useState } from "react";
 import { useT } from "../../i18n";
+import { MetaTag, V2Button } from "../primitives";
 import { BotMark } from "./ScheduleParts";
 import { shortWhen, waitDeadlineMs } from "./schedule-model";
 import "./wait-card.css";
@@ -69,10 +70,10 @@ export function WaitEventCard({ wait, bot, env }: { wait: WaitRecord; bot?: BotS
 						<span className="v2-cap-name" data-testid="v2-wait-title">
 							{title}
 						</span>
-						<span className="v2-sch-chip">{t(badgeKey)}</span>
-						<span className="v2-sch-chip" title={wait.projectDir}>
+						<MetaTag>{t(badgeKey)}</MetaTag>
+						<MetaTag title={wait.projectDir}>
 							{wait.projectDir ? baseName(wait.projectDir) : t("schedule.v2.daily")}
-						</span>
+						</MetaTag>
 					</div>
 					<div className="v2-sch-meta tabular-nums">
 						<span>
@@ -111,15 +112,15 @@ export function WaitEventCard({ wait, bot, env }: { wait: WaitRecord; bot?: BotS
 					)}
 				</div>
 				<div className="v2-cap-actions">
-					<button type="button" className="v2-cap-btn" disabled={busy} onClick={() => env.onTriggerNow(wait)}>
+					<V2Button size="sm" disabled={busy} onClick={() => env.onTriggerNow(wait)}>
 						{triggering ? t("schedule.v2.waitTriggering") : t("schedule.v2.waitTriggerNow")}
-					</button>
-					<button type="button" className="v2-cap-btn" disabled={busy} onClick={() => env.onReschedule(wait)}>
+					</V2Button>
+					<V2Button size="sm" disabled={busy} onClick={() => env.onReschedule(wait)}>
 						{t("schedule.v2.waitReschedule")}
-					</button>
-					<button type="button" className="v2-cap-danger" disabled={busy} onClick={() => env.onCancel(wait)}>
+					</V2Button>
+					<V2Button size="sm" variant="destructive" disabled={busy} onClick={() => env.onCancel(wait)}>
 						{cancelling ? t("schedule.v2.waitCancelling") : t("schedule.v2.waitCancel")}
-					</button>
+					</V2Button>
 				</div>
 			</div>
 		</div>

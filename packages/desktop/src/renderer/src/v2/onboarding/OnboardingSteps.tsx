@@ -2,6 +2,7 @@ import type { HostEnvironment, ProviderInfo } from "@drone/shared";
 import { useId, useState } from "react";
 import { Button } from "../../components/ui/Button";
 import { useT } from "../../i18n";
+import { Select } from "../primitives";
 import {
 	formatRamGb,
 	isAuthExpiryError,
@@ -100,19 +101,20 @@ export function ProvidersStep({
 			)}
 			{unconfigured.length > 0 && (
 				<div className="v2-ob-add-provider" data-testid="v2-ob-unconfigured-providers">
-					<select
+					<Select
+						size="sm"
 						className="v2-ob-select"
-						aria-label={t("firstRun.wizard.step1.selectProviderLabel")}
+						label={t("firstRun.wizard.step1.selectProviderLabel")}
 						value={selectedProviderId}
-						onChange={(e) => setSelectedProviderId(e.target.value)}
-					>
-						<option value="">{t("firstRun.wizard.step1.selectProviderPlaceholder")}</option>
-						{unconfigured.map((provider) => (
-							<option key={provider.id} value={provider.id}>
-								{provider.name || provider.id}
-							</option>
-						))}
-					</select>
+						options={[
+							{ value: "", label: t("firstRun.wizard.step1.selectProviderPlaceholder") },
+							...unconfigured.map((provider) => ({
+								value: provider.id,
+								label: provider.name || provider.id,
+							})),
+						]}
+						onChange={setSelectedProviderId}
+					/>
 					<Button size="sm" variant="secondary" disabled={!selectedProviderId} onClick={onOpenSettings}>
 						{t("firstRun.wizard.step1.configureSelected")}
 					</Button>

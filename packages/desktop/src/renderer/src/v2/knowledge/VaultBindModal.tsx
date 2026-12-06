@@ -6,6 +6,7 @@ import { useT } from "../../i18n";
 import { stripIpcErrorPrefix } from "../../lib/format";
 import { useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
+import { V2Button } from "../primitives";
 import { Rows, SettingRow, StatusChip } from "../settings/parts";
 import { VaultPolicyRows, type VaultProfile, type VaultReviewMode } from "./VaultPolicyRows";
 
@@ -214,19 +215,17 @@ function VaultBindRows({ s }: { s: ReturnType<typeof useVaultBindState> }) {
 				hint={s.vault || t("memoryPage.v2.vaultUi.dirEmptyHint")}
 				control={
 					<div className="v2-kn-row">
-						<button
-							type="button"
-							className="v2-cap-btn"
+						<V2Button
+							size="sm"
 							disabled={s.busy}
 							onClick={() => void s.pickDir()}
 							data-testid="v2-kn-bind-pick"
 						>
 							{t("memoryPage.v2.vaultUi.pickDirBtn")}
-						</button>
+						</V2Button>
 						{s.formalVault && s.formalVault !== s.vault && (
-							<button
-								type="button"
-								className="v2-cap-btn"
+							<V2Button
+								size="sm"
 								disabled={s.busy}
 								onClick={() => {
 									s.setVault(s.formalVault ?? "");
@@ -235,7 +234,7 @@ function VaultBindRows({ s }: { s: ReturnType<typeof useVaultBindState> }) {
 								}}
 							>
 								{t("memoryPage.v2.vaultUi.useFormalBtn")}
-							</button>
+							</V2Button>
 						)}
 					</div>
 				}
@@ -280,18 +279,18 @@ export function VaultBindModal({ onClose, onBound }: VaultBindModalProps) {
 					</p>
 				)}
 				<div className="v2-kn-modal-foot">
-					<button type="button" className="v2-cap-btn" onClick={onClose}>
+					<V2Button size="sm" onClick={onClose}>
 						{t("common.cancel")}
-					</button>
-					<button
-						type="button"
-						className="v2-cap-btn is-primary"
+					</V2Button>
+					<V2Button
+						size="sm"
+						variant="primary"
 						disabled={s.busy || !s.vault.trim()}
 						onClick={() => void s.submit()}
 						data-testid="v2-kn-bind-submit"
 					>
 						{s.busy ? t("memoryPage.v2.vaultUi.bindingBtn") : t("memoryPage.v2.vaultUi.bindSubmitBtn")}
-					</button>
+					</V2Button>
 				</div>
 			</div>
 		</EditorialModal>

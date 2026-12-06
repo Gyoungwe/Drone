@@ -136,7 +136,7 @@ describe("Mark #24 — Schedule click-to-create & Month/Week views", () => {
 		// 再次点日期格并切到 Bot 干活模式
 		fireEvent.click(dayBtns[0] as HTMLElement);
 		await screen.findByTestId("v2-schedule-create-modal");
-		fireEvent.click(screen.getByTestId("v2-schedule-mode-bot"));
+		fireEvent.click(screen.getByRole("button", { name: "添加 Bot 干活" }));
 		fireEvent.change(screen.getByTestId("v2-schedule-bot-task"), {
 			target: { value: "抓取最新 PubMed 论文" },
 		});
@@ -147,7 +147,7 @@ describe("Mark #24 — Schedule click-to-create & Month/Week views", () => {
 	it("switches between Month and Week timeline views and pre-fills hour when clicking a week slot", async () => {
 		setupHost();
 		render(<SchedulePage />);
-		fireEvent.click(await screen.findByTestId("v2-schedule-unit-week"));
+		fireEvent.click(await screen.findByRole("button", { name: "周" }));
 		expect(await screen.findByTestId("v2-schedule-week-view")).toBeTruthy();
 
 		const slots14 = screen.getAllByTestId("v2-sch-wk-slot-14");

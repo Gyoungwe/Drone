@@ -2,6 +2,7 @@ import type { ExtensionCredentialStatus, ZoteroCredentialInput } from "@drone/sh
 import { useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
+import { V2Button } from "../primitives";
 import { Rows, Segmented, SettingRow, StatusChip } from "../settings/parts";
 
 type Form = Required<Pick<ZoteroCredentialInput, "apiKey" | "libraryId" | "localApiKey">> & {
@@ -92,22 +93,21 @@ export function ZoteroCredentialPanel() {
 				</p>
 			)}
 			<div className="v2-cred-actions">
-				<button
-					type="button"
-					className="v2-cap-btn is-primary"
+				<V2Button
+					size="sm"
+					variant="primary"
 					disabled={!input || !status?.keychain}
 					onClick={() => void run(getPi().saveZoteroCredential(input))}
 				>
 					{t("skillsConnections.v2.cred.save")}
-				</button>
-				<button
-					type="button"
-					className="v2-cap-btn"
+				</V2Button>
+				<V2Button
+					size="sm"
 					disabled={!status?.zotero}
 					onClick={() => void run(getPi().saveZoteroCredential(null))}
 				>
 					{t("skillsConnections.v2.cred.forget")}
-				</button>
+				</V2Button>
 			</div>
 		</div>
 	);

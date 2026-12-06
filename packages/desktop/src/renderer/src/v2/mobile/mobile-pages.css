@@ -66,7 +66,7 @@
 .v2-canvas.is-mobile .v2-bot-group-label {
 	display: none;
 }
-.v2-canvas.is-mobile .v2-bot-rail > div:not(.v2-bot-rail-head) {
+.v2-canvas.is-mobile .v2-bot-rail > .v2-bot-group {
 	display: flex;
 	flex-direction: row;
 	flex-wrap: nowrap;
@@ -110,16 +110,12 @@
 	align-items: flex-start;
 	gap: 12px;
 }
-.v2-canvas.is-mobile .v2-bot-head > .min-w-0 {
-	flex: 1 1 200px;
-	min-inline-size: 0;
-}
 .v2-canvas.is-mobile .v2-bot-role {
 	white-space: normal;
 	overflow-wrap: break-word;
 	line-height: 19px;
 }
-.v2-canvas.is-mobile .v2-bot-head > .v2-bot-btn,
+.v2-canvas.is-mobile .v2-bot-head > .v2-btn,
 .v2-canvas.is-mobile .v2-bot-head > .v2-bot-switch {
 	margin-block-start: 4px;
 }
@@ -128,8 +124,6 @@
 	max-inline-size: 100%;
 	inline-size: 100%;
 }
-.v2-canvas.is-mobile .v2-bot-soul-bar,
-.v2-canvas.is-mobile .v2-bot-soul-foot,
 .v2-canvas.is-mobile .v2-bot-approve,
 .v2-canvas.is-mobile .v2-bot-delete {
 	flex-wrap: wrap;
@@ -168,10 +162,6 @@
 .v2-canvas.is-mobile .v2-kn-toolbar {
 	flex-wrap: wrap;
 	gap: 10px;
-}
-.v2-canvas.is-mobile .v2-kn-pills {
-	flex-wrap: wrap;
-	max-inline-size: 100%;
 }
 .v2-canvas.is-mobile .v2-kn-search {
 	inline-size: 100%;
@@ -222,11 +212,7 @@
 	min-inline-size: 0;
 	overflow-x: hidden;
 }
-.v2-canvas.is-mobile .v2-sch-cell {
+.v2-canvas.is-mobile .v2-sch-day {
 	min-block-size: 54px;
 	padding: 4px 3px;
-}
-.v2-canvas.is-mobile .v2-sch-chip {
-	font-size: 10px;
-	padding: 1px 3px;
 }

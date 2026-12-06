@@ -1,11 +1,12 @@
 import type { UpcomingRun, WaitRecord } from "@drone/shared";
 import { type ReactNode, useEffect, useMemo, useState } from "react";
-import { BackgroundNotice } from "../../components/schedule/BackgroundNotice";
 import { useT } from "../../i18n";
+import { V2Button } from "../primitives";
 import { StreamBar } from "../settings/parts";
 import { WorkbenchShell } from "../shell/WorkbenchShell";
 import "../settings/settings.css";
 import "../skills/skills.css";
+import { BackgroundNotice } from "./BackgroundNotice";
 import type { ManualSchedulePlan } from "./manual-plans";
 import { RescheduleWaitModal } from "./RescheduleWaitModal";
 import type { CalendarUnit, MonthCursor } from "./ScheduleCalendar";
@@ -282,9 +283,9 @@ function ScheduleTabBody(props: TabBodyProps) {
 		return (
 			<div className="v2-cap-error" role="alert">
 				{t("schedule.v2.loadFailed", { detail: props.data.error })}{" "}
-				<button type="button" className="v2-cap-btn is-small" onClick={props.data.retry}>
+				<V2Button size="sm" onClick={props.data.retry}>
 					{t("schedule.v2.retry")}
-				</button>
+				</V2Button>
 			</div>
 		);
 	}

@@ -2,6 +2,7 @@ import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { PlusIcon } from "../../components/icons";
 import { useT } from "../../i18n";
 import type { BotRow } from "../../stores/bots";
+import { V2Button } from "../primitives";
 import { ResizableRail } from "../shell/ResizableRail";
 
 function RailItem({ row, active, onSelect }: { row: BotRow; active: boolean; onSelect: () => void }) {
@@ -95,10 +96,10 @@ export function BotRail({
 						<div className="v2-bot-rail-title">{t("bots.v2.title")}</div>
 						<div className="v2-bot-rail-sub">{t("bots.v2.subtitle")}</div>
 					</div>
-					<button type="button" className="v2-bot-new" onClick={onCreate}>
+					<V2Button size="xs" onClick={onCreate}>
 						<PlusIcon size={12} />
 						{t("bots.v2.newBot")}
-					</button>
+					</V2Button>
 				</div>
 				<RailGroup
 					label={t("bots.v2.builtinGroup")}

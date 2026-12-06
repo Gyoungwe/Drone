@@ -4,7 +4,7 @@ import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { cleanSchedule } from "../../components/bots/BotScheduleEditor";
 import { useT } from "../../i18n";
 import { deriveProjects, useProjectsStore } from "../../stores/projects";
-import { Segmented } from "../settings/parts";
+import { Segmented, Select } from "../primitives";
 
 type Patch = (next: Partial<BotScheduleEntry>) => void;
 type Frequency = BotScheduleEntry["frequency"];
@@ -72,38 +72,32 @@ export function RhythmFields({ entry, onChange }: { entry: BotScheduleEntry; onC
 					/>
 				</label>
 				{entry.frequency === "hourly" && (
-					<label className="v2-cap-label">
+					<div className="v2-cap-label">
 						{t("schedule.v2.editor.every")}
-						<select
-							className="v2-set-select"
-							value={entry.everyHours ?? 4}
-							onChange={(e) =>
-								onChange({ everyHours: Number(e.target.value) as BotScheduleEntry["everyHours"] })
-							}
-						>
-							{BOT_INTERVAL_HOURS.map((n) => (
-								<option key={n} value={n}>
-									{t("bots.schedule.everyHours", { n })}
-								</option>
-							))}
-						</select>
-					</label>
+						<Select
+							label={t("schedule.v2.editor.every")}
+							value={String(entry.everyHours ?? 4)}
+							options={BOT_INTERVAL_HOURS.map((n) => ({
+								value: String(n),
+								label: t("bots.schedule.everyHours", { n }),
+							}))}
+							onChange={(val) => onChange({ everyHours: Number(val) as BotScheduleEntry["everyHours"] })}
+						/>
+					</div>
 				)}
 				{entry.frequency === "monthly" && (
-					<label className="v2-cap-label">
+					<div className="v2-cap-label">
 						{t("schedule.v2.editor.monthDay")}
-						<select
-							className="v2-set-select"
-							value={entry.monthDay ?? 1}
-							onChange={(e) => onChange({ monthDay: Number(e.target.value) })}
-						>
-							{Array.from({ length: 31 }, (_, i) => i + 1).map((n) => (
-								<option key={n} value={n}>
-									{t("bots.schedule.monthDayN", { n })}
-								</option>
-							))}
-						</select>
-					</label>
+						<Select
+							label={t("schedule.v2.editor.monthDay")}
+							value={String(entry.monthDay ?? 1)}
+							options={Array.from({ length: 31 }, (_, i) => i + 1).map((n) => ({
+								value: String(n),
+								label: t("bots.schedule.monthDayN", { n }),
+							}))}
+							onChange={(val) => onChange({ monthDay: Number(val) })}
+						/>
+					</div>
 				)}
 			</div>
 			{entry.frequency === "weekly" && (
@@ -142,26 +136,26 @@ export function WhereFields({ entry, onChange }: { entry: BotScheduleEntry; onCh
 	const listed = !entry.project || projects.some((project) => project.cwd === entry.project);
 	return (
 		<div className="v2-sch-form-grid">
-			<label className="v2-cap-label">
+			<div className="v2-cap-label">
 				{t("schedule.v2.editor.project")}
-				<select
-					className="v2-set-select"
+				<Select
+					label={t("schedule.v2.editor.project")}
 					value={entry.project ?? ""}
-					onChange={(e) => onChange({ project: e.target.value || undefined })}
-				>
-					<option value="">{t("bots.schedule.projectNone")}</option>
-					{!listed && entry.project && (
-						<option value={entry.project}>
-							{t("bots.schedule.projectMissing", { name: baseName(entry.project) })}
-						</option>
-					)}
-					{projects.map((project) => (
-						<option key={project.cwd} value={project.cwd} title={project.cwd}>
-							{project.name}
-						</option>
-					))}
-				</select>
-			</label>
+					options={[
+						{ value: "", label: t("bots.schedule.projectNone") },
+						...(!listed && entry.project
+							? [
+									{
+										value: entry.project,
+										label: t("bots.schedule.projectMissing", { name: baseName(entry.project) }),
+									},
+								]
+							: []),
+						...projects.map((project) => ({ value: project.cwd, label: project.name })),
+					]}
+					onChange={(val) => onChange({ project: val || undefined })}
+				/>
+			</div>
 			<label className="v2-sch-check" title={t("bots.schedule.catchUpHint")}>
 				<input
 					type="checkbox"

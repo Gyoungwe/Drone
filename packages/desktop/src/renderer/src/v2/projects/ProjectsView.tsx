@@ -5,8 +5,8 @@ import type { SidebarProjectGroupData } from "../../components/workbench/Sidebar
 import { useT } from "../../i18n";
 import { selectHosts, useComputeStore } from "../../stores/compute";
 import { useProjectsStore } from "../../stores/projects";
+import { StatusChip, UnderlineTabs, V2Button } from "../primitives";
 import { startTaskIn } from "../project-actions";
-import { StatusChip } from "../settings/parts";
 import { WorkbenchShell } from "../shell/WorkbenchShell";
 import "../settings/settings.css";
 import "../bots/bots.css";
@@ -139,20 +139,16 @@ const TABS = [
 function Tabs({ tab, onTab }: { tab: ProjectTab; onTab: (tab: ProjectTab) => void }) {
 	const t = useT();
 	return (
-		<div role="tablist" className="v2-proj-tabs">
-			{TABS.map(([key, label]) => (
-				<button
-					key={key}
-					type="button"
-					role="tab"
-					aria-selected={tab === key}
-					className={tab === key ? "is-active" : ""}
-					onClick={() => onTab(key)}
-				>
-					{t(`workbench.v2Projects.${label}`)}
-				</button>
-			))}
-		</div>
+		<UnderlineTabs
+			className="v2-proj-tabs"
+			ariaLabel={t("workbench.v2Projects.title")}
+			value={tab}
+			tabs={TABS.map(([key, label]) => ({
+				id: key,
+				label: t(`workbench.v2Projects.${label}`),
+			}))}
+			onChange={onTab}
+		/>
 	);
 }
 
@@ -212,9 +208,9 @@ function LoadError({ error, t }: { error: string; t: T }) {
 	return (
 		<div className="v2-proj-error" role="alert" data-testid="v2-proj-load-error">
 			{t("workbench.v2Projects.sessionsFailed", { detail: error })}{" "}
-			<button type="button" className="v2-bot-btn" onClick={() => void useProjectsLoad.getState().reload()}>
+			<V2Button size="sm" onClick={() => void useProjectsLoad.getState().reload()}>
 				{t("workbench.v2Projects.retry")}
-			</button>
+			</V2Button>
 		</div>
 	);
 }

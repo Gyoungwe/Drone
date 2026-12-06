@@ -1,4 +1,5 @@
 import { useT } from "../../i18n";
+import { StatusChip, UnderlineTabs, V2Button } from "../primitives";
 import { FileBadge, ListHint, pickAll, TrashButton, WikiChip } from "./KnParts";
 import type { KbCategory, KbDocument } from "./types";
 import type { KnView } from "./use-kn-view";
@@ -13,21 +14,17 @@ function CategoryBar({ view }: { view: KnView }) {
 	const count = (cat: KbCategory) =>
 		cat === "all" ? view.data.docs.length : view.data.docs.filter((d) => d.ext === cat).length;
 	return (
-		<div className="v2-kn-cats" role="tablist" aria-label={t("memoryPage.v2.kb.filterLabel")}>
-			{CATEGORIES.map((cat) => (
-				<button
-					key={cat}
-					type="button"
-					role="tab"
-					aria-selected={view.nav.kbCat === cat}
-					className={view.nav.kbCat === cat ? "is-on" : ""}
-					onClick={() => view.patch({ kbCat: cat })}
-				>
-					<span>{t(`memoryPage.v2.kb.cat.${cat}`)}</span>
-					<span className="v2-kn-cat-count">{count(cat)}</span>
-				</button>
-			))}
-		</div>
+		<UnderlineTabs
+			className="v2-kn-cats"
+			ariaLabel={t("memoryPage.v2.kb.filterLabel")}
+			value={view.nav.kbCat}
+			tabs={CATEGORIES.map((cat) => ({
+				id: cat,
+				label: t(`memoryPage.v2.kb.cat.${cat}`),
+				count: count(cat),
+			}))}
+			onChange={(kbCat) => view.patch({ kbCat })}
+		/>
 	);
 }
 
@@ -55,19 +52,19 @@ function DocRow({ view, doc }: { view: KnView; doc: KbDocument }) {
 						{pickAll(view.data.nodes, doc.wikiIds).map((w) => (
 							<WikiChip key={w.id} node={w} onClick={() => actions.focusWiki(w.id, true)} />
 						))}
-						<span className="v2-kn-ok-tag">
+						<StatusChip tone="ok">
 							{t("memoryPage.v2.kb.memories", { count: doc.memoryIds.length })}
-						</span>
+						</StatusChip>
 					</div>
 				</div>
 			</div>
 			<div className="v2-kn-doc-actions">
-				<button type="button" className="v2-cap-btn" onClick={() => actions.openReader(doc.id)}>
+				<V2Button size="sm" onClick={() => actions.openReader(doc.id)}>
 					{t("memoryPage.v2.kb.read")}
-				</button>
-				<button type="button" className="v2-cap-btn" onClick={() => void actions.antExtract(doc)}>
+				</V2Button>
+				<V2Button size="sm" onClick={() => void actions.antExtract(doc)}>
 					{t("memoryPage.v2.kb.extract")}
-				</button>
+				</V2Button>
 				<TrashButton
 					label={t("memoryPage.v2.delete.button")}
 					title={canDelete ? t("memoryPage.v2.delete.trashDocHint") : t("memoryPage.v2.delete.unboundReason")}

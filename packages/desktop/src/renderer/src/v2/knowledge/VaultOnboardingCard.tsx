@@ -1,4 +1,5 @@
 import { useT } from "../../i18n";
+import { MetaTag, V2Button } from "../primitives";
 
 const SUPPORTED_FORMATS = ["obsidian", "logseq", "notion", "markdown"] as const;
 
@@ -17,28 +18,16 @@ export function VaultOnboardingCard({ onBind, onOpenTidyGuide }: VaultOnboarding
 			<p className="v2-kn-onboard-desc">{t("memoryPage.v2.vaultUi.onboardDesc")}</p>
 			<div className="v2-kn-onboard-chips">
 				{SUPPORTED_FORMATS.map((fmt) => (
-					<span key={fmt} className="v2-kn-onboard-chip">
-						{t(`memoryPage.v2.vaultUi.format.${fmt}`)}
-					</span>
+					<MetaTag key={fmt}>{t(`memoryPage.v2.vaultUi.format.${fmt}`)}</MetaTag>
 				))}
 			</div>
 			<div className="v2-kn-onboard-actions">
-				<button
-					type="button"
-					className="v2-cap-btn is-primary"
-					onClick={onBind}
-					data-testid="v2-kn-onboard-bind-btn"
-				>
+				<V2Button size="sm" variant="primary" onClick={onBind} data-testid="v2-kn-onboard-bind-btn">
 					{t("memoryPage.v2.vaultUi.onboardPickBtn")}
-				</button>
-				<button
-					type="button"
-					className="v2-cap-btn"
-					onClick={onOpenTidyGuide}
-					data-testid="v2-kn-onboard-tidy-btn"
-				>
+				</V2Button>
+				<V2Button size="sm" onClick={onOpenTidyGuide} data-testid="v2-kn-onboard-tidy-btn">
 					{t("memoryPage.v2.vaultUi.onboardTidyBtn")}
-				</button>
+				</V2Button>
 			</div>
 		</section>
 	);

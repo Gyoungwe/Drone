@@ -4,6 +4,7 @@ import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { stripIpcErrorPrefix } from "../../lib/format";
 import { pushToast } from "../../stores/toasts";
+import { V2Button } from "../primitives";
 import { StatusChip, StreamBar } from "../settings/parts";
 
 const errMsg = (e: unknown) => stripIpcErrorPrefix(e instanceof Error ? e.message : String(e));
@@ -134,9 +135,8 @@ export function VaultHistoryTab({ revision, cwd, onMutated }: VaultHistoryTabPro
 								</div>
 								<div className="v2-kn-history-meta">{new Date(entry.time).toLocaleString()}</div>
 							</div>
-							<button
-								type="button"
-								className="v2-cap-btn"
+							<V2Button
+								size="sm"
 								disabled={busy || (entry.kind === "tidy" && entry.reverted)}
 								onClick={() => void undo(entry)}
 								data-testid={`v2-kn-undo-${entry.id}`}
@@ -144,7 +144,7 @@ export function VaultHistoryTab({ revision, cwd, onMutated }: VaultHistoryTabPro
 								{entry.kind === "tidy" && entry.reverted
 									? t("memoryPage.v2.tidy.revertedLabel")
 									: t("memoryPage.v2.tidy.undoBtn")}
-							</button>
+							</V2Button>
 						</li>
 					))}
 				</ul>

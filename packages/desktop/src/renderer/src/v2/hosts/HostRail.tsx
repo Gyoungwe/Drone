@@ -1,6 +1,7 @@
 import type { ComputeSshConfigHost } from "@drone/shared";
 import { PlusIcon } from "../../components/icons";
 import { useT } from "../../i18n";
+import { V2Button } from "../primitives";
 import { ResizableRail } from "../shell/ResizableRail";
 import type { HostTone } from "./host-model";
 
@@ -102,14 +103,14 @@ function SshDiscoveredGroup({
 								<span className="truncate v2-host-mono">{target}</span>
 							</span>
 						</div>
-						<button
-							type="button"
-							className="v2-host-btn is-adopt"
+						<V2Button
+							size="xs"
+							className="is-adopt"
 							disabled={adoptingAlias !== null}
 							onClick={() => onAdopt(entry)}
 						>
 							{busy ? t("panel.compute.v2.sshAdopting") : t("panel.compute.v2.sshAdoptAndProbe")}
-						</button>
+						</V2Button>
 					</div>
 				);
 			})}
@@ -159,10 +160,10 @@ export function HostRail({
 						<div className="v2-bot-rail-title">{t("panel.compute.v2.title")}</div>
 						<div className="v2-bot-rail-sub">{t("panel.compute.v2.subtitle")}</div>
 					</div>
-					<button type="button" className="v2-bot-new" onClick={onAdd} data-testid="v2-host-add">
+					<V2Button size="xs" onClick={onAdd} data-testid="v2-host-add">
 						<PlusIcon size={12} />
 						{t("panel.compute.v2.add")}
-					</button>
+					</V2Button>
 				</div>
 				<RailGroup
 					label={t("panel.compute.v2.localGroup")}

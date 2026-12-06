@@ -9,7 +9,7 @@ import {
 import { useState } from "react";
 import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useT } from "../../i18n";
-import { Segmented } from "../settings/parts";
+import { Segmented, Select, V2Button } from "../primitives";
 
 /** 记一条 / 改一条（弹窗卡片模板）：层（只在新建时选）、类型（事实 / 判断）、标题、内容。 */
 
@@ -67,29 +67,28 @@ function SourcesEditor({
 						<li key={`${src.kind}:${src.ref}:${src.label ?? ""}`} className="v2-kn-editor-source-item">
 							<span className="v2-kn-source-kind">{t(`memoryPage.v2.memory.sourceKind.${src.kind}`)}</span>
 							<span className="v2-kn-source-ref">{src.label ? `${src.label} (${src.ref})` : src.ref}</span>
-							<button
-								type="button"
-								className="v2-kn-link"
+							<V2Button
+								variant="link"
+								size="xs"
 								onClick={() => onChange(sources.filter((_, i) => i !== index))}
 							>
 								{t("common.delete")}
-							</button>
+							</V2Button>
 						</li>
 					))}
 				</ul>
 			)}
 			<div className="v2-kn-editor-source-add">
-				<select
-					className="v2-kn-source-select"
+				<Select
+					size="sm"
+					label={t("memoryPage.v2.memory.sourceKindLabel")}
 					value={kind}
-					onChange={(e) => setKind(e.target.value as MemorySourceKind)}
-				>
-					{MEMORY_SOURCE_KINDS.map((k) => (
-						<option key={k} value={k}>
-							{t(`memoryPage.v2.memory.sourceKind.${k}`)}
-						</option>
-					))}
-				</select>
+					options={MEMORY_SOURCE_KINDS.map((k) => ({
+						value: k,
+						label: t(`memoryPage.v2.memory.sourceKind.${k}`),
+					}))}
+					onChange={(val) => setKind(val as MemorySourceKind)}
+				/>
 				<input
 					className="v2-cap-field is-plain"
 					placeholder={t("memoryPage.v2.memory.sourceRefPlaceholder")}
@@ -102,9 +101,9 @@ function SourcesEditor({
 					value={label}
 					onChange={(e) => setLabel(e.target.value)}
 				/>
-				<button type="button" className="v2-cap-btn is-small" disabled={!ref.trim()} onClick={add}>
+				<V2Button size="sm" disabled={!ref.trim()} onClick={add}>
 					{t("memoryPage.v2.memory.sourceAdd")}
-				</button>
+				</V2Button>
 			</div>
 		</div>
 	);

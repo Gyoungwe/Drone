@@ -1,4 +1,5 @@
 import { useI18nStore } from "../../i18n";
+import { MetaTag, StatusChip, V2Button } from "../primitives";
 import type { ManualSchedulePlan } from "./manual-plans";
 
 export interface ManualPlanRowProps {
@@ -26,20 +27,20 @@ export function ManualPlanRow({ plan, onToggleDone, onEdit, onDelete }: ManualPl
 			/>
 			<div className="v2-cap-main">
 				<div className="v2-sch-manual-head">
-					<span className="v2-sch-chip tabular-nums">{timeRange}</span>
+					<MetaTag className="tabular-nums">{timeRange}</MetaTag>
 					<strong className="v2-sch-manual-title">{plan.title}</strong>
-					{plan.tag && <span className="v2-sch-chip">{plan.tag}</span>}
-					<span className="v2-sch-tag">{isEn ? "Manual Plan" : "手动计划"}</span>
+					{plan.tag && <MetaTag>{plan.tag}</MetaTag>}
+					<StatusChip tone="idle">{isEn ? "Manual Plan" : "手动计划"}</StatusChip>
 				</div>
 				{plan.note && <p className="v2-sch-task">{plan.note}</p>}
 			</div>
 			<div className="v2-sch-manual-actions">
-				<button type="button" className="v2-cap-btn is-small" onClick={onEdit}>
+				<V2Button size="sm" onClick={onEdit}>
 					{isEn ? "Edit" : "编辑"}
-				</button>
-				<button type="button" className="v2-cap-btn is-small" onClick={onDelete}>
+				</V2Button>
+				<V2Button size="sm" onClick={onDelete}>
 					{isEn ? "Delete" : "删除"}
-				</button>
+				</V2Button>
 			</div>
 		</div>
 	);
