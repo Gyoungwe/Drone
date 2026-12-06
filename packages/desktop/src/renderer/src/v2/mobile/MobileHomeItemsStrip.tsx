@@ -1,6 +1,7 @@
-import { useEffect, useMemo } from "react";
+import { useEffect } from "react";
 import { useT } from "../../i18n";
-import { groupItems, useItemsStore } from "../../stores/items";
+import { useItemsStore } from "../../stores/items";
+import { findOpenAsk, useGroupedItems } from "../blocks/use-grouped-items";
 import { InlineBanner, V2Button } from "../primitives";
 import { useMobileLinkPrefs } from "../settings/mobile-link-prefs";
 import { useMobileNavStore } from "./use-mobile-layout";
@@ -11,7 +12,7 @@ import { useMobileNavStore } from "./use-mobile-layout";
  */
 export function MobileHomeItemsStrip() {
 	const t = useT();
-	const items = useItemsStore((s) => s.items);
+	const { items, grouped } = useGroupedItems();
 	const loaded = useItemsStore((s) => s.loaded);
 	const readonly = useMobileLinkPrefs((s) => s.accessMode === "readonly");
 
@@ -20,15 +21,13 @@ export function MobileHomeItemsStrip() {
 		return useItemsStore.getState().subscribe();
 	}, []);
 
-	const grouped = useMemo(() => groupItems(items), [items]);
-
 	if (!loaded || items.length === 0) return null;
 
 	const hasNeedsYou = grouped.needsYou.length > 0;
 	const primaryList = hasNeedsYou ? grouped.needsYou : grouped.active;
 	const first = primaryList[0];
 	if (!first) return null;
-	const openAsk = first.asks.find((ask) => !ask.answer) ?? first.asks.at(-1);
+	const openAsk = findOpenAsk(first);
 	const detail = openAsk?.question ?? first.waitingOn ?? first.doneMeans ?? "";
 	const preview = detail ? `${first.title} · ${detail}` : first.title;
 

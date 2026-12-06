@@ -1,6 +1,4 @@
-import type { KbFileExt, WikiEdge, WikiNode } from "./types";
-
-/** 静态原型示例数据（负责人原型原文）：Wiki 概念节点、语义边与已结晶的项目记忆。 */
+import type { WikiEdge, WikiNode } from "../../src/renderer/src/v2/knowledge/types";
 
 export const SAMPLE_NODES: WikiNode[] = [
 	{
@@ -115,25 +113,3 @@ export const SAMPLE_EDGES: WikiEdge[] = [
 	{ id: "e7", from: "w_gse", to: "w_s07", rel: "剔除低质样本", kind: "qc", curve: -16 },
 	{ id: "e8", from: "w_gse", to: "w_fig", rel: "产出交付", kind: "delivery", curve: 18 },
 ];
-
-/** 原型里新建内容的示例措辞（静态原型阶段与示例数据同属内容，不进 i18n）。 */
-export const SAMPLE_COPY = {
-	newNodeNames: ["CXCL13+ 生态位", "Tcf7 祖细胞亚群", "抗 PD-1 响应特征", "空间邻域评分"],
-	newNodeKind: "新抽取概念",
-	newNodeSummary: (anchor: string) =>
-		`由研究者基于 [[${anchor}]] 延伸建立的新科研概念词条，可在右侧补充文献依据或固化为项目记忆。`,
-	newNodeRel: "延伸假说",
-	linkRel: "机制关联",
-	docMemory: (ext: KbFileExt, excerpt: string) => ({
-		category: "文献提炼",
-		content: `【文献摘录 · ${ext}】${excerpt}`,
-	}),
-	citeMemory: (ext: KbFileExt, passage: string) => ({
-		category: "原文摘录",
-		content: `【原文摘录 · ${ext}】${passage}`,
-	}),
-	nodeMemory: (slug: string, summary: string) => ({
-		category: "已确认结论",
-		content: `【Wiki 固化 · ${slug}】${summary}`,
-	}),
-};

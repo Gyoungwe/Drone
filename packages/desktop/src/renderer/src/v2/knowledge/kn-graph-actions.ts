@@ -2,9 +2,17 @@ import { GRAPH_CENTER, hasLink, IDENTITY_CAMERA, radialTargets, spawnTarget, zoo
 import { type KnCtx, knToast, uid } from "./kn-actions";
 import { withLink, withNode } from "./kn-mutations";
 import { initialState } from "./physics";
-import { SAMPLE_COPY } from "./sample-graph";
 import type { WikiEdge, WikiNode } from "./types";
 import { placeNode, spawnRipple, syncEdges } from "./use-graph-physics";
+
+const SAMPLE_COPY = {
+	newNodeNames: ["CXCL13+ 生态位", "Tcf7 祖细胞亚群", "抗 PD-1 响应特征", "空间邻域评分"],
+	newNodeKind: "新抽取概念",
+	newNodeSummary: (anchor: string) =>
+		`由研究者基于 [[${anchor}]] 延伸建立的新科研概念词条，可在右侧补充文献依据或固化为项目记忆。`,
+	newNodeRel: "延伸假说",
+	linkRel: "机制关联",
+};
 
 /** 图谱动作：建链、径向聚焦重排、新词条弹出、连线模式 / 物理开关与缩放。 */
 

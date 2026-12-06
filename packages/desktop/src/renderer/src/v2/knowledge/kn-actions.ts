@@ -6,6 +6,7 @@ import type { zhKnowledgeV2 } from "../../i18n/sections/knowledge-v2.zh";
 import { stripIpcErrorPrefix } from "../../lib/format";
 import { pushToast } from "../../stores/toasts";
 import { askConfirm } from "../confirm-store";
+import { isSafeVaultRelativeOrChildPath, saveExcerptMemory } from "../reader/vault-reader-client";
 import { stripWikiMarks, withMemory, withoutPath } from "./kn-mutations";
 import type { CognitiveLayer, KbData, KbDocument, LinkedMemory, WikiNode } from "./types";
 import type { GraphPhysics } from "./use-graph-physics";
@@ -96,27 +97,37 @@ export async function saveSelectionMemory(
 	if (!clean) return;
 	const loc = pageOrRange.trim() || doc.ext;
 	const provenance = ctx.t("memoryPage.v2.reader.provenanceLine", { path: doc.id, loc });
-	await persistMemory(
-		ctx,
-		{
+	const desc = `${doc.title} (${loc})`;
+	try {
+		const res = await saveExcerptMemory({
+			cwd: ctx.cwd,
+			preferProjectLayer: ctx.projectMemoryAvailable,
+			path: doc.id,
 			title: toTitle(clean, doc.title),
-			description: `${doc.title} (${loc})`.slice(0, 200),
+			description: desc,
 			body: `${clean}\n\n${provenance}`,
-			claim: "fact",
-			type: "reference",
-			sources: [{ kind: "note", ref: doc.id, label: `${doc.title} (${loc})`.slice(0, 200) }],
-		},
-		{
-			category: doc.ext,
-			content: `${clean} — ${provenance}`,
-			wikiId: doc.wikiIds[0] ?? "",
-			docId: doc.id,
-			recalled: 1,
-		},
-		false,
-		"cited",
-		`${doc.title} (${loc})`,
-	);
+		});
+		const id = res.ref.kind === "file" ? res.ref.file : String(res.ref.id);
+		ctx.setData((data) =>
+			withMemory(
+				data,
+				{
+					id,
+					category: doc.ext,
+					content: `${clean} — ${provenance}`,
+					wikiId: doc.wikiIds[0] ?? "",
+					docId: doc.id,
+					recalled: 1,
+				},
+				false,
+			),
+		);
+		await ctx.reloadMemory();
+		knToast("cited", desc);
+	} catch (error: unknown) {
+		const msg = stripIpcErrorPrefix(error instanceof Error ? error.message : String(error));
+		pushToast("error", "memoryPage.v2.toast.memorySaveFailed", msg);
+	}
 }
 
 /** 段落摘录为真实记忆。 */
@@ -168,21 +179,6 @@ export async function solidifyNode(ctx: KnCtx, node: WikiNode): Promise<void> {
 	);
 }
 
-function isSafeVaultTarget(targetPath: string, vaultRoot: string): boolean {
-	const target = targetPath.trim();
-	const root = vaultRoot.trim();
-	if (!target || !root || target.includes("\0") || root.includes("\0")) return false;
-	const normTarget = target.replaceAll("\\", "/");
-	const normRoot = root.replaceAll("\\", "/").replace(/\/+$/, "");
-	const segments = normTarget.split("/");
-	if (segments.includes("..")) return false;
-	const isAbs = normTarget.startsWith("/") || /^[a-zA-Z]:\//.test(normTarget);
-	if (isAbs) {
-		return normTarget.startsWith(`${normRoot}/`);
-	}
-	return true;
-}
-
 /** 在外部编辑器（.md / 文本）或系统默认应用（.pdf）中打开知识库文件。 */
 export async function openInExternalEditor(
 	ctx: KnCtx,
@@ -192,7 +188,7 @@ export async function openInExternalEditor(
 	if (ctx.vaultSource.status.kind !== "ready") return;
 	try {
 		const vaultRoot = await ctx.vaultSource.resolveVaultRoot();
-		if (!vaultRoot || !isSafeVaultTarget(targetPath, vaultRoot)) {
+		if (!vaultRoot || !isSafeVaultRelativeOrChildPath(targetPath, vaultRoot)) {
 			throw new Error(ctx.t("memoryPage.v2.reader.openExternalUnbound"));
 		}
 		const isPdf = opts?.openDefault || targetPath.trim().toLowerCase().endsWith(".pdf");
@@ -215,7 +211,7 @@ export async function deleteVaultFile(ctx: KnCtx, targetPath: string, title: str
 	if (!ok) return;
 	try {
 		const vaultRoot = await ctx.vaultSource.resolveVaultRoot();
-		if (!vaultRoot || !isSafeVaultTarget(targetPath, vaultRoot)) {
+		if (!vaultRoot || !isSafeVaultRelativeOrChildPath(targetPath, vaultRoot)) {
 			throw new Error(ctx.t("memoryPage.v2.delete.unboundReason"));
 		}
 		await getPi().fileAction("trash", targetPath, vaultRoot, null);

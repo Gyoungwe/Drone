@@ -1,5 +1,5 @@
 import type { MemoryEntries } from "@drone/shared";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { useI18nStore, useT } from "../../i18n";
 import { stripIpcErrorPrefix } from "../../lib/format";
@@ -7,6 +7,7 @@ import { openKnowledgeFor } from "../../stores/knowledge";
 import { pushToast } from "../../stores/toasts";
 import { askConfirm } from "../confirm-store";
 import { sortByRecent } from "../knowledge/memory-sort";
+import { useMemoryEntries } from "../use-memory-entries";
 import {
 	type MemoryLayer,
 	serializeScopedMemoryDoc,
@@ -19,36 +20,6 @@ import {
 export function docCounts(text: string | undefined): { lines: number; chars: number } {
 	const safe = text ?? "";
 	return { lines: safe.length === 0 ? 0 : safe.split("\n").length, chars: safe.length };
-}
-
-function useMemoryList(cwd: string | null) {
-	const [state, setState] = useState<{ entries: MemoryEntries | null; loadedCwd: string | null }>({
-		entries: null,
-		loadedCwd: null,
-	});
-	const [rev, setRev] = useState(0);
-	const reload = useCallback(() => setRev((n) => n + 1), []);
-	useEffect(() => {
-		let live = true;
-		const pi = getPi();
-		setState((prev) => (prev.loadedCwd === cwd ? prev : { entries: null, loadedCwd: null }));
-		if (typeof pi.memoryEntries !== "function") {
-			setState({ entries: null, loadedCwd: cwd });
-			return;
-		}
-		void rev;
-		pi.memoryEntries(cwd ?? "")
-			.then((data) => {
-				if (live) setState({ entries: data, loadedCwd: cwd });
-			})
-			.catch(() => {
-				if (live) setState({ entries: null, loadedCwd: cwd });
-			});
-		return () => {
-			live = false;
-		};
-	}, [cwd, rev]);
-	return { entries: state.loadedCwd === cwd ? state.entries : null, loadedCwd: state.loadedCwd, reload };
 }
 
 async function executeMemoryDocSync(args: {
@@ -108,7 +79,7 @@ async function executeMemoryDocSync(args: {
 /** Bot 页的统一记忆文档状态与无损双向保存（合成为一整篇 MEMORY.md，底层存储格式不变）。 */
 export function useBotMemory(cwd: string | null) {
 	const t = useT();
-	const { entries, loadedCwd, reload } = useMemoryList(cwd);
+	const { entries, loadedCwd, reload } = useMemoryEntries(cwd);
 	const [busy, setBusy] = useState(false);
 	const pi = getPi();
 	const global = useMemo(() => sortByRecent(entries?.global ?? []), [entries]);

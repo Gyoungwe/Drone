@@ -1,34 +1,15 @@
 import type { ItemRecord } from "@drone/shared";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId } from "react";
 import { useT } from "../../i18n";
 import { triggerDecisionHaptic } from "../../mobile-bridge/native-actions";
 import { ClampableText } from "../blocks/ClampableText";
+import { findOpenAsk } from "../blocks/use-grouped-items";
+import { useItemReplyForm } from "../blocks/use-item-reply-form";
 import { MetaTag, V2Button } from "../primitives";
 
-function DecisionReplyRow({
-	busy,
-	onSubmit,
-}: {
-	busy: boolean;
-	onSubmit: (text: string) => Promise<boolean>;
-}) {
+function DecisionReplyRow({ form }: { form: ReturnType<typeof useItemReplyForm> }) {
 	const t = useT();
 	const replyId = useId();
-	const [reply, setReply] = useState("");
-	const mountedRef = useRef(true);
-	useEffect(() => {
-		mountedRef.current = true;
-		return () => {
-			mountedRef.current = false;
-		};
-	}, []);
-	const submit = () => {
-		const trimmed = reply.trim();
-		if (!trimmed || busy) return;
-		void onSubmit(trimmed).then((ok) => {
-			if (ok && mountedRef.current) setReply("");
-		});
-	};
 	return (
 		<div className="v2-m-reply-row">
 			<label className="sr-only" htmlFor={replyId}>
@@ -39,22 +20,17 @@ function DecisionReplyRow({
 				type="text"
 				className="v2-m-reply-input"
 				placeholder={t("mobileV2.inbox.answerPlaceholder")}
-				value={reply}
-				disabled={busy}
-				onChange={(e) => setReply(e.target.value)}
-				onKeyDown={(e) => {
-					if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
-						e.preventDefault();
-						submit();
-					}
-				}}
+				value={form.text}
+				disabled={form.effectiveBusy}
+				onChange={(e) => form.setText(e.target.value)}
+				onKeyDown={form.onKeyDown}
 			/>
 			<V2Button
 				variant="secondary"
 				size="touch"
-				disabled={busy || !reply.trim()}
+				disabled={form.effectiveBusy || !form.text.trim()}
 				data-testid="v2-mobile-reply-submit"
-				onClick={submit}
+				onClick={() => void form.submitText()}
 			>
 				{t("mobileV2.inbox.answerSend")}
 			</V2Button>
@@ -75,32 +51,14 @@ export function NeedsYouDecisionCard({
 	onAnswer: (itemId: string, answer: string) => Promise<boolean>;
 }) {
 	const t = useT();
-	const submittingRef = useRef(false);
-	const mountedRef = useRef(true);
-	const [localBusy, setLocalBusy] = useState(false);
-	useEffect(() => {
-		mountedRef.current = true;
-		return () => {
-			mountedRef.current = false;
-		};
-	}, []);
-
-	const effectiveBusy = busy || localBusy;
-	const submitAnswer = async (answer: string): Promise<boolean> => {
-		const trimmed = answer.trim();
-		if (!trimmed || readonly || effectiveBusy || submittingRef.current) return false;
-		submittingRef.current = true;
-		setLocalBusy(true);
-		void triggerDecisionHaptic();
-		try {
-			return await onAnswer(item.id, trimmed);
-		} finally {
-			submittingRef.current = false;
-			if (mountedRef.current) setLocalBusy(false);
-		}
-	};
-
-	const openAsk = item.asks.find((ask) => !ask.answer) ?? item.asks.at(-1);
+	const form = useItemReplyForm({
+		itemId: item.id,
+		busy,
+		readonly,
+		onAnswer,
+		onBeforeSubmit: () => void triggerDecisionHaptic(),
+	});
+	const openAsk = findOpenAsk(item);
 	return (
 		<article className="v2-m-card is-needs-you" data-testid="v2-mobile-needs-you-card" data-item-id={item.id}>
 			<div className="v2-m-card-head">
@@ -142,19 +100,19 @@ export function NeedsYouDecisionCard({
 										key={opt}
 										variant={rec ? "primary" : "secondary"}
 										size="touch"
-										disabled={effectiveBusy}
+										disabled={form.effectiveBusy}
 										className={`v2-m-opt-btn${rec ? " is-recommended" : ""}`}
 										data-testid={rec ? "v2-mobile-opt-recommended" : "v2-mobile-opt"}
-										onClick={() => void submitAnswer(opt)}
+										onClick={() => void form.submitAnswer(opt)}
 									>
 										<span>{opt}</span>
-										{rec && <MetaTag>{t("mobileV2.inbox.recommended")}</MetaTag>}
+										{rec && <MetaTag className="v2-m-rec-pill">{t("home.items.recommended")}</MetaTag>}
 									</V2Button>
 								);
 							})}
 						</div>
 					)}
-					{!readonly && <DecisionReplyRow busy={effectiveBusy} onSubmit={submitAnswer} />}
+					{!readonly && <DecisionReplyRow form={form} />}
 				</div>
 			)}
 		</article>

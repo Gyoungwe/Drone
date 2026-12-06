@@ -7,7 +7,7 @@ import { useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
 import { useUiStore } from "../../stores/ui";
 import { askConfirm } from "../confirm-store";
-import { useMobileNavStore } from "../mobile/use-mobile-layout";
+import { navigateToChatView, navigateToProjectView, type SessionNavOptions } from "../session-navigation";
 
 export type ItemJumpKind = "result" | "task" | "project" | null;
 
@@ -25,10 +25,6 @@ export function getItemJumpKind(item: ItemRecord): ItemJumpKind {
 	}
 	if (item.projectId.trim().length > 0) return "project";
 	return null;
-}
-
-export function canJumpToItemResult(item: ItemRecord): boolean {
-	return getItemJumpKind(item) !== null;
 }
 
 function resolveProjectCwd(projectId: string): string | null {
@@ -52,19 +48,7 @@ function openLatestArtifact(item: ItemRecord, targetCwd?: string): void {
 	});
 }
 
-function switchToChat(mobile?: boolean): void {
-	useUiStore.getState().setView("chat");
-	if (mobile) useMobileNavStore.getState().setTab("chat");
-}
-
-/**
- * 一键跳转到研究事项对应的任务结果页面：
- * 1. 优先切入最新关联会话（活跃列表或磁盘历史），若有交付产物自动在右侧栏展开预览；
- * 2. 无会话但有交付产物时切至 chat 并直接打开右侧预览；
- * 3. 仅有项目标识时选中对应项目并进入项目空间。
- */
-export async function jumpToItemResult(item: ItemRecord, options?: { mobile?: boolean }): Promise<boolean> {
-	const mobile = options?.mobile;
+export async function jumpToItemResult(item: ItemRecord, options?: SessionNavOptions): Promise<boolean> {
 	const projectCwd = resolveProjectCwd(item.projectId) ?? undefined;
 	const latestSessionId = item.linkedSessions.findLast((id) => id.trim().length > 0)?.trim();
 
@@ -73,7 +57,7 @@ export async function jumpToItemResult(item: ItemRecord, options?: { mobile?: bo
 		const live = sessionsState.sessions.find((s) => s.sessionId === latestSessionId);
 		if (live) {
 			sessionsState.switchSession(latestSessionId);
-			switchToChat(mobile);
+			navigateToChatView(options);
 			openLatestArtifact(item, live.cwd ?? projectCwd);
 			return true;
 		}
@@ -83,7 +67,7 @@ export async function jumpToItemResult(item: ItemRecord, options?: { mobile?: bo
 			const meta = all.find((s) => s.sessionId === latestSessionId);
 			if (meta?.sessionFile) {
 				await sessionsState.openFromHistory(meta.sessionFile);
-				switchToChat(mobile);
+				navigateToChatView(options);
 				openLatestArtifact(item, meta.cwd ?? projectCwd);
 				return true;
 			}
@@ -92,15 +76,13 @@ export async function jumpToItemResult(item: ItemRecord, options?: { mobile?: bo
 
 	const lastArtifact = item.linkedArtifacts.findLast((p) => p.trim().length > 0)?.trim();
 	if (lastArtifact) {
-		switchToChat(mobile);
+		navigateToChatView(options);
 		openLatestArtifact(item, projectCwd);
 		return true;
 	}
 
 	if (projectCwd) {
-		useProjectsStore.getState().select(projectCwd);
-		useUiStore.getState().setView("projects");
-		if (mobile) useMobileNavStore.getState().setTab("hub");
+		navigateToProjectView(projectCwd, options);
 		return true;
 	}
 

@@ -1,4 +1,3 @@
-import { type RefObject, useCallback, useEffect, useMemo, useState } from "react";
 import { findSnippetRange } from "../knowledge/use-reader-highlights";
 
 export type AnnotationMode = "none" | "highlight" | "underline" | "text";
@@ -91,7 +90,7 @@ export function readPaperAnnotations(path: string): LiteratureAnnotation[] {
 	return Array.isArray(list) ? list.filter(isValidAnnotation) : [];
 }
 
-function savePaperAnnotations(path: string, list: LiteratureAnnotation[]): void {
+export function savePaperAnnotations(path: string, list: LiteratureAnnotation[]): void {
 	const map = readAllAnnotations();
 	map[path] = list;
 	writeAllAnnotations(map);
@@ -109,24 +108,25 @@ function highlightRegistryName(item: LiteratureAnnotation): string | null {
 	return null;
 }
 
-const ALL_REGISTRY_NAMES: readonly string[] = [
+export const ALL_ANNOTATION_REGISTRY_NAMES: readonly string[] = [
 	...MORANDI_PALETTE.map((c) => `drone-lit-hl-${c.id}`),
 	...MORANDI_PALETTE.flatMap((c) => UNDERLINE_WIDTHS.map((w) => `drone-lit-ul-${c.id}-w${w}`)),
 ];
 
-function applyAnnotationHighlights(
+export function applyAnnotationHighlights(
 	root: HTMLElement | null,
 	annotations: readonly LiteratureAnnotation[],
+	findRange: (el: HTMLElement, snippet: string) => Range | null = findSnippetRange,
 ): void {
 	if (typeof CSS === "undefined" || !("highlights" in CSS) || typeof Highlight === "undefined") return;
-	for (const name of ALL_REGISTRY_NAMES) CSS.highlights.delete(name);
+	for (const name of ALL_ANNOTATION_REGISTRY_NAMES) CSS.highlights.delete(name);
 	if (!root || annotations.length === 0) return;
 
 	const buckets = new Map<string, Range[]>();
 	for (const item of annotations) {
 		const name = highlightRegistryName(item);
 		if (!name || !item.text.trim()) continue;
-		const range = findSnippetRange(root, item.text);
+		const range = findRange(root, item.text);
 		if (!range) continue;
 		const list = buckets.get(name) ?? [];
 		list.push(range);
@@ -135,78 +135,4 @@ function applyAnnotationHighlights(
 	for (const [name, ranges] of buckets) {
 		if (ranges.length > 0) CSS.highlights.set(name, new Highlight(...ranges));
 	}
-}
-
-export function useLiteratureAnnotations(
-	paperPath: string,
-	containerRef: RefObject<HTMLElement | null>,
-	pageOrRange: string,
-	contentKey?: string | number,
-) {
-	const [annotations, setAnnotations] = useState<LiteratureAnnotation[]>(() =>
-		readPaperAnnotations(paperPath),
-	);
-
-	useEffect(() => {
-		setAnnotations(readPaperAnnotations(paperPath));
-	}, [paperPath]);
-
-	const pageAnnotations = useMemo(
-		() => annotations.filter((item) => item.pageOrRange === pageOrRange),
-		[annotations, pageOrRange],
-	);
-
-	useEffect(() => {
-		void contentKey;
-		applyAnnotationHighlights(containerRef.current, pageAnnotations);
-		return () => {
-			if (typeof CSS !== "undefined" && "highlights" in CSS) {
-				for (const name of ALL_REGISTRY_NAMES) CSS.highlights.delete(name);
-			}
-		};
-	}, [containerRef, pageAnnotations, contentKey]);
-
-	const addAnnotation = useCallback(
-		(input: {
-			kind: "highlight" | "underline" | "text";
-			text: string;
-			note?: string;
-			color: string;
-			width?: UnderlineWidth;
-			pageOrRange?: string;
-		}) => {
-			const loc = input.pageOrRange ?? pageOrRange;
-			const item: LiteratureAnnotation = {
-				id: `ann_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-				path: paperPath,
-				pageOrRange: loc,
-				kind: input.kind,
-				text: input.text.trim(),
-				...(input.note?.trim() ? { note: input.note.trim() } : {}),
-				color: input.color,
-				...(input.kind === "underline" ? { width: input.width ?? 2 } : {}),
-				createdAt: Date.now(),
-			};
-			setAnnotations((prev) => {
-				const next = [item, ...prev];
-				savePaperAnnotations(paperPath, next);
-				return next;
-			});
-			return item;
-		},
-		[pageOrRange, paperPath],
-	);
-
-	const removeAnnotation = useCallback(
-		(id: string) => {
-			setAnnotations((prev) => {
-				const next = prev.filter((item) => item.id !== id);
-				savePaperAnnotations(paperPath, next);
-				return next;
-			});
-		},
-		[paperPath],
-	);
-
-	return { annotations, pageAnnotations, addAnnotation, removeAnnotation };
 }

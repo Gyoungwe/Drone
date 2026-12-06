@@ -2,12 +2,14 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { getDailyDirCached, initDailyDir } from "../../lib/daily";
+import { stripIpcErrorPrefix } from "../../lib/format";
 import { useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
 import { useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
 import { startBotSession } from "../bot-session";
 import type { ReaderHighlight } from "../knowledge/types";
+import { isPosixPathWithin, saveExcerptMemory } from "../reader/vault-reader-client";
 import type { OpenLiteraturePaper } from "./LiteratureCanvas";
 import type { LiteratureSideTab } from "./LiteratureSidePane";
 import {
@@ -18,30 +20,10 @@ import {
 	recordRecentPaper,
 } from "./literature-storage";
 
-function normalizePosixPath(input: string): string {
-	const raw = input.replaceAll("\\", "/");
-	const parts = raw.split("/");
-	const stack: string[] = [];
-	const leadingSlash = raw.startsWith("/");
-	for (const part of parts) {
-		if (!part || part === ".") continue;
-		if (part === "..") {
-			if (stack.length > 0 && stack.at(-1) !== "..") stack.pop();
-			else if (!leadingSlash) stack.push("..");
-			continue;
-		}
-		stack.push(part);
-	}
-	return `${leadingSlash ? "/" : ""}${stack.join("/")}`;
-}
-
 /** 仅当文献路径确实位于显式传入的项目目录内时保留项目 cwd，否则一律视为独立文献（不继承无关项目）。 */
 export function resolveScopedPaperCwd(paperPath: string, candidateCwd?: string | null): string | undefined {
 	const trimmed = candidateCwd?.trim();
-	if (!trimmed) return undefined;
-	const normCwd = normalizePosixPath(trimmed);
-	const normPaper = normalizePosixPath(paperPath);
-	if (!normCwd || normCwd === "/" || !normPaper.startsWith(`${normCwd}/`)) return undefined;
+	if (!trimmed || !isPosixPathWithin(paperPath, trimmed)) return undefined;
 	return trimmed;
 }
 
@@ -56,23 +38,20 @@ export function saveLiteratureMemory(
 	const body = translation
 		? `${sourceText}\n\n${translation}\n\nSource: ${paper.path} (${pageOrRange})`
 		: `${sourceText}\n\nSource: ${paper.path} (${pageOrRange})`;
-	void getPi()
-		.memoryCreate(cwd, {
-			layer: cwd ? "project" : "global",
-			kind: "file",
-			title,
-			description: `${paper.title} · ${pageOrRange}`.slice(0, 200),
-			body,
-			claim: "fact",
-			type: "reference",
-			sources: [{ kind: "note", ref: paper.path, label: title }],
-		})
+	void saveExcerptMemory({
+		cwd,
+		path: paper.path,
+		title,
+		description: `${paper.title} · ${pageOrRange}`,
+		body,
+		sourceLabel: title,
+	})
 		.then(() => pushToast("info", "literature.toast.memorySaved", title))
 		.catch((error: unknown) => {
 			pushToast(
 				"error",
 				"literature.toast.memoryFailed",
-				error instanceof Error ? error.message : String(error),
+				stripIpcErrorPrefix(error instanceof Error ? error.message : String(error)),
 			);
 		});
 }
