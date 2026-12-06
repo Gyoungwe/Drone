@@ -5,6 +5,7 @@ import type { BotRow } from "../../stores/bots";
 import { CapabilityRow, type RowEnv } from "./CapabilityRow";
 import { CATEGORIES, type CapItem, type Category } from "./capability-items";
 import type { RecItem } from "./recommended";
+import { SkillRepoGroupList } from "./SkillRepoGroupList";
 import { installRecommended, reportFailure } from "./skill-actions";
 
 export type ViewTab = "installed" | "recommended";
@@ -308,22 +309,27 @@ function Rows({ items, env }: { items: readonly (CapItem | RecItem)[]; env: RowE
 function SkillAwareRows({
 	items,
 	env,
+	query = "",
 	expandNonBio,
 }: {
 	items: readonly (CapItem | RecItem)[];
 	env: RowEnv;
+	query?: string;
 	expandNonBio?: boolean;
 }) {
 	const t = useT();
-	const primary: (CapItem | RecItem)[] = [];
+	const installedSkills: CapItem[] = [];
+	const otherPrimary: (CapItem | RecItem)[] = [];
 	const nonBio: CapItem[] = [];
 	for (const item of items) {
 		if (!isRec(item) && item.nonBioHidden) nonBio.push(item);
-		else primary.push(item);
+		else if (!isRec(item) && item.category === "skill") installedSkills.push(item);
+		else otherPrimary.push(item);
 	}
 	return (
 		<>
-			<Rows items={primary} env={env} />
+			{installedSkills.length > 0 && <SkillRepoGroupList items={installedSkills} env={env} query={query} />}
+			{otherPrimary.length > 0 && <Rows items={otherPrimary} env={env} />}
 			{nonBio.length > 0 && (
 				<details
 					className="v2-cap-nonbio"
@@ -340,7 +346,7 @@ function SkillAwareRows({
 	);
 }
 
-/** 列表：「全部」下按分类分节（节标题），单个分类下平铺；非生信学科技能默认折叠在底部 `<details>`。 */
+/** 列表：「全部」下按分类分节（节标题），单个分类下平铺；技能按来源仓库建两级目录，非生信学科技能默认折叠在底部 `<details>`。 */
 export function CapabilityList({
 	items,
 	grouped,
@@ -358,7 +364,7 @@ export function CapabilityList({
 	if (!grouped)
 		return (
 			<div className="v2-cap-list">
-				<SkillAwareRows items={items} env={env} expandNonBio={expandNonBio} />
+				<SkillAwareRows items={items} env={env} query={query} expandNonBio={expandNonBio} />
 			</div>
 		);
 	return (
@@ -370,7 +376,7 @@ export function CapabilityList({
 					<section key={cat} aria-label={t(`skillsConnections.v2.section.${cat}`)}>
 						<h2 className="v2-cap-section">{t(`skillsConnections.v2.section.${cat}`)}</h2>
 						{cat === "skill" ? (
-							<SkillAwareRows items={section} env={env} expandNonBio={expandNonBio} />
+							<SkillAwareRows items={section} env={env} query={query} expandNonBio={expandNonBio} />
 						) : (
 							<Rows items={section} env={env} />
 						)}

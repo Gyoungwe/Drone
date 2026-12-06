@@ -1044,3 +1044,219 @@
 	line-height: 16px;
 	color: var(--color-ink-faint);
 }
+
+/* 来源仓库两级目录与顶部索引胶囊（Quiet Monochrome 去框化细线风格） */
+.v2-repo-directory {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-3);
+	margin-top: var(--space-2);
+}
+
+.v2-repo-dir-bar {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding: var(--space-2) 0;
+	border-bottom: 1px solid var(--color-border);
+}
+
+.v2-repo-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	height: 24px;
+	padding: 0 9px;
+	border: 1px solid var(--color-border);
+	border-radius: 999px;
+	background: var(--color-canvas);
+	color: var(--color-ink-dim);
+	font-family: var(--v2-font-mono, ui-monospace), monospace;
+	font-size: 11px;
+	line-height: 16px;
+	cursor: pointer;
+	transition:
+		border-color 140ms ease,
+		background-color 140ms ease,
+		color 140ms ease;
+}
+
+.v2-repo-pill:hover {
+	border-color: var(--color-ink-dim);
+	color: var(--color-ink);
+}
+
+.v2-repo-pill.is-on {
+	border-color: var(--color-ink);
+	background: var(--color-ink);
+	color: var(--color-canvas);
+}
+
+.v2-repo-pill:focus-visible,
+.v2-repo-toggle:focus-visible,
+.v2-repo-ext:focus-visible {
+	outline: 2px solid var(--color-ink);
+	outline-offset: 2px;
+}
+
+.v2-repo-pill-count {
+	opacity: 0.72;
+	font-variant-numeric: tabular-nums;
+}
+
+.v2-repo-groups {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-4);
+}
+
+.v2-repo-group {
+	display: flex;
+	flex-direction: column;
+}
+
+.v2-repo-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: var(--space-3);
+	padding: var(--space-2) 0;
+	border-bottom: 1px solid var(--color-border);
+}
+
+.v2-repo-head-left {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	min-width: 0;
+}
+
+.v2-repo-toggle {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--color-ink-dim);
+	cursor: pointer;
+	transition:
+		background-color 140ms ease,
+		color 140ms ease;
+}
+
+.v2-repo-toggle:hover {
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+
+.v2-repo-chevron {
+	transition: transform 150ms ease;
+}
+
+.v2-repo-group.is-open .v2-repo-chevron {
+	transform: rotate(90deg);
+}
+
+.v2-repo-title {
+	margin: 0;
+	font-family: var(--v2-font-mono, ui-monospace), monospace;
+	font-size: 13px;
+	line-height: 20px;
+	font-weight: 600;
+	color: var(--color-ink);
+	letter-spacing: -0.01em;
+}
+
+.v2-repo-subtitle {
+	font-size: 11.5px;
+	line-height: 16px;
+	color: var(--color-ink-dim);
+}
+
+.v2-repo-ext {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: var(--color-canvas);
+	color: var(--color-ink-dim);
+	font-size: 11px;
+	line-height: 1;
+	cursor: pointer;
+	transition:
+		border-color 140ms ease,
+		color 140ms ease;
+}
+
+.v2-repo-ext:hover {
+	border-color: var(--color-ink);
+	color: var(--color-ink);
+}
+
+.v2-repo-badge {
+	display: inline-flex;
+	align-items: center;
+	padding: 0 6px;
+	border: 1px solid var(--color-border);
+	border-radius: 999px;
+	font-size: 10.5px;
+	line-height: 17px;
+	color: var(--color-ink-dim);
+}
+
+.v2-repo-count {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 18px;
+	height: 18px;
+	padding: 0 5px;
+	border-radius: 999px;
+	background: var(--color-hover);
+	color: var(--color-ink-dim);
+	font-family: var(--v2-font-mono, ui-monospace), monospace;
+	font-size: 10.5px;
+	font-variant-numeric: tabular-nums;
+}
+
+.v2-repo-actions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+
+.v2-repo-local-note {
+	font-size: 11.5px;
+	line-height: 18px;
+	color: var(--color-ink-faint);
+}
+
+.v2-repo-body {
+	margin-left: 11px;
+	padding-left: var(--space-4);
+	border-left: 1px solid var(--color-border);
+}
+
+.v2-repo-body[hidden] {
+	display: none;
+}
+
+.v2-repo-placeholder {
+	padding: 12px 0;
+	border-bottom: 1px solid var(--color-border);
+	font-size: 12px;
+	line-height: 18px;
+	color: var(--color-ink-dim);
+}

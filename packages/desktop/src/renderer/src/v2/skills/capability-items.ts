@@ -58,6 +58,7 @@ export interface CapItem {
 	repoUrl?: string;
 	originLabel?: string;
 	originShort?: string;
+	builtinOrigin?: "drone" | "extensions";
 	skillUpdate?: SkillUpdateTarget;
 	scopeLabel?: string;
 	isSkillDoc?: boolean;
@@ -143,6 +144,16 @@ function resolveSkillRepoUrl(skill: LoadedSkill): string | undefined {
 	return `${repo}/tree/HEAD/${segs.map(encodeURIComponent).join("/")}`;
 }
 
+function resolveBuiltinOrigin(skill: LoadedSkill): "drone" | "extensions" | undefined {
+	const p = skill.path.replaceAll("\\", "/");
+	const isBuiltin =
+		skill.source === "builtin" ||
+		isHostPlugin(skill.source) ||
+		/\/(?:node_modules|extension-packages|app\/resources)\//u.test(p);
+	if (!isBuiltin) return undefined;
+	return p.includes("/drone-pi-extensions/") ? "extensions" : "drone";
+}
+
 function resolveSkillOrigin(skill: LoadedSkill, t: T) {
 	const p = skill.path.replaceAll("\\", "/");
 	const key =
@@ -210,6 +221,7 @@ function skillItems(src: CapSources, t: T): CapItem[] {
 			(normRepo ? repoByUrl.get(normRepo) : undefined) ?? src.repositories.find((r) => r.name === skill.name);
 		const repoUrl =
 			resolveSkillRepoUrl(skill) ?? (matched ? normalizeWebRepoUrl(matched.source, true) : undefined);
+		const builtinOrigin = resolveBuiltinOrigin(skill);
 		const origin = repoUrl ? undefined : resolveSkillOrigin(skill, t);
 		const scopeLabel = removable
 			? scopeText(skill.scope === "project" || skill.source === "project", t)
@@ -225,6 +237,7 @@ function skillItems(src: CapSources, t: T): CapItem[] {
 			repoUrl,
 			originLabel: origin?.label,
 			originShort: origin?.short,
+			builtinOrigin,
 			skillUpdate: resolveSkillUpdate(skill, repoUrl, matched),
 			scopeLabel,
 			isSkillDoc: true,
