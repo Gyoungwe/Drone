@@ -12,7 +12,7 @@
 | 输入框 | `useComposerController()`（`components/composer/use-composer-controller.ts`：草稿、发送 / 停止 / 排队、/ 命令、@ 引用与子智能体、图片、拖入与回形针文件 `files.attachPath`、键盘）+ 部件 `ComposerNotices / ComposerMenus / ComposerQuotes / ComposerInputBody`（`ComposerParts.tsx`）；外壳只写外框与底栏 | 旧 `Composer` 与 V2 `ResearchComposer` 同一套逻辑与部件；之后的会话页输入框直接复用 |
 | 输入弹窗 | `useContextMenuStore.getState().askText({ title, initial, confirmLabel, onSubmit })`，由 `blocks/DialogLayer` 渲染 | 会话重命名、项目重命名 |
 | 确认弹窗 | `askConfirm({ title, body?, confirmLabel, danger? }): Promise<boolean>`（`confirm-store.ts`），渲染为弹窗卡片模板（danger → 红字按钮 + 「不可逆」），不用系统 `window.confirm` | 删除会话、删除项目；固定文案的两处封装在 `product-confirms.ts`：`askRestartConfirm(running)`（有回合在跑时安装更新 / 启用研究技能）、`askTrashConfirm(name)`（文件右键「删除」，经 `ResourceSidebar confirmTrash` 传入） |
-| 提示条 | `pushToast(severity, titleKey, detail?)`，由 `blocks/ToastStack` 渲染，detail 支持轻量 Markdown；停留 `toastDurationMs(detail)`（4.5–12s，按字数）。扩展通知（`toast.extensionNotification`）经 `formatExtensionNotice(message) → { source?, sourcePath?, body }`（`extension-notice.ts`）整理为「来自 文件名 · 要点 · 明细列表」 | 会话已移动、操作失败、插件通知 |
+| 提示条 | `pushToast(severity, titleKey, detail?)`，由 `blocks/ToastStack` 渲染，detail 支持轻量 Markdown；停留 `toastDurationMs(detail)`（4.5–12s，按字数）。普通 Toast `detail` 经 `localizeRuntimeMessage(raw, language)`（`i18n/localize-runtime-message.ts`）双向中英本地化；扩展通知（`toast.extensionNotification`）经 `formatExtensionNotice(message, language) → { titleKey, hintKey?, source?, sourcePath?, body }`（`extension-notice.ts`）整理为双语「来自 文件名 · 要点 · 明细列表」 | 会话已移动、操作失败、插件通知 |
 | 宿主授权窗（主进程） | `showHostPromptSheet(window, { kind, title, detail, approve, deny, hint }, signal?) → Promise<boolean>`（`main/ui-plugins/window-sheets.ts`；页面 `host-prompt-page.ts`、窗口 `host-prompt-window.ts`）：无 preload、关 JS、沙箱的独立小窗，EditorialModal 外观；决定只来自一次性 nonce 链接，关闭 / Esc / 取消 = 拒绝；与同窗口其它宿主对话框排队。正文写法：空行分段、「标签：」加粗、「- / •」成列表 | 插件任务授权、插件策略授权、远程计算确认（安全边界上的决定不放进页面） |
 | 弹层正文 | `<PopupText text />`（`popup-text.ts`：段落 / 加粗 / 行内代码 / 列表 / 代码块；不渲染链接与 HTML） | 确认弹窗正文、提示条说明、权限卡说明 |
 | 外观 | `popups.css`（范围 `:root[data-ui="v2"]`，系统无衬线字体，等宽只给命令与路径） | 提示条、权限卡、右键菜单，以及 ActionSurface 抽屉 / 设置窗壳体（居中弹窗样式在 `components/ui/editorial-modal.css`） |
@@ -101,7 +101,7 @@
   编辑 `ProviderEditor({ provider | null, onClose, onSaved(id) })`：弹窗卡片模板 `EditorialModal`（`leadingMark` = 厂商图标，`badgeText` 官方 / 自定义），
   表单纯逻辑 `provider-editor.ts`（`editorMode / initialForm / canSave / toCustomInput / apiOptions`）；官方 = `setProviderBaseUrl`（空端点回官方、空密钥不改）+ 移除密钥 `removeCredential`；
   自定义 = `addCustom / updateCustom`（ID 锁定）+ 删除 `removeCustom`（模型配置已由三轮 T806c `ProviderModelPicker` + `ModelInlinePanel` 替代旧 `ModelRowsEditor`）；危险操作先 `askConfirm`；保存后关弹窗并 `checkProvider`。
-  「添加提供商…」= 官方提供商或「自定义兼容端点…」，都进同一个编辑弹窗；订阅型未登录显示「登录」（`startProviderLogin`，`LoginDialog` 随页挂载）。
+  「添加提供商…」= 官方提供商或「自定义兼容端点…」，都进同一个编辑弹窗；订阅型未登录显示「登录」（`startProviderLogin`，`LoginDialog` 随页挂载；`LoginDialog` 统一复用 `EditorialModal.actions` 标准底部动作并默认聚焦主按钮，且 `error` / `statusLine` / `authUrl.instructions` / `prompt` / `infoLinks` 全部走 `localizeRuntimeMessage` 双语映射）。
 - 关于：`WordmarkLockup size="compact"` + 静态地平线小景；检查更新按钮用 `updateAction(state, appInfo, t)`（`update-action.ts`：检查 → 下载 vX / 去发布页 → 下载中 → 重启以安装，随 `useUpdateStore` 变化）。
 - 提示：每次改动用提示条模板 `pushToast("info", "settings.v2.saved", detail)`。
 

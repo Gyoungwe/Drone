@@ -1,6 +1,7 @@
 import type { ProviderInfo, ProviderTestResult } from "@drone/shared";
 import { ProviderVendorIcon } from "../../components/settings/providers/ProviderVendorIcon";
-import { type MessageKey, useT } from "../../i18n";
+import { type MessageKey, useI18nStore, useT } from "../../i18n";
+import { localizeRuntimeMessage } from "../../i18n/localize-runtime-message";
 import { useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
 import { startProviderLoginAndCheck } from "./ProviderAuthSection";
@@ -37,6 +38,7 @@ function modelLabel(provider: ProviderInfo, modelId: string | undefined): string
 
 /** 进行态 → 完成态：检测中「正在检测连通…」+ 流光；成功点亮绿点「连通正常 · X 已回复 · N ms」；失败给原因 */
 function CheckLine({ provider, test, t }: { provider: ProviderInfo; test: TestState; t: T }) {
+	const language = useI18nStore((s) => s.language);
 	const ms = useProviderChecks((s) => s.latency[provider.id]);
 	const phase = checkPhase(test);
 	if (phase === "idle") {
@@ -59,7 +61,11 @@ function CheckLine({ provider, test, t }: { provider: ProviderInfo; test: TestSt
 		return (
 			<div className="v2-prov-result is-fail" role="alert">
 				<span className="v2-prov-result-dot" aria-hidden="true" />
-				<span>{t("settings.v2.providers.failReason", { error: test.error ?? "" })}</span>
+				<span>
+					{t("settings.v2.providers.failReason", {
+						error: test.error ? localizeRuntimeMessage(test.error, language) : "",
+					})}
+				</span>
 			</div>
 		);
 	const model = modelLabel(provider, test.modelId);

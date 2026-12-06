@@ -6,7 +6,8 @@ import type {
 } from "@drone/shared";
 import { useEffect, useId, useRef, useState } from "react";
 import { Switch } from "../../components/ui/Switch";
-import { useT } from "../../i18n";
+import { useI18nStore, useT } from "../../i18n";
+import { localizeRuntimeMessage } from "../../i18n/localize-runtime-message";
 import { useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
 import { PopupText } from "../blocks/PopupText";
@@ -32,6 +33,7 @@ type T = ReturnType<typeof useT>;
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 function TestLine({ test, t }: { test: ModelTestState; t: T }) {
+	const language = useI18nStore((s) => s.language);
 	if (!test) return null;
 	const ok = test !== "testing" && test.ok;
 	const cls = test === "testing" ? "" : ok ? " is-ok" : " is-fail";
@@ -40,7 +42,9 @@ function TestLine({ test, t }: { test: ModelTestState; t: T }) {
 			? t("settings.v2.modelPicker.testing")
 			: ok
 				? t("settings.v2.modelPicker.testOk")
-				: t("settings.v2.modelPicker.testFail", { error: test.error ?? "" });
+				: t("settings.v2.modelPicker.testFail", {
+						error: test.error ? localizeRuntimeMessage(test.error, language) : "",
+					});
 	return (
 		<div className={`v2-pm-test${cls}`} role={test !== "testing" && !ok ? "alert" : "status"}>
 			<span className={`v2-pm-dot${test === "testing" ? " is-testing" : ""}`} aria-hidden="true" />
