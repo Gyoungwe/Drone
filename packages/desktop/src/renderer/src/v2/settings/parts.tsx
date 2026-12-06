@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import "../primitives/primitives.css";
 
 /**
  * V2 设置页的排版原语（视觉规范：去框化、1px 细线分隔、标题 18/600、行标题 13/500、说明 12 淡墨）。
@@ -59,20 +60,35 @@ export function Rows({ children }: { children: ReactNode }) {
 	return <div className="v2-set-rows">{children}</div>;
 }
 
+export interface SegmentedOption<V extends string | number = string> {
+	value: V;
+	label: string;
+	count?: number;
+}
+
 /** 胶囊分段选择（选中项墨底反白） */
 export function Segmented<V extends string | number>({
 	value,
 	options,
 	onChange,
 	label,
+	size = "md",
+	fullWidth = false,
+	className,
 }: {
 	value: V;
-	options: readonly { value: V; label: string }[];
+	options: readonly SegmentedOption<V>[];
 	onChange: (value: V) => void;
 	label: string;
+	size?: "sm" | "md";
+	fullWidth?: boolean;
+	className?: string;
 }) {
+	const classes = ["v2-set-seg", size === "sm" ? "is-sm" : "", fullWidth ? "is-full" : "", className ?? ""]
+		.filter(Boolean)
+		.join(" ");
 	return (
-		<fieldset className="v2-set-seg">
+		<fieldset className={classes}>
 			<legend className="sr-only">{label}</legend>
 			{options.map((opt) => (
 				<button
@@ -82,11 +98,17 @@ export function Segmented<V extends string | number>({
 					className={opt.value === value ? "is-on" : ""}
 					onClick={() => onChange(opt.value)}
 				>
-					{opt.label}
+					<span>{opt.label}</span>
+					{opt.count !== undefined && <span className="v2-set-seg-count">{opt.count}</span>}
 				</button>
 			))}
 		</fieldset>
 	);
+}
+
+export interface SelectOption {
+	value: string;
+	label: string;
 }
 
 export function Select({
@@ -95,21 +117,33 @@ export function Select({
 	onChange,
 	label,
 	disabled,
+	size = "md",
+	placeholder,
+	className,
 }: {
 	value: string;
-	options: readonly { value: string; label: string }[];
+	options: readonly SelectOption[];
 	onChange: (value: string) => void;
 	label: string;
 	disabled?: boolean;
+	size?: "sm" | "md";
+	placeholder?: string;
+	className?: string;
 }) {
+	const classes = ["v2-set-select", size === "sm" ? "is-sm" : "", className ?? ""].filter(Boolean).join(" ");
 	return (
 		<select
-			className="v2-set-select"
+			className={classes}
 			aria-label={label}
 			value={value}
 			disabled={disabled}
 			onChange={(e) => onChange(e.target.value)}
 		>
+			{placeholder !== undefined && (
+				<option value="" disabled>
+					{placeholder}
+				</option>
+			)}
 			{options.map((opt) => (
 				<option key={opt.value} value={opt.value}>
 					{opt.label}

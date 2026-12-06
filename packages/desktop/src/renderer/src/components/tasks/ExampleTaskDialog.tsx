@@ -20,8 +20,8 @@ import { isDraftSessionId, useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
 import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
 import { ensureActiveSession } from "../composer/use-composer-send";
-import { ActionSurface } from "../ui/ActionSurface";
 import { Button } from "../ui/Button";
+import { EditorialModal } from "../ui/EditorialModal";
 
 const INPUT_CLASS =
 	"w-full rounded-lg border border-border bg-canvas px-3 py-2 text-[13px] text-ink outline-none placeholder:text-ink-faint focus:border-border-strong";
@@ -152,153 +152,20 @@ export function ExampleTaskForm({
 	const launchDisabled = sending || readOnly || (needsNewSession && !hasCwd);
 
 	return (
-		<ActionSurface
-			ariaLabel={task.title[language]}
-			width="wide"
+		<EditorialModal
+			open
+			size="lg"
+			title={task.title[language]}
+			subtitle={task.goal[language]}
+			badgeText={`${t("examples.eyebrow")} · ${direction?.label[language] ?? ""}`}
 			testId="example-task-dialog"
-			onBackdropMouseDown={close}
-		>
-			<div className="flex min-h-0 flex-1 flex-col">
-				<header className="px-5 pt-4 pb-3">
-					<p className="text-[11px] font-medium text-ink-faint">
-						{t("examples.eyebrow")} · {direction?.label[language]}
-					</p>
-					<h3 id="example-task-title" className="mt-0.5 text-sm font-semibold text-ink">
-						{task.title[language]}
-					</h3>
-					<p className="mt-1 text-[12px] leading-relaxed text-ink-2">{task.goal[language]}</p>
-					<p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-faint">
-						<span>
-							{t("examples.stages")}：{stages.join(" → ")}
-						</span>
-						<span className="font-mono">/{exampleTaskCommand(task)}</span>
-					</p>
-				</header>
-
-				<div className="min-h-0 flex-1 scroll-fade overflow-y-auto border-t border-border px-5 py-3">
-					<section>
-						<h4 className="text-[12px] font-medium text-ink">{t("examples.inputs")}</h4>
-						<div className="mt-2 flex flex-col gap-2">
-							{task.inputs.map((input) => {
-								const invalid = showErrors && missing.includes(input.key);
-								const id = `example-input-${input.key}`;
-								return (
-									<div key={input.key} data-testid="example-task-input" data-invalid={invalid || undefined}>
-										<label htmlFor={id} className="mb-0.5 block text-xs text-ink-dim">
-											{input.label[language]}
-											{input.required ? (
-												<span className="ml-1 text-err" title={t("examples.required")}>
-													*
-												</span>
-											) : (
-												<span className="ml-1 text-ink-faint">· {t("examples.optional")}</span>
-											)}
-										</label>
-										{input.kind === "select" ? (
-											<select
-												id={id}
-												className={INPUT_CLASS}
-												value={values[input.key] ?? ""}
-												onChange={(event) => setValue(input.key, event.target.value)}
-											>
-												{input.options?.map((option) => (
-													<option key={option.value} value={option.value}>
-														{option.label[language]}
-													</option>
-												))}
-											</select>
-										) : (
-											<div className="flex items-center gap-2">
-												<input
-													id={id}
-													type="text"
-													className={`${INPUT_CLASS} ${invalid ? "border-err" : ""}`}
-													value={values[input.key] ?? ""}
-													placeholder={input.placeholder?.[language]}
-													spellCheck={false}
-													onChange={(event) => setValue(input.key, event.target.value)}
-												/>
-												{input.kind === "path" && input.pathKind !== "directory" && (
-													<Button size="sm" className="shrink-0" onClick={() => void pick(input, "file")}>
-														{t("examples.pickFile")}
-													</Button>
-												)}
-												{input.kind === "path" && input.pathKind !== "file" && (
-													<Button
-														size="sm"
-														className="shrink-0"
-														onClick={() => void pick(input, "directory")}
-													>
-														{t("examples.pickFolder")}
-													</Button>
-												)}
-											</div>
-										)}
-										{invalid && <p className="mt-0.5 text-xs text-err">{t("examples.missing")}</p>}
-									</div>
-								);
-							})}
-						</div>
-					</section>
-
-					<section className="mt-4">
-						<h4 className="text-[12px] font-medium text-ink">{t("examples.milestones")}</h4>
-						<ol className="mt-2 flex flex-col gap-1">
-							{milestones.map((milestone, index) => (
-								<li
-									key={milestone.title.en}
-									className="flex items-start gap-2 text-[12px] text-ink-2"
-									data-testid="example-task-milestone"
-								>
-									<span className="w-4 shrink-0 tabular-nums text-ink-faint">{index + 1}.</span>
-									<span className="min-w-0 flex-1">
-										{milestone.title[language]}
-										{milestone.acceptance.hint && (
-											<span className="ml-1 font-mono text-[11px] text-ink-faint">
-												→ {milestone.acceptance.hint}
-											</span>
-										)}
-									</span>
-									<span className="shrink-0 rounded-md bg-hover px-2 py-0.5 font-mono text-[11px] text-ink-dim">
-										{milestone.acceptance.kind}
-									</span>
-								</li>
-							))}
-						</ol>
-					</section>
-
-					<section className="mt-4">
-						<h4 className="text-[12px] font-medium text-ink">{t("examples.confirmations")}</h4>
-						<ul className="mt-2 flex flex-col gap-1 text-[12px] text-ink-2">
-							{task.authorizations.map((authorization) => (
-								<li key={authorization} className="flex items-start gap-2">
-									<span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-warn" />
-									<span>{t(`examples.auth.${authorization}`)}</span>
-								</li>
-							))}
-						</ul>
-					</section>
-
-					<section className="mt-4 text-[12px] text-ink-2">
-						<p>
-							<span className="text-ink-faint">{t("examples.artifacts")}：</span>
-							{task.artifacts.map((artifact) => artifact[language]).join(" · ")}
-						</p>
-						{task.contractNotes && (
-							<p className="mt-1">
-								<span className="text-ink-faint">{t("examples.boundary")}：</span>
-								{task.contractNotes[language]}
-							</p>
-						)}
-					</section>
-					<p className="mt-4 text-[11px] leading-relaxed text-ink-faint">{t("examples.disclaimer")}</p>
-				</div>
-
-				<footer className="flex items-center gap-2 border-t border-border px-5 py-3">
+			onClose={close}
+			footerHint={`/${exampleTaskCommand(task)}`}
+			footer={
+				<>
 					<Button size="sm" onClick={() => void copy()}>
 						{copied ? t("examples.copied") : t("examples.copy")}
 					</Button>
-					<span className="flex-1" />
 					<Button size="sm" onClick={close}>
 						{t("common.cancel")}
 					</Button>
@@ -315,8 +182,127 @@ export function ExampleTaskForm({
 					>
 						{launchLabel}
 					</Button>
-				</footer>
-			</div>
-		</ActionSurface>
+				</>
+			}
+		>
+			<p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-ink-faint">
+				<span>
+					{t("examples.stages")}：{stages.join(" → ")}
+				</span>
+				<span className="font-mono">/{exampleTaskCommand(task)}</span>
+			</p>
+			<section>
+				<h4 className="text-[12px] font-medium text-ink">{t("examples.inputs")}</h4>
+				<div className="mt-2 flex flex-col gap-2">
+					{task.inputs.map((input) => {
+						const invalid = showErrors && missing.includes(input.key);
+						const id = `example-input-${input.key}`;
+						return (
+							<div key={input.key} data-testid="example-task-input" data-invalid={invalid || undefined}>
+								<label htmlFor={id} className="mb-0.5 block text-xs text-ink-dim">
+									{input.label[language]}
+									{input.required ? (
+										<span className="ml-1 text-err" title={t("examples.required")}>
+											*
+										</span>
+									) : (
+										<span className="ml-1 text-ink-faint">· {t("examples.optional")}</span>
+									)}
+								</label>
+								{input.kind === "select" ? (
+									<select
+										id={id}
+										className={INPUT_CLASS}
+										value={values[input.key] ?? ""}
+										onChange={(event) => setValue(input.key, event.target.value)}
+									>
+										{input.options?.map((option) => (
+											<option key={option.value} value={option.value}>
+												{option.label[language]}
+											</option>
+										))}
+									</select>
+								) : (
+									<div className="flex items-center gap-2">
+										<input
+											id={id}
+											type="text"
+											className={`${INPUT_CLASS} ${invalid ? "border-err" : ""}`}
+											value={values[input.key] ?? ""}
+											placeholder={input.placeholder?.[language]}
+											spellCheck={false}
+											onChange={(event) => setValue(input.key, event.target.value)}
+										/>
+										{input.kind === "path" && input.pathKind !== "directory" && (
+											<Button size="sm" className="shrink-0" onClick={() => void pick(input, "file")}>
+												{t("examples.pickFile")}
+											</Button>
+										)}
+										{input.kind === "path" && input.pathKind !== "file" && (
+											<Button size="sm" className="shrink-0" onClick={() => void pick(input, "directory")}>
+												{t("examples.pickFolder")}
+											</Button>
+										)}
+									</div>
+								)}
+								{invalid && <p className="mt-0.5 text-xs text-err">{t("examples.missing")}</p>}
+							</div>
+						);
+					})}
+				</div>
+			</section>
+
+			<section className="mt-4">
+				<h4 className="text-[12px] font-medium text-ink">{t("examples.milestones")}</h4>
+				<ol className="mt-2 flex flex-col gap-1">
+					{milestones.map((milestone, index) => (
+						<li
+							key={milestone.title.en}
+							className="flex items-start gap-2 text-[12px] text-ink-2"
+							data-testid="example-task-milestone"
+						>
+							<span className="w-4 shrink-0 tabular-nums text-ink-faint">{index + 1}.</span>
+							<span className="min-w-0 flex-1">
+								{milestone.title[language]}
+								{milestone.acceptance.hint && (
+									<span className="ml-1 font-mono text-[11px] text-ink-faint">
+										→ {milestone.acceptance.hint}
+									</span>
+								)}
+							</span>
+							<span className="shrink-0 rounded-md bg-hover px-2 py-0.5 font-mono text-[11px] text-ink-dim">
+								{milestone.acceptance.kind}
+							</span>
+						</li>
+					))}
+				</ol>
+			</section>
+
+			<section className="mt-4">
+				<h4 className="text-[12px] font-medium text-ink">{t("examples.confirmations")}</h4>
+				<ul className="mt-2 flex flex-col gap-1 text-[12px] text-ink-2">
+					{task.authorizations.map((authorization) => (
+						<li key={authorization} className="flex items-start gap-2">
+							<span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-warn" />
+							<span>{t(`examples.auth.${authorization}`)}</span>
+						</li>
+					))}
+				</ul>
+			</section>
+
+			<section className="mt-4 text-[12px] text-ink-2">
+				<p>
+					<span className="text-ink-faint">{t("examples.artifacts")}：</span>
+					{task.artifacts.map((artifact) => artifact[language]).join(" · ")}
+				</p>
+				{task.contractNotes && (
+					<p className="mt-1">
+						<span className="text-ink-faint">{t("examples.boundary")}：</span>
+						{task.contractNotes[language]}
+					</p>
+				)}
+			</section>
+			<p className="mt-4 text-[11px] leading-relaxed text-ink-faint">{t("examples.disclaimer")}</p>
+		</EditorialModal>
 	);
 }

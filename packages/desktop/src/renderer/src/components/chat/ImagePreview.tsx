@@ -1,18 +1,15 @@
 import type { ImageInput } from "@drone/shared";
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { useT } from "../../i18n";
+import { EditorialSheet } from "../ui/EditorialSheet";
 
 export function imageSrc(image: ImageInput): string {
 	return `data:${image.mimeType};base64,${image.data}`;
 }
 
 /**
- * 全屏图片预览遮罩：点击任意处关闭（用户消息图片与 show_image 图片消息共用）。
- * 多图支持 ←/→ 切换、Esc 关闭，右上角显示 n / total。
- * Portal 到 body：预览若挂在滚动容器（relative z-10，自成 stacking context）内，
- * fixed z-50 逃不出该 context，「回到底部」按钮（同级 z-10、DOM 靠后）会盖住预览图；
- * body 层 z-50 位于根 stacking context，遮罩永远全局顶层。
+ * 全屏图片预览遮罩：基于 EditorialSheet 原生 <dialog closedby="any"> + Top Layer，
+ * 彻底消除堆叠上下文压盖问题；多图支持 ←/→ 切换、Esc / 点击遮罩关闭。
  */
 export function ImagePreviewOverlay({
 	image,
@@ -29,18 +26,14 @@ export function ImagePreviewOverlay({
 	const t = useT();
 	const list = images ?? (image ? [image] : []);
 	const count = list.length;
-	const [index, setIndex] = useState(() => Math.min(initialIndex, count - 1));
-	// onClose 多为内联箭头（每次渲染新引用）：存 ref，keydown 监听不随父组件重渲染重挂
+	const [index, setIndex] = useState(() => Math.min(initialIndex, Math.max(0, count - 1)));
 	const onCloseRef = useRef(onClose);
 	onCloseRef.current = onClose;
 
 	useEffect(() => {
+		if (count <= 1) return;
 		const onKeyDown = (e: KeyboardEvent) => {
-			// 焦点可能仍在 Composer 输入框：拦下默认行为，避免 ←/→ 同时移动输入光标
-			if (e.key === "Escape") {
-				e.preventDefault();
-				onCloseRef.current();
-			} else if (e.key === "ArrowLeft") {
+			if (e.key === "ArrowLeft") {
 				e.preventDefault();
 				setIndex((i) => Math.max(0, i - 1));
 			} else if (e.key === "ArrowRight") {
@@ -56,23 +49,30 @@ export function ImagePreviewOverlay({
 	const current = list[index];
 	if (!current) return null;
 
-	return createPortal(
-		<button
-			type="button"
-			className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-8"
-			onClick={onClose}
+	return (
+		<EditorialSheet
+			open
+			ariaLabel={t("message.image")}
+			className="em-lightbox"
+			onClose={() => onCloseRef.current()}
 		>
-			<img
-				src={imageSrc(current)}
-				alt={t("message.image")}
-				className="max-h-full max-w-full rounded-lg object-contain"
-			/>
-			{count > 1 && (
-				<span className="absolute top-4 right-5 rounded-full bg-black/50 px-3 py-1 text-xs text-white/80 select-none">
-					{index + 1} / {count}
-				</span>
-			)}
-		</button>,
-		document.body,
+			<button
+				type="button"
+				className="em-lightbox-stage"
+				aria-label={t("workbench.modal.close")}
+				onClick={onClose}
+			>
+				<img
+					src={imageSrc(current)}
+					alt={t("message.image")}
+					className="max-h-[calc(100dvh-4rem)] max-w-[calc(100vw-4rem)] rounded-lg object-contain"
+				/>
+				{count > 1 && (
+					<span className="absolute top-4 right-5 rounded-full bg-black/50 px-3 py-1 text-xs text-white/80 select-none tabular-nums">
+						{index + 1} / {count}
+					</span>
+				)}
+			</button>
+		</EditorialSheet>
 	);
 }

@@ -1,11 +1,11 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
-import { CloseIcon } from "../../components/icons";
-import { Button } from "../../components/ui/Button";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useT } from "../../i18n";
 import { isSplashActive, subscribeSplashActive } from "../../splash";
 import { useSettingsStore } from "../../stores/settings";
+import { V2Button } from "../primitives";
 import { KnowledgeStep, ProvidersStep, WorkspaceEnvStep } from "./OnboardingSteps";
-import { useOnboardingActions, useOnboardingDialogSync, useOnboardingLoader } from "./onboarding-hooks";
+import { useOnboardingActions, useOnboardingLoader } from "./onboarding-hooks";
 import {
 	type OnboardingStep,
 	type ProviderProbeState,
@@ -20,42 +20,13 @@ function stepTitleKey(step: OnboardingStep) {
 	return "firstRun.wizard.step3.title" as const;
 }
 
-function OnboardingHeader({
-	step,
-	titleId,
-	onClose,
-}: {
-	step: OnboardingStep;
-	titleId: string;
-	onClose: () => void;
-}) {
-	const t = useT();
+function OnboardingStepsBar({ step }: { step: OnboardingStep }) {
 	return (
-		<>
-			<header className="v2-ob-head">
-				<div className="v2-ob-head-meta">
-					<span className="v2-ob-step-badge">
-						{t("firstRun.wizard.stepProgress", { current: step, total: 3 })}
-					</span>
-					<h1 id={titleId} className="v2-ob-title">
-						{t("firstRun.wizard.title")} · {t(stepTitleKey(step))}
-					</h1>
-				</div>
-				<button
-					type="button"
-					className="v2-ob-close"
-					aria-label={t("workbench.modal.close")}
-					onClick={onClose}
-				>
-					<CloseIcon />
-				</button>
-			</header>
-			<div className="v2-ob-steps" aria-hidden="true">
-				{([1, 2, 3] as const).map((idx) => (
-					<span key={idx} className={`v2-ob-step-bar${idx <= step ? " is-active" : ""}`} />
-				))}
-			</div>
-		</>
+		<div className="v2-ob-steps" aria-hidden="true">
+			{([1, 2, 3] as const).map((idx) => (
+				<span key={idx} className={`v2-ob-step-bar${idx <= step ? " is-active" : ""}`} />
+			))}
+		</div>
 	);
 }
 
@@ -76,27 +47,25 @@ function OnboardingFooter({
 }) {
 	const t = useT();
 	return (
-		<footer className="v2-ob-foot">
-			<Button size="sm" variant="ghost" onClick={onSkip}>
+		<>
+			<V2Button size="sm" variant="ghost" onClick={onSkip}>
 				{t("firstRun.wizard.skip")}
-			</Button>
-			<div className="v2-ob-foot-actions">
-				{step > 1 && (
-					<Button size="sm" variant="secondary" onClick={onPrev}>
-						{t("firstRun.wizard.prev")}
-					</Button>
-				)}
-				{step < 3 ? (
-					<Button size="sm" variant="primary" onClick={onNext}>
-						{t("firstRun.wizard.next")}
-					</Button>
-				) : (
-					<Button size="sm" variant="primary" disabled={saving} onClick={onFinish}>
-						{saving ? t("firstRun.wizard.saving") : t("firstRun.wizard.finish")}
-					</Button>
-				)}
-			</div>
-		</footer>
+			</V2Button>
+			{step > 1 && (
+				<V2Button size="sm" variant="secondary" onClick={onPrev}>
+					{t("firstRun.wizard.prev")}
+				</V2Button>
+			)}
+			{step < 3 ? (
+				<V2Button size="sm" variant="primary" onClick={onNext}>
+					{t("firstRun.wizard.next")}
+				</V2Button>
+			) : (
+				<V2Button size="sm" variant="primary" disabled={saving} onClick={onFinish}>
+					{saving ? t("firstRun.wizard.saving") : t("firstRun.wizard.finish")}
+				</V2Button>
+			)}
+		</>
 	);
 }
 
@@ -174,8 +143,7 @@ function OnboardingBody({
 }
 
 export function OnboardingModal() {
-	const titleId = useId();
-	const dialogRef = useRef<HTMLDialogElement>(null);
+	const t = useT();
 	const open = useOnboardingStore((s) => s.open);
 	const openModal = useOnboardingStore((s) => s.openModal);
 	const closeModal = useOnboardingStore((s) => s.closeModal);
@@ -202,21 +170,27 @@ export function OnboardingModal() {
 		setStep(1);
 	}, [open]);
 
-	useOnboardingDialogSync(open, dialogRef);
-
 	return (
-		<dialog
-			ref={dialogRef}
-			tabIndex={-1}
+		<EditorialModal
+			open={open}
+			size="lg"
 			className="v2-onboarding"
-			closedby="any"
-			aria-labelledby={titleId}
-			data-testid="v2-onboarding-dialog"
-			onClose={() => {
-				if (useOnboardingStore.getState().open) closeModal();
-			}}
+			testId="v2-onboarding-dialog"
+			title={`${t("firstRun.wizard.title")} · ${t(stepTitleKey(step))}`}
+			badgeText={t("firstRun.wizard.stepProgress", { current: step, total: 3 })}
+			onClose={closeModal}
+			footer={
+				<OnboardingFooter
+					step={step}
+					saving={saving}
+					onSkip={completeOnboarding}
+					onPrev={() => setStep((s) => (s === 3 ? 2 : 1))}
+					onNext={() => setStep((s) => (s === 1 ? 2 : 3))}
+					onFinish={() => void handleFinish()}
+				/>
+			}
 		>
-			<OnboardingHeader step={step} titleId={titleId} onClose={closeModal} />
+			<OnboardingStepsBar step={step} />
 			<OnboardingBody
 				step={step}
 				state={state}
@@ -229,14 +203,6 @@ export function OnboardingModal() {
 				onPickWorkspace={pickWorkspace}
 				onPickVault={pickVault}
 			/>
-			<OnboardingFooter
-				step={step}
-				saving={saving}
-				onSkip={completeOnboarding}
-				onPrev={() => setStep((s) => (s === 3 ? 2 : 1))}
-				onNext={() => setStep((s) => (s === 1 ? 2 : 3))}
-				onFinish={() => void handleFinish()}
-			/>
-		</dialog>
+		</EditorialModal>
 	);
 }

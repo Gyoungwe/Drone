@@ -3,31 +3,11 @@
  * 去框化：行与行之间 1px 细线、分组用小号淡墨标签；选中态墨色描边；流光只在检测 / 检查更新时出现。
  */
 
-.v2-set-scrim {
-	position: fixed;
-	inset: 0;
-	z-index: var(--z-dialog);
-	display: grid;
-	place-items: center;
-	padding: 8px;
-	background: transparent;
-	animation: v2-set-fade 140ms ease-out;
-}
-
-.v2-set-sheet {
+dialog.em-sheet.v2-set-sheet {
 	position: relative;
-	outline: none;
-	display: flex;
-	width: min(920px, 100%);
-	height: min(720px, calc(100vh - 80px));
-	overflow: hidden;
-	border: 1px solid var(--color-border);
+	width: min(920px, calc(100vw - 16px));
+	height: min(720px, calc(100dvh - 80px));
 	border-radius: 14px;
-	background: var(--color-surface);
-	color: var(--color-ink);
-	box-shadow: var(--shadow-dialog);
-	font-family: var(--v2-font-ui, system-ui), sans-serif;
-	animation: v2-set-in 200ms var(--ease-editorial);
 }
 
 /* ---------- 左侧分类栏 ---------- */
@@ -862,8 +842,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.v2-set-scrim,
-	.v2-set-sheet,
 	.v2-set-stream > span,
 	.v2-prov-chip,
 	.v2-prov-chip .v2-set-chip-dot,

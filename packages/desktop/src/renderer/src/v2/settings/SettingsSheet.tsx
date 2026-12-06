@@ -1,8 +1,9 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { CloseIcon } from "../../components/icons";
-import { useDialogLayer } from "../../components/ui/dialog-stack";
+import { EditorialSheet } from "../../components/ui/EditorialSheet";
 import { useT } from "../../i18n";
 import { useSettingsStore } from "../../stores/settings";
+import { V2Button } from "../primitives";
 import { ResizableRail } from "../shell/ResizableRail";
 import { AboutTab } from "./AboutTab";
 import { AppearanceTab } from "./AppearanceTab";
@@ -121,49 +122,42 @@ function Sheet({ version }: { version: string }) {
 		useSettingsStore.getState().setOpen(false);
 	};
 	const [{ tab, moved }, setView] = useState(() => resolveSettingsTab(category));
-	const sheetRef = useRef<HTMLDivElement>(null);
-	useDialogLayer(close);
 	useEffect(() => {
 		if (jevPendingSeq > 0) setView({ tab: "providers" });
 	}, [jevPendingSeq]);
-	// 焦点落在整张设置窗上（不让关闭钮一打开就亮焦点框）；Esc 由 dialog-stack 统一处理
-	useEffect(() => sheetRef.current?.focus(), []);
 	const Panel = PANELS[tab];
 	return (
-		<div className="v2-set-scrim" data-testid="v2-settings" onPointerDown={close}>
-			<div
-				ref={sheetRef}
-				tabIndex={-1}
-				className="v2-set-sheet"
-				role="dialog"
-				aria-modal="true"
-				aria-labelledby="v2-settings-title"
-				onPointerDown={(e) => e.stopPropagation()}
+		<EditorialSheet
+			open
+			onClose={close}
+			ariaLabelledBy="v2-settings-title"
+			className="v2-set-sheet"
+			testId="v2-settings"
+		>
+			<Rail tab={tab} onTab={(next) => setView({ tab: next })} version={version} />
+			<V2Button
+				variant="secondary"
+				size="sm"
+				className="v2-set-close"
+				aria-label={t("common.close")}
+				data-testid="v2-settings-close"
+				onClick={close}
 			>
-				<Rail tab={tab} onTab={(next) => setView({ tab: next })} version={version} />
-				<button
-					type="button"
-					className="v2-set-close"
-					aria-label={t("common.close")}
-					data-testid="v2-settings-close"
-					onClick={close}
-				>
-					<CloseIcon size={13} />
-					<span>{t("common.close")}</span>
-					<kbd className="v2-set-close-kbd">ESC</kbd>
-				</button>
-				<main className="v2-set-main">
-					<div className="v2-set-body">
-						{moved && (
-							<p className="v2-set-moved" role="status">
-								{t("settings.v2.moved", { name: movedName(moved, t) })}
-							</p>
-						)}
-						<Panel />
-					</div>
-				</main>
-			</div>
-		</div>
+				<CloseIcon size={13} />
+				<span>{t("common.close")}</span>
+				<kbd className="v2-set-close-kbd">ESC</kbd>
+			</V2Button>
+			<main className="v2-set-main">
+				<div className="v2-set-body">
+					{moved && (
+						<p className="v2-set-moved" role="status">
+							{t("settings.v2.moved", { name: movedName(moved, t) })}
+						</p>
+					)}
+					<Panel />
+				</div>
+			</main>
+		</EditorialSheet>
 	);
 }
 
