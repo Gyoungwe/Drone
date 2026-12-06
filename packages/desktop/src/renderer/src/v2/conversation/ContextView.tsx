@@ -14,28 +14,18 @@ import { isDraftSessionId, useSessionsStore } from "../../stores/sessions";
 import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
 import {
-	type ContextBucketId,
 	estimateCjkWeightedTokens,
 	formatTokens,
 	hasCjkText,
 	segmentLabel,
 	showsKindChip,
-	summarizeContextBuckets,
 	summarizeSessionBudget,
 } from "./context-model";
+import { MemoryContextModule } from "./MemoryContextModule";
 import "./context-view.css";
 import "./phase4-workbench.css";
 
 type T = ReturnType<typeof useT>;
-
-const BUCKET_LABEL_KEYS: Record<ContextBucketId, Parameters<T>[0]> = {
-	system: "message.v2.phase4.context.bucketSystem",
-	tools: "message.v2.phase4.context.bucketTools",
-	skills: "message.v2.phase4.context.bucketSkills",
-	mcp: "message.v2.phase4.context.bucketMcp",
-	memory: "message.v2.phase4.context.bucketMemory",
-	history: "message.v2.phase4.context.bucketHistory",
-};
 
 /** 一段原文：展开时才向宿主取（已脱敏）；含 CJK 中文时附带加权 token 修正估算。 */
 function SegmentText({ sessionId, segmentId }: { sessionId: string; segmentId: string }) {
@@ -77,7 +67,7 @@ function SegmentText({ sessionId, segmentId }: { sessionId: string; segmentId: s
 	);
 }
 
-function SegmentRow({ sessionId, segment }: { sessionId: string; segment: ContextSegmentInfo }) {
+export function SegmentRow({ sessionId, segment }: { sessionId: string; segment: ContextSegmentInfo }) {
 	const t = useT();
 	const [open, setOpen] = useState(false);
 	const openFile = () =>
@@ -151,28 +141,10 @@ function CategoryRow({ sessionId, category, t }: { sessionId: string; category: 
 	);
 }
 
-/** 六大核心占比速览（系统契约 / 常驻工具 / 激活技能 / MCP / 长期记忆 / 对话历史）。 */
-function ContextBucketsSummary({ breakdown, t }: { breakdown: ContextBreakdown; t: T }) {
-	const buckets = useMemo(() => summarizeContextBuckets(breakdown), [breakdown]);
-	return (
-		<section
-			className="v2-ctx-buckets"
-			data-testid="v2-ctx-buckets"
-			aria-label={t("message.v2.phase4.context.bucketsLabel")}
-		>
-			{buckets.map((bucket) => (
-				<div key={bucket.id} className="v2-ctx-bucket-item" data-bucket={bucket.id}>
-					<span>{t(BUCKET_LABEL_KEYS[bucket.id])}</span>
-					<span className="v2-ctx-num">{bucket.percent.toFixed(1)}%</span>
-				</div>
-			))}
-		</section>
-	);
-}
-
-/** 课题累计花费进度与护栏状态行（<$15 正常 / ≥$15 提醒 / ≥$50 暂停保护）。 */
+/** 课题累计花费进度与护栏状态行（仅在产生 API 计费 totalCost > 0 时按需显示）。 */
 function BudgetGuardrailRow({ messages, t }: { messages: readonly UIMessage[]; t: T }) {
 	const budget = useMemo(() => summarizeSessionBudget(messages), [messages]);
+	if (budget.totalCost <= 0) return null;
 	const statusLabel =
 		budget.level === "paused"
 			? t("message.v2.phase4.context.budgetPaused")
@@ -259,22 +231,25 @@ function ContextMeter({ breakdown, sessionId, t }: { breakdown: ContextBreakdown
 	);
 }
 
-/** 右侧栏「上下文」页：总量条 + 六项占比 + 课题预算护栏 + 完整分项列表（支持按需展开原文）。 */
+/** 右侧栏「上下文」页：总量条 + 独立记忆模块 + 按需预算护栏 + 唯一无重复的分项列表。 */
 export function ContextView() {
 	const t = useT();
 	const sessionId = useSessionsStore((s) => s.activeSessionId);
+	const cwd = useSessionsStore((s) => s.cwd);
 	const breakdown = useContextBreakdown(sessionId);
 	const messages = useTranscriptStore((s) => selectTranscript(s, sessionId).messages);
 	if (!sessionId || isDraftSessionId(sessionId))
 		return <p className="v2-sync-empty">{t("message.v2.panel.ctx.empty")}</p>;
 	if (!breakdown) return <p className="v2-sync-empty">{t("message.v2.panel.ctx.loading")}</p>;
+	const memoryCategory = breakdown.categories.find((c) => c.id === "memory");
+	const otherCategories = breakdown.categories.filter((c) => c.id !== "memory");
 	return (
 		<div className="v2-ctx" data-testid="v2-ctx">
 			<ContextMeter breakdown={breakdown} sessionId={sessionId} t={t} />
-			<ContextBucketsSummary breakdown={breakdown} t={t} />
+			<MemoryContextModule sessionId={sessionId} cwd={cwd} category={memoryCategory} />
 			<BudgetGuardrailRow messages={messages} t={t} />
 			<ul className="v2-ctx-list" data-testid="v2-ctx-list">
-				{breakdown.categories.map((category) => (
+				{otherCategories.map((category) => (
 					<CategoryRow key={category.id} sessionId={sessionId} category={category} t={t} />
 				))}
 			</ul>

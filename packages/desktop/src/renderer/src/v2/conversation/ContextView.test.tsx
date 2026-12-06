@@ -1,17 +1,78 @@
 // @vitest-environment jsdom
 
-import type { SessionEventEnvelope } from "@drone/shared";
+import type { MemoryEntries, SessionEventEnvelope, UIMessage } from "@drone/shared";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONTEXT_REFRESH_EVENTS } from "../../hooks/use-context-usage";
 import { translate, useI18nStore } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
+import { useTranscriptStore } from "../../stores/transcript";
+import { useUiStore } from "../../stores/ui";
 import { ContextView } from "./ContextView";
 import { formatTokens, segmentLabel } from "./context-model";
 import { contextBreakdownFixture } from "./fixtures/context-breakdown";
 
 vi.stubGlobal("React", React);
+
+const sampleMemoryEntries = (): MemoryEntries => ({
+	projectAvailable: true,
+	global: [
+		{
+			ref: { layer: "global", kind: "file", file: "pref.md" },
+			layer: "global",
+			kind: "file",
+			title: "图表配色偏好：Nature 淡雅色板",
+			description: "",
+			body: "优先使用 Nature 色板",
+			type: "user",
+			author: "user",
+			authorKind: "user",
+			claim: "fact",
+			legacy: false,
+			reviewAs: "fact",
+			externallyModified: false,
+			userEdited: true,
+			updatedAt: 200,
+		},
+	],
+	project: [
+		{
+			ref: { layer: "project", kind: "file", file: "deseq2.md" },
+			layer: "project",
+			kind: "file",
+			title: "差异表达统一使用 DESeq2（padj < 0.05）",
+			description: "",
+			body: "padj < 0.05",
+			type: "project",
+			author: "user",
+			authorKind: "user",
+			claim: "fact",
+			legacy: false,
+			reviewAs: "fact",
+			externallyModified: false,
+			userEdited: false,
+			updatedAt: 300,
+		},
+	],
+});
+
+const makeCostMessage = (id: string, cost: number): UIMessage => ({
+	kind: "assistant",
+	id,
+	text: "done",
+	thinking: "",
+	timestamp: 1,
+	tools: [],
+	usage: {
+		id: `u-${id}`,
+		input: 100,
+		output: 50,
+		cacheRead: 0,
+		cacheWrite: 0,
+		cost,
+	},
+});
 
 function fakePi() {
 	const listeners: Array<(envelope: SessionEventEnvelope) => void> = [];
@@ -27,6 +88,7 @@ function fakePi() {
 				? { text: "", images: [], withheld: true, truncated: false }
 				: { text: "api_key=[redacted] 用中文回答。", images: [], withheld: false, truncated: false },
 		),
+		memoryEntries: vi.fn(async () => sampleMemoryEntries()),
 		compact: vi.fn(async () => undefined),
 	};
 }
@@ -41,7 +103,9 @@ function stubPi() {
 	const ref = { pi: fakePi() };
 	beforeEach(() => {
 		useI18nStore.setState({ language: "zh" });
-		useSessionsStore.setState({ activeSessionId: "s1" });
+		useSessionsStore.setState({ activeSessionId: "s1", cwd: "/work/proj" });
+		useTranscriptStore.getState().loadHistory("s1", []);
+		useUiStore.setState({ view: "chat" });
 		ref.pi = fakePi();
 		vi.stubGlobal("pi", ref.pi);
 	});
@@ -53,13 +117,21 @@ function stubPi() {
 	return ref;
 }
 
-describe("V2 context page (T734)", () => {
+describe("V2 context page (T734 / T828)", () => {
 	const stub = stubPi();
-	it("shows the total meter and renders memory inline with other categories using its distinct accent tone", async () => {
+	it("removes redundant buckets grid, extracts standalone memory module, and omits memory from category list", async () => {
 		const { container } = render(<ContextView />);
 		expect(await screen.findByText("已用 38.4k / 200k")).toBeTruthy();
 		expect(screen.getByText("分项为估算，已按真实用量校准")).toBeTruthy();
-		expect(screen.queryByTestId("v2-ctx-memory")).toBeNull();
+		expect(screen.queryByTestId("v2-ctx-buckets")).toBeNull();
+		expect(screen.queryByTestId("v2-budget-guardrail")).toBeNull();
+
+		const memCard = screen.getByTestId("v2-ctx-memory-module");
+		expect(memCard.textContent).toContain("记忆模块");
+		expect(memCard.textContent).toContain("540");
+		expect(memCard.textContent).toContain("0.3%");
+		expect(await screen.findByText("全局 1 条 · 项目 1 条")).toBeTruthy();
+
 		const list = screen.getByTestId("v2-ctx-list");
 		const rows = within(list)
 			.getAllByRole("listitem")
@@ -67,7 +139,6 @@ describe("V2 context page (T734)", () => {
 		expect(rows).toEqual([
 			"system",
 			"instructions",
-			"memory",
 			"skills",
 			"builtinTools",
 			"extensionTools",
@@ -78,10 +149,29 @@ describe("V2 context page (T734)", () => {
 			"reserve",
 			"free",
 		]);
-		const memoryRow = list.querySelector<HTMLLIElement>('li[data-category="memory"]');
-		expect(memoryRow?.querySelector(".v2-ctx-swatch.tone-memory")).toBeTruthy();
 		expect(container.querySelector(".v2-ctx-bar > span.tone-memory")).toBeTruthy();
 		expect(screen.getByText("工具调用与输出")).toBeTruthy();
+
+		fireEvent.click(within(memCard).getByRole("button", { name: "打开知识与记忆管理页" }));
+		expect(useUiStore.getState().view).toBe("knowledge");
+	});
+
+	it("shows budget guardrail only when totalCost > 0 across normal, warn, and paused levels", async () => {
+		useTranscriptStore.getState().loadHistory("s1", [makeCostMessage("m1", 5)]);
+		const { rerender } = render(<ContextView />);
+		expect((await screen.findByTestId("v2-budget-guardrail")).dataset.level).toBe("normal");
+
+		act(() => {
+			useTranscriptStore.getState().loadHistory("s1", [makeCostMessage("m1", 18)]);
+		});
+		rerender(<ContextView />);
+		expect(screen.getByTestId("v2-budget-guardrail").dataset.level).toBe("warn");
+
+		act(() => {
+			useTranscriptStore.getState().loadHistory("s1", [makeCostMessage("m1", 52)]);
+		});
+		rerender(<ContextView />);
+		expect(screen.getByTestId("v2-budget-guardrail").dataset.level).toBe("paused");
 	});
 
 	it("refreshes only on the seven context events", async () => {
@@ -114,7 +204,7 @@ describe("V2 context page (T734)", () => {
 	});
 });
 
-describe("V2 context page: segment text on demand (T734)", () => {
+describe("V2 context page: segment text & memory module disclosure (T734 / T828)", () => {
 	const stub = stubPi();
 	it("fetches a segment's text only when it is expanded", async () => {
 		render(<ContextView />);
@@ -125,28 +215,36 @@ describe("V2 context page: segment text on demand (T734)", () => {
 		expect(stub.pi.getContextSegment).toHaveBeenCalledWith("s1", "sys:project_context//work/proj/AGENTS.md");
 	});
 
-	it("shows a note instead of memory text when the host withholds it", async () => {
+	it("shows a note instead of memory text when the host withholds it inside the standalone memory module", async () => {
 		render(<ContextView />);
-		const memoryRow = (await screen.findByText("记忆注入")).closest("li") as HTMLElement;
-		const memory = within(memoryRow);
-		fireEvent.click(memory.getByRole("button", { name: /记忆注入/ }));
-		fireEvent.click(memory.getAllByRole("button", { name: /记忆/ })[1] as HTMLElement);
+		const memCard = await screen.findByTestId("v2-ctx-memory-module");
+		const memory = within(memCard);
+		fireEvent.click(memory.getByRole("button", { name: "展开记忆模块" }));
+		const segBtns = within(screen.getByTestId("v2-ctx-memory-body")).getAllByRole("button");
+		fireEvent.click(segBtns[0] as HTMLElement);
 		expect(await memory.findByText("项目未受信任，记忆原文不显示")).toBeTruthy();
 	});
 
-	it("omits the memory row when breakdown has no memory category", async () => {
+	it("shows disk memory preview when no segments were injected, and empty hint when both are empty", async () => {
 		const base = contextBreakdownFixture();
 		stub.pi.getContextBreakdown.mockResolvedValue({
 			...base,
 			categories: base.categories.filter((c) => c.id !== "memory"),
 		});
+		const { unmount } = render(<ContextView />);
+		const memCard = await screen.findByTestId("v2-ctx-memory-module");
+		expect(await screen.findByText("全局 1 条 · 项目 1 条")).toBeTruthy();
+		fireEvent.click(within(memCard).getByRole("button", { name: "展开记忆模块" }));
+		expect(screen.getByTestId("v2-ctx-memory-preview").textContent).toContain(
+			"差异表达统一使用 DESeq2（padj < 0.05）",
+		);
+		unmount();
+
+		stub.pi.memoryEntries.mockResolvedValue({ projectAvailable: true, project: [], global: [] });
 		render(<ContextView />);
-		expect(await screen.findByText("系统提示词")).toBeTruthy();
-		expect(screen.queryByTestId("v2-ctx-memory")).toBeNull();
-		const rows = within(screen.getByTestId("v2-ctx-list"))
-			.getAllByRole("listitem")
-			.map((li) => li.dataset.category);
-		expect(rows).not.toContain("memory");
+		const emptyCard = await screen.findByTestId("v2-ctx-memory-module");
+		fireEvent.click(within(emptyCard).getByRole("button", { name: "展开记忆模块" }));
+		expect(await within(emptyCard).findByText(/尚未写入长期记忆/)).toBeTruthy();
 	});
 
 	it("shows when a large original segment was truncated", async () => {

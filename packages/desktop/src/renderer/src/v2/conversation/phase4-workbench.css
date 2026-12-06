@@ -252,21 +252,35 @@
 	color: var(--color-ink-dim);
 }
 
-/* 3. 上下文六项占比与课题预算护栏条 */
-.v2-ctx-buckets {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: 4px 10px;
-	padding: 0 var(--space-2) var(--space-2);
-	border-bottom: 1px solid var(--color-border);
-	font-size: 11px;
-}
-.v2-ctx-bucket-item {
-	display: flex;
+/* 3. 课题预算护栏条与轮末统计切换按钮 */
+.v2-turn-foot-meta-toggle {
+	display: inline-flex;
 	align-items: center;
-	justify-content: space-between;
-	gap: 6px;
-	color: var(--color-ink-dim);
+	padding: 3px 7px;
+	border: 1px solid transparent;
+	border-radius: var(--radius-sm, 6px);
+	background: transparent;
+	font-size: 11.5px;
+	line-height: 1.2;
+	color: var(--color-ink-faint);
+	cursor: pointer;
+	transition:
+		background-color 140ms ease,
+		border-color 140ms ease,
+		color 140ms ease;
+}
+.v2-turn-foot-meta-toggle:hover {
+	border-color: var(--color-border);
+	background: var(--color-hover);
+	color: var(--color-ink-2);
+}
+.v2-turn-foot-meta-toggle:focus-visible {
+	outline: 2px solid var(--color-accent);
+	outline-offset: 1px;
+}
+.v2-turn-foot-meta-toggle:active {
+	background: var(--color-surface);
+	color: var(--color-ink);
 }
 .v2-budget-bar {
 	display: flex;

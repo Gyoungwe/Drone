@@ -55,4 +55,16 @@ export const zhContextView = {
 		project_context: "说明文件引言",
 		skills: "技能清单引言",
 	},
+	memoryModule: {
+		title: "记忆模块",
+		counts: "全局 {global} 条 · 项目 {project} 条",
+		manage: "管理记忆 ↗",
+		manageAria: "打开知识与记忆管理页",
+		diskPreviewHeading: "已生效长期记忆（本轮尚未注入段）",
+		layerGlobal: "全局",
+		layerProject: "项目",
+		empty: "尚未写入长期记忆，对话中重要的偏好与结论会自动沉淀或点击右上角管理",
+		expand: "展开记忆模块",
+		collapse: "收起记忆模块",
+	},
 };

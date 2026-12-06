@@ -14,6 +14,7 @@ const clipboardWrite = vi.fn(async () => undefined);
 const fileAction = vi.fn(async () => undefined);
 
 beforeEach(() => {
+	localStorage.clear();
 	useI18nStore.setState({ language: "zh" });
 	useSessionsStore.setState({ activeSessionId: "s1", cwd: "/work/hcc" });
 	clipboardWrite.mockClear();
@@ -27,6 +28,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	localStorage.clear();
 	cleanup();
 	useUiStore.setState({ resourcePreview: null });
 	vi.unstubAllGlobals();
@@ -62,23 +64,25 @@ describe("DeliverablesSection", () => {
 });
 
 describe("V2TurnFooter", () => {
-	it("shows context usage button, copies reply text, and displays duration and cost without any percentage", async () => {
+	const sampleUsage = {
+		requests: 1,
+		input: 495,
+		output: 424,
+		cacheRead: 11_392,
+		cacheWrite: 0,
+		total: 12_311,
+		cacheComplete: true,
+		cacheRate: 0.925,
+		cost: 0.005,
+	};
+
+	it("shows context usage button, copies reply text, and cycles metric modes with persistence without percentages", async () => {
 		const onOpenContext = vi.fn();
-		render(
+		const { unmount } = render(
 			<V2TurnFooter
 				running={false}
 				timing={{ turnIndex: 0, startedAt: 1000, endedAt: 10_300 }}
-				usage={{
-					requests: 1,
-					input: 495,
-					output: 424,
-					cacheRead: 11_392,
-					cacheWrite: 0,
-					total: 12_311,
-					cacheComplete: true,
-					cacheRate: 0.925,
-					cost: 0.005,
-				}}
+				usage={sampleUsage}
 				replyText="分析结论正文"
 				onOpenContext={onOpenContext}
 			/>,
@@ -91,10 +95,58 @@ describe("V2TurnFooter", () => {
 		fireEvent.click(screen.getByRole("button", { name: "复制正文" }));
 		await waitFor(() => expect(clipboardWrite).toHaveBeenCalledWith("分析结论正文"));
 
-		const footer = screen.getByTestId("v2-turn-footer");
-		expect(footer.textContent).toContain("9s");
-		expect(footer.textContent).not.toContain("缓存命中");
-		expect(footer.textContent).not.toContain("%");
-		expect(footer.textContent).toContain("$0.005");
+		const toggle = screen.getByTestId("v2-turn-footer-metric-toggle");
+		expect(toggle.dataset.metricMode).toBe("summary");
+		expect(toggle.textContent).toContain("9s");
+		expect(toggle.textContent).toContain("12.3k tok");
+		expect(toggle.textContent).toContain("$0.005");
+		expect(toggle.textContent).not.toContain("%");
+
+		fireEvent.click(toggle);
+		expect(toggle.dataset.metricMode).toBe("io");
+		expect(localStorage.getItem("drone.v2.turnFooter.metricMode")).toBe("io");
+		expect(toggle.textContent).toContain("入 495 · 出 424");
+		expect(toggle.textContent).toContain("缓存 11.4k");
+		expect(toggle.textContent).not.toContain("%");
+
+		fireEvent.click(toggle);
+		expect(toggle.dataset.metricMode).toBe("speed");
+		expect(localStorage.getItem("drone.v2.turnFooter.metricMode")).toBe("speed");
+		expect(toggle.textContent).toContain("9s");
+		expect(toggle.textContent).toContain("46 tok/s");
+
+		unmount();
+		render(
+			<V2TurnFooter
+				running={false}
+				timing={{ turnIndex: 0, startedAt: 1000, endedAt: 10_300 }}
+				usage={sampleUsage}
+				onOpenContext={onOpenContext}
+			/>,
+		);
+		expect(screen.getByTestId("v2-turn-footer-metric-toggle").dataset.metricMode).toBe("speed");
+	});
+
+	it("renders toggleable metrics for $0 subscription models and falls back to total tokens when output rate is unavailable", () => {
+		render(
+			<V2TurnFooter
+				running={false}
+				timing={{ turnIndex: 1, startedAt: 1000, endedAt: 4200 }}
+				usage={{ ...sampleUsage, output: 0, cost: 0 }}
+				onOpenContext={vi.fn()}
+			/>,
+		);
+
+		const toggle = screen.getByTestId("v2-turn-footer-metric-toggle");
+		expect(toggle.textContent).toContain("3s");
+		expect(toggle.textContent).toContain("12.3k tok");
+		expect(toggle.textContent).not.toContain("$");
+
+		fireEvent.click(toggle); // io
+		expect(toggle.textContent).toContain("入 495 · 出 0");
+
+		fireEvent.click(toggle); // speed -> fallback to total tokens because output=0
+		expect(toggle.textContent).toContain("3s");
+		expect(toggle.textContent).toContain("12.3k tok");
 	});
 });
