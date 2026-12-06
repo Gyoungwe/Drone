@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
 	createEventBus,
 	DefaultResourceLoader,
@@ -15,9 +15,12 @@ import {
 	ANTIGRAVITY_ACP_PROVIDER_ID,
 	clearAntigravityAcpCredentialsForProvider,
 	createAntigravityAcpExtensionFactory,
+	LEGACY_LOCAL_AGY_LOGIN_MARKER,
+	LOCAL_AGY_LOGIN_MARKER,
 	resolveAntigravityAcpExtensionPath,
 	wrapAntigravityProvider,
 } from "./antigravity-acp";
+import { createPiJiti, resolveAntigravityPackageDir } from "./antigravity-local";
 import { SessionEngine } from "./engine";
 
 it("resolves the official pi-antigravity-acp-provider extension entry on disk", () => {
@@ -191,6 +194,99 @@ it("serializes overlapping relogins so a cancelled first attempt restores before
 		expect(order).toEqual(["first:start:false", "second:start:false"]);
 		expect(JSON.parse(await readFile(tokenFile, "utf8"))).toEqual({ refresh_token: "old" });
 		expect((await stat(tokenFile)).mode & 0o777).toBe(0o600);
+	} finally {
+		await rm(agentDir, { recursive: true, force: true });
+	}
+});
+
+it("aligns LOCAL_AGY_LOGIN_MARKER with upstream isGoogleLoginMarker", async () => {
+	const pkgDir = resolveAntigravityPackageDir();
+	const jiti = createPiJiti();
+	const [constantsMod, authMod] = (await Promise.all([
+		jiti.import(resolve(pkgDir, "src/constants.ts")),
+		jiti.import(resolve(pkgDir, "src/auth.ts")),
+	])) as [{ MANAGED_AUTH_MARKER: string }, { isGoogleLoginMarker: (value: string) => boolean }];
+
+	expect(LOCAL_AGY_LOGIN_MARKER).toBe(`${constantsMod.MANAGED_AUTH_MARKER}:local-agy`);
+	expect(authMod.isGoogleLoginMarker(LOCAL_AGY_LOGIN_MARKER)).toBe(true);
+	expect(authMod.isGoogleLoginMarker(LEGACY_LOCAL_AGY_LOGIN_MARKER)).toBe(false);
+});
+
+it("succeeds on local-cli relogin, upgrades legacy markers in toAuth/resolve, and bridges refreshModels", async () => {
+	const agentDir = await mkdtemp(join(tmpdir(), "drone-agy-local-cli-"));
+	const baseToAuth = vi.fn(async () => ({ apiKey: "from-base" }));
+	const baseRefresh = vi.fn(async () => undefined);
+	let loggedIn = true;
+	const provider = wrapAntigravityProvider(
+		{
+			id: ANTIGRAVITY_ACP_PROVIDER_ID,
+			auth: {
+				oauth: {
+					login: vi.fn(async () => {
+						throw new Error("Antigravity did not save a Google login for this Pi profile");
+					}),
+					toAuth: baseToAuth,
+				},
+				apiKey: {
+					resolve: vi.fn(async () => ({
+						auth: { apiKey: LEGACY_LOCAL_AGY_LOGIN_MARKER },
+						source: "Pi auth store",
+					})),
+				},
+			},
+			refreshModels: baseRefresh,
+		} as never,
+		async () => ({ authMode: loggedIn ? "local-cli" : "none", loggedIn, account: "a@b.com" }) as never,
+		() => agentDir,
+	);
+	const auth = provider.auth as unknown as {
+		oauth: {
+			login(i: { signal?: AbortSignal }): Promise<Record<string, unknown>>;
+			toAuth(c: { access: string }): Promise<{ apiKey: string }>;
+		};
+		apiKey: {
+			resolve(p: unknown): Promise<{ auth: { apiKey: string }; source: string } | undefined>;
+		};
+	};
+	try {
+		await expect(auth.oauth.login({})).resolves.toEqual({
+			type: "oauth",
+			refresh: LOCAL_AGY_LOGIN_MARKER,
+			access: LOCAL_AGY_LOGIN_MARKER,
+			expires: Number.MAX_SAFE_INTEGER,
+		});
+
+		await expect(auth.oauth.toAuth({ access: LEGACY_LOCAL_AGY_LOGIN_MARKER })).resolves.toEqual({
+			apiKey: LOCAL_AGY_LOGIN_MARKER,
+		});
+		await expect(auth.oauth.toAuth({ access: LOCAL_AGY_LOGIN_MARKER })).resolves.toEqual({
+			apiKey: LOCAL_AGY_LOGIN_MARKER,
+		});
+		expect(baseToAuth).not.toHaveBeenCalled();
+
+		await expect(auth.apiKey.resolve({})).resolves.toEqual({
+			auth: { apiKey: LOCAL_AGY_LOGIN_MARKER },
+			source: "Pi auth store",
+		});
+
+		await provider.refreshModels?.({
+			allowNetwork: true,
+			credential: {
+				type: "oauth",
+				access: LOCAL_AGY_LOGIN_MARKER,
+				refresh: LOCAL_AGY_LOGIN_MARKER,
+				expires: 1,
+			},
+		} as never);
+		expect(baseRefresh).toHaveBeenLastCalledWith(
+			expect.objectContaining({ credential: { type: "api_key", key: LOCAL_AGY_LOGIN_MARKER } }),
+		);
+
+		loggedIn = false;
+		await expect(auth.oauth.toAuth({ access: LOCAL_AGY_LOGIN_MARKER })).rejects.toThrow(
+			/未检测到 Google Antigravity 登录状态/,
+		);
+		await expect(auth.oauth.login({})).rejects.toThrow(/did not save a Google login/);
 	} finally {
 		await rm(agentDir, { recursive: true, force: true });
 	}

@@ -26,6 +26,7 @@ import {
 	toCustomModelInput,
 } from "./provider-model-overrides";
 import { syncUpstreamProviderModels } from "./provider-model-sync";
+import { extractExecutorErrorFromAssistant } from "./provider-probe-error";
 
 /** 内置 provider id 集合与需多步云交互认证（非单步 API Key 提示）的云提供商集合 */
 const BUILTIN_PROVIDER_IDS = new Set(builtinProviders().map((p) => p.id));
@@ -368,9 +369,7 @@ export class SettingsService implements SettingsServicePort {
 	async testProvider(providerId: string, modelId?: string): Promise<ProviderTestResult> {
 		const runtime = await this.getRuntime();
 		const status = runtime.getProviderAuthStatus(providerId);
-		if (!status.configured) {
-			return { ok: false, error: "未配置凭证" };
-		}
+		if (!status.configured) return { ok: false, error: "未配置凭证" };
 		const models = runtime.getModels(providerId);
 		const model = modelId
 			? runtime.getModel(providerId, modelId)
@@ -379,9 +378,7 @@ export class SettingsService implements SettingsServicePort {
 							Boolean,
 						)
 					: undefined) ?? models[0]);
-		if (!model) {
-			return { ok: false, error: "该 provider 下没有可用模型" };
-		}
+		if (!model) return { ok: false, error: "该 provider 下没有可用模型" };
 		const controller = new AbortController();
 		let timeout: ReturnType<typeof setTimeout> | undefined;
 		const deadline = new Promise<never>((_resolve, reject) => {
@@ -404,6 +401,9 @@ export class SettingsService implements SettingsServicePort {
 			if (response.stopReason === "error") {
 				return { ok: false, modelId: model.id, error: response.errorMessage || "模型请求失败" };
 			}
+			// 拦截 agy acp 将执行器报错塞入正常文本或空回复导致的假绿灯
+			const executorError = extractExecutorErrorFromAssistant(response, { requireNonEmptyReply: true });
+			if (executorError) return { ok: false, modelId: model.id, error: executorError };
 			return { ok: true, modelId: model.id };
 		} catch (error) {
 			const message = controller.signal.aborted

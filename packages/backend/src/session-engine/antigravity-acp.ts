@@ -1,7 +1,7 @@
-import { existsSync, readFileSync } from "node:fs";
-import { readFile, rm } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { dirname, join, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import type { Api, Provider } from "@earendil-works/pi-ai";
 import {
 	createEventBus,
@@ -10,20 +10,26 @@ import {
 	getAgentDir,
 	type ModelRuntime,
 } from "@earendil-works/pi-coding-agent";
-import { atomicWriteFile } from "../atomic-write";
+import {
+	ANTIGRAVITY_ACP_PROVIDER_ID,
+	LEGACY_LOCAL_AGY_LOGIN_MARKER,
+	LOCAL_AGY_LOGIN_MARKER,
+	profileCredentialDir,
+	wrapAntigravityAuthAndRefresh,
+} from "./antigravity-acp-auth";
+import { wrapAntigravityEventStream } from "./antigravity-acp-stream";
 import {
 	type AntigravityDetectedStatus,
 	createPiJiti,
 	detectAntigravityStatus,
 	ensureAntigravityAcpConfig,
-	hasLocalCliLoginSync,
 	hasProfileOAuthToken,
 	resolveAntigravityPackageDir,
 	resolveLocalAgyBinary,
 } from "./antigravity-local";
 
-export const ANTIGRAVITY_ACP_PROVIDER_ID = "antigravity-acp";
-export const LOCAL_AGY_LOGIN_MARKER = "pi-antigravity-acp-google-login:local-agy";
+export { ANTIGRAVITY_ACP_PROVIDER_ID, LEGACY_LOCAL_AGY_LOGIN_MARKER, LOCAL_AGY_LOGIN_MARKER };
+
 const PACKAGE_MANIFEST_SPECIFIER = "pi-antigravity-acp-provider/package.json";
 const DEFAULT_EXTENSION_ENTRY = "./extensions/index.ts";
 
@@ -50,8 +56,6 @@ interface LoadedAcpModules {
 }
 
 const runtimeState = {
-	activeInteractiveLogins: 0,
-	loginQueue: Promise.resolve(),
 	modulesPromise: undefined as Promise<LoadedAcpModules> | undefined,
 };
 
@@ -101,11 +105,10 @@ function createLocalConnectionFactory(ConnectionCtor: AcpConnectionCtor): AcpCon
 	return (options) => {
 		const agyBin = resolveLocalAgyBinary();
 		const env = options.env ? { ...options.env } : undefined;
-		const shouldReuseLocal =
-			runtimeState.activeInteractiveLogins === 0 &&
-			!hasProfileOAuthToken(getAgentDir()) &&
-			hasLocalCliLoginSync();
-		if (shouldReuseLocal && env) {
+		// Local `agy` Go CLI persists OAuth in `~/.gemini` + Keychain and never writes `acp_token.json`;
+		// clear profile overrides whenever running the local binary without a profile token so login &
+		// runtime consistently talk to the real `~/.gemini` state.
+		if (agyBin && !hasProfileOAuthToken(getAgentDir()) && env) {
 			delete env.GEMINI_HOME;
 			delete env.AGY_ACP_FORCE_FILE_STORAGE;
 		}
@@ -116,41 +119,9 @@ function createLocalConnectionFactory(ConnectionCtor: AcpConnectionCtor): AcpCon
 	};
 }
 
-const profileCredentialDir = (agentDir: string) =>
-	join(agentDir, "antigravity-acp-provider", "gemini", "antigravity-acp");
-
-/**
- * 重新登录 / 切换账号前移走旧 `acp_token.json`，强制拉起全新 Google 授权；
- * 返回失败回滚：授权取消或出错且未生成新 token 时，原子恢复原登录态（0600）。
- */
-async function stashProfileToken(agentDir: string): Promise<() => Promise<void>> {
-	const tokenPath = join(profileCredentialDir(agentDir), "acp_token.json");
-	if (!existsSync(tokenPath)) return async () => undefined;
-	const backup = await readFile(tokenPath);
-	await rm(tokenPath, { force: true });
-	return async () => {
-		if (existsSync(tokenPath)) return;
-		await atomicWriteFile(tokenPath, backup, { mode: 0o600, dirMode: 0o700 });
-	};
-}
-
-function localAuthSourceLabel(status: Pick<AntigravityDetectedStatus, "account">): string {
-	return status.account ? `本机已登录 (${status.account})` : "本机 Antigravity 登录";
-}
-
-/** Serialize interactive Antigravity OAuth relogins so a cancelled login restores before the next stashes. */
-function enqueueInteractiveLogin<T>(work: () => Promise<T>): Promise<T> {
-	const next = runtimeState.loginQueue.then(work, work);
-	runtimeState.loginQueue = next.then(
-		() => undefined,
-		() => undefined,
-	);
-	return next;
-}
-
 /**
  * Wrap the upstream `antigravity-acp` provider so local `agy` CLI logins are automatically
- * recognized for auth check/resolve and model discovery without duplicating tokens.
+ * recognized for auth check/resolve/relogin/model discovery and executor errors surface as errors.
  */
 export function wrapAntigravityProvider<TApi extends Api>(
 	provider: Provider<TApi>,
@@ -159,77 +130,23 @@ export function wrapAntigravityProvider<TApi extends Api>(
 	agentDir: () => string = getAgentDir,
 ): Provider<TApi> {
 	if (provider.id !== ANTIGRAVITY_ACP_PROVIDER_ID) return provider;
-	const baseOAuth = provider.auth?.oauth;
-	const baseApiKey = provider.auth?.apiKey;
-	const baseRefresh = provider.refreshModels;
-
-	const wrappedOAuth = baseOAuth
-		? {
-				...baseOAuth,
-				login(interaction: Parameters<typeof baseOAuth.login>[0]) {
-					return enqueueInteractiveLogin(async () => {
-						const signal =
-							interaction && typeof interaction === "object" && "signal" in interaction
-								? (interaction as { signal?: AbortSignal }).signal
-								: undefined;
-						if (signal?.aborted) throw new Error("Login cancelled");
-						runtimeState.activeInteractiveLogins += 1;
-						try {
-							const restore = await stashProfileToken(agentDir());
-							try {
-								return await baseOAuth.login(interaction);
-							} catch (error) {
-								await restore();
-								throw error;
-							}
-						} finally {
-							runtimeState.activeInteractiveLogins = Math.max(0, runtimeState.activeInteractiveLogins - 1);
-						}
-					});
-				},
-			}
-		: undefined;
-
-	const wrappedApiKey = baseApiKey
-		? {
-				...baseApiKey,
-				async check(params: Parameters<NonNullable<typeof baseApiKey.check>>[0]) {
-					const existing = baseApiKey.check ? await baseApiKey.check(params) : undefined;
-					if (existing) return existing;
-					const status = await detectStatus();
-					if (status.authMode !== "local-cli") return undefined;
-					return { type: "api_key" as const, source: localAuthSourceLabel(status) };
-				},
-				async resolve(params: Parameters<NonNullable<typeof baseApiKey.resolve>>[0]) {
-					const existing = baseApiKey.resolve ? await baseApiKey.resolve(params) : undefined;
-					if (existing) return existing;
-					const status = await detectStatus();
-					if (status.authMode !== "local-cli") return undefined;
-					return { auth: { apiKey: LOCAL_AGY_LOGIN_MARKER }, source: localAuthSourceLabel(status) };
-				},
-			}
-		: undefined;
-
+	const authAndRefresh = wrapAntigravityAuthAndRefresh(provider, detectStatus, agentDir);
+	const baseStream = provider.stream;
+	const baseStreamSimple = provider.streamSimple;
 	return {
 		...provider,
-		auth: {
-			...provider.auth,
-			...(wrappedOAuth ? { oauth: wrappedOAuth } : {}),
-			...(wrappedApiKey ? { apiKey: wrappedApiKey } : {}),
-		},
-		...(baseRefresh
+		...authAndRefresh,
+		...(baseStream
 			? {
-					async refreshModels(context) {
-						if (context.allowNetwork && !context.credential && !process.env.GEMINI_API_KEY?.trim()) {
-							const status = await detectStatus();
-							if (status.authMode === "local-cli") {
-								return baseRefresh({
-									...context,
-									credential: { type: "api_key", key: LOCAL_AGY_LOGIN_MARKER },
-								});
-							}
-						}
-						return baseRefresh(context);
+					stream(model, context, options) {
+						return wrapAntigravityEventStream(baseStream(model, context, options));
+					},
+				}
+			: {}),
+		...(baseStreamSimple
+			? {
+					streamSimple(model, context, options) {
+						return wrapAntigravityEventStream(baseStreamSimple(model, context, options));
 					},
 				}
 			: {}),
