@@ -3,12 +3,12 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { load } = require("js-yaml");
+const { parse } = require("yaml");
 
 function main() {
 	const root = path.resolve(__dirname, "..");
 	const desktop = path.join(root, "packages/desktop");
-	const builder = load(fs.readFileSync(path.join(desktop, "electron-builder.yml"), "utf8"));
+	const builder = parse(fs.readFileSync(path.join(desktop, "electron-builder.yml"), "utf8"));
 	const researchEntries = (builder.extraResources ?? []).filter(
 		(entry) =>
 			typeof entry.from === "string" &&

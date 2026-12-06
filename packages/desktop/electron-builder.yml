@@ -22,10 +22,14 @@ files:
   - out/**
   - package.json
   - "!node_modules/@drone"
+  - "!**/*.map"
+  - "!**/*.d.{ts,mts,cts}"
+  - "!**/test/**"
+  - "!**/tests/**"
+  - "!**/docs/**"
+  - "!**/examples/**"
 asarUnpack:
   - "**/*.node"
-  # Host PDF text runs pdf.js in a plain plugin-runtime Node process, which cannot read inside asar.
-  - "**/node_modules/pdfjs-dist/**"
   # pi-antigravity-acp-provider spawns supervisor.mjs with system Node, which cannot read inside asar.
   - "**/node_modules/pi-antigravity-acp-provider/**"
 # pi SDK 包资源镜像：docs/examples/README 不进 asar，agent 的 read/bash 工具都能直接访问。
@@ -62,7 +66,15 @@ extraResources:
   # main loads them from <resources>/extension-packages/node_modules and beforePack fails closed when stale.
   - from: "extension-packages/node_modules"
     to: "extension-packages/node_modules"
-    filter: ["**/*", "!.package-lock.json"]
+    filter:
+      - "**/*"
+      - "!.package-lock.json"
+      - "!**/*.map"
+      - "!**/*.d.{ts,mts,cts}"
+      - "!**/test/**"
+      - "!**/tests/**"
+      - "!**/docs/**"
+      - "!**/examples/**"
   # The drone-harness Pi package is built in this repo (packages/harness): its manifest and TS sources ship
   # as-is; Pi's loader aliases its only dependencies (pi-coding-agent, typebox).
   - from: "../harness"
@@ -74,6 +86,9 @@ extraResources:
     to: "bundled-preset"
     filter: ["**/*"]
 mac:
+  files:
+    - "!**/node_modules/@earendil-works/pi-tui/native/linux/**"
+    - "!**/node_modules/@earendil-works/pi-tui/native/win32/**"
   extraResources:
     - from: "plugin-runtime/darwin-${arch}"
       to: "plugin-runtime"
@@ -90,6 +105,9 @@ mac:
   # 产物名与 productName 解耦：保持 drone-mac-* 兼容 README 下载表（productName 带空格仅作显示名）
   artifactName: drone-mac-${arch}.${ext}
 win:
+  files:
+    - "!**/node_modules/@earendil-works/pi-tui/native/darwin/**"
+    - "!**/node_modules/@earendil-works/pi-tui/native/linux/**"
   extraResources:
     - from: "plugin-runtime/win32-${arch}"
       to: "plugin-runtime"
@@ -105,6 +123,9 @@ nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
 linux:
+  files:
+    - "!**/node_modules/@earendil-works/pi-tui/native/darwin/**"
+    - "!**/node_modules/@earendil-works/pi-tui/native/win32/**"
   extraResources:
     - from: "plugin-runtime/linux-${arch}"
       to: "plugin-runtime"
