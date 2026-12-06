@@ -44,7 +44,7 @@ async function renameWithWinRetry(from: string, to: string): Promise<void> {
 }
 
 function renameSyncWithWinRetry(from: string, to: string): void {
-	const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
+	let sleepBuf: Int32Array | undefined;
 	for (let attempt = 0; ; attempt += 1) {
 		try {
 			renameSync(from, to);
@@ -52,6 +52,7 @@ function renameSyncWithWinRetry(from: string, to: string): void {
 		} catch (err) {
 			const delay = WIN_RENAME_DELAYS_MS[attempt];
 			if (delay === undefined || !isRetryableWinRename(err)) throw err;
+			sleepBuf ??= new Int32Array(new SharedArrayBuffer(4));
 			Atomics.wait(sleepBuf, 0, 0, delay);
 		}
 	}

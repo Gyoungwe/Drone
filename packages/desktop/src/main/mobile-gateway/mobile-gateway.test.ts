@@ -187,7 +187,7 @@ describe("Mobile Gateway pairing", () => {
 		expect(ok.setCookie).toContain("Max-Age=31536000");
 
 		const fileStat = await stat(storePath);
-		expect(fileStat.mode & 0o777).toBe(0o600);
+		if (process.platform !== "win32") expect(fileStat.mode & 0o777).toBe(0o600);
 		const diskRaw = await readFile(storePath, "utf8");
 		expect(diskRaw).not.toContain(ok.body.deviceToken);
 		expect(diskRaw).toContain(hashDeviceToken(ok.body.deviceToken));

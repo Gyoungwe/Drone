@@ -30,4 +30,39 @@ describe("shiki-highlighter", () => {
 		expect(await highlightCode("hello", "text", CHAT_THEME.light)).toBeNull();
 		expect(await highlightCode("hello", "", CHAT_THEME.light)).toBeNull();
 	});
+
+	it("loads every allowlisted language with the JS regex engine without throwing", async () => {
+		const langs = [
+			"python",
+			"r",
+			"shellscript",
+			"json",
+			"jsonc",
+			"yaml",
+			"toml",
+			"markdown",
+			"latex",
+			"tex",
+			"bibtex",
+			"sql",
+			"javascript",
+			"typescript",
+			"jsx",
+			"tsx",
+			"html",
+			"css",
+			"xml",
+			"diff",
+			"groovy",
+			"julia",
+			"perl",
+			"c",
+			"ini",
+		];
+		for (const lang of langs) {
+			const result = await highlightCode("x = 1", lang, CHAT_THEME.light);
+			expect(result?.language, lang).toBe(lang);
+			expect(result?.lines.length, lang).toBe(1);
+		}
+	});
 });

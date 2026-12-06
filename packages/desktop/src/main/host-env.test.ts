@@ -121,7 +121,7 @@ describe("bootstrapBioEnv", () => {
 		const outsideDir = mkdtempSync(join(tmpdir(), "drone-bio-outside-"));
 		const envsDir = join(homeDir, ".drone", "envs");
 		mkdirSync(envsDir, { recursive: true });
-		symlinkSync(join(outsideDir, "dangling-target"), join(envsDir, "dangling-env"));
+		symlinkSync(join(outsideDir, "dangling-target"), join(envsDir, "dangling-env"), "junction");
 		const symlinkTarget = await bootstrapBioEnv(
 			{ envName: "dangling-env", manager: "uv" },
 			{ homeDir, runCommand: async () => ({ ok: true, output: "should-not-run" }) },

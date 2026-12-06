@@ -212,7 +212,7 @@ async function checkMacApp(appPath, source) {
 		path: asarPath,
 		bytes: (await stat(asarPath)).size,
 	});
-	await checkAsarHygiene(asarPath, source, addCheck);
+	await checkAsarHygiene(asarPath, source, addCheck, "mac");
 	await checkMacAntigravitySupervisor(appPath, source, addCheck);
 	const framework = join(appPath, "Contents", "Frameworks", "Electron Framework.framework");
 	if (!(await exists(framework))) {
@@ -336,7 +336,7 @@ async function checkWindowsPayload(appPath, source) {
 		exe,
 		asar,
 	});
-	await checkAsarHygiene(asar, source, addCheck);
+	await checkAsarHygiene(asar, source, addCheck, "windows");
 }
 
 async function extractWindowsZip(zipPath, workingRoot) {

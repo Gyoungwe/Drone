@@ -70,7 +70,7 @@ function fixture(t, { version = "1.0.0", tamper = false, link = false, stale = f
 	writeFileSync(join(pkg, "dist", "index.readonly.mjs"), stale ? "export default () => 1;\n" : entry);
 	writeFileSync(join(pkg, "package.json"), manifest(version));
 	if (extra) writeFileSync(join(pkg, "dist", "added.mjs"), "export {};\n");
-	if (link) symlinkSync(join(pkg, "package.json"), join(dir, "node_modules", "loop"));
+	if (link) symlinkSync(pkg, join(dir, "node_modules", "loop"), "junction");
 	return dir;
 }
 

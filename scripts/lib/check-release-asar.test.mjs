@@ -15,22 +15,56 @@ function buildFakeAsar(headerObj) {
 	return Buffer.concat([preamble, json]);
 }
 
-test("findForbiddenAsarEntries flags plugin-runtime, extension-packages, src, and .map files", () => {
-	const found = findForbiddenAsarEntries([
-		"out/main/index.js",
-		"out/renderer/index.html",
-		"node_modules/ws/index.js",
-		"plugin-runtime/darwin-arm64/node",
-		"extension-packages/tarballs/a.tgz",
-		"src/renderer/src/main.tsx",
-		"out/main/index.js.map",
-	]);
+test("findForbiddenAsarEntries flags leaked dirs, sourcemaps, declarations, and foreign pi-tui native binaries", () => {
+	const found = findForbiddenAsarEntries(
+		[
+			"out/main/index.js",
+			"out/renderer/index.html",
+			"node_modules/ws/index.js",
+			"node_modules/@earendil-works/pi-tui/native/darwin/prebuilds/darwin-arm64/darwin-platform.node",
+			"node_modules/@earendil-works/pi-tui/native/win32/prebuilds/win32-x64/win32-platform.node",
+			"plugin-runtime/darwin-arm64/node",
+			"extension-packages/tarballs/a.tgz",
+			"pi-packages/node_modules/a/index.js",
+			"bundled-preset/preset.json",
+			"resources/icon.png",
+			"src/renderer/src/main.tsx",
+			"out/main/index.js.map",
+			"node_modules/ws/index.d.ts",
+			"node_modules/ws/index.d.mts",
+			"node_modules/ws/index.d.cts",
+		],
+		"mac",
+	);
 	assert.deepEqual(found, [
+		"node_modules/@earendil-works/pi-tui/native/win32/prebuilds/win32-x64/win32-platform.node",
 		"plugin-runtime/darwin-arm64/node",
 		"extension-packages/tarballs/a.tgz",
+		"pi-packages/node_modules/a/index.js",
+		"bundled-preset/preset.json",
+		"resources/icon.png",
 		"src/renderer/src/main.tsx",
 		"out/main/index.js.map",
+		"node_modules/ws/index.d.ts",
+		"node_modules/ws/index.d.mts",
+		"node_modules/ws/index.d.cts",
 	]);
+});
+
+test("listAsarFiles rejects truncated ASAR header payloads", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "asar-truncated-test-"));
+	try {
+		const truncatedPath = join(dir, "truncated.asar");
+		const preamble = Buffer.alloc(16);
+		preamble.writeUInt32LE(4, 0);
+		preamble.writeUInt32LE(108, 4);
+		preamble.writeUInt32LE(104, 8);
+		preamble.writeUInt32LE(100, 12);
+		await writeFile(truncatedPath, Buffer.concat([preamble, Buffer.from('{"files":', "utf8")]));
+		await assert.rejects(() => listAsarFiles(truncatedPath), /truncated ASAR header/);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
 });
 
 test("checkAsarHygiene passes clean archives and fails leaked ones", async () => {
