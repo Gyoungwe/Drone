@@ -1,4 +1,5 @@
 import { useT } from "../../i18n";
+import { ActionChip, CountBadge, UnderlineTabs, V2Button } from "../primitives";
 import type { CognitiveLayer } from "./types";
 import type { KnView } from "./use-kn-view";
 
@@ -13,34 +14,23 @@ export function PageHead({ view }: { view: KnView }) {
 				<p className="v2-kn-sub">{t("memoryPage.v2.subtitle")}</p>
 			</div>
 			<div className="v2-kn-row">
-				<button
-					type="button"
-					className={`v2-cap-btn is-round${unbound ? " is-primary" : ""}`}
+				<V2Button
+					size="sm"
+					variant={unbound ? "primary" : "secondary"}
 					onClick={() => view.setVaultModal("bind")}
 					data-testid="v2-kn-head-bind-btn"
 				>
 					{t(unbound ? "memoryPage.v2.vaultUi.bindBtn" : "memoryPage.v2.vaultUi.settingsBtn")}
-				</button>
-				<button
-					type="button"
-					className="v2-cap-btn is-round"
-					onClick={() => view.setVaultModal("tidy")}
-					data-testid="v2-kn-head-tidy-btn"
-				>
+				</V2Button>
+				<V2Button size="sm" onClick={() => view.setVaultModal("tidy")} data-testid="v2-kn-head-tidy-btn">
 					<span>{t("memoryPage.v2.vaultUi.tidyBtn")}</span>
 					{view.pendingBadgeCount > 0 && (
-						<span className="v2-kn-badge" data-testid="v2-kn-pending-badge">
-							{view.pendingBadgeCount}
-						</span>
+						<CountBadge count={view.pendingBadgeCount} testId="v2-kn-pending-badge" />
 					)}
-				</button>
-				<button
-					type="button"
-					className="v2-cap-btn is-round"
-					onClick={() => void view.actions.antExtract(view.data.docs[0])}
-				>
+				</V2Button>
+				<V2Button size="sm" onClick={() => void view.actions.antExtract(view.data.docs[0])}>
 					{t("memoryPage.v2.antExtract")}
-				</button>
+				</V2Button>
 			</div>
 		</header>
 	);
@@ -62,25 +52,27 @@ function VaultLabel({ view }: { view: KnView }) {
 				? t("memoryPage.v2.vault.error", { message: vault.message })
 				: t(`memoryPage.v2.vault.${vault.kind}`);
 	return (
-		<button
-			type="button"
-			className="v2-kn-vault v2-kn-vault-btn"
+		<ActionChip
+			className="v2-kn-vault"
 			data-state={vault.kind}
 			onClick={() => view.setVaultModal("bind")}
 			title={t("memoryPage.v2.vaultUi.switchVaultHint")}
 			data-testid="v2-kn-vault-pill"
-		>
-			<span role="status" data-state={vault.kind}>
-				{text}
-			</span>
-			<span className="v2-kn-vault-cta">
-				{t(
-					vault.kind === "unconfigured"
-						? "memoryPage.v2.vaultUi.pillBind"
-						: "memoryPage.v2.vaultUi.pillSwitch",
-				)}
-			</span>
-		</button>
+			label={
+				<span role="status" data-state={vault.kind}>
+					{text}
+				</span>
+			}
+			trailing={
+				<span className="v2-kn-vault-cta">
+					{t(
+						vault.kind === "unconfigured"
+							? "memoryPage.v2.vaultUi.pillBind"
+							: "memoryPage.v2.vaultUi.pillSwitch",
+					)}
+				</span>
+			}
+		/>
 	);
 }
 
@@ -94,21 +86,17 @@ function LayerTabs({ view }: { view: KnView }) {
 		memory: view.memory.total,
 	};
 	return (
-		<div className="v2-kn-pills" role="tablist" aria-label={t("memoryPage.v2.layersLabel")}>
-			{LAYERS.map((layer) => (
-				<button
-					key={layer}
-					type="button"
-					role="tab"
-					aria-selected={view.nav.layer === layer}
-					className={view.nav.layer === layer ? "is-on" : ""}
-					onClick={() => view.actions.switchLayer(layer)}
-				>
-					<span>{t(`memoryPage.v2.layer.${layer}`)}</span>
-					<span className="v2-kn-num">{counts[layer]}</span>
-				</button>
-			))}
-		</div>
+		<UnderlineTabs
+			className="v2-kn-layer-tabs"
+			ariaLabel={t("memoryPage.v2.layersLabel")}
+			value={view.nav.layer}
+			tabs={LAYERS.map((layer) => ({
+				id: layer,
+				label: t(`memoryPage.v2.layer.${layer}`),
+				count: counts[layer],
+			}))}
+			onChange={(layer) => view.actions.switchLayer(layer)}
+		/>
 	);
 }
 

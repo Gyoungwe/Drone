@@ -3,6 +3,7 @@ import { HandoffCard } from "../../components/bots/HandoffCard";
 import { useHandoff } from "../../components/bots/use-handoff";
 import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useT } from "../../i18n";
+import { V2Button } from "../primitives";
 import { BotMark, SectionLabel, StatusTag } from "./ScheduleParts";
 import { duration, type HistoryRow, shortWhen } from "./schedule-model";
 
@@ -58,9 +59,9 @@ export function HistoryItem({
 					</div>
 				</div>
 				{row.handoffId && (
-					<button type="button" className="v2-cap-btn" onClick={() => onOpen(row)}>
+					<V2Button size="sm" onClick={() => onOpen(row)}>
 						{t("schedule.v2.details")}
-					</button>
+					</V2Button>
 				)}
 			</div>
 		</div>

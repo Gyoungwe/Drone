@@ -7,6 +7,7 @@ import { stripIpcErrorPrefix } from "../../lib/format";
 import { useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
 import { startBotSession } from "../bot-session";
+import { V2Button } from "../primitives";
 import { StatusChip, StreamBar } from "../settings/parts";
 
 export type PostBindStrategy = "skeleton" | "tidy" | "ant";
@@ -265,23 +266,18 @@ export function VaultPostBindModal({ vaultPath, onClose, onMutated, onEnterTidy 
 					</p>
 				)}
 				<div className="v2-kn-modal-foot">
-					<button
-						type="button"
-						className="v2-cap-btn"
-						disabled={busy}
-						onClick={onClose}
-						data-testid="v2-kn-post-bind-later"
-					>
+					<V2Button size="sm" disabled={busy} onClick={onClose} data-testid="v2-kn-post-bind-later">
 						{t("memoryPage.v2.postBind.laterBtn")}
-					</button>
-					<button
+					</V2Button>
+					<V2Button
 						type="submit"
-						className="v2-cap-btn is-primary"
+						size="sm"
+						variant="primary"
 						disabled={busy}
 						data-testid="v2-kn-post-bind-confirm"
 					>
 						{busy ? t("memoryPage.v2.postBind.runningBtn") : t(confirmKey)}
-					</button>
+					</V2Button>
 				</div>
 			</div>
 		</EditorialModal>

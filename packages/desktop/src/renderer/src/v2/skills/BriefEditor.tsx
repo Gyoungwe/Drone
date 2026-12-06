@@ -1,6 +1,7 @@
 import { RESOURCE_BRIEF_MAX, type ResourceBriefInput, resourceBriefKey } from "@drone/shared";
 import { useState } from "react";
 import { useT } from "../../i18n";
+import { V2Button } from "../primitives";
 import { useBriefStore } from "./brief-store";
 import { reportFailure } from "./skill-actions";
 
@@ -36,14 +37,9 @@ export function BriefEditor({ input, original }: { input: ResourceBriefInput; or
 					aria-label={t("skillsConnections.v2.brief.label")}
 					onChange={(event) => setDraft(event.target.value)}
 				/>
-				<button
-					type="button"
-					className="v2-cap-btn is-small"
-					disabled={busy || draft.trim() === current}
-					onClick={save}
-				>
+				<V2Button size="sm" disabled={busy || draft.trim() === current} onClick={save}>
 					{t("skillsConnections.v2.brief.save")}
-				</button>
+				</V2Button>
 			</div>
 			<span className="v2-cap-brief-hint">{hint}</span>
 		</div>

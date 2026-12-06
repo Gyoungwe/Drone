@@ -92,30 +92,9 @@
 	font-size: 12px;
 	color: var(--color-ink-dim);
 }
-.v2-doc-env-pill {
-	display: inline-flex;
-	align-items: center;
-	padding: 2px 8px;
-	border: 1px solid var(--color-hairline);
-	border-radius: 999px;
-	font-size: 11px;
-	color: var(--color-ink);
-	background: var(--color-surface-subtle, transparent);
-}
 .v2-host-job.is-selected {
 	border-color: var(--color-accent);
 	background: var(--color-hover);
-}
-.v2-job-sched-badge {
-	display: inline-flex;
-	align-items: center;
-	padding: 1px 6px;
-	border: 1px solid var(--color-hairline);
-	border-radius: var(--radius-sm);
-	font-size: 10px;
-	font-weight: 500;
-	letter-spacing: 0.03em;
-	color: var(--color-ink-dim);
 }
 
 .v2-job-progress {

@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 import { useT } from "../../i18n";
 import { useComputeStore } from "../../stores/compute";
 import { askConfirm } from "../confirm-store";
-import { type ChipTone, StatusChip } from "../settings/parts";
+import { type ChipTone, MetaTag, StatusChip, V2Button } from "../primitives";
 import { isActiveJob, jobElapsed, jobPercent } from "./host-model";
 
 const JOB_TONE: Record<ComputeJob["state"], ChipTone> = {
@@ -101,9 +101,7 @@ export function ComputePipelineDrawer({ job, host, onRefresh }: ComputePipelineD
 					<StatusChip tone={JOB_TONE[job.state]}>
 						{t(`panel.compute.v2.drawer.phase.${job.state}`)}
 					</StatusChip>
-					<span className="v2-job-sched-badge v2-host-mono">
-						{t(`panel.compute.v2.drawer.scheduler.${scheduler}`)}
-					</span>
+					<MetaTag>{t(`panel.compute.v2.drawer.scheduler.${scheduler}`)}</MetaTag>
 				</div>
 
 				{job.state === "running" && (
@@ -148,13 +146,13 @@ export function ComputePipelineDrawer({ job, host, onRefresh }: ComputePipelineD
 				</div>
 
 				<div className="v2-job-drawer-actions">
-					<button type="button" className="v2-host-btn" onClick={handleRefresh}>
+					<V2Button size="sm" onClick={handleRefresh}>
 						{t("panel.compute.v2.drawer.refresh")}
-					</button>
+					</V2Button>
 					{isActiveJob(job) && (
-						<button type="button" className="v2-host-btn is-danger" onClick={() => void handleCancel()}>
+						<V2Button size="sm" variant="destructive" onClick={() => void handleCancel()}>
 							{t("panel.compute.v2.cancel")}
-						</button>
+						</V2Button>
 					)}
 				</div>
 			</div>

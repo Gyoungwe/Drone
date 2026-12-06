@@ -72,7 +72,7 @@ afterEach(() => {
 
 const listTab = async () => {
 	render(<SchedulePage />);
-	fireEvent.click(await screen.findByRole("tab", { name: /列表/ }));
+	fireEvent.click(await screen.findByRole("button", { name: /列表/ }));
 	return screen.findByTestId("v2-schedule-row");
 };
 
@@ -119,7 +119,7 @@ describe("V2 schedule page", () => {
 	it("shows scheduled runs with their result and the trial mark in run history", async () => {
 		setup();
 		render(<SchedulePage />);
-		fireEvent.click(await screen.findByRole("tab", { name: /运行记录/ }));
+		fireEvent.click(await screen.findByRole("button", { name: /运行记录/ }));
 		const row = within(await screen.findByTestId("v2-schedule-history-row"));
 		expect(row.getByText("已完成")).toBeTruthy();
 		expect(row.getByText("新增 4 篇")).toBeTruthy();
@@ -149,7 +149,7 @@ describe("V2 schedule page — bot_wait", () => {
 		expect(calRow.getByText("一次性定时")).toBeTruthy();
 		expect(calRow.getByText("nemopteridae")).toBeTruthy();
 
-		fireEvent.click(screen.getByRole("tab", { name: /列表/ }));
+		fireEvent.click(screen.getByRole("button", { name: /列表/ }));
 		const listRow = within(await screen.findByTestId("v2-schedule-wait-row"));
 		fireEvent.click(listRow.getByRole("button", { name: "取消" }));
 		await waitFor(() => expect(useConfirmStore.getState().pending?.danger).toBe(true));
@@ -177,7 +177,7 @@ describe("V2 schedule page — bot_wait markdown & actions", () => {
 		];
 		const host = setup(waits);
 		render(<SchedulePage />);
-		fireEvent.click(await screen.findByRole("tab", { name: /列表/ }));
+		fireEvent.click(await screen.findByRole("button", { name: /列表/ }));
 		const row = within(await screen.findByTestId("v2-schedule-wait-row"));
 		expect(row.getByTestId("v2-wait-title").textContent).toBe(
 			'检索"旌蛉（Nemopteridae）肠道微生物"相关文献。',

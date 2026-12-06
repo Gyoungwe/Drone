@@ -3,6 +3,7 @@ import { useState } from "react";
 import { scheduleRhythm } from "../../components/bots/bot-format";
 import { Switch } from "../../components/ui/Switch";
 import { useT } from "../../i18n";
+import { MetaTag, V2Button } from "../primitives";
 import { BotMark, StatusTag } from "./ScheduleParts";
 import { type HistoryRow, type ScheduleItem, shortWhen } from "./schedule-model";
 import { extractWaitTitle } from "./WaitEventCard";
@@ -84,10 +85,10 @@ export function ScheduleRow({
 				<div className="v2-cap-main">
 					<div className="v2-cap-title">
 						<span className="v2-cap-name">{item.entry.name}</span>
-						<span className="v2-sch-chip tabular-nums">{scheduleRhythm(t, item.entry)}</span>
-						<span className="v2-sch-chip" title={item.entry.project}>
+						<MetaTag className="tabular-nums">{scheduleRhythm(t, item.entry)}</MetaTag>
+						<MetaTag title={item.entry.project}>
 							{item.entry.project ? baseName(item.entry.project) : t("schedule.v2.daily")}
-						</span>
+						</MetaTag>
 					</div>
 					<p className="v2-sch-task">{hasDetails ? taskPreview : item.entry.task}</p>
 					{hasDetails && (
@@ -115,12 +116,12 @@ export function ScheduleRow({
 					<RowMeta item={item} next={next} last={last} env={env} />
 				</div>
 				<div className="v2-cap-actions">
-					<button type="button" className="v2-cap-btn" disabled={running} onClick={() => env.onRun(item)}>
+					<V2Button size="sm" disabled={running} onClick={() => env.onRun(item)}>
 						{running ? t("schedule.v2.running") : t("schedule.v2.runNow")}
-					</button>
-					<button type="button" className="v2-cap-btn" onClick={() => env.onEdit(item)}>
+					</V2Button>
+					<V2Button size="sm" onClick={() => env.onEdit(item)}>
 						{t("schedule.v2.edit")}
-					</button>
+					</V2Button>
 					<Switch
 						checked={item.entry.enabled}
 						disabled={env.busy.has(item.key)}

@@ -1,20 +1,14 @@
 import type { ReactNode } from "react";
+import { MetaTag } from "../primitives";
 import type { KbFileExt, LinkedMemory, WikiNode } from "./types";
 
 /** 三层共用的小积木：词条芯片、文件类型徽标、小节标题行、记忆引文块、页内说明行。 */
 
 export function WikiChip({ node, onClick, label }: { node: WikiNode; onClick: () => void; label?: string }) {
 	return (
-		<button
-			type="button"
-			className="v2-kn-chip"
-			onClick={(e) => {
-				e.stopPropagation();
-				onClick();
-			}}
-		>
+		<MetaTag tone="accent" onClick={onClick}>
 			{label ?? `[[${node.slug}]]`}
-		</button>
+		</MetaTag>
 	);
 }
 

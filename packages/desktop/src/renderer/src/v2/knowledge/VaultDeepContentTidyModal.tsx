@@ -5,7 +5,7 @@ import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useI18nStore } from "../../i18n";
 import { pushToast } from "../../stores/toasts";
 import { startBotSession } from "../bot-session";
-import { V2Button } from "../primitives";
+import { Select, StatusChip, V2Button } from "../primitives";
 import {
 	buildClusterPreview,
 	buildDeepTidyPrompt,
@@ -79,7 +79,7 @@ function DeepTidyFormBody(props: {
 					{isEn ? "Est. tokens" : "估算 Token"}:{" "}
 					<strong className="tabular-nums">~{formatTokens(estimate.estimatedTokens)}</strong>
 				</span>
-				<span className="v2-kn-jev-pill" data-ready={props.jevReady || undefined}>
+				<StatusChip tone={props.jevLoading ? "working" : props.jevReady ? "ok" : "idle"}>
 					{props.jevLoading
 						? isEn
 							? "Checking Jev…"
@@ -89,7 +89,7 @@ function DeepTidyFormBody(props: {
 							: isEn
 								? "Jev not configured"
 								: "Jev 未配置"}
-				</span>
+				</StatusChip>
 			</div>
 			<fieldset className="v2-kn-deep-engines">
 				<legend>{isEn ? "Collaborative Engine" : "协同整理引擎"}</legend>
@@ -131,17 +131,19 @@ function DeepTidyFormBody(props: {
 				</label>
 			</fieldset>
 			<div className="v2-kn-deep-row">
-				<label className="v2-kn-deep-label">
+				<div className="v2-kn-deep-label">
 					<span>{isEn ? "Scope" : "整理范围"}</span>
-					<select
-						className="v2-kn-source-select"
+					<Select
+						size="sm"
+						label={isEn ? "Scope" : "整理范围"}
 						value={props.scope}
-						onChange={(e) => props.setScope(e.target.value as DeepTidyScope)}
-					>
-						<option value="all">{isEn ? "Entire Vault" : "全库"}</option>
-						<option value="subdir">{isEn ? "Specific Subdirectory" : "指定子目录"}</option>
-					</select>
-				</label>
+						options={[
+							{ value: "all", label: isEn ? "Entire Vault" : "全库" },
+							{ value: "subdir", label: isEn ? "Specific Subdirectory" : "指定子目录" },
+						]}
+						onChange={(v) => props.setScope(v as DeepTidyScope)}
+					/>
+				</div>
 				{props.scope === "subdir" && (
 					<input
 						type="text"

@@ -63,7 +63,7 @@ function Rendered({ content }: { content: string }) {
 	return (
 		<div className="v2-bot-doc-md markdown-body select-text" data-testid="v2-bot-doc-rendered">
 			{content.trim() ? (
-				<MarkdownRender content={content} final fade={false} />
+				<MarkdownRender content={content} final fade={false} deferNodesUntilVisible={false} />
 			) : (
 				<p className="v2-side-empty">{t("bots.v2.doc.empty")}</p>
 			)}

@@ -1,4 +1,5 @@
 import { useT } from "../../i18n";
+import { Segmented } from "../primitives";
 import type { WikiSubView } from "./types";
 import type { KnView } from "./use-kn-view";
 import { VaultOnboardingCard } from "./VaultOnboardingCard";
@@ -28,20 +29,16 @@ function WikiTopbar({ view }: { view: KnView }) {
 					</span>
 				))}
 			</div>
-			<div className="v2-kn-pills is-small" role="tablist">
-				{SUB_VIEWS.map((sub) => (
-					<button
-						key={sub}
-						type="button"
-						role="tab"
-						aria-selected={view.nav.subView === sub}
-						className={view.nav.subView === sub ? "is-on" : ""}
-						onClick={() => view.patch({ subView: sub })}
-					>
-						{t(`memoryPage.v2.wiki.sub.${sub}`)}
-					</button>
-				))}
-			</div>
+			<Segmented
+				size="sm"
+				label={t("memoryPage.v2.wiki.filterLabel")}
+				value={view.nav.subView}
+				options={SUB_VIEWS.map((sub) => ({
+					value: sub,
+					label: t(`memoryPage.v2.wiki.sub.${sub}`),
+				}))}
+				onChange={(subView) => view.patch({ subView })}
+			/>
 		</div>
 	);
 }

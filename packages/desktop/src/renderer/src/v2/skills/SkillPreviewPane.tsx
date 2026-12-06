@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { stripYamlFrontmatter } from "../../lib/format";
+import { V2Button } from "../primitives";
 import { DeleteButton, McpToggleButton, type RowEnv, SkillUpdateButton } from "./CapabilityRow";
 import { type CapItem, formatRepoDisplay } from "./capability-items";
 import { PreviewZhBrief } from "./SkillPreviewBrief";
@@ -114,14 +115,13 @@ function PreviewFacts({ item, cwd }: { item: CapItem; cwd: string | null }) {
 					<div className="v2-cap-fact-path">
 						<span className="v2-cap-mono">{address}</span>
 						{localAddr && (
-							<button
-								type="button"
-								className="v2-cap-btn is-small"
+							<V2Button
+								size="sm"
 								onClick={() => void getPi().fileAction("reveal", address, cwd, null)}
 								data-testid="v2-skill-preview-reveal"
 							>
 								{t("skillsConnections.v2.preview.revealInFolder")}
-							</button>
+							</V2Button>
 						)}
 					</div>
 				</div>
@@ -185,22 +185,14 @@ export function SkillPreviewPane({ item, env }: { item: CapItem; env: RowEnv }) 
 				</div>
 				<div className="v2-cap-drawer-left">
 					{item.category === "mcp" && (
-						<button
-							type="button"
-							className="v2-cap-btn is-small"
-							onClick={() => void getPi().openMcpConfig(env.cwd ?? undefined)}
-						>
+						<V2Button size="sm" onClick={() => void getPi().openMcpConfig(env.cwd ?? undefined)}>
 							{t("skillsConnections.v2.openConfigFile")}
-						</button>
+						</V2Button>
 					)}
 					{configTarget && (
-						<button
-							type="button"
-							className="v2-cap-btn is-primary is-small"
-							onClick={() => env.onConfig(configTarget)}
-						>
+						<V2Button size="sm" variant="primary" onClick={() => env.onConfig(configTarget)}>
 							{t("skillsConnections.v2.openSettings")}
-						</button>
+						</V2Button>
 					)}
 				</div>
 			</div>

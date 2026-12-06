@@ -9,6 +9,7 @@ import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { stripIpcErrorPrefix } from "../../lib/format";
 import { pushToast } from "../../stores/toasts";
+import { FilterPillGroup, InlineBanner, StatusChip, V2Button } from "../primitives";
 import { StreamBar } from "../settings/parts";
 import { DiffPreviewPane } from "./DiffPreviewPane";
 
@@ -301,48 +302,51 @@ export function TidyPlanTab({ revision, cwd, onMutated, autoScan = false }: Tidy
 		<div className="v2-kn-tidy-tab" data-testid="v2-kn-tidy-tab">
 			<StreamBar active={s.busy} />
 			<div className="v2-kn-tidy-controls">
-				<fieldset className="v2-kn-tidy-cats" aria-label={t("memoryPage.v2.tidy.catGroupLabel")}>
-					{ALL_CATEGORIES.map((cat) => (
-						<label key={cat} className="v2-kn-check-pill">
-							<input type="checkbox" checked={s.categories.has(cat)} onChange={() => s.toggleCategory(cat)} />
-							<span>{t(`memoryPage.v2.tidy.cat.${cat}`)}</span>
-						</label>
-					))}
-				</fieldset>
+				<FilterPillGroup
+					mode="multi"
+					ariaLabel={t("memoryPage.v2.tidy.catGroupLabel")}
+					items={ALL_CATEGORIES.map((cat) => ({
+						id: cat,
+						label: t(`memoryPage.v2.tidy.cat.${cat}`),
+						active: s.categories.has(cat),
+					}))}
+					onToggle={(cat) => s.toggleCategory(cat)}
+				/>
 				<div className="v2-kn-row">
-					<button
-						type="button"
-						className="v2-cap-btn"
+					<V2Button
+						size="sm"
 						disabled={s.busy}
 						onClick={() => void s.runHealthCheck()}
 						data-testid="v2-kn-health-btn"
 					>
 						{t("memoryPage.v2.tidy.healthBtn")}
-					</button>
-					<button
-						type="button"
-						className="v2-cap-btn is-primary"
+					</V2Button>
+					<V2Button
+						size="sm"
+						variant="primary"
 						disabled={s.busy || s.categories.size === 0 || revision === null}
 						onClick={() => void s.generatePlan()}
 						data-testid="v2-kn-plan-btn"
 					>
 						{t("memoryPage.v2.tidy.planBtn")}
-					</button>
+					</V2Button>
 				</div>
 			</div>
 			{s.health && (
-				<div className="v2-kn-health-strip" data-testid="v2-kn-health-strip">
+				<InlineBanner tone={healthEntries.length === 0 ? "ok" : "warn"} testId="v2-kn-health-strip">
 					{healthEntries.length === 0 ? (
-						<span className="v2-kn-ok-tag">{t("memoryPage.v2.tidy.healthClean")}</span>
+						<StatusChip tone="ok">{t("memoryPage.v2.tidy.healthClean")}</StatusChip>
 					) : (
-						healthEntries.map(([key, count]) => (
-							<span key={key} className="v2-kn-health-card">
-								<span>{key}</span>
-								<strong>{count}</strong>
-							</span>
-						))
+						<div className="v2-kn-row">
+							{healthEntries.map(([key, count]) => (
+								<span key={key} className="v2-kn-health-card">
+									<span>{key}</span>
+									<strong>{count}</strong>
+								</span>
+							))}
+						</div>
 					)}
-				</div>
+				</InlineBanner>
 			)}
 			{s.error && (
 				<p role="alert" className="v2-cap-note">
@@ -371,15 +375,15 @@ export function TidyPlanTab({ revision, cwd, onMutated, autoScan = false }: Tidy
 					</div>
 					<div className="v2-kn-modal-foot">
 						<span className="v2-kn-skel-note">{t("memoryPage.v2.tidy.safeApplyHint")}</span>
-						<button
-							type="button"
-							className="v2-cap-btn is-primary"
+						<V2Button
+							size="sm"
+							variant="primary"
 							disabled={s.busy || activeCount <= 0}
 							onClick={() => void s.applySelected()}
 							data-testid="v2-kn-tidy-apply-btn"
 						>
 							{t("memoryPage.v2.tidy.applyBtn", { count: activeCount })}
-						</button>
+						</V2Button>
 					</div>
 				</>
 			) : (

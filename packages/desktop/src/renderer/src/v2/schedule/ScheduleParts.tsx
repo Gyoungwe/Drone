@@ -2,6 +2,7 @@ import type { BotSummary } from "@drone/shared";
 import type { ReactNode } from "react";
 import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { useT } from "../../i18n";
+import { Segmented, Select, StatusChip, V2Button } from "../primitives";
 import { type HistoryStatus, warnStatus } from "./schedule-model";
 
 export type ScheduleTab = "calendar" | "list" | "history";
@@ -20,9 +21,9 @@ export function PageHead({ onCreate }: { onCreate: () => void }) {
 				<h1 className="v2-cap-h1">{t("schedule.title")}</h1>
 				<p className="v2-cap-sub">{t("schedule.v2.subtitle")}</p>
 			</div>
-			<button type="button" className="v2-cap-btn is-primary is-round" onClick={onCreate}>
+			<V2Button size="sm" variant="primary" onClick={onCreate}>
 				+ {t("schedule.v2.create")}
-			</button>
+			</V2Button>
 		</header>
 	);
 }
@@ -41,21 +42,16 @@ export function Toolbar(props: {
 	const t = useT();
 	return (
 		<div className="v2-cap-toolbar">
-			<div className="v2-set-seg" role="tablist">
-				{TABS.map((tab) => (
-					<button
-						key={tab}
-						type="button"
-						role="tab"
-						aria-selected={props.tab === tab}
-						className={props.tab === tab ? "is-on" : ""}
-						onClick={() => props.onTab(tab)}
-					>
-						{t(TAB_KEYS[tab])}
-						{props.counts[tab] !== undefined && <span className="v2-cap-count">{props.counts[tab]}</span>}
-					</button>
-				))}
-			</div>
+			<Segmented
+				label={t("schedule.title")}
+				value={props.tab}
+				options={TABS.map((tab) => ({
+					value: tab,
+					label: t(TAB_KEYS[tab]),
+					count: props.counts[tab],
+				}))}
+				onChange={props.onTab}
+			/>
 			<div className="v2-cap-toolbar-right">
 				<input
 					className="v2-cap-search"
@@ -65,19 +61,16 @@ export function Toolbar(props: {
 					aria-label={t("schedule.v2.search")}
 					onChange={(e) => props.onQuery(e.target.value)}
 				/>
-				<select
-					className="v2-set-select"
-					aria-label={t("schedule.v2.botFilter")}
+				<Select
+					size="sm"
+					label={t("schedule.v2.botFilter")}
 					value={props.botId}
-					onChange={(e) => props.onBot(e.target.value)}
-				>
-					<option value="">{t("schedule.v2.allBots")}</option>
-					{props.bots.map((bot) => (
-						<option key={bot.id} value={bot.id}>
-							{bot.name}
-						</option>
-					))}
-				</select>
+					options={[
+						{ value: "", label: t("schedule.v2.allBots") },
+						...props.bots.map((bot) => ({ value: bot.id, label: bot.name })),
+					]}
+					onChange={props.onBot}
+				/>
 			</div>
 		</div>
 	);
@@ -103,14 +96,9 @@ export function BotMark({ bot, on }: { bot: Pick<BotSummary, "avatar" | "name" |
 	);
 }
 
-/** 运行结果胶囊：完成用绿点，等你定 / 没做成用警示底。 */
+/** 运行结果状态：完成用绿点，等你定 / 没做成用警示色。 */
 export function StatusTag({ status }: { status: HistoryStatus }) {
 	const t = useT();
-	const tone = status === "pass" ? "is-ok" : warnStatus(status) ? "is-warn" : "";
-	return (
-		<span className={`v2-sch-tag ${tone}`}>
-			<span className="v2-cap-dot" aria-hidden="true" />
-			{t(`schedule.v2.status.${status}`)}
-		</span>
-	);
+	const tone = status === "pass" ? "ok" : warnStatus(status) ? "warn" : "idle";
+	return <StatusChip tone={tone}>{t(`schedule.v2.status.${status}`)}</StatusChip>;
 }

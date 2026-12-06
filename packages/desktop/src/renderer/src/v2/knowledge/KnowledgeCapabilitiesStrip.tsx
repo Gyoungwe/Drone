@@ -6,6 +6,7 @@ import { stripIpcErrorPrefix } from "../../lib/format";
 import { pushToast } from "../../stores/toasts";
 import { useUiStore } from "../../stores/ui";
 import { startBotSession } from "../bot-session";
+import { CountBadge, V2Button } from "../primitives";
 import type { KnView } from "./use-kn-view";
 
 const errMsg = (e: unknown) => stripIpcErrorPrefix(e instanceof Error ? e.message : String(e));
@@ -72,54 +73,45 @@ export function KnowledgeCapabilitiesStrip({ view }: { view: KnView }) {
 			aria-label={t("memoryPage.v2.capabilities.barLabel")}
 			data-testid="v2-kn-capabilities-bar"
 		>
-			<button
-				type="button"
-				className="v2-kn-cap-item"
-				onClick={() => view.openTidy()}
-				data-testid="v2-kn-cap-tidy"
-			>
+			<V2Button size="sm" onClick={() => view.openTidy()} data-testid="v2-kn-cap-tidy">
 				<span>{t("memoryPage.v2.capabilities.tidy")}</span>
-				{view.pendingBadgeCount > 0 && <span className="v2-kn-badge">{view.pendingBadgeCount}</span>}
-			</button>
-			<button
-				type="button"
-				className="v2-kn-cap-item"
+				{view.pendingBadgeCount > 0 && <CountBadge count={view.pendingBadgeCount} />}
+			</V2Button>
+			<V2Button
+				size="sm"
 				disabled={busyKey !== null}
 				onClick={() => void handleInitSkeleton()}
 				data-testid="v2-kn-cap-skeleton"
 			>
-				<span>{t("memoryPage.v2.capabilities.skeleton")}</span>
-			</button>
-			<button
-				type="button"
-				className="v2-kn-cap-item"
+				{t("memoryPage.v2.capabilities.skeleton")}
+			</V2Button>
+			<V2Button
+				size="sm"
 				disabled={busyKey !== null}
 				onClick={() => void handleAntBot()}
 				data-testid="v2-kn-cap-ant"
 			>
-				<span>{t("memoryPage.v2.capabilities.ant")}</span>
-			</button>
-			<button
-				type="button"
-				className="v2-kn-cap-item"
+				{t("memoryPage.v2.capabilities.ant")}
+			</V2Button>
+			<V2Button
+				size="sm"
 				disabled={busyKey !== null}
 				onClick={() => void handleOpenDir()}
 				data-testid="v2-kn-cap-open-dir"
 			>
-				<span>{t("memoryPage.v2.capabilities.openDir")}</span>
-			</button>
-			<button type="button" className="v2-kn-cap-item" onClick={handleOpenSync} data-testid="v2-kn-cap-sync">
-				<span>{t("memoryPage.v2.capabilities.sync")}</span>
-			</button>
-			<button
-				type="button"
-				className="v2-kn-cap-item"
+				{t("memoryPage.v2.capabilities.openDir")}
+			</V2Button>
+			<V2Button size="sm" onClick={handleOpenSync} data-testid="v2-kn-cap-sync">
+				{t("memoryPage.v2.capabilities.sync")}
+			</V2Button>
+			<V2Button
+				size="sm"
 				title={isEn ? "Deep-read & consolidate notes · Jev clustering" : "精读全文归并重组 · 支持 Jev 聚类"}
 				onClick={() => view.setVaultModal("deep-tidy")}
 				data-testid="v2-kn-cap-deep-tidy"
 			>
-				<span>{isEn ? "Deep Content Tidy" : "深度内容整理"}</span>
-			</button>
+				{isEn ? "Deep Content Tidy" : "深度内容整理"}
+			</V2Button>
 		</nav>
 	);
 }

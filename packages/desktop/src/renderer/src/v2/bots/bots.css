@@ -43,23 +43,6 @@
 	color: var(--color-ink-dim);
 }
 
-.v2-bot-new {
-	flex: none;
-	white-space: nowrap;
-	display: inline-flex;
-	align-items: center;
-	gap: var(--space-1);
-	height: 26px;
-	padding: 0 var(--space-2);
-	border: 1px solid var(--color-border);
-	border-radius: var(--radius-sm);
-	background: var(--color-surface);
-	font-size: 12px;
-	font-weight: 500;
-	color: var(--color-ink);
-	cursor: pointer;
-}
-
 .v2-bot-group-label {
 	display: flex;
 	justify-content: space-between;
@@ -178,18 +161,6 @@
 	font-size: 18px;
 	font-weight: 600;
 	line-height: 26px;
-}
-
-.v2-bot-tag {
-	display: inline-flex;
-	align-items: center;
-	height: 18px;
-	padding: 0 var(--space-1);
-	border: 1px solid var(--color-border);
-	border-radius: var(--radius-sm);
-	font-size: 11px;
-	font-weight: 500;
-	color: var(--color-ink-dim);
 }
 
 .v2-bot-switch {
@@ -395,33 +366,6 @@
 	color: var(--color-ink);
 }
 
-.v2-bot-btn {
-	height: 28px;
-	padding: 0 var(--space-3);
-	border: 1px solid var(--color-border);
-	border-radius: var(--radius-md);
-	background: var(--color-surface);
-	font-size: 12px;
-	font-weight: 500;
-	color: var(--color-ink);
-	cursor: pointer;
-}
-
-.v2-bot-btn.is-primary {
-	border-color: var(--color-ink);
-	background: var(--color-ink);
-	color: var(--color-on-ink);
-}
-
-.v2-bot-btn.is-danger {
-	color: var(--color-err);
-}
-
-.v2-bot-btn:disabled {
-	opacity: 0.45;
-	cursor: default;
-}
-
 .v2-bot-cap-list > * + *,
 .v2-bot-pick-list > * + * {
 	border-top: 1px solid var(--color-border);
@@ -495,17 +439,7 @@
 	accent-color: var(--color-ink);
 }
 
-/* ---------- 权限提示、定时摘要、新建表单 ---------- */
-.v2-bot-warn {
-	margin: var(--space-2) 0 0;
-	padding: var(--space-2) var(--space-3);
-	border: 1px solid var(--color-warn-border);
-	border-radius: var(--radius-md);
-	font-size: 12px;
-	line-height: 18px;
-	color: var(--color-warn);
-}
-
+/* ---------- 定时摘要、新建表单 ---------- */
 .v2-bot-schedule {
 	font-size: 12px;
 	line-height: 20px;
@@ -562,37 +496,6 @@
 .v2-bot-avatars button.is-active {
 	border-color: var(--color-ink);
 	box-shadow: 0 0 0 1px var(--color-ink);
-}
-
-/* 内置工具折叠行：页底一行淡字，展开后才显示工具清单；不加框、不抢视线 */
-.v2-bot-fold {
-	display: inline-flex;
-	align-items: center;
-	gap: var(--space-1);
-	margin-top: var(--space-6);
-	padding: 0;
-	border: 0;
-	background: transparent;
-	color: var(--color-ink-faint);
-	font: inherit;
-	font-size: 11.5px;
-	cursor: pointer;
-}
-
-.v2-bot-fold:hover {
-	color: var(--color-ink-dim);
-}
-
-.v2-bot-fold.is-open {
-	margin-top: 0;
-	color: inherit;
-	font-size: inherit;
-	font-weight: inherit;
-	letter-spacing: inherit;
-}
-
-.v2-bot-fold.is-open svg {
-	transform: rotate(90deg);
 }
 
 /* ---------- 宽屏右侧辅助栏（项目空间 / Bot 设置页共用模板） ---------- */
@@ -710,39 +613,6 @@
 	font: 400 11px / 16px var(--v2-font-mono, ui-monospace, monospace);
 	font-variant-numeric: tabular-nums;
 	color: var(--color-ink-faint);
-}
-
-.v2-side-badge {
-	flex: none;
-	padding: 0 6px;
-	border: 1px solid var(--color-border);
-	border-radius: 999px;
-	font-size: 10.5px;
-	font-weight: 500;
-	line-height: 16px;
-	color: var(--color-ink-dim);
-}
-
-.v2-side-badge.is-done {
-	border-color: var(--color-ok);
-	color: var(--color-ok);
-}
-
-.v2-side-badge.is-running,
-.v2-side-badge.is-in_progress {
-	border-color: var(--color-stream-mid, var(--color-accent));
-	color: var(--color-accent);
-}
-
-.v2-side-badge.is-waiting,
-.v2-side-badge.is-needs_you {
-	border-color: var(--color-warn);
-	color: var(--color-warn);
-}
-
-.v2-side-badge.is-error {
-	border-color: var(--color-err);
-	color: var(--color-err);
 }
 
 .v2-side-file-btn {

@@ -2,6 +2,7 @@ import type { PackageSourcePreview } from "@drone/shared";
 import { getPi } from "../../api";
 import { EditorialModal, type EditorialModalAction } from "../../components/ui/EditorialModal";
 import { useT } from "../../i18n";
+import { V2Button } from "../primitives";
 import { Segmented, StreamBar } from "../settings/parts";
 import { type PluginSource, usePluginInstall } from "./plugin-install";
 
@@ -90,12 +91,12 @@ function SpecFields({ flow }: { flow: ReturnType<typeof usePluginInstall> }) {
 			</label>
 			{flow.source === "local" && (
 				<span className="v2-cap-browse">
-					<button type="button" className="v2-cap-btn is-small" onClick={() => void browse("file")}>
+					<V2Button size="sm" onClick={() => void browse("file")}>
 						{t("skillsConnections.v2.plugin.browseFile")}
-					</button>
-					<button type="button" className="v2-cap-btn is-small" onClick={() => void browse("directory")}>
+					</V2Button>
+					<V2Button size="sm" onClick={() => void browse("directory")}>
 						{t("skillsConnections.v2.plugin.browse")}
-					</button>
+					</V2Button>
 				</span>
 			)}
 			{flow.source === "git" && (

@@ -3,6 +3,7 @@ import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useT } from "../../i18n";
+import { V2Button } from "../primitives";
 import { Segmented, StreamBar } from "../settings/parts";
 import { EMPTY_HOST_FORM, type HostForm, hostInputFromForm } from "./host-model";
 
@@ -131,9 +132,9 @@ function HostCredentialFields({
 					mono
 					onChange={set("identityFile")}
 				/>
-				<button type="button" className="v2-host-btn" onClick={() => void pickKey()}>
+				<V2Button size="sm" onClick={() => void pickKey()}>
 					{t("panel.compute.v2.pickKey")}
-				</button>
+				</V2Button>
 			</div>
 		</div>
 	);
