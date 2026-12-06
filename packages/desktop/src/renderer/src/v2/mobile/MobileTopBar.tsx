@@ -93,7 +93,9 @@ function useTopBarTitle() {
 	return { title, inConversation, streaming };
 }
 
-/** 手机端新建草稿任务：当前 cwd 为空时依次回退已选课题与日常空间目录，避免冷启动点击 `+` 静默无反应。 */
+const coldStartDraft: { pending: Promise<void> | null } = { pending: null };
+
+/** 手机端新建草稿任务：当前 cwd 为空时依次回退已选课题与日常空间目录，避免冷启动点击 `+` 静默无反应或连点重复建空草稿。 */
 export function startMobileDraftTask(): void {
 	const activate = (targetCwd: string) => {
 		useSessionsStore.getState().createDraftSession(targetCwd);
@@ -105,9 +107,14 @@ export function startMobileDraftTask(): void {
 		activate(immediateCwd);
 		return;
 	}
-	void initDailyDir().then((dailyDir) => {
-		if (dailyDir) activate(dailyDir);
-	});
+	if (coldStartDraft.pending) return;
+	coldStartDraft.pending = initDailyDir()
+		.then((dailyDir) => {
+			if (dailyDir) activate(dailyDir);
+		})
+		.finally(() => {
+			coldStartDraft.pending = null;
+		});
 }
 
 /** 手机端安静纸墨顶栏：左侧边栏菜单按钮 + 状态点与会话/页面标题，右侧仅观察标签(按需)、退出预览、新建任务与设置。 */

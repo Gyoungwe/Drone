@@ -58,12 +58,26 @@ describe("shouldSuppressExtensionNotice", () => {
 		expect(
 			shouldSuppressExtensionNotice("/Users/u/.pi/agent/mcp.json: preconnect timed out", "warning"),
 		).toBe(true);
+		expect(
+			shouldSuppressExtensionNotice(
+				"MCP servers need attention:\n  playwright-chrome: failed to connect (timeout)\nRun /mcp to fix.",
+				"warning",
+			),
+		).toBe(true);
+		expect(
+			shouldSuppressExtensionNotice(
+				"MCP servers are still connecting; their tools become available once connected.",
+				"info",
+			),
+		).toBe(true);
 	});
 
 	it("preserves explicit tool-call errors and actionable extension notices", () => {
 		expect(shouldSuppressExtensionNotice("Tool mcp_playwright failed: element not found", "error")).toBe(
 			false,
 		);
+		expect(shouldSuppressExtensionNotice("pi-knowledge: failed to write note to vault", "error")).toBe(false);
+		expect(shouldSuppressExtensionNotice("zotero: failed to export BibTeX", "error")).toBe(false);
 		expect(shouldSuppressExtensionNotice("能力索引：发现 1 个缺失依赖", "warning")).toBe(false);
 		expect(shouldSuppressExtensionNotice("Model is no longer available", "warning")).toBe(false);
 	});

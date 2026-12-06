@@ -1,4 +1,5 @@
 import type { IncomingMessage } from "node:http";
+import { isAbsolute } from "node:path";
 import {
 	AppContract,
 	channelOf,
@@ -9,7 +10,7 @@ import {
 import { type RawData, WebSocket } from "ws";
 import type { RegisteredChannelHandler } from "../ipc/bind-contract";
 import { createMobileCallerEvent } from "../ipc/caller-guard";
-import { resolveAuthorizedMobileFile } from "./file-access";
+import { MobileFileAccessError, resolveAuthorizedMobileFile } from "./file-access";
 import { isRemoteIpAllowed } from "./network";
 import { assertMobileMethodAllowed, isMobileBroadcastBlocked, MobileGatewayPolicyError } from "./policy";
 import type { MobileGatewayStore } from "./store";
@@ -77,6 +78,16 @@ function parseJsonObject(raw: RawData): Record<string, unknown> | null {
 	}
 }
 
+async function assertAuthorizedMobileDirectory(
+	cwd: unknown,
+	getAllowedRoots: () => Promise<string[]>,
+): Promise<string> {
+	if (typeof cwd !== "string" || cwd.length === 0 || !isAbsolute(cwd)) {
+		throw new MobileFileAccessError(400, "Authorized absolute project directory is required");
+	}
+	return resolveAuthorizedMobileFile(cwd, undefined, getAllowedRoots);
+}
+
 async function guardMobilePathArgs(
 	channel: string,
 	args: readonly unknown[],
@@ -88,22 +99,15 @@ async function guardMobilePathArgs(
 		await resolveAuthorizedMobileFile(target, cwd, getAllowedRoots);
 		return;
 	}
-	if (channel === LIST_PROJECT_FILES_CHANNEL && typeof args[0] === "string" && args[0].length > 0) {
-		await resolveAuthorizedMobileFile(args[0], undefined, getAllowedRoots);
-		return;
-	}
-	if (channel === LIST_SLASH_COMMANDS_FOR_CWD_CHANNEL && typeof args[0] === "string" && args[0].length > 0) {
-		await resolveAuthorizedMobileFile(args[0], undefined, getAllowedRoots);
+	if (channel === LIST_PROJECT_FILES_CHANNEL || channel === LIST_SLASH_COMMANDS_FOR_CWD_CHANNEL) {
+		await assertAuthorizedMobileDirectory(args[0], getAllowedRoots);
 		return;
 	}
 	if (channel === CREATE_SESSION_CHANNEL) {
 		const options = args[0];
-		if (typeof options === "object" && options !== null && "cwd" in options) {
-			const cwd = (options as { cwd?: unknown }).cwd;
-			if (typeof cwd === "string" && cwd.length > 0) {
-				await resolveAuthorizedMobileFile(cwd, undefined, getAllowedRoots);
-			}
-		}
+		const cwd =
+			typeof options === "object" && options !== null ? (options as { cwd?: unknown }).cwd : undefined;
+		await assertAuthorizedMobileDirectory(cwd, getAllowedRoots);
 	}
 }
 
@@ -112,9 +116,8 @@ async function resolveMobileEnsureProjectTrust(
 	args: readonly unknown[],
 	getAllowedRoots: () => Promise<string[]>,
 ): Promise<boolean> {
-	const cwd = typeof args[0] === "string" ? args[0] : "";
 	try {
-		await resolveAuthorizedMobileFile(cwd, undefined, getAllowedRoots);
+		await assertAuthorizedMobileDirectory(args[0], getAllowedRoots);
 		return true;
 	} catch {
 		throw new MobileGatewayPolicyError(

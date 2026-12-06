@@ -23,7 +23,9 @@ const PATH_TOKEN = /(^|[\s(])((?:~\/|\/)[\w.~/-]+)/g;
 const NAMED_LIST = /^([^"]*?):\s+("[\s\S]*)$/;
 const NAMED_ITEM = /^"([^"]+)":\s*([\s\S]*)$/;
 const IGNORED_SETTINGS_RE = /\bIgnored settings\b/i;
-const MCP_PRECONNECT_NOISE_RE = /^[A-Za-z0-9_-]+:\s+(?:failed\b|needs sign-in)/im;
+const MCP_ATTENTION_HEADER_RE = /^MCP servers need attention:/i;
+const MCP_STILL_CONNECTING_RE = /^MCP servers are still connecting\b/i;
+const MCP_PRECONNECT_NOISE_RE = /^\s*[A-Za-z0-9_-]+:\s+(?:failed\b|needs sign-in)/im;
 const MCP_CONFIG_PRECONNECT_RE = /\bmcp\.json\b.*(?:timed?\s*out|timeout|failed|connect)/i;
 const SKILL_INDEX_PREFIX_RE = /^能力索引(?:诊断)?[：:]\s*/;
 const KNOWLEDGE_NOTICE_RE = /\b(?:Knowledge Vault|pi-knowledge)\b/i;
@@ -62,12 +64,11 @@ export function shouldSuppressExtensionNotice(
 ): boolean {
 	const trimmed = message.trim();
 	if (!trimmed) return true;
-	if (IGNORED_SETTINGS_RE.test(trimmed)) return true;
+	if (IGNORED_SETTINGS_RE.test(trimmed) || MCP_ATTENTION_HEADER_RE.test(trimmed)) return true;
 	if (severity !== "error") {
+		if (MCP_STILL_CONNECTING_RE.test(trimmed)) return true;
 		if (MCP_PRECONNECT_NOISE_RE.test(trimmed)) return true;
 		if (MCP_CONFIG_PRECONNECT_RE.test(trimmed)) return true;
-	} else if (MCP_PRECONNECT_NOISE_RE.test(trimmed) && !/\btool\b/i.test(trimmed)) {
-		return true;
 	}
 	return false;
 }

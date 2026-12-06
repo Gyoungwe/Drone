@@ -152,4 +152,35 @@ describe("MobileTopBar", () => {
 		expect(useUiStore.getState().view).toBe("chat");
 		expect(useMobileNavStore.getState().tab).toBe("chat");
 	});
+
+	it("deduplicates rapid taps while initDailyDir is pending on cold start", async () => {
+		let resolveDaily: ((dir: string) => void) | undefined;
+		const getDailyDir = vi.fn(
+			() =>
+				new Promise<string>((resolve) => {
+					resolveDaily = resolve;
+				}),
+		);
+		const createDraftSession = vi.fn();
+		Object.defineProperty(window, "pi", {
+			configurable: true,
+			value: { getDailyDir },
+		});
+		setDailyDirForTest(null);
+		useSessionsStore.setState({ activeSessionId: null, cwd: null, createDraftSession });
+		useProjectsStore.setState({ selectedCwd: null });
+
+		render(<MobileTopBar />);
+		const btn = screen.getByTestId("v2-mobile-new-task");
+		fireEvent.click(btn);
+		fireEvent.click(btn);
+		fireEvent.click(btn);
+
+		expect(getDailyDir).toHaveBeenCalledOnce();
+		resolveDaily?.("/tmp/.drone/daily");
+		await waitFor(() => {
+			expect(createDraftSession).toHaveBeenCalledOnce();
+			expect(createDraftSession).toHaveBeenCalledWith("/tmp/.drone/daily");
+		});
+	});
 });

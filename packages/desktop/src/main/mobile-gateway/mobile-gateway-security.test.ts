@@ -93,6 +93,7 @@ async function setupFixture() {
 	await writeFile(join(prefixSibling, "secret.txt"), "PREFIX-SECRET", "utf8");
 	await writeFile(join(untrusted, "untrusted.html"), "<h1>untrusted</h1>", "utf8");
 	await symlink(join(prefixSibling, "secret.html"), join(trusted, "link-escape.html"));
+	await symlink(untrusted, join(trusted, "link-dir-escape"));
 
 	const calls = new Map<string, ReturnType<typeof vi.fn>>();
 	const nowRef = { value: 1_700_000_000_000 };
@@ -209,6 +210,39 @@ describe("Mobile Gateway HTML preview & path boundary", () => {
 			data: true,
 		});
 		expect(calls.has(channelOf(SessionsContract, "ensureProjectTrust"))).toBe(false);
+		client.ws.close();
+	});
+});
+
+describe("Mobile Gateway session directory bypass hardening", () => {
+	it("rejects omitted, empty, non-string, relative, and symlink-escaping cwd args", async () => {
+		const { trusted, wsUrl, deviceToken } = await setupFixture();
+		const client = await connectWs(wsUrl);
+		client.ws.send(JSON.stringify({ type: "hello", token: deviceToken, lastSeq: 0 }));
+		await client.nextMessage();
+
+		const linkDirEscape = join(trusted, "link-dir-escape");
+		const denied: Array<[string, unknown[]]> = [
+			[channelOf(SessionsContract, "listProjectFiles"), []],
+			[channelOf(SessionsContract, "listProjectFiles"), [""]],
+			[channelOf(SessionsContract, "listProjectFiles"), ["."]],
+			[channelOf(SessionsContract, "listSlashCommandsForCwd"), []],
+			[channelOf(SessionsContract, "listSlashCommandsForCwd"), ["."]],
+			[channelOf(SessionsContract, "createSession"), []],
+			[channelOf(SessionsContract, "createSession"), [{}]],
+			[channelOf(SessionsContract, "createSession"), [{ cwd: "" }]],
+			[channelOf(SessionsContract, "createSession"), [{ cwd: 123 }]],
+			[channelOf(SessionsContract, "createSession"), [{ cwd: "." }]],
+			[channelOf(SessionsContract, "createSession"), [{ cwd: linkDirEscape }]],
+		];
+		for (const [idx, [channel, args]] of denied.entries()) {
+			expect((await client.invoke(idx + 1, channel, args)).ok).toBe(false);
+		}
+		for (const [idx, badCwd] of ["", ".", linkDirEscape].entries()) {
+			const res = await client.invoke(50 + idx, channelOf(SessionsContract, "ensureProjectTrust"), [badCwd]);
+			expect(res.ok).toBe(false);
+			expect((res.error as { code: string }).code).toBe("mobile_desktop_only");
+		}
 		client.ws.close();
 	});
 });
