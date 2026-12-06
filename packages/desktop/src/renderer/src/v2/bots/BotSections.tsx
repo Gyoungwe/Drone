@@ -8,6 +8,7 @@ import { pushToast } from "../../stores/toasts";
 import { GroupLabel, Rows, Segmented, Select, SettingRow } from "../settings/parts";
 import { type BotMemory, BotMemoryDocCard, docCounts } from "./BotSideMemorySection";
 import type { BotPatch } from "./bot-actions";
+import type { MemoryLayer } from "./unified-memory-doc";
 
 type T = ReturnType<typeof useT>;
 type Save = (patch: BotPatch) => void;
@@ -181,7 +182,7 @@ export function MemorySection({
 	readOnly: boolean;
 	save: Save;
 	memory: BotMemory;
-	onOpenMemoryDoc: () => void;
+	onOpenMemoryDoc: (scope: MemoryLayer) => void;
 }) {
 	const t = useT();
 	const access = detail.memoryAccess;

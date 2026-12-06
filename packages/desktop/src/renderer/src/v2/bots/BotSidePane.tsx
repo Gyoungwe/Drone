@@ -177,7 +177,14 @@ export function BotSidePane({
 			/>
 		);
 	if (docTarget?.kind === "memory-doc")
-		return <UnifiedMemoryDoc memory={memory} onBack={() => onDocTarget(null)} />;
+		return (
+			<UnifiedMemoryDoc
+				key={docTarget.scope}
+				scope={docTarget.scope}
+				memory={memory}
+				onBack={() => onDocTarget(null)}
+			/>
+		);
 
 	return (
 		<div className="v2-side-pane" data-testid="v2-bot-side-pane">
@@ -206,7 +213,7 @@ export function BotSidePane({
 				cwd={cwd}
 				memory={memory}
 				focusSignal={memoryFocus}
-				onOpen={() => onDocTarget({ kind: "memory-doc" })}
+				onOpen={(scope) => onDocTarget({ kind: "memory-doc", scope })}
 			/>
 
 			<section className="v2-side-section" data-testid="v2-bot-side-runs">

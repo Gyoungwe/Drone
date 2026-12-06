@@ -46,11 +46,18 @@ function createBridge() {
 					installedCommit: null,
 					skillCount: 0,
 				},
+				{
+					id: "anthropic-office" as const,
+					repository: "anthropics/skills",
+					installedCommit: null,
+					skillCount: 0,
+				},
 			],
 		})),
 		checkResearchSkills: vi.fn(async () => undefined),
 		updateResearchSkills: vi.fn(async () => undefined),
-		getMcpConfig: vi.fn(async () => ({ path: "/mcp.json", cwd: null, servers: [] })),
+		openPath: vi.fn(async () => undefined),
+		getMcpConfig: vi.fn(async () => ({ path: "/Users/test/.pi/agent/mcp.json", cwd: null, servers: [] })),
 		getMcpStatus: vi.fn(async () => ({
 			version: 1,
 			servers: [],
@@ -87,19 +94,35 @@ afterEach(() => {
 	vi.stubGlobal("React", React);
 });
 
-describe("V2 skills — manual research packs & custom repo updates", () => {
-	it("shows official research packs bar without auto-checking network, and triggers explicit check/update", async () => {
+describe("V2 skills — unified built-in upstream repos, storage paths & custom repo updates", () => {
+	it("renders built-in upstream repos inline at the same level as skills (without top banner or anthropic-office) and triggers explicit check/install", async () => {
 		const pi = createBridge();
 		render(<SkillsView />);
-		const bar = within(await screen.findByTestId("v2-official-research-packs"));
-		expect(bar.getByText("官方研究技能包")).toBeTruthy();
+		expect(screen.queryByTestId("v2-official-research-packs")).toBeNull();
+		expect(screen.queryByText("官方研究技能包")).toBeNull();
+		expect(screen.queryByTestId("v2-cap-builtin-repo:anthropic-office")).toBeNull();
+
+		const natureRow = within(await screen.findByTestId("v2-cap-builtin-repo:nature"));
+		expect(natureRow.getByText("Nature Skills")).toBeTruthy();
+		expect(natureRow.getByText("内置源")).toBeTruthy();
+		expect(await screen.findByTestId("v2-cap-builtin-repo:scientific")).toBeTruthy();
 		expect(pi.checkResearchSkills).not.toHaveBeenCalled();
 
-		fireEvent.click(bar.getByRole("button", { name: "检查更新" }));
+		fireEvent.click(natureRow.getByRole("button", { name: "检查更新" }));
 		await waitFor(() => expect(pi.checkResearchSkills).toHaveBeenCalledOnce());
 
-		fireEvent.click(bar.getByRole("button", { name: "安装 / 更新" }));
+		fireEvent.click(natureRow.getByRole("button", { name: "安装" }));
 		await waitFor(() => expect(pi.updateResearchSkills).toHaveBeenCalledOnce());
+	});
+
+	it("shows Skill and MCP storage path hints in page header and opens paths on click", async () => {
+		const pi = createBridge();
+		render(<SkillsView />);
+		const paths = within(await screen.findByTestId("v2-skills-storage-paths"));
+		fireEvent.click(paths.getByRole("button", { name: "~/.pi/agent/skills" }));
+		await waitFor(() => expect(pi.openPath).toHaveBeenCalledWith("/Users/test/.pi/agent/skills"));
+		fireEvent.click(paths.getByRole("button", { name: "~/.pi/agent/mcp.json" }));
+		await waitFor(() => expect(pi.openPath).toHaveBeenCalledWith("/Users/test/.pi/agent/mcp.json"));
 	});
 
 	it("exposes Check updates and Update actions on custom skill repository rows", async () => {

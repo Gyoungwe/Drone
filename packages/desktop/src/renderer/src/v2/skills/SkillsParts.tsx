@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { useT } from "../../i18n";
+import { getPi } from "../../api";
+import { useI18nStore, useT } from "../../i18n";
 import type { BotRow } from "../../stores/bots";
 import { CapabilityRow, type RowEnv } from "./CapabilityRow";
 import { CATEGORIES, type CapItem, type Category } from "./capability-items";
@@ -8,21 +9,132 @@ import { installRecommended, reportFailure } from "./skill-actions";
 
 export type ViewTab = "installed" | "recommended";
 
+function inferHomeDir(
+	mcpConfigPath: string | null | undefined,
+	skillPaths: readonly string[],
+): string | null {
+	if (mcpConfigPath) {
+		const m = /^(.+)[\\/]\.pi[\\/]agent[\\/]mcp\.json$/iu.exec(mcpConfigPath);
+		if (m?.[1]) return m[1];
+	}
+	for (const p of skillPaths) {
+		const m = /^(.+)[\\/](?:\.pi[\\/]agent|\.agents)[\\/]skills(?:[\\/]|$)/iu.exec(p);
+		if (m?.[1]) return m[1];
+	}
+	return null;
+}
+
+function openStoragePath(
+	displayPath: string,
+	opts: { resolvedPath: string | null; cwd: string | null; mcpScope?: "user" | "project" },
+): void {
+	const pi = getPi() as ReturnType<typeof getPi> & { openPath?: (target: string) => Promise<unknown> };
+	if (typeof pi.openPath === "function") {
+		void pi.openPath(opts.resolvedPath ?? displayPath).catch(reportFailure);
+		return;
+	}
+	if (opts.mcpScope && typeof pi.openMcpConfig === "function") {
+		void pi
+			.openMcpConfig(opts.mcpScope === "project" ? (opts.cwd ?? undefined) : undefined)
+			.catch(reportFailure);
+		return;
+	}
+	if (typeof pi.fileAction === "function") {
+		void pi.fileAction("openDefault", opts.resolvedPath ?? displayPath, opts.cwd, null).catch(reportFailure);
+	}
+}
+
 export function PageHead({
+	cwd,
+	mcpConfigPath,
+	skillPaths = [],
 	onUrl,
 	onCreateWithAi,
 	onPlugin,
 }: {
+	cwd: string | null;
+	mcpConfigPath?: string | null;
+	skillPaths?: readonly string[];
 	onUrl: () => void;
 	onCreateWithAi: () => void;
 	onPlugin: () => void;
 }) {
 	const t = useT();
+	const language = useI18nStore((s) => s.language);
+	const isZh = language === "zh";
+	const home = inferHomeDir(mcpConfigPath, skillPaths);
+	const piSkillsPath = home ? `${home}/.pi/agent/skills` : null;
+	const agentSkillsPath = home ? `${home}/.agents/skills` : null;
+	const projectSkillsPath = cwd ? `${cwd}/.agents/skills` : null;
+	const userMcpPath = mcpConfigPath ?? (home ? `${home}/.pi/agent/mcp.json` : null);
+	const projectMcpPath = cwd ? `${cwd}/.pi/mcp.json` : null;
 	return (
 		<header className="v2-cap-head">
-			<div>
+			<div className="min-w-0 flex-1">
 				<h1 className="v2-cap-h1">{t("skillsConnections.v2.title")}</h1>
 				<p className="v2-cap-sub">{t("skillsConnections.v2.subtitle")}</p>
+				<div className="v2-cap-sources-note" data-testid="v2-skills-storage-paths">
+					<span>{isZh ? "Skill 读取目录：" : "Skills loaded from: "}</span>
+					<button
+						type="button"
+						className="v2-cap-path-link"
+						onClick={() => openStoragePath("~/.pi/agent/skills", { resolvedPath: piSkillsPath, cwd })}
+					>
+						~/.pi/agent/skills
+					</button>
+					<span>、</span>
+					<button
+						type="button"
+						className="v2-cap-path-link"
+						onClick={() => openStoragePath("~/.agents/skills", { resolvedPath: agentSkillsPath, cwd })}
+					>
+						~/.agents/skills
+					</button>
+					{cwd && (
+						<>
+							<span>{isZh ? "、当前课题 " : ", project "}</span>
+							<button
+								type="button"
+								className="v2-cap-path-link"
+								onClick={() => openStoragePath(".agents/skills", { resolvedPath: projectSkillsPath, cwd })}
+							>
+								.agents/skills
+							</button>
+						</>
+					)}
+					<span>{isZh ? " 及内置扩展包；MCP 读取配置：" : " & built-in packages; MCP config: "}</span>
+					<button
+						type="button"
+						className="v2-cap-path-link"
+						onClick={() =>
+							openStoragePath("~/.pi/agent/mcp.json", {
+								resolvedPath: userMcpPath,
+								cwd,
+								mcpScope: "user",
+							})
+						}
+					>
+						~/.pi/agent/mcp.json
+					</button>
+					{cwd && (
+						<>
+							<span>{isZh ? " 与课题级 " : " & project "}</span>
+							<button
+								type="button"
+								className="v2-cap-path-link"
+								onClick={() =>
+									openStoragePath(".pi/mcp.json", {
+										resolvedPath: projectMcpPath,
+										cwd,
+										mcpScope: "project",
+									})
+								}
+							>
+								.pi/mcp.json
+							</button>
+						</>
+					)}
+				</div>
 			</div>
 			<div className="v2-cap-head-actions">
 				<button type="button" className="v2-cap-btn is-round" onClick={onUrl}>
@@ -51,7 +163,10 @@ export function Toolbar(props: {
 	rows: readonly BotRow[];
 }) {
 	const t = useT();
+	const language = useI18nStore((s) => s.language);
 	const bots = props.rows.filter((row) => row.bot.enabled);
+	const tabLabel = (tab: ViewTab) =>
+		tab === "recommended" ? (language === "zh" ? "推荐目录" : "Catalog") : t(`skillsConnections.v2.${tab}`);
 	return (
 		<div className="v2-cap-toolbar">
 			<div className="v2-set-seg" role="tablist">
@@ -64,7 +179,7 @@ export function Toolbar(props: {
 						className={props.tab === tab ? "is-on" : ""}
 						onClick={() => props.onTab(tab)}
 					>
-						{t(`skillsConnections.v2.${tab}`)} <span className="v2-cap-count">{props.counts[tab]}</span>
+						{tabLabel(tab)} <span className="v2-cap-count">{props.counts[tab]}</span>
 					</button>
 				))}
 			</div>
@@ -127,8 +242,21 @@ export function CategoryBar({
 	);
 }
 
+/** 推荐目录页签顶部的按需安装说明。 */
+export function RecommendedNotice() {
+	const language = useI18nStore((s) => s.language);
+	return (
+		<p className="v2-cap-rec-note" data-testid="v2-recommended-note">
+			{language === "zh"
+				? "升级至原生 Pi 共享目录架构后，第三方科研技能不再随安装包强制预装占体积；以下精选目录按需点「一键安装」即写入 ~/.pi/agent/skills 或 ~/.pi/agent/mcp.json，已装项自动标为「本机已安装」。"
+				: "With the native Pi shared directory, third-party skills and extensions are no longer bundled by default. Click Install on demand to write into ~/.pi/agent/skills or ~/.pi/agent/mcp.json; installed items are marked automatically."}
+		</p>
+	);
+}
+
 function RecommendedRow({ item, env }: { item: RecItem; env: RowEnv }) {
-	const t = useT();
+	const language = useI18nStore((s) => s.language);
+	const isZh = language === "zh";
 	const [busy, setBusy] = useState(false);
 	const add = () => {
 		setBusy(true);
@@ -144,6 +272,7 @@ function RecommendedRow({ item, env }: { item: RecItem; env: RowEnv }) {
 					<div className="v2-cap-title">
 						<span className="v2-cap-name">{item.name}</span>
 						<span className="v2-cap-type">{item.type}</span>
+						{!item.added && <span className="v2-cap-pending-tag">{isZh ? "未下载" : "Not downloaded"}</span>}
 					</div>
 					<div className="v2-cap-desc">{item.description}</div>
 				</div>
@@ -151,11 +280,11 @@ function RecommendedRow({ item, env }: { item: RecItem; env: RowEnv }) {
 					{item.added ? (
 						<span className="v2-cap-ok">
 							<span className="v2-cap-dot" aria-hidden="true" />
-							{t("skillsConnections.v2.added")}
+							{isZh ? "本机已安装" : "Installed locally"}
 						</span>
 					) : (
 						<button type="button" className="v2-cap-btn is-primary" disabled={busy} onClick={add}>
-							{busy ? t("skillsConnections.v2.adding") : t("skillsConnections.v2.add")}
+							{busy ? (isZh ? "安装中…" : "Installing…") : isZh ? "一键安装" : "Install"}
 						</button>
 					)}
 				</div>

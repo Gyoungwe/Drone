@@ -1,13 +1,19 @@
 import type { MemoryEntries } from "@drone/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getPi } from "../../api";
-import { useT } from "../../i18n";
+import { useI18nStore, useT } from "../../i18n";
 import { stripIpcErrorPrefix } from "../../lib/format";
 import { pushToast } from "../../stores/toasts";
 import { askConfirm } from "../confirm-store";
 import { sortByRecent } from "../knowledge/memory-sort";
 import { openKnowledgeFor } from "../knowledge/memory-target";
-import { serializeUnifiedMemoryDoc, syncUnifiedMemoryDoc, unifiedMemorySummary } from "./unified-memory-doc";
+import {
+	type MemoryLayer,
+	serializeScopedMemoryDoc,
+	serializeUnifiedMemoryDoc,
+	syncUnifiedMemoryDoc,
+	unifiedMemorySummary,
+} from "./unified-memory-doc";
 
 /** 文档正文的行数与字数统计（空文档为 0 行 · 0 字）。 */
 export function docCounts(text: string | undefined): { lines: number; chars: number } {
@@ -57,16 +63,18 @@ export function useBotMemory(cwd: string | null) {
 		() => serializeUnifiedMemoryDoc({ global, project, projectAvailable }),
 		[global, project, projectAvailable],
 	);
+	const globalDoc = useMemo(() => serializeScopedMemoryDoc(global, "global"), [global]);
+	const projectDoc = useMemo(() => serializeScopedMemoryDoc(project, "project"), [project]);
 
 	const canWrite =
 		typeof pi.memoryEdit === "function" ||
 		typeof pi.memoryCreate === "function" ||
 		typeof pi.memoryDelete === "function";
 
-	const saveUnifiedDoc = async (editedMarkdown: string): Promise<boolean> => {
+	const runSync = async (editedMarkdown: string, scope?: MemoryLayer): Promise<boolean> => {
 		setBusy(true);
 		try {
-			const original = [...global, ...project];
+			const original = scope === "global" ? global : scope === "project" ? project : [...global, ...project];
 			const result = await syncUnifiedMemoryDoc(
 				editedMarkdown,
 				original,
@@ -82,7 +90,9 @@ export function useBotMemory(cwd: string | null) {
 					},
 				},
 				{
-					projectAvailable,
+					projectAvailable:
+						scope === "project" ? projectAvailable : scope === "global" ? false : projectAvailable,
+					scope,
 					confirmDelete: (removed) =>
 						askConfirm({
 							title: t("bots.v2.memoryDocDeleteTitle"),
@@ -105,36 +115,68 @@ export function useBotMemory(cwd: string | null) {
 		}
 	};
 
+	const saveUnifiedDoc = (editedMarkdown: string) => runSync(editedMarkdown);
+	const saveScopedDoc = (scope: MemoryLayer, editedMarkdown: string) => runSync(editedMarkdown, scope);
+
 	return {
 		global,
 		project,
 		projectAvailable,
 		unifiedDoc,
+		globalDoc,
+		projectDoc,
 		busy,
 		canWrite,
 		saveUnifiedDoc,
+		saveScopedDoc,
 	};
 }
 
 export type BotMemory = ReturnType<typeof useBotMemory>;
 
-/** 中栏 MEMORY.md 总文档卡片：与 soul.md 上下呼应，点击右侧直接整篇编辑。 */
-export function BotMemoryDocCard(props: { cwd: string | null; memory: BotMemory; onOpen: () => void }) {
+function projectFolderName(cwd: string | null): string | null {
+	if (!cwd) return null;
+	const segs = cwd.replaceAll("\\", "/").split("/").filter(Boolean);
+	return segs.at(-1) ?? null;
+}
+
+/** 中栏 MEMORY.md 总文档卡片：提供全局与项目记忆独立入口，点击右侧直接分域编辑。 */
+export function BotMemoryDocCard(props: {
+	cwd: string | null;
+	memory: BotMemory;
+	onOpen: (scope: MemoryLayer) => void;
+}) {
 	const t = useT();
+	const language = useI18nStore((s) => s.language);
 	const counts = docCounts(props.memory.unifiedDoc);
 	const all = [...props.memory.project, ...props.memory.global];
 	const summary = unifiedMemorySummary(all);
+	const globalLabel = language === "zh" ? "MEMORY.md（全局）" : "MEMORY.md (Global)";
+	const projectLabel = language === "zh" ? "MEMORY.md（项目）" : "MEMORY.md (Project)";
 	return (
 		<div className="v2-bot-soul v2-bot-mem-card" data-testid="v2-bot-memory-card">
 			<div className="v2-bot-soul-main">
-				<button
-					type="button"
-					className="v2-bot-link v2-bot-soul-link"
-					title={t("bots.v2.memoryDocLinkTitle")}
-					onClick={props.onOpen}
-				>
-					MEMORY.md
-				</button>
+				<span className="v2-bot-mem-links">
+					<button
+						type="button"
+						className="v2-bot-link v2-bot-soul-link"
+						title={t("bots.v2.memoryDocLinkTitle")}
+						onClick={() => props.onOpen("global")}
+					>
+						{globalLabel}
+					</button>
+					<span className="v2-bot-mem-sep" aria-hidden="true">
+						·
+					</span>
+					<button
+						type="button"
+						className="v2-bot-link v2-bot-soul-link"
+						title={t("bots.v2.memoryDocLinkTitle")}
+						onClick={() => props.onOpen("project")}
+					>
+						{projectLabel}
+					</button>
+				</span>
 				<span className="v2-bot-soul-path tabular-nums">
 					{t("bots.v2.memoryDocMeta", {
 						global: props.memory.global.length,
@@ -146,7 +188,7 @@ export function BotMemoryDocCard(props: { cwd: string | null; memory: BotMemory;
 				<p className="v2-bot-soul-summary">{summary || t("bots.v2.memoryDocEmpty")}</p>
 			</div>
 			<span className="v2-bot-soul-actions">
-				<button type="button" onClick={props.onOpen}>
+				<button type="button" onClick={() => props.onOpen("global")}>
 					{t("bots.v2.soulViewSide")}
 				</button>
 				<button type="button" onClick={() => openKnowledgeFor(props.cwd ?? "", "memory")}>
@@ -157,7 +199,7 @@ export function BotMemoryDocCard(props: { cwd: string | null; memory: BotMemory;
 	);
 }
 
-/** 右栏默认摘要态：与 soul.md 并列的单条 MEMORY.md 总文档入口。 */
+/** 右栏默认摘要态：明确拆分为「全局记忆」与「项目记忆」两个独立小块，各自在 DocShell 中分域读写。 */
 export function BotSideMemorySection({
 	cwd,
 	memory,
@@ -167,14 +209,29 @@ export function BotSideMemorySection({
 	cwd: string | null;
 	memory: BotMemory;
 	focusSignal: number;
-	onOpen: () => void;
+	onOpen: (scope: MemoryLayer) => void;
 }) {
 	const t = useT();
+	const language = useI18nStore((s) => s.language);
 	const ref = useRef<HTMLElement>(null);
 	useEffect(() => {
 		if (focusSignal > 0) ref.current?.scrollIntoView?.({ block: "start", behavior: "smooth" });
 	}, [focusSignal]);
-	const counts = docCounts(memory.unifiedDoc);
+	const globalCounts = docCounts(memory.globalDoc);
+	const projectCounts = docCounts(memory.projectDoc);
+	const globalSummary = unifiedMemorySummary(memory.global);
+	const projectSummary = unifiedMemorySummary(memory.project);
+	const folder = projectFolderName(cwd);
+	const isZh = language === "zh";
+	const globalCountText = isZh ? `${memory.global.length} 条` : `${memory.global.length}`;
+	const projectCountText = isZh ? `${memory.project.length} 条` : `${memory.project.length}`;
+	const projectScopeText = memory.projectAvailable
+		? folder
+			? `${folder} · ${projectCountText}`
+			: projectCountText
+		: isZh
+			? "日常空间（未选项目）"
+			: "Casual space (no project)";
 	return (
 		<section ref={ref} className="v2-side-section" data-testid="v2-bot-side-memory">
 			<div className="v2-side-head">
@@ -187,23 +244,54 @@ export function BotSideMemorySection({
 					{t("bots.v2.side.memoryManageAll")}
 				</button>
 			</div>
-			<div className="v2-side-row-top">
-				<button
-					type="button"
-					className="v2-side-link v2-bot-soul-link"
-					title={t("bots.v2.memoryDocLinkTitle")}
-					onClick={onOpen}
-				>
-					MEMORY.md
-				</button>
-				<span className="v2-side-time tabular-nums">{t("bots.v2.soulCount", counts)}</span>
+
+			<div className="v2-side-mem-block" data-testid="v2-bot-side-memory-global">
+				<div className="v2-side-mem-subhead">
+					<span>{isZh ? "全局记忆" : "Global memory"}</span>
+					<span className="v2-side-time tabular-nums">{globalCountText}</span>
+				</div>
+				<div className="v2-side-row-top">
+					<button
+						type="button"
+						className="v2-side-link v2-bot-soul-link"
+						title={isZh ? "查看或编辑全局长期记忆" : "View or edit global long-term memory"}
+						onClick={() => onOpen("global")}
+					>
+						{isZh ? "MEMORY.md（全局）" : "MEMORY.md (Global)"}
+					</button>
+					<span className="v2-side-time tabular-nums">{t("bots.v2.soulCount", globalCounts)}</span>
+				</div>
+				<p className="v2-side-meta">
+					{globalSummary || (isZh ? "暂无全局记忆条目" : "No global memory entries yet")}
+				</p>
 			</div>
-			<p className="v2-side-meta">
-				{t("bots.v2.side.memoryCounts", {
-					global: memory.global.length,
-					project: memory.project.length,
-				})}
-			</p>
+
+			<div className="v2-side-mem-block" data-testid="v2-bot-side-memory-project">
+				<div className="v2-side-mem-subhead">
+					<span>{isZh ? "项目记忆" : "Project memory"}</span>
+					<span className="v2-side-time tabular-nums" title={cwd ?? undefined}>
+						{projectScopeText}
+					</span>
+				</div>
+				<div className="v2-side-row-top">
+					<button
+						type="button"
+						className="v2-side-link v2-bot-soul-link"
+						title={isZh ? "查看或编辑当前项目记忆" : "View or edit current project memory"}
+						onClick={() => onOpen("project")}
+					>
+						{isZh ? "MEMORY.md（项目）" : "MEMORY.md (Project)"}
+					</button>
+					<span className="v2-side-time tabular-nums">{t("bots.v2.soulCount", projectCounts)}</span>
+				</div>
+				<p className="v2-side-meta">
+					{memory.projectAvailable
+						? projectSummary || (isZh ? "当前项目暂无记忆条目" : "No project memory entries yet")
+						: isZh
+							? "切换到课题工作区后即可读写本项目记忆"
+							: "Switch to a project workspace to read/write project memory"}
+				</p>
+			</div>
 		</section>
 	);
 }

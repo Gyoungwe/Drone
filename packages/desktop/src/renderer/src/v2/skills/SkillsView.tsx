@@ -12,6 +12,7 @@ import "../settings/settings.css";
 import { AddFromUrlModal } from "./AddFromUrlModal";
 import { AddPluginModal } from "./AddPluginModal";
 import { useBriefStore, useResourceBriefs } from "./brief-store";
+import { useBuiltinSkillRepoItems } from "./builtin-skill-repos";
 import type { RowEnv } from "./CapabilityRow";
 import { ConfigPanelModal, type PanelTarget } from "./ConfigPanelModal";
 import {
@@ -23,10 +24,16 @@ import {
 	countByCategory,
 	filterItems,
 } from "./capability-items";
-import { OfficialResearchPacksBar } from "./OfficialResearchPacksBar";
 import { buildRecommended, type RecItem } from "./recommended";
 import { SkillPreviewPane } from "./SkillPreviewPane";
-import { CapabilityList, CategoryBar, PageHead, Toolbar, type ViewTab } from "./SkillsParts";
+import {
+	CapabilityList,
+	CategoryBar,
+	PageHead,
+	RecommendedNotice,
+	Toolbar,
+	type ViewTab,
+} from "./SkillsParts";
 import { useSkillsData } from "./use-skills-data";
 import "./skills.css";
 
@@ -90,8 +97,13 @@ function useSkillsModel(page: ReturnType<typeof usePageState>) {
 	const catalog = useExtensionCatalog(page.tab === "recommended");
 	useDrawerRequest(page.setCategory, page.setPanel);
 	const { sources } = data;
+	const builtinRepos = useBuiltinSkillRepoItems(language, () => void data.refresh());
 	const built = useMemo(() => buildInstalled(sources, t), [sources, t]);
-	const installed = useResourceBriefs(built, !data.loading);
+	const briefedInstalled = useResourceBriefs(built, !data.loading);
+	const installed = useMemo(
+		() => [...briefedInstalled, ...builtinRepos.items],
+		[briefedInstalled, builtinRepos.items],
+	);
 	const briefProgress = useBriefStore((s) => s.progress);
 	const ctx = useMemo(() => assignContext(sources), [sources]);
 	const recommended = useMemo(
@@ -109,7 +121,18 @@ function useSkillsModel(page: ReturnType<typeof usePageState>) {
 		page.tab === "installed" && page.selectedId
 			? (installed.find((item) => item.id === page.selectedId) ?? null)
 			: null;
-	return { rows, data, installed, recommended, pool, visible, briefProgress, ctx, selectedItem };
+	return {
+		rows,
+		data,
+		installed,
+		recommended,
+		pool,
+		visible,
+		briefProgress,
+		ctx,
+		selectedItem,
+		packError: builtinRepos.error,
+	};
 }
 
 function launchStudioCreateWithAi(prompt: string): void {
@@ -188,7 +211,7 @@ function SkillsModals({
 export function SkillsView() {
 	const t = useT();
 	const page = usePageState();
-	const { rows, data, installed, recommended, pool, visible, briefProgress, ctx, selectedItem } =
+	const { rows, data, installed, recommended, pool, visible, briefProgress, ctx, selectedItem, packError } =
 		useSkillsModel(page);
 	const onConfig = (target: ConfigTarget) => page.setPanel(target);
 	const env: RowEnv = {
@@ -223,6 +246,9 @@ export function SkillsView() {
 			<div className="v2-cap-view" data-testid="v2-skills">
 				<div className="v2-cap-col">
 					<PageHead
+						cwd={data.cwd}
+						mcpConfigPath={data.sources.mcpConfig?.path}
+						skillPaths={(data.sources.skills ?? []).map((s) => s.path)}
 						onUrl={() => page.setModal("url")}
 						onCreateWithAi={() => launchStudioCreateWithAi(t("skillsConnections.v2.createWithAiPrompt"))}
 						onPlugin={() => page.setModal("plugin")}
@@ -243,9 +269,8 @@ export function SkillsView() {
 						<p className="v2-cap-brief-progress">{t("skillsConnections.v2.brief.progress", briefProgress)}</p>
 					)}
 					{data.error && <p className="v2-cap-error">{data.error}</p>}
-					{page.tab === "installed" && (page.category === "all" || page.category === "skill") && (
-						<OfficialResearchPacksBar onInstalled={() => void data.refresh()} />
-					)}
+					{packError && <p className="v2-cap-error">{packError}</p>}
+					{page.tab === "recommended" && <RecommendedNotice />}
 					<CapabilityList items={visible} grouped={page.category === "all"} env={env} query={page.query} />
 				</div>
 				<SkillsModals page={page} onDone={done} onRefresh={() => void data.refresh()} />

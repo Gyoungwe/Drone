@@ -85,8 +85,11 @@ describe("V2 skills — T811ad bio MCP presets and non-bio default collapse", ()
 		expect((screen.getByTestId("v2-nonbio-skills-details") as HTMLDetailsElement).open).toBe(true);
 
 		fireEvent.change(screen.getByLabelText("搜索技能、连接、MCP 或插件…"), { target: { value: "" } });
-		fireEvent.click(screen.getByRole("tab", { name: /精选推荐/ }));
-		expect(await screen.findByText("BioMCP（生物医学变异与临床检索）")).toBeTruthy();
+		fireEvent.click(screen.getByRole("tab", { name: /推荐目录/ }));
+		expect(await screen.findByTestId("v2-recommended-note")).toBeTruthy();
+		expect(screen.getByText("BioMCP（生物医学变异与临床检索）")).toBeTruthy();
+		expect(screen.getAllByText("未下载").length).toBeGreaterThan(0);
+		expect(screen.getAllByRole("button", { name: "一键安装" }).length).toBeGreaterThan(0);
 		expect(screen.getByText("ToolUniverse（2,700+ 科学工具统一入口）")).toBeTruthy();
 		expect(screen.getByText("PubMed MCP（NCBI 文献检索与引用）")).toBeTruthy();
 		expect(screen.getByText("Jupyter MCP（交互式 Notebook 分析）")).toBeTruthy();
