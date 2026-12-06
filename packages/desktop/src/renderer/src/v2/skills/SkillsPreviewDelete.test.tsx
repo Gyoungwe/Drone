@@ -85,6 +85,9 @@ function setup() {
 		onMcpEvent: vi.fn(() => () => undefined),
 		getResourceBriefs: vi.fn(async () => ({})),
 		generateResourceBriefs: vi.fn(async () => ({ status: "unavailable" as const })),
+		setResourceBrief: vi.fn(async (_key: string, zh: string) =>
+			zh ? { zh, source: "user" as const, fresh: true, updatedAt: Date.now() } : null,
+		),
 		listPluginSources: vi.fn(async () => []),
 		previewFile: vi.fn(async (path: string) => ({
 			path,
@@ -268,5 +271,81 @@ describe("SkillsView repository URL sanitization", () => {
 		expect(pi.openResourceExternal).toHaveBeenCalledWith("https://github.com/example/repo");
 		const ctrlBtn = await screen.findByTestId("v2-cap-repo-skill:ctrl-skill");
 		expect(ctrlBtn.hasAttribute("disabled")).toBe(true);
+	});
+});
+
+describe("V2 skills — right preview Chinese brief & fallback summary", () => {
+	it("shows curated Chinese brief in right preview for skills and MCP, and supports edit/save & regenerate", async () => {
+		const pi = setup();
+		pi.getResourceBriefs.mockResolvedValue({
+			"skill:my-rna-skill": {
+				zh: "整理好的 RNA 差异表达质控简介",
+				source: "model",
+				fresh: true,
+				updatedAt: 1,
+			},
+			"mcp:pubmed": { zh: "PubMed 生物医学文献检索服务", source: "model", fresh: true, updatedAt: 1 },
+		});
+		render(<SkillsView />);
+
+		const skillRow = await screen.findByTestId("v2-cap-skill:my-rna-skill");
+		fireEvent.click(within(skillRow).getByText("my-rna-skill"));
+		const aside = await screen.findByTestId("v2-shell-aside");
+		const briefBox = within(aside).getByTestId("v2-skill-preview-zh-brief");
+		expect(await within(briefBox).findByText("整理好的 RNA 差异表达质控简介")).toBeTruthy();
+
+		// 编辑保存中文简介
+		fireEvent.click(within(briefBox).getByTestId("v2-skill-preview-brief-edit"));
+		fireEvent.change(within(briefBox).getByTestId("v2-skill-preview-brief-input"), {
+			target: { value: "手动精修后的中文简介" },
+		});
+		fireEvent.click(within(briefBox).getByTestId("v2-skill-preview-brief-save"));
+		await waitFor(() =>
+			expect(pi.setResourceBrief).toHaveBeenCalledWith("skill:my-rna-skill", "手动精修后的中文简介"),
+		);
+		expect(await within(briefBox).findByText("手动精修后的中文简介")).toBeTruthy();
+
+		// 重新生成：清空并重新入队
+		fireEvent.click(within(briefBox).getByTestId("v2-skill-preview-brief-regen"));
+		await waitFor(() => expect(pi.setResourceBrief).toHaveBeenCalledWith("skill:my-rna-skill", ""));
+
+		// MCP 同样在右栏展示整理好的中文简介
+		const mcpRow = await screen.findByTestId("v2-cap-mcp:pubmed");
+		fireEvent.click(within(mcpRow).getByText("pubmed"));
+		const mcpBrief = within(await screen.findByTestId("v2-shell-aside")).getByTestId(
+			"v2-skill-preview-zh-brief",
+		);
+		expect(await within(mcpBrief).findByText("PubMed 生物医学文献检索服务")).toBeTruthy();
+	});
+
+	it("renders structured local Chinese summary for English-only skills when model brief is unavailable", async () => {
+		const pi = setup();
+		useSettingsStore.setState({
+			skills: [
+				{
+					...localOnlySkill,
+					name: "english-rna-qc",
+					description:
+						"Analyze RNA-seq differential expression and quality control. Use when reviewing DESeq2 results.",
+				},
+			],
+		});
+		pi.previewFile.mockResolvedValue({
+			path: localOnlySkill.path,
+			name: "SKILL.md",
+			mimeType: "text/markdown",
+			size: 200,
+			kind: "text",
+			text: "# RNA QC\n\n## Overview\n\nChecks library size.\n\n## Workflow\n\n1. Run DESeq2.",
+		});
+		render(<SkillsView />);
+
+		const row = await screen.findByTestId("v2-cap-skill:english-rna-qc");
+		fireEvent.click(within(row).getByText("english-rna-qc"));
+		const aside = await screen.findByTestId("v2-shell-aside");
+		const briefBox = within(aside).getByTestId("v2-skill-preview-zh-brief");
+		expect(await within(briefBox).findByText(/转录组与单细胞表达分析/)).toBeTruthy();
+		expect(within(briefBox).getByText(/核心执行流程/)).toBeTruthy();
+		expect(within(briefBox).getByText(/Analyze RNA-seq differential expression/)).toBeTruthy();
 	});
 });
