@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import type { SessionMeta } from "@drone/shared";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
+import { setDailyDirForTest } from "../../lib/daily";
 import { useItemsStore } from "../../stores/items";
 import { useProjectsStore } from "../../stores/projects";
 import { useSessionsStore } from "../../stores/sessions";
@@ -55,6 +56,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	setDailyDirForTest(null);
 });
 
 describe("MobileSidebarDrawer", () => {
@@ -123,5 +125,62 @@ describe("MobileSidebarDrawer", () => {
 		expect(useMobileNavStore.getState().tab).toBe("chat");
 		expect(useMobileNavStore.getState().drawerOpen).toBe(false);
 		expect(screen.getByTestId("v2-mobile-topbar").textContent).toContain("文献阅读");
+	});
+});
+
+describe("MobileTopBar", () => {
+	it("falls back to getDailyDir when clicking top-bar plus with null cwd and no selected project", async () => {
+		const getDailyDir = vi.fn().mockResolvedValue("/tmp/.drone/daily");
+		const createDraftSession = vi.fn();
+		Object.defineProperty(window, "pi", {
+			configurable: true,
+			value: { getDailyDir },
+		});
+		setDailyDirForTest(null);
+		useSessionsStore.setState({ activeSessionId: null, cwd: null, createDraftSession });
+		useProjectsStore.setState({ selectedCwd: null });
+		useUiStore.setState({ view: "skills" });
+		useMobileNavStore.setState({ tab: "hub" });
+
+		render(<MobileTopBar />);
+		fireEvent.click(screen.getByTestId("v2-mobile-new-task"));
+
+		await waitFor(() => {
+			expect(getDailyDir).toHaveBeenCalledOnce();
+			expect(createDraftSession).toHaveBeenCalledWith("/tmp/.drone/daily");
+		});
+		expect(useUiStore.getState().view).toBe("chat");
+		expect(useMobileNavStore.getState().tab).toBe("chat");
+	});
+
+	it("deduplicates rapid taps while initDailyDir is pending on cold start", async () => {
+		let resolveDaily: ((dir: string) => void) | undefined;
+		const getDailyDir = vi.fn(
+			() =>
+				new Promise<string>((resolve) => {
+					resolveDaily = resolve;
+				}),
+		);
+		const createDraftSession = vi.fn();
+		Object.defineProperty(window, "pi", {
+			configurable: true,
+			value: { getDailyDir },
+		});
+		setDailyDirForTest(null);
+		useSessionsStore.setState({ activeSessionId: null, cwd: null, createDraftSession });
+		useProjectsStore.setState({ selectedCwd: null });
+
+		render(<MobileTopBar />);
+		const btn = screen.getByTestId("v2-mobile-new-task");
+		fireEvent.click(btn);
+		fireEvent.click(btn);
+		fireEvent.click(btn);
+
+		expect(getDailyDir).toHaveBeenCalledOnce();
+		resolveDaily?.("/tmp/.drone/daily");
+		await waitFor(() => {
+			expect(createDraftSession).toHaveBeenCalledOnce();
+			expect(createDraftSession).toHaveBeenCalledWith("/tmp/.drone/daily");
+		});
 	});
 });

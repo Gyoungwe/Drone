@@ -1,5 +1,6 @@
 import { PanelLeftIcon } from "../../components/icons";
 import { useT } from "../../i18n";
+import { initDailyDir } from "../../lib/daily";
 import { useProjectsStore } from "../../stores/projects";
 import { useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
@@ -92,22 +93,43 @@ function useTopBarTitle() {
 	return { title, inConversation, streaming };
 }
 
+const coldStartDraft: { pending: Promise<void> | null } = { pending: null };
+
+/** 手机端新建草稿任务：当前 cwd 为空时依次回退已选课题与日常空间目录，避免冷启动点击 `+` 静默无反应或连点重复建空草稿。 */
+export function startMobileDraftTask(): void {
+	const activate = (targetCwd: string) => {
+		useSessionsStore.getState().createDraftSession(targetCwd);
+		useUiStore.getState().setView("chat");
+		useMobileNavStore.getState().setTab("chat");
+	};
+	const immediateCwd = useSessionsStore.getState().cwd ?? useProjectsStore.getState().selectedCwd;
+	if (immediateCwd) {
+		activate(immediateCwd);
+		return;
+	}
+	if (coldStartDraft.pending) return;
+	coldStartDraft.pending = initDailyDir()
+		.then((dailyDir) => {
+			if (dailyDir) activate(dailyDir);
+		})
+		.finally(() => {
+			coldStartDraft.pending = null;
+		});
+}
+
 /** 手机端安静纸墨顶栏：左侧边栏菜单按钮 + 状态点与会话/页面标题，右侧仅观察标签(按需)、退出预览、新建任务与设置。 */
 export function MobileTopBar() {
 	const t = useT();
 	const drawerOpen = useMobileNavStore((s) => s.drawerOpen);
 	const toggleDrawer = useMobileNavStore((s) => s.toggleDrawer);
 	const forcedPreview = useMobileNavStore((s) => s.forcedPreview);
-	const setTab = useMobileNavStore((s) => s.setTab);
 	const setForcedPreview = useMobileNavStore((s) => s.setForcedPreview);
 	const readonly = useMobileLinkPrefs((s) => s.accessMode === "readonly");
 	const { title, inConversation, streaming } = useTopBarTitle();
 
 	const handleNewTask = () => {
 		if (readonly) return;
-		useSessionsStore.getState().createDraftSession();
-		useUiStore.getState().setView("chat");
-		setTab("chat");
+		startMobileDraftTask();
 	};
 
 	return (

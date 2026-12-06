@@ -81,9 +81,11 @@ afterEach(async () => {
 async function setupFixture() {
 	const root = await mkdtemp(join(tmpdir(), "drone-mobile-sec-"));
 	const trusted = join(root, "proj");
+	const dailyDir = join(root, "daily");
 	const prefixSibling = join(root, "proj-secret");
 	const untrusted = join(root, "untrusted");
 	await mkdir(trusted, { recursive: true });
+	await mkdir(dailyDir, { recursive: true });
 	await mkdir(prefixSibling, { recursive: true });
 	await mkdir(untrusted, { recursive: true });
 	await writeFile(join(trusted, "report.html"), "<h1>ok</h1>", "utf8");
@@ -91,13 +93,14 @@ async function setupFixture() {
 	await writeFile(join(prefixSibling, "secret.txt"), "PREFIX-SECRET", "utf8");
 	await writeFile(join(untrusted, "untrusted.html"), "<h1>untrusted</h1>", "utf8");
 	await symlink(join(prefixSibling, "secret.html"), join(trusted, "link-escape.html"));
+	await symlink(untrusted, join(trusted, "link-dir-escape"));
 
 	const calls = new Map<string, ReturnType<typeof vi.fn>>();
 	const nowRef = { value: 1_700_000_000_000 };
 	const gateway = createMobileGateway({
 		storePath: join(root, "mobile-gateway.json"),
 		preferredPort: 0,
-		getAllowedRoots: async () => [trusted],
+		getAllowedRoots: async () => [trusted, dailyDir],
 		resolveHandler: (channel) => {
 			let fn = calls.get(channel);
 			if (!fn) {
@@ -122,6 +125,7 @@ async function setupFixture() {
 	return {
 		root,
 		trusted,
+		dailyDir,
 		prefixSibling,
 		untrusted,
 		gateway,
@@ -151,7 +155,8 @@ const EXTRA_DESKTOP_ONLY_CASES: Array<[string, unknown[]]> = [
 
 describe("Mobile Gateway HTML preview & path boundary", () => {
 	it("enforces trusted-root realpath on /mobile/html-preview, /mobile/files prefix collisions, and path-taking WS channels", async () => {
-		const { trusted, prefixSibling, untrusted, baseUrl, wsUrl, deviceToken } = await setupFixture();
+		const { trusted, dailyDir, prefixSibling, untrusted, baseUrl, wsUrl, deviceToken, calls } =
+			await setupFixture();
 		const auth = { authorization: `Bearer ${deviceToken}` };
 		const prefixFile = `${baseUrl}/mobile/files?path=${encodeURIComponent(join(prefixSibling, "secret.txt"))}`;
 		expect((await fetch(prefixFile, { headers: auth })).status).toBe(403);
@@ -174,6 +179,8 @@ describe("Mobile Gateway HTML preview & path boundary", () => {
 			[channelOf(AppContract, "getFigureAnnotations"), [join(prefixSibling, "secret.txt")]],
 			[channelOf(AppContract, "saveFigureAnnotations"), [join(prefixSibling, "secret.txt"), undefined, []]],
 			[channelOf(SessionsContract, "listProjectFiles"), [prefixSibling]],
+			[channelOf(SessionsContract, "listSlashCommandsForCwd"), [untrusted]],
+			[channelOf(SessionsContract, "createSession"), [{ cwd: untrusted }]],
 		];
 		for (const [idx, [channel, args]] of deniedWs.entries()) {
 			expect((await client.invoke(idx + 1, channel, args)).ok).toBe(false);
@@ -184,6 +191,58 @@ describe("Mobile Gateway HTML preview & path boundary", () => {
 		expect((await client.invoke(101, channelOf(SessionsContract, "listProjectFiles"), [trusted])).ok).toBe(
 			true,
 		);
+		expect(
+			(await client.invoke(102, channelOf(SessionsContract, "listSlashCommandsForCwd"), [dailyDir])).ok,
+		).toBe(true);
+		expect(
+			(await client.invoke(103, channelOf(SessionsContract, "createSession"), [{ cwd: dailyDir }])).ok,
+		).toBe(true);
+		expect(await client.invoke(104, channelOf(SessionsContract, "ensureProjectTrust"), [dailyDir])).toEqual({
+			type: "result",
+			id: 104,
+			ok: true,
+			data: true,
+		});
+		expect(await client.invoke(105, channelOf(SessionsContract, "ensureProjectTrust"), [trusted])).toEqual({
+			type: "result",
+			id: 105,
+			ok: true,
+			data: true,
+		});
+		expect(calls.has(channelOf(SessionsContract, "ensureProjectTrust"))).toBe(false);
+		client.ws.close();
+	});
+});
+
+describe("Mobile Gateway session directory bypass hardening", () => {
+	it("rejects omitted, empty, non-string, relative, and symlink-escaping cwd args", async () => {
+		const { trusted, wsUrl, deviceToken } = await setupFixture();
+		const client = await connectWs(wsUrl);
+		client.ws.send(JSON.stringify({ type: "hello", token: deviceToken, lastSeq: 0 }));
+		await client.nextMessage();
+
+		const linkDirEscape = join(trusted, "link-dir-escape");
+		const denied: Array<[string, unknown[]]> = [
+			[channelOf(SessionsContract, "listProjectFiles"), []],
+			[channelOf(SessionsContract, "listProjectFiles"), [""]],
+			[channelOf(SessionsContract, "listProjectFiles"), ["."]],
+			[channelOf(SessionsContract, "listSlashCommandsForCwd"), []],
+			[channelOf(SessionsContract, "listSlashCommandsForCwd"), ["."]],
+			[channelOf(SessionsContract, "createSession"), []],
+			[channelOf(SessionsContract, "createSession"), [{}]],
+			[channelOf(SessionsContract, "createSession"), [{ cwd: "" }]],
+			[channelOf(SessionsContract, "createSession"), [{ cwd: 123 }]],
+			[channelOf(SessionsContract, "createSession"), [{ cwd: "." }]],
+			[channelOf(SessionsContract, "createSession"), [{ cwd: linkDirEscape }]],
+		];
+		for (const [idx, [channel, args]] of denied.entries()) {
+			expect((await client.invoke(idx + 1, channel, args)).ok).toBe(false);
+		}
+		for (const [idx, badCwd] of ["", ".", linkDirEscape].entries()) {
+			const res = await client.invoke(50 + idx, channelOf(SessionsContract, "ensureProjectTrust"), [badCwd]);
+			expect(res.ok).toBe(false);
+			expect((res.error as { code: string }).code).toBe("mobile_desktop_only");
+		}
 		client.ws.close();
 	});
 });

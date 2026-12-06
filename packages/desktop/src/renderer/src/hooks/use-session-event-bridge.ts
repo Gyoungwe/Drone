@@ -7,6 +7,7 @@ import { useSubagentsStore } from "../stores/subagents";
 import { pushToast } from "../stores/toasts";
 import { useTranscriptStore } from "../stores/transcript";
 import { useUiStore } from "../stores/ui";
+import { shouldSuppressExtensionNotice } from "../v2/extension-notice";
 
 /**
  * 会话事件桥：把 main 转发的事件流接进 renderer stores（App 装配层专用 hook）。
@@ -34,6 +35,8 @@ export function useSessionEventBridge({
 		});
 		const offEvent = pi.onEvent(({ sessionId, event }: { sessionId: string; event: SessionEvent }) => {
 			if (event.type === "extension_notification") {
+				if (useSessionsStore.getState().activeSessionId !== sessionId) return;
+				if (shouldSuppressExtensionNotice(event.message, event.severity)) return;
 				pushToast(event.severity, "toast.extensionNotification", event.message);
 				return;
 			}

@@ -63,7 +63,6 @@ const DESKTOP_ONLY_CHANNELS = new Set<string>([
 	channelOf(SettingsContract, "setProviderBaseUrl"),
 	channelOf(SettingsContract, "setProviderModelOverride"),
 	channelOf(SettingsContract, "syncProviderModels"),
-	channelOf(SettingsContract, "testProvider"),
 	channelOf(SettingsContract, "setModelHidden"),
 	channelOf(SettingsContract, "setModelsHidden"),
 	channelOf(SettingsContract, "setSubagentModel"),
@@ -87,7 +86,6 @@ const DESKTOP_ONLY_CHANNELS = new Set<string>([
 	channelOf(DecisionModelContract, "saveDecisionModelSettings"),
 	channelOf(DecisionModelContract, "setDecisionModelApiKey"),
 	channelOf(DecisionModelContract, "clearDecisionModelApiKey"),
-	channelOf(DecisionModelContract, "testDecisionModelConnection"),
 	// 2. 扩展与 MCP 安装/变更
 	channelOf(PackagesContract, "installPackage"),
 	channelOf(PackagesContract, "updatePackage"),
@@ -124,7 +122,6 @@ const DESKTOP_ONLY_CHANNELS = new Set<string>([
 	channelOf(PermissionsContract, "trustReview"),
 	channelOf(PermissionsContract, "allowedRevoke"),
 	channelOf(PermissionsContract, "openLocation"),
-	channelOf(SessionsContract, "ensureProjectTrust"),
 	channelOf(ProjectSpaceContract, "addProject"),
 	channelOf(ProjectSpaceContract, "removeProject"),
 	channelOf(ProjectSpaceContract, "importLegacyProjects"),

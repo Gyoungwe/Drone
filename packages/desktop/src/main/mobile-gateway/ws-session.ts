@@ -1,4 +1,5 @@
 import type { IncomingMessage } from "node:http";
+import { isAbsolute } from "node:path";
 import {
 	AppContract,
 	channelOf,
@@ -9,7 +10,7 @@ import {
 import { type RawData, WebSocket } from "ws";
 import type { RegisteredChannelHandler } from "../ipc/bind-contract";
 import { createMobileCallerEvent } from "../ipc/caller-guard";
-import { resolveAuthorizedMobileFile } from "./file-access";
+import { MobileFileAccessError, resolveAuthorizedMobileFile } from "./file-access";
 import { isRemoteIpAllowed } from "./network";
 import { assertMobileMethodAllowed, isMobileBroadcastBlocked, MobileGatewayPolicyError } from "./policy";
 import type { MobileGatewayStore } from "./store";
@@ -24,6 +25,9 @@ const TARGET_CWD_GUARDED_CHANNELS = new Set<string>([
 	channelOf(AppContract, "saveFigureAnnotations"),
 ]);
 const LIST_PROJECT_FILES_CHANNEL = channelOf(SessionsContract, "listProjectFiles");
+const ENSURE_PROJECT_TRUST_CHANNEL = channelOf(SessionsContract, "ensureProjectTrust");
+const CREATE_SESSION_CHANNEL = channelOf(SessionsContract, "createSession");
+const LIST_SLASH_COMMANDS_FOR_CWD_CHANNEL = channelOf(SessionsContract, "listSlashCommandsForCwd");
 
 interface BufferedEvent {
 	seq: number;
@@ -74,6 +78,16 @@ function parseJsonObject(raw: RawData): Record<string, unknown> | null {
 	}
 }
 
+async function assertAuthorizedMobileDirectory(
+	cwd: unknown,
+	getAllowedRoots: () => Promise<string[]>,
+): Promise<string> {
+	if (typeof cwd !== "string" || cwd.length === 0 || !isAbsolute(cwd)) {
+		throw new MobileFileAccessError(400, "Authorized absolute project directory is required");
+	}
+	return resolveAuthorizedMobileFile(cwd, undefined, getAllowedRoots);
+}
+
 async function guardMobilePathArgs(
 	channel: string,
 	args: readonly unknown[],
@@ -85,8 +99,32 @@ async function guardMobilePathArgs(
 		await resolveAuthorizedMobileFile(target, cwd, getAllowedRoots);
 		return;
 	}
-	if (channel === LIST_PROJECT_FILES_CHANNEL && typeof args[0] === "string" && args[0].length > 0) {
-		await resolveAuthorizedMobileFile(args[0], undefined, getAllowedRoots);
+	if (channel === LIST_PROJECT_FILES_CHANNEL || channel === LIST_SLASH_COMMANDS_FOR_CWD_CHANNEL) {
+		await assertAuthorizedMobileDirectory(args[0], getAllowedRoots);
+		return;
+	}
+	if (channel === CREATE_SESSION_CHANNEL) {
+		const options = args[0];
+		const cwd =
+			typeof options === "object" && options !== null ? (options as { cwd?: unknown }).cwd : undefined;
+		await assertAuthorizedMobileDirectory(cwd, getAllowedRoots);
+	}
+}
+
+async function resolveMobileEnsureProjectTrust(
+	channel: string,
+	args: readonly unknown[],
+	getAllowedRoots: () => Promise<string[]>,
+): Promise<boolean> {
+	try {
+		await assertAuthorizedMobileDirectory(args[0], getAllowedRoots);
+		return true;
+	} catch {
+		throw new MobileGatewayPolicyError(
+			"mobile_desktop_only",
+			channel,
+			"Untrusted project directory must be approved on the desktop host first",
+		);
 	}
 }
 
@@ -102,6 +140,13 @@ async function dispatchMobileInvoke(
 	const args = Array.isArray(msg.args) ? msg.args : [];
 	try {
 		assertMobileMethodAllowed(channel, args, deps.store.getState().accessMode);
+		if (channel === ENSURE_PROJECT_TRUST_CHANNEL) {
+			const trusted = await resolveMobileEnsureProjectTrust(channel, args, deps.getAllowedRoots);
+			if (!client.revoked && clients.has(client)) {
+				sendWs(client.ws, { type: "result", id, ok: true, data: trusted });
+			}
+			return;
+		}
 		await guardMobilePathArgs(channel, args, deps.getAllowedRoots);
 		if (client.revoked || !clients.has(client)) return;
 		const handler = deps.resolveHandler(channel);
