@@ -19,6 +19,12 @@ describe("DecisionModelContract", () => {
 		expect(Check(args, [settings])).toBe(true);
 		expect(Check(args, [{ enabled: false }])).toBe(true);
 		expect(Check(args, [{ enabled: true, points }])).toBe(true);
+		expect(Check(args, [{ enabled: true, selectedModel: "jev-latest" }])).toBe(true);
+		expect(Check(args, [{ enabled: true, selectedModel: "jev-preview" }])).toBe(true);
+		expect(Check(args, [{ enabled: true, selectedModel: "jev-1.14.0" }])).toBe(true);
+		expect(Check(args, [{ enabled: true, selectedModel: "gpt-5" }])).toBe(false);
+		expect(Check(args, [{ enabled: true, selectedModel: "jev-" }])).toBe(false);
+		expect(Check(args, [{ enabled: true, selectedModel: "" }])).toBe(false);
 		expect(
 			Check(args, [
 				{ enabled: true, points: { catalogClassify: false, turnRouting: true, routineScreening: false } },
@@ -31,10 +37,21 @@ describe("DecisionModelContract", () => {
 		expect(Check(args, [{ ...settings, apiKey: "sk-x" }])).toBe(false);
 	});
 
-	it("never carries the key in a settings result, only apiKeySet and optional resolvedModel", () => {
+	it("never carries the key in a settings result, only apiKeySet and optional model metadata", () => {
 		const { result } = DecisionModelContract.methods.getDecisionModelSettings;
 		expect(Check(result, { enabled: true, points, apiKeySet: true })).toBe(true);
-		expect(Check(result, { enabled: true, points, apiKeySet: true, resolvedModel: "jev-1.14.0" })).toBe(true);
+		expect(
+			Check(result, {
+				enabled: true,
+				points,
+				apiKeySet: true,
+				resolvedModel: "jev-1.14.0",
+				selectedModel: "jev-preview",
+				availableModels: ["jev-1.14.0", "jev-preview"],
+			}),
+		).toBe(true);
+		expect(Check(result, { enabled: true, points, apiKeySet: true, selectedModel: "other-1" })).toBe(false);
+		expect(Check(result, { enabled: true, points, apiKeySet: true, availableModels: ["gpt-4"] })).toBe(false);
 		expect(Check(result, { enabled: true, apiKeySet: true })).toBe(false);
 		expect(Check(result, { enabled: true, points, apiKeySet: true, apiKey: "sk-x" })).toBe(false);
 		expect(
@@ -43,9 +60,18 @@ describe("DecisionModelContract", () => {
 		expect(Check(DecisionModelContract.methods.setDecisionModelApiKey.args, [""])).toBe(false);
 	});
 
-	it("reports connection results with enabled state, optional model and known fallback reason", () => {
+	it("reports connection results with enabled state, optional model, availableModels and known fallback reason", () => {
 		const { result } = DecisionModelContract.methods.testDecisionModelConnection;
-		expect(Check(result, { ok: true, enabled: true, latencyMs: 120, model: "jev-1.14.0" })).toBe(true);
+		expect(
+			Check(result, {
+				ok: true,
+				enabled: true,
+				latencyMs: 120,
+				model: "jev-1.14.0",
+				availableModels: ["jev-1.14.0", "jev-preview"],
+			}),
+		).toBe(true);
+		expect(Check(result, { ok: true, enabled: true, latencyMs: 120, availableModels: ["bad"] })).toBe(false);
 		expect(Check(result, { ok: false, enabled: false, latencyMs: 1500, reason: "timeout" })).toBe(true);
 		expect(Check(result, { ok: false, enabled: true, latencyMs: 1, reason: "whatever" })).toBe(false);
 		expect(Check(result, { ok: true, latencyMs: 120 })).toBe(false);

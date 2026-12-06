@@ -136,6 +136,93 @@ export function ApiKeyRow(p: {
 	);
 }
 
+export function AvailableModelsRow(p: {
+	apiKeySet: boolean;
+	resolvedModel?: string;
+	selectedModel?: string;
+	availableModels?: readonly string[];
+	busy: boolean;
+	testing: boolean;
+	onSelectModel: (model: string) => void;
+	onRefresh: () => void;
+	t: T;
+}) {
+	const { t } = p;
+	const activeValue =
+		p.selectedModel && p.selectedModel.toLowerCase() !== JEV_LATEST_ALIAS
+			? p.selectedModel
+			: JEV_LATEST_ALIAS;
+	const seen = new Set<string>([JEV_LATEST_ALIAS]);
+	const concreteModels: string[] = [];
+	for (const model of p.availableModels ?? []) {
+		const lower = model.toLowerCase();
+		if (seen.has(lower)) continue;
+		seen.add(lower);
+		concreteModels.push(model);
+	}
+	if (activeValue !== JEV_LATEST_ALIAS && !seen.has(activeValue.toLowerCase())) {
+		concreteModels.push(activeValue);
+	}
+	const options = [
+		{ id: JEV_LATEST_ALIAS, label: t(`${DM}.modelAuto`, { model: p.resolvedModel ?? JEV_LATEST_ALIAS }) },
+		...concreteModels.map((id) => ({ id, label: id })),
+	];
+
+	return (
+		<SettingRow
+			title={t(`${DM}.modelsTitle`)}
+			testId="v2-dm-models-row"
+			control={
+				p.apiKeySet ? (
+					<button
+						type="button"
+						className="v2-set-btn v2-dm-refresh-btn"
+						data-testid="v2-dm-refresh-models"
+						disabled={p.busy || p.testing}
+						onClick={p.onRefresh}
+					>
+						{t(`${DM}.refreshModels`)}
+					</button>
+				) : undefined
+			}
+		>
+			<div className="v2-dm-model-pills" role="radiogroup" aria-label={t(`${DM}.modelsTitle`)}>
+				{options.map((opt) => {
+					const checked = opt.id.toLowerCase() === activeValue.toLowerCase();
+					return (
+						<label
+							key={opt.id}
+							data-testid={`v2-dm-model-${opt.id}`}
+							className={`v2-dm-model-pill${checked ? " is-selected" : ""}${p.busy ? " is-disabled" : ""}`}
+						>
+							<input
+								type="radio"
+								className="v2-dm-model-radio"
+								name="v2-dm-model"
+								value={opt.id}
+								checked={checked}
+								disabled={p.busy}
+								onChange={() => p.onSelectModel(opt.id)}
+							/>
+							{checked && (
+								<span className="v2-dm-model-check" aria-hidden="true">
+									✓
+								</span>
+							)}
+							<span>{opt.label}</span>
+						</label>
+					);
+				})}
+			</div>
+			{concreteModels.length === 0 && (
+				<div className="v2-dm-models-empty" data-testid="v2-dm-models-empty">
+					{t(p.apiKeySet ? `${DM}.modelsEmptyHint` : `${DM}.modelsNeedKeyHint`)}
+				</div>
+			)}
+		</SettingRow>
+	);
+}
+
 export function UsagePointsRow({
 	enabled,
 	points,

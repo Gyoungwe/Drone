@@ -83,6 +83,12 @@ export const enSettingsProviderModels = {
 		reasonMalformed: "Malformed response",
 		reasonLowConfidence: "Low-confidence verdict",
 		savedToast: "Jev decision model status updated",
+		modelsTitle: "Available models",
+		modelAuto: "Auto latest ({model})",
+		refreshModels: "Refresh models",
+		modelsEmptyHint: "Click Check connection or Refresh to fetch available models",
+		modelsNeedKeyHint: "Save an API key to fetch and switch available models",
+		modelSwitchedToast: "Jev decision model switched",
 		usageTitle: "3 research stages powered by Jev",
 		usage1Title: "Automatic research tool & skill categorization",
 		usage1Desc:

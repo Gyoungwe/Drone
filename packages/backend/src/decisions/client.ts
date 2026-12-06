@@ -1,4 +1,4 @@
-import type { DecisionFallbackReason } from "@drone/shared";
+import { type DecisionFallbackReason, SAFE_JEV_MODEL_RE } from "@drone/shared";
 import {
 	type ClassifierContext,
 	type ClassifierModel,
@@ -41,7 +41,7 @@ export type ModelOutcome =
 	  };
 
 export type ProbeOutcome =
-	| { readonly ok: true; readonly resolvedModel?: string }
+	| { readonly ok: true; readonly resolvedModel?: string; readonly availableModels: string[] }
 	| { readonly ok: false; readonly unsupported: true }
 	| {
 			readonly ok: false;
@@ -102,7 +102,6 @@ export function readVerdicts(
 	return verdicts;
 }
 
-const SAFE_JEV_MODEL_RE = /^jev-[a-z0-9][a-z0-9._-]{0,60}$/i;
 const SAFE_MODEL_STRING_RE = /^[a-z0-9][a-z0-9._:/-]{0,63}$/i;
 
 function readModelString(payload: unknown): string | undefined {
@@ -136,8 +135,7 @@ function compareJevVersion(a: string, b: string): number {
 	return b.localeCompare(a);
 }
 
-/** Extracts the latest concrete `jev-*` model id from a `/models` payload (OpenAI or TypeSafe list shape). */
-export function pickLatestJevModel(payload: unknown): string | undefined {
+function extractJevModelIds(payload: unknown): string[] {
 	const items: unknown[] = Array.isArray(payload)
 		? payload
 		: typeof payload === "object" && payload !== null
@@ -147,7 +145,7 @@ export function pickLatestJevModel(payload: unknown): string | undefined {
 					? ((payload as Record<string, unknown>).models as unknown[])
 					: []
 			: [];
-	const ids = items
+	return items
 		.map((item) => {
 			if (typeof item === "string") return item.trim();
 			if (typeof item === "object" && item !== null) {
@@ -158,9 +156,24 @@ export function pickLatestJevModel(payload: unknown): string | undefined {
 			return "";
 		})
 		.filter((id) => SAFE_JEV_MODEL_RE.test(id));
-	const concrete = ids.filter((id) => id.toLowerCase() !== "jev-latest");
-	if (concrete.length > 0) return concrete.sort(compareJevVersion)[0];
-	return ids[0];
+}
+
+/** Extracts all unique concrete `jev-*` model ids from a `/models` payload, ordered newest first. */
+export function listAvailableJevModels(payload: unknown): string[] {
+	const seen = new Map<string, string>();
+	for (const id of extractJevModelIds(payload)) {
+		const lower = id.toLowerCase();
+		if (lower === "jev-latest" || seen.has(lower)) continue;
+		seen.set(lower, id);
+	}
+	return [...seen.values()].sort(compareJevVersion);
+}
+
+/** Extracts the latest concrete `jev-*` model id from a `/models` payload (OpenAI or TypeSafe list shape). */
+export function pickLatestJevModel(payload: unknown): string | undefined {
+	const concrete = listAvailableJevModels(payload);
+	if (concrete.length > 0) return concrete[0];
+	return extractJevModelIds(payload)[0];
 }
 
 /**
@@ -184,7 +197,9 @@ export async function probeDecisionModel(endpoint: DecisionEndpoint): Promise<Pr
 		if (typeof body !== "object" || body === null) {
 			return { ok: false, reason: "malformed", status: response.status };
 		}
-		return { ok: true, resolvedModel: pickLatestJevModel(body) };
+		const availableModels = listAvailableJevModels(body);
+		const resolvedModel = availableModels[0] ?? pickLatestJevModel(body);
+		return { ok: true, resolvedModel, availableModels };
 	} catch {
 		return signal.aborted ? { ok: false, reason: "timeout" } : { ok: false, reason: "network" };
 	}
