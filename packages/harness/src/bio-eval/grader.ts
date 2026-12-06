@@ -1,5 +1,9 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { HARNESS_CONTRACT, QUICK_ANSWER_CONTRACT } from "../prompt/contract.ts";
+import { DOMAINS } from "../router/domains.ts";
+import { DIRECTORY_SKILL, directoryDescription } from "../router/render.ts";
+import { formatResidentToolSchema } from "./resident-tool-schemas.ts";
 import type {
 	BioEvalCase,
 	BioEvalCategory,
@@ -153,18 +157,31 @@ export function measureFirstTurnPromptBudget(harnessRoot?: string): FirstTurnPro
 	const mainPromptBody = bodyStart >= 0 ? mainAgentRaw.slice(bodyStart + 3).trim() : mainAgentRaw;
 	const systemPromptText = [
 		"You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.",
+		HARNESS_CONTRACT,
+		QUICK_ANSWER_CONTRACT,
 		mainPromptBody,
 		"Rules: Use concise responses, show file paths clearly, and route domain tasks via capability_load (Top-3 skills).",
 	].join("\n\n");
 
-	// Compact schema budget per resident tool (~180 chars snippet/params summary after Phase 1 slimming)
-	const toolSchemaText = activeTools
-		.map(
-			(tool) =>
-				`- ${tool}: {"name":"${tool}","description":"Resident main-session tool ${tool}","parameters":{"type":"object","properties":{"input":{"type":"string"}}}}`,
-		)
-		.join("\n");
+	// Realistic parameter JSON schemas for the 17 resident tools (calibrated against Pi 1.8 + harness tool definitions).
+	const toolSchemaText = activeTools.map((tool) => formatResidentToolSchema(tool)).join("\n");
+
+	// Compact Level-0 capability-directory (<= 400 tokens) + 4 resident main playbooks.
+	const sampleEntries = DOMAINS.map((domain) => ({
+		key: `skill:${domain.id}`,
+		kind: "skill" as const,
+		name: `${domain.id}-guide`,
+		description: domain.name,
+		origin: "drone-harness",
+		scope: "user" as const,
+		brief: domain.name,
+		domain: domain.id,
+		domainSource: "declared" as const,
+		tools: [] as string[],
+		fingerprint: domain.id,
+	}));
 	const skillCatalogText = [
+		`- ${DIRECTORY_SKILL}: ${directoryDescription(sampleEntries)}`,
 		"- main-delegate: Delegate domain work to specialist bots (literature, knowledge, analysis, review).",
 		"- main-catch-up: Summarize background results and open items without mutating state.",
 		"- main-deliver: Deliver verified files through the review-gate after review verdict pass.",

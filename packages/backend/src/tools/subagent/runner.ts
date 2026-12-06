@@ -28,7 +28,12 @@ import {
 	SettingsManager,
 } from "../../session-engine/sdk";
 import { activateAllowedDeferredTools, childExtensionOptions } from "./child-extensions";
-import { childMcpExtensions, resolveChildMcpServers } from "./child-mcp";
+import {
+	childMcpExtensions,
+	childToolDiscoveryExtensions,
+	resolveChildMcpServers,
+	resolveChildSessionTools,
+} from "./child-mcp";
 
 export interface SubagentUsage {
 	input: number;
@@ -292,6 +297,7 @@ export async function spawnBotChildSession(
 		createAntigravityAcpExtensionFactory(),
 		permission.gate,
 		...childMcpExtensions(mcpServers, agentDir),
+		...childToolDiscoveryExtensions({ botId: req.botId, mcpServers, tools: req.tools }),
 		...(deps.extensionHarness ? [makeHarnessExtension(deps.extensionHarness.deps(), "bot")] : []),
 		permission.finalCheck,
 	]);
@@ -330,13 +336,14 @@ export async function spawnBotChildSession(
 	});
 	await loader.reload();
 
+	const sessionTools = resolveChildSessionTools({ botId: req.botId, tools: req.tools, mcpServers });
 	const sessionManager = SessionManager.create(req.cwd, childDir);
 	const { session } = await createAgentSession({
 		cwd: req.cwd,
 		agentDir,
 		model,
 		modelRuntime: runtime,
-		tools: req.tools.length ? [...req.tools] : ["read", "grep", "find", "ls"],
+		tools: sessionTools,
 		resourceLoader: loader,
 		settingsManager,
 		sessionManager,
@@ -352,7 +359,7 @@ export async function spawnBotChildSession(
 			...(diagnostics ? { onError: diagnostics.onError } : {}),
 			...(uiContext ? { uiContext, mode: "rpc" as const } : {}),
 		});
-		activateAllowedDeferredTools(session, req.tools);
+		activateAllowedDeferredTools(session, sessionTools);
 	};
 
 	const tracker = createChildMessageTracker();

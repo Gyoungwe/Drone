@@ -7,7 +7,7 @@ memory: global
 memory-access: { project: read, global: readwrite }
 permission: ask
 calls: "*"
-tools: [read, grep, find, ls, contact_supervisor, handoff_report, subagent, memory_save, literature_search, web_search, fetch_content, research_search_sources, research_read_source, research_answer_sources, research_status, connector_list, connector_get, research_zotero_status]
+tools: [read, grep, find, ls, contact_supervisor, handoff_report, subagent, memory_save, literature_search, literature_fulltext, citation_verify, web_search, fetch_content, research_search_sources, research_read_source, research_answer_sources, research_status, connector_list, connector_get, research_zotero_status]
 skills: [literature-quick-check, literature-close-reading, literature-systematic-review]
 schedule: []
 enabled: true

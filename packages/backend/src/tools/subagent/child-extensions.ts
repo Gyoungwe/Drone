@@ -23,6 +23,9 @@ interface ChildExtensionInput {
 	bundled: readonly BundledExtensionPackage[];
 }
 
+/** Maximum number of tools directly activated on turn 1 of a child bot session. */
+export const MAX_DIRECT_CHILD_TOOLS = 20;
+
 /** Write/execution tools (excluding `memory_save`) that require full domain extension entries in child bots. */
 const CHILD_EXEC_TOOLS = new Set([
 	"write",
@@ -31,10 +34,18 @@ const CHILD_EXEC_TOOLS = new Set([
 	"powershell",
 	"analysis_run",
 	"evidence_capture",
+	"evidence_freeze_plan",
 	"ssh",
 	"bio_environment",
 	"bio_env_registry",
 	"omics_fetch",
+	"discovery_create_kernel",
+	"discovery_execute_kernel",
+	"discovery_export_script",
+	"discovery_close_kernel",
+	"discovery_list_kernels",
+	"experiment_ledger_record",
+	"provenance_graph_record",
 	"compute_rerun",
 	"compute_sandbox_run",
 ]);
@@ -81,6 +92,32 @@ const piCoreOwnsMemorySave =
 		return result;
 	};
 
+function childExtensionsOverride(
+	bundled: readonly BundledExtensionPackage[],
+	botId: string | undefined,
+	tools: readonly string[] | undefined,
+) {
+	const coreGuard = piCoreOwnsMemorySave(bundled);
+	const isReview = botId?.trim().toLowerCase() === "review";
+	const directBudget =
+		!isReview && tools && tools.length > MAX_DIRECT_CHILD_TOOLS
+			? new Set(tools.slice(0, MAX_DIRECT_CHILD_TOOLS))
+			: undefined;
+	const fullAllow = directBudget ? new Set(tools) : undefined;
+	return (result: LoadExtensionsResult): LoadExtensionsResult => {
+		const guarded = coreGuard(result);
+		if (!directBudget || !fullAllow) return guarded;
+		for (const ext of guarded.extensions) {
+			for (const [name, registered] of ext.tools) {
+				if (fullAllow.has(name) && !directBudget.has(name)) {
+					registered.definition = { ...registered.definition, exposure: "deferred" };
+				}
+			}
+		}
+		return guarded;
+	};
+}
+
 /**
  * Extension sources of a bot child session: `review` and pure read-only bots load only `*.readonly.*`
  * entries; non-`review` bots with declared write/execution tools (e.g. `analysis`) load full bundled
@@ -107,27 +144,53 @@ export function childExtensionOptions(input: ChildExtensionInput) {
 				);
 			return undefined;
 		},
-		extensionsOverride: piCoreOwnsMemorySave(input.bundled),
+		extensionsOverride: childExtensionsOverride(input.bundled, input.botId, input.tools),
 	};
 }
 
 /**
- * Activate any registered deferred tools allowed by the bot's tool allowlist.
- * Domain extensions register tools with `exposure: "deferred"`, while bot children
- * run without `tool_search` and rely on their static allowlist.
+ * Activate registered deferred tools allowed by the bot's tool allowlist in declared priority order,
+ * capped at `maxActive` total active tools so turn-1 context stays lean while remaining allowlisted
+ * tools stay `deferred` and discoverable on demand via `tool_search`.
  */
 export function activateAllowedDeferredTools(
 	session: Pick<AgentSession, "getAllTools" | "getActiveToolNames" | "setActiveToolsByName">,
 	allowlist: readonly string[],
+	maxActive: number = MAX_DIRECT_CHILD_TOOLS,
 ): string[] {
 	if (!allowlist.length) return [];
-	const allowed = new Set(allowlist);
 	const active = session.getActiveToolNames();
+	const registered = new Set(session.getAllTools().map((tool) => tool.name));
+	const preferred: string[] = [];
+	const seen = new Set<string>();
+	for (const name of allowlist) {
+		if (preferred.length >= maxActive) break;
+		if (registered.has(name) && !seen.has(name)) {
+			seen.add(name);
+			preferred.push(name);
+		}
+	}
+	if (active.length > maxActive) {
+		for (const name of ["tool_search", "codemode"]) {
+			if (registered.has(name) && !seen.has(name)) {
+				if (preferred.length >= maxActive) preferred.pop();
+				seen.add(name);
+				preferred.push(name);
+			}
+		}
+		session.setActiveToolsByName(preferred);
+		return [];
+	}
 	const activeSet = new Set(active);
-	const added = session
-		.getAllTools()
-		.map((tool) => tool.name)
-		.filter((name) => allowed.has(name) && !activeSet.has(name));
+	const added: string[] = [];
+	const budget = maxActive - active.length;
+	for (const name of preferred) {
+		if (added.length >= budget) break;
+		if (!activeSet.has(name)) {
+			activeSet.add(name);
+			added.push(name);
+		}
+	}
 	if (added.length > 0) session.setActiveToolsByName([...active, ...added]);
 	return added;
 }
