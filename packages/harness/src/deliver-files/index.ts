@@ -9,6 +9,11 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import {
+	type DanglingReference,
+	type DeliveryAuditSummary,
+	runDeliveryPreflight,
+} from "./deliver-preflight.ts";
+import {
 	checkReviewViaPiBots,
 	PI_BOTS_HANDOFF_QUERY_CHANNEL,
 	PI_BOTS_HANDOFF_VERIFY_CHANNEL,
@@ -17,7 +22,13 @@ import {
 export const DELIVER_TOOL = "deliver_files" as const;
 export const MAX_DELIVERED_FILES = 12;
 export const DELIVERY_CHECK_CHANNEL = "drone:delivery-check/v1" as const;
-export { PI_BOTS_HANDOFF_QUERY_CHANNEL, PI_BOTS_HANDOFF_VERIFY_CHANNEL };
+export {
+	type DanglingReference,
+	type DeliveryAuditSummary,
+	PI_BOTS_HANDOFF_QUERY_CHANNEL,
+	PI_BOTS_HANDOFF_VERIFY_CHANNEL,
+	runDeliveryPreflight,
+};
 
 export interface DeliveryCheckResponse {
 	ok: boolean;
@@ -64,6 +75,7 @@ export interface DeliverFilesDetails {
 		bytes: number;
 		review?: { independent: boolean };
 	}>;
+	deliveryAudit?: DeliveryAuditSummary;
 }
 
 const UNICODE_SPACES = /[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000\uFEFF]/g;
@@ -124,6 +136,30 @@ async function checkWithHost(
 		: { ok: true };
 }
 
+async function collectDeliverFiles(
+	entries: ReadonlyArray<{ path: string; title?: string; description?: string }>,
+	cwd: string,
+): Promise<DeliverFilesDetails["files"]> {
+	const files: DeliverFilesDetails["files"] = [];
+	const missing: string[] = [];
+	for (const f of entries) {
+		const path = resolveDeliverPath(f.path, cwd);
+		const info = await stat(path).catch(() => null);
+		if (!info?.isFile()) {
+			missing.push(f.path);
+			continue;
+		}
+		files.push({
+			path,
+			title: f.title?.trim() || (path.split(/[\\/]/).pop() ?? path),
+			...(f.description ? { description: f.description } : {}),
+			bytes: info.size,
+		});
+	}
+	if (missing.length) throw new Error(`deliver_files: not found or not a file: ${missing.join(", ")}`);
+	return files;
+}
+
 /**
  * `deliver_files` tool: validates files exist, checks with the host delivery gate if present,
  * and returns card metadata in `details`.
@@ -146,38 +182,15 @@ export function makeDeliverFilesTool(
 			_onUpdate,
 			ctx,
 		): Promise<AgentToolResult<DeliverFilesDetails>> => {
-			const files: DeliverFilesDetails["files"] = [];
-			const missing: string[] = [];
-			for (const f of params.files) {
-				const path = resolveDeliverPath(f.path, ctx.cwd);
-				const info = await stat(path).catch(() => null);
-				if (!info?.isFile()) {
-					missing.push(f.path);
-					continue;
-				}
-				files.push({
-					path,
-					title: f.title?.trim() || (path.split(/[\\/]/).pop() ?? path),
-					...(f.description ? { description: f.description } : {}),
-					bytes: info.size,
-				});
-			}
-			if (missing.length) throw new Error(`deliver_files: not found or not a file: ${missing.join(", ")}`);
-			const check = await checkWithHost(
-				events,
-				files.map((file) => file.path),
-				`deliver:${toolCallId}`,
-				ctx.cwd,
-			);
+			const files = await collectDeliverFiles(params.files, ctx.cwd);
+			const paths = files.map((file) => file.path);
+			const check = await checkWithHost(events, paths, `deliver:${toolCallId}`, ctx.cwd);
 			if (!check.ok) {
 				throw new Error(check.error || "deliver_files refused by host delivery gate.");
 			}
 			const piBotsCheck = check.reviewed
 				? { ok: true, unsignedReview: false }
-				: await checkReviewViaPiBots(
-						events,
-						files.map((file) => file.path),
-					);
+				: await checkReviewViaPiBots(events, paths);
 			if (!piBotsCheck.ok) {
 				throw new Error(piBotsCheck.error || "deliver_files refused by review delivery gate.");
 			}
@@ -188,15 +201,20 @@ export function makeDeliverFilesTool(
 					if (review) file.review = review;
 				}
 			}
+			const deliveryAudit = await runDeliveryPreflight(paths, ctx.cwd);
 			const unsignedSuffix = piBotsCheck.unsignedReview ? "（未签名复核）" : "";
+			const auditSuffix =
+				deliveryAudit && deliveryAudit.warnings.length > 0
+					? `\nDelivery preflight warnings (${deliveryAudit.warnings.length}): ${deliveryAudit.warnings.join("; ")}`
+					: "";
 			return {
 				content: [
 					{
 						type: "text",
-						text: `Delivered ${files.length} file(s) to the user: ${files.map((f) => f.title).join(", ")}${unsignedSuffix}`,
+						text: `Delivered ${files.length} file(s) to the user: ${files.map((f) => f.title).join(", ")}${unsignedSuffix}${auditSuffix}`,
 					},
 				],
-				details: { files },
+				details: deliveryAudit ? { files, deliveryAudit } : { files },
 			};
 		},
 	};

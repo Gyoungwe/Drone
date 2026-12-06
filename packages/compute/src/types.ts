@@ -12,7 +12,7 @@ export interface HostProfile {
 	readonly hostKeyFingerprint?: string;
 }
 
-export type SchedulerKind = "direct" | "slurm" | "unsupported";
+export type SchedulerKind = "direct" | "slurm" | "pbs" | "unsupported";
 
 export interface HostCapability {
 	readonly alias: string;

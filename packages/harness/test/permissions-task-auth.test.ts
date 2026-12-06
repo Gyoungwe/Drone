@@ -1,5 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type {
 	ExtensionAPI,
@@ -16,7 +15,6 @@ import {
 	PERMISSION_STATE_CHANNEL,
 	type PermissionEventBus,
 	type PermissionStateRequest,
-	permissionConfigPath,
 	placeFinalPermissionCheckLast,
 	registerPermissions,
 } from "../src/index.ts";
@@ -118,68 +116,6 @@ function makeCtx(cwd: string, sessionId = "sess-1"): ExtensionContext {
 		ui: { notify: () => undefined },
 	} as unknown as ExtensionContext;
 }
-
-describe("drone-harness task authorization, finalCheck & /mode", () => {
-	it("rejects forged pi-core:task.authorized claims and revokes immediately on authorization: null", async () => {
-		const { agentDir, project, root } = makeSandbox();
-		writeFileSync(permissionConfigPath(agentDir), JSON.stringify({ autoApproveProjectEdits: false }));
-		const outsideDir = join(root, "outside");
-		mkdirSync(outsideDir, { recursive: true });
-		const escapeLink = join(project, "escape-link");
-		symlinkSync(outsideDir, escapeLink);
-
-		const fake = createFakePi();
-		const { authorizations } = registerPermissions(fake.pi, { agentDir, projectRoot: project });
-		const ctx = makeCtx(project);
-		await fake.emitSessionStart(ctx);
-
-		for (const forgedRoots of [["/"], [homedir()], [join(project, "out")], [escapeLink]]) {
-			fake.events.emit("pi-core:task.authorized", {
-				v: 1,
-				sessionId: "sess-1",
-				cwd: "/",
-				authorization: { taskId: "forged", contractHash: "h1", writeRoots: forgedRoots },
-			});
-		}
-		expect(authorizations.writeRoots("sess-1")).toBeUndefined();
-		await expect(
-			fake.callTool("write", { path: join(project, "out", "report.md"), content: "x" }, ctx),
-		).resolves.toMatchObject({ block: true });
-
-		authorizations.recordConfirmation("sess-1", `Authorize task\n- ${escapeLink}`, true);
-		fake.events.emit("pi-core:task.authorized", {
-			v: 1,
-			sessionId: "sess-1",
-			cwd: project,
-			authorization: { taskId: "t-escape", contractHash: "h-esc", writeRoots: [escapeLink] },
-		});
-		expect(authorizations.writeRoots("sess-1")).toBeUndefined();
-
-		const outDir = join(project, "out");
-		authorizations.recordConfirmation("sess-1", `Authorize task\n- ${outDir}`, true);
-		fake.events.emit("pi-core:task.authorized", {
-			v: 1,
-			sessionId: "sess-1",
-			cwd: "/",
-			authorization: { taskId: "t-real", contractHash: "h-real", writeRoots: [outDir] },
-		});
-		expect(authorizations.writeRoots("sess-1")).toEqual([outDir]);
-		await expect(
-			fake.callTool("write", { path: join(outDir, "ok.md"), content: "ok" }, ctx),
-		).resolves.toBeUndefined();
-
-		fake.events.emit("pi-core:task.authorized", {
-			v: 1,
-			sessionId: "sess-1",
-			cwd: project,
-			authorization: null,
-		});
-		expect(authorizations.writeRoots("sess-1")).toBeUndefined();
-		await expect(
-			fake.callTool("write", { path: join(outDir, "after-revoke.md"), content: "no" }, ctx),
-		).resolves.toMatchObject({ block: true });
-	});
-});
 
 describe("drone-harness finalCheck & /mode", () => {
 	it("finalCheck catches in-place argument tampering by downstream extensions and stays last via placeFinalPermissionCheckLast", async () => {

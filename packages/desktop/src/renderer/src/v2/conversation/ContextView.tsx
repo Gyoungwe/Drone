@@ -3,8 +3,9 @@ import type {
 	ContextCategoryInfo,
 	ContextSegmentInfo,
 	ContextSegmentText,
+	UIMessage,
 } from "@drone/shared";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { getPi } from "../../api";
 import { ChevronDownIcon, FileIcon } from "../../components/icons";
 import { useContextBreakdown } from "../../hooks/use-context-usage";
@@ -12,12 +13,31 @@ import { useT } from "../../i18n";
 import { isDraftSessionId, useSessionsStore } from "../../stores/sessions";
 import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
-import { formatTokens, segmentLabel, showsKindChip } from "./context-model";
+import {
+	type ContextBucketId,
+	estimateCjkWeightedTokens,
+	formatTokens,
+	hasCjkText,
+	segmentLabel,
+	showsKindChip,
+	summarizeContextBuckets,
+	summarizeSessionBudget,
+} from "./context-model";
 import "./context-view.css";
+import "./phase4-workbench.css";
 
 type T = ReturnType<typeof useT>;
 
-/** 一段原文：展开时才向宿主取（已脱敏）；不受信任项目的记忆只给一句说明。 */
+const BUCKET_LABEL_KEYS: Record<ContextBucketId, Parameters<T>[0]> = {
+	system: "message.v2.phase4.context.bucketSystem",
+	tools: "message.v2.phase4.context.bucketTools",
+	skills: "message.v2.phase4.context.bucketSkills",
+	mcp: "message.v2.phase4.context.bucketMcp",
+	memory: "message.v2.phase4.context.bucketMemory",
+	history: "message.v2.phase4.context.bucketHistory",
+};
+
+/** 一段原文：展开时才向宿主取（已脱敏）；含 CJK 中文时附带加权 token 修正估算。 */
 function SegmentText({ sessionId, segmentId }: { sessionId: string; segmentId: string }) {
 	const t = useT();
 	const [state, setState] = useState<ContextSegmentText | "error" | null>(null);
@@ -40,8 +60,14 @@ function SegmentText({ sessionId, segmentId }: { sessionId: string; segmentId: s
 		key: `${segmentId}:${i}`,
 		src: `data:${image.mimeType};base64,${image.data}`,
 	}));
+	const cjkTokens = state.text && hasCjkText(state.text) ? estimateCjkWeightedTokens(state.text) : null;
 	return (
 		<div className="v2-ctx-text" data-testid="v2-ctx-text">
+			{cjkTokens !== null && (
+				<p className="v2-ctx-note" data-testid="v2-ctx-cjk-estimate">
+					{t("message.v2.phase4.context.cjkEstimate", { tokens: formatTokens(cjkTokens) })}
+				</p>
+			)}
 			{state.truncated && <p className="v2-ctx-note">{t("message.v2.panel.ctx.truncated")}</p>}
 			{state.text && <pre>{state.text}</pre>}
 			{pictures.map((picture) => (
@@ -125,7 +151,70 @@ function CategoryRow({ sessionId, category, t }: { sessionId: string; category: 
 	);
 }
 
-/** 总量条：已用 / 窗口 + 分段色条（每类一段，空闲留白）+ 估算说明与压缩按钮。接替旧界面的 ContextUsageMeter。 */
+/** 六大核心占比速览（系统契约 / 常驻工具 / 激活技能 / MCP / 长期记忆 / 对话历史）。 */
+function ContextBucketsSummary({ breakdown, t }: { breakdown: ContextBreakdown; t: T }) {
+	const buckets = useMemo(() => summarizeContextBuckets(breakdown), [breakdown]);
+	return (
+		<section
+			className="v2-ctx-buckets"
+			data-testid="v2-ctx-buckets"
+			aria-label={t("message.v2.phase4.context.bucketsLabel")}
+		>
+			{buckets.map((bucket) => (
+				<div key={bucket.id} className="v2-ctx-bucket-item" data-bucket={bucket.id}>
+					<span>{t(BUCKET_LABEL_KEYS[bucket.id])}</span>
+					<span className="v2-ctx-num">{bucket.percent.toFixed(1)}%</span>
+				</div>
+			))}
+		</section>
+	);
+}
+
+/** 课题累计花费进度与护栏状态行（<$15 正常 / ≥$15 提醒 / ≥$50 暂停保护）。 */
+function BudgetGuardrailRow({ messages, t }: { messages: readonly UIMessage[]; t: T }) {
+	const budget = useMemo(() => summarizeSessionBudget(messages), [messages]);
+	const statusLabel =
+		budget.level === "paused"
+			? t("message.v2.phase4.context.budgetPaused")
+			: budget.level === "warn"
+				? t("message.v2.phase4.context.budgetWarn")
+				: t("message.v2.phase4.context.budgetNormal");
+	return (
+		<div
+			className={`v2-budget-bar is-${budget.level}`}
+			data-testid="v2-budget-guardrail"
+			data-level={budget.level}
+		>
+			<div className="v2-budget-head">
+				<span>
+					{t("message.v2.phase4.context.budgetLabel")} ${budget.totalCost.toFixed(2)} / $
+					{budget.pauseThreshold.toFixed(0)}
+				</span>
+				<span className="v2-budget-badge">{statusLabel}</span>
+			</div>
+			<meter
+				className="v2-budget-meter"
+				min={0}
+				max={budget.pauseThreshold}
+				low={budget.warnThreshold}
+				high={budget.pauseThreshold}
+				optimum={0}
+				value={Math.min(budget.pauseThreshold, budget.totalCost)}
+				aria-label={t("message.v2.phase4.context.budgetLabel")}
+			/>
+			{budget.level === "warn" && (
+				<p className="v2-budget-hint">{t("message.v2.phase4.context.budgetHintWarn")}</p>
+			)}
+			{budget.level === "paused" && (
+				<p className="v2-budget-hint" role="alert">
+					{t("message.v2.phase4.context.budgetHintPaused")}
+				</p>
+			)}
+		</div>
+	);
+}
+
+/** 总量条：已用 / 窗口 + 分段色条（每类一段，空闲留白）+ 估算说明与压缩按钮。 */
 function ContextMeter({ breakdown, sessionId, t }: { breakdown: ContextBreakdown; sessionId: string; t: T }) {
 	const compacting = useTranscriptStore((s) => selectTranscript(s, sessionId).compacting);
 	const busy = useTranscriptStore((s) => selectTranscript(s, sessionId).agentActive);
@@ -170,21 +259,20 @@ function ContextMeter({ breakdown, sessionId, t }: { breakdown: ContextBreakdown
 	);
 }
 
-/**
- * 右侧栏「上下文」页（T734）：顶部总量条，下面按类别同层列出全部分项（含独立配色 `.tone-memory` 的记忆注入，token 数与占比），
- * 点开一类看各段，再点开一段看原文（按需向宿主取、已脱敏，只在本机显示）。
- * 在 7 种上下文刷新事件之后重读，不轮询。
- */
+/** 右侧栏「上下文」页：总量条 + 六项占比 + 课题预算护栏 + 完整分项列表（支持按需展开原文）。 */
 export function ContextView() {
 	const t = useT();
 	const sessionId = useSessionsStore((s) => s.activeSessionId);
 	const breakdown = useContextBreakdown(sessionId);
+	const messages = useTranscriptStore((s) => selectTranscript(s, sessionId).messages);
 	if (!sessionId || isDraftSessionId(sessionId))
 		return <p className="v2-sync-empty">{t("message.v2.panel.ctx.empty")}</p>;
 	if (!breakdown) return <p className="v2-sync-empty">{t("message.v2.panel.ctx.loading")}</p>;
 	return (
 		<div className="v2-ctx" data-testid="v2-ctx">
 			<ContextMeter breakdown={breakdown} sessionId={sessionId} t={t} />
+			<ContextBucketsSummary breakdown={breakdown} t={t} />
+			<BudgetGuardrailRow messages={messages} t={t} />
 			<ul className="v2-ctx-list" data-testid="v2-ctx-list">
 				{breakdown.categories.map((category) => (
 					<CategoryRow key={category.id} sessionId={sessionId} category={category} t={t} />

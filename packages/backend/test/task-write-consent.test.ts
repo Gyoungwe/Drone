@@ -1,8 +1,8 @@
-import { link, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { makePermissionGateExtensions, taskWriteAllowed } from "@gyoungwe/drone-harness";
-import { afterEach, expect, it, vi } from "vitest";
+import { taskWriteAllowed } from "@gyoungwe/drone-harness";
+import { afterEach, expect, it } from "vitest";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -41,55 +41,6 @@ it("rejects symlink escape, including a not-yet-created target", async () => {
 	await symlink(outside, join(root, "escape"), process.platform === "win32" ? "junction" : "dir");
 	expect(await taskWriteAllowed([root], join(root, "escape", "new.csv"))).toBe(false);
 });
-it.each(["default", "deny", "pattern-ask", "outside"])(
-	"task grant respects %s permission handling",
-	async (mode) => {
-		const root = await fixture(),
-			agent = await fixture(),
-			outside = await fixture();
-		if (mode === "deny" || mode === "pattern-ask") {
-			await mkdir(join(agent, "drone"), { recursive: true });
-			await writeFile(
-				join(agent, "drone", "permissions.json"),
-				JSON.stringify({ rules: { write: mode === "deny" ? "deny" : { "*": "ask" } } }),
-			);
-		}
-		const hooks: Record<string, (...args: any[]) => any> = {};
-		const confirm = vi.fn(async () => false);
-		const pi: any = {
-			on: (n: string, fn: any) => {
-				hooks[n] = fn;
-			},
-		};
-		const taskWriteRoots = () => [root];
-		const extension = makePermissionGateExtensions(agent, {
-			projectRoot: root,
-			confirm,
-			taskWriteRoots,
-		}).gate;
-		await extension.factory(pi);
-		const result = await hooks.tool_call(
-			{
-				type: "tool_call",
-				toolName: "write",
-				toolCallId: "w",
-				input: { path: join(mode === "outside" ? outside : root, "result.csv"), content: "x" },
-			},
-			{ cwd: root, sessionManager: { getSessionId: () => "s" } },
-		);
-		if (mode === "default") {
-			expect(result).toBeUndefined();
-			expect(confirm).not.toHaveBeenCalled();
-		} else if (mode === "deny") {
-			expect(result).toMatchObject({ block: true });
-			expect(confirm).not.toHaveBeenCalled();
-		} else {
-			expect(result).toMatchObject({ block: true });
-			expect(confirm).toHaveBeenCalledOnce();
-		}
-	},
-);
-
 it("does not automatically approve overwriting an externally hard-linked file", async () => {
 	const root = await fixture(),
 		external = await fixture();
@@ -98,28 +49,4 @@ it("does not automatically approve overwriting an externally hard-linked file", 
 	const target = join(root, "innocent.txt");
 	await link(source, target);
 	expect(await taskWriteAllowed([root], target)).toBe(false);
-});
-
-it("only the host task grant for the calling session widens writes", async () => {
-	const root = await fixture(),
-		agent = await fixture(),
-		other = await fixture();
-	const hooks: Record<string, (...args: any[]) => any> = {};
-	const confirm = vi.fn(async () => false);
-	const pi: any = {
-		on: (n: string, fn: any) => {
-			hooks[n] = fn;
-		},
-	};
-	const taskWriteRoots = vi.fn((sessionId: string | undefined) => (sessionId === "s" ? [root] : undefined));
-	await makePermissionGateExtensions(agent, { projectRoot: root, confirm, taskWriteRoots }).gate.factory(pi);
-	const write = (path: string, session = "s") =>
-		hooks.tool_call(
-			{ type: "tool_call", toolName: "write", toolCallId: path, input: { path, content: "x" } },
-			{ cwd: root, sessionManager: { getSessionId: () => session } },
-		);
-	expect(await write(join(root, "result.csv"))).toBeUndefined();
-	expect(await write(join(other, "result.csv"))).toMatchObject({ block: true });
-	expect(confirm).toHaveBeenCalledOnce();
-	expect(taskWriteRoots).toHaveBeenCalledWith("s");
 });

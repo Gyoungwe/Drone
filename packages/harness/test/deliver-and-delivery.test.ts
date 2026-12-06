@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createEventBus, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { createEventBus } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	DELIVERY_CHECK_CHANNEL,
@@ -8,13 +8,6 @@ import {
 	type DeliveryCheckRequest,
 	makeDeliverFilesTool,
 } from "../src/deliver-files/index.ts";
-import {
-	DELIVERY_CUSTOM_TYPE,
-	KNOWLEDGE_REVIEW_CHANNEL,
-	type KnowledgeReviewEvent,
-	registerDeliveryExtension,
-} from "../src/delivery/index.ts";
-import { HARNESS_UNIT_ENTRY } from "../src/prompt/contract.ts";
 
 const cleanups: Array<() => Promise<void>> = [];
 
@@ -118,107 +111,5 @@ describe("deliver_files reviewed badge trust boundary", () => {
 			cwd,
 		} as never);
 		expect((result.details as DeliverFilesDetails).files[0]?.review).toEqual({ independent: false });
-	});
-});
-
-function makeTaskBranch(completed: boolean) {
-	return [
-		{
-			type: "custom_message",
-			customType: "drone-task-status",
-			details: {
-				taskView: {
-					version: 2,
-					revision: 1,
-					activeTaskId: "t1",
-					limits: { totalCalls: 10 },
-					tasks: [
-						{
-							id: "t1",
-							goal: "Produce report",
-							state: completed ? "completed" : "running",
-							budget: { calls: 2 },
-							milestones: [
-								{
-									id: "m1",
-									title: "Report",
-									state: completed ? "completed" : "pending",
-									dependsOn: [],
-									acceptance: { kind: "file", path: "out/report.md" },
-								},
-							],
-							operations: [],
-							actions: [],
-						},
-					],
-				},
-			},
-		},
-	];
-}
-
-describe("delivery extension (drone:knowledge-review/v1 + appendEntry)", () => {
-	it("emits drone:knowledge-review/v1 for completed milestones and works cleanly without a host listener", () => {
-		const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
-		const appended: Array<{ type: string; data: unknown }> = [];
-		const bus = createEventBus();
-		const reviews: KnowledgeReviewEvent[] = [];
-		bus.on(KNOWLEDGE_REVIEW_CHANNEL, (payload) => reviews.push(payload as KnowledgeReviewEvent));
-
-		const pi = {
-			events: bus,
-			on: (event: string, fn: (event: unknown, ctx: unknown) => unknown) => {
-				handlers.set(event, fn);
-				return () => undefined;
-			},
-			appendEntry: (type: string, data: unknown) => appended.push({ type, data }),
-		} as unknown as ExtensionAPI;
-
-		registerDeliveryExtension(pi);
-		const ctx = (branch: unknown[]) => ({
-			sessionManager: { getSessionId: () => "s-del", getBranch: () => branch },
-		});
-
-		// Incomplete task records a delivery gap and does not schedule review
-		handlers.get("agent_before_settle")?.({}, ctx(makeTaskBranch(false)));
-		expect(appended.some((e) => e.type === DELIVERY_CUSTOM_TYPE)).toBe(true);
-		expect(appended.some((e) => e.type === HARNESS_UNIT_ENTRY)).toBe(true);
-		expect(reviews).toHaveLength(0);
-
-		// Completed milestone emits drone:knowledge-review/v1
-		handlers.get("agent_before_settle")?.({}, ctx(makeTaskBranch(true)));
-		expect(reviews).toHaveLength(1);
-		expect(reviews[0]).toMatchObject({
-			v: 1,
-			sessionId: "s-del",
-			snapshot: {
-				enabled: true,
-				milestoneId: "t1",
-				deliverables: [{ id: "m1", path: "out/report.md" }],
-			},
-		});
-	});
-
-	it("degrades gracefully in plain Pi when no host listens to drone:knowledge-review/v1", () => {
-		const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
-		const bus = createEventBus();
-		const pi = {
-			events: bus,
-			on: (event: string, fn: (event: unknown, ctx: unknown) => unknown) => {
-				handlers.set(event, fn);
-				return () => undefined;
-			},
-			appendEntry: () => undefined,
-		} as unknown as ExtensionAPI;
-
-		registerDeliveryExtension(pi);
-		expect(() =>
-			handlers.get("agent_before_settle")?.(
-				{},
-				{
-					sessionManager: { getSessionId: () => "s-plain", getBranch: () => makeTaskBranch(true) },
-				},
-			),
-		).not.toThrow();
 	});
 });

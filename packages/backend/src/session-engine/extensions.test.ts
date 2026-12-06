@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { MCP_STATUS_EVENT } from "../mcp/native-extension";
 import { createDroneRuntime } from "../runtime";
 import { SessionTraces } from "../session/traces";
 import { buildSessionCustomTools, createHostEventBus, type SessionExtensionDependencies } from "./extensions";
@@ -48,9 +49,13 @@ describe("core tool wiring", () => {
 describe("host event bus (T762)", () => {
 	it("is the loader's pi.events: extensions reach the host during init without an inline forwarder", async () => {
 		const root = mkdtempSync(join(tmpdir(), "drone-host-bus-"));
-		const deps = dependencies();
+		const received: Array<{ cwd: string; status: unknown }> = [];
+		const deps = {
+			...dependencies(),
+			setMcpStatus: (cwd: string, status: unknown) => received.push({ cwd, status }),
+		};
 		const bus = createHostEventBus(deps, root);
-		const received: unknown[] = [];
+		const status = { servers: [] };
 		const loader = new DefaultResourceLoader({
 			cwd: root,
 			agentDir: join(root, "agent"),
@@ -60,13 +65,12 @@ describe("host event bus (T762)", () => {
 			noSkills: true,
 			extensionFactories: [
 				(pi) => {
-					pi.events.on("drone:runtime/v1", (payload) => received.push(payload));
-					pi.events.emit("drone:runtime/request/v1", { version: 1 });
+					pi.events.emit(MCP_STATUS_EVENT, status);
 				},
 			],
 		});
 		await loader.reload();
-		expect(received).toEqual([{ version: 1, runtime: deps.runtime }]);
+		expect(received).toEqual([{ cwd: root, status }]);
 		await deps.runtime.dispose();
 		rmSync(root, { recursive: true, force: true });
 	});

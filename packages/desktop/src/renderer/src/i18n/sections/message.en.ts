@@ -1,5 +1,6 @@
 import { enContextView } from "./context-view.en";
 import type { zhMessage } from "./message.zh";
+import { enPhase4Workbench } from "./phase4-workbench.en";
 
 export const enMessage: typeof zhMessage = {
 	copy: "Copy",
@@ -200,6 +201,7 @@ export const enMessage: typeof zhMessage = {
 			collab: { pending: "Collaborating and writing", done: "Collaboration done" },
 			deliver: { pending: "Packaging the results", done: "Results delivered" },
 		},
+		phase4: enPhase4Workbench,
 	},
 	contextEvaporated: "Trimmed {count} old tool results",
 };

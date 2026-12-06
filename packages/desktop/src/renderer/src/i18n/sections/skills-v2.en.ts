@@ -29,6 +29,7 @@ export const enSkillsV2: typeof zhSkillsV2 = {
 		mcp: "MCP",
 		plugin: "Pi plugins (extensions & packages)",
 	},
+	nonBioSection: "Other non-bio discipline skills ({count})",
 	type: { repo: "Skill source", connector: "Connector", plugin: "Pi plugin" },
 	empty: "Nothing matches. Change the filters or use “Add from URL” at the top right.",
 	loading: "Loading…",
@@ -85,7 +86,7 @@ export const enSkillsV2: typeof zhSkillsV2 = {
 	originLocalShort: "Local",
 	officialPacks: {
 		title: "Official research skill packs",
-		type: "Nature · Scientific",
+		type: "Nature · Scientific · Office · Bio",
 		notInstalled:
 			"Not downloaded yet; click Check updates or Install / update to fetch permissive skills into Pi's native skills directory",
 		packInstalled: "{id} {commit} ({count})",

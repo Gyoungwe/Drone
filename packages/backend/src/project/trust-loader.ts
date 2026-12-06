@@ -13,7 +13,12 @@ import type { PermissionGate } from "../permissions/gate";
 import { replyLanguagePrompt } from "../reply-language";
 import type { AskGate } from "../session/ask-gate";
 import { bundledWinsOptions } from "../session-engine/package-allowlist";
-import type { EventBus, InlineExtension, ProjectTrustStore } from "../session-engine/sdk";
+import type {
+	EventBus,
+	InlineExtension,
+	LoadExtensionsResult,
+	ProjectTrustStore,
+} from "../session-engine/sdk";
 import { DefaultResourceLoader, getAgentDir, SettingsManager } from "../session-engine/sdk";
 import { resolveProjectTrust, type TrustOptionInternal } from "./trust";
 
@@ -42,6 +47,8 @@ type TrustLoadOptions = {
 	confirm?: PermissionConfirm;
 	modeRef?: PermissionModeRef;
 	extensionFactories?: InlineExtension[];
+	/** Optional override applied to loaded extensions before bundled-wins filtering. */
+	extensionsOverride?: (base: LoadExtensionsResult) => LoadExtensionsResult;
 	/** Appended after every other system prompt section (main bot role). */
 	appendSystemPrompt?: readonly string[];
 	/** Extra skill files for this session only (the main bot's verified playbooks). */
@@ -159,7 +166,10 @@ export class ProjectResourceLoader {
 			...bundledWinsOptions(
 				{ cwd, agentDir, settingsManager },
 				{ skillDirs: bundledSkillPaths(bundled), roots: bundled.map((pkg) => pkg.root) },
-				desktop,
+				{
+					...desktop,
+					...(options?.extensionsOverride ? { extensionsOverride: options.extensionsOverride } : {}),
+				},
 			),
 			additionalSkillPaths: [...appSkillPaths, ...(options?.skillPaths ?? [])],
 			// Order: SDK base, desktop notes, reply language, main bot role.

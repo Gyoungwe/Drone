@@ -2,18 +2,11 @@ export {
 	boundedText,
 	contentText,
 	customRecords,
-	decodeTaskView,
 	type HarnessBranchEntry,
 	type HarnessCustomRecord,
-	type HarnessTaskAction,
-	type HarnessTaskMilestone,
-	type HarnessTaskOperation,
-	type HarnessTaskSummary,
-	type HarnessTaskView,
 	latestCustom,
 	latestUserObjective,
 	record,
-	taskViewFromBranch,
 } from "./branch.ts";
 export {
 	ACADEMIC_ANSWER_CONTRACT,

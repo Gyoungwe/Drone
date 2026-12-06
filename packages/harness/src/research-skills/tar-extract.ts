@@ -2,15 +2,31 @@ import { createHash } from "node:crypto";
 import { createReadStream, promises as fs } from "node:fs";
 import { dirname, join } from "node:path";
 import { createGunzip } from "node:zlib";
+import { scanSkillMarkdown } from "../guards/skill-mcp-scanner.ts";
 import {
 	frontmatterField,
 	isPermissiveLicense,
 	type OfficialResearchSkillSource,
 	resolveSkillLicense,
 } from "./sources.ts";
+import {
+	archiveRelativePath,
+	assertSafeTarRawPath,
+	fallbackSkillName,
+	hasHiddenSegment,
+	headerRawPath,
+	isIgnoredDotfile,
+	isSkillMarkdownPath,
+	parsePaxPath,
+	safeRelativePath,
+	tarString,
+} from "./tar-layout.ts";
+
+export { archiveRelativePath, safeRelativePath };
 
 export const MAX_EXTRACTED_BYTES = 150 * 1024 * 1024;
 export const MAX_SINGLE_FILE_BYTES = 32 * 1024 * 1024;
+export const MAX_DECOMPRESSED_STREAM_BYTES = 512 * 1024 * 1024;
 const MAX_SKILL_MD_BYTES = 2 * 1024 * 1024;
 const MAX_META_BYTES = 1 * 1024 * 1024;
 
@@ -45,35 +61,6 @@ interface TarParserState {
 	eof: boolean;
 }
 
-export function safeRelativePath(raw: string): string | null {
-	if (!raw || raw.startsWith("/") || raw.includes("\\") || raw.includes(":") || raw.includes("\0"))
-		return null;
-	const parts = raw.split("/").filter((part) => part.length > 0);
-	if (!parts.length || parts.some((part) => part === "." || part === "..")) return null;
-	return parts.join("/");
-}
-
-export function archiveRelativePath(raw: string): string | null {
-	if (!raw || raw.startsWith("/") || raw.includes("\\") || raw.includes(":") || raw.includes("\0"))
-		return null;
-	const parts = raw.replace(/\/+$/u, "").split("/");
-	if (parts.some((part) => !part || part === "." || part === "..") || parts.length < 2) return null;
-	return safeRelativePath(parts.slice(1).join("/"));
-}
-
-const hasHiddenSegment = (rel: string): boolean => rel.split("/").some((part) => part.startsWith("."));
-const IGNORED_VCS_DOTFILES = new Set([".gitattributes", ".gitignore", ".DS_Store", ".editorconfig"]);
-const isIgnoredDotfile = (rel: string): boolean => {
-	const parts = rel.split("/");
-	const base = parts.at(-1);
-	if (!base || !IGNORED_VCS_DOTFILES.has(base)) return false;
-	return !parts.slice(0, -1).some((part) => part.startsWith("."));
-};
-
-function tarString(header: Buffer, start: number, end: number): string {
-	return header.subarray(start, end).toString("utf8").replace(/\0.*$/u, "");
-}
-
 function validateTarChecksum(header: Buffer): void {
 	const raw = tarString(header, 148, 156).trim();
 	if (!raw || !/^[0-7]+$/u.test(raw)) {
@@ -103,33 +90,6 @@ function tarSize(header: Buffer): number {
 		throw new Error("Malformed tar header: size out of range");
 	}
 	return parsed;
-}
-
-function parsePaxPath(payload: Buffer): string | null {
-	let offset = 0;
-	while (offset < payload.length) {
-		const space = payload.indexOf(0x20, offset);
-		if (space < 0) break;
-		const lenText = payload.subarray(offset, space).toString("ascii");
-		if (!/^\d+$/u.test(lenText)) break;
-		const len = Number.parseInt(lenText, 10);
-		if (!Number.isSafeInteger(len) || len <= space - offset || offset + len > payload.length) break;
-		const record = payload
-			.subarray(space + 1, offset + len)
-			.toString("utf8")
-			.replace(/\n$/u, "");
-		if (record.startsWith("path=")) return record.slice(5);
-		offset += len;
-	}
-	return null;
-}
-
-function headerRawPath(header: Buffer, paxPath: string | null, gnuPath: string | null): string {
-	if (paxPath) return paxPath;
-	if (gnuPath) return gnuPath;
-	const name = tarString(header, 0, 100);
-	const prefix = tarString(header, 345, 500);
-	return prefix ? `${prefix}/${name}` : name;
 }
 
 const isRegularType = (typeFlag: number): boolean => typeFlag === 0 || typeFlag === 48;
@@ -187,15 +147,7 @@ async function consumeTarHeader(
 	const rawPath = headerRawPath(header, state.paxPath, state.gnuPath);
 	state.paxPath = null;
 	state.gnuPath = null;
-	if (
-		rawPath.startsWith("/") ||
-		rawPath.includes("\\") ||
-		rawPath.includes(":") ||
-		rawPath.includes("\0") ||
-		rawPath.includes("..")
-	) {
-		throw new Error(`Unsafe archive path: ${rawPath}`);
-	}
+	assertSafeTarRawPath(rawPath);
 	const relativePath = archiveRelativePath(rawPath);
 	if (!relativePath) {
 		state.entry = null;
@@ -266,11 +218,18 @@ async function streamTarEntries(
 		gunzip.destroy(err);
 	});
 	source.pipe(gunzip);
+	let streamedBytes = 0;
 	try {
 		for await (const chunk of gunzip) {
-			if (state.eof) continue;
-			state.buffer = Buffer.concat([state.buffer, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)]);
+			if (state.eof) break;
+			const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+			streamedBytes += buf.length;
+			if (streamedBytes > MAX_DECOMPRESSED_STREAM_BYTES) {
+				throw new Error("Malformed tar archive: decompressed stream exceeds size limit");
+			}
+			state.buffer = Buffer.concat([state.buffer, buf]);
 			await drainTarBuffer(state, shouldReadBody, onEntry);
+			if (state.eof) break;
 		}
 	} finally {
 		source.destroy();
@@ -282,24 +241,18 @@ async function streamTarEntries(
 	await finishTarBody(state, onEntry);
 }
 
-const isSkillMarkdownPath = (rel: string): boolean => rel.startsWith("skills/") && rel.endsWith("/SKILL.md");
-
-function fallbackSkillName(relativePath: string): string {
-	const parts = relativePath.split("/");
-	return parts.at(-2) ?? "unknown";
-}
-
 /** Pass 1: discover SKILL.md entries in the archive and filter live by permissive license allowlist. */
 export async function scanArchiveSkills(
 	archivePath: string,
 	source: OfficialResearchSkillSource,
 ): Promise<ArchiveSkillScan> {
 	const allowed: DiscoveredSkill[] = [];
+	const excludedNames = new Set(source.excludedSkillNames ?? []);
 	let excludedCount = 0;
 	await streamTarEntries(
 		archivePath,
 		(entry) => {
-			if (!isSkillMarkdownPath(entry.relativePath)) return false;
+			if (!isSkillMarkdownPath(entry.relativePath, source)) return false;
 			if (hasHiddenSegment(entry.relativePath)) {
 				throw new Error(`${source.id}: hidden skill path refused (${entry.relativePath})`);
 			}
@@ -309,7 +262,7 @@ export async function scanArchiveSkills(
 			return true;
 		},
 		(entry, body) => {
-			if (!isSkillMarkdownPath(entry.relativePath)) return;
+			if (!isSkillMarkdownPath(entry.relativePath, source)) return;
 			if (hasHiddenSegment(entry.relativePath)) {
 				throw new Error(`${source.id}: hidden skill path refused (${entry.relativePath})`);
 			}
@@ -318,11 +271,18 @@ export async function scanArchiveSkills(
 			}
 			const text = (body ?? Buffer.alloc(0)).toString("utf8");
 			const license = resolveSkillLicense(text, source.defaultLicense);
-			if (!isPermissiveLicense(license)) {
+			if (
+				!isPermissiveLicense(license) ||
+				scanSkillMarkdown(text, `${source.id}:${entry.relativePath}`).blocked
+			) {
 				excludedCount += 1;
 				return;
 			}
 			const name = frontmatterField(text, "name") ?? fallbackSkillName(entry.relativePath);
+			if (excludedNames.has(name)) {
+				excludedCount += 1;
+				return;
+			}
 			allowed.push({ name, path: entry.relativePath, license });
 		},
 	);
@@ -348,7 +308,7 @@ export async function extractAllowedPack(
 		(entry) => {
 			if (!matches(entry.relativePath)) return false;
 			if (isIgnoredDotfile(entry.relativePath)) return false;
-			if (hasHiddenSegment(entry.relativePath)) {
+			if (!licenseSet.has(entry.relativePath) && hasHiddenSegment(entry.relativePath)) {
 				throw new Error(`${source.id}: hidden archive path refused (${entry.relativePath})`);
 			}
 			if (entry.size > MAX_SINGLE_FILE_BYTES) {
@@ -365,7 +325,7 @@ export async function extractAllowedPack(
 				throw new Error(`${source.id}: non-regular file refused (${entry.relativePath})`);
 			}
 			if (isIgnoredDotfile(entry.relativePath) && isRegularType(entry.typeFlag)) return;
-			if (hasHiddenSegment(entry.relativePath)) {
+			if (!licenseSet.has(entry.relativePath) && hasHiddenSegment(entry.relativePath)) {
 				throw new Error(`${source.id}: hidden archive path refused (${entry.relativePath})`);
 			}
 			if (isDirectoryType(entry.typeFlag)) return;

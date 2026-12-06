@@ -144,3 +144,69 @@ it("marks the index dirty on a poll hit and rebuilds on the next turn, in a conf
 	expect(await readIndexNames(custom)).toContain("tool:plot_volcano");
 	expect(await readFile(join(custom, "domains", "figures-presentation.md"), "utf8")).toMatch(/plot_volcano/);
 });
+
+it("capability_load unlocks at most Top 3 matching skills by query and supports unload/reset", async () => {
+	const { session, faux, agentDir } = await setup();
+	const extraSkills = [
+		["deseq2-bulk-rnaseq", "Bulk RNA-seq differential expression with DESeq2."],
+		["seurat-integration", "Single-cell RNA-seq batch integration with Seurat."],
+		["scvelo-velocity", "Single-cell RNA velocity trajectory inference with scVelo."],
+		["cellranger-counts", "Single-cell 10x Chromium alignment and count matrix with CellRanger."],
+		["scrublet-doublets", "Single-cell doublet detection with Scrublet."],
+		["harmony-batch", "Single-cell Harmony batch correction for UMAP clustering."],
+	] as const;
+	for (const [name, desc] of extraSkills) {
+		await writeSkill(agentDir, name, desc);
+	}
+	await session.reload();
+	faux.setResponses([
+		fauxAssistantMessage(
+			fauxToolCall("capability_load", {
+				domain: "single-cell-omics",
+				query: "single-cell RNA velocity trajectory scVelo clustering",
+				maxSkills: 3,
+			}),
+			{ stopReason: "toolUse" },
+		),
+		fauxAssistantMessage("loaded top 3"),
+		fauxAssistantMessage("turn after load"),
+		fauxAssistantMessage(
+			fauxToolCall("capability_load", {
+				action: "unload",
+				skills: ["scvelo-velocity"],
+			}),
+			{ stopReason: "toolUse" },
+		),
+		fauxAssistantMessage("unloaded one"),
+		fauxAssistantMessage("turn after unload"),
+		fauxAssistantMessage(
+			fauxToolCall("capability_load", {
+				action: "reset",
+			}),
+			{ stopReason: "toolUse" },
+		),
+		fauxAssistantMessage("reset all"),
+		fauxAssistantMessage("turn after reset"),
+	]);
+
+	await session.prompt("hello");
+	const loadResult = session.messages.find((m) => m.role === "toolResult");
+	const loadDetails = (loadResult as { details?: { skills?: string[] } } | undefined)?.details;
+	expect(loadDetails?.skills?.length).toBeLessThanOrEqual(3);
+	expect(loadDetails?.skills).toContain("scvelo-velocity");
+
+	await session.prompt("继续");
+	const listedAfterLoad = skillNames(session);
+	const resident = new Set(["capability-directory", "research-vault", "main-delegate"]);
+	const unlockedAfterLoad = listedAfterLoad.filter((name) => !resident.has(name));
+	expect(unlockedAfterLoad.length).toBeLessThanOrEqual(3);
+	expect(unlockedAfterLoad).toContain("scvelo-velocity");
+
+	await session.prompt("unload scvelo");
+	await session.prompt("check after unload");
+	expect(skillNames(session)).not.toContain("scvelo-velocity");
+
+	await session.prompt("reset all");
+	await session.prompt("check after reset");
+	expect(skillNames(session)).toEqual(["capability-directory", "research-vault", "main-delegate"]);
+});

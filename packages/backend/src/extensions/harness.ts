@@ -1,4 +1,3 @@
-import { attachTaskAuthorizationListeners, type TaskAuthorizations } from "@gyoungwe/drone-harness";
 import { createLogger } from "../log";
 import type { ExtensionAPI, ExtensionContext, InlineExtension, ToolDefinition } from "../session-engine/sdk";
 import type { HostCredentialVault } from "./credential-vault";
@@ -22,11 +21,9 @@ export interface MemoryChange {
 
 export interface HarnessDeps {
 	readonly credentials?: Pick<HostCredentialVault, "webdav" | "zotero">;
-	readonly authorizations: TaskAuthorizations;
 	readonly hostEvents: HostEventHub;
 	/** pi-core memory change receipts (verified by the receiver against pi-core history). */
 	readonly onMemoryChanged?: (sessionId: string, cwd: string, change: MemoryChange) => void;
-	readonly onDecision?: (sessionId: string, record: Record<string, unknown>) => void;
 	/** Host tools offered to extensions (`compute_rerun`, `compute_sandbox_run`); main sessions only. */
 	readonly tools?: readonly ToolDefinition[];
 }
@@ -89,17 +86,7 @@ function memoryListeners(bus: EventBus, deps: HarnessDeps, session: Session): ((
 			if (hash !== null && typeof hash !== "string") return;
 			deps.onMemoryChanged?.(session.id, session.cwd, raw as unknown as MemoryChange);
 		}),
-		bus.on("pi-core:task.decision", (raw) => {
-			if (!isPayload(raw) || !raw.record || typeof raw.record !== "object") return;
-			deps.onDecision?.(session.id, raw.record as Record<string, unknown>);
-		}),
 	];
-}
-
-function taskListeners(bus: EventBus, deps: HarnessDeps, session: Session): (() => void)[] {
-	return attachTaskAuthorizationListeners(bus, deps.authorizations, session, ({ taskId, roots }) => {
-		log.info("task authorization", session.id, { taskId, roots });
-	});
 }
 
 /**
@@ -126,9 +113,7 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 				detach = [
 					...credentialListeners(bus, deps),
 					...memoryListeners(bus, deps, session),
-					...taskListeners(bus, deps, session),
 					...(kind === "main" ? [deps.hostEvents.attach(session.id, session.cwd, bus)] : []),
-					() => deps.authorizations.forget(session.id),
 				];
 			});
 			pi.on("agent_end", (_event, ctx: ExtensionContext) => {

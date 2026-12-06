@@ -9,7 +9,12 @@ import type {
 	SkillRepositoryRecord,
 	ZoteroStatus,
 } from "@drone/shared";
-import { DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES, npmPackageName, researchSkillProfile } from "@drone/shared";
+import {
+	DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES,
+	isNonBioDefaultHiddenSkill,
+	npmPackageName,
+	researchSkillProfile,
+} from "@drone/shared";
 import { BOT_CONNECTOR_SPECS, type BotConnectorSpec } from "../../components/bots/BotConnectorPicker";
 import type { MessageKey, useT } from "../../i18n";
 import type { BotRow } from "../../stores/bots";
@@ -55,6 +60,7 @@ export interface CapItem {
 	skillUpdate?: SkillUpdateTarget;
 	scopeLabel?: string;
 	isSkillDoc?: boolean;
+	nonBioHidden?: boolean;
 	toggleMcp?: { name: string; disabled: boolean };
 	mcpMeta?: {
 		transport: string;
@@ -224,6 +230,7 @@ function skillItems(src: CapSources, t: T): CapItem[] {
 			skillUpdate: resolveSkillUpdate(skill, repoUrl, matched),
 			scopeLabel,
 			isSkillDoc: true,
+			...(isNonBioDefaultHiddenSkill(skill.name) ? { nonBioHidden: true } : {}),
 			remove: removable ? { kind: "skill", path: skill.path } : undefined,
 			briefInput: skillBriefInput(skill),
 		});

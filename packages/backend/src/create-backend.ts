@@ -27,6 +27,7 @@ import {
 	type ComputeRemoteOperation,
 	createComputeServiceAdapter,
 } from "./services/compute-adapter";
+import { attachComputeJobWakeup } from "./services/compute-job-wakeup";
 import type { InstitutionalServicePort } from "./services/institutional";
 import { ItemsService, type ItemsServicePort } from "./services/items";
 import { createMemoryServicePort, type MemoryServicePort } from "./services/memory-port";
@@ -191,12 +192,6 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 	attachLocalExecutionRecorder(
 		sessions,
 		options,
-		(sessionId, paths) =>
-			runtime.knowledge.reviewer?.schedule({
-				sessionId,
-				snapshot: { deliverables: paths.map((path) => ({ id: path, path })) },
-				trigger: "deliverable-write",
-			}),
 		(event) => sessions.harness.hostEvents.publish("inquiry.local-execution", event),
 		(dispose) => runtime.registerDisposable?.({ dispose }),
 	);
@@ -319,18 +314,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 			...(typeof payload.itemId === "string" ? { itemId: payload.itemId } : {}),
 		});
 	};
-	const detachComputeWaits = compute.onEvent((event) => {
-		if (
-			event.type === "status" &&
-			event.status &&
-			["succeeded", "failed", "cancelled"].includes(event.status)
-		) {
-			void waitRelay.emitInternalEvent("compute.job_finished", {
-				jobId: event.jobId,
-				status: event.status,
-			});
-		}
-	});
+	const detachComputeWaits = attachComputeJobWakeup({ compute, waitRelay });
 	if (options.dailyDiscovery !== false) void waitRelay.refresh();
 	let botService!: BotService;
 	const dispatch = startHostDispatch(sessions, runtime, {

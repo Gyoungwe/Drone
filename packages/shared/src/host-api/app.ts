@@ -1,7 +1,7 @@
 import { Type } from "typebox";
 import type { HostFileAction } from "../file-actions";
 import type { PreviewKind } from "../file-types";
-import type { HostEnvironment } from "../host-env";
+import type { BioEnvBootstrapRequest, BioEnvBootstrapResult, HostEnvironment } from "../host-env";
 import type { ResearchSkillUpdateState } from "../research-skill-update";
 import type { AppInfo, SavedTabs, UiState } from "../session";
 import type {
@@ -184,6 +184,18 @@ export const AppContract = defineDomain("app", {
 			args: Type.Tuple([]),
 			result: Type.Unsafe<HostEnvironment>(Type.Object({}, { additionalProperties: true })),
 		},
+		bootstrapBioEnv: {
+			args: Type.Tuple([
+				Type.Object(
+					{
+						envName: Type.String({ minLength: 1, maxLength: 48, pattern: "^[a-z0-9][a-z0-9._-]{0,47}$" }),
+						manager: Type.Union([Type.Literal("uv"), Type.Literal("micromamba")]),
+					},
+					{ additionalProperties: false },
+				),
+			]),
+			result: Type.Unsafe<BioEnvBootstrapResult>(Type.Object({}, { additionalProperties: true })),
+		},
 		loadTabs: { args: Type.Tuple([]), result: Type.Union([SavedTabsSchema, Type.Null()]) },
 		saveTabs: { args: Type.Tuple([SavedTabsSchema]), result: Type.Void() },
 		loadUiState: { args: Type.Tuple([]), result: Type.Union([UiStateSchema, Type.Null()]) },
@@ -293,6 +305,8 @@ export interface AppApi {
 	): Promise<string | null>;
 	/** 本机环境探测（P10） */
 	hostEnvironment(): Promise<HostEnvironment>;
+	/** 受控在 ~/.drone/envs/<envName> 下初始化隔离生信微环境（不触碰系统 Python/R） */
+	bootstrapBioEnv(req: BioEnvBootstrapRequest): Promise<BioEnvBootstrapResult>;
 	/** 待答数角标（P14）：dock / 任务栏；Windows 用 overlay icon */
 	setAttentionBadge(count: number, overlayDataUrl: string | null): Promise<void>;
 	pickDirectory(): Promise<string | null>;

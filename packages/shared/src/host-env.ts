@@ -8,6 +8,20 @@ export interface HostToolVersion {
 	version: string | null;
 }
 
+export interface BioEnvBootstrapRequest {
+	envName: string;
+	manager: "uv" | "micromamba";
+}
+
+export interface BioEnvBootstrapResult {
+	ok: boolean;
+	envName: string;
+	envPath: string;
+	manager: "uv" | "micromamba";
+	alreadyExists?: boolean;
+	message: string;
+}
+
 export interface HostEnvironment {
 	os: string;
 	kernel: string;
@@ -17,6 +31,7 @@ export interface HostEnvironment {
 	memory: { totalBytes: number; freeBytes: number };
 	disk: { path: string; totalBytes: number; freeBytes: number } | null;
 	tools: HostToolVersion[];
+	droneEnvs?: string[];
 	pythonPackages: number | null;
 	npmPackages: number | null;
 	probedAt: string;
@@ -36,9 +51,18 @@ export function hostProbeCommands(platform: string): HostProbeCommand[] {
 		{ id: "node", label: "Node.js", command: "node", args: ["--version"] },
 		{ id: "python", label: "Python", command: python, args: ["--version"] },
 		{ id: "git", label: "Git", command: "git", args: ["--version"] },
+		{ id: "uv", label: "uv", command: "uv", args: ["--version"] },
+		{ id: "micromamba", label: "micromamba", command: "micromamba", args: ["--version"] },
 		{ id: "conda", label: "Conda", command: "conda", args: ["--version"] },
 		{ id: "R", label: "R", command: "R", args: ["--version"] },
+		{ id: "Rscript", label: "Rscript", command: "Rscript", args: ["--version"] },
 		{ id: "docker", label: "Docker", command: "docker", args: ["--version"] },
+		{ id: "apptainer", label: "Apptainer", command: "apptainer", args: ["--version"] },
+		{ id: "singularity", label: "Singularity", command: "singularity", args: ["--version"] },
+		{ id: "nextflow", label: "Nextflow", command: "nextflow", args: ["-version"] },
+		{ id: "snakemake", label: "Snakemake", command: "snakemake", args: ["--version"] },
+		{ id: "slurm", label: "Slurm", command: "squeue", args: ["--version"] },
+		{ id: "pbs", label: "PBS", command: "qstat", args: ["--version"] },
 	];
 }
 

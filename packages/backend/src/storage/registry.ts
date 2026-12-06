@@ -187,13 +187,6 @@ export function createDefaultStorageRegistry(options: DefaultStorageRegistryOpti
 				sensitivity: "private",
 			})
 			.register({
-				id: "knowledge-review-policy",
-				path: `${knowledgeDir}/review-policy.json`,
-				owner: "knowledge/review-policy",
-				schema: 1,
-				sensitivity: "config",
-			})
-			.register({
 				id: "knowledge-specialists",
 				path: `${knowledgeDir}/specialists.json`,
 				owner: "knowledge/specialist-host",

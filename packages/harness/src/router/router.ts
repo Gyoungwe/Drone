@@ -5,7 +5,13 @@ import { resolveModelSettings } from "../models/settings.ts";
 import { classifyEntry, diagnosticLines, type IndexedEntry } from "./classify.ts";
 import type { RouterConfig } from "./config.ts";
 import { connectorEntries, isContributedEntry, skillEntries, toolEntries } from "./entries.ts";
-import { DIRECTORY_SKILL, directoryDescription } from "./render.ts";
+import {
+	DIRECTORY_SKILL,
+	directoryDescription,
+	estimateTokens,
+	SKILL_BRIEF_CHAR_LIMIT,
+	SKILL_CATALOG_TOKEN_BUDGET,
+} from "./render.ts";
 import { directorySkillFile, type IndexChange, indexFingerprint, persistIndex } from "./store.ts";
 
 /** Connectors answer synchronously on this channel; with no listener the index simply has no connectors. */
@@ -141,22 +147,46 @@ export function newDiagnostics(state: RouterState): string[] {
 	return fresh;
 }
 
-/** Resident skills, skills of expanded domains and skills named this turn; everything else stays loaded but unlisted. */
+function compactSkill(skill: Skill): Skill {
+	if (skill.description.length <= SKILL_BRIEF_CHAR_LIMIT) return skill;
+	return { ...skill, description: `${skill.description.slice(0, SKILL_BRIEF_CHAR_LIMIT - 1)}…` };
+}
+
+/**
+ * Resident skills, explicitly unlocked Top 2-3 skills, and skills named this turn; everything else
+ * stays loaded but unlisted. Enforces the 1,200-token resident catalog budget.
+ */
 export function visibleSkills(
 	skills: readonly Skill[],
 	state: RouterState,
-	keep: { resident: ReadonlySet<string>; domains: ReadonlySet<string>; named: ReadonlySet<string> },
+	keep: {
+		resident: ReadonlySet<string>;
+		unlocked?: ReadonlySet<string>;
+		domains?: ReadonlySet<string>;
+		named: ReadonlySet<string>;
+	},
 ): Skill[] {
-	const domainOf = new Map(
-		state.entries.filter((entry) => entry.kind === "skill").map((entry) => [entry.name, entry.domain]),
-	);
-	const listed = skills.filter((skill) => {
-		if (skill.name === DIRECTORY_SKILL) return false;
-		if (keep.resident.has(skill.name) || keep.named.has(skill.name)) return true;
-		const domain = domainOf.get(skill.name);
-		return domain !== undefined && keep.domains.has(domain);
-	});
-	return [directorySkill(state), ...listed];
+	const unlocked = keep.unlocked ?? new Set<string>();
+	const prioritized: Skill[] = [];
+	const secondary: Skill[] = [];
+	for (const skill of skills) {
+		if (skill.name === DIRECTORY_SKILL) continue;
+		if (keep.resident.has(skill.name) || keep.named.has(skill.name)) {
+			prioritized.push(compactSkill(skill));
+		} else if (unlocked.has(skill.name)) {
+			secondary.push(compactSkill(skill));
+		}
+	}
+	const dir = directorySkill(state);
+	const result: Skill[] = [dir];
+	let usedTokens = estimateTokens(`${dir.name}: ${dir.description}`);
+	for (const skill of [...prioritized, ...secondary]) {
+		const cost = estimateTokens(`${skill.name}: ${skill.description}`);
+		if (usedTokens + cost > SKILL_CATALOG_TOKEN_BUDGET) continue;
+		result.push(skill);
+		usedTokens += cost;
+	}
+	return result;
 }
 
 export function formatChange(change: IndexChange | undefined): string {

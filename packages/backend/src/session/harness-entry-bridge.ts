@@ -1,6 +1,5 @@
 import type { SessionEvent } from "@drone/shared";
 import {
-	DELIVERY_CUSTOM_TYPE,
 	EVAP_BATCH_ENTRY,
 	type EvapBatchInfo,
 	HARNESS_CHECKPOINT_ENTRY,
@@ -44,14 +43,6 @@ export function bridgeHarnessEntry(
 		case HARNESS_GUARD_CUSTOM_TYPE:
 			traces.recordCustom(sessionId, "harness_guard", entry.data);
 			return;
-		case DELIVERY_CUSTOM_TYPE: {
-			const payload = entry.data as { status?: Record<string, unknown>; message?: unknown } | undefined;
-			traces.recordCustom(sessionId, "harness_delivery", {
-				...(payload?.status ?? {}),
-				...(payload?.message !== undefined ? { message: payload.message } : {}),
-			});
-			return;
-		}
 		case EVAP_BATCH_ENTRY: {
 			const batch = entry.data as EvapBatchInfo | undefined;
 			if (!batch || typeof batch !== "object") return;

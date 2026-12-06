@@ -93,8 +93,6 @@ export function makeUiContext(
 	askGate?: AskGate,
 	notify?: (message: string, type: "info" | "warning" | "error") => void,
 	status?: (key: string, text: string | undefined) => void,
-	/** Every answered confirm, for host bookkeeping (task authorization correlation). */
-	onConfirm?: (message: string, approved: boolean) => void,
 ): ExtensionUIContext {
 	return {
 		select: async (title, options, dialogOptions) => {
@@ -127,12 +125,7 @@ export function makeUiContext(
 		confirm: (title, message, dialogOptions) => {
 			if (dialogOptions?.timeout !== undefined) unsupported("confirm timeout countdown");
 			// An extension's own confirm is one explicit decision: never remembered for the session or project.
-			return gate
-				.confirm(title, message, { kind: "other", explicit: true }, dialogOptions?.signal)
-				.then((approved) => {
-					onConfirm?.(message, approved);
-					return approved;
-				});
+			return gate.confirm(title, message, { kind: "other", explicit: true }, dialogOptions?.signal);
 		},
 		input: async (title, placeholder, dialogOptions) => {
 			if (!askGate) unsupported("input without a question transport");

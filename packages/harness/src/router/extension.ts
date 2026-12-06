@@ -13,9 +13,16 @@ import { botDispatchSuggestion } from "./bot-dispatch.ts";
 import { diagnosticLines } from "./classify.ts";
 import { type RouterOptions, residentSkillNames, resolveRouterConfig } from "./config.ts";
 import { domainById } from "./domains.ts";
-import { assertDomainIds, expandDomains, expandedDomains } from "./expand.ts";
+import {
+	assertDomainIds,
+	expandDomains,
+	expandedDomains,
+	MAX_UNLOCKED_SKILLS_PER_LOAD,
+	unloadCapabilities,
+	unlockedSkills,
+} from "./expand.ts";
 import { namedSkills, ruleHint, splitPrompt } from "./hint.ts";
-import { hintText, renderDomain } from "./render.ts";
+import { hintText, renderUnlockedSelection } from "./render.ts";
 import {
 	createRouterState,
 	formatChange,
@@ -69,7 +76,7 @@ async function routeTurn(
 	if (named.length) {
 		const domains = [...new Set(named.map((entry) => entry.domain))];
 		const fresh = domains.filter((id) => !expanded.has(id));
-		if (fresh.length) expandDomains(pi, state.entries, fresh, "named");
+		if (fresh.length) expandDomains(pi, state.entries, fresh, "named", { explicitSkills: [...namedNames] });
 		for (const id of fresh) expanded.add(id);
 		const details = { v: 1, domains, source: "named", confidence: 1, named: [...namedNames] };
 		return { namedNames, hint: { domains, expanded: true, details } };
@@ -102,13 +109,16 @@ async function beforeAgentStart(
 	const loaded = options.skills ?? [];
 	await refreshIndex(pi, state, loaded, ctx.modelRegistry);
 	for (const line of newDiagnostics(state)) ctx.ui.notify(`能力索引：${line}`, "warning");
-	const expanded = expandedDomains(ctx.sessionManager.getBranch());
+	const branch = ctx.sessionManager.getBranch();
+	const expanded = expandedDomains(branch);
 	const turn: TurnRoute =
 		event.messageType === "user"
 			? await routeTurn(pi, state, ctx, event.prompt, expanded)
 			: { namedNames: new Set() };
+	const unlocked = unlockedSkills(ctx.sessionManager.getBranch(), state.entries);
 	options.skills = visibleSkills(loaded, state, {
 		resident: new Set([...residentSkillNames(loaded.map((skill) => skill.name)), ...pinnedSkillNames(state)]),
+		unlocked,
 		domains: expanded,
 		named: turn.namedNames,
 	});
@@ -121,28 +131,89 @@ async function beforeAgentStart(
 	return { message: { customType: HINT_MESSAGE, content, display: false, details: turn.hint.details } };
 }
 
+interface LoadToolParams {
+	action?: "load" | "unload" | "reset";
+	query?: string;
+	domain?: string;
+	domains?: string[];
+	skills?: string[];
+	maxSkills?: number;
+	task?: string;
+}
+
+function executeCapabilityLoad(pi: ExtensionAPI, state: RouterState, params: LoadToolParams) {
+	const action = params.action ?? "load";
+	const domains = [
+		...new Set([...(params.domains ?? []), ...(params.domain?.trim() ? [params.domain.trim()] : [])]),
+	];
+	if (domains.length) assertDomainIds(domains);
+	if (action === "reset") {
+		const record = unloadCapabilities(pi, { action: "reset" });
+		return {
+			content: [{ type: "text" as const, text: "Cleared all unlocked skills from the active catalog." }],
+			details: record,
+		};
+	}
+	if (action === "unload") {
+		const skills = params.skills?.filter((s) => s.trim().length > 0) ?? [];
+		const record = unloadCapabilities(pi, { action: "unload", domains, skills });
+		const what = skills.length
+			? `skills: ${skills.join(", ")}`
+			: domains.length
+				? `domains: ${domains.join(", ")}`
+				: "none";
+		return { content: [{ type: "text" as const, text: `Unloaded ${what}.` }], details: record };
+	}
+	const query = (params.query ?? params.task ?? "").trim();
+	if (!domains.length && !query) {
+		throw new Error("capability_load requires at least one domain or a query");
+	}
+	const record = expandDomains(pi, state.entries, domains, "capability_load", {
+		query,
+		maxSkills: params.maxSkills,
+	});
+	const selectedSet = new Set(record.skills ?? []);
+	const selectedEntries = state.entries.filter(
+		(entry) => entry.kind === "skill" && selectedSet.has(entry.name),
+	);
+	const text = renderUnlockedSelection(selectedEntries, domainsOf(record.domains), state.entries);
+	const activated = record.activated.length ? `\nActivated tools: ${record.activated.join(", ")}` : "";
+	return { content: [{ type: "text" as const, text: `${text}${activated}` }], details: record };
+}
+
 function registerLoadTool(pi: ExtensionAPI, state: RouterState): void {
 	pi.registerTool({
 		name: LOAD_TOOL,
 		label: "Capability load",
 		description:
-			"Expand capability domains listed in the capability-directory skill: returns each domain's skills (exact SKILL.md paths), tools and MCP servers, and activates the domain's tools.",
-		promptSnippet: "Expand a capability domain to list its skills and activate its tools",
+			"Unlock at most Top 2-3 matching skills (hard cap 3) by task query and/or domain from capability-directory, activate domain tools, or unload/reset completed-stage skills.",
+		promptSnippet: "Unlock Top 2-3 skills by query/domain or unload completed-stage skills",
 		parameters: Type.Object({
-			domains: Type.Array(Type.String(), {
-				minItems: 1,
-				description: "Domain ids from capability-directory",
-			}),
-			task: Type.Optional(Type.String({ description: "What the domain is needed for" })),
+			action: Type.Optional(
+				Type.Union([Type.Literal("load"), Type.Literal("unload"), Type.Literal("reset")], {
+					description:
+						"load (default), unload (deactivate skills/domains), or reset (clear all unlocked skills)",
+				}),
+			),
+			query: Type.Optional(Type.String({ description: "Task intent keywords to rank Top 2-3 skills" })),
+			domain: Type.Optional(Type.String({ description: "Single domain id from capability-directory" })),
+			domains: Type.Optional(
+				Type.Array(Type.String(), { description: "Domain ids from capability-directory" }),
+			),
+			skills: Type.Optional(
+				Type.Array(Type.String(), { description: "Skill names to unload when action is 'unload'" }),
+			),
+			maxSkills: Type.Optional(
+				Type.Integer({
+					minimum: 1,
+					maximum: MAX_UNLOCKED_SKILLS_PER_LOAD,
+					description: "Maximum skills to unlock (default 3, hard cap 3)",
+				}),
+			),
+			task: Type.Optional(Type.String({ description: "Alias for query: what the capability is needed for" })),
 		}),
 		async execute(_toolCallId, params) {
-			assertDomainIds(params.domains);
-			const record = expandDomains(pi, state.entries, params.domains, "capability_load");
-			const text = domainsOf(record.domains)
-				.map((domain) => renderDomain(domain, state.entries))
-				.join("\n");
-			const activated = record.activated.length ? `\nActivated tools: ${record.activated.join(", ")}` : "";
-			return { content: [{ type: "text", text: `${text}${activated}` }], details: record };
+			return executeCapabilityLoad(pi, state, params);
 		},
 	});
 }

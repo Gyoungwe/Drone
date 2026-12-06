@@ -44,7 +44,9 @@ it("keeps the compiled bundled bot manifest in step with resources/bots", () => 
 		"knowledge.md",
 		"literature.md",
 		"main.md",
+		"playbooks/bio-study-design/SKILL.md",
 		"playbooks/differential-expression/SKILL.md",
+		"playbooks/figure-source-curation/SKILL.md",
 		"playbooks/knowledge-explainer/SKILL.md",
 		"playbooks/knowledge-search-check/SKILL.md",
 		"playbooks/knowledge-wiki-proposal/SKILL.md",
@@ -55,6 +57,7 @@ it("keeps the compiled bundled bot manifest in step with resources/bots", () => 
 		"playbooks/main-catch-up/SKILL.md",
 		"playbooks/main-delegate/SKILL.md",
 		"playbooks/main-deliver/SKILL.md",
+		"playbooks/rebuttal-response-loop/SKILL.md",
 		"playbooks/result-review/SKILL.md",
 		"review.md",
 	]);

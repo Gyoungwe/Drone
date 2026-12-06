@@ -1,12 +1,21 @@
 import { DOMAIN_TABLE } from "../router/domains.ts";
 
-export type OfficialResearchSkillSourceId = "nature" | "scientific";
+export type OfficialResearchSkillSourceId =
+	| "nature"
+	| "scientific"
+	| "anthropic-office"
+	| "openai-bio"
+	| "bioskills";
 
 export interface OfficialResearchSkillSource {
 	readonly id: OfficialResearchSkillSourceId;
 	readonly repository: string;
 	readonly defaultLicense: string;
 	readonly licenseFiles: readonly string[];
+	/** Whitelisted path prefixes for SKILL.md discovery (defaults to `["skills/"]`). */
+	readonly allowedPathPrefixes?: readonly string[];
+	/** Skill names explicitly excluded from this source (e.g. non-bio or superseded skills). */
+	readonly excludedSkillNames?: readonly string[];
 }
 
 export const OFFICIAL_RESEARCH_SKILL_SOURCES: readonly OfficialResearchSkillSource[] = [
@@ -15,12 +24,51 @@ export const OFFICIAL_RESEARCH_SKILL_SOURCES: readonly OfficialResearchSkillSour
 		repository: "Yuan1z0825/nature-skills",
 		defaultLicense: "Apache-2.0",
 		licenseFiles: ["LICENSE"],
+		allowedPathPrefixes: ["skills/"],
+		excludedSkillNames: ["nature-rockmech", "nature-social-science"],
 	},
 	{
 		id: "scientific",
 		repository: "K-Dense-AI/scientific-agent-skills",
 		defaultLicense: "MIT",
 		licenseFiles: ["LICENSE.md"],
+		allowedPathPrefixes: ["skills/"],
+		excludedSkillNames: ["docx", "xlsx", "pptx", "pdf"],
+	},
+	{
+		id: "anthropic-office",
+		repository: "anthropics/skills",
+		defaultLicense: "Apache-2.0",
+		licenseFiles: [
+			"skills/docx/LICENSE.txt",
+			"skills/xlsx/LICENSE.txt",
+			"skills/pptx/LICENSE.txt",
+			"skills/pdf/LICENSE.txt",
+		],
+		allowedPathPrefixes: ["skills/docx/", "skills/xlsx/", "skills/pptx/", "skills/pdf/"],
+	},
+	{
+		id: "openai-bio",
+		repository: "openai/plugins",
+		defaultLicense: "MIT",
+		licenseFiles: ["plugins/ngs-analysis/.codex-plugin/plugin.json", "plugins/boltz-api-cli/LICENSE"],
+		allowedPathPrefixes: ["plugins/ngs-analysis/skills/", "plugins/boltz-api-cli/skills/"],
+	},
+	{
+		id: "bioskills",
+		repository: "GPTomics/bioSkills",
+		defaultLicense: "MIT",
+		licenseFiles: ["LICENSE"],
+		allowedPathPrefixes: [
+			"comparative-genomics/",
+			"phylogenetics/",
+			"population-genetics/",
+			"clinical-databases/",
+			"variant-calling/",
+			"microbiome/",
+			"metagenomics/",
+			"structural-biology/",
+		],
 	},
 ] as const;
 

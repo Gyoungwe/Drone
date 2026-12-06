@@ -4,7 +4,7 @@ import { WORKFLOW_DIRECTIONS, type WorkflowDirection, workflowStage } from "./wo
 /**
  * Built-in example tasks: one per workflow direction. Data only — importing this module never
  * creates a task, writes a file or grants a permission. The desktop renders the examples and
- * sends one ordinary first message; `task_plan` and the authorization card still decide everything.
+ * sends one ordinary first message; `ask_user`, `todo` and workspace permissions still decide everything.
  */
 export type ExampleTaskLanguage = "zh" | "en";
 export type ExampleTaskText = Record<ExampleTaskLanguage, string>;
@@ -111,7 +111,7 @@ const PROMPT_TEXT = {
 		goal: "目标",
 		inputs: "输入",
 		notProvided: "（未提供）",
-		plan: "请先用 task_plan 建立任务并等待我的授权；授权一次后请自主完成全部里程碑，不要中途再询问或等待，需要我判断的内容写进交付文件：",
+		plan: "请先整理执行步骤（可用 todo 跟踪进度，有关键歧义时用 ask_user 一次确认），确认后自主推进全部里程碑；分析产物交付前交由 review Bot 复核，需要我判断的内容写进交付文件：",
 		acceptance: "验收",
 		boundary: "边界",
 		contract: "阶段契约",
@@ -121,7 +121,7 @@ const PROMPT_TEXT = {
 		goal: "Goal",
 		inputs: "Inputs",
 		notProvided: "(not provided)",
-		plan: "Please create the task with task_plan first and wait for my authorization; after that one authorization, complete every milestone on your own without asking or waiting again, and put anything that needs my judgement into the deliverable files:",
+		plan: "Please outline the steps first (track progress with todo and use ask_user once if critical ambiguity remains), then complete every milestone on your own; have the review Bot check analytical deliverables before delivery and put anything that needs my judgement into the deliverable files:",
 		acceptance: "acceptance",
 		boundary: "Boundary",
 		contract: "stage contract",

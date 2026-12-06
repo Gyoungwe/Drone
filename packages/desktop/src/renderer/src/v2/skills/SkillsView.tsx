@@ -220,7 +220,7 @@ export function SkillsView() {
 					{page.tab === "installed" && (page.category === "all" || page.category === "skill") && (
 						<OfficialResearchPacksBar onInstalled={() => void data.refresh()} />
 					)}
-					<CapabilityList items={visible} grouped={page.category === "all"} env={env} />
+					<CapabilityList items={visible} grouped={page.category === "all"} env={env} query={page.query} />
 				</div>
 				{page.modal === "url" && (
 					<AddFromUrlModal

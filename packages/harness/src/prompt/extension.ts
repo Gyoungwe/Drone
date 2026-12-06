@@ -1,14 +1,11 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { assessTaskDelivery, renderDeliveryStatus } from "../delivery/index.ts";
 import {
 	boundedText,
 	contentText,
 	customRecords,
 	type HarnessCustomRecord,
-	type HarnessTaskSummary,
 	latestUserObjective,
 	record,
-	taskViewFromBranch,
 } from "./branch.ts";
 import {
 	ANSWER_MODE_CUSTOM_TYPE,
@@ -41,18 +38,6 @@ export interface PromptExtensionOptions {
 	familyPrompt?: boolean;
 }
 
-function pathValues(task: HarnessTaskSummary): string[] {
-	const paths = [
-		...(task.writeRoots ?? []),
-		...task.milestones.map((milestone) => milestone.acceptance.path),
-		...task.operations.map((operation) => operation.artifact?.path),
-		...task.actions.map((action) => action.file?.path),
-	];
-	return [...new Set(paths)]
-		.filter((path): path is string => typeof path === "string" && path.length > 0 && path.length <= 512)
-		.slice(0, 8);
-}
-
 function sourceRef(message: HarnessCustomRecord, kind: HarnessSourceRef["kind"]): HarnessSourceRef {
 	return {
 		kind,
@@ -69,8 +54,6 @@ export function checkpointFromBranch(
 	branch: readonly unknown[],
 ): HarnessCheckpoint {
 	const messages = customRecords(branch);
-	const view = taskViewFromBranch(branch);
-	const task = view?.tasks.find((item) => item.id === view.activeTaskId);
 	const findings: string[] = [];
 	const sources: HarnessSourceRef[] = [];
 	for (const [customType, kind] of [
@@ -101,30 +84,15 @@ export function checkpointFromBranch(
 			break;
 		}
 	}
-	if (task?.reason) findings.unshift(`task reason: ${task.reason}`);
-	if (view && task) findings.push(renderDeliveryStatus(assessTaskDelivery(view)));
 	return {
 		version: 1,
 		epoch: Math.max(0, Math.floor(epoch)),
-		objective:
-			boundedText(objective) ??
-			task?.goal ??
-			latestUserObjective(branch) ??
-			"Continue the current user request.",
-		deliverables:
-			task?.milestones
-				.filter((milestone) => milestone.state !== "completed")
-				.map(
-					(milestone) =>
-						`${milestone.title}${milestone.acceptance.path ? `: ${milestone.acceptance.path}` : ""}`,
-				)
-				.slice(0, 8) ?? [],
+		objective: boundedText(objective) ?? latestUserObjective(branch) ?? "Continue the current user request.",
+		deliverables: [],
 		findings: findings.slice(0, 8),
-		workState: task?.state ?? "in_progress",
-		nextMove:
-			boundedText(task?.remainingSummary) ??
-			"Continue the current request and verify the next observable result.",
-		relevantFiles: task ? pathValues(task) : [],
+		workState: "in_progress",
+		nextMove: "Continue the current request and verify the next observable result.",
+		relevantFiles: [],
 		sources,
 	};
 }
@@ -242,10 +210,8 @@ function handlePromptContext(
 	ctx: ExtensionContext,
 ) {
 	const branch = ctx.sessionManager.getBranch();
-	const view = taskViewFromBranch(branch);
-	const hasActiveTask = Boolean(view?.tasks.some((item) => item.id === view.activeTaskId));
 	const checkpoint = checkpointFromBranch(state.objective, state.epoch, branch);
-	if (!hasActiveTask && state.epoch <= 0 && checkpoint.findings.length === 0) {
+	if (state.epoch <= 0 && checkpoint.findings.length === 0) {
 		state.cachedMessage = undefined;
 		state.needsCheckpoint = false;
 		return undefined;

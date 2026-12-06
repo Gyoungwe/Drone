@@ -267,7 +267,12 @@ function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 		depth?: unknown;
 		parentHasUser?: unknown;
 		background?: unknown;
-		bot?: { name?: unknown; memoryAccess?: { project?: unknown; global?: unknown } };
+		bot?: {
+			name?: unknown;
+			sourcePath?: unknown;
+			mcpServers?: unknown;
+			memoryAccess?: { project?: unknown; global?: unknown };
+		};
 	};
 	const botId = typeof raw.botId === "string" ? raw.botId : "bot";
 	const depth =
@@ -275,6 +280,7 @@ function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 			? runContext.depth
 			: 2;
 	const isBackground = raw.background === true || runContext.background === true;
+	const mcpServers = strList(raw.mcpServers ?? runContext.bot?.mcpServers);
 	return {
 		botId,
 		botName: typeof runContext.bot?.name === "string" ? runContext.bot.name : botId,
@@ -282,6 +288,8 @@ function parseSessionSpawnReq(raw: BusPayload, deps: PiBotsHostDeps) {
 		tools: strList(raw.tools),
 		extensions: strList(raw.extensions),
 		skills: strList(raw.skills),
+		...(mcpServers.length ? { mcpServers } : {}),
+		...(typeof runContext.bot?.sourcePath === "string" ? { sourcePath: runContext.bot.sourcePath } : {}),
 		promptSegments: strList(raw.promptSegments),
 		model: typeof raw.model === "string" ? raw.model : undefined,
 		memoryAccess: runContext.bot?.memoryAccess,

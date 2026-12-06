@@ -176,22 +176,60 @@ function Rows({ items, env }: { items: readonly (CapItem | RecItem)[]; env: RowE
 	);
 }
 
-/** 列表：「全部」下按分类分节（节标题），单个分类下平铺；空时给一句去向提示。 */
+function SkillAwareRows({
+	items,
+	env,
+	expandNonBio,
+}: {
+	items: readonly (CapItem | RecItem)[];
+	env: RowEnv;
+	expandNonBio?: boolean;
+}) {
+	const t = useT();
+	const primary: (CapItem | RecItem)[] = [];
+	const nonBio: CapItem[] = [];
+	for (const item of items) {
+		if (!isRec(item) && item.nonBioHidden) nonBio.push(item);
+		else primary.push(item);
+	}
+	return (
+		<>
+			<Rows items={primary} env={env} />
+			{nonBio.length > 0 && (
+				<details
+					className="v2-cap-nonbio"
+					data-testid="v2-nonbio-skills-details"
+					open={expandNonBio || undefined}
+				>
+					<summary className="v2-cap-nonbio-summary">
+						{t("skillsConnections.v2.nonBioSection", { count: nonBio.length })}
+					</summary>
+					<Rows items={nonBio} env={env} />
+				</details>
+			)}
+		</>
+	);
+}
+
+/** 列表：「全部」下按分类分节（节标题），单个分类下平铺；非生信学科技能默认折叠在底部 `<details>`。 */
 export function CapabilityList({
 	items,
 	grouped,
 	env,
+	query = "",
 }: {
 	items: readonly (CapItem | RecItem)[];
 	grouped: boolean;
 	env: RowEnv;
+	query?: string;
 }) {
 	const t = useT();
+	const expandNonBio = query.trim().length > 0;
 	if (items.length === 0) return <p className="v2-cap-empty">{t("skillsConnections.v2.empty")}</p>;
 	if (!grouped)
 		return (
 			<div className="v2-cap-list">
-				<Rows items={items} env={env} />
+				<SkillAwareRows items={items} env={env} expandNonBio={expandNonBio} />
 			</div>
 		);
 	return (
@@ -202,7 +240,11 @@ export function CapabilityList({
 				return (
 					<section key={cat} aria-label={t(`skillsConnections.v2.section.${cat}`)}>
 						<h2 className="v2-cap-section">{t(`skillsConnections.v2.section.${cat}`)}</h2>
-						<Rows items={section} env={env} />
+						{cat === "skill" ? (
+							<SkillAwareRows items={section} env={env} expandNonBio={expandNonBio} />
+						) : (
+							<Rows items={section} env={env} />
+						)}
 					</section>
 				);
 			})}

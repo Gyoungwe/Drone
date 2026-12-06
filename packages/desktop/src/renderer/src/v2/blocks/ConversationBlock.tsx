@@ -9,6 +9,7 @@ import { useSessionsStore } from "../../stores/sessions";
 import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
 import { resolveSessionBot } from "../bot-session";
+import { BiosafetyFallbackBanner, detectBiosafetyFallback } from "../conversation/BiosafetyFallbackBanner";
 import { DeliverablesSection } from "../conversation/DeliverablesSection";
 import { ProcessBlock, RunDot } from "../conversation/ProcessBlock";
 import { deriveRun } from "../conversation/process-model";
@@ -119,6 +120,7 @@ export function ConversationBlock() {
 	const sessionId = useSessionsStore((s) => s.activeSessionId);
 	const cwd = useSessionsStore((s) => s.cwd);
 	const model = useSessionsStore((s) => s.currentModel);
+	const messages = useTranscriptStore((s) => selectTranscript(s, sessionId).messages);
 	const { run, segment } = useConversationRun(sessionId);
 	const waitingTitle = useWaitingTitle(sessionId);
 	const panel = useSyncPanelState(sessionId);
@@ -163,15 +165,21 @@ export function ConversationBlock() {
 						renderProcess={renderProcess}
 						renderMessage={renderWithheld}
 						renderDeliveries={renderDeliveries}
-						renderTurnFooter={(info) => (
-							<V2TurnFooter
-								timing={info.timing}
-								usage={info.usage}
-								running={info.running}
-								replyText={info.replyText}
-								onOpenContext={panel.openPanel}
-							/>
-						)}
+						renderTurnFooter={(info) => {
+							const biosafetyMatch = !info.running ? detectBiosafetyFallback(messages, info.replyText) : null;
+							return (
+								<>
+									{biosafetyMatch && <BiosafetyFallbackBanner match={biosafetyMatch} />}
+									<V2TurnFooter
+										timing={info.timing}
+										usage={info.usage}
+										running={info.running}
+										replyText={info.replyText}
+										onOpenContext={panel.openPanel}
+									/>
+								</>
+							);
+						}}
 						confirmTrash={askTrashConfirm}
 					/>
 				</div>

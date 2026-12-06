@@ -321,7 +321,7 @@
 		"name": "docx",
 		"direction": "presentation",
 		"subdomain": "文档与表格格式（待许可复核）",
-		"source": "scientific"
+		"source": "anthropic-office"
 	},
 	{
 		"name": "esm",
@@ -705,7 +705,7 @@
 		"name": "pdf",
 		"direction": "presentation",
 		"subdomain": "文档与表格格式（待许可复核）",
-		"source": "scientific"
+		"source": "anthropic-office"
 	},
 	{
 		"name": "peer-review",
@@ -759,7 +759,7 @@
 		"name": "pptx",
 		"direction": "presentation",
 		"subdomain": "文档与表格格式（待许可复核）",
-		"source": "scientific"
+		"source": "anthropic-office"
 	},
 	{
 		"name": "primekg",
@@ -1107,7 +1107,7 @@
 		"name": "xlsx",
 		"direction": "presentation",
 		"subdomain": "文档与表格格式（待许可复核）",
-		"source": "scientific"
+		"source": "anthropic-office"
 	},
 	{
 		"name": "zarr-python",
@@ -1180,5 +1180,437 @@
 		"direction": "engineering",
 		"subdomain": "交接与应用定制",
 		"source": "project"
+	},
+	{
+		"name": "nature-paper-trans",
+		"direction": "writing",
+		"subdomain": "正文与语言编辑",
+		"source": "nature"
+	},
+	{
+		"name": "nature-paper-xray",
+		"direction": "evidence",
+		"subdomain": "获取、阅读与论文卡",
+		"source": "nature"
+	},
+	{
+		"name": "nature-paper2word",
+		"direction": "presentation",
+		"subdomain": "文档与排版交付",
+		"source": "nature"
+	},
+	{
+		"name": "nature-rockmech",
+		"direction": "analysis",
+		"subdomain": "物理、材料与地学",
+		"source": "nature"
+	},
+	{
+		"name": "nature-social-science",
+		"direction": "analysis",
+		"subdomain": "社会科学与人文",
+		"source": "nature"
+	},
+	{
+		"name": "ngs-analysis-router",
+		"direction": "analysis",
+		"subdomain": "测序、单细胞与基因组学",
+		"source": "openai-bio"
+	},
+	{
+		"name": "ngs-fastq-qc",
+		"direction": "analysis",
+		"subdomain": "测序、单细胞与基因组学",
+		"source": "openai-bio"
+	},
+	{
+		"name": "ngs-bcl-to-fastq",
+		"direction": "analysis",
+		"subdomain": "测序、单细胞与基因组学",
+		"source": "openai-bio"
+	},
+	{
+		"name": "ngs-bulk-rnaseq",
+		"direction": "analysis",
+		"subdomain": "测序、单细胞与基因组学",
+		"source": "openai-bio"
+	},
+	{
+		"name": "ngs-bulk-rnaseq-counts-qc",
+		"direction": "analysis",
+		"subdomain": "测序、单细胞与基因组学",
+		"source": "openai-bio"
+	},
+	{
+		"name": "ngs-bulk-rnaseq-differential-expression",
+		"direction": "analysis",
+		"subdomain": "测序、单细胞与基因组学",
+		"source": "openai-bio"
+	},
+	{
+		"name": "ngs-scrna-seq",
+		"direction": "analysis",
+		"subdomain": "测序、单细胞与基因组学",
+		"source": "openai-bio"
+	},
+	{
+		"name": "scrna-seq-qc",
+		"direction": "analysis",
+		"subdomain": "测序、单细胞与基因组学",
+		"source": "openai-bio"
+	},
+	{
+		"name": "ngs-dna-variant-calling",
+		"direction": "analysis",
+		"subdomain": "测序、单细胞与基因组学",
+		"source": "openai-bio"
+	},
+	{
+		"name": "ngs-dna-germline-variants",
+		"direction": "analysis",
+		"subdomain": "测序、单细胞与基因组学",
+		"source": "openai-bio"
+	},
+	{
+		"name": "ngs-dna-somatic-variants",
+		"direction": "analysis",
+		"subdomain": "测序、单细胞与基因组学",
+		"source": "openai-bio"
+	},
+	{
+		"name": "ngs-dna-umi-panel-variants",
+		"direction": "analysis",
+		"subdomain": "测序、单细胞与基因组学",
+		"source": "openai-bio"
+	},
+	{
+		"name": "ngs-atacseq-peaks-qc",
+		"direction": "analysis",
+		"subdomain": "测序、单细胞与基因组学",
+		"source": "openai-bio"
+	},
+	{
+		"name": "ngs-chip-cutrun-peaks-qc",
+		"direction": "analysis",
+		"subdomain": "测序、单细胞与基因组学",
+		"source": "openai-bio"
+	},
+	{
+		"name": "ngs-epigenomics-peaks",
+		"direction": "analysis",
+		"subdomain": "测序、单细胞与基因组学",
+		"source": "openai-bio"
+	},
+	{
+		"name": "ngs-amplicon-microbiome",
+		"direction": "analysis",
+		"subdomain": "测序、单细胞与基因组学",
+		"source": "openai-bio"
+	},
+	{
+		"name": "ngs-shotgun-metagenomics",
+		"direction": "analysis",
+		"subdomain": "测序、单细胞与基因组学",
+		"source": "openai-bio"
+	},
+	{
+		"name": "ngs-runtime-env",
+		"direction": "analysis",
+		"subdomain": "测序、单细胞与基因组学",
+		"source": "openai-bio"
+	},
+	{
+		"name": "boltz-cli-setup",
+		"direction": "analysis",
+		"subdomain": "结构生物与分子设计",
+		"source": "openai-bio"
+	},
+	{
+		"name": "boltz-check-status",
+		"direction": "analysis",
+		"subdomain": "结构生物与分子设计",
+		"source": "openai-bio"
+	},
+	{
+		"name": "boltz-structure-and-binding",
+		"direction": "analysis",
+		"subdomain": "结构生物与分子设计",
+		"source": "openai-bio"
+	},
+	{
+		"name": "boltz-protein-design",
+		"direction": "analysis",
+		"subdomain": "结构生物与分子设计",
+		"source": "openai-bio"
+	},
+	{
+		"name": "boltz-protein-screen",
+		"direction": "analysis",
+		"subdomain": "结构生物与分子设计",
+		"source": "openai-bio"
+	},
+	{
+		"name": "boltz-small-molecule-design",
+		"direction": "analysis",
+		"subdomain": "结构生物与分子设计",
+		"source": "openai-bio"
+	},
+	{
+		"name": "boltz-small-molecule-screen",
+		"direction": "analysis",
+		"subdomain": "结构生物与分子设计",
+		"source": "openai-bio"
+	},
+	{
+		"name": "boltz-small-molecule-adme",
+		"direction": "analysis",
+		"subdomain": "结构生物与分子设计",
+		"source": "openai-bio"
+	},
+	{
+		"name": "ortholog-inference",
+		"direction": "analysis",
+		"subdomain": "演化与比较基因组学",
+		"source": "bioskills"
+	},
+	{
+		"name": "gene-family-evolution",
+		"direction": "analysis",
+		"subdomain": "演化与比较基因组学",
+		"source": "bioskills"
+	},
+	{
+		"name": "gene-tree-species-tree-reconciliation",
+		"direction": "analysis",
+		"subdomain": "演化与比较基因组学",
+		"source": "bioskills"
+	},
+	{
+		"name": "pangenome-analysis",
+		"direction": "analysis",
+		"subdomain": "演化与比较基因组学",
+		"source": "bioskills"
+	},
+	{
+		"name": "ancestral-reconstruction",
+		"direction": "analysis",
+		"subdomain": "演化与比较基因组学",
+		"source": "bioskills"
+	},
+	{
+		"name": "introgression-detection",
+		"direction": "analysis",
+		"subdomain": "演化与比较基因组学",
+		"source": "bioskills"
+	},
+	{
+		"name": "hgt-detection",
+		"direction": "analysis",
+		"subdomain": "演化与比较基因组学",
+		"source": "bioskills"
+	},
+	{
+		"name": "modern-tree-inference",
+		"direction": "analysis",
+		"subdomain": "演化与比较基因组学",
+		"source": "bioskills"
+	},
+	{
+		"name": "species-trees",
+		"direction": "analysis",
+		"subdomain": "演化与比较基因组学",
+		"source": "bioskills"
+	},
+	{
+		"name": "divergence-dating",
+		"direction": "analysis",
+		"subdomain": "演化与比较基因组学",
+		"source": "bioskills"
+	},
+	{
+		"name": "bayesian-inference",
+		"direction": "analysis",
+		"subdomain": "演化与比较基因组学",
+		"source": "bioskills"
+	},
+	{
+		"name": "tree-visualization",
+		"direction": "analysis",
+		"subdomain": "演化与比较基因组学",
+		"source": "bioskills"
+	},
+	{
+		"name": "population-structure",
+		"direction": "analysis",
+		"subdomain": "演化与比较基因组学",
+		"source": "bioskills"
+	},
+	{
+		"name": "selection-statistics",
+		"direction": "analysis",
+		"subdomain": "演化与比较基因组学",
+		"source": "bioskills"
+	},
+	{
+		"name": "linkage-disequilibrium",
+		"direction": "analysis",
+		"subdomain": "演化与比较基因组学",
+		"source": "bioskills"
+	},
+	{
+		"name": "plink-basics",
+		"direction": "analysis",
+		"subdomain": "演化与比较基因组学",
+		"source": "bioskills"
+	},
+	{
+		"name": "acmg-classification",
+		"direction": "analysis",
+		"subdomain": "临床变异与医学基因组",
+		"source": "bioskills"
+	},
+	{
+		"name": "clinvar-lookup",
+		"direction": "analysis",
+		"subdomain": "临床变异与医学基因组",
+		"source": "bioskills"
+	},
+	{
+		"name": "gnomad-frequencies",
+		"direction": "analysis",
+		"subdomain": "临床变异与医学基因组",
+		"source": "bioskills"
+	},
+	{
+		"name": "pharmacogenomics",
+		"direction": "analysis",
+		"subdomain": "临床变异与医学基因组",
+		"source": "bioskills"
+	},
+	{
+		"name": "hla-typing",
+		"direction": "analysis",
+		"subdomain": "临床变异与医学基因组",
+		"source": "bioskills"
+	},
+	{
+		"name": "msi-detection",
+		"direction": "analysis",
+		"subdomain": "临床变异与医学基因组",
+		"source": "bioskills"
+	},
+	{
+		"name": "clinical-interpretation",
+		"direction": "analysis",
+		"subdomain": "临床变异与医学基因组",
+		"source": "bioskills"
+	},
+	{
+		"name": "gatk-variant-calling",
+		"direction": "analysis",
+		"subdomain": "临床变异与医学基因组",
+		"source": "bioskills"
+	},
+	{
+		"name": "deepvariant",
+		"direction": "analysis",
+		"subdomain": "临床变异与医学基因组",
+		"source": "bioskills"
+	},
+	{
+		"name": "structural-variant-calling",
+		"direction": "analysis",
+		"subdomain": "临床变异与医学基因组",
+		"source": "bioskills"
+	},
+	{
+		"name": "variant-annotation",
+		"direction": "analysis",
+		"subdomain": "临床变异与医学基因组",
+		"source": "bioskills"
+	},
+	{
+		"name": "qiime2-workflow",
+		"direction": "analysis",
+		"subdomain": "微生物组与宏基因组",
+		"source": "bioskills"
+	},
+	{
+		"name": "amplicon-processing",
+		"direction": "analysis",
+		"subdomain": "微生物组与宏基因组",
+		"source": "bioskills"
+	},
+	{
+		"name": "taxonomy-assignment",
+		"direction": "analysis",
+		"subdomain": "微生物组与宏基因组",
+		"source": "bioskills"
+	},
+	{
+		"name": "diversity-analysis",
+		"direction": "analysis",
+		"subdomain": "微生物组与宏基因组",
+		"source": "bioskills"
+	},
+	{
+		"name": "differential-abundance",
+		"direction": "analysis",
+		"subdomain": "微生物组与宏基因组",
+		"source": "bioskills"
+	},
+	{
+		"name": "kraken-classification",
+		"direction": "analysis",
+		"subdomain": "微生物组与宏基因组",
+		"source": "bioskills"
+	},
+	{
+		"name": "metaphlan-profiling",
+		"direction": "analysis",
+		"subdomain": "微生物组与宏基因组",
+		"source": "bioskills"
+	},
+	{
+		"name": "amr-detection",
+		"direction": "analysis",
+		"subdomain": "微生物组与宏基因组",
+		"source": "bioskills"
+	},
+	{
+		"name": "strain-tracking",
+		"direction": "analysis",
+		"subdomain": "微生物组与宏基因组",
+		"source": "bioskills"
+	},
+	{
+		"name": "functional-profiling",
+		"direction": "analysis",
+		"subdomain": "微生物组与宏基因组",
+		"source": "bioskills"
+	},
+	{
+		"name": "alphafold-predictions",
+		"direction": "analysis",
+		"subdomain": "结构生物与分子设计",
+		"source": "bioskills"
+	},
+	{
+		"name": "binding-site-detection",
+		"direction": "analysis",
+		"subdomain": "结构生物与分子设计",
+		"source": "bioskills"
+	},
+	{
+		"name": "interface-analysis",
+		"direction": "analysis",
+		"subdomain": "结构生物与分子设计",
+		"source": "bioskills"
+	},
+	{
+		"name": "modern-structure-prediction",
+		"direction": "analysis",
+		"subdomain": "结构生物与分子设计",
+		"source": "bioskills"
 	}
 ]

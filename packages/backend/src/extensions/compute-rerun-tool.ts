@@ -107,6 +107,7 @@ export function makeComputeRerunTool(
 		label: "Compute · rerun",
 		description:
 			"Resubmit or collect the recorded compute job behind an Inquiry artifact. Called by pi-inquiry.",
+		exposure: "deferred",
 		parameters,
 		execute: async (_id, raw, signal, _update, ctx) => {
 			const input = raw as Static<typeof parameters>;

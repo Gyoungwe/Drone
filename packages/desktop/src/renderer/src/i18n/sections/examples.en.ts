@@ -3,7 +3,7 @@ import type { zhExamples } from "./examples.zh";
 export const enExamples: typeof zhExamples = {
 	emptyTitle: "No tasks yet — start from an example",
 	emptyHint:
-		"One example per direction: fill in the inputs and a single first message is sent. The agent creates the task with task_plan and starts only after your authorization.",
+		"One example per direction: fill in the inputs and a single first message is sent. The agent outlines steps with todo / ask_user and proceeds under workspace permission confirmations.",
 	menuItem: "Example: {title}",
 	eyebrow: "Example task",
 	stages: "Stages",
@@ -13,10 +13,10 @@ export const enExamples: typeof zhExamples = {
 	missing: "Please fill in this field",
 	pickFile: "Choose file",
 	pickFolder: "Choose folder",
-	milestones: "Milestones (proposed to task_plan)",
+	milestones: "Milestones (proposed execution steps)",
 	confirmations: "Confirmations you will see",
 	auth: {
-		task: "Task authorization card: after task_plan creates the task, nothing runs until you approve",
+		task: "Workspace permissions & confirmation: external writes or risky commands prompt for your approval",
 		"zotero-write":
 			"Zotero write: papers listed on the task authorization card need no separate consent; only writes outside the plan ask again",
 		"external-delivery": "Outbound delivery / push: needs separate authorization",

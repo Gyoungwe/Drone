@@ -4,9 +4,11 @@ import type { IndexedEntry } from "./classify.ts";
 import { DOMAINS, type DomainDefinition, OTHER_DOMAIN } from "./domains.ts";
 
 export const DIRECTORY_SKILL = "capability-directory";
-/** Token budgets the contract tests hold the router to (T768c). */
+/** Token budgets the contract tests hold the router to (T768c / T810ab). */
 export const LEVEL0_TOKEN_BUDGET = 400;
 export const DOMAIN_TOKEN_BUDGET = 1200;
+export const SKILL_CATALOG_TOKEN_BUDGET = 1200;
+export const SKILL_BRIEF_CHAR_LIMIT = 350;
 const SKILL_DESCRIPTION_LIMIT = 1024;
 
 /**
@@ -124,4 +126,40 @@ export function hintText(domains: readonly DomainDefinition[], expanded: boolean
 	return expanded
 		? `已展开${names}领域，相关 skill 已列出、工具已启用。`
 		: `这个问题可能属于${names}领域，可用 capability_load 展开。`;
+}
+
+/**
+ * Render the Top 2-3 unlocked skills (exact SKILL.md paths) and any relevant domain tools/MCP,
+ * staying strictly within `DOMAIN_TOKEN_BUDGET` (1,200 tokens).
+ */
+export function renderUnlockedSelection(
+	selectedSkills: readonly IndexedEntry[],
+	domains: readonly DomainDefinition[],
+	allEntries: readonly IndexedEntry[],
+): string {
+	const domainIds = new Set(domains.map((domain) => domain.id));
+	const domainTools = allEntries.filter(
+		(entry) =>
+			domainIds.has(entry.domain) &&
+			(entry.kind === "tool" || entry.kind === "mcp" || entry.kind === "connector"),
+	);
+	const title = domains.length
+		? domains.map((domain) => `${domain.name} (${domain.id})`).join(", ")
+		: "Matched skills";
+	const header = [
+		`# ${title}`,
+		"",
+		"Unlocked top matching skills (exact SKILL.md paths; read directly, do not search):",
+	];
+	const groups: Array<[string, IndexedEntry[]]> = [
+		["Skills", [...selectedSkills]],
+		["Tools", domainTools.filter((entry) => entry.kind === "tool")],
+		["MCP and connectors", domainTools.filter((entry) => entry.kind === "mcp" || entry.kind === "connector")],
+	];
+	const total = selectedSkills.length + domainTools.length;
+	for (let keep = total; keep >= 0; keep -= 1) {
+		const text = renderLimited(header, groups, keep, total);
+		if (estimateTokens(text) <= DOMAIN_TOKEN_BUDGET) return text;
+	}
+	return `${header.join("\n")}\n`;
 }

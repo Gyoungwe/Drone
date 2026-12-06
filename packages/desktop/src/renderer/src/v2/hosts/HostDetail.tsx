@@ -2,6 +2,7 @@ import { type ComputeHost, type ComputeJob, formatBytes, type HostEnvironment } 
 import type { ReactNode } from "react";
 import { useT } from "../../i18n";
 import { GroupLabel, StatusChip, StreamBar } from "../settings/parts";
+import { EnvironmentDoctorCard } from "./EnvironmentDoctorCard";
 import { HostJobs } from "./HostJobs";
 import {
 	endpointLine,
@@ -93,11 +94,17 @@ export function LocalDetail({
 	env,
 	loading,
 	jobs,
+	selectedJobId,
+	onSelectJob,
+	onRefreshJobs,
 	onProbe,
 }: {
 	env: HostEnvironment | null;
 	loading: boolean;
 	jobs: ComputeJob[];
+	selectedJobId?: string | null;
+	onSelectJob?: (jobId: string | null) => void;
+	onRefreshJobs?: () => void;
 	onProbe: () => void;
 }) {
 	const t = useT();
@@ -131,7 +138,13 @@ export function LocalDetail({
 					[t("panel.compute.v2.workspace"), env?.disk?.path],
 				]}
 			/>
-			<HostJobs jobs={jobs} />
+			<EnvironmentDoctorCard mode="local" env={env} loading={loading} onRefresh={onProbe} />
+			<HostJobs
+				jobs={jobs}
+				selectedJobId={selectedJobId}
+				onSelectJob={onSelectJob}
+				onRefreshJobs={onRefreshJobs}
+			/>
 		</div>
 	);
 }
@@ -140,12 +153,18 @@ export function RemoteDetail({
 	host,
 	probing,
 	jobs,
+	selectedJobId,
+	onSelectJob,
+	onRefreshJobs,
 	onProbe,
 	onRemove,
 }: {
 	host: ComputeHost;
 	probing: boolean;
 	jobs: ComputeJob[];
+	selectedJobId?: string | null;
+	onSelectJob?: (jobId: string | null) => void;
+	onRefreshJobs?: () => void;
 	onProbe: () => void;
 	onRemove: () => void;
 }) {
@@ -187,7 +206,14 @@ export function RemoteDetail({
 				{host.kind === "ssh" ? t("panel.compute.v2.sshPureMode") : t("panel.compute.v2.loadLocalOnly")}
 			</p>
 			<EnvRows rows={envRows} />
-			<HostJobs jobs={jobs} />
+			<EnvironmentDoctorCard mode="remote" host={host} loading={probing} onRefresh={onProbe} />
+			<HostJobs
+				jobs={jobs}
+				host={host}
+				selectedJobId={selectedJobId}
+				onSelectJob={onSelectJob}
+				onRefreshJobs={onRefreshJobs}
+			/>
 			<div className="v2-host-remove">
 				<span>{t("panel.compute.v2.removeHint")}</span>
 				<button type="button" className="v2-host-btn is-danger" onClick={onRemove}>

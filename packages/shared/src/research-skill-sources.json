@@ -4,8 +4,8 @@
 		{
 			"id": "nature",
 			"repository": "Yuan1z0825/nature-skills",
-			"commit": "2375e0abdf42158ef149256f2c64b1f759a0d274",
-			"archiveSha256": "d5017c0e6415275306f3b1774a70ffc88a865969adc10816eb8e9a795464b363",
+			"commit": "6a259d65ec230815560d67dec4f56154a4cfbd49",
+			"archiveSha256": "aacb98c8d021a79875c11101af32393e39fbfa0110006cfdf2bc2389488a29ae",
 			"license": "Apache-2.0",
 			"licenseFiles": ["LICENSE"],
 			"skills": [
@@ -70,8 +70,26 @@
 					"bundled": true
 				},
 				{
+					"name": "nature-paper-trans",
+					"path": "skills/nature-paper-trans/SKILL.md",
+					"license": "Apache-2.0",
+					"bundled": true
+				},
+				{
+					"name": "nature-paper-xray",
+					"path": "skills/nature-paper-xray/SKILL.md",
+					"license": "Apache-2.0",
+					"bundled": true
+				},
+				{
 					"name": "nature-paper2ppt",
 					"path": "skills/nature-paper2ppt/SKILL.md",
+					"license": "Apache-2.0",
+					"bundled": true
+				},
+				{
+					"name": "nature-paper2word",
+					"path": "skills/nature-paper2word/SKILL.md",
 					"license": "Apache-2.0",
 					"bundled": true
 				},
@@ -112,10 +130,24 @@
 					"bundled": true
 				},
 				{
+					"name": "nature-rockmech",
+					"path": "skills/nature-rockmech/SKILL.md",
+					"license": "Apache-2.0",
+					"bundled": false,
+					"nonBioDefaultHidden": true
+				},
+				{
 					"name": "nature-shared",
 					"path": "skills/nature-shared/SKILL.md",
 					"license": "Apache-2.0",
 					"bundled": true
+				},
+				{
+					"name": "nature-social-science",
+					"path": "skills/nature-social-science/SKILL.md",
+					"license": "Apache-2.0",
+					"bundled": false,
+					"nonBioDefaultHidden": true
 				},
 				{
 					"name": "nature-statistics",
@@ -150,7 +182,8 @@
 					"name": "aeon",
 					"path": "skills/aeon/SKILL.md",
 					"license": "BSD-3-Clause license",
-					"bundled": true
+					"bundled": true,
+					"nonBioDefaultHidden": true
 				},
 				{
 					"name": "alphagenome",
@@ -186,7 +219,8 @@
 					"name": "astropy",
 					"path": "skills/astropy/SKILL.md",
 					"license": "BSD-3-Clause license",
-					"bundled": true
+					"bundled": true,
+					"nonBioDefaultHidden": true
 				},
 				{
 					"name": "autoskill",
@@ -240,7 +274,8 @@
 					"name": "cirq",
 					"path": "skills/cirq/SKILL.md",
 					"license": "Apache-2.0 license",
-					"bundled": true
+					"bundled": true,
+					"nonBioDefaultHidden": true
 				},
 				{
 					"name": "citation-management",
@@ -270,7 +305,8 @@
 					"name": "consciousness-council",
 					"path": "skills/consciousness-council/SKILL.md",
 					"license": "MIT license",
-					"bundled": true
+					"bundled": true,
+					"nonBioDefaultHidden": true
 				},
 				{
 					"name": "dask",
@@ -339,12 +375,6 @@
 					"bundled": true
 				},
 				{
-					"name": "docx",
-					"path": "skills/docx/SKILL.md",
-					"license": "Proprietary. LICENSE.txt has complete terms",
-					"bundled": false
-				},
-				{
 					"name": "esm",
 					"path": "skills/esm/SKILL.md",
 					"license": "MIT license",
@@ -384,7 +414,8 @@
 					"name": "fluidsim",
 					"path": "skills/fluidsim/SKILL.md",
 					"license": "MIT",
-					"bundled": true
+					"bundled": true,
+					"nonBioDefaultHidden": true
 				},
 				{
 					"name": "folklore-variant-evidence",
@@ -420,13 +451,15 @@
 					"name": "geomaster",
 					"path": "skills/geomaster/SKILL.md",
 					"license": "MIT License",
-					"bundled": true
+					"bundled": true,
+					"nonBioDefaultHidden": true
 				},
 				{
 					"name": "geopandas",
 					"path": "skills/geopandas/SKILL.md",
 					"license": "MIT",
-					"bundled": true
+					"bundled": true,
+					"nonBioDefaultHidden": true
 				},
 				{
 					"name": "get-available-resources",
@@ -498,13 +531,15 @@
 					"name": "iso-standards-readiness",
 					"path": "skills/iso-standards-readiness/SKILL.md",
 					"license": "MIT",
-					"bundled": true
+					"bundled": true,
+					"nonBioDefaultHidden": true
 				},
 				{
 					"name": "lab-hardware-cad",
 					"path": "skills/lab-hardware-cad/SKILL.md",
 					"license": "MIT",
-					"bundled": true
+					"bundled": true,
+					"nonBioDefaultHidden": true
 				},
 				{
 					"name": "labarchive-integration",
@@ -552,7 +587,8 @@
 					"name": "market-research-reports",
 					"path": "skills/market-research-reports/SKILL.md",
 					"license": "MIT",
-					"bundled": true
+					"bundled": true,
+					"nonBioDefaultHidden": true
 				},
 				{
 					"name": "markitdown",
@@ -570,7 +606,8 @@
 					"name": "matlab",
 					"path": "skills/matlab/SKILL.md",
 					"license": "MIT",
-					"bundled": true
+					"bundled": true,
+					"nonBioDefaultHidden": true
 				},
 				{
 					"name": "matplotlib",
@@ -660,7 +697,8 @@
 					"name": "openpiv",
 					"path": "skills/openpiv/SKILL.md",
 					"license": "BSD-3-Clause",
-					"bundled": true
+					"bundled": true,
+					"nonBioDefaultHidden": true
 				},
 				{
 					"name": "opentrons-integration",
@@ -690,7 +728,8 @@
 					"name": "paperclip",
 					"path": "skills/paperclip/SKILL.md",
 					"license": "MIT",
-					"bundled": true
+					"bundled": true,
+					"nonBioDefaultHidden": true
 				},
 				{
 					"name": "paperzilla",
@@ -723,12 +762,6 @@
 					"bundled": true
 				},
 				{
-					"name": "pdf",
-					"path": "skills/pdf/SKILL.md",
-					"license": "Proprietary. LICENSE.txt has complete terms",
-					"bundled": false
-				},
-				{
 					"name": "peer-review",
 					"path": "skills/peer-review/SKILL.md",
 					"license": "MIT",
@@ -738,7 +771,8 @@
 					"name": "pennylane",
 					"path": "skills/pennylane/SKILL.md",
 					"license": "Apache-2.0 license",
-					"bundled": true
+					"bundled": true,
+					"nonBioDefaultHidden": true
 				},
 				{
 					"name": "phylogenetics",
@@ -771,12 +805,6 @@
 					"bundled": true
 				},
 				{
-					"name": "pptx",
-					"path": "skills/pptx/SKILL.md",
-					"license": "Proprietary. LICENSE.txt has complete terms",
-					"bundled": false
-				},
-				{
 					"name": "pptx-posters",
 					"path": "skills/pptx-posters/SKILL.md",
 					"license": "MIT",
@@ -798,7 +826,8 @@
 					"name": "pufferlib",
 					"path": "skills/pufferlib/SKILL.md",
 					"license": "MIT",
-					"bundled": true
+					"bundled": true,
+					"nonBioDefaultHidden": true
 				},
 				{
 					"name": "pydeseq2",
@@ -828,7 +857,8 @@
 					"name": "pymatgen",
 					"path": "skills/pymatgen/SKILL.md",
 					"license": "MIT",
-					"bundled": true
+					"bundled": true,
+					"nonBioDefaultHidden": true
 				},
 				{
 					"name": "pymc",
@@ -876,13 +906,15 @@
 					"name": "qiskit",
 					"path": "skills/qiskit/SKILL.md",
 					"license": "Apache-2.0",
-					"bundled": true
+					"bundled": true,
+					"nonBioDefaultHidden": true
 				},
 				{
 					"name": "qutip",
 					"path": "skills/qutip/SKILL.md",
 					"license": "MIT",
-					"bundled": true
+					"bundled": true,
+					"nonBioDefaultHidden": true
 				},
 				{
 					"name": "rdkit",
@@ -1008,13 +1040,15 @@
 					"name": "simpy",
 					"path": "skills/simpy/SKILL.md",
 					"license": "MIT",
-					"bundled": true
+					"bundled": true,
+					"nonBioDefaultHidden": true
 				},
 				{
 					"name": "stable-baselines3",
 					"path": "skills/stable-baselines3/SKILL.md",
 					"license": "MIT license",
-					"bundled": true
+					"bundled": true,
+					"nonBioDefaultHidden": true
 				},
 				{
 					"name": "statistical-analysis",
@@ -1056,7 +1090,8 @@
 					"name": "timesfm-forecasting",
 					"path": "skills/timesfm-forecasting/SKILL.md",
 					"license": "Apache-2.0 license",
-					"bundled": true
+					"bundled": true,
+					"nonBioDefaultHidden": true
 				},
 				{
 					"name": "torch-geometric",
@@ -1098,7 +1133,8 @@
 					"name": "usfiscaldata",
 					"path": "skills/usfiscaldata/SKILL.md",
 					"license": "MIT",
-					"bundled": true
+					"bundled": true,
+					"nonBioDefaultHidden": true
 				},
 				{
 					"name": "vaex",
@@ -1125,15 +1161,473 @@
 					"bundled": false
 				},
 				{
-					"name": "xlsx",
-					"path": "skills/xlsx/SKILL.md",
-					"license": "Proprietary. LICENSE.txt has complete terms",
-					"bundled": false
-				},
-				{
 					"name": "zarr-python",
 					"path": "skills/zarr-python/SKILL.md",
 					"license": "MIT license",
+					"bundled": true
+				}
+			],
+			"runtimeFiles": []
+		},
+		{
+			"id": "anthropic-office",
+			"repository": "anthropics/skills",
+			"commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+			"archiveSha256": "062674b4487dead9dd9b4a3689129bed7fe967d5e63a688672cbb34f2d8758d8",
+			"license": "Apache-2.0",
+			"licenseFiles": [
+				"skills/docx/LICENSE.txt",
+				"skills/xlsx/LICENSE.txt",
+				"skills/pptx/LICENSE.txt",
+				"skills/pdf/LICENSE.txt"
+			],
+			"skills": [
+				{
+					"name": "docx",
+					"path": "skills/docx/SKILL.md",
+					"license": "Apache-2.0",
+					"bundled": true
+				},
+				{
+					"name": "pdf",
+					"path": "skills/pdf/SKILL.md",
+					"license": "Apache-2.0",
+					"bundled": true
+				},
+				{
+					"name": "pptx",
+					"path": "skills/pptx/SKILL.md",
+					"license": "Apache-2.0",
+					"bundled": true
+				},
+				{
+					"name": "xlsx",
+					"path": "skills/xlsx/SKILL.md",
+					"license": "Apache-2.0",
+					"bundled": true
+				}
+			],
+			"runtimeFiles": []
+		},
+		{
+			"id": "openai-bio",
+			"repository": "openai/plugins",
+			"commit": "981b02c0c44058b595f3b4180002c3ae3c806d40",
+			"archiveSha256": "1337583f13b236b59a2db4f17e11e51aaebe0cec6461273161645738e6d46401",
+			"license": "MIT",
+			"licenseFiles": ["plugins/ngs-analysis/.codex-plugin/plugin.json", "plugins/boltz-api-cli/LICENSE"],
+			"skills": [
+				{
+					"name": "boltz-check-status",
+					"path": "plugins/boltz-api-cli/skills/boltz-check-status/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "boltz-cli-setup",
+					"path": "plugins/boltz-api-cli/skills/boltz-cli-setup/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "boltz-protein-design",
+					"path": "plugins/boltz-api-cli/skills/boltz-protein-design/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "boltz-protein-screen",
+					"path": "plugins/boltz-api-cli/skills/boltz-protein-screen/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "boltz-small-molecule-adme",
+					"path": "plugins/boltz-api-cli/skills/boltz-small-molecule-adme/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "boltz-small-molecule-design",
+					"path": "plugins/boltz-api-cli/skills/boltz-small-molecule-design/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "boltz-small-molecule-screen",
+					"path": "plugins/boltz-api-cli/skills/boltz-small-molecule-screen/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "boltz-structure-and-binding",
+					"path": "plugins/boltz-api-cli/skills/boltz-structure-and-binding/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "ngs-amplicon-microbiome",
+					"path": "plugins/ngs-analysis/skills/ngs-amplicon-microbiome/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "ngs-analysis-router",
+					"path": "plugins/ngs-analysis/skills/ngs-analysis-router/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "ngs-atacseq-peaks-qc",
+					"path": "plugins/ngs-analysis/skills/ngs-atacseq-peaks-qc/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "ngs-bcl-to-fastq",
+					"path": "plugins/ngs-analysis/skills/ngs-bcl-to-fastq/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "ngs-bulk-rnaseq-counts-qc",
+					"path": "plugins/ngs-analysis/skills/ngs-bulk-rnaseq-counts-qc/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "ngs-bulk-rnaseq-differential-expression",
+					"path": "plugins/ngs-analysis/skills/ngs-bulk-rnaseq-differential-expression/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "ngs-bulk-rnaseq",
+					"path": "plugins/ngs-analysis/skills/ngs-bulk-rnaseq/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "ngs-chip-cutrun-peaks-qc",
+					"path": "plugins/ngs-analysis/skills/ngs-chip-cutrun-peaks-qc/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "ngs-dna-germline-variants",
+					"path": "plugins/ngs-analysis/skills/ngs-dna-germline-variants/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "ngs-dna-somatic-variants",
+					"path": "plugins/ngs-analysis/skills/ngs-dna-somatic-variants/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "ngs-dna-umi-panel-variants",
+					"path": "plugins/ngs-analysis/skills/ngs-dna-umi-panel-variants/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "ngs-dna-variant-calling",
+					"path": "plugins/ngs-analysis/skills/ngs-dna-variant-calling/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "ngs-epigenomics-peaks",
+					"path": "plugins/ngs-analysis/skills/ngs-epigenomics-peaks/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "ngs-fastq-qc",
+					"path": "plugins/ngs-analysis/skills/ngs-fastq-qc/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "ngs-runtime-env",
+					"path": "plugins/ngs-analysis/skills/ngs-runtime-env/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "ngs-scrna-seq",
+					"path": "plugins/ngs-analysis/skills/ngs-scrna-seq/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "ngs-shotgun-metagenomics",
+					"path": "plugins/ngs-analysis/skills/ngs-shotgun-metagenomics/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "scrna-seq-qc",
+					"path": "plugins/ngs-analysis/skills/scrna-seq-qc/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				}
+			],
+			"runtimeFiles": []
+		},
+		{
+			"id": "bioskills",
+			"repository": "GPTomics/bioSkills",
+			"commit": "d91ed3d563019e649dc854c56ccd62551359488a",
+			"archiveSha256": "d207cbba88d8a704205d3a14597b0df9dbc574d5dad7b0ab485d93486f66ece9",
+			"license": "MIT",
+			"licenseFiles": ["LICENSE"],
+			"skills": [
+				{
+					"name": "acmg-classification",
+					"path": "clinical-databases/acmg-classification/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "clinvar-lookup",
+					"path": "clinical-databases/clinvar-lookup/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "gnomad-frequencies",
+					"path": "clinical-databases/gnomad-frequencies/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "hla-typing",
+					"path": "clinical-databases/hla-typing/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "msi-detection",
+					"path": "clinical-databases/msi-detection/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "pharmacogenomics",
+					"path": "clinical-databases/pharmacogenomics/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "ancestral-reconstruction",
+					"path": "comparative-genomics/ancestral-reconstruction/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "gene-family-evolution",
+					"path": "comparative-genomics/gene-family-evolution/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "gene-tree-species-tree-reconciliation",
+					"path": "comparative-genomics/gene-tree-species-tree-reconciliation/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "hgt-detection",
+					"path": "comparative-genomics/hgt-detection/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "introgression-detection",
+					"path": "comparative-genomics/introgression-detection/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "ortholog-inference",
+					"path": "comparative-genomics/ortholog-inference/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "pangenome-analysis",
+					"path": "comparative-genomics/pangenome-analysis/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "amr-detection",
+					"path": "metagenomics/amr-detection/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "functional-profiling",
+					"path": "metagenomics/functional-profiling/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "kraken-classification",
+					"path": "metagenomics/kraken-classification/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "metaphlan-profiling",
+					"path": "metagenomics/metaphlan-profiling/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "strain-tracking",
+					"path": "metagenomics/strain-tracking/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "amplicon-processing",
+					"path": "microbiome/amplicon-processing/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "differential-abundance",
+					"path": "microbiome/differential-abundance/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "diversity-analysis",
+					"path": "microbiome/diversity-analysis/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "qiime2-workflow",
+					"path": "microbiome/qiime2-workflow/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "taxonomy-assignment",
+					"path": "microbiome/taxonomy-assignment/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "bayesian-inference",
+					"path": "phylogenetics/bayesian-inference/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "divergence-dating",
+					"path": "phylogenetics/divergence-dating/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "modern-tree-inference",
+					"path": "phylogenetics/modern-tree-inference/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "species-trees",
+					"path": "phylogenetics/species-trees/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "tree-visualization",
+					"path": "phylogenetics/tree-visualization/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "linkage-disequilibrium",
+					"path": "population-genetics/linkage-disequilibrium/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "plink-basics",
+					"path": "population-genetics/plink-basics/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "population-structure",
+					"path": "population-genetics/population-structure/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "selection-statistics",
+					"path": "population-genetics/selection-statistics/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "alphafold-predictions",
+					"path": "structural-biology/alphafold-predictions/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "binding-site-detection",
+					"path": "structural-biology/binding-site-detection/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "interface-analysis",
+					"path": "structural-biology/interface-analysis/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "modern-structure-prediction",
+					"path": "structural-biology/modern-structure-prediction/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "clinical-interpretation",
+					"path": "variant-calling/clinical-interpretation/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "deepvariant",
+					"path": "variant-calling/deepvariant/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "gatk-variant-calling",
+					"path": "variant-calling/gatk-variant-calling/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "structural-variant-calling",
+					"path": "variant-calling/structural-variant-calling/SKILL.md",
+					"license": "MIT",
+					"bundled": true
+				},
+				{
+					"name": "variant-annotation",
+					"path": "variant-calling/variant-annotation/SKILL.md",
+					"license": "MIT",
 					"bundled": true
 				}
 			],

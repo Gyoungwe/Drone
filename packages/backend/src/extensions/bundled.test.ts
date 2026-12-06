@@ -39,4 +39,8 @@ it("takes each bundled package from the first root holding it: staged extensions
 	);
 	// The harness has no read-only entry, so bot children never load the router.
 	expect(bundledExtensionPaths(found, "bot")).toEqual([]);
+	// Execution-capable child bots load full domain entries, but never drone-harness or non-readonly pi-core.
+	expect(bundledExtensionPaths(found, "bot-exec")).toEqual([
+		join(staged, "@gyoungwe/pi-research", "index.ts"),
+	]);
 });

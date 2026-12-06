@@ -14,12 +14,10 @@ describe("LocalExecutionRecorder", () => {
 			await writeFile(join(root, "scripts", "plot_fixed.py"), "print('fixed')\n");
 			await writeFile(join(root, "results", "plot.png"), "png-bytes");
 			const events: InquiryLocalExecutionEvent[] = [];
-			const scheduleReview = vi.fn();
 			const recorder = new LocalExecutionRecorder({
 				getCwd: () => root,
 				getProjectId: () => root,
 				publish: (event) => void events.push(event),
-				scheduleReview,
 			});
 			const command = "python scripts/plot_fixed.py --seed 7 --label fixed";
 			recorder.observe("s1", {
@@ -51,14 +49,13 @@ describe("LocalExecutionRecorder", () => {
 			]);
 			expect(events[0]?.artifacts?.some((artifact) => artifact.path.endsWith("plot_fixed.py"))).toBe(false);
 			expect(JSON.stringify(events[0])).not.toContain("print('fixed')");
-			expect(scheduleReview).toHaveBeenCalledWith("s1", ["results/plot.png"]);
 		} finally {
 			await rm(root, { recursive: true, force: true });
 		}
 	});
 });
 
-it("LocalExecutionRecorder publishes one bash event and schedules review", async () => {
+it("LocalExecutionRecorder publishes one bash event", async () => {
 	const root = await mkdtemp(join(tmpdir(), "drone-local-execution-publish-"));
 	try {
 		await mkdir(join(root, "scripts"));
@@ -66,7 +63,6 @@ it("LocalExecutionRecorder publishes one bash event and schedules review", async
 		await writeFile(join(root, "scripts", "plot.py"), "print('fixed')\n");
 		await writeFile(join(root, "results", "plot.png"), "png-bytes");
 		const published: InquiryLocalExecutionEvent[] = [];
-		const scheduleReview = vi.fn();
 		let settlePublish: (() => void) | undefined;
 		const publishDone = new Promise<void>((resolve) => {
 			settlePublish = resolve;
@@ -78,7 +74,6 @@ it("LocalExecutionRecorder publishes one bash event and schedules review", async
 				published.push(event);
 				settlePublish?.();
 			},
-			scheduleReview,
 		});
 		const command = "python scripts/plot.py";
 		recorder.observe("s1", {
@@ -99,24 +94,21 @@ it("LocalExecutionRecorder publishes one bash event and schedules review", async
 		await publishDone;
 		expect(published).toHaveLength(1);
 		expect(published[0]?.artifacts?.[0]?.path).toBe("results/plot.png");
-		expect(scheduleReview).toHaveBeenCalledWith("s1", ["results/plot.png"]);
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}
 });
 
-it("LocalExecutionRecorder publishes one kernel event and schedules review", async () => {
+it("LocalExecutionRecorder publishes one kernel event", async () => {
 	const root = await mkdtemp(join(tmpdir(), "drone-local-execution-kernel-"));
 	try {
 		await mkdir(join(root, "runs", "kernel"), { recursive: true });
 		await writeFile(join(root, "runs", "kernel", "result.csv"), "value\n1\n");
 		const published: InquiryLocalExecutionEvent[] = [];
-		const scheduleReview = vi.fn();
 		const recorder = new LocalExecutionRecorder({
 			getCwd: () => root,
 			getProjectId: () => root,
 			publish: (event) => published.push(event),
-			scheduleReview,
 		});
 		await recorder.recordKernelExecution({
 			sessionId: "session-1",
@@ -134,7 +126,6 @@ it("LocalExecutionRecorder publishes one kernel event and schedules review", asy
 
 		expect(published).toHaveLength(1);
 		expect(published[0]?.artifacts?.[0]?.path).toBe("runs/kernel/result.csv");
-		expect(scheduleReview).toHaveBeenCalledWith("session-1", ["runs/kernel/result.csv"]);
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}

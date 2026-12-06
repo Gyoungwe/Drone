@@ -1,7 +1,7 @@
 export const zhExamples = {
 	emptyTitle: "还没有任务 —— 从一个示例开始",
 	emptyHint:
-		"每个方向一个示例：填好输入后只发出一条首条消息，Agent 用 task_plan 建立任务，经你授权后才开始执行。",
+		"每个方向一个示例：填好输入后只发出一条首条消息，Agent 会先梳理步骤（todo / ask_user），按工作区权限确认后逐步推进。",
 	menuItem: "示例：{title}",
 	eyebrow: "示例任务",
 	stages: "阶段",
@@ -11,10 +11,10 @@ export const zhExamples = {
 	missing: "请填写这一项",
 	pickFile: "选择文件",
 	pickFolder: "选择文件夹",
-	milestones: "里程碑（将建议给 task_plan）",
+	milestones: "里程碑（将建议纳入执行步骤）",
 	confirmations: "将遇到的确认",
 	auth: {
-		task: "任务授权卡：task_plan 建立任务后，由你批准才开始执行",
+		task: "工作区权限与步骤确认：写入外部路径或执行高风险命令前会弹窗请你确认",
 		"zotero-write": "Zotero 写入：任务授权卡上列出的几篇不再单独询问，计划之外的写入才会再问",
 		"external-delivery": "外发 / 推送：需要单独授权",
 	},

@@ -40,7 +40,7 @@ export interface ExampleTaskSessionContext {
 /**
  * 示例任务对话框：表单（必填校验、路径选择器）+ 只读里程碑预览 + 将遇到的确认。
  * 「发起」= 组装一条结构化首条消息并走与输入框相同的发送路径（ensureActiveSession + prompt）；
- * 不预先创建任务、不写文件、不自动执行——task_plan 与授权卡仍是唯一入口。
+ * 不预先创建任务、不写文件、不自动执行——ask_user / todo 与工作区权限确认仍是唯一入口。
  */
 export function ExampleTaskDialog() {
 	const openId = useExampleTaskStore((s) => s.openId);

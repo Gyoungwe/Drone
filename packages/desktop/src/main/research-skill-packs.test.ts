@@ -60,7 +60,7 @@ function fixture(id: string, acknowledgment = false) {
 it("loads only pinned explicit skill paths and preserves original names without warning on absent packs", () => {
 	const { root } = fixture("nature");
 	const result = researchSkillPackPaths(root);
-	expect(result.paths).toHaveLength(20);
+	expect(result.paths).toHaveLength(23);
 	expect(result.paths.some((p) => p.endsWith("SKILL.md"))).toBe(true);
 	expect(result.warnings).toEqual([]);
 });
@@ -79,7 +79,7 @@ it("loads a user-installed pack only when its manifest pin matches the receipt",
 		sourceRoots: { nature: join(root, "nature") },
 		sourcePins: { nature: { commit: receipt.commit, archiveSha256 } },
 	});
-	expect(loaded.paths).toHaveLength(20);
+	expect(loaded.paths).toHaveLength(23);
 	expect(
 		researchSkillPackPaths(root, {
 			sourceRoots: { nature: join(root, "nature") },

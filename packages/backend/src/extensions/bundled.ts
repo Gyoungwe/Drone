@@ -81,12 +81,27 @@ export function readBundledExtensions(roots: readonly string[]): BundledExtensio
 	});
 }
 
-/** Main sessions load every declared entry; bot child sessions only the read-only ones. */
+/** Bundled packages that stay strictly on their read-only entries even for execution-capable child bots. */
+const BOT_ALWAYS_READONLY_PACKAGES = new Set<BundledExtensionName>([
+	"@gyoungwe/drone-harness",
+	"@gyoungwe/pi-core",
+	"@gyoungwe/pi-bots",
+]);
+
+/**
+ * Main sessions load every declared entry; read-only bot child sessions load only `*.readonly.*` entries;
+ * execution-capable child bots (`bot-exec`, e.g. `analysis`) load full domain entries plus complementary
+ * `.readonly` entries while keeping `drone-harness` excluded and `pi-core`/`pi-bots` on their read-only entries.
+ */
 export function bundledExtensionPaths(
 	packages: readonly BundledExtensionPackage[],
-	kind: "main" | "bot",
+	kind: "main" | "bot" | "bot-exec",
 ): string[] {
-	return packages.flatMap((pkg) => (kind === "main" ? pkg.entries : pkg.entries.filter(isReadonlyEntry)));
+	if (kind === "main") return packages.flatMap((pkg) => pkg.entries);
+	if (kind === "bot") return packages.flatMap((pkg) => pkg.entries.filter(isReadonlyEntry));
+	return packages.flatMap((pkg) =>
+		BOT_ALWAYS_READONLY_PACKAGES.has(pkg.name) ? pkg.entries.filter(isReadonlyEntry) : pkg.entries,
+	);
 }
 
 export const bundledSkillPaths = (packages: readonly BundledExtensionPackage[]) =>
