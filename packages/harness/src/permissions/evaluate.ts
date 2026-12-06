@@ -35,7 +35,6 @@ export interface PermissionEvalDeps {
 	readonly getMode: () => PermissionMode;
 	readonly manualProjectEdits: () => boolean;
 	readonly irreversibleMode: () => PermissionMode;
-	readonly taskWriteRoots: (sessionId: string | undefined) => readonly string[] | undefined;
 	readonly confirm?: PermissionConfirm;
 }
 
@@ -249,16 +248,6 @@ async function resolveAskPermission(
 	const ruleAllows = (s: string) => evaluateBashSegment(config.rules, s, "ask", opts.rmExempt) === "allow";
 	const verdict = memoryVerdict(event.toolName, opts.patternText, remembered, ruleAllows);
 	if (verdict.remembered) return;
-	if (
-		opts.action === "ask" &&
-		WRITE_TOOLS.has(event.toolName) &&
-		opts.patternText &&
-		config.rules[event.toolName] === "ask" &&
-		(await taskWriteAllowed(deps.taskWriteRoots(ctx.sessionManager?.getSessionId()), opts.patternText))
-	) {
-		recordAuditEntry(deps, ctx, event.toolName, "ask", `[task-directory-consent] ${opts.patternText}`);
-		return;
-	}
 	if (opts.fullAccess) {
 		recordAuditEntry(
 			deps,

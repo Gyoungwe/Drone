@@ -119,7 +119,7 @@ describe("prompt extension (sections injection, /answer-mode, appendEntry)", () 
 		expect(appended.some((e) => e.type === HARNESS_UNIT_ENTRY)).toBe(false);
 	});
 
-	it("skips empty checkpoint skeleton on ordinary Q&A and injects it when an active TaskView exists", () => {
+	it("skips empty checkpoint skeleton on ordinary Q&A and injects it when branch findings exist", () => {
 		const { pi, handlers, appended } = makeMockPi();
 		registerPromptExtension(pi);
 		const ctx = makePromptCtx();
@@ -132,7 +132,6 @@ describe("prompt extension (sections injection, /answer-mode, appendEntry)", () 
 			messages: Array<{ customType?: string; content?: string }>;
 		};
 		expect(taskCtxResult.messages.at(-1)?.customType).toBe(HARNESS_CHECKPOINT_CUSTOM_TYPE);
-		expect(taskCtxResult.messages.at(-1)?.content).toContain("Export DE table: out/de.csv");
 		expect(taskCtxResult.messages.at(-1)?.content).toContain("drone-task-status: task running");
 		expect(appended.some((e) => e.type === HARNESS_CHECKPOINT_ENTRY)).toBe(true);
 		expect(appended.some((e) => e.type === HARNESS_UNIT_ENTRY)).toBe(false);

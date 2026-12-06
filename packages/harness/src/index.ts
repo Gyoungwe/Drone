@@ -3,7 +3,6 @@ import { registerCandidateAdopt, registerHarnessAgentsDir } from "./bots/index.t
 import { registerChannelExtension } from "./channel/index.ts";
 import { registerCloudflareAsk } from "./cloudflare/index.ts";
 import { registerDeliverFiles } from "./deliver-files/index.ts";
-import { registerDeliveryExtension } from "./delivery/index.ts";
 import { registerEvapExtension } from "./evaporation/index.ts";
 import {
 	registerBiosafetyRefusalDetector,
@@ -37,15 +36,10 @@ export {
 	registerDeliverFiles,
 } from "./deliver-files/index.ts";
 export {
-	DELIVERY_CUSTOM_TYPE,
-	KNOWLEDGE_REVIEW_CHANNEL,
-	type KnowledgeReviewEvent,
-	registerDeliveryExtension,
-} from "./delivery/index.ts";
-export {
 	CONTEXT_EVICTED_EVENT,
 	EVAP_BATCH_ENTRY,
 	type EvapBatchInfo,
+	KNOWLEDGE_CONTEXT_EVICTED_EVENT,
 	RESEARCH_CONTEXT_EVICTED_EVENT,
 	registerEvapExtension,
 } from "./evaporation/index.ts";
@@ -140,7 +134,6 @@ export default function droneHarness(pi: ExtensionAPI): void {
 		registerBiosafetyRefusalDetector(pi);
 		registerSkillMcpScanner(pi);
 	}
-	if (units.delivery) registerDeliveryExtension(pi);
 	if (units.deliverFiles) registerDeliverFiles(pi);
 	if (units.recall) registerRecallTool(pi);
 	if (units.cloudflare) registerCloudflareAsk(pi);

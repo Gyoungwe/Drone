@@ -15,6 +15,7 @@ import {
 	activeSessionModeState,
 	claimSessionOwner,
 	PERMISSION_STATE_CHANNEL,
+	type PermissionEventBus,
 	type PermissionModeState,
 	type PermissionStateRequest,
 	queryPermissionState,
@@ -23,11 +24,6 @@ import {
 	restoreModeFromBranch,
 	subscribePermissionMode,
 } from "./mode.ts";
-import {
-	attachTaskAuthorizationListeners,
-	type PermissionEventBus,
-	TaskAuthorizations,
-} from "./task-authorization.ts";
 import { createWorkspacesLoader } from "./workspaces.ts";
 
 export interface PermissionGateOptions {
@@ -39,8 +35,6 @@ export interface PermissionGateOptions {
 	getMode?: () => PermissionMode;
 	/** 本会话关掉项目内编辑自动放行 */
 	manualProjectEdits?: () => boolean;
-	/** Host/harness task grant: directories the user approved for this session's task. */
-	taskWriteRoots?: (sessionId: string | undefined) => readonly string[] | undefined;
 	/** Extra bot definition folders (kept for API compatibility). */
 	botDefinitionDirs?: () => readonly string[];
 	/** Mode that switches the fixed irreversible-command list off (fullAccess); defaults to getMode. */
@@ -58,7 +52,6 @@ export interface PermissionGateExtensions {
 export interface RegisterPermissionsOptions {
 	agentDir?: string;
 	projectRoot?: string;
-	authorizations?: TaskAuthorizations;
 	confirm?: PermissionConfirm;
 	/** Register the interactive `/mode` slash command (disable on readonly peer entries to avoid Pi renaming `/mode` to `/mode:1` & `/mode:2`). */
 	registerCommand?: boolean;
@@ -228,7 +221,6 @@ export function makePermissionGateExtensions(
 					audit,
 					sessionAllowed,
 					...accessors,
-					taskWriteRoots: (sessionId) => options?.taskWriteRoots?.(sessionId),
 					confirm: options?.confirm,
 				});
 			evaluate = check;
@@ -255,7 +247,6 @@ export function makePermissionGateExtensions(
 }
 
 type RegisterPermissionsHandle = {
-	authorizations: TaskAuthorizations;
 	getModeState: () => PermissionModeState;
 };
 
@@ -267,7 +258,6 @@ function activateSessionGate(
 	sessionId: string | undefined,
 	getSessionId: () => string | undefined,
 	modeState: PermissionModeState,
-	authorizations: TaskAuthorizations,
 	detach: (() => void)[],
 ): boolean {
 	const events = pi.events as PermissionEventBus | undefined;
@@ -279,9 +269,6 @@ function activateSessionGate(
 	applyRestoredMode(modeState, ctx);
 	if (!events) return managedByHost;
 	detach.push(subscribePermissionMode(events, getSessionId, (patch) => Object.assign(modeState, patch)));
-	if (!managedByHost && sessionId && ctx.cwd) {
-		detach.push(...attachTaskAuthorizationListeners(events, authorizations, { id: sessionId, cwd: ctx.cwd }));
-	}
 	return managedByHost;
 }
 
@@ -289,7 +276,6 @@ function createGateEvalOptions(
 	agentDir: string,
 	getProjectRoot: () => string | null,
 	modeState: PermissionModeState,
-	authorizations: TaskAuthorizations,
 	confirm?: PermissionConfirm,
 ) {
 	return {
@@ -302,13 +288,12 @@ function createGateEvalOptions(
 		getMode: () => modeState.mode,
 		manualProjectEdits: () => modeState.manualProjectEdits,
 		irreversibleMode: () => modeState.irreversibleMode ?? modeState.mode,
-		taskWriteRoots: (id: string | undefined) => authorizations.writeRoots(id),
 		confirm,
 	};
 }
 
 /**
- * Pure Pi package entry for permission gate + `/mode` + `pi-core:task.authorized` bridge.
+ * Pure Pi package entry for permission gate + `/mode`.
  * Deduped per `ExtensionAPI` and per `(pi.events, sessionId)` so loading both main and readonly
  * entries in one session activates once without blocking sibling sessions that share an event bus.
  * Yields to a host-owned inline `permission-gate` ONLY when `makePermissionGateExtensions`
@@ -324,15 +309,8 @@ export function registerPermissions(
 	const bus = pi.events as unknown as object | undefined;
 	const owner = Symbol("permissions");
 	const agentDir = options?.agentDir ?? defaultAgentDir();
-	const authorizations = options?.authorizations ?? new TaskAuthorizations();
 	const modeState: PermissionModeState = { mode: "default", manualProjectEdits: false };
-	const evalOptions = createGateEvalOptions(
-		agentDir,
-		() => projectRoot,
-		modeState,
-		authorizations,
-		options?.confirm,
-	);
+	const evalOptions = createGateEvalOptions(agentDir, () => projectRoot, modeState, options?.confirm);
 	let managedByHost = false;
 	let shadowedByPeer = false;
 	let sessionId: string | undefined;
@@ -352,15 +330,7 @@ export function registerPermissions(
 		shadowedByPeer = !claimSessionOwner(bus, sessionId, owner, modeState);
 		if (shadowedByPeer) return;
 		if (!options?.projectRoot && ctx.cwd) projectRoot = resolve(ctx.cwd);
-		managedByHost = activateSessionGate(
-			pi,
-			ctx,
-			sessionId,
-			() => sessionId,
-			modeState,
-			authorizations,
-			detach,
-		);
+		managedByHost = activateSessionGate(pi, ctx, sessionId, () => sessionId, modeState, detach);
 	});
 	pi.on("session_tree", (_event, ctx) => {
 		if (!shadowedByPeer) applyRestoredMode(modeState, ctx);
@@ -375,11 +345,9 @@ export function registerPermissions(
 		managedByHost = false;
 		shadowedByPeer = false;
 		evalOptions.sessionAllowed.clear();
-		if (sessionId) authorizations.forget(sessionId);
 		sessionId = undefined;
 	});
 	const handle: RegisterPermissionsHandle = {
-		authorizations,
 		getModeState: () => ({ ...activeSessionModeState(bus, sessionId, modeState) }),
 	};
 	registeredPermissionPis.set(pi as unknown as object, handle);

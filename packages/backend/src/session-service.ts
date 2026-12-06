@@ -217,7 +217,6 @@ export class SessionService extends SessionServiceApi {
 					if (this.liveSubagents.get(sessionId) === control) this.liveSubagents.delete(sessionId);
 				};
 			},
-			taskWriteRoots: (sessionId) => this.harness.authorizations.writeRoots(sessionId),
 			setMcpStatus: (cwd, status) => this.setMcpStatus(cwd, status),
 			// Registers ssh_hosts and lets ssh/bio tools resolve registered host names; the ssh tool's
 			// prompt guideline tells the model to call ssh_hosts, so it must be present whenever the host has a registry.

@@ -82,13 +82,13 @@ describe("composeExampleTaskPrompt", () => {
 		const spaceIndex = first.indexOf(" ");
 		expect(first.slice(7, spaceIndex)).toBe("hypothesis-generation");
 	});
-	it("lists goal, inputs (missing ones marked), the task_plan request, numbered milestones and the boundary", () => {
+	it("lists goal, inputs (missing ones marked), the workflow guidance, numbered milestones and the boundary", () => {
 		if (!planning) throw new Error("planning example missing");
 		const prompt = composeExampleTaskPrompt(planning, { question: "Q1" }, "zh");
 		expect(prompt).toContain("目标：");
 		expect(prompt).toContain("输入：研究问题=Q1；背景材料路径=（未提供）");
 		expect(prompt).toContain(
-			"请先用 task_plan 建立任务并等待我的授权；授权一次后请自主完成全部里程碑，不要中途再询问或等待，需要我判断的内容写进交付文件：",
+			"请先整理执行步骤（可用 todo 跟踪进度，有关键歧义时用 ask_user 一次确认），确认后自主推进全部里程碑；分析产物交付前交由 review Bot 复核，需要我判断的内容写进交付文件：",
 		);
 		expect(prompt).toContain("  1. 问题澄清、边界与假定 → scope.md（验收：file）");
 		expect(prompt).toContain("  2. 竞争假设与判别证据清单 → hypotheses.md（验收：file）");
@@ -105,7 +105,7 @@ describe("composeExampleTaskPrompt", () => {
 			en.startsWith("/skill:scientific-visualization [Example task · Visualization and delivery · "),
 		).toBe(true);
 		expect(en).toContain("Inputs: Results / data file=C:/data/results.csv; Target format=pdf");
-		expect(en).toContain("Please create the task with task_plan first");
+		expect(en).toContain("Please outline the steps first (track progress with todo");
 		expect(en).toContain(
 			"  3. Delivery checklist (each figure traced to its data) → delivery-check.md (acceptance: file)",
 		);

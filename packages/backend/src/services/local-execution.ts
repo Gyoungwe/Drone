@@ -59,7 +59,6 @@ export class LocalExecutionRecorder {
 		private readonly options: {
 			readonly getCwd: (sessionId: string) => string | undefined;
 			readonly getProjectId: (sessionId: string) => string | undefined;
-			readonly scheduleReview?: (sessionId: string, paths: readonly string[]) => void;
 			readonly publish?: (event: InquiryLocalExecutionEvent) => void;
 		},
 	) {}
@@ -122,10 +121,6 @@ export class LocalExecutionRecorder {
 			artifacts,
 		};
 		this.options.publish?.(event);
-		this.options.scheduleReview?.(
-			input.sessionId,
-			artifacts.map((item) => item.path),
-		);
 	}
 
 	private async finish(
@@ -197,10 +192,6 @@ export class LocalExecutionRecorder {
 			artifacts,
 		};
 		this.options.publish?.(event);
-		this.options.scheduleReview?.(
-			sessionId,
-			artifacts.map((item) => item.path),
-		);
 	}
 
 	private async interpreterVersion(interpreter: string): Promise<string> {

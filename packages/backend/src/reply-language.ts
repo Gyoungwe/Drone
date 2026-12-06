@@ -60,12 +60,12 @@ export function hostText(zh: string, en: string): string {
 export function replyLanguagePrompt(language: ReplyLanguage | undefined = getReplyLanguage()): string[] {
 	if (language === "zh")
 		return [
-			"回复语言：用户界面是简体中文。除非用户明确要求其他语言，你写给用户看的所有文字都用简体中文：正文回答、set_status 的 text/detail/next、task_plan 的 goal/summary/里程碑标题、ask_user 的问题与选项、任务报告和总结。",
+			"回复语言：用户界面是简体中文。除非用户明确要求其他语言，你写给用户看的所有文字都用简体中文：正文回答、set_status 的 text/detail/next、todo 的任务条目、ask_user 的问题与选项、任务报告和总结。",
 			"代码、文件路径、命令、工具名与参数、包名、API 字段、引用文献标题和专有名词保持原文，不要翻译。工具结果、技能文档或网页是英文时，也用中文转述要点，不要整段照搬英文。",
 		];
 	if (language === "en")
 		return [
-			"Reply language: the user interface is English. Unless the user writes in or asks for another language, write everything the user sees in English: answers, set_status text/detail/next, task_plan goal/summary/milestone titles, ask_user questions and reports. Keep code, paths, commands, tool names and proper nouns as-is.",
+			"Reply language: the user interface is English. Unless the user writes in or asks for another language, write everything the user sees in English: answers, set_status text/detail/next, todo items, ask_user questions and reports. Keep code, paths, commands, tool names and proper nouns as-is.",
 		];
 	return [];
 }

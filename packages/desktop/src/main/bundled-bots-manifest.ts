@@ -3,7 +3,7 @@
 /** 随包 bot 定义清单（文件名 → 换行统一为 LF 后的 sha256），编进主进程代码（asar）。 */
 export const BUNDLED_BOT_DIGESTS: Readonly<Record<string, string>> = {
 	"analysis.md": "439f989132dc16aa36398f769b591572534445fe78d35276ee589b3c86578bb0",
-	"knowledge.md": "2bc403f8345167b85c0903b9488acf787b9d7cc71940cce9d706393376c26e1d",
+	"knowledge.md": "04c8ffd69476cc9a33ae889db5fda476d861e99acbd513c213162ade142c44de",
 	"literature.md": "8ac3ea3b0c4ec5facaee523407a1dd0c5c7c9ba7a9dfbd6f1a74160132dfba5c",
 	"main.md": "92118c3882639e1cd1813ff4f4465d12d395697efa7cd06c370a5bae1762d216",
 	"playbooks/bio-study-design/SKILL.md": "cb97d37546ceff60f74b8deb6baacc9be37e0be1649b8cbeeeb70dd929a568b4",

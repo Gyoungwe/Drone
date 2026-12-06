@@ -10,7 +10,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TaskAuthorizations } from "@gyoungwe/drone-harness";
 import { afterEach, describe, expect, it } from "vitest";
 import { localFileKeyProtector } from "../storage/host-signing-key";
 import { HostCredentialVault, normalizeWebdavOrigin } from "./credential-vault";
@@ -76,63 +75,6 @@ function ask(events: ReturnType<typeof bus>, topic: string, payload: Record<stri
 const answered = (events: ReturnType<typeof bus>, payload: Record<string, unknown>) =>
 	Promise.all(ask(events, "pi-core:memory.context", payload));
 
-describe("task authorization claims", () => {
-	it("honours a claim only for roots the same session just confirmed, line by line", () => {
-		const cwd = project();
-		const auth = new TaskAuthorizations();
-		const claim = { taskId: "t1", contractHash: "h", writeRoots: [join(cwd, "out")] };
-		expect(auth.apply("s1", cwd, claim)).toEqual([]);
-		auth.recordConfirmation("s1", `Authorize task\n- ${join(cwd, "out")}`, true);
-		expect(auth.apply("s2", cwd, claim)).toEqual([]);
-		expect(auth.apply("s1", cwd, { ...claim, writeRoots: ["/"] })).toEqual([]);
-		expect(auth.apply("s1", cwd, claim)).toEqual([join(cwd, "out")]);
-		expect(auth.writeRoots("s1")).toEqual([join(cwd, "out")]);
-		// The confirmation is consumed: a new task needs a new dialog.
-		expect(auth.apply("s1", cwd, { ...claim, taskId: "t2" })).toEqual([join(cwd, "out")]);
-		expect(auth.writeRoots("s1")).toEqual([join(cwd, "out")]);
-		expect(auth.apply("s1", cwd, null)).toEqual([]);
-		expect(auth.writeRoots("s1")).toBeUndefined();
-	});
-
-	it("never grants a declined dialog, an expired one or a root outside the project", () => {
-		const cwd = project();
-		let now = 0;
-		const auth = new TaskAuthorizations(() => now);
-		auth.recordConfirmation("s1", `- ${join(cwd, "out")}`, false);
-		expect(auth.apply("s1", cwd, { taskId: "t", contractHash: "h", writeRoots: [join(cwd, "out")] })).toEqual(
-			[],
-		);
-		auth.recordConfirmation("s1", `- ${join(cwd, "out")}`, true);
-		now = 60_000;
-		expect(auth.apply("s1", cwd, { taskId: "t", contractHash: "h", writeRoots: [join(cwd, "out")] })).toEqual(
-			[],
-		);
-		const other = project();
-		auth.recordConfirmation("s1", `- ${other}`, true);
-		expect(auth.apply("s1", cwd, { taskId: "t", contractHash: "h", writeRoots: [other] })).toEqual([]);
-	});
-
-	it("answers read checks only inside granted roots and only for its own session", () => {
-		const cwd = project();
-		const authorizations = new TaskAuthorizations();
-		const hostEvents = new HostEventHub();
-		const { events } = session({ authorizations, hostEvents }, "main", cwd);
-		writeFileSync(join(cwd, "out", "task.md"), "x");
-		const read = (sessionId: string) =>
-			ask(events, "pi-core:task.read-check", { sessionId, cwd, path: join(cwd, "out", "task.md") });
-		expect(read("s1")).toEqual([false]);
-		authorizations.recordConfirmation("s1", `- ${join(cwd, "out")}`, true);
-		events.emit("pi-core:task.authorized", {
-			v: 1,
-			sessionId: "s1",
-			cwd: "/",
-			authorization: { taskId: "t", contractHash: "h", writeRoots: [join(cwd, "out")] },
-		});
-		expect(read("s1")).toEqual([true]);
-		expect(read("other")).toEqual([]);
-	});
-});
-
 describe("credential and identity answers", () => {
 	const keychain = () => ({
 		isEncryptionAvailable: () => true,
@@ -145,11 +87,7 @@ describe("credential and identity answers", () => {
 		const credentials = new HostCredentialVault(join(dir, "vault.bin"), keychain);
 		await credentials.saveWebdav("https://dav.example.org", "ana", "pw");
 		await credentials.saveZotero({ apiKey: "k", libraryType: "user", libraryId: "1" });
-		const { events } = session(
-			{ credentials, authorizations: new TaskAuthorizations(), hostEvents: new HostEventHub() },
-			"main",
-			dir,
-		);
+		const { events } = session({ credentials, hostEvents: new HostEventHub() }, "main", dir);
 		const [webdav] = ask(events, "pi-knowledge:credential", {
 			kind: "webdav",
 			endpoint: "https://dav.example.org",
@@ -187,7 +125,6 @@ describe("credential and identity answers", () => {
 	it("leaves pi-core:memory.context unanswered so @gyoungwe/pi-bots owns bot memory identity", async () => {
 		const cwd = project();
 		const deps = {
-			authorizations: new TaskAuthorizations(),
 			hostEvents: new HostEventHub(),
 		};
 		const main = session(deps, "main", cwd, "m1");
@@ -248,7 +185,7 @@ describe("host events and host tools", () => {
 	it("publishes deep-frozen host facts with fresh ids to same-project sessions and flags foreign ids", () => {
 		const cwd = project();
 		const hostEvents = new HostEventHub();
-		const deps = { authorizations: new TaskAuthorizations(), hostEvents };
+		const deps = { hostEvents };
 		const { events } = session(deps, "main", cwd);
 		const seen: { v: number; event: { id: string; projectId: string } }[] = [];
 		events.on("pi-inquiry:host.compute", (data) => seen.push(data as never));
@@ -269,7 +206,6 @@ describe("host events and host tools", () => {
 	it("registers host tools only in main sessions", () => {
 		const cwd = project();
 		const deps = {
-			authorizations: new TaskAuthorizations(),
 			hostEvents: new HostEventHub(),
 			tools: [{ name: "compute_rerun" } as never],
 		};

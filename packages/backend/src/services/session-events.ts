@@ -44,7 +44,6 @@ export class SessionEventService {
 		if (event.type === "entry_appended") {
 			bridgeHarnessEntry(sessionId, event, this.deps.traces, (sid, derived) => this.emit(sid, derived));
 		}
-		this.deps.runtime.knowledge.reviewer?.observe?.(sessionId, event);
 		if (event.type === "auto_retry_start")
 			event = {
 				...event,
@@ -99,7 +98,6 @@ export class SessionEventService {
 							"stream_guard_tripped",
 							"model_wait",
 							"subagent_run",
-							"reviewer_finding",
 							"extension_notification",
 							"extension_status",
 						].includes(current.type)

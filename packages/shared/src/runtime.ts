@@ -17,17 +17,6 @@ export interface KnowledgeRuntime {
 		options: { getCurrent: () => unknown; evidenceOnly: boolean },
 	) => { begin(required: boolean): unknown };
 	publication?: KnowledgePublicationBridge;
-	reviewer?: {
-		observe?(sessionId: string, event: unknown): void;
-		schedule(request: {
-			sessionId: string;
-			snapshot: unknown;
-			trigger: "deliverable-write" | "milestone-complete" | "publication-projection";
-		}): void;
-		getCached?(sessionId: string, snapshot: unknown): unknown;
-		getFindings?(sessionId: string): readonly unknown[];
-		clearSession?(sessionId: string): void;
-	};
 	binding?: KnowledgeBindingBridge;
 	workerPool?: unknown;
 	semanticLock?: unknown;
@@ -102,7 +91,6 @@ export const DRONE_WORKER_POOL_KEY = "drone.worker-pool.v1";
 export const DRONE_KNOWLEDGE_BINDING_KEY = "drone.knowledge-binding.v1";
 export const DRONE_UI_KEY = "drone.ui.v1";
 export const DRONE_SPECIALISTS_KEY = "drone.specialists.v1";
-export const DRONE_ACCEPTANCE_VERIFIERS_KEY = "drone.acceptance-verifiers.v1";
 
 export interface DroneRuntime {
 	knowledge: KnowledgeRuntime;

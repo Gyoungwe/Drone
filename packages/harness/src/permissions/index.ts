@@ -62,6 +62,7 @@ export {
 	PERMISSION_MODE_CHANNEL,
 	PERMISSION_MODE_ENTRY,
 	PERMISSION_STATE_CHANNEL,
+	type PermissionEventBus,
 	type PermissionModeEvent,
 	type PermissionModeInput,
 	type PermissionModeState,
@@ -88,12 +89,6 @@ export {
 	suggestPattern,
 	toolTargetPath,
 } from "./pattern.ts";
-export {
-	attachTaskAuthorizationListeners,
-	type PermissionEventBus,
-	type TaskAuthorizationClaim,
-	TaskAuthorizations,
-} from "./task-authorization.ts";
 export { canonicalTarget, taskWriteAllowed } from "./task-consent.ts";
 export { isRmSegment, isTemporaryPath, rmSegmentExempt, temporaryRoots } from "./tmp-zone.ts";
 export {

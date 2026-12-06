@@ -100,7 +100,6 @@ function attachInquiryHostEvents(
 export function attachLocalExecutionRecorder(
 	sessions: Pick<SessionService, "onEvent" | "registry">,
 	options: InquiryHostCompositionOptions,
-	scheduleReview: (sessionId: string, paths: readonly string[]) => void,
 	publish: (event: InquiryLocalExecutionEvent) => void,
 	registerDisposable: (dispose: () => void) => void,
 ): LocalExecutionRecorder {
@@ -113,7 +112,6 @@ export function attachLocalExecutionRecorder(
 					options.defaultCwd ??
 					process.cwd(),
 			),
-		scheduleReview,
 		publish,
 	});
 	registerDisposable(sessions.onEvent((sessionId, event) => recorder.observe(sessionId, event)));

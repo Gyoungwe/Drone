@@ -1,5 +1,4 @@
 import { join } from "node:path";
-import { TaskAuthorizations } from "@gyoungwe/drone-harness";
 import { createLogger } from "../log";
 import type { ToolDefinition } from "../session-engine/sdk";
 import { droneDir } from "../storage/drone-dir";
@@ -20,7 +19,6 @@ export interface HarnessHostOptions {
 	readonly roots: () => readonly string[];
 	readonly agentDir: () => string;
 	readonly keyProtector: () => KeyProtector | undefined;
-	readonly onDecision?: (sessionId: string, record: Record<string, unknown>) => void;
 }
 
 /** `<resources>/extension-packages/node_modules` and the harness copy beside it in a packaged app. */
@@ -34,7 +32,6 @@ export function packagedExtensionRoots(): string[] {
 /** Host state behind the per-session harness extensions: bundled packages, secrets, grants, events. */
 export class HarnessHost {
 	readonly hostEvents = new HostEventHub();
-	readonly authorizations = new TaskAuthorizations();
 	readonly credentials: HostCredentialVault;
 	/** App-level `pi-knowledge:read` for session-less pages. */
 	readonly knowledge: KnowledgeReader;
@@ -70,7 +67,6 @@ export class HarnessHost {
 	deps(): HarnessDeps {
 		return {
 			credentials: this.credentials,
-			authorizations: this.authorizations,
 			hostEvents: this.hostEvents,
 			tools: this.tools,
 			onMemoryChanged: (sessionId, cwd, change) => {
@@ -78,7 +74,6 @@ export class HarnessHost {
 					.record(sessionId, cwd, change)
 					.catch((error) => log.warn("memory receipt not recorded", { sessionId, error: String(error) }));
 			},
-			...(this.options.onDecision ? { onDecision: this.options.onDecision } : {}),
 		};
 	}
 }

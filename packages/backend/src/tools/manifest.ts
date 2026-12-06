@@ -52,66 +52,6 @@ const CORE_ACTIVITIES: { test: (name: string) => boolean; activity: ToolActivity
 	},
 ];
 
-export const TOOL_MANIFEST_EVENT = "drone:tool-manifest/v1" as const;
-export const TOOL_MANIFEST_REQUEST_EVENT = "drone:tool-manifest/request/v1" as const;
-
-export interface VersionedEventBus {
-	on(event: string, listener: (payload: unknown) => void): unknown;
-	emit?(event: string, payload?: unknown): unknown;
-}
-
-type ToolManifestRegistration = { version: 1; name: string; meta: unknown };
-const registeredTools = new Map<string, unknown>();
-const registeredFamilies = new Map<string, unknown>();
-
-function acceptRegistration(payload: unknown): void {
-	if (!payload || typeof payload !== "object") return;
-	const registration = payload as Partial<ToolManifestRegistration>;
-	if (registration.version !== 1 || typeof registration.name !== "string") return;
-	registeredTools.set(registration.name, registration.meta);
-	const families = (registration.meta as { families?: unknown[] } | null)?.families;
-	if (!Array.isArray(families)) return;
-	for (const family of families) {
-		const match = (family as { match?: unknown } | null)?.match;
-		if (typeof match === "string" && match) {
-			const familyRecord = family && typeof family === "object" ? family : {};
-			registeredFamilies.set(match.toLowerCase(), { ...familyRecord, owner: registration.name });
-		}
-	}
-}
-
-/**
- * Attach the backend collector to a session's Pi event bus. Dynamic first-party
- * extensions load before inline factories, so the request/replay handshake is
- * required to recover declarations emitted during extension initialization.
- */
-export function bindToolManifestEvents(events: VersionedEventBus | undefined): () => void {
-	if (!events?.on) return () => {};
-	events.on(TOOL_MANIFEST_EVENT, acceptRegistration);
-	void events.emit?.(TOOL_MANIFEST_REQUEST_EVENT, { version: 1 });
-	return () => {};
-}
-
-// Compatibility collector for CLI/tests that provide a minimal Pi object
-// without a host event bus. New desktop sessions use bindToolManifestEvents.
-process.on(TOOL_MANIFEST_EVENT, acceptRegistration);
-
-/** 运行时 .mjs 侧登记的工具家族（MCP 服务器前缀等），已规范化。 */
-export function bridgedToolFamilies(): ToolFamilyMeta[] {
-	const result: ToolFamilyMeta[] = [];
-	for (const raw of registeredFamilies.values()) {
-		const meta = readDroneToolMeta({ drone: { families: [raw] } });
-		if (meta?.families?.[0]) result.push(meta.families[0]);
-	}
-	return result;
-}
-
-/** 运行时 .mjs 侧登记的单个工具元数据（会话句柄不可用时的后备）。 */
-export function bridgedToolMeta(name: string): DroneToolMeta | undefined {
-	const raw = registeredTools.get(name);
-	return raw ? readDroneToolMeta({ drone: raw }) : undefined;
-}
-
 export class ToolManifest {
 	private readonly cache = new Map<string, DroneToolMeta | undefined>();
 	private familyCache?: ToolFamilyMeta[];
@@ -127,7 +67,7 @@ export class ToolManifest {
 		} catch {
 			meta = undefined;
 		}
-		meta ??= bridgedToolMeta(name) ?? CORE_TOOL_META[name];
+		meta ??= CORE_TOOL_META[name];
 		if (this.source) this.cache.set(name, meta);
 		return meta;
 	}
@@ -137,11 +77,8 @@ export class ToolManifest {
 		const declared: ToolFamilyMeta[] = [];
 		for (const tool of this.source?.getAllTools?.() ?? [])
 			for (const family of this.meta(tool.name)?.families ?? []) declared.push(family);
-		const seen = new Set(declared.map((f) => f.match));
-		const families = [...declared, ...bridgedToolFamilies().filter((f) => !seen.has(f.match))];
-		// 无会话来源时（全局清单）不缓存：扩展可能在之后才登记家族
-		if (this.source) this.familyCache = families;
-		return families;
+		if (this.source) this.familyCache = declared;
+		return declared;
 	}
 
 	family(name: string, args?: unknown): ToolFamilyMeta | undefined {

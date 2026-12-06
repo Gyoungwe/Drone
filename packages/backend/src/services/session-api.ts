@@ -20,7 +20,6 @@ import type {
 import { HarnessHost, packagedExtensionRoots } from "../extensions/harness-host";
 import { createLogger } from "../log";
 import { walkProjectFiles } from "../project/files";
-import { canonicalProjectId } from "../project-id";
 import { TraceRecorder } from "../session/trace";
 import { getAgentDir } from "../session-engine/sdk";
 import { readProjectTrustState } from "./project-trust-remedy";
@@ -47,10 +46,6 @@ export class SessionServiceApi extends SessionSettingsApi {
 		roots: () => this.host.options.desktopIntegration?.extensionPackageRoots ?? packagedExtensionRoots(),
 		agentDir: () => getAgentDir(),
 		keyProtector: () => this.host.options.hostKeyProtector,
-		onDecision: (sessionId, record) => {
-			const cwd = this.host.registry.get(sessionId)?.cwd;
-			this.host.decisions.publish({ ...record, ...(cwd ? { projectId: canonicalProjectId(cwd) } : {}) }, cwd);
-		},
 	});
 	async init(): Promise<void> {
 		// Retired managed-plugin WebDAV / Zotero slots move into the keychain vault once; the old file stays for rollback.
@@ -96,7 +91,6 @@ export class SessionServiceApi extends SessionSettingsApi {
 				this.host.eventRates.delete(id);
 			},
 			afterDispose: async (id: string) => {
-				this.host.runtime.knowledge.reviewer?.clearSession?.(id);
 				await this.host.traces.stop(id);
 				log.info("session closed", id);
 			},

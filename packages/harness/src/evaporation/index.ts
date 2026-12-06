@@ -11,7 +11,7 @@ export {
 	CONTEXT_EVICTED_EVENT,
 	EVAP_BATCH_ENTRY,
 	type EvapExtensionOptions,
-	LEGACY_CONTEXT_EVICTED_EVENT,
+	KNOWLEDGE_CONTEXT_EVICTED_EVENT,
 	RESEARCH_CONTEXT_EVICTED_EVENT,
 	registerEvapExtension,
 } from "./extension.ts";

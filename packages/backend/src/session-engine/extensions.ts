@@ -15,8 +15,6 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { createEventBus, getAgentDir } from "@earendil-works/pi-coding-agent";
 import {
-	KNOWLEDGE_REVIEW_CHANNEL,
-	type KnowledgeReviewEvent,
 	makePermissionGateExtensions,
 	type PermissionConfirm,
 	type PermissionModeRef,
@@ -39,7 +37,6 @@ import { canonicalProjectId } from "../project-id";
 import type { AskGate } from "../session/ask-gate";
 import type { ContextInjections } from "../session/context-injections";
 import type { SessionTraces } from "../session/traces";
-import { bindToolManifestEvents } from "../tools/manifest";
 import { createAntigravityAcpExtensionFactory } from "./antigravity-acp";
 import { loadDurableMemoryBlock } from "./harness/durable-memory-block";
 import { makeMemoryExtension, SUMMARY_SYSTEM_PROMPT } from "./harness/memory";
@@ -85,7 +82,6 @@ export interface SessionExtensionDependencies {
 	traces: SessionTraces;
 	onEvent: (sessionId: string, event: SessionEvent) => void;
 	registerLiveChild?: (sessionId: string, control: LiveChildControl) => () => void;
-	taskWriteRoots?: (sessionId: string | undefined) => readonly string[] | undefined;
 	setMcpStatus: (cwd: string, status: McpStatus) => void;
 	listSshHosts?: () => Promise<SshHostEntry[]>;
 	memory?: MemoryStore;
@@ -121,24 +117,10 @@ export function createHostEventBus(
 	bridge?: HostEventBusBridge,
 ): EventBus {
 	const bus = createEventBus();
-	bindToolManifestEvents(bus);
-	bus.on("drone:runtime/request/v1", () =>
-		bus.emit("drone:runtime/v1", { version: 1, runtime: deps.runtime }),
-	);
 	const forwardMcpStatus = (payload: unknown) => {
 		if (payload && typeof payload === "object") deps.setMcpStatus(cwd, payload as McpStatus);
 	};
 	bus.on(MCP_STATUS_EVENT, forwardMcpStatus);
-	bus.on(KNOWLEDGE_REVIEW_CHANNEL, (payload) => {
-		if (!payload || typeof payload !== "object") return;
-		const event = payload as Partial<KnowledgeReviewEvent>;
-		if (typeof event.sessionId !== "string" || !event.snapshot) return;
-		deps.runtime.knowledge.reviewer?.schedule({
-			sessionId: event.sessionId,
-			snapshot: event.snapshot,
-			trigger: "milestone-complete",
-		});
-	});
 	if (deps.bots) {
 		attachPiBotsHostListeners(bus, {
 			bots: deps.bots,
@@ -196,7 +178,6 @@ export function buildSessionExtensionFactories(
 					confirm,
 					getMode: () => modeRef?.current ?? "default",
 					manualProjectEdits: () => modeRef?.manualProjectEdits === true,
-					taskWriteRoots: deps.taskWriteRoots,
 				})
 			: undefined;
 	if (permission) factories.push(permission.gate);

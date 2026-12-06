@@ -18,7 +18,6 @@
 		"./channel": "./src/channel/index.ts",
 		"./cloudflare": "./src/cloudflare/index.ts",
 		"./deliver-files": "./src/deliver-files/index.ts",
-		"./delivery": "./src/delivery/index.ts",
 		"./evaporation": "./src/evaporation/index.ts",
 		"./guards": "./src/guards/index.ts",
 		"./prompt": "./src/prompt/index.ts",

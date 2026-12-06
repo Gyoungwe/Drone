@@ -1,6 +1,10 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { PermissionMode } from "./config.ts";
-import type { PermissionEventBus } from "./task-authorization.ts";
+
+export interface PermissionEventBus {
+	on(channel: string, handler: (data: unknown) => void): () => void;
+	emit(channel: string, data: unknown): void;
+}
 
 /** Host pushes live mode changes to the permission gate on this topic. */
 export const PERMISSION_MODE_CHANNEL = "drone:permission.mode/v1";

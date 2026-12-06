@@ -192,12 +192,6 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 	attachLocalExecutionRecorder(
 		sessions,
 		options,
-		(sessionId, paths) =>
-			runtime.knowledge.reviewer?.schedule({
-				sessionId,
-				snapshot: { deliverables: paths.map((path) => ({ id: path, path })) },
-				trigger: "deliverable-write",
-			}),
 		(event) => sessions.harness.hostEvents.publish("inquiry.local-execution", event),
 		(dispose) => runtime.registerDisposable?.({ dispose }),
 	);

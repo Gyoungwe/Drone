@@ -6,7 +6,7 @@ import { createEvapState, type EvapConfig, type EvapState, type EvapWireMessage 
 export const EVAP_BATCH_ENTRY = "drone-evap-batch" as const;
 export const CONTEXT_EVICTED_EVENT = "pi-core:host.context-evicted" as const;
 export const RESEARCH_CONTEXT_EVICTED_EVENT = "pi-research:host.context-evicted" as const;
-export const LEGACY_CONTEXT_EVICTED_EVENT = "drone:context-evicted" as const;
+export const KNOWLEDGE_CONTEXT_EVICTED_EVENT = "pi-knowledge:host.context-evicted" as const;
 
 export interface EvapExtensionOptions {
 	agentDir?: string;
@@ -39,7 +39,7 @@ function emitEvapOutcomes(
 	const toolCallIds = evicted.slice(0, 64);
 	pi.events.emit(CONTEXT_EVICTED_EVENT, { v: 1, sessionId, toolCallIds });
 	pi.events.emit(RESEARCH_CONTEXT_EVICTED_EVENT, { v: 1, sessionId, toolCallIds });
-	pi.events.emit(LEGACY_CONTEXT_EVICTED_EVENT, { sessionId, toolCallIds });
+	pi.events.emit(KNOWLEDGE_CONTEXT_EVICTED_EVENT, { v: 1, sessionId, toolCallIds });
 }
 
 function windowTokensFor(ctx: ExtensionContext | undefined, config: EvapConfig): number {

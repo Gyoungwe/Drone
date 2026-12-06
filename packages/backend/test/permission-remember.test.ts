@@ -41,7 +41,6 @@ function session(
 	answer: PermissionAnswer,
 	sessionId = "s1",
 	mode: PermissionModeRef = { current: "default" },
-	taskRoots = new Map<string, string[]>(),
 ) {
 	const asked: PermissionRequest[] = [];
 	const approvals = new ApprovalService({
@@ -62,7 +61,6 @@ function session(
 		getMode: () => mode.current,
 		manualProjectEdits: () => mode.manualProjectEdits === true,
 		confirm: (title, message, meta) => gate.confirm(title, message, meta),
-		taskWriteRoots: (id) => (id ? taskRoots.get(id) : undefined),
 	}).gate;
 	if (typeof extension === "function" || !("factory" in extension))
 		throw new Error("inline extension expected");
@@ -81,7 +79,7 @@ function session(
 		if (!handler) throw new Error("tool_call handler missing");
 		return handler({ type: "tool_call", toolCallId: "tc", toolName, input } as ToolCallEvent, ctx);
 	};
-	return { asked, call, taskRoots, close: () => approvals.remove(sessionId) };
+	return { asked, call, close: () => approvals.remove(sessionId) };
 }
 
 const titles = (requests: PermissionRequest[]) => requests.map((request) => request.title);
@@ -134,25 +132,6 @@ describe("three ways to remember", () => {
 			expect(titles(next.asked)).toEqual([`bash: ${command}`]);
 		},
 	);
-
-	it("a task directory grant is this session only and this directory only", async () => {
-		const at = project();
-		// Outside the project, so the automatic project-edit allowance cannot be what lets it through.
-		const dir = join(at.agentDir, "..", "task-out");
-		mkdirSync(dir);
-		const sharedTaskRoots = new Map<string, string[]>([["s1", [dir]]]);
-		const s = session(at, "deny", "s1", { current: "default" }, sharedTaskRoots);
-		await expect(s.call("write", { path: join(dir, "a.md") })).resolves.toBeUndefined();
-		await expect(s.call("write", { path: join(at.agentDir, "a.md") })).resolves.toMatchObject({
-			block: true,
-		});
-		const other = session(at, "deny", "s2", { current: "default" }, sharedTaskRoots);
-		await expect(other.call("write", { path: join(dir, "b.md") })).resolves.toMatchObject({
-			block: true,
-		});
-		expect(s.asked).toHaveLength(1);
-		expect(other.asked).toHaveLength(1);
-	});
 });
 
 describe("existing workspaces.json records", () => {

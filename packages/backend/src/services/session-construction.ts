@@ -275,8 +275,6 @@ export class SessionConstructionService {
 					if (!lifetime.aborted)
 						this.host.emitEvent(sessionId, { type: "extension_status", key, text: text ?? null });
 				},
-				(message, approved) =>
-					this.host.harness.authorizations.recordConfirmation(sessionId, message, approved),
 			),
 			mode: "rpc" as const,
 		};

@@ -1,14 +1,12 @@
 import type { SessionEvent } from "@drone/shared";
 import {
 	DELIVERY_CHECK_CHANNEL,
-	DELIVERY_CUSTOM_TYPE,
 	type DeliveryCheckRequest,
 	EVAP_BATCH_ENTRY,
 	HARNESS_CHECKPOINT_ENTRY,
 	HARNESS_CONTRACT_ENTRY,
 	HARNESS_GUARD_CUSTOM_TYPE,
 	HARNESS_UNIT_ENTRY,
-	KNOWLEDGE_REVIEW_CHANNEL,
 	TURN_META_ENTRY,
 } from "@gyoungwe/drone-harness";
 import { describe, expect, it, vi } from "vitest";
@@ -40,7 +38,6 @@ describe("harness entry bridge", () => {
 		send(HARNESS_UNIT_ENTRY, { unit: "guard", action: "redirect" });
 		send(TURN_META_ENTRY, { model: "m1" });
 		send(HARNESS_GUARD_CUSTOM_TYPE, { streak: 2 });
-		send(DELIVERY_CUSTOM_TYPE, { status: { complete: false }, message: "incomplete" });
 		send(EVAP_BATCH_ENTRY, {
 			tier: 1,
 			usagePct: 65,
@@ -58,7 +55,6 @@ describe("harness entry bridge", () => {
 			"harness_unit",
 			"turn_meta",
 			"harness_guard",
-			"harness_delivery",
 			"evap_batch",
 		]);
 		expect(derived).toEqual([{ sessionId: "s1", event: { type: "context_evaporated", count: 3 } }]);
@@ -66,10 +62,9 @@ describe("harness entry bridge", () => {
 });
 
 describe("harness host event bus channels", () => {
-	it("wires drone:knowledge-review/v1 and drone:delivery-check/v1 on createHostEventBus", () => {
-		const schedule = vi.fn();
+	it("degrades drone:delivery-check/v1 cleanly when deps.bots is absent", () => {
 		const deps = {
-			runtime: { knowledge: { reviewer: { schedule } } },
+			runtime: { knowledge: {} },
 			setMcpStatus: vi.fn(),
 			traces: { recordCustom: vi.fn() },
 			onEvent: vi.fn(),
@@ -77,17 +72,6 @@ describe("harness host event bus channels", () => {
 			getSubagentModel: vi.fn(),
 		} as unknown as SessionExtensionDependencies;
 		const bus = createHostEventBus(deps, "/tmp/T779a/proj");
-
-		bus.emit(KNOWLEDGE_REVIEW_CHANNEL, {
-			v: 1,
-			sessionId: "s-review",
-			snapshot: { enabled: true, body: "", milestoneId: "m1", deliverables: [] },
-		});
-		expect(schedule).toHaveBeenCalledWith({
-			sessionId: "s-review",
-			snapshot: { enabled: true, body: "", milestoneId: "m1", deliverables: [] },
-			trigger: "milestone-complete",
-		});
 
 		// Without deps.bots, delivery-check is not claimed (plain degradation).
 		let claimed = false;
