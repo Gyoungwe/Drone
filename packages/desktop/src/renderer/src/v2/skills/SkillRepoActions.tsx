@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { getPi } from "../../api";
-import { useI18nStore, useT } from "../../i18n";
+import { useI18nStore } from "../../i18n";
 import { installUpdateWithGuard } from "../../lib/install-update-app";
 import { useResearchSkillUpdateStore } from "../../stores/research-skill-update";
 import { useUpdateStore } from "../../stores/update";
 import { V2Button } from "../primitives";
 import { askRestartConfirm } from "../product-confirms";
-import { DeleteButton, type RowEnv } from "./CapabilityRow";
-import { checkSkillRepo, reportFailure, updateSkillItem, updateSkillRepo } from "./skill-actions";
+import { DeleteButton, RepoUpdateButtons, type RowEnv } from "./CapabilityRow";
+import { reportFailure, updateSkillItem } from "./skill-actions";
 import type { SkillRepoGroup } from "./skill-repo-groups";
 
 function resolveFirstPartyUpdateWork(
@@ -144,37 +144,11 @@ function BuiltinPackActions({ group }: { group: SkillRepoGroup }) {
 }
 
 function CustomRepoActions({ group, env }: { group: SkillRepoGroup; env: RowEnv }) {
-	const t = useT();
-	const [busy, setBusy] = useState<"check" | "update" | null>(null);
 	const repoItem = group.customRepoItem;
-	const repoId = repoItem?.repoId;
-	if (!repoItem || !repoId) return null;
-
-	const run = (mode: "check" | "update", work: () => Promise<void>) => {
-		setBusy(mode);
-		void work()
-			.then(env.onChanged)
-			.catch(reportFailure)
-			.finally(() => setBusy(null));
-	};
-
+	if (!repoItem?.repoId) return null;
 	return (
 		<>
-			<V2Button
-				size="sm"
-				disabled={busy !== null}
-				onClick={() => run("check", () => checkSkillRepo(repoId, repoItem.name))}
-			>
-				{busy === "check" ? t("skillsConnections.v2.repoChecking") : t("skillsConnections.v2.repoCheck")}
-			</V2Button>
-			<V2Button
-				size="sm"
-				variant={repoItem.repoUpdateAvailable ? "primary" : "secondary"}
-				disabled={busy !== null}
-				onClick={() => run("update", () => updateSkillRepo(repoId, repoItem.name))}
-			>
-				{busy === "update" ? t("skillsConnections.v2.repoUpdating") : t("skillsConnections.v2.repoUpdate")}
-			</V2Button>
+			<RepoUpdateButtons item={repoItem} env={env} />
 			<DeleteButton item={repoItem} env={env} compact />
 		</>
 	);

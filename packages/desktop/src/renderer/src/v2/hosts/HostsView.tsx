@@ -1,6 +1,5 @@
-import type { ComputeHost, ComputeJob, ComputeSshConfigHost } from "@drone/shared";
+import type { ComputeHost, ComputeJob } from "@drone/shared";
 import { useEffect, useMemo, useState } from "react";
-import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { selectHosts, selectJobs, useComputeStore } from "../../stores/compute";
 import { WorkbenchShell } from "../shell/WorkbenchShell";
@@ -11,6 +10,7 @@ import { HostRail, type RailHost } from "./HostRail";
 import { hostTone, isActiveJob, jobsForHost, LOCAL_HOST_ID, unaddedSshConfigHosts } from "./host-model";
 import { useHostActions } from "./use-host-actions";
 import { type LocalEnv, useLocalEnv } from "./use-local-env";
+import { useSshConfigHosts } from "./use-ssh-config-hosts";
 import "../bots/bots.css";
 import "./hosts.css";
 import "./env-and-jobs.css";
@@ -45,30 +45,6 @@ function localRail(local: LocalEnv, jobs: ComputeJob[], localIds: string[], t: T
 		tone: local.loading ? "working" : local.env ? "ok" : "err",
 		meta: running ?? t("panel.compute.v2.thisMachine"),
 	};
-}
-
-function useSshConfigHosts(): ComputeSshConfigHost[] {
-	const [sshConfigHosts, setSshConfigHosts] = useState<ComputeSshConfigHost[]>([]);
-	useEffect(() => {
-		void useComputeStore.getState().refresh();
-		void useComputeStore.getState().refreshJobs();
-		let live = true;
-		const pi = getPi();
-		if (typeof pi.listSshConfig === "function") {
-			void pi
-				.listSshConfig()
-				.then((list) => {
-					if (live) setSshConfigHosts(Array.isArray(list) ? list : []);
-				})
-				.catch(() => {
-					if (live) setSshConfigHosts([]);
-				});
-		}
-		return () => {
-			live = false;
-		};
-	}, []);
-	return sshConfigHosts;
 }
 
 function HostDetailPane({
@@ -130,6 +106,10 @@ export function HostsView() {
 	const [selectedId, setSelectedId] = useState(LOCAL_HOST_ID);
 	const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
 	const sshConfigHosts = useSshConfigHosts();
+	useEffect(() => {
+		void useComputeStore.getState().refresh();
+		void useComputeStore.getState().refreshJobs();
+	}, []);
 	const actions = useHostActions(local, setSelectedId);
 
 	const localIds = hosts.filter((host) => host.kind === "local").map((host) => host.id);

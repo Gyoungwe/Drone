@@ -1,204 +1,15 @@
 import type { ItemRecord, WaitRecord } from "@drone/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../../i18n";
-import { armedWaitsByItem, type GroupedItems, groupItems, useItemsStore } from "../../stores/items";
+import { armedWaitsByItem, type GroupedItems, useItemsStore } from "../../stores/items";
 import { UnderlineTabs, V2Button } from "../primitives";
-import { ClampableText } from "./ClampableText";
-import {
-	answerHomeItem,
-	confirmAndCloseItem,
-	formatItemDeadline,
-	getItemJumpLabel,
-	isTerminalItem,
-	jumpToItemResult,
-} from "./item-navigation";
+import { type CardClose, ItemCard } from "./ItemCard";
+import { answerHomeItem, confirmAndCloseItem } from "./item-navigation";
+import { useGroupedItems } from "./use-grouped-items";
 import "./items-panel.css";
 
 type ItemsTab = "needs_you" | "active" | "done";
 const MAX_VISIBLE_ITEMS = 3;
-const STACKED_OPTION_THRESHOLD = 26;
-
-type CardClose = (item: ItemRecord) => void;
-type AnswerFn = (itemId: string, answer: string) => Promise<boolean>;
-
-interface CardHeadProps {
-	item: ItemRecord;
-	dotClass: string;
-	badge: string;
-	badgeWarn?: boolean;
-	busy: boolean;
-	onClose: CardClose;
-}
-
-function ItemCardHead({ item, dotClass, badge, badgeWarn, busy, onClose }: CardHeadProps) {
-	const t = useT();
-	const jumpLabel = getItemJumpLabel(item, t);
-	return (
-		<div className="v2-item-head">
-			<span className={`v2-item-dot ${dotClass}`} aria-hidden="true" />
-			<h4 className="v2-item-title">{item.title}</h4>
-			<span className={`v2-item-badge${badgeWarn ? " is-warn" : ""}`}>{badge}</span>
-			<div className="v2-item-actions">
-				{jumpLabel && (
-					<V2Button
-						variant="secondary"
-						size="xs"
-						className="v2-item-action-btn is-jump"
-						data-testid="v2-item-jump-result"
-						onClick={() => void jumpToItemResult(item)}
-					>
-						{jumpLabel}
-					</V2Button>
-				)}
-				<V2Button
-					variant="ghost"
-					size="xs"
-					className="v2-item-action-btn is-close"
-					data-testid="v2-item-close"
-					disabled={busy}
-					onClick={() => onClose(item)}
-				>
-					{isTerminalItem(item) ? t("home.items.removeItem") : t("home.items.closeItem")}
-				</V2Button>
-			</div>
-		</div>
-	);
-}
-
-function NeedsYouAskForm(p: {
-	itemId: string;
-	openAsk: ItemRecord["asks"][number];
-	busy: boolean;
-	onAnswer: AnswerFn;
-}) {
-	const { itemId, openAsk, busy, onAnswer } = p;
-	const t = useT();
-	const [custom, setCustom] = useState("");
-	const stacked = Boolean(openAsk.options?.some((opt) => opt.length > STACKED_OPTION_THRESHOLD));
-	const submit = () => {
-		const trimmed = custom.trim();
-		if (!trimmed || busy) return;
-		void onAnswer(itemId, trimmed).then((ok) => {
-			if (ok) setCustom("");
-		});
-	};
-	return (
-		<div className="v2-item-ask">
-			<ClampableText text={openAsk.question} className="v2-item-question" testId="v2-item-question" />
-			{openAsk.options && openAsk.options.length > 0 && (
-				<div className={`v2-item-options${stacked ? " is-stacked" : ""}`}>
-					{openAsk.options.map((opt, idx) => {
-						const rec = openAsk.recommended === idx;
-						return (
-							<button
-								key={opt}
-								type="button"
-								disabled={busy}
-								className={`v2-item-opt${rec ? " is-recommended" : ""}`}
-								data-testid={rec ? "v2-item-opt-recommended" : "v2-item-opt"}
-								onClick={() => void onAnswer(itemId, opt)}
-							>
-								<span className="v2-item-opt-text">{opt}</span>
-								{rec && <span className="v2-item-rec-tag">{t("home.items.recommended")}</span>}
-							</button>
-						);
-					})}
-				</div>
-			)}
-			<div className="v2-item-reply">
-				<input
-					type="text"
-					className="v2-item-input"
-					aria-label={t("home.items.customPlaceholder")}
-					value={custom}
-					disabled={busy}
-					placeholder={t("home.items.customPlaceholder")}
-					onChange={(e) => setCustom(e.target.value)}
-					onKeyDown={(e) => {
-						if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
-							e.preventDefault();
-							submit();
-						}
-					}}
-				/>
-				<V2Button
-					variant="primary"
-					size="xs"
-					disabled={busy || !custom.trim()}
-					onClick={submit}
-					data-testid="v2-item-custom-submit"
-				>
-					{t("home.items.reply")}
-				</V2Button>
-			</div>
-		</div>
-	);
-}
-
-function ItemCard(p: {
-	item: ItemRecord;
-	waits: readonly WaitRecord[];
-	busy: boolean;
-	onAnswer: AnswerFn;
-	onClose: CardClose;
-}) {
-	const { item, waits, busy, onAnswer, onClose } = p;
-	const t = useT();
-	const needsYou = item.status === "needs_you";
-	const openAsk = needsYou ? (item.asks.find((ask) => !ask.answer) ?? item.asks.at(-1)) : undefined;
-	const dotClass = needsYou ? "is-warn" : isTerminalItem(item) ? "is-done" : "is-active";
-	const badge = needsYou ? t("home.items.needsYouBadge") : t(`home.items.status.${item.status}`);
-	return (
-		<article
-			className={`v2-item-card${needsYou ? " is-needs-you" : ""}`}
-			data-testid={needsYou ? "v2-item-needs-you" : "v2-item-row"}
-			data-item-id={item.id}
-		>
-			<ItemCardHead
-				item={item}
-				dotClass={dotClass}
-				badge={badge}
-				badgeWarn={needsYou}
-				busy={busy}
-				onClose={onClose}
-			/>
-			{needsYou && item.description && (
-				<ClampableText text={item.description} className="v2-item-desc" testId="v2-item-desc" />
-			)}
-			{item.doneMeans && (
-				<ClampableText
-					text={item.doneMeans}
-					prefix={t("home.items.doneMeans")}
-					className="v2-item-done-means"
-					testId={needsYou ? "v2-item-done-means" : undefined}
-				/>
-			)}
-			{!needsYou && item.waitingOn && (
-				<ClampableText
-					text={item.waitingOn}
-					prefix={t("home.items.waitingOn")}
-					className="v2-item-wait-line"
-				/>
-			)}
-			{openAsk && <NeedsYouAskForm itemId={item.id} openAsk={openAsk} busy={busy} onAnswer={onAnswer} />}
-			{!needsYou && waits.length > 0 && (
-				<ul className="v2-item-waits" data-testid="v2-item-waits">
-					{waits.map((wait) => {
-						const deadline = formatItemDeadline(wait.deadlineAt);
-						return (
-							<li key={wait.id} className="v2-item-wait-chip">
-								{wait.eventTopic && <span className="v2-item-mono">{wait.eventTopic}</span>}
-								{deadline && (
-									<span className="v2-item-mono">{t("home.items.deadline", { time: deadline })}</span>
-								)}
-							</li>
-						);
-					})}
-				</ul>
-			)}
-		</article>
-	);
-}
 
 function CollapsedItemsBar(p: { grouped: GroupedItems; hasNewNeedsYou: boolean; onExpand: () => void }) {
 	const { grouped, hasNewNeedsYou, onExpand } = p;
@@ -238,12 +49,8 @@ function ItemsPanelHeader(p: {
 }) {
 	const { tab, grouped, onSelectTab, onCollapse } = p;
 	const t = useT();
-	const tabs: Array<{ id: ItemsTab; label: string; warn?: boolean }> = [
-		{
-			id: "needs_you",
-			label: t("home.items.tabNeedsYou", { count: grouped.needsYou.length }),
-			warn: grouped.needsYou.length > 0,
-		},
+	const tabs: Array<{ id: ItemsTab; label: string }> = [
+		{ id: "needs_you", label: t("home.items.tabNeedsYou", { count: grouped.needsYou.length }) },
 		{ id: "active", label: t("home.items.tabActive", { count: grouped.active.length }) },
 		{ id: "done", label: t("home.items.tabDone", { count: grouped.done.length }) },
 	];
@@ -254,7 +61,7 @@ function ItemsPanelHeader(p: {
 				<UnderlineTabs<ItemsTab>
 					ariaLabel={t("home.items.title")}
 					value={tab}
-					tabs={tabs.map((entry) => ({ id: entry.id, label: entry.label }))}
+					tabs={tabs}
 					onChange={onSelectTab}
 				/>
 				<V2Button variant="ghost" size="xs" data-testid="v2-items-collapse" onClick={onCollapse}>
@@ -314,7 +121,7 @@ function ItemsPanelList(p: ItemsPanelListProps) {
  */
 export function ItemsPanel() {
 	const t = useT();
-	const items = useItemsStore((s) => s.items);
+	const { items, grouped } = useGroupedItems();
 	const waits = useItemsStore((s) => s.waits);
 	const loaded = useItemsStore((s) => s.loaded);
 	const answeringId = useItemsStore((s) => s.answeringId);
@@ -329,7 +136,6 @@ export function ItemsPanel() {
 		void useItemsStore.getState().load();
 		return useItemsStore.getState().subscribe();
 	}, []);
-	const grouped = useMemo(() => groupItems(items), [items]);
 	const waitMap = useMemo(() => armedWaitsByItem(waits), [waits]);
 	useEffect(() => {
 		if (!panelCollapsed) seenNeedsYouRef.current = new Set(grouped.needsYou.map((item) => item.id));

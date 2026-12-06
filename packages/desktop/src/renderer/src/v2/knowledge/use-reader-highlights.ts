@@ -33,7 +33,7 @@ export function clampFloatingLeft(
 	return Math.min(Math.max(minLeft, rawLeft), maxLeft);
 }
 
-function readStored(): Record<string, ReaderHighlight[]> {
+export function readStoredHighlights(): Record<string, ReaderHighlight[]> {
 	try {
 		const raw = localStorage.getItem(STORAGE_KEY);
 		if (!raw) return {};
@@ -44,7 +44,7 @@ function readStored(): Record<string, ReaderHighlight[]> {
 	}
 }
 
-function writeStored(map: Record<string, ReaderHighlight[]>): void {
+export function writeStoredHighlights(map: Record<string, ReaderHighlight[]>): void {
 	try {
 		localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
 	} catch {
@@ -87,7 +87,10 @@ function buildRanges(root: HTMLElement, snippets: readonly string[]): Range[] {
 	return ranges;
 }
 
-function applyCssHighlights(root: HTMLElement | null, items: readonly ReaderHighlight[]): void {
+export function applyReaderHighlightRanges(
+	root: HTMLElement | null,
+	items: readonly ReaderHighlight[],
+): void {
 	if (typeof CSS === "undefined" || !("highlights" in CSS) || typeof Highlight === "undefined") return;
 	const registry = CSS.highlights;
 	registry.delete(HIGHLIGHT_NAME);
@@ -97,6 +100,10 @@ function applyCssHighlights(root: HTMLElement | null, items: readonly ReaderHigh
 		items.map((item) => item.text),
 	);
 	if (ranges.length > 0) registry.set(HIGHLIGHT_NAME, new Highlight(...ranges));
+}
+
+export function clearReaderHighlightRegistry(): void {
+	if (typeof CSS !== "undefined" && "highlights" in CSS) CSS.highlights.delete(HIGHLIGHT_NAME);
 }
 
 const TARGET_HIGHLIGHT_NAME = "drone-reader-target";
@@ -162,7 +169,7 @@ function resolvePageLabel(node: Node | null, fallback: string): string {
 	return el?.closest("[data-page-range]")?.getAttribute("data-page-range") || fallback;
 }
 
-function readSelectionIn(root: HTMLElement | null, fallbackPage: string): ActiveSelection | null {
+export function readSelectionIn(root: HTMLElement | null, fallbackPage: string): ActiveSelection | null {
 	const sel = window.getSelection();
 	if (!root || !sel || sel.isCollapsed || sel.rangeCount === 0) return null;
 	const text = sel.toString().trim();
@@ -191,7 +198,7 @@ export function useReaderHighlights(
 	defaultPage: string,
 	contentKey?: string | number,
 ) {
-	const [allMap, setAllMap] = useState<Record<string, ReaderHighlight[]>>(() => readStored());
+	const [allMap, setAllMap] = useState<Record<string, ReaderHighlight[]>>(() => readStoredHighlights());
 	const [selection, setSelection] = useState<ActiveSelection | null>(null);
 	const highlights = allMap[docId] ?? EMPTY_HIGHLIGHTS;
 
@@ -203,10 +210,8 @@ export function useReaderHighlights(
 
 	useEffect(() => {
 		void contentKey;
-		applyCssHighlights(containerRef.current, highlights);
-		return () => {
-			if (typeof CSS !== "undefined" && "highlights" in CSS) CSS.highlights.delete(HIGHLIGHT_NAME);
-		};
+		applyReaderHighlightRanges(containerRef.current, highlights);
+		return () => clearReaderHighlightRegistry();
 	}, [containerRef, highlights, contentKey]);
 
 	useEffect(() => {
@@ -242,7 +247,7 @@ export function useReaderHighlights(
 					createdAt: Date.now(),
 				};
 				const next = { ...prev, [docId]: [item, ...existing] };
-				writeStored(next);
+				writeStoredHighlights(next);
 				return next;
 			});
 		},
@@ -253,7 +258,7 @@ export function useReaderHighlights(
 		(id: string) => {
 			setAllMap((prev) => {
 				const next = { ...prev, [docId]: (prev[docId] ?? []).filter((item) => item.id !== id) };
-				writeStored(next);
+				writeStoredHighlights(next);
 				return next;
 			});
 		},

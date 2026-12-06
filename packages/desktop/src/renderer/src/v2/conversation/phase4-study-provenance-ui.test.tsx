@@ -4,6 +4,7 @@ import type { UIMessage, UIToolCall } from "@drone/shared";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { contextBreakdownFixture } from "../../../../../test/fixtures/context-breakdown";
 import { useI18nStore } from "../../i18n";
 import { COMPOSER_FOCUS_EVENT, useDraftStore } from "../../stores/drafts";
 import { useSessionsStore } from "../../stores/sessions";
@@ -18,7 +19,6 @@ import {
 import { ClaimEvidenceInspector } from "./ClaimEvidenceInspector";
 import { ContextView } from "./ContextView";
 import { estimateCjkWeightedTokens, summarizeContextBuckets, summarizeSessionBudget } from "./context-model";
-import { contextBreakdownFixture } from "./fixtures/context-breakdown";
 import {
 	extractProvenanceFromMessages,
 	parseProvenanceJsonl,

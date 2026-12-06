@@ -7,7 +7,7 @@ import { askTrashConfirm } from "../product-confirms";
 import { SyncPanel, type SyncPanelProps } from "./SyncPanel";
 
 /** 右侧栏开合按钮（保留兼容导出） */
-export function PaneToggle({ open, onClick }: { open: boolean; onClick: () => void }) {
+function PaneToggle({ open, onClick }: { open: boolean; onClick: () => void }) {
 	const t = useT();
 	const label = open ? t("message.v2.panel.close") : t("message.v2.panel.show");
 	return (

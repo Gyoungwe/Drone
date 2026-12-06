@@ -1,10 +1,9 @@
-import MarkdownRender from "markstream-react";
-import { Fragment, type MouseEvent, useCallback, useEffect, useMemo, useRef } from "react";
-import { getPi } from "../../api";
+import { Fragment, useCallback, useEffect, useMemo, useRef } from "react";
 import { useT } from "../../i18n";
 import { stripYamlFrontmatter } from "../../lib/format";
 import { TranslationPopover } from "../literature/TranslationPopover";
 import { useInlineTranslation } from "../literature/use-inline-translation";
+import { isDangerousHref, SafeMarkdownBody } from "../reader/SafeMarkdownBody";
 import { PageRule } from "./KnParts";
 import { HighlightStrip, SelectionFloatBar } from "./ReaderHighlightBar";
 import type { AnnDataSummary, KbDocument, ReaderSection, WikiNode } from "./types";
@@ -32,7 +31,7 @@ function findWikiTarget(nodes: readonly WikiNode[], target: string): WikiNode | 
 	);
 }
 
-const DANGEROUS_SCHEME = /^\s*(?:javascript|data|vbscript|file):/i;
+const WIKI_ALLOWED_SCHEMES = [WIKI_SCHEME] as const;
 
 function escapeMdLabel(text: string): string {
 	return text.replaceAll(/[\\[\]]/g, "\\$&");
@@ -53,7 +52,7 @@ export function preprocessWikiLinks(text: string, highlight: boolean): string {
 				(_m, rawTarget: string, rawLabel?: string) => {
 					const target = rawTarget.trim();
 					const label = (rawLabel ?? target).trim();
-					if (!highlight || !target || DANGEROUS_SCHEME.test(target)) return label;
+					if (!highlight || !target || isDangerousHref(target)) return label;
 					return `[${escapeMdLabel(label)}](${WIKI_SCHEME}${encodeWikiTarget(target)})`;
 				},
 			);
@@ -109,50 +108,35 @@ function MarkdownPassage({
 		() => preprocessWikiLinks(stripYamlFrontmatter(section.text), view.nav.highlight),
 		[section.text, view.nav.highlight],
 	);
-	const handleLink = useCallback(
+	const handleWikiLink = useCallback(
 		(href: string) => {
-			if (href.startsWith(WIKI_SCHEME)) {
-				let target = "";
-				try {
-					target = decodeURIComponent(href.slice(WIKI_SCHEME.length));
-				} catch {
-					return;
-				}
-				const node = findWikiTarget(view.data.nodes, target);
-				if (node) {
-					view.actions.focusWiki(node.id, true);
-					return;
-				}
-				const base = normalizeBase(target);
-				const matchedDoc = view.data.docs.find(
-					(d) => d.id.toLowerCase() === target.toLowerCase() || normalizeBase(d.id) === base,
-				);
-				if (matchedDoc) view.actions.openReader(matchedDoc.id);
+			let target = "";
+			try {
+				target = decodeURIComponent(href.slice(WIKI_SCHEME.length));
+			} catch {
 				return;
 			}
-			if (/^https?:\/\//i.test(href)) {
-				void getPi().openExternal(href);
+			const node = findWikiTarget(view.data.nodes, target);
+			if (node) {
+				view.actions.focusWiki(node.id, true);
 				return;
 			}
-			if (DANGEROUS_SCHEME.test(href) || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(href)) return;
+			const base = normalizeBase(target);
+			const matchedDoc = view.data.docs.find(
+				(d) => d.id.toLowerCase() === target.toLowerCase() || normalizeBase(d.id) === base,
+			);
+			if (matchedDoc) view.actions.openReader(matchedDoc.id);
+		},
+		[view.actions, view.data.docs, view.data.nodes],
+	);
+	const handleRelativeLink = useCallback(
+		(href: string) => {
 			const cleanPdf = href.split("#")[0]?.split("?")[0] ?? "";
 			if (cleanPdf.toLowerCase().endsWith(".pdf") && onOpenPdf) {
 				onOpenPdf(cleanPdf);
 			}
 		},
-		[onOpenPdf, view.actions, view.data.docs, view.data.nodes],
-	);
-	const handleClick = useCallback(
-		(event: MouseEvent<HTMLDivElement>) => {
-			const target = event.target instanceof Element ? event.target.closest("a[href]") : null;
-			if (!(target instanceof HTMLAnchorElement)) return;
-			const href = target.getAttribute("href");
-			if (!href) return;
-			event.preventDefault();
-			event.stopPropagation();
-			handleLink(href);
-		},
-		[handleLink],
+		[onOpenPdf],
 	);
 	return (
 		<div className="v2-kn-passage" data-cited={section.cited || undefined} data-page-range={section.page}>
@@ -166,15 +150,12 @@ function MarkdownPassage({
 					{t("memoryPage.v2.reader.cite")}
 				</button>
 			</div>
-			<div className="v2-kn-md-body markdown-body select-text">
-				<MarkdownRender
-					content={processed}
-					onClick={handleClick}
-					final
-					fade={false}
-					deferNodesUntilVisible={false}
-				/>
-			</div>
+			<SafeMarkdownBody
+				content={processed}
+				allowedSchemes={WIKI_ALLOWED_SCHEMES}
+				onCustomLink={handleWikiLink}
+				onRelativeLink={handleRelativeLink}
+			/>
 		</div>
 	);
 }
