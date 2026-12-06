@@ -1,4 +1,5 @@
 import { createElement, lazy, Suspense } from "react";
+import { useT } from "../../../i18n";
 import { type PreviewRendererProps, registerPreviewRenderer } from "../preview-registry";
 import { DocOutlineViewer } from "./DocOutlineViewer";
 import { MediaViewer } from "./MediaViewer";
@@ -12,7 +13,14 @@ import { VolumeViewer } from "./VolumeViewer";
 const LazyPdfViewerInner = lazy(() => import("./PdfViewer").then((m) => ({ default: m.PdfViewer })));
 
 function LazyPdfViewer(props: PreviewRendererProps) {
-	return createElement(Suspense, { fallback: null }, createElement(LazyPdfViewerInner, props));
+	const t = useT();
+	return createElement(
+		Suspense,
+		{
+			fallback: createElement("div", { className: "resource-empty", role: "status" }, t("resource.loading")),
+		},
+		createElement(LazyPdfViewerInner, props),
+	);
 }
 
 /** 第一批预览器（P3）。表格（csv / tsv）沿用 ResourceTextPreview 内的 TableReader。 */
