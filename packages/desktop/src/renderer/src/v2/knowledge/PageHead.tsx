@@ -2,9 +2,10 @@ import { useT } from "../../i18n";
 import type { CognitiveLayer } from "./types";
 import type { KnView } from "./use-kn-view";
 
-/** 页头：标题 + 说明，右侧「蚂蚁联动抽取」。 */
+/** 页头：标题 + 说明，右侧【绑定/知识库设置】【体检与整理审核】【蚂蚁联动抽取】。 */
 export function PageHead({ view }: { view: KnView }) {
 	const t = useT();
+	const unbound = view.vault.kind === "unconfigured";
 	return (
 		<header className="v2-kn-head">
 			<div>
@@ -12,6 +13,27 @@ export function PageHead({ view }: { view: KnView }) {
 				<p className="v2-kn-sub">{t("memoryPage.v2.subtitle")}</p>
 			</div>
 			<div className="v2-kn-row">
+				<button
+					type="button"
+					className={`v2-cap-btn is-round${unbound ? " is-primary" : ""}`}
+					onClick={() => view.setVaultModal("bind")}
+					data-testid="v2-kn-head-bind-btn"
+				>
+					{t(unbound ? "memoryPage.v2.vaultUi.bindBtn" : "memoryPage.v2.vaultUi.settingsBtn")}
+				</button>
+				<button
+					type="button"
+					className="v2-cap-btn is-round"
+					onClick={() => view.setVaultModal("tidy")}
+					data-testid="v2-kn-head-tidy-btn"
+				>
+					<span>{t("memoryPage.v2.vaultUi.tidyBtn")}</span>
+					{view.pendingBadgeCount > 0 && (
+						<span className="v2-kn-badge" data-testid="v2-kn-pending-badge">
+							{view.pendingBadgeCount}
+						</span>
+					)}
+				</button>
 				<button
 					type="button"
 					className="v2-cap-btn is-round"
@@ -40,9 +62,25 @@ function VaultLabel({ view }: { view: KnView }) {
 				? t("memoryPage.v2.vault.error", { message: vault.message })
 				: t(`memoryPage.v2.vault.${vault.kind}`);
 	return (
-		<span className="v2-kn-vault" role="status" data-state={vault.kind}>
-			{text}
-		</span>
+		<button
+			type="button"
+			className="v2-kn-vault v2-kn-vault-btn"
+			data-state={vault.kind}
+			onClick={() => view.setVaultModal("bind")}
+			title={t("memoryPage.v2.vaultUi.switchVaultHint")}
+			data-testid="v2-kn-vault-pill"
+		>
+			<span role="status" data-state={vault.kind}>
+				{text}
+			</span>
+			<span className="v2-kn-vault-cta">
+				{t(
+					vault.kind === "unconfigured"
+						? "memoryPage.v2.vaultUi.pillBind"
+						: "memoryPage.v2.vaultUi.pillSwitch",
+				)}
+			</span>
+		</button>
 	);
 }
 

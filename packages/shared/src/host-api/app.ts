@@ -59,6 +59,8 @@ export interface KnowledgeVaultConfig {
 	enabled: boolean;
 	contactEmail?: string | null;
 	suggestedEmail?: string | null;
+	profile?: "hybrid" | "project" | "literature";
+	reviewMode?: "automatic" | "strict";
 }
 
 const AppInfoSchema = Type.Object(
@@ -102,6 +104,10 @@ const KnowledgeVaultConfigSchema = Type.Object(
 		enabled: Type.Boolean(),
 		contactEmail: Type.Optional(NullableString),
 		suggestedEmail: Type.Optional(NullableString),
+		profile: Type.Optional(
+			Type.Union([Type.Literal("hybrid"), Type.Literal("project"), Type.Literal("literature")]),
+		),
+		reviewMode: Type.Optional(Type.Union([Type.Literal("automatic"), Type.Literal("strict")])),
 	},
 	{ additionalProperties: false },
 );

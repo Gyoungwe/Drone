@@ -1,4 +1,5 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { useKnowledgeStore } from "../../stores/knowledge";
 import {
@@ -55,6 +56,13 @@ export interface KnView {
 	memory: MemoryLayerData;
 	/** 知识库 / Wiki 的数据来源状态（pi-knowledge 读话题） */
 	vault: VaultStatus;
+	/** 绑定/整理弹窗状态 */
+	vaultModal: "bind" | "tidy" | null;
+	setVaultModal: (modal: "bind" | "tidy" | null) => void;
+	/** 待审核 Wiki 候选 + 待应用整理方案数量徽标 */
+	pendingBadgeCount: number;
+	/** 主动刷新 Vault 索引与列表 */
+	refreshVault: () => void;
 }
 
 function bindActions(ctx: KnCtx): KnActions {
@@ -76,6 +84,41 @@ function bindActions(ctx: KnCtx): KnActions {
 		togglePhysics: () => togglePhysics(ctx),
 		zoomBy: (factor) => zoomBy(ctx, factor),
 	};
+}
+
+function usePendingBadgeCount(ready: boolean, cwd: string | null, paused: boolean): number {
+	const [count, setCount] = useState(0);
+	useEffect(() => {
+		if (!ready) {
+			setCount(0);
+			return;
+		}
+		if (paused) return;
+		let live = true;
+		const scope = cwd ? { cwd } : {};
+		void getPi()
+			.knowledgeRead({ query: "overview", ...scope })
+			.then(async (res) => {
+				const rev = (res as { binding?: { revision?: number } | null })?.binding?.revision;
+				if (!live || typeof rev !== "number") return;
+				const [reviews, plans] = await Promise.allSettled([
+					getPi().knowledgeRead({ query: "reviews", input: { revision: rev, limit: 20 }, ...scope }),
+					getPi().knowledgeRead({ query: "tidyPlans", input: { revision: rev }, ...scope }),
+				]);
+				if (!live) return;
+				const rCount =
+					reviews.status === "fulfilled" && Array.isArray((reviews.value as { items?: unknown[] })?.items)
+						? (reviews.value as { items: unknown[] }).items.length
+						: 0;
+				const pCount = plans.status === "fulfilled" && Array.isArray(plans.value) ? plans.value.length : 0;
+				setCount(rCount + pCount);
+			})
+			.catch(() => undefined);
+		return () => {
+			live = false;
+		};
+	}, [ready, cwd, paused]);
+	return count;
 }
 
 export function useKnView(initialLayer: CognitiveLayer): KnView {
@@ -110,9 +153,11 @@ export function useKnView(initialLayer: CognitiveLayer): KnView {
 			if (!data.docs.find((doc) => doc.id === docId)?.readerSections) source.readNote(docId);
 		},
 	};
+	const [vaultModal, setVaultModal] = useState<"bind" | "tidy" | null>(null);
 	const pending = useKnowledgeStore((s) => s.note);
 	const ready = source.status.kind === "ready";
 	const { readNote } = source;
+	const pendingBadgeCount = usePendingBadgeCount(ready, memory.cwd, vaultModal !== null);
 	// 对话里点的 knowledge:// 链接：Vault 读好后在阅读器里打开那篇笔记
 	useEffect(() => {
 		if (!ready || !pending) return;
@@ -123,5 +168,20 @@ export function useKnView(initialLayer: CognitiveLayer): KnView {
 		patch({ selectedDocId: note, readingDocId: note, layer: "knowledge", linkMode: false });
 		readNote(note);
 	}, [ready, pending, setData, patch, readNote]);
-	return { data, nav, patch, derived, physics, cam, panning, actions, memory, vault: source.status };
+	return {
+		data,
+		nav,
+		patch,
+		derived,
+		physics,
+		cam,
+		panning,
+		actions,
+		memory,
+		vault: source.status,
+		vaultModal,
+		setVaultModal,
+		pendingBadgeCount,
+		refreshVault: source.refresh,
+	};
 }

@@ -1,6 +1,7 @@
 import type {
 	ConfiguredPackageInfo,
 	InstitutionalStatus,
+	KnowledgeVaultConfig,
 	LoadedSkill,
 	McpConfigSnapshot,
 	McpStatus,
@@ -15,7 +16,6 @@ import {
 	npmPackageName,
 	researchSkillProfile,
 } from "@drone/shared";
-import { BOT_CONNECTOR_SPECS, type BotConnectorSpec } from "../../components/bots/BotConnectorPicker";
 import type { MessageKey, useT } from "../../i18n";
 import type { BotRow } from "../../stores/bots";
 import { type AssignContext, type Assignment, isLit } from "./assignment";
@@ -27,6 +27,7 @@ import {
 	repoBriefInput,
 	skillBriefInput,
 } from "./brief-inputs";
+import { connectorItems } from "./connector-items";
 
 type T = ReturnType<typeof useT>;
 
@@ -88,17 +89,13 @@ export interface CapSources {
 	institutional: InstitutionalStatus | null;
 	configured: readonly ConfiguredPackageInfo[] | null;
 	pluginSources: readonly PackageSourceRecord[];
+	knowledgeVault?: KnowledgeVaultConfig | null;
 }
 
 const OWNER_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
 const GITHUB_ROOT_RE = /^https:\/\/github\.com\/[^/]+\/[^/]+$/iu;
 const GITHUB_REPO_RE = /^https:\/\/github\.com\/[^/]+\/[^/]+(?:\/tree\/.+)?$/iu;
 const REMOVABLE_SOURCES = new Set(["user", "project", "local", "auto", "settings", "cli"]);
-const CONNECTOR_CONFIG: Partial<Record<BotConnectorSpec["id"], ConfigTarget>> = {
-	zotero: "zotero",
-	institutional: "institutional",
-	webdav: "knowledge",
-};
 
 export function formatRepoDisplay(url: string): string {
 	if (!URL.canParse(url)) return url;
@@ -255,27 +252,6 @@ function skillItems(src: CapSources, t: T): CapItem[] {
 			briefInput: repoBriefInput(repo),
 		})),
 	];
-}
-
-function connectorItems(src: CapSources, t: T): CapItem[] {
-	return BOT_CONNECTOR_SPECS.map((spec) => ({
-		id: `connector:${spec.id}`,
-		category: "connector" as const,
-		name: t(`bots.connectors.${spec.id}`),
-		type: t("skillsConnections.v2.type.connector"),
-		description: `${t(`bots.connectors.${spec.id}Hint`)} · ${t(`bots.connectors.${spec.id}Scope`)}`,
-		assign: spec.followsKnowledge ? null : { kind: "tools" as const, tools: spec.tools },
-		...(spec.followsKnowledge ? { noStrip: "webdav" as const } : {}),
-		warn:
-			spec.id === "zotero" && src.zotero && !src.zotero.localApiReachable
-				? "skillsConnections.v2.zoteroOffline"
-				: spec.id === "institutional" && src.institutional && !src.institutional.config.configured
-					? "skillsConnections.v2.needsSetup"
-					: undefined,
-		address: spec.tools.join(" · "),
-		scopeLabel: t("skillsConnections.v2.preview.scopeBuiltin"),
-		config: CONNECTOR_CONFIG[spec.id],
-	}));
 }
 
 function mcpItems(src: CapSources, t: T): CapItem[] {

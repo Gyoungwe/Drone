@@ -1,0 +1,464 @@
+/* V2 知识库绑定引导、导航骨架预览与整理 Diff 审核台样式（全语义 Token，不写死明暗色 HEX）。 */
+
+.v2-kn-vault-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	padding: 2px var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: 999px;
+	background: var(--color-canvas);
+	color: var(--color-ink-2);
+	font: inherit;
+	font-size: 12px;
+	cursor: pointer;
+	transition:
+		border-color 0.15s var(--ease-editorial),
+		background-color 0.15s var(--ease-editorial);
+}
+
+.v2-kn-vault-btn:hover {
+	border-color: var(--color-ink-dim);
+	background: var(--color-hover);
+}
+
+.v2-kn-vault-btn[data-state="unconfigured"] {
+	border-color: color-mix(in oklab, var(--color-accent) 45%, var(--color-border));
+	background: color-mix(in oklab, var(--color-accent) 8%, var(--color-canvas));
+}
+
+.v2-kn-vault-cta {
+	color: var(--color-ink-dim);
+	font-size: 11px;
+}
+
+.v2-kn-badge {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 16px;
+	height: 16px;
+	padding: 0 5px;
+	margin-left: 4px;
+	border-radius: 999px;
+	background: color-mix(in oklab, var(--color-ok) 18%, transparent);
+	color: var(--color-ok);
+	font-size: 11px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+
+/* ── 未绑定空状态引导卡 ───────────────────────────── */
+
+.v2-kn-onboard {
+	margin-top: var(--space-5);
+	padding: var(--space-6);
+	border: 1px solid var(--color-border);
+	border-radius: 12px;
+	background: var(--color-canvas);
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-3);
+}
+
+.v2-kn-onboard-eyebrow {
+	font-size: 11px;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--color-ink-dim);
+}
+
+.v2-kn-onboard-title {
+	font-size: 17px;
+	font-weight: 600;
+	color: var(--color-ink);
+}
+
+.v2-kn-onboard-desc {
+	font-size: 13px;
+	line-height: 1.6;
+	color: var(--color-ink-2);
+	max-width: 62ch;
+}
+
+.v2-kn-onboard-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+
+.v2-kn-onboard-chip {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px var(--space-2);
+	border: 1px solid var(--color-border);
+	border-radius: 6px;
+	font-size: 11.5px;
+	color: var(--color-ink-2);
+	background: var(--color-surface);
+}
+
+.v2-kn-onboard-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	margin-top: var(--space-2);
+}
+
+/* ── 绑定弹窗与导航骨架预览 ───────────────────────────── */
+
+.v2-kn-bind-body,
+.v2-kn-tidy-shell,
+.v2-kn-tidy-tab {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-4);
+}
+
+.v2-kn-skel-box {
+	border: 1px solid var(--color-border);
+	border-radius: 10px;
+	background: var(--color-canvas);
+	overflow: hidden;
+}
+
+.v2-kn-skel-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	padding: var(--space-3) var(--space-4);
+	border-bottom: 1px solid var(--color-border);
+}
+
+.v2-kn-check-label {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	font-size: 12.5px;
+	font-weight: 500;
+	color: var(--color-ink);
+	cursor: pointer;
+}
+
+.v2-kn-skel-note {
+	font-size: 12px;
+	color: var(--color-ink-dim);
+}
+
+.v2-kn-skel-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+.v2-kn-skel-item + .v2-kn-skel-item {
+	border-top: 1px solid var(--color-border);
+}
+
+.v2-kn-skel-row {
+	width: 100%;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	padding: var(--space-2) var(--space-4);
+	border: 0;
+	background: transparent;
+	color: var(--color-ink);
+	font: inherit;
+	font-size: 12.5px;
+	text-align: left;
+	cursor: pointer;
+}
+
+.v2-kn-skel-row:hover {
+	background: var(--color-hover);
+}
+
+.v2-kn-skel-pre {
+	margin: 0;
+	padding: var(--space-3) var(--space-4);
+	border-top: 1px solid var(--color-border);
+	background: var(--color-surface);
+	color: var(--color-ink-2);
+	font-family: var(--v2-font-mono, var(--font-mono));
+	font-size: 11.5px;
+	line-height: 1.55;
+	max-height: 200px;
+	overflow: auto;
+	white-space: pre-wrap;
+}
+
+.v2-kn-modal-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	padding-top: var(--space-3);
+	border-top: 1px solid var(--color-border);
+}
+
+/* ── 体检与整理 Diff 预览工作台 ───────────────────────────── */
+
+.v2-kn-tidy-controls {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: var(--space-3);
+}
+
+.v2-kn-tidy-cats {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	border: 0;
+	margin: 0;
+	padding: 0;
+}
+
+.v2-kn-check-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 3px var(--space-2);
+	border: 1px solid var(--color-border);
+	border-radius: 999px;
+	font-size: 12px;
+	color: var(--color-ink-2);
+	cursor: pointer;
+}
+
+.v2-kn-health-strip {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	padding: var(--space-2) var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: 8px;
+	background: var(--color-canvas);
+}
+
+.v2-kn-health-card {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 2px var(--space-2);
+	border-radius: 6px;
+	background: var(--color-surface);
+	border: 1px solid var(--color-border);
+	font-size: 12px;
+	color: var(--color-ink-2);
+}
+
+.v2-kn-tidy-split {
+	display: grid;
+	grid-template-columns: minmax(210px, 270px) minmax(0, 1fr);
+	gap: var(--space-3);
+	min-height: 300px;
+	max-height: 440px;
+}
+
+.v2-kn-tidy-list {
+	border: 1px solid var(--color-border);
+	border-radius: 10px;
+	background: var(--color-canvas);
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+}
+
+.v2-kn-tidy-list-head {
+	padding: var(--space-2) var(--space-3);
+	font-size: 11.5px;
+	font-weight: 600;
+	color: var(--color-ink-dim);
+	border-bottom: 1px solid var(--color-border);
+}
+
+.v2-kn-tidy-file {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-2);
+	padding: var(--space-2) var(--space-3);
+	border-bottom: 1px solid var(--color-border);
+}
+
+.v2-kn-tidy-file.is-selected {
+	background: var(--highlight);
+}
+
+.v2-kn-tidy-file-btn {
+	flex: 1;
+	min-width: 0;
+	border: 0;
+	background: transparent;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	text-align: left;
+	color: var(--color-ink);
+	font: inherit;
+	font-size: 12px;
+	cursor: pointer;
+	word-break: break-all;
+}
+
+.v2-kn-tidy-tags {
+	font-size: 11px;
+	color: var(--color-ink-dim);
+}
+
+.v2-kn-moves-box {
+	border-top: 1px solid var(--color-border);
+}
+
+.v2-kn-move-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	padding: var(--space-2) var(--space-3);
+	font-size: 11.5px;
+	color: var(--color-ink-2);
+	border-bottom: 1px solid var(--color-border);
+}
+
+.v2-kn-diff-pane {
+	border: 1px solid var(--color-border);
+	border-radius: 10px;
+	background: var(--color-surface);
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.v2-kn-diff-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	padding: var(--space-2) var(--space-3);
+	border-bottom: 1px solid var(--color-border);
+	background: var(--color-canvas);
+}
+
+.v2-kn-diff-title {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	font-size: 12px;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.v2-kn-diff-stat {
+	font-family: var(--v2-font-mono, var(--font-mono));
+	font-size: 11px;
+	font-weight: 600;
+}
+
+.v2-kn-diff-stat.is-add {
+	color: var(--color-ok);
+}
+
+.v2-kn-diff-stat.is-del {
+	color: var(--color-danger, var(--color-warn));
+}
+
+.v2-kn-diff-scroll {
+	flex: 1;
+	overflow: auto;
+	font-family: var(--v2-font-mono, var(--font-mono));
+	font-size: 11.5px;
+	line-height: 1.55;
+}
+
+.v2-kn-diff-line {
+	display: grid;
+	grid-template-columns: 36px 36px minmax(0, 1fr);
+	padding: 0 var(--space-2);
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+.v2-kn-diff-ln {
+	color: var(--color-ink-faint);
+	text-align: right;
+	padding-right: 8px;
+	user-select: none;
+}
+
+.v2-kn-diff-line.is-add {
+	background: color-mix(in oklab, var(--color-ok) 13%, transparent);
+	color: var(--color-ink);
+}
+
+.v2-kn-diff-line.is-del {
+	background: color-mix(in oklab, var(--color-danger, var(--color-warn)) 14%, transparent);
+	color: var(--color-ink);
+}
+
+.v2-kn-diff-line.is-hunk {
+	background: color-mix(in oklab, var(--color-accent) 10%, transparent);
+	color: var(--color-ink-dim);
+}
+
+.v2-kn-diff-line.is-meta {
+	color: var(--color-ink-faint);
+}
+
+.v2-kn-diff-detail,
+.v2-kn-review-body {
+	padding: var(--space-3) var(--space-4);
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-3);
+	overflow: auto;
+	flex: 1;
+}
+
+.v2-kn-diff-detail-note,
+.v2-kn-review-rationale {
+	font-size: 12.5px;
+	line-height: 1.6;
+	color: var(--color-ink-2);
+}
+
+.v2-kn-history-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	border: 1px solid var(--color-border);
+	border-radius: 10px;
+	background: var(--color-canvas);
+}
+
+.v2-kn-history-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	padding: var(--space-3) var(--space-4);
+}
+
+.v2-kn-history-row + .v2-kn-history-row {
+	border-top: 1px solid var(--color-border);
+}
+
+.v2-kn-history-title {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	font-size: 12.5px;
+}
+
+.v2-kn-history-meta {
+	margin-top: 2px;
+	font-size: 11.5px;
+	color: var(--color-ink-dim);
+}

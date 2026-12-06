@@ -1,5 +1,6 @@
 import type {
 	InstitutionalStatus,
+	KnowledgeVaultConfig,
 	McpConfigSnapshot,
 	McpStatus,
 	PackageSourceRecord,
@@ -21,6 +22,7 @@ interface LiveState {
 	zotero: ZoteroStatus | null;
 	institutional: InstitutionalStatus | null;
 	pluginSources: PackageSourceRecord[];
+	knowledgeVault: KnowledgeVaultConfig | null;
 }
 
 const EMPTY: LiveState = {
@@ -30,6 +32,7 @@ const EMPTY: LiveState = {
 	zotero: null,
 	institutional: null,
 	pluginSources: [],
+	knowledgeVault: null,
 };
 
 const settled = <V>(result: PromiseSettledResult<V>, fallback: V): V =>
@@ -46,8 +49,9 @@ async function readLive(cwd: string | null): Promise<{ next: LiveState; error: s
 		pi.getZoteroStatus(),
 		pi.getInstitutionalStatus(),
 		pi.listPluginSources(),
+		typeof pi.getKnowledgeVaultConfig === "function" ? pi.getKnowledgeVaultConfig() : Promise.resolve(null),
 	] as const);
-	const [repos, config, status, zotero, institutional, pluginSources] = results;
+	const [repos, config, status, zotero, institutional, pluginSources, knowledgeVault] = results;
 	const next: LiveState = {
 		repositories: settled(repos, EMPTY.repositories),
 		mcpConfig: settled(config, EMPTY.mcpConfig),
@@ -55,6 +59,7 @@ async function readLive(cwd: string | null): Promise<{ next: LiveState; error: s
 		zotero: settled(zotero, EMPTY.zotero),
 		institutional: settled(institutional, EMPTY.institutional),
 		pluginSources: settled(pluginSources, EMPTY.pluginSources),
+		knowledgeVault: settled(knowledgeVault, EMPTY.knowledgeVault),
 	};
 	const failed = [repos, config].find((r) => r.status === "rejected");
 	const error =

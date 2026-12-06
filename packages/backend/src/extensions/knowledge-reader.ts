@@ -1,10 +1,15 @@
 import { isAbsolute } from "node:path";
-import type { KnowledgeReadQuery } from "@drone/shared";
+import type { KnowledgeAction, KnowledgeReadQuery } from "@drone/shared";
 import { type ExtensionReadHost, openExtensionReadHost } from "../session-engine/extension-read-host";
 import { type BundledExtensionPackage, isReadonlyEntry } from "./bundled";
+import { initKnowledgeSkeleton } from "./knowledge-skeleton";
 
-/** pi-knowledge 1.0 read topic (README "Events"); the read-only entry answers it. */
+/** pi-knowledge 1.x topics (README "Events"). */
 const READ_TOPIC = "pi-knowledge:read";
+const TIDY_TOPIC = "pi-knowledge:tidy";
+const REVIEW_TOPIC = "pi-knowledge:review";
+/** Tidy plans are always scoped to a project cwd by knowledge_tidy_plan; align reads/writes when cwd is omitted. */
+const TIDY_READ_QUERIES = new Set<KnowledgeReadQuery>(["tidyPlans", "tidyFiles", "tidyHistory"]);
 
 export interface KnowledgeReaderOptions {
 	readonly agentDir: () => string;
@@ -13,10 +18,31 @@ export interface KnowledgeReaderOptions {
 	readonly open?: typeof openExtensionReadHost;
 }
 
+function asRecord(value: unknown): Record<string, unknown> {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+	return value as Record<string, unknown>;
+}
+
+function orderKnowledgeEntries(entries: readonly string[]): string[] {
+	const readonlyEntries = entries.filter(isReadonlyEntry);
+	const fullEntries = entries.filter((entry) => !isReadonlyEntry(entry));
+	return [...readonlyEntries, ...fullEntries];
+}
+
+function extractVaultRoot(binding: unknown): string | null {
+	if (!binding || typeof binding !== "object") return null;
+	const rec = binding as Record<string, unknown>;
+	for (const key of ["vault", "vaultRoot", "root", "dir"]) {
+		const val = rec[key];
+		if (typeof val === "string" && val.trim()) return val.trim();
+	}
+	return null;
+}
+
 /**
- * Pages without a chat session read the Vault through `pi-knowledge:read` (V2 知识与记忆). The
- * hidden host loads only pi-knowledge's read-only entry, once, on first use; every answer is the
- * extension's own view model, returned unchanged.
+ * Pages without a chat session read and manage the Vault through pi-knowledge's topics and tools
+ * (V2 知识与记忆). The hidden host loads pi-knowledge's read-only entry first and then the full
+ * entry, once, on first use; `resetHost` disposes it so updated Vault settings take effect immediately.
  */
 export class KnowledgeReader {
 	private host: Promise<ExtensionReadHost> | undefined;
@@ -27,14 +53,40 @@ export class KnowledgeReader {
 		if (cwd !== undefined && !isAbsolute(cwd))
 			throw new Error("Knowledge reads need an absolute project path");
 		const host = await this.start();
+		const effectiveCwd = cwd ?? (TIDY_READ_QUERIES.has(query) ? this.options.agentDir() : undefined);
 		const answer = (await host.request(READ_TOPIC, {
 			v: 1,
 			query,
 			input: input ?? {},
-			...(cwd ? { cwd } : {}),
+			...(effectiveCwd ? { cwd: effectiveCwd } : {}),
 		})) as { v?: unknown; result?: unknown };
 		if (answer?.v !== 1) throw new Error(`${READ_TOPIC}: unexpected answer`);
 		return answer.result;
+	}
+
+	async act(action: KnowledgeAction, input: unknown, cwd?: string): Promise<unknown> {
+		if (cwd !== undefined && !isAbsolute(cwd))
+			throw new Error("Knowledge actions need an absolute project path");
+		if (action === "resetHost") {
+			await this.dispose();
+			return { reset: true };
+		}
+		if (action === "initSkeleton") {
+			return this.runInitSkeleton(asRecord(input), cwd);
+		}
+		const host = await this.start();
+		if (action === "healthCheck") {
+			return host.callTool("knowledge_health_check", asRecord(input), cwd);
+		}
+		if (action === "createTidyPlan") {
+			return host.callTool("knowledge_tidy_plan", asRecord(input), cwd);
+		}
+		if (action === "tidyApply" || action === "tidyMoves" || action === "tidyUndo") {
+			const topicAction = action === "tidyApply" ? "apply" : action === "tidyMoves" ? "moves" : "undo";
+			return this.requestTopic(host, TIDY_TOPIC, topicAction, input, cwd ?? this.options.agentDir());
+		}
+		const reviewAction = action === "reviewApply" ? "apply" : action === "reviewReject" ? "reject" : "undo";
+		return this.requestTopic(host, REVIEW_TOPIC, reviewAction, input, cwd);
 	}
 
 	async dispose(): Promise<void> {
@@ -43,10 +95,43 @@ export class KnowledgeReader {
 		if (host) await (await host).dispose();
 	}
 
+	private async requestTopic(
+		host: ExtensionReadHost,
+		topic: string,
+		action: string,
+		input: unknown,
+		cwd?: string,
+	): Promise<unknown> {
+		const answer = (await host.request(topic, {
+			v: 1,
+			action,
+			input: input ?? {},
+			...(cwd ? { cwd } : {}),
+		})) as { v?: unknown; result?: unknown };
+		if (answer?.v !== 1) throw new Error(`${topic}: unexpected answer`);
+		return answer.result;
+	}
+
+	private async runInitSkeleton(input: Record<string, unknown>, cwd?: string): Promise<unknown> {
+		const dryRun = Boolean(input.dryRun);
+		let vaultRoot = typeof input.vaultRoot === "string" ? input.vaultRoot.trim() : "";
+		if (!vaultRoot) {
+			const binding = await this.query("binding", {}, cwd);
+			vaultRoot = extractVaultRoot(binding) ?? "";
+		}
+		if (!vaultRoot) throw new Error("No knowledge Vault path provided or bound");
+		const result = await initKnowledgeSkeleton({ vaultRoot, cwd, dryRun });
+		if (!dryRun && result.createdCount > 0) {
+			// Refresh the bound index when the active Vault matches the initialized folder.
+			await this.query("overview", {}, cwd).catch(() => undefined);
+		}
+		return result;
+	}
+
 	private start(): Promise<ExtensionReadHost> {
 		if (this.host) return this.host;
 		const pkg = this.options.bundled().find((item) => item.key === "pi-knowledge");
-		const entries = pkg?.entries.filter(isReadonlyEntry) ?? [];
+		const entries = pkg ? orderKnowledgeEntries(pkg.entries) : [];
 		if (!entries.length) return Promise.reject(new Error("pi-knowledge is not installed"));
 		const agentDir = this.options.agentDir();
 		const host = (this.options.open ?? openExtensionReadHost)({

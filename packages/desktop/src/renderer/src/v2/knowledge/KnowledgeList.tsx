@@ -2,6 +2,7 @@ import { useT } from "../../i18n";
 import { FileBadge, ListHint, pickAll, TrashButton, WikiChip } from "./KnParts";
 import type { KbCategory, KbDocument } from "./types";
 import type { KnView } from "./use-kn-view";
+import { VaultOnboardingCard } from "./VaultOnboardingCard";
 
 /** 知识库层：细线下划线的资料类型筛选 + 只读原料仓列表（单击看右栏，双击或「阅读原文」进阅读器）。 */
 
@@ -81,6 +82,14 @@ function DocRow({ view, doc }: { view: KnView; doc: KbDocument }) {
 
 export function KnowledgeList({ view }: { view: KnView }) {
 	const t = useT();
+	if (view.vault.kind === "unconfigured") {
+		return (
+			<VaultOnboardingCard
+				onBind={() => view.setVaultModal("bind")}
+				onOpenTidyGuide={() => view.setVaultModal("tidy")}
+			/>
+		);
+	}
 	const docs = view.derived.docs;
 	return (
 		<>
