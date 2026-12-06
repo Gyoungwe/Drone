@@ -10,64 +10,55 @@ import type { KnView } from "./use-kn-view";
 
 const errMsg = (e: unknown) => stripIpcErrorPrefix(e instanceof Error ? e.message : String(e));
 
+async function runInitSkeleton(view: KnView, t: ReturnType<typeof useT>): Promise<void> {
+	const vaultRoot = await view.actions.resolveVaultRoot();
+	if (!vaultRoot) {
+		view.setVaultModal("bind");
+		return;
+	}
+	const cwd = view.memory.cwd;
+	const res = (await getPi().knowledgeAct({
+		action: "initSkeleton",
+		input: { vaultRoot, dryRun: false },
+		...(cwd ? { cwd } : {}),
+	})) as KnowledgeSkeletonResult;
+	pushToast(
+		"info",
+		"memoryPage.v2.vaultUi.skeletonDoneToast",
+		t("memoryPage.v2.vaultUi.skeletonDoneDetail", {
+			created: res?.createdCount ?? 0,
+			kept: res?.keptCount ?? 0,
+		}),
+	);
+	view.refreshVault();
+}
+
+async function runOpenVaultDir(view: KnView, t: ReturnType<typeof useT>): Promise<void> {
+	const vaultRoot = await view.actions.resolveVaultRoot();
+	if (!vaultRoot) throw new Error(t("memoryPage.v2.reader.openExternalUnbound"));
+	await getPi().fileAction("openDefault", vaultRoot, vaultRoot, null);
+}
+
 /** 已绑定知识库的紧凑能力入口条：体检与整理审核、补齐导航骨架、蚂蚁概念抽取、打开目录、WebDAV 同步与策略。 */
 export function KnowledgeCapabilitiesStrip({ view }: { view: KnView }) {
 	const t = useT();
 	const [busyKey, setBusyKey] = useState<string | null>(null);
 	if (view.vault.kind !== "ready" || view.nav.layer === "memory") return null;
 
-	const handleInitSkeleton = async () => {
-		setBusyKey("skeleton");
+	const runBusy = async (key: string, fn: () => Promise<unknown>, reportError = true) => {
+		setBusyKey(key);
 		try {
-			const vaultRoot = await view.actions.resolveVaultRoot();
-			if (!vaultRoot) {
-				view.setVaultModal("bind");
-				return;
-			}
-			const cwd = view.memory.cwd;
-			const res = (await getPi().knowledgeAct({
-				action: "initSkeleton",
-				input: { vaultRoot, dryRun: false },
-				...(cwd ? { cwd } : {}),
-			})) as KnowledgeSkeletonResult;
-			pushToast(
-				"info",
-				"memoryPage.v2.vaultUi.skeletonDoneToast",
-				t("memoryPage.v2.vaultUi.skeletonDoneDetail", {
-					created: res?.createdCount ?? 0,
-					kept: res?.keptCount ?? 0,
-				}),
-			);
-			view.refreshVault();
+			await fn();
 		} catch (e) {
-			pushToast("error", "memoryPage.v2.vaultUi.openDirFailed", errMsg(e));
+			if (reportError) pushToast("error", "memoryPage.v2.vaultUi.openDirFailed", errMsg(e));
 		} finally {
 			setBusyKey(null);
 		}
 	};
 
-	const handleAntBot = async () => {
-		setBusyKey("ant");
-		try {
-			await startBotSession("knowledge", view.memory.cwd);
-		} finally {
-			setBusyKey(null);
-		}
-	};
-
-	const handleOpenDir = async () => {
-		setBusyKey("dir");
-		try {
-			const vaultRoot = await view.actions.resolveVaultRoot();
-			if (!vaultRoot) throw new Error(t("memoryPage.v2.reader.openExternalUnbound"));
-			await getPi().fileAction("openDefault", vaultRoot, vaultRoot, null);
-		} catch (e) {
-			pushToast("error", "memoryPage.v2.vaultUi.openDirFailed", errMsg(e));
-		} finally {
-			setBusyKey(null);
-		}
-	};
-
+	const handleInitSkeleton = () => runBusy("skeleton", () => runInitSkeleton(view, t));
+	const handleAntBot = () => runBusy("ant", () => startBotSession("knowledge", view.memory.cwd), false);
+	const handleOpenDir = () => runBusy("dir", () => runOpenVaultDir(view, t));
 	const handleOpenSync = () => {
 		const ui = useUiStore.getState();
 		ui.setCapabilityDrawer("knowledge");

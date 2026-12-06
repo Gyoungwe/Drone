@@ -62,7 +62,9 @@ describe("localizeRuntimeMessage — Antigravity & prefixes", () => {
 			localizeRuntimeMessage("Open this URL in a browser on your local machine to continue.", "zh"),
 		).toContain("请在本机浏览器中打开上方链接完成 Google 授权");
 	});
+});
 
+describe("localizeRuntimeMessage — prefixes", () => {
 	it("strips Error: and agent executor prefixes and localizes inner API key errors", () => {
 		expect(
 			localizeRuntimeMessage(

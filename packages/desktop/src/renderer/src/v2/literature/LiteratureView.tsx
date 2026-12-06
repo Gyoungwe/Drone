@@ -118,15 +118,12 @@ function useEntryFocus(prefs: ReturnType<typeof useLiteraturePrefs>, focusTrailI
 	);
 }
 
-function useLiteratureViewState() {
+function useShelfNavigation(sync: ReturnType<typeof useCanvasSync>) {
 	const cwd = useSessionsStore((state) => state.cwd) || null;
 	const [mode, setMode] = useState<"shelf" | "reader">("shelf");
 	const [recent, setRecent] = useState<RecentPaper[]>(() => readRecentPapers());
 	const [paper, setPaper] = useState<OpenLiteraturePaper | null>(initialPaper);
 	const shelfItems = useBookshelfItems(recent, cwd);
-	const sync = useCanvasSync();
-	const { currentPage, handlePageMeta: rawPageMeta } = sync;
-	const prefs = useLiteraturePrefs();
 	const setPaperAndRead = useCallback((next: OpenLiteraturePaper) => {
 		setPaper(next);
 		setMode("reader");
@@ -140,36 +137,56 @@ function useLiteratureViewState() {
 	);
 	const handlePageMeta = useCallback(
 		(page: number, total: number | null) => {
-			rawPageMeta(page, total);
+			sync.handlePageMeta(page, total);
 			if (paper?.ext === "PDF" && total !== null) {
 				setRecent(updateRecentPaperProgress(paper.path, page, total));
 			}
 		},
-		[paper?.ext, paper?.path, rawPageMeta],
+		[paper?.ext, paper?.path, sync.handlePageMeta],
 	);
 	const handleRemoveRecent = useCallback((path: string) => {
 		setRecent(removeRecentPaper(path));
 		setPaper((prev) => (prev?.path === path ? null : prev));
 	}, []);
-	const handleTogglePin = useCallback((path: string) => {
-		setRecent(togglePinRecentPaper(path));
-	}, []);
+	const handleTogglePin = useCallback((path: string) => setRecent(togglePinRecentPaper(path)), []);
 	const handleOpenShelfItem = useCallback(
 		(item: BookshelfItem) =>
 			openPaper({ path: item.path, title: item.title, page: item.lastPage, cwd: item.cwd }),
 		[openPaper],
 	);
-	const { companionSessionId, bindCompanionSession } = useCompanionBinding(paper?.path ?? null);
-	const trail = useReadingTrail({ paper, setSideTab: prefs.setSideTab, setSideOpen: prefs.setSideOpen });
+	return {
+		mode,
+		setMode,
+		recent,
+		shelfItems,
+		paper,
+		openPaper,
+		handlePageMeta,
+		handleRemoveRecent,
+		handleTogglePin,
+		handleOpenShelfItem,
+	};
+}
+
+function useLiteratureViewState() {
+	const sync = useCanvasSync();
+	const shelf = useShelfNavigation(sync);
+	const prefs = useLiteraturePrefs();
+	const { companionSessionId, bindCompanionSession } = useCompanionBinding(shelf.paper?.path ?? null);
+	const trail = useReadingTrail({
+		paper: shelf.paper,
+		setSideTab: prefs.setSideTab,
+		setSideOpen: prefs.setSideOpen,
+	});
 	const trailEntries = useMemo(
 		() => buildReadingTrail(trail.notes, trail.anchors),
 		[trail.notes, trail.anchors],
 	);
-	const jump = useJumpTarget(paper?.path ?? null);
+	const jump = useJumpTarget(shelf.paper?.path ?? null);
 	const dispatch = useLiteratureDispatchActions({
-		paper,
-		currentPage,
-		openPaper,
+		paper: shelf.paper,
+		currentPage: sync.currentPage,
+		openPaper: shelf.openPaper,
 		companionSessionId,
 		bindCompanionSession,
 		setSideTab: prefs.setSideTab,
@@ -182,16 +199,12 @@ function useLiteratureViewState() {
 		prefs.setDragging(false);
 		const file = event.dataTransfer.files?.[0];
 		const droppedPath = file ? extractDroppedFilePath(file) : null;
-		if (droppedPath && file) openPaper({ path: droppedPath, title: file.name });
+		if (droppedPath && file) shelf.openPaper({ path: droppedPath, title: file.name });
 	};
 	return {
-		mode,
-		setMode,
-		recent,
-		shelfItems,
-		paper,
+		...shelf,
 		companionSessionId,
-		page: { current: currentPage, total: sync.numPages },
+		page: { current: sync.currentPage, total: sync.numPages },
 		sections: sync.sections,
 		setSections: sync.setSections,
 		prefs,
@@ -201,11 +214,6 @@ function useLiteratureViewState() {
 		focusEntry,
 		highlights: sync.highlights,
 		removeHighlightRef: sync.removeHighlightRef,
-		openPaper,
-		handleOpenShelfItem,
-		handleRemoveRecent,
-		handleTogglePin,
-		handlePageMeta,
 		handleHighlightsSync: sync.handleHighlightsSync,
 		handleDrop,
 		...dispatch,

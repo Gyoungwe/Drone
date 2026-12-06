@@ -182,6 +182,33 @@ function StrategyCardGroup({
 	);
 }
 
+async function executePostBindStrategy(
+	strategy: Exclude<PostBindStrategy, "tidy">,
+	vaultPath: string,
+	cwd: string | undefined,
+	t: ReturnType<typeof useT>,
+	onMutated: () => void,
+): Promise<void> {
+	if (strategy === "skeleton") {
+		const res = (await getPi().knowledgeAct({
+			action: "initSkeleton",
+			input: { vaultRoot: vaultPath, dryRun: false },
+			...(cwd ? { cwd } : {}),
+		})) as KnowledgeSkeletonResult;
+		pushToast(
+			"info",
+			"memoryPage.v2.vaultUi.skeletonDoneToast",
+			t("memoryPage.v2.vaultUi.skeletonDoneDetail", {
+				created: res?.createdCount ?? 0,
+				kept: res?.keptCount ?? 0,
+			}),
+		);
+		onMutated();
+		return;
+	}
+	await startBotSession("knowledge", cwd ?? null);
+}
+
 /** 绑定知识库后立即弹出的「体检与整理方式」向导弹窗。 */
 export function VaultPostBindModal({ vaultPath, onClose, onMutated, onEnterTidy }: VaultPostBindModalProps) {
 	const t = useT();
@@ -196,24 +223,7 @@ export function VaultPostBindModal({ vaultPath, onClose, onMutated, onEnterTidy 
 		setBusy(true);
 		setError(null);
 		try {
-			if (strategy === "skeleton") {
-				const res = (await getPi().knowledgeAct({
-					action: "initSkeleton",
-					input: { vaultRoot: vaultPath, dryRun: false },
-					...(cwd ? { cwd } : {}),
-				})) as KnowledgeSkeletonResult;
-				pushToast(
-					"info",
-					"memoryPage.v2.vaultUi.skeletonDoneToast",
-					t("memoryPage.v2.vaultUi.skeletonDoneDetail", {
-						created: res?.createdCount ?? 0,
-						kept: res?.keptCount ?? 0,
-					}),
-				);
-				onMutated();
-			} else {
-				await startBotSession("knowledge", cwd ?? null);
-			}
+			await executePostBindStrategy(strategy, vaultPath, cwd, t, onMutated);
 			onClose();
 		} catch (e) {
 			setError(errMsg(e));

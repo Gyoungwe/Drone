@@ -217,7 +217,9 @@ describe("Mobile Gateway pairing", () => {
 		for (let i = 0; i < 5; i += 1) expect((await pairDevice(baseUrl, "000000")).status).toBe(401);
 		expect((await pairDevice(baseUrl, "000000")).status).toBe(429);
 	});
+});
 
+describe("Mobile Gateway remembered session", () => {
 	it("restores remembered device via HttpOnly cookie on /mobile/session and /mobile/ws, and rejects after revoke", async () => {
 		const { gateway, baseUrl, wsUrl } = await setupGateway();
 		const paired = await pairDevice(

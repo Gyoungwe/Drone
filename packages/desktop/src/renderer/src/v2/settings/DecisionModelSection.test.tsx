@@ -299,7 +299,9 @@ describe("DecisionModelSection available models picker", () => {
 			);
 		});
 	});
+});
 
+describe("DecisionModelSection available models refresh", () => {
 	it("shows empty hint when models not yet fetched and populates pills after refresh", async () => {
 		piMock.getDecisionModelSettings.mockResolvedValue({
 			enabled: true,

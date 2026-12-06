@@ -244,6 +244,44 @@ function closeClientFirmly(client: ActiveMobileClient, code: number, reason: str
 	timer.unref();
 }
 
+function attachMobileClient(
+	deps: WsHubDeps,
+	clients: Set<ActiveMobileClient>,
+	ring: BufferedEvent[],
+	counters: { seq: number; nextSlot: number },
+	ws: WebSocket,
+	req: IncomingMessage,
+): void {
+	if (hasForbiddenQueryCredential(req.url)) {
+		ws.close(4002, "token_in_query_forbidden");
+		return;
+	}
+	const remoteAddress = req.socket.remoteAddress;
+	const cookieToken = extractMobileTokenCookie(req.headers.cookie);
+	const holder: { client: ActiveMobileClient | null } = { client: null };
+	const authTimer = setTimeout(() => {
+		if (!holder.client) ws.close(4001, "auth_timeout");
+	}, AUTH_TIMEOUT_MS);
+	ws.on("pong", () => {
+		if (holder.client) holder.client.alive = true;
+	});
+	ws.on("close", () => {
+		clearTimeout(authTimer);
+		if (holder.client && clients.delete(holder.client)) deps.onClientsChanged();
+	});
+	ws.on("message", (raw) => {
+		const msg = parseJsonObject(raw);
+		if (!msg) return;
+		if (!holder.client) {
+			clearTimeout(authTimer);
+			holder.client = authenticateHello(deps, clients, ring, counters, ws, remoteAddress, cookieToken, msg);
+			return;
+		}
+		if (holder.client.revoked || !clients.has(holder.client)) return;
+		if (msg.type === "invoke") void dispatchMobileInvoke(deps, clients, holder.client, msg);
+	});
+}
+
 /** 管理移动端 WebSocket 连接生命周期、首帧 hello 鉴权、512 环形事件补发与 invoke 硬策略分发。 */
 export function createMobileWsHub(deps: WsHubDeps): MobileWsHub {
 	const clients = new Set<ActiveMobileClient>();
@@ -251,47 +289,7 @@ export function createMobileWsHub(deps: WsHubDeps): MobileWsHub {
 	const counters = { seq: 0, nextSlot: 1 };
 
 	return {
-		attach(ws, req) {
-			if (hasForbiddenQueryCredential(req.url)) {
-				ws.close(4002, "token_in_query_forbidden");
-				return;
-			}
-			const remoteAddress = req.socket.remoteAddress;
-			const cookieToken = extractMobileTokenCookie(req.headers.cookie);
-			const holder: { client: ActiveMobileClient | null } = { client: null };
-			const authTimer = setTimeout(() => {
-				if (!holder.client) ws.close(4001, "auth_timeout");
-			}, AUTH_TIMEOUT_MS);
-			ws.on("pong", () => {
-				if (holder.client) holder.client.alive = true;
-			});
-			ws.on("close", () => {
-				clearTimeout(authTimer);
-				if (holder.client && clients.delete(holder.client)) {
-					deps.onClientsChanged();
-				}
-			});
-			ws.on("message", (raw) => {
-				const msg = parseJsonObject(raw);
-				if (!msg) return;
-				if (!holder.client) {
-					clearTimeout(authTimer);
-					holder.client = authenticateHello(
-						deps,
-						clients,
-						ring,
-						counters,
-						ws,
-						remoteAddress,
-						cookieToken,
-						msg,
-					);
-					return;
-				}
-				if (holder.client.revoked || !clients.has(holder.client)) return;
-				if (msg.type === "invoke") void dispatchMobileInvoke(deps, clients, holder.client, msg);
-			});
-		},
+		attach: (ws, req) => attachMobileClient(deps, clients, ring, counters, ws, req),
 		broadcast(channel, payload) {
 			if (isMobileBroadcastBlocked(channel)) return;
 			const entry: BufferedEvent = { seq: ++counters.seq, channel, payload };

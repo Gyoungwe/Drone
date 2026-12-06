@@ -118,7 +118,7 @@ function stubPi() {
 }
 
 describe("V2 context page (T734 / T828)", () => {
-	const stub = stubPi();
+	stubPi();
 	it("removes redundant buckets grid, extracts standalone memory module, and omits memory from category list", async () => {
 		const { container } = render(<ContextView />);
 		expect(await screen.findByText("已用 38.4k / 200k")).toBeTruthy();
@@ -155,7 +155,10 @@ describe("V2 context page (T734 / T828)", () => {
 		fireEvent.click(within(memCard).getByRole("button", { name: "打开知识与记忆管理页" }));
 		expect(useUiStore.getState().view).toBe("knowledge");
 	});
+});
 
+describe("V2 context page: budget & refresh events (T734 / T828)", () => {
+	const stub = stubPi();
 	it("shows budget guardrail only when totalCost > 0 across normal, warn, and paused levels", async () => {
 		useTranscriptStore.getState().loadHistory("s1", [makeCostMessage("m1", 5)]);
 		const { rerender } = render(<ContextView />);

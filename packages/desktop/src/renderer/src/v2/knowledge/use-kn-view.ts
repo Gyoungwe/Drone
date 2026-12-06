@@ -127,6 +127,26 @@ function usePendingBadgeCount(ready: boolean, cwd: string | null, paused: boolea
 	return count;
 }
 
+function useVaultModalControls() {
+	const [vaultModal, setVaultModalRaw] = useState<"bind" | "tidy" | "post-bind" | null>(null);
+	const [postBindVaultPath, setPostBindVaultPath] = useState("");
+	const [tidyAutoScan, setTidyAutoScan] = useState(false);
+	const setVaultModal = (modal: "bind" | "tidy" | "post-bind" | null) => {
+		if (modal !== "tidy") setTidyAutoScan(false);
+		setVaultModalRaw(modal);
+	};
+	const openPostBind = (vaultPath: string) => {
+		setPostBindVaultPath(vaultPath);
+		setTidyAutoScan(false);
+		setVaultModalRaw("post-bind");
+	};
+	const openTidy = (opts?: { autoScan?: boolean }) => {
+		setTidyAutoScan(Boolean(opts?.autoScan));
+		setVaultModalRaw("tidy");
+	};
+	return { vaultModal, setVaultModal, postBindVaultPath, tidyAutoScan, openPostBind, openTidy };
+}
+
 export function useKnView(initialLayer: CognitiveLayer): KnView {
 	const t = useT();
 	const { data, setData, nav, patch } = useKnState(initialLayer);
@@ -159,26 +179,11 @@ export function useKnView(initialLayer: CognitiveLayer): KnView {
 			if (!data.docs.find((doc) => doc.id === docId)?.readerSections) source.readNote(docId);
 		},
 	};
-	const [vaultModal, setVaultModalRaw] = useState<"bind" | "tidy" | "post-bind" | null>(null);
-	const [postBindVaultPath, setPostBindVaultPath] = useState("");
-	const [tidyAutoScan, setTidyAutoScan] = useState(false);
-	const setVaultModal = (modal: "bind" | "tidy" | "post-bind" | null) => {
-		if (modal !== "tidy") setTidyAutoScan(false);
-		setVaultModalRaw(modal);
-	};
-	const openPostBind = (vaultPath: string) => {
-		setPostBindVaultPath(vaultPath);
-		setTidyAutoScan(false);
-		setVaultModalRaw("post-bind");
-	};
-	const openTidy = (opts?: { autoScan?: boolean }) => {
-		setTidyAutoScan(Boolean(opts?.autoScan));
-		setVaultModalRaw("tidy");
-	};
+	const modals = useVaultModalControls();
 	const pending = useKnowledgeStore((s) => s.note);
 	const ready = source.status.kind === "ready";
 	const { readNote } = source;
-	const pendingBadgeCount = usePendingBadgeCount(ready, memory.cwd, vaultModal !== null);
+	const pendingBadgeCount = usePendingBadgeCount(ready, memory.cwd, modals.vaultModal !== null);
 	// 对话里点的 knowledge:// 链接：Vault 读好后在阅读器里打开那篇笔记
 	useEffect(() => {
 		if (!ready || !pending) return;
@@ -200,12 +205,7 @@ export function useKnView(initialLayer: CognitiveLayer): KnView {
 		actions,
 		memory,
 		vault: source.status,
-		vaultModal,
-		setVaultModal,
-		postBindVaultPath,
-		tidyAutoScan,
-		openPostBind,
-		openTidy,
+		...modals,
 		pendingBadgeCount,
 		refreshVault: source.refresh,
 	};

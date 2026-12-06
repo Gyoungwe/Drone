@@ -20,6 +20,10 @@ const NAME_LIMIT = 200;
 const DESCRIPTION_LIMIT = 1_000;
 /** D4: the user's sentence is cut to this before it leaves. */
 export const TURN_TEXT_LIMIT = 2_000;
+/** Short follow-up utterances below this length include a bounded previous user intent excerpt. */
+export const SHORT_TURN_CONTEXT_THRESHOLD = 80;
+/** Hard cap for the previous user intent excerpt appended to short follow-ups (no files/memory). */
+export const PREVIOUS_USER_INTENT_LIMIT = 180;
 const NO_DOMAIN = "none";
 
 /**
@@ -76,13 +80,29 @@ const TURN_QUESTION = {
 	criteria: { ...domainCriteria(), [NO_DOMAIN]: "Not about any of these domains" },
 };
 
-/** D4 fallback: only the user's own sentence, scrubbed and cut, is sent; no history, context or files. */
+/**
+ * Builds the scrubbed outbound `message` for Jev turn routing.
+ * Strict data-egress boundary: never includes file contents, sample data, assistant output, or memory.
+ * Only when the current user utterance is short (< 80 chars) and a previous user utterance exists,
+ * appends a scrubbed excerpt of the previous user intent truncated to <= 180 chars.
+ */
+export function buildTurnRoutingMessage(text: string, previousUserText?: string): string {
+	const current = scrub(text, TURN_TEXT_LIMIT);
+	if (!current) return "";
+	if (current.length >= SHORT_TURN_CONTEXT_THRESHOLD || !previousUserText) return current;
+	const previous = scrub(previousUserText, PREVIOUS_USER_INTENT_LIMIT);
+	if (!previous || previous === current) return current;
+	return `${current}\n上一轮用户意图摘录：${previous}`;
+}
+
+/** D4 fallback: only the user's own sentence (plus a <=180-char prior user intent excerpt for short follow-ups) is sent. */
 export async function classifyTurn(
 	jev: JevAccess,
 	text: string,
 	threshold: number,
+	previousUserText?: string,
 ): Promise<{ domain: string | null; confidence: number } | undefined> {
-	const message = scrub(text, TURN_TEXT_LIMIT);
+	const message = buildTurnRoutingMessage(text, previousUserText);
 	if (!message) return undefined;
 	const answer = await jev.classify({ message }, TURN_QUESTION);
 	if (!answer || answer.confidence < threshold) return undefined;

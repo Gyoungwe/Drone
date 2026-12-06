@@ -49,7 +49,11 @@ it("D4: with the user's key, only the user's sentence goes to Jev when the rule 
 	await session.prompt("先打个招呼");
 	await session.prompt(VAGUE);
 	const turnCalls = calls.filter((call) => "message" in call.state);
-	expect(turnCalls.map((call) => call.state)).toEqual([{ message: "先打个招呼" }, { message: VAGUE }]);
+	expect(turnCalls.map((call) => call.state)).toEqual([
+		{ message: "先打个招呼" },
+		{ message: `${VAGUE}\n上一轮用户意图摘录：先打个招呼` },
+	]);
+	expect(JSON.stringify(turnCalls)).not.toContain("earlier answer");
 	expect(calls.every((call) => call.apiKey === "user-key")).toBe(true);
 	const entryStates = calls.filter((call) => !("message" in call.state)).map((call) => call.state);
 	expect(entryStates.every((state) => Object.keys(state).sort().join() === "description,kind,name")).toBe(
@@ -129,4 +133,28 @@ it("emits a general drone-route-hint (domains: []) when Jev classifies a general
 		.getBranch()
 		.filter((entry) => entry.type === "custom" && entry.customType === "drone-capability-expand");
 	expect(expanded).toHaveLength(0);
+});
+
+it("passes bounded previous user intent on short follow-ups without leaking assistant text, and omits it on long turns", async () => {
+	const { session, faux, runtime } = await setup([jevHost("user-key")]);
+	const calls = stubJev(runtime, 0.3, { choice: "single-cell-omics", confidence: 0.86 });
+	faux.setResponses([
+		fauxAssistantMessage("SECRET_ASSISTANT_BODY_DO_NOT_SEND"),
+		fauxAssistantMessage("ok-1"),
+		fauxAssistantMessage("ok-2"),
+	]);
+	const firstPrompt = "我想把这篇RNA测序结果表做一遍确定性重算并整理证据胶囊、核验重放后再决定是否蒸馏技能";
+	await session.prompt(firstPrompt);
+	await session.prompt("继续闭环");
+	const longPrompt =
+		"这是一个超过八十个字符的独立长句提问，用来验证当当前输入已经足够完整且未命中强规则词时不会继续拼接上一轮用户意图摘录，从而保持最小出境上下文边界与清晰意图表达。";
+	await session.prompt(longPrompt);
+
+	const turnCalls = calls.filter((call) => "message" in call.state);
+	expect(turnCalls).toHaveLength(2);
+	expect(turnCalls[0]?.state).toEqual({
+		message: `继续闭环\n上一轮用户意图摘录：${firstPrompt}`,
+	});
+	expect(turnCalls[1]?.state).toEqual({ message: longPrompt });
+	expect(JSON.stringify(turnCalls)).not.toContain("SECRET_ASSISTANT_BODY_DO_NOT_SEND");
 });

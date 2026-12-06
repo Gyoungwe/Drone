@@ -85,7 +85,9 @@ describe("unified-memory-doc serialize & parse", () => {
 		expect(cleaned).not.toContain("<!-- ref:global:file:a.md -->");
 		expect(cleaned).toContain("## 示例 [fact] <!-- ref:global:file:keep.md -->");
 	});
+});
 
+describe("unified-memory-doc diff & summary", () => {
 	it("syncs clean markdown edits by title or unchanged body without ref comments", async () => {
 		const edited = [
 			"# 全局记忆",

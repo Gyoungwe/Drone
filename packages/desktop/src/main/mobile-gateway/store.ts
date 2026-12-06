@@ -60,7 +60,7 @@ function normalizeOtpInput(raw: string): string {
 		.trim()
 		.toUpperCase()
 		.replace(/^DRN-?/, "")
-		.replace(/[\s-]+/g, "");
+		.replaceAll(/[\s-]+/g, "");
 }
 
 /** 恒定时间比较一次性 6 位数字配对码（兼容空格、连字符与旧 DRN- 前缀），防止时间侧信道。 */

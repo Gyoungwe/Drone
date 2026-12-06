@@ -64,19 +64,18 @@ describe("DeliverablesSection", () => {
 });
 
 describe("V2TurnFooter", () => {
-	const sampleUsage = {
-		requests: 1,
-		input: 495,
-		output: 424,
-		cacheRead: 11_392,
-		cacheWrite: 0,
-		total: 12_311,
-		cacheComplete: true,
-		cacheRate: 0.925,
-		cost: 0.005,
-	};
-
 	it("shows context usage button, copies reply text, and cycles metric modes with persistence without percentages", async () => {
+		const sampleUsage = {
+			requests: 1,
+			input: 495,
+			output: 424,
+			cacheRead: 11_392,
+			cacheWrite: 0,
+			total: 12_311,
+			cacheComplete: true,
+			cacheRate: 0.925,
+			cost: 0.005,
+		};
 		const onOpenContext = vi.fn();
 		const { unmount } = render(
 			<V2TurnFooter
@@ -126,8 +125,21 @@ describe("V2TurnFooter", () => {
 		);
 		expect(screen.getByTestId("v2-turn-footer-metric-toggle").dataset.metricMode).toBe("speed");
 	});
+});
 
+describe("V2TurnFooter subscription fallback", () => {
 	it("renders toggleable metrics for $0 subscription models and falls back to total tokens when output rate is unavailable", () => {
+		const sampleUsage = {
+			requests: 1,
+			input: 495,
+			output: 424,
+			cacheRead: 11_392,
+			cacheWrite: 0,
+			total: 12_311,
+			cacheComplete: true,
+			cacheRate: 0.925,
+			cost: 0.005,
+		};
 		render(
 			<V2TurnFooter
 				running={false}

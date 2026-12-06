@@ -66,10 +66,10 @@ const HEADING_ZH_MAP: ReadonlyArray<readonly [RegExp, string]> = [
 
 function cleanLine(text: string): string {
 	return text
-		.replace(/`([^`]+)`/gu, "$1")
-		.replace(/\[([^\]]+)\]\([^)]+\)/gu, "$1")
-		.replace(/[*_~]+/gu, "")
-		.replace(/\s+/gu, " ")
+		.replaceAll(/`([^`]+)`/gu, "$1")
+		.replaceAll(/\[([^\]]+)\]\([^)]+\)/gu, "$1")
+		.replaceAll(/[*_~]+/gu, "")
+		.replaceAll(/\s+/gu, " ")
 		.trim();
 }
 

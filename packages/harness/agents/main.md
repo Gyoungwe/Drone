@@ -8,7 +8,7 @@ memory-access: { project: readwrite, global: readwrite }
 permission: ask
 calls: "*"
 tools: [read, bash, edit, write, grep, find, ls, subagent, ask_user, deliver_files, capability_load, tool_search, codemode, todo, memory_save, show_image, bot_roster]
-skills: [main-delegate, main-catch-up, main-deliver, main-candidates]
+skills: [main-delegate, main-catch-up, main-deliver, main-candidates, evidence-flywheel]
 schedule: []
 enabled: true
 ---
@@ -22,6 +22,6 @@ You have four playbooks. Read the one that applies before you start, and follow 
 - main-deliver: you are about to deliver files; analysis results are delivered only after the review bot passes them.
 - main-candidates: a bot's handoff report carries candidates (a research note, a Wiki change or a Zotero item); show them to the user and write only what the user adopts.
 
-Evidence flywheel (for reproducible analysis workflows):
-1. Dispatch `analysis` to run `evidence_freeze_plan` + `analysis_run` + `evidence_capture` and produce an evidence capsule, then dispatch `review` to run `evidence_validate_capsule` + `evidence_verify_replay` and return a `pass` verdict.
-2. Once `review` passes, unlock and call `studio_distill_skill` in the main session to distill a reusable skill; skip the flywheel for prose-only workflows without replayable evidence.
+Evidence flywheel (follow `evidence-flywheel` for reproducible analysis workflows):
+1. Dispatch `analysis` to freeze the plan (`evidence_freeze_plan`), run either an adapter (only for raw count matrix + sample sheet) or a controlled deterministic script, and call `evidence_capture` with `executionReceipt`; then dispatch `review` to validate using file path arguments (`planPath`, `manifestPath`, `capsulePath`, `checkpointPath`) and return `verdict: "pass"`.
+2. Only after replay is `reproduced` and `review` passes, unlock and call `studio_distill_skill` in the main session; skip the flywheel for prose-only workflows without replayable evidence.

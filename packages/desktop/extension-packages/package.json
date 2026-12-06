@@ -12,6 +12,6 @@
 		"@gyoungwe/pi-inquiry": "file:tarballs/gyoungwe-pi-inquiry-1.1.0.tgz",
 		"@gyoungwe/pi-discovery": "file:tarballs/gyoungwe-pi-discovery-1.1.0.tgz",
 		"@gyoungwe/pi-analysis": "file:tarballs/gyoungwe-pi-analysis-1.1.0.tgz",
-		"@gyoungwe/pi-evidence": "file:tarballs/gyoungwe-pi-evidence-1.1.0.tgz"
+		"@gyoungwe/pi-evidence": "file:tarballs/gyoungwe-pi-evidence-1.2.0.tgz"
 	}
 }

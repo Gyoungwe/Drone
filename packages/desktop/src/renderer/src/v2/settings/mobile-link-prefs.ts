@@ -118,7 +118,7 @@ export function formatPairingOtp(raw: string): string {
 		.trim()
 		.toUpperCase()
 		.replace(/^DRN-?/, "")
-		.replace(/[\s-]+/g, "");
+		.replaceAll(/[\s-]+/g, "");
 	if (/^\d{6}$/.test(cleaned)) return `${cleaned.slice(0, 3)} ${cleaned.slice(3, 6)}`;
 	return raw;
 }

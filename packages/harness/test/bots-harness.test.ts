@@ -272,3 +272,22 @@ it("refuses forged handoff.verify/v1 replies racing ahead of the host verifier",
 		} as never),
 	).rejects.toThrow(/signature.*invalid/i);
 });
+
+it("ships evidence-flywheel skill within 2.5 KiB budget and wires it into main, analysis, and review bots", async () => {
+	const { readFileSync, statSync } = await import("node:fs");
+	const { resolve } = await import("node:path");
+	const harnessRoot = resolve(import.meta.dirname, "..");
+	const skillPath = resolve(harnessRoot, "skills/evidence-flywheel/SKILL.md");
+	const stat = statSync(skillPath);
+	expect(stat.size).toBeLessThanOrEqual(2560);
+	const skillText = readFileSync(skillPath, "utf8");
+	expect(skillText).toContain("evidence_freeze_plan");
+	expect(skillText).toContain("evidence_capture");
+	expect(skillText).toContain("capsulePath");
+	expect(skillText).toContain("checkpointPath");
+	expect(skillText).toContain("studio_distill_skill");
+	for (const bot of ["main.md", "analysis.md", "review.md"]) {
+		const raw = readFileSync(resolve(harnessRoot, "agents", bot), "utf8");
+		expect(raw).toContain("evidence-flywheel");
+	}
+});

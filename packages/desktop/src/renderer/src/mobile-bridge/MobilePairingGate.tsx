@@ -6,93 +6,20 @@ import {
 	type MobileCredentials,
 	saveMobileCredentials,
 } from "./device-credentials";
+import {
+	buildCandidateOrigins,
+	consumePairOtpFromUrl,
+	defaultGatewayOrigin,
+	exchangeOtpForCredentials,
+	normalizeOrigin,
+	probeCookieSession,
+} from "./mobile-pairing-client";
 import { isMobileAuthError } from "./ws-ipc-transport";
 import "./mobile-pairing.css";
 
 interface MobilePairingGateProps {
 	initialNotice?: string | null;
 	onPaired: (credentials: MobileCredentials) => Promise<void>;
-}
-
-function defaultGatewayOrigin(): string {
-	if (typeof window === "undefined") return "";
-	const { protocol, origin } = window.location;
-	return protocol === "http:" || protocol === "https:" ? origin : "";
-}
-
-function normalizeOrigin(raw: string): string {
-	const trimmed = raw.trim().replace(/\/+$/, "");
-	if (!trimmed) return "";
-	return /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
-}
-
-async function exchangeOtpForCredentials(
-	gatewayOrigin: string,
-	otp: string,
-	deviceName: string,
-	remember: boolean,
-): Promise<MobileCredentials> {
-	const { platform } = detectMobileClientInfo();
-	const response = await fetch(`${gatewayOrigin}/mobile/pair`, {
-		method: "POST",
-		credentials: "same-origin",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({
-			otp: otp.trim(),
-			deviceName: deviceName.trim(),
-			platform,
-			remember,
-		}),
-	});
-	const body = (await response.json().catch(() => ({}))) as { deviceToken?: string; error?: string };
-	if (!response.ok || typeof body.deviceToken !== "string") {
-		if (response.status === 429) throw new Error("配对尝试过于频繁，请 1 分钟后再试 / Too many attempts");
-		throw new Error(
-			body.error === "invalid_or_expired_otp"
-				? "配对码无效或已过期 / Invalid or expired code"
-				: "配对失败 / Pairing failed",
-		);
-	}
-	return {
-		gatewayOrigin,
-		deviceToken: body.deviceToken,
-		deviceName: deviceName.trim() || "Mobile Device",
-		remembered: remember,
-	};
-}
-
-async function probeCookieSession(origin: string): Promise<MobileCredentials | null> {
-	try {
-		const res = await fetch(`${origin}/mobile/session`, { method: "GET", credentials: "same-origin" });
-		if (!res.ok) return null;
-		const body = (await res.json().catch(() => null)) as { ok?: boolean; deviceName?: string } | null;
-		if (!body?.ok) return null;
-		return {
-			gatewayOrigin: origin,
-			deviceToken: "",
-			deviceName: body.deviceName || detectMobileClientInfo().deviceName,
-			remembered: true,
-		};
-	} catch {
-		return null;
-	}
-}
-
-function consumePairOtpFromUrl(): string | null {
-	const params = new URLSearchParams(window.location.search);
-	const urlOtp = params.get("pair");
-	if (!urlOtp) return null;
-	params.delete("pair");
-	const cleanSearch = params.toString();
-	const cleanUrl = `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ""}${window.location.hash}`;
-	window.history.replaceState(null, "", cleanUrl);
-	return urlOtp;
-}
-
-function buildCandidateOrigins(savedOrigin: string): string[] {
-	const current = defaultGatewayOrigin();
-	if (current && current !== savedOrigin) return [current, savedOrigin];
-	return [savedOrigin];
 }
 
 function RememberedReconnectCard(props: {
@@ -239,15 +166,32 @@ function PairingForm(p: PairingFormProps) {
 	);
 }
 
-/** 移动端无 window.pi 时的配对门禁：支持 6 位纯数字配对码、同源 Cookie 免重配自动重连，网络波动不误删已记住凭据。 */
-export function MobilePairingGate({ initialNotice, onPaired }: MobilePairingGateProps) {
-	const [gatewayOrigin, setGatewayOrigin] = useState(defaultGatewayOrigin);
-	const [otp, setOtp] = useState("");
-	const [deviceName, setDeviceName] = useState(() => detectMobileClientInfo().deviceName);
-	const [rememberDevice, setRememberDevice] = useState(true);
-	const [rememberedOffline, setRememberedOffline] = useState<MobileCredentials | null>(null);
-	const [busy, setBusy] = useState(true);
-	const [statusText, setStatusText] = useState<string | null>(initialNotice ?? null);
+async function bootstrapMobilePairing(
+	completePairing: (origin: string, code: string, name: string, remember: boolean) => Promise<void>,
+	attemptSavedReconnect: (saved: MobileCredentials) => Promise<"connected" | "revoked" | "offline">,
+): Promise<boolean> {
+	const urlOtp = consumePairOtpFromUrl();
+	const origin = defaultGatewayOrigin();
+	if (urlOtp && origin) {
+		await completePairing(origin, urlOtp, detectMobileClientInfo().deviceName, true);
+		return true;
+	}
+	const saved = await loadMobileCredentials();
+	if (saved) return (await attemptSavedReconnect(saved)) === "connected";
+	if (origin) {
+		const cookieCreds = await probeCookieSession(origin);
+		if (cookieCreds) return (await attemptSavedReconnect(cookieCreds)) === "connected";
+	}
+	return false;
+}
+
+function useMobilePairingBootstrap(
+	onPaired: MobilePairingGateProps["onPaired"],
+	setBusy: (value: boolean) => void,
+	setStatusText: (value: string | null) => void,
+	setRememberedOffline: (value: MobileCredentials | null) => void,
+	setGatewayOrigin: (value: string) => void,
+) {
 	const bootstrappedRef = useRef(false);
 
 	const completePairing = useCallback(
@@ -264,7 +208,7 @@ export function MobilePairingGate({ initialNotice, onPaired }: MobilePairingGate
 				setBusy(false);
 			}
 		},
-		[onPaired],
+		[onPaired, setBusy, setRememberedOffline, setStatusText],
 	);
 
 	const attemptSavedReconnect = useCallback(
@@ -294,37 +238,37 @@ export function MobilePairingGate({ initialNotice, onPaired }: MobilePairingGate
 			setStatusText("已记住设备 · 暂时无法连接桌面端，待桌面启动后点击重连即可，无需重新配对");
 			return "offline";
 		},
-		[onPaired],
+		[onPaired, setGatewayOrigin, setRememberedOffline, setStatusText],
 	);
 
 	useEffect(() => {
 		if (bootstrappedRef.current) return;
 		bootstrappedRef.current = true;
-		async function bootstrap() {
-			const urlOtp = consumePairOtpFromUrl();
-			const origin = defaultGatewayOrigin();
-			if (urlOtp && origin) {
-				await completePairing(origin, urlOtp, detectMobileClientInfo().deviceName, true);
-				return;
-			}
-			const saved = await loadMobileCredentials();
-			if (saved) {
-				const outcome = await attemptSavedReconnect(saved);
-				if (outcome === "connected") return;
-				setBusy(false);
-				return;
-			}
-			if (origin) {
-				const cookieCreds = await probeCookieSession(origin);
-				if (cookieCreds) {
-					const outcome = await attemptSavedReconnect(cookieCreds);
-					if (outcome === "connected") return;
-				}
-			}
-			setBusy(false);
-		}
-		void bootstrap();
-	}, [attemptSavedReconnect, completePairing]);
+		void bootstrapMobilePairing(completePairing, attemptSavedReconnect).then((connected) => {
+			if (!connected) setBusy(false);
+		});
+	}, [attemptSavedReconnect, completePairing, setBusy]);
+
+	return { completePairing, attemptSavedReconnect };
+}
+
+/** 移动端无 window.pi 时的配对门禁：支持 6 位纯数字配对码、同源 Cookie 免重配自动重连，网络波动不误删已记住凭据。 */
+export function MobilePairingGate({ initialNotice, onPaired }: MobilePairingGateProps) {
+	const [gatewayOrigin, setGatewayOrigin] = useState(defaultGatewayOrigin);
+	const [otp, setOtp] = useState("");
+	const [deviceName, setDeviceName] = useState(() => detectMobileClientInfo().deviceName);
+	const [rememberDevice, setRememberDevice] = useState(true);
+	const [rememberedOffline, setRememberedOffline] = useState<MobileCredentials | null>(null);
+	const [busy, setBusy] = useState(true);
+	const [statusText, setStatusText] = useState<string | null>(initialNotice ?? null);
+
+	const { completePairing, attemptSavedReconnect } = useMobilePairingBootstrap(
+		onPaired,
+		setBusy,
+		setStatusText,
+		setRememberedOffline,
+		setGatewayOrigin,
+	);
 
 	const handleReconnectNow = () => {
 		if (!rememberedOffline) return;
