@@ -1,9 +1,10 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { MobileAccessMode } from "@drone/shared";
+import type { MobileAccessMode, MobileLinkChannels } from "@drone/shared";
 import { handleHtmlPreviewRequest } from "../html-preview-protocol";
-import { serveMobileFileRequest } from "./file-access";
+import { MobileFileAccessError, resolveAuthorizedHtmlPreview, serveMobileFileRequest } from "./file-access";
+import { isRemoteIpAllowed } from "./network";
 
 const STATIC_MIME: Record<string, string> = {
 	".html": "text/html; charset=utf-8",
@@ -46,6 +47,7 @@ export interface MobileHttpRouteDeps {
 	pairWithOtp(input: PairRequestInput): Promise<PairRequestResult | { ok: false; error: string }>;
 	authenticateBearer(token: string): boolean;
 	getAllowedRoots(): Promise<string[]>;
+	getChannels?: () => MobileLinkChannels;
 	staticDir?: string;
 	devRendererUrl?: string;
 	now?: () => number;
@@ -99,7 +101,12 @@ function extractBearerToken(req: IncomingMessage): string {
 	return match?.[1] ?? "";
 }
 
-async function handleHtmlPreviewProxy(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+async function handleHtmlPreviewProxy(
+	req: IncomingMessage,
+	res: ServerResponse,
+	url: URL,
+	getAllowedRoots: () => Promise<string[]>,
+): Promise<void> {
 	if (req.method !== "GET") {
 		sendJson(res, 405, { error: "method_not_allowed" });
 		return;
@@ -113,6 +120,13 @@ async function handleHtmlPreviewProxy(req: IncomingMessage, res: ServerResponse,
 	}
 	const token = rest.slice(0, slash);
 	const filePart = rest.slice(slash + 1);
+	try {
+		await resolveAuthorizedHtmlPreview(token, filePart, getAllowedRoots);
+	} catch (error) {
+		const status = error instanceof MobileFileAccessError ? error.status : 403;
+		sendJson(res, status, { error: error instanceof Error ? error.message : "forbidden" });
+		return;
+	}
 	const response = await handleHtmlPreviewRequest(
 		new Request(`drone-html://${token}/${filePart}${url.search}`, { method: "GET" }),
 	);
@@ -127,7 +141,13 @@ async function handleHtmlPreviewProxy(req: IncomingMessage, res: ServerResponse,
 }
 
 async function serveStaticFile(res: ServerResponse, staticDir: string, pathname: string): Promise<void> {
-	const decoded = decodeURIComponent(pathname).replace(/^\/+/, "");
+	let decoded: string;
+	try {
+		decoded = decodeURIComponent(pathname).replace(/^\/+/, "");
+	} catch {
+		sendJson(res, 400, { error: "invalid_path" });
+		return;
+	}
 	const root = await realpath(staticDir).catch(() => null);
 	if (!root) {
 		sendJson(res, 503, { error: "renderer_assets_unavailable" });
@@ -138,7 +158,7 @@ async function serveStaticFile(res: ServerResponse, staticDir: string, pathname:
 		const real = await realpath(candidate).catch(() => null);
 		if (!real) continue;
 		const rel = relative(root, real);
-		if (rel.startsWith("..") || isAbsolute(rel) || rel.split(sep).includes("..")) continue;
+		if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) continue;
 		const info = await stat(real).catch(() => null);
 		if (!info?.isFile()) continue;
 		const content = await readFile(real);
@@ -154,13 +174,18 @@ async function serveStaticFile(res: ServerResponse, staticDir: string, pathname:
 	sendJson(res, 404, { error: "not_found" });
 }
 
-function proxyToDevServer(req: IncomingMessage, res: ServerResponse, devUrl: string): void {
-	const target = new URL(req.url ?? "/", devUrl);
+function proxyToDevServer(req: IncomingMessage, res: ServerResponse, url: URL, devUrl: string): void {
+	const devOrigin = new URL(devUrl);
+	const target = new URL(`${url.pathname}${url.search}`, devOrigin);
+	if (target.origin !== devOrigin.origin) {
+		sendJson(res, 400, { error: "invalid_request_url" });
+		return;
+	}
 	const proxyReq = httpRequest(
 		target,
 		{
 			method: req.method,
-			headers: { ...req.headers, host: target.host },
+			headers: { ...req.headers, host: devOrigin.host },
 		},
 		(proxyRes) => {
 			res.writeHead(proxyRes.statusCode ?? 502, proxyRes.headers);
@@ -173,6 +198,16 @@ function proxyToDevServer(req: IncomingMessage, res: ServerResponse, devUrl: str
 	req.pipe(proxyReq);
 }
 
+function parseSafeRequestUrl(rawUrl: string | undefined): URL | null {
+	const value = rawUrl ?? "/";
+	if (!value.startsWith("/") || value.startsWith("//")) return null;
+	try {
+		return new URL(value, "http://127.0.0.1");
+	} catch {
+		return null;
+	}
+}
+
 function createPairHandler(deps: MobileHttpRouteDeps) {
 	const rateBuckets = new Map<string, number[]>();
 	const nowFn = deps.now ?? (() => Date.now());
@@ -183,6 +218,11 @@ function createPairHandler(deps: MobileHttpRouteDeps) {
 			return;
 		}
 		const now = nowFn();
+		if (rateBuckets.size > 256) {
+			for (const [ip, timestamps] of rateBuckets) {
+				if (timestamps.every((ts) => now - ts >= PAIR_RATE_LIMIT_WINDOW_MS)) rateBuckets.delete(ip);
+			}
+		}
 		const remoteIp = req.socket.remoteAddress ?? "unknown";
 		const bucket = (rateBuckets.get(remoteIp) ?? []).filter((ts) => now - ts < PAIR_RATE_LIMIT_WINDOW_MS);
 		if (bucket.length >= PAIR_RATE_LIMIT_MAX) {
@@ -220,13 +260,21 @@ export function createMobileHttpHandler(deps: MobileHttpRouteDeps) {
 	const handlePair = createPairHandler(deps);
 
 	return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+		if (deps.getChannels && !isRemoteIpAllowed(req.socket.remoteAddress, deps.getChannels())) {
+			sendJson(res, 403, { error: "channel_disabled" });
+			return;
+		}
 		applyCorsHeaders(req, res);
 		if (req.method === "OPTIONS") {
 			res.writeHead(204);
 			res.end();
 			return;
 		}
-		const url = new URL(req.url ?? "/", "http://127.0.0.1");
+		const url = parseSafeRequestUrl(req.url);
+		if (!url) {
+			sendJson(res, 400, { error: "invalid_request_url" });
+			return;
+		}
 		if (url.pathname === "/mobile/pair") {
 			await handlePair(req, res);
 			return;
@@ -245,11 +293,11 @@ export function createMobileHttpHandler(deps: MobileHttpRouteDeps) {
 			return;
 		}
 		if (url.pathname.startsWith("/mobile/html-preview/")) {
-			await handleHtmlPreviewProxy(req, res, url);
+			await handleHtmlPreviewProxy(req, res, url, deps.getAllowedRoots);
 			return;
 		}
 		if (deps.devRendererUrl) {
-			proxyToDevServer(req, res, deps.devRendererUrl);
+			proxyToDevServer(req, res, url, deps.devRendererUrl);
 			return;
 		}
 		if (deps.staticDir) {

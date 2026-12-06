@@ -5,12 +5,13 @@ import type { MobileLinkPrefsPatch, MobileLinkState } from "@drone/shared";
 import { WebSocketServer } from "ws";
 import { getRegisteredChannelHandler, type RegisteredChannelHandler } from "../ipc/bind-contract";
 import { createMobileHttpHandler } from "./http-routes";
-import { discoverMobileUrls, pickPreferredOrigin, resolveBindHost } from "./network";
+import { discoverMobileUrls, isRemoteIpAllowed, pickPreferredOrigin, resolveBindHost } from "./network";
 import {
 	createMobileGatewayStore,
 	DEFAULT_GATEWAY_PORT,
 	generateGatewayOtp,
 	type MobileGatewayStore,
+	verifyOtpConstantTime,
 } from "./store";
 import { createMobileWsHub, type MobileWsHub } from "./ws-session";
 
@@ -144,7 +145,7 @@ async function startGatewayListener(
 	const host = resolveBindHost(persisted.channels);
 	const httpHandler = createMobileHttpHandler({
 		pairWithOtp: async ({ otp, deviceName, platform, now }) => {
-			if (now > runtime.otpExpiresAt || otp.trim().toUpperCase() !== runtime.otp) {
+			if (now > runtime.otpExpiresAt || !verifyOtpConstantTime(otp, runtime.otp)) {
 				return { ok: false, error: "invalid_or_expired_otp" };
 			}
 			runtime.otp = generateGatewayOtp();
@@ -155,6 +156,7 @@ async function startGatewayListener(
 		},
 		authenticateBearer: (token) => store.authenticateToken(token, nowFn()) !== null,
 		getAllowedRoots: options.getAllowedRoots,
+		getChannels: () => store.getState().channels,
 		staticDir: options.staticDir,
 		devRendererUrl: options.devRendererUrl,
 		now: nowFn,
@@ -163,7 +165,17 @@ async function startGatewayListener(
 	const wss = new WebSocketServer({ noServer: true });
 	wss.on("connection", (ws, req) => wsHub.attach(ws, req));
 	server.on("upgrade", (req, socket, head) => {
-		const url = new URL(req.url ?? "/", "http://127.0.0.1");
+		if (!isRemoteIpAllowed(req.socket.remoteAddress, store.getState().channels)) {
+			socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+			socket.destroy();
+			return;
+		}
+		const rawUrl = req.url ?? "/";
+		if (!rawUrl.startsWith("/") || rawUrl.startsWith("//")) {
+			socket.destroy();
+			return;
+		}
+		const url = new URL(rawUrl, "http://127.0.0.1");
 		if (url.pathname === "/mobile/ws") {
 			wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
 		} else if (options.devRendererUrl) {
@@ -228,6 +240,7 @@ export function createMobileGateway(options: MobileGatewayOptions): MobileGatewa
 				await startGatewayListener(options, store, runtime, wsHub, nowFn, emitChanged);
 			}
 			if (prev.accessMode !== next.accessMode) wsHub.broadcastMode(next.accessMode);
+			wsHub.enforceChannels(next.channels);
 			return emitChanged();
 		},
 		refreshOtp() {

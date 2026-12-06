@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
 	clearMobileCredentials,
 	detectMobileClientInfo,
@@ -153,6 +153,7 @@ export function MobilePairingGate({ initialNotice, onPaired }: MobilePairingGate
 	const [deviceName, setDeviceName] = useState(() => detectMobileClientInfo().deviceName);
 	const [busy, setBusy] = useState(true);
 	const [statusText, setStatusText] = useState<string | null>(initialNotice ?? null);
+	const bootstrappedRef = useRef(false);
 
 	const completePairing = useCallback(
 		async (origin: string, code: string, name: string) => {
@@ -171,35 +172,31 @@ export function MobilePairingGate({ initialNotice, onPaired }: MobilePairingGate
 	);
 
 	useEffect(() => {
-		let cancelled = false;
+		if (bootstrappedRef.current) return;
+		bootstrappedRef.current = true;
 		async function bootstrap() {
 			const urlOtp = consumePairOtpFromUrl();
 			const origin = defaultGatewayOrigin();
 			if (urlOtp && origin) {
-				if (!cancelled) await completePairing(origin, urlOtp, detectMobileClientInfo().deviceName);
+				await completePairing(origin, urlOtp, detectMobileClientInfo().deviceName);
 				return;
 			}
 			const saved = await loadMobileCredentials();
-			if (saved && !cancelled) {
+			if (saved) {
 				try {
 					await onPaired(saved);
 					return;
 				} catch {
 					await clearMobileCredentials();
-					if (!cancelled) {
-						setGatewayOrigin(saved.gatewayOrigin);
-						setStatusText(
-							"设备授权已失效，请重新扫码或输入 60s 配对码 / Authorization expired, please pair again",
-						);
-					}
+					setGatewayOrigin(saved.gatewayOrigin);
+					setStatusText(
+						"设备授权已失效，请重新扫码或输入 60s 配对码 / Authorization expired, please pair again",
+					);
 				}
 			}
-			if (!cancelled) setBusy(false);
+			setBusy(false);
 		}
 		void bootstrap();
-		return () => {
-			cancelled = true;
-		};
 	}, [completePairing, onPaired]);
 
 	const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {

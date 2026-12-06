@@ -1,15 +1,29 @@
 import type { IncomingMessage } from "node:http";
-import { AppContract, channelOf, type MobileAccessMode } from "@drone/shared";
+import {
+	AppContract,
+	channelOf,
+	type MobileAccessMode,
+	type MobileLinkChannels,
+	SessionsContract,
+} from "@drone/shared";
 import { type RawData, WebSocket } from "ws";
 import type { RegisteredChannelHandler } from "../ipc/bind-contract";
 import { createMobileCallerEvent } from "../ipc/caller-guard";
 import { resolveAuthorizedMobileFile } from "./file-access";
-import { assertMobileMethodAllowed, MobileGatewayPolicyError } from "./policy";
+import { isRemoteIpAllowed } from "./network";
+import { assertMobileMethodAllowed, isMobileBroadcastBlocked, MobileGatewayPolicyError } from "./policy";
 import type { MobileGatewayStore } from "./store";
 
 const AUTH_TIMEOUT_MS = 5_000;
+const REVOKE_TERMINATE_MS = 1_000;
 const EVENT_RING_CAPACITY = 512;
-const FILE_PREVIEW_CHANNEL = channelOf(AppContract, "filePreview");
+const TARGET_CWD_GUARDED_CHANNELS = new Set<string>([
+	channelOf(AppContract, "filePreview"),
+	channelOf(AppContract, "htmlPreviewUrl"),
+	channelOf(AppContract, "getFigureAnnotations"),
+	channelOf(AppContract, "saveFigureAnnotations"),
+]);
+const LIST_PROJECT_FILES_CHANNEL = channelOf(SessionsContract, "listProjectFiles");
 
 interface BufferedEvent {
 	seq: number;
@@ -21,7 +35,9 @@ interface ActiveMobileClient {
 	ws: WebSocket;
 	deviceId: string;
 	slotId: number;
+	remoteAddress: string | undefined;
 	alive: boolean;
+	revoked: boolean;
 }
 
 export interface WsHubDeps {
@@ -36,6 +52,7 @@ export interface MobileWsHub {
 	attach(ws: WebSocket, req: IncomingMessage): void;
 	broadcast(channel: string, payload: unknown): void;
 	broadcastMode(accessMode: MobileAccessMode): void;
+	enforceChannels(channels: MobileLinkChannels): void;
 	disconnectDevice(deviceId: string): void;
 	closeAll(): void;
 	heartbeat(): void;
@@ -57,26 +74,42 @@ function parseJsonObject(raw: RawData): Record<string, unknown> | null {
 	}
 }
 
+async function guardMobilePathArgs(
+	channel: string,
+	args: readonly unknown[],
+	getAllowedRoots: () => Promise<string[]>,
+): Promise<void> {
+	if (TARGET_CWD_GUARDED_CHANNELS.has(channel)) {
+		const target = typeof args[0] === "string" ? args[0] : "";
+		const cwd = typeof args[1] === "string" ? args[1] : undefined;
+		await resolveAuthorizedMobileFile(target, cwd, getAllowedRoots);
+		return;
+	}
+	if (channel === LIST_PROJECT_FILES_CHANNEL && typeof args[0] === "string" && args[0].length > 0) {
+		await resolveAuthorizedMobileFile(args[0], undefined, getAllowedRoots);
+	}
+}
+
 async function dispatchMobileInvoke(
 	deps: WsHubDeps,
+	clients: Set<ActiveMobileClient>,
 	client: ActiveMobileClient,
 	msg: Record<string, unknown>,
 ): Promise<void> {
+	if (client.revoked || !clients.has(client)) return;
 	const id = typeof msg.id === "string" || typeof msg.id === "number" ? msg.id : "";
 	const channel = typeof msg.channel === "string" ? msg.channel : "";
 	const args = Array.isArray(msg.args) ? msg.args : [];
 	try {
 		assertMobileMethodAllowed(channel, args, deps.store.getState().accessMode);
-		if (channel === FILE_PREVIEW_CHANNEL) {
-			const target = typeof args[0] === "string" ? args[0] : "";
-			const cwd = typeof args[1] === "string" ? args[1] : undefined;
-			await resolveAuthorizedMobileFile(target, cwd, deps.getAllowedRoots);
-		}
+		await guardMobilePathArgs(channel, args, deps.getAllowedRoots);
+		if (client.revoked || !clients.has(client)) return;
 		const handler = deps.resolveHandler(channel);
 		if (!handler) throw new Error(`Unknown host channel: ${channel}`);
 		const data = await handler(createMobileCallerEvent(client.slotId), ...args);
-		sendWs(client.ws, { type: "result", id, ok: true, data });
+		if (!client.revoked) sendWs(client.ws, { type: "result", id, ok: true, data });
 	} catch (error) {
+		if (client.revoked) return;
 		if (error instanceof MobileGatewayPolicyError) {
 			sendWs(client.ws, {
 				type: "result",
@@ -101,6 +134,7 @@ function authenticateHello(
 	ring: BufferedEvent[],
 	counters: { seq: number; nextSlot: number },
 	ws: WebSocket,
+	remoteAddress: string | undefined,
 	msg: Record<string, unknown>,
 ): ActiveMobileClient | null {
 	if (msg.type !== "hello" || typeof msg.token !== "string") {
@@ -112,7 +146,14 @@ function authenticateHello(
 		ws.close(4001, "invalid_token");
 		return null;
 	}
-	const client: ActiveMobileClient = { ws, deviceId: device.id, slotId: counters.nextSlot++, alive: true };
+	const client: ActiveMobileClient = {
+		ws,
+		deviceId: device.id,
+		slotId: counters.nextSlot++,
+		remoteAddress,
+		alive: true,
+		revoked: false,
+	};
 	clients.add(client);
 	sendWs(ws, {
 		type: "welcome",
@@ -130,6 +171,27 @@ function authenticateHello(
 	return client;
 }
 
+function hasForbiddenQueryCredential(reqUrl: string | undefined): boolean {
+	try {
+		const url = new URL(reqUrl ?? "/mobile/ws", "http://127.0.0.1");
+		for (const key of url.searchParams.keys()) {
+			if (/token|auth/i.test(key)) return true;
+		}
+		return false;
+	} catch {
+		return true;
+	}
+}
+
+function closeClientFirmly(client: ActiveMobileClient, code: number, reason: string): void {
+	client.revoked = true;
+	client.ws.close(code, reason);
+	const timer = setTimeout(() => {
+		if (client.ws.readyState !== WebSocket.CLOSED) client.ws.terminate();
+	}, REVOKE_TERMINATE_MS);
+	timer.unref();
+}
+
 /** 管理移动端 WebSocket 连接生命周期、首帧 hello 鉴权、512 环形事件补发与 invoke 硬策略分发。 */
 export function createMobileWsHub(deps: WsHubDeps): MobileWsHub {
 	const clients = new Set<ActiveMobileClient>();
@@ -138,10 +200,11 @@ export function createMobileWsHub(deps: WsHubDeps): MobileWsHub {
 
 	return {
 		attach(ws, req) {
-			if (new URL(req.url ?? "/mobile/ws", "http://127.0.0.1").searchParams.has("token")) {
+			if (hasForbiddenQueryCredential(req.url)) {
 				ws.close(4002, "token_in_query_forbidden");
 				return;
 			}
+			const remoteAddress = req.socket.remoteAddress;
 			const holder: { client: ActiveMobileClient | null } = { client: null };
 			const authTimer = setTimeout(() => {
 				if (!holder.client) ws.close(4001, "auth_timeout");
@@ -151,8 +214,7 @@ export function createMobileWsHub(deps: WsHubDeps): MobileWsHub {
 			});
 			ws.on("close", () => {
 				clearTimeout(authTimer);
-				if (holder.client) {
-					clients.delete(holder.client);
+				if (holder.client && clients.delete(holder.client)) {
 					deps.onClientsChanged();
 				}
 			});
@@ -161,13 +223,15 @@ export function createMobileWsHub(deps: WsHubDeps): MobileWsHub {
 				if (!msg) return;
 				if (!holder.client) {
 					clearTimeout(authTimer);
-					holder.client = authenticateHello(deps, clients, ring, counters, ws, msg);
+					holder.client = authenticateHello(deps, clients, ring, counters, ws, remoteAddress, msg);
 					return;
 				}
-				if (msg.type === "invoke") void dispatchMobileInvoke(deps, holder.client, msg);
+				if (holder.client.revoked || !clients.has(holder.client)) return;
+				if (msg.type === "invoke") void dispatchMobileInvoke(deps, clients, holder.client, msg);
 			});
 		},
 		broadcast(channel, payload) {
+			if (isMobileBroadcastBlocked(channel)) return;
 			const entry: BufferedEvent = { seq: ++counters.seq, channel, payload };
 			ring.push(entry);
 			if (ring.length > EVENT_RING_CAPACITY) ring.shift();
@@ -176,11 +240,22 @@ export function createMobileWsHub(deps: WsHubDeps): MobileWsHub {
 		broadcastMode(accessMode) {
 			for (const client of clients) sendWs(client.ws, { type: "mode", accessMode });
 		},
+		enforceChannels(channels) {
+			let removed = false;
+			for (const client of [...clients]) {
+				if (!isRemoteIpAllowed(client.remoteAddress, channels)) {
+					clients.delete(client);
+					closeClientFirmly(client, 4003, "channel_disabled");
+					removed = true;
+				}
+			}
+			if (removed) deps.onClientsChanged();
+		},
 		disconnectDevice(deviceId) {
 			for (const client of [...clients]) {
 				if (client.deviceId === deviceId) {
 					clients.delete(client);
-					client.ws.close(4001, "device_revoked");
+					closeClientFirmly(client, 4001, "device_revoked");
 				}
 			}
 		},

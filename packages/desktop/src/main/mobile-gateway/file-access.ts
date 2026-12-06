@@ -3,6 +3,7 @@ import { realpath, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, isAbsolute, relative, sep } from "node:path";
 import { resolveResourcePath } from "../file-preview";
+import { getHtmlPreviewRoot } from "../html-preview-protocol";
 
 const FILE_MIME: Record<string, string> = {
 	".pdf": "application/pdf",
@@ -36,7 +37,36 @@ export class MobileFileAccessError extends Error {
 
 function isInsideRoot(root: string, target: string): boolean {
 	const rel = relative(root, target);
-	return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel) && !rel.split(sep).includes(".."));
+	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+const HTML_PREVIEW_TOKEN_RE = /^[0-9a-f]{32}$/;
+
+/** 校验 /mobile/html-preview/:token/* 的签发根目录与目标文件均经 realpath 强限制在已登记且已信任的课题目录内。 */
+export async function resolveAuthorizedHtmlPreview(
+	token: string,
+	rawFilePart: string,
+	getAllowedRoots: () => Promise<string[]>,
+): Promise<string> {
+	if (!HTML_PREVIEW_TOKEN_RE.test(token) || !rawFilePart) {
+		throw new MobileFileAccessError(400, "Invalid preview path");
+	}
+	const root = getHtmlPreviewRoot(token);
+	if (!root) throw new MobileFileAccessError(404, "Preview expired");
+	let decoded: string;
+	try {
+		decoded = decodeURIComponent(rawFilePart).replace(/^\/+/, "");
+	} catch {
+		throw new MobileFileAccessError(400, "Invalid preview path");
+	}
+	if (!decoded || isAbsolute(decoded)) throw new MobileFileAccessError(403, "Invalid preview file path");
+	const realRoot = await realpath(root).catch(() => null);
+	if (!realRoot) throw new MobileFileAccessError(404, "Preview directory unavailable");
+	const realTarget = await resolveAuthorizedMobileFile(decoded, realRoot, getAllowedRoots);
+	if (!isInsideRoot(realRoot, realTarget) || realTarget === realRoot) {
+		throw new MobileFileAccessError(403, "Preview file is outside preview root");
+	}
+	return realTarget;
 }
 
 /** 校验目标文件经 realpath 解析后严格位于已登记且已信任的课题目录内，越界一律 403。 */

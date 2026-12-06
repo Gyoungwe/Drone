@@ -56,3 +56,17 @@ export function pickPreferredOrigin(urls: MobileLinkUrls, channels: MobileLinkCh
 export function resolveBindHost(channels: MobileLinkChannels): string {
 	return channels.lan || channels.tailscale || channels.cloudflareTunnel ? "0.0.0.0" : "127.0.0.1";
 }
+
+function normalizeRemoteIp(remoteAddress: string | undefined): string {
+	if (!remoteAddress) return "";
+	return remoteAddress.startsWith("::ffff:") ? remoteAddress.slice("::ffff:".length) : remoteAddress;
+}
+
+/** 实时核验来访客户端 IP 是否符合当前启用的网卡暴露通道（回环始终放行，关闭 LAN / 隧道即刻拦截）。 */
+export function isRemoteIpAllowed(remoteAddress: string | undefined, channels: MobileLinkChannels): boolean {
+	const ip = normalizeRemoteIp(remoteAddress);
+	if (!ip || ip === "::1" || ip.startsWith("127.")) return true;
+	if (isTailscaleCgnat(ip) || ip.startsWith("10.126.")) return channels.tailscale;
+	if (isPrivateLanIp(ip)) return channels.lan;
+	return channels.lan || channels.tailscale || channels.cloudflareTunnel;
+}

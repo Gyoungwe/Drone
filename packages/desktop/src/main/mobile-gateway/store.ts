@@ -55,6 +55,14 @@ export function verifyDeviceTokenHash(token: string, expectedHex: string): boole
 	return timingSafeEqual(actual, expected);
 }
 
+/** 恒定时间比较一次性 6 位配对码，防止时间侧信道。 */
+export function verifyOtpConstantTime(candidate: string, expected: string): boolean {
+	const a = Buffer.from(candidate.trim().toUpperCase(), "utf8");
+	const b = Buffer.from(expected, "utf8");
+	if (a.length === 0 || a.length !== b.length) return false;
+	return timingSafeEqual(a, b);
+}
+
 /** 生成 CSPRNG 6 位分组一次性配对码（DRN-xxx-xxx）。 */
 export function generateGatewayOtp(): string {
 	const num = randomInt(0, 1_000_000).toString().padStart(6, "0");
@@ -165,9 +173,40 @@ async function persistGatewayState(filePath: string, state: PersistedGatewayStat
 	await chmod(filePath, 0o600);
 }
 
+function createSerializedSaver(filePath: string, getState: () => PersistedGatewayState): () => Promise<void> {
+	const queue: { tail: Promise<void> } = { tail: Promise.resolve() };
+	return () => {
+		const next = queue.tail.then(() => persistGatewayState(filePath, getState()));
+		queue.tail = next.catch(() => undefined);
+		return next;
+	};
+}
+
+function toPublicDevice(d: StoredMobileDevice, connectedIds: ReadonlySet<string>): MobilePairedDevice {
+	return {
+		id: d.id,
+		name: d.name,
+		platform: d.platform,
+		pairedAt: d.pairedAt,
+		lastSeenAt: d.lastSeenAt,
+		connected: connectedIds.has(d.id),
+	};
+}
+
+function buildStoredDevice(name: string, platform: string, token: string, now: number): StoredMobileDevice {
+	return {
+		id: randomUUID(),
+		name: name.trim().slice(0, 64) || "Mobile Device",
+		platform: platform.trim().slice(0, 32) || "mobile",
+		tokenHash: hashDeviceToken(token),
+		pairedAt: now,
+		lastSeenAt: now,
+	};
+}
+
 export function createMobileGatewayStore(filePath: string): MobileGatewayStore {
 	const holder: { state: PersistedGatewayState } = { state: cloneDefaults() };
-	const save = () => persistGatewayState(filePath, holder.state);
+	const save = createSerializedSaver(filePath, () => holder.state);
 
 	return {
 		filePath,
@@ -198,14 +237,7 @@ export function createMobileGatewayStore(filePath: string): MobileGatewayStore {
 		},
 		async registerDevice({ name, platform, now = Date.now() }) {
 			const token = generateDeviceToken();
-			const device: StoredMobileDevice = {
-				id: randomUUID(),
-				name: name.trim().slice(0, 64) || "Mobile Device",
-				platform: platform.trim().slice(0, 32) || "mobile",
-				tokenHash: hashDeviceToken(token),
-				pairedAt: now,
-				lastSeenAt: now,
-			};
+			const device = buildStoredDevice(name, platform, token, now);
 			holder.state = { ...holder.state, devices: [...holder.state.devices, device] };
 			await save();
 			return { device, token };
@@ -229,14 +261,6 @@ export function createMobileGatewayStore(filePath: string): MobileGatewayStore {
 			await save();
 			return true;
 		},
-		listPublicDevices: (connectedIds) =>
-			holder.state.devices.map((d) => ({
-				id: d.id,
-				name: d.name,
-				platform: d.platform,
-				pairedAt: d.pairedAt,
-				lastSeenAt: d.lastSeenAt,
-				connected: connectedIds.has(d.id),
-			})),
+		listPublicDevices: (connectedIds) => holder.state.devices.map((d) => toPublicDevice(d, connectedIds)),
 	};
 }

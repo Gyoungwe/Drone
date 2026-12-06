@@ -93,6 +93,7 @@ const DESKTOP_ONLY_CHANNELS = new Set<string>([
 	channelOf(PackagesContract, "updatePackage"),
 	channelOf(PackagesContract, "rollbackPackage"),
 	channelOf(PackagesContract, "removePackage"),
+	channelOf(PackagesContract, "previewPluginSource"),
 	channelOf(PackagesContract, "installPluginSource"),
 	channelOf(PackagesContract, "updateInstalledSkill"),
 	channelOf(McpContract, "setServerEnabled"),
@@ -111,17 +112,24 @@ const DESKTOP_ONLY_CHANNELS = new Set<string>([
 	// 4. SSH 主机配置与远端终端
 	channelOf(ComputeContract, "saveHost"),
 	channelOf(ComputeContract, "removeHost"),
+	channelOf(ComputeContract, "probeHost"),
 	channelOf(ComputeContract, "openTerminal"),
+	channelOf(ComputeContract, "getTerminal"),
 	channelOf(ComputeContract, "writeTerminal"),
 	channelOf(ComputeContract, "closeTerminal"),
-	// 5. 完全放行模式与信任提升
+	// 5. 完全放行模式、课题名册边界与信任提升
 	channelOf(PermissionsContract, "save"),
 	channelOf(PermissionsContract, "reset"),
 	channelOf(PermissionsContract, "respondTrust"),
 	channelOf(PermissionsContract, "trustReview"),
 	channelOf(PermissionsContract, "allowedRevoke"),
 	channelOf(PermissionsContract, "openLocation"),
-	// 6. 宿主原生弹窗 / 外部打开 / 技能仓更新 / MobileLink 自身管理写接口
+	channelOf(SessionsContract, "ensureProjectTrust"),
+	channelOf(ProjectSpaceContract, "addProject"),
+	channelOf(ProjectSpaceContract, "removeProject"),
+	channelOf(ProjectSpaceContract, "importLegacyProjects"),
+	// 6. 宿主原生弹窗 / 外部打开 / 本地拖拽导入 / 技能仓更新 / MobileLink 全部管理接口
+	channelOf(AppContract, "importDroppedFile"),
 	channelOf(AppContract, "pickPath"),
 	channelOf(AppContract, "pickDirectory"),
 	channelOf(AppContract, "saveFileDialog"),
@@ -136,11 +144,13 @@ const DESKTOP_ONLY_CHANNELS = new Set<string>([
 	channelOf(AppContract, "checkResearchSkills"),
 	channelOf(AppContract, "updateResearchSkills"),
 	channelOf(AppContract, "restartForResearchSkills"),
+	channelOf(AppContract, "previewSkillUrl"),
 	channelOf(AppContract, "addSkillRepository"),
 	channelOf(AppContract, "checkSkillRepository"),
 	channelOf(AppContract, "updateSkillRepository"),
 	channelOf(AppContract, "removeSkillRepository"),
 	channelOf(AppContract, "saveKnowledgeVaultConfig"),
+	channelOf(MobileLinkContract, "getState"),
 	channelOf(MobileLinkContract, "setPrefs"),
 	channelOf(MobileLinkContract, "refreshOtp"),
 	channelOf(MobileLinkContract, "revokeDevice"),
@@ -196,7 +206,6 @@ const READONLY_ALLOWED_CHANNELS = new Set<string>([
 	channelOf(ComputeContract, "listJobs"),
 	channelOf(ComputeContract, "getJob"),
 	channelOf(ComputeContract, "getLogs"),
-	channelOf(ComputeContract, "getTerminal"),
 	channelOf(ComputeContract, "getOnboardingStatus"),
 	channelOf(BackgroundJobsContract, "getBackgroundJobsStatus"),
 	// Settings / Permissions / MCP / Packages / App / MobileLink 只读
@@ -238,10 +247,23 @@ const READONLY_ALLOWED_CHANNELS = new Set<string>([
 	channelOf(AppContract, "listSkillRepositories"),
 	channelOf(AppContract, "formalKnowledgeVault"),
 	channelOf(AppContract, "getKnowledgeVaultConfig"),
-	channelOf(MobileLinkContract, "getState"),
+]);
+
+/** 严禁向移动端 WebSocket 广播或写入 512 重放环的桌面敏感事件（防 OTP、OAuth 登录、信任请求与 SSH 终端输出泄露）。 */
+const BLOCKED_BROADCAST_CHANNELS = new Set<string>([
+	channelOf(MobileLinkContract, "changed"),
+	channelOf(SettingsContract, "loginEvent"),
+	channelOf(PermissionsContract, "trustRequest"),
+	channelOf(ComputeContract, "terminalOutput"),
+	channelOf(ComputeContract, "terminalClosed"),
 ]);
 
 const PERMISSION_SET_MODE_CHANNEL = channelOf(PermissionsContract, "setMode");
+const APP_SAVE_UI_STATE_CHANNEL = channelOf(AppContract, "saveUiState");
+
+export function isMobileBroadcastBlocked(channel: string): boolean {
+	return BLOCKED_BROADCAST_CHANNELS.has(channel);
+}
 
 /** 服务端 beforeInvoke 硬隔离：校验移动端调用是否允许执行。 */
 export function assertMobileMethodAllowed(
@@ -256,11 +278,24 @@ export function assertMobileMethodAllowed(
 			`Channel ${channel} is restricted to the desktop host`,
 		);
 	}
-	if (channel === PERMISSION_SET_MODE_CHANNEL && args[1] === "fullAccess") {
+	if (channel === PERMISSION_SET_MODE_CHANNEL && args[1] !== "default" && args[1] !== "strict") {
 		throw new MobileGatewayPolicyError(
 			"mobile_desktop_only",
 			channel,
-			"Switching to fullAccess mode is restricted to the desktop host",
+			"Switching to elevated permission mode is restricted to the desktop host",
+		);
+	}
+	if (
+		channel === APP_SAVE_UI_STATE_CHANNEL &&
+		typeof args[0] === "object" &&
+		args[0] !== null &&
+		"desktop" in args[0] &&
+		(args[0] as Record<string, unknown>).desktop !== undefined
+	) {
+		throw new MobileGatewayPolicyError(
+			"mobile_desktop_only",
+			channel,
+			"Modifying desktop host preferences is restricted to the desktop host",
 		);
 	}
 	if (accessMode === "readonly" && !READONLY_ALLOWED_CHANNELS.has(channel)) {
