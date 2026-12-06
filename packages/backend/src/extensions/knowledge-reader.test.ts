@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { KnowledgeSkeletonResult } from "@drone/shared";
@@ -154,5 +154,46 @@ describe("KnowledgeReader skeleton & lifecycle", () => {
 		await expect(reader(() => ({ v: 2, result: {} })).instance.query("overview", {})).rejects.toThrow(
 			/unexpected answer/,
 		);
+	});
+});
+
+describe("KnowledgeReader symlink & recovery regressions", () => {
+	it("rejects symlinked parent directories escaping vaultRoot and preserves dangling file symlinks", async () => {
+		const vaultDir = await mkdtemp(join(tmpdir(), "drone-kb-sym-vault-"));
+		const outsideDir = await mkdtemp(join(tmpdir(), "drone-kb-sym-out-"));
+		try {
+			await symlink(outsideDir, join(vaultDir, "Wiki"));
+			const { instance } = reader(() => ({ v: 1, result: { state: "bound" } }));
+			await expect(instance.act("initSkeleton", { vaultRoot: vaultDir, dryRun: false })).rejects.toThrow(
+				/symlink|outside/i,
+			);
+			await expect(readFile(join(outsideDir, "Index.md"), "utf-8")).rejects.toThrow();
+
+			await rm(join(vaultDir, "Wiki"));
+			await symlink(join(outsideDir, "missing.md"), join(vaultDir, "Home.md"));
+			const preview = (await instance.act("initSkeleton", {
+				vaultRoot: vaultDir,
+				dryRun: true,
+			})) as KnowledgeSkeletonResult;
+			expect(preview.items.find((i) => i.path === "Home.md")?.status).toBe("exists");
+		} finally {
+			await rm(vaultDir, { recursive: true, force: true });
+			await rm(outsideDir, { recursive: true, force: true });
+		}
+	});
+
+	it("resets cleanly via resetHost even after a failed host start", async () => {
+		const open = vi
+			.fn()
+			.mockRejectedValueOnce(new Error("boom"))
+			.mockResolvedValueOnce({
+				request: vi.fn(async () => ({ v: 1, result: { ok: true } })),
+				callTool: vi.fn(async () => ({})),
+				dispose: vi.fn(async () => undefined),
+			});
+		const instance = new KnowledgeReader({ agentDir: () => "/agent", bundled: () => [PKG], open });
+		await expect(instance.query("binding", {})).rejects.toThrow("boom");
+		expect(await instance.act("resetHost", {})).toEqual({ reset: true });
+		expect(await instance.query("binding", {})).toEqual({ ok: true });
 	});
 });

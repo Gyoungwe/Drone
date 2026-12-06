@@ -153,6 +153,13 @@ export async function writeKnowledgeVaultConfig(input: KnowledgeVaultConfig): Pr
 	const vault = await normalizeVaultDir(rawVault, enabled);
 	const emailInput = normalizeContactEmail(input.contactEmail);
 
+	if (input.profile !== undefined && !VALID_PROFILES.has(input.profile)) {
+		throw new Error("Invalid knowledge vault profile");
+	}
+	if (input.reviewMode !== undefined && !VALID_REVIEW_MODES.has(input.reviewMode)) {
+		throw new Error("Invalid knowledge vault reviewMode");
+	}
+
 	return serializePiSettingsWrite(async () => {
 		const settingsPath = resolvePiSettingsPath();
 		const root = await readPiSettingsObject(settingsPath);

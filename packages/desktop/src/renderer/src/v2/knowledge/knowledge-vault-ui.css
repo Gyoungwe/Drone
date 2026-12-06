@@ -4,6 +4,7 @@
 	display: inline-flex;
 	align-items: center;
 	gap: var(--space-2);
+	max-width: min(100%, 54ch);
 	padding: 2px var(--space-3);
 	border: 1px solid var(--color-border);
 	border-radius: 999px;
@@ -17,6 +18,12 @@
 		background-color 0.15s var(--ease-editorial);
 }
 
+.v2-kn-vault-btn > [role="status"] {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
 .v2-kn-vault-btn:hover {
 	border-color: var(--color-ink-dim);
 	background: var(--color-hover);
@@ -28,6 +35,7 @@
 }
 
 .v2-kn-vault-cta {
+	flex: none;
 	color: var(--color-ink-dim);
 	font-size: 11px;
 }
@@ -202,6 +210,10 @@
 
 /* ── 体检与整理 Diff 预览工作台 ───────────────────────────── */
 
+.em-card[data-testid="v2-kn-tidy-modal"] {
+	max-width: min(860px, calc(100vw - 2rem));
+}
+
 .v2-kn-tidy-controls {
 	display: flex;
 	align-items: center;
@@ -346,6 +358,16 @@
 	background: var(--color-canvas);
 }
 
+.v2-kn-diff-head .v2-kn-pills {
+	flex: none;
+}
+
+.v2-kn-diff-head .v2-kn-pills > button {
+	white-space: nowrap;
+	flex-shrink: 0;
+	padding: 0 var(--space-2);
+}
+
 .v2-kn-diff-title {
 	display: flex;
 	align-items: center;
@@ -353,10 +375,17 @@
 	font-size: 12px;
 	min-width: 0;
 	overflow: hidden;
+}
+
+.v2-kn-diff-title > .v2-kn-mono {
+	min-width: 0;
+	overflow: hidden;
 	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .v2-kn-diff-stat {
+	flex: none;
 	font-family: var(--v2-font-mono, var(--font-mono));
 	font-size: 11px;
 	font-weight: 600;

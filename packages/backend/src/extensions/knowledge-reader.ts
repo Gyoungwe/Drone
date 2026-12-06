@@ -92,7 +92,9 @@ export class KnowledgeReader {
 	async dispose(): Promise<void> {
 		const host = this.host;
 		this.host = undefined;
-		if (host) await (await host).dispose();
+		if (!host) return;
+		const instance = await host.catch(() => undefined);
+		if (instance) await instance.dispose();
 	}
 
 	private async requestTopic(

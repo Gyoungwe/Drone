@@ -172,7 +172,8 @@ function useTidyPlanState(revision: number | null, cwd: string | undefined, onMu
 		[cwd, patch],
 	);
 
-	useLoadInitialPlan(revision, cwd, (plan) => patch({ plan }), loadPlanFiles);
+	const setPlan = useCallback((plan: KnowledgeTidyPlanSummaryView) => patch({ plan }), [patch]);
+	useLoadInitialPlan(revision, cwd, setPlan, loadPlanFiles);
 	const actions = useTidyActions(st, patch, revision, scope, loadPlanFiles, onMutated);
 
 	return {

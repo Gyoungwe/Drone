@@ -62,8 +62,8 @@ export type KnowledgeActionRequest = Static<typeof KnowledgeActionRequestSchema>
 
 export const KnowledgeReadContract = defineDomain("knowledgeRead", {
 	methods: {
-		query: { args: Type.Tuple([KnowledgeReadRequestSchema]), result: Type.Unknown() },
-		act: { args: Type.Tuple([KnowledgeActionRequestSchema]), result: Type.Unknown() },
+		query: { args: Type.Tuple([KnowledgeReadRequestSchema]), result: Type.Unknown(), access: "desktop" },
+		act: { args: Type.Tuple([KnowledgeActionRequestSchema]), result: Type.Unknown(), access: "desktop" },
 	},
 });
 

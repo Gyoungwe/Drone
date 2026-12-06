@@ -41,14 +41,19 @@ async function saveVaultBinding(
 
 function useVaultBindInit(onConfig: (cfg: KnowledgeVaultConfig) => void, onFormal: (dir: string) => void) {
 	useEffect(() => {
+		let live = true;
 		const pi = getPi();
 		void Promise.allSettled([
 			pi.getKnowledgeVaultConfig(),
 			typeof pi.formalKnowledgeVault === "function" ? pi.formalKnowledgeVault() : Promise.resolve(null),
 		]).then(([cfgRes, formalRes]) => {
+			if (!live) return;
 			if (cfgRes.status === "fulfilled" && cfgRes.value) onConfig(cfgRes.value);
 			if (formalRes.status === "fulfilled" && formalRes.value) onFormal(formalRes.value);
 		});
+		return () => {
+			live = false;
+		};
 	}, [onConfig, onFormal]);
 }
 
@@ -111,7 +116,8 @@ function useVaultBindState(onBound: () => void, onClose: () => void) {
 		},
 		[loadPreview, patch],
 	);
-	useVaultBindInit(onConfig, (formalVault) => patch({ formalVault }));
+	const onFormal = useCallback((formalVault: string) => patch({ formalVault }), [patch]);
+	useVaultBindInit(onConfig, onFormal);
 
 	const pickDir = async () => {
 		const picked = await getPi().pickDirectory();

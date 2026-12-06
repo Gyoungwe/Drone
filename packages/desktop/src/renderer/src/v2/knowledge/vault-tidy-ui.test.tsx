@@ -107,6 +107,15 @@ describe("Knowledge Vault Onboarding & Tidy Diff UI (T818)", () => {
 			}),
 		);
 		expect(screen.getByText("Wiki/Index.md")).toBeTruthy();
+
+		// Switching profile or expanding skeleton must not re-run initial config fetch and clobber picked vault
+		const configCallsBefore = pi.getKnowledgeVaultConfig.mock.calls.length;
+		fireEvent.click(screen.getByRole("button", { name: "课题工作库" }));
+		await waitFor(() =>
+			expect(screen.getByRole("button", { name: "课题工作库" }).getAttribute("aria-pressed")).toBe("true"),
+		);
+		expect(pi.getKnowledgeVaultConfig).toHaveBeenCalledTimes(configCallsBefore);
+		expect(screen.getByText("/tmp/demo-vault")).toBeTruthy();
 	});
 });
 
@@ -196,6 +205,56 @@ describe("Knowledge Tidy Diff & Skills Connector UI (T818)", () => {
 				expect.objectContaining({ action: "tidyUndo", input: { revision: 7, batchId: "batch-99" } }),
 			),
 		);
+	});
+});
+
+describe("Knowledge Tidy Plan Regression (T818)", () => {
+	beforeEach(() => {
+		useI18nStore.setState({ language: "zh" });
+		useSessionsStore.setState({ cwd: "/work/demo" } as never);
+	});
+	afterEach(() => {
+		cleanup();
+		vi.restoreAllMocks();
+	});
+
+	it("keeps excluded file state and avoids reload loops when an initial tidy plan already exists", async () => {
+		const knowledgeRead = vi.fn(async ({ query }: { query: string }) => {
+			if (query === "overview") {
+				return {
+					state: "bound",
+					binding: { vaultId: "v1", revision: 7, label: "LabVault" },
+					project: null,
+					index: { coverage: "ready", noteCount: 4 },
+					recentNotes: [],
+				};
+			}
+			if (query === "tidyPlans") return [{ id: "plan-existing", files: 2, staged: true }];
+			if (query === "tidyFiles") {
+				return {
+					id: "plan-existing",
+					total: 2,
+					offset: 0,
+					limit: 50,
+					items: [
+						{ path: "Notes/a.md", categories: ["frontmatter"], diff: SAMPLE_DIFF },
+						{ path: "Notes/b.md", categories: ["links"], diff: SAMPLE_DIFF },
+					],
+				};
+			}
+			return {};
+		});
+		installBasePi({ knowledgeRead });
+
+		render(<VaultTidyReviewModal onClose={vi.fn()} onMutated={vi.fn()} onOpenBind={vi.fn()} />);
+		await waitFor(() => expect(screen.getByRole("checkbox", { name: "Notes/a.md" })).toBeTruthy());
+
+		const readsBeforeToggle = knowledgeRead.mock.calls.filter(([r]) => r.query === "tidyPlans").length;
+		const checkbox = screen.getByRole("checkbox", { name: "Notes/a.md" }) as HTMLInputElement;
+		fireEvent.click(checkbox);
+		expect(checkbox.checked).toBe(false);
+		expect(screen.getByTestId("v2-kn-tidy-apply-btn").textContent).toContain("1");
+		expect(knowledgeRead.mock.calls.filter(([r]) => r.query === "tidyPlans").length).toBe(readsBeforeToggle);
 	});
 });
 
