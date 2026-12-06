@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { RESEARCH_SKILL_SOURCES } from "./research-skills";
-import {
-	resolveWorkflowStage,
-	WORKFLOW_DIRECTIONS,
-	WORKFLOW_PROFILES,
-	WORKFLOW_STAGES,
-	workflowProfile,
-} from "./workflow-catalog";
+import { WORKFLOW_DIRECTIONS, WORKFLOW_PROFILES, WORKFLOW_STAGES, workflowProfile } from "./workflow-catalog";
 
 describe("reviewed six-direction catalog", () => {
 	it("covers every locked skill plus exactly seven first-party skills, without deleting or renaming sources", () => {
@@ -26,25 +20,6 @@ describe("reviewed six-direction catalog", () => {
 		expect(workflowProfile("drone-ui-plugin")?.direction).toBe("engineering");
 		expect(workflowProfile("research-show-me")?.direction).toBe("presentation");
 		expect(workflowProfile("user-custom-skill")).toBeUndefined();
-	});
-	it("never infers installed commands from the inventory or an unsupported candidate", () => {
-		for (const stage of WORKFLOW_STAGES) {
-			expect(resolveWorkflowStage(stage, [])).toBeUndefined();
-			expect(
-				resolveWorkflowStage(
-					stage,
-					stage.commands.map((name) => ({ name, supported: false })),
-				),
-			).toBeUndefined();
-			expect(
-				resolveWorkflowStage(
-					stage,
-					stage.commands.map((name) => ({ name, supported: true, source: "builtin" })),
-				),
-			).toBeUndefined();
-			const actual = { name: stage.commands[0]!, supported: true };
-			expect(resolveWorkflowStage(stage, [actual])).toBe(actual);
-		}
 	});
 	it("preserves incompatible contracts and exact ARS commands as separate choices", () => {
 		const stage = (id: string) => WORKFLOW_STAGES.find((s) => s.id === id)!;

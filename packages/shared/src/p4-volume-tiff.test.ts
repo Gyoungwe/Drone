@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { mrcBytes, niftiBytes, tiffBytes } from "../test/fixtures/p4-fixtures";
 import { fileTypeOf } from "./file-types";
-import { mrcBytes, niftiBytes, tiffBytes } from "./p4-fixtures";
 import { decodeTiff, readTiffInfo } from "./tiff-preview";
 import { parseMrc, parseNifti, parseVolume, sliceToRgba, volumeMip, volumeSlice } from "./volume-preview";
 

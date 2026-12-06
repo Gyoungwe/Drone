@@ -161,23 +161,6 @@ export {
 	type ComputeProposalQuestion,
 	preflightComputeSubmission,
 } from "./services/compute-preflight";
-export {
-	createRnaseqExecutionService,
-	executeRnaseqFixture,
-	planRnaseqExecution,
-	preflightExecution,
-	preflightRnaseqExecution,
-	type RnaseqExecutionPlan,
-	RnaseqExecutionService,
-	type RnaseqExecutionServiceOptions,
-	type RnaseqIntentInput,
-	type RnaseqPreflight,
-	type RnaseqSubmitResult,
-	type RnaseqSubmitter,
-	routeExecutionIntent,
-	routeRnaseqIntent,
-	runRnaseqFixture,
-} from "./services/execution-route";
 export { InstitutionalService, type InstitutionalServicePort } from "./services/institutional";
 export { ItemsService, type ItemsServicePort } from "./services/items";
 export {

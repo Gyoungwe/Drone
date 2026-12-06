@@ -67,14 +67,6 @@ export interface ExampleTask {
 	entrypoints?: ExampleTaskEntrypoint[];
 }
 
-export const EXAMPLE_TASK_ACCEPTANCE_KINDS: readonly ExampleTaskAcceptanceKind[] = [
-	"file",
-	"human_review",
-	"zotero_item",
-	"wiki_review",
-];
-export const EXAMPLE_TASK_INPUT_KINDS: readonly ExampleTaskInputKind[] = ["text", "path", "doi", "select"];
-
 export const EXAMPLE_TASKS = examples as ExampleTask[];
 
 export function exampleTask(id: string): ExampleTask | undefined {

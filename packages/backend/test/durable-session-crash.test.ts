@@ -1,10 +1,15 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { stableStringify } from "@drone/shared";
 import { afterEach, describe, expect, it } from "vitest";
-import { externalEffectKey } from "../../compute/src/jobs/idempotency";
+
+function effectIdempotencyKey(namespace: string, identity: unknown): string {
+	return `${namespace}:${createHash("sha256").update(stableStringify(identity)).digest("hex")}`;
+}
 
 /**
  * Process-boundary regression test for the durable session contract.
@@ -40,7 +45,7 @@ describe("durable session process recovery", () => {
 		const agentModule = pathToFileURL(
 			resolve(__dirname, "../../../node_modules/@earendil-works/pi-coding-agent/dist/index.js"),
 		).href;
-		const effectKey = externalEffectKey("knowledge.ingest", { project: "fixture", title: "结论" });
+		const effectKey = effectIdempotencyKey("knowledge.ingest", { project: "fixture", title: "结论" });
 		const state = JSON.stringify({
 			dir,
 			journalModule,

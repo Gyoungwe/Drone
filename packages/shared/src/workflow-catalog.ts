@@ -46,7 +46,7 @@ export const WORKFLOW_DIRECTIONS = [
 	},
 ] as const;
 export type WorkflowDirection = (typeof WORKFLOW_DIRECTIONS)[number]["id"];
-export type WorkflowGroup = WorkflowDirection | "internal";
+type WorkflowGroup = WorkflowDirection | "internal";
 export const WORKFLOW_PROFILES = profiles as Array<{
 	name: string;
 	direction: WorkflowGroup;
@@ -57,7 +57,7 @@ const byName = new Map(WORKFLOW_PROFILES.map((p) => [p.name, p]));
 export function workflowProfile(name: string) {
 	return byName.get(name.replace(/^skill:/, ""));
 }
-export interface WorkflowStage {
+interface WorkflowStage {
 	id: string;
 	direction: WorkflowDirection;
 	label: { zh: string; en: string };
@@ -511,26 +511,3 @@ export function workflowStageForSkill(name: string) {
 						: undefined)
 	);
 }
-/** Resolve only commands actually registered by the current SDK. No catalog-only/disabled capability is invented. */
-export function resolveWorkflowStage<T extends { name: string; supported: boolean; source?: string }>(
-	stage: WorkflowStage,
-	commands: readonly T[],
-): T | undefined {
-	return stage.commands
-		.map((name) =>
-			commands.find(
-				(c) =>
-					c.name === name &&
-					c.supported &&
-					(!c.source || c.source === (name.startsWith("skill:") ? "skill" : "template")),
-			),
-		)
-		.find((c) => c !== undefined);
-}
-export const WORKFLOW_OWNER_NAMES: ReadonlySet<string> = new Set([
-	...WORKFLOW_STAGES.flatMap((s) => s.commands.filter((n) => n.startsWith("skill:")).map((n) => n.slice(6))),
-	"academic-paper",
-	"academic-paper-reviewer",
-	"academic-pipeline",
-	"deep-research",
-]);
