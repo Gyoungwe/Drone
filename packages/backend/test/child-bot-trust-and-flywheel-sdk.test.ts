@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
@@ -148,15 +148,23 @@ it("plain research directory trusts child bots by default and exposes analysis &
 it("keeps untrusted project with .pi/extensions and explicitly denied directories blocked", async () => {
 	const agentDir = makeTempDir("t824-untrusted-agent-");
 	const untrustedCwd = makeTempDir("t824-untrusted-proj-");
+	const mcpCwd = makeTempDir("t824-untrusted-mcp-");
+	const symlinkParent = makeTempDir("t824-symlink-parent-");
+	const symlinkCwd = join(symlinkParent, "escape-link");
 	const deniedCwd = makeTempDir("t824-denied-proj-");
 	vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
 	writeUntrustedProjectExtension(untrustedCwd);
+	mkdirSync(join(mcpCwd, ".pi"), { recursive: true });
+	writeFileSync(join(mcpCwd, ".pi", "mcp.json"), '{"mcpServers":{}}\n', "utf8");
+	symlinkSync(untrustedCwd, symlinkCwd);
 
 	const faux = fauxProvider({ provider: "t824-untrusted-faux", tokensPerSecond: 0 });
 	const service = createProductionDefaultService(untrustedCwd);
 	try {
 		const extDeps = service.sessionExtensionDependencies();
 		expect(extDeps.projectTrusted?.(untrustedCwd)).toBe(false);
+		expect(extDeps.projectTrusted?.(mcpCwd)).toBe(false);
+		expect(extDeps.projectTrusted?.(symlinkCwd)).toBe(false);
 		service.projectTrust.store.setMany([{ path: deniedCwd, decision: false }]);
 		expect(extDeps.projectTrusted?.(deniedCwd)).toBe(false);
 

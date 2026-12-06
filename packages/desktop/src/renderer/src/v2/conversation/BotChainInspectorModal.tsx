@@ -1,4 +1,5 @@
 import { messagesToUIMessages, type UIMessage } from "@drone/shared";
+import MarkdownRender from "markstream-react";
 import { useEffect, useMemo, useState } from "react";
 import { getPi } from "../../api";
 import { BotAvatar, type BotRing, resolveBotAvatar } from "../../components/bots/BotAvatar";
@@ -7,7 +8,6 @@ import { useHandoff } from "../../components/bots/use-handoff";
 import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useT } from "../../i18n";
 import { useBotsStore } from "../../stores/bots";
-import { PopupText } from "../blocks/PopupText";
 import type { BotChainGroup, ChainNode } from "./chain-trajectory";
 
 export function chainNodeTone(node: ChainNode): string {
@@ -99,7 +99,11 @@ function SubagentTranscriptSection({ sessionFile }: { sessionFile: string }) {
 								))}
 							</div>
 						)}
-						{msg.text.trim() && <PopupText text={msg.text} />}
+						{msg.text.trim() && (
+							<div className="markdown-body select-text">
+								<MarkdownRender content={msg.text} final fade={false} deferNodesUntilVisible={false} />
+							</div>
+						)}
 					</div>
 				) : msg.kind === "error" ? (
 					<p key={msg.id} className="v2-chain-modal-err">
@@ -216,7 +220,9 @@ function InspectorBody({
 				<section className="v2-chain-modal-sec">
 					<h4 className="v2-chain-modal-sec-title">{t("message.v2.panel.chainReportTitle")}</h4>
 					<div className="v2-chain-report-body" data-testid="v2-chain-inspector-report">
-						<PopupText text={reportText} />
+						<div className="markdown-body select-text">
+							<MarkdownRender content={reportText} final fade={false} deferNodesUntilVisible={false} />
+						</div>
 					</div>
 				</section>
 			)}
@@ -259,7 +265,7 @@ export function BotChainInspectorModal({
 			title={t("message.v2.panel.chainInspectorTitle", { bot: activeGroup.botId })}
 			subtitle={t("message.v2.panel.chainInspectorSubtitle", { count: activeGroup.count })}
 			onClose={onClose}
-			actions={[{ label: t("common.close"), variant: "primary", onClick: onClose }]}
+			actions={[{ label: t("common.close"), variant: "primary", autoFocus: true, onClick: onClose }]}
 		>
 			<div className="v2-chain-modal" data-testid="v2-chain-inspector-modal">
 				<InspectorTabs

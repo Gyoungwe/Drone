@@ -80,4 +80,33 @@ describe("applyMainBotInitialTools", () => {
 
 		expect(setActiveToolsByName).not.toHaveBeenCalled();
 	});
+
+	it("deduplicates mixed-case duplicates and never introduces unregistered tool names", async () => {
+		const { session, getActive } = makeFakeSession([
+			"read",
+			"bash",
+			"capability_load",
+			"tool_search",
+			"subagent",
+			"analysis_run",
+		]);
+		const bots = makeFakeBots([
+			"READ",
+			"read",
+			"Bash",
+			"SUBAGENT",
+			"subagent",
+			"nonexistent_ghost_tool",
+			"codemode",
+		]);
+
+		await applyMainBotInitialTools(session, "/tmp/research-project", bots, true);
+
+		const active = getActive();
+		expect(active).toEqual(["read", "bash", "capability_load", "tool_search", "subagent"]);
+		expect(new Set(active).size).toBe(active.length);
+		expect(active).not.toContain("nonexistent_ghost_tool");
+		expect(active).not.toContain("codemode");
+		expect(active).not.toContain("analysis_run");
+	});
 });

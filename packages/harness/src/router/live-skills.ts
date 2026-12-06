@@ -1,6 +1,11 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { loadSkillsFromDir, type Skill } from "@earendil-works/pi-coding-agent";
+import {
+	hasTrustRequiringProjectResources,
+	loadSkillsFromDir,
+	ProjectTrustStore,
+	type Skill,
+} from "@earendil-works/pi-coding-agent";
 import type { RouterConfig } from "./config.ts";
 
 export interface LiveSkillsCache {
@@ -9,18 +14,25 @@ export interface LiveSkillsCache {
 	projectPiTrusted?: boolean;
 }
 
+function canonicalPath(filePath: string): string {
+	try {
+		return realpathSync(filePath);
+	} catch {
+		return resolve(filePath);
+	}
+}
+
 function isUnderDir(filePath: string, dir: string): boolean {
-	const rel = relative(resolve(dir), resolve(filePath));
+	const rel = relative(canonicalPath(dir), canonicalPath(filePath));
 	return rel === "" || (!rel.startsWith("..") && !rel.startsWith("/"));
 }
 
-function hasProtectedPiResources(cwd: string): boolean {
-	const piDir = join(cwd, ".pi");
-	return (
-		existsSync(join(piDir, "extensions")) ||
-		existsSync(join(piDir, "settings.json")) ||
-		existsSync(join(piDir, "mcp.json"))
-	);
+function readTrustDecision(agentDir: string, cwd: string): boolean | null {
+	try {
+		return new ProjectTrustStore(agentDir).get(cwd);
+	} catch {
+		return null;
+	}
 }
 
 function hasProjectSkills(skills: readonly Skill[], cwd: string): boolean {
@@ -62,8 +74,8 @@ function mergeSkills(
 
 /**
  * Resolves live skills for the current turn. When `dirty` is true (or no snapshot exists yet), rescans user
- * skill directories and permitted project skill directories, merging additions/updates/removals with Pi's
- * non-directory skills (bundled extensions, npm packages, etc.) without restarting the session.
+ * skill directories and trusted project skill directories, merging additions/updates/removals with Pi's
+ * non-directory skills without bypassing project trust for untrusted protected workspaces.
  */
 export function resolveLiveSkills(
 	baseSkills: readonly Skill[],
@@ -82,10 +94,12 @@ export function resolveLiveSkills(
 		{ dir: join(config.agentDir, "skills"), scope: "user" },
 		{ dir: join(config.homeDir, ".agents", "skills"), scope: "user" },
 	];
-	if (cache.projectPiTrusted) {
+	const decision = readTrustDecision(config.agentDir, cwd);
+	const allowProjectSkills =
+		decision !== false &&
+		(decision === true || cache.projectPiTrusted || !hasTrustRequiringProjectResources(cwd));
+	if (allowProjectSkills) {
 		targets.push({ dir: join(cwd, ".pi", "skills"), scope: "project" });
-		targets.push({ dir: join(cwd, ".agents", "skills"), scope: "project" });
-	} else if (!hasProtectedPiResources(cwd)) {
 		targets.push({ dir: join(cwd, ".agents", "skills"), scope: "project" });
 	}
 	const diskSkills: Skill[] = [];

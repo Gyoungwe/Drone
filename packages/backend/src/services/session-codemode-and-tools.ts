@@ -186,9 +186,13 @@ export async function applyMainBotInitialTools(
 	}
 	if (!mainTools?.length) return;
 	const allowSet = new Set([...mainTools, ...MAIN_CORE_HARNESS_TOOLS].map((name) => name.toLowerCase()));
-	const nextActive = session
-		.getAllTools()
-		.map((tool) => tool.name)
-		.filter((name) => allowSet.has(name.toLowerCase()));
+	const nextActive = [
+		...new Set(
+			session
+				.getAllTools()
+				.map((tool) => tool.name)
+				.filter((name) => allowSet.has(name.toLowerCase())),
+		),
+	];
 	if (nextActive.length > 0) session.setActiveToolsByName(nextActive);
 }

@@ -1,9 +1,9 @@
 import type { SubagentRunUi } from "@drone/shared";
+import MarkdownRender from "markstream-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { SubagentAvatar } from "../../components/chat/SubagentAvatar";
 import { avatarStateForPanelStatus, avatarStateForRunUi } from "../../components/chat/subagent-avatar";
 import { useT } from "../../i18n";
-import { PopupText } from "../blocks/PopupText";
 import { BotChainInspectorModal } from "./BotChainInspectorModal";
 import { type ChainNode, groupChainNodesByBot } from "./chain-trajectory";
 import { extractSubagentPreviewLines, summarizeSubagentOutput } from "./process-model";
@@ -122,6 +122,19 @@ function useHoverDelay(disabled: boolean) {
 		clear();
 		setOpen(false);
 	};
+	useEffect(() => {
+		if (!open) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape") return;
+			if (openTimer.current) clearTimeout(openTimer.current);
+			if (closeTimer.current) clearTimeout(closeTimer.current);
+			openTimer.current = null;
+			closeTimer.current = null;
+			setOpen(false);
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [open]);
 	return { open, scheduleOpen, scheduleClose, dismiss };
 }
 
@@ -148,7 +161,9 @@ function ExpandedReportPanel({
 			)}
 			<div className="v2-subrun-expanded-body">
 				{output?.trim() ? (
-					<PopupText text={output} />
+					<div className="markdown-body select-text">
+						<MarkdownRender content={output} final fade={false} deferNodesUntilVisible={false} />
+					</div>
 				) : (
 					<p className="v2-subrun-hover-muted">{liveHint || t("message.v2.subagent.noOutputYet")}</p>
 				)}
