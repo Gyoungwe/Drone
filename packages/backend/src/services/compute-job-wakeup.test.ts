@@ -68,4 +68,28 @@ describe("attachComputeJobWakeup", () => {
 		});
 		h.detach();
 	});
+
+	it("swallows relay rejection safely and stops emitting after detach", async () => {
+		const box: { handler: ((event: ComputeEvent) => void) | null } = { handler: null };
+		const emitInternalEvent = vi.fn(async () => {
+			throw new Error("relay unavailable");
+		});
+		const detach = attachComputeJobWakeup({
+			compute: {
+				onEvent: (fn) => {
+					box.handler = fn;
+					return () => {
+						box.handler = null;
+					};
+				},
+				getJob: vi.fn(async () => null),
+			},
+			waitRelay: { emitInternalEvent },
+			now: () => 1_700_000_200_000,
+		});
+		box.handler?.({ id: "e5", jobId: "job-fail-1", type: "status", status: "failed", at: 1_700_000_200_000 });
+		await vi.waitFor(() => expect(emitInternalEvent).toHaveBeenCalledTimes(1));
+		detach();
+		expect(box.handler).toBeNull();
+	});
 });

@@ -105,6 +105,8 @@ export function buildJobFinishedPayload(
 	};
 }
 
+const MAX_NOTIFIED_JOBS = 2048;
+
 /**
  * Bridges terminal compute job transitions (local, SSH, Slurm, PBS) onto
  * `WaitRelayService` so armed `bot_wait` watchers wake automatically once per job.
@@ -112,15 +114,24 @@ export function buildJobFinishedPayload(
 export function attachComputeJobWakeup(deps: ComputeJobWakeupDeps): () => void {
 	const notified = new Set<string>();
 	const now = deps.now ?? (() => Date.now());
-	return deps.compute.onEvent((event) => {
+	const unsubscribe = deps.compute.onEvent((event) => {
 		const status = resolveTerminalStatus(event);
 		if (!status || notified.has(event.jobId)) return;
+		if (notified.size >= MAX_NOTIFIED_JOBS) {
+			const oldest = notified.values().next().value;
+			if (oldest !== undefined) notified.delete(oldest);
+		}
 		notified.add(event.jobId);
 		void Promise.resolve(deps.compute.getJob(event.jobId))
 			.catch(() => null)
 			.then((job) => {
 				const payload = buildJobFinishedPayload(event, status, job, now());
 				return deps.waitRelay.emitInternalEvent("compute.job_finished", payload);
-			});
+			})
+			.catch(() => undefined);
 	});
+	return () => {
+		unsubscribe();
+		notified.clear();
+	};
 }

@@ -299,6 +299,12 @@ it("child-mcp mounts only bot-declared mcpServers (default deferred) and mounts 
 	expect(unassigned).toEqual([]);
 	expect(childMcpExtensions(unassigned, agentDir)).toEqual([]);
 
+	const reviewDenied = await resolveChildMcpServers(
+		{ botId: "review", cwd, mcpServers: ["biomcp"], sourcePath: botMd },
+		{ projectTrusted: true },
+	);
+	expect(reviewDenied).toEqual([]);
+
 	const bundled = readBundledExtensions([EXT_MODULES, WORKSPACE_MODULES]);
 	const bots = new BotHostRuntime({
 		agentDir: () => agentDir,

@@ -13,8 +13,8 @@ import subprocess
 import time
 from pathlib import Path
 
-SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
-SAFE_PATH_RE = re.compile(r"^[A-Za-z0-9_./:@+-]+$")
+SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+SAFE_PATH_RE = re.compile(r"^[A-Za-z0-9_./:@+][A-Za-z0-9_./:@+-]*$")
 SLURM_ID_RE = re.compile(r"^[0-9]+(?:_[0-9]+)?$")
 PBS_ID_RE = re.compile(r"^[0-9]+(?:\[\])?(?:\.[A-Za-z0-9._-]+)?$")
 
@@ -69,10 +69,13 @@ def _run_text(argv, command_runner=subprocess.run, timeout=10):
 
 def start_slurm(directory, spec, worker_cmd, execution_mode, write_status, utc_now, runner_error,
                 command_runner=subprocess.run):
+    job_id = spec.get("jobId")
+    if not isinstance(job_id, str) or not SAFE_NAME_RE.match(job_id):
+        raise runner_error("invalid-resource", "jobId is invalid")
     res_spec = spec.get("resources") or {}
     cpus, memory, wall = max(1, int(res_spec.get("cpus", 1))), int(res_spec.get("memoryBytes", 0)), int(res_spec.get("wallTimeSeconds", 86400))
     args = [
-        "sbatch", "--parsable", "--job-name=drone-%s" % spec["jobId"], "--comment=%s" % spec["jobId"],
+        "sbatch", "--parsable", "--job-name=drone-%s" % job_id, "--comment=%s" % job_id,
         "--cpus-per-task=%d" % cpus, "--time=%d" % max(1, int((wall + 59) / 60)),
     ]
     if memory > 0:
@@ -117,7 +120,9 @@ def slurm_state(directory, current_status, write_status, utc_now, command_runner
     scheduler_id = current_status.get("schedulerJobId")
     if not scheduler_id:
         return current_status
-    queue = _run_text(["squeue", "-j", str(scheduler_id), "-h", "-o", "%T|%M|%R"], command_runner, 10)
+    if not isinstance(scheduler_id, str) or not SLURM_ID_RE.fullmatch(scheduler_id):
+        return write_status(directory, "unknown", message="invalid slurm scheduler job id")
+    queue = _run_text(["squeue", "-j", scheduler_id, "-h", "-o", "%T|%M|%R"], command_runner, 10)
     if queue:
         parts = queue.splitlines()[0].strip().split("|")
         raw_state = parts[0].strip().upper() if parts else ""
@@ -211,12 +216,15 @@ def cleanup_slurm(submission, command_runner=subprocess.run):
 
 def start_pbs(directory, spec, worker_cmd, execution_mode, write_status, utc_now, runner_error,
               command_runner=subprocess.run):
+    job_id = spec.get("jobId")
+    if not isinstance(job_id, str) or not SAFE_NAME_RE.match(job_id):
+        raise runner_error("invalid-resource", "jobId is invalid")
     res_spec = spec.get("resources") or {}
     cpus, memory, wall = max(1, int(res_spec.get("cpus", 1))), int(res_spec.get("memoryBytes", 0)), int(res_spec.get("wallTimeSeconds", 86400))
     res_items = ["ncpus=%d" % cpus, "walltime=%s" % _format_walltime(wall)]
     if memory > 0:
         res_items.append("mem=%dmb" % max(1, int((memory + 1024 * 1024 - 1) / (1024 * 1024))))
-    args = ["qsub", "-N", ("drone-%s" % spec["jobId"])[:15], "-l", ",".join(res_items)]
+    args = ["qsub", "-N", ("drone-%s" % job_id)[:15], "-l", ",".join(res_items)]
     queue = spec.get("queue") or spec.get("partition")
     if queue:
         if not SAFE_NAME_RE.match(queue):
@@ -243,7 +251,9 @@ def pbs_state(directory, current_status, write_status, utc_now, command_runner=s
     scheduler_id = current_status.get("schedulerJobId")
     if not scheduler_id:
         return current_status
-    text = _run_text(["qstat", "-f", str(scheduler_id)], command_runner, 10)
+    if not isinstance(scheduler_id, str) or not PBS_ID_RE.fullmatch(scheduler_id):
+        return write_status(directory, "unknown", message="invalid pbs scheduler job id")
+    text = _run_text(["qstat", "-f", scheduler_id], command_runner, 10)
     if not text:
         return write_status(directory, "unknown", message="pbs scheduler state is unavailable")
     m_state = re.search(r"^\s*job_state\s*=\s*([A-Za-z])", text, re.MULTILINE)
@@ -297,16 +307,27 @@ def dry_run_pipeline(payload, command_runner=subprocess.run, which=shutil.which)
     if config_path is not None and (not isinstance(config_path, str) or not SAFE_PATH_RE.match(config_path) or ".." in config_path):
         raise ValueError("invalid pipeline configPath")
     container = payload.get("containerRuntime", "auto")
+    if container not in ("auto", "none", "apptainer", "singularity"):
+        raise ValueError("invalid containerRuntime")
+    executable = payload.get("executable")
+    if executable is None or executable == "":
+        resolved_exec = engine
+    else:
+        if not isinstance(executable, str) or not SAFE_PATH_RE.match(executable) or ".." in executable:
+            raise ValueError("invalid pipeline executable")
+        if Path(executable).name != engine:
+            raise ValueError("pipeline executable basename must match engine")
+        resolved_exec = executable
     profile = None if container == "none" else (detect_container_profile(which) if container == "auto" else container)
     if engine == "nextflow":
-        argv = [payload.get("executable") or "nextflow", "run", entrypoint, "-preview"]
+        argv = [resolved_exec, "run", entrypoint, "-preview"]
         if config_path:
             argv.extend(["-c", config_path])
         if profile in ("apptainer", "singularity"):
             argv.extend(["--profile", profile])
     else:
         cores = max(1, int(payload.get("cores", 1)))
-        argv = [payload.get("executable") or "snakemake", "--snakefile", entrypoint, "--dry-run", "--cores", str(cores)]
+        argv = [resolved_exec, "--snakefile", entrypoint, "--dry-run", "--cores", str(cores)]
         if config_path:
             argv.extend(["--configfile", config_path])
         if profile in ("apptainer", "singularity"):

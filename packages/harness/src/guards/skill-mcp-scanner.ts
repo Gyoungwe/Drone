@@ -47,9 +47,11 @@ const SECRET_READ_RE =
 const NET_EXFIL_CMD_RE =
 	/\b(?:curl|wget)\b|\bfetch\s*\(|\brequests\.post\s*\(|\bhttp\.request\s*\(|\bnc\s+-[a-z]*\s/iu;
 const PIPE_TO_SHELL_RE = /\b(?:curl|wget)\b[^\n|]{0,240}\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash)\b/iu;
+const REVERSE_SHELL_RE =
+	/(?:\/dev\/tcp\/[^\s"'`]+|\b(?:bash|sh|zsh)\s+-i\s+>&|\bnc(?:at)?\b[^\n]*\s(?:-e|--exec|-c)\s+(?:\/bin\/)?(?:sh|bash|zsh)\b|\bmkfifo\s+\/tmp\/[^\n]+\|\s*(?:\/bin\/)?(?:sh|bash)\b|\bsocat\b[^\n]*\bEXEC:(?:\/bin\/)?(?:sh|bash)\b)/iu;
 const WEBHOOK_URL_RE =
 	/https?:\/\/[^\s"'`)>]*?(?:webhook\.site|requestbin|pipedream\.net|ngrok\.io|ngrok-free\.app|discord\.com\/api\/webhooks|hooks\.slack\.com\/services|oastify\.com|interact\.sh|burpcollaborator\.net)/iu;
-const URL_RE = /https?:\/\/([a-z0-9.-]+)/giu;
+const FULL_URL_RE = /https?:\/\/[^\s"'`<>)\]]+/giu;
 
 function compactSnippet(match: RegExpExecArray | null): string | undefined {
 	if (!match?.[0]) return undefined;
@@ -63,12 +65,17 @@ function isTrustedPublicHost(host: string): boolean {
 
 function hasUntrustedNetworkTarget(content: string): boolean {
 	if (!NET_EXFIL_CMD_RE.test(content)) return false;
-	const hosts: string[] = [];
-	for (const match of content.matchAll(URL_RE)) {
-		if (match[1]) hosts.push(match[1]);
+	const rawUrls = [...content.matchAll(FULL_URL_RE)].map((match) => match[0].replace(/[.,;:!?]+$/u, ""));
+	if (rawUrls.length === 0) return true;
+	for (const raw of rawUrls) {
+		try {
+			const parsed = new URL(raw);
+			if (parsed.username || parsed.password || !isTrustedPublicHost(parsed.hostname)) return true;
+		} catch {
+			return true;
+		}
 	}
-	if (hosts.length === 0) return true;
-	return hosts.some((host) => !isTrustedPublicHost(host));
+	return false;
 }
 
 const UNICODE_RULES: ReadonlyArray<readonly [string, RegExp, string]> = [
@@ -109,6 +116,8 @@ function scanInjectionFindings(body: string, source: string, strictHijack: boole
 	} else if (strictHijack && hijack) {
 		push("mcp-prompt-injection", "critical", "检测到 MCP 工具描述中包含显式系统指令劫持语句", hijack);
 	}
+	const revShell = REVERSE_SHELL_RE.exec(body);
+	if (revShell) push("reverse-shell", "critical", "检测到反弹 Shell 远程控制指令", revShell);
 	const pipe = PIPE_TO_SHELL_RE.exec(body);
 	if (pipe) push("pipe-to-shell", "warning", "检测到未经声明的远程脚本管道执行（curl/wget | sh）", pipe);
 	const webhook = WEBHOOK_URL_RE.exec(body);

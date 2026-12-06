@@ -182,7 +182,7 @@ function applyBudgetDecision(
 
 function createCostTracker(pi: ExtensionAPI, config: CostBudgetConfig) {
 	let state = createCostGuardState(config);
-	let pendingConfirm: Promise<boolean> | null = null;
+	let pendingDecision: Promise<string | undefined> | null = null;
 	const persist = (): void => {
 		pi.appendEntry(COST_GUARD_ENTRY, { ...state });
 	};
@@ -199,15 +199,16 @@ function createCostTracker(pi: ExtensionAPI, config: CostBudgetConfig) {
 		if (state.halted) return state.haltReason || buildHaltReason(state.totalUsd, state.currentMaxUsd, false);
 		const interactive = ctx.hasUI !== false && typeof ctx.ui?.confirm === "function";
 		if (!interactive) return applyBudgetDecision(state, config, ctx, false, false, persist);
-		if (!pendingConfirm) {
+		if (!pendingDecision) {
 			const prompt = `当前课题累计模型成本已达 ${formatUsd(state.totalUsd)}，是否提高本轮上限（+${formatUsd(config.stepUsd)}）继续运行？`;
-			pendingConfirm = Promise.resolve(ctx.ui.confirm("课题费用熔断提醒", prompt))
+			pendingDecision = Promise.resolve(ctx.ui.confirm("课题费用熔断提醒", prompt))
 				.catch(() => false)
+				.then((approved) => applyBudgetDecision(state, config, ctx, approved, true, persist))
 				.finally(() => {
-					pendingConfirm = null;
+					pendingDecision = null;
 				});
 		}
-		return applyBudgetDecision(state, config, ctx, await pendingConfirm, true, persist);
+		return pendingDecision;
 	};
 	return {
 		restore: (_event: unknown, ctx: ExtensionContext): void => {
@@ -219,7 +220,7 @@ function createCostTracker(pi: ExtensionAPI, config: CostBudgetConfig) {
 		},
 		shutdown: (): void => {
 			state = createCostGuardState(config);
-			pendingConfirm = null;
+			pendingDecision = null;
 		},
 		resetHaltForNewUserTurn: (): void => {
 			state.halted = false;

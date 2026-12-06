@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEventBus } from "@earendil-works/pi-coding-agent";
@@ -98,6 +98,30 @@ describe("runDeliveryPreflight", () => {
 		]);
 		expect(audit?.warnings).toHaveLength(1);
 		expect(audit?.warnings[0]).toContain("manuscript.md:Figure 2");
+	});
+});
+
+describe("runDeliveryPreflight confinement", () => {
+	it("refuses out-of-workspace reads and symlink escapes in preflight scans", async () => {
+		const cwd = await makeWorkspace("preflight-confined-");
+		const outside = await makeWorkspace("preflight-outside-");
+		const secretMd = join(outside, "secret.md");
+		await writeFile(secretMd, "Confidential reference to Figure 99 and Table 88.\n");
+		await writeFile(join(outside, "Source Data.xlsx"), "outside-source-data");
+		await writeFile(join(outside, "fig1.pdf"), "outside-vector");
+
+		const escapedMdLink = join(cwd, "paper.md");
+		const escapedFigsLink = join(cwd, "figures");
+		const localFig = join(cwd, "fig1.png");
+		await writeFile(localFig, "png-only");
+		await symlink(secretMd, escapedMdLink);
+		await symlink(outside, escapedFigsLink);
+
+		const audit = await runDeliveryPreflight([escapedMdLink, secretMd, localFig], cwd);
+		expect(audit).toBeDefined();
+		expect(audit?.danglingReferences).toEqual([]);
+		expect(audit?.hasSourceData).toBe(false);
+		expect(audit?.rasterFiguresWithoutVector).toEqual(["fig1.png"]);
 	});
 });
 

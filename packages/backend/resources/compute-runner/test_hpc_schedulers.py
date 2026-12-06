@@ -118,6 +118,27 @@ class HpcSchedulersTest(unittest.TestCase):
         self.assertIn("--dry-run", smk["command"])
         self.assertIn("--use-singularity", smk["command"])
 
+    def test_rejects_flag_injection_and_arbitrary_executable(self):
+        with self.assertRaises(ValueError):
+            hpc_schedulers.dry_run_pipeline(
+                {"engine": "nextflow", "entrypoint": "main.nf", "executable": "/bin/sh"},
+                command_runner=lambda argv, **_kw: _proc(0, ""),
+            )
+        with self.assertRaises(ValueError):
+            hpc_schedulers.dry_run_pipeline(
+                {"engine": "nextflow", "entrypoint": "--version"},
+                command_runner=lambda argv, **_kw: _proc(0, ""),
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            st = hpc_schedulers.slurm_state(
+                Path(tmp),
+                {"schedulerJobId": "-u"},
+                lambda _d, state, **kw: {"state": state, **kw},
+                lambda: "2026-12-06T00:00:00Z",
+                command_runner=lambda argv, **_kw: self.fail("should not invoke squeue"),
+            )
+            self.assertEqual(st["state"], "unknown")
+
 
 if __name__ == "__main__":
     unittest.main()

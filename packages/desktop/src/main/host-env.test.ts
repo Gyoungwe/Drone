@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -117,5 +117,19 @@ describe("bootstrapBioEnv", () => {
 
 		const bad = await bootstrapBioEnv({ envName: "../escape", manager: "uv" }, { homeDir });
 		expect(bad.ok).toBe(false);
+
+		const outsideDir = mkdtempSync(join(tmpdir(), "drone-bio-outside-"));
+		const envsDir = join(homeDir, ".drone", "envs");
+		mkdirSync(envsDir, { recursive: true });
+		symlinkSync(join(outsideDir, "dangling-target"), join(envsDir, "dangling-env"));
+		const symlinkTarget = await bootstrapBioEnv(
+			{ envName: "dangling-env", manager: "uv" },
+			{ homeDir, runCommand: async () => ({ ok: true, output: "should-not-run" }) },
+		);
+		expect(symlinkTarget.ok).toBe(false);
+		expect(symlinkTarget.message).toContain("Symlink");
+
+		const badManager = await bootstrapBioEnv({ envName: "bio-core", manager: "pip" as never }, { homeDir });
+		expect(badManager.ok).toBe(false);
 	});
 });

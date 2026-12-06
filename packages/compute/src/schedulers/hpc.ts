@@ -4,8 +4,8 @@ export type HpcSchedulerKind = "slurm" | "pbs";
 export type PipelineEngine = "nextflow" | "snakemake";
 export type ContainerProfile = "apptainer" | "singularity";
 
-const SAFE_NAME = /^[A-Za-z0-9._-]+$/;
-const SAFE_SCRIPT = /^[A-Za-z0-9_./:@+-]+$/;
+const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const SAFE_SCRIPT = /^[A-Za-z0-9_./:@+][A-Za-z0-9_./:@+-]*$/;
 const SLURM_JOB_ID = /^[0-9]+(?:_[0-9]+)?$/;
 const PBS_JOB_ID = /^[0-9]+(?:\[\])?(?:\.[A-Za-z0-9._-]+)?$/;
 
@@ -68,8 +68,20 @@ function assertSafeToken(value: string, label: string, pattern = SAFE_NAME): str
 	return value;
 }
 
+function positiveInt(value: number | undefined, fallback: number): number {
+	return typeof value === "number" && Number.isFinite(value) ? Math.max(1, Math.trunc(value)) : fallback;
+}
+
+function assertSafeExecutable(executable: string | undefined, engine: PipelineEngine): string {
+	if (!executable) return engine;
+	const safe = assertSafeToken(executable, "executable", SAFE_SCRIPT);
+	const base = safe.split(/[\\/]/).pop() ?? "";
+	if (base !== engine) throw new Error(`Invalid HPC executable for ${engine}: ${executable}`);
+	return safe;
+}
+
 function formatWallTime(seconds: number): string {
-	const clamped = Math.max(60, Math.ceil(seconds));
+	const clamped = Number.isFinite(seconds) ? Math.max(60, Math.ceil(seconds)) : 86400;
 	const h = Math.floor(clamped / 3600);
 	const m = Math.floor((clamped % 3600) / 60);
 	const s = clamped % 60;
@@ -99,8 +111,12 @@ export function mapPbsState(raw: string): JobState {
 export function buildSbatchArgs(spec: HpcJobSubmitSpec): string[] {
 	const jobId = assertSafeToken(spec.jobId, "jobId");
 	const script = assertSafeToken(spec.scriptPath, "scriptPath", SAFE_SCRIPT);
-	const cpus = Math.max(1, Math.trunc(spec.cpus ?? 1));
-	const wallMinutes = Math.max(1, Math.ceil((spec.wallTimeSeconds ?? 86400) / 60));
+	const cpus = positiveInt(spec.cpus, 1);
+	const wallSeconds =
+		typeof spec.wallTimeSeconds === "number" && Number.isFinite(spec.wallTimeSeconds)
+			? spec.wallTimeSeconds
+			: 86400;
+	const wallMinutes = Math.max(1, Math.ceil(wallSeconds / 60));
 	const args = [
 		"--parsable",
 		`--job-name=drone-${jobId}`,
@@ -108,7 +124,7 @@ export function buildSbatchArgs(spec: HpcJobSubmitSpec): string[] {
 		`--cpus-per-task=${cpus}`,
 		`--time=${wallMinutes}`,
 	];
-	if (spec.memoryBytes && spec.memoryBytes > 0)
+	if (typeof spec.memoryBytes === "number" && Number.isFinite(spec.memoryBytes) && spec.memoryBytes > 0)
 		args.push(`--mem=${Math.max(1, Math.ceil(spec.memoryBytes / (1024 * 1024)))}`);
 	if (spec.partition) args.push(`--partition=${assertSafeToken(spec.partition, "partition")}`);
 	if (spec.account) args.push(`--account=${assertSafeToken(spec.account, "account")}`);
@@ -207,10 +223,10 @@ export class SlurmSchedulerAdapter {
 export function buildQsubArgs(spec: HpcJobSubmitSpec): string[] {
 	const jobId = assertSafeToken(spec.jobId, "jobId");
 	const script = assertSafeToken(spec.scriptPath, "scriptPath", SAFE_SCRIPT);
-	const cpus = Math.max(1, Math.trunc(spec.cpus ?? 1));
+	const cpus = positiveInt(spec.cpus, 1);
 	const wall = formatWallTime(spec.wallTimeSeconds ?? 86400);
 	const resources = [`ncpus=${cpus}`, `walltime=${wall}`];
-	if (spec.memoryBytes && spec.memoryBytes > 0) {
+	if (typeof spec.memoryBytes === "number" && Number.isFinite(spec.memoryBytes) && spec.memoryBytes > 0) {
 		const mb = Math.max(1, Math.ceil(spec.memoryBytes / (1024 * 1024)));
 		resources.push(`mem=${mb}mb`);
 	}
@@ -299,20 +315,25 @@ export function buildPipelineDryRunArgs(
 	containerProfile: ContainerProfile | null,
 ): { readonly executable: string; readonly args: readonly string[] } {
 	const entrypoint = assertSafeToken(options.entrypoint, "entrypoint", SAFE_SCRIPT);
+	const executable = assertSafeExecutable(options.executable, options.engine);
+	const extra = (options.extraArgs ?? []).map((arg) => {
+		if (/[\0\r\n]/u.test(arg)) throw new Error("Invalid HPC extraArg containing control characters");
+		return arg;
+	});
 	if (options.engine === "nextflow") {
 		const args = ["run", entrypoint, "-preview"];
 		if (options.configPath) args.push("-c", assertSafeToken(options.configPath, "configPath", SAFE_SCRIPT));
 		if (containerProfile) args.push("--profile", containerProfile);
-		if (options.extraArgs?.length) args.push(...options.extraArgs);
-		return { executable: options.executable ?? "nextflow", args };
+		if (extra.length) args.push(...extra);
+		return { executable, args };
 	}
-	const args = ["--snakefile", entrypoint, "--dry-run", "--cores", String(Math.max(1, options.cores ?? 1))];
+	const args = ["--snakefile", entrypoint, "--dry-run", "--cores", String(positiveInt(options.cores, 1))];
 	if (options.configPath) {
 		args.push("--configfile", assertSafeToken(options.configPath, "configPath", SAFE_SCRIPT));
 	}
 	if (containerProfile) args.push("--use-singularity");
-	if (options.extraArgs?.length) args.push(...options.extraArgs);
-	return { executable: options.executable ?? "snakemake", args };
+	if (extra.length) args.push(...extra);
+	return { executable, args };
 }
 
 export async function dryRunPipeline(

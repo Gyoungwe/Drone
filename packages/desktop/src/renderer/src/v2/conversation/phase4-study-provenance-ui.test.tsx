@@ -169,6 +169,32 @@ describe("Phase 4 StudyPlanGateCard & ClaimEvidenceInspector", () => {
 		fireEvent.click(screen.getByTestId("v2-prov-open-literature"));
 		expect(env.pi.openExternal).toHaveBeenCalledWith("https://doi.org/10.1038/s41586-024-00001-x");
 	});
+
+	it("blocks javascript:/file: protocol injection in provenance links and avoids duplicate previewFile when chains prop is provided", () => {
+		expect(resolveLiteratureUrl({ doi: "javascript:alert(1)" })).toBeNull();
+		expect(resolveLiteratureUrl({ doi: "file:///etc/passwd" })).toBeNull();
+		expect(resolveLiteratureUrl({ pmid: "javascript:alert(123)" })).toBeNull();
+		expect(resolveLiteratureUrl({ doi: "doi:10.1038/s41586-024-00001-x" })).toBe(
+			"https://doi.org/10.1038/s41586-024-00001-x",
+		);
+		render(
+			<ClaimEvidenceInspector
+				chains={[
+					{
+						id: "unsafe-chain",
+						claim: { id: "c-bad", text: "Suspicious payload" },
+						capsule: { runId: "r-1", scriptPath: "javascript:alert(1)", tablePath: "data:text/html,x" },
+						hypothesis: { hypothesisId: "H-1", ledgerStatus: "pending", planPath: "javascript:void(0)" },
+						literature: { doi: "javascript:alert(1)", pdfPath: "javascript:alert(1)" },
+					},
+				]}
+			/>,
+		);
+		expect(env.pi.previewFile).not.toHaveBeenCalled();
+		expect(screen.queryByTestId("v2-prov-open-script")).toBeNull();
+		expect(screen.queryByTestId("v2-prov-open-table")).toBeNull();
+		expect(screen.queryByTestId("v2-prov-open-literature")).toBeNull();
+	});
 });
 
 describe("Phase 4 Provenance Parser, CJK Context Budget & Biosafety Fallback", () => {

@@ -1,5 +1,5 @@
-import { readdir, readFile, stat } from "node:fs/promises";
-import { basename, dirname, extname, join, relative } from "node:path";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { basename, dirname, extname, join, relative, sep } from "node:path";
 
 export interface DanglingReference {
 	file: string;
@@ -57,18 +57,33 @@ function displayPath(filePath: string, cwd: string): string {
 	return rel && !rel.startsWith("..") ? rel : filePath;
 }
 
-async function listDirSafe(dir: string): Promise<string[]> {
+async function resolveConfinedRealPath(targetPath: string, realCwd: string | null): Promise<string | null> {
+	if (!realCwd) return null;
 	try {
-		return await readdir(dir);
+		const realTarget = await realpath(targetPath);
+		return realTarget === realCwd || realTarget.startsWith(`${realCwd}${sep}`) ? realTarget : null;
+	} catch {
+		return null;
+	}
+}
+
+async function listDirSafe(dir: string, realCwd: string | null): Promise<string[]> {
+	const realDir = await resolveConfinedRealPath(dir, realCwd);
+	if (!realDir) return [];
+	try {
+		return await readdir(realDir);
 	} catch {
 		return [];
 	}
 }
 
-async function collectDirEntries(dirs: ReadonlySet<string>): Promise<Map<string, string[]>> {
+async function collectDirEntries(
+	dirs: ReadonlySet<string>,
+	realCwd: string | null,
+): Promise<Map<string, string[]>> {
 	const map = new Map<string, string[]>();
 	for (const dir of dirs) {
-		map.set(dir, await listDirSafe(dir));
+		map.set(dir, await listDirSafe(dir, realCwd));
 	}
 	return map;
 }
@@ -109,14 +124,17 @@ function collectDefinedInText(text: string, figs: Set<string>, tabs: Set<string>
 async function scanManuscriptRefs(
 	manuscriptFiles: readonly string[],
 	cwd: string,
+	realCwd: string | null,
 	knownFigs: ReadonlySet<string>,
 	knownTabs: ReadonlySet<string>,
 ): Promise<DanglingReference[]> {
 	const dangling: DanglingReference[] = [];
 	for (const filePath of manuscriptFiles) {
-		const info = await stat(filePath).catch(() => null);
-		if (!info || info.size > MAX_SCAN_BYTES) continue;
-		const text = await readFile(filePath, "utf8").catch(() => "");
+		const realFile = await resolveConfinedRealPath(filePath, realCwd);
+		if (!realFile) continue;
+		const info = await stat(realFile).catch(() => null);
+		if (!info?.isFile() || info.size > MAX_SCAN_BYTES) continue;
+		const text = await readFile(realFile, "utf8").catch(() => "");
 		if (!text) continue;
 		const definedFigs = new Set(knownFigs);
 		const definedTabs = new Set(knownTabs);
@@ -174,10 +192,11 @@ export async function runDeliveryPreflight(
 	const hasFigures = rasterFiles.length > 0 || deliveredPaths.some(isFigurePath);
 	if (!hasManuscript && !hasFigures) return undefined;
 
+	const realCwd = await realpath(cwd).catch(() => null);
 	const dirsToScan = new Set<string>([cwd]);
 	for (const p of deliveredPaths) dirsToScan.add(dirname(p));
 	for (const sub of ["figures", "figs", "tables"]) dirsToScan.add(join(cwd, sub));
-	const dirEntries = await collectDirEntries(dirsToScan);
+	const dirEntries = await collectDirEntries(dirsToScan, realCwd);
 
 	const rasterFiguresWithoutVector: string[] = [];
 	for (const raster of rasterFiles) {
@@ -205,7 +224,7 @@ export async function runDeliveryPreflight(
 	const knownFigs = new Set<string>();
 	const knownTabs = new Set<string>();
 	collectIdsFromFileNames(allKnownNames, knownFigs, knownTabs);
-	const danglingReferences = await scanManuscriptRefs(manuscriptText, cwd, knownFigs, knownTabs);
+	const danglingReferences = await scanManuscriptRefs(manuscriptText, cwd, realCwd, knownFigs, knownTabs);
 
 	const scope: DeliveryAuditSummary["scope"] =
 		hasManuscript && hasFigures ? "manuscript-and-figures" : hasFigures ? "figures" : "manuscript";

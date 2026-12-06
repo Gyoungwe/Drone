@@ -224,11 +224,31 @@ export function mergeProvenanceChains(
 export const formatShortHash = (hash: string | undefined): string =>
 	!hash ? "" : hash.length > 10 ? hash.slice(0, 10) : hash;
 
+const VALID_DOI_RE = /^10\.\d{4,9}\/[^\s#?<>"]+$/u;
+
+export function isSafeExternalHttpUrl(raw: string): boolean {
+	try {
+		const parsed = new URL(raw);
+		return parsed.protocol === "https:" || parsed.protocol === "http:";
+	} catch {
+		return false;
+	}
+}
+
 export function resolveLiteratureUrl(lit: ProvenanceLiterature): string | null {
-	if (lit.doi) return `https://doi.org/${encodeURI(lit.doi.replace(/^https?:\/\/doi\.org\//iu, ""))}`;
+	if (lit.doi) {
+		const stripped = lit.doi
+			.trim()
+			.replace(/^https?:\/\/(?:dx\.)?doi\.org\//iu, "")
+			.replace(/^doi:\s*/iu, "");
+		if (VALID_DOI_RE.test(stripped)) {
+			const candidate = `https://doi.org/${encodeURI(stripped)}`;
+			if (isSafeExternalHttpUrl(candidate)) return candidate;
+		}
+	}
 	if (lit.pmid) {
-		const digits = lit.pmid.replaceAll(/\D/gu, "");
-		if (digits) return `https://pubmed.ncbi.nlm.nih.gov/${digits}/`;
+		const trimmed = lit.pmid.trim().replace(/^pmid:\s*/iu, "");
+		if (/^\d+$/u.test(trimmed)) return `https://pubmed.ncbi.nlm.nih.gov/${trimmed}/`;
 	}
 	return null;
 }

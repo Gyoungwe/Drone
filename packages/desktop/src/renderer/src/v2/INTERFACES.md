@@ -325,7 +325,7 @@
 ## 生信科研升级批次共用积木与接口（T811ad / T812bc / T813ac）
 
 - **技能页精选生信 MCP 预设与非生信默认收起（T811ad，`v2/skills/`）**：
-  - 新增 6 大生信精选 MCP 预设（BioContextAI / Open Targets / UniProt / STRING / PDB / PubChem），同步接入 Apache-2.0 Office 四技能、`nature-skills`、`openai-bio` 与 `bioskills` 锁表。
+  - 新增 6 大生信精选 MCP 预设（BioMCP / ToolUniverse / PubMed MCP / Jupyter MCP / R mcptools / Galaxy MCP），同步接入 Apache-2.0 Office 四技能、`nature-skills`、`openai-bio` 与 `bioskills` 锁表。
   - 非生信通用与开发辅助技能（22 项）采用原生 `<details>`/`<summary>` 默认折叠收起，减少主列表噪声。
 - **主机页：生信环境一键体检 & 长作业监控右栏（T812bc，`v2/hosts/{EnvironmentDoctorCard,ComputePipelineDrawer,HostJobs,HostsView,env-and-jobs.css}`）**：
   - **新增积木**：`EnvironmentDoctorCard`（4 组本机/远程生信工具链就绪度体检网格 + `~/.drone/envs/` 隔离微环境徽章与受控一键初始化区）、`ComputePipelineDrawer`（挂载于 `WorkbenchShell` 同图层 `side` 插槽的长作业详情与实时滚动日志流监控台，桌面端挤压排版无浮动遮罩）、独立样式表 `env-and-jobs.css`（全语义 Token + 原生 `<progress>` 自定义样式）。

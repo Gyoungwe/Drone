@@ -1,3 +1,4 @@
+import { localResourceHref } from "@drone/shared";
 import { useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
@@ -167,16 +168,19 @@ function StudyPlanMetaGrid({ details }: { details: StudyPlanDetails }) {
 
 function StudyPlanExtra({ details, cwd }: { details: StudyPlanDetails; cwd: string | null }) {
 	const t = useT();
+	const planHref = details.planPath ? localResourceHref(details.planPath) : undefined;
 	const hasExtra =
-		details.positiveControls.length > 0 || details.negativeControls.length > 0 || Boolean(details.planPath);
+		details.positiveControls.length > 0 || details.negativeControls.length > 0 || Boolean(planHref);
 	if (!hasExtra) return null;
-	const openPlan = () =>
+	const openPlan = () => {
+		if (!planHref) return;
 		useUiStore.getState().openResourcePreview({
-			href: details.planPath ?? "",
+			href: planHref,
 			label: details.planPath,
 			cwd: cwd ?? undefined,
 			confineToCwd: true,
 		});
+	};
 	return (
 		<details className="v2-study-disclosure">
 			<summary>{t("message.v2.phase4.studyPlan.controlsSummary")}</summary>
@@ -191,7 +195,7 @@ function StudyPlanExtra({ details, cwd }: { details: StudyPlanDetails; cwd: stri
 						{t("message.v2.phase4.studyPlan.negativeControls")}: {details.negativeControls.join(", ")}
 					</span>
 				)}
-				{details.planPath && (
+				{planHref && details.planPath && (
 					<button type="button" className="v2-study-link" onClick={openPlan}>
 						{t("message.v2.phase4.studyPlan.openPlanFile")}: {details.planPath}
 					</button>

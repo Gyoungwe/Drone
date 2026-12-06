@@ -8,6 +8,7 @@ import { useUiStore } from "../../stores/ui";
 import {
 	extractProvenanceFromMessages,
 	formatShortHash,
+	isSafeExternalHttpUrl,
 	matchesProvenanceQuery,
 	mergeProvenanceChains,
 	PROVENANCE_GRAPH_REL_PATH,
@@ -37,8 +38,10 @@ function ledgerStatusLabel(status: ProvenanceHypothesis["ledgerStatus"], t: T): 
 
 function CapsuleTier({ capsule, cwd, t }: { capsule: ProvenanceCapsule; cwd: string | null; t: T }) {
 	const openPreview = useUiStore((s) => s.openResourcePreview);
-	const openLocal = (path: string, fragment?: string) => {
-		const href = localResourceHref(path) ?? path;
+	const scriptHref = capsule.scriptPath ? localResourceHref(capsule.scriptPath) : undefined;
+	const tableHref = capsule.tablePath ? localResourceHref(capsule.tablePath) : undefined;
+	const openLocal = (href: string | undefined, path: string, fragment?: string) => {
+		if (!href) return;
 		openPreview({ href, fragment, label: basenameOf(path), cwd: cwd ?? undefined, confineToCwd: true });
 	};
 	return (
@@ -50,33 +53,39 @@ function CapsuleTier({ capsule, cwd, t }: { capsule: ProvenanceCapsule; cwd: str
 					<span title={capsule.manifestSha256}>sha:{formatShortHash(capsule.manifestSha256)}</span>
 				)}
 			</span>
-			<div className="v2-prov-actions">
-				{capsule.scriptPath && (
-					<button
-						type="button"
-						className="v2-prov-chip-btn"
-						data-testid="v2-prov-open-script"
-						onClick={() => openLocal(capsule.scriptPath ?? "")}
-					>
-						{t("message.v2.phase4.provenance.openScript")} · {basenameOf(capsule.scriptPath)}
-					</button>
-				)}
-				{capsule.tablePath && (
-					<button
-						type="button"
-						className="v2-prov-chip-btn"
-						data-testid="v2-prov-open-table"
-						onClick={() =>
-							openLocal(capsule.tablePath ?? "", capsule.rowRef ? `L${capsule.rowRef}` : undefined)
-						}
-					>
-						{t("message.v2.phase4.provenance.openTable")}
-						{capsule.rowRef
-							? ` (${t("message.v2.phase4.provenance.rowLabel", { row: capsule.rowRef })})`
-							: ""}
-					</button>
-				)}
-			</div>
+			{(scriptHref || tableHref) && (
+				<div className="v2-prov-actions">
+					{scriptHref && capsule.scriptPath && (
+						<button
+							type="button"
+							className="v2-prov-chip-btn"
+							data-testid="v2-prov-open-script"
+							onClick={() => openLocal(scriptHref, capsule.scriptPath ?? "")}
+						>
+							{t("message.v2.phase4.provenance.openScript")} · {basenameOf(capsule.scriptPath)}
+						</button>
+					)}
+					{tableHref && capsule.tablePath && (
+						<button
+							type="button"
+							className="v2-prov-chip-btn"
+							data-testid="v2-prov-open-table"
+							onClick={() =>
+								openLocal(
+									tableHref,
+									capsule.tablePath ?? "",
+									capsule.rowRef ? `L${capsule.rowRef}` : undefined,
+								)
+							}
+						>
+							{t("message.v2.phase4.provenance.openTable")}
+							{capsule.rowRef
+								? ` (${t("message.v2.phase4.provenance.rowLabel", { row: capsule.rowRef })})`
+								: ""}
+						</button>
+					)}
+				</div>
+			)}
 		</div>
 	);
 }
@@ -91,6 +100,7 @@ function HypothesisTier({
 	t: T;
 }) {
 	const openPreview = useUiStore((s) => s.openResourcePreview);
+	const planHref = hypothesis.planPath ? localResourceHref(hypothesis.planPath) : undefined;
 	return (
 		<div className="v2-prov-tier" data-testid="v2-prov-tier-hypothesis">
 			<span className="v2-prov-tier-label">{t("message.v2.phase4.provenance.tierHypothesis")}</span>
@@ -102,14 +112,14 @@ function HypothesisTier({
 				<span className="v2-study-badge">{ledgerStatusLabel(hypothesis.ledgerStatus, t)}</span>
 			</span>
 			{hypothesis.title && <span>{hypothesis.title}</span>}
-			{hypothesis.planPath && (
+			{planHref && hypothesis.planPath && (
 				<div className="v2-prov-actions">
 					<button
 						type="button"
 						className="v2-prov-chip-btn"
 						onClick={() =>
 							openPreview({
-								href: localResourceHref(hypothesis.planPath ?? "") ?? hypothesis.planPath ?? "",
+								href: planHref,
 								label: basenameOf(hypothesis.planPath ?? ""),
 								cwd: cwd ?? undefined,
 								confineToCwd: true,
@@ -134,16 +144,19 @@ function LiteratureTier({
 	t: T;
 }) {
 	const openLiteratureReader = useUiStore((s) => s.openLiteratureReader);
-	const externalUrl = resolveLiteratureUrl(literature);
+	const safePdfPath =
+		literature.pdfPath && localResourceHref(literature.pdfPath) ? literature.pdfPath : undefined;
+	const rawExternal = resolveLiteratureUrl(literature);
+	const externalUrl = rawExternal && isSafeExternalHttpUrl(rawExternal) ? rawExternal : null;
 	const idLabel = literature.doi
 		? `DOI:${literature.doi}`
 		: literature.pmid
 			? `PMID:${literature.pmid}`
 			: undefined;
 	const handleOpen = () => {
-		if (literature.pdfPath) {
+		if (safePdfPath) {
 			openLiteratureReader({
-				path: literature.pdfPath,
+				path: safePdfPath,
 				title: literature.title,
 				page: literature.page,
 				cwd: cwd ?? undefined,
@@ -160,7 +173,7 @@ function LiteratureTier({
 				{literature.section && <span>{literature.section}</span>}
 			</span>
 			{literature.excerpt && <blockquote className="v2-prov-excerpt">{literature.excerpt}</blockquote>}
-			{(literature.pdfPath || externalUrl) && (
+			{(safePdfPath || externalUrl) && (
 				<div className="v2-prov-actions">
 					<button
 						type="button"
@@ -168,7 +181,7 @@ function LiteratureTier({
 						data-testid="v2-prov-open-literature"
 						onClick={handleOpen}
 					>
-						{literature.pdfPath
+						{safePdfPath
 							? t("message.v2.phase4.provenance.openLiterature")
 							: t("message.v2.phase4.provenance.openExternal")}
 					</button>
@@ -212,14 +225,17 @@ function ProvenanceChainCard({
 }
 
 /** 读取工作区 `.pi/drone/inquiry/provenance-graph.jsonl` 并与当前会话工具结果合并。 */
-export function useProvenanceChains(extraChains?: readonly ProvenanceChain[]): readonly ProvenanceChain[] {
+export function useProvenanceChains(
+	extraChains?: readonly ProvenanceChain[],
+	skipFetch = false,
+): readonly ProvenanceChain[] {
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
 	const cwd = useSessionsStore((s) => s.cwd);
 	const messages = useTranscriptStore((s) => selectTranscript(s, activeSessionId).messages);
 	const [workspaceChains, setWorkspaceChains] = useState<ProvenanceChain[]>([]);
 
 	useEffect(() => {
-		if (!cwd) {
+		if (skipFetch || !cwd) {
 			setWorkspaceChains([]);
 			return;
 		}
@@ -238,13 +254,14 @@ export function useProvenanceChains(extraChains?: readonly ProvenanceChain[]): r
 		return () => {
 			live = false;
 		};
-	}, [cwd]);
+	}, [cwd, skipFetch]);
 
 	return useMemo(() => {
+		if (skipFetch && extraChains) return extraChains;
 		const fromTools = extractProvenanceFromMessages(messages);
 		const merged = mergeProvenanceChains(fromTools, workspaceChains);
 		return extraChains?.length ? mergeProvenanceChains(extraChains, merged) : merged;
-	}, [messages, workspaceChains, extraChains]);
+	}, [messages, workspaceChains, extraChains, skipFetch]);
 }
 
 /**
@@ -254,7 +271,7 @@ export function useProvenanceChains(extraChains?: readonly ProvenanceChain[]): r
 export function ClaimEvidenceInspector({ chains: propChains }: { chains?: readonly ProvenanceChain[] } = {}) {
 	const t = useT();
 	const cwd = useSessionsStore((s) => s.cwd);
-	const chains = useProvenanceChains(propChains);
+	const chains = useProvenanceChains(propChains, propChains !== undefined);
 	const [query, setQuery] = useState("");
 	const visible = useMemo(
 		() => (query.trim() ? chains.filter((item) => matchesProvenanceQuery(item, query)) : chains),

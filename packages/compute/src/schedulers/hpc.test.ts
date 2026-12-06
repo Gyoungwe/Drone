@@ -199,3 +199,28 @@ describe("dryRunPipeline", () => {
 		expect(built.args).not.toContain("--use-singularity");
 	});
 });
+
+describe("HPC argument hardening", () => {
+	it("rejects leading-hyphen CLI flags, arbitrary executables, and non-finite resources", () => {
+		expect(() => buildSbatchArgs({ jobId: "ok1", scriptPath: "--test-only" })).toThrow();
+		expect(() => buildSbatchArgs({ jobId: "ok1", scriptPath: "/work/a.sh", partition: "-p" })).toThrow();
+		expect(() => buildQsubArgs({ jobId: "ok1", scriptPath: "/work/a.sh", queue: "-N" })).toThrow();
+		expect(() =>
+			buildPipelineDryRunArgs(
+				{ engine: "nextflow", entrypoint: "main.nf", cwd: ".", executable: "/bin/sh" },
+				null,
+			),
+		).toThrow();
+		expect(() =>
+			buildPipelineDryRunArgs({ engine: "nextflow", entrypoint: "--version", cwd: "." }, null),
+		).toThrow();
+		expect(
+			buildSbatchArgs({
+				jobId: "nan1",
+				scriptPath: "/work/a.sh",
+				cpus: Number.NaN,
+				wallTimeSeconds: Number.POSITIVE_INFINITY,
+			}),
+		).toContain("--cpus-per-task=1");
+	});
+});

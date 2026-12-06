@@ -43,6 +43,7 @@ export async function resolveChildMcpServers(
 		readonly projectTrusted: boolean;
 	},
 ): Promise<string[]> {
+	if (req.botId.trim().toLowerCase() === "review") return [];
 	const direct = normalizeNames(req.mcpServers);
 	if (direct.length) return direct;
 	const fromPath = parseBotMcpServers(req.sourcePath);

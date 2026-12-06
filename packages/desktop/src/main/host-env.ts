@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
-import { access, mkdir, readdir, statfs } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath, statfs } from "node:fs/promises";
 import * as os from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import {
 	type BioEnvBootstrapRequest,
 	type BioEnvBootstrapResult,
@@ -150,7 +150,7 @@ const defaultBootstrapRun = (command: string, args: string[]): Promise<{ ok: boo
 				timeout: 120_000,
 				windowsHide: true,
 				maxBuffer: 8 * 1024 * 1024,
-				shell: process.platform === "win32",
+				shell: false,
 			},
 			(error, stdout, stderr) => {
 				const output = `${stdout}${stderr}`.trim();
@@ -159,37 +159,66 @@ const defaultBootstrapRun = (command: string, args: string[]): Promise<{ ok: boo
 		);
 	});
 
+async function isSymlinkIfExists(targetPath: string): Promise<boolean> {
+	try {
+		return (await lstat(targetPath)).isSymbolicLink();
+	} catch {
+		return false;
+	}
+}
+
+async function ensureConfinedEnvsRoot(homeDir: string): Promise<string | null> {
+	const droneDir = resolve(homeDir, ".drone");
+	const envsRoot = resolve(droneDir, "envs");
+	if ((await isSymlinkIfExists(droneDir)) || (await isSymlinkIfExists(envsRoot))) return null;
+	await mkdir(envsRoot, { recursive: true });
+	const [realHome, realRoot] = await Promise.all([realpath(homeDir), realpath(envsRoot)]);
+	if (!realRoot.startsWith(`${realHome}${sep}`)) return null;
+	return envsRoot;
+}
+
 /** Strictly creates an isolated bio environment inside `~/.drone/envs/<envName>` without touching system Python/R. */
 export async function bootstrapBioEnv(
 	req: BioEnvBootstrapRequest,
 	deps: BioEnvBootstrapDeps,
 ): Promise<BioEnvBootstrapResult> {
-	const envName = req.envName.trim();
+	const manager = req?.manager;
+	const envName = typeof req?.envName === "string" ? req.envName.trim() : "";
+	if (manager !== "uv" && manager !== "micromamba") {
+		return { ok: false, envName, envPath: "", manager: "uv", message: "Unsupported environment manager" };
+	}
 	if (!SAFE_ENV_NAME.test(envName)) {
-		return { ok: false, envName, envPath: "", manager: req.manager, message: "Invalid environment name" };
+		return { ok: false, envName, envPath: "", manager, message: "Invalid environment name" };
 	}
-	const envsRoot = resolve(deps.homeDir, ".drone", "envs");
+	const envsRoot = await ensureConfinedEnvsRoot(deps.homeDir);
+	if (!envsRoot) {
+		return { ok: false, envName, envPath: "", manager, message: "Symlinked ~/.drone/envs root refused" };
+	}
 	const envPath = resolve(envsRoot, envName);
-	if (!envPath.startsWith(`${envsRoot}${process.platform === "win32" ? "\\" : "/"}`)) {
-		return { ok: false, envName, envPath: "", manager: req.manager, message: "Path escapes ~/.drone/envs" };
+	if (!envPath.startsWith(`${envsRoot}${sep}`)) {
+		return { ok: false, envName, envPath: "", manager, message: "Path escapes ~/.drone/envs" };
 	}
-	await mkdir(envsRoot, { recursive: true });
 	try {
-		await access(envPath);
+		const existing = await lstat(envPath);
+		if (existing.isSymbolicLink()) {
+			return { ok: false, envName, envPath: "", manager, message: "Symlink target refused" };
+		}
 		return {
 			ok: true,
 			envName,
 			envPath,
-			manager: req.manager,
+			manager,
 			alreadyExists: true,
 			message: "Environment already exists",
 		};
-	} catch {
-		// Not yet created.
+	} catch (error: unknown) {
+		if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") {
+			return { ok: false, envName, envPath: "", manager, message: "Unable to inspect environment path" };
+		}
 	}
 	const runner = deps.runCommand ?? defaultBootstrapRun;
 	const [cmd, args] =
-		req.manager === "uv"
+		manager === "uv"
 			? ["uv", ["venv", envPath]]
 			: ["micromamba", ["create", "-y", "-p", envPath, "python=3.11"]];
 	const result = await runner(cmd, args);
@@ -197,7 +226,7 @@ export async function bootstrapBioEnv(
 		ok: result.ok,
 		envName,
 		envPath,
-		manager: req.manager,
+		manager,
 		message: result.ok ? `Created ${envPath}` : result.output || `${cmd} failed`,
 	};
 }

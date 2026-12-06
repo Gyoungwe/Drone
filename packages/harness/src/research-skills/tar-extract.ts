@@ -26,6 +26,7 @@ export { archiveRelativePath, safeRelativePath };
 
 export const MAX_EXTRACTED_BYTES = 150 * 1024 * 1024;
 export const MAX_SINGLE_FILE_BYTES = 32 * 1024 * 1024;
+export const MAX_DECOMPRESSED_STREAM_BYTES = 512 * 1024 * 1024;
 const MAX_SKILL_MD_BYTES = 2 * 1024 * 1024;
 const MAX_META_BYTES = 1 * 1024 * 1024;
 
@@ -217,11 +218,18 @@ async function streamTarEntries(
 		gunzip.destroy(err);
 	});
 	source.pipe(gunzip);
+	let streamedBytes = 0;
 	try {
 		for await (const chunk of gunzip) {
-			if (state.eof) continue;
-			state.buffer = Buffer.concat([state.buffer, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)]);
+			if (state.eof) break;
+			const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+			streamedBytes += buf.length;
+			if (streamedBytes > MAX_DECOMPRESSED_STREAM_BYTES) {
+				throw new Error("Malformed tar archive: decompressed stream exceeds size limit");
+			}
+			state.buffer = Buffer.concat([state.buffer, buf]);
 			await drainTarBuffer(state, shouldReadBody, onEntry);
+			if (state.eof) break;
 		}
 	} finally {
 		source.destroy();
