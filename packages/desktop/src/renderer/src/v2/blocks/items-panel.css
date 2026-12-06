@@ -363,7 +363,7 @@
 .v2-items-expand-btn,
 .v2-item-action-btn {
 	padding: 2px 8px;
-	border-radius: 999px;
+	border-radius: var(--radius-md);
 	border: 1px solid var(--color-border);
 	background: transparent;
 	color: var(--color-ink-dim);

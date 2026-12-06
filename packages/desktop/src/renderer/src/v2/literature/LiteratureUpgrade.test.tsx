@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
@@ -11,8 +10,6 @@ import { LiteratureView } from "./LiteratureView";
 import { inferLiteratureCategory } from "./literature-categories";
 import { clearInlineTranslationCache } from "./use-inline-translation";
 import { useGhostFreePdfRender } from "./use-lit-pdf-reader";
-
-vi.stubGlobal("React", React);
 
 vi.mock("markstream-react", () => ({
 	default: ({ content }: { content: string }) => <div data-testid="mock-md">{content}</div>,

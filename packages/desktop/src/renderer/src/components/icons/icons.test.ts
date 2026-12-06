@@ -63,10 +63,13 @@ function validatePathData(d: string): string | null {
 	return null;
 }
 
-const source = readFileSync(fileURLToPath(new URL("./index.tsx", import.meta.url)), "utf8");
+const source = [
+	readFileSync(fileURLToPath(new URL("./index.tsx", import.meta.url)), "utf8"),
+	readFileSync(fileURLToPath(new URL("./mobile-icons.tsx", import.meta.url)), "utf8"),
+].join("\n");
 const pathDataList = [...source.matchAll(/\bd="([^"]+)"/g)].map((m) => m[1] ?? "");
 
-describe("icons/index.tsx 内联 SVG path 数据", () => {
+describe("icons/ 内联 SVG path 数据", () => {
 	it("至少采集到一批 path（防止正则失效后测试空转）", () => {
 		// U3 后大部分图标改用 Hugeicons，只剩品牌/实心等少量自绘 path
 		expect(pathDataList.length).toBeGreaterThan(0);

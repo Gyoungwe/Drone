@@ -1,13 +1,11 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import React, { useState } from "react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { useSettingsStore } from "../../stores/settings";
 import { ProviderEditor } from "./ProviderEditor";
 import { SettingsSheet } from "./SettingsSheet";
-
-vi.stubGlobal("React", React);
 
 /** 模型提供商页替身：只放一个「编辑」按钮和真实的编辑弹窗 */
 function FakeProviders() {

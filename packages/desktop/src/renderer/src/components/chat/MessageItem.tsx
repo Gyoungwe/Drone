@@ -7,8 +7,6 @@ import { AssistantMessage } from "./AssistantMessage";
 import { ErrorNote } from "./ErrorNote";
 import { ImagePreviewOverlay, imageSrc } from "./ImagePreview";
 import { CopyButton, ForkButton } from "./message-actions";
-import { ProgressNote } from "./ProgressNote";
-import { SubagentRunCard } from "./SubagentRunCard";
 import { SystemMessage } from "./SystemMessage";
 import { UserMessage } from "./UserMessage";
 
@@ -85,7 +83,7 @@ export const MessageItem = memo(function MessageItem({
 	}
 
 	if (message.kind === "subagent") {
-		return <SubagentRunCard runs={message.runs} />;
+		return null;
 	}
 
 	if (message.kind === "botProposal") {
@@ -101,7 +99,7 @@ export const MessageItem = memo(function MessageItem({
 		return <SystemMessage message={message} />;
 	}
 	if (message.kind === "assistant" && message.progress && !message.text) {
-		return <ProgressNote progress={message.progress} />;
+		return null;
 	}
 	if (
 		message.kind === "assistant" &&

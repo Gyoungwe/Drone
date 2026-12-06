@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { setDailyDirForTest } from "../../lib/daily";
@@ -10,8 +9,6 @@ import { useUiStore } from "../../stores/ui";
 import { LiteratureView } from "./LiteratureView";
 import type { CompanionAnchor } from "./literature-storage";
 import { resolveScopedPaperCwd } from "./use-literature-actions";
-
-vi.stubGlobal("React", React);
 
 vi.mock("markstream-react", () => ({
 	default: ({ content }: { content: string }) => <div data-testid="mock-md">{content}</div>,

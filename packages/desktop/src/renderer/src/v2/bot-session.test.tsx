@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
 import type { BotSummary } from "@drone/shared";
 import { cleanup, render, screen } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-vi.stubGlobal("React", React);
 
 const pi = {
 	createSession: vi.fn(),

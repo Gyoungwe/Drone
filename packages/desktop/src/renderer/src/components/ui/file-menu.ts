@@ -1,16 +1,7 @@
-import {
-	FILE_MENU,
-	type FileMenuAction,
-	relativeToCwd,
-	TAB_MENU,
-	type TabMenuAction,
-	tabsToClose,
-} from "@drone/shared";
+import { FILE_MENU, type FileMenuAction, relativeToCwd } from "@drone/shared";
 import { getPi } from "../../api";
 import type { useT } from "../../i18n";
 import { COMPOSER_FOCUS_EVENT, NEW_SESSION_DRAFT_KEY, useDraftStore } from "../../stores/drafts";
-import { usePinsStore } from "../../stores/pins";
-import { useProjectsStore } from "../../stores/projects";
 import { useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
 import { useUiStore } from "../../stores/ui";
@@ -82,46 +73,6 @@ export function buildFileMenu(
 			id,
 			label: t(`contextMenu.file.${id}`),
 			danger: id === "delete",
-			onSelect: run[id],
-		})),
-	);
-}
-
-/** 标签右键菜单 8 项（P7）。 */
-export function buildTabMenu(sessionId: string, t: T, startRename?: () => void): ContextMenuGroups {
-	const sessions = useSessionsStore.getState();
-	const ids = sessions.sessions.map((s) => s.sessionId);
-	const pinned = usePinsStore.getState().isPinned("task", sessionId);
-	const closeMany = (list: string[]) => {
-		for (const id of list) void sessions.closeSession(id);
-	};
-	const session = sessions.sessions.find((s) => s.sessionId === sessionId);
-	const run: Record<TabMenuAction, () => void> = {
-		close: () => closeMany(tabsToClose(ids, sessionId, "close")),
-		closeOthers: () => closeMany(tabsToClose(ids, sessionId, "closeOthers")),
-		closeRight: () => closeMany(tabsToClose(ids, sessionId, "closeRight")),
-		closeAll: () => closeMany(tabsToClose(ids, sessionId, "closeAll")),
-		pin: () => usePinsStore.getState().togglePin("task", sessionId),
-		rename: () => startRename?.(),
-		// 隐藏 = 从标签栏移除，会话记录保留，可从项目页 / ⌘K 再打开
-		hide: () => closeMany([sessionId]),
-		delete: () => {
-			if (!session || !window.confirm(t("contextMenu.tab.confirmDelete"))) return;
-			void useProjectsStore.getState().deleteSession(session).catch(report());
-		},
-	};
-	const index = ids.indexOf(sessionId);
-	return TAB_MENU.map((group) =>
-		group.map((id) => ({
-			id,
-			label: t(id === "pin" && pinned ? "contextMenu.tab.unpin" : `contextMenu.tab.${id}`),
-			danger: id === "delete",
-			checked: id === "pin" && pinned,
-			disabled:
-				(id === "rename" && !startRename) ||
-				(id === "closeRight" && index === ids.length - 1) ||
-				(id === "closeOthers" && ids.length < 2) ||
-				(id === "delete" && !session?.sessionFile),
 			onSelect: run[id],
 		})),
 	);

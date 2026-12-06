@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { getSplashPreference } from "../../splash";
@@ -8,18 +7,6 @@ import { useThemeStore } from "../../stores/theme";
 import { useToastsStore } from "../../stores/toasts";
 import { AppearanceTab } from "./AppearanceTab";
 import { DEFAULT_V2_PREFS, useV2Prefs } from "./v2-prefs";
-
-vi.hoisted(() => {
-	Object.defineProperty(window, "matchMedia", {
-		configurable: true,
-		value: () => ({
-			matches: false,
-			addEventListener: () => undefined,
-			removeEventListener: () => undefined,
-		}),
-	});
-});
-vi.stubGlobal("React", React);
 
 const setMode = vi.fn(async () => undefined);
 

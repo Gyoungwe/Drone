@@ -1,11 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { AddPluginModal } from "./AddPluginModal";
-
-vi.stubGlobal("React", React);
 
 const pi = {
 	latestPackageVersions: vi.fn(

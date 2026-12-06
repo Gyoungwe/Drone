@@ -2,12 +2,10 @@
 
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { getCustomNodeComponents, removeCustomComponents, setCustomComponents } from "markstream-react";
-import React, { StrictMode } from "react";
+import { StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { translate } from "../../i18n";
 
-vi.stubGlobal("React", React);
-vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: vi.fn() }));
 const { ResourceMarkdown } = await import("./ResourceMarkdown");
 
 const tooComplex = translate("en", "resource.viewer.markdownTooComplex");

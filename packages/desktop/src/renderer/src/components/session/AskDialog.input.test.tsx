@@ -1,12 +1,10 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import * as React from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AskDialog } from "./AskDialog";
 
 vi.mock("../../i18n", () => ({ useT: () => (key: string) => key }));
-vi.stubGlobal("React", React);
 afterEach(cleanup);
 it("submits an untouched optional text input as an empty answer and preserves entered whitespace", async () => {
 	const onRespond = vi.fn();

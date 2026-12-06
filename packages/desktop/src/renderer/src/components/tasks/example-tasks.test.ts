@@ -1,5 +1,5 @@
 import { type ExampleTask, exampleTaskForDirection } from "@drone/shared";
-import React, { createElement } from "react";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, expect, it, vi } from "vitest";
 
@@ -12,7 +12,6 @@ vi.mock("../../i18n", () => ({
 	translateOptional: () => null,
 	translate: (_language: string, key: string) => key,
 }));
-vi.stubGlobal("React", React);
 afterAll(() => vi.unstubAllGlobals());
 
 import { ExampleTaskDialog, ExampleTaskForm, type ExampleTaskSessionContext } from "./ExampleTaskDialog";

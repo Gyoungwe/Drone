@@ -2,7 +2,6 @@
 
 import type { MemoryEntries, SessionEventEnvelope, UIMessage } from "@drone/shared";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONTEXT_REFRESH_EVENTS } from "../../hooks/use-context-usage";
 import { translate, useI18nStore } from "../../i18n";
@@ -12,8 +11,6 @@ import { useUiStore } from "../../stores/ui";
 import { ContextView } from "./ContextView";
 import { formatTokens, segmentLabel } from "./context-model";
 import { contextBreakdownFixture } from "./fixtures/context-breakdown";
-
-vi.stubGlobal("React", React);
 
 const sampleMemoryEntries = (): MemoryEntries => ({
 	projectAvailable: true,
@@ -112,7 +109,6 @@ function stubPi() {
 	afterEach(() => {
 		cleanup();
 		vi.unstubAllGlobals();
-		vi.stubGlobal("React", React);
 	});
 	return ref;
 }

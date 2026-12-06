@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import type { SessionMeta } from "@drone/shared";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useContextMenuStore } from "../../components/ui/ContextMenu";
 import { useI18nStore } from "../../i18n";
@@ -11,8 +10,6 @@ import { useToastsStore } from "../../stores/toasts";
 import { useConfirmStore } from "../confirm-store";
 import { DEFAULT_SIDEBAR_PREFS, useSidebarPrefs } from "../sidebar-prefs";
 import { SESSION_DRAG_TYPE, SidebarProjects } from "./SidebarProjects";
-
-vi.stubGlobal("React", React);
 
 const session = (id: string, cwd: string, name: string, at: number): SessionMeta => ({
 	sessionId: id,

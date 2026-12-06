@@ -2,7 +2,6 @@
 
 import type { UIMessage, UIToolCall } from "@drone/shared";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { COMPOSER_FOCUS_EVENT, useDraftStore } from "../../stores/drafts";
@@ -25,8 +24,6 @@ import {
 	resolveLiteratureUrl,
 } from "./provenance-inspector-model";
 import { extractStudyPlansFromTools, parseStudyPlanDetails, StudyPlanGateCard } from "./StudyPlanGateCard";
-
-vi.stubGlobal("React", React);
 
 function makeFakePi() {
 	return {
@@ -89,7 +86,6 @@ function setupPhase4Env() {
 	afterEach(() => {
 		cleanup();
 		vi.unstubAllGlobals();
-		vi.stubGlobal("React", React);
 	});
 	return ref;
 }

@@ -1,13 +1,10 @@
 // @vitest-environment jsdom
 import type { AntigravityUpdateResult, AppInfo, RuntimeEnvironmentStatus } from "@drone/shared";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { useUpdateStore } from "../../stores/update";
 import { AboutTab } from "./AboutTab";
-
-vi.stubGlobal("React", React);
 
 const piMock = vi.hoisted(() => ({
 	getAppInfo: vi.fn<() => Promise<AppInfo>>(),

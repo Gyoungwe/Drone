@@ -7,7 +7,7 @@ import type {
 	ProviderTestResult,
 } from "@drone/shared";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import React, { useEffect } from "react";
+import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DroneSplashOverlayProps } from "../../components/shell/DroneSplashOverlay";
 import { SplashHost } from "../../components/shell/SplashHost";
@@ -18,7 +18,6 @@ import { useSettingsStore } from "../../stores/settings";
 import { OnboardingModal } from "./OnboardingModal";
 import { ONBOARDING_DONE_KEY, ONBOARDING_VERSION, useOnboardingStore } from "./onboarding-model";
 
-vi.stubGlobal("React", React);
 vi.mock("../../components/shell/DroneSplashOverlay", () => ({
 	DroneSplashOverlay: ({ skip, onComplete }: DroneSplashOverlayProps) => {
 		useEffect(() => {

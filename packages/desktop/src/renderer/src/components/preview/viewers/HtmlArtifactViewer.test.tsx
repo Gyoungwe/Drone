@@ -1,11 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import React from "react";
+import type React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../../i18n";
 import { appendThemeQuery, HtmlArtifactViewer, htmlPreviewDocument } from "./HtmlArtifactViewer";
 
-vi.stubGlobal("React", React);
 vi.mock("../../diff/FigureAnnotator", () => ({
 	FigureAnnotator: ({ children }: { children: React.ReactNode }) => (
 		<div data-testid="figure-annotator">{children}</div>
@@ -20,7 +19,6 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
-	vi.stubGlobal("React", React);
 });
 
 describe("HtmlArtifactViewer", () => {

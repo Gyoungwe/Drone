@@ -1,11 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { HomeBlock } from "./HomeBlock";
 
-vi.stubGlobal("React", React);
 vi.mock("./ResearchComposer", () => ({ ResearchComposer: () => <div data-testid="composer" /> }));
 
 const follows = (a: Element, b: Element) =>

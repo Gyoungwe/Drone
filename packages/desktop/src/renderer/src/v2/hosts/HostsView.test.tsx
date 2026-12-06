@@ -1,15 +1,12 @@
 // @vitest-environment jsdom
 import type { ComputeHost, ComputeJob, HostEnvironment } from "@drone/shared";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { useComputeStore } from "../../stores/compute";
 import { useConfirmStore } from "../confirm-store";
 import { HostsView } from "./HostsView";
 import { hostInputFromSshConfig, unaddedSshConfigHosts } from "./host-model";
-
-vi.stubGlobal("React", React);
 
 const env: HostEnvironment = {
 	os: "macOS",
@@ -114,7 +111,6 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
-	vi.stubGlobal("React", React);
 });
 
 describe("V2 hosts page", () => {

@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import type { MemoryEntryView } from "@drone/shared";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
@@ -15,8 +14,6 @@ import {
 } from "./memory-consolidate";
 import { VaultDeepContentTidyModal } from "./VaultDeepContentTidyModal";
 import { formatConciseZhName, resolveKnownDomainZhName, sanitizeWikiNodeTitle } from "./wiki-node-names";
-
-vi.stubGlobal("React", React);
 
 const sampleMemories: MemoryEntryView[] = [
 	{
@@ -82,7 +79,6 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
-	vi.stubGlobal("React", React);
 });
 
 describe("Mark #14 — Wiki node naming & sanitization", () => {

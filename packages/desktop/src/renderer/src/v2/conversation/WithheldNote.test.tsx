@@ -1,13 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { useProjectTrustStore } from "../../stores/project-trust";
 import { useSessionsStore } from "../../stores/sessions";
 import { WithheldNote } from "./WithheldNote";
-
-vi.stubGlobal("React", React);
 
 const untrusted = { trusted: false, decision: false, protectedResources: false };
 const trusted = { trusted: true, decision: true, protectedResources: false };
@@ -29,7 +26,6 @@ afterEach(() => {
 	cleanup();
 	vi.clearAllMocks();
 	vi.unstubAllGlobals();
-	vi.stubGlobal("React", React);
 });
 
 describe("WithheldNote 信任补救入口", () => {

@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import type { HandoffRecord } from "@drone/shared";
 import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { useHandoffAttentionStore } from "../../stores/handoff-attention";
@@ -16,18 +15,6 @@ import {
 } from "./fixtures/handoff-fixtures";
 import { HandoffCard } from "./HandoffCard";
 import { useHandoff } from "./use-handoff";
-
-vi.hoisted(() => {
-	Object.defineProperty(window, "matchMedia", {
-		configurable: true,
-		value: () => ({
-			matches: false,
-			addEventListener: () => undefined,
-			removeEventListener: () => undefined,
-		}),
-	});
-});
-vi.stubGlobal("React", React);
 
 /** 五种情况各一次工作（新到旧），外加改过结论的一份与丢弃了意见的一份。 */
 function cases(): HandoffRecord[] {
@@ -116,7 +103,6 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
-	vi.stubGlobal("React", React);
 });
 
 describe("任务书卡：五种情况", () => {

@@ -4,11 +4,9 @@ import {
 	DELIVER_TOOL,
 	type DeliveredFile,
 	deriveRunInspectors,
-	deriveTurnChanges,
 	deriveTurnTimings,
 	deriveTurnUsage,
 	groupProcessRows,
-	isAwaitingFirstOutput,
 	type ProcessSegment,
 	parseDeliveryArgs,
 	type TurnTiming,
@@ -18,20 +16,13 @@ import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState } fr
 import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { selectTranscript, type UIMessage, useTranscriptStore } from "../../stores/transcript";
-import { useUiPreferencesStore } from "../../stores/ui-preferences";
 import type { ConfirmTrash } from "../ui/file-menu";
-import { CenterOrb } from "./CenterOrb";
-import { DeliveryCards } from "./DeliveryCards";
 import { MessageItem } from "./MessageItem";
 import { MetaGroup } from "./MetaGroup";
 import { ModelWaitNote } from "./ModelWaitNote";
-import { ProcessBlock } from "./ProcessBlock";
 import { RetryNote } from "./RetryNote";
 import { SelectionToolbar } from "./SelectionToolbar";
-import { SubagentRunCard } from "./SubagentRunCard";
-import { TurnFooter } from "./TurnFooter";
 import { deriveTurnDisplayMeta } from "./turn-meta";
-import { useShownWorking } from "./use-shown-working";
 
 /** 距底 ≤ 此值视为「在底部」，自动恢复跟随 */
 const BOTTOM_THRESHOLD = 48;
@@ -50,35 +41,27 @@ export function MessageList({
 	renderMessage,
 	renderDeliveries,
 	renderTurnFooter,
-	confirmTrash,
 }: {
-	/** 过程段的外观由外壳决定（V2 传自己的过程块）；不传用旧界面的 ProcessBlock（逐行渲染子行） */
-	renderProcess?: (segment: ProcessSegment) => React.ReactNode;
+	/** 过程段的外观由外壳决定（V2 传自己的过程块） */
+	renderProcess: (segment: ProcessSegment) => React.ReactNode;
 	/** 外壳接管个别消息（V2：被宿主拦下的回复换成说明卡）；返回 undefined 用默认呈现 */
 	renderMessage?: (message: UIMessage) => React.ReactNode | undefined;
 	/** 外壳接管本轮交付产物区（V2：卡片/清单切换 + 预览/打开/全部打开） */
-	renderDeliveries?: (files: DeliveredFile[], sessionId: string | null) => React.ReactNode;
+	renderDeliveries: (files: DeliveredFile[], sessionId: string | null) => React.ReactNode;
 	/** 外壳接管轮末底部状态行（V2：上下文按钮 + 复制正文 + 耗时/缓存/费用） */
-	renderTurnFooter?: (info: {
+	renderTurnFooter: (info: {
 		turnIndex: number;
 		timing?: TurnTiming;
 		usage?: UsageDisplayTotal;
 		running: boolean;
 		replyText?: string;
 	}) => React.ReactNode;
-	/** 交付卡右键「删除」的确认（V2 传产品弹窗）；不传用系统框（旧界面） */
+	/** 兼容调用方透传的删除确认回调（实际交付区由 renderDeliveries 渲染） */
 	confirmTrash?: ConfirmTrash;
-} = {}) {
+}) {
 	const t = useT();
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
 	const transcript = useTranscriptStore((s) => selectTranscript(s, activeSessionId));
-
-	// 中央状态动画（设置开关，与状态行小 orb 解耦）：只在「本轮还没有任何可见输出」时显示——
-	// 工具卡 / 思考 / 正文一出现立即让位（endImmediately），长任务期间不再盖住文字；
-	// 运行中状态由 MetaGroup 状态行小 orb 持续表示。resetKey=会话 id：切会话立即对齐，不滞留旧动画
-	const centerOrbEnabled = useUiPreferencesStore((s) => s.centerOrbEnabled);
-	const awaitingFirstOutput = isAwaitingFirstOutput(transcript);
-	const shownWorking = useShownWorking(awaitingFirstOutput, !awaitingFirstOutput, activeSessionId);
 
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const contentRef = useRef<HTMLDivElement>(null);
@@ -167,7 +150,6 @@ export function MessageList({
 	// shared buildChatRows 内完成（opts 传入，与 shared 分组逻辑一致）
 	const turnUsages = useMemo(() => deriveTurnUsage(transcript.messages), [transcript.messages]);
 	const turnInspectors = useMemo(() => deriveRunInspectors(transcript.messages), [transcript.messages]);
-	const turnChanges = useMemo(() => deriveTurnChanges(transcript.messages), [transcript.messages]);
 	const turnTimings = useMemo(
 		() => deriveTurnTimings(transcript.messages, transcript.runEndedAt),
 		[transcript.messages, transcript.runEndedAt],
@@ -201,43 +183,26 @@ export function MessageList({
 	const rows = useMemo(
 		() =>
 			buildChatRows(transcript, String(activeSessionId), Date.now(), {
-				turnChanges,
 				turnTimings,
 				enteringTurn,
 			}),
-		[transcript, activeSessionId, turnChanges, turnTimings, enteringTurn],
+		[transcript, activeSessionId, turnTimings, enteringTurn],
 	);
 
 	// 行 → JSX：过程行（阶段说明 / 折叠工具组）先由 shared groupProcessRows 折成过程块，
 	// 消息流只留结论；块内子行仍按原规则渲染（MetaGroup 的实时行为不变）。
 	const renderRow = (row: ChatRow): React.ReactNode => {
 		if (row.kind === "turnDiff") {
-			// 已完成轮次保留上提 16px，和普通消息的 8px 净距对齐；运行轮 / 紧邻折叠组的轮不上提
 			const turnIndex = row.timing?.turnIndex ?? row.changes?.turnIndex ?? -1;
-			if (renderTurnFooter) {
-				return (
-					<div key={row.key}>
-						{renderTurnFooter({
-							turnIndex,
-							timing: row.timing,
-							usage: turnIndex >= 0 ? turnUsages[turnIndex] : undefined,
-							running: row.running,
-							replyText: turnIndex >= 0 ? turnMetaByIndex.replies.get(turnIndex) : undefined,
-						})}
-					</div>
-				);
-			}
 			return (
-				<div key={row.key} className={row.running || row.afterMetaGroup ? undefined : "-mt-4"}>
-					<TurnFooter
-						turnIndex={turnIndex}
-						changes={row.changes}
-						timing={row.timing}
-						usage={turnIndex >= 0 ? turnUsages[turnIndex] : undefined}
-						run={turnIndex >= 0 ? turnInspectors[turnIndex] : undefined}
-						running={row.running}
-						entering={row.entering}
-					/>
+				<div key={row.key}>
+					{renderTurnFooter({
+						turnIndex,
+						timing: row.timing,
+						usage: turnIndex >= 0 ? turnUsages[turnIndex] : undefined,
+						running: row.running,
+						replyText: turnIndex >= 0 ? turnMetaByIndex.replies.get(turnIndex) : undefined,
+					})}
 				</div>
 			);
 		}
@@ -257,15 +222,7 @@ export function MessageList({
 							subagentCount={row.subagentCount}
 							statusText={row.statusText}
 						/>
-						{renderDeliveries ? (
-							renderDeliveries(delivered, activeSessionId ? String(activeSessionId) : null)
-						) : (
-							<DeliveryCards
-								files={delivered}
-								sessionId={activeSessionId ? String(activeSessionId) : null}
-								confirmTrash={confirmTrash}
-							/>
-						)}
+						{renderDeliveries(delivered, activeSessionId ? String(activeSessionId) : null)}
 					</div>
 				);
 			return (
@@ -280,7 +237,7 @@ export function MessageList({
 			);
 		}
 		if (row.kind === "streamingSubagents") {
-			return <SubagentRunCard key={row.key} runs={row.runs} />;
+			return null;
 		}
 		const custom = renderMessage?.(row.message);
 		if (custom !== undefined) return <div key={row.key}>{custom}</div>;
@@ -321,17 +278,7 @@ export function MessageList({
 	};
 	const grouped = useMemo(() => groupProcessRows(rows), [rows]);
 	const items: React.ReactNode[] = grouped.map((row) =>
-		row.kind === "process" ? (
-			renderProcess ? (
-				<div key={row.key}>{renderProcess(row)}</div>
-			) : (
-				<ProcessBlock key={row.key} segment={row}>
-					{row.rows.map(renderRow)}
-				</ProcessBlock>
-			)
-		) : (
-			renderRow(row)
-		),
+		row.kind === "process" ? <div key={row.key}>{renderProcess(row)}</div> : renderRow(row),
 	);
 
 	return (
@@ -339,7 +286,6 @@ export function MessageList({
 			{/* overflow-x-hidden：任何行内容异常超宽都只裁剪，不产生页面级横向滚动条 */}
 			{/* scrollbar-gutter:stable：永久保留滚动条槽位——展开折叠组跨过溢出阈值时滚动条出现/消失
 			    会挤掉布局宽度，导致居中列（mx-auto max-w-760）整体左右横移；悬浮滚动条模式下无副作用 */}
-			{/* relative z-10：无背景；放大状态动画（CenterOrb）在内容列末尾的流内占位，不再覆盖在本层之上 */}
 			<div
 				ref={scrollRef}
 				onScroll={handleScroll}
@@ -348,9 +294,6 @@ export function MessageList({
 			>
 				<div ref={contentRef} className="mx-auto flex max-w-[760px] flex-col gap-4 px-4 pt-5 pb-10">
 					{items}
-					{/* 放大状态动画：内容列末尾（最新消息 / Thinking 行下方）的独立块，不覆盖任何文字；
-					    原 absolute inset-0 z-20 覆盖整个滚动区正中，会压在历史消息上 */}
-					{centerOrbEnabled && <CenterOrb visible={shownWorking} />}
 					{transcript.retrying && <RetryNote info={transcript.retrying} />}
 					{transcript.modelWait && activeSessionId && (
 						<ModelWaitNote key={activeSessionId} info={transcript.modelWait} sessionId={activeSessionId} />

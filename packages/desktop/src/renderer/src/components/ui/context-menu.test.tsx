@@ -1,17 +1,15 @@
-import React, { createElement } from "react";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const fileAction = vi.fn(async () => null);
 vi.mock("../../api", () => ({ getPi: () => ({ fileAction }) }));
-vi.stubGlobal("React", React);
 vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
 
 import { useDraftStore } from "../../stores/drafts";
-import { usePinsStore } from "../../stores/pins";
 import { useSessionsStore } from "../../stores/sessions";
 import { ContextMenuView, useContextMenuStore } from "./ContextMenu";
-import { buildFileMenu, buildTabMenu } from "./file-menu";
+import { buildFileMenu } from "./file-menu";
 
 const t = ((key: string) => key) as never;
 
@@ -42,27 +40,6 @@ describe("context menus (P7)", () => {
 			.find((i) => i.id === "rename")
 			?.onSelect();
 		expect(useContextMenuStore.getState().prompt?.initial).toBe("a.csv");
-	});
-	it("tab menu has 8 actions, disables impossible ones and toggles pin", () => {
-		useSessionsStore.setState({
-			sessions: [
-				{ sessionId: "a", cwd: "/p", active: true, messageCount: 0, createdAt: 0 },
-				{ sessionId: "b", cwd: "/p", active: true, messageCount: 0, createdAt: 0 },
-			],
-		});
-		const groups = buildTabMenu("b", t);
-		expect(groups.flat()).toHaveLength(8);
-		const item = (id: string) => groups.flat().find((i) => i.id === id);
-		expect(item("closeRight")?.disabled).toBe(true);
-		expect(item("rename")?.disabled).toBe(true);
-		expect(item("delete")?.disabled).toBe(true);
-		item("pin")?.onSelect();
-		expect(usePinsStore.getState().isPinned("task", "b")).toBe(true);
-		expect(
-			buildTabMenu("b", t)
-				.flat()
-				.find((i) => i.id === "pin")?.label,
-		).toBe("contextMenu.tab.unpin");
 	});
 	it("renders groups with menuitems", () => {
 		const html = renderToStaticMarkup(

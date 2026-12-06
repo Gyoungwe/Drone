@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
 import type { ItemRecord, WaitRecord } from "@drone/shared";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-vi.stubGlobal("React", React);
 
 const pi = {
 	listItems: vi.fn(),

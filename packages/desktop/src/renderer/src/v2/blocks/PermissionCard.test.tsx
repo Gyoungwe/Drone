@@ -1,13 +1,10 @@
 // @vitest-environment jsdom
 import type { PermissionRequest } from "@drone/shared";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { useTranscriptStore } from "../../stores/transcript";
 import { PermissionCard } from "./PermissionCard";
-
-vi.stubGlobal("React", React);
 
 const respondPermission = vi.fn(async (_id: string, _answer: string) => undefined);
 
@@ -34,7 +31,6 @@ afterEach(() => {
 	cleanup();
 	respondPermission.mockReset();
 	vi.unstubAllGlobals();
-	vi.stubGlobal("React", React);
 });
 
 describe("V2 PermissionCard", () => {

@@ -7,7 +7,6 @@ import type {
 	SessionMeta,
 } from "@drone/shared";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { setDailyDirForTest } from "../../lib/daily";
@@ -22,8 +21,6 @@ import { useKnowledgeTarget } from "../knowledge/memory-target";
 import { useSidebarPrefs } from "../sidebar-prefs";
 import { ProjectsView } from "./ProjectsView";
 import { useProjectSpaceStore } from "./use-project-meta";
-
-vi.stubGlobal("React", React);
 
 const NOW = Date.now();
 const session = (id: string, cwd: string, name: string, at = NOW): SessionMeta => ({
@@ -115,7 +112,6 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
-	vi.stubGlobal("React", React);
 });
 
 const tab = (name: string) => fireEvent.click(screen.getByRole("tab", { name }));

@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
 import type { HandoffRecord } from "@drone/shared";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-
-vi.stubGlobal("React", React);
 
 vi.mock("../../api", () => ({
 	getPi: () => ({

@@ -1,5 +1,4 @@
 import type { AskRequest } from "@drone/shared";
-import * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
@@ -17,8 +16,6 @@ vi.mock("../../i18n", () => ({
 		return params ? `${labels[key] ?? key}:${Object.values(params).join(",")}` : (labels[key] ?? key);
 	},
 }));
-
-vi.stubGlobal("React", React);
 
 it("formats model recommendation lists inside the ask card", () => {
 	const request: AskRequest = {

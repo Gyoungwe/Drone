@@ -2,12 +2,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanup, render } from "@testing-library/react";
-import React from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { BotAvatar, resolveBotAvatar } from "./BotAvatar";
 import { BOT_AVATAR_KINDS } from "./insect-art";
 
-vi.stubGlobal("React", React);
 afterEach(cleanup);
 
 function ids(container: HTMLElement): string[] {

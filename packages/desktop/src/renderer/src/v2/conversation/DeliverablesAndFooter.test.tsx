@@ -1,14 +1,11 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { useUiStore } from "../../stores/ui";
 import { DeliverablesSection } from "./DeliverablesSection";
 import { V2TurnFooter } from "./V2TurnFooter";
-
-vi.stubGlobal("React", React);
 
 const clipboardWrite = vi.fn(async () => undefined);
 const fileAction = vi.fn(async () => undefined);
@@ -32,7 +29,6 @@ afterEach(() => {
 	cleanup();
 	useUiStore.setState({ resourcePreview: null });
 	vi.unstubAllGlobals();
-	vi.stubGlobal("React", React);
 });
 
 describe("DeliverablesSection", () => {

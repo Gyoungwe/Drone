@@ -516,6 +516,7 @@
 .v2-lit-card-open-hint {
 	color: var(--color-ink-2);
 	font-weight: 500;
+	white-space: nowrap;
 }
 
 .v2-lit-card-actions {

@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import type { LoadedSkill, McpConfigSnapshot, McpStatus } from "@drone/shared";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bot, botsBridge } from "../../components/bots/fixtures/bot-fixtures";
 import { useI18nStore } from "../../i18n";
@@ -13,7 +12,6 @@ import { useConfirmStore } from "../confirm-store";
 import { useBriefStore } from "./brief-store";
 import { SkillsView } from "./SkillsView";
 
-vi.stubGlobal("React", React);
 vi.mock("../../lib/restart-research-skills", () => ({
 	restartForResearchSkillsWithGuard: vi.fn(async () => true),
 }));
@@ -137,7 +135,6 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
-	vi.stubGlobal("React", React);
 });
 
 describe("V2 skills — collapsible right preview pane & unified delete", () => {

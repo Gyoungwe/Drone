@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import type { PermissionRequest, PiApi } from "@drone/shared";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bot, detailOf } from "../../components/bots/fixtures/bot-fixtures";
 import { approvalShortcut, parseBotConfirmRequest } from "../../components/session/bot-confirm";
@@ -9,18 +8,6 @@ import { useI18nStore } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { useTranscriptStore } from "../../stores/transcript";
 import { PermissionCard } from "./PermissionCard";
-
-vi.hoisted(() => {
-	Object.defineProperty(window, "matchMedia", {
-		configurable: true,
-		value: () => ({
-			matches: false,
-			addEventListener: () => undefined,
-			removeEventListener: () => undefined,
-		}),
-	});
-});
-vi.stubGlobal("React", React);
 
 const DIGEST = "f".repeat(64);
 const PATH = "/work/p/.pi/agents/helper.md";
@@ -78,7 +65,6 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
-	vi.stubGlobal("React", React);
 });
 
 function show(request: PermissionRequest) {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from "@testing-library/react";
-import React from "react";
+import type React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useSessionsStore } from "../stores/sessions";
 import { useUiStore } from "../stores/ui";
@@ -10,7 +10,6 @@ const calls = vi.hoisted(() => ({
 	dock: [] as Array<string | null>,
 }));
 
-vi.stubGlobal("React", React);
 vi.mock("../hooks/use-app-bootstrap", () => ({
 	useAppBootstrap: () => {
 		calls.bootstrap += 1;

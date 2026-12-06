@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bot, botsBridge } from "../../components/bots/fixtures/bot-fixtures";
 import { useI18nStore } from "../../i18n";
@@ -10,8 +9,6 @@ import { useSessionsStore } from "../../stores/sessions";
 import { mergeCalendarChips, toDateKey, useManualPlansStore } from "./manual-plans";
 import { SchedulePage } from "./SchedulePage";
 import { dayStart } from "./schedule-model";
-
-vi.stubGlobal("React", React);
 
 function setupHost() {
 	const bridge = botsBridge([
@@ -51,7 +48,6 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
-	vi.stubGlobal("React", React);
 });
 
 describe("Mark #24 — Schedule click-to-create, chronological sorting & Month/Week views", () => {

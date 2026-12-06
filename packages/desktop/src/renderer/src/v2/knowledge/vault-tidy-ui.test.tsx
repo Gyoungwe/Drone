@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
@@ -8,8 +7,6 @@ import { useSettingsStore } from "../../stores/settings";
 import { useUiStore } from "../../stores/ui";
 import { KnowledgeMemoryView } from "./KnowledgeMemoryView";
 import { VaultTidyReviewModal } from "./VaultTidyReviewModal";
-
-vi.stubGlobal("React", React);
 
 const SAMPLE_DIFF = [
 	"--- a/Notes/experiment.md",

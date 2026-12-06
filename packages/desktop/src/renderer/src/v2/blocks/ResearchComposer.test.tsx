@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useContextMenuStore } from "../../components/ui/ContextMenu";
 import { useI18nStore } from "../../i18n";
@@ -10,8 +9,6 @@ import { useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
 import { ComposerChips } from "./ComposerChips";
 import { ResearchComposer } from "./ResearchComposer";
-
-vi.stubGlobal("React", React);
 
 const fake = vi.hoisted(() => ({ controller: null as unknown }));
 vi.mock("../../components/composer/use-composer-controller", () => ({

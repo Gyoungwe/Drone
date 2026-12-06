@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { stripYamlFrontmatter } from "../../lib/format";
@@ -12,8 +11,6 @@ import { filterNodes, focusGraphNodes, withoutPath } from "./kn-mutations";
 import { preprocessWikiLinks } from "./ReaderSections";
 import type { WikiEdge, WikiNode } from "./types";
 import { classifyWikiNode, detectFileExt, extractLinkedPdf } from "./vault-data";
-
-vi.stubGlobal("React", React);
 
 function makeNode(id: string, slug: string, kind: string, tier: WikiNode["tier"] = "satellite"): WikiNode {
 	return {
@@ -162,7 +159,6 @@ describe("KnowledgeMemoryView T794c real memory save & trash delete", () => {
 	afterEach(() => {
 		cleanup();
 		vi.unstubAllGlobals();
-		vi.stubGlobal("React", React);
 	});
 
 	it("saves real memory with provenance and trashes vault doc on confirm", async () => {
@@ -222,7 +218,6 @@ describe("KnowledgeMemoryView vault root resolution guards", () => {
 	afterEach(() => {
 		cleanup();
 		vi.unstubAllGlobals();
-		vi.stubGlobal("React", React);
 	});
 
 	it("resolves vaultRoot from getKnowledgeVaultConfig when overview.binding omits root", async () => {

@@ -1,14 +1,12 @@
 // @vitest-environment jsdom
 import type { PermissionRequest, PiApi } from "@drone/shared";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import React from "react";
+import type React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useI18nStore } from "../../i18n";
 import { useTranscriptStore } from "../../stores/transcript";
 import { PermissionCard } from "./PermissionCard";
-
-vi.stubGlobal("React", React);
 
 function request(): PermissionRequest {
 	return { id: "perm-1", sessionId: "s1", kind: "command", title: "bash", message: "rm -rf build" };
@@ -37,7 +35,6 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
-	vi.stubGlobal("React", React);
 });
 
 describe("approval dock shortcuts only answer keys meant for the dock", () => {

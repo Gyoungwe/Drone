@@ -1,13 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useContextMenuStore } from "../../components/ui/ContextMenu";
 import { useI18nStore } from "../../i18n";
 import { askConfirm, useConfirmStore } from "../confirm-store";
 import { DialogLayer } from "./DialogLayer";
-
-vi.stubGlobal("React", React);
 
 beforeEach(() => useI18nStore.setState({ language: "zh" }));
 afterEach(() => {

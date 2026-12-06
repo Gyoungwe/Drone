@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import type { DispatchEvent, WaitRecord } from "@drone/shared";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bot, botsBridge } from "../../components/bots/fixtures/bot-fixtures";
 import { useI18nStore } from "../../i18n";
@@ -10,8 +9,6 @@ import { useProjectsStore } from "../../stores/projects";
 import { useSessionsStore } from "../../stores/sessions";
 import { useConfirmStore } from "../confirm-store";
 import { SchedulePage } from "./SchedulePage";
-
-vi.stubGlobal("React", React);
 
 const morning = {
 	name: "晨间文献",
@@ -67,7 +64,6 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
-	vi.stubGlobal("React", React);
 });
 
 const listTab = async () => {
