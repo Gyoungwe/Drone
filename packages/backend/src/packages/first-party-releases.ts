@@ -4,6 +4,7 @@ import { lstat, mkdir, mkdtemp, open, realpath, rename, rm, writeFile } from "no
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { compareVersions } from "@drone/shared";
+import { followRedirects, readBoundedBytes } from "../https-download";
 import {
 	archiveManifests,
 	hostIncompatibility,
@@ -18,7 +19,6 @@ const RELEASE_HOSTS = new Set([
 	"objects.githubusercontent.com",
 	"release-assets.githubusercontent.com",
 ]);
-const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const CATALOG_TTL_MS = 60_000;
 const CATALOG_LIMIT = 8 * 1024 * 1024;
 /** GitHub lists releases newest first, 30 per page; older pages past this bound are not read. */
@@ -91,44 +91,22 @@ async function checkedResponse(
 	accept: string,
 	signal: AbortSignal,
 ): Promise<ReleaseResponse> {
-	let url = start;
-	for (let redirects = 0; ; redirects++) {
-		signal.throwIfAborted();
-		const response = await fetcher(url.href, { signal, headers: { accept }, redirect: "manual" });
-		if (!REDIRECTS.has(response.status ?? 0)) {
-			if (!response.ok) throw releaseError("unavailable", "GitHub release could not be reached");
-			return response;
-		}
-		const location = response.headers?.get("location");
-		if (!location || redirects === 5) throw integrityError("Invalid release redirect");
-		await response.body?.cancel();
-		url = releaseUrl(location, url);
-	}
+	const { response } = await followRedirects(start, {
+		fetcher,
+		headers: { accept },
+		signal,
+		validateRedirect: (location, current) => releaseUrl(location, current),
+		missingLocationError: () => integrityError("Invalid release redirect"),
+		tooManyRedirectsError: () => integrityError("Invalid release redirect"),
+	});
+	if (!response.ok) throw releaseError("unavailable", "GitHub release could not be reached");
+	return response;
 }
 
 async function readBytes(response: ReleaseResponse, limit: number): Promise<Buffer> {
 	const overflow = () => integrityError("Release response exceeded its size limit");
-	if (Number(response.headers?.get("content-length")) > limit) throw overflow();
-	if (!response.body) {
-		if (!response.arrayBuffer) throw integrityError("Release bytes are missing");
-		const bytes = await response.arrayBuffer();
-		if (bytes.byteLength > limit) throw overflow();
-		return Buffer.from(bytes);
-	}
-	const reader = response.body.getReader();
-	const chunks: Uint8Array[] = [];
-	let length = 0;
-	try {
-		for (;;) {
-			const { done, value } = await reader.read();
-			if (done) return Buffer.concat(chunks, length);
-			length += value.byteLength;
-			if (length > limit) throw overflow();
-			chunks.push(value);
-		}
-	} finally {
-		reader.releaseLock();
-	}
+	if (!response.body && !response.arrayBuffer) throw integrityError("Release bytes are missing");
+	return readBoundedBytes(response, limit, overflow);
 }
 
 function releaseClient({ fetcher = fetch, timeoutMs = 6000 }: ReleaseOptions) {

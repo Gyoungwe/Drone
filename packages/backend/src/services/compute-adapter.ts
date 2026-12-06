@@ -1,5 +1,4 @@
-import { randomUUID } from "node:crypto";
-import { access, constants } from "node:fs/promises";
+import { access, constants, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { HostProfile, JobRecord } from "@drone/compute";
 import type {
@@ -16,7 +15,6 @@ import type {
 	ComputeTerminal,
 	ComputeJobInput as ComputeUiJobInput,
 } from "@drone/shared";
-import { JsonStore } from "../json-store";
 import { getAgentDir } from "../session-engine/engine";
 import type { StorageRegistry } from "../storage/registry";
 import type { ComputeExecutor, ComputeService, ComputeServicePort } from "./compute";
@@ -102,7 +100,11 @@ export interface ComputeHostAdapter {
 type PersistedHost = ComputeHost;
 
 const MAX_LOG_BYTES = 1_048_576;
-const HOST_METADATA_STORAGE_ID = "agent-compute-projection-hosts";
+
+function desktopMetaOf(profile: HostProfile): PersistedHost | null {
+	const raw = asRecord(profile).desktop;
+	return raw ? (normalizePersistedHost(raw) ?? null) : null;
+}
 
 function asRecord(value: unknown): Record<string, unknown> {
 	return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
@@ -284,7 +286,7 @@ function computeJob(job: JobRecord): ComputeJob {
  */
 export class ComputeServiceAdapter implements ComputeHostAdapter {
 	private readonly service: ComputeServicePort;
-	private readonly metadataStore: JsonStore<PersistedHost[]>;
+	private readonly legacyHostsPath: string;
 	private readonly metadata = new Map<string, PersistedHost>();
 	private readonly healthHandlers = new Set<(snapshot: ComputeHealthSnapshot) => void>();
 	private readonly jobHandlers = new Set<(job: ComputeJob) => void>();
@@ -310,20 +312,7 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 		this.sshConfig = options.listSshConfig;
 		this.sshProbeRunner = options.sshProbeRunner;
 		const agentDir = options.agentDir ?? getAgentDir();
-		const path = join(agentDir, "drone", "compute", "desktop-hosts.json");
-		if (options.storage && !options.storage.get(HOST_METADATA_STORAGE_ID))
-			options.storage.register({
-				id: HOST_METADATA_STORAGE_ID,
-				path,
-				owner: "compute/desktop-projection",
-				schema: 1,
-				sensitivity: "config",
-			});
-		this.metadataStore = new JsonStore<PersistedHost[]>({
-			path,
-			storageId: "agent-compute-projection-hosts",
-			defaultValue: () => [],
-		});
+		this.legacyHostsPath = join(agentDir, "drone", "compute", "desktop-hosts.json");
 	}
 
 	async init(): Promise<void> {
@@ -331,21 +320,42 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 		if (this.initPromise) return this.initPromise;
 		this.initPromise = (async () => {
 			await this.service.init();
-			for (const value of await this.metadataStore.read()) {
-				const host = normalizePersistedHost(value);
-				if (host) this.metadata.set(host.alias, host);
+			const profiles = await this.service.listHosts();
+			for (const profile of profiles) {
+				const meta = desktopMetaOf(profile);
+				if (meta) this.metadata.set(profile.alias, meta);
 			}
+			await this.migrateLegacyDesktopHosts(profiles);
 			this.unsubscribeService = this.service.onEvent((event) => {
 				if (event.type === "logs") return;
 				void this.emitJob(event.jobId);
 			});
 			this.initialized = true;
-			await this.syncMetadata();
+			await this.syncMetadata(profiles);
 		})().catch((error) => {
 			this.initPromise = undefined;
 			throw error;
 		});
 		return this.initPromise;
+	}
+
+	private async migrateLegacyDesktopHosts(profiles: readonly HostProfile[]): Promise<void> {
+		let raw: unknown;
+		try {
+			raw = JSON.parse(await readFile(this.legacyHostsPath, "utf8"));
+		} catch {
+			return;
+		}
+		if (!Array.isArray(raw)) return;
+		const byAlias = new Map(profiles.map((profile) => [profile.alias, profile]));
+		for (const value of raw) {
+			const host = normalizePersistedHost(value);
+			if (!host || this.metadata.has(host.alias)) continue;
+			const profile = byAlias.get(host.alias);
+			if (!profile) continue;
+			this.metadata.set(host.alias, host);
+			await this.service.upsertHost({ ...profile, desktop: structuredClone(host) } as HostProfile);
+		}
 	}
 
 	async dispose(): Promise<void> {
@@ -421,13 +431,12 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 						? { transport: previous.transport }
 						: {}),
 		};
-		const stored = await this.service.upsertHost(profile);
-		const old = this.metadata.get(stored.alias);
+		const old = this.metadata.get(input.alias) ?? (previous ? desktopMetaOf(previous) : null);
 		const timestamp = new Date().toISOString();
 		const host: ComputeHost = {
-			...(old ?? defaultComputeHost(stored)),
-			id: stored.alias,
-			alias: stored.alias,
+			...(old ?? defaultComputeHost(profile)),
+			id: input.alias,
+			alias: input.alias,
 			displayName: input.displayName,
 			kind: input.kind,
 			...(input.endpoint ? { endpoint: input.endpoint } : {}),
@@ -438,8 +447,8 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 			createdAt: old?.createdAt ?? timestamp,
 			updatedAt: timestamp,
 		};
-		this.metadata.set(stored.alias, host);
-		await this.persistMetadata();
+		await this.service.upsertHost({ ...profile, desktop: structuredClone(host) } as HostProfile);
+		this.metadata.set(host.alias, host);
 		this.emitHealth();
 		return structuredClone(host);
 	}
@@ -449,7 +458,6 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 		const removed = await this.service.removeHost(id);
 		if (!removed) throw new Error(`Compute host not found: ${id}`);
 		this.metadata.delete(id);
-		await this.persistMetadata();
 		this.emitHealth();
 	}
 
@@ -787,36 +795,35 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 
 	private async saveProbedHost(updated: ComputeHost): Promise<ComputeHost> {
 		this.metadata.set(updated.alias, updated);
-		await this.persistMetadata();
+		await this.persistHostMetadata(updated);
 		this.emitHealth();
 		return structuredClone(updated);
 	}
 
 	private projectHost(profile: HostProfile): ComputeHost {
-		const existing = this.metadata.get(profile.alias);
+		const existing = this.metadata.get(profile.alias) ?? desktopMetaOf(profile);
 		if (existing) return structuredClone(existing);
 		return defaultComputeHost(profile);
 	}
 
 	private async syncMetadata(profiles?: readonly HostProfile[], prune = true): Promise<void> {
 		const values = profiles ?? (await this.service.listHosts());
-		let changed = false;
 		for (const profile of values) {
 			if (this.metadata.has(profile.alias)) continue;
-			this.metadata.set(profile.alias, defaultComputeHost(profile));
-			changed = true;
+			const meta = desktopMetaOf(profile) ?? defaultComputeHost(profile);
+			this.metadata.set(profile.alias, meta);
 		}
 		const aliases = prune ? new Set(values.map((profile) => profile.alias)) : undefined;
 		for (const alias of aliases ? this.metadata.keys() : []) {
 			if (aliases?.has(alias)) continue;
 			this.metadata.delete(alias);
-			changed = true;
 		}
-		if (changed) await this.persistMetadata();
 	}
 
-	private async persistMetadata(): Promise<void> {
-		await this.metadataStore.write([...this.metadata.values()].map((host) => structuredClone(host)));
+	private async persistHostMetadata(host: ComputeHost): Promise<void> {
+		const profile = await this.service.getHost(host.alias);
+		if (!profile) return;
+		await this.service.upsertHost({ ...profile, desktop: structuredClone(host) } as HostProfile);
 	}
 
 	private async recordProbeFailure(id: ComputeId, error: unknown): Promise<void> {
@@ -824,7 +831,7 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 		if (!profile) return;
 		const host = this.projectHost(profile);
 		const details = error instanceof Error ? error.message : String(error);
-		this.metadata.set(id, {
+		const updated: ComputeHost = {
 			...host,
 			health: {
 				...host.health,
@@ -834,8 +841,9 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 				errorCode: "probe_failed",
 			},
 			updatedAt: new Date().toISOString(),
-		});
-		await this.persistMetadata();
+		};
+		this.metadata.set(id, updated);
+		await this.persistHostMetadata(updated);
 		this.emitHealth();
 	}
 
@@ -857,117 +865,4 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 
 export function createComputeServiceAdapter(options: ComputeHostAdapterOptions): ComputeHostAdapter {
 	return new ComputeServiceAdapter(options);
-}
-
-const NOW = () => new Date().toISOString();
-
-/**
- * B2 composition fallback. B1 replaces this adapter with the JsonStore/SSH/
- * runner implementation; keeping the port here lets desktop and renderer land
- * without copying a second compute backend. It intentionally exposes no host
- * and refuses side effects until a real adapter is installed.
- */
-export function createUnavailableComputeService(): ComputeHostAdapter {
-	const unavailable = (operation: string): never => {
-		throw new Error(`Compute service is unavailable: ${operation}`);
-	};
-	const hosts = new Map<string, ComputeHost>();
-	const onboarding: ComputeOnboardingStatus[] = [
-		{ step: "model", state: "ready", summary: "The local model configuration is available." },
-		{ step: "project", state: "ready", summary: "The current project is available." },
-		{ step: "knowledge", state: "ready", summary: "Knowledge services are available." },
-		{ step: "literature", state: "ready", summary: "Literature services are available." },
-		{ step: "mcp", state: "ready", summary: "MCP is available." },
-		{ step: "remote-host", state: "needs_action", summary: "Add and authenticate a remote compute host." },
-		{ step: "example-task", state: "ready", summary: "Example tasks can be planned locally." },
-	];
-	const now = () => new Date().toISOString();
-	const cloneHost = (host: ComputeHost): ComputeHost => structuredClone(host);
-	const emptyUnsubscribe = () => () => {};
-	return {
-		init: async () => {},
-		dispose: async () => {},
-		listHosts: async () => [...hosts.values()].map(cloneHost),
-		listSshConfig: async () => [],
-		getHost: async (id) => {
-			const host = hosts.get(id);
-			return host ? cloneHost(host) : null;
-		},
-		saveHost: async (input) => {
-			if (
-				input.endpoint &&
-				(input.endpoint.includes("@") ||
-					/(?:token|password|secret|private[_-]?key)\s*[=:]/i.test(input.endpoint))
-			)
-				throw new Error("Host endpoints cannot contain credentials or private keys.");
-			const previous = [...hosts.values()].find((host) => host.alias === input.alias);
-			const timestamp = now();
-			const host: ComputeHost = {
-				id: previous?.id ?? `host-${randomUUID()}`,
-				alias: input.alias,
-				displayName: input.displayName,
-				kind: input.kind,
-				...(input.endpoint ? { endpoint: input.endpoint } : {}),
-				...(input.port ? { port: input.port } : {}),
-				...(input.user ? { user: input.user } : {}),
-				...(input.workspaceRoot ? { workspaceRoot: input.workspaceRoot } : {}),
-				authState: previous?.authState ?? "not_configured",
-				managed: input.managed ?? previous?.managed ?? true,
-				health: previous?.health ?? { status: "unknown", details: "Host has not been probed." },
-				capabilities: previous?.capabilities ?? [],
-				...(previous?.resources ? { resources: previous.resources } : {}),
-				createdAt: previous?.createdAt ?? timestamp,
-				updatedAt: timestamp,
-			};
-			hosts.set(host.id, host);
-			return cloneHost(host);
-		},
-		removeHost: async (id) => {
-			if (!hosts.delete(id)) unavailable("removeHost");
-		},
-		probeHost: async (id) => {
-			const host = hosts.get(id);
-			if (!host) return unavailable("probeHost");
-			const updated = {
-				...host,
-				health: {
-					...host.health,
-					status: "unknown" as const,
-					checkedAt: now(),
-					details: "No remote probe adapter is configured.",
-				},
-				updatedAt: now(),
-			};
-			hosts.set(id, updated);
-			return cloneHost(updated);
-		},
-		getHealthSnapshot: async () => ({
-			checkedAt: now(),
-			hosts: [...hosts.values()].map((host) => ({ id: host.id, alias: host.alias, ...host.health })),
-		}),
-		listJobs: async () => [],
-		getJob: async () => null,
-		submitJob: async () => unavailable("submitJob"),
-		getLogs: async (id, cursor = "") => ({ jobId: id, cursor, text: "", truncated: false, at: NOW() }),
-		cancelJob: async () => unavailable("cancelJob"),
-		openTerminal: async () => unavailable("openTerminal"),
-		getTerminal: async () => null,
-		writeTerminal: async () => unavailable("writeTerminal"),
-		closeTerminal: async () => unavailable("closeTerminal"),
-		getOnboardingStatus: async () => structuredClone(onboarding),
-		checkOnboardingStep: async (step) =>
-			structuredClone(
-				onboarding.find((item) => item.step === step) ?? {
-					step,
-					state: "not_configured",
-					summary: "This onboarding step is not configured.",
-				},
-			),
-		authorizeRemoteOperation: async () => {},
-		onHealthChanged: emptyUnsubscribe,
-		onJobUpdated: emptyUnsubscribe,
-		onLogChunk: emptyUnsubscribe,
-		onTerminalOutput: emptyUnsubscribe,
-		onTerminalClosed: emptyUnsubscribe,
-	};
 }

@@ -1,9 +1,13 @@
 # Research skill packs: discovery is not activation
 
-Drone 的内置研究技能来源目前只有两个公开仓库：
+Drone 的科研技能锁表（`packages/shared/src/research-skill-sources.json`）当前登记 **5 个默认可分发上游公开仓库**（另含 1 个可选、非默认分发的 ARS 源）：
 
-- [Nature Skills](https://github.com/Yuan1z0825/nature-skills)
-- [Scientific Agent Skills](https://github.com/K-Dense-AI/scientific-agent-skills)
+- [Nature Skills](https://github.com/Yuan1z0825/nature-skills)（`nature`，25 skills，Apache-2.0）
+- [Scientific Agent Skills](https://github.com/K-Dense-AI/scientific-agent-skills)（`scientific`，162 skills，MIT / 按单技能许可筛选）
+- [Anthropic Office Skills](https://github.com/anthropics/skills)（`anthropic-office`，4 skills，Apache-2.0）
+- [OpenAI Bio Plugins](https://github.com/openai/plugins)（`openai-bio`，26 skills，MIT）
+- [bioSkills](https://github.com/GPTomics/bioSkills)（`bioskills`，41 skills，MIT）
+- 可选非默认：[Academic Research Skills (ARS)](https://github.com/Imbad0202/academic-research-skills)（`academic`，4 skills，CC-BY-NC-4.0，不随默认安装包分发）
 
 它们随发布包内置。每周的 GitHub Actions 会检查上游 `main`、更新维护用的完整性锁与归档 SHA-256，并创建一个可审阅的更新 PR。已安装客户端不会在启动或定时联网检查；用户在「技能与连接」点击“检查更新”后才读取远端，确认后再点击“手动更新”。客户端只下载经过完整性校验的归档，校验路径、清单、文件哈希和归档哈希，写入用户目录的版本化 overlay，最后在安全重启后启用，不会静默替换正在使用的技能。产品界面记录仓库 URL、分支/路径和最后一次手动检查，不展示维护用的锁定 commit。`npm run skills:update` 可在维护者本地执行同一更新检查。新增或删除技能会停在审阅门槛，不会静默改变内置清单。
 
@@ -51,11 +55,14 @@ New independent turns reset the selected topics; `继续` / `continue` restores 
 
 `packages/shared/src/research-skill-sources.json` is the committed source lock and inventory:
 
-| Source | Pinned commit | Indexed | Release profile |
-| --- | --- | ---: | ---: |
-| [Nature Skills](https://github.com/Yuan1z0825/nature-skills) | 见 `research-skill-sources.json` | 20 | 20 |
-| [Scientific Agent Skills](https://github.com/K-Dense-AI/scientific-agent-skills) | 见 `research-skill-sources.json` | 166 | 148 |
-| Academic Research Skills（可选、非默认） | — | — | 不随默认发布包分发 |
+| Source | Repository | License | Indexed (`research-skill-sources.json`) | Release profile |
+| --- | --- | --- | ---: | --- |
+| `nature` | [Yuan1z0825/nature-skills](https://github.com/Yuan1z0825/nature-skills) | Apache-2.0 | 25 | 默认可分发 |
+| `scientific` | [K-Dense-AI/scientific-agent-skills](https://github.com/K-Dense-AI/scientific-agent-skills) | MIT（逐项过滤） | 162 | 默认可分发（过滤未决许可项） |
+| `anthropic-office` | [anthropics/skills](https://github.com/anthropics/skills) | Apache-2.0 | 4 | 默认可分发 |
+| `openai-bio` | [openai/plugins](https://github.com/openai/plugins) | MIT | 26 | 默认可分发 |
+| `bioskills` | [GPTomics/bioSkills](https://github.com/GPTomics/bioSkills) | MIT | 41 | 默认可分发 |
+| `academic`（ARS，可选） | [Imbad0202/academic-research-skills](https://github.com/Imbad0202/academic-research-skills) | CC-BY-NC-4.0 | 4 | 非默认，不随默认发布包分发 |
 
 Nature has Apache-2.0 root licensing (some individual headers say MIT). Scientific has MIT root licensing, **but its individual skill metadata is mixed**. We conservatively exclude 18 entries from default redistribution: `biopython`, `bioservices`, `cobrapy`, `deepspot-m`, `docx`, `etetoolkit`, `glycoengineering`, `imaging-data-commons`, `matplotlib`, `pdf`, `phylogenetics`, `polars`, `pptx`, `primekg`, `rowan`, `sympy`, `what-if-oracle`, `xlsx`. These have copyleft, restrictive, unknown, URL-only or otherwise unresolved per-skill declarations. Some headers may describe the documented software rather than the documentation itself; exclusion is precautionary, not a legal determination. Enabling them for redistribution requires a separate license review and a reviewed lock change. Existing independently installed user skills are not uninstalled or relicensed.
 
@@ -139,5 +146,3 @@ The two ARS integration suites explicitly skip when an authorized local ARS pack
 ### Resource-copy verification and consolidation proposal
 
 `python scripts/test-research-release.py` exercises release-gate failures without network access. `node scripts/check-research-packaging.cjs` uses electron-builder's actual resource matcher/copier in a temporary directory and verifies every copied source file against its receipt. This check does not build, sign, publish or install the application.
-
-See `research-skill-consolidation.md` and `research-skill-consolidation.csv` for the assessment of 197 source/project skills and the six-direction proposal. The consolidation is a proposal only: no skill body, original command name or source directory has been removed or rewritten.

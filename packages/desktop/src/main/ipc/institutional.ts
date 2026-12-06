@@ -1,18 +1,24 @@
-import type { BackendServices } from "@drone/backend";
+import {
+	type BackendServices,
+	openInstitutionalLoginWindow,
+	openInstitutionalUrlInWindow,
+	setInstitutionalBrowserPort,
+} from "@drone/backend";
 import { InstitutionalContract } from "@drone/shared";
-import * as institutional from "../institutional-access";
+import { createElectronInstitutionalBrowserPort } from "../institutional-window";
 import { bindContract, type ContractImplementation } from "./bind-contract";
 import { assertMainFrame } from "./caller-guard";
 
-export function registerInstitutionalIpc(_services?: Pick<BackendServices, "institutional">): void {
-	const service = _services?.institutional;
+export function registerInstitutionalIpc(services: Pick<BackendServices, "institutional">): void {
+	setInstitutionalBrowserPort(createElectronInstitutionalBrowserPort());
+	const service = services.institutional;
 	const implementation: ContractImplementation<typeof InstitutionalContract> = {
-		getStatus: () => (service ? service.getStatus() : institutional.getStatus()),
-		saveConfig: (input) => (service ? service.saveConfig(input) : institutional.saveConfig(input)),
-		openLogin: (...args) => institutional.openInstitutionalLogin(args[0]),
-		openUrl: (url) => institutional.openInstitutionalUrl(url),
-		clear: () => (service ? service.clear() : institutional.clear()),
-		testAccess: (url) => (service ? service.testAccess(url) : institutional.testAccess(url)),
+		getStatus: () => service.getStatus(),
+		saveConfig: (input) => service.saveConfig(input),
+		openLogin: (...args) => openInstitutionalLoginWindow(args[0]),
+		openUrl: (url) => openInstitutionalUrlInWindow(url),
+		clear: () => service.clear(),
+		testAccess: (url) => service.testAccess(url),
 	};
 	bindContract(InstitutionalContract, implementation, {
 		beforeInvoke: (event, _contract, method) => {

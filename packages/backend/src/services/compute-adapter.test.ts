@@ -1,21 +1,48 @@
-import { mkdtemp } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { StorageRegistry } from "../storage/registry";
 import type { ComputeExecutor } from "./compute";
 import { ComputeService } from "./compute";
-import { createComputeServiceAdapter, createUnavailableComputeService } from "./compute-adapter";
+import { createComputeServiceAdapter } from "./compute-adapter";
 
 describe("default compute adapter", () => {
-	it("keeps host management local while refusing remote side effects", async () => {
-		const service = createUnavailableComputeService();
-		const host = await service.saveHost({ alias: "cluster-a", displayName: "Cluster A", kind: "ssh" });
-		expect((await service.listHosts()).map((item) => item.id)).toEqual([host.id]);
-		expect(await service.getHost(host.id)).toMatchObject({ alias: "cluster-a", authState: "not_configured" });
-		await expect(service.openTerminal({ hostId: host.id })).rejects.toThrow("unavailable");
-		await service.removeHost(host.id);
-		expect(await service.getHost(host.id)).toBeNull();
+	it("migrates legacy desktop-hosts.json metadata into hosts.json on init", async () => {
+		const root = await mkdtemp(join(tmpdir(), "drone-compute-migrate-"));
+		const computeDir = join(root, "drone", "compute");
+		await mkdir(computeDir, { recursive: true });
+		await writeFile(
+			join(computeDir, "hosts.json"),
+			JSON.stringify([{ alias: "hpc-1", host: "hpc.example" }]),
+		);
+		await writeFile(
+			join(computeDir, "desktop-hosts.json"),
+			JSON.stringify([
+				{
+					id: "hpc-1",
+					alias: "hpc-1",
+					displayName: "Legacy HPC",
+					kind: "ssh",
+					endpoint: "hpc.example",
+					authState: "not_configured",
+					managed: true,
+					health: { status: "unknown" },
+					capabilities: [],
+					createdAt: "2026-01-01T00:00:00.000Z",
+					updatedAt: "2026-01-01T00:00:00.000Z",
+				},
+			]),
+		);
+		const service = new ComputeService({ storage: new StorageRegistry(), agentDir: root });
+		const adapter = createComputeServiceAdapter({ service, agentDir: root });
+		expect(await adapter.getHost("hpc-1")).toMatchObject({
+			displayName: "Legacy HPC",
+			endpoint: "hpc.example",
+		});
+		await adapter.dispose?.();
+		await service.dispose();
 	});
 
 	it("projects read-only SSH config metadata without touching key contents", async () => {
@@ -47,17 +74,7 @@ describe("default compute adapter", () => {
 		await service.dispose();
 	});
 
-	it("reports onboarding and health without claiming an unprobed host is online", async () => {
-		const service = createUnavailableComputeService();
-		const host = await service.saveHost({ alias: "cluster-b", displayName: "Cluster B", kind: "ssh" });
-		const health = await service.getHealthSnapshot();
-		expect(health.hosts[0]).toMatchObject({ id: host.id, status: "unknown" });
-		expect((await service.getOnboardingStatus()).find((item) => item.step === "remote-host")).toMatchObject({
-			state: "needs_action",
-		});
-	});
-
-	it("rebuilds the backend projection from the persisted B1 host", async () => {
+	it("rebuilds the backend projection from the persisted B1 host without writing desktop-hosts.json", async () => {
 		const root = await mkdtemp(join(tmpdir(), "drone-compute-adapter-"));
 		const first = new ComputeService({ storage: new StorageRegistry(), agentDir: root });
 		const firstAdapter = createComputeServiceAdapter({ service: first, agentDir: root });
@@ -69,6 +86,7 @@ describe("default compute adapter", () => {
 			user: "runner",
 			workspaceRoot: "/work",
 		});
+		expect(existsSync(join(root, "drone", "compute", "desktop-hosts.json"))).toBe(false);
 		await firstAdapter.dispose?.();
 		await first.dispose();
 

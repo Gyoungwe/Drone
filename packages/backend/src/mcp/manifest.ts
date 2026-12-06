@@ -1,13 +1,8 @@
 import { join } from "node:path";
 import type { McpManifestPreview, McpManifestReceipt, McpManifestServer } from "@drone/shared";
-import { JsonStore } from "../json-store";
-import {
-	decodeUtf8Text,
-	downloadHttps,
-	type HttpsDownloadFetcher,
-	parseHttpsUrl,
-} from "../services/https-download";
+import { decodeUtf8Text, downloadHttps, type HttpsDownloadFetcher, parseHttpsUrl } from "../https-download";
 import { getAgentDir } from "../session-engine/sdk";
+import { mcpConfigStore, serverMapKey } from "./remove-server";
 import type { McpServicePort } from "./service";
 
 /**
@@ -146,16 +141,6 @@ export async function previewMcpManifest(
 	};
 }
 
-function userConfigStore(path: string): JsonStore<ManifestRecord> {
-	return new JsonStore<ManifestRecord>({
-		path,
-		storageId: "agent-mcp",
-		defaultValue: () => ({}),
-		mode: 0o600,
-		parse: (raw) => objectOf(JSON.parse(raw.replace(/^\uFEFF/u, "")), "mcp.json"),
-	});
-}
-
 function configEntry(server: McpManifestServer): ManifestRecord {
 	const protocol = server.protocol ? { protocol: server.protocol } : {};
 	return server.transport === "stdio"
@@ -164,9 +149,8 @@ function configEntry(server: McpManifestServer): ManifestRecord {
 }
 
 async function writeServer(path: string, server: McpManifestServer): Promise<void> {
-	await userConfigStore(path).update((value) => {
-		const key =
-			value["mcp-servers"] !== undefined && value.mcpServers === undefined ? "mcp-servers" : "mcpServers";
+	await mcpConfigStore(path).update((value) => {
+		const key = serverMapKey(value);
 		const servers = objectOf(value[key] ?? {}, key);
 		if (Object.hasOwn(servers, server.name)) throw new Error(`MCP server already configured: ${server.name}`);
 		value[key] = { ...servers, [server.name]: configEntry(server) };

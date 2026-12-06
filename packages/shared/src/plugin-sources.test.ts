@@ -1,41 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-	DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES,
-	DRONE_PLUGIN_METADATA,
-	DRONE_PLUGIN_PACKAGE_NAMES,
-	dronePluginSource,
-	FIRST_PARTY_PACKAGES,
-	MARKET_RESOURCE_LINKS,
-	mergePiPluginSources,
-	piMarketPluginSource,
-} from "./plugin-sources";
+import { DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES, dronePluginSource } from "./plugin-sources";
 
 describe("plugin source adapters", () => {
-	it("keeps the official market extension-only", () => {
-		expect(
-			piMarketPluginSource({
-				name: "skill-package",
-				description: "skill",
-				author: "author",
-				types: ["skill"],
-				downloads: 1,
-				updatedAt: 1,
-				installSource: "npm:skill-package",
-			}),
-		).toBeNull();
-		expect(
-			piMarketPluginSource({
-				name: "extension-package",
-				description: "extension",
-				author: "author",
-				types: ["extension"],
-				downloads: 1,
-				updatedAt: 1,
-				installSource: "npm:extension-package",
-			}),
-		).toMatchObject({ packageName: "extension-package", sources: ["pi-market"], packageKind: "pi" });
-	});
-
 	it("keeps skill-only packages out of the plugin source", () => {
 		expect(dronePluginSource({ name: "@gyoungwe/skill-only", pi: { skills: ["./skills/*"] } })).toBeNull();
 		expect(
@@ -53,36 +19,7 @@ describe("plugin source adapters", () => {
 		).toMatchObject({ packageKind: "desktop-ui", uiContribution: true, piExtensions: [] });
 	});
 
-	it("merges a package listed by both origins without duplicating the install row", () => {
-		const official = piMarketPluginSource({
-			name: "@gyoungwe/pi-connectors",
-			description: "official",
-			author: "author",
-			types: ["extension"],
-			downloads: 1,
-			updatedAt: 1,
-			installSource: "npm:@gyoungwe/pi-connectors",
-		});
-		const drone = dronePluginSource(
-			{ name: "@gyoungwe/pi-connectors", version: "0.1.0", pi: { extensions: ["./dist/index.mjs"] } },
-			{ capabilities: ["connectors"], hosts: ["native-pi"] },
-		);
-		if (!official || !drone) throw new Error("source fixtures should be accepted");
-		const [merged] = mergePiPluginSources([official, drone]);
-		expect(merged).toMatchObject({
-			packageName: "@gyoungwe/pi-connectors",
-			sources: ["pi-market", "drone"],
-			piExtensions: ["<pi.dev extension>", "./dist/index.mjs"],
-			capabilities: ["connectors"],
-		});
-	});
-
-	it("keeps the market resource directory while the host names no first-party package", () => {
-		expect(MARKET_RESOURCE_LINKS.some((entry) => entry.kind === "mcp-official")).toBe(true);
-		expect(MARKET_RESOURCE_LINKS.some((entry) => entry.kind === "mcp-community")).toBe(true);
-		expect(FIRST_PARTY_PACKAGES).toEqual([]);
-		expect(DRONE_PLUGIN_PACKAGE_NAMES).toEqual([]);
+	it("keeps the static built-in list empty", () => {
 		expect(DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES).toEqual([]);
-		expect(DRONE_PLUGIN_METADATA).toEqual({});
 	});
 });

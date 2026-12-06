@@ -92,17 +92,12 @@ describe("registerHandoffsIpc", () => {
 			"handoffs:get",
 			"handoffs:list",
 			"handoffs:markHandled",
-			"handoffs:signingStatus",
 		]);
 	});
 
-	it("marks handled and resets the signing key only from the main window's main frame", async () => {
+	it("marks handled only from the main window's main frame", async () => {
 		const handoffs = service();
-		const bots = {
-			handoffs,
-			signingStatus: vi.fn(async () => ({ state: "key-unreadable" })),
-			resetSigningKey: vi.fn(async () => ({ state: "ok" })),
-		};
+		const bots = { handoffs };
 		registerHandoffsIpc({ bots } as unknown as Pick<BackendServices, "bots">, vi.fn());
 		const pluginFrame = { sender: mainFrameEvent().sender, senderFrame: {} };
 		const stranger = { sender: { mainFrame: {} }, senderFrame: {} };
@@ -111,7 +106,6 @@ describe("registerHandoffsIpc", () => {
 		}
 		expect(handoffs.markHandled).not.toHaveBeenCalled();
 		const event = mainFrameEvent();
-		await expect(call("signingStatus", stranger)).resolves.toEqual({ state: "key-unreadable" });
 		await expect(call("markHandled", event, "run-1")).resolves.toMatchObject({ handled: { submittedAt: 4 } });
 	});
 

@@ -6,8 +6,6 @@ export const enHandoffs: typeof zhHandoffs = {
 		label: "Brief and report",
 		from: "Assigned by {name}",
 		fromUnknown: "Who assigned it was not recorded",
-		show: "Show brief and report",
-		hide: "Hide brief",
 		loading: "Loading the brief…",
 		loadFailed: "Could not read the brief: {error}",
 		missing: "The brief for this piece of work is no longer available.",
@@ -91,7 +89,6 @@ export const enHandoffs: typeof zhHandoffs = {
 		adoptFailed: "Not sent: {detail}",
 	},
 	waiting: {
-		badge: "Waiting for you",
 		handled: "I've handled it",
 		handledHint:
 			"Takes one off the waiting count and is kept in this record; the bot is not told. If it reports again, it counts as waiting again.",

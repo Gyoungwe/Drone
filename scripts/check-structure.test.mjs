@@ -92,7 +92,8 @@ function structureFixture(t) {
 	};
 	git("init", "--quiet", "--template=");
 	put(structureBaseline, "{}\n");
-	for (const name of ["check-structure.mjs", "is-main-module.mjs"]) {
+	mkdirSync(join(cwd, "scripts/lib"), { recursive: true });
+	for (const name of ["check-structure.mjs", "is-main-module.mjs", "lib/script-utils.mjs"]) {
 		copyFileSync(new URL(name, import.meta.url), join(cwd, "scripts", name));
 	}
 	const modules = fileURLToPath(new URL("../node_modules", import.meta.url));

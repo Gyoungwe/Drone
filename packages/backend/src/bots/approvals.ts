@@ -1,9 +1,9 @@
 import { join, resolve } from "node:path";
-import { canonicalJson } from "../handoffs/signature";
 import { JsonStore } from "../json-store";
 import { createLogger } from "../log";
 import { droneDir } from "../storage/drone-dir";
 import type { HostSigningKey } from "../storage/host-signing-key";
+import { canonicalJson } from "./signature";
 
 const log = createLogger("bot-approvals");
 

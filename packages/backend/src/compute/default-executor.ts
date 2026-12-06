@@ -258,10 +258,6 @@ export class DefaultComputeExecutor implements ComputeExecutor {
 		return { manifest: value.manifest };
 	}
 
-	async listWorkflowModules() {
-		return [] as const;
-	}
-
 	async openTerminal(
 		host: HostProfile,
 		input: { cwd?: string; mode?: "shell" | "command" },

@@ -6,7 +6,7 @@ import {
 	type InlineExtension,
 	SessionManager,
 	SettingsManager,
-} from "@earendil-works/pi-coding-agent";
+} from "./sdk";
 
 /**
  * App-level host for extension topics and host-controlled tool invocations (V2 知识与记忆页): one

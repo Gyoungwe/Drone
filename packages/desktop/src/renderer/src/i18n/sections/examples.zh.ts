@@ -1,8 +1,4 @@
 export const zhExamples = {
-	emptyTitle: "还没有任务 —— 从一个示例开始",
-	emptyHint:
-		"每个方向一个示例：填好输入后只发出一条首条消息，Agent 会先梳理步骤（todo / ask_user），按工作区权限确认后逐步推进。",
-	menuItem: "示例：{title}",
 	eyebrow: "示例任务",
 	stages: "阶段",
 	inputs: "输入",
@@ -31,12 +27,4 @@ export const zhExamples = {
 	compacting: "上下文压缩中，请稍后再发起",
 	sendFailed: "示例任务发送失败",
 	disclaimer: "示例只发送一条消息：不会预先创建任务、不会写文件、不会自动执行任何命令。",
-	tag: {
-		planning: "规划",
-		evidence: "文献",
-		analysis: "分析",
-		writing: "写作",
-		presentation: "交付",
-		engineering: "工程",
-	},
 };

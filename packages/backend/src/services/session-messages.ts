@@ -9,7 +9,6 @@ import {
 	TODO_TOOL_NAME,
 } from "@drone/shared";
 import type { AgentSession, SessionEntry } from "@earendil-works/pi-coding-agent";
-import { projectKnowledgeSnapshot } from "../session/knowledge-publication";
 import {
 	assignEntryIds,
 	assignToolStartTimes,
@@ -63,14 +62,7 @@ export class SessionMessageService {
 		const entry = this.host.requireSession(sessionId);
 		const branch = entry.session.sessionManager.getBranch();
 		const panelRecords = subagentPanelRawMessages(branch);
-		const raw = entry.session.messages as RawMessage[];
-		let live = raw;
-		if (this.host.runtime.knowledge.publication?.projectSnapshot) {
-			const persisted = branch
-				.filter((item): item is Extract<SessionEntry, { type: "message" }> => item.type === "message")
-				.map((item) => item.message as RawMessage);
-			live = projectKnowledgeSnapshot(raw, persisted, this.host.runtime, true);
-		}
+		const live = entry.session.messages as RawMessage[];
 		const merged = panelRecords.length > 0 ? mergeRawByTimestamp(live, panelRecords) : live;
 		const messages = toSessionMessages(merged);
 		assignEntryIds(messages, branch);
@@ -95,13 +87,7 @@ export class SessionMessageService {
 	}
 
 	private projectPersistedMessages(content: string): SessionMessage[] {
-		return readSessionMessagesFromContent(content, (raw) => {
-			// Published pi-knowledge 0.2.1 / API 1.x replay remains a migration
-			// comparison only; the 0.3 native owner never receives these JSON aliases.
-			return this.host.runtime.knowledge.publication?.projectSnapshot
-				? projectKnowledgeSnapshot(raw, raw, this.host.runtime, true)
-				: raw;
-		});
+		return readSessionMessagesFromContent(content);
 	}
 
 	async getTodos(sessionId: string): Promise<TodoItem[]> {

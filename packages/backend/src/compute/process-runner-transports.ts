@@ -26,7 +26,7 @@ import {
 	withTimeout,
 	writable,
 } from "./runner-helpers";
-import { HostKeyPolicy, resolveIdentityFile, sshLines } from "./ssh-host-config";
+import { appendOpenSshHostArgs, HostKeyPolicy, sshLines } from "./ssh-host-config";
 
 function processShell(child: ChildProcessWithoutNullStreams): ShellChannel {
 	return {
@@ -200,9 +200,7 @@ export class OpenSshRunnerTransport implements CollectingTransport {
 			`UserKnownHostsFile=${userKnownHosts},${droneKnownHosts}`,
 			"ForwardAgent=no",
 		].flatMap((option) => ["-o", option]);
-		if (this.host.port) args.push("-p", String(this.host.port));
-		if (this.host.identityFile) args.push("-i", resolveIdentityFile(this.host.identityFile));
-		if (this.host.jumpHosts?.length) args.push("-J", this.host.jumpHosts.join(","));
+		appendOpenSshHostArgs(args, this.host);
 		args.push(userHost);
 		return args;
 	}

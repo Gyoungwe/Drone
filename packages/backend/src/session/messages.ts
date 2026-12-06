@@ -1,25 +1,24 @@
 import {
 	extractBotProposalMessage,
-	extractSubagentRuns,
 	type ImageInput,
-	isSubagentRunSettled,
-	type PublicProgressStep,
-	parseExpandedSkillInvocation,
-	progressDisplay,
-	publicTimeline,
-	reportedUsage,
 	type SessionMessage,
 	type SessionToolCall,
 	SUBAGENT_DISPATCH_CUSTOM_TYPE,
 	SUBAGENT_RESULT_CUSTOM_TYPE,
-	type SubagentPanelRun,
-	type SubagentRunData,
 	subagentDispatchRecordFromUnknown,
 	subagentResultRecordFromUnknown,
-	subagentRunDataFromPanelRun,
 } from "@drone/shared";
 import { parseSessionEntries, type SessionEntry, type SessionManager } from "../session-engine/sdk";
 import { customAssistantMessage, customEntryRawMessage } from "./custom-entries";
+import {
+	appendAssistantMessage,
+	appendUserMessage,
+	applyToolResult,
+	indexProgressStatuses,
+	markAbortedPanelRuns,
+	type PanelRunSlot,
+	upsertPanelRun,
+} from "./messages-convert";
 
 /** pi 消息 → 中立 SessionMessage 的纯函数集（历史回放 / fork / recall / 导出共用）。 */
 
@@ -41,35 +40,11 @@ export interface RawMessage {
 	toolCallId?: string;
 	isError?: boolean;
 	timestamp?: number;
-	/** 工具结果结构化详情（show_image 在此带图片；模型不可见） */
 	details?: unknown;
-	/** toolResult 消息的工具名（getTodos 扫 todo 结果用） */
 	toolName?: string;
-	/** custom 消息的自定义类型（getTodos 扫 todo-reminder 恢复消息用） */
 	customType?: string;
-	/** LLM 停因（assistant 消息；"error" 时历史回放产错误卡；旧会话文件无此字段 → undefined） */
 	stopReason?: string;
-	/** LLM 错误详情（stopReason==="error" 时存在） */
 	errorMessage?: string;
-}
-
-/** show_image toolResult.details → { images, paths }（兼容旧单图 { path, image } 形状；不符返回 null） */
-function showImageFromDetails(details: unknown): { images: ImageInput[]; paths: string[] } | null {
-	const d = details as { paths?: unknown; images?: unknown; path?: unknown; image?: unknown } | undefined;
-	const toImage = (raw: unknown): ImageInput | null => {
-		const img = raw as { data?: unknown; mimeType?: unknown } | undefined;
-		if (typeof img?.data !== "string" || typeof img?.mimeType !== "string") return null;
-		return { data: img.data, mimeType: img.mimeType };
-	};
-	if (Array.isArray(d?.images)) {
-		const images = d.images.map(toImage).filter((img): img is ImageInput => img !== null);
-		if (images.length === 0) return null;
-		const paths = Array.isArray(d?.paths) ? d.paths.filter((p): p is string => typeof p === "string") : [];
-		return { images, paths };
-	}
-	const legacy = toImage(d?.image);
-	if (!legacy) return null;
-	return { images: [legacy], paths: typeof d?.path === "string" ? [d.path] : [] };
 }
 
 export function blockText(content: string | ContentBlock[] | undefined): string {
@@ -113,11 +88,7 @@ export function blockImages(content: string | ContentBlock[] | undefined): Image
 		.map((c) => ({ data: c.data as string, mimeType: (c.mimeType as string) ?? "image/png" }));
 }
 
-/**
- * 解析撤回目标 user entry：entryId 直接校验（非 user 消息拒绝）；否则按 text（+timestamp
- * 优先比对）从分支尾部向前匹配最近一条 user 消息 entry（实时消息无 entryId 时兜底）。
- * 导出供单测：只依赖 SessionManager 的只读接口。
- */
+/** 解析撤回目标 user entry：entryId 直接校验；否则按 text（+timestamp）从分支尾部向前匹配。 */
 export function resolveRecallEntryId(
 	sm: Pick<SessionManager, "getEntry" | "getBranch">,
 	ref: { entryId?: string; text?: string; timestamp?: number },
@@ -137,7 +108,6 @@ export function resolveRecallEntryId(
 			if (e?.type !== "message") continue;
 			const m = e.message as RawMessage;
 			if (m.role !== "user") continue;
-			// timestamp 同时给出时必须相等（毫秒碰撞军见，双重锚定防同文消息错配）
 			if (ref.timestamp !== undefined && m.timestamp !== ref.timestamp) continue;
 			if (ref.text !== undefined && blockText(m.content) !== ref.text) continue;
 			return e.id;
@@ -154,13 +124,11 @@ export function resolveForkEntryId(
 	if (ref.entryId) {
 		const e = sm.getEntry(ref.entryId);
 		if (e) {
-			// 只接受 assistant 消息作为 fork 点（与 text 分支同语义）；user/tool 条目拒绝防破坏分支结构（B7）
 			if (e.type !== "message" || (e.message as RawMessage).role !== "assistant") {
 				throw new Error("Fork target is not an assistant message");
 			}
 			return ref.entryId;
 		}
-		// entryId 未命中（如实时消息 entryId 缺失/已失效）→ 走 text 兑底
 	}
 	if (ref.text) {
 		const branch = sm.getBranch();
@@ -178,15 +146,9 @@ export function resolveForkEntryId(
 /** Optional history projection hook used by host boundaries before neutral normalization. */
 export type RawMessageProjector = (messages: RawMessage[]) => RawMessage[];
 
-/**
- * 只读解析当前分支，不走可能迁移写盘的 SessionManager.open。
- *
- * 保留 raw content 与 publication proof，让宿主先做同一份快照投影，再转成中立 UI 类型。
- * 从最后一条 entry（leaf）沿 parentId 回溯，分支语义与 getBranch() 一致。
- */
+/** 只读解析当前分支，不走可能迁移写盘的 SessionManager.open。 */
 export function readRawMessagesFromContent(content: string): RawMessage[] {
 	const entries = parseSessionEntries(content);
-	// 当前分支：从最后一条 entry（leaf）沿 parentId 回溯
 	const byId = new Map<string, (typeof entries)[number]>();
 	for (const entry of entries) {
 		if (entry.type !== "session") byId.set(entry.id, entry);
@@ -218,82 +180,39 @@ export function readSessionMessagesFromContent(
 export function subagentPanelRawMessages(branch: readonly SessionEntry[]): RawMessage[] {
 	return branch.map(customEntryRawMessage).filter((message): message is RawMessage => message !== null);
 }
+
 export interface ToSessionMessagesOptions {
 	liveSubagentRunIds?: ReadonlySet<string>;
 }
 
-/**
- * pi 消息 → 中立 SessionMessage 列表。
- * toolResult 消息单独出现（带 toolCallId），把输出回填到对应工具卡片。
- */
+/** pi 消息 → 中立 SessionMessage 列表。 */
 export function toSessionMessages(
 	rawMessages: readonly unknown[],
 	options: ToSessionMessagesOptions = {},
 ): SessionMessage[] {
 	const out: SessionMessage[] = [];
 	const toolById = new Map<string, SessionToolCall>();
-	// 面板派发运行：派发记录建行，结果记录（custom 消息或 entry）原地更新同一行里的同一 run
-	const panelRuns = new Map<string, { runs: SubagentRunData[]; index: number }>();
-	const upsertPanelRun = (run: SubagentPanelRun, timestamp: number) => {
-		const data = subagentRunDataFromPanelRun(run);
-		const existing = panelRuns.get(run.runId);
-		if (existing) {
-			existing.runs[existing.index] = data;
-			return;
-		}
-		const row = out.find(
-			(message): message is Extract<SessionMessage, { role: "subagent" }> =>
-				message.role === "subagent" && message.runs.some((item) => item.panel?.dispatchId === run.dispatchId),
-		);
-		if (row) {
-			row.runs.push(data);
-			panelRuns.set(run.runId, { runs: row.runs, index: row.runs.length - 1 });
-			return;
-		}
-		const runs = [data];
-		out.push({ role: "subagent", runs, timestamp });
-		panelRuns.set(run.runId, { runs, index: 0 });
-	};
-	// Pair completed public status with its declaring assistant, not result arrival order.
-	// A later user turn cannot supply a result for an older status call.
-	const progressByMessage = new WeakMap<RawMessage, PublicProgressStep[]>();
-	const owners = new Map<string, { message: RawMessage; blockIndex: number }>();
-	const pairedStatuses = new Set<RawMessage>();
-	for (const raw of rawMessages as RawMessage[]) {
-		if (raw.role === "user") owners.clear();
-		if (raw.role === "assistant" && Array.isArray(raw.content))
-			for (const [blockIndex, block] of raw.content.entries()) {
-				if (block.type === "toolCall" && block.name === "set_status" && block.id)
-					owners.set(block.id, { message: raw, blockIndex });
-			}
-		if (raw.role !== "toolResult" || raw.toolName !== "set_status" || !raw.toolCallId) continue;
-		const owner = owners.get(raw.toolCallId);
-		if (!owner) continue;
-		pairedStatuses.add(raw);
-		const progress = raw.isError ? undefined : progressDisplay(raw.details);
-		const existing = (progressByMessage.get(owner.message) || []).filter(
-			(step) => step.id !== raw.toolCallId,
-		);
-		if (progress) existing.push({ id: raw.toolCallId, blockIndex: owner.blockIndex, progress });
-		progressByMessage.set(owner.message, existing);
-	}
+	const panelRuns = new Map<string, PanelRunSlot>();
+	const raws = rawMessages as RawMessage[];
+	const { progressByMessage, pairedStatuses } = indexProgressStatuses(raws);
 	let responseIndex = 0;
 
-	for (const raw of rawMessages as RawMessage[]) {
-		// 面板派发 / 结果记录（其余 custom 消息照旧走宿主状态展示等既有分支）
+	for (const raw of raws) {
 		if (raw.role === "custom" && raw.customType === SUBAGENT_DISPATCH_CUSTOM_TYPE) {
 			const record = subagentDispatchRecordFromUnknown(raw.details);
-			for (const run of record?.runs ?? []) upsertPanelRun(run, raw.timestamp ?? Date.now());
+			for (const run of record?.runs ?? []) upsertPanelRun(out, panelRuns, run, raw.timestamp ?? Date.now());
 			continue;
 		}
 		if (raw.role === "custom" && raw.customType === SUBAGENT_RESULT_CUSTOM_TYPE) {
 			const record = subagentResultRecordFromUnknown(raw.details);
-			// followUp custom 消息出现在上下文里 = 已进入上下文；entry（未勾选 followUp）保持 none
-			if (record)
+			if (record) {
 				upsertPanelRun(
+					out,
+					panelRuns,
 					{ ...record.run, contextState: record.run.followUp ? "delivered" : "none" },
 					raw.timestamp ?? Date.now(),
 				);
+			}
 			continue;
 		}
 		const botProposal = extractBotProposalMessage(raw);
@@ -306,185 +225,16 @@ export function toSessionMessages(
 			out.push(customAssistant);
 			continue;
 		}
-		if (raw.role === "user") {
-			const sourceText = blockText(raw.content);
-			const invocation = parseExpandedSkillInvocation(sourceText);
-			out.push({
-				role: "user",
-				text: invocation ? (invocation.args ?? "") : sourceText,
-				thinking: "",
-				tools: [],
-				images: blockImages(raw.content),
-				timestamp: raw.timestamp ?? Date.now(),
-				...(invocation ? { skill: { name: invocation.name, args: invocation.args }, sourceText } : {}),
-			});
-			continue;
-		}
-		if (raw.role === "assistant") {
-			const usage = reportedUsage(raw);
-			const cycleId = `response-${responseIndex++}`;
-			const content = Array.isArray(raw.content) ? raw.content : [];
-			const toolBlocks = blockToolCalls(content).filter((block) => block.tool.name !== "set_status");
-			const tools = toolBlocks.map((b) => b.tool);
-			for (const tool of tools) toolById.set(tool.id, tool);
-			const text = blockText(raw.content);
-			// 正文后的工具（块序在首个 text 块之后，同 turn 内 text→toolCall 交错）：拆成独立 meta 消息
-			// 排在正文消息之后，与 renderer finalizeStreaming 的拆分一致——否则渲染时会被倒挂到正文上方
-			const textIndex = content.findIndex((c) => c?.type === "text" && c.text);
-			const steps = progressByMessage.get(raw);
-			if (steps?.length) {
-				const parts = publicTimeline({
-					text,
-					thinking: blockThinking(content),
-					tools,
-					steps,
-					textBlockIndex: textIndex < 0 ? null : textIndex,
-				});
-				for (const [index, part] of parts.entries())
-					out.push({
-						role: "assistant",
-						cycleId,
-						text: part.kind === "text" ? part.text : "",
-						thinking: part.kind === "meta" ? part.thinking : "",
-						tools: part.kind === "meta" ? part.tools : [],
-						images: [],
-						timestamp: raw.timestamp ?? Date.now(),
-						...(part.kind === "progress" ? { progress: part.progress } : {}),
-						...(index === 0 && usage ? { usage } : {}),
-						...(index === parts.length - 1 && raw.stopReason ? { stopReason: raw.stopReason } : {}),
-						...(index === parts.length - 1 && raw.errorMessage ? { errorMessage: raw.errorMessage } : {}),
-					});
-				continue;
-			}
-
-			const postBlocks = text && textIndex >= 0 ? toolBlocks.filter((b) => b.index > textIndex) : [];
-			if (postBlocks.length > 0) {
-				const preTools = toolBlocks.filter((b) => b.index < textIndex).map((b) => b.tool);
-				const timestamp = raw.timestamp ?? Date.now();
-				if (text || preTools.length > 0) {
-					out.push({
-						role: "assistant",
-						...(usage ? { usage } : {}),
-						cycleId,
-						text,
-						thinking: blockThinking(content),
-						tools: preTools,
-						images: [],
-						timestamp,
-					});
-				}
-				out.push({
-					role: "assistant",
-					text: "",
-					thinking: "",
-					cycleId,
-					tools: postBlocks.map((b) => b.tool),
-					images: [],
-					timestamp,
-				});
-				continue;
-			}
-			const message: SessionMessage = {
-				role: "assistant",
-				...(usage ? { usage } : {}),
-				cycleId,
-				text,
-				thinking: blockThinking(content),
-				tools,
-				images: [],
-				timestamp: raw.timestamp ?? Date.now(),
-				...(raw.stopReason ? { stopReason: raw.stopReason } : {}),
-				...(typeof raw.errorMessage === "string" && raw.errorMessage.length > 0
-					? { errorMessage: raw.errorMessage }
-					: {}),
-			};
-			// 错误轮次（LLM 请求失败）text/thinking/tools 全空，但错误信息必须在回放中可见——
-			// 否则历史回放产不出错误卡（live 产卡与回放必须一致，spec §2 原则 1）
-			if (
-				message.text ||
-				message.thinking ||
-				message.tools.length > 0 ||
-				message.stopReason === "error" ||
-				message.usage
-			) {
-				out.push(message);
-			}
-			continue;
-		}
-		if (raw.role === "toolResult") {
-			if (raw.toolName === "set_status" && !raw.isError && !pairedStatuses.has(raw)) {
-				const progress = progressDisplay(raw.details);
-				if (progress)
-					out.push({
-						role: "assistant",
-						text: "",
-						thinking: "",
-						tools: [],
-						images: [],
-						timestamp: raw.timestamp ?? Date.now(),
-						progress,
-					});
-			}
-			const tool = raw.toolCallId ? toolById.get(raw.toolCallId) : undefined;
-			if (tool) {
-				tool.output = blockText(raw.content);
-				tool.isError = raw.isError === true;
-				// 工具执行结束时刻（entry 自带；轮次计时 deriveTurnTimings 的历史回放数据源）
-				if (typeof raw.timestamp === "number") tool.endedAt = raw.timestamp;
-				// edit：unified patch 提取进 SessionToolCall.diff（diff 侧栏历史回放数据源；模型不可见）
-				if (tool.name === "edit" && !tool.isError) {
-					const patch = (raw.details as { patch?: unknown } | undefined)?.patch;
-					if (typeof patch === "string" && patch.length > 0) tool.diff = patch;
-				}
-				// show_image：图片从 details 提取为独立图片消息（紧随其 assistant 消息之后）
-				if (tool.name === "show_image" && !tool.isError) {
-					const shown = showImageFromDetails(raw.details);
-					if (shown) {
-						out.push({
-							role: "image",
-							images: shown.images,
-							paths: shown.paths,
-							timestamp: raw.timestamp ?? Date.now(),
-						});
-					}
-				}
-				// subagent：details 带 results/sessionFile → 独立子代理消息（结构检测，不依赖工具名）
-				if (!tool.isError) {
-					const runs = extractSubagentRuns(raw.details);
-					if (runs) {
-						out.push({
-							role: "subagent",
-							runs,
-							timestamp: raw.timestamp ?? Date.now(),
-						});
-					}
-				}
-			}
-		}
+		if (raw.role === "user") appendUserMessage(out, raw);
+		else if (raw.role === "assistant") {
+			appendAssistantMessage(out, raw, `response-${responseIndex++}`, toolById, progressByMessage.get(raw));
+		} else if (raw.role === "toolResult") applyToolResult(out, raw, toolById, pairedStatuses);
 	}
-	// 未到终态且不在进程内的面板运行：子会话已随进程 / 会话消失，按已中止显示（不算失败）
-	for (const [runId, slot] of panelRuns) {
-		const data = slot.runs[slot.index];
-		const panel = data?.panel;
-		if (!data || !panel || isSubagentRunSettled(panel.status) || options.liveSubagentRunIds?.has(runId))
-			continue;
-		const aborted: SubagentPanelRun = {
-			...panel,
-			status: "aborted",
-			queuePosition: undefined,
-			pendingApprovalIds: [],
-		};
-		slot.runs[slot.index] = subagentRunDataFromPanelRun(aborted);
-	}
+	markAbortedPanelRuns(panelRuns, options.liveSubagentRunIds);
 	return out;
 }
 
-/**
- * 配对消息与会话树 entry id（assistant 供 fork 定位、user 供撤回定位）：branch 上
- * 同角色消息 entry 按 timestamp 建队列，与上下文消息同序消费；compaction 只截断更早
- * entry，不影响配对。user/assistant 分开建表，避免同 ms 碰撞时串角色。
- * 原地修改 messages 的 entryId 字段。
- */
+/** 配对消息与会话树 entry id（assistant 供 fork 定位、user 供撤回定位）。 */
 export function assignEntryIds(messages: SessionMessage[], branch: readonly SessionEntry[]): void {
 	const assistantByTimestamp = new Map<number, string[]>();
 	const userByTimestamp = new Map<number, string[]>();
@@ -499,8 +249,6 @@ export function assignEntryIds(messages: SessionMessage[], branch: readonly Sess
 		else table.set(m.timestamp, [e.id]);
 	}
 	for (const message of messages) {
-		// 无正文的拆分消息（同 turn 正文后的工具组）不参与配对：无 fork 按钮不消费 entry 队列，
-		// 避免挤占后续正文消息的 entryId（同 ms timestamp 碰撞时）
 		if (message.role === "assistant") {
 			if (!message.text || message.hostStatus) continue;
 			const id = assistantByTimestamp.get(message.timestamp)?.shift();
@@ -514,13 +262,7 @@ export function assignEntryIds(messages: SessionMessage[], branch: readonly Sess
 	}
 }
 
-/**
- * 历史回放步骤时长：jsonl 只持久化 assistant 消息的 timestamp（= 开始流式输出）与 toolResult 的
- * timestamp（= 工具结束），没有工具开始时刻。assistant entry 的落盘时间（entry.timestamp，ISO）
- * 发生在 message_end —— 即模型写完工具调用、工具开始执行的时刻（pi 默认并行执行，同轮工具同时起跑）。
- * 以它作为同轮各工具的 startedAt；缺 entry 时间、或推导出负值/超 24h 的异常值时不写，UI 不显示时长。
- * 原地修改 messages 中 tools 的 startedAt 字段。
- */
+/** 历史回放步骤时长：以 assistant entry 落盘时间作为同轮各工具的 startedAt。 */
 export function assignToolStartTimes(messages: SessionMessage[], branch: readonly SessionEntry[]): void {
 	const endByTimestamp = new Map<number, number>();
 	for (const e of branch) {

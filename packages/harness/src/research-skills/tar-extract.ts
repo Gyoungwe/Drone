@@ -17,7 +17,7 @@ import {
 	headerRawPath,
 	isIgnoredDotfile,
 	isSkillMarkdownPath,
-	parsePaxPath,
+	parsePaxRecords,
 	safeRelativePath,
 	tarString,
 } from "./tar-layout.ts";
@@ -39,6 +39,16 @@ export interface DiscoveredSkill {
 export interface ArchiveSkillScan {
 	allowed: DiscoveredSkill[];
 	excludedCount: number;
+}
+
+export interface StreamTarOptions {
+	maxStreamBytes?: number;
+	/** Strip the GitHub tarball's top-level root folder (default `true` for official packs). */
+	stripTopLevel?: boolean;
+	/** Reject PAX `linkpath=` records (required for strict full-archive extraction). */
+	rejectPaxLinkPath?: boolean;
+	/** Invoked for every non-metadata entry (including dirs/links) before body buffering. */
+	onHeader?: (entry: TarEntry) => void;
 }
 
 interface TarEntry {
@@ -92,18 +102,26 @@ function tarSize(header: Buffer): number {
 	return parsed;
 }
 
-const isRegularType = (typeFlag: number): boolean => typeFlag === 0 || typeFlag === 48;
-const isDirectoryType = (typeFlag: number): boolean => typeFlag === 53;
+export const isRegularType = (typeFlag: number): boolean => typeFlag === 0 || typeFlag === 48;
+export const isDirectoryType = (typeFlag: number): boolean => typeFlag === 53;
 const isMetadataType = (typeFlag: number): boolean => typeFlag === 120 || typeFlag === 103 || typeFlag === 76;
 
 async function finishTarBody(
 	state: TarParserState,
 	onEntry: (entry: TarEntry, body: Buffer | null) => Promise<void> | void,
+	rejectPaxLinkPath: boolean,
 ): Promise<void> {
 	if (state.metaType !== null) {
 		const payload = Buffer.concat(state.chunks);
-		if (state.metaType === 120) state.paxPath = parsePaxPath(payload);
-		else if (state.metaType === 76) state.gnuPath = payload.toString("utf8").replace(/\0.*$/u, "");
+		if (state.metaType === 120) {
+			const pax = parsePaxRecords(payload);
+			if (rejectPaxLinkPath && pax.hasLinkPath) {
+				throw new Error("Archive contains disallowed symbolic links or hardlinks");
+			}
+			state.paxPath = pax.path;
+		} else if (state.metaType === 76) {
+			state.gnuPath = payload.toString("utf8").replace(/\0.*$/u, "");
+		}
 		state.metaType = null;
 		state.chunks = [];
 		return;
@@ -116,11 +134,22 @@ async function finishTarBody(
 	state.chunks = [];
 }
 
+function resolveTarEntryPath(rawPath: string, stripTopLevel: boolean): string | null {
+	assertSafeTarRawPath(rawPath);
+	if (stripTopLevel) return archiveRelativePath(rawPath);
+	const full = safeRelativePath(rawPath.replace(/\/+$/u, ""));
+	if (!full) throw new Error(`Unsafe archive path: ${rawPath}`);
+	return full;
+}
+
 async function consumeTarHeader(
 	state: TarParserState,
 	header: Buffer,
 	shouldReadBody: (entry: TarEntry) => boolean,
 	onEntry: (entry: TarEntry, body: Buffer | null) => Promise<void> | void,
+	opts: Required<Pick<StreamTarOptions, "stripTopLevel" | "rejectPaxLinkPath">> & {
+		onHeader?: (entry: TarEntry) => void;
+	},
 ): Promise<boolean> {
 	if (header.every((byte) => byte === 0)) {
 		state.eof = true;
@@ -141,23 +170,23 @@ async function consumeTarHeader(
 		state.metaType = typeFlag;
 		state.entry = null;
 		state.collectBody = false;
-		if (size === 0) await finishTarBody(state, onEntry);
+		if (size === 0) await finishTarBody(state, onEntry, opts.rejectPaxLinkPath);
 		return true;
 	}
 	const rawPath = headerRawPath(header, state.paxPath, state.gnuPath);
 	state.paxPath = null;
 	state.gnuPath = null;
-	assertSafeTarRawPath(rawPath);
-	const relativePath = archiveRelativePath(rawPath);
+	const relativePath = resolveTarEntryPath(rawPath, opts.stripTopLevel);
 	if (!relativePath) {
 		state.entry = null;
 		state.collectBody = false;
 		return true;
 	}
 	const entry: TarEntry = { relativePath, typeFlag, size };
+	opts.onHeader?.(entry);
 	state.entry = entry;
 	state.collectBody = isRegularType(typeFlag) && shouldReadBody(entry);
-	if (size === 0) await finishTarBody(state, onEntry);
+	if (size === 0) await finishTarBody(state, onEntry, opts.rejectPaxLinkPath);
 	return true;
 }
 
@@ -165,6 +194,9 @@ async function drainTarBuffer(
 	state: TarParserState,
 	shouldReadBody: (entry: TarEntry) => boolean,
 	onEntry: (entry: TarEntry, body: Buffer | null) => Promise<void> | void,
+	opts: Required<Pick<StreamTarOptions, "stripTopLevel" | "rejectPaxLinkPath">> & {
+		onHeader?: (entry: TarEntry) => void;
+	},
 ): Promise<void> {
 	while (!state.eof) {
 		if (state.remaining > 0) {
@@ -175,7 +207,7 @@ async function drainTarBuffer(
 			state.remaining -= take;
 			if (state.remaining === 0) {
 				const completed = state.currentSize;
-				await finishTarBody(state, onEntry);
+				await finishTarBody(state, onEntry, opts.rejectPaxLinkPath);
 				state.padding = (512 - (completed % 512)) % 512;
 			}
 			continue;
@@ -190,15 +222,24 @@ async function drainTarBuffer(
 		if (state.buffer.length < 512) break;
 		const header = state.buffer.subarray(0, 512);
 		state.buffer = state.buffer.subarray(512);
-		if (!(await consumeTarHeader(state, header, shouldReadBody, onEntry))) break;
+		if (!(await consumeTarHeader(state, header, shouldReadBody, onEntry, opts))) break;
 	}
 }
 
-async function streamTarEntries(
+export async function streamTarEntries(
 	archivePath: string,
 	shouldReadBody: (entry: TarEntry) => boolean,
 	onEntry: (entry: TarEntry, body: Buffer | null) => Promise<void> | void,
+	optionsOrMaxBytes: number | StreamTarOptions = MAX_DECOMPRESSED_STREAM_BYTES,
 ): Promise<void> {
+	const rawOpts =
+		typeof optionsOrMaxBytes === "number" ? { maxStreamBytes: optionsOrMaxBytes } : optionsOrMaxBytes;
+	const maxStreamBytes = rawOpts.maxStreamBytes ?? MAX_DECOMPRESSED_STREAM_BYTES;
+	const opts = {
+		stripTopLevel: rawOpts.stripTopLevel ?? true,
+		rejectPaxLinkPath: rawOpts.rejectPaxLinkPath ?? false,
+		onHeader: rawOpts.onHeader,
+	};
 	const state: TarParserState = {
 		buffer: Buffer.alloc(0),
 		remaining: 0,
@@ -224,11 +265,11 @@ async function streamTarEntries(
 			if (state.eof) break;
 			const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
 			streamedBytes += buf.length;
-			if (streamedBytes > MAX_DECOMPRESSED_STREAM_BYTES) {
+			if (streamedBytes > maxStreamBytes) {
 				throw new Error("Malformed tar archive: decompressed stream exceeds size limit");
 			}
 			state.buffer = Buffer.concat([state.buffer, buf]);
-			await drainTarBuffer(state, shouldReadBody, onEntry);
+			await drainTarBuffer(state, shouldReadBody, onEntry, opts);
 			if (state.eof) break;
 		}
 	} finally {
@@ -238,7 +279,7 @@ async function streamTarEntries(
 	if (state.remaining > 0 || state.metaType !== null || state.buffer.length > 0) {
 		throw new Error("Malformed tar archive: unexpected end of stream");
 	}
-	await finishTarBody(state, onEntry);
+	await finishTarBody(state, onEntry, opts.rejectPaxLinkPath);
 }
 
 /** Pass 1: discover SKILL.md entries in the archive and filter live by permissive license allowlist. */

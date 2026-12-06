@@ -123,8 +123,10 @@ describe("updateInstalledSkill", () => {
 		const archiveSrc = makeTempDir("drone-archive-src-");
 		const repoTop = join(archiveSrc, "archify-deadbeef");
 		mkdirSync(join(repoTop, "skills", "archify", "refs"), { recursive: true });
+		writeFileSync(join(repoTop, "README.md"), "# Repo readme\n");
+		writeFileSync(join(repoTop, "LICENSE"), "MIT\n");
 		writeFileSync(join(repoTop, "skills", "archify", "SKILL.md"), "# New Archify v2\n");
-		writeFileSync(join(repoTop, "skills", "archify", "refs", "guide.md"), "Guide");
+		writeFileSync(join(repoTop, "skills", "archify", "refs", "notes..v2.md"), "Guide");
 		writeFileSync(join(repoTop, "skills", "archify", ".hidden"), "skip");
 		const tarBuffer = await createTarGz(archiveSrc, "archify-deadbeef");
 
@@ -148,7 +150,7 @@ describe("updateInstalledSkill", () => {
 			expect.objectContaining({ redirect: "manual" }),
 		);
 		expect(readFileSync(join(skillDir, "SKILL.md"), "utf8")).toBe("# New Archify v2\n");
-		expect(readFileSync(join(skillDir, "refs", "guide.md"), "utf8")).toBe("Guide");
+		expect(readFileSync(join(skillDir, "refs", "notes..v2.md"), "utf8")).toBe("Guide");
 		expect(() => readFileSync(join(skillDir, "obsolete.txt"))).toThrow();
 		expect(() => readFileSync(join(skillDir, ".hidden"))).toThrow();
 		const updatedLock = JSON.parse(readFileSync(lockPath, "utf8")) as {
@@ -289,7 +291,7 @@ describe("updateInstalledSkill tar-slip and redirect guards", () => {
 					fetchImpl: vi.fn(async () => new Response(new Uint8Array(traversalTar), { status: 200 })),
 				},
 			),
-		).rejects.toThrow(/unsafe entry paths/);
+		).rejects.toThrow(/unsafe (?:entry|archive) path/i);
 
 		await expect(
 			updateInstalledSkill(
@@ -305,5 +307,41 @@ describe("updateInstalledSkill tar-slip and redirect guards", () => {
 		).rejects.toThrow(/untrusted host/);
 
 		expect(() => parseGitHubSkillRepoUrl("https://github.com/org/bad?foo=bar")).toThrow(/query/);
+	});
+});
+
+describe("updateInstalledSkill root layout and archive DoS guards", () => {
+	it("supports root-level SKILL.md repos and rejects top-level symlinks, PAX linkpath, and dir bombs", async () => {
+		const homeDir = makeTempDir("drone-skill-upd-home-");
+		const skillDir = join(homeDir, ".agents", "skills", "solo-skill");
+		mkdirSync(skillDir, { recursive: true });
+		writeFileSync(join(skillDir, "SKILL.md"), "# Old Solo");
+
+		const runSolo = (tar: Buffer) =>
+			updateInstalledSkill(
+				{ name: "solo-skill", skillPath: join(skillDir, "SKILL.md"), repoUrl: "https://github.com/org/solo" },
+				{ homeDir, fetchImpl: vi.fn(async () => new Response(new Uint8Array(tar), { status: 200 })) },
+			);
+
+		const soloTar = buildRawTarGz([
+			{ name: "solo-main/", typeFlag: "5" },
+			{ name: "solo-main/SKILL.md", typeFlag: "0", body: "# New Solo" },
+		]);
+		expect((await runSolo(soloTar)).updatedFiles).toBe(1);
+		expect(readFileSync(join(skillDir, "SKILL.md"), "utf8")).toBe("# New Solo");
+
+		const rootSymlinkTar = buildRawTarGz([{ name: "evil", typeFlag: "2", linkName: "/etc/passwd" }]);
+		await expect(runSolo(rootSymlinkTar)).rejects.toThrow(/symbolic links/);
+
+		const paxLinkTar = buildRawTarGz([
+			{ name: "solo-main/pax", typeFlag: "x", body: "21 linkpath=/etc/passwd\n" },
+			{ name: "solo-main/SKILL.md", typeFlag: "0", body: "# Bad" },
+		]);
+		await expect(runSolo(paxLinkTar)).rejects.toThrow(/symbolic links|hardlinks/);
+
+		const dirBombTar = buildRawTarGz(
+			Array.from({ length: 2002 }, (_, i) => ({ name: `solo-main/d${i}/`, typeFlag: "5" })),
+		);
+		await expect(runSolo(dirBombTar)).rejects.toThrow(/entry limit/i);
 	});
 });

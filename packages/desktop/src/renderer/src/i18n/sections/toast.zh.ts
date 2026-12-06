@@ -17,5 +17,4 @@ export const zhToast = {
 	modelsLoadFailed: "加载模型列表失败",
 	modelSwitchFailed: "切换模型失败",
 	thinkingSwitchFailed: "切换思考深度失败",
-	knowledgeSetupFailed: "初始化失败",
 };

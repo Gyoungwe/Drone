@@ -10,7 +10,6 @@ export const enComposer: typeof zhComposer = {
 		effortHint: "Reasoning depth; higher is slower and costlier",
 		permissionHint: "When tool calls need your confirmation",
 	},
-	status: { extension: "Extension status", local: "Local", memoryLoaded: "{count} memories loaded" },
 	placeholder:
 		"Describe your task — / for commands or skills, @ to reference files, tasks, software and databases",
 	placeholderQueued: "Queue a message — sent when the current task finishes",
@@ -22,7 +21,6 @@ export const enComposer: typeof zhComposer = {
 	modelDefault: "Select model",
 	modelGroupHint: "Model · thinking depth",
 	noModelHint: "No model is configured. Open Settings to add a model service, then send.",
-	addImage: "Add image",
 	imageUnsupported:
 		"The current model doesn't support image input — remove the image or switch to a multimodal model",
 	removeImage: "Remove image",
@@ -43,20 +41,14 @@ export const enComposer: typeof zhComposer = {
 		"Asks by your rules. Ordinary edits inside the project run automatically (turn off in Settings → Permissions); sensitive files, writes outside the project, deletions and publishing still need confirmation.",
 	permissionGateOff: "The built-in permission checks are disabled in permissions.json",
 	dispatch: "Dispatch",
-	dispatchHint:
-		"Enter dispatches to this session · Shift+Enter for a new line · results land in the Subagents tab",
 	subagentTaskPlaceholder: "Task for {agent}: goal, scope, where to put the output…",
 	subagentChipTitle: "Dispatch to subagent {agent} (Esc to undo)",
 	removeSubagent: "Remove subagent",
 	dropRegion: "File drop area",
-	dropTarget:
-		"Drop to add files; project files become references and outside files are saved to this session",
 	subagentTaskRequired: "Write the task you want {agent} to do",
 	subagentNoImages:
 		"Subagent dispatch cannot carry images: remove them, or drop the @ chip to send to the main model",
 	subagentNoSession: "Send a message to create the session first, then dispatch subagents with @",
 	subagentDispatched:
 		"Dispatched {agent}; its result will land in this session (track it in the Subagents tab)",
-	subagentNeedsPanel:
-		"{agent} is a project-level definition and must be trusted in the panel for each dispatch — preselected for you",
 };

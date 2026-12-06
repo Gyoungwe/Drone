@@ -28,17 +28,19 @@ const subdirs = (dir: string) =>
 				.map((e) => e.name)
 		: [];
 
-/** Old sidecars in `sessions[-subagents]/<project>/`: the `traces` folder and `.intents.jsonl` files. */
+/** Old sidecars in `sessions[-subagents]/<project>/`: `traces/`, `.intents.jsonl`, and `.inbox.json`. */
 function sidecarPairs(agentDir: string): [string, string][] {
 	return ["sessions", "sessions-subagents"].flatMap((root) =>
 		subdirs(join(agentDir, root)).flatMap((project) => {
 			const dir = join(agentDir, root, project);
 			const target = sessionSidecarDir(dir);
 			const traces = existsSync(join(dir, "traces")) ? readdirSync(join(dir, "traces")) : [];
-			const intents = readdirSync(dir).filter((name) => name.endsWith(".intents.jsonl"));
+			const sidecars = readdirSync(dir).filter(
+				(name) => name.endsWith(".intents.jsonl") || name.endsWith(".inbox.json"),
+			);
 			return [
 				...traces.map((name): [string, string] => [join(dir, "traces", name), join(target, name)]),
-				...intents.map((name): [string, string] => [join(dir, name), join(target, name)]),
+				...sidecars.map((name): [string, string] => [join(dir, name), join(target, name)]),
 			];
 		}),
 	);

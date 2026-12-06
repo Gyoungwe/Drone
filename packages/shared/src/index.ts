@@ -18,10 +18,8 @@ export {
 } from "./bio-preview-format";
 export * from "./causality";
 export * from "./compute";
-export * from "./context-meta";
 export * from "./context-recall";
 export * from "./deliver";
-export * from "./desktop-command";
 export * from "./desktop-prefs";
 export * from "./diagnostic-text";
 export * from "./diagnostics";
@@ -37,7 +35,6 @@ export * from "./host-api";
 export * from "./host-env";
 export * from "./institutional";
 export * from "./knowledge-links";
-export * from "./knowledge-paths";
 export * from "./knowledge-publication";
 export * from "./knowledge-specialists";
 export { literatureRecoverySummary } from "./literature-recovery";

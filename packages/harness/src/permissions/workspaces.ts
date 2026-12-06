@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { isAbsolute, join, resolve } from "node:path";
+import { atomicWriteFileSync } from "../fs-json.ts";
 
 const MAX_ALLOWED_PATTERNS = 200;
 
@@ -103,8 +104,5 @@ export function rememberProjectPattern(agentDir: string, projectRoot: string, pa
 		}
 	}
 	config.projects[key] = entry;
-	mkdirSync(dirname(path), { recursive: true });
-	const tmp = `${path}.${process.pid}.tmp`;
-	writeFileSync(tmp, `${JSON.stringify(config, null, 2)}\n`, "utf8");
-	renameSync(tmp, path);
+	atomicWriteFileSync(path, `${JSON.stringify(config, null, 2)}\n`);
 }

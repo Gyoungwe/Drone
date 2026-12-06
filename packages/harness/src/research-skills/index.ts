@@ -1,3 +1,4 @@
+export { extractSafeTarGz, type SafeTarLimits } from "./safe-extract.ts";
 export {
 	frontmatterField,
 	getOfficialResearchSkillSource,

@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 
 const MAX_OUTPUT_BYTES = 64 * 1024;
 const KILL_GRACE_MS = 1_500;
@@ -98,4 +100,114 @@ export function sanitizeUpdateError(error: unknown): string {
 		.find((line) => line.length > 0 && !line.startsWith("Command failed:"));
 	const summary = (cleaned ?? "未知错误").replaceAll(/\s+/gu, " ").trim();
 	return summary.length > MAX_ERROR_LEN ? `${summary.slice(0, MAX_ERROR_LEN)}…` : summary;
+}
+
+export function isExecutableFile(filePath: string): boolean {
+	if (!filePath || filePath.includes("\0") || !isAbsolute(filePath)) return false;
+	try {
+		accessSync(filePath, constants.X_OK);
+		return statSync(filePath).isFile();
+	} catch {
+		return false;
+	}
+}
+
+export function findExecutable(
+	names: readonly string[],
+	preferred: readonly string[],
+	env: NodeJS.ProcessEnv,
+): string | null {
+	for (const candidate of preferred) if (candidate && isExecutableFile(candidate)) return candidate;
+	for (const dir of (env.PATH ?? env.Path ?? "").split(delimiter)) {
+		if (!dir || dir.includes("\0") || !isAbsolute(dir)) continue;
+		for (const name of names) {
+			const candidate = join(dir, name);
+			if (isExecutableFile(candidate)) return candidate;
+		}
+	}
+	return null;
+}
+
+export async function detectCommandVersion(
+	bin: string,
+	execFn: ExecFileLike,
+	timeout: number,
+): Promise<string | null> {
+	try {
+		const { stdout, stderr } = await execFn(bin, ["--version"], { timeout });
+		const line = `${stdout}\n${stderr}`
+			.split(/\r?\n/u)
+			.map((item) => item.trim())
+			.find((item) => item.length > 0);
+		if (!line) return null;
+		return line.match(/\d+\.\d+\.\d+(?:[-+][\w.-]+)?/u)?.[0] ?? line;
+	} catch {
+		return null;
+	}
+}
+
+export function readSmallJson(filePath: string): Record<string, unknown> | null {
+	if (!filePath || filePath.includes("\0")) return null;
+	try {
+		if (!existsSync(filePath)) return null;
+		const info = statSync(filePath);
+		if (!info.isFile() || info.size > 64 * 1024) return null;
+		const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
+		return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+			? (parsed as Record<string, unknown>)
+			: null;
+	} catch {
+		return null;
+	}
+}
+
+export function resolveBundledNodeBinary(
+	resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath,
+	platform: NodeJS.Platform = process.platform,
+): string | null {
+	if (!resourcesPath) return null;
+	const candidate = join(resourcesPath, "plugin-runtime", platform === "win32" ? "node.exe" : "node");
+	return isExecutableFile(candidate) ? candidate : null;
+}
+
+export function applyBundledNodeEnv(
+	env: NodeJS.ProcessEnv | undefined,
+	bundledNode: string | null,
+): NodeJS.ProcessEnv | undefined {
+	if (!bundledNode) return env;
+	const next: NodeJS.ProcessEnv = { ...(env ?? process.env) };
+	if (!next.NODE) next.NODE = bundledNode;
+	const nodeDir = dirname(bundledNode);
+	const currentPath = next.PATH ?? next.Path ?? "";
+	const entries = currentPath.split(delimiter).filter(Boolean);
+	if (!entries.includes(nodeDir)) {
+		next.PATH = currentPath ? `${currentPath}${delimiter}${nodeDir}` : nodeDir;
+	}
+	return next;
+}
+
+interface ClosableAcpConnection {
+	close?: () => Promise<void> | void;
+}
+
+const activeAcpConnections = new Set<ClosableAcpConnection>();
+
+export function trackAcpConnection<T>(conn: T): T {
+	const closable = conn as ClosableAcpConnection;
+	activeAcpConnections.add(closable);
+	if (typeof closable.close === "function") {
+		const originalClose = closable.close.bind(closable);
+		closable.close = () => {
+			activeAcpConnections.delete(closable);
+			return originalClose();
+		};
+	}
+	return conn;
+}
+
+/** Close all live Antigravity ACP connections after relogin or credential removal so the next turn reconnects cleanly. */
+export async function closeActiveAntigravityConnections(): Promise<void> {
+	const snapshot = [...activeAcpConnections];
+	activeAcpConnections.clear();
+	await Promise.allSettled(snapshot.map((conn) => Promise.resolve(conn.close?.())));
 }

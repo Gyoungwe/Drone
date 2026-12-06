@@ -1,7 +1,7 @@
-import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { readFile, rename } from "node:fs/promises";
+import { join } from "node:path";
+import { atomicWriteFile } from "../fs-json.ts";
 import type { DomainSource, IndexedEntry } from "./classify.ts";
 import { fingerprintOf } from "./entries.ts";
 import { DIRECTORY_SKILL, directoryBody, domainFile, listedDomains, renderDomain } from "./render.ts";
@@ -39,15 +39,7 @@ export function indexFingerprint(
 
 /** Temp file in the same directory, then rename: readers never see a half-written file. */
 export async function writeAtomic(file: string, text: string): Promise<void> {
-	await mkdir(dirname(file), { recursive: true });
-	const temp = `${file}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-	try {
-		await writeFile(temp, text, "utf8");
-		await rename(temp, file);
-	} catch (error) {
-		await rm(temp, { force: true });
-		throw error;
-	}
+	await atomicWriteFile(file, text);
 }
 
 async function writeIfChanged(file: string, text: string): Promise<void> {

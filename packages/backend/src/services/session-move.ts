@@ -1,5 +1,5 @@
-import { readFile, realpath, stat, unlink } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { lstat, readFile, realpath, stat, unlink } from "node:fs/promises";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
 /** 移动会话所需的宿主能力：SDK 分叉经 session-engine，删除走既有 deleteSession（关会话 + 删文件 + 清 trace）。 */
 export interface SessionMoveDeps {
@@ -27,6 +27,27 @@ async function assertInsideSessionsRoot(sessionFile: string, sessionsRoot: strin
 	const rel = relative(root, target);
 	if (isAbsolute(rel) || rel === "" || rel === ".." || rel.startsWith(`..${sep}`))
 		throw new Error(`Session file is outside the sessions directory: ${sessionFile}`);
+}
+
+/** Verify a session file path is a regular `.jsonl` file directly inside one of the allowed session roots. */
+export async function assertDeletableSessionFile(
+	sessionFile: string,
+	allowedRoots: readonly string[],
+): Promise<void> {
+	if (!isAbsolute(sessionFile) || sessionFile.includes("\0") || !sessionFile.endsWith(".jsonl")) {
+		throw new Error(`Session file is outside the sessions directory: ${sessionFile}`);
+	}
+	const info = await lstat(sessionFile);
+	if (info.isSymbolicLink() || !info.isFile()) {
+		throw new Error(`Session file must be a regular file: ${sessionFile}`);
+	}
+	const targetDir = await realpath(dirname(sessionFile));
+	const roots = await Promise.all(allowedRoots.map((dir) => realpath(dir).catch(() => resolve(dir))));
+	const inside = roots.some((root) => {
+		const rel = relative(root, targetDir);
+		return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
+	});
+	if (!inside) throw new Error(`Session file is outside the sessions directory: ${sessionFile}`);
 }
 
 async function headerCwd(file: string): Promise<string | undefined> {

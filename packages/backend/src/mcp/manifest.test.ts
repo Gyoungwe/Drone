@@ -4,7 +4,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { HttpsDownloadFetcher } from "../services/https-download";
+import type { HttpsDownloadFetcher } from "../https-download";
 import { installMcpManifest, parseMcpManifest, previewMcpManifest } from "./manifest";
 import { McpService } from "./service";
 

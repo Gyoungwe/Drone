@@ -1,5 +1,6 @@
-import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { atomicWriteFileSync } from "../fs-json.ts";
 
 /**
  * 权限模式审计日志（spec permission-mode D3）：fullAccess 档下「default 档本会被 ask/deny」
@@ -50,9 +51,7 @@ export class PermissionAuditLog {
 			const content = readFileSync(this.path, "utf8");
 			const tail = content.slice(-KEEP_TAIL_BYTES);
 			const clean = tail.slice(tail.indexOf("\n") + 1);
-			const tmp = `${this.path}.tmp`;
-			writeFileSync(tmp, clean, "utf8");
-			renameSync(tmp, this.path);
+			atomicWriteFileSync(this.path, clean);
 		} catch {
 			// 截断失败下一轮再试
 		}

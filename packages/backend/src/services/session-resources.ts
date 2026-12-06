@@ -15,7 +15,6 @@ type McpHandler = (cwd: string, status: McpStatusType) => void;
 import { describeMcpStatusChange, type McpService } from "./../mcp/service";
 import type { ProjectResourceLoader } from "../project/trust-loader";
 import type { RegisteredSession, SessionRegistry } from "../session/registry";
-import type { SessionTools } from "../session/skill-toggles";
 import type { AgentSession, SessionEngine } from "../session-engine/engine";
 import type { SessionServiceOptions } from "../session-service";
 import {
@@ -38,7 +37,6 @@ export interface SessionResourceHost {
 	readonly options: SessionServiceOptions;
 	readonly registry: SessionRegistry;
 	readonly sessionEngine: SessionEngine;
-	readonly sessionTools: Map<string, SessionTools>;
 	readonly mcp: McpService;
 	readonly projectLoader: ProjectResourceLoader;
 	readonly packageVersions?: SessionPackageVersions;
@@ -184,10 +182,7 @@ export class SessionResourceService {
 		const entry = this.host.requireSession(sessionId);
 		const packageVersions = this.host.packageVersions?.forSession(entry);
 		const session = entry.session;
-		const loader = session.resourceLoader as typeof session.resourceLoader & {
-			getAllSkillsIncludingDisabled?: () => ReturnType<typeof session.resourceLoader.getSkills>;
-		};
-		const skillResult = loader.getAllSkillsIncludingDisabled?.() ?? session.resourceLoader.getSkills();
+		const skillResult = session.resourceLoader.getSkills();
 		const extResult = session.resourceLoader.getExtensions();
 		const mapSkill = this.createSkillMapper();
 		return {

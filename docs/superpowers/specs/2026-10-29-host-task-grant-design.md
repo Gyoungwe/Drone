@@ -1,6 +1,6 @@
 # 宿主签发的任务授权（P4 第一步）
 
-日期：2026-10-29。状态：审批模型已由用户确认（2026-10-29）；宿主侧已实现（`claude/p4-task-grant`），插件侧 consumer 随任务状态机迁移接入。依据：[P4 动态 owner 设计](2026-10-28-task-managed-owner-cutover-design.md)“两个授权问题需要在 cutover 前明确实现”、[执行修订](../../pluginization/native-plugin-implementation-plan.md#2026-10-29-执行方式修订用户确认) 第 6 条。
+日期：2026-10-29。状态：审批模型已由用户确认（2026-10-29）；宿主侧已实现（`claude/p4-task-grant`），插件侧 consumer 随任务状态机迁移接入。依据：`2026-10-28-task-managed-owner-cutover-design.md`（P4 动态 owner 设计，已归档清理）“两个授权问题需要在 cutover 前明确实现”、`docs/pluginization/native-plugin-implementation-plan.md`（已归档清理）第 6 条。
 
 ## 现状
 

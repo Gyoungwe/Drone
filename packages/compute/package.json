@@ -7,26 +7,7 @@
 	"types": "./src/index.ts",
 	"exports": {
 		".": "./src/index.ts",
-		"./types": "./src/types.ts",
-		"./transport": "./src/transport.ts",
-		"./runner": "./src/runner.ts",
-		"./jobs": "./src/jobs.ts",
-		"./artifacts": "./src/artifacts.ts",
-		"./schedulers/direct": "./src/schedulers/direct.ts",
-		"./runner/protocol": "./src/runner/protocol.ts",
-		"./runner/version": "./src/runner/version.ts",
-		"./jobs/idempotency": "./src/jobs/idempotency.ts",
-		"./jobs/state-machine": "./src/jobs/state-machine.ts",
-		"./artifacts/manifest": "./src/artifacts/manifest.ts",
-		"./workflow": "./src/workflow.ts",
-		"./nextflow": "./src/nextflow.ts",
-		"./executor": "./src/executor.ts",
-		"./rnaseq": "./src/rnaseq.ts",
-		"./qc": "./src/qc.ts",
-		"./provenance": "./src/provenance.ts",
-		"./repair": "./src/repair.ts",
-		"./authorization": "./src/authorization.ts",
-		"./dataset": "./src/dataset.ts"
+		"./authorization": "./src/authorization.ts"
 	},
 	"scripts": {
 		"typecheck": "tsc --noEmit",

@@ -24,10 +24,9 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
 import { isMainModule } from "./is-main-module.mjs";
+import { REPO_ROOT as ROOT } from "./lib/script-utils.mjs";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const DOMAINS_FILE = join(ROOT, "packages/harness/src/router/domains.ts");
 /** Host-owned skills. Vendored extension skills are release copies: the extension repository checks them. */
 const DEFAULT_SKILL_ROOTS = ["packages/desktop/resources/skills", "packages/harness/skills"];

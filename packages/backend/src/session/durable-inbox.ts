@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { atomicWriteFileSync } from "../atomic-write";
+import { sessionSidecarDir } from "./intent-journal";
 
 /**
  * 持久化消息队列（借鉴 Pi Durable 的 pi.inbox：durable submissions，按 requestId 去重）。
@@ -28,7 +30,7 @@ interface InboxState {
 }
 
 export function inboxPath(sessionFile: string): string {
-	return `${sessionFile}.inbox.json`;
+	return join(sessionSidecarDir(dirname(sessionFile)), `${basename(sessionFile)}.inbox.json`);
 }
 
 export function implicitRequestId(text: string): string {

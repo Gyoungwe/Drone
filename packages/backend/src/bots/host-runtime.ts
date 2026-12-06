@@ -1,11 +1,11 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PiBotsDefinition, PiBotsStoreLibrary, PiBotsStoreSource } from "../extensions/pi-bots-store";
-import { HandoffSigning } from "../handoffs/signature";
 import { getAgentDir } from "../session-engine/engine";
 import { HOST_SIGNING_KEY_FILE, HostSigningKey, type KeyProtector } from "../storage/host-signing-key";
 import { BotApprovalStore, BotConfirmations } from "./approvals";
 import { type BundledBots, type BundledVerifyResult, userBotsDir, verifyBundledBotDigest } from "./catalog";
+import { HandoffSigning } from "./signature";
 
 const PROTECTED_BUNDLED_BOT_IDS = ["main", "analysis", "knowledge", "literature", "review"];
 const PROTECTED_BUNDLED_BOT_ID_SET = new Set(PROTECTED_BUNDLED_BOT_IDS);

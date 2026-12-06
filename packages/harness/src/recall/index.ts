@@ -5,6 +5,7 @@ import { type ExtensionAPI, parseSessionEntries, type ToolDefinition } from "@ea
 import { Type } from "typebox";
 import { boundedText, contentText, record } from "../prompt/branch.ts";
 import { HARNESS_UNIT_ENTRY, type HarnessSourceKind } from "../prompt/contract.ts";
+import { redactRecallText } from "../scrub-secrets.ts";
 
 export interface HarnessRecallHit {
 	sourceKind: HarnessSourceKind;
@@ -26,38 +27,7 @@ const KNOWN_CUSTOM = new Map<string, HarnessSourceKind>([
 
 /** Text only. Thinking blocks, arbitrary extension state, and raw tool logs never enter recall. */
 export function redactRecall(text: string): string {
-	return text
-		.replaceAll(
-			/-----BEGIN [^-]*(?:PRIVATE KEY|CREDENTIAL)[^-]*-----[\s\S]*?(?:-----END [^-]+-----|$)/giu,
-			"[redacted key]",
-		)
-		.replaceAll(/\b(?:sk-|gh[pousr]_|github_pat_|AKIA)[A-Za-z0-9_-]{12,}\b/gu, "[redacted token]")
-		.replaceAll(
-			/(\\?["'])--?(?:api[_-]?key|access[_-]?token|token|secret|password|authorization|credential)(?:\\?["'])\s*,\s*(\\?["'])[^"'\\]*(\\?["'])/giu,
-			"$1$2[redacted]$3",
-		)
-		.replaceAll(
-			/(--?(?:api[_-]?key|access[_-]?token|token|secret|password|authorization|credential)(?:\s+|=))(?:"[^"]*"|'[^']*'|[^\s,;]+)/giu,
-			"$1[redacted]",
-		)
-		.replaceAll(/\b(?:Bearer|Basic)\s+[A-Za-z0-9+/=_~.-]+/giu, "[redacted authorization]")
-		.replaceAll(
-			/((?:api[_-]?key|token|secret|password|authorization|credential)\s*["']?\s*[:=]\s*)["']?[^\s,"'<>[\]]+["']?/giu,
-			"$1[redacted]",
-		)
-		.replaceAll(/\[redacted\]\s+token\]/giu, "[redacted token]")
-		.replaceAll(/https?:\/\/[^\s<>()"']+/giu, (url) => {
-			try {
-				const parsed = new URL(url);
-				parsed.username = "";
-				parsed.password = "";
-				parsed.search = "";
-				parsed.hash = "";
-				return parsed.toString();
-			} catch {
-				return "[redacted URL]";
-			}
-		});
+	return redactRecallText(text);
 }
 
 export function recallFromBranch(

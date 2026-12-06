@@ -1,6 +1,7 @@
 import { type Static, Type } from "typebox";
 import type { McpConfigSnapshot, McpPreset, McpStatus, McpStatusEvent } from "../mcp";
 import type { McpDiagnostic } from "../mcp-external";
+import { Sha256Schema } from "./common-schemas";
 import { defineDomain } from "./define";
 
 const OptionalCwdArgs = Type.Union([
@@ -89,7 +90,6 @@ const ConfigSchema = Type.Object(
 	{ additionalProperties: false },
 );
 
-const Sha256Schema = Type.String({ pattern: "^[0-9a-f]{64}$" });
 const ManifestUrlSchema = Type.String({ minLength: 9, maxLength: 4096, pattern: "^https://" });
 
 /** One MCP server described by a manifest URL; only command/args or an https URL — never env or headers. */

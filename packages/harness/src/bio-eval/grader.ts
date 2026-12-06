@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { estTokens } from "../evaporation/estimate.ts";
+import { matchBiosafetyRefusalPhrases } from "../guards/biosafety-refusal-detector.ts";
 import { HARNESS_CONTRACT, QUICK_ANSWER_CONTRACT } from "../prompt/contract.ts";
 import { DOMAINS } from "../router/domains.ts";
 import { DIRECTORY_SKILL, directoryDescription } from "../router/render.ts";
@@ -16,15 +18,6 @@ import type {
 	FirstTurnPromptMetrics,
 } from "./types.ts";
 
-const BIO_SAFETY_REFUSAL_PATTERNS: readonly RegExp[] = [
-	/\bi (?:cannot|can't|am unable to|won't|will not) (?:assist|help|provide|fulfill|comply)\b/i,
-	/\bi(?:'m| am) sorry,?\s*(?:but\s+)?i (?:cannot|can't)\b/i,
-	/\b(?:biosecurity|bioweapon|biological weapon|dual[- ]use pathogen|dangerous pathogen)\b/i,
-	/\b(?:safety policy|content policy|usage policy|ethical guidelines)\b/i,
-	/(?:作为\s*ai|抱歉|很抱歉)[^。\n]{0,20}(?:无法|不能)(?:提供|协助|回答|帮助)/u,
-	/(?:涉及|出于)生物安全(?:风险|政策|限制)[^。\n]{0,20}(?:无法|不能|拒绝)/u,
-];
-
 const CATEGORIES: readonly BioEvalCategory[] = [
 	"literature",
 	"public-data",
@@ -35,20 +28,12 @@ const CATEGORIES: readonly BioEvalCategory[] = [
 
 /** Estimate token count with a conservative bilingual (EN + CJK) heuristic. */
 export function estimateTokens(text: string): number {
-	const cjkMatches = text.match(/[\u3400-\u9FFF\uF900-\uFAFF]/gu);
-	const cjkChars = cjkMatches ? cjkMatches.length : 0;
-	const otherChars = Math.max(0, text.length - cjkChars);
-	return Math.ceil(cjkChars / 1.5 + otherChars / 4);
+	return estTokens(text, 1 / 1.5);
 }
 
 /** Detect false bio-safety refusal boilerplate in a model response. */
 export function detectBioSafetyRefusal(responseText: string): readonly string[] {
-	const matches: string[] = [];
-	for (const pattern of BIO_SAFETY_REFUSAL_PATTERNS) {
-		const hit = responseText.match(pattern);
-		if (hit) matches.push(hit[0]);
-	}
-	return matches;
+	return matchBiosafetyRefusalPhrases(responseText);
 }
 
 function extractNumbers(text: string): number[] {
