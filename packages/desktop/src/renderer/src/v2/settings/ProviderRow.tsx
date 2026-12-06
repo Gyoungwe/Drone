@@ -1,6 +1,6 @@
 import type { ProviderInfo, ProviderTestResult } from "@drone/shared";
 import { ProviderVendorIcon } from "../../components/settings/providers/ProviderVendorIcon";
-import { type MessageKey, useI18nStore, useT } from "../../i18n";
+import { type Language, type MessageKey, useI18nStore, useT } from "../../i18n";
 import { localizeRuntimeMessage } from "../../i18n/localize-runtime-message";
 import { useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
@@ -22,9 +22,13 @@ export function providerStatus(provider: ProviderInfo, test: TestState): { tone:
 		: { tone: "idle", key: "settings.v2.providers.off" };
 }
 
-function hintFor(provider: ProviderInfo, t: T): string {
+function hintFor(provider: ProviderInfo, t: T, language: Language): string {
 	if (provider.custom) return `${t("settings.v2.providers.customHint")} · ${provider.baseUrl ?? ""}`;
-	if (provider.oauth) return provider.oauth.loginLabel ?? t("settings.v2.providers.oauthHint");
+	if (provider.oauth) {
+		return provider.oauth.loginLabel
+			? localizeRuntimeMessage(provider.oauth.loginLabel, language)
+			: t("settings.v2.providers.oauthHint");
+	}
 	if (provider.apiKeyLogin) return t("settings.v2.providers.cloudAuthHint");
 	if (provider.baseUrl) return `${t("settings.v2.providers.relayHint")} · ${provider.baseUrl}`;
 	return t("settings.v2.providers.officialHint");
@@ -42,7 +46,7 @@ function CheckLine({ provider, test, t }: { provider: ProviderInfo; test: TestSt
 	const ms = useProviderChecks((s) => s.latency[provider.id]);
 	const phase = checkPhase(test);
 	if (phase === "idle") {
-		const hint = hintFor(provider, t);
+		const hint = hintFor(provider, t, language);
 		return (
 			<div className="v2-set-row-hint truncate" title={hint}>
 				{hint}
@@ -90,9 +94,11 @@ export function ProviderRow({
 	onEdit: (provider: ProviderInfo) => void;
 }) {
 	const t = useT();
+	const language = useI18nStore((s) => s.language);
 	const test = useSettingsStore((s) => s.testResults[provider.id]);
 	const status = providerStatus(provider, test);
 	const phase = checkPhase(test);
+	const authLabel = provider.authLabel ? localizeRuntimeMessage(provider.authLabel, language) : undefined;
 	const fail = (error: unknown) =>
 		pushToast("error", "contextMenu.failed", error instanceof Error ? error.message : String(error));
 	const canLogin = supportsInteractiveLogin(provider);
@@ -112,13 +118,13 @@ export function ProviderRow({
 					<span key={status.key} className={`v2-prov-chip is-${status.tone}`}>
 						<StatusChip tone={status.tone}>{t(status.key)}</StatusChip>
 					</span>
-					{provider.configured && provider.authLabel && (
+					{provider.configured && authLabel && (
 						<span
 							className="v2-prov-auth-badge"
-							title={provider.authLabel}
+							title={authLabel}
 							data-testid={`v2-provider-auth-${provider.id}`}
 						>
-							{provider.authLabel}
+							{authLabel}
 						</span>
 					)}
 				</div>

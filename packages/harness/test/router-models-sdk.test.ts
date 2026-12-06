@@ -125,4 +125,8 @@ it("emits a general drone-route-hint (domains: []) when Jev classifies a general
 		content: "通用问答 · 无需展开专科生信工具域。",
 		details: { v: 1, domains: [], source: "jev", confidence: 0.95, named: [] },
 	});
+	const expanded = session.sessionManager
+		.getBranch()
+		.filter((entry) => entry.type === "custom" && entry.customType === "drone-capability-expand");
+	expect(expanded).toHaveLength(0);
 });

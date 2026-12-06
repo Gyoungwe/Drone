@@ -60,6 +60,12 @@ describe("localizeRuntimeMessage — Antigravity & prefixes", () => {
 		expect(localizeRuntimeMessage("⚠ agent executor error: custom diagnostic 778", "zh")).toBe(
 			"custom diagnostic 778",
 		);
+		expect(localizeRuntimeMessage("⚠ error: 429 Too Many Requests", "zh")).toBe(
+			"请求过于频繁或额度已达上限（429），请稍后重试或切换模型",
+		);
+		expect(localizeRuntimeMessage("Error 400, API_KEY_INVALID", "zh")).toBe(
+			"API 密钥或登录凭证无效，请重新登录或检查密钥配置（HTTP 400）",
+		);
 	});
 });
 
@@ -127,10 +133,18 @@ describe("localizeRuntimeMessage — zh to en & idempotency", () => {
 			["能力索引：已跳过 1 个重复技能", "Capability index: Skipped 1 duplicate skill"],
 			["发现 2 个缺失依赖", "Found 2 missing dependencies"],
 			["无法解析的工具条目", "Unable to parse tool entry"],
+			["模型未返回有效内容", "Model returned no valid content"],
+			["使用 Google 账号登录", "Sign in with Google"],
+			["Antigravity Gemini API 密钥", "Antigravity Gemini API key"],
+			["本机已登录 (u@example.com)", "Signed in locally (u@example.com)"],
+			["本机 Antigravity 登录", "Local Antigravity login"],
 		];
 		for (const [input, expected] of cases) {
 			expect(localizeRuntimeMessage(input, "en")).toBe(expected);
 		}
+		expect(localizeRuntimeMessage("Sign in with Google", "zh")).toBe("使用 Google 账号登录");
+		expect(localizeRuntimeMessage("Antigravity Gemini API key", "zh")).toBe("Antigravity Gemini API 密钥");
+		expect(localizeRuntimeMessage("File exceeds 500 MB limit", "zh")).toBe("File exceeds 500 MB limit");
 	});
 
 	it("is idempotent across repeated invocations in both languages", () => {
@@ -141,6 +155,10 @@ describe("localizeRuntimeMessage — zh to en & idempotency", () => {
 			"能力索引：已跳过 1 个重复技能",
 			"Inquiry recorded 2 host event(s) Drone did not publish.",
 			"Model gemini-4-neon not found",
+			"Updated Antigravity ACP 404",
+			"Model is no longer available: gpt-404",
+			"Sign in with Google",
+			"本机已登录 (u@example.com)",
 		];
 		for (const sample of samples) {
 			for (const lang of ["zh", "en"] as const) {

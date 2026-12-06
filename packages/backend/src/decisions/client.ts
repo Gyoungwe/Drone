@@ -102,10 +102,14 @@ export function readVerdicts(
 	return verdicts;
 }
 
+const SAFE_JEV_MODEL_RE = /^jev-[a-z0-9][a-z0-9._-]{0,60}$/i;
+const SAFE_MODEL_STRING_RE = /^[a-z0-9][a-z0-9._:/-]{0,63}$/i;
+
 function readModelString(payload: unknown): string | undefined {
 	if (typeof payload !== "object" || payload === null) return undefined;
 	const model = (payload as Record<string, unknown>).model;
-	return typeof model === "string" && model.trim() ? model.trim() : undefined;
+	const trimmed = typeof model === "string" ? model.trim() : "";
+	return trimmed && SAFE_MODEL_STRING_RE.test(trimmed) ? trimmed : undefined;
 }
 
 function parseJevParts(id: string): { numeric: boolean; parts: number[]; prerelease: boolean } {
@@ -153,7 +157,7 @@ export function pickLatestJevModel(payload: unknown): string | undefined {
 			}
 			return "";
 		})
-		.filter((id) => /^jev-\S+/i.test(id));
+		.filter((id) => SAFE_JEV_MODEL_RE.test(id));
 	const concrete = ids.filter((id) => id.toLowerCase() !== "jev-latest");
 	if (concrete.length > 0) return concrete.sort(compareJevVersion)[0];
 	return ids[0];

@@ -4,7 +4,7 @@
  * provider connectivity probes.
  */
 
-const EXECUTOR_ERROR_RE = /^⚠\s*(?:agent executor error|error)\s*:\s*([\s\S]+)$/iu;
+const EXECUTOR_ERROR_RE = /^⚠\s*(?:agent executor error|error)\s*:(?:\s*([\s\S]*))?$/iu;
 
 export interface AssistantProbeMessageLike {
 	stopReason?: string;

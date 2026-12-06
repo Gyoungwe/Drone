@@ -75,7 +75,7 @@ function wrapAntigravityOAuth<TApi extends Api>(
 					const message = error instanceof Error ? error.message : String(error);
 					if (!signal?.aborted && message.includes(NO_SAVED_GOOGLE_LOGIN_MSG)) {
 						const status = await detectStatus();
-						if (status.loggedIn && status.authMode === "local-cli") {
+						if (!signal?.aborted && status.loggedIn && status.authMode === "local-cli") {
 							return {
 								type: "oauth" as const,
 								refresh: LOCAL_AGY_LOGIN_MARKER,
@@ -85,6 +85,7 @@ function wrapAntigravityOAuth<TApi extends Api>(
 						}
 					}
 					await restore();
+					if (signal?.aborted) throw new Error("Login cancelled");
 					throw error;
 				}
 			});
@@ -175,6 +176,17 @@ export function wrapAntigravityAuthAndRefresh<TApi extends Api>(
 										credential: { type: "api_key", key: LOCAL_AGY_LOGIN_MARKER },
 									});
 								}
+							}
+							if (cred?.type === "oauth" && cred.access === LEGACY_LOCAL_AGY_LOGIN_MARKER) {
+								return baseRefresh({
+									...context,
+									credential: {
+										...cred,
+										access: LOCAL_AGY_LOGIN_MARKER,
+										refresh:
+											cred.refresh === LEGACY_LOCAL_AGY_LOGIN_MARKER ? LOCAL_AGY_LOGIN_MARKER : cred.refresh,
+									},
+								});
 							}
 						}
 						return baseRefresh(context);

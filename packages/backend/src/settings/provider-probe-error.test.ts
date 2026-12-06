@@ -38,6 +38,13 @@ describe("extractExecutorErrorFromAssistant", () => {
 				content: [{ type: "text", text: "Here is a note:\n⚠ error: example only" }],
 			}),
 		).toBeUndefined();
+
+		expect(
+			extractExecutorErrorFromAssistant({
+				stopReason: "stop",
+				content: [{ type: "text", text: "⚠ agent executor error:" }],
+			}),
+		).toBe("⚠ agent executor error:");
 	});
 
 	it("flags empty replies only when requireNonEmptyReply is enabled", () => {

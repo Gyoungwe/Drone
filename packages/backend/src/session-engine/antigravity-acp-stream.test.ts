@@ -95,3 +95,53 @@ describe("wrapAntigravityEventStream", () => {
 		expect(r2.errorMessage).toBe("quota exceeded");
 	});
 });
+
+describe("wrapAntigravityEventStream edge cases", () => {
+	it("does not intercept normal replies that mention the ⚠ symbol mid-text", async () => {
+		const upstream = createAssistantMessageEventStream();
+		const wrapped = wrapAntigravityEventStream(upstream);
+
+		const text = "分析完成。注意：日志中出现 ⚠ 标记或\n⚠ error: 示例输出仅作说明。";
+		const msg = baseMessage({ content: [{ type: "text", text }] });
+		upstream.push({ type: "done", reason: "stop", message: msg });
+
+		const events: AssistantMessageEvent[] = [];
+		for await (const event of wrapped) events.push(event);
+		const finalMsg = await wrapped.result();
+		expect(events.at(-1)?.type).toBe("done");
+		expect(finalMsg.stopReason).toBe("stop");
+		expect(finalMsg.content).toEqual([{ type: "text", text }]);
+	});
+
+	it("forwards aborted error events and never hangs on thrown iterators or empty end()", async () => {
+		const abortedUpstream = createAssistantMessageEventStream();
+		const abortedWrapped = wrapAntigravityEventStream(abortedUpstream);
+		const abortedMsg = baseMessage({ stopReason: "aborted", errorMessage: "Request aborted" });
+		abortedUpstream.push({ type: "error", reason: "aborted", error: abortedMsg });
+		const abortedFinal = await abortedWrapped.result();
+		expect(abortedFinal.stopReason).toBe("aborted");
+
+		const emptyEndUpstream = createAssistantMessageEventStream();
+		const emptyEndWrapped = wrapAntigravityEventStream(emptyEndUpstream);
+		emptyEndUpstream.end();
+		const emptyEvents: AssistantMessageEvent[] = [];
+		for await (const event of emptyEndWrapped) emptyEvents.push(event);
+		const emptyFinal = await emptyEndWrapped.result();
+		expect(emptyEvents.at(-1)?.type).toBe("error");
+		expect(emptyFinal.stopReason).toBe("error");
+		expect(emptyFinal.errorMessage).toContain("ended without completing");
+
+		const throwingUpstream = {
+			[Symbol.asyncIterator]() {
+				return {
+					next: () => Promise.reject(new Error("boom from upstream iterator")),
+				};
+			},
+			result: () => new Promise<AssistantMessage>(() => undefined),
+		} as unknown as ReturnType<typeof createAssistantMessageEventStream>;
+		const throwingWrapped = wrapAntigravityEventStream(throwingUpstream);
+		const throwFinal = await throwingWrapped.result();
+		expect(throwFinal.stopReason).toBe("error");
+		expect(throwFinal.errorMessage).toBe("boom from upstream iterator");
+	});
+});

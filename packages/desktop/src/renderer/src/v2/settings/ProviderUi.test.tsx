@@ -110,6 +110,23 @@ describe("V2 ProviderRow", () => {
 		);
 		expect(screen.getByRole("button", { name: "编辑" }).className).toContain("is-primary");
 	});
+
+	it("localizes oauth loginLabel and local authLabel in both zh and en", () => {
+		const agy = {
+			...antigravity,
+			configured: true,
+			oauth: { loginLabel: "Sign in with Google", isSubscription: true },
+			authLabel: "本机已登录 (u@b.c)",
+		};
+		render(<ProviderRow provider={agy} onEdit={vi.fn()} />);
+		const el = () => screen.getByTestId("v2-provider-antigravity-acp").textContent;
+		const badge = () => screen.getByTestId("v2-provider-auth-antigravity-acp").textContent;
+		expect(el()).toContain("使用 Google 账号登录");
+		expect(badge()).toBe("本机已登录 (u@b.c)");
+		act(() => useI18nStore.setState({ language: "en" }));
+		expect(el()).toContain("Sign in with Google");
+		expect(badge()).toBe("Signed in locally (u@b.c)");
+	});
 });
 
 describe("V2 ProviderEditor", () => {

@@ -62,8 +62,20 @@ export const ANTIGRAVITY_EN_TO_ZH: readonly MessageRule[] = [
 		replace: () => "登录已取消",
 	},
 	{
-		pattern: /API key not valid\.?\s*Please pass a valid API key\.?/i,
+		pattern: /API key not valid(?:\.?\s*Please pass a valid API key\.?)?|\bAPI_KEY_INVALID\b/i,
 		replace: () => "API 密钥或登录凭证无效，请重新登录或检查密钥配置（HTTP 400）",
+	},
+	{
+		pattern: /^Sign in with\s+(.+?)\.?$/i,
+		replace: (m) => `使用 ${m[1]?.trim() ?? ""} 账号登录`,
+	},
+	{
+		pattern: /^Antigravity Gemini API key\.?$/i,
+		replace: () => "Antigravity Gemini API 密钥",
+	},
+	{
+		pattern: /^Gemini API key\.?$/i,
+		replace: () => "Gemini API 密钥",
 	},
 	{
 		pattern: /^Installed verified Antigravity ACP(?:\s+(.+?))?\.?$/i,
@@ -150,11 +162,13 @@ export const GENERIC_EN_TO_ZH: readonly MessageRule[] = [
 		replace: () => "当前工作目录尚未受信任，请先确认信任该项目",
 	},
 	{
-		pattern: /\b401\b|\bUnauthorized\b|Invalid API key|authentication failed/i,
+		pattern:
+			/\b401\b(?!\s*(?:ms|s|sec|bytes?|kb|mb|gb|lines?|rows?|tokens?|chars?|items?)\b)|\bUnauthorized\b|Invalid API key|authentication failed/i,
 		replace: () => "身份验证失败（401）：请检查 API 密钥或重新登录",
 	},
 	{
-		pattern: /\b403\b|\bForbidden\b|permission denied/i,
+		pattern:
+			/\b403\b(?!\s*(?:ms|s|sec|bytes?|kb|mb|gb|lines?|rows?|tokens?|chars?|items?)\b)|\bForbidden\b|permission denied/i,
 		replace: () => "访问被拒绝（403）：当前账号或密钥无权调用该资源",
 	},
 	{
@@ -162,15 +176,17 @@ export const GENERIC_EN_TO_ZH: readonly MessageRule[] = [
 		replace: (m) => `未找到请求的模型「${m[1] ?? ""}」或接口地址（404）`,
 	},
 	{
-		pattern: /\b404\b|\bmodel_not_found\b/i,
+		pattern:
+			/\b404\b(?!\s*(?:ms|s|sec|bytes?|kb|mb|gb|lines?|rows?|tokens?|chars?|items?)\b)|\bmodel_not_found\b/i,
 		replace: () => "未找到请求的模型或接口地址（404）",
 	},
 	{
-		pattern: /\b429\b|Too Many Requests|rate limit|quota exceeded|RESOURCE_EXHAUSTED/i,
+		pattern:
+			/\b429\b(?!\s*(?:ms|s|sec|bytes?|kb|mb|gb|lines?|rows?|tokens?|chars?|items?)\b)|Too Many Requests|rate limit|quota exceeded|RESOURCE_EXHAUSTED/i,
 		replace: () => "请求过于频繁或额度已达上限（429），请稍后重试或切换模型",
 	},
 	{
-		pattern: /\b(500|502|503|504)\b/i,
+		pattern: /\b(500|502|503|504)\b(?!\s*(?:ms|s|sec|bytes?|kb|mb|gb|lines?|rows?|tokens?|chars?|items?)\b)/i,
 		replace: (m) => `上游模型服务暂时不可用或过载（${m[1] ?? "5xx"}），请稍后重试`,
 	},
 	{
@@ -281,5 +297,29 @@ export const ZH_TO_EN_RULES: readonly MessageRule[] = [
 	{
 		pattern: /^网络连接超时，请检查网络或代理设置后重试[。.]?$/,
 		replace: () => "Network connection timed out. Check your network or proxy settings and retry.",
+	},
+	{
+		pattern: /^模型未返回有效内容[。.]?$/,
+		replace: () => "Model returned no valid content",
+	},
+	{
+		pattern: /^使用\s+(.+?)\s+账号登录[。.]?$/,
+		replace: (m) => `Sign in with ${m[1]?.trim() ?? ""}`,
+	},
+	{
+		pattern: /^Antigravity Gemini API 密钥[。.]?$/,
+		replace: () => "Antigravity Gemini API key",
+	},
+	{
+		pattern: /^Gemini API 密钥[。.]?$/,
+		replace: () => "Gemini API key",
+	},
+	{
+		pattern: /^本机已登录\s*\(([^)]+)\)[。.]?$/,
+		replace: (m) => `Signed in locally (${m[1]?.trim() ?? ""})`,
+	},
+	{
+		pattern: /^本机 Antigravity 登录[。.]?$/,
+		replace: () => "Local Antigravity login",
 	},
 ];

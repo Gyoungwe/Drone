@@ -203,6 +203,7 @@ function InlineConfigRow(p: {
 /** 模型列表正下方的内联单模型测试与属性配置面板（零弹窗） */
 export function ModelInlinePanel(p: InlinePanelProps) {
 	const t = useT();
+	const language = useI18nStore((s) => s.language);
 	const [image, setImage] = useState(Boolean(p.model.imageInput));
 	const [context, setContext] = useState(
 		p.model.contextWindow ? formatContextWindow(p.model.contextWindow) : "",
@@ -253,7 +254,7 @@ export function ModelInlinePanel(p: InlinePanelProps) {
 			{invalid && <span className="v2-pm-inline-error">{t("settings.v2.modelPicker.contextInvalid")}</span>}
 			{error && (
 				<div className="v2-pm-inline-error" role="alert">
-					<PopupText text={error} />
+					<PopupText text={localizeRuntimeMessage(error, language)} />
 				</div>
 			)}
 		</div>

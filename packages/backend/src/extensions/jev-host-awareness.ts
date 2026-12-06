@@ -14,9 +14,22 @@ export type JevHostDecisionModel = Pick<DecisionModelServicePort, "getSettings" 
 
 /** Matches standalone `jev` (case-insensitive, including next to CJK text) without matching `jenv`. */
 const JEV_MENTION_RE = /(?:^|[^a-z0-9_-])jev(?:$|[^a-z0-9_-])/iu;
+/** Restrict injected model/reason labels to safe single-line identifiers to prevent prompt injection. */
+const SAFE_MODEL_RE = /^[a-z0-9][a-z0-9._:/-]{0,63}$/iu;
+const SAFE_REASON_RE = /^[a-z0-9_-]{1,32}$/iu;
 
 export function mentionsJev(prompt: string): boolean {
 	return JEV_MENTION_RE.test(prompt);
+}
+
+function sanitizeModelLabel(value: string | undefined): string {
+	const trimmed = value?.trim();
+	return trimmed && SAFE_MODEL_RE.test(trimmed) ? trimmed : JEV_MODEL_ALIAS;
+}
+
+function sanitizeReasonLabel(value: string | undefined): string {
+	const trimmed = value?.trim();
+	return trimmed && SAFE_REASON_RE.test(trimmed) ? trimmed : "unknown";
 }
 
 function formatActivePoints(points: DecisionModelSettings["points"]): string {
@@ -29,10 +42,10 @@ function formatActivePoints(points: DecisionModelSettings["points"]): string {
 
 function formatProbeLine(settings: DecisionModelSettings, probe: DecisionModelConnectionResult): string {
 	if (probe.ok) {
-		const model = probe.model ?? settings.resolvedModel ?? JEV_MODEL_ALIAS;
+		const model = sanitizeModelLabel(probe.model ?? settings.resolvedModel);
 		return `本轮实测连通：成功（服务端解析模型：${model}，往返耗时：${probe.latencyMs}ms，仅探测 /v1/models 零推理 token 消耗）。`;
 	}
-	return `本轮实测连通：失败（原因：${probe.reason ?? "unknown"}，耗时：${probe.latencyMs}ms）。`;
+	return `本轮实测连通：失败（原因：${sanitizeReasonLabel(probe.reason)}，耗时：${probe.latencyMs}ms）。`;
 }
 
 /** Compact host context describing Drone's built-in Jev classifier (<= 6 lines, zero secret leakage). */
@@ -40,9 +53,9 @@ export function buildJevAwarenessBlock(
 	settings: DecisionModelSettings,
 	probe?: DecisionModelConnectionResult,
 ): string {
-	const model = probe?.ok
-		? (probe.model ?? settings.resolvedModel ?? JEV_MODEL_ALIAS)
-		: (settings.resolvedModel ?? JEV_MODEL_ALIAS);
+	const model = sanitizeModelLabel(
+		probe?.ok ? (probe.model ?? settings.resolvedModel) : settings.resolvedModel,
+	);
 	const lines = [
 		"# Drone 内置 Jev 科研判别模型（宿主说明）",
 		"在 Drone 科研工作台中，Jev 指内置的 TypeSafe System One 轻量科研判别小模型（绝不是 Java 的 jenv 版本管理器，除非用户明确提到 Java/JDK/jenv）。",

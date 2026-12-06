@@ -291,3 +291,71 @@ it("succeeds on local-cli relogin, upgrades legacy markers in toAuth/resolve, an
 		await rm(agentDir, { recursive: true, force: true });
 	}
 });
+
+it("rejects cancelled relogin even when local-cli is logged in, and upgrades legacy oauth marker with profile token", async () => {
+	const agentDir = await mkdtemp(join(tmpdir(), "drone-agy-cancel-local-"));
+	const tokenFile = join(agentDir, "antigravity-acp-provider", "gemini", "antigravity-acp", "acp_token.json");
+	const baseRefresh = vi.fn(async () => undefined);
+	let abortDuringLogin: AbortController | undefined;
+	let abortDuringDetect: AbortController | undefined;
+	const provider = wrapAntigravityProvider(
+		{
+			id: ANTIGRAVITY_ACP_PROVIDER_ID,
+			auth: {
+				oauth: {
+					login: vi.fn(async () => {
+						abortDuringLogin?.abort();
+						throw new Error("Antigravity did not save a Google login for this Pi profile");
+					}),
+				},
+			},
+			refreshModels: baseRefresh,
+		} as never,
+		async () => {
+			abortDuringDetect?.abort();
+			return { authMode: "local-cli", loggedIn: true, account: "a@b.com" } as never;
+		},
+		() => agentDir,
+	);
+	const login = (
+		provider.auth as unknown as { oauth: { login(i: { signal?: AbortSignal }): Promise<unknown> } }
+	).oauth.login;
+	try {
+		const preAborted = new AbortController();
+		preAborted.abort();
+		await expect(login({ signal: preAborted.signal })).rejects.toThrow(/Login cancelled/);
+
+		const midLogin = new AbortController();
+		abortDuringLogin = midLogin;
+		await expect(login({ signal: midLogin.signal })).rejects.toThrow(/Login cancelled/);
+		abortDuringLogin = undefined;
+
+		const midDetect = new AbortController();
+		abortDuringDetect = midDetect;
+		await expect(login({ signal: midDetect.signal })).rejects.toThrow(/Login cancelled/);
+		abortDuringDetect = undefined;
+
+		await mkdir(dirname(tokenFile), { recursive: true });
+		await writeFile(tokenFile, JSON.stringify({ refresh_token: "profile-tok" }), "utf8");
+		await provider.refreshModels?.({
+			allowNetwork: true,
+			credential: {
+				type: "oauth",
+				access: LEGACY_LOCAL_AGY_LOGIN_MARKER,
+				refresh: LEGACY_LOCAL_AGY_LOGIN_MARKER,
+				expires: 1,
+			},
+		} as never);
+		expect(baseRefresh).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				credential: expect.objectContaining({
+					type: "oauth",
+					access: LOCAL_AGY_LOGIN_MARKER,
+					refresh: LOCAL_AGY_LOGIN_MARKER,
+				}),
+			}),
+		);
+	} finally {
+		await rm(agentDir, { recursive: true, force: true });
+	}
+});

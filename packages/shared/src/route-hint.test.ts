@@ -63,14 +63,20 @@ it("puts the hint on the transcript on message_start and deduplicates message_en
 it("keeps a general Jev route hint (domains: []) visible in buildChatRows and isAwaitingFirstOutput", () => {
 	const details = { v: 1, domains: [], source: "jev", confidence: 0.96, named: [] };
 	const msg = hint(details, "通用问答 · 无需展开专科生信工具域。");
-	const state = reduceEvent({ ...emptyTranscript(), agentActive: true }, {
-		type: "message_start",
-		message: msg,
-	} as never);
+	const state = reduceEvent(
+		reduceEvent({ ...emptyTranscript(), agentActive: true }, {
+			type: "message_start",
+			message: msg,
+		} as never),
+		{ type: "message_end", message: msg } as never,
+	);
 	expect(isAwaitingFirstOutput(state)).toBe(false);
 	const rows = buildChatRows(state, "s-jev-general");
-	const messageRow = rows.find((row) => row.kind === "message");
-	expect(messageRow).toMatchObject({
+	const routeRows = rows.filter(
+		(row) => row.kind === "message" && row.message.kind === "assistant" && row.message.route,
+	);
+	expect(routeRows).toHaveLength(1);
+	expect(routeRows[0]).toMatchObject({
 		kind: "message",
 		message: {
 			kind: "assistant",

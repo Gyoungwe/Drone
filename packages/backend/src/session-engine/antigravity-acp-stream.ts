@@ -5,6 +5,9 @@ import {
 } from "@earendil-works/pi-ai";
 import { extractExecutorErrorFromAssistant } from "../settings/provider-probe-error";
 
+const UNRESOLVED_RESULT = Symbol("unresolved-stream-result");
+const STREAM_ENDED_MSG = "Antigravity ACP stream ended without completing the response";
+
 function toExecutorErrorMessage(message: AssistantMessage, errorText: string): AssistantMessage {
 	return {
 		...message,
@@ -12,6 +15,43 @@ function toExecutorErrorMessage(message: AssistantMessage, errorText: string): A
 		stopReason: "error",
 		errorMessage: errorText,
 	};
+}
+
+function makeFallbackErrorMessage(detail: string): AssistantMessage {
+	return {
+		role: "assistant",
+		content: [],
+		api: "antigravity-acp",
+		provider: "antigravity-acp",
+		model: "",
+		usage: {
+			input: 0,
+			output: 0,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 0,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		},
+		stopReason: "error",
+		errorMessage: detail,
+		timestamp: Date.now(),
+	};
+}
+
+function emitTerminalMessage(
+	wrapped: AssistantMessageEventStream,
+	message: AssistantMessage,
+	doneEvent?: Extract<Parameters<AssistantMessageEventStream["push"]>[0], { type: "done" }>,
+): void {
+	const executorError = extractExecutorErrorFromAssistant(message);
+	if (executorError) {
+		const errorMessage = toExecutorErrorMessage(message, executorError);
+		wrapped.push({ type: "error", reason: "error", error: errorMessage });
+		wrapped.end(errorMessage);
+		return;
+	}
+	if (doneEvent) wrapped.push(doneEvent);
+	wrapped.end(message);
 }
 
 /**
@@ -29,15 +69,7 @@ export function wrapAntigravityEventStream(
 			for await (const event of upstream) {
 				if (event.type === "done") {
 					terminated = true;
-					const executorError = extractExecutorErrorFromAssistant(event.message);
-					if (executorError) {
-						const errorMessage = toExecutorErrorMessage(event.message, executorError);
-						wrapped.push({ type: "error", reason: "error", error: errorMessage });
-						wrapped.end(errorMessage);
-						return;
-					}
-					wrapped.push(event);
-					wrapped.end(event.message);
+					emitTerminalMessage(wrapped, event.message, event);
 					return;
 				}
 				if (event.type === "error") {
@@ -49,37 +81,23 @@ export function wrapAntigravityEventStream(
 				wrapped.push(event);
 			}
 			if (!terminated) {
-				const finalMessage = await upstream.result();
-				const executorError = extractExecutorErrorFromAssistant(finalMessage);
-				if (executorError) {
-					const errorMessage = toExecutorErrorMessage(finalMessage, executorError);
-					wrapped.push({ type: "error", reason: "error", error: errorMessage });
-					wrapped.end(errorMessage);
+				// Avoid hanging forever if upstream called `end()` without a terminal event or result.
+				const settled = await Promise.race([
+					upstream.result(),
+					Promise.resolve().then((): typeof UNRESOLVED_RESULT => UNRESOLVED_RESULT),
+				]);
+				if (settled === UNRESOLVED_RESULT) {
+					const fallback = makeFallbackErrorMessage(STREAM_ENDED_MSG);
+					wrapped.push({ type: "error", reason: "error", error: fallback });
+					wrapped.end(fallback);
 					return;
 				}
-				wrapped.end(finalMessage);
+				emitTerminalMessage(wrapped, settled);
 			}
 		} catch (error) {
 			if (!terminated) {
 				const detail = error instanceof Error ? error.message : String(error);
-				const fallback: AssistantMessage = {
-					role: "assistant",
-					content: [],
-					api: "antigravity-acp",
-					provider: "antigravity-acp",
-					model: "",
-					usage: {
-						input: 0,
-						output: 0,
-						cacheRead: 0,
-						cacheWrite: 0,
-						totalTokens: 0,
-						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-					},
-					stopReason: "error",
-					errorMessage: detail,
-					timestamp: Date.now(),
-				};
+				const fallback = makeFallbackErrorMessage(detail);
 				wrapped.push({ type: "error", reason: "error", error: fallback });
 				wrapped.end(fallback);
 			}

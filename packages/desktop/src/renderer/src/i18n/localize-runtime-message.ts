@@ -8,7 +8,7 @@ import {
 } from "./localize-runtime-rules";
 
 const LEADING_ERROR_PREFIX = /^(?:Error:\s*)+/i;
-const AGENT_EXECUTOR_PREFIX = /^(?:⚠\s*)?agent executor error:\s*/i;
+const AGENT_EXECUTOR_PREFIX = /^(?:⚠\s*(?:agent executor error|error)|agent executor error):\s*/i;
 const TOOL_FAILED_RE = /^Tool\s+([A-Za-z0-9_.:/-]+)\s+failed:\s*([\s\S]+)$/i;
 const EXT_PREFIX_RE = /^(pi-core|pi-knowledge|pi-bots|pi-studio):\s*([\s\S]+)$/i;
 const ZH_EXT_PREFIX_RE = /^(核心扩展|知识库扩展|助手扩展|工作台扩展)[：:]\s*([\s\S]+)$/;
@@ -37,7 +37,7 @@ function applyRules(text: string, rules: readonly MessageRule[]): string | null 
 }
 
 const ALREADY_LOCALIZED_ZH_RE =
-	/^(?:身份验证失败|访问被拒绝|未找到请求的模型|请求过于频繁|上游模型服务|网络连接|无法连接|无法解析|网络请求失败|操作已取消|当前移动端|当前工作目录|API 密钥或登录凭证无效|工具\s+\S+\s+调用失败|核心扩展|知识库扩展|助手扩展|工作台扩展|审计提示：|Antigravity\s+(?:本地服务|响应流|配额))/;
+	/^(?:身份验证失败|访问被拒绝|未找到请求的模型|请求过于频繁|上游模型服务|网络连接|无法连接|无法解析|网络请求失败|操作已取消|当前移动端|当前工作目录|API 密钥或登录凭证无效|工具\s+\S+\s+调用失败|核心扩展|知识库扩展|助手扩展|工作台扩展|审计提示：|Antigravity\s+(?:本地服务|响应流|配额|Gemini API 密钥)|未在此配置下|尚未登录|当前 Antigravity|正在退出|正在启动|正在校验|请输入 Gemini|请在本机浏览器|粘贴最终跳转|Google 授权页面|登录已取消|已安装并验证|已更新|已清除|该 Antigravity|知识库索引已刷新|已从\s|模型已不可用|当前模型已不可用|无法切换模型|已忽略|已跳过|发现\s+\d+\s+个缺失依赖|使用\s.+\s账号登录|本机已登录|本机 Antigravity|模型未返回有效内容|模型执行器返回错误|Gemini API 密钥)/;
 
 function localizeZh(text: string): string {
 	if (ALREADY_LOCALIZED_ZH_RE.test(text)) return text;
