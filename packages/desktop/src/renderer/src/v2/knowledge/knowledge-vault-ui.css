@@ -491,3 +491,184 @@
 	font-size: 11.5px;
 	color: var(--color-ink-dim);
 }
+
+/* ── 绑定后即时体检与整理方式向导弹窗（T831） ───────────────────────── */
+
+.v2-kn-post-bind-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-4);
+}
+
+.v2-kn-post-bind-summary {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-3);
+	padding: var(--space-3) var(--space-4);
+	border: 1px solid var(--color-border);
+	border-radius: 10px;
+	background: var(--color-canvas);
+}
+
+.v2-kn-post-bind-vault {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-width: 0;
+	font-size: 12.5px;
+	color: var(--color-ink);
+}
+
+.v2-kn-post-bind-stats {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+
+.v2-kn-post-bind-stat {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 2px var(--space-2);
+	border: 1px solid var(--color-border);
+	border-radius: 6px;
+	background: var(--color-surface);
+	font-size: 11.5px;
+	color: var(--color-ink-2);
+	font-variant-numeric: tabular-nums;
+}
+
+.v2-kn-post-bind-stat > strong {
+	color: var(--color-ink);
+	font-weight: 600;
+}
+
+.v2-kn-strategy-group {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+}
+
+.v2-kn-strategy-legend {
+	padding: 0;
+	margin-bottom: var(--space-2);
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--color-ink);
+}
+
+.v2-kn-strategy-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+}
+
+.v2-kn-strategy-card {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-3);
+	padding: var(--space-3) var(--space-4);
+	border: 1px solid var(--color-border);
+	border-radius: 10px;
+	background: var(--color-canvas);
+	cursor: pointer;
+	transition:
+		border-color 0.15s var(--ease-editorial),
+		background-color 0.15s var(--ease-editorial);
+}
+
+.v2-kn-strategy-card:hover {
+	border-color: var(--color-ink-dim);
+	background: var(--color-hover);
+}
+
+.v2-kn-strategy-card:has(input:checked),
+.v2-kn-strategy-card.is-selected {
+	border-color: var(--color-ink);
+	background: color-mix(in oklab, var(--color-ink) 4%, var(--color-surface));
+}
+
+.v2-kn-strategy-card:has(input:focus-visible) {
+	outline: 2px solid var(--color-accent, var(--color-ink));
+	outline-offset: 2px;
+}
+
+.v2-kn-strategy-card > input[type="radio"] {
+	margin-top: 3px;
+	flex: none;
+	accent-color: var(--color-ink);
+}
+
+.v2-kn-strategy-copy {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+	flex: 1;
+}
+
+.v2-kn-strategy-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+
+.v2-kn-strategy-title {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--color-ink);
+}
+
+.v2-kn-strategy-desc {
+	font-size: 12px;
+	line-height: 1.55;
+	color: var(--color-ink-2);
+}
+
+/* ── 已绑定知识库紧凑能力入口条（T831） ───────────────────────── */
+
+.v2-kn-cap-bar {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+	padding: var(--space-2) 0;
+	border-bottom: 1px solid var(--color-border);
+}
+
+.v2-kn-cap-item {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	height: 28px;
+	padding: 0 var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: 999px;
+	background: var(--color-canvas);
+	color: var(--color-ink-2);
+	font: inherit;
+	font-size: 12px;
+	cursor: pointer;
+	transition:
+		border-color 0.15s var(--ease-editorial),
+		background-color 0.15s var(--ease-editorial),
+		color 0.15s var(--ease-editorial);
+}
+
+.v2-kn-cap-item:hover:not(:disabled) {
+	border-color: var(--color-ink-dim);
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+
+.v2-kn-cap-item:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
