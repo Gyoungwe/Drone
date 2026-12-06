@@ -174,14 +174,20 @@ function useNativeModalSync(
 		if (!el) return;
 		closingByCleanupRef.current = false;
 		const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		const childAlreadyFocused = previous !== null && previous !== el && el.contains(previous);
 		if (!el.open && el.isConnected) {
 			if (typeof el.showModal === "function") el.showModal();
 			else el.setAttribute("open", "");
 		}
-		if (!el.contains(document.activeElement)) {
-			(
-				el.querySelector<HTMLElement>("[data-autofocus]") ?? el.querySelector<HTMLElement>(FOCUSABLE)
-			)?.focus();
+		if (childAlreadyFocused) {
+			if (document.activeElement !== previous) previous.focus();
+		} else {
+			const autoTarget = el.querySelector<HTMLElement>("[data-autofocus]:not([disabled])");
+			if (autoTarget) {
+				autoTarget.focus();
+			} else if (!el.contains(document.activeElement) || document.activeElement === el) {
+				el.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+			}
 		}
 		return () => {
 			closingByCleanupRef.current = true;

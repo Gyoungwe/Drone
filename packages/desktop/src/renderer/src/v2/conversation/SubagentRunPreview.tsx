@@ -200,7 +200,7 @@ function SubagentRunPreviewRow({
 	const [expanded, setExpanded] = useState(false);
 	const hover = useHoverDelay(expanded);
 	const tooltipId = useId();
-	const anchorName = `--subrun-${tooltipId.replace(/[^a-zA-Z0-9_-]/gu, "")}`;
+	const anchorName = `--subrun-${tooltipId.replaceAll(/[^a-zA-Z0-9_-]/gu, "")}`;
 	const avatarState = item.panel
 		? avatarStateForPanelStatus(item.panel.status)
 		: avatarStateForRunUi(item.status, { expectsReply: item.supervisorRequest?.expectsReply === true });
