@@ -26,6 +26,8 @@ asarUnpack:
   - "**/*.node"
   # Host PDF text runs pdf.js in a plain plugin-runtime Node process, which cannot read inside asar.
   - "**/node_modules/pdfjs-dist/**"
+  # pi-antigravity-acp-provider spawns supervisor.mjs with system Node, which cannot read inside asar.
+  - "**/node_modules/pi-antigravity-acp-provider/**"
 # pi SDK 包资源镜像：docs/examples/README 不进 asar，agent 的 read/bash 工具都能直接访问。
 # main 进程经 PI_PACKAGE_DIR 指到这里（export-html/themes/package.json 同根解析，必须一起带）。
 extraResources:

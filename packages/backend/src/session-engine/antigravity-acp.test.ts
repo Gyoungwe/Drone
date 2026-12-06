@@ -20,13 +20,28 @@ import {
 	resolveAntigravityAcpExtensionPath,
 	wrapAntigravityProvider,
 } from "./antigravity-acp";
-import { createPiJiti, resolveAntigravityPackageDir } from "./antigravity-local";
+import { createPiJiti, preferUnpackedAsarPath, resolveAntigravityPackageDir } from "./antigravity-local";
 import { SessionEngine } from "./engine";
 
 it("resolves the official pi-antigravity-acp-provider extension entry on disk", () => {
 	const entryPath = resolveAntigravityAcpExtensionPath();
 	expect(entryPath).toMatch(/pi-antigravity-acp-provider[/\\]extensions[/\\]index\.ts$/);
 	expect(existsSync(entryPath)).toBe(true);
+});
+
+it("rewrites app.asar paths to app.asar.unpacked when the unpacked target exists on disk", () => {
+	const posixAsar =
+		"/Applications/Drone.app/Contents/Resources/app.asar/node_modules/pi-antigravity-acp-provider/src/acp/connection.ts";
+	const posixUnpacked =
+		"/Applications/Drone.app/Contents/Resources/app.asar.unpacked/node_modules/pi-antigravity-acp-provider/src/acp/connection.ts";
+	expect(preferUnpackedAsarPath(posixAsar, (p) => p === posixUnpacked)).toBe(posixUnpacked);
+	expect(preferUnpackedAsarPath(posixAsar, () => false)).toBe(posixAsar);
+
+	const winAsar =
+		"C:\\Drone\\resources\\app.asar\\node_modules\\pi-antigravity-acp-provider\\src\\acp\\connection.ts";
+	const winUnpacked =
+		"C:\\Drone\\resources\\app.asar.unpacked\\node_modules\\pi-antigravity-acp-provider\\src\\acp\\connection.ts";
+	expect(preferUnpackedAsarPath(winAsar, (p) => p === winUnpacked)).toBe(winUnpacked);
 });
 
 it("exposes antigravity-acp with OAuth login in SettingsService and LoginService without an open session", async () => {

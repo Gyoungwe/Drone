@@ -53,8 +53,23 @@ export function createPiJiti(): { import(id: string): Promise<unknown> } {
 	return jitiMod.createJiti(import.meta.url, { interopDefault: true, fsCache: true });
 }
 
+/**
+ * Rewrite an Electron `app.asar` path to its physical `app.asar.unpacked` counterpart when present on disk.
+ * Required for `pi-antigravity-acp-provider` so its internal `import.meta.url` points outside `app.asar`
+ * when spawning `supervisor.mjs` via external Node.js.
+ */
+export function preferUnpackedAsarPath(
+	filePath: string,
+	exists: (candidate: string) => boolean = existsSync,
+): string {
+	const unpacked = filePath.replace(/([/\\])app\.asar([/\\])/u, "$1app.asar.unpacked$2");
+	return unpacked !== filePath && exists(unpacked) ? unpacked : filePath;
+}
+
 export function resolveAntigravityPackageDir(): string {
-	return dirname(createRequire(import.meta.url).resolve("pi-antigravity-acp-provider/package.json"));
+	return preferUnpackedAsarPath(
+		dirname(createRequire(import.meta.url).resolve("pi-antigravity-acp-provider/package.json")),
+	);
 }
 
 export function readPiSdkVersion(): string {

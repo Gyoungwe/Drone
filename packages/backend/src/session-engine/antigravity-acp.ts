@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import type { Api, Provider } from "@earendil-works/pi-ai";
 import {
 	createEventBus,
@@ -27,13 +26,13 @@ import {
 	detectAntigravityStatus,
 	ensureAntigravityAcpConfig,
 	hasProfileOAuthToken,
+	preferUnpackedAsarPath,
 	resolveAntigravityPackageDir,
 	resolveLocalAgyBinary,
 } from "./antigravity-local";
 
 export { ANTIGRAVITY_ACP_PROVIDER_ID, LEGACY_LOCAL_AGY_LOGIN_MARKER, LOCAL_AGY_LOGIN_MARKER };
 
-const PACKAGE_MANIFEST_SPECIFIER = "pi-antigravity-acp-provider/package.json";
 const DEFAULT_EXTENSION_ENTRY = "./extensions/index.ts";
 
 interface ExtensionPackageManifest {
@@ -80,13 +79,13 @@ const runtimeState = {
 
 /** Resolve the installed official `pi-antigravity-acp-provider` extension entry path on disk. */
 export function resolveAntigravityAcpExtensionPath(): string {
-	const require = createRequire(import.meta.url);
-	const manifestPath = require.resolve(PACKAGE_MANIFEST_SPECIFIER);
+	const pkgDir = resolveAntigravityPackageDir();
+	const manifestPath = resolve(pkgDir, "package.json");
 	const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as ExtensionPackageManifest;
 	const declared = Array.isArray(manifest.pi?.extensions)
 		? manifest.pi.extensions.find((item): item is string => typeof item === "string" && item.length > 0)
 		: undefined;
-	return resolve(dirname(manifestPath), declared ?? DEFAULT_EXTENSION_ENTRY);
+	return preferUnpackedAsarPath(resolve(pkgDir, declared ?? DEFAULT_EXTENSION_ENTRY));
 }
 
 function loadAntigravityAcpModules(): Promise<LoadedAcpModules> {
