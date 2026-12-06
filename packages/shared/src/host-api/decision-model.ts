@@ -1,13 +1,30 @@
 import { type Static, Type } from "typebox";
 import { type ClientOf, defineDomain } from "./define";
 
-/** Decision-model settings the user edits. The API key is never part of any read result. */
+/** The 3 research decision points powered by Jev, each independently toggleable. */
+export const DecisionPointsConfigSchema = Type.Object(
+	{
+		catalogClassify: Type.Boolean(),
+		turnRouting: Type.Boolean(),
+		routineScreening: Type.Boolean(),
+	},
+	{ additionalProperties: false },
+);
+
+export type DecisionPointsConfig = Static<typeof DecisionPointsConfigSchema>;
+export type DecisionPointKey = keyof DecisionPointsConfig;
+
+export const DEFAULT_DECISION_POINTS: DecisionPointsConfig = {
+	catalogClassify: true,
+	turnRouting: true,
+	routineScreening: true,
+};
+
+/** Decision-model settings the user toggles. Endpoint, model alias and timeout are host-fixed. */
 const settingsInput = Type.Object(
 	{
 		enabled: Type.Boolean(),
-		baseUrl: Type.String({ pattern: "^https?://\\S+$", maxLength: 2048 }),
-		model: Type.String({ minLength: 1, maxLength: 200 }),
-		timeoutMs: Type.Integer({ minimum: 100, maximum: 10_000 }),
+		points: Type.Optional(DecisionPointsConfigSchema),
 	},
 	{ additionalProperties: false },
 );
@@ -15,11 +32,11 @@ const settingsInput = Type.Object(
 const settingsView = Type.Object(
 	{
 		enabled: Type.Boolean(),
-		baseUrl: Type.String(),
-		model: Type.String(),
-		timeoutMs: Type.Integer(),
+		points: DecisionPointsConfigSchema,
 		/** Only whether a key is stored; the key itself never leaves the backend. */
 		apiKeySet: Type.Boolean(),
+		/** Concrete Jev model version last observed from the TypeSafe service (e.g. jev-1.14.0). */
+		resolvedModel: Type.Optional(Type.String()),
 	},
 	{ additionalProperties: false },
 );
@@ -37,7 +54,9 @@ const fallbackReason = Type.Union([
 const connectionResult = Type.Object(
 	{
 		ok: Type.Boolean(),
+		enabled: Type.Boolean(),
 		latencyMs: Type.Integer({ minimum: 0 }),
+		model: Type.Optional(Type.String()),
 		reason: Type.Optional(fallbackReason),
 	},
 	{ additionalProperties: false },

@@ -6,9 +6,11 @@ import { useSettingsStore } from "../../stores/settings";
 import { ResizableRail } from "../shell/ResizableRail";
 import { AboutTab } from "./AboutTab";
 import { AppearanceTab } from "./AppearanceTab";
+import { useJevSettingsFocus } from "./jev-focus-store";
 import { ProvidersTab } from "./ProvidersTab";
 import { resolveSettingsTab, V2_SETTINGS_TABS, type V2SettingsTab } from "./settings-tabs";
 import "./settings.css";
+import "./decision-model.css";
 
 const icon = (children: ReactNode) => (
 	<svg
@@ -113,10 +115,17 @@ function movedName(category: string, t: ReturnType<typeof useT>): string {
 function Sheet({ version }: { version: string }) {
 	const t = useT();
 	const category = useSettingsStore((s) => s.category);
-	const close = () => useSettingsStore.getState().setOpen(false);
+	const jevPendingSeq = useJevSettingsFocus((s) => s.pendingSeq);
+	const close = () => {
+		useJevSettingsFocus.getState().ackExpand();
+		useSettingsStore.getState().setOpen(false);
+	};
 	const [{ tab, moved }, setView] = useState(() => resolveSettingsTab(category));
 	const sheetRef = useRef<HTMLDivElement>(null);
 	useDialogLayer(close);
+	useEffect(() => {
+		if (jevPendingSeq > 0) setView({ tab: "providers" });
+	}, [jevPendingSeq]);
 	// 焦点落在整张设置窗上（不让关闭钮一打开就亮焦点框）；Esc 由 dialog-stack 统一处理
 	useEffect(() => sheetRef.current?.focus(), []);
 	const Panel = PANELS[tab];
@@ -132,10 +141,18 @@ function Sheet({ version }: { version: string }) {
 				onPointerDown={(e) => e.stopPropagation()}
 			>
 				<Rail tab={tab} onTab={(next) => setView({ tab: next })} version={version} />
+				<button
+					type="button"
+					className="v2-set-close"
+					aria-label={t("common.close")}
+					data-testid="v2-settings-close"
+					onClick={close}
+				>
+					<CloseIcon size={13} />
+					<span>{t("common.close")}</span>
+					<kbd className="v2-set-close-kbd">ESC</kbd>
+				</button>
 				<main className="v2-set-main">
-					<button type="button" className="v2-set-close" aria-label={t("common.close")} onClick={close}>
-						<CloseIcon />
-					</button>
 					<div className="v2-set-body">
 						{moved && (
 							<p className="v2-set-moved" role="status">

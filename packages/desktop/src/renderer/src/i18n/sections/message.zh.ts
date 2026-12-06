@@ -83,6 +83,11 @@ export const zhMessage = {
 			knowledge:
 				"知识库对这条回复的检查没有通过或没有完成，正文已拦下。可以重新提问；反复出现时请检查知识库插件。",
 		},
+		jevRoute: {
+			badge: "Jev 科研路由",
+			general: "综合科研",
+			settings: "Jev 设置",
+		},
 		kind: {
 			thinking: "思考",
 			memory: "记忆",

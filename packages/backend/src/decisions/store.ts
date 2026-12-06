@@ -1,16 +1,30 @@
 import { join } from "node:path";
-import type { DecisionFallbackReason, DecisionModelSettingsInput } from "@drone/shared";
+import {
+	DEFAULT_DECISION_POINTS,
+	type DecisionFallbackReason,
+	type DecisionPointsConfig,
+} from "@drone/shared";
 import { JsonStore } from "../json-store";
 import { droneDir } from "../storage/drone-dir";
 import type { DecisionUsage } from "./client";
 import type { DecisionQuestionId, DecisionValue } from "./questions";
 
-/** Off until the user turns it on and stores a key; TypeSafe's hosted Jev by default. */
-export const DEFAULT_DECISION_SETTINGS: DecisionModelSettingsInput = {
+/** Fixed official TypeSafe System One endpoint, rolling alias, and real-time timeout. */
+export const JEV_OFFICIAL_BASE_URL = "https://api.typesafe.ai/v1/";
+export const JEV_MODEL_ALIAS = "jev-latest";
+export const JEV_DECISION_TIMEOUT_MS = 1500;
+
+/** Persisted decision-model settings in decision-model.json (endpoint/model/timeout are host-fixed). */
+export interface StoredDecisionSettings {
+	readonly enabled: boolean;
+	readonly points: DecisionPointsConfig;
+	readonly resolvedModel?: string;
+}
+
+/** Off until the user turns it on and stores a key; all 3 research points default to on. */
+export const DEFAULT_DECISION_SETTINGS: StoredDecisionSettings = {
 	enabled: false,
-	baseUrl: "https://api.typesafe.ai/v1/",
-	model: "jev-latest",
-	timeoutMs: 1500,
+	points: { ...DEFAULT_DECISION_POINTS },
 };
 
 /** Key slot in the existing credential store (auth.json, a 0600 plain file any local process can read). */
@@ -37,19 +51,30 @@ export interface DecisionRecord {
 
 type JsonObject = Record<string, unknown>;
 
-function normalizeSettings(raw: JsonObject): DecisionModelSettingsInput {
-	const d = DEFAULT_DECISION_SETTINGS;
-	const url =
-		typeof raw.baseUrl === "string" && /^https?:\/\/\S+$/.test(raw.baseUrl) ? raw.baseUrl : d.baseUrl;
-	const timeout = raw.timeoutMs;
+function normalizePoints(raw: unknown): DecisionPointsConfig {
+	const record = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : undefined;
+	return {
+		catalogClassify: record?.catalogClassify !== false,
+		turnRouting: record?.turnRouting !== false,
+		routineScreening: record?.routineScreening !== false,
+	};
+}
+
+function normalizeSettings(raw: JsonObject): StoredDecisionSettings {
+	const resolvedModel =
+		typeof raw.resolvedModel === "string" && raw.resolvedModel.trim() ? raw.resolvedModel.trim() : undefined;
 	return {
 		enabled: raw.enabled === true,
-		baseUrl: url,
-		model: typeof raw.model === "string" && raw.model.trim() ? raw.model : d.model,
-		timeoutMs:
-			typeof timeout === "number" && Number.isInteger(timeout) && timeout >= 100 && timeout <= 10_000
-				? timeout
-				: d.timeoutMs,
+		points: normalizePoints(raw.points),
+		...(resolvedModel ? { resolvedModel } : {}),
+	};
+}
+
+function serializeSettings(next: StoredDecisionSettings): JsonObject {
+	return {
+		enabled: next.enabled,
+		points: normalizePoints(next.points),
+		...(next.resolvedModel ? { resolvedModel: next.resolvedModel } : {}),
 	};
 }
 
@@ -76,16 +101,22 @@ export function createDecisionStore(agentDir: () => string) {
 		});
 	return {
 		readSettings: async () => normalizeSettings(await settings().read()),
-		writeSettings: (next: DecisionModelSettingsInput) => settings().write({ ...next }),
-		/** The key is bound to the origin it was saved for: an address changed behind the user's back gets no key. */
-		readKey: async (baseUrl: string): Promise<string | undefined> => {
+		writeSettings: (next: StoredDecisionSettings) => settings().write(serializeSettings(next)),
+		updateSettings: async (
+			mutator: (current: StoredDecisionSettings) => StoredDecisionSettings,
+		): Promise<StoredDecisionSettings> => {
+			const written = await settings().update((raw) => serializeSettings(mutator(normalizeSettings(raw))));
+			return normalizeSettings(written);
+		},
+		/** The key is bound to the origin it was saved for (official TypeSafe endpoint by default). */
+		readKey: async (baseUrl = JEV_OFFICIAL_BASE_URL): Promise<string | undefined> => {
 			const entry = (await auth().read())[DECISION_KEY_SLOT] as
 				| { key?: unknown; origin?: unknown }
 				| undefined;
 			const bound = entry?.origin === new URL(baseUrl).origin;
 			return bound && typeof entry?.key === "string" && entry.key ? entry.key : undefined;
 		},
-		writeKey: (key: string, baseUrl: string) =>
+		writeKey: (key: string, baseUrl = JEV_OFFICIAL_BASE_URL) =>
 			auth().update((draft) => {
 				draft[DECISION_KEY_SLOT] = { type: "api_key", key, origin: new URL(baseUrl).origin };
 			}),

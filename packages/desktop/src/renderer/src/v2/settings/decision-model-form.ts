@@ -1,0 +1,60 @@
+import {
+	DEFAULT_DECISION_POINTS,
+	type DecisionFallbackReason,
+	type DecisionModelSettings,
+	type DecisionPointsConfig,
+} from "@drone/shared";
+import type { useT } from "../../i18n";
+import type { ChipTone } from "./parts";
+
+type T = ReturnType<typeof useT>;
+const DM = "settings.v2.modelPicker.decisionModel" as const;
+
+export const JEV_LATEST_ALIAS = "jev-latest";
+
+export const DEFAULT_DECISION_SETTINGS: DecisionModelSettings = {
+	enabled: false,
+	points: { ...DEFAULT_DECISION_POINTS },
+	apiKeySet: false,
+};
+
+export function countActiveDecisionPoints(points: DecisionPointsConfig): number {
+	return (points.catalogClassify ? 1 : 0) + (points.turnRouting ? 1 : 0) + (points.routineScreening ? 1 : 0);
+}
+
+export function decisionStatusMeta(settings: DecisionModelSettings, t: T): { tone: ChipTone; label: string } {
+	if (!settings.apiKeySet) {
+		return { tone: settings.enabled ? "warn" : "idle", label: t(`${DM}.statusNoKey`) };
+	}
+	if (!settings.enabled) {
+		return { tone: "idle", label: t(`${DM}.statusOff`) };
+	}
+	const active = countActiveDecisionPoints(settings.points);
+	return {
+		tone: active > 0 ? "ok" : "warn",
+		label: t(`${DM}.statusEnabled`, {
+			model: settings.resolvedModel ?? JEV_LATEST_ALIAS,
+			active,
+			total: 3,
+		}),
+	};
+}
+
+export function decisionReasonLabel(reason: DecisionFallbackReason | undefined, t: T): string {
+	switch (reason) {
+		case "disabled":
+			return t(`${DM}.reasonDisabled`);
+		case "no-key":
+			return t(`${DM}.reasonNoKey`);
+		case "timeout":
+			return t(`${DM}.reasonTimeout`);
+		case "http-error":
+			return t(`${DM}.reasonHttpError`);
+		case "malformed":
+			return t(`${DM}.reasonMalformed`);
+		case "low-confidence":
+			return t(`${DM}.reasonLowConfidence`);
+		default:
+			return t(`${DM}.reasonNetwork`);
+	}
+}

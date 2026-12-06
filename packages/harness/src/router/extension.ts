@@ -58,6 +58,7 @@ interface TurnRoute {
  * user supplied a key. The sentence is never logged or written to the index; `details` carry no text.
  */
 async function jevHint(ctx: ExtensionContext, settings: ModelSettings, text: string) {
+	if (settings.jev?.turnRouting === false) return undefined;
 	const jev = await createJev(ctx.modelRegistry, settings);
 	const answer = jev ? await classifyTurn(jev, text, settings.threshold) : undefined;
 	return answer ? { domains: [answer.domain], confidence: answer.confidence } : undefined;

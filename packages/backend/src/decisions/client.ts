@@ -27,12 +27,27 @@ export interface DecisionUsage {
 }
 
 export type ModelOutcome =
-	| { readonly ok: true; readonly verdicts: Record<string, DecisionVerdict>; readonly usage?: DecisionUsage }
+	| {
+			readonly ok: true;
+			readonly verdicts: Record<string, DecisionVerdict>;
+			readonly usage?: DecisionUsage;
+			readonly resolvedModel?: string;
+	  }
 	| {
 			readonly ok: false;
 			readonly reason: Exclude<DecisionFallbackReason, "disabled" | "no-key" | "low-confidence">;
 			readonly status?: number;
 			readonly usage?: DecisionUsage;
+	  };
+
+export type ProbeOutcome =
+	| { readonly ok: true; readonly resolvedModel?: string }
+	| { readonly ok: false; readonly unsupported: true }
+	| {
+			readonly ok: false;
+			readonly unsupported?: false;
+			readonly reason: Exclude<DecisionFallbackReason, "disabled" | "no-key" | "low-confidence">;
+			readonly status?: number;
 	  };
 
 /** A System One classifier at the configured address; any service speaking the protocol works. */
@@ -87,22 +102,114 @@ export function readVerdicts(
 	return verdicts;
 }
 
+function readModelString(payload: unknown): string | undefined {
+	if (typeof payload !== "object" || payload === null) return undefined;
+	const model = (payload as Record<string, unknown>).model;
+	return typeof model === "string" && model.trim() ? model.trim() : undefined;
+}
+
+function parseJevParts(id: string): { numeric: boolean; parts: number[]; prerelease: boolean } {
+	const raw = id.replace(/^jev-/i, "");
+	const match = /^(\d+(?:\.\d+)*)(?:([-+].+))?$/.exec(raw);
+	if (!match?.[1]) return { numeric: false, parts: [], prerelease: true };
+	return {
+		numeric: true,
+		parts: match[1].split(".").map(Number),
+		prerelease: Boolean(match[2]),
+	};
+}
+
+function compareJevVersion(a: string, b: string): number {
+	const pa = parseJevParts(a);
+	const pb = parseJevParts(b);
+	if (pa.numeric !== pb.numeric) return pa.numeric ? -1 : 1;
+	const len = Math.max(pa.parts.length, pb.parts.length);
+	for (let i = 0; i < len; i++) {
+		const diff = (pb.parts[i] ?? 0) - (pa.parts[i] ?? 0);
+		if (diff !== 0) return diff;
+	}
+	if (pa.prerelease !== pb.prerelease) return pa.prerelease ? 1 : -1;
+	return b.localeCompare(a);
+}
+
+/** Extracts the latest concrete `jev-*` model id from a `/models` payload (OpenAI or TypeSafe list shape). */
+export function pickLatestJevModel(payload: unknown): string | undefined {
+	const items: unknown[] = Array.isArray(payload)
+		? payload
+		: typeof payload === "object" && payload !== null
+			? Array.isArray((payload as Record<string, unknown>).data)
+				? ((payload as Record<string, unknown>).data as unknown[])
+				: Array.isArray((payload as Record<string, unknown>).models)
+					? ((payload as Record<string, unknown>).models as unknown[])
+					: []
+			: [];
+	const ids = items
+		.map((item) => {
+			if (typeof item === "string") return item.trim();
+			if (typeof item === "object" && item !== null) {
+				const id = (item as Record<string, unknown>).id ?? (item as Record<string, unknown>).model;
+				return typeof id === "string" ? id.trim() : "";
+			}
+			return "";
+		})
+		.filter((id) => /^jev-\S+/i.test(id));
+	const concrete = ids.filter((id) => id.toLowerCase() !== "jev-latest");
+	if (concrete.length > 0) return concrete.sort(compareJevVersion)[0];
+	return ids[0];
+}
+
+/**
+ * Zero-cost probe against `GET <baseUrl>/models`. Returns `{ ok: false, unsupported: true }` when a stub
+ * server only implements `/systemone` (404/405), so callers can fall back to a lightweight classification probe.
+ */
+export async function probeDecisionModel(endpoint: DecisionEndpoint): Promise<ProbeOutcome> {
+	const send = endpoint.fetch ?? globalThis.fetch;
+	const url = `${endpoint.baseUrl.replace(/\/+$/, "")}/models`;
+	const signal = AbortSignal.timeout(endpoint.timeoutMs);
+	try {
+		const response = await send(url, {
+			method: "GET",
+			headers: { authorization: `Bearer ${endpoint.apiKey}`, accept: "application/json" },
+			redirect: "error",
+			signal,
+		});
+		if (response.status === 404 || response.status === 405) return { ok: false, unsupported: true };
+		if (!response.ok) return { ok: false, reason: "http-error", status: response.status };
+		const body: unknown = await response.json().catch(() => null);
+		if (typeof body !== "object" || body === null) {
+			return { ok: false, reason: "malformed", status: response.status };
+		}
+		return { ok: true, resolvedModel: pickLatestJevModel(body) };
+	} catch {
+		return signal.aborted ? { ok: false, reason: "timeout" } : { ok: false, reason: "network" };
+	}
+}
+
 /**
  * One request, no retries, bounded by the endpoint timeout. Pi's classifier never throws; the
- * wrapped fetch tells a refused connection, an HTTP error and a malformed answer apart.
+ * wrapped fetch tells a refused connection, an HTTP error and a malformed answer apart, and
+ * captures the concrete `model` field from the JSON body (Pi 1.8 keeps `model.id` as the alias).
  */
 export async function askDecisionModel(
 	endpoint: DecisionEndpoint,
 	spec: DecisionQuestionSpec,
 	context: ClassifierContext,
 ): Promise<ModelOutcome> {
-	const transport: { status?: number; failed?: boolean } = {};
+	const transport: { status?: number; failed?: boolean; resolvedModel?: string } = {};
 	const send = endpoint.fetch ?? globalThis.fetch;
 	const tracked: typeof fetch = async (input, init) => {
 		try {
 			// A redirect would carry the command text to an address the user never configured.
 			const response = await send(input, { ...init, redirect: "error" });
 			transport.status = response.status;
+			if (response.ok) {
+				const parsed = await response
+					.clone()
+					.json()
+					.catch(() => null);
+				const model = readModelString(parsed);
+				if (model) transport.resolvedModel = model;
+			}
 			return response;
 		} catch (error) {
 			transport.failed = true;
@@ -121,7 +228,14 @@ export async function askDecisionModel(
 	if (signal.aborted) return { ok: false, reason: "timeout", status, usage };
 	if (result.stopReason === "stop") {
 		const verdicts = readVerdicts(spec, result.answers);
-		if (verdicts) return { ok: true, verdicts, usage };
+		if (verdicts) {
+			return {
+				ok: true,
+				verdicts,
+				usage,
+				...(transport.resolvedModel ? { resolvedModel: transport.resolvedModel } : {}),
+			};
+		}
 		return { ok: false, reason: "malformed", status, usage };
 	}
 	if (transport.failed) return { ok: false, reason: "network", usage };

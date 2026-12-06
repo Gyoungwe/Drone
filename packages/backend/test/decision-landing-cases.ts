@@ -36,7 +36,7 @@ export async function failingPoint(failure: LandingFailure, closers: (() => Prom
 		key: failure !== "no-key",
 		timeoutMs: failure === "timeout" ? 200 : 1500,
 	});
-	if (failure === "disabled") await point.saveSettings({ ...(await point.getSettings()), enabled: false });
+	if (failure === "disabled") await point.saveSettings({ enabled: false });
 	return { point, fake, agentDir };
 }
 

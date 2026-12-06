@@ -36,7 +36,8 @@ export function decodeRouteHint(details: unknown, text: unknown): RouteHint | un
 	const source = d.source as RouteHintSource;
 	const confidence = d.confidence;
 	if (d.v !== 1 || !domains || !named || !SOURCES.has(source)) return undefined;
-	if (typeof confidence !== "number" || confidence < 0 || confidence > 1) return undefined;
+	if (typeof confidence !== "number" || !Number.isFinite(confidence) || confidence < 0 || confidence > 1)
+		return undefined;
 	return { domains, source, confidence, named, text };
 }
 

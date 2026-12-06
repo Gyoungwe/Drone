@@ -8,10 +8,13 @@ import { MODEL_SETTINGS_CHANNEL, type ModelSettingsRequest } from "../src/index.
 import { setup } from "./sdk-session.ts";
 
 /** Fake Drone host answering the model-settings request with the user's Jev key. */
-function jevHost(apiKey: string): ExtensionFactory {
+function jevHost(
+	apiKey: string,
+	points?: { catalogClassify?: boolean; turnRouting?: boolean },
+): ExtensionFactory {
 	return (pi) => {
 		pi.events.on(MODEL_SETTINGS_CHANNEL, (data) =>
-			(data as ModelSettingsRequest).answer({ jev: { apiKey } }),
+			(data as ModelSettingsRequest).answer({ jev: { apiKey, ...points } }),
 		);
 	};
 }
@@ -93,4 +96,16 @@ it("without a key nothing leaves: the rule layer decides and a vague turn gets n
 	expect(classify).not.toHaveBeenCalled();
 	expect(session.messages.some((message) => message.role === "custom")).toBe(false);
 	expect(await readFile(join(indexDir, "index.json"), "utf8")).not.toMatch(/"domainSource": "model"/);
+});
+
+it("skips Jev turn classification when turnRouting is false while keeping catalogClassify active", async () => {
+	const { session, faux, runtime } = await setup([
+		jevHost("user-key", { catalogClassify: true, turnRouting: false }),
+	]);
+	const calls = stubJev(runtime, 0.9, { choice: "single-cell-omics", confidence: 0.9 });
+	faux.setResponses([fauxAssistantMessage("ok")]);
+	await session.prompt(VAGUE);
+	expect(calls.some((call) => !("message" in call.state))).toBe(true);
+	expect(calls.some((call) => "message" in call.state)).toBe(false);
+	expect(session.messages.some((message) => message.role === "custom")).toBe(false);
 });

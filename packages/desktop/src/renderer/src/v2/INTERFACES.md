@@ -83,8 +83,11 @@
   旧分类经 `resolveSettingsTab(category) → { tab, moved? }` 落到分页：通用 → 外观（语言在外观里），模型 → 模型提供商；
   权限 / 插件 / 技能 / MCP / 知识库 / Zotero / 主机等挪去「技能与连接」，页面顶部说明去向（`moved`）。快捷键页已删（V2 不接快捷键，T726）。
 - 排版原语（`settings/parts.tsx`，各分页只拼这些）：`PanelHeader / GroupLabel / Rows / SettingRow({ title, hint?, control?, children? })`、
-  `Segmented({ value, options, onChange, label })`、`Select(...)`、`StatusChip({ tone: "ok" | "idle" | "err" | "working" })`、
-  `StreamBar({ active })`（2px 流光，只在检测 / 检查更新时出现）；样式 `settings/settings.css`（`v2-set-*`）。
+  `Segmented({ value, options, onChange, label })`、`Select(...)`、`StatusChip({ tone: "ok" | "idle" | "err" | "working" | "warn" })`、
+  `StreamBar({ active })`（2px 流光，只在检测 / 检查更新时出现）；样式 `settings/settings.css`（`v2-set-*`）与 `settings/decision-model.css`（右上角常驻胶囊关闭按钮 `.v2-set-close` 挂在 `.v2-set-sheet` 壳体上不随右侧滚动，`13px CloseIcon` + 「关闭」 + `ESC` 键帽，`data-testid="v2-settings-close"`）。
+- Jev 决策模型（`settings/DecisionModelSection` + `settings/DecisionModelFields` + `settings/decision-model-form.ts` + `settings/decision-model.css`，挂在 `ProvidersTab`「默认模型分配」与「接口端点与密钥」之间）：
+  复用 `Rows / SettingRow / Segmented / StatusChip / StreamBar`、`askConfirm` 与 `pushToast`，对接桌面独占契约 `getPi().getDecisionModelSettings / saveDecisionModelSettings / setDecisionModelApiKey / clearDecisionModelApiKey / testDecisionModelConnection`；
+  仅配置 TypeSafe API 密钥与「关闭 / 启用」开关（官方端点 `https://api.typesafe.ai/v1/`、滚动别名 `jev-latest` 与超时内部写死）；提供「检测连接与状态」按钮并在保存新密钥后自动探测生效模型版本（`resolvedModel`）与往返耗时；面板内置 3 个实际生效科研决策点与数据安全边界说明；文案在 `settings-provider-models.{zh,en}.ts`（`settings.v2.modelPicker.decisionModel.*`）。
 - 外观：主题 `useThemeStore.setMode`；语言 `useI18nStore.setLanguage`；启动动画节奏 `getSplashPreference / setSplashPreference`
   （`"auto" | "full" | "fast" | "off"`，`splash.ts`；旧开关值迁移为 `off`）；首页草坡线与正文字号 `useV2Prefs`
   （`settings/v2-prefs.ts`，localStorage `drone.v2.prefs`：`{ homeHorizon, readerFontSize: 14 | 15 | 16 }`），

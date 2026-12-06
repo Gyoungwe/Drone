@@ -23,6 +23,7 @@ import { extractTodos, TODO_TOOL_NAME } from "../todo";
 import { reportedUsage } from "../usage-display";
 import { appendBotProposal, extractBotProposalMessage, extractToolProposal } from "./bot-proposal";
 import {
+	appendRouteHint,
 	emptyStreaming,
 	extractEditPatch,
 	extractExecutionDelta,
@@ -409,6 +410,8 @@ export function reduceEvent(state: SessionTranscriptState, event: SessionEvent):
 			};
 		}
 		case "message_start": {
+			const route = routeHintDisplay(event.message);
+			if (route) return appendRouteHint(state, route);
 			// 防御：assistant 消息开始但容器不存在时（如 turn_start 缺失）补建
 			if (event.message.role === "assistant" && !state.streaming) {
 				state = {
@@ -482,24 +485,7 @@ export function reduceEvent(state: SessionTranscriptState, event: SessionEvent):
 				};
 			}
 			const route = routeHintDisplay(event.message);
-			if (route) {
-				if (state.messages.some((message) => message.id === route.id)) return state;
-				return {
-					...state,
-					messages: [
-						...state.messages,
-						{
-							kind: "assistant",
-							id: route.id,
-							text: "",
-							thinking: "",
-							tools: [],
-							timestamp: route.timestamp,
-							route: route.route,
-						},
-					],
-				};
-			}
+			if (route) return appendRouteHint(state, route);
 			return acceptFinalSnapshot(state, event.message);
 		}
 		case "message_update": {

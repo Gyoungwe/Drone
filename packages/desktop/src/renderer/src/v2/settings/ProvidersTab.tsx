@@ -6,6 +6,7 @@ import { useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
 import { useTranslationModelStore } from "../literature/translation-model-store";
+import { DecisionModelSection } from "./DecisionModelSection";
 import {
 	loadDefaultModel,
 	loadSearchModel,
@@ -268,6 +269,8 @@ export function ProvidersTab() {
 			<DefaultModelRows t={t} />
 			<GroupLabel>{t("settings.v2.providers.endpointsGroup")}</GroupLabel>
 			<ProviderList t={t} />
+			<GroupLabel>{t("settings.v2.modelPicker.decisionModel.group")}</GroupLabel>
+			<DecisionModelSection />
 			<LoginDialog />
 		</section>
 	);

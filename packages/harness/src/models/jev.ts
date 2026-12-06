@@ -45,7 +45,7 @@ export async function createJev(
 		const answer = result.stopReason === "stop" ? result.answers.domain : undefined;
 		return answer?.type === "choice" ? { choice: answer.choice, confidence: answer.confidence } : undefined;
 	};
-	return { classify, model: `${ref.provider}/${ref.model}` };
+	return { classify, model: `${ref.provider}/${ref.resolvedModel ?? ref.model}` };
 }
 
 function domainCriteria(): Record<string, string> {
