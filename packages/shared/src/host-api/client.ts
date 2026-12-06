@@ -92,6 +92,7 @@ function buildWorkflowAliases(ipc: IpcTransportLike) {
 	const items = createContractClient(ItemsContract, ipc);
 	return {
 		knowledgeRead: knowledgeRead.query,
+		knowledgeAct: knowledgeRead.act,
 		listSessionSubagents: subagents.list,
 		dispatchSubagents: subagents.dispatch,
 		abortSubagentRun: subagents.abort,

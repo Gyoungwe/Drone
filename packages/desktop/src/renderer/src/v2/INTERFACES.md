@@ -184,12 +184,12 @@
   连接器与宿主工具本来就是宿主写的中文说明，不生成。存储 `<agentDir>/drone/drone-resource-briefs.json`；技能按名称 + 说明判过期，技能源 / MCP / 插件只按名称。
 - 模板：弹窗卡片 `EditorialModal`、确认弹窗 `askConfirm`、提示条 `pushToast`、设置排版原语 `Segmented / Select / StreamBar`、资源简介薄层；样式 `skills/skills.css`（`v2-cap-*`），文案 `skillsConnections.v2.*`。
 
-### 连接器配置页（`skills/ConfigPanelModal` → `ZoteroCredentialPanel` / `InstitutionalPanel`，T750）
+### 连接器配置页（`skills/ConfigPanelModal` → `ZoteroCredentialPanel` / `InstitutionalPanel` / `KnowledgeVaultPanel`，T750 / T818）
 
-- 模板：外壳复用 `EditorialModal`（弹层正文），行用 `settings/parts` 的 `Rows / SettingRow / Segmented / StatusChip`，按钮 `v2-cap-btn`（主按钮加 `is-primary`）；两个面板都无 props。
+- 模板：外壳复用 `EditorialModal`（弹层正文），行用 `settings/parts` 的 `Rows / SettingRow / Segmented / StatusChip`，按钮 `v2-cap-btn`（主按钮加 `is-primary`）。
 - Zotero：`getExtensionCredentialStatus()` 取 `{keychain, webdavOrigins, zotero}`；`saveZoteroCredential(input | null)` 写入或忘记（只发填了的字段，空表单不提交；`null` = 删除）。密钥只写不读，页面只显示已保存 / 未保存；没有系统钥匙串时保存按钮禁用并提示扩展改用自己的设置或环境变量。宿主据此应答 `pi-research:credential`（带包品牌、唯一应答）。
 - 机构访问：`getInstitutionalStatus / saveInstitutionalConfig / openInstitutionalLogin / clearInstitutionalSession`；纯函数 `institutionForm(status)` 把已存配置转成表单。
-- WebDAV：契约 `saveWebdavCredential / clearWebdavCredential` 已就绪（按规范化 origin 保存，HTTP 只限本机 / 私网），设置入口随知识页切流补上。
+- 知识库 Vault 与 WebDAV（`KnowledgeVaultPanel({ onSaved?, onClose? })` + `WebdavCredentialRows`）：接入 `getKnowledgeVaultConfig / saveKnowledgeVaultConfig / pickDirectory / formalKnowledgeVault`，支持研究库形态（`profile: hybrid | project | literature`）、Wiki 审核策略（`reviewMode: automatic | strict`）、导航骨架 Create-Only 一键补齐（`knowledgeAct({ action: "initSkeleton" })`）、保存后显式 `knowledgeAct({ action: "resetHost" })` 即时生效，以及 WebDAV 凭据（`saveWebdavCredential / clearWebdavCredential`）与「前往知识页整理」快捷跳转。`SkillsView` 与 `capabilityDrawer === "knowledge"` 均直达此面板，不再跳回设置页死循环。
 
 ## 日程（`schedule/SchedulePage`）
 
@@ -232,10 +232,13 @@
 - 记忆层已接真实数据：`useMemoryLayer()`（`KnView.memory`）= 当前会话 `cwd` 下 `useMemoryPage`（`memoryEntries / listBots`，`create / edit / remove / undo / clear`）。文件型条目（全局、项目两层）由后端经 pi-core 库读写（`.pi/pi-core/memory`，改动记作用户），观察仍归宿主；提示条的「撤销」带 `MemoryUndoTarget`（`{ kind: "file", layer, revisionId }` 走 pi-core 记录，`{ kind: "observation", revisionId }` 走宿主记录）。
   本项目与全局两节，按页内搜索过滤；行 `MemoryRow`（标题 + 两行内容 + 类型 / 作者 / 时间 / 已改过 / 已沉淀 / 外部改动）；`MemoryEditor`（弹窗卡片模板：层、事实 / 判断、标题、内容）；
   改动后页内一行提示带「撤销」；清空本项目自动记录走 `askConfirm`（危险、不可撤销）。标签页计数 = 两层条目合计。
-- 知识库与 Wiki 接 pi-knowledge 读话题：`useVaultData(setData)`（`KnView.vault` = `loading | unconfigured | ready{label, project, noteCount} | error`）经 `window.pi.knowledgeRead({ query, input?, cwd })`（宿主隐藏只读会话转发 `pi-knowledge:read`，cwd = 当前项目）取 `overview → graph + recentByCategory`，`vault-data.ts` 纯函数映射：资料 = 最近笔记（路径作 id，`ext: "MD"`），词条 = 链接图节点，边 = 笔记链接；阅读器打开时 `readNote({ path, revision })`。`binding changed` 时整页重取。工具栏左侧 `VaultLabel`（`role="status"`）显示当前 Vault。
-- 跳转：`useKnowledgeStore.open(note?)` 切到本页，Vault 读好后在阅读器打开该笔记（对话里 `knowledge://` 链接用）；`close()` 回聊天。
-- 右栏「关联记忆」与「摘录 / 固化 / 建链 / 新词条」仍只改页内数据、不写 Vault 或记忆（写操作要走 `pi-knowledge:review|tidy` 并经用户明确选择，未接）。
-- 用到的模板：提示条 `pushToast`、流光细线 `StreamBar`、按钮 `v2-cap-btn`。文案：`memoryPage.v2.*`（`i18n/sections/knowledge-v2.*.ts`）。
+- 知识库与 Wiki 接 pi-knowledge 读话题与宿主受控管理动作（T818）：`useVaultData(setData)`（`KnView.vault` = `loading | unconfigured | ready{label, project, noteCount, vaultRoot} | error`）经 `window.pi.knowledgeRead({ query, input?, cwd })`（含 `tidyPlans / tidyFiles / tidyHistory`）取 `overview → graph + recentByCategory`，并经 `window.pi.knowledgeAct({ action, input?, cwd })`（受 `requireMainFrame` 保护）执行 `healthCheck`、`createTidyPlan`、`initSkeleton`（`dryRun: true/false`，Create-Only `flag: "wx"`）、`tidyApply / tidyMoves / tidyUndo`、`reviewApply / reviewReject / reviewUndo` 与 `resetHost`。
+- 显式绑定与整理审核台（T818）：
+  - 顶栏 `PageHead` 提供【绑定知识库 / 知识库设置】与【体检与整理审核】（附待处理 Wiki/整理数量徽标）按钮，工具栏 `VaultLabel` 升级为可点击胶囊按钮；
+  - 未绑定态在 `KnowledgeList` / `WikiLayer` 展示 `VaultOnboardingCard({ onBind, onOpenTidyGuide })`；
+  - `VaultBindModal({ onClose, onBound })` 支持选择已有目录、配置 `profile / reviewMode`、实时预览 Create-Only 导航骨架内容并一键接入；
+  - `VaultTidyReviewModal({ onClose, onMutated, onOpenBind })` 用 `EditorialModal` + `Segmented` 提供三页签：`TidyPlanTab`（健康体检 + 生成只读整理方案 + 左栏文件勾选排除 & 建议移动对照 + 右栏 `DiffPreviewPane` 逐行 Unified Diff 高亮预览 + 分批原子写回）、`WikiReviewsTab`（Wiki 候选预览与采纳/驳回）、`VaultHistoryTab`（整理与 Wiki 写入历史聚合及一键撤销）。
+- 用到的模板：`EditorialModal`、`Rows / SettingRow / Segmented / StatusChip`、提示条 `pushToast`、流光细线 `StreamBar`、按钮 `v2-cap-btn`。样式：`knowledge.css` + `knowledge-vault-ui.css`（全语义 Token）。文案：`memoryPage.v2.*`（`i18n/sections/knowledge-v2.*.ts`）。
 
 ## 项目空间（`projects/ProjectsView`）
 

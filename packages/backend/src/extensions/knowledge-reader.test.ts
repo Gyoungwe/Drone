@@ -1,3 +1,7 @@
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { KnowledgeSkeletonResult } from "@drone/shared";
 import { describe, expect, it, vi } from "vitest";
 import type { BundledExtensionPackage } from "./bundled";
 import { KnowledgeReader } from "./knowledge-reader";
@@ -5,43 +9,143 @@ import { KnowledgeReader } from "./knowledge-reader";
 const PKG: BundledExtensionPackage = {
 	name: "@gyoungwe/pi-knowledge",
 	key: "pi-knowledge",
-	version: "1.0.0",
+	version: "1.2.0",
 	root: "/pkg",
 	entries: ["/pkg/dist/index.mjs", "/pkg/dist/index.readonly.mjs"],
 	skills: [],
 };
 
-function reader(answer: (payload: Record<string, unknown>) => unknown, bundled = [PKG]) {
-	const request = vi.fn(async (_topic: string, payload: Readonly<Record<string, unknown>>) =>
-		answer(payload),
+function reader(
+	answer: (topic: string, payload: Record<string, unknown>) => unknown,
+	bundled = [PKG],
+	toolAnswer?: (name: string, params: Readonly<Record<string, unknown>>, cwd?: string) => unknown,
+) {
+	const request = vi.fn(async (topic: string, payload: Readonly<Record<string, unknown>>) =>
+		answer(topic, payload as Record<string, unknown>),
+	);
+	const callTool = vi.fn(async (name: string, params: Readonly<Record<string, unknown>>, cwd?: string) =>
+		toolAnswer ? toolAnswer(name, params, cwd) : { v: 1, tool: name },
 	);
 	const dispose = vi.fn(async () => undefined);
-	const open = vi.fn(async () => ({ request, dispose }));
+	const open = vi.fn(async () => ({ request, callTool, dispose }));
 	const instance = new KnowledgeReader({ agentDir: () => "/agent", bundled: () => bundled, open });
-	return { instance, open, request, dispose };
+	return { instance, open, request, callTool, dispose };
 }
 
 describe("KnowledgeReader", () => {
-	it("loads only pi-knowledge's read-only entry, once, and returns the extension's result", async () => {
-		const { instance, open, request } = reader((p) => ({ v: 1, query: p.query, result: { state: "bound" } }));
-		expect(await instance.query("overview", undefined, "/work/p")).toEqual({ state: "bound" });
-		await instance.query("graph", { revision: 3 });
+	it("loads readonly entry before full entry, once, and forwards read + tidy queries", async () => {
+		const { instance, open, request } = reader((_t, p) => ({
+			v: 1,
+			query: p.query,
+			result: { ok: p.query },
+		}));
+		expect(await instance.query("overview", undefined, "/work/p")).toEqual({ ok: "overview" });
+		expect(await instance.query("tidyPlans", { revision: 3 })).toEqual({ ok: "tidyPlans" });
+		expect(await instance.query("tidyFiles", { revision: 3, planId: "p1" })).toEqual({ ok: "tidyFiles" });
+		expect(await instance.query("tidyHistory", { revision: 3 })).toEqual({ ok: "tidyHistory" });
 		expect(open).toHaveBeenCalledTimes(1);
 		expect(open).toHaveBeenCalledWith({
 			agentDir: "/agent",
 			cwd: "/agent",
-			extensionPaths: ["/pkg/dist/index.readonly.mjs"],
+			extensionPaths: ["/pkg/dist/index.readonly.mjs", "/pkg/dist/index.mjs"],
 		});
 		expect(request.mock.calls[0]).toEqual([
 			"pi-knowledge:read",
 			{ v: 1, query: "overview", input: {}, cwd: "/work/p" },
 		]);
-		expect(request.mock.calls[1]?.[1]).toEqual({ v: 1, query: "graph", input: { revision: 3 } });
+		expect(request.mock.calls[1]).toEqual([
+			"pi-knowledge:read",
+			{ v: 1, query: "tidyPlans", input: { revision: 3 }, cwd: "/agent" },
+		]);
+	});
+
+	it("invokes healthCheck and createTidyPlan via host.callTool and forwards tidy/review write topics", async () => {
+		const { instance, request, callTool } = reader(
+			(topic, p) => ({ v: 1, action: p.action, result: { topic, action: p.action } }),
+			[PKG],
+			(name, params) => ({ tool: name, params }),
+		);
+		expect(await instance.act("healthCheck", { limit: 20 }, "/work/p")).toEqual({
+			tool: "knowledge_health_check",
+			params: { limit: 20 },
+		});
+		expect(await instance.act("createTidyPlan", { categories: ["frontmatter"] }, "/work/p")).toEqual({
+			tool: "knowledge_tidy_plan",
+			params: { categories: ["frontmatter"] },
+		});
+		expect(callTool).toHaveBeenCalledTimes(2);
+		expect(await instance.act("tidyApply", { revision: 2, planId: "pl-1" }, "/work/p")).toEqual({
+			topic: "pi-knowledge:tidy",
+			action: "apply",
+		});
+		expect(await instance.act("tidyUndo", { revision: 2, batchId: "b-1" })).toEqual({
+			topic: "pi-knowledge:tidy",
+			action: "undo",
+		});
+		expect(await instance.act("reviewApply", { revision: 2, id: "r-1" })).toEqual({
+			topic: "pi-knowledge:review",
+			action: "apply",
+		});
+		expect(request).toHaveBeenCalledWith("pi-knowledge:tidy", {
+			v: 1,
+			action: "apply",
+			input: { revision: 2, planId: "pl-1" },
+			cwd: "/work/p",
+		});
+	});
+});
+
+describe("KnowledgeReader skeleton & lifecycle", () => {
+	it("previews and Create-Only initializes navigation skeleton without overwriting existing files", async () => {
+		const vaultDir = await mkdtemp(join(tmpdir(), "drone-kb-skel-"));
+		try {
+			const existingHome = "# My Custom Home\nKeep verbatim!\n";
+			await writeFile(join(vaultDir, "Home.md"), existingHome, "utf-8");
+
+			const { instance } = reader(() => ({ v: 1, result: { state: "bound" } }));
+			const preview = (await instance.act(
+				"initSkeleton",
+				{ vaultRoot: vaultDir, dryRun: true },
+				"/work/Demo Project",
+			)) as KnowledgeSkeletonResult;
+			expect(preview.dryRun).toBe(true);
+			expect(preview.items.find((i) => i.path === "Home.md")?.status).toBe("exists");
+			expect(preview.items.find((i) => i.path === "Wiki/Index.md")?.status).toBe("will-create");
+			expect(preview.items.find((i) => i.path === "Projects/demo-project/Context.md")?.status).toBe(
+				"will-create",
+			);
+
+			const applied = (await instance.act(
+				"initSkeleton",
+				{ vaultRoot: vaultDir, dryRun: false },
+				"/work/Demo Project",
+			)) as KnowledgeSkeletonResult;
+			expect(applied.dryRun).toBe(false);
+			expect(applied.items.find((i) => i.path === "Home.md")?.status).toBe("kept");
+			expect(applied.items.find((i) => i.path === "Wiki/Index.md")?.status).toBe("created");
+			expect(await readFile(join(vaultDir, "Home.md"), "utf-8")).toBe(existingHome);
+			const wikiIndex = await readFile(join(vaultDir, "Wiki/Index.md"), "utf-8");
+			expect(wikiIndex).toContain("<!-- pi-agent:managed:start -->");
+			expect(wikiIndex).toContain("## Human review");
+		} finally {
+			await rm(vaultDir, { recursive: true, force: true });
+		}
+	});
+
+	it("resets and reopens the hidden host on resetHost", async () => {
+		const { instance, open, dispose } = reader(() => ({ v: 1, result: {} }));
+		await instance.query("binding", {});
+		expect(open).toHaveBeenCalledTimes(1);
+		expect(await instance.act("resetHost", {})).toEqual({ reset: true });
+		expect(dispose).toHaveBeenCalledTimes(1);
+		await instance.query("binding", {});
+		expect(open).toHaveBeenCalledTimes(2);
 	});
 
 	it("rejects relative project paths before reaching the extension", async () => {
 		const { instance, open } = reader(() => ({ v: 1, result: null }));
 		await expect(instance.query("overview", {}, "work")).rejects.toThrow(/absolute/);
+		await expect(instance.act("healthCheck", {}, "work")).rejects.toThrow(/absolute/);
 		expect(open).not.toHaveBeenCalled();
 	});
 
@@ -51,11 +155,45 @@ describe("KnowledgeReader", () => {
 			/unexpected answer/,
 		);
 	});
+});
 
-	it("disposes the hidden host", async () => {
-		const { instance, dispose } = reader(() => ({ v: 1, result: {} }));
-		await instance.query("binding", {});
-		await instance.dispose();
-		expect(dispose).toHaveBeenCalledTimes(1);
+describe("KnowledgeReader symlink & recovery regressions", () => {
+	it("rejects symlinked parent directories escaping vaultRoot and preserves dangling file symlinks", async () => {
+		const vaultDir = await mkdtemp(join(tmpdir(), "drone-kb-sym-vault-"));
+		const outsideDir = await mkdtemp(join(tmpdir(), "drone-kb-sym-out-"));
+		try {
+			await symlink(outsideDir, join(vaultDir, "Wiki"));
+			const { instance } = reader(() => ({ v: 1, result: { state: "bound" } }));
+			await expect(instance.act("initSkeleton", { vaultRoot: vaultDir, dryRun: false })).rejects.toThrow(
+				/symlink|outside/i,
+			);
+			await expect(readFile(join(outsideDir, "Index.md"), "utf-8")).rejects.toThrow();
+
+			await rm(join(vaultDir, "Wiki"));
+			await symlink(join(outsideDir, "missing.md"), join(vaultDir, "Home.md"));
+			const preview = (await instance.act("initSkeleton", {
+				vaultRoot: vaultDir,
+				dryRun: true,
+			})) as KnowledgeSkeletonResult;
+			expect(preview.items.find((i) => i.path === "Home.md")?.status).toBe("exists");
+		} finally {
+			await rm(vaultDir, { recursive: true, force: true });
+			await rm(outsideDir, { recursive: true, force: true });
+		}
+	});
+
+	it("resets cleanly via resetHost even after a failed host start", async () => {
+		const open = vi
+			.fn()
+			.mockRejectedValueOnce(new Error("boom"))
+			.mockResolvedValueOnce({
+				request: vi.fn(async () => ({ v: 1, result: { ok: true } })),
+				callTool: vi.fn(async () => ({})),
+				dispose: vi.fn(async () => undefined),
+			});
+		const instance = new KnowledgeReader({ agentDir: () => "/agent", bundled: () => [PKG], open });
+		await expect(instance.query("binding", {})).rejects.toThrow("boom");
+		expect(await instance.act("resetHost", {})).toEqual({ reset: true });
+		expect(await instance.query("binding", {})).toEqual({ ok: true });
 	});
 });

@@ -1,6 +1,7 @@
 import { useT } from "../../i18n";
 import type { WikiSubView } from "./types";
 import type { KnView } from "./use-kn-view";
+import { VaultOnboardingCard } from "./VaultOnboardingCard";
 import { WikiFilterBar, WikiGroupedDirectory } from "./WikiCategorySidebar";
 import { WikiGraph } from "./WikiGraph";
 
@@ -46,6 +47,14 @@ function WikiTopbar({ view }: { view: KnView }) {
 }
 
 export function WikiLayer({ view }: { view: KnView }) {
+	if (view.vault.kind === "unconfigured") {
+		return (
+			<VaultOnboardingCard
+				onBind={() => view.setVaultModal("bind")}
+				onOpenTidyGuide={() => view.setVaultModal("tidy")}
+			/>
+		);
+	}
 	return (
 		<div className="v2-kn-wiki">
 			<WikiTopbar view={view} />

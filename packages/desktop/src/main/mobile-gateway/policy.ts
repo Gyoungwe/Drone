@@ -150,6 +150,7 @@ const DESKTOP_ONLY_CHANNELS = new Set<string>([
 	channelOf(AppContract, "updateSkillRepository"),
 	channelOf(AppContract, "removeSkillRepository"),
 	channelOf(AppContract, "saveKnowledgeVaultConfig"),
+	channelOf(KnowledgeReadContract, "act"),
 	channelOf(MobileLinkContract, "getState"),
 	channelOf(MobileLinkContract, "setPrefs"),
 	channelOf(MobileLinkContract, "refreshOtp"),

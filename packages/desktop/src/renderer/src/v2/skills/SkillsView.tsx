@@ -5,7 +5,6 @@ import { useBotsStore } from "../../stores/bots";
 import { useCatalogStore } from "../../stores/catalog";
 import { COMPOSER_FOCUS_EVENT, NEW_SESSION_DRAFT_KEY, useDraftStore } from "../../stores/drafts";
 import { useSessionsStore } from "../../stores/sessions";
-import { useSettingsStore } from "../../stores/settings";
 import { useUiStore } from "../../stores/ui";
 import { StreamBar } from "../settings/parts";
 import { WorkbenchShell } from "../shell/WorkbenchShell";
@@ -50,7 +49,8 @@ function useDrawerRequest(onCategory: (c: Category) => void, onPanel: (p: PanelT
 		if (requested === "mcp") onCategory("mcp");
 		else if (requested === "skills") onCategory("skill");
 		else if (requested === "extensions" || requested === "uiPlugins") onCategory("plugin");
-		else if (requested === "zotero" || requested === "institutional") onPanel(requested);
+		else if (requested === "zotero" || requested === "institutional" || requested === "knowledge")
+			onPanel(requested);
 		useUiStore.getState().setCapabilityDrawer(null);
 	}, [requested, onCategory, onPanel]);
 }
@@ -155,6 +155,33 @@ function PreviewSideHeader({ item, onClose }: { item: CapItem; onClose: () => vo
 	);
 }
 
+function SkillsModals({
+	page,
+	onDone,
+	onRefresh,
+}: {
+	page: ReturnType<typeof usePageState>;
+	onDone: (category: Category) => void;
+	onRefresh: () => void;
+}) {
+	return (
+		<>
+			{page.modal === "url" && (
+				<AddFromUrlModal
+					onClose={() => page.setModal(null)}
+					onDone={(kind) => onDone(kind === "mcp" ? "mcp" : "skill")}
+				/>
+			)}
+			{page.modal === "plugin" && (
+				<AddPluginModal onClose={() => page.setModal(null)} onDone={() => onDone("plugin")} />
+			)}
+			{page.panel && (
+				<ConfigPanelModal target={page.panel} onClose={() => page.setPanel(null)} onChanged={onRefresh} />
+			)}
+		</>
+	);
+}
+
 /**
  * V2「技能与连接」（负责人原型 SkillsAndConnectionsView）：单栏编排 + 默认收起的右侧详情预览栏。
  */
@@ -163,8 +190,7 @@ export function SkillsView() {
 	const page = usePageState();
 	const { rows, data, installed, recommended, pool, visible, briefProgress, ctx, selectedItem } =
 		useSkillsModel(page);
-	const onConfig = (target: ConfigTarget) =>
-		target === "knowledge" ? useSettingsStore.getState().openWith("knowledge") : page.setPanel(target);
+	const onConfig = (target: ConfigTarget) => page.setPanel(target);
 	const env: RowEnv = {
 		rows,
 		ctx,
@@ -222,16 +248,7 @@ export function SkillsView() {
 					)}
 					<CapabilityList items={visible} grouped={page.category === "all"} env={env} query={page.query} />
 				</div>
-				{page.modal === "url" && (
-					<AddFromUrlModal
-						onClose={() => page.setModal(null)}
-						onDone={(kind) => done(kind === "mcp" ? "mcp" : "skill")}
-					/>
-				)}
-				{page.modal === "plugin" && (
-					<AddPluginModal onClose={() => page.setModal(null)} onDone={() => done("plugin")} />
-				)}
-				{page.panel && <ConfigPanelModal target={page.panel} onClose={() => page.setPanel(null)} />}
+				<SkillsModals page={page} onDone={done} onRefresh={() => void data.refresh()} />
 			</div>
 		</WorkbenchShell>
 	);

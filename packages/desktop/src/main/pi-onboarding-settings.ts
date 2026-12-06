@@ -63,16 +63,31 @@ function readStringField(obj: Record<string, unknown> | null, key: string): stri
 	return typeof val === "string" && val.trim() ? val.trim() : null;
 }
 
+const VALID_PROFILES = new Set(["hybrid", "project", "literature"] as const);
+const VALID_REVIEW_MODES = new Set(["automatic", "strict"] as const);
+
+function readProfile(obj: Record<string, unknown> | null): "hybrid" | "project" | "literature" {
+	const raw = readStringField(obj, "profile");
+	return raw === "project" || raw === "literature" || raw === "hybrid" ? raw : "hybrid";
+}
+
+function readReviewMode(obj: Record<string, unknown> | null): "automatic" | "strict" {
+	const raw = readStringField(obj, "reviewMode");
+	return raw === "strict" || raw === "automatic" ? raw : "automatic";
+}
+
 export async function readKnowledgeVaultConfig(): Promise<KnowledgeVaultConfig> {
 	const root = await readPiSettingsObject(resolvePiSettingsPath());
 	const kn = isPlainObject(root["pi-knowledge"]) ? root["pi-knowledge"] : null;
 	const vault = readStringField(kn, "dir") ?? readStringField(kn, "vault");
 	const enabled = typeof kn?.enabled === "boolean" ? kn.enabled : vault !== null;
+	const profile = readProfile(kn);
+	const reviewMode = readReviewMode(kn);
 	const research = isPlainObject(root["pi-research"]) ? root["pi-research"] : null;
 	const rawEmail = readStringField(research, "contactEmail");
 	const contactEmail = rawEmail && isValidContactEmail(rawEmail) ? rawEmail : null;
 	const suggestedEmail = contactEmail ? null : await readSuggestedEmail();
-	return { vault, enabled, contactEmail, suggestedEmail };
+	return { vault, enabled, contactEmail, suggestedEmail, profile, reviewMode };
 }
 
 const piSettingsWriteQueue = { tail: Promise.resolve() };
@@ -138,6 +153,13 @@ export async function writeKnowledgeVaultConfig(input: KnowledgeVaultConfig): Pr
 	const vault = await normalizeVaultDir(rawVault, enabled);
 	const emailInput = normalizeContactEmail(input.contactEmail);
 
+	if (input.profile !== undefined && !VALID_PROFILES.has(input.profile)) {
+		throw new Error("Invalid knowledge vault profile");
+	}
+	if (input.reviewMode !== undefined && !VALID_REVIEW_MODES.has(input.reviewMode)) {
+		throw new Error("Invalid knowledge vault reviewMode");
+	}
+
 	return serializePiSettingsWrite(async () => {
 		const settingsPath = resolvePiSettingsPath();
 		const root = await readPiSettingsObject(settingsPath);
@@ -150,6 +172,14 @@ export async function writeKnowledgeVaultConfig(input: KnowledgeVaultConfig): Pr
 			delete prevKn.dir;
 			delete prevKn.vault;
 		}
+		if (input.profile && VALID_PROFILES.has(input.profile)) {
+			prevKn.profile = input.profile;
+		}
+		if (input.reviewMode && VALID_REVIEW_MODES.has(input.reviewMode)) {
+			prevKn.reviewMode = input.reviewMode;
+		}
+		const savedProfile = readProfile(prevKn);
+		const savedReviewMode = readReviewMode(prevKn);
 		const nextRoot: Record<string, unknown> = { ...root, "pi-knowledge": prevKn };
 		const savedEmail = applyResearchEmail(nextRoot, emailInput);
 		await mkdir(dirname(settingsPath), { recursive: true });
@@ -162,6 +192,13 @@ export async function writeKnowledgeVaultConfig(input: KnowledgeVaultConfig): Pr
 			throw error;
 		}
 		const suggestedEmail = savedEmail ? null : await readSuggestedEmail();
-		return { vault: enabled ? vault : null, enabled, contactEmail: savedEmail, suggestedEmail };
+		return {
+			vault: enabled ? vault : null,
+			enabled,
+			contactEmail: savedEmail,
+			suggestedEmail,
+			profile: savedProfile,
+			reviewMode: savedReviewMode,
+		};
 	});
 }

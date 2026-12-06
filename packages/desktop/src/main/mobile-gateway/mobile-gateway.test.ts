@@ -17,6 +17,14 @@ import {
 } from "@drone/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
+
+vi.mock("electron", () => ({
+	ipcMain: { handle: vi.fn(), removeHandler: vi.fn() },
+	BrowserWindow: { fromWebContents: vi.fn(() => null) },
+	protocol: { handle: vi.fn(), registerSchemesAsPrivileged: vi.fn() },
+	net: { fetch: vi.fn() },
+}));
+
 import { createMobileGateway, type MobileGateway } from "./server";
 import { hashDeviceToken } from "./store";
 
