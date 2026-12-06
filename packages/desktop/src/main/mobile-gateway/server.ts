@@ -4,7 +4,7 @@ import type { Duplex } from "node:stream";
 import type { MobileLinkPrefsPatch, MobileLinkState } from "@drone/shared";
 import { WebSocketServer } from "ws";
 import { getRegisteredChannelHandler, type RegisteredChannelHandler } from "../ipc/bind-contract";
-import { createMobileHttpHandler } from "./http-routes";
+import { createMobileHttpHandler, isSameOriginHeader } from "./http-routes";
 import { discoverMobileUrls, isRemoteIpAllowed, pickPreferredOrigin, resolveBindHost } from "./network";
 import {
 	createMobileGatewayStore,
@@ -185,6 +185,17 @@ async function startGatewayListener(
 		}
 		const url = new URL(rawUrl, "http://127.0.0.1");
 		if (url.pathname === "/mobile/ws") {
+			const origin = req.headers.origin;
+			const allowedOrigin =
+				typeof origin !== "string" ||
+				isSameOriginHeader(origin, req.headers.host) ||
+				origin === "capacitor://localhost" ||
+				origin === "ionic://localhost";
+			if (!allowedOrigin) {
+				socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+				socket.destroy();
+				return;
+			}
 			wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
 		} else if (options.devRendererUrl) {
 			proxyUpgradeToDevServer(req, socket, head, options.devRendererUrl);

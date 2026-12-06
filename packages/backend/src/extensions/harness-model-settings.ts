@@ -26,15 +26,18 @@ export async function readHarnessModelSettings(
 	const settings = await decisions.readSettings();
 	const apiKey = settings.enabled ? await decisions.readKey(JEV_OFFICIAL_BASE_URL) : undefined;
 	const summary = await summaryModel();
+	const selected = settings.selectedModel?.trim();
+	const activeModel = selected && selected.toLowerCase() !== JEV_MODEL_ALIAS ? selected : JEV_MODEL_ALIAS;
+	const resolvedModel = activeModel !== JEV_MODEL_ALIAS ? activeModel : settings.resolvedModel;
 	return {
 		...(apiKey
 			? {
 					jev: {
-						model: `${JEV_PROVIDER}/${JEV_MODEL_ALIAS}`,
+						model: `${JEV_PROVIDER}/${activeModel}`,
 						apiKey,
 						catalogClassify: settings.points.catalogClassify,
 						turnRouting: settings.points.turnRouting,
-						...(settings.resolvedModel ? { resolvedModel: settings.resolvedModel } : {}),
+						...(resolvedModel ? { resolvedModel } : {}),
 					},
 				}
 			: {}),

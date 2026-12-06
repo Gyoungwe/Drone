@@ -55,7 +55,10 @@ export function rewriteAntigravityAuthUrl(rawUrl: string): string {
 	if (
 		url.protocol !== "https:" ||
 		url.hostname !== "accounts.google.com" ||
-		url.pathname !== "/o/oauth2/v2/auth"
+		url.pathname !== "/o/oauth2/v2/auth" ||
+		url.port ||
+		url.username ||
+		url.password
 	) {
 		throw new Error("Antigravity produced an unexpected OAuth authorization URL");
 	}
@@ -64,7 +67,13 @@ export function rewriteAntigravityAuthUrl(rawUrl: string): string {
 	if (!redirect || !state) {
 		throw new Error("Antigravity OAuth URL is missing redirect or state data");
 	}
-	validateLoopbackRedirect(new URL(redirect));
+	let redirectUrl: URL;
+	try {
+		redirectUrl = new URL(redirect);
+	} catch {
+		throw new Error("Antigravity OAuth redirect is not a valid loopback URL");
+	}
+	validateLoopbackRedirect(redirectUrl);
 	const prompts = new Set(url.searchParams.get("prompt")?.split(/\s+/u).filter(Boolean));
 	prompts.delete("none");
 	prompts.add("select_account");
@@ -97,7 +106,7 @@ export function createAntigravityOAuthBrowserCapture(
 	chmodSync(directory, 0o700);
 	const captureFile = join(directory, "authorization-url");
 	const browserScript = join(directory, "capture-browser");
-	const scriptBody = `#!/bin/sh\numask 077\nprintf '%s\\n' "$1" > "$${CAPTURE_ENV}"\n`;
+	const scriptBody = `#!/bin/sh\numask 077\ntmp="$${CAPTURE_ENV}.$$"\nprintf '%s\\n' "$1" > "$tmp" && mv -f "$tmp" "$${CAPTURE_ENV}"\n`;
 	writeFileSync(browserScript, scriptBody, { mode: 0o700 });
 	chmodSync(browserScript, 0o700);
 	const xdgOpen = join(directory, "xdg-open");
@@ -124,14 +133,17 @@ export function createAntigravityOAuthBrowserCapture(
 		}
 		const rawUrl = readCapturedUrl(captureFile);
 		if (!rawUrl) return;
+		rmSync(captureFile, { force: true });
+		let rewritten: string;
+		try {
+			rewritten = rewriteAntigravityAuthUrl(rawUrl);
+		} catch {
+			// Ignore malformed or unexpected browser invocations and keep polling for the real OAuth URL.
+			return;
+		}
 		state.delivered = true;
 		stopPolling();
-		rmSync(captureFile, { force: true });
-		try {
-			options.onAuthUrl(rewriteAntigravityAuthUrl(rawUrl));
-		} catch {
-			// Ignore malformed or unexpected browser invocations so the ACP process is not crashed.
-		}
+		options.onAuthUrl(rewritten);
 	};
 
 	state.timer = setInterval(checkCapture, options.pollIntervalMs ?? POLL_INTERVAL_MS);

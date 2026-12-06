@@ -34,9 +34,9 @@ interface WsClient {
 	invoke: (id: number, channel: string, args?: unknown[]) => Promise<Record<string, unknown>>;
 }
 
-function connectWs(url: string): Promise<WsClient> {
+function connectWs(url: string, headers?: Record<string, string>): Promise<WsClient> {
 	return new Promise((resolve, reject) => {
-		const ws = new WebSocket(url);
+		const ws = new WebSocket(url, headers ? { headers } : undefined);
 		const queue: Record<string, unknown>[] = [];
 		const waiters: Array<(msg: Record<string, unknown>) => void> = [];
 		let closed: { code: number; reason: string } | null = null;
@@ -114,7 +114,7 @@ async function setupFixture() {
 	const state = await gateway.start();
 	cleanups.push(async () => {
 		await gateway.dispose();
-		await rm(root, { recursive: true, force: true });
+		await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
 	});
 	const pairRes = await fetch(`http://127.0.0.1:${state.port}/mobile/pair`, {
 		method: "POST",
@@ -322,5 +322,60 @@ describe("Mobile Gateway auth, rate-limit & store concurrency", () => {
 		await Promise.all([store.touchDevice(device.id, 123), store.revokeDevice(device.id)]);
 		const persisted = JSON.parse(await readFile(storePath, "utf8")) as { devices: unknown[] };
 		expect(persisted.devices).toEqual([]);
+	});
+});
+
+describe("Mobile Gateway Origin & Cookie CSWSH defense", () => {
+	it("blocks CSWSH cross-origin/cross-port WS upgrades and cookie auth from Capacitor origins", async () => {
+		const { baseUrl, wsUrl, deviceToken } = await setupFixture();
+		const cookie = `drone_mobile_token=${encodeURIComponent(deviceToken)}`;
+
+		const okWs = await connectWs(wsUrl, { origin: baseUrl, cookie });
+		okWs.ws.send(JSON.stringify({ type: "hello", token: "", lastSeq: 0 }));
+		expect(await okWs.nextMessage()).toMatchObject({ type: "welcome" });
+		okWs.ws.close();
+		await okWs.waitClose();
+
+		await expect(connectWs(wsUrl, { origin: "https://evil.example", cookie })).rejects.toThrow(/403/);
+		await expect(connectWs(wsUrl, { origin: "http://127.0.0.1:9999", cookie })).rejects.toThrow(/403/);
+		await expect(connectWs(wsUrl, { origin: "null", cookie })).rejects.toThrow(/403/);
+
+		const capNoToken = await connectWs(wsUrl, { origin: "capacitor://localhost", cookie });
+		capNoToken.ws.send(JSON.stringify({ type: "hello", token: "", lastSeq: 0 }));
+		expect((await capNoToken.waitClose()).code).toBe(4001);
+
+		const capWithToken = await connectWs(wsUrl, { origin: "capacitor://localhost" });
+		capWithToken.ws.send(JSON.stringify({ type: "hello", token: deviceToken, lastSeq: 0 }));
+		expect(await capWithToken.nextMessage()).toMatchObject({ type: "welcome" });
+		capWithToken.ws.close();
+		await capWithToken.waitClose();
+	});
+
+	it("blocks cross-port/same-site cookie auth on /mobile/session and /mobile/files without wiping valid cookies", async () => {
+		const { baseUrl, trusted, deviceToken } = await setupFixture();
+		const cookie = `drone_mobile_token=${encodeURIComponent(deviceToken)}`;
+
+		const crossPortSession = await fetch(`${baseUrl}/mobile/session`, {
+			headers: { origin: "http://127.0.0.1:9999", cookie },
+		});
+		expect(crossPortSession.status).toBe(401);
+		expect(crossPortSession.headers.get("set-cookie")).toBeNull();
+
+		const sameSiteSession = await fetch(`${baseUrl}/mobile/session`, {
+			headers: { "sec-fetch-site": "same-site", cookie },
+		});
+		expect(sameSiteSession.status).toBe(401);
+
+		const crossPortFile = await fetch(
+			`${baseUrl}/mobile/files?path=${encodeURIComponent(join(trusted, "report.html"))}`,
+			{ headers: { origin: "http://127.0.0.1:9999", cookie } },
+		);
+		expect(crossPortFile.status).toBe(401);
+
+		const badBearer = await fetch(`${baseUrl}/mobile/session`, {
+			headers: { authorization: "Bearer wrong-token", cookie },
+		});
+		expect(badBearer.status).toBe(401);
+		expect(badBearer.headers.get("set-cookie")).toBeNull();
 	});
 });

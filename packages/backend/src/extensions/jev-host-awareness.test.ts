@@ -208,3 +208,21 @@ describe("makeHarnessExtension Jev wiring and formatting", () => {
 		expect(block).toContain("服务端解析模型：jev-latest");
 	});
 });
+
+describe("buildJevAwarenessBlock selectedModel pass-through", () => {
+	it("prefers concrete selectedModel over resolvedModel and falls back to probe/resolvedModel for jev-latest", () => {
+		const concreteBlock = buildJevAwarenessBlock(
+			{ ...ENABLED_SETTINGS, selectedModel: "jev-preview", resolvedModel: "jev-1.14.0" },
+			{ ok: true, enabled: true, latencyMs: 88, model: "jev-preview" },
+		);
+		expect(concreteBlock).toContain("模型：jev-preview");
+		expect(concreteBlock).toContain("服务端解析模型：jev-preview");
+
+		const aliasBlock = buildJevAwarenessBlock({
+			...ENABLED_SETTINGS,
+			selectedModel: "jev-latest",
+			resolvedModel: "jev-1.14.0",
+		});
+		expect(aliasBlock).toContain("模型：jev-1.14.0");
+	});
+});

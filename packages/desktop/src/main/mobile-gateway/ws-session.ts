@@ -11,7 +11,7 @@ import { type RawData, WebSocket } from "ws";
 import type { RegisteredChannelHandler } from "../ipc/bind-contract";
 import { createMobileCallerEvent } from "../ipc/caller-guard";
 import { MobileFileAccessError, resolveAuthorizedMobileFile } from "./file-access";
-import { extractMobileTokenCookie } from "./http-routes";
+import { extractSameOriginMobileCookie } from "./http-routes";
 import { isRemoteIpAllowed } from "./network";
 import { assertMobileMethodAllowed, isMobileBroadcastBlocked, MobileGatewayPolicyError } from "./policy";
 import type { MobileGatewayStore } from "./store";
@@ -218,7 +218,7 @@ function authenticateHello(
 	for (const ev of ring) {
 		if (ev.seq > lastSeq) sendWs(ws, { type: "event", ...ev });
 	}
-	void deps.store.touchDevice(device.id, deps.now());
+	void deps.store.touchDevice(device.id, deps.now()).catch(() => undefined);
 	deps.onClientsChanged();
 	return client;
 }
@@ -257,7 +257,7 @@ function attachMobileClient(
 		return;
 	}
 	const remoteAddress = req.socket.remoteAddress;
-	const cookieToken = extractMobileTokenCookie(req.headers.cookie);
+	const cookieToken = extractSameOriginMobileCookie(req);
 	const holder: { client: ActiveMobileClient | null } = { client: null };
 	const authTimer = setTimeout(() => {
 		if (!holder.client) ws.close(4001, "auth_timeout");

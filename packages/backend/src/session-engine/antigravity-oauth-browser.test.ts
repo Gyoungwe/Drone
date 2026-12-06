@@ -96,6 +96,19 @@ it("rewrites captured Google OAuth URLs with prompt=select_account and validates
 			"https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=https://evil.example/cb&state=1",
 		),
 	).toThrow(/loopback/);
+	expect(() =>
+		rewriteAntigravityAuthUrl(
+			"https://evil@accounts.google.com/o/oauth2/v2/auth?redirect_uri=http://127.0.0.1:43210/cb&state=1",
+		),
+	).toThrow(/unexpected OAuth authorization URL/);
+	expect(() =>
+		rewriteAntigravityAuthUrl(
+			"https://accounts.google.com:8443/o/oauth2/v2/auth?redirect_uri=http://127.0.0.1:43210/cb&state=1",
+		),
+	).toThrow(/unexpected OAuth authorization URL/);
+	expect(() =>
+		rewriteAntigravityAuthUrl("https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=not-a-url&state=1"),
+	).toThrow(/loopback/);
 });
 
 it("runs ensureReady, captures BROWSER OAuth URL with select_account, emits auth_url, and cleans up", async () => {
@@ -120,6 +133,9 @@ it("runs ensureReady, captures BROWSER OAuth URL with select_account, emits auth
 						expect(capturedBrowserPath).toBeTruthy();
 						const rawUrl =
 							"https://accounts.google.com/o/oauth2/v2/auth?client_id=demo&redirect_uri=http%3A%2F%2F127.0.0.1%3A54321%2Foauth2callback&state=st123&prompt=none";
+						// A spurious non-OAuth URL must be ignored without stopping capture for the real OAuth URL.
+						await execFileAsync(capturedBrowserPath, ["https://evil.example/not-oauth"], { env: childEnv });
+						await new Promise((r) => setTimeout(r, 80));
 						await execFileAsync(capturedBrowserPath, [rawUrl], { env: childEnv });
 						await new Promise((r) => setTimeout(r, 150));
 						await writeFile(tokenFile, JSON.stringify({ refresh_token: "fresh-token" }), "utf8");
@@ -156,6 +172,38 @@ it("runs ensureReady, captures BROWSER OAuth URL with select_account, emits auth
 		expect(emittedUrl.searchParams.get("state")).toBe("st123");
 		expect(JSON.parse(await readFile(tokenFile, "utf8"))).toEqual({ refresh_token: "fresh-token" });
 		expect(existsSync(dirname(capturedBrowserPath))).toBe(false);
+	} finally {
+		await rm(agentDir, { recursive: true, force: true });
+	}
+});
+
+it("restores stashed acp_token.json if browser capture initialization throws", async () => {
+	const agentDir = await mkdtemp(join(tmpdir(), "drone-agy-restore-"));
+	const tokenFile = join(agentDir, "antigravity-acp-provider", "gemini", "antigravity-acp", "acp_token.json");
+	const provider = wrapAntigravityProvider(
+		{
+			id: ANTIGRAVITY_ACP_PROVIDER_ID,
+			auth: { oauth: { login: vi.fn() } },
+		} as never,
+		async () => ({ authMode: "none", loggedIn: false, account: null }) as never,
+		() => agentDir,
+		{
+			ensureReady: async () => undefined,
+			createBrowserCapture: () => {
+				throw new Error("mkdtemp failed");
+			},
+		},
+	);
+	try {
+		await mkdir(dirname(tokenFile), { recursive: true });
+		await writeFile(tokenFile, JSON.stringify({ refresh_token: "keep-me" }), "utf8");
+		const login = (
+			provider.auth as unknown as {
+				oauth: { login(i: { notify: (e: Record<string, unknown>) => void }): Promise<unknown> };
+			}
+		).oauth.login;
+		await expect(login({ notify: () => undefined })).rejects.toThrow(/mkdtemp failed/);
+		expect(JSON.parse(await readFile(tokenFile, "utf8"))).toEqual({ refresh_token: "keep-me" });
 	} finally {
 		await rm(agentDir, { recursive: true, force: true });
 	}

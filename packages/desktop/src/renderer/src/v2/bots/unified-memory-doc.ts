@@ -243,6 +243,48 @@ function matchExistingEntry(
 	return undefined;
 }
 
+function preMatchSections(
+	parsed: readonly ParsedMemorySection[],
+	byKey: ReadonlyMap<string, MemoryEntryView>,
+	originalEntries: readonly MemoryEntryView[],
+): { matched: Array<MemoryEntryView | undefined>; seen: Set<string> } {
+	const matched = new Array<MemoryEntryView | undefined>(parsed.length);
+	const seen = new Set<string>();
+	const lock = (index: number, hit: MemoryEntryView | undefined) => {
+		if (!hit || seen.has(refKeyOf(hit))) return;
+		seen.add(refKeyOf(hit));
+		matched[index] = hit;
+	};
+	for (let i = 0; i < parsed.length; i++) {
+		const sec = parsed[i];
+		if (!sec) continue;
+		if (sec.refKey) lock(i, byKey.get(sec.refKey));
+		else if (sec.title) {
+			lock(
+				i,
+				originalEntries.find(
+					(e) =>
+						e.layer === sec.layer &&
+						!seen.has(refKeyOf(e)) &&
+						(e.title ?? "").trim() === sec.title &&
+						normalizeBody(e.body) === sec.body,
+				),
+			);
+		}
+	}
+	for (let i = 0; i < parsed.length; i++) {
+		const sec = parsed[i];
+		if (!sec || matched[i] || sec.refKey || !sec.title) continue;
+		lock(
+			i,
+			originalEntries.find(
+				(e) => e.layer === sec.layer && !seen.has(refKeyOf(e)) && (e.title ?? "").trim() === sec.title,
+			),
+		);
+	}
+	return { matched, seen };
+}
+
 /** 对比编辑后的 MEMORY.md 与原有条目，算出需要原地修改、新增和删除的操作集合。 */
 export function diffUnifiedMemoryDoc(
 	editedMarkdown: string,
@@ -253,28 +295,7 @@ export function diffUnifiedMemoryDoc(
 	for (const entry of originalEntries) byKey.set(refKeyOf(entry), entry);
 
 	const parsed = parseUnifiedMemoryDoc(editedMarkdown, options.projectAvailable ? "project" : "global");
-	const matched = new Array<MemoryEntryView | undefined>(parsed.length);
-	const seen = new Set<string>();
-
-	// 第一轮：优先锁定带显式 refKey 或同层精确标题的条目，避免改标题的条目抢占未改标题的条目。
-	for (let i = 0; i < parsed.length; i++) {
-		const sec = parsed[i];
-		if (!sec) continue;
-		const hit = sec.refKey
-			? byKey.get(sec.refKey)
-			: sec.title
-				? originalEntries.find(
-						(entry) =>
-							entry.layer === sec.layer &&
-							!seen.has(refKeyOf(entry)) &&
-							(entry.title ?? "").trim() === sec.title,
-					)
-				: undefined;
-		if (hit && !seen.has(refKeyOf(hit))) {
-			seen.add(refKeyOf(hit));
-			matched[i] = hit;
-		}
-	}
+	const { matched, seen } = preMatchSections(parsed, byKey, originalEntries);
 
 	const edits: Array<{ entry: MemoryEntryView; patch: MemoryEditPatch }> = [];
 	const creates: MemoryCreateInput[] = [];

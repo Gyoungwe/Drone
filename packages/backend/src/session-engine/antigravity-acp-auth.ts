@@ -129,15 +129,16 @@ function wrapAntigravityOAuth<TApi extends Api>(
 				if (signal?.aborted) throw new Error("Login cancelled");
 				const restore = await stashProfileToken(agentDir());
 				const captureFactory = options.createBrowserCapture ?? createAntigravityOAuthBrowserCapture;
-				const capture = notify
-					? captureFactory({
-							signal,
-							onAuthUrl: (url) => notify({ type: "auth_url", url }),
-						})
-					: null;
-				interactiveLoginState.active = true;
-				interactiveLoginState.capture = capture;
+				let capture: AntigravityOAuthBrowserCapture | null = null;
 				try {
+					capture = notify
+						? captureFactory({
+								signal,
+								onAuthUrl: (url) => notify({ type: "auth_url", url }),
+							})
+						: null;
+					interactiveLoginState.active = true;
+					interactiveLoginState.capture = capture;
 					return await baseOAuth.login(interaction);
 				} catch (error) {
 					await restore();

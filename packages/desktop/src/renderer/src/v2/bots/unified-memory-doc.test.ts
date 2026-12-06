@@ -248,3 +248,70 @@ describe("unified-memory-doc fenced code blocks and edge cases", () => {
 		]);
 	});
 });
+
+describe("unified-memory-doc duplicate title isolation", () => {
+	it("keeps same-title entries isolated across global and project layers", () => {
+		const globalShared = makeEntry({
+			layer: "global",
+			ref: { layer: "global", kind: "file", file: "style-g.md" },
+			title: "图表规范",
+			body: "全局默认 Arial 字体。",
+			claim: "fact",
+		});
+		const projectShared = makeEntry({
+			layer: "project",
+			ref: { layer: "project", kind: "file", file: "style-p.md" },
+			title: "图表规范",
+			body: "本项目主图双栏 180mm。",
+			claim: "judgment",
+			reviewAs: "judgment",
+		});
+		const crossLayerEdited = [
+			"# 全局记忆",
+			"",
+			"## 图表规范",
+			"全局默认 Arial 字体。",
+			"",
+			"# 本项目记忆",
+			"",
+			"## 图表规范",
+			"本项目主图改为 174mm。",
+		].join("\n");
+		const crossDiff = diffUnifiedMemoryDoc(crossLayerEdited, [globalShared, projectShared], {
+			projectAvailable: true,
+		});
+		expect(crossDiff.creates).toEqual([]);
+		expect(crossDiff.deletes).toEqual([]);
+		expect(crossDiff.edits).toEqual([
+			{
+				entry: projectShared,
+				patch: { title: "图表规范", body: "本项目主图改为 174mm。", claim: "judgment" },
+			},
+		]);
+	});
+
+	it("deletes the exact removed same-layer duplicate title without corrupting surviving sibling", () => {
+		const dupFirst = makeEntry({
+			layer: "global",
+			ref: { layer: "global", kind: "file", file: "dup-1.md" },
+			title: "质控标准",
+			body: "线粒体比例不超过 10%。",
+			claim: "fact",
+		});
+		const dupSecond = makeEntry({
+			layer: "global",
+			ref: { layer: "global", kind: "file", file: "dup-2.md" },
+			title: "质控标准",
+			body: "双细胞比例需低于 5%。",
+			claim: "judgment",
+			reviewAs: "judgment",
+		});
+		const afterDeleteFirst = ["# 全局记忆", "", "## 质控标准", "双细胞比例需低于 5%。"].join("\n");
+		const dupDiff = diffUnifiedMemoryDoc(afterDeleteFirst, [dupFirst, dupSecond], {
+			projectAvailable: false,
+		});
+		expect(dupDiff.edits).toEqual([]);
+		expect(dupDiff.creates).toEqual([]);
+		expect(dupDiff.deletes).toEqual([dupFirst]);
+	});
+});
