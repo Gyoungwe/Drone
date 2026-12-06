@@ -18,7 +18,7 @@
 | Workspace | 包名 | 职责与核心目录 |
 |---|---|---|
 | `packages/shared` | `@drone/shared` | 跨进程契约、TypeBox schema、IPC 域定义与共享纯逻辑：`packages/shared/src/host-api/`（所有新 IPC 域，如 `app.ts`、`bots.ts`、`compute.ts`、`handoffs.ts`、`items.ts`、`mcp.ts`、`memory.ts`、`packages.ts`、`permissions.ts`、`sessions.ts`、`settings.ts`）、`packages/shared/src/transcript/run-inspector.ts`、`packages/shared/src/research-skill-sources.json` |
-| `packages/backend` | `@drone/backend` | 宿主后端服务与 Pi 会话引擎：`packages/backend/src/session-engine/sdk.ts`（唯一允许直接持有 Pi SDK 运行时值的边界）、`packages/backend/src/services/session-construction.ts`、`packages/backend/src/mcp/native-extension.ts`、`packages/backend/src/mcp/policy-extension.ts`、`packages/backend/src/bots/`、`packages/backend/src/handoffs/`、`packages/backend/src/memory/`、`packages/backend/src/institutional/status.ts`、`packages/backend/src/services/zotero.ts`、`packages/backend/src/packages/` |
+| `packages/backend` | `@drone/backend` | 宿主后端服务与 Pi 会话引擎：`packages/backend/src/session-engine/sdk.ts`（唯一允许直接持有 Pi SDK 运行时值的边界）、`packages/backend/src/services/session-construction.ts`、`packages/backend/src/mcp/native-extension.ts`、`packages/backend/src/mcp/policy-extension.ts`、`packages/backend/src/bots/`、`packages/backend/src/handoffs/`、`packages/backend/src/memory/`、`packages/backend/src/institutional/status.ts`、`packages/backend/src/zotero/service.ts`、`packages/backend/src/packages/` |
 | `packages/compute` | `@drone/compute` | 远程/容器计算抽象层（仅依赖 `@drone/shared` 与 Node，IO 由组合根注入）；文档见 [compute.md](compute.md) 与 [compute-b3.md](compute-b3.md) |
 | `packages/harness` | `@gyoungwe/drone-harness` | 随 App 内置的科研 harness Pi 包：`packages/harness/src/index.ts`、`packages/harness/src/router/domains.ts`（15 领域能力路由）、`packages/harness/src/deliver-files/review-gate.ts`（交付前独立 Review 验签门禁）、`packages/harness/src/permissions/`、`packages/harness/agents/`（5 个内置 Bot：`main.md`、`literature.md`、`knowledge.md`、`analysis.md`、`review.md`）、`packages/harness/skills/`（16 个常驻/工作流 skill） |
 | `packages/desktop` | `@drone/desktop` | Electron 主进程、CJS preload 与统一 V2 Workbench 渲染层：`packages/desktop/src/main/ipc/`、`packages/desktop/src/renderer/src/v2/AppV2.tsx`、`packages/desktop/src/renderer/src/v2/INTERFACES.md`、`packages/desktop/electron-builder.yml` |
@@ -34,7 +34,7 @@
 | `@gyoungwe/pi-core` | `1.2.0` | 核心项目记忆、状态与基础工具 |
 | `@gyoungwe/pi-bots` | `0.1.2` | Bot B1–B4 名册、同行委派、独立 Review Bot 与签名 Handoff |
 | `@gyoungwe/pi-lab-tools` | `0.3.0` | 实验与通用科研辅助工具 |
-| `@gyoungwe/pi-studio` | `0.2.0` | 科研 Studio 交互画布、交付视图与可视化编辑工具 |
+| `@gyoungwe/pi-studio` | `0.2.0` | 能力发现、安全导入、技能沉淀与产物确定性校验（`studio_check`/`studio_verify`/`studio_import`/`studio_distill_skill`） |
 | `@gyoungwe/pi-knowledge` | `1.2.0` | 本地知识库、Vault 读写与 WebDAV 同步 |
 | `@gyoungwe/pi-research` | `1.1.1` | 文献检索、Zotero 写入与对账 |
 | `@gyoungwe/pi-inquiry` | `1.1.0` | 研究问题拆解与证据综合 |

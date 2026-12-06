@@ -30,37 +30,16 @@ export async function extractSafeTarGz(
 
 	await streamTarEntries(
 		archivePath,
-		(entry) => {
-			if (!entry.relativePath) return false;
-			entries += 1;
-			if (entries > maxEntries) throw new Error(`Archive exceeds ${maxEntries} entry limit`);
-			if (entry.typeFlag === 0x31 || entry.typeFlag === 0x32) {
-				throw new Error(`Archive contains disallowed symbolic links or hardlinks: ${entry.relativePath}`);
-			}
-			if (!isDirectoryType(entry.typeFlag) && !isRegularType(entry.typeFlag)) {
-				throw new Error(`Archive contains unsupported non-regular entry: ${entry.relativePath}`);
-			}
-			if (extractedBytes + entry.size > maxExtracted) {
-				throw new Error(`Archive exceeds ${maxExtracted}-byte extracted size limit`);
-			}
-			return isRegularType(entry.typeFlag);
-		},
+		(entry) => isRegularType(entry.typeFlag),
 		async (entry, body) => {
-			if (!entry.relativePath) return;
-			if (entry.typeFlag === 0x31 || entry.typeFlag === 0x32) {
-				throw new Error(`Archive contains disallowed symbolic links or hardlinks: ${entry.relativePath}`);
-			}
-			if (!isDirectoryType(entry.typeFlag) && !isRegularType(entry.typeFlag)) {
-				throw new Error(`Archive contains unsupported non-regular entry: ${entry.relativePath}`);
-			}
-			const lowered = entry.relativePath.toLowerCase();
-			if (seen.has(lowered)) throw new Error(`Archive contains duplicate path: ${entry.relativePath}`);
-			seen.add(lowered);
 			const target = join(extractDir, ...entry.relativePath.split("/"));
 			if (isDirectoryType(entry.typeFlag)) {
 				await fs.mkdir(target, { recursive: true });
 				return;
 			}
+			const lowered = entry.relativePath.toLowerCase();
+			if (seen.has(lowered)) throw new Error(`Archive contains duplicate path: ${entry.relativePath}`);
+			seen.add(lowered);
 			const bytes = body ?? Buffer.alloc(0);
 			extractedBytes += bytes.length;
 			if (extractedBytes > maxExtracted) {
@@ -69,6 +48,23 @@ export async function extractSafeTarGz(
 			await fs.mkdir(dirname(target), { recursive: true });
 			await fs.writeFile(target, bytes, { flag: "wx" });
 		},
-		maxUncompressed,
+		{
+			maxStreamBytes: maxUncompressed,
+			stripTopLevel: false,
+			rejectPaxLinkPath: true,
+			onHeader: (entry) => {
+				if (entry.typeFlag === 0x31 || entry.typeFlag === 0x32) {
+					throw new Error(`Archive contains disallowed symbolic links or hardlinks: ${entry.relativePath}`);
+				}
+				if (!isDirectoryType(entry.typeFlag) && !isRegularType(entry.typeFlag)) {
+					throw new Error(`Archive contains unsupported non-regular entry: ${entry.relativePath}`);
+				}
+				entries += 1;
+				if (entries > maxEntries) throw new Error(`Archive exceeds ${maxEntries} entry limit`);
+				if (isRegularType(entry.typeFlag) && extractedBytes + entry.size > maxExtracted) {
+					throw new Error(`Archive exceeds ${maxExtracted}-byte extracted size limit`);
+				}
+			},
+		},
 	);
 }

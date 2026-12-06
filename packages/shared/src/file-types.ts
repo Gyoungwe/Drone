@@ -194,7 +194,7 @@ export function fileTypeOf(name: string): FileTypeLookup {
 	const special = specialEntry(inner);
 	if (special) return { ...special, gzip };
 	const dot = inner.lastIndexOf(".");
-	const ext = dot >= 0 ? inner.slice(dot + 1) : "";
+	const ext = dot > 0 ? inner.slice(dot + 1) : "";
 	const hit = ext ? REGISTRY.get(ext) : undefined;
 	return hit ? { ...hit, gzip } : { ...UNKNOWN_FILE_TYPE, ext, gzip };
 }

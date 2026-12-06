@@ -1,5 +1,5 @@
 import { unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { ContextManagerMode, PermissionMode } from "@drone/shared";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { readChannelWatchEnabled, writeChannelWatchEnabled } from "@gyoungwe/drone-harness/channel";
@@ -12,6 +12,7 @@ import { ProjectResourceLoader } from "../project/trust-loader";
 import { addAllowedPattern } from "../project/workspace-store";
 import { createDroneRuntime } from "../runtime";
 import { forgetInbox } from "../session/durable-inbox";
+import { sessionSidecarDir } from "../session/intent-journal";
 import { TraceRecorder } from "../session/trace";
 import { getAgentDir } from "../session-engine/engine";
 import {
@@ -33,6 +34,7 @@ import type { SessionHost } from "./session-host";
 import { SessionLifecycleService } from "./session-lifecycle";
 import { SessionMessageService } from "./session-messages";
 import { SessionModelsService } from "./session-models";
+import { assertDeletableSessionFile } from "./session-move";
 import { SessionPackageVersions } from "./session-package-versions";
 import { SessionResourceService } from "./session-resources";
 import { SubagentService } from "./subagents";
@@ -200,22 +202,45 @@ export async function deleteSessionOnHost(
 	const entry = host.registry.get(sessionId);
 	const sessionDir = entry?.session.sessionManager.getSessionDir();
 	const file = sessionFile ?? entry?.session.sessionManager.getSessionFile();
-	if (entry) await host.closeSession(sessionId);
 	if (!file) throw new Error(`Session file not found: ${sessionId}`);
+	const agentDir = getAgentDir();
+	await assertDeletableSessionFile(file, [join(agentDir, "sessions"), join(agentDir, "sessions-subagents")]);
+	if (entry) await host.closeSession(sessionId);
 	await unlink(file);
-	if (sessionDir) await TraceRecorder.removeAll(sessionDir, sessionId);
+	forgetInbox(file);
+	const dir = sessionDir ?? dirname(file);
+	await TraceRecorder.removeAll(dir, sessionId);
+	const sidecar = sessionSidecarDir(dir);
+	const base = basename(file);
+	await Promise.all([
+		unlink(join(sidecar, `${base}.inbox.json`)).catch(() => undefined),
+		unlink(join(sidecar, `${base}.intents.jsonl`)).catch(() => undefined),
+	]);
 	log.info("session deleted", sessionId);
 }
 
-export async function disposeSessionHost(host: SessionHost): Promise<void> {
+export async function disposeSessionHost(
+	host: SessionHost & { readonly activeEventBuses?: Set<EventBus> },
+): Promise<void> {
 	host.modelWait.dispose();
+	for (const entry of host.registry.list()) {
+		if (entry.session.sessionFile) forgetInbox(entry.session.sessionFile);
+	}
 	await host.registry.disposeAll((session) => host.sessionEngine.dispose(session));
 	await host.harness.knowledge.dispose();
 	host.getEventService().clear();
 	host.approvals.dispose();
+	for (const gates of host.askGates.values()) {
+		for (const gate of gates) gate.dispose();
+	}
+	host.askGates.clear();
 	host.sessionPermissions.dispose();
+	host.askHandlers.clear();
 	host.trustHandlers.clear();
 	host.askResolvedHandlers.clear();
+	host.loginHandlers.clear();
+	host.mcpHandlers.clear();
+	host.activeEventBuses?.clear();
 	host.projectTrust.dispose();
 	host.traces.disposeAll();
 	await host.runtime.dispose();

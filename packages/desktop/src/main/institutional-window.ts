@@ -111,8 +111,10 @@ export function createElectronInstitutionalBrowserPort(): InstitutionalBrowserPo
 		): Promise<void> {
 			const win = getOrCreateLoginWindow(state, partition, onNavigate);
 			await win.loadURL(url);
-			win.show();
-			win.focus();
+			if (!win.isDestroyed()) {
+				win.show();
+				win.focus();
+			}
 		},
 
 		fetch: fetchWithPartition,

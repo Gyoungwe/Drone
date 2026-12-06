@@ -49,6 +49,26 @@ describe("downloadHttps", () => {
 		);
 	});
 
+	it("strips sensitive headers on cross-origin redirects", async () => {
+		const seen: Array<{ url: string; headers: Record<string, string> }> = [];
+		const fetcher: HttpsDownloadFetcher = async (url, init) => {
+			seen.push({ url, headers: init.headers });
+			if (url === "https://example.test/start") {
+				return new Response(null, { status: 302, headers: { location: "https://cdn.example.test/end" } });
+			}
+			return new Response("ok");
+		};
+		await downloadHttps("https://example.test/start", {
+			...options,
+			headers: { Authorization: "Bearer secret", "X-Api-Key": "k", "X-Custom": "keep" },
+			fetcher,
+		});
+		expect(seen[0]?.headers.Authorization).toBe("Bearer secret");
+		expect(seen[1]?.headers.Authorization).toBeUndefined();
+		expect(seen[1]?.headers["X-Api-Key"]).toBeUndefined();
+		expect(seen[1]?.headers["X-Custom"]).toBe("keep");
+	});
+
 	it("decodes strict UTF-8 text only", () => {
 		expect(decodeUtf8Text(Buffer.from("\uFEFFok"))).toBe("ok");
 		expect(() => decodeUtf8Text(Buffer.from([0xff, 0xfe, 0x00]))).toThrow();

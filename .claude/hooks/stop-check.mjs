@@ -63,13 +63,18 @@ if (changed.length === 0) {
 	process.exit(0);
 }
 
+const hasTypecheckScript = (name) => {
+	const pkgPath = `packages/${name}/package.json`;
+	if (!existsSync(pkgPath)) return false;
+	try {
+		return Boolean(JSON.parse(readFileSync(pkgPath, "utf8")).scripts?.typecheck);
+	} catch {
+		return false;
+	}
+};
 const workspaces = [
 	...new Set(changed.map((file) => file.match(/^packages\/([^/]+)\//)?.[1]).filter(Boolean)),
-].filter(
-	(name) =>
-		existsSync(`packages/${name}/package.json`) &&
-		JSON.parse(readFileSync(`packages/${name}/package.json`, "utf8")).scripts?.typecheck,
-);
+].filter(hasTypecheckScript);
 const steps = [
 	["npx", ["biome", "check", "--no-errors-on-unmatched", ...changed]],
 	["node", ["scripts/check-structure.mjs"]],
@@ -78,8 +83,10 @@ const steps = [
 const failures = [];
 for (const [command, args] of steps) {
 	const result = spawnSync(command, args, { encoding: "utf8" });
-	if (result.status !== 0)
-		failures.push(`$ ${command} ${args.join(" ")}\n${result.stdout}${result.stderr}`.slice(-4000));
+	if (result.status !== 0) {
+		const output = result.error ? String(result.error) : `${result.stdout ?? ""}${result.stderr ?? ""}`;
+		failures.push(`$ ${command} ${args.join(" ")}\n${output}`.slice(-4000));
+	}
 }
 if (failures.length > 0) {
 	emitDecision(engine, "Stop", {

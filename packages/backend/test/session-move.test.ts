@@ -1,11 +1,23 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Message } from "@earendil-works/pi-ai";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { moveSessionToProject, type SessionMoveDeps } from "../src/services/session-move";
+import {
+	assertDeletableSessionFile,
+	moveSessionToProject,
+	type SessionMoveDeps,
+} from "../src/services/session-move";
 
 /** 每个用例的临时目录（beforeEach 重建） */
 const dirs = { root: "", a: "", b: "" };
@@ -173,5 +185,17 @@ describe("moveSessionToProject: rollback", () => {
 		).rejects.toThrow("trace cleanup failed");
 		expect(existsSync(file)).toBe(false);
 		expect(existsSync(forkToCwd.mock.results[0]?.value as string)).toBe(true);
+	});
+
+	it("assertDeletableSessionFile blocks arbitrary files outside sessions root and symlinks", async () => {
+		const { file } = makeSession();
+		const sessionsRoot = join(dirs.root, "sessions-a");
+		const outside = join(dirs.root, "id_rsa");
+		writeFileSync(outside, "secret");
+		await expect(assertDeletableSessionFile(file, [sessionsRoot])).resolves.toBeUndefined();
+		await expect(assertDeletableSessionFile(outside, [sessionsRoot])).rejects.toThrow(/outside/iu);
+		const link = join(sessionsRoot, "escape.jsonl");
+		symlinkSync(outside, link);
+		await expect(assertDeletableSessionFile(link, [sessionsRoot])).rejects.toThrow(/regular file/iu);
 	});
 });

@@ -34,6 +34,15 @@ describe("recall tool", () => {
 		expect(redactRecall("token: sk-1234567890abcdef and https://user:pw@example.com/a?k=1")).toBe(
 			"token: [redacted token] and https://example.com/a",
 		);
+		const pemWithToken =
+			"-----BEGIN PRIVATE KEY-----\nsk-1234567890abcdef\nMIIEvgIBADANBg==\n-----END PRIVATE KEY-----";
+		expect(redactRecall(pemWithToken)).toBe("[redacted key]");
+		expect(redactRecall("cli -token secret123 -password mypass api-key-v2=val999")).not.toMatch(
+			/secret123|mypass|val999/,
+		);
+		expect(redactRecall("bypass: true commit 74b7fba330c7900ede3c19ff8d555b050ebae94b")).toBe(
+			"bypass: true commit 74b7fba330c7900ede3c19ff8d555b050ebae94b",
+		);
 		const appended: Array<{ type: string; data: unknown }> = [];
 		const tool = makeHarnessRecallTool({
 			appendEntry: (type: string, data: unknown) => appended.push({ type, data }),

@@ -40,6 +40,9 @@ export const enError: typeof zhError = {
 		rateLimit: "Too many requests or server-side throttling; try again shortly.",
 		compact: "Context is too long. Run /compact to compress, or fork from here to start a new session.",
 		network: "Network connection issue; check your connection and retry.",
+		streamGuard: "Abnormal model output (pathological stream) was aborted by the safety guard.",
+		modelTimeout:
+			"No new model events for 5 minutes. Check your model service or continue the remaining work in this conversation. Completed tool operations are not automatically repeated.",
 	},
 	retrying: "Auto-retrying · attempt {attempt}/{maxAttempts} · waiting {delay}s",
 	modelWaiting:

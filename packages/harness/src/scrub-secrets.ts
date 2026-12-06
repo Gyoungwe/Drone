@@ -13,7 +13,12 @@ const QUOTED_OR_WORD = `("[^"]*"?|'[^']*'?|[^\\s"';&|]+)`;
 const SECRET_FLAGS =
 	"password|passwd|pass|token|api-key|apikey|access-token|auth-token|secret|client-secret|secret-key|access-key";
 const SECRET_NAME =
-	"[A-Za-z0-9_]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIAL)[A-Za-z0-9_]{0,63}";
+	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS|CREDENTIAL)[A-Za-z0-9_-]{0,63}";
+const SECRET_COLON_NAME =
+	"[A-Za-z0-9_-]{0,63}(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)[A-Za-z0-9_-]{0,63}";
+const PRIVATE_KEY_RE =
+	/-----BEGIN [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----|$)/g;
+const RECALL_SENTINEL_RE = /^__DRONE_RECALL_(?:TOKEN|KEY|VAL)__$/;
 const SECRET_HEADER = "(?:[A-Za-z0-9]{1,20}-){0,4}(?:api-?key|token|secret|cookie|password|passwd)";
 const JSON_SECRET =
 	"api[_-]?key|access[_-]?token|refresh[_-]?token|token|secret|client[_-]?secret|private[_-]?key|password|passwd";
@@ -26,10 +31,7 @@ const TOKENS = [
 
 /** In order. A capture group 1 (flag or header name) is kept and only the rest of the match redacted. */
 const SECRET_RULES: readonly (readonly [SecretKind | TokenKind, RegExp])[] = [
-	[
-		"privateKey",
-		/-----BEGIN [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}(?:PRIVATE KEY|CREDENTIAL)-----|$)/g,
-	],
+	["privateKey", PRIVATE_KEY_RE],
 	["authHeader", /\b((?:[Bb]earer|[Bb]asic)\s+)[A-Za-z0-9._~+/=:-]{6,}/g],
 	[
 		"authHeader",
@@ -59,7 +61,8 @@ const SECRET_RULES: readonly (readonly [SecretKind | TokenKind, RegExp])[] = [
 		"secretFlag",
 		new RegExp(`(\\bconfig(?:ure)?\\s+set\\s+${CONFIG_SECRET}(?:=|\\s+))${QUOTED_OR_WORD}`, "gi"),
 	],
-	["secretAssignment", new RegExp(`\\b(${SECRET_NAME}\\s*[:=]\\s*)${QUOTED_OR_WORD}`, "gi")],
+	["secretAssignment", new RegExp(`\\b(${SECRET_NAME}\\s*=\\s*)${QUOTED_OR_WORD}`, "gi")],
+	["secretAssignment", new RegExp(`\\b(${SECRET_COLON_NAME}\\s*:\\s*)${QUOTED_OR_WORD}`, "gi")],
 	["secretAssignment", new RegExp(`(["'](?:${JSON_SECRET})["']\\s*:\\s*)("[^"]*"?|'[^']*'?)`, "gi")],
 	["urlCredential", /(\b[a-z][a-z0-9+.-]{0,15}:\/\/[^\s/@:"']{0,256}:)[^\s/@"']{1,256}(?=@)/gi],
 	["urlCredential", /(\b[a-z][a-z0-9+.-]{0,15}:\/\/)[^\s/@:"'[]{20,256}(?=@)/gi],
@@ -76,6 +79,7 @@ export function redactSecrets(
 	text: string,
 	count?: (kind: SecretKind | TokenKind) => void,
 	placeholder: string | ((kind: SecretKind | TokenKind) => string) = REDACTED,
+	options?: { highEntropy?: boolean },
 ): string {
 	let out = text;
 	const marker = (kind: SecretKind | TokenKind) =>
@@ -84,19 +88,21 @@ export function redactSecrets(
 		const token = marker(kind);
 		out = out.replace(pattern, (match: string, keep: unknown) => {
 			const kept = typeof keep === "string" ? keep : "";
-			if (match === `${kept}${token}` || match.includes(REDACTED) || match.includes("__DRONE_RECALL_"))
-				return match;
+			const val = match.slice(kept.length);
+			if (val === token || val === REDACTED || RECALL_SENTINEL_RE.test(val)) return match;
 			count?.(kind);
 			return `${kept}${token}`;
 		});
 	}
-	const entropyToken = marker("highEntropy");
-	for (const [pattern, looksRandom] of HIGH_ENTROPY) {
-		out = out.replace(pattern, (run) => {
-			if (!looksRandom(run)) return run;
-			count?.("highEntropy");
-			return entropyToken;
-		});
+	if (options?.highEntropy !== false) {
+		const entropyToken = marker("highEntropy");
+		for (const [pattern, looksRandom] of HIGH_ENTROPY) {
+			out = out.replace(pattern, (run) => {
+				if (!looksRandom(run)) return run;
+				count?.("highEntropy");
+				return entropyToken;
+			});
+		}
 	}
 	return out;
 }
@@ -124,19 +130,28 @@ export function redactRecallText(text: string): string {
 			return "[redacted URL]";
 		}
 	});
-	// Redact known token prefixes before generic key=value assignments so `token: sk-...` yields `[redacted token]`.
-	const tokensTagged = urlsStripped
+	// Redact PEM blocks first so embedded token substrings cannot interfere, then known tokens & single-dash flags.
+	const preTagged = urlsStripped
+		.replaceAll(PRIVATE_KEY_RE, "__DRONE_RECALL_KEY__")
 		.replaceAll(new RegExp(`\\b(?:${TOKENS})`, "g"), "__DRONE_RECALL_TOKEN__")
 		.replaceAll(
 			/(\\?["'])--?(?:api[_-]?key|access[_-]?token|token|secret|password|authorization|credential)(?:\\?["'])\s*,\s*(\\?["'])[^"'\\]*(\\?["'])/giu,
 			"$1$2[redacted]$3",
+		)
+		.replaceAll(
+			/((?:^|\s)-(?:api[_-]?key|access[_-]?token|token|secret|password|authorization|credential)(?:=|\s+))(?:"[^"]*"|'[^']*'|[^\s,;]+)/giu,
+			"$1__DRONE_RECALL_VAL__",
 		);
-	return redactSecrets(tokensTagged, undefined, (kind) =>
-		kind === "knownToken"
-			? "__DRONE_RECALL_TOKEN__"
-			: kind === "privateKey"
-				? "__DRONE_RECALL_KEY__"
-				: "__DRONE_RECALL_VAL__",
+	return redactSecrets(
+		preTagged,
+		undefined,
+		(kind) =>
+			kind === "knownToken"
+				? "__DRONE_RECALL_TOKEN__"
+				: kind === "privateKey"
+					? "__DRONE_RECALL_KEY__"
+					: "__DRONE_RECALL_VAL__",
+		{ highEntropy: false },
 	)
 		.replaceAll("__DRONE_RECALL_TOKEN__", "[redacted token]")
 		.replaceAll("__DRONE_RECALL_KEY__", "[redacted key]")

@@ -41,6 +41,18 @@ export interface FollowRedirectsOptions {
 export const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 5;
 const MAX_URL_LENGTH = 4096;
+const SENSITIVE_REDIRECT_HEADERS = new Set(["authorization", "cookie", "proxy-authorization", "x-api-key"]);
+
+function headersForHop(
+	headers: Record<string, string>,
+	origin: string,
+	startOrigin: string,
+): Record<string, string> {
+	if (origin === startOrigin) return headers;
+	return Object.fromEntries(
+		Object.entries(headers).filter(([key]) => !SENSITIVE_REDIRECT_HEADERS.has(key.toLowerCase())),
+	);
+}
 
 /** Parse a user-supplied download URL; only credential-free `https:` URLs are accepted. */
 export function parseHttpsUrl(value: string, base?: URL): URL {
@@ -64,12 +76,12 @@ export async function followRedirects(
 		const response = await fetcher(url.href, {
 			...(options.method ? { method: options.method } : {}),
 			signal: options.signal,
-			headers: options.headers,
+			headers: headersForHop(options.headers, url.origin, start.origin),
 			redirect: "manual",
 		});
 		if (!REDIRECT_STATUSES.has(response.status ?? 0)) return { response, url };
 		const location = response.headers?.get("location")?.trim();
-		await response.body?.cancel();
+		await response.body?.cancel().catch(() => undefined);
 		if (!location) {
 			throw options.missingLocationError?.() ?? new Error("Download redirect is invalid");
 		}
@@ -87,7 +99,10 @@ export async function readBoundedBytes(
 	onOverflow: () => Error = () => new Error(`Download exceeds the ${maxBytes}-byte limit`),
 ): Promise<Buffer> {
 	const declared = Number(response.headers?.get("content-length") ?? "0");
-	if (Number.isFinite(declared) && declared > maxBytes) throw onOverflow();
+	if (Number.isFinite(declared) && declared > maxBytes) {
+		await response.body?.cancel().catch(() => undefined);
+		throw onOverflow();
+	}
 	if (response.body) {
 		const reader = response.body.getReader();
 		const chunks: Uint8Array[] = [];
@@ -131,7 +146,10 @@ export async function downloadHttps(value: string, options: HttpsDownloadOptions
 			headers: { accept: options.accept, ...options.headers },
 			signal: controller.signal,
 		});
-		if (!response.ok) throw new Error(`Download failed with HTTP ${response.status ?? 0}`);
+		if (!response.ok) {
+			await response.body?.cancel().catch(() => undefined);
+			throw new Error(`Download failed with HTTP ${response.status ?? 0}`);
+		}
 		if (!response.body) throw new Error("Download returned no content");
 		const bytes = await readBoundedBytes(response, options.maxBytes);
 		const sha256 = createHash("sha256").update(bytes).digest("hex");

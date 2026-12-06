@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -11,6 +11,7 @@ import {
 	observeInbox,
 } from "../src/session/durable-inbox";
 import { SessionRecovery } from "../src/session/recovery";
+import { migrateDronePrivateFiles } from "../src/storage/drone-dir";
 
 const dirs: string[] = [];
 const file = () => {
@@ -92,5 +93,20 @@ describe("durable inbox", () => {
 		const recovery = new SessionRecovery();
 		recovery.forget("s1");
 		expect(recovery.isRecovering("s1")).toBe(false);
+	});
+});
+
+describe("durable inbox legacy migration", () => {
+	it("migrates legacy sessions/<project>/*.inbox.json into drone/traces/<project>/", () => {
+		const sessionFile = file();
+		const agentDir = dirname(dirname(dirname(sessionFile)));
+		const legacyInbox = `${sessionFile}.inbox.json`;
+		writeFileSync(
+			legacyInbox,
+			JSON.stringify({ version: 1, queued: [{ requestId: "r1", text: "hi", ts: 1 }], delivered: [] }),
+		);
+		migrateDronePrivateFiles(agentDir);
+		expect(existsSync(legacyInbox)).toBe(false);
+		expect(new DurableInbox(inboxPath(sessionFile)).pending().map((i) => i.requestId)).toEqual(["r1"]);
 	});
 });

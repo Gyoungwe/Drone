@@ -70,7 +70,7 @@ T678 让 `handoff_candidates` 在用户确认采纳后由宿主组装 Zotero 参
 错误信息指向 Pi SDK 的导出不存在，看起来像 SDK 版本对不上。
 
 真因是 `postinstall: patch-package` 没跑。仓库给
-`@earendil-works+pi-coding-agent@1.7.0`（升级前是 1.1.0）和 `thinking-orbs@0.3.1` 打了补丁；
+`@earendil-works+pi-coding-agent@1.8.0`（升级前是 1.1.0 / 1.7.0）和 `thinking-orbs@0.3.1` 打了补丁；
 补丁没应用，SDK 的类型导出就少了一截。
 
 修法：worktree 里补跑一次 `npx patch-package`。

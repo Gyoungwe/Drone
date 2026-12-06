@@ -3,14 +3,23 @@ import { JsonStore } from "../json-store";
 import { droneDir } from "../storage/drone-dir";
 import { readAgentJsonModelField } from "./agent-json-field";
 
-const MODEL_REF_PATTERN = /^[^\s/]+\/[^\s/]+$/u;
+const MODEL_REF_PATTERN = /^[^/\s]+\/\S+$/u;
 const LEGACY_DRONE_KEY = "drone";
+
+function parsePrefsObject(raw: string): Record<string, unknown> {
+	const parsed: unknown = JSON.parse(raw.replace(/^\uFEFF/u, ""));
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+		throw new Error("model-prefs.json must contain a JSON object");
+	}
+	return parsed as Record<string, unknown>;
+}
 
 function prefsStore(agentDir: string): JsonStore<Record<string, unknown>> {
 	return new JsonStore<Record<string, unknown>>({
 		path: join(droneDir(agentDir), "model-prefs.json"),
 		storageId: "agent-model-prefs",
 		defaultValue: () => ({}),
+		parse: parsePrefsObject,
 	});
 }
 

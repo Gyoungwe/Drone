@@ -329,11 +329,12 @@ export function createAntigravityAcpExtensionFactory(
 
 /** Remove profile-scoped Antigravity ACP credentials on logout. */
 export async function clearAntigravityAcpProfileCredentials(agentDir = getAgentDir()): Promise<void> {
+	// Close live subprocesses first so they cannot recreate token files or hold locks on Windows.
+	await closeActiveAntigravityConnections();
 	await Promise.all([
 		rm(profileCredentialDir(agentDir), { recursive: true, force: true }),
 		rm(droneAntigravityDirs(agentDir).root, { recursive: true, force: true }),
 	]);
-	await closeActiveAntigravityConnections();
 }
 
 export async function clearAntigravityAcpCredentialsForProvider(

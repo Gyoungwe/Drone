@@ -39,5 +39,7 @@ describe("file type registry", () => {
 		expect(contentTypeOf("font.woff2")).toBe("font/woff2");
 		expect(contentTypeOf("module.wasm")).toBe("application/wasm");
 		expect(contentTypeOf("reads.fastq.gz")).toBe("application/octet-stream");
+		expect(contentTypeOf("/tmp/.html")).toBe("application/octet-stream");
+		expect(contentTypeOf(".json")).toBe("application/octet-stream");
 	});
 });

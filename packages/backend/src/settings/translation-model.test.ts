@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { ModelPrefsService } from "./model-prefs";
 import { readTranslationModel, writeTranslationModel } from "./translation-model";
 
 const tempDirs: string[] = [];
@@ -63,5 +64,21 @@ describe("translation-model settings persistence", () => {
 		writeFileSync(join(dir, "drone", "model-prefs.json"), "{ broken json");
 		expect(await readTranslationModel(dir)).toBeNull();
 		await expect(writeTranslationModel(dir, "openai/gpt-4o-mini")).rejects.toThrow();
+	});
+
+	it("accepts multi-slash provider/model IDs and survives ModelPrefsService cached writes", async () => {
+		const dir = makeAgentDir();
+		const prefs = new ModelPrefsService(join(dir, "drone", "model-prefs.json"));
+		expect(await writeTranslationModel(dir, "openrouter/google/gemini-2.5-flash")).toBe(
+			"openrouter/google/gemini-2.5-flash",
+		);
+		await prefs.getPrefs();
+		expect(await writeTranslationModel(dir, "anthropic/claude-3-5-haiku")).toBe("anthropic/claude-3-5-haiku");
+		await prefs.setModelHidden("openai", "gpt-4o", true);
+		expect(await readTranslationModel(dir)).toBe("anthropic/claude-3-5-haiku");
+
+		expect(await writeTranslationModel(dir, null)).toBeNull();
+		await prefs.setModelHidden("openai", "gpt-4o", false);
+		expect(await readTranslationModel(dir)).toBeNull();
 	});
 });
