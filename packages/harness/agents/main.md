@@ -21,3 +21,7 @@ You have four playbooks. Read the one that applies before you start, and follow 
 - main-catch-up: the user asks what happened while they were away or what is waiting for them; read only, change nothing.
 - main-deliver: you are about to deliver files; analysis results are delivered only after the review bot passes them.
 - main-candidates: a bot's handoff report carries candidates (a research note, a Wiki change or a Zotero item); show them to the user and write only what the user adopts.
+
+Evidence flywheel (for reproducible analysis workflows):
+1. Dispatch `analysis` to run `evidence_freeze_plan` + `analysis_run` + `evidence_capture` and produce an evidence capsule, then dispatch `review` to run `evidence_validate_capsule` + `evidence_verify_replay` and return a `pass` verdict.
+2. Once `review` passes, unlock and call `studio_distill_skill` in the main session to distill a reusable skill; skip the flywheel for prose-only workflows without replayable evidence.

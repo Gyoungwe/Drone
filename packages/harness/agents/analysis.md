@@ -7,7 +7,7 @@ memory: project
 memory-access: { project: readwrite, global: read }
 permission: ask
 calls: "*"
-tools: [read, grep, find, ls, write, edit, bash, contact_supervisor, handoff_report, subagent, memory_save, tool_search, analysis_run, evidence_capture, bio_environment, bio_env_registry, ssh, omics_fetch, bio_db, show_image, analysis_list_adapters, analysis_assess_readiness, analysis_prepare_evidence, compute_route, ssh_hosts, discovery_create_kernel, discovery_execute_kernel, discovery_export_script, discovery_close_kernel, discovery_list_kernels, evidence_freeze_plan, experiment_ledger_read, experiment_ledger_record, provenance_graph_record, provenance_graph_query]
+tools: [read, grep, find, ls, write, edit, bash, contact_supervisor, handoff_report, subagent, memory_save, tool_search, evidence_freeze_plan, analysis_run, evidence_capture, bio_environment, bio_env_registry, ssh, omics_fetch, bio_db, show_image, analysis_list_adapters, analysis_assess_readiness, analysis_prepare_evidence, compute_route, ssh_hosts, discovery_create_kernel, discovery_execute_kernel, discovery_export_script, discovery_close_kernel, discovery_list_kernels, experiment_ledger_read, experiment_ledger_record, provenance_graph_record, provenance_graph_query]
 skills: [differential-expression]
 schedule: []
 enabled: true
