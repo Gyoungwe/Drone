@@ -410,3 +410,13 @@
   - Wiki 节点自动中文/清洗短名；知识库能力条新增「深度内容整理」与记忆「主题分组 / 整理记忆」归并弹窗；日程页支持「月 / 周」切换与点击格子起止时间新建手动计划或 Bot 任务。复用 `EditorialModal`、`WorkbenchShell`。
 - **主会话进程流 Jev 第一行与记忆/知识库召回同轨（T839e，`v2/conversation/{ProcessBlock,process-context-steps.ts,JevRouteNote,StepKindChip}`、`shared/src/context-recall.ts`）**：
   - `ProcessBlock` 将 `Jev` 置顶第 1 行，紧随首轮自动召回与 Agent 主动召集的 `记忆` / `知识库` 步骤，与思考/工具调用同轨呈现。
+
+## 文献 Top Layer 弹层、1:1 原版对照阅读、技能双层仓库目录与 ACP 权限桥接（T840a–T840c）
+
+- **文献顶栏原生 `popover="auto"` + CSS Anchor 弹层与 1:1 真实 PDF 对照（T840a，`v2/literature/{LiteratureToolPopovers,LiteratureMarkPopover,LiteratureParallelView,LiteratureCanvas,pdf-layout-blocks.ts,pdf-figure-crops.ts,use-lit-pdf-reader.ts,literature-upgrade.css}`）**：
+  - `LiteratureToolPopovers` / `LiteratureMarkPopover` 改用 Chromium 原生 Top Layer `popover="auto"` + `anchor-name` / `position-anchor` / `position-try-fallbacks: flip-block, flip-inline`，脱离顶栏 `overflow` 裁切，零越界。
+  - `LiteratureParallelView`（`pdfCanvasRef / pdfPageSize / pdfRendering / blocks`）左侧直接渲染真实 PDF `<canvas>` 与版面坐标热区，右侧由 `pdf-layout-blocks.ts` 保留文章大标题 / 章节标题 / 正文层级，并由 `pdf-figure-crops.ts` 裁切原图嵌入译文流，双侧悬停与滚动 1:1 联动。复用 `WorkbenchShell`、`v2-cap-btn`。
+- **技能两级来源仓库目录模板（T840b，`v2/skills/{SkillRepoGroupList,SkillRepoActions,skill-repo-groups.ts,SkillsParts,skills.css}`）**：
+  - `SkillRepoGroupList` + `skill-repo-groups.ts` 将已安装技能按上游来源仓库归组为「顶部仓库分类跳转目录条 → 一级仓库标题（含 `Gyoungwe/Drone` 与第三方仓库）→ 二级缩进技能列表」，`RepoGroupActions`（`SkillRepoActions.tsx`）统一全部仓库标题右侧「检查更新 / 更新」排版。复用 `CapabilityRow`、`SkillPreviewPane`、`v2-cap-btn`。
+- **Antigravity ACP 权限桥接与过程块文案（T840c，`backend/src/session-engine/antigravity-acp-permission.ts`、`v2/conversation/{process-model.ts,step-text.ts}`）**：
+  - `ProcessBlock` 识别 `antigravity_acp_permission`，展示「等待 / 已完成 / 失败 Antigravity 操作授权」而非原始 UUID；后端通过 `INTERNAL_PROVIDER_BRIDGE_TOOLS` 与 `protectInternalProviderBridgeTools` 防止 Bot 切换裁剪并联动会话权限模式（`default` 经 `AskGate` 弹窗选择、`fullAccess` 自动放行）。

@@ -73,6 +73,64 @@ describe("T840a Fix 1 — Top Layer popover='auto' + CSS Anchor Positioning", ()
 	});
 });
 
+const TWO_COL_SPANS: LitPdfTextSpan[] = [
+	{
+		key: "0",
+		str: "Insect Science (2025) DOI: 10.1111/1744-7917",
+		left: 40,
+		top: 24,
+		fontSize: 9,
+		width: 260,
+	},
+	{
+		key: "1",
+		str: "Chromatin remodeling in migratory locusts",
+		left: 40,
+		top: 68,
+		fontSize: 18,
+		width: 420,
+		isBold: true,
+	},
+	{
+		key: "2",
+		str: "Wei Zhang, Li Wang, Institute of Zoology",
+		left: 40,
+		top: 108,
+		fontSize: 10,
+		width: 320,
+	},
+	{ key: "3", str: "Abstract", left: 40, top: 160, fontSize: 12, width: 64, isBold: true },
+	{ key: "4", str: "Locust phase polyphenism involves", left: 40, top: 184, fontSize: 10, width: 220 },
+	{
+		key: "5",
+		str: "rapid chromatin accessibility shifts.",
+		left: 40,
+		top: 198,
+		fontSize: 10,
+		width: 220,
+	},
+	{
+		key: "6",
+		str: "Further left column continuation line.",
+		left: 40,
+		top: 212,
+		fontSize: 10,
+		width: 220,
+	},
+	{ key: "7", str: "Introduction", left: 320, top: 160, fontSize: 12, width: 80, isBold: true },
+	{ key: "8", str: "Right column first sentence starts", left: 320, top: 184, fontSize: 10, width: 220 },
+	{ key: "9", str: "here and continues cleanly.", left: 320, top: 198, fontSize: 10, width: 220 },
+	{ key: "10", str: "More right column context.", left: 320, top: 212, fontSize: 10, width: 220 },
+	{
+		key: "11",
+		str: "Fig. 1 Chromatin landscape across phases.",
+		left: 320,
+		top: 520,
+		fontSize: 9.5,
+		width: 230,
+	},
+];
+
 describe("T840a Fix 2 — PDF layout hierarchy, figure extraction & canvas hotspot hover sync", () => {
 	it("extracts and merges image figure regions from pdf.js OperatorList", async () => {
 		const mockPage = {
@@ -111,63 +169,7 @@ describe("T840a Fix 2 — PDF layout hierarchy, figure extraction & canvas hotsp
 	});
 
 	it("classifies journal-meta, article-title, authors, section-heading, body, figure, and figure-caption in 2-col layout", () => {
-		const spans: LitPdfTextSpan[] = [
-			{
-				key: "0",
-				str: "Insect Science (2025) DOI: 10.1111/1744-7917",
-				left: 40,
-				top: 24,
-				fontSize: 9,
-				width: 260,
-			},
-			{
-				key: "1",
-				str: "Chromatin remodeling in migratory locusts",
-				left: 40,
-				top: 68,
-				fontSize: 18,
-				width: 420,
-				isBold: true,
-			},
-			{
-				key: "2",
-				str: "Wei Zhang, Li Wang, Institute of Zoology",
-				left: 40,
-				top: 108,
-				fontSize: 10,
-				width: 320,
-			},
-			{ key: "3", str: "Abstract", left: 40, top: 160, fontSize: 12, width: 64, isBold: true },
-			{ key: "4", str: "Locust phase polyphenism involves", left: 40, top: 184, fontSize: 10, width: 220 },
-			{
-				key: "5",
-				str: "rapid chromatin accessibility shifts.",
-				left: 40,
-				top: 198,
-				fontSize: 10,
-				width: 220,
-			},
-			{
-				key: "6",
-				str: "Further left column continuation line.",
-				left: 40,
-				top: 212,
-				fontSize: 10,
-				width: 220,
-			},
-			{ key: "7", str: "Introduction", left: 320, top: 160, fontSize: 12, width: 80, isBold: true },
-			{ key: "8", str: "Right column first sentence starts", left: 320, top: 184, fontSize: 10, width: 220 },
-			{ key: "9", str: "here and continues cleanly.", left: 320, top: 198, fontSize: 10, width: 220 },
-			{ key: "10", str: "More right column context.", left: 320, top: 212, fontSize: 10, width: 220 },
-			{
-				key: "11",
-				str: "Fig. 1 Chromatin landscape across phases.",
-				left: 320,
-				top: 520,
-				fontSize: 9.5,
-				width: 230,
-			},
-		];
+		const spans = TWO_COL_SPANS;
 		const figures = [
 			{
 				id: "p1-fig-0",
@@ -191,7 +193,9 @@ describe("T840a Fix 2 — PDF layout hierarchy, figure extraction & canvas hotsp
 		expect(blocks[4]?.sourceText).toContain("Locust phase polyphenism involves rapid chromatin");
 		expect(blocks[7]?.imageDataUrl).toBe("data:image/png;base64,AAAA");
 	});
+});
 
+describe("T840a Fix 2 — LiteratureParallelView canvas hotspot hover sync", () => {
 	it("renders PDF canvas hotspots on left, embedded figure & headings on right, and syncs hover both ways", async () => {
 		const canvasRef = React.createRef<HTMLCanvasElement>();
 		const blocks = buildPdfParallelBlocks(

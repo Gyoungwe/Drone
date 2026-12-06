@@ -173,7 +173,9 @@ describe("V2 skills — two-level repository directory", () => {
 		expect(localGroup.getByRole("heading", { level: 3, name: "本地技能" })).toBeTruthy();
 		expect(localGroup.getByTestId("v2-cap-skill:lab-protocol")).toBeTruthy();
 	});
+});
 
+describe("V2 skills — directory bar filtering & nested nature-skills", () => {
 	it("filters repository groups via the top repository directory bar and toggles collapse", async () => {
 		createBridge();
 		render(<SkillsView />);

@@ -9,6 +9,37 @@ import { DeleteButton, type RowEnv } from "./CapabilityRow";
 import { checkSkillRepo, reportFailure, updateSkillItem, updateSkillRepo } from "./skill-actions";
 import type { SkillRepoGroup } from "./skill-repo-groups";
 
+function resolveFirstPartyUpdateWork(
+	updateState: ReturnType<typeof useUpdateStore.getState>["state"],
+	repoUrl: string | undefined,
+	onChanged: () => void,
+): () => Promise<unknown> {
+	const pi = getPi() as Partial<ReturnType<typeof getPi>>;
+	const phase = updateState?.phase;
+	if (phase === "downloaded") return () => installUpdateWithGuard(askRestartConfirm);
+	if (phase === "available" && updateState && "manual" in updateState && updateState.manual && repoUrl) {
+		return () => getPi().openResourceExternal(`${repoUrl}/releases`);
+	}
+	if (phase === "available" && typeof pi.downloadUpdate === "function") {
+		return () => pi.downloadUpdate?.() ?? Promise.resolve();
+	}
+	if (typeof pi.checkForUpdates === "function") return () => pi.checkForUpdates?.() ?? Promise.resolve();
+	return async () => onChanged();
+}
+
+function firstPartyUpdateLabel(
+	updateState: ReturnType<typeof useUpdateStore.getState>["state"],
+	busy: "check" | "update" | null,
+	isZh: boolean,
+): string {
+	if (updateState?.phase === "downloading") {
+		const pct = Math.round(updateState.percent);
+		return isZh ? `更新中 ${pct}%` : `Updating ${pct}%`;
+	}
+	if (busy === "update") return isZh ? "更新中…" : "Updating…";
+	return isZh ? "更新" : "Update";
+}
+
 function FirstPartyActions({ group, env }: { group: SkillRepoGroup; env: RowEnv }) {
 	const isZh = useI18nStore((s) => s.language === "zh");
 	const updateState = useUpdateStore((s) => s.state);
@@ -31,51 +62,26 @@ function FirstPartyActions({ group, env }: { group: SkillRepoGroup; env: RowEnv 
 	};
 
 	const runUpdate = () => {
-		const pi = getPi() as Partial<ReturnType<typeof getPi>>;
 		setBusy("update");
-		const work =
-			phase === "downloaded"
-				? () => installUpdateWithGuard(askRestartConfirm)
-				: phase === "available" &&
-						updateState &&
-						"manual" in updateState &&
-						updateState.manual &&
-						group.repoUrl
-					? () => getPi().openResourceExternal(`${group.repoUrl}/releases`)
-					: phase === "available" && typeof pi.downloadUpdate === "function"
-						? () => pi.downloadUpdate?.() ?? Promise.resolve()
-						: typeof pi.checkForUpdates === "function"
-							? () => pi.checkForUpdates?.() ?? Promise.resolve()
-							: async () => env.onChanged();
+		const work = resolveFirstPartyUpdateWork(updateState, group.repoUrl, env.onChanged);
 		void work()
 			.catch(reportFailure)
 			.finally(() => setBusy(null));
 	};
 
-	const pct = Math.round(updateState?.phase === "downloading" ? updateState.percent : 0);
-	const updateLabel =
-		phase === "downloading"
+	const checkLabel =
+		busy === "check" || phase === "checking"
 			? isZh
-				? `更新中 ${pct}%`
-				: `Updating ${pct}%`
-			: busy === "update"
-				? isZh
-					? "更新中…"
-					: "Updating…"
-				: isZh
-					? "更新"
-					: "Update";
+				? "检查中…"
+				: "Checking…"
+			: isZh
+				? "检查更新"
+				: "Check updates";
 
 	return (
 		<>
 			<button type="button" className="v2-cap-btn is-small" disabled={disabled} onClick={runCheck}>
-				{busy === "check" || phase === "checking"
-					? isZh
-						? "检查中…"
-						: "Checking…"
-					: isZh
-						? "检查更新"
-						: "Check updates"}
+				{checkLabel}
 			</button>
 			<button
 				type="button"
@@ -83,7 +89,7 @@ function FirstPartyActions({ group, env }: { group: SkillRepoGroup; env: RowEnv 
 				disabled={disabled}
 				onClick={runUpdate}
 			>
-				{updateLabel}
+				{firstPartyUpdateLabel(updateState, busy, isZh)}
 			</button>
 		</>
 	);
