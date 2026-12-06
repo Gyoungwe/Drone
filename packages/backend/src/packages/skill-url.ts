@@ -1,10 +1,5 @@
 import { scanSkillMarkdown } from "@gyoungwe/drone-harness/guards";
-import {
-	decodeUtf8Text,
-	downloadHttps,
-	type HttpsDownloadFetcher,
-	parseHttpsUrl,
-} from "../services/https-download";
+import { decodeUtf8Text, downloadHttps, type HttpsDownloadFetcher, parseHttpsUrl } from "../https-download";
 import { parseFrontmatter } from "../session-engine/sdk";
 
 /**

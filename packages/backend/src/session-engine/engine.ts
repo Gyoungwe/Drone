@@ -1,16 +1,16 @@
-import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import { registerAntigravityAcpProvider } from "./antigravity-acp";
 import {
 	type AgentSession,
 	type CreateAgentSessionOptions,
 	type CreateAgentSessionResult,
 	createAgentSession,
 	getAgentDir,
+	getSupportedThinkingLevels,
 	type LoadExtensionsResult,
 	ModelRuntime,
 	ProjectTrustStore,
 	SessionManager,
-} from "@earendil-works/pi-coding-agent";
-import { registerAntigravityAcpProvider } from "./antigravity-acp";
+} from "./sdk";
 
 /**
  * SDK boundary for session lifecycle operations.

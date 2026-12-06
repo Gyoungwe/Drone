@@ -1,8 +1,8 @@
 import { type ModelPrefs, SUBAGENT_THINKING_LEVELS, type SubagentThinkingLevel } from "@drone/shared";
 import { JsonStore } from "../json-store";
 
-/** 落盘内容 = 公开的 ModelPrefs + 只经专门接口读写的轻量摘要模型（不进公开契约） */
-type StoredPrefs = ModelPrefs & { summaryModel?: string };
+/** 落盘内容 = 公开的 ModelPrefs + 只经专门接口读写的轻量摘要/翻译模型（不进公开契约） */
+type StoredPrefs = ModelPrefs & { summaryModel?: string; translationModel?: string | null };
 
 function copyPrefs(prefs: StoredPrefs): StoredPrefs {
 	return {
@@ -13,6 +13,7 @@ function copyPrefs(prefs: StoredPrefs): StoredPrefs {
 		subagentThinking: { ...prefs.subagentThinking },
 		backgroundReviewerModel: prefs.backgroundReviewerModel,
 		...(prefs.summaryModel ? { summaryModel: prefs.summaryModel } : {}),
+		...(prefs.translationModel !== undefined ? { translationModel: prefs.translationModel } : {}),
 	};
 }
 
@@ -20,6 +21,7 @@ function copyPrefs(prefs: StoredPrefs): StoredPrefs {
 function publicPrefs(prefs: StoredPrefs): ModelPrefs {
 	const copy = copyPrefs(prefs);
 	delete copy.summaryModel;
+	delete copy.translationModel;
 	return copy;
 }
 
@@ -82,6 +84,11 @@ export class ModelPrefsService {
 			...(typeof data.summaryModel === "string" && data.summaryModel.trim()
 				? { summaryModel: data.summaryModel.trim() }
 				: {}),
+			...(typeof data.translationModel === "string"
+				? { translationModel: data.translationModel.trim() || null }
+				: data.translationModel === null
+					? { translationModel: null }
+					: {}),
 		};
 		this.cache = prefs;
 		return prefs;
@@ -89,7 +96,11 @@ export class ModelPrefsService {
 
 	private async write(prefs: StoredPrefs): Promise<void> {
 		this.cache = prefs;
-		await this.store().write(prefs);
+		await this.store().update((current) => ({
+			...current,
+			...prefs,
+			...(prefs.summaryModel ? {} : { summaryModel: undefined }),
+		}));
 	}
 
 	async getPrefs(): Promise<ModelPrefs> {

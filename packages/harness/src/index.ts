@@ -109,6 +109,13 @@ export { EXPANDED_ENTRY, type ExpandedRecord } from "./router/expand.ts";
 export { HINT_MESSAGE, HINT_THRESHOLD, registerRouter } from "./router/extension.ts";
 export { CONTRIBUTE_CHANNEL, type ContributeRequest, LOAD_TOOL } from "./router/router.ts";
 export {
+	REDACTED,
+	redactSecrets,
+	type SecretKind,
+	scrubText,
+	type TokenKind,
+} from "./scrub-secrets.ts";
+export {
 	registerTurnContext,
 	TURN_CONTEXT_CUSTOM_TYPE,
 	TURN_META_ENTRY,

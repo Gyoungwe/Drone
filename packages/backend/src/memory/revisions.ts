@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { createLogger } from "../log";
-import { parseMemory } from "../project/project-memory";
 import { contentHash, type MemoryActor, type MemoryLayer } from "./author";
+import { parseMemory } from "./project-memory";
 
 const log = createLogger("memory");
 

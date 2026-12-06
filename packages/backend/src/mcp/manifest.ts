@@ -1,11 +1,6 @@
 import { join } from "node:path";
 import type { McpManifestPreview, McpManifestReceipt, McpManifestServer } from "@drone/shared";
-import {
-	decodeUtf8Text,
-	downloadHttps,
-	type HttpsDownloadFetcher,
-	parseHttpsUrl,
-} from "../services/https-download";
+import { decodeUtf8Text, downloadHttps, type HttpsDownloadFetcher, parseHttpsUrl } from "../https-download";
 import { getAgentDir } from "../session-engine/sdk";
 import { mcpConfigStore, serverMapKey } from "./remove-server";
 import type { McpServicePort } from "./service";

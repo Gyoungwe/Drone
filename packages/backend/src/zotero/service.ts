@@ -1,10 +1,6 @@
 import type { ZoteroLocalWriteStatus, ZoteroStatus } from "@drone/shared";
-import {
-	authorizeZoteroLocalWrite,
-	clearZoteroLocalWrite,
-	getZoteroLocalWriteStatus,
-} from "../zotero/local-write";
-import { getZoteroStatus } from "../zotero/status";
+import { authorizeZoteroLocalWrite, clearZoteroLocalWrite, getZoteroLocalWriteStatus } from "./local-write";
+import { getZoteroStatus } from "./status";
 
 /**
  * Zotero integration boundary used by host adapters.

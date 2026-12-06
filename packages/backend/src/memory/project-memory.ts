@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileSync } from "../atomic-write";
-import { canModify, isClaim, type MemoryClaim } from "../memory/author";
-import { writeMemoryFileSafely } from "../memory/file-safety";
+import { canModify, isClaim, type MemoryClaim } from "./author";
+import { writeMemoryFileSafely } from "./file-safety";
 
 /**
  * 项目记忆（P12）：`<cwd>/.pi/memory/` 下一条记忆一个带类型的 Markdown 文件，`MEMORY.md` 是索引。

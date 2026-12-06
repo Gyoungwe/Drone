@@ -92,8 +92,8 @@ function tarSize(header: Buffer): number {
 	return parsed;
 }
 
-const isRegularType = (typeFlag: number): boolean => typeFlag === 0 || typeFlag === 48;
-const isDirectoryType = (typeFlag: number): boolean => typeFlag === 53;
+export const isRegularType = (typeFlag: number): boolean => typeFlag === 0 || typeFlag === 48;
+export const isDirectoryType = (typeFlag: number): boolean => typeFlag === 53;
 const isMetadataType = (typeFlag: number): boolean => typeFlag === 120 || typeFlag === 103 || typeFlag === 76;
 
 async function finishTarBody(
@@ -194,10 +194,11 @@ async function drainTarBuffer(
 	}
 }
 
-async function streamTarEntries(
+export async function streamTarEntries(
 	archivePath: string,
 	shouldReadBody: (entry: TarEntry) => boolean,
 	onEntry: (entry: TarEntry, body: Buffer | null) => Promise<void> | void,
+	maxStreamBytes = MAX_DECOMPRESSED_STREAM_BYTES,
 ): Promise<void> {
 	const state: TarParserState = {
 		buffer: Buffer.alloc(0),
@@ -224,7 +225,7 @@ async function streamTarEntries(
 			if (state.eof) break;
 			const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
 			streamedBytes += buf.length;
-			if (streamedBytes > MAX_DECOMPRESSED_STREAM_BYTES) {
+			if (streamedBytes > maxStreamBytes) {
 				throw new Error("Malformed tar archive: decompressed stream exceeds size limit");
 			}
 			state.buffer = Buffer.concat([state.buffer, buf]);

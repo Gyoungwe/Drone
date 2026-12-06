@@ -1,4 +1,10 @@
 import type { SyncProviderModelsInput, SyncProviderModelsResult } from "@drone/shared";
+import {
+	type BoundedResponse,
+	followRedirects,
+	type HttpsDownloadFetcher,
+	readBoundedBytes,
+} from "../https-download";
 
 type JsonObject = Record<string, unknown>;
 
@@ -25,9 +31,7 @@ const SYNC_TIMEOUT_MS = 12_000;
 const MAX_SYNCED_MODELS = 500;
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const MAX_ERROR_BODY_BYTES = 8 * 1024;
-const MAX_REDIRECTS = 5;
 const PROVIDER_ID_RE = /^[a-z0-9][a-z0-9-_]*$/i;
-const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const LOCAL_CATALOG_ONLY = new Set(["antigravity-acp", "openai-codex", "github-copilot"]);
 const DEFAULT_BASE_URLS: Readonly<Record<string, string>> = {
 	openai: "https://api.openai.com/v1",
@@ -199,49 +203,35 @@ async function fetchSameOrigin(
 	headers: Record<string, string>,
 	fetchImpl: typeof fetch,
 	signal: AbortSignal,
-): Promise<Response> {
-	let currentUrl = initialUrl;
-	for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-		const res = await fetchImpl(currentUrl, { method: "GET", headers, signal, redirect: "manual" });
-		if (!REDIRECT_STATUSES.has(res.status)) return res;
-		const location = res.headers.get("location")?.trim();
-		if (!location) throw new Error("同步上游模型失败：重定向缺少目标地址");
-		let nextUrl: URL;
-		try {
-			nextUrl = new URL(location, currentUrl);
-		} catch {
-			throw new Error("同步上游模型失败：重定向目标地址无效");
-		}
-		if (nextUrl.protocol !== "http:" && nextUrl.protocol !== "https:") {
-			throw new Error("拒绝跳转到非 http(s) 协议");
-		}
-		if (originUrl.protocol === "https:" && nextUrl.protocol !== "https:") {
-			throw new Error("拒绝从 https 降级重定向到 http");
-		}
-		if (nextUrl.origin !== originUrl.origin) {
-			throw new Error("拒绝跨源重定向，以防 API 凭据泄漏");
-		}
-		currentUrl = nextUrl.toString();
-	}
-	throw new Error("同步上游模型失败：重定向次数过多");
+): Promise<BoundedResponse> {
+	const { response } = await followRedirects(new URL(initialUrl), {
+		fetcher: fetchImpl as unknown as HttpsDownloadFetcher,
+		method: "GET",
+		headers,
+		signal,
+		missingLocationError: () => new Error("同步上游模型失败：重定向缺少目标地址"),
+		tooManyRedirectsError: () => new Error("同步上游模型失败：重定向次数过多"),
+		validateRedirect: (location, current) => {
+			let nextUrl: URL;
+			try {
+				nextUrl = new URL(location, current);
+			} catch {
+				throw new Error("同步上游模型失败：重定向目标地址无效");
+			}
+			if (nextUrl.protocol !== "http:" && nextUrl.protocol !== "https:")
+				throw new Error("拒绝跳转到非 http(s) 协议");
+			if (originUrl.protocol === "https:" && nextUrl.protocol !== "https:")
+				throw new Error("拒绝从 https 降级重定向到 http");
+			if (nextUrl.origin !== originUrl.origin) throw new Error("拒绝跨源重定向，以防 API 凭据泄漏");
+			return nextUrl;
+		},
+	});
+	return response;
 }
 
-async function readBoundedText(res: Response, maxBytes: number, limitError: string): Promise<string> {
-	const declared = Number(res.headers.get("content-length") ?? "0");
-	if (Number.isFinite(declared) && declared > maxBytes) throw new Error(limitError);
-	if (res.body) {
-		const chunks: Buffer[] = [];
-		let total = 0;
-		for await (const chunk of res.body as AsyncIterable<Uint8Array>) {
-			total += chunk.byteLength;
-			if (total > maxBytes) throw new Error(limitError);
-			chunks.push(Buffer.from(chunk));
-		}
-		return Buffer.concat(chunks).toString("utf8");
-	}
-	const text = await res.text();
-	if (Buffer.byteLength(text, "utf8") > maxBytes) throw new Error(limitError);
-	return text;
+async function readBoundedText(res: BoundedResponse, maxBytes: number, limitError: string): Promise<string> {
+	const bytes = await readBoundedBytes(res, maxBytes, () => new Error(limitError));
+	return bytes.toString("utf8");
 }
 
 async function fetchUpstreamPayload(

@@ -1,7 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, open, rename, unlink } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
-import { type ArtifactManifest, isJobState, type JobRecord, type RunnerClient } from "@drone/compute";
+import {
+	type ArtifactManifest,
+	isJobState,
+	type JobRecord,
+	type RunnerClient,
+	validateArtifactManifest,
+} from "@drone/compute";
 import type { ComputeStatusResult } from "../services/compute";
 
 export class ComputeTransportError extends Error {
@@ -190,4 +196,32 @@ async function publishArtifact(root: string, path: string, bytes: Uint8Array, si
 		await unlink(temporary);
 		throw error;
 	}
+}
+
+/** Validate manifest structure via @drone/compute and verify collected regular files on disk. */
+export async function verifyCollectedArtifacts(
+	manifest: ArtifactManifest,
+	targetDir: string,
+	expected?: readonly string[],
+	maxBytes = 500 * 1024 * 1024,
+): Promise<void> {
+	const entries = Array.isArray(manifest?.entries) ? manifest.entries : null;
+	if (!entries) throw new Error("Invalid artifact manifest");
+	const validation = validateArtifactManifest(manifest, { maxTotalBytes: maxBytes });
+	if (!validation.valid) throw new Error(validation.errors[0] ?? "Invalid artifact manifest");
+	const expectedSet = expected ? new Set(expected) : undefined;
+	const seen = new Set<string>();
+	for (const entry of entries) {
+		if (expectedSet && !expectedSet.has(entry.path)) throw new Error(`Unexpected artifact: ${entry.path}`);
+		seen.add(entry.path);
+		const fullPath = resolveInside(targetDir, safeRelativePath(entry.path));
+		const info = await lstat(fullPath);
+		if (info.isSymbolicLink() || !info.isFile())
+			throw new Error(`Artifact is not a regular file: ${entry.path}`);
+		const actual = sha256(await readFile(fullPath));
+		if (entry.sha256 && actual.toLowerCase() !== entry.sha256.toLowerCase()) {
+			throw new Error(`Artifact checksum mismatch: ${entry.path}`);
+		}
+	}
+	for (const path of expectedSet ?? []) if (!seen.has(path)) throw new Error(`Missing artifact: ${path}`);
 }

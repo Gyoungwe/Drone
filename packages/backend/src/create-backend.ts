@@ -41,7 +41,6 @@ import type { ProjectTrustService } from "./services/project-trust";
 import type { SessionLifecycleServicePort } from "./services/session-lifecycle";
 import type { SessionPermissionServicePort } from "./services/session-permissions";
 import type { SubagentServicePort } from "./services/subagents";
-import type { ZoteroServicePort } from "./services/zotero";
 import type { SessionEngine } from "./session-engine/engine";
 import { getAgentDir } from "./session-engine/engine";
 import { createLiteratureTranslator } from "./session-engine/literature-translate";
@@ -52,6 +51,7 @@ import type { ModelSettingsServicePort } from "./settings/models";
 import type { SettingsServicePort } from "./settings/settings";
 import { droneDir, migrateDronePrivateFiles } from "./storage/drone-dir";
 import { applyStoredZoteroLocalKey } from "./zotero/local-write";
+import type { ZoteroServicePort } from "./zotero/service";
 
 export type { MemoryServicePort } from "./services/memory-port";
 export type { SessionServicePort } from "./session-service-port";

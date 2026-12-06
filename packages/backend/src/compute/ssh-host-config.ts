@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { HostProfile } from "@drone/compute";
+import type { ComputeSshConfigHost } from "@drone/shared";
 import { droneDir } from "../storage/drone-dir";
 import { ComputeTransportError } from "./compute-operation-lifetime";
 import { type DefaultComputeExecutorOptions, expandHome } from "./runner-helpers";
@@ -93,6 +94,102 @@ export function resolveIdentityFile(path: string): string {
 	if (!rel || rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") || isAbsolute(rel))
 		throw new ComputeTransportError("unsafe-key-path", "IdentityFile must be inside ~/.ssh");
 	return expanded;
+}
+
+const SSH_CREDENTIAL_PATTERN = /(?:token|password|secret|private[_-]?key)\s*[=:]/iu;
+
+export function hasControlChar(value: string): boolean {
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		if (code < 0x20 || code === 0x7f) return true;
+	}
+	return false;
+}
+
+export function isSafeSshToken(value: string, allowAt = false): boolean {
+	if (!value || value.length > 253 || value.startsWith("-") || /\s/u.test(value) || hasControlChar(value))
+		return false;
+	if (!allowAt && value.includes("@")) return false;
+	if (SSH_CREDENTIAL_PATTERN.test(value)) return false;
+	if (allowAt && value.includes("@")) {
+		const parts = value.split("@");
+		if (parts.length !== 2 || !parts[0] || !parts[1] || parts[0].startsWith("-") || parts[1].startsWith("-"))
+			return false;
+	}
+	return true;
+}
+
+/** Append validated `-p`, `-l`, `-i`, `-J` flags from a `HostProfile` onto an OpenSSH argument vector. */
+export function appendOpenSshHostArgs(
+	args: string[],
+	profile: HostProfile,
+	options: { includeUserFlag?: boolean } = {},
+): void {
+	if (profile.port !== undefined) {
+		if (!Number.isInteger(profile.port) || profile.port < 1 || profile.port > 65_535)
+			throw new Error(`Invalid SSH port for ${profile.alias}`);
+		args.push("-p", String(profile.port));
+	}
+	if (options.includeUserFlag && profile.username !== undefined) {
+		const user = profile.username.trim();
+		if (!isSafeSshToken(user)) throw new Error(`Invalid SSH username for ${profile.alias}`);
+		args.push("-l", user);
+	}
+	if (profile.identityFile !== undefined) {
+		const rawKey = profile.identityFile.trim();
+		if (!rawKey || rawKey.startsWith("-") || hasControlChar(rawKey))
+			throw new Error(`Invalid SSH identityFile for ${profile.alias}`);
+		args.push("-i", resolveIdentityFile(rawKey));
+	}
+	if (profile.jumpHosts?.length) {
+		const hops = profile.jumpHosts.flatMap((entry) => entry.split(",")).map((hop) => hop.trim());
+		if (hops.length === 0 || hops.some((hop) => !isSafeSshToken(hop, true)))
+			throw new Error(`Invalid SSH jumpHosts for ${profile.alias}`);
+		args.push("-J", hops.join(","));
+	}
+}
+
+/** Read public host aliases from `~/.ssh/config` (never opens private keys; exported for desktop reuse). */
+export async function readSshConfigHosts(home = homedir()): Promise<ComputeSshConfigHost[]> {
+	const lines = await readSshLines(join(home, ".ssh", "config"));
+	const entries = new Map<string, Omit<ComputeSshConfigHost, "source">>();
+	let aliases: string[] = [];
+	const words = (v: string) =>
+		(v.match(/(?:[^\s"]+|"[^"]*")+/gu) ?? []).map((s) => s.replaceAll(/^"|"$/gu, "")).filter(Boolean);
+	for (const line of lines) {
+		const match = /^([A-Za-z][A-Za-z0-9_-]*)\s+(.+?)\s*$/u.exec(line);
+		if (!match) continue;
+		const key = match[1]?.toLowerCase();
+		const value = match[2]?.replace(/\s+#.*$/u, "").trim();
+		if (!key || !value) continue;
+		if (key === "host") {
+			aliases = words(value)
+				.filter((v) => v.length > 0 && !/[*!?]/u.test(v) && !v.startsWith("!"))
+				.slice(0, 256);
+			for (const alias of aliases) {
+				if (!entries.has(alias)) entries.set(alias, { alias, identityFiles: [] });
+			}
+			continue;
+		}
+		for (const alias of aliases) {
+			const entry = entries.get(alias);
+			if (!entry) continue;
+			if (key === "hostname" && !entry.hostname) entry.hostname = words(value)[0];
+			else if (key === "port" && !entry.port) {
+				const port = Number(words(value)[0]);
+				if (Number.isInteger(port) && port >= 1 && port <= 65_535) entry.port = port;
+			} else if (key === "user" && !entry.user) entry.user = words(value)[0];
+			else if (key === "identityfile") {
+				const id = words(value)[0];
+				if (id && !entry.identityFiles.includes(id))
+					entry.identityFiles = [...entry.identityFiles, id].slice(0, 8);
+			} else if (key === "proxyjump" && !entry.proxyJump) entry.proxyJump = value;
+		}
+	}
+	return [...entries.values()]
+		.slice(0, 256)
+		.sort((a, b) => a.alias.localeCompare(b.alias, undefined, { sensitivity: "base" }))
+		.map((entry) => ({ ...entry, source: "ssh-config" as const }));
 }
 
 const SAFE_HOST_KEY_ALGORITHMS = new Set([

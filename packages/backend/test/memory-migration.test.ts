@@ -13,8 +13,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, expect, it } from "vitest";
 import { memoryLedger } from "../src/memory/ledger";
+import { listMemories } from "../src/memory/project-memory";
 import { MemoryStore } from "../src/memory/store";
-import { listMemories } from "../src/project/project-memory";
 import { canonicalProjectId } from "../src/project-id";
 
 // T661 acceptance 1: the migration only adds columns. Old rows and old .pi/memory files read back as

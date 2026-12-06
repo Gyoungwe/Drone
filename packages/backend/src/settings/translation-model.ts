@@ -1,17 +1,50 @@
-import { readAgentJsonModelField, writeAgentJsonModelField } from "./agent-json-field";
+import { join } from "node:path";
+import { JsonStore } from "../json-store";
+import { droneDir } from "../storage/drone-dir";
+import { readAgentJsonModelField } from "./agent-json-field";
 
-const DRONE_KEY = "drone";
+const MODEL_REF_PATTERN = /^[^\s/]+\/[^\s/]+$/u;
+const LEGACY_DRONE_KEY = "drone";
 
-/** Read `"drone".translationModel` from Pi's shared `<agentDir>/settings.json`. */
-export function readTranslationModel(agentDir: string): Promise<string | null> {
-	return readAgentJsonModelField(agentDir, DRONE_KEY, "translationModel");
+function prefsStore(agentDir: string): JsonStore<Record<string, unknown>> {
+	return new JsonStore<Record<string, unknown>>({
+		path: join(droneDir(agentDir), "model-prefs.json"),
+		storageId: "agent-model-prefs",
+		defaultValue: () => ({}),
+	});
 }
 
 /**
- * Update only `"drone".translationModel` in `<agentDir>/settings.json` (re-read before write,
- * atomic write + readback, refuses to overwrite corrupt settings.json). Passing `null` or empty
- * string removes `translationModel` so literature translation falls back to summary/primary model.
+ * Read Drone's literature translation model from `<agentDir>/drone/model-prefs.json`.
+ * Falls back read-only to legacy `<agentDir>/settings.json` `"drone".translationModel`
+ * only when `translationModel` has never been written to `model-prefs.json`.
  */
-export function writeTranslationModel(agentDir: string, modelRef: string | null): Promise<string | null> {
-	return writeAgentJsonModelField(agentDir, DRONE_KEY, "translationModel", modelRef, "translation model");
+export async function readTranslationModel(agentDir: string): Promise<string | null> {
+	const data = await prefsStore(agentDir).read();
+	if (typeof data.translationModel === "string") {
+		const trimmed = data.translationModel.trim();
+		return trimmed || null;
+	}
+	if (data.translationModel === null) return null;
+	return readAgentJsonModelField(agentDir, LEGACY_DRONE_KEY, "translationModel");
+}
+
+/**
+ * Persist Drone's literature translation model ONLY in `<agentDir>/drone/model-prefs.json`
+ * (never writes to Pi's shared `<agentDir>/settings.json`). Passing `null` or empty string
+ * stores `translationModel: null` so legacy `settings.json` does not resurrect an old value.
+ */
+export async function writeTranslationModel(
+	agentDir: string,
+	modelRef: string | null,
+): Promise<string | null> {
+	const normalized = modelRef?.trim() || null;
+	if (normalized && !MODEL_REF_PATTERN.test(normalized)) {
+		throw new Error(`Invalid translation model reference "${normalized}"; expected provider/model`);
+	}
+	await prefsStore(agentDir).update((current) => ({
+		...current,
+		translationModel: normalized,
+	}));
+	return normalized;
 }

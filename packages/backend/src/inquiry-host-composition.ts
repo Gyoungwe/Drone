@@ -4,11 +4,7 @@ import { makeSandboxRunTool } from "./extensions/sandbox-run-tool";
 import { canonicalProjectId } from "./project-id";
 import type { ComputeService } from "./services/compute";
 import type { ComputeHostAdapter } from "./services/compute-adapter";
-import {
-	computeInquiryMetadata,
-	type InquiryDecisionEvent,
-	type InquiryLocalExecutionEvent,
-} from "./services/inquiry-events";
+import { computeInquiryMetadata, type InquiryLocalExecutionEvent } from "./services/inquiry-events";
 import { LocalExecutionRecorder } from "./services/local-execution";
 import type { SessionService } from "./session-service";
 
@@ -18,7 +14,7 @@ interface InquiryHostCompositionOptions {
 	readonly defaultCwd?: string;
 }
 
-type InquiryHostSessionSource = Pick<SessionService, "onEvent" | "onDecision" | "registry" | "harness">;
+type InquiryHostSessionSource = Pick<SessionService, "onEvent" | "registry" | "harness">;
 
 export function attachInquiryHostComposition(
 	sessions: InquiryHostSessionSource,
@@ -86,14 +82,10 @@ function attachInquiryHostEvents(
 			sessionId,
 		});
 	});
-	const detachDecision = sessions.onDecision((event) =>
-		sessions.harness.hostEvents.publish("inquiry.decision", event as InquiryDecisionEvent),
-	);
 	return () => {
 		detached = true;
 		detachCompute();
 		detachTask();
-		detachDecision();
 	};
 }
 

@@ -7,13 +7,6 @@ import {
 	type SessionEvent,
 } from "@drone/shared";
 import type { ModelThinkingLevel } from "@earendil-works/pi-ai";
-import type {
-	EventBus,
-	InlineExtension,
-	ModelRuntime,
-	ToolDefinition,
-} from "@earendil-works/pi-coding-agent";
-import { createEventBus, getAgentDir } from "@earendil-works/pi-coding-agent";
 import {
 	makePermissionGateExtensions,
 	type PermissionConfirm,
@@ -40,6 +33,14 @@ import type { SessionTraces } from "../session/traces";
 import { createAntigravityAcpExtensionFactory } from "./antigravity-acp";
 import { loadDurableMemoryBlock } from "./harness/durable-memory-block";
 import { makeMemoryExtension, SUMMARY_SYSTEM_PROMPT } from "./harness/memory";
+import {
+	createEventBus,
+	type EventBus,
+	getAgentDir,
+	type InlineExtension,
+	type ModelRuntime,
+	type ToolDefinition,
+} from "./sdk";
 import { summaryModel } from "./summary-model";
 
 const log = createLogger("session-harness");

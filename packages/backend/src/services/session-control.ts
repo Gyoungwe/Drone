@@ -16,7 +16,6 @@ import type { ModelWaitMonitor } from "../session/model-wait";
 import type { EventRateTracker } from "../session/rates";
 import type { SessionRecovery } from "../session/recovery";
 import type { RegisteredSession, SessionRegistry } from "../session/registry";
-import type { SessionTools } from "../session/skill-toggles";
 import type { ModelRuntime, SessionEngine } from "../session-engine/engine";
 import type { ApprovalService } from "./approvals";
 
@@ -28,7 +27,6 @@ export interface SessionControlHost {
 	readonly modelWait: ModelWaitMonitor;
 	readonly eventRates: EventRateTracker;
 	readonly registry: SessionRegistry;
-	readonly sessionTools: Map<string, SessionTools>;
 	readonly approvals: ApprovalService;
 	readonly contextInjections: ContextInjections;
 	getModelRuntime(): Promise<ModelRuntime>;
@@ -190,19 +188,6 @@ export class SessionControlService {
 		const model = runtime.getModel(provider, modelId);
 		if (!model) throw new Error(`Model not found: ${provider}/${modelId}`);
 		await this.host.sessionEngine.setModel(entry.session, model);
-	}
-
-	async setSkillNamesEnabled(
-		sessionId: string,
-		names: string[],
-		enabled: boolean,
-	): Promise<{ disabled: string[] }> {
-		const entry = this.host.requireSession(sessionId);
-		if (entry.readOnly) throw new Error("Session is read-only (subagent transcript)");
-		const skills = this.host.sessionTools.get(sessionId)?.skills;
-		if (!skills) return { disabled: [] };
-		skills.set(names, enabled);
-		return { disabled: skills.disabled() };
 	}
 
 	async setThinkingLevel(sessionId: string, level: string): Promise<void> {

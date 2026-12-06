@@ -1,9 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { readSearchModel, writeSearchModel } from "./search-model";
 import { readTranslationModel, writeTranslationModel } from "./translation-model";
 
 const tempDirs: string[] = [];
@@ -22,76 +21,47 @@ afterEach(() => {
 });
 
 describe("translation-model settings persistence", () => {
-	it("returns null when settings.json does not exist, then writes, reads, and clears cleanly", async () => {
+	it("persists only to drone/model-prefs.json and never writes shared settings.json", async () => {
 		const dir = makeAgentDir();
 		expect(await readTranslationModel(dir)).toBeNull();
 
 		expect(await writeTranslationModel(dir, " deepseek/deepseek-chat ")).toBe("deepseek/deepseek-chat");
 		expect(await readTranslationModel(dir)).toBe("deepseek/deepseek-chat");
+		expect(existsSync(join(dir, "settings.json"))).toBe(false);
 
-		const raw = JSON.parse(await readFile(join(dir, "settings.json"), "utf8")) as Record<string, unknown>;
-		expect(raw).toEqual({ drone: { translationModel: "deepseek/deepseek-chat" } });
+		const raw = JSON.parse(await readFile(join(dir, "drone", "model-prefs.json"), "utf8")) as Record<
+			string,
+			unknown
+		>;
+		expect(raw).toEqual({ translationModel: "deepseek/deepseek-chat" });
 
 		expect(await writeTranslationModel(dir, null)).toBeNull();
 		expect(await readTranslationModel(dir)).toBeNull();
-		const afterClear = JSON.parse(await readFile(join(dir, "settings.json"), "utf8")) as Record<
-			string,
-			unknown
-		>;
-		expect(afterClear).toEqual({});
+		expect(existsSync(join(dir, "settings.json"))).toBe(false);
 	});
 
-	it("preserves sibling sections and keys in settings.json", async () => {
+	it("reads legacy settings.json read-only as fallback until overwritten or cleared in model-prefs.json", async () => {
 		const dir = makeAgentDir();
-		writeFileSync(
-			join(dir, "settings.json"),
-			JSON.stringify({ "pi-research": { searchModel: "deepseek/deepseek-flash" }, drone: { theme: "ink" } }),
-		);
+		const legacyContent = JSON.stringify({ drone: { translationModel: "anthropic/claude-3-5-haiku" } });
+		writeFileSync(join(dir, "settings.json"), legacyContent);
 
-		await writeTranslationModel(dir, "anthropic/claude-3-5-haiku");
-		const withModel = JSON.parse(await readFile(join(dir, "settings.json"), "utf8")) as Record<
-			string,
-			unknown
-		>;
-		expect(withModel).toEqual({
-			"pi-research": { searchModel: "deepseek/deepseek-flash" },
-			drone: { theme: "ink", translationModel: "anthropic/claude-3-5-haiku" },
-		});
+		expect(await readTranslationModel(dir)).toBe("anthropic/claude-3-5-haiku");
+		expect(await readFile(join(dir, "settings.json"), "utf8")).toBe(legacyContent);
 
-		await writeTranslationModel(dir, "");
-		const cleared = JSON.parse(await readFile(join(dir, "settings.json"), "utf8")) as Record<string, unknown>;
-		expect(cleared).toEqual({
-			"pi-research": { searchModel: "deepseek/deepseek-flash" },
-			drone: { theme: "ink" },
-		});
+		// Clearing writes null to drone/model-prefs.json and never mutates settings.json
+		expect(await writeTranslationModel(dir, "")).toBeNull();
+		expect(await readTranslationModel(dir)).toBeNull();
+		expect(await readFile(join(dir, "settings.json"), "utf8")).toBe(legacyContent);
 	});
 
-	it("rejects invalid provider/model refs and refuses to overwrite corrupt settings.json", async () => {
+	it("rejects invalid provider/model refs and refuses to overwrite corrupt model-prefs.json", async () => {
 		const dir = makeAgentDir();
 		await expect(writeTranslationModel(dir, "not-a-model-ref")).rejects.toThrow("provider/model");
 		await expect(writeTranslationModel(dir, "provider/with space")).rejects.toThrow("provider/model");
 
-		writeFileSync(join(dir, "settings.json"), "{ broken json");
+		mkdirSync(join(dir, "drone"), { recursive: true });
+		writeFileSync(join(dir, "drone", "model-prefs.json"), "{ broken json");
 		expect(await readTranslationModel(dir)).toBeNull();
-		await expect(writeTranslationModel(dir, "openai/gpt-4o-mini")).rejects.toThrow("corrupt settings.json");
-	});
-
-	it("serializes concurrent writes to settings.json without lost updates or readback mismatches", async () => {
-		const dir = makeAgentDir();
-		writeFileSync(join(dir, "settings.json"), JSON.stringify({ theme: "paper" }), "utf8");
-
-		await Promise.all([
-			writeSearchModel(dir, "deepseek/deepseek-flash"),
-			writeTranslationModel(dir, "anthropic/claude-3-5-haiku"),
-		]);
-
-		expect(await readSearchModel(dir)).toBe("deepseek/deepseek-flash");
-		expect(await readTranslationModel(dir)).toBe("anthropic/claude-3-5-haiku");
-		const saved = JSON.parse(await readFile(join(dir, "settings.json"), "utf8")) as Record<string, unknown>;
-		expect(saved).toEqual({
-			theme: "paper",
-			"pi-research": { searchModel: "deepseek/deepseek-flash" },
-			drone: { translationModel: "anthropic/claude-3-5-haiku" },
-		});
+		await expect(writeTranslationModel(dir, "openai/gpt-4o-mini")).rejects.toThrow();
 	});
 });

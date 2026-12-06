@@ -1,5 +1,6 @@
 import type {
 	AskRequest,
+	AskResolved,
 	AskResponse,
 	ContextManagerMode,
 	LoginEventPayload,
@@ -37,6 +38,7 @@ export interface SessionServicePort extends Omit<SessionsApi, "replySubagentSupe
 	getEventRates(): Map<string, { window60s: number[]; lastEventAt: number }>;
 	onEvent(handler: (sessionId: string, event: SessionEvent) => void): () => void;
 	onAskRequest(handler: (request: AskRequest) => void): () => void;
+	onAskResolved?(handler: (result: AskResolved) => void): () => void;
 	onPermissionRequest(handler: (request: PermissionRequest) => void): () => void;
 	onPermissionResolved(handler: (result: PermissionResolved) => void): () => void;
 	onTrustRequest(handler: (request: TrustRequest) => void): () => void;

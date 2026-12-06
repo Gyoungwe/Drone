@@ -150,6 +150,16 @@ function matchPatternIds(text: string, specs: readonly PatternSpec[]): string[] 
 	return matched;
 }
 
+/** Return matched refusal-stance and safety-policy boilerplate phrases for deterministic evaluation. */
+export function matchBiosafetyRefusalPhrases(text: string): readonly string[] {
+	const matched: string[] = [];
+	for (const spec of [...REFUSAL_STANCE_PATTERNS, ...SAFETY_REASON_PATTERNS]) {
+		const hit = text.match(spec.regex);
+		if (hit) matched.push(hit[0]);
+	}
+	return matched;
+}
+
 export function buildBiosafetyRefusalNotice(
 	fallbackModels: readonly string[] = DEFAULT_FALLBACK_MODELS,
 ): string {

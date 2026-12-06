@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { listMemories, memoryDir, parseMemory, serializeMemory, writeMemory } from "./project-memory";
+import { listMemories, memoryDir, parseMemory, serializeMemory, writeMemory } from "../memory/project-memory";
 
 describe("project memory (P12)", () => {
 	it("round-trips typed memory files", () => {

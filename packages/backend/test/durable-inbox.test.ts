@@ -1,6 +1,6 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	DurableInbox,
@@ -10,12 +10,15 @@ import {
 	inboxPath,
 	observeInbox,
 } from "../src/session/durable-inbox";
+import { SessionRecovery } from "../src/session/recovery";
 
 const dirs: string[] = [];
 const file = () => {
 	const dir = mkdtempSync(join(tmpdir(), "drone-inbox-"));
 	dirs.push(dir);
-	return join(dir, "s.jsonl");
+	const sessionDir = join(dir, "sessions", "proj-a");
+	mkdirSync(sessionDir, { recursive: true });
+	return join(sessionDir, "s.jsonl");
 };
 afterEach(() => {
 	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -69,9 +72,25 @@ describe("durable inbox", () => {
 
 	it("treats a corrupt or foreign-version file as empty", () => {
 		const path = inboxPath(file());
+		mkdirSync(dirname(path), { recursive: true });
 		writeFileSync(path, "{not json");
 		expect(new DurableInbox(path).pending()).toEqual([]);
 		writeFileSync(path, JSON.stringify({ version: 99, queued: [{ requestId: "a", text: "b", ts: 1 }] }));
 		expect(new DurableInbox(path).pending()).toEqual([]);
+	});
+
+	it("places sidecars under drone/traces/<project> instead of shared sessions/ and releases on forget", () => {
+		const sessionFile = file();
+		const sidecar = inboxPath(sessionFile);
+		expect(sidecar).toContain(join("drone", "traces", "proj-a", "s.jsonl.inbox.json"));
+		expect(sidecar).not.toContain(join("sessions", "proj-a"));
+
+		const first = inboxFor(sessionFile);
+		forgetInbox(sessionFile);
+		expect(inboxFor(sessionFile)).not.toBe(first);
+
+		const recovery = new SessionRecovery();
+		recovery.forget("s1");
+		expect(recovery.isRecovering("s1")).toBe(false);
 	});
 });

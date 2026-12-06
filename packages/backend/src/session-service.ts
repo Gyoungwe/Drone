@@ -1,89 +1,107 @@
 import { join } from "node:path";
 import type {
 	AskRequest,
+	AskResolved,
+	AskResponse,
+	ContextManagerMode,
+	CreateSessionOptions,
 	DroneRuntime,
+	ImageInput,
 	LoginEventPayload,
 	McpStatus,
+	PermissionAnswer,
+	PermissionMode,
+	PermissionRequest,
+	PermissionResolved,
+	PromptIds,
+	PromptReceipt,
 	SessionEvent,
+	TrustAnswer,
 	TrustRequest,
 } from "@drone/shared";
 import type { Model } from "@earendil-works/pi-ai";
 import { BotHostRuntime } from "./bots/host-runtime";
 import { createDecisionPoint } from "./decisions/decision-point";
 import { createDecisionLandings, type DecisionLandings } from "./decisions/landings";
-import { readHarnessModelSettings } from "./extensions/harness-model-settings";
+import { buildDiagnostics, type DiagnosticsOptions } from "./diagnostics";
+import { HarnessHost, packagedExtensionRoots } from "./extensions/harness-host";
 import { PI_BOTS_EVENTS } from "./extensions/pi-bots-host";
 import { createLogger } from "./log";
 import type { McpService } from "./mcp/service";
+import { walkProjectFiles } from "./project/files";
 import type { ProjectResourceLoader } from "./project/trust-loader";
-import { addAllowedPattern } from "./project/workspace-store";
-import { type ApprovalDecision, type ApprovalService, projectMemoryPattern } from "./services/approvals";
-import { DecisionFanout } from "./services/decision-fanout";
+import type { ApprovalDecision, ApprovalService } from "./services/approvals";
 import { InstitutionalService } from "./services/institutional";
 import type { PackageService } from "./services/packages";
 import type { PermissionSettingsService } from "./services/permissions";
 import type { ProjectTrustService } from "./services/project-trust";
-import { SessionServiceApi } from "./services/session-api";
-import { initializeSessionComposition } from "./services/session-composition";
+import {
+	listProjectAllowed,
+	readProjectTrustState,
+	reviewProjectTrustState,
+	revokeProjectAllowed,
+} from "./services/project-trust-remedy";
+import {
+	buildSessionExtensionDeps,
+	closeSessionOnHost,
+	deleteSessionOnHost,
+	disposeSessionHost,
+	getChannelWatchConfigOnHost,
+	getContextManagerConfigOnHost,
+	initializeSessionComposition,
+	makeSessionMoveDeps,
+	persistPermissionDecisionOnHost,
+	replySubagentSupervisorOnHost,
+	setChannelWatchEnabledOnHost,
+	setContextManagerModeOnHost,
+	steerSubagentOnHost,
+} from "./services/session-composition";
 import type { SessionConstructionService } from "./services/session-construction";
 import type { SessionControlService } from "./services/session-control";
 import type { SessionLifecycleService } from "./services/session-lifecycle";
-import type { SessionMessageService } from "./services/session-messages";
+import { SessionMessageService } from "./services/session-messages";
 import type { SessionModelsService } from "./services/session-models";
+import { moveSessionToProject } from "./services/session-move";
 import { SessionPermissionService } from "./services/session-permissions";
 import type { SessionResourceService } from "./services/session-resources";
-import type { SessionSettingsBoundary } from "./services/session-settings-boundary";
 import type { SubagentService } from "./services/subagents";
-import { ZoteroService } from "./services/zotero";
 import type { AskGate } from "./session/ask-gate";
 import { ContextInjections } from "./session/context-injections";
 import { ModelWaitMonitor } from "./session/model-wait";
 import { EventRateTracker } from "./session/rates";
 import { SessionRecovery } from "./session/recovery";
 import { type EventForwarder, SessionRegistry } from "./session/registry";
-import type { SessionTools } from "./session/skill-toggles";
 import { StreamGuard } from "./session/stream-guard";
 import { SessionTraces } from "./session/traces";
 import { getAgentDir, type ModelRuntime, SessionEngine } from "./session-engine/engine";
-import type { SessionExtensionDependencies } from "./session-engine/extensions";
+import type { EventBus } from "./session-engine/sdk";
 import type { SessionServiceOptions } from "./session-service-options";
 import { LoginService } from "./settings/login";
 import { ModelSettingsService } from "./settings/models";
 import { SettingsService } from "./settings/settings";
 import { droneDir } from "./storage/drone-dir";
 import type { StorageRegistry } from "./storage/registry";
+import type { ToolManifest } from "./tools/manifest";
+import { ZoteroService } from "./zotero/service";
 
-const _log = createLogger("backend");
+const log = createLogger("backend");
 
 export type { SessionServiceOptions } from "./session-service-options";
 
-type LoginHandler = (payload: LoginEventPayload) => void;
-type AskHandler = (req: AskRequest) => void;
-type TrustHandler = (req: TrustRequest) => void;
+/** 组合会话服务的扁平单类实现（不依赖 Electron，主进程与独立 server 共用）。 */
+export class SessionService {
+	static readonly RECALLED_MARKER_TYPE = SessionMessageService.RECALLED_MARKER_TYPE;
 
-/**
- * SessionService：组合会话服务的具体实现。不依赖 Electron，
- * 主进程与（未来的）独立 server 均可复用。
- *
- * 领域实现拆在同包模块（各文件单一职责）：
- * - slash-commands.ts     斜杠命令清单（内置/模板/skill/扩展）
- * - session-messages.ts   pi 消息 → SessionMessage 解析与 entryId 配对（fork/recall/回放共用）
- * - package-admin.ts      社区包安装/卸载/搜索 + 会话热重载
- * - project-trust-loader.ts 两阶段项目资源加载 + 信任决策
- * - session-trace.ts      会话事件 trace 生命周期
- */
-export class SessionService extends SessionServiceApi {
 	readonly runtime!: DroneRuntime;
 	readonly registry = new SessionRegistry();
-	readonly askHandlers = new Set<AskHandler>();
-	readonly trustHandlers = new Set<TrustHandler>();
-	readonly loginHandlers = new Set<LoginHandler>();
+	readonly askHandlers = new Set<(req: AskRequest) => void>();
+	readonly askResolvedHandlers = new Set<(result: AskResolved) => void>();
+	readonly trustHandlers = new Set<(req: TrustRequest) => void>();
+	readonly loginHandlers = new Set<(payload: LoginEventPayload) => void>();
 	readonly mcpHandlers = new Set<(cwd: string, status: McpStatus) => void>();
-	readonly decisions = new DecisionFanout();
-	/** Decision point (small model judgments with deterministic fallbacks); settings via BackendServices. */
 	readonly decisionModel = createDecisionPoint({ agentDir: () => getAgentDir() });
 	readonly landings: DecisionLandings = createDecisionLandings(this.decisionModel);
-	readonly activeEventBuses = new Set<import("./session-engine/sdk").EventBus>();
+	readonly activeEventBuses = new Set<EventBus>();
 	onPiBotsWaitChanged?: (payload: Record<string, unknown>) => void;
 	onPiBotsWaitTriggered?: (payload: Record<string, unknown>) => void;
 	onPiBotsItemAnswered?: (payload: Record<string, unknown>) => void;
@@ -95,37 +113,23 @@ export class SessionService extends SessionServiceApi {
 			reply: (requestId: string, message: string) => boolean;
 		}
 	>();
+	readonly harness: HarnessHost;
+	readonly bots: BotHostRuntime;
 	readonly mcp!: McpService;
-	/** Permission settings domain service exposed by the composition root. */
 	readonly permissions!: PermissionSettingsService;
-	/** Approval registry and host event boundary exposed by the composition root. */
 	readonly approvals!: ApprovalService;
-	/** Zotero integration status service exposed by the composition root. */
 	readonly zotero = new ZoteroService();
-	/** Institutional access configuration/status service exposed by the composition root. */
 	readonly institutional = new InstitutionalService();
-	/** Per-session permission mode boundary; modes stay in memory and reset on close/restart. */
 	readonly sessionPermissions = new SessionPermissionService();
 	private readonly parentMode = (id: string) => this.sessionPermissions.getMode(id);
 	private readonly parentModel = (id: string) => this.registry.get(id)?.session.model;
-	/** 项目信任决策记录（~/.pi/agent/trust.json，与 CLI 共享）+ 信任请求门控 */
 	readonly projectTrust!: ProjectTrustService;
-	/** Durable-state inventory used by the metadata-only diagnostics endpoint. */
-	/** Durable storage inventory shared with host domain services (compute, diagnostics). */
 	readonly storage!: StorageRegistry;
-	/** Host-facing subagent boundary; the panel implementation remains private. */
 	readonly subagents!: SubagentService;
-	readonly sessionTools = new Map<string, SessionTools>();
+	readonly sessionTools = new Map<string, ToolManifest>();
 	readonly askGates = new Map<string, Set<AskGate>>();
 	readonly traces = new SessionTraces();
 	readonly contextInjections = new ContextInjections();
-	/** Bot host runtime (bundled verification, confirmations, keychain signing, pi-bots/store). */
-	readonly bots = new BotHostRuntime({
-		bundled: () => this.options.bundledBots,
-		keyProtector: () => this.options.hostKeyProtector,
-		keyDir: () => this.options.userDataDir,
-		piBots: this.harness.piBots,
-	});
 	readonly streamGuard = new StreamGuard();
 	readonly recovery = new SessionRecovery();
 	readonly modelWait = new ModelWaitMonitor(
@@ -141,100 +145,54 @@ export class SessionService extends SessionServiceApi {
 	messageService!: SessionMessageService;
 	control!: SessionControlService;
 	modelsService!: SessionModelsService;
-	settingsBoundary!: SessionSettingsBoundary;
 	resources!: SessionResourceService;
 	construction!: SessionConstructionService;
 	projectLoader!: ProjectResourceLoader;
-	/** Session lifecycle and Pi SDK runtime boundary (A3-3). */
-	/** Explicit session lifecycle service exposed by createBackend during A3 migration. */
 	readonly sessionEngine = new SessionEngine();
-	/** Host-owned list/close lifecycle coordination; create/open setup remains here during migration. */
 	readonly lifecycle!: SessionLifecycleService;
-	/**
-	 * Compatibility injection seam for host adapters and SDK fixtures.
-	 *
-	 * The session engine owns the default runtime, while older integrations
-	 * assign this field to provide a faux/native runtime. Keeping the seam on
-	 * the façade lets those callers migrate without changing session behavior.
-	 */
 	/** @deprecated pass a runtime through the session-engine composition root. */
 	modelRuntime?: ModelRuntime;
-	/** 设置页（provider/模型/凭证配置）服务 */
 	readonly settings = new SettingsService(() => this.getModelRuntime());
-	/** 用户级模型可见性与子代理模型偏好（独立于 CLI 共用 settings.json）。 */
 	readonly models = new ModelSettingsService(
 		join(droneDir(getAgentDir()), "model-prefs.json"),
 		getAgentDir(),
 	);
-	/** provider 交互登录服务（OAuth + api_key 交互，如 Google Vertex），事件经 onLoginEvent 分发 */
 	readonly login = new LoginService({
 		getRuntime: () => this.getModelRuntime(),
 		send: (payload) => this.dispatchLoginEvent(payload),
 	});
-	/** 社区包管理（安装/卸载 + 会话热重载）；供 BackendServices 直接消费。 */
 	readonly packages!: PackageService;
 
 	constructor(readonly options: SessionServiceOptions = {}) {
-		super();
-		this.bindHost(this);
+		this.harness = new HarnessHost({
+			roots: () => this.options.desktopIntegration?.extensionPackageRoots ?? packagedExtensionRoots(),
+			agentDir: () => getAgentDir(),
+			keyProtector: () => this.options.hostKeyProtector,
+		});
+		this.bots = new BotHostRuntime({
+			bundled: () => this.options.bundledBots,
+			keyProtector: () => this.options.hostKeyProtector,
+			keyDir: () => this.options.userDataDir,
+			piBots: this.harness.piBots,
+		});
 		initializeSessionComposition(this, options);
 	}
 
 	get modelSettings(): ModelSettingsService {
 		return this.models;
 	}
-	/** Compatibility seam retained for tests and host adapters that inject model preferences. */
 	get modelPrefs(): ModelSettingsService {
 		return this.models;
 	}
 
-	/** Running subagent children resolve for plugin capabilities only; the returned function revokes them. */
-	sessionExtensionDependencies(): SessionExtensionDependencies {
-		return {
-			runtime: this.runtime,
-			permissionGates: this.options.permissionGates,
-			permissionExtension: this.options.permissionExtension,
-			harnessContext: this.options.harnessContext,
-			harness: this.options.harness,
-			tools: this.options.tools,
-			customTools: this.options.customTools,
-			desktopIntegration: this.options.desktopIntegration,
-			extensionHarness: this.harness,
-			getModelRuntime: () => this.getModelRuntime(),
-			bots: this.bots,
-			getSubagentModel: (agentName) => this.modelSettings.getSubagentModel(agentName),
-			getSubagentThinking: (agentName) => this.modelSettings.getSubagentThinking(agentName),
-			getSummaryModel: () => this.modelSettings.getSummaryModel(),
-			harnessModelSettings: () =>
-				readHarnessModelSettings(getAgentDir, () => this.modelSettings.getSummaryModel()),
-			traces: this.traces,
-			contextInjections: this.contextInjections,
-			onEvent: (sessionId, event) => this.emitEvent(sessionId, event),
-			registerLiveChild: (sessionId, control) => {
-				this.liveSubagents.set(sessionId, control);
-				return () => {
-					if (this.liveSubagents.get(sessionId) === control) this.liveSubagents.delete(sessionId);
-				};
-			},
-			setMcpStatus: (cwd, status) => this.setMcpStatus(cwd, status),
-			// Registers ssh_hosts and lets ssh/bio tools resolve registered host names; the ssh tool's
-			// prompt guideline tells the model to call ssh_hosts, so it must be present whenever the host has a registry.
-			...(this.options.listSshHosts ? { listSshHosts: this.options.listSshHosts } : {}),
-			...(this.options.memory ? { memory: this.options.memory } : {}),
-			parentMode: this.parentMode,
-			parentModel: this.parentModel,
-			projectTrusted: (cwd) => this.options.projectTrust === false || this.projectTrust.read(cwd).trusted,
-			onWaitChanged: (payload) => this.onPiBotsWaitChanged?.(payload),
-			onWaitTriggered: (payload) => this.onPiBotsWaitTriggered?.(payload),
-			onItemAnswered: (payload) => this.onPiBotsItemAnswered?.(payload),
-			onSshActivity: (event) => this.onSshActivity?.(event),
-			onEventBusCreated: (_cwd, bus) => {
-				this.activeEventBuses.add(bus);
-			},
-		};
+	async init(): Promise<void> {
+		await this.harness.credentials
+			.migrateLegacy(join(getAgentDir(), "plugin-credentials.json"))
+			.catch((error) => log.warn("legacy credential migration failed", { error: String(error) }));
+		await this.getModelRuntime();
 	}
 
-	/** Broadcast an internal `pi-bots:event.emit/v1` event onto all active session buses (B3). */
+	sessionExtensionDependencies = () => buildSessionExtensionDeps(this, this.parentMode, this.parentModel);
 	broadcastPiBotsEvent(topic: string, payload: Record<string, unknown>): void {
 		for (const bus of this.activeEventBuses) {
 			try {
@@ -244,94 +202,183 @@ export class SessionService extends SessionServiceApi {
 			}
 		}
 	}
-
-	onDecision(handler: (event: unknown) => void): () => void {
-		return this.decisions.on(handler);
-	}
-
-	async getModelRuntime(): Promise<ModelRuntime> {
-		return this.modelRuntime ?? this.sessionEngine.getModelRuntime();
-	}
-
+	getModelRuntime = async (): Promise<ModelRuntime> =>
+		this.modelRuntime ?? this.sessionEngine.getModelRuntime();
+	getEventService = () => this.eventService;
+	setEventService = (service: SessionService["eventService"]) => {
+		this.eventService = service;
+	};
+	emitEvent = (sessionId: string, event: SessionEvent) => this.eventService.emit(sessionId, event);
+	requireSession = (sessionId: string) => {
+		const entry = this.registry.get(sessionId);
+		if (!entry) throw new Error(`Session not found: ${sessionId}`);
+		return entry;
+	};
+	toMetaOrThrow = (sessionId: string) => this.registry.toMeta(this.requireSession(sessionId));
+	registerAskGate = (sessionId: string, gate: AskGate) => {
+		const gates = this.askGates.get(sessionId) ?? new Set<AskGate>();
+		gates.add(gate);
+		this.askGates.set(sessionId, gates);
+	};
+	dispatchAskRequest = (req: AskRequest): boolean => {
+		if (this.askHandlers.size === 0) return false;
+		for (const handler of this.askHandlers) handler(req);
+		return true;
+	};
+	dispatchAskResolved = (result: AskResolved) => {
+		for (const handler of this.askResolvedHandlers) {
+			try {
+				handler(result);
+			} catch {
+				/* isolate observer failures */
+			}
+		}
+	};
+	dispatchTrustRequest = (req: TrustRequest) => {
+		for (const handler of this.trustHandlers) {
+			try {
+				handler(req);
+			} catch {
+				/* isolate observer failures */
+			}
+		}
+	};
 	private dispatchLoginEvent(payload: LoginEventPayload): void {
 		for (const handler of this.loginHandlers) {
 			try {
 				handler(payload);
 			} catch {
-				// 忽略单个处理器异常
+				/* isolate observer failures */
 			}
 		}
 	}
+	persistPermissionDecision = (decision: ApprovalDecision) => persistPermissionDecisionOnHost(this, decision);
 
-	getEventService(): {
-		emit: (sessionId: string, event: SessionEvent) => void;
-		onEvent: (handler: (sessionId: string, event: SessionEvent) => void) => () => void;
-		clear: () => void;
-	} {
-		return this.eventService;
+	getDiagnostics = (options: DiagnosticsOptions = {}) =>
+		buildDiagnostics(this.storage, {
+			version: options.version ?? "unknown",
+			incidentSnapshot: options.incidentSnapshot,
+			logTail: options.logTail,
+		});
+	getStorageRegistry = () => this.storage;
+	listProjectFiles = (cwd?: string) => walkProjectFiles(cwd || this.options.defaultCwd || process.cwd());
+	createSession = (options: CreateSessionOptions) => this.construction.createSession(options);
+	openSession = (filePath: string) => this.construction.openSession(filePath);
+	listSessions = (cwd?: string) => this.lifecycle.list(cwd);
+	listAllSessions = () => this.lifecycle.listAll();
+	closeSession = (sessionId: string) => closeSessionOnHost(this, sessionId);
+	deleteSession = (sessionId: string, sessionFile?: string) =>
+		deleteSessionOnHost(this, sessionId, sessionFile);
+	moveSessionToProject = (sessionId: string, sessionFile: string, targetCwd: string) =>
+		moveSessionToProject(makeSessionMoveDeps(this), { sessionId, sessionFile, targetCwd });
+	async prompt(
+		sessionId: string,
+		text: string,
+		images?: ImageInput[],
+		requestIdOrIds?: string | PromptIds,
+	): Promise<PromptReceipt> {
+		if (requestIdOrIds && typeof requestIdOrIds === "object") {
+			const receipt = await this.control.prompt(sessionId, text, images?.length ? images : undefined);
+			return { ...receipt, ...requestIdOrIds };
+		}
+		return this.control.prompt(sessionId, text, images, requestIdOrIds);
 	}
-
-	setEventService(service: {
-		emit: (sessionId: string, event: SessionEvent) => void;
-		onEvent: (handler: (sessionId: string, event: SessionEvent) => void) => () => void;
-		clear: () => void;
-	}): void {
-		this.eventService = service;
+	command = (sessionId: string, name: string, args?: string) => this.control.command(sessionId, name, args);
+	retry = (sessionId: string, requestId: string, expectedUserTimestamp?: number) =>
+		this.control.retry(sessionId, requestId, expectedUserTimestamp);
+	abort = (sessionId: string) => this.control.abort(sessionId);
+	checkSessionWritable = (sessionId: string) => this.control.checkSessionWritable(sessionId);
+	clearQueue = (sessionId: string) => this.control.clearQueue(sessionId);
+	getFollowUpMessages = (sessionId: string) => this.control.getFollowUpMessages(sessionId);
+	setModel = (sessionId: string, provider: string, modelId: string) =>
+		this.control.setModel(sessionId, provider, modelId);
+	setThinkingLevel = (sessionId: string, level: string) => this.control.setThinkingLevel(sessionId, level);
+	compact = (sessionId: string, customInstructions?: string) =>
+		this.control.compact(sessionId, customInstructions);
+	getStats = (sessionId: string) => this.control.getStats(sessionId);
+	getEventRates = () => this.control.getEventRates();
+	listActiveSessionRuntime = () => this.control.listActiveSessionRuntime();
+	getPendingPermissionRequests = () => this.control.getPendingPermissionRequests();
+	getContextUsage = (sessionId: string) => this.control.getContextUsage(sessionId);
+	getContextBreakdown = (sessionId: string) => this.control.getContextBreakdown(sessionId);
+	getContextSegment = (sessionId: string, segmentId: string) =>
+		this.control.getContextSegment(sessionId, segmentId);
+	steerSubagent = (sessionId: string, message: string, mode: "steer" | "followUp" = "steer") =>
+		steerSubagentOnHost(this, sessionId, message, mode);
+	replySubagentSupervisor = (sessionId: string, requestId: string, message: string) =>
+		replySubagentSupervisorOnHost(this, sessionId, requestId, message);
+	async setSessionName(sessionId: string, name: string): Promise<void> {
+		const entry = this.requireSession(sessionId);
+		if (entry.readOnly) throw new Error("Cannot rename a read-only subagent transcript");
+		this.sessionEngine.setSessionName(entry.session, name);
 	}
-
-	emitEvent(sessionId: string, event: SessionEvent): void {
-		this.eventService.emit(sessionId, event);
-	}
-
-	requireSession(sessionId: string) {
-		const entry = this.registry.get(sessionId);
-		if (!entry) throw new Error(`Session not found: ${sessionId}`);
-		return entry;
-	}
-
-	toMetaOrThrow(sessionId: string) {
-		const entry = this.registry.get(sessionId);
-		if (!entry) throw new Error(`Session not found: ${sessionId}`);
-		return this.registry.toMeta(entry);
-	}
-
-	registerAskGate(sessionId: string, gate: AskGate): void {
-		const gates = this.askGates.get(sessionId) ?? new Set<AskGate>();
-		gates.add(gate);
-		this.askGates.set(sessionId, gates);
-	}
-
-	dispatchAskRequest(req: AskRequest): boolean {
-		if (this.askHandlers.size === 0) return false;
-		for (const handler of this.askHandlers) handler(req);
-		return true;
-	}
-
-	dispatchTrustRequest(req: TrustRequest): void {
-		for (const handler of this.trustHandlers) {
-			try {
-				handler(req);
-			} catch {
-				// Ignore an individual observer failure.
+	exportSession = (sessionId: string, format: "html" | "jsonl") =>
+		this.messageService.exportSession(sessionId, format);
+	getSessionMessages = (sessionId: string) => this.messageService.getSessionMessages(sessionId);
+	peekSubagentMessages = (filePath: string) => this.messageService.peekSubagentMessages(filePath);
+	peekSessionMessages = (sessionId: string) => this.messageService.peekSessionMessages(sessionId);
+	getTodos = (sessionId: string) => this.messageService.getTodos(sessionId);
+	forkSession = (sessionId: string, ref: { entryId?: string; text?: string }) =>
+		this.messageService.forkSession(sessionId, ref);
+	recallMessage = (sessionId: string, ref: { entryId?: string; text?: string; timestamp?: number }) =>
+		this.messageService.recallMessage(sessionId, ref);
+	listSlashCommands = (sessionId: string) => this.resources.listSlashCommands(sessionId);
+	listSlashCommandsForCwd = (cwd?: string) => this.resources.listSlashCommandsForCwd(cwd);
+	ensureProjectTrust = (cwd: string) => this.resources.ensureProjectTrust(cwd);
+	getProjectTrust = (cwd: string) => readProjectTrustState(this, cwd);
+	reviewProjectTrust = (cwd: string) => reviewProjectTrustState(this, cwd);
+	listProjectAllowed = (cwd: string) => listProjectAllowed(getAgentDir(), cwd);
+	revokeProjectAllowed = (cwd: string, pattern: string) =>
+		revokeProjectAllowed(this, getAgentDir(), cwd, pattern);
+	getLoadedResources = (sessionId: string) => this.resources.getLoadedResources(sessionId);
+	listModels = () => this.modelsService.listModels();
+	getSessionPermissionMode = (sessionId: string) => this.sessionPermissions.getMode(sessionId);
+	setSessionPermissionMode = (sessionId: string, mode: PermissionMode) => {
+		this.sessionPermissions.setMode(sessionId, mode);
+		log.info("permission mode", sessionId, { mode });
+	};
+	getContextManagerConfig = () => getContextManagerConfigOnHost();
+	setContextManagerMode = (mode: ContextManagerMode) => setContextManagerModeOnHost(mode);
+	getChannelWatchConfig = () => getChannelWatchConfigOnHost();
+	setChannelWatchEnabled = (enabled: boolean) => setChannelWatchEnabledOnHost(enabled);
+	onEvent = (handler: (sessionId: string, event: SessionEvent) => void) => this.eventService.onEvent(handler);
+	onAskRequest = (handler: (req: AskRequest) => void) => {
+		this.askHandlers.add(handler);
+		return () => this.askHandlers.delete(handler);
+	};
+	onAskResolved = (handler: (result: AskResolved) => void) => {
+		this.askResolvedHandlers.add(handler);
+		return () => this.askResolvedHandlers.delete(handler);
+	};
+	respondAsk(requestId: string, response: AskResponse, ownerId?: number): boolean {
+		for (const gates of this.askGates.values()) {
+			for (const gate of gates) {
+				if (gate.respond(requestId, response, ownerId)) return true;
 			}
 		}
+		return false;
 	}
-
-	persistPermissionDecision(decision: ApprovalDecision): void {
-		const entry = this.registry.get(decision.sessionId);
-		if (!entry) return;
-		try {
-			const pattern = projectMemoryPattern(decision);
-			if (pattern) addAllowedPattern(getAgentDir(), entry.cwd, pattern);
-		} catch (error) {
-			_log.error("权限决策持久化失败（agent 已放行，本次决策不记忆）", decision.requestId, error);
-		}
-	}
-
-	/** Runtime status flows through the resource service, which owns the onMcpStatus subscribers. */
-	setMcpStatus(cwd: string, status: McpStatus): void {
-		this.resources.setMcpStatus(cwd, status);
-	}
+	/** @deprecated Pending R2b-2 switch of desktop/main/ipc/{index,permissions}.ts to BackendServices.approvals. */
+	onPermissionRequest = (handler: (req: PermissionRequest) => void) => this.approvals.onRequest(handler);
+	/** @deprecated Pending R2b-2 switch of desktop/main/ipc/{index,permissions}.ts to BackendServices.approvals. */
+	onPermissionResolved = (handler: (result: PermissionResolved) => void) =>
+		this.approvals.onResolved(handler);
+	/** @deprecated Pending R2b-2 switch of desktop/main/ipc/{index,permissions}.ts to BackendServices.approvals. */
+	respondPermission = (requestId: string, answer: PermissionAnswer) =>
+		this.approvals.respond(requestId, answer);
+	onTrustRequest = (handler: (req: TrustRequest) => void) => {
+		this.trustHandlers.add(handler);
+		return () => this.trustHandlers.delete(handler);
+	};
+	respondTrust = (requestId: string, answer: TrustAnswer) => this.projectTrust.respond(requestId, answer);
+	onLoginEvent = (handler: (payload: LoginEventPayload) => void) => {
+		this.loginHandlers.add(handler);
+		return () => this.loginHandlers.delete(handler);
+	};
+	onMcpStatus = (handler: (cwd: string, status: McpStatus) => void) => this.resources.onMcpStatus(handler);
+	setMcpStatus = (cwd: string, status: McpStatus) => this.resources.setMcpStatus(cwd, status);
+	reloadMcpSessions = (cwd?: string) => this.resources.reloadMcpSessions(cwd);
+	dispose = () => disposeSessionHost(this);
 }
 
 export type { EventForwarder, Model };

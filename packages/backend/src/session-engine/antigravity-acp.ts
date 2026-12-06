@@ -1,14 +1,7 @@
-import { accessSync, constants, readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { resolve } from "node:path";
 import type { Api, Provider } from "@earendil-works/pi-ai";
-import {
-	createEventBus,
-	type ExtensionAPI,
-	type ExtensionFactory,
-	getAgentDir,
-	type ModelRuntime,
-} from "@earendil-works/pi-coding-agent";
 import {
 	ANTIGRAVITY_ACP_PROVIDER_ID,
 	type AntigravityAuthWrapOptions,
@@ -32,6 +25,12 @@ import {
 	hasDroneAgyLogin,
 } from "./antigravity-cli-login";
 import {
+	applyBundledNodeEnv,
+	closeActiveAntigravityConnections,
+	resolveBundledNodeBinary,
+	trackAcpConnection,
+} from "./antigravity-exec";
+import {
 	type AntigravityDetectedStatus,
 	createPiJiti,
 	detectAntigravityStatus,
@@ -41,15 +40,27 @@ import {
 	resolveAntigravityPackageDir,
 	resolveLocalAgyBinary,
 } from "./antigravity-local";
+import {
+	createEventBus,
+	type ExtensionAPI,
+	type ExtensionFactory,
+	getAgentDir,
+	type ModelRuntime,
+} from "./sdk";
 
-export { ANTIGRAVITY_ACP_PROVIDER_ID, LEGACY_LOCAL_AGY_LOGIN_MARKER, LOCAL_AGY_LOGIN_MARKER };
+export {
+	ANTIGRAVITY_ACP_PROVIDER_ID,
+	applyBundledNodeEnv,
+	closeActiveAntigravityConnections,
+	LEGACY_LOCAL_AGY_LOGIN_MARKER,
+	LOCAL_AGY_LOGIN_MARKER,
+	resolveBundledNodeBinary,
+};
 
 const DEFAULT_EXTENSION_ENTRY = "./extensions/index.ts";
 
 interface ExtensionPackageManifest {
-	pi?: {
-		extensions?: unknown;
-	};
+	pi?: { extensions?: unknown };
 }
 
 interface AcpConnectionOptionsLike {
@@ -84,62 +95,6 @@ export interface AntigravityConnectionFactoryDeps {
 	applyInteractiveLoginEnv?: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
 	resolveManagedLaunch?: () => AntigravityAcpLaunchInfo;
 	resolveBundledNode?: () => string | null;
-}
-
-interface ClosableAcpConnection {
-	close?: () => Promise<void> | void;
-}
-
-const activeAcpConnections = new Set<ClosableAcpConnection>();
-
-export function resolveBundledNodeBinary(
-	resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath,
-	platform: NodeJS.Platform = process.platform,
-): string | null {
-	if (!resourcesPath) return null;
-	const candidate = join(resourcesPath, "plugin-runtime", platform === "win32" ? "node.exe" : "node");
-	try {
-		accessSync(candidate, constants.X_OK);
-		return statSync(candidate).isFile() ? candidate : null;
-	} catch {
-		return null;
-	}
-}
-
-export function applyBundledNodeEnv(
-	env: NodeJS.ProcessEnv | undefined,
-	bundledNode: string | null,
-): NodeJS.ProcessEnv | undefined {
-	if (!bundledNode) return env;
-	const next: NodeJS.ProcessEnv = { ...(env ?? process.env) };
-	if (!next.NODE) next.NODE = bundledNode;
-	const nodeDir = dirname(bundledNode);
-	const currentPath = next.PATH ?? next.Path ?? "";
-	const entries = currentPath.split(delimiter).filter(Boolean);
-	if (!entries.includes(nodeDir)) {
-		next.PATH = currentPath ? `${currentPath}${delimiter}${nodeDir}` : nodeDir;
-	}
-	return next;
-}
-
-function trackConnection<T>(conn: T): T {
-	const closable = conn as ClosableAcpConnection;
-	activeAcpConnections.add(closable);
-	if (typeof closable.close === "function") {
-		const originalClose = closable.close.bind(closable);
-		closable.close = () => {
-			activeAcpConnections.delete(closable);
-			return originalClose();
-		};
-	}
-	return conn;
-}
-
-/** Close all live Antigravity ACP connections after relogin or credential removal so the next turn reconnects cleanly. */
-export async function closeActiveAntigravityConnections(): Promise<void> {
-	const snapshot = [...activeAcpConnections];
-	activeAcpConnections.clear();
-	await Promise.allSettled(snapshot.map((conn) => Promise.resolve(conn.close?.())));
 }
 
 const runtimeState = {
@@ -236,12 +191,12 @@ export function createAntigravityConnectionFactory(
 		const baseEnv = options.env ? { ...options.env } : undefined;
 		if (interactive) {
 			const env = applyBundledNodeEnv(applyInteractiveEnv(baseEnv ?? { ...process.env }), bundledNode);
-			return trackConnection(new ConnectionCtor({ ...options, env }));
+			return trackAcpConnection(new ConnectionCtor({ ...options, env }));
 		}
 		const agyBin = resolveLocalAgy();
 		if (agyBin && hasDroneCli()) {
 			const dir = getAgentDir();
-			return trackConnection(
+			return trackAcpConnection(
 				new ConnectionCtor({
 					...options,
 					command: agyBin,
@@ -252,7 +207,7 @@ export function createAntigravityConnectionFactory(
 		}
 		if (hasProfileToken() && canResolveManagedLaunch(deps.resolveManagedLaunch)) {
 			const env = applyBundledNodeEnv(baseEnv, bundledNode);
-			return trackConnection(new ConnectionCtor({ ...options, ...(env ? { env } : {}) }));
+			return trackAcpConnection(new ConnectionCtor({ ...options, ...(env ? { env } : {}) }));
 		}
 		if (agyBin) {
 			// Local `agy` Go CLI persists OAuth in `~/.gemini` + Keychain and never writes `acp_token.json`;
@@ -261,7 +216,7 @@ export function createAntigravityConnectionFactory(
 				delete baseEnv.GEMINI_HOME;
 				delete baseEnv.AGY_ACP_FORCE_FILE_STORAGE;
 			}
-			return trackConnection(
+			return trackAcpConnection(
 				new ConnectionCtor({
 					...options,
 					command: agyBin,
@@ -271,7 +226,7 @@ export function createAntigravityConnectionFactory(
 			);
 		}
 		const env = applyBundledNodeEnv(baseEnv, bundledNode);
-		return trackConnection(new ConnectionCtor({ ...options, ...(env ? { env } : {}) }));
+		return trackAcpConnection(new ConnectionCtor({ ...options, ...(env ? { env } : {}) }));
 	};
 }
 
@@ -353,11 +308,7 @@ export async function registerAntigravityAcpProvider(runtime: ModelRuntime): Pro
 	);
 }
 
-/**
- * Inline extension factory for active main & bot `AgentSession`s. Loads the official extension
- * with our profile-aware ACP connection factory and forwards its wrapped provider, permission tool,
- * `/antigravity-acp` commands, and lifecycle hooks.
- */
+/** Inline extension factory for active main & bot sessions. */
 export function createAntigravityAcpExtensionFactory(
 	options?: AntigravityPermissionBridgeOptions,
 ): ExtensionFactory {
@@ -376,10 +327,7 @@ export function createAntigravityAcpExtensionFactory(
 	};
 }
 
-/**
- * Remove the profile-scoped Antigravity ACP credential directory on logout so switching Google
- * accounts does not reuse the previously cached `acp_token.json`.
- */
+/** Remove profile-scoped Antigravity ACP credentials on logout. */
 export async function clearAntigravityAcpProfileCredentials(agentDir = getAgentDir()): Promise<void> {
 	await Promise.all([
 		rm(profileCredentialDir(agentDir), { recursive: true, force: true }),
@@ -392,6 +340,5 @@ export async function clearAntigravityAcpCredentialsForProvider(
 	providerId: string,
 	agentDir = getAgentDir(),
 ): Promise<void> {
-	if (providerId !== ANTIGRAVITY_ACP_PROVIDER_ID) return;
-	await clearAntigravityAcpProfileCredentials(agentDir);
+	if (providerId === ANTIGRAVITY_ACP_PROVIDER_ID) await clearAntigravityAcpProfileCredentials(agentDir);
 }

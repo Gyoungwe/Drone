@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { PiCoreLibraryLoader } from "../src/extensions/pi-core-library";
+import { memoryDir, writeMemory } from "../src/memory/project-memory";
 import { MemoryStore } from "../src/memory/store";
-import { memoryDir, writeMemory } from "../src/project/project-memory";
 import { canonicalProjectId } from "../src/project-id";
 import { createMemoryServicePort } from "../src/services/memory-port";
 
