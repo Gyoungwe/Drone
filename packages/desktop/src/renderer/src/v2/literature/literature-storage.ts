@@ -1,4 +1,10 @@
-import type { LiteratureTranslateMode, LiteratureTranslateTerm } from "@drone/shared";
+import type {
+	LiteratureTranslateMode,
+	LiteratureTranslateTerm,
+	VaultNoteView,
+	VaultOverviewView,
+} from "@drone/shared";
+import { getPi } from "../../api";
 
 const RECENT_KEY = "drone:v2:lit:recent";
 const NOTES_KEY = "drone:v2:lit:notes";
@@ -13,6 +19,8 @@ export interface RecentPaper {
 	ext: "PDF" | "MD";
 	lastOpenedAt: number;
 	lastPage?: number;
+	totalPages?: number;
+	pinned?: boolean;
 	cwd?: string;
 }
 
@@ -82,10 +90,139 @@ export function readRecentPapers(): RecentPaper[] {
 }
 
 export function recordRecentPaper(paper: RecentPaper): RecentPaper[] {
-	const prev = readRecentPapers().filter((item) => item.path !== paper.path);
-	const next = [paper, ...prev].slice(0, MAX_RECENT);
+	const existing = readRecentPapers();
+	const prevMatch = existing.find((item) => item.path === paper.path);
+	const merged: RecentPaper = {
+		...prevMatch,
+		...paper,
+		lastPage: paper.lastPage ?? prevMatch?.lastPage,
+		totalPages: paper.totalPages ?? prevMatch?.totalPages,
+		pinned: paper.pinned ?? prevMatch?.pinned,
+	};
+	const rest = existing.filter((item) => item.path !== paper.path);
+	const next = [merged, ...rest].slice(0, MAX_RECENT);
 	safeWriteJson(RECENT_KEY, next);
 	return next;
+}
+
+export function removeRecentPaper(path: string): RecentPaper[] {
+	const next = readRecentPapers().filter((item) => item.path !== path);
+	safeWriteJson(RECENT_KEY, next);
+	return next;
+}
+
+export function togglePinRecentPaper(path: string): RecentPaper[] {
+	const next = readRecentPapers().map((item) =>
+		item.path === path ? { ...item, pinned: !item.pinned } : item,
+	);
+	safeWriteJson(RECENT_KEY, next);
+	return next;
+}
+
+export function updateRecentPaperProgress(
+	path: string,
+	lastPage: number,
+	totalPages?: number | null,
+): RecentPaper[] {
+	const existing = readRecentPapers();
+	let changed = false;
+	const next = existing.map((item) => {
+		if (item.path !== path) return item;
+		const nextTotal = totalPages ?? item.totalPages;
+		if (item.lastPage === lastPage && item.totalPages === nextTotal) return item;
+		changed = true;
+		return { ...item, lastPage, totalPages: nextTotal };
+	});
+	if (changed) safeWriteJson(RECENT_KEY, next);
+	return next;
+}
+
+export function readTrailCount(path: string): number {
+	return readPinnedNotes(path).length + readCompanionAnchors(path).length;
+}
+
+export interface BookshelfItem {
+	path: string;
+	title: string;
+	ext: "PDF" | "MD";
+	source: "recent" | "vault";
+	lastOpenedAt?: number;
+	lastPage?: number;
+	totalPages?: number;
+	pinned?: boolean;
+	cwd?: string;
+	trailCount: number;
+}
+
+function isVaultLiteratureNote(note: VaultNoteView): boolean {
+	const ext = detectLiteratureExt(note.path);
+	if (!ext) return false;
+	if (ext === "PDF") return true;
+	const kind = (note.kind ?? "").trim().toLowerCase();
+	return kind === "paper" || kind === "literature" || /(?:^|\/)(?:papers|literature)\//i.test(note.path);
+}
+
+function joinVaultPath(root: string | null, notePath: string): string {
+	if (!root || notePath.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(notePath)) return notePath;
+	return `${root.replace(/\/+$/, "")}/${notePath.replace(/^\/+/, "")}`;
+}
+
+export async function fetchVaultLiterature(cwd: string | null): Promise<BookshelfItem[]> {
+	const pi = getPi();
+	if (typeof pi?.knowledgeRead !== "function") return [];
+	try {
+		const overview = (await pi.knowledgeRead({
+			query: "overview",
+			...(cwd ? { cwd } : {}),
+		})) as VaultOverviewView | null;
+		if (!overview?.binding || !Array.isArray(overview.recentNotes)) return [];
+		const cfg =
+			typeof pi.getKnowledgeVaultConfig === "function"
+				? await pi.getKnowledgeVaultConfig().catch(() => null)
+				: null;
+		const vaultRoot =
+			cfg?.enabled && typeof cfg.vault === "string" && cfg.vault.trim() ? cfg.vault.trim() : null;
+		const items: BookshelfItem[] = [];
+		for (const note of overview.recentNotes) {
+			if (!note?.path || !isVaultLiteratureNote(note)) continue;
+			const fullPath = joinVaultPath(vaultRoot, note.path);
+			const ext = detectLiteratureExt(fullPath);
+			if (!ext) continue;
+			items.push({
+				path: fullPath,
+				title: derivePaperTitle(fullPath, note.title),
+				ext,
+				source: "vault",
+				lastOpenedAt: note.updatedAt,
+				cwd: vaultRoot ?? cwd ?? undefined,
+				trailCount: readTrailCount(fullPath),
+			});
+		}
+		return items;
+	} catch {
+		return [];
+	}
+}
+
+export function mergeBookshelfItems(
+	recent: readonly RecentPaper[],
+	vaultItems: readonly BookshelfItem[],
+): BookshelfItem[] {
+	const seen = new Set<string>();
+	const merged: BookshelfItem[] = [];
+	for (const item of recent) {
+		seen.add(item.path);
+		merged.push({ ...item, source: "recent", trailCount: readTrailCount(item.path) });
+	}
+	for (const item of vaultItems) {
+		if (!seen.has(item.path)) {
+			seen.add(item.path);
+			merged.push(item);
+		}
+	}
+	return merged.sort(
+		(a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.lastOpenedAt ?? 0) - (a.lastOpenedAt ?? 0),
+	);
 }
 
 export function readPinnedNotes(path: string): PinnedTranslationNote[] {
