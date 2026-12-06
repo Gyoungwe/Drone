@@ -291,7 +291,7 @@ describe("updateInstalledSkill tar-slip and redirect guards", () => {
 					fetchImpl: vi.fn(async () => new Response(new Uint8Array(traversalTar), { status: 200 })),
 				},
 			),
-		).rejects.toThrow(/unsafe entry paths/);
+		).rejects.toThrow(/unsafe (?:entry|archive) path/i);
 
 		await expect(
 			updateInstalledSkill(

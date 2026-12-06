@@ -117,34 +117,33 @@ describe("R0a IPC main-frame guards across 7 domains", () => {
 		mocks.previewSkillUrl.mockClear();
 	});
 
-	it("guards permissions mutations against non-main frames while allowing main frame, mobile caller, and askResolved callback", async () => {
+	it("guards permissions mutations against non-main frames while allowing main frame and mobile caller", async () => {
 		const respondAsk = vi.fn(() => true);
+		const respondApproval = vi.fn();
 		const setMode = vi.fn(async () => undefined);
-		const onAskResolved = vi.fn();
 		const noop = vi.fn(async () => undefined);
-		registerPermissionSettingsIpc(
-			{
-				sessions: {
-					respondAsk,
-					respondPermission: noop,
-					setSessionPermissionMode: setMode,
-					getSessionPermissionMode: vi.fn(() => "default"),
-					getContextManagerConfig: noop,
-					setContextManagerMode: noop,
-					getChannelWatchConfig: noop,
-					setChannelWatchEnabled: noop,
-					respondTrust: noop,
-					getProjectTrust: noop,
-					reviewProjectTrust: noop,
-					listProjectAllowed: noop,
-					revokeProjectAllowed: noop,
-				},
-				permissions: {
-					getConfig: vi.fn(() => ({ enabled: true })),
-				},
-			} as never,
-			onAskResolved,
-		);
+		registerPermissionSettingsIpc({
+			sessions: {
+				respondAsk,
+				setSessionPermissionMode: setMode,
+				getSessionPermissionMode: vi.fn(() => "default"),
+				getContextManagerConfig: noop,
+				setContextManagerMode: noop,
+				getChannelWatchConfig: noop,
+				setChannelWatchEnabled: noop,
+				respondTrust: noop,
+				getProjectTrust: noop,
+				reviewProjectTrust: noop,
+				listProjectAllowed: noop,
+				revokeProjectAllowed: noop,
+			},
+			permissions: {
+				getConfig: vi.fn(() => ({ enabled: true })),
+			},
+			approvals: {
+				respond: respondApproval,
+			},
+		} as never);
 		const { main, subframe, mobile } = makeEvents(42);
 		await assertSubframeBlocked(subframe, [
 			[channelOf(PermissionsContract, "setMode"), ["s1", "fullAccess"]],
@@ -156,6 +155,7 @@ describe("R0a IPC main-frame guards across 7 domains", () => {
 		]);
 		expect(setMode).not.toHaveBeenCalled();
 		expect(respondAsk).not.toHaveBeenCalled();
+		expect(respondApproval).not.toHaveBeenCalled();
 
 		await expect(
 			getHandler(channelOf(PermissionsContract, "setMode"))(main, "s1", "default"),
@@ -163,7 +163,6 @@ describe("R0a IPC main-frame guards across 7 domains", () => {
 		await expect(
 			getHandler(channelOf(PermissionsContract, "respondAsk"))(mobile, "ask-1", { kind: "cancel" }),
 		).resolves.toBe(true);
-		expect(onAskResolved).toHaveBeenCalledWith("ask-1");
 	});
 });
 

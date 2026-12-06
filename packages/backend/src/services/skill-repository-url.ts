@@ -2,6 +2,9 @@ import { closeSync, existsSync, openSync, readFileSync, readSync, realpathSync, 
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { RESEARCH_SKILL_SOURCES, researchSkillProfile } from "@drone/shared";
+import { normalizeHttpUrl, normalizeRepositoryUrl } from "./skill-url-parse";
+
+export { normalizeRepositoryUrl } from "./skill-url-parse";
 
 export interface ResolvedSkillRepository {
 	repository: string;
@@ -32,56 +35,8 @@ interface StoredSkillRepoEntry {
 	installRoot?: string;
 }
 
-const OWNER_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
-const SCP_GIT_RE = /^(?:[A-Za-z0-9_.-]+@)([A-Za-z0-9.-]+):([^#\s?]+)$/u;
 const MAX_ANCESTOR_LEVELS = 8;
 const FRONTMATTER_READ_BYTES = 4096;
-
-function hasAsciiControlChars(value: string): boolean {
-	for (let i = 0; i < value.length; i += 1) {
-		const code = value.charCodeAt(i);
-		if (code < 0x20 || code === 0x7f) return true;
-	}
-	return false;
-}
-
-/** Normalize a Git remote, GitHub shorthand, or HTTP(S) URL into a safe browser URL. */
-export function normalizeRepositoryUrl(raw: string, allowShorthand = false): string | undefined {
-	if (hasAsciiControlChars(raw)) return undefined;
-	const text = raw.trim().replace(/^git\+/u, "");
-	if (!text) return undefined;
-	if (/^github:/iu.test(text)) {
-		const slug = text
-			.slice(7)
-			.replace(/\.git$/u, "")
-			.replaceAll(/^\/+|\/+$/gu, "");
-		return OWNER_REPO_RE.test(slug) ? `https://github.com/${slug}` : undefined;
-	}
-	const scp = text.match(SCP_GIT_RE);
-	if (scp?.[1] && scp[2]) {
-		return normalizeHttpUrl(
-			`https://${scp[1]}/${scp[2].replace(/\.git$/u, "").replaceAll(/^\/+|\/+$/gu, "")}`,
-		);
-	}
-	if (/^ssh:\/\//iu.test(text)) {
-		if (!URL.canParse(text)) return undefined;
-		const parsed = new URL(text);
-		const path = parsed.pathname.replace(/\.git$/u, "").replaceAll(/^\/+|\/+$/gu, "");
-		return parsed.hostname && path ? normalizeHttpUrl(`https://${parsed.hostname}/${path}`) : undefined;
-	}
-	if (allowShorthand && OWNER_REPO_RE.test(text.replace(/\.git$/u, ""))) {
-		return `https://github.com/${text.replace(/\.git$/u, "")}`;
-	}
-	return normalizeHttpUrl(text);
-}
-
-function normalizeHttpUrl(raw: string): string | undefined {
-	if (hasAsciiControlChars(raw) || !URL.canParse(raw)) return undefined;
-	const parsed = new URL(raw);
-	if ((parsed.protocol !== "https:" && parsed.protocol !== "http:") || !parsed.hostname) return undefined;
-	const cleanPath = parsed.pathname.replace(/\/+$/u, "").replace(/\.git$/u, "");
-	return `${parsed.protocol}//${parsed.host}${cleanPath}`;
-}
 
 function readJsonFile(path: string): unknown {
 	if (!existsSync(path)) return undefined;

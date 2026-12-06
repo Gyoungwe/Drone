@@ -7,6 +7,7 @@ const config: KnipConfig = {
 				"scripts/academic-eval/score.mjs",
 				"scripts/academic-eval/score.test.mjs",
 				"scripts/b3-pipeline/rnaseq-smoke.test.mjs",
+				"scripts/calibrate-decision-model.ts",
 				"scripts/check-architecture.mjs",
 				"scripts/check-architecture.test.mjs",
 				"scripts/check-bloat.mjs",
@@ -63,10 +64,6 @@ const config: KnipConfig = {
 			project: ["src/**/*.{ts,tsx}", "scripts/**/*.{mjs,ts,tsx}"],
 			// pi-ai is kept external via electron-vite externalizeDepsPlugin; tailwindcss is imported from globals.css.
 			ignoreDependencies: ["@earendil-works/pi-ai", "tailwindcss"],
-		},
-		"packages/backend": {
-			entry: ["src/decisions/calibrate-cli.ts"],
-			project: ["src/**/*.{ts,tsx,mts,mjs}", "test/**/*.{ts,tsx,mts,mjs}"],
 		},
 		"packages/*": {
 			project: ["src/**/*.{ts,tsx,mts,mjs}", "test/**/*.{ts,tsx,mts,mjs}"],

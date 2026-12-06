@@ -34,6 +34,9 @@ export async function extractSafeTarGz(
 			if (!entry.relativePath) return false;
 			entries += 1;
 			if (entries > maxEntries) throw new Error(`Archive exceeds ${maxEntries} entry limit`);
+			if (entry.typeFlag === 0x31 || entry.typeFlag === 0x32) {
+				throw new Error(`Archive contains disallowed symbolic links or hardlinks: ${entry.relativePath}`);
+			}
 			if (!isDirectoryType(entry.typeFlag) && !isRegularType(entry.typeFlag)) {
 				throw new Error(`Archive contains unsupported non-regular entry: ${entry.relativePath}`);
 			}
@@ -44,6 +47,9 @@ export async function extractSafeTarGz(
 		},
 		async (entry, body) => {
 			if (!entry.relativePath) return;
+			if (entry.typeFlag === 0x31 || entry.typeFlag === 0x32) {
+				throw new Error(`Archive contains disallowed symbolic links or hardlinks: ${entry.relativePath}`);
+			}
 			if (!isDirectoryType(entry.typeFlag) && !isRegularType(entry.typeFlag)) {
 				throw new Error(`Archive contains unsupported non-regular entry: ${entry.relativePath}`);
 			}

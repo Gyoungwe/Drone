@@ -12,6 +12,7 @@ import type {
 	TrustAnswer,
 	TrustRequest,
 } from "../session";
+import { CwdSchema } from "./common-schemas";
 import { defineDomain } from "./define";
 
 const AskResponseSchema = Type.Unsafe<AskResponse>({ type: "object" });
@@ -30,7 +31,6 @@ export interface ProjectTrustState {
 	protectedResources: boolean;
 }
 const ProjectTrustStateSchema = Type.Unsafe<ProjectTrustState>({ type: "object" });
-const CwdSchema = Type.String({ minLength: 1 });
 const PermissionModeSchema = Type.Union([Type.Literal("default"), Type.Literal("fullAccess")]);
 /** 输入另收已删的 "strict"（旧调用方不报错；后端按 default + 关项目内编辑自动放行处理）。 */
 const PermissionModeInputSchema = Type.Unsafe<PermissionMode>(

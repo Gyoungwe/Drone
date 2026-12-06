@@ -9,10 +9,7 @@ import type {
 	ImageInput,
 	LoginEventPayload,
 	McpStatus,
-	PermissionAnswer,
 	PermissionMode,
-	PermissionRequest,
-	PermissionResolved,
 	PromptIds,
 	PromptReceipt,
 	SessionEvent,
@@ -358,14 +355,6 @@ export class SessionService {
 		}
 		return false;
 	}
-	/** @deprecated Pending R2b-2 switch of desktop/main/ipc/{index,permissions}.ts to BackendServices.approvals. */
-	onPermissionRequest = (handler: (req: PermissionRequest) => void) => this.approvals.onRequest(handler);
-	/** @deprecated Pending R2b-2 switch of desktop/main/ipc/{index,permissions}.ts to BackendServices.approvals. */
-	onPermissionResolved = (handler: (result: PermissionResolved) => void) =>
-		this.approvals.onResolved(handler);
-	/** @deprecated Pending R2b-2 switch of desktop/main/ipc/{index,permissions}.ts to BackendServices.approvals. */
-	respondPermission = (requestId: string, answer: PermissionAnswer) =>
-		this.approvals.respond(requestId, answer);
 	onTrustRequest = (handler: (req: TrustRequest) => void) => {
 		this.trustHandlers.add(handler);
 		return () => this.trustHandlers.delete(handler);

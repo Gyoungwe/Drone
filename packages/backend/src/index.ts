@@ -46,6 +46,11 @@ export type {
 } from "./services/compute-adapter";
 export { InstitutionalService, type InstitutionalServicePort } from "./services/institutional";
 export {
+	hasAsciiControlChars,
+	type ParsedGitHubRepo,
+	parseGitHubSkillRepoUrl,
+} from "./services/skill-url-parse";
+export {
 	getRuntimeEnvironmentStatus,
 	updateAntigravityRuntime,
 } from "./session-engine/antigravity-local";

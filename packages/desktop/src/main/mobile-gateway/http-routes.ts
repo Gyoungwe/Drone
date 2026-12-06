@@ -1,29 +1,10 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { MobileAccessMode, MobileLinkChannels } from "@drone/shared";
+import { contentTypeOf, type MobileAccessMode, type MobileLinkChannels } from "@drone/shared";
 import { handleHtmlPreviewRequest } from "../html-preview-protocol";
 import { MobileFileAccessError, resolveAuthorizedHtmlPreview, serveMobileFileRequest } from "./file-access";
 import { isRemoteIpAllowed } from "./network";
-
-const STATIC_MIME: Record<string, string> = {
-	".html": "text/html; charset=utf-8",
-	".js": "text/javascript; charset=utf-8",
-	".mjs": "text/javascript; charset=utf-8",
-	".css": "text/css; charset=utf-8",
-	".json": "application/json; charset=utf-8",
-	".svg": "image/svg+xml",
-	".png": "image/png",
-	".jpg": "image/jpeg",
-	".jpeg": "image/jpeg",
-	".webp": "image/webp",
-	".ico": "image/x-icon",
-	".woff": "font/woff",
-	".woff2": "font/woff2",
-	".ttf": "font/ttf",
-	".wasm": "application/wasm",
-	".map": "application/json; charset=utf-8",
-};
 
 const MAX_PAIR_BODY_BYTES = 16 * 1024;
 const PAIR_RATE_LIMIT_MAX = 5;
@@ -224,7 +205,8 @@ async function serveStaticFile(res: ServerResponse, staticDir: string, pathname:
 		const info = await stat(real).catch(() => null);
 		if (!info?.isFile()) continue;
 		const content = await readFile(real);
-		const mime = STATIC_MIME[extname(real).toLowerCase()] ?? "application/octet-stream";
+		const mime =
+			extname(real).toLowerCase() === ".map" ? "application/json; charset=utf-8" : contentTypeOf(real);
 		res.writeHead(200, {
 			"content-type": mime,
 			"content-length": String(content.length),

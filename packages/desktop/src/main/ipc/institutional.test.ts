@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
 	fromWebContents: vi.fn(),
 	openInstitutionalLoginWindow: vi.fn(),
 	openInstitutionalUrlInWindow: vi.fn(),
+	setInstitutionalBrowserPort: vi.fn(),
 }));
 
 vi.mock("electron", () => ({
@@ -19,6 +20,7 @@ vi.mock("electron", () => ({
 vi.mock("@drone/backend", () => ({
 	openInstitutionalLoginWindow: mocks.openInstitutionalLoginWindow,
 	openInstitutionalUrlInWindow: mocks.openInstitutionalUrlInWindow,
+	setInstitutionalBrowserPort: mocks.setInstitutionalBrowserPort,
 }));
 
 import { channelOf, InstitutionalContract } from "@drone/shared";

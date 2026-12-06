@@ -16,14 +16,13 @@ const PERMISSIONS_MUTATIONS = new Set([
 
 /** 权限与项目信任 IPC：所有写/应答操作经主帧守卫。 */
 export function registerPermissionSettingsIpc(
-	services: Pick<BackendServices, "sessions" | "permissions">,
-	onAskResolved?: (requestId: string) => void,
+	services: Pick<BackendServices, "sessions" | "permissions" | "approvals">,
 ): void {
-	const { sessions: backend, permissions } = services;
+	const { sessions: backend, permissions, approvals } = services;
 	const implementation: ContractImplementation<typeof PermissionsContract> = {
 		respondAsk: (requestId, response) => backend.respondAsk(requestId, response),
 		respondPermission: async (requestId, answer) => {
-			await backend.respondPermission(requestId, answer);
+			await approvals.respond(requestId, answer);
 		},
 		getConfig: () => permissions.getConfig(),
 		getMode: (sessionId) => backend.getSessionPermissionMode(sessionId),
@@ -43,11 +42,7 @@ export function registerPermissionSettingsIpc(
 		PermissionsContract,
 		(event) => ({
 			...implementation,
-			respondAsk: (requestId, response) => {
-				const accepted = backend.respondAsk(requestId, response, event.sender.id);
-				if (accepted) onAskResolved?.(requestId);
-				return accepted;
-			},
+			respondAsk: (requestId, response) => backend.respondAsk(requestId, response, event.sender.id),
 		}),
 		{
 			beforeInvoke: (event, _contract, method) => {

@@ -5,10 +5,8 @@ import type {
 	ContextManagerMode,
 	LoginEventPayload,
 	McpStatus,
-	PermissionAnswer,
 	PermissionMode,
 	PermissionRequest,
-	PermissionResolved,
 	ProjectTrustState,
 	SessionEvent,
 	SessionMessage,
@@ -39,13 +37,10 @@ export interface SessionServicePort extends Omit<SessionsApi, "replySubagentSupe
 	onEvent(handler: (sessionId: string, event: SessionEvent) => void): () => void;
 	onAskRequest(handler: (request: AskRequest) => void): () => void;
 	onAskResolved?(handler: (result: AskResolved) => void): () => void;
-	onPermissionRequest(handler: (request: PermissionRequest) => void): () => void;
-	onPermissionResolved(handler: (result: PermissionResolved) => void): () => void;
 	onTrustRequest(handler: (request: TrustRequest) => void): () => void;
 	onLoginEvent(handler: (payload: LoginEventPayload) => void): () => void;
 	onMcpStatus(handler: (cwd: string, status: McpStatus) => void): () => void;
 	respondAsk(requestId: string, response: AskResponse, ownerId?: number): boolean;
-	respondPermission(requestId: string, answer: PermissionAnswer): void;
 	respondTrust(requestId: string, answer: TrustAnswer): void;
 	getProjectTrust(cwd: string): ProjectTrustState;
 	reviewProjectTrust(cwd: string): Promise<ProjectTrustState>;

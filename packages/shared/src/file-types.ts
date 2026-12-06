@@ -117,6 +117,10 @@ const ROWS: Row[] = [
 	["xml", "application/xml", "code", "xml"],
 	["jl", "text/x-julia", "code", "julia"],
 	["nf", "text/plain", "code", "groovy"],
+	["woff", "font/woff", "binary"],
+	["woff2", "font/woff2", "binary"],
+	["ttf", "font/ttf", "binary"],
+	["wasm", "application/wasm", "binary"],
 	["zip tar 7z rar exe dll so dylib bin", "application/octet-stream", "binary"],
 ];
 const RENDERED_WITH_SOURCE = new Set<PreviewKind>([
@@ -193,6 +197,15 @@ export function fileTypeOf(name: string): FileTypeLookup {
 	const ext = dot >= 0 ? inner.slice(dot + 1) : "";
 	const hit = ext ? REGISTRY.get(ext) : undefined;
 	return hit ? { ...hit, gzip } : { ...UNKNOWN_FILE_TYPE, ext, gzip };
+}
+
+/** 按文件名返回 HTTP `Content-Type`；文本与 JSON 自动附加 `; charset=utf-8`，`.gz` 保持字节流。 */
+export function contentTypeOf(name: string): string {
+	const info = fileTypeOf(name);
+	if (info.gzip) return "application/octet-stream";
+	return info.mime.startsWith("text/") || info.mime === "application/json"
+		? `${info.mime}; charset=utf-8`
+		: info.mime;
 }
 
 /** 注册表全部扩展名（调试 / 样张页用）。 */

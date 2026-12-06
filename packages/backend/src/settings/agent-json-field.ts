@@ -77,7 +77,7 @@ export async function writeAgentJsonModelField(
 				return existing;
 			},
 			{
-				check: async () => {},
+				check: async () => undefined,
 				readBack: async (written) => {
 					const expected = `${JSON.stringify(written, null, 2)}\n`;
 					const readback = await readFile(path, "utf8");

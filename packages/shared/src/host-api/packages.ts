@@ -7,6 +7,7 @@ import type {
 	PackageLifecycleReceipt,
 } from "../packages";
 import type { RegistryPluginMetadata } from "../plugin-sources";
+import { Sha256Schema } from "./common-schemas";
 import { defineDomain } from "./define";
 
 const CatalogPackageTypeSchema = Type.Union([
@@ -131,7 +132,6 @@ const RegistryPluginMetadataSchema = Type.Object(
 	{ additionalProperties: false },
 );
 
-const Sha256Schema = Type.String({ pattern: "^[0-9a-f]{64}$" });
 /** A git commit SHA (git sources) or a SHA-256 content hash (local sources) the user confirmed. */
 const IntegritySchema = Type.String({ pattern: "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" });
 
