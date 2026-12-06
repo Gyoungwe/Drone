@@ -2,10 +2,8 @@
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+import { REPO_ROOT as root, walkFiles } from "./lib/script-utils.mjs";
 
-// fileURLToPath, not URL.pathname: on Windows pathname is "/D:/..." and resolves to D:\D:\.
-const root = fileURLToPath(new URL("../", import.meta.url));
 const sourceExtensions = new Set([".js", ".jsx", ".mjs", ".ts", ".tsx"]);
 const allowed = new Set([
 	"@gyoungwe/pi-core",
@@ -45,14 +43,10 @@ export function findHostImportViolations(file, source) {
 	return violations;
 }
 
-async function walk(dir, files = []) {
-	for (const entry of await readdir(dir, { withFileTypes: true })) {
-		if (["node_modules", "dist", "out", "coverage"].includes(entry.name)) continue;
-		const path = join(dir, entry.name);
-		if (entry.isDirectory()) await walk(path, files);
-		else if (sourceExtensions.has(extname(path)) && !/\.(?:test|spec)\.[^.]+$/u.test(path)) files.push(path);
-	}
-	return files;
+async function walk(dir) {
+	return walkFiles(dir, {
+		include: (path) => sourceExtensions.has(extname(path)) && !/\.(?:test|spec)\.[^.]+$/u.test(path),
+	});
 }
 
 const violations = [];

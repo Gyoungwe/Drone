@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import type { HostProfile } from "@drone/compute";
 import type { ComputeHost } from "@drone/shared";
-import { resolveIdentityFile } from "../compute/ssh-host-config";
+import { appendOpenSshHostArgs, isSafeSshToken } from "../compute/ssh-host-config";
 import { asRecord, isoTime, nonNegInt, own, positiveInt } from "./compute-host-projection";
 
 export {
@@ -52,33 +52,11 @@ const SSH_PROBE_TIMEOUT_MS = 15_000;
 const HEALTHY_STATUSES = new Set(["healthy", "online", "ok", "connected", "reachable"]);
 const OFFLINE_STATUSES = new Set(["unreachable", "offline", "error", "failed", "timeout"]);
 const FORBIDDEN_HOST_KEYS = new Set(["__proto__", "constructor", "prototype", "local"]);
-const CREDENTIAL_PATTERN = /(?:token|password|secret|private[_-]?key)\s*[=:]/iu;
 const SSH_PROBE_COMMAND =
 	'sh -lc \'printf "UNAME=%s\\n" "$(uname -sm 2>/dev/null || true)"; OS=$(grep -m1 "^PRETTY_NAME=" /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d "\\""); printf "OS=%s\\n" "$OS"; CORES=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || true); printf "CORES=%s\\n" "$CORES"; MEMKB=$(awk "/^MemTotal:/{print \\$2}" /proc/meminfo 2>/dev/null || true); printf "MEMKB=%s\\n" "$MEMKB"; DISK=$(df -Pk . 2>/dev/null | awk "NR==2{print \\$4,\\$5}" || true); printf "DISK=%s\\n" "$DISK"\'';
 
 const firstStr = (...values: unknown[]): string | undefined =>
 	values.find((v): v is string => typeof v === "string" && v.length > 0);
-
-function hasControlChar(value: string): boolean {
-	for (let i = 0; i < value.length; i += 1) {
-		const code = value.charCodeAt(i);
-		if (code < 0x20 || code === 0x7f) return true;
-	}
-	return false;
-}
-
-function isSafeSshToken(value: string, allowAt = false): boolean {
-	if (!value || value.length > 253 || value.startsWith("-") || /\s/u.test(value) || hasControlChar(value))
-		return false;
-	if (!allowAt && value.includes("@")) return false;
-	if (CREDENTIAL_PATTERN.test(value)) return false;
-	if (allowAt && value.includes("@")) {
-		const parts = value.split("@");
-		if (parts.length !== 2 || !parts[0] || !parts[1] || parts[0].startsWith("-") || parts[1].startsWith("-"))
-			return false;
-	}
-	return true;
-}
 
 export function defaultOpenSshRunner(
 	args: readonly string[],
@@ -120,28 +98,7 @@ export function buildOpenSshProbeArgs(profile: HostProfile): string[] {
 		"-o",
 		"PermitLocalCommand=no",
 	];
-	if (profile.port !== undefined) {
-		if (!Number.isInteger(profile.port) || profile.port < 1 || profile.port > 65535)
-			throw new Error(`Invalid SSH port for ${profile.alias}`);
-		args.push("-p", String(profile.port));
-	}
-	if (profile.username !== undefined) {
-		const user = profile.username.trim();
-		if (!isSafeSshToken(user)) throw new Error(`Invalid SSH username for ${profile.alias}`);
-		args.push("-l", user);
-	}
-	if (profile.identityFile !== undefined) {
-		const rawKey = profile.identityFile.trim();
-		if (!rawKey || rawKey.startsWith("-") || hasControlChar(rawKey))
-			throw new Error(`Invalid SSH identityFile for ${profile.alias}`);
-		args.push("-i", resolveIdentityFile(rawKey));
-	}
-	if (profile.jumpHosts?.length) {
-		const hops = profile.jumpHosts.flatMap((entry) => entry.split(",")).map((hop) => hop.trim());
-		if (hops.length === 0 || hops.some((hop) => !isSafeSshToken(hop, true)))
-			throw new Error(`Invalid SSH jumpHosts for ${profile.alias}`);
-		args.push("-J", hops.join(","));
-	}
+	appendOpenSshHostArgs(args, profile, { includeUserFlag: true });
 	args.push("--", target, SSH_PROBE_COMMAND);
 	return args;
 }

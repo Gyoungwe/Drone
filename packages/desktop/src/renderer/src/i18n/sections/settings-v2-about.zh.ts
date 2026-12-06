@@ -1,5 +1,4 @@
 export const zhSettingsV2About = {
-	description: "版本、内置助手与数据去向",
 	group: "版本与隐私",
 	version: "当前桌面端版本",
 	piKernel: "Pi 内核",

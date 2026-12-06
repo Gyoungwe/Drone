@@ -74,7 +74,8 @@ function setupGuardedSettings() {
 	const setProviderModelOverride = vi.fn(async () => undefined);
 	const syncProviderModels = vi.fn(async () => ({ synced: 3, total: 3 }));
 	const noop = vi.fn(async () => undefined);
-	registerSettingsIpc({ translateLiteratureSelection } as never, {
+	registerSettingsIpc({
+		translateLiteratureSelection,
 		settings: {
 			listProviders: vi.fn(async () => []),
 			saveApiKey,
@@ -198,7 +199,7 @@ describe("Antigravity runtime IPC main-frame protection", () => {
 	});
 
 	it("rejects updateAntigravityRuntime from non-main frames", async () => {
-		registerSettingsIpc({} as never, {
+		registerSettingsIpc({
 			settings: {} as never,
 			models: {} as never,
 			login: {} as never,

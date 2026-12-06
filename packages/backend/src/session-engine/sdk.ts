@@ -13,15 +13,19 @@ export type {
 	ClassifierQuestion,
 	ClassifierResult,
 } from "@earendil-works/pi-ai";
+export { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 export { classify as classifySystemOne } from "@earendil-works/pi-ai/api/typesafe-system-one";
 export { builtinProviders } from "@earendil-works/pi-ai/providers/all";
 export type {
 	AgentSession,
+	CreateAgentSessionOptions,
+	CreateAgentSessionResult,
 	DefaultProjectTrust,
 	EventBus,
 	ExtensionAPI,
 	ExtensionContext,
 	ExtensionFactory,
+	ExtensionToolContext,
 	ExtensionUIContext,
 	InlineExtension,
 	LoadExtensionsResult,
@@ -30,8 +34,6 @@ export type {
 	McpExtensionOptions,
 	McpServerConfig,
 	McpServerEntry,
-	ModelRuntime,
-	ProjectTrustStore,
 	ProjectTrustUpdate,
 	SessionEntry,
 	ToolDefinition,
@@ -39,6 +41,7 @@ export type {
 export {
 	createAgentSession,
 	createCodemodeExtension,
+	createEventBus,
 	createMcpExtension,
 	createToolSearchExtension,
 	DefaultPackageManager,
@@ -46,11 +49,14 @@ export {
 	getAgentDir,
 	hasTrustRequiringProjectResources,
 	loadSkills,
+	ModelRuntime,
+	ProjectTrustStore,
 	parseFrontmatter,
 	parseSessionEntries,
 	SessionManager,
 	SettingsManager,
 	Theme,
+	VERSION as PI_SDK_VERSION,
 } from "@earendil-works/pi-coding-agent";
 /** Pi's built-in `tool_search`: loads `deferred`/`codemode` tools the session already registered. */
 export const TOOL_SEARCH_TOOL_NAME = "tool_search";

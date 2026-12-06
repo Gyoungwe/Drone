@@ -10,18 +10,16 @@ import type {
 	JobState,
 } from "@drone/compute";
 import { createCausalEnvelope, type DroneRuntime } from "@drone/shared";
+import { verifyCollectedArtifacts } from "../compute/compute-operation-lifetime";
 import { JsonStore } from "../json-store";
 import { createLogger } from "../log";
 import { getAgentDir } from "../session-engine/engine";
 import type { StorageRegistry } from "../storage/registry";
-import { validateArtifactManifest, verifyArtifactChecksums } from "./compute-artifact-checks";
 import { type ComputeCancelHost, cancelComputeJob } from "./compute-cleanup";
 import { createComputeInflight } from "./compute-inflight";
 import { asRecord, now, setRecordFields, statusOf } from "./compute-job-state";
 import { assertComputePreflight, type ComputePreflightJobSpec } from "./compute-preflight";
 import { type ComputeReconcileHost, reconcileComputeJob } from "./compute-reconcile";
-
-export { artifactSha256, validateArtifactManifest } from "./compute-artifact-checks";
 
 const log = createLogger("compute-service");
 
@@ -80,7 +78,6 @@ export interface ComputeTerminalSession {
  */
 export interface ComputeExecutor {
 	probeHost?(host: HostProfile): Promise<HostCapability>;
-	listWorkflowModules?(): Promise<readonly ComputeWorkflowModule[]>;
 	submit(spec: JobSpec, host: HostProfile, signal?: AbortSignal): Promise<ComputeSubmitResult>;
 	status(job: JobRecord, host: HostProfile): Promise<ComputeStatusResult>;
 	logs?(job: JobRecord, host: HostProfile, cursor?: string): Promise<ComputeLogsResult>;
@@ -164,19 +161,12 @@ export interface ComputeServicePort {
 	getJob(jobId: string): Promise<JobRecord | null>;
 	listEvents(jobId: string): Promise<ComputeEvent[]>;
 	submit(spec: ComputeJobInput, signal?: AbortSignal): Promise<JobRecord>;
-	submitJob(spec: ComputeJobInput): Promise<JobRecord>;
 	status(jobId: string): Promise<JobRecord>;
-	getJobStatus(jobId: string): Promise<JobRecord>;
 	reconcile(jobId?: string): Promise<JobRecord[]>;
 	reconcileJob(jobId?: string): Promise<JobRecord[]>;
 	logs(jobId: string, cursor?: string): Promise<ComputeLogsResult>;
 	cancel(jobId: string): Promise<JobRecord>;
 	collect(jobId: string, options: ComputeCollectOptions, signal?: AbortSignal): Promise<ComputeCollectResult>;
-	/** ComputeContract naming aliases kept at the backend boundary. */
-	getJobLogs(jobId: string, cursor?: string): Promise<ComputeLogsResult>;
-	cancelJob(jobId: string): Promise<JobRecord>;
-	collectJob(input: ComputeCollectOptions & { jobId: string }): Promise<ComputeCollectResult>;
-	listWorkflowModules(): Promise<readonly ComputeWorkflowModule[]>;
 	openTerminal(
 		hostAlias: string,
 		input: { cwd?: string; mode?: "shell" | "command" },
@@ -527,14 +517,6 @@ export class ComputeService implements ComputeServicePort {
 		return job;
 	}
 
-	submitJob(spec: ComputeJobInput): Promise<JobRecord> {
-		return this.submit(spec);
-	}
-
-	getJobStatus(jobId: string): Promise<JobRecord> {
-		return this.status(jobId);
-	}
-
 	async reconcile(jobId?: string): Promise<JobRecord[]> {
 		if (!this.initialized) await this.initializeStorage();
 		const candidates = jobId ? [await this.getJob(jobId)] : [...this.jobs.values()];
@@ -560,16 +542,8 @@ export class ComputeService implements ComputeServicePort {
 		return result;
 	}
 
-	getJobLogs(jobId: string, cursor?: string): Promise<ComputeLogsResult> {
-		return this.logs(jobId, cursor);
-	}
-
 	async cancel(jobId: string): Promise<JobRecord> {
 		return cancelComputeJob(this.cancelHost, jobId);
-	}
-
-	cancelJob(jobId: string): Promise<JobRecord> {
-		return this.cancel(jobId);
 	}
 
 	collect(jobId: string, options: ComputeCollectOptions, signal?: AbortSignal) {
@@ -590,8 +564,7 @@ export class ComputeService implements ComputeServicePort {
 			return collect(job, host, { ...options, targetDir }, signal);
 		});
 		if (!result) throw new Error("Compute runner returned no artifact manifest");
-		validateArtifactManifest(result.manifest, targetDir, options.expected, options.maxBytes);
-		await verifyArtifactChecksums(result.manifest, targetDir);
+		await verifyCollectedArtifacts(result.manifest, targetDir, options.expected, options.maxBytes);
 		signal.throwIfAborted();
 		await this.appendEvent({
 			id: randomUUID(),
@@ -602,14 +575,6 @@ export class ComputeService implements ComputeServicePort {
 			artifacts: result.manifest.entries,
 		});
 		return result;
-	}
-
-	collectJob(input: ComputeCollectOptions & { jobId: string }): Promise<ComputeCollectResult> {
-		return this.collect(input.jobId, input);
-	}
-
-	async listWorkflowModules(): Promise<readonly ComputeWorkflowModule[]> {
-		return (await this.executor?.listWorkflowModules?.()) ?? [];
 	}
 
 	async openTerminal(

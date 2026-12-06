@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, it, vi } from "vitest";
+import { memoryDir, writeMemoryEntry } from "../src/memory/project-memory";
 import { MemoryStore } from "../src/memory/store";
-import { memoryDir, writeMemoryEntry } from "../src/project/project-memory";
 import { SessionService } from "../src/session-service";
 import { SHIPPED_BOTS } from "./fixtures/bundled-bots";
 

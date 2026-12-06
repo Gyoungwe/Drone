@@ -2,20 +2,37 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	handlers: new Map<string, (...args: unknown[]) => unknown>(),
-	showItemInFolder: vi.fn(),
-	openPath: vi.fn(async () => ""),
+	windows: new Set<unknown>(),
 }));
 
 vi.mock("electron", () => ({
+	app: {
+		getLoginItemSettings: () => ({ wasOpenedAsHidden: false }),
+		getPath: () => "/tmp",
+		getVersion: () => "0.0.0",
+	},
+	BrowserWindow: {
+		fromWebContents: (sender: unknown) => (mocks.windows.has(sender) ? {} : null),
+		getAllWindows: () => [],
+	},
 	ipcMain: {
 		handle: (channel: string, handler: (...args: unknown[]) => unknown) =>
 			mocks.handlers.set(channel, handler),
 		removeHandler: vi.fn(),
 	},
-	shell: { showItemInFolder: mocks.showItemInFolder, openPath: mocks.openPath },
 }));
 
-import { channelOf, PermissionsContract } from "@drone/shared";
+vi.mock("../updater", () => ({
+	onUpdateState: vi.fn(),
+}));
+
+import {
+	channelOf,
+	type PermissionRequest,
+	type PermissionResolved,
+	PermissionsContract,
+} from "@drone/shared";
+import { forwardSessionEvents } from "./index";
 import { registerPermissionSettingsIpc } from "./permissions";
 
 function permissionHandler(method: keyof typeof PermissionsContract.methods) {
@@ -28,20 +45,17 @@ function permissionHandler(method: keyof typeof PermissionsContract.methods) {
 describe("registerPermissionSettingsIpc", () => {
 	beforeEach(() => mocks.handlers.clear());
 
-	it("routes durable settings through BackendServices.permissions", async () => {
+	it("routes durable settings through BackendServices.permissions and approvals through BackendServices.approvals", async () => {
 		const permissions = {
 			getConfig: vi.fn(() => ({ enabled: true })),
-			getSettings: vi.fn(() => ({ path: "/tmp/permissions.json" })),
-			saveSettings: vi.fn(),
-			resetSettings: vi.fn(),
-			probe: vi.fn(),
-			getAuditTail: vi.fn(() => []),
+		};
+		const approvals = {
+			respond: vi.fn(),
 		};
 		const sessions = {
 			getPermissionConfig: vi.fn(() => ({ enabled: false })),
-			getPermissionSettings: vi.fn(() => ({ path: "/tmp/legacy.json" })),
 		};
-		registerPermissionSettingsIpc({ sessions, permissions } as any);
+		registerPermissionSettingsIpc({ sessions, permissions, approvals } as any);
 
 		expect([...mocks.handlers.keys()].sort()).toEqual(
 			Object.keys(PermissionsContract.methods)
@@ -52,6 +66,12 @@ describe("registerPermissionSettingsIpc", () => {
 		expect(await handler({})).toEqual({ enabled: true });
 		expect(permissions.getConfig).toHaveBeenCalledOnce();
 		expect(sessions.getPermissionConfig).not.toHaveBeenCalled();
+
+		const mainFrame = {};
+		const sender = { id: 9, mainFrame };
+		mocks.windows.add(sender);
+		await permissionHandler("respondPermission")({ sender, senderFrame: mainFrame }, "perm-1", "allow");
+		expect(approvals.respond).toHaveBeenCalledExactlyOnceWith("perm-1", "allow");
 	});
 });
 
@@ -59,17 +79,68 @@ it("authenticates respondAsk with the invoking webContents", async () => {
 	const respondAsk = vi.fn(() => false);
 	const permissions = {
 		getConfig: vi.fn(),
-		getSettings: vi.fn(),
-		saveSettings: vi.fn(),
-		resetSettings: vi.fn(),
-		probe: vi.fn(),
-		getAuditTail: vi.fn(),
 	};
-	registerPermissionSettingsIpc({ sessions: { respondAsk }, permissions } as any);
+	const approvals = { respond: vi.fn() };
+	registerPermissionSettingsIpc({ sessions: { respondAsk }, permissions, approvals } as any);
 	const handler = permissionHandler("respondAsk");
-	expect(await handler({ sender: { id: 42 } }, "question-id", { kind: "cancel" })).toBe(false);
-	expect(await handler({ sender: { id: 42 } }, "question-id", { kind: "cancel" }, 7)).toMatchObject({
+	const mainFrame = {};
+	const sender = { id: 42, mainFrame };
+	mocks.windows.add(sender);
+	const mainEvent = { sender, senderFrame: mainFrame };
+	expect(await handler(mainEvent, "question-id", { kind: "cancel" })).toBe(false);
+	expect(await handler(mainEvent, "question-id", { kind: "cancel" }, 7)).toMatchObject({
 		code: "invalid_arguments",
 	});
 	expect(respondAsk).toHaveBeenCalledExactlyOnceWith("question-id", { kind: "cancel" }, 42);
+});
+
+it("forwards approvals and askResolved events to the renderer channel", () => {
+	let onAskResolvedCb: ((result: { sessionId: string; requestId: string }) => void) | undefined;
+	let onPermReqCb: ((req: PermissionRequest) => void) | undefined;
+	let onPermResCb: ((res: PermissionResolved) => void) | undefined;
+	const emit = vi.fn();
+	const noopOff = () => () => undefined;
+
+	forwardSessionEvents(
+		{
+			onEvent: noopOff,
+			onAskRequest: noopOff,
+			onAskResolved: (cb) => {
+				onAskResolvedCb = cb;
+				return () => undefined;
+			},
+			onTrustRequest: noopOff,
+			onLoginEvent: noopOff,
+			onMcpStatus: noopOff,
+		},
+		{
+			onRequest: (cb) => {
+				onPermReqCb = cb;
+				return () => undefined;
+			},
+			onResolved: (cb) => {
+				onPermResCb = cb;
+				return () => undefined;
+			},
+		},
+		emit,
+	);
+
+	const askRes = { sessionId: "s1", requestId: "ask-1" };
+	const permReq: PermissionRequest = {
+		id: "p1",
+		sessionId: "s1",
+		title: "echo hi",
+		message: "Run shell command",
+		kind: "command",
+	};
+	const permRes: PermissionResolved = { sessionId: "s1", requestId: "p1", answered: true };
+
+	onAskResolvedCb?.(askRes);
+	onPermReqCb?.(permReq);
+	onPermResCb?.(permRes);
+
+	expect(emit).toHaveBeenCalledWith(channelOf(PermissionsContract, "askResolved"), askRes);
+	expect(emit).toHaveBeenCalledWith(channelOf(PermissionsContract, "permissionRequest"), permReq);
+	expect(emit).toHaveBeenCalledWith(channelOf(PermissionsContract, "permissionResolved"), permRes);
 });

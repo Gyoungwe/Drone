@@ -60,7 +60,7 @@
 
 - `packages/shared/src/institutional.ts`
 - `packages/backend/src/institutional/{config,session,status}.ts`（含 `inferEzproxyTemplateFromUrl` / `detectAndSaveTemplateFromUrl` / `openInstitutionalLoginWindow`）
-- `packages/desktop/src/main/institutional-access.ts`（复用 backend 窗口）
+- `packages/desktop/src/main/institutional-window.ts`（Electron 窗口与分区会话端口实现，注入 backend）
 - `packages/desktop/src/main/ipc/institutional.ts`
 - `.pi/lib/institutional-access.mjs`（JS 版，含自动推断）
 - `.pi/extensions/institutional-access.mjs`（`research_institutional_login` / `research_institutional_status`）

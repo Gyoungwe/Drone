@@ -1,6 +1,6 @@
 # 跨插件验收器角色（P4 §5.2 第 3 项）
 
-日期：2026-11-05。状态：**已确认，部分实现**：用户已选决定 1 的方案 A、决定 2 的 `consumes` + 前缀枚举、决定 3 的宿主弹框（均 2026-11-05）。依据：[P4 交接](../../handoff-2026-10-29-p4.md) §5.2、[动态 owner 设计](2026-10-28-task-managed-owner-cutover-design.md)“acceptance/verifier”一行、[宿主任务授权](2026-10-29-host-task-grant-design.md)。
+日期：2026-11-05。状态：**已确认，部分实现**：用户已选决定 1 的方案 A、决定 2 的 `consumes` + 前缀枚举、决定 3 的宿主弹框（均 2026-11-05）。依据：`docs/handoff-2026-10-29-p4.md`（已归档清理）§5.2、`2026-10-28-task-managed-owner-cutover-design.md`（已归档清理）“acceptance/verifier”一行、[宿主任务授权](2026-10-29-host-task-grant-design.md)。
 
 ## 要解决的问题
 

@@ -1,34 +1,27 @@
-import type { BackendServices, SessionServicePort } from "@drone/backend";
+import type { BackendServices } from "@drone/backend";
 import { installMcpManifest, previewMcpManifest } from "@drone/backend";
 import { McpContract } from "@drone/shared";
 import { shell } from "electron";
 import { bindContract, type ContractImplementation } from "./bind-contract";
 import { assertMainFrame } from "./caller-guard";
 
-const DESTRUCTIVE_MUTATIONS = new Set<string>(["removeServer", "removeUserSkill"]);
+const MCP_MUTATIONS = new Set<string>([
+	"setServerEnabled",
+	"addPreset",
+	"previewManifest",
+	"addFromManifest",
+	"removeServer",
+	"removeUserSkill",
+	"openConfig",
+]);
 
 /** MCP configuration/status IPC. Contract validation protects renderer input and output shapes. */
-export function registerMcpIpc(
-	backendOrServices: BackendServices | SessionServicePort,
-	services?: Pick<BackendServices, "mcp">,
-): void {
-	const backend = "sessions" in backendOrServices ? backendOrServices.sessions : backendOrServices;
-	const hostServices = services ?? ("sessions" in backendOrServices ? backendOrServices : undefined);
-	const legacy = backend as SessionServicePort & {
-		setMcpServerEnabled?: BackendServices["mcp"]["setServerEnabled"];
-	};
-	const mcp =
-		hostServices?.mcp ??
-		("mcp" in backend ? (backend as SessionServicePort & Pick<BackendServices, "mcp">).mcp : undefined);
-	if (!mcp) throw new Error("MCP service is required by the desktop host");
+export function registerMcpIpc(services: Pick<BackendServices, "mcp">): void {
+	const { mcp } = services;
 	const implementation: ContractImplementation<typeof McpContract> = {
 		getStatus: (...args) => mcp.getStatus(args[0]),
 		getConfig: (...args) => mcp.getConfig(args[0]),
-		setServerEnabled: (...args) =>
-			typeof mcp.setServerEnabled === "function"
-				? mcp.setServerEnabled(args[0], args[1], args[2])
-				: (legacy.setMcpServerEnabled?.(args[0], args[1], args[2]) ??
-					Promise.reject(new Error("MCP toggle service unavailable"))),
+		setServerEnabled: (...args) => mcp.setServerEnabled(args[0], args[1], args[2]),
 		addPreset: (id) => {
 			if (typeof mcp.addPreset !== "function")
 				return Promise.reject(new Error("MCP preset service unavailable"));
@@ -53,7 +46,7 @@ export function registerMcpIpc(
 	};
 	bindContract(McpContract, implementation, {
 		beforeInvoke: (event, _contract, method) => {
-			if (DESTRUCTIVE_MUTATIONS.has(method)) assertMainFrame(event, "MCP", method);
+			if (MCP_MUTATIONS.has(method)) assertMainFrame(event, "MCP", method);
 		},
 	});
 }

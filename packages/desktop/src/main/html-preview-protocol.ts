@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
+import { contentTypeOf } from "@drone/shared";
 
 /**
  * 交互式 HTML 预览协议：drone-html://<token>/<相对路径>。
@@ -84,25 +85,6 @@ export function injectHostTheme(html: string, theme: HtmlPreviewTheme): string {
 	return `${tag}${html}`;
 }
 
-const MIME: Record<string, string> = {
-	".html": "text/html; charset=utf-8",
-	".htm": "text/html; charset=utf-8",
-	".js": "text/javascript; charset=utf-8",
-	".mjs": "text/javascript; charset=utf-8",
-	".css": "text/css; charset=utf-8",
-	".json": "application/json; charset=utf-8",
-	".svg": "image/svg+xml",
-	".png": "image/png",
-	".jpg": "image/jpeg",
-	".jpeg": "image/jpeg",
-	".gif": "image/gif",
-	".webp": "image/webp",
-	".woff": "font/woff",
-	".woff2": "font/woff2",
-	".ttf": "font/ttf",
-	".wasm": "application/wasm",
-};
-
 /** token → 允许读取的目录（插入顺序即新旧顺序，超过上限淘汰最旧的） */
 const roots = new Map<string, string>();
 
@@ -180,7 +162,7 @@ export async function handleHtmlPreviewRequest(request: Request): Promise<Respon
 		return new Response(payload, {
 			status: 200,
 			headers: {
-				"content-type": MIME[ext] ?? "application/octet-stream",
+				"content-type": contentTypeOf(real),
 				"content-security-policy": HTML_PREVIEW_CSP,
 				"x-content-type-options": "nosniff",
 				"cache-control": "no-store",

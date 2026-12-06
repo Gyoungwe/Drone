@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fileTypeOf, registeredExtensions } from "./file-types";
+import { contentTypeOf, fileTypeOf, registeredExtensions } from "./file-types";
 
 describe("file type registry", () => {
 	it("maps common extensions to mime and preview kind", () => {
@@ -31,5 +31,15 @@ describe("file type registry", () => {
 		const exts = registeredExtensions();
 		expect(new Set(exts).size).toBe(exts.length);
 		expect(exts.length).toBeGreaterThan(100);
+	});
+	it("formats HTTP content-type with utf-8 charset for text/json and octet-stream for gzip", () => {
+		expect(contentTypeOf("index.html")).toBe("text/html; charset=utf-8");
+		expect(contentTypeOf("data.json")).toBe("application/json; charset=utf-8");
+		expect(contentTypeOf("photo.png")).toBe("image/png");
+		expect(contentTypeOf("font.woff2")).toBe("font/woff2");
+		expect(contentTypeOf("module.wasm")).toBe("application/wasm");
+		expect(contentTypeOf("reads.fastq.gz")).toBe("application/octet-stream");
+		expect(contentTypeOf("/tmp/.html")).toBe("application/octet-stream");
+		expect(contentTypeOf(".json")).toBe("application/octet-stream");
 	});
 });

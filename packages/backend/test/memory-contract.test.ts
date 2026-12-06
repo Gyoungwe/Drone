@@ -13,9 +13,9 @@ import type {
 } from "../src/extensions/pi-core-library";
 import { GLOBAL_PROJECT_ID, USER_AUTHOR } from "../src/memory/author";
 import { MemoryLedger } from "../src/memory/ledger";
+import { memoryDir } from "../src/memory/project-memory";
 import { MemoryStore } from "../src/memory/store";
 import { clearProjectMemory } from "../src/memory/undo";
-import { memoryDir } from "../src/project/project-memory";
 import { canonicalProjectId } from "../src/project-id";
 import { createMemoryUserPort } from "../src/services/memory-user-port";
 

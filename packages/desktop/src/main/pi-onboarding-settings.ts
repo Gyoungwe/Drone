@@ -1,6 +1,6 @@
-import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { readFile, stat } from "node:fs/promises";
+import { isAbsolute, join, resolve } from "node:path";
+import { JsonStore } from "@drone/backend";
 import type { KnowledgeVaultConfig } from "@drone/shared";
 import { app } from "electron";
 
@@ -32,16 +32,17 @@ function resolvePiSettingsPath(): string {
 		: join(app.getPath("home"), ".pi", "agent", "settings.json");
 }
 
-async function readPiSettingsObject(settingsPath: string): Promise<Record<string, unknown>> {
-	try {
-		const raw = await readFile(settingsPath, "utf-8");
-		const parsed: unknown = JSON.parse(raw.replace(/^\uFEFF/, ""));
-		if (!isPlainObject(parsed)) throw new Error("Pi settings.json must contain a JSON object");
-		return parsed;
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return {};
-		throw error;
-	}
+function piSettingsStore(settingsPath: string): JsonStore<Record<string, unknown>> {
+	return new JsonStore<Record<string, unknown>>({
+		path: settingsPath,
+		storageId: "agent-settings",
+		defaultValue: () => ({}),
+		parse: (raw) => {
+			const parsed: unknown = JSON.parse(raw.replace(/^\uFEFF/, ""));
+			if (!isPlainObject(parsed)) throw new Error("Pi settings.json must contain a JSON object");
+			return parsed;
+		},
+	});
 }
 
 /** 仅读取 ~/.gemini/google_accounts.json 的 active 邮箱作为可选预填提示（严禁读取任何 token 文件）。 */
@@ -77,7 +78,7 @@ function readReviewMode(obj: Record<string, unknown> | null): "automatic" | "str
 }
 
 export async function readKnowledgeVaultConfig(): Promise<KnowledgeVaultConfig> {
-	const root = await readPiSettingsObject(resolvePiSettingsPath());
+	const root = await piSettingsStore(resolvePiSettingsPath()).readStrict();
 	const kn = isPlainObject(root["pi-knowledge"]) ? root["pi-knowledge"] : null;
 	const vault = readStringField(kn, "dir") ?? readStringField(kn, "vault");
 	const enabled = typeof kn?.enabled === "boolean" ? kn.enabled : vault !== null;
@@ -88,17 +89,6 @@ export async function readKnowledgeVaultConfig(): Promise<KnowledgeVaultConfig> 
 	const contactEmail = rawEmail && isValidContactEmail(rawEmail) ? rawEmail : null;
 	const suggestedEmail = contactEmail ? null : await readSuggestedEmail();
 	return { vault, enabled, contactEmail, suggestedEmail, profile, reviewMode };
-}
-
-const piSettingsWriteQueue = { tail: Promise.resolve() };
-
-function serializePiSettingsWrite<T>(work: () => Promise<T>): Promise<T> {
-	const next = piSettingsWriteQueue.tail.then(work, work);
-	piSettingsWriteQueue.tail = next.then(
-		() => undefined,
-		() => undefined,
-	);
-	return next;
 }
 
 async function normalizeVaultDir(rawVault: string, enabled: boolean): Promise<string | null> {
@@ -160,9 +150,10 @@ export async function writeKnowledgeVaultConfig(input: KnowledgeVaultConfig): Pr
 		throw new Error("Invalid knowledge vault reviewMode");
 	}
 
-	return serializePiSettingsWrite(async () => {
-		const settingsPath = resolvePiSettingsPath();
-		const root = await readPiSettingsObject(settingsPath);
+	let savedProfile: "hybrid" | "project" | "literature" = "hybrid";
+	let savedReviewMode: "automatic" | "strict" = "automatic";
+	let savedEmail: string | null = null;
+	await piSettingsStore(resolvePiSettingsPath()).update((root) => {
 		const prevKn = isPlainObject(root["pi-knowledge"]) ? { ...root["pi-knowledge"] } : {};
 		prevKn.enabled = enabled;
 		if (enabled && vault !== null) {
@@ -178,27 +169,19 @@ export async function writeKnowledgeVaultConfig(input: KnowledgeVaultConfig): Pr
 		if (input.reviewMode && VALID_REVIEW_MODES.has(input.reviewMode)) {
 			prevKn.reviewMode = input.reviewMode;
 		}
-		const savedProfile = readProfile(prevKn);
-		const savedReviewMode = readReviewMode(prevKn);
+		savedProfile = readProfile(prevKn);
+		savedReviewMode = readReviewMode(prevKn);
 		const nextRoot: Record<string, unknown> = { ...root, "pi-knowledge": prevKn };
-		const savedEmail = applyResearchEmail(nextRoot, emailInput);
-		await mkdir(dirname(settingsPath), { recursive: true });
-		const tmpPath = `${settingsPath}.${randomUUID()}.tmp`;
-		try {
-			await writeFile(tmpPath, `${JSON.stringify(nextRoot, null, 2)}\n`, { encoding: "utf-8", flag: "wx" });
-			await rename(tmpPath, settingsPath);
-		} catch (error) {
-			await unlink(tmpPath).catch(() => undefined);
-			throw error;
-		}
-		const suggestedEmail = savedEmail ? null : await readSuggestedEmail();
-		return {
-			vault: enabled ? vault : null,
-			enabled,
-			contactEmail: savedEmail,
-			suggestedEmail,
-			profile: savedProfile,
-			reviewMode: savedReviewMode,
-		};
+		savedEmail = applyResearchEmail(nextRoot, emailInput);
+		return nextRoot;
 	});
+	const suggestedEmail = savedEmail ? null : await readSuggestedEmail();
+	return {
+		vault: enabled ? vault : null,
+		enabled,
+		contactEmail: savedEmail,
+		suggestedEmail,
+		profile: savedProfile,
+		reviewMode: savedReviewMode,
+	};
 }

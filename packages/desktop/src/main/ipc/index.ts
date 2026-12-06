@@ -1,5 +1,11 @@
 import type { BackendServices } from "@drone/backend";
-import type { AskRequest, PermissionRequest, PermissionResolved, TrustRequest } from "@drone/shared";
+import type {
+	AskRequest,
+	AskResolved,
+	PermissionRequest,
+	PermissionResolved,
+	TrustRequest,
+} from "@drone/shared";
 import {
 	AppContract,
 	channelOf,
@@ -67,7 +73,7 @@ export function registerIpc(backendServices: BackendServices): void {
 	registerDecisionModelIpc(backendServices);
 	registerResourceBriefsIpc(backendServices);
 	registerProjectSpaceIpc(backendServices);
-	forwardSessionEvents(backendServices.sessions);
+	forwardSessionEvents(backendServices.sessions, backendServices.approvals);
 	onUpdateState((state) => {
 		sendToRenderer(channelOf(AppContract, "updateEvent"), state);
 	});
@@ -76,27 +82,37 @@ export function registerIpc(backendServices: BackendServices): void {
 	});
 }
 
-function forwardSessionEvents(sessions: BackendServices["sessions"]): void {
+export function forwardSessionEvents(
+	sessions: Pick<
+		BackendServices["sessions"],
+		"onEvent" | "onAskRequest" | "onAskResolved" | "onTrustRequest" | "onLoginEvent" | "onMcpStatus"
+	>,
+	approvals: Pick<BackendServices["approvals"], "onRequest" | "onResolved">,
+	emit: (channel: string, payload: unknown) => void = sendToRenderer,
+): void {
 	sessions.onEvent((sessionId, event) => {
-		sendToRenderer(channelOf(SessionsContract, "event"), { sessionId, event });
+		emit(channelOf(SessionsContract, "event"), { sessionId, event });
 	});
 	sessions.onAskRequest((req: AskRequest) => {
-		sendToRenderer(channelOf(PermissionsContract, "askRequest"), req);
+		emit(channelOf(PermissionsContract, "askRequest"), req);
 	});
-	sessions.onPermissionRequest((req: PermissionRequest) => {
-		sendToRenderer(channelOf(PermissionsContract, "permissionRequest"), req);
+	sessions.onAskResolved?.((result: AskResolved) => {
+		emit(channelOf(PermissionsContract, "askResolved"), result);
+	});
+	approvals.onRequest((req: PermissionRequest) => {
+		emit(channelOf(PermissionsContract, "permissionRequest"), req);
 	});
 	// 权限裁决也回投渲染端，桌面卡片要同步撤掉
-	sessions.onPermissionResolved((result: PermissionResolved) => {
-		sendToRenderer(channelOf(PermissionsContract, "permissionResolved"), result);
+	approvals.onResolved((result: PermissionResolved) => {
+		emit(channelOf(PermissionsContract, "permissionResolved"), result);
 	});
 	sessions.onTrustRequest((req: TrustRequest) => {
-		sendToRenderer(channelOf(PermissionsContract, "trustRequest"), req);
+		emit(channelOf(PermissionsContract, "trustRequest"), req);
 	});
 	sessions.onLoginEvent((payload) => {
-		sendToRenderer(channelOf(SettingsContract, "loginEvent"), payload);
+		emit(channelOf(SettingsContract, "loginEvent"), payload);
 	});
 	sessions.onMcpStatus((cwd, status) => {
-		sendToRenderer(channelOf(McpContract, "event"), { cwd, status });
+		emit(channelOf(McpContract, "event"), { cwd, status });
 	});
 }

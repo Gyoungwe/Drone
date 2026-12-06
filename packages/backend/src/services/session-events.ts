@@ -5,11 +5,10 @@ import { slimBulkyEvent, slimMessageUpdate } from "../session/event-slim";
 import { bridgeHarnessEntry } from "../session/harness-entry-bridge";
 import type { ModelWaitMonitor } from "../session/model-wait";
 import type { EventRateTracker } from "../session/rates";
-import type { SessionTools } from "../session/skill-toggles";
 import type { StreamGuard } from "../session/stream-guard";
 import type { SessionTraces } from "../session/traces";
 import { createEventPipeline, type Stage } from "../session-engine/event-pipeline";
-import { globalToolManifest } from "../tools/manifest";
+import { globalToolManifest, type ToolManifest } from "../tools/manifest";
 
 type EventHandler = (sessionId: string, event: SessionEvent) => void;
 
@@ -20,7 +19,7 @@ export interface SessionEventServiceDeps {
 	eventRates: EventRateTracker;
 	modelWait: ModelWaitMonitor;
 	traces: SessionTraces;
-	sessionTools: Map<string, SessionTools>;
+	sessionTools: Map<string, ToolManifest>;
 	hasSession: (sessionId: string) => boolean;
 	abort: (sessionId: string) => Promise<void>;
 	log: {
@@ -54,7 +53,7 @@ export class SessionEventService {
 			this.deps.log.info("session renamed", sessionId, { name: event.name });
 		if (event.type === "message_update") event = slimMessageUpdate(event);
 		if (event.type === "tool_execution_start" && !event.hostActivity) {
-			const activity = (this.deps.sessionTools.get(sessionId)?.manifest ?? globalToolManifest).activity(
+			const activity = (this.deps.sessionTools.get(sessionId) ?? globalToolManifest).activity(
 				event.toolName,
 				event.args,
 			);

@@ -3,9 +3,12 @@ import { existsSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { hasAsciiControlChars, type ParsedGitHubRepo, parseGitHubSkillRepoUrl } from "@drone/backend";
 import type { UpdateInstalledSkillInput, UpdateInstalledSkillResult } from "@drone/shared";
+import { extractSafeTarGz } from "@gyoungwe/drone-harness/research-skills";
 import { isWithin } from "./skill-repository-sources";
-import { extractSafeTarGz } from "./skill-tar-extract";
+
+export { parseGitHubSkillRepoUrl } from "@drone/backend";
 
 const MAX_BYTES = 30 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
@@ -16,9 +19,6 @@ const ALLOWED_ARCHIVE_HOSTS = new Set([
 	"objects.githubusercontent.com",
 	"release-assets.githubusercontent.com",
 ]);
-const SEG_RE = /^[A-Za-z0-9_.-]+$/u;
-const REF_RE = /^[A-Za-z0-9._/-]+$/u;
-const hasCtrl = (s: string) => [...s].some((c) => c.charCodeAt(0) < 0x20 || c.charCodeAt(0) === 0x7f);
 const isChild = (root: string, target: string) =>
 	resolve(root) !== resolve(target) && isWithin(resolve(root), resolve(target));
 
@@ -26,61 +26,6 @@ export interface SkillUpdaterDeps {
 	homeDir?: string;
 	agentDir?: string;
 	fetchImpl?: typeof fetch;
-}
-
-interface ParsedGitHubRepo {
-	owner: string;
-	repo: string;
-	ref: string;
-	subpath?: string;
-	repository: string;
-}
-
-export function parseGitHubSkillRepoUrl(rawUrl: string): ParsedGitHubRepo {
-	if (!rawUrl || rawUrl.length > 4096 || hasCtrl(rawUrl) || !URL.canParse(rawUrl))
-		throw new Error("Invalid GitHub repository URL");
-	const trimmed = rawUrl.trim();
-	if (/(?:^|\/)(?:\.\.|%2e%2e|%2e\.|\.%2e)(?:\/|$)/iu.test(trimmed))
-		throw new Error("GitHub skill subpath is invalid");
-	const url = new URL(trimmed);
-	if (url.protocol !== "https:" || url.hostname.toLowerCase() !== "github.com")
-		throw new Error("Only https://github.com/<owner>/<repo> URLs are supported for skill updates");
-	if (url.username || url.password || url.search || url.hash)
-		throw new Error("GitHub repository URL must not include credentials, query strings, or fragments");
-	const segs = url.pathname.split("/").filter(Boolean);
-	const [owner = "", rawRepo = ""] = segs;
-	const repo = rawRepo.replace(/\.git$/u, "");
-	const badName = (s: string) => !SEG_RE.test(s) || s === "." || s === "..";
-	if (segs.length < 2 || badName(owner) || badName(repo))
-		throw new Error("GitHub owner or repository name is invalid");
-	let ref = "HEAD";
-	let subpath: string | undefined;
-	if (segs[2] === "tree" && segs.length >= 4) {
-		try {
-			ref = decodeURIComponent(segs[3] ?? "");
-		} catch {
-			throw new Error("GitHub ref is invalid");
-		}
-		if (!REF_RE.test(ref) || ref.includes("..")) throw new Error("GitHub ref is invalid");
-		if (segs.length > 4) {
-			let parts: string[];
-			try {
-				parts = segs.slice(4).map((p) => decodeURIComponent(p));
-			} catch {
-				throw new Error("GitHub skill subpath is invalid");
-			}
-			if (parts.some((p) => !p || p === "." || p === ".." || /[\\/]/u.test(p) || hasCtrl(p)))
-				throw new Error("GitHub skill subpath is invalid");
-			subpath = parts.join("/");
-		}
-	}
-	return {
-		owner,
-		repo,
-		ref,
-		...(subpath ? { subpath } : {}),
-		repository: `https://github.com/${owner}/${repo}`,
-	};
 }
 
 function hasGitAncestor(dirPath: string, homeDir: string): boolean {
@@ -96,7 +41,7 @@ function hasGitAncestor(dirPath: string, homeDir: string): boolean {
 }
 
 async function resolveSafeTargetDir(skillPath: string, homeDir: string, agentDir: string): Promise<string> {
-	if (!skillPath || skillPath.length > 4096 || hasCtrl(skillPath) || !isAbsolute(skillPath))
+	if (!skillPath || skillPath.length > 4096 || hasAsciiControlChars(skillPath) || !isAbsolute(skillPath))
 		throw new Error("Skill path must be a valid absolute path");
 	const abs = resolve(skillPath);
 	const cand = basename(abs).toLowerCase() === "skill.md" ? dirname(abs) : abs;

@@ -3,14 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
 	handlers: new Map<string, (...args: unknown[]) => unknown>(),
 	fromWebContents: vi.fn(),
-	institutional: {
-		getStatus: vi.fn(),
-		saveConfig: vi.fn(),
-		openInstitutionalLogin: vi.fn(),
-		openInstitutionalUrl: vi.fn(),
-		clear: vi.fn(),
-		testAccess: vi.fn(),
-	},
+	openInstitutionalLoginWindow: vi.fn(),
+	openInstitutionalUrlInWindow: vi.fn(),
+	setInstitutionalBrowserPort: vi.fn(),
 }));
 
 vi.mock("electron", () => ({
@@ -22,7 +17,11 @@ vi.mock("electron", () => ({
 	BrowserWindow: { fromWebContents: mocks.fromWebContents },
 }));
 
-vi.mock("../institutional-access", () => mocks.institutional);
+vi.mock("@drone/backend", () => ({
+	openInstitutionalLoginWindow: mocks.openInstitutionalLoginWindow,
+	openInstitutionalUrlInWindow: mocks.openInstitutionalUrlInWindow,
+	setInstitutionalBrowserPort: mocks.setInstitutionalBrowserPort,
+}));
 
 import { channelOf, InstitutionalContract } from "@drone/shared";
 import { registerInstitutionalIpc } from "./institutional";
@@ -41,26 +40,32 @@ const status = {
 	electronAvailable: true,
 } as const;
 
+function createServiceMock() {
+	return {
+		getStatus: vi.fn(async () => status),
+		saveConfig: vi.fn(async () => status),
+		clear: vi.fn(async () => status),
+		testAccess: vi.fn(async () => ({
+			url: "https://example.edu",
+			status: 200,
+			ok: true,
+			via: "institutional_session" as const,
+		})),
+	};
+}
+
 describe("registerInstitutionalIpc", () => {
 	beforeEach(() => {
 		mocks.handlers.clear();
 		vi.clearAllMocks();
-		mocks.institutional.getStatus.mockResolvedValue(status);
-		mocks.institutional.saveConfig.mockResolvedValue(status);
-		mocks.institutional.openInstitutionalLogin.mockResolvedValue({ url: "https://login.example.edu" });
-		mocks.institutional.openInstitutionalUrl.mockResolvedValue({ url: "https://example.edu" });
-		mocks.institutional.clear.mockResolvedValue(status);
-		mocks.institutional.testAccess.mockResolvedValue({
-			url: "https://example.edu",
-			status: 200,
-			ok: true,
-			via: "institutional_session",
-		});
+		mocks.openInstitutionalLoginWindow.mockResolvedValue({ url: "https://login.example.edu" });
+		mocks.openInstitutionalUrlInWindow.mockResolvedValue({ url: "https://example.edu" });
 		mocks.fromWebContents.mockReturnValue({});
 	});
 
 	it("routes methods through InstitutionalContract", async () => {
-		registerInstitutionalIpc();
+		const service = createServiceMock();
+		registerInstitutionalIpc({ institutional: service });
 		const mainFrame = {};
 		const event = { sender: { mainFrame }, senderFrame: mainFrame };
 
@@ -72,50 +77,33 @@ describe("registerInstitutionalIpc", () => {
 		expect(await handlerFor("testAccess")(event, "https://example.edu")).toMatchObject({
 			ok: true,
 		});
-		expect(mocks.institutional.saveConfig).toHaveBeenCalledWith({ institutionName: "Example" });
-		expect(mocks.institutional.openInstitutionalLogin).toHaveBeenCalledWith(undefined);
+		expect(service.saveConfig).toHaveBeenCalledWith({ institutionName: "Example" });
+		expect(mocks.openInstitutionalLoginWindow).toHaveBeenCalledWith(undefined);
 	});
 
 	it("rejects invalid arguments before invoking the implementation", async () => {
-		registerInstitutionalIpc();
+		const service = createServiceMock();
+		registerInstitutionalIpc({ institutional: service });
 		const mainFrame = {};
 		const event = { sender: { mainFrame }, senderFrame: mainFrame };
 		const invalid = await handlerFor("testAccess")(event, 42);
 		expect(invalid).toMatchObject({ code: "invalid_arguments", severity: "error" });
-		expect(mocks.institutional.testAccess).not.toHaveBeenCalled();
+		expect(service.testAccess).not.toHaveBeenCalled();
 	});
 
 	it("keeps main-frame protection for mutating and navigation methods", async () => {
-		registerInstitutionalIpc();
+		registerInstitutionalIpc({ institutional: createServiceMock() });
 		mocks.fromWebContents.mockReturnValue(null);
 		await expect(
 			handlerFor("openUrl")({ sender: {}, senderFrame: null }, "https://example.edu"),
 		).rejects.toThrow("requires main frame");
-		expect(mocks.institutional.openInstitutionalUrl).not.toHaveBeenCalled();
+		expect(mocks.openInstitutionalUrlInWindow).not.toHaveBeenCalled();
 	});
 
 	it("exposes the same contract channels", () => {
-		registerInstitutionalIpc();
+		registerInstitutionalIpc({ institutional: createServiceMock() });
 		for (const method of Object.keys(InstitutionalContract.methods)) {
 			expect(mocks.handlers.has(`institutional:${method}`)).toBe(true);
 		}
-	});
-
-	it("prefers the explicit backend service for stateful operations", async () => {
-		const service = {
-			getStatus: vi.fn(async () => status),
-			saveConfig: vi.fn(async () => status),
-			clear: vi.fn(async () => status),
-			testAccess: vi.fn(async () => ({
-				url: "https://service.example.edu",
-				status: 204,
-				ok: true,
-				via: "institutional_session" as const,
-			})),
-		};
-		registerInstitutionalIpc({ institutional: service });
-		const result = await handlerFor("getStatus")({});
-		expect(result).toEqual(status);
-		expect(service.getStatus).toHaveBeenCalledOnce();
 	});
 });

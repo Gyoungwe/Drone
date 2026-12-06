@@ -1,6 +1,5 @@
 import type { SessionEvent } from "@drone/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createDroneRuntime } from "../src/runtime";
 import { StreamGuard } from "../src/session/stream-guard";
 import { createEventPipeline } from "../src/session-engine/event-pipeline";
 import { SessionService } from "../src/session-service";
@@ -14,33 +13,6 @@ const emit = (backend: SessionService, event: unknown) =>
 describe("SessionService event pipeline boundaries", () => {
 	afterEach(() => {
 		vi.unstubAllEnvs();
-	});
-
-	it("publication projection failure remains fail-closed before fanout", () => {
-		vi.stubEnv("DRONE_KNOWLEDGE_DIR", "/fixture/app");
-		const runtime = createDroneRuntime();
-		runtime.knowledge.publication = {
-			projectEvent: () => {
-				throw new Error("projection failed");
-			},
-		};
-		const backend = new SessionService({ runtime });
-		const received: SessionEvent[] = [];
-		backend.onEvent((_sessionId, event) => received.push(event));
-
-		const message = {
-			role: "assistant",
-			content: [{ type: "text", text: "UNPUBLISHED_DRAFT" }],
-			timestamp: 1,
-			stopReason: "stop",
-		};
-		emit(backend, { type: "message_end", message });
-
-		expect(received).toHaveLength(1);
-		expect(JSON.stringify(received[0])).not.toContain("UNPUBLISHED_DRAFT");
-		expect(received[0]).toMatchObject({ type: "message_end", message: { role: "assistant" } });
-		expect(JSON.stringify(received[0]?.message?.content)).toContain("知识库检查未通过");
-		backend.dispose();
 	});
 
 	it("trace failure is open and fanout still receives the projected event", () => {

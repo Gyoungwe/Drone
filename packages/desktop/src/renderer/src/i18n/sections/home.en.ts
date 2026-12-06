@@ -1,53 +1,6 @@
 import type { zhHome } from "./home.zh";
 
 export const enHome: typeof zhHome = {
-	cards: {
-		research: { title: "Research", hint: "From literature to conclusions", projects: "{count} projects" },
-		knowledge: {
-			title: "Knowledge",
-			hint: "Search and recent deposits",
-			metrics: "Notes {notes} · This week {deposits} · Pending {pending}",
-		},
-		relay: {
-			title: "Relay",
-			hint: "Continue the last task",
-			unfinished: "Unfinished: {task}",
-			recent: "Recent: {task}",
-			none: "No unfinished task",
-		},
-		setup: "Set up the connection you need",
-		example: "See a complete example first →",
-		loading: "Reading live data…",
-	},
-	context: {
-		topics: { title: "Active topics" },
-	},
-	daily: {
-		title: "Today's discoveries",
-		subtitle: "Daily ideas from your new notes and new papers for your active topics",
-		lastRun: "Last run: {time}",
-		lastError: "The last run failed: {error}",
-		ideas: "New ideas · {count}",
-		radar: "New paper leads · {count}",
-		open: "Review in Knowledge",
-		loading: "Reading today's discoveries…",
-		error: "Could not read today's discoveries",
-		retry: "Retry",
-		notBound: "No knowledge base bound yet",
-		notBoundHint:
-			"Bind a Vault and Drone reads your new notes each day, proposes ideas worth testing, and finds new papers for your active topics.",
-		bind: "Bind a knowledge base",
-		disabled: "Daily discovery is off",
-		disabledHint: "Once on, it runs once a day; the switch and Run now live on the Knowledge home.",
-		empty: {
-			title: "Nothing new today yet",
-			neverRan: "It has not run yet; use Run now on the Knowledge home to try it once.",
-			noNewNotes: "No new notes in Library, Wiki or Projects since the last run, so no new ideas.",
-			noTopics: "No active topics, so the paper radar has nothing to search for.",
-			connectorsOff: "All literature connectors are off, so the paper radar cannot find new papers.",
-			nothingNew: "The last run produced no new ideas or paper leads.",
-		},
-	},
 	greeting: {
 		dawn: "Early morning — ready for research",
 		morning: "Good morning",
@@ -58,29 +11,6 @@ export const enHome: typeof zhHome = {
 	},
 	intro:
 		"From literature to conclusions — Drone searches, reads, analyzes and deposits into your knowledge base.",
-	untitled: "Untitled session",
-	workspace: {
-		projects: "Projects",
-		projectsEmpty: "No projects to show yet; start a task and it will appear here.",
-		recent: "Recent sessions",
-		recentHint: "Live history",
-		recentEmpty: "No recent sessions yet.",
-		running: "Running",
-		viewAll: "View all",
-	},
-	environment: {
-		title: "Workspace environment",
-		connections: "Connection status",
-		hosts: "Host status",
-		model: "Model",
-		knowledge: "Knowledge",
-		compute: "Compute host",
-		ready: "Available",
-		configure: "Configure",
-		checking: "Checking",
-		noHosts: "No compute hosts configured",
-		openConnections: "Open skills & connections",
-	},
 	splash: {
 		ariaLabel: "Drone startup animation",
 		eyebrow: "DRONE DESKTOP · WORKBENCH",

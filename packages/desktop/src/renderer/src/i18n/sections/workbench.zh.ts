@@ -106,13 +106,4 @@ export const zhWorkbench = {
 			ant: "蚂蚁",
 		},
 	},
-	modelNotSelected: "尚未选择模型",
-	wikiReport: "Wiki 报告",
-	wikiDescription: "研究报告按结构化阶段组织，并会随 Agent 进展更新。",
-	openInWiki: "在 Wiki 中打开",
-	stage: {
-		completed: "已完成",
-		inProgress: "进行中",
-		pending: "待处理",
-	},
 };

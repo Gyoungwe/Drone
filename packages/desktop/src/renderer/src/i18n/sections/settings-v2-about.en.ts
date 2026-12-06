@@ -1,7 +1,6 @@
 import type { zhSettingsV2About } from "./settings-v2-about.zh";
 
 export const enSettingsV2About: typeof zhSettingsV2About = {
-	description: "Version, built-in assistants and where your data goes",
 	group: "Version and privacy",
 	version: "Desktop version",
 	piKernel: "Pi Kernel",

@@ -6,6 +6,7 @@ import type {
 	SkillRepositoryUpdateResult,
 	SkillUrlPreview,
 } from "../skill-repository";
+import { Sha256Schema } from "./common-schemas";
 
 /** Wire schemas for the app domain's Skill repository methods (kept apart to hold app.ts under 400 lines). */
 const SkillRepositoryKindSchema = Type.Union([
@@ -13,7 +14,6 @@ const SkillRepositoryKindSchema = Type.Union([
 	Type.Literal("local"),
 	Type.Literal("url"),
 ]);
-const Sha256Schema = Type.String({ pattern: "^[0-9a-f]{64}$" });
 export const SkillUrlPreviewSchema = Type.Unsafe<SkillUrlPreview>(
 	Type.Object(
 		{

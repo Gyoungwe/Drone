@@ -1,4 +1,13 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -161,5 +170,25 @@ describe("JsonStore strict sync read", () => {
 	it("propagates non-ENOENT I/O errors without classifying them as corruption", () => {
 		mkdirSync(path);
 		expect(() => store().readStrictSync()).toThrow(expect.objectContaining({ code: "EISDIR" }));
+	});
+});
+
+describe("JsonStore.readStrict", () => {
+	it("waits for queued writes on the same path without rewriting disk", async () => {
+		const s = store();
+		expect(await s.readStrict()).toStrictEqual({ seeded: true });
+		expect(existsSync(path)).toBe(false);
+
+		const writePromise = s.update((draft) => ({ ...draft, count: 7 }));
+		const readPromise = s.readStrict();
+		const [, value] = await Promise.all([writePromise, readPromise]);
+		expect(value).toStrictEqual({ seeded: true, count: 7 });
+	});
+
+	it("throws JsonStoreCorruptedError on corrupt JSON without modifying the file", async () => {
+		const contents = Buffer.from("{corrupt");
+		writeFileSync(path, contents);
+		await expect(store().readStrict()).rejects.toBeInstanceOf(JsonStoreCorruptedError);
+		expect(readFileSync(path)).toStrictEqual(contents);
 	});
 });

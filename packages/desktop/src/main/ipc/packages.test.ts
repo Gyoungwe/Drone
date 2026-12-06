@@ -76,12 +76,16 @@ describe("registerPackagesIpc", () => {
 	it("refreshes the UI plugin manager after package changes", async () => {
 		const changed = vi.fn();
 		const service = packageServiceMock();
-		registerPackagesIpc({ packages: service }, undefined, changed);
-		await packageHandler("installPackage")({}, "@gyoungwe/desktop-ui-pack", "0.2.0");
+		registerPackagesIpc({ packages: service }, changed);
+		const mainFrame = {};
+		const mainSender = { mainFrame };
+		mocks.windows.add(mainSender);
+		const mainEvent = { sender: mainSender, senderFrame: mainFrame };
+		await packageHandler("installPackage")(mainEvent, "@gyoungwe/desktop-ui-pack", "0.2.0");
 		expect(service.installPackage).toHaveBeenCalledWith("@gyoungwe/desktop-ui-pack", "0.2.0");
-		await packageHandler("updatePackage")({}, "@gyoungwe/desktop-ui-pack");
-		await packageHandler("rollbackPackage")({}, "@gyoungwe/desktop-ui-pack", "0.1.0");
-		await packageHandler("removePackage")({}, "npm:@gyoungwe/desktop-ui-pack", "user");
+		await packageHandler("updatePackage")(mainEvent, "@gyoungwe/desktop-ui-pack");
+		await packageHandler("rollbackPackage")(mainEvent, "@gyoungwe/desktop-ui-pack", "0.1.0");
+		await packageHandler("removePackage")(mainEvent, "npm:@gyoungwe/desktop-ui-pack", "user");
 		expect(changed).toHaveBeenCalledTimes(4);
 	});
 
@@ -94,9 +98,20 @@ describe("registerPackagesIpc", () => {
 		const service = packageServiceMock();
 		service.updatePackage.mockResolvedValue(failed);
 		const changed = vi.fn();
-		registerPackagesIpc({ packages: service }, undefined, changed);
-		await expect(packageHandler("updatePackage")({}, failed.packageName)).resolves.toEqual(failed);
+		registerPackagesIpc({ packages: service }, changed);
+		const mainFrame = {};
+		const mainSender = { mainFrame };
+		mocks.windows.add(mainSender);
+		const mainEvent = { sender: mainSender, senderFrame: mainFrame };
+		await expect(packageHandler("updatePackage")(mainEvent, failed.packageName)).resolves.toEqual(failed);
 		expect(changed).toHaveBeenCalledExactlyOnceWith(failed);
+	});
+});
+
+describe("registerPackagesIpc main-frame guard", () => {
+	beforeEach(() => {
+		mocks.handlers.clear();
+		mocks.windows.clear();
 	});
 
 	it("guards updateInstalledSkill behind the main renderer frame", async () => {

@@ -21,12 +21,14 @@ export function archiveRelativePath(raw: string): string | null {
 }
 
 export function assertSafeTarRawPath(rawPath: string): void {
+	const parts = rawPath.replace(/\/+$/u, "").split("/");
 	if (
+		!rawPath ||
 		rawPath.startsWith("/") ||
 		rawPath.includes("\\") ||
 		rawPath.includes(":") ||
 		rawPath.includes("\0") ||
-		rawPath.includes("..")
+		parts.some((part) => part === "..")
 	) {
 		throw new Error(`Unsafe archive path: ${rawPath}`);
 	}
@@ -56,8 +58,10 @@ export function tarString(header: Buffer, start: number, end: number): string {
 	return header.subarray(start, end).toString("utf8").replace(/\0.*$/u, "");
 }
 
-export function parsePaxPath(payload: Buffer): string | null {
+export function parsePaxRecords(payload: Buffer): { path: string | null; hasLinkPath: boolean } {
 	let offset = 0;
+	let path: string | null = null;
+	let hasLinkPath = false;
 	while (offset < payload.length) {
 		const space = payload.indexOf(0x20, offset);
 		if (space < 0) break;
@@ -69,10 +73,15 @@ export function parsePaxPath(payload: Buffer): string | null {
 			.subarray(space + 1, offset + len)
 			.toString("utf8")
 			.replace(/\n$/u, "");
-		if (record.startsWith("path=")) return record.slice(5);
+		if (record.startsWith("path=")) path = record.slice(5);
+		if (record.startsWith("linkpath=")) hasLinkPath = true;
 		offset += len;
 	}
-	return null;
+	return { path, hasLinkPath };
+}
+
+export function parsePaxPath(payload: Buffer): string | null {
+	return parsePaxRecords(payload).path;
 }
 
 export function headerRawPath(header: Buffer, paxPath: string | null, gnuPath: string | null): string {

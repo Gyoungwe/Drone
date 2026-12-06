@@ -34,7 +34,6 @@ export const MemoryListItemSchema = Type.Object(
 	{ additionalProperties: false },
 );
 export type MemoryListItem = Static<typeof MemoryListItemSchema>;
-const items = Type.Unsafe<MemoryListItem[]>(Type.Array(MemoryListItemSchema));
 
 const LayerSchema = Type.Union([Type.Literal("project"), Type.Literal("global")]);
 const ClaimSchema = Type.Union([Type.Literal("fact"), Type.Literal("judgment")]);
@@ -189,18 +188,10 @@ export const MemoryUndoTargetSchema = Type.Union([
 ]);
 export type MemoryUndoTarget = Static<typeof MemoryUndoTargetSchema>;
 
-/** 观察记忆 Host API（按项目目录）：读状态、开关捕获与注入、清空、列表、删除、提升；加记忆栏的条目读写。 */
+/** 观察记忆与记忆栏 Host API（按项目目录）：清空观察记忆与记忆栏的条目读写。 */
 export const MemoryContract = defineDomain("memory", {
 	methods: {
-		getStatus: { args: Type.Tuple([Type.String()]), result: status, access: "desktop" },
-		setEnabled: { args: Type.Tuple([Type.String(), Type.Boolean()]), result: status, access: "desktop" },
 		clear: { args: Type.Tuple([Type.String()]), result: status, access: "desktop" },
-		/** 最近的观察（最多 50 条）。 */
-		list: { args: Type.Tuple([Type.String()]), result: items, access: "desktop" },
-		/** 删除一条观察。 */
-		remove: { args: Type.Tuple([Type.String(), Type.Integer()]), result: status, access: "desktop" },
-		/** 提升为项目记忆：写入 <cwd>/.pi/memory/（可进 git 审阅），并从观察记忆移除以免重复注入。 */
-		promote: { args: Type.Tuple([Type.String(), Type.Integer()]), result: status, access: "desktop" },
 		/** T661：两层的全部条目（文件型与观察）。cwd 为 null 或日常空间时只有全局层。 */
 		entries: {
 			args: Type.Tuple([cwdArg]),

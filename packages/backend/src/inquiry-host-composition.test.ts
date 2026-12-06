@@ -5,7 +5,7 @@ import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { afterEach, expect, it, vi } from "vitest";
 import { attachInquiryHostComposition } from "./inquiry-host-composition";
 import { canonicalProjectId } from "./project-id";
-import type { InquiryComputeEvent, InquiryDecisionEvent } from "./services/inquiry-events";
+import type { InquiryComputeEvent } from "./services/inquiry-events";
 
 const roots: string[] = [];
 afterEach(async () => rmRoots());
@@ -21,7 +21,6 @@ async function fixture() {
 	roots.push(root);
 	const computeHandlers = new Set<(event: ComputeTestEvent) => void>();
 	const sessionHandlers = new Set<(sessionId: string, event: AgentSessionEvent) => void>();
-	const decisionHandlers = new Set<(event: unknown) => void>();
 	const hostPayloads: unknown[] = [];
 	const hostEvents = { publish: (topic: string, payload: unknown) => hostPayloads.push({ topic, payload }) };
 	const compute = {
@@ -38,10 +37,6 @@ async function fixture() {
 			sessionHandlers.add(handler);
 			return () => sessionHandlers.delete(handler);
 		},
-		onDecision: (handler: (event: unknown) => void) => {
-			decisionHandlers.add(handler);
-			return () => decisionHandlers.delete(handler);
-		},
 	};
 	const detach = attachInquiryHostComposition(
 		sessions as never,
@@ -50,7 +45,7 @@ async function fixture() {
 		{ defaultCwd: root },
 		root,
 	);
-	return { root, computeHandlers, sessionHandlers, decisionHandlers, hostPayloads, detach };
+	return { root, computeHandlers, sessionHandlers, hostPayloads, detach };
 }
 
 it("registers the compute_rerun and compute_sandbox_run harness tools and clears them on detach", () => {
@@ -62,7 +57,6 @@ it("registers the compute_rerun and compute_sandbox_run harness tools and clears
 		},
 		registry: { get: () => undefined },
 		onEvent: () => () => undefined,
-		onDecision: () => () => undefined,
 	};
 	const compute = { onEvent: () => () => undefined, getJob: async () => null };
 	const detach = attachInquiryHostComposition(sessions as never, compute as never, {} as never, {}, "");
@@ -92,7 +86,7 @@ const computeEvent: InquiryComputeEvent = {
 	projectId: "/old-project",
 };
 
-it("publishes compute, task-terminal and decision events to host subscribers and ignores cleanup", async () => {
+it("publishes compute and task-terminal events to host subscribers and ignores cleanup", async () => {
 	const test = await fixture();
 	const expectedProjectId = canonicalProjectId(test.root);
 	try {
@@ -101,26 +95,13 @@ it("publishes compute, task-terminal and decision events to host subscribers and
 		for (const handler of test.computeHandlers) handler(computeEvent);
 		for (const handler of test.sessionHandlers)
 			handler("session-1", { type: "agent_end", messages: [], willRetry: true });
-		const decision: InquiryDecisionEvent = {
-			id: "decision-1",
-			kind: "task-authorization",
-			summary: "accepted",
-			basis: ["artifact-1"],
-			affectedArtifactIds: ["artifact-1"],
-			at: "2026-11-28T00:00:00Z",
-			projectId: test.root,
-		};
-		for (const handler of test.decisionHandlers) handler(decision);
-		await vi.waitFor(() => expect(test.hostPayloads).toHaveLength(3));
+		await vi.waitFor(() => expect(test.hostPayloads).toHaveLength(2));
 
 		const computeEnvelope = test.hostPayloads.find(
 			(value) => (value as { topic: string }).topic === "inquiry.compute",
 		) as { payload: unknown };
 		const taskEnvelope = test.hostPayloads.find(
 			(value) => (value as { topic: string }).topic === "inquiry.task-terminal",
-		) as { payload: unknown };
-		const decisionEnvelope = test.hostPayloads.find(
-			(value) => (value as { topic: string }).topic === "inquiry.decision",
 		) as { payload: unknown };
 		expect(computeEnvelope.payload).toMatchObject({ ...computeEvent, projectId: expectedProjectId });
 		expect(taskEnvelope.payload).toMatchObject({
@@ -131,7 +112,6 @@ it("publishes compute, task-terminal and decision events to host subscribers and
 			projectId: expectedProjectId,
 			sessionId: "session-1",
 		});
-		expect(decisionEnvelope.payload).toEqual(decision);
 		expect(test.computeHandlers.size).toBe(1);
 	} finally {
 		test.detach();
@@ -144,18 +124,13 @@ it("detaches all host event listeners cleanly", async () => {
 	for (const handler of test.computeHandlers) handler(computeEvent);
 	for (const handler of test.sessionHandlers)
 		handler("session-2", { type: "agent_end", messages: [], willRetry: false });
-	for (const handler of test.decisionHandlers)
-		handler({ id: "decision-2", kind: "task-authorization", summary: "observed" });
-	await vi.waitFor(() => expect(test.hostPayloads).toHaveLength(3));
+	await vi.waitFor(() => expect(test.hostPayloads).toHaveLength(2));
 	test.detach();
 	for (const handler of test.computeHandlers) handler(computeEvent);
 	for (const handler of test.sessionHandlers)
 		handler("session-2", { type: "agent_end", messages: [], willRetry: false });
-	for (const handler of test.decisionHandlers)
-		handler({ id: "decision-3", kind: "task-authorization", summary: "detached" });
 	await Promise.resolve();
-	expect(test.hostPayloads).toHaveLength(3);
+	expect(test.hostPayloads).toHaveLength(2);
 	expect(test.computeHandlers.size).toBe(0);
 	expect(test.sessionHandlers.size).toBe(0);
-	expect(test.decisionHandlers.size).toBe(0);
 });

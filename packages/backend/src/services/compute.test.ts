@@ -3,9 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ArtifactManifest, HostProfile, JobSpec } from "@drone/compute";
 import { describe, expect, it } from "vitest";
+import { verifyCollectedArtifacts } from "../compute/compute-operation-lifetime";
 import { createDroneRuntime } from "../runtime";
 import { StorageRegistry } from "../storage/registry";
-import { type ComputeExecutor, ComputeService, validateArtifactManifest } from "./compute";
+import { type ComputeExecutor, ComputeService } from "./compute";
 
 function spec(idempotencyKey = "once", jobId = "job-1"): JobSpec {
 	return {
@@ -137,12 +138,12 @@ describe("ComputeService", () => {
 		const job = await service.submit(spec("collect"));
 		// The checksum above is deliberately invalid; the host must reject it before exposing the output.
 		await expect(service.collect(job.jobId, { targetDir: output })).rejects.toThrow("checksum mismatch");
-		expect(() =>
-			validateArtifactManifest(
+		await expect(
+			verifyCollectedArtifacts(
 				{ version: 1, entries: [{ path: "../escape", size: 0, sha256: checksum }], totalBytes: 0 },
 				output,
 			),
-		).toThrow("unsafe path");
+		).rejects.toThrow(/unsafe/i);
 		await service.dispose();
 	});
 });

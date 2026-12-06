@@ -1,31 +1,31 @@
-import { createHash } from "node:crypto";
 import { estTokens, IMAGE_FULL_TOKENS, IMAGE_STUB_TOKENS } from "./estimate.ts";
-import type {
-	EvapClass,
-	EvapConfig,
-	EvapImageBlock,
-	EvapPartInfo,
-	EvapTextBlock,
-	EvapWireMessage,
-} from "./types.ts";
+import {
+	classifyTool,
+	FOLD_BLOCK_MIN_BYTES,
+	FOLD_HEAD_LINES,
+	foldUserTokens,
+	isEvapImageBlock,
+	isEvapTextBlock,
+	isToolResultCls,
+	MARKER_TOKENS,
+	READ_HEAD,
+	READ_TAIL,
+	STUB_TAIL,
+	sha12,
+	toolResultTokens,
+	trimAssistantTokens,
+} from "./extract-tokens.ts";
+import type { EvapConfig, EvapPartInfo, EvapTextBlock, EvapWireMessage } from "./types.ts";
 
-/** 「[输出已淘汰：…]」类标记行 token */
-const MARKER_TOKENS = 30;
-/** external 类 stub 标记 token */
-const EXTERNAL_MARKER_TOKENS = 40;
-/** 用户贴的代码块折叠字节门槛 */
-export const FOLD_BLOCK_MIN_BYTES = 512;
-/** 用户代码块折叠保留头行数 */
-export const FOLD_HEAD_LINES = 5;
-/** read 类 snip 头/尾行数 */
-export const READ_HEAD = 10;
-export const READ_TAIL = 5;
-/** stub 保留尾部行数 */
-export const STUB_TAIL = 5;
-
-function sha12(text: string): string {
-	return createHash("sha256").update(text).digest("hex").slice(0, 12);
-}
+export {
+	FOLD_BLOCK_MIN_BYTES,
+	FOLD_HEAD_LINES,
+	isEvapTextBlock,
+	isToolResultCls,
+	READ_HEAD,
+	READ_TAIL,
+	STUB_TAIL,
+};
 
 function userTextKey(text: string): string {
 	return `h:${sha12(text)}`;
@@ -37,81 +37,6 @@ function userImageKey(data: string): string {
 
 function assistantTextKey(text: string): string {
 	return `ha:${sha12(text)}`;
-}
-
-function headTailTokens(lines: string[], head: number, tail: number): number {
-	if (lines.length <= head + tail + 2) return -1;
-	return (
-		estTokens(lines.slice(0, head).join("\n")) + estTokens(lines.slice(-tail).join("\n")) + MARKER_TOKENS
-	);
-}
-
-function foldUserTokens(text: string): number {
-	const parts = text.split("```");
-	if (parts.length < 3) return -1;
-	let hasBigBlock = false;
-	let total = 0;
-	for (let i = 0; i < parts.length; i++) {
-		const part = parts[i] ?? "";
-		if (i % 2 === 0) {
-			total += estTokens(part);
-			continue;
-		}
-		const lines = part.split("\n");
-		if (part.length >= FOLD_BLOCK_MIN_BYTES && lines.length > 7) {
-			hasBigBlock = true;
-			total += estTokens(lines.slice(0, FOLD_HEAD_LINES).join("\n")) + MARKER_TOKENS;
-		} else {
-			total += estTokens(part);
-		}
-	}
-	return hasBigBlock ? total : -1;
-}
-
-function trimAssistantTokens(text: string): number {
-	const sents = text.split(/(?<=[。！？.!?\n])/);
-	return estTokens(sents.slice(0, 2).join("")) + MARKER_TOKENS;
-}
-
-function classifyTool(toolName: string | undefined, protectedTools: string[]): EvapClass {
-	switch (toolName) {
-		case "read":
-			return "read";
-		case "webfetch":
-		case "bio_db":
-		case "mcp":
-		case "mcpScript":
-		case "search_pi_packages":
-			return "external";
-		case "edit":
-		case "write":
-			return "editWrite";
-		default:
-			if (toolName && protectedTools.includes(toolName)) return "protected";
-			return "command";
-	}
-}
-
-export function isToolResultCls(cls: EvapClass): boolean {
-	return cls === "read" || cls === "command" || cls === "external" || cls === "editWrite";
-}
-
-export function isEvapTextBlock(b: unknown): b is EvapTextBlock {
-	return (
-		typeof b === "object" &&
-		b !== null &&
-		(b as { type?: unknown }).type === "text" &&
-		typeof (b as { text?: unknown }).text === "string"
-	);
-}
-
-function isEvapImageBlock(b: unknown): b is EvapImageBlock {
-	return (
-		typeof b === "object" &&
-		b !== null &&
-		(b as { type?: unknown }).type === "image" &&
-		typeof (b as { data?: unknown }).data === "string"
-	);
 }
 
 function extractUserParts(msg: EvapWireMessage, messageIndex: number): EvapPartInfo[] {
@@ -228,35 +153,6 @@ function extractAssistantParts(msg: EvapWireMessage, messageIndex: number): Evap
 		}
 	}
 	return out;
-}
-
-function toolResultTokens(
-	cls: ReturnType<typeof classifyTool>,
-	text: string,
-	config: EvapConfig,
-): { tFull: number; tSnip: number; tStub: number } {
-	const lines = text.split("\n");
-	const tFull = estTokens(text);
-	let tSnip = tFull;
-	let tStub = tFull;
-	if (cls === "read") {
-		const ht = headTailTokens(lines, READ_HEAD, READ_TAIL);
-		tSnip = ht < 0 ? tFull : ht;
-		tStub = MARKER_TOKENS;
-	} else if (cls === "command" || cls === "external") {
-		if (text.length > config.headTailThreshold) {
-			const ht = headTailTokens(lines, config.headLines, config.tailLines);
-			tSnip = ht < 0 ? tFull : ht;
-		}
-		tStub =
-			cls === "external"
-				? estTokens(lines[0] ?? "") + EXTERNAL_MARKER_TOKENS
-				: (lines.length > STUB_TAIL + 2 ? estTokens(lines.slice(-STUB_TAIL).join("\n")) : tFull) +
-					MARKER_TOKENS;
-	} else if (cls === "editWrite" && text.length > config.headTailThreshold) {
-		tStub = estTokens(lines.slice(-STUB_TAIL).join("\n")) + MARKER_TOKENS;
-	}
-	return { tFull, tSnip, tStub };
 }
 
 function extractToolResultParts(

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, promises as fs, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
+import { atomicWriteFile } from "../fs-json.ts";
 import { OFFICIAL_RESEARCH_SKILL_SOURCES, type OfficialResearchSkillSourceId } from "./sources.ts";
 
 export const COMMIT_RE = /^[0-9a-f]{40}$/u;
@@ -170,31 +171,7 @@ export async function writeResearchSkillManifest(
 	agentDir: string,
 	packs: Partial<Record<OfficialResearchSkillSourceId, ResearchSkillPackPin>>,
 ): Promise<void> {
-	const stateDir = researchSkillsStateDir(agentDir);
-	await fs.mkdir(stateDir, { recursive: true });
-	const temporary = join(stateDir, `.manifest-${randomUUID()}.tmp`);
 	const target = researchSkillsManifestPath(agentDir);
 	const body = `${JSON.stringify({ version: 2, packs } satisfies ResearchSkillManifest, null, 2)}\n`;
-	try {
-		await fs.writeFile(temporary, body, "utf8");
-		await fs.rename(temporary, target);
-	} catch (error) {
-		const code = (error as NodeJS.ErrnoException).code;
-		if (code !== "EEXIST" && code !== "EPERM") throw error;
-		const backup = join(stateDir, `.manifest-${randomUUID()}.bak`);
-		let backedUp = false;
-		try {
-			await fs.rename(target, backup);
-			backedUp = true;
-			await fs.rename(temporary, target);
-			await fs.rm(backup, { force: true }).catch(() => undefined);
-		} catch (replaceError) {
-			if (backedUp && existsSync(backup) && !existsSync(target)) {
-				await fs.rename(backup, target).catch(() => undefined);
-			}
-			throw replaceError;
-		}
-	} finally {
-		await fs.rm(temporary, { force: true }).catch(() => undefined);
-	}
+	await atomicWriteFile(target, body);
 }

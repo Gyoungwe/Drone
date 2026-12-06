@@ -52,13 +52,6 @@ export const enPhase4Workbench: typeof zhPhase4Workbench = {
 	},
 	context: {
 		cjkEstimate: "CJK-weighted est. · {tokens}",
-		bucketsLabel: "Six core buckets",
-		bucketSystem: "System contract",
-		bucketTools: "Resident tools",
-		bucketSkills: "Active skills",
-		bucketMcp: "MCP",
-		bucketMemory: "Long-term memory",
-		bucketHistory: "Conversation",
 		budgetLabel: "Study cumulative cost",
 		budgetNormal: "Normal",
 		budgetWarn: "Warning (≥ $15)",

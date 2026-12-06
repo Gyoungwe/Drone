@@ -190,7 +190,8 @@ async function startGatewayListener(
 				typeof origin !== "string" ||
 				isSameOriginHeader(origin, req.headers.host) ||
 				origin === "capacitor://localhost" ||
-				origin === "ionic://localhost";
+				origin === "ionic://localhost" ||
+				origin === "https://localhost";
 			if (!allowedOrigin) {
 				socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
 				socket.destroy();

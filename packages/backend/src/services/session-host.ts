@@ -1,5 +1,6 @@
 import type {
 	AskRequest,
+	AskResolved,
 	DroneRuntime,
 	ImageInput,
 	LoginEventPayload,
@@ -17,7 +18,6 @@ import type { ModelWaitMonitor } from "../session/model-wait";
 import type { EventRateTracker } from "../session/rates";
 import type { SessionRecovery } from "../session/recovery";
 import type { RegisteredSession, SessionRegistry } from "../session/registry";
-import type { SessionTools } from "../session/skill-toggles";
 import type { StreamGuard } from "../session/stream-guard";
 import type { SessionTraces } from "../session/traces";
 import type { ModelRuntime, SessionEngine } from "../session-engine/engine";
@@ -26,21 +26,20 @@ import type { SessionServiceOptions } from "../session-service";
 import type { ModelSettingsService } from "../settings/models";
 import type { SettingsService } from "../settings/settings";
 import type { StorageRegistry } from "../storage/registry";
+import type { ToolManifest } from "../tools/manifest";
+import type { ZoteroService } from "../zotero/service";
 import type { ApprovalDecision, ApprovalService } from "./approvals";
 import type { PackageService } from "./packages";
 import type { PermissionSettingsService } from "./permissions";
 import type { ProjectTrustService } from "./project-trust";
 import type { SessionConstructionService } from "./session-construction";
 import type { SessionControlService } from "./session-control";
-import type { SessionExtensionsService } from "./session-extensions";
 import type { SessionLifecycleService } from "./session-lifecycle";
 import type { SessionMessageService } from "./session-messages";
 import type { SessionModelsService } from "./session-models";
 import type { SessionPermissionService } from "./session-permissions";
 import type { SessionResourceService } from "./session-resources";
-import type { SessionSettingsBoundary } from "./session-settings-boundary";
 import type { SubagentService } from "./subagents";
-import type { ZoteroService } from "./zotero";
 
 export interface SessionEventPort {
 	emit(sessionId: string, event: SessionEvent): void;
@@ -58,10 +57,9 @@ export interface SessionHost {
 	readonly options: SessionServiceOptions;
 	runtime: DroneRuntime;
 	readonly registry: SessionRegistry;
-	/** Running subagent children; resolvable by plugin capabilities only, never listed or reopened. */
-	readonly decisions: import("./decision-fanout").DecisionFanout;
 	readonly harness: import("../extensions/harness-host").HarnessHost;
 	readonly askHandlers: Set<(req: AskRequest) => void>;
+	readonly askResolvedHandlers: Set<(result: AskResolved) => void>;
 	readonly trustHandlers: Set<(req: TrustRequest) => void>;
 	readonly loginHandlers: Set<(payload: LoginEventPayload) => void>;
 	readonly mcpHandlers: Set<(cwd: string, status: McpStatus) => void>;
@@ -72,7 +70,7 @@ export interface SessionHost {
 	permissions: PermissionSettingsService;
 	approvals: ApprovalService;
 	readonly zotero: ZoteroService;
-	readonly sessionTools: Map<string, SessionTools>;
+	readonly sessionTools: Map<string, ToolManifest>;
 	readonly askGates: Map<string, Set<AskGate>>;
 	readonly sessionPermissions: SessionPermissionService;
 	projectTrust: ProjectTrustService;
@@ -88,10 +86,8 @@ export interface SessionHost {
 	messageService: SessionMessageService;
 	control: SessionControlService;
 	modelsService: SessionModelsService;
-	settingsBoundary: SessionSettingsBoundary;
 	resources: SessionResourceService;
 	construction: SessionConstructionService;
-	extensions: SessionExtensionsService;
 	projectLoader: ProjectResourceLoader;
 	readonly sessionEngine: SessionEngine;
 	lifecycle: SessionLifecycleService;
@@ -115,6 +111,7 @@ export interface SessionHost {
 	toMetaOrThrow(sessionId: string): SessionMeta;
 	registerAskGate(sessionId: string, gate: AskGate): void;
 	dispatchAskRequest(request: AskRequest): boolean;
+	dispatchAskResolved(result: AskResolved): void;
 	dispatchTrustRequest(request: TrustRequest): void;
 	persistPermissionDecision(decision: ApprovalDecision): void;
 	setMcpStatus(cwd: string, status: McpStatus): void;

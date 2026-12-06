@@ -6,7 +6,6 @@
  *   2. PreToolUse / PostToolUse / Stop: enforces consulting `modern-web-guidance` (search + retrieve)
  *      before editing renderer UI files (`packages/desktop/src/renderer/**`) and verifies edits before stop.
  */
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { dirname, join, relative, resolve } from "node:path";
 import process from "node:process";
@@ -120,24 +119,9 @@ function listChangedUiFiles(root) {
 
 function runStopUiVerification(root, uiFiles) {
 	if (process.env.DRONE_MWG_SKIP_STOP_VERIFY === "1") return [];
-	const env = hookEnv();
-	const failures = [...runLegacyScan(root, uiFiles, env)];
-	if (process.env.DRONE_MWG_SKIP_REPO_CHECKS === "1") return failures;
-	const checks = [
-		["npx", ["biome", "check", "--no-errors-on-unmatched", ...uiFiles]],
-		["node", ["scripts/check-structure.mjs"]],
-		["npm", ["run", "typecheck", "-w", "packages/desktop"]],
-	];
-	for (const [cmd, args] of checks) {
-		const res = spawnSync(cmd, args, { cwd: root, env, encoding: "utf8", timeout: 55000 });
-		if (res.status !== 0) {
-			const errLine = res.error ? `${res.error.message}\n` : "";
-			failures.push(
-				`$ ${cmd} ${args.join(" ")}\n${errLine}${res.stdout ?? ""}${res.stderr ?? ""}`.slice(-3000),
-			);
-		}
-	}
-	return failures;
+	// Biome, structure ratchet, and desktop typecheck run once in `.claude/hooks/stop-check.mjs`
+	// for both engines; keep this hook focused on modern-web-guidance legacy-scan.
+	return runLegacyScan(root, uiFiles, hookEnv());
 }
 
 function isToolError(payload) {

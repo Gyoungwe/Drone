@@ -21,7 +21,10 @@ export class AskGate {
 		{ resolve: (response: AskResponse) => void; cleanup: () => void; ownerId?: number }
 	>();
 
-	constructor(private readonly send: AskRequestSender) {}
+	constructor(
+		private readonly send: AskRequestSender,
+		private readonly onResolved?: (result: AskResolved) => void,
+	) {}
 
 	bindSession(sessionId: string): void {
 		this.sessionId = sessionId;
@@ -42,7 +45,9 @@ export class AskGate {
 				this.pending.delete(id);
 				item.cleanup();
 				resolve(response);
-				route?.resolved({ sessionId: this.sessionId, requestId: id });
+				const result: AskResolved = { sessionId: this.sessionId, requestId: id };
+				route?.resolved(result);
+				this.onResolved?.(result);
 			};
 			const onAbort = () => finish({ kind: "cancel" });
 			const cleanup = () => signal?.removeEventListener("abort", onAbort);

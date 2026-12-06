@@ -356,3 +356,29 @@ describe("复审：后台 bot 分派的信任判定同样以保存过的决定�
 		expect(unattendedProjectTrusted(cwd, (dir) => projectTrust.store.get(dir))).toBe(false);
 	});
 });
+
+describe("路径包含判定：..foo 子目录与兄弟目录边界", () => {
+	it("重载项目内 ..foo 子目录会话，但不误伤项目外 ..foo 兄弟目录会话", async () => {
+		const { cwd, agentDir } = sandbox(true);
+		const childDotDot = join(cwd, "..foo");
+		const siblingDotDot = join(cwd, "..", "..foo");
+		mkdirSync(childDotDot, { recursive: true });
+		mkdirSync(siblingDotDot, { recursive: true });
+
+		const childSession = fakeSession("child-dotdot", false);
+		const siblingSession = fakeSession("sibling-dotdot", false);
+		const { host, requests, projectTrust, reloadWithTrust } = trustHost(agentDir, [
+			{ cwd: childDotDot, session: childSession },
+			{ cwd: siblingDotDot, session: siblingSession },
+		]);
+		projectTrust.store.set(cwd, false);
+
+		const pending = reviewProjectTrustState(host, cwd);
+		const request = await nextRequest(requests);
+		projectTrust.respond(request.id, optionIndex(request, "trust"));
+		await pending;
+
+		expect(reloadWithTrust).toHaveBeenCalledWith(childSession, true);
+		expect(reloadWithTrust).not.toHaveBeenCalledWith(siblingSession, expect.anything());
+	});
+});

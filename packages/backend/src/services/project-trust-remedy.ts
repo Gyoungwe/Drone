@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { ProjectTrustState } from "@drone/shared";
 import { createLogger } from "../log";
 import { loadWorkspaces, removeAllowedPattern } from "../project/workspace-store";
@@ -45,8 +45,8 @@ export async function reviewProjectTrustState(host: TrustHost, cwd: string): Pro
 
 /** dir 是 root 本身或在 root 之下（信任按最近的上层决定继承，子目录里的会话也受影响） */
 const within = (dir: string, root: string) => {
-	const rel = relative(root, dir);
-	return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+	const rel = relative(resolve(root), resolve(dir));
+	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 };
 
 async function reloadProjectSessions(host: TrustHost, cwd: string): Promise<void> {

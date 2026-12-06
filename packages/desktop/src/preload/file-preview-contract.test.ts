@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { AppContract, defineDomain, type PiApi } from "@drone/shared";
+import { AppContract, createContractClient, defineDomain, type PiApi } from "@drone/shared";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const transport = vi.hoisted(() => ({
@@ -16,16 +16,18 @@ vi.mock("electron", () => ({
 	},
 	ipcRenderer: {
 		invoke: async (channel: string, ...args: unknown[]) => transport.handlers.get(channel)!({}, ...args),
+		on: vi.fn(),
+		removeListener: vi.fn(),
 	},
 	contextBridge: {},
 }));
 
+import { ipcRenderer } from "electron";
 import { previewLocalFile } from "../main/file-preview";
 import { bindContract } from "../main/ipc/bind-contract";
-import { exposeContract } from "./expose-contract";
 
 const contract = defineDomain("file", { methods: { preview: AppContract.methods.filePreview } });
-const client = exposeContract(contract);
+const client = createContractClient(contract, ipcRenderer);
 // Match window.pi's optional arguments, forwarded unchanged by the preload facade.
 const previewFile: PiApi["previewFile"] = (...args) => Reflect.apply(client.preview, client, args);
 let root: string;

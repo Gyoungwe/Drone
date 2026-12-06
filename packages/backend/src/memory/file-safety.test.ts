@@ -11,8 +11,8 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { writeMemoryEntry } from "../project/project-memory";
 import { MEMORY_TRASH_DIR, trashMemoryFile, writeMemoryFileSafely } from "./file-safety";
+import { writeMemoryEntry } from "./project-memory";
 
 const dirs: string[] = [];
 afterEach(() => {

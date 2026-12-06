@@ -76,7 +76,13 @@ async function fixtureRepo(t, baselineFindings, sources) {
 	const dir = await mkdtemp(join(tmpdir(), "drone-architecture-"));
 	t.after(() => rm(dir, { recursive: true, force: true }));
 	await mkdir(join(dir, "scripts/fixtures"), { recursive: true });
-	for (const name of ["check-architecture.mjs", "check-structure.mjs", "is-main-module.mjs"]) {
+	await mkdir(join(dir, "scripts/lib"), { recursive: true });
+	for (const name of [
+		"check-architecture.mjs",
+		"check-structure.mjs",
+		"is-main-module.mjs",
+		"lib/script-utils.mjs",
+	]) {
 		await copyFile(new URL(name, checker), join(dir, "scripts", name));
 	}
 	await symlink(fileURLToPath(new URL("node_modules", root)), join(dir, "node_modules"), "junction");

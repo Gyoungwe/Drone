@@ -1,23 +1,54 @@
 #!/usr/bin/env node
 /**
- * Claude Code Stop hook: apply the bloat gate before lint and workspace checks.
- * Exit 2 surfaces actionable failures in the current turn.
+ * Dual-engine Stop hook (Claude Code `.claude/settings.json` + Antigravity `.agents/hooks.json`):
+ * runs the bloat gate, Biome check, structure ratchet, and affected workspace typechecks once.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { emitDecision, readStdinPayload, resolveWorktreeContext } from "./modern-web-guidance-support.mjs";
 
-const input = JSON.parse(readFileSync(0, "utf8"));
-// Already continuing because of this hook: let the turn end instead of looping.
-if (input.stop_hook_active) process.exit(0);
-process.chdir(fileURLToPath(new URL("../../", import.meta.url)));
+const REPO_FALLBACK = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+
+const { values } = parseArgs({
+	strict: false,
+	options: { engine: { type: "string" } },
+});
+const payload = readStdinPayload();
+const engine = typeof values.engine === "string" ? values.engine : payload.hookEventName ? "agy" : "claude";
+
+if (
+	payload.stop_hook_active ||
+	payload.continuationActive ||
+	payload.error ||
+	(payload.terminationReason && payload.terminationReason !== "NO_TOOL_CALL")
+) {
+	emitDecision(engine, "Stop", { block: false });
+	process.exit(0);
+}
+
+const { root, headSha } = resolveWorktreeContext(payload.cwd, REPO_FALLBACK);
+if (
+	headSha === "unknown" ||
+	!existsSync(resolve(root, "scripts/check-bloat.mjs")) ||
+	!existsSync(resolve(root, "scripts/check-structure.mjs"))
+) {
+	emitDecision(engine, "Stop", { block: false });
+	process.exit(0);
+}
+process.chdir(root);
 
 // Run before the source filter: a docs-only change can exceed the bloat budget.
 const bloat = spawnSync(process.execPath, ["scripts/check-bloat.mjs"], { encoding: "utf8" });
 if (bloat.status !== 0) {
-	console.error(`Stop check failed; fix before finishing:\n\n${bloat.error ?? bloat.stdout + bloat.stderr}`);
-	process.exit(2);
+	emitDecision(engine, "Stop", {
+		block: true,
+		reason: `Stop check failed; fix before finishing:\n\n${bloat.error ?? bloat.stdout + bloat.stderr}`,
+	});
+	process.exit(0);
 }
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).split("\0").slice(0, -1);
@@ -26,24 +57,45 @@ const changed = [
 		...git("diff", "--name-only", "-z", "HEAD"),
 		...git("ls-files", "--others", "--exclude-standard", "-z"),
 	]),
-].filter((file) => /\.(?:[cm]?[jt]sx?|json)$/.test(file) && existsSync(file));
-if (changed.length === 0) process.exit(0);
+].filter((file) => /\.(?:[cm]?[jt]sx?|json|css)$/.test(file) && existsSync(file));
+if (changed.length === 0) {
+	emitDecision(engine, "Stop", { block: false });
+	process.exit(0);
+}
 
+const hasTypecheckScript = (name) => {
+	const pkgPath = `packages/${name}/package.json`;
+	if (!existsSync(pkgPath)) return false;
+	try {
+		return Boolean(JSON.parse(readFileSync(pkgPath, "utf8")).scripts?.typecheck);
+	} catch {
+		return false;
+	}
+};
 const workspaces = [
 	...new Set(changed.map((file) => file.match(/^packages\/([^/]+)\//)?.[1]).filter(Boolean)),
-].filter((name) => JSON.parse(readFileSync(`packages/${name}/package.json`, "utf8")).scripts?.typecheck);
+].filter(hasTypecheckScript);
 const steps = [
-	["npx", ["biome", "check", "--no-errors-on-unmatched", ...changed]],
-	["node", ["scripts/check-structure.mjs"]],
-	...workspaces.map((name) => ["npm", ["run", "typecheck", "-w", `packages/${name}`]]),
+	["npx", ["biome", "check", "--no-errors-on-unmatched", ...changed], true],
+	[process.execPath, ["scripts/check-structure.mjs"], false],
+	...workspaces.map((name) => ["npm", ["run", "typecheck", "-w", `packages/${name}`], true]),
 ];
 const failures = [];
-for (const [command, args] of steps) {
-	const result = spawnSync(command, args, { encoding: "utf8" });
-	if (result.status !== 0)
-		failures.push(`$ ${command} ${args.join(" ")}\n${result.stdout}${result.stderr}`.slice(-4000));
+for (const [command, args, needsShell] of steps) {
+	const result = spawnSync(command, args, {
+		encoding: "utf8",
+		shell: needsShell && process.platform === "win32",
+	});
+	if (result.status !== 0) {
+		const output = result.error ? String(result.error) : `${result.stdout ?? ""}${result.stderr ?? ""}`;
+		failures.push(`$ ${command} ${args.join(" ")}\n${output}`.slice(-4000));
+	}
 }
 if (failures.length > 0) {
-	console.error(`Stop check failed; fix before finishing:\n\n${failures.join("\n\n")}`);
-	process.exit(2);
+	emitDecision(engine, "Stop", {
+		block: true,
+		reason: `Stop check failed; fix before finishing:\n\n${failures.join("\n\n")}`,
+	});
+	process.exit(0);
 }
+emitDecision(engine, "Stop", { block: false });

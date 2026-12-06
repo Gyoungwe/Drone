@@ -1,4 +1,5 @@
 import { type Static, Type } from "typebox";
+import { CwdSchema } from "./common-schemas";
 import { type ClientOf, defineDomain } from "./define";
 
 /**
@@ -45,8 +46,6 @@ export const ProjectMetaPatchSchema = Type.Object(
 	{ additionalProperties: false },
 );
 export type ProjectMetaPatch = Static<typeof ProjectMetaPatchSchema>;
-
-const CwdSchema = Type.String({ minLength: 1, maxLength: 4096 });
 
 /** 项目名册：用户添加进 Drone 的项目（realpath 后去重，按添加先后；旧名册导入的条目保留原写法）。 */
 export const ProjectRosterStateSchema = Type.Object(

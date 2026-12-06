@@ -1,4 +1,4 @@
-import type { AskRequest, CreateSessionOptions, SessionEvent, SessionMeta } from "@drone/shared";
+import type { AskRequest, AskResolved, CreateSessionOptions, SessionEvent, SessionMeta } from "@drone/shared";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
 import type {
 	AgentSession,
@@ -27,7 +27,6 @@ import {
 } from "../session/interrupted-tools";
 import { autoNameSession } from "../session/naming";
 import type { SessionRegistry } from "../session/registry";
-import { type SessionTools, SkillToggleLoader, SkillToggles } from "../session/skill-toggles";
 import type { SessionTraces } from "../session/traces";
 import { makeUiContext } from "../session/ui-context";
 import { excludedBuiltinTools } from "../session-engine/builtin-tools";
@@ -58,7 +57,7 @@ export interface SessionConstructionHost {
 	readonly registry: SessionRegistry;
 	readonly approvals: ApprovalService;
 	readonly sessionPermissions: SessionPermissionService;
-	readonly sessionTools: Map<string, SessionTools>;
+	readonly sessionTools: Map<string, ToolManifest>;
 	readonly traces: SessionTraces;
 	readonly storage: Pick<StorageRegistry, "registerDiscoveredRoot">;
 	readonly projectLoader: ProjectResourceLoader;
@@ -68,6 +67,7 @@ export interface SessionConstructionHost {
 	sessionExtensionDependencies(): SessionExtensionDependencies;
 	registerAskGate(sessionId: string, gate: AskGate): void;
 	dispatchAskRequest(req: AskRequest): boolean;
+	dispatchAskResolved?(result: AskResolved): void;
 	emitEvent(sessionId: string, event: SessionEvent): void;
 	toMetaOrThrow(sessionId: string): SessionMeta;
 	resumeInterrupted?(session: AgentSession, calls: InterruptedToolCall[]): Promise<unknown>;
@@ -136,10 +136,12 @@ export class SessionConstructionService {
 			"private",
 		);
 		const gate = this.host.approvals.createGate();
-		const askGate = new AskGate((req) => this.host.dispatchAskRequest(req));
+		const askGate = new AskGate(
+			(req) => this.host.dispatchAskRequest(req),
+			(result) => this.host.dispatchAskResolved?.(result),
+		);
 		const confirm: PermissionConfirm = (title, message, meta) => gate.confirm(title, message, meta);
 		const modeRef = this.host.sessionPermissions.createMode();
-		const skills = new SkillToggles();
 		const desktop = this.host.options.desktopIntegration;
 		const harness = this.host.harness;
 		const harnessDeps = harness.deps();
@@ -162,7 +164,6 @@ export class SessionConstructionService {
 			askGate,
 			confirm,
 			modeRef,
-			skills,
 			extensionFactories,
 		};
 	}
@@ -173,19 +174,17 @@ export class SessionConstructionService {
 		start: (options: CreateAgentSessionOptions) => Promise<CreateAgentSessionResult>,
 	): Promise<AgentSession> {
 		const prepared = this.prepare(cwd, readOnly);
-		const { skills } = prepared;
 		const agentDir = getAgentDir();
 		let created: AgentSession | undefined;
 		try {
-			const { settingsManager, resourceLoader: baseLoader } = await this.host.projectLoader.load(cwd, {
+			const { settingsManager, resourceLoader } = await this.host.projectLoader.load(cwd, {
 				...prepared,
 				...(!readOnly && !this.host.options.tools
 					? { extensionsOverride: demoteMainSessionToolsOverride }
 					: {}),
 			});
-			const packageVersions = capturedPackageVersions(baseLoader, agentDir);
-			const resourceLoader = new SkillToggleLoader(baseLoader, skills);
-			const { session, extensionsResult } = await start({
+			const packageVersions = capturedPackageVersions(resourceLoader, agentDir);
+			const { session } = await start({
 				settingsManager,
 				resourceLoader,
 				excludeTools: readOnly
@@ -197,25 +196,13 @@ export class SessionConstructionService {
 			});
 			created = session;
 			protectInternalProviderBridgeTools(session);
-			this.bindTools(session, extensionsResult, skills);
+			this.host.sessionTools.set(session.sessionId, new ToolManifest(session));
 			await this.register(session, cwd, readOnly, prepared, packageVersions);
 			return session;
 		} catch (error) {
 			await this.failedConstruction(error, created);
 			throw error;
 		}
-	}
-
-	/**
-	 * Tool visibility belongs to Pi and the harness (deferred tools, tool_search, capability_load); the host
-	 * keeps the subagent mutex, the user's skill switches and the session's tool manifest.
-	 */
-	private bindTools(
-		session: AgentSession,
-		_extensions: CreateAgentSessionResult["extensionsResult"],
-		skills: SkillToggles,
-	): void {
-		this.host.sessionTools.set(session.sessionId, { manifest: new ToolManifest(session), skills });
 	}
 
 	private async register(
@@ -284,10 +271,8 @@ export class SessionConstructionService {
 
 	private subscribe(session: AgentSession) {
 		const causality = createSessionCausalityContext();
-		const recordIntent = bindToolIntentJournal(
-			session,
-			this.host.sessionTools.get(session.sessionId)?.manifest,
-			() => causality.current(),
+		const recordIntent = bindToolIntentJournal(session, this.host.sessionTools.get(session.sessionId), () =>
+			causality.current(),
 		);
 		return session.subscribe((event) => {
 			causality.observe(event);

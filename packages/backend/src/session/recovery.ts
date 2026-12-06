@@ -192,6 +192,7 @@ export class SessionRecovery {
 	}
 
 	forget(sessionId: string) {
+		this.active.delete(sessionId);
 		for (const key of this.requests.keys()) if (key.startsWith(`${sessionId}:`)) this.requests.delete(key);
 	}
 }

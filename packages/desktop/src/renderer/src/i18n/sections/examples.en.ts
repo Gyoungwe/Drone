@@ -1,10 +1,6 @@
 import type { zhExamples } from "./examples.zh";
 
 export const enExamples: typeof zhExamples = {
-	emptyTitle: "No tasks yet — start from an example",
-	emptyHint:
-		"One example per direction: fill in the inputs and a single first message is sent. The agent outlines steps with todo / ask_user and proceeds under workspace permission confirmations.",
-	menuItem: "Example: {title}",
 	eyebrow: "Example task",
 	stages: "Stages",
 	inputs: "Inputs",
@@ -35,12 +31,4 @@ export const enExamples: typeof zhExamples = {
 	sendFailed: "Failed to send the example task",
 	disclaimer:
 		"An example sends one message only: it never pre-creates a task, writes a file or runs a command by itself.",
-	tag: {
-		planning: "Plan",
-		evidence: "Evidence",
-		analysis: "Analysis",
-		writing: "Writing",
-		presentation: "Delivery",
-		engineering: "Engineering",
-	},
 };

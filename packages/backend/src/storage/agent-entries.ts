@@ -65,12 +65,6 @@ export const AGENT_DIR_ENTRIES: readonly (readonly [string, string, string, Stor
 	["agent-package-sources", "drone-sources/records.json", "packages/plugin-source-install", "config"],
 	["agent-compute-root", "drone/compute", "compute/service", "private"],
 	["agent-compute-hosts", "drone/compute/hosts.json", "compute/hosts", "config"],
-	[
-		"agent-compute-projection-hosts",
-		"drone/compute/desktop-hosts.json",
-		"compute/desktop-projection",
-		"config",
-	],
 	["agent-compute-jobs-root", "drone/compute/jobs", "compute/jobs", "private"],
 	["agent-compute-events-root", "drone/compute/events", "compute/events", "private"],
 	["agent-analysis-runs", "analysis/runs.json", "analysis/orchestration", "private"],

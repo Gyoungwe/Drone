@@ -1,30 +1,10 @@
 import { createReadStream } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { extname, isAbsolute, relative, sep } from "node:path";
+import { isAbsolute, relative, sep } from "node:path";
+import { contentTypeOf } from "@drone/shared";
 import { resolveResourcePath } from "../file-preview";
 import { getHtmlPreviewRoot } from "../html-preview-protocol";
-
-const FILE_MIME: Record<string, string> = {
-	".pdf": "application/pdf",
-	".png": "image/png",
-	".jpg": "image/jpeg",
-	".jpeg": "image/jpeg",
-	".gif": "image/gif",
-	".webp": "image/webp",
-	".svg": "image/svg+xml",
-	".txt": "text/plain; charset=utf-8",
-	".md": "text/markdown; charset=utf-8",
-	".json": "application/json; charset=utf-8",
-	".csv": "text/csv; charset=utf-8",
-	".tsv": "text/tab-separated-values; charset=utf-8",
-	".html": "text/html; charset=utf-8",
-	".htm": "text/html; charset=utf-8",
-	".mp4": "video/mp4",
-	".webm": "video/webm",
-	".mp3": "audio/mpeg",
-	".wav": "audio/wav",
-};
 
 export class MobileFileAccessError extends Error {
 	readonly status: number;
@@ -146,7 +126,7 @@ export async function serveMobileFileRequest(
 		res.end(JSON.stringify({ error: "Not found" }));
 		return;
 	}
-	const contentType = FILE_MIME[extname(realPath).toLowerCase()] ?? "application/octet-stream";
+	const contentType = contentTypeOf(realPath);
 	const rangeHeader = req.headers.range;
 	if (typeof rangeHeader === "string" && info.size > 0) {
 		const range = parseByteRange(rangeHeader, info.size);
