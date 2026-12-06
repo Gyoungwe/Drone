@@ -30,7 +30,15 @@ if (
 	process.exit(0);
 }
 
-const { root } = resolveWorktreeContext(payload.cwd, REPO_FALLBACK);
+const { root, headSha } = resolveWorktreeContext(payload.cwd, REPO_FALLBACK);
+if (
+	headSha === "unknown" ||
+	!existsSync(resolve(root, "scripts/check-bloat.mjs")) ||
+	!existsSync(resolve(root, "scripts/check-structure.mjs"))
+) {
+	emitDecision(engine, "Stop", { block: false });
+	process.exit(0);
+}
 process.chdir(root);
 
 // Run before the source filter: a docs-only change can exceed the bloat budget.
@@ -57,7 +65,11 @@ if (changed.length === 0) {
 
 const workspaces = [
 	...new Set(changed.map((file) => file.match(/^packages\/([^/]+)\//)?.[1]).filter(Boolean)),
-].filter((name) => JSON.parse(readFileSync(`packages/${name}/package.json`, "utf8")).scripts?.typecheck);
+].filter(
+	(name) =>
+		existsSync(`packages/${name}/package.json`) &&
+		JSON.parse(readFileSync(`packages/${name}/package.json`, "utf8")).scripts?.typecheck,
+);
 const steps = [
 	["npx", ["biome", "check", "--no-errors-on-unmatched", ...changed]],
 	["node", ["scripts/check-structure.mjs"]],
