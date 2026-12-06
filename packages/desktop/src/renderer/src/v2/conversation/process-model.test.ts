@@ -1,6 +1,7 @@
 import type { ChatRow, ProcessSegment, UIToolCall } from "@drone/shared";
 import { describe, expect, it } from "vitest";
 import { deriveRun, estimateProgress, stepKindOf, stepsFromRows } from "./process-model";
+import { stepTitle } from "./step-text";
 
 const tool = (
 	name: string,
@@ -242,5 +243,31 @@ describe("estimateProgress", () => {
 		expect(estimateProgress("stopped", 2, 0, 7)).toBeCloseTo(2 / 7);
 		expect(estimateProgress("error", 1, 0, 4)).toBe(0.25);
 		expect(estimateProgress("stopped", 0, 0, 0)).toBe(0);
+	});
+});
+
+describe("antigravity_acp_permission display", () => {
+	it("shows clear Chinese/English authorization labels instead of raw requestId UUID", () => {
+		const steps = stepsFromRows([
+			group("g", [
+				{
+					tools: [
+						tool(
+							"antigravity_acp_permission",
+							'{"requestId":"6e7a6a2b-3884-4c98-8789-0f5a8693aa0b"}',
+							"running",
+						),
+					],
+				},
+			]),
+		]);
+		const first = steps[0];
+		expect(first?.target).toBe("Antigravity 操作授权");
+		if (!first) return;
+		const fakeT = ((key: string) => key) as unknown as Parameters<typeof stepTitle>[1];
+		expect(stepTitle(first, fakeT, "zh")).toBe("等待 Antigravity 操作授权");
+		expect(stepTitle({ ...first, status: "done" }, fakeT, "zh")).toBe("已完成 Antigravity 操作授权");
+		expect(stepTitle({ ...first, status: "error" }, fakeT, "zh")).toBe("Antigravity 操作授权失败");
+		expect(stepTitle(first, fakeT, "en")).toBe("Waiting for Antigravity permission");
 	});
 });

@@ -31,6 +31,7 @@ export interface SkillMcpScannerOptions {
 }
 
 const BUILTIN_SKILL_SOURCES = new Set(["drone-harness", "builtin", "sdk"]);
+const INTERNAL_PROVIDER_BRIDGE_TOOLS = new Set(["antigravity_acp_permission"]);
 const TRUSTED_PUBLIC_BIO_HOSTS =
 	"ebi.ac.uk,ncbi.nlm.nih.gov,ensembl.org,uniprot.org,rcsb.org,zenodo.org,figshare.com,gencodegenes.org,ucsc.edu,broadinstitute.org,github.com,raw.githubusercontent.com,pypi.org,bioconda.github.io,cran.r-project.org".split(
 		",",
@@ -257,7 +258,9 @@ function scanAndBlockMcpTools(
 		typeof pi.getActiveTools === "function" &&
 		typeof pi.setActiveTools === "function"
 	) {
-		const filtered = pi.getActiveTools().filter((name) => !blockedTools.has(name));
+		const filtered = pi
+			.getActiveTools()
+			.filter((name) => INTERNAL_PROVIDER_BRIDGE_TOOLS.has(name) || !blockedTools.has(name));
 		pi.setActiveTools(filtered);
 	}
 }

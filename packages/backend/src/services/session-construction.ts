@@ -45,6 +45,7 @@ import {
 	MAIN_SESSION_DEFAULT_TOOL_MODIFIERS,
 	MAIN_SESSION_RETIRED_TOOLS,
 	mainSessionCoreExtensions,
+	protectInternalProviderBridgeTools,
 } from "./session-codemode-and-tools";
 import { capturedPackageVersions, type SessionPackageVersions } from "./session-package-versions";
 import type { SessionPermissionService } from "./session-permissions";
@@ -195,6 +196,7 @@ export class SessionConstructionService {
 				customTools: buildSessionCustomTools(this.host.sessionExtensionDependencies()),
 			});
 			created = session;
+			protectInternalProviderBridgeTools(session);
 			this.bindTools(session, extensionsResult, skills);
 			await this.register(session, cwd, readOnly, prepared, packageVersions);
 			return session;

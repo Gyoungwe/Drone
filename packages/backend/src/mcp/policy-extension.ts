@@ -237,6 +237,7 @@ export function createMcpPolicyExtension(options: McpPolicyExtensionOptions = {}
 			if (policies.size === 0) return;
 			const active = pi.getActiveTools();
 			const filtered = active.filter((name) => {
+				if (name === "antigravity_acp_permission") return true;
 				const target = resolvePolicyTarget(name, policies);
 				if (!target) return true;
 				return !isUnconditionallyBlocked(target.policy, target.serverTool);

@@ -127,8 +127,10 @@ function verbOf(kind: StepKind, name: string, args = ""): StepVerb {
 
 function toolStep(id: string, tool: UIToolCall): ProcessStep {
 	const kind = stepKindOf(tool.name, tool.args);
-	const target =
-		kind === "memory" || kind === "knowledge"
+	const isAcpPermission = tool.name.toLowerCase() === "antigravity_acp_permission";
+	const target = isAcpPermission
+		? "Antigravity 操作授权"
+		: kind === "memory" || kind === "knowledge"
 			? (contextToolTarget(kind, tool.args) ?? summarizeToolArgs(tool.args))
 			: summarizeToolArgs(tool.args);
 	return {

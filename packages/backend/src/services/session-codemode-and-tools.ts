@@ -46,6 +46,43 @@ export const MAIN_SESSION_DEFAULT_TOOL_MODIFIERS: readonly string[] = [
 ];
 
 /**
+ * Provider-internal bridge tools that must never be stripped when a bot allowlist,
+ * recovery filter, or tool-pruning pass calls `setActiveToolsByName` / `setActiveTools`.
+ */
+export const INTERNAL_PROVIDER_BRIDGE_TOOLS: ReadonlySet<string> = new Set(["antigravity_acp_permission"]);
+
+/** Ensure any registered internal provider bridge tools remain present in `requestedNames`. */
+export function withInternalProviderBridgeTools(
+	allToolNames: Iterable<string>,
+	requestedNames: readonly string[],
+): string[] {
+	const registered = new Set(allToolNames);
+	const next = [...requestedNames];
+	const seen = new Set(next.map((name) => name.toLowerCase()));
+	for (const bridgeTool of INTERNAL_PROVIDER_BRIDGE_TOOLS) {
+		if (registered.has(bridgeTool) && !seen.has(bridgeTool.toLowerCase())) {
+			next.push(bridgeTool);
+			seen.add(bridgeTool.toLowerCase());
+		}
+	}
+	return next;
+}
+
+/**
+ * Guard a session's `setActiveToolsByName` so neither host code nor bundled extensions
+ * (such as `@gyoungwe/pi-bots` on `/bot use <id>`) can deactivate registered provider bridge tools.
+ */
+export function protectInternalProviderBridgeTools(
+	session: Pick<AgentSession, "getAllTools" | "setActiveToolsByName">,
+): void {
+	const original = session.setActiveToolsByName.bind(session);
+	session.setActiveToolsByName = (toolNames: string[]) => {
+		const allNames = session.getAllTools().map((tool) => tool.name);
+		original(withInternalProviderBridgeTools(allNames, toolNames));
+	};
+}
+
+/**
  * Core orchestration/discovery harness tools that an outdated user `~/.pi/agent/agents/main.md`
  * override must never strip from main sessions.
  */
@@ -186,13 +223,9 @@ export async function applyMainBotInitialTools(
 	}
 	if (!mainTools?.length) return;
 	const allowSet = new Set([...mainTools, ...MAIN_CORE_HARNESS_TOOLS].map((name) => name.toLowerCase()));
-	const nextActive = [
-		...new Set(
-			session
-				.getAllTools()
-				.map((tool) => tool.name)
-				.filter((name) => allowSet.has(name.toLowerCase())),
-		),
-	];
+	const allNames = session.getAllTools().map((tool) => tool.name);
+	const nextActive = withInternalProviderBridgeTools(allNames, [
+		...new Set(allNames.filter((name) => allowSet.has(name.toLowerCase()))),
+	]);
 	if (nextActive.length > 0) session.setActiveToolsByName(nextActive);
 }

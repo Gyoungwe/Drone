@@ -19,6 +19,11 @@ import {
 	profileCredentialDir,
 	wrapAntigravityAuthAndRefresh,
 } from "./antigravity-acp-auth";
+import {
+	type AntigravityPermissionBridgeOptions,
+	ensureAntigravityPermissionToolActive,
+	wrapAntigravityExtensionApi,
+} from "./antigravity-acp-permission";
 import { wrapAntigravityEventStream } from "./antigravity-acp-stream";
 import { buildDroneAgyArgs, buildDroneAgyEnv, hasDroneAgyLogin } from "./antigravity-cli-login";
 import {
@@ -348,32 +353,21 @@ export async function registerAntigravityAcpProvider(runtime: ModelRuntime): Pro
  * with our profile-aware ACP connection factory and forwards its wrapped provider, permission tool,
  * `/antigravity-acp` commands, and lifecycle hooks.
  */
-export function createAntigravityAcpExtensionFactory(): ExtensionFactory {
+export function createAntigravityAcpExtensionFactory(
+	options?: AntigravityPermissionBridgeOptions,
+): ExtensionFactory {
 	return async (pi: ExtensionAPI) => {
 		ensureAntigravityAcpConfig(getAgentDir(), Boolean(resolveLocalAgyBinary()));
 		const { registerAntigravityAcp, AntigravityAcpConnection, resolveAntigravityAcpLaunch } =
 			await loadAntigravityAcpModules();
-		const wrappedPi = new Proxy(pi, {
-			get(target, prop, receiver) {
-				if (prop === "registerProvider") {
-					return (first: unknown, second?: unknown) => {
-						if (typeof first === "string") {
-							target.registerProvider(first, second as Parameters<ExtensionAPI["registerProvider"]>[1]);
-							return;
-						}
-						target.registerProvider(wrapAntigravityProvider(first as Provider<Api>));
-					};
-				}
-				const value = Reflect.get(target, prop, receiver);
-				return typeof value === "function" ? value.bind(target) : value;
-			},
-		});
+		const wrappedPi = wrapAntigravityExtensionApi(pi, wrapAntigravityProvider, options);
 		registerAntigravityAcp(
 			wrappedPi,
 			createAntigravityConnectionFactory(AntigravityAcpConnection, {
 				resolveManagedLaunch: resolveAntigravityAcpLaunch,
 			}),
 		);
+		ensureAntigravityPermissionToolActive(pi);
 	};
 }
 

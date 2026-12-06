@@ -170,7 +170,9 @@ export function buildSessionExtensionFactories(
 	modeRef?: PermissionModeRef,
 ): InlineExtension[] {
 	const harness = resolveSessionHarnessUnits(deps);
-	const factories: InlineExtension[] = [createAntigravityAcpExtensionFactory()];
+	const factories: InlineExtension[] = [
+		createAntigravityAcpExtensionFactory({ getPermissionMode: () => modeRef?.current ?? "default" }),
+	];
 	const permission =
 		deps.permissionGates !== false && deps.permissionExtension !== false
 			? makePermissionGateExtensions(getAgentDir(), {
