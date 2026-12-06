@@ -4,7 +4,7 @@ import {
 	MODEL_SETTINGS_CHANNEL,
 	type ModelSettingsRequest,
 } from "@gyoungwe/drone-harness";
-import { createDecisionStore } from "../decisions/store";
+import { createDecisionStore, JEV_MODEL_ALIAS, JEV_OFFICIAL_BASE_URL } from "../decisions/store";
 import { createLogger } from "../log";
 
 const log = createLogger("harness");
@@ -16,7 +16,7 @@ const JEV_PROVIDER = "typesafe";
 
 /**
  * The user's harness model settings: Jev only when the decision model is on and its key is stored for the
- * configured origin (the key never leaves this object for a log), and the light summary model.
+ * official TypeSafe origin (the key never leaves this object for a log), and the light summary model.
  */
 export async function readHarnessModelSettings(
 	agentDir: () => string,
@@ -24,10 +24,18 @@ export async function readHarnessModelSettings(
 ): Promise<HostModelSettings> {
 	const decisions = createDecisionStore(agentDir);
 	const settings = await decisions.readSettings();
-	const apiKey = settings.enabled ? await decisions.readKey(settings.baseUrl) : undefined;
+	const apiKey = settings.enabled ? await decisions.readKey(JEV_OFFICIAL_BASE_URL) : undefined;
 	const summary = await summaryModel();
 	return {
-		...(apiKey ? { jev: { model: `${JEV_PROVIDER}/${settings.model}`, apiKey } } : {}),
+		...(apiKey
+			? {
+					jev: {
+						model: `${JEV_PROVIDER}/${JEV_MODEL_ALIAS}`,
+						apiKey,
+						...(settings.resolvedModel ? { resolvedModel: settings.resolvedModel } : {}),
+					},
+				}
+			: {}),
 		...(summary ? { summaryModel: summary } : {}),
 	};
 }

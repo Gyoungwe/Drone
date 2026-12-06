@@ -1,58 +1,75 @@
 import type { DecisionModelConnectionResult } from "@drone/shared";
 import type { useT } from "../../i18n";
-import {
-	DEFAULT_DECISION_SETTINGS,
-	type DecisionFormState,
-	decisionReasonLabel,
-} from "./decision-model-form";
+import { decisionReasonLabel, JEV_LATEST_ALIAS } from "./decision-model-form";
 import { SettingRow, StatusChip, StreamBar } from "./parts";
 
 type T = ReturnType<typeof useT>;
 const DM = "settings.v2.modelPicker.decisionModel" as const;
 
+const USAGE_POINTS = [
+	{ id: "catalog", titleKey: `${DM}.usage1Title`, descKey: `${DM}.usage1Desc` },
+	{ id: "routing", titleKey: `${DM}.usage2Title`, descKey: `${DM}.usage2Desc` },
+	{ id: "routine", titleKey: `${DM}.usage3Title`, descKey: `${DM}.usage3Desc` },
+] as const;
+
 function ConnectionBanner({
 	testing,
 	result,
+	resolvedModel,
 	t,
 }: {
 	testing: boolean;
 	result: DecisionModelConnectionResult | null;
+	resolvedModel?: string;
 	t: T;
 }) {
 	if (testing) {
 		return (
 			<>
-				<div className="v2-set-row-hint">{t(`${DM}.testing`)}</div>
+				<div className="v2-set-row-hint" role="status">
+					{t(`${DM}.testing`)}
+				</div>
 				<StreamBar active />
 			</>
 		);
 	}
 	if (!result) return null;
+	const state = t(result.enabled ? `${DM}.stateEnabled` : `${DM}.stateDisabled`);
 	if (result.ok) {
 		return (
 			<div className="v2-prov-result is-ok" role="status" data-testid="v2-dm-test-ok">
 				<span className="v2-prov-result-dot" aria-hidden="true" />
-				<span>{t(`${DM}.testOk`, { ms: result.latencyMs })}</span>
+				<span>
+					{t(`${DM}.testOk`, {
+						state,
+						model: result.model ?? resolvedModel ?? JEV_LATEST_ALIAS,
+						ms: result.latencyMs,
+					})}
+				</span>
 			</div>
 		);
 	}
 	return (
 		<div className="v2-prov-result is-fail" role="alert" data-testid="v2-dm-test-fail">
 			<span className="v2-prov-result-dot" aria-hidden="true" />
-			<span>{t(`${DM}.testFail`, { reason: decisionReasonLabel(result.reason, t) })}</span>
+			<span>{t(`${DM}.testFail`, { state, reason: decisionReasonLabel(result.reason, t) })}</span>
 		</div>
 	);
 }
 
 export function ApiKeyRow(p: {
 	apiKeySet: boolean;
+	resolvedModel?: string;
 	apiKeyInput: string;
 	showKey: boolean;
 	busy: boolean;
+	testing: boolean;
+	testResult: DecisionModelConnectionResult | null;
 	onInput: (value: string) => void;
 	onToggleShow: () => void;
 	onSaveKey: () => void;
 	onClearKey: () => void;
+	onTest: () => void;
 	t: T;
 }) {
 	const { t } = p;
@@ -94,114 +111,44 @@ export function ApiKeyRow(p: {
 						type="button"
 						className="v2-set-btn"
 						data-testid="v2-dm-clear-key"
-						disabled={p.busy}
+						disabled={p.busy || p.testing}
 						onClick={p.onClearKey}
 					>
 						{t(`${DM}.clearKey`)}
 					</button>
 				)}
-			</div>
-		</SettingRow>
-	);
-}
-
-export function EndpointFieldsRow(p: {
-	form: DecisionFormState;
-	busy: boolean;
-	testing: boolean;
-	error: string | null;
-	testResult: DecisionModelConnectionResult | null;
-	onChange: (patch: Partial<DecisionFormState>) => void;
-	onResetUrl: () => void;
-	onSaveConfig: () => void;
-	onTest: () => void;
-	t: T;
-}) {
-	const { t, form, busy } = p;
-	return (
-		<SettingRow title={t(`${DM}.endpointTitle`)} hint={t(`${DM}.endpointHint`)} testId="v2-dm-endpoint-row">
-			<div className="v2-dm-fields">
-				<div className="v2-set-field">
-					<div className="v2-dm-label-row">
-						<label className="v2-set-field-label" htmlFor="v2-dm-base-url">
-							{t(`${DM}.baseUrl`)}
-						</label>
-						{form.baseUrl.trim() !== DEFAULT_DECISION_SETTINGS.baseUrl && (
-							<button type="button" className="v2-dm-link" disabled={busy} onClick={p.onResetUrl}>
-								{t(`${DM}.resetDefaultUrl`)}
-							</button>
-						)}
-					</div>
-					<input
-						id="v2-dm-base-url"
-						type="url"
-						className="v2-set-input"
-						data-testid="v2-dm-base-url"
-						value={form.baseUrl}
-						disabled={busy}
-						onChange={(e) => p.onChange({ baseUrl: e.target.value })}
-					/>
-				</div>
-				<div className="v2-set-field-grid">
-					<div className="v2-set-field">
-						<label className="v2-set-field-label" htmlFor="v2-dm-model">
-							{t(`${DM}.model`)}
-						</label>
-						<input
-							id="v2-dm-model"
-							type="text"
-							className="v2-set-input"
-							data-testid="v2-dm-model"
-							value={form.model}
-							disabled={busy}
-							onChange={(e) => p.onChange({ model: e.target.value })}
-						/>
-					</div>
-					<div className="v2-set-field">
-						<label className="v2-set-field-label" htmlFor="v2-dm-timeout">
-							{t(`${DM}.timeoutMs`)}
-						</label>
-						<input
-							id="v2-dm-timeout"
-							type="number"
-							min={100}
-							max={10000}
-							step={100}
-							className="v2-set-input"
-							data-testid="v2-dm-timeout"
-							value={form.timeoutText}
-							disabled={busy}
-							onChange={(e) => p.onChange({ timeoutText: e.target.value })}
-						/>
-					</div>
-				</div>
-			</div>
-			{p.error && (
-				<div className="v2-set-form-error" role="alert">
-					{p.error}
-				</div>
-			)}
-			<div className="v2-dm-actions">
-				<button
-					type="button"
-					className="v2-set-btn"
-					data-testid="v2-dm-save-config"
-					disabled={busy}
-					onClick={p.onSaveConfig}
-				>
-					{t(`${DM}.saveConfig`)}
-				</button>
 				<button
 					type="button"
 					className="v2-set-btn"
 					data-testid="v2-dm-test-btn"
-					disabled={busy || p.testing}
+					disabled={p.busy || p.testing}
 					onClick={p.onTest}
 				>
 					{t(`${DM}.testConnection`)}
 				</button>
 			</div>
-			<ConnectionBanner testing={p.testing} result={p.testResult} t={t} />
+			<ConnectionBanner testing={p.testing} result={p.testResult} resolvedModel={p.resolvedModel} t={t} />
+		</SettingRow>
+	);
+}
+
+export function UsagePointsRow({ t }: { t: T }) {
+	return (
+		<SettingRow title={t(`${DM}.usageTitle`)} testId="v2-dm-usage-points">
+			<ol className="v2-dm-usage-list">
+				{USAGE_POINTS.map((item, idx) => (
+					<li key={item.id} className="v2-dm-usage-item">
+						<span className="v2-dm-usage-index" aria-hidden="true">
+							{idx + 1}.
+						</span>
+						<div className="v2-dm-usage-copy">
+							<div className="v2-dm-usage-title">{t(item.titleKey)}</div>
+							<div className="v2-dm-usage-desc">{t(item.descKey)}</div>
+						</div>
+					</li>
+				))}
+			</ol>
+			<p className="v2-dm-privacy-note">{t(`${DM}.privacyNote`)}</p>
 		</SettingRow>
 	);
 }

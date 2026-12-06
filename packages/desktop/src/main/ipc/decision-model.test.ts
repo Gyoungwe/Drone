@@ -18,9 +18,6 @@ function invoke(channel: string, ...args: unknown[]) {
 it("dispatches each decision model method with the exact service arguments", async () => {
 	const view = {
 		enabled: false,
-		baseUrl: "http://127.0.0.1:9/v1/",
-		model: "m",
-		timeoutMs: 1500,
 		apiKeySet: false,
 	};
 	const decisionModel = {
@@ -28,10 +25,10 @@ it("dispatches each decision model method with the exact service arguments", asy
 		saveSettings: vi.fn(async () => view),
 		setApiKey: vi.fn(async () => ({ ...view, apiKeySet: true })),
 		clearApiKey: vi.fn(async () => view),
-		testConnection: vi.fn(async () => ({ ok: true, latencyMs: 3 })),
+		testConnection: vi.fn(async () => ({ ok: true, enabled: false, latencyMs: 3, model: "jev-1.14.0" })),
 	};
 	registerDecisionModelIpc({ decisionModel });
-	const input = { enabled: true, baseUrl: "http://127.0.0.1:9/v1/", model: "m", timeoutMs: 800 };
+	const input = { enabled: true };
 
 	expect(await invoke("decisionModel:getDecisionModelSettings")).toStrictEqual(view);
 	expect(await invoke("decisionModel:saveDecisionModelSettings", input)).toStrictEqual(view);
@@ -42,7 +39,12 @@ it("dispatches each decision model method with the exact service arguments", asy
 	});
 	expect(decisionModel.setApiKey).toHaveBeenCalledExactlyOnceWith("sk-1");
 	expect(await invoke("decisionModel:clearDecisionModelApiKey")).toStrictEqual(view);
-	expect(await invoke("decisionModel:testDecisionModelConnection")).toStrictEqual({ ok: true, latencyMs: 3 });
+	expect(await invoke("decisionModel:testDecisionModelConnection")).toStrictEqual({
+		ok: true,
+		enabled: false,
+		latencyMs: 3,
+		model: "jev-1.14.0",
+	});
 });
 
 it("rejects invalid settings before they reach the service", async () => {
@@ -56,9 +58,7 @@ it("rejects invalid settings before they reach the service", async () => {
 	registerDecisionModelIpc({ decisionModel });
 	const result = await invoke("decisionModel:saveDecisionModelSettings", {
 		enabled: true,
-		baseUrl: "ftp://x",
-		model: "m",
-		timeoutMs: 800,
+		baseUrl: "https://api.typesafe.ai/v1/",
 	});
 	expect(result).toMatchObject({ code: "invalid_arguments" });
 	expect(decisionModel.saveSettings).not.toHaveBeenCalled();

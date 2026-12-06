@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createEventBus, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import { MODEL_SETTINGS_CHANNEL, resolveModelSettings } from "../../harness/src/models/settings.ts";
-import { createDecisionStore, DEFAULT_DECISION_SETTINGS } from "../src/decisions/store";
+import { createDecisionStore, JEV_OFFICIAL_BASE_URL } from "../src/decisions/store";
 import {
 	answerHarnessModelSettings,
 	HARNESS_MODEL_SETTINGS_CHANNEL,
@@ -38,16 +38,16 @@ describe("harness model settings (host side)", () => {
 		expect(await readHarnessModelSettings(() => dir, summary)).toEqual({
 			summaryModel: "deepseek/deepseek-flash",
 		});
-		await store.writeKey("sk-user-key", DEFAULT_DECISION_SETTINGS.baseUrl);
+		await store.writeKey("sk-user-key", JEV_OFFICIAL_BASE_URL);
 		expect((await readHarnessModelSettings(() => dir, summary)).jev).toBeUndefined();
-		await store.writeSettings({ ...DEFAULT_DECISION_SETTINGS, enabled: true });
+		await store.writeSettings({ enabled: true, resolvedModel: "jev-1.14.0" });
 		expect(
 			await readHarnessModelSettings(
 				() => dir,
 				async () => undefined,
 			),
 		).toEqual({
-			jev: { model: "typesafe/jev-latest", apiKey: "sk-user-key" },
+			jev: { model: "typesafe/jev-latest", apiKey: "sk-user-key", resolvedModel: "jev-1.14.0" },
 		});
 		// Nothing but the decision files and auth.json: the key is not copied anywhere else.
 		const files = readdirSync(dir, { recursive: true }).map(String).sort();

@@ -24,9 +24,6 @@ vi.mock("../confirm-store", () => ({ askConfirm: () => askConfirmMock() }));
 
 const baseSettings: DecisionModelSettings = {
 	enabled: false,
-	baseUrl: "https://api.typesafe.ai/v1/",
-	model: "jev-latest",
-	timeoutMs: 1500,
 	apiKeySet: false,
 };
 
@@ -42,54 +39,77 @@ afterEach(() => {
 });
 
 describe("DecisionModelSection", () => {
-	it("loads initial settings and displays status chip", async () => {
-		piMock.getDecisionModelSettings.mockResolvedValue({ ...baseSettings, enabled: true, apiKeySet: false });
+	it("loads initial settings, renders key-only UI without endpoint inputs, and lists the 3 research usage points", async () => {
+		piMock.getDecisionModelSettings.mockResolvedValue({
+			enabled: true,
+			apiKeySet: true,
+			resolvedModel: "jev-1.14.0",
+		});
 		render(<DecisionModelSection />);
 		await waitFor(() => {
-			expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain("待填密钥");
+			expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain("已启用 · jev-1.14.0");
 		});
-		expect(screen.getByTestId("v2-dm-key-status").textContent).toContain("尚未保存 API 密钥");
-		expect((screen.getByTestId("v2-dm-base-url") as HTMLInputElement).value).toBe(
-			"https://api.typesafe.ai/v1/",
-		);
+		expect(screen.getByTestId("v2-dm-key-status").textContent).toContain("密钥已保存");
+		expect(screen.queryByTestId("v2-dm-base-url")).toBeNull();
+		expect(screen.queryByTestId("v2-dm-model")).toBeNull();
+		expect(screen.queryByTestId("v2-dm-timeout")).toBeNull();
+		const usage = screen.getByTestId("v2-dm-usage-points").textContent ?? "";
+		expect(usage).toContain("科研工具与技能目录自动归类");
+		expect(usage).toContain("疑难提问的科研意图路由与专科角色建议");
+		expect(usage).toContain("定时例行科研巡检的价值筛选");
+		expect(usage).not.toContain("命令权限拦截");
 	});
 
-	it("saves updated baseUrl before calling setDecisionModelApiKey", async () => {
-		const order: string[] = [];
-		const nextUrl = "https://jev.lab.example/v1/";
-		piMock.saveDecisionModelSettings.mockImplementation(async () => {
-			order.push("saveSettings");
-			return { ...baseSettings, baseUrl: nextUrl, apiKeySet: false };
-		});
-		piMock.setDecisionModelApiKey.mockImplementation(async () => {
-			order.push("setApiKey");
-			return { ...baseSettings, baseUrl: nextUrl, apiKeySet: true };
+	it("saves API key, resets masked visibility, and automatically runs a connection probe", async () => {
+		piMock.setDecisionModelApiKey.mockResolvedValue({ enabled: true, apiKeySet: true });
+		piMock.testDecisionModelConnection.mockResolvedValue({
+			ok: true,
+			enabled: true,
+			latencyMs: 38,
+			model: "jev-1.14.2",
 		});
 
 		render(<DecisionModelSection />);
 		await waitFor(() => expect(piMock.getDecisionModelSettings).toHaveBeenCalledTimes(1));
 
-		fireEvent.change(screen.getByTestId("v2-dm-base-url"), { target: { value: nextUrl } });
+		fireEvent.click(screen.getByRole("button", { name: "显示密钥" }));
+		expect((screen.getByTestId("v2-dm-key-input") as HTMLInputElement).type).toBe("text");
 		fireEvent.change(screen.getByTestId("v2-dm-key-input"), { target: { value: "ts_live_12345" } });
 		fireEvent.click(screen.getByTestId("v2-dm-save-key"));
 
 		await waitFor(() => {
-			expect(screen.getByTestId("v2-dm-key-status").textContent).toContain("密钥已保存");
-		});
-		expect(order).toEqual(["saveSettings", "setApiKey"]);
-		expect(piMock.saveDecisionModelSettings).toHaveBeenCalledWith({
-			enabled: false,
-			baseUrl: nextUrl,
-			model: "jev-latest",
-			timeoutMs: 1500,
+			expect(screen.getByTestId("v2-dm-test-ok").textContent).toContain("jev-1.14.2");
 		});
 		expect(piMock.setDecisionModelApiKey).toHaveBeenCalledWith("ts_live_12345");
+		expect(piMock.testDecisionModelConnection).toHaveBeenCalledTimes(1);
+		expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain("已启用 · jev-1.14.2");
 		expect((screen.getByTestId("v2-dm-key-input") as HTMLInputElement).value).toBe("");
+		expect((screen.getByTestId("v2-dm-key-input") as HTMLInputElement).type).toBe("password");
 	});
 
+	it("toggles enabled state with the narrowed contract payload", async () => {
+		piMock.getDecisionModelSettings.mockResolvedValue({ enabled: false, apiKeySet: true });
+		piMock.saveDecisionModelSettings.mockResolvedValue({ enabled: true, apiKeySet: true });
+
+		render(<DecisionModelSection />);
+		await waitFor(() => expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain("已关闭"));
+
+		fireEvent.click(screen.getByRole("button", { name: "启用" }));
+		await waitFor(() => {
+			expect(piMock.saveDecisionModelSettings).toHaveBeenCalledWith({ enabled: true });
+			expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain("已启用 · jev-latest");
+		});
+	});
+});
+
+describe("DecisionModelSection key clear & manual probe", () => {
 	it("clears the saved API key after confirmation", async () => {
-		piMock.getDecisionModelSettings.mockResolvedValue({ ...baseSettings, enabled: true, apiKeySet: true });
-		piMock.clearDecisionModelApiKey.mockResolvedValue({ ...baseSettings, enabled: true, apiKeySet: false });
+		piMock.getDecisionModelSettings.mockResolvedValue({
+			enabled: true,
+			apiKeySet: true,
+			resolvedModel: "jev-1.14.0",
+		});
+		piMock.clearDecisionModelApiKey.mockResolvedValue({ enabled: true, apiKeySet: false });
 
 		render(<DecisionModelSection />);
 		await waitFor(() => expect(screen.getByTestId("v2-dm-clear-key")).toBeTruthy());
@@ -101,56 +121,26 @@ describe("DecisionModelSection", () => {
 		});
 	});
 
-	it("renders latency on successful connection test and mapped reason on failure", async () => {
-		piMock.getDecisionModelSettings.mockResolvedValue({ ...baseSettings, enabled: true, apiKeySet: true });
+	it("renders active state, resolved model and latency on manual connection test, and reason on failure", async () => {
+		piMock.getDecisionModelSettings.mockResolvedValue({ enabled: false, apiKeySet: true });
 		piMock.testDecisionModelConnection
-			.mockResolvedValueOnce({ ok: true, latencyMs: 42 })
-			.mockResolvedValueOnce({ ok: false, latencyMs: 1500, reason: "timeout" });
+			.mockResolvedValueOnce({ ok: true, enabled: false, latencyMs: 42, model: "jev-1.14.0" })
+			.mockResolvedValueOnce({ ok: false, enabled: false, latencyMs: 1500, reason: "timeout" });
 
 		render(<DecisionModelSection />);
 		await waitFor(() => expect(piMock.getDecisionModelSettings).toHaveBeenCalledTimes(1));
 
 		fireEvent.click(screen.getByTestId("v2-dm-test-btn"));
 		await waitFor(() => {
-			expect(screen.getByTestId("v2-dm-test-ok").textContent).toContain("42 ms");
+			const okText = screen.getByTestId("v2-dm-test-ok").textContent ?? "";
+			expect(okText).toContain("42 ms");
+			expect(okText).toContain("jev-1.14.0");
+			expect(okText).toContain("已关闭");
 		});
 
 		fireEvent.click(screen.getByTestId("v2-dm-test-btn"));
 		await waitFor(() => {
 			expect(screen.getByTestId("v2-dm-test-fail").textContent).toContain("请求超时");
 		});
-	});
-});
-
-describe("DecisionModelSection regressions", () => {
-	it("preserves unsaved baseUrl draft when toggling enabled and resets key visibility after saving", async () => {
-		const draftUrl = "https://custom.jev.example/v1/";
-		piMock.saveDecisionModelSettings.mockResolvedValueOnce({ ...baseSettings, enabled: true });
-		piMock.saveDecisionModelSettings.mockResolvedValueOnce({
-			...baseSettings,
-			enabled: true,
-			baseUrl: draftUrl,
-		});
-		piMock.setDecisionModelApiKey.mockResolvedValueOnce({
-			...baseSettings,
-			enabled: true,
-			baseUrl: draftUrl,
-			apiKeySet: true,
-		});
-
-		render(<DecisionModelSection />);
-		await waitFor(() => expect(piMock.getDecisionModelSettings).toHaveBeenCalledTimes(1));
-
-		fireEvent.change(screen.getByTestId("v2-dm-base-url"), { target: { value: draftUrl } });
-		fireEvent.click(screen.getByRole("button", { name: "启用" }));
-		await waitFor(() => expect(piMock.saveDecisionModelSettings).toHaveBeenCalledTimes(1));
-		expect((screen.getByTestId("v2-dm-base-url") as HTMLInputElement).value).toBe(draftUrl);
-
-		fireEvent.click(screen.getByRole("button", { name: "显示密钥" }));
-		expect((screen.getByTestId("v2-dm-key-input") as HTMLInputElement).type).toBe("text");
-		fireEvent.change(screen.getByTestId("v2-dm-key-input"), { target: { value: "ts_live_999" } });
-		fireEvent.click(screen.getByTestId("v2-dm-save-key"));
-		await waitFor(() => expect(piMock.setDecisionModelApiKey).toHaveBeenCalledWith("ts_live_999"));
-		expect((screen.getByTestId("v2-dm-key-input") as HTMLInputElement).type).toBe("password");
 	});
 });

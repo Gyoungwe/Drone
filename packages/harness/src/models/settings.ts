@@ -8,7 +8,7 @@ export const MODEL_SETTINGS_CHANNEL = "drone:harness/model-settings/v1";
 
 /** What the host answers. The Jev key is the user's own; without it Jev stays off. */
 export interface HostModelSettings {
-	jev?: { model?: string; apiKey: string };
+	jev?: { model?: string; apiKey: string; resolvedModel?: string };
 	/** Settings › Model providers › summary model, `provider/model`. */
 	summaryModel?: string;
 	jevThreshold?: number;
@@ -30,7 +30,7 @@ export interface ModelRef {
 
 /** Settings for one rebuild or one turn. `jev.apiKey` undefined means "use Pi's credentials for the provider". */
 export interface ModelSettings {
-	jev?: ModelRef & { apiKey?: string };
+	jev?: ModelRef & { apiKey?: string; resolvedModel?: string };
 	summary?: ModelRef;
 	threshold: number;
 }
@@ -58,7 +58,8 @@ function isHostSettings(value: unknown): value is HostModelSettings {
 			(typeof jev === "object" &&
 				jev !== null &&
 				typeof jev.apiKey === "string" &&
-				(jev.model === undefined || typeof jev.model === "string"))) &&
+				(jev.model === undefined || typeof jev.model === "string") &&
+				(jev.resolvedModel === undefined || typeof jev.resolvedModel === "string"))) &&
 		(record.summaryModel === undefined || typeof record.summaryModel === "string") &&
 		(record.jevThreshold === undefined || typeof record.jevThreshold === "number")
 	);
@@ -88,7 +89,14 @@ export function resolveModelSettings(pi: ExtensionAPI, file: FileModelSettings):
 		const jevRef = host.jev?.apiKey ? parseModelRef(host.jev.model ?? DEFAULT_JEV_MODEL) : undefined;
 		const summary = host.summaryModel ? parseModelRef(host.summaryModel) : undefined;
 		return {
-			jev: jevRef && host.jev ? { ...jevRef, apiKey: host.jev.apiKey } : undefined,
+			jev:
+				jevRef && host.jev
+					? {
+							...jevRef,
+							apiKey: host.jev.apiKey,
+							...(host.jev.resolvedModel ? { resolvedModel: host.jev.resolvedModel } : {}),
+						}
+					: undefined,
 			summary,
 			threshold: host.jevThreshold ?? file.jevThreshold ?? DEFAULT_JEV_THRESHOLD,
 		};

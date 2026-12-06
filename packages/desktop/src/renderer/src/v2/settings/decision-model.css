@@ -66,8 +66,7 @@
 	color: var(--color-ink-2);
 }
 
-.v2-dm-key-row,
-.v2-dm-actions {
+.v2-dm-key-row {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
@@ -77,8 +76,8 @@
 
 .v2-dm-key-field {
 	position: relative;
-	flex: 1 1 260px;
-	min-width: 220px;
+	flex: 1 1 240px;
+	min-width: 200px;
 	display: flex;
 	align-items: center;
 }
@@ -107,32 +106,60 @@
 	color: var(--color-ink);
 }
 
-.v2-dm-fields {
+.v2-dm-usage-list {
+	list-style: none;
+	margin: var(--space-3) 0 0;
+	padding: 0;
 	display: flex;
 	flex-direction: column;
-	gap: var(--space-3);
-	margin-top: var(--space-3);
-}
-
-.v2-dm-label-row {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
 	gap: var(--space-2);
 }
 
-.v2-dm-link {
-	padding: 0;
-	border: 0;
-	background: transparent;
-	color: var(--color-ink-dim);
-	font: inherit;
-	font-size: 11px;
-	text-decoration: underline;
-	text-underline-offset: 2px;
-	cursor: pointer;
+.v2-dm-usage-item {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-2);
+	padding-top: var(--space-2);
+	border-top: 1px solid var(--color-border);
 }
 
-.v2-dm-link:hover {
+.v2-dm-usage-item:first-child {
+	padding-top: 0;
+	border-top: 0;
+}
+
+.v2-dm-usage-index {
+	flex: 0 0 auto;
+	font:
+		500 11px / 18px var(--v2-font-mono, ui-monospace),
+		monospace;
+	color: var(--color-ink-dim);
+}
+
+.v2-dm-usage-copy {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.v2-dm-usage-title {
+	font-size: 12px;
+	font-weight: 500;
+	line-height: 18px;
 	color: var(--color-ink);
+}
+
+.v2-dm-usage-desc {
+	font-size: 11.5px;
+	line-height: 17px;
+	color: var(--color-ink-2);
+}
+
+.v2-dm-privacy-note {
+	margin: var(--space-3) 0 0;
+	padding-top: var(--space-2);
+	border-top: 1px solid var(--color-border);
+	font-size: 11px;
+	line-height: 16px;
+	color: var(--color-ink-dim);
 }

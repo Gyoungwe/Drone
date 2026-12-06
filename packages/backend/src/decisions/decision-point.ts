@@ -4,7 +4,7 @@ import type {
 	DecisionModelSettings,
 	DecisionModelSettingsInput,
 } from "@drone/shared";
-import { askDecisionModel, type ModelOutcome } from "./client";
+import { askDecisionModel, type ModelOutcome, probeDecisionModel } from "./client";
 import { decisionEgress, egressFingerprint } from "./egress";
 import {
 	DECISION_QUESTIONS,
@@ -12,7 +12,14 @@ import {
 	type DecisionQuestionId,
 	type DecisionValue,
 } from "./questions";
-import { createDecisionStore, type DecisionRecord, type DecisionStore } from "./store";
+import {
+	createDecisionStore,
+	type DecisionRecord,
+	type DecisionStore,
+	JEV_DECISION_TIMEOUT_MS,
+	JEV_MODEL_ALIAS,
+	JEV_OFFICIAL_BASE_URL,
+} from "./store";
 
 export interface DecisionRequest {
 	readonly question: DecisionQuestionId;
@@ -49,6 +56,9 @@ export interface DecisionPoint extends DecisionModelServicePort {
 
 export interface DecisionPointDeps {
 	readonly agentDir: () => string;
+	/** Injected in tests/calibration only; never exposed to IPC. */
+	readonly baseUrl?: string;
+	readonly timeoutMs?: number;
 	/** Injected in tests to keep every request on the loopback interface. */
 	readonly fetch?: typeof fetch;
 	readonly now?: () => number;
@@ -100,6 +110,27 @@ function compactVerdicts(decision: Decision): DecisionRecord["verdicts"] {
 	);
 }
 
+function resolveBaseUrl(deps: DecisionPointDeps): string {
+	return deps.baseUrl ?? JEV_OFFICIAL_BASE_URL;
+}
+
+function buildEndpoint(deps: DecisionPointDeps, apiKey: string) {
+	return {
+		baseUrl: resolveBaseUrl(deps),
+		model: JEV_MODEL_ALIAS,
+		apiKey,
+		timeoutMs: deps.timeoutMs ?? JEV_DECISION_TIMEOUT_MS,
+		fetch: deps.fetch,
+	};
+}
+
+async function cacheResolvedModel(store: DecisionStore, resolvedModel: string | undefined): Promise<void> {
+	if (!resolvedModel) return;
+	const current = await store.readSettings();
+	if (current.resolvedModel === resolvedModel) return;
+	await store.writeSettings({ enabled: current.enabled, resolvedModel });
+}
+
 /** Judge one request: egress, model call or fallback, then one trail record. `force` ignores the off switch. */
 async function judge(
 	deps: DecisionPointDeps,
@@ -107,23 +138,25 @@ async function judge(
 	breaker: Breaker,
 	request: DecisionRequest,
 	force: boolean,
-): Promise<{ decision: Decision; latencyMs: number }> {
+): Promise<{ decision: Decision; latencyMs: number; resolvedModel?: string }> {
 	const settings = await store.readSettings();
 	if (!settings.enabled && !force) return { decision: fallbackDecision(request, "disabled"), latencyMs: 0 };
 	const now = deps.now ?? Date.now;
 	const egress = decisionEgress(request.question, request.input);
 	const started = now();
-	const apiKey = await store.readKey(settings.baseUrl);
+	const apiKey = await store.readKey(resolveBaseUrl(deps));
 	const paused = force ? undefined : breaker.paused();
 	const outcome: ModelOutcome | undefined = apiKey
 		? (paused ??
 			(await askDecisionModel(
-				{ ...settings, apiKey, fetch: deps.fetch },
+				buildEndpoint(deps, apiKey),
 				DECISION_QUESTIONS[request.question],
 				egress.context,
 			)))
 		: undefined;
 	if (outcome && outcome !== paused) breaker.record(outcome);
+	const resolvedModel = outcome?.ok ? outcome.resolvedModel : undefined;
+	if (resolvedModel) await cacheResolvedModel(store, resolvedModel);
 	const decision = outcome ? modelDecision(request, outcome) : fallbackDecision(request, "no-key");
 	const latencyMs = Math.max(0, Math.round(now() - started));
 	await store.append({
@@ -140,7 +173,49 @@ async function judge(
 		truncated: egress.truncated.length,
 		scrubbed: egress.scrubbed,
 	});
-	return { decision, latencyMs };
+	return { decision, latencyMs, resolvedModel };
+}
+
+async function runConnectionTest(
+	deps: DecisionPointDeps,
+	store: DecisionStore,
+	breaker: Breaker,
+): Promise<DecisionModelConnectionResult> {
+	const settings = await store.readSettings();
+	const apiKey = await store.readKey(resolveBaseUrl(deps));
+	if (!apiKey) return { ok: false, enabled: settings.enabled, latencyMs: 0, reason: "no-key" };
+	const now = deps.now ?? Date.now;
+	const started = now();
+	const probe = await probeDecisionModel(buildEndpoint(deps, apiKey));
+	if (probe.ok) {
+		const model = probe.resolvedModel ?? settings.resolvedModel;
+		await cacheResolvedModel(store, probe.resolvedModel);
+		return {
+			ok: true,
+			enabled: settings.enabled,
+			latencyMs: Math.max(0, Math.round(now() - started)),
+			...(model ? { model } : {}),
+		};
+	}
+	if (!probe.unsupported) {
+		return {
+			ok: false,
+			enabled: settings.enabled,
+			latencyMs: Math.max(0, Math.round(now() - started)),
+			reason: probe.reason,
+		};
+	}
+	const fallbackProbe = { question: "tool-risk.v1", input: { toolName: "bash", command: "ls" } } as const;
+	const { decision, latencyMs, resolvedModel } = await judge(deps, store, breaker, fallbackProbe, true);
+	const ok = decision.source === "model" || decision.reason === "low-confidence";
+	const model = resolvedModel ?? settings.resolvedModel;
+	return {
+		ok,
+		enabled: settings.enabled,
+		latencyMs,
+		...(ok && model ? { model } : {}),
+		...(ok ? {} : { reason: decision.reason }),
+	};
 }
 
 /**
@@ -150,34 +225,39 @@ async function judge(
 export function createDecisionPoint(deps: DecisionPointDeps): DecisionPoint {
 	const store = createDecisionStore(deps.agentDir);
 	const breaker = createBreaker(deps.now ?? Date.now);
+	const baseUrl = resolveBaseUrl(deps);
 	const view = async (): Promise<DecisionModelSettings> => {
 		const settings = await store.readSettings();
-		return { ...settings, apiKeySet: (await store.readKey(settings.baseUrl)) !== undefined };
+		return {
+			enabled: settings.enabled,
+			apiKeySet: (await store.readKey(baseUrl)) !== undefined,
+			...(settings.resolvedModel ? { resolvedModel: settings.resolvedModel } : {}),
+		};
 	};
 	return {
 		decide: async (request) => (await judge(deps, store, breaker, request, false)).decision,
 		getSettings: view,
 		saveSettings: async (input) => {
-			await store.writeSettings(input);
+			const current = await store.readSettings();
+			await store.writeSettings({
+				enabled: input.enabled,
+				...(current.resolvedModel ? { resolvedModel: current.resolvedModel } : {}),
+			});
 			return view();
 		},
 		setApiKey: async (key) => {
 			const trimmed = key.trim();
 			if (!trimmed) throw new Error("Decision model API key cannot be empty");
-			// Bound to the current address; changing the address later needs the key entered again.
-			await store.writeKey(trimmed, (await store.readSettings()).baseUrl);
+			await store.writeKey(trimmed, baseUrl);
 			return view();
 		},
 		clearApiKey: async () => {
 			await store.clearKey();
+			const current = await store.readSettings();
+			await store.writeSettings({ enabled: current.enabled });
 			return view();
 		},
-		// A fixed harmless question, sent even while the feature is off so the user can test before enabling.
-		testConnection: async () => {
-			const probe = { question: "tool-risk.v1", input: { toolName: "bash", command: "ls" } } as const;
-			const { decision, latencyMs } = await judge(deps, store, breaker, probe, true);
-			const ok = decision.source === "model" || decision.reason === "low-confidence";
-			return { ok, latencyMs, ...(ok ? {} : { reason: decision.reason }) };
-		},
+		// Runs even while disabled so the user can verify key validity and resolved model before enabling.
+		testConnection: () => runConnectionTest(deps, store, breaker),
 	};
 }

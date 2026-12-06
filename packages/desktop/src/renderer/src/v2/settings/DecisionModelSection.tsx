@@ -4,20 +4,8 @@ import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { pushToast } from "../../stores/toasts";
 import { askConfirm } from "../confirm-store";
-import { ApiKeyRow, EndpointFieldsRow } from "./DecisionModelFields";
-import {
-	DEFAULT_DECISION_SETTINGS,
-	type DecisionFormState,
-	decisionStatusMeta,
-	formChanged,
-	formFromSettings,
-	loadDecisionModelSettings,
-	saveDecisionConfigWithOptionalKey,
-	saveDecisionKeyWithSettings,
-	settingsInputOf,
-	testDecisionWithOptionalSave,
-	validateDecisionForm,
-} from "./decision-model-form";
+import { ApiKeyRow, UsagePointsRow } from "./DecisionModelFields";
+import { DEFAULT_DECISION_SETTINGS, decisionStatusMeta } from "./decision-model-form";
 import { Rows, Segmented, SettingRow, StatusChip } from "./parts";
 
 type T = ReturnType<typeof useT>;
@@ -28,27 +16,17 @@ const failToast = (error: unknown) =>
 
 function useDecisionModelState() {
 	const [settings, setSettings] = useState<DecisionModelSettings>(DEFAULT_DECISION_SETTINGS);
-	const [form, setForm] = useState<DecisionFormState>(() => formFromSettings(DEFAULT_DECISION_SETTINGS));
 	const [apiKeyInput, setApiKeyInput] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [testing, setTesting] = useState(false);
-	const [error, setError] = useState<string | null>(null);
 	const [testResult, setTestResult] = useState<DecisionModelConnectionResult | null>(null);
-
-	const apply = (next: DecisionModelSettings, syncForm = true) => {
-		setSettings(next);
-		if (syncForm) setForm(formFromSettings(next));
-		setError(null);
-	};
 
 	useEffect(() => {
 		let cancelled = false;
-		void loadDecisionModelSettings()
+		void Promise.resolve()
+			.then(() => getPi().getDecisionModelSettings())
 			.then((s) => {
-				if (cancelled) return;
-				setSettings(s);
-				setForm(formFromSettings(s));
-				setError(null);
+				if (!cancelled) setSettings(s);
 			})
 			.catch(failToast);
 		return () => {
@@ -56,57 +34,60 @@ function useDecisionModelState() {
 		};
 	}, []);
 
+	const runTest = async () => {
+		setTesting(true);
+		setTestResult(null);
+		try {
+			const result = await getPi().testDecisionModelConnection();
+			setTestResult(result);
+			if (result.ok && result.model) {
+				setSettings((prev) =>
+					prev.resolvedModel === result.model ? prev : { ...prev, resolvedModel: result.model },
+				);
+			}
+		} catch (error) {
+			failToast(error);
+		} finally {
+			setTesting(false);
+		}
+	};
+
 	const runBusy = (task: () => Promise<void>) => {
 		if (busy) return;
 		setBusy(true);
-		setError(null);
 		setTestResult(null);
 		void task()
 			.catch(failToast)
 			.finally(() => setBusy(false));
 	};
 
-	return {
-		settings,
-		form,
-		setForm,
-		apiKeyInput,
-		setApiKeyInput,
-		busy,
-		testing,
-		setTesting,
-		error,
-		setError,
-		testResult,
-		setTestResult,
-		apply,
-		runBusy,
+	return { settings, setSettings, apiKeyInput, setApiKeyInput, busy, testing, testResult, runTest, runBusy };
+}
+
+type State = ReturnType<typeof useDecisionModelState>;
+
+function useDecisionModelHandlers(s: State, t: T, hideKey: () => void) {
+	const onToggle = (v: "on" | "off") => {
+		const enabled = v === "on";
+		if (enabled === s.settings.enabled) return;
+		s.runBusy(async () => {
+			s.setSettings(await getPi().saveDecisionModelSettings({ enabled }));
+			pushToast("info", `${DM}.savedToast`);
+		});
 	};
-}
-
-type DecisionModelState = ReturnType<typeof useDecisionModelState>;
-
-function resolvePendingForm(s: DecisionModelState, t: T) {
-	if (!formChanged(s.form, s.settings)) return { ok: true as const, input: null };
-	const checked = validateDecisionForm(s.form, s.settings.enabled, t);
-	if (!checked.ok) s.setError(checked.error);
-	return checked;
-}
-
-function createKeyHandlers(s: DecisionModelState, t: T, hideKey: () => void) {
 	const onSaveKey = () => {
 		const key = s.apiKeyInput.trim();
-		const pending = key ? resolvePendingForm(s, t) : null;
-		if (!key || !pending?.ok) return;
+		if (!key) return;
 		s.runBusy(async () => {
-			s.apply(await saveDecisionKeyWithSettings(key, pending.input, (saved) => s.apply(saved)));
+			s.setSettings(await getPi().setDecisionModelApiKey(key));
 			s.setApiKeyInput("");
 			hideKey();
 			pushToast("info", `${DM}.keySavedToast`);
+			await s.runTest();
 		});
 	};
 	const onClearKey = () => {
-		if (s.busy) return;
+		if (s.busy || s.testing) return;
 		void askConfirm({
 			title: t(`${DM}.clearKeyTitle`),
 			body: t(`${DM}.clearKeyBody`),
@@ -116,64 +97,20 @@ function createKeyHandlers(s: DecisionModelState, t: T, hideKey: () => void) {
 			(ok) =>
 				ok &&
 				s.runBusy(async () => {
-					s.apply(await getPi().clearDecisionModelApiKey());
+					s.setSettings(await getPi().clearDecisionModelApiKey());
 					hideKey();
 					pushToast("info", `${DM}.keyClearedToast`);
 				}),
 		);
 	};
-	return { onSaveKey, onClearKey };
-}
-
-function useDecisionModelHandlers(s: DecisionModelState, t: T, hideKey: () => void) {
-	const { onSaveKey, onClearKey } = createKeyHandlers(s, t, hideKey);
-	const onToggle = (v: "on" | "off") => {
-		const enabled = v === "on";
-		if (enabled === s.settings.enabled) return;
-		const keepDraft = formChanged(s.form, s.settings);
-		s.runBusy(async () => {
-			s.apply(await getPi().saveDecisionModelSettings(settingsInputOf(s.settings, enabled)), !keepDraft);
-			pushToast("info", `${DM}.savedToast`);
-		});
-	};
-	const onSaveConfig = () => {
-		const checked = validateDecisionForm(s.form, s.settings.enabled, t);
-		if (!checked.ok) return s.setError(checked.error);
-		const pendingKey = s.apiKeyInput.trim();
-		s.runBusy(async () => {
-			const { saved, originReset } = await saveDecisionConfigWithOptionalKey(
-				checked.input,
-				s.settings.baseUrl,
-				pendingKey,
-				(partial) => s.apply(partial),
-			);
-			s.apply(saved);
-			if (pendingKey) {
-				s.setApiKeyInput("");
-				hideKey();
-			}
-			pushToast("info", originReset ? `${DM}.originResetNote` : `${DM}.savedToast`);
-		});
-	};
 	const onTest = () => {
 		if (s.busy || s.testing) return;
-		const pending = resolvePendingForm(s, t);
-		if (!pending.ok) return;
-		s.setTesting(true);
-		s.setError(null);
-		s.setTestResult(null);
-		void testDecisionWithOptionalSave(pending.input)
-			.then(({ saved, result }) => {
-				if (saved) s.apply(saved);
-				s.setTestResult(result);
-			})
-			.catch(failToast)
-			.finally(() => s.setTesting(false));
+		void s.runTest();
 	};
-	return { onToggle, onSaveKey, onClearKey, onSaveConfig, onTest };
+	return { onToggle, onSaveKey, onClearKey, onTest };
 }
 
-/** Jev 决策模型（路由与轻量判别）配置与密钥面板 */
+/** Jev 决策模型（密钥、状态开关、连接探测与 3 个科研决策点说明） */
 export function DecisionModelSection() {
 	const t = useT();
 	const [showKey, setShowKey] = useState(false);
@@ -205,30 +142,20 @@ export function DecisionModelSection() {
 			/>
 			<ApiKeyRow
 				apiKeySet={s.settings.apiKeySet}
+				resolvedModel={s.settings.resolvedModel}
 				apiKeyInput={s.apiKeyInput}
 				showKey={showKey}
 				busy={s.busy}
+				testing={s.testing}
+				testResult={s.testResult}
 				onInput={s.setApiKeyInput}
 				onToggleShow={() => setShowKey((prev) => !prev)}
 				onSaveKey={h.onSaveKey}
 				onClearKey={h.onClearKey}
-				t={t}
-			/>
-			<EndpointFieldsRow
-				form={s.form}
-				busy={s.busy}
-				testing={s.testing}
-				error={s.error}
-				testResult={s.testResult}
-				onChange={(patch) => {
-					s.setForm((prev) => ({ ...prev, ...patch }));
-					s.setError(null);
-				}}
-				onResetUrl={() => s.setForm((prev) => ({ ...prev, baseUrl: DEFAULT_DECISION_SETTINGS.baseUrl }))}
-				onSaveConfig={h.onSaveConfig}
 				onTest={h.onTest}
 				t={t}
 			/>
+			<UsagePointsRow t={t} />
 		</Rows>
 	);
 }

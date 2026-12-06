@@ -1,13 +1,10 @@
 import { type Static, Type } from "typebox";
 import { type ClientOf, defineDomain } from "./define";
 
-/** Decision-model settings the user edits. The API key is never part of any read result. */
+/** Decision-model settings the user toggles. Endpoint, model alias and timeout are host-fixed. */
 const settingsInput = Type.Object(
 	{
 		enabled: Type.Boolean(),
-		baseUrl: Type.String({ pattern: "^https?://\\S+$", maxLength: 2048 }),
-		model: Type.String({ minLength: 1, maxLength: 200 }),
-		timeoutMs: Type.Integer({ minimum: 100, maximum: 10_000 }),
 	},
 	{ additionalProperties: false },
 );
@@ -15,11 +12,10 @@ const settingsInput = Type.Object(
 const settingsView = Type.Object(
 	{
 		enabled: Type.Boolean(),
-		baseUrl: Type.String(),
-		model: Type.String(),
-		timeoutMs: Type.Integer(),
 		/** Only whether a key is stored; the key itself never leaves the backend. */
 		apiKeySet: Type.Boolean(),
+		/** Concrete Jev model version last observed from the TypeSafe service (e.g. jev-1.14.0). */
+		resolvedModel: Type.Optional(Type.String()),
 	},
 	{ additionalProperties: false },
 );
@@ -37,7 +33,9 @@ const fallbackReason = Type.Union([
 const connectionResult = Type.Object(
 	{
 		ok: Type.Boolean(),
+		enabled: Type.Boolean(),
 		latencyMs: Type.Integer({ minimum: 0 }),
+		model: Type.Optional(Type.String()),
 		reason: Type.Optional(fallbackReason),
 	},
 	{ additionalProperties: false },

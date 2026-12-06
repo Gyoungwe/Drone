@@ -7,6 +7,7 @@ import { createDecisionPoint } from "../src/decisions/decision-point";
 
 /** A request the fake System One service received. */
 export interface FakeRequest {
+	readonly method: string;
 	readonly path: string;
 	readonly headers: IncomingHttpHeaders;
 	readonly raw: string;
@@ -52,7 +53,8 @@ export async function startFakeDecisionService(reply: (request: FakeRequest) => 
 		req.on("data", (chunk: Buffer) => chunks.push(chunk));
 		req.on("end", () => {
 			const raw = Buffer.concat(chunks).toString("utf8");
-			const request = { path: req.url ?? "", headers: req.headers, raw, body: JSON.parse(raw) };
+			const body = raw ? JSON.parse(raw) : ({ model: "", state: {}, questions: {} } as FakeRequest["body"]);
+			const request = { method: req.method ?? "GET", path: req.url ?? "", headers: req.headers, raw, body };
 			requests.push(request);
 			const answer = reply(request);
 			if (answer === "hang") return;
@@ -89,13 +91,13 @@ export async function enabledDecisionPoint(
 	options: { timeoutMs?: number; key?: boolean } = {},
 ) {
 	const agentDir = mkdtempSync(join(tmpdir(), "drone-decisions-"));
-	const point = createDecisionPoint({ agentDir: () => agentDir, fetch: loopbackOnlyFetch });
-	await point.saveSettings({
-		enabled: true,
+	const point = createDecisionPoint({
+		agentDir: () => agentDir,
 		baseUrl,
-		model: "jev-test",
 		timeoutMs: options.timeoutMs ?? 1500,
+		fetch: loopbackOnlyFetch,
 	});
+	await point.saveSettings({ enabled: true });
 	if (options.key !== false) await point.setApiKey(TEST_KEY);
 	return { agentDir, point };
 }

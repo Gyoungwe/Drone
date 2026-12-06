@@ -16,7 +16,6 @@ import { createDecisionPoint } from "./decision-point";
 async function main(): Promise<number> {
 	const [fixture, min = "0.9"] = process.argv.slice(2);
 	const { DECISION_CALIBRATION_URL: baseUrl, DECISION_CALIBRATION_KEY: key } = process.env;
-	const model = process.env.DECISION_CALIBRATION_MODEL ?? "jev-latest";
 	if (!fixture || !baseUrl || !key) {
 		console.error(
 			"usage: DECISION_CALIBRATION_URL=… DECISION_CALIBRATION_KEY=… calibrate-cli <samples.json> [min]",
@@ -25,8 +24,8 @@ async function main(): Promise<number> {
 	}
 	const agentDir = mkdtempSync(join(tmpdir(), "drone-decision-calibration-"));
 	try {
-		const point = createDecisionPoint({ agentDir: () => agentDir });
-		await point.saveSettings({ enabled: true, baseUrl, model, timeoutMs: 10_000 });
+		const point = createDecisionPoint({ agentDir: () => agentDir, baseUrl, timeoutMs: 10_000 });
+		await point.saveSettings({ enabled: true });
 		await point.setApiKey(key);
 		const samples = parseCalibrationSamples(JSON.parse(readFileSync(fixture, "utf8")));
 		const report = await runCalibration(point, samples, Number(min));
