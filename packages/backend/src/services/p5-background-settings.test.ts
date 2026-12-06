@@ -21,7 +21,7 @@ it("matches the registered settings storage descriptor", () => {
 	const registry = createDefaultStorageRegistry({ agentDir });
 	expect(registry.assertRegistered("agent-p5-background-settings")).toEqual({
 		...P5_BACKGROUND_SETTINGS_STORAGE,
-		path: join(agentDir, "drone", "p5-background-settings.json"),
+		path: `${agentDir}/drone/p5-background-settings.json`,
 	});
 });
 

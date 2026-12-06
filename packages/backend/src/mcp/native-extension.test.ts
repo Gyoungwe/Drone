@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { McpContract, type McpStatus } from "@drone/shared";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
@@ -23,13 +24,12 @@ const roots: string[] = [];
 afterEach(async () => {
 	vi.unstubAllEnvs();
 	for (const root of roots.splice(0)) {
-		await rm(root, { recursive: true, force: true, maxRetries: 6, retryDelay: 200 }).catch(() => undefined);
+		await rm(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(() => undefined);
 	}
 });
 
 async function makeTempRoot(prefix: string): Promise<string> {
-	await mkdir("/tmp/T778", { recursive: true });
-	const dir = await realpath(await mkdtemp(join("/tmp/T778", prefix)));
+	const dir = await realpath(await mkdtemp(join(tmpdir(), `drone-mcp-${prefix}`)));
 	roots.push(dir);
 	return dir;
 }
@@ -236,6 +236,7 @@ async function startNativeMcpTestSession() {
 	const agentDir = join(root, "agent");
 	const homeDir = join(root, "home");
 	vi.stubEnv("HOME", homeDir);
+	vi.stubEnv("USERPROFILE", homeDir);
 	vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
 	await Promise.all([
 		mkdir(cwd, { recursive: true }),
@@ -318,7 +319,7 @@ describe("Pi 1.7 native MCP end-to-end session parity", () => {
 			expect(allTools.find((tool) => tool.name === "mcp__echo__echo")?.exposure).toBe("deferred");
 			expect(allTools.some((tool) => tool.name.startsWith("mcp__off__"))).toBe(false);
 		} finally {
-			session.dispose();
+			await session.dispose();
 		}
 	}, 30_000);
 });

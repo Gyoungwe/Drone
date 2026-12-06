@@ -96,10 +96,14 @@ describe("writeProjectAgents permissions", () => {
 		writeFileSync(agentsPath(), "原文\n", { mode: 0o600 });
 		chmodSync(agentsPath(), 0o600);
 		await service().write(dirs.project, "改");
-		expect(statSync(agentsPath()).mode & 0o7777).toBe(0o600);
+		if (process.platform !== "win32") {
+			expect(statSync(agentsPath()).mode & 0o7777).toBe(0o600);
+		}
 		chmodSync(agentsPath(), 0o664);
 		await service().write(dirs.project, "再改");
-		expect(statSync(agentsPath()).mode & 0o7777).toBe(0o664);
+		if (process.platform !== "win32") {
+			expect(statSync(agentsPath()).mode & 0o7777).toBe(0o664);
+		}
 		rmSync(agentsPath());
 		await service().write(dirs.project, "新建");
 		const reference = join(dirs.base, "reference.md");
