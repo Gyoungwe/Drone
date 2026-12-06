@@ -22,8 +22,16 @@ files:
   - out/**
   - package.json
   - "!node_modules/@drone"
+  - "!plugin-runtime/**"
+  - "!extension-packages/**"
+  - "!pi-packages/**"
+  - "!bundled-preset/**"
+  - "!src/**"
+  - "!resources/**"
   - "!**/*.map"
-  - "!**/*.d.{ts,mts,cts}"
+  - "!**/*.d.ts"
+  - "!**/*.d.mts"
+  - "!**/*.d.cts"
   - "!**/test/**"
   - "!**/tests/**"
   - "!**/docs/**"
@@ -70,7 +78,9 @@ extraResources:
       - "**/*"
       - "!.package-lock.json"
       - "!**/*.map"
-      - "!**/*.d.{ts,mts,cts}"
+      - "!**/*.d.ts"
+      - "!**/*.d.mts"
+      - "!**/*.d.cts"
       - "!**/test/**"
       - "!**/tests/**"
       - "!**/docs/**"
@@ -87,6 +97,23 @@ extraResources:
     filter: ["**/*"]
 mac:
   files:
+    - out/**
+    - package.json
+    - "!node_modules/@drone"
+    - "!plugin-runtime/**"
+    - "!extension-packages/**"
+    - "!pi-packages/**"
+    - "!bundled-preset/**"
+    - "!src/**"
+    - "!resources/**"
+    - "!**/*.map"
+    - "!**/*.d.ts"
+    - "!**/*.d.mts"
+    - "!**/*.d.cts"
+    - "!**/test/**"
+    - "!**/tests/**"
+    - "!**/docs/**"
+    - "!**/examples/**"
     - "!**/node_modules/@earendil-works/pi-tui/native/linux/**"
     - "!**/node_modules/@earendil-works/pi-tui/native/win32/**"
   extraResources:
@@ -106,6 +133,23 @@ mac:
   artifactName: drone-mac-${arch}.${ext}
 win:
   files:
+    - out/**
+    - package.json
+    - "!node_modules/@drone"
+    - "!plugin-runtime/**"
+    - "!extension-packages/**"
+    - "!pi-packages/**"
+    - "!bundled-preset/**"
+    - "!src/**"
+    - "!resources/**"
+    - "!**/*.map"
+    - "!**/*.d.ts"
+    - "!**/*.d.mts"
+    - "!**/*.d.cts"
+    - "!**/test/**"
+    - "!**/tests/**"
+    - "!**/docs/**"
+    - "!**/examples/**"
     - "!**/node_modules/@earendil-works/pi-tui/native/darwin/**"
     - "!**/node_modules/@earendil-works/pi-tui/native/linux/**"
   extraResources:
@@ -124,6 +168,23 @@ nsis:
   allowToChangeInstallationDirectory: true
 linux:
   files:
+    - out/**
+    - package.json
+    - "!node_modules/@drone"
+    - "!plugin-runtime/**"
+    - "!extension-packages/**"
+    - "!pi-packages/**"
+    - "!bundled-preset/**"
+    - "!src/**"
+    - "!resources/**"
+    - "!**/*.map"
+    - "!**/*.d.ts"
+    - "!**/*.d.mts"
+    - "!**/*.d.cts"
+    - "!**/test/**"
+    - "!**/tests/**"
+    - "!**/docs/**"
+    - "!**/examples/**"
     - "!**/node_modules/@earendil-works/pi-tui/native/darwin/**"
     - "!**/node_modules/@earendil-works/pi-tui/native/win32/**"
   extraResources:

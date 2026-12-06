@@ -23,7 +23,7 @@
 		"pretest": "npm run prepare:test",
 		"typecheck": "npm run typecheck --workspaces",
 		"test": "npm run test --workspaces --if-present && node --test scripts/academic-eval/score.test.mjs scripts/b3-pipeline/rnaseq-smoke.test.mjs && npm run test:scripts",
-		"test:scripts": "node --test scripts/check-native-plugin-boundary.test.mjs scripts/check-host-domain-dependencies.test.mjs scripts/check-zero-domain.test.mjs scripts/stage-preset.test.mjs scripts/stage-extension-packages.test.mjs scripts/guardrails-hooks.test.mjs",
+		"test:scripts": "node --test scripts/check-native-plugin-boundary.test.mjs scripts/check-host-domain-dependencies.test.mjs scripts/check-zero-domain.test.mjs scripts/stage-preset.test.mjs scripts/stage-extension-packages.test.mjs scripts/guardrails-hooks.test.mjs scripts/lib/check-release-asar.test.mjs",
 		"test:unit": "npm run test:unit -w @drone/backend",
 		"test:sdk": "npm run test:sdk -w @drone/backend",
 		"dist": "npm run dist -w packages/desktop",
