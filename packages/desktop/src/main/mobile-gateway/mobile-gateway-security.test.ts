@@ -264,7 +264,7 @@ describe("Mobile Gateway privilege & broadcast isolation", () => {
 			true,
 		);
 
-		gateway.broadcast(channelOf(MobileLinkContract, "changed"), { pairing: { otp: "DRN-999-999" } });
+		gateway.broadcast(channelOf(MobileLinkContract, "changed"), { pairing: { otp: "999999" } });
 		gateway.broadcast(channelOf(SettingsContract, "loginEvent"), { token: "secret-oauth" });
 		gateway.broadcast(channelOf(PermissionsContract, "trustRequest"), { cwd: "/untrusted" });
 		gateway.broadcast(channelOf(ComputeContract, "terminalOutput"), { chunk: "root@hpc" });
@@ -287,14 +287,14 @@ describe("Mobile Gateway auth, rate-limit & store concurrency", () => {
 			const res = await fetch(`${baseUrl}/mobile/pair`, {
 				method: "POST",
 				headers: { "content-type": "application/json", "x-forwarded-for": `203.0.113.${i + 1}` },
-				body: JSON.stringify({ otp: "DRN-000-000" }),
+				body: JSON.stringify({ otp: "000000" }),
 			});
 			expect(res.status).toBe(401);
 		}
 		const limited = await fetch(`${baseUrl}/mobile/pair`, {
 			method: "POST",
 			headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.99" },
-			body: JSON.stringify({ otp: "DRN-000-000" }),
+			body: JSON.stringify({ otp: "000000" }),
 		});
 		expect(limited.status).toBe(429);
 

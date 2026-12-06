@@ -4,6 +4,7 @@ import { encode as encodeQr } from "uqr";
 import { useT } from "../../i18n";
 import { shareMobileContent } from "../../mobile-bridge/native-actions";
 import { pushToast } from "../../stores/toasts";
+import { formatPairingOtp } from "./mobile-link-prefs";
 import { StatusChip } from "./parts";
 
 const DESKTOP_ONLY_KEYS = [
@@ -51,17 +52,26 @@ export function RealQrSvg({ value, label }: { value: string; label: string }) {
 	);
 }
 
-async function copyEndpoint(url: string, copiedLabel: string): Promise<void> {
+async function copyText(text: string, copiedLabel: string, fallbackShareUrl?: string): Promise<void> {
 	try {
 		if (navigator.clipboard?.writeText) {
-			await navigator.clipboard.writeText(url);
+			await navigator.clipboard.writeText(text);
 			pushToast("info", "settings.v2.saved", copiedLabel);
 			return;
 		}
 	} catch {
 		// Fall through to native share
 	}
-	await shareMobileContent({ title: "Drone Mobile Link", url });
+	if (fallbackShareUrl) {
+		await shareMobileContent({ title: "Drone Mobile Link", url: fallbackShareUrl });
+	}
+}
+
+function formatCountdown(secondsLeft: number): string {
+	if (secondsLeft < 60) return `${secondsLeft}s`;
+	const mins = Math.floor(secondsLeft / 60);
+	const secs = String(secondsLeft % 60).padStart(2, "0");
+	return `${mins}:${secs}`;
 }
 
 export function PairingStrip({
@@ -78,6 +88,7 @@ export function PairingStrip({
 	urls: MobileLinkUrls | null;
 }) {
 	const t = useT();
+	const formattedOtp = formatPairingOtp(otp);
 	const endpointItems = [
 		...(urls?.tunnel ?? []).map((url) => ({ tag: t("mobileV2.settings.endpointTunnel"), url })),
 		...(urls?.lan ?? []).map((url) => ({ tag: t("mobileV2.settings.endpointLan"), url })),
@@ -90,11 +101,19 @@ export function PairingStrip({
 				<div className="v2-mlink-otp-row">
 					<span className="v2-mlink-otp-label">{t("mobileV2.settings.qrCodeLabel")}</span>
 					<code className="v2-mlink-otp-code" data-testid="v2-mlink-otp-code">
-						{otp}
+						{formattedOtp}
 					</code>
+					<button
+						type="button"
+						className="v2-mlink-copy-btn"
+						data-testid="v2-mlink-copy-otp"
+						onClick={() => void copyText(otp, t("mobileV2.settings.copiedOtp"))}
+					>
+						{t("mobileV2.settings.copyOtp")}
+					</button>
 					<StatusChip tone={secondsLeft > 0 ? (enabled ? "ok" : "idle") : "warn"}>
 						{secondsLeft > 0
-							? t("mobileV2.settings.qrCountdown", { seconds: secondsLeft })
+							? t("mobileV2.settings.qrCountdown", { time: formatCountdown(secondsLeft) })
 							: t("mobileV2.settings.qrExpired")}
 					</StatusChip>
 				</div>
@@ -108,7 +127,7 @@ export function PairingStrip({
 								<button
 									type="button"
 									className="v2-mlink-copy-btn"
-									onClick={() => void copyEndpoint(item.url, t("mobileV2.settings.copiedLink"))}
+									onClick={() => void copyText(item.url, t("mobileV2.settings.copiedLink"), item.url)}
 								>
 									{t("mobileV2.settings.copyLink")}
 								</button>
@@ -151,6 +170,10 @@ export function PairedDevicesList({
 						</div>
 						<span className="v2-mlink-device-sub">
 							{device.platform} ·{" "}
+							{t("mobileV2.settings.devicePairedAt", {
+								date: new Date(device.pairedAt).toLocaleDateString(),
+							})}{" "}
+							·{" "}
 							{t("mobileV2.settings.deviceLastSeen", {
 								time: new Date(device.lastSeenAt).toLocaleTimeString(),
 							})}

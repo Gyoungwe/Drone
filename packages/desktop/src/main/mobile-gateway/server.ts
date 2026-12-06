@@ -15,7 +15,7 @@ import {
 } from "./store";
 import { createMobileWsHub, type MobileWsHub } from "./ws-session";
 
-const OTP_TTL_MS = 60_000;
+const OTP_TTL_MS = 300_000;
 const HEARTBEAT_MS = 15_000;
 
 export interface MobileGatewayOptions {
@@ -154,7 +154,15 @@ async function startGatewayListener(
 			onChanged();
 			return { ok: true, deviceId: device.id, deviceToken: token, accessMode: store.getState().accessMode };
 		},
-		authenticateBearer: (token) => store.authenticateToken(token, nowFn()) !== null,
+		authenticateToken: (token) => {
+			const device = store.authenticateToken(token, nowFn());
+			if (!device) return null;
+			return {
+				deviceId: device.id,
+				deviceName: device.name,
+				accessMode: store.getState().accessMode,
+			};
+		},
 		getAllowedRoots: options.getAllowedRoots,
 		getChannels: () => store.getState().channels,
 		staticDir: options.staticDir,

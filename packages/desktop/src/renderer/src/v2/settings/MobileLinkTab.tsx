@@ -18,7 +18,7 @@ import "./settings.css";
 import "../skills/skills.css";
 import "./mobile-link.css";
 
-const OTP_TTL_SECONDS = 60;
+const OTP_TTL_SECONDS = 300;
 const notifySaved = (detail: string) => pushToast("info", "settings.v2.saved", detail);
 
 function computeSecondsLeft(expiresAt: number | null, fallback: number): number {

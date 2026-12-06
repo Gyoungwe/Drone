@@ -1,13 +1,21 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
+import {
+	clearMobileCredentials,
+	loadMobileCredentials,
+	saveMobileCredentials,
+} from "../../mobile-bridge/device-credentials";
+import { MobilePairingGate } from "../../mobile-bridge/MobilePairingGate";
+import { MobileAuthError } from "../../mobile-bridge/ws-ipc-transport";
 import { useSettingsStore } from "../../stores/settings";
 import { useMobileNavStore } from "../mobile/use-mobile-layout";
 import { MobileLinkView } from "./MobileLinkTab";
 import {
 	DEFAULT_MOBILE_LINK_PREFS,
+	formatPairingOtp,
 	generatePairingOtp,
 	MOBILE_LINK_STORAGE_KEY,
 	parseMobileLinkPrefs,
@@ -76,7 +84,8 @@ describe("mobile-link-prefs", () => {
 			return arr;
 		});
 		try {
-			expect(generatePairingOtp()).toBe("DRN-123-456");
+			expect(generatePairingOtp()).toBe("123456");
+			expect(formatPairingOtp("123456")).toBe("123 456");
 			expect(spy).toHaveBeenCalledTimes(1);
 		} finally {
 			spy.mockRestore();
@@ -117,14 +126,15 @@ describe("MobileLinkView", () => {
 		expect(stored.accessMode).toBe("readonly");
 	});
 
-	it("regenerates one-time pairing code and toggles mobile preview", () => {
+	it("regenerates 6-digit numeric pairing code and toggles mobile preview", () => {
 		render(<MobileLinkView />);
 
 		const otpNode = screen.getByTestId("v2-mlink-otp-code");
-		expect(otpNode.textContent).toMatch(/^DRN-\d{3}-\d{3}$/);
+		expect(otpNode.textContent).toMatch(/^\d{3} \d{3}$/);
+		expect(screen.getByTestId("v2-mlink-copy-otp")).toBeTruthy();
 
 		fireEvent.click(screen.getByTestId("v2-mlink-refresh-otp"));
-		expect(screen.getByTestId("v2-mlink-otp-code").textContent).toMatch(/^DRN-\d{3}-\d{3}$/);
+		expect(screen.getByTestId("v2-mlink-otp-code").textContent).toMatch(/^\d{3} \d{3}$/);
 
 		fireEvent.click(screen.getByTestId("v2-mlink-preview-mobile"));
 		expect(useMobileNavStore.getState().forcedPreview).toBe(true);
@@ -145,9 +155,9 @@ function makeMockMobileLinkState() {
 		accessMode: "collaborate" as const,
 		channels: { lan: true, tailscale: true, cloudflareTunnel: false },
 		pairing: {
-			otp: "DRN-901-234",
-			expiresAt: Date.now() + 60_000,
-			pairUrl: "http://10.126.126.10:17321/?pair=DRN-901-234",
+			otp: "901234",
+			expiresAt: Date.now() + 300_000,
+			pairUrl: "http://10.126.126.10:17321/?pair=901234",
 		},
 		devices: [
 			{
@@ -185,5 +195,61 @@ describe("MobileLinkView live host integration", () => {
 		} finally {
 			Reflect.deleteProperty(window, "pi");
 		}
+	});
+});
+
+describe("MobilePairingGate remembered device & numeric OTP", () => {
+	let fetchSpy: { mockRestore: () => void } | null = null;
+
+	beforeEach(async () => {
+		await clearMobileCredentials();
+		sessionStorage.clear();
+		fetchSpy = vi
+			.spyOn(globalThis, "fetch")
+			.mockResolvedValue(new Response(JSON.stringify({ ok: false }), { status: 401 }));
+	});
+
+	afterEach(() => {
+		fetchSpy?.mockRestore();
+		fetchSpy = null;
+	});
+
+	it("renders 6-digit numeric OTP input with inputMode=numeric and default-checked remember device", async () => {
+		render(<MobilePairingGate onPaired={vi.fn(async () => undefined)} />);
+		const otpInput = await screen.findByPlaceholderText("000 000");
+		expect(otpInput.getAttribute("inputmode")).toBe("numeric");
+		expect(otpInput.getAttribute("autocomplete")).toBe("one-time-code");
+		const rememberBox = screen.getByTestId("v2-mobile-remember-device") as HTMLInputElement;
+		expect(rememberBox.checked).toBe(true);
+	});
+
+	it("preserves remembered credentials on transient network error and shows reconnect card", async () => {
+		await saveMobileCredentials(
+			{ gatewayOrigin: "http://192.168.1.99:17321", deviceToken: "tok-remembered", deviceName: "Lab iPhone" },
+			true,
+		);
+		const onPaired = vi.fn(async () => {
+			throw new Error("Unable to connect to Mobile Gateway");
+		});
+		render(<MobilePairingGate onPaired={onPaired} />);
+		expect(await screen.findByTestId("v2-mobile-remembered-card")).toBeTruthy();
+		expect(screen.getByTestId("v2-mobile-reconnect-now")).toBeTruthy();
+		const stillSaved = await loadMobileCredentials();
+		expect(stillSaved?.deviceToken).toBe("tok-remembered");
+	});
+
+	it("clears credentials only when server rejects token with MobileAuthError", async () => {
+		await saveMobileCredentials(
+			{ gatewayOrigin: "http://192.168.1.99:17321", deviceToken: "tok-revoked", deviceName: "Old Phone" },
+			true,
+		);
+		const onPaired = vi.fn(async () => {
+			throw new MobileAuthError("Device authorization revoked or invalid");
+		});
+		render(<MobilePairingGate onPaired={onPaired} />);
+		await waitFor(async () => {
+			expect(await loadMobileCredentials()).toBeNull();
+		});
+		expect(await screen.findByTestId("v2-mobile-pairing-status")).toBeTruthy();
 	});
 });
