@@ -4,7 +4,6 @@ import { encode as encodeQr } from "uqr";
 import { useT } from "../../i18n";
 import { shareMobileContent } from "../../mobile-bridge/native-actions";
 import { pushToast } from "../../stores/toasts";
-import { formatPairingOtp } from "./mobile-link-prefs";
 import { StatusChip } from "./parts";
 
 const DESKTOP_ONLY_KEYS = [
@@ -76,19 +75,17 @@ function formatCountdown(secondsLeft: number): string {
 
 export function PairingStrip({
 	enabled,
-	otp,
 	pairUrl,
 	secondsLeft,
 	urls,
 }: {
 	enabled: boolean;
-	otp: string;
+	otp?: string;
 	pairUrl: string;
 	secondsLeft: number;
 	urls: MobileLinkUrls | null;
 }) {
 	const t = useT();
-	const formattedOtp = formatPairingOtp(otp);
 	const endpointItems = [
 		...(urls?.tunnel ?? []).map((url) => ({ tag: t("mobileV2.settings.endpointTunnel"), url })),
 		...(urls?.lan ?? []).map((url) => ({ tag: t("mobileV2.settings.endpointLan"), url })),
@@ -96,21 +93,19 @@ export function PairingStrip({
 	];
 	return (
 		<div className={`v2-mlink-pair-strip${enabled ? "" : " is-dim"}`} data-testid="v2-mlink-pair-card">
-			<RealQrSvg value={pairUrl || otp} label={t("mobileV2.settings.qrLabel")} />
+			{pairUrl ? (
+				<RealQrSvg value={pairUrl} label={t("mobileV2.settings.qrLabel")} />
+			) : (
+				<div
+					className="v2-mlink-qr-svg"
+					data-testid="v2-mlink-qr-svg"
+					role="img"
+					aria-label={t("mobileV2.settings.qrLabel")}
+				/>
+			)}
 			<div className="v2-mlink-pair-info">
 				<div className="v2-mlink-otp-row">
-					<span className="v2-mlink-otp-label">{t("mobileV2.settings.qrCodeLabel")}</span>
-					<code className="v2-mlink-otp-code" data-testid="v2-mlink-otp-code">
-						{formattedOtp}
-					</code>
-					<button
-						type="button"
-						className="v2-mlink-copy-btn"
-						data-testid="v2-mlink-copy-otp"
-						onClick={() => void copyText(otp, t("mobileV2.settings.copiedOtp"))}
-					>
-						{t("mobileV2.settings.copyOtp")}
-					</button>
+					<span className="v2-mlink-otp-label">{t("mobileV2.settings.qrLabel")}</span>
 					<StatusChip tone={secondsLeft > 0 ? (enabled ? "ok" : "idle") : "warn"}>
 						{secondsLeft > 0
 							? t("mobileV2.settings.qrCountdown", { time: formatCountdown(secondsLeft) })

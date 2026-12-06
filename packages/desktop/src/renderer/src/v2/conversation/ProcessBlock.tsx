@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { useT } from "../../i18n";
+import { useI18nStore, useT } from "../../i18n";
+import { openSettingsToJev } from "../settings/jev-focus-store";
 import { useHostPromptStore } from "./host-prompt";
 import type { ProcessStep, RunModel } from "./process-model";
 import { StepKindChip } from "./StepKindChip";
@@ -14,19 +15,34 @@ export function RunDot({ state }: { state: RunModel["state"] }) {
 }
 
 function StepDetail({ step, t, onInspect }: { step: ProcessStep; t: T; onInspect?: () => void }) {
+	const isJev = step.kind === "jev";
 	return (
-		<div className="v2-step-detail">
-			{step.detail && <pre className="v2-code-block">{step.detail}</pre>}
+		<div className="v2-step-detail" data-testid={isJev ? "v2-jev-step-detail" : undefined}>
+			{step.detail && <pre className={`v2-code-block${isJev ? " is-prose" : ""}`}>{step.detail}</pre>}
 			{step.output && (
 				<>
 					<span className="v2-step-detail-label">{t("message.v2.step.output")}</span>
 					<pre className="v2-code-block">{step.output}</pre>
 				</>
 			)}
-			{onInspect && (
-				<button type="button" className="v2-link-btn" onClick={onInspect}>
-					{t("message.v2.step.inspect")}
-				</button>
+			{(isJev || onInspect) && (
+				<div className="v2-step-detail-actions">
+					{isJev && (
+						<button
+							type="button"
+							className="v2-link-btn"
+							onClick={() => openSettingsToJev()}
+							data-testid="v2-jev-step-settings-btn"
+						>
+							{t("message.v2.jevRoute.adjustSettings")}
+						</button>
+					)}
+					{onInspect && (
+						<button type="button" className="v2-link-btn" onClick={onInspect}>
+							{t("message.v2.step.inspect")}
+						</button>
+					)}
+				</div>
 			)}
 		</div>
 	);
@@ -40,6 +56,7 @@ function StepRow({
 	onToggle,
 	onInspect,
 	t,
+	lang,
 }: {
 	step: ProcessStep;
 	run: RunModel;
@@ -48,6 +65,7 @@ function StepRow({
 	onToggle: () => void;
 	onInspect?: () => void;
 	t: T;
+	lang: string;
 }) {
 	const waiting = run.state === "waiting" && step.status === "active";
 	const node = waiting ? "is-waiting" : `is-${step.status}`;
@@ -55,6 +73,7 @@ function StepRow({
 		<div
 			className={`v2-step${last ? " is-last" : ""}`}
 			data-testid="v2-process-step"
+			data-kind={step.kind}
 			data-status={step.status}
 		>
 			<div className="v2-step-rail">
@@ -68,9 +87,15 @@ function StepRow({
 						<span
 							className={`v2-step-title is-${step.status}${step.kind === "thinking" ? " is-thinking" : ""}`}
 						>
-							{stepTitle(step, t)}
+							{stepTitle(step, t, lang)}
 						</span>
-						{step.target && <span className="v2-step-target">{step.target}</span>}
+						{step.target && (
+							<span className="v2-step-target">
+								{step.tool.toLowerCase() === "antigravity_acp_permission" && lang.startsWith("en")
+									? "Antigravity permission"
+									: step.target}
+							</span>
+						)}
 					</span>
 					<span className={`v2-step-status${waiting ? " is-waiting" : ""}`}>
 						{stepStatusText(step, run.state, t)}
@@ -135,6 +160,7 @@ function DecisionStrip({
  */
 export function ProcessBlock({ run, onInspect }: { run: RunModel; onInspect?: (stepId: string) => void }) {
 	const t = useT();
+	const language = useI18nStore((s) => s.language);
 	const live = run.state === "running" || run.state === "waiting";
 	const [collapsed, setCollapsed] = useState<boolean | null>(null);
 	const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -162,7 +188,7 @@ export function ProcessBlock({ run, onInspect }: { run: RunModel; onInspect?: (s
 			>
 				<span className="v2-process-headline">
 					<RunDot state={run.state} />
-					<span className="v2-process-title">{runHeadline(run, t)}</span>
+					<span className="v2-process-title">{runHeadline(run, t, language)}</span>
 				</span>
 				<span className="v2-process-caret" aria-hidden="true">
 					{folded ? "▸" : "▾"}
@@ -188,6 +214,7 @@ export function ProcessBlock({ run, onInspect }: { run: RunModel; onInspect?: (s
 							onToggle={() => toggleStep(step.id)}
 							onInspect={onInspect ? () => onInspect(step.id) : undefined}
 							t={t}
+							lang={language}
 						/>
 					))}
 				</div>

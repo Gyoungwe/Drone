@@ -61,7 +61,7 @@ describe("DecisionModelSection", () => {
 			);
 		});
 		expect(screen.queryByTestId("v2-dm-panel")).toBeNull();
-		expect(screen.getByTestId("v2-dm-quick-test-btn")).toBeTruthy();
+		expect(screen.getByTestId("v2-dm-master-switch").getAttribute("aria-checked")).toBe("true");
 
 		fireEvent.click(screen.getByTestId("v2-dm-expand-btn"));
 		expect(screen.getByTestId("v2-dm-panel")).toBeTruthy();
@@ -141,7 +141,7 @@ describe("DecisionModelSection key save & master toggle", () => {
 		render(<DecisionModelSection />);
 		await waitFor(() => expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain("已关闭"));
 
-		fireEvent.click(screen.getByRole("button", { name: "启用" }));
+		fireEvent.click(screen.getByTestId("v2-dm-master-switch"));
 		await waitFor(() => {
 			expect(piMock.saveDecisionModelSettings).toHaveBeenCalledWith({ enabled: true });
 			expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain(
@@ -217,7 +217,7 @@ describe("DecisionModelSection key clear & manual probe", () => {
 		fireEvent.click(screen.getByTestId("v2-dm-expand-btn"));
 
 		fireEvent.click(screen.getByTestId("v2-dm-test-btn"));
-		fireEvent.click(screen.getByRole("button", { name: "启用" }));
+		fireEvent.click(screen.getByTestId("v2-dm-master-switch"));
 		await waitFor(() => {
 			expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain(
 				"已启用 · jev-latest · 3/3 项开启",

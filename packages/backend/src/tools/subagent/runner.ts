@@ -7,6 +7,7 @@ import type { BotHostRuntime } from "../../bots/host-runtime";
 import { makeHarnessExtension } from "../../extensions/harness";
 import type { HarnessHost } from "../../extensions/harness-host";
 import type { PermissionGate, PermissionRequestMeta } from "../../permissions/gate";
+import { protectInternalProviderBridgeTools } from "../../services/session-codemode-and-tools";
 import type { AskGate } from "../../session/ask-gate";
 import { createSessionExtensionDiagnostics } from "../../session/extension-errors";
 import type { SessionTraces } from "../../session/traces";
@@ -173,6 +174,18 @@ export function resolveChildPermissionMode(
 	return req.permission === "full" && req.depth === 1 && req.parentHasUser ? "fullAccess" : "default";
 }
 
+/**
+ * Inherited `fullAccess` in a child bot (irreversible ops and Antigravity ACP permission auto-allow)
+ * requires BOTH the child's own permission invariant (`resolveChildPermissionMode`) AND an interactive `fullAccess` parent.
+ */
+export function resolveChildAntigravityPermissionMode(
+	req: Pick<SpawnBotChildRequest, "permission" | "depth" | "parentHasUser" | "parentSessionId">,
+	parentMode?: (parentSessionId: string) => PermissionMode,
+): PermissionMode {
+	if (resolveChildPermissionMode(req) !== "fullAccess") return "default";
+	return req.parentSessionId && parentMode?.(req.parentSessionId) === "fullAccess" ? "fullAccess" : "default";
+}
+
 function createDegradedChildUi(
 	botLabel: string,
 	gate: PermissionGate | undefined,
@@ -281,20 +294,15 @@ export async function spawnBotChildSession(
 		? (title: string, message: string, meta?: PermissionRequestMeta) =>
 				gate.confirm(`[${botLabel}] ${title}`, message, meta)
 		: undefined;
+	const childPermissionMode = () => resolveChildAntigravityPermissionMode(req, deps.parentMode);
 	const permission = makePermissionGateExtensions(agentDir, {
 		projectRoot: req.cwd,
 		confirm,
 		getMode: () => effectiveMode,
-		irreversibleMode: () =>
-			effectiveMode === "fullAccess" &&
-			req.parentSessionId !== undefined &&
-			req.parentSessionId.length > 0 &&
-			deps.parentMode?.(req.parentSessionId) === "fullAccess"
-				? "fullAccess"
-				: "default",
+		irreversibleMode: childPermissionMode,
 	});
 	const inlineFactories = placeFinalPermissionCheckLast([
-		createAntigravityAcpExtensionFactory(),
+		createAntigravityAcpExtensionFactory({ getPermissionMode: childPermissionMode }),
 		permission.gate,
 		...childMcpExtensions(mcpServers, agentDir),
 		...childToolDiscoveryExtensions({ botId: req.botId, mcpServers, tools: req.tools }),
@@ -348,6 +356,7 @@ export async function spawnBotChildSession(
 		settingsManager,
 		sessionManager,
 	});
+	protectInternalProviderBridgeTools(session);
 
 	const uiContext = createDegradedChildUi(botLabel, deps.gate, deps.askGate);
 	const diagnostics = deps.traces ? createSessionExtensionDiagnostics(session, deps.traces) : undefined;

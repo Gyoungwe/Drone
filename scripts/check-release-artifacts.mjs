@@ -15,6 +15,7 @@ import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, writeFile
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { checkMacAntigravitySupervisor } from "./lib/check-release-antigravity.mjs";
 
 const execFileAsync = promisify(execFile);
 const args = process.argv.slice(2);
@@ -23,7 +24,6 @@ function arg(name) {
 	const index = args.indexOf(name);
 	return index === -1 ? undefined : args[index + 1];
 }
-
 function usage() {
 	console.error(
 		"Usage: node scripts/check-release-artifacts.mjs --dir <assets> --platform <mac|windows> [--arch arm64|x64|both] [--version 0.33.3] [--report <path>]",
@@ -37,7 +37,6 @@ const expectedVersion = arg("--version");
 const reportPath = arg("--report");
 const expectedReportPath = arg("--expected-report");
 const allowUnsigned = process.env.DRONE_RELEASE_UNSIGNED === "true" || args.includes("--allow-unsigned");
-
 if (
 	!assetRoot ||
 	!platform ||
@@ -216,6 +215,7 @@ async function checkMacApp(appPath, source) {
 		path: asarPath,
 		bytes: (await stat(asarPath)).size,
 	});
+	await checkMacAntigravitySupervisor(appPath, source, addCheck);
 	const framework = join(appPath, "Contents", "Frameworks", "Electron Framework.framework");
 	if (!(await exists(framework))) {
 		addCheck("mac-framework", "FAIL", `Electron Framework.framework missing in ${source}`);

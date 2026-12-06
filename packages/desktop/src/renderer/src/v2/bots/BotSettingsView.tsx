@@ -169,7 +169,7 @@ function DetailPane({ row, cwd, bot, memory, onOpenDoc }: DetailPaneProps) {
 					readOnly={readOnly}
 					save={(p) => void save(p)}
 					memory={memory}
-					onOpenMemoryDoc={() => onOpenDoc({ kind: "memory-doc" })}
+					onOpenMemoryDoc={(scope) => onOpenDoc({ kind: "memory-doc", scope })}
 				/>
 				<PermissionSection detail={detail} readOnly={readOnly} save={(p) => void save(p)} />
 				<ScheduleSummary detail={detail} />

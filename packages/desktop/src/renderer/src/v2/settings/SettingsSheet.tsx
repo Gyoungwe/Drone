@@ -64,10 +64,10 @@ function Rail({
 	const t = useT();
 	return (
 		<ResizableRail
-			storageKey="drone.v2.rail.settings"
-			defaultWidth={220}
-			min={176}
-			max={340}
+			storageKey="drone.v2.rail.settings.v2"
+			defaultWidth={136}
+			min={120}
+			max={240}
 			testId="v2-settings-rail-resizer"
 		>
 			<nav className="v2-set-rail" aria-label={t("settings.v2.title")}>

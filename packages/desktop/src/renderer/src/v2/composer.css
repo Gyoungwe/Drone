@@ -23,6 +23,7 @@
 
 .v2-composer-card:focus-within {
 	border-color: var(--color-ink);
+	box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-ink) 14%, transparent);
 }
 
 .v2-composer-card.is-drop {
@@ -45,7 +46,14 @@
 	font-size: 13px;
 	color: var(--color-ink);
 	outline: none;
+	box-shadow: none;
 	user-select: text;
+}
+
+.v2-composer-card .v2-composer-text:focus,
+.v2-composer-card .v2-composer-text:focus-visible {
+	outline: none;
+	box-shadow: none;
 }
 
 .v2-composer-text::placeholder {

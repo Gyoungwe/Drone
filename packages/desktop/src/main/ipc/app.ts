@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, realpath, stat, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setReplyLanguage } from "@drone/backend";
 import type { HostFileAction, SavedTabs, UiState } from "@drone/shared";
 import { AppContract, isLocalResourceTarget } from "@drone/shared";
 import { app, BrowserWindow, clipboard, dialog, nativeImage, nativeTheme, shell } from "electron";
+import desktopPackage from "../../../package.json";
 import { applyAttentionBadge } from "../attention-badge";
 import { pickBackgroundImage } from "../background";
 import { ensureDailyDir } from "../daily";
@@ -37,6 +38,67 @@ import { checkForUpdates, downloadUpdate, installUpdate } from "../updater";
 import { bindContract, type ContractImplementation } from "./bind-contract";
 import { assertMainFrame } from "./caller-guard";
 import { materializeSaveContent } from "./save-content";
+
+const HOME_AGENT_CONFIG_FILES: Readonly<Record<string, "models.json" | "auth.json">> = {
+	"~/.pi/agent/models.json": "models.json",
+	"~/.pi/agent/auth.json": "auth.json",
+};
+
+function isInsideRoot(root: string, candidate: string): boolean {
+	const rel = relative(root, candidate);
+	return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+}
+
+function resolveHomeResourcePath(target: string, homeDir: string): string {
+	if (target.includes("\0")) throw new Error("Invalid home resource path");
+	let sub = target.slice(2);
+	try {
+		sub = decodeURIComponent(sub);
+	} catch {
+		// Keep literal sub-path when percent-sequence is not valid UTF-8.
+	}
+	if (sub.includes("\0")) throw new Error("Invalid home resource path");
+	const home = resolve(homeDir);
+	const candidate = resolve(home, sub);
+	if (!isInsideRoot(home, candidate)) throw new Error("Home resource path escapes home directory");
+	return candidate;
+}
+
+async function nearestExistingPath(target: string): Promise<string> {
+	let current = resolve(target);
+	while (true) {
+		try {
+			await stat(current);
+			return current;
+		} catch {
+			const parent = dirname(current);
+			if (parent === current) return current;
+			current = parent;
+		}
+	}
+}
+
+async function ensureHomeAgentConfigFile(
+	fileName: "models.json" | "auth.json",
+	homeDir: string,
+): Promise<string> {
+	const configuredAgentDir = process.env.PI_CODING_AGENT_DIR?.trim();
+	const agentDir = configuredAgentDir ? resolve(configuredAgentDir) : join(resolve(homeDir), ".pi", "agent");
+	const guardRoot = configuredAgentDir ? agentDir : resolve(homeDir);
+	const ancestor = await nearestExistingPath(agentDir);
+	if (!configuredAgentDir) {
+		const [realRoot, realAncestor] = await Promise.all([realpath(guardRoot), realpath(ancestor)]);
+		if (!isInsideRoot(realRoot, realAncestor)) {
+			throw new Error("Agent config directory escapes home directory via symlink");
+		}
+	}
+	await mkdir(agentDir, { recursive: true, mode: 0o700 });
+	const resolved = join(agentDir, fileName);
+	await writeFile(resolved, "{}\n", { flag: "wx", mode: 0o600 }).catch((error: unknown) => {
+		if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") throw error;
+	});
+	return resolved;
+}
 
 /** 项目仓库地址（帮助跳转 + 关于页） */
 const REPO_URL = "https://github.com/Gyoungwe/Drone";
@@ -76,8 +138,8 @@ const APP_MUTATIONS = new Set([
 export function registerAppIpc(): void {
 	const implementation: ContractImplementation<typeof AppContract> = {
 		getInfo: () => ({
-			name: app.getName(),
-			version: app.getVersion(),
+			name: app.isPackaged ? app.getName() : "Drone",
+			version: app.isPackaged ? app.getVersion() : desktopPackage.version,
 			electron: process.versions.electron ?? "",
 			chrome: process.versions.chrome ?? "",
 			node: process.versions.node ?? "",
@@ -119,9 +181,22 @@ export function registerAppIpc(): void {
 				await shell.openExternal(target);
 				return;
 			}
-			const error = await shell.openPath(
-				confineToCwd ? await resolveConfinedResourcePath(target, cwd) : resolveResourcePath(target, cwd),
-			);
+			const homeDir = app.getPath("home");
+			const agentConfigFile = !confineToCwd ? HOME_AGENT_CONFIG_FILES[target] : undefined;
+			const isHomeAgentConfig = Boolean(agentConfigFile);
+			const resolved = agentConfigFile
+				? await ensureHomeAgentConfigFile(agentConfigFile, homeDir)
+				: confineToCwd
+					? await resolveConfinedResourcePath(target, cwd)
+					: target.startsWith("~/")
+						? resolveHomeResourcePath(target, homeDir)
+						: resolveResourcePath(target, cwd);
+			const error = await shell.openPath(resolved);
+			if (error && isHomeAgentConfig) {
+				const dirError = await shell.openPath(dirname(resolved));
+				ensureExternalOpenSucceeded(dirError);
+				return;
+			}
 			ensureExternalOpenSucceeded(error);
 		},
 		setAttentionBadge: async (count, overlay) => {

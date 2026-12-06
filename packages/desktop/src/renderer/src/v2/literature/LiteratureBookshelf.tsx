@@ -1,5 +1,16 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useT } from "../../i18n";
+import { LiteratureCoverThumb } from "./LiteratureCoverThumb";
+import {
+	categoryLabel,
+	inferLiteratureCategory,
+	type LiteratureCategory,
+	nextLiteratureCategory,
+	readCategoryOverrides,
+	type ShelfCategoryFilter,
+	writeCategoryOverride,
+} from "./literature-categories";
+import { useLitCopy } from "./literature-copy";
 import {
 	type BookshelfItem,
 	fetchVaultLiterature,
@@ -8,7 +19,7 @@ import {
 } from "./literature-storage";
 
 export type { BookshelfItem };
-export type ShelfFilter = "all" | "recent" | "pdf" | "notes";
+export type ShelfFilter = ShelfCategoryFilter;
 
 /** 融合本地阅读历史与已绑定知识库中的文献条目，按路径去重并置顶排序。 */
 export function useBookshelfItems(recent: readonly RecentPaper[], cwd: string | null): BookshelfItem[] {
@@ -57,28 +68,43 @@ function formatPathHint(filePath: string): string {
 
 function BookshelfCard({
 	item,
+	category,
 	active,
 	onOpen,
+	onCycleCategory,
 	onTogglePin,
 	onRemove,
 }: {
 	item: BookshelfItem;
+	category: LiteratureCategory;
 	active: boolean;
 	onOpen: (item: BookshelfItem) => void;
+	onCycleCategory: (path: string, current: LiteratureCategory) => void;
 	onTogglePin: (path: string) => void;
 	onRemove: (path: string) => void;
 }) {
 	const t = useT();
+	const copy = useLitCopy();
 	const progress = formatProgress(item, t);
 	return (
 		<article
-			className={`v2-lit-card${active ? " is-active" : ""}${item.pinned ? " is-pinned" : ""}`}
+			className={`v2-lit-card v2-lit-cover-card${active ? " is-active" : ""}${item.pinned ? " is-pinned" : ""}`}
 			data-testid="lit-shelf-card"
 			data-path={item.path}
+			data-category={category}
 		>
+			<LiteratureCoverThumb item={item} category={category} progressPct={progress.pct} />
 			<header className="v2-lit-card-head">
 				<div className="v2-lit-card-badges">
-					<span className="v2-lit-ext-tag">{item.ext}</span>
+					<button
+						type="button"
+						className={`v2-lit-cat-badge is-cat-${category}`}
+						data-testid="lit-shelf-category-badge"
+						title={copy.shelf.categoryCycleHint}
+						onClick={() => onCycleCategory(item.path, category)}
+					>
+						{categoryLabel(category, copy)}
+					</button>
 					{item.pinned && <span className="v2-lit-pill-tag">{t("literature.shelf.pinnedBadge")}</span>}
 					{item.source === "vault" && (
 						<span className="v2-lit-pill-tag">{t("literature.shelf.vaultBadge")}</span>
@@ -99,11 +125,6 @@ function BookshelfCard({
 						</span>
 					)}
 				</div>
-				{progress.pct !== null && (
-					<div className="v2-lit-progress-track" aria-hidden="true">
-						<div className="v2-lit-progress-fill" style={{ inlineSize: `${progress.pct}%` }} />
-					</div>
-				)}
 				<p className="v2-lit-card-path" title={item.path}>
 					{formatPathHint(item.path)}
 				</p>
@@ -174,6 +195,45 @@ export interface LiteratureBookshelfProps {
 	onRemovePaper: (path: string) => void;
 }
 
+function useBookshelfFilter(items: LiteratureBookshelfProps["items"]) {
+	const [query, setQuery] = useState("");
+	const [filter, setFilter] = useState<ShelfFilter>("all");
+	const [overrides, setOverrides] = useState<Record<string, LiteratureCategory>>(() =>
+		readCategoryOverrides(),
+	);
+	const categorized = useMemo(
+		() => items.map((item) => ({ item, category: inferLiteratureCategory(item, overrides) })),
+		[items, overrides],
+	);
+	const counts = useMemo(() => {
+		const map: Record<ShelfFilter, number> = {
+			all: categorized.length,
+			journal: 0,
+			book: 0,
+			software: 0,
+			review: 0,
+			recent: 0,
+		};
+		for (const entry of categorized) {
+			map[entry.category] += 1;
+			if (entry.item.source === "recent") map.recent += 1;
+		}
+		return map;
+	}, [categorized]);
+	const filtered = useMemo(() => {
+		const needle = query.trim().toLowerCase();
+		return categorized.filter(({ item, category }) => {
+			if (filter === "recent" && item.source !== "recent") return false;
+			if (filter !== "all" && filter !== "recent" && category !== filter) return false;
+			return !needle || item.title.toLowerCase().includes(needle) || item.path.toLowerCase().includes(needle);
+		});
+	}, [categorized, filter, query]);
+	const handleCycleCategory = useCallback((path: string, current: LiteratureCategory) => {
+		setOverrides(writeCategoryOverride(path, nextLiteratureCategory(current)));
+	}, []);
+	return { query, setQuery, filter, setFilter, counts, filtered, handleCycleCategory };
+}
+
 export function LiteratureBookshelf({
 	items,
 	activePaperPath,
@@ -183,22 +243,16 @@ export function LiteratureBookshelf({
 	onRemovePaper,
 }: LiteratureBookshelfProps) {
 	const t = useT();
-	const [query, setQuery] = useState("");
-	const [filter, setFilter] = useState<ShelfFilter>("all");
-	const filtered = useMemo(() => {
-		const needle = query.trim().toLowerCase();
-		return items.filter((item) => {
-			if (filter === "recent" && item.source !== "recent") return false;
-			if (filter === "pdf" && item.ext !== "PDF") return false;
-			if (filter === "notes" && item.ext !== "MD" && item.trailCount === 0) return false;
-			return !needle || item.title.toLowerCase().includes(needle) || item.path.toLowerCase().includes(needle);
-		});
-	}, [filter, items, query]);
+	const copy = useLitCopy();
+	const { query, setQuery, filter, setFilter, counts, filtered, handleCycleCategory } =
+		useBookshelfFilter(items);
 	const filters: Array<{ id: ShelfFilter; label: string }> = [
-		{ id: "all", label: t("literature.shelf.filterAll") },
-		{ id: "recent", label: t("literature.shelf.filterRecent") },
-		{ id: "pdf", label: t("literature.shelf.filterPdf") },
-		{ id: "notes", label: t("literature.shelf.filterNotes") },
+		{ id: "all", label: copy.shelf.filterAll },
+		{ id: "journal", label: copy.shelf.filterJournal },
+		{ id: "book", label: copy.shelf.filterBook },
+		{ id: "software", label: copy.shelf.filterSoftware },
+		{ id: "review", label: copy.shelf.filterReview },
+		{ id: "recent", label: copy.shelf.filterRecent },
 	];
 	return (
 		<section className="v2-lit-shelf" data-testid="v2-lit-bookshelf" aria-label={t("literature.shelf.title")}>
@@ -223,7 +277,8 @@ export function LiteratureBookshelf({
 							className={`v2-lit-filter-pill${filter === f.id ? " is-active" : ""}`}
 							onClick={() => setFilter(f.id)}
 						>
-							{f.label}
+							<span>{f.label}</span>
+							{counts[f.id] > 0 && <span className="v2-lit-filter-count">{counts[f.id]}</span>}
 						</button>
 					))}
 				</div>
@@ -245,13 +300,15 @@ export function LiteratureBookshelf({
 					</button>
 				</div>
 			) : (
-				<div className="v2-lit-shelf-grid" data-testid="lit-shelf-grid">
-					{filtered.map((item) => (
+				<div className="v2-lit-shelf-grid v2-lit-cover-grid" data-testid="lit-shelf-grid">
+					{filtered.map(({ item, category }) => (
 						<BookshelfCard
 							key={item.path}
 							item={item}
+							category={category}
 							active={item.path === activePaperPath}
 							onOpen={onOpenPaper}
+							onCycleCategory={handleCycleCategory}
 							onTogglePin={onTogglePin}
 							onRemove={onRemovePaper}
 						/>

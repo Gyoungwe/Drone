@@ -1,4 +1,5 @@
 import type { AgentSessionEvent as PiAgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { ContextRecall } from "./context-recall";
 import type { BotProposalDetails } from "./host-api/bots";
 import type { LoadedSkill } from "./loaded-resources";
 import type { ProgressDisplay } from "./progress-display";
@@ -110,8 +111,10 @@ export interface SessionAssistantMessage {
 	role: "assistant";
 	hostStatus?: true;
 	taskView?: TaskView;
-	/** The harness's per-turn routing hint. Empty text; the card renders `route`. */
+	/** The harness's per-turn routing hint. Empty text; rendered inside ProcessBlock. */
 	route?: RouteHint;
+	/** First-turn automatic memory & knowledge-base recall metadata; rendered inside ProcessBlock. */
+	contextRecall?: ContextRecall;
 	text: string;
 	thinking: string;
 	tools: SessionToolCall[];
@@ -312,6 +315,13 @@ export interface ContextEvaporatedEvent {
 	count: number;
 }
 
+/** 首轮自动召回记忆与关联知识库条目 → 渲染进本轮 ProcessBlock 顶部步骤流。 */
+export interface ContextRecallEvent {
+	type: "context_recall";
+	recall: ContextRecall;
+	timestamp: number;
+}
+
 /** StreamGuard 熔断 trip（病态输出流自动中止）→ 合成 UI 事件（不进 trace，reducer 产 warning 条）。 */
 export interface StreamGuardTrippedEvent {
 	type: "stream_guard_tripped";
@@ -366,6 +376,7 @@ export type SessionEvent =
 	| ToolExecutionStartEvent
 	| SubagentMutexEvent
 	| ContextEvaporatedEvent
+	| ContextRecallEvent
 	| StreamGuardTrippedEvent
 	| ModelWaitEvent
 	| ExtensionNotificationEvent

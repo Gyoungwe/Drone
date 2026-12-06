@@ -10,16 +10,26 @@ import {
 	type UIToolCall,
 } from "@drone/shared";
 import { type ChainNode, extractChainNodes, extractChainNodesFromRuns } from "./chain-trajectory";
+import {
+	type ContextStepMeta,
+	contextToolTarget,
+	jevStepsFromRows,
+	knowledgeToolVerb,
+	memoryToolVerb,
+	recallStepsFromRows,
+} from "./process-context-steps";
 
 /**
  * 会话页过程模型（负责人 ProcessBlockWithSyncPanel 原型的数据层）：把一轮的过程段
  * （思考 + 工具调用 + 阶段说明）转成「步骤」，并推出进度、状态、标题与本轮产物。纯函数，不读全局。
  */
 
-/** 原型的 9 类步骤 */
+/** 步骤种类：Jev 路由 + 思考 / 记忆 / 知识库 / 连接器 / MCP / 技能 / 工具 / 插件 / Bot 联动 / 产物 */
 export type StepKind =
+	| "jev"
 	| "thinking"
 	| "memory"
+	| "knowledge"
 	| "connector"
 	| "mcp"
 	| "skill"
@@ -28,9 +38,17 @@ export type StepKind =
 	| "bot"
 	| "artifact";
 export type StepStatus = "active" | "done" | "error";
-/** 标题用的动作键：非「工具」类按种类；工具类再按读 / 改 / 探索 / 搜索 / 联网 / 命令细分 */
+/** 标题用的动作键：非「工具」类按种类（记忆/知识库细分动作）；工具类按读 / 改 / 探索 / 搜索 / 联网 / 命令细分 */
 export type StepVerb =
 	| Exclude<StepKind, "tool">
+	| "memoryRecall"
+	| "memoryRead"
+	| "memorySave"
+	| "memoryForget"
+	| "knowledgeRecall"
+	| "knowledgeSearch"
+	| "knowledgeRead"
+	| "knowledgeWrite"
 	| "read"
 	| "edit"
 	| "explore"
@@ -56,6 +74,8 @@ export interface ProcessStep {
 	output: string;
 	/** 结构化工具结果 details（如 subagent 链式轨迹） */
 	details?: unknown;
+	/** 预备上下文步骤（Jev 路由 / 首轮自动召回记忆与知识库）的结构化元数据 */
+	contextMeta?: ContextStepMeta;
 }
 
 export type RunState = "running" | "waiting" | "done" | "stopped" | "error";
@@ -90,13 +110,16 @@ export function stepKindOf(name: string, args = ""): StepKind {
 	if (n === DELIVER_TOOL) return "artifact";
 	if (n.startsWith("mcp__") || n.startsWith("mcp_")) return "mcp";
 	if (/memory|remember|recall/.test(n)) return "memory";
+	if (/knowledge|obsidian|wiki/.test(n)) return "knowledge";
 	if (n === "skill" || /skill\.md/i.test(args)) return "skill";
-	if (/zotero|webdav|connector|knowledge/.test(n)) return "connector";
+	if (/zotero|webdav|connector/.test(n)) return "connector";
 	if (/[.:]/.test(n)) return "plugin";
 	return "tool";
 }
 
-function verbOf(kind: StepKind, name: string): StepVerb {
+function verbOf(kind: StepKind, name: string, args = ""): StepVerb {
+	if (kind === "memory") return memoryToolVerb(name, args);
+	if (kind === "knowledge") return knowledgeToolVerb(name, args);
 	if (kind !== "tool") return kind;
 	const category = categoryOf(name);
 	return category === "other" || category === "subagent" ? "tool" : category;
@@ -104,12 +127,18 @@ function verbOf(kind: StepKind, name: string): StepVerb {
 
 function toolStep(id: string, tool: UIToolCall): ProcessStep {
 	const kind = stepKindOf(tool.name, tool.args);
+	const isAcpPermission = tool.name.toLowerCase() === "antigravity_acp_permission";
+	const target = isAcpPermission
+		? "Antigravity 操作授权"
+		: kind === "memory" || kind === "knowledge"
+			? (contextToolTarget(kind, tool.args) ?? summarizeToolArgs(tool.args))
+			: summarizeToolArgs(tool.args);
 	return {
 		id,
 		kind,
-		verb: verbOf(kind, tool.name),
+		verb: verbOf(kind, tool.name, tool.args),
 		tool: tool.name,
-		target: summarizeToolArgs(tool.args),
+		target,
 		status: tool.state === "running" ? "active" : tool.state,
 		startedAt: tool.startedAt,
 		endedAt: tool.endedAt,
@@ -162,7 +191,10 @@ function stepsFromGroup(row: Extract<ChatRow, { kind: "metaGroup" }>): ProcessSt
 }
 
 export function stepsFromRows(rows: readonly ChatRow[]): ProcessStep[] {
-	return rows.flatMap((row) => (row.kind === "metaGroup" ? stepsFromGroup(row) : []));
+	const jevSteps = jevStepsFromRows(rows);
+	const recallSteps = recallStepsFromRows(rows);
+	const workSteps = rows.flatMap((row) => (row.kind === "metaGroup" ? stepsFromGroup(row) : []));
+	return [...jevSteps, ...recallSteps, ...workSteps];
 }
 
 function subagentRunsFromRows(rows: readonly ChatRow[]): SubagentRunUi[] {

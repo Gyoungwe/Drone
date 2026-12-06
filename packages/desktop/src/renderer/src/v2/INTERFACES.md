@@ -376,9 +376,9 @@
 
 ## 设置、会话、文献、Bot、知识库、技能与手机互联细修（T827–T833）
 
-- **Jev 决策模型可用模型胶囊组（T827，`v2/settings/{DecisionModelFields,DecisionModelSection,decision-model-form.ts}`）**：
-  - `DecisionModelFields` 新增可用模型胶囊组，展示 `testDecisionModelConnection` 探测返回的可用 Jev 模型列表与当前激活模型（含版本标识），支持一键切换并经 `saveDecisionModelSettings` 持久化。
-  - 复用模板：`Rows / SettingRow / Segmented / StatusChip / StreamBar`、`pushToast`。
+- **Jev 决策模型可用模型胶囊组与模型设置区整合（T827 / T838，`v2/settings/{ProvidersTab,DecisionModelFields,DecisionModelSection,decision-model-form.ts,decision-model.css}`）**：
+  - `DecisionModelSection`（支持 `embedded` 模式）已并入 `ProvidersTab` 顶部「默认模型分配」分组，右侧收敛为单一 `role="switch"` 开关 + 细线胶囊 `配置/收起` 按钮；展开后提供可用模型胶囊组、密钥保存与 3 项决策点开关；下方提供商分组改名为「添加模型提供商」并展示 `~/.pi/agent/models.json` 与 `~/.pi/agent/auth.json` 存储位置说明。
+  - 复用模板：`Rows / SettingRow / StatusChip / StreamBar`、`pushToast`。
 - **回合底栏维度切换与独立记忆模块（T828，`v2/conversation/{V2TurnFooter,ContextView,MemoryContextModule,context-view.css}`）**：
   - `V2TurnFooter` 支持点击切换底栏指标维度（Token / 耗时 / 费用等），`ContextView` 去除重复记忆块并由独立 `<MemoryContextModule />` 承接本会话持久记忆与上下文注入明细。
   - 复用模板：`Fold`、`styles/drone-tokens.css` 语义 Token。
@@ -397,3 +397,26 @@
 - **移动端 6 位纯数字配对码与记住设备重连（T833，`mobile-bridge/{MobilePairingGate,MobileBootstrapHost,device-credentials.ts,ws-ipc-transport.ts}`、`v2/settings/{MobileLinkTab,MobileLinkSections}`）**：
   - `MobilePairingGate` 改为 6 位纯数字配对 OTP 输入（匹配桌面端 `MobileLinkSections` 展示）并支持「记住此设备」凭据持久化，断线或重开后经 `device-credentials.ts` + `ws-ipc-transport.ts` 自动重连。
   - 复用模板：`EditorialModal` 风格卡片、`StatusChip`、`pushToast`。
+
+## 全站 26 项细修与体验升级（T839a–T839e）
+
+- **设置、壳体、输入框与扫码配对收口（T839a，`v2/settings/*`、`v2/blocks/ConversationBlock.tsx`、`v2/{sidebar,composer}.css`、`mobile-bridge/MobilePairingGate.tsx`）**：
+  - `ProvidersTab` 暴露可点击 `~/.pi/agent/models.json` 与 `auth.json` 按钮（经 `openResourceExternal` 自动创建 `{}` 或打开目录）；`DecisionModelSection` 补齐底线；`.v2-prov-auth-badge` 解除 180px 截断；`SettingsSheet` 左栏收窄为 136px（`drone.v2.rail.settings.v2`）；`ConversationBlock` 补齐 40px `sideHeader`；`WorkbenchNav` 导航/会话组加半透明语义蒙版；`composer.css` 外层 `:focus-within` 替代内部聚焦框；`MobileLinkSections` / `MobilePairingGate` 移除 6 位配对码仅保留扫码与记住设备重连。
+- **文献阅读与书架升级（T839b，`v2/literature/{LiteratureTopbar,LiteratureBookshelf,LiteratureCoverThumb,LiteratureParallelView,LiteratureMarkPopover,LiteratureToolPopovers,LiteratureAnnotationsOverlay}`）**：
+  - 书架新增 5 类科研文献分类栏与真实 PDF 首页封面缩略图；阅读器顶栏统一为标记/译/全/Paper2Agent 图标条，开启「全」进入 1:1 左右对照悬停联动并自动展开目录，零底部划词面板。复用 `WorkbenchShell`、`StatusChip`、`pushToast`。
+- **Bot 能力分组、双层记忆与技能来源同级化（T839c，`v2/bots/{CapabilitySection,bot-tool-catalog.ts,BotSideMemorySection}`、`v2/skills/{SkillsView,SkillsParts,builtin-skill-repos.tsx}`）**：
+  - Bot 能力全部归入语义分组；右栏记忆拆分为「全局记忆 / 项目记忆 `MEMORY.md`」；技能页移除顶部横幅，内置源与社区源同级列出并附可点击目录说明。复用 `DocShell`、`StatusChip`。
+- **知识库深度整理、记忆归并、Wiki 短名与日程周视图（T839d，`v2/knowledge/{wiki-node-names.ts,VaultDeepContentTidyModal,MemoryConsolidateModal,MemoryLayerBar}`、`v2/schedule/{ScheduleCalendarView,ScheduleWeekTimeline,ScheduleCreateModal,manual-plans.ts}`）**：
+  - Wiki 节点自动中文/清洗短名；知识库能力条新增「深度内容整理」与记忆「主题分组 / 整理记忆」归并弹窗；日程页支持「月 / 周」切换与点击格子起止时间新建手动计划或 Bot 任务。复用 `EditorialModal`、`WorkbenchShell`。
+- **主会话进程流 Jev 第一行与记忆/知识库召回同轨（T839e，`v2/conversation/{ProcessBlock,process-context-steps.ts,JevRouteNote,StepKindChip}`、`shared/src/context-recall.ts`）**：
+  - `ProcessBlock` 将 `Jev` 置顶第 1 行，紧随首轮自动召回与 Agent 主动召集的 `记忆` / `知识库` 步骤，与思考/工具调用同轨呈现。
+
+## 文献 Top Layer 弹层、1:1 原版对照阅读、技能双层仓库目录与 ACP 权限桥接（T840a–T840c）
+
+- **文献顶栏原生 `popover="auto"` + CSS Anchor 弹层与 1:1 真实 PDF 对照（T840a，`v2/literature/{LiteratureToolPopovers,LiteratureMarkPopover,LiteratureParallelView,LiteratureCanvas,pdf-layout-blocks.ts,pdf-figure-crops.ts,use-lit-pdf-reader.ts,literature-upgrade.css}`）**：
+  - `LiteratureToolPopovers` / `LiteratureMarkPopover` 改用 Chromium 原生 Top Layer `popover="auto"` + `anchor-name` / `position-anchor` / `position-try-fallbacks: flip-block, flip-inline`，脱离顶栏 `overflow` 裁切，零越界。
+  - `LiteratureParallelView`（`pdfCanvasRef / pdfPageSize / pdfRendering / blocks`）左侧直接渲染真实 PDF `<canvas>` 与版面坐标热区，右侧由 `pdf-layout-blocks.ts` 保留文章大标题 / 章节标题 / 正文层级，并由 `pdf-figure-crops.ts` 裁切原图嵌入译文流，双侧悬停与滚动 1:1 联动。复用 `WorkbenchShell`、`v2-cap-btn`。
+- **技能两级来源仓库目录模板（T840b，`v2/skills/{SkillRepoGroupList,SkillRepoActions,skill-repo-groups.ts,SkillsParts,skills.css}`）**：
+  - `SkillRepoGroupList` + `skill-repo-groups.ts` 将已安装技能按上游来源仓库归组为「顶部仓库分类跳转目录条 → 一级仓库标题（含 `Gyoungwe/Drone` 与第三方仓库）→ 二级缩进技能列表」，`RepoGroupActions`（`SkillRepoActions.tsx`）统一全部仓库标题右侧「检查更新 / 更新」排版。复用 `CapabilityRow`、`SkillPreviewPane`、`v2-cap-btn`。
+- **Antigravity ACP 权限桥接与过程块文案（T840c，`backend/src/session-engine/antigravity-acp-permission.ts`、`v2/conversation/{process-model.ts,step-text.ts}`）**：
+  - `ProcessBlock` 识别 `antigravity_acp_permission`，展示「等待 / 已完成 / 失败 Antigravity 操作授权」而非原始 UUID；后端通过 `INTERNAL_PROVIDER_BRIDGE_TOOLS` 与 `protectInternalProviderBridgeTools` 防止 Bot 切换裁剪并联动会话权限模式（`default` 经 `AskGate` 弹窗选择、`fullAccess` 自动放行）。

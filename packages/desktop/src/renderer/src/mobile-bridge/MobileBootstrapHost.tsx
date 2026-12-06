@@ -34,7 +34,9 @@ export function MobileBootstrapHost() {
 				transportRef.current?.disconnect();
 				transportRef.current = null;
 				setWindowPi(undefined);
-				setNotice("设备授权已被桌面端吊销，请重新扫码或输入配对码 / Device authorization revoked");
+				setNotice(
+					"设备授权已被桌面端吊销，请重新扫描二维码配对 / Device authorization revoked, scan QR again",
+				);
 				setReady(false);
 			},
 		});

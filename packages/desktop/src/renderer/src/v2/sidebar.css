@@ -86,13 +86,24 @@
 	border-top: 0;
 }
 
+:root[data-ui="v2"] .workbench-nav.is-wide .workbench-nav-list {
+	padding: var(--space-1);
+	border: 1px solid color-mix(in srgb, var(--color-border) 82%, transparent);
+	border-radius: var(--radius-lg);
+	background: color-mix(in srgb, var(--color-surface) 72%, transparent);
+	backdrop-filter: blur(8px);
+}
+
 .v2-side {
 	display: flex;
 	flex-direction: column;
 	gap: var(--space-1);
 	margin-block-start: var(--space-2);
-	padding-block-start: var(--space-2);
-	border-top: 1px solid var(--color-border);
+	padding: var(--space-2) var(--space-1) var(--space-2) var(--space-2);
+	border: 1px solid color-mix(in srgb, var(--color-border) 82%, transparent);
+	border-radius: var(--radius-lg);
+	background: color-mix(in srgb, var(--color-surface) 72%, transparent);
+	backdrop-filter: blur(8px);
 	overscroll-behavior: contain;
 	scrollbar-gutter: stable;
 }
@@ -271,7 +282,7 @@
 	position: relative;
 	display: flex;
 	flex: none;
-	inline-size: clamp(160px, var(--v2-rail-w), 38dvw);
+	inline-size: clamp(var(--v2-rail-min, 160px), var(--v2-rail-w), 38dvw);
 	min-block-size: 0;
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChildUsageRecord } from "../src/tools/subagent/runner";
+import { buildChildUsageRecord, resolveChildAntigravityPermissionMode } from "../src/tools/subagent/runner";
 
 describe("subagent runner UsageRecord helper", () => {
 	it("builds a Pi 1.8 UsageRecord when child session has tokens and an active model", () => {
@@ -38,5 +38,45 @@ describe("subagent runner UsageRecord helper", () => {
 				undefined,
 			),
 		).toBeUndefined();
+	});
+});
+
+describe("resolveChildAntigravityPermissionMode", () => {
+	const fullParent = () => "fullAccess" as const;
+
+	it("never auto-allows when child permission is ask, depth > 1, or parentHasUser is false", () => {
+		expect(
+			resolveChildAntigravityPermissionMode(
+				{ permission: "ask", depth: 1, parentHasUser: true, parentSessionId: "p1" },
+				fullParent,
+			),
+		).toBe("default");
+		expect(
+			resolveChildAntigravityPermissionMode(
+				{ permission: "full", depth: 2, parentHasUser: true, parentSessionId: "p1" },
+				fullParent,
+			),
+		).toBe("default");
+		expect(
+			resolveChildAntigravityPermissionMode(
+				{ permission: "full", depth: 1, parentHasUser: false, parentSessionId: "p1" },
+				fullParent,
+			),
+		).toBe("default");
+	});
+
+	it("returns fullAccess only when both child invariant and parent mode allow fullAccess", () => {
+		expect(
+			resolveChildAntigravityPermissionMode(
+				{ permission: "full", depth: 1, parentHasUser: true, parentSessionId: "p1" },
+				fullParent,
+			),
+		).toBe("fullAccess");
+		expect(
+			resolveChildAntigravityPermissionMode(
+				{ permission: "full", depth: 1, parentHasUser: true, parentSessionId: "p1" },
+				() => "default",
+			),
+		).toBe("default");
 	});
 });

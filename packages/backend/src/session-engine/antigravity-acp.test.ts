@@ -20,13 +20,28 @@ import {
 	resolveAntigravityAcpExtensionPath,
 	wrapAntigravityProvider,
 } from "./antigravity-acp";
-import { createPiJiti, resolveAntigravityPackageDir } from "./antigravity-local";
+import { createPiJiti, preferUnpackedAsarPath, resolveAntigravityPackageDir } from "./antigravity-local";
 import { SessionEngine } from "./engine";
 
 it("resolves the official pi-antigravity-acp-provider extension entry on disk", () => {
 	const entryPath = resolveAntigravityAcpExtensionPath();
 	expect(entryPath).toMatch(/pi-antigravity-acp-provider[/\\]extensions[/\\]index\.ts$/);
 	expect(existsSync(entryPath)).toBe(true);
+});
+
+it("rewrites app.asar paths to app.asar.unpacked when the unpacked target exists on disk", () => {
+	const posixAsar =
+		"/Applications/Drone.app/Contents/Resources/app.asar/node_modules/pi-antigravity-acp-provider/src/acp/connection.ts";
+	const posixUnpacked =
+		"/Applications/Drone.app/Contents/Resources/app.asar.unpacked/node_modules/pi-antigravity-acp-provider/src/acp/connection.ts";
+	expect(preferUnpackedAsarPath(posixAsar, (p) => p === posixUnpacked)).toBe(posixUnpacked);
+	expect(preferUnpackedAsarPath(posixAsar, () => false)).toBe(posixAsar);
+
+	const winAsar =
+		"C:\\Drone\\resources\\app.asar\\node_modules\\pi-antigravity-acp-provider\\src\\acp\\connection.ts";
+	const winUnpacked =
+		"C:\\Drone\\resources\\app.asar.unpacked\\node_modules\\pi-antigravity-acp-provider\\src\\acp\\connection.ts";
+	expect(preferUnpackedAsarPath(winAsar, (p) => p === winUnpacked)).toBe(winUnpacked);
 });
 
 it("exposes antigravity-acp with OAuth login in SettingsService and LoginService without an open session", async () => {
@@ -103,19 +118,25 @@ it("forwards provider, permission tool, commands, and lifecycle hooks via inline
 	expect(extension?.handlers.get("session_shutdown")?.length ?? 0).toBeGreaterThan(0);
 });
 
-it("clears profile-scoped credentials only for antigravity-acp", async () => {
+it("clears profile-scoped and drone-isolated credentials only for antigravity-acp", async () => {
 	const agentDir = await mkdtemp(join(tmpdir(), "drone-agy-acp-"));
 	const profileDir = join(agentDir, "antigravity-acp-provider", "gemini", "antigravity-acp");
 	const tokenFile = join(profileDir, "acp_token.json");
+	const droneAgyDir = join(agentDir, "drone", "antigravity", "gemini", "antigravity-cli");
+	const droneTokenFile = join(droneAgyDir, "antigravity-oauth-token");
 	try {
 		await mkdir(profileDir, { recursive: true });
 		await writeFile(tokenFile, JSON.stringify({ refresh_token: "test" }), "utf8");
+		await mkdir(droneAgyDir, { recursive: true });
+		await writeFile(droneTokenFile, JSON.stringify({ refresh_token: "drone-test" }), "utf8");
 
 		await clearAntigravityAcpCredentialsForProvider("openai-codex", agentDir);
 		expect(existsSync(tokenFile)).toBe(true);
+		expect(existsSync(droneTokenFile)).toBe(true);
 
 		await clearAntigravityAcpCredentialsForProvider(ANTIGRAVITY_ACP_PROVIDER_ID, agentDir);
 		expect(existsSync(profileDir)).toBe(false);
+		expect(existsSync(droneTokenFile)).toBe(false);
 	} finally {
 		await rm(agentDir, { recursive: true, force: true });
 	}

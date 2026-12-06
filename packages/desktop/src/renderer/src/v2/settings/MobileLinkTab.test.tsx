@@ -126,15 +126,15 @@ describe("MobileLinkView", () => {
 		expect(stored.accessMode).toBe("readonly");
 	});
 
-	it("regenerates 6-digit numeric pairing code and toggles mobile preview", () => {
+	it("renders QR-only pairing without 6-digit code UI and toggles mobile preview", () => {
 		render(<MobileLinkView />);
 
-		const otpNode = screen.getByTestId("v2-mlink-otp-code");
-		expect(otpNode.textContent).toMatch(/^\d{3} \d{3}$/);
-		expect(screen.getByTestId("v2-mlink-copy-otp")).toBeTruthy();
+		expect(screen.getByTestId("v2-mlink-qr-svg")).toBeTruthy();
+		expect(screen.queryByTestId("v2-mlink-otp-code")).toBeNull();
+		expect(screen.queryByTestId("v2-mlink-copy-otp")).toBeNull();
 
 		fireEvent.click(screen.getByTestId("v2-mlink-refresh-otp"));
-		expect(screen.getByTestId("v2-mlink-otp-code").textContent).toMatch(/^\d{3} \d{3}$/);
+		expect(screen.getByTestId("v2-mlink-qr-svg")).toBeTruthy();
 
 		fireEvent.click(screen.getByTestId("v2-mlink-preview-mobile"));
 		expect(useMobileNavStore.getState().forcedPreview).toBe(true);
@@ -198,7 +198,7 @@ describe("MobileLinkView live host integration", () => {
 	});
 });
 
-describe("MobilePairingGate remembered device & numeric OTP", () => {
+describe("MobilePairingGate remembered device & QR-only guidance", () => {
 	let fetchSpy: { mockRestore: () => void } | null = null;
 
 	beforeEach(async () => {
@@ -214,13 +214,10 @@ describe("MobilePairingGate remembered device & numeric OTP", () => {
 		fetchSpy = null;
 	});
 
-	it("renders 6-digit numeric OTP input with inputMode=numeric and default-checked remember device", async () => {
+	it("renders QR-only guidance card without manual 6-digit pairing input", async () => {
 		render(<MobilePairingGate onPaired={vi.fn(async () => undefined)} />);
-		const otpInput = await screen.findByPlaceholderText("000 000");
-		expect(otpInput.getAttribute("inputmode")).toBe("numeric");
-		expect(otpInput.getAttribute("autocomplete")).toBe("one-time-code");
-		const rememberBox = screen.getByTestId("v2-mobile-remember-device") as HTMLInputElement;
-		expect(rememberBox.checked).toBe(true);
+		expect(await screen.findByTestId("v2-mobile-qr-only-card")).toBeTruthy();
+		expect(screen.queryByPlaceholderText("000 000")).toBeNull();
 	});
 
 	it("preserves remembered credentials on transient network error and shows reconnect card", async () => {

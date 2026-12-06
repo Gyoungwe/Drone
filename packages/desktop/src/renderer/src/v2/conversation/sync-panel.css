@@ -4,6 +4,14 @@
  * 代码块、明细标签沿用 conversation.css / popups.css。
  */
 
+.v2-sync-aside-label {
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 18px;
+	color: var(--color-ink-2);
+	letter-spacing: 0.01em;
+}
+
 .v2-sync {
 	display: flex;
 	min-height: 0;
@@ -33,7 +41,6 @@
 	align-items: center;
 	gap: var(--space-2);
 	min-inline-size: 0;
-	padding-inline-end: 30px;
 }
 
 .v2-task-title {

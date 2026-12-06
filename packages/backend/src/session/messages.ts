@@ -1,5 +1,4 @@
 import {
-	BOT_PROPOSAL_CUSTOM_TYPE,
 	extractBotProposalMessage,
 	extractSubagentRuns,
 	type ImageInput,
@@ -9,7 +8,6 @@ import {
 	progressDisplay,
 	publicTimeline,
 	reportedUsage,
-	routeHintDisplay,
 	type SessionMessage,
 	type SessionToolCall,
 	SUBAGENT_DISPATCH_CUSTOM_TYPE,
@@ -19,9 +17,9 @@ import {
 	subagentDispatchRecordFromUnknown,
 	subagentResultRecordFromUnknown,
 	subagentRunDataFromPanelRun,
-	taskStatusDisplay,
 } from "@drone/shared";
 import { parseSessionEntries, type SessionEntry, type SessionManager } from "../session-engine/sdk";
+import { customAssistantMessage, customEntryRawMessage } from "./custom-entries";
 
 /** pi 消息 → 中立 SessionMessage 的纯函数集（历史回放 / fork / recall / 导出共用）。 */
 
@@ -203,7 +201,7 @@ export function readRawMessagesFromContent(content: string): RawMessage[] {
 		if (entry.type === "message") return [entry.message];
 		if (entry.type === "custom_message")
 			return [{ ...entry, role: "custom", timestamp: new Date(entry.timestamp).getTime() }];
-		const panel = subagentPanelRawMessage(entry);
+		const panel = customEntryRawMessage(entry);
 		return panel ? [panel] : [];
 	});
 	return raw as RawMessage[];
@@ -217,28 +215,8 @@ export function readSessionMessagesFromContent(
 	return toSessionMessages(project ? project(raw) : raw);
 }
 
-function subagentPanelRawMessage(entry: {
-	type: string;
-	customType?: unknown;
-	data?: unknown;
-	timestamp?: string;
-}): RawMessage | null {
-	if (entry.type !== "custom" || typeof entry.customType !== "string") return null;
-	if (
-		entry.customType !== SUBAGENT_DISPATCH_CUSTOM_TYPE &&
-		entry.customType !== SUBAGENT_RESULT_CUSTOM_TYPE &&
-		entry.customType !== BOT_PROPOSAL_CUSTOM_TYPE
-	)
-		return null;
-	return {
-		role: "custom",
-		customType: entry.customType,
-		details: entry.data,
-		timestamp: entry.timestamp ? new Date(entry.timestamp).getTime() : Date.now(),
-	};
-}
 export function subagentPanelRawMessages(branch: readonly SessionEntry[]): RawMessage[] {
-	return branch.map(subagentPanelRawMessage).filter((message): message is RawMessage => message !== null);
+	return branch.map(customEntryRawMessage).filter((message): message is RawMessage => message !== null);
 }
 export interface ToSessionMessagesOptions {
 	liveSubagentRunIds?: ReadonlySet<string>;
@@ -323,31 +301,9 @@ export function toSessionMessages(
 			out.push({ role: "botProposal", ...botProposal });
 			continue;
 		}
-		const report = taskStatusDisplay(raw);
-		if (report) {
-			out.push({
-				role: "assistant",
-				hostStatus: true,
-				...(report.taskView ? { taskView: report.taskView } : {}),
-				text: report.text,
-				timestamp: report.timestamp,
-				thinking: "",
-				tools: [],
-				images: [],
-			});
-			continue;
-		}
-		const route = routeHintDisplay(raw);
-		if (route) {
-			out.push({
-				role: "assistant",
-				text: "",
-				timestamp: route.timestamp,
-				thinking: "",
-				tools: [],
-				images: [],
-				route: route.route,
-			});
+		const customAssistant = customAssistantMessage(raw);
+		if (customAssistant) {
+			out.push(customAssistant);
 			continue;
 		}
 		if (raw.role === "user") {

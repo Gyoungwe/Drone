@@ -1,5 +1,6 @@
 import type { MilestoneLabel } from "../../components/shell/splash/draw-milestones";
 import type { useT } from "../../i18n";
+import { domainLabel } from "./process-context-steps";
 import type { ProcessStep, RunModel, RunState } from "./process-model";
 
 export interface StreamTick {
@@ -10,10 +11,48 @@ export interface StreamTick {
 
 type T = ReturnType<typeof useT>;
 
-/** 步骤标题：进行态 / 完成态（「正在读取 → 已读取」）；出错为「{种类}调用失败」 */
-export function stepTitle(step: ProcessStep, t: T): string {
+/** 步骤标题：预备上下文步骤（Jev / 首轮记忆与知识库召回）按结构化元数据格式化；其余按进行态 / 完成态；出错为「{种类}调用失败」 */
+export function stepTitle(step: ProcessStep, t: T, lang = "zh"): string {
+	if (step.tool.toLowerCase() === "antigravity_acp_permission") {
+		const isEn = lang.startsWith("en");
+		if (step.status === "error") return isEn ? "Antigravity permission failed" : "Antigravity 操作授权失败";
+		if (step.status === "done")
+			return isEn ? "Antigravity permission confirmed" : "已完成 Antigravity 操作授权";
+		return isEn ? "Waiting for Antigravity permission" : "等待 Antigravity 操作授权";
+	}
 	if (step.status === "error")
 		return t("message.v2.step.failedTitle", { kind: t(`message.v2.kind.${step.kind}`) });
+	if (step.contextMeta?.type === "jev") {
+		const { route } = step.contextMeta;
+		const domains = route.domains.length
+			? route.domains.map((id) => domainLabel(id, lang)).join(" · ")
+			: t("message.v2.jevRoute.general");
+		if (route.named.length > 0) {
+			return t("message.v2.jevRoute.routedWithSkills", {
+				domains,
+				skills: route.named.join(", "),
+			});
+		}
+		return t("message.v2.jevRoute.routedTo", { domains });
+	}
+	if (step.contextMeta?.type === "memoryRecall") {
+		const { durableCount, observationCount } = step.contextMeta;
+		const total = durableCount + observationCount;
+		if (durableCount > 0 && observationCount > 0) {
+			return t("message.v2.contextRecall.memoryBoth", {
+				total,
+				durable: durableCount,
+				observation: observationCount,
+			});
+		}
+		if (durableCount > 0) {
+			return t("message.v2.contextRecall.memoryDurable", { count: durableCount });
+		}
+		return t("message.v2.contextRecall.memoryObservation", { count: observationCount });
+	}
+	if (step.contextMeta?.type === "knowledgeRecall") {
+		return t("message.v2.contextRecall.knowledge", { count: step.contextMeta.knowledgeCount });
+	}
 	return t(`message.v2.verb.${step.verb}.${step.status === "done" ? "done" : "pending"}`);
 }
 
@@ -40,10 +79,10 @@ export function streamTicks(run: RunModel): StreamTick[] {
 	}));
 }
 
-export function runHeadline(run: RunModel, t: T): string {
+export function runHeadline(run: RunModel, t: T, lang = "zh"): string {
 	if (run.headline) return run.headline;
 	const active = run.steps.findLast((s) => s.status === "active");
-	if (run.state === "running") return active ? stepTitle(active, t) : t("message.v2.headline.running");
+	if (run.state === "running") return active ? stepTitle(active, t, lang) : t("message.v2.headline.running");
 	if (run.state === "waiting") return t("message.v2.headline.waiting");
 	return run.state === "done" ? t("message.v2.headline.done") : t(`message.v2.state.${run.state}`);
 }
@@ -54,7 +93,7 @@ const MEADOW_DEFAULTS = ["search", "analyze", "collab", "deliver"] as const;
  * 会话草坪四个地标的注释：本轮步骤够 4 个时按顺序均匀取 4 步（进行态 → 完成态），
  * 不够时用默认的科研闭环文案（检索 → 分析 → 协同与撰写 → 交付）补齐；失败的步骤注释为「{种类}调用失败」；一轮已结束时，做完的步骤一律用完成态。
  */
-export function meadowLabels(run: RunModel | null, t: T): MilestoneLabel[] {
+export function meadowLabels(run: RunModel | null, t: T, lang = "zh"): MilestoneLabel[] {
 	const steps = run?.steps ?? [];
 	const live = run?.state === "running" || run?.state === "waiting";
 	return MEADOW_DEFAULTS.map((key, k) => {
@@ -62,7 +101,7 @@ export function meadowLabels(run: RunModel | null, t: T): MilestoneLabel[] {
 		if (!step)
 			return { pending: t(`message.v2.meadow.${key}.pending`), done: t(`message.v2.meadow.${key}.done`) };
 		if (step.status === "error") {
-			const failed = stepTitle(step, t);
+			const failed = stepTitle(step, t, lang);
 			return { pending: failed, done: failed, failed: true };
 		}
 		const verb = `message.v2.verb.${step.verb}` as const;

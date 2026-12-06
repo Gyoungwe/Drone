@@ -26,7 +26,7 @@ import {
 	toCustomModelInput,
 } from "./provider-model-overrides";
 import { syncUpstreamProviderModels } from "./provider-model-sync";
-import { extractExecutorErrorFromAssistant } from "./provider-probe-error";
+import { extractExecutorErrorFromAssistant, planProviderProbe } from "./provider-probe-error";
 
 /** 内置 provider id 集合与需多步云交互认证（非单步 API Key 提示）的云提供商集合 */
 const BUILTIN_PROVIDER_IDS = new Set(builtinProviders().map((p) => p.id));
@@ -41,8 +41,6 @@ type JsonObject = Record<string, unknown>;
 
 /** 联网刷新模型目录的整体超时（SDK fetchWithRetry 默认无超时，网络不可达时会一直挂） */
 const NETWORK_REFRESH_TIMEOUT_MS = 15_000;
-const PROVIDER_TEST_TIMEOUT_MS = 15_000;
-const OPENAI_CODEX_PROBE_MODELS = ["gpt-6.1-sol", "gpt-6-sol", "gpt-6-astra"] as const;
 
 /** models.json 支持 JSONC 注释；写入时统一输出纯 JSON */
 function stripJsonComments(raw: string): string {
@@ -370,33 +368,31 @@ export class SettingsService implements SettingsServicePort {
 		const runtime = await this.getRuntime();
 		const status = runtime.getProviderAuthStatus(providerId);
 		if (!status.configured) return { ok: false, error: "未配置凭证" };
-		const models = runtime.getModels(providerId);
-		const model = modelId
-			? runtime.getModel(providerId, modelId)
-			: ((providerId === "openai-codex"
-					? OPENAI_CODEX_PROBE_MODELS.map((id) => models.find((candidate) => candidate.id === id)).find(
-							Boolean,
-						)
-					: undefined) ?? models[0]);
-		if (!model) return { ok: false, error: "该 provider 下没有可用模型" };
+		const plan = planProviderProbe(
+			providerId,
+			runtime.getModels(providerId),
+			modelId ? runtime.getModel(providerId, modelId) : undefined,
+		);
+		if (!plan.model) return { ok: false, error: "该 provider 下没有可用模型" };
+		const { model, timeoutMs, timeoutLabel, reasoning } = plan;
 		const controller = new AbortController();
 		let timeout: ReturnType<typeof setTimeout> | undefined;
 		const deadline = new Promise<never>((_resolve, reject) => {
 			timeout = setTimeout(() => {
 				controller.abort();
-				reject(new Error("连接测试超时（15 秒）"));
-			}, PROVIDER_TEST_TIMEOUT_MS);
+				reject(new Error(timeoutLabel));
+			}, timeoutMs);
 		});
 		try {
 			const response = await Promise.race([
 				runtime.completeSimple(
 					model,
 					{ messages: [{ role: "user", content: "ping", timestamp: Date.now() }] },
-					{ signal: controller.signal, timeoutMs: PROVIDER_TEST_TIMEOUT_MS, maxRetries: 0 },
+					{ signal: controller.signal, timeoutMs, maxRetries: 0, ...(reasoning ? { reasoning } : {}) },
 				),
 				deadline,
 			]);
-			if (controller.signal.aborted) return { ok: false, modelId: model.id, error: "连接测试超时（15 秒）" };
+			if (controller.signal.aborted) return { ok: false, modelId: model.id, error: timeoutLabel };
 			if (response.stopReason === "aborted") return { ok: false, modelId: model.id, error: "模型请求已中断" };
 			if (response.stopReason === "error") {
 				return { ok: false, modelId: model.id, error: response.errorMessage || "模型请求失败" };
@@ -407,7 +403,7 @@ export class SettingsService implements SettingsServicePort {
 			return { ok: true, modelId: model.id };
 		} catch (error) {
 			const message = controller.signal.aborted
-				? "连接测试超时（15 秒）"
+				? timeoutLabel
 				: error instanceof Error
 					? error.message
 					: String(error);

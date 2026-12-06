@@ -43,6 +43,8 @@ export interface KnActions {
 	zoomBy: (factor: number) => void;
 }
 
+export type VaultModalKind = "bind" | "tidy" | "post-bind" | "deep-tidy" | null;
+
 export interface KnView {
 	data: KbData;
 	nav: NavState;
@@ -57,8 +59,8 @@ export interface KnView {
 	/** 知识库 / Wiki 的数据来源状态（pi-knowledge 读话题） */
 	vault: VaultStatus;
 	/** 绑定/整理弹窗状态 */
-	vaultModal: "bind" | "tidy" | "post-bind" | null;
-	setVaultModal: (modal: "bind" | "tidy" | "post-bind" | null) => void;
+	vaultModal: VaultModalKind;
+	setVaultModal: (modal: VaultModalKind) => void;
 	/** 刚完成绑定的知识库目录（供绑定后体检与整理向导弹窗使用） */
 	postBindVaultPath: string;
 	/** 打开整理弹窗时是否自动触发一次健康体检与 tidyPlan 扫描 */
@@ -128,10 +130,10 @@ function usePendingBadgeCount(ready: boolean, cwd: string | null, paused: boolea
 }
 
 function useVaultModalControls() {
-	const [vaultModal, setVaultModalRaw] = useState<"bind" | "tidy" | "post-bind" | null>(null);
+	const [vaultModal, setVaultModalRaw] = useState<VaultModalKind>(null);
 	const [postBindVaultPath, setPostBindVaultPath] = useState("");
 	const [tidyAutoScan, setTidyAutoScan] = useState(false);
-	const setVaultModal = (modal: "bind" | "tidy" | "post-bind" | null) => {
+	const setVaultModal = (modal: VaultModalKind) => {
 		if (modal !== "tidy") setTidyAutoScan(false);
 		setVaultModalRaw(modal);
 	};

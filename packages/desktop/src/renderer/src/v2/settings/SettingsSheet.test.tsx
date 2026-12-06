@@ -35,15 +35,15 @@ describe("V2 SettingsSheet", () => {
 	});
 
 	it("lets the category rail be resized from its right-edge separator", () => {
-		localStorage.removeItem("drone.v2.rail.settings");
-		render(<SettingsSheet version="0.33.4" />);
+		localStorage.removeItem("drone.v2.rail.settings.v2");
+		render(<SettingsSheet version="0.37.0" />);
 		open("appearance");
 		const resizer = screen.getByTestId("v2-settings-rail-resizer");
-		expect(resizer.getAttribute("aria-valuenow")).toBe("220");
+		expect(resizer.getAttribute("aria-valuenow")).toBe("136");
 		fireEvent.keyDown(resizer, { key: "ArrowRight" });
-		expect(localStorage.getItem("drone.v2.rail.settings")).toBe("236");
+		expect(localStorage.getItem("drone.v2.rail.settings.v2")).toBe("152");
 		fireEvent.doubleClick(resizer);
-		expect(resizer.getAttribute("aria-valuenow")).toBe("220");
+		expect(resizer.getAttribute("aria-valuenow")).toBe("136");
 	});
 
 	it("lands legacy openWith categories on the matching tab", () => {

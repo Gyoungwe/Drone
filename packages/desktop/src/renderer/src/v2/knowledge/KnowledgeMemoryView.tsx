@@ -10,6 +10,7 @@ import { LayerToolbar, PageHead } from "./PageHead";
 import type { CognitiveLayer } from "./types";
 import { type KnView, useKnView } from "./use-kn-view";
 import { VaultBindModal } from "./VaultBindModal";
+import { VaultDeepContentTidyModal } from "./VaultDeepContentTidyModal";
 import { VaultPostBindModal } from "./VaultPostBindModal";
 import { VaultTidyReviewModal } from "./VaultTidyReviewModal";
 import { WikiLayer } from "./WikiLayer";
@@ -22,6 +23,7 @@ import "./knowledge-graph.css";
 import "./knowledge-svg.css";
 import "./knowledge-panels.css";
 import "./knowledge-vault-ui.css";
+import "./knowledge-deep-tidy.css";
 
 /**
  * V2「知识与记忆」三层工作台：统一挂在 WorkbenchShell 下（14px 圆角主框 + 自适应右侧关联溯源栏，无半透明蒙层）。
@@ -79,6 +81,13 @@ export function KnowledgeMemoryView({ initialLayer = "wiki" }: { initialLayer?: 
 					onMutated={() => view.refreshVault()}
 					onOpenBind={() => view.setVaultModal("bind")}
 					autoScan={view.tidyAutoScan}
+				/>
+			)}
+			{view.vaultModal === "deep-tidy" && (
+				<VaultDeepContentTidyModal
+					docs={view.data.docs}
+					cwd={view.memory.cwd}
+					onClose={() => view.setVaultModal(null)}
 				/>
 			)}
 		</WorkbenchShell>

@@ -1,3 +1,4 @@
+import { contextRecallDisplay } from "../context-recall";
 import {
 	buildLlmUiError,
 	buildStreamGuardUiError,
@@ -23,6 +24,8 @@ import { extractTodos, TODO_TOOL_NAME } from "../todo";
 import { reportedUsage } from "../usage-display";
 import { appendBotProposal, extractBotProposalMessage, extractToolProposal } from "./bot-proposal";
 import {
+	appendContextEvaporated,
+	appendContextRecall,
 	appendRouteHint,
 	emptyStreaming,
 	extractEditPatch,
@@ -343,27 +346,14 @@ export function reduceEvent(state: SessionTranscriptState, event: SessionEvent):
 				],
 			};
 		}
-		case "context_evaporated": {
-			if (!(event.count > 0)) return state;
-			const last = state.messages.at(-1);
-			if (last?.kind === "system" && last.evaporated) {
-				const merged = { ...last, evaporated: { count: last.evaporated.count + event.count } };
-				return { ...state, messages: [...state.messages.slice(0, -1), merged] };
-			}
-			return {
-				...state,
-				messages: [
-					...state.messages,
-					{
-						kind: "system" as const,
-						id: newMessageId(),
-						text: "",
-						timestamp: Date.now(),
-						evaporated: { count: event.count },
-					},
-				],
-			};
-		}
+		case "context_evaporated":
+			return appendContextEvaporated(state, event.count);
+		case "context_recall":
+			return appendContextRecall(state, {
+				id: `context-recall-${event.timestamp}`,
+				timestamp: event.timestamp,
+				recall: event.recall,
+			});
 		case "subagent_mutex": {
 			// 同一扩展的通知只保留一条：每次 openSession 都会重发互斥事件，而 loadHistory 会保留系统通知
 			if (
@@ -412,6 +402,8 @@ export function reduceEvent(state: SessionTranscriptState, event: SessionEvent):
 		case "message_start": {
 			const route = routeHintDisplay(event.message);
 			if (route) return appendRouteHint(state, route);
+			const recall = contextRecallDisplay(event.message);
+			if (recall) return appendContextRecall(state, recall);
 			// 防御：assistant 消息开始但容器不存在时（如 turn_start 缺失）补建
 			if (event.message.role === "assistant" && !state.streaming) {
 				state = {
@@ -486,6 +478,8 @@ export function reduceEvent(state: SessionTranscriptState, event: SessionEvent):
 			}
 			const route = routeHintDisplay(event.message);
 			if (route) return appendRouteHint(state, route);
+			const recall = contextRecallDisplay(event.message);
+			if (recall) return appendContextRecall(state, recall);
 			return acceptFinalSnapshot(state, event.message);
 		}
 		case "message_update": {

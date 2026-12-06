@@ -1,7 +1,6 @@
-import { readFileSync } from "node:fs";
+import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import type { Api, Provider } from "@earendil-works/pi-ai";
 import {
 	createEventBus,
@@ -20,20 +19,31 @@ import {
 	profileCredentialDir,
 	wrapAntigravityAuthAndRefresh,
 } from "./antigravity-acp-auth";
+import {
+	type AntigravityPermissionBridgeOptions,
+	ensureAntigravityPermissionToolActive,
+	wrapAntigravityExtensionApi,
+} from "./antigravity-acp-permission";
 import { wrapAntigravityEventStream } from "./antigravity-acp-stream";
+import {
+	buildDroneAgyArgs,
+	buildDroneAgyEnv,
+	droneAntigravityDirs,
+	hasDroneAgyLogin,
+} from "./antigravity-cli-login";
 import {
 	type AntigravityDetectedStatus,
 	createPiJiti,
 	detectAntigravityStatus,
 	ensureAntigravityAcpConfig,
 	hasProfileOAuthToken,
+	preferUnpackedAsarPath,
 	resolveAntigravityPackageDir,
 	resolveLocalAgyBinary,
 } from "./antigravity-local";
 
 export { ANTIGRAVITY_ACP_PROVIDER_ID, LEGACY_LOCAL_AGY_LOGIN_MARKER, LOCAL_AGY_LOGIN_MARKER };
 
-const PACKAGE_MANIFEST_SPECIFIER = "pi-antigravity-acp-provider/package.json";
 const DEFAULT_EXTENSION_ENTRY = "./extensions/index.ts";
 
 interface ExtensionPackageManifest {
@@ -69,9 +79,67 @@ interface LoadedAcpModules {
 export interface AntigravityConnectionFactoryDeps {
 	resolveLocalAgy?: () => string | null;
 	hasProfileToken?: () => boolean;
+	hasDroneCliLogin?: () => boolean;
 	isInteractiveLogin?: () => boolean;
 	applyInteractiveLoginEnv?: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
 	resolveManagedLaunch?: () => AntigravityAcpLaunchInfo;
+	resolveBundledNode?: () => string | null;
+}
+
+interface ClosableAcpConnection {
+	close?: () => Promise<void> | void;
+}
+
+const activeAcpConnections = new Set<ClosableAcpConnection>();
+
+export function resolveBundledNodeBinary(
+	resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath,
+	platform: NodeJS.Platform = process.platform,
+): string | null {
+	if (!resourcesPath) return null;
+	const candidate = join(resourcesPath, "plugin-runtime", platform === "win32" ? "node.exe" : "node");
+	try {
+		accessSync(candidate, constants.X_OK);
+		return statSync(candidate).isFile() ? candidate : null;
+	} catch {
+		return null;
+	}
+}
+
+export function applyBundledNodeEnv(
+	env: NodeJS.ProcessEnv | undefined,
+	bundledNode: string | null,
+): NodeJS.ProcessEnv | undefined {
+	if (!bundledNode) return env;
+	const next: NodeJS.ProcessEnv = { ...(env ?? process.env) };
+	if (!next.NODE) next.NODE = bundledNode;
+	const nodeDir = dirname(bundledNode);
+	const currentPath = next.PATH ?? next.Path ?? "";
+	const entries = currentPath.split(delimiter).filter(Boolean);
+	if (!entries.includes(nodeDir)) {
+		next.PATH = currentPath ? `${currentPath}${delimiter}${nodeDir}` : nodeDir;
+	}
+	return next;
+}
+
+function trackConnection<T>(conn: T): T {
+	const closable = conn as ClosableAcpConnection;
+	activeAcpConnections.add(closable);
+	if (typeof closable.close === "function") {
+		const originalClose = closable.close.bind(closable);
+		closable.close = () => {
+			activeAcpConnections.delete(closable);
+			return originalClose();
+		};
+	}
+	return conn;
+}
+
+/** Close all live Antigravity ACP connections after relogin or credential removal so the next turn reconnects cleanly. */
+export async function closeActiveAntigravityConnections(): Promise<void> {
+	const snapshot = [...activeAcpConnections];
+	activeAcpConnections.clear();
+	await Promise.allSettled(snapshot.map((conn) => Promise.resolve(conn.close?.())));
 }
 
 const runtimeState = {
@@ -80,13 +148,13 @@ const runtimeState = {
 
 /** Resolve the installed official `pi-antigravity-acp-provider` extension entry path on disk. */
 export function resolveAntigravityAcpExtensionPath(): string {
-	const require = createRequire(import.meta.url);
-	const manifestPath = require.resolve(PACKAGE_MANIFEST_SPECIFIER);
+	const pkgDir = resolveAntigravityPackageDir();
+	const manifestPath = resolve(pkgDir, "package.json");
 	const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as ExtensionPackageManifest;
 	const declared = Array.isArray(manifest.pi?.extensions)
 		? manifest.pi.extensions.find((item): item is string => typeof item === "string" && item.length > 0)
 		: undefined;
-	return resolve(dirname(manifestPath), declared ?? DEFAULT_EXTENSION_ENTRY);
+	return preferUnpackedAsarPath(resolve(pkgDir, declared ?? DEFAULT_EXTENSION_ENTRY));
 }
 
 function loadAntigravityAcpModules(): Promise<LoadedAcpModules> {
@@ -157,20 +225,35 @@ export function createAntigravityConnectionFactory(
 ): AcpConnectionFactory {
 	const resolveLocalAgy = deps.resolveLocalAgy ?? (() => resolveLocalAgyBinary());
 	const hasProfileToken = deps.hasProfileToken ?? (() => hasProfileOAuthToken(getAgentDir()));
+	const hasDroneCli = deps.hasDroneCliLogin ?? (() => hasDroneAgyLogin(getAgentDir()));
 	const isInteractiveLogin = deps.isInteractiveLogin ?? isAntigravityInteractiveLoginActive;
 	const applyInteractiveEnv = deps.applyInteractiveLoginEnv ?? applyAntigravityInteractiveLoginEnv;
+	const resolveBundledNode = deps.resolveBundledNode ?? (() => resolveBundledNodeBinary());
 
 	return (options) => {
 		const interactive = isInteractiveLogin();
+		const bundledNode = resolveBundledNode();
 		const baseEnv = options.env ? { ...options.env } : undefined;
 		if (interactive) {
-			const env = applyInteractiveEnv(baseEnv ?? { ...process.env });
-			return new ConnectionCtor({ ...options, env });
-		}
-		if (hasProfileToken() && canResolveManagedLaunch(deps.resolveManagedLaunch)) {
-			return new ConnectionCtor({ ...options, ...(baseEnv ? { env: baseEnv } : {}) });
+			const env = applyBundledNodeEnv(applyInteractiveEnv(baseEnv ?? { ...process.env }), bundledNode);
+			return trackConnection(new ConnectionCtor({ ...options, env }));
 		}
 		const agyBin = resolveLocalAgy();
+		if (agyBin && hasDroneCli()) {
+			const dir = getAgentDir();
+			return trackConnection(
+				new ConnectionCtor({
+					...options,
+					command: agyBin,
+					args: buildDroneAgyArgs(dir, false),
+					env: buildDroneAgyEnv(baseEnv ?? process.env, dir),
+				}),
+			);
+		}
+		if (hasProfileToken() && canResolveManagedLaunch(deps.resolveManagedLaunch)) {
+			const env = applyBundledNodeEnv(baseEnv, bundledNode);
+			return trackConnection(new ConnectionCtor({ ...options, ...(env ? { env } : {}) }));
+		}
 		if (agyBin) {
 			// Local `agy` Go CLI persists OAuth in `~/.gemini` + Keychain and never writes `acp_token.json`;
 			// clear profile overrides when falling back to local CLI without a profile token.
@@ -178,14 +261,17 @@ export function createAntigravityConnectionFactory(
 				delete baseEnv.GEMINI_HOME;
 				delete baseEnv.AGY_ACP_FORCE_FILE_STORAGE;
 			}
-			return new ConnectionCtor({
-				...options,
-				command: agyBin,
-				args: ["acp"],
-				...(baseEnv ? { env: baseEnv } : {}),
-			});
+			return trackConnection(
+				new ConnectionCtor({
+					...options,
+					command: agyBin,
+					args: ["acp"],
+					...(baseEnv ? { env: baseEnv } : {}),
+				}),
+			);
 		}
-		return new ConnectionCtor({ ...options, ...(baseEnv ? { env: baseEnv } : {}) });
+		const env = applyBundledNodeEnv(baseEnv, bundledNode);
+		return trackConnection(new ConnectionCtor({ ...options, ...(env ? { env } : {}) }));
 	};
 }
 
@@ -203,6 +289,8 @@ export function wrapAntigravityProvider<TApi extends Api>(
 	if (provider.id !== ANTIGRAVITY_ACP_PROVIDER_ID) return provider;
 	const authAndRefresh = wrapAntigravityAuthAndRefresh(provider, detectStatus, agentDir, {
 		ensureReady: ensureAntigravityAcpReady,
+		resolveLocalAgy: () => resolveLocalAgyBinary(),
+		onCredentialsChanged: () => closeActiveAntigravityConnections(),
 		...options,
 	});
 	const baseStream = provider.stream;
@@ -270,32 +358,21 @@ export async function registerAntigravityAcpProvider(runtime: ModelRuntime): Pro
  * with our profile-aware ACP connection factory and forwards its wrapped provider, permission tool,
  * `/antigravity-acp` commands, and lifecycle hooks.
  */
-export function createAntigravityAcpExtensionFactory(): ExtensionFactory {
+export function createAntigravityAcpExtensionFactory(
+	options?: AntigravityPermissionBridgeOptions,
+): ExtensionFactory {
 	return async (pi: ExtensionAPI) => {
 		ensureAntigravityAcpConfig(getAgentDir(), Boolean(resolveLocalAgyBinary()));
 		const { registerAntigravityAcp, AntigravityAcpConnection, resolveAntigravityAcpLaunch } =
 			await loadAntigravityAcpModules();
-		const wrappedPi = new Proxy(pi, {
-			get(target, prop, receiver) {
-				if (prop === "registerProvider") {
-					return (first: unknown, second?: unknown) => {
-						if (typeof first === "string") {
-							target.registerProvider(first, second as Parameters<ExtensionAPI["registerProvider"]>[1]);
-							return;
-						}
-						target.registerProvider(wrapAntigravityProvider(first as Provider<Api>));
-					};
-				}
-				const value = Reflect.get(target, prop, receiver);
-				return typeof value === "function" ? value.bind(target) : value;
-			},
-		});
+		const wrappedPi = wrapAntigravityExtensionApi(pi, wrapAntigravityProvider, options);
 		registerAntigravityAcp(
 			wrappedPi,
 			createAntigravityConnectionFactory(AntigravityAcpConnection, {
 				resolveManagedLaunch: resolveAntigravityAcpLaunch,
 			}),
 		);
+		ensureAntigravityPermissionToolActive(pi);
 	};
 }
 
@@ -304,7 +381,11 @@ export function createAntigravityAcpExtensionFactory(): ExtensionFactory {
  * accounts does not reuse the previously cached `acp_token.json`.
  */
 export async function clearAntigravityAcpProfileCredentials(agentDir = getAgentDir()): Promise<void> {
-	await rm(profileCredentialDir(agentDir), { recursive: true, force: true });
+	await Promise.all([
+		rm(profileCredentialDir(agentDir), { recursive: true, force: true }),
+		rm(droneAntigravityDirs(agentDir).root, { recursive: true, force: true }),
+	]);
+	await closeActiveAntigravityConnections();
 }
 
 export async function clearAntigravityAcpCredentialsForProvider(

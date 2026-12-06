@@ -1,5 +1,6 @@
 import type { PromptReceipt } from "@drone/shared";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import { INTERNAL_PROVIDER_BRIDGE_TOOLS } from "../services/session-codemode-and-tools";
 import { ToolManifest } from "../tools/manifest";
 import type { InterruptedToolCall } from "./interrupted-tools";
 
@@ -12,7 +13,9 @@ export function recoveryReadTools(
 	names: readonly string[],
 ): Set<string> {
 	const manifest = new ToolManifest(session);
-	return new Set(names.filter((name) => manifest.recoverySafe(name)));
+	return new Set(
+		names.filter((name) => manifest.recoverySafe(name) || INTERNAL_PROVIDER_BRIDGE_TOOLS.has(name)),
+	);
 }
 export class SessionRecovery {
 	private readonly requests = new Map<string, Promise<PromptReceipt>>();

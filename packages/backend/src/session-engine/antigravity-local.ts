@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import type { AntigravityUpdateResult, RuntimeEnvironmentStatus } from "@drone/shared";
 import { getAgentDir, VERSION as PI_SDK_VERSION } from "@earendil-works/pi-coding-agent";
+import { hasDroneAgyLogin } from "./antigravity-cli-login";
 import {
 	defaultExecFile,
 	type ExecFailureError,
@@ -53,8 +54,23 @@ export function createPiJiti(): { import(id: string): Promise<unknown> } {
 	return jitiMod.createJiti(import.meta.url, { interopDefault: true, fsCache: true });
 }
 
+/**
+ * Rewrite an Electron `app.asar` path to its physical `app.asar.unpacked` counterpart when present on disk.
+ * Required for `pi-antigravity-acp-provider` so its internal `import.meta.url` points outside `app.asar`
+ * when spawning `supervisor.mjs` via external Node.js.
+ */
+export function preferUnpackedAsarPath(
+	filePath: string,
+	exists: (candidate: string) => boolean = existsSync,
+): string {
+	const unpacked = filePath.replace(/([/\\])app\.asar([/\\])/u, "$1app.asar.unpacked$2");
+	return unpacked !== filePath && exists(unpacked) ? unpacked : filePath;
+}
+
 export function resolveAntigravityPackageDir(): string {
-	return dirname(createRequire(import.meta.url).resolve("pi-antigravity-acp-provider/package.json"));
+	return preferUnpackedAsarPath(
+		dirname(createRequire(import.meta.url).resolve("pi-antigravity-acp-provider/package.json")),
+	);
 }
 
 export function readPiSdkVersion(): string {
@@ -235,9 +251,10 @@ export async function detectAntigravityStatus(
 	const execFn = options.execFile ?? defaultExecFile;
 
 	const agyBin = resolveLocalAgyBinary({ homeDir, env, platform });
+	const hasDroneLogin = hasDroneAgyLogin(agentDir);
 	const hasProfileToken = hasProfileOAuthToken(agentDir);
 	const managedVersion = hasProfileToken || !agyBin ? readManagedAcpVersion(homeDir) : null;
-	const preferManaged = hasProfileToken && managedVersion !== null;
+	const preferManaged = !hasDroneLogin && hasProfileToken && managedVersion !== null;
 	const source = preferManaged ? "managed-acp" : agyBin ? "agy-cli" : managedVersion ? "managed-acp" : "none";
 	const version =
 		!preferManaged && agyBin && options.includeVersion !== false
@@ -250,7 +267,8 @@ export async function detectAntigravityStatus(
 		binaryPath: preferManaged ? null : agyBin,
 	} as const;
 
-	if (hasProfileToken) return { ...base, loggedIn: true, account: null, authMode: "profile-oauth" };
+	if (hasDroneLogin || hasProfileToken)
+		return { ...base, loggedIn: true, account: null, authMode: "profile-oauth" };
 	const keychainOk = options.keychainHasEntry
 		? await options.keychainHasEntry("gemini", "antigravity")
 		: await probeKeychain(homeDir, platform, execFn, !options.execFile);

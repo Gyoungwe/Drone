@@ -59,8 +59,49 @@ function subagentRunsOf(row: SubagentRow): readonly SubagentRunUi[] {
 	return row.kind === "streamingSubagents" ? row.runs : row.message.runs;
 }
 
+function isJevRouteRow(row: ChatRow): boolean {
+	return (
+		row.kind === "message" &&
+		row.message.kind === "assistant" &&
+		row.message.route?.source === "jev" &&
+		!row.message.text &&
+		!row.message.thinking &&
+		row.message.tools.length === 0
+	);
+}
+
+function isHiddenRouteRow(row: ChatRow): boolean {
+	return (
+		row.kind === "message" &&
+		row.message.kind === "assistant" &&
+		Boolean(row.message.route) &&
+		row.message.route?.source !== "jev" &&
+		!row.message.text &&
+		!row.message.thinking &&
+		row.message.tools.length === 0
+	);
+}
+
+function isContextRecallRow(row: ChatRow): boolean {
+	return (
+		row.kind === "message" &&
+		row.message.kind === "assistant" &&
+		Boolean(row.message.contextRecall) &&
+		!row.message.text &&
+		!row.message.thinking &&
+		row.message.tools.length === 0
+	);
+}
+
 function isProcessRow(row: ChatRow): boolean {
-	return row.kind === "metaGroup" || isProgressRow(row) || isSubagentRow(row);
+	return (
+		row.kind === "metaGroup" ||
+		isProgressRow(row) ||
+		isSubagentRow(row) ||
+		isJevRouteRow(row) ||
+		isContextRecallRow(row) ||
+		isHiddenRouteRow(row)
+	);
 }
 
 function isStoppedRow(row: ChatRow | undefined): boolean {
@@ -105,10 +146,11 @@ export function groupProcessRows(rows: ChatRow[]): ChatRowOrProcess[] {
 	const flush = (next?: ChatRow) => {
 		if (pending.length === 0) return;
 		const stoppedAfter = isStoppedRow(next);
-		if (pending.every(isSubagentRow)) {
+		const visible = pending.filter((row) => !isHiddenRouteRow(row));
+		if (visible.length === 0 || visible.every(isSubagentRow)) {
 			out.push(...pending);
-		} else if (pending.length === 1 && pending[0]?.kind === "metaGroup" && !stoppedAfter) {
-			out.push(pending[0]);
+		} else if (visible.length === 1 && visible[0]?.kind === "metaGroup" && !stoppedAfter) {
+			out.push(...pending);
 		} else {
 			out.push(buildSegment(pending, stoppedAfter));
 		}

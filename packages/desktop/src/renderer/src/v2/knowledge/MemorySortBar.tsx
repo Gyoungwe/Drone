@@ -64,15 +64,18 @@ export function SortedMemoryList({
 	return (
 		<div className="v2-kn-memory-groups" data-testid="v2-kn-memory-groups">
 			{groups.map((group) => (
-				<div key={group.key} className="v2-kn-memory-group" data-group={group.key}>
-					<div className="v2-kn-memory-group-head" data-testid="v2-kn-memory-group-head">
+				<details key={group.key} className="v2-kn-memory-group v2-kn-mem-group" data-group={group.key} open>
+					<summary
+						className="v2-kn-memory-group-head v2-kn-mem-group-sum"
+						data-testid="v2-kn-memory-group-head"
+					>
 						<span>{typeLabel(group.key)}</span>
 						<span className="v2-kn-memory-group-count">
 							{t("memoryPage.v2.memory.sort.groupCount", { count: group.items.length })}
 						</span>
-					</div>
+					</summary>
 					<div className={className}>{group.items.map(renderItem)}</div>
-				</div>
+				</details>
 			))}
 		</div>
 	);
