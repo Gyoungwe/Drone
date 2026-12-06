@@ -1,9 +1,17 @@
-import { HANDOFF_BRIEF_FIELDS, type HandoffRecord } from "@drone/shared";
+import type { HandoffRecord } from "@drone/shared";
 import { useT } from "../../i18n";
 import { useBotsStore } from "../../stores/bots";
 import { BotText, cleanBotText } from "./BotText";
 import { HandoffReportBlock } from "./HandoffReport";
 import type { HandoffState } from "./use-handoff";
+
+const HANDOFF_BRIEF_FIELDS = [
+	"goal",
+	"scope",
+	"acceptance",
+	"verification",
+	"deliverables",
+] as const satisfies readonly (keyof HandoffRecord["brief"])[];
 
 function useBotName(id: string | null): string | null {
 	const name = useBotsStore((s) => (id ? (s.rows.find((row) => row.bot.id === id)?.bot.name ?? id) : null));

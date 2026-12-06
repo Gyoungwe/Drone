@@ -75,6 +75,11 @@ afterEach(() => {
 	cleanup();
 	vi.restoreAllMocks();
 });
+const restorePi = () => {
+	cleanup();
+	vi.unstubAllGlobals();
+	vi.stubGlobal("React", React);
+};
 
 describe("SessionMeadow growth", () => {
 	it("grows toward the run's progress, pauses while waiting, regrows on a new turn and blooms when done", () => {
@@ -202,10 +207,7 @@ describe("V2 SyncPanel (unified single column: Task + Files + Context)", () => {
 		vi.stubGlobal("pi", host());
 		seed();
 	});
-	afterEach(() => {
-		vi.unstubAllGlobals();
-		vi.stubGlobal("React", React);
-	});
+	afterEach(restorePi);
 
 	it("renders Task checklist, deliverables, folders and context in one column without execution trace", async () => {
 		seed({
@@ -271,9 +273,8 @@ describe("V2 SidePane (headerless unified sidebar + single-line preview header)"
 		}),
 	);
 	afterEach(() => {
+		restorePi();
 		useUiStore.setState({ resourcePreview: null });
-		vi.unstubAllGlobals();
-		vi.stubGlobal("React", React);
 	});
 
 	it("has no tab bar in default mode and shows single-line title + back button when preview opens", () => {
@@ -318,9 +319,8 @@ describe("V2 SidePane (headerless unified sidebar + single-line preview header)"
 
 describe("T804a session switch clears resourcePreview", () => {
 	afterEach(() => {
+		restorePi();
 		useUiStore.setState({ resourcePreview: null });
-		vi.unstubAllGlobals();
-		vi.stubGlobal("React", React);
 	});
 
 	it("clears resourcePreview when switching sessions or creating a draft session", () => {

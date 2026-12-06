@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createEventBus } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
@@ -16,8 +17,7 @@ afterEach(async () => {
 });
 
 async function makeTempDir(prefix: string): Promise<string> {
-	await mkdir("/tmp/T779a", { recursive: true });
-	const dir = await mkdtemp(join("/tmp/T779a", prefix));
+	const dir = await mkdtemp(join(tmpdir(), `T779a-${prefix}`));
 	cleanups.push(() => rm(dir, { recursive: true, force: true }));
 	return dir;
 }

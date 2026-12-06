@@ -90,7 +90,17 @@ async function readMarker(path: string): Promise<PresetMarker> {
 }
 
 async function readVerifiedArchive(presetDir: string, entry: PresetPackage): Promise<Buffer> {
-	const file = await open(join(presetDir, entry.archive), constants.O_RDONLY | constants.O_NOFOLLOW);
+	const archivePath = join(presetDir, entry.archive);
+	// Windows lacks O_NOFOLLOW; reject symlinked archives explicitly via lstat before opening.
+	if (!constants.O_NOFOLLOW) {
+		const linkStat = await lstat(archivePath);
+		if (linkStat.isSymbolicLink()) {
+			throw Object.assign(new Error(`ELOOP: too many symbolic links encountered, open '${archivePath}'`), {
+				code: "ELOOP",
+			});
+		}
+	}
+	const file = await open(archivePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
 	try {
 		const stat = await file.stat();
 		if (!stat.isFile() || stat.size > ARCHIVE_LIMIT) throw invalid(`${entry.archive} is not a regular file`);

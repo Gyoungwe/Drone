@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { ExampleTaskDialog } from "../components/tasks/ExampleTaskDialog";
 import { WorkbenchNav } from "../components/workbench/WorkbenchNav";
 import { useAppBootstrap } from "../hooks/use-app-bootstrap";
@@ -13,28 +13,42 @@ import { HomeBlock } from "./blocks/HomeBlock";
 import { SettingsButton } from "./blocks/SettingsButton";
 import { SidebarProjects } from "./blocks/SidebarProjects";
 import { ToastStack } from "./blocks/ToastStack";
-import { BotSettingsView } from "./bots/BotSettingsView";
-import { HostsView } from "./hosts/HostsView";
-import { KnowledgeMemoryView } from "./knowledge/KnowledgeMemoryView";
 import { useKnowledgeTarget } from "./knowledge/memory-target";
-import { LiteratureView } from "./literature/LiteratureView";
-import { MobileHubView } from "./mobile/MobileHubView";
-import { MobileInboxView } from "./mobile/MobileInboxView";
 import { MobileSidebarDrawer } from "./mobile/MobileSidebarDrawer";
 import { MobileTabBar } from "./mobile/MobileTabBar";
 import { MobileTopBar } from "./mobile/MobileTopBar";
 import { useIsMobileLayout, useMobileNavStore } from "./mobile/use-mobile-layout";
 import { OnboardingModal } from "./onboarding/OnboardingModal";
 import { useOnboardingStore } from "./onboarding/onboarding-model";
-import { ProjectsView } from "./projects/ProjectsView";
-import { SchedulePage } from "./schedule/SchedulePage";
-import { MobileLinkView } from "./settings/MobileLinkTab";
 import { useMobileLinkPrefs } from "./settings/mobile-link-prefs";
 import { SettingsSheet } from "./settings/SettingsSheet";
 import { useApplyV2Prefs } from "./settings/v2-prefs";
 import { ConfirmHostProvider } from "./shell/WorkbenchShell";
-import { SkillsView } from "./skills/SkillsView";
 import { resolveV2Route } from "./v2-route";
+
+const BotSettingsView = lazy(() =>
+	import("./bots/BotSettingsView").then((m) => ({ default: m.BotSettingsView })),
+);
+const HostsView = lazy(() => import("./hosts/HostsView").then((m) => ({ default: m.HostsView })));
+const KnowledgeMemoryView = lazy(() =>
+	import("./knowledge/KnowledgeMemoryView").then((m) => ({ default: m.KnowledgeMemoryView })),
+);
+const LiteratureView = lazy(() =>
+	import("./literature/LiteratureView").then((m) => ({ default: m.LiteratureView })),
+);
+const MobileHubView = lazy(() =>
+	import("./mobile/MobileHubView").then((m) => ({ default: m.MobileHubView })),
+);
+const MobileInboxView = lazy(() =>
+	import("./mobile/MobileInboxView").then((m) => ({ default: m.MobileInboxView })),
+);
+const ProjectsView = lazy(() => import("./projects/ProjectsView").then((m) => ({ default: m.ProjectsView })));
+const SchedulePage = lazy(() => import("./schedule/SchedulePage").then((m) => ({ default: m.SchedulePage })));
+const MobileLinkView = lazy(() =>
+	import("./settings/MobileLinkTab").then((m) => ({ default: m.MobileLinkView })),
+);
+const SkillsView = lazy(() => import("./skills/SkillsView").then((m) => ({ default: m.SkillsView })));
+
 import "./v2.css";
 import "./popups.css";
 import "./sidebar.css";
@@ -131,15 +145,17 @@ export function AppV2() {
 					<MobileTopBar />
 					<ConfirmHostProvider>
 						<main className="v2-m-stage">
-							{view === "literature" ? (
-								<LiteratureView />
-							) : mobileTab === "inbox" ? (
-								<MobileInboxView />
-							) : mobileTab === "hub" ? (
-								<MobileHubView />
-							) : (
-								<V2Main activeSessionId={activeSessionId} />
-							)}
+							<Suspense fallback={null}>
+								{view === "literature" ? (
+									<LiteratureView />
+								) : mobileTab === "inbox" ? (
+									<MobileInboxView />
+								) : mobileTab === "hub" ? (
+									<MobileHubView />
+								) : (
+									<V2Main activeSessionId={activeSessionId} />
+								)}
+							</Suspense>
 							{!mobileReadonly && <ConfirmLayer sessionId={activeSessionId} />}
 						</main>
 					</ConfirmHostProvider>
@@ -157,7 +173,9 @@ export function AppV2() {
 						/>
 						<ConfirmHostProvider>
 							<main className="v2-stage">
-								<V2Main activeSessionId={activeSessionId} />
+								<Suspense fallback={null}>
+									<V2Main activeSessionId={activeSessionId} />
+								</Suspense>
 								<ConfirmLayer sessionId={activeSessionId} />
 							</main>
 						</ConfirmHostProvider>

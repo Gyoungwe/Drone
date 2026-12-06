@@ -24,7 +24,7 @@ afterEach(() => {
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 function project(): string {
-	const root = realpathSync(mkdtempSync(join(tmpdir(), "drone-harness-")));
+	const root = realpathSync.native(mkdtempSync(join(tmpdir(), "drone-harness-")));
 	roots.push(root);
 	mkdirSync(join(root, "out"), { recursive: true });
 	return root;
@@ -222,7 +222,7 @@ describe("host events and host tools", () => {
 		await expect(verifyRunDirectory(cwd, "runs/a,b")).rejects.toThrow(/comma/);
 		await expect(verifyRunDirectory(cwd, 'runs/a"b')).rejects.toThrow(/quote/);
 		const outside = project();
-		symlinkSync(outside, join(cwd, "runs", "link"));
+		symlinkSync(outside, join(cwd, "runs", "link"), "junction");
 		await expect(verifyRunDirectory(cwd, "runs/link/x")).rejects.toThrow(/symbolic link/);
 	});
 });

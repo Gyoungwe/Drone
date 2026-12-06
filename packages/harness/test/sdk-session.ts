@@ -84,6 +84,7 @@ export async function setup(extra: ExtensionFactory[] = [], installed = true) {
 	await writeSkill(agentDir, "research-vault", "Read and update the research vault.");
 	vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
 	vi.stubEnv("HOME", root);
+	vi.stubEnv("USERPROFILE", root);
 	vi.stubEnv("TYPESAFE_API_KEY", "");
 	const runtime = await ModelRuntime.create({
 		authPath: join(agentDir, "auth.json"),

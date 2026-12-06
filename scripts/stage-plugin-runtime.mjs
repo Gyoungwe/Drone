@@ -32,7 +32,7 @@ export async function stagePluginRuntime(platform = process.platform, arch = pro
 	// aliases only typebox/@sinclair/typebox for extensions, so the plugin peer stays typebox.
 	const schemaSource = join(root, "node_modules/typebox");
 	const schemaVersion = JSON.parse(readFileSync(join(schemaSource, "package.json"), "utf8")).version;
-	assert.equal(schemaVersion, "1.3.7", "Pi schema peer must match the locked SDK family");
+	assert.equal(schemaVersion, "1.3.27", "Pi schema peer must match the locked SDK family");
 	if (!check) cpSync(schemaSource, join(dest, "schema"), { recursive: true });
 	assert(existsSync(join(dest, "schema/build/index.mjs")), "Plugin schema peer is not staged");
 	if (existsSync(marker)) {

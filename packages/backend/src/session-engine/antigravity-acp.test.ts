@@ -166,7 +166,7 @@ it("relogin stashes the old acp_token.json and restores it only when the new log
 
 		await expect(relogin("cancel")).rejects.toThrow(/cancelled/);
 		expect(JSON.parse(await readFile(tokenFile, "utf8"))).toEqual({ refresh_token: "old" });
-		expect((await stat(tokenFile)).mode & 0o777).toBe(0o600);
+		if (process.platform !== "win32") expect((await stat(tokenFile)).mode & 0o777).toBe(0o600);
 
 		await expect(relogin("partial")).rejects.toThrow(/cancelled/);
 		expect(JSON.parse(await readFile(tokenFile, "utf8"))).toEqual({ refresh_token: "new" });
@@ -216,7 +216,7 @@ it("serializes overlapping relogins so a cancelled first attempt restores before
 
 		expect(order).toEqual(["first:start:false", "second:start:false"]);
 		expect(JSON.parse(await readFile(tokenFile, "utf8"))).toEqual({ refresh_token: "old" });
-		expect((await stat(tokenFile)).mode & 0o777).toBe(0o600);
+		if (process.platform !== "win32") expect((await stat(tokenFile)).mode & 0o777).toBe(0o600);
 	} finally {
 		await rm(agentDir, { recursive: true, force: true });
 	}
