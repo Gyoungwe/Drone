@@ -110,9 +110,13 @@ export async function loadDecisionModelSettings(): Promise<DecisionModelSettings
 export async function saveDecisionKeyWithSettings(
 	key: string,
 	pendingInput: DecisionModelSettingsInput | null,
+	onSettingsSaved?: (saved: DecisionModelSettings) => void,
 ): Promise<DecisionModelSettings> {
 	const pi = getPi();
-	if (pendingInput) await pi.saveDecisionModelSettings(pendingInput);
+	if (pendingInput) {
+		const saved = await pi.saveDecisionModelSettings(pendingInput);
+		onSettingsSaved?.(saved);
+	}
 	return pi.setDecisionModelApiKey(key);
 }
 
@@ -121,9 +125,11 @@ export async function saveDecisionConfigWithOptionalKey(
 	input: DecisionModelSettingsInput,
 	prevBaseUrl: string,
 	pendingKey: string,
+	onSettingsSaved?: (saved: DecisionModelSettings) => void,
 ): Promise<{ saved: DecisionModelSettings; originReset: boolean }> {
 	const pi = getPi();
 	let saved = await pi.saveDecisionModelSettings(input);
+	onSettingsSaved?.(saved);
 	if (pendingKey) saved = await pi.setDecisionModelApiKey(pendingKey);
 	const originReset = originOf(saved.baseUrl) !== originOf(prevBaseUrl) && !saved.apiKeySet;
 	return { saved, originReset };

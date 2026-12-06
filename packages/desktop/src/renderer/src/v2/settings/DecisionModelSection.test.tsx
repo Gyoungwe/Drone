@@ -121,3 +121,36 @@ describe("DecisionModelSection", () => {
 		});
 	});
 });
+
+describe("DecisionModelSection regressions", () => {
+	it("preserves unsaved baseUrl draft when toggling enabled and resets key visibility after saving", async () => {
+		const draftUrl = "https://custom.jev.example/v1/";
+		piMock.saveDecisionModelSettings.mockResolvedValueOnce({ ...baseSettings, enabled: true });
+		piMock.saveDecisionModelSettings.mockResolvedValueOnce({
+			...baseSettings,
+			enabled: true,
+			baseUrl: draftUrl,
+		});
+		piMock.setDecisionModelApiKey.mockResolvedValueOnce({
+			...baseSettings,
+			enabled: true,
+			baseUrl: draftUrl,
+			apiKeySet: true,
+		});
+
+		render(<DecisionModelSection />);
+		await waitFor(() => expect(piMock.getDecisionModelSettings).toHaveBeenCalledTimes(1));
+
+		fireEvent.change(screen.getByTestId("v2-dm-base-url"), { target: { value: draftUrl } });
+		fireEvent.click(screen.getByRole("button", { name: "启用" }));
+		await waitFor(() => expect(piMock.saveDecisionModelSettings).toHaveBeenCalledTimes(1));
+		expect((screen.getByTestId("v2-dm-base-url") as HTMLInputElement).value).toBe(draftUrl);
+
+		fireEvent.click(screen.getByRole("button", { name: "显示密钥" }));
+		expect((screen.getByTestId("v2-dm-key-input") as HTMLInputElement).type).toBe("text");
+		fireEvent.change(screen.getByTestId("v2-dm-key-input"), { target: { value: "ts_live_999" } });
+		fireEvent.click(screen.getByTestId("v2-dm-save-key"));
+		await waitFor(() => expect(piMock.setDecisionModelApiKey).toHaveBeenCalledWith("ts_live_999"));
+		expect((screen.getByTestId("v2-dm-key-input") as HTMLInputElement).type).toBe("password");
+	});
+});

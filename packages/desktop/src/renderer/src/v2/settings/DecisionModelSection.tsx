@@ -35,9 +35,9 @@ function useDecisionModelState() {
 	const [error, setError] = useState<string | null>(null);
 	const [testResult, setTestResult] = useState<DecisionModelConnectionResult | null>(null);
 
-	const apply = (next: DecisionModelSettings) => {
+	const apply = (next: DecisionModelSettings, syncForm = true) => {
 		setSettings(next);
-		setForm(formFromSettings(next));
+		if (syncForm) setForm(formFromSettings(next));
 		setError(null);
 	};
 
@@ -84,28 +84,24 @@ function useDecisionModelState() {
 	};
 }
 
-function useDecisionModelHandlers(s: ReturnType<typeof useDecisionModelState>, t: T) {
-	const resolvePending = () => {
-		if (!formChanged(s.form, s.settings)) return { ok: true as const, input: null };
-		const checked = validateDecisionForm(s.form, s.settings.enabled, t);
-		if (!checked.ok) s.setError(checked.error);
-		return checked;
-	};
-	const onToggle = (v: "on" | "off") => {
-		const enabled = v === "on";
-		if (enabled === s.settings.enabled) return;
-		s.runBusy(async () => {
-			s.apply(await getPi().saveDecisionModelSettings(settingsInputOf(s.settings, enabled)));
-			pushToast("info", `${DM}.savedToast`);
-		});
-	};
+type DecisionModelState = ReturnType<typeof useDecisionModelState>;
+
+function resolvePendingForm(s: DecisionModelState, t: T) {
+	if (!formChanged(s.form, s.settings)) return { ok: true as const, input: null };
+	const checked = validateDecisionForm(s.form, s.settings.enabled, t);
+	if (!checked.ok) s.setError(checked.error);
+	return checked;
+}
+
+function createKeyHandlers(s: DecisionModelState, t: T, hideKey: () => void) {
 	const onSaveKey = () => {
 		const key = s.apiKeyInput.trim();
-		const pending = key ? resolvePending() : null;
+		const pending = key ? resolvePendingForm(s, t) : null;
 		if (!key || !pending?.ok) return;
 		s.runBusy(async () => {
-			s.apply(await saveDecisionKeyWithSettings(key, pending.input));
+			s.apply(await saveDecisionKeyWithSettings(key, pending.input, (saved) => s.apply(saved)));
 			s.setApiKeyInput("");
+			hideKey();
 			pushToast("info", `${DM}.keySavedToast`);
 		});
 	};
@@ -121,9 +117,24 @@ function useDecisionModelHandlers(s: ReturnType<typeof useDecisionModelState>, t
 				ok &&
 				s.runBusy(async () => {
 					s.apply(await getPi().clearDecisionModelApiKey());
+					hideKey();
 					pushToast("info", `${DM}.keyClearedToast`);
 				}),
 		);
+	};
+	return { onSaveKey, onClearKey };
+}
+
+function useDecisionModelHandlers(s: DecisionModelState, t: T, hideKey: () => void) {
+	const { onSaveKey, onClearKey } = createKeyHandlers(s, t, hideKey);
+	const onToggle = (v: "on" | "off") => {
+		const enabled = v === "on";
+		if (enabled === s.settings.enabled) return;
+		const keepDraft = formChanged(s.form, s.settings);
+		s.runBusy(async () => {
+			s.apply(await getPi().saveDecisionModelSettings(settingsInputOf(s.settings, enabled)), !keepDraft);
+			pushToast("info", `${DM}.savedToast`);
+		});
 	};
 	const onSaveConfig = () => {
 		const checked = validateDecisionForm(s.form, s.settings.enabled, t);
@@ -134,15 +145,19 @@ function useDecisionModelHandlers(s: ReturnType<typeof useDecisionModelState>, t
 				checked.input,
 				s.settings.baseUrl,
 				pendingKey,
+				(partial) => s.apply(partial),
 			);
 			s.apply(saved);
-			if (pendingKey) s.setApiKeyInput("");
+			if (pendingKey) {
+				s.setApiKeyInput("");
+				hideKey();
+			}
 			pushToast("info", originReset ? `${DM}.originResetNote` : `${DM}.savedToast`);
 		});
 	};
 	const onTest = () => {
 		if (s.busy || s.testing) return;
-		const pending = resolvePending();
+		const pending = resolvePendingForm(s, t);
 		if (!pending.ok) return;
 		s.setTesting(true);
 		s.setError(null);
@@ -163,7 +178,7 @@ export function DecisionModelSection() {
 	const t = useT();
 	const [showKey, setShowKey] = useState(false);
 	const s = useDecisionModelState();
-	const h = useDecisionModelHandlers(s, t);
+	const h = useDecisionModelHandlers(s, t, () => setShowKey(false));
 	const status = decisionStatusMeta(s.settings, t);
 	return (
 		<Rows>
