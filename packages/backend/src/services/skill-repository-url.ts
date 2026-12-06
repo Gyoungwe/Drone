@@ -218,7 +218,7 @@ function resolveFromSkillLock(
 
 function isWithinDir(filePath: string, rootDir: string): boolean {
 	const rel = relative(resolve(rootDir), resolve(filePath));
-	return rel !== "" && !rel.startsWith("..") && !rel.startsWith(sep);
+	return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
 function resolveFromCustomRepos(

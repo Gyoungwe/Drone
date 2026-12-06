@@ -168,14 +168,12 @@ export function createP5SpendLedger(options: SpendLedgerOptions): P5SpendLedger 
 			const configuredLimit = options.limitFor(workspaceId);
 			const limit = configuredLimit === "default" ? P5_DEFAULT_DAILY_TOKEN_LIMIT : configuredLimit;
 			if (limit === undefined) return "denied";
-			// update supplies strict reads and shares the per-path queue with concurrent records.
-			const entries = await json
-				.update((current) => current)
-				.catch((error: unknown) => {
-					if (!(error instanceof JsonStoreCorruptedError)) throw error;
-					log.warn("Corrupted token ledger; denying metered work");
-					return undefined;
-				});
+			// readStrict shares the per-path queue with concurrent records without rewriting disk.
+			const entries = await json.readStrict().catch((error: unknown) => {
+				if (!(error instanceof JsonStoreCorruptedError)) throw error;
+				log.warn("Corrupted token ledger; denying metered work");
+				return undefined;
+			});
 			if (!entries) return "denied";
 			const entry = entries.find((row) => row.workspaceId === workspaceId && row.dayKey === dayKey);
 			return !entry?.unknownUsage && (entry?.tokens ?? 0) < limit ? "allowed" : "denied";
@@ -187,7 +185,7 @@ export function createP5SpendLedger(options: SpendLedgerOptions): P5SpendLedger 
 		},
 		async today(workspaceId) {
 			const dayKey = options.localDayKey(options.clock());
-			const entries = await json.update((current) => current);
+			const entries = await json.readStrict();
 			const entry = entries.find((row) => row.workspaceId === workspaceId && row.dayKey === dayKey);
 			if (!entry) return { tokens: 0, unknownUsage: false };
 			const { tokens, unknownUsage } = entry;

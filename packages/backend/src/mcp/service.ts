@@ -10,15 +10,16 @@ import {
 	type McpRuntimeState,
 	type McpStatus,
 } from "@drone/shared";
-import { atomicWriteFile } from "../atomic-write";
 import { getAgentDir } from "../session-engine/sdk";
 import {
 	isDisableStub,
+	mcpConfigStore,
 	type RawServer,
 	readRaw,
 	removeMcpServerFromSources,
 	removeUserSkillDir,
 	serverMap,
+	serverMapKey,
 	transportOf,
 } from "./remove-server";
 
@@ -331,42 +332,49 @@ export class McpService implements McpServicePort {
 		const owner =
 			[...definers].reverse().find(({ servers }) => !isDisableStub(servers[name])) ?? definers.at(-1);
 		if (!owner) throw new Error(`MCP server not found: ${name}`);
-		const touched = new Set<(typeof loaded)[number]>();
+		const mutations = new Map<(typeof loaded)[number], (servers: Record<string, unknown>) => void>();
 		for (const item of definers) {
-			if (item === owner || !isDisableStub(item.servers[name])) continue;
-			delete item.servers[name];
-			touched.add(item);
+			if (item !== owner && isDisableStub(item.servers[name]))
+				mutations.set(item, (servers) => void delete servers[name]);
 		}
 		const piFormat = (item: (typeof loaded)[number]) => item.source.piMcp !== undefined;
-		owner.servers[name] = withServerEnabled(owner.servers[name] as RawServer, enabled, piFormat(owner));
-		touched.add(owner);
+		let forceAdapterFalse = false;
 		if (enabled) {
 			// A lower-precedence definition that is still disabled would otherwise keep the server off
 			// (adapter sources merge field by field; a Pi-format owner cannot express `disabled: false`).
 			// Clear the flag where it lives, on full definitions only.
 			for (const item of definers) {
-				if (item === owner || !Object.hasOwn(item.servers, name)) continue;
+				if (item === owner || mutations.has(item) || !Object.hasOwn(item.servers, name)) continue;
 				const raw = item.servers[name] as RawServer;
 				if (rawServerDisabled(raw, piFormat(item)) !== true) continue;
 				if (piFormat(owner)) {
-					item.servers[name] = withServerEnabled(raw, true, piFormat(item));
-					touched.add(item);
+					mutations.set(item, (servers) => {
+						const current = servers[name];
+						if (current && typeof current === "object" && !Array.isArray(current)) {
+							servers[name] = withServerEnabled(current as RawServer, true, piFormat(item));
+						}
+					});
 				} else {
 					// Adapter-format owner: an explicit `disabled: false` wins the merge without touching others.
-					owner.servers[name] = { ...(owner.servers[name] as RawServer), disabled: false };
+					forceAdapterFalse = true;
 				}
 			}
 		}
-		for (const item of touched) {
-			if (piFormat(item)) normalizeLegacyPiServers(item.servers);
-			const key =
-				item.value["mcp-servers"] !== undefined && item.value.mcpServers === undefined
-					? "mcp-servers"
-					: "mcpServers";
-			item.value[key] = item.servers;
-			await this.writeRaw(item.source.path, item.value);
+		mutations.set(owner, (servers) => {
+			const current = servers[name];
+			if (!current || typeof current !== "object" || Array.isArray(current)) return;
+			const updated = withServerEnabled(current as RawServer, enabled, piFormat(owner));
+			servers[name] = forceAdapterFalse ? { ...updated, disabled: false } : updated;
+		});
+		for (const [item, mutate] of mutations) {
+			await mcpConfigStore(item.source.path).update((latest) => {
+				const servers = { ...serverMap(latest) };
+				mutate(servers);
+				if (piFormat(item)) normalizeLegacyPiServers(servers);
+				latest[serverMapKey(latest)] = servers;
+			});
 		}
-		const projectScoped = [...touched].some((item) => item.source.scope === "project");
+		const projectScoped = [...mutations.keys()].some((item) => item.source.scope === "project");
 		await this.onServerEnabled?.(projectScoped && cwd ? cwd : undefined);
 		return this.getConfig(cwd);
 	}
@@ -376,14 +384,17 @@ export class McpService implements McpServicePort {
 	 */
 	async normalizeLegacyUserConfig(): Promise<boolean> {
 		const path = join(this.agentDir, "mcp.json");
-		const value = await readRaw(path);
-		const servers = serverMap(value);
-		if (!normalizeLegacyPiServers(servers)) return false;
-		const key =
-			value["mcp-servers"] !== undefined && value.mcpServers === undefined ? "mcp-servers" : "mcpServers";
-		value[key] = servers;
-		await this.writeRaw(path, value);
-		return true;
+		const store = mcpConfigStore(path);
+		const value = await store.readStrict();
+		if (!normalizeLegacyPiServers({ ...serverMap(value) })) return false;
+		let changed = false;
+		await store.update((latest) => {
+			const servers = { ...serverMap(latest) };
+			if (!normalizeLegacyPiServers(servers)) return latest;
+			changed = true;
+			latest[serverMapKey(latest)] = servers;
+		});
+		return changed;
 	}
 
 	/**
@@ -394,21 +405,19 @@ export class McpService implements McpServicePort {
 		const preset = MCP_PRESETS.find((item) => item.id === id);
 		if (!preset) throw new Error(`Unknown MCP preset: ${id}`);
 		const path = join(this.agentDir, "mcp.json");
-		const value = await readRaw(path);
-		const key =
-			value["mcp-servers"] !== undefined && value.mcpServers === undefined ? "mcp-servers" : "mcpServers";
-		const servers = serverMap(value);
-		const existing = servers[preset.name];
-		const { command, args, exposure } = preset.server;
-		const next = { command, args: [...args], ...(exposure ? { exposure } : {}) };
-		const isObj = existing && typeof existing === "object" && !Array.isArray(existing);
-		servers[preset.name] =
-			isObj && !isDisableStub(existing)
-				? (({ disabled: _d, enabled: _e, ...rest }) => rest)(existing as RawServer)
-				: next;
-		normalizeLegacyPiServers(servers);
-		value[key] = servers;
-		await this.writeRaw(path, value);
+		await mcpConfigStore(path).update((value) => {
+			const servers = { ...serverMap(value) };
+			const existing = servers[preset.name];
+			const { command, args, exposure } = preset.server;
+			const next = { command, args: [...args], ...(exposure ? { exposure } : {}) };
+			const isObj = existing && typeof existing === "object" && !Array.isArray(existing);
+			servers[preset.name] =
+				isObj && !isDisableStub(existing)
+					? (({ disabled: _d, enabled: _e, ...rest }) => rest)(existing as RawServer)
+					: next;
+			normalizeLegacyPiServers(servers);
+			value[serverMapKey(value)] = servers;
+		});
 		await this.onServerEnabled?.();
 		return this.getConfig(cwd);
 	}
@@ -417,12 +426,7 @@ export class McpService implements McpServicePort {
 	 * Remove a configured MCP server from project `.pi/mcp.json` or user `<agentDir>/mcp.json`.
 	 */
 	async removeServer(name: string, cwd?: string): Promise<McpConfigSnapshot> {
-		const { projectScoped } = await removeMcpServerFromSources({
-			name,
-			agentDir: this.agentDir,
-			cwd,
-			writeRaw: (path, value) => this.writeRaw(path, value),
-		});
+		const { projectScoped } = await removeMcpServerFromSources({ name, agentDir: this.agentDir, cwd });
 		await this.onServerEnabled?.(projectScoped && cwd ? cwd : undefined);
 		return this.getConfig(cwd);
 	}
@@ -430,9 +434,5 @@ export class McpService implements McpServicePort {
 	async removeUserSkill(skillPath: string, cwd?: string, trashItem?: (path: string) => Promise<void>) {
 		await removeUserSkillDir(skillPath, this.agentDir, cwd, trashItem);
 		await this.onServerEnabled?.(cwd);
-	}
-
-	private async writeRaw(path: string, value: Record<string, unknown>): Promise<void> {
-		await atomicWriteFile(path, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
 	}
 }

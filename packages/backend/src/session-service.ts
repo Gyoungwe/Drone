@@ -27,7 +27,6 @@ import { SessionServiceApi } from "./services/session-api";
 import { initializeSessionComposition } from "./services/session-composition";
 import type { SessionConstructionService } from "./services/session-construction";
 import type { SessionControlService } from "./services/session-control";
-import type { SessionExtensionsService } from "./services/session-extensions";
 import type { SessionLifecycleService } from "./services/session-lifecycle";
 import type { SessionMessageService } from "./services/session-messages";
 import type { SessionModelsService } from "./services/session-models";
@@ -145,7 +144,6 @@ export class SessionService extends SessionServiceApi {
 	settingsBoundary!: SessionSettingsBoundary;
 	resources!: SessionResourceService;
 	construction!: SessionConstructionService;
-	extensions!: SessionExtensionsService;
 	projectLoader!: ProjectResourceLoader;
 	/** Session lifecycle and Pi SDK runtime boundary (A3-3). */
 	/** Explicit session lifecycle service exposed by createBackend during A3 migration. */
@@ -210,6 +208,7 @@ export class SessionService extends SessionServiceApi {
 			harnessModelSettings: () =>
 				readHarnessModelSettings(getAgentDir, () => this.modelSettings.getSummaryModel()),
 			traces: this.traces,
+			contextInjections: this.contextInjections,
 			onEvent: (sessionId, event) => this.emitEvent(sessionId, event),
 			registerLiveChild: (sessionId, control) => {
 				this.liveSubagents.set(sessionId, control);

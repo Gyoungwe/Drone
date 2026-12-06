@@ -14,7 +14,6 @@ import { ProjectTrustService } from "./project-trust";
 import { SessionConstructionService } from "./session-construction";
 import { SessionControlService } from "./session-control";
 import { SessionEventService } from "./session-events";
-import { SessionExtensionsService } from "./session-extensions";
 import type { SessionHost } from "./session-host";
 import { SessionLifecycleService } from "./session-lifecycle";
 import { SessionMessageService } from "./session-messages";
@@ -164,16 +163,5 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		packageVersions,
 		requireSession: (id) => service.requireSession(id),
 		log,
-	});
-	service.extensions = new SessionExtensionsService({
-		options: service.options,
-		runtime: service.runtime,
-		modelSettings: service.modelSettings,
-		traces: service.traces,
-		contextInjections: service.contextInjections,
-		liveSubagents: service.liveSubagents,
-		getModelRuntime: () => service.getModelRuntime(),
-		emitEvent: (id, event) => service.emitEvent(id, event),
-		setMcpStatus: (cwd, status) => service.setMcpStatus(cwd, status),
 	});
 }

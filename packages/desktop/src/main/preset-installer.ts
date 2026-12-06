@@ -3,6 +3,7 @@ import { constants, lstatSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
+import { JsonStore } from "@drone/backend";
 import { isPackageName, isPackageVersion, npmPackageName } from "@drone/shared";
 
 const ARCHIVE_LIMIT = 64 * 1024 * 1024;
@@ -194,17 +195,31 @@ async function register(agentDir: string, units: readonly Unit[]): Promise<void>
 	const npmPath = join(agentDir, "npm", "package.json");
 	if ([settingsPath, npmPath].some((path) => lstatSync(path, { throwIfNoEntry: false })?.isFile() === false))
 		throw new Error("Package configuration must be a regular file");
+	const settingsStore = new JsonStore<Record<string, unknown>>({
+		path: settingsPath,
+		storageId: "agent-settings",
+		defaultValue: () => ({}),
+		mode: 0o600,
+		parse: (raw) => {
+			const parsed: unknown = JSON.parse(raw.replace(/^\uFEFF/u, ""));
+			const obj = record(parsed);
+			if (!obj) throw new Error(`Expected a JSON object in ${settingsPath}`);
+			return obj;
+		},
+	});
 	const npm = (await readObject(npmPath)) ?? { name: "pi-extensions", private: true };
-	const settings = (await readObject(settingsPath)) ?? {};
+	await settingsStore.readStrict();
 	const pinned = Object.fromEntries(units.map(({ name, version }) => [name, version]));
-	const packages: unknown[] = Array.isArray(settings.packages) ? settings.packages : [];
-	const sources = packages.map((item) => (typeof item === "string" ? item : record(item)?.source));
-	const names = new Set(
-		sources.map((source) => (typeof source === "string" ? npmPackageName(source) : undefined)),
-	);
-	const added = units.filter(({ name }) => !names.has(name)).map(({ name }) => `npm:${name}`);
 	await writeObject(npmPath, { ...npm, dependencies: { ...pinned, ...record(npm.dependencies) } });
-	await writeObject(settingsPath, { ...settings, packages: [...packages, ...added] });
+	await settingsStore.update((settings) => {
+		const packages: unknown[] = Array.isArray(settings.packages) ? settings.packages : [];
+		const sources = packages.map((item) => (typeof item === "string" ? item : record(item)?.source));
+		const names = new Set(
+			sources.map((source) => (typeof source === "string" ? npmPackageName(source) : undefined)),
+		);
+		const added = units.filter(({ name }) => !names.has(name)).map(({ name }) => `npm:${name}`);
+		return { ...settings, packages: [...packages, ...added] };
+	});
 }
 
 /**

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
+import { resolve } from "node:path";
 import { atomicWriteFile, atomicWriteFileSync } from "./atomic-write";
 import { createLogger } from "./log";
 
@@ -51,15 +52,16 @@ export interface JsonStoreOptions<T> {
 const queues = new Map<string, Promise<void>>();
 
 function enqueue<T>(path: string, op: () => Promise<T>): Promise<T> {
-	const prev = queues.get(path) ?? Promise.resolve();
+	const key = resolve(path);
+	const prev = queues.get(key) ?? Promise.resolve();
 	const next = prev.then(op, op); // 前序失败不影响本次执行
 	const settled = next.then(
 		() => {},
 		() => {},
 	);
-	queues.set(path, settled);
+	queues.set(key, settled);
 	void settled.then(() => {
-		if (queues.get(path) === settled) queues.delete(path);
+		if (queues.get(key) === settled) queues.delete(key);
 	});
 	return next;
 }
@@ -156,6 +158,15 @@ export class JsonStore<T> {
 			log.warn("json 文件读取失败，readSync 回退默认值", this.path, err);
 			return this.defaultValue();
 		}
+	}
+
+	/** Strict queued read without writing: waits for in-flight writes on the same path, missing → default; corrupted → JsonStoreCorruptedError; other IO errors propagate. */
+	async readStrict(): Promise<T> {
+		return enqueue(this.path, async () => {
+			const result = await this.readRaw();
+			if (result.kind === "corrupted") throw new JsonStoreCorruptedError(this.path, result.error);
+			return result.value;
+		});
 	}
 
 	/** Strict read without writing: missing → default; corrupted → JsonStoreCorruptedError; other IO errors propagate. */

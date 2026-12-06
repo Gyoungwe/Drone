@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import type { AntigravityUpdateResult, RuntimeEnvironmentStatus } from "@drone/shared";
 import { getAgentDir, VERSION as PI_SDK_VERSION } from "@earendil-works/pi-coding-agent";
+import { atomicWriteFileSync } from "../atomic-write";
 import { hasDroneAgyLogin } from "./antigravity-cli-login";
 import {
 	defaultExecFile,
@@ -199,18 +200,16 @@ export function ensureAntigravityAcpConfig(
 	agentDir = getAgentDir(),
 	hasLocalAgyCli = Boolean(resolveLocalAgyBinary()),
 ): void {
-	const configDir = join(agentDir, "antigravity-acp-provider");
-	const configPath = join(configDir, "config.json");
+	const configPath = join(agentDir, "antigravity-acp-provider", "config.json");
 	if (!existsSync(configPath)) {
-		mkdirSync(configDir, { recursive: true, mode: 0o700 });
 		const body = `${JSON.stringify({ permissions: "default", runtimeUpdates: "manual" }, null, 2)}\n`;
-		writeFileSync(configPath, body, { mode: 0o600 });
+		atomicWriteFileSync(configPath, body, { mode: 0o600 });
 		return;
 	}
 	if (!hasLocalAgyCli) return;
 	const parsed = readSmallJson(configPath);
 	if (parsed?.permissions === "yolo") {
-		writeFileSync(configPath, `${JSON.stringify({ ...parsed, permissions: "default" }, null, 2)}\n`, {
+		atomicWriteFileSync(configPath, `${JSON.stringify({ ...parsed, permissions: "default" }, null, 2)}\n`, {
 			mode: 0o600,
 		});
 	}

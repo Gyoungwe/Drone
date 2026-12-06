@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
@@ -354,4 +354,24 @@ it("rejects a current-day read when the ledger is corrupt", async () => {
 	const { path, open } = fixture(10);
 	writeFileSync(path, "{");
 	await expect(open().today(metered.workspaceId)).rejects.toBeInstanceOf(JsonStoreCorruptedError);
+});
+
+it("does not create or rewrite the ledger file on read-only check() and today() calls", async () => {
+	const { path, open } = fixture(10);
+	const ledger = open();
+	expect(await ledger.check(metered)).toBe("allowed");
+	expect(await ledger.today(metered.workspaceId)).toStrictEqual({ tokens: 0, unknownUsage: false });
+	expect(existsSync(path)).toBe(false);
+
+	await ledger.record({ ...known, workspaceId: metered.workspaceId });
+	const past = new Date("2020-01-01T00:00:00.000Z");
+	utimesSync(path, past, past);
+	const before = statSync(path);
+
+	expect(await ledger.check(metered)).toBe("allowed");
+	expect(await ledger.today(metered.workspaceId)).toStrictEqual({ tokens: 9, unknownUsage: false });
+
+	const after = statSync(path);
+	expect(after.mtimeMs).toBe(before.mtimeMs);
+	expect(after.ino).toBe(before.ino);
 });

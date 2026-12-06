@@ -178,6 +178,45 @@ describe("resolveSkillRepository desktop userData repositories", () => {
 			path: "cellchat/SKILL.md",
 		});
 	});
+
+	it("handles ..foo child and sibling directories without prefix bypass", () => {
+		const homeDir = makeTempDir("drone-skill-home-");
+		const userDataDir = join(homeDir, "AppData");
+		const reposBase = join(userDataDir, "research-skills", "repositories");
+		const installRoot = join(reposBase, "repo1");
+		const childDotDotDir = join(installRoot, "..foo");
+		const siblingDotDotDir = join(reposBase, "..foo");
+		mkdirSync(childDotDotDir, { recursive: true });
+		mkdirSync(siblingDotDotDir, { recursive: true });
+
+		const childSkill = join(childDotDotDir, "SKILL.md");
+		const siblingSkill = join(siblingDotDotDir, "SKILL.md");
+		writeFileSync(childSkill, "# Inside");
+		writeFileSync(siblingSkill, "# Sibling");
+		writeFileSync(
+			join(userDataDir, "research-skills", "repositories.json"),
+			JSON.stringify({
+				version: 1,
+				repositories: [{ name: "pack-a", source: "https://github.com/org/pack-a", installRoot }],
+			}),
+		);
+
+		expect(
+			resolveSkillRepository(
+				{ name: "inside-skill", filePath: childSkill, source: "local" },
+				{ homeDir, userDataDir },
+			),
+		).toEqual({
+			repository: "https://github.com/org/pack-a",
+			path: "..foo/SKILL.md",
+		});
+		expect(
+			resolveSkillRepository(
+				{ name: "sibling-skill", filePath: siblingSkill, source: "local" },
+				{ homeDir, userDataDir },
+			),
+		).toBeUndefined();
+	});
 });
 
 describe("resolveSkillRepository ancestor and frontmatter fallbacks", () => {

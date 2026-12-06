@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
-import { lstat, readFile, realpath, rm } from "node:fs/promises";
+import { lstat, realpath, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { McpConfigServer } from "@drone/shared";
+import { JsonStore } from "../json-store";
 
 const FORBIDDEN_SERVER_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
@@ -21,6 +22,10 @@ export function transportOf(server: RawServer): McpConfigServer["transport"] {
 	return "unknown";
 }
 
+export function serverMapKey(value: Record<string, unknown>): "mcp-servers" | "mcpServers" {
+	return value["mcp-servers"] !== undefined && value.mcpServers === undefined ? "mcp-servers" : "mcpServers";
+}
+
 export function serverMap(value: Record<string, unknown>): Record<string, unknown> {
 	const servers = value.mcpServers ?? value["mcp-servers"];
 	return servers && typeof servers === "object" && !Array.isArray(servers)
@@ -28,15 +33,27 @@ export function serverMap(value: Record<string, unknown>): Record<string, unknow
 		: {};
 }
 
-export async function readRaw(path: string): Promise<Record<string, unknown>> {
-	if (!existsSync(path)) return {};
+export function parseMcpConfigObject(raw: string, label: string): Record<string, unknown> {
 	// Windows PowerShell 5 (`Set-Content -Encoding UTF8`) writes a BOM, which JSON.parse rejects.
-	const text = (await readFile(path, "utf8")).replace(/^\uFEFF/, "");
-	const value: unknown = JSON.parse(text);
+	const value: unknown = JSON.parse(raw.replace(/^\uFEFF/u, ""));
 	if (!value || typeof value !== "object" || Array.isArray(value)) {
-		throw new Error(`${path} must contain an object`);
+		throw new Error(`${label} must contain an object`);
 	}
 	return value as Record<string, unknown>;
+}
+
+export function mcpConfigStore(path: string): JsonStore<Record<string, unknown>> {
+	return new JsonStore<Record<string, unknown>>({
+		path,
+		storageId: "agent-mcp",
+		defaultValue: () => ({}),
+		mode: 0o600,
+		parse: (raw) => parseMcpConfigObject(raw, path),
+	});
+}
+
+export async function readRaw(path: string): Promise<Record<string, unknown>> {
+	return mcpConfigStore(path).readStrict();
 }
 
 /**
@@ -47,7 +64,7 @@ export async function removeMcpServerFromSources(options: {
 	name: string;
 	agentDir: string;
 	cwd?: string;
-	writeRaw: (path: string, value: Record<string, unknown>) => Promise<void>;
+	writeRaw?: (path: string, value: Record<string, unknown>) => Promise<void>;
 }): Promise<{ projectScoped: boolean }> {
 	if (!options.name || FORBIDDEN_SERVER_KEYS.has(options.name)) {
 		throw new Error(`Invalid MCP server name: ${options.name}`);
@@ -60,14 +77,22 @@ export async function removeMcpServerFromSources(options: {
 
 	for (const candidate of candidates) {
 		if (!existsSync(candidate.path)) continue;
-		const value = await readRaw(candidate.path);
-		const servers = serverMap(value);
-		if (!Object.hasOwn(servers, options.name)) continue;
-		delete servers[options.name];
-		const key =
-			value["mcp-servers"] !== undefined && value.mcpServers === undefined ? "mcp-servers" : "mcpServers";
-		value[key] = servers;
-		await options.writeRaw(candidate.path, value);
+		const store = mcpConfigStore(candidate.path);
+		const value = await store.readStrict();
+		if (!Object.hasOwn(serverMap(value), options.name)) continue;
+		if (options.writeRaw) {
+			const servers = { ...serverMap(value) };
+			delete servers[options.name];
+			const next = { ...value, [serverMapKey(value)]: servers };
+			await options.writeRaw(candidate.path, next);
+		} else {
+			await store.update((latest) => {
+				const servers = { ...serverMap(latest) };
+				if (!Object.hasOwn(servers, options.name)) return latest;
+				delete servers[options.name];
+				latest[serverMapKey(latest)] = servers;
+			});
+		}
 		return { projectScoped: candidate.projectScoped };
 	}
 

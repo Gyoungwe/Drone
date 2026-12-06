@@ -32,7 +32,6 @@ import type { PermissionSettingsService } from "./permissions";
 import type { ProjectTrustService } from "./project-trust";
 import type { SessionConstructionService } from "./session-construction";
 import type { SessionControlService } from "./session-control";
-import type { SessionExtensionsService } from "./session-extensions";
 import type { SessionLifecycleService } from "./session-lifecycle";
 import type { SessionMessageService } from "./session-messages";
 import type { SessionModelsService } from "./session-models";
@@ -91,7 +90,6 @@ export interface SessionHost {
 	settingsBoundary: SessionSettingsBoundary;
 	resources: SessionResourceService;
 	construction: SessionConstructionService;
-	extensions: SessionExtensionsService;
 	projectLoader: ProjectResourceLoader;
 	readonly sessionEngine: SessionEngine;
 	lifecycle: SessionLifecycleService;
