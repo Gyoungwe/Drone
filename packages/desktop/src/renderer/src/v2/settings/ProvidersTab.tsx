@@ -267,10 +267,10 @@ export function ProvidersTab() {
 			/>
 			<GroupLabel>{t("settings.v2.providers.defaultsGroup")}</GroupLabel>
 			<DefaultModelRows t={t} />
-			<GroupLabel>{t("settings.v2.modelPicker.decisionModel.group")}</GroupLabel>
-			<DecisionModelSection />
 			<GroupLabel>{t("settings.v2.providers.endpointsGroup")}</GroupLabel>
 			<ProviderList t={t} />
+			<GroupLabel>{t("settings.v2.modelPicker.decisionModel.group")}</GroupLabel>
+			<DecisionModelSection />
 			<LoginDialog />
 		</section>
 	);

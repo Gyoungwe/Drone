@@ -40,14 +40,24 @@ describe("harness model settings (host side)", () => {
 		});
 		await store.writeKey("sk-user-key", JEV_OFFICIAL_BASE_URL);
 		expect((await readHarnessModelSettings(() => dir, summary)).jev).toBeUndefined();
-		await store.writeSettings({ enabled: true, resolvedModel: "jev-1.14.0" });
+		await store.writeSettings({
+			enabled: true,
+			points: { catalogClassify: false, turnRouting: true, routineScreening: true },
+			resolvedModel: "jev-1.14.0",
+		});
 		expect(
 			await readHarnessModelSettings(
 				() => dir,
 				async () => undefined,
 			),
 		).toEqual({
-			jev: { model: "typesafe/jev-latest", apiKey: "sk-user-key", resolvedModel: "jev-1.14.0" },
+			jev: {
+				model: "typesafe/jev-latest",
+				apiKey: "sk-user-key",
+				catalogClassify: false,
+				turnRouting: true,
+				resolvedModel: "jev-1.14.0",
+			},
 		});
 		// Nothing but the decision files and auth.json: the key is not copied anywhere else.
 		const files = readdirSync(dir, { recursive: true }).map(String).sort();

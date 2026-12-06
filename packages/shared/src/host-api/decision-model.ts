@@ -1,10 +1,30 @@
 import { type Static, Type } from "typebox";
 import { type ClientOf, defineDomain } from "./define";
 
+/** The 3 research decision points powered by Jev, each independently toggleable. */
+export const DecisionPointsConfigSchema = Type.Object(
+	{
+		catalogClassify: Type.Boolean(),
+		turnRouting: Type.Boolean(),
+		routineScreening: Type.Boolean(),
+	},
+	{ additionalProperties: false },
+);
+
+export type DecisionPointsConfig = Static<typeof DecisionPointsConfigSchema>;
+export type DecisionPointKey = keyof DecisionPointsConfig;
+
+export const DEFAULT_DECISION_POINTS: DecisionPointsConfig = {
+	catalogClassify: true,
+	turnRouting: true,
+	routineScreening: true,
+};
+
 /** Decision-model settings the user toggles. Endpoint, model alias and timeout are host-fixed. */
 const settingsInput = Type.Object(
 	{
 		enabled: Type.Boolean(),
+		points: Type.Optional(DecisionPointsConfigSchema),
 	},
 	{ additionalProperties: false },
 );
@@ -12,6 +32,7 @@ const settingsInput = Type.Object(
 const settingsView = Type.Object(
 	{
 		enabled: Type.Boolean(),
+		points: DecisionPointsConfigSchema,
 		/** Only whether a key is stored; the key itself never leaves the backend. */
 		apiKeySet: Type.Boolean(),
 		/** Concrete Jev model version last observed from the TypeSafe service (e.g. jev-1.14.0). */

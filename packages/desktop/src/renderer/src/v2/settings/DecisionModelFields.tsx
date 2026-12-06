@@ -1,4 +1,4 @@
-import type { DecisionModelConnectionResult } from "@drone/shared";
+import type { DecisionModelConnectionResult, DecisionPointKey, DecisionPointsConfig } from "@drone/shared";
 import type { useT } from "../../i18n";
 import { decisionReasonLabel, JEV_LATEST_ALIAS } from "./decision-model-form";
 import { SettingRow, StatusChip, StreamBar } from "./parts";
@@ -6,13 +6,17 @@ import { SettingRow, StatusChip, StreamBar } from "./parts";
 type T = ReturnType<typeof useT>;
 const DM = "settings.v2.modelPicker.decisionModel" as const;
 
-const USAGE_POINTS = [
-	{ id: "catalog", titleKey: `${DM}.usage1Title`, descKey: `${DM}.usage1Desc` },
-	{ id: "routing", titleKey: `${DM}.usage2Title`, descKey: `${DM}.usage2Desc` },
-	{ id: "routine", titleKey: `${DM}.usage3Title`, descKey: `${DM}.usage3Desc` },
-] as const;
+const USAGE_POINTS: ReadonlyArray<{
+	key: DecisionPointKey;
+	titleKey: `${typeof DM}.usage${1 | 2 | 3}Title`;
+	descKey: `${typeof DM}.usage${1 | 2 | 3}Desc`;
+}> = [
+	{ key: "catalogClassify", titleKey: `${DM}.usage1Title`, descKey: `${DM}.usage1Desc` },
+	{ key: "turnRouting", titleKey: `${DM}.usage2Title`, descKey: `${DM}.usage2Desc` },
+	{ key: "routineScreening", titleKey: `${DM}.usage3Title`, descKey: `${DM}.usage3Desc` },
+];
 
-function ConnectionBanner({
+export function ConnectionBanner({
 	testing,
 	result,
 	resolvedModel,
@@ -132,21 +136,60 @@ export function ApiKeyRow(p: {
 	);
 }
 
-export function UsagePointsRow({ t }: { t: T }) {
+export function UsagePointsRow({
+	enabled,
+	points,
+	busy,
+	onTogglePoint,
+	t,
+}: {
+	enabled: boolean;
+	points: DecisionPointsConfig;
+	busy: boolean;
+	onTogglePoint: (key: DecisionPointKey) => void;
+	t: T;
+}) {
 	return (
-		<SettingRow title={t(`${DM}.usageTitle`)} testId="v2-dm-usage-points">
-			<ol className="v2-dm-usage-list">
-				{USAGE_POINTS.map((item, idx) => (
-					<li key={item.id} className="v2-dm-usage-item">
-						<span className="v2-dm-usage-index" aria-hidden="true">
-							{idx + 1}.
+		<SettingRow
+			title={
+				<>
+					<span>{t(`${DM}.usageTitle`)}</span>
+					{!enabled && (
+						<span className="v2-dm-master-off-note" data-testid="v2-dm-points-inactive-note">
+							{t(`${DM}.pointsMasterOffNote`)}
 						</span>
-						<div className="v2-dm-usage-copy">
-							<div className="v2-dm-usage-title">{t(item.titleKey)}</div>
-							<div className="v2-dm-usage-desc">{t(item.descKey)}</div>
-						</div>
-					</li>
-				))}
+					)}
+				</>
+			}
+			testId="v2-dm-usage-points"
+		>
+			<ol className={`v2-dm-usage-list${enabled ? "" : " is-master-off"}`}>
+				{USAGE_POINTS.map((item, idx) => {
+					const checked = points[item.key];
+					return (
+						<li key={item.key} className="v2-dm-usage-item">
+							<span className="v2-dm-usage-index" aria-hidden="true">
+								{idx + 1}.
+							</span>
+							<div className="v2-dm-usage-copy">
+								<div className="v2-dm-usage-title">{t(item.titleKey)}</div>
+								<div className="v2-dm-usage-desc">{t(item.descKey)}</div>
+							</div>
+							<button
+								type="button"
+								role="switch"
+								aria-checked={checked}
+								aria-label={t(item.titleKey)}
+								data-testid={`v2-dm-point-${item.key}`}
+								className={`v2-dm-switch${checked ? " is-on" : ""}`}
+								disabled={busy}
+								onClick={() => onTogglePoint(item.key)}
+							>
+								<span className="v2-dm-switch-thumb" aria-hidden="true" />
+							</button>
+						</li>
+					);
+				})}
 			</ol>
 			<p className="v2-dm-privacy-note">{t(`${DM}.privacyNote`)}</p>
 		</SettingRow>

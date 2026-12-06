@@ -3,6 +3,7 @@ import { memo, useState } from "react";
 import { useT } from "../../i18n";
 import type { UIMessage } from "../../stores/transcript";
 import { BotProposalCard } from "../../v2/conversation/BotProposalCard";
+import { JevRouteNote } from "../../v2/conversation/JevRouteNote";
 import { AssistantMessage } from "./AssistantMessage";
 import { ErrorNote } from "./ErrorNote";
 import { ImagePreviewOverlay, imageSrc } from "./ImagePreview";
@@ -11,6 +12,44 @@ import { ProgressNote } from "./ProgressNote";
 import { SubagentRunCard } from "./SubagentRunCard";
 import { SystemMessage } from "./SystemMessage";
 import { UserMessage } from "./UserMessage";
+
+function ImageGalleryMessage({ images }: { images: Extract<UIMessage, { kind: "image" }>["images"] }) {
+	const t = useT();
+	const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+	const count = images.length;
+	const sizeClass =
+		count === 1
+			? "max-h-36 max-w-48 object-contain"
+			: count <= 3
+				? "h-24 w-24 object-cover"
+				: count <= 6
+					? "h-20 w-20 object-cover"
+					: "h-16 w-16 object-cover";
+	return (
+		<div className="msg-enter">
+			<div className="flex flex-wrap gap-2">
+				{images.map((image, index) => (
+					<button
+						// biome-ignore lint/suspicious/noArrayIndexKey: 图片列表不可变
+						key={index}
+						type="button"
+						className="overflow-hidden rounded-xl border border-border"
+						onClick={() => setPreviewIndex(index)}
+					>
+						<img src={imageSrc(image)} alt={t("message.image")} className={sizeClass} />
+					</button>
+				))}
+			</div>
+			{previewIndex !== null && (
+				<ImagePreviewOverlay
+					images={images}
+					initialIndex={previewIndex}
+					onClose={() => setPreviewIndex(null)}
+				/>
+			)}
+		</div>
+	);
+}
 
 /** 单条消息默认呈现：用户气泡 / 图片 / 子代理 / 错误 / 系统 / 助手正文。 */
 export const MessageItem = memo(function MessageItem({
@@ -38,49 +77,12 @@ export const MessageItem = memo(function MessageItem({
 	/** 轮次内交付产物数。 */
 	turnArtifactCount?: number;
 }) {
-	const t = useT();
-	const [previewIndex, setPreviewIndex] = useState<number | null>(null);
-
 	if (message.kind === "user") {
 		return <UserMessage message={message} />;
 	}
 
 	if (message.kind === "image") {
-		// show_image 发图：assistant 侧独立图片块，点击全屏预览。
-		// 单图自然比例；多图统一正方形缩略图按数量分档（一行优先，超出 flex-wrap 换行）
-		const count = message.images.length;
-		const sizeClass =
-			count === 1
-				? "max-h-36 max-w-48 object-contain"
-				: count <= 3
-					? "h-24 w-24 object-cover"
-					: count <= 6
-						? "h-20 w-20 object-cover"
-						: "h-16 w-16 object-cover";
-		return (
-			<div className="msg-enter">
-				<div className="flex flex-wrap gap-2">
-					{message.images.map((image, index) => (
-						<button
-							// biome-ignore lint/suspicious/noArrayIndexKey: 图片列表不可变
-							key={index}
-							type="button"
-							className="overflow-hidden rounded-xl border border-border"
-							onClick={() => setPreviewIndex(index)}
-						>
-							<img src={imageSrc(image)} alt={t("message.image")} className={sizeClass} />
-						</button>
-					))}
-				</div>
-				{previewIndex !== null && (
-					<ImagePreviewOverlay
-						images={message.images}
-						initialIndex={previewIndex}
-						onClose={() => setPreviewIndex(null)}
-					/>
-				)}
-			</div>
-		);
+		return <ImageGalleryMessage images={message.images} />;
 	}
 
 	if (message.kind === "subagent") {
@@ -101,6 +103,15 @@ export const MessageItem = memo(function MessageItem({
 	}
 	if (message.kind === "assistant" && message.progress && !message.text) {
 		return <ProgressNote progress={message.progress} />;
+	}
+	if (
+		message.kind === "assistant" &&
+		message.route &&
+		!message.text &&
+		!message.thinking &&
+		!message.tools.length
+	) {
+		return message.route.source === "jev" ? <JevRouteNote route={message.route} /> : null;
 	}
 
 	if (!message.text && !message.thinking && !message.tools.length) return null;

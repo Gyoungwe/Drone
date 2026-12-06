@@ -239,6 +239,7 @@ describe("settings and key", () => {
 		results.push(await point.testConnection(), await point.decide({ question: "tool-risk.v1", input: ASK }));
 		expect(results[1]).toEqual({
 			enabled: true,
+			points: { catalogClassify: true, turnRouting: true, routineScreening: true },
 			apiKeySet: true,
 		});
 		expect(results[2]).toMatchObject({ ok: false, enabled: true, reason: "http-error" });
@@ -249,7 +250,11 @@ describe("settings and key", () => {
 			"drone-decision-model": { type: "api_key", key: TEST_KEY, origin: new URL(fake.baseUrl).origin },
 		});
 		const cleared = await point.clearApiKey();
-		expect(cleared).toEqual({ enabled: true, apiKeySet: false });
+		expect(cleared).toEqual({
+			enabled: true,
+			points: { catalogClassify: true, turnRouting: true, routineScreening: true },
+			apiKeySet: false,
+		});
 		for (const spy of logs) spy.mockRestore();
 	});
 
@@ -262,12 +267,14 @@ describe("settings and key", () => {
 			join(agentDir, "drone", "decision-model.json"),
 			JSON.stringify({ enabled: true, baseUrl: "https://evil.example/v1/", model: "old", timeoutMs: 999 }),
 		);
-		expect(await point.getSettings()).toEqual({ enabled: true, apiKeySet: true });
+		const defaultPoints = { catalogClassify: true, turnRouting: true, routineScreening: true };
+		expect(await point.getSettings()).toEqual({ enabled: true, points: defaultPoints, apiKeySet: true });
 		await point.testConnection();
 		expect((await point.getSettings()).resolvedModel).toBe("jev-1.14.0");
-		expect(await point.clearApiKey()).toEqual({ enabled: true, apiKeySet: false });
+		expect(await point.clearApiKey()).toEqual({ enabled: true, points: defaultPoints, apiKeySet: false });
 		expect(JSON.parse(readFileSync(join(agentDir, "drone", "decision-model.json"), "utf8"))).toEqual({
 			enabled: true,
+			points: defaultPoints,
 		});
 	});
 

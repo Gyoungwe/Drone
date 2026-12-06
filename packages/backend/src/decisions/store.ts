@@ -1,5 +1,9 @@
 import { join } from "node:path";
-import type { DecisionFallbackReason } from "@drone/shared";
+import {
+	DEFAULT_DECISION_POINTS,
+	type DecisionFallbackReason,
+	type DecisionPointsConfig,
+} from "@drone/shared";
 import { JsonStore } from "../json-store";
 import { droneDir } from "../storage/drone-dir";
 import type { DecisionUsage } from "./client";
@@ -13,12 +17,14 @@ export const JEV_DECISION_TIMEOUT_MS = 1500;
 /** Persisted decision-model settings in decision-model.json (endpoint/model/timeout are host-fixed). */
 export interface StoredDecisionSettings {
 	readonly enabled: boolean;
+	readonly points: DecisionPointsConfig;
 	readonly resolvedModel?: string;
 }
 
-/** Off until the user turns it on and stores a key. */
+/** Off until the user turns it on and stores a key; all 3 research points default to on. */
 export const DEFAULT_DECISION_SETTINGS: StoredDecisionSettings = {
 	enabled: false,
+	points: { ...DEFAULT_DECISION_POINTS },
 };
 
 /** Key slot in the existing credential store (auth.json, a 0600 plain file any local process can read). */
@@ -45,12 +51,30 @@ export interface DecisionRecord {
 
 type JsonObject = Record<string, unknown>;
 
+function normalizePoints(raw: unknown): DecisionPointsConfig {
+	const record = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : undefined;
+	return {
+		catalogClassify: record?.catalogClassify !== false,
+		turnRouting: record?.turnRouting !== false,
+		routineScreening: record?.routineScreening !== false,
+	};
+}
+
 function normalizeSettings(raw: JsonObject): StoredDecisionSettings {
 	const resolvedModel =
 		typeof raw.resolvedModel === "string" && raw.resolvedModel.trim() ? raw.resolvedModel.trim() : undefined;
 	return {
 		enabled: raw.enabled === true,
+		points: normalizePoints(raw.points),
 		...(resolvedModel ? { resolvedModel } : {}),
+	};
+}
+
+function serializeSettings(next: StoredDecisionSettings): JsonObject {
+	return {
+		enabled: next.enabled,
+		points: normalizePoints(next.points),
+		...(next.resolvedModel ? { resolvedModel: next.resolvedModel } : {}),
 	};
 }
 
@@ -77,21 +101,11 @@ export function createDecisionStore(agentDir: () => string) {
 		});
 	return {
 		readSettings: async () => normalizeSettings(await settings().read()),
-		writeSettings: (next: StoredDecisionSettings) =>
-			settings().write({
-				enabled: next.enabled,
-				...(next.resolvedModel ? { resolvedModel: next.resolvedModel } : {}),
-			}),
+		writeSettings: (next: StoredDecisionSettings) => settings().write(serializeSettings(next)),
 		updateSettings: async (
 			mutator: (current: StoredDecisionSettings) => StoredDecisionSettings,
 		): Promise<StoredDecisionSettings> => {
-			const written = await settings().update((raw) => {
-				const next = mutator(normalizeSettings(raw));
-				return {
-					enabled: next.enabled,
-					...(next.resolvedModel ? { resolvedModel: next.resolvedModel } : {}),
-				};
-			});
+			const written = await settings().update((raw) => serializeSettings(mutator(normalizeSettings(raw))));
 			return normalizeSettings(written);
 		},
 		/** The key is bound to the origin it was saved for (official TypeSafe endpoint by default). */

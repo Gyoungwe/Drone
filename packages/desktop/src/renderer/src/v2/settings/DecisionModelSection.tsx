@@ -1,11 +1,12 @@
-import type { DecisionModelConnectionResult, DecisionModelSettings } from "@drone/shared";
+import type { DecisionModelConnectionResult, DecisionModelSettings, DecisionPointKey } from "@drone/shared";
 import { useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { pushToast } from "../../stores/toasts";
 import { askConfirm } from "../confirm-store";
-import { ApiKeyRow, UsagePointsRow } from "./DecisionModelFields";
+import { ApiKeyRow, ConnectionBanner, UsagePointsRow } from "./DecisionModelFields";
 import { DEFAULT_DECISION_SETTINGS, decisionStatusMeta } from "./decision-model-form";
+import { useJevSettingsFocus } from "./jev-focus-store";
 import { Rows, Segmented, SettingRow, StatusChip } from "./parts";
 
 type T = ReturnType<typeof useT>;
@@ -91,6 +92,15 @@ function useDecisionModelHandlers(s: State, t: T, hideKey: () => void) {
 			pushToast("info", `${DM}.savedToast`);
 		});
 	};
+	const onTogglePoint = (key: DecisionPointKey) => {
+		const nextPoints = { ...s.settings.points, [key]: !s.settings.points[key] };
+		s.runBusy(async () => {
+			s.setSettings(
+				await getPi().saveDecisionModelSettings({ enabled: s.settings.enabled, points: nextPoints }),
+			);
+			pushToast("info", `${DM}.savedToast`);
+		});
+	};
 	const onSaveKey = () => {
 		const key = s.apiKeyInput.trim();
 		if (!key) return;
@@ -123,39 +133,72 @@ function useDecisionModelHandlers(s: State, t: T, hideKey: () => void) {
 		if (s.busy || s.testing) return;
 		void s.runTest();
 	};
-	return { onToggle, onSaveKey, onClearKey, onTest };
+	return { onToggle, onTogglePoint, onSaveKey, onClearKey, onTest };
 }
 
-/** Jev 决策模型（密钥、状态开关、连接探测与 3 个科研决策点说明） */
-export function DecisionModelSection() {
-	const t = useT();
-	const [showKey, setShowKey] = useState(false);
-	const s = useDecisionModelState();
-	const h = useDecisionModelHandlers(s, t, () => setShowKey(false));
-	const status = decisionStatusMeta(s.settings, t);
+function DecisionModelCompactControl(p: {
+	enabled: boolean;
+	apiKeySet: boolean;
+	expanded: boolean;
+	busy: boolean;
+	testing: boolean;
+	onToggle: (v: "on" | "off") => void;
+	onTest: () => void;
+	onToggleExpand: () => void;
+	t: T;
+}) {
+	const { t } = p;
 	return (
-		<Rows>
-			<SettingRow
-				title={
-					<>
-						<span>{t(`${DM}.title`)}</span>
-						<StatusChip tone={status.tone}>{status.label}</StatusChip>
-					</>
-				}
-				hint={t(`${DM}.hint`)}
-				testId="v2-dm-enable-row"
-				control={
-					<Segmented
-						label={t(`${DM}.title`)}
-						value={s.settings.enabled ? "on" : "off"}
-						options={[
-							{ value: "off", label: t(`${DM}.off`) },
-							{ value: "on", label: t(`${DM}.on`) },
-						]}
-						onChange={h.onToggle}
-					/>
-				}
+		<div className="v2-dm-compact-actions">
+			<Segmented
+				label={t(`${DM}.title`)}
+				value={p.enabled ? "on" : "off"}
+				options={[
+					{ value: "off", label: t(`${DM}.off`) },
+					{ value: "on", label: t(`${DM}.on`) },
+				]}
+				onChange={p.onToggle}
 			/>
+			{p.apiKeySet && !p.expanded && (
+				<button
+					type="button"
+					className="v2-set-btn"
+					data-testid="v2-dm-quick-test-btn"
+					disabled={p.busy || p.testing}
+					onClick={p.onTest}
+				>
+					{t(`${DM}.quickTest`)}
+				</button>
+			)}
+			<button
+				type="button"
+				className="v2-set-btn"
+				data-testid="v2-dm-expand-btn"
+				aria-expanded={p.expanded}
+				aria-controls="v2-dm-panel"
+				onClick={p.onToggleExpand}
+			>
+				{t(p.expanded ? `${DM}.collapse` : `${DM}.configure`)}
+			</button>
+		</div>
+	);
+}
+
+function DecisionModelExpandedPanel({
+	s,
+	h,
+	showKey,
+	onToggleShow,
+	t,
+}: {
+	s: State;
+	h: ReturnType<typeof useDecisionModelHandlers>;
+	showKey: boolean;
+	onToggleShow: () => void;
+	t: T;
+}) {
+	return (
+		<div id="v2-dm-panel" className="v2-dm-panel" data-testid="v2-dm-panel">
 			<ApiKeyRow
 				apiKeySet={s.settings.apiKeySet}
 				resolvedModel={s.settings.resolvedModel}
@@ -165,13 +208,86 @@ export function DecisionModelSection() {
 				testing={s.testing}
 				testResult={s.testResult}
 				onInput={s.setApiKeyInput}
-				onToggleShow={() => setShowKey((prev) => !prev)}
+				onToggleShow={onToggleShow}
 				onSaveKey={h.onSaveKey}
 				onClearKey={h.onClearKey}
 				onTest={h.onTest}
 				t={t}
 			/>
-			<UsagePointsRow t={t} />
-		</Rows>
+			<UsagePointsRow
+				enabled={s.settings.enabled}
+				points={s.settings.points}
+				busy={s.busy}
+				onTogglePoint={h.onTogglePoint}
+				t={t}
+			/>
+		</div>
+	);
+}
+
+/** Jev 决策模型（默认折叠单行，展开后含密钥、连接探测与 3 个独立科研决策点开关） */
+export function DecisionModelSection() {
+	const t = useT();
+	const pendingSeq = useJevSettingsFocus((state) => state.pendingSeq);
+	const [expanded, setExpanded] = useState(pendingSeq > 0);
+	const [showKey, setShowKey] = useState(false);
+	const sectionRef = useRef<HTMLDivElement>(null);
+	const s = useDecisionModelState();
+	const h = useDecisionModelHandlers(s, t, () => setShowKey(false));
+	const status = decisionStatusMeta(s.settings, t);
+
+	useEffect(() => {
+		if (pendingSeq <= 0) return;
+		setExpanded(true);
+		useJevSettingsFocus.getState().ackExpand();
+		sectionRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+	}, [pendingSeq]);
+
+	return (
+		<div ref={sectionRef} data-testid="v2-dm-section">
+			<Rows>
+				<SettingRow
+					title={
+						<>
+							<span>{t(`${DM}.title`)}</span>
+							<StatusChip tone={status.tone}>{status.label}</StatusChip>
+						</>
+					}
+					hint={expanded ? t(`${DM}.hint`) : undefined}
+					testId="v2-dm-enable-row"
+					control={
+						<DecisionModelCompactControl
+							enabled={s.settings.enabled}
+							apiKeySet={s.settings.apiKeySet}
+							expanded={expanded}
+							busy={s.busy}
+							testing={s.testing}
+							onToggle={h.onToggle}
+							onTest={h.onTest}
+							onToggleExpand={() => setExpanded((prev) => !prev)}
+							t={t}
+						/>
+					}
+				>
+					{!expanded && (s.testing || s.testResult) && (
+						<ConnectionBanner
+							testing={s.testing}
+							result={s.testResult}
+							resolvedModel={s.settings.resolvedModel}
+							t={t}
+						/>
+					)}
+				</SettingRow>
+				{expanded && (
+					<DecisionModelExpandedPanel
+						s={s}
+						h={h}
+						showKey={showKey}
+						onToggleShow={() => setShowKey((prev) => !prev)}
+						t={t}
+					/>
+				)}
+			</Rows>
+		</div>
 	);
 }

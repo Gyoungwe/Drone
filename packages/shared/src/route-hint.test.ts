@@ -45,12 +45,16 @@ it("ignores other messages and malformed details", () => {
 	expect(routeHintDisplay(hint(ok, 7))).toBeNull();
 });
 
-it("puts the hint on the transcript as a route row", () => {
-	const details = { v: 1, domains: ["single-cell"], source: "rule", confidence: 0.8, named: [] };
-	const state = reduceEvent(emptyTranscript(), { type: "message_end", message: hint(details) } as never);
-	expect(state.messages.at(-1)).toMatchObject({
+it("puts the hint on the transcript on message_start and deduplicates message_end", () => {
+	const details = { v: 1, domains: ["single-cell-omics"], source: "jev", confidence: 0.84, named: [] };
+	const msg = hint(details);
+	const afterStart = reduceEvent(emptyTranscript(), { type: "message_start", message: msg } as never);
+	expect(afterStart.messages).toHaveLength(1);
+	expect(afterStart.messages[0]).toMatchObject({
 		kind: "assistant",
 		id: "route-hint-42",
-		route: { domains: ["single-cell"] },
+		route: { domains: ["single-cell-omics"], source: "jev", confidence: 0.84 },
 	});
+	const afterEnd = reduceEvent(afterStart, { type: "message_end", message: msg } as never);
+	expect(afterEnd.messages).toHaveLength(1);
 });

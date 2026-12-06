@@ -18,6 +18,7 @@ function invoke(channel: string, ...args: unknown[]) {
 it("dispatches each decision model method with the exact service arguments", async () => {
 	const view = {
 		enabled: false,
+		points: { catalogClassify: true, turnRouting: true, routineScreening: true },
 		apiKeySet: false,
 	};
 	const decisionModel = {

@@ -84,6 +84,11 @@ export const enMessage: typeof zhMessage = {
 			knowledge:
 				"The knowledge check on this reply failed or did not finish, so the text was held back. Ask again; if it keeps happening, check the knowledge plugin.",
 		},
+		jevRoute: {
+			badge: "Jev Route",
+			general: "General research",
+			settings: "Jev settings",
+		},
 		kind: {
 			thinking: "Thinking",
 			memory: "Memory",

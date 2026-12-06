@@ -137,7 +137,9 @@ async function cacheResolvedModel(
 	if ((await store.readKey(baseUrl)) === undefined) return;
 	if (keyEpoch.value !== expectedEpoch) return;
 	await store.updateSettings((current) =>
-		current.resolvedModel === resolvedModel ? current : { enabled: current.enabled, resolvedModel },
+		current.resolvedModel === resolvedModel
+			? current
+			: { enabled: current.enabled, points: current.points, resolvedModel },
 	);
 }
 
@@ -152,6 +154,9 @@ async function judge(
 ): Promise<{ decision: Decision; latencyMs: number; resolvedModel?: string }> {
 	const settings = await store.readSettings();
 	if (!settings.enabled && !force) return { decision: fallbackDecision(request, "disabled"), latencyMs: 0 };
+	if (!force && request.question === "routine-screening.v1" && !settings.points.routineScreening) {
+		return { decision: fallbackDecision(request, "disabled"), latencyMs: 0 };
+	}
 	const now = deps.now ?? Date.now;
 	const egress = decisionEgress(request.question, request.input);
 	const started = now();
@@ -257,6 +262,7 @@ export function createDecisionPoint(deps: DecisionPointDeps): DecisionPoint {
 		const settings = await store.readSettings();
 		return {
 			enabled: settings.enabled,
+			points: settings.points,
 			apiKeySet: (await store.readKey(baseUrl)) !== undefined,
 			...(settings.resolvedModel ? { resolvedModel: settings.resolvedModel } : {}),
 		};
@@ -267,6 +273,7 @@ export function createDecisionPoint(deps: DecisionPointDeps): DecisionPoint {
 		saveSettings: async (input) => {
 			await store.updateSettings((current) => ({
 				enabled: input.enabled,
+				points: input.points ?? current.points,
 				...(current.resolvedModel ? { resolvedModel: current.resolvedModel } : {}),
 			}));
 			return view();
@@ -276,13 +283,13 @@ export function createDecisionPoint(deps: DecisionPointDeps): DecisionPoint {
 			if (!trimmed) throw new Error("Decision model API key cannot be empty");
 			keyEpoch.value += 1;
 			await store.writeKey(trimmed, baseUrl);
-			await store.updateSettings((current) => ({ enabled: current.enabled }));
+			await store.updateSettings((current) => ({ enabled: current.enabled, points: current.points }));
 			return view();
 		},
 		clearApiKey: async () => {
 			keyEpoch.value += 1;
 			await store.clearKey();
-			await store.updateSettings((current) => ({ enabled: current.enabled }));
+			await store.updateSettings((current) => ({ enabled: current.enabled, points: current.points }));
 			return view();
 		},
 		// Runs even while disabled so the user can verify key validity and resolved model before enabling.

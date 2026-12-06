@@ -245,4 +245,18 @@ describe("model settings", () => {
 		await Promise.resolve();
 		expect(String(late.error)).toContain(MODEL_SETTINGS_CHANNEL);
 	});
+
+	it("preserves per-point catalogClassify and turnRouting booleans from host settings", () => {
+		const resolved = resolveModelSettings(
+			fakePi((r) => r.answer({ jev: { apiKey: "user", catalogClassify: false, turnRouting: false } })),
+			{},
+		);
+		expect(resolved.jev).toEqual({
+			provider: "typesafe",
+			model: "jev-latest",
+			apiKey: "user",
+			catalogClassify: false,
+			turnRouting: false,
+		});
+	});
 });

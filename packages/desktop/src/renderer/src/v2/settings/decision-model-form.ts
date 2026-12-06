@@ -1,4 +1,9 @@
-import type { DecisionFallbackReason, DecisionModelSettings } from "@drone/shared";
+import {
+	DEFAULT_DECISION_POINTS,
+	type DecisionFallbackReason,
+	type DecisionModelSettings,
+	type DecisionPointsConfig,
+} from "@drone/shared";
 import type { useT } from "../../i18n";
 import type { ChipTone } from "./parts";
 
@@ -9,8 +14,13 @@ export const JEV_LATEST_ALIAS = "jev-latest";
 
 export const DEFAULT_DECISION_SETTINGS: DecisionModelSettings = {
 	enabled: false,
+	points: { ...DEFAULT_DECISION_POINTS },
 	apiKeySet: false,
 };
+
+export function countActiveDecisionPoints(points: DecisionPointsConfig): number {
+	return (points.catalogClassify ? 1 : 0) + (points.turnRouting ? 1 : 0) + (points.routineScreening ? 1 : 0);
+}
 
 export function decisionStatusMeta(settings: DecisionModelSettings, t: T): { tone: ChipTone; label: string } {
 	if (!settings.apiKeySet) {
@@ -19,9 +29,14 @@ export function decisionStatusMeta(settings: DecisionModelSettings, t: T): { ton
 	if (!settings.enabled) {
 		return { tone: "idle", label: t(`${DM}.statusOff`) };
 	}
+	const active = countActiveDecisionPoints(settings.points);
 	return {
-		tone: "ok",
-		label: t(`${DM}.statusEnabled`, { model: settings.resolvedModel ?? JEV_LATEST_ALIAS }),
+		tone: active > 0 ? "ok" : "warn",
+		label: t(`${DM}.statusEnabled`, {
+			model: settings.resolvedModel ?? JEV_LATEST_ALIAS,
+			active,
+			total: 3,
+		}),
 	};
 }
 

@@ -8,7 +8,13 @@ export const MODEL_SETTINGS_CHANNEL = "drone:harness/model-settings/v1";
 
 /** What the host answers. The Jev key is the user's own; without it Jev stays off. */
 export interface HostModelSettings {
-	jev?: { model?: string; apiKey: string; resolvedModel?: string };
+	jev?: {
+		model?: string;
+		apiKey: string;
+		resolvedModel?: string;
+		catalogClassify?: boolean;
+		turnRouting?: boolean;
+	};
 	/** Settings › Model providers › summary model, `provider/model`. */
 	summaryModel?: string;
 	jevThreshold?: number;
@@ -30,7 +36,12 @@ export interface ModelRef {
 
 /** Settings for one rebuild or one turn. `jev.apiKey` undefined means "use Pi's credentials for the provider". */
 export interface ModelSettings {
-	jev?: ModelRef & { apiKey?: string; resolvedModel?: string };
+	jev?: ModelRef & {
+		apiKey?: string;
+		resolvedModel?: string;
+		catalogClassify?: boolean;
+		turnRouting?: boolean;
+	};
 	summary?: ModelRef;
 	threshold: number;
 }
@@ -59,7 +70,9 @@ function isHostSettings(value: unknown): value is HostModelSettings {
 				jev !== null &&
 				typeof jev.apiKey === "string" &&
 				(jev.model === undefined || typeof jev.model === "string") &&
-				(jev.resolvedModel === undefined || typeof jev.resolvedModel === "string"))) &&
+				(jev.resolvedModel === undefined || typeof jev.resolvedModel === "string") &&
+				(jev.catalogClassify === undefined || typeof jev.catalogClassify === "boolean") &&
+				(jev.turnRouting === undefined || typeof jev.turnRouting === "boolean"))) &&
 		(record.summaryModel === undefined || typeof record.summaryModel === "string") &&
 		(record.jevThreshold === undefined || typeof record.jevThreshold === "number")
 	);
@@ -95,6 +108,10 @@ export function resolveModelSettings(pi: ExtensionAPI, file: FileModelSettings):
 							...jevRef,
 							apiKey: host.jev.apiKey,
 							...(host.jev.resolvedModel ? { resolvedModel: host.jev.resolvedModel } : {}),
+							...(host.jev.catalogClassify !== undefined
+								? { catalogClassify: host.jev.catalogClassify }
+								: {}),
+							...(host.jev.turnRouting !== undefined ? { turnRouting: host.jev.turnRouting } : {}),
 						}
 					: undefined,
 			summary,

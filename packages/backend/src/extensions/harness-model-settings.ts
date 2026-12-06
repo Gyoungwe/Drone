@@ -32,6 +32,8 @@ export async function readHarnessModelSettings(
 					jev: {
 						model: `${JEV_PROVIDER}/${JEV_MODEL_ALIAS}`,
 						apiKey,
+						catalogClassify: settings.points.catalogClassify,
+						turnRouting: settings.points.turnRouting,
 						...(settings.resolvedModel ? { resolvedModel: settings.resolvedModel } : {}),
 					},
 				}

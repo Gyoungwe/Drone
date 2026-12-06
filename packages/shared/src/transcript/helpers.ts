@@ -1,5 +1,6 @@
+import type { RouteHint } from "../route-hint";
 import type { ImageInput } from "../session";
-import type { ActivityEntry, StreamingState } from "./types";
+import type { ActivityEntry, SessionTranscriptState, StreamingState, UIMessage } from "./types";
 
 /** reducer 内部共用工具：本地 id 生成、事件载荷解析、流式容器构造 */
 
@@ -127,4 +128,29 @@ export function extractEditPatch(result: unknown): string | null {
 	const details = (result as { details?: unknown } | null | undefined)?.details;
 	const patch = (details as { patch?: unknown } | undefined)?.patch;
 	return typeof patch === "string" && patch.length > 0 ? patch : null;
+}
+
+/** 去重写入单轮路由提示（message_start 与 message_end 幂等）。 */
+export function appendRouteHint(
+	state: SessionTranscriptState,
+	route: { id: string; timestamp: number; route: RouteHint },
+): SessionTranscriptState {
+	const dup = (m: UIMessage) =>
+		m.id === route.id || (m.kind === "assistant" && m.route && m.timestamp === route.timestamp);
+	if (state.messages.some(dup)) return state;
+	return {
+		...state,
+		messages: [
+			...state.messages,
+			{
+				kind: "assistant",
+				id: route.id,
+				text: "",
+				thinking: "",
+				tools: [],
+				timestamp: route.timestamp,
+				route: route.route,
+			},
+		],
+	};
 }

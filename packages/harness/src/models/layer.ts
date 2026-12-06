@@ -55,7 +55,10 @@ export async function modelHints(
 	}
 	const hints = new Map<string, ModelHints>();
 	const current = layer.current;
-	const jev = current ? await createJev(current.registry, current.settings) : undefined;
+	const jev =
+		current && current.settings.jev?.catalogClassify !== false
+			? await createJev(current.registry, current.settings)
+			: undefined;
 	const answers = jev
 		? await jevEntryDomains(
 				jev,

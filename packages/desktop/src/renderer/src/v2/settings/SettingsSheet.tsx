@@ -6,6 +6,7 @@ import { useSettingsStore } from "../../stores/settings";
 import { ResizableRail } from "../shell/ResizableRail";
 import { AboutTab } from "./AboutTab";
 import { AppearanceTab } from "./AppearanceTab";
+import { useJevSettingsFocus } from "./jev-focus-store";
 import { ProvidersTab } from "./ProvidersTab";
 import { resolveSettingsTab, V2_SETTINGS_TABS, type V2SettingsTab } from "./settings-tabs";
 import "./settings.css";
@@ -114,10 +115,14 @@ function movedName(category: string, t: ReturnType<typeof useT>): string {
 function Sheet({ version }: { version: string }) {
 	const t = useT();
 	const category = useSettingsStore((s) => s.category);
+	const jevPendingSeq = useJevSettingsFocus((s) => s.pendingSeq);
 	const close = () => useSettingsStore.getState().setOpen(false);
 	const [{ tab, moved }, setView] = useState(() => resolveSettingsTab(category));
 	const sheetRef = useRef<HTMLDivElement>(null);
 	useDialogLayer(close);
+	useEffect(() => {
+		if (jevPendingSeq > 0) setView({ tab: "providers" });
+	}, [jevPendingSeq]);
 	// 焦点落在整张设置窗上（不让关闭钮一打开就亮焦点框）；Esc 由 dialog-stack 统一处理
 	useEffect(() => sheetRef.current?.focus(), []);
 	const Panel = PANELS[tab];
