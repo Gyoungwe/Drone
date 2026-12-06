@@ -141,11 +141,6 @@ describe("R0a IPC main-frame guards across 7 domains", () => {
 				},
 				permissions: {
 					getConfig: vi.fn(() => ({ enabled: true })),
-					getSettings: vi.fn(() => ({ path: "/tmp/permissions.json" })),
-					saveSettings: noop,
-					resetSettings: noop,
-					probe: noop,
-					getAuditTail: vi.fn(() => []),
 				},
 			} as never,
 			onAskResolved,
@@ -155,9 +150,9 @@ describe("R0a IPC main-frame guards across 7 domains", () => {
 			[channelOf(PermissionsContract, "setMode"), ["s1", "fullAccess"]],
 			[channelOf(PermissionsContract, "respondPermission"), ["req-1", "allow"]],
 			[channelOf(PermissionsContract, "respondAsk"), ["ask-1", { kind: "cancel" }]],
-			[channelOf(PermissionsContract, "save"), [{ settings: {}, expectedMtimeMs: null }]],
-			[channelOf(PermissionsContract, "reset"), []],
-			[channelOf(PermissionsContract, "openLocation"), []],
+			[channelOf(PermissionsContract, "respondTrust"), ["trust-1", 0]],
+			[channelOf(PermissionsContract, "trustReview"), ["/proj"]],
+			[channelOf(PermissionsContract, "allowedRevoke"), ["/proj", "bash:*"]],
 		]);
 		expect(setMode).not.toHaveBeenCalled();
 		expect(respondAsk).not.toHaveBeenCalled();
@@ -169,6 +164,13 @@ describe("R0a IPC main-frame guards across 7 domains", () => {
 			getHandler(channelOf(PermissionsContract, "respondAsk"))(mobile, "ask-1", { kind: "cancel" }),
 		).resolves.toBe(true);
 		expect(onAskResolved).toHaveBeenCalledWith("ask-1");
+	});
+});
+
+describe("R0a IPC main-frame guards: credentials and decision-model", () => {
+	beforeEach(() => {
+		mocks.handlers.clear();
+		mocks.windows.clear();
 	});
 
 	it("guards extension-credentials and decision-model mutations against non-main frames", async () => {
@@ -217,6 +219,13 @@ describe("R0a IPC main-frame guards across 7 domains", () => {
 		await expect(
 			getHandler(channelOf(DecisionModelContract, "setDecisionModelApiKey"))(main, "sk"),
 		).resolves.toEqual({ ...dmView, apiKeySet: true });
+	});
+});
+
+describe("R0a IPC main-frame guards: sessions, subagents, background-jobs, resource-briefs", () => {
+	beforeEach(() => {
+		mocks.handlers.clear();
+		mocks.windows.clear();
 	});
 
 	it("guards sessions, subagents, background-jobs, and resource-briefs mutations against non-main frames", async () => {

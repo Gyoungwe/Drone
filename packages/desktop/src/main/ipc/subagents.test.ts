@@ -42,27 +42,24 @@ describe("registerSubagentsIpc", () => {
 	});
 
 	it("routes panel methods through the subagents contract", async () => {
-		const listSessionSubagents = vi.fn(async (sessionId: string) => ({
-			sessionId,
-			cwd: "/tmp/project",
-			agents: [],
-			maxConcurrent: 2,
-			projectTrusted: true,
-			userAgentsDir: "/tmp/agents",
-			projectAgentsDir: "/tmp/project/.pi/agents",
-			readOnly: false,
-		}));
-		const dispatchSubagents = vi.fn(async () => ({ dispatchId: "d1", runs: [] }));
-		const abortSubagentRun = vi.fn(async () => true);
-		const listSubagentRuns = vi.fn(async () => []);
-		const backend = {
-			listSessionSubagents,
-			dispatchSubagents,
-			abortSubagentRun,
-			listSubagentRuns,
-		} as unknown as unknown as Parameters<typeof registerSubagentsIpc>[0];
+		const service = {
+			listSession: vi.fn(async (sessionId: string) => ({
+				sessionId,
+				cwd: "/tmp/project",
+				agents: [],
+				maxConcurrent: 2,
+				projectTrusted: true,
+				userAgentsDir: "/tmp/agents",
+				projectAgentsDir: "/tmp/project/.pi/agents",
+				readOnly: false,
+			})),
+			dispatch: vi.fn(async () => ({ dispatchId: "d1", runs: [] })),
+			abort: vi.fn(async () => true),
+			listRuns: vi.fn(async () => []),
+			listAvailable: vi.fn(async () => []),
+		};
 
-		registerSubagentsIpc(backend);
+		registerSubagentsIpc({ subagents: service } as unknown as Parameters<typeof registerSubagentsIpc>[0]);
 		const list = handlerFor("list");
 		const dispatch = handlerFor("dispatch");
 		const abort = handlerFor("abort");
@@ -75,28 +72,28 @@ describe("registerSubagentsIpc", () => {
 		});
 		expect(await abort(mainEvent, "run-1")).toBe(true);
 		expect(await runs({}, "session-1")).toEqual([]);
-		expect(listSessionSubagents).toHaveBeenCalledWith("session-1");
-		expect(dispatchSubagents).toHaveBeenCalledWith("session-1", {
+		expect(service.listSession).toHaveBeenCalledWith("session-1");
+		expect(service.dispatch).toHaveBeenCalledWith("session-1", {
 			tasks: [{ agent: "scout", task: "Inspect" }],
 		});
-		expect(abortSubagentRun).toHaveBeenCalledWith("run-1");
-		expect(listSubagentRuns).toHaveBeenCalledWith("session-1");
+		expect(service.abort).toHaveBeenCalledWith("run-1");
+		expect(service.listRuns).toHaveBeenCalledWith("session-1");
 	});
 
 	it("rejects invalid arguments before invoking the backend", async () => {
-		const listSessionSubagents = vi.fn();
-		const backend = {
-			listSessionSubagents,
-			dispatchSubagents: vi.fn(),
-			abortSubagentRun: vi.fn(),
-			listSubagentRuns: vi.fn(),
-		} as unknown as unknown as Parameters<typeof registerSubagentsIpc>[0];
-		registerSubagentsIpc(backend);
+		const service = {
+			listSession: vi.fn(),
+			dispatch: vi.fn(),
+			abort: vi.fn(),
+			listRuns: vi.fn(),
+			listAvailable: vi.fn(),
+		};
+		registerSubagentsIpc({ subagents: service } as unknown as Parameters<typeof registerSubagentsIpc>[0]);
 
 		const list = handlerFor("list");
 		const invalid = await list({}, "");
 		expect(invalid).toMatchObject({ code: "invalid_arguments", severity: "error" });
-		expect(listSessionSubagents).not.toHaveBeenCalled();
+		expect(service.listSession).not.toHaveBeenCalled();
 	});
 
 	it("prefers the explicit host service over façade methods", async () => {

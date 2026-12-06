@@ -3,8 +3,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
 	handlers: new Map<string, (...args: unknown[]) => unknown>(),
 	windows: new Set<unknown>(),
-	showItemInFolder: vi.fn(),
-	openPath: vi.fn(async () => ""),
 }));
 
 vi.mock("electron", () => ({
@@ -16,7 +14,6 @@ vi.mock("electron", () => ({
 			mocks.handlers.set(channel, handler),
 		removeHandler: vi.fn(),
 	},
-	shell: { showItemInFolder: mocks.showItemInFolder, openPath: mocks.openPath },
 }));
 
 import { channelOf, PermissionsContract } from "@drone/shared";
@@ -35,15 +32,9 @@ describe("registerPermissionSettingsIpc", () => {
 	it("routes durable settings through BackendServices.permissions", async () => {
 		const permissions = {
 			getConfig: vi.fn(() => ({ enabled: true })),
-			getSettings: vi.fn(() => ({ path: "/tmp/permissions.json" })),
-			saveSettings: vi.fn(),
-			resetSettings: vi.fn(),
-			probe: vi.fn(),
-			getAuditTail: vi.fn(() => []),
 		};
 		const sessions = {
 			getPermissionConfig: vi.fn(() => ({ enabled: false })),
-			getPermissionSettings: vi.fn(() => ({ path: "/tmp/legacy.json" })),
 		};
 		registerPermissionSettingsIpc({ sessions, permissions } as any);
 
@@ -63,11 +54,6 @@ it("authenticates respondAsk with the invoking webContents", async () => {
 	const respondAsk = vi.fn(() => false);
 	const permissions = {
 		getConfig: vi.fn(),
-		getSettings: vi.fn(),
-		saveSettings: vi.fn(),
-		resetSettings: vi.fn(),
-		probe: vi.fn(),
-		getAuditTail: vi.fn(),
 	};
 	registerPermissionSettingsIpc({ sessions: { respondAsk }, permissions } as any);
 	const handler = permissionHandler("respondAsk");

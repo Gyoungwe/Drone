@@ -81,7 +81,7 @@ describe("HandoffsContract", () => {
 	it("names one channel per method and the change event", () => {
 		expect(
 			Object.keys(HandoffsContract.methods).map((method) => channelOf(HandoffsContract, method)),
-		).toEqual(["handoffs:get", "handoffs:list", "handoffs:markHandled", "handoffs:signingStatus"]);
+		).toEqual(["handoffs:get", "handoffs:list", "handoffs:markHandled"]);
 		expect(channelOf(HandoffsContract, "changed")).toBe("handoffs:changed");
 	});
 
@@ -90,9 +90,6 @@ describe("HandoffsContract", () => {
 		expect(Check(result, { ...record, handled: { at: 2, submittedAt: 1 } })).toBe(true);
 		expect(Check(result, { ...record, handled: { at: 2 } })).toBe(false);
 		expect(Check(result, { ...record, handled: true })).toBe(false);
-		const status = HandoffsContract.methods.signingStatus.result;
-		expect(Check(status, { state: "key-unreadable" })).toBe(true);
-		expect(Check(status, { state: "broken" })).toBe(false);
 	});
 
 	it("validates get by run id and refuses path-like ids", () => {

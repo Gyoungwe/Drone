@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AppContract, channelOf, MemoryContract, PermissionsContract } from "@drone/shared";
+import { AppContract, channelOf } from "@drone/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 
@@ -59,16 +59,9 @@ afterEach(async () => {
 });
 
 describe("R0a Mobile Gateway policy tightening", () => {
-	const BLOCKED_CHANNELS = [
-		channelOf(AppContract, "bootstrapBioEnv"),
-		channelOf(PermissionsContract, "probe"),
-		channelOf(MemoryContract, "setEnabled"),
-		channelOf(MemoryContract, "list"),
-		channelOf(MemoryContract, "remove"),
-		channelOf(MemoryContract, "promote"),
-	];
+	const BLOCKED_CHANNELS = [channelOf(AppContract, "bootstrapBioEnv")];
 
-	it("hard-blocks bootstrapBioEnv and all 5 retired unexposed channels in collaborate and readonly modes", () => {
+	it("hard-blocks bootstrapBioEnv in collaborate and readonly modes", () => {
 		for (const mode of ["collaborate", "readonly"] as const) {
 			for (const channel of BLOCKED_CHANNELS) {
 				let caught: unknown;

@@ -1,4 +1,4 @@
-import type { BackendServices, SessionServicePort } from "@drone/backend";
+import type { BackendServices } from "@drone/backend";
 import { type PackageLifecycleReceipt, PackagesContract } from "@drone/shared";
 import { latestPackageVersions, registryPluginMetadata } from "../package-versions";
 import { updateInstalledSkill } from "../skill-updater";
@@ -15,35 +15,6 @@ const PACKAGES_MUTATIONS = new Set([
 	"updateInstalledSkill",
 ]);
 
-type PackageServices = Pick<BackendServices, "packages">;
-type ResolvedPackageService = Omit<BackendServices["packages"], "rollbackPackage"> &
-	Partial<Pick<BackendServices["packages"], "rollbackPackage">>;
-
-function resolvePackageService(
-	backend: PackageServices | SessionServicePort,
-	services?: PackageServices,
-): ResolvedPackageService {
-	if (services) return services.packages;
-	if ("packages" in backend) return backend.packages;
-	const legacy: SessionServicePort & Partial<BackendServices["packages"]> = backend;
-	if (
-		!legacy.searchPackages ||
-		!legacy.installPackage ||
-		!legacy.updatePackage ||
-		!legacy.removePackage ||
-		!legacy.listConfiguredPackages
-	)
-		throw new Error("Package service is required by the desktop host");
-	return {
-		searchPackages: legacy.searchPackages.bind(backend),
-		installPackage: legacy.installPackage.bind(backend),
-		updatePackage: legacy.updatePackage.bind(backend),
-		rollbackPackage: legacy.rollbackPackage?.bind(backend),
-		removePackage: legacy.removePackage.bind(backend),
-		listConfiguredPackages: legacy.listConfiguredPackages.bind(backend),
-	};
-}
-
 function requireSourceMethod<T extends (...args: never[]) => unknown>(method: T | undefined): T {
 	if (!method) throw new Error("git / local plugin sources are unavailable in this host");
 	return method;
@@ -51,11 +22,10 @@ function requireSourceMethod<T extends (...args: never[]) => unknown>(method: T 
 
 /** 社区包域：pi.dev 目录搜索 + 安装/卸载 + 已配置清单。 */
 export function registerPackagesIpc(
-	backend: PackageServices | SessionServicePort,
-	services?: PackageServices,
+	services: Pick<BackendServices, "packages">,
 	onPackagesChanged?: (receipt: PackageLifecycleReceipt) => Promise<void> | void,
 ): void {
-	const packages = resolvePackageService(backend, services);
+	const { packages } = services;
 	const notifyAfterMutation = async (mutate: () => Promise<PackageLifecycleReceipt>) => {
 		const receipt = await mutate();
 		await onPackagesChanged?.(receipt);

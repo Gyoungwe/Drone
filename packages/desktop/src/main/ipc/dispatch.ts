@@ -4,13 +4,8 @@ import { powerMonitor } from "electron";
 import { bindContract, type ContractImplementation } from "./bind-contract";
 import { assertMainFrame } from "./caller-guard";
 
-/** 「看过了」「处理掉一件等你定的事」「给 bot 发消息」「立即试跑」只认应用主窗口主框架（插件框架与其它 webContents 被拒）。 */
-const USER_ACTIONS = new Set([
-	"markCatchUpSeen",
-	"resolveDispatchTask",
-	"postChannelMessage",
-	"runRoutineNow",
-]);
+/** 「立即试跑」只认应用主窗口主框架（插件框架与其它 webContents 被拒）。 */
+const USER_ACTIONS = new Set(["runRoutineNow"]);
 
 /**
  * 宿主分派器 IPC：留痕分页、追赶摘要、日程预览（只读），两个用户动作，变化整条推给渲染端

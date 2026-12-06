@@ -24,8 +24,7 @@ vi.mock("electron", () => ({
 
 const mainEvent = { sender: mocks.mainSender, senderFrame: mocks.mainFrame };
 
-import { channelOf, type LoadedResources, SessionsContract } from "@drone/shared";
-import { exposeContract } from "../../preload/expose-contract";
+import { channelOf, createContractClient, type LoadedResources, SessionsContract } from "@drone/shared";
 import { registerSessionsIpc } from "./sessions";
 
 function backendForTests(overrides: Record<string, unknown> = {}) {
@@ -146,9 +145,7 @@ it("round-trips session package versions through the existing preload and main r
 		if (!handler) throw new Error(`Missing IPC handler: ${channel}`);
 		return handler({}, ...args);
 	};
-	const api = exposeContract(SessionsContract, {
-		ipc: { invoke, on: vi.fn(), removeListener: vi.fn() },
-	});
+	const api = createContractClient(SessionsContract, { invoke, on: vi.fn(), removeListener: vi.fn() });
 	await expect(api.getLoadedResources("active")).resolves.toEqual(current);
 	await expect(api.getLoadedResources("legacy")).resolves.toEqual(legacy);
 	expect(getLoadedResources.mock.calls).toEqual([["active"], ["legacy"]]);

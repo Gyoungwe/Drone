@@ -9,8 +9,7 @@ vi.mock("electron", () => ({
 	},
 }));
 
-import { SessionsContract } from "@drone/shared";
-import { exposeContract } from "../../preload/expose-contract";
+import { createContractClient, SessionsContract } from "@drone/shared";
 import { registerSessionsIpc } from "./sessions";
 
 // T651：智能体模式退役；旧的模式切换方法不再是 Host API 的一部分。
@@ -30,7 +29,7 @@ describe("retired session host methods", () => {
 			if (!handler) throw new Error(`No handler registered for '${channel}'`);
 			return handler({}, ...args);
 		});
-		const api = exposeContract(SessionsContract, { ipc: { invoke, on: vi.fn(), removeListener: vi.fn() } });
+		const api = createContractClient(SessionsContract, { invoke, on: vi.fn(), removeListener: vi.fn() });
 		const retired = (api as Record<string, unknown>)[RETIRED];
 		expect(retired).toBeUndefined();
 		await expect(invoke(`sessions:${RETIRED}`, "s1", "single")).rejects.toThrow(/No handler registered/);

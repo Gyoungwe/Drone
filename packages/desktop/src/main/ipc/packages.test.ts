@@ -76,7 +76,7 @@ describe("registerPackagesIpc", () => {
 	it("refreshes the UI plugin manager after package changes", async () => {
 		const changed = vi.fn();
 		const service = packageServiceMock();
-		registerPackagesIpc({ packages: service }, undefined, changed);
+		registerPackagesIpc({ packages: service }, changed);
 		const mainFrame = {};
 		const mainSender = { mainFrame };
 		mocks.windows.add(mainSender);
@@ -98,13 +98,20 @@ describe("registerPackagesIpc", () => {
 		const service = packageServiceMock();
 		service.updatePackage.mockResolvedValue(failed);
 		const changed = vi.fn();
-		registerPackagesIpc({ packages: service }, undefined, changed);
+		registerPackagesIpc({ packages: service }, changed);
 		const mainFrame = {};
 		const mainSender = { mainFrame };
 		mocks.windows.add(mainSender);
 		const mainEvent = { sender: mainSender, senderFrame: mainFrame };
 		await expect(packageHandler("updatePackage")(mainEvent, failed.packageName)).resolves.toEqual(failed);
 		expect(changed).toHaveBeenCalledExactlyOnceWith(failed);
+	});
+});
+
+describe("registerPackagesIpc main-frame guard", () => {
+	beforeEach(() => {
+		mocks.handlers.clear();
+		mocks.windows.clear();
 	});
 
 	it("guards updateInstalledSkill behind the main renderer frame", async () => {

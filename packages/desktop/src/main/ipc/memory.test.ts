@@ -28,10 +28,7 @@ function service() {
 		delete: vi.fn(() => ({ removed: true })),
 		undo: vi.fn(() => ({})),
 		clearProject: vi.fn(() => ({ cleared: 0 })),
-		setEnabled: vi.fn(() => ({ enabled: false })),
-		clear: vi.fn(() => ({})),
-		remove: vi.fn(() => ({ removed: true })),
-		promote: vi.fn(() => ({ promoted: true })),
+		clear: vi.fn(() => ({ enabled: true, count: 0, lastLoaded: 0 })),
 	};
 }
 
@@ -80,21 +77,13 @@ describe("registerMemoryIpc", () => {
 			project: [],
 			global: [],
 		});
-		const obsMutations: Array<["setEnabled" | "clear" | "remove" | "promote", unknown[]]> = [
-			["setEnabled", ["/p", false]],
-			["clear", ["/p"]],
-			["remove", ["/p", 1]],
-			["promote", ["/p", 1]],
-		];
-		for (const [method, args] of obsMutations) {
-			await expect(call(method, pluginFrame, ...args)).rejects.toThrow(/main frame/);
-			await expect(call(method, { sender: event.sender, senderFrame: null }, ...args)).rejects.toThrow(
-				/main frame/,
-			);
-			expect(memory[method]).not.toHaveBeenCalled();
-			await call(method, event, ...args);
-			expect(memory[method]).toHaveBeenCalledTimes(1);
-		}
+		await expect(call("clear", pluginFrame, "/p")).rejects.toThrow(/main frame/);
+		await expect(call("clear", { sender: event.sender, senderFrame: null }, "/p")).rejects.toThrow(
+			/main frame/,
+		);
+		expect(memory.clear).not.toHaveBeenCalled();
+		await call("clear", event, "/p");
+		expect(memory.clear).toHaveBeenCalledTimes(1);
 	});
 
 	it("rejects clearing without the explicit confirm flag before reaching the backend", async () => {

@@ -54,11 +54,7 @@ describe("registerMcpIpc", () => {
 			getStatus: vi.fn(async () => status),
 			getConfig: vi.fn(async () => config),
 		};
-		const backend = {
-			mcp,
-			setMcpServerEnabled: vi.fn(async () => config),
-		} as any;
-		registerMcpIpc(backend);
+		registerMcpIpc({ mcp } as unknown as Parameters<typeof registerMcpIpc>[0]);
 
 		expect(await handlerFor("getStatus")({}, undefined)).toEqual(status);
 		expect(await handlerFor("getConfig")({}, undefined)).toEqual(config);
@@ -67,11 +63,12 @@ describe("registerMcpIpc", () => {
 	});
 
 	it("validates toggle arguments before invoking the backend", async () => {
-		const backend = {
-			mcp: { getStatus: vi.fn(async () => status), getConfig: vi.fn(async () => config) },
-			setMcpServerEnabled: vi.fn(async () => config),
-		} as any;
-		registerMcpIpc(backend);
+		const mcp = {
+			getStatus: vi.fn(async () => status),
+			getConfig: vi.fn(async () => config),
+			setServerEnabled: vi.fn(async () => config),
+		};
+		registerMcpIpc({ mcp } as unknown as Parameters<typeof registerMcpIpc>[0]);
 		const mainFrame = {};
 		const sender = { mainFrame };
 		mocks.windows.add(sender);
@@ -79,15 +76,16 @@ describe("registerMcpIpc", () => {
 
 		const invalid = await handlerFor("setServerEnabled")(mainEvent, "docs", "true");
 		expect(invalid).toMatchObject({ code: "invalid_arguments", severity: "error" });
-		expect(backend.setMcpServerEnabled).not.toHaveBeenCalled();
+		expect(mcp.setServerEnabled).not.toHaveBeenCalled();
 	});
 
 	it("opens only the resolved configuration path", async () => {
-		const backend = {
-			mcp: { getStatus: vi.fn(async () => status), getConfig: vi.fn(async () => config) },
-			setMcpServerEnabled: vi.fn(async () => config),
-		} as any;
-		registerMcpIpc(backend);
+		const mcp = {
+			getStatus: vi.fn(async () => status),
+			getConfig: vi.fn(async () => config),
+			setServerEnabled: vi.fn(async () => config),
+		};
+		registerMcpIpc({ mcp } as unknown as Parameters<typeof registerMcpIpc>[0]);
 		const mainFrame = {};
 		const sender = { mainFrame };
 		mocks.windows.add(sender);
@@ -101,22 +99,7 @@ describe("registerMcpIpc", () => {
 			getConfig: vi.fn(async () => config),
 			setServerEnabled: vi.fn(async () => config),
 		};
-		registerMcpIpc({ sessions: {}, mcp } as unknown as Parameters<typeof registerMcpIpc>[0]);
-		const mainFrame = {};
-		const sender = { mainFrame };
-		mocks.windows.add(sender);
-		await handlerFor("setServerEnabled")({ sender, senderFrame: mainFrame }, "docs", true, undefined);
-		expect(mcp.setServerEnabled).toHaveBeenCalledWith("docs", true, undefined);
-	});
-
-	it("uses the explicit MCP service for toggles", async () => {
-		const mcp = {
-			getStatus: vi.fn(() => status),
-			getConfig: vi.fn(async () => config),
-			setServerEnabled: vi.fn(async () => config),
-		};
-		const backend = { mcp } as any;
-		registerMcpIpc(backend, { mcp });
+		registerMcpIpc({ mcp } as unknown as Parameters<typeof registerMcpIpc>[0]);
 		const mainFrame = {};
 		const sender = { mainFrame };
 		mocks.windows.add(sender);
