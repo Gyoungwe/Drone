@@ -1,8 +1,8 @@
 import { parseBotProposalDetails, type TurnTiming } from "@drone/shared";
 import { useT } from "../../i18n";
 import { formatDuration } from "../../lib/format";
-import { useBotsStore } from "../../stores/bots";
-import { useSessionsStore } from "../../stores/sessions";
+import { type BotRow, useBotsStore } from "../../stores/bots";
+import { selectActiveSession, useSessionsStore } from "../../stores/sessions";
 import type { UIToolCall } from "../../stores/transcript";
 import { resolveSessionBot } from "../../v2/bot-session";
 import { BotProposalCard } from "../../v2/conversation/BotProposalCard";
@@ -12,6 +12,8 @@ import { Markdown } from "./Markdown";
 import { MetaGroup, type MetaItem } from "./MetaGroup";
 
 /** 助手消息体：单行助手头（bot 名 · 模型 · N 步 · N 项产物）+ 元数据 + Markdown 正文 + 打字指示器 */
+const EMPTY_BOT_ROWS: BotRow[] = [];
+
 export function AssistantMessage({
 	text,
 	thinking,
@@ -37,10 +39,8 @@ export function AssistantMessage({
 }) {
 	const t = useT();
 	const model = useSessionsStore((s) => s.currentModel);
-	const sessionBotId = useSessionsStore(
-		(s) => s.sessions?.find((x) => x.sessionId === s.activeSessionId)?.botId,
-	);
-	const botRows = useBotsStore((s) => s.rows ?? []);
+	const sessionBotId = useSessionsStore((s) => selectActiveSession(s)?.botId);
+	const botRows = useBotsStore((s) => s.rows ?? EMPTY_BOT_ROWS);
 	const mainBot = botRows.find((row) => row.bot.main)?.bot;
 	const activeBot = resolveSessionBot(sessionBotId, botRows);
 	const displayBot = activeBot ?? mainBot;

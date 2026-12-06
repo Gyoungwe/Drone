@@ -2,8 +2,8 @@ import type { MemoryEntryView, MemorySourceQuery } from "@drone/shared";
 import { useCallback, useState } from "react";
 import { getPi } from "../../api";
 import { useMemoryPage } from "../../components/memory/use-memory-page";
+import { useKnowledgeStore } from "../../stores/knowledge";
 import { useSessionsStore } from "../../stores/sessions";
-import { useKnowledgeTarget } from "./memory-target";
 
 /** 记忆层的真实数据：项目空间指定的项目或当前会话目录（与旧记忆页同源）下两层记忆，按页内搜索词过滤。 */
 
@@ -71,7 +71,7 @@ export function useMemorySourceSearch(cwd: string | null) {
 export function useMemoryLayer(): MemoryLayerData {
 	const sessionCwd = useSessionsStore((s) => s.cwd);
 	// 项目空间跳进来时看指定项目，否则跟随当前会话目录
-	const target = useKnowledgeTarget((s) => s.cwd);
+	const target = useKnowledgeStore((s) => s.targetCwd);
 	const cwd = target ?? sessionCwd;
 	const page = useMemoryPage(cwd);
 	const entries = page.entries;

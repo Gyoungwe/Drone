@@ -1,10 +1,10 @@
 import { messagesToUIMessages, type UIMessage } from "@drone/shared";
-import MarkdownRender from "markstream-react";
 import { useEffect, useMemo, useState } from "react";
 import { getPi } from "../../api";
 import { BotAvatar, type BotRing, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { HandoffCard } from "../../components/bots/HandoffCard";
 import { useHandoff } from "../../components/bots/use-handoff";
+import { StaticMarkdown } from "../../components/StaticMarkdown";
 import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useT } from "../../i18n";
 import { useBotsStore } from "../../stores/bots";
@@ -102,7 +102,7 @@ function SubagentTranscriptSection({ sessionFile }: { sessionFile: string }) {
 						)}
 						{msg.text.trim() && (
 							<div className="markdown-body select-text">
-								<MarkdownRender content={msg.text} final fade={false} deferNodesUntilVisible={false} />
+								<StaticMarkdown content={msg.text} />
 							</div>
 						)}
 					</div>
@@ -217,7 +217,7 @@ function InspectorBody({
 					<h4 className="v2-chain-modal-sec-title">{t("message.v2.panel.chainReportTitle")}</h4>
 					<div className="v2-chain-report-body" data-testid="v2-chain-inspector-report">
 						<div className="markdown-body select-text">
-							<MarkdownRender content={reportText} final fade={false} deferNodesUntilVisible={false} />
+							<StaticMarkdown content={reportText} />
 						</div>
 					</div>
 				</section>

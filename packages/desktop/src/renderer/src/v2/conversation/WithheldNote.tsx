@@ -1,12 +1,12 @@
 import { useEffect } from "react";
 import { useT } from "../../i18n";
 import { useProjectTrustStore } from "../../stores/project-trust";
-import { useSessionsStore } from "../../stores/sessions";
+import { selectActiveSession, useSessionsStore } from "../../stores/sessions";
 import type { WithheldKind } from "./withheld";
 
 /** 当前会话所在项目（草稿取选中的目录） */
 function useSessionCwd(): string | null {
-	return useSessionsStore((s) => s.sessions.find((x) => x.sessionId === s.activeSessionId)?.cwd ?? s.cwd);
+	return useSessionsStore((s) => selectActiveSession(s)?.cwd ?? s.cwd);
 }
 
 /**

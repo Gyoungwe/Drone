@@ -2,9 +2,8 @@
 import type { LoginEventPayload, LoginResult, ProviderInfo } from "@drone/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isSafeHttpUrl, useProviderLoginStore } from "../../stores/provider-login";
-import { useSettingsStore } from "../../stores/settings";
+import { checkPhase, checkProvider, useSettingsStore } from "../../stores/settings";
 import { startProviderLoginAndCheck } from "./ProviderAuthSection";
-import { checkPhase, checkProvider, useProviderChecks } from "./provider-checks";
 import {
 	apiOptions,
 	appendCustomModels,
@@ -40,7 +39,7 @@ const custom: ProviderInfo = {
 };
 
 afterEach(() => {
-	useProviderChecks.setState({ latency: {} });
+	useSettingsStore.setState({ testLatency: {} });
 });
 
 describe("provider editor form", () => {
@@ -134,7 +133,7 @@ describe("provider checks", () => {
 		const times = [100, 232];
 		await checkProvider("deepseek", () => times.shift() ?? 0);
 		expect(test).toHaveBeenCalledWith("deepseek");
-		expect(useProviderChecks.getState().latency.deepseek).toBe(132);
+		expect(useSettingsStore.getState().testLatency.deepseek).toBe(132);
 	});
 
 	it("maps store results to phases", () => {

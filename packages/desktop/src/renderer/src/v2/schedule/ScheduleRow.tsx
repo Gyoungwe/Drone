@@ -1,6 +1,6 @@
-import MarkdownRender from "markstream-react";
 import { useState } from "react";
 import { scheduleRhythm } from "../../components/bots/bot-format";
+import { StaticMarkdown } from "../../components/StaticMarkdown";
 import { Switch } from "../../components/ui/Switch";
 import { useT } from "../../i18n";
 import { MetaTag, V2Button } from "../primitives";
@@ -103,12 +103,7 @@ export function ScheduleRow({
 							</button>
 							{expanded && (
 								<div className="v2-sch-md-body">
-									<MarkdownRender
-										content={item.entry.task}
-										final
-										fade={false}
-										deferNodesUntilVisible={false}
-									/>
+									<StaticMarkdown content={item.entry.task} />
 								</div>
 							)}
 						</>

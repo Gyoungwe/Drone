@@ -5,9 +5,7 @@ import { createRoot } from "react-dom/client";
 import { AppErrorBoundary } from "./components/AppErrorBoundary";
 import { SplashHost } from "./components/shell/SplashHost";
 // 宿主 API 挂载（副作用）：必须在任何插件代码可能运行之前执行，因此置于 theme store init 之前
-import { useDesktopPrefsStore } from "./stores/desktop-prefs";
-import { useThemeStore } from "./stores/theme";
-import { useUiPreferencesStore } from "./stores/ui-preferences";
+import { initUiStateStores } from "./stores/desktop-prefs";
 import "./styles/globals.css";
 import "./styles/drone-tokens.css";
 import { AppV2 } from "./v2/AppV2";
@@ -38,12 +36,8 @@ if (typeof window !== "undefined" && !window.pi) {
 		);
 	});
 } else {
-	// 桌面端 Electron preload 已注入 window.pi：零开销直通
-	void Promise.all([
-		useThemeStore.getState().init(),
-		useUiPreferencesStore.getState().init(),
-		useDesktopPrefsStore.getState().init(),
-	]).finally(() => {
+	// 桌面端 Electron preload 已注入 window.pi：单次读取 ui-state 并分发
+	void initUiStateStores().finally(() => {
 		reactRoot.render(
 			<StrictMode>
 				{/* 全局边界：渲染期异常（含 #185 无限更新类）落到可恢复错误页而非整窗白屏 */}

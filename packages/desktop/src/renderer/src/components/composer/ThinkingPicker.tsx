@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useT } from "../../i18n";
 import { clampThinkingLevel, THINKING_LEVELS } from "../../lib/thinking";
-import { useSessionsStore } from "../../stores/sessions";
+import { selectActiveSession, useSessionsStore } from "../../stores/sessions";
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon } from "../icons";
+import { useComposerPopoverDismiss } from "./ModelPicker";
 
 function isThinkingLevel(value: string): value is (typeof THINKING_LEVELS)[number] {
 	return (THINKING_LEVELS as readonly string[]).includes(value);
@@ -16,28 +17,14 @@ function levelLabel(t: ReturnType<typeof useT>, level: string): string {
 export function ThinkingPicker({ row }: { row?: string } = {}) {
 	const t = useT();
 	const thinkingLevel = useSessionsStore((s) => s.thinkingLevel);
-	const activeSession = useSessionsStore((s) => s.sessions.find((x) => x.sessionId === s.activeSessionId));
+	const activeSession = useSessionsStore(selectActiveSession);
 	const models = useSessionsStore((s) => s.models);
 	const globalCurrentModel = useSessionsStore((s) => s.currentModel);
 	const setThinkingLevel = useSessionsStore((s) => s.setThinkingLevel);
 	const [open, setOpen] = useState(false);
 	const ref = useRef<HTMLDivElement>(null);
 
-	useEffect(() => {
-		if (!open) return;
-		const onPointerDown = (e: PointerEvent) => {
-			if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
-		};
-		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key === "Escape") setOpen(false);
-		};
-		window.addEventListener("pointerdown", onPointerDown);
-		window.addEventListener("keydown", onKeyDown);
-		return () => {
-			window.removeEventListener("pointerdown", onPointerDown);
-			window.removeEventListener("keydown", onKeyDown);
-		};
-	}, [open]);
+	useComposerPopoverDismiss(ref, open, () => setOpen(false));
 
 	const effective = activeSession?.thinkingLevel ?? thinkingLevel;
 	// 当前会话模型实际支持的思考深度（模型配置下发）；缺省按全量显示

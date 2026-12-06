@@ -1,6 +1,7 @@
 import type { HandoffRecord } from "@drone/shared";
 import { create } from "zustand";
 import { getPi } from "../api";
+import { subscribeHandoffChanged } from "../lib/pi-events";
 
 /** 每个 bot 启动时读最近几份交接来数「等你定」。 */
 const RECENT_PER_BOT = 50;
@@ -46,7 +47,7 @@ export const useHandoffAttentionStore = create<HandoffAttentionState>((set, get)
 			const pi = getPi();
 			if (!get().started) {
 				set({ started: true });
-				pi.onHandoffChanged(({ handoff }) => get().apply(handoff));
+				subscribeHandoffChanged(({ handoff }) => get().apply(handoff));
 			}
 			const bots = [...(await pi.listBots({})), ...(cwd ? await pi.listBots({ cwd }) : [])];
 			for (const id of new Set(bots.map((bot) => bot.id))) {

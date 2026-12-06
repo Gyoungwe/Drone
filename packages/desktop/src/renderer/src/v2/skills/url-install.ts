@@ -1,7 +1,7 @@
 import type { McpManifestPreview, SkillUrlPreview } from "@drone/shared";
 import { useState } from "react";
 import { getPi } from "../../api";
-import { restartForResearchSkillsWithGuard } from "../../lib/restart-research-skills";
+import { restartForResearchSkillsWithGuard } from "../../lib/install-update-app";
 import { pushToast } from "../../stores/toasts";
 import { askRestartConfirm } from "../product-confirms";
 import { mcpBriefInput, repoBriefInput, skillBriefInput } from "./brief-inputs";

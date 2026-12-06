@@ -1,6 +1,7 @@
 import type { BotSummary, DispatchEvent, UpcomingRun, WaitRecord } from "@drone/shared";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { getPi } from "../../api";
+import { subscribeDispatchChanged, subscribeItemsChanged } from "../../lib/pi-events";
 import { useBotsStore } from "../../stores/bots";
 import { useSessionsStore } from "../../stores/sessions";
 import { scheduleItems } from "./schedule-model";
@@ -62,13 +63,12 @@ export function useScheduleData(span: { from: number; to: number }, now: number)
 				})
 				.catch((failure: unknown) => live && setError(String(failure)));
 		void load();
-		const offDispatch = pi.onDispatchChanged(() => void load());
-		const offItems =
-			typeof pi.onItemsChanged === "function" ? pi.onItemsChanged(() => void load()) : undefined;
+		const offDispatch = subscribeDispatchChanged(() => void load());
+		const offItems = subscribeItemsChanged(() => void load());
 		return () => {
 			live = false;
 			offDispatch();
-			offItems?.();
+			offItems();
 		};
 	}, [from, to, shape, attempt]);
 

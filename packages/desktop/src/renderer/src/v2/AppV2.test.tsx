@@ -38,7 +38,6 @@ vi.mock("../components/session/TrustDialog", () => ({
 	TrustDialog: () => <div data-testid="trust-dialog" />,
 }));
 vi.mock("../components/chat/InlineAskCard", () => ({ InlineAskCard: () => null }));
-vi.mock("../components/tasks/ExampleTaskDialog", () => ({ ExampleTaskDialog: () => null }));
 vi.mock("./settings/SettingsSheet", () => ({ SettingsSheet: () => null }));
 vi.mock("./onboarding/OnboardingModal", () => ({ OnboardingModal: () => null }));
 vi.mock("./conversation/host-prompt", () => ({ useHostPromptBridge: () => undefined }));

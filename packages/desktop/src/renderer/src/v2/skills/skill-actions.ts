@@ -1,7 +1,7 @@
 import { getPi } from "../../api";
 import type { MessageKey } from "../../i18n";
 import { translate, useI18nStore } from "../../i18n";
-import { restartForResearchSkillsWithGuard } from "../../lib/restart-research-skills";
+import { restartForResearchSkillsWithGuard } from "../../lib/install-update-app";
 import { type BotRow, useBotsStore } from "../../stores/bots";
 import { useCatalogStore } from "../../stores/catalog";
 import { pushToast } from "../../stores/toasts";

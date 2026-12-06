@@ -1,6 +1,6 @@
 import type { MemoryEntries } from "@drone/shared";
 import { useEffect, useMemo, useState } from "react";
-import { create } from "zustand";
+import { useShallow } from "zustand/react/shallow";
 import { getPi } from "../../api";
 import { useSidebarSessionsData } from "../../components/workbench/SidebarSessions";
 import { useI18nStore, useT } from "../../i18n";
@@ -12,30 +12,6 @@ import { useSidebarPrefs } from "../sidebar-prefs";
 import { arrangeProjectGroups } from "../sidebar-projects";
 import { pickSelected, projectDeliveries, railGroups, withResidentDaily } from "./project-model";
 import { useArchivedProjects } from "./use-project-meta";
-
-interface ProjectsLoadStore {
-	/** 最近一次读取失败的原因；null = 没有失败（或正在重读） */
-	error: string | null;
-	/** 重读全部会话：成功写回 useProjectsStore.allSessions，失败记下原因（不当成「没有会话」） */
-	reload: () => Promise<void>;
-}
-
-/**
- * 项目空间自己的读取状态。旧 `useProjectsStore.load()` 失败时直接当成读完了（侧栏也靠这个行为），
- * 所以这里另读一次 `listAllSessions` 并把失败显示出来（只读，不弹窗）。
- */
-export const useProjectsLoad = create<ProjectsLoadStore>((set) => ({
-	error: null,
-	reload: async () => {
-		set({ error: null });
-		try {
-			const allSessions = await getPi().listAllSessions();
-			useProjectsStore.setState({ allSessions, loaded: true });
-		} catch (error) {
-			set({ error: String((error as Error)?.message ?? error) });
-		}
-	},
-}));
 
 /**
  * 项目空间的骨架数据：与侧栏同一份项目分组（显示名 / 移除 / 排序按侧栏偏好），补上常驻的日常空间，
@@ -51,7 +27,7 @@ export function useProjectsView() {
 	const archived = useArchivedProjects();
 	const selectedCwd = useProjectsStore((s) => s.selectedCwd);
 	const loaded = useProjectsStore((s) => s.loaded);
-	const loadError = useProjectsLoad((s) => s.error);
+	const loadError = useProjectsStore((s) => s.loadError);
 	const dailyLabel = t("projects.daily");
 	const all = useMemo(
 		() =>
@@ -65,7 +41,7 @@ export function useProjectsView() {
 	const rail = useMemo(() => railGroups(all, archived), [all, archived]);
 	const selected = pickSelected(all, rail, selectedCwd);
 	useEffect(() => {
-		void useProjectsLoad.getState().reload();
+		void useProjectsStore.getState().reload();
 	}, []);
 	return { all, rail, selected, liveOf, loaded, loadError, archived };
 }
@@ -96,12 +72,18 @@ export function useProjectMemory(cwd: string | null): ProjectMemoryState {
 	return state;
 }
 
-/** 本次已加载进会话记录的、属于这个项目的会话里的交付文件 */
+/** 本次已加载进会话记录的、属于这个项目的会话里的交付文件（仅订阅本项目的会话切片，避免无关流式 delta 触发重渲染）。 */
 export function useProjectDeliveries(sessionIds: readonly string[]) {
-	const bySession = useTranscriptStore((s) => s.bySession);
-	const key = sessionIds.join("|");
-	// biome-ignore lint/correctness/useExhaustiveDependencies: key 是 sessionIds 的内容指纹
-	return useMemo(() => projectDeliveries(bySession, sessionIds), [bySession, key]);
+	const scopedEntries = useTranscriptStore(useShallow((s) => sessionIds.map((id) => s.bySession[id])));
+	return useMemo(() => {
+		const subset: Record<string, (typeof scopedEntries)[number]> = {};
+		for (let i = 0; i < sessionIds.length; i++) {
+			const entry = scopedEntries[i];
+			const id = sessionIds[i];
+			if (id && entry) subset[id] = entry;
+		}
+		return projectDeliveries(subset as Parameters<typeof projectDeliveries>[0], sessionIds);
+	}, [scopedEntries, sessionIds]);
 }
 
 /** 名册（全局 + 本项目带的）：常用 Bot 与日程计数用；只读 */

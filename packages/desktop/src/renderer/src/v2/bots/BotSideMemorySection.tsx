@@ -3,10 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { useI18nStore, useT } from "../../i18n";
 import { stripIpcErrorPrefix } from "../../lib/format";
+import { openKnowledgeFor } from "../../stores/knowledge";
 import { pushToast } from "../../stores/toasts";
 import { askConfirm } from "../confirm-store";
 import { sortByRecent } from "../knowledge/memory-sort";
-import { openKnowledgeFor } from "../knowledge/memory-target";
 import {
 	type MemoryLayer,
 	serializeScopedMemoryDoc,

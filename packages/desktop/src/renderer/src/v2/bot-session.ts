@@ -1,11 +1,8 @@
 import { create } from "zustand";
-import { getPi } from "../api";
 import { getDailyDirCached, initDailyDir } from "../lib/daily";
 import type { BotRow } from "../stores/bots";
-import { useProjectsStore } from "../stores/projects";
 import { useSessionsStore } from "../stores/sessions";
 import { pushToast } from "../stores/toasts";
-import { useTranscriptStore } from "../stores/transcript";
 import { useUiStore } from "../stores/ui";
 
 export const MAIN_BOT_ID = "main";
@@ -53,7 +50,7 @@ export interface StartBotSessionOptions {
 	activateInMainChat?: boolean;
 }
 
-/** 从 Bot 设置页、提议卡片或伴读面板发起某个 bot 的会话。 */
+/** 从 Bot 设置页、提议卡片或伴读面板发起某个 bot 的会话（统一走 useSessionsStore.createSession）。 */
 export async function startBotSession(
 	botId: string,
 	cwd?: string | null,
@@ -68,25 +65,12 @@ export async function startBotSession(
 		pushToast("warning", "toast.sessionCreateFailed");
 		return undefined;
 	}
-	try {
-		const meta = await getPi().createSession({
-			cwd: targetCwd,
-			...sessions.currentModel,
-			thinkingLevel: sessions.thinkingLevel,
-			...(botId && botId !== MAIN_BOT_ID ? { initialBotId: botId } : {}),
-		});
-		const enriched = botId && botId !== MAIN_BOT_ID && !meta.botId ? { ...meta, botId } : meta;
-		useSessionsStore.setState((state) => ({
-			sessions: [...state.sessions, enriched],
-			...(activateInMainChat ? { activeSessionId: enriched.sessionId, cwd: targetCwd } : {}),
-		}));
-		useTranscriptStore.getState().resetSession(enriched.sessionId);
-		if (activateInMainChat) useDraftBotStore.getState().reset();
-		if (navigate) useUiStore.getState().setView("chat");
-		void useProjectsStore.getState().load();
-		return enriched.sessionId;
-	} catch (error) {
-		pushToast("warning", "toast.sessionCreateFailed", error instanceof Error ? error.message : String(error));
-		return undefined;
-	}
+	const initialBotId = botId && botId !== MAIN_BOT_ID ? botId : undefined;
+	const sessionId = await sessions.createSession(targetCwd, undefined, initialBotId, {
+		activate: activateInMainChat,
+	});
+	if (!sessionId) return undefined;
+	if (activateInMainChat) useDraftBotStore.getState().reset();
+	if (navigate) useUiStore.getState().setView("chat");
+	return sessionId;
 }

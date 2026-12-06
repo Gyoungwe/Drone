@@ -1,5 +1,5 @@
 import { getPi } from "../../api";
-import { useSessionsStore } from "../../stores/sessions";
+import { selectActiveSession, useSessionsStore } from "../../stores/sessions";
 
 export interface ModelRef {
 	provider: string;
@@ -25,7 +25,7 @@ export async function loadDefaultModel(): Promise<ModelRef | null> {
  */
 export async function setDefaultModel(ref: ModelRef): Promise<void> {
 	const sessions = useSessionsStore.getState();
-	const active = sessions.sessions.find((s) => s.sessionId === sessions.activeSessionId);
+	const active = selectActiveSession(sessions);
 	if (!active?.sessionFile) {
 		await sessions.setCurrentModel(ref.provider, ref.modelId);
 		return;

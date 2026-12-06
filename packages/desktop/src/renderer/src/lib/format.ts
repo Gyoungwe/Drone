@@ -63,3 +63,18 @@ const YAML_FRONTMATTER_RE = /^(?:\uFEFF)?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:
 export function stripYamlFrontmatter(markdown: string): string {
 	return markdown.replace(YAML_FRONTMATTER_RE, "").replace(/^(?:\r?\n)+/, "");
 }
+
+/** 统一错误文本提取：优先取 Error.message，空串时回退 fallback。 */
+export function formatErrorMessage(error: unknown, fallback = ""): string {
+	const raw =
+		error instanceof Error ? error.message : typeof error === "string" ? error : String(error ?? "");
+	const trimmed = raw.trim();
+	return trimmed || fallback;
+}
+
+/** 提取路径末段文件名/目录名（兼容 POSIX `/` 与 Windows `\`，自动忽略末尾分隔符）。 */
+export function basenameOf(filePath: string): string {
+	const trimmed = filePath.replace(/[\\/]+$/, "");
+	if (!trimmed) return filePath;
+	return trimmed.split(/[\\/]/).at(-1) || trimmed;
+}

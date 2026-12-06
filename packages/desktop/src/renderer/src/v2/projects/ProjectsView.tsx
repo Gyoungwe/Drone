@@ -22,13 +22,7 @@ import { type ProjectTab, projectScheduleCount, workspaceRoot } from "./project-
 import { createProject, failToast, type NewProjectInput } from "./project-space-actions";
 import { useAgentsFile, useProjectTrustState } from "./use-project-files";
 import { migrateLocalProjectMeta, useProjectMeta } from "./use-project-meta";
-import {
-	useProjectBots,
-	useProjectDeliveries,
-	useProjectMemory,
-	useProjectsLoad,
-	useProjectsView,
-} from "./use-projects-view";
+import { useProjectBots, useProjectDeliveries, useProjectMemory, useProjectsView } from "./use-projects-view";
 
 type T = ReturnType<typeof useT>;
 
@@ -208,7 +202,7 @@ function LoadError({ error, t }: { error: string; t: T }) {
 	return (
 		<div className="v2-proj-error" role="alert" data-testid="v2-proj-load-error">
 			{t("workbench.v2Projects.sessionsFailed", { detail: error })}{" "}
-			<V2Button size="sm" onClick={() => void useProjectsLoad.getState().reload()}>
+			<V2Button size="sm" onClick={() => void useProjectsStore.getState().reload()}>
 				{t("workbench.v2Projects.retry")}
 			</V2Button>
 		</div>

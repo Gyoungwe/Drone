@@ -1,6 +1,6 @@
 import type { DispatchEvent } from "@drone/shared";
-import { useCallback, useEffect, useState } from "react";
-import { getPi } from "../../api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { subscribeDispatchChanged } from "../../lib/pi-events";
 import { pushToast } from "../../stores/toasts";
 import { reportScheduleFailure, runScheduleNow } from "./schedule-actions";
 import { itemKey, runMatches, type ScheduleItem } from "./schedule-model";
@@ -26,11 +26,18 @@ const without = (set: ReadonlySet<string>, key: string) => new Set([...set].filt
  */
 export function useRunNow(items: readonly ScheduleItem[]) {
 	const [running, setRunning] = useState<ReadonlySet<string>>(new Set());
+	const itemsRef = useRef(items);
+	itemsRef.current = items;
+	const runningRef = useRef(running);
+	runningRef.current = running;
+
 	useEffect(
 		() =>
-			getPi().onDispatchChanged(({ event }) => {
+			subscribeDispatchChanged(({ event }) => {
 				if (!settlesTrial(event)) return;
-				const done = items.find((item) => running.has(item.key) && runMatches(item, event));
+				const done = itemsRef.current.find(
+					(item) => runningRef.current.has(item.key) && runMatches(item, event),
+				);
 				if (!done) return;
 				setRunning((prev) => without(prev, done.key));
 				pushToast(
@@ -39,8 +46,9 @@ export function useRunNow(items: readonly ScheduleItem[]) {
 					event.summary || event.reason,
 				);
 			}),
-		[items, running],
+		[],
 	);
+
 	const run = useCallback((item: ScheduleItem) => {
 		const key = itemKey(item.botId, item.index);
 		setRunning((prev) => new Set(prev).add(key));

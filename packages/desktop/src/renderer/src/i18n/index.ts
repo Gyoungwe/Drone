@@ -1,18 +1,21 @@
 import { useCallback } from "react";
 import { create } from "zustand";
+import { readStorageString, writeStorageString } from "../lib/storage";
 import { en } from "./en";
 import { type Messages, zh } from "./zh";
 
 export type Language = "zh" | "en";
 
-const STORAGE_KEY = "pi-desktop.lang";
+const STORAGE_KEY = "drone.v2.lang";
+const LEGACY_STORAGE_KEYS = ["pi-desktop.lang"] as const;
 const dictionaries: Record<Language, Messages> = { zh, en };
 
 /** 默认跟随系统语言（仅首期支持中/英，其他按英文处理） */
 function detectLanguage(): Language {
-	const saved = localStorage.getItem(STORAGE_KEY);
+	const saved = readStorageString(STORAGE_KEY, LEGACY_STORAGE_KEYS);
 	if (saved === "zh" || saved === "en") return saved;
-	return navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
+	const navLang = typeof navigator !== "undefined" ? navigator.language : "";
+	return navLang.toLowerCase().startsWith("zh") ? "zh" : "en";
 }
 
 interface I18nStore {
@@ -34,7 +37,7 @@ syncLanguageToHost(initialLanguage);
 export const useI18nStore = create<I18nStore>((set) => ({
 	language: initialLanguage,
 	setLanguage: (language) => {
-		localStorage.setItem(STORAGE_KEY, language);
+		writeStorageString(STORAGE_KEY, language);
 		set({ language });
 		syncLanguageToHost(language);
 	},
