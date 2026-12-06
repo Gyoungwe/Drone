@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import { triggerDecisionHaptic } from "../../mobile-bridge/native-actions";
 import { ClampableText } from "../blocks/ClampableText";
+import { MetaTag, V2Button } from "../primitives";
 
 function DecisionReplyRow({
 	busy,
@@ -48,15 +49,15 @@ function DecisionReplyRow({
 					}
 				}}
 			/>
-			<button
-				type="button"
-				className="v2-m-reply-btn"
+			<V2Button
+				variant="secondary"
+				size="touch"
 				disabled={busy || !reply.trim()}
 				data-testid="v2-mobile-reply-submit"
 				onClick={submit}
 			>
 				{t("mobileV2.inbox.answerSend")}
-			</button>
+			</V2Button>
 		</div>
 	);
 }
@@ -137,17 +138,18 @@ export function NeedsYouDecisionCard({
 							{openAsk.options.map((opt, idx) => {
 								const rec = openAsk.recommended === idx;
 								return (
-									<button
+									<V2Button
 										key={opt}
-										type="button"
+										variant={rec ? "primary" : "secondary"}
+										size="touch"
 										disabled={effectiveBusy}
 										className={`v2-m-opt-btn${rec ? " is-recommended" : ""}`}
 										data-testid={rec ? "v2-mobile-opt-recommended" : "v2-mobile-opt"}
 										onClick={() => void submitAnswer(opt)}
 									>
 										<span>{opt}</span>
-										{rec && <span className="v2-m-rec-pill">{t("mobileV2.inbox.recommended")}</span>}
-									</button>
+										{rec && <MetaTag>{t("mobileV2.inbox.recommended")}</MetaTag>}
+									</V2Button>
 								);
 							})}
 						</div>

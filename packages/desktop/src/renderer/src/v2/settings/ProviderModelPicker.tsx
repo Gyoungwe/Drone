@@ -3,6 +3,7 @@ import { type KeyboardEvent, useId, useMemo, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { useSettingsStore } from "../../stores/settings";
+import { Segmented, V2Button } from "../primitives";
 import {
 	AddModelsRow,
 	ModelInlinePanel,
@@ -10,7 +11,6 @@ import {
 	type ProviderDraftCredentials,
 	useModelSync,
 } from "./ModelInlinePanel";
-import { Segmented } from "./parts";
 import { canAppendModels } from "./provider-editor";
 import {
 	filterModels,
@@ -143,20 +143,15 @@ function PickerToolbar(p: {
 				/>
 			</div>
 			<div className="v2-pm-bulk">
-				<button
-					type="button"
-					className="v2-set-btn"
-					disabled={p.bulkDisabled}
-					onClick={() => p.onBulk(false)}
-				>
+				<V2Button size="sm" disabled={p.bulkDisabled} onClick={() => p.onBulk(false)}>
 					{p.t("settings.v2.modelPicker.selectAll")}
-				</button>
-				<button type="button" className="v2-set-btn" disabled={p.bulkDisabled} onClick={() => p.onBulk(true)}>
+				</V2Button>
+				<V2Button size="sm" disabled={p.bulkDisabled} onClick={() => p.onBulk(true)}>
 					{p.t("settings.v2.modelPicker.selectNone")}
-				</button>
-				<button
-					type="button"
-					className="v2-set-btn v2-pm-sync-btn"
+				</V2Button>
+				<V2Button
+					size="sm"
+					className="v2-pm-sync-btn"
 					data-testid="v2-sync-upstream-models"
 					disabled={p.syncing || p.syncDisabled}
 					onClick={p.onSync}
@@ -164,7 +159,7 @@ function PickerToolbar(p: {
 					{p.t(
 						p.syncing ? "settings.v2.modelPicker.syncingUpstream" : "settings.v2.modelPicker.syncUpstream",
 					)}
-				</button>
+				</V2Button>
 				<span className="v2-pm-count">{p.count}</span>
 			</div>
 		</>

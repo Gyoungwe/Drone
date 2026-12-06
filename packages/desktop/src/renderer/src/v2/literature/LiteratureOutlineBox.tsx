@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useT } from "../../i18n";
+import { Fold } from "../primitives";
 import type { PaperSection } from "./literature-sections";
 import type { TrailEntry } from "./use-reading-trail";
 
@@ -135,13 +136,13 @@ export function LiteratureOutlineBox(props: LiteratureOutlineBoxProps) {
 		setMode("sections");
 	}, [props.expandSectionsNonce]);
 	return (
-		<details
+		<Fold
 			className="v2-lit-outline"
 			open={open}
-			onToggle={(e) => setOpen(e.currentTarget.open)}
-			data-testid="lit-outline-box"
+			onToggle={setOpen}
+			testId="lit-outline-box"
+			summary={t("literature.trail.outlineTitle")}
 		>
-			<summary className="v2-lit-outline-summary">{t("literature.trail.outlineTitle")}</summary>
 			<fieldset className="v2-lit-outline-modes" aria-label={t("literature.trail.outlineTitle")}>
 				<button
 					type="button"
@@ -163,6 +164,6 @@ export function LiteratureOutlineBox(props: LiteratureOutlineBoxProps) {
 				</button>
 			</fieldset>
 			{mode === "trail" ? <TrailList {...props} /> : <SectionList {...props} />}
-		</details>
+		</Fold>
 	);
 }

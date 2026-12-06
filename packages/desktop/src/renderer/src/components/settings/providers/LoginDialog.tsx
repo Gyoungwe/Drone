@@ -4,7 +4,7 @@ import { getPi } from "../../../api";
 import { useI18nStore, useT } from "../../../i18n";
 import { localizeRuntimeMessage } from "../../../i18n/localize-runtime-message";
 import { isSafeHttpUrl, useProviderLoginStore } from "../../../stores/provider-login";
-import { Button } from "../../ui/Button";
+import { V2Button } from "../../../v2/primitives";
 import { EditorialModal } from "../../ui/EditorialModal";
 
 function openSafeExternal(url: string): void {
@@ -40,9 +40,9 @@ function CopyButton({ value, label }: { value: string; label: string }) {
 			.catch(() => undefined);
 	};
 	return (
-		<Button size="sm" variant="secondary" type="button" onClick={copy}>
+		<V2Button size="sm" variant="secondary" type="button" onClick={copy}>
 			{copied ? t("settings.v2.providers.copied") : label}
-		</Button>
+		</V2Button>
 	);
 }
 
@@ -155,14 +155,14 @@ export function LoginDialog() {
 						)}
 						<div className="mt-2 flex items-center gap-2">
 							{isSafeHttpUrl(authUrl.url) && (
-								<Button
+								<V2Button
 									size="sm"
 									variant="secondary"
 									type="button"
 									onClick={() => openSafeExternal(authUrl.url)}
 								>
 									{t("settings.v2.providers.openBrowser")}
-								</Button>
+								</V2Button>
 							)}
 							<CopyButton value={authUrl.url} label={t("settings.v2.providers.copyUrl")} />
 						</div>
@@ -180,7 +180,7 @@ export function LoginDialog() {
 						<p className="text-[12px] text-ink-2">{localizeRuntimeMessage(prompt.message, language)}</p>
 						<div className="mt-2 flex flex-col items-stretch gap-2">
 							{prompt.options.map((option) => (
-								<Button
+								<V2Button
 									key={option.id}
 									variant="primary"
 									type="button"
@@ -193,7 +193,7 @@ export function LoginDialog() {
 											{localizeRuntimeMessage(option.description, language)}
 										</span>
 									)}
-								</Button>
+								</V2Button>
 							))}
 						</div>
 					</div>
@@ -310,9 +310,9 @@ function PromptInput({
 						}
 					}}
 				/>
-				<Button variant="primary" type="button" onClick={submit} disabled={!allowEmpty && !input.trim()}>
+				<V2Button variant="primary" type="button" onClick={submit} disabled={!allowEmpty && !input.trim()}>
 					{t("settings.login.submit")}
-				</Button>
+				</V2Button>
 			</div>
 		</div>
 	);

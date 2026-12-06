@@ -14,6 +14,7 @@ import {
 	isTerminalItem,
 	jumpToItemResult,
 } from "../blocks/item-navigation";
+import { InlineBanner, StatusChip, V2Button } from "../primitives";
 import { useMobileLinkPrefs } from "../settings/mobile-link-prefs";
 import { NeedsYouDecisionCard } from "./MobileDecisionCard";
 import { useMobileNavStore } from "./use-mobile-layout";
@@ -93,16 +94,17 @@ function SummaryCard({
 				</div>
 			</div>
 			{!readonly && (
-				<button
-					type="button"
-					className="v2-m-catchup-btn"
+				<V2Button
+					variant="primary"
+					size="touch"
+					className="w-full"
 					data-testid="v2-mobile-catchup-btn"
 					onClick={onCatchUp}
 				>
 					{t("mobileV2.inbox.catchUpBtn")}
-				</button>
+				</V2Button>
 			)}
-			{readonly && <p className="v2-m-readonly-note">{t("mobileV2.inbox.readonlyNotice")}</p>}
+			{readonly && <InlineBanner tone="warn">{t("mobileV2.inbox.readonlyNotice")}</InlineBanner>}
 		</div>
 	);
 }
@@ -128,31 +130,33 @@ function ActivitySection({
 				<p className="v2-m-empty-hint">{t("mobileV2.inbox.emptyActivity")}</p>
 			) : (
 				<div className="v2-m-activity-list">
-					{activities.map((entry) => (
-						<div key={entry.id} className="v2-m-activity-item">
-							<button type="button" className="v2-m-activity-row" onClick={() => onOpenEntry(entry)}>
-								<span className={`v2-m-dot is-${entry.tone}`} aria-hidden="true" />
-								<span className="v2-m-activity-main">
-									<span className="v2-m-activity-title">{entry.title}</span>
-									{entry.subtitle && <span className="v2-m-activity-sub">{entry.subtitle}</span>}
-								</span>
-								<span className="v2-m-activity-badge">{entry.badge}</span>
-							</button>
-							{entry.item && !readonly && (
-								<button
-									type="button"
-									className="v2-item-action-btn is-close"
-									data-testid="v2-mobile-item-close"
-									disabled={closingId === entry.item.id}
-									onClick={() => entry.item && onCloseItem(entry.item)}
-								>
-									{isTerminalItem(entry.item)
-										? t("mobileV2.inbox.removeItem")
-										: t("mobileV2.inbox.closeItem")}
+					{activities.map((entry) => {
+						const chipTone = entry.tone === "done" ? "ok" : entry.tone === "warn" ? "warn" : "working";
+						return (
+							<div key={entry.id} className="v2-m-activity-item">
+								<button type="button" className="v2-m-activity-row" onClick={() => onOpenEntry(entry)}>
+									<span className="v2-m-activity-main">
+										<span className="v2-m-activity-title">{entry.title}</span>
+										{entry.subtitle && <span className="v2-m-activity-sub">{entry.subtitle}</span>}
+									</span>
+									<StatusChip tone={chipTone}>{entry.badge}</StatusChip>
 								</button>
-							)}
-						</div>
-					))}
+								{entry.item && !readonly && (
+									<V2Button
+										variant="ghost"
+										size="touch"
+										data-testid="v2-mobile-item-close"
+										disabled={closingId === entry.item.id}
+										onClick={() => entry.item && onCloseItem(entry.item)}
+									>
+										{isTerminalItem(entry.item)
+											? t("mobileV2.inbox.removeItem")
+											: t("mobileV2.inbox.closeItem")}
+									</V2Button>
+								)}
+							</div>
+						);
+					})}
 				</div>
 			)}
 		</div>
@@ -206,25 +210,25 @@ function NeedsYouSection({
 								{(jumpLabel || !readonly) && (
 									<div className="v2-item-actions">
 										{jumpLabel && (
-											<button
-												type="button"
-												className="v2-item-action-btn is-jump"
+											<V2Button
+												variant="secondary"
+												size="touch"
 												data-testid="v2-mobile-item-jump"
 												onClick={() => void jumpToItemResult(item, { mobile: true })}
 											>
 												{jumpLabel}
-											</button>
+											</V2Button>
 										)}
 										{!readonly && (
-											<button
-												type="button"
-												className="v2-item-action-btn is-close"
+											<V2Button
+												variant="ghost"
+												size="touch"
 												data-testid="v2-mobile-item-close"
 												disabled={closingId === item.id}
 												onClick={() => onClose(item)}
 											>
 												{t("mobileV2.inbox.closeItem")}
-											</button>
+											</V2Button>
 										)}
 									</div>
 								)}

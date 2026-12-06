@@ -52,7 +52,7 @@ describe("V2 confirm dialog", () => {
 		await expect(result).resolves.toBe(false);
 
 		result = ask();
-		fireEvent.mouseDown(screen.getByTestId("v2-dialog").parentElement as HTMLElement);
+		fireEvent(screen.getByTestId("v2-dialog"), new Event("cancel", { cancelable: true }));
 		await expect(result).resolves.toBe(false);
 		expect(screen.queryByRole("alertdialog")).toBeNull();
 	});

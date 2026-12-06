@@ -3,6 +3,7 @@ import { type ReactNode, useId } from "react";
 import type { useT } from "../../i18n";
 import { useSettingsStore } from "../../stores/settings";
 import { PopupText } from "../blocks/PopupText";
+import { Select } from "../primitives";
 import { ProviderAuthCard } from "./ProviderAuthSection";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import {
@@ -93,13 +94,12 @@ function CustomFields({ form, set, locked, t }: { form: ProviderForm; set: Sette
 				/>
 			</Field>
 			<Field id={apiInput} label={t("settings.v2.providers.api")}>
-				<select id={apiInput} className="v2-set-select" value={form.api} onChange={set("api")}>
-					{apiOptions(form.api).map((api) => (
-						<option key={api} value={api}>
-							{api}
-						</option>
-					))}
-				</select>
+				<Select
+					label={t("settings.v2.providers.api")}
+					value={form.api}
+					options={apiOptions(form.api).map((api) => ({ value: api, label: api }))}
+					onChange={(value) => set("api")({ target: { value } })}
+				/>
 			</Field>
 		</>
 	);

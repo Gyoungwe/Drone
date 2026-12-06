@@ -1,6 +1,7 @@
 import type { RouteHint } from "@drone/shared";
 import { useState } from "react";
 import { useI18nStore, useT } from "../../i18n";
+import { MetaTag, V2Button } from "../primitives";
 import { openSettingsToJev } from "../settings/jev-focus-store";
 import { domainLabel } from "./process-context-steps";
 import "./jev-route-note.css";
@@ -31,7 +32,7 @@ export function JevRouteNote({ route }: { route: RouteHint }) {
 					data-testid="v2-jev-route-toggle"
 				>
 					<span className="v2-jev-route-dot" aria-hidden="true" />
-					<span className="v2-jev-route-badge">{t("message.v2.jevRoute.badge")}</span>
+					<MetaTag>{t("message.v2.jevRoute.badge")}</MetaTag>
 					<span className="v2-jev-route-sep" aria-hidden="true">
 						·
 					</span>
@@ -54,14 +55,14 @@ export function JevRouteNote({ route }: { route: RouteHint }) {
 						</svg>
 					)}
 				</button>
-				<button
-					type="button"
-					className="v2-jev-route-settings"
+				<V2Button
+					variant="link"
+					size="xs"
 					onClick={() => openSettingsToJev()}
 					data-testid="v2-jev-route-settings-btn"
 				>
 					{t("message.v2.jevRoute.settings")}
-				</button>
+				</V2Button>
 			</div>
 			{open && hasDetail && (
 				<div className="v2-jev-route-detail" data-testid="v2-jev-route-detail">

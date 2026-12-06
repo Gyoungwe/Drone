@@ -4,6 +4,7 @@ import { useContextUsage } from "../../hooks/use-context-usage";
 import { useT } from "../../i18n";
 import { formatDuration } from "../../lib/format";
 import { useSessionsStore } from "../../stores/sessions";
+import { V2Button } from "../primitives";
 import { formatTokens } from "./context-model";
 import "./phase4-workbench.css";
 
@@ -195,13 +196,13 @@ export function V2TurnFooter({
 	return (
 		<div className="v2-turn-foot" data-testid="v2-turn-footer">
 			<div className="v2-turn-foot-actions">
-				<button type="button" className="v2-foot-btn" onClick={onOpenContext}>
+				<V2Button variant="ghost" size="xs" className="v2-foot-btn" onClick={onOpenContext}>
 					{contextLabel}
-				</button>
+				</V2Button>
 				{replyText && (
-					<button type="button" className="v2-foot-btn" onClick={copyBody}>
+					<V2Button variant="ghost" size="xs" className="v2-foot-btn" onClick={copyBody}>
 						{copied ? t("message.v2.footer.copied") : t("message.v2.footer.copyBody")}
-					</button>
+					</V2Button>
 				)}
 			</div>
 			{meta.length > 0 && (

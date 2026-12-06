@@ -2,6 +2,7 @@ import type { ItemRecord, WaitRecord } from "@drone/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import { armedWaitsByItem, type GroupedItems, groupItems, useItemsStore } from "../../stores/items";
+import { UnderlineTabs, V2Button } from "../primitives";
 import { ClampableText } from "./ClampableText";
 import {
 	answerHomeItem,
@@ -39,24 +40,26 @@ function ItemCardHead({ item, dotClass, badge, badgeWarn, busy, onClose }: CardH
 			<span className={`v2-item-badge${badgeWarn ? " is-warn" : ""}`}>{badge}</span>
 			<div className="v2-item-actions">
 				{jumpLabel && (
-					<button
-						type="button"
+					<V2Button
+						variant="secondary"
+						size="xs"
 						className="v2-item-action-btn is-jump"
 						data-testid="v2-item-jump-result"
 						onClick={() => void jumpToItemResult(item)}
 					>
 						{jumpLabel}
-					</button>
+					</V2Button>
 				)}
-				<button
-					type="button"
+				<V2Button
+					variant="ghost"
+					size="xs"
 					className="v2-item-action-btn is-close"
 					data-testid="v2-item-close"
 					disabled={busy}
 					onClick={() => onClose(item)}
 				>
 					{isTerminalItem(item) ? t("home.items.removeItem") : t("home.items.closeItem")}
-				</button>
+				</V2Button>
 			</div>
 		</div>
 	);
@@ -118,15 +121,15 @@ function NeedsYouAskForm(p: {
 						}
 					}}
 				/>
-				<button
-					type="button"
-					className="v2-item-submit"
+				<V2Button
+					variant="primary"
+					size="xs"
 					disabled={busy || !custom.trim()}
 					onClick={submit}
 					data-testid="v2-item-custom-submit"
 				>
 					{t("home.items.reply")}
-				</button>
+				</V2Button>
 			</div>
 		</div>
 	);
@@ -220,9 +223,9 @@ function CollapsedItemsBar(p: { grouped: GroupedItems; hasNewNeedsYou: boolean; 
 					{t("home.items.newNeedsYouAlert")}
 				</span>
 			)}
-			<button type="button" className="v2-items-expand-btn" data-testid="v2-items-expand" onClick={onExpand}>
+			<V2Button variant="secondary" size="xs" data-testid="v2-items-expand" onClick={onExpand}>
 				{t("home.items.expandPanel")}
-			</button>
+			</V2Button>
 		</section>
 	);
 }
@@ -248,28 +251,15 @@ function ItemsPanelHeader(p: {
 		<header className="v2-items-head">
 			<span className="v2-items-heading">{t("home.items.title")}</span>
 			<div className="v2-items-head-right">
-				<div className="v2-items-tabs" role="tablist">
-					{tabs.map((entry) => (
-						<button
-							key={entry.id}
-							type="button"
-							role="tab"
-							aria-selected={tab === entry.id}
-							className={`v2-items-tab${tab === entry.id ? " is-active" : ""}${entry.warn ? " has-warn" : ""}`}
-							onClick={() => onSelectTab(entry.id)}
-						>
-							{entry.label}
-						</button>
-					))}
-				</div>
-				<button
-					type="button"
-					className="v2-items-collapse-btn"
-					data-testid="v2-items-collapse"
-					onClick={onCollapse}
-				>
+				<UnderlineTabs<ItemsTab>
+					ariaLabel={t("home.items.title")}
+					value={tab}
+					tabs={tabs.map((entry) => ({ id: entry.id, label: entry.label }))}
+					onChange={onSelectTab}
+				/>
+				<V2Button variant="ghost" size="xs" data-testid="v2-items-collapse" onClick={onCollapse}>
 					{t("home.items.collapsePanel")} ×
-				</button>
+				</V2Button>
 			</div>
 		</header>
 	);

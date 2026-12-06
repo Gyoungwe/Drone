@@ -7,6 +7,7 @@ import { isDraftSessionId, useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
 import type { UIToolCall } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
+import { Fold, InlineBanner, StatusChip, V2Button } from "../primitives";
 import "./phase4-workbench.css";
 
 export interface StudyPlanGroup {
@@ -182,8 +183,7 @@ function StudyPlanExtra({ details, cwd }: { details: StudyPlanDetails; cwd: stri
 		});
 	};
 	return (
-		<details className="v2-study-disclosure">
-			<summary>{t("message.v2.phase4.studyPlan.controlsSummary")}</summary>
+		<Fold summary={t("message.v2.phase4.studyPlan.controlsSummary")} className="v2-study-disclosure">
 			<div className="v2-study-disclosure-body">
 				{details.positiveControls.length > 0 && (
 					<span>
@@ -196,12 +196,12 @@ function StudyPlanExtra({ details, cwd }: { details: StudyPlanDetails; cwd: stri
 					</span>
 				)}
 				{planHref && details.planPath && (
-					<button type="button" className="v2-study-link" onClick={openPlan}>
+					<V2Button variant="link" size="xs" onClick={openPlan}>
 						{t("message.v2.phase4.studyPlan.openPlanFile")}: {details.planPath}
-					</button>
+					</V2Button>
 				)}
 			</div>
-		</details>
+		</Fold>
 	);
 }
 
@@ -263,7 +263,7 @@ export function StudyPlanGateCard({ details }: { details: StudyPlanDetails }) {
 			<header className="v2-study-head">
 				<div className="v2-study-title-row">
 					<h3 className="v2-study-title">{details.title ?? t("message.v2.phase4.studyPlan.defaultTitle")}</h3>
-					<span className="v2-study-badge">{t("message.v2.phase4.studyPlan.badge")}</span>
+					<StatusChip tone="idle">{t("message.v2.phase4.studyPlan.badge")}</StatusChip>
 				</div>
 				<span className="v2-study-hash" title={details.planSha256} data-testid="study-plan-sha256">
 					{t("message.v2.phase4.studyPlan.fingerprint")} {fingerprint}
@@ -271,24 +271,24 @@ export function StudyPlanGateCard({ details }: { details: StudyPlanDetails }) {
 			</header>
 			<StudyPlanMetaGrid details={details} />
 			{details.lowPowerWarning && (
-				<p className="v2-study-warn" role="status" data-testid="study-plan-low-power">
+				<InlineBanner tone="warn" testId="study-plan-low-power">
 					{t("message.v2.phase4.studyPlan.lowPowerWarn")}
-				</p>
+				</InlineBanner>
 			)}
 			<StudyPlanExtra details={details} cwd={cwd} />
 			<footer className="v2-study-actions">
-				<button type="button" className="v2-study-btn" onClick={handleAdjust} data-testid="study-plan-adjust">
+				<V2Button size="sm" onClick={handleAdjust} data-testid="study-plan-adjust">
 					{t("message.v2.phase4.studyPlan.adjust")}
-				</button>
-				<button
-					type="button"
-					className="v2-study-btn is-primary"
+				</V2Button>
+				<V2Button
+					variant="primary"
+					size="sm"
 					disabled={approving || approved}
 					onClick={() => void handleApprove()}
 					data-testid="study-plan-approve"
 				>
 					{approveLabel}
-				</button>
+				</V2Button>
 			</footer>
 		</article>
 	);

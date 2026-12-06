@@ -13,6 +13,7 @@ import { useT } from "../../i18n";
 import { isDraftSessionId, useSessionsStore } from "../../stores/sessions";
 import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
+import { StatusChip, V2Button } from "../primitives";
 import {
 	estimateCjkWeightedTokens,
 	formatTokens,
@@ -162,7 +163,9 @@ function BudgetGuardrailRow({ messages, t }: { messages: readonly UIMessage[]; t
 					{t("message.v2.phase4.context.budgetLabel")} ${budget.totalCost.toFixed(2)} / $
 					{budget.pauseThreshold.toFixed(0)}
 				</span>
-				<span className="v2-budget-badge">{statusLabel}</span>
+				<StatusChip tone={budget.level === "paused" ? "err" : budget.level === "warn" ? "warn" : "ok"}>
+					{statusLabel}
+				</StatusChip>
 			</div>
 			<meter
 				className="v2-budget-meter"
@@ -218,14 +221,14 @@ function ContextMeter({ breakdown, sessionId, t }: { breakdown: ContextBreakdown
 						? t("message.v2.panel.ctx.high")
 						: t(breakdown.calibrated ? "message.v2.panel.ctx.calibrated" : "message.v2.panel.ctx.estimated")}
 				</span>
-				<button
-					type="button"
-					className="v2-follow"
+				<V2Button
+					size="xs"
+					variant="secondary"
 					disabled={busy || compacting}
 					onClick={() => void getPi().compact(sessionId)}
 				>
 					{t(compacting ? "message.v2.panel.ctx.compacting" : "message.v2.panel.ctx.compact")}
-				</button>
+				</V2Button>
 			</div>
 		</div>
 	);

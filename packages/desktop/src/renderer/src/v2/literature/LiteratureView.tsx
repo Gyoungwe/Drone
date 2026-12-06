@@ -5,6 +5,7 @@ import { type DragEvent, useCallback, useMemo, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import type { ReaderHighlight } from "../knowledge/types";
+import { InlineBanner } from "../primitives";
 import { WorkbenchShell } from "../shell/WorkbenchShell";
 import { type BookshelfItem, LiteratureBookshelf, useBookshelfItems } from "./LiteratureBookshelf";
 import { LiteratureCanvas, LiteratureEmptyState, type OpenLiteraturePaper } from "./LiteratureCanvas";
@@ -238,9 +239,9 @@ function LiteratureDropBody({ s }: { s: ViewState }) {
 			onDrop={s.handleDrop}
 		>
 			{s.prefs.dragging && (
-				<div className="v2-lit-drop-banner" role="status">
+				<InlineBanner tone="info" className="v2-lit-drop-banner">
 					{t("literature.empty.dropActive")}
-				</div>
+				</InlineBanner>
 			)}
 			{s.mode === "shelf" ? (
 				<LiteratureBookshelf

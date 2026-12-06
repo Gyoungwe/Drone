@@ -3,7 +3,8 @@ import { useT } from "../../i18n";
 import { clampThinkingLevel, THINKING_LEVELS } from "../../lib/thinking";
 import { useSessionsStore } from "../../stores/sessions";
 import { MODEL_PICKER_FOCUS_EVENT } from "../../v2/conversation/BiosafetyFallbackBanner";
-import { ChevronDownIcon, WarningIcon } from "../icons";
+import { ActionChip } from "../../v2/primitives";
+import { WarningIcon } from "../icons";
 import { ModelPicker } from "./ModelPicker";
 import { PermissionPicker } from "./PermissionPicker";
 import { ThinkingPicker } from "./ThinkingPicker";
@@ -111,28 +112,32 @@ export function RunConfigPicker() {
 
 	return (
 		<div ref={ref} className="relative flex min-w-0 items-center gap-1" data-testid="run-config-picker">
-			<button
-				ref={triggerRef}
-				type="button"
-				className="flex max-w-[260px] items-center gap-2 rounded-lg px-2 py-1 text-xs text-ink-dim transition-colors hover:bg-hover hover:text-ink"
+			<ActionChip
+				className="max-w-[260px]"
+				active={open}
 				onClick={toggle}
 				aria-expanded={open}
 				aria-controls={menuId}
 				aria-haspopup="menu"
 				title={t("composer.modelGroupHint")}
-			>
-				{fullAccess && (
-					<WarningIcon
-						size={12}
-						className="shrink-0 text-warn"
-						aria-label={t("composer.permissionFullAccess")}
-					/>
-				)}
-				<span className="truncate text-ink-2">{modelLabel}</span>
-				<span aria-hidden="true">·</span>
-				<span className="shrink-0">{levelText}</span>
-				<ChevronDownIcon className={open ? "rotate-180 transition-transform" : "transition-transform"} />
-			</button>
+				icon={
+					fullAccess ? (
+						<WarningIcon
+							size={12}
+							className="shrink-0 text-warn"
+							aria-label={t("composer.permissionFullAccess")}
+						/>
+					) : undefined
+				}
+				label={
+					<>
+						<span className="truncate text-ink-2">{modelLabel}</span>
+						<span aria-hidden="true">·</span>
+						<span className="shrink-0">{levelText}</span>
+					</>
+				}
+				caret
+			/>
 			{open && <RunConfigMenu menuId={menuId} openDown={openDown} />}
 		</div>
 	);

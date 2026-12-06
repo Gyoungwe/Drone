@@ -372,3 +372,5 @@ export function FileIcon({ size = 14, className }: IconProps) {
 export function ImageFileIcon({ size = 14, className }: IconProps) {
 	return <Hi icon={Image01Icon} size={size} className={className} />;
 }
+
+export { InboxIcon, PhoneIcon } from "./mobile-icons";

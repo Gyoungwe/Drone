@@ -9,6 +9,7 @@ import { PdfPageStage, PdfToolbar } from "../knowledge/PdfNoteReader";
 import { SelectionFloatBar } from "../knowledge/ReaderHighlightBar";
 import type { ReaderHighlight } from "../knowledge/types";
 import { type ActiveSelection, useReaderHighlights } from "../knowledge/use-reader-highlights";
+import { MetaTag, V2Button } from "../primitives";
 import { LiteratureAnnotationsOverlay } from "./LiteratureAnnotationsOverlay";
 import {
 	buildPdfParallelBlocks,
@@ -359,9 +360,9 @@ export function LiteratureEmptyState({
 			<h2 className="v2-lit-empty-title">{t("literature.empty.title")}</h2>
 			<p className="v2-lit-empty-desc">{t("literature.empty.desc")}</p>
 			<div className="v2-lit-empty-actions">
-				<button type="button" className="v2-cap-btn is-primary" onClick={onPickFile}>
+				<V2Button variant="primary" size="md" onClick={onPickFile}>
 					{t("literature.empty.pickButton")}
-				</button>
+				</V2Button>
 			</div>
 			<p className="v2-lit-empty-hint">{t("literature.empty.dropHint")}</p>
 			{recent.length > 0 && (
@@ -371,7 +372,7 @@ export function LiteratureEmptyState({
 						{recent.slice(0, 6).map((item) => (
 							<li key={item.path}>
 								<button type="button" className="v2-lit-recent-item" onClick={() => onOpenRecent(item)}>
-									<span className="v2-lit-ext-tag">{item.ext}</span>
+									<MetaTag>{item.ext}</MetaTag>
 									<span className="v2-lit-recent-name">{item.title}</span>
 								</button>
 							</li>

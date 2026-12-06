@@ -147,7 +147,7 @@ describe("B2b chain-trajectory & HandoffReport.steps", () => {
 		fireEvent.click(rows[0] as HTMLElement);
 		const modal = screen.getByTestId("v2-chain-inspector-modal");
 		expect(modal).toBeTruthy();
-		const closeBtn = modal.closest("[role='dialog']")?.querySelector<HTMLButtonElement>(".em-btn-primary");
+		const closeBtn = modal.closest("dialog")?.querySelector<HTMLButtonElement>(".em-btn-primary");
 		expect(closeBtn).toBeTruthy();
 		expect(document.activeElement).toBe(closeBtn);
 		const roundTabs = screen.getAllByTestId("v2-chain-round-tab");

@@ -108,7 +108,7 @@ describe("V2 ProviderRow", () => {
 		expect(screen.getByRole("alert").textContent).toBe(
 			"连接失败：身份验证失败（401）：请检查 API 密钥或重新登录",
 		);
-		expect(screen.getByRole("button", { name: "编辑" }).className).toContain("is-primary");
+		expect(screen.getByRole("button", { name: "编辑" }).className).toContain("v2-btn--primary");
 	});
 
 	it("localizes oauth loginLabel and local authLabel in both zh and en", () => {
@@ -229,15 +229,15 @@ describe("V2 OAuth Quick Bar & Expired Re-Login", () => {
 
 		expect(screen.getByTestId("v2-provider-auth-antigravity-acp").textContent).toBe("OAuth");
 		const reloginBtn = screen.getByRole("button", { name: "重新登录" });
-		expect(reloginBtn.className).not.toContain("is-primary");
+		expect(reloginBtn.className).not.toContain("v2-btn--primary");
 
 		act(() =>
 			useSettingsStore.setState({
 				testResults: { "antigravity-acp": { ok: false, error: "401 OAuth refresh failed" } },
 			}),
 		);
-		expect(screen.getByRole("button", { name: "重新登录" }).className).toContain("is-primary");
-		expect(screen.getByRole("button", { name: "编辑" }).className).not.toContain("is-primary");
+		expect(screen.getByRole("button", { name: "重新登录" }).className).toContain("v2-btn--primary");
+		expect(screen.getByRole("button", { name: "编辑" }).className).not.toContain("v2-btn--primary");
 
 		fireEvent.click(screen.getByRole("button", { name: "重新登录" }));
 		await waitFor(() => expect(startProviderLogin).toHaveBeenCalledWith(expiredOAuth));

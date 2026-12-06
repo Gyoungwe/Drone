@@ -1,4 +1,5 @@
-import { type RefObject, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
+import { PopoverCard, V2Button } from "../primitives";
 import { AnnotationPopoverPanel } from "./LiteratureMarkPopover";
 import type { AnnotationToolState } from "./literature-annotations";
 import { useLitCopy } from "./literature-copy";
@@ -61,8 +62,8 @@ function AgentSparkIcon() {
 	);
 }
 
-function hidePopoverElement(ref: RefObject<HTMLDivElement | null>): void {
-	const el = ref.current;
+function hidePopoverById(id: string): void {
+	const el = document.getElementById(id);
 	if (el && typeof el.hidePopover === "function") {
 		try {
 			el.hidePopover();
@@ -74,14 +75,12 @@ function hidePopoverElement(ref: RefObject<HTMLDivElement | null>): void {
 
 function TranslatePlacementPopover({
 	popoverId,
-	popoverRef,
 	onToggle,
 	placement,
 	onChange,
 	onClose,
 }: {
 	popoverId: string;
-	popoverRef: RefObject<HTMLDivElement | null>;
 	onToggle: (open: boolean) => void;
 	placement: TranslationPlacement;
 	onChange: (next: TranslationPlacement) => void;
@@ -93,15 +92,13 @@ function TranslatePlacementPopover({
 		{ id: "sidebar", label: copy.translate.sidebar },
 	];
 	return (
-		<div
+		<PopoverCard
 			id={popoverId}
-			ref={popoverRef}
-			popover="auto"
+			mode="auto"
 			className="v2-lit-tool-popover is-compact is-anchor-translate"
-			data-testid="lit-translate-placement-popover"
-			role="dialog"
-			aria-label={copy.translate.placementTitle}
-			onToggle={(event) => onToggle(event.newState === "open")}
+			testId="lit-translate-placement-popover"
+			ariaLabel={copy.translate.placementTitle}
+			onOpenChange={onToggle}
 		>
 			<span className="v2-lit-popover-label">{copy.translate.placementTitle}</span>
 			<div className="v2-lit-popover-list">
@@ -122,7 +119,7 @@ function TranslatePlacementPopover({
 					</button>
 				))}
 			</div>
-		</div>
+		</PopoverCard>
 	);
 }
 
@@ -134,7 +131,6 @@ function TranslateToolAnchor(props: {
 }) {
 	const copy = useLitCopy();
 	const popoverId = useId();
-	const popoverRef = useRef<HTMLDivElement>(null);
 	const [open, setOpen] = useState(false);
 
 	return (
@@ -163,11 +159,10 @@ function TranslateToolAnchor(props: {
 			</button>
 			<TranslatePlacementPopover
 				popoverId={popoverId}
-				popoverRef={popoverRef}
 				onToggle={setOpen}
 				placement={props.placement}
 				onChange={props.onPlacementChange}
-				onClose={() => hidePopoverElement(popoverRef)}
+				onClose={() => hidePopoverById(popoverId)}
 			/>
 		</div>
 	);
@@ -177,7 +172,6 @@ function TranslateToolAnchor(props: {
 export function LiteratureReaderTools(props: LiteratureReaderToolsProps) {
 	const copy = useLitCopy();
 	const annotatePopoverId = useId();
-	const annotatePopoverRef = useRef<HTMLDivElement>(null);
 	const [annotateOpen, setAnnotateOpen] = useState(false);
 	const activeMarkColor =
 		props.annotationTool.mode === "underline"
@@ -209,13 +203,12 @@ export function LiteratureReaderTools(props: LiteratureReaderToolsProps) {
 				</button>
 				<AnnotationPopoverPanel
 					popoverId={annotatePopoverId}
-					popoverRef={annotatePopoverRef}
 					onToggle={setAnnotateOpen}
 					tool={props.annotationTool}
 					onChange={props.onAnnotationToolChange}
 					highlightOnTranslate={props.highlightOnTranslate}
 					onToggleHighlightOnTranslate={props.onToggleHighlightOnTranslate}
-					onClose={() => hidePopoverElement(annotatePopoverRef)}
+					onClose={() => hidePopoverById(annotatePopoverId)}
 				/>
 			</div>
 			<TranslateToolAnchor
@@ -236,9 +229,10 @@ export function LiteratureReaderTools(props: LiteratureReaderToolsProps) {
 				{copy.parallel.glyph}
 			</button>
 			<TranslationModelChip />
-			<button
-				type="button"
-				className="v2-cap-btn is-primary is-small v2-lit-p2a-btn"
+			<V2Button
+				variant="primary"
+				size="xs"
+				className="v2-lit-p2a-btn"
 				disabled={!props.hasPaper}
 				title={copy.paper2agent.hint}
 				data-testid="lit-ask-dragonfly-btn"
@@ -246,7 +240,7 @@ export function LiteratureReaderTools(props: LiteratureReaderToolsProps) {
 			>
 				<AgentSparkIcon />
 				<span>{copy.paper2agent.label}</span>
-			</button>
+			</V2Button>
 		</div>
 	);
 }

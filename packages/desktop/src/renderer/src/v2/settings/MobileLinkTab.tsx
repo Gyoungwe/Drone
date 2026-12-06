@@ -1,10 +1,10 @@
 import type { MobileLinkPrefsPatch, MobileLinkState } from "@drone/shared";
 import { useEffect, useState } from "react";
-import { Switch } from "../../components/ui/Switch";
 import { useT } from "../../i18n";
 import { useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
 import { useMobileNavStore } from "../mobile/use-mobile-layout";
+import { Segmented, Switch, V2Button } from "../primitives";
 import { WorkbenchShell } from "../shell/WorkbenchShell";
 import { MobileLinkSidePane, PairedDevicesList, PairingStrip } from "./MobileLinkSections";
 import {
@@ -13,7 +13,7 @@ import {
 	type MobileLinkChannels,
 	useMobileLinkPrefs,
 } from "./mobile-link-prefs";
-import { GroupLabel, Rows, Segmented, SettingRow } from "./parts";
+import { GroupLabel, Rows, SettingRow } from "./parts";
 import "./settings.css";
 import "../skills/skills.css";
 import "./mobile-link.css";
@@ -232,22 +232,12 @@ function MobileLinkHeader({
 				<p className="v2-cap-sub">{t("mobileV2.settings.description")}</p>
 			</div>
 			<div className="v2-cap-head-actions">
-				<button
-					type="button"
-					className="v2-cap-btn"
-					data-testid="v2-mlink-refresh-otp"
-					onClick={onRefreshOtp}
-				>
+				<V2Button size="sm" data-testid="v2-mlink-refresh-otp" onClick={onRefreshOtp}>
 					{t("mobileV2.settings.refreshOtp")}
-				</button>
-				<button
-					type="button"
-					className="v2-cap-btn is-primary"
-					data-testid="v2-mlink-preview-mobile"
-					onClick={onTogglePreview}
-				>
+				</V2Button>
+				<V2Button variant="primary" size="sm" data-testid="v2-mlink-preview-mobile" onClick={onTogglePreview}>
 					{forcedPreview ? t("mobileV2.settings.exitPreviewMobile") : t("mobileV2.settings.previewMobile")}
-				</button>
+				</V2Button>
 			</div>
 		</header>
 	);

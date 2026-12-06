@@ -4,7 +4,7 @@ import { encode as encodeQr } from "uqr";
 import { useT } from "../../i18n";
 import { shareMobileContent } from "../../mobile-bridge/native-actions";
 import { pushToast } from "../../stores/toasts";
-import { StatusChip } from "./parts";
+import { MetaTag, StatusChip, V2Button } from "../primitives";
 
 const DESKTOP_ONLY_KEYS = [
 	"mobileV2.settings.isolatedApiKeys",
@@ -117,15 +117,14 @@ export function PairingStrip({
 					<div className="v2-mlink-endpoints" data-testid="v2-mlink-endpoints">
 						{endpointItems.map((item) => (
 							<div key={item.url} className="v2-mlink-endpoint-row">
-								<span className="v2-mlink-endpoint-tag">{item.tag}</span>
+								<MetaTag>{item.tag}</MetaTag>
 								<code className="v2-mlink-endpoint-url">{item.url}</code>
-								<button
-									type="button"
-									className="v2-mlink-copy-btn"
+								<V2Button
+									size="xs"
 									onClick={() => void copyText(item.url, t("mobileV2.settings.copiedLink"), item.url)}
 								>
 									{t("mobileV2.settings.copyLink")}
-								</button>
+								</V2Button>
 							</div>
 						))}
 					</div>
@@ -174,14 +173,9 @@ export function PairedDevicesList({
 							})}
 						</span>
 					</div>
-					<button
-						type="button"
-						className="v2-mlink-copy-btn"
-						data-testid="v2-mlink-revoke-device"
-						onClick={() => onRevoke(device.id)}
-					>
+					<V2Button size="xs" data-testid="v2-mlink-revoke-device" onClick={() => onRevoke(device.id)}>
 						{t("mobileV2.settings.revokeDevice")}
-					</button>
+					</V2Button>
 				</li>
 			))}
 		</ul>

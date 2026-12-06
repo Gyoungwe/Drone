@@ -4,6 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { SubagentAvatar } from "../../components/chat/SubagentAvatar";
 import { avatarStateForPanelStatus, avatarStateForRunUi } from "../../components/chat/subagent-avatar";
 import { useT } from "../../i18n";
+import { PopoverCard, V2Button } from "../primitives";
 import { BotChainInspectorModal } from "./BotChainInspectorModal";
 import { type ChainNode, groupChainNodesByBot } from "./chain-trajectory";
 import { extractSubagentPreviewLines, summarizeSubagentOutput } from "./process-model";
@@ -47,39 +48,41 @@ function HoverPreviewCard({
 	t: T;
 }) {
 	return (
-		<div
+		<PopoverCard
 			id={id}
-			role="tooltip"
+			mode="manual"
+			open
+			ariaLabel={label}
 			className="v2-subrun-hovercard"
-			data-testid="subagent-hover-preview"
-			onMouseEnter={onMouseEnter}
-			onMouseLeave={onMouseLeave}
+			testId="subagent-hover-preview"
 		>
-			<div className="v2-subrun-hover-head">
-				<span className="v2-subrun-hover-route">{label}</span>
-				<span className={`v2-chain-verdict ${tone}`}>{statusLabel}</span>
-			</div>
-			{task && (
-				<div className="v2-subrun-hover-sec">
-					<span className="v2-subrun-hover-label">{t("message.v2.subagent.taskLabel")}</span>
-					<p className="v2-subrun-hover-task">{task}</p>
+			<div role="tooltip" onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}>
+				<div className="v2-subrun-hover-head">
+					<span className="v2-subrun-hover-route">{label}</span>
+					<span className={`v2-chain-verdict ${tone}`}>{statusLabel}</span>
 				</div>
-			)}
-			<div className="v2-subrun-hover-sec">
-				<span className="v2-subrun-hover-label">{t("message.v2.subagent.summaryLabel")}</span>
-				{lines.length > 0 ? (
-					<ul className="v2-subrun-hover-lines">
-						{lines.map((line, idx) => (
-							// biome-ignore lint/suspicious/noArrayIndexKey: static preview snippet lines
-							<li key={idx}>{line}</li>
-						))}
-					</ul>
-				) : (
-					<p className="v2-subrun-hover-muted">{t("message.v2.subagent.noOutputYet")}</p>
+				{task && (
+					<div className="v2-subrun-hover-sec">
+						<span className="v2-subrun-hover-label">{t("message.v2.subagent.taskLabel")}</span>
+						<p className="v2-subrun-hover-task">{task}</p>
+					</div>
 				)}
+				<div className="v2-subrun-hover-sec">
+					<span className="v2-subrun-hover-label">{t("message.v2.subagent.summaryLabel")}</span>
+					{lines.length > 0 ? (
+						<ul className="v2-subrun-hover-lines">
+							{lines.map((line, idx) => (
+								// biome-ignore lint/suspicious/noArrayIndexKey: static preview snippet lines
+								<li key={idx}>{line}</li>
+							))}
+						</ul>
+					) : (
+						<p className="v2-subrun-hover-muted">{t("message.v2.subagent.noOutputYet")}</p>
+					)}
+				</div>
+				<div className="v2-subrun-hover-foot">{t("message.v2.subagent.clickHint")}</div>
 			</div>
-			<div className="v2-subrun-hover-foot">{t("message.v2.subagent.clickHint")}</div>
-		</div>
+		</PopoverCard>
 	);
 }
 
@@ -170,9 +173,9 @@ function ExpandedReportPanel({
 			</div>
 			{onInspect && (
 				<div className="v2-subrun-expanded-foot">
-					<button type="button" className="v2-link-btn" onClick={onInspect}>
+					<V2Button variant="link" size="xs" onClick={onInspect}>
 						{t("message.v2.subagent.openFullInspector")}
-					</button>
+					</V2Button>
 				</div>
 			)}
 		</div>

@@ -8,6 +8,7 @@ import { useHandoff } from "../../components/bots/use-handoff";
 import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useT } from "../../i18n";
 import { useBotsStore } from "../../stores/bots";
+import { UnderlineTabs } from "../primitives";
 import type { BotChainGroup, ChainNode } from "./chain-trajectory";
 
 export function chainNodeTone(node: ChainNode): string {
@@ -140,21 +141,16 @@ function InspectorTabs({
 	return (
 		<>
 			{groups.length > 1 && (
-				<div className="v2-chain-switcher" role="tablist" aria-label={t("message.v2.panel.chainTitle")}>
-					{groups.map((g) => (
-						<button
-							key={g.botId}
-							type="button"
-							role="tab"
-							aria-selected={g.botId === activeGroup.botId}
-							className={`v2-chain-tab${g.botId === activeGroup.botId ? " is-active" : ""}`}
-							onClick={() => onSelectBot(g.botId, Math.max(0, g.nodes.length - 1))}
-						>
-							<span>{g.botId}</span>
-							<span className="v2-chain-tab-count">×{g.count}</span>
-						</button>
-					))}
-				</div>
+				<UnderlineTabs
+					className="v2-chain-switcher"
+					ariaLabel={t("message.v2.panel.chainTitle")}
+					value={activeGroup.botId}
+					tabs={groups.map((g) => ({ id: g.botId, label: g.botId, count: g.count }))}
+					onChange={(id) => {
+						const found = groups.find((g) => g.botId === id);
+						onSelectBot(id, Math.max(0, (found?.nodes.length ?? 1) - 1));
+					}}
+				/>
 			)}
 			{activeGroup.nodes.length > 1 && (
 				<div className="v2-chain-rounds" role="tablist" aria-label={t("message.v2.panel.chainRoundsLabel")}>

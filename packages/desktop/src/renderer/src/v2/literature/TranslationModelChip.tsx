@@ -4,6 +4,7 @@ import { type ContextMenuGroups, useContextMenuStore } from "../../components/ui
 import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
+import { ActionChip } from "../primitives";
 import { formatTranslationChipLabel, useTranslationModelStore } from "./translation-model-store";
 
 /**
@@ -70,22 +71,22 @@ export function TranslationModelChip() {
 	};
 
 	return (
-		<button
-			type="button"
-			className="v2-cap-btn is-small v2-lit-model-chip"
+		<ActionChip
+			className="v2-lit-model-chip"
 			title={t("literature.modelChipHint")}
 			aria-label={`${t("literature.modelChipPrefix")} · ${shortLabel}`}
 			data-testid="lit-translation-model-chip"
 			onClick={openPicker}
-		>
-			<span className="v2-lit-model-prefix">{t("literature.modelChipPrefix")}</span>
-			<span className="v2-lit-model-sep" aria-hidden="true">
-				·
-			</span>
-			<span className="v2-lit-model-name">{shortLabel}</span>
-			<span className="v2-lit-model-caret" aria-hidden="true">
-				▾
-			</span>
-		</button>
+			label={
+				<>
+					<span className="v2-lit-model-prefix">{t("literature.modelChipPrefix")}</span>
+					<span className="v2-lit-model-sep" aria-hidden="true">
+						·
+					</span>
+					<span className="v2-lit-model-name">{shortLabel}</span>
+				</>
+			}
+			caret
+		/>
 	);
 }

@@ -5,12 +5,12 @@ import type {
 	ProviderTestResult,
 } from "@drone/shared";
 import { useEffect, useId, useRef, useState } from "react";
-import { Switch } from "../../components/ui/Switch";
 import { useI18nStore, useT } from "../../i18n";
 import { localizeRuntimeMessage } from "../../i18n/localize-runtime-message";
 import { useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
 import { PopupText } from "../blocks/PopupText";
+import { FilterPillGroup, Select, Switch, V2Button } from "../primitives";
 import { appendCustomModels } from "./provider-editor";
 import {
 	CONTEXT_PRESETS,
@@ -78,47 +78,37 @@ interface InlinePanelProps {
 }
 
 function InlineTestRow(p: InlinePanelProps & { t: T }) {
-	const selectId = useId();
 	return (
 		<div className="v2-pm-inline-row v2-pm-inline-test-row">
 			<div className="v2-pm-inline-target">
-				<label className="sr-only" htmlFor={selectId}>
-					{p.t("settings.v2.modelPicker.targetModelLabel")}
-				</label>
-				<select
-					id={selectId}
-					className="v2-set-select v2-pm-inline-select"
+				<Select
+					size="sm"
+					className="v2-pm-inline-select"
+					label={p.t("settings.v2.modelPicker.targetModelLabel")}
 					value={p.model.id}
-					onChange={(e) => p.onSelectModel(e.target.value)}
-				>
-					{p.models.map((item) => (
-						<option key={item.id} value={item.id}>
-							{item.name}
-						</option>
-					))}
-				</select>
+					options={p.models.map((item) => ({ value: item.id, label: item.name }))}
+					onChange={p.onSelectModel}
+				/>
 				<code className="v2-pm-inline-id">{p.model.id}</code>
 			</div>
 			<div className="v2-pm-inline-test-actions">
-				<button
-					type="button"
-					className="v2-set-btn"
+				<V2Button
+					size="sm"
 					data-testid="v2-test-selected-model"
 					disabled={p.test === "testing" || !p.canPersistOverride}
 					onClick={p.onTest}
 				>
 					{p.t("settings.v2.modelPicker.test")}
-				</button>
+				</V2Button>
 				{p.selectedIds.length > 1 && (
-					<button
-						type="button"
-						className="v2-set-btn"
+					<V2Button
+						size="sm"
 						data-testid="v2-test-checked-models"
 						disabled={p.testingSelected || !p.canPersistOverride}
 						onClick={p.onTestSelected}
 					>
 						{p.t("settings.v2.modelPicker.testSelected", { count: p.selectedIds.length })}
-					</button>
+					</V2Button>
 				)}
 				<TestLine test={p.test} t={p.t} />
 			</div>
@@ -156,19 +146,17 @@ function InlineConfigRow(p: {
 				<label className="v2-pm-inline-label" htmlFor={ctxInputId}>
 					{p.t("settings.v2.modelPicker.contextWindow")}
 				</label>
-				<div className="v2-pm-presets">
-					{CONTEXT_PRESETS.map((preset) => (
-						<button
-							key={preset}
-							type="button"
-							className="v2-pm-preset"
-							aria-pressed={parseContextWindow(p.context) === preset}
-							onClick={() => p.onContext(formatContextWindow(preset))}
-						>
-							{formatContextWindow(preset)}
-						</button>
-					))}
-				</div>
+				<FilterPillGroup
+					mode="single"
+					className="v2-pm-presets"
+					ariaLabel={p.t("settings.v2.modelPicker.contextWindow")}
+					items={CONTEXT_PRESETS.map((preset) => ({
+						id: String(preset),
+						label: formatContextWindow(preset),
+						active: parseContextWindow(p.context) === preset,
+					}))}
+					onToggle={(id) => p.onContext(formatContextWindow(Number(id)))}
+				/>
 				<input
 					id={ctxInputId}
 					className="v2-set-input v2-pm-inline-ctx-input"
@@ -183,18 +171,18 @@ function InlineConfigRow(p: {
 			</div>
 			<div className="v2-pm-inline-actions">
 				{p.hasOverride && p.canPersistOverride && (
-					<button type="button" className="v2-set-btn" disabled={p.busy} onClick={p.onReset}>
+					<V2Button size="sm" disabled={p.busy} onClick={p.onReset}>
 						{p.t("settings.v2.modelPicker.reset")}
-					</button>
+					</V2Button>
 				)}
-				<button
-					type="button"
-					className="v2-set-btn is-primary"
+				<V2Button
+					variant="primary"
+					size="sm"
 					disabled={p.busy || p.invalid || !p.canPersistOverride || !p.hasChanges}
 					onClick={p.onSave}
 				>
 					{p.t("settings.v2.modelPicker.save")}
-				</button>
+				</V2Button>
 			</div>
 		</div>
 	);
@@ -345,9 +333,9 @@ export function AddModelsRow(p: {
 				spellCheck={false}
 				onChange={(e) => setText(e.target.value)}
 			/>
-			<button type="button" className="v2-set-btn" disabled={busy || ids.length === 0} onClick={add}>
+			<V2Button size="sm" disabled={busy || ids.length === 0} onClick={add}>
 				{p.t("settings.v2.modelPicker.add")}
-			</button>
+			</V2Button>
 		</div>
 	);
 }

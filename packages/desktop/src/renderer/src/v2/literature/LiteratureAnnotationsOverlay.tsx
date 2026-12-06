@@ -1,4 +1,5 @@
 import { type FormEvent, useState } from "react";
+import { V2Button } from "../primitives";
 import type { AnnotationToolState, LiteratureAnnotation } from "./literature-annotations";
 import { useLitCopy } from "./literature-copy";
 
@@ -65,14 +66,15 @@ export function LiteratureAnnotationsOverlay({
 							onChange={(e) => setDraft(e.target.value)}
 							placeholder={copy.mark.textPlaceholder}
 						/>
-						<button
+						<V2Button
 							type="submit"
-							className="v2-cap-btn is-primary is-small"
+							variant="primary"
+							size="xs"
 							data-testid="lit-text-note-submit"
 							disabled={!draft.trim()}
 						>
 							{copy.mark.addTextNote}
-						</button>
+						</V2Button>
 					</div>
 				</form>
 			)}

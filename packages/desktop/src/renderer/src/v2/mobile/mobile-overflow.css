@@ -23,86 +23,35 @@
 }
 
 .v2-m-home-strip {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 10px;
 	inline-size: 100%;
 	margin-block-start: 12px;
-	padding: 10px 12px;
-	border: 1px solid var(--color-border);
-	border-radius: 12px;
-	background: var(--color-surface);
-	min-inline-size: 0;
-}
-
-.v2-m-home-strip.is-warn {
-	border-color: color-mix(in srgb, var(--color-warn) 45%, var(--color-border));
-	background: color-mix(in srgb, var(--color-warn) 4%, var(--color-surface));
-}
-
-.v2-m-home-strip-main {
-	display: flex;
-	flex: 1;
-	min-inline-size: 0;
-	flex-direction: column;
-	gap: 3px;
-}
-
-.v2-m-home-strip-head {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	min-inline-size: 0;
-}
-
-.v2-m-home-strip-title {
-	font-size: 12.5px;
-	font-weight: 600;
-	color: var(--color-ink);
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
 }
 
 .v2-m-home-strip-preview {
 	margin: 0;
 	min-inline-size: 0;
-	font-size: 12px;
-	line-height: 17px;
-	color: var(--color-ink-dim);
-	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
-}
-
-.v2-m-home-strip-btn {
-	flex: none;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	min-block-size: 44px;
-	padding-inline: 12px;
-	border: 1px solid var(--color-border-strong);
-	border-radius: 999px;
-	background: var(--color-canvas);
-	color: var(--color-ink);
-	font: inherit;
-	font-size: 12.5px;
-	font-weight: 500;
 	white-space: nowrap;
-	cursor: pointer;
 }
 
-.v2-m-home-strip.is-warn .v2-m-home-strip-btn {
-	border-color: var(--color-ink);
-	background: var(--color-ink);
-	color: var(--color-on-ink);
+/* 手机端 ResearchComposer 触控热区 >=44px 并消除蜜蜂芯片右侧多余空隙 */
+.v2-canvas.is-mobile .v2-composer-chips {
+	gap: 6px;
 }
 
-.v2-m-home-strip-btn:focus-visible {
-	outline: 2px solid var(--color-ink);
-	outline-offset: 2px;
+.v2-canvas.is-mobile .v2-chip-btn,
+.v2-canvas.is-mobile .v2-composer-bar button,
+.v2-canvas.is-mobile .v2-composer-send,
+.v2-canvas.is-mobile .v2-composer-stop,
+.v2-canvas.is-mobile .v2-composer-attach {
+	min-block-size: 44px;
+	min-inline-size: 44px;
+}
+
+.v2-canvas.is-mobile .v2-chip-btn.is-bot {
+	padding-inline-end: 10px;
+	gap: 4px;
 }
 
 /* ---------- 2. 手机端「等你定」长内容换行与滚到底留白 ---------- */

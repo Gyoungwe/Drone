@@ -2,9 +2,9 @@ import type { PermissionAnswer, PermissionRequest } from "@drone/shared";
 import { useMemo } from "react";
 import { BotConfirmPreview } from "../../components/session/BotConfirmPreview";
 import { useApprovalDock } from "../../components/session/use-approval-dock";
-import { Button } from "../../components/ui/Button";
 import { useT } from "../../i18n";
 import { toPermissionView } from "../permission-view";
+import { StatusChip, V2Button } from "../primitives";
 import { PopupText } from "./PopupText";
 
 type T = ReturnType<typeof useT>;
@@ -26,56 +26,56 @@ function PermissionActions({
 	if (botConfirm)
 		return (
 			<div className="v2-perm-actions">
-				<Button size="sm" variant="secondary" title="Esc" onClick={() => onRespond("deny")}>
+				<V2Button size="sm" variant="secondary" title="Esc" onClick={() => onRespond("deny")}>
 					{t("bots.dock.deny")}
-				</Button>
-				<Button size="sm" variant="primary" onClick={() => onRespond("allow")}>
+				</V2Button>
+				<V2Button size="sm" variant="primary" onClick={() => onRespond("allow")}>
 					{t("bots.dock.allow")}
-				</Button>
+				</V2Button>
 			</div>
 		);
 	if (request.explicit)
 		return (
 			<div className="v2-perm-actions">
-				<Button size="sm" variant="secondary" title="Esc" onClick={() => onRespond("deny")}>
+				<V2Button size="sm" variant="secondary" title="Esc" onClick={() => onRespond("deny")}>
 					{t("permission.deny")}
-				</Button>
-				<Button size="sm" variant="primary" title="Enter" onClick={() => onRespond("allow")}>
+				</V2Button>
+				<V2Button size="sm" variant="primary" title="Enter" onClick={() => onRespond("allow")}>
 					{t("permission.allow")}
-				</Button>
+				</V2Button>
 			</div>
 		);
 	return (
 		<div className="v2-perm-actions">
 			{onViewRun && (
-				<Button size="sm" variant="ghost" className="mr-auto" onClick={onViewRun}>
+				<V2Button size="sm" variant="ghost" className="mr-auto" onClick={onViewRun}>
 					{t("permission.viewRun")}
-				</Button>
+				</V2Button>
 			)}
-			<Button size="sm" variant="secondary" title="Esc" onClick={() => onRespond("deny")}>
+			<V2Button size="sm" variant="secondary" title="Esc" onClick={() => onRespond("deny")}>
 				{t("permission.deny")}
-			</Button>
+			</V2Button>
 			{!request.sessionOnly && (
-				<Button
+				<V2Button
 					size="sm"
 					variant="secondary"
 					title={`${t("permission.allowAlwaysHint")} · A`}
 					onClick={() => onRespond("allowAlways")}
 				>
 					{t("permission.allowAlways")}
-				</Button>
+				</V2Button>
 			)}
-			<Button
+			<V2Button
 				size="sm"
 				variant="secondary"
 				title={`${t("permission.allowSessionHint")} · S`}
 				onClick={() => onRespond("allowSession")}
 			>
 				{t("permission.allowSession")}
-			</Button>
-			<Button size="sm" variant="primary" title="Enter" onClick={() => onRespond("allow")}>
+			</V2Button>
+			<V2Button size="sm" variant="primary" title="Enter" onClick={() => onRespond("allow")}>
 				{t("permission.allowOnce")}
-			</Button>
+			</V2Button>
 		</div>
 	);
 }
@@ -86,7 +86,7 @@ function PermissionHead({ agent, queueCount, t }: { agent?: string; queueCount: 
 		<header className="v2-perm-head">
 			<span className="v2-dot v2-dot-warn" aria-hidden="true" />
 			<span className="v2-perm-eyebrow">{t("workbench.v2Popup.needsYou")}</span>
-			{agent && <span className="v2-chip">{t("workbench.v2Popup.fromAgent", { agent })}</span>}
+			{agent && <StatusChip tone="idle">{t("workbench.v2Popup.fromAgent", { agent })}</StatusChip>}
 			{queueCount > 0 && (
 				<span className="v2-perm-queue">{t("workbench.v2Popup.queued", { count: queueCount })}</span>
 			)}

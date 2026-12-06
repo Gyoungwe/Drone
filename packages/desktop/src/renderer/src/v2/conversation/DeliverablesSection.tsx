@@ -6,6 +6,7 @@ import { buildFileMenu, type ConfirmTrash } from "../../components/ui/file-menu"
 import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { useUiStore } from "../../stores/ui";
+import { CountBadge, Segmented, V2Button } from "../primitives";
 
 export type ArtifactLayoutMode = "grid" | "list";
 
@@ -57,9 +58,9 @@ function ArtifactGridCard({
 				</span>
 				<span className="v2-art-meta">{meta}</span>
 			</div>
-			<button type="button" className="v2-art-btn" onClick={onPreview}>
+			<V2Button size="xs" onClick={onPreview}>
 				{t("message.v2.deliverables.preview")}
-			</button>
+			</V2Button>
 		</article>
 	);
 }
@@ -97,12 +98,12 @@ function ArtifactListRow({
 				<span className="v2-art-meta">{meta}</span>
 			</div>
 			<div className="v2-art-row-actions">
-				<button type="button" className="v2-art-btn" onClick={onPreview}>
+				<V2Button size="xs" onClick={onPreview}>
 					{t("message.v2.deliverables.preview")}
-				</button>
-				<button type="button" className="v2-art-btn" onClick={onOpen}>
+				</V2Button>
+				<V2Button size="xs" onClick={onOpen}>
 					{t("message.v2.deliverables.open")}
-				</button>
+				</V2Button>
 			</div>
 		</article>
 	);
@@ -147,32 +148,22 @@ export function DeliverablesSection({
 			<div className="v2-art-head">
 				<div className="v2-art-title">
 					<span>{t("message.v2.deliverables.title")}</span>
-					<span className="v2-art-count">{t("message.v2.deliverables.count", { count: files.length })}</span>
+					<CountBadge count={t("message.v2.deliverables.count", { count: files.length })} />
 				</div>
 				<div className="v2-art-tools">
-					<div role="tablist" aria-label={t("message.v2.deliverables.layoutLabel")} className="v2-art-seg">
-						<button
-							type="button"
-							role="tab"
-							aria-selected={layout === "grid"}
-							className={layout === "grid" ? "is-on" : ""}
-							onClick={() => setLayout("grid")}
-						>
-							{t("message.v2.deliverables.grid")}
-						</button>
-						<button
-							type="button"
-							role="tab"
-							aria-selected={layout === "list"}
-							className={layout === "list" ? "is-on" : ""}
-							onClick={() => setLayout("list")}
-						>
-							{t("message.v2.deliverables.list")}
-						</button>
-					</div>
-					<button type="button" className="v2-art-btn" onClick={openAll}>
+					<Segmented<ArtifactLayoutMode>
+						size="sm"
+						label={t("message.v2.deliverables.layoutLabel")}
+						value={layout}
+						options={[
+							{ value: "grid", label: t("message.v2.deliverables.grid") },
+							{ value: "list", label: t("message.v2.deliverables.list") },
+						]}
+						onChange={setLayout}
+					/>
+					<V2Button size="xs" onClick={openAll}>
 						{t("message.v2.deliverables.openAll")}
-					</button>
+					</V2Button>
 				</div>
 			</div>
 			{layout === "grid" ? (

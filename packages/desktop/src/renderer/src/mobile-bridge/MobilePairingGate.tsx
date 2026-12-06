@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useT } from "../i18n";
+import { InlineBanner, StatusChip, V2Button } from "../v2/primitives";
 import {
 	clearMobileCredentials,
 	detectMobileClientInfo,
@@ -31,7 +33,7 @@ function RememberedReconnectCard(props: {
 	return (
 		<div className="v2-mpair-reconnect" data-testid="v2-mobile-remembered-card">
 			<div className="v2-mpair-reconnect-head">
-				<span className="v2-mpair-badge">已记住此设备</span>
+				<StatusChip tone="ok">已记住此设备</StatusChip>
 				<strong className="v2-mpair-reconnect-name">{props.saved.deviceName}</strong>
 				<code className="v2-mpair-reconnect-origin">
 					{defaultGatewayOrigin() || props.saved.gatewayOrigin}
@@ -41,41 +43,40 @@ function RememberedReconnectCard(props: {
 				{props.statusText ?? "正在等待桌面端响应（桌面端重启或切换 Wi-Fi 时无需重新配对）。"}
 			</p>
 			<div className="v2-mpair-reconnect-actions">
-				<button
-					type="button"
-					className="v2-mpair-submit"
+				<V2Button
+					variant="primary"
+					size="touch"
 					disabled={props.busy}
 					data-testid="v2-mobile-reconnect-now"
 					onClick={props.onReconnect}
 				>
 					{props.busy ? "正在重连…" : "立即重连"}
-				</button>
-				<button
-					type="button"
-					className="v2-mpair-secondary"
+				</V2Button>
+				<V2Button
+					variant="secondary"
+					size="touch"
 					disabled={props.busy}
 					data-testid="v2-mobile-switch-pairing"
 					onClick={props.onSwitchPairing}
 				>
 					重新扫码 / 切换桌面
-				</button>
+				</V2Button>
 			</div>
 		</div>
 	);
 }
 
 function QrOnlyGuidanceCard(props: { busy: boolean; statusText: string | null }) {
+	const t = useT();
 	return (
 		<div className="v2-mpair-reconnect" data-testid="v2-mobile-qr-only-card">
 			<p className="v2-mpair-reconnect-hint">
-				{props.busy
-					? "正在连接桌面端…"
-					: "请用手机相机扫描桌面端「手机互联」页面的二维码完成配对；配对成功后下次打开将自动免密重连。"}
+				{props.busy ? "正在连接桌面端…" : t("mobileV2.settings.gatewayHonestNote")}
 			</p>
 			{props.statusText && (
-				<p className="v2-mpair-alert" role="alert" data-testid="v2-mobile-pairing-status">
+				<InlineBanner tone="warn" testId="v2-mobile-pairing-status">
 					{props.statusText}
-				</p>
+				</InlineBanner>
 			)}
 		</div>
 	);
@@ -166,6 +167,7 @@ function useMobilePairingBootstrap(
 
 /** 移动端无 window.pi 时的配对门禁：仅保留扫码直连与已记住设备自动重连，网络波动不误删已记住凭据。 */
 export function MobilePairingGate({ initialNotice, onPaired }: MobilePairingGateProps) {
+	const t = useT();
 	const [rememberedOffline, setRememberedOffline] = useState<MobileCredentials | null>(null);
 	const [busy, setBusy] = useState(true);
 	const [statusText, setStatusText] = useState<string | null>(initialNotice ?? null);
@@ -195,11 +197,9 @@ export function MobilePairingGate({ initialNotice, onPaired }: MobilePairingGate
 		<main className="v2-mpair-page" data-testid="v2-mobile-pairing-gate">
 			<section className="v2-mpair-card" aria-label="Drone Mobile Pairing">
 				<header className="v2-mpair-head">
-					<p className="v2-mpair-kicker">Drone Mobile Link</p>
-					<h1 className="v2-mpair-title">连接桌面研究台</h1>
-					<p className="v2-mpair-sub">
-						使用手机扫描桌面端「手机互联」二维码即可配对；已配对设备下次打开自动重连。
-					</p>
+					<p className="v2-mpair-kicker">{t("mobileV2.settings.title")}</p>
+					<h1 className="v2-mpair-title">{t("mobileV2.topBar.defaultTitle")}</h1>
+					<p className="v2-mpair-sub">{t("mobileV2.settings.gatewayHonestNote")}</p>
 				</header>
 				{rememberedOffline ? (
 					<RememberedReconnectCard

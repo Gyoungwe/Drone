@@ -265,11 +265,11 @@ describe("DecisionModelSection available models picker", () => {
 		expect(screen.getByTestId("v2-dm-models-row")).toBeTruthy();
 		expect(screen.getByTestId("v2-dm-model-jev-latest").textContent).toContain("自动最新（jev-1.14.0）");
 		expect(
-			(screen.getByTestId("v2-dm-model-jev-latest").querySelector("input") as HTMLInputElement).checked,
-		).toBe(true);
+			screen.getByTestId("v2-dm-model-jev-latest").closest('[role="radio"]')?.getAttribute("aria-checked"),
+		).toBe("true");
 		expect(
-			(screen.getByTestId("v2-dm-model-jev-preview").querySelector("input") as HTMLInputElement).checked,
-		).toBe(false);
+			screen.getByTestId("v2-dm-model-jev-preview").closest('[role="radio"]')?.getAttribute("aria-checked"),
+		).toBe("false");
 
 		fireEvent.click(screen.getByTestId("v2-dm-model-jev-preview"));
 		await waitFor(() => {
@@ -278,8 +278,8 @@ describe("DecisionModelSection available models picker", () => {
 				selectedModel: "jev-preview",
 			});
 			expect(
-				(screen.getByTestId("v2-dm-model-jev-preview").querySelector("input") as HTMLInputElement).checked,
-			).toBe(true);
+				screen.getByTestId("v2-dm-model-jev-preview").closest('[role="radio"]')?.getAttribute("aria-checked"),
+			).toBe("true");
 			expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain(
 				"已启用 · jev-preview · 3/3 项开启",
 			);
@@ -292,8 +292,8 @@ describe("DecisionModelSection available models picker", () => {
 				selectedModel: "jev-latest",
 			});
 			expect(
-				(screen.getByTestId("v2-dm-model-jev-latest").querySelector("input") as HTMLInputElement).checked,
-			).toBe(true);
+				screen.getByTestId("v2-dm-model-jev-latest").closest('[role="radio"]')?.getAttribute("aria-checked"),
+			).toBe("true");
 			expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain(
 				"已启用 · jev-1.14.0 · 3/3 项开启",
 			);

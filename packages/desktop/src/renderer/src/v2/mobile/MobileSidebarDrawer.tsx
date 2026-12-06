@@ -16,6 +16,7 @@ import { useSettingsStore } from "../../stores/settings";
 import { useUiStore } from "../../stores/ui";
 import { resolveSessionBot } from "../bot-session";
 import { useOnboardingStore } from "../onboarding/onboarding-model";
+import { V2Button } from "../primitives";
 import { useMobileLinkPrefs } from "../settings/mobile-link-prefs";
 import { useSidebarPrefs } from "../sidebar-prefs";
 import { arrangeProjectGroups } from "../sidebar-projects";
@@ -119,25 +120,28 @@ function DrawerHeader({
 			<span className="v2-m-drawer-title">{t("mobileV2.drawer.title")}</span>
 			<div className="v2-m-drawer-head-actions">
 				{!readonly && (
-					<button
-						type="button"
+					<V2Button
+						variant="secondary"
+						size="touch"
 						className="v2-m-drawer-new"
 						data-testid="v2-m-drawer-new-task"
 						onClick={onNewTask}
 					>
 						<PlusIcon size={14} />
 						<span>{t("mobileV2.drawer.newTask")}</span>
-					</button>
+					</V2Button>
 				)}
-				<button
-					type="button"
+				<V2Button
+					variant="ghost"
+					size="touch"
+					iconOnly
 					className="v2-m-drawer-close"
 					aria-label={t("mobileV2.drawer.close")}
 					data-testid="v2-mobile-drawer-close"
 					onClick={onClose}
 				>
 					<CloseIcon />
-				</button>
+				</V2Button>
 			</div>
 		</header>
 	);
@@ -147,8 +151,9 @@ function DrawerFooter({ onClose }: { onClose: () => void }) {
 	const t = useT();
 	return (
 		<footer className="v2-m-drawer-foot">
-			<button
-				type="button"
+			<V2Button
+				variant="secondary"
+				size="touch"
 				className="v2-m-drawer-foot-btn"
 				data-testid="v2-m-drawer-onboarding"
 				onClick={() => {
@@ -157,9 +162,10 @@ function DrawerFooter({ onClose }: { onClose: () => void }) {
 				}}
 			>
 				{t("mobileV2.drawer.setupGuide")}
-			</button>
-			<button
-				type="button"
+			</V2Button>
+			<V2Button
+				variant="secondary"
+				size="touch"
 				className="v2-m-drawer-foot-btn"
 				data-testid="v2-m-drawer-settings"
 				onClick={() => {
@@ -168,7 +174,7 @@ function DrawerFooter({ onClose }: { onClose: () => void }) {
 				}}
 			>
 				{t("mobileV2.drawer.settings")}
-			</button>
+			</V2Button>
 		</footer>
 	);
 }
