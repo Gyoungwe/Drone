@@ -186,6 +186,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 					status: host.health.status,
 				})),
 	});
+	sessions.harness.setDecisionModel(sessions.decisionModel);
 	const defaultProjectId = canonicalProjectId(
 		options.inquiryProjectId ?? options.defaultCwd ?? process.cwd(),
 	);

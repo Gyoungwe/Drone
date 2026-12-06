@@ -1,4 +1,5 @@
-import type { MessageKey } from "../i18n";
+import type { Language, MessageKey } from "../i18n";
+import { localizeRuntimeMessage } from "../i18n/localize-runtime-message";
 
 /**
  * 扩展通知（插件经 ctx.ui.notify 发来的一段原文）→ 弹层结构：分类标题、来源文件、一句要点、逐项明细。
@@ -27,8 +28,8 @@ const MCP_ATTENTION_HEADER_RE = /^MCP servers need attention:/i;
 const MCP_STILL_CONNECTING_RE = /^MCP servers are still connecting\b/i;
 const MCP_PRECONNECT_NOISE_RE = /^\s*[A-Za-z0-9_-]+:\s+(?:failed\b|needs sign-in)/im;
 const MCP_CONFIG_PRECONNECT_RE = /\bmcp\.json\b.*(?:timed?\s*out|timeout|failed|connect)/i;
-const SKILL_INDEX_PREFIX_RE = /^能力索引(?:诊断)?[：:]\s*/;
-const KNOWLEDGE_NOTICE_RE = /\b(?:Knowledge Vault|pi-knowledge)\b/i;
+const SKILL_INDEX_PREFIX_RE = /^(?:能力索引(?:诊断)?|Capability index(?:\s+diagnostics)?)[：:]\s*/i;
+const KNOWLEDGE_NOTICE_RE = /\b(?:Knowledge Vault|pi-knowledge)\b|知识库/i;
 const MODEL_UNAVAILABLE_RE = /\bModel is no longer available\b/i;
 const MODEL_SWITCH_FAILED_RE = /\bCould not switch model\b/i;
 
@@ -36,22 +37,32 @@ const shortenHome = (text: string) => text.replaceAll(HOME, "~");
 const codePaths = (text: string) =>
 	text.replaceAll(PATH_TOKEN, (_m, lead: string, path: string) => `${lead}\`${path}\``);
 
-/** 「"名称": a, b; "名称": c.」→ 列表项「`名称`：a、b」；不是这种写法就返回 undefined */
-function namedItems(text: string): string[] | undefined {
+/** 「"名称": a, b; "名称": c.」→ 列表项；不是这种写法就返回 undefined */
+function namedItems(text: string, language: Language): string[] | undefined {
 	const items = text
 		.replace(/\.\s*$/, "")
 		.split(/;\s*/)
 		.map((part) => NAMED_ITEM.exec(part.trim()));
 	if (items.some((match) => !match)) return undefined;
-	return items.map((match) => `- \`${match?.[1]}\`：${match?.[2]?.split(/,\s*/).join("、")}`);
+	const colon = language === "zh" ? "：" : ": ";
+	const sep = language === "zh" ? "、" : ", ";
+	return items.map((match) => `- \`${match?.[1]}\`${colon}${match?.[2]?.split(/,\s*/).join(sep)}`);
 }
 
-function formatBody(text: string): string {
-	if (text.includes("\n")) return text;
+function formatBody(text: string, language: Language): string {
+	if (text.includes("\n")) {
+		return text
+			.split("\n")
+			.map((line) => (line.trim() ? localizeRuntimeMessage(line, language) : line))
+			.join("\n");
+	}
 	const named = NAMED_LIST.exec(text);
-	const items = named?.[2] ? namedItems(named[2]) : undefined;
-	if (named?.[1] && items) return `${codePaths(named[1])}\n\n${items.join("\n")}`;
-	return codePaths(text);
+	const items = named?.[2] ? namedItems(named[2], language) : undefined;
+	if (named?.[1] && items) {
+		const head = localizeRuntimeMessage(named[1], language);
+		return `${codePaths(head)}\n\n${items.join("\n")}`;
+	}
+	return codePaths(localizeRuntimeMessage(text, language));
 }
 
 /**
@@ -104,7 +115,7 @@ function classifyExtensionNotice(rawText: string): {
 	return { titleKey: "toast.extensionNotification", text: rawText };
 }
 
-export function formatExtensionNotice(message: string): ExtensionNotice {
+export function formatExtensionNotice(message: string, language: Language = "zh"): ExtensionNotice {
 	const shortened = shortenHome(message.trim());
 	const leading = LEADING_PATH.exec(shortened);
 	if (leading?.[1] && leading[2] !== undefined) {
@@ -115,13 +126,13 @@ export function formatExtensionNotice(message: string): ExtensionNotice {
 			hintKey: classified.hintKey,
 			source: sourcePath.split("/").pop(),
 			sourcePath,
-			body: formatBody(classified.text),
+			body: formatBody(classified.text, language),
 		};
 	}
 	const classified = classifyExtensionNotice(shortened);
 	return {
 		titleKey: classified.titleKey,
 		hintKey: classified.hintKey,
-		body: formatBody(classified.text),
+		body: formatBody(classified.text, language),
 	};
 }

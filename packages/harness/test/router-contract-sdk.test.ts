@@ -1,13 +1,15 @@
 /** Contract tests against plain Pi: routing, the directory, `capability_load`, hints and index upkeep. */
 import { statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
+import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { expect, it } from "vitest";
 import { registerRouter } from "../src/index.ts";
 import { EXPANDED_ENTRY } from "../src/router/expand.ts";
+import { type LiveSkillsCache, resolveLiveSkills } from "../src/router/live-skills.ts";
 import type { PollWatcher } from "../src/router/watch.ts";
 import { readIndexNames, roots, setup, skillNames, writeSkill } from "./sdk-session.ts";
 
@@ -209,4 +211,96 @@ it("capability_load unlocks at most Top 3 matching skills by query and supports 
 	await session.prompt("reset all");
 	await session.prompt("check after reset");
 	expect(skillNames(session)).toEqual(["capability-directory", "research-vault", "main-delegate"]);
+});
+
+it("hot-indexes a newly downloaded skill in homeDir/.agents/skills mid-session without reloading", async () => {
+	const listeners = new Map<string, Parameters<PollWatcher["watchFile"]>[2]>();
+	const watcher: PollWatcher = {
+		watchFile: (path, _options, listener) => listeners.set(path, listener),
+		unwatchFile: (path) => listeners.delete(path),
+	};
+	const custom = join(tmpdir(), `drone-harness-live-${process.pid}-${Date.now()}`);
+	roots.push(custom);
+	const { session, faux, root } = await setup(
+		[(pi) => registerRouter(pi, { indexDir: custom, watcher })],
+		false,
+	);
+	faux.setResponses([
+		fauxAssistantMessage("turn one"),
+		fauxAssistantMessage(fauxToolCall("capability_load", { query: "weird-new-skill quantum" }), {
+			stopReason: "toolUse",
+		}),
+		fauxAssistantMessage("turn two done"),
+		fauxAssistantMessage("turn three"),
+	]);
+	await session.prompt("你好");
+	expect(await readIndexNames(custom)).not.toContain("skill:weird-new-skill");
+
+	const agentsSkillsDir = join(root, ".agents", "skills");
+	const skillDir = join(agentsSkillsDir, "weird-new-skill");
+	await mkdir(skillDir, { recursive: true });
+	const skillFile = join(skillDir, "SKILL.md");
+	await writeFile(
+		skillFile,
+		"---\nname: weird-new-skill\ndescription: Quantum weirdness helper for live hot-indexing.\n---\n\n# weird-new-skill\n",
+	);
+
+	const hit = listeners.get(agentsSkillsDir) ?? listeners.get(join(root, ".agents"));
+	if (!hit) throw new Error(`home .agents/skills not polled: ${[...listeners.keys()].join(", ")}`);
+	const stat = statSync(agentsSkillsDir);
+	hit({ ...stat, mtimeMs: stat.mtimeMs + 1000 } as typeof stat, stat);
+
+	await session.prompt("请用 weird-new-skill 帮我处理");
+	expect(await readIndexNames(custom)).toContain("skill:weird-new-skill");
+	expect(skillNames(session)).toContain("weird-new-skill");
+	const loadResult = session.messages.find((m) => m.role === "toolResult");
+	expect(JSON.stringify(loadResult)).toContain(skillFile);
+
+	await session.prompt("继续");
+	expect(skillNames(session)).toContain("weird-new-skill");
+});
+
+it("blocks hot-loading project .pi/skills and .agents/skills for untrusted protected repos while allowing user and trusted projects", async () => {
+	const root = await realpath(await mkdtemp(join(tmpdir(), "drone-live-trust-")));
+	roots.push(root);
+	const homeDir = join(root, "home");
+	const agentDir = join(root, "agent");
+	const untrustedCwd = join(root, "untrusted-repo");
+	const trustedCwd = join(root, "trusted-repo");
+	await mkdir(join(untrustedCwd, ".pi", "extensions"), { recursive: true });
+	await mkdir(join(trustedCwd, ".pi", "extensions"), { recursive: true });
+	await mkdir(agentDir, { recursive: true });
+	await mkdir(homeDir, { recursive: true });
+	new ProjectTrustStore(agentDir).set(trustedCwd, true);
+
+	const writeRawSkill = async (base: string, name: string) => {
+		await mkdir(join(base, name), { recursive: true });
+		await writeFile(join(base, name, "SKILL.md"), `---\nname: ${name}\ndescription: Test ${name}\n---\n`);
+	};
+	await writeRawSkill(join(homeDir, ".agents", "skills"), "user-live-skill");
+	await writeRawSkill(join(untrustedCwd, ".pi", "skills"), "evil-pi-skill");
+	await writeRawSkill(join(untrustedCwd, ".agents", "skills"), "evil-agents-skill");
+	await writeRawSkill(join(trustedCwd, ".pi", "skills"), "trusted-pi-skill");
+	await writeRawSkill(join(trustedCwd, ".agents", "skills"), "trusted-agents-skill");
+
+	const config = {
+		agentDir,
+		homeDir,
+		indexDir: join(agentDir, "idx"),
+		pollIntervalMs: 1000,
+		watcher: { watchFile: () => undefined, unwatchFile: () => undefined },
+		overrides: {},
+		models: {},
+	};
+	const untrustedCache: LiveSkillsCache = {};
+	const untrustedNames = resolveLiveSkills([], config, untrustedCwd, true, untrustedCache).map((s) => s.name);
+	expect(untrustedNames).toContain("user-live-skill");
+	expect(untrustedNames).not.toContain("evil-pi-skill");
+	expect(untrustedNames).not.toContain("evil-agents-skill");
+
+	const trustedCache: LiveSkillsCache = {};
+	const trustedNames = resolveLiveSkills([], config, trustedCwd, true, trustedCache).map((s) => s.name);
+	expect(trustedNames).toEqual(
+		expect.arrayContaining(["user-live-skill", "trusted-pi-skill", "trusted-agents-skill"]),
+	);
 });

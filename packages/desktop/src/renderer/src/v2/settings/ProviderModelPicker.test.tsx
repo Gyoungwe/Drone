@@ -122,7 +122,11 @@ describe("V2 ModelInlinePanel", () => {
 
 		fireEvent.click(panel.getByTestId("v2-test-selected-model"));
 		expect(testProvider).toHaveBeenCalledWith("anthropic", "claude-opus-5");
-		await waitFor(() => expect(panel.getByRole("alert").textContent).toContain("401 unauthorized"));
+		await waitFor(() =>
+			expect(panel.getByRole("alert").textContent).toContain(
+				"身份验证失败（401）：请检查 API 密钥或重新登录",
+			),
+		);
 
 		fireEvent.click(panel.getByRole("switch", { name: "图片模型（支持图片输入）" }));
 		fireEvent.click(panel.getByRole("button", { name: "1M" }));

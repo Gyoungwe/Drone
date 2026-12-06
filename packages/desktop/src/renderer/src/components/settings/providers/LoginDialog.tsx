@@ -1,11 +1,11 @@
 import type { LoginAuthPrompt } from "@drone/shared";
 import { useEffect, useId, useRef, useState } from "react";
 import { getPi } from "../../../api";
-import { useT } from "../../../i18n";
+import { useI18nStore, useT } from "../../../i18n";
+import { localizeRuntimeMessage } from "../../../i18n/localize-runtime-message";
 import { isSafeHttpUrl, useProviderLoginStore } from "../../../stores/provider-login";
 import { Button } from "../../ui/Button";
 import { EditorialModal } from "../../ui/EditorialModal";
-import { PromptKbd } from "../../ui/PromptCard";
 
 function openSafeExternal(url: string): void {
 	if (!isSafeHttpUrl(url)) return;
@@ -55,6 +55,7 @@ function CopyButton({ value, label }: { value: string; label: string }) {
  */
 export function LoginDialog() {
 	const t = useT();
+	const language = useI18nStore((s) => s.language);
 	const login = useProviderLoginStore((s) => s.login);
 	const respond = useProviderLoginStore((s) => s.respondLoginPrompt);
 	const cancel = useProviderLoginStore((s) => s.cancelProviderLogin);
@@ -88,19 +89,14 @@ export function LoginDialog() {
 			testId="provider-login-dialog"
 			closeOnBackdropClick={false}
 			onClose={login.error ? dismiss : cancel}
-			footer={
-				login.error ? (
-					<Button size="sm" variant="primary" onClick={dismiss}>
-						{t("common.close")}
-						<PromptKbd inverted>Esc</PromptKbd>
-					</Button>
-				) : (
-					<Button size="sm" variant="secondary" onClick={cancel}>
-						{t("common.cancel")}
-						<PromptKbd>Esc</PromptKbd>
-					</Button>
-				)
-			}
+			actions={[
+				{
+					label: t(login.error ? "common.close" : "common.cancel"),
+					variant: login.error ? "primary" : "secondary",
+					autoFocus: Boolean(login.error || !prompt),
+					onClick: login.error ? dismiss : cancel,
+				},
+			]}
 		>
 			<div className="space-y-3">
 				{/* 设备码：验证码 + 复制按钮 + 验证链接，SDK 侧自行轮询 */}
@@ -171,7 +167,9 @@ export function LoginDialog() {
 							<CopyButton value={authUrl.url} label={t("settings.v2.providers.copyUrl")} />
 						</div>
 						{authUrl.instructions && (
-							<p className="mt-1 text-[11px] text-ink-faint">{authUrl.instructions}</p>
+							<p className="mt-1 text-[11px] text-ink-faint">
+								{localizeRuntimeMessage(authUrl.instructions, language)}
+							</p>
 						)}
 					</div>
 				)}
@@ -179,7 +177,7 @@ export function LoginDialog() {
 				{/* 选择提示（如 codex 的浏览器/设备码二选一） */}
 				{prompt?.type === "select" && (
 					<div>
-						<p className="text-[12px] text-ink-2">{prompt.message}</p>
+						<p className="text-[12px] text-ink-2">{localizeRuntimeMessage(prompt.message, language)}</p>
 						<div className="mt-2 flex flex-col items-stretch gap-2">
 							{prompt.options.map((option) => (
 								<Button
@@ -189,9 +187,11 @@ export function LoginDialog() {
 									className="justify-start text-left"
 									onClick={() => respond(option.id)}
 								>
-									{option.label}
+									{localizeRuntimeMessage(option.label, language)}
 									{option.description && (
-										<span className="ml-1 text-xs opacity-70">{option.description}</span>
+										<span className="ml-1 text-xs opacity-70">
+											{localizeRuntimeMessage(option.description, language)}
+										</span>
 									)}
 								</Button>
 							))}
@@ -216,7 +216,7 @@ export function LoginDialog() {
 									className="text-xs text-ink-dim underline underline-offset-2 hover:text-ink"
 									onClick={() => openSafeExternal(link.url)}
 								>
-									{link.label ?? link.url}
+									{link.label ? localizeRuntimeMessage(link.label, language) : link.url}
 								</button>
 							))}
 					</div>
@@ -234,19 +234,22 @@ export function LoginDialog() {
 							aria-hidden="true"
 						/>
 						<span className="truncate">
-							{login.statusLine ??
-								t(
-									login.loginKind === "apiKey"
-										? "settings.login.waitingInteractive"
-										: "settings.login.waiting",
-								)}
+							{login.statusLine
+								? localizeRuntimeMessage(login.statusLine, language)
+								: t(
+										login.loginKind === "apiKey"
+											? "settings.login.waitingInteractive"
+											: "settings.login.waiting",
+									)}
 						</span>
 					</div>
 				)}
 
 				{login.error && (
 					<p className="rounded-lg bg-err/10 px-3 py-2 text-[12px] break-all text-err" role="alert">
-						{t("settings.login.failed")}：{login.error}
+						{t("settings.login.failed")}
+						{language === "zh" ? "：" : ": "}
+						{localizeRuntimeMessage(login.error, language)}
 					</p>
 				)}
 			</div>
@@ -263,6 +266,7 @@ function PromptInput({
 	onSubmit: (value: string) => void;
 }) {
 	const t = useT();
+	const language = useI18nStore((s) => s.language);
 	const inputId = useId();
 	const [input, setInput] = useState("");
 	const inputRef = useRef<HTMLInputElement>(null);
@@ -276,14 +280,16 @@ function PromptInput({
 		if (!allowEmpty && !input.trim()) return;
 		onSubmit(input.trim());
 	};
-	const placeholder =
-		prompt.placeholder ??
-		(prompt.type === "manual_code" ? t("settings.v2.providers.manualCodePlaceholder") : undefined);
+	const placeholder = prompt.placeholder
+		? localizeRuntimeMessage(prompt.placeholder, language)
+		: prompt.type === "manual_code"
+			? t("settings.v2.providers.manualCodePlaceholder")
+			: undefined;
 
 	return (
 		<div className="mt-3">
 			<label htmlFor={inputId} className="block text-[12px] text-ink-2">
-				{prompt.message}
+				{localizeRuntimeMessage(prompt.message, language)}
 			</label>
 			<div className="mt-2 flex items-center gap-2">
 				<input

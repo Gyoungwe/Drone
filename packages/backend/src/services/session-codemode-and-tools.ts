@@ -1,5 +1,4 @@
 import { MAIN_BOT_ID } from "../bots/catalog";
-import type { BotHostRuntime } from "../bots/host-runtime";
 import {
 	type AgentSession,
 	createCodemodeExtension,
@@ -44,6 +43,22 @@ export const MAIN_SESSION_DEFAULT_TOOL_MODIFIERS: readonly string[] = [
 	"+grep",
 	"+find",
 	"+ls",
+];
+
+/**
+ * Core orchestration/discovery harness tools that an outdated user `~/.pi/agent/agents/main.md`
+ * override must never strip from main sessions.
+ */
+export const MAIN_CORE_HARNESS_TOOLS: readonly string[] = [
+	"capability_load",
+	"tool_search",
+	"codemode",
+	"subagent",
+	"bot_roster",
+	"ask_user",
+	"deliver_files",
+	"todo",
+	"memory_save",
 ];
 
 const DEFAULT_PI_PREAMBLE =
@@ -150,7 +165,14 @@ export function mainSessionCoreExtensions(): InlineExtension[] {
 export async function applyMainBotInitialTools(
 	session: Pick<AgentSession, "getAllTools" | "getActiveToolNames" | "setActiveToolsByName">,
 	cwd: string,
-	bots: BotHostRuntime | undefined,
+	bots:
+		| {
+				readRoster: (input: {
+					cwd: string;
+					projectTrusted: boolean;
+				}) => Promise<readonly { id: string; tools?: readonly string[] }[]>;
+		  }
+		| undefined,
 	projectTrusted: boolean,
 ): Promise<void> {
 	if (!bots) return;
@@ -163,10 +185,14 @@ export async function applyMainBotInitialTools(
 		return;
 	}
 	if (!mainTools?.length) return;
-	const allowSet = new Set(mainTools.map((name) => name.toLowerCase()));
-	const nextActive = session
-		.getAllTools()
-		.map((tool) => tool.name)
-		.filter((name) => allowSet.has(name.toLowerCase()));
+	const allowSet = new Set([...mainTools, ...MAIN_CORE_HARNESS_TOOLS].map((name) => name.toLowerCase()));
+	const nextActive = [
+		...new Set(
+			session
+				.getAllTools()
+				.map((tool) => tool.name)
+				.filter((name) => allowSet.has(name.toLowerCase())),
+		),
+	];
 	if (nextActive.length > 0) session.setActiveToolsByName(nextActive);
 }

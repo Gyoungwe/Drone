@@ -224,7 +224,7 @@ export class SessionService extends SessionServiceApi {
 			...(this.options.memory ? { memory: this.options.memory } : {}),
 			parentMode: this.parentMode,
 			parentModel: this.parentModel,
-			projectTrusted: (cwd) => this.projectTrust.store.get(cwd) ?? this.options.projectTrust === false,
+			projectTrusted: (cwd) => this.options.projectTrust === false || this.projectTrust.read(cwd).trusted,
 			onWaitChanged: (payload) => this.onPiBotsWaitChanged?.(payload),
 			onWaitTriggered: (payload) => this.onPiBotsWaitTriggered?.(payload),
 			onItemAnswered: (payload) => this.onPiBotsItemAnswered?.(payload),

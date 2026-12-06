@@ -61,13 +61,17 @@ describe("outbound whitelist and scrub", () => {
 		expect(calls[0]?.criteria).toContain("none");
 	});
 
-	it("gives no turn hint below the threshold or for `none`", async () => {
+	it("gives no turn hint below the threshold, and preserves confident `none` as general (domain: null)", async () => {
 		expect(
 			await classifyTurn(fakeJev({ choice: "single-cell-omics", confidence: 0.59 }).jev, "随便问问", 0.6),
 		).toBeUndefined();
 		expect(
-			await classifyTurn(fakeJev({ choice: "none", confidence: 0.99 }).jev, "随便问问", 0.6),
+			await classifyTurn(fakeJev({ choice: "none", confidence: 0.59 }).jev, "随便问问", 0.6),
 		).toBeUndefined();
+		expect(await classifyTurn(fakeJev({ choice: "none", confidence: 0.99 }).jev, "随便问问", 0.6)).toEqual({
+			domain: null,
+			confidence: 0.99,
+		});
 	});
 
 	it("redacts keys, assignments, URL credentials and random runs but keeps kebab names", () => {

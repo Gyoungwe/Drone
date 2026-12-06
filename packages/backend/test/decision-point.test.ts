@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDecisionPoint } from "../src/decisions/decision-point";
 import { decisionEgress } from "../src/decisions/egress";
 import { DECISION_QUESTIONS, type DecisionQuestionId } from "../src/decisions/questions";
-import { JEV_DECISION_TIMEOUT_MS, JEV_MODEL_ALIAS } from "../src/decisions/store";
+import { JEV_DECISION_TIMEOUT_MS, JEV_MODEL_ALIAS, JEV_PROBE_TIMEOUT_MS } from "../src/decisions/store";
 import {
 	confidentAnswers,
 	enabledDecisionPoint,
@@ -98,6 +98,17 @@ describe("decision point transport (step 0 evidence)", () => {
 			"POST /v1/systemone",
 		]);
 		expect((await point.getSettings()).resolvedModel).toBe("jev-1.15.0");
+	});
+
+	it("parses TypeSafe ModelMetadataList { models: [{ name }] } from GET /models", async () => {
+		const fake = await service((req) =>
+			req.method === "GET" && req.path === "/v1/models"
+				? { json: { models: [{ name: "jev-latest" }, { name: "jev-preview" }] } }
+				: ok(req),
+		);
+		const { point } = await enabledDecisionPoint(fake.baseUrl);
+		expect(await point.testConnection()).toMatchObject({ ok: true, enabled: true, model: "jev-preview" });
+		expect((await point.getSettings()).resolvedModel).toBe("jev-preview");
 	});
 });
 
@@ -215,8 +226,9 @@ describe("failures fall back to the deterministic answer", () => {
 		expect(readTrail(agentDir)[0]).toMatchObject({ reason: "timeout" });
 	});
 
-	it("default timeout is 1500 ms and bounds a hanging call", async () => {
-		expect(JEV_DECISION_TIMEOUT_MS).toBe(1500);
+	it("default timeout is 4500 ms for decisions and 6000 ms for probes", async () => {
+		expect(JEV_DECISION_TIMEOUT_MS).toBe(4500);
+		expect(JEV_PROBE_TIMEOUT_MS).toBe(6000);
 		const fake = await service(() => "hang");
 		const { point } = await enabledDecisionPoint(fake.baseUrl);
 		const started = Date.now();
@@ -224,9 +236,9 @@ describe("failures fall back to the deterministic answer", () => {
 			reason: "timeout",
 		});
 		const elapsed = Date.now() - started;
-		expect(elapsed).toBeGreaterThanOrEqual(1400);
-		expect(elapsed).toBeLessThan(2500);
-	});
+		expect(elapsed).toBeGreaterThanOrEqual(4400);
+		expect(elapsed).toBeLessThan(6500);
+	}, 10_000);
 });
 
 describe("settings and key", () => {

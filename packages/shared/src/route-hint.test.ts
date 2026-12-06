@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { ROUTE_HINT_CUSTOM_TYPE, routeHintDisplay } from "./route-hint";
-import { emptyTranscript, reduceEvent } from "./transcript";
+import { buildChatRows, emptyTranscript, isAwaitingFirstOutput, reduceEvent } from "./transcript";
 
 const hint = (
 	details: unknown,
@@ -58,4 +58,35 @@ it("puts the hint on the transcript on message_start and deduplicates message_en
 	});
 	const afterEnd = reduceEvent(afterStart, { type: "message_end", message: msg } as never);
 	expect(afterEnd.messages).toHaveLength(1);
+});
+
+it("keeps a general Jev route hint (domains: []) visible in buildChatRows and isAwaitingFirstOutput", () => {
+	const details = { v: 1, domains: [], source: "jev", confidence: 0.96, named: [] };
+	const msg = hint(details, "通用问答 · 无需展开专科生信工具域。");
+	const state = reduceEvent(
+		reduceEvent({ ...emptyTranscript(), agentActive: true }, {
+			type: "message_start",
+			message: msg,
+		} as never),
+		{ type: "message_end", message: msg } as never,
+	);
+	expect(isAwaitingFirstOutput(state)).toBe(false);
+	const rows = buildChatRows(state, "s-jev-general");
+	const routeRows = rows.filter(
+		(row) => row.kind === "message" && row.message.kind === "assistant" && row.message.route,
+	);
+	expect(routeRows).toHaveLength(1);
+	expect(routeRows[0]).toMatchObject({
+		kind: "message",
+		message: {
+			kind: "assistant",
+			route: {
+				domains: [],
+				source: "jev",
+				confidence: 0.96,
+				named: [],
+				text: "通用问答 · 无需展开专科生信工具域。",
+			},
+		},
+	});
 });

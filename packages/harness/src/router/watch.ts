@@ -20,11 +20,14 @@ export const nodePollWatcher: PollWatcher = { watchFile, unwatchFile };
 export function watchedPaths(agentDir: string, cwd: string, homeDir: string): string[] {
 	return [
 		join(agentDir, "skills"),
+		join(homeDir, ".agents"),
 		join(homeDir, ".agents", "skills"),
 		join(agentDir, "mcp.json"),
 		join(agentDir, "settings.json"),
 		join(cwd, ".pi"),
 		join(cwd, ".pi", "skills"),
+		join(cwd, ".agents"),
+		join(cwd, ".agents", "skills"),
 	];
 }
 

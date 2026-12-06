@@ -33,4 +33,32 @@ describe("V2 ToastStack", () => {
 		fireEvent.click(screen.getByRole("button", { name: "关闭" }));
 		expect(screen.queryByTestId("v2-toast")).toBeNull();
 	});
+
+	it("localizes extension notices and runtime error toasts in both Chinese and English", () => {
+		render(<ToastStack />);
+		act(() => {
+			pushToast(
+				"info",
+				"toast.extensionNotification",
+				"Inquiry recorded 2 host event(s) Drone did not publish.",
+			);
+			pushToast("error", "contextMenu.failed", "Antigravity did not save a Google login for this Pi profile");
+		});
+		const zhToasts = screen.getAllByTestId("v2-toast");
+		expect(zhToasts[0]?.textContent).toContain("审计提示：发现 2 条并非由宿主发布的事件引用");
+		expect(zhToasts[1]?.textContent).toContain(
+			"未在此配置下检测到已保存的 Google 登录凭证，请完成浏览器授权后重试",
+		);
+
+		act(() => {
+			useToastsStore.setState({ toasts: [] });
+			useI18nStore.setState({ language: "en" });
+			pushToast("info", "toast.extensionNotification", "能力索引：已跳过 2 个重复技能");
+			pushToast("error", "contextMenu.failed", "未配置凭证");
+		});
+		const enToasts = screen.getAllByTestId("v2-toast");
+		expect(enToasts[0]?.textContent).toContain("Skill index notice");
+		expect(enToasts[0]?.textContent).toContain("Skipped 2 duplicate skills");
+		expect(enToasts[1]?.textContent).toContain("Credentials not configured");
+	});
 });

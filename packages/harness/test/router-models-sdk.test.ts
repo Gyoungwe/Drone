@@ -109,3 +109,24 @@ it("skips Jev turn classification when turnRouting is false while keeping catalo
 	expect(calls.some((call) => "message" in call.state)).toBe(false);
 	expect(session.messages.some((message) => message.role === "custom")).toBe(false);
 });
+
+it("emits a general drone-route-hint (domains: []) when Jev classifies a general question as none", async () => {
+	const prompt = "测试一下jev可用性，你什么时候会用上它";
+	const { session, faux, runtime } = await setup([jevHost("user-key")]);
+	const calls = stubJev(runtime, 0.3, { choice: "none", confidence: 0.95 });
+	faux.setResponses([fauxAssistantMessage("ok")]);
+	await session.prompt(prompt);
+	const turnCalls = calls.filter((call) => "message" in call.state);
+	expect(turnCalls.map((call) => call.state)).toEqual([{ message: prompt }]);
+	const hints = session.messages.filter((message) => message.role === "custom");
+	expect(hints).toHaveLength(1);
+	expect(hints[0]).toMatchObject({
+		customType: "drone-route-hint",
+		content: "通用问答 · 无需展开专科生信工具域。",
+		details: { v: 1, domains: [], source: "jev", confidence: 0.95, named: [] },
+	});
+	const expanded = session.sessionManager
+		.getBranch()
+		.filter((entry) => entry.type === "custom" && entry.customType === "drone-capability-expand");
+	expect(expanded).toHaveLength(0);
+});
