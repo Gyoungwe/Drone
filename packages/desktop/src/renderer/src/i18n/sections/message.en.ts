@@ -214,6 +214,11 @@ export const enMessage: typeof zhMessage = {
 			contextDefault: "Files & context",
 			copyBody: "Copy reply",
 			copied: "Copied",
+			totalTokens: "{total} tok",
+			inOut: "In {input} · Out {output}",
+			cacheRead: "Cache {cache}",
+			outputRate: "{rate} tok/s",
+			toggleHint: "Click to switch metric view",
 		},
 		meadow: {
 			search: { pending: "Gathering sources", done: "Sources gathered" },

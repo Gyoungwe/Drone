@@ -71,6 +71,7 @@ function makeFakePi() {
 			truncated: false,
 		})),
 		compact: vi.fn(async () => undefined),
+		memoryEntries: vi.fn(async () => ({ projectAvailable: true, project: [], global: [] })),
 	};
 }
 
@@ -244,7 +245,9 @@ describe("Phase 4 Provenance Parser, CJK Context Budget & Biosafety Fallback", (
 
 		useTranscriptStore.getState().loadHistory("s-phase4", [makeCostMsg("a", 18.5)]);
 		render(<ContextView />);
-		expect(await screen.findByTestId("v2-ctx-buckets")).toBeTruthy();
+		expect(await screen.findByTestId("v2-ctx-memory-module")).toBeTruthy();
+		expect(screen.queryByTestId("v2-ctx-buckets")).toBeNull();
+		expect(screen.getByTestId("v2-ctx-list").querySelector('[data-category="memory"]')).toBeNull();
 		expect(screen.getByTestId("v2-budget-guardrail").dataset.level).toBe("warn");
 		fireEvent.click(screen.getByRole("button", { name: /说明文件/ }));
 		fireEvent.click(screen.getByRole("button", { name: /AGENTS\.md.*2\.1k/ }));
