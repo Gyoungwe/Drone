@@ -4,7 +4,7 @@ import type {
 	KnowledgeTidyFilesPageView,
 	KnowledgeTidyPlanSummaryView,
 } from "@drone/shared";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { stripIpcErrorPrefix } from "../../lib/format";
@@ -20,6 +20,7 @@ export interface TidyPlanTabProps {
 	revision: number | null;
 	cwd?: string;
 	onMutated: () => void;
+	autoScan?: boolean;
 }
 
 function toggleInSet(prev: Set<string>, key: string): Set<string> {
@@ -145,7 +146,56 @@ function useTidyActions(
 	};
 }
 
-function useTidyPlanState(revision: number | null, cwd: string | undefined, onMutated: () => void) {
+function useAutoScanPlan(
+	autoScan: boolean,
+	revision: number | null,
+	cwd: string | undefined,
+	patch: (p: Partial<TidyUiState>) => void,
+	loadPlanFiles: (planId: string, rev: number) => Promise<void>,
+) {
+	const triggered = useRef(false);
+	useEffect(() => {
+		if (!autoScan || revision === null || triggered.current) return;
+		triggered.current = true;
+		let live = true;
+		const scope = cwd ? { cwd } : {};
+		patch({ busy: true, error: null });
+		void Promise.allSettled([
+			getPi().knowledgeAct({ action: "healthCheck", input: { limit: 50 }, ...scope }),
+			getPi().knowledgeAct({
+				action: "createTidyPlan",
+				input: { categories: [...DEFAULT_SELECTED] },
+				...scope,
+			}),
+		])
+			.then(async ([healthRes, planRes]) => {
+				if (!live) return;
+				if (healthRes.status === "fulfilled" && healthRes.value) {
+					patch({ health: healthRes.value as KnowledgeHealthView });
+				}
+				if (planRes.status === "fulfilled" && planRes.value) {
+					const plan = planRes.value as KnowledgeTidyPlanSummaryView;
+					patch({ plan });
+					if (plan?.id) await loadPlanFiles(plan.id, revision);
+				} else if (planRes.status === "rejected") {
+					patch({ error: errMsg(planRes.reason) });
+				}
+			})
+			.finally(() => {
+				if (live) patch({ busy: false });
+			});
+		return () => {
+			live = false;
+		};
+	}, [autoScan, revision, cwd, patch, loadPlanFiles]);
+}
+
+function useTidyPlanState(
+	revision: number | null,
+	cwd: string | undefined,
+	onMutated: () => void,
+	autoScan = false,
+) {
 	const [st, setSt] = useState<TidyUiState>(() => ({
 		health: null,
 		categories: new Set(DEFAULT_SELECTED),
@@ -173,7 +223,8 @@ function useTidyPlanState(revision: number | null, cwd: string | undefined, onMu
 	);
 
 	const setPlan = useCallback((plan: KnowledgeTidyPlanSummaryView) => patch({ plan }), [patch]);
-	useLoadInitialPlan(revision, cwd, setPlan, loadPlanFiles);
+	useLoadInitialPlan(autoScan ? null : revision, cwd, setPlan, loadPlanFiles);
+	useAutoScanPlan(autoScan, revision, cwd, patch, loadPlanFiles);
 	const actions = useTidyActions(st, patch, revision, scope, loadPlanFiles, onMutated);
 
 	return {
@@ -239,9 +290,9 @@ function TidyFileList({
 }
 
 /** 整理预览与体检页签：只读体检计数 + 生成整理方案 + 左侧文件勾选/移动清单 + 右侧实时 Unified Diff 预览 + 原子应用。 */
-export function TidyPlanTab({ revision, cwd, onMutated }: TidyPlanTabProps) {
+export function TidyPlanTab({ revision, cwd, onMutated, autoScan = false }: TidyPlanTabProps) {
 	const t = useT();
-	const s = useTidyPlanState(revision, cwd, onMutated);
+	const s = useTidyPlanState(revision, cwd, onMutated, autoScan);
 	const activeFile = s.files.find((f) => f.path === s.selectedPath) ?? s.files[0] ?? null;
 	const activeCount = s.files.length - s.excluded.size;
 	const healthEntries = Object.entries(s.health?.counts ?? {}).filter(([, count]) => count > 0);

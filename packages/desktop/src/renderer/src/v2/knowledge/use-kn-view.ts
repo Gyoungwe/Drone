@@ -57,8 +57,14 @@ export interface KnView {
 	/** 知识库 / Wiki 的数据来源状态（pi-knowledge 读话题） */
 	vault: VaultStatus;
 	/** 绑定/整理弹窗状态 */
-	vaultModal: "bind" | "tidy" | null;
-	setVaultModal: (modal: "bind" | "tidy" | null) => void;
+	vaultModal: "bind" | "tidy" | "post-bind" | null;
+	setVaultModal: (modal: "bind" | "tidy" | "post-bind" | null) => void;
+	/** 刚完成绑定的知识库目录（供绑定后体检与整理向导弹窗使用） */
+	postBindVaultPath: string;
+	/** 打开整理弹窗时是否自动触发一次健康体检与 tidyPlan 扫描 */
+	tidyAutoScan: boolean;
+	openPostBind: (vaultPath: string) => void;
+	openTidy: (opts?: { autoScan?: boolean }) => void;
 	/** 待审核 Wiki 候选 + 待应用整理方案数量徽标 */
 	pendingBadgeCount: number;
 	/** 主动刷新 Vault 索引与列表 */
@@ -153,7 +159,22 @@ export function useKnView(initialLayer: CognitiveLayer): KnView {
 			if (!data.docs.find((doc) => doc.id === docId)?.readerSections) source.readNote(docId);
 		},
 	};
-	const [vaultModal, setVaultModal] = useState<"bind" | "tidy" | null>(null);
+	const [vaultModal, setVaultModalRaw] = useState<"bind" | "tidy" | "post-bind" | null>(null);
+	const [postBindVaultPath, setPostBindVaultPath] = useState("");
+	const [tidyAutoScan, setTidyAutoScan] = useState(false);
+	const setVaultModal = (modal: "bind" | "tidy" | "post-bind" | null) => {
+		if (modal !== "tidy") setTidyAutoScan(false);
+		setVaultModalRaw(modal);
+	};
+	const openPostBind = (vaultPath: string) => {
+		setPostBindVaultPath(vaultPath);
+		setTidyAutoScan(false);
+		setVaultModalRaw("post-bind");
+	};
+	const openTidy = (opts?: { autoScan?: boolean }) => {
+		setTidyAutoScan(Boolean(opts?.autoScan));
+		setVaultModalRaw("tidy");
+	};
 	const pending = useKnowledgeStore((s) => s.note);
 	const ready = source.status.kind === "ready";
 	const { readNote } = source;
@@ -181,6 +202,10 @@ export function useKnView(initialLayer: CognitiveLayer): KnView {
 		vault: source.status,
 		vaultModal,
 		setVaultModal,
+		postBindVaultPath,
+		tidyAutoScan,
+		openPostBind,
+		openTidy,
 		pendingBadgeCount,
 		refreshVault: source.refresh,
 	};

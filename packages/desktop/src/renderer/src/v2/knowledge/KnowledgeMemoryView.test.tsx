@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { useToastsStore } from "../../stores/toasts";
+import { useUiStore } from "../../stores/ui";
+import { KnowledgeVaultPanel } from "../skills/KnowledgeVaultPanel";
 import { KnowledgeMemoryView } from "./KnowledgeMemoryView";
 import { MEMORY_SORT_KEY, useMemorySort } from "./memory-sort";
 
@@ -293,5 +295,104 @@ describe("KnowledgeMemoryView memory sorting (T805c)", () => {
 		fireEvent.click(screen.getByRole("button", { name: "按来源条数" }));
 		expect(rowTitles()[0]).toContain("参考文献");
 		expect(rowTitles()[1]).toContain("新反馈");
+	});
+});
+
+const SAMPLE_TIDY_DIFF =
+	"--- a/Notes/p.md\n+++ b/Notes/p.md\n@@ -1,2 +1,4 @@\n+---\n+title: Protocol\n+---\n # p";
+
+function stubPostBindPi() {
+	const reads: Record<string, unknown> = {
+		overview: {
+			state: "bound",
+			binding: { vaultId: "v1", revision: 9, label: "Lab Vault", vaultRoot: "/vault/lab" },
+			project: "liver-hcc",
+			index: { coverage: "ready", noteCount: 12 },
+			recentNotes: [NOTE_A],
+		},
+		graph: { nodes: [], edges: [], totalNotes: 12 },
+		recentByCategory: { groups: { method: [NOTE_A] } },
+		reviews: { items: [{ id: "r1", path: "Wiki/A.md", title: "A" }] },
+		tidyPlans: [],
+		tidyFiles: {
+			id: "plan-auto",
+			total: 1,
+			offset: 0,
+			limit: 50,
+			items: [{ path: "Notes/p.md", categories: ["frontmatter"], diff: SAMPLE_TIDY_DIFF }],
+		},
+	};
+	const acts: Record<string, unknown> = {
+		initSkeleton: { vaultRoot: "/vault/lab", dryRun: true, createdCount: 2, keptCount: 1, items: [] },
+		healthCheck: { total: 4, counts: { frontmatter: 3, links: 1 } },
+		createTidyPlan: { id: "plan-auto", files: 1, staged: true },
+	};
+	const pi = {
+		...stubMemory(),
+		getKnowledgeVaultConfig: vi.fn(async () => ({ vault: "/vault/lab", enabled: true })),
+		saveKnowledgeVaultConfig: vi.fn(async (cfg: unknown) => cfg),
+		formalKnowledgeVault: vi.fn(async () => null),
+		pickDirectory: vi.fn(async () => "/vault/lab"),
+		fileAction: vi.fn(async () => null),
+		createSession: vi.fn(async (o: { cwd: string; initialBotId?: string }) => ({
+			sessionId: "s-ant-1",
+			cwd: o.cwd,
+			botId: o.initialBotId,
+		})),
+		getExtensionCredentialStatus: vi.fn(async () => ({ keychain: true, zotero: false, webdavOrigins: [] })),
+		knowledgeRead: vi.fn(async ({ query }: { query: string }) => reads[query] ?? {}),
+		knowledgeAct: vi.fn(async ({ action }: { action: string }) => acts[action] ?? { ok: true }),
+	};
+	vi.stubGlobal("pi", pi);
+	return pi;
+}
+
+describe("Knowledge Vault Post-Bind Wizard & Capabilities Strip (T831)", () => {
+	it("opens VaultPostBindModal after bind and enters auto-scanned Diff tidy", async () => {
+		const pi = stubPostBindPi();
+		render(<KnowledgeMemoryView initialLayer="knowledge" />);
+		await waitFor(() => expect(screen.getByTestId("v2-kn-capabilities-bar")).toBeTruthy());
+		fireEvent.click(screen.getByTestId("v2-kn-head-bind-btn"));
+		await waitFor(() => expect(screen.getByTestId("v2-kn-bind-submit")).toBeTruthy());
+		fireEvent.click(screen.getByTestId("v2-kn-bind-submit"));
+		await waitFor(() => expect(screen.getByTestId("v2-kn-post-bind-summary").textContent).toContain("12"));
+		expect(screen.getByTestId("v2-kn-post-bind-summary").textContent).toContain("4");
+		fireEvent.click(screen.getByTestId("v2-kn-post-bind-confirm"));
+		await waitFor(() => expect(screen.getByTestId("v2-kn-diff-preview")).toBeTruthy());
+		expect(pi.knowledgeAct).toHaveBeenCalledWith(expect.objectContaining({ action: "createTidyPlan" }));
+		expect(screen.getByText("+title: Protocol")).toBeTruthy();
+	});
+
+	it("runs skeleton, Ant Bot, capabilities bar, and KnowledgeVaultPanel post-bind", async () => {
+		const pi = stubPostBindPi();
+		useUiStore.setState({ view: "memory", capabilityDrawer: null });
+		render(<KnowledgeMemoryView initialLayer="knowledge" />);
+		await waitFor(() => expect(screen.getByTestId("v2-kn-capabilities-bar")).toBeTruthy());
+		fireEvent.click(screen.getByTestId("v2-kn-cap-open-dir"));
+		await waitFor(() =>
+			expect(pi.fileAction).toHaveBeenCalledWith("openDefault", "/vault/lab", "/vault/lab", null),
+		);
+		fireEvent.click(screen.getByTestId("v2-kn-cap-ant"));
+		await waitFor(() =>
+			expect(pi.createSession).toHaveBeenCalledWith(expect.objectContaining({ initialBotId: "knowledge" })),
+		);
+		fireEvent.click(screen.getByTestId("v2-kn-cap-sync"));
+		expect(useUiStore.getState().view).toBe("skills");
+		expect(useUiStore.getState().capabilityDrawer).toBe("knowledge");
+		cleanup();
+		render(<KnowledgeVaultPanel />);
+		await waitFor(() => expect(screen.getByTestId("v2-kb-save-config")).toBeTruthy());
+		fireEvent.click(screen.getByTestId("v2-kb-save-config"));
+		await waitFor(() => expect(screen.getByTestId("v2-kn-post-bind-modal")).toBeTruthy());
+		fireEvent.click(within(screen.getByTestId("v2-kn-post-bind-opt-skeleton")).getByRole("radio"));
+		fireEvent.click(screen.getByTestId("v2-kn-post-bind-confirm"));
+		await waitFor(() =>
+			expect(pi.knowledgeAct).toHaveBeenCalledWith(
+				expect.objectContaining({
+					action: "initSkeleton",
+					input: { vaultRoot: "/vault/lab", dryRun: false },
+				}),
+			),
+		);
 	});
 });

@@ -7,6 +7,8 @@ import { useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
 import { useUiStore } from "../../stores/ui";
 import { VaultPolicyRows, type VaultProfile, type VaultReviewMode } from "../knowledge/VaultPolicyRows";
+import { VaultPostBindModal } from "../knowledge/VaultPostBindModal";
+import { VaultTidyReviewModal } from "../knowledge/VaultTidyReviewModal";
 import { Rows, SettingRow, StatusChip } from "../settings/parts";
 import { WebdavCredentialRows } from "./WebdavCredentialRows";
 
@@ -76,6 +78,7 @@ interface PanelUiState {
 	formalVault: string | null;
 	credStatus: ExtensionCredentialStatus | null;
 	skeleton: KnowledgeSkeletonResult | null;
+	modal: "post-bind" | "tidy" | null;
 	busy: boolean;
 	error: string | null;
 }
@@ -88,6 +91,7 @@ const INITIAL_PANEL_STATE: PanelUiState = {
 	formalVault: null,
 	credStatus: null,
 	skeleton: null,
+	modal: null,
 	busy: false,
 	error: null,
 };
@@ -120,11 +124,15 @@ function useVaultPanelActions(
 		saveConfig: (nextEnabled: boolean, nextVault: string) =>
 			run(async () => {
 				await saveVaultSettingsAndReset(nextEnabled, nextVault, st.profile, st.reviewMode);
-				patch({ enabled: nextEnabled });
+				const trimmed = nextVault.trim();
+				patch({
+					enabled: nextEnabled,
+					...(nextEnabled && trimmed ? { vault: trimmed, modal: "post-bind" } : { modal: null }),
+				});
 				pushToast(
 					"info",
 					"skillsConnections.v2.knowledge.savedToast",
-					nextEnabled ? nextVault : t("skillsConnections.v2.knowledge.disabledStatus"),
+					nextEnabled ? trimmed : t("skillsConnections.v2.knowledge.disabledStatus"),
 				);
 				onSaved?.();
 			}),
@@ -187,6 +195,7 @@ function useVaultPanelState(onSaved?: () => void) {
 		setProfile: (profile: Profile) => patch({ profile }),
 		setReviewMode: (reviewMode: ReviewMode) => patch({ reviewMode }),
 		setCredStatus: (credStatus: ExtensionCredentialStatus) => patch({ credStatus }),
+		setModal: (modal: "post-bind" | "tidy" | null) => patch({ modal }),
 		setError: (error: string | null) => patch({ error }),
 		previewSkeleton,
 	};
@@ -340,6 +349,22 @@ export function KnowledgeVaultPanel({ onSaved, onClose }: KnowledgeVaultPanelPro
 					{t("skillsConnections.v2.knowledge.gotoKnowledge")}
 				</button>
 			</div>
+			{s.modal === "post-bind" && s.vault && (
+				<VaultPostBindModal
+					vaultPath={s.vault}
+					onClose={() => s.setModal(null)}
+					onMutated={() => void s.previewSkeleton(s.vault)}
+					onEnterTidy={() => s.setModal("tidy")}
+				/>
+			)}
+			{s.modal === "tidy" && (
+				<VaultTidyReviewModal
+					onClose={() => s.setModal(null)}
+					onMutated={() => void s.previewSkeleton(s.vault)}
+					onOpenBind={() => s.setModal(null)}
+					autoScan
+				/>
+			)}
 		</div>
 	);
 }
