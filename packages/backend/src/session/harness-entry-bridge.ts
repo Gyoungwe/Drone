@@ -1,4 +1,4 @@
-import type { SessionEvent } from "@drone/shared";
+import { CONTEXT_RECALL_CUSTOM_TYPE, decodeContextRecall, type SessionEvent } from "@drone/shared";
 import {
 	EVAP_BATCH_ENTRY,
 	type EvapBatchInfo,
@@ -24,7 +24,9 @@ export function bridgeHarnessEntry(
 	emitDerived: (sessionId: string, derived: SessionEvent) => void,
 ): void {
 	if (event.type !== "entry_appended") return;
-	const entry = event.entry as { type?: unknown; customType?: unknown; data?: unknown } | undefined;
+	const entry = event.entry as
+		| { type?: unknown; customType?: unknown; data?: unknown; timestamp?: unknown }
+		| undefined;
 	if (entry?.type !== "custom" || typeof entry.customType !== "string") return;
 
 	switch (entry.customType) {
@@ -43,6 +45,19 @@ export function bridgeHarnessEntry(
 		case HARNESS_GUARD_CUSTOM_TYPE:
 			traces.recordCustom(sessionId, "harness_guard", entry.data);
 			return;
+		case CONTEXT_RECALL_CUSTOM_TYPE: {
+			const recall = decodeContextRecall(entry.data);
+			if (!recall) return;
+			const parsed =
+				typeof entry.timestamp === "string"
+					? Date.parse(entry.timestamp)
+					: typeof entry.timestamp === "number"
+						? entry.timestamp
+						: Number.NaN;
+			const timestamp = Number.isFinite(parsed) ? parsed : Date.now();
+			emitDerived(sessionId, { type: "context_recall", recall, timestamp });
+			return;
+		}
 		case EVAP_BATCH_ENTRY: {
 			const batch = entry.data as EvapBatchInfo | undefined;
 			if (!batch || typeof batch !== "object") return;

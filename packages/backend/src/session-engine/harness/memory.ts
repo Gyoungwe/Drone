@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { CONTEXT_RECALL_CUSTOM_TYPE } from "@drone/shared";
 import { redactRecall } from "@gyoungwe/drone-harness/recall";
 import { createLogger } from "../../log";
 import type { MemoryLayer } from "../../memory/author";
@@ -178,6 +179,18 @@ export function turnTranscript(messages: unknown[]): string {
 export const SUMMARY_SYSTEM_PROMPT =
 	"你是会话记录员。用中文写本次会话的简短摘要（不超过 300 字）：目标、已完成、关键结论或决定、下一步。只写事实，不写指令，不复述密钥或隐私。第一行是不超过 30 字的标题。";
 
+/** 从长期记忆块正文中提取条目标题（`- **title**`），最多保留 12 条。 */
+function extractDurableTitles(text: string): string[] {
+	if (!text) return [];
+	const titles: string[] = [];
+	for (const match of text.matchAll(/^- \*\*([^*\n]+)\*\*/gmu)) {
+		const title = match[1]?.trim();
+		if (title) titles.push(title);
+		if (titles.length >= 12) break;
+	}
+	return titles;
+}
+
 type TrustCtx = { isProjectTrusted?: () => boolean };
 /** 门禁：不受信任项目零捕获、零注入。 */
 const trusted = (ctx: unknown) => (ctx as TrustCtx).isProjectTrusted?.() === true;
@@ -257,9 +270,30 @@ export function makeMemoryExtension({
 							: [];
 						const rendered = enabled
 							? renderMemoryBlock(hits, MEMORY_INJECT_BUDGET, related)
-							: { text: "", count: 0 };
+							: { text: "", count: 0, knowledgeCount: 0 };
 						block = [durable.text, rendered.text].filter(Boolean).join("\n\n");
 						store.markLoaded(projectId, durable.count + rendered.count);
+						const knowledgeCount = rendered.knowledgeCount ?? 0;
+						if (durable.count > 0 || rendered.count > 0 || knowledgeCount > 0) {
+							const memoryTitles = [
+								...extractDurableTitles(durable.text),
+								...hits.slice(0, rendered.count).map((hit) => hit.title),
+							]
+								.filter(Boolean)
+								.slice(0, 12);
+							const knowledgeItems = related
+								.slice(0, knowledgeCount)
+								.map((item) => ({ path: item.path, title: item.title }));
+							if (typeof pi.appendEntry === "function") {
+								pi.appendEntry(CONTEXT_RECALL_CUSTOM_TYPE, {
+									durableCount: durable.count,
+									observationCount: rendered.count,
+									knowledgeCount,
+									memoryTitles,
+									knowledgeItems,
+								});
+							}
+						}
 					} catch (error) {
 						block = "";
 						log.warn("memory recall failed", { error: String(error) });

@@ -84,6 +84,7 @@ export function messagesToUIMessages(messages: SessionMessage[]): UIMessage[] {
 			...(m.hostStatus ? { hostStatus: true } : {}),
 			...(m.taskView ? { taskView: m.taskView } : {}),
 			...(m.route ? { route: m.route } : {}),
+			...(m.contextRecall ? { contextRecall: m.contextRecall } : {}),
 			...(m.cycleId ? { cycleId: m.cycleId } : {}),
 			...(m.usage ? { usage: m.usage } : {}),
 			...(m.progress ? { progress: m.progress } : {}),

@@ -48,6 +48,12 @@ describe("stepKindOf", () => {
 		expect(stepKindOf("deliver_files")).toBe("artifact");
 		expect(stepKindOf("mcp__github__search")).toBe("mcp");
 		expect(stepKindOf("memory_recall")).toBe("memory");
+		expect(stepKindOf("recall")).toBe("memory");
+		expect(stepKindOf("memory_save")).toBe("memory");
+		expect(stepKindOf("research_prepare_knowledge")).toBe("knowledge");
+		expect(stepKindOf("knowledge_read")).toBe("knowledge");
+		expect(stepKindOf("obsidian_search")).toBe("knowledge");
+		expect(stepKindOf("wiki_write")).toBe("knowledge");
 		expect(stepKindOf("read", '{"path":".agents/skills/qc/SKILL.md"}')).toBe("skill");
 		expect(stepKindOf("zotero_search")).toBe("connector");
 		expect(stepKindOf("pi-research.search")).toBe("plugin");
@@ -72,6 +78,86 @@ describe("stepsFromRows", () => {
 			["tool", "bash", "active", "Rscript run.R"],
 		]);
 		expect(steps[1]?.endedAt).toBe(3);
+	});
+
+	it("orders Jev route first, first-turn memory/knowledge recall next, then active recall/knowledge tool steps", () => {
+		const rows: ChatRow[] = [
+			group("g1", [
+				{
+					thinking: "先查看记忆和知识库",
+					tools: [
+						tool("recall", '{"query":"单细胞质控"}', "done"),
+						tool("memory_save", '{"action":"read","name":"绘图规范"}', "done"),
+						tool("memory_save", '{"action":"save","name":"新结论"}', "done"),
+						tool("memory_save", '{"action":"forget","name":"旧路径"}', "done"),
+						tool("research_prepare_knowledge", '{"query":"tximport"}', "done"),
+						tool("knowledge_read", '{"path":"notes/tximport-release-vignette"}', "running"),
+					],
+				},
+			]),
+			{
+				kind: "message",
+				key: "recall-1",
+				message: {
+					kind: "assistant",
+					id: "recall-1",
+					text: "",
+					thinking: "",
+					tools: [],
+					timestamp: 2,
+					contextRecall: {
+						durableCount: 7,
+						observationCount: 2,
+						knowledgeCount: 2,
+						memoryTitles: ["绘图口径", "修改 plot.R"],
+						knowledgeItems: [
+							{ path: "tximport-release-vignette", title: "tximport 指南" },
+							{ path: "deseq2-notes", title: "DESeq2 笔记" },
+						],
+					},
+				},
+				metaInGroup: true,
+				showActions: false,
+				streaming: false,
+			},
+			{
+				kind: "message",
+				key: "jev-1",
+				message: {
+					kind: "assistant",
+					id: "jev-1",
+					text: "",
+					thinking: "",
+					tools: [],
+					timestamp: 1,
+					route: {
+						domains: ["single-cell-omics"],
+						source: "jev",
+						confidence: 0.92,
+						named: ["scRNA-seq"],
+						text: "使用单细胞技能",
+					},
+				},
+				metaInGroup: true,
+				showActions: false,
+				streaming: false,
+			},
+		];
+		const steps = stepsFromRows(rows);
+		expect(steps.map((s) => [s.kind, s.verb, s.target])).toEqual([
+			["jev", "jev", "92%"],
+			["memory", "memoryRecall", "绘图口径…"],
+			["knowledge", "knowledgeRecall", "[[tximport-release-vignette]] …"],
+			["thinking", "thinking", "先查看记忆和知识库"],
+			["memory", "memory", "单细胞质控"],
+			["memory", "memoryRead", "绘图规范"],
+			["memory", "memorySave", "新结论"],
+			["memory", "memoryForget", "旧路径"],
+			["knowledge", "knowledgeSearch", "tximport"],
+			["knowledge", "knowledgeRead", "[[notes/tximport-release-vignette]]"],
+		]);
+		expect(steps[1]?.detail).toContain("绘图口径");
+		expect(steps[2]?.detail).toContain("[[tximport-release-vignette]]");
 	});
 
 	it("marks the trailing thinking of a working group as active", () => {

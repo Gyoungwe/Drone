@@ -17,8 +17,15 @@ const svg = (children: ReactNode) => (
 	</svg>
 );
 
-/** 9 类步骤的线描小图标（负责人原型 STEP_KIND_META） */
+/** 11 类步骤的线描小图标（含 Jev 路由与知识库专属芯片） */
 const ICONS: Record<StepKind, () => ReactNode> = {
+	jev: () =>
+		svg(
+			<>
+				<circle cx="12" cy="12" r="9" />
+				<polygon points="16.2 7.8 14.1 14.1 7.8 16.2 9.9 9.9 16.2 7.8" />
+			</>,
+		),
 	thinking: () =>
 		svg(
 			<>
@@ -28,6 +35,13 @@ const ICONS: Record<StepKind, () => ReactNode> = {
 			</>,
 		),
 	memory: () => svg(<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20" />),
+	knowledge: () =>
+		svg(
+			<>
+				<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
+				<path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+			</>,
+		),
 	connector: () =>
 		svg(
 			<>
