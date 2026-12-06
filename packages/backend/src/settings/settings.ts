@@ -4,7 +4,10 @@ import type {
 	CustomProviderUpdateInput,
 	ListProvidersOptions,
 	ProviderInfo,
+	ProviderModelOverrideInput,
 	ProviderTestResult,
+	SyncProviderModelsInput,
+	SyncProviderModelsResult,
 } from "@drone/shared";
 import { JsonStore } from "../json-store";
 import {
@@ -13,6 +16,16 @@ import {
 	getAgentDir,
 	type ModelRuntime,
 } from "../session-engine/sdk";
+import {
+	applyModelOverride,
+	customModelMeta,
+	customProviderIds,
+	describeModel,
+	keepOverridesOnly,
+	ModelUsageIndex,
+	toCustomModelInput,
+} from "./provider-model-overrides";
+import { syncUpstreamProviderModels } from "./provider-model-sync";
 
 /** 内置 provider id 集合与需多步云交互认证（非单步 API Key 提示）的云提供商集合 */
 const BUILTIN_PROVIDER_IDS = new Set(builtinProviders().map((p) => p.id));
@@ -35,8 +48,8 @@ function stripJsonComments(raw: string): string {
 	return raw.replaceAll(/\/\/[^\n"]*(?=\n)/g, "").replaceAll(/\/\*[\s\S]*?\*\//g, "");
 }
 
-/** auth/models 的 JsonStore：JSONC 读侧 + 损坏时 read 回退 {}（写入拒损坏由 update 保证） */
-function jsonStoreFor(path: string, mode?: number): JsonStore<JsonObject> {
+/** auth/models 的 JsonStore：JSONC 读侧 + 损坏时 read 回退 {}（写入拒损坏由 update 保证，默认 0600 防密钥泄露） */
+function jsonStoreFor(path: string, mode = 0o600): JsonStore<JsonObject> {
 	const storageId =
 		path.endsWith("/auth.json") || path.endsWith("\\auth.json") ? "agent-auth" : "agent-models";
 	return new JsonStore<JsonObject>({
@@ -53,11 +66,7 @@ async function readJsonFile(path: string): Promise<JsonObject> {
 	return jsonStoreFor(path).read();
 }
 
-/**
- * Provider / 模型可视化配置服务。
- * auth.json 与 models.json 由 pi 读取（本服务负责写入），
- * 写完统一经 ModelRuntime.refresh() 让运行中的会话生效。
- */
+/** Provider / 模型可视化配置服务：写 auth.json 与 models.json 后经 ModelRuntime.refresh() 生效。 */
 export interface SettingsServicePort {
 	listProviders(options?: ListProvidersOptions): Promise<ProviderInfo[]>;
 	saveApiKey(providerId: string, key: string): Promise<void>;
@@ -67,9 +76,13 @@ export interface SettingsServicePort {
 	removeCustomProvider(providerId: string): Promise<void>;
 	setProviderBaseUrl(providerId: string, baseUrl: string, apiKey?: string): Promise<void>;
 	testProvider(providerId: string, modelId?: string): Promise<ProviderTestResult>;
+	setProviderModelOverride(input: ProviderModelOverrideInput): Promise<void>;
+	syncProviderModels(input: SyncProviderModelsInput): Promise<SyncProviderModelsResult>;
 }
 
 export class SettingsService implements SettingsServicePort {
+	private readonly usage = new ModelUsageIndex(() => join(getAgentDir(), "sessions"));
+
 	constructor(private readonly getRuntime: () => Promise<ModelRuntime>) {}
 
 	private get authPath(): string {
@@ -91,19 +104,6 @@ export class SettingsService implements SettingsServicePort {
 		await runtime.refresh({ allowNetwork: false });
 	}
 
-	/** 从 models.json 原文提取 per-model 元数据（保留「未设置」状态，编辑表单预填用） */
-	private customModelMeta(customEntry: JsonObject | undefined): Map<string, JsonObject> {
-		const map = new Map<string, JsonObject>();
-		const rawModels = customEntry?.models;
-		if (!Array.isArray(rawModels)) return map;
-		for (const raw of rawModels) {
-			if (raw && typeof raw === "object" && typeof (raw as JsonObject).id === "string") {
-				map.set((raw as JsonObject).id as string, raw as JsonObject);
-			}
-		}
-		return map;
-	}
-
 	async listProviders(options?: ListProvidersOptions): Promise<ProviderInfo[]> {
 		const runtime = await this.getRuntime();
 		if (options?.forceNetwork) {
@@ -119,18 +119,18 @@ export class SettingsService implements SettingsServicePort {
 			await runtime.refresh({ allowNetwork: false });
 		}
 		const customs = await this.readCustomProviders();
-		const customIds = new Set(Object.keys(customs));
+		const customIds = customProviderIds(customs, BUILTIN_PROVIDER_IDS);
+		const usage = await this.usage.collect();
 		return runtime
 			.getProviders()
 			.map((provider) => {
 				const status = runtime.getProviderAuthStatus(provider.id);
-				const customEntry = customs[provider.id] as JsonObject | undefined;
-				const modelMeta = this.customModelMeta(customEntry);
+				const entry = customs[provider.id];
+				const customEntry = customIds.has(provider.id) ? (entry as JsonObject) : undefined;
 				return {
 					id: provider.id,
 					name: provider.name || provider.id,
 					custom: customIds.has(provider.id),
-					// 覆写 = models.json 条目存在、有 baseUrl 且 id 为内置（仅填 key 不算覆写）；全新 id = 真自定义
 					overridesBuiltin:
 						(customIds.has(provider.id) &&
 							typeof customEntry?.baseUrl === "string" &&
@@ -139,46 +139,23 @@ export class SettingsService implements SettingsServicePort {
 					configured: status.configured,
 					authSource: status.source,
 					authLabel: status.label,
-					// 订阅登录（OAuth）能力标记：UI 据此显示「订阅登录」入口（如 ChatGPT Plus/Pro、Claude Pro/Max）
 					oauth: provider.auth.oauth
 						? {
 								loginLabel: provider.auth.oauth.loginLabel,
 								isSubscription: provider.auth.oauth.isSubscription,
 							}
 						: undefined,
-					// 多步云交互认证（Vertex/Bedrock）；排除 Pi 1.8 默认单步 API Key 提示及自定义 provider
 					...cloudAuthField(provider.id, customIds, provider.auth.apiKey?.login),
-					// 自定义 provider 回填 baseUrl/api，编辑表单预填用（key 永不回读）
 					...(customEntry
 						? {
 								baseUrl: typeof customEntry.baseUrl === "string" ? customEntry.baseUrl : undefined,
 								api: typeof customEntry.api === "string" ? customEntry.api : undefined,
-								// 已在 models.json 落盘的自定义模型定义：编辑表单预填用（区别于 runtime 全量 models）
-								customModels: [...modelMeta.values()].map((raw) => ({
-									id: String(raw.id),
-									...(typeof raw.name === "string" ? { name: raw.name } : {}),
-									...(raw.reasoning === true ? { reasoning: true } : {}),
-									...(typeof raw.contextWindow === "number" ? { contextWindow: raw.contextWindow } : {}),
-									...(typeof raw.maxTokens === "number" ? { maxTokens: raw.maxTokens } : {}),
-									...(Array.isArray(raw.input) && raw.input.includes("image") ? { imageInput: true } : {}),
-								})),
+								customModels: [...customModelMeta(customEntry).values()].map(toCustomModelInput),
 							}
 						: {}),
-					models: runtime.getModels(provider.id).map((model) => {
-						const raw = modelMeta.get(model.id);
-						return {
-							id: model.id,
-							name: model.name,
-							...(raw
-								? {
-										reasoning: raw.reasoning === true || undefined,
-										contextWindow: typeof raw.contextWindow === "number" ? raw.contextWindow : undefined,
-										maxTokens: typeof raw.maxTokens === "number" ? raw.maxTokens : undefined,
-										imageInput: (Array.isArray(raw.input) && raw.input.includes("image")) || undefined,
-									}
-								: {}),
-						};
-					}),
+					models: runtime
+						.getModels(provider.id)
+						.map((model) => describeModel(model, entry, usage, provider.id)),
 				};
 			})
 			.sort((a, b) => Number(b.configured) - Number(a.configured) || a.id.localeCompare(b.id));
@@ -221,7 +198,6 @@ export class SettingsService implements SettingsServicePort {
 			...(input.name?.trim() ? { name: input.name.trim() } : {}),
 			baseUrl: input.baseUrl.trim(),
 			api: input.api.trim(),
-			// 模型留空不写 models 键：SDK 按「共享内置模型列表、仅覆写 baseUrl」处理（官方语义）
 			...(models.length > 0
 				? {
 						models: models.map((m) => {
@@ -233,7 +209,6 @@ export class SettingsService implements SettingsServicePort {
 									throw new Error(`模型 ${m.id.trim()} 的 ${field} 必须是正数`);
 								}
 							}
-							// 缺省字段不写进 models.json，跟随 SDK 默认（reasoning:false / 128000 / 16384 / 仅文本）
 							return {
 								id: m.id.trim(),
 								...(m.name?.trim() ? { name: m.name.trim() } : {}),
@@ -275,11 +250,7 @@ export class SettingsService implements SettingsServicePort {
 		await this.refreshLocalModels();
 	}
 
-	/**
-	 * 更新已存在的自定义 provider（name/baseUrl/api/models 全覆盖式更新）。
-	 * ID 是主键（models.json/auth.json/会话模型引用都按它关联），不可修改。
-	 * Key 语义：留空 = 保持不变；填写 = 替换（删除凭证走行上的「移除凭证」/「删除」）。
-	 */
+	/** 更新已存在的自定义 provider（ID 不可改；apiKey 留空保持不变） */
 	async updateCustomProvider(input: CustomProviderUpdateInput): Promise<void> {
 		const id = input.id.trim();
 		if (!id) throw new Error("Provider ID 不能为空");
@@ -309,13 +280,7 @@ export class SettingsService implements SettingsServicePort {
 		await this.refreshLocalModels();
 	}
 
-	/**
-	 * 内置 provider 的可选 baseUrl 覆写（pi 官方「Overriding Built-in Providers」语义：
-	 * 不写 models，共享官方模型列表，仅替换端点）。只管理 providers[id].baseUrl 一个字段，
-	 * 条目已有其他字段（pi 手写的 apiKey/headers 等）原样保留；baseUrl 空串 = 删除整条
-	 * 回官方（含 pi 手写字段——语义即「回到官方」）。
-	 * key 逻辑：apiKey 非空写 auth.json（删除凭证走行上的「移除凭证」）。
-	 */
+	/** 内置 provider 可选 baseUrl 覆写（空串回官方并保留 modelOverrides；apiKey 非空写 auth.json） */
 	async setProviderBaseUrl(providerId: string, baseUrl: string, apiKey?: string): Promise<void> {
 		const id = providerId.trim();
 		if (!id) throw new Error("Provider ID 不能为空");
@@ -332,7 +297,9 @@ export class SettingsService implements SettingsServicePort {
 			if (trimmedBase) {
 				providers[id] = { ...entry, baseUrl: trimmedBase };
 			} else if (entry) {
-				delete providers[id];
+				const kept = keepOverridesOnly(entry);
+				if (kept) providers[id] = kept;
+				else delete providers[id];
 			}
 			draft.providers = providers;
 		});
@@ -364,6 +331,37 @@ export class SettingsService implements SettingsServicePort {
 			});
 		}
 		await this.refreshLocalModels();
+	}
+
+	/** 单模型属性覆写（图片输入 / 上下文窗口 / 最大输出）；模型须在运行时可见 */
+	async setProviderModelOverride(input: ProviderModelOverrideInput): Promise<void> {
+		if (!(await this.getRuntime()).getModel(input.providerId, input.modelId)) {
+			throw new Error(`模型不存在：${input.providerId}/${input.modelId}`);
+		}
+		await jsonStoreFor(this.modelsJsonPath).update((draft) => {
+			const providers = (draft.providers as JsonObject | undefined) ?? {};
+			applyModelOverride(providers, input);
+			draft.providers = providers;
+		});
+		await this.refreshLocalModels();
+	}
+
+	/**
+	 * 同步上游模型列表并合并落盘到 models.json（保留已有覆写），随后刷新本地运行时模型目录。
+	 */
+	async syncProviderModels(input: SyncProviderModelsInput): Promise<SyncProviderModelsResult> {
+		return syncUpstreamProviderModels(
+			{
+				builtinIds: BUILTIN_PROVIDER_IDS,
+				readAuth: () => readJsonFile(this.authPath),
+				readModels: () => readJsonFile(this.modelsJsonPath),
+				updateModels: (mutator) => jsonStoreFor(this.modelsJsonPath).update(mutator),
+				updateAuth: (mutator) => jsonStoreFor(this.authPath, 0o600).update(mutator),
+				refreshLocalModels: () => this.refreshLocalModels(),
+				getModelCount: async (providerId) => (await this.getRuntime()).getModels(providerId).length,
+			},
+			input,
+		);
 	}
 
 	/** 真实发一个最小请求验证凭证可用 */

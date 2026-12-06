@@ -18,11 +18,16 @@ const mocks = vi.hoisted(() => {
 	const loadFile = vi.fn(async (_filePath: string, _options?: unknown) => undefined);
 	const windowOn = vi.fn();
 	const show = vi.fn();
+	const getPrimaryDisplay = vi.fn(() => ({ workArea: { x: 0, y: 0, width: 1440, height: 900 } }));
+	let lastWindowOptions: Record<string, unknown> | undefined;
 	let openHandler: WindowOpenHandler | undefined;
 	let willNavigateHandler: WillNavigateHandler | undefined;
 	let willRedirectHandler: WillNavigateHandler | undefined;
 
 	class MockBrowserWindow {
+		constructor(options?: Record<string, unknown>) {
+			lastWindowOptions = options;
+		}
 		readonly webContents = {
 			setWindowOpenHandler: (handler: WindowOpenHandler) => {
 				openHandler = handler;
@@ -52,11 +57,14 @@ const mocks = vi.hoisted(() => {
 		loadFile,
 		windowOn,
 		show,
+		getPrimaryDisplay,
 		MockBrowserWindow,
+		getLastWindowOptions: () => lastWindowOptions,
 		getOpenHandler: () => openHandler,
 		getWillNavigateHandler: () => willNavigateHandler,
 		getWillRedirectHandler: () => willRedirectHandler,
 		resetHandlers: () => {
+			lastWindowOptions = undefined;
 			openHandler = undefined;
 			willNavigateHandler = undefined;
 			willRedirectHandler = undefined;
@@ -67,10 +75,12 @@ const mocks = vi.hoisted(() => {
 vi.mock("electron", () => ({
 	BrowserWindow: mocks.MockBrowserWindow,
 	nativeTheme: { shouldUseDarkColors: false },
+	screen: { getPrimaryDisplay: mocks.getPrimaryDisplay },
 	shell: { openExternal: mocks.openExternal },
 }));
 
 import {
+	computeInitialWindowSize,
 	createWindow,
 	isAllowedAppNavigation,
 	isAllowedExternalUrl,
@@ -275,5 +285,30 @@ describe("isAllowedSubframeRedirect and subframe will-redirect isolation", () =>
 			expect(prevent).toHaveBeenCalledTimes(1);
 			expect(mocks.openExternal).not.toHaveBeenCalled();
 		}
+	});
+});
+
+describe("computeInitialWindowSize and createWindow workArea adaptation", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mocks.resetHandlers();
+		mocks.getPrimaryDisplay.mockReturnValue({ workArea: { x: 0, y: 0, width: 1440, height: 900 } });
+	});
+
+	it("scales non-fullscreen initial bounds to small, standard, and large display workAreas", () => {
+		// Small laptop workArea: leaves safe margins around menu bar and Dock
+		expect(computeInitialWindowSize({ width: 1152, height: 700 })).toEqual({ width: 991, height: 602 });
+		// Standard 1440x900 display
+		expect(computeInitialWindowSize({ width: 1440, height: 900 })).toEqual({ width: 1238, height: 774 });
+		// Large 4K/ultrawide display: caps at 1280x820
+		expect(computeInitialWindowSize({ width: 2560, height: 1440 })).toEqual({ width: 1280, height: 820 });
+		// Very small workArea: respects minWidth/minHeight floor
+		expect(computeInitialWindowSize({ width: 680, height: 500 })).toEqual({ width: 640, height: 480 });
+	});
+
+	it("passes display-adapted dimensions into BrowserWindow in createWindow", () => {
+		mocks.getPrimaryDisplay.mockReturnValue({ workArea: { x: 0, y: 25, width: 1280, height: 740 } });
+		createWindow("light", true);
+		expect(mocks.getLastWindowOptions()).toMatchObject({ width: 1101, height: 636 });
 	});
 });

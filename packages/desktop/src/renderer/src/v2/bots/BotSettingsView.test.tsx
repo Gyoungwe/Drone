@@ -7,9 +7,14 @@ import { useI18nStore } from "../../i18n";
 import { useBotsStore } from "../../stores/bots";
 import { useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
+import { useConfirmStore } from "../confirm-store";
 import { BotSettingsView } from "./BotSettingsView";
 
 vi.stubGlobal("React", React);
+
+vi.mock("markstream-react", () => ({
+	default: ({ content }: { content: string }) => <div data-testid="mock-md">{content}</div>,
+}));
 
 const schedule = [
 	{ name: "晨报", task: "整理昨天的结果", frequency: "daily" as const, time: "08:00", enabled: true },
@@ -159,9 +164,162 @@ describe("V2 bot settings side pane", () => {
 		expect(within(side).getByText("已完成")).toBeTruthy();
 		expect(within(side).getByText("Rscript exit code 1")).toBeTruthy();
 		expect(within(side).getByText("晨报")).toBeTruthy();
-		expect(await within(side).findByText("优先输出 PDF 图表")).toBeTruthy();
+		expect(await within(side).findByRole("button", { name: "MEMORY.md" })).toBeTruthy();
+		expect(within(side).getByText("全局 1 条 · 项目 0 条")).toBeTruthy();
 
-		fireEvent.click(screen.getByTestId("v2-side-toggle"));
+		fireEvent.click(await screen.findByTestId("v2-side-toggle"));
 		expect(screen.queryByTestId("v2-bot-side-pane")).toBeNull();
+	});
+});
+
+const SAMPLE_MEM_ENTRY = {
+	ref: { layer: "global" as const, kind: "file" as const, file: "pdf.md" },
+	layer: "global" as const,
+	kind: "file" as const,
+	title: "优先输出 PDF 图表",
+	description: "",
+	body: "导出高分辨率矢量 PDF",
+	type: "project" as const,
+	author: "user",
+	authorKind: "user" as const,
+	claim: "fact" as const,
+	legacy: false,
+	reviewAs: "fact" as const,
+	externallyModified: false,
+	userEdited: false,
+};
+
+function setupSideMemoryHost() {
+	Object.defineProperty(window, "innerWidth", { value: 1440, configurable: true });
+	useConfirmStore.setState({ pending: null });
+	const bridge = setup();
+	const memoryCreate = vi.fn(async () => ({
+		ref: { layer: "global" as const, kind: "file" as const, file: "new.md" },
+	}));
+	const memoryEdit = vi.fn(async () => ({ revisionId: 2 }));
+	const memoryDelete = vi.fn(async () => ({ removed: true }));
+	vi.stubGlobal("pi", {
+		...bridge,
+		fileAction: vi.fn(async () => null),
+		listBotRuns: vi.fn(async () => ({ runs: [], total: 0, offset: 0 })),
+		listWaits: vi.fn(async () => []),
+		memoryEntries: vi.fn(async () => ({ global: [SAMPLE_MEM_ENTRY], project: [], projectAvailable: false })),
+		memoryCreate,
+		memoryEdit,
+		memoryDelete,
+	});
+	return { bridge, memoryCreate, memoryEdit, memoryDelete };
+}
+
+describe("V2 bot settings — soul.md and memory open in the side doc pane", () => {
+	it("clicking soul.md opens directly in edit mode with live line/char counts and saves (built-in copies first)", async () => {
+		const { bridge } = setupSideMemoryHost();
+		render(<BotSettingsView />);
+		const detail = await openBot("独角仙");
+		await detail.findByText("独角仙", { selector: ".v2-bot-name" });
+		expect(detail.queryByRole("textbox", { name: "编辑 soul.md 角色指令" })).toBeNull();
+		fireEvent.click(within(detail.getByTestId("v2-bot-soul-row")).getByRole("button", { name: "soul.md" }));
+		const doc = await screen.findByTestId("v2-bot-side-doc");
+		const editor = within(doc).getByRole("textbox", { name: "编辑 soul.md 角色指令" });
+		expect((editor as HTMLTextAreaElement).value).toBe("独角仙 的岗位说明");
+		expect(within(doc).getByTestId("v2-bot-doc-counts").textContent).toBe("1 行 · 9 字");
+		const save = within(doc).getByTestId("v2-bot-doc-save");
+		expect(save.hasAttribute("disabled")).toBe(true);
+		fireEvent.change(editor, { target: { value: "# 新的岗位说明\n第二行" } });
+		expect(within(doc).getByTestId("v2-bot-doc-counts").textContent).toBe("2 行 · 12 字");
+		fireEvent.click(within(doc).getByRole("button", { name: "预览" }));
+		expect(within(doc).getByTestId("mock-md").textContent).toBe("# 新的岗位说明\n第二行");
+		fireEvent.click(save);
+		await waitFor(() => expect(bridge.saveBot).toHaveBeenCalled());
+		expect(bridge.copyBuiltinBot).toHaveBeenCalledWith("analysis");
+		expect(bridge.saveBot.mock.calls.at(-1)?.[0]).toMatchObject({
+			id: "analysis",
+			prompt: "# 新的岗位说明\n第二行",
+		});
+		await waitFor(() =>
+			expect(within(doc).getByTestId("mock-md").textContent).toBe("# 新的岗位说明\n第二行"),
+		);
+		fireEvent.click(within(doc).getByRole("button", { name: "← 返回" }));
+		expect(await screen.findByTestId("v2-bot-side-pane")).toBeTruthy();
+	});
+});
+
+const EDITED_UNIFIED_DOC = [
+	"# 全局记忆",
+	"",
+	"## 优先输出矢量 PDF 图表 [judgment] <!-- ref:global:file:pdf.md -->",
+	"第一行",
+	"第二行内容",
+	"",
+	"## 绘图字体规范",
+	"- 一律无衬线",
+].join("\n");
+
+describe("V2 bot settings — unified MEMORY.md in middle and side doc pane", () => {
+	it("shows one unified MEMORY.md hyperlink in middle and side columns, opens in edit mode, and syncs edits/creates", async () => {
+		const { memoryEdit, memoryCreate } = setupSideMemoryHost();
+		render(<BotSettingsView />);
+		const detail = within(await screen.findByTestId("v2-bot-detail"));
+		const midCard = await detail.findByTestId("v2-bot-memory-card");
+		expect(await within(midCard).findByRole("button", { name: "MEMORY.md" })).toBeTruthy();
+		expect(within(midCard).queryByRole("button", { name: "pdf.md" })).toBeNull();
+
+		const memSec = within(await screen.findByTestId("v2-bot-side-pane")).getByTestId("v2-bot-side-memory");
+		expect(within(memSec).getByText("全局 1 条 · 项目 0 条")).toBeTruthy();
+		fireEvent.click(await within(memSec).findByRole("button", { name: "MEMORY.md" }));
+		const doc = within(await screen.findByTestId("v2-bot-side-doc"));
+		expect(doc.getByText("MEMORY.md")).toBeTruthy();
+		const editor = doc.getByRole("textbox", { name: "编辑 MEMORY.md 长期记忆" }) as HTMLTextAreaElement;
+		expect(editor.value).toContain("## 优先输出 PDF 图表 [fact] <!-- ref:global:file:pdf.md -->");
+		expect(doc.getByTestId("v2-bot-doc-counts").textContent).toBe(
+			`${editor.value.split("\n").length} 行 · ${editor.value.length} 字`,
+		);
+
+		fireEvent.change(editor, { target: { value: EDITED_UNIFIED_DOC } });
+		expect(doc.getByTestId("v2-bot-doc-counts").textContent).toBe(
+			`${EDITED_UNIFIED_DOC.split("\n").length} 行 · ${EDITED_UNIFIED_DOC.length} 字`,
+		);
+		fireEvent.click(doc.getByTestId("v2-bot-doc-save"));
+		await waitFor(() =>
+			expect(memoryEdit).toHaveBeenCalledWith(
+				null,
+				{ layer: "global", kind: "file", file: "pdf.md" },
+				expect.objectContaining({
+					title: "优先输出矢量 PDF 图表",
+					body: "第一行\n第二行内容",
+					claim: "judgment",
+				}),
+			),
+		);
+		await waitFor(() =>
+			expect(memoryCreate).toHaveBeenCalledWith(
+				null,
+				expect.objectContaining({ title: "绘图字体规范", layer: "global", body: "- 一律无衬线" }),
+			),
+		);
+		await waitFor(() => expect(doc.getByTestId("mock-md")).toBeTruthy());
+	});
+});
+
+describe("V2 bot settings — unified MEMORY.md middle card & delete confirmation", () => {
+	it("clicking MEMORY.md in the middle column expands the side pane directly into edit mode and confirms deletions", async () => {
+		const { memoryDelete } = setupSideMemoryHost();
+		render(<BotSettingsView />);
+		fireEvent.click(await screen.findByTestId("v2-side-toggle"));
+		expect(screen.queryByTestId("v2-bot-side-pane")).toBeNull();
+		const detail = within(await screen.findByTestId("v2-bot-detail"));
+		const midCard = await detail.findByTestId("v2-bot-memory-card");
+		fireEvent.click(await within(midCard).findByRole("button", { name: "MEMORY.md" }));
+		const doc = within(await screen.findByTestId("v2-bot-side-doc"));
+		const editor = doc.getByRole("textbox", { name: "编辑 MEMORY.md 长期记忆" }) as HTMLTextAreaElement;
+		expect(editor.value).toContain("优先输出 PDF 图表");
+
+		fireEvent.change(editor, { target: { value: "# 全局记忆" } });
+		fireEvent.click(doc.getByTestId("v2-bot-doc-save"));
+		await waitFor(() => expect(useConfirmStore.getState().pending).not.toBeNull());
+		useConfirmStore.getState().settle(true);
+		await waitFor(() =>
+			expect(memoryDelete).toHaveBeenCalledWith(null, { layer: "global", kind: "file", file: "pdf.md" }),
+		);
 	});
 });

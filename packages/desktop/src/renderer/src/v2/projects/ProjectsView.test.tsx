@@ -174,14 +174,14 @@ describe("V2 项目空间：左栏与会话", () => {
 });
 
 describe("V2 项目空间：降级空状态与跳转", () => {
-	it("交付汇总、知识资料如实显示空状态；项目记忆接真实数据", async () => {
+	it("中栏不重复渲染交付产物（交付产物仅在右侧辅助栏）；项目记忆接真实数据", async () => {
+		Object.defineProperty(window, "innerWidth", { value: 1440, configurable: true });
 		render(<ProjectsView />);
-		expect((await screen.findByTestId("v2-proj-deliveries-empty")).textContent).toContain("还没接");
-		expect(within(screen.getByTestId("v2-proj-kpis")).getByText("待接知识扩展")).toBeTruthy();
+		expect(screen.queryByTestId("v2-proj-deliveries")).toBeNull();
+		expect(screen.queryByTestId("v2-proj-deliveries-empty")).toBeNull();
+		expect(await screen.findByTestId("v2-project-side-deliveries")).toBeTruthy();
 		tab("资料与记忆");
-		expect(screen.getByTestId("v2-proj-docs-pending").textContent).toContain("待接知识扩展");
 		expect(await screen.findByText("参考基因组 GRCh38")).toBeTruthy();
-		expect(host.pi.memoryEntries).toHaveBeenCalledWith("/work/alpha");
 	});
 
 	it("「打开 Wiki 图谱」带着本项目与 Wiki 层切到知识页", async () => {

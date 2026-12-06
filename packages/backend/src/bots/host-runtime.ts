@@ -1,12 +1,34 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PiBotsDefinition, PiBotsStoreLibrary, PiBotsStoreSource } from "../extensions/pi-bots-store";
 import { HandoffSigning } from "../handoffs/signature";
 import { getAgentDir } from "../session-engine/engine";
 import { HOST_SIGNING_KEY_FILE, HostSigningKey, type KeyProtector } from "../storage/host-signing-key";
 import { BotApprovalStore, BotConfirmations } from "./approvals";
-import { type BundledBots, type BundledVerifyResult, verifyBundledBotDigest } from "./catalog";
+import { type BundledBots, type BundledVerifyResult, userBotsDir, verifyBundledBotDigest } from "./catalog";
 
 const PROTECTED_BUNDLED_BOT_IDS = ["main", "analysis", "knowledge", "literature", "review"];
+const PROTECTED_BUNDLED_BOT_ID_SET = new Set(PROTECTED_BUNDLED_BOT_IDS);
+
+function readUserProtectedOverrides(
+	agentDir: string,
+	store: PiBotsStoreLibrary,
+): Map<string, PiBotsDefinition> {
+	const dir = userBotsDir(agentDir);
+	const overrides = new Map<string, PiBotsDefinition>();
+	if (!existsSync(dir)) return overrides;
+	const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+	for (const entry of entries) {
+		if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+		const sourcePath = join(dir, entry.name);
+		const raw = readFileSync(sourcePath, "utf8");
+		const parsed = store.parseBotMarkdown(raw, { sourceKind: "user", sourcePath, bundled: false });
+		if (PROTECTED_BUNDLED_BOT_ID_SET.has(parsed.id) && !overrides.has(parsed.id)) {
+			overrides.set(parsed.id, parsed);
+		}
+	}
+	return overrides;
+}
 
 export interface BotHostRuntimeOptions {
 	readonly agentDir?: () => string;
@@ -48,6 +70,11 @@ export class BotHostRuntime {
 		return this.options.bundled?.();
 	}
 
+	hasBundledId(botId: string): boolean {
+		const bundled = this.bundled();
+		return Boolean(bundled && Object.hasOwn(bundled.digests, `${botId}.md`));
+	}
+
 	store(): Promise<PiBotsStoreLibrary> {
 		if (!this.options.piBots) {
 			return Promise.reject(new Error("pi-bots store source is not configured"));
@@ -73,8 +100,11 @@ export class BotHostRuntime {
 					}
 				: {}),
 		});
+		const userOverrides = bundled ? readUserProtectedOverrides(this.agentDir(), store) : undefined;
 		return roster.map((bot) => {
 			if (!bot.bundled) return bot;
+			const userOverride = userOverrides?.get(bot.id);
+			if (userOverride) return userOverride;
 			const result = this.verifyBundled(bot.sourcePath, bot.sha256, bot.id);
 			return result.ok
 				? { ...bot, bundledVerified: true }

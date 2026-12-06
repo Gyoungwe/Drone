@@ -59,9 +59,9 @@ function isLocalHost(hostname: string): boolean {
 }
 
 /**
- * WebDAV / Zotero secrets kept by the host and encrypted with the system keychain (Electron
- * `safeStorage`, injected). Secrets never enter settings, `process.env`, logs or tool details.
- * Without a usable keychain nothing is stored and every lookup answers `null`.
+ * WebDAV / Zotero secrets kept by the host and persisted with `0600` permissions via the injected
+ * `KeyProtector` (local `0600` file protector on desktop). Secrets never enter settings, `process.env`,
+ * logs or tool details. Without a usable protector nothing is stored and every lookup answers `null`.
  */
 export class HostCredentialVault {
 	constructor(
@@ -87,7 +87,10 @@ export class HostCredentialVault {
 	private async write(data: VaultData): Promise<void> {
 		const protector = this.usable();
 		if (!protector) throw new Error("No usable system keychain; credentials cannot be saved");
-		await atomicWriteFile(this.file, protector.encryptString(JSON.stringify(data)), { mode: 0o600 });
+		await atomicWriteFile(this.file, protector.encryptString(JSON.stringify(data)), {
+			mode: 0o600,
+			dirMode: 0o700,
+		});
 		const back = await this.read();
 		if (JSON.stringify(back) !== JSON.stringify(data)) throw new Error("Credential vault read-back mismatch");
 	}

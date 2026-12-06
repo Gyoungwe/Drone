@@ -32,4 +32,39 @@ describe("SettingsContract", () => {
 			]),
 		).toBe(false);
 	});
+
+	it("validates single-model overrides (null clears, bounded integers)", () => {
+		const args = SettingsContract.methods.setProviderModelOverride.args;
+		expect(channelOf(SettingsContract, "setProviderModelOverride")).toBe("settings:setProviderModelOverride");
+		expect(
+			Check(args, [{ providerId: "openai", modelId: "gpt-5", imageInput: true, contextWindow: 200_000 }]),
+		).toBe(true);
+		expect(
+			Check(args, [{ providerId: "openai", modelId: "gpt-5", imageInput: null, contextWindow: null }]),
+		).toBe(true);
+		expect(Check(args, [{ providerId: "openai", modelId: "gpt-5", contextWindow: 512 }])).toBe(false);
+		expect(Check(args, [{ providerId: "openai", modelId: "gpt-5", contextWindow: 20_000_000 }])).toBe(false);
+		expect(Check(args, [{ providerId: "openai", modelId: "gpt-5", contextWindow: 1.5e5 + 0.5 }])).toBe(false);
+		expect(Check(args, [{ providerId: "", modelId: "gpt-5" }])).toBe(false);
+		expect(Check(args, [{ providerId: "openai", modelId: "gpt-5", extra: 1 }])).toBe(false);
+	});
+
+	it("validates syncProviderModels channel and optional draft fields", () => {
+		const args = SettingsContract.methods.syncProviderModels.args;
+		expect(channelOf(SettingsContract, "syncProviderModels")).toBe("settings:syncProviderModels");
+		expect(Check(args, [{ providerId: "openai" }])).toBe(true);
+		expect(
+			Check(args, [
+				{
+					providerId: "relay",
+					baseUrl: "https://relay.example/v1",
+					apiKey: "sk-123",
+					api: "openai-completions",
+					name: "Relay",
+				},
+			]),
+		).toBe(true);
+		expect(Check(args, [{ providerId: "" }])).toBe(false);
+		expect(Check(args, [{ providerId: "openai", unknownField: true }])).toBe(false);
+	});
 });

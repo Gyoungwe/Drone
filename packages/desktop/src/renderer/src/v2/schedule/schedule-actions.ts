@@ -68,6 +68,18 @@ export async function runScheduleNow(item: ScheduleItem): Promise<void> {
 	await getPi().runRoutineNow({ botId: item.botId, index: item.index });
 }
 
+/** 立即触发一条待触发的 bot_wait：复用后端 waitRelay 唤醒路径。 */
+export async function triggerWaitNowSchedule(wait: WaitRecord): Promise<void> {
+	await getPi().triggerWaitNow(wait.id);
+	pushToast("info", "schedule.v2.waitTriggeredToast");
+}
+
+/** 修改一条待触发 bot_wait 的触发时间。 */
+export async function rescheduleWaitSchedule(waitId: string, deadlineAt: string): Promise<void> {
+	await getPi().updateWait({ id: waitId, deadlineAt });
+	pushToast("info", "schedule.v2.waitRescheduledToast");
+}
+
 /** 取消一条待触发的 bot_wait：弹出二次确认，确认后调用 cancelWait。 */
 export async function cancelWaitSchedule(wait: WaitRecord): Promise<boolean> {
 	const ok = await askConfirm({

@@ -21,6 +21,7 @@ export interface TranslationPopoverProps {
 		pageOrRange: string;
 		result: LiteratureTranslateResult;
 	}) => void;
+	onAskDragonfly?: (selection: { text: string; pageOrRange: string }) => void;
 }
 
 function PopoverBody({ state, onRetry }: { state: InlineTranslationState; onRetry: () => void }) {
@@ -65,17 +66,19 @@ function PopoverFooter({
 	state,
 	onPinNote,
 	onSaveMemory,
+	onAskDragonfly,
 }: {
 	state: InlineTranslationState;
 	onPinNote?: TranslationPopoverProps["onPinNote"];
 	onSaveMemory?: TranslationPopoverProps["onSaveMemory"];
+	onAskDragonfly?: TranslationPopoverProps["onAskDragonfly"];
 }) {
 	const t = useT();
 	const result = state.result;
-	if (!result || (!onPinNote && !onSaveMemory)) return null;
+	if (!result || (!onPinNote && !onSaveMemory && !onAskDragonfly)) return null;
 	return (
 		<footer className="v2-lit-pop-foot">
-			{onPinNote && (
+			{onPinNote ? (
 				<button
 					type="button"
 					className="v2-cap-btn is-small"
@@ -86,17 +89,33 @@ function PopoverFooter({
 				>
 					{t("literature.popover.pinNote")}
 				</button>
+			) : (
+				<span className="v2-lit-pop-synced" data-testid="lit-popover-auto-synced">
+					{t("literature.popover.autoSynced")}
+				</span>
 			)}
-			{onSaveMemory && (
-				<button
-					type="button"
-					className="v2-cap-btn is-primary is-small"
-					data-testid="lit-popover-save-memory"
-					onClick={() => onSaveMemory({ sourceText: state.text, pageOrRange: state.pageOrRange, result })}
-				>
-					{t("literature.popover.saveMemory")}
-				</button>
-			)}
+			<div className="v2-lit-pop-foot-actions">
+				{onAskDragonfly && (
+					<button
+						type="button"
+						className="v2-cap-btn is-small"
+						data-testid="lit-popover-ask-dragonfly"
+						onClick={() => onAskDragonfly({ text: state.text, pageOrRange: state.pageOrRange })}
+					>
+						{t("literature.askDragonfly")}
+					</button>
+				)}
+				{onSaveMemory && (
+					<button
+						type="button"
+						className="v2-cap-btn is-primary is-small"
+						data-testid="lit-popover-save-memory"
+						onClick={() => onSaveMemory({ sourceText: state.text, pageOrRange: state.pageOrRange, result })}
+					>
+						{t("literature.popover.saveMemory")}
+					</button>
+				)}
+			</div>
 		</footer>
 	);
 }
@@ -111,6 +130,7 @@ export function TranslationPopover({
 	onRetry,
 	onPinNote,
 	onSaveMemory,
+	onAskDragonfly,
 }: TranslationPopoverProps) {
 	const t = useT();
 	if (!state) return null;
@@ -152,7 +172,12 @@ export function TranslationPopover({
 			</header>
 			<StreamBar active={state.loading} />
 			<PopoverBody state={state} onRetry={onRetry} />
-			<PopoverFooter state={state} onPinNote={onPinNote} onSaveMemory={onSaveMemory} />
+			<PopoverFooter
+				state={state}
+				onPinNote={onPinNote}
+				onSaveMemory={onSaveMemory}
+				onAskDragonfly={onAskDragonfly}
+			/>
 		</section>
 	);
 }

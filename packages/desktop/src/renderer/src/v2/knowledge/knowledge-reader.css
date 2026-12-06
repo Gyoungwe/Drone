@@ -317,3 +317,10 @@
 	color: var(--color-warn);
 	font-weight: 500;
 }
+
+::highlight(drone-reader-target) {
+	background-color: color-mix(in oklab, var(--color-accent) 22%, transparent);
+	color: var(--color-ink);
+	text-decoration: underline 2px color-mix(in oklab, var(--color-accent) 60%, transparent);
+	text-underline-offset: 3px;
+}

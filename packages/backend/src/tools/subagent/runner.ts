@@ -3,6 +3,7 @@ import { join, resolve, sep } from "node:path";
 import type { PermissionMode } from "@drone/shared";
 import type { Model } from "@earendil-works/pi-ai";
 import { makePermissionGateExtensions, placeFinalPermissionCheckLast } from "@gyoungwe/drone-harness";
+import type { BotHostRuntime } from "../../bots/host-runtime";
 import { makeHarnessExtension } from "../../extensions/harness";
 import type { HarnessHost } from "../../extensions/harness-host";
 import type { PermissionGate, PermissionRequestMeta } from "../../permissions/gate";
@@ -10,6 +11,11 @@ import type { AskGate } from "../../session/ask-gate";
 import { createSessionExtensionDiagnostics } from "../../session/extension-errors";
 import type { SessionTraces } from "../../session/traces";
 import { makeUiContext } from "../../session/ui-context";
+import {
+	loadDurableMemoryBlock,
+	type MemoryAccessLike,
+	readableLayersFromAccess,
+} from "../../session-engine/harness/durable-memory-block";
 import {
 	createAgentSession,
 	createAntigravityAcpExtensionFactory,
@@ -97,6 +103,7 @@ export interface SpawnBotChildRequest {
 	readonly skills: readonly string[];
 	readonly model?: string;
 	readonly promptSegments: readonly string[];
+	readonly memoryAccess?: MemoryAccessLike;
 	readonly parentSessionId?: string;
 	readonly depth: number;
 	readonly parentHasUser: boolean;
@@ -105,6 +112,7 @@ export interface SpawnBotChildRequest {
 
 export interface SpawnBotChildDeps {
 	readonly eventBus: EventBus;
+	readonly bots?: BotHostRuntime;
 	readonly extensionHarness?: HarnessHost;
 	readonly getModelRuntime: () => Promise<ModelRuntime>;
 	readonly getSubagentModel: (agentName: string) => Promise<string | undefined>;
@@ -281,6 +289,26 @@ export async function spawnBotChildSession(
 		permission.finalCheck,
 	]);
 
+	let appendSegments = [...req.promptSegments];
+	if (deps.extensionHarness?.piCore) {
+		let access = req.memoryAccess;
+		if (!access && deps.bots) {
+			try {
+				const roster = await deps.bots.readRoster({ cwd: req.cwd, projectTrusted: deps.projectTrusted });
+				access = roster.find((entry) => entry.id === req.botId)?.memoryAccess;
+			} catch {
+				// 名册不可读时使用默认权限
+			}
+		}
+		const durable = await loadDurableMemoryBlock({
+			piCore: deps.extensionHarness.piCore,
+			cwd: deps.projectTrusted ? req.cwd : null,
+			allowedLayers: readableLayersFromAccess(access),
+			botId: req.botId,
+		});
+		if (durable.text) appendSegments = [...appendSegments, durable.text];
+	}
+
 	const loader = new DefaultResourceLoader({
 		cwd: req.cwd,
 		agentDir,
@@ -291,7 +319,7 @@ export async function spawnBotChildSession(
 		noPromptTemplates: true,
 		extensionFactories: inlineFactories,
 		...childExt,
-		...(req.promptSegments.length ? { appendSystemPrompt: [...req.promptSegments] } : {}),
+		...(appendSegments.length ? { appendSystemPrompt: appendSegments } : {}),
 	});
 	await loader.reload();
 

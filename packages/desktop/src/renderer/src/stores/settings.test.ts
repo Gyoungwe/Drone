@@ -45,6 +45,30 @@ describe("settings store：contextManagerMode（乐观更新 + 失败回滚）",
 		).toMatchObject([{ name: "research-vault", description: "Vault", scope: "user", source: "builtin" }]);
 	});
 
+	it("preserves real LoadedSkill metadata from slash commands in draft mode", () => {
+		const realSkill = {
+			name: "archify",
+			description: "Architecture diagrams",
+			scope: "user" as const,
+			source: "auto",
+			path: "/home/u/.agents/skills/archify/SKILL.md",
+			repository: "https://github.com/tt-a1i/archify",
+			repositoryPath: "archify/SKILL.md",
+			disableModelInvocation: false,
+		};
+		expect(
+			skillsFromSlashCommands([
+				{
+					name: "skill:archify",
+					description: "Architecture diagrams",
+					source: "skill",
+					supported: true,
+					skill: realSkill,
+				},
+			]),
+		).toEqual([realSkill]);
+	});
+
 	it("loads skills for an empty workspace without requiring a real session", async () => {
 		await useSettingsStore.getState().refresh();
 		expect(piMock.listSlashCommandsForCwd).toHaveBeenCalledWith(undefined);

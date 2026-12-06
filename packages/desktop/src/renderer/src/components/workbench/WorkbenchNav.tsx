@@ -1,10 +1,21 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { useT } from "../../i18n";
 import { useKnowledgeStore } from "../../stores/knowledge";
 import { useSessionsStore } from "../../stores/sessions";
 import { type SettingsCategory, useSettingsStore } from "../../stores/settings";
 import { type AppView, useUiStore } from "../../stores/ui";
-import { readInitialSidebarCollapsed, writeSidebarCollapsed } from "../../v2/sidebar-prefs";
+import {
+	clampSidebarWidth,
+	DEFAULT_SIDEBAR_WIDTH,
+	MAX_SIDEBAR_WIDTH,
+	MIN_SIDEBAR_WIDTH,
+	readInitialSidebarCollapsed,
+	readInitialSidebarWidth,
+	SIDEBAR_AUTO_COLLAPSE_BREAKPOINT,
+	useHorizontalResize,
+	writeSidebarCollapsed,
+	writeSidebarWidth,
+} from "../../v2/sidebar-prefs";
 import {
 	BookOpenLinearIcon,
 	BotIcon,
@@ -78,6 +89,59 @@ function selectPrimary(key: PrimaryNavKey): void {
 	ui.setView(key);
 }
 
+function useLeftNavResize() {
+	return useHorizontalResize({
+		direction: "right-edge",
+		defaultWidth: DEFAULT_SIDEBAR_WIDTH,
+		readInitial: readInitialSidebarWidth,
+		clamp: clampSidebarWidth,
+		persist: writeSidebarWidth,
+		reclampOnWindowResize: true,
+	});
+}
+
+function isNarrowViewport(): boolean {
+	return (
+		typeof window !== "undefined" &&
+		window.innerWidth > 0 &&
+		window.innerWidth < SIDEBAR_AUTO_COLLAPSE_BREAKPOINT
+	);
+}
+
+/** 窄窗口（<900px）自动折叠为图标轨，不改写用户宽屏偏好；拉回宽屏后自动恢复用户偏好 */
+function useResponsiveSidebarCollapsed() {
+	const [prefCollapsed, setPrefCollapsed] = useState(() => readInitialSidebarCollapsed());
+	const [isNarrow, setIsNarrow] = useState(isNarrowViewport);
+	const [narrowOverrideOpen, setNarrowOverrideOpen] = useState(false);
+
+	useEffect(() => {
+		if (typeof window === "undefined") return undefined;
+		const onResize = () => {
+			const nextNarrow = isNarrowViewport();
+			setIsNarrow((prev) => {
+				if (prev !== nextNarrow) setNarrowOverrideOpen(false);
+				return nextNarrow;
+			});
+		};
+		window.addEventListener("resize", onResize);
+		return () => window.removeEventListener("resize", onResize);
+	}, []);
+
+	const collapsed = isNarrow ? !narrowOverrideOpen : prefCollapsed;
+	const toggleCollapsed = () => {
+		if (isNarrow) {
+			setNarrowOverrideOpen((v) => !v);
+			return;
+		}
+		setPrefCollapsed((v) => {
+			const next = !v;
+			writeSidebarCollapsed(next);
+			return next;
+		});
+	};
+	return { collapsed, toggleCollapsed };
+}
+
 /**
  * 左侧研究工作台导航：一级入口 + 日程；项目与会话区、底部账户区由外壳注入（V2 的积木）。
  * 不显示任何数字（入口角标、主机数、项目会话数、相对时间）。
@@ -92,13 +156,8 @@ export function WorkbenchNav({
 	footerAction?: ReactNode;
 }) {
 	const t = useT();
-	const [collapsed, setCollapsed] = useState(() => readInitialSidebarCollapsed());
-	const toggleCollapsed = () =>
-		setCollapsed((v) => {
-			const next = !v;
-			writeSidebarCollapsed(next);
-			return next;
-		});
+	const { collapsed, toggleCollapsed } = useResponsiveSidebarCollapsed();
+	const navResize = useLeftNavResize();
 	const view = useUiStore((s) => s.view);
 	const settingsOpen = useSettingsStore((s) => s.open);
 	const settingsCategory = useSettingsStore((s) => s.category);
@@ -107,6 +166,7 @@ export function WorkbenchNav({
 	return (
 		<aside
 			className={`workbench-nav${collapsed ? "" : " is-wide"}`}
+			style={!collapsed ? { inlineSize: `${navResize.width}px` } : undefined}
 			aria-label={t("workbench.nav.title")}
 			data-testid="workbench-nav"
 			data-collapsed={collapsed ? "true" : "false"}
@@ -151,6 +211,22 @@ export function WorkbenchNav({
 				{footerAction}
 				{account}
 			</div>
+			{!collapsed && (
+				/* biome-ignore lint/a11y/useSemanticElements: interactive drag resizer uses focusable div separator */
+				<div
+					role="separator"
+					aria-orientation="vertical"
+					tabIndex={0}
+					aria-label={t("message.v2.panel.resizeLeftNav")}
+					aria-valuemin={MIN_SIDEBAR_WIDTH}
+					aria-valuemax={MAX_SIDEBAR_WIDTH}
+					aria-valuenow={navResize.width}
+					title={t("message.v2.panel.resizeLeftNav")}
+					className={`v2-left-nav-resizer${navResize.dragging ? " is-dragging" : ""}`}
+					data-testid="v2-left-nav-resizer"
+					{...navResize.resizerProps}
+				/>
+			)}
 		</aside>
 	);
 }

@@ -4,6 +4,7 @@ import {
 	readFileSync,
 	realpathSync,
 	rmSync,
+	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -11,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TaskAuthorizations } from "@gyoungwe/drone-harness";
 import { afterEach, describe, expect, it } from "vitest";
+import { localFileKeyProtector } from "../storage/host-signing-key";
 import { HostCredentialVault, normalizeWebdavOrigin } from "./credential-vault";
 import { KNOWLEDGE_CREDENTIAL_BRAND, makeHarnessExtension, RESEARCH_CREDENTIAL_BRAND } from "./harness";
 import { HostEventHub } from "./host-events";
@@ -190,6 +192,35 @@ describe("credential and identity answers", () => {
 		};
 		const main = session(deps, "main", cwd, "m1");
 		expect(await answered(main.events, { sessionId: "m1", cwd })).toEqual([]);
+	});
+});
+
+describe("local 0600 credential vault (T802)", () => {
+	it("persists drone-host-credentials.json with 0700 parent dir, 0600 mode, and rejects malformed JSON", async () => {
+		const dir = join(project(), "nested-agent");
+		const file = join(dir, "drone-host-credentials.json");
+		const vault = new HostCredentialVault(file, () => localFileKeyProtector);
+		expect((await vault.status()).keychain).toBe(true);
+		await vault.saveWebdav("https://dav.example.org", "ana", "pw");
+		await vault.saveZotero({ apiKey: "k", libraryType: "user", libraryId: "42" });
+		if (process.platform !== "win32") {
+			expect(statSync(dir).mode & 0o777).toBe(0o700);
+			expect(statSync(file).mode & 0o777).toBe(0o600);
+		}
+		expect(await vault.status()).toEqual({
+			keychain: true,
+			webdavOrigins: ["https://dav.example.org"],
+			zotero: true,
+		});
+		expect(await vault.webdav("https://dav.example.org")).toEqual({
+			origin: "https://dav.example.org",
+			username: "ana",
+			password: "pw",
+		});
+		expect(await vault.zotero()).toEqual({ apiKey: "k", libraryType: "user", libraryId: "42" });
+
+		writeFileSync(file, "{corrupt json", "utf8");
+		await expect(vault.read()).rejects.toThrow();
 	});
 });
 

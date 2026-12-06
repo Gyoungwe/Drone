@@ -6,6 +6,7 @@ import { useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
 import { GroupLabel, Rows, Segmented, Select, SettingRow } from "../settings/parts";
+import { type BotMemory, BotMemoryDocCard, docCounts } from "./BotSideMemorySection";
 import type { BotPatch } from "./bot-actions";
 
 type T = ReturnType<typeof useT>;
@@ -95,55 +96,65 @@ function nameProps(draft: ReturnType<typeof useDraftText>) {
 	};
 }
 
+/** soul.md 摘要：去掉标题行后的前两行正文。 */
+function soulSummary(prompt: string): string {
+	return prompt
+		.split("\n")
+		.map((line) => line.trim())
+		.filter((line) => line && !line.startsWith("#"))
+		.slice(0, 2)
+		.join(" ");
+}
+
+/** 中栏 soul.md 设置行：超链接 + 路径 / 统计 / 摘要；点开在右栏渲染、编辑与保存（与记忆同一形式）。 */
 export function SoulSection({
 	detail,
-	readOnly,
-	save,
+	onOpen,
 	onRestore,
 }: {
 	detail: BotDetail;
-	readOnly: boolean;
-	save: Save;
+	onOpen: () => void;
 	onRestore?: () => void;
 }) {
 	const t = useT();
-	const soul = useDraftText(detail.prompt, (next) => save({ prompt: next }));
 	const openInEditor = () =>
 		detail.path && void getPi().fileAction("openInEditor", detail.path, null, null).catch(fail);
+	const shortPath = detail.path?.split(/[\\/]/u).slice(-2).join("/");
+	const summary = soulSummary(detail.prompt);
 	return (
 		<>
 			<GroupLabel>{t("bots.v2.groupSoul")}</GroupLabel>
-			<div className="v2-bot-soul">
-				<div className="v2-bot-soul-bar">
-					<span className="v2-bot-soul-path">{detail.path ?? "soul.md"}</span>
-					<span className="v2-bot-soul-actions">
-						{detail.path && (
-							<button type="button" onClick={openInEditor}>
-								{t("bots.v2.openEditor")}
-							</button>
-						)}
-						{onRestore && (
-							<button type="button" onClick={onRestore}>
-								{t("bots.v2.restoreDefault")}
-							</button>
-						)}
+			<div className="v2-bot-soul" data-testid="v2-bot-soul-row">
+				<div className="v2-bot-soul-main">
+					<button
+						type="button"
+						className="v2-bot-link v2-bot-soul-link"
+						title={t("bots.v2.soulLinkTitle")}
+						onClick={onOpen}
+					>
+						soul.md
+					</button>
+					<span className="v2-bot-soul-path tabular-nums" title={detail.path ?? undefined}>
+						{shortPath ? `${shortPath} · ` : ""}
+						{t("bots.v2.soulCount", docCounts(detail.prompt))}
 					</span>
+					{summary && <p className="v2-bot-soul-summary">{summary}</p>}
 				</div>
-				<textarea
-					className="v2-bot-soul-text"
-					spellCheck={false}
-					aria-label={t("bots.v2.soulLabel")}
-					readOnly={readOnly}
-					value={soul.value}
-					onChange={(e) => soul.onChange(e.target.value)}
-					onBlur={soul.onBlur}
-				/>
-				<div className="v2-bot-soul-foot tabular-nums">
-					<span>{t("bots.v2.soulFooter")}</span>
-					<span>
-						{t("bots.v2.soulCount", { lines: soul.value.split("\n").length, chars: soul.value.length })}
-					</span>
-				</div>
+				<span className="v2-bot-soul-actions">
+					<button type="button" onClick={onOpen}>
+						{t("bots.v2.soulViewSide")}
+					</button>
+					{detail.path && (
+						<button type="button" onClick={openInEditor}>
+							{t("bots.v2.openEditor")}
+						</button>
+					)}
+					{onRestore && (
+						<button type="button" onClick={onRestore}>
+							{t("bots.v2.restoreDefault")}
+						</button>
+					)}
+				</span>
 			</div>
 		</>
 	);
@@ -159,17 +170,28 @@ function memoryOptions(t: T) {
 
 export function MemorySection({
 	detail,
+	cwd,
 	readOnly,
 	save,
+	memory,
+	onOpenMemoryDoc,
 }: {
 	detail: BotDetail;
+	cwd: string | null;
 	readOnly: boolean;
 	save: Save;
+	memory: BotMemory;
+	onOpenMemoryDoc: () => void;
 }) {
 	const t = useT();
 	const access = detail.memoryAccess;
 	const set = (layer: "global" | "project") => (mode: BotMemoryMode) =>
 		!readOnly && save({ memoryAccess: { ...access, [layer]: mode } });
+	const opts = memoryOptions(t);
+	const layers = [
+		{ value: "project" as const, label: t("bots.v2.layerProject") },
+		{ value: "global" as const, label: t("bots.v2.layerGlobal") },
+	];
 	return (
 		<>
 			<GroupLabel>{t("bots.v2.groupMemory")}</GroupLabel>
@@ -181,7 +203,7 @@ export function MemorySection({
 						<Segmented
 							label={t("bots.v2.memGlobal")}
 							value={access.global}
-							options={memoryOptions(t)}
+							options={opts}
 							onChange={set("global")}
 						/>
 					}
@@ -193,7 +215,7 @@ export function MemorySection({
 						<Segmented
 							label={t("bots.v2.memProject")}
 							value={access.project}
-							options={memoryOptions(t)}
+							options={opts}
 							onChange={set("project")}
 						/>
 					}
@@ -205,15 +227,13 @@ export function MemorySection({
 						<Segmented
 							label={t("bots.v2.memLayer")}
 							value={detail.memory ?? "project"}
-							options={[
-								{ value: "project", label: t("bots.v2.layerProject") },
-								{ value: "global", label: t("bots.v2.layerGlobal") },
-							]}
-							onChange={(memory) => !readOnly && save({ memory })}
+							options={layers}
+							onChange={(m) => !readOnly && save({ memory: m })}
 						/>
 					}
 				/>
 			</Rows>
+			<BotMemoryDocCard cwd={cwd} memory={memory} onOpen={onOpenMemoryDoc} />
 		</>
 	);
 }

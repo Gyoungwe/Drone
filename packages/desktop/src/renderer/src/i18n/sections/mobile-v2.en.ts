@@ -54,6 +54,11 @@ export const enMobileV2: MobileV2Messages = {
 		homeStripActive: "Research items · {count} active",
 		homeStripDecide: "Decide →",
 		homeStripView: "View →",
+		jumpResult: "View result ↗",
+		jumpTask: "Open task ↗",
+		jumpProject: "Open project ↗",
+		closeItem: "Close",
+		removeItem: "Remove",
 	},
 	hub: {
 		tabsLabel: "Projects and tools sections",

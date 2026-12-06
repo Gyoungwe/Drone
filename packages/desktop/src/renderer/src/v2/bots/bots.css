@@ -265,46 +265,73 @@
 	background: var(--color-surface);
 }
 
-/* ---------- soul.md ---------- */
+/* ---------- soul.md（中栏超链接行，T805c） ---------- */
 .v2-bot-soul {
-	overflow: hidden;
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-3);
+	padding: var(--space-3) var(--space-4);
 	border: 1px solid var(--color-border);
 	border-radius: var(--radius-lg);
 	background: var(--color-canvas);
 }
 
-.v2-bot-soul:focus-within {
-	border-color: var(--color-ink-dim);
-	background: var(--color-surface);
-}
-
-.v2-bot-soul-bar,
-.v2-bot-soul-foot {
+.v2-bot-soul-main {
 	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--space-3);
-	padding: var(--space-1) var(--space-3);
-	font-size: 11px;
-	color: var(--color-ink-faint);
+	flex: 1 1 auto;
+	flex-direction: column;
+	gap: 2px;
+	min-inline-size: 0;
 }
 
-.v2-bot-soul-bar {
-	border-bottom: 1px solid var(--color-border);
+.v2-bot-link,
+.v2-side-link {
+	align-self: flex-start;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	font: inherit;
+	font-weight: 600;
+	color: var(--color-ink);
+	text-decoration: underline;
+	text-decoration-color: var(--color-border-strong);
+	text-underline-offset: 3px;
+	text-align: start;
+	cursor: pointer;
 }
 
-.v2-bot-soul-foot {
-	border-top: 1px solid var(--color-border);
+.v2-bot-link:hover,
+.v2-side-link:hover {
+	text-decoration-color: currentColor;
+}
+
+.v2-bot-soul-link {
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
+	font-size: 13px;
+}
+
+.v2-bot-mem-card {
+	margin-top: var(--space-3);
 }
 
 .v2-bot-soul-path {
-	flex: 1 1 auto;
-	min-inline-size: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	font-family: var(--v2-font-mono, ui-monospace, monospace);
-	color: var(--color-ink-2);
+	font-size: 11px;
+	color: var(--color-ink-faint);
+}
+
+.v2-bot-soul-summary {
+	margin: 2px 0 0;
+	font-size: 12px;
+	line-height: 18px;
+	color: var(--color-ink-dim);
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
 }
 
 .v2-bot-soul-actions {
@@ -327,21 +354,6 @@
 .v2-bot-soul-actions button:hover {
 	color: var(--color-ink);
 	text-decoration: underline;
-}
-
-.v2-bot-soul-text {
-	display: block;
-	width: 100%;
-	min-height: 168px;
-	resize: vertical;
-	padding: var(--space-3) var(--space-4);
-	border: 0;
-	background: transparent;
-	font-family: var(--v2-font-mono, ui-monospace, monospace);
-	font-size: 12px;
-	line-height: 20px;
-	color: var(--color-ink);
-	outline: none;
 }
 
 /* ---------- 能力挂载 ---------- */
@@ -782,4 +794,158 @@
 	white-space: nowrap;
 	color: var(--color-ink);
 	text-align: right;
+}
+
+.v2-side-head-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	flex-shrink: 0;
+}
+
+.v2-side-action {
+	padding: 2px 6px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: var(--color-surface);
+	color: var(--color-ink-2);
+	font: inherit;
+	font-size: 11px;
+	font-weight: 500;
+	line-height: 16px;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.v2-side-action:hover:not(:disabled) {
+	border-color: var(--color-border-strong);
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+
+.v2-side-action.is-danger:hover:not(:disabled) {
+	border-color: var(--color-err-border);
+	background: var(--color-err-bg);
+	color: var(--color-err);
+}
+
+.v2-side-action:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+
+/* ---------- 右栏文档检视器：soul.md 与记忆共用（T805c / T806b） ---------- */
+.v2-bot-doc {
+	flex: 1;
+	min-height: 0;
+	padding-bottom: 0;
+	overflow: hidden;
+}
+
+.v2-bot-doc-bar {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: var(--space-1);
+	padding-bottom: var(--space-2);
+	border-bottom: 1px solid var(--color-border);
+	background: var(--color-surface);
+}
+
+.v2-bot-doc-title {
+	flex: 1;
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--color-ink);
+}
+
+.v2-side-action.is-primary:not(:disabled) {
+	border-color: var(--color-ink);
+	background: var(--color-ink);
+	color: var(--color-on-ink);
+}
+
+.v2-bot-doc-body {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	padding: var(--space-3) 0;
+	font-size: 12px;
+}
+
+.v2-bot-doc-form {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	align-items: stretch;
+	font-size: 12px;
+	color: var(--color-ink-dim);
+}
+
+.v2-bot-doc-foot {
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	padding: var(--space-2) 0 var(--space-3);
+	border-top: 1px solid var(--color-border);
+	background: var(--color-surface);
+}
+
+.v2-bot-doc-counts {
+	font: 400 11px / 16px var(--v2-font-mono, ui-monospace, monospace);
+	font-variant-numeric: tabular-nums;
+	color: var(--color-ink-dim);
+}
+
+.v2-bot-doc-foot-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+}
+
+.v2-bot-doc-form .v2-bot-input {
+	width: 100%;
+}
+
+.v2-bot-doc-chips {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-1);
+}
+
+.v2-bot-doc-md {
+	font-size: 13px;
+	line-height: 1.65;
+	overflow-wrap: anywhere;
+}
+
+.v2-bot-doc-text {
+	field-sizing: content;
+	min-block-size: 12lh;
+	max-block-size: 70vh;
+	padding: var(--space-2) var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: var(--color-canvas);
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
+	font-size: 12px;
+	line-height: 20px;
+	color: var(--color-ink);
+	resize: vertical;
+}
+
+.v2-bot-doc-text:focus-visible {
+	outline: 2px solid var(--color-ink-dim);
+	outline-offset: 1px;
 }

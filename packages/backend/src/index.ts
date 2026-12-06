@@ -214,6 +214,7 @@ export { ModelPrefsService } from "./settings/model-prefs";
 export { ModelSettingsService, type ModelSettingsServicePort } from "./settings/models";
 export { SettingsService, type SettingsServicePort } from "./settings/settings";
 export { BUILTIN_SLASH_COMMANDS, slashCommandsForLoader, slashCommandsForSession } from "./slash-commands";
+export { type KeyProtector, localFileKeyProtector } from "./storage/host-signing-key";
 export {
 	createDefaultStorageRegistry,
 	type DefaultStorageRegistryOptions,

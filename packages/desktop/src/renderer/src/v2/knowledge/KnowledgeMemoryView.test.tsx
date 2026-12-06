@@ -7,6 +7,7 @@ import { useI18nStore } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { useToastsStore } from "../../stores/toasts";
 import { KnowledgeMemoryView } from "./KnowledgeMemoryView";
+import { MEMORY_SORT_KEY, useMemorySort } from "./memory-sort";
 
 vi.stubGlobal("React", React);
 
@@ -112,6 +113,7 @@ beforeEach(() => {
 	useSessionsStore.setState({ cwd: "/work/liver-hcc" });
 	useI18nStore.setState({ language: "zh" });
 	useToastsStore.setState({ toasts: [] });
+	useMemorySort.setState({ mode: "groups" });
 	vi.stubGlobal("requestAnimationFrame", () => 1);
 	vi.stubGlobal("cancelAnimationFrame", () => undefined);
 	stubMemory();
@@ -172,8 +174,8 @@ describe("KnowledgeMemoryView memory layer (host memory API)", () => {
 		render(<KnowledgeMemoryView initialLayer="memory" />);
 		expect(await screen.findByText("S07_Tumor 线粒体占比超阈值，已剔除")).toBeTruthy();
 		expect(window.pi.memoryEntries).toHaveBeenCalledWith("/work/liver-hcc");
-		expect(screen.getByText("项目记忆 · liver-hcc")).toBeTruthy();
-		expect(screen.getByText("全局记忆 · 所有项目通用")).toBeTruthy();
+		expect(screen.getByText("本项目记忆 · liver-hcc · 2 条")).toBeTruthy();
+		expect(screen.getByText("全局记忆 · 1 条")).toBeTruthy();
 		expect(screen.getByText("待核对", { exact: false })).toBeTruthy();
 		expect(tab(/^记忆/).textContent).toContain("3");
 		fireEvent.change(screen.getByRole("searchbox"), { target: { value: "无衬线" } });
@@ -226,5 +228,70 @@ describe("KnowledgeMemoryView memory layer (host memory API)", () => {
 				}),
 			),
 		);
+	});
+});
+
+const src = (ref: string) => ({ kind: "doi" as const, ref });
+const SORTABLE = [
+	entry({
+		ref: { layer: "global", kind: "file", file: "a.md" },
+		title: "旧反馈",
+		type: "feedback",
+		updatedAt: 10,
+	}),
+	entry({
+		ref: { layer: "global", kind: "file", file: "b.md" },
+		title: "新反馈",
+		type: "feedback",
+		updatedAt: 30,
+	}),
+	entry({
+		ref: { layer: "global", kind: "file", file: "c.md" },
+		title: "参考文献",
+		type: "reference",
+		updatedAt: 20,
+		sources: [src("10.1/a"), src("10.1/b")],
+	}),
+	entry({
+		ref: { layer: "global", kind: "file", file: "d.md" },
+		title: "第三条反馈",
+		type: "feedback",
+		updatedAt: 5,
+	}),
+];
+
+describe("KnowledgeMemoryView memory sorting (T805c)", () => {
+	const rowTitles = () => screen.getAllByTestId("v2-kn-memory-row").map((row) => row.textContent);
+
+	it("groups global memory by type (largest group first) and orders each group newest first", async () => {
+		window.pi.memoryEntries = vi.fn(async () => ({ projectAvailable: false, project: [], global: SORTABLE }));
+		render(<KnowledgeMemoryView initialLayer="memory" />);
+		expect(await screen.findByText("全局记忆 · 4 条")).toBeTruthy();
+		const heads = screen.getAllByTestId("v2-kn-memory-group-head").map((h) => h.textContent);
+		expect(heads).toEqual(["反馈3 条", "参考1 条"]);
+		const titles = rowTitles();
+		expect(titles.findIndex((x) => x?.includes("新反馈"))).toBeLessThan(
+			titles.findIndex((x) => x?.includes("旧反馈")),
+		);
+		expect(titles.findIndex((x) => x?.includes("旧反馈"))).toBeLessThan(
+			titles.findIndex((x) => x?.includes("第三条反馈")),
+		);
+		expect(titles.findIndex((x) => x?.includes("第三条反馈"))).toBeLessThan(
+			titles.findIndex((x) => x?.includes("参考文献")),
+		);
+	});
+
+	it("switches to newest-first and by-source-count, remembering the choice", async () => {
+		window.pi.memoryEntries = vi.fn(async () => ({ projectAvailable: false, project: [], global: SORTABLE }));
+		render(<KnowledgeMemoryView initialLayer="memory" />);
+		await screen.findByText("全局记忆 · 4 条");
+		fireEvent.click(screen.getByRole("button", { name: "按时间最新" }));
+		expect(screen.queryAllByTestId("v2-kn-memory-group-head")).toHaveLength(0);
+		expect(rowTitles()[0]).toContain("新反馈");
+		expect(rowTitles()[1]).toContain("参考文献");
+		expect(localStorage.getItem(MEMORY_SORT_KEY)).toBe("recent");
+		fireEvent.click(screen.getByRole("button", { name: "按来源条数" }));
+		expect(rowTitles()[0]).toContain("参考文献");
+		expect(rowTitles()[1]).toContain("新反馈");
 	});
 });

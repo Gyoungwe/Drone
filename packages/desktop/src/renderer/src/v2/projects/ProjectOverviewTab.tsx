@@ -1,5 +1,5 @@
 import type { SessionMeta } from "@drone/shared";
-import { type MouseEvent, useMemo, useState } from "react";
+import { Fragment, type MouseEvent, useMemo, useState } from "react";
 import { useContextMenuStore } from "../../components/ui/ContextMenu";
 import type { SidebarProjectGroupData } from "../../components/workbench/SidebarSessions";
 import { useI18nStore, useT } from "../../i18n";
@@ -8,14 +8,15 @@ import { deriveSessions, useProjectsStore } from "../../stores/projects";
 import { buildMoveMenu } from "../project-actions";
 import { buildSidebarSessionMenu } from "../session-menu";
 import { StatusChip } from "../settings/parts";
-import { ProjectDeliveries } from "./ProjectDeliveries";
 import {
-	countLive,
-	filterSessions,
-	type Live,
-	type ProjectDelivery,
-	type SessionFilter,
-} from "./project-model";
+	bucketCounts,
+	bucketOf,
+	SessionBucketNav,
+	SessionTocList,
+	SessionTocToggle,
+	type TimeBucket,
+} from "./ProjectSessionOutline";
+import { countLive, filterSessions, type Live, type SessionFilter } from "./project-model";
 import { enterSession } from "./project-space-actions";
 
 type T = ReturnType<typeof useT>;
@@ -40,6 +41,8 @@ function openSessionMenu(
 function SessionRow(props: {
 	session: SessionMeta;
 	live: Live;
+	tocOpen: boolean;
+	onToggleToc: () => void;
 	onMenu: (e: MouseEvent, session: SessionMeta) => void;
 }) {
 	const t = useT();
@@ -66,6 +69,7 @@ function SessionRow(props: {
 				</div>
 				<div className="v2-proj-mono">{`${when} · ${tail}`}</div>
 			</div>
+			<SessionTocToggle open={props.tocOpen} onToggle={props.onToggleToc} />
 			<button
 				type="button"
 				className="v2-proj-more"
@@ -124,7 +128,7 @@ function FilterBar(props: {
 	);
 }
 
-/** 会话区：筛选（全部 / 进行·待回复 / 其余）+ 搜索（名称 / 编号，与旧项目页同一套 deriveSessions）+ 折叠 */
+/** 会话区：时间段目录导航 + 筛选（全部 / 进行·待回复 / 其余）+ 搜索（与旧项目页同一套 deriveSessions）+ 折叠；行内可展开对话目录 */
 function SessionsSection(props: {
 	group: SidebarProjectGroupData;
 	groups: readonly SidebarProjectGroupData[];
@@ -142,7 +146,12 @@ function SessionsSection(props: {
 	);
 	const total = group.sessions.length;
 	const live = countLive(group.sessions, liveOf);
-	const shown = filterSessions(matched, filter, liveOf);
+	const [bucket, setBucket] = useState<TimeBucket | null>(null);
+	const [tocOpen, setTocOpen] = useState<string | null>(null);
+	const now = Date.now();
+	const shown = filterSessions(matched, filter, liveOf).filter(
+		(s) => bucket === null || bucketOf(s, liveOf(s.sessionId), now) === bucket,
+	);
 	const onMenu = (e: MouseEvent, session: SessionMeta) => openSessionMenu(e, session, props.groups, t);
 	return (
 		<section className="v2-proj-section" data-testid="v2-proj-sessions">
@@ -161,11 +170,31 @@ function SessionsSection(props: {
 				<p className="v2-proj-note">{t("workbench.v2Projects.folded", { total, live })}</p>
 			) : (
 				<>
+					{total > 0 && (
+						<SessionBucketNav
+							counts={bucketCounts(group.sessions, liveOf, now)}
+							active={bucket}
+							onPick={setBucket}
+						/>
+					)}
 					<FilterBar filter={filter} counts={{ all: total, live, idle: total - live }} onFilter={setFilter} />
 					{shown.length ? (
 						<ul className="v2-proj-list">
 							{shown.map((s) => (
-								<SessionRow key={s.sessionId} session={s} live={liveOf(s.sessionId)} onMenu={onMenu} />
+								<Fragment key={s.sessionId}>
+									<SessionRow
+										session={s}
+										live={liveOf(s.sessionId)}
+										tocOpen={tocOpen === s.sessionId}
+										onToggleToc={() => setTocOpen(tocOpen === s.sessionId ? null : s.sessionId)}
+										onMenu={onMenu}
+									/>
+									{tocOpen === s.sessionId && (
+										<li className="v2-proj-session-toc">
+											<SessionTocList session={s} />
+										</li>
+									)}
+								</Fragment>
 							))}
 						</ul>
 					) : (
@@ -179,17 +208,11 @@ function SessionsSection(props: {
 	);
 }
 
-/** 子页签「概览与会话」：会话列表 + 近期交付产物 */
+/** 子页签「概览与会话」：专注展示课题研究会话列表（交付产物仅在右侧辅助栏展示） */
 export function ProjectOverviewTab(props: {
 	group: SidebarProjectGroupData;
 	groups: readonly SidebarProjectGroupData[];
 	liveOf: (id: string) => Live;
-	deliveries: ProjectDelivery[];
 }) {
-	return (
-		<>
-			<SessionsSection group={props.group} groups={props.groups} liveOf={props.liveOf} />
-			<ProjectDeliveries group={props.group} deliveries={props.deliveries} />
-		</>
-	);
+	return <SessionsSection group={props.group} groups={props.groups} liveOf={props.liveOf} />;
 }

@@ -1,7 +1,7 @@
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ThemeMode } from "@drone/shared";
-import { BrowserWindow, nativeTheme, shell } from "electron";
+import { BrowserWindow, nativeTheme, screen, shell } from "electron";
 
 const __dirname = import.meta.dirname;
 const ALLOWED_EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
@@ -100,11 +100,25 @@ export function applyChromeTheme(mode: ThemeMode): void {
 	}
 }
 
+const FALLBACK_WORK_AREA = { width: 1440, height: 900 };
+
+/** 根据主显示器工作区计算非全屏初始窗口尺寸，四周留出桌面边距，避免顶到菜单栏与 Dock */
+export function computeInitialWindowSize(workArea?: { width: number; height: number }): {
+	width: number;
+	height: number;
+} {
+	const area = workArea ?? screen?.getPrimaryDisplay?.()?.workArea ?? FALLBACK_WORK_AREA;
+	const width = Math.min(1280, Math.max(640, Math.min(area.width - 64, Math.round(area.width * 0.86))));
+	const height = Math.min(820, Math.max(480, Math.min(area.height - 56, Math.round(area.height * 0.86))));
+	return { width, height };
+}
+
 /** hidden：登录启动只开托盘（P11/P20），窗口创建但不显示，从托盘唤出。 */
 export function createWindow(theme: "dark" | "light" = "light", hidden = false): BrowserWindow {
+	const { width, height } = computeInitialWindowSize();
 	const window = new BrowserWindow({
-		width: 1100,
-		height: 750,
+		width,
+		height,
 		minWidth: 640,
 		minHeight: 480,
 		show: false,

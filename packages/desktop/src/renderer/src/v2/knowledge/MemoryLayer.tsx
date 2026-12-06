@@ -10,6 +10,7 @@ import { askConfirm } from "../confirm-store";
 import { ListHint } from "./KnParts";
 import { MemoryEditor, type MemoryEditorMode } from "./MemoryEditor";
 import { MemoryRow } from "./MemoryRow";
+import { MemorySortBar, SortedMemoryList } from "./MemorySortBar";
 import type { KnView } from "./use-kn-view";
 import { entryKey, type MemoryLayerData, matchesQuery, useMemorySourceSearch } from "./use-memory-layer";
 
@@ -43,31 +44,38 @@ function Section({
 			{items.length === 0 ? (
 				<p className="v2-kn-faint">{total === 0 ? t("memoryPage.empty") : t("memoryPage.noMatch")}</p>
 			) : (
-				<div className="v2-kn-list">
-					{items.map((entry) => (
+				<SortedMemoryList
+					items={items}
+					renderItem={(entry) => (
 						<MemoryRow
 							key={entryKey(entry)}
 							entry={entry}
 							bots={page.bots}
 							busy={page.busy}
 							onEdit={() => onEdit(entry)}
-							onDelete={() => {
-								void askConfirm({
-									title: t("memoryPage.v2.delete.memoryTitle", { title: entry.title }),
-									body: t("memoryPage.v2.delete.memoryBody"),
-									confirmLabel: t("memoryPage.v2.delete.memoryConfirm"),
-									danger: true,
-								}).then((ok) => {
-									if (ok) void page.remove(entry);
-								});
-							}}
+							onDelete={() => confirmDelete(t, entry, page.remove)}
 							onPickSource={onPickSource}
 						/>
-					))}
-				</div>
+					)}
+				/>
 			)}
 		</section>
 	);
+}
+
+function confirmDelete(
+	t: ReturnType<typeof useT>,
+	entry: MemoryEntryView,
+	remove: MemoryLayerData["page"]["remove"],
+) {
+	void askConfirm({
+		title: t("memoryPage.v2.delete.memoryTitle", { title: entry.title }),
+		body: t("memoryPage.v2.delete.memoryBody"),
+		confirmLabel: t("memoryPage.v2.delete.memoryConfirm"),
+		danger: true,
+	}).then((ok) => {
+		if (ok) void remove(entry);
+	});
 }
 
 /** 改动后的一行提示：文字 + 撤销；没留下记录时说明没法撤销。 */
@@ -143,7 +151,7 @@ function Layers({
 		<>
 			{project ? (
 				<Section
-					title={t("memoryPage.v2.memory.projectSection", { name })}
+					title={t("memoryPage.v2.memory.projectSection", { name, count: project.length })}
 					items={project.filter((entry) => matchesQuery(entry, query))}
 					total={project.length}
 					memory={memory}
@@ -155,7 +163,7 @@ function Layers({
 				<p className="v2-kn-faint">{t("memoryPage.noProject")}</p>
 			)}
 			<Section
-				title={t("memoryPage.v2.memory.globalSection")}
+				title={t("memoryPage.v2.memory.globalSection", { count: global.length })}
 				items={global.filter((entry) => matchesQuery(entry, query))}
 				total={global.length}
 				memory={memory}
@@ -330,6 +338,7 @@ export function MemoryLayer({ view }: { view: KnView }) {
 					{t("memoryPage.v2.memory.add")}
 				</button>
 			</div>
+			<MemorySortBar />
 			<SourceFilterBar
 				sourceKind={sourceKind}
 				sourceRef={sourceRef}

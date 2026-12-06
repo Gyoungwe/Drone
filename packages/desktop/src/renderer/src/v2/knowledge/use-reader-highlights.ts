@@ -99,6 +99,64 @@ function applyCssHighlights(root: HTMLElement | null, items: readonly ReaderHigh
 	if (ranges.length > 0) registry.set(HIGHLIGHT_NAME, new Highlight(...ranges));
 }
 
+const TARGET_HIGHLIGHT_NAME = "drone-reader-target";
+
+/** 去空白后按字符映射回文本节点，兼容 PDF 文本层逐 span 断开与中英文混排。 */
+export function findSnippetRange(root: HTMLElement, snippet: string): Range | null {
+	const needle = snippet.replaceAll(/\s+/g, "").toLowerCase();
+	if (needle.length < 2) return null;
+	const map: Array<{ node: Text; offset: number }> = [];
+	let hay = "";
+	for (const node of collectTextNodes(root)) {
+		const text = node.textContent ?? "";
+		for (let i = 0; i < text.length; i += 1) {
+			const ch = text[i] ?? "";
+			if (/\s/.test(ch)) continue;
+			hay += ch.toLowerCase();
+			map.push({ node, offset: i });
+		}
+	}
+	const probes = [needle, needle.slice(0, 48), needle.slice(-48)];
+	for (const probe of probes) {
+		if (probe.length < 2) continue;
+		const pos = hay.indexOf(probe);
+		const start = map[pos];
+		const end = map[pos + probe.length - 1];
+		if (pos === -1 || !start || !end) continue;
+		const range = new Range();
+		range.setStart(start.node, start.offset);
+		range.setEnd(end.node, end.offset + 1);
+		return range;
+	}
+	return null;
+}
+
+/** 以 CSS Custom Highlight 对命中原文施加短暂脉冲，返回取消函数。 */
+export function pulseSnippetHighlight(range: Range, durationMs = 1800): () => void {
+	if (typeof CSS === "undefined" || !("highlights" in CSS) || typeof Highlight === "undefined") {
+		return () => undefined;
+	}
+	const target = new Highlight(range);
+	CSS.highlights.set(TARGET_HIGHLIGHT_NAME, target);
+	const clear = () => {
+		if (CSS.highlights.get(TARGET_HIGHLIGHT_NAME) === target) CSS.highlights.delete(TARGET_HIGHLIGHT_NAME);
+	};
+	const timer = window.setTimeout(clear, durationMs);
+	return () => {
+		window.clearTimeout(timer);
+		clear();
+	};
+}
+
+/** 平滑滚动到原文片段（等待滚动 Promise 完成），返回命中的 Range；未命中返回 null。 */
+export async function scrollToSnippet(root: HTMLElement, snippet: string): Promise<Range | null> {
+	const range = findSnippetRange(root, snippet);
+	const host = range?.startContainer.parentElement;
+	if (!range || !host) return null;
+	await host.scrollIntoView({ behavior: "smooth", block: "center" });
+	return range;
+}
+
 function resolvePageLabel(node: Node | null, fallback: string): string {
 	const el = node instanceof Element ? node : node?.parentElement;
 	return el?.closest("[data-page-range]")?.getAttribute("data-page-range") || fallback;

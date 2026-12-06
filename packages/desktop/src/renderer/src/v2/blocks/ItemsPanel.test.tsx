@@ -10,12 +10,19 @@ const pi = {
 	listItems: vi.fn(),
 	listWaits: vi.fn(),
 	answerItem: vi.fn(),
+	closeItem: vi.fn(),
+	listAllSessions: vi.fn(),
+	openSession: vi.fn(),
 	onItemsChanged: vi.fn(() => () => undefined),
 };
 
 vi.mock("../../api", () => ({ getPi: () => pi }));
 
 import { useItemsStore } from "../../stores/items";
+import { useProjectsStore } from "../../stores/projects";
+import { useSessionsStore } from "../../stores/sessions";
+import { useUiStore } from "../../stores/ui";
+import { useConfirmStore } from "../confirm-store";
 import { ItemsPanel } from "./ItemsPanel";
 
 const NEEDS_YOU: ItemRecord = {
@@ -93,6 +100,11 @@ function buildFourLongItems(): ItemRecord[] {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	sessionStorage.clear();
+	useConfirmStore.setState({ pending: null });
+	useUiStore.setState({ view: "projects", resourcePreview: null });
+	useSessionsStore.setState({ sessions: [], activeSessionId: null });
+	useProjectsStore.setState({ allSessions: [], addedProjects: [], selectedCwd: null });
 	useItemsStore.setState({
 		items: [],
 		waits: [],
@@ -101,6 +113,8 @@ beforeEach(() => {
 		loaded: false,
 		error: null,
 		answeringId: null,
+		closingId: null,
+		panelCollapsed: false,
 	});
 });
 
@@ -185,5 +199,117 @@ describe("ItemsPanel", () => {
 		expect(screen.getAllByTestId("v2-item-needs-you")).toHaveLength(4);
 		fireEvent.click(moreBtn);
 		expect(screen.getAllByTestId("v2-item-needs-you")).toHaveLength(3);
+	});
+});
+
+describe("ItemsPanel close & collapse", () => {
+	it("closes active items after confirm, removes done items directly, and collapses/expands panel with new needs_you alert", async () => {
+		const doneItem: ItemRecord = {
+			...NEEDS_YOU,
+			id: "item-done",
+			title: "已完成差异表达分析",
+			status: "done",
+			asks: [],
+		};
+		pi.listItems.mockResolvedValue([NEEDS_YOU, doneItem]);
+		pi.listWaits.mockResolvedValue([]);
+		pi.closeItem.mockResolvedValue(null);
+
+		render(<ItemsPanel />);
+		await screen.findByTestId("v2-item-needs-you");
+
+		fireEvent.click(screen.getByTestId("v2-item-close"));
+		expect(useConfirmStore.getState().pending).not.toBeNull();
+		useConfirmStore.getState().settle(false);
+		expect(pi.closeItem).not.toHaveBeenCalled();
+
+		fireEvent.click(screen.getByTestId("v2-item-close"));
+		useConfirmStore.getState().settle(true);
+		await waitFor(() => expect(pi.closeItem).toHaveBeenCalledWith("item-decision"));
+
+		fireEvent.click(screen.getByRole("tab", { name: /已完成|Done/ }));
+		await screen.findByTestId("v2-item-row");
+		fireEvent.click(screen.getByTestId("v2-item-close"));
+		expect(useConfirmStore.getState().pending).toBeNull();
+		await waitFor(() => expect(pi.closeItem).toHaveBeenCalledWith("item-done"));
+
+		fireEvent.click(screen.getByTestId("v2-items-collapse"));
+		const bar = await screen.findByTestId("v2-items-collapsed-bar");
+		expect(bar.getAttribute("data-has-new-needs-you")).toBe("false");
+
+		const freshNeedsYou: ItemRecord = { ...NEEDS_YOU, id: "item-fresh" };
+		useItemsStore.setState({ items: [NEEDS_YOU, freshNeedsYou] });
+		expect(await screen.findByTestId("v2-items-new-needs-you")).toBeTruthy();
+
+		fireEvent.click(screen.getByTestId("v2-items-expand"));
+		expect(await screen.findByTestId("v2-items-panel")).toBeTruthy();
+	});
+});
+
+describe("ItemsPanel jump to result", () => {
+	it("jumps to live session + artifact preview and history session + artifact preview", async () => {
+		const liveItem: ItemRecord = {
+			...NEEDS_YOU,
+			id: "item-live",
+			linkedSessions: ["s-live"],
+			linkedArtifacts: ["/work/rna/results/volcano.png"],
+		};
+		const historyItem: ItemRecord = {
+			...NEEDS_YOU,
+			id: "item-hist",
+			status: "done",
+			asks: [],
+			linkedSessions: ["s-hist"],
+			linkedArtifacts: ["/work/rna/results/report.md"],
+		};
+		const openFromHistory = vi.fn(async () => undefined);
+		const switchSession = vi.fn();
+		useSessionsStore.setState({
+			sessions: [{ sessionId: "s-live", cwd: "/work/rna", createdAt: 1, modifiedAt: 1 }],
+			switchSession,
+			openFromHistory,
+		} as never);
+		pi.listAllSessions.mockResolvedValue([
+			{
+				sessionId: "s-hist",
+				sessionFile: "/tmp/s-hist.jsonl",
+				cwd: "/work/rna",
+				createdAt: 1,
+				modifiedAt: 1,
+			},
+		]);
+		pi.listItems.mockResolvedValue([liveItem, historyItem]);
+		pi.listWaits.mockResolvedValue([]);
+
+		render(<ItemsPanel />);
+		fireEvent.click(await screen.findByTestId("v2-item-jump-result"));
+		await waitFor(() => expect(switchSession).toHaveBeenCalledWith("s-live"));
+		expect(useUiStore.getState().view).toBe("chat");
+		expect(useUiStore.getState().resourcePreview?.label).toBe("volcano.png");
+
+		fireEvent.click(screen.getByRole("tab", { name: /已完成|Done/ }));
+		fireEvent.click(await screen.findByTestId("v2-item-jump-result"));
+		await waitFor(() => expect(openFromHistory).toHaveBeenCalledWith("/tmp/s-hist.jsonl"));
+		expect(useUiStore.getState().resourcePreview?.label).toBe("report.md");
+	});
+
+	it("jumps to project space when an item only has projectId", async () => {
+		const projectOnlyItem: ItemRecord = {
+			...NEEDS_YOU,
+			id: "item-proj",
+			status: "waiting",
+			asks: [],
+			linkedSessions: [],
+			linkedArtifacts: [],
+			projectId: "/work/rna",
+		};
+		useProjectsStore.setState({ addedProjects: ["/work/rna"] });
+		pi.listItems.mockResolvedValue([projectOnlyItem]);
+		pi.listWaits.mockResolvedValue([]);
+
+		render(<ItemsPanel />);
+		fireEvent.click(await screen.findByTestId("v2-item-jump-result"));
+		await waitFor(() => expect(useUiStore.getState().view).toBe("projects"));
+		expect(useProjectsStore.getState().selectedCwd).toBe("/work/rna");
 	});
 });

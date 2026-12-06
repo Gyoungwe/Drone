@@ -1,5 +1,6 @@
 import { join } from "node:path";
-import { app, safeStorage } from "electron";
+import { localFileKeyProtector } from "@drone/backend";
+import { app } from "electron";
 import { BUNDLED_BOT_DIGESTS } from "./bundled-bots-manifest";
 
 /** 随包资源目录：安装包里在 resourcesPath 下（electron-builder extraResources），开发时在 packages/desktop/resources 下。 */
@@ -25,9 +26,9 @@ export function bundledBots(): { dir: string; digests: Readonly<Record<string, s
 }
 
 /**
- * bot 模式的宿主选项：随包定义，加上保护宿主签名密钥的系统钥匙串（T666；密钥只留在主进程内存里，
- * 交接记录的签名靠它。safeStorage 不可用时后端关掉签名，分析与审核两个 bot 当草稿）。
+ * bot 模式的宿主选项：随包定义，加上本机 0600 文件保护器（T802；不调用系统钥匙串，
+ * 密钥以 0600 权限原子落盘并在运行期只留在主进程内存里，交接记录的签名靠它）。
  */
 export function botHostOptions() {
-	return { bundledBots: bundledBots(), hostKeyProtector: safeStorage };
+	return { bundledBots: bundledBots(), hostKeyProtector: localFileKeyProtector };
 }

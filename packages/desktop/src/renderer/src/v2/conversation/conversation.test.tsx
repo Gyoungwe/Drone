@@ -24,11 +24,17 @@ vi.mock("../../components/diff/ResourceSidebar", () => ({
 	ResourceSidebar: ({
 		target,
 		confirmTrash,
+		hideHeaderTitle,
 	}: {
 		target: { href: string };
 		confirmTrash?: { name: string };
+		hideHeaderTitle?: boolean;
 	}) => (
-		<div data-testid="resource-reader" data-confirm={confirmTrash?.name}>
+		<div
+			data-testid="resource-reader"
+			data-confirm={confirmTrash?.name}
+			data-hide-header={hideHeaderTitle ? "true" : "false"}
+		>
 			{target.href}
 		</div>
 	),
@@ -130,11 +136,12 @@ describe("step text", () => {
 });
 
 describe("V2 ProcessBlock", () => {
-	it("shows headline, percentage and the step timeline with pending/done titles while running", () => {
+	it("shows headline (no percentage) and the step timeline with pending/done titles while running", () => {
 		render(<ProcessBlock run={run()} />);
 		const block = screen.getByTestId("v2-process-block");
 		expect(block.textContent).toContain("正在运行分析");
-		expect(block.textContent).toContain("50%");
+		expect(block.textContent).not.toContain("%");
+		expect(screen.getByTestId("v2-horizon-stream")).toBeTruthy();
 		const steps = screen.getAllByTestId("v2-process-step");
 		expect(steps.map((s) => s.dataset.status)).toEqual(["done", "active"]);
 		expect(steps[0]?.textContent).toContain("已读取");
@@ -144,11 +151,14 @@ describe("V2 ProcessBlock", () => {
 	it("points to the confirmation card while waiting; once done folds the timeline and drops the stream line", () => {
 		const { rerender } = render(<ProcessBlock run={run({ state: "waiting" })} />);
 		expect(screen.getByText("确认卡在下方输入框处")).toBeTruthy();
-		expect(screen.getByTestId("v2-horizon-stream")).toBeTruthy();
+		expect(screen.queryByTestId("v2-horizon-stream")).toBeNull();
 		rerender(<ProcessBlock run={run({ state: "done", progress: 1, headline: undefined })} />);
 		expect(screen.queryAllByTestId("v2-process-step")).toHaveLength(0);
 		expect(screen.queryByTestId("v2-horizon-stream")).toBeNull();
-		expect(screen.getByTestId("v2-process-block").textContent).toContain("本轮已完成");
+		const block = screen.getByTestId("v2-process-block");
+		expect(block.textContent).toContain("本轮已完成");
+		expect(block.textContent).not.toContain("%");
+		expect(block.querySelector(".v2-progress-rail")).toBeNull();
 	});
 
 	it("expands a step's arguments and output, and asks the panel to inspect it", () => {
@@ -178,14 +188,7 @@ describe("V2 ProcessBlock", () => {
 	});
 });
 
-describe("V2 SyncPanel", () => {
-	const props = {
-		focusedStepId: null,
-		autoSync: true,
-		onToggleAutoSync: vi.fn(),
-		onFocusStep: vi.fn(),
-		onToggleStep: vi.fn(),
-	};
+describe("V2 SyncPanel (unified single column: Task + Files + Context)", () => {
 	const host = () => ({
 		onEvent: vi.fn(() => () => undefined),
 		getContextBreakdown: vi.fn(async () => contextBreakdownFixture()),
@@ -204,7 +207,7 @@ describe("V2 SyncPanel", () => {
 		vi.stubGlobal("React", React);
 	});
 
-	it("lists the task list as progress with done / in-progress / pending marks", () => {
+	it("renders Task checklist, deliverables, folders and context in one column without execution trace", async () => {
 		seed({
 			todos: [
 				{ content: "复核候选", status: "completed" },
@@ -212,7 +215,13 @@ describe("V2 SyncPanel", () => {
 				{ content: "汇总结果", status: "pending" },
 			],
 		});
-		render(<SyncPanel {...props} run={run()} />);
+		const doneRun = run({
+			state: "done",
+			progress: 1,
+			doneCount: 2,
+			artifacts: [{ stepId: "b", path: "results/summary.md", title: "分析摘要" }],
+		});
+		render(<SyncPanel run={doneRun} />);
 		const rows = within(screen.getByTestId("v2-progress-todos")).getAllByRole("listitem");
 		expect(rows.map((row) => row.className)).toEqual([
 			"v2-prog-row is-done",
@@ -220,83 +229,36 @@ describe("V2 SyncPanel", () => {
 			"v2-prog-row is-pending",
 		]);
 		expect(rows[2]?.textContent).toBe("3汇总结果");
+		expect(screen.getByTestId("v2-task-summary").querySelector(".v2-task-bar")).toBeNull();
+		expect(screen.getByTestId("v2-task-summary").textContent).toContain("1/3");
+		// No execution trace steps or filtered system events fold
+		expect(screen.queryByTestId("v2-pane-progress")).toBeNull();
+		expect(screen.queryByTestId("v2-sync-step")).toBeNull();
+		expect(screen.queryByTestId("v2-pane-filtered")).toBeNull();
+		// Deliverables, folders, and context are all visible in the single column
+		expect(screen.getByTestId("v2-pane-artifacts").textContent).toContain("分析摘要");
+		expect(screen.getByTestId("v2-pane-folders")).toBeTruthy();
+		const context = within(screen.getByTestId("v2-pane-context"));
+		expect(await context.findByText("说明文件")).toBeTruthy();
+		expect(context.getByText("记忆注入")).toBeTruthy();
 	});
 
-	it("without a task list shows this turn's steps; a second click on an open step folds it", () => {
-		render(<SyncPanel {...props} run={run()} />);
-		const [first, live] = screen.getAllByTestId("v2-sync-step");
-		expect(live?.dataset.focused).toBe("true");
-		expect(live?.textContent).toContain("Rscript run.R");
-		fireEvent.click(within(live as HTMLElement).getByRole("button", { expanded: true }));
-		expect(props.onToggleStep).toHaveBeenLastCalledWith("b", true);
-		fireEvent.click(within(first as HTMLElement).getByRole("button", { expanded: false }));
-		expect(props.onToggleStep).toHaveBeenLastCalledWith("a", false);
-	});
-
-	it("keeps instruction files and memory out of the folders; the context fold shows the breakdown and folds", async () => {
-		render(<SyncPanel {...props} run={run({ state: "done" })} />);
+	it("shows a quiet empty state when no tasks exist and keeps instruction files out of folders", async () => {
+		render(<SyncPanel run={run({ state: "done" })} />);
+		expect(screen.getByTestId("v2-task-empty").textContent).toBe("暂无待办任务");
 		const folders = within(screen.getByTestId("v2-pane-folders"));
 		expect(folders.getByText("本会话还没有交付文件")).toBeTruthy();
 		expect(folders.queryByText("项目说明")).toBeNull();
 		const context = within(screen.getByTestId("v2-pane-context"));
 		expect(await context.findByText("说明文件")).toBeTruthy();
-		expect(context.getByText("记忆注入")).toBeTruthy();
-		expect(screen.queryByRole("button", { name: /跟随/ })).toBeNull();
 		fireEvent.click(context.getByRole("button", { name: /^上下文/ }));
 		expect(context.queryByText("说明文件")).toBeNull();
 	});
 });
 
-describe("V2 SyncPanel Orca task card", () => {
-	const props = {
-		focusedStepId: null,
-		autoSync: true,
-		onToggleAutoSync: vi.fn(),
-		onFocusStep: vi.fn(),
-		onToggleStep: vi.fn(),
-	};
-	beforeEach(() => {
-		useSessionsStore.setState({ activeSessionId: "s1", cwd: "/work/Bre基因家族分析" });
-		vi.stubGlobal("pi", {
-			onEvent: vi.fn(() => () => undefined),
-			getContextBreakdown: vi.fn(async () => contextBreakdownFixture()),
-		});
-		useTranscriptStore.setState({
-			bySession: { s1: { ...emptyTranscript(), pendingPermissions: [] } },
-		});
-	});
-	afterEach(() => {
-		vi.unstubAllGlobals();
-		vi.stubGlobal("React", React);
-	});
-
-	it("renders the top task summary card with deliverables and hides raw JSON until expanded", () => {
-		const doneRun = run({
-			state: "done",
-			progress: 1,
-			doneCount: 2,
-			steps: [
-				step("a", { status: "done", detail: '{"very_long_key":"raw_json_payload"}' }),
-				step("b", { status: "done", detail: '{"cmd":"ls"}' }),
-			],
-			artifacts: [{ stepId: "b", path: "results/summary.md", title: "分析摘要" }],
-		});
-		render(<SyncPanel {...props} run={doneRun} view="trace" />);
-		const summary = screen.getByTestId("v2-task-summary");
-		expect(summary.textContent).toContain("本轮完成");
-		expect(summary.textContent).toContain("分析摘要");
-		expect(screen.queryByText(/raw_json_payload/)).toBeNull();
-	});
-});
-
-describe("V2 SidePane (sidebar and preview are peers)", () => {
+describe("V2 SidePane (headerless unified sidebar + single-line preview header)", () => {
 	const props = {
 		run: run(),
-		focusedStepId: null,
-		autoSync: true,
-		onToggleAutoSync: vi.fn(),
-		onFocusStep: vi.fn(),
-		onToggleStep: vi.fn(),
 		onClose: vi.fn(),
 	};
 	beforeEach(() =>
@@ -311,37 +273,95 @@ describe("V2 SidePane (sidebar and preview are peers)", () => {
 		vi.stubGlobal("React", React);
 	});
 
-	it("shows the dual-tab sidebar until a link is clicked, then switches to the preview of that link", () => {
+	it("has no tab bar in default mode and shows single-line title + back button when preview opens", () => {
 		render(<SidePane {...props} />);
 		expect(screen.getByTestId("v2-sync-panel")).toBeTruthy();
-		expect(screen.getByRole("tab", { name: "执行轨迹" })).toBeTruthy();
-		expect(screen.getByRole("tab", { name: "文件与上下文" })).toBeTruthy();
-		expect(screen.queryByRole("tab", { name: /预览/ })).toBeNull();
+		expect(screen.queryByRole("tablist")).toBeNull();
+		expect(screen.queryByRole("tab")).toBeNull();
+		expect(screen.queryByTestId("v2-preview-header")).toBeNull();
 
-		fireEvent.click(screen.getByRole("tab", { name: "文件与上下文" }));
-		expect(screen.getByTestId("v2-pane-folders")).toBeTruthy();
-		expect(screen.getByTestId("v2-pane-context")).toBeTruthy();
-
-		act(() => useUiStore.getState().openResourcePreview({ href: "results/volcano.pdf", label: "火山图" }));
-		expect(screen.getByTestId("v2-preview").textContent).toContain("results/volcano.pdf");
-		// T727: Delete in the preview's file menu asks in the product dialog, not window.confirm
+		act(() =>
+			useUiStore.getState().openResourcePreview({
+				href: "results/very_long_phylogenetic_analysis_report_2026_final_v3.pdf",
+				label: "very_long_phylogenetic_analysis_report_2026_final_v3.pdf",
+			}),
+		);
+		expect(screen.getByTestId("v2-preview").textContent).toContain(
+			"results/very_long_phylogenetic_analysis_report_2026_final_v3.pdf",
+		);
 		expect(screen.getByTestId("resource-reader").dataset.confirm).toBe("askTrashConfirm");
-		expect(screen.getByRole("tab", { name: /火山图/ })).toBeTruthy();
+		expect(screen.getByTestId("resource-reader").dataset.hideHeader).toBe("true");
+		expect(screen.getByTestId("v2-preview-title").textContent).toBe(
+			"very_long_phylogenetic_analysis_report_2026_final_v3.pdf",
+		);
 
-		fireEvent.click(screen.getByRole("tab", { name: "执行轨迹" }));
+		fireEvent.click(screen.getByTestId("v2-preview-back"));
+		expect(useUiStore.getState().resourcePreview).toBeNull();
 		expect(screen.getByTestId("v2-sync-panel")).toBeTruthy();
 	});
 
-	it("closing the preview returns to the sidebar; the mirrored sidebar button hides the whole pane", () => {
+	it("returns to unified sidebar on back; toggle button hides the whole pane", () => {
 		act(() => useUiStore.getState().openResourcePreview({ href: "https://example.org", label: "论文" }));
 		render(<SidePane {...props} />);
-		fireEvent.click(screen.getByRole("button", { name: "关闭预览" }));
+		fireEvent.click(screen.getByTestId("v2-preview-back"));
 		expect(useUiStore.getState().resourcePreview).toBeNull();
 		expect(screen.getByTestId("v2-sync-panel")).toBeTruthy();
 		const toggle = screen.getByRole("button", { name: "收起边栏" });
 		expect(toggle.className).toContain("workbench-nav-collapse");
 		fireEvent.click(toggle);
 		expect(props.onClose).toHaveBeenCalledOnce();
+	});
+});
+
+describe("T804a session switch clears resourcePreview", () => {
+	afterEach(() => {
+		useUiStore.setState({ resourcePreview: null });
+		vi.unstubAllGlobals();
+		vi.stubGlobal("React", React);
+	});
+
+	it("clears resourcePreview when switching sessions or creating a draft session", () => {
+		vi.stubGlobal("pi", {
+			onEvent: vi.fn(() => () => undefined),
+			getContextBreakdown: vi.fn(async () => contextBreakdownFixture()),
+			saveTabs: vi.fn(async () => undefined),
+			ensureProjectTrust: vi.fn(async () => true),
+		});
+		useSessionsStore.setState({
+			cwd: "/work/demo",
+			activeSessionId: "s1",
+			sessions: [
+				{
+					sessionId: "s1",
+					cwd: "/work/demo",
+					model: null,
+					thinkingLevel: "medium",
+					active: true,
+					messageCount: 1,
+					createdAt: 1,
+					modifiedAt: 1,
+				},
+				{
+					sessionId: "s2",
+					cwd: "/work/demo",
+					model: null,
+					thinkingLevel: "medium",
+					active: false,
+					messageCount: 1,
+					createdAt: 2,
+					modifiedAt: 2,
+				},
+			],
+		});
+		useUiStore.getState().openResourcePreview({ href: "results/a.md", label: "a.md" });
+		expect(useUiStore.getState().resourcePreview?.href).toBe("results/a.md");
+
+		useSessionsStore.getState().switchSession("s2");
+		expect(useUiStore.getState().resourcePreview).toBeNull();
+
+		useUiStore.getState().openResourcePreview({ href: "results/b.md", label: "b.md" });
+		useSessionsStore.getState().createDraftSession("/work/demo");
+		expect(useUiStore.getState().resourcePreview).toBeNull();
 	});
 });
 

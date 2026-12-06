@@ -36,6 +36,11 @@ import { applyChromeTheme, createWindow, resolveTheme } from "./window";
 const log = createLogger("main");
 // Keep the user-facing app name stable: Electron otherwise derives the macOS About label from the package name.
 app.setName("Drone");
+// 开源 ad-hoc 签名构建不调用 macOS 钥匙串 / Linux Keyring，防止每次安装或升级弹出 "Drone Safe Storage" 密码框。
+app.commandLine.appendSwitch("use-mock-keychain");
+if (process.platform === "linux") {
+	app.commandLine.appendSwitch("password-store", "basic");
+}
 let backendServices: BackendServices | undefined;
 let latestIncidentSnapshot: ReturnType<typeof buildIncidentSnapshot> | undefined;
 
@@ -238,7 +243,7 @@ app.whenReady().then(async () => {
 			);
 	backendServices = createBackend({
 		userDataDir: app.getPath("userData"),
-		// Bot mode: read-only bundled bot definitions and the keychain that seals the host signing key (T666).
+		// Bot mode: read-only bundled bot definitions and the 0600 local file key protector (T802).
 		...botHostOptions(),
 		computeAuthorizeRemoteOperation: authorizeComputeOperation,
 		computeSshConfig: () => readSshConfigHosts(),

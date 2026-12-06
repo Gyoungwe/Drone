@@ -66,6 +66,7 @@ export const zhWorkbench = {
 		moveTitle: "移动到",
 		moved: "会话已移动",
 		openProjectSpace: "打开项目空间",
+		resizeRail: "拖动调整左栏宽度（方向键微调，双击恢复默认）",
 	},
 	v2Projects: zhProjectsV2,
 	v2Account: {

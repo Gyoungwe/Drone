@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -80,6 +80,138 @@ describe("WaitRelayService & ItemsService.cancelWait", () => {
 		expect(onWaitCancelled).toHaveBeenCalledWith("wait-cancel-1");
 		expect(events).toEqual([{ reason: "wait-changed", waitId: "wait-cancel-1" }]);
 		expect(await items.cancelWait("missing-wait")).toBeNull();
+	});
+});
+
+function makePaths(dir: string, waitsFile: string) {
+	return {
+		agentDir: dir,
+		dataDir: dir,
+		handoffsDir: dir,
+		runsFile: join(dir, "runs.json"),
+		itemsFile: join(dir, "items.json"),
+		waitsFile,
+		userAgentsDir: join(dir, "agents"),
+	} as ReturnType<PiBotsStoreLibrary["getPiBotsPaths"]>;
+}
+
+describe("ItemsService.updateWait & triggerWaitNow", () => {
+	it("updates wait deadline atomically and triggers an armed wait immediately", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "drone-wait-mutate-"));
+		const waitsFile = join(dir, "waits.json");
+		const initial: PiBotsWaitRecord = {
+			id: "wait-edit-1",
+			botId: "literature",
+			projectDir: "/tmp/proj",
+			deadlineAt: "2026-12-06T01:00:00.000Z",
+			prompt: "检索文献",
+			once: true,
+			status: "armed",
+			createdAt: "2026-12-05T00:00:00.000Z",
+		};
+		writeFileSync(waitsFile, JSON.stringify({ v: 1, waits: { [initial.id]: initial } }), "utf8");
+		try {
+			const onWaitUpdated = vi.fn();
+			const triggerWaitNow = vi.fn(async () => undefined);
+			const items = new ItemsService({
+				bots: makeBotsRuntime({ getPiBotsPaths: () => makePaths(dir, waitsFile) }, dir),
+				sendAnswerCommand: async () => undefined,
+				triggerWaitNow,
+				onWaitUpdated,
+			});
+
+			const updated = await items.updateWait({ id: "wait-edit-1", deadlineAt: "2026-12-08T02:30:00.000Z" });
+			expect(updated?.deadlineAt).toBe("2026-12-08T02:30:00.000Z");
+			expect(onWaitUpdated).toHaveBeenCalledWith("wait-edit-1");
+
+			const fired = await items.triggerWaitNow("wait-edit-1");
+			expect(fired?.status).toBe("fired");
+			expect(fired?.firedReason).toBe("manual-trigger");
+			expect(triggerWaitNow).toHaveBeenCalledWith(
+				expect.objectContaining({ id: "wait-edit-1", status: "fired" }),
+			);
+			await expect(items.triggerWaitNow("wait-edit-1")).rejects.toThrow("wait-not-armed");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
+function seedTwoArmedWaits(waitsFile: string, deadlineAt: string) {
+	const make = (id: string, botId: string, prompt: string): PiBotsWaitRecord => ({
+		id,
+		botId,
+		projectDir: "/tmp/proj",
+		deadlineAt,
+		prompt,
+		once: true,
+		status: "armed",
+		createdAt: new Date().toISOString(),
+	});
+	const w1 = make("wait-race-1", "literature", "任务1");
+	const w2 = make("wait-race-2", "analysis", "任务2");
+	writeFileSync(waitsFile, JSON.stringify({ v: 1, waits: { [w1.id]: w1, [w2.id]: w2 } }), "utf8");
+	return { w1, w2 };
+}
+
+describe("ItemsService wait bounds & concurrency guards", () => {
+	it("rejects invalid/past/far-future deadlines and empty patches", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "drone-wait-bounds-"));
+		const waitsFile = join(dir, "waits.json");
+		const { w1 } = seedTwoArmedWaits(waitsFile, new Date(Date.now() + 2 * 3_600_000).toISOString());
+		try {
+			const items = new ItemsService({
+				bots: makeBotsRuntime({ getPiBotsPaths: () => makePaths(dir, waitsFile) }, dir),
+				sendAnswerCommand: async () => undefined,
+				triggerWaitNow: async () => undefined,
+			});
+			await expect(items.updateWait({ id: w1.id, deadlineAt: "not-a-date" })).rejects.toThrow(
+				"wait-deadline-invalid",
+			);
+			await expect(items.updateWait({ id: w1.id, deadlineAt: "1" })).rejects.toThrow("wait-deadline-invalid");
+			await expect(
+				items.updateWait({ id: w1.id, deadlineAt: new Date(Date.now() - 60_000).toISOString() }),
+			).rejects.toThrow("wait-deadline-past");
+			await expect(items.updateWait({ id: w1.id, deadlineAt: "9999-12-31T23:59:59.000Z" })).rejects.toThrow(
+				"wait-deadline-too-far",
+			);
+			await expect(items.updateWait({ id: w1.id })).rejects.toThrow("wait-update-empty");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("deduplicates concurrent triggerWaitNow and serializes concurrent waits.json mutations", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "drone-wait-race-"));
+		const waitsFile = join(dir, "waits.json");
+		const futureB = new Date(Date.now() + 4 * 3_600_000).toISOString();
+		const { w1, w2 } = seedTwoArmedWaits(waitsFile, new Date(Date.now() + 2 * 3_600_000).toISOString());
+		try {
+			const triggerWaitNow = vi.fn(async () => {
+				await new Promise((r) => setTimeout(r, 20));
+			});
+			const items = new ItemsService({
+				bots: makeBotsRuntime({ getPiBotsPaths: () => makePaths(dir, waitsFile) }, dir),
+				sendAnswerCommand: async () => undefined,
+				triggerWaitNow,
+			});
+			const [firstTrigger, secondTrigger, updatedW2] = await Promise.allSettled([
+				items.triggerWaitNow(w1.id),
+				items.triggerWaitNow(w1.id),
+				items.updateWait({ id: w2.id, deadlineAt: futureB }),
+			]);
+			expect(firstTrigger.status).toBe("fulfilled");
+			expect(secondTrigger.status).toBe("rejected");
+			expect(updatedW2.status).toBe("fulfilled");
+			expect(triggerWaitNow).toHaveBeenCalledTimes(1);
+			const persisted = JSON.parse(readFileSync(waitsFile, "utf8")) as {
+				waits: Record<string, PiBotsWaitRecord>;
+			};
+			expect(persisted.waits[w1.id]?.status).toBe("fired");
+			expect(persisted.waits[w2.id]?.deadlineAt).toBe(futureB);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });
 
@@ -188,5 +320,81 @@ describe("counterexamples: waitId injection, resolveWaitCwd & multi-turn child e
 		tracker.resetTurn();
 		expect(tracker.getLastStopReason()).toBeUndefined();
 		expect(tracker.getLastErrorMessage()).toBeUndefined();
+	});
+});
+
+function seedCloseItemFixture(dir: string) {
+	const itemsFile = join(dir, "items.json");
+	const waitsFile = join(dir, "waits.json");
+	const none: string[] = [];
+	const activeItem = {
+		id: "item:close-1",
+		projectId: "/tmp/proj",
+		title: "等待 Slurm 比对完成",
+		doneMeans: "导出差异基因表",
+		status: "waiting" as const,
+		waitingOn: "Slurm #102",
+		asks: [],
+		comments: [],
+		linkedSessions: ["s-1"],
+		linkedRuns: none,
+		linkedHandoffs: none,
+		linkedArtifacts: none,
+		version: 2,
+		createdAt: "2026-12-05T00:00:00Z",
+		updatedAt: "2026-12-05T01:00:00Z",
+	};
+	const armedWait: PiBotsWaitRecord = {
+		id: "wait-for-item",
+		itemId: activeItem.id,
+		botId: "analysis",
+		prompt: "继续分析",
+		once: true,
+		status: "armed",
+		createdAt: "2026-12-05T00:00:00Z",
+	};
+	const waits = {
+		[armedWait.id]: armedWait,
+		"wait-other": { ...armedWait, id: "wait-other", itemId: "item-other" },
+	};
+	writeFileSync(itemsFile, JSON.stringify({ v: 1, items: { [activeItem.id]: activeItem } }), "utf8");
+	writeFileSync(waitsFile, JSON.stringify({ v: 1, waits }), "utf8");
+	return { itemsFile, waitsFile, itemId: activeItem.id };
+}
+
+describe("ItemsService.closeItem", () => {
+	it("cancels an active item and its armed waits, then removes the record when closed again", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "drone-item-close-"));
+		const { itemsFile, waitsFile, itemId } = seedCloseItemFixture(dir);
+		try {
+			const onWaitCancelled = vi.fn();
+			const events: unknown[] = [];
+			const svc = new ItemsService({
+				bots: makeBotsRuntime({ getPiBotsPaths: () => makePaths(dir, waitsFile) }, dir),
+				sendAnswerCommand: async () => undefined,
+				onWaitCancelled,
+			});
+			svc.onChanged((ev) => events.push(ev));
+			const closed = await svc.closeItem(itemId);
+			expect(closed).toMatchObject({ status: "cancelled", version: 3 });
+			expect(closed?.waitingOn).toBeUndefined();
+			expect(onWaitCancelled.mock.calls).toEqual([["wait-for-item"]]);
+			const waitsAfter = JSON.parse(readFileSync(waitsFile, "utf8")).waits as Record<
+				string,
+				PiBotsWaitRecord
+			>;
+			expect(waitsAfter["wait-for-item"]?.status).toBe("cancelled");
+			expect(waitsAfter["wait-other"]?.status).toBe("armed");
+			expect(await svc.closeItem(itemId)).toBeNull();
+			expect(JSON.parse(readFileSync(itemsFile, "utf8")).items[itemId]).toBeUndefined();
+			expect(events).toEqual([
+				{ reason: "closed", itemId },
+				{ reason: "closed", itemId },
+			]);
+			expect(await svc.closeItem("item-missing")).toBeNull();
+			await expect(svc.closeItem("../escape")).rejects.toThrow("item-id-invalid");
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 });

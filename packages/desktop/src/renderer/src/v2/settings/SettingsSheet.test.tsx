@@ -34,6 +34,18 @@ describe("V2 SettingsSheet", () => {
 		expect(screen.getByTestId("v2-settings").textContent).toContain("v0.33.4");
 	});
 
+	it("lets the category rail be resized from its right-edge separator", () => {
+		localStorage.removeItem("drone.v2.rail.settings");
+		render(<SettingsSheet version="0.33.4" />);
+		open("appearance");
+		const resizer = screen.getByTestId("v2-settings-rail-resizer");
+		expect(resizer.getAttribute("aria-valuenow")).toBe("220");
+		fireEvent.keyDown(resizer, { key: "ArrowRight" });
+		expect(localStorage.getItem("drone.v2.rail.settings")).toBe("236");
+		fireEvent.doubleClick(resizer);
+		expect(resizer.getAttribute("aria-valuenow")).toBe("220");
+	});
+
 	it("lands legacy openWith categories on the matching tab", () => {
 		render(<SettingsSheet version="0.33.4" />);
 		open("models");

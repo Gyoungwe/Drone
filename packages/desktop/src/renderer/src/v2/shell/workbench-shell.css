@@ -1,6 +1,6 @@
 /*
  * V2 统一主页面外壳：中间 14px 圆角细边框主卡片 + 同款右侧边栏卡片（8px 外间距）。
- * 宽屏（>=1024px）右栏嵌入右侧（352px）；窄屏（<1024px）右栏自动改为浮在主框上的抽屉，不加半透明蒙层。
+ * 桌面端全尺寸左中右同图层内嵌并排挤压重排（默认 340px，可拖拽调宽）。
  * 颜色全部走语义 Token，4px 网格。
  */
 
@@ -11,7 +11,7 @@
 	min-width: 0;
 	min-height: 0;
 	gap: 8px;
-	padding: 8px;
+	padding: 4px 10px 10px;
 	overflow: hidden;
 	background: var(--color-canvas);
 	color: var(--color-ink);
@@ -21,10 +21,11 @@
 .v2-shell-main {
 	position: relative;
 	display: flex;
-	flex: 1;
-	min-width: 0;
-	min-height: 0;
+	flex: 1 1 0%;
+	min-inline-size: 0;
+	min-block-size: 0;
 	flex-direction: column;
+	container-type: inline-size;
 	overflow: hidden;
 	border: 1px solid var(--color-border);
 	border-radius: 14px;
@@ -33,12 +34,13 @@
 
 .v2-shell-head {
 	display: flex;
-	height: 40px;
+	min-height: 40px;
+	height: auto;
 	flex: none;
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--space-3);
-	padding: 0 var(--space-3) 0 var(--space-4);
+	padding: 6px var(--space-3) 6px var(--space-4);
 	border-bottom: 1px solid var(--color-border);
 	user-select: none;
 }
@@ -46,15 +48,15 @@
 /* 统一收敛到窗口右上角外侧控制区的右侧栏开关 */
 .v2-shell-top-right {
 	position: absolute;
-	inset-block-start: 16px;
-	inset-inline-end: 16px;
+	inset-block-start: 12px;
+	inset-inline-end: 18px;
 	z-index: 40;
 	display: flex;
 	align-items: center;
 }
 
 .v2-shell.has-side:not(.is-side-open) .v2-shell-head {
-	padding-inline-end: 44px;
+	padding-inline-end: 46px;
 }
 
 .v2-shell-head-main {
@@ -105,27 +107,49 @@
 	color: var(--color-ink);
 }
 
-/* 右侧边栏卡片：宽屏嵌入 352px，窄屏浮在主框上无蒙层抽屉 */
+/* 右侧边栏拖拽调宽分隔条（6px 隐形热区，悬停/拖拽显示 1.5px 墨色高亮线） */
+.v2-shell-resizer {
+	position: relative;
+	flex: none;
+	inline-size: 6px;
+	margin-inline: -7px;
+	z-index: 20;
+	cursor: col-resize;
+	touch-action: none;
+	-webkit-user-select: none;
+	user-select: none;
+}
+
+.v2-shell-resizer::after {
+	content: "";
+	position: absolute;
+	inset-block: 10px;
+	inset-inline-start: 50%;
+	inline-size: 1.5px;
+	transform: translateX(-50%);
+	border-radius: 999px;
+	background: transparent;
+	transition: background-color 140ms var(--ease-editorial, ease);
+}
+
+.v2-shell-resizer:hover::after,
+.v2-shell-resizer:focus-visible::after,
+.v2-shell-resizer.is-dragging::after {
+	background: var(--color-ink);
+}
+
+/* 右侧边栏卡片：桌面端全尺寸同图层内嵌并排（默认 340px，可拖拽调宽） */
 .v2-shell-aside {
 	display: flex;
-	width: 352px;
+	inline-size: 340px;
 	flex: none;
+	min-inline-size: 0;
+	min-block-size: 0;
 	flex-direction: column;
 	overflow: hidden;
 	border: 1px solid var(--color-border);
 	border-radius: 14px;
 	background: var(--color-surface);
-}
-
-.v2-shell-aside.is-drawer {
-	position: absolute;
-	top: 8px;
-	right: 8px;
-	bottom: 8px;
-	z-index: 30;
-	width: min(336px, calc(100% - 16px));
-	border-color: var(--color-border-strong);
-	box-shadow: var(--shadow-pop);
 }
 
 .v2-shell-aside-head {
@@ -142,9 +166,11 @@
 .v2-shell-aside-title {
 	display: flex;
 	min-width: 0;
+	min-inline-size: 0;
 	flex: 1;
 	align-items: center;
 	gap: var(--space-2);
+	overflow: hidden;
 }
 
 .v2-shell-aside-body {

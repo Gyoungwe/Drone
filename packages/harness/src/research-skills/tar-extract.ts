@@ -62,6 +62,13 @@ export function archiveRelativePath(raw: string): string | null {
 }
 
 const hasHiddenSegment = (rel: string): boolean => rel.split("/").some((part) => part.startsWith("."));
+const IGNORED_VCS_DOTFILES = new Set([".gitattributes", ".gitignore", ".DS_Store", ".editorconfig"]);
+const isIgnoredDotfile = (rel: string): boolean => {
+	const parts = rel.split("/");
+	const base = parts.at(-1);
+	if (!base || !IGNORED_VCS_DOTFILES.has(base)) return false;
+	return !parts.slice(0, -1).some((part) => part.startsWith("."));
+};
 
 function tarString(header: Buffer, start: number, end: number): string {
 	return header.subarray(start, end).toString("utf8").replace(/\0.*$/u, "");
@@ -340,6 +347,7 @@ export async function extractAllowedPack(
 		archivePath,
 		(entry) => {
 			if (!matches(entry.relativePath)) return false;
+			if (isIgnoredDotfile(entry.relativePath)) return false;
 			if (hasHiddenSegment(entry.relativePath)) {
 				throw new Error(`${source.id}: hidden archive path refused (${entry.relativePath})`);
 			}
@@ -353,13 +361,14 @@ export async function extractAllowedPack(
 		},
 		async (entry, body) => {
 			if (!matches(entry.relativePath)) return;
+			if (!isDirectoryType(entry.typeFlag) && !isRegularType(entry.typeFlag)) {
+				throw new Error(`${source.id}: non-regular file refused (${entry.relativePath})`);
+			}
+			if (isIgnoredDotfile(entry.relativePath) && isRegularType(entry.typeFlag)) return;
 			if (hasHiddenSegment(entry.relativePath)) {
 				throw new Error(`${source.id}: hidden archive path refused (${entry.relativePath})`);
 			}
 			if (isDirectoryType(entry.typeFlag)) return;
-			if (!isRegularType(entry.typeFlag)) {
-				throw new Error(`${source.id}: non-regular file refused (${entry.relativePath})`);
-			}
 			const lowered = entry.relativePath.toLowerCase();
 			if (seen.has(lowered)) throw new Error(`${source.id}: duplicate archive path (${entry.relativePath})`);
 			seen.add(lowered);

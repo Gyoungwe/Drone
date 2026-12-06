@@ -121,6 +121,16 @@ export const WaitFilterSchema = Type.Object(
 );
 export type WaitFilter = Static<typeof WaitFilterSchema>;
 
+export const WaitUpdateInputSchema = Type.Object(
+	{
+		id: Type.String({ minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" }),
+		deadlineAt: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+		prompt: Type.Optional(Type.String({ minLength: 1, maxLength: 20000 })),
+	},
+	{ additionalProperties: false },
+);
+export type WaitUpdateInput = Static<typeof WaitUpdateInputSchema>;
+
 export const ItemsChangedEventSchema = Type.Object(
 	{
 		reason: Type.String(),
@@ -148,6 +158,13 @@ export const ItemsContract = defineDomain("items", {
 			result: Type.Union([ItemRecordSchema, Type.Null()]),
 			access: "desktop",
 		},
+		closeItem: {
+			args: Type.Tuple([
+				Type.String({ minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$" }),
+			]),
+			result: Type.Union([ItemRecordSchema, Type.Null()]),
+			access: "desktop",
+		},
 		listWaits: {
 			args: Type.Tuple([Type.Optional(WaitFilterSchema)]),
 			result: Type.Array(WaitRecordSchema),
@@ -160,6 +177,18 @@ export const ItemsContract = defineDomain("items", {
 			result: Type.Union([WaitRecordSchema, Type.Null()]),
 			access: "desktop",
 		},
+		triggerWaitNow: {
+			args: Type.Tuple([
+				Type.String({ minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" }),
+			]),
+			result: Type.Union([WaitRecordSchema, Type.Null()]),
+			access: "desktop",
+		},
+		updateWait: {
+			args: Type.Tuple([WaitUpdateInputSchema]),
+			result: Type.Union([WaitRecordSchema, Type.Null()]),
+			access: "desktop",
+		},
 	},
 	events: {
 		changed: { payload: ItemsChangedEventSchema },
@@ -167,13 +196,22 @@ export const ItemsContract = defineDomain("items", {
 });
 
 /** Main-frame-only mutations for items. */
-export const ITEMS_USER_MUTATIONS = ["answerItem", "cancelWait"] as const;
+export const ITEMS_USER_MUTATIONS = [
+	"answerItem",
+	"closeItem",
+	"cancelWait",
+	"triggerWaitNow",
+	"updateWait",
+] as const;
 
 export interface ItemsApi {
 	listItems(filter?: ItemFilter): Promise<ItemRecord[]>;
 	getItem(itemId: string): Promise<ItemRecord | null>;
 	answerItem(itemId: string, choiceOrText: string): Promise<ItemRecord | null>;
+	closeItem(itemId: string): Promise<ItemRecord | null>;
 	listWaits(filter?: WaitFilter): Promise<WaitRecord[]>;
 	cancelWait(waitId: string): Promise<WaitRecord | null>;
+	triggerWaitNow(waitId: string): Promise<WaitRecord | null>;
+	updateWait(input: WaitUpdateInput): Promise<WaitRecord | null>;
 	onItemsChanged(cb: (event: ItemsChangedEvent) => void): () => void;
 }

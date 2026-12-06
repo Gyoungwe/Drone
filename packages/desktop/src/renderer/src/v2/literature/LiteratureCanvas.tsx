@@ -1,6 +1,7 @@
-import type { LiteratureTranslateResult } from "@drone/shared";
+import "../knowledge/knowledge-reader.css";
+import type { LiteratureTranslateMode } from "@drone/shared";
 import MarkdownRender from "markstream-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { stripYamlFrontmatter } from "../../lib/format";
@@ -8,10 +9,10 @@ import { PdfPageStage, PdfToolbar } from "../knowledge/PdfNoteReader";
 import { SelectionFloatBar } from "../knowledge/ReaderHighlightBar";
 import type { ReaderHighlight } from "../knowledge/types";
 import { usePdfReaderState } from "../knowledge/use-pdf-reader";
-import { useReaderHighlights } from "../knowledge/use-reader-highlights";
+import { type ActiveSelection, useReaderHighlights } from "../knowledge/use-reader-highlights";
+import { extractMarkdownSections, type PaperSection, usePdfSections } from "./literature-sections";
 import type { RecentPaper } from "./literature-storage";
-import { TranslationPopover } from "./TranslationPopover";
-import { useInlineTranslation } from "./use-inline-translation";
+import { type PassageJumpTarget, usePassageJump } from "./passage-jump";
 
 export interface OpenLiteraturePaper {
 	path: string;
@@ -24,23 +25,40 @@ export interface OpenLiteraturePaper {
 interface SharedCanvasCallbacks {
 	paper: OpenLiteraturePaper;
 	autoTranslate: boolean;
-	jumpPageNonce?: { page: number; nonce: number } | null;
+	/** 译后高亮：划词翻译 / 精解触发时同步把原文句子标进正文高亮。 */
+	highlightOnTranslate: boolean;
+	jumpTarget?: PassageJumpTarget | null;
 	onPageMeta: (page: number, numPages: number | null) => void;
 	onHighlightsSync: (items: readonly ReaderHighlight[], removeFn: (id: string) => void) => void;
-	onPinNote: (payload: {
-		sourceText: string;
-		pageOrRange: string;
-		mode: "translate" | "explain";
-		result: LiteratureTranslateResult;
-	}) => void;
+	onSections: (sections: readonly PaperSection[]) => void;
+	/** 划词「译 / 释」：不弹浮层，直接交给右栏阅读足迹。 */
+	onTranslate: (selection: ActiveSelection, mode: LiteratureTranslateMode) => void;
 	onSaveMemory: (text: string, pageOrRange: string, translation?: string) => void;
 	onAskDragonfly: (selection: { text: string; pageOrRange: string }) => void;
 }
 
+type ReaderHl = ReturnType<typeof useReaderHighlights>;
+
+/** 统一划词翻译出口：按「译后高亮」开关标记正文 → 清掉选区浮条 → 交给右栏。 */
+function useSelectionTranslate(hl: ReaderHl, props: SharedCanvasCallbacks) {
+	const { highlightOnTranslate, onTranslate } = props;
+	const { addHighlight, clearSelection } = hl;
+	const translate = useCallback(
+		(selection: ActiveSelection, mode: LiteratureTranslateMode) => {
+			if (highlightOnTranslate) addHighlight(selection.text, selection.pageOrRange);
+			clearSelection();
+			onTranslate(selection, mode);
+		},
+		[addHighlight, clearSelection, highlightOnTranslate, onTranslate],
+	);
+	useAutoTranslateSelection(props.autoTranslate, hl.selection, translate);
+	return translate;
+}
+
 function useAutoTranslateSelection(
 	autoTranslate: boolean,
-	selection: ReturnType<typeof useReaderHighlights>["selection"],
-	translate: ReturnType<typeof useInlineTranslation>["translate"],
+	selection: ReaderHl["selection"],
+	translate: (selection: ActiveSelection, mode: LiteratureTranslateMode) => void,
 ) {
 	const lastAutoRef = useRef("");
 	useEffect(() => {
@@ -86,7 +104,7 @@ function useMarkdownContent(
 }
 
 function usePdfCanvasState(props: SharedCanvasCallbacks, unavailable: string) {
-	const { paper, autoTranslate, jumpPageNonce, onPageMeta, onHighlightsSync } = props;
+	const { paper, jumpTarget, onPageMeta, onHighlightsSync, onSections } = props;
 	const stageRef = useRef<HTMLDivElement>(null);
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	const resolveRoot = useCallback(() => Promise.resolve(paper.cwd ?? null), [paper.cwd]);
@@ -104,30 +122,36 @@ function usePdfCanvasState(props: SharedCanvasCallbacks, unavailable: string) {
 		`p.${st.page}`,
 		`${st.pdf ? "ready" : "loading"}:${st.page}:${st.scale}:${st.spans.length}`,
 	);
-	const translation = useInlineTranslation({ title: paper.title });
-	useAutoTranslateSelection(autoTranslate, hl.selection, translation.translate);
-	useEffect(() => {
-		void paper.path;
-		void st.page;
-		translation.close();
-	}, [paper.path, st.page, translation.close]);
+	const translate = useSelectionTranslate(hl, props);
+	const sections = usePdfSections(st.pdf);
+	useEffect(() => onSections(sections), [onSections, sections]);
 	useEffect(() => onPageMeta(st.page, st.pdf?.numPages ?? null), [onPageMeta, st.page, st.pdf?.numPages]);
+	const targetPage = jumpTarget?.page ?? null;
+	const targetNonce = jumpTarget?.nonce ?? 0;
 	useEffect(() => {
-		if (!jumpPageNonce) return;
-		const max = st.pdf?.numPages ?? jumpPageNonce.page;
-		st.setPage(Math.min(Math.max(1, jumpPageNonce.page), Math.max(1, max)));
-	}, [jumpPageNonce, st.pdf?.numPages, st.setPage]);
+		void targetNonce;
+		if (targetPage === null) return;
+		const max = st.pdf?.numPages ?? targetPage;
+		st.setPage(Math.min(Math.max(1, targetPage), Math.max(1, max)));
+	}, [targetNonce, targetPage, st.pdf?.numPages, st.setPage]);
+	const onTargetPage = targetPage === null || st.page === targetPage;
+	usePassageJump(
+		stageRef,
+		jumpTarget,
+		Boolean(st.pdf) && !st.rendering && onTargetPage,
+		`${st.page}:${st.rendering}:${st.spans.length}:${st.scale}`,
+	);
 	useEffect(
 		() => onHighlightsSync(hl.highlights, hl.removeHighlight),
 		[hl.highlights, hl.removeHighlight, onHighlightsSync],
 	);
-	return { stageRef, canvasRef, st, hl, translation };
+	return { stageRef, canvasRef, st, hl, translate };
 }
 
 function PdfLiteratureCanvas(props: SharedCanvasCallbacks) {
 	const t = useT();
 	const unavailable = t("memoryPage.v2.reader.pdfUnavailable");
-	const { stageRef, canvasRef, st, hl, translation } = usePdfCanvasState(props, unavailable);
+	const { stageRef, canvasRef, st, hl, translate } = usePdfCanvasState(props, unavailable);
 
 	if (st.loading)
 		return (
@@ -161,12 +185,9 @@ function PdfLiteratureCanvas(props: SharedCanvasCallbacks) {
 				pageSize={st.pageSize}
 				spans={st.spans}
 				hl={hl}
-				translation={translation}
-				onPinNote={props.onPinNote}
+				hideTranslationPopover
+				onTranslate={translate}
 				onSaveSelectionMemory={(text, loc) => props.onSaveMemory(text, loc)}
-				onSaveTranslatedMemory={({ sourceText, pageOrRange, result }) =>
-					props.onSaveMemory(sourceText, pageOrRange, result.translation)
-				}
 				onAskDragonfly={props.onAskDragonfly}
 			/>
 		</div>
@@ -174,15 +195,15 @@ function PdfLiteratureCanvas(props: SharedCanvasCallbacks) {
 }
 
 function MdLiteratureCanvas(props: SharedCanvasCallbacks) {
-	const { paper, autoTranslate, onPageMeta, onHighlightsSync, onPinNote, onSaveMemory, onAskDragonfly } =
-		props;
+	const { paper, onPageMeta, onHighlightsSync, onSections, onSaveMemory, onAskDragonfly } = props;
 	const t = useT();
 	const containerRef = useRef<HTMLDivElement>(null);
 	const { content, error } = useMarkdownContent(paper, onPageMeta, t("literature.mdUnavailable"));
 	const hl = useReaderHighlights(`lit:${paper.path}`, containerRef, "MD", content?.length ?? 0);
-	const translation = useInlineTranslation({ title: paper.title });
-
-	useAutoTranslateSelection(autoTranslate, hl.selection, translation.translate);
+	const translate = useSelectionTranslate(hl, props);
+	const sections = useMemo(() => (content ? extractMarkdownSections(content) : []), [content]);
+	useEffect(() => onSections(sections), [onSections, sections]);
+	usePassageJump(containerRef, props.jumpTarget, content !== null, String(content?.length ?? 0));
 	useEffect(
 		() => onHighlightsSync(hl.highlights, hl.removeHighlight),
 		[hl.highlights, hl.removeHighlight, onHighlightsSync],
@@ -206,18 +227,9 @@ function MdLiteratureCanvas(props: SharedCanvasCallbacks) {
 				selection={hl.selection}
 				onHighlight={hl.addHighlight}
 				onClear={hl.clearSelection}
-				onTranslate={(sel, mode) => translation.translate(sel, mode)}
+				onTranslate={translate}
 				onSaveMemory={(text, loc) => onSaveMemory(text, loc)}
 				onAskDragonfly={onAskDragonfly}
-			/>
-			<TranslationPopover
-				state={translation.active}
-				onClose={translation.close}
-				onRetry={translation.retry}
-				onPinNote={onPinNote}
-				onSaveMemory={({ sourceText, pageOrRange, result }) =>
-					onSaveMemory(sourceText, pageOrRange, result.translation)
-				}
 			/>
 			<div className="v2-kn-md-body markdown-body select-text">
 				<MarkdownRender content={content} final fade={false} deferNodesUntilVisible={false} />

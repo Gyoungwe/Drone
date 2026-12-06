@@ -19,7 +19,7 @@
 | 品牌锁字 | `<WordmarkLockup size? eyebrow? title? subtitle? status? />`（`components/ui/WordmarkLockup.tsx`；`size: "hero" \| "compact"`，`status: "loading" \| "done" \| "idle"` 决定状态点颜色） | 启动动画（hero）；关于页等用 compact（新任务首页按负责人定沿用原时钟问候，不用锁字） |
 | 静止草坪 | `<MeadowLine className? />`（`components/ui/MeadowLine.tsx`；画布复用启动动画的 `attachCanvas` 与 `renderMeadowStill(frame)`：同一条地平线、128 株草叶与 10 处剪影，定格在播完的样子，取语义 Token 随主题重画；高 88px，透明度由调用方控制） | 新任务首页输入框下方；后续空状态 / 收尾处 |
 | 资源简介薄层 | 宿主 `getResourceBriefs(items) / generateResourceBriefs(items ≤6) / setResourceBrief(key, zh)`（`shared/host-api/resource-briefs.ts`，键 `${kind}:${id}` = 行 id，kind ∈ skill / repo / mcp / plugin / tool）；渲染端 `useResourceBriefs(items, ready)` 合上未过期简介（行模型带 `briefInput` 与 `brief?`）、`useBriefStore`（`progress` 供 `StreamBar` + 「正在生成中文简介 n/N」、`enqueue` 供安装流程）、抽屉部件 `<BriefEditor input original />`；输入构造统一用 `skills/brief-inputs.ts` | 技能与连接页的行说明与管理抽屉；之后 Bot 页能力清单直接复用 |
-| 统一主页面外壳 | `<WorkbenchShell header? side? sideHeader? sideLabel? sideOpen? onSideOpenChange? defaultSideOpen? testId? className?>`（`v2/shell/WorkbenchShell.tsx` + `workbench-shell.css`）：中间主框与右侧栏均为 `14px` 圆角细边框卡片（`8px` 外间距）；宽屏（`>=1024px`）右栏嵌入 `352px`，窄屏（`<1024px`）自动改为浮在主框上的无蒙层抽屉；顶栏内置纯图标三点三线开关 `<SideToggleButton />`，右栏标题行内置关闭按钮 | 全部 V2 主页面：首页、会话、项目空间、Bot、主机、技能、知识与记忆、日程（设置页 `SettingsSheet` 同步 `14px` 圆角无暗色蒙层） |
+| 统一主页面外壳 | `<WorkbenchShell header? side? sideHeader? sideLabel? sideOpen? onSideOpenChange? defaultSideOpen? compactBreakpoint? testId? className?>`（`v2/shell/WorkbenchShell.tsx` + `workbench-shell.css`）：中间主框与右侧栏均为 `14px` 圆角细边框卡片（`4px 10px 10px` 呼吸边、`8px` 间距）；桌面端（`>=640px`）恒为同图层 `data-mode="embedded"` 静态 flex 挤压（默认 `352px`，拖拽上限随视口钳制；仅 `<640px` 移动端保留抽屉，见三轮 T806a）；顶栏内置纯图标三点三线开关 `<SideToggleButton />` | 全部 V2 主页面：首页、会话、项目空间、Bot、主机、技能、知识与记忆、日程（设置页 `SettingsSheet` 同步 `14px` 圆角无暗色蒙层） |
 
 ## 首页（`blocks/HomeBlock`）
 
@@ -97,7 +97,7 @@
   `checkPhase(result)` → 进行态（「正在检测连通…」+ `StreamBar`）/ 完成态（绿点按 `--ease-growth` 点亮 + 一圈光晕，「连通正常 · 模型 已回复 · N ms」）/ 失败（原因 + 「编辑」升为主按钮）。
   编辑 `ProviderEditor({ provider | null, onClose, onSaved(id) })`：弹窗卡片模板 `EditorialModal`（`leadingMark` = 厂商图标，`badgeText` 官方 / 自定义），
   表单纯逻辑 `provider-editor.ts`（`editorMode / initialForm / canSave / toCustomInput / apiOptions`）；官方 = `setProviderBaseUrl`（空端点回官方、空密钥不改）+ 移除密钥 `removeCredential`；
-  自定义 = `addCustom / updateCustom`（ID 锁定）+ 删除 `removeCustom`，模型行复用 `ModelRowsEditor`；危险操作先 `askConfirm`；保存后关弹窗并 `checkProvider`。
+  自定义 = `addCustom / updateCustom`（ID 锁定）+ 删除 `removeCustom`（模型配置已由三轮 T806c `ProviderModelPicker` + `ModelInlinePanel` 替代旧 `ModelRowsEditor`）；危险操作先 `askConfirm`；保存后关弹窗并 `checkProvider`。
   「添加提供商…」= 官方提供商或「自定义兼容端点…」，都进同一个编辑弹窗；订阅型未登录显示「登录」（`startProviderLogin`，`LoginDialog` 随页挂载）。
 - 关于：`WordmarkLockup size="compact"` + 静态地平线小景；检查更新按钮用 `updateAction(state, appInfo, t)`（`update-action.ts`：检查 → 下载 vX / 去发布页 → 下载中 → 重启以安装，随 `useUpdateStore` 变化）。
 - 提示：每次改动用提示条模板 `pushToast("info", "settings.v2.saved", detail)`。
@@ -123,7 +123,7 @@
 - 出版物排版（`conversation/conversation-prose.css`）：H2 下划线、学术三线表（数字列右对齐等宽）、代码块常驻语言标题与复制按钮（`ChatCodeBlock`）、引用块左侧竖线。
 - 交付产物 `<DeliverablesSection files sessionId confirmTrash? defaultLayout? />`：支持「卡片 / 清单」切换，提供预览、系统打开与全部打开。
 - 底部状态行 `<V2TurnFooter timing? usage? running replyText? onOpenContext />`：左侧上下文用量按钮（点击打开右栏「文件与上下文」）与「复制正文」，右侧等宽耗时 · 缓存命中 · 费用。
-- 右侧栏（挂载在 `WorkbenchShell` 的 `side` / `sideHeader`）：`<SidePaneTabs tab onTab />` + `<SidePaneContent tab ... />` 双页签——「执行轨迹」（步骤进度、已静默过滤的系统事件、本轮交付产物）与「文件与上下文」（工作目录 `FoldersTree` + `<ContextView />`）；点链接时附带「预览」页签（`ResourceSidebar`）。
+- 右侧栏（挂载在 `WorkbenchShell` 的 `side` / `sideHeader`）：`<SidePaneContent ... />` 无标题单栏（T804a，见下文「本批共用积木」的 `SyncPanel`）；点链接时切为预览（`ResourceSidebar` + `PreviewPaneHeader`）。
 - 上下文 `<ContextView />`：`memory` 与其余分项同层显示在 `v2-ctx-list` 中，通过独立语义色 `.tone-memory`（`--color-accent`）与提示词/工具/对话区分（同时作用于行色块与顶部进度条分段），均支持按需取原文与未受信任脱敏提示。
   数据 `useContextBreakdown(sessionId)`（`hooks/use-context-usage.ts`，与 `useContextUsage` 共用 `CONTEXT_REFRESH_EVENTS` 七种事件刷新，不轮询）→ 宿主 `getContextBreakdown(sessionId): ContextBreakdown`；原文 `getContextSegment(sessionId, segmentId): ContextSegmentText`（已按 `redactRecall` 脱敏；单段文字最多 50,000 字符、图片总数据最多 2,000,000 字符且最多 8 张，`truncated` 表示有省略；`withheld` = 不受信任项目的记忆）。类型在 `@drone/shared` 的 `host-api/context-breakdown.ts`。
   类别 13 个：系统提示词 / 说明文件 / 记忆注入 / 技能 / 内置工具 / 扩展工具 / MCP 工具 / 用户消息（含上传的图片张数）/ 助手回复与思考 / 工具调用与输出 / 压缩摘要 / 自动压缩预留 / 空闲。三组色走语义 Token 混色：提示词类 = `--color-ink` 深浅，工具声明 = `--color-stream-mid`，对话 = `--color-stream-head`，预留斜纹、空闲留白。纯逻辑 `context-model.ts`（`formatTokens / segmentLabel`），样例 `fixtures/context-breakdown.ts`。文案 `message.v2.panel.ctx.*`（`i18n/sections/context-view.{zh,en}.ts`）。
@@ -242,7 +242,7 @@
 - 挂载：侧栏一级入口「项目空间」（`WorkbenchNav`，在「新任务」之后、Bot 之前，`ProjectsIcon`）与项目右键「打开项目空间」→ `resolveV2Route("projects") → { kind: "projects" }`。侧栏原有项目 / 会话树不变。
 - 模板：Bot 页「左栏 + 详情」（`v2-bot-view / v2-bot-rail / v2-bot-item / v2-bot-main / v2-bot-btn / v2-bot-chips / v2-bot-input / v2-bot-form`）；设置页原语 `GroupLabel / Rows / SettingRow / Select / StatusChip`；新建用 `EditorialModal`，归档与保存 AGENTS.md 用 `askConfirm`，结果走 `pushToast`，常用 Bot 用 `BotAvatar`。样式 `projects.css`（抬头 / 摘要 / 页签）+ `project-sections.css`（分节 / 行 / 空状态），全走语义 Token。
 - 部件：`ProjectRail({ rail, selectedCwd, root, total, onSelect, onCreate })`（进行中的课题 / 常驻空间 / 已归档 + 底部工作区目录与总会话数）；右栏 `ProjectHub` = 抬头（名称、阶段、简介、路径、默认算力、「在此项目新建会话」）→ 4 项细线摘要 → 子页签
-  `ProjectOverviewTab`（会话筛选 全部 / 进行·待回复 / 其余 + 搜索 `deriveSessions` + 折叠，行菜单 = 侧栏会话菜单；`ProjectDeliveries`）、`ProjectKnowledgeTab`（资料待接 + 项目记忆）、`ProjectConfigTab`（简介 / 阶段、默认主机、访达、信任、常用 Bot、`ProjectAgentsFile`、归档）；`CreateProjectModal({ hosts, busy, onClose, onCreate })`。
+  `ProjectOverviewTab`（只放课题研究会话：筛选 全部 / 进行·待回复 / 其余 + 搜索 `deriveSessions` + 折叠，行菜单 = 侧栏会话菜单；T804c 起中栏不再渲染 `ProjectDeliveries`，交付产物统一收敛在右侧辅助栏 `ProjectSidePane`「近期交付」）、`ProjectKnowledgeTab`（资料待接 + 项目记忆）、`ProjectConfigTab`（简介 / 阶段、默认主机、访达、信任、常用 Bot、`ProjectAgentsFile`、归档）；`CreateProjectModal({ hosts, busy, onClose, onCreate })`。
 - 数据（`use-projects-view.ts`）：`useProjectsView()` = 侧栏同一份分组（`useSidebarSessionsData` → `arrangeProjectGroups`）+ 常驻日常空间 + 归档分组 + 选中项；`useProjectsLoad`（另读 `listAllSessions`，失败显示原因与重试）；
   `useProjectMemory(cwd)`（`memoryEntries`）、`useProjectDeliveries(ids)`（只汇总已加载会话的 `deliver_files`）、`useProjectBots(cwd)`（`useBotsStore.load`）；主机 `useComputeStore(selectHosts)`。
   `use-project-files.ts`：`useProjectTrustState(cwd)`（只读 `getProjectTrust`）、`useAgentsFile(cwd, trusted) → { state, replace }`（后端 `readProjectAgents`；状态 loading / untrusted / missing / tooLarge / error / ok）。
@@ -256,8 +256,17 @@
 
 - 挂载：侧栏一级入口「文献阅读」（`WorkbenchNav`，在「项目空间」之后、Bot 之前，`BookOpenLinearIcon`）→ `resolveV2Route("literature") → { kind: "literature" }`；对话右栏 `ResourceSidebar` 预览本地 `.pdf`/`.md` 时提供「精读」按钮调用 `useUiStore.getState().openLiteratureReader({ path, title, page, cwd })` 一键跳转。
 - 独立翻译模型：`useTranslationModelStore`（`literature/translation-model-store.ts`）统一封装 `getPi().getTranslationModel / setTranslationModel`（读写 `<agentDir>/settings.json` 下 `"drone".translationModel`），供 `settings/ProvidersTab` 第 4 行「文献翻译模型」与阅读器顶栏 `<TranslationModelChip />` 共用，双处实时同步；未配置时后端按 `translationModel → summaryModel → primaryModel` 三级回退。
-- 共享精读与划词翻译核：100% 复用 `knowledge/{use-pdf-reader,use-reader-highlights,PdfNoteReader,ReaderHighlightBar}` 与新增 `literature/{use-inline-translation,TranslationPopover}`（64 条 LRU 缓存、`AbortController` 取消过期请求、`Escape` 关闭、2px `StreamBar`、术语双语芯片、钉入右栏译注、存为项目记忆），同时赋能「文献阅读」与「知识与记忆」阅读器。
-- 外壳与伴读栏：`WorkbenchShell`（`defaultSideOpen`）+ `<LiteratureSidePane />`（译注与摘录按页码排序、点击跳页 + 伴读动作一键派发 `literature` Bot）。样式 `literature/literature.css`（`v2-lit-*`），文案 `literature.*`（`i18n/sections/literature-v2.*.ts`）。
+- 共享精读与划词翻译核：100% 复用 `knowledge/{use-pdf-reader,use-reader-highlights,PdfNoteReader,ReaderHighlightBar}` 与新增 `literature/{use-inline-translation,TranslationPopover}`（64 条 LRU 缓存、`AbortController` 取消过期请求、`Escape` 关闭、2px `StreamBar`、术语双语芯片、存为项目记忆）；T804b 起译文经 `upsertAutoNote`（`use-literature-actions.ts`）按原文自动去重写入并展开右栏「译注与摘录」，不再手动「钉入右栏」，同时赋能「文献阅读」与「知识与记忆」阅读器。
+- 外壳与伴读栏：`WorkbenchShell`（`defaultSideOpen`）+ `<LiteratureSidePane />`（译注与摘录按页码排序、点击跳页 + 伴读动作一键派发 `literature` Bot）。
+- 内联「问蜻蜓」（T804b）：`startBotSession("literature", scopedCwd, { navigate: false, activateInMainChat: false })` 建会话但不跳离阅读页，对话在本页右栏 `<LiteratureDragonflyPane />`（`literature-dragonfly.css`）内联进行；独立文献（无项目）的 `scopedCwd` 归属 `~/.drone/daily`。样式 `literature/literature.css`（`v2-lit-*`），文案 `literature.*`（`i18n/sections/literature-v2.*.ts`）。
+
+## 本批共用积木（T804a / T804c）
+
+- 边栏拖拽调宽 `useHorizontalResize(opts)`（`v2/sidebar-prefs.ts`）：Pointer Capture 拖动 + 双击重置 + 方向键微调，宽度持久化为本机偏好，支持 `reclampOnWindowResize` 在窗口缩窄时按当前视口动态重算展示宽度而不覆盖宽屏偏好；`WorkbenchShell` 右栏（`260px–min(720px,40%容器宽)`）、`WorkbenchNav` 左栏（`196px–min(360px,25vw)`，`<940px` 自动折叠为 `56px` 图标轨）与 `ResizableRail`（`min–min(max,26vw)`）共用。
+- 会话右栏 `SyncPanel`（无标题单栏，已移除「执行轨迹」页签）：依次「当前任务」`TodoChecklist`（实时 `todo`，`stores/transcript.ts` 派生；有链式派发时下接 `ChainTrajectorySection`）→ 交付产物 / 工作目录 `FoldersTree` → `<ContextView />`。
+- 预览头 `<PreviewPaneHeader target onBack />`（`conversation/SidePane.tsx`）：`← 返回` + 单行省略产物名；切会话自动 `clearResourcePreview()`。
+- Bot 右栏记忆直编 `BotSideMemorySection`（`v2/bots/BotSideMemorySection.tsx`）：复用 `MemoryEditor` 与 `memoryCreate / memoryEdit / memoryDelete`，行内「编辑 / 删除」+ 顶栏「新建 / 全部管理」。
+- 日程结构化事件卡 `WaitEventCard` + `RescheduleWaitModal`（`v2/schedule/`，样式 `wait-card.css`）：提炼单行标题、长指令折叠后用 `<MarkdownRender />` 渲染；动作 `triggerWaitNowSchedule / rescheduleWaitSchedule / cancelWaitSchedule`（`schedule-actions.ts`，宿主 `triggerWaitNow / updateWait / cancelWait`；改时间走 `EditorialModal`，取消先 `askConfirm`）。
 
 ## Bot B2–B4 渲染端切流（T783b）
 
@@ -266,7 +275,7 @@
   - 芯片菜单：`buildBotChoiceMenu(selectedBotId, bots, t, onPick, onManage)`（复用 `ContextMenu` 菜单模板），挂在 `ComposerChips` 的 `BotPickerChip`；`BotSettingsView` 详情头新增「发起独立会话」按钮；非 `main` 会话在 `ConversationBlock` 顶栏、`SidebarProjects` 侧栏会话行与 `AssistantMessage` 助手头展示对应 `BotAvatar` 与名称。
   - `@bot` 切流：`use-composer-controller.ts` 直接从 `useBotsStore` 读已启用非主 bot；`use-composer-send.ts` 改发 `/bot ask <id> <task>` 进当前会话，不再走已退役的旧面板 `dispatchSubagents` 通道。
 - **链式轨迹与 `handoff_report.steps`（`conversation/chain-trajectory.ts`、`conversation/ChainTrajectorySection.tsx`、`conversation/SyncPanel.tsx`、`components/bots/HandoffReport.tsx`）**：
-  - 纯函数 `extractChainNodes(steps)` / `extractChainNodesFromRuns(runs, existing)` / `orderChainNodes(nodes)` 解析 `subagent` `details`（`runId` / `parentRunId` / `from` / `to` / `round` / `verdict` / `status` / `handoffId`）；`SyncPanel` 执行轨迹页签内按父子缩进展示，点击「查看交接结论」复用 `EditorialModal` + `HandoffCard`。
+  - 纯函数 `extractChainNodes(steps)` / `extractChainNodesFromRuns(runs, existing)` / `orderChainNodes(nodes)` 解析 `subagent` `details`（`runId` / `parentRunId` / `from` / `to` / `round` / `verdict` / `status` / `handoffId`）；`SyncPanel`「当前任务」下按父子缩进展示，点击「查看交接结论」复用 `EditorialModal` + `HandoffCard`。
   - `HandoffReportBlock` 渲染结构化 `report.steps`（`#n`、`done`/`skipped`/`blocked` 徽标与 `note`），并在 `stepsSummary.incomplete` 时显示缺失步骤警示条。
 - **研究事项与「等你定」（`stores/items.ts`、`blocks/ItemsPanel.tsx`、`blocks/HomeBlock.tsx`）**：
   - `useItemsStore { items, waits, needsYouCount, loading, loaded, answeringId, load, answer, subscribe }` + 纯分组 `groupItems` / `armedWaitsByItem`（对接 `window.pi.{listItems,listWaits,answerItem,onItemsChanged}`）。
@@ -274,3 +283,41 @@
 - **双向溯源记忆与 Bot 提议卡片（`knowledge/{MemoryLayer,MemoryRow,MemoryEditor,use-memory-layer}`、`conversation/BotProposalCard.tsx`）**：
   - `MemoryRow` 展示 `entry.sources` 溯源标签，点击触发同源反查；`MemoryLayer` 新增「按来源反查」条调用 `useMemorySourceSearch` → `window.pi.memoryFindBySource`；`MemoryEditor` 支持查看与增删 `sources`。
   - `BotProposalCard` 识别 `BOT_PROPOSAL_CUSTOM_TYPE`（`"pi-bots:proposal"`，挂在 `MessageItem` 与 `AssistantMessage`），展示草稿元数据、冲突提示与可折叠 Markdown 预览，确认创建调用 `window.pi.createBotFromProposal`（冲突走 `askConfirm` 弹窗模板），成功后刷新 `useBotsStore` 并提供「打开 Bot 设置 / 立即对话」快捷按钮。
+
+## 二轮细修共用积木与接口（T805a–T805g）
+
+- **统一内分栏拖拽容器 `ResizableRail`（T805a / T805g，`v2/shell/ResizableRail.tsx` + `sidebar-prefs.ts` + `sidebar.css`）**：
+  - Props：`{ storageKey, defaultWidth, min, max, testId, ariaLabel?, className?, children }`，底层复用 `useHorizontalResize`（Pointer Capture 拖动、双击重置、方向键微调 + `localStorage` 持久化 + `reclampOnWindowResize` 随视口 `26vw` 重钳制，CSS `clamp(176px, var(--v2-rail-w), 32%)`）；`BotRail`、`ProjectRail`、`HostRail` 与 `SettingsSheet` 共用。
+  - 会话去冗：`SyncPanel` 移除任务进度条（仅保留 `done/total` 计数），`ProcessBlock` 与 `V2TurnFooter` 移除耗时/上下文百分比展示。
+- **文献阅读记录与目录导览（T805b，`v2/literature/{LiteratureTopbar,LiteratureOutlineBox,LiteratureTrailCards,use-reading-trail,passage-jump}`）**：
+  - `useReadingTrail(paperKey)` 维护无悬浮弹窗的按序阅读记录（`#1, #2…`，含原文摘录、译文、页码与高亮关联）；`useLiteraturePrefs` 持久化 `[划词即译]` 与 `[译后高亮]` 开关。
+  - `LiteratureOutlineBox`（原生 `<details>` 折叠）在右栏顶置「阅读目录」与「文章章节」（`literature-sections.ts`），点击记录或 `[跳至原文 ↵]` 经 `passage-jump.ts` 滚动至目标页并触发脉冲定位。
+- **Bot 右栏文档、记忆排序与项目会话目录（T805c，`v2/bots/BotSideDocPane.tsx`、`v2/knowledge/MemorySortBar.tsx`、`v2/projects/ProjectSessionOutline.tsx`）**：
+  - `BotSideDocPane({ target, onClose, ... })` 统一承接 `soul.md` 与记忆条目右栏预览/编辑/保存（共用 `DocShell` + `<MarkdownRender final fade={false} />` + `field-sizing: content`），中栏 `SoulSection` 改为超链接摘要行；记忆改动走 `useBotMemory`，soul 保存走 `saveBotPatch`。
+  - `MemorySortBar`（复用 `Segmented`，状态 `memory-sort.ts` 持久化至 `localStorage["drone.v2.memory.sort"]`）提供按分组/时间/来源排序并展示条数徽标。
+  - `ProjectSessionOutline` 提供时间分桶（进行中/今天/近 7 天/更早）与行内/右栏会话目录；读取顺序为已载入 transcript → `getSessionMessages` → `previewFile` 解析 `.jsonl`（`session-jsonl-toc.ts`）。
+- **模型提供商重登、胶囊筛选与单模型配置（T805d，`v2/settings/{ProviderEditorForm,ProviderModelPicker}`；旧 `ModelConfigPopover` 已于三轮 T806c 替换为内联 `ModelInlinePanel`）**：
+  - `ProviderRow` 对已配置交互登录提供商常显 `[重新登录]`；`ProviderModelPicker({ provider, onModelsAdded })` 读取 `useSettingsStore.modelPrefs`，提供四档胶囊筛选（供应商列表 / 仅所选 / 每系最新 / 仅看用量）、搜索、`全选/全不选` 与选中聚焦配置。
+  - 原 `ModelConfigPopover` 浮窗已于 T806c 彻底移除，改为平铺于 `.v2-pm-chips` 正下方的 `ModelInlinePanel`（见下方三轮细修小节）。
+- **技能上游仓库跳转与纯净预览（T805e，`v2/skills/{SkillPreviewPane,CapabilityRow,capability-items}`；T806d 进一步补齐行内真实仓库超链接与单技能更新）**：
+  - 后端 `skill-repository-url.ts` 解析上游仓库 URL 与来源标签；`SkillPreviewPane` 展示来源仓库跳转按钮，移除中段冗余 Bot 分配与简介保存表单，直接渲染 `SKILL.md` 正文。
+- **首页研究事项关闭、收起与跳转结果页（T805f，`v2/blocks/{ItemsPanel,item-navigation}` + `stores/items.ts`）**：
+  - `useItemsStore` 新增 `closingId`、`panelCollapsed`（`sessionStorage` 持久化）、`closeItem(itemId)`（IPC `items:closeItem` 主帧守卫）与 `setPanelCollapsed`。
+  - `ItemsPanel` 顶栏新增 `[收起 ×]`（收起态显示紧凑药丸条与新 `needs_you` 徽标），卡片新增 `[查看结果 ↗ / 进入任务 ↗ / 打开项目 ↗]`（`jumpToItemResult` 三级回退：会话+自动预览最新产物 / 仅产物预览 / 项目空间）与 `[关闭 / 移除]`（未结项走 `askConfirm`）；`MobileInboxView` 同步补齐。
+- **非全屏窗口与全屏切换自适应（T805g，`main/window.ts`、`WorkbenchNav`、`WorkbenchShell`、`window-adaptive.css`）**：
+  - 初始窗口 `computeInitialWindowSize(workArea?)` 按主显示器工作区 `86%` 留白计算舒适非全屏尺寸；原 `<980px`/`<1140px` 桌面浮层抽屉与 `ModelConfigPopover` 视口钳制已分别由三轮 T806a（全桌面 `>=640px` 同图层 `embedded` 三栏挤压）与 T806c（内联 `ModelInlinePanel`）替代。
+  - `window-adaptive.css` 为 `.v2-convo-main` / `.v2-home` / `.v2-bot-main` / `.v2-cap-view` / `.v2-set-main` 启用 `container-type: inline-size` 与 `clamp()` 流体留白、`@container (max-width: 580px)` 2×2 KPI 与行内折行，以及弹窗/设置抽屉/引导框避让 macOS 红绿灯（`44px`）。
+
+## 三轮细修共用积木与接口（T806a / T806c / T806d / T806e）
+
+- **桌面端全尺寸左中右同图层挤压与三轨拖拽（T806a，`WorkbenchShell`、`WorkbenchNav`、`ResizableRail`、`useHorizontalResize`）**：
+  - `WorkbenchShell` 在桌面端（`>=640px`）恒为 `data-mode="embedded"` 静态 flex 同平面挤压，彻底移除桌面端右栏浮层抽屉，仅 `<640px` 移动端保留抽屉；`WorkbenchNav`、`ResizableRail`（`38vw` 上限动态钳制）与 `WorkbenchShell` 右栏统一复用 `useHorizontalResize` 实现三道分栏指针拖拽调宽与视口重钳制。
+- **提供商内联模型测试/配置面板与上游同步（T806c，`v2/settings/ModelInlinePanel.tsx`、`ProviderModelPicker`、`stores/settings.ts`）**：
+  - `ModelInlinePanel` 平铺于 `.v2-pm-chips` 正下方，承接单模型与已选模型批量连通测试、`Switch` 图片输入模型开关、`Segmented`/自定义输入上下文窗口覆写，彻底移除 `ModelConfigPopover` 弹出子窗与 `ModelRowsEditor`。
+  - `useSettingsStore.syncProviderModels` 对接 `SettingsContract.syncProviderModels`（主帧守卫 IPC → `provider-model-sync.ts`）一键同步上游模型列表并保留现有启用与覆写偏好。
+- **技能真实仓库超链接与单技能更新（T806d，`backend/services/skill-repository-url.ts`、`CapabilityRow`、`SkillPreviewPane`、`skill-actions.ts`、`main/skill-updater.ts`）**：
+  - `skill-repository-url.ts` 结合 `realpathSync`、worktree `commondir`、`.skill-lock.json` 与 `repositories.json` 解析技能真实上游仓库，不再一刀切误标「用户自己」。
+  - `CapabilityRow` 行内直接展示可点击的 `owner/repo ↗` 仓库超链接，并与 `SkillPreviewPane` 底部操作栏共享 `[更新]` 按钮（`updateSkillItem` → `PackagesContract.updateInstalledSkill` 主帧守卫 `skill-updater.ts`）。
+- **Bot 页统一单条 `MEMORY.md` 总文档与实时行列字数（T806e，`v2/bots/{unified-memory-doc.ts,BotSideMemorySection.tsx,BotSidePane.tsx,BotSideDocPane.tsx}`、`backend/session-engine/harness/durable-memory-block.ts`）**：
+  - `unified-memory-doc.ts`（`serializeUnifiedMemoryDoc / parseUnifiedMemoryDoc / diffUnifiedMemoryDoc / syncUnifiedMemoryDoc`）将全部记忆条目无损双向同步为单篇 Markdown 总文档 `MEMORY.md`。
+  - `BotSidePane` 与 `BotMemoryDocCard` 并列呈现 `soul.md` 与单条总文档 `MEMORY.md` 摘要卡片；点击后由 `BotSideDocPane` 直接进入编辑态（只读项目 Bot 保持预览态，内置 Bot 首次保存先复制为用户覆盖版，不改写随包原件），底栏 `.v2-bot-doc-foot` 实时显示 `{lines} 行 · {chars} 字`；后端主/子会话经 `durable-memory-block.ts` 整块读取完整持久记忆并加固记忆生成链路。

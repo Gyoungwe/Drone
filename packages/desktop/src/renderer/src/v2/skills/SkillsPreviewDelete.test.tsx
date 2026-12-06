@@ -24,7 +24,17 @@ const userSkill: LoadedSkill = {
 	scope: "user",
 	source: "auto",
 	repository: "https://github.com/example/enclosing-workspace",
+	repositoryPath: "skills/my-rna-skill/SKILL.md",
 	path: "/home/u/.pi/agent/skills/my-rna-skill/SKILL.md",
+	disableModelInvocation: false,
+};
+
+const localOnlySkill: LoadedSkill = {
+	name: "local-draft-skill",
+	description: "纯本地自建技能",
+	scope: "user",
+	source: "local",
+	path: "/home/u/.pi/agent/skills/local-draft-skill/SKILL.md",
 	disableModelInvocation: false,
 };
 
@@ -87,6 +97,19 @@ function setup() {
 		removeUserSkill: vi.fn(async () => undefined),
 		removeMcpServer: vi.fn(async () => ({ ...mcpConfig, servers: [] })),
 		setMcpServerEnabled: vi.fn(async () => mcpConfig),
+		openResourceExternal: vi.fn(async () => undefined),
+		fileAction: vi.fn(async () => null),
+		updateInstalledSkill: vi.fn(async () => ({
+			name: "my-rna-skill",
+			repository: "https://github.com/example/enclosing-workspace",
+			updatedFiles: 2,
+		})),
+		updateResearchSkills: vi.fn(async () => undefined),
+		updateSkillRepository: vi.fn(async () => ({
+			repository: { id: "r1" },
+			changedFiles: [],
+			restartedRequired: true,
+		})),
 	};
 	vi.stubGlobal("pi", pi);
 	return pi;
@@ -95,7 +118,10 @@ function setup() {
 beforeEach(() => {
 	useI18nStore.setState({ language: "zh" });
 	useSessionsStore.setState({ cwd: null });
-	useSettingsStore.setState({ skills: [userSkill, builtinSkill], refresh: async () => undefined });
+	useSettingsStore.setState({
+		skills: [userSkill, localOnlySkill, builtinSkill],
+		refresh: async () => undefined,
+	});
 	useCatalogStore.setState({
 		configuredPackages: [{ source: "npm:@gyoungwe/knowledge", scope: "user" }],
 		refreshConfiguredPackages: async () => undefined,
@@ -124,11 +150,69 @@ describe("V2 skills — collapsible right preview pane & unified delete", () => 
 		expect(within(aside).getByText("用户级")).toBeTruthy();
 		expect(await within(aside).findByText(/Runs DESeq2 quality checks/)).toBeTruthy();
 		expect(within(aside).queryByText(/Frontmatter line/)).toBeNull();
+		// 右栏精简：不再展示 Bot 分配条与简介编辑区
+		expect(within(aside).queryByTestId("v2-cap-brief")).toBeNull();
+		expect(within(aside).queryByText("Bot 分配")).toBeNull();
 
-		const closeBtn = screen.getByTestId("v2-side-toggle");
-		expect(closeBtn).toBeTruthy();
-		fireEvent.click(closeBtn);
+		// 来源仓库链接与顶部「仓库 ↗」均可跳转上游仓库
+		const expectedRepoUrl = "https://github.com/example/enclosing-workspace/tree/HEAD/skills/my-rna-skill";
+		fireEvent.click(within(aside).getByTestId("v2-skill-preview-repo-link"));
+		expect(pi.openResourceExternal).toHaveBeenCalledWith(expectedRepoUrl);
+		fireEvent.click(within(aside).getByTestId("v2-skill-preview-repo"));
+		expect(pi.openResourceExternal).toHaveBeenCalledTimes(2);
+
+		// 「← 关闭」按钮关闭预览栏
+		fireEvent.click(within(aside).getByTestId("v2-skill-preview-close"));
 		await waitFor(() => expect(screen.queryByTestId("v2-shell-aside")).toBeNull());
+	});
+});
+
+describe("V2 skills — inline origin links, local labels & update button", () => {
+	it("shows inline repo hyperlink and update button for repo skills, and real local origin labels for non-repo skills", async () => {
+		const pi = setup();
+		render(<SkillsView />);
+
+		// 行内直接显示可点击的仓库超链接 owner/repo ↗
+		const originLink = await screen.findByTestId("v2-cap-origin-skill:my-rna-skill");
+		expect(originLink.tagName).toBe("BUTTON");
+		expect(originLink.textContent).toBe("example/enclosing-workspace ↗");
+		fireEvent.click(originLink);
+		expect(pi.openResourceExternal).toHaveBeenCalledWith(
+			"https://github.com/example/enclosing-workspace/tree/HEAD/skills/my-rna-skill",
+		);
+
+		// 行内右侧提供一键「更新」按钮，点击触发 updateInstalledSkill
+		const updateBtn = await screen.findByTestId("v2-cap-update-skill:my-rna-skill");
+		expect(updateBtn.textContent).toBe("更新");
+		fireEvent.click(updateBtn);
+		await waitFor(() =>
+			expect(pi.updateInstalledSkill).toHaveBeenCalledWith({
+				name: "my-rna-skill",
+				skillPath: userSkill.path,
+				repoUrl: "https://github.com/example/enclosing-workspace/tree/HEAD/skills/my-rna-skill",
+			}),
+		);
+
+		// 无仓库技能：本地目录显示「本地」，内置技能显示「内置」，不再错误显示「用户自己」
+		const localOrigin = await screen.findByTestId("v2-cap-origin-skill:local-draft-skill");
+		expect(localOrigin.textContent).toBe("本地");
+		expect(screen.queryByTestId("v2-cap-update-skill:local-draft-skill")).toBeNull();
+		const builtinOrigin = await screen.findByTestId("v2-cap-origin-skill:core-builtin");
+		expect(builtinOrigin.textContent).toBe("内置");
+
+		const localRow = await screen.findByTestId("v2-cap-skill:local-draft-skill");
+		fireEvent.click(within(localRow).getByText("local-draft-skill"));
+		const aside = await screen.findByTestId("v2-shell-aside");
+		expect(within(aside).getByText("技能来源")).toBeTruthy();
+		expect(within(aside).getByText("本地目录")).toBeTruthy();
+		expect(within(aside).queryByText("用户自己")).toBeNull();
+		expect(within(aside).queryByTestId("v2-skill-preview-repo")).toBeNull();
+
+		// 点击仓库技能时右栏底部也包含「更新」按钮
+		const repoRow = await screen.findByTestId("v2-cap-skill:my-rna-skill");
+		fireEvent.click(within(repoRow).getByText("my-rna-skill"));
+		const repoAside = await screen.findByTestId("v2-shell-aside");
+		expect(within(repoAside).getByTestId("v2-cap-update-skill:my-rna-skill")).toBeTruthy();
 	});
 
 	it("deletes user skill and MCP server only after confirmation", async () => {
@@ -158,5 +242,31 @@ describe("V2 skills — collapsible right preview pane & unified delete", () => 
 			expect(btn.hasAttribute("disabled")).toBe(true);
 			expect(btn.getAttribute("title")).toBe("内置项随应用提供，不可删除");
 		}
+	});
+});
+
+describe("SkillsView repository URL sanitization", () => {
+	it("sanitizes traversal repositoryPath segments and rejects control-char URLs", async () => {
+		const pi = setup();
+		useSettingsStore.setState({
+			skills: [
+				{
+					...userSkill,
+					name: "traversal-skill",
+					repository: "https://github.com/example/repo",
+					repositoryPath: "../../etc/passwd",
+				},
+				{
+					...userSkill,
+					name: "ctrl-skill",
+					repository: "https://github.com/example/repo\r\n",
+				},
+			],
+		});
+		render(<SkillsView />);
+		fireEvent.click(await screen.findByTestId("v2-cap-repo-skill:traversal-skill"));
+		expect(pi.openResourceExternal).toHaveBeenCalledWith("https://github.com/example/repo");
+		const ctrlBtn = await screen.findByTestId("v2-cap-repo-skill:ctrl-skill");
+		expect(ctrlBtn.hasAttribute("disabled")).toBe(true);
 	});
 });

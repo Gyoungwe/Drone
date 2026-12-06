@@ -1,184 +1,78 @@
 import "./literature.css";
 import "./literature-popover.css";
-import { type DragEvent, type MouseEvent, useCallback, useRef, useState } from "react";
-import { type ContextMenuGroups, useContextMenuStore } from "../../components/ui/ContextMenu";
+import { type DragEvent, useCallback, useMemo, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import type { ReaderHighlight } from "../knowledge/types";
 import { WorkbenchShell } from "../shell/WorkbenchShell";
 import { LiteratureCanvas, LiteratureEmptyState, type OpenLiteraturePaper } from "./LiteratureCanvas";
-import { LiteratureSidePane, type LiteratureSideTab } from "./LiteratureSidePane";
+import { LiteratureSidePane } from "./LiteratureSidePane";
+import { LiteratureSideTabs, LiteratureTopbar, openRecentContextMenu } from "./LiteratureTopbar";
+import type { PaperSection } from "./literature-sections";
+import { type RecentPaper, readRecentPapers } from "./literature-storage";
+import { type PassageJumpTarget, parsePageNum } from "./passage-jump";
 import {
-	type PinnedTranslationNote,
-	type RecentPaper,
-	readAutoTranslatePref,
-	readPinnedNotes,
-	readRecentPapers,
-	writeAutoTranslatePref,
-} from "./literature-storage";
-import { TranslationModelChip } from "./TranslationModelChip";
-import {
+	resolveScopedPaperCwd,
 	useLiteratureDispatchActions,
-	useLiteratureNoteActions,
 	usePaperLoader,
 } from "./use-literature-actions";
+import { useLiteraturePrefs } from "./use-literature-prefs";
+import { buildReadingTrail, type TrailEntry, useReadingTrail } from "./use-reading-trail";
 
 function extractDroppedFilePath(file: File): string | null {
 	const withPath = file as File & { path?: unknown };
 	return typeof withPath.path === "string" && withPath.path.trim() ? withPath.path.trim() : null;
 }
 
-function openRecentContextMenu(
-	event: MouseEvent<HTMLButtonElement>,
-	recent: readonly RecentPaper[],
-	activePath: string | undefined,
-	emptyLabel: string,
-	onOpen: (target: { path: string; title?: string; page?: number; cwd?: string }) => void,
-) {
-	const rect = event.currentTarget.getBoundingClientRect();
-	const groups: ContextMenuGroups =
-		recent.length === 0
-			? [[{ id: "recent-empty", label: emptyLabel, disabled: true, onSelect: () => undefined }]]
-			: [
-					recent.map((item) => ({
-						id: `recent-${item.path}`,
-						label: item.title,
-						hint: item.ext,
-						checked: activePath === item.path,
-						onSelect: () =>
-							onOpen({ path: item.path, title: item.title, page: item.lastPage, cwd: item.cwd }),
-					})),
-				];
-	useContextMenuStore.getState().open(rect.left, rect.bottom + 6, groups);
-}
-
-function LiteratureTopbar(props: {
-	paper: OpenLiteraturePaper | null;
-	autoTranslate: boolean;
-	onPickFile: () => void;
-	onOpenRecent: (event: MouseEvent<HTMLButtonElement>) => void;
-	onToggleAuto: () => void;
-	onAskBot: () => void;
-}) {
-	const t = useT();
-	const { paper, autoTranslate, onPickFile, onOpenRecent, onToggleAuto, onAskBot } = props;
-	return (
-		<div className="v2-lit-topbar" role="toolbar" aria-label={t("literature.title")}>
-			<div className="v2-lit-topbar-group">
-				<button
-					type="button"
-					className="v2-cap-btn is-small"
-					data-testid="lit-open-file"
-					onClick={onPickFile}
-				>
-					{t("literature.openFile")}
-				</button>
-				<button
-					type="button"
-					className="v2-cap-btn is-small"
-					data-testid="lit-recent-btn"
-					onClick={onOpenRecent}
-				>
-					{t("literature.recentLabel")} ▾
-				</button>
-				{paper && (
-					<span className="v2-lit-doc-title" title={paper.path}>
-						{paper.title}
-					</span>
-				)}
-			</div>
-			<div className="v2-lit-topbar-group">
-				<button
-					type="button"
-					className="v2-cap-btn is-small"
-					aria-pressed={autoTranslate}
-					title={t("literature.autoTranslateHint")}
-					data-testid="lit-auto-translate-toggle"
-					onClick={onToggleAuto}
-				>
-					{t("literature.autoTranslate")}
-				</button>
-				<TranslationModelChip />
-				<button
-					type="button"
-					className="v2-cap-btn is-primary is-small"
-					disabled={!paper}
-					title={t("literature.askDragonflyHint")}
-					data-testid="lit-ask-dragonfly-btn"
-					onClick={onAskBot}
-				>
-					{t("literature.askDragonflyBot")}
-				</button>
-			</div>
-		</div>
-	);
-}
-
-function LiteratureSideTabs({
-	tab,
-	onChange,
-}: {
-	tab: LiteratureSideTab;
-	onChange: (t: LiteratureSideTab) => void;
-}) {
-	const t = useT();
-	return (
-		<div className="v2-lit-side-tabs" role="tablist" aria-label={t("literature.side.label")}>
-			<button
-				type="button"
-				role="tab"
-				aria-selected={tab === "notes"}
-				className={`v2-lit-side-tab${tab === "notes" ? " is-active" : ""}`}
-				onClick={() => onChange("notes")}
-			>
-				{t("literature.side.tabNotes")}
-			</button>
-			<button
-				type="button"
-				role="tab"
-				aria-selected={tab === "actions"}
-				className={`v2-lit-side-tab${tab === "actions" ? " is-active" : ""}`}
-				onClick={() => onChange("actions")}
-			>
-				{t("literature.side.tabActions")}
-			</button>
-		</div>
-	);
-}
-
 function initialPaper(): OpenLiteraturePaper | null {
 	const first = readRecentPapers()[0];
 	return first
-		? { path: first.path, title: first.title, ext: first.ext, cwd: first.cwd, initialPage: first.lastPage }
+		? {
+				path: first.path,
+				title: first.title,
+				ext: first.ext,
+				cwd: resolveScopedPaperCwd(first.path, first.cwd),
+				initialPage: first.lastPage,
+			}
 		: null;
 }
 
-function useLiteratureViewState() {
-	const cwd = useSessionsStore((s) => s.cwd);
-	const [recent, setRecent] = useState<RecentPaper[]>(() => readRecentPapers());
-	const [paper, setPaper] = useState<OpenLiteraturePaper | null>(initialPaper);
+function useJumpTarget(paperPath: string | null) {
+	const [jump, setJump] = useState<(PassageJumpTarget & { path: string }) | null>(null);
+	const jumpTo = useCallback(
+		(page: number | null, text: string) => {
+			if (!paperPath) return;
+			setJump((prev) => ({ path: paperPath, page, text, nonce: (prev?.nonce ?? 0) + 1 }));
+		},
+		[paperPath],
+	);
+	const jumpToSource = useCallback(
+		(pageOrRange: string, text: string) => jumpTo(parsePageNum(pageOrRange), text),
+		[jumpTo],
+	);
+	const target = jump && jump.path === paperPath ? jump : null;
+	return { target, jumpTo, jumpToSource };
+}
+
+function useCompanionBinding(paperPath: string | null) {
+	const [companionByPaper, setCompanionByPaper] = useState<Record<string, string>>({});
+	const bindCompanionSession = useCallback((path: string, sessionId: string) => {
+		setCompanionByPaper((prev) => ({ ...prev, [path]: sessionId }));
+	}, []);
+	const rawCompanionId = paperPath ? (companionByPaper[paperPath] ?? null) : null;
+	const companionSessionId = useSessionsStore((state) =>
+		rawCompanionId && state.sessions.some((s) => s.sessionId === rawCompanionId) ? rawCompanionId : null,
+	);
+	return { companionSessionId, bindCompanionSession };
+}
+
+/** 画布回传的页码、高亮与章节。 */
+function useCanvasSync() {
 	const [currentPage, setCurrentPage] = useState(1);
 	const [numPages, setNumPages] = useState<number | null>(null);
-	const [jumpPageNonce, setJumpPageNonce] = useState<{ page: number; nonce: number } | null>(null);
-	const [autoTranslate, setAutoTranslate] = useState(() => readAutoTranslatePref());
-	const [sideTab, setSideTab] = useState<LiteratureSideTab>("notes");
-	const [notes, setNotes] = useState<PinnedTranslationNote[]>(() =>
-		paper ? readPinnedNotes(paper.path) : [],
-	);
+	const [sections, setSections] = useState<readonly PaperSection[]>([]);
 	const [highlights, setHighlights] = useState<readonly ReaderHighlight[]>([]);
-	const [dragging, setDragging] = useState(false);
 	const removeHighlightRef = useRef<(id: string) => void>(() => undefined);
-	const openPaper = usePaperLoader(
-		cwd,
-		setPaper,
-		setCurrentPage,
-		setNumPages,
-		setNotes,
-		setHighlights,
-		setRecent,
-	);
-	const noteActions = useLiteratureNoteActions(paper, setNotes, setSideTab);
-	const dispatch = useLiteratureDispatchActions(cwd, paper, currentPage, openPaper);
 	const handlePageMeta = useCallback((page: number, total: number | null) => {
 		setCurrentPage(page);
 		setNumPages(total);
@@ -190,31 +84,96 @@ function useLiteratureViewState() {
 		},
 		[],
 	);
+	return {
+		currentPage,
+		setCurrentPage,
+		numPages,
+		setNumPages,
+		sections,
+		setSections,
+		highlights,
+		setHighlights,
+		removeHighlightRef,
+		handlePageMeta,
+		handleHighlightsSync,
+	};
+}
+
+function useEntryFocus(prefs: ReturnType<typeof useLiteraturePrefs>, focusTrailId: (id: string) => void) {
+	const { setSideTab, setSideOpen } = prefs;
+	return useCallback(
+		(entry: TrailEntry) => {
+			setSideOpen(true);
+			setSideTab(entry.kind === "note" ? "notes" : "dragonfly");
+			focusTrailId(entry.id);
+		},
+		[focusTrailId, setSideOpen, setSideTab],
+	);
+}
+
+function useLiteratureViewState() {
+	const [recent, setRecent] = useState<RecentPaper[]>(() => readRecentPapers());
+	const [paper, setPaper] = useState<OpenLiteraturePaper | null>(initialPaper);
+	const sync = useCanvasSync();
+	const { currentPage } = sync;
+	const prefs = useLiteraturePrefs();
+	const openPaper = usePaperLoader(
+		setPaper,
+		sync.setCurrentPage,
+		sync.setNumPages,
+		sync.setHighlights,
+		setRecent,
+	);
+	const { companionSessionId, bindCompanionSession } = useCompanionBinding(paper?.path ?? null);
+	const trail = useReadingTrail({ paper, setSideTab: prefs.setSideTab, setSideOpen: prefs.setSideOpen });
+	const trailEntries = useMemo(
+		() => buildReadingTrail(trail.notes, trail.anchors),
+		[trail.notes, trail.anchors],
+	);
+	const jump = useJumpTarget(paper?.path ?? null);
+	const dispatch = useLiteratureDispatchActions({
+		paper,
+		currentPage,
+		openPaper,
+		companionSessionId,
+		bindCompanionSession,
+		setSideTab: prefs.setSideTab,
+		setSideOpen: prefs.setSideOpen,
+		onAnchor: trail.recordAnchor,
+	});
+	const focusEntry = useEntryFocus(prefs, trail.focusEntry);
 	const handleDrop = (event: DragEvent<HTMLDivElement>) => {
 		event.preventDefault();
-		setDragging(false);
+		prefs.setDragging(false);
 		const file = event.dataTransfer.files?.[0];
 		const droppedPath = file ? extractDroppedFilePath(file) : null;
-		if (droppedPath && file) openPaper({ path: droppedPath, title: file.name, cwd: cwd ?? undefined });
+		if (droppedPath && file) openPaper({ path: droppedPath, title: file.name });
 	};
 	return {
 		recent,
 		paper,
-		page: { current: currentPage, total: numPages, jump: jumpPageNonce, setJump: setJumpPageNonce },
-		prefs: { autoTranslate, setAutoTranslate, sideTab, setSideTab, dragging, setDragging },
-		notes,
-		highlights,
-		removeHighlightRef,
+		companionSessionId,
+		page: { current: currentPage, total: sync.numPages },
+		sections: sync.sections,
+		setSections: sync.setSections,
+		prefs,
+		trail,
+		trailEntries,
+		jump,
+		focusEntry,
+		highlights: sync.highlights,
+		removeHighlightRef: sync.removeHighlightRef,
 		openPaper,
-		handlePageMeta,
-		handleHighlightsSync,
+		handlePageMeta: sync.handlePageMeta,
+		handleHighlightsSync: sync.handleHighlightsSync,
 		handleDrop,
-		...noteActions,
 		...dispatch,
 	};
 }
 
-function LiteratureDropBody({ s }: { s: ReturnType<typeof useLiteratureViewState> }) {
+type ViewState = ReturnType<typeof useLiteratureViewState>;
+
+function LiteratureDropBody({ s }: { s: ViewState }) {
 	const t = useT();
 	return (
 		/* biome-ignore lint/a11y/noStaticElementInteractions: dropzone wraps reader canvas */
@@ -237,10 +196,12 @@ function LiteratureDropBody({ s }: { s: ReturnType<typeof useLiteratureViewState
 					key={s.paper.path}
 					paper={s.paper}
 					autoTranslate={s.prefs.autoTranslate}
-					jumpPageNonce={s.page.jump}
+					highlightOnTranslate={s.prefs.highlightOnTranslate}
+					jumpTarget={s.jump.target}
 					onPageMeta={s.handlePageMeta}
 					onHighlightsSync={s.handleHighlightsSync}
-					onPinNote={s.handlePinNote}
+					onSections={s.setSections}
+					onTranslate={s.trail.translate}
 					onSaveMemory={s.handleSaveMemory}
 					onAskDragonfly={(sel) => s.handleAskDragonfly(undefined, sel)}
 				/>
@@ -257,6 +218,40 @@ function LiteratureDropBody({ s }: { s: ReturnType<typeof useLiteratureViewState
 	);
 }
 
+function LiteratureSide({ s }: { s: ViewState }) {
+	return (
+		<LiteratureSidePane
+			tab={s.prefs.sideTab}
+			paper={s.paper}
+			currentPage={s.page.current}
+			numPages={s.page.total}
+			notes={s.trail.notes}
+			anchors={s.trail.anchors}
+			trail={s.trailEntries}
+			sections={s.sections}
+			highlights={s.highlights}
+			trailOrder={s.prefs.trailOrder}
+			focus={s.trail.focus}
+			companionSessionId={s.companionSessionId}
+			companionSending={s.companionSending}
+			onTrailOrder={s.prefs.setTrailOrder}
+			onFocusEntry={s.focusEntry}
+			onJumpSource={s.jump.jumpToSource}
+			onJumpSection={(section) => s.jump.jumpTo(section.page, section.title)}
+			onJumpPage={(page) => s.jump.jumpTo(page, "")}
+			onRetryNote={s.trail.retryNote}
+			onRemoveNote={s.trail.removeNote}
+			onSaveNoteMemory={(note) => s.handleSaveMemory(note.sourceText, note.pageOrRange, note.translation)}
+			onRemoveHighlight={(id) => s.removeHighlightRef.current(id)}
+			onSaveHighlightMemory={(item) => s.handleSaveMemory(item.text, item.pageOrRange)}
+			onAskPrompt={(prompt) => s.handleAskDragonfly(prompt)}
+			onSendFollowUp={s.handleSendFollowUp}
+			onAbortDragonfly={s.handleAbortDragonfly}
+			onOpenCompanionInChat={s.handleOpenCompanionInChat}
+		/>
+	);
+}
+
 export function LiteratureView() {
 	const t = useT();
 	const s = useLiteratureViewState();
@@ -268,38 +263,21 @@ export function LiteratureView() {
 				<LiteratureTopbar
 					paper={s.paper}
 					autoTranslate={s.prefs.autoTranslate}
+					highlightOnTranslate={s.prefs.highlightOnTranslate}
 					onPickFile={s.pickLocalFile}
 					onOpenRecent={(e) =>
 						openRecentContextMenu(e, s.recent, s.paper?.path, t("literature.recentEmpty"), s.openPaper)
 					}
-					onToggleAuto={() =>
-						s.prefs.setAutoTranslate((prev) => {
-							writeAutoTranslatePref(!prev);
-							return !prev;
-						})
-					}
+					onToggleAuto={s.prefs.toggleAutoTranslate}
+					onToggleHighlight={s.prefs.toggleHighlightOnTranslate}
 					onAskBot={() => s.handleAskDragonfly()}
 				/>
 			}
 			sideHeader={<LiteratureSideTabs tab={s.prefs.sideTab} onChange={s.prefs.setSideTab} />}
 			sideLabel={t("literature.side.label")}
-			defaultSideOpen
-			side={
-				<LiteratureSidePane
-					tab={s.prefs.sideTab}
-					paper={s.paper}
-					currentPage={s.page.current}
-					numPages={s.page.total}
-					notes={s.notes}
-					highlights={s.highlights}
-					onJumpPage={(page) => s.page.setJump((prev) => ({ page, nonce: (prev?.nonce ?? 0) + 1 }))}
-					onRemoveNote={s.handleRemoveNote}
-					onSaveNoteMemory={(note) => s.handleSaveMemory(note.sourceText, note.pageOrRange, note.translation)}
-					onRemoveHighlight={(id) => s.removeHighlightRef.current(id)}
-					onSaveHighlightMemory={(item) => s.handleSaveMemory(item.text, item.pageOrRange)}
-					onAskPrompt={(prompt) => s.handleAskDragonfly(prompt)}
-				/>
-			}
+			sideOpen={s.prefs.sideOpen}
+			onSideOpenChange={s.prefs.setSideOpen}
+			side={<LiteratureSide s={s} />}
 		>
 			<LiteratureDropBody s={s} />
 		</WorkbenchShell>

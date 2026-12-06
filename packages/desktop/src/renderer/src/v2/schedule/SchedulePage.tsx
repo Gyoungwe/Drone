@@ -6,12 +6,19 @@ import { StreamBar } from "../settings/parts";
 import { WorkbenchShell } from "../shell/WorkbenchShell";
 import "../settings/settings.css";
 import "../skills/skills.css";
+import { RescheduleWaitModal } from "./RescheduleWaitModal";
 import { DayHeader, type MonthCursor, MonthGrid } from "./ScheduleCalendar";
 import { type EditorTarget, ScheduleEditor } from "./ScheduleEditor";
 import { HistoryItem, RunDetailModal, ScheduleHistory } from "./ScheduleHistory";
 import { PageHead, type ScheduleTab, SectionLabel, Toolbar } from "./ScheduleParts";
-import { type RowEnv, ScheduleRow, WaitRow } from "./ScheduleRow";
-import { cancelWaitSchedule, reportScheduleFailure, setScheduleEnabled } from "./schedule-actions";
+import { type RowEnv, ScheduleRow } from "./ScheduleRow";
+import {
+	cancelWaitSchedule,
+	reportScheduleFailure,
+	rescheduleWaitSchedule,
+	setScheduleEnabled,
+	triggerWaitNowSchedule,
+} from "./schedule-actions";
 import {
 	dayChips,
 	dayStart,
@@ -29,6 +36,7 @@ import {
 } from "./schedule-model";
 import { useRunNow } from "./use-run-now";
 import { useScheduleData } from "./use-schedule-data";
+import { WaitEventCard, type WaitRowEnv } from "./WaitEventCard";
 import "./schedule.css";
 
 const EMPTY: UpcomingRun[] = [];
@@ -83,16 +91,43 @@ function usePageState(now: number) {
 	};
 }
 
-function useCancelWait(onDone: () => void) {
-	const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
+function useWaitControls(onDone: () => void) {
+	const [cancelling, setCancelling] = useState<ReadonlySet<string>>(new Set());
+	const [triggering, setTriggering] = useState<ReadonlySet<string>>(new Set());
+	const [editingWait, setEditingWait] = useState<WaitRecord | null>(null);
+	const [saving, setSaving] = useState(false);
+
+	const drop = (setter: typeof setCancelling, id: string) =>
+		setter((prev) => new Set([...prev].filter((item) => item !== id)));
+
 	const cancel = (wait: WaitRecord) => {
-		setBusy((prev) => new Set(prev).add(wait.id));
+		setCancelling((prev) => new Set(prev).add(wait.id));
 		cancelWaitSchedule(wait)
 			.then((done) => done && onDone())
 			.catch(reportScheduleFailure)
-			.finally(() => setBusy((prev) => new Set([...prev].filter((id) => id !== wait.id))));
+			.finally(() => drop(setCancelling, wait.id));
 	};
-	return { busy, cancel };
+
+	const triggerNow = (wait: WaitRecord) => {
+		setTriggering((prev) => new Set(prev).add(wait.id));
+		triggerWaitNowSchedule(wait)
+			.then(onDone)
+			.catch(reportScheduleFailure)
+			.finally(() => drop(setTriggering, wait.id));
+	};
+
+	const saveReschedule = (waitId: string, deadlineAt: string) => {
+		setSaving(true);
+		rescheduleWaitSchedule(waitId, deadlineAt)
+			.then(() => {
+				setEditingWait(null);
+				onDone();
+			})
+			.catch(reportScheduleFailure)
+			.finally(() => setSaving(false));
+	};
+
+	return { cancelling, triggering, editingWait, setEditingWait, saving, cancel, triggerNow, saveReschedule };
 }
 
 /** 按搜索词与 bot 过滤：日程条目、bot_wait 等待与运行记录 */
@@ -116,7 +151,7 @@ export function SchedulePage() {
 	const { items, waits, history } = useFilteredSchedule(data, page.query, page.botId);
 	const trial = useRunNow(data.items);
 	const toggle = useToggle();
-	const cancelWait = useCancelWait(data.retry);
+	const waitCtrl = useWaitControls(data.retry);
 	const editableBots = data.bots.filter((bot) => bot.source !== "project");
 	return (
 		<WorkbenchShell>
@@ -133,7 +168,7 @@ export function SchedulePage() {
 						onBot={page.setBotId}
 						bots={editableBots}
 					/>
-					<StreamBar active={trial.running.size > 0 || !data.remote} />
+					<StreamBar active={trial.running.size > 0 || waitCtrl.triggering.size > 0 || !data.remote} />
 					<BackgroundNotice bots={data.bots} />
 					<ScheduleTabBody
 						page={page}
@@ -146,14 +181,28 @@ export function SchedulePage() {
 						now={now}
 						running={trial.running}
 						busy={toggle.busy}
-						cancelling={cancelWait.busy}
+						waitEnv={{
+							now,
+							triggering: waitCtrl.triggering,
+							cancelling: waitCtrl.cancelling,
+							onTriggerNow: waitCtrl.triggerNow,
+							onReschedule: waitCtrl.setEditingWait,
+							onCancel: waitCtrl.cancel,
+						}}
 						onRun={trial.run}
 						onToggle={toggle.toggle}
-						onCancelWait={cancelWait.cancel}
 					/>
 				</div>
 				{page.editor && (
 					<ScheduleEditor target={page.editor} bots={editableBots} onClose={() => page.setEditor(null)} />
+				)}
+				{waitCtrl.editingWait && (
+					<RescheduleWaitModal
+						wait={waitCtrl.editingWait}
+						busy={waitCtrl.saving}
+						onClose={() => waitCtrl.setEditingWait(null)}
+						onSave={waitCtrl.saveReschedule}
+					/>
 				)}
 				{page.detail && <RunDetailModal row={page.detail} onClose={() => page.setDetail(null)} />}
 			</div>
@@ -172,10 +221,9 @@ type TabBodyProps = {
 	now: number;
 	running: ReadonlySet<string>;
 	busy: ReadonlySet<string>;
-	cancelling: ReadonlySet<string>;
+	waitEnv: WaitRowEnv;
 	onRun: (item: ScheduleItem) => void;
 	onToggle: (item: ScheduleItem, enabled: boolean) => void;
-	onCancelWait: (wait: WaitRecord) => void;
 };
 
 function makeRenderers(props: TabBodyProps) {
@@ -197,13 +245,11 @@ function makeRenderers(props: TabBodyProps) {
 		/>
 	);
 	const waitRow = (wait: WaitRecord) => (
-		<WaitRow
+		<WaitEventCard
 			key={wait.id}
 			wait={wait}
 			bot={props.data.bots.find((bot) => bot.id === wait.botId)}
-			now={props.now}
-			cancelling={props.cancelling.has(wait.id)}
-			onCancel={props.onCancelWait}
+			env={props.waitEnv}
 		/>
 	);
 	return { row, waitRow };

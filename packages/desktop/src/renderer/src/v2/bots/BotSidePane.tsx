@@ -1,9 +1,18 @@
-import type { BotRunRecord, MemoryEntries, WaitRecord } from "@drone/shared";
+import type { BotRunRecord, WaitRecord } from "@drone/shared";
 import { useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { formatClock } from "../../lib/format";
 import { type BotRow, useBotsStore } from "../../stores/bots";
+import { type BotDocTarget, SoulDoc, UnifiedMemoryDoc } from "./BotSideDocPane";
+import { type BotMemory, BotSideMemorySection, docCounts } from "./BotSideMemorySection";
+
+/** 右栏要用到的 soul.md：正文、是否只读与保存（内置 Bot 保存时自动先复制成用户版）。 */
+export interface BotSoulDoc {
+	prompt: string;
+	readOnly: boolean;
+	save: (prompt: string) => Promise<boolean>;
+}
 
 function useBotRuns(row: BotRow): BotRunRecord[] {
 	const fallback = useBotsStore((s) => s.lastRuns[row.key] ?? null);
@@ -54,29 +63,6 @@ function useBotWaits(botId: string): WaitRecord[] {
 	return waits;
 }
 
-function useBotMemorySummary(cwd: string | null): MemoryEntries | null {
-	const [entries, setEntries] = useState<MemoryEntries | null>(null);
-	useEffect(() => {
-		let live = true;
-		const pi = getPi();
-		if (typeof pi.memoryEntries !== "function") {
-			setEntries(null);
-			return;
-		}
-		pi.memoryEntries(cwd ?? "")
-			.then((data) => {
-				if (live) setEntries(data);
-			})
-			.catch(() => {
-				if (live) setEntries(null);
-			});
-		return () => {
-			live = false;
-		};
-	}, [cwd]);
-	return entries;
-}
-
 function runTone(status: BotRunRecord["status"]): string {
 	if (status === "done") return "is-done";
 	if (status === "running") return "is-running";
@@ -85,19 +71,71 @@ function runTone(status: BotRunRecord["status"]): string {
 }
 
 /**
- * Bot 设置页宽屏右侧辅助栏：展示选中 Bot 的最近运行记录（准确区分失败/完成）、日程与等待事件、记忆范围摘要。
+ * Bot 设置页宽屏右侧辅助栏：顶置 soul.md 入口与记忆条目（标题即超链接），其下最近运行、日程与等待；
+ * 点开 soul.md 或记忆时整栏换成同一套 Markdown 渲染 / 编辑 / 保存检视器（BotSideDocPane）。
  */
-export function BotSidePane({ row, cwd }: { row: BotRow; cwd: string | null }) {
+export function BotSidePane({
+	row,
+	cwd,
+	soul,
+	memory,
+	docTarget,
+	onDocTarget,
+	memoryFocus,
+}: {
+	row: BotRow;
+	cwd: string | null;
+	soul: BotSoulDoc | null;
+	memory: BotMemory;
+	docTarget: BotDocTarget | null;
+	onDocTarget: (next: BotDocTarget | null) => void;
+	memoryFocus: number;
+}) {
 	const t = useT();
 	const runs = useBotRuns(row);
 	const waits = useBotWaits(row.bot.id);
-	const memory = useBotMemorySummary(cwd);
-	const globalEntries = memory?.global ?? [];
-	const projectEntries = (memory?.projectAvailable ? memory.project : null) ?? [];
-	const previewEntries = [...projectEntries, ...globalEntries].slice(0, 4);
+	if (docTarget?.kind === "soul" && soul)
+		return (
+			<SoulDoc
+				prompt={soul.prompt}
+				readOnly={soul.readOnly}
+				onSave={soul.save}
+				onBack={() => onDocTarget(null)}
+			/>
+		);
+	if (docTarget?.kind === "memory-doc")
+		return <UnifiedMemoryDoc memory={memory} onBack={() => onDocTarget(null)} />;
 
 	return (
 		<div className="v2-side-pane" data-testid="v2-bot-side-pane">
+			<section className="v2-side-section" data-testid="v2-bot-side-soul">
+				<div className="v2-side-head">
+					<span>{t("bots.v2.side.soulOpen")}</span>
+				</div>
+				<div className="v2-side-row-top">
+					<button
+						type="button"
+						className="v2-side-link v2-bot-soul-link"
+						title={t("bots.v2.soulLinkTitle")}
+						onClick={() => onDocTarget({ kind: "soul" })}
+					>
+						soul.md
+					</button>
+					{soul && (
+						<span className="v2-side-time tabular-nums">
+							{t("bots.v2.soulCount", docCounts(soul.prompt))}
+						</span>
+					)}
+				</div>
+			</section>
+
+			<BotSideMemorySection
+				cwd={cwd}
+				memory={memory}
+				focusSignal={memoryFocus}
+				onOpen={() => onDocTarget({ kind: "memory-doc" })}
+			/>
+
 			<section className="v2-side-section" data-testid="v2-bot-side-runs">
 				<div className="v2-side-head">
 					<span>{t("bots.v2.side.runsTitle")}</span>
@@ -160,35 +198,6 @@ export function BotSidePane({ row, cwd }: { row: BotRow; cwd: string | null }) {
 					</ul>
 				) : (
 					<p className="v2-side-empty">{t("bots.v2.side.scheduleEmpty")}</p>
-				)}
-			</section>
-
-			<section className="v2-side-section" data-testid="v2-bot-side-memory">
-				<div className="v2-side-head">
-					<span>{t("bots.v2.side.memoryTitle")}</span>
-					<span className="v2-side-count">{globalEntries.length + projectEntries.length}</span>
-				</div>
-				<p className="v2-side-meta">
-					{t("bots.v2.side.memoryCounts", {
-						global: globalEntries.length,
-						project: projectEntries.length,
-					})}
-				</p>
-				{previewEntries.length > 0 ? (
-					<ul className="v2-side-list">
-						{previewEntries.map((entry) => (
-							<li
-								key={`${entry.layer}:${entry.ref.kind === "file" ? entry.ref.file : entry.title}`}
-								className="v2-side-row"
-							>
-								<span className="v2-side-row-title" title={entry.title}>
-									{entry.title}
-								</span>
-							</li>
-						))}
-					</ul>
-				) : (
-					<p className="v2-side-empty">{t("bots.v2.side.memoryEmpty")}</p>
 				)}
 			</section>
 		</div>

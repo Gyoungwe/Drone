@@ -48,7 +48,7 @@ export class HarnessHost {
 
 	constructor(private readonly options: HarnessHostOptions) {
 		this.credentials = new HostCredentialVault(
-			join(options.agentDir(), "drone-host-credentials.bin"),
+			join(options.agentDir(), "drone-host-credentials.json"),
 			options.keyProtector,
 		);
 		this.knowledge = new KnowledgeReader({ agentDir: options.agentDir, bundled: () => this.bundled() });

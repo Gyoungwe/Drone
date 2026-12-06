@@ -1,0 +1,337 @@
+/*
+ * 提供商可用模型胶囊选择 + 下方内联单模型测试与属性配置面板（ProviderModelPicker / ModelInlinePanel）。
+ * 去框化：胶囊细线描边，启用 = 墨色描边 + 柔底 + ✓，隐藏 = 淡墨虚化，当前选中目标 = 实线墨色高亮；颜色一律语义 Token。
+ */
+
+.v2-pm {
+	display: grid;
+	gap: var(--space-2);
+	padding-top: var(--space-3);
+	border-top: 1px solid var(--color-border);
+}
+
+.v2-pm-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2) var(--space-3);
+}
+
+.v2-pm-title {
+	color: var(--color-ink);
+	font-size: 13px;
+	font-weight: 600;
+}
+
+.v2-pm-search {
+	flex: 1 1 140px;
+	min-width: 0;
+	max-width: 220px;
+	height: 28px;
+	margin-inline-start: auto;
+}
+
+.v2-pm-bulk {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.v2-pm-bulk .v2-set-btn {
+	height: 28px;
+}
+
+.v2-pm-sync-btn {
+	border-color: var(--color-ink-dim);
+	color: var(--color-ink);
+}
+
+.v2-pm-count {
+	margin-inline-start: auto;
+	color: var(--color-ink-faint);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+
+.v2-pm-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	max-height: 220px;
+	margin: 0;
+	padding: 2px;
+	overflow-y: auto;
+	list-style: none;
+}
+
+.v2-pm-item {
+	display: inline-flex;
+	align-items: center;
+	min-width: 0;
+	border: 1px solid var(--color-ink-faint);
+	border-radius: 999px;
+	background: var(--color-hover);
+	transition:
+		border-color 120ms ease,
+		background-color 120ms ease,
+		opacity 120ms ease;
+}
+
+.v2-pm-item.is-off {
+	border-color: var(--color-border);
+	background: transparent;
+	opacity: 0.62;
+}
+
+.v2-pm-item.is-active {
+	border-color: var(--color-ink);
+	box-shadow: 0 0 0 1px var(--color-ink);
+	opacity: 1;
+}
+
+.v2-pm-item:hover {
+	border-color: var(--color-ink-dim);
+	opacity: 1;
+}
+
+.v2-pm-toggle {
+	display: inline-grid;
+	place-items: center;
+	width: 22px;
+	height: 26px;
+	padding: 0 0 0 4px;
+	border: 0;
+	border-radius: 999px 0 0 999px;
+	background: transparent;
+	color: var(--color-ink);
+	font: inherit;
+	font-size: 11px;
+	cursor: pointer;
+}
+
+.v2-pm-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	height: 26px;
+	padding: 0 10px 0 4px;
+	border: 0;
+	border-radius: 0 999px 999px 0;
+	background: transparent;
+	color: var(--color-ink);
+	font: inherit;
+	font-size: 12px;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.v2-pm-chip.is-off {
+	color: var(--color-ink-dim);
+}
+
+.v2-pm-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.v2-pm-badge,
+.v2-pm-usage {
+	padding: 0 5px;
+	border: 1px solid var(--color-border);
+	border-radius: 999px;
+	color: var(--color-ink-2);
+	font-family: var(--v2-font-mono, ui-monospace), monospace;
+	font-size: 10px;
+	line-height: 15px;
+	font-variant-numeric: tabular-nums;
+}
+
+.v2-pm-usage {
+	background: var(--color-canvas);
+}
+
+.v2-pm-toggle:focus-visible,
+.v2-pm-chip:focus-visible,
+.v2-pm-preset:focus-visible {
+	outline: 2px solid var(--color-ink);
+	outline-offset: 1px;
+}
+
+.v2-pm-dot {
+	flex: none;
+	width: 6px;
+	height: 6px;
+	border-radius: 999px;
+	background: var(--color-ink-faint);
+}
+
+.v2-pm-dot.is-ok,
+.v2-pm-test.is-ok .v2-pm-dot {
+	background: var(--color-ok);
+}
+
+.v2-pm-dot.is-fail,
+.v2-pm-test.is-fail .v2-pm-dot {
+	background: var(--color-err);
+}
+
+.v2-pm-dot.is-testing {
+	animation: v2-pm-pulse 1s ease-in-out infinite alternate;
+}
+
+@keyframes v2-pm-pulse {
+	to {
+		opacity: 0.25;
+	}
+}
+
+.v2-pm-empty {
+	margin: 0;
+	color: var(--color-ink-faint);
+	font-size: 12px;
+}
+
+.v2-pm-add {
+	display: flex;
+	gap: var(--space-2);
+	align-items: flex-start;
+}
+
+.v2-pm-add-input {
+	flex: 1;
+	min-width: 0;
+	height: auto;
+	min-height: 32px;
+	padding-block: 7px;
+	field-sizing: content;
+	resize: none;
+}
+
+/* ---------- 模型列表正下方：内联单模型测试与属性配置面板（零弹窗） ---------- */
+.v2-pm-inline-panel {
+	display: grid;
+	gap: var(--space-2);
+	padding: var(--space-2) 0 0;
+	border-top: 1px solid var(--color-border);
+	color: var(--color-ink);
+	font-size: 12px;
+}
+
+.v2-pm-inline-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.v2-pm-inline-target {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+	min-width: 0;
+}
+
+.v2-pm-inline-select {
+	width: auto;
+	min-width: 140px;
+	max-width: 220px;
+	height: 28px;
+	padding-block: 0;
+	font-size: 12px;
+}
+
+.v2-pm-inline-id {
+	color: var(--color-ink-dim);
+	font-family: var(--v2-font-mono, ui-monospace), monospace;
+	font-size: 11px;
+	overflow-wrap: anywhere;
+}
+
+.v2-pm-inline-test-actions {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+	margin-inline-start: auto;
+}
+
+.v2-pm-inline-test-actions .v2-set-btn,
+.v2-pm-inline-actions .v2-set-btn {
+	height: 28px;
+}
+
+.v2-pm-inline-config-row {
+	padding-top: var(--space-1);
+	border-top: 1px dashed var(--color-border);
+}
+
+.v2-pm-inline-switch,
+.v2-pm-inline-ctx {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.v2-pm-inline-label {
+	color: var(--color-ink-2);
+	font-size: 12px;
+	white-space: nowrap;
+}
+
+.v2-pm-inline-ctx-input {
+	width: 108px;
+	height: 26px;
+	font-size: 12px;
+}
+
+.v2-pm-inline-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+	margin-inline-start: auto;
+}
+
+.v2-pm-test {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--color-ink-2);
+}
+
+.v2-pm-test.is-fail {
+	color: var(--color-err);
+}
+
+.v2-pm-presets {
+	display: inline-flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+
+.v2-pm-preset {
+	height: 24px;
+	padding: 0 var(--space-2);
+	border: 1px solid var(--color-border);
+	border-radius: 999px;
+	background: transparent;
+	color: var(--color-ink-2);
+	font: inherit;
+	font-family: var(--v2-font-mono, ui-monospace), monospace;
+	font-size: 11px;
+	cursor: pointer;
+}
+
+.v2-pm-preset[aria-pressed="true"] {
+	border-color: var(--color-ink);
+	background: var(--color-ink);
+	color: var(--color-on-ink);
+}
+
+.v2-pm-inline-error {
+	color: var(--color-err);
+	font-size: 11px;
+}

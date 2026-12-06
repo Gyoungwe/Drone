@@ -113,6 +113,7 @@ export function mapRunRecord(record: PiBotsRunRecord): BotRunRecord {
 export function mapBotSummary(
 	entry: PiBotsDefinition,
 	isConfirmed: (sourcePath: string, sha256: string) => boolean,
+	overridesBuiltin = false,
 ): BotSummary {
 	const confirmed = entry.bundled ? entry.bundledVerified : isConfirmed(entry.sourcePath, entry.sha256);
 	const approval: BotSummary["approval"] = entry.bundled
@@ -151,7 +152,7 @@ export function mapBotSummary(
 		playbooks: [...entry.skills],
 		working: false,
 		main: entry.id === MAIN_BOT_ID,
-		overridesBuiltin: false,
+		overridesBuiltin,
 		digest: entry.sha256,
 		path: entry.sourcePath,
 	};

@@ -1,0 +1,144 @@
+/* Inline Dragonfly companion chat pane inside Literature Reader side panel */
+
+.v2-lit-df-pane {
+	display: flex;
+	flex-direction: column;
+	block-size: 100%;
+	min-block-size: 0;
+	min-inline-size: 0;
+}
+
+.v2-lit-df-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	padding: var(--space-2) var(--space-3);
+	border-bottom: 1px solid var(--color-border);
+	flex-shrink: 0;
+}
+
+.v2-lit-df-title {
+	font-size: 0.74rem;
+	font-weight: 600;
+	color: var(--color-ink-2);
+}
+
+.v2-lit-df-feed {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-3);
+	flex: 1 1 auto;
+	min-block-size: 0;
+	padding: var(--space-3);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+
+.v2-lit-df-msg {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: var(--space-2) var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+	min-inline-size: 0;
+}
+
+.v2-lit-df-msg.is-user {
+	background: var(--color-canvas);
+}
+
+.v2-lit-df-msg.is-error {
+	border-color: var(--color-border-strong);
+}
+
+.v2-lit-df-role {
+	font-size: 0.68rem;
+	font-weight: 600;
+	color: var(--color-ink-dim);
+}
+
+.v2-lit-df-user-text,
+.v2-lit-df-error-text {
+	margin: 0;
+	font-size: 0.78rem;
+	line-height: 1.55;
+	color: var(--color-ink);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.v2-lit-df-md {
+	font-size: 0.79rem;
+	line-height: 1.6;
+	color: var(--color-ink);
+	overflow-wrap: anywhere;
+}
+
+.v2-lit-df-thinking {
+	margin: 0;
+	font-size: 0.76rem;
+	color: var(--color-ink-dim);
+}
+
+.v2-lit-df-composer {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	padding: var(--space-2) var(--space-3) var(--space-3);
+	border-top: 1px solid var(--color-border);
+	background: var(--color-surface);
+	flex-shrink: 0;
+}
+
+.v2-lit-df-input {
+	field-sizing: content;
+	inline-size: 100%;
+	block-size: auto;
+	min-block-size: 2lh;
+	max-block-size: 6lh;
+	padding: 6px var(--space-2);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: var(--color-canvas);
+	color: var(--color-ink);
+	font: inherit;
+	font-size: 0.78rem;
+	line-height: 1.45;
+	resize: none;
+}
+
+.v2-lit-df-input:focus-visible {
+	outline: 1.5px solid var(--color-ink);
+	outline-offset: 1px;
+}
+
+.v2-lit-df-composer-bar {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--space-2);
+}
+
+.v2-lit-sr-only {
+	position: absolute;
+	inline-size: 1px;
+	block-size: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+/* Popover footer synced status + action group */
+.v2-lit-pop-synced {
+	font-size: 0.7rem;
+	color: var(--color-ink-dim);
+	margin-inline-end: auto;
+}
+
+.v2-lit-pop-foot-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}

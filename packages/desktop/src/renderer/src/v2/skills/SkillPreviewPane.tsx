@@ -1,23 +1,21 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import MarkdownRender from "markstream-react";
+import { useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { stripYamlFrontmatter } from "../../lib/format";
-import { BriefEditor } from "./BriefEditor";
-import { BotStrip, DeleteButton, McpToggleButton, type RowEnv } from "./CapabilityRow";
-import type { CapItem } from "./capability-items";
-
-const LazyMarkdown = lazy(() =>
-	import("../../components/chat/Markdown").then((mod) => ({ default: mod.Markdown })),
-);
+import { DeleteButton, McpToggleButton, type RowEnv, SkillUpdateButton } from "./CapabilityRow";
+import { type CapItem, formatRepoDisplay } from "./capability-items";
 
 function SkillDocBody({ text }: { text: string }) {
-	const supportsMatchMedia = typeof window !== "undefined" && typeof window.matchMedia === "function";
-	if (!supportsMatchMedia) return <div className="v2-cap-original">{text}</div>;
 	return (
-		<Suspense fallback={<div className="v2-cap-original">{text}</div>}>
-			<LazyMarkdown text={text} />
-		</Suspense>
+		<div className="v2-cap-doc-md">
+			<MarkdownRender content={text} final fade={false} deferNodesUntilVisible={false} />
+		</div>
 	);
+}
+
+function isLocalFilePath(value: string): boolean {
+	return /^(?:[/~]|[A-Za-z]:[\\/])/u.test(value);
 }
 
 interface DocState {
@@ -64,16 +62,86 @@ function PreviewFact({ label, value, mono }: { label: string; value: string; mon
 	);
 }
 
+function PreviewFacts({ item, cwd }: { item: CapItem; cwd: string | null }) {
+	const t = useT();
+	const mcp = item.mcpMeta;
+	const repoUrl = item.repoUrl;
+	return (
+		<div className="v2-cap-facts">
+			{item.scopeLabel && (
+				<PreviewFact label={t("skillsConnections.v2.preview.scope")} value={item.scopeLabel} />
+			)}
+			{repoUrl ? (
+				<div className="v2-cap-fact">
+					<span>{t("skillsConnections.v2.preview.repo")}</span>
+					<button
+						type="button"
+						className="v2-cap-fact-link v2-cap-mono"
+						title={repoUrl}
+						onClick={() => void getPi().openResourceExternal(repoUrl)}
+						data-testid="v2-skill-preview-repo-link"
+					>
+						{formatRepoDisplay(repoUrl)} ↗
+					</button>
+				</div>
+			) : item.isSkillDoc ? (
+				<PreviewFact
+					label={t("skillsConnections.v2.preview.origin")}
+					value={item.originLabel ?? t("skillsConnections.v2.originLocal")}
+				/>
+			) : null}
+			{mcp && (
+				<>
+					<PreviewFact label={t("skillsConnections.v2.preview.transport")} value={mcp.transport} mono />
+					<PreviewFact label={t("skillsConnections.v2.preview.status")} value={mcp.status} mono />
+					<PreviewFact
+						label={t("skillsConnections.v2.preview.tools")}
+						value={t("skillsConnections.v2.mcpTools", { count: mcp.toolCount })}
+					/>
+					{mcp.command && (
+						<PreviewFact label={t("skillsConnections.v2.url.command")} value={mcp.command} mono />
+					)}
+					{mcp.url && <PreviewFact label={t("skillsConnections.v2.url.address")} value={mcp.url} mono />}
+					<PreviewFact label={t("skillsConnections.v2.preview.path")} value={mcp.sourcePath} mono />
+				</>
+			)}
+			{!mcp && item.address && (
+				<div className="v2-cap-fact">
+					<span>
+						{isLocalFilePath(item.address)
+							? t("skillsConnections.v2.preview.localPath")
+							: t("skillsConnections.v2.preview.path")}
+					</span>
+					<div className="v2-cap-fact-path">
+						<span className="v2-cap-mono">{item.address}</span>
+						{isLocalFilePath(item.address) && (
+							<button
+								type="button"
+								className="v2-cap-btn is-small"
+								onClick={() => {
+									if (item.address) void getPi().fileAction("reveal", item.address, cwd, null);
+								}}
+								data-testid="v2-skill-preview-reveal"
+							>
+								{t("skillsConnections.v2.preview.revealInFolder")}
+							</button>
+						)}
+					</div>
+				</div>
+			)}
+		</div>
+	);
+}
+
 /**
  * 技能与连接右侧详情预览栏：默认关闭，点击任意行展开。
- * - Skill：读取并渲染完整 SKILL.md 正文，附带来源范围、路径、Bot 分配、简介编辑与删除按钮；
- * - MCP / 连接器 / 插件 / 技能源：展示传输方式/命令/URL、状态与工具数、路径、Bot 分配、配置与统一删除按钮。
+ * - Skill：展示来源范围、来源仓库（或「用户自己」）、本地路径及完整 SKILL.md 正文；
+ * - MCP / 连接器 / 插件 / 技能源：展示关键元数据、说明与底部操作。
  */
 export function SkillPreviewPane({ item, env }: { item: CapItem; env: RowEnv }) {
 	const t = useT();
 	const doc = useSkillMarkdown(item, env.cwd);
 	const docBody = doc.text !== null ? stripYamlFrontmatter(doc.text) : null;
-	const mcp = item.mcpMeta;
 	const configTarget = item.config;
 
 	return (
@@ -88,42 +156,7 @@ export function SkillPreviewPane({ item, env }: { item: CapItem; env: RowEnv }) 
 				)}
 			</div>
 
-			<div className="v2-cap-facts">
-				{item.scopeLabel && (
-					<PreviewFact label={t("skillsConnections.v2.preview.scope")} value={item.scopeLabel} />
-				)}
-				{mcp && (
-					<>
-						<PreviewFact label={t("skillsConnections.v2.preview.transport")} value={mcp.transport} mono />
-						<PreviewFact label={t("skillsConnections.v2.preview.status")} value={mcp.status} mono />
-						<PreviewFact
-							label={t("skillsConnections.v2.preview.tools")}
-							value={t("skillsConnections.v2.mcpTools", { count: mcp.toolCount })}
-						/>
-						{mcp.command && (
-							<PreviewFact label={t("skillsConnections.v2.url.command")} value={mcp.command} mono />
-						)}
-						{mcp.url && <PreviewFact label={t("skillsConnections.v2.url.address")} value={mcp.url} mono />}
-						<PreviewFact label={t("skillsConnections.v2.preview.path")} value={mcp.sourcePath} mono />
-					</>
-				)}
-				{!mcp && item.address && (
-					<PreviewFact label={t("skillsConnections.v2.preview.path")} value={item.address} mono />
-				)}
-			</div>
-
-			{item.assign && (
-				<section className="v2-cap-preview-sec">
-					<h3 className="v2-cap-preview-h3">{t("skillsConnections.v2.preview.assignTitle")}</h3>
-					<BotStrip item={item} assign={item.assign} env={env} />
-				</section>
-			)}
-
-			{item.briefInput && (
-				<section className="v2-cap-preview-sec">
-					<BriefEditor key={item.brief ?? ""} input={item.briefInput} original={item.description} />
-				</section>
-			)}
+			<PreviewFacts item={item} cwd={env.cwd} />
 
 			{item.isSkillDoc && (
 				<section className="v2-cap-preview-sec v2-cap-preview-doc" data-testid="v2-skill-preview-doc">
@@ -145,12 +178,11 @@ export function SkillPreviewPane({ item, env }: { item: CapItem; env: RowEnv }) 
 				</section>
 			)}
 
-			{!item.isSkillDoc && !item.briefInput && item.description && (
-				<p className="v2-cap-original">{item.description}</p>
-			)}
+			{!item.isSkillDoc && item.description && <p className="v2-cap-original">{item.description}</p>}
 
 			<div className="v2-cap-preview-foot">
 				<div className="v2-cap-drawer-left">
+					<SkillUpdateButton item={item} env={env} />
 					<McpToggleButton item={item} env={env} />
 					<DeleteButton item={item} env={env} />
 				</div>

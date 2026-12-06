@@ -68,6 +68,7 @@ export const enWorkbench: typeof zhWorkbench = {
 		moveTitle: "Move to",
 		moved: "Session moved",
 		openProjectSpace: "Open in Projects",
+		resizeRail: "Drag to resize the left column (arrow keys to nudge, double-click to reset)",
 	},
 	v2Projects: enProjectsV2,
 	v2Account: {

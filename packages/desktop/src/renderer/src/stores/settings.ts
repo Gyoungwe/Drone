@@ -7,10 +7,13 @@ import type {
 	LoadedSkill,
 	ModelPrefs,
 	ProviderInfo,
+	ProviderModelOverrideInput,
 	ProviderTestResult,
 	ResourceDiagnosticInfo,
 	SessionPackageVersion,
 	SubagentInfo,
+	SyncProviderModelsInput,
+	SyncProviderModelsResult,
 } from "@drone/shared";
 import { create } from "zustand";
 import { getPi } from "../api";
@@ -39,6 +42,7 @@ export type SettingsCategory =
 	| `plugin:${string}`;
 
 interface SettingsStore {
+	/** 面板是否打开 */
 	open: boolean;
 	/** 当前设置分类（/settings 命令可定位到指定面板） */
 	category: SettingsCategory;
@@ -49,18 +53,14 @@ interface SettingsStore {
 	loading: boolean;
 	/** 联网刷新模型目录进行中（默认刷新只走本地，见 refreshProvidersFromNetwork） */
 	refreshing: boolean;
-	/** 内置权限门控已被手改 permissions.json 关闭（逃生舱态；null = 未加载，false 不禁用 chip） */
+	/** 内置权限门控已被手改 permissions.json 关闭 */
 	permissionGateOff: boolean | null;
-	/** 上下文管理模式（evaporation / off；null = 未加载） */
 	contextManagerMode: ContextManagerMode | null;
-	/** channel-watch 跨会话频道唤醒开关（null = 未加载） */
 	channelWatchEnabled: boolean | null;
 	/** 当前活跃会话已加载的 skills（null = 未加载/无会话） */
 	skills: LoadedSkill[] | null;
 	skillDiagnostics: ResourceDiagnosticInfo[];
-	/** 当前活跃会话已加载的扩展（null = 未加载/无会话） */
 	extensions: LoadedExtension[] | null;
-	/** Host-owned Pi packages visible in the Plugins category. */
 	hostPlugins: HostPluginPackage[] | null;
 	packageVersions: { sessionId: string; packages: SessionPackageVersion[] } | null;
 	extensionErrors: { path: string; error: string }[];
@@ -83,6 +83,10 @@ interface SettingsStore {
 	/** 内置 provider 的可选 baseUrl 覆写（留空 = 清除覆写回官方） */
 	setProviderBaseUrl: (providerId: string, baseUrl: string, apiKey?: string) => Promise<void>;
 	test: (providerId: string) => Promise<void>;
+	/** 单模型属性覆写（图片输入 / 上下文窗口）；写盘后刷新 provider 列表与模型选择器 */
+	setModelOverride: (input: ProviderModelOverrideInput) => Promise<void>;
+	/** 同步上游模型列表并落盘刷新 */
+	syncProviderModels: (input: SyncProviderModelsInput) => Promise<SyncProviderModelsResult>;
 	setModelHidden: (provider: string, modelId: string, hidden: boolean) => Promise<void>;
 	setModelsHidden: (provider: string, modelIds: string[], hidden: boolean) => Promise<void>;
 	setSubagentModel: (agent: string, modelRef: string | null) => Promise<void>;
@@ -94,6 +98,13 @@ interface SettingsStore {
 	setContextManagerMode: (mode: ContextManagerMode) => Promise<void>;
 	setChannelWatchEnabled: (enabled: boolean) => Promise<void>;
 }
+
+const emptyModelPrefs = (): ModelPrefs => ({
+	hiddenModels: {},
+	subagentModels: {},
+	subagentThinking: {},
+	backgroundReviewerModel: false,
+});
 
 export const useSettingsStore = create<SettingsStore>((set, get) => {
 	let resourceRequest = 0;
@@ -181,18 +192,14 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
 
 		refresh: async () => {
 			set({ loading: true });
-			// 权限门控配置是本地文件读，独立加载，不被 provider 列表阻塞
-			// （仅派生 enabled=false 逃生舱态供 chip 禁用提示；开关 UI 已撒，spec permission-mode D7）
 			void getPi()
 				.getPermissionConfig()
 				.then((permission) => set({ permissionGateOff: !permission.enabled }))
 				.catch(() => {});
-			// 上下文管理模式二态同样本地文件读，独立加载
 			void getPi()
 				.getContextManagerConfig()
 				.then((cm) => set({ contextManagerMode: cm.mode }))
 				.catch(() => {});
-			// channel-watch 开关同样本地文件读，独立加载
 			void getPi()
 				.getChannelWatchConfig()
 				.then((cw) => set({ channelWatchEnabled: cw.enabled }))
@@ -235,7 +242,6 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
 			try {
 				const providers = await getPi().listProviders({ forceNetwork: true });
 				set({ providers, refreshing: false });
-				// runtime 已持有最新目录，本地刷新模型选择器数据即可
 				await useSessionsStore.getState().loadModels();
 			} catch (error) {
 				set({ refreshing: false, error: error instanceof Error ? error.message : String(error) });
@@ -319,21 +325,26 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
 			}
 		},
 
+		setModelOverride: async (input) => {
+			await getPi().setProviderModelOverride(input);
+			await afterMutation();
+		},
+
+		syncProviderModels: async (input) => {
+			const result = await getPi().syncProviderModels(input);
+			await afterMutation();
+			return result;
+		},
+
 		setModelHidden: async (provider, modelId, hidden) => {
 			const previous = get().modelPrefs;
-			const base: ModelPrefs = previous ?? {
-				hiddenModels: {},
-				subagentModels: {},
-				subagentThinking: {},
-				backgroundReviewerModel: false,
-			};
+			const base = previous ?? emptyModelPrefs();
 			const ids = new Set(base.hiddenModels[provider] ?? []);
 			if (hidden) ids.add(modelId);
 			else ids.delete(modelId);
 			const hiddenModels = { ...base.hiddenModels };
 			if (ids.size) hiddenModels[provider] = [...ids];
 			else delete hiddenModels[provider];
-			// 先本地更新，开关圆点不必等待 Electron IPC 往返；失败时以磁盘实际状态回滚。
 			await optimisticUpdate({
 				apply: () => set({ modelPrefs: { ...base, hiddenModels } }),
 				sync: async () => {
@@ -352,12 +363,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
 
 		setModelsHidden: async (provider, modelIds, hidden) => {
 			const previous = get().modelPrefs;
-			const base: ModelPrefs = previous ?? {
-				hiddenModels: {},
-				subagentModels: {},
-				subagentThinking: {},
-				backgroundReviewerModel: false,
-			};
+			const base = previous ?? emptyModelPrefs();
 			const hiddenSet = new Set(base.hiddenModels[provider] ?? []);
 			for (const id of modelIds) {
 				if (hidden) hiddenSet.add(id);
@@ -366,7 +372,6 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
 			const hiddenModels = { ...base.hiddenModels };
 			if (hiddenSet.size) hiddenModels[provider] = [...hiddenSet];
 			else delete hiddenModels[provider];
-			// 先本地更新（一次 IPC 写盘，不逐个往返）；失败时以磁盘实际状态回滚。
 			await optimisticUpdate({
 				apply: () => set({ modelPrefs: { ...base, hiddenModels } }),
 				sync: async () => {
@@ -405,12 +410,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
 
 		setBackgroundReviewerModel: async (enabled) => {
 			const previous = get().modelPrefs;
-			const base: ModelPrefs = previous ?? {
-				hiddenModels: {},
-				subagentModels: {},
-				subagentThinking: {},
-				backgroundReviewerModel: false,
-			};
+			const base = previous ?? emptyModelPrefs();
 			await optimisticUpdate({
 				apply: () => set({ modelPrefs: { ...base, backgroundReviewerModel: enabled } }),
 				sync: async () => {

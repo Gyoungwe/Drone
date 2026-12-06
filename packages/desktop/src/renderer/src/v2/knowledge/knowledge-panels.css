@@ -178,6 +178,34 @@
 	color: var(--color-ink-dim);
 }
 
+/* T805c：记忆排序切换与按类型分组（组头带条数徽标） */
+.v2-kn-memory-sort {
+	display: flex;
+	justify-content: flex-end;
+	margin-top: var(--space-3);
+}
+
+.v2-kn-memory-group + .v2-kn-memory-group {
+	margin-top: var(--space-3);
+}
+
+.v2-kn-memory-group-head {
+	display: flex;
+	align-items: baseline;
+	gap: var(--space-2);
+	padding: var(--space-2) 0 var(--space-1);
+	font-size: 11px;
+	color: var(--color-ink-dim);
+}
+
+.v2-kn-memory-group-count {
+	font-variant-numeric: tabular-nums;
+	padding: 0 var(--space-2);
+	border-radius: 999px;
+	background: var(--color-hover);
+	color: var(--color-ink-2);
+}
+
 .v2-kn-memory-notice,
 .v2-kn-memory-error {
 	display: flex;

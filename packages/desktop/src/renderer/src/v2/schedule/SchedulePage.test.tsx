@@ -46,6 +46,8 @@ function setup(waits: WaitRecord[] = []) {
 		onDispatchChanged: vi.fn(() => () => undefined),
 		listWaits: vi.fn(async () => waits),
 		cancelWait: vi.fn(async () => null),
+		triggerWaitNow: vi.fn(async () => null),
+		updateWait: vi.fn(async () => null),
 		onItemsChanged: vi.fn(() => () => undefined),
 		runRoutineNow: vi.fn(async () => null),
 		getDailyDir: vi.fn(async () => "/daily"),
@@ -149,11 +151,57 @@ describe("V2 schedule page — bot_wait", () => {
 
 		fireEvent.click(screen.getByRole("tab", { name: /列表/ }));
 		const listRow = within(await screen.findByTestId("v2-schedule-wait-row"));
-		fireEvent.click(listRow.getByRole("button", { name: "取消等待" }));
+		fireEvent.click(listRow.getByRole("button", { name: "取消" }));
 		await waitFor(() => expect(useConfirmStore.getState().pending?.danger).toBe(true));
 		expect(host.cancelWait).not.toHaveBeenCalled();
 		useConfirmStore.getState().settle(true);
 		await waitFor(() => expect(host.cancelWait).toHaveBeenCalledWith("wait-1"));
+	});
+});
+
+describe("V2 schedule page — bot_wait markdown & actions", () => {
+	it("extracts a clean title from multi-step markdown prompts, toggles markdown details, triggers now and reschedules", async () => {
+		const dueToday = new Date(Date.now() + 3_600_000).toISOString();
+		const waits: WaitRecord[] = [
+			{
+				id: "wait-md-1",
+				botId: "lit",
+				projectDir: "/lab/nemopteridae",
+				deadlineAt: dueToday,
+				prompt:
+					'【日程触发】执行昨天排定的任务：检索"旌蛉（Nemopteridae）肠道微生物"相关文献。\n\n执行步骤：\n1. 检索 **PubMed** 与 OpenAlex\n2. 输出结构化摘要',
+				once: true,
+				status: "armed",
+				createdAt: new Date().toISOString(),
+			},
+		];
+		const host = setup(waits);
+		render(<SchedulePage />);
+		fireEvent.click(await screen.findByRole("tab", { name: /列表/ }));
+		const row = within(await screen.findByTestId("v2-schedule-wait-row"));
+		expect(row.getByTestId("v2-wait-title").textContent).toBe(
+			'检索"旌蛉（Nemopteridae）肠道微生物"相关文献。',
+		);
+		expect(row.queryByTestId("v2-wait-md-body")).toBeNull();
+
+		fireEvent.click(row.getByRole("button", { name: /查看指令详情/ }));
+		const mdBody = await row.findByTestId("v2-wait-md-body");
+		expect(mdBody.textContent).toContain("OpenAlex");
+
+		fireEvent.click(row.getByRole("button", { name: "立即触发" }));
+		await waitFor(() => expect(host.triggerWaitNow).toHaveBeenCalledWith("wait-md-1"));
+
+		fireEvent.click(row.getByRole("button", { name: "修改时间" }));
+		const modal = within(await screen.findByTestId("v2-wait-reschedule-modal"));
+		const input = modal.getByLabelText("新触发时间");
+		fireEvent.change(input, { target: { value: "2026-12-08T10:30" } });
+		fireEvent.click(screen.getByRole("button", { name: "保存时间" }));
+		await waitFor(() =>
+			expect(host.updateWait).toHaveBeenCalledWith({
+				id: "wait-md-1",
+				deadlineAt: expect.stringMatching(/^2026-12-08T/),
+			}),
+		);
 	});
 
 	it("renders pure event waits without deadlineAt cleanly without Invalid Date", async () => {

@@ -3,6 +3,8 @@ import type { LiteratureTranslateMode, LiteratureTranslateTerm } from "@drone/sh
 const RECENT_KEY = "drone:v2:lit:recent";
 const NOTES_KEY = "drone:v2:lit:notes";
 const AUTO_TRANSLATE_KEY = "drone:v2:lit:auto-translate";
+const ANCHORS_KEY = "drone:v2:lit:companion-anchors";
+export const HIGHLIGHT_ON_TRANSLATE_KEY = "drone.v2.lit.highlightOnTranslate";
 const MAX_RECENT = 20;
 
 export interface RecentPaper {
@@ -24,6 +26,22 @@ export interface PinnedTranslationNote {
 	terms: LiteratureTranslateTerm[];
 	modelUsed: string;
 	createdAt: number;
+	/** 仅内存态：翻译中 / 失败的阅读足迹卡片，不落盘。 */
+	status?: "pending" | "error";
+	error?: string;
+}
+
+/** 一轮蜻蜓伴读的原文锚点：随阅读足迹按时间排列，可跳回原文。 */
+export interface CompanionAnchor {
+	id: string;
+	path: string;
+	createdAt: number;
+	pageOrRange: string;
+	sourceText: string;
+	/** 提问摘要（指令或追问原文，截断）。 */
+	prompt: string;
+	/** 实际发送给伴读会话的完整文本，用于与会话用户消息对位。 */
+	promptText: string;
 }
 
 function safeReadJson<T>(key: string, fallback: T): T {
@@ -78,8 +96,38 @@ export function readPinnedNotes(path: string): PinnedTranslationNote[] {
 
 export function savePinnedNotes(path: string, notes: PinnedTranslationNote[]): void {
 	const map = safeReadJson<Record<string, PinnedTranslationNote[]>>(NOTES_KEY, {});
-	map[path] = notes;
+	map[path] = notes.filter((note) => !note.status);
 	safeWriteJson(NOTES_KEY, map);
+}
+
+export function readCompanionAnchors(path: string): CompanionAnchor[] {
+	const map = safeReadJson<Record<string, CompanionAnchor[]>>(ANCHORS_KEY, {});
+	const list = map[path];
+	return Array.isArray(list) ? list : [];
+}
+
+export function saveCompanionAnchors(path: string, anchors: CompanionAnchor[]): void {
+	const map = safeReadJson<Record<string, CompanionAnchor[]>>(ANCHORS_KEY, {});
+	map[path] = anchors;
+	safeWriteJson(ANCHORS_KEY, map);
+}
+
+export function readBoolPref(key: string, fallback: boolean): boolean {
+	try {
+		if (typeof localStorage === "undefined") return fallback;
+		const raw = localStorage.getItem(key);
+		return raw === null ? fallback : raw === "1" || raw === "true";
+	} catch {
+		return fallback;
+	}
+}
+
+export function writeBoolPref(key: string, enabled: boolean): void {
+	try {
+		if (typeof localStorage !== "undefined") localStorage.setItem(key, enabled ? "true" : "false");
+	} catch {
+		// ignore
+	}
 }
 
 export function readAutoTranslatePref(): boolean {

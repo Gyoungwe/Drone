@@ -71,6 +71,8 @@ function setupGuardedSettings() {
 		modelUsed: "deepseek/deepseek-chat",
 	}));
 	const saveApiKey = vi.fn(async () => undefined);
+	const setProviderModelOverride = vi.fn(async () => undefined);
+	const syncProviderModels = vi.fn(async () => ({ synced: 3, total: 3 }));
 	const noop = vi.fn(async () => undefined);
 	registerSettingsIpc({ translateLiteratureSelection } as never, {
 		settings: {
@@ -81,6 +83,8 @@ function setupGuardedSettings() {
 			updateCustomProvider: noop,
 			removeCustomProvider: noop,
 			setProviderBaseUrl: noop,
+			setProviderModelOverride,
+			syncProviderModels,
 			testProvider: vi.fn(async () => ({ ok: true })),
 		} as never,
 		models: {
@@ -100,7 +104,14 @@ function setupGuardedSettings() {
 		login: { startLogin: noop, cancel: noop, respond: noop } as never,
 		subagents: { listAvailable: vi.fn(async () => []) } as never,
 	});
-	return { setSearchModel, setTranslationModel, translateLiteratureSelection, saveApiKey };
+	return {
+		setSearchModel,
+		setTranslationModel,
+		translateLiteratureSelection,
+		saveApiKey,
+		setProviderModelOverride,
+		syncProviderModels,
+	};
 }
 
 describe("Settings & App IPC main-frame protection", () => {
@@ -145,6 +156,21 @@ describe("Settings & App IPC main-frame protection", () => {
 		expect(translateLiteratureSelection).toHaveBeenCalledTimes(1);
 	});
 
+	it("guards setProviderModelOverride to the main frame and validates its payload", async () => {
+		const { setProviderModelOverride } = setupGuardedSettings();
+		const main = makeMainFrameEvent();
+		const handler = mocks.handlers.get(channelOf(SettingsContract, "setProviderModelOverride"));
+		const input = { providerId: "openai", modelId: "gpt-5", imageInput: true, contextWindow: 200_000 };
+		await expect(handler?.({ sender: main.sender, senderFrame: {} }, input)).rejects.toThrow(/main frame/);
+		expect(setProviderModelOverride).not.toHaveBeenCalled();
+		await expect(handler?.(main, { ...input, contextWindow: 10 })).resolves.toMatchObject({
+			code: "invalid_arguments",
+		});
+		expect(setProviderModelOverride).not.toHaveBeenCalled();
+		await handler?.(main, input);
+		expect(setProviderModelOverride).toHaveBeenCalledWith(input);
+	});
+
 	it("rejects updateResearchSkills from non-main frames while allowing main frame and read-only status", async () => {
 		registerAppIpc();
 		const main = makeMainFrameEvent();
@@ -183,6 +209,19 @@ describe("Antigravity runtime IPC main-frame protection", () => {
 		const updateAgyHandler = mocks.handlers.get(channelOf(SettingsContract, "updateAntigravityRuntime"));
 		expect(updateAgyHandler).toBeDefined();
 		await expect(updateAgyHandler?.(subframe)).rejects.toThrow(/main frame/);
+	});
+
+	it("guards syncProviderModels to the main frame and validates its payload", async () => {
+		const { syncProviderModels } = setupGuardedSettings();
+		const main = makeMainFrameEvent();
+		const handler = mocks.handlers.get(channelOf(SettingsContract, "syncProviderModels"));
+		const input = { providerId: "relay", baseUrl: "https://relay.example/v1", apiKey: "sk-1" };
+		await expect(handler?.({ sender: main.sender, senderFrame: {} }, input)).rejects.toThrow(/main frame/);
+		expect(syncProviderModels).not.toHaveBeenCalled();
+		await expect(handler?.(main, { providerId: "" })).resolves.toMatchObject({ code: "invalid_arguments" });
+		expect(syncProviderModels).not.toHaveBeenCalled();
+		await expect(handler?.(main, input)).resolves.toEqual({ synced: 3, total: 3 });
+		expect(syncProviderModels).toHaveBeenCalledWith(input);
 	});
 });
 

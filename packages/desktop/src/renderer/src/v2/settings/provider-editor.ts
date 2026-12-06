@@ -68,6 +68,28 @@ export function toCustomInput(form: ProviderForm): CustomProviderInput {
 	};
 }
 
+/** 能否在模型胶囊区直接补充目录外模型 ID（已落盘、端点与协议齐全的自定义 / 中转条目） */
+export function canAppendModels(provider: ProviderInfo): boolean {
+	return provider.custom && Boolean(provider.baseUrl && provider.api);
+}
+
+/** 以已落盘配置为准追加模型 ID（不带入表单里未保存的改动；密钥留空 = 保持不变） */
+export function appendCustomModels(provider: ProviderInfo, ids: readonly string[]): CustomProviderInput {
+	return {
+		id: provider.id,
+		name: provider.name !== provider.id ? provider.name : undefined,
+		baseUrl: provider.baseUrl ?? "",
+		api: provider.api ?? KNOWN_APIS[0],
+		models: [...(provider.customModels ?? []), ...ids.map((id) => ({ id }))],
+	};
+}
+
+/** 表单模型行同步追加（只有一行空白占位时直接替换），保证之后「保存」不会丢掉刚加的模型 */
+export function appendModelRows(rows: readonly ModelRow[], ids: readonly string[]): ModelRow[] {
+	const kept = rows.length === 1 && !rows[0]?.id.trim() ? [] : rows;
+	return [...kept, ...ids.map((id) => ({ ...EMPTY_MODEL_ROW, id }))];
+}
+
 /** 协议下拉：models.json 里理论上必是已知协议；不在表内也照常显示当前值 */
 export function apiOptions(current: string): readonly string[] {
 	return (KNOWN_APIS as readonly string[]).includes(current) ? KNOWN_APIS : [current, ...KNOWN_APIS];
@@ -79,7 +101,11 @@ export function supportsInteractiveLogin(provider: ProviderInfo | null | undefin
 }
 
 /** 纯 OAuth 订阅提供商（无 API Key 接入模式，不强迫填写 API Key） */
-const PURE_OAUTH_PROVIDER_IDS: ReadonlySet<string> = new Set(["openai-codex", "github-copilot"]);
+const PURE_OAUTH_PROVIDER_IDS: ReadonlySet<string> = new Set([
+	"openai-codex",
+	"github-copilot",
+	"antigravity-acp",
+]);
 
 export function isPureOAuthProvider(provider: ProviderInfo | null | undefined): boolean {
 	if (!provider || provider.custom) return false;

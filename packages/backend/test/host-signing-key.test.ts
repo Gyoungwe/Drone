@@ -2,7 +2,12 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { HOST_SIGNING_KEY_FILE, HostSigningKey, type KeyProtector } from "../src/storage/host-signing-key";
+import {
+	HOST_SIGNING_KEY_FILE,
+	HostSigningKey,
+	type KeyProtector,
+	localFileKeyProtector,
+} from "../src/storage/host-signing-key";
 import { testKeychain } from "./fixtures/test-keychain";
 
 // T666: the host signing key — generated once, sealed by the system keychain, only sign and verify.
@@ -143,4 +148,27 @@ it("T671 reset: leaves a working key alone, merges concurrent resets, and surviv
 	const next = keyOn(file, other);
 	expect(await next.status()).toBe("ok");
 	expect(await readFile(file)).not.toEqual(sealed);
+});
+
+it("T802 localFileKeyProtector: creates 0700 dir + 0600 host-signing-key.key, rejects corrupted base64, and verifies across restarts", async () => {
+	expect(HOST_SIGNING_KEY_FILE).toBe("host-signing-key.key");
+	const file = await keyFile();
+	const first = keyOn(file, localFileKeyProtector, "linux");
+	expect(await first.status()).toBe("ok");
+	if (process.platform !== "win32") {
+		expect((await stat(join(file, ".."))).mode & 0o777).toBe(0o700);
+		expect((await stat(file)).mode & 0o777).toBe(0o600);
+	}
+	const signature = first.sign("handoff", "local-0600");
+	expect(signature).toMatch(/^[0-9a-f]{64}$/);
+	const reopened = keyOn(file, localFileKeyProtector, "linux");
+	expect(await reopened.available()).toBe(true);
+	expect(reopened.verify("handoff", "local-0600", signature)).toBe(true);
+
+	const validText = (await readFile(file, "utf8")).trim();
+	await writeFile(file, `${validText}!!!corrupt!!!`, "utf8");
+	const corrupted = keyOn(file, localFileKeyProtector, "linux");
+	expect(await corrupted.status()).toBe("key-unreadable");
+	expect(await corrupted.reset()).toBe("ok");
+	expect(corrupted.verify("handoff", "local-0600", signature)).toBe(false);
 });

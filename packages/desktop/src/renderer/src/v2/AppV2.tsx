@@ -38,6 +38,7 @@ import { resolveV2Route } from "./v2-route";
 import "./v2.css";
 import "./popups.css";
 import "./sidebar.css";
+import "./window-adaptive.css";
 import "./mobile/mobile.css";
 import "./mobile/mobile-pages.css";
 import "./mobile/mobile-overflow.css";

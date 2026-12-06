@@ -130,4 +130,16 @@ export const zhProjectsV2 = {
 	sideVault: "知识库 Vault",
 	sideVaultBound: "{label}（{count} 篇）",
 	sideVaultUnbound: "未绑定 Vault",
+	toc: {
+		title: "会话目录",
+		button: "目录",
+		navLabel: "按时间段定位会话",
+		bucket: { live: "进行中", today: "今天", week: "近 7 天", older: "更早" },
+		loading: "正在读取对话目录…",
+		unavailable: "这个会话还没载入，进入会话后即可查看目录",
+		empty: "还没有提问",
+		files: "交付文件",
+		turn: "#{index} {text}",
+		messages: "{count} 条",
+	},
 };

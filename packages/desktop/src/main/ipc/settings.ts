@@ -9,7 +9,9 @@ import type {
 	CustomProviderUpdateInput,
 	ListProvidersOptions,
 	LiteratureTranslateInput,
+	ProviderModelOverrideInput,
 	SubagentThinkingLevel,
+	SyncProviderModelsInput,
 } from "@drone/shared";
 import { SettingsContract } from "@drone/shared";
 import { BrowserWindow } from "electron";
@@ -23,6 +25,8 @@ const SETTINGS_MUTATIONS = new Set([
 	"updateCustomProvider",
 	"removeCustomProvider",
 	"setProviderBaseUrl",
+	"setProviderModelOverride",
+	"syncProviderModels",
 	"testProvider",
 	"setModelHidden",
 	"setModelsHidden",
@@ -98,6 +102,9 @@ export function registerSettingsIpc(
 		updateCustomProvider: (input) => settings.updateCustomProvider(input as CustomProviderUpdateInput),
 		removeCustomProvider: (providerId) => settings.removeCustomProvider(providerId),
 		setProviderBaseUrl: (...args) => settings.setProviderBaseUrl(args[0], args[1], args[2]),
+		setProviderModelOverride: (input) =>
+			settings.setProviderModelOverride(input as ProviderModelOverrideInput),
+		syncProviderModels: (input) => settings.syncProviderModels(input as SyncProviderModelsInput),
 		testProvider: (...args) => settings.testProvider(args[0], args[1]),
 		getModelPrefs: () => models.getPrefs(),
 		setModelHidden: (provider, modelId, hidden) => models.setModelHidden(provider, modelId, hidden),

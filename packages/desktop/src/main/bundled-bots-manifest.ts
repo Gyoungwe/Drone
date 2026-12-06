@@ -2,9 +2,9 @@
 // src/main/bundled-bots.test.ts` (packages/desktop). Do not edit by hand; the same test fails when stale.
 /** 随包 bot 定义清单（文件名 → 换行统一为 LF 后的 sha256），编进主进程代码（asar）。 */
 export const BUNDLED_BOT_DIGESTS: Readonly<Record<string, string>> = {
-	"analysis.md": "53bfabad22b17f3142ec6ac4693f1ded091b48dc11a26574bd7add9d4c1c6e77",
-	"knowledge.md": "b08e45ead3c8b55bdaa8826d0b8526dc0ff4b71df62462fd4112323fd915f526",
-	"literature.md": "caef4d66338dee4fd28653bdecd168089440c5443a01065d247c9ad9d8d73a9e",
+	"analysis.md": "f75b7728e75fac4ce1c1f1c2b164353a40470fd14a3c41aaa4403e8f1eaf2286",
+	"knowledge.md": "7d39a5587f29a94817c5c43b0b0e2471c0ebd34d408b3569b03d791c927d2659",
+	"literature.md": "81d26510b9f6204dcf339b634b94d0d45666f294b1cfe4f8faf7a7772f8f4de0",
 	"main.md": "7e4916b16c65b3e5d9bd59fb394b367118b26ed9623edf442f52056362cfc73f",
 	"playbooks/differential-expression/SKILL.md":
 		"dfeb1d0db341af564e53e12356bbce1ee987690a898941bbd0769696289167d1",

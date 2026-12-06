@@ -1,14 +1,12 @@
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { resolve } from "node:path";
 import {
 	type HostPluginPackage,
 	type LoadedResources,
+	type LoadedSkill,
 	type McpStatus,
 	type McpStatus as McpStatusType,
 	normalizeMcpStatus,
-	RESEARCH_SKILL_SOURCES,
 	type ResourceDiagnosticInfo,
-	researchSkillProfile,
 	type SlashCommandInfo,
 } from "@drone/shared";
 
@@ -20,7 +18,12 @@ import type { RegisteredSession, SessionRegistry } from "../session/registry";
 import type { SessionTools } from "../session/skill-toggles";
 import type { AgentSession, SessionEngine } from "../session-engine/engine";
 import type { SessionServiceOptions } from "../session-service";
-import { presentExtensionCommands, slashCommandsForLoader, slashCommandsForSession } from "../slash-commands";
+import {
+	presentExtensionCommands,
+	type SlashSkillResolver,
+	slashCommandsForLoader,
+	slashCommandsForSession,
+} from "../slash-commands";
 import { deriveHostPluginPackages } from "./host-plugin-packages";
 import {
 	managedAgentPackageRoot,
@@ -29,6 +32,7 @@ import {
 	scanInstalledPackages,
 } from "./installed-package-scan";
 import type { SessionPackageVersions } from "./session-package-versions";
+import { createSkillRepositoryResolver } from "./skill-repository-url";
 
 export interface SessionResourceHost {
 	readonly options: SessionServiceOptions;
@@ -49,66 +53,29 @@ export class SessionResourceService {
 	private readonly mcpHandlers = new Set<(cwd: string, status: McpStatus) => void>();
 	constructor(private readonly host: SessionResourceHost) {}
 
-	/**
-	 * Resolve the upstream identity of a skill without trusting the loader's
-	 * short `local`/`auto` labels.  Built-in research packs are mapped from the
-	 * source catalog; ordinary Pi packages fall back to their package metadata.
-	 * Integrity pins stay inside the pack loader and updater and are not exposed
-	 * as product provenance.
-	 */
-	private skillRepository(
-		name: string,
-		filePath: string,
-		source: string,
-	): { repository: string; path?: string } | undefined {
-		const normalizedPath = filePath.replaceAll("\\", "/");
-		const profile = researchSkillProfile(name);
-		const sourceEntry = profile
-			? RESEARCH_SKILL_SOURCES.find((entry) => entry.id === profile.source)
-			: RESEARCH_SKILL_SOURCES.find((entry) =>
-					entry.skills.some(
-						(skill) =>
-							normalizedPath.endsWith(`/${skill.path}`) ||
-							normalizedPath.endsWith(`/skills/${skill.name}/SKILL.md`),
-					),
-				);
-		if (sourceEntry) {
-			const locked = profile ?? sourceEntry.skills.find((skill) => normalizedPath.endsWith(`/${skill.path}`));
+	private createSkillMapper(): SlashSkillResolver {
+		const resolveRepo = createSkillRepositoryResolver();
+		return (skill): LoadedSkill => {
+			const upstream = resolveRepo({
+				name: skill.name,
+				filePath: skill.filePath,
+				source: skill.sourceInfo.source,
+			});
 			return {
-				repository: `https://github.com/${sourceEntry.repository}`,
-				...(locked?.path ? { path: locked.path } : {}),
+				name: skill.name,
+				description: skill.description,
+				scope: skill.sourceInfo.scope,
+				source: skill.sourceInfo.source,
+				path: skill.filePath,
+				...(upstream
+					? {
+							repository: upstream.repository,
+							...(upstream.path ? { repositoryPath: upstream.path } : {}),
+						}
+					: {}),
+				disableModelInvocation: skill.disableModelInvocation,
 			};
-		}
-
-		const github = this.githubRepository(source);
-		if (github) return { repository: github };
-		let current = dirname(filePath);
-		for (let i = 0; i < 8; i++) {
-			const packageJson = join(current, "package.json");
-			if (existsSync(packageJson)) {
-				try {
-					const parsed = JSON.parse(readFileSync(packageJson, "utf8")) as {
-						repository?: string | { url?: string };
-					};
-					const repository =
-						typeof parsed.repository === "string" ? parsed.repository : parsed.repository?.url;
-					const normalized = repository ? this.githubRepository(repository) : undefined;
-					if (normalized) return { repository: normalized };
-				} catch {
-					// A malformed optional package manifest must not hide the skill.
-				}
-			}
-			const parent = dirname(current);
-			if (parent === current) break;
-			current = parent;
-		}
-		return undefined;
-	}
-
-	private githubRepository(value: string): string | undefined {
-		const match = value.trim().match(/(?:github\.com[/:])([^/]+\/[^/#]+)|^github:([^/]+\/[^/#]+)$/iu);
-		const repository = (match?.[1] ?? match?.[2])?.replace(/\.git$/u, "");
-		return repository ? `https://github.com/${repository}` : undefined;
+		};
 	}
 
 	/**
@@ -142,7 +109,7 @@ export class SessionResourceService {
 
 	/** 列出斜杠命令：内置（标记 supported）+ prompt 模板 + skill + 扩展命令 */
 	async listSlashCommands(sessionId: string): Promise<SlashCommandInfo[]> {
-		return slashCommandsForSession(this.host.requireSession(sessionId).session);
+		return slashCommandsForSession(this.host.requireSession(sessionId).session, this.createSkillMapper());
 	}
 
 	/**
@@ -155,7 +122,7 @@ export class SessionResourceService {
 		const { resourceLoader } = await this.host.projectLoader.load(target, {
 			askTrust: false,
 		});
-		return slashCommandsForLoader(resourceLoader);
+		return slashCommandsForLoader(resourceLoader, this.createSkillMapper());
 	}
 
 	/** 项目信任前置决策（添加项目/切换 draft cwd 时由 renderer 调用） */
@@ -222,24 +189,9 @@ export class SessionResourceService {
 		};
 		const skillResult = loader.getAllSkillsIncludingDisabled?.() ?? session.resourceLoader.getSkills();
 		const extResult = session.resourceLoader.getExtensions();
+		const mapSkill = this.createSkillMapper();
 		return {
-			skills: skillResult.skills.map((skill) => {
-				const upstream = this.skillRepository(skill.name, skill.filePath, skill.sourceInfo.source);
-				return {
-					name: skill.name,
-					description: skill.description,
-					scope: skill.sourceInfo.scope,
-					source: skill.sourceInfo.source,
-					path: skill.filePath,
-					...(upstream
-						? {
-								repository: upstream.repository,
-								...(upstream.path ? { repositoryPath: upstream.path } : {}),
-							}
-						: {}),
-					disableModelInvocation: skill.disableModelInvocation,
-				};
-			}),
+			skills: skillResult.skills.map(mapSkill),
 			skillDiagnostics: [
 				...skillResult.diagnostics.map((d) => ({
 					type: d.type,

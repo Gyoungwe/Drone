@@ -186,3 +186,27 @@ export async function updateSkillRepo(id: string, name: string): Promise<void> {
 	await getPi().updateSkillRepository(id);
 	pushToast("info", "skillsConnections.v2.repoUpdatedToast", name);
 }
+
+/** 一键更新单个已安装仓库技能（自定义技能源 / 官方研究技能包 / GitHub 技能目录）。 */
+export async function updateSkillItem(item: CapItem): Promise<boolean> {
+	const target = item.skillUpdate;
+	if (!target) return false;
+	const pi = getPi();
+	if (target.kind === "repo") {
+		await pi.updateSkillRepository(target.repoId);
+	} else if (target.kind === "official") {
+		await pi.updateResearchSkills();
+	} else {
+		await pi.updateInstalledSkill({
+			name: item.name,
+			skillPath: target.skillPath,
+			repoUrl: target.repoUrl,
+		});
+	}
+	pushToast(
+		"info",
+		"skillsConnections.v2.skillUpdatedToast",
+		tr("skillsConnections.v2.skillUpdatedDetail", { repo: target.repoLabel, name: item.name }),
+	);
+	return true;
+}

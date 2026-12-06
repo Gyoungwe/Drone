@@ -126,6 +126,8 @@ export interface MemoryExtensionOptions {
 	projectId: string;
 	/** 注入时补充的相关知识库条目；失败或缺省时只注入记忆。 */
 	relatedKnowledge?: (query: string) => Promise<RelatedKnowledge[]>;
+	/** 一次性整块读取文件型长期记忆（项目层 + 全局层完整正文）。 */
+	durableMemory?: (allowedLayers: readonly MemoryLayer[]) => Promise<{ text: string; count: number }>;
 	/** 缺省不生成轮末摘要。 */
 	summarize?: MemorySummarizer;
 	/** 主 bot 定义里能读的层：关掉的层不召回；缺省两层都能读。 */
@@ -134,21 +136,25 @@ export interface MemoryExtensionOptions {
 	injections?: ContextInjections;
 }
 
-async function readableRecall(hits: MemoryHit[], layers: ReadableMemoryLayers | undefined) {
-	if (!layers) return hits;
-	const allowed = await layers();
-	return hits.filter((hit) => allowed.includes(hit.layer ?? "project"));
+const ALL_MEMORY_LAYERS: readonly MemoryLayer[] = ["project", "global"];
+
+async function resolveAllowedLayers(
+	layers: ReadableMemoryLayers | undefined,
+): Promise<readonly MemoryLayer[]> {
+	return layers ? await layers() : ALL_MEMORY_LAYERS;
 }
 
-type LooseMessage = { role?: string; content?: unknown };
+type LooseMessage = { role?: string; content?: unknown; stopReason?: unknown };
 const TRANSCRIPT_MAX = 6000;
 
-/** 把一轮消息压成可摘要的文本：只取用户与助手的正文，跳过思考与工具输出，先剥 <private> 再脱敏。 */
+/** 把一轮消息压成可摘要的文本：只取用户与助手的正文，跳过思考、工具输出与出错回复；无有效助手正文则返回空串。 */
 export function turnTranscript(messages: unknown[]): string {
 	const lines: string[] = [];
+	let hasAssistantReply = false;
 	for (const raw of messages) {
 		const msg = raw as LooseMessage;
 		if (msg.role !== "user" && msg.role !== "assistant") continue;
+		if (msg.role === "assistant" && (msg.stopReason === "error" || msg.stopReason === "aborted")) continue;
 		const parts =
 			typeof msg.content === "string"
 				? [msg.content]
@@ -160,8 +166,11 @@ export function turnTranscript(messages: unknown[]): string {
 							.map((p) => p.text)
 					: [];
 		const text = cleanMemoryText(parts.join(" "), 1500);
-		if (text) lines.push(`${msg.role === "user" ? "用户" : "助手"}：${text}`);
+		if (!text) continue;
+		if (msg.role === "assistant") hasAssistantReply = true;
+		lines.push(`${msg.role === "user" ? "用户" : "助手"}：${text}`);
 	}
+	if (!hasAssistantReply) return "";
 	const joined = lines.join("\n");
 	return joined.length > TRANSCRIPT_MAX ? joined.slice(-TRANSCRIPT_MAX) : joined;
 }
@@ -181,6 +190,7 @@ export function makeMemoryExtension({
 	store,
 	projectId,
 	relatedKnowledge,
+	durableMemory,
 	summarize,
 	layers,
 	injections,
@@ -223,6 +233,7 @@ export function makeMemoryExtension({
 				if (block === null) {
 					try {
 						const enabled = store.isEnabled(projectId);
+						const allowedLayers = enabled ? await resolveAllowedLayers(layers) : [];
 						let related: RelatedKnowledge[] = [];
 						if (enabled && relatedKnowledge) {
 							try {
@@ -231,18 +242,24 @@ export function makeMemoryExtension({
 								log.warn("memory related knowledge failed", { error: String(error) });
 							}
 						}
+						let durable = { text: "", count: 0 };
+						if (enabled && durableMemory) {
+							try {
+								durable = await durableMemory(allowedLayers);
+							} catch (error) {
+								log.warn("durable memory recall failed", { error: String(error) });
+							}
+						}
+						const hits = enabled
+							? store
+									.search(projectId, event.prompt, { excludeSession: sessionId })
+									.filter((hit) => allowedLayers.includes(hit.layer ?? "project"))
+							: [];
 						const rendered = enabled
-							? renderMemoryBlock(
-									await readableRecall(
-										store.search(projectId, event.prompt, { excludeSession: sessionId }),
-										layers,
-									),
-									MEMORY_INJECT_BUDGET,
-									related,
-								)
+							? renderMemoryBlock(hits, MEMORY_INJECT_BUDGET, related)
 							: { text: "", count: 0 };
-						block = rendered.text;
-						store.markLoaded(projectId, rendered.count);
+						block = [durable.text, rendered.text].filter(Boolean).join("\n\n");
+						store.markLoaded(projectId, durable.count + rendered.count);
 					} catch (error) {
 						block = "";
 						log.warn("memory recall failed", { error: String(error) });

@@ -3,6 +3,7 @@ import { CloseIcon } from "../../components/icons";
 import { useDialogLayer } from "../../components/ui/dialog-stack";
 import { useT } from "../../i18n";
 import { useSettingsStore } from "../../stores/settings";
+import { ResizableRail } from "../shell/ResizableRail";
 import { AboutTab } from "./AboutTab";
 import { AppearanceTab } from "./AppearanceTab";
 import { ProvidersTab } from "./ProvidersTab";
@@ -60,37 +61,45 @@ function Rail({
 }) {
 	const t = useT();
 	return (
-		<nav className="v2-set-rail" aria-label={t("settings.v2.title")}>
-			<div>
-				<div className="v2-set-rail-head">
-					<div className="v2-set-rail-title" id="v2-settings-title">
-						{t("settings.v2.title")}
+		<ResizableRail
+			storageKey="drone.v2.rail.settings"
+			defaultWidth={220}
+			min={176}
+			max={340}
+			testId="v2-settings-rail-resizer"
+		>
+			<nav className="v2-set-rail" aria-label={t("settings.v2.title")}>
+				<div>
+					<div className="v2-set-rail-head">
+						<div className="v2-set-rail-title" id="v2-settings-title">
+							{t("settings.v2.title")}
+						</div>
+						<div className="v2-set-rail-sub">{t("settings.v2.subtitle")}</div>
 					</div>
-					<div className="v2-set-rail-sub">{t("settings.v2.subtitle")}</div>
+					<div className="v2-set-tabs" role="tablist">
+						{V2_SETTINGS_TABS.map((key) => (
+							<button
+								key={key}
+								id={`v2-settings-tab-${key}`}
+								type="button"
+								role="tab"
+								aria-selected={tab === key}
+								aria-controls={`v2-settings-panel-${key}`}
+								className={`v2-set-tab${tab === key ? " is-active" : ""}`}
+								onClick={() => onTab(key)}
+							>
+								{TAB_ICONS[key]()}
+								<span>{t(`settings.v2.tab.${key}`)}</span>
+							</button>
+						))}
+					</div>
 				</div>
-				<div className="v2-set-tabs" role="tablist">
-					{V2_SETTINGS_TABS.map((key) => (
-						<button
-							key={key}
-							id={`v2-settings-tab-${key}`}
-							type="button"
-							role="tab"
-							aria-selected={tab === key}
-							aria-controls={`v2-settings-panel-${key}`}
-							className={`v2-set-tab${tab === key ? " is-active" : ""}`}
-							onClick={() => onTab(key)}
-						>
-							{TAB_ICONS[key]()}
-							<span>{t(`settings.v2.tab.${key}`)}</span>
-						</button>
-					))}
+				<div className="v2-set-rail-foot">
+					<span>{t("settings.v2.footer")}</span>
+					<span>v{version}</span>
 				</div>
-			</div>
-			<div className="v2-set-rail-foot">
-				<span>{t("settings.v2.footer")}</span>
-				<span>v{version}</span>
-			</div>
-		</nav>
+			</nav>
+		</ResizableRail>
 	);
 }
 

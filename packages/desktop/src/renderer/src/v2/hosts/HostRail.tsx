@@ -1,6 +1,7 @@
 import type { ComputeSshConfigHost } from "@drone/shared";
 import { PlusIcon } from "../../components/icons";
 import { useT } from "../../i18n";
+import { ResizableRail } from "../shell/ResizableRail";
 import type { HostTone } from "./host-model";
 
 export interface RailHost {
@@ -145,36 +146,44 @@ export function HostRail({
 	const all = [...local, ...remote];
 	const online = all.filter((host) => host.tone === "ok" || host.tone === "warn").length;
 	return (
-		<nav className="v2-bot-rail" aria-label={t("panel.compute.v2.title")}>
-			<div className="v2-bot-rail-head">
-				<div>
-					<div className="v2-bot-rail-title">{t("panel.compute.v2.title")}</div>
-					<div className="v2-bot-rail-sub">{t("panel.compute.v2.subtitle")}</div>
+		<ResizableRail
+			storageKey="drone.v2.rail.hosts"
+			defaultWidth={232}
+			min={180}
+			max={380}
+			testId="v2-host-rail-resizer"
+		>
+			<nav className="v2-bot-rail" aria-label={t("panel.compute.v2.title")}>
+				<div className="v2-bot-rail-head">
+					<div>
+						<div className="v2-bot-rail-title">{t("panel.compute.v2.title")}</div>
+						<div className="v2-bot-rail-sub">{t("panel.compute.v2.subtitle")}</div>
+					</div>
+					<button type="button" className="v2-bot-new" onClick={onAdd} data-testid="v2-host-add">
+						<PlusIcon size={12} />
+						{t("panel.compute.v2.add")}
+					</button>
 				</div>
-				<button type="button" className="v2-bot-new" onClick={onAdd} data-testid="v2-host-add">
-					<PlusIcon size={12} />
-					{t("panel.compute.v2.add")}
-				</button>
-			</div>
-			<RailGroup
-				label={t("panel.compute.v2.localGroup")}
-				hosts={local}
-				selectedId={selectedId}
-				onSelect={onSelect}
-			/>
-			<RailGroup
-				label={t("panel.compute.v2.remoteGroup")}
-				hosts={remote}
-				selectedId={selectedId}
-				onSelect={onSelect}
-				empty={t("panel.compute.v2.emptyRemote")}
-			/>
-			{onAdoptSsh && (
-				<SshDiscoveredGroup entries={discovered} adoptingAlias={adoptingAlias} onAdopt={onAdoptSsh} />
-			)}
-			<div className="v2-bot-rail-foot tabular-nums">
-				{t("panel.compute.v2.footer", { online, total: all.length, running: runningJobs })}
-			</div>
-		</nav>
+				<RailGroup
+					label={t("panel.compute.v2.localGroup")}
+					hosts={local}
+					selectedId={selectedId}
+					onSelect={onSelect}
+				/>
+				<RailGroup
+					label={t("panel.compute.v2.remoteGroup")}
+					hosts={remote}
+					selectedId={selectedId}
+					onSelect={onSelect}
+					empty={t("panel.compute.v2.emptyRemote")}
+				/>
+				{onAdoptSsh && (
+					<SshDiscoveredGroup entries={discovered} adoptingAlias={adoptingAlias} onAdopt={onAdoptSsh} />
+				)}
+				<div className="v2-bot-rail-foot tabular-nums">
+					{t("panel.compute.v2.footer", { online, total: all.length, running: runningJobs })}
+				</div>
+			</nav>
+		</ResizableRail>
 	);
 }

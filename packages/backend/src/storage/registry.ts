@@ -302,7 +302,7 @@ export function createDefaultStorageRegistry(options: DefaultStorageRegistryOpti
 			})
 			.register({
 				id: "host-signing-key",
-				path: `${userDataDir}/host-signing-key.bin`,
+				path: `${userDataDir}/host-signing-key.key`,
 				owner: "storage/host-signing-key",
 				schema: 1,
 				sensitivity: "secret",

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { getPi } from "../../api";
 import type { SidebarProjectGroupData } from "../../components/workbench/SidebarSessions";
 import { useT } from "../../i18n";
+import { ProjectSideToc } from "./ProjectSessionOutline";
 import { fileActionIn } from "./project-space-actions";
 import { useProjectTrustState } from "./use-project-files";
 import { useProjectMeta } from "./use-project-meta";
@@ -78,7 +79,7 @@ function trustLabel(trusted: boolean | undefined, daily: boolean, t: ReturnType<
 }
 
 /**
- * 项目空间宽屏右侧辅助栏：展示当前项目的进行中事项、近期交付产物、默认算力与知识库 Vault 状态。
+ * 项目空间宽屏右侧辅助栏：顶置会话目录，其下进行中事项、近期交付产物、默认算力与知识库 Vault 状态。
  */
 export function ProjectSidePane({ group, hosts }: { group: SidebarProjectGroupData; hosts: ComputeHost[] }) {
 	const t = useT();
@@ -97,6 +98,8 @@ export function ProjectSidePane({ group, hosts }: { group: SidebarProjectGroupDa
 
 	return (
 		<div className="v2-side-pane" data-testid="v2-project-side-pane">
+			{group.sessions.length > 0 && <ProjectSideToc sessions={group.sessions} />}
+
 			<section className="v2-side-section" data-testid="v2-project-side-items">
 				<div className="v2-side-head">
 					<span>{t("workbench.v2Projects.sideItems")}</span>

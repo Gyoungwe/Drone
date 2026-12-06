@@ -1,4 +1,5 @@
 import { zhSettingsConnections } from "./settings-connections.zh";
+import { zhSettingsProviderModels } from "./settings-provider-models.zh";
 import { zhSettingsV2About } from "./settings-v2-about.zh";
 
 export const zhSettings = {
@@ -357,6 +358,7 @@ export const zhSettings = {
 			failReason: "连接失败：{error}",
 		},
 		about: zhSettingsV2About,
+		modelPicker: zhSettingsProviderModels,
 	},
 	...zhSettingsConnections,
 };

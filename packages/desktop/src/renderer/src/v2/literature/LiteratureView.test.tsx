@@ -4,8 +4,10 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useContextMenuStore } from "../../components/ui/ContextMenu";
 import { useI18nStore } from "../../i18n";
+import { setDailyDirForTest } from "../../lib/daily";
 import { useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
+import { useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
 import { SelectionFloatBar } from "../knowledge/ReaderHighlightBar";
 import { clampFloatingLeft } from "../knowledge/use-reader-highlights";
@@ -40,6 +42,20 @@ function installMockPi(overrides: Record<string, unknown> = {}) {
 		})),
 		pickPath: vi.fn(async () => "/papers/tox-2025.md"),
 		memoryCreate: vi.fn(async () => ({ ref: { kind: "file", file: "mem-1" } })),
+		createSession: vi.fn(async (input: { cwd: string; initialBotId?: string }) => ({
+			sessionId: "s-lit-companion-1",
+			cwd: input.cwd,
+			active: true,
+			messageCount: 0,
+			createdAt: Date.now(),
+			botId: input.initialBotId ?? "literature",
+		})),
+		prompt: vi.fn(async () => undefined),
+		abort: vi.fn(async () => undefined),
+		listAllSessions: vi.fn(async () => []),
+		listProjectAllowed: vi.fn(async () => []),
+		getDailyDir: vi.fn(async () => "/home/test/.drone/daily"),
+		saveTabs: vi.fn(async () => undefined),
 		...overrides,
 	};
 	(window as unknown as { pi: typeof pi }).pi = pi;
@@ -48,6 +64,7 @@ function installMockPi(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
 	localStorage.clear();
+	Element.prototype.scrollIntoView = vi.fn(async () => undefined);
 	clearInlineTranslationCache();
 	useI18nStore.setState({ language: "zh" });
 	useTranslationModelStore.setState({ modelRef: "", loaded: false });
@@ -235,8 +252,8 @@ function stubSelectionForNode(textNode: Text, selectedText: string) {
 	} as unknown as Selection);
 }
 
-describe("LiteratureView cross-paper translation isolation", () => {
-	it("cancels and dismisses an open translation popover when switching to a different paper", async () => {
+describe("T805b popover-free reading trail", () => {
+	it("streams selection translations into the right pane without a popover and isolates paper switches", async () => {
 		let resolvePaperA!: (val: { translation: string; terms: []; modelUsed: string }) => void;
 		const paperAPromise = new Promise<{ translation: string; terms: []; modelUsed: string }>((r) => {
 			resolvePaperA = r;
@@ -252,22 +269,131 @@ describe("LiteratureView cross-paper translation isolation", () => {
 		stubSelectionForNode(screen.getByTestId("mock-md").firstChild as Text, "TOX drives");
 		fireEvent.mouseUp(screen.getByTestId("lit-md-canvas"));
 		fireEvent.click(await screen.findByTestId("sel-bar-translate"));
-		expect(screen.getByTestId("lit-translation-popover")).toBeTruthy();
+		expect(screen.queryByTestId("lit-translation-popover")).toBeNull();
+		expect(screen.queryByTestId("kn-selection-toolbar")).toBeNull();
+		expect(screen.getByTestId("lit-pinned-note").dataset.status).toBe("pending");
 
 		act(() => {
 			useUiStore.getState().openLiteratureReader({ path: "/papers/paper-b.md", title: "Paper B" });
 		});
-		await waitFor(() => expect(screen.queryByTestId("lit-translation-popover")).toBeNull());
+		await waitFor(() => expect(screen.queryByTestId("lit-pinned-note")).toBeNull());
 
 		await act(async () => {
 			resolvePaperA({
-				translation: "Paper A stale translation",
+				translation: "Paper A late translation",
 				terms: [],
 				modelUsed: "deepseek/deepseek-chat",
 			});
 			await Promise.resolve();
 		});
-		expect(screen.queryByTestId("lit-translation-popover")).toBeNull();
+		expect(screen.queryByTestId("lit-pinned-note")).toBeNull();
+		const stored = JSON.parse(localStorage.getItem("drone:v2:lit:notes") ?? "{}");
+		expect(stored["/papers/paper-a.md"][0].translation).toBe("Paper A late translation");
 		vi.restoreAllMocks();
+	});
+});
+
+function seedProjectSessionForCompanionTest() {
+	setDailyDirForTest("/home/test/.drone/daily");
+	useTranscriptStore.setState({ bySession: {} });
+	useSessionsStore.setState({
+		activeSessionId: "s-project-main",
+		cwd: "/workspace/bio",
+		sessions: [
+			{
+				sessionId: "s-project-main",
+				cwd: "/workspace/bio",
+				active: true,
+				messageCount: 3,
+				createdAt: 1,
+			},
+		],
+	});
+}
+
+describe("T805b reading-order trail", () => {
+	it("expands the side pane, drops repeats within 2s, and appends later re-reads in reading order", async () => {
+		installMockPi();
+		const nowSpy = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+		act(() => {
+			useUiStore.getState().openLiteratureReader({ path: "/papers/tox-2025.md", title: "TOX Paper" });
+		});
+		render(<LiteratureView />);
+		await waitFor(() => expect(screen.getByTestId("lit-md-canvas")).toBeTruthy());
+		fireEvent.click(screen.getByTestId("v2-side-toggle"));
+		expect(screen.queryByTestId("lit-side-notes")).toBeNull();
+
+		const textNode = screen.getByTestId("mock-md").firstChild as Text;
+		const translateSelection = async (text: string) => {
+			stubSelectionForNode(textNode, text);
+			fireEvent.mouseUp(screen.getByTestId("lit-md-canvas"));
+			fireEvent.click(await screen.findByTestId("sel-bar-translate"));
+		};
+		await translateSelection("TOX drives exhaustion");
+		await waitFor(() => expect(screen.getByTestId("lit-pinned-note").dataset.status).toBe("done"));
+		expect(screen.getByTestId("lit-pinned-note").textContent).toContain("译文：TOX drives exhaustion");
+		await translateSelection("TOX drives exhaustion");
+		expect(screen.getAllByTestId("lit-pinned-note")).toHaveLength(1);
+
+		nowSpy.mockReturnValue(1_003_000);
+		await translateSelection("BH FDR");
+		nowSpy.mockReturnValue(1_006_000);
+		await translateSelection("TOX drives exhaustion");
+		await waitFor(() => expect(screen.getAllByTestId("lit-pinned-note")).toHaveLength(3));
+		const cards = screen.getAllByTestId("lit-pinned-note").map((el) => el.textContent ?? "");
+		expect(cards[0]).toContain("#1");
+		expect(cards[1]).toContain("#2");
+		expect(cards[1]).toContain("BH FDR");
+		expect(cards[2]).toContain("#3");
+		expect(screen.getByTestId("lit-trail-order").dataset.order).toBe("reading");
+		fireEvent.click(screen.getByTestId("lit-trail-order"));
+		expect(screen.getByTestId("lit-trail-order").dataset.order).toBe("page");
+		vi.restoreAllMocks();
+	});
+});
+
+describe("T804b inline Dragonfly companion & daily space isolation", () => {
+	it("stays on literature view, creates companion session in daily dir, supports follow-up and optional open-in-chat", async () => {
+		seedProjectSessionForCompanionTest();
+		const pi = installMockPi();
+		act(() => {
+			useUiStore.getState().openLiteratureReader({ path: "/Users/me/Downloads/nature-2025.md" });
+		});
+		render(<LiteratureView />);
+		await waitFor(() => expect(screen.getByTestId("lit-md-canvas")).toBeTruthy());
+
+		fireEvent.click(screen.getByTestId("lit-ask-dragonfly-btn"));
+		await waitFor(() => expect(pi.createSession).toHaveBeenCalledTimes(1));
+		expect(pi.createSession).toHaveBeenCalledWith(
+			expect.objectContaining({ cwd: "/home/test/.drone/daily", initialBotId: "literature" }),
+		);
+		expect(useUiStore.getState().view).toBe("literature");
+		expect(useSessionsStore.getState().activeSessionId).toBe("s-project-main");
+		expect(useSessionsStore.getState().cwd).toBe("/workspace/bio");
+		expect(screen.getByTestId("lit-side-dragonfly")).toBeTruthy();
+
+		act(() => {
+			useTranscriptStore.getState().loadHistory("s-lit-companion-1", [
+				{
+					kind: "assistant",
+					id: "m-1",
+					text: "该论文揭示了 TOX 在耗竭 T 细胞中的核心调控作用。",
+					thinking: "",
+					tools: [],
+					timestamp: Date.now(),
+				},
+			]);
+		});
+		expect(screen.getByTestId("lit-dragonfly-msg-assistant").textContent).toContain("TOX");
+
+		fireEvent.change(screen.getByTestId("lit-dragonfly-input"), { target: { value: "样本量是多少？" } });
+		fireEvent.click(screen.getByTestId("lit-dragonfly-send"));
+		await waitFor(() => expect(pi.prompt).toHaveBeenCalledWith("s-lit-companion-1", "样本量是多少？"));
+		expect(pi.createSession).toHaveBeenCalledTimes(1);
+
+		fireEvent.click(screen.getByTestId("lit-dragonfly-open-chat"));
+		expect(useUiStore.getState().view).toBe("chat");
+		expect(useSessionsStore.getState().activeSessionId).toBe("s-lit-companion-1");
+		setDailyDirForTest(null);
 	});
 });
