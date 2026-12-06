@@ -11,6 +11,7 @@ import { type RawData, WebSocket } from "ws";
 import type { RegisteredChannelHandler } from "../ipc/bind-contract";
 import { createMobileCallerEvent } from "../ipc/caller-guard";
 import { MobileFileAccessError, resolveAuthorizedMobileFile } from "./file-access";
+import { extractMobileTokenCookie } from "./http-routes";
 import { isRemoteIpAllowed } from "./network";
 import { assertMobileMethodAllowed, isMobileBroadcastBlocked, MobileGatewayPolicyError } from "./policy";
 import type { MobileGatewayStore } from "./store";
@@ -180,13 +181,19 @@ function authenticateHello(
 	counters: { seq: number; nextSlot: number },
 	ws: WebSocket,
 	remoteAddress: string | undefined,
+	cookieToken: string,
 	msg: Record<string, unknown>,
 ): ActiveMobileClient | null {
-	if (msg.type !== "hello" || typeof msg.token !== "string") {
+	if (msg.type !== "hello") {
 		ws.close(4001, "hello_required");
 		return null;
 	}
-	const device = deps.store.authenticateToken(msg.token, deps.now());
+	const token = typeof msg.token === "string" && msg.token.length > 0 ? msg.token : cookieToken;
+	if (!token) {
+		ws.close(4001, "hello_required");
+		return null;
+	}
+	const device = deps.store.authenticateToken(token, deps.now());
 	if (!device) {
 		ws.close(4001, "invalid_token");
 		return null;
@@ -250,6 +257,7 @@ export function createMobileWsHub(deps: WsHubDeps): MobileWsHub {
 				return;
 			}
 			const remoteAddress = req.socket.remoteAddress;
+			const cookieToken = extractMobileTokenCookie(req.headers.cookie);
 			const holder: { client: ActiveMobileClient | null } = { client: null };
 			const authTimer = setTimeout(() => {
 				if (!holder.client) ws.close(4001, "auth_timeout");
@@ -268,7 +276,16 @@ export function createMobileWsHub(deps: WsHubDeps): MobileWsHub {
 				if (!msg) return;
 				if (!holder.client) {
 					clearTimeout(authTimer);
-					holder.client = authenticateHello(deps, clients, ring, counters, ws, remoteAddress, msg);
+					holder.client = authenticateHello(
+						deps,
+						clients,
+						ring,
+						counters,
+						ws,
+						remoteAddress,
+						cookieToken,
+						msg,
+					);
 					return;
 				}
 				if (holder.client.revoked || !clients.has(holder.client)) return;

@@ -28,6 +28,14 @@ const STATIC_MIME: Record<string, string> = {
 const MAX_PAIR_BODY_BYTES = 16 * 1024;
 const PAIR_RATE_LIMIT_MAX = 5;
 const PAIR_RATE_LIMIT_WINDOW_MS = 60_000;
+export const MOBILE_TOKEN_COOKIE = "drone_mobile_token";
+const REMEMBER_COOKIE_MAX_AGE_SECONDS = 31_536_000;
+
+export interface AuthenticatedMobileSession {
+	deviceId: string;
+	deviceName: string;
+	accessMode: MobileAccessMode;
+}
 
 export interface PairRequestInput {
 	otp: string;
@@ -45,7 +53,7 @@ export interface PairRequestResult {
 
 export interface MobileHttpRouteDeps {
 	pairWithOtp(input: PairRequestInput): Promise<PairRequestResult | { ok: false; error: string }>;
-	authenticateBearer(token: string): boolean;
+	authenticateToken(token: string): AuthenticatedMobileSession | null;
 	getAllowedRoots(): Promise<string[]>;
 	getChannels?: () => MobileLinkChannels;
 	staticDir?: string;
@@ -53,12 +61,47 @@ export interface MobileHttpRouteDeps {
 	now?: () => number;
 }
 
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
+function sendJson(
+	res: ServerResponse,
+	status: number,
+	body: unknown,
+	extraHeaders?: Record<string, string>,
+): void {
 	res.writeHead(status, {
 		"content-type": "application/json; charset=utf-8",
 		"cache-control": "no-store",
+		...extraHeaders,
 	});
 	res.end(JSON.stringify(body));
+}
+
+function isSecureRequest(req: IncomingMessage): boolean {
+	const proto = req.headers["x-forwarded-proto"];
+	if (typeof proto === "string" && proto.split(",")[0]?.trim().toLowerCase() === "https") return true;
+	return "encrypted" in req.socket && Boolean((req.socket as { encrypted?: unknown }).encrypted);
+}
+
+function buildTokenCookieHeader(req: IncomingMessage, token: string, maxAgeSeconds: number): string {
+	const secure = isSecureRequest(req) ? "; Secure" : "";
+	return `${MOBILE_TOKEN_COOKIE}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; SameSite=Strict${secure}`;
+}
+
+/** 从 HTTP Cookie 请求头中提取移动端长效设备令牌。 */
+export function extractMobileTokenCookie(cookieHeader: string | undefined): string {
+	if (!cookieHeader) return "";
+	for (const part of cookieHeader.split(";")) {
+		const idx = part.indexOf("=");
+		if (idx <= 0) continue;
+		const key = part.slice(0, idx).trim();
+		if (key !== MOBILE_TOKEN_COOKIE) continue;
+		const rawVal = part.slice(idx + 1).trim();
+		try {
+			return decodeURIComponent(rawVal);
+		} catch {
+			return "";
+		}
+	}
+	return "";
 }
 
 function applyCorsHeaders(req: IncomingMessage, res: ServerResponse): void {
@@ -247,12 +290,47 @@ function createPairHandler(deps: MobileHttpRouteDeps) {
 			sendJson(res, 401, { error: result.error });
 			return;
 		}
-		sendJson(res, 200, {
-			deviceId: result.deviceId,
-			deviceToken: result.deviceToken,
-			accessMode: result.accessMode,
-		});
+		const remember = body.remember !== false;
+		const cookieHeader = remember
+			? buildTokenCookieHeader(req, result.deviceToken, REMEMBER_COOKIE_MAX_AGE_SECONDS)
+			: buildTokenCookieHeader(req, "", 0);
+		sendJson(
+			res,
+			200,
+			{
+				deviceId: result.deviceId,
+				deviceToken: result.deviceToken,
+				accessMode: result.accessMode,
+			},
+			{ "set-cookie": cookieHeader },
+		);
 	};
+}
+
+function handleSessionProbe(req: IncomingMessage, res: ServerResponse, deps: MobileHttpRouteDeps): void {
+	if (req.method !== "GET") {
+		sendJson(res, 405, { error: "method_not_allowed" });
+		return;
+	}
+	const bearer = extractBearerToken(req);
+	const cookieToken = extractMobileTokenCookie(req.headers.cookie);
+	const token = bearer || cookieToken;
+	if (!token) {
+		sendJson(res, 401, { ok: false, error: "unauthorized" });
+		return;
+	}
+	const session = deps.authenticateToken(token);
+	if (!session) {
+		const clearHeaders = cookieToken ? { "set-cookie": buildTokenCookieHeader(req, "", 0) } : undefined;
+		sendJson(res, 401, { ok: false, error: "unauthorized" }, clearHeaders);
+		return;
+	}
+	sendJson(res, 200, {
+		ok: true,
+		deviceId: session.deviceId,
+		deviceName: session.deviceName,
+		accessMode: session.accessMode,
+	});
 }
 
 /** 创建 Mobile Gateway HTTP 路由处理器（配对、限流、文件流、HTML 预览桥接与前端托管/反代）。 */
@@ -279,13 +357,17 @@ export function createMobileHttpHandler(deps: MobileHttpRouteDeps) {
 			await handlePair(req, res);
 			return;
 		}
+		if (url.pathname === "/mobile/session") {
+			handleSessionProbe(req, res, deps);
+			return;
+		}
 		if (url.pathname === "/mobile/files") {
 			if (req.method !== "GET") {
 				sendJson(res, 405, { error: "method_not_allowed" });
 				return;
 			}
-			const token = extractBearerToken(req);
-			if (!token || !deps.authenticateBearer(token)) {
+			const token = extractBearerToken(req) || extractMobileTokenCookie(req.headers.cookie);
+			if (!token || !deps.authenticateToken(token)) {
 				sendJson(res, 401, { error: "unauthorized" });
 				return;
 			}

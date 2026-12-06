@@ -5,6 +5,7 @@ export interface MobileCredentials {
 	gatewayOrigin: string;
 	deviceToken: string;
 	deviceName: string;
+	remembered?: boolean;
 }
 
 const CREDENTIALS_KEY = "drone.mobile.credentials.v1";
@@ -32,21 +33,9 @@ export function detectMobileClientInfo(): { platform: string; deviceName: string
 	return { platform: "web", deviceName: "Mobile Web" };
 }
 
-/** 读取持久化设备凭据：优先 @capacitor/preferences，Web/测试环境优雅回退 localStorage。 */
-export async function loadMobileCredentials(): Promise<MobileCredentials | null> {
+function parseStoredCredentials(raw: string | null): MobileCredentials | null {
+	if (!raw) return null;
 	try {
-		const { value } = await Preferences.get({ key: CREDENTIALS_KEY });
-		if (value) {
-			const parsed: unknown = JSON.parse(value);
-			if (isValidCredentials(parsed)) return parsed;
-		}
-	} catch {
-		// Fall back to localStorage
-	}
-	try {
-		if (typeof localStorage === "undefined") return null;
-		const raw = localStorage.getItem(CREDENTIALS_KEY);
-		if (!raw) return null;
 		const parsed: unknown = JSON.parse(raw);
 		return isValidCredentials(parsed) ? parsed : null;
 	} catch {
@@ -54,24 +43,72 @@ export async function loadMobileCredentials(): Promise<MobileCredentials | null>
 	}
 }
 
-/** 持久化设备凭据。 */
-export async function saveMobileCredentials(creds: MobileCredentials): Promise<void> {
-	const serialized = JSON.stringify(creds);
+/** 读取设备凭据：优先持久化（@capacitor/preferences / localStorage），其次当前标签页 sessionStorage。 */
+export async function loadMobileCredentials(): Promise<MobileCredentials | null> {
+	try {
+		const { value } = await Preferences.get({ key: CREDENTIALS_KEY });
+		const parsed = parseStoredCredentials(value);
+		if (parsed) return parsed;
+	} catch {
+		// Fall back to web storage
+	}
+	try {
+		if (typeof localStorage !== "undefined") {
+			const parsed = parseStoredCredentials(localStorage.getItem(CREDENTIALS_KEY));
+			if (parsed) return parsed;
+		}
+	} catch {
+		// Ignore localStorage access failure
+	}
+	try {
+		if (typeof sessionStorage !== "undefined") {
+			return parseStoredCredentials(sessionStorage.getItem(CREDENTIALS_KEY));
+		}
+	} catch {
+		// Ignore sessionStorage access failure
+	}
+	return null;
+}
+
+/** 保存设备凭据：remember=true 持久化至原生/localStorage，false 仅存于当前标签页 sessionStorage。 */
+export async function saveMobileCredentials(creds: MobileCredentials, remember = true): Promise<void> {
+	const serialized = JSON.stringify({ ...creds, remembered: remember });
+	if (!remember) {
+		try {
+			await Preferences.remove({ key: CREDENTIALS_KEY });
+		} catch {
+			// Ignore
+		}
+		try {
+			if (typeof localStorage !== "undefined") localStorage.removeItem(CREDENTIALS_KEY);
+		} catch {
+			// Ignore
+		}
+		try {
+			if (typeof sessionStorage !== "undefined") sessionStorage.setItem(CREDENTIALS_KEY, serialized);
+		} catch {
+			// Ignore storage quota error
+		}
+		return;
+	}
 	try {
 		await Preferences.set({ key: CREDENTIALS_KEY, value: serialized });
 	} catch {
 		// Ignore preference error and fall through to localStorage
 	}
 	try {
-		if (typeof localStorage !== "undefined") {
-			localStorage.setItem(CREDENTIALS_KEY, serialized);
-		}
+		if (typeof localStorage !== "undefined") localStorage.setItem(CREDENTIALS_KEY, serialized);
 	} catch {
 		// Ignore storage quota error
 	}
+	try {
+		if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(CREDENTIALS_KEY);
+	} catch {
+		// Ignore
+	}
 }
 
-/** 清除本地设备凭据（吊销或退出配对时调用）。 */
+/** 清除本地设备凭据（仅在服务端明确吊销或用户主动退出配对时调用）。 */
 export async function clearMobileCredentials(): Promise<void> {
 	try {
 		await Preferences.remove({ key: CREDENTIALS_KEY });
@@ -79,9 +116,12 @@ export async function clearMobileCredentials(): Promise<void> {
 		// Ignore
 	}
 	try {
-		if (typeof localStorage !== "undefined") {
-			localStorage.removeItem(CREDENTIALS_KEY);
-		}
+		if (typeof localStorage !== "undefined") localStorage.removeItem(CREDENTIALS_KEY);
+	} catch {
+		// Ignore
+	}
+	try {
+		if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(CREDENTIALS_KEY);
 	} catch {
 		// Ignore
 	}

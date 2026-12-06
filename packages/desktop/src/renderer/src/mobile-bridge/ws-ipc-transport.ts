@@ -5,6 +5,23 @@ import { detectMobileClientInfo } from "./device-credentials";
 
 export type MobileConnectionState = "connecting" | "connected" | "reconnecting" | "revoked" | "disconnected";
 
+/** 服务端明确拒绝或吊销设备令牌时抛出的鉴权错误（与普通网络不可达严格区分）。 */
+export class MobileAuthError extends Error {
+	readonly code = "AUTH_INVALID" as const;
+
+	constructor(message: string) {
+		super(message);
+		this.name = "MobileAuthError";
+	}
+}
+
+export function isMobileAuthError(error: unknown): boolean {
+	return (
+		error instanceof MobileAuthError ||
+		(typeof error === "object" && error !== null && (error as { code?: unknown }).code === "AUTH_INVALID")
+	);
+}
+
 export interface MobileWsTransportOptions {
 	gatewayOrigin: string;
 	deviceToken: string;
@@ -182,19 +199,20 @@ function openTransportSocket(
 		ws.addEventListener("close", (event) => {
 			state.ready = false;
 			rejectPending("Mobile gateway connection closed");
-			if (event.code === 4001 || event.code === 4002) {
+			if (event.code === 4001 || event.code === 4002 || event.code === 4401) {
 				state.revoked = true;
 				options.onConnectionStateChanged?.("revoked");
 				options.onAuthRevoked?.();
 				if (!settled) {
 					settled = true;
-					reject(new Error("Device authorization revoked or invalid"));
+					reject(new MobileAuthError("Device authorization revoked or invalid"));
 				}
 				return;
 			}
 			if (!settled) {
 				settled = true;
 				reject(new Error("Unable to connect to Mobile Gateway"));
+				return;
 			}
 			scheduleReconnect();
 		});

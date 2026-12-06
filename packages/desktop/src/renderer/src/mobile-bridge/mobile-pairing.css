@@ -89,6 +89,40 @@
 	letter-spacing: 0.04em;
 }
 
+.v2-mpair-otp-input {
+	min-block-size: 48px;
+	font-size: 1.25rem;
+	letter-spacing: 0.25em;
+	font-variant-numeric: tabular-nums;
+}
+
+.v2-mpair-hint {
+	margin: 0;
+	font-size: 12px;
+	line-height: 1.4;
+	color: var(--color-ink-dim);
+}
+
+.v2-mpair-remember {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-block-size: 40px;
+	font-size: 13px;
+	line-height: 1.4;
+	color: var(--color-ink-2);
+	cursor: pointer;
+	user-select: none;
+}
+
+.v2-mpair-remember input[type="checkbox"] {
+	inline-size: 16px;
+	block-size: 16px;
+	margin: 0;
+	accent-color: var(--color-ink);
+	cursor: pointer;
+}
+
 .v2-mpair-input:focus-visible {
 	outline: 2px solid var(--color-accent);
 	outline-offset: 1px;
@@ -109,6 +143,75 @@
 .v2-mpair-submit:disabled {
 	opacity: 0.55;
 	cursor: not-allowed;
+}
+
+.v2-mpair-secondary {
+	min-block-size: 42px;
+	padding-inline: var(--space-4);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: var(--color-canvas);
+	color: var(--color-ink-2);
+	font-size: 13px;
+	font-weight: 500;
+	cursor: pointer;
+}
+
+.v2-mpair-secondary:hover:not(:disabled) {
+	border-color: var(--color-ink-faint);
+	color: var(--color-ink);
+}
+
+.v2-mpair-reconnect {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-4);
+}
+
+.v2-mpair-reconnect-head {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1);
+	padding: var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: var(--color-canvas);
+}
+
+.v2-mpair-badge {
+	align-self: flex-start;
+	padding: 2px var(--space-2);
+	border: 1px solid var(--color-border);
+	border-radius: 999px;
+	font-size: 11px;
+	font-weight: 500;
+	color: var(--color-ink-2);
+}
+
+.v2-mpair-reconnect-name {
+	font-size: 15px;
+	font-weight: 600;
+	color: var(--color-ink);
+}
+
+.v2-mpair-reconnect-origin {
+	font-family: var(--v2-font-mono, ui-monospace), monospace;
+	font-size: 12px;
+	color: var(--color-ink-dim);
+	word-break: break-all;
+}
+
+.v2-mpair-reconnect-hint {
+	margin: 0;
+	font-size: 13px;
+	line-height: 1.5;
+	color: var(--color-ink-2);
+}
+
+.v2-mpair-reconnect-actions {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
 }
 
 .v2-mpair-alert {
