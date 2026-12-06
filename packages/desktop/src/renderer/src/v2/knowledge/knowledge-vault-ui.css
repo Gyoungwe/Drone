@@ -307,16 +307,6 @@
 	background: var(--color-canvas);
 }
 
-.v2-kn-diff-head .v2-kn-pills {
-	flex: none;
-}
-
-.v2-kn-diff-head .v2-kn-pills > button {
-	white-space: nowrap;
-	flex-shrink: 0;
-	padding: 0 var(--space-2);
-}
-
 .v2-kn-diff-title {
 	display: flex;
 	align-items: center;

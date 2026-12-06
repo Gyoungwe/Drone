@@ -19,8 +19,8 @@ import { useExampleTaskStore } from "../../stores/example-tasks";
 import { isDraftSessionId, useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
 import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
+import { V2Button } from "../../v2/primitives";
 import { ensureActiveSession } from "../composer/use-composer-send";
-import { Button } from "../ui/Button";
 import { EditorialModal } from "../ui/EditorialModal";
 
 const INPUT_CLASS =
@@ -163,16 +163,16 @@ export function ExampleTaskForm({
 			footerHint={`/${exampleTaskCommand(task)}`}
 			footer={
 				<>
-					<Button size="sm" onClick={() => void copy()}>
+					<V2Button size="sm" variant="ghost" onClick={() => void copy()}>
 						{copied ? t("examples.copied") : t("examples.copy")}
-					</Button>
-					<Button size="sm" onClick={close}>
+					</V2Button>
+					<V2Button size="sm" variant="secondary" onClick={close}>
 						{t("common.cancel")}
-					</Button>
-					<Button size="sm" onClick={insert} disabled={readOnly}>
+					</V2Button>
+					<V2Button size="sm" variant="secondary" onClick={insert} disabled={readOnly}>
 						{t("examples.insert")}
-					</Button>
-					<Button
+					</V2Button>
+					<V2Button
 						size="sm"
 						variant="primary"
 						data-testid="example-task-launch"
@@ -181,7 +181,7 @@ export function ExampleTaskForm({
 						onClick={() => void launch()}
 					>
 						{launchLabel}
-					</Button>
+					</V2Button>
 				</>
 			}
 		>
@@ -234,14 +234,24 @@ export function ExampleTaskForm({
 											onChange={(event) => setValue(input.key, event.target.value)}
 										/>
 										{input.kind === "path" && input.pathKind !== "directory" && (
-											<Button size="sm" className="shrink-0" onClick={() => void pick(input, "file")}>
+											<V2Button
+												size="sm"
+												variant="secondary"
+												className="shrink-0"
+												onClick={() => void pick(input, "file")}
+											>
 												{t("examples.pickFile")}
-											</Button>
+											</V2Button>
 										)}
 										{input.kind === "path" && input.pathKind !== "file" && (
-											<Button size="sm" className="shrink-0" onClick={() => void pick(input, "directory")}>
+											<V2Button
+												size="sm"
+												variant="secondary"
+												className="shrink-0"
+												onClick={() => void pick(input, "directory")}
+											>
 												{t("examples.pickFolder")}
-											</Button>
+											</V2Button>
 										)}
 									</div>
 								)}

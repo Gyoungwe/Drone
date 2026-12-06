@@ -433,54 +433,6 @@
 	cursor: not-allowed;
 }
 
-/* 按钮 */
-.v2-cap-btn {
-	flex-shrink: 0;
-	height: 28px;
-	padding: 0 11px;
-	border: 1px solid var(--color-border);
-	border-radius: var(--radius-md);
-	background: var(--color-surface);
-	color: var(--color-ink);
-	font: inherit;
-	font-size: 12px;
-	font-weight: 500;
-	white-space: nowrap;
-	cursor: pointer;
-}
-
-.v2-cap-btn:hover:not(:disabled) {
-	border-color: var(--color-border-strong);
-	background: var(--color-hover);
-}
-
-.v2-cap-btn.is-primary {
-	border-color: var(--color-ink);
-	background: var(--color-ink);
-	color: var(--color-on-ink);
-}
-
-.v2-cap-btn.is-primary:hover:not(:disabled) {
-	background: var(--color-ink);
-	opacity: 0.88;
-}
-
-.v2-cap-btn.is-round {
-	height: 30px;
-	padding: 0 var(--space-3);
-	border-radius: 999px;
-}
-
-.v2-cap-btn.is-small {
-	height: 26px;
-	font-size: 11.5px;
-}
-
-.v2-cap-btn:disabled {
-	opacity: 0.45;
-	cursor: not-allowed;
-}
-
 .v2-cap-danger {
 	height: 28px;
 	padding: 0 var(--space-2);

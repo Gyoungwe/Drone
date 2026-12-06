@@ -359,10 +359,6 @@
 	flex: 1;
 }
 
-.v2-host-key > .v2-host-btn {
-	height: 32px;
-}
-
 .v2-host-sshconfig > div {
 	display: flex;
 	flex-wrap: wrap;

@@ -191,6 +191,50 @@ export function EditorialModal(props: EditorialModalProps) {
 	return props.open ? <OpenModal {...props} /> : null;
 }
 
+function ModalContent(props: {
+	titleId: string;
+	tone: ModalTone;
+	showTopAccentBar: boolean;
+	hint: string;
+	actions: EditorialModalAction[];
+	requestClose?: () => void;
+	rest: Pick<
+		EditorialModalProps,
+		"title" | "subtitle" | "badgeText" | "leadingMark" | "children" | "footer" | "onSubmit"
+	>;
+}) {
+	const inner = (
+		<>
+			{props.showTopAccentBar && props.tone !== "default" && (
+				<div className={`em-accent em-tone-${props.tone}`} aria-hidden="true" />
+			)}
+			<ModalHeader
+				titleId={props.titleId}
+				tone={props.tone}
+				onClose={props.requestClose}
+				title={props.rest.title}
+				subtitle={props.rest.subtitle}
+				badgeText={props.rest.badgeText}
+				leadingMark={props.rest.leadingMark}
+			/>
+			{props.rest.children !== undefined && <div className="em-body">{props.rest.children}</div>}
+			<ModalFooter hint={props.hint} actions={props.actions} footer={props.rest.footer} />
+		</>
+	);
+	if (!props.rest.onSubmit) return inner;
+	return (
+		<form
+			className="em-form"
+			onSubmit={(event) => {
+				event.preventDefault();
+				props.rest.onSubmit?.();
+			}}
+		>
+			{inner}
+		</form>
+	);
+}
+
 function OpenModal({
 	onClose,
 	tone = "default",
@@ -220,32 +264,12 @@ function OpenModal({
 
 	const closedby = !requestClose ? "none" : closeOnBackdropClick ? "any" : "closerequest";
 	const hint = footerHint ?? (requestClose ? t("workbench.modal.escHint") : "");
-
 	const onKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
 		if (blockEnter && event.key === "Enter") {
 			event.preventDefault();
 			event.stopPropagation();
 		}
 	};
-
-	const inner = (
-		<>
-			{showTopAccentBar && tone !== "default" && (
-				<div className={`em-accent em-tone-${tone}`} aria-hidden="true" />
-			)}
-			<ModalHeader
-				titleId={titleId}
-				tone={tone}
-				onClose={requestClose}
-				title={rest.title}
-				subtitle={rest.subtitle}
-				badgeText={rest.badgeText}
-				leadingMark={rest.leadingMark}
-			/>
-			{rest.children !== undefined && <div className="em-body">{rest.children}</div>}
-			<ModalFooter hint={hint} actions={actions} footer={rest.footer} />
-		</>
-	);
 
 	const dialogEl = (
 		<dialog
@@ -260,30 +284,22 @@ function OpenModal({
 			className={`em-dialog em-card em-size-${size}${className ? ` ${className}` : ""}`}
 			onKeyDown={onKeyDown}
 			onCancel={(event) => {
-				if (!requestClose) {
-					event.preventDefault();
-					return;
-				}
 				event.preventDefault();
-				requestClose();
+				if (requestClose) requestClose();
 			}}
 			onClose={() => {
 				if (requestClose) requestClose();
 			}}
 		>
-			{rest.onSubmit ? (
-				<form
-					className="em-form"
-					onSubmit={(event) => {
-						event.preventDefault();
-						rest.onSubmit?.();
-					}}
-				>
-					{inner}
-				</form>
-			) : (
-				inner
-			)}
+			<ModalContent
+				titleId={titleId}
+				tone={tone}
+				showTopAccentBar={showTopAccentBar}
+				hint={hint}
+				actions={actions}
+				requestClose={requestClose}
+				rest={rest}
+			/>
 		</dialog>
 	);
 

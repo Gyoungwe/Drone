@@ -30,17 +30,18 @@ function RememberedReconnectCard(props: {
 	onReconnect: () => void;
 	onSwitchPairing: () => void;
 }) {
+	const t = useT();
 	return (
 		<div className="v2-mpair-reconnect" data-testid="v2-mobile-remembered-card">
 			<div className="v2-mpair-reconnect-head">
-				<StatusChip tone="ok">已记住此设备</StatusChip>
+				<StatusChip tone="ok">{t("mobileV2.pairing.rememberedBadge")}</StatusChip>
 				<strong className="v2-mpair-reconnect-name">{props.saved.deviceName}</strong>
 				<code className="v2-mpair-reconnect-origin">
 					{defaultGatewayOrigin() || props.saved.gatewayOrigin}
 				</code>
 			</div>
 			<p className="v2-mpair-reconnect-hint">
-				{props.statusText ?? "正在等待桌面端响应（桌面端重启或切换 Wi-Fi 时无需重新配对）。"}
+				{props.statusText ?? t("mobileV2.pairing.waitingDesktopHint")}
 			</p>
 			<div className="v2-mpair-reconnect-actions">
 				<V2Button
@@ -50,7 +51,7 @@ function RememberedReconnectCard(props: {
 					data-testid="v2-mobile-reconnect-now"
 					onClick={props.onReconnect}
 				>
-					{props.busy ? "正在重连…" : "立即重连"}
+					{props.busy ? t("mobileV2.pairing.reconnecting") : t("mobileV2.pairing.reconnectNow")}
 				</V2Button>
 				<V2Button
 					variant="secondary"
@@ -59,7 +60,7 @@ function RememberedReconnectCard(props: {
 					data-testid="v2-mobile-switch-pairing"
 					onClick={props.onSwitchPairing}
 				>
-					重新扫码 / 切换桌面
+					{t("mobileV2.pairing.switchDesktop")}
 				</V2Button>
 			</div>
 		</div>
@@ -71,7 +72,7 @@ function QrOnlyGuidanceCard(props: { busy: boolean; statusText: string | null })
 	return (
 		<div className="v2-mpair-reconnect" data-testid="v2-mobile-qr-only-card">
 			<p className="v2-mpair-reconnect-hint">
-				{props.busy ? "正在连接桌面端…" : t("mobileV2.settings.gatewayHonestNote")}
+				{props.busy ? t("mobileV2.pairing.connectingDesktop") : t("mobileV2.settings.gatewayHonestNote")}
 			</p>
 			{props.statusText && (
 				<InlineBanner tone="warn" testId="v2-mobile-pairing-status">
@@ -106,6 +107,7 @@ function useMobilePairingBootstrap(
 	setBusy: (value: boolean) => void,
 	setStatusText: (value: string | null) => void,
 	setRememberedOffline: (value: MobileCredentials | null) => void,
+	t: ReturnType<typeof useT>,
 ) {
 	const bootstrappedRef = useRef(false);
 
@@ -140,18 +142,16 @@ function useMobilePairingBootstrap(
 					if (isMobileAuthError(error)) {
 						await clearMobileCredentials();
 						setRememberedOffline(null);
-						setStatusText(
-							"该设备已被桌面端移除，请重新扫码配对 / Device removed on desktop, please scan QR again",
-						);
+						setStatusText(t("mobileV2.pairing.deviceRevoked"));
 						return "revoked";
 					}
 				}
 			}
 			setRememberedOffline(saved);
-			setStatusText("已记住设备 · 暂时无法连接桌面端，待桌面启动后点击重连即可，无需重新配对");
+			setStatusText(t("mobileV2.pairing.offlineRemembered"));
 			return "offline";
 		},
-		[onPaired, setRememberedOffline, setStatusText],
+		[onPaired, setRememberedOffline, setStatusText, t],
 	);
 
 	useEffect(() => {
@@ -177,12 +177,13 @@ export function MobilePairingGate({ initialNotice, onPaired }: MobilePairingGate
 		setBusy,
 		setStatusText,
 		setRememberedOffline,
+		t,
 	);
 
 	const handleReconnectNow = () => {
 		if (!rememberedOffline) return;
 		setBusy(true);
-		setStatusText("正在重新连接桌面端…");
+		setStatusText(t("mobileV2.pairing.reconnectingDesktop"));
 		void attemptSavedReconnect(rememberedOffline).then((outcome) => {
 			if (outcome !== "connected") setBusy(false);
 		});

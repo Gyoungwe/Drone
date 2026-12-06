@@ -88,7 +88,7 @@ export function OAuthQuickBar({
 					active: false,
 					title: t("settings.v2.providers.quickLoginAria", { name: provider.name }),
 					label: (
-						<span className="inline-flex items-center gap-1.5" data-testid={`v2-oauth-quick-${provider.id}`}>
+						<span className="inline-flex items-center gap-1" data-testid={`v2-oauth-quick-${provider.id}`}>
 							<span className="v2-prov-quick-icon" aria-hidden="true">
 								<ProviderVendorIcon
 									providerId={provider.id}

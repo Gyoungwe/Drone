@@ -23,7 +23,7 @@ import { arrangeProjectGroups } from "../sidebar-projects";
 import { DrawerNavEntries } from "./MobileDrawerNav";
 import { startMobileDraftTask } from "./MobileTopBar";
 import { useMobileNavStore } from "./use-mobile-layout";
-import "./mobile-drawer.css";
+import "./mobile.css";
 
 const SESSIONS_PER_PROJECT = 6;
 type Live = "running" | "awaiting" | undefined;

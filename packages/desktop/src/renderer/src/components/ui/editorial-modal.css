@@ -267,8 +267,7 @@ dialog.em-dialog.em-size-lg {
 }
 
 /* 32px 按钮：统一 8px 圆角（var(--radius-md)），严禁 999px */
-.em-btn,
-.em-actions .drone-button {
+.em-btn {
 	height: 32px;
 	padding: 0 var(--space-3);
 	border: 1px solid var(--color-border);
@@ -283,61 +282,46 @@ dialog.em-dialog.em-size-lg {
 		border-color 120ms ease,
 		opacity 120ms ease;
 }
-.em-btn:hover:not(:disabled),
-.em-actions .drone-button:hover:not(:disabled) {
+.em-btn:hover:not(:disabled) {
 	background: var(--color-hover);
 }
-.em-btn:focus,
-.em-actions .drone-button:focus {
+.em-btn:focus {
 	outline: none;
 }
-.em-btn:focus-visible,
-.em-actions .drone-button:focus-visible {
+.em-btn:focus-visible {
 	outline: none;
 	box-shadow: 0 0 0 1.5px var(--color-border-strong);
 }
 
-.em-btn-primary,
-.em-actions .drone-button--primary {
+.em-btn-primary {
 	border-color: transparent;
 	border-radius: var(--radius-md);
 	background: var(--color-ink);
 	padding: 0 14px;
 	color: var(--color-on-ink);
 }
-.em-btn-primary:hover:not(:disabled),
-.em-actions .drone-button--primary:hover:not(:disabled) {
+.em-btn-primary:hover:not(:disabled) {
 	background: var(--color-ink);
 	opacity: 0.9;
 }
-.em-btn-primary:focus-visible,
-.em-actions .drone-button--primary:focus-visible {
+.em-btn-primary:focus-visible {
 	outline: none;
 	box-shadow:
 		0 0 0 2px var(--color-surface),
 		0 0 0 3.5px var(--color-border-strong);
 }
 
-.em-btn-destructive,
-.em-actions .drone-button--danger {
+.em-btn-destructive {
 	border-color: var(--color-border-strong);
 	background: var(--color-surface);
 	color: var(--color-err);
 }
-.em-btn-destructive:hover:not(:disabled),
-.em-actions .drone-button--danger:hover:not(:disabled) {
+.em-btn-destructive:hover:not(:disabled) {
 	border-color: var(--color-err);
 	background: var(--color-err-bg);
 }
 
-.em-actions .drone-button--ghost {
-	border-color: transparent;
-	background: transparent;
-	color: var(--color-ink-dim);
-}
-
-.em-btn:disabled,
-.em-actions .drone-button:disabled {
+.em-btn:disabled {
 	opacity: 0.4;
 	cursor: not-allowed;
 }

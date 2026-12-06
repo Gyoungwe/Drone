@@ -22,6 +22,36 @@
 | 资源简介薄层 | 宿主 `getResourceBriefs(items) / generateResourceBriefs(items ≤6) / setResourceBrief(key, zh)`（`shared/host-api/resource-briefs.ts`，键 `${kind}:${id}` = 行 id，kind ∈ skill / repo / mcp / plugin / tool）；渲染端 `useResourceBriefs(items, ready)` 合上未过期简介（行模型带 `briefInput` 与 `brief?`）、`useBriefStore`（`progress` 供 `StreamBar` + 「正在生成中文简介 n/N」、`enqueue` 供安装流程）、抽屉部件 `<BriefEditor input original />`；输入构造统一用 `skills/brief-inputs.ts` | 技能与连接页的行说明与管理抽屉；之后 Bot 页能力清单直接复用 |
 | 统一主页面外壳 | `<WorkbenchShell header? side? sideHeader? sideLabel? sideOpen? onSideOpenChange? defaultSideOpen? compactBreakpoint? testId? className?>`（`v2/shell/WorkbenchShell.tsx` + `workbench-shell.css`）：中间主框与右侧栏均为 `14px` 圆角细边框卡片（`4px 10px 10px` 呼吸边、`8px` 间距）；桌面端（`>=640px`）恒为同图层 `data-mode="embedded"` 静态 flex 挤压（默认 `352px`，拖拽上限随视口钳制；仅 `<640px` 移动端保留抽屉，见三轮 T806a）；顶栏内置纯图标三点三线开关 `<SideToggleButton />` | 全部 V2 主页面：首页、会话、项目空间、Bot、主机、技能、知识与记忆、日程（设置页 `SettingsSheet` 同步 `14px` 圆角无暗色蒙层） |
 
+### V2 统一几何文法总表（8 级圆角与形态强约束）
+
+| 形态级别 | 圆角 / 外观 | 唯一对应原语 | 严禁越界规则 |
+| --- | --- | --- | --- |
+| 居中弹窗 / 大浮层 | `var(--radius-dialog)` (18px) + 原生 `<dialog closedby>` Top Layer | `EditorialModal` / `EditorialSheet` | 禁裸 `<dialog>`、禁 div 遮罩、禁第二套页头/底栏/关闭钮 |
+| 主工作区与右栏 | `var(--radius-xl)` (14px) + 1px 细线 | `WorkbenchShell` / `ResizableRail` | 保持统一壳层，不另写双栏容器 |
+| 浮层菜单 / 气泡 / 横幅 | `var(--radius-lg)` (10px) | `ContextMenu` / `PopoverCard` / `ToastStack` / `InlineBanner` | 禁手写绝对定位菜单/警示框 |
+| 动作按钮与表单控件 | `var(--radius-md)` (8px) | `V2Button` / `Select` / 文本输入框 | 严禁给普通动作按钮加 `999px`；移动端用 `V2Button size="touch"` (≥44px) |
+| 态与选（胶囊专享） | `999px` 全圆角 | `Switch` / `Segmented` / `FilterPillGroup` / `ActionChip` / `CountBadge` | 全圆角严格保留给开关、分段、筛选、工具芯片与计数角标 |
+| 只读元标签 / 双链芯片 | `var(--radius-sm)` (6px) + 等宽字 | `MetaTag` | 收编来源/分类/双链/调度器/端点小标签 |
+| 实时状态指标 | 无框 Zero-Box（6px 语义圆点 + 11px 字） | `StatusChip` | 严禁套实心底色或外框胶囊 |
+| 页面级子视图导航 | 1px 底线 | `UnderlineTabs` | 页面顶层切换用下划线页签，不与 `Segmented` 叠放 |
+
+### 12 共享原语 Props 契约总表（`v2/primitives/index.ts`）
+
+| # | 原语 | 核心 Props |
+| --- | --- | --- |
+| 1 | `EditorialModal` / `EditorialSheet` | `open`, `title`, `onClose?`, `subtitle?`, `tone?`, `size?`, `actions?`, `footer?`, `closeOnBackdropClick?`, `testId?` |
+| 2 | `V2Button` | `variant?: "primary"\|"secondary"\|"ghost"\|"destructive"\|"link"`, `size?: "xs"\|"sm"\|"md"\|"touch"`, `iconOnly?: boolean`（+ `ButtonHTMLAttributes`） |
+| 3 | `Segmented` | `value`, `options: { value, label, count?: number }[]`, `onChange`, `label`, `size?: "sm"\|"md"`, `fullWidth?: boolean` |
+| 4 | `UnderlineTabs` | `tabs: { id, label, count?: number }[]`, `value`, `onChange`, `ariaLabel?`, `className?` |
+| 5 | `Switch` | `checked`, `onChange`, `disabled?`, `label?`, `id?`, `testId?` |
+| 6 | `Select` | `value`, `options: { value, label, disabled?: boolean }[]`, `onChange`, `label`, `size?: "sm"\|"md"`, `placeholder?`, `className?` |
+| 7 | `StatusChip` | `tone: "ok"\|"idle"\|"err"\|"working"\|"warn"`, `children`, `className?` |
+| 8 | `FilterPillGroup` | `mode: "single"\|"multi"`, `items: { id, label, count?, suffix?, active }[]`, `onToggle`, `ariaLabel?`, `className?` |
+| 9 | `ActionChip` | `icon?`, `label`, `trailing?`, `caret?: boolean`, `active?: boolean`, `onClick?`, `title?`, `className?` |
+| 10 | `MetaTag` / `CountBadge` | `MetaTag`: `tone?: "default"\|"muted"\|"ok"\|"warn"\|"err"`, `href?`, `onClick?`, `children`; `CountBadge`: `count`, `tone?: "default"\|"warn"`, `testId?` |
+| 11 | `PopoverCard` / `ContextMenu` | `PopoverCard`: `open`, `onClose?`, `mode?: "auto"\|"manual"`, `anchorName?`, `placement?`, `children`; `ContextMenu`: `useContextMenuStore().open(x, y, groups)` |
+| 12 | `Fold` / `InlineBanner` | `Fold`: `summary`, `defaultOpen?`, `open?`, `onToggle?`, `children`; `InlineBanner`: `tone: "info"\|"warn"\|"err"\|"ok"`, `actions?`, `testId?`, `children` |
+
 ## 首页（`blocks/HomeBlock`）
 
 - 结构：`HomeGreeting now`（`chat/EmptyState` 导出：衬线时钟 `tabular-nums` + 日期 + 问候 + 介绍）

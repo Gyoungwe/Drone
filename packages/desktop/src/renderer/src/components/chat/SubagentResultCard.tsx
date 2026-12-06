@@ -4,9 +4,9 @@ import { useT } from "../../i18n";
 import { formatClock, formatDuration, formatTokenCount } from "../../lib/format";
 import { COMPOSER_FOCUS_EVENT, useDraftStore } from "../../stores/drafts";
 import type { SubagentRunUi } from "../../stores/transcript";
+import { V2Button } from "../../v2/primitives";
 import { ChevronDownIcon } from "../icons";
 import { citeRunText } from "../panel/subagents-form";
-import { Button } from "../ui/Button";
 import { InlineSubagentTranscript } from "./InlineSubagentTranscript";
 import { SubagentAvatar } from "./SubagentAvatar";
 
@@ -88,16 +88,21 @@ export function SubagentResultCard({ run, panel }: { run: SubagentRunUi; panel: 
 					</div>
 				)}
 				<div className="mt-2 flex flex-wrap items-center gap-2">
-					<Button size="sm" onClick={cite} data-testid="subagent-result-cite">
+					<V2Button size="sm" variant="secondary" onClick={cite} data-testid="subagent-result-cite">
 						{t("message.subagent.cite")}
-					</Button>
+					</V2Button>
 					{(run.sessionFile || summary.length > 0) && (
-						<Button size="sm" onClick={() => setExpanded((value) => !value)} aria-expanded={expanded}>
+						<V2Button
+							size="sm"
+							variant="ghost"
+							onClick={() => setExpanded((value) => !value)}
+							aria-expanded={expanded}
+						>
 							{expanded ? t("message.subagent.collapseRecord") : t("message.subagent.expandRecord")}
 							<ChevronDownIcon
 								className={`ml-1 inline transition-transform ${expanded ? "rotate-180" : ""}`}
 							/>
-						</Button>
+						</V2Button>
 					)}
 					<span
 						className={`ml-auto flex items-center gap-1 text-xs ${

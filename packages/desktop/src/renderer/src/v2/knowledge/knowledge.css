@@ -1,5 +1,5 @@
 /* V2 知识与记忆三层工作台（负责人原型 KnowledgeWikiMemoryView）：中栏纸面 + 右侧关联溯源栏，
-   去框化细线、语义 Token、4px 网格。按钮沿用 skills.css（v2-cap-btn），流光沿用 settings.css（v2-set-stream）。
+   去框化细线、语义 Token、4px 网格。按钮统一走 v2/primitives（V2Button），流光沿用 settings.css（v2-set-stream）。
    原型自带的 :root 色板已删除：浅绿底 / 选中底由现有 Token 混色得出，不写死明暗色值。 */
 
 .v2-kn {
@@ -48,10 +48,6 @@
 .v2-kn-faint {
 	font-size: 12px;
 	color: var(--color-ink-faint);
-}
-
-.v2-kn .v2-cap-btn.is-pill {
-	border-radius: 999px;
 }
 
 /* ── 页头与工具条 ───────────────────────────── */

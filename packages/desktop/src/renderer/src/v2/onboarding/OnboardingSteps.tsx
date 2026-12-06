@@ -1,8 +1,7 @@
 import type { HostEnvironment, ProviderInfo } from "@drone/shared";
 import { useId, useState } from "react";
-import { Button } from "../../components/ui/Button";
 import { useT } from "../../i18n";
-import { Select } from "../primitives";
+import { Select, V2Button } from "../primitives";
 import {
 	formatRamGb,
 	isAuthExpiryError,
@@ -64,9 +63,9 @@ export function ProvidersStep({
 				<span className="v2-chip">
 					{t("firstRun.wizard.step1.unconfiguredCount", { count: unconfigured.length })}
 				</span>
-				<Button size="sm" variant="secondary" onClick={onOpenSettings}>
+				<V2Button size="sm" variant="secondary" onClick={onOpenSettings}>
 					{t("firstRun.wizard.step1.openModelSettings")}
-				</Button>
+				</V2Button>
 			</div>
 			{configured.length === 0 ? (
 				<p className="v2-ob-muted-group">{t("firstRun.wizard.step1.empty")}</p>
@@ -84,7 +83,7 @@ export function ProvidersStep({
 									</div>
 									<ProviderProbeStatus state={probe} t={t} />
 								</div>
-								<Button
+								<V2Button
 									size="sm"
 									variant="secondary"
 									disabled={probe === "testing"}
@@ -93,7 +92,7 @@ export function ProvidersStep({
 									{probe === "testing"
 										? t("firstRun.wizard.step1.testing")
 										: t("firstRun.wizard.step1.testAction")}
-								</Button>
+								</V2Button>
 							</li>
 						);
 					})}
@@ -115,9 +114,9 @@ export function ProvidersStep({
 						]}
 						onChange={setSelectedProviderId}
 					/>
-					<Button size="sm" variant="secondary" disabled={!selectedProviderId} onClick={onOpenSettings}>
+					<V2Button size="sm" variant="secondary" disabled={!selectedProviderId} onClick={onOpenSettings}>
 						{t("firstRun.wizard.step1.configureSelected")}
-					</Button>
+					</V2Button>
 				</div>
 			)}
 		</>
@@ -197,9 +196,9 @@ export function WorkspaceEnvStep({
 					<span className="v2-ob-option-title">{t("firstRun.wizard.step2.projectTitle")}</span>
 					<span className="v2-ob-option-desc">{t("firstRun.wizard.step2.projectDesc")}</span>
 					<div className="v2-ob-path-box">
-						<Button size="sm" variant="secondary" onClick={onPickWorkspace}>
+						<V2Button size="sm" variant="secondary" onClick={onPickWorkspace}>
 							{t("firstRun.wizard.step2.pickFolder")}
-						</Button>
+						</V2Button>
 					</div>
 					<span className="v2-ob-path-text" data-testid="v2-ob-workspace-path">
 						{workspacePath
@@ -262,13 +261,13 @@ export function KnowledgeStep({
 					<span className="v2-ob-option-title">{t("firstRun.wizard.step3.enableTitle")}</span>
 					<span className="v2-ob-option-desc">{t("firstRun.wizard.step3.enableDesc")}</span>
 					<div className="v2-ob-path-box">
-						<Button size="sm" variant="secondary" onClick={onPickFolder}>
+						<V2Button size="sm" variant="secondary" onClick={onPickFolder}>
 							{t("firstRun.wizard.step3.pickFolder")}
-						</Button>
+						</V2Button>
 						{formalVault && formalVault !== vaultPath && (
-							<Button size="sm" variant="ghost" onClick={() => onUseFormalVault(formalVault)}>
+							<V2Button size="sm" variant="ghost" onClick={() => onUseFormalVault(formalVault)}>
 								{t("firstRun.wizard.step3.useFormalVault", { path: formalVault })}
-							</Button>
+							</V2Button>
 						)}
 					</div>
 					<span className="v2-ob-path-text" data-testid="v2-ob-vault-path">
@@ -307,14 +306,14 @@ export function KnowledgeStep({
 						onChange={(e) => onContactEmailChange(e.target.value)}
 					/>
 					{!contactEmail.trim() && suggestedEmail && (
-						<Button
+						<V2Button
 							size="sm"
 							variant="secondary"
 							data-testid="v2-ob-fill-email"
 							onClick={() => onContactEmailChange(suggestedEmail)}
 						>
 							{t("firstRun.wizard.step3.fillSuggestedEmail", { email: suggestedEmail })}
-						</Button>
+						</V2Button>
 					)}
 				</div>
 			</section>

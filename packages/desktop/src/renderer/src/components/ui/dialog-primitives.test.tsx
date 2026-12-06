@@ -3,7 +3,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Button } from "./Button";
+import { V2Button } from "../../v2/primitives";
 import { EditorialModal } from "./EditorialModal";
 import { PromptCard, PromptDetailBox, PromptKbd } from "./PromptCard";
 
@@ -44,13 +44,13 @@ describe("EditorialModal & PromptCard unified primitives", () => {
 				onClose={onClose}
 				footer={
 					<>
-						<Button size="sm" variant="secondary" onClick={onClose}>
+						<V2Button size="sm" variant="secondary" onClick={onClose}>
 							取消
 							<PromptKbd>Esc</PromptKbd>
-						</Button>
-						<Button size="sm" variant="danger" onClick={onConfirm}>
+						</V2Button>
+						<V2Button size="sm" variant="destructive" onClick={onConfirm}>
 							移除
-						</Button>
+						</V2Button>
 					</>
 				}
 			>
@@ -76,7 +76,7 @@ describe("EditorialModal & PromptCard unified primitives", () => {
 				role="dialog"
 				title="运行命令"
 				error="网络超时"
-				footer={<Button variant="primary">确认</Button>}
+				footer={<V2Button variant="primary">确认</V2Button>}
 			>
 				<PromptDetailBox>Rscript run.R</PromptDetailBox>
 			</PromptCard>,

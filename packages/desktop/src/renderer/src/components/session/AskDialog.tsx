@@ -1,7 +1,7 @@
 import type { AskAnswer, AskDecisionProposal, AskQuestion, AskRequest, AskResponse } from "@drone/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../../i18n";
-import { Button } from "../ui/Button";
+import { V2Button } from "../../v2/primitives";
 import { EditorialModal } from "../ui/EditorialModal";
 import { PromptKbd } from "../ui/PromptCard";
 import { confirmOptionIndex, isDangerAskOption, isSimpleConfirm, orderedAskOptions } from "./ask-simple";
@@ -190,11 +190,10 @@ export function AskDialog({
 				footer={orderedAskOptions(request).map((option) => {
 					const confirm = option.value === confirmValue;
 					return (
-						<Button
+						<V2Button
 							key={option.value}
 							size="sm"
-							variant={confirm ? "primary" : "secondary"}
-							tone={!confirm && isDangerAskOption(option) ? "danger" : "default"}
+							variant={confirm ? "primary" : isDangerAskOption(option) ? "destructive" : "secondary"}
 							disabled={sending}
 							onClick={() =>
 								void respond({
@@ -205,7 +204,7 @@ export function AskDialog({
 							}
 						>
 							{option.label}
-						</Button>
+						</V2Button>
 					);
 				})}
 			>
@@ -265,18 +264,18 @@ export function AskDialog({
 			footerHint={footerHint}
 			footer={
 				<>
-					<Button size="sm" variant="secondary" onClick={() => void respond({ kind: "cancel" })}>
+					<V2Button size="sm" variant="secondary" onClick={() => void respond({ kind: "cancel" })}>
 						{t("common.cancel")}
 						<PromptKbd>Esc</PromptKbd>
-					</Button>
-					<Button
+					</V2Button>
+					<V2Button
 						size="sm"
 						variant="primary"
 						disabled={sending || !canSubmit}
 						onClick={() => void respond({ kind: "answer", mode: "submit", answers: drafts })}
 					>
 						{sending ? t("ask.submitting") : t("ask.submit")}
-					</Button>
+					</V2Button>
 				</>
 			}
 		>

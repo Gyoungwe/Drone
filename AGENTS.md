@@ -47,6 +47,21 @@
   2. **双引擎 Hook 强制守卫**：[`.agents/hooks.json`](.agents/hooks.json)（Antigravity）与 [`.claude/settings.json`](.claude/settings.json)（Claude Code）均已挂载 [`.claude/hooks/modern-web-guidance-hook.mjs`](.claude/hooks/modern-web-guidance-hook.mjs)——`SessionStart` 每 12 小时自动检查并静默升级本机 `modern-web-guidance` CLI 与全局 Skill；`PreToolUse` / `PostToolUse` / `Stop` 自动核验改 UI 前是否已完成指南检索（纯文案/重命名可执行 `node .claude/hooks/modern-web-guidance-hook.mjs --ack-trivial "<原因>"` 显式登记），并在收尾时强制跑 Biome、结构棘轮与 `@drone/desktop` 类型校验。
   3. **改完验证与前后对比铁律**：实现后须逐条核对所检索的 `modern-web-guidance` 指南，通过静态/单测/构建检查，并启动真实开发版采集**改前 vs 改后两个版本的实机对比截图**（截完图立即干净退出开发版 Electron/Vite 进程），经负责人点头确认后再合入。
 
+### V2 共享原语与统一几何文法（强约束，后续所有 worker 必须遵守）
+
+- **12 个共享原语统一入口（`packages/desktop/src/renderer/src/v2/primitives/index.ts`）**：严禁在页面中另造局部按钮、标签、胶囊、开关、折叠或浮层样式，必须从 `v2/primitives` 导入复用：`EditorialModal` / `EditorialSheet`、`V2Button`、`Segmented`、`UnderlineTabs`、`Switch`、`Select`、`StatusChip`、`FilterPillGroup`、`ActionChip`、`MetaTag` / `CountBadge`、`PopoverCard` / `ContextMenu`、`Fold` / `InlineBanner`。
+- **8 级圆角与形态分工（禁止混搭）**：
+  - 居中弹窗 / 大浮层：`var(--radius-dialog)` (18px) → `EditorialModal` / `EditorialSheet`；
+  - 主工作区与右栏：`var(--radius-xl)` (14px) + 1px 细线 → `WorkbenchShell` / `ResizableRail`；
+  - 浮层菜单 / 气泡 / 提示条 / 横幅：`var(--radius-lg)` (10px) → `ContextMenu` / `PopoverCard` / `ToastStack` / `InlineBanner`；
+  - **动作按钮与表单控件**：**一律 `V2Button` + `var(--radius-md)` (8px)，严禁给普通动作按钮加 `999px` / `.is-round` 全圆角**；移动端触控按钮统一使用 `<V2Button size="touch">`（`min-block-size: 44px`，8px 圆角）；
+  - **胶囊专享（`999px`）**：严格保留给 `Switch`、`Segmented`、`FilterPillGroup`、`ActionChip`、`CountBadge`；
+  - **只读元标签 / 双链芯片**：`var(--radius-sm)` (6px) + 等宽字 → `MetaTag`；
+  - **实时状态指标**：**无框 Zero-Box**（6px 语义圆点 + 11px 字）→ `StatusChip`，严禁套实心底色或外框；
+  - **页面级子视图导航**：**1px 底线** → `UnderlineTabs`，严禁与局部黑胶囊 `Segmented` 叠放。
+- **弹窗单一 Top Layer 规则**：严禁裸写 `<dialog>` 或手写 `div` 遮罩，所有弹窗与大浮层一律经 `EditorialModal` / `EditorialSheet`（原生 `<dialog closedby>` + `showModal()` + 显式 `margin: auto`）进入浏览器 Top Layer，确保设置大层内再弹二级弹窗零压盖。
+- **双端 4 态实机验收矩阵**：任何涉及布局、导航或弹层的改动，实机验证必须覆盖「全屏（`1440×900`）+ 非全屏（`960×640`）× 左/右边栏展开与收缩」共 4 态布局，以及移动端 `390×844` 零破版、零横向裁切、核心触控热区 `>=44px`；截完图立即干净退出全部 Electron/Vite 进程并 `ps` 确认 0 残留。
+
 ## 反膨胀红线（必须遵守）
 
 1. **唯一契约所有者。** 领域 schema、验证和 UI 状态归对应插件。`plugin-api` / `shared` 不新增业务镜像；宿主保留通用传输和必要的宿主机制。renderer 只依赖 `@drone/shared`，不直接导入领域插件；已公开旧导出按迁移计划兼容到下一破坏性版本。
@@ -58,7 +73,7 @@
 
 ## 架构与安全
 
-- **R1–R3：** Pi SDK 运行时值限 backend `session-engine/**` 及登记迁移白名单；其他地方仅用类型。领域包不依赖 Electron/Pi SDK/backend/desktop；renderer 经 CJS preload 的 `window.pi` 通信。当前 Pi SDK 基线 `1.7.0`。
+- **R1–R3：** Pi SDK 运行时值限 backend `session-engine/**` 及登记迁移白名单；其他地方仅用类型。领域包不依赖 Electron/Pi SDK/backend/desktop；renderer 经 CJS preload 的 `window.pi` 通信。当前 Pi SDK 基线 `1.8.0`。
 - **R4–R7：** 不新增 `Symbol.for("drone.*")` 或跨包相对路径读取 `.pi/`；tasks → knowledge、research → knowledge 单向；`@drone/compute` 仅依赖 `@drone/shared` 和 Node，IO 由组合根注入。
 - IPC 同步 shared、preload、main、backend 和事件转发；中英文案同时改；Zustand selector 返回稳定引用；插件 renderer API 同步类型、shim 和资源声明。
 - 授权、Vault/工作区路径隔离、写后回读、JsonStore 原子持久化与损坏处理不可省。不提交凭据、Vault 正文、会话正文、`results/` 或本地私有状态。不碰 B8 等暂缓项，不发布 npm、不打 tag。

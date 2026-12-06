@@ -165,10 +165,9 @@ export function Toolbar(props: {
 	rows: readonly BotRow[];
 }) {
 	const t = useT();
-	const language = useI18nStore((s) => s.language);
 	const bots = props.rows.filter((row) => row.bot.enabled);
 	const tabLabel = (tab: ViewTab) =>
-		tab === "recommended" ? (language === "zh" ? "推荐目录" : "Catalog") : t(`skillsConnections.v2.${tab}`);
+		tab === "recommended" ? t("skillsConnections.v2.recommendedCatalog") : t(`skillsConnections.v2.${tab}`);
 	return (
 		<div className="v2-cap-toolbar">
 			<Segmented

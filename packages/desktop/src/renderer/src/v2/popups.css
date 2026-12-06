@@ -37,10 +37,6 @@
 	-webkit-font-smoothing: antialiased;
 }
 
-:root[data-ui="v2"] .drone-button {
-	font-family: var(--v2-font-ui);
-}
-
 /* ---------- 正文排版（轻量 Markdown，见 popup-text.ts） ---------- */
 .v2-text {
 	display: flex;
@@ -425,4 +421,11 @@
 	:root[data-ui="v2"] .settings-dialog-shell {
 		animation: none;
 	}
+}
+
+.v2-perm-subject {
+	max-block-size: 220px;
+	overflow-y: auto;
+	overflow-wrap: anywhere;
+	overscroll-behavior: contain;
 }

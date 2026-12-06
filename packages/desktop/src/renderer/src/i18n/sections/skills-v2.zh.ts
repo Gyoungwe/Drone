@@ -9,6 +9,7 @@ export const zhSkillsV2 = {
 	addPlugin: "添加插件",
 	installed: "已安装",
 	recommended: "精选推荐",
+	recommendedCatalog: "推荐目录",
 	search: "搜索技能、连接、MCP 或插件…",
 	botFilter: "按 Bot 筛选",
 	allBots: "全部 Bot",

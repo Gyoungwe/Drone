@@ -1,6 +1,6 @@
 import type { AskRequest } from "@drone/shared";
 import * as React from "react";
-import { createElement, type ReactNode } from "react";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { AskDialog } from "./AskDialog";
@@ -16,10 +16,6 @@ vi.mock("../../i18n", () => ({
 		};
 		return params ? `${labels[key] ?? key}:${Object.values(params).join(",")}` : (labels[key] ?? key);
 	},
-}));
-
-vi.mock("../ui/Button", () => ({
-	Button: ({ children }: { children?: ReactNode }) => createElement("button", { type: "button" }, children),
 }));
 
 vi.stubGlobal("React", React);

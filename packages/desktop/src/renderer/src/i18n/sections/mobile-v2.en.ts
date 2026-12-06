@@ -138,4 +138,16 @@ export const enMobileV2: MobileV2Messages = {
 		devicesEmpty:
 			"Remembered phones appear here and reconnect automatically next time without re-pairing. Remove a device anytime to revoke its token.",
 	},
+	pairing: {
+		rememberedBadge: "Remembered device",
+		waitingDesktopHint: "Waiting for desktop response (no re-pairing needed after restart or Wi-Fi switch).",
+		reconnecting: "Reconnecting…",
+		reconnectNow: "Reconnect now",
+		switchDesktop: "Scan QR / switch desktop",
+		connectingDesktop: "Connecting to desktop…",
+		reconnectingDesktop: "Reconnecting to desktop…",
+		deviceRevoked: "This device was removed on desktop. Please scan the QR code again.",
+		offlineRemembered:
+			"Remembered device · Desktop temporarily unreachable. Tap reconnect once desktop is running.",
+	},
 };

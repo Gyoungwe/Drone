@@ -23,7 +23,7 @@ afterEach(() => {
 	cleanup();
 });
 
-describe("V2 shared primitives", () => {
+describe("V2 shared primitives — buttons, tabs & pills", () => {
 	it("V2Button applies variant, size (including touch), and iconOnly classes", () => {
 		const onClick = vi.fn();
 		render(
@@ -54,13 +54,17 @@ describe("V2 shared primitives", () => {
 			/>,
 		);
 		const tabs = screen.getAllByRole("tab");
-		expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
-		fireEvent.keyDown(tabs[0]!, { key: "ArrowRight" });
+		const firstTab = tabs[0];
+		if (!firstTab) throw new Error("expected first tab");
+		expect(firstTab.getAttribute("aria-selected")).toBe("true");
+		fireEvent.keyDown(firstTab, { key: "ArrowRight" });
 		expect(onChange).toHaveBeenCalledWith("wiki");
-		fireEvent.keyDown(tabs[0]!, { key: "ArrowLeft" });
+		fireEvent.keyDown(firstTab, { key: "ArrowLeft" });
 		expect(onChange).toHaveBeenCalledWith("memory");
 	});
+});
 
+describe("V2 shared primitives — filter pills, chips & banners", () => {
 	it("FilterPillGroup renders single-select radiogroup and multi-select pressed buttons", () => {
 		const onToggle = vi.fn();
 		const { rerender } = render(
@@ -105,7 +109,9 @@ describe("V2 shared primitives", () => {
 		expect(onClick).toHaveBeenCalledTimes(2);
 		expect(screen.getByTestId("cbadge-1").textContent).toContain("7");
 	});
+});
 
+describe("V2 shared primitives — fold, popover & sheet", () => {
 	it("Fold renders native details/summary and InlineBanner sets status/alert role", () => {
 		const onToggle = vi.fn();
 		render(
