@@ -177,8 +177,10 @@ function wrapAntigravityOAuth<TApi extends Api>(
 			? {
 					async toAuth(credential: Parameters<NonNullable<typeof baseOAuth.toAuth>>[0]) {
 						if (credential.access === DRONE_AGY_CLI_LOGIN_MARKER) {
-							if (!hasDroneAgyLogin(agentDir())) throw new Error(LOCAL_LOGIN_MISSING_MSG);
-							return { apiKey: DRONE_AGY_CLI_LOGIN_MARKER };
+							if (hasDroneAgyLogin(agentDir())) return { apiKey: DRONE_AGY_CLI_LOGIN_MARKER };
+							const status = await detectStatus();
+							if (status.loggedIn) return { apiKey: LOCAL_AGY_LOGIN_MARKER };
+							throw new Error(LOCAL_LOGIN_MISSING_MSG);
 						}
 						if (isLocalLoginMarker(credential.access)) {
 							const status = await detectStatus();

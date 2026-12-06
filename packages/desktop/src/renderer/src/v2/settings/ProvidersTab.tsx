@@ -1,5 +1,6 @@
 import type { ProviderInfo } from "@drone/shared";
 import { useEffect, useMemo, useState } from "react";
+import { getPi } from "../../api";
 import { LoginDialog } from "../../components/settings/providers/LoginDialog";
 import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
@@ -254,6 +255,9 @@ export function ProvidersTab() {
 	useEffect(() => {
 		void useSettingsStore.getState().refresh();
 	}, []);
+	const openConfigFile = (path: "~/.pi/agent/models.json" | "~/.pi/agent/auth.json") => {
+		void getPi().openResourceExternal(path).catch(fail);
+	};
 	return (
 		<section
 			id="v2-settings-panel-providers"
@@ -272,9 +276,23 @@ export function ProvidersTab() {
 				<GroupLabel>{t("settings.v2.providers.endpointsGroup")}</GroupLabel>
 				<p className="v2-set-group-path-hint" data-testid="v2-providers-storage-hint">
 					{t("settings.v2.providers.storagePathBefore")}
-					<code>~/.pi/agent/models.json</code>
+					<button
+						type="button"
+						className="v2-set-path-link"
+						data-testid="v2-open-models-json"
+						onClick={() => openConfigFile("~/.pi/agent/models.json")}
+					>
+						<code>~/.pi/agent/models.json</code>
+					</button>
 					{t("settings.v2.providers.storagePathMiddle")}
-					<code>~/.pi/agent/auth.json</code>
+					<button
+						type="button"
+						className="v2-set-path-link"
+						data-testid="v2-open-auth-json"
+						onClick={() => openConfigFile("~/.pi/agent/auth.json")}
+					>
+						<code>~/.pi/agent/auth.json</code>
+					</button>
 				</p>
 			</div>
 			<ProviderList t={t} />

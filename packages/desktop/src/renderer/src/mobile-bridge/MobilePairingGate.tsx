@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
 	clearMobileCredentials,
 	detectMobileClientInfo,
@@ -11,7 +11,6 @@ import {
 	consumePairOtpFromUrl,
 	defaultGatewayOrigin,
 	exchangeOtpForCredentials,
-	normalizeOrigin,
 	probeCookieSession,
 } from "./mobile-pairing-client";
 import { isMobileAuthError } from "./ws-ipc-transport";
@@ -58,111 +57,27 @@ function RememberedReconnectCard(props: {
 					data-testid="v2-mobile-switch-pairing"
 					onClick={props.onSwitchPairing}
 				>
-					更换配对码 / 切换桌面
+					重新扫码 / 切换桌面
 				</button>
 			</div>
 		</div>
 	);
 }
 
-interface PairingFormProps {
-	gatewayOrigin: string;
-	otp: string;
-	deviceName: string;
-	rememberDevice: boolean;
-	busy: boolean;
-	statusText: string | null;
-	onOriginChange: (v: string) => void;
-	onOtpChange: (v: string) => void;
-	onNameChange: (v: string) => void;
-	onRememberChange: (v: boolean) => void;
-	onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
-}
-
-function PairingForm(p: PairingFormProps) {
-	const originId = useId();
-	const otpId = useId();
-	const otpHintId = useId();
-	const nameId = useId();
-	const rememberId = useId();
+function QrOnlyGuidanceCard(props: { busy: boolean; statusText: string | null }) {
 	return (
-		<form className="v2-mpair-form" onSubmit={p.onSubmit}>
-			<div className="v2-mpair-field">
-				<label className="v2-mpair-label" htmlFor={originId}>
-					桌面网关地址
-				</label>
-				<input
-					id={originId}
-					type="url"
-					className="v2-mpair-input is-mono"
-					placeholder="http://192.168.x.x:17321"
-					value={p.gatewayOrigin}
-					disabled={p.busy}
-					onChange={(e) => p.onOriginChange(e.target.value)}
-					required
-				/>
-			</div>
-			<div className="v2-mpair-field">
-				<label className="v2-mpair-label" htmlFor={otpId}>
-					6 位数字配对码（5 分钟有效）
-				</label>
-				<p id={otpHintId} className="v2-mpair-hint">
-					直接输入桌面端显示的 6 位数字即可，空格有无均可
-				</p>
-				<input
-					id={otpId}
-					type="text"
-					inputMode="numeric"
-					pattern="[0-9\s-]*"
-					maxLength={12}
-					className="v2-mpair-input is-mono v2-mpair-otp-input"
-					placeholder="000 000"
-					autoComplete="one-time-code"
-					aria-describedby={otpHintId}
-					value={p.otp}
-					disabled={p.busy}
-					onChange={(e) => p.onOtpChange(e.target.value)}
-					required
-				/>
-			</div>
-			<div className="v2-mpair-field">
-				<label className="v2-mpair-label" htmlFor={nameId}>
-					设备名称
-				</label>
-				<input
-					id={nameId}
-					type="text"
-					className="v2-mpair-input"
-					value={p.deviceName}
-					disabled={p.busy}
-					onChange={(e) => p.onNameChange(e.target.value)}
-				/>
-			</div>
-			<label className="v2-mpair-remember" htmlFor={rememberId}>
-				<input
-					id={rememberId}
-					type="checkbox"
-					checked={p.rememberDevice}
-					disabled={p.busy}
-					data-testid="v2-mobile-remember-device"
-					onChange={(e) => p.onRememberChange(e.target.checked)}
-				/>
-				<span>记住此设备（下次打开自动连接，免重新配对）</span>
-			</label>
-			{p.statusText && (
+		<div className="v2-mpair-reconnect" data-testid="v2-mobile-qr-only-card">
+			<p className="v2-mpair-reconnect-hint">
+				{props.busy
+					? "正在连接桌面端…"
+					: "请用手机相机扫描桌面端「手机互联」页面的二维码完成配对；配对成功后下次打开将自动免密重连。"}
+			</p>
+			{props.statusText && (
 				<p className="v2-mpair-alert" role="alert" data-testid="v2-mobile-pairing-status">
-					{p.statusText}
+					{props.statusText}
 				</p>
 			)}
-			<button
-				type="submit"
-				className="v2-mpair-submit"
-				disabled={p.busy}
-				data-testid="v2-mobile-pairing-submit"
-			>
-				{p.busy ? "正在连接…" : "配对并进入工作台"}
-			</button>
-		</form>
+		</div>
 	);
 }
 
@@ -190,7 +105,6 @@ function useMobilePairingBootstrap(
 	setBusy: (value: boolean) => void,
 	setStatusText: (value: string | null) => void,
 	setRememberedOffline: (value: MobileCredentials | null) => void,
-	setGatewayOrigin: (value: string) => void,
 ) {
 	const bootstrappedRef = useRef(false);
 
@@ -225,20 +139,18 @@ function useMobilePairingBootstrap(
 					if (isMobileAuthError(error)) {
 						await clearMobileCredentials();
 						setRememberedOffline(null);
-						setGatewayOrigin(origin);
 						setStatusText(
-							"该设备已被桌面端移除，请重新扫码或输入 6 位配对码 / Device removed on desktop, please pair again",
+							"该设备已被桌面端移除，请重新扫码配对 / Device removed on desktop, please scan QR again",
 						);
 						return "revoked";
 					}
 				}
 			}
 			setRememberedOffline(saved);
-			setGatewayOrigin(defaultGatewayOrigin() || saved.gatewayOrigin);
 			setStatusText("已记住设备 · 暂时无法连接桌面端，待桌面启动后点击重连即可，无需重新配对");
 			return "offline";
 		},
-		[onPaired, setGatewayOrigin, setRememberedOffline, setStatusText],
+		[onPaired, setRememberedOffline, setStatusText],
 	);
 
 	useEffect(() => {
@@ -249,25 +161,20 @@ function useMobilePairingBootstrap(
 		});
 	}, [attemptSavedReconnect, completePairing, setBusy]);
 
-	return { completePairing, attemptSavedReconnect };
+	return { attemptSavedReconnect };
 }
 
-/** 移动端无 window.pi 时的配对门禁：支持 6 位纯数字配对码、同源 Cookie 免重配自动重连，网络波动不误删已记住凭据。 */
+/** 移动端无 window.pi 时的配对门禁：仅保留扫码直连与已记住设备自动重连，网络波动不误删已记住凭据。 */
 export function MobilePairingGate({ initialNotice, onPaired }: MobilePairingGateProps) {
-	const [gatewayOrigin, setGatewayOrigin] = useState(defaultGatewayOrigin);
-	const [otp, setOtp] = useState("");
-	const [deviceName, setDeviceName] = useState(() => detectMobileClientInfo().deviceName);
-	const [rememberDevice, setRememberDevice] = useState(true);
 	const [rememberedOffline, setRememberedOffline] = useState<MobileCredentials | null>(null);
 	const [busy, setBusy] = useState(true);
 	const [statusText, setStatusText] = useState<string | null>(initialNotice ?? null);
 
-	const { completePairing, attemptSavedReconnect } = useMobilePairingBootstrap(
+	const { attemptSavedReconnect } = useMobilePairingBootstrap(
 		onPaired,
 		setBusy,
 		setStatusText,
 		setRememberedOffline,
-		setGatewayOrigin,
 	);
 
 	const handleReconnectNow = () => {
@@ -280,22 +187,8 @@ export function MobilePairingGate({ initialNotice, onPaired }: MobilePairingGate
 	};
 
 	const handleSwitchPairing = () => {
-		if (rememberedOffline) {
-			setGatewayOrigin(defaultGatewayOrigin() || rememberedOffline.gatewayOrigin);
-			setDeviceName(rememberedOffline.deviceName);
-		}
 		setRememberedOffline(null);
 		setStatusText(null);
-	};
-
-	const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
-		event.preventDefault();
-		const normalized = normalizeOrigin(gatewayOrigin);
-		if (!normalized || !otp.trim()) {
-			setStatusText("请填写桌面网关地址与 6 位数字配对码 / Enter gateway URL and 6-digit code");
-			return;
-		}
-		void completePairing(normalized, otp, deviceName, rememberDevice);
 	};
 
 	return (
@@ -305,7 +198,7 @@ export function MobilePairingGate({ initialNotice, onPaired }: MobilePairingGate
 					<p className="v2-mpair-kicker">Drone Mobile Link</p>
 					<h1 className="v2-mpair-title">连接桌面研究台</h1>
 					<p className="v2-mpair-sub">
-						扫描桌面端「手机互联」二维码，或输入 6 位数字配对码；勾选记住设备后，下次打开免配对直连。
+						使用手机扫描桌面端「手机互联」二维码即可配对；已配对设备下次打开自动重连。
 					</p>
 				</header>
 				{rememberedOffline ? (
@@ -317,19 +210,7 @@ export function MobilePairingGate({ initialNotice, onPaired }: MobilePairingGate
 						onSwitchPairing={handleSwitchPairing}
 					/>
 				) : (
-					<PairingForm
-						gatewayOrigin={gatewayOrigin}
-						otp={otp}
-						deviceName={deviceName}
-						rememberDevice={rememberDevice}
-						busy={busy}
-						statusText={statusText}
-						onOriginChange={setGatewayOrigin}
-						onOtpChange={setOtp}
-						onNameChange={setDeviceName}
-						onRememberChange={setRememberDevice}
-						onSubmit={handleSubmit}
-					/>
+					<QrOnlyGuidanceCard busy={busy} statusText={statusText} />
 				)}
 			</section>
 		</main>

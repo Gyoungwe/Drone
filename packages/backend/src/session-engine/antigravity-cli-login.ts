@@ -11,7 +11,13 @@ const OAUTH_CALLBACK_URL = "https://antigravity.google/oauth-callback";
 const ALLOWED_AUTH_PATHS = new Set(["/o/oauth2/auth", "/o/oauth2/v2/auth"]);
 const MAX_URL_LEN = 16_384;
 const LOGIN_TIMEOUT_MS = 5 * 60_000;
-const TOKEN_FILES = ["antigravity-oauth-token", "acp_token.json"] as const;
+const APP_DATA_SUBDIR = "antigravity-cli";
+const TOKEN_FILES = [
+	"antigravity-oauth-token",
+	"acp_token.json",
+	join("cache", "acp-auth-state.json"),
+	join("cache", "onboarding.json"),
+] as const;
 
 export interface DroneAntigravityDirs {
 	root: string;
@@ -37,29 +43,33 @@ export interface AntigravityCliLoginOptions {
 /** Isolated Drone-owned Antigravity storage under `<agentDir>/drone/antigravity` (never touches `~/.gemini/antigravity-cli`). */
 export function droneAntigravityDirs(agentDir: string): DroneAntigravityDirs {
 	const root = join(agentDir, "drone", "antigravity");
+	const geminiDir = join(root, "gemini");
 	return {
 		root,
-		geminiDir: join(root, "gemini"),
-		appDataDir: join(root, "app-data"),
+		geminiDir,
+		appDataDir: join(geminiDir, APP_DATA_SUBDIR),
 	};
 }
 
 /** Build isolated env for `agy acp` / `agy acp --login` using file storage only (zero macOS Keychain access). */
 export function buildDroneAgyEnv(baseEnv: NodeJS.ProcessEnv, agentDir: string): NodeJS.ProcessEnv {
-	const { geminiDir, appDataDir } = droneAntigravityDirs(agentDir);
+	const { root, geminiDir, appDataDir } = droneAntigravityDirs(agentDir);
+	const legacyAppDataDir = join(root, "app-data");
+	const effectiveAppDataDir =
+		!hasTokensInDir(appDataDir) && hasTokensInDir(legacyAppDataDir) ? legacyAppDataDir : appDataDir;
 	return {
 		...baseEnv,
 		GEMINI_HOME: geminiDir,
-		ANTIGRAVITY_APP_DATA_DIR: appDataDir,
+		ANTIGRAVITY_APP_DATA_DIR: effectiveAppDataDir,
 		AGY_ACP_FORCE_FILE_STORAGE: "1",
 		AGY_CLI_DISABLE_AUTO_UPDATE: "1",
 	};
 }
 
-/** Build `agy acp` CLI args bound to Drone's isolated directories. */
+/** Build `agy acp` CLI args bound to Drone's isolated directories (`--app-data-dir` is relative to `--gemini-dir`). */
 export function buildDroneAgyArgs(agentDir: string, login = false): string[] {
-	const { geminiDir, appDataDir } = droneAntigravityDirs(agentDir);
-	return ["acp", ...(login ? ["--login"] : []), "--gemini-dir", geminiDir, "--app-data-dir", appDataDir];
+	const { geminiDir } = droneAntigravityDirs(agentDir);
+	return ["acp", ...(login ? ["--login"] : []), "--gemini-dir", geminiDir, "--app-data-dir", APP_DATA_SUBDIR];
 }
 
 function isNonEmptyJsonFile(filePath: string): boolean {
@@ -74,13 +84,21 @@ function isNonEmptyJsonFile(filePath: string): boolean {
 	}
 }
 
-/** Whether Drone's isolated Antigravity directory holds a persisted OAuth token file. */
-export function hasDroneAgyLogin(agentDir: string): boolean {
-	const { geminiDir, appDataDir } = droneAntigravityDirs(agentDir);
+function hasTokensInDir(dir: string): boolean {
 	for (const name of TOKEN_FILES) {
-		if (isNonEmptyJsonFile(join(appDataDir, name))) return true;
+		if (isNonEmptyJsonFile(join(dir, name))) return true;
 	}
-	return isNonEmptyJsonFile(join(geminiDir, "oauth_creds.json"));
+	return false;
+}
+
+/** Whether Drone's isolated Antigravity directory holds a persisted OAuth login state. */
+export function hasDroneAgyLogin(agentDir: string): boolean {
+	const { root, geminiDir, appDataDir } = droneAntigravityDirs(agentDir);
+	return (
+		hasTokensInDir(appDataDir) ||
+		hasTokensInDir(join(root, "app-data")) ||
+		isNonEmptyJsonFile(join(geminiDir, "oauth_creds.json"))
+	);
 }
 
 /** Extract and validate the Google OAuth URL printed by `agy acp --login` (Orca protocol). */

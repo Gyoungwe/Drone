@@ -155,7 +155,11 @@ export function ConversationBlock() {
 			sideOpen={panel.open}
 			onSideOpenChange={panel.setOpen}
 			sideHeader={
-				panel.preview ? <PreviewPaneHeader target={panel.preview} onBack={panel.clearPreview} /> : undefined
+				panel.preview ? (
+					<PreviewPaneHeader target={panel.preview} onBack={panel.clearPreview} />
+				) : (
+					<span className="v2-sync-aside-label">{t("message.v2.panel.title")}</span>
+				)
 			}
 			side={<SidePaneContent run={run} />}
 		>

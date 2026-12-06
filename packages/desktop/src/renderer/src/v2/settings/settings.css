@@ -33,11 +33,11 @@
 /* ---------- 左侧分类栏 ---------- */
 .v2-set-rail {
 	flex: none;
-	width: 204px;
+	width: 136px;
 	display: flex;
 	flex-direction: column;
 	justify-content: space-between;
-	padding: var(--space-5) var(--space-3) var(--space-4);
+	padding: var(--space-4) var(--space-2) var(--space-3);
 	border-right: 1px solid var(--color-border);
 	background: var(--color-canvas);
 	user-select: none;
@@ -560,9 +560,7 @@
 
 .v2-prov-auth-badge {
 	display: inline-block;
-	max-width: 180px;
-	overflow: hidden;
-	text-overflow: ellipsis;
+	max-width: 100%;
 	white-space: nowrap;
 	padding: 0 var(--space-2);
 	border: 1px solid var(--color-border);

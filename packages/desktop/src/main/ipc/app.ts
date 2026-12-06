@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, realpath, stat, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { setReplyLanguage } from "@drone/backend";
 import type { HostFileAction, SavedTabs, UiState } from "@drone/shared";
 import { AppContract, isLocalResourceTarget } from "@drone/shared";
@@ -119,9 +119,28 @@ export function registerAppIpc(): void {
 				await shell.openExternal(target);
 				return;
 			}
-			const error = await shell.openPath(
-				confineToCwd ? await resolveConfinedResourcePath(target, cwd) : resolveResourcePath(target, cwd),
-			);
+			const isHomeAgentConfig =
+				!confineToCwd && (target === "~/.pi/agent/models.json" || target === "~/.pi/agent/auth.json");
+			const resolved = confineToCwd
+				? await resolveConfinedResourcePath(target, cwd)
+				: target.startsWith("~/")
+					? join(app.getPath("home"), target.slice(2))
+					: resolveResourcePath(target, cwd);
+			if (isHomeAgentConfig) {
+				await mkdir(dirname(resolved), { recursive: true });
+				await writeFile(resolved, "{}\n", {
+					flag: "wx",
+					mode: target.endsWith("auth.json") ? 0o600 : 0o644,
+				}).catch((error: unknown) => {
+					if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") throw error;
+				});
+			}
+			const error = await shell.openPath(resolved);
+			if (error && isHomeAgentConfig) {
+				const dirError = await shell.openPath(dirname(resolved));
+				ensureExternalOpenSucceeded(dirError);
+				return;
+			}
 			ensureExternalOpenSucceeded(error);
 		},
 		setAttentionBadge: async (count, overlay) => {
