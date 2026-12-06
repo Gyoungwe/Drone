@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { HandoffRecord } from "@drone/shared";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -10,13 +10,15 @@ vi.mock("../../api", () => ({
 	getPi: () => ({
 		getHandoff: vi.fn().mockResolvedValue(null),
 		onHandoffChanged: vi.fn(() => () => undefined),
+		peekSubagentMessages: vi.fn().mockResolvedValue([]),
 	}),
 }));
 
 import { HandoffReportBlock } from "../../components/bots/HandoffReport";
 import { ChainTrajectorySection } from "./ChainTrajectorySection";
-import { extractChainNodes, orderChainNodes } from "./chain-trajectory";
-import type { ProcessStep } from "./process-model";
+import { extractChainNodes, groupChainNodesByBot, orderChainNodes } from "./chain-trajectory";
+import { type ProcessStep, summarizeSubagentOutput } from "./process-model";
+import { SubagentRunsStrip } from "./SubagentRunPreview";
 
 afterEach(() => cleanup());
 
@@ -110,21 +112,93 @@ const SAMPLE_HANDOFF: HandoffRecord = {
 };
 
 describe("B2b chain-trajectory & HandoffReport.steps", () => {
-	it("extracts parent-child chain depth from subagent details and renders indented rows", () => {
+	it("groups repeated bot invocations as Bot ×N and opens the interactive round inspector modal", () => {
 		const nodes = extractChainNodes(SAMPLE_STEPS);
 		expect(nodes.map((n) => ({ id: n.runId, depth: n.depth }))).toEqual([
 			{ id: "r-root", depth: 0 },
 			{ id: "r-child", depth: 1 },
 		]);
 
-		render(<ChainTrajectorySection nodes={nodes} />);
-		const rendered = screen.getAllByTestId("v2-chain-node");
-		expect(rendered).toHaveLength(2);
-		expect(rendered[0]?.getAttribute("data-depth")).toBe("0");
-		expect(rendered[1]?.getAttribute("data-depth")).toBe("1");
-		expect(rendered[0]?.textContent).toContain("main → analysis");
-		expect(rendered[1]?.textContent).toContain("analysis → review");
-		expect(screen.getAllByTestId("v2-chain-open-handoff")).toHaveLength(2);
+		const repeated = [
+			...nodes,
+			{
+				id: "r-root-2",
+				runId: "r-root-2",
+				from: "main",
+				to: "analysis",
+				verdict: "pass" as const,
+				status: "done" as const,
+				task: "第二轮火山图与通路富集",
+				output: "## 分析结论\n发现 142 个显著差异基因，已输出图件。",
+				depth: 0,
+			},
+		];
+		const groups = groupChainNodesByBot(repeated);
+		expect(groups.map((g) => `${g.botId} ×${g.count}`)).toEqual(["analysis ×2", "review ×1"]);
+
+		render(<ChainTrajectorySection nodes={repeated} />);
+		const rows = screen.getAllByTestId("v2-chain-bot-row");
+		expect(rows).toHaveLength(2);
+		expect(rows[0]?.textContent).toContain("analysis");
+		expect(rows[0]?.textContent).toContain("×2");
+		expect(rows[1]?.textContent).toContain("review");
+		expect(rows[1]?.textContent).toContain("×1");
+
+		fireEvent.click(rows[0] as HTMLElement);
+		expect(screen.getByTestId("v2-chain-inspector-modal")).toBeTruthy();
+		const roundTabs = screen.getAllByTestId("v2-chain-round-tab");
+		expect(roundTabs).toHaveLength(2);
+		expect(screen.getByTestId("v2-chain-inspector-report").textContent).toContain("142 个显著差异基因");
+
+		fireEvent.click(roundTabs[0] as HTMLElement);
+		expect(screen.getByTestId("v2-chain-inspector-modal").textContent).toContain("完成差异表达分析");
+	});
+});
+
+describe("SubagentRunsStrip hover and click preview", () => {
+	it("summarizes subagent output and shows hover preview + click expanded report in main chat", () => {
+		vi.useFakeTimers();
+		try {
+			const output = "# 复核报告\n\n- 已核验 3 个主图与统计表一致。\n- 未发现数据泄露或公式偏差。";
+			expect(summarizeSubagentOutput(output)).toBe("复核报告");
+
+			render(
+				<SubagentRunsStrip
+					runs={[
+						{
+							key: "run-1",
+							runId: "run-1",
+							agent: "review",
+							from: "main",
+							to: "review",
+							task: "复核主图和统计表",
+							status: "done",
+							verdict: "pass",
+						},
+					]}
+					outputs={{ "run-1": output }}
+				/>,
+			);
+			const row = screen.getByTestId("subagent-run-row");
+			expect(row.textContent).toContain("main → review");
+			expect(row.textContent).toContain("复核报告");
+
+			fireEvent.mouseEnter(row);
+			act(() => {
+				vi.advanceTimersByTime(200);
+			});
+			const hoverCard = screen.getByTestId("subagent-hover-preview");
+			expect(hoverCard.textContent).toContain("复核主图和统计表");
+			expect(hoverCard.textContent).toContain("已核验 3 个主图与统计表一致");
+
+			fireEvent.click(row);
+			expect(screen.queryByTestId("subagent-hover-preview")).toBeNull();
+			expect(screen.getByTestId("subagent-expanded-report").textContent).toContain(
+				"未发现数据泄露或公式偏差",
+			);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("renders structured handoff_report.steps and incomplete warning banner", () => {

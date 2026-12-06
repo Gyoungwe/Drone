@@ -362,3 +362,14 @@
 - **桌面端「手机互联」实装（`v2/settings/MobileLinkTab.tsx`、`MobileLinkSections.tsx`、`mobile-link.css`）**：
   - 复用 `WorkbenchShell`、`GroupLabel / Rows / SettingRow / Segmented / StatusChip` 与 `Switch`；接入 `window.pi.mobileLink.{getState,setPrefs,refreshOtp,revokeDevice,onChanged}`。
   - `RealQrSvg` 基于 `uqr` 渲染真实可扫 SVG 二维码（编码 `pairUrl`）；`PairingStrip` 展示真实隧道/局域网/回环地址与一键复制；`PairedDevicesList` 展示已授权设备在线态、最近活跃时间与即时吊销（服务端 `4001` 踢下线）。
+
+## 会话右栏去重合并、Bot 聚合交互抽屉与主对话联动预览（T825）
+
+- **右栏工作目录去重合并（`v2/conversation/SyncPanel.tsx`、`PaneSections.tsx`）**：
+  - 移除独立重复的 `v2-pane-artifacts` 折区，将 `ctx.deliveries` 与 `run.artifacts` 按路径去重合并进单一 `<Fold testId="v2-pane-folders">`（工作目录）；顶栏工具区显示文件计数徽标与「全部打开」访达定位动作，行内支持左键预览与右键 `buildFileMenu`（打开默认应用 / 在访达中显示 / 移到废纸篓）。
+- **右栏 Bot 联动累计聚合与交互弹窗（`v2/conversation/chain-trajectory.ts`、`ChainTrajectorySection.tsx`、`BotChainInspectorModal.tsx`）**：
+  - 纯函数 `groupChainNodesByBot(nodes) → BotChainGroup[]` 按 `node.to` 聚合历次联动（`analysis ×4`、`review ×2`），保留最新状态与按时间排列的每次运行记录。
+  - `<BotChainInspectorModal groups initialBotId initialRunId? onClose />` 复用 `EditorialModal`（`size="lg"`）、`BotAvatar`、`HandoffCard` 与 `Markdown`，支持跨 Bot 切换与历次运行轮次切换，按需调 `getPi().peekSubagentMessages(sessionFile)` 展示子会话交互过程与完整交接回报。
+- **主对话流子 Bot 悬停/点击结果摘要预览（`v2/conversation/process-model.ts`、`SubagentRunPreview.tsx`、`ProcessBlock.tsx`）**：
+  - 纯函数 `summarizeSubagentOutput(output?, statusText?)` 与 `extractSubagentPreviewLines(output?, statusText?, maxLines?)` 从 `subagent` 工具输出提炼单行结论与 4–5 行核心要点，`RunModel.subagentOutputs` 按 `runId`/`key` 索引完整输出。
+  - `<SubagentRunsStrip runs outputs? chain? />` 行内直显一句话结果摘要；Hover / Focus 180ms 浮出 `role="tooltip"` 轻量摘要卡（遵循 `modern-web-guidance` `hovercard` 指南与 `prefers-reduced-motion`）；Click 展开完整 Markdown 结果面板，并可一键打开 `BotChainInspectorModal` 查看完整交互。
