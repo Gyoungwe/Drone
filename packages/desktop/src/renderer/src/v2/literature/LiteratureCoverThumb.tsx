@@ -8,7 +8,7 @@ import { decodeLitPdfData, ensureLitPdfWorker } from "./use-lit-pdf-reader";
 
 const COVER_CACHE_KEY = "drone:v2:lit:cover-cache";
 const MAX_STORED_COVERS = 14;
-const TARGET_THUMB_WIDTH = 300;
+const TARGET_THUMB_WIDTH = 420;
 
 const memoryCoverCache = new Map<string, string>();
 const inflightCoverLoads = new Map<string, Promise<string | null>>();
@@ -77,7 +77,7 @@ async function renderPdfFirstPageThumb(path: string, cwd?: string): Promise<stri
 				ctx.fillRect(0, 0, canvas.width, canvas.height);
 				const task = page.render({ canvas, canvasContext: ctx, viewport });
 				await task.promise;
-				const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
+				const dataUrl = canvas.toDataURL("image/jpeg", 0.86);
 				if (dataUrl.startsWith("data:image/")) {
 					writeStoredCover(path, dataUrl);
 					return dataUrl;
@@ -112,14 +112,13 @@ export interface LiteratureCoverThumbProps {
 /** 1 : 1.38 学术纸张比例书封：PDF 异步渲染第 1 页真实首页截图，MD 呈现出版物级极简排版封面。 */
 export function LiteratureCoverThumb({ item, category, progressPct }: LiteratureCoverThumbProps) {
 	const copy = useLitCopy();
+	const isPdf = item.ext === "PDF" || /\.pdf$/iu.test(item.path);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const [visible, setVisible] = useState(() => typeof IntersectionObserver === "undefined");
-	const [thumbUrl, setThumbUrl] = useState<string | null>(() =>
-		item.ext === "PDF" ? readStoredCover(item.path) : null,
-	);
+	const [thumbUrl, setThumbUrl] = useState<string | null>(() => (isPdf ? readStoredCover(item.path) : null));
 
 	useEffect(() => {
-		if (item.ext !== "PDF" || thumbUrl || visible) return;
+		if (!isPdf || thumbUrl || visible) return;
 		const el = rootRef.current;
 		if (!el || typeof IntersectionObserver === "undefined") {
 			setVisible(true);
@@ -136,10 +135,10 @@ export function LiteratureCoverThumb({ item, category, progressPct }: Literature
 		);
 		observer.observe(el);
 		return () => observer.disconnect();
-	}, [item.ext, thumbUrl, visible]);
+	}, [isPdf, thumbUrl, visible]);
 
 	useEffect(() => {
-		if (item.ext !== "PDF" || !visible || thumbUrl) return;
+		if (!isPdf || !visible || thumbUrl) return;
 		let cancelled = false;
 		void renderPdfFirstPageThumb(item.path, item.cwd).then((url) => {
 			if (!cancelled && url) setThumbUrl(url);
@@ -147,7 +146,7 @@ export function LiteratureCoverThumb({ item, category, progressPct }: Literature
 		return () => {
 			cancelled = true;
 		};
-	}, [item.cwd, item.ext, item.path, thumbUrl, visible]);
+	}, [isPdf, item.cwd, item.path, thumbUrl, visible]);
 
 	const masthead = derivePublicationMasthead(item, category);
 	const catText = categoryLabel(category, copy);
@@ -162,13 +161,7 @@ export function LiteratureCoverThumb({ item, category, progressPct }: Literature
 			<div className="v2-lit-cover-band" aria-hidden="true" />
 			<div className="v2-lit-cover-spine" aria-hidden="true" />
 			{thumbUrl ? (
-				<img
-					src={thumbUrl}
-					alt=""
-					className="v2-lit-cover-img"
-					loading="lazy"
-					data-testid="lit-shelf-cover-img"
-				/>
+				<img src={thumbUrl} alt="" className="v2-lit-cover-img" data-testid="lit-shelf-cover-img" />
 			) : (
 				<div className="v2-lit-cover-editorial" aria-hidden="true">
 					<div className="v2-lit-cover-masthead">

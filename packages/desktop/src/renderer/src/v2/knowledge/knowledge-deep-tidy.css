@@ -1,6 +1,7 @@
 /* 原生 <dialog closedby="any"> 弹窗、深度内容整理与记忆分组整理样式（全部使用语义 Token） */
 
 .v2-kn-native-dialog {
+	margin: auto;
 	width: min(640px, calc(100vw - 32px));
 	max-height: calc(100vh - 48px);
 	padding: 0;
