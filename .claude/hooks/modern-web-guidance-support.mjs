@@ -313,10 +313,12 @@ export function runLegacyScan(root, uiFiles, env) {
 		: [];
 }
 
+const realpathNative = realpathSync.native ?? realpathSync;
+
 export function canonicalizeNearest(target) {
 	const resolved = resolve(target);
 	try {
-		return realpathSync(resolved);
+		return realpathNative(resolved);
 	} catch {
 		const parent = dirname(resolved);
 		return parent === resolved ? resolved : join(canonicalizeNearest(parent), basename(resolved));

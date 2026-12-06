@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { gzipSync } from "node:zlib";
-import { checkEntries, sumFor, verifyStaged } from "./stage-extension-packages.mjs";
+import { checkEntries, STAGE_NPM_CI_ARGS, sumFor, verifyStaged } from "./stage-extension-packages.mjs";
 
 const HASH = "a".repeat(64);
 
@@ -70,7 +70,7 @@ function fixture(t, { version = "1.0.0", tamper = false, link = false, stale = f
 	writeFileSync(join(pkg, "dist", "index.readonly.mjs"), stale ? "export default () => 1;\n" : entry);
 	writeFileSync(join(pkg, "package.json"), manifest(version));
 	if (extra) writeFileSync(join(pkg, "dist", "added.mjs"), "export {};\n");
-	if (link) symlinkSync(join(pkg, "package.json"), join(dir, "node_modules", "loop"));
+	if (link) symlinkSync(pkg, join(dir, "node_modules", "loop"), "junction");
 	return dir;
 }
 
@@ -106,4 +106,10 @@ test("the release build step can call gh: staging the locked assets needs GH_TOK
 		step,
 		/\n\s+env:\n[\s\S]*?\n\s+GH_TOKEN: \$\{\{ (?:secrets\.GITHUB_TOKEN|github\.token) \}\}/u,
 	);
+});
+
+test("staging npm ci omits dev and optional dependencies (skips unused @napi-rs/canvas native binaries)", () => {
+	assert.ok(STAGE_NPM_CI_ARGS.includes("--omit=dev"));
+	assert.ok(STAGE_NPM_CI_ARGS.includes("--omit=optional"));
+	assert.ok(STAGE_NPM_CI_ARGS.includes("--ignore-scripts"));
 });

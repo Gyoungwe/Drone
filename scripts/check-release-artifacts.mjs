@@ -14,20 +14,17 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { checkMacAntigravitySupervisor } from "./lib/check-release-antigravity.mjs";
+import { checkAsarHygiene } from "./lib/check-release-asar.mjs";
 import { sha256File as sha256 } from "./lib/script-utils.mjs";
 
 const execFileAsync = promisify(execFile);
 const args = process.argv.slice(2);
 
-function arg(name) {
-	const index = args.indexOf(name);
-	return index === -1 ? undefined : args[index + 1];
-}
-function usage() {
+const arg = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+const usage = () =>
 	console.error(
 		"Usage: node scripts/check-release-artifacts.mjs --dir <assets> --platform <mac|windows> [--arch arm64|x64|both] [--version 0.33.3] [--report <path>]",
 	);
-}
 
 const assetRoot = resolve(arg("--dir") ?? "");
 const platform = arg("--platform");
@@ -208,6 +205,7 @@ async function checkMacApp(appPath, source) {
 		path: asarPath,
 		bytes: (await stat(asarPath)).size,
 	});
+	await checkAsarHygiene(asarPath, source, addCheck, "mac");
 	await checkMacAntigravitySupervisor(appPath, source, addCheck);
 	const framework = join(appPath, "Contents", "Frameworks", "Electron Framework.framework");
 	if (!(await exists(framework))) {
@@ -331,6 +329,7 @@ async function checkWindowsPayload(appPath, source) {
 		exe,
 		asar,
 	});
+	await checkAsarHygiene(asar, source, addCheck, "windows");
 }
 
 async function extractWindowsZip(zipPath, workingRoot) {

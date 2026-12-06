@@ -63,10 +63,11 @@ describe("direct writes to memory folders are blocked without asking", () => {
 		"blocks in %s mode for all path spellings and never asks",
 		async (mode) => {
 			const { root, agentDir, project, asked, call } = harness(mode);
-			// Pi's file tools expand `~` from HOME, strip a leading `@` and accept file:// URLs (T727 review).
+			// Pi's file tools expand `~` from HOME/USERPROFILE, strip a leading `@` and accept file:// URLs (T727 review).
 			vi.stubEnv("HOME", root);
+			vi.stubEnv("USERPROFILE", root);
 			const link = join(root, "link-to-memory");
-			symlinkSync(join(project, ".pi", "memory"), link);
+			symlinkSync(join(project, ".pi", "memory"), link, "junction");
 			const paths = [
 				join(project, ".pi", "memory", "feedback_x.md"),
 				".pi/memory/feedback_y.md",

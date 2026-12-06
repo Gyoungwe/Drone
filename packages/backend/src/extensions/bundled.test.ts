@@ -2,7 +2,12 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { bundledExtensionPaths, readBundledExtensions } from "./bundled";
+import {
+	type BundledExtensionPackage,
+	bundledExtensionPaths,
+	isBundledPath,
+	readBundledExtensions,
+} from "./bundled";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -43,4 +48,34 @@ it("takes each bundled package from the first root holding it: staged extensions
 	expect(bundledExtensionPaths(found, "bot-exec")).toEqual([
 		join(staged, "@gyoungwe/pi-research", "index.ts"),
 	]);
+});
+
+it("isBundledPath normalizes Windows separators, drive case, trailing slashes and rejects prefix/traversal escapes", () => {
+	const makePkg = (root: string): BundledExtensionPackage => ({
+		name: "@gyoungwe/pi-core",
+		key: "pi-core",
+		version: "1.0.0",
+		root,
+		entries: [],
+		skills: [],
+	});
+	const posixPkgs = [makePkg("/app/ext/pi-core/")];
+	expect(isBundledPath(posixPkgs, "/app/ext/pi-core")).toBe(true);
+	expect(isBundledPath(posixPkgs, "/app/ext/pi-core/dist/index.mjs")).toBe(true);
+	expect(isBundledPath(posixPkgs, "/app/ext/pi-core-evil/index.mjs")).toBe(false);
+	expect(isBundledPath(posixPkgs, "/app/ext/pi-core/../evil/index.mjs")).toBe(false);
+
+	const winPkgs = [makePkg("D:\\a\\Drone\\extension-packages\\@gyoungwe\\pi-core\\")];
+	expect(
+		isBundledPath(winPkgs, "D:\\a\\Drone\\extension-packages\\@gyoungwe\\pi-core\\dist\\index.mjs"),
+	).toBe(true);
+	expect(
+		isBundledPath(winPkgs, "d:\\a\\Drone\\extension-packages\\@gyoungwe\\pi-core\\dist\\index.mjs"),
+	).toBe(true);
+	expect(isBundledPath(winPkgs, "D:\\a\\Drone\\extension-packages\\@gyoungwe\\pi-core-evil\\index.mjs")).toBe(
+		false,
+	);
+	expect(
+		isBundledPath(winPkgs, "D:\\a\\Drone\\extension-packages\\@gyoungwe\\pi-core\\..\\evil\\index.mjs"),
+	).toBe(false);
 });

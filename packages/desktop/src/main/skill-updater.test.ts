@@ -186,7 +186,7 @@ describe("updateInstalledSkill safety guards", () => {
 		const piSkills = join(homeDir, ".pi", "agent", "skills");
 		mkdirSync(piSkills, { recursive: true });
 		const linkPath = join(piSkills, "drone-maintenance");
-		symlinkSync(join(gitRepo, "skills", "drone-maintenance"), linkPath);
+		symlinkSync(join(gitRepo, "skills", "drone-maintenance"), linkPath, "junction");
 
 		await expect(
 			updateInstalledSkill(
@@ -206,12 +206,10 @@ describe("updateInstalledSkill safety guards", () => {
 		mkdirSync(skillDir, { recursive: true });
 		writeFileSync(join(skillDir, "SKILL.md"), "# Safe");
 
-		const archiveSrc = makeTempDir("drone-archive-bad-");
-		const repoTop = join(archiveSrc, "bad-123");
-		mkdirSync(join(repoTop, "skills", "bad-skill"), { recursive: true });
-		writeFileSync(join(repoTop, "skills", "bad-skill", "SKILL.md"), "# Bad");
-		symlinkSync("/etc/passwd", join(repoTop, "skills", "bad-skill", "leak"));
-		const tarBuffer = await createTarGz(archiveSrc, "bad-123");
+		const tarBuffer = buildRawTarGz([
+			{ name: "bad-123/skills/bad-skill/SKILL.md", typeFlag: "0", body: "# Bad" },
+			{ name: "bad-123/skills/bad-skill/leak", typeFlag: "2", linkName: "/etc/passwd" },
+		]);
 
 		await expect(
 			updateInstalledSkill(

@@ -195,7 +195,12 @@ describe("moveSessionToProject: rollback", () => {
 		await expect(assertDeletableSessionFile(file, [sessionsRoot])).resolves.toBeUndefined();
 		await expect(assertDeletableSessionFile(outside, [sessionsRoot])).rejects.toThrow(/outside/iu);
 		const link = join(sessionsRoot, "escape.jsonl");
-		symlinkSync(outside, link);
+		try {
+			symlinkSync(outside, link);
+		} catch (error) {
+			if (process.platform === "win32" && (error as NodeJS.ErrnoException).code === "EPERM") return;
+			throw error;
+		}
 		await expect(assertDeletableSessionFile(link, [sessionsRoot])).rejects.toThrow(/regular file/iu);
 	});
 });

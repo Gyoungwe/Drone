@@ -14,10 +14,14 @@
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "./is-main-module.mjs";
+
+const require = createRequire(import.meta.url);
+const BIOME_BIN = require.resolve("@biomejs/biome/bin/biome");
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BASELINE_PATH = join(ROOT, "scripts/fixtures/lint-baseline.json");
@@ -33,7 +37,7 @@ export function countDiagnostics(report) {
 	for (const diagnostic of report.diagnostics) {
 		const rule = diagnostic.category.replace(/^lint\//, "");
 		if (!RULES.includes(rule)) continue;
-		const key = `${rule}\t${diagnostic.location.path}`;
+		const key = `${rule}\t${diagnostic.location.path.replaceAll("\\", "/")}`;
 		counts[key] = (counts[key] ?? 0) + 1;
 	}
 	return counts;
@@ -61,7 +65,7 @@ function runBiome() {
 		".",
 	];
 	try {
-		return execFileSync(join(ROOT, "node_modules/.bin/biome"), args, {
+		return execFileSync(process.execPath, [BIOME_BIN, ...args], {
 			cwd: ROOT,
 			encoding: "utf8",
 			maxBuffer: 256 * 1024 * 1024,

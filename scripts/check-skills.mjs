@@ -118,7 +118,8 @@ function checkLinks(text, file, report) {
 export function checkFile(file, { tools, domainIds }) {
 	const text = readFileSync(file, "utf8");
 	const problems = [];
-	const report = (line, message) => problems.push(`${relative(ROOT, file)}:${line}: ${message}`);
+	const report = (line, message) =>
+		problems.push(`${relative(ROOT, file).replaceAll("\\", "/")}:${line}: ${message}`);
 	checkTools(text, tools, report);
 	for (const ref of domainRefs(text, file))
 		if (!domainIds.has(ref.id)) report(lineOf(text, ref.index), `unknown domain id "${ref.id}"`);
@@ -145,7 +146,9 @@ export function compareSources(table, sourcesFile) {
 	const want = JSON.stringify(sources.map(({ id, label }) => ({ id, label })));
 	return want === JSON.stringify(table)
 		? []
-		: [`${relative(ROOT, DOMAINS_FILE)}: DOMAIN_TABLE differs from ${sourcesFile} domains; copy it again`];
+		: [
+				`${relative(ROOT, DOMAINS_FILE).replaceAll("\\", "/")}: DOMAIN_TABLE differs from ${sourcesFile} domains; copy it again`,
+			];
 }
 
 function parseArgs(argv) {

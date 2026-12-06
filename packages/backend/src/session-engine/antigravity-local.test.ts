@@ -192,7 +192,7 @@ it("creates agy 1.5-safe default config and downgrades yolo to default when loca
 	const beforeIno = (await import("node:fs")).statSync(configPath).ino;
 	ensureAntigravityAcpConfig(agentDir, true);
 	const afterIno = (await import("node:fs")).statSync(configPath).ino;
-	expect(afterIno).not.toBe(beforeIno);
+	if (process.platform !== "win32") expect(afterIno).not.toBe(beforeIno);
 	expect(JSON.parse(await readFile(configPath, "utf8"))).toEqual({
 		permissions: "default",
 		runtimeUpdates: "notify",

@@ -126,44 +126,44 @@ describe("AppV2 sidebar", () => {
 });
 
 describe("AppV2 bots", () => {
-	it("the sidebar Bot entry opens the V2 bot settings page", () => {
+	it("the sidebar Bot entry opens the V2 bot settings page", async () => {
 		useSessionsStore.setState({ activeSessionId: "s-5" });
 		useUiStore.setState({ view: "bots" });
 		render(<AppV2 />);
-		expect(screen.getByTestId("v2-bot-settings")).toBeTruthy();
+		expect(await screen.findByTestId("v2-bot-settings")).toBeTruthy();
 	});
 });
 
 describe("AppV2 projects", () => {
-	it("the sidebar Projects entry opens the V2 project space", () => {
+	it("the sidebar Projects entry opens the V2 project space", async () => {
 		useSessionsStore.setState({ activeSessionId: "s-7" });
 		useUiStore.setState({ view: "projects" });
 		render(<AppV2 />);
-		expect(screen.getByTestId("v2-projects")).toBeTruthy();
+		expect(await screen.findByTestId("v2-projects")).toBeTruthy();
 	});
 });
 
 describe("AppV2 skills", () => {
-	it("the sidebar skills entry opens the V2 skills and connections page", () => {
+	it("the sidebar skills entry opens the V2 skills and connections page", async () => {
 		useSessionsStore.setState({ activeSessionId: "s-6" });
 		useUiStore.setState({ view: "skills" });
 		render(<AppV2 />);
-		expect(screen.getByTestId("v2-skills")).toBeTruthy();
+		expect(await screen.findByTestId("v2-skills")).toBeTruthy();
 	});
 });
 
 describe("AppV2 knowledge and memory", () => {
-	it("opens the merged knowledge and memory page on its knowledge layer", () => {
+	it("opens the merged knowledge and memory page on its knowledge layer", async () => {
 		useSessionsStore.setState({ activeSessionId: "s-7" });
 		useUiStore.setState({ view: "knowledge" });
 		render(<AppV2 />);
-		expect(screen.getByTestId("v2-knowledge").dataset.layer).toBe("knowledge");
+		expect((await screen.findByTestId("v2-knowledge")).dataset.layer).toBe("knowledge");
 	});
 
-	it("the old memory destination opens the same page on its memory layer", () => {
+	it("the old memory destination opens the same page on its memory layer", async () => {
 		useSessionsStore.setState({ activeSessionId: "s-8" });
 		useUiStore.setState({ view: "memory" });
 		render(<AppV2 />);
-		expect(screen.getByTestId("v2-knowledge").dataset.layer).toBe("memory");
+		expect((await screen.findByTestId("v2-knowledge")).dataset.layer).toBe("memory");
 	});
 });

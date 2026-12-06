@@ -76,13 +76,16 @@ const workspaces = [
 	...new Set(changed.map((file) => file.match(/^packages\/([^/]+)\//)?.[1]).filter(Boolean)),
 ].filter(hasTypecheckScript);
 const steps = [
-	["npx", ["biome", "check", "--no-errors-on-unmatched", ...changed]],
-	["node", ["scripts/check-structure.mjs"]],
-	...workspaces.map((name) => ["npm", ["run", "typecheck", "-w", `packages/${name}`]]),
+	["npx", ["biome", "check", "--no-errors-on-unmatched", ...changed], true],
+	[process.execPath, ["scripts/check-structure.mjs"], false],
+	...workspaces.map((name) => ["npm", ["run", "typecheck", "-w", `packages/${name}`], true]),
 ];
 const failures = [];
-for (const [command, args] of steps) {
-	const result = spawnSync(command, args, { encoding: "utf8" });
+for (const [command, args, needsShell] of steps) {
+	const result = spawnSync(command, args, {
+		encoding: "utf8",
+		shell: needsShell && process.platform === "win32",
+	});
 	if (result.status !== 0) {
 		const output = result.error ? String(result.error) : `${result.stdout ?? ""}${result.stderr ?? ""}`;
 		failures.push(`$ ${command} ${args.join(" ")}\n${output}`.slice(-4000));

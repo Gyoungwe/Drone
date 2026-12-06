@@ -29,18 +29,19 @@ describe("StorageRegistry", () => {
 		);
 		const sites: string[] = [];
 		for (const file of files) {
+			const normalizedFile = file.replaceAll("\\", "/");
 			const lines = (await readFile(file, "utf8")).split(/\r?\n/);
 			for (let index = 0; index < lines.length; index += 1) {
 				if (!/\bnew JsonStore(?:<|\s*\()/.test(lines[index] ?? "")) continue;
 				const block = lines.slice(Math.max(0, index - 2), index + 32).join("\n");
 				expect(block, `${file}:${index + 1} must declare storageId`).toMatch(/storageId\s*:/);
-				if (file.endsWith("/project/project-space.ts")) {
+				if (normalizedFile.endsWith("/project/project-space.ts")) {
 					expect(block).toContain("storageId: registered.id");
 					expect(lines.join("\n")).toMatch(/storage\.registerDiscoveredRoot\("project-space"/);
 					sites.push(file);
 					continue;
 				}
-				if (file.endsWith("/project/project-agents.ts")) {
+				if (normalizedFile.endsWith("/project/project-agents.ts")) {
 					expect(block).toContain("storageId: registered.id");
 					expect(lines.join("\n")).toMatch(/storage\.registerDiscoveredRoot\(\s*"project-agents"/);
 					sites.push(file);
