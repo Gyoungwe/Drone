@@ -1,9 +1,4 @@
-import {
-	type BackendServices,
-	getRuntimeEnvironmentStatus,
-	type SessionServicePort,
-	updateAntigravityRuntime,
-} from "@drone/backend";
+import { type BackendServices, getRuntimeEnvironmentStatus, updateAntigravityRuntime } from "@drone/backend";
 import type {
 	CustomProviderInput,
 	CustomProviderUpdateInput,
@@ -43,46 +38,12 @@ const SETTINGS_MUTATIONS = new Set([
 	"updateAntigravityRuntime",
 ]);
 
-function resolveSettingsServices(
-	backendOrServices: BackendServices | SessionServicePort,
-	services?: Pick<BackendServices, "settings" | "models" | "login" | "subagents">,
-) {
-	const backend = "sessions" in backendOrServices ? backendOrServices.sessions : backendOrServices;
-	const hostServices = services ?? ("sessions" in backendOrServices ? backendOrServices : undefined);
-	const legacy = backend as SessionServicePort & {
-		listSubagents?: BackendServices["subagents"]["listAvailable"];
-	};
-	const settings =
-		hostServices?.settings ??
-		("settings" in backend
-			? (backend as SessionServicePort & Pick<BackendServices, "settings">).settings
-			: undefined);
-	const models =
-		hostServices?.models ??
-		("models" in backend
-			? (backend as SessionServicePort & Pick<BackendServices, "models">).models
-			: undefined);
-	const login =
-		hostServices?.login ??
-		("login" in backend ? (backend as SessionServicePort & Pick<BackendServices, "login">).login : undefined);
-	const subagents =
-		hostServices?.subagents ??
-		("subagents" in backend
-			? (backend as SessionServicePort & Pick<BackendServices, "subagents">).subagents
-			: legacy.listSubagents
-				? { listAvailable: legacy.listSubagents.bind(backend) }
-				: undefined);
-	if (!settings || !models || !login || !subagents)
-		throw new Error("Settings services are required by the desktop host");
-	return { settings, models, login, subagents };
-}
+type SettingsServices = Pick<BackendServices, "settings" | "models" | "login" | "subagents"> &
+	Partial<Pick<BackendServices, "translateLiteratureSelection">>;
 
-/** 设置域：provider 设置 + MCP + 权限门控配置 + 项目信任应答 */
-export function registerSettingsIpc(
-	backendOrServices: BackendServices | SessionServicePort,
-	services?: Pick<BackendServices, "settings" | "models" | "login" | "subagents">,
-): void {
-	const { settings, models, login, subagents } = resolveSettingsServices(backendOrServices, services);
+/** 设置域：provider 设置 + 模型偏好 + 登录 + 子智能体列表 */
+export function registerSettingsIpc(services: SettingsServices): void {
+	const { settings, models, login, subagents } = services;
 	const implementation: ContractImplementation<typeof SettingsContract> = {
 		listProviders: (...args) => settings.listProviders(args[0] as ListProvidersOptions | undefined),
 		saveApiKey: (providerId, key) => settings.saveApiKey(providerId, key),
@@ -109,10 +70,10 @@ export function registerSettingsIpc(
 		getTranslationModel: async () => (await models.getTranslationModel()) ?? null,
 		setTranslationModel: (modelRef) => models.setTranslationModel(modelRef),
 		translateLiteratureSelection: (input) => {
-			if (!("translateLiteratureSelection" in backendOrServices)) {
+			if (typeof services.translateLiteratureSelection !== "function") {
 				throw new Error("Literature translation service is unavailable");
 			}
-			return backendOrServices.translateLiteratureSelection(input as LiteratureTranslateInput);
+			return services.translateLiteratureSelection(input as LiteratureTranslateInput);
 		},
 		listSubagents: () => subagents.listAvailable(),
 		startProviderLogin: (loginId, providerId) => login.startLogin(loginId, providerId),

@@ -8,7 +8,6 @@ import {
 	HandoffCandidateSchema,
 	HandoffEvidenceSchema,
 } from "./handoff-evidence";
-import { SigningStatusSchema } from "./signing";
 
 /**
  * 交接记录（B3）：派给有编号的 bot 时写一份任务书，bot 干完用 `handoff_report` 交一份回报。
@@ -349,7 +348,6 @@ export const HandoffsContract = defineDomain("handoffs", {
 		list: { args: Type.Tuple([HandoffQuerySchema]), result: HandoffPageSchema },
 		/** 用户把一份回报标为已处理（只认主窗口主框架）；宿主重签整份记录。 */
 		markHandled: { args: Type.Tuple([RUN_ID]), result: HandoffRecordSchema },
-		signingStatus: { args: Type.Tuple([]), result: SigningStatusSchema },
 	},
 	events: { changed: HandoffChangedSchema },
 });

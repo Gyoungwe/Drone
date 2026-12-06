@@ -47,10 +47,16 @@ export function sendToRenderer(channel: string, payload: unknown): void {
  * 这里只做拼装 + backend/updater 事件转发到 renderer。
  */
 export function registerIpc(backendServices: BackendServices): void {
+	const pendingAskSessions = new Map<string, string>();
 	registerSessionsIpc(backendServices);
 	registerSettingsIpc(backendServices);
 	registerMcpIpc(backendServices);
-	registerPermissionSettingsIpc(backendServices);
+	registerPermissionSettingsIpc(backendServices, (requestId) => {
+		const sessionId = pendingAskSessions.get(requestId);
+		if (!sessionId) return;
+		pendingAskSessions.delete(requestId);
+		sendToRenderer(channelOf(PermissionsContract, "askResolved"), { sessionId, requestId });
+	});
 	registerSubagentsIpc(backendServices);
 	registerBotsIpc(backendServices);
 	registerHandoffsIpc(backendServices, sendToRenderer);
@@ -67,7 +73,7 @@ export function registerIpc(backendServices: BackendServices): void {
 	registerDecisionModelIpc(backendServices);
 	registerResourceBriefsIpc(backendServices);
 	registerProjectSpaceIpc(backendServices);
-	forwardSessionEvents(backendServices.sessions);
+	forwardSessionEvents(backendServices.sessions, pendingAskSessions);
 	onUpdateState((state) => {
 		sendToRenderer(channelOf(AppContract, "updateEvent"), state);
 	});
@@ -76,11 +82,19 @@ export function registerIpc(backendServices: BackendServices): void {
 	});
 }
 
-function forwardSessionEvents(sessions: BackendServices["sessions"]): void {
+function forwardSessionEvents(
+	sessions: BackendServices["sessions"],
+	pendingAskSessions: Map<string, string>,
+): void {
 	sessions.onEvent((sessionId, event) => {
 		sendToRenderer(channelOf(SessionsContract, "event"), { sessionId, event });
 	});
 	sessions.onAskRequest((req: AskRequest) => {
+		if (pendingAskSessions.size >= 256) {
+			const oldest = pendingAskSessions.keys().next().value;
+			if (oldest) pendingAskSessions.delete(oldest);
+		}
+		pendingAskSessions.set(req.id, req.sessionId);
 		sendToRenderer(channelOf(PermissionsContract, "askRequest"), req);
 	});
 	sessions.onPermissionRequest((req: PermissionRequest) => {

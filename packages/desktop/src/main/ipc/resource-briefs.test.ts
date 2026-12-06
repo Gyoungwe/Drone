@@ -2,7 +2,12 @@ import { expect, it, vi } from "vitest";
 import { registerResourceBriefsIpc } from "./resource-briefs";
 
 const handlers = vi.hoisted(() => new Map<string, (...args: unknown[]) => unknown>());
+const mainFrame = vi.hoisted(() => ({}));
+const mainSender = vi.hoisted(() => ({ mainFrame }));
 vi.mock("electron", () => ({
+	BrowserWindow: {
+		fromWebContents: (sender: unknown) => (sender === mainSender ? {} : null),
+	},
 	ipcMain: {
 		handle: (channel: string, handler: (...args: unknown[]) => unknown) => handlers.set(channel, handler),
 		removeHandler: vi.fn(),
@@ -12,7 +17,7 @@ vi.mock("electron", () => ({
 function invoke(channel: string, ...args: unknown[]) {
 	const handler = handlers.get(channel);
 	if (!handler) throw new Error(`Test IPC handler was not registered: ${channel}`);
-	return handler({}, ...args);
+	return handler({ sender: mainSender, senderFrame: mainFrame }, ...args);
 }
 
 it("dispatches each resource brief method with the exact service arguments", async () => {

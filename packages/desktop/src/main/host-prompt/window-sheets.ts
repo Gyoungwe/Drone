@@ -1,6 +1,17 @@
+import { AppContract, channelOf } from "@drone/shared";
 import type { BrowserWindow } from "electron";
+import { broadcastToMobileGateway } from "../mobile-gateway/bootstrap";
 import type { HostPromptRequest } from "./host-prompt-page";
 import { openHostPrompt } from "./host-prompt-window";
+
+const HOST_PROMPT_CHANNEL = channelOf(AppContract, "hostPromptEvent");
+
+function emitHostPromptEvent(window: BrowserWindow, payload: { open: boolean; title: string }): void {
+	if (!isWindowDestroyed(window)) {
+		window.webContents?.send(HOST_PROMPT_CHANNEL, payload);
+	}
+	broadcastToMobileGateway(HOST_PROMPT_CHANNEL, payload);
+}
 
 /**
  * On macOS a host dialog with a parent window is a sheet on that window. A second alert waits
@@ -72,7 +83,14 @@ export function showHostPromptSheet(
 ): Promise<boolean> {
 	return oneSheetAt(
 		window,
-		() => openHostPrompt(window, request, signal),
+		async () => {
+			emitHostPromptEvent(window, { open: true, title: request.title });
+			try {
+				return await openHostPrompt(window, request, signal);
+			} finally {
+				emitHostPromptEvent(window, { open: false, title: "" });
+			}
+		},
 		() => false,
 		signal,
 	);
