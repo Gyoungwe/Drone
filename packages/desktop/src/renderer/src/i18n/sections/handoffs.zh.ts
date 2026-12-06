@@ -5,8 +5,6 @@ export const zhHandoffs = {
 		label: "任务书与回报",
 		from: "交办：{name}",
 		fromUnknown: "交办方没记下来",
-		show: "看任务书与回报",
-		hide: "收起任务书",
 		loading: "正在读取任务书…",
 		loadFailed: "任务书读不出来：{error}",
 		missing: "这次工作的任务书已经不在了。",
@@ -87,7 +85,6 @@ export const zhHandoffs = {
 		adoptFailed: "没发出去：{detail}",
 	},
 	waiting: {
-		badge: "等你定",
 		handled: "我已处理",
 		handledHint: "让「等你」的数字减一，记在这份记录里；不会告诉 bot。它再交一次回报，就会重新算作等你定。",
 		handledDone: "已标为处理过",

@@ -18,20 +18,15 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, relative } from "node:path";
 import { isMainModule } from "./is-main-module.mjs";
+import { REPO_ROOT, readJsonSync as readJson } from "./lib/script-utils.mjs";
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-export const PI_PACKAGES_DIR = join(root, "packages/desktop/pi-packages");
+export const PI_PACKAGES_DIR = join(REPO_ROOT, "packages/desktop/pi-packages");
 const modules = join(PI_PACKAGES_DIR, "node_modules");
 const marker = join(modules, ".drone-staged.json");
 /** Dropped after install: Java fallback for recheck (native binaries cover shipped platforms; adapter degrades gracefully). */
 const PRUNE = ["recheck-jar", ".bin"];
-
-function readJson(path) {
-	return JSON.parse(readFileSync(path, "utf8"));
-}
 
 function lockHash() {
 	return createHash("sha256")

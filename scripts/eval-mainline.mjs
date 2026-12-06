@@ -10,11 +10,10 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, relative, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
-import { fileURLToPath } from "node:url";
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
 import { isMainModule } from "./is-main-module.mjs";
+import { REPO_ROOT as root } from "./lib/script-utils.mjs";
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const DEFAULT_FIXTURE = resolve(root, "fixtures/mainline-questions.json");
 const DEFAULT_OUTPUT_DIR = resolve(root, "docs/evals");
 const CITATION_PATTERN = /\[\[([^\]]+)\]\]/g;

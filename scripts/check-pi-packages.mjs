@@ -6,12 +6,10 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, resolve } from "node:path";
 import { parse } from "yaml";
+import { readJsonSync, REPO_ROOT as root } from "./lib/script-utils.mjs";
 import { PI_PACKAGES_DIR, verifyStaged } from "./stage-pi-packages.mjs";
-
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 function builderMapping() {
 	const config = parse(readFileSync(join(root, "packages/desktop/electron-builder.yml"), "utf8"));
@@ -23,7 +21,7 @@ function builderMapping() {
 		"desktop main loads <resources>/pi-packages/node_modules",
 	);
 	assert(entry.filter?.includes("**/*"), "pi-packages extraResources filter must include **/*");
-	const manifest = JSON.parse(readFileSync(join(PI_PACKAGES_DIR, "package.json"), "utf8"));
+	const manifest = readJsonSync(join(PI_PACKAGES_DIR, "package.json"));
 	assert.equal(
 		manifest.dependencies?.["pi-mcp-adapter"],
 		undefined,

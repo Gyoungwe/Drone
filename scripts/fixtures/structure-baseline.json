@@ -25,10 +25,7 @@
 	"file-lines\tpackages/shared/src/subagent.ts": 484,
 	"file-lines\tpackages/shared/src/transcript/reducer.ts": 947,
 	"file-lines\tpackages/shared/src/workflow-catalog.ts": 536,
-	"file-lines\tscripts/check-release-artifacts.mjs": 442,
-	"file-lines\tscripts/replay-evaporation.mts": 1497,
-	"file-lines\tscripts/rnaseq-local-demo.ts": 420,
-	"file-lines\tscripts/smoke-channel-watch.mts": 486,
+	"file-lines\tscripts/check-release-artifacts.mjs": 435,
 	"legacy-file\tpackages/plugin-api/src/legacy-knowledge.ts": 0,
 	"module-let\tpackages/backend/src/compute/default-executor.test.ts": 2,
 	"module-let\tpackages/backend/src/institutional/session.ts": 3,
@@ -66,12 +63,5 @@
 	"module-let\tpackages/desktop/src/renderer/src/stores/sessions.ts": 1,
 	"module-let\tpackages/desktop/src/renderer/src/stores/toasts.ts": 1,
 	"module-let\tpackages/desktop/src/renderer/src/stores/update.ts": 1,
-	"module-let\tpackages/shared/src/transcript/helpers.ts": 3,
-	"module-let\tscripts/cdp-eval.mjs": 1,
-	"module-let\tscripts/cdp-shot.mjs": 1,
-	"module-let\tscripts/check-report-ui.mjs": 1,
-	"module-let\tscripts/repro-full.mjs": 1,
-	"module-let\tscripts/shoot-demo-gif.mjs": 2,
-	"module-let\tscripts/shoot-rail.mjs": 1,
-	"module-let\tscripts/smoke-subagent.mts": 1
+	"module-let\tpackages/shared/src/transcript/helpers.ts": 3
 }

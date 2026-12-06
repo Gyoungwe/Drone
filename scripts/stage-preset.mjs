@@ -14,7 +14,6 @@
  * existing output against the manifest instead and writes nothing.
  */
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import {
 	existsSync,
 	mkdtempSync,
@@ -26,47 +25,19 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
-import { gunzipSync } from "node:zlib";
 import { isMainModule } from "./is-main-module.mjs";
+import { readJsonSync, readNpmPackTarGzPackageJson, sha256Hex } from "./lib/script-utils.mjs";
 
 const defaultOut = "packages/desktop/bundled-preset";
 const packageName = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u;
 const stableVersion = /^\d+\.\d+\.\d+$/u;
 const presetId = /^[a-z0-9][a-z0-9._-]*$/iu;
 
-export const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
-
-function tarField(header, start, end) {
-	return header.toString("utf8", start, end).split("\0", 1)[0] ?? "";
-}
+export const sha256 = sha256Hex;
 
 /** Read `package/package.json`, refusing what the installer refuses: links, traversal and other entry types. */
 export function archiveIdentity(bytes) {
-	const tar = gunzipSync(bytes, { maxOutputLength: 256 * 1024 * 1024 });
-	let identity;
-	for (let offset = 0; offset + 512 <= tar.length; ) {
-		const header = tar.subarray(offset, offset + 512);
-		if (header.every((byte) => byte === 0)) break;
-		const checksum = header.reduce((sum, byte, index) => sum + (index < 148 || index >= 156 ? byte : 32), 0);
-		assert.equal(checksum, Number.parseInt(tarField(header, 148, 156).trim(), 8), "invalid tar checksum");
-		const size = Number.parseInt(tarField(header, 124, 136).trim(), 8);
-		const start = offset + 512;
-		assert(Number.isSafeInteger(size) && start + size <= tar.length, "truncated tar entry");
-		const prefix = tarField(header, 345, 500);
-		const path = (prefix ? `${prefix}/` : "") + tarField(header, 0, 100);
-		const parts = path.replace(/\/$/u, "").split("/");
-		assert(
-			parts[0] === "package" &&
-				!/[\\\0]/u.test(path) &&
-				!parts.some((part) => ["", ".", ".."].includes(part)),
-			`unsafe path ${path}`,
-		);
-		const type = header.toString("latin1", 156, 157);
-		assert(["0", "\0", "5"].includes(type), `tar entry type ${JSON.stringify(type)} is not allowed: ${path}`);
-		if (path === "package/package.json") identity = JSON.parse(tar.toString("utf8", start, start + size));
-		offset = start + Math.ceil(size / 512) * 512;
-	}
-	assert(identity, "archive has no package/package.json");
+	const identity = readNpmPackTarGzPackageJson(bytes);
 	return { name: identity.name, version: identity.version };
 }
 
@@ -76,7 +47,7 @@ export function archiveName({ name, version }) {
 
 /** Validate the manifest and every archive; returns `preset.json` and the archive bytes to write. */
 export function buildPreset(manifestPath) {
-	const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+	const manifest = readJsonSync(manifestPath);
 	assert(typeof manifest.presetId === "string" && presetId.test(manifest.presetId), "invalid presetId");
 	assert(stableVersion.test(manifest.presetVersion ?? ""), "invalid presetVersion");
 	assert(
