@@ -18,6 +18,7 @@ import {
 	runClosedLoopVerification,
 	summarizeBioEvalResults,
 } from "../packages/harness/src/bio-eval/index.ts";
+import { isMainModule } from "./is-main-module.mjs";
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:3425/v1";
 const DEFAULT_MODEL = "deepseek/deepseek-flash";
@@ -307,8 +308,7 @@ async function main() {
 	}
 }
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
-if (isMain) {
+if (isMainModule(import.meta.url)) {
 	main().catch((err) => {
 		process.stderr.write(`run-bio-eval failed: ${err instanceof Error ? err.message : String(err)}\n`);
 		process.exitCode = 1;

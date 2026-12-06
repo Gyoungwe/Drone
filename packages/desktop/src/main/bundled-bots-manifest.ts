@@ -14,7 +14,7 @@ export const BUNDLED_BOT_DIGESTS: Readonly<Record<string, string>> = {
 	"playbooks/knowledge-explainer/SKILL.md":
 		"b54a38217c13594df8da29fc679dbb97830cc8a9c3fd72a6fdc7e1e452ae16cd",
 	"playbooks/knowledge-search-check/SKILL.md":
-		"aecf9ca8f0c51841e63b044f00981a7b33123b5ef5f596cf97a541056b9793d4",
+		"87ae6dc07b7c00fe071c2b57533b4920c9f5f730017631224df652334fc9f037",
 	"playbooks/knowledge-wiki-proposal/SKILL.md":
 		"e0dee0404da5fb8be6e66cfa2c81f196705748b89fb81c1f2a6ff9fe24ae47b0",
 	"playbooks/literature-close-reading/SKILL.md":
