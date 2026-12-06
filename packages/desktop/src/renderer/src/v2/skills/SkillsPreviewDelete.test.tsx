@@ -12,7 +12,7 @@ import { useConfirmStore } from "../confirm-store";
 import { useBriefStore } from "./brief-store";
 import { SkillsView } from "./SkillsView";
 
-vi.mock("../../lib/restart-research-skills", () => ({
+vi.mock("../../lib/install-update-app", () => ({
 	restartForResearchSkillsWithGuard: vi.fn(async () => true),
 }));
 

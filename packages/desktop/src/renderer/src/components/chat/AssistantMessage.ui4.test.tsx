@@ -11,6 +11,7 @@ vi.mock("../../i18n", () => ({
 	},
 }));
 vi.mock("../../stores/sessions", () => ({
+	selectActiveSession: () => undefined,
 	useSessionsStore: (selector: (state: { currentModel: { modelId: string } }) => unknown) =>
 		selector({ currentModel: { modelId: "gpt-research" } }),
 }));

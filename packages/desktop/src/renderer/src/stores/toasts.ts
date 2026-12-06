@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { MessageKey } from "../i18n";
+import { formatErrorMessage } from "../lib/format";
 
 /** 全局 Toast（顶栏右侧浮动）：非阻塞、自动消失——只用于「需要人知道但不用当场处理」的通知 */
 
@@ -52,3 +53,9 @@ export const useToastsStore = create<ToastsState>()((set, get) => ({
 /** 便捷入口（store 外调用：主进程回调/持久化 catch 等） */
 export const pushToast = (severity: ToastSeverity, titleKey: MessageKey, detail?: string) =>
 	useToastsStore.getState().push(severity, titleKey, detail);
+
+/** 统一错误提示入口：提取错误文本并以 error 级别推入 Toast 栈。 */
+export function toastError(err: unknown, fallback: MessageKey): void {
+	const detail = formatErrorMessage(err);
+	pushToast("error", fallback, detail || undefined);
+}

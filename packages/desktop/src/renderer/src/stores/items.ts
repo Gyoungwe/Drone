@@ -1,6 +1,7 @@
 import type { ItemFilter, ItemRecord, WaitRecord } from "@drone/shared";
 import { create } from "zustand";
 import { getPi } from "../api";
+import { subscribeItemsChanged } from "../lib/pi-events";
 
 export interface GroupedItems {
 	needsYou: ItemRecord[];
@@ -152,9 +153,7 @@ export const useItemsStore = create<ItemsStoreState>((set, get) => ({
 
 	subscribe: () => {
 		try {
-			const pi = getPi();
-			if (typeof pi?.onItemsChanged !== "function") return () => undefined;
-			return pi.onItemsChanged(() => {
+			return subscribeItemsChanged(() => {
 				void get().load();
 			});
 		} catch {

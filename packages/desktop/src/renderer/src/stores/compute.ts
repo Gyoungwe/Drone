@@ -3,43 +3,30 @@ import type {
 	ComputeHost,
 	ComputeHostInput,
 	ComputeJob,
-	ComputeJobInput,
 	ComputeLogChunk,
-	ComputeOnboardingStatus,
-	ComputeOnboardingStep,
-	ComputeTerminal,
 } from "@drone/shared";
 import { create } from "zustand";
 import { getPi } from "../api";
 
 const EMPTY_HOSTS: ComputeHost[] = [];
 const EMPTY_JOBS: ComputeJob[] = [];
-const EMPTY_ONBOARDING: ComputeOnboardingStatus[] = [];
 
 export interface ComputeState {
 	hosts: ComputeHost[];
 	health: ComputeHealthSnapshot | null;
 	jobs: ComputeJob[];
 	logsByJob: Record<string, ComputeLogChunk>;
-	terminals: Record<string, ComputeTerminal>;
-	onboarding: ComputeOnboardingStatus[];
 	loading: boolean;
 	error: string | null;
 	initialized: boolean;
 	init(): () => void;
 	refresh(): Promise<void>;
 	refreshJobs(): Promise<void>;
-	refreshOnboarding(): Promise<void>;
-	submitJob(input: ComputeJobInput): Promise<ComputeJob>;
 	saveHost(input: ComputeHostInput): Promise<ComputeHost>;
 	removeHost(id: string): Promise<void>;
 	probeHost(id: string): Promise<ComputeHost>;
 	cancelJob(id: string): Promise<void>;
-	openTerminal(input: { hostId: string; cwd?: string; mode?: "shell" | "command" }): Promise<ComputeTerminal>;
-	writeTerminal(id: string, text: string): Promise<void>;
-	closeTerminal(id: string): Promise<void>;
 	loadLogs(id: string, cursor?: string): Promise<ComputeLogChunk>;
-	checkOnboardingStep(step: ComputeOnboardingStep): Promise<ComputeOnboardingStatus>;
 }
 
 let unsubscribers: Array<() => void> = [];
@@ -49,8 +36,6 @@ export const useComputeStore = create<ComputeState>((set, get) => ({
 	health: null,
 	jobs: EMPTY_JOBS,
 	logsByJob: {},
-	terminals: {},
-	onboarding: EMPTY_ONBOARDING,
 	loading: false,
 	error: null,
 	initialized: false,
@@ -85,26 +70,6 @@ export const useComputeStore = create<ComputeState>((set, get) => ({
 					};
 				}),
 			),
-			pi.onTerminalOutput(({ terminalId, text, truncated }) =>
-				set((state) => {
-					const terminal = state.terminals[terminalId];
-					if (!terminal) return state;
-					const output = `${terminal.output}${text}`.slice(-131_072);
-					return {
-						terminals: {
-							...state.terminals,
-							[terminalId]: { ...terminal, output, truncated: terminal.truncated || truncated },
-						},
-					};
-				}),
-			),
-			pi.onTerminalClosed(({ terminalId }) =>
-				set((state) => {
-					const terminal = state.terminals[terminalId];
-					if (!terminal) return state;
-					return { terminals: { ...state.terminals, [terminalId]: { ...terminal, state: "closed" } } };
-				}),
-			),
 		];
 		set({ initialized: true });
 		return () => {
@@ -132,26 +97,6 @@ export const useComputeStore = create<ComputeState>((set, get) => ({
 			set({ error: error instanceof Error ? error.message : String(error) });
 		}
 	},
-	refreshOnboarding: async () => {
-		try {
-			set({ onboarding: await getPi().getOnboardingStatus(), error: null });
-		} catch (error) {
-			set({ error: error instanceof Error ? error.message : String(error) });
-		}
-	},
-	submitJob: async (input) => {
-		try {
-			const job = await getPi().submitJob(input);
-			set((state) => ({
-				jobs: [job, ...state.jobs.filter((item) => item.id !== job.id)].slice(0, 100),
-				error: null,
-			}));
-			return job;
-		} catch (error) {
-			set({ error: error instanceof Error ? error.message : String(error) });
-			throw error;
-		}
-	},
 	saveHost: async (input) => {
 		const host = await getPi().saveHost(input);
 		set((state) => ({
@@ -174,30 +119,10 @@ export const useComputeStore = create<ComputeState>((set, get) => ({
 			jobs: state.jobs.map((job) => (job.id === id ? { ...job, state: "cancelled" } : job)),
 		}));
 	},
-	openTerminal: async (input) => {
-		const terminal = await getPi().openTerminal(input);
-		set((state) => ({ terminals: { ...state.terminals, [terminal.id]: terminal } }));
-		return terminal;
-	},
-	writeTerminal: (id, text) => getPi().writeTerminal(id, text),
-	closeTerminal: async (id) => {
-		await getPi().closeTerminal(id);
-		set((state) => {
-			const terminal = state.terminals[id];
-			return terminal ? { terminals: { ...state.terminals, [id]: { ...terminal, state: "closed" } } } : state;
-		});
-	},
 	loadLogs: async (id, cursor) => {
 		const chunk = await getPi().getLogs(id, cursor);
 		set((state) => ({ logsByJob: { ...state.logsByJob, [id]: chunk } }));
 		return chunk;
-	},
-	checkOnboardingStep: async (step) => {
-		const result = await getPi().checkOnboardingStep(step);
-		set((state) => ({
-			onboarding: [...state.onboarding.filter((item) => item.step !== result.step), result],
-		}));
-		return result;
 	},
 }));
 

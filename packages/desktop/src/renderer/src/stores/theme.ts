@@ -1,84 +1,60 @@
-import type { BackgroundSettings, ThemeMode } from "@drone/shared";
+import type { ThemeMode, UiState } from "@drone/shared";
 import { create } from "zustand";
 import { getPi } from "../api";
 
-export type ResolvedTheme = "light" | "dark";
+type ResolvedTheme = "light" | "dark";
 
-const DEFAULT_BACKGROUND: BackgroundSettings = { image: null, dim: 0.8 };
-const media = window.matchMedia("(prefers-color-scheme: dark)");
+const media =
+	typeof window !== "undefined" && typeof window.matchMedia === "function"
+		? window.matchMedia("(prefers-color-scheme: dark)")
+		: null;
 
 interface ThemeStore {
 	mode: ThemeMode;
 	resolved: ResolvedTheme;
-	background: BackgroundSettings;
-	/** 启动时从 ui-state.json 恢复主题/背景（main.tsx 在 render 前 await，防主题闪烁） */
-	init: () => Promise<void>;
+	/** 启动时从 ui-state.json 恢复主题（支持传入已读取的 ui-state 避免重复 IPC） */
+	init: (saved?: UiState | null) => Promise<void>;
 	setMode: (mode: ThemeMode) => void;
-	pickBackground: () => Promise<void>;
-	clearBackground: () => void;
-	setBackgroundDim: (dim: number) => void;
 }
 
-function applyDom(resolved: ResolvedTheme, background: BackgroundSettings): void {
-	document.documentElement.dataset.theme = resolved;
-	document.documentElement.dataset.hasBg = background.image ? "true" : "false";
+function applyDom(resolved: ResolvedTheme): void {
+	if (typeof document !== "undefined") document.documentElement.dataset.theme = resolved;
 }
 
 export const useThemeStore = create<ThemeStore>((set, get) => {
 	// system 模式下跟随系统深浅色变化
-	media.addEventListener("change", () => {
-		const { mode, background } = get();
-		if (mode !== "system") return;
+	media?.addEventListener("change", () => {
+		if (get().mode !== "system") return;
 		const resolved: ResolvedTheme = media.matches ? "dark" : "light";
-		applyDom(resolved, background);
+		applyDom(resolved);
 		set({ resolved });
 	});
 
-	const apply = (mode: ThemeMode, background: BackgroundSettings) => {
-		const resolved: ResolvedTheme = mode === "system" ? (media.matches ? "dark" : "light") : mode;
-		applyDom(resolved, background);
-		set({ mode, resolved, background });
-	};
-
-	const persist = () => {
-		const { mode, background } = get();
-		getPi()
-			.saveUiState({ theme: mode, background })
-			.catch((error) => console.error("ui-state 持久化失败", error));
+	const apply = (mode: ThemeMode) => {
+		const resolved: ResolvedTheme = mode === "system" ? (media?.matches ? "dark" : "light") : mode;
+		applyDom(resolved);
+		set({ mode, resolved });
 	};
 
 	return {
 		mode: "system",
-		resolved: media.matches ? "dark" : "light",
-		background: DEFAULT_BACKGROUND,
+		resolved: media?.matches ? "dark" : "light",
 
-		init: async () => {
-			const saved = await getPi()
-				.loadUiState()
-				.catch(() => null);
-			apply(saved?.theme ?? "system", saved?.background ?? DEFAULT_BACKGROUND);
+		init: async (saved) => {
+			const state =
+				saved !== undefined
+					? saved
+					: await getPi()
+							.loadUiState()
+							.catch(() => null);
+			apply(state?.theme ?? "system");
 		},
 
 		setMode: (mode) => {
-			apply(mode, get().background);
-			persist();
-		},
-
-		pickBackground: async () => {
-			const name = await getPi().pickBackgroundImage();
-			if (!name) return;
-			apply(get().mode, { ...get().background, image: name });
-			persist();
-		},
-
-		clearBackground: () => {
-			apply(get().mode, { ...get().background, image: null });
-			persist();
-		},
-
-		setBackgroundDim: (dim) => {
-			apply(get().mode, { ...get().background, dim });
-			persist();
+			apply(mode);
+			getPi()
+				.saveUiState({ theme: mode })
+				.catch((error) => console.error("ui-state 持久化失败", error));
 		},
 	};
 });

@@ -1,25 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../../i18n";
-import { useSessionsStore } from "../../stores/sessions";
+import { selectActiveSession, useSessionsStore } from "../../stores/sessions";
 import { CheckIcon, ChevronDownIcon, ChevronRightIcon } from "../icons";
 
-/** 输入框模型快速切换：chip 按钮 + 向上弹出分组列表（只显示已配置 provider，参考 codex/opencode） */
-export function ModelPicker({ row }: { row?: string } = {}) {
-	const t = useT();
-	const models = useSessionsStore((s) => s.models);
-	const currentModel = useSessionsStore((s) => s.currentModel);
-	const activeSession = useSessionsStore((s) => s.sessions.find((x) => x.sessionId === s.activeSessionId));
-	const setCurrentModel = useSessionsStore((s) => s.setCurrentModel);
-	const [open, setOpen] = useState(false);
-	const ref = useRef<HTMLDivElement>(null);
-
+/** 点击外部或按 Escape 时关闭输入框弹层（供 ModelPicker / ThinkingPicker 共享）。 */
+export function useComposerPopoverDismiss(
+	ref: RefObject<HTMLElement | null>,
+	open: boolean,
+	onClose: () => void,
+): void {
 	useEffect(() => {
 		if (!open) return;
 		const onPointerDown = (e: PointerEvent) => {
-			if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+			if (ref.current && !ref.current.contains(e.target as Node)) onClose();
 		};
 		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key === "Escape") setOpen(false);
+			if (e.key === "Escape") onClose();
 		};
 		window.addEventListener("pointerdown", onPointerDown);
 		window.addEventListener("keydown", onKeyDown);
@@ -27,7 +23,20 @@ export function ModelPicker({ row }: { row?: string } = {}) {
 			window.removeEventListener("pointerdown", onPointerDown);
 			window.removeEventListener("keydown", onKeyDown);
 		};
-	}, [open]);
+	}, [open, ref, onClose]);
+}
+
+/** 输入框模型快速切换：chip 按钮 + 向上弹出分组列表（只显示已配置 provider，参考 codex/opencode） */
+export function ModelPicker({ row }: { row?: string } = {}) {
+	const t = useT();
+	const models = useSessionsStore((s) => s.models);
+	const currentModel = useSessionsStore((s) => s.currentModel);
+	const activeSession = useSessionsStore(selectActiveSession);
+	const setCurrentModel = useSessionsStore((s) => s.setCurrentModel);
+	const [open, setOpen] = useState(false);
+	const ref = useRef<HTMLDivElement>(null);
+
+	useComposerPopoverDismiss(ref, open, () => setOpen(false));
 
 	// 每个会话独立持有模型：优先显示当前会话的模型，未设置（内存/旧会话）回退全局默认
 	const effective = activeSession?.model ?? currentModel;

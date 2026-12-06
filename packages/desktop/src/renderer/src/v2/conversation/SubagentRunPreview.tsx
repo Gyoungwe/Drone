@@ -1,8 +1,8 @@
 import type { SubagentRunUi } from "@drone/shared";
-import MarkdownRender from "markstream-react";
 import { type CSSProperties, useEffect, useId, useMemo, useRef, useState } from "react";
 import { SubagentAvatar } from "../../components/chat/SubagentAvatar";
 import { avatarStateForPanelStatus, avatarStateForRunUi } from "../../components/chat/subagent-avatar";
+import { StaticMarkdown } from "../../components/StaticMarkdown";
 import { useT } from "../../i18n";
 import { PopoverCard, V2Button } from "../primitives";
 import { BotChainInspectorModal } from "./BotChainInspectorModal";
@@ -169,7 +169,7 @@ function ExpandedReportPanel({
 			<div className="v2-subrun-expanded-body">
 				{output?.trim() ? (
 					<div className="markdown-body select-text">
-						<MarkdownRender content={output} final fade={false} deferNodesUntilVisible={false} />
+						<StaticMarkdown content={output} />
 					</div>
 				) : (
 					<p className="v2-subrun-hover-muted">{liveHint || t("message.v2.subagent.noOutputYet")}</p>

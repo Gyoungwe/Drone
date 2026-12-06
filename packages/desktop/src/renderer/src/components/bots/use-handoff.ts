@@ -1,6 +1,7 @@
 import type { HandoffRecord } from "@drone/shared";
 import { useEffect, useState } from "react";
 import { getPi } from "../../api";
+import { subscribeHandoffChanged } from "../../lib/pi-events";
 import { useHandoffAttentionStore } from "../../stores/handoff-attention";
 
 export type HandoffState =
@@ -17,7 +18,7 @@ export function useHandoff(handoffId: string | undefined): HandoffState {
 		if (!handoffId) return;
 		let live = true;
 		const pi = getPi();
-		const off = pi.onHandoffChanged(({ handoff }) => {
+		const off = subscribeHandoffChanged(({ handoff }) => {
 			if (live && handoff.handoffId === handoffId) setState({ state: "ready", record: handoff });
 		});
 		pi.getHandoff(handoffId)

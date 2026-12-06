@@ -9,7 +9,6 @@ import { useProjectsStore } from "../../stores/projects";
 import { useSessionsStore } from "../../stores/sessions";
 import { useTranscriptStore } from "../../stores/transcript";
 import { ProjectsView } from "./ProjectsView";
-import { useProjectsLoad } from "./use-projects-view";
 
 const ITEM: ItemRecord = {
 	id: "item-1",
@@ -55,7 +54,7 @@ beforeEach(() => {
 		selectedCwd: "/work/rna-seq",
 		loaded: true,
 	});
-	useProjectsLoad.setState({ error: null });
+	useProjectsStore.setState({ loadError: null });
 	useBotsStore.setState(useBotsStore.getInitialState());
 	useComputeStore.setState({
 		hosts: [

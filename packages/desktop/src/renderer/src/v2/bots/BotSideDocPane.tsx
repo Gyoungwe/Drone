@@ -1,5 +1,5 @@
-import MarkdownRender from "markstream-react";
 import { type ReactNode, useEffect, useState } from "react";
+import { StaticMarkdown } from "../../components/StaticMarkdown";
 import { useI18nStore, useT } from "../../i18n";
 import { pushToast } from "../../stores/toasts";
 import { type BotMemory, docCounts } from "./BotSideMemorySection";
@@ -63,7 +63,7 @@ function Rendered({ content }: { content: string }) {
 	return (
 		<div className="v2-bot-doc-md markdown-body select-text" data-testid="v2-bot-doc-rendered">
 			{content.trim() ? (
-				<MarkdownRender content={content} final fade={false} deferNodesUntilVisible={false} />
+				<StaticMarkdown content={content} />
 			) : (
 				<p className="v2-side-empty">{t("bots.v2.doc.empty")}</p>
 			)}

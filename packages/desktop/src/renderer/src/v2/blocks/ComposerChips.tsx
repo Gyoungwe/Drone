@@ -7,7 +7,7 @@ import { useT } from "../../i18n";
 import { getDailyDirCached, isDailyCwd } from "../../lib/daily";
 import { useBotsStore } from "../../stores/bots";
 import { deriveProjects, useProjectsStore } from "../../stores/projects";
-import { isDraftSessionId, useSessionsStore } from "../../stores/sessions";
+import { isDraftSessionId, selectActiveSession, useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
 import { useUiStore } from "../../stores/ui";
@@ -71,9 +71,7 @@ function BotPickerChip() {
 	const t = useT();
 	const cwd = useSessionsStore((s) => s.cwd);
 	const locked = useSessionsStore((s) => Boolean(s.activeSessionId) && !isDraftSessionId(s.activeSessionId));
-	const sessionBotId = useSessionsStore(
-		(s) => s.sessions.find((x) => x.sessionId === s.activeSessionId)?.botId,
-	);
+	const sessionBotId = useSessionsStore((s) => selectActiveSession(s)?.botId);
 	const draftBotId = useDraftBotStore((s) => s.draftBotId);
 	const setDraftBotId = useDraftBotStore((s) => s.setDraftBotId);
 	const loaded = useBotsStore((s) => s.loaded);
@@ -141,9 +139,7 @@ async function openPermissionMenu(
 /** 权限芯片：默认（推荐）/ 完全放行（警示色），只作用于当前会话；内置检查关闭时禁用 */
 function PermissionChip() {
 	const t = useT();
-	const cwd = useSessionsStore(
-		(s) => s.sessions.find((x) => x.sessionId === s.activeSessionId)?.cwd ?? s.cwd,
-	);
+	const cwd = useSessionsStore((s) => selectActiveSession(s)?.cwd ?? s.cwd);
 	const sessionId = useSessionsStore((s) => s.activeSessionId);
 	const mode = useSessionsStore((s) => s.permissionModes[s.activeSessionId ?? ""] ?? "default");
 	const gateOff = useSettingsStore((s) => s.permissionGateOff) === true;

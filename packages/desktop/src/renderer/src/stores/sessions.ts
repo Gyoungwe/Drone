@@ -111,7 +111,7 @@ function persistTabs(state: Pick<SessionsStore, "sessions" | "activeSessionId">)
 		getPi()
 			.saveTabs({
 				files: [...new Set(state.sessions.map((s) => s.sessionFile).filter((f): f is string => Boolean(f)))],
-				activeFile: state.sessions.find((s) => s.sessionId === state.activeSessionId)?.sessionFile ?? null,
+				activeFile: selectActiveSession(state)?.sessionFile ?? null,
 			})
 			.catch((error) => {
 				console.error("tabs 持久化失败", error);
@@ -121,6 +121,15 @@ function persistTabs(state: Pick<SessionsStore, "sessions" | "activeSessionId">)
 		console.error("tabs 持久化失败", error);
 		pushToast("warning", "toast.tabsSaveFailed", errText(error));
 	}
+}
+
+export function selectActiveSession(state: {
+	sessions?: SessionMeta[];
+	activeSessionId: string | null;
+}): SessionMeta | undefined {
+	return state.activeSessionId
+		? state.sessions?.find((s) => s.sessionId === state.activeSessionId)
+		: undefined;
 }
 
 interface SessionsStore {
@@ -138,29 +147,22 @@ interface SessionsStore {
 		cwd?: string,
 		replaceDraftId?: string,
 		initialBotId?: string,
+		opts?: { activate?: boolean },
 	) => Promise<string | undefined>;
-	/** 新建草稿会话 tab：不触后端、不落盘（空 tab 重启后自动消失），发送首条消息时才用其 cwd 真正创建 */
 	createDraftSession: (cwd?: string) => void;
-	/** 设置新会话的目标项目目录；活跃 tab 是 draft 时同步更新其条目（切 tab 往返不丢选择） */
 	setDraftCwd: (cwd: string) => void;
 	switchSession: (sessionId: string) => void;
-	/** 拖拽排序顶栏胶囊：调整 sessions 数组顺序并落盘（tabs.json 的 files 本就保序，重启按新序恢复） */
 	reorderSessions: (fromId: string, toId: string) => void;
 	closeSession: (sessionId: string) => Promise<void>;
 	openFromHistory: (filePath: string) => Promise<void>;
-	/** 在指定 assistant 消息处分叉：新会话以新 tab 打开并切换过去（原会话保留原样）；成功返回新 sessionId */
 	forkSession: (ref: { entryId?: string; text?: string }) => Promise<string | undefined>;
-	/** 撤回一条用户消息：会话回退到该消息之前，文本/图片放回输入框草稿继续编辑 */
 	recallMessage: (ref: { entryId?: string; text?: string; timestamp?: number }) => Promise<void>;
-	/** 重启后恢复上次打开的顶栏会话 */
 	restoreTabs: () => Promise<void>;
-	/** 自动命名等事件带来的标题变更 */
 	updateSessionName: (sessionId: string, name: string | undefined) => void;
 	pickDirectory: () => Promise<void>;
 	loadModels: () => Promise<void>;
 	setCurrentModel: (provider: string, modelId: string) => Promise<void>;
 	setThinkingLevel: (level: string) => Promise<void>;
-	/** 切换会话权限模式（draft 态仅本地；真实会话乐观更新 + 失败回滚 + toast） */
 	setSessionPermissionMode: (sessionId: string, mode: PermissionMode) => Promise<void>;
 }
 
@@ -174,9 +176,10 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 	trustVersion: 0,
 	permissionModes: {},
 
-	createSession: async (cwd, replaceDraftId, initialBotId) => {
+	createSession: async (cwd, replaceDraftId, initialBotId, opts) => {
 		const targetCwd = cwd ?? get().cwd;
 		if (!targetCwd) return;
+		const activate = opts?.activate ?? true;
 		try {
 			const meta = await getPi().createSession({
 				cwd: targetCwd,
@@ -184,22 +187,22 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 				thinkingLevel: get().thinkingLevel,
 				...(initialBotId ? { initialBotId } : {}),
 			});
+			const enriched = initialBotId && !meta.botId ? { ...meta, botId: initialBotId } : meta;
 			set((state) => ({
 				sessions: replaceDraftId
-					? state.sessions.map((s) => (s.sessionId === replaceDraftId ? meta : s))
-					: [...state.sessions, meta],
-				activeSessionId: meta.sessionId,
-				cwd: targetCwd,
+					? state.sessions.map((s) => (s.sessionId === replaceDraftId ? enriched : s))
+					: [...state.sessions, enriched],
+				...(activate ? { activeSessionId: enriched.sessionId, cwd: targetCwd } : {}),
 				permissionModes: replaceDraftId
 					? Object.fromEntries(Object.entries(state.permissionModes).filter(([id]) => id !== replaceDraftId))
 					: state.permissionModes,
 			}));
-			useTranscriptStore.getState().resetSession(meta.sessionId);
-			useUiStore.getState().clearResourcePreview();
+			useTranscriptStore.getState().resetSession(enriched.sessionId);
+			if (activate) useUiStore.getState().clearResourcePreview();
 			persistTabs(get());
 			// 侧栏「最近」读 ProjectsStore 的磁盘历史：新建后刷新，立即可见
 			void import("./projects").then(({ useProjectsStore }) => useProjectsStore.getState().load());
-			return meta.sessionId;
+			return enriched.sessionId;
 		} catch (error) {
 			// 失败时 draft tab 保留，用户重试即可；toast 提示（非会话内容，不残留）
 			console.error("创建会话失败", error);
@@ -247,7 +250,7 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 				pushToast("warning", "toast.trustFailed", errText(error));
 			});
 		set((state) => {
-			const active = state.sessions.find((s) => s.sessionId === state.activeSessionId);
+			const active = selectActiveSession(state);
 			if (active && isDraftSessionId(active.sessionId)) {
 				return {
 					cwd,
@@ -476,19 +479,14 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 		}
 	},
 
-	/** 切换当前会话的模型（乐观更新，失败回滚 + toast）。 */
 	setCurrentModel: async (provider, modelId) => {
-		const { activeSessionId } = get();
-		const previousModel = get().currentModel;
-		const previousLevel = get().thinkingLevel;
-		const previousSession = get().sessions.find((s) => s.sessionId === activeSessionId);
-		// 思考深度跟随新模型能力收缩（就近向上找，找不到再取最高档，与 UI 一致）
-		const nextModel = get().models.find((m) => m.provider === provider && m.id === modelId);
-		let thinkingLevel: string = get().thinkingLevel;
-		if (nextModel?.thinkingLevels && nextModel.thinkingLevels.length > 0) {
-			thinkingLevel = clampThinkingLevel(thinkingLevel, nextModel.thinkingLevels);
-		}
-		// draft 无后端会话：模型选择只作为全局默认，创建时随 createSession 生效
+		const { activeSessionId, currentModel: previousModel, thinkingLevel: previousLevel, models } = get();
+		const previousSession = selectActiveSession(get());
+		const nextModel = models.find((m) => m.provider === provider && m.id === modelId);
+		const thinkingLevel =
+			nextModel?.thinkingLevels && nextModel.thinkingLevels.length > 0
+				? clampThinkingLevel(previousLevel, nextModel.thinkingLevels)
+				: previousLevel;
 		const live = activeSessionId && !isDraftSessionId(activeSessionId);
 		await optimisticUpdate({
 			apply: () => {
@@ -533,12 +531,9 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 		});
 	},
 
-	/** 切换当前会话的思考深度：更新全局默认 + 当前会话（只影响该会话），并同步 SDK（失败回滚 + toast） */
 	setThinkingLevel: async (level) => {
-		const { activeSessionId } = get();
-		const previousLevel = get().thinkingLevel;
-		const previousSession = get().sessions.find((s) => s.sessionId === activeSessionId);
-		// draft 无后端会话：同上，仅作全局默认
+		const { activeSessionId, thinkingLevel: previousLevel } = get();
+		const previousSession = selectActiveSession(get());
 		const live = activeSessionId && !isDraftSessionId(activeSessionId);
 		await optimisticUpdate({
 			apply: () => {

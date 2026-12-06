@@ -155,16 +155,19 @@ function useHostMobileLinkState(): [
 
 function useMobileLinkController() {
 	const t = useT();
-	const local = useMobileLinkPrefs();
+	const localEnabled = useMobileLinkPrefs((s) => s.enabled);
+	const localAccessMode = useMobileLinkPrefs((s) => s.accessMode);
+	const localChannels = useMobileLinkPrefs((s) => s.channels);
 	const [hostState, setHostState, fallbackSeconds, setFallbackSeconds] = useHostMobileLinkState();
 	const [fallbackOtp, setFallbackOtp] = useState(() => generatePairingOtp());
 
 	const applyPrefs = (patch: MobileLinkPrefsPatch, label: string) => {
-		if (patch.enabled !== undefined) local.setEnabled(patch.enabled);
-		if (patch.accessMode !== undefined) local.setAccessMode(patch.accessMode);
+		const prefs = useMobileLinkPrefs.getState();
+		if (patch.enabled !== undefined) prefs.setEnabled(patch.enabled);
+		if (patch.accessMode !== undefined) prefs.setAccessMode(patch.accessMode);
 		if (patch.channels) {
 			for (const [k, v] of Object.entries(patch.channels) as [keyof MobileLinkChannels, boolean][]) {
-				local.setChannel(k, v);
+				prefs.setChannel(k, v);
 			}
 		}
 		const api = typeof window !== "undefined" ? window.pi?.mobileLink : undefined;
@@ -203,9 +206,9 @@ function useMobileLinkController() {
 
 	return {
 		hostState,
-		enabled: hostState ? hostState.enabled : local.enabled,
-		accessMode: hostState ? hostState.accessMode : local.accessMode,
-		channels: hostState ? hostState.channels : local.channels,
+		enabled: hostState ? hostState.enabled : localEnabled,
+		accessMode: hostState ? hostState.accessMode : localAccessMode,
+		channels: hostState ? hostState.channels : localChannels,
 		otp: hostState ? hostState.pairing.otp : fallbackOtp,
 		pairUrl: hostState ? hostState.pairing.pairUrl : "",
 		secondsLeft: computeSecondsLeft(hostState?.pairing.expiresAt ?? null, fallbackSeconds),

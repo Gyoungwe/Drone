@@ -90,7 +90,6 @@ vi.mock("./blocks/DialogLayer", () => ({ DialogLayer: () => null }));
 vi.mock("./blocks/ToastStack", () => ({ ToastStack: () => null }));
 vi.mock("./settings/SettingsSheet", () => ({ SettingsSheet: () => null }));
 vi.mock("./settings/v2-prefs", () => ({ useApplyV2Prefs: () => undefined }));
-vi.mock("../components/tasks/ExampleTaskDialog", () => ({ ExampleTaskDialog: () => null }));
 vi.mock("../components/workbench/WorkbenchNav", () => ({ WorkbenchNav: () => <aside /> }));
 
 import { AppV2 } from "./AppV2";

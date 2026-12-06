@@ -5,7 +5,6 @@ const mocks = vi.hoisted(() => ({
 	listHosts: vi.fn(async () => []),
 	getHealthSnapshot: vi.fn(async () => ({ checkedAt: "now", hosts: [] })),
 	listJobs: vi.fn(async () => []),
-	getOnboardingStatus: vi.fn(async () => []),
 }));
 
 const subscribe = (name: string) => (handler: (value: any) => void) => {
@@ -20,12 +19,9 @@ vi.mock("../api", () => ({
 		listHosts: mocks.listHosts,
 		getHealthSnapshot: mocks.getHealthSnapshot,
 		listJobs: mocks.listJobs,
-		getOnboardingStatus: mocks.getOnboardingStatus,
 		onHealthChanged: subscribe("health"),
 		onJobUpdated: subscribe("job"),
 		onLogChunk: subscribe("log"),
-		onTerminalOutput: subscribe("terminal"),
-		onTerminalClosed: subscribe("closed"),
 	}),
 }));
 
@@ -37,14 +33,11 @@ describe("compute store", () => {
 		mocks.listHosts.mockReset().mockResolvedValue([]);
 		mocks.getHealthSnapshot.mockReset().mockResolvedValue({ checkedAt: "now", hosts: [] });
 		mocks.listJobs.mockReset().mockResolvedValue([]);
-		mocks.getOnboardingStatus.mockReset().mockResolvedValue([]);
 		useComputeStore.setState({
 			hosts: [],
 			health: null,
 			jobs: [],
 			logsByJob: {},
-			terminals: {},
-			onboarding: [],
 			loading: false,
 			error: null,
 			initialized: false,

@@ -5,7 +5,7 @@ import { MessageList } from "../../components/chat/MessageList";
 import { useI18nStore, useT } from "../../i18n";
 import { isDailyCwd } from "../../lib/daily";
 import { useBotsStore } from "../../stores/bots";
-import { useSessionsStore } from "../../stores/sessions";
+import { selectActiveSession, useSessionsStore } from "../../stores/sessions";
 import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
 import { resolveSessionBot } from "../bot-session";
@@ -84,9 +84,7 @@ function ConversationHeader({
 }) {
 	const t = useT();
 	const cwd = useSessionsStore((s) => s.cwd);
-	const sessionBotId = useSessionsStore(
-		(s) => s.sessions.find((x) => x.sessionId === s.activeSessionId)?.botId,
-	);
+	const sessionBotId = useSessionsStore((s) => selectActiveSession(s)?.botId);
 	const botRows = useBotsStore((s) => s.rows);
 	const botsLoaded = useBotsStore((s) => s.loaded);
 	useEffect(() => {

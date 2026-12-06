@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { getPi } from "../../api";
 import { ChevronDownIcon } from "../../components/icons";
 import { useT } from "../../i18n";
-import { openKnowledgeFor } from "../knowledge/memory-target";
+import { openKnowledgeFor } from "../../stores/knowledge";
 import { SegmentRow } from "./ContextView";
 import { formatTokens } from "./context-model";
 
