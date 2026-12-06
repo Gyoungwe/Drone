@@ -18,6 +18,7 @@ import { enSchedule } from "./sections/schedule.en";
 import { enSettings } from "./sections/settings.en";
 import { enSkillsCatalog } from "./sections/skills-catalog.en";
 import { enSkillsConnections } from "./sections/skills-connections.en";
+import { enToast } from "./sections/toast.en";
 import { enWorkbench } from "./sections/workbench.en";
 import type { Messages } from "./zh";
 
@@ -380,21 +381,6 @@ export const en: Messages = {
 			confirmDelete: "Delete this task and its session history? This cannot be undone.",
 		},
 	},
-	toast: {
-		extensionNotification: "Extension notification",
-		tabsSaveFailed: "Failed to save tabs",
-		uiStateSaveFailed: "Failed to save UI state",
-		trustFailed: "Failed to check project trust",
-		closeFailed: "Failed to close session",
-		permissionModeFailed: "Failed to switch permission mode",
-		sessionCreateFailed: "Failed to create session",
-		sessionOpenFailed: "Failed to open session",
-		forkFailed: "Failed to fork session",
-		recallFailed: "Failed to recall message",
-		modelsLoadFailed: "Failed to load models",
-		modelSwitchFailed: "Failed to switch model",
-		thinkingSwitchFailed: "Failed to switch thinking level",
-		knowledgeSetupFailed: "Setup failed",
-	},
+	toast: enToast,
 	flow: enFlow,
 };

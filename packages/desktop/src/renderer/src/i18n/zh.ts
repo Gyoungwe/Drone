@@ -18,6 +18,7 @@ import { zhSchedule } from "./sections/schedule.zh";
 import { zhSettings } from "./sections/settings.zh";
 import { zhSkillsCatalog } from "./sections/skills-catalog.zh";
 import { zhSkillsConnections } from "./sections/skills-connections.zh";
+import { zhToast } from "./sections/toast.zh";
 import { zhWorkbench } from "./sections/workbench.zh";
 
 /** 中文语言包（作为 key 的结构定义，en.ts 与之同形） */
@@ -370,22 +371,7 @@ export const zh = {
 			confirmDelete: "删除这个任务及其会话记录？此操作不可撤销。",
 		},
 	},
-	toast: {
-		extensionNotification: "扩展通知",
-		tabsSaveFailed: "标签页保存失败",
-		uiStateSaveFailed: "界面设置保存失败",
-		trustFailed: "项目信任检查失败",
-		closeFailed: "关闭会话失败",
-		permissionModeFailed: "切换权限模式失败",
-		sessionCreateFailed: "创建会话失败",
-		sessionOpenFailed: "打开会话失败",
-		forkFailed: "分叉会话失败",
-		recallFailed: "撤回消息失败",
-		modelsLoadFailed: "加载模型列表失败",
-		modelSwitchFailed: "切换模型失败",
-		thinkingSwitchFailed: "切换思考深度失败",
-		knowledgeSetupFailed: "初始化失败",
-	},
+	toast: zhToast,
 	/** 通用处理记录卡（KnowledgeFlow cards，挂钩 3）：状态记号 / 字段 / 动作的本地化；扩展可自带 i18n 键，缺省显示原文 */
 	flow: zhFlow,
 };

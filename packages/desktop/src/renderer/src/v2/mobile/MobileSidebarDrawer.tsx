@@ -19,6 +19,7 @@ import { useMobileLinkPrefs } from "../settings/mobile-link-prefs";
 import { useSidebarPrefs } from "../sidebar-prefs";
 import { arrangeProjectGroups } from "../sidebar-projects";
 import { DrawerNavEntries } from "./MobileDrawerNav";
+import { startMobileDraftTask } from "./MobileTopBar";
 import { useMobileNavStore } from "./use-mobile-layout";
 import "./mobile-drawer.css";
 
@@ -258,9 +259,7 @@ export function MobileSidebarDrawer() {
 	const handleNewTask = () => {
 		if (readonly) return;
 		useKnowledgeStore.getState().close();
-		useSessionsStore.getState().createDraftSession(useSessionsStore.getState().cwd ?? undefined);
-		useUiStore.getState().setView("chat");
-		useMobileNavStore.getState().setTab("chat");
+		startMobileDraftTask();
 		close();
 	};
 

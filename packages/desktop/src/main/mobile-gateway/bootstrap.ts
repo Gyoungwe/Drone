@@ -1,3 +1,4 @@
+import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { type BackendServices, createLogger, createProjectRoster } from "@drone/backend";
 import { channelOf, MobileLinkContract } from "@drone/shared";
@@ -42,7 +43,11 @@ export async function startMobileGateway(
 			const trustedProjects = listed.projects.filter(
 				(root) => backendServices.sessions.getProjectTrust(root).trusted,
 			);
-			return [...trustedProjects, join(app.getPath("userData"), "analysis-results"), await ensureDailyDir()];
+			const dailyDir = await ensureDailyDir();
+			const resolvedDailyDir = await realpath(dailyDir).catch(() => dailyDir);
+			return [
+				...new Set([...trustedProjects, join(app.getPath("userData"), "analysis-results"), resolvedDailyDir]),
+			];
 		},
 		onStateChanged: (state) => {
 			sendToRenderer(channelOf(MobileLinkContract, "changed"), state);

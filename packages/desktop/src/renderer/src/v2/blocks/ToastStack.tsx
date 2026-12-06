@@ -4,18 +4,23 @@ import { type AppToast, useToastsStore } from "../../stores/toasts";
 import { formatExtensionNotice } from "../extension-notice";
 import { PopupText } from "./PopupText";
 
-/** 标题 + 说明：扩展通知（插件原文）整理成「来源 · 要点 · 明细」，其余照常渲染 */
+/** 标题 + 说明：扩展通知（插件原文）整理成「分类标题 · 来源 · 要点 · 明细」，其余照常渲染 */
 function ToastBody({ toast }: { toast: AppToast }) {
 	const t = useT();
 	const notice =
 		toast.titleKey === "toast.extensionNotification" && toast.detail
 			? formatExtensionNotice(toast.detail)
 			: undefined;
-	const body = notice ? notice.body : toast.detail;
+	const titleKey = notice ? notice.titleKey : (toast.titleKey as MessageKey);
+	const body = notice
+		? notice.hintKey
+			? `${t(notice.hintKey)}\n${notice.body}`
+			: notice.body
+		: toast.detail;
 	return (
 		<div className="v2-toast-body">
 			<p className="v2-toast-title">
-				{t(toast.titleKey as MessageKey)}
+				{t(titleKey)}
 				{notice?.source && (
 					<span className="v2-toast-source" title={notice.sourcePath}>
 						{t("workbench.v2Popup.fromSource", { source: notice.source })}

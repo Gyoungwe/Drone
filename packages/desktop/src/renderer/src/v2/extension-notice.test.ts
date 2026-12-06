@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { toastDurationMs } from "../stores/toasts";
-import { formatExtensionNotice } from "./extension-notice";
+import { formatExtensionNotice, shouldSuppressExtensionNotice } from "./extension-notice";
 
 describe("formatExtensionNotice", () => {
 	it("turns a raw mcp-adapter notice into source + headline + a list of named items", () => {
@@ -23,6 +23,49 @@ describe("formatExtensionNotice", () => {
 	it("does not invent structure for text that already has lines", () => {
 		const text = "第一行\n- 已有列表";
 		expect(formatExtensionNotice(text).body).toBe(text);
+	});
+
+	it("classifies skill index, knowledge vault, and model status notices with readable title keys", () => {
+		const skill = formatExtensionNotice("能力索引：已跳过 1 个重复技能");
+		expect(skill.titleKey).toBe("toast.extensionSkillIndex");
+		expect(skill.body).toBe("已跳过 1 个重复技能");
+
+		const kb = formatExtensionNotice("Knowledge Vault index refreshed");
+		expect(kb.titleKey).toBe("toast.extensionKnowledge");
+
+		const unavailable = formatExtensionNotice("Model is no longer available: gemini-4-neon");
+		expect(unavailable.titleKey).toBe("toast.extensionModelStatus");
+		expect(unavailable.hintKey).toBe("toast.extensionModelUnavailableHint");
+
+		const switchErr = formatExtensionNotice("Could not switch model to openai/gpt-5");
+		expect(switchErr.titleKey).toBe("toast.extensionModelStatus");
+		expect(switchErr.hintKey).toBe("toast.extensionModelSwitchHint");
+	});
+});
+
+describe("shouldSuppressExtensionNotice", () => {
+	it("suppresses ignored-settings and background MCP pre-connect noise", () => {
+		expect(
+			shouldSuppressExtensionNotice(
+				'/Users/u/.pi/agent/mcp.json: Ignored settings (details in /mcp-adapter): "zotero": source.',
+				"warning",
+			),
+		).toBe(true);
+		expect(shouldSuppressExtensionNotice("playwright-chrome: failed to connect (timeout)", "warning")).toBe(
+			true,
+		);
+		expect(shouldSuppressExtensionNotice("playwright-chrome: needs sign-in", "info")).toBe(true);
+		expect(
+			shouldSuppressExtensionNotice("/Users/u/.pi/agent/mcp.json: preconnect timed out", "warning"),
+		).toBe(true);
+	});
+
+	it("preserves explicit tool-call errors and actionable extension notices", () => {
+		expect(shouldSuppressExtensionNotice("Tool mcp_playwright failed: element not found", "error")).toBe(
+			false,
+		);
+		expect(shouldSuppressExtensionNotice("能力索引：发现 1 个缺失依赖", "warning")).toBe(false);
+		expect(shouldSuppressExtensionNotice("Model is no longer available", "warning")).toBe(false);
 	});
 });
 
