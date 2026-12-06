@@ -146,7 +146,11 @@
 	min-width: 0;
 	flex: 1;
 	overflow-y: auto;
-	padding: var(--space-6) clamp(var(--space-5), 3vw, var(--space-8)) var(--space-10);
+	overflow-x: hidden;
+	scrollbar-gutter: stable;
+	overscroll-behavior: contain;
+	container: bot-main / inline-size;
+	padding: var(--space-6) clamp(var(--space-4), 3cqi, var(--space-8)) var(--space-10);
 }
 
 .v2-bot-col {
@@ -948,4 +952,120 @@
 .v2-bot-doc-text:focus-visible {
 	outline: 2px solid var(--color-ink-dim);
 	outline-offset: 1px;
+}
+
+/* ---------- 最近运行次行与可点击会话跳转（T830） ---------- */
+.v2-side-run-meta {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-inline-size: 0;
+	margin-block-start: 2px;
+}
+
+.v2-side-run-meta .v2-side-row-sub {
+	flex: 1;
+	min-inline-size: 0;
+}
+
+.v2-side-run-btn {
+	gap: 4px;
+}
+
+/* ---------- 非全屏防过挤自适应（同平面排版 + @container 窄容器换行） ---------- */
+.v2-bot-view.is-compact-rail .v2-rail-resizable.is-compact-rail {
+	inline-size: clamp(168px, 18vw, 184px);
+}
+
+.v2-bot-rail.is-compact {
+	padding: var(--space-3) var(--space-2);
+}
+
+.v2-bot-rail.is-compact .v2-bot-rail-head {
+	flex-wrap: wrap;
+	padding: 0 var(--space-1) var(--space-2);
+}
+
+.v2-bot-rail.is-compact .v2-bot-rail-sub {
+	display: none;
+}
+
+.v2-bot-rail.is-compact .v2-bot-item {
+	padding: var(--space-1) var(--space-2);
+}
+
+.v2-bot-shell-compact .v2-shell-aside {
+	max-inline-size: clamp(240px, 36%, 320px);
+}
+
+@container bot-main (inline-size < 540px) {
+	.v2-bot-head {
+		flex-wrap: wrap;
+		gap: var(--space-3);
+	}
+
+	.v2-bot-main .v2-set-row {
+		flex-direction: column;
+		align-items: stretch;
+		gap: var(--space-2);
+	}
+
+	.v2-bot-main .v2-set-row-control {
+		flex-wrap: wrap;
+		justify-content: flex-start;
+		min-inline-size: 0;
+		max-inline-size: 100%;
+	}
+
+	.v2-bot-main .v2-set-select {
+		inline-size: 100%;
+		max-inline-size: 100%;
+	}
+
+	.v2-bot-main .v2-set-seg {
+		flex-wrap: wrap;
+		max-inline-size: 100%;
+	}
+
+	.v2-bot-fields {
+		display: flex;
+		flex-wrap: wrap;
+		inline-size: 100%;
+	}
+
+	.v2-bot-input,
+	.v2-bot-input.is-wide {
+		flex: 1 1 140px;
+		inline-size: auto;
+		min-inline-size: 0;
+	}
+
+	.v2-bot-soul {
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+
+	.v2-bot-soul-actions {
+		flex-wrap: wrap;
+		gap: var(--space-2) var(--space-3);
+	}
+
+	.v2-bot-approve,
+	.v2-bot-delete {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: var(--space-2);
+	}
+
+	.v2-bot-cap {
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+}
+
+@container bot-main (inline-size < 400px) {
+	.v2-bot-head {
+		flex-direction: column;
+		align-items: flex-start;
+	}
 }

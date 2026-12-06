@@ -7,6 +7,7 @@ import { useI18nStore } from "../../i18n";
 import { useBotsStore } from "../../stores/bots";
 import { useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
+import { useUiStore } from "../../stores/ui";
 import { useConfirmStore } from "../confirm-store";
 import { BotSettingsView } from "./BotSettingsView";
 
@@ -95,18 +96,18 @@ describe("V2 bot settings", () => {
 		await waitFor(() => expect(bridge.saveBot.mock.calls.at(-1)?.[0]?.tools).toEqual(["grep"]));
 	});
 
-	it("creates a custom bot with a soul.md draft", async () => {
+	it("creates a custom bot with a SOUL.md draft", async () => {
 		const bridge = setup();
 		render(<BotSettingsView />);
 		fireEvent.click(await screen.findByRole("button", { name: /新建/ }));
 		fireEvent.change(screen.getByLabelText("助手名称"), { target: { value: "免疫荧光助手" } });
 		await act(async () => {
-			fireEvent.click(screen.getByRole("button", { name: "创建并编辑 soul.md" }));
+			fireEvent.click(screen.getByRole("button", { name: "创建并编辑 SOUL.md" }));
 		});
 		await waitFor(() => expect(bridge.saveBot).toHaveBeenCalled());
 		const draft = bridge.saveBot.mock.calls[0]?.[0];
 		expect(draft).toMatchObject({ name: "免疫荧光助手", avatar: "bee" });
-		expect(draft?.prompt).toContain("# soul.md — 免疫荧光助手");
+		expect(draft?.prompt).toContain("# SOUL.md — 免疫荧光助手");
 		expect(draft).not.toHaveProperty("id");
 	});
 });
@@ -120,6 +121,7 @@ const SAMPLE_RUNS = [
 		projectDir: "/work/rna",
 		startedAt: 1_700_000_000_000,
 		status: "error" as const,
+		task: "执行 DESeq2 差异表达脚本",
 		error: "Rscript exit code 1",
 	},
 	{
@@ -127,16 +129,35 @@ const SAMPLE_RUNS = [
 		botId: "analysis",
 		botName: "独角仙",
 		source: "builtin" as const,
+		childSessionId: "sess-run-ok",
 		projectDir: "/work/rna",
 		startedAt: 1_699_999_000_000,
 		status: "done" as const,
+		task: "核对样本批次效应与 PCA 聚类",
+		summary: "未见明显批次偏移，已输出图 S1。",
 	},
 ];
 
 describe("V2 bot settings side pane", () => {
-	it("renders failed/completed runs, schedules and memory summary on wide viewports and collapses", async () => {
+	it("renders run task titles, summaries, schedules and memory summary on wide viewports and jumps to run session", async () => {
 		Object.defineProperty(window, "innerWidth", { value: 1440, configurable: true });
 		const bridge = setup();
+		const switchSession = vi.fn();
+		useSessionsStore.setState({
+			sessions: [
+				{
+					sessionId: "sess-run-ok",
+					cwd: "/work/rna",
+					model: null,
+					thinkingLevel: "medium",
+					active: false,
+					messageCount: 2,
+					createdAt: 1,
+					modifiedAt: 2,
+				},
+			],
+			switchSession,
+		});
 		vi.stubGlobal("pi", {
 			...bridge,
 			fileAction: vi.fn(async () => null),
@@ -160,15 +181,36 @@ describe("V2 bot settings side pane", () => {
 		render(<BotSettingsView />);
 		await openBot("独角仙");
 		const side = await screen.findByTestId("v2-bot-side-pane");
-		expect(await within(side).findByText("失败")).toBeTruthy();
+		expect(await within(side).findByText("执行 DESeq2 差异表达脚本")).toBeTruthy();
+		expect(within(side).getByText("核对样本批次效应与 PCA 聚类")).toBeTruthy();
+		expect(within(side).getByText("未见明显批次偏移，已输出图 S1。")).toBeTruthy();
+		expect(within(side).getByText("失败")).toBeTruthy();
 		expect(within(side).getByText("已完成")).toBeTruthy();
 		expect(within(side).getByText("Rscript exit code 1")).toBeTruthy();
 		expect(within(side).getByText("晨报")).toBeTruthy();
+		expect(await within(side).findByRole("button", { name: "SOUL.md" })).toBeTruthy();
 		expect(await within(side).findByRole("button", { name: "MEMORY.md" })).toBeTruthy();
 		expect(within(side).getByText("全局 1 条 · 项目 0 条")).toBeTruthy();
 
+		fireEvent.click(within(side).getByRole("button", { name: /核对样本批次效应与 PCA 聚类/ }));
+		expect(switchSession).toHaveBeenCalledWith("sess-run-ok");
+		expect(useUiStore.getState().view).toBe("chat");
+
 		fireEvent.click(await screen.findByTestId("v2-side-toggle"));
 		expect(screen.queryByTestId("v2-bot-side-pane")).toBeNull();
+	});
+
+	it("collapses side pane automatically on non-fullscreen viewports and compacts rail when opening a doc", async () => {
+		Object.defineProperty(window, "innerWidth", { value: 1040, configurable: true });
+		setupSideMemoryHost();
+		Object.defineProperty(window, "innerWidth", { value: 1040, configurable: true });
+		render(<BotSettingsView />);
+		const detail = within(await screen.findByTestId("v2-bot-detail"));
+		expect(screen.queryByTestId("v2-bot-side-pane")).toBeNull();
+
+		fireEvent.click(within(detail.getByTestId("v2-bot-soul-row")).getByRole("button", { name: "SOUL.md" }));
+		expect(await screen.findByTestId("v2-bot-side-doc")).toBeTruthy();
+		expect(screen.getByTestId("v2-bot-settings").getAttribute("data-compact-rail")).toBe("true");
 	});
 });
 
@@ -211,20 +253,23 @@ function setupSideMemoryHost() {
 	return { bridge, memoryCreate, memoryEdit, memoryDelete };
 }
 
-describe("V2 bot settings — soul.md and memory open in the side doc pane", () => {
-	it("clicking soul.md opens directly in edit mode with live line/char counts and saves (built-in copies first)", async () => {
+describe("V2 bot settings — SOUL.md and memory open in the side doc pane", () => {
+	it("clicking SOUL.md opens in preview mode first, switches to edit mode, and saves (built-in copies first)", async () => {
 		const { bridge } = setupSideMemoryHost();
 		render(<BotSettingsView />);
 		const detail = await openBot("独角仙");
 		await detail.findByText("独角仙", { selector: ".v2-bot-name" });
-		expect(detail.queryByRole("textbox", { name: "编辑 soul.md 角色指令" })).toBeNull();
-		fireEvent.click(within(detail.getByTestId("v2-bot-soul-row")).getByRole("button", { name: "soul.md" }));
+		expect(detail.queryByRole("textbox", { name: "编辑 SOUL.md 角色指令" })).toBeNull();
+		fireEvent.click(within(detail.getByTestId("v2-bot-soul-row")).getByRole("button", { name: "SOUL.md" }));
 		const doc = await screen.findByTestId("v2-bot-side-doc");
-		const editor = within(doc).getByRole("textbox", { name: "编辑 soul.md 角色指令" });
-		expect((editor as HTMLTextAreaElement).value).toBe("独角仙 的岗位说明");
+		expect(within(doc).getByText("SOUL.md")).toBeTruthy();
+		expect(within(doc).getByTestId("mock-md").textContent).toBe("独角仙 的岗位说明");
 		expect(within(doc).getByTestId("v2-bot-doc-counts").textContent).toBe("1 行 · 9 字");
 		const save = within(doc).getByTestId("v2-bot-doc-save");
 		expect(save.hasAttribute("disabled")).toBe(true);
+		fireEvent.click(within(doc).getByRole("button", { name: "编辑" }));
+		const editor = within(doc).getByRole("textbox", { name: "编辑 SOUL.md 角色指令" });
+		expect((editor as HTMLTextAreaElement).value).toBe("独角仙 的岗位说明");
 		fireEvent.change(editor, { target: { value: "# 新的岗位说明\n第二行" } });
 		expect(within(doc).getByTestId("v2-bot-doc-counts").textContent).toBe("2 行 · 12 字");
 		fireEvent.click(within(doc).getByRole("button", { name: "预览" }));
@@ -247,7 +292,7 @@ describe("V2 bot settings — soul.md and memory open in the side doc pane", () 
 const EDITED_UNIFIED_DOC = [
 	"# 全局记忆",
 	"",
-	"## 优先输出矢量 PDF 图表 [judgment] <!-- ref:global:file:pdf.md -->",
+	"## 优先输出 PDF 图表",
 	"第一行",
 	"第二行内容",
 	"",
@@ -256,7 +301,7 @@ const EDITED_UNIFIED_DOC = [
 ].join("\n");
 
 describe("V2 bot settings — unified MEMORY.md in middle and side doc pane", () => {
-	it("shows one unified MEMORY.md hyperlink in middle and side columns, opens in edit mode, and syncs edits/creates", async () => {
+	it("opens MEMORY.md in clean preview mode matching SOUL.md, then switches to edit mode and syncs edits/creates", async () => {
 		const { memoryEdit, memoryCreate } = setupSideMemoryHost();
 		render(<BotSettingsView />);
 		const detail = within(await screen.findByTestId("v2-bot-detail"));
@@ -269,8 +314,13 @@ describe("V2 bot settings — unified MEMORY.md in middle and side doc pane", ()
 		fireEvent.click(await within(memSec).findByRole("button", { name: "MEMORY.md" }));
 		const doc = within(await screen.findByTestId("v2-bot-side-doc"));
 		expect(doc.getByText("MEMORY.md")).toBeTruthy();
+		expect(doc.getByTestId("mock-md").textContent).toContain("## 优先输出 PDF 图表");
+		expect(doc.getByTestId("mock-md").textContent).not.toContain("<!-- ref:");
+
+		fireEvent.click(doc.getByRole("button", { name: "编辑" }));
 		const editor = doc.getByRole("textbox", { name: "编辑 MEMORY.md 长期记忆" }) as HTMLTextAreaElement;
-		expect(editor.value).toContain("## 优先输出 PDF 图表 [fact] <!-- ref:global:file:pdf.md -->");
+		expect(editor.value).toContain("## 优先输出 PDF 图表");
+		expect(editor.value).not.toContain("<!-- ref:");
 		expect(doc.getByTestId("v2-bot-doc-counts").textContent).toBe(
 			`${editor.value.split("\n").length} 行 · ${editor.value.length} 字`,
 		);
@@ -285,9 +335,9 @@ describe("V2 bot settings — unified MEMORY.md in middle and side doc pane", ()
 				null,
 				{ layer: "global", kind: "file", file: "pdf.md" },
 				expect.objectContaining({
-					title: "优先输出矢量 PDF 图表",
+					title: "优先输出 PDF 图表",
 					body: "第一行\n第二行内容",
-					claim: "judgment",
+					claim: "fact",
 				}),
 			),
 		);
@@ -302,7 +352,7 @@ describe("V2 bot settings — unified MEMORY.md in middle and side doc pane", ()
 });
 
 describe("V2 bot settings — unified MEMORY.md middle card & delete confirmation", () => {
-	it("clicking MEMORY.md in the middle column expands the side pane directly into edit mode and confirms deletions", async () => {
+	it("clicking MEMORY.md in the middle column expands the side pane in preview mode, switches to edit, and confirms deletions", async () => {
 		const { memoryDelete } = setupSideMemoryHost();
 		render(<BotSettingsView />);
 		fireEvent.click(await screen.findByTestId("v2-side-toggle"));
@@ -311,6 +361,8 @@ describe("V2 bot settings — unified MEMORY.md middle card & delete confirmatio
 		const midCard = await detail.findByTestId("v2-bot-memory-card");
 		fireEvent.click(await within(midCard).findByRole("button", { name: "MEMORY.md" }));
 		const doc = within(await screen.findByTestId("v2-bot-side-doc"));
+		expect(doc.getByTestId("mock-md").textContent).toContain("优先输出 PDF 图表");
+		fireEvent.click(doc.getByRole("button", { name: "编辑" }));
 		const editor = doc.getByRole("textbox", { name: "编辑 MEMORY.md 长期记忆" }) as HTMLTextAreaElement;
 		expect(editor.value).toContain("优先输出 PDF 图表");
 

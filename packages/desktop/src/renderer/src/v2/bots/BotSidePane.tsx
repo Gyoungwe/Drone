@@ -4,10 +4,12 @@ import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { formatClock } from "../../lib/format";
 import { type BotRow, useBotsStore } from "../../stores/bots";
+import { useSessionsStore } from "../../stores/sessions";
+import { useUiStore } from "../../stores/ui";
 import { type BotDocTarget, SoulDoc, UnifiedMemoryDoc } from "./BotSideDocPane";
 import { type BotMemory, BotSideMemorySection, docCounts } from "./BotSideMemorySection";
 
-/** 右栏要用到的 soul.md：正文、是否只读与保存（内置 Bot 保存时自动先复制成用户版）。 */
+/** 右栏要用到的 SOUL.md：正文、是否只读与保存（内置 Bot 保存时自动先复制成用户版）。 */
 export interface BotSoulDoc {
 	prompt: string;
 	readOnly: boolean;
@@ -70,6 +72,77 @@ function runTone(status: BotRunRecord["status"]): string {
 	return "is-aborted";
 }
 
+async function openRunSession(run: BotRunRecord): Promise<void> {
+	const targetId = run.childSessionId || run.parentSessionId;
+	const sessions = useSessionsStore.getState();
+	if (targetId && sessions.sessions.some((s) => s.sessionId === targetId)) {
+		sessions.switchSession(targetId);
+		useUiStore.getState().setView("chat");
+		return;
+	}
+	if (run.sessionFile) {
+		await sessions.openFromHistory(run.sessionFile);
+		useUiStore.getState().setView("chat");
+		return;
+	}
+	const pi = getPi();
+	if (targetId && typeof pi?.listAllSessions === "function") {
+		const all = await pi.listAllSessions().catch(() => []);
+		const meta = all.find((s) => s.sessionId === targetId);
+		if (meta?.sessionFile) {
+			await sessions.openFromHistory(meta.sessionFile);
+			useUiStore.getState().setView("chat");
+		}
+	}
+}
+
+function RunRow({ run }: { run: BotRunRecord }) {
+	const t = useT();
+	const statusLabel = t(`bots.v2.side.runStatus.${run.status}`);
+	const taskTitle = run.task?.trim() || run.summary?.trim() || statusLabel;
+	const summaryText =
+		run.summary?.trim() && run.summary.trim() !== taskTitle ? run.summary.trim() : undefined;
+	const canJump = Boolean(run.childSessionId || run.parentSessionId || run.sessionFile);
+	const content = (
+		<>
+			<div className="v2-side-row-top">
+				<span className="v2-side-row-title" title={taskTitle}>
+					{taskTitle}
+				</span>
+				<span className="v2-side-time">{formatClock(run.startedAt)}</span>
+			</div>
+			<div className="v2-side-run-meta">
+				<span className={`v2-side-badge ${runTone(run.status)}`}>{statusLabel}</span>
+				{summaryText && (
+					<span className="v2-side-row-sub" title={summaryText}>
+						{summaryText}
+					</span>
+				)}
+			</div>
+			{run.error && (
+				<p className="v2-side-row-err" title={run.error}>
+					{run.error}
+				</p>
+			)}
+		</>
+	);
+	return (
+		<li className="v2-side-row" data-run-status={run.status}>
+			{canJump ? (
+				<button
+					type="button"
+					className="v2-side-file-btn v2-side-run-btn"
+					onClick={() => void openRunSession(run)}
+				>
+					{content}
+				</button>
+			) : (
+				content
+			)}
+		</li>
+	);
+}
+
 /**
  * Bot 设置页宽屏右侧辅助栏：顶置 soul.md 入口与记忆条目（标题即超链接），其下最近运行、日程与等待；
  * 点开 soul.md 或记忆时整栏换成同一套 Markdown 渲染 / 编辑 / 保存检视器（BotSideDocPane）。
@@ -119,7 +192,7 @@ export function BotSidePane({
 						title={t("bots.v2.soulLinkTitle")}
 						onClick={() => onDocTarget({ kind: "soul" })}
 					>
-						soul.md
+						SOUL.md
 					</button>
 					{soul && (
 						<span className="v2-side-time tabular-nums">
@@ -144,19 +217,7 @@ export function BotSidePane({
 				{runs.length > 0 ? (
 					<ul className="v2-side-list">
 						{runs.map((run) => (
-							<li key={run.runId} className="v2-side-row" data-run-status={run.status}>
-								<div className="v2-side-row-top">
-									<span className={`v2-side-badge ${runTone(run.status)}`}>
-										{t(`bots.v2.side.runStatus.${run.status}`)}
-									</span>
-									<span className="v2-side-time">{formatClock(run.startedAt)}</span>
-								</div>
-								{run.error && (
-									<p className="v2-side-row-err" title={run.error}>
-										{run.error}
-									</p>
-								)}
-							</li>
+							<RunRow key={run.runId} run={run} />
 						))}
 					</ul>
 				) : (

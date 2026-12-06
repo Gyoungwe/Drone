@@ -3,8 +3,9 @@ import { type ReactNode, useEffect, useState } from "react";
 import { useT } from "../../i18n";
 import { pushToast } from "../../stores/toasts";
 import { type BotMemory, docCounts } from "./BotSideMemorySection";
+import { cleanMemoryMarkdownForPreview } from "./unified-memory-doc";
 
-/** 右栏检视目标：soul.md 或合成后的总 MEMORY.md 文档（两者共用同一套渲染 / 编辑 / 保存面板）。 */
+/** 右栏检视目标：SOUL.md 或合成后的总 MEMORY.md 文档（两者共用同一套渲染 / 编辑 / 保存面板）。 */
 export type BotDocTarget = { kind: "soul" } | { kind: "memory-doc" };
 
 function DocShell(props: {
@@ -70,7 +71,7 @@ function Rendered({ content }: { content: string }) {
 	);
 }
 
-/** soul.md 编辑器：点击直接进入编辑（只读除外），顶栏可切预览，底栏实时显示行数与字数。 */
+/** SOUL.md 检视与编辑器：默认展示干净的 Markdown 预览态，顶栏可切编辑并保存，底栏实时显示行数与字数。 */
 export function SoulDoc(props: {
 	prompt: string;
 	readOnly: boolean;
@@ -79,7 +80,7 @@ export function SoulDoc(props: {
 }) {
 	const t = useT();
 	const [draft, setDraft] = useState(props.prompt);
-	const [editing, setEditing] = useState(!props.readOnly);
+	const [editing, setEditing] = useState(false);
 	const [busy, setBusy] = useState(false);
 	useEffect(() => setDraft(props.prompt), [props.prompt]);
 	const save = async () => {
@@ -90,18 +91,25 @@ export function SoulDoc(props: {
 		pushToast("info", "bots.v2.doc.soulSaved");
 		setEditing(false);
 	};
+	const toggle = () => {
+		if (!editing && props.readOnly) {
+			pushToast("info", "bots.v2.doc.readOnly");
+			return;
+		}
+		setEditing((on) => !on);
+	};
 	let saveBlock: string | null = null;
 	if (props.readOnly) saveBlock = t("bots.v2.doc.readOnly");
 	else if (draft === props.prompt) saveBlock = t("bots.v2.doc.unchanged");
 	return (
 		<DocShell
-			title="soul.md"
+			title="SOUL.md"
 			editing={editing}
 			busy={busy}
 			saveBlock={saveBlock}
 			counts={docCounts(draft)}
 			onBack={props.onBack}
-			onToggle={() => setEditing((on) => !on)}
+			onToggle={toggle}
 			onSave={() => void save()}
 		>
 			{editing ? (
@@ -120,12 +128,12 @@ export function SoulDoc(props: {
 	);
 }
 
-/** 合成后的总 MEMORY.md 编辑器：复用 DocShell，默认进入整篇编辑态，底栏实时显示总行数与总字数。 */
+/** 合成后的总 MEMORY.md 检视与编辑器：复用 DocShell，默认展示与 SOUL.md 完全一致的 Markdown 预览态，底栏实时显示总行数与总字数。 */
 export function UnifiedMemoryDoc(props: { memory: BotMemory; onBack: () => void }) {
 	const t = useT();
 	const { memory } = props;
 	const [draft, setDraft] = useState(memory.unifiedDoc);
-	const [editing, setEditing] = useState(memory.canWrite);
+	const [editing, setEditing] = useState(false);
 	useEffect(() => setDraft(memory.unifiedDoc), [memory.unifiedDoc]);
 
 	const save = async () => {
@@ -133,7 +141,15 @@ export function UnifiedMemoryDoc(props: { memory: BotMemory; onBack: () => void 
 		const ok = await memory.saveUnifiedDoc(draft);
 		if (ok) setEditing(false);
 	};
+	const toggle = () => {
+		if (!editing && !memory.canWrite) {
+			pushToast("info", "bots.v2.doc.readOnly");
+			return;
+		}
+		setEditing((on) => !on);
+	};
 
+	const previewContent = cleanMemoryMarkdownForPreview(draft);
 	let saveBlock: string | null = null;
 	if (!memory.canWrite) saveBlock = t("bots.v2.doc.readOnly");
 	else if (draft === memory.unifiedDoc) saveBlock = t("bots.v2.doc.unchanged");
@@ -144,9 +160,9 @@ export function UnifiedMemoryDoc(props: { memory: BotMemory; onBack: () => void 
 			editing={editing}
 			busy={memory.busy}
 			saveBlock={saveBlock}
-			counts={docCounts(draft)}
+			counts={docCounts(editing ? draft : previewContent)}
 			onBack={props.onBack}
-			onToggle={() => setEditing((on) => !on)}
+			onToggle={toggle}
 			onSave={() => void save()}
 		>
 			{editing ? (
@@ -159,7 +175,7 @@ export function UnifiedMemoryDoc(props: { memory: BotMemory; onBack: () => void 
 					onChange={(e) => setDraft(e.target.value)}
 				/>
 			) : (
-				<Rendered content={draft} />
+				<Rendered content={previewContent} />
 			)}
 		</DocShell>
 	);
