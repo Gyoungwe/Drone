@@ -321,3 +321,27 @@
 - **Bot 页统一单条 `MEMORY.md` 总文档与实时行列字数（T806e，`v2/bots/{unified-memory-doc.ts,BotSideMemorySection.tsx,BotSidePane.tsx,BotSideDocPane.tsx}`、`backend/session-engine/harness/durable-memory-block.ts`）**：
   - `unified-memory-doc.ts`（`serializeUnifiedMemoryDoc / parseUnifiedMemoryDoc / diffUnifiedMemoryDoc / syncUnifiedMemoryDoc`）将全部记忆条目无损双向同步为单篇 Markdown 总文档 `MEMORY.md`。
   - `BotSidePane` 与 `BotMemoryDocCard` 并列呈现 `soul.md` 与单条总文档 `MEMORY.md` 摘要卡片；点击后由 `BotSideDocPane` 直接进入编辑态（只读项目 Bot 保持预览态，内置 Bot 首次保存先复制为用户覆盖版，不改写随包原件），底栏 `.v2-bot-doc-foot` 实时显示 `{lines} 行 · {chars} 字`；后端主/子会话经 `durable-memory-block.ts` 整块读取完整持久记忆并加固记忆生成链路。
+
+## 生信科研升级批次共用积木与接口（T811ad / T812bc / T813ac）
+
+- **技能页精选生信 MCP 预设与非生信默认收起（T811ad，`v2/skills/`）**：
+  - 新增 6 大生信精选 MCP 预设（BioContextAI / Open Targets / UniProt / STRING / PDB / PubChem），同步接入 Apache-2.0 Office 四技能、`nature-skills`、`openai-bio` 与 `bioskills` 锁表。
+  - 非生信通用与开发辅助技能（22 项）采用原生 `<details>`/`<summary>` 默认折叠收起，减少主列表噪声。
+- **主机页：生信环境一键体检 & 长作业监控右栏（T812bc，`v2/hosts/{EnvironmentDoctorCard,ComputePipelineDrawer,HostJobs,HostsView,env-and-jobs.css}`）**：
+  - **新增积木**：`EnvironmentDoctorCard`（4 组本机/远程生信工具链就绪度体检网格 + `~/.drone/envs/` 隔离微环境徽章与受控一键初始化区）、`ComputePipelineDrawer`（挂载于 `WorkbenchShell` 同图层 `side` 插槽的长作业详情与实时滚动日志流监控台，桌面端挤压排版无浮动遮罩）、独立样式表 `env-and-jobs.css`（全语义 Token + 原生 `<progress>` 自定义样式）。
+  - **Props / Store / 动作函数**：
+    - `EnvironmentDoctorCardProps`: `{ mode: "local" | "remote"; env?: HostEnvironment | null; host?: ComputeHost; loading?: boolean; onRefresh: () => void }`；调用 `getPi().bootstrapBioEnv({ envName, manager })`（仅在 `~/.drone/envs/<envName>` 隔离初始化）。
+    - `ComputePipelineDrawerProps`: `{ job: ComputeJob; host?: ComputeHost; onRefresh: () => void }`；读 `useComputeStore(s => s.logsByJob[job.id])`，动作调用 `useComputeStore.getState().{loadLogs,refreshJobs,cancelJob}`。
+    - `HostJobs` 新增受控选中 props：`host?`、`selectedJobId?`、`onSelectJob?`、`onRefreshJobs?`，展示阶段徽标、调度器（Local/SSH/Slurm/PBS）、耗时、峰值内存与原生 `<progress>`。
+  - **复用模板与 MWG**：`WorkbenchShell`（`side` / `sideHeader` / `sideOpen` / `onSideOpenChange`）、`GroupLabel`、`StatusChip`（`v2/settings/parts`）、`askConfirm`（初始化与取消确认）、`pushToast`；原生 `<progress>`（`appearance: none`、`overflow: clip`、`prefers-reduced-motion`）与 `role="log" aria-live="polite"`。
+- **工作台：生信方案审批、四位一体证据溯源与上下文预算护栏组（T813ac，`v2/conversation/{StudyPlanGateCard,ClaimEvidenceInspector,provenance-inspector-model,ContextView,context-model,BiosafetyFallbackBanner,phase4-workbench.css}`）**：
+  - **新增/升级积木**：
+    - `StudyPlanGateCard`（`<StudyPlanGateCard details />`、`parseStudyPlanDetails`、`extractStudyPlansFromTools`）：挂载于 `AssistantMessage`，解析 `evidence_freeze_plan` / `study_plan_freeze` 与 `pi-evidence:study-plan`，自动标示 `n < 3` 功效告警，提供 `[确认冻结开跑]` 与 `[微调方案]`。
+    - `ClaimEvidenceInspector`（`<ClaimEvidenceInspector chains? />`、`useProvenanceChains`）+ `provenance-inspector-model.ts`：以同平面右栏 `<Fold>` 挂载于 `SyncPanel`，合并工具结果与 `.pi/drone/inquiry/provenance-graph.jsonl` 展示四级双向证据链（断言 ↔ 胶囊/数据行 ↔ 假设/冻结方案 ↔ 源文献）。
+    - `ContextView` + `context-model.ts`：升级 `estimateCjkWeightedTokens`（CJK 1.5x / ASCII 0.25x）、六大核心占比速览（`ContextBucketsSummary`）与原生 `<meter>` 课题累计花费护栏条（`BudgetGuardrailRow`，`$15` 提醒 / `$50` 暂停保护）。
+    - `BiosafetyFallbackBanner`（`<BiosafetyFallbackBanner match onSwitchModel? />`、`detectBiosafetyFallback`、`MODEL_PICKER_FOCUS_EVENT`）：挂载于 `ConversationBlock` 轮末，识别 `drone-biosafety-refusal-v1` 或短模板疑似误拒答，一键切模重试。
+  - **Props / Store / 动作函数**：
+    - `StudyPlanGateCard` 读 `useSessionsStore(activeSessionId, cwd)`，调用 `window.pi.prompt`、`useDraftStore.updateDraft` + `COMPOSER_FOCUS_EVENT`、`useUiStore.openResourcePreview`、`pushToast`。
+    - `ClaimEvidenceInspector` 读 `useTranscriptStore` 与 `window.pi.previewFile(".pi/drone/inquiry/provenance-graph.jsonl", cwd, true)`，脚本/CSV/方案走 `openResourcePreview`（`fragment: "L<row>"`、`confineToCwd: true`），文献走 `openLiteratureReader` / `openExternal`。
+    - `BiosafetyFallbackBanner` 派发 `window.dispatchEvent(new Event("pi:focus-model-picker"))`，由 `RunConfigPicker` 监听聚焦展开底栏模型选择器并 `pushToast`。
+  - **复用模板与 MWG**：`Fold`、`PreviewPaneHeader`、`pushToast`、`styles/drone-tokens.css` 语义 Token；卡片用 `<article>` + `container-type: inline-size` + `@container`，折叠用原生 `<details>`/`<summary>`，预算护栏用原生 `<meter>`，零浮动遮罩。

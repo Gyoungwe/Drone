@@ -25,12 +25,18 @@ it("reports initial uninstalled status without touching the network", () => {
 	const status = getResearchSkillStatus();
 	expect(status.phase).toBe("idle");
 	if (status.phase === "idle") {
-		expect(status.packs.map((p) => p.id)).toEqual(["nature", "scientific"]);
+		expect(status.packs.map((p) => p.id)).toEqual([
+			"nature",
+			"scientific",
+			"anthropic-office",
+			"openai-bio",
+			"bioskills",
+		]);
 		expect(status.packs.every((p) => p.installedCommit === null && p.skillCount === 0)).toBe(true);
 	}
 });
 
-it("checks the two official sources and reports available when not yet installed", async () => {
+it("checks the five official sources and reports available when not yet installed", async () => {
 	const root = mkdtempSync(join(tmpdir(), "research-skill-update-"));
 	roots.push(root);
 	configureResearchSkillUpdater({ agentDir: join(root, "agent"), userDataDir: join(root, "user") });
@@ -48,7 +54,7 @@ it("checks the two official sources and reports available when not yet installed
 		await checkResearchSkillUpdates();
 		expect(states.at(-2)).toBe("checking");
 		expect(states.at(-1)).toBe("available");
-		expect(fetch).toHaveBeenCalledTimes(2);
+		expect(fetch).toHaveBeenCalledTimes(5);
 	} finally {
 		unsub();
 	}
@@ -73,7 +79,7 @@ it("falls back to the public commit feed when GitHub API rate limits the desktop
 	try {
 		await checkResearchSkillUpdates();
 		expect(states.at(-1)).toBe("available");
-		expect(fetch).toHaveBeenCalledTimes(4);
+		expect(fetch).toHaveBeenCalledTimes(10);
 	} finally {
 		unsub();
 	}
