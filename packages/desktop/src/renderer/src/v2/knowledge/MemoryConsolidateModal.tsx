@@ -1,8 +1,10 @@
 import type { MemoryCreateInput, MemoryEntryRef, MemoryEntryView } from "@drone/shared";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { getPi } from "../../api";
+import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useI18nStore } from "../../i18n";
 import { pushToast } from "../../stores/toasts";
+import { V2Button } from "../primitives";
 import {
 	buildConsolidationPlan,
 	type ConsolidationCandidate,
@@ -129,33 +131,26 @@ function ConsolidateDialogFooter(props: {
 	onApply: () => void;
 }) {
 	return (
-		<div className="v2-kn-dialog-foot">
-			<span className="v2-kn-faint tabular-nums">
-				{props.isEn
-					? `Selected ${props.selectedCount} merge groups`
-					: `已选 ${props.selectedCount} 组归并方案`}
-			</span>
-			<div className="v2-kn-dialog-actions">
-				<button type="button" className="v2-cap-btn is-small" disabled={props.busy} onClick={props.onClose}>
-					{props.isEn ? "Cancel" : "取消"}
-				</button>
-				<button
-					type="button"
-					className="v2-cap-btn is-small is-primary"
-					disabled={props.busy || props.selectedCount === 0}
-					onClick={props.onApply}
-					data-testid="v2-kn-consolidate-apply-btn"
-				>
-					{props.busy
-						? props.isEn
-							? "Applying…"
-							: "正在写回…"
-						: props.isEn
-							? "Apply & Save Snapshot"
-							: "确认归并写回"}
-				</button>
-			</div>
-		</div>
+		<>
+			<V2Button size="sm" variant="secondary" disabled={props.busy} onClick={props.onClose}>
+				{props.isEn ? "Cancel" : "取消"}
+			</V2Button>
+			<V2Button
+				size="sm"
+				variant="primary"
+				disabled={props.busy || props.selectedCount === 0}
+				onClick={props.onApply}
+				data-testid="v2-kn-consolidate-apply-btn"
+			>
+				{props.busy
+					? props.isEn
+						? "Applying…"
+						: "正在写回…"
+					: props.isEn
+						? "Apply & Save Snapshot"
+						: "确认归并写回"}
+			</V2Button>
+		</>
 	);
 }
 
@@ -180,21 +175,14 @@ function useConsolidateDialogState(entries: readonly MemoryEntryView[], isEn: bo
 	return { plan, selectedIds, selectedCandidates, projectedAfter, toggle };
 }
 
-/** 原生 <dialog closedby="any"> 记忆归并整理弹窗：对比预览并支持一键写回与快照回滚。 */
+/** 记忆归并整理弹窗：对比预览并支持一键写回与快照回滚（统一 EditorialModal）。 */
 export function MemoryConsolidateModal({ entries, cwd, onClose, onApplied }: MemoryConsolidateModalProps) {
 	const isEn = useI18nStore((s) => s.language === "en");
-	const titleId = useId();
-	const dialogRef = useRef<HTMLDialogElement | null>(null);
 	const { plan, selectedIds, selectedCandidates, projectedAfter, toggle } = useConsolidateDialogState(
 		entries,
 		isEn,
 	);
 	const [busy, setBusy] = useState(false);
-
-	useEffect(() => {
-		const el = dialogRef.current;
-		if (el && !el.open && typeof el.showModal === "function") el.showModal();
-	}, []);
 
 	const applyPlan = async () => {
 		if (busy || selectedCandidates.length === 0) return;
@@ -211,51 +199,39 @@ export function MemoryConsolidateModal({ entries, cwd, onClose, onApplied }: Mem
 		}
 	};
 
+	const hint = isEn
+		? `Selected ${selectedCandidates.length} merge groups`
+		: `已选 ${selectedCandidates.length} 组归并方案`;
+
 	return (
-		<dialog
-			ref={dialogRef}
-			closedby={busy ? "none" : "any"}
-			aria-labelledby={titleId}
-			className="v2-kn-native-dialog"
-			data-testid="v2-kn-memory-consolidate-modal"
-			onClose={() => !busy && onClose()}
-		>
-			<div className="v2-kn-dialog-head">
-				<div>
-					<h2 id={titleId} className="v2-kn-dialog-title">
-						{isEn ? "Consolidate Fragmented Memories" : "整理零碎记忆"}
-					</h2>
-					<p className="v2-kn-dialog-sub">
-						{isEn
-							? `Before: ${plan.beforeCount} items → After: ${projectedAfter} structured notes (undo snapshot saved automatically).`
-							: `整理前 ${plan.beforeCount} 条 → 归并后 ${projectedAfter} 条结构化要点（自动保存快照，支持一键恢复）。`}
-					</p>
-				</div>
-				<button
-					type="button"
-					className="v2-cap-btn is-small"
-					disabled={busy}
-					onClick={onClose}
-					aria-label={isEn ? "Close" : "关闭"}
-				>
-					×
-				</button>
-			</div>
-			<div className="v2-kn-dialog-body">
-				<ConsolidateCandidateList
-					candidates={plan.candidates}
-					selectedIds={selectedIds}
+		<EditorialModal
+			open
+			size="lg"
+			title={isEn ? "Consolidate Fragmented Memories" : "整理零碎记忆"}
+			subtitle={
+				isEn
+					? `Before: ${plan.beforeCount} items → After: ${projectedAfter} structured notes (undo snapshot saved automatically).`
+					: `整理前 ${plan.beforeCount} 条 → 归并后 ${projectedAfter} 条结构化要点（自动保存快照，支持一键恢复）。`
+			}
+			footerHint={hint}
+			onClose={busy ? undefined : onClose}
+			testId="v2-kn-memory-consolidate-modal"
+			footer={
+				<ConsolidateDialogFooter
 					isEn={isEn}
-					onToggle={toggle}
+					selectedCount={selectedCandidates.length}
+					busy={busy}
+					onClose={onClose}
+					onApply={() => void applyPlan()}
 				/>
-			</div>
-			<ConsolidateDialogFooter
+			}
+		>
+			<ConsolidateCandidateList
+				candidates={plan.candidates}
+				selectedIds={selectedIds}
 				isEn={isEn}
-				selectedCount={selectedCandidates.length}
-				busy={busy}
-				onClose={onClose}
-				onApply={() => void applyPlan()}
+				onToggle={toggle}
 			/>
-		</dialog>
+		</EditorialModal>
 	);
 }

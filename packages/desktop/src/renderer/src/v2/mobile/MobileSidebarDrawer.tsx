@@ -2,6 +2,7 @@ import type { SessionMeta } from "@drone/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { ChevronRightIcon, CloseIcon, CoffeeIcon, PlusIcon, ProjectsIcon } from "../../components/icons";
+import { useDialogLayer } from "../../components/ui/dialog-stack";
 import {
 	type SidebarProjectGroupData,
 	useSidebarSessionsData,
@@ -227,27 +228,33 @@ function DrawerSessionsList({ onPick }: { onPick: (session: SessionMeta) => void
 	);
 }
 
-/** 手机端左滑抽屉边栏菜单：真实项目与历史会话切换、全量工作台入口、初始化引导与设置。 */
-export function MobileSidebarDrawer() {
+/** 手机端左滑抽屉边栏菜单（原生 <dialog closedby="any"> + Top Layer）：项目/会话、工作台入口、引导与设置。 */
+function OpenMobileDrawer({ onClose }: { onClose: () => void }) {
 	const t = useT();
-	const open = useMobileNavStore((s) => s.drawerOpen);
-	const setDrawerOpen = useMobileNavStore((s) => s.setDrawerOpen);
 	const readonly = useMobileLinkPrefs((s) => s.accessMode === "readonly");
-	const drawerRef = useRef<HTMLDivElement>(null);
+	const dialogRef = useRef<HTMLDialogElement>(null);
+	const closedRef = useRef(false);
+	const close = () => {
+		if (closedRef.current) return;
+		closedRef.current = true;
+		onClose();
+	};
+	useDialogLayer(close);
 
 	useEffect(() => {
-		if (!open) return undefined;
-		drawerRef.current?.focus();
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") setDrawerOpen(false);
+		const el = dialogRef.current;
+		if (!el) return;
+		if (!el.open) {
+			if (typeof el.showModal === "function") el.showModal();
+			else el.setAttribute("open", "");
+		}
+		el.focus();
+		return () => {
+			if (el.open && typeof el.close === "function") el.close();
+			else el.removeAttribute("open");
 		};
-		document.addEventListener("keydown", onKeyDown);
-		return () => document.removeEventListener("keydown", onKeyDown);
-	}, [open, setDrawerOpen]);
+	}, []);
 
-	if (!open) return null;
-
-	const close = () => setDrawerOpen(false);
 	const pickSession = (session: SessionMeta) => {
 		useKnowledgeStore.getState().close();
 		if (session.sessionFile) void useProjectsStore.getState().openSession(session);
@@ -264,30 +271,32 @@ export function MobileSidebarDrawer() {
 	};
 
 	return (
-		<div className="v2-m-drawer-layer" data-testid="v2-mobile-drawer-layer">
-			<button
-				type="button"
-				className="v2-m-drawer-scrim"
-				aria-label={t("mobileV2.drawer.close")}
-				data-testid="v2-mobile-drawer-scrim"
-				onClick={close}
-			/>
-			<div
-				ref={drawerRef}
-				tabIndex={-1}
-				className="v2-m-drawer"
-				role="dialog"
-				aria-modal="true"
-				aria-label={t("mobileV2.drawer.title")}
-				data-testid="v2-mobile-drawer"
-			>
-				<DrawerHeader readonly={readonly} onNewTask={handleNewTask} onClose={close} />
-				<div className="v2-m-drawer-body">
-					<DrawerSessionsList onPick={pickSession} />
-					<DrawerNavEntries onClose={close} />
-				</div>
-				<DrawerFooter onClose={close} />
+		<dialog
+			ref={dialogRef}
+			tabIndex={-1}
+			closedby="any"
+			className="v2-m-drawer"
+			aria-label={t("mobileV2.drawer.title")}
+			data-testid="v2-mobile-drawer"
+			onCancel={(event) => {
+				event.preventDefault();
+				close();
+			}}
+			onClose={close}
+		>
+			<DrawerHeader readonly={readonly} onNewTask={handleNewTask} onClose={close} />
+			<div className="v2-m-drawer-body">
+				<DrawerSessionsList onPick={pickSession} />
+				<DrawerNavEntries onClose={close} />
 			</div>
-		</div>
+			<DrawerFooter onClose={close} />
+		</dialog>
 	);
+}
+
+export function MobileSidebarDrawer() {
+	const open = useMobileNavStore((s) => s.drawerOpen);
+	const setDrawerOpen = useMobileNavStore((s) => s.setDrawerOpen);
+	if (!open) return null;
+	return <OpenMobileDrawer onClose={() => setDrawerOpen(false)} />;
 }

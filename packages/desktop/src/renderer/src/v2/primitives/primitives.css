@@ -1,0 +1,288 @@
+/*
+ * V2 共享原语样式表 A：按钮 / 标签 / 计数 / 折叠 / 横幅 + Segmented & Select 增强（<= 300 行）
+ */
+
+/* ---------- 1. V2Button (8px var(--radius-md)，严禁 999px) ---------- */
+.v2-btn {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	padding: 0 12px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+	color: var(--color-ink);
+	font: inherit;
+	font-size: 12px;
+	font-weight: 500;
+	line-height: 1;
+	white-space: nowrap;
+	cursor: pointer;
+	transition:
+		background-color 120ms ease,
+		border-color 120ms ease,
+		color 120ms ease,
+		opacity 120ms ease;
+}
+.v2-btn--xs {
+	height: 24px;
+	padding: 0 8px;
+	font-size: 11px;
+}
+.v2-btn--sm {
+	height: 28px;
+	padding: 0 10px;
+	font-size: 12px;
+}
+.v2-btn--md {
+	height: 32px;
+	padding: 0 12px;
+	font-size: 12.5px;
+}
+.v2-btn--touch {
+	min-block-size: 44px;
+	padding: 0 14px;
+	font-size: 13px;
+}
+.v2-btn.is-icon-only {
+	padding: 0;
+	aspect-ratio: 1;
+}
+.v2-btn.is-icon-only.v2-btn--touch {
+	min-inline-size: 44px;
+}
+.v2-btn--secondary:hover:not(:disabled) {
+	border-color: var(--color-border-strong);
+	background: var(--color-hover);
+}
+.v2-btn--primary {
+	border-color: transparent;
+	background: var(--color-ink);
+	color: var(--color-on-ink);
+}
+.v2-btn--primary:hover:not(:disabled) {
+	opacity: 0.9;
+}
+.v2-btn--ghost {
+	border-color: transparent;
+	background: transparent;
+	color: var(--color-ink-2);
+}
+.v2-btn--ghost:hover:not(:disabled) {
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+.v2-btn--destructive {
+	border-color: var(--color-border-strong);
+	background: var(--color-surface);
+	color: var(--color-err);
+}
+.v2-btn--destructive:hover:not(:disabled) {
+	border-color: var(--color-err);
+	background: var(--color-err-bg);
+}
+.v2-btn--link {
+	height: auto;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--color-ink-2);
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+.v2-btn--link:hover:not(:disabled) {
+	color: var(--color-ink);
+}
+.v2-btn:focus-visible {
+	outline: 2px solid var(--color-ink);
+	outline-offset: 1px;
+}
+.v2-btn:disabled {
+	opacity: 0.42;
+	cursor: not-allowed;
+}
+
+/* ---------- 2. MetaTag (6px) & CountBadge (999px) ---------- */
+.v2-mtag {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 1px 6px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: var(--color-canvas);
+	color: var(--color-ink-2);
+	font-family: var(--v2-font-mono, ui-monospace), monospace;
+	font-size: 11px;
+	line-height: 16px;
+	text-decoration: none;
+}
+.v2-mtag--accent {
+	border-color: color-mix(in oklab, var(--color-accent) 32%, var(--color-border));
+	color: var(--color-accent);
+}
+.v2-mtag--warn {
+	border-color: var(--color-warn-border);
+	background: var(--color-warn-bg);
+	color: var(--color-warn);
+}
+.v2-mtag.is-interactive {
+	cursor: pointer;
+}
+.v2-mtag.is-interactive:hover {
+	border-color: var(--color-border-strong);
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+.v2-cbadge {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	min-inline-size: 18px;
+	height: 18px;
+	padding: 0 5px;
+	border-radius: 999px;
+	background: var(--color-hover);
+	color: var(--color-ink-2);
+	font-family: var(--v2-font-mono, ui-monospace), monospace;
+	font-size: 11px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	line-height: 1;
+}
+.v2-cbadge--warn {
+	background: var(--color-warn);
+	color: var(--color-on-ink);
+}
+
+/* ---------- 3. Fold (<details>/<summary>) ---------- */
+.v2-fold {
+	border-block-start: 1px solid var(--color-border);
+}
+.v2-fold-summary {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 8px 0;
+	list-style: none;
+	color: var(--color-ink-2);
+	font-size: 12.5px;
+	font-weight: 500;
+	cursor: pointer;
+	user-select: none;
+}
+.v2-fold-summary::-webkit-details-marker {
+	display: none;
+}
+.v2-fold-summary::before {
+	content: "";
+	flex: none;
+	inline-size: 5px;
+	block-size: 5px;
+	border-inline-end: 1.5px solid currentColor;
+	border-block-end: 1.5px solid currentColor;
+	transform: rotate(-45deg);
+	transition: transform 140ms var(--ease-editorial, ease);
+}
+.v2-fold[open] > .v2-fold-summary::before {
+	transform: rotate(45deg);
+}
+.v2-fold-summary:hover {
+	color: var(--color-ink);
+}
+.v2-fold-label {
+	min-inline-size: 0;
+	flex: 1;
+}
+.v2-fold-trailing {
+	flex: none;
+}
+.v2-fold-body {
+	padding-block-end: var(--space-3);
+}
+
+/* ---------- 4. InlineBanner (10px var(--radius-lg)) ---------- */
+.v2-banner {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--space-2);
+	padding: 10px 12px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-lg);
+	background: var(--color-canvas);
+	color: var(--color-ink-2);
+	font-size: 12px;
+	line-height: 18px;
+}
+.v2-banner-dot {
+	flex: none;
+	inline-size: 6px;
+	block-size: 6px;
+	margin-block-start: 6px;
+	border-radius: 999px;
+	background: var(--color-ink-dim);
+}
+.v2-banner--warn {
+	border-color: var(--color-warn-border);
+	background: var(--color-warn-bg);
+}
+.v2-banner--warn .v2-banner-dot {
+	background: var(--color-warn);
+}
+.v2-banner--err {
+	border-color: color-mix(in oklab, var(--color-err) 35%, var(--color-border));
+	background: var(--color-err-bg);
+}
+.v2-banner--err .v2-banner-dot {
+	background: var(--color-err);
+}
+.v2-banner--ok {
+	border-color: color-mix(in oklab, var(--color-ok) 35%, var(--color-border));
+	background: color-mix(in oklab, var(--color-ok) 8%, var(--color-surface));
+}
+.v2-banner--ok .v2-banner-dot {
+	background: var(--color-ok);
+}
+.v2-banner-main {
+	min-inline-size: 0;
+	flex: 1;
+}
+.v2-banner-title {
+	font-weight: 600;
+	color: var(--color-ink);
+}
+.v2-banner-actions {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 6px;
+}
+
+/* ---------- 5. Segmented & Select 增强修饰符 ---------- */
+.v2-set-seg.is-sm button {
+	height: 22px;
+	padding: 0 8px;
+	font-size: 11px;
+}
+.v2-set-seg.is-full {
+	display: flex;
+	inline-size: 100%;
+}
+.v2-set-seg.is-full button {
+	flex: 1;
+}
+.v2-set-seg-count {
+	margin-inline-start: 4px;
+	font-family: var(--v2-font-mono, ui-monospace), monospace;
+	font-size: 10.5px;
+	font-variant-numeric: tabular-nums;
+	opacity: 0.72;
+}
+.v2-set-select.is-sm {
+	height: 28px;
+	padding: 0 var(--space-2);
+	font-size: 11.5px;
+}

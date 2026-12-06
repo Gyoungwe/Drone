@@ -23,9 +23,11 @@ describe("EditorialModal & PromptCard unified primitives", () => {
 			</div>,
 		);
 
-		const backdrop = screen.getByRole("dialog").parentElement;
-		expect(backdrop?.parentElement).toBe(document.body);
-		expect(screen.getByTestId("masked-scroller").contains(screen.getByRole("dialog"))).toBe(false);
+		const dialog = screen.getByRole("dialog");
+		expect(dialog.tagName).toBe("DIALOG");
+		expect(dialog.getAttribute("closedby")).toBe("any");
+		expect(dialog.parentElement).toBe(document.body);
+		expect(screen.getByTestId("masked-scroller").contains(dialog)).toBe(false);
 	});
 
 	it("EditorialModal renders unified header/footer, closes on Esc, and blocks Enter when blockEnter is set", () => {

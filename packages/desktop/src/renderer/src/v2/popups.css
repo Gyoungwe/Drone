@@ -378,21 +378,17 @@
 	border-top-color: var(--v2-pop-border);
 }
 
-/* ---------- 右侧抽屉（ActionSurface：复杂问询、示例任务）与设置窗：同一面板语言 ---------- */
-/* 居中弹窗统一走 components/ui/EditorialModal 模板，不在这里覆盖 */
-:root[data-ui="v2"] .drone-drawer-backdrop,
+/* ---------- 设置窗旧选择器清理（居中弹窗与抽屉统一走 EditorialModal / EditorialSheet） ---------- */
 :root[data-ui="v2"] .settings-dialog-shell {
 	background: oklch(0 0 0 / 0.2);
 	backdrop-filter: none;
 	animation: v2-pop-fade 140ms ease-out;
 }
 
-[data-theme="dark"][data-ui="v2"] .drone-drawer-backdrop,
 [data-theme="dark"][data-ui="v2"] .settings-dialog-shell {
 	background: rgb(9 17 29 / 0.65);
 }
 
-:root[data-ui="v2"] .drone-drawer,
 :root[data-ui="v2"] .settings-dialog {
 	background: var(--color-surface);
 	border: 1px solid var(--color-border-strong);
@@ -400,11 +396,6 @@
 	box-shadow: none;
 	font-family: var(--v2-font-ui);
 	color: var(--color-ink);
-}
-
-/* 语义色由按钮表达，不再用顶部彩条 */
-:root[data-ui="v2"] .drone-drawer::before {
-	display: none;
 }
 
 @keyframes v2-pop-in {
@@ -431,7 +422,6 @@
 	.v2-toast,
 	.v2-perm,
 	:root[data-ui="v2"] .context-menu,
-	:root[data-ui="v2"] .drone-drawer-backdrop,
 	:root[data-ui="v2"] .settings-dialog-shell {
 		animation: none;
 	}

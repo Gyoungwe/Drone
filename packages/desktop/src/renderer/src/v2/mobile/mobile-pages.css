@@ -29,21 +29,11 @@
 	flex: 1 1 auto;
 }
 
-/* ---------- 2. 弹层菜单与弹窗（ContextMenu / EditorialModal，支持 portal 到 body） ---------- */
+/* ---------- 2. 弹层菜单触控项高度（.context-menu 容器尺寸统一由 mobile-overflow.css 管控） ---------- */
 @media (max-width: 767px) {
-	:root[data-ui="v2"] .context-menu {
-		max-inline-size: calc(100vw - 24px);
-		max-block-size: min(65dvh, 420px);
-		overflow-y: auto;
-	}
 	.context-menu-item {
 		min-block-size: 40px;
 		white-space: normal;
-	}
-	.v2-ed-modal,
-	[role="dialog"].v2-ed-modal {
-		max-inline-size: calc(100vw - 24px);
-		max-block-size: calc(100dvh - 32px);
 	}
 }
 

@@ -1,0 +1,93 @@
+/* EditorialSheet（全屏大浮层变体，供 SettingsSheet 使用，原生 <dialog closedby> + Top Layer） */
+
+dialog.em-sheet {
+	inset: 0;
+	margin: auto;
+	padding: 0;
+	max-width: calc(100vw - 16px);
+	max-height: calc(100dvh - 16px);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-dialog, 18px);
+	background: var(--color-surface);
+	color: var(--color-ink);
+	box-shadow: var(--shadow-dialog);
+	font-family: var(--v2-font-ui, system-ui), sans-serif;
+	outline: none;
+}
+
+dialog.em-sheet[open] {
+	display: flex;
+	overflow: hidden;
+	animation: em-in 200ms var(--ease-editorial, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+dialog.em-sheet:modal {
+	overscroll-behavior: contain;
+}
+
+dialog.em-sheet::backdrop {
+	overflow: hidden;
+	overscroll-behavior: contain;
+	background: oklch(0 0 0 / 0.16);
+	animation: em-fade 140ms ease-out;
+}
+
+[data-theme="dark"] dialog.em-sheet::backdrop {
+	background: rgb(9 17 29 / 0.56);
+}
+
+@media (max-width: 767px) {
+	dialog.em-sheet {
+		inline-size: 100vw;
+		block-size: 100dvh;
+		max-inline-size: 100vw;
+		max-block-size: 100dvh;
+		border: 0;
+		border-radius: 0;
+	}
+}
+
+.v2-canvas.is-mobile dialog.em-sheet {
+	inline-size: 100vw;
+	block-size: 100dvh;
+	max-inline-size: 100vw;
+	max-block-size: 100dvh;
+	border: 0;
+	border-radius: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	dialog.em-sheet[open],
+	dialog.em-sheet::backdrop {
+		animation: none;
+	}
+}
+
+/* ---------- ImagePreview Lightbox 变体（Top Layer 全屏居中） ---------- */
+dialog.em-sheet.em-lightbox {
+	inline-size: 100vw;
+	block-size: 100dvh;
+	max-inline-size: 100vw;
+	max-block-size: 100dvh;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+}
+
+dialog.em-sheet.em-lightbox::backdrop {
+	background: oklch(0 0 0 / 0.8);
+}
+
+.em-lightbox-stage {
+	position: relative;
+	display: flex;
+	inline-size: 100%;
+	block-size: 100%;
+	align-items: center;
+	justify-content: center;
+	padding: 2rem;
+	border: 0;
+	background: transparent;
+	cursor: pointer;
+}

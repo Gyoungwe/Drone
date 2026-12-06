@@ -1,7 +1,7 @@
 import { useEffect, useId, useSyncExternalStore } from "react";
 
 /**
- * Single stack for every ActionSurface. Only the most recently opened surface is visible and
+ * Single stack for every modal/sheet surface. Only the most recently opened surface is visible and
  * interactive; the rest wait underneath (inert + hidden) so Ask / Trust / Example / Wiki review
  * never collide, and Escape only reaches the top layer.
  */

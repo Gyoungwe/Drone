@@ -83,7 +83,10 @@ describe("V2 SettingsSheet", () => {
 		expect(useSettingsStore.getState().open).toBe(false);
 
 		open("about");
-		fireEvent.pointerDown(screen.getByTestId("v2-settings"));
+		const dialog = screen.getByTestId("v2-settings");
+		expect(dialog.tagName).toBe("DIALOG");
+		expect(dialog.getAttribute("closedby")).toBe("any");
+		fireEvent(dialog, new Event("close"));
 		expect(useSettingsStore.getState().open).toBe(false);
 	});
 });

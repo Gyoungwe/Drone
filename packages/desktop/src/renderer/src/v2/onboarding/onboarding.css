@@ -1,54 +1,10 @@
 /*
- * V2 精简三步首次启动初始化引导（原生 <dialog> + 顶层模态 + 滚动链隔离）。
- * 严格遵循 modern-web-guidance: dialog & prevent-page-scroll-under-modal-dialog。
+ * V2 精简三步首次启动初始化引导（外壳统一走 EditorialModal 原生 <dialog closedby="any">）。
  */
 
-dialog.v2-onboarding {
-	inset: 0;
-	margin: auto;
-	padding: 0;
-	border: 1px solid var(--color-border-strong, var(--color-border));
-	border-radius: 16px;
-	background: var(--color-surface);
-	color: var(--color-ink);
-	font-family: var(--v2-font-ui, system-ui, sans-serif);
+dialog.em-dialog.v2-onboarding {
 	inline-size: min(560px, calc(100vw - 32px));
 	max-block-size: min(84dvh, calc(100dvh - 32px));
-	box-shadow: var(--v2-pop-shadow, 0 18px 48px -18px oklch(0 0 0 / 0.28));
-}
-
-dialog.v2-onboarding[open] {
-	display: flex;
-	flex-direction: column;
-	overflow: hidden;
-}
-
-dialog.v2-onboarding:modal {
-	overscroll-behavior: contain;
-}
-
-dialog.v2-onboarding:focus,
-dialog.v2-onboarding:focus-visible {
-	outline: none;
-}
-
-dialog.v2-onboarding :focus-visible {
-	outline: 1.5px solid var(--v2-ink-muted, color-mix(in oklab, var(--color-ink) 35%, transparent));
-	outline-offset: 2px;
-}
-
-.v2-ob-close:focus:not(:focus-visible) {
-	outline: none;
-}
-
-dialog.v2-onboarding::backdrop {
-	overflow: hidden;
-	overscroll-behavior: contain;
-	background: oklch(0 0 0 / 0.24);
-}
-
-[data-theme="dark"] dialog.v2-onboarding::backdrop {
-	background: rgb(9 17 29 / 0.65);
 }
 
 .v2-ob-head {

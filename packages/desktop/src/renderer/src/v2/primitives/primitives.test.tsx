@@ -1,0 +1,175 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import React from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+	ActionChip,
+	CountBadge,
+	EditorialSheet,
+	FilterPillGroup,
+	Fold,
+	InlineBanner,
+	MetaTag,
+	PopoverCard,
+	Segmented,
+	Select,
+	UnderlineTabs,
+	V2Button,
+} from "./index";
+
+vi.stubGlobal("React", React);
+
+afterEach(() => {
+	cleanup();
+});
+
+describe("V2 shared primitives", () => {
+	it("V2Button applies variant, size (including touch), and iconOnly classes", () => {
+		const onClick = vi.fn();
+		render(
+			<V2Button variant="primary" size="touch" iconOnly aria-label="执行" onClick={onClick}>
+				+
+			</V2Button>,
+		);
+		const btn = screen.getByRole("button", { name: "执行" });
+		expect(btn.className).toContain("v2-btn--primary");
+		expect(btn.className).toContain("v2-btn--touch");
+		expect(btn.className).toContain("is-icon-only");
+		fireEvent.click(btn);
+		expect(onClick).toHaveBeenCalledOnce();
+	});
+
+	it("UnderlineTabs supports click and ArrowRight/ArrowLeft keyboard navigation", () => {
+		const onChange = vi.fn();
+		render(
+			<UnderlineTabs
+				ariaLabel="知识库视图"
+				value="knowledge"
+				onChange={onChange}
+				tabs={[
+					{ id: "knowledge", label: "知识库", count: 12 },
+					{ id: "wiki", label: "Wiki", count: 4 },
+					{ id: "memory", label: "记忆" },
+				]}
+			/>,
+		);
+		const tabs = screen.getAllByRole("tab");
+		expect(tabs[0]?.getAttribute("aria-selected")).toBe("true");
+		fireEvent.keyDown(tabs[0]!, { key: "ArrowRight" });
+		expect(onChange).toHaveBeenCalledWith("wiki");
+		fireEvent.keyDown(tabs[0]!, { key: "ArrowLeft" });
+		expect(onChange).toHaveBeenCalledWith("memory");
+	});
+
+	it("FilterPillGroup renders single-select radiogroup and multi-select pressed buttons", () => {
+		const onToggle = vi.fn();
+		const { rerender } = render(
+			<FilterPillGroup
+				mode="single"
+				ariaLabel="分类"
+				onToggle={onToggle}
+				items={[
+					{ id: "all", label: "全部", count: 5, active: true },
+					{ id: "pdf", label: "PDF", count: 2, active: false },
+				]}
+			/>,
+		);
+		expect(screen.getByRole("radiogroup", { name: "分类" })).toBeTruthy();
+		fireEvent.click(screen.getByRole("radio", { name: /PDF/ }));
+		expect(onToggle).toHaveBeenCalledWith("pdf");
+
+		rerender(
+			<FilterPillGroup
+				mode="multi"
+				ariaLabel="模型"
+				onToggle={onToggle}
+				items={[{ id: "sonnet", label: "Sonnet", active: true }]}
+			/>,
+		);
+		expect(screen.getByRole("button", { name: "Sonnet" }).getAttribute("aria-pressed")).toBe("true");
+	});
+
+	it("ActionChip, MetaTag, and CountBadge render semantic markup and interactive variants", () => {
+		const onClick = vi.fn();
+		render(
+			<div>
+				<ActionChip label="默认模型" caret active onClick={onClick} />
+				<MetaTag tone="accent" onClick={onClick}>
+					[[RNA-seq]]
+				</MetaTag>
+				<CountBadge count={7} tone="warn" ariaLabel="7 条待定" testId="cbadge-1" />
+			</div>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "默认模型" }));
+		fireEvent.click(screen.getByRole("button", { name: "[[RNA-seq]]" }));
+		expect(onClick).toHaveBeenCalledTimes(2);
+		expect(screen.getByTestId("cbadge-1").textContent).toContain("7");
+	});
+
+	it("Fold renders native details/summary and InlineBanner sets status/alert role", () => {
+		const onToggle = vi.fn();
+		render(
+			<div>
+				<Fold summary="高级设置" defaultOpen onToggle={onToggle} testId="fold-1">
+					<p>折叠正文</p>
+				</Fold>
+				<InlineBanner tone="warn" title="注意" testId="banner-1">
+					需要确认
+				</InlineBanner>
+				<InlineBanner tone="info" testId="banner-2">
+					提示信息
+				</InlineBanner>
+			</div>,
+		);
+		expect(screen.getByTestId("fold-1").tagName).toBe("DETAILS");
+		expect(screen.getByTestId("banner-1").getAttribute("role")).toBe("alert");
+		expect(screen.getByTestId("banner-2").getAttribute("role")).toBe("status");
+	});
+
+	it("PopoverCard sets native popover attribute and anchor positioning style", () => {
+		render(
+			<PopoverCard id="pop-1" mode="auto" anchorName="--trigger-1" placement="top-end" open testId="pop">
+				浮层内容
+			</PopoverCard>,
+		);
+		const pop = screen.getByTestId("pop");
+		expect(pop.getAttribute("popover")).toBe("auto");
+		expect(pop.getAttribute("data-placement")).toBe("top-end");
+	});
+
+	it("EditorialSheet renders native dialog with closedby=any and enhanced Segmented/Select work", () => {
+		const onClose = vi.fn();
+		const onSeg = vi.fn();
+		const onSel = vi.fn();
+		render(
+			<EditorialSheet open onClose={onClose} ariaLabel="大浮层" testId="sheet-1">
+				<Segmented
+					label="视图"
+					size="sm"
+					fullWidth
+					value="a"
+					onChange={onSeg}
+					options={[
+						{ value: "a", label: "A", count: 3 },
+						{ value: "b", label: "B" },
+					]}
+				/>
+				<Select
+					label="排序"
+					size="sm"
+					placeholder="请选择"
+					value=""
+					onChange={onSel}
+					options={[{ value: "recent", label: "最近" }]}
+				/>
+			</EditorialSheet>,
+		);
+		const dialog = screen.getByTestId("sheet-1");
+		expect(dialog.tagName).toBe("DIALOG");
+		expect(dialog.getAttribute("closedby")).toBe("any");
+		fireEvent.click(screen.getByRole("button", { name: /B/ }));
+		expect(onSeg).toHaveBeenCalledWith("b");
+		fireEvent.change(screen.getByRole("combobox", { name: "排序" }), { target: { value: "recent" } });
+		expect(onSel).toHaveBeenCalledWith("recent");
+	});
+});

@@ -246,14 +246,6 @@
 	border-radius: 0;
 }
 
-.v2-canvas.is-mobile .v2-shell-aside.is-drawer {
-	inset: 0 0 0 auto;
-	inline-size: min(100%, 380px);
-	border-radius: 0;
-	border-inline-end: 0;
-	border-block: 0;
-}
-
 .v2-canvas.is-mobile .v2-home {
 	padding: 16px 12px;
 }
@@ -272,16 +264,27 @@
 	flex-wrap: wrap;
 }
 
-.v2-canvas.is-mobile .v2-set-scrim {
-	padding: 0;
+@media (max-width: 767px) {
+	dialog.em-sheet.v2-set-sheet {
+		flex-direction: column;
+		inline-size: 100vw;
+		block-size: 100dvh;
+	}
+	.v2-set-close-kbd {
+		display: none;
+	}
 }
 
-.v2-canvas.is-mobile .v2-set-sheet {
+.v2-canvas.is-mobile dialog.em-sheet.v2-set-sheet {
 	flex-direction: column;
-	inline-size: 100%;
+	inline-size: 100vw;
 	block-size: 100dvh;
 	border: 0;
 	border-radius: 0;
+}
+
+.v2-canvas.is-mobile .v2-set-close-kbd {
+	display: none;
 }
 
 .v2-canvas.is-mobile .v2-set-rail {
