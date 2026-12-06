@@ -1,0 +1,238 @@
+/* 日程页：月/周双视图切换、周视图时间轴、手动计划徽章与原生 <dialog closedby="any"> 快速新建弹窗 */
+
+.v2-sch-cal-controls {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.v2-sch-unit-pills,
+.v2-sch-mode-pills {
+	display: inline-flex;
+	padding: 2px;
+	border: 1px solid var(--color-border);
+	border-radius: 999px;
+	background: var(--color-surface);
+}
+
+.v2-sch-unit-pill,
+.v2-sch-mode-pill {
+	height: 24px;
+	padding: 0 11px;
+	border: 0;
+	border-radius: 999px;
+	background: transparent;
+	font: inherit;
+	font-size: 11.5px;
+	color: var(--color-ink-dim);
+	cursor: pointer;
+}
+
+.v2-sch-unit-pill[aria-pressed="true"],
+.v2-sch-mode-pill[aria-pressed="true"] {
+	background: var(--color-ink);
+	color: var(--color-on-ink);
+	font-weight: 500;
+}
+
+.v2-sch-day-right {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.v2-sch-day-add {
+	opacity: 0;
+	font-size: 12px;
+	line-height: 1;
+	color: var(--color-ink-dim);
+	transition: opacity 0.12s ease;
+}
+
+.v2-sch-day:hover .v2-sch-day-add,
+.v2-sch-day.is-selected .v2-sch-day-add {
+	opacity: 1;
+}
+
+.v2-sch-ev-manual {
+	flex: none;
+	width: 6px;
+	height: 6px;
+	border-radius: 2px;
+	border: 1.5px solid var(--color-accent);
+	background: color-mix(in oklab, var(--color-accent) 20%, transparent);
+}
+
+.v2-sch-ev.is-manual {
+	border-color: color-mix(in oklab, var(--color-accent) 42%, var(--color-border));
+	background: color-mix(in oklab, var(--color-accent) 8%, var(--color-canvas));
+}
+
+.v2-sch-ev.is-done {
+	opacity: 0.62;
+	text-decoration: line-through;
+}
+
+/* ── 周视图时间轴 ── */
+.v2-sch-wk-grid {
+	display: grid;
+	grid-template-columns: 62px repeat(7, minmax(0, 1fr));
+	gap: 1px;
+	background: var(--color-border);
+	max-height: 520px;
+	overflow-y: auto;
+}
+
+.v2-sch-wk-row-wrap {
+	display: contents;
+}
+
+.v2-sch-wk-corner,
+.v2-sch-wk-head {
+	padding: 8px 6px;
+	background: var(--color-canvas);
+	font-size: 11px;
+	color: var(--color-ink-dim);
+	border: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	cursor: pointer;
+}
+
+.v2-sch-wk-head.is-selected {
+	background: var(--color-hover);
+	color: var(--color-ink);
+	font-weight: 600;
+}
+
+.v2-sch-wk-time {
+	padding: 6px 8px;
+	background: var(--color-canvas);
+	font-size: 10.5px;
+	color: var(--color-ink-faint);
+	text-align: right;
+}
+
+.v2-sch-wk-slot {
+	min-height: 36px;
+	padding: 3px 4px;
+	border: 0;
+	background: var(--color-surface);
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	text-align: left;
+	cursor: pointer;
+}
+
+.v2-sch-wk-slot:hover {
+	background: var(--color-hover);
+}
+
+.v2-sch-wk-card {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 3px 6px;
+	border: 1px solid var(--color-border);
+	border-radius: 5px;
+	background: var(--color-canvas);
+	font-size: 10.5px;
+	color: var(--color-ink);
+	min-width: 0;
+}
+
+.v2-sch-wk-card.is-manual {
+	border-color: color-mix(in oklab, var(--color-accent) 45%, var(--color-border));
+	background: color-mix(in oklab, var(--color-accent) 10%, var(--color-canvas));
+}
+
+/* ── 手动计划行 ── */
+.v2-sch-manual-check {
+	margin-top: 4px;
+	accent-color: var(--color-ink);
+	cursor: pointer;
+}
+
+.v2-sch-manual-head {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.v2-sch-manual-title {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--color-ink);
+}
+
+.v2-sch-manual-row.is-done .v2-sch-manual-title {
+	text-decoration: line-through;
+	opacity: 0.6;
+}
+
+.v2-sch-manual-actions {
+	display: inline-flex;
+	gap: 6px;
+	flex: none;
+}
+
+/* ── 原生 <dialog closedby="any"> 快速新建弹窗 ── */
+.v2-sch-dialog {
+	width: min(560px, calc(100vw - 32px));
+	max-height: calc(100vh - 48px);
+	padding: 0;
+	border: 1px solid var(--color-border-strong);
+	border-radius: var(--radius-lg);
+	background: var(--color-surface);
+	color: var(--color-ink);
+	box-shadow: 0 18px 48px rgba(0, 0, 0, 0.22);
+	overflow: hidden;
+}
+
+.v2-sch-dialog::backdrop {
+	background: rgba(0, 0, 0, 0.42);
+	backdrop-filter: blur(2px);
+}
+
+.v2-sch-dialog-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: var(--space-4) var(--space-5);
+	border-bottom: 1px solid var(--color-border);
+	background: var(--color-canvas);
+}
+
+.v2-sch-dialog-title {
+	margin: 0;
+	font-size: 15px;
+	font-weight: 600;
+}
+
+.v2-sch-dialog-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-3);
+	padding: var(--space-4) var(--space-5);
+	max-height: 62vh;
+	overflow-y: auto;
+}
+
+.v2-sch-time-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: var(--space-3);
+}
+
+.v2-sch-dialog-foot {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--space-2);
+	padding: var(--space-3) var(--space-5);
+	border-top: 1px solid var(--color-border);
+	background: var(--color-canvas);
+}

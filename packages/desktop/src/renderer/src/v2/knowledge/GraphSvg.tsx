@@ -13,6 +13,7 @@ import {
 import { onNodePointerDown } from "./graph-pointer";
 import type { WikiEdge, WikiNode } from "./types";
 import type { KnView } from "./use-kn-view";
+import { sanitizeWikiNodeTitle, useWikiNodeNames } from "./wiki-node-names";
 
 /** 图谱 SVG 内容：箭头定义、二次贝塞尔语义边（带流动光珠与关系标签）、主枢纽 / 卫星节点。 */
 
@@ -120,14 +121,16 @@ function DegreeBadge({ r, degree }: { r: number; degree: number }) {
 	);
 }
 
-function NodeBody({ view, node }: { view: KnView; node: WikiNode }) {
+function NodeBody({ view, node, displayName }: { view: KnView; node: WikiNode; displayName: string }) {
 	const t = useT();
 	const selected = node.id === view.nav.selectedWikiId;
 	const hub = node.tier === "hub";
 	const r = nodeRadius(node, selected);
 	const tone = nodeTone(node);
+	const fullTitle = `${displayName} · ${node.slug} (${node.kind})`;
 	return (
 		<>
+			<title>{fullTitle}</title>
 			{selected && <circle className="v2-kn-halo" r={r + 11} stroke={tone} />}
 			{hub && <HubDecor node={node} r={r} tone={tone} />}
 			<circle
@@ -145,7 +148,7 @@ function NodeBody({ view, node }: { view: KnView; node: WikiNode }) {
 				className="v2-kn-node-slug"
 				data-strong={selected || hub || undefined}
 			>
-				[[{node.slug}]]
+				{displayName}
 			</text>
 			<text y={r + 30} textAnchor="middle" className="v2-kn-node-kind">
 				{node.kind}
@@ -157,6 +160,7 @@ function NodeBody({ view, node }: { view: KnView; node: WikiNode }) {
 
 export function GraphNodes({ view }: { view: KnView }) {
 	const { physics, patch } = view;
+	const nodeNames = useWikiNodeNames(view.derived.nodes);
 	const hover = (id: string | null) => {
 		if (!physics.drag.current) patch({ hoveredWikiId: id });
 	};
@@ -174,7 +178,7 @@ export function GraphNodes({ view }: { view: KnView }) {
 					onPointerLeave={() => hover(null)}
 					onPointerDown={(e) => onNodePointerDown(view, n, e)}
 				>
-					<NodeBody view={view} node={n} />
+					<NodeBody view={view} node={n} displayName={nodeNames.get(n.id) ?? sanitizeWikiNodeTitle(n.slug)} />
 				</g>
 			))}
 		</g>

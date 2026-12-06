@@ -1,7 +1,7 @@
 import type { KnowledgeSkeletonResult } from "@drone/shared";
 import { useState } from "react";
 import { getPi } from "../../api";
-import { useT } from "../../i18n";
+import { useI18nStore, useT } from "../../i18n";
 import { stripIpcErrorPrefix } from "../../lib/format";
 import { pushToast } from "../../stores/toasts";
 import { useUiStore } from "../../stores/ui";
@@ -42,6 +42,7 @@ async function runOpenVaultDir(view: KnView, t: ReturnType<typeof useT>): Promis
 /** 已绑定知识库的紧凑能力入口条：体检与整理审核、补齐导航骨架、蚂蚁概念抽取、打开目录、WebDAV 同步与策略。 */
 export function KnowledgeCapabilitiesStrip({ view }: { view: KnView }) {
 	const t = useT();
+	const isEn = useI18nStore((s) => s.language === "en");
 	const [busyKey, setBusyKey] = useState<string | null>(null);
 	if (view.vault.kind !== "ready" || view.nav.layer === "memory") return null;
 
@@ -109,6 +110,15 @@ export function KnowledgeCapabilitiesStrip({ view }: { view: KnView }) {
 			</button>
 			<button type="button" className="v2-kn-cap-item" onClick={handleOpenSync} data-testid="v2-kn-cap-sync">
 				<span>{t("memoryPage.v2.capabilities.sync")}</span>
+			</button>
+			<button
+				type="button"
+				className="v2-kn-cap-item"
+				title={isEn ? "Deep-read & consolidate notes · Jev clustering" : "精读全文归并重组 · 支持 Jev 聚类"}
+				onClick={() => view.setVaultModal("deep-tidy")}
+				data-testid="v2-kn-cap-deep-tidy"
+			>
+				<span>{isEn ? "Deep Content Tidy" : "深度内容整理"}</span>
 			</button>
 		</nav>
 	);

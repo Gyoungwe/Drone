@@ -134,7 +134,7 @@ describe("KnowledgeMemoryView (pi-knowledge read topic)", () => {
 		expect(screen.getByRole("heading", { name: "知识与记忆" })).toBeTruthy();
 		const graph = screen.getByRole("img", { name: "科研概念 Wiki 关系网" });
 		await waitFor(() => expect(graph.querySelectorAll("[data-node-id]")).toHaveLength(3));
-		expect(within(graph).getByText("[[QC 口径]]")).toBeTruthy();
+		expect(within(graph).getByText("QC 口径")).toBeTruthy();
 		expect(screen.getByRole("status").textContent).toBe("「Lab Vault」· 项目 liver-hcc · 3 篇笔记");
 		expect(window.pi.knowledgeRead).toHaveBeenCalledWith({ query: "overview", cwd: "/work/liver-hcc" });
 		expect(window.pi.knowledgeRead).toHaveBeenCalledWith({
