@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
 	hasTrustRequiringProjectResources,
 	loadSkillsFromDir,
@@ -14,9 +14,11 @@ export interface LiveSkillsCache {
 	projectPiTrusted?: boolean;
 }
 
+const realpathNative = realpathSync.native ?? realpathSync;
+
 function canonicalPath(filePath: string): string {
 	try {
-		return realpathSync(filePath);
+		return realpathNative(filePath);
 	} catch {
 		return resolve(filePath);
 	}
@@ -24,7 +26,7 @@ function canonicalPath(filePath: string): string {
 
 function isUnderDir(filePath: string, dir: string): boolean {
 	const rel = relative(canonicalPath(dir), canonicalPath(filePath));
-	return rel === "" || (!rel.startsWith("..") && !rel.startsWith("/"));
+	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 function readTrustDecision(agentDir: string, cwd: string): boolean | null {
