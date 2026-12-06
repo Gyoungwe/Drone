@@ -1,3 +1,4 @@
+import type { RefObject } from "react";
 import { useI18nStore } from "../../i18n";
 import {
 	type AnnotationMode,
@@ -9,6 +10,9 @@ import {
 import { useLitCopy } from "./literature-copy";
 
 export interface AnnotationPopoverPanelProps {
+	popoverId: string;
+	popoverRef: RefObject<HTMLDivElement | null>;
+	onToggle: (open: boolean) => void;
 	tool: AnnotationToolState;
 	onChange: (next: AnnotationToolState) => void;
 	highlightOnTranslate: boolean;
@@ -55,6 +59,9 @@ function MorandiSwatchPicker({
 
 /** 标记工具浮层：高亮 / 下划线（莫兰迪色板 + 三档粗细）/ 文字批注 + 译后自动高亮。 */
 export function AnnotationPopoverPanel({
+	popoverId,
+	popoverRef,
+	onToggle,
 	tool,
 	onChange,
 	highlightOnTranslate,
@@ -81,10 +88,14 @@ export function AnnotationPopoverPanel({
 
 	return (
 		<div
-			className="v2-lit-tool-popover"
+			id={popoverId}
+			ref={popoverRef}
+			popover="auto"
+			className="v2-lit-tool-popover is-anchor-annotate"
 			data-testid="lit-annotate-popover"
 			role="dialog"
 			aria-label={copy.mark.label}
+			onToggle={(event) => onToggle(event.newState === "open")}
 		>
 			<div className="v2-lit-popover-section">
 				<div className="v2-lit-popover-seg">

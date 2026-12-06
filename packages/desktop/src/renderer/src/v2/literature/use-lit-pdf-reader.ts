@@ -9,7 +9,8 @@ import {
 import PdfWorker from "pdfjs-dist/build/pdf.worker.mjs?worker";
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
-import type { PdfTextSpan } from "../knowledge/use-pdf-reader";
+import { cropFiguresFromCanvas, extractPdfFigureRegions, type PdfFigureCrop } from "./pdf-figure-crops";
+import type { LitPdfTextSpan } from "./pdf-layout-blocks";
 
 /**
  * 文献专用 PDF 渲染 Hook（根治目录跳页重影）：
@@ -38,20 +39,29 @@ export function decodeLitPdfData(src: string): Uint8Array {
 async function extractTextSpans(
 	pdfPage: PDFPageProxy,
 	viewport: ReturnType<PDFPageProxy["getViewport"]>,
-): Promise<PdfTextSpan[]> {
+): Promise<LitPdfTextSpan[]> {
 	const content = await pdfPage.getTextContent();
-	const spans: PdfTextSpan[] = [];
+	const styles = (content as { styles?: Record<string, { fontFamily?: string }> }).styles ?? {};
+	const spans: LitPdfTextSpan[] = [];
 	content.items.forEach((item, idx) => {
 		if (!("str" in item) || !item.str.trim()) return;
 		const tx = Util.transform(viewport.transform, item.transform);
 		const fontSize = Math.max(8, Math.hypot(tx[2] ?? 0, tx[3] ?? 0));
+		const fontName = "fontName" in item && typeof item.fontName === "string" ? item.fontName : undefined;
+		const family = fontName ? (styles[fontName]?.fontFamily ?? "") : "";
+		const fontMeta = `${fontName ?? ""} ${family}`;
+		const rawHeight = "height" in item && typeof item.height === "number" ? item.height * viewport.scale : 0;
 		spans.push({
 			key: `${idx}:${item.str.slice(0, 12)}`,
 			str: item.str,
 			left: tx[4] ?? 0,
 			top: (tx[5] ?? 0) - fontSize,
 			fontSize,
+			height: Math.max(fontSize, rawHeight),
 			width: Math.max(0, item.width * viewport.scale),
+			fontName,
+			isBold: /bold|black|heavy|demi|semibold|medi/i.test(fontMeta),
+			isItalic: /italic|oblique/i.test(fontMeta),
 		});
 	});
 	return spans;
@@ -122,7 +132,7 @@ async function renderSinglePdfPage(args: {
 		onBaseWidth: (w: number) => void;
 		onScaleSync: (s: number) => void;
 	};
-}): Promise<{ width: number; height: number; spans: PdfTextSpan[] } | null> {
+}): Promise<{ width: number; height: number; spans: LitPdfTextSpan[]; figures: PdfFigureCrop[] } | null> {
 	const prevTask = args.activeTaskRef.current;
 	if (prevTask) {
 		args.activeTaskRef.current = null;
@@ -144,8 +154,13 @@ async function renderSinglePdfPage(args: {
 	const dpr = window.devicePixelRatio || 1;
 	args.canvas.width = Math.floor(viewport.width * dpr);
 	args.canvas.height = Math.floor(viewport.height * dpr);
-	args.canvas.style.width = `${viewport.width}px`;
-	args.canvas.style.height = `${viewport.height}px`;
+	if (args.canvas.dataset.fitContainer === "true") {
+		args.canvas.style.width = "100%";
+		args.canvas.style.height = "auto";
+	} else {
+		args.canvas.style.width = `${viewport.width}px`;
+		args.canvas.style.height = `${viewport.height}px`;
+	}
 	const ctx = args.canvas.getContext("2d");
 	if (!ctx) throw new Error("Canvas 2D context is unavailable");
 	ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -157,9 +172,15 @@ async function renderSinglePdfPage(args: {
 		...(dpr !== 1 ? { transform: [dpr, 0, 0, dpr, 0, 0] } : {}),
 	});
 	args.activeTaskRef.current = task;
-	const [spans] = await Promise.all([extractTextSpans(pdfPage, viewport), task.promise]);
+	const [spans, figureRegions] = await Promise.all([
+		extractTextSpans(pdfPage, viewport),
+		extractPdfFigureRegions(pdfPage, viewport),
+		task.promise,
+	]);
 	if (args.activeTaskRef.current === task) args.activeTaskRef.current = null;
-	return args.isStale() ? null : { width: viewport.width, height: viewport.height, spans };
+	if (args.isStale()) return null;
+	const figures = cropFiguresFromCanvas(args.canvas, figureRegions, args.safePage);
+	return { width: viewport.width, height: viewport.height, spans, figures };
 }
 
 /** 取消并等待上一个 RenderTask 彻底结束后再清空画布并渲染新页，防止并发绘制产生重影。 */
@@ -169,14 +190,27 @@ export function useGhostFreePdfRender(opts: {
 	scale: number;
 	fitWidth: boolean;
 	canvasRef: RefObject<HTMLCanvasElement | null>;
+	renderKey?: string | number;
 	computeFitScale: (w: number) => number;
 	onBaseWidth: (w: number) => void;
 	onScaleSync: (s: number) => void;
 	onError: (msg: string) => void;
 }) {
-	const { pdf, page, scale, fitWidth, canvasRef, computeFitScale, onBaseWidth, onScaleSync, onError } = opts;
+	const {
+		pdf,
+		page,
+		scale,
+		fitWidth,
+		canvasRef,
+		renderKey = 0,
+		computeFitScale,
+		onBaseWidth,
+		onScaleSync,
+		onError,
+	} = opts;
 	const [pageSize, setPageSize] = useState({ width: 612, height: 792 });
-	const [spans, setSpans] = useState<PdfTextSpan[]>([]);
+	const [spans, setSpans] = useState<LitPdfTextSpan[]>([]);
+	const [figures, setFigures] = useState<PdfFigureCrop[]>([]);
 	const [rendering, setRendering] = useState(false);
 	const activeTaskRef = useRef<RenderTask | null>(null);
 	const genRef = useRef(0);
@@ -184,12 +218,14 @@ export function useGhostFreePdfRender(opts: {
 	callbacksRef.current = { computeFitScale, onBaseWidth, onScaleSync, onError };
 
 	useEffect(() => {
+		void renderKey;
 		const canvas = canvasRef.current;
 		if (!pdf || !canvas) return;
 		const gen = ++genRef.current;
 		const safePage = Math.min(Math.max(1, page), Math.max(1, pdf.numPages));
 		setRendering(true);
 		setSpans([]);
+		setFigures([]);
 		void renderSinglePdfPage({
 			pdf,
 			safePage,
@@ -204,6 +240,7 @@ export function useGhostFreePdfRender(opts: {
 				if (!res) return;
 				setPageSize({ width: res.width, height: res.height });
 				setSpans(res.spans);
+				setFigures(res.figures);
 				setRendering(false);
 			})
 			.catch((reason: unknown) => {
@@ -220,9 +257,9 @@ export function useGhostFreePdfRender(opts: {
 				// ignore
 			}
 		};
-	}, [pdf, page, scale, fitWidth, canvasRef]);
+	}, [pdf, page, scale, fitWidth, canvasRef, renderKey]);
 
-	return { pageSize, spans, rendering };
+	return { pageSize, spans, figures, rendering };
 }
 
 export function useLitPdfReaderState(
@@ -232,6 +269,7 @@ export function useLitPdfReaderState(
 	stageRef: RefObject<HTMLDivElement | null>,
 	canvasRef: RefObject<HTMLCanvasElement | null>,
 	initialPage = 1,
+	renderKey: string | number = 0,
 ) {
 	const [page, setPage] = useState(() => normalizePage(initialPage));
 	const [scale, setScale] = useState(1);
@@ -278,6 +316,7 @@ export function useLitPdfReaderState(
 		scale,
 		fitWidth,
 		canvasRef,
+		renderKey,
 		computeFitScale,
 		onBaseWidth: setBaseWidth,
 		onScaleSync: setScale,

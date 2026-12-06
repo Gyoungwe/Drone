@@ -10,7 +10,11 @@ import { SelectionFloatBar } from "../knowledge/ReaderHighlightBar";
 import type { ReaderHighlight } from "../knowledge/types";
 import { type ActiveSelection, useReaderHighlights } from "../knowledge/use-reader-highlights";
 import { LiteratureAnnotationsOverlay } from "./LiteratureAnnotationsOverlay";
-import { groupPdfSpansToBlocks, LiteratureParallelView, splitMarkdownBlocks } from "./LiteratureParallelView";
+import {
+	buildPdfParallelBlocks,
+	LiteratureParallelView,
+	splitMarkdownBlocks,
+} from "./LiteratureParallelView";
 import { type AnnotationToolState, useLiteratureAnnotations } from "./literature-annotations";
 import { extractMarkdownSections, type PaperSection, usePdfSections } from "./literature-sections";
 import type { RecentPaper } from "./literature-storage";
@@ -158,6 +162,7 @@ function usePdfCanvasState(props: SharedCanvasCallbacks, unavailable: string) {
 		stageRef,
 		canvasRef,
 		paper.initialPage ?? 1,
+		props.parallelMode ? "parallel" : "single",
 	);
 	const contentKey = `${st.pdf ? "ready" : "loading"}:${st.page}:${st.scale}:${st.spans.length}`;
 	const hl = useReaderHighlights(`lit:${paper.path}`, stageRef, `p.${st.page}`, contentKey);
@@ -183,29 +188,25 @@ function usePdfCanvasState(props: SharedCanvasCallbacks, unavailable: string) {
 	return { stageRef, canvasRef, st, hl, ann, flow };
 }
 
+function ReaderStatus({ text, isError }: { text: string; isError?: boolean }) {
+	return (
+		<div className={`v2-kn-pdf-state${isError ? " is-error" : ""}`} role={isError ? "alert" : "status"}>
+			{text}
+		</div>
+	);
+}
+
 function PdfLiteratureCanvas(props: SharedCanvasCallbacks) {
 	const t = useT();
 	const unavailable = t("memoryPage.v2.reader.pdfUnavailable");
 	const { stageRef, canvasRef, st, hl, ann, flow } = usePdfCanvasState(props, unavailable);
 	const parallelBlocks = useMemo(
-		() => (props.parallelMode ? groupPdfSpansToBlocks(st.spans, st.page) : []),
-		[props.parallelMode, st.page, st.spans],
+		() => (props.parallelMode ? buildPdfParallelBlocks(st.spans, st.figures, st.pageSize, st.page) : []),
+		[props.parallelMode, st.figures, st.page, st.pageSize, st.spans],
 	);
 
-	if (st.loading) {
-		return (
-			<div className="v2-kn-pdf-state" role="status">
-				{t("memoryPage.v2.reader.pdfLoading")}
-			</div>
-		);
-	}
-	if (st.error || !st.pdf) {
-		return (
-			<div className="v2-kn-pdf-state is-error" role="alert">
-				{st.error ?? unavailable}
-			</div>
-		);
-	}
+	if (st.loading) return <ReaderStatus text={t("memoryPage.v2.reader.pdfLoading")} />;
+	if (st.error || !st.pdf) return <ReaderStatus text={st.error ?? unavailable} isError />;
 	return (
 		<div className="v2-lit-pdf-wrap" data-testid="lit-pdf-canvas">
 			<PdfToolbar
@@ -227,15 +228,15 @@ function PdfLiteratureCanvas(props: SharedCanvasCallbacks) {
 				onRemoveAnnotation={ann.removeAnnotation}
 			/>
 			{props.parallelMode ? (
-				<>
-					<canvas ref={canvasRef} className="v2-lit-hidden-canvas" tabIndex={-1} />
-					<LiteratureParallelView
-						paperPath={props.paper.path}
-						paperTitle={props.paper.title}
-						pageLabel={`p.${st.page}`}
-						blocks={parallelBlocks}
-					/>
-				</>
+				<LiteratureParallelView
+					paperPath={props.paper.path}
+					paperTitle={props.paper.title}
+					pageLabel={`p.${st.page}`}
+					blocks={parallelBlocks}
+					pdfCanvasRef={canvasRef}
+					pdfPageSize={st.pageSize}
+					pdfRendering={st.rendering}
+				/>
 			) : (
 				<PdfPageStage
 					key={`pdf-page-${st.page}`}
@@ -280,20 +281,8 @@ function MdLiteratureCanvas(props: SharedCanvasCallbacks) {
 		[hl.highlights, hl.removeHighlight, onHighlightsSync],
 	);
 
-	if (error) {
-		return (
-			<div className="v2-kn-pdf-state is-error" role="alert">
-				{error}
-			</div>
-		);
-	}
-	if (content === null) {
-		return (
-			<div className="v2-kn-pdf-state" role="status">
-				{t("literature.mdLoading")}
-			</div>
-		);
-	}
+	if (error) return <ReaderStatus text={error} isError />;
+	if (content === null) return <ReaderStatus text={t("literature.mdLoading")} />;
 	if (props.parallelMode) {
 		return (
 			<div className="v2-lit-md-parallel-wrap" data-testid="lit-md-canvas">
