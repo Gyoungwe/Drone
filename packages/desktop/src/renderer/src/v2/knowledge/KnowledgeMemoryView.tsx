@@ -3,12 +3,14 @@ import { StreamBar } from "../settings/parts";
 import { WorkbenchShell } from "../shell/WorkbenchShell";
 import { DocReader } from "./DocReader";
 import { InspectorBody, InspectorHeader } from "./Inspector";
+import { KnowledgeCapabilitiesStrip } from "./KnowledgeCapabilitiesStrip";
 import { KnowledgeList } from "./KnowledgeList";
 import { MemoryLayer } from "./MemoryLayer";
 import { LayerToolbar, PageHead } from "./PageHead";
 import type { CognitiveLayer } from "./types";
 import { type KnView, useKnView } from "./use-kn-view";
 import { VaultBindModal } from "./VaultBindModal";
+import { VaultPostBindModal } from "./VaultPostBindModal";
 import { VaultTidyReviewModal } from "./VaultTidyReviewModal";
 import { WikiLayer } from "./WikiLayer";
 import "../settings/settings.css";
@@ -47,6 +49,7 @@ export function KnowledgeMemoryView({ initialLayer = "wiki" }: { initialLayer?: 
 				<div className="v2-kn-col">
 					<PageHead view={view} />
 					<LayerToolbar view={view} />
+					<KnowledgeCapabilitiesStrip view={view} />
 					<div className="v2-kn-stream">
 						<StreamBar active={view.nav.streaming} />
 					</div>
@@ -54,13 +57,28 @@ export function KnowledgeMemoryView({ initialLayer = "wiki" }: { initialLayer?: 
 				</div>
 			</main>
 			{view.vaultModal === "bind" && (
-				<VaultBindModal onClose={() => view.setVaultModal(null)} onBound={() => view.refreshVault()} />
+				<VaultBindModal
+					onClose={() => view.setVaultModal(null)}
+					onBound={(vaultPath) => {
+						view.refreshVault();
+						view.openPostBind(vaultPath);
+					}}
+				/>
+			)}
+			{view.vaultModal === "post-bind" && (
+				<VaultPostBindModal
+					vaultPath={view.postBindVaultPath}
+					onClose={() => view.setVaultModal(null)}
+					onMutated={() => view.refreshVault()}
+					onEnterTidy={() => view.openTidy({ autoScan: true })}
+				/>
 			)}
 			{view.vaultModal === "tidy" && (
 				<VaultTidyReviewModal
 					onClose={() => view.setVaultModal(null)}
 					onMutated={() => view.refreshVault()}
 					onOpenBind={() => view.setVaultModal("bind")}
+					autoScan={view.tidyAutoScan}
 				/>
 			)}
 		</WorkbenchShell>

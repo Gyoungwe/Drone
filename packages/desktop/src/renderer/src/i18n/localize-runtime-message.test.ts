@@ -29,6 +29,22 @@ describe("localizeRuntimeMessage — Antigravity & prefixes", () => {
 				"Antigravity 本地服务进程异常退出（code 1 (SIGTERM)）",
 			],
 			["Starting Antigravity Google login…", "正在启动 Google Antigravity 登录授权…"],
+			["Preparing Antigravity ACP 1.5.2…", "正在准备 Google Antigravity 运行时 1.5.2…"],
+			[
+				"Downloading the Antigravity ACP server (this is a large download)…",
+				"正在下载 Google Antigravity 运行时（文件较大，请稍候）…",
+			],
+			["Downloading Antigravity ACP: 40%", "正在下载 Google Antigravity 运行时：40%"],
+			["Extracting the verified Antigravity ACP runtime…", "正在解压并校验 Google Antigravity 运行时…"],
+			[
+				"Starting the downloaded runtime for ACP validation…",
+				"正在启动并校验已下载的 Google Antigravity 运行时…",
+			],
+			["Antigravity ACP 1.5.2 is ready.", "Google Antigravity 运行时 1.5.2 已就绪"],
+			[
+				"Verified signed runtime manifest for Antigravity ACP 1.5.2.",
+				"已验证 Google Antigravity 1.5.2 签名清单",
+			],
 			["Verifying Gemini API key...", "正在校验 Gemini API 密钥…"],
 			["Gemini API key is required", "请输入 Gemini API 密钥"],
 			[
@@ -46,7 +62,9 @@ describe("localizeRuntimeMessage — Antigravity & prefixes", () => {
 			localizeRuntimeMessage("Open this URL in a browser on your local machine to continue.", "zh"),
 		).toContain("请在本机浏览器中打开上方链接完成 Google 授权");
 	});
+});
 
+describe("localizeRuntimeMessage — prefixes", () => {
 	it("strips Error: and agent executor prefixes and localizes inner API key errors", () => {
 		expect(
 			localizeRuntimeMessage(
@@ -159,6 +177,9 @@ describe("localizeRuntimeMessage — zh to en & idempotency", () => {
 			"Model is no longer available: gpt-404",
 			"Sign in with Google",
 			"本机已登录 (u@example.com)",
+			"Preparing Antigravity ACP 1.5.2…",
+			"Downloading Antigravity ACP: 40%",
+			"Antigravity ACP 1.5.2 is ready.",
 		];
 		for (const sample of samples) {
 			for (const lang of ["zh", "en"] as const) {

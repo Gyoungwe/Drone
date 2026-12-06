@@ -57,4 +57,17 @@ export const enContextView: typeof zhContextView = {
 		project_context: "Instructions intro",
 		skills: "Skills intro",
 	},
+	memoryModule: {
+		title: "Memory module",
+		counts: "Global {global} · Project {project}",
+		manage: "Manage ↗",
+		manageAria: "Open knowledge and memory manager",
+		diskPreviewHeading: "Active long-term memories (none injected this turn)",
+		layerGlobal: "Global",
+		layerProject: "Project",
+		empty:
+			"No long-term memories yet. Important preferences and findings are saved automatically, or click Manage above.",
+		expand: "Expand memory module",
+		collapse: "Collapse memory module",
+	},
 };

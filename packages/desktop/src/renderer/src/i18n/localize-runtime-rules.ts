@@ -37,6 +37,37 @@ export const ANTIGRAVITY_EN_TO_ZH: readonly MessageRule[] = [
 		replace: () => "正在启动 Google Antigravity 登录授权…",
 	},
 	{
+		pattern: /^Preparing Antigravity ACP(?:\s+(.+?))?(?:\.\.\.|…)?$/i,
+		replace: (m) =>
+			m[1] ? `正在准备 Google Antigravity 运行时 ${m[1].trim()}…` : "正在准备 Google Antigravity 运行时…",
+	},
+	{
+		pattern: /^Downloading the Antigravity ACP server(?:\s*\([^)]*\))?(?:\.\.\.|…)?$/i,
+		replace: () => "正在下载 Google Antigravity 运行时（文件较大，请稍候）…",
+	},
+	{
+		pattern: /^Downloading Antigravity ACP:\s*(\d+%)\.?$/i,
+		replace: (m) => `正在下载 Google Antigravity 运行时：${m[1] ?? ""}`,
+	},
+	{
+		pattern: /^Extracting the verified Antigravity ACP runtime(?:\.\.\.|…)?$/i,
+		replace: () => "正在解压并校验 Google Antigravity 运行时…",
+	},
+	{
+		pattern: /^Starting the downloaded runtime for ACP validation(?:\.\.\.|…)?$/i,
+		replace: () => "正在启动并校验已下载的 Google Antigravity 运行时…",
+	},
+	{
+		pattern: /^Antigravity ACP(?:\s+(.+?))?\s+is ready\.?$/i,
+		replace: (m) =>
+			m[1] ? `Google Antigravity 运行时 ${m[1].trim()} 已就绪` : "Google Antigravity 运行时已就绪",
+	},
+	{
+		pattern: /^Verified signed runtime manifest for Antigravity ACP(?:\s+(.+?))?\.?$/i,
+		replace: (m) =>
+			m[1] ? `已验证 Google Antigravity ${m[1].trim()} 签名清单` : "已验证 Google Antigravity 签名清单",
+	},
+	{
 		pattern: /^Verifying Gemini API key(?:\.\.\.|…)?$/i,
 		replace: () => "正在校验 Gemini API 密钥…",
 	},

@@ -39,7 +39,14 @@ export function MobileBootstrapHost() {
 			},
 		});
 		transportRef.current = transport;
-		const welcome = await transport.connect();
+		let welcome: { deviceId: string; accessMode: "collaborate" | "readonly" };
+		try {
+			welcome = await transport.connect();
+		} catch (error) {
+			transport.disconnect();
+			transportRef.current = null;
+			throw error;
+		}
 		useMobileLinkPrefs.getState().setAccessMode(welcome.accessMode);
 		setWindowPi(createPiClient(transport, "darwin"));
 		await Promise.all([

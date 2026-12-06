@@ -83,6 +83,12 @@ export const zhSettingsProviderModels = {
 		reasonMalformed: "响应格式不符",
 		reasonLowConfidence: "判别置信度不足",
 		savedToast: "Jev 决策模型状态已更新",
+		modelsTitle: "可用模型",
+		modelAuto: "自动最新（{model}）",
+		refreshModels: "刷新模型",
+		modelsEmptyHint: "点击测试连接或刷新以拉取可用模型",
+		modelsNeedKeyHint: "保存 API 密钥后可拉取并切换可用模型",
+		modelSwitchedToast: "Jev 决策模型已切换",
 		usageTitle: "当前决策用于的 3 个科研环节",
 		usage1Title: "科研工具与技能目录自动归类",
 		usage1Desc:

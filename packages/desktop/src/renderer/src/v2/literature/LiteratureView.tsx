@@ -5,11 +5,18 @@ import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import type { ReaderHighlight } from "../knowledge/types";
 import { WorkbenchShell } from "../shell/WorkbenchShell";
+import { type BookshelfItem, LiteratureBookshelf, useBookshelfItems } from "./LiteratureBookshelf";
 import { LiteratureCanvas, LiteratureEmptyState, type OpenLiteraturePaper } from "./LiteratureCanvas";
 import { LiteratureSidePane } from "./LiteratureSidePane";
 import { LiteratureSideTabs, LiteratureTopbar, openRecentContextMenu } from "./LiteratureTopbar";
 import type { PaperSection } from "./literature-sections";
-import { type RecentPaper, readRecentPapers } from "./literature-storage";
+import {
+	type RecentPaper,
+	readRecentPapers,
+	removeRecentPaper,
+	togglePinRecentPaper,
+	updateRecentPaperProgress,
+} from "./literature-storage";
 import { type PassageJumpTarget, parsePageNum } from "./passage-jump";
 import {
 	resolveScopedPaperCwd,
@@ -111,30 +118,75 @@ function useEntryFocus(prefs: ReturnType<typeof useLiteraturePrefs>, focusTrailI
 	);
 }
 
-function useLiteratureViewState() {
+function useShelfNavigation(sync: ReturnType<typeof useCanvasSync>) {
+	const cwd = useSessionsStore((state) => state.cwd) || null;
+	const [mode, setMode] = useState<"shelf" | "reader">("shelf");
 	const [recent, setRecent] = useState<RecentPaper[]>(() => readRecentPapers());
 	const [paper, setPaper] = useState<OpenLiteraturePaper | null>(initialPaper);
-	const sync = useCanvasSync();
-	const { currentPage } = sync;
-	const prefs = useLiteraturePrefs();
+	const shelfItems = useBookshelfItems(recent, cwd);
+	const setPaperAndRead = useCallback((next: OpenLiteraturePaper) => {
+		setPaper(next);
+		setMode("reader");
+	}, []);
 	const openPaper = usePaperLoader(
-		setPaper,
+		setPaperAndRead,
 		sync.setCurrentPage,
 		sync.setNumPages,
 		sync.setHighlights,
 		setRecent,
 	);
-	const { companionSessionId, bindCompanionSession } = useCompanionBinding(paper?.path ?? null);
-	const trail = useReadingTrail({ paper, setSideTab: prefs.setSideTab, setSideOpen: prefs.setSideOpen });
+	const handlePageMeta = useCallback(
+		(page: number, total: number | null) => {
+			sync.handlePageMeta(page, total);
+			if (paper?.ext === "PDF" && total !== null) {
+				setRecent(updateRecentPaperProgress(paper.path, page, total));
+			}
+		},
+		[paper?.ext, paper?.path, sync.handlePageMeta],
+	);
+	const handleRemoveRecent = useCallback((path: string) => {
+		setRecent(removeRecentPaper(path));
+		setPaper((prev) => (prev?.path === path ? null : prev));
+	}, []);
+	const handleTogglePin = useCallback((path: string) => setRecent(togglePinRecentPaper(path)), []);
+	const handleOpenShelfItem = useCallback(
+		(item: BookshelfItem) =>
+			openPaper({ path: item.path, title: item.title, page: item.lastPage, cwd: item.cwd }),
+		[openPaper],
+	);
+	return {
+		mode,
+		setMode,
+		recent,
+		shelfItems,
+		paper,
+		openPaper,
+		handlePageMeta,
+		handleRemoveRecent,
+		handleTogglePin,
+		handleOpenShelfItem,
+	};
+}
+
+function useLiteratureViewState() {
+	const sync = useCanvasSync();
+	const shelf = useShelfNavigation(sync);
+	const prefs = useLiteraturePrefs();
+	const { companionSessionId, bindCompanionSession } = useCompanionBinding(shelf.paper?.path ?? null);
+	const trail = useReadingTrail({
+		paper: shelf.paper,
+		setSideTab: prefs.setSideTab,
+		setSideOpen: prefs.setSideOpen,
+	});
 	const trailEntries = useMemo(
 		() => buildReadingTrail(trail.notes, trail.anchors),
 		[trail.notes, trail.anchors],
 	);
-	const jump = useJumpTarget(paper?.path ?? null);
+	const jump = useJumpTarget(shelf.paper?.path ?? null);
 	const dispatch = useLiteratureDispatchActions({
-		paper,
-		currentPage,
-		openPaper,
+		paper: shelf.paper,
+		currentPage: sync.currentPage,
+		openPaper: shelf.openPaper,
 		companionSessionId,
 		bindCompanionSession,
 		setSideTab: prefs.setSideTab,
@@ -147,13 +199,12 @@ function useLiteratureViewState() {
 		prefs.setDragging(false);
 		const file = event.dataTransfer.files?.[0];
 		const droppedPath = file ? extractDroppedFilePath(file) : null;
-		if (droppedPath && file) openPaper({ path: droppedPath, title: file.name });
+		if (droppedPath && file) shelf.openPaper({ path: droppedPath, title: file.name });
 	};
 	return {
-		recent,
-		paper,
+		...shelf,
 		companionSessionId,
-		page: { current: currentPage, total: sync.numPages },
+		page: { current: sync.currentPage, total: sync.numPages },
 		sections: sync.sections,
 		setSections: sync.setSections,
 		prefs,
@@ -163,8 +214,6 @@ function useLiteratureViewState() {
 		focusEntry,
 		highlights: sync.highlights,
 		removeHighlightRef: sync.removeHighlightRef,
-		openPaper,
-		handlePageMeta: sync.handlePageMeta,
 		handleHighlightsSync: sync.handleHighlightsSync,
 		handleDrop,
 		...dispatch,
@@ -191,7 +240,16 @@ function LiteratureDropBody({ s }: { s: ViewState }) {
 					{t("literature.empty.dropActive")}
 				</div>
 			)}
-			{s.paper ? (
+			{s.mode === "shelf" ? (
+				<LiteratureBookshelf
+					items={s.shelfItems}
+					activePaperPath={s.paper?.path ?? null}
+					onOpenPaper={s.handleOpenShelfItem}
+					onPickFile={s.pickLocalFile}
+					onTogglePin={s.handleTogglePin}
+					onRemovePaper={s.handleRemoveRecent}
+				/>
+			) : s.paper ? (
 				<LiteratureCanvas
 					key={s.paper.path}
 					paper={s.paper}
@@ -255,15 +313,22 @@ function LiteratureSide({ s }: { s: ViewState }) {
 export function LiteratureView() {
 	const t = useT();
 	const s = useLiteratureViewState();
+	const isReader = s.mode === "reader";
 	return (
 		<WorkbenchShell
 			testId="v2-literature"
 			className="v2-lit-shell"
 			header={
 				<LiteratureTopbar
+					mode={s.mode}
+					shelfCount={s.shelfItems.length}
 					paper={s.paper}
 					autoTranslate={s.prefs.autoTranslate}
 					highlightOnTranslate={s.prefs.highlightOnTranslate}
+					onBackToShelf={() => s.setMode("shelf")}
+					onContinueReading={() => {
+						if (s.paper) s.setMode("reader");
+					}}
 					onPickFile={s.pickLocalFile}
 					onOpenRecent={(e) =>
 						openRecentContextMenu(e, s.recent, s.paper?.path, t("literature.recentEmpty"), s.openPaper)
@@ -273,11 +338,13 @@ export function LiteratureView() {
 					onAskBot={() => s.handleAskDragonfly()}
 				/>
 			}
-			sideHeader={<LiteratureSideTabs tab={s.prefs.sideTab} onChange={s.prefs.setSideTab} />}
+			sideHeader={
+				isReader ? <LiteratureSideTabs tab={s.prefs.sideTab} onChange={s.prefs.setSideTab} /> : undefined
+			}
 			sideLabel={t("literature.side.label")}
-			sideOpen={s.prefs.sideOpen}
+			sideOpen={isReader ? s.prefs.sideOpen : false}
 			onSideOpenChange={s.prefs.setSideOpen}
-			side={<LiteratureSide s={s} />}
+			side={isReader ? <LiteratureSide s={s} /> : undefined}
 		>
 			<LiteratureDropBody s={s} />
 		</WorkbenchShell>

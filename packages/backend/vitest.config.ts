@@ -40,7 +40,9 @@ export default defineConfig({
 		// bound concurrency to keep native worker startup and channel-watch fixtures
 		// predictable on both developer machines and CI.
 		pool: "forks",
-		maxWorkers: process.platform === "win32" ? 2 : 4,
+		// Cap to 2 workers on Windows and CI (3-vCPU macOS runners oversubscribe during simultaneous
+		// jiti extension cold-starts + SQLite worker init under 4 workers).
+		maxWorkers: process.platform === "win32" || process.env.CI ? 2 : 4,
 		// Windows runners do file and SQLite I/O several times slower; the 5 s default
 		// timed out file-heavy tests (discovery service, experience store) at random.
 		testTimeout: process.platform === "win32" ? 30_000 : 5_000,

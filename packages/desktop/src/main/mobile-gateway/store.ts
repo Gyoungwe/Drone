@@ -55,18 +55,25 @@ export function verifyDeviceTokenHash(token: string, expectedHex: string): boole
 	return timingSafeEqual(actual, expected);
 }
 
-/** 恒定时间比较一次性 6 位配对码，防止时间侧信道。 */
+function normalizeOtpInput(raw: string): string {
+	return raw
+		.trim()
+		.toUpperCase()
+		.replace(/^DRN-?/, "")
+		.replaceAll(/[\s-]+/g, "");
+}
+
+/** 恒定时间比较一次性 6 位数字配对码（兼容空格、连字符与旧 DRN- 前缀），防止时间侧信道。 */
 export function verifyOtpConstantTime(candidate: string, expected: string): boolean {
-	const a = Buffer.from(candidate.trim().toUpperCase(), "utf8");
-	const b = Buffer.from(expected, "utf8");
+	const a = Buffer.from(normalizeOtpInput(candidate), "utf8");
+	const b = Buffer.from(normalizeOtpInput(expected), "utf8");
 	if (a.length === 0 || a.length !== b.length) return false;
 	return timingSafeEqual(a, b);
 }
 
-/** 生成 CSPRNG 6 位分组一次性配对码（DRN-xxx-xxx）。 */
+/** 生成 CSPRNG 6 位纯数字一次性配对码（如 482915）。 */
 export function generateGatewayOtp(): string {
-	const num = randomInt(0, 1_000_000).toString().padStart(6, "0");
-	return `DRN-${num.slice(0, 3)}-${num.slice(3, 6)}`;
+	return randomInt(0, 1_000_000).toString().padStart(6, "0");
 }
 
 /** 签发 256-bit 随机设备令牌。 */

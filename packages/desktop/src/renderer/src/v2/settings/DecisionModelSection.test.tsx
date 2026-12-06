@@ -231,3 +231,105 @@ describe("DecisionModelSection key clear & manual probe", () => {
 		expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain("已启用 · jev-latest · 3/3 项开启");
 	});
 });
+
+describe("DecisionModelSection available models picker", () => {
+	it("shows auto-latest and concrete model pills, switches selectedModel, and updates header chip", async () => {
+		piMock.getDecisionModelSettings.mockResolvedValue({
+			enabled: true,
+			points: allPoints,
+			apiKeySet: true,
+			resolvedModel: "jev-1.14.0",
+			availableModels: ["jev-1.14.0", "jev-preview"],
+		});
+		piMock.saveDecisionModelSettings
+			.mockResolvedValueOnce({
+				enabled: true,
+				points: allPoints,
+				apiKeySet: true,
+				resolvedModel: "jev-1.14.0",
+				selectedModel: "jev-preview",
+				availableModels: ["jev-1.14.0", "jev-preview"],
+			})
+			.mockResolvedValueOnce({
+				enabled: true,
+				points: allPoints,
+				apiKeySet: true,
+				resolvedModel: "jev-1.14.0",
+				availableModels: ["jev-1.14.0", "jev-preview"],
+			});
+
+		render(<DecisionModelSection />);
+		await waitFor(() => expect(piMock.getDecisionModelSettings).toHaveBeenCalledTimes(1));
+		fireEvent.click(screen.getByTestId("v2-dm-expand-btn"));
+
+		expect(screen.getByTestId("v2-dm-models-row")).toBeTruthy();
+		expect(screen.getByTestId("v2-dm-model-jev-latest").textContent).toContain("自动最新（jev-1.14.0）");
+		expect(
+			(screen.getByTestId("v2-dm-model-jev-latest").querySelector("input") as HTMLInputElement).checked,
+		).toBe(true);
+		expect(
+			(screen.getByTestId("v2-dm-model-jev-preview").querySelector("input") as HTMLInputElement).checked,
+		).toBe(false);
+
+		fireEvent.click(screen.getByTestId("v2-dm-model-jev-preview"));
+		await waitFor(() => {
+			expect(piMock.saveDecisionModelSettings).toHaveBeenCalledWith({
+				enabled: true,
+				selectedModel: "jev-preview",
+			});
+			expect(
+				(screen.getByTestId("v2-dm-model-jev-preview").querySelector("input") as HTMLInputElement).checked,
+			).toBe(true);
+			expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain(
+				"已启用 · jev-preview · 3/3 项开启",
+			);
+		});
+
+		fireEvent.click(screen.getByTestId("v2-dm-model-jev-latest"));
+		await waitFor(() => {
+			expect(piMock.saveDecisionModelSettings).toHaveBeenLastCalledWith({
+				enabled: true,
+				selectedModel: "jev-latest",
+			});
+			expect(
+				(screen.getByTestId("v2-dm-model-jev-latest").querySelector("input") as HTMLInputElement).checked,
+			).toBe(true);
+			expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain(
+				"已启用 · jev-1.14.0 · 3/3 项开启",
+			);
+		});
+	});
+});
+
+describe("DecisionModelSection available models refresh", () => {
+	it("shows empty hint when models not yet fetched and populates pills after refresh", async () => {
+		piMock.getDecisionModelSettings.mockResolvedValue({
+			enabled: true,
+			points: allPoints,
+			apiKeySet: true,
+		});
+		piMock.testDecisionModelConnection.mockResolvedValue({
+			ok: true,
+			enabled: true,
+			latencyMs: 36,
+			model: "jev-1.15.0",
+			availableModels: ["jev-1.15.0", "jev-preview"],
+		});
+
+		render(<DecisionModelSection />);
+		await waitFor(() => expect(piMock.getDecisionModelSettings).toHaveBeenCalledTimes(1));
+		fireEvent.click(screen.getByTestId("v2-dm-expand-btn"));
+
+		expect(screen.getByTestId("v2-dm-models-empty").textContent).toContain(
+			"点击测试连接或刷新以拉取可用模型",
+		);
+		fireEvent.click(screen.getByTestId("v2-dm-refresh-models"));
+
+		await waitFor(() => {
+			expect(piMock.testDecisionModelConnection).toHaveBeenCalledTimes(1);
+			expect(screen.getByTestId("v2-dm-model-jev-1.15.0")).toBeTruthy();
+			expect(screen.getByTestId("v2-dm-model-jev-preview")).toBeTruthy();
+			expect(screen.queryByTestId("v2-dm-models-empty")).toBeNull();
+		});
+	});
+});

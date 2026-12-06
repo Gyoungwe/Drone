@@ -1,5 +1,5 @@
 import type { BotDetail } from "@drone/shared";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { Switch } from "../../components/ui/Switch";
@@ -234,9 +234,45 @@ function useCreateBot(cwd: string | null) {
 	return { creating, setCreating, busy, create };
 }
 
-const WIDE_SIDE_BREAKPOINT = 1180;
-const wideByDefault = () =>
-	typeof window === "undefined" || window.innerWidth === 0 || window.innerWidth >= WIDE_SIDE_BREAKPOINT;
+const WIDE_SIDE_BREAKPOINT = 1320;
+const NARROW_COLLAPSE_BREAKPOINT = 1260;
+
+const readViewportWidth = () => (typeof window === "undefined" ? 0 : window.innerWidth);
+
+function useResponsiveSideOpen(docActive: boolean) {
+	const [viewportWidth, setViewportWidth] = useState(readViewportWidth);
+	const [sideOpen, setSideOpen] = useState(() => {
+		const w = readViewportWidth();
+		return w === 0 || w >= WIDE_SIDE_BREAKPOINT;
+	});
+	const docActiveRef = useRef(docActive);
+	docActiveRef.current = docActive;
+	const prevWidthRef = useRef(viewportWidth);
+
+	useEffect(() => {
+		if (typeof window === "undefined") return;
+		const onResize = () => {
+			const next = window.innerWidth;
+			const prev = prevWidthRef.current;
+			prevWidthRef.current = next;
+			setViewportWidth(next);
+			if (
+				next > 0 &&
+				next < NARROW_COLLAPSE_BREAKPOINT &&
+				(prev === 0 || prev >= NARROW_COLLAPSE_BREAKPOINT)
+			) {
+				if (!docActiveRef.current) setSideOpen(false);
+			} else if (next >= WIDE_SIDE_BREAKPOINT && prev > 0 && prev < WIDE_SIDE_BREAKPOINT) {
+				setSideOpen(true);
+			}
+		};
+		window.addEventListener("resize", onResize);
+		return () => window.removeEventListener("resize", onResize);
+	}, []);
+
+	const compactRail = viewportWidth > 0 && viewportWidth < WIDE_SIDE_BREAKPOINT && sideOpen;
+	return { sideOpen, setSideOpen, compactRail };
+}
 
 function useBotViewState(cwd: string | null) {
 	const rows = useBotsStore((s) => s.rows);
@@ -258,14 +294,15 @@ export function BotSettingsView() {
 	const t = useT();
 	const cwd = useSessionsStore((s) => s.cwd);
 	const { creating, setCreating, busy, create } = useCreateBot(cwd);
-	const [sideOpen, setSideOpen] = useState(wideByDefault);
 	const { rows, row, bot, memory, doc } = useBotViewState(cwd);
+	const { sideOpen, setSideOpen, compactRail } = useResponsiveSideOpen(doc.target !== null);
 	const openDoc = (target: BotDocTarget | null) => {
 		doc.setTarget(target);
 		setSideOpen(true);
 	};
 	return (
 		<WorkbenchShell
+			className={compactRail ? "v2-bot-shell-compact" : undefined}
 			side={
 				row ? (
 					<BotSidePane
@@ -285,10 +322,15 @@ export function BotSettingsView() {
 			sideOpen={sideOpen}
 			onSideOpenChange={setSideOpen}
 		>
-			<div className="v2-bot-view" data-testid="v2-bot-settings">
+			<div
+				className={`v2-bot-view${compactRail ? " is-compact-rail" : ""}`}
+				data-testid="v2-bot-settings"
+				data-compact-rail={compactRail ? "true" : undefined}
+			>
 				<BotRail
 					rows={rows}
 					selectedKey={row?.key ?? null}
+					compact={compactRail}
 					onSelect={(key) => useBotsStore.getState().select(key)}
 					onCreate={() => setCreating(true)}
 				/>

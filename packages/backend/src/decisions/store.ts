@@ -3,6 +3,7 @@ import {
 	DEFAULT_DECISION_POINTS,
 	type DecisionFallbackReason,
 	type DecisionPointsConfig,
+	SAFE_JEV_MODEL_RE,
 } from "@drone/shared";
 import { JsonStore } from "../json-store";
 import { droneDir } from "../storage/drone-dir";
@@ -15,11 +16,13 @@ export const JEV_MODEL_ALIAS = "jev-latest";
 export const JEV_DECISION_TIMEOUT_MS = 4500;
 export const JEV_PROBE_TIMEOUT_MS = 6000;
 
-/** Persisted decision-model settings in decision-model.json (endpoint/model/timeout are host-fixed). */
+/** Persisted decision-model settings in decision-model.json (endpoint and timeout are host-fixed). */
 export interface StoredDecisionSettings {
 	readonly enabled: boolean;
 	readonly points: DecisionPointsConfig;
 	readonly resolvedModel?: string;
+	readonly selectedModel?: string;
+	readonly availableModels?: readonly string[];
 }
 
 /** Off until the user turns it on and stores a key; all 3 research points default to on. */
@@ -61,21 +64,53 @@ function normalizePoints(raw: unknown): DecisionPointsConfig {
 	};
 }
 
+function normalizeSelectedModel(raw: unknown): string | undefined {
+	if (typeof raw !== "string") return undefined;
+	const trimmed = raw.trim();
+	if (!trimmed || !SAFE_JEV_MODEL_RE.test(trimmed) || trimmed.toLowerCase() === JEV_MODEL_ALIAS) {
+		return undefined;
+	}
+	return trimmed;
+}
+
+function normalizeAvailableModels(raw: unknown): string[] | undefined {
+	if (!Array.isArray(raw)) return undefined;
+	const seen = new Map<string, string>();
+	for (const item of raw) {
+		if (typeof item !== "string") continue;
+		const trimmed = item.trim();
+		const lower = trimmed.toLowerCase();
+		if (!trimmed || !SAFE_JEV_MODEL_RE.test(trimmed) || lower === JEV_MODEL_ALIAS || seen.has(lower)) {
+			continue;
+		}
+		seen.set(lower, trimmed);
+	}
+	return seen.size > 0 ? [...seen.values()] : undefined;
+}
+
 function normalizeSettings(raw: JsonObject): StoredDecisionSettings {
 	const resolvedModel =
 		typeof raw.resolvedModel === "string" && raw.resolvedModel.trim() ? raw.resolvedModel.trim() : undefined;
+	const selectedModel = normalizeSelectedModel(raw.selectedModel);
+	const availableModels = normalizeAvailableModels(raw.availableModels);
 	return {
 		enabled: raw.enabled === true,
 		points: normalizePoints(raw.points),
 		...(resolvedModel ? { resolvedModel } : {}),
+		...(selectedModel ? { selectedModel } : {}),
+		...(availableModels ? { availableModels } : {}),
 	};
 }
 
 function serializeSettings(next: StoredDecisionSettings): JsonObject {
+	const selectedModel = normalizeSelectedModel(next.selectedModel);
+	const availableModels = normalizeAvailableModels(next.availableModels);
 	return {
 		enabled: next.enabled,
 		points: normalizePoints(next.points),
 		...(next.resolvedModel ? { resolvedModel: next.resolvedModel } : {}),
+		...(selectedModel ? { selectedModel } : {}),
+		...(availableModels ? { availableModels } : {}),
 	};
 }
 

@@ -14,6 +14,7 @@ export interface ParsedMemorySection {
 	readonly refKey: string | null;
 	readonly title: string;
 	readonly claim: MemoryClaim;
+	readonly claimExplicit: boolean;
 	readonly body: string;
 }
 
@@ -46,8 +47,7 @@ export function refKeyOf(entry: MemoryEntryView): string {
 }
 
 function formatEntryBlock(entry: MemoryEntryView): string {
-	const claim: MemoryClaim = entry.claim ?? entry.reviewAs ?? "fact";
-	const head = `## ${(entry.title ?? "").trim()} [${claim}] <!-- ref:${refKeyOf(entry)} -->`;
+	const head = `## ${(entry.title ?? "").trim()}`;
 	const body = (entry.body ?? "").replaceAll("\r\n", "\n").trim();
 	return body ? `${head}\n${body}` : head;
 }
@@ -99,13 +99,35 @@ function parseEntryHeading(rawHeading: string, currentLayer: MemoryLayer) {
 	}
 
 	let claim: MemoryClaim = "fact";
+	let claimExplicit = false;
 	const claimMatch = CLAIM_RE.exec(rest);
 	if (claimMatch) {
 		claim = claimMatch[1]?.toLowerCase() === "judgment" ? "judgment" : "fact";
+		claimExplicit = true;
 		rest = rest.slice(0, claimMatch.index).trim();
 	}
 
-	return { layer, refKey, title: rest, claim };
+	return { layer, refKey, title: rest, claim, claimExplicit };
+}
+
+/** 预览态清洗：剥离标题末尾可能残留的隐藏 ref 注释与 [fact]/[judgment] 机器标签，保持与 SOUL.md 一致的纯 Markdown。 */
+export function cleanMemoryMarkdownForPreview(markdown: string): string {
+	const lines = markdown.replaceAll("\r\n", "\n").split("\n");
+	let openFence: { char: "`" | "~"; len: number } | null = null;
+	return lines
+		.map((line) => {
+			const fence = matchFenceToggle(line, openFence);
+			if (fence.matched) {
+				openFence = fence.next;
+				return line;
+			}
+			if (openFence) return line;
+			const h2 = /^##\s+(.+)$/u.exec(line);
+			if (!h2) return line;
+			const meta = parseEntryHeading(h2[1] ?? "", "global");
+			return meta.title ? `## ${meta.title}` : line;
+		})
+		.join("\n");
 }
 
 function matchFenceToggle(
@@ -138,6 +160,7 @@ export function parseUnifiedMemoryDoc(
 		refKey: string | null;
 		title: string;
 		claim: MemoryClaim;
+		claimExplicit: boolean;
 		body: string[];
 	} | null = null;
 
@@ -149,6 +172,7 @@ export function parseUnifiedMemoryDoc(
 				refKey: active.refKey,
 				title: active.title,
 				claim: active.claim,
+				claimExplicit: active.claimExplicit,
 				body: trimBlankLines(active.body),
 			});
 		}
@@ -188,6 +212,79 @@ export function parseUnifiedMemoryDoc(
 	return sections;
 }
 
+function normalizeBody(body: string | undefined): string {
+	return (body ?? "").replaceAll("\r\n", "\n").trim();
+}
+
+function matchExistingEntry(
+	sec: ParsedMemorySection,
+	byKey: ReadonlyMap<string, MemoryEntryView>,
+	originalEntries: readonly MemoryEntryView[],
+	seen: ReadonlySet<string>,
+): MemoryEntryView | undefined {
+	if (sec.refKey) {
+		const exact = byKey.get(sec.refKey);
+		if (exact && !seen.has(sec.refKey)) return exact;
+		return undefined;
+	}
+	if (sec.title) {
+		const byTitle = originalEntries.find(
+			(entry) =>
+				entry.layer === sec.layer && !seen.has(refKeyOf(entry)) && (entry.title ?? "").trim() === sec.title,
+		);
+		if (byTitle) return byTitle;
+	}
+	if (sec.body) {
+		return originalEntries.find(
+			(entry) =>
+				entry.layer === sec.layer && !seen.has(refKeyOf(entry)) && normalizeBody(entry.body) === sec.body,
+		);
+	}
+	return undefined;
+}
+
+function preMatchSections(
+	parsed: readonly ParsedMemorySection[],
+	byKey: ReadonlyMap<string, MemoryEntryView>,
+	originalEntries: readonly MemoryEntryView[],
+): { matched: Array<MemoryEntryView | undefined>; seen: Set<string> } {
+	const matched = new Array<MemoryEntryView | undefined>(parsed.length);
+	const seen = new Set<string>();
+	const lock = (index: number, hit: MemoryEntryView | undefined) => {
+		if (!hit || seen.has(refKeyOf(hit))) return;
+		seen.add(refKeyOf(hit));
+		matched[index] = hit;
+	};
+	for (let i = 0; i < parsed.length; i++) {
+		const sec = parsed[i];
+		if (!sec) continue;
+		if (sec.refKey) lock(i, byKey.get(sec.refKey));
+		else if (sec.title) {
+			lock(
+				i,
+				originalEntries.find(
+					(e) =>
+						e.layer === sec.layer &&
+						!seen.has(refKeyOf(e)) &&
+						(e.title ?? "").trim() === sec.title &&
+						normalizeBody(e.body) === sec.body,
+				),
+			);
+		}
+	}
+	for (let i = 0; i < parsed.length; i++) {
+		const sec = parsed[i];
+		if (!sec || matched[i] || sec.refKey || !sec.title) continue;
+		lock(
+			i,
+			originalEntries.find(
+				(e) => e.layer === sec.layer && !seen.has(refKeyOf(e)) && (e.title ?? "").trim() === sec.title,
+			),
+		);
+	}
+	return { matched, seen };
+}
+
 /** 对比编辑后的 MEMORY.md 与原有条目，算出需要原地修改、新增和删除的操作集合。 */
 export function diffUnifiedMemoryDoc(
 	editedMarkdown: string,
@@ -198,22 +295,26 @@ export function diffUnifiedMemoryDoc(
 	for (const entry of originalEntries) byKey.set(refKeyOf(entry), entry);
 
 	const parsed = parseUnifiedMemoryDoc(editedMarkdown, options.projectAvailable ? "project" : "global");
-	const seen = new Set<string>();
+	const { matched, seen } = preMatchSections(parsed, byKey, originalEntries);
+
 	const edits: Array<{ entry: MemoryEntryView; patch: MemoryEditPatch }> = [];
 	const creates: MemoryCreateInput[] = [];
 
-	for (const sec of parsed) {
-		const existing = sec.refKey ? byKey.get(sec.refKey) : undefined;
-		if (existing && sec.refKey && !seen.has(sec.refKey)) {
-			seen.add(sec.refKey);
+	for (let i = 0; i < parsed.length; i++) {
+		const sec = parsed[i];
+		if (!sec) continue;
+		const existing = matched[i] ?? matchExistingEntry(sec, byKey, originalEntries, seen);
+		if (existing) {
+			seen.add(refKeyOf(existing));
 			const origTitle = (existing.title ?? "").trim();
 			const nextTitle = sec.title || origTitle;
 			const origClaim: MemoryClaim = existing.claim ?? existing.reviewAs ?? "fact";
-			const origBody = (existing.body ?? "").replaceAll("\r\n", "\n").trim();
-			if (nextTitle !== origTitle || sec.body !== origBody || sec.claim !== origClaim) {
+			const nextClaim: MemoryClaim = sec.claimExplicit ? sec.claim : origClaim;
+			const origBody = normalizeBody(existing.body);
+			if (nextTitle !== origTitle || sec.body !== origBody || nextClaim !== origClaim) {
 				edits.push({
 					entry: existing,
-					patch: { title: nextTitle, body: sec.body, claim: sec.claim },
+					patch: { title: nextTitle, body: sec.body, claim: nextClaim },
 				});
 			}
 		} else if (sec.title) {

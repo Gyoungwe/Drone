@@ -135,6 +135,7 @@ it("relogin stashes the old acp_token.json and restores it only when the new log
 		{ id: ANTIGRAVITY_ACP_PROVIDER_ID, auth: { oauth: { login } } } as never,
 		async () => ({ authMode: "none" }) as never,
 		() => agentDir,
+		{ ensureReady: async () => undefined },
 	);
 	const relogin = (outcome: "cancel" | "success" | "partial") =>
 		(provider.auth as unknown as { oauth: { login(i: unknown): Promise<unknown> } }).oauth.login(outcome);
@@ -178,6 +179,7 @@ it("serializes overlapping relogins so a cancelled first attempt restores before
 		{ id: ANTIGRAVITY_ACP_PROVIDER_ID, auth: { oauth: { login } } } as never,
 		async () => ({ authMode: "none" }) as never,
 		() => agentDir,
+		{ ensureReady: async () => undefined },
 	);
 	const runLogin = (attempt: { id: string; signal?: AbortSignal }) =>
 		(provider.auth as unknown as { oauth: { login(i: unknown): Promise<unknown> } }).oauth.login(attempt);
@@ -212,7 +214,7 @@ it("aligns LOCAL_AGY_LOGIN_MARKER with upstream isGoogleLoginMarker", async () =
 	expect(authMod.isGoogleLoginMarker(LEGACY_LOCAL_AGY_LOGIN_MARKER)).toBe(false);
 });
 
-it("succeeds on local-cli relogin, upgrades legacy markers in toAuth/resolve, and bridges refreshModels", async () => {
+it("does not silently swallow relogin failures when local-cli is logged in, while keeping toAuth/resolve/refreshModels bridges", async () => {
 	const agentDir = await mkdtemp(join(tmpdir(), "drone-agy-local-cli-"));
 	const baseToAuth = vi.fn(async () => ({ apiKey: "from-base" }));
 	const baseRefresh = vi.fn(async () => undefined);
@@ -238,6 +240,7 @@ it("succeeds on local-cli relogin, upgrades legacy markers in toAuth/resolve, an
 		} as never,
 		async () => ({ authMode: loggedIn ? "local-cli" : "none", loggedIn, account: "a@b.com" }) as never,
 		() => agentDir,
+		{ ensureReady: async () => undefined },
 	);
 	const auth = provider.auth as unknown as {
 		oauth: {
@@ -249,12 +252,7 @@ it("succeeds on local-cli relogin, upgrades legacy markers in toAuth/resolve, an
 		};
 	};
 	try {
-		await expect(auth.oauth.login({})).resolves.toEqual({
-			type: "oauth",
-			refresh: LOCAL_AGY_LOGIN_MARKER,
-			access: LOCAL_AGY_LOGIN_MARKER,
-			expires: Number.MAX_SAFE_INTEGER,
-		});
+		await expect(auth.oauth.login({})).rejects.toThrow(/did not save a Google login/);
 
 		await expect(auth.oauth.toAuth({ access: LEGACY_LOCAL_AGY_LOGIN_MARKER })).resolves.toEqual({
 			apiKey: LOCAL_AGY_LOGIN_MARKER,
@@ -292,12 +290,12 @@ it("succeeds on local-cli relogin, upgrades legacy markers in toAuth/resolve, an
 	}
 });
 
-it("rejects cancelled relogin even when local-cli is logged in, and upgrades legacy oauth marker with profile token", async () => {
+it("rejects cancelled relogin (including during ensureReady) and upgrades legacy oauth marker with profile token", async () => {
 	const agentDir = await mkdtemp(join(tmpdir(), "drone-agy-cancel-local-"));
 	const tokenFile = join(agentDir, "antigravity-acp-provider", "gemini", "antigravity-acp", "acp_token.json");
 	const baseRefresh = vi.fn(async () => undefined);
 	let abortDuringLogin: AbortController | undefined;
-	let abortDuringDetect: AbortController | undefined;
+	let abortDuringEnsure: AbortController | undefined;
 	const provider = wrapAntigravityProvider(
 		{
 			id: ANTIGRAVITY_ACP_PROVIDER_ID,
@@ -311,11 +309,16 @@ it("rejects cancelled relogin even when local-cli is logged in, and upgrades leg
 			},
 			refreshModels: baseRefresh,
 		} as never,
-		async () => {
-			abortDuringDetect?.abort();
-			return { authMode: "local-cli", loggedIn: true, account: "a@b.com" } as never;
-		},
+		async () => ({ authMode: "local-cli", loggedIn: true, account: "a@b.com" }) as never,
 		() => agentDir,
+		{
+			ensureReady: async () => {
+				if (abortDuringEnsure) {
+					abortDuringEnsure.abort();
+					await new Promise(() => undefined);
+				}
+			},
+		},
 	);
 	const login = (
 		provider.auth as unknown as { oauth: { login(i: { signal?: AbortSignal }): Promise<unknown> } }
@@ -325,15 +328,15 @@ it("rejects cancelled relogin even when local-cli is logged in, and upgrades leg
 		preAborted.abort();
 		await expect(login({ signal: preAborted.signal })).rejects.toThrow(/Login cancelled/);
 
+		const midEnsure = new AbortController();
+		abortDuringEnsure = midEnsure;
+		await expect(login({ signal: midEnsure.signal })).rejects.toThrow(/Login cancelled/);
+		abortDuringEnsure = undefined;
+
 		const midLogin = new AbortController();
 		abortDuringLogin = midLogin;
 		await expect(login({ signal: midLogin.signal })).rejects.toThrow(/Login cancelled/);
 		abortDuringLogin = undefined;
-
-		const midDetect = new AbortController();
-		abortDuringDetect = midDetect;
-		await expect(login({ signal: midDetect.signal })).rejects.toThrow(/Login cancelled/);
-		abortDuringDetect = undefined;
 
 		await mkdir(dirname(tokenFile), { recursive: true });
 		await writeFile(tokenFile, JSON.stringify({ refresh_token: "profile-tok" }), "utf8");

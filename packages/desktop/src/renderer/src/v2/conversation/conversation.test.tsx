@@ -241,7 +241,7 @@ describe("V2 SyncPanel (unified single column: Task + Files + Context)", () => {
 		expect(screen.getByTestId("v2-pane-folders-count").textContent).toContain("1");
 		const context = within(screen.getByTestId("v2-pane-context"));
 		expect(await context.findByText("说明文件")).toBeTruthy();
-		expect(context.getByText("记忆注入")).toBeTruthy();
+		expect(context.getByText("记忆模块")).toBeTruthy();
 	});
 
 	it("shows a quiet empty state when no tasks exist and keeps instruction files out of folders", async () => {

@@ -28,6 +28,14 @@ const STATIC_MIME: Record<string, string> = {
 const MAX_PAIR_BODY_BYTES = 16 * 1024;
 const PAIR_RATE_LIMIT_MAX = 5;
 const PAIR_RATE_LIMIT_WINDOW_MS = 60_000;
+export const MOBILE_TOKEN_COOKIE = "drone_mobile_token";
+const REMEMBER_COOKIE_MAX_AGE_SECONDS = 31_536_000;
+
+export interface AuthenticatedMobileSession {
+	deviceId: string;
+	deviceName: string;
+	accessMode: MobileAccessMode;
+}
 
 export interface PairRequestInput {
 	otp: string;
@@ -45,7 +53,7 @@ export interface PairRequestResult {
 
 export interface MobileHttpRouteDeps {
 	pairWithOtp(input: PairRequestInput): Promise<PairRequestResult | { ok: false; error: string }>;
-	authenticateBearer(token: string): boolean;
+	authenticateToken(token: string): AuthenticatedMobileSession | null;
 	getAllowedRoots(): Promise<string[]>;
 	getChannels?: () => MobileLinkChannels;
 	staticDir?: string;
@@ -53,12 +61,66 @@ export interface MobileHttpRouteDeps {
 	now?: () => number;
 }
 
-function sendJson(res: ServerResponse, status: number, body: unknown): void {
+function sendJson(
+	res: ServerResponse,
+	status: number,
+	body: unknown,
+	extraHeaders?: Record<string, string>,
+): void {
 	res.writeHead(status, {
 		"content-type": "application/json; charset=utf-8",
 		"cache-control": "no-store",
+		...extraHeaders,
 	});
 	res.end(JSON.stringify(body));
+}
+
+function isSecureRequest(req: IncomingMessage): boolean {
+	const proto = req.headers["x-forwarded-proto"];
+	if (typeof proto === "string" && proto.split(",")[0]?.trim().toLowerCase() === "https") return true;
+	return "encrypted" in req.socket && Boolean((req.socket as { encrypted?: unknown }).encrypted);
+}
+
+function buildTokenCookieHeader(req: IncomingMessage, token: string, maxAgeSeconds: number): string {
+	const secure = isSecureRequest(req) ? "; Secure" : "";
+	return `${MOBILE_TOKEN_COOKIE}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAgeSeconds}; HttpOnly; SameSite=Strict${secure}`;
+}
+
+/** 校验请求 Origin 头是否与网关 Host 严格同源（防止跨端口/跨站 CSWSH 与 Cookie 越权）。 */
+export function isSameOriginHeader(origin: string, host: string | undefined): boolean {
+	if (!host || /[\s/@\\]/.test(host)) return false;
+	try {
+		const parsed = new URL(origin);
+		if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+		const expected = new URL(`${parsed.protocol}//${host}`);
+		return parsed.host.toLowerCase() === expected.host.toLowerCase();
+	} catch {
+		return false;
+	}
+}
+
+/** 仅在严格同源请求下提取移动端长效 Cookie 令牌，拒绝跨站及同站异端口请求。 */
+export function extractSameOriginMobileCookie(req: IncomingMessage): string {
+	const origin = req.headers.origin;
+	if (typeof origin === "string" && !isSameOriginHeader(origin, req.headers.host)) return "";
+	const fetchSite = req.headers["sec-fetch-site"];
+	if (typeof fetchSite === "string" && fetchSite !== "same-origin" && fetchSite !== "none") return "";
+	return extractMobileTokenCookie(req.headers.cookie);
+}
+
+/** 从 HTTP Cookie 请求头中提取移动端长效设备令牌。 */
+export function extractMobileTokenCookie(cookieHeader: string | undefined): string {
+	if (!cookieHeader) return "";
+	for (const part of cookieHeader.split(";")) {
+		const idx = part.indexOf("=");
+		if (idx <= 0 || part.slice(0, idx).trim() !== MOBILE_TOKEN_COOKIE) continue;
+		try {
+			return decodeURIComponent(part.slice(idx + 1).trim());
+		} catch {
+			return "";
+		}
+	}
+	return "";
 }
 
 function applyCorsHeaders(req: IncomingMessage, res: ServerResponse): void {
@@ -247,12 +309,42 @@ function createPairHandler(deps: MobileHttpRouteDeps) {
 			sendJson(res, 401, { error: result.error });
 			return;
 		}
-		sendJson(res, 200, {
-			deviceId: result.deviceId,
-			deviceToken: result.deviceToken,
-			accessMode: result.accessMode,
-		});
+		const remember = body.remember !== false;
+		const cookieHeader = remember
+			? buildTokenCookieHeader(req, result.deviceToken, REMEMBER_COOKIE_MAX_AGE_SECONDS)
+			: buildTokenCookieHeader(req, "", 0);
+		sendJson(
+			res,
+			200,
+			{
+				deviceId: result.deviceId,
+				deviceToken: result.deviceToken,
+				accessMode: result.accessMode,
+			},
+			{ "set-cookie": cookieHeader },
+		);
 	};
+}
+
+function handleSessionProbe(req: IncomingMessage, res: ServerResponse, deps: MobileHttpRouteDeps): void {
+	if (req.method !== "GET") {
+		sendJson(res, 405, { error: "method_not_allowed" });
+		return;
+	}
+	const bearer = extractBearerToken(req);
+	const cookieToken = bearer ? "" : extractSameOriginMobileCookie(req);
+	const token = bearer || cookieToken;
+	if (!token) {
+		sendJson(res, 401, { ok: false, error: "unauthorized" });
+		return;
+	}
+	const session = deps.authenticateToken(token);
+	if (!session) {
+		const clearHeaders = cookieToken ? { "set-cookie": buildTokenCookieHeader(req, "", 0) } : undefined;
+		sendJson(res, 401, { ok: false, error: "unauthorized" }, clearHeaders);
+		return;
+	}
+	sendJson(res, 200, { ok: true, ...session });
 }
 
 /** 创建 Mobile Gateway HTTP 路由处理器（配对、限流、文件流、HTML 预览桥接与前端托管/反代）。 */
@@ -260,10 +352,8 @@ export function createMobileHttpHandler(deps: MobileHttpRouteDeps) {
 	const handlePair = createPairHandler(deps);
 
 	return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-		if (deps.getChannels && !isRemoteIpAllowed(req.socket.remoteAddress, deps.getChannels())) {
-			sendJson(res, 403, { error: "channel_disabled" });
-			return;
-		}
+		if (deps.getChannels && !isRemoteIpAllowed(req.socket.remoteAddress, deps.getChannels()))
+			return sendJson(res, 403, { error: "channel_disabled" });
 		applyCorsHeaders(req, res);
 		if (req.method === "OPTIONS") {
 			res.writeHead(204);
@@ -271,39 +361,19 @@ export function createMobileHttpHandler(deps: MobileHttpRouteDeps) {
 			return;
 		}
 		const url = parseSafeRequestUrl(req.url);
-		if (!url) {
-			sendJson(res, 400, { error: "invalid_request_url" });
-			return;
-		}
-		if (url.pathname === "/mobile/pair") {
-			await handlePair(req, res);
-			return;
-		}
+		if (!url) return sendJson(res, 400, { error: "invalid_request_url" });
+		if (url.pathname === "/mobile/pair") return handlePair(req, res);
+		if (url.pathname === "/mobile/session") return handleSessionProbe(req, res, deps);
 		if (url.pathname === "/mobile/files") {
-			if (req.method !== "GET") {
-				sendJson(res, 405, { error: "method_not_allowed" });
-				return;
-			}
-			const token = extractBearerToken(req);
-			if (!token || !deps.authenticateBearer(token)) {
-				sendJson(res, 401, { error: "unauthorized" });
-				return;
-			}
-			await serveMobileFileRequest(req, res, url, deps.getAllowedRoots);
-			return;
+			if (req.method !== "GET") return sendJson(res, 405, { error: "method_not_allowed" });
+			const token = extractBearerToken(req) || extractSameOriginMobileCookie(req);
+			if (!token || !deps.authenticateToken(token)) return sendJson(res, 401, { error: "unauthorized" });
+			return serveMobileFileRequest(req, res, url, deps.getAllowedRoots);
 		}
-		if (url.pathname.startsWith("/mobile/html-preview/")) {
-			await handleHtmlPreviewProxy(req, res, url, deps.getAllowedRoots);
-			return;
-		}
-		if (deps.devRendererUrl) {
-			proxyToDevServer(req, res, url, deps.devRendererUrl);
-			return;
-		}
-		if (deps.staticDir) {
-			await serveStaticFile(res, deps.staticDir, url.pathname);
-			return;
-		}
+		if (url.pathname.startsWith("/mobile/html-preview/"))
+			return handleHtmlPreviewProxy(req, res, url, deps.getAllowedRoots);
+		if (deps.devRendererUrl) return proxyToDevServer(req, res, url, deps.devRendererUrl);
+		if (deps.staticDir) return serveStaticFile(res, deps.staticDir, url.pathname);
 		sendJson(res, 404, { error: "not_found" });
 	};
 }

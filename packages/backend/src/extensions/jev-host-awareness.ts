@@ -40,9 +40,17 @@ function formatActivePoints(points: DecisionModelSettings["points"]): string {
 	return labels.length > 0 ? labels.join("、") : "无";
 }
 
+function resolveActiveModel(settings: DecisionModelSettings, probe?: DecisionModelConnectionResult): string {
+	const selected = settings.selectedModel?.trim();
+	if (selected && selected.toLowerCase() !== JEV_MODEL_ALIAS) {
+		return sanitizeModelLabel(selected);
+	}
+	return sanitizeModelLabel(probe?.ok ? (probe.model ?? settings.resolvedModel) : settings.resolvedModel);
+}
+
 function formatProbeLine(settings: DecisionModelSettings, probe: DecisionModelConnectionResult): string {
 	if (probe.ok) {
-		const model = sanitizeModelLabel(probe.model ?? settings.resolvedModel);
+		const model = sanitizeModelLabel(probe.model ?? settings.selectedModel ?? settings.resolvedModel);
 		return `本轮实测连通：成功（服务端解析模型：${model}，往返耗时：${probe.latencyMs}ms，仅探测 /v1/models 零推理 token 消耗）。`;
 	}
 	return `本轮实测连通：失败（原因：${sanitizeReasonLabel(probe.reason)}，耗时：${probe.latencyMs}ms）。`;
@@ -53,9 +61,7 @@ export function buildJevAwarenessBlock(
 	settings: DecisionModelSettings,
 	probe?: DecisionModelConnectionResult,
 ): string {
-	const model = sanitizeModelLabel(
-		probe?.ok ? (probe.model ?? settings.resolvedModel) : settings.resolvedModel,
-	);
+	const model = resolveActiveModel(settings, probe);
 	const lines = [
 		"# Drone 内置 Jev 科研判别模型（宿主说明）",
 		"在 Drone 科研工作台中，Jev 指内置的 TypeSafe System One 轻量科研判别小模型（绝不是 Java 的 jenv 版本管理器，除非用户明确提到 Java/JDK/jenv）。",

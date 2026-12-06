@@ -12,6 +12,9 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import {
 	ANTIGRAVITY_ACP_PROVIDER_ID,
+	type AntigravityAuthWrapOptions,
+	applyAntigravityInteractiveLoginEnv,
+	isAntigravityInteractiveLoginActive,
 	LEGACY_LOCAL_AGY_LOGIN_MARKER,
 	LOCAL_AGY_LOGIN_MARKER,
 	profileCredentialDir,
@@ -50,9 +53,25 @@ interface AcpConnectionOptionsLike {
 type AcpConnectionCtor = new (options: AcpConnectionOptionsLike) => unknown;
 type AcpConnectionFactory = (options: AcpConnectionOptionsLike) => unknown;
 
+export interface AntigravityAcpLaunchInfo {
+	command: string;
+	args: string[];
+	source: string;
+}
+
 interface LoadedAcpModules {
 	registerAntigravityAcp: (pi: ExtensionAPI, connectionFactory?: AcpConnectionFactory) => void;
 	AntigravityAcpConnection: AcpConnectionCtor;
+	ensureAntigravityAcpReady: (onProgress?: (message: string) => void) => Promise<void>;
+	resolveAntigravityAcpLaunch: () => AntigravityAcpLaunchInfo;
+}
+
+export interface AntigravityConnectionFactoryDeps {
+	resolveLocalAgy?: () => string | null;
+	hasProfileToken?: () => boolean;
+	isInteractiveLogin?: () => boolean;
+	applyInteractiveLoginEnv?: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
+	resolveManagedLaunch?: () => AntigravityAcpLaunchInfo;
 }
 
 const runtimeState = {
@@ -74,25 +93,33 @@ function loadAntigravityAcpModules(): Promise<LoadedAcpModules> {
 	runtimeState.modulesPromise ??= (async () => {
 		const pkgDir = resolveAntigravityPackageDir();
 		const jiti = createPiJiti();
-		const [extMod, connMod] = await Promise.all([
+		const [extMod, connMod, setupMod, launchMod] = await Promise.all([
 			jiti.import(resolveAntigravityAcpExtensionPath()) as Promise<{
 				registerAntigravityAcp?: LoadedAcpModules["registerAntigravityAcp"];
 			}>,
 			jiti.import(resolve(pkgDir, "src/acp/connection.ts")) as Promise<{
 				AntigravityAcpConnection?: AcpConnectionCtor;
 			}>,
+			jiti.import(resolve(pkgDir, "src/acp/setup.ts")) as Promise<{
+				ensureAntigravityAcpReady?: LoadedAcpModules["ensureAntigravityAcpReady"];
+			}>,
+			jiti.import(resolve(pkgDir, "src/acp/antigravity.ts")) as Promise<{
+				resolveAntigravityAcpLaunch?: LoadedAcpModules["resolveAntigravityAcpLaunch"];
+			}>,
 		]);
 		if (
 			typeof extMod.registerAntigravityAcp !== "function" ||
-			typeof connMod.AntigravityAcpConnection !== "function"
+			typeof connMod.AntigravityAcpConnection !== "function" ||
+			typeof setupMod.ensureAntigravityAcpReady !== "function" ||
+			typeof launchMod.resolveAntigravityAcpLaunch !== "function"
 		) {
-			throw new Error(
-				"pi-antigravity-acp-provider did not export registerAntigravityAcp / AntigravityAcpConnection",
-			);
+			throw new Error("pi-antigravity-acp-provider did not export required ACP runtime/setup/launch symbols");
 		}
 		return {
 			registerAntigravityAcp: extMod.registerAntigravityAcp,
 			AntigravityAcpConnection: connMod.AntigravityAcpConnection,
+			ensureAntigravityAcpReady: setupMod.ensureAntigravityAcpReady,
+			resolveAntigravityAcpLaunch: launchMod.resolveAntigravityAcpLaunch,
 		};
 	})().catch((error: unknown) => {
 		runtimeState.modulesPromise = undefined;
@@ -101,36 +128,83 @@ function loadAntigravityAcpModules(): Promise<LoadedAcpModules> {
 	return runtimeState.modulesPromise;
 }
 
-function createLocalConnectionFactory(ConnectionCtor: AcpConnectionCtor): AcpConnectionFactory {
+/** Ensure the verified standalone `agy_acp_server.par` runtime is installed and ready. */
+export async function ensureAntigravityAcpReady(onProgress?: (message: string) => void): Promise<void> {
+	const { ensureAntigravityAcpReady: ensureReady } = await loadAntigravityAcpModules();
+	await ensureReady(onProgress);
+}
+
+function canResolveManagedLaunch(resolveLaunch?: () => AntigravityAcpLaunchInfo): boolean {
+	if (!resolveLaunch) return false;
+	try {
+		resolveLaunch();
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Route ACP connections following Pi community semantics:
+ * - Interactive OAuth login/relogin OR profiles with an isolated `acp_token.json` use the official
+ *   standalone `agy_acp_server.par` with `GEMINI_HOME` + `AGY_ACP_FORCE_FILE_STORAGE="1"` preserved.
+ * - Profiles without `acp_token.json` outside interactive login fall back to local `agy acp` when
+ *   installed for zero-config compatibility.
+ */
+export function createAntigravityConnectionFactory(
+	ConnectionCtor: AcpConnectionCtor,
+	deps: AntigravityConnectionFactoryDeps = {},
+): AcpConnectionFactory {
+	const resolveLocalAgy = deps.resolveLocalAgy ?? (() => resolveLocalAgyBinary());
+	const hasProfileToken = deps.hasProfileToken ?? (() => hasProfileOAuthToken(getAgentDir()));
+	const isInteractiveLogin = deps.isInteractiveLogin ?? isAntigravityInteractiveLoginActive;
+	const applyInteractiveEnv = deps.applyInteractiveLoginEnv ?? applyAntigravityInteractiveLoginEnv;
+
 	return (options) => {
-		const agyBin = resolveLocalAgyBinary();
-		const env = options.env ? { ...options.env } : undefined;
-		// Local `agy` Go CLI persists OAuth in `~/.gemini` + Keychain and never writes `acp_token.json`;
-		// clear profile overrides whenever running the local binary without a profile token so login &
-		// runtime consistently talk to the real `~/.gemini` state.
-		if (agyBin && !hasProfileOAuthToken(getAgentDir()) && env) {
-			delete env.GEMINI_HOME;
-			delete env.AGY_ACP_FORCE_FILE_STORAGE;
+		const interactive = isInteractiveLogin();
+		const baseEnv = options.env ? { ...options.env } : undefined;
+		if (interactive) {
+			const env = applyInteractiveEnv(baseEnv ?? { ...process.env });
+			return new ConnectionCtor({ ...options, env });
 		}
+		if (hasProfileToken() && canResolveManagedLaunch(deps.resolveManagedLaunch)) {
+			return new ConnectionCtor({ ...options, ...(baseEnv ? { env: baseEnv } : {}) });
+		}
+		const agyBin = resolveLocalAgy();
 		if (agyBin) {
-			return new ConnectionCtor({ ...options, command: agyBin, args: ["acp"], ...(env ? { env } : {}) });
+			// Local `agy` Go CLI persists OAuth in `~/.gemini` + Keychain and never writes `acp_token.json`;
+			// clear profile overrides when falling back to local CLI without a profile token.
+			if (baseEnv) {
+				delete baseEnv.GEMINI_HOME;
+				delete baseEnv.AGY_ACP_FORCE_FILE_STORAGE;
+			}
+			return new ConnectionCtor({
+				...options,
+				command: agyBin,
+				args: ["acp"],
+				...(baseEnv ? { env: baseEnv } : {}),
+			});
 		}
-		return new ConnectionCtor({ ...options, ...(env ? { env } : {}) });
+		return new ConnectionCtor({ ...options, ...(baseEnv ? { env: baseEnv } : {}) });
 	};
 }
 
 /**
- * Wrap the upstream `antigravity-acp` provider so local `agy` CLI logins are automatically
- * recognized for auth check/resolve/relogin/model discovery and executor errors surface as errors.
+ * Wrap the upstream `antigravity-acp` provider so interactive login uses official `agy_acp_server.par`,
+ * local `agy` CLI logins remain recognized when no profile token exists, and stream errors surface cleanly.
  */
 export function wrapAntigravityProvider<TApi extends Api>(
 	provider: Provider<TApi>,
 	detectStatus: () => Promise<AntigravityDetectedStatus> = () =>
 		detectAntigravityStatus({ includeVersion: false }),
 	agentDir: () => string = getAgentDir,
+	options: AntigravityAuthWrapOptions = {},
 ): Provider<TApi> {
 	if (provider.id !== ANTIGRAVITY_ACP_PROVIDER_ID) return provider;
-	const authAndRefresh = wrapAntigravityAuthAndRefresh(provider, detectStatus, agentDir);
+	const authAndRefresh = wrapAntigravityAuthAndRefresh(provider, detectStatus, agentDir, {
+		ensureReady: ensureAntigravityAcpReady,
+		...options,
+	});
 	const baseStream = provider.stream;
 	const baseStreamSimple = provider.streamSimple;
 	return {
@@ -159,7 +233,8 @@ export function wrapAntigravityProvider<TApi extends Api>(
  */
 export async function registerAntigravityAcpProvider(runtime: ModelRuntime): Promise<void> {
 	ensureAntigravityAcpConfig(getAgentDir(), Boolean(resolveLocalAgyBinary()));
-	const { registerAntigravityAcp, AntigravityAcpConnection } = await loadAntigravityAcpModules();
+	const { registerAntigravityAcp, AntigravityAcpConnection, resolveAntigravityAcpLaunch } =
+		await loadAntigravityAcpModules();
 	const eventBus = createEventBus();
 	const shim = {
 		events: eventBus,
@@ -182,18 +257,24 @@ export async function registerAntigravityAcpProvider(runtime: ModelRuntime): Pro
 			// Lifecycle hooks are wired per-session by createAntigravityAcpExtensionFactory.
 		},
 	} as unknown as ExtensionAPI;
-	registerAntigravityAcp(shim, createLocalConnectionFactory(AntigravityAcpConnection));
+	registerAntigravityAcp(
+		shim,
+		createAntigravityConnectionFactory(AntigravityAcpConnection, {
+			resolveManagedLaunch: resolveAntigravityAcpLaunch,
+		}),
+	);
 }
 
 /**
  * Inline extension factory for active main & bot `AgentSession`s. Loads the official extension
- * with our local `agy acp` connection factory and forwards its wrapped provider, permission tool,
+ * with our profile-aware ACP connection factory and forwards its wrapped provider, permission tool,
  * `/antigravity-acp` commands, and lifecycle hooks.
  */
 export function createAntigravityAcpExtensionFactory(): ExtensionFactory {
 	return async (pi: ExtensionAPI) => {
 		ensureAntigravityAcpConfig(getAgentDir(), Boolean(resolveLocalAgyBinary()));
-		const { registerAntigravityAcp, AntigravityAcpConnection } = await loadAntigravityAcpModules();
+		const { registerAntigravityAcp, AntigravityAcpConnection, resolveAntigravityAcpLaunch } =
+			await loadAntigravityAcpModules();
 		const wrappedPi = new Proxy(pi, {
 			get(target, prop, receiver) {
 				if (prop === "registerProvider") {
@@ -209,7 +290,12 @@ export function createAntigravityAcpExtensionFactory(): ExtensionFactory {
 				return typeof value === "function" ? value.bind(target) : value;
 			},
 		});
-		registerAntigravityAcp(wrappedPi, createLocalConnectionFactory(AntigravityAcpConnection));
+		registerAntigravityAcp(
+			wrappedPi,
+			createAntigravityConnectionFactory(AntigravityAcpConnection, {
+				resolveManagedLaunch: resolveAntigravityAcpLaunch,
+			}),
+		);
 	};
 }
 

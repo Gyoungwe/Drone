@@ -132,7 +132,7 @@ export function SoulSection({
 						title={t("bots.v2.soulLinkTitle")}
 						onClick={onOpen}
 					>
-						soul.md
+						SOUL.md
 					</button>
 					<span className="v2-bot-soul-path tabular-nums" title={detail.path ?? undefined}>
 						{shortPath ? `${shortPath} · ` : ""}

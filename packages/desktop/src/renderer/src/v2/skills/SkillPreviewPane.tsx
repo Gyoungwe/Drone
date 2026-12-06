@@ -5,6 +5,7 @@ import { useT } from "../../i18n";
 import { stripYamlFrontmatter } from "../../lib/format";
 import { DeleteButton, McpToggleButton, type RowEnv, SkillUpdateButton } from "./CapabilityRow";
 import { type CapItem, formatRepoDisplay } from "./capability-items";
+import { PreviewZhBrief } from "./SkillPreviewBrief";
 
 function SkillDocBody({ text }: { text: string }) {
 	return (
@@ -64,8 +65,8 @@ function PreviewFact({ label, value, mono }: { label: string; value: string; mon
 
 function PreviewFacts({ item, cwd }: { item: CapItem; cwd: string | null }) {
 	const t = useT();
-	const mcp = item.mcpMeta;
-	const repoUrl = item.repoUrl;
+	const { mcpMeta: mcp, repoUrl, address } = item;
+	const localAddr = Boolean(address && isLocalFilePath(address));
 	return (
 		<div className="v2-cap-facts">
 			{item.scopeLabel && (
@@ -105,22 +106,18 @@ function PreviewFacts({ item, cwd }: { item: CapItem; cwd: string | null }) {
 					<PreviewFact label={t("skillsConnections.v2.preview.path")} value={mcp.sourcePath} mono />
 				</>
 			)}
-			{!mcp && item.address && (
+			{!mcp && address && (
 				<div className="v2-cap-fact">
 					<span>
-						{isLocalFilePath(item.address)
-							? t("skillsConnections.v2.preview.localPath")
-							: t("skillsConnections.v2.preview.path")}
+						{t(localAddr ? "skillsConnections.v2.preview.localPath" : "skillsConnections.v2.preview.path")}
 					</span>
 					<div className="v2-cap-fact-path">
-						<span className="v2-cap-mono">{item.address}</span>
-						{isLocalFilePath(item.address) && (
+						<span className="v2-cap-mono">{address}</span>
+						{localAddr && (
 							<button
 								type="button"
 								className="v2-cap-btn is-small"
-								onClick={() => {
-									if (item.address) void getPi().fileAction("reveal", item.address, cwd, null);
-								}}
+								onClick={() => void getPi().fileAction("reveal", address, cwd, null)}
 								data-testid="v2-skill-preview-reveal"
 							>
 								{t("skillsConnections.v2.preview.revealInFolder")}
@@ -135,8 +132,8 @@ function PreviewFacts({ item, cwd }: { item: CapItem; cwd: string | null }) {
 
 /**
  * 技能与连接右侧详情预览栏：默认关闭，点击任意行展开。
- * - Skill：展示来源范围、来源仓库（或「用户自己」）、本地路径及完整 SKILL.md 正文；
- * - MCP / 连接器 / 插件 / 技能源：展示关键元数据、说明与底部操作。
+ * - 顶部统一展示整理好的中文简介（支持编辑保存与重新生成）及来源元数据；
+ * - Skill 展示完整可滚动的 SKILL.md 正文，底部保留操作栏。
  */
 export function SkillPreviewPane({ item, env }: { item: CapItem; env: RowEnv }) {
 	const t = useT();
@@ -155,6 +152,8 @@ export function SkillPreviewPane({ item, env }: { item: CapItem; env: RowEnv }) 
 					</span>
 				)}
 			</div>
+
+			<PreviewZhBrief key={item.id} item={item} docBody={docBody} />
 
 			<PreviewFacts item={item} cwd={env.cwd} />
 
@@ -177,8 +176,6 @@ export function SkillPreviewPane({ item, env }: { item: CapItem; env: RowEnv }) 
 						))}
 				</section>
 			)}
-
-			{!item.isSkillDoc && item.description && <p className="v2-cap-original">{item.description}</p>}
 
 			<div className="v2-cap-preview-foot">
 				<div className="v2-cap-drawer-left">

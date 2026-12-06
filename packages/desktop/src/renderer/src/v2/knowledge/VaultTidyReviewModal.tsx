@@ -15,13 +15,22 @@ export interface VaultTidyReviewModalProps {
 	onClose: () => void;
 	onMutated: () => void;
 	onOpenBind: () => void;
+	/** 打开时自动触发一次健康体检与整理方案 Diff 预览 */
+	autoScan?: boolean;
+	initialTab?: TidyTab;
 }
 
 /** 存量知识库体检、整理方案实时 Diff 预览、Wiki 候选审核与变更撤销统一弹窗。 */
-export function VaultTidyReviewModal({ onClose, onMutated, onOpenBind }: VaultTidyReviewModalProps) {
+export function VaultTidyReviewModal({
+	onClose,
+	onMutated,
+	onOpenBind,
+	autoScan = false,
+	initialTab = "tidy",
+}: VaultTidyReviewModalProps) {
 	const t = useT();
 	const cwd = useSessionsStore((s) => s.cwd) || undefined;
-	const [tab, setTab] = useState<TidyTab>("tidy");
+	const [tab, setTab] = useState<TidyTab>(initialTab);
 	const [revision, setRevision] = useState<number | null>(null);
 	const [unbound, setUnbound] = useState(false);
 
@@ -85,7 +94,7 @@ export function VaultTidyReviewModal({ onClose, onMutated, onOpenBind }: VaultTi
 						</button>
 					</div>
 				) : tab === "tidy" ? (
-					<TidyPlanTab revision={revision} cwd={cwd} onMutated={onMutated} />
+					<TidyPlanTab revision={revision} cwd={cwd} onMutated={onMutated} autoScan={autoScan} />
 				) : tab === "reviews" ? (
 					<WikiReviewsTab revision={revision} cwd={cwd} onMutated={onMutated} />
 				) : (

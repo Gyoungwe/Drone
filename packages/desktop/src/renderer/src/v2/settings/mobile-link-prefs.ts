@@ -92,7 +92,7 @@ function writeStoredPrefs(prefs: MobileLinkPrefs): void {
 	}
 }
 
-/** 使用 CSPRNG + 拒绝采样生成无偏 6 位分组一次性配对码预览（如 DRN-482-917），仅作本地 60s 预览演示。 */
+/** 使用 CSPRNG + 拒绝采样生成无偏 6 位纯数字一次性配对码（如 482915），仅作本地预览演示。 */
 export function generatePairingOtp(): string {
 	const cryptoObj = globalThis.crypto;
 	if (!cryptoObj || typeof cryptoObj.getRandomValues !== "function") {
@@ -109,8 +109,18 @@ export function generatePairingOtp(): string {
 			}
 		}
 	}
-	const code = digits.join("");
-	return `DRN-${code.slice(0, 3)}-${code.slice(3, 6)}`;
+	return digits.join("");
+}
+
+/** 将 6 位数字配对码按 3+3 分组展示（如 482915 -> 482 915），方便手机端阅读输入。 */
+export function formatPairingOtp(raw: string): string {
+	const cleaned = raw
+		.trim()
+		.toUpperCase()
+		.replace(/^DRN-?/, "")
+		.replaceAll(/[\s-]+/g, "");
+	if (/^\d{6}$/.test(cleaned)) return `${cleaned.slice(0, 3)} ${cleaned.slice(3, 6)}`;
+	return raw;
 }
 
 interface MobileLinkStore extends MobileLinkPrefs {

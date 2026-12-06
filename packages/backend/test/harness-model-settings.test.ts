@@ -80,3 +80,51 @@ describe("harness model settings (host side)", () => {
 		expect(resolveModelSettings(piOn(other), {}).jev?.apiKey).toBeUndefined();
 	});
 });
+
+describe("harness model settings selectedModel pass-through", () => {
+	it("forwards concrete selectedModel as both model and resolvedModel, and falls back to JEV_MODEL_ALIAS when unset", async () => {
+		const dir = agentDir();
+		const store = createDecisionStore(() => dir);
+		await store.writeKey("sk-user-key", JEV_OFFICIAL_BASE_URL);
+		await store.writeSettings({
+			enabled: true,
+			points: { catalogClassify: true, turnRouting: true, routineScreening: false },
+			resolvedModel: "jev-1.14.0",
+			selectedModel: "jev-preview",
+		});
+
+		const concrete = await readHarnessModelSettings(
+			() => dir,
+			async () => undefined,
+		);
+		expect(concrete).toEqual({
+			jev: {
+				model: "typesafe/jev-preview",
+				apiKey: "sk-user-key",
+				catalogClassify: true,
+				turnRouting: true,
+				resolvedModel: "jev-preview",
+			},
+		});
+
+		await store.writeSettings({
+			enabled: true,
+			points: { catalogClassify: true, turnRouting: true, routineScreening: false },
+			resolvedModel: "jev-1.14.0",
+			selectedModel: "jev-latest",
+		});
+		const alias = await readHarnessModelSettings(
+			() => dir,
+			async () => undefined,
+		);
+		expect(alias).toEqual({
+			jev: {
+				model: "typesafe/jev-latest",
+				apiKey: "sk-user-key",
+				catalogClassify: true,
+				turnRouting: true,
+				resolvedModel: "jev-1.14.0",
+			},
+		});
+	});
+});

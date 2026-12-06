@@ -55,13 +55,45 @@ interface TurnRoute {
 }
 
 /**
- * D4 fallback: the rule layer could not tell, so only the user's own sentence goes to Jev — and only when the
- * user supplied a key. The sentence is never logged or written to the index; `details` carry no text.
+ * Extracts only the latest prior user utterance text from the session branch (stripped of any expanded
+ * `<skill>` wrapper). Never reads assistant replies, tool outputs, file contents, or memory entries.
  */
-async function jevHint(ctx: ExtensionContext, settings: ModelSettings, text: string) {
+function previousUserIntent(branch: readonly unknown[]): string | undefined {
+	for (let i = branch.length - 1; i >= 0; i--) {
+		const entry = branch[i] as { type?: unknown; message?: { role?: unknown; content?: unknown } } | null;
+		if (entry?.type !== "message" || entry.message?.role !== "user") continue;
+		const content = entry.message.content;
+		const raw =
+			typeof content === "string"
+				? content
+				: Array.isArray(content)
+					? content
+							.flatMap((block) => {
+								const part = block as { type?: unknown; text?: unknown } | null;
+								return part?.type === "text" && typeof part.text === "string" ? [part.text] : [];
+							})
+							.join("\n")
+					: "";
+		const text = splitPrompt(raw).text.trim();
+		if (text) return text;
+	}
+	return undefined;
+}
+
+/**
+ * D4 fallback: the rule layer could not tell, so only the user's own sentence (and a bounded prior user
+ * intent excerpt for short follow-ups) goes to Jev — and only when the user supplied a key. The sentence
+ * is never logged or written to the index; `details` carry no text.
+ */
+async function jevHint(
+	ctx: ExtensionContext,
+	settings: ModelSettings,
+	text: string,
+	previousUserText?: string,
+) {
 	if (settings.jev?.turnRouting === false) return undefined;
 	const jev = await createJev(ctx.modelRegistry, settings);
-	const answer = jev ? await classifyTurn(jev, text, settings.threshold) : undefined;
+	const answer = jev ? await classifyTurn(jev, text, settings.threshold, previousUserText) : undefined;
 	if (!answer) return undefined;
 	return { domains: answer.domain ? [answer.domain] : [], confidence: answer.confidence };
 }
@@ -73,6 +105,7 @@ async function routeTurn(
 	ctx: ExtensionContext,
 	prompt: string,
 	expanded: Set<string>,
+	branch: readonly unknown[],
 ): Promise<TurnRoute> {
 	const named = namedSkills(prompt, state.entries);
 	const namedNames = new Set(named.map((entry) => entry.name));
@@ -90,7 +123,9 @@ async function routeTurn(
 	const hint =
 		rule && rule.confidence >= settings.threshold
 			? { ...rule, source: "rule" }
-			: await jevHint(ctx, settings, text).then((jev) => (jev ? { ...jev, source: "jev" } : undefined));
+			: await jevHint(ctx, settings, text, previousUserIntent(branch)).then((jev) =>
+					jev ? { ...jev, source: "jev" } : undefined,
+				);
 	if (!hint) return { namedNames };
 	const details = {
 		v: 1,
@@ -123,7 +158,7 @@ async function beforeAgentStart(
 	const expanded = expandedDomains(branch);
 	const turn: TurnRoute =
 		event.messageType === "user"
-			? await routeTurn(pi, state, ctx, event.prompt, expanded)
+			? await routeTurn(pi, state, ctx, event.prompt, expanded, branch)
 			: { namedNames: new Set() };
 	const unlocked = unlockedSkills(ctx.sessionManager.getBranch(), state.entries);
 	options.skills = visibleSkills(loaded, state, {

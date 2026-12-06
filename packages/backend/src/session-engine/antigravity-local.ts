@@ -235,16 +235,22 @@ export async function detectAntigravityStatus(
 	const execFn = options.execFile ?? defaultExecFile;
 
 	const agyBin = resolveLocalAgyBinary({ homeDir, env, platform });
-	const managedVersion = agyBin ? null : readManagedAcpVersion(homeDir);
-	const source = agyBin ? "agy-cli" : managedVersion ? "managed-acp" : "none";
+	const hasProfileToken = hasProfileOAuthToken(agentDir);
+	const managedVersion = hasProfileToken || !agyBin ? readManagedAcpVersion(homeDir) : null;
+	const preferManaged = hasProfileToken && managedVersion !== null;
+	const source = preferManaged ? "managed-acp" : agyBin ? "agy-cli" : managedVersion ? "managed-acp" : "none";
 	const version =
-		agyBin && options.includeVersion !== false
+		!preferManaged && agyBin && options.includeVersion !== false
 			? await detectCommandVersion(agyBin, execFn, 4_000)
 			: managedVersion;
-	const base = { installed: source !== "none", source, version, binaryPath: agyBin } as const;
+	const base = {
+		installed: source !== "none",
+		source,
+		version,
+		binaryPath: preferManaged ? null : agyBin,
+	} as const;
 
-	if (hasProfileOAuthToken(agentDir))
-		return { ...base, loggedIn: true, account: null, authMode: "profile-oauth" };
+	if (hasProfileToken) return { ...base, loggedIn: true, account: null, authMode: "profile-oauth" };
 	const keychainOk = options.keychainHasEntry
 		? await options.keychainHasEntry("gemini", "antigravity")
 		: await probeKeychain(homeDir, platform, execFn, !options.execFile);

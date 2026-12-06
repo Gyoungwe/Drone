@@ -213,6 +213,11 @@ export const zhMessage = {
 			contextDefault: "文件与上下文",
 			copyBody: "复制正文",
 			copied: "已复制",
+			totalTokens: "{total} tok",
+			inOut: "入 {input} · 出 {output}",
+			cacheRead: "缓存 {cache}",
+			outputRate: "{rate} tok/s",
+			toggleHint: "点击切换显示数据",
 		},
 		meadow: {
 			search: { pending: "正在检索资料", done: "资料已找齐" },

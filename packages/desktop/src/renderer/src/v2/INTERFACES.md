@@ -373,3 +373,27 @@
 - **主对话流子 Bot 悬停/点击结果摘要预览（`v2/conversation/process-model.ts`、`SubagentRunPreview.tsx`、`ProcessBlock.tsx`）**：
   - 纯函数 `summarizeSubagentOutput(output?, statusText?)` 与 `extractSubagentPreviewLines(output?, statusText?, maxLines?)` 从 `subagent` 工具输出提炼单行结论与 4–5 行核心要点，`RunModel.subagentOutputs` 按 `runId`/`key` 索引完整输出。
   - `<SubagentRunsStrip runs outputs? chain? />` 行内直显一句话结果摘要；Hover / Focus 180ms 浮出 `role="tooltip"` 轻量摘要卡（遵循 `modern-web-guidance` `hovercard` 指南与 `prefers-reduced-motion`）；Click 展开完整 Markdown 结果面板，并可一键打开 `BotChainInspectorModal` 查看完整交互。
+
+## 设置、会话、文献、Bot、知识库、技能与手机互联细修（T827–T833）
+
+- **Jev 决策模型可用模型胶囊组（T827，`v2/settings/{DecisionModelFields,DecisionModelSection,decision-model-form.ts}`）**：
+  - `DecisionModelFields` 新增可用模型胶囊组，展示 `testDecisionModelConnection` 探测返回的可用 Jev 模型列表与当前激活模型（含版本标识），支持一键切换并经 `saveDecisionModelSettings` 持久化。
+  - 复用模板：`Rows / SettingRow / Segmented / StatusChip / StreamBar`、`pushToast`。
+- **回合底栏维度切换与独立记忆模块（T828，`v2/conversation/{V2TurnFooter,ContextView,MemoryContextModule,context-view.css}`）**：
+  - `V2TurnFooter` 支持点击切换底栏指标维度（Token / 耗时 / 费用等），`ContextView` 去除重复记忆块并由独立 `<MemoryContextModule />` 承接本会话持久记忆与上下文注入明细。
+  - 复用模板：`Fold`、`styles/drone-tokens.css` 语义 Token。
+- **文献书架首页与阅读器切换（T829，`v2/literature/{LiteratureBookshelf,LiteratureTopbar,LiteratureView,literature-storage.ts,literature.css}`）**：
+  - `<LiteratureBookshelf />` 作为文献页默认书架首页，展示已收藏与最近阅读条目、导入入口及检索过滤；经 `LiteratureTopbar` 在书架视图与 PDF/正文阅读器之间无损切换，状态持久化至 `literature-storage.ts`。
+  - 复用模板：`WorkbenchShell`、`StatusChip`、`pushToast`。
+- **Bot 设置页非全屏自适应、统一文档壳体与运行标题（T830，`v2/bots/{BotSettingsView,BotSidePane,BotSideDocPane,BotRail,unified-memory-doc.ts,bots.css}`）**：
+  - `BotSettingsView` 与 `BotRail` 适配非全屏窄视口（容器查询与弹性列宽）；`BotSidePane` / `BotSideDocPane` 统一 `SOUL.md` 与 `MEMORY.md` 文档壳体（`DocShell`）并在运行记录区展示任务标题与状态。
+  - 复用模板：`WorkbenchShell`、`EditorialModal`、`askConfirm`、`pushToast`。
+- **知识库绑定后整理向导弹窗与完整能力条（T831，`v2/knowledge/{VaultPostBindModal,KnowledgeCapabilitiesStrip,VaultBindModal,TidyPlanTab,use-kn-view.ts,knowledge-vault-ui.css}`）**：
+  - 绑定 Vault 后立即弹出 `<VaultPostBindModal />` 引导整理与初始化，并配合 `<KnowledgeCapabilitiesStrip />` 在知识库首页展示完整索引/图谱/Wiki/整理能力状态与快捷入口。
+  - 复用模板：`EditorialModal`、`StatusChip`、`pushToast`。
+- **技能预览面板中文简介与弹性滚动（T832，`v2/skills/{SkillPreviewPane,skill-zh-summary.ts,skills.css}`）**：
+  - `SkillPreviewPane` 集成 `skill-zh-summary.ts` 在头部呈现精选中文简介，并修复 `SKILL.md` 长正文容器的纵向弹性滚动（`min-height: 0` + 独立滚动区）。
+  - 复用模板：`WorkbenchShell`、`BriefEditor`、`pushToast`。
+- **移动端 6 位纯数字配对码与记住设备重连（T833，`mobile-bridge/{MobilePairingGate,MobileBootstrapHost,device-credentials.ts,ws-ipc-transport.ts}`、`v2/settings/{MobileLinkTab,MobileLinkSections}`）**：
+  - `MobilePairingGate` 改为 6 位纯数字配对 OTP 输入（匹配桌面端 `MobileLinkSections` 展示）并支持「记住此设备」凭据持久化，断线或重开后经 `device-credentials.ts` + `ws-ipc-transport.ts` 自动重连。
+  - 复用模板：`EditorialModal` 风格卡片、`StatusChip`、`pushToast`。

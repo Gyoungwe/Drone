@@ -10,10 +10,12 @@ import type { ExtensionAPI, ModelRegistry } from "@earendil-works/pi-coding-agen
 import { describe, expect, it, vi } from "vitest";
 import { jevCacheFile, jevEntryDomains } from "../src/models/entry-domains.ts";
 import {
+	buildTurnRoutingMessage,
 	type Classifier,
 	classifyTurn,
 	createJev,
 	type JevAccess,
+	PREVIOUS_USER_INTENT_LIMIT,
 	TURN_TEXT_LIMIT,
 } from "../src/models/jev.ts";
 import { createModelLayer, modelHints } from "../src/models/layer.ts";
@@ -178,6 +180,38 @@ describe("Jev fallback to the rule layer", () => {
 		if (!jev) throw new Error("expected jev");
 		expect((await jevEntryDomains(jev, [entry], dir)).size).toBe(0);
 		expect(await classifyTurn(jev, "随便问问", 0.6)).toBeUndefined();
+	});
+});
+
+describe("Jev turn routing follow-up context", () => {
+	it("attaches a scrubbed <=180-char previous user intent excerpt only for short follow-ups", async () => {
+		const prevLong = `${"请基于当前差异表达结果表做确定性复核并走证据飞轮闭环验证，使用密码 token=secret-value-12345。".repeat(4)}`;
+		const shortMsg = buildTurnRoutingMessage("继续闭环", prevLong);
+		expect(shortMsg.startsWith("继续闭环\n上一轮用户意图摘录：")).toBe(true);
+		const excerpt = shortMsg.split("上一轮用户意图摘录：")[1] ?? "";
+		expect(excerpt.length).toBeLessThanOrEqual(PREVIOUS_USER_INTENT_LIMIT);
+		expect(shortMsg).not.toContain("secret-value-12345");
+		expect(shortMsg).toContain(REDACTED);
+
+		const longCurrent =
+			"这是一个足够长的完整研究请求，明确说明要开展多组学通路富集分析与独立证据复核流程，并且总长度稳定超过八十个字符，因此不需要额外附带上一轮用户意图摘录以避免引入无关干扰。";
+		expect(longCurrent.length).toBeGreaterThanOrEqual(80);
+		expect(buildTurnRoutingMessage(longCurrent, prevLong)).toBe(longCurrent);
+		expect(buildTurnRoutingMessage("jev路由一下", undefined)).toBe("jev路由一下");
+
+		const seen: Record<string, string>[] = [];
+		const jev: JevAccess = {
+			model: "typesafe/jev-latest",
+			classify: async (state) => {
+				seen.push({ ...state });
+				return { choice: "single-cell-omics", confidence: 0.85 };
+			},
+		};
+		const res = await classifyTurn(jev, "jev路由一下", 0.6, "帮我检查转录组差异表达胶囊并完成复核");
+		expect(res).toEqual({ domain: "single-cell-omics", confidence: 0.85 });
+		expect(seen).toEqual([
+			{ message: "jev路由一下\n上一轮用户意图摘录：帮我检查转录组差异表达胶囊并完成复核" },
+		]);
 	});
 });
 

@@ -36,9 +36,9 @@ interface WsTestClient {
 	invoke: (id: number, channel: string, args?: unknown[]) => Promise<Record<string, unknown>>;
 }
 
-function connectWs(url: string): Promise<WsTestClient> {
+function connectWs(url: string, headers?: Record<string, string>): Promise<WsTestClient> {
 	return new Promise((resolve, reject) => {
-		const ws = new WebSocket(url);
+		const ws = new WebSocket(url, headers ? { headers } : undefined);
 		const queue: Record<string, unknown>[] = [];
 		const waiters: Array<(msg: Record<string, unknown>) => void> = [];
 		let closed: { code: number; reason: string } | null = null;
@@ -126,14 +126,21 @@ async function setupGateway(options?: { nowRef?: { value: number } }) {
 	};
 }
 
-async function pairDevice(baseUrl: string, otp: string, deviceName = "Test Phone", platform = "ios") {
+async function pairDevice(
+	baseUrl: string,
+	otp: string,
+	deviceName = "Test Phone",
+	platform = "ios",
+	remember?: boolean,
+) {
 	const res = await fetch(`${baseUrl}/mobile/pair`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ otp, deviceName, platform }),
+		body: JSON.stringify({ otp, deviceName, platform, ...(remember !== undefined ? { remember } : {}) }),
 	});
 	return {
 		status: res.status,
+		setCookie: res.headers.get("set-cookie") ?? "",
 		body: (await res.json()) as { deviceId: string; deviceToken: string; accessMode: string; error?: string },
 	};
 }
@@ -163,15 +170,21 @@ const READONLY_BLOCKED_SAMPLES: Array<[string, unknown[]]> = [
 ];
 
 describe("Mobile Gateway pairing", () => {
-	it("pairs with 60s OTP, rotates against replay, expires after 60s, rate-limits >5/min, and stores 0600 sha256 only", async () => {
+	it("pairs with 6-digit numeric 5-min OTP (accepting spaces/hyphens), sets remember cookie, rotates against replay, expires after 300s, rate-limits >5/min, and stores 0600 sha256 only", async () => {
 		const nowRef = { value: 1_700_000_000_000 };
 		const { gateway, storePath, baseUrl } = await setupGateway({ nowRef });
 		const firstOtp = gateway.getState().pairing.otp;
+		expect(firstOtp).toMatch(/^\d{6}$/);
 
-		const ok = await pairDevice(baseUrl, firstOtp, "iPhone 15 Pro");
+		const spacedOtp = `${firstOtp.slice(0, 3)} ${firstOtp.slice(3, 6)}`;
+		const ok = await pairDevice(baseUrl, spacedOtp, "iPhone 15 Pro");
 		expect(ok.status).toBe(200);
 		expect(ok.body.deviceId).toBeTruthy();
 		expect(ok.body.deviceToken.length).toBeGreaterThanOrEqual(32);
+		expect(ok.setCookie).toContain("drone_mobile_token=");
+		expect(ok.setCookie).toContain("HttpOnly");
+		expect(ok.setCookie).toContain("SameSite=Strict");
+		expect(ok.setCookie).toContain("Max-Age=31536000");
 
 		const fileStat = await stat(storePath);
 		expect(fileStat.mode & 0o777).toBe(0o600);
@@ -181,13 +194,68 @@ describe("Mobile Gateway pairing", () => {
 
 		expect((await pairDevice(baseUrl, firstOtp)).status).toBe(401);
 		const rotatedOtp = gateway.getState().pairing.otp;
+		expect(rotatedOtp).toMatch(/^\d{6}$/);
 		expect(rotatedOtp).not.toBe(firstOtp);
-		nowRef.value += 61_000;
-		expect((await pairDevice(baseUrl, rotatedOtp)).status).toBe(401);
+
+		// Still valid after 65s, expires after 300s
+		nowRef.value += 65_000;
+		const ephem = await pairDevice(
+			baseUrl,
+			`${rotatedOtp.slice(0, 3)}-${rotatedOtp.slice(3, 6)}`,
+			"Temp Phone",
+			"web",
+			false,
+		);
+		expect(ephem.status).toBe(200);
+		expect(ephem.setCookie).toContain("Max-Age=0");
+
+		const thirdOtp = gateway.getState().pairing.otp;
+		nowRef.value += 301_000;
+		expect((await pairDevice(baseUrl, thirdOtp)).status).toBe(401);
 
 		nowRef.value += 65_000;
-		for (let i = 0; i < 5; i += 1) expect((await pairDevice(baseUrl, "DRN-000-000")).status).toBe(401);
-		expect((await pairDevice(baseUrl, "DRN-000-000")).status).toBe(429);
+		for (let i = 0; i < 5; i += 1) expect((await pairDevice(baseUrl, "000000")).status).toBe(401);
+		expect((await pairDevice(baseUrl, "000000")).status).toBe(429);
+	});
+});
+
+describe("Mobile Gateway remembered session", () => {
+	it("restores remembered device via HttpOnly cookie on /mobile/session and /mobile/ws, and rejects after revoke", async () => {
+		const { gateway, baseUrl, wsUrl } = await setupGateway();
+		const paired = await pairDevice(
+			baseUrl,
+			gateway.getState().pairing.otp,
+			"Remembered iPhone",
+			"ios-web",
+			true,
+		);
+		expect(paired.status).toBe(200);
+		const cookiePair = paired.setCookie.split(";")[0] ?? "";
+		expect(cookiePair.startsWith("drone_mobile_token=")).toBe(true);
+
+		const probeRes = await fetch(`${baseUrl}/mobile/session`, { headers: { cookie: cookiePair } });
+		expect(probeRes.status).toBe(200);
+		expect(await probeRes.json()).toEqual({
+			ok: true,
+			deviceId: paired.body.deviceId,
+			deviceName: "Remembered iPhone",
+			accessMode: "collaborate",
+		});
+
+		// WS hello without explicit token authenticates using upgrade cookie
+		const wsClient = await connectWs(wsUrl, { cookie: cookiePair });
+		wsClient.ws.send(JSON.stringify({ type: "hello", token: "", lastSeq: 0 }));
+		expect(await wsClient.nextMessage()).toMatchObject({
+			type: "welcome",
+			deviceId: paired.body.deviceId,
+		});
+
+		await gateway.revokeDevice(paired.body.deviceId);
+		expect((await wsClient.waitClose()).code).toBe(4001);
+
+		const revokedProbe = await fetch(`${baseUrl}/mobile/session`, { headers: { cookie: cookiePair } });
+		expect(revokedProbe.status).toBe(401);
+		expect(revokedProbe.headers.get("set-cookie")).toContain("Max-Age=0");
 	});
 });
 

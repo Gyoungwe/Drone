@@ -65,11 +65,13 @@ function RailGroup({
 export function BotRail({
 	rows,
 	selectedKey,
+	compact = false,
 	onSelect,
 	onCreate,
 }: {
 	rows: BotRow[];
 	selectedKey: string | null;
+	compact?: boolean;
 	onSelect: (key: string) => void;
 	onCreate: () => void;
 }) {
@@ -82,11 +84,12 @@ export function BotRail({
 		<ResizableRail
 			storageKey="drone.v2.rail.bots"
 			defaultWidth={232}
-			min={180}
+			min={168}
 			max={380}
+			className={compact ? "is-compact-rail" : undefined}
 			testId="v2-bot-rail-resizer"
 		>
-			<nav className="v2-bot-rail" aria-label={t("bots.v2.title")}>
+			<nav className={`v2-bot-rail${compact ? " is-compact" : ""}`} aria-label={t("bots.v2.title")}>
 				<div className="v2-bot-rail-head">
 					<div>
 						<div className="v2-bot-rail-title">{t("bots.v2.title")}</div>

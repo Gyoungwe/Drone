@@ -15,7 +15,7 @@ const errMsg = (e: unknown) => stripIpcErrorPrefix(e instanceof Error ? e.messag
 
 export interface VaultBindModalProps {
 	onClose: () => void;
-	onBound: () => void;
+	onBound: (vaultPath: string) => void;
 }
 
 async function saveVaultBinding(
@@ -83,14 +83,14 @@ const INITIAL_BIND_STATE: BindUiState = {
 	formalVault: null,
 	profile: "hybrid",
 	reviewMode: "automatic",
-	initMissing: true,
+	initMissing: false,
 	skeleton: null,
 	expandedPath: null,
 	busy: false,
 	error: null,
 };
 
-function useVaultBindState(onBound: () => void, onClose: () => void) {
+function useVaultBindState(onBound: (vaultPath: string) => void) {
 	const cwd = useSessionsStore((s) => s.cwd) || undefined;
 	const [st, setSt] = useState<BindUiState>(INITIAL_BIND_STATE);
 	const patch = useCallback((p: Partial<BindUiState>) => setSt((prev) => ({ ...prev, ...p })), []);
@@ -130,10 +130,10 @@ function useVaultBindState(onBound: () => void, onClose: () => void) {
 		if (!st.vault.trim()) return;
 		patch({ busy: true, error: null });
 		try {
-			await saveVaultBinding(st.vault.trim(), st.profile, st.reviewMode, st.initMissing, st.skeleton, cwd);
-			pushToast("info", "memoryPage.v2.vaultUi.boundToast", st.vault.trim());
-			onBound();
-			onClose();
+			const trimmed = st.vault.trim();
+			await saveVaultBinding(trimmed, st.profile, st.reviewMode, st.initMissing, st.skeleton, cwd);
+			pushToast("info", "memoryPage.v2.vaultUi.boundToast", trimmed);
+			onBound(trimmed);
 		} catch (e) {
 			patch({ error: errMsg(e) });
 		} finally {
@@ -253,7 +253,7 @@ function VaultBindRows({ s }: { s: ReturnType<typeof useVaultBindState> }) {
 /** 绑定/切换本地知识库目录 + Create-Only 导航骨架实时预览弹窗。 */
 export function VaultBindModal({ onClose, onBound }: VaultBindModalProps) {
 	const t = useT();
-	const s = useVaultBindState(onBound, onClose);
+	const s = useVaultBindState(onBound);
 	return (
 		<EditorialModal
 			open

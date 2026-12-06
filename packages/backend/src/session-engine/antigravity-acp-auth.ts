@@ -4,6 +4,10 @@ import { join } from "node:path";
 import type { Api, Provider } from "@earendil-works/pi-ai";
 import { atomicWriteFile } from "../atomic-write";
 import { type AntigravityDetectedStatus, hasProfileOAuthToken } from "./antigravity-local";
+import {
+	type AntigravityOAuthBrowserCapture,
+	createAntigravityOAuthBrowserCapture,
+} from "./antigravity-oauth-browser";
 
 export const ANTIGRAVITY_ACP_PROVIDER_ID = "antigravity-acp";
 /** Must stay prefixed with upstream `MANAGED_AUTH_MARKER` (`pi-antigravity-acp:managed-by-antigravity:`). */
@@ -11,12 +15,32 @@ export const LOCAL_AGY_LOGIN_MARKER = "pi-antigravity-acp:managed-by-antigravity
 /** Legacy marker emitted before upstream aligned on `MANAGED_AUTH_MARKER`; upgraded transparently. */
 export const LEGACY_LOCAL_AGY_LOGIN_MARKER = "pi-antigravity-acp-google-login:local-agy";
 
-const NO_SAVED_GOOGLE_LOGIN_MSG = "Antigravity did not save a Google login for this Pi profile";
 const LOCAL_LOGIN_MISSING_MSG = "未检测到 Google Antigravity 登录状态，请点击「重新登录」完成授权";
 
 const loginQueueState = {
 	tail: Promise.resolve(),
 };
+
+const interactiveLoginState = {
+	active: false,
+	capture: null as AntigravityOAuthBrowserCapture | null,
+};
+
+export interface AntigravityAuthWrapOptions {
+	ensureReady?: (onProgress?: (message: string) => void) => Promise<void>;
+	createBrowserCapture?: typeof createAntigravityOAuthBrowserCapture;
+}
+
+type AuthNotifyEvent = { type: "progress"; message: string } | { type: "auth_url"; url: string };
+type AuthNotifyFn = (event: AuthNotifyEvent) => void;
+
+export function isAntigravityInteractiveLoginActive(): boolean {
+	return interactiveLoginState.active;
+}
+
+export function applyAntigravityInteractiveLoginEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+	return interactiveLoginState.capture ? interactiveLoginState.capture.applyEnv(env) : env;
+}
 
 export const profileCredentialDir = (agentDir: string) =>
 	join(agentDir, "antigravity-acp-provider", "gemini", "antigravity-acp");
@@ -54,39 +78,76 @@ function enqueueInteractiveLogin<T>(work: () => Promise<T>): Promise<T> {
 	return next;
 }
 
+function extractSignal(interaction: unknown): AbortSignal | undefined {
+	if (interaction && typeof interaction === "object" && "signal" in interaction) {
+		return (interaction as { signal?: AbortSignal }).signal;
+	}
+	return undefined;
+}
+
+function extractNotify(interaction: unknown): AuthNotifyFn | undefined {
+	if (
+		interaction &&
+		typeof interaction === "object" &&
+		"notify" in interaction &&
+		typeof (interaction as { notify?: unknown }).notify === "function"
+	) {
+		return (interaction as { notify: AuthNotifyFn }).notify.bind(interaction);
+	}
+	return undefined;
+}
+
+function raceWithAbort<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+	if (!signal) return work;
+	if (signal.aborted) return Promise.reject(new Error("Login cancelled"));
+	return new Promise<T>((resolve, reject) => {
+		const onAbort = () => reject(new Error("Login cancelled"));
+		signal.addEventListener("abort", onAbort, { once: true });
+		work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+	});
+}
+
 function wrapAntigravityOAuth<TApi extends Api>(
 	baseOAuth: NonNullable<NonNullable<Provider<TApi>["auth"]>["oauth"]>,
 	detectStatus: () => Promise<AntigravityDetectedStatus>,
 	agentDir: () => string,
+	options: AntigravityAuthWrapOptions,
 ) {
 	return {
 		...baseOAuth,
 		login(interaction: Parameters<typeof baseOAuth.login>[0]) {
 			return enqueueInteractiveLogin(async () => {
-				const signal =
-					interaction && typeof interaction === "object" && "signal" in interaction
-						? (interaction as { signal?: AbortSignal }).signal
-						: undefined;
+				const signal = extractSignal(interaction);
+				const notify = extractNotify(interaction);
+				if (signal?.aborted) throw new Error("Login cancelled");
+				if (options.ensureReady) {
+					await raceWithAbort(
+						options.ensureReady((message) => notify?.({ type: "progress", message })),
+						signal,
+					);
+				}
 				if (signal?.aborted) throw new Error("Login cancelled");
 				const restore = await stashProfileToken(agentDir());
+				const captureFactory = options.createBrowserCapture ?? createAntigravityOAuthBrowserCapture;
+				let capture: AntigravityOAuthBrowserCapture | null = null;
 				try {
+					capture = notify
+						? captureFactory({
+								signal,
+								onAuthUrl: (url) => notify({ type: "auth_url", url }),
+							})
+						: null;
+					interactiveLoginState.active = true;
+					interactiveLoginState.capture = capture;
 					return await baseOAuth.login(interaction);
 				} catch (error) {
-					const message = error instanceof Error ? error.message : String(error);
-					if (!signal?.aborted && message.includes(NO_SAVED_GOOGLE_LOGIN_MSG)) {
-						const status = await detectStatus();
-						if (!signal?.aborted && status.loggedIn && status.authMode === "local-cli") {
-							return {
-								type: "oauth" as const,
-								refresh: LOCAL_AGY_LOGIN_MARKER,
-								access: LOCAL_AGY_LOGIN_MARKER,
-								expires: Number.MAX_SAFE_INTEGER,
-							};
-						}
-					}
 					await restore();
 					if (signal?.aborted) throw new Error("Login cancelled");
 					throw error;
+				} finally {
+					interactiveLoginState.active = false;
+					interactiveLoginState.capture = null;
+					capture?.dispose();
 				}
 			});
 		},
@@ -144,11 +205,14 @@ export function wrapAntigravityAuthAndRefresh<TApi extends Api>(
 	provider: Provider<TApi>,
 	detectStatus: () => Promise<AntigravityDetectedStatus>,
 	agentDir: () => string,
+	options: AntigravityAuthWrapOptions = {},
 ): Pick<Provider<TApi>, "auth" | "refreshModels"> {
 	const baseOAuth = provider.auth?.oauth;
 	const baseApiKey = provider.auth?.apiKey;
 	const baseRefresh = provider.refreshModels;
-	const wrappedOAuth = baseOAuth ? wrapAntigravityOAuth(baseOAuth, detectStatus, agentDir) : undefined;
+	const wrappedOAuth = baseOAuth
+		? wrapAntigravityOAuth(baseOAuth, detectStatus, agentDir, options)
+		: undefined;
 	const wrappedApiKey = baseApiKey ? wrapAntigravityApiKey(baseApiKey, detectStatus) : undefined;
 
 	return {

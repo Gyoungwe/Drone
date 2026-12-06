@@ -2,13 +2,14 @@
 // src/main/bundled-bots.test.ts` (packages/desktop). Do not edit by hand; the same test fails when stale.
 /** 随包 bot 定义清单（文件名 → 换行统一为 LF 后的 sha256），编进主进程代码（asar）。 */
 export const BUNDLED_BOT_DIGESTS: Readonly<Record<string, string>> = {
-	"analysis.md": "16f5f379fade4495e22593c6e7d9aa98f838b4f13f18f28d2b19c76bf8b49511",
+	"analysis.md": "de0f0d23ec6b39a68176e5186b729b408826abc3ca1f4354d039cdc19a5a0c97",
 	"knowledge.md": "04c8ffd69476cc9a33ae889db5fda476d861e99acbd513c213162ade142c44de",
 	"literature.md": "8ac3ea3b0c4ec5facaee523407a1dd0c5c7c9ba7a9dfbd6f1a74160132dfba5c",
-	"main.md": "ca542fe59d58dd1c4d96c4a03061194d7e3915417adae810b3e08cc88e189133",
+	"main.md": "82ef915846c0560c829eef8ac718faaa463f294f5bcd3d8e9e865d2f09feafef",
 	"playbooks/bio-study-design/SKILL.md": "cb97d37546ceff60f74b8deb6baacc9be37e0be1649b8cbeeeb70dd929a568b4",
 	"playbooks/differential-expression/SKILL.md":
 		"dfeb1d0db341af564e53e12356bbce1ee987690a898941bbd0769696289167d1",
+	"playbooks/evidence-flywheel/SKILL.md": "3a44500d5bf708d4c66a21296589495c416eeffda0aabe05aa65429e9356c8e3",
 	"playbooks/figure-source-curation/SKILL.md":
 		"c17ba3e945beebe423ee1dd962eb5d03ec62c798b238762f0c87fa1aba06da74",
 	"playbooks/knowledge-explainer/SKILL.md":
@@ -30,5 +31,5 @@ export const BUNDLED_BOT_DIGESTS: Readonly<Record<string, string>> = {
 	"playbooks/rebuttal-response-loop/SKILL.md":
 		"9fada5b0fea504df93be3cf8544e3dbf397f3cadd0b1c74d92edabef50560249",
 	"playbooks/result-review/SKILL.md": "42f6f19b88cedd93029317655e29470a7952036e5fead1ca38f8e454acb86a4f",
-	"review.md": "2e8dbf3aac1a2e1ef295a2cd42aa1761d343b18711ae33dc995ea59d231acde7",
+	"review.md": "1a3032f5420bd6d0457c1bba09f179e76a40eab5817f8ea4be39d618b64dbddc",
 };
