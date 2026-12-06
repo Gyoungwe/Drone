@@ -181,7 +181,7 @@ describe("SettingsService model overrides", () => {
 		mkdirSync(join(dir, "sessions", "--p--"), { recursive: true });
 		writeFileSync(join(dir, "sessions", "--p--", "s.jsonl"), `${assistantLine("openai", "gpt-5", 77)}\n`);
 		await svc.setProviderModelOverride({ providerId: "openai", modelId: "gpt-5", imageInput: true });
-		expect(statSync(join(dir, "models.json")).mode & 0o777).toBe(0o600);
+		if (process.platform !== "win32") expect(statSync(join(dir, "models.json")).mode & 0o777).toBe(0o600);
 		expect(readModels().providers.openai).toEqual({
 			modelOverrides: { "gpt-5": { input: ["text", "image"] } },
 		});

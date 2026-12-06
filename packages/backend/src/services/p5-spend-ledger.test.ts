@@ -47,7 +47,7 @@ it("matches the registered private spend ledger storage descriptor", () => {
 	const registry = createDefaultStorageRegistry({ agentDir });
 	expect(registry.assertRegistered("agent-p5-spend-ledger")).toEqual({
 		...P5_SPEND_STORAGE,
-		path: join(agentDir, "drone", "p5-spend-ledger.json"),
+		path: `${agentDir}/drone/p5-spend-ledger.json`,
 	});
 });
 

@@ -1,78 +1,80 @@
+import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
+import { afterEach, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
 
-const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MWG_HOOK = join(REPO_ROOT, ".claude/hooks/modern-web-guidance-hook.mjs");
 const ANTI_HOOK = join(REPO_ROOT, ".claude/hooks/anti-reinvent-hook.mjs");
 
-const MWG_STUB_SRC = [
-	'import { readFileSync } from "node:fs";',
-	'import { resolve } from "node:path";',
-	"const [sub, relPath] = process.argv.slice(2);",
-	'if (sub === "--version") { process.stdout.write("1.0.0-stub\\n"); process.exit(0); }',
-	'if (sub !== "legacy-scan" || !relPath) { process.stdout.write(\'{"totalFindings":0,"guides":[]}\\n\'); process.exit(0); }',
-	'const src = readFileSync(resolve(process.cwd(), relPath), "utf8");',
-	'const hit = src.includes("onKeyDown") && src.includes("Enter") && !src.includes("isComposing");',
-	'const out = hit ? { totalFindings: 1, guides: [{ guideId: "ime-safe-enter-submit", retrieveCommand: "modern-web-guidance retrieve ime-safe-enter-submit", rules: [{ ruleId: "enter-composing", findings: [{ line: 1, message: "Guard Enter with isComposing" }] }] }] } : { totalFindings: 0, guides: [] };',
-	'process.stdout.write(JSON.stringify(out) + "\\n");',
-].join("\n");
+const MWG_STUB_SRC = `import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+const [sub, relPath] = process.argv.slice(2);
+if (sub === "--version") { process.stdout.write("1.0.0-stub\\n"); process.exit(0); }
+if (sub !== "legacy-scan" || !relPath) { process.stdout.write('{"totalFindings":0,"guides":[]}\\n'); process.exit(0); }
+const src = readFileSync(resolve(process.cwd(), relPath), "utf8");
+const hit = src.includes("onKeyDown") && src.includes("Enter") && !src.includes("isComposing");
+const out = hit ? { totalFindings: 1, guides: [{ guideId: "ime-safe-enter-submit", retrieveCommand: "modern-web-guidance retrieve ime-safe-enter-submit", rules: [{ ruleId: "enter-composing", findings: [{ line: 1, message: "Guard Enter with isComposing" }] }] }] } : { totalFindings: 0, guides: [] };
+process.stdout.write(JSON.stringify(out) + "\\n");`;
 
-const OXLINT_STUB_SRC = [
-	'import { readFileSync } from "node:fs";',
-	'import { resolve } from "node:path";',
-	"const args = process.argv.slice(2);",
-	"const files = [];",
-	"for (let i = 0; i < args.length; i++) {",
-	'  if (args[i] === "-c") { i++; continue; }',
-	'  if (!args[i].startsWith("-")) files.push(args[i]);',
-	"}",
-	"for (const file of files) {",
-	'  const src = readFileSync(resolve(process.cwd(), file), "utf8");',
-	'  if (src.includes("new Date().getTime()")) {',
-	'    process.stdout.write(file + ": unicorn(prefer-date-now): Use Date.now()\\n");',
-	"    process.exit(1);",
-	"  }",
-	"}",
-].join("\n");
+const OXLINT_STUB_SRC = `import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+const args = process.argv.slice(2), files = [];
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === "-c") { i++; continue; }
+  if (!args[i].startsWith("-")) files.push(args[i]);
+}
+for (const file of files) {
+  if (readFileSync(resolve(process.cwd(), file), "utf8").includes("new Date().getTime()")) {
+    process.stdout.write(file + ": unicorn(prefer-date-now): Use Date.now()\\n");
+    process.exit(1);
+  }
+}`;
 
-const JSCPD_STUB_SRC = [
-	'import { readFileSync, writeFileSync } from "node:fs";',
-	'import { join } from "node:path";',
-	"const args = process.argv.slice(2);",
-	'let outDir = "";',
-	"const files = [];",
-	"for (let i = 0; i < args.length; i++) {",
-	'  if (args[i] === "--output") { outDir = args[++i] ?? ""; continue; }',
-	'  if (args[i] === "--config" || args[i] === "--reporters") { i++; continue; }',
-	'  if (!args[i].startsWith("-")) files.push(args[i]);',
-	"}",
-	"const seen = new Map();",
-	"let dup = null;",
-	"for (const file of files) {",
-	'  const text = readFileSync(file, "utf8");',
-	'  const lines = text.split("\\n").length;',
-	"  if (lines < 25) continue;",
-	"  const prev = seen.get(text);",
-	"  if (prev) { dup = { firstFile: { name: prev, start: 1, end: lines }, secondFile: { name: file, start: 1, end: lines }, lines, tokens: 120 }; break; }",
-	"  seen.set(text, file);",
-	"}",
-	"const report = dup ? { statistics: { total: { clones: 1 } }, duplicates: [dup] } : { statistics: { total: { clones: 0 } }, duplicates: [] };",
-	'writeFileSync(join(outDir, "jscpd-report.json"), JSON.stringify(report), "utf8");',
-].join("\n");
+const JSCPD_STUB_SRC = `import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const args = process.argv.slice(2), files = [], seen = new Map();
+const state = { outDir: "", dup: null };
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === "--output") { state.outDir = args[++i] ?? ""; continue; }
+  if (args[i] === "--config" || args[i] === "--reporters") { i++; continue; }
+  if (!args[i].startsWith("-")) files.push(args[i]);
+}
+for (const file of files) {
+  const text = readFileSync(file, "utf8"), lines = text.split("\\n").length;
+  if (lines < 25) continue;
+  const prev = seen.get(text);
+  if (prev) { state.dup = { firstFile: { name: prev, start: 1, end: lines }, secondFile: { name: file, start: 1, end: lines }, lines, tokens: 120 }; break; }
+  seen.set(text, file);
+}
+const report = state.dup ? { statistics: { total: { clones: 1 } }, duplicates: [state.dup] } : { statistics: { total: { clones: 0 } }, duplicates: [] };
+writeFileSync(join(state.outDir, "jscpd-report.json"), JSON.stringify(report), "utf8");`;
 
-const tempDirs: string[] = [];
+const tempDirs = [];
 
-function makeTempDir(prefix: string): string {
+function makeTempDir(prefix) {
 	const dir = mkdtempSync(join(tmpdir(), prefix));
 	tempDirs.push(dir);
 	return dir;
 }
 
-function createHermeticEnv(): Record<string, string> {
+function minimalGitPath() {
+	const gitExe = process.platform === "win32" ? "git.exe" : "git";
+	const dirs = new Set();
+	for (const entry of (process.env.PATH ?? "").split(delimiter)) {
+		if (entry && existsSync(join(entry, gitExe))) {
+			dirs.add(entry);
+			break;
+		}
+	}
+	if (dirs.size === 0) dirs.add(dirname(process.execPath));
+	return [...dirs].join(delimiter);
+}
+
+function createHermeticEnv() {
 	const stubDir = makeTempDir("drone-guard-stubs-");
 	const emptyHome = makeTempDir("drone-guard-home-");
 	const manifestsDir = join(stubDir, "manifests");
@@ -103,6 +105,7 @@ function createHermeticEnv(): Record<string, string> {
 	);
 	return {
 		HOME: emptyHome,
+		USERPROFILE: emptyHome,
 		DRONE_E18E_MANIFEST_DIR: manifestsDir,
 		DRONE_MWG_BIN_SCRIPT: mwgStub,
 		DRONE_OXLINT_BIN_SCRIPT: oxlintStub,
@@ -110,7 +113,7 @@ function createHermeticEnv(): Record<string, string> {
 	};
 }
 
-function git(cwd: string, args: string[]): string {
+function git(cwd, args) {
 	return execFileSync("git", args, {
 		cwd,
 		encoding: "utf8",
@@ -124,7 +127,7 @@ function git(cwd: string, args: string[]): string {
 	}).trim();
 }
 
-function initRepoWithOriginMain(): { repoDir: string; stateDir: string } {
+function initRepoWithOriginMain() {
 	const repoDir = makeTempDir("drone-guard-repo-");
 	const stateDir = makeTempDir("drone-guard-state-");
 	git(repoDir, ["init", "-b", "main"]);
@@ -142,11 +145,7 @@ function initRepoWithOriginMain(): { repoDir: string; stateDir: string } {
 	return { repoDir, stateDir };
 }
 
-function runHook(
-	hookScript: string,
-	args: string[],
-	opts: { cwd: string; stateDir: string; stdin?: unknown; extraEnv?: Record<string, string> },
-) {
+function runHook(hookScript, args, opts) {
 	return spawnSync(process.execPath, [hookScript, ...args], {
 		cwd: opts.cwd,
 		encoding: "utf8",
@@ -159,6 +158,15 @@ function runHook(
 			DRONE_MWG_SKIP_REPO_CHECKS: "1",
 			...opts.extraEnv,
 		},
+	});
+}
+
+function runStop(hookScript, repoDir, stateDir, extraEnv) {
+	return runHook(hookScript, ["--engine", "agy", "--event", "Stop"], {
+		cwd: repoDir,
+		stateDir,
+		stdin: { cwd: repoDir, hookEventName: "Stop", terminationReason: "NO_TOOL_CALL" },
+		extraEnv,
 	});
 }
 
@@ -179,33 +187,25 @@ describe("modern-web-guidance-hook hardening", () => {
 		git(repoDir, ["add", uiRel]);
 		git(repoDir, ["commit", "-m", "add ui file without mwg"]);
 
-		const blocked = runHook(MWG_HOOK, ["--engine", "agy", "--event", "Stop"], {
-			cwd: repoDir,
-			stateDir,
-			stdin: { cwd: repoDir, hookEventName: "Stop", terminationReason: "NO_TOOL_CALL" },
-		});
-		expect(blocked.status).toBe(0);
-		const blockedJson = JSON.parse(blocked.stdout) as { decision: string; reason?: string };
-		expect(blockedJson.decision).toBe("continue");
-		expect(blockedJson.reason).toContain("SampleInput.tsx");
+		const blocked = runStop(MWG_HOOK, repoDir, stateDir);
+		assert.equal(blocked.status, 0);
+		const blockedJson = JSON.parse(blocked.stdout);
+		assert.equal(blockedJson.decision, "continue");
+		assert.match(blockedJson.reason ?? "", /SampleInput\.tsx/);
 
 		const rec = runHook(MWG_HOOK, ["--record", "ime-safe-enter-submit", "--cwd", repoDir], {
 			cwd: repoDir,
 			stateDir,
 		});
-		expect(rec.status).toBe(0);
+		assert.equal(rec.status, 0);
 
 		writeFileSync(uiAbs, "export const SampleInput = () => <button type='button'>Done</button>;\n", "utf8");
 		git(repoDir, ["add", uiRel]);
 		git(repoDir, ["commit", "-m", "follow-up commit preserves receipt"]);
 
-		const passed = runHook(MWG_HOOK, ["--engine", "agy", "--event", "Stop"], {
-			cwd: repoDir,
-			stateDir,
-			stdin: { cwd: repoDir, hookEventName: "Stop", terminationReason: "NO_TOOL_CALL" },
-		});
-		expect(passed.status).toBe(0);
-		expect(JSON.parse(passed.stdout)).toEqual({ decision: "" });
+		const passed = runStop(MWG_HOOK, repoDir, stateDir);
+		assert.equal(passed.status, 0);
+		assert.deepEqual(JSON.parse(passed.stdout), { decision: "" });
 	});
 
 	it("catches legacy-scan bugs on Stop even after retrieve is recorded", () => {
@@ -222,17 +222,13 @@ describe("modern-web-guidance-hook hardening", () => {
 			cwd: repoDir,
 			stateDir,
 		});
-		expect(rec.status).toBe(0);
+		assert.equal(rec.status, 0);
 
-		const legacyBlocked = runHook(MWG_HOOK, ["--engine", "agy", "--event", "Stop"], {
-			cwd: repoDir,
-			stateDir,
-			stdin: { cwd: repoDir, hookEventName: "Stop", terminationReason: "NO_TOOL_CALL" },
-		});
-		expect(legacyBlocked.status).toBe(0);
-		const legacyJson = JSON.parse(legacyBlocked.stdout) as { decision: string; reason?: string };
-		expect(legacyJson.decision).toBe("continue");
-		expect(legacyJson.reason).toContain("ime-safe-enter-submit");
+		const legacyBlocked = runStop(MWG_HOOK, repoDir, stateDir);
+		assert.equal(legacyBlocked.status, 0);
+		const legacyJson = JSON.parse(legacyBlocked.stdout);
+		assert.equal(legacyJson.decision, "continue");
+		assert.match(legacyJson.reason ?? "", /ime-safe-enter-submit/);
 	});
 });
 
@@ -255,11 +251,11 @@ describe("anti-reinvent-hook PreToolUse dep gate", () => {
 				toolCall: { args: { Path: pkgPath, Content: proposed } },
 			},
 		});
-		expect(denied.status).toBe(0);
-		const deniedJson = JSON.parse(denied.stdout) as { decision: string; reason?: string };
-		expect(deniedJson.decision).toBe("deny");
-		expect(deniedJson.reason).toContain("is-odd");
-		expect(deniedJson.reason).toContain("node-fetch");
+		assert.equal(denied.status, 0);
+		const deniedJson = JSON.parse(denied.stdout);
+		assert.equal(deniedJson.decision, "deny");
+		assert.match(deniedJson.reason ?? "", /is-odd/);
+		assert.match(deniedJson.reason ?? "", /node-fetch/);
 
 		runHook(ANTI_HOOK, ["--ack-dep", "is-odd:test-reason", "--cwd", repoDir], { cwd: repoDir, stateDir });
 		runHook(ANTI_HOOK, ["--ack-dep", "node-fetch:test-reason", "--cwd", repoDir], { cwd: repoDir, stateDir });
@@ -273,31 +269,26 @@ describe("anti-reinvent-hook PreToolUse dep gate", () => {
 				toolCall: { args: { Path: pkgPath, Content: proposed } },
 			},
 		});
-		expect(allowed.status).toBe(0);
-		expect(JSON.parse(allowed.stdout)).toEqual({ decision: "allow" });
+		assert.equal(allowed.status, 0);
+		assert.deepEqual(JSON.parse(allowed.stdout), { decision: "allow" });
 	});
 });
 
 describe("anti-reinvent-hook Stop oxlint and jscpd gates", () => {
 	it("blocks when oxlint catches a reinvented built-in pattern", () => {
 		const { repoDir, stateDir } = initRepoWithOriginMain();
-		const srcRel = "src/clock.ts";
 		mkdirSync(join(repoDir, "src"), { recursive: true });
 		writeFileSync(
-			join(repoDir, srcRel),
+			join(repoDir, "src/clock.ts"),
 			"export const nowMs = (): number => new Date().getTime();\n",
 			"utf8",
 		);
 
-		const res = runHook(ANTI_HOOK, ["--engine", "agy", "--event", "Stop"], {
-			cwd: repoDir,
-			stateDir,
-			stdin: { cwd: repoDir, hookEventName: "Stop", terminationReason: "NO_TOOL_CALL" },
-		});
-		expect(res.status).toBe(0);
-		const parsed = JSON.parse(res.stdout) as { decision: string; reason?: string };
-		expect(parsed.decision).toBe("continue");
-		expect(parsed.reason).toContain("prefer-date-now");
+		const res = runStop(ANTI_HOOK, repoDir, stateDir);
+		assert.equal(res.status, 0);
+		const parsed = JSON.parse(res.stdout);
+		assert.equal(parsed.decision, "continue");
+		assert.match(parsed.reason ?? "", /prefer-date-now/);
 	});
 
 	it("blocks when jscpd catches a duplicated 25-line function across 2 files and leaves no report files", () => {
@@ -311,29 +302,21 @@ describe("anti-reinvent-hook Stop oxlint and jscpd gates", () => {
 		writeFileSync(join(repoDir, "src/dup-a.ts"), duplicated, "utf8");
 		writeFileSync(join(repoDir, "src/dup-b.ts"), duplicated, "utf8");
 
-		const blocked = runHook(ANTI_HOOK, ["--engine", "agy", "--event", "Stop"], {
-			cwd: repoDir,
-			stateDir,
-			stdin: { cwd: repoDir, hookEventName: "Stop", terminationReason: "NO_TOOL_CALL" },
-		});
-		expect(blocked.status).toBe(0);
-		const blockedJson = JSON.parse(blocked.stdout) as { decision: string; reason?: string };
-		expect(blockedJson.decision).toBe("continue");
-		expect(blockedJson.reason).toContain("jscpd");
+		const blocked = runStop(ANTI_HOOK, repoDir, stateDir);
+		assert.equal(blocked.status, 0);
+		const blockedJson = JSON.parse(blocked.stdout);
+		assert.equal(blockedJson.decision, "continue");
+		assert.match(blockedJson.reason ?? "", /jscpd/);
 
 		const untracked = git(repoDir, ["ls-files", "--others", "--exclude-standard"])
 			.split("\n")
 			.filter(Boolean);
-		expect(untracked.sort()).toEqual(["src/dup-a.ts", "src/dup-b.ts"]);
+		assert.deepEqual(untracked.sort(), ["src/dup-a.ts", "src/dup-b.ts"]);
 
 		runHook(ANTI_HOOK, ["--ack-clone", "intentional-test-dup", "--cwd", repoDir], { cwd: repoDir, stateDir });
-		const allowed = runHook(ANTI_HOOK, ["--engine", "agy", "--event", "Stop"], {
-			cwd: repoDir,
-			stateDir,
-			stdin: { cwd: repoDir, hookEventName: "Stop", terminationReason: "NO_TOOL_CALL" },
-		});
-		expect(allowed.status).toBe(0);
-		expect(JSON.parse(allowed.stdout)).toEqual({ decision: "" });
+		const allowed = runStop(ANTI_HOOK, repoDir, stateDir);
+		assert.equal(allowed.status, 0);
+		assert.deepEqual(JSON.parse(allowed.stdout), { decision: "" });
 	});
 });
 
@@ -348,21 +331,17 @@ describe("anti-reinvent-hook missing binaries", () => {
 			"utf8",
 		);
 
-		const res = runHook(ANTI_HOOK, ["--engine", "agy", "--event", "Stop"], {
-			cwd: repoDir,
-			stateDir,
-			stdin: { cwd: repoDir, hookEventName: "Stop", terminationReason: "NO_TOOL_CALL" },
-			extraEnv: {
-				HOME: emptyHome,
-				PATH: "/usr/bin:/bin",
-				DRONE_MWG_BIN_SCRIPT: "",
-				DRONE_OXLINT_BIN_SCRIPT: "",
-				DRONE_JSCPD_BIN_SCRIPT: "",
-			},
+		const res = runStop(ANTI_HOOK, repoDir, stateDir, {
+			HOME: emptyHome,
+			USERPROFILE: emptyHome,
+			PATH: minimalGitPath(),
+			DRONE_MWG_BIN_SCRIPT: "",
+			DRONE_OXLINT_BIN_SCRIPT: "",
+			DRONE_JSCPD_BIN_SCRIPT: "",
 		});
-		expect(res.status).toBe(0);
-		expect(JSON.parse(res.stdout)).toEqual({ decision: "" });
-		expect(res.stderr).toContain("oxlint");
-		expect(res.stderr).toContain("jscpd");
+		assert.equal(res.status, 0);
+		assert.deepEqual(JSON.parse(res.stdout), { decision: "" });
+		assert.match(res.stderr, /oxlint/);
+		assert.match(res.stderr, /jscpd/);
 	});
 });

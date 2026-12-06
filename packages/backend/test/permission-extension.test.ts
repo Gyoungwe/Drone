@@ -166,14 +166,13 @@ describe("permission-gate 扩展", () => {
 		// 普通项目编辑自动执行，界外和敏感路径仍确认。
 		await expect(call("edit", { path: join(root, "a.ts") })).resolves.toBeUndefined();
 		await expect(call("read", { path: "src/b.ts" })).resolves.toBeUndefined();
-		// 根外绝对路径与相对逃逸都确认（confirmAnswer=false → block）
-		await expect(call("edit", { path: "/etc/hosts" })).resolves.toMatchObject({ block: true });
+		const etcHosts = resolve("/etc/hosts");
+		await expect(call("edit", { path: etcHosts })).resolves.toMatchObject({ block: true });
 		const escapePath = resolve(root, "../../../escape.ts");
-		const escapeResult = await call("write", { path: "../../../escape.ts" });
-		expect(escapeResult).toMatchObject({ block: true });
+		expect(await call("write", { path: "../../../escape.ts" })).toMatchObject({ block: true });
 		const expectedEscapeTitle =
 			dirname(escapePath) === sep ? `write: ${escapePath}` : `write: ${dirname(escapePath)}${sep}*`;
-		expect(confirms.map((c) => c.title)).toEqual(["edit: /etc/*", expectedEscapeTitle]);
+		expect(confirms.map((c) => c.title)).toEqual([`edit: ${dirname(etcHosts)}${sep}*`, expectedEscapeTitle]);
 		// 不传 projectRoot → 无边界检查，但 write/edit 仍 ask
 		const open = makeHarness(dir, false);
 		await expect(open.call("edit", { path: "/etc/hosts" })).resolves.toMatchObject({ block: true });
@@ -227,11 +226,12 @@ describe("permission-gate 扩展", () => {
 		writeFileSync(permissionConfigPath(dir), JSON.stringify({ rules: { bash: { "*": "ask" } } }));
 		const root = join(dir, "proj");
 		mkdirSync(root, { recursive: true });
+		const safeDir = resolve("/safe");
 		writeFileSync(
 			workspaceConfigPath(dir),
 			JSON.stringify({
 				version: 1,
-				projects: { [root]: { roots: [], allowed: ["bash: npm test*", "write: /safe/*"] } },
+				projects: { [root]: { roots: [], allowed: ["bash: npm test*", `write: ${safeDir}${sep}*`] } },
 			}),
 		);
 		const { call, confirms } = makeHarness(dir, false, { projectRoot: root });
@@ -242,7 +242,7 @@ describe("permission-gate 扩展", () => {
 		expect(confirms).toHaveLength(2);
 		expect(confirms.map((c) => c.title)).toEqual(["bash: cd*", "bash: npm run*"]);
 		// 界外写命中目录前缀记忆 → 放行
-		await expect(call("write", { path: "/safe/notes.md" })).resolves.toBeUndefined();
+		await expect(call("write", { path: join(safeDir, "notes.md") })).resolves.toBeUndefined();
 		// deny 规则不被记忆覆盖
 		writeFileSync(
 			permissionConfigPath(dir),

@@ -109,5 +109,9 @@ export const bundledSkillPaths = (packages: readonly BundledExtensionPackage[]) 
 
 /** Whether a resolved extension path belongs to a bundled package. */
 export function isBundledPath(packages: readonly BundledExtensionPackage[], path: string): boolean {
-	return packages.some((pkg) => path === pkg.root || path.startsWith(`${pkg.root}/`));
+	const normalized = path.replaceAll("\\", "/");
+	return packages.some((pkg) => {
+		const root = pkg.root.replaceAll("\\", "/");
+		return normalized === root || normalized.startsWith(`${root}/`);
+	});
 }

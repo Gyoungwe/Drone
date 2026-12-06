@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type {
 	ExtensionAPI,
@@ -19,7 +19,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 type Handler = ExtensionHandler<ToolCallEvent, ToolCallEventResult>;
 
 function harness() {
-	const dir = mkdtempSync(join(tmpdir(), "drone-tool-path-"));
+	const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "drone-tool-path-")));
 	const root = join(dir, "proj");
 	mkdirSync(root, { recursive: true });
 	const asked: string[] = [];
@@ -56,7 +56,9 @@ describe("project boundary follows Pi's path resolution", () => {
 
 	it("asks for outside writes spelled with ~, a leading @ or a file:// URL", async () => {
 		const { dir, asked, call } = harness();
-		vi.stubEnv("HOME", join(dir, "home"));
+		const fakeHome = join(dir, "home");
+		vi.stubEnv("HOME", fakeHome);
+		vi.stubEnv("USERPROFILE", fakeHome);
 		for (const path of ["~/escape.ts", "@../escape.ts", pathToFileURL(join(dir, "escape.ts")).href])
 			await expect(call(path), path).resolves.toMatchObject({ block: true });
 		// Titles name where the write would land (home and its parent use the exact path).
@@ -77,7 +79,10 @@ describe("project boundary follows Pi's path resolution", () => {
 		const { dir, root, call } = harness();
 		const notes = join(dir, "notes");
 		mkdirSync(notes);
-		const workspaces = { version: 1, projects: { [root]: { roots: [], allowed: [`write: ${notes}/*`] } } };
+		const workspaces = {
+			version: 1,
+			projects: { [root]: { roots: [], allowed: [`write: ${notes}${sep}*`] } },
+		};
 		mkdirSync(join(dir, "drone"), { recursive: true });
 		writeFileSync(join(dir, "drone", "workspaces.json"), JSON.stringify(workspaces));
 		await expect(call(join(notes, "kept.md"))).resolves.toBeUndefined();
@@ -88,10 +93,12 @@ describe("project boundary follows Pi's path resolution", () => {
 
 	it("shows the real target on the approval card, not the model's spelling", async () => {
 		const { dir, root, details, call } = harness();
-		vi.stubEnv("HOME", join(dir, "home"));
+		const fakeHome = join(dir, "home");
+		vi.stubEnv("HOME", fakeHome);
+		vi.stubEnv("USERPROFILE", fakeHome);
 		mkdirSync(join(dir, "outside"));
-		symlinkSync(join(dir, "outside"), join(root, "link"));
-		const real = realpathSync(dir);
+		symlinkSync(join(dir, "outside"), join(root, "link"), "junction");
+		const real = realpathSync.native(dir);
 		const encoded = `${pathToFileURL(root).href}/%2e%2e/escape.ts`;
 		for (const path of ["~/escape.ts", "@../escape.ts", encoded, "link/x.ts"]) await call(path);
 		expect(details).toEqual([

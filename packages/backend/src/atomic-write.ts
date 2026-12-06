@@ -22,6 +22,41 @@ const writeOpts = (data: string | Uint8Array, mode?: number) =>
 const mkdirOpts = (dirMode?: number) =>
 	dirMode !== undefined ? { recursive: true as const, mode: dirMode } : { recursive: true as const };
 
+const WIN_RENAME_RETRY_CODES = new Set(["EPERM", "EBUSY", "EACCES"]);
+const WIN_RENAME_DELAYS_MS = [10, 20, 40, 80, 160];
+
+function isRetryableWinRename(err: unknown): boolean {
+	if (process.platform !== "win32" || !err || typeof err !== "object") return false;
+	return WIN_RENAME_RETRY_CODES.has(String((err as NodeJS.ErrnoException).code));
+}
+
+async function renameWithWinRetry(from: string, to: string): Promise<void> {
+	for (let attempt = 0; ; attempt += 1) {
+		try {
+			await rename(from, to);
+			return;
+		} catch (err) {
+			const delay = WIN_RENAME_DELAYS_MS[attempt];
+			if (delay === undefined || !isRetryableWinRename(err)) throw err;
+			await new Promise((resolve) => setTimeout(resolve, delay));
+		}
+	}
+}
+
+function renameSyncWithWinRetry(from: string, to: string): void {
+	const sleepBuf = new Int32Array(new SharedArrayBuffer(4));
+	for (let attempt = 0; ; attempt += 1) {
+		try {
+			renameSync(from, to);
+			return;
+		} catch (err) {
+			const delay = WIN_RENAME_DELAYS_MS[attempt];
+			if (delay === undefined || !isRetryableWinRename(err)) throw err;
+			Atomics.wait(sleepBuf, 0, 0, delay);
+		}
+	}
+}
+
 /** 同目录唯一 `.tmp`（`pid + randomBytes` + `wx`）+ `rename` 原子写，保留 `mode`，失败清理残留。 */
 export async function atomicWriteFile(
 	targetPath: string,
@@ -34,7 +69,7 @@ export async function atomicWriteFile(
 		await writeFile(tmp, data, writeOpts(data, options.mode));
 		if (options.mode !== undefined) await chmod(tmp, options.mode);
 		await options.beforeCommit?.();
-		await rename(tmp, targetPath);
+		await renameWithWinRetry(tmp, targetPath);
 	} catch (err) {
 		const [cleanup] = await Promise.allSettled([rm(tmp, { force: true })]);
 		if (cleanup.status === "rejected") {
@@ -55,7 +90,7 @@ export function atomicWriteFileSync(
 	try {
 		writeFileSync(tmp, data, writeOpts(data, options.mode));
 		if (options.mode !== undefined) chmodSync(tmp, options.mode);
-		renameSync(tmp, targetPath);
+		renameSyncWithWinRetry(tmp, targetPath);
 	} catch (err) {
 		try {
 			rmSync(tmp, { force: true });
