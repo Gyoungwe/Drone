@@ -1,7 +1,7 @@
 import { type BackendServices, type ComputeHostAdapter, canonicalProjectId } from "@drone/backend";
 import { ComputeContract, channelOf } from "@drone/shared";
-import { BrowserWindow } from "electron";
 import { bindContract, type ContractImplementation } from "./bind-contract";
+import { assertMainFrame } from "./caller-guard";
 
 type HostEventPublisher = { publish(topic: string, payload: unknown): void };
 
@@ -75,19 +75,6 @@ async function resolveSubmitWorkDir(
 	return undefined;
 }
 
-function requireMainFrame(event: unknown): void {
-	const invokeEvent = event as {
-		sender?: Electron.WebContents;
-		senderFrame?: Electron.WebFrameMain | null;
-	};
-	if (
-		!invokeEvent.sender ||
-		!BrowserWindow.fromWebContents(invokeEvent.sender) ||
-		invokeEvent.senderFrame !== invokeEvent.sender.mainFrame
-	)
-		throw new Error("Compute UI requests require the application main frame");
-}
-
 /** Bind the renderer-facing compute projection to the B1 adapter port. */
 export function registerComputeIpc(
 	backendOrCompute: BackendServices | ComputeHostAdapter,
@@ -143,7 +130,7 @@ export function registerComputeIpc(
 		checkOnboardingStep: (step) => compute.checkOnboardingStep(step),
 	};
 	const unbind = bindContract(ComputeContract, implementation, {
-		beforeInvoke: (event) => requireMainFrame(event),
+		beforeInvoke: (event) => assertMainFrame(event, "Compute UI requests"),
 	});
 
 	const unsubscribers = [

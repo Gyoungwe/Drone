@@ -8,19 +8,8 @@ import {
 	type ProjectSpaceService,
 } from "@drone/backend";
 import { ProjectSpaceContract } from "@drone/shared";
-import { BrowserWindow } from "electron";
 import { bindContract } from "./bind-contract";
-
-/** 只接受应用主窗口主框架的调用：插件框架、其它 webContents 都到不了项目名册和项目文件夹里的写入。 */
-function assertMainFrame(event: unknown, method: string): void {
-	const invokeEvent = event as { sender?: Electron.WebContents; senderFrame?: Electron.WebFrameMain | null };
-	if (
-		!invokeEvent.sender ||
-		!BrowserWindow.fromWebContents(invokeEvent.sender) ||
-		invokeEvent.senderFrame !== invokeEvent.sender.mainFrame
-	)
-		throw new Error(`Project space ${method} requires the application main frame`);
-}
+import { assertMainFrame } from "./caller-guard";
 
 /** 项目名册（agentDir/drone/drone-projects.json）、课题元数据（项目 .pi/project-space.json）与项目 AGENTS.md：只写已登记、已信任的项目。 */
 export function registerProjectSpaceIpc(
@@ -53,7 +42,7 @@ export function registerProjectSpaceIpc(
 			writeProjectAgents: (cwd, text) => agents.write(cwd, text),
 		},
 		{
-			beforeInvoke: (event, _contract, method) => assertMainFrame(event, method),
+			beforeInvoke: (event, _contract, method) => assertMainFrame(event, "Project space", method),
 		},
 	);
 }

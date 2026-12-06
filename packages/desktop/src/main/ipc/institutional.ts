@@ -1,19 +1,8 @@
 import type { BackendServices } from "@drone/backend";
 import { InstitutionalContract } from "@drone/shared";
-import { BrowserWindow } from "electron";
 import * as institutional from "../institutional-access";
 import { bindContract, type ContractImplementation } from "./bind-contract";
-
-function assertMainFrame(event: unknown, _contract: unknown, method: string): void {
-	const invokeEvent = event as { sender?: Electron.WebContents; senderFrame?: Electron.WebFrameMain | null };
-	if (
-		!invokeEvent.sender ||
-		!BrowserWindow.fromWebContents(invokeEvent.sender) ||
-		invokeEvent.senderFrame !== invokeEvent.sender.mainFrame
-	) {
-		throw new Error(`Institutional ${method} requires main frame`);
-	}
-}
+import { assertMainFrame } from "./caller-guard";
 
 export function registerInstitutionalIpc(_services?: Pick<BackendServices, "institutional">): void {
 	const service = _services?.institutional;
@@ -27,7 +16,7 @@ export function registerInstitutionalIpc(_services?: Pick<BackendServices, "inst
 	};
 	bindContract(InstitutionalContract, implementation, {
 		beforeInvoke: (event, _contract, method) => {
-			if (method !== "getStatus") assertMainFrame(event, _contract, method);
+			if (method !== "getStatus") assertMainFrame(event, "Institutional", method);
 		},
 	});
 }

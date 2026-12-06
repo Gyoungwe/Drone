@@ -9,6 +9,7 @@ import {
 	SettingsContract,
 } from "@drone/shared";
 import { BrowserWindow } from "electron";
+import { broadcastToMobileGateway } from "../mobile-gateway/bootstrap";
 import { onResearchSkillUpdateState } from "../research-skill-updater";
 import { onUpdateState } from "../updater";
 import { registerAppIpc } from "./app";
@@ -38,6 +39,7 @@ export function sendToRenderer(channel: string, payload: unknown): void {
 	if (window && !window.isDestroyed()) {
 		window.webContents.send(channel, payload);
 	}
+	broadcastToMobileGateway(channel, payload);
 }
 
 /**

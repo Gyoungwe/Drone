@@ -1,20 +1,10 @@
 import type { BackendServices } from "@drone/backend";
 import { channelOf, HandoffsContract } from "@drone/shared";
-import { BrowserWindow } from "electron";
 import { bindContract, type ContractImplementation } from "./bind-contract";
+import { assertMainFrame } from "./caller-guard";
 
 /** 用户动作（标为已处理、重置签名密钥）只认应用主窗口主框架。 */
 const USER_ACTIONS = new Set(["markHandled", "resetSigningKey"]);
-
-function assertMainFrame(event: unknown, method: string): void {
-	const invokeEvent = event as { sender?: Electron.WebContents; senderFrame?: Electron.WebFrameMain | null };
-	if (
-		!invokeEvent.sender ||
-		!BrowserWindow.fromWebContents(invokeEvent.sender) ||
-		invokeEvent.senderFrame !== invokeEvent.sender.mainFrame
-	)
-		throw new Error(`Handoffs ${method} requires the application main frame`);
-}
 
 /**
  * 交接记录 IPC：按运行 id 取、按 bot / 父会话分页列出、签名状态（只读），交接变化整条推给渲染端
@@ -33,7 +23,7 @@ export function registerHandoffsIpc(
 	};
 	const unbind = bindContract(HandoffsContract, implementation, {
 		beforeInvoke: (event, _contract, method) => {
-			if (USER_ACTIONS.has(method)) assertMainFrame(event, method);
+			if (USER_ACTIONS.has(method)) assertMainFrame(event, "Handoffs", method);
 		},
 	});
 	const unsubscribe = handoffs.onChanged((handoff) =>

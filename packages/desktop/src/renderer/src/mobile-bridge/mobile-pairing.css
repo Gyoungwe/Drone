@@ -1,0 +1,123 @@
+/* 移动端 WebSocket 配对门禁（Quiet Monochrome + 100dvh 安全区适配） */
+
+.v2-mpair-page {
+	display: grid;
+	place-items: center;
+	min-block-size: 100dvh;
+	padding-block: max(var(--space-6), env(safe-area-inset-top))
+		max(var(--space-6), env(safe-area-inset-bottom));
+	padding-inline: max(var(--space-4), env(safe-area-inset-left))
+		max(var(--space-4), env(safe-area-inset-right));
+	background: var(--color-canvas);
+	color: var(--color-ink);
+}
+
+.v2-mpair-card {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-5);
+	inline-size: min(100%, 400px);
+	padding: var(--space-6);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+}
+
+.v2-mpair-head {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1);
+}
+
+.v2-mpair-kicker {
+	margin: 0;
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--color-ink-dim);
+}
+
+.v2-mpair-title {
+	margin: 0;
+	font-size: clamp(1.125rem, 1rem + 0.5vw, 1.375rem);
+	font-weight: 600;
+	line-height: 1.3;
+	color: var(--color-ink);
+}
+
+.v2-mpair-sub {
+	margin: 0;
+	font-size: 13px;
+	line-height: 1.5;
+	color: var(--color-ink-dim);
+	text-wrap: pretty;
+}
+
+.v2-mpair-form {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-4);
+}
+
+.v2-mpair-field {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1);
+}
+
+.v2-mpair-label {
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--color-ink-2);
+}
+
+.v2-mpair-input {
+	inline-size: 100%;
+	min-block-size: 44px;
+	padding-inline: var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: var(--color-canvas);
+	color: var(--color-ink);
+	font-size: 14px;
+	font-family: inherit;
+}
+
+.v2-mpair-input.is-mono {
+	font-family: var(--v2-font-mono, ui-monospace), monospace;
+	letter-spacing: 0.04em;
+}
+
+.v2-mpair-input:focus-visible {
+	outline: 2px solid var(--color-accent);
+	outline-offset: 1px;
+}
+
+.v2-mpair-submit {
+	min-block-size: 44px;
+	padding-inline: var(--space-4);
+	border: 1px solid var(--color-ink);
+	border-radius: var(--radius-sm);
+	background: var(--color-ink);
+	color: var(--color-surface);
+	font-size: 14px;
+	font-weight: 500;
+	cursor: pointer;
+}
+
+.v2-mpair-submit:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+
+.v2-mpair-alert {
+	margin: 0;
+	padding: var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: var(--color-canvas);
+	font-size: 12.5px;
+	line-height: 1.45;
+	color: var(--color-ink-2);
+}

@@ -1,20 +1,11 @@
 import type { BackendServices, SessionServicePort } from "@drone/backend";
 import { installMcpManifest, previewMcpManifest } from "@drone/backend";
 import { McpContract } from "@drone/shared";
-import { BrowserWindow, shell } from "electron";
+import { shell } from "electron";
 import { bindContract, type ContractImplementation } from "./bind-contract";
+import { assertMainFrame } from "./caller-guard";
 
 const DESTRUCTIVE_MUTATIONS = new Set<string>(["removeServer", "removeUserSkill"]);
-
-function assertMainFrame(event: unknown, method: string): void {
-	const invokeEvent = event as { sender?: Electron.WebContents; senderFrame?: Electron.WebFrameMain | null };
-	if (
-		!invokeEvent.sender ||
-		!BrowserWindow.fromWebContents(invokeEvent.sender) ||
-		invokeEvent.senderFrame !== invokeEvent.sender.mainFrame
-	)
-		throw new Error(`MCP ${method} requires the application main frame`);
-}
 
 /** MCP configuration/status IPC. Contract validation protects renderer input and output shapes. */
 export function registerMcpIpc(
@@ -62,7 +53,7 @@ export function registerMcpIpc(
 	};
 	bindContract(McpContract, implementation, {
 		beforeInvoke: (event, _contract, method) => {
-			if (DESTRUCTIVE_MUTATIONS.has(method)) assertMainFrame(event, method);
+			if (DESTRUCTIVE_MUTATIONS.has(method)) assertMainFrame(event, "MCP", method);
 		},
 	});
 }

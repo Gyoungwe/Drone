@@ -11,6 +11,7 @@ import type { ItemsApi } from "./items";
 import type { KnowledgeReadApi } from "./knowledge-read";
 import type { McpApi } from "./mcp";
 import type { MemoryApi } from "./memory";
+import type { MobileLinkApi } from "./mobile-link";
 import type { PackagesApi } from "./packages";
 import type { PermissionsApi } from "./permissions";
 import type { ProjectSpaceApi } from "./project-space";
@@ -22,6 +23,7 @@ import type { SubagentsApi } from "./subagents";
 export * from "./app";
 export * from "./background-jobs";
 export * from "./bots";
+export * from "./client";
 export * from "./compute";
 export * from "./context-breakdown";
 export * from "./decision-model";
@@ -35,6 +37,7 @@ export * from "./items";
 export * from "./knowledge-read";
 export * from "./mcp";
 export * from "./memory";
+export * from "./mobile-link";
 export * from "./packages";
 export * from "./permissions";
 export * from "./project-space";
@@ -59,6 +62,7 @@ export interface PiApi
 		ItemsApi,
 		InstitutionalApi,
 		MemoryApi,
+		MobileLinkApi,
 		McpApi,
 		PackagesApi,
 		ProjectSpaceApi,

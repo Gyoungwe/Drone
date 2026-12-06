@@ -22,6 +22,11 @@
 		"start": "electron-vite preview"
 	},
 	"dependencies": {
+		"@capacitor/app": "^9.0.2",
+		"@capacitor/core": "^9.1.0",
+		"@capacitor/haptics": "^9.0.0",
+		"@capacitor/preferences": "^9.0.2",
+		"@capacitor/share": "^9.0.2",
 		"@drone/backend": "*",
 		"@drone/shared": "*",
 		"@earendil-works/pi-ai": "1.8.0",
@@ -38,6 +43,8 @@
 		"react-dom": "^19.2.8",
 		"shiki": "4.4.3",
 		"thinking-orbs": "^0.3.1",
+		"uqr": "^0.1.3",
+		"ws": "^8.23.1",
 		"zustand": "^5.0.14"
 	},
 	"devDependencies": {
@@ -46,6 +53,7 @@
 		"@testing-library/react": "^16.3.3",
 		"@types/react": "^19.2.0",
 		"@types/react-dom": "^19.2.0",
+		"@types/ws": "^8.18.2",
 		"@vitejs/plugin-react": "^5.1.1",
 		"electron": "43.3.0",
 		"electron-builder": "^26.0.0",

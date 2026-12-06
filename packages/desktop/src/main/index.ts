@@ -26,9 +26,10 @@ import { electronDesktopHost, launchedHidden } from "./desktop-host";
 import { applyDesktopPrefs } from "./desktop-prefs";
 import { applyExtraCaCerts } from "./extra-ca-certs";
 import { HTML_PREVIEW_PROTOCOL, handleHtmlPreviewRequest } from "./html-preview-protocol";
-import { registerIpc } from "./ipc";
+import { registerIpc, sendToRenderer } from "./ipc";
 import { migrateLegacyUserDir } from "./legacy-migration";
 import { buildMenuTemplate } from "./menu";
+import { startMobileGateway, stopMobileGateway } from "./mobile-gateway/bootstrap";
 import { loadUiState } from "./ui-state";
 import { initUpdater, scheduleAutoUpdateCheck } from "./updater";
 import { applyChromeTheme, createWindow, resolveTheme } from "./window";
@@ -287,6 +288,7 @@ app.whenReady().then(async () => {
 	}, HEARTBEAT_INTERVAL_MS);
 	consoleFlush.unref();
 	registerIpc(backendServices);
+	await startMobileGateway(backendServices, sendToRenderer);
 	await initUpdater();
 	scheduleAutoUpdateCheck();
 	const uiState = await loadUiState();
@@ -307,6 +309,8 @@ app.on("window-all-closed", () => {
 const appLifecycle = registerAppLifecycle(app, {
 	log,
 	cleanup: async () => {
+		log.info("app shutdown: stopping mobile gateway");
+		await stopMobileGateway();
 		log.info("app shutdown: disposing backend services");
 		await backendServices?.dispose();
 		log.info("app shutdown: backend services disposed");

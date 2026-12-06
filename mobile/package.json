@@ -1,0 +1,22 @@
+{
+	"name": "drone-mobile-shell",
+	"version": "0.1.0",
+	"private": true,
+	"description": "Capacitor 9 native iOS/Android shell for Drone Mobile Workbench",
+	"scripts": {
+		"cap": "npx -y -p node@24 cap",
+		"add:ios": "npx -y -p node@24 cap add ios",
+		"add:android": "npx -y -p node@24 cap add android",
+		"sync": "npx -y -p node@24 cap sync"
+	},
+	"dependencies": {
+		"@capacitor/android": "9.1.0",
+		"@capacitor/app": "9.0.2",
+		"@capacitor/cli": "9.1.0",
+		"@capacitor/core": "9.1.0",
+		"@capacitor/haptics": "9.0.0",
+		"@capacitor/ios": "9.1.0",
+		"@capacitor/preferences": "9.0.2",
+		"@capacitor/share": "9.0.2"
+	}
+}

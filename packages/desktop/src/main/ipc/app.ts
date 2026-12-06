@@ -35,6 +35,7 @@ import { loadTabs, saveTabs } from "../tabs";
 import { loadUiState, saveUiState } from "../ui-state";
 import { checkForUpdates, downloadUpdate, installUpdate } from "../updater";
 import { bindContract, type ContractImplementation } from "./bind-contract";
+import { assertMainFrame } from "./caller-guard";
 import { materializeSaveContent } from "./save-content";
 
 /** 项目仓库地址（帮助跳转 + 关于页） */
@@ -67,17 +68,6 @@ const APP_MUTATIONS = new Set([
 	"pickDirectory",
 	"saveKnowledgeVaultConfig",
 ]);
-
-function assertMainFrame(event: unknown, method: string): void {
-	const invokeEvent = event as { sender?: Electron.WebContents; senderFrame?: Electron.WebFrameMain | null };
-	if (
-		!invokeEvent.sender ||
-		!BrowserWindow.fromWebContents(invokeEvent.sender) ||
-		invokeEvent.senderFrame !== invokeEvent.sender.mainFrame
-	) {
-		throw new Error(`App ${method} requires the application main frame`);
-	}
-}
 
 /**
  * 应用域：窗口级功能（不依赖会话状态的部分也在此，诊断读取通过显式 service port）。
@@ -241,7 +231,7 @@ export function registerAppIpc(): void {
 	};
 	bindContract(AppContract, implementation, {
 		beforeInvoke: (event, _contract, method) => {
-			if (APP_MUTATIONS.has(method)) assertMainFrame(event, method);
+			if (APP_MUTATIONS.has(method)) assertMainFrame(event, "App", method);
 		},
 	});
 }

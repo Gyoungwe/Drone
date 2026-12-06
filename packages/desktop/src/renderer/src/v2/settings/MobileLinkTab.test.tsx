@@ -131,3 +131,59 @@ describe("MobileLinkView", () => {
 		expect(useSettingsStore.getState().open).toBe(false);
 	});
 });
+
+function makeMockMobileLinkState() {
+	return {
+		enabled: true,
+		listening: true,
+		port: 17321,
+		urls: {
+			lan: ["http://192.168.1.20:17321"],
+			tunnel: ["http://10.126.126.10:17321"],
+			loopback: "http://127.0.0.1:17321",
+		},
+		accessMode: "collaborate" as const,
+		channels: { lan: true, tailscale: true, cloudflareTunnel: false },
+		pairing: {
+			otp: "DRN-901-234",
+			expiresAt: Date.now() + 60_000,
+			pairUrl: "http://10.126.126.10:17321/?pair=DRN-901-234",
+		},
+		devices: [
+			{
+				id: "dev-1",
+				name: "iPhone 15 Pro",
+				platform: "ios",
+				pairedAt: Date.now() - 10_000,
+				lastSeenAt: Date.now(),
+				connected: true,
+			},
+		],
+	};
+}
+
+describe("MobileLinkView live host integration", () => {
+	it("binds live window.pi.mobileLink state, renders real uqr SVG, endpoints, and revokes devices", async () => {
+		const state = makeMockMobileLinkState();
+		const revokeDevice = vi.fn(async () => ({ ...state, devices: [] }));
+		Reflect.set(window, "pi", {
+			mobileLink: {
+				getState: vi.fn(async () => state),
+				setPrefs: vi.fn(async () => state),
+				refreshOtp: vi.fn(async () => state),
+				revokeDevice,
+				onChanged: vi.fn(() => () => undefined),
+			},
+		});
+		try {
+			render(<MobileLinkView />);
+			expect(await screen.findByText("iPhone 15 Pro")).toBeTruthy();
+			expect(screen.getByTestId("v2-mlink-qr-svg")).toBeTruthy();
+			expect(screen.getByTestId("v2-mlink-endpoints").textContent).toContain("http://10.126.126.10:17321");
+			fireEvent.click(screen.getByTestId("v2-mlink-revoke-device"));
+			expect(revokeDevice).toHaveBeenCalledWith("dev-1");
+		} finally {
+			Reflect.deleteProperty(window, "pi");
+		}
+	});
+});

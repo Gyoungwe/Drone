@@ -125,6 +125,11 @@ export async function issueHtmlPreviewUrl(filePath: string): Promise<string> {
 	return `${HTML_PREVIEW_PROTOCOL}://${token}/${encodeURIComponent(basename(real))}`;
 }
 
+/** 查询已签发预览 token 对应的真实目录（供 Mobile Gateway 校验可信课题边界）。 */
+export function getHtmlPreviewRoot(token: string): string | undefined {
+	return roots.get(token);
+}
+
 /** 测试用 */
 export function resetHtmlPreviewRoots(): void {
 	roots.clear();
