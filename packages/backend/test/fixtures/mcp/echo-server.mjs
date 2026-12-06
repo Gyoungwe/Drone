@@ -13,7 +13,9 @@ function send(message) {
 	process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
 }
 
-createInterface({ input: process.stdin }).on("line", (line) => {
+const rl = createInterface({ input: process.stdin });
+rl.on("close", () => process.exit(0));
+rl.on("line", (line) => {
 	let request;
 	try {
 		request = JSON.parse(line);

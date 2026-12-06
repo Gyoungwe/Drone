@@ -60,7 +60,9 @@ describe("harness model settings (host side)", () => {
 			},
 		});
 		// Nothing but the decision files and auth.json: the key is not copied anywhere else.
-		const files = readdirSync(dir, { recursive: true }).map(String).sort();
+		const files = readdirSync(dir, { recursive: true })
+			.map((entry) => String(entry).replaceAll("\\", "/"))
+			.sort();
 		expect(files).toEqual(["auth.json", "drone", "drone/decision-model.json"]);
 		expect(readFileSync(join(dir, "drone", "decision-model.json"), "utf8")).not.toContain("sk-user-key");
 	});

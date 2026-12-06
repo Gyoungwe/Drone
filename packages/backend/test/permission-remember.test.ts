@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import type { PermissionAnswer, PermissionRequest } from "@drone/shared";
 import type {
 	ExtensionAPI,
@@ -141,7 +141,7 @@ describe("existing workspaces.json records", () => {
 		mkdirSync(extra);
 		const legacy = {
 			version: 1,
-			projects: { [at.root]: { roots: [extra], allowed: ["bash: git push*", `write: ${extra}/*`] } },
+			projects: { [at.root]: { roots: [extra], allowed: ["bash: git push*", `write: ${extra}${sep}*`] } },
 		};
 		writeFileSync(workspaceConfigPath(at.agentDir), JSON.stringify(legacy));
 		mkdirSync(join(at.agentDir, "drone"), { recursive: true });

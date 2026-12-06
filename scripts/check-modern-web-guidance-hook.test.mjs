@@ -185,8 +185,9 @@ test("invoking hook through a symlink still runs and gates UI edits", (t) => {
 	const { root, stateDir } = makeTempGitRepo(t);
 	const linkDir = mkdtempSync(join(tmpdir(), "drone-mwg-link-"));
 	t.after(() => rmSync(linkDir, { recursive: true, force: true }));
-	const linkScript = join(linkDir, "hook-link.mjs");
-	symlinkSync(HOOK_SCRIPT, linkScript);
+	const linkedHooksDir = join(linkDir, "hooks-link");
+	symlinkSync(dirname(HOOK_SCRIPT), linkedHooksDir, "junction");
+	const linkScript = join(linkedHooksDir, "modern-web-guidance-hook.mjs");
 
 	const res = spawnSync(process.execPath, [linkScript, "--engine", "agy", "--event", "PreToolUse"], {
 		input: JSON.stringify({
@@ -210,7 +211,7 @@ test("resolves relative paths against subdirectory cwd and unifies symlinked wor
 	const aliasDir = mkdtempSync(join(tmpdir(), "drone-mwg-alias-"));
 	t.after(() => rmSync(aliasDir, { recursive: true, force: true }));
 	const rootAlias = join(aliasDir, "repo-link");
-	symlinkSync(realpathSync(root), rootAlias);
+	symlinkSync(realpathSync(root), rootAlias, "junction");
 
 	const denied = invokeHook({
 		engine: "agy",

@@ -1,9 +1,4 @@
-import {
-	DEFAULT_DECISION_POINTS,
-	type DecisionFallbackReason,
-	type DecisionModelSettings,
-	type DecisionPointsConfig,
-} from "@drone/shared";
+import type { DecisionFallbackReason, DecisionModelSettings, DecisionPointsConfig } from "@drone/shared";
 import type { useT } from "../../i18n";
 import type { ChipTone } from "./parts";
 
@@ -11,6 +6,12 @@ type T = ReturnType<typeof useT>;
 const DM = "settings.v2.modelPicker.decisionModel" as const;
 
 export const JEV_LATEST_ALIAS = "jev-latest";
+
+const DEFAULT_DECISION_POINTS: DecisionPointsConfig = {
+	catalogClassify: true,
+	turnRouting: true,
+	routineScreening: true,
+};
 
 export const DEFAULT_DECISION_SETTINGS: DecisionModelSettings = {
 	enabled: false,

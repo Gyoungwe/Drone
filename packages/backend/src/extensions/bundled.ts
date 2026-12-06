@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 
 /**
  * The pure Pi extensions Drone ships (HOST-CUTOVER-PLAN §3). Static and host-owned: package name,
@@ -107,7 +107,23 @@ export function bundledExtensionPaths(
 export const bundledSkillPaths = (packages: readonly BundledExtensionPackage[]) =>
 	packages.flatMap((pkg) => pkg.skills);
 
+function normalizeBundledPath(value: string): string {
+	let normalized = posix.normalize(value.replaceAll("\\", "/"));
+	if (/^[A-Za-z]:(?:\/|$)/u.test(normalized)) {
+		normalized = `${normalized[0]?.toLowerCase() ?? ""}${normalized.slice(1)}`;
+	}
+	if (normalized.length > 1 && !/^[a-z]:\/$/u.test(normalized)) {
+		normalized = normalized.replace(/\/+$/u, "");
+	}
+	return normalized;
+}
+
 /** Whether a resolved extension path belongs to a bundled package. */
 export function isBundledPath(packages: readonly BundledExtensionPackage[], path: string): boolean {
-	return packages.some((pkg) => path === pkg.root || path.startsWith(`${pkg.root}/`));
+	const normalized = normalizeBundledPath(path);
+	return packages.some((pkg) => {
+		const root = normalizeBundledPath(pkg.root);
+		const prefix = root.endsWith("/") ? root : `${root}/`;
+		return normalized === root || normalized.startsWith(prefix);
+	});
 }

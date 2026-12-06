@@ -62,11 +62,15 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/desktop/pi-packages/package-lock.json
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run check:arch
       - run: npm run test:arch
+      - run: npm run test:scripts
       - name: Report unused files and exports
         run: npm run knip
       - run: npm run test:research-packaging
@@ -89,6 +93,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/desktop/pi-packages/package-lock.json
       - run: npm ci
       - run: npm run prepare:test
       - run: npm run test:unit
@@ -111,16 +118,31 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/desktop/pi-packages/package-lock.json
       - run: npm ci
       - run: npm run prepare:test
       # Stage any pinned pi-packages (MCP uses Pi 1.7 native runtime).
       - run: npm run stage:pi-packages
       # Bundled pure Pi extensions (locked Release assets, SHA-checked); the bot-memory and
       # memory-promote SDK tests run against the real locked pi-core.
+      - name: Cache bundled extension packages
+        id: ext-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            packages/desktop/extension-packages/node_modules
+            packages/desktop/extension-packages/tarballs
+          key: ext-pkgs-${{ runner.os }}-${{ hashFiles('packages/desktop/extension-packages/extensions.lock.json', 'packages/desktop/extension-packages/package.json', 'packages/desktop/extension-packages/package-lock.json', 'scripts/stage-extension-packages.mjs') }}
       - name: Stage bundled extension packages
+        if: steps.ext-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: npm run stage:extension-packages
+      - name: Verify cached bundled extension packages
+        if: steps.ext-cache.outputs.cache-hit == 'true'
+        run: node scripts/stage-extension-packages.mjs --check
       - name: Check skills against staged extensions
         run: node scripts/check-skills.mjs
       - run: npm run test:sdk
@@ -146,16 +168,44 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/desktop/pi-packages/package-lock.json
       - run: npm ci
       - run: npm run prepare:test
-      # Backend is covered by the parallel unit/sdk jobs. Keep the other
-      # workspace suites and the root upgrade/build gates in this job.
+      # Backend is covered by the parallel unit/sdk jobs; production build runs in the parallel build job.
       - name: Preload real-load (required)
         run: npm run test:preload
       - run: npm test -w @drone/shared
-      - run: npm test -w @drone/desktop
+      - run: npm test -w @drone/desktop -- --exclude src/preload/preload-load.test.ts
       - run: npm test -w @drone/compute
+      - run: npm test -w @gyoungwe/drone-harness
       - run: npm run test:upgrade
+
+  build:
+    name: Desktop build (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
+    runs-on: ${{ matrix.os }}
+    env:
+      # electron-vite OOMs at the default heap on macos-latest (same as release.yml build).
+      NODE_OPTIONS: --max-old-space-size=8192
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/desktop/pi-packages/package-lock.json
+      - run: npm ci
+      - run: npm run prepare:test
       # The installer ships pi-packages/node_modules; verify the mapping, pins and that the adapter loads.
       - run: npm run stage:pi-packages
       - run: npm run check:pi-packages
@@ -174,10 +224,10 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/desktop/pi-packages/package-lock.json
       - run: npm ci
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npm run check:arch
       - name: Assert zero-domain status and zero counts
         run: |
           node -e '
@@ -191,7 +241,6 @@ jobs:
             console.log("Verified zero-domain status:", raw);
           '
       - run: npm run prepare:test
-      - run: npm run build
       - name: Zero-domain host startup, 1-turn chat, and clean shutdown smoke
         run: npm run test:sdk -- test/zero-domain-host-sdk.test.ts
 
@@ -201,7 +250,7 @@ jobs:
   gate:
     name: CI gate
     if: always()
-    needs: [changes, static, unit, sdk, desktop, zero-domain]
+    needs: [changes, static, unit, sdk, desktop, build, zero-domain]
     runs-on: ubuntu-latest
     steps:
       - name: Check required job results

@@ -42,7 +42,7 @@ it("capability_load expands a domain: exact paths come back and its skills are l
 	]);
 	await session.prompt("hello");
 	const result = session.messages.find((message) => message.role === "toolResult");
-	expect(JSON.stringify(result)).toContain(scanpy);
+	expect(JSON.stringify(result)).toContain(JSON.stringify(scanpy).slice(1, -1));
 	await session.prompt("继续");
 	expect(skillNames(session)).toContain("scanpy-clustering");
 	expect(skillNames(session)).not.toContain("volcano-plot-figures");
@@ -254,7 +254,7 @@ it("hot-indexes a newly downloaded skill in homeDir/.agents/skills mid-session w
 	expect(await readIndexNames(custom)).toContain("skill:weird-new-skill");
 	expect(skillNames(session)).toContain("weird-new-skill");
 	const loadResult = session.messages.find((m) => m.role === "toolResult");
-	expect(JSON.stringify(loadResult)).toContain(skillFile);
+	expect(JSON.stringify(loadResult)).toContain(JSON.stringify(skillFile).slice(1, -1));
 
 	await session.prompt("继续");
 	expect(skillNames(session)).toContain("weird-new-skill");

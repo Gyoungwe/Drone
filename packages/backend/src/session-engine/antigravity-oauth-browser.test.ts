@@ -130,14 +130,18 @@ it("runs ensureReady, captures BROWSER OAuth URL with select_account, emits auth
 							AGY_ACP_FORCE_FILE_STORAGE: "1",
 						});
 						capturedBrowserPath = childEnv.BROWSER ?? "";
-						expect(capturedBrowserPath).toBeTruthy();
-						const rawUrl =
-							"https://accounts.google.com/o/oauth2/v2/auth?client_id=demo&redirect_uri=http%3A%2F%2F127.0.0.1%3A54321%2Foauth2callback&state=st123&prompt=none";
-						// A spurious non-OAuth URL must be ignored without stopping capture for the real OAuth URL.
-						await execFileAsync(capturedBrowserPath, ["https://evil.example/not-oauth"], { env: childEnv });
-						await new Promise((r) => setTimeout(r, 80));
-						await execFileAsync(capturedBrowserPath, [rawUrl], { env: childEnv });
-						await new Promise((r) => setTimeout(r, 150));
+						if (process.platform === "win32") {
+							expect(capturedBrowserPath).toBe("");
+						} else {
+							expect(capturedBrowserPath).toBeTruthy();
+							const rawUrl =
+								"https://accounts.google.com/o/oauth2/v2/auth?client_id=demo&redirect_uri=http%3A%2F%2F127.0.0.1%3A54321%2Foauth2callback&state=st123&prompt=none";
+							// A spurious non-OAuth URL must be ignored without stopping capture for the real OAuth URL.
+							await execFileAsync(capturedBrowserPath, ["https://evil.example/not-oauth"], { env: childEnv });
+							await new Promise((r) => setTimeout(r, 80));
+							await execFileAsync(capturedBrowserPath, [rawUrl], { env: childEnv });
+							await new Promise((r) => setTimeout(r, 150));
+						}
 						await writeFile(tokenFile, JSON.stringify({ refresh_token: "fresh-token" }), "utf8");
 						return { type: "oauth", access: "marker", refresh: "marker", expires: Number.MAX_SAFE_INTEGER };
 					}),
@@ -165,13 +169,15 @@ it("runs ensureReady, captures BROWSER OAuth URL with select_account, emits auth
 
 		expect(isAntigravityInteractiveLoginActive()).toBe(false);
 		expect(events[0]).toEqual({ type: "progress", message: "Preparing Antigravity ACP 1.5.2…" });
-		const authUrlEvent = events.find((e) => e.type === "auth_url") as { url: string } | undefined;
-		expect(authUrlEvent).toBeDefined();
-		const emittedUrl = new URL(authUrlEvent?.url ?? "");
-		expect(emittedUrl.searchParams.get("prompt")).toBe("select_account");
-		expect(emittedUrl.searchParams.get("state")).toBe("st123");
+		if (process.platform !== "win32") {
+			const authUrlEvent = events.find((e) => e.type === "auth_url") as { url: string } | undefined;
+			expect(authUrlEvent).toBeDefined();
+			const emittedUrl = new URL(authUrlEvent?.url ?? "");
+			expect(emittedUrl.searchParams.get("prompt")).toBe("select_account");
+			expect(emittedUrl.searchParams.get("state")).toBe("st123");
+			expect(existsSync(dirname(capturedBrowserPath))).toBe(false);
+		}
 		expect(JSON.parse(await readFile(tokenFile, "utf8"))).toEqual({ refresh_token: "fresh-token" });
-		expect(existsSync(dirname(capturedBrowserPath))).toBe(false);
 	} finally {
 		await rm(agentDir, { recursive: true, force: true });
 	}

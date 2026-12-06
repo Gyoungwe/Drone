@@ -7,7 +7,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import type {
 	ExtensionAPI,
 	ExtensionContext,
@@ -180,10 +180,11 @@ describe("drone-harness permissions rules & UI fail-closed", () => {
 				outside: { read: "allow", write: "ask", temporary: "allow" },
 				rules: {
 					bash: { "*": "allow", "rm -rf /tmp/precious*": "deny" },
-					write: { "*": "ask", "*/precious.txt": "deny" },
+					write: { "*": "ask", [`*${sep}precious.txt`]: "deny" },
 				},
 			}),
 		);
+		const preciousPath = resolve(TMP_BASE, "precious.txt");
 		writeFileSync(
 			workspaceConfigPath(agentDir),
 			JSON.stringify({
@@ -191,7 +192,7 @@ describe("drone-harness permissions rules & UI fail-closed", () => {
 				projects: {
 					[project]: {
 						roots: [],
-						allowed: ["bash: rm -rf /tmp/precious*", `write: ${join(TMP_BASE, "precious.txt")}`],
+						allowed: ["bash: rm -rf /tmp/precious*", `write: ${preciousPath}`],
 					},
 				},
 			}),
@@ -205,7 +206,7 @@ describe("drone-harness permissions rules & UI fail-closed", () => {
 		expect(await fake.callTool("bash", { command: "rm -rf /tmp/precious-dir" }, ctx)).toMatchObject({
 			block: true,
 		});
-		expect(await fake.callTool("write", { path: join(TMP_BASE, "precious.txt") }, ctx)).toMatchObject({
+		expect(await fake.callTool("write", { path: preciousPath }, ctx)).toMatchObject({
 			block: true,
 		});
 

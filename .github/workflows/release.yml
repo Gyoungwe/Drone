@@ -209,7 +209,6 @@ jobs:
           restore-keys: |
             eb-${{ runner.os }}-${{ matrix.platform }}-
       - run: npm ci --prefer-offline --no-audit --no-fund
-      - run: npm run stage:pi-packages
       - name: Prepare optional bundled preset directory
         shell: bash
         run: |

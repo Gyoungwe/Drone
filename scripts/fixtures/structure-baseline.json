@@ -25,7 +25,7 @@
 	"file-lines\tpackages/shared/src/subagent.ts": 484,
 	"file-lines\tpackages/shared/src/transcript/reducer.ts": 947,
 	"file-lines\tpackages/shared/src/workflow-catalog.ts": 536,
-	"file-lines\tscripts/check-release-artifacts.mjs": 442,
+	"file-lines\tscripts/check-release-artifacts.mjs": 441,
 	"file-lines\tscripts/replay-evaporation.mts": 1497,
 	"file-lines\tscripts/rnaseq-local-demo.ts": 420,
 	"file-lines\tscripts/smoke-channel-watch.mts": 486,

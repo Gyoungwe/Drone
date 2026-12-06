@@ -11,6 +11,7 @@ const config: UserConfig = {
 			externalizeDepsPlugin({ exclude: ["@drone/backend", "@drone/shared", "@gyoungwe/drone-harness"] }),
 		],
 		build: {
+			minify: true,
 			rollupOptions: {
 				// ssh2 has an optional cpu-features native module. Keep the package
 				// external so electron-builder can rebuild it for Electron's ABI;
@@ -34,6 +35,7 @@ const config: UserConfig = {
 	preload: {
 		plugins: [externalizeDepsPlugin({ exclude: ["@drone/shared"] })],
 		build: {
+			minify: true,
 			rollupOptions: {
 				output: {
 					format: "cjs",
@@ -48,6 +50,9 @@ const config: UserConfig = {
 		},
 	},
 	renderer: {
+		build: {
+			minify: true,
+		},
 		resolve: {
 			alias: {
 				"@drone/shared": resolve(__dirname, "../shared/src/index.ts"),

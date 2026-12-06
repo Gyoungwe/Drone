@@ -20,6 +20,7 @@ function fixture(t, initial = {}) {
 		writeFileSync(absolute, text);
 	};
 	git("init", "--quiet", "--template=");
+	git("config", "core.autocrlf", "false");
 	for (const [path, text] of Object.entries(initial)) put(path, text);
 	git("add", ".");
 	git(

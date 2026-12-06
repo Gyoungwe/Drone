@@ -1,13 +1,27 @@
-import { registerPreviewRenderer } from "../preview-registry";
+import { createElement, lazy, Suspense } from "react";
+import { useT } from "../../../i18n";
+import { type PreviewRendererProps, registerPreviewRenderer } from "../preview-registry";
 import { DocOutlineViewer } from "./DocOutlineViewer";
 import { MediaViewer } from "./MediaViewer";
 import { MermaidViewer } from "./MermaidViewer";
 import { MeshViewer } from "./MeshViewer";
 import { NotebookViewer } from "./NotebookViewer";
 import { NpyViewer } from "./NpyViewer";
-import { PdfViewer } from "./PdfViewer";
 import { TiffViewer } from "./TiffViewer";
 import { VolumeViewer } from "./VolumeViewer";
+
+const LazyPdfViewerInner = lazy(() => import("./PdfViewer").then((m) => ({ default: m.PdfViewer })));
+
+function LazyPdfViewer(props: PreviewRendererProps) {
+	const t = useT();
+	return createElement(
+		Suspense,
+		{
+			fallback: createElement("div", { className: "resource-empty", role: "status" }, t("resource.loading")),
+		},
+		createElement(LazyPdfViewerInner, props),
+	);
+}
 
 /** 第一批预览器（P3）。表格（csv / tsv）沿用 ResourceTextPreview 内的 TableReader。 */
 registerPreviewRenderer("notebook", NotebookViewer);
@@ -24,4 +38,4 @@ registerPreviewRenderer("latex", DocOutlineViewer);
 /** P4 补充：TIFF（第 1 页像素 + 多页计数）、体数据（NIfTI / MRC 三正交切片 + MIP）。 */
 registerPreviewRenderer("tiff", TiffViewer);
 registerPreviewRenderer("volume", VolumeViewer);
-registerPreviewRenderer("pdf", PdfViewer);
+registerPreviewRenderer("pdf", LazyPdfViewer);

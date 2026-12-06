@@ -142,7 +142,7 @@ it("no model tool, session extension or plugin path can reach the user's send me
 				entry.name.endsWith(".ts") &&
 				/postUserMessage|\.post\(USER_CHANNEL_TOPIC/u.test(await readFile(path, "utf8"))
 			)
-				hits.push(relative(src, path));
+				hits.push(relative(src, path).replaceAll("\\", "/"));
 		}
 	};
 	await walk(src);

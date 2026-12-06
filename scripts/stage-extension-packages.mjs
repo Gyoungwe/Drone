@@ -158,21 +158,27 @@ function fetchAsset(lock, pin, dir) {
 	rmSync(scratch, { recursive: true, force: true });
 }
 
+export const STAGE_NPM_CI_ARGS = [
+	"ci",
+	"--omit=dev",
+	"--omit=optional",
+	"--ignore-scripts",
+	"--legacy-peer-deps",
+	"--no-audit",
+	"--no-fund",
+];
+
 export function stage(dir = EXTENSION_PACKAGES_DIR) {
 	const lock = readJson(join(dir, "extensions.lock.json"));
 	mkdirSync(join(dir, "tarballs"), { recursive: true });
 	for (const pin of Object.values(lock.packages)) fetchAsset(lock, pin, dir);
 	rmSync(join(dir, "node_modules"), { recursive: true, force: true });
 	const windows = process.platform === "win32";
-	execFileSync(
-		windows ? "npm.cmd" : "npm",
-		["ci", "--omit=dev", "--ignore-scripts", "--legacy-peer-deps", "--no-audit", "--no-fund"],
-		{
-			cwd: dir,
-			stdio: "inherit",
-			shell: windows,
-		},
-	);
+	execFileSync(windows ? "npm.cmd" : "npm", STAGE_NPM_CI_ARGS, {
+		cwd: dir,
+		stdio: "inherit",
+		shell: windows,
+	});
 	// npm's bin shims are symlinks and nothing in the app runs them.
 	rmSync(join(dir, "node_modules", ".bin"), { recursive: true, force: true });
 	return verifyStaged(dir);

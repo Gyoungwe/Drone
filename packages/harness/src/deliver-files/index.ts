@@ -84,7 +84,7 @@ export function resolveDeliverPath(rawPath: string, cwd: string, home: string = 
 	let p = rawPath.replaceAll(UNICODE_SPACES, " ");
 	if (p === "~") p = home;
 	else if (p.startsWith("~/")) p = join(home, p.slice(2));
-	return isAbsolute(p) ? p : resolve(cwd, p);
+	return isAbsolute(p) ? resolve(p) : resolve(cwd, p);
 }
 
 /**

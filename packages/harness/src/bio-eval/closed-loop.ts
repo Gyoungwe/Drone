@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createEventBus } from "@earendil-works/pi-coding-agent";
 import {
@@ -219,7 +220,7 @@ export async function runClosedLoopVerification(options?: {
 	cleanup?: boolean;
 }): Promise<ClosedLoopEvidence> {
 	const cleanup = options?.cleanup ?? true;
-	const cwd = mkdtempSync("/tmp/drone-bio-eval-e2e-");
+	const cwd = mkdtempSync(join(tmpdir(), "drone-bio-eval-e2e-"));
 	try {
 		const { planSha256, runDir, artifactRelPaths, deRows } = buildAnalysisOutputs(cwd);
 		const capsule = captureAndReplayCapsule(cwd, runDir, planSha256, artifactRelPaths);

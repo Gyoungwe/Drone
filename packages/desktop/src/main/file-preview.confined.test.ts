@@ -30,12 +30,17 @@ async function layout() {
 describe("confined previews stay inside the working directory", () => {
 	it("refuses an encoded-slash name that decodes to a path outside, even when the decoy exists", async () => {
 		const { project, secret } = await layout();
-		const encoded = secret.replaceAll("/", "%2F");
+		const encoded = "..%2Foutside%2Fsecret.txt";
 		await writeFile(join(project, encoded), "decoy");
 		await expect(previewLocalFile(encoded, project, true)).rejects.toThrow("outside the project root");
-		await expect(previewLocalFile("..%2Foutside%2Fsecret.txt", project, true)).rejects.toThrow(
-			"outside the project root",
-		);
+		if (process.platform !== "win32") {
+			const absEncoded = secret.replaceAll("/", "%2F");
+			await writeFile(join(project, absEncoded), "decoy-abs");
+			await expect(previewLocalFile(absEncoded, project, true)).rejects.toThrow("outside the project root");
+		} else {
+			const winEncoded = secret.replaceAll(":", "%3A").replaceAll("\\", "%5C");
+			await expect(previewLocalFile(winEncoded, project, true)).rejects.toThrow("outside the project root");
+		}
 		// Escaping `%` keeps the literal name: the decoy inside is what gets read.
 		const literal = await previewLocalFile(encoded.replaceAll("%", "%25"), project, true);
 		expect(literal.text).toBe("decoy");
