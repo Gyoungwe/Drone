@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type RefObject, useId, useRef, useState } from "react";
 import { AnnotationPopoverPanel } from "./LiteratureMarkPopover";
 import type { AnnotationToolState } from "./literature-annotations";
 import { useLitCopy } from "./literature-copy";
@@ -61,11 +61,28 @@ function AgentSparkIcon() {
 	);
 }
 
+function hidePopoverElement(ref: RefObject<HTMLDivElement | null>): void {
+	const el = ref.current;
+	if (el && typeof el.hidePopover === "function") {
+		try {
+			el.hidePopover();
+		} catch {
+			// ignore when already closed
+		}
+	}
+}
+
 function TranslatePlacementPopover({
+	popoverId,
+	popoverRef,
+	onToggle,
 	placement,
 	onChange,
 	onClose,
 }: {
+	popoverId: string;
+	popoverRef: RefObject<HTMLDivElement | null>;
+	onToggle: (open: boolean) => void;
 	placement: TranslationPlacement;
 	onChange: (next: TranslationPlacement) => void;
 	onClose: () => void;
@@ -77,10 +94,14 @@ function TranslatePlacementPopover({
 	];
 	return (
 		<div
-			className="v2-lit-tool-popover is-compact"
+			id={popoverId}
+			ref={popoverRef}
+			popover="auto"
+			className="v2-lit-tool-popover is-compact is-anchor-translate"
 			data-testid="lit-translate-placement-popover"
 			role="dialog"
 			aria-label={copy.translate.placementTitle}
+			onToggle={(event) => onToggle(event.newState === "open")}
 		>
 			<span className="v2-lit-popover-label">{copy.translate.placementTitle}</span>
 			<div className="v2-lit-popover-list">
@@ -105,39 +126,17 @@ function TranslatePlacementPopover({
 	);
 }
 
-function useDismissablePanel() {
-	const [openPanel, setOpenPanel] = useState<"annotate" | "translate" | null>(null);
-	const wrapRef = useRef<HTMLDivElement>(null);
-	useEffect(() => {
-		if (!openPanel) return;
-		const onDown = (event: MouseEvent) => {
-			if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) setOpenPanel(null);
-		};
-		const onKey = (event: KeyboardEvent) => {
-			if (event.key === "Escape") setOpenPanel(null);
-		};
-		document.addEventListener("mousedown", onDown);
-		window.addEventListener("keydown", onKey);
-		return () => {
-			document.removeEventListener("mousedown", onDown);
-			window.removeEventListener("keydown", onKey);
-		};
-	}, [openPanel]);
-	const togglePanel = (panel: "annotate" | "translate") =>
-		setOpenPanel((cur) => (cur === panel ? null : panel));
-	return { openPanel, setOpenPanel, wrapRef, togglePanel };
-}
-
 function TranslateToolAnchor(props: {
 	enabled: boolean;
 	placement: LiteratureReaderToolsProps["translationPlacement"];
-	open: boolean;
 	onToggle: () => void;
-	onToggleMenu: () => void;
 	onPlacementChange: LiteratureReaderToolsProps["onTranslationPlacementChange"];
-	onClose: () => void;
 }) {
 	const copy = useLitCopy();
+	const popoverId = useId();
+	const popoverRef = useRef<HTMLDivElement>(null);
+	const [open, setOpen] = useState(false);
+
 	return (
 		<div className="v2-lit-tool-anchor v2-lit-split-tool">
 			<button
@@ -153,22 +152,23 @@ function TranslateToolAnchor(props: {
 			</button>
 			<button
 				type="button"
-				className="v2-lit-glyph-caret"
-				aria-expanded={props.open}
+				className="v2-lit-glyph-caret v2-lit-anchor-translate"
+				popoverTarget={popoverId}
+				aria-expanded={open}
 				aria-label={copy.translate.placementTitle}
 				title={copy.translate.placementTitle}
 				data-testid="lit-tool-translate-menu"
-				onClick={props.onToggleMenu}
 			>
 				▾
 			</button>
-			{props.open && (
-				<TranslatePlacementPopover
-					placement={props.placement}
-					onChange={props.onPlacementChange}
-					onClose={props.onClose}
-				/>
-			)}
+			<TranslatePlacementPopover
+				popoverId={popoverId}
+				popoverRef={popoverRef}
+				onToggle={setOpen}
+				placement={props.placement}
+				onChange={props.onPlacementChange}
+				onClose={() => hidePopoverElement(popoverRef)}
+			/>
 		</div>
 	);
 }
@@ -176,7 +176,9 @@ function TranslateToolAnchor(props: {
 /** 顶栏右侧精致工具条：标记图标 + 译字图标 + 全字图标 + 翻译模型 + Paper2Agent 提问。 */
 export function LiteratureReaderTools(props: LiteratureReaderToolsProps) {
 	const copy = useLitCopy();
-	const { openPanel, setOpenPanel, wrapRef, togglePanel } = useDismissablePanel();
+	const annotatePopoverId = useId();
+	const annotatePopoverRef = useRef<HTMLDivElement>(null);
+	const [annotateOpen, setAnnotateOpen] = useState(false);
 	const activeMarkColor =
 		props.annotationTool.mode === "underline"
 			? props.annotationTool.underlineColor
@@ -184,17 +186,17 @@ export function LiteratureReaderTools(props: LiteratureReaderToolsProps) {
 	const markActive = props.annotationTool.mode !== "none";
 
 	return (
-		<div ref={wrapRef} className="v2-lit-topbar-group v2-lit-tool-strip">
+		<div className="v2-lit-topbar-group v2-lit-tool-strip">
 			<div className="v2-lit-tool-anchor">
 				<button
 					type="button"
-					className={`v2-lit-icon-tool${markActive ? " is-active" : ""}`}
+					className={`v2-lit-icon-tool v2-lit-anchor-annotate${markActive ? " is-active" : ""}`}
+					popoverTarget={annotatePopoverId}
 					aria-pressed={markActive}
-					aria-expanded={openPanel === "annotate"}
+					aria-expanded={annotateOpen}
 					aria-label={copy.mark.label}
 					title={copy.mark.hint}
 					data-testid="lit-tool-annotate"
-					onClick={() => togglePanel("annotate")}
 				>
 					<MarkIcon />
 					{markActive && (
@@ -205,24 +207,22 @@ export function LiteratureReaderTools(props: LiteratureReaderToolsProps) {
 						/>
 					)}
 				</button>
-				{openPanel === "annotate" && (
-					<AnnotationPopoverPanel
-						tool={props.annotationTool}
-						onChange={props.onAnnotationToolChange}
-						highlightOnTranslate={props.highlightOnTranslate}
-						onToggleHighlightOnTranslate={props.onToggleHighlightOnTranslate}
-						onClose={() => setOpenPanel(null)}
-					/>
-				)}
+				<AnnotationPopoverPanel
+					popoverId={annotatePopoverId}
+					popoverRef={annotatePopoverRef}
+					onToggle={setAnnotateOpen}
+					tool={props.annotationTool}
+					onChange={props.onAnnotationToolChange}
+					highlightOnTranslate={props.highlightOnTranslate}
+					onToggleHighlightOnTranslate={props.onToggleHighlightOnTranslate}
+					onClose={() => hidePopoverElement(annotatePopoverRef)}
+				/>
 			</div>
 			<TranslateToolAnchor
 				enabled={props.selectionTranslateEnabled}
 				placement={props.translationPlacement}
-				open={openPanel === "translate"}
 				onToggle={props.onToggleSelectionTranslate}
-				onToggleMenu={() => togglePanel("translate")}
 				onPlacementChange={props.onTranslationPlacementChange}
-				onClose={() => setOpenPanel(null)}
 			/>
 			<button
 				type="button"

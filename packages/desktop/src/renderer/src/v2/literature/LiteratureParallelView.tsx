@@ -1,62 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { PdfTextSpan } from "../knowledge/use-pdf-reader";
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLitCopy } from "./literature-copy";
+import type { ParallelBlock } from "./pdf-layout-blocks";
 import { useTranslationModelStore } from "./translation-model-store";
 import { requestLiteratureTranslation } from "./use-inline-translation";
 
-export interface ParallelBlock {
-	id: string;
-	index: number;
-	sourceText: string;
-	isHeading: boolean;
-}
-
-/** 将 Markdown 正文拆分为 1:1 对照段落块。 */
-export function splitMarkdownBlocks(markdown: string): ParallelBlock[] {
-	const raw = markdown
-		.split(/\n{2,}/)
-		.map((chunk) => chunk.trim())
-		.filter(Boolean);
-	return raw.map((chunk, index) => {
-		const isHeading = /^#{1,6}\s+/.test(chunk);
-		const clean = isHeading ? chunk.replace(/^#{1,6}\s+/, "").trim() : chunk;
-		return { id: `md-${index}`, index, sourceText: clean, isHeading };
-	});
-}
-
-/** 将 PDF 当前页文本 spans 按垂直行距聚合为可读段落块，供 1:1 对照翻译。 */
-export function groupPdfSpansToBlocks(spans: readonly PdfTextSpan[], page: number): ParallelBlock[] {
-	if (spans.length === 0) return [];
-	const sorted = spans.toSorted((a, b) => (Math.abs(a.top - b.top) > 6 ? a.top - b.top : a.left - b.left));
-	const blocks: ParallelBlock[] = [];
-	let currentText = "";
-	let lastBottom = sorted[0]?.top ?? 0;
-	let lastFont = sorted[0]?.fontSize ?? 12;
-
-	const flush = () => {
-		const trimmed = currentText.replaceAll(/\s+/g, " ").trim();
-		if (trimmed.length >= 2) {
-			blocks.push({
-				id: `p${page}-${blocks.length}`,
-				index: blocks.length,
-				sourceText: trimmed,
-				isHeading: lastFont >= 15 && trimmed.length < 140,
-			});
-		}
-		currentText = "";
-	};
-
-	for (const span of sorted) {
-		const gap = span.top - lastBottom;
-		const paragraphBreak = gap > Math.max(14, lastFont * 1.45) || currentText.length > 520;
-		if (currentText && paragraphBreak) flush();
-		currentText = currentText ? `${currentText} ${span.str}` : span.str;
-		lastBottom = span.top + span.fontSize;
-		lastFont = span.fontSize;
-	}
-	flush();
-	return blocks;
-}
+export {
+	buildPdfParallelBlocks,
+	groupPdfSpansToBlocks,
+	type ParallelBlock,
+	type ParallelBlockRole,
+	splitMarkdownBlocks,
+} from "./pdf-layout-blocks";
 
 const parallelCache = new Map<string, string>();
 
@@ -78,22 +32,24 @@ function useParallelBlockTranslations(
 	const [loadingIds, setLoadingIds] = useState<Record<string, boolean>>({});
 	const [nonce, setNonce] = useState(0);
 
+	const translatable = useMemo(
+		() => blocks.filter((b) => b.role !== "figure" && b.sourceText.trim().length > 0),
+		[blocks],
+	);
+
 	const retranslate = useCallback(() => {
-		for (const block of blocks) {
-			parallelCache.delete(`${paperPath}|${modelRef}|${block.sourceText}`);
-		}
+		for (const block of translatable) parallelCache.delete(`${paperPath}|${modelRef}|${block.sourceText}`);
 		setTranslations({});
 		setErrors({});
 		setNonce((n) => n + 1);
-	}, [blocks, modelRef, paperPath]);
+	}, [modelRef, paperPath, translatable]);
 
 	useEffect(() => {
 		let cancelled = false;
 		const initial: Record<string, string> = {};
 		const pending: ParallelBlock[] = [];
-		for (const block of blocks) {
-			const key = `${paperPath}|${modelRef}|${block.sourceText}`;
-			const cached = parallelCache.get(key);
+		for (const block of translatable) {
+			const cached = parallelCache.get(`${paperPath}|${modelRef}|${block.sourceText}`);
 			if (cached) initial[block.id] = cached;
 			else pending.push(block);
 		}
@@ -121,13 +77,11 @@ function useParallelBlockTranslations(
 						bypassCache: nonce > 0,
 					});
 					if (cancelled) return;
-					const key = `${paperPath}|${modelRef}|${block.sourceText}`;
-					parallelCache.set(key, res.translation);
+					parallelCache.set(`${paperPath}|${modelRef}|${block.sourceText}`, res.translation);
 					setTranslations((prev) => ({ ...prev, [block.id]: res.translation }));
 				} catch (err: unknown) {
 					if (cancelled) return;
-					const msg = err instanceof Error ? err.message : String(err);
-					setErrors((prev) => ({ ...prev, [block.id]: msg }));
+					setErrors((prev) => ({ ...prev, [block.id]: err instanceof Error ? err.message : String(err) }));
 				} finally {
 					if (!cancelled) {
 						setLoadingIds((prev) => {
@@ -144,7 +98,7 @@ function useParallelBlockTranslations(
 		return () => {
 			cancelled = true;
 		};
-	}, [blocks, modelRef, nonce, paperPath, paperTitle]);
+	}, [modelRef, nonce, paperPath, paperTitle, translatable]);
 
 	return { translations, errors, loadingIds, retranslate };
 }
@@ -154,17 +108,103 @@ export interface LiteratureParallelViewProps {
 	paperTitle: string;
 	pageLabel: string;
 	blocks: readonly ParallelBlock[];
+	pdfCanvasRef?: RefObject<HTMLCanvasElement | null>;
+	pdfPageSize?: { width: number; height: number };
+	pdfRendering?: boolean;
+}
+
+function PdfSourceCanvasColumn(props: {
+	blocks: readonly ParallelBlock[];
+	hoveredIndex: number | null;
+	pdfCanvasRef: RefObject<HTMLCanvasElement | null>;
+	pdfPageSize?: { width: number; height: number };
+	onHover: (index: number, source: "left" | "right") => void;
+	onLeave: (index: number) => void;
+}) {
+	const frameStyle = props.pdfPageSize
+		? { aspectRatio: `${props.pdfPageSize.width} / ${props.pdfPageSize.height}` }
+		: undefined;
+	return (
+		<div className="v2-lit-parallel-pdf-stage" data-testid="lit-parallel-pdf-stage">
+			<div className="v2-lit-parallel-pdf-frame" style={frameStyle}>
+				<canvas
+					ref={props.pdfCanvasRef}
+					className="v2-lit-parallel-pdf-canvas"
+					data-fit-container="true"
+					data-testid="lit-parallel-pdf-canvas"
+				/>
+				<div className="v2-lit-parallel-hotspot-layer">
+					{props.blocks.map((block) => {
+						if (!block.bbox) return null;
+						const active = props.hoveredIndex === block.index;
+						return (
+							/* biome-ignore lint/a11y/noStaticElementInteractions: paired hover sync between PDF canvas hotspot and translated block */
+							<div
+								key={block.id}
+								className={`v2-lit-parallel-hotspot is-role-${block.role}${active ? " is-synced-hover" : ""}`}
+								style={{
+									left: `${block.bbox.left * 100}%`,
+									top: `${block.bbox.top * 100}%`,
+									width: `${block.bbox.width * 100}%`,
+									height: `${block.bbox.height * 100}%`,
+								}}
+								data-testid={`lit-parallel-src-${block.index}`}
+								data-block-role={block.role}
+								data-synced-hover={active ? "true" : "false"}
+								onMouseEnter={() => props.onHover(block.index, "left")}
+								onMouseLeave={() => props.onLeave(block.index)}
+							/>
+						);
+					})}
+				</div>
+			</div>
+		</div>
+	);
+}
+
+function TranslatedBlockContent(props: {
+	block: ParallelBlock;
+	translated?: string;
+	error?: string;
+	loading: boolean;
+	translatingLabel: string;
+}) {
+	const { block, translated, error, loading, translatingLabel } = props;
+	if (block.role === "figure" && block.imageDataUrl) {
+		return (
+			<figure className="v2-lit-parallel-figure">
+				<img
+					src={block.imageDataUrl}
+					alt={`Figure ${block.index + 1}`}
+					className="v2-lit-parallel-figure-img"
+					data-testid={`lit-parallel-figure-${block.index}`}
+				/>
+			</figure>
+		);
+	}
+	if (!translated) {
+		if (error) return <p className="v2-lit-parallel-err">{error}</p>;
+		return <p className="v2-lit-parallel-loading">{loading ? translatingLabel : "…"}</p>;
+	}
+	if (block.role === "article-title") return <h1 className="v2-lit-parallel-text">{translated}</h1>;
+	if (block.role === "section-heading") return <h2 className="v2-lit-parallel-text">{translated}</h2>;
+	return <p className="v2-lit-parallel-text">{translated}</p>;
 }
 
 function ParallelColumns(props: {
 	blocks: readonly ParallelBlock[];
 	hoveredIndex: number | null;
-	setHoveredIndex: React.Dispatch<React.SetStateAction<number | null>>;
+	pdfCanvasRef?: RefObject<HTMLCanvasElement | null>;
+	pdfPageSize?: { width: number; height: number };
+	pdfRendering?: boolean;
 	translations: Record<string, string>;
 	errors: Record<string, string>;
 	loadingIds: Record<string, boolean>;
-	leftRef: React.RefObject<HTMLDivElement | null>;
-	rightRef: React.RefObject<HTMLDivElement | null>;
+	leftRef: RefObject<HTMLDivElement | null>;
+	rightRef: RefObject<HTMLDivElement | null>;
+	rightBlockRefs: RefObject<Map<number, HTMLDivElement>>;
+	onHover: (index: number, source: "left" | "right") => void;
+	onLeave: (index: number) => void;
 	syncScroll: (source: "left" | "right") => void;
 }) {
 	const copy = useLitCopy();
@@ -172,28 +212,40 @@ function ParallelColumns(props: {
 		<div className="v2-lit-parallel-grid">
 			<div
 				ref={props.leftRef}
-				className="v2-lit-parallel-col is-source"
+				className={`v2-lit-parallel-col is-source${props.pdfCanvasRef ? " is-pdf-canvas" : ""}`}
 				data-testid="lit-parallel-source-col"
 				onScroll={() => props.syncScroll("left")}
 			>
 				<div className="v2-lit-parallel-col-head">{copy.parallel.originalHeading}</div>
-				{props.blocks.map((block) => {
-					const active = props.hoveredIndex === block.index;
-					return (
-						/* biome-ignore lint/a11y/noStaticElementInteractions: paired hover sync between source and translated blocks */
-						<div
-							key={block.id}
-							className={`v2-lit-parallel-block${block.isHeading ? " is-heading" : ""}${active ? " is-synced-hover" : ""}`}
-							data-testid={`lit-parallel-src-${block.index}`}
-							data-synced-hover={active ? "true" : "false"}
-							onMouseEnter={() => props.setHoveredIndex(block.index)}
-							onMouseLeave={() => props.setHoveredIndex((cur) => (cur === block.index ? null : cur))}
-						>
-							<span className="v2-lit-parallel-idx">{block.index + 1}</span>
-							<p className="v2-lit-parallel-text">{block.sourceText}</p>
-						</div>
-					);
-				})}
+				{props.pdfCanvasRef ? (
+					<PdfSourceCanvasColumn
+						blocks={props.blocks}
+						hoveredIndex={props.hoveredIndex}
+						pdfCanvasRef={props.pdfCanvasRef}
+						pdfPageSize={props.pdfPageSize}
+						onHover={props.onHover}
+						onLeave={props.onLeave}
+					/>
+				) : (
+					props.blocks.map((block) => {
+						const active = props.hoveredIndex === block.index;
+						return (
+							/* biome-ignore lint/a11y/noStaticElementInteractions: paired hover sync between source and translated blocks */
+							<div
+								key={block.id}
+								className={`v2-lit-parallel-block is-role-${block.role}${block.isHeading ? " is-heading" : ""}${active ? " is-synced-hover" : ""}`}
+								data-testid={`lit-parallel-src-${block.index}`}
+								data-block-role={block.role}
+								data-synced-hover={active ? "true" : "false"}
+								onMouseEnter={() => props.onHover(block.index, "left")}
+								onMouseLeave={() => props.onLeave(block.index)}
+							>
+								<span className="v2-lit-parallel-idx">{block.index + 1}</span>
+								<p className="v2-lit-parallel-text">{block.sourceText}</p>
+							</div>
+						);
+					})
+				)}
 			</div>
 			<div
 				ref={props.rightRef}
@@ -202,59 +254,87 @@ function ParallelColumns(props: {
 				onScroll={() => props.syncScroll("right")}
 			>
 				<div className="v2-lit-parallel-col-head">{copy.parallel.translatedHeading}</div>
-				{props.blocks.map((block) => {
-					const active = props.hoveredIndex === block.index;
-					const translated = props.translations[block.id];
-					const err = props.errors[block.id];
-					const loading = Boolean(props.loadingIds[block.id]);
-					return (
-						/* biome-ignore lint/a11y/noStaticElementInteractions: paired hover sync between source and translated blocks */
-						<div
-							key={block.id}
-							className={`v2-lit-parallel-block${block.isHeading ? " is-heading" : ""}${active ? " is-synced-hover" : ""}`}
-							data-testid={`lit-parallel-tgt-${block.index}`}
-							data-synced-hover={active ? "true" : "false"}
-							onMouseEnter={() => props.setHoveredIndex(block.index)}
-							onMouseLeave={() => props.setHoveredIndex((cur) => (cur === block.index ? null : cur))}
-						>
-							<span className="v2-lit-parallel-idx">{block.index + 1}</span>
-							{translated ? (
-								<p className="v2-lit-parallel-text">{translated}</p>
-							) : err ? (
-								<p className="v2-lit-parallel-err">{err}</p>
-							) : (
-								<p className="v2-lit-parallel-loading">{loading ? copy.parallel.translating : "…"}</p>
-							)}
-						</div>
-					);
-				})}
+				{props.blocks.length === 0 ? (
+					<p className="v2-lit-parallel-empty">
+						{props.pdfRendering ? copy.parallel.translating : copy.parallel.emptyPage}
+					</p>
+				) : (
+					props.blocks.map((block) => {
+						const active = props.hoveredIndex === block.index;
+						return (
+							/* biome-ignore lint/a11y/noStaticElementInteractions: paired hover sync between source and translated blocks */
+							<div
+								key={block.id}
+								ref={(el) => {
+									if (el) props.rightBlockRefs.current.set(block.index, el);
+									else props.rightBlockRefs.current.delete(block.index);
+								}}
+								className={`v2-lit-parallel-block is-role-${block.role}${block.isHeading ? " is-heading" : ""}${active ? " is-synced-hover" : ""}`}
+								data-testid={`lit-parallel-tgt-${block.index}`}
+								data-block-role={block.role}
+								data-synced-hover={active ? "true" : "false"}
+								onMouseEnter={() => props.onHover(block.index, "right")}
+								onMouseLeave={() => props.onLeave(block.index)}
+							>
+								<span className="v2-lit-parallel-idx" aria-hidden="true">
+									{block.index + 1}
+								</span>
+								<TranslatedBlockContent
+									block={block}
+									translated={props.translations[block.id]}
+									error={props.errors[block.id]}
+									loading={Boolean(props.loadingIds[block.id])}
+									translatingLabel={copy.parallel.translating}
+								/>
+							</div>
+						);
+					})
+				)}
 			</div>
 		</div>
 	);
 }
 
-/** 全文 1:1 左右双栏对照阅读：等宽布局、双向悬停同步高亮、滚动位置联动。 */
+/** 全文 1:1 左右双栏对照阅读：左侧原汁原味 PDF 画布 + 热区，右侧保留原图与出版物标题层级的译文流。 */
 export function LiteratureParallelView({
 	paperPath,
 	paperTitle,
 	pageLabel,
 	blocks,
+	pdfCanvasRef,
+	pdfPageSize,
+	pdfRendering,
 }: LiteratureParallelViewProps) {
 	const copy = useLitCopy();
 	const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 	const leftRef = useRef<HTMLDivElement>(null);
 	const rightRef = useRef<HTMLDivElement>(null);
+	const rightBlockRefs = useRef<Map<number, HTMLDivElement>>(new Map());
 	const syncingRef = useRef<"left" | "right" | null>(null);
 	const { translations, errors, loadingIds, retranslate } = useParallelBlockTranslations(
 		paperPath,
 		paperTitle,
 		blocks,
 	);
+	const translatableCount = useMemo(
+		() => blocks.filter((b) => b.role !== "figure" && b.sourceText.trim().length > 0).length,
+		[blocks],
+	);
 	const doneCount = useMemo(
-		() => blocks.filter((b) => Boolean(translations[b.id])).length,
+		() => blocks.filter((b) => b.role !== "figure" && Boolean(translations[b.id])).length,
 		[blocks, translations],
 	);
 	const anyLoading = Object.keys(loadingIds).length > 0;
+
+	const handleHover = useCallback((index: number, source: "left" | "right") => {
+		setHoveredIndex(index);
+		if (source === "left") {
+			rightBlockRefs.current.get(index)?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+		}
+	}, []);
+	const handleLeave = useCallback((index: number) => {
+		setHoveredIndex((cur) => (cur === index ? null : cur));
+	}, []);
 	const syncScroll = useCallback((source: "left" | "right") => {
 		if (syncingRef.current && syncingRef.current !== source) return;
 		const from = source === "left" ? leftRef.current : rightRef.current;
@@ -269,7 +349,7 @@ export function LiteratureParallelView({
 			if (syncingRef.current === source) syncingRef.current = null;
 		});
 	}, []);
-	if (blocks.length === 0) {
+	if (!pdfCanvasRef && blocks.length === 0) {
 		return (
 			<div className="v2-lit-parallel-empty" data-testid="lit-parallel-view">
 				<p>{copy.parallel.emptyPage}</p>
@@ -286,8 +366,8 @@ export function LiteratureParallelView({
 				<div className="v2-lit-parallel-meta">
 					<span className="v2-lit-parallel-progress" data-testid="lit-parallel-progress">
 						{anyLoading
-							? `${copy.parallel.translating} ${copy.parallel.progress(doneCount, blocks.length)}`
-							: copy.parallel.progress(doneCount, blocks.length)}
+							? `${copy.parallel.translating} ${copy.parallel.progress(doneCount, translatableCount)}`
+							: copy.parallel.progress(doneCount, translatableCount)}
 					</span>
 					<button
 						type="button"
@@ -302,12 +382,17 @@ export function LiteratureParallelView({
 			<ParallelColumns
 				blocks={blocks}
 				hoveredIndex={hoveredIndex}
-				setHoveredIndex={setHoveredIndex}
+				pdfCanvasRef={pdfCanvasRef}
+				pdfPageSize={pdfPageSize}
+				pdfRendering={pdfRendering}
 				translations={translations}
 				errors={errors}
 				loadingIds={loadingIds}
 				leftRef={leftRef}
 				rightRef={rightRef}
+				rightBlockRefs={rightBlockRefs}
+				onHover={handleHover}
+				onLeave={handleLeave}
 				syncScroll={syncScroll}
 			/>
 		</section>

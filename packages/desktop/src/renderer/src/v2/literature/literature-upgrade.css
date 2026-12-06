@@ -83,25 +83,50 @@
 	gap: 5px;
 }
 
-/* ── Tool popovers ── */
+/* ── Tool popovers (Top Layer popover="auto" + CSS Anchor Positioning) ── */
+.v2-lit-anchor-annotate {
+	anchor-name: --lit-annotate-trigger;
+}
+
+.v2-lit-anchor-translate {
+	anchor-name: --lit-translate-trigger;
+}
+
 .v2-lit-tool-popover {
-	position: absolute;
-	inset-block-start: calc(100% + 6px);
-	inset-inline-end: 0;
-	z-index: 40;
+	position: fixed;
+	inset: auto;
+	margin: 6px 0 0 0;
+	position-area: block-end span-inline-end;
+	position-try-fallbacks:
+		flip-inline,
+		flip-block,
+		flip-block flip-inline;
 	min-inline-size: 244px;
+	max-inline-size: min(320px, calc(100vw - 24px));
 	padding: var(--space-3);
 	border: 1px solid var(--color-border-strong);
 	border-radius: var(--radius-md);
 	background: var(--color-surface);
+	color: var(--color-ink);
 	box-shadow: 0 8px 24px color-mix(in srgb, var(--color-ink) 12%, transparent);
+}
+
+.v2-lit-tool-popover:popover-open {
 	display: flex;
 	flex-direction: column;
 	gap: 10px;
 }
 
+.v2-lit-tool-popover.is-anchor-annotate {
+	position-anchor: --lit-annotate-trigger;
+}
+
+.v2-lit-tool-popover.is-anchor-translate {
+	position-anchor: --lit-translate-trigger;
+}
+
 .v2-lit-tool-popover.is-compact {
-	min-inline-size: 176px;
+	min-inline-size: 184px;
 	padding: var(--space-2);
 }
 
@@ -401,14 +426,6 @@
 }
 
 /* ── 1:1 Full-Text Parallel Comparison View ── */
-.v2-lit-hidden-canvas {
-	position: absolute;
-	inline-size: 1px;
-	block-size: 1px;
-	opacity: 0;
-	pointer-events: none;
-}
-
 .v2-lit-md-parallel-wrap {
 	display: flex;
 	flex-direction: column;
@@ -459,7 +476,7 @@
 .v2-lit-parallel-col {
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
+	gap: 6px;
 	max-block-size: calc(100dvh - 210px);
 	padding: var(--space-3);
 	border: 1px solid var(--color-border);
@@ -469,11 +486,19 @@
 	overscroll-behavior: contain;
 }
 
+.v2-lit-parallel-col.is-pdf-canvas {
+	background: var(--color-canvas);
+}
+
+.v2-lit-parallel-col.is-translated {
+	padding: var(--space-3) var(--space-4);
+}
+
 .v2-lit-parallel-col-head {
 	position: sticky;
 	inset-block-start: 0;
-	z-index: 2;
-	padding-block-end: 6px;
+	z-index: 3;
+	padding-block: 2px 6px;
 	border-bottom: 1px solid var(--color-border);
 	background: var(--color-surface);
 	font-size: 0.74rem;
@@ -481,11 +506,60 @@
 	color: var(--color-ink-dim);
 }
 
+.v2-lit-parallel-col.is-pdf-canvas .v2-lit-parallel-col-head {
+	background: var(--color-canvas);
+}
+
+.v2-lit-parallel-pdf-stage {
+	display: flex;
+	justify-content: center;
+	padding-block: 4px 12px;
+}
+
+.v2-lit-parallel-pdf-frame {
+	position: relative;
+	inline-size: 100%;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: var(--color-surface);
+	overflow: hidden;
+	box-shadow: 0 2px 10px color-mix(in srgb, var(--color-ink) 8%, transparent);
+}
+
+.v2-lit-parallel-pdf-canvas {
+	display: block;
+	inline-size: 100%;
+	block-size: auto;
+}
+
+.v2-lit-parallel-hotspot-layer {
+	position: absolute;
+	inset: 0;
+	z-index: 2;
+}
+
+.v2-lit-parallel-hotspot {
+	position: absolute;
+	box-sizing: border-box;
+	border: 1.5px solid transparent;
+	border-radius: 3px;
+	background: transparent;
+	cursor: pointer;
+	transition:
+		background-color 140ms ease,
+		border-color 140ms ease;
+}
+
+.v2-lit-parallel-hotspot:hover,
+.v2-lit-parallel-hotspot.is-synced-hover {
+	border-color: color-mix(in srgb, #b89a67 78%, var(--color-ink));
+	background: color-mix(in srgb, #e6d5b8 34%, transparent);
+}
+
 .v2-lit-parallel-block {
-	display: grid;
-	grid-template-columns: 22px minmax(0, 1fr);
-	gap: 8px;
-	padding: 8px 10px;
+	position: relative;
+	display: block;
+	padding: 6px 12px 6px 14px;
 	border-inline-start: 2px solid transparent;
 	border-radius: var(--radius-sm);
 	transition:
@@ -497,27 +571,119 @@
 .v2-lit-parallel-loading,
 .v2-lit-parallel-err {
 	margin: 0;
-	font-size: 0.84rem;
-	line-height: 1.65;
+	font-size: 0.87rem;
+	line-height: 1.75;
 	color: var(--color-ink);
 	word-break: break-word;
 }
 
-.v2-lit-parallel-block.is-heading .v2-lit-parallel-text {
-	font-weight: 600;
-	font-size: 0.9rem;
+.v2-lit-parallel-block.is-role-journal-meta {
+	padding-block: 4px 8px;
+	margin-block-end: 6px;
+	border-bottom: 1px solid var(--color-border);
+}
+
+.v2-lit-parallel-block.is-role-journal-meta .v2-lit-parallel-text {
+	font-size: 0.72rem;
+	line-height: 1.45;
+	letter-spacing: 0.02em;
+	color: var(--color-ink-dim);
+}
+
+.v2-lit-parallel-block.is-role-article-title {
+	padding-block: 6px 4px;
+	margin-block-end: 4px;
+}
+
+.v2-lit-parallel-block.is-role-article-title .v2-lit-parallel-text {
+	font-family: Georgia, "Noto Serif SC", "Songti SC", serif;
+	font-size: 1.1875rem;
+	font-weight: 700;
+	line-height: 1.42;
+	letter-spacing: -0.01em;
+	color: var(--color-ink);
+}
+
+.v2-lit-parallel-block.is-role-authors {
+	padding-block: 2px 10px;
+	margin-block-end: 10px;
+	border-bottom: 1px solid var(--color-border);
+}
+
+.v2-lit-parallel-block.is-role-authors .v2-lit-parallel-text {
+	font-size: 0.76rem;
+	line-height: 1.5;
+	color: var(--color-ink-2);
+}
+
+.v2-lit-parallel-block.is-role-section-heading {
+	margin-block-start: 14px;
+	padding-block: 5px 4px;
+	border-inline-start: 2.5px solid var(--color-border-strong);
+}
+
+.v2-lit-parallel-block.is-role-section-heading .v2-lit-parallel-text {
+	font-size: 0.96rem;
+	font-weight: 700;
+	line-height: 1.4;
+	color: var(--color-ink);
+}
+
+.v2-lit-parallel-block.is-role-figure {
+	margin-block: 8px 4px;
+	padding: 8px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: var(--color-canvas);
+}
+
+.v2-lit-parallel-figure {
+	margin: 0;
+	display: flex;
+	justify-content: center;
+}
+
+.v2-lit-parallel-figure-img {
+	display: block;
+	max-inline-size: 100%;
+	block-size: auto;
+	border-radius: 2px;
+}
+
+.v2-lit-parallel-block.is-role-figure-caption {
+	margin-block-end: 10px;
+	padding: 8px 12px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-sm);
+	background: var(--color-canvas);
+}
+
+.v2-lit-parallel-block.is-role-figure-caption .v2-lit-parallel-text {
+	font-size: 0.78rem;
+	line-height: 1.55;
+	color: var(--color-ink-2);
 }
 
 .v2-lit-parallel-block.is-synced-hover {
 	border-inline-start-color: var(--color-ink);
-	background: color-mix(in srgb, #e6d5b8 38%, var(--color-canvas));
+	background: color-mix(in srgb, #e6d5b8 34%, var(--color-canvas));
 }
 
 .v2-lit-parallel-idx {
+	position: absolute;
+	inset-block-start: 4px;
+	inset-inline-end: 6px;
 	font-family: var(--v2-font-mono, var(--font-mono));
-	font-size: 0.68rem;
+	font-size: 0.64rem;
 	color: var(--color-ink-dim);
-	padding-block-start: 2px;
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 140ms ease;
+}
+
+.v2-lit-parallel-block:hover .v2-lit-parallel-idx,
+.v2-lit-parallel-block.is-synced-hover .v2-lit-parallel-idx {
+	opacity: 0.6;
 }
 
 .v2-lit-parallel-loading {
