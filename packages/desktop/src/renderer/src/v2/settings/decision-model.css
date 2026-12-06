@@ -1,0 +1,138 @@
+/* V2 系统设置：右上角常驻关闭胶囊按钮 + Jev 决策模型配置区（全语义 Token） */
+
+.v2-set-close {
+	position: absolute;
+	top: var(--space-4);
+	right: var(--space-5);
+	z-index: 2;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 30px;
+	padding: 0 9px 0 11px;
+	border: 1px solid var(--color-border-strong);
+	border-radius: 999px;
+	background: var(--color-canvas);
+	color: var(--color-ink-2);
+	font: inherit;
+	font-size: 12px;
+	font-weight: 500;
+	line-height: 1;
+	cursor: pointer;
+	transition:
+		border-color 120ms ease,
+		background 120ms ease,
+		color 120ms ease;
+}
+
+.v2-set-close:hover {
+	border-color: var(--color-ink);
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+
+.v2-set-close-kbd {
+	padding: 1px 5px;
+	border: 1px solid var(--color-border);
+	border-radius: 4px;
+	background: var(--color-surface);
+	font:
+		500 10px / 14px var(--v2-font-mono, ui-monospace),
+		monospace;
+	letter-spacing: 0.03em;
+	color: var(--color-ink-dim);
+}
+
+.v2-set-header {
+	padding-right: 120px;
+}
+
+.v2-dm-key-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-1);
+	margin-top: var(--space-2);
+	padding: 2px var(--space-2);
+	border: 1px solid var(--color-border);
+	border-radius: 999px;
+	background: var(--color-canvas);
+	font-size: 11px;
+	line-height: 16px;
+	color: var(--color-ink-dim);
+}
+
+.v2-dm-key-badge.is-saved {
+	border-color: var(--color-border-strong);
+	color: var(--color-ink-2);
+}
+
+.v2-dm-key-row,
+.v2-dm-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+	margin-top: var(--space-3);
+}
+
+.v2-dm-key-field {
+	position: relative;
+	flex: 1 1 260px;
+	min-width: 220px;
+	display: flex;
+	align-items: center;
+}
+
+.v2-dm-key-field .v2-set-input {
+	width: 100%;
+	padding-right: 64px;
+}
+
+.v2-dm-key-toggle {
+	position: absolute;
+	right: 6px;
+	height: 22px;
+	padding: 0 6px;
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	color: var(--color-ink-dim);
+	font: inherit;
+	font-size: 11px;
+	cursor: pointer;
+}
+
+.v2-dm-key-toggle:hover {
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+
+.v2-dm-fields {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-3);
+	margin-top: var(--space-3);
+}
+
+.v2-dm-label-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+}
+
+.v2-dm-link {
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--color-ink-dim);
+	font: inherit;
+	font-size: 11px;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	cursor: pointer;
+}
+
+.v2-dm-link:hover {
+	color: var(--color-ink);
+}

@@ -64,9 +64,17 @@ describe("V2 SettingsSheet", () => {
 		expect(screen.queryByRole("status")).toBeNull();
 	});
 
-	it("closes on Escape, the close button and the scrim", () => {
+	it("closes on Escape, the persistent pill close button and the scrim", () => {
 		render(<SettingsSheet version="0.33.4" />);
 		open("about");
+		const closeBtn = screen.getByTestId("v2-settings-close");
+		expect(closeBtn.getAttribute("aria-label")).toBe("关闭");
+		expect(closeBtn.textContent).toContain("关闭");
+		expect(closeBtn.textContent).toContain("ESC");
+		// 关闭按钮挂载在 .v2-set-sheet 上，不在滚动层 .v2-set-main 内部
+		expect(closeBtn.closest(".v2-set-main")).toBeNull();
+		expect(closeBtn.closest(".v2-set-sheet")).not.toBeNull();
+
 		fireEvent.keyDown(document.body, { key: "Escape" });
 		expect(useSettingsStore.getState().open).toBe(false);
 

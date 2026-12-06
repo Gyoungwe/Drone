@@ -9,6 +9,7 @@ import { AppearanceTab } from "./AppearanceTab";
 import { ProvidersTab } from "./ProvidersTab";
 import { resolveSettingsTab, V2_SETTINGS_TABS, type V2SettingsTab } from "./settings-tabs";
 import "./settings.css";
+import "./decision-model.css";
 
 const icon = (children: ReactNode) => (
 	<svg
@@ -132,10 +133,18 @@ function Sheet({ version }: { version: string }) {
 				onPointerDown={(e) => e.stopPropagation()}
 			>
 				<Rail tab={tab} onTab={(next) => setView({ tab: next })} version={version} />
+				<button
+					type="button"
+					className="v2-set-close"
+					aria-label={t("common.close")}
+					data-testid="v2-settings-close"
+					onClick={close}
+				>
+					<CloseIcon size={13} />
+					<span>{t("common.close")}</span>
+					<kbd className="v2-set-close-kbd">ESC</kbd>
+				</button>
 				<main className="v2-set-main">
-					<button type="button" className="v2-set-close" aria-label={t("common.close")} onClick={close}>
-						<CloseIcon />
-					</button>
 					<div className="v2-set-body">
 						{moved && (
 							<p className="v2-set-moved" role="status">
