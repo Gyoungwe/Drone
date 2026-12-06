@@ -9,6 +9,7 @@ import { useUiStore } from "../../stores/ui";
 import { VaultPolicyRows, type VaultProfile, type VaultReviewMode } from "../knowledge/VaultPolicyRows";
 import { VaultPostBindModal } from "../knowledge/VaultPostBindModal";
 import { VaultTidyReviewModal } from "../knowledge/VaultTidyReviewModal";
+import { V2Button } from "../primitives";
 import { Rows, SettingRow, StatusChip } from "../settings/parts";
 import { WebdavCredentialRows } from "./WebdavCredentialRows";
 
@@ -224,9 +225,8 @@ function VaultModeRows({ s }: { s: ReturnType<typeof useVaultPanelState> }) {
 							: t("skillsConnections.v2.knowledge.skeletonHint")
 					}
 					control={
-						<button
-							type="button"
-							className="v2-cap-btn"
+						<V2Button
+							size="sm"
 							disabled={s.busy || missingCount === 0}
 							onClick={() => void s.runInitSkeleton()}
 							data-testid="v2-kb-init-skeleton"
@@ -234,7 +234,7 @@ function VaultModeRows({ s }: { s: ReturnType<typeof useVaultPanelState> }) {
 							{missingCount > 0
 								? t("skillsConnections.v2.knowledge.skeletonInitBtn", { count: missingCount })
 								: t("skillsConnections.v2.knowledge.skeletonReady")}
-						</button>
+						</V2Button>
 					}
 				/>
 			)}
@@ -264,19 +264,17 @@ function VaultDirRows({ s }: { s: ReturnType<typeof useVaultPanelState> }) {
 				hint={t("skillsConnections.v2.knowledge.vaultDirHint")}
 				control={
 					<div className="v2-kn-row">
-						<button
-							type="button"
-							className="v2-cap-btn"
+						<V2Button
+							size="sm"
 							disabled={s.busy}
 							onClick={() => void s.pickFolder()}
 							data-testid="v2-kb-pick-dir"
 						>
 							{t("skillsConnections.v2.knowledge.pickDir")}
-						</button>
+						</V2Button>
 						{s.formalVault && s.formalVault !== s.vault && (
-							<button
-								type="button"
-								className="v2-cap-btn"
+							<V2Button
+								size="sm"
 								disabled={s.busy}
 								onClick={() => {
 									s.setVault(s.formalVault ?? "");
@@ -286,18 +284,17 @@ function VaultDirRows({ s }: { s: ReturnType<typeof useVaultPanelState> }) {
 								data-testid="v2-kb-use-formal"
 							>
 								{t("skillsConnections.v2.knowledge.useFormal")}
-							</button>
+							</V2Button>
 						)}
 						{s.enabled && (
-							<button
-								type="button"
-								className="v2-cap-btn"
+							<V2Button
+								size="sm"
 								disabled={s.busy}
 								onClick={() => void s.saveConfig(false, "")}
 								data-testid="v2-kb-disable"
 							>
 								{t("skillsConnections.v2.knowledge.pauseBtn")}
-							</button>
+							</V2Button>
 						)}
 					</div>
 				}
@@ -328,18 +325,17 @@ export function KnowledgeVaultPanel({ onSaved, onClose }: KnowledgeVaultPanelPro
 				</p>
 			)}
 			<div className="v2-cred-actions">
-				<button
-					type="button"
-					className="v2-cap-btn is-primary"
+				<V2Button
+					size="sm"
+					variant="primary"
 					disabled={s.busy || (s.enabled && !s.vault)}
 					onClick={() => void s.saveConfig(Boolean(s.vault), s.vault)}
 					data-testid="v2-kb-save-config"
 				>
 					{t("skillsConnections.v2.knowledge.saveBtn")}
-				</button>
-				<button
-					type="button"
-					className="v2-cap-btn"
+				</V2Button>
+				<V2Button
+					size="sm"
 					onClick={() => {
 						useUiStore.getState().setView("memory");
 						onClose?.();
@@ -347,7 +343,7 @@ export function KnowledgeVaultPanel({ onSaved, onClose }: KnowledgeVaultPanelPro
 					data-testid="v2-kb-goto-knowledge"
 				>
 					{t("skillsConnections.v2.knowledge.gotoKnowledge")}
-				</button>
+				</V2Button>
 			</div>
 			{s.modal === "post-bind" && s.vault && (
 				<VaultPostBindModal

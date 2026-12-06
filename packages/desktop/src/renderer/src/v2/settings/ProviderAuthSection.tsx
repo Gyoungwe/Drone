@@ -3,7 +3,7 @@ import { ProviderVendorIcon } from "../../components/settings/providers/Provider
 import { useT } from "../../i18n";
 import { useProviderLoginStore } from "../../stores/provider-login";
 import { useSettingsStore } from "../../stores/settings";
-import { StatusChip } from "./parts";
+import { FilterPillGroup, StatusChip, V2Button } from "../primitives";
 import { checkProvider } from "./provider-checks";
 import { isPureOAuthProvider } from "./provider-editor";
 
@@ -57,14 +57,9 @@ export function ProviderAuthCard({
 			</div>
 			<p className="v2-prov-auth-hint">{hint}</p>
 			<div className="v2-prov-auth-actions">
-				<button
-					type="button"
-					className="v2-set-btn is-primary"
-					disabled={disabled}
-					onClick={() => onLogin(provider)}
-				>
+				<V2Button variant="primary" size="sm" disabled={disabled} onClick={() => onLogin(provider)}>
 					{actionLabel}
-				</button>
+				</V2Button>
 			</div>
 			{pureOAuth && <p className="v2-prov-auth-note">{t("settings.v2.providers.pureOAuthNote")}</p>}
 		</div>
@@ -84,23 +79,32 @@ export function OAuthQuickBar({
 	return (
 		<div className="v2-prov-quick" data-testid="v2-oauth-quick-bar">
 			<div className="v2-prov-quick-label">{t("settings.v2.providers.quickOAuthLabel")}</div>
-			<div className="v2-prov-quick-list">
-				{providers.map((provider) => (
-					<button
-						key={provider.id}
-						type="button"
-						className="v2-prov-quick-pill"
-						data-testid={`v2-oauth-quick-${provider.id}`}
-						aria-label={t("settings.v2.providers.quickLoginAria", { name: provider.name })}
-						onClick={() => onLogin(provider)}
-					>
-						<span className="v2-prov-quick-icon" aria-hidden="true">
-							<ProviderVendorIcon providerId={provider.id} name={provider.name} baseUrl={provider.baseUrl} />
+			<FilterPillGroup
+				mode="multi"
+				className="v2-prov-quick-list"
+				ariaLabel={t("settings.v2.providers.quickOAuthLabel")}
+				items={providers.map((provider) => ({
+					id: provider.id,
+					active: false,
+					title: t("settings.v2.providers.quickLoginAria", { name: provider.name }),
+					label: (
+						<span className="inline-flex items-center gap-1" data-testid={`v2-oauth-quick-${provider.id}`}>
+							<span className="v2-prov-quick-icon" aria-hidden="true">
+								<ProviderVendorIcon
+									providerId={provider.id}
+									name={provider.name}
+									baseUrl={provider.baseUrl}
+								/>
+							</span>
+							<span>{provider.name}</span>
 						</span>
-						<span>{provider.name}</span>
-					</button>
-				))}
-			</div>
+					),
+				}))}
+				onToggle={(id) => {
+					const found = providers.find((p) => p.id === id);
+					if (found) onLogin(found);
+				}}
+			/>
 		</div>
 	);
 }

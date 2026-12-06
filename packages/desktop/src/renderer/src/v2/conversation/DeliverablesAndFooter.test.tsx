@@ -55,7 +55,7 @@ describe("DeliverablesSection", () => {
 		fireEvent.click(screen.getByRole("button", { name: "全部打开" }));
 		expect(fileAction).toHaveBeenCalledWith("reveal", "/work/hcc/volcano_plot_v2.pdf", "/work/hcc", null);
 
-		fireEvent.click(screen.getByRole("tab", { name: "清单" }));
+		fireEvent.click(screen.getByRole("button", { name: "清单" }));
 		expect(screen.getByTestId("v2-deliverables").querySelector("[data-layout='list']")).toBeTruthy();
 
 		fireEvent.click(screen.getAllByRole("button", { name: "打开" })[1] as HTMLElement);

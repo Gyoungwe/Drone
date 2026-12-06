@@ -69,7 +69,6 @@
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/preview/viewers/PdfViewer.tsx": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/session/AskDialog.tsx": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/settings/providers/LoginDialog.tsx": 1,
-	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/settings/providers/ModelRowsEditor.tsx": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/components/tasks/ExampleTaskDialog.tsx": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/hooks/context-usage-refresh.test.ts": 1,
 	"complexity/noExcessiveLinesPerFunction\tpackages/desktop/src/renderer/src/stores/catalog.ts": 1,

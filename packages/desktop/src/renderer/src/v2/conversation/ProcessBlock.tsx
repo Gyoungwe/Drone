@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useI18nStore, useT } from "../../i18n";
+import { InlineBanner, StatusChip, V2Button } from "../primitives";
 import { openSettingsToJev } from "../settings/jev-focus-store";
 import { useHostPromptStore } from "./host-prompt";
 import type { ProcessStep, RunModel } from "./process-model";
@@ -28,19 +29,19 @@ function StepDetail({ step, t, onInspect }: { step: ProcessStep; t: T; onInspect
 			{(isJev || onInspect) && (
 				<div className="v2-step-detail-actions">
 					{isJev && (
-						<button
-							type="button"
-							className="v2-link-btn"
+						<V2Button
+							variant="link"
+							size="xs"
 							onClick={() => openSettingsToJev()}
 							data-testid="v2-jev-step-settings-btn"
 						>
 							{t("message.v2.jevRoute.adjustSettings")}
-						</button>
+						</V2Button>
 					)}
 					{onInspect && (
-						<button type="button" className="v2-link-btn" onClick={onInspect}>
+						<V2Button variant="link" size="xs" onClick={onInspect}>
 							{t("message.v2.step.inspect")}
-						</button>
+						</V2Button>
 					)}
 				</div>
 			)}
@@ -135,22 +136,25 @@ function DecisionStrip({
 			? t("message.v2.step.waitNative")
 			: t("message.v2.step.waitHint");
 	return (
-		<div
-			className={`v2-decision-strip${isErr ? " is-err" : ""}`}
-			role={isErr ? "alert" : "status"}
-			data-testid="v2-decision-strip"
+		<InlineBanner
+			tone={isErr ? "err" : "warn"}
+			testId="v2-decision-strip"
+			title={
+				<span className="v2-decision-head">
+					<span>{title}</span>
+					<StatusChip tone={isErr ? "err" : "warn"}>{t(`message.v2.state.${run.state}`)}</StatusChip>
+				</span>
+			}
+			actions={
+				onInspect && failing ? (
+					<V2Button variant="secondary" size="xs" onClick={() => onInspect(failing.id)}>
+						{t("message.v2.strip.inspectTrace")}
+					</V2Button>
+				) : undefined
+			}
 		>
-			<div className="v2-decision-head">
-				<span>{title}</span>
-				<span className="v2-decision-tag">{t(`message.v2.state.${run.state}`)}</span>
-			</div>
-			<p className="v2-decision-desc">{desc}</p>
-			{onInspect && failing && (
-				<button type="button" className="v2-link-btn is-strong" onClick={() => onInspect(failing.id)}>
-					{t("message.v2.strip.inspectTrace")}
-				</button>
-			)}
-		</div>
+			{desc}
+		</InlineBanner>
 	);
 }
 

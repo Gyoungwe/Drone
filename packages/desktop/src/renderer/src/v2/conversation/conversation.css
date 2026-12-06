@@ -815,16 +815,12 @@
 	opacity: 0.7;
 }
 .v2-subrun-hovercard {
-	position: absolute;
-	left: 0;
-	top: calc(100% + 6px);
-	z-index: 40;
-	width: min(460px, 100%);
+	width: min(460px, calc(100vw - 24px));
 	padding: 12px 14px;
-	border: 1px solid var(--color-border-strong);
-	border-radius: var(--radius-lg);
 	background: var(--color-canvas);
 	box-shadow: 0 10px 28px color-mix(in oklab, var(--color-ink) 12%, transparent);
+}
+.v2-subrun-hovercard:popover-open {
 	display: flex;
 	flex-direction: column;
 	gap: 8px;

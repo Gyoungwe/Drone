@@ -713,17 +713,6 @@
 }
 
 /* ── Bookshelf 1:1.38 Covers & Research Categories ── */
-.v2-lit-filter-pill {
-	display: inline-flex;
-	align-items: center;
-	gap: 5px;
-}
-
-.v2-lit-filter-count {
-	font-family: var(--v2-font-mono, var(--font-mono));
-	font-size: 0.68rem;
-	opacity: 0.72;
-}
 
 .v2-lit-cover-grid {
 	grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));

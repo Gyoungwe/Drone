@@ -120,6 +120,17 @@ export const zhMobileV2 = {
 		devicesGroup: "已记住的配对设备（下次免配对直连）",
 		devicesEmpty: "已记住的手机设备将显示在此处，下次打开网页自动免配对直连；点击「移除设备」即可吊销令牌。",
 	},
+	pairing: {
+		rememberedBadge: "已记住此设备",
+		waitingDesktopHint: "正在等待桌面端响应（桌面端重启或切换 Wi-Fi 时无需重新配对）。",
+		reconnecting: "正在重连…",
+		reconnectNow: "立即重连",
+		switchDesktop: "重新扫码 / 切换桌面",
+		connectingDesktop: "正在连接桌面端…",
+		reconnectingDesktop: "正在重新连接桌面端…",
+		deviceRevoked: "该设备已被桌面端移除，请重新扫码配对",
+		offlineRemembered: "已记住设备 · 暂时无法连接桌面端，待桌面启动后点击重连即可，无需重新配对",
+	},
 };
 
 export type MobileV2Messages = typeof zhMobileV2;

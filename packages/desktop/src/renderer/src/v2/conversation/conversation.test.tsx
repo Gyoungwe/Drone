@@ -252,10 +252,12 @@ describe("V2 SyncPanel (unified single column: Task + Files + Context)", () => {
 		const folders = within(screen.getByTestId("v2-pane-folders"));
 		expect(folders.getByText("本会话还没有交付文件")).toBeTruthy();
 		expect(folders.queryByText("项目说明")).toBeNull();
-		const context = within(screen.getByTestId("v2-pane-context"));
+		const contextEl = screen.getByTestId("v2-pane-context") as HTMLDetailsElement;
+		const context = within(contextEl);
 		expect(await context.findByText("说明文件")).toBeTruthy();
-		fireEvent.click(context.getByRole("button", { name: /^上下文/ }));
-		expect(context.queryByText("说明文件")).toBeNull();
+		expect(contextEl.open).toBe(true);
+		fireEvent.click(contextEl.querySelector("summary") as HTMLElement);
+		expect(contextEl.open).toBe(false);
 	});
 });
 

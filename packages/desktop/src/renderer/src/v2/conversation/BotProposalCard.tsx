@@ -9,6 +9,7 @@ import { pushToast } from "../../stores/toasts";
 import { useUiStore } from "../../stores/ui";
 import { startBotSession } from "../bot-session";
 import { askConfirm } from "../confirm-store";
+import { InlineBanner, StatusChip, V2Button } from "../primitives";
 
 function ProposalMetaGrid({ draft }: { draft: BotProposalDetails["draft"] }) {
 	const t = useT();
@@ -55,24 +56,20 @@ function ProposalActions({
 		<footer className="v2-proposal-actions">
 			{created ? (
 				<>
-					<span className="v2-proposal-created" data-testid="bot-proposal-created">
-						{t("bots.v2.proposal.created")}
-					</span>
-					<button type="button" className="v2-proposal-btn" onClick={onOpenSettings}>
+					<StatusChip tone="ok">
+						<span data-testid="bot-proposal-created">{t("bots.v2.proposal.created")}</span>
+					</StatusChip>
+					<V2Button size="sm" onClick={onOpenSettings}>
 						{t("bots.v2.proposal.openSettings")}
-					</button>
-					<button
-						type="button"
-						className="v2-proposal-btn is-primary"
-						onClick={() => void startBotSession(created.id, cwd)}
-					>
+					</V2Button>
+					<V2Button variant="primary" size="sm" onClick={() => void startBotSession(created.id, cwd)}>
 						{t("bots.v2.proposal.startChat")}
-					</button>
+					</V2Button>
 				</>
 			) : (
-				<button
-					type="button"
-					className="v2-proposal-btn is-primary"
+				<V2Button
+					variant="primary"
+					size="sm"
 					disabled={creating}
 					onClick={onCreate}
 					data-testid="bot-proposal-create"
@@ -82,7 +79,7 @@ function ProposalActions({
 						: hasConflict
 							? t("bots.v2.proposal.createOverwrite")
 							: t("bots.v2.proposal.create")}
-				</button>
+				</V2Button>
 			)}
 		</footer>
 	);
@@ -147,16 +144,16 @@ export function BotProposalCard({ details }: { details: BotProposalDetails }) {
 					<div className="v2-proposal-title">
 						<span>{draft.name}</span>
 						<span className="v2-proposal-id">{draft.id}</span>
-						<span className="v2-proposal-badge">{t("bots.v2.proposal.badge")}</span>
+						<StatusChip tone="idle">{t("bots.v2.proposal.badge")}</StatusChip>
 					</div>
 					{draft.description && <p className="v2-proposal-desc">{draft.description}</p>}
 				</div>
 			</header>
 			<ProposalMetaGrid draft={draft} />
 			{hasConflict && !created && (
-				<div className="v2-proposal-conflict" role="alert" data-testid="bot-proposal-conflict">
+				<InlineBanner tone="warn" testId="bot-proposal-conflict">
 					{t("bots.v2.proposal.conflictWarn", { conflicts: conflicts.join(" · ") })}
-				</div>
+				</InlineBanner>
 			)}
 			<div className="v2-proposal-preview-wrap">
 				<button

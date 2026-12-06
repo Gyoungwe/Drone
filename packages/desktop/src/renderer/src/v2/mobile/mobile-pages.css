@@ -1,242 +1,345 @@
 /*
- * V2 手机端全量一级工作台页面、弹层菜单与权限确认卡窄屏精修（390x844 零挤压、零横向溢出，<= 350 行）
+ * V2 手机端全量一级工作台页面、设置大层、对话工作台、弹层菜单与权限卡窄屏精修（390x844 零挤压、零横向溢出，<= 340 行）
  */
-
-/* ---------- 1. 对话中浮动权限确认卡（PermissionCard / ConfirmLayer） ---------- */
-.v2-canvas.is-mobile .v2-perm-slot {
-	inset-inline: 8px;
-	inset-block-end: 8px;
-	max-inline-size: calc(100% - 16px);
-}
-.v2-canvas.is-mobile .v2-perm {
-	max-block-size: min(56dvh, 380px);
-	overflow-y: auto;
-	padding: 12px 14px;
-}
-.v2-canvas.is-mobile .v2-perm-subject {
-	max-inline-size: 100%;
-	overflow-x: auto;
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
-}
-.v2-canvas.is-mobile .v2-perm-actions {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 8px;
-}
-.v2-canvas.is-mobile .v2-perm-actions button {
-	min-block-size: 40px;
-	flex: 1 1 auto;
-}
-
-/* ---------- 2. 弹层菜单与弹窗（ContextMenu / EditorialModal，支持 portal 到 body） ---------- */
 @media (max-width: 767px) {
+	dialog.em-sheet.v2-set-sheet {
+		flex-direction: column;
+		inline-size: 100vw;
+		block-size: 100dvh;
+		border: 0;
+		border-radius: 0;
+	}
+	.v2-set-close-kbd {
+		display: none;
+	}
 	:root[data-ui="v2"] .context-menu {
+		inline-size: min(320px, calc(100vw - 24px));
 		max-inline-size: calc(100vw - 24px);
-		max-block-size: min(65dvh, 420px);
+		max-block-size: min(55dvh, 340px);
 		overflow-y: auto;
+		overscroll-behavior: contain;
 	}
 	.context-menu-item {
 		min-block-size: 40px;
 		white-space: normal;
 	}
-	.v2-ed-modal,
-	[role="dialog"].v2-ed-modal {
-		max-inline-size: calc(100vw - 24px);
-		max-block-size: calc(100dvh - 32px);
+}
+
+.v2-canvas.is-mobile {
+	/* 0. 跨页共用：防横向溢出、安全区留白、隐藏桌面专属元素、换行与触控热区 */
+	& :is(.v2-shell-aside-body, .v2-convo-list, .v2-bot-view, .v2-kn-sheet, .v2-cap-view, .v2-sch-grid) {
+		min-inline-size: 0;
+		overflow-x: hidden;
 	}
-}
+	& :is(.v2-set-main, .v2-bot-main, .v2-kn-sheet, .v2-cap-view, .v2-mlink-side, .v2-shell-aside-body > *) {
+		padding-block-end: calc(36px + env(safe-area-inset-bottom, 0px));
+	}
+	& :is(.v2-set-main, .v2-bot-main, .v2-kn-sheet, .v2-cap-view) {
+		padding-inline: 12px;
+		padding-block-start: 16px;
+	}
+	& .v2-set-close {
+		position: fixed;
+		inset-block-start: max(12px, env(safe-area-inset-top, 0px));
+		inset-inline-end: 12px;
+		z-index: 5;
+	}
+	& :is(.v2-set-row, .v2-bot-view, .v2-bot-rail, .v2-cap-row) {
+		flex-direction: column;
+	}
+	& :is(.v2-bot-view, .v2-bot-rail, .v2-perm-actions) {
+		display: flex;
+	}
+	& :is(.v2-session-meadow, .v2-set-close-kbd, .v2-set-rail-foot) {
+		display: none;
+	}
+	& :is(.v2-bot-rail-sub, .v2-bot-rail-foot, .v2-bot-group-label, .v2-bot-item-role) {
+		display: none;
+	}
+	& :is(.v2-proj-path, .v2-cap-desc, .v2-set-row-hint, .markdown-body) {
+		min-inline-size: 0;
+		overflow-wrap: break-word;
+	}
+	& :is(.v2-composer-bar, .v2-composer-actions, .v2-bot-head, .v2-proj-head) {
+		flex-wrap: wrap;
+	}
+	& :is(.v2-set-row-control, .v2-set-seg, .v2-bot-approve, .v2-bot-delete) {
+		flex-wrap: wrap;
+	}
+	& :is(.v2-kn-head, .v2-kn-toolbar, .v2-kn-row, .v2-perm-actions) {
+		flex-wrap: wrap;
+	}
+	& :is(.v2-chip-btn, .v2-composer-bar button, .v2-composer-send, .v2-composer-stop) {
+		min-block-size: 44px;
+		min-inline-size: 44px;
+	}
+	& :is(.v2-composer-attach, .v2-shell-toggle, .v2-set-close) {
+		min-block-size: 44px;
+		min-inline-size: 44px;
+	}
+	& :is(.v2-shell-head, .v2-shell-aside-head, .v2-set-tab, .v2-set-seg button) {
+		min-block-size: 44px;
+	}
+	& :is(.v2-convo-state, .v2-convo-bot, .v2-set-tab, .v2-bot-item) {
+		flex: none;
+	}
+	& :is(.v2-convo-state, .v2-convo-bot, .v2-set-tab, .v2-bot-item-name) {
+		white-space: nowrap;
+	}
+	& :is(.v2-composer-chips, .v2-bot-rail, .v2-bot-rail > .v2-bot-group) {
+		gap: 6px;
+	}
 
-/* ---------- 3. Bot / 项目空间 / 主机 顶部紧凑横向切换条（替代 240px 竖栏） ---------- */
-.v2-canvas.is-mobile .v2-bot-view {
-	display: flex;
-	flex-direction: column;
-	min-inline-size: 0;
-	overflow-x: hidden;
-	overflow-y: auto;
-}
-.v2-canvas.is-mobile .v2-bot-rail {
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
-	flex: none;
-	inline-size: 100%;
-	max-block-size: none;
-	padding: 8px 12px;
-	border-inline-end: 0;
-	border-block-end: 1px solid var(--color-border);
-	overflow: visible;
-}
-.v2-canvas.is-mobile .v2-bot-rail-head {
-	margin-block-end: 0;
-	padding-block-end: 4px;
-}
-.v2-canvas.is-mobile .v2-bot-rail-sub,
-.v2-canvas.is-mobile .v2-bot-rail-foot,
-.v2-canvas.is-mobile .v2-bot-group-label {
-	display: none;
-}
-.v2-canvas.is-mobile .v2-bot-rail > div:not(.v2-bot-rail-head) {
-	display: flex;
-	flex-direction: row;
-	flex-wrap: nowrap;
-	gap: 6px;
-	overflow-x: auto;
-	scrollbar-width: none;
-	padding-block: 2px;
-}
-.v2-canvas.is-mobile .v2-bot-item {
-	flex: none;
-	inline-size: auto;
-	min-block-size: 38px;
-	padding: 6px 10px;
-	border: 1px solid var(--color-border);
-	border-radius: 999px;
-	background: var(--color-surface);
-}
-.v2-canvas.is-mobile .v2-bot-item.is-active {
-	border-color: var(--color-ink);
-	background: var(--color-hover);
-}
-.v2-canvas.is-mobile .v2-bot-item-role {
-	display: none;
-}
-.v2-canvas.is-mobile .v2-bot-item-name {
-	white-space: nowrap;
-}
+	/* 1. 壳层、首页、输入框与真实对话流 */
+	& .v2-shell {
+		padding: 0;
+		gap: 0;
+	}
+	& .v2-shell-main {
+		border: 0;
+		border-radius: 0;
+	}
+	& .v2-home {
+		padding: 16px 12px max(24px, calc(20px + env(safe-area-inset-bottom, 0px)));
+	}
+	& .v2-home-stack {
+		margin-block: auto;
+		min-block-size: min-content;
+		gap: 16px;
+		padding-block-end: 8px;
+	}
+	& :is(.v2-composer-bar, .v2-composer-actions) {
+		row-gap: 8px;
+	}
+	& .v2-chip-btn.is-bot {
+		padding-inline-end: 10px;
+		gap: 4px;
+	}
+	& .v2-shell-head {
+		block-size: auto;
+		padding: 4px 52px 4px 12px;
+	}
+	& .v2-shell-head-main {
+		gap: 8px;
+		overflow: hidden;
+	}
+	& .v2-convo-meta {
+		min-inline-size: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	& .v2-shell-top-right {
+		inset-block-start: 0;
+		inset-inline-end: 4px;
+		block-size: 44px;
+	}
+	& .v2-shell-aside-head {
+		padding-inline-end: 52px;
+	}
+	& .v2-convo-list {
+		padding-block-end: 20px;
+	}
+	& .v2-convo-foot {
+		padding: 8px 10px 6px;
+	}
+	& .markdown-body :where(a, code) {
+		overflow-wrap: anywhere;
+	}
+	& .markdown-body :where(p, li) {
+		overflow-wrap: break-word;
+	}
+	& .markdown-body :is(table, pre) {
+		max-inline-size: 100%;
+		overflow-x: auto;
+	}
+	& .markdown-body table {
+		display: block;
+	}
 
-/* ---------- 4. Bot 设置详情页（彻底修复 .v2-bot-head 窄屏挤压成竖条） ---------- */
-.v2-canvas.is-mobile .v2-bot-main {
-	min-inline-size: 0;
-	padding: 16px 12px 24px;
-	overflow: visible;
-}
-.v2-canvas.is-mobile .v2-bot-col {
-	max-inline-size: 100%;
-	min-inline-size: 0;
-}
-.v2-canvas.is-mobile .v2-bot-head {
-	flex-wrap: wrap;
-	align-items: flex-start;
-	gap: 12px;
-}
-.v2-canvas.is-mobile .v2-bot-head > .min-w-0 {
-	flex: 1 1 200px;
-	min-inline-size: 0;
-}
-.v2-canvas.is-mobile .v2-bot-role {
-	white-space: normal;
-	overflow-wrap: break-word;
-	line-height: 19px;
-}
-.v2-canvas.is-mobile .v2-bot-head > .v2-bot-btn,
-.v2-canvas.is-mobile .v2-bot-head > .v2-bot-switch {
-	margin-block-start: 4px;
-}
-.v2-canvas.is-mobile .v2-bot-input.is-wide,
-.v2-canvas.is-mobile .v2-bot-input {
-	max-inline-size: 100%;
-	inline-size: 100%;
-}
-.v2-canvas.is-mobile .v2-bot-soul-bar,
-.v2-canvas.is-mobile .v2-bot-soul-foot,
-.v2-canvas.is-mobile .v2-bot-approve,
-.v2-canvas.is-mobile .v2-bot-delete {
-	flex-wrap: wrap;
-	gap: 8px;
-}
+	/* 2. 设置大层 */
+	& dialog.em-sheet.v2-set-sheet {
+		flex-direction: column;
+		inline-size: 100vw;
+		block-size: 100dvh;
+		border: 0;
+		border-radius: 0;
+	}
+	& .v2-set-rail {
+		inline-size: 100%;
+		padding: max(12px, env(safe-area-inset-top, 0px)) 12px 8px;
+		border-inline-end: 0;
+		border-block-end: 1px solid var(--color-border);
+	}
+	& .v2-set-rail-head {
+		margin-block-end: 8px;
+		padding: 0 48px 8px 0;
+	}
+	& .v2-set-tabs {
+		flex-direction: row;
+		overflow-x: auto;
+		gap: 8px;
+	}
+	& .v2-set-row {
+		align-items: flex-start;
+		gap: 12px;
+	}
+	& .v2-set-seg {
+		border-radius: var(--radius-md);
+	}
+	& .v2-set-themes {
+		grid-template-columns: 1fr;
+	}
 
-/* ---------- 5. 项目空间（ProjectsView） ---------- */
-.v2-canvas.is-mobile .v2-proj-head {
-	flex-wrap: wrap;
-	align-items: flex-start;
-	gap: 12px;
-}
-.v2-canvas.is-mobile .v2-proj-head > .min-w-0 {
-	flex: 1 1 220px;
-	min-inline-size: 0;
-}
-.v2-canvas.is-mobile .v2-proj-primary {
-	inline-size: 100%;
-	min-block-size: 40px;
-	justify-content: center;
-}
-.v2-canvas.is-mobile .v2-proj-kpis {
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.v2-canvas.is-mobile .v2-proj-tabs {
-	overflow-x: auto;
-	scrollbar-width: none;
-}
+	/* 3. 浮动权限确认卡 */
+	& .v2-perm-slot {
+		inset-inline: 8px;
+		inset-block-end: 8px;
+		max-inline-size: calc(100% - 16px);
+	}
+	& .v2-perm {
+		max-block-size: min(56dvh, 380px);
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		padding: 12px 14px;
+	}
+	& .v2-perm-subject {
+		max-inline-size: 100%;
+		max-block-size: 140px;
+		overflow-x: auto;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	& .v2-perm-actions {
+		gap: 8px;
+		& button {
+			min-block-size: 40px;
+			flex: 1 1 auto;
+		}
+	}
 
-/* ---------- 6. 知识与记忆（KnowledgeMemoryView） ---------- */
-.v2-canvas.is-mobile .v2-kn-sheet {
-	padding: 14px 12px 24px;
-	min-inline-size: 0;
-}
-.v2-canvas.is-mobile .v2-kn-head,
-.v2-canvas.is-mobile .v2-kn-toolbar {
-	flex-wrap: wrap;
-	gap: 10px;
-}
-.v2-canvas.is-mobile .v2-kn-pills {
-	flex-wrap: wrap;
-	max-inline-size: 100%;
-}
-.v2-canvas.is-mobile .v2-kn-search {
-	inline-size: 100%;
-	max-inline-size: 100%;
-}
-.v2-canvas.is-mobile .v2-kn-search input {
-	inline-size: 100%;
-}
-.v2-canvas.is-mobile .v2-kn-row {
-	flex-wrap: wrap;
-	min-inline-size: 0;
-}
+	/* 4. Bot / 项目空间 / 主机 */
+	& .v2-bot-view {
+		overflow-y: auto;
+	}
+	& .v2-bot-rail {
+		flex: none;
+		inline-size: 100%;
+		max-block-size: none;
+		padding: 8px 12px;
+		border-inline-end: 0;
+		border-block-end: 1px solid var(--color-border);
+		overflow: visible;
+		& > .v2-bot-group {
+			display: flex;
+			flex-direction: row;
+			flex-wrap: nowrap;
+			overflow-x: auto;
+			scrollbar-width: none;
+			padding-block: 2px;
+		}
+	}
+	& .v2-bot-rail-head {
+		margin-block-end: 0;
+		padding-block-end: 4px;
+	}
+	& .v2-bot-item {
+		inline-size: auto;
+		min-block-size: 38px;
+		padding: 6px 10px;
+		border: 1px solid var(--color-border);
+		border-radius: 999px;
+		background: var(--color-surface);
+		&.is-active {
+			border-color: var(--color-ink);
+			background: var(--color-hover);
+		}
+	}
+	& .v2-bot-main {
+		min-inline-size: 0;
+		overflow: visible;
+	}
+	& :is(.v2-bot-col, .v2-cap-col) {
+		max-inline-size: 100%;
+		min-inline-size: 0;
+	}
+	& :is(.v2-bot-head, .v2-proj-head) {
+		align-items: flex-start;
+		gap: 12px;
+	}
+	& .v2-bot-role {
+		white-space: normal;
+		overflow-wrap: break-word;
+		line-height: 19px;
+	}
+	& .v2-bot-head > :is(.v2-btn, .v2-bot-switch) {
+		margin-block-start: 4px;
+	}
+	& :is(.v2-bot-input, .v2-kn-search, .v2-kn-search input, .v2-cap-head-actions) {
+		max-inline-size: 100%;
+		inline-size: 100%;
+	}
+	& :is(.v2-cap-search, .v2-cap-toolbar-right, .v2-cap-actions, .v2-set-row-control) {
+		max-inline-size: 100%;
+		inline-size: 100%;
+	}
+	& :is(.v2-bot-approve, .v2-bot-delete) {
+		gap: 8px;
+	}
+	& .v2-proj-head > .min-w-0 {
+		flex: 1 1 220px;
+		min-inline-size: 0;
+	}
+	& .v2-proj-primary {
+		inline-size: 100%;
+		min-block-size: 40px;
+		justify-content: center;
+	}
+	& .v2-proj-kpis {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+	& .v2-proj-tabs {
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
 
-/* ---------- 7. 技能与连接（SkillsView）与 日程（SchedulePage） ---------- */
-.v2-canvas.is-mobile .v2-cap-view {
-	padding: 16px 12px 28px;
-	min-inline-size: 0;
-	overflow-x: hidden;
-}
-.v2-canvas.is-mobile .v2-cap-col {
-	max-inline-size: 100%;
-	min-inline-size: 0;
-}
-.v2-canvas.is-mobile .v2-cap-head {
-	gap: 12px;
-	padding-block-end: 14px;
-}
-.v2-canvas.is-mobile .v2-cap-head-actions {
-	inline-size: 100%;
-}
-.v2-canvas.is-mobile .v2-cap-search {
-	inline-size: 100%;
-	min-block-size: 36px;
-}
-.v2-canvas.is-mobile .v2-cap-toolbar-right {
-	inline-size: 100%;
-}
-.v2-canvas.is-mobile .v2-cap-row {
-	flex-direction: column;
-	align-items: flex-start;
-	gap: 10px;
-}
-.v2-canvas.is-mobile .v2-cap-actions {
-	inline-size: 100%;
-	justify-content: flex-start;
-}
-.v2-canvas.is-mobile .v2-sch-grid {
-	min-inline-size: 0;
-	overflow-x: hidden;
-}
-.v2-canvas.is-mobile .v2-sch-cell {
-	min-block-size: 54px;
-	padding: 4px 3px;
-}
-.v2-canvas.is-mobile .v2-sch-chip {
-	font-size: 10px;
-	padding: 1px 3px;
+	/* 5. 知识与记忆、技能与连接、日程 */
+	& :is(.v2-kn-head, .v2-kn-toolbar) {
+		gap: 10px;
+	}
+	& :is(.v2-kn-col, .v2-kn-doc, .v2-kn-doc-main, .v2-kn-doc-text, .v2-kn-row, .v2-kn-row > *) {
+		min-inline-size: 0;
+		max-inline-size: 100%;
+	}
+	& .v2-kn-doc {
+		margin-inline: 0;
+	}
+	& :is(.v2-kn-doc-meta, .v2-kn-vault, .v2-kn-sub) {
+		max-inline-size: 100%;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+	& :is(.v2-kn-chip, .v2-kn-tag) {
+		max-inline-size: 100%;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	& .v2-cap-head {
+		gap: 12px;
+		padding-block-end: 14px;
+	}
+	& .v2-cap-search {
+		min-block-size: 36px;
+	}
+	& .v2-cap-row {
+		align-items: flex-start;
+		gap: 10px;
+	}
+	& .v2-cap-actions {
+		justify-content: flex-start;
+	}
+	& .v2-sch-day {
+		min-block-size: 54px;
+		padding: 4px 3px;
+	}
 }

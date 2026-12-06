@@ -1,5 +1,6 @@
 import { useT } from "../../i18n";
 import type { ReaderHighlight } from "../knowledge/types";
+import { MetaTag, V2Button } from "../primitives";
 import { StreamBar } from "../settings/parts";
 import { JumpSourceButton } from "./LiteratureOutlineBox";
 import type { PinnedTranslationNote } from "./literature-storage";
@@ -33,17 +34,12 @@ function NoteBody({
 			<div className="v2-lit-note-error" role="alert">
 				<p>{note.error}</p>
 				<div className="v2-lit-note-foot">
-					<button
-						type="button"
-						className="v2-cap-btn is-small"
-						data-testid="lit-note-retry"
-						onClick={onRetry}
-					>
+					<V2Button size="xs" data-testid="lit-note-retry" onClick={onRetry}>
 						{t("literature.popover.retry")}
-					</button>
-					<button type="button" className="v2-cap-btn is-small" onClick={onRemove}>
+					</V2Button>
+					<V2Button size="xs" onClick={onRemove}>
 						{t("literature.trail.delete")}
-					</button>
+					</V2Button>
 				</div>
 			</div>
 		);
@@ -54,10 +50,9 @@ function NoteBody({
 			{note.terms.length > 0 && (
 				<div className="v2-lit-note-terms">
 					{note.terms.map((item) => (
-						<span key={`${item.term}:${item.meaning}`} className="v2-lit-term-chip is-compact">
-							<strong>{item.term}</strong>
-							<span>{item.meaning}</span>
-						</span>
+						<MetaTag key={`${item.term}:${item.meaning}`} className="v2-lit-term-chip is-compact">
+							<strong>{item.term}</strong> <span>{item.meaning}</span>
+						</MetaTag>
 					))}
 				</div>
 			)}

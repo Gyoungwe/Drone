@@ -5,6 +5,7 @@ import type { SidebarProjectGroupData } from "../../components/workbench/Sidebar
 import { useT } from "../../i18n";
 import type { BotRow } from "../../stores/bots";
 import { useProjectTrustStore } from "../../stores/project-trust";
+import { V2Button } from "../primitives";
 import { GroupLabel, Rows, Select, SettingRow, StatusChip } from "../settings/parts";
 import { ProjectAgentsFile } from "./ProjectAgentsFile";
 import { archiveProject, failToast, fileActionIn } from "./project-space-actions";
@@ -67,13 +68,12 @@ function TrustRow({ cwd, trust, t }: { cwd: string; trust: TrustView; t: T }) {
 			control={
 				<span className="v2-proj-inline">
 					{chip}
-					<button
-						type="button"
-						className="v2-bot-btn"
+					<V2Button
+						size="sm"
 						onClick={() => void useProjectTrustStore.getState().review(cwd).catch(failToast)}
 					>
 						{t("workbench.v2Projects.reviewTrust")}
-					</button>
+					</V2Button>
 				</span>
 			}
 		/>
@@ -113,9 +113,9 @@ function ArchiveRow({ group, archived, t }: { group: SidebarProjectGroupData; ar
 				title={t("workbench.v2Projects.restoreTitle")}
 				hint={t("workbench.v2Projects.restoreHint")}
 				control={
-					<button type="button" className="v2-bot-btn" onClick={() => setProjectArchived(group.cwd, false)}>
+					<V2Button size="sm" onClick={() => setProjectArchived(group.cwd, false)}>
 						{t("workbench.v2Projects.restore")}
-					</button>
+					</V2Button>
 				}
 			/>
 		);
@@ -125,13 +125,13 @@ function ArchiveRow({ group, archived, t }: { group: SidebarProjectGroupData; ar
 			hint={t("workbench.v2Projects.archiveHint")}
 			testId="v2-proj-archive"
 			control={
-				<button
-					type="button"
-					className="v2-bot-btn is-danger"
+				<V2Button
+					size="sm"
+					variant="destructive"
 					onClick={() => void archiveProject(group.cwd, group.label, t).catch(failToast)}
 				>
 					{t("workbench.v2Projects.archive")}
-				</button>
+				</V2Button>
 			}
 		/>
 	);
@@ -221,9 +221,9 @@ export function ProjectConfigTab(props: {
 					title={t("workbench.v2Projects.dirLabel")}
 					hint={<span className="v2-proj-mono">{group.cwd}</span>}
 					control={
-						<button type="button" className="v2-bot-btn" onClick={() => fileActionIn(group.cwd, "reveal")}>
+						<V2Button size="sm" onClick={() => fileActionIn(group.cwd, "reveal")}>
 							{t("workbench.v2Projects.reveal")}
-						</button>
+						</V2Button>
 					}
 				/>
 				{!group.daily && <TrustRow cwd={group.cwd} trust={props.trust} t={t} />}

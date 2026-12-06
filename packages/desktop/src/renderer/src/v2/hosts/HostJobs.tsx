@@ -2,7 +2,8 @@ import type { ComputeHost, ComputeJob } from "@drone/shared";
 import { useT } from "../../i18n";
 import { useComputeStore } from "../../stores/compute";
 import { askConfirm } from "../confirm-store";
-import { type ChipTone, GroupLabel, StatusChip } from "../settings/parts";
+import { type ChipTone, MetaTag, StatusChip, V2Button } from "../primitives";
+import { GroupLabel } from "../settings/parts";
 import { extractPeakMemory, inferJobScheduler } from "./ComputePipelineDrawer";
 import { isActiveJob, jobElapsed, jobPercent } from "./host-model";
 
@@ -74,9 +75,7 @@ function JobRow({
 						<StatusChip tone={JOB_TONE[job.state]}>
 							{t(`panel.compute.v2.drawer.phase.${job.state}`)}
 						</StatusChip>
-						<span className="v2-job-sched-badge v2-host-mono">
-							{t(`panel.compute.v2.drawer.scheduler.${scheduler}`)}
-						</span>
+						<MetaTag>{t(`panel.compute.v2.drawer.scheduler.${scheduler}`)}</MetaTag>
 					</div>
 					<div className="v2-host-job-meta v2-host-mono">{meta.join(" · ")}</div>
 					{job.state === "running" && (
@@ -93,16 +92,16 @@ function JobRow({
 					{tail && <div className="v2-job-tail v2-host-mono">{tail}</div>}
 				</div>
 				<div className="v2-host-job-actions">
-					<button type="button" className="v2-host-btn" onClick={onSelect}>
+					<V2Button size="sm" onClick={onSelect}>
 						{selected ? t("panel.compute.v2.hideLogs") : t("panel.compute.v2.drawer.inspect")}
-					</button>
-					<button type="button" className="v2-host-btn is-quiet" onClick={onRefresh}>
+					</V2Button>
+					<V2Button size="sm" variant="ghost" onClick={onRefresh}>
 						{t("panel.compute.v2.drawer.refresh")}
-					</button>
+					</V2Button>
 					{isActiveJob(job) && (
-						<button type="button" className="v2-host-btn is-quiet" onClick={() => void cancel()}>
+						<V2Button size="sm" variant="ghost" onClick={() => void cancel()}>
 							{t("panel.compute.v2.cancel")}
-						</button>
+						</V2Button>
 					)}
 				</div>
 			</div>

@@ -1,15 +1,14 @@
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../../i18n";
-import { trapFocusIndex } from "./ActionSurface";
 import { useDialogLayer } from "./dialog-stack";
 import "./editorial-modal.css";
 
 /**
  * EditorialModal：Drone 统一的弹窗卡片模板（Quiet Monochrome Research Workbench v2）。
+ * 底层基于原生 <dialog closedby="any" | "closerequest" | "none"> + showModal() + Top Layer + ::backdrop。
  * 头部 = 32px 引导标记 + 15/600 标题（可带状态胶囊）+ 副标题 + 关闭；正文；
  * 底部 = 左侧等宽提示（默认「ESC 关闭」）+ 右侧 32px 按钮（actions，或自定义 footer）。
- * 语义色只在可选的 2px 顶条、胶囊与引导标记上出现。Esc / 叠层走 dialog-stack，焦点锁在卡片内，portal 到 body。
  */
 export type ModalTone = "default" | "ok" | "warn" | "err" | "working";
 export type ModalSize = "sm" | "md" | "lg";
@@ -19,9 +18,10 @@ export interface EditorialModalAction {
 	label: string;
 	variant?: ModalActionVariant;
 	disabled?: boolean;
-	/** 打开时默认聚焦（确认类弹窗给主按钮） */
+	/** 打开时默认聚焦（确认类弹窗给安全或主按钮） */
 	autoFocus?: boolean;
 	type?: "button" | "submit";
+	testId?: string;
 	onClick: () => void;
 }
 
@@ -39,11 +39,12 @@ export interface EditorialModalProps {
 	/** 底部左侧等宽提示；默认「ESC 关闭」（可关闭时），传空串隐藏 */
 	footerHint?: string;
 	actions?: EditorialModalAction[];
-	/** 自定义底部右侧内容（旧弹窗的按钮行）；与 actions 同时给时排在 actions 之前 */
+	/** 自定义底部右侧内容；与 actions 同时给时排在 actions 之前 */
 	footer?: ReactNode;
 	closeOnBackdropClick?: boolean;
 	role?: "dialog" | "alertdialog";
 	testId?: string;
+	className?: string;
 	/** 吞掉卡片内的回车（不可逆确认防误触） */
 	blockEnter?: boolean;
 	/** 包成 form：回车 / submit 按钮触发 onSubmit（输入类弹窗） */
@@ -90,42 +91,6 @@ function CloseGlyph() {
 			<line x1="6" y1="6" x2="18" y2="18" />
 		</svg>
 	);
-}
-
-/** 焦点：打开时进卡片（有 autoFocus 的优先），关闭时还给之前的元素；Tab 在卡片内循环 */
-function useFocusTrap(blockEnter: boolean) {
-	const ref = useRef<HTMLElement | null>(null);
-	useEffect(() => {
-		const previous = document.activeElement as HTMLElement | null;
-		const root = ref.current;
-		if (root && !root.contains(document.activeElement)) {
-			(
-				root.querySelector<HTMLElement>("[data-autofocus]") ?? root.querySelector<HTMLElement>(FOCUSABLE)
-			)?.focus();
-		}
-		return () => previous?.focus?.();
-	}, []);
-	const onKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
-		if (blockEnter && event.key === "Enter") {
-			event.preventDefault();
-			event.stopPropagation();
-			return;
-		}
-		if (event.key !== "Tab" || !ref.current) return;
-		const nodes = Array.from(ref.current.querySelectorAll<HTMLElement>(FOCUSABLE));
-		const next = trapFocusIndex(
-			nodes.length,
-			nodes.indexOf(document.activeElement as HTMLElement),
-			event.shiftKey,
-		);
-		if (next < 0) return;
-		event.preventDefault();
-		nodes[next]?.focus();
-	};
-	const setRef = (element: HTMLElement | null) => {
-		ref.current = element;
-	};
-	return { setRef, onKeyDown };
 }
 
 function ModalHeader(props: {
@@ -187,6 +152,7 @@ function ModalFooter({
 						type={action.type ?? "button"}
 						disabled={action.disabled}
 						data-autofocus={action.autoFocus ? "" : undefined}
+						data-testid={action.testId}
 						onClick={action.type === "submit" ? undefined : action.onClick}
 						className={`em-btn em-btn-${action.variant ?? "secondary"}`}
 					>
@@ -198,8 +164,86 @@ function ModalFooter({
 	);
 }
 
+/** 同步原生 <dialog> 的 showModal() 生命周期与初始焦点定位（兼容 jsdom 无 showModal） */
+function useNativeModalSync(
+	dialogRef: React.RefObject<HTMLDialogElement | null>,
+	closingByCleanupRef: React.RefObject<boolean>,
+) {
+	useEffect(() => {
+		const el = dialogRef.current;
+		if (!el) return;
+		closingByCleanupRef.current = false;
+		const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		const childAlreadyFocused = previous !== null && previous !== el && el.contains(previous);
+		if (!el.open && el.isConnected) {
+			if (typeof el.showModal === "function") el.showModal();
+			else el.setAttribute("open", "");
+		}
+		if (childAlreadyFocused) {
+			if (document.activeElement !== previous) previous.focus();
+		} else {
+			const autoTarget = el.querySelector<HTMLElement>("[data-autofocus]:not([disabled])");
+			if (autoTarget) {
+				autoTarget.focus();
+			} else if (!el.contains(document.activeElement) || document.activeElement === el) {
+				el.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+			}
+		}
+		return () => {
+			closingByCleanupRef.current = true;
+			if (el.open && typeof el.close === "function") el.close();
+			else el.removeAttribute("open");
+			if (previous?.isConnected) previous.focus();
+		};
+	}, [dialogRef, closingByCleanupRef]);
+}
+
 export function EditorialModal(props: EditorialModalProps) {
 	return props.open ? <OpenModal {...props} /> : null;
+}
+
+function ModalContent(props: {
+	titleId: string;
+	tone: ModalTone;
+	showTopAccentBar: boolean;
+	hint: string;
+	actions: EditorialModalAction[];
+	requestClose?: () => void;
+	rest: Pick<
+		EditorialModalProps,
+		"title" | "subtitle" | "badgeText" | "leadingMark" | "children" | "footer" | "onSubmit"
+	>;
+}) {
+	const inner = (
+		<>
+			{props.showTopAccentBar && props.tone !== "default" && (
+				<div className={`em-accent em-tone-${props.tone}`} aria-hidden="true" />
+			)}
+			<ModalHeader
+				titleId={props.titleId}
+				tone={props.tone}
+				onClose={props.requestClose}
+				title={props.rest.title}
+				subtitle={props.rest.subtitle}
+				badgeText={props.rest.badgeText}
+				leadingMark={props.rest.leadingMark}
+			/>
+			{props.rest.children !== undefined && <div className="em-body">{props.rest.children}</div>}
+			<ModalFooter hint={props.hint} actions={props.actions} footer={props.rest.footer} />
+		</>
+	);
+	if (!props.rest.onSubmit) return inner;
+	return (
+		<form
+			className="em-form"
+			onSubmit={(event) => {
+				event.preventDefault();
+				props.rest.onSubmit?.();
+			}}
+		>
+			{inner}
+		</form>
+	);
 }
 
 function OpenModal({
@@ -212,69 +256,69 @@ function OpenModal({
 	closeOnBackdropClick = true,
 	role = "dialog",
 	blockEnter = false,
+	className,
 	...rest
 }: EditorialModalProps) {
 	const t = useT();
 	const titleId = useId();
-	const layer = useDialogLayer(onClose);
-	const { setRef, onKeyDown } = useFocusTrap(blockEnter);
-	const hint = footerHint ?? (onClose ? t("workbench.modal.escHint") : "");
-	const cardProps = {
-		role,
-		"aria-modal": true,
-		"aria-labelledby": titleId,
-		"data-testid": rest.testId,
-		"data-tone": tone,
-		onKeyDown,
-		className: `em-card em-size-${size}`,
+	const dialogRef = useRef<HTMLDialogElement | null>(null);
+	const closingByCleanupRef = useRef(false);
+	const closingRef = useRef(false);
+	const requestClose = onClose
+		? () => {
+				if (closingRef.current) return;
+				closingRef.current = true;
+				queueMicrotask(() => {
+					closingRef.current = false;
+				});
+				onClose();
+			}
+		: undefined;
+	const layer = useDialogLayer(requestClose);
+	useNativeModalSync(dialogRef, closingByCleanupRef);
+
+	const closedby = !requestClose ? "none" : closeOnBackdropClick ? "any" : "closerequest";
+	const hint = footerHint ?? (requestClose ? t("workbench.modal.escHint") : "");
+	const onKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+		if (blockEnter && event.key === "Enter") {
+			event.preventDefault();
+			event.stopPropagation();
+		}
 	};
-	const content = (
-		<>
-			{showTopAccentBar && tone !== "default" && (
-				<div className={`em-accent em-tone-${tone}`} aria-hidden="true" />
-			)}
-			<ModalHeader
-				titleId={titleId}
-				tone={tone}
-				onClose={onClose}
-				title={rest.title}
-				subtitle={rest.subtitle}
-				badgeText={rest.badgeText}
-				leadingMark={rest.leadingMark}
-			/>
-			{rest.children !== undefined && <div className="em-body">{rest.children}</div>}
-			<ModalFooter hint={hint} actions={actions} footer={rest.footer} />
-		</>
-	);
-	return createPortal(
-		// biome-ignore lint/a11y/noStaticElementInteractions: backdrop click is a pointer shortcut; Escape and the close button are the keyboard path
-		<div
-			className="em-backdrop"
-			role="presentation"
+
+	const dialogEl = (
+		<dialog
+			ref={dialogRef}
+			closedby={closedby}
+			role={role === "alertdialog" ? "alertdialog" : undefined}
+			aria-labelledby={titleId}
+			data-testid={rest.testId}
+			data-tone={tone}
 			hidden={!layer.isTop}
 			inert={!layer.isTop}
-			style={{ zIndex: `calc(var(--z-dialog-top) + ${layer.depth})` }}
-			onMouseDown={(event) => {
-				if (closeOnBackdropClick && event.target === event.currentTarget) onClose?.();
+			className={`em-dialog em-card em-size-${size}${className ? ` ${className}` : ""}`}
+			onKeyDown={onKeyDown}
+			onCancel={(event) => {
+				event.preventDefault();
+				if (requestClose) requestClose();
+			}}
+			onClose={(event) => {
+				if (closingByCleanupRef.current) return;
+				if (typeof event.currentTarget.showModal === "function" && event.currentTarget.open) return;
+				if (requestClose) requestClose();
 			}}
 		>
-			{rest.onSubmit ? (
-				<form
-					ref={setRef}
-					{...cardProps}
-					onSubmit={(event) => {
-						event.preventDefault();
-						rest.onSubmit?.();
-					}}
-				>
-					{content}
-				</form>
-			) : (
-				<div ref={setRef} {...cardProps}>
-					{content}
-				</div>
-			)}
-		</div>,
-		document.body,
+			<ModalContent
+				titleId={titleId}
+				tone={tone}
+				showTopAccentBar={showTopAccentBar}
+				hint={hint}
+				actions={actions}
+				requestClose={requestClose}
+				rest={rest}
+			/>
+		</dialog>
 	);
+
+	return typeof document !== "undefined" ? createPortal(dialogEl, document.body) : dialogEl;
 }

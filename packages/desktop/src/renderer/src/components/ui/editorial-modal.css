@@ -1,47 +1,70 @@
 /*
- * EditorialModal 样式（Quiet Monochrome Research Workbench v2）：
- * 18px 圆角 + border-strong 细边、无投影；头 / 底用一级细线分隔；按钮统一 32px；
- * 语义色只出现在 2px 顶条、状态胶囊、引导标记。
+ * EditorialModal & EditorialSheet 样式（Quiet Monochrome Research Workbench v2）：
+ * 原生 <dialog closedby> + Top Layer + margin: auto 居中 + 滚动链隔离；
+ * 18px 圆角（var(--radius-dialog)）+ border-strong 细边；头 / 底 1px 细线分隔；
+ * 动作按钮统一 32px + 8px 圆角（var(--radius-md)，严禁 999px）。
  */
 
-.em-backdrop {
-	position: fixed;
+dialog.em-dialog {
 	inset: 0;
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	padding: var(--space-4);
-	background: oklch(0 0 0 / 0.2);
-	animation: em-fade 200ms ease-out;
+	margin: auto;
+	padding: 0;
+	width: min(500px, calc(100vw - 24px));
+	max-width: calc(100vw - 24px);
+	max-height: calc(100dvh - 32px);
+	border: 1px solid var(--color-border-strong);
+	border-radius: var(--radius-dialog, 18px);
+	background: var(--color-surface);
+	color: var(--color-ink);
+	font-family: var(--v2-font-ui, system-ui), sans-serif;
+	outline: none;
 }
 
-[data-theme="dark"] .em-backdrop {
+dialog.em-dialog[open]:not([hidden]) {
+	display: flex;
+	flex-direction: column;
+	overflow: hidden;
+	animation: em-in 200ms var(--ease-editorial, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
+dialog.em-dialog[hidden] {
+	display: none;
+}
+
+dialog.em-dialog:modal {
+	overscroll-behavior: contain;
+}
+
+dialog.em-dialog::backdrop {
+	overflow: hidden;
+	overscroll-behavior: contain;
+	background: oklch(0 0 0 / 0.2);
+	animation: em-fade 160ms ease-out;
+}
+
+[data-theme="dark"] dialog.em-dialog::backdrop {
 	background: rgb(9 17 29 / 0.65);
 }
 
-.em-card {
-	position: relative;
-	display: flex;
-	width: 100%;
-	max-height: calc(100dvh - 2rem);
-	flex-direction: column;
-	overflow: hidden;
-	border: 1px solid var(--color-border-strong);
-	border-radius: 18px;
-	background: var(--color-surface);
-	color: var(--color-ink);
-	animation: em-in 200ms cubic-bezier(0.16, 1, 0.3, 1);
+dialog.em-dialog.em-size-sm {
+	width: min(420px, calc(100vw - 24px));
+}
+dialog.em-dialog.em-size-md {
+	width: min(500px, calc(100vw - 24px));
+}
+dialog.em-dialog.em-size-lg {
+	width: min(600px, calc(100vw - 24px));
 }
 
-.em-size-sm {
-	max-width: 420px;
+.em-form {
+	display: flex;
+	min-height: 0;
+	flex: 1;
+	flex-direction: column;
+	overflow: hidden;
 }
-.em-size-md {
-	max-width: 500px;
-}
-.em-size-lg {
-	max-width: 600px;
-}
+
+/* EditorialSheet 样式独立于 editorial-sheet.css */
 
 .em-accent {
 	height: 2px;
@@ -205,7 +228,6 @@
 	color: var(--color-ink-2);
 }
 
-/* 正文里的路径 / 命令：等宽、可选中，不再套框（零框套框） */
 .em-path {
 	margin: 0;
 	font:
@@ -248,9 +270,8 @@
 	gap: var(--space-2);
 }
 
-/* 32px 按钮：模板自带的 actions 与旧弹窗 footer 里的宿主 Button 同一规格 */
-.em-btn,
-.em-actions .drone-button {
+/* 32px 按钮：统一 8px 圆角（var(--radius-md)），严禁 999px */
+.em-btn {
 	height: 32px;
 	padding: 0 var(--space-3);
 	border: 1px solid var(--color-border);
@@ -265,61 +286,46 @@
 		border-color 120ms ease,
 		opacity 120ms ease;
 }
-.em-btn:hover:not(:disabled),
-.em-actions .drone-button:hover:not(:disabled) {
+.em-btn:hover:not(:disabled) {
 	background: var(--color-hover);
 }
-.em-btn:focus,
-.em-actions .drone-button:focus {
+.em-btn:focus {
 	outline: none;
 }
-.em-btn:focus-visible,
-.em-actions .drone-button:focus-visible {
+.em-btn:focus-visible {
 	outline: none;
 	box-shadow: 0 0 0 1.5px var(--color-border-strong);
 }
 
-.em-btn-primary,
-.em-actions .drone-button--primary {
+.em-btn-primary {
 	border-color: transparent;
-	border-radius: 999px;
+	border-radius: var(--radius-md);
 	background: var(--color-ink);
 	padding: 0 14px;
 	color: var(--color-on-ink);
 }
-.em-btn-primary:hover:not(:disabled),
-.em-actions .drone-button--primary:hover:not(:disabled) {
+.em-btn-primary:hover:not(:disabled) {
 	background: var(--color-ink);
 	opacity: 0.9;
 }
-.em-btn-primary:focus-visible,
-.em-actions .drone-button--primary:focus-visible {
+.em-btn-primary:focus-visible {
 	outline: none;
 	box-shadow:
 		0 0 0 2px var(--color-surface),
 		0 0 0 3.5px var(--color-border-strong);
 }
 
-.em-btn-destructive,
-.em-actions .drone-button--danger {
+.em-btn-destructive {
 	border-color: var(--color-border-strong);
 	background: var(--color-surface);
 	color: var(--color-err);
 }
-.em-btn-destructive:hover:not(:disabled),
-.em-actions .drone-button--danger:hover:not(:disabled) {
+.em-btn-destructive:hover:not(:disabled) {
 	border-color: var(--color-err);
 	background: var(--color-err-bg);
 }
 
-.em-actions .drone-button--ghost {
-	border-color: transparent;
-	background: transparent;
-	color: var(--color-ink-dim);
-}
-
-.em-btn:disabled,
-.em-actions .drone-button:disabled {
+.em-btn:disabled {
 	opacity: 0.4;
 	cursor: not-allowed;
 }
@@ -338,8 +344,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-	.em-backdrop,
-	.em-card {
+	dialog.em-dialog[open],
+	dialog.em-dialog::backdrop {
 		animation: none;
 	}
 }

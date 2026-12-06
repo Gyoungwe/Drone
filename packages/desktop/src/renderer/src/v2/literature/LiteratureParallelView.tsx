@@ -1,4 +1,5 @@
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MetaTag, V2Button } from "../primitives";
 import { useLitCopy } from "./literature-copy";
 import type { ParallelBlock } from "./pdf-layout-blocks";
 import { useTranslationModelStore } from "./translation-model-store";
@@ -374,21 +375,16 @@ export function LiteratureParallelView(props: LiteratureParallelViewProps) {
 		<section className="v2-lit-parallel" data-testid="lit-parallel-view" aria-label={copy.parallel.label}>
 			<header className="v2-lit-parallel-bar">
 				<div className="v2-lit-parallel-meta">
-					<span className="v2-lit-ext-tag">{pageLabel}</span>
+					<MetaTag>{pageLabel}</MetaTag>
 					<span className="v2-lit-parallel-tip">{copy.parallel.hoverTip}</span>
 				</div>
 				<div className="v2-lit-parallel-meta">
 					<span className="v2-lit-parallel-progress" data-testid="lit-parallel-progress">
 						{progressText}
 					</span>
-					<button
-						type="button"
-						className="v2-cap-btn is-small"
-						data-testid="lit-parallel-retranslate"
-						onClick={retranslate}
-					>
+					<V2Button size="xs" data-testid="lit-parallel-retranslate" onClick={retranslate}>
 						{copy.parallel.retranslate}
-					</button>
+					</V2Button>
 				</div>
 			</header>
 			<div className="v2-lit-parallel-grid">

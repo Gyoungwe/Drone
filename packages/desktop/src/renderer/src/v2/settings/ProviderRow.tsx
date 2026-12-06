@@ -4,8 +4,9 @@ import { type Language, type MessageKey, useI18nStore, useT } from "../../i18n";
 import { localizeRuntimeMessage } from "../../i18n/localize-runtime-message";
 import { useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
+import { type ChipTone, StatusChip, V2Button } from "../primitives";
 import { startProviderLoginAndCheck } from "./ProviderAuthSection";
-import { type ChipTone, StatusChip, StreamBar } from "./parts";
+import { StreamBar } from "./parts";
 import { checkPhase, checkProvider, useProviderChecks } from "./provider-checks";
 import { supportsInteractiveLogin } from "./provider-editor";
 
@@ -119,12 +120,8 @@ export function ProviderRow({
 						<StatusChip tone={status.tone}>{t(status.key)}</StatusChip>
 					</span>
 					{provider.configured && authLabel && (
-						<span
-							className="v2-prov-auth-badge"
-							title={authLabel}
-							data-testid={`v2-provider-auth-${provider.id}`}
-						>
-							{authLabel}
+						<span title={authLabel} data-testid={`v2-provider-auth-${provider.id}`}>
+							<StatusChip tone="idle">{authLabel}</StatusChip>
 						</span>
 					)}
 				</div>
@@ -132,37 +129,32 @@ export function ProviderRow({
 			</div>
 			<div className="v2-set-row-control">
 				{needsLogin ? (
-					<button type="button" className="v2-set-btn is-primary" onClick={startLogin}>
+					<V2Button variant="primary" size="sm" onClick={startLogin}>
 						{t("settings.v2.providers.login")}
-					</button>
+					</V2Button>
 				) : (
 					<>
 						{showRelogin && (
-							<button
-								type="button"
-								className={`v2-set-btn${phase === "fail" ? " is-primary" : ""}`}
-								onClick={startLogin}
-							>
+							<V2Button variant={phase === "fail" ? "primary" : "secondary"} size="sm" onClick={startLogin}>
 								{t("settings.v2.providers.relogin")}
-							</button>
+							</V2Button>
 						)}
-						<button
-							type="button"
-							className="v2-set-btn"
+						<V2Button
+							size="sm"
 							disabled={test === "testing" || !provider.configured}
 							onClick={() => void checkProvider(provider.id).catch(fail)}
 						>
 							{t("settings.v2.providers.test")}
-						</button>
+						</V2Button>
 					</>
 				)}
-				<button
-					type="button"
-					className={`v2-set-btn${phase === "fail" && !showRelogin ? " is-primary" : ""}`}
+				<V2Button
+					variant={phase === "fail" && !showRelogin ? "primary" : "secondary"}
+					size="sm"
 					onClick={() => onEdit(provider)}
 				>
 					{t("settings.v2.providers.edit")}
-				</button>
+				</V2Button>
 			</div>
 		</div>
 	);

@@ -331,12 +331,28 @@
 	outline: none;
 }
 
-@media (width < 640px) {
+@media (max-width: 767px) {
 	.v2-rail-resizable {
 		display: contents;
+	}
+
+	.v2-rail-resizable > :not(.v2-rail-resizer) {
+		flex: none;
 	}
 
 	.v2-rail-resizer {
 		display: none;
 	}
+}
+
+.v2-canvas.is-mobile .v2-rail-resizable {
+	display: contents;
+}
+
+.v2-canvas.is-mobile .v2-rail-resizable > :not(.v2-rail-resizer) {
+	flex: none;
+}
+
+.v2-canvas.is-mobile .v2-rail-resizer {
+	display: none;
 }

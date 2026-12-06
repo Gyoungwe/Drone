@@ -4,6 +4,7 @@ import { useI18nStore, useT } from "../../i18n";
 import { installUpdateWithGuard } from "../../lib/install-update-app";
 import { useResearchSkillUpdateStore } from "../../stores/research-skill-update";
 import { useUpdateStore } from "../../stores/update";
+import { V2Button } from "../primitives";
 import { askRestartConfirm } from "../product-confirms";
 import { DeleteButton, type RowEnv } from "./CapabilityRow";
 import { checkSkillRepo, reportFailure, updateSkillItem, updateSkillRepo } from "./skill-actions";
@@ -80,17 +81,17 @@ function FirstPartyActions({ group, env }: { group: SkillRepoGroup; env: RowEnv 
 
 	return (
 		<>
-			<button type="button" className="v2-cap-btn is-small" disabled={disabled} onClick={runCheck}>
+			<V2Button size="sm" disabled={disabled} onClick={runCheck}>
 				{checkLabel}
-			</button>
-			<button
-				type="button"
-				className={`v2-cap-btn is-small${hasUpdate ? " is-primary" : ""}`}
+			</V2Button>
+			<V2Button
+				size="sm"
+				variant={hasUpdate ? "primary" : "secondary"}
 				disabled={disabled}
 				onClick={runUpdate}
 			>
 				{firstPartyUpdateLabel(updateState, busy, isZh)}
-			</button>
+			</V2Button>
 		</>
 	);
 }
@@ -113,17 +114,16 @@ function BuiltinPackActions({ group }: { group: SkillRepoGroup }) {
 
 	return (
 		<>
-			<button
-				type="button"
-				className="v2-cap-btn is-small"
+			<V2Button
+				size="sm"
 				disabled={busy}
 				onClick={() => run("check", () => useResearchSkillUpdateStore.getState().check())}
 			>
 				{localBusy === "check" ? (isZh ? "检查中…" : "Checking…") : isZh ? "检查更新" : "Check updates"}
-			</button>
-			<button
-				type="button"
-				className={`v2-cap-btn is-small${!installed || updateAvailable ? " is-primary" : ""}`}
+			</V2Button>
+			<V2Button
+				size="sm"
+				variant={!installed || updateAvailable ? "primary" : "secondary"}
 				disabled={busy}
 				onClick={() => run("update", () => useResearchSkillUpdateStore.getState().update())}
 			>
@@ -138,7 +138,7 @@ function BuiltinPackActions({ group }: { group: SkillRepoGroup }) {
 						: isZh
 							? "安装"
 							: "Install"}
-			</button>
+			</V2Button>
 		</>
 	);
 }
@@ -160,22 +160,21 @@ function CustomRepoActions({ group, env }: { group: SkillRepoGroup; env: RowEnv 
 
 	return (
 		<>
-			<button
-				type="button"
-				className="v2-cap-btn is-small"
+			<V2Button
+				size="sm"
 				disabled={busy !== null}
 				onClick={() => run("check", () => checkSkillRepo(repoId, repoItem.name))}
 			>
 				{busy === "check" ? t("skillsConnections.v2.repoChecking") : t("skillsConnections.v2.repoCheck")}
-			</button>
-			<button
-				type="button"
-				className={`v2-cap-btn is-small${repoItem.repoUpdateAvailable ? " is-primary" : ""}`}
+			</V2Button>
+			<V2Button
+				size="sm"
+				variant={repoItem.repoUpdateAvailable ? "primary" : "secondary"}
 				disabled={busy !== null}
 				onClick={() => run("update", () => updateSkillRepo(repoId, repoItem.name))}
 			>
 				{busy === "update" ? t("skillsConnections.v2.repoUpdating") : t("skillsConnections.v2.repoUpdate")}
-			</button>
+			</V2Button>
 			<DeleteButton item={repoItem} env={env} compact />
 		</>
 	);
@@ -207,17 +206,12 @@ function GithubRepoActions({ group, env }: { group: SkillRepoGroup; env: RowEnv 
 
 	return (
 		<>
-			<button type="button" className="v2-cap-btn is-small" disabled={busy} onClick={() => env.onChanged()}>
+			<V2Button size="sm" disabled={busy} onClick={() => env.onChanged()}>
 				{isZh ? "检查更新" : "Check updates"}
-			</button>
-			<button
-				type="button"
-				className="v2-cap-btn is-small"
-				disabled={busy || updatable.length === 0}
-				onClick={runUpdate}
-			>
+			</V2Button>
+			<V2Button size="sm" disabled={busy || updatable.length === 0} onClick={runUpdate}>
 				{busy ? (isZh ? "更新中…" : "Updating…") : isZh ? "更新" : "Update"}
-			</button>
+			</V2Button>
 		</>
 	);
 }

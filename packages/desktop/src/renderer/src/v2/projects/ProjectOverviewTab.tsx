@@ -5,9 +5,9 @@ import type { SidebarProjectGroupData } from "../../components/workbench/Sidebar
 import { useI18nStore, useT } from "../../i18n";
 import { relativeTime } from "../../lib/relative-time";
 import { deriveSessions, useProjectsStore } from "../../stores/projects";
+import { StatusChip, V2Button } from "../primitives";
 import { buildMoveMenu } from "../project-actions";
 import { buildSidebarSessionMenu } from "../session-menu";
-import { StatusChip } from "../settings/parts";
 import {
 	bucketCounts,
 	bucketOf,
@@ -79,14 +79,9 @@ function SessionRow(props: {
 			>
 				···
 			</button>
-			<button
-				type="button"
-				className="v2-bot-btn"
-				disabled={!session.sessionFile}
-				onClick={() => enterSession(session)}
-			>
+			<V2Button size="sm" disabled={!session.sessionFile} onClick={() => enterSession(session)}>
 				{t("workbench.v2Projects.enter")}
-			</button>
+			</V2Button>
 		</li>
 	);
 }

@@ -141,7 +141,7 @@
 /* 右侧边栏卡片：桌面端全尺寸同图层内嵌并排（默认 340px，可拖拽调宽） */
 .v2-shell-aside {
 	display: flex;
-	inline-size: 340px;
+	inline-size: var(--v2-aside-w, 340px);
 	flex: none;
 	min-inline-size: 0;
 	min-block-size: 0;
@@ -180,4 +180,35 @@
 	flex-direction: column;
 	overflow: hidden;
 	overscroll-behavior: contain;
+}
+
+/* 移动端 / 窄屏（<= 767px）：右栏展开时改全宽覆盖抽屉，不压扁主内容区 */
+.v2-canvas.is-mobile .v2-shell-resizer {
+	display: none;
+}
+
+.v2-canvas.is-mobile .v2-shell-aside {
+	position: absolute;
+	inset: 0;
+	min-inline-size: 100%;
+	max-inline-size: 100%;
+	z-index: 35;
+	border: 0;
+	border-radius: 0;
+}
+
+@media (max-width: 767px) {
+	.v2-shell-resizer {
+		display: none;
+	}
+
+	.v2-shell-aside {
+		position: absolute;
+		inset: 0;
+		min-inline-size: 100%;
+		max-inline-size: 100%;
+		z-index: 35;
+		border: 0;
+		border-radius: 0;
+	}
 }

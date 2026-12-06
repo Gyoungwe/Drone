@@ -1,5 +1,6 @@
 import type { DecisionModelConnectionResult, DecisionPointKey, DecisionPointsConfig } from "@drone/shared";
 import type { useT } from "../../i18n";
+import { FilterPillGroup, Switch, V2Button } from "../primitives";
 import { decisionReasonLabel, JEV_LATEST_ALIAS } from "./decision-model-form";
 import { SettingRow, StatusChip, StreamBar } from "./parts";
 
@@ -79,7 +80,7 @@ export function ApiKeyRow(p: {
 	const { t } = p;
 	return (
 		<SettingRow title={t(`${DM}.apiKeyTitle`)} testId="v2-dm-key-row">
-			<div className={`v2-dm-key-badge${p.apiKeySet ? " is-saved" : ""}`} data-testid="v2-dm-key-status">
+			<div className="v2-dm-key-status" data-testid="v2-dm-key-status">
 				<StatusChip tone={p.apiKeySet ? "ok" : "idle"}>
 					{t(p.apiKeySet ? `${DM}.apiKeySaved` : `${DM}.apiKeyMissing`)}
 				</StatusChip>
@@ -97,39 +98,45 @@ export function ApiKeyRow(p: {
 						placeholder={t(p.apiKeySet ? `${DM}.apiKeyPlaceholderSaved` : `${DM}.apiKeyPlaceholderEmpty`)}
 						onChange={(e) => p.onInput(e.target.value)}
 					/>
-					<button type="button" className="v2-dm-key-toggle" onClick={p.onToggleShow} disabled={p.busy}>
+					<V2Button
+						variant="ghost"
+						size="xs"
+						className="v2-dm-key-toggle"
+						onClick={p.onToggleShow}
+						disabled={p.busy}
+					>
 						{t(p.showKey ? `${DM}.hideKey` : `${DM}.showKey`)}
-					</button>
+					</V2Button>
 				</div>
-				<button
-					type="button"
-					className="v2-set-btn is-primary"
+				<V2Button
+					variant="primary"
+					size="sm"
 					data-testid="v2-dm-save-key"
 					disabled={p.busy || !p.apiKeyInput.trim()}
 					onClick={p.onSaveKey}
 				>
 					{t(`${DM}.saveKey`)}
-				</button>
+				</V2Button>
 				{p.apiKeySet && (
-					<button
-						type="button"
-						className="v2-set-btn"
+					<V2Button
+						variant="secondary"
+						size="sm"
 						data-testid="v2-dm-clear-key"
 						disabled={p.busy || p.testing}
 						onClick={p.onClearKey}
 					>
 						{t(`${DM}.clearKey`)}
-					</button>
+					</V2Button>
 				)}
-				<button
-					type="button"
-					className="v2-set-btn"
+				<V2Button
+					variant="secondary"
+					size="sm"
 					data-testid="v2-dm-test-btn"
 					disabled={p.busy || p.testing}
 					onClick={p.onTest}
 				>
 					{t(`${DM}.testConnection`)}
-				</button>
+				</V2Button>
 			</div>
 			<ConnectionBanner testing={p.testing} result={p.testResult} resolvedModel={p.resolvedModel} t={t} />
 		</SettingRow>
@@ -174,46 +181,31 @@ export function AvailableModelsRow(p: {
 			testId="v2-dm-models-row"
 			control={
 				p.apiKeySet ? (
-					<button
-						type="button"
-						className="v2-set-btn v2-dm-refresh-btn"
+					<V2Button
+						variant="secondary"
+						size="sm"
+						className="v2-dm-refresh-btn"
 						data-testid="v2-dm-refresh-models"
 						disabled={p.busy || p.testing}
 						onClick={p.onRefresh}
 					>
 						{t(`${DM}.refreshModels`)}
-					</button>
+					</V2Button>
 				) : undefined
 			}
 		>
-			<div className="v2-dm-model-pills" role="radiogroup" aria-label={t(`${DM}.modelsTitle`)}>
-				{options.map((opt) => {
-					const checked = opt.id.toLowerCase() === activeValue.toLowerCase();
-					return (
-						<label
-							key={opt.id}
-							data-testid={`v2-dm-model-${opt.id}`}
-							className={`v2-dm-model-pill${checked ? " is-selected" : ""}${p.busy ? " is-disabled" : ""}`}
-						>
-							<input
-								type="radio"
-								className="v2-dm-model-radio"
-								name="v2-dm-model"
-								value={opt.id}
-								checked={checked}
-								disabled={p.busy}
-								onChange={() => p.onSelectModel(opt.id)}
-							/>
-							{checked && (
-								<span className="v2-dm-model-check" aria-hidden="true">
-									✓
-								</span>
-							)}
-							<span>{opt.label}</span>
-						</label>
-					);
-				})}
-			</div>
+			<FilterPillGroup
+				mode="single"
+				ariaLabel={t(`${DM}.modelsTitle`)}
+				className="v2-dm-model-pills"
+				items={options.map((opt) => ({
+					id: opt.id,
+					label: <span data-testid={`v2-dm-model-${opt.id}`}>{opt.label}</span>,
+					active: opt.id.toLowerCase() === activeValue.toLowerCase(),
+					disabled: p.busy,
+				}))}
+				onToggle={p.onSelectModel}
+			/>
 			{concreteModels.length === 0 && (
 				<div className="v2-dm-models-empty" data-testid="v2-dm-models-empty">
 					{t(p.apiKeySet ? `${DM}.modelsEmptyHint` : `${DM}.modelsNeedKeyHint`)}
@@ -262,18 +254,13 @@ export function UsagePointsRow({
 								<div className="v2-dm-usage-title">{t(item.titleKey)}</div>
 								<div className="v2-dm-usage-desc">{t(item.descKey)}</div>
 							</div>
-							<button
-								type="button"
-								role="switch"
-								aria-checked={checked}
+							<Switch
+								checked={checked}
+								disabled={busy}
 								aria-label={t(item.titleKey)}
 								data-testid={`v2-dm-point-${item.key}`}
-								className={`v2-dm-switch${checked ? " is-on" : ""}`}
-								disabled={busy}
-								onClick={() => onTogglePoint(item.key)}
-							>
-								<span className="v2-dm-switch-thumb" aria-hidden="true" />
-							</button>
+								onCheckedChange={() => onTogglePoint(item.key)}
+							/>
 						</li>
 					);
 				})}

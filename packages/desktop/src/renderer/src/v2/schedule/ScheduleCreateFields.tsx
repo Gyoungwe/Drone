@@ -1,4 +1,5 @@
 import type { BotSummary } from "@drone/shared";
+import { Segmented, Select } from "../primitives";
 import type { PlanRepeat } from "./manual-plans";
 
 export type ScheduleCreateMode = "manual" | "bot";
@@ -9,30 +10,18 @@ export function ScheduleModePills(props: {
 	onMode: (mode: ScheduleCreateMode) => void;
 }) {
 	return (
-		<fieldset
-			className="v2-sch-mode-pills"
-			aria-label={props.isEn ? "Schedule type" : "日程类型"}
-			data-testid="v2-schedule-mode-pills"
-		>
-			<button
-				type="button"
-				className="v2-sch-mode-pill"
-				aria-pressed={props.mode === "manual"}
-				onClick={() => props.onMode("manual")}
-				data-testid="v2-schedule-mode-manual"
-			>
-				{props.isEn ? "Manual Plan" : "手动计划事项"}
-			</button>
-			<button
-				type="button"
-				className="v2-sch-mode-pill"
-				aria-pressed={props.mode === "bot"}
-				onClick={() => props.onMode("bot")}
-				data-testid="v2-schedule-mode-bot"
-			>
-				{props.isEn ? "Assign Bot Task" : "添加 Bot 干活"}
-			</button>
-		</fieldset>
+		<div data-testid="v2-schedule-mode-pills">
+			<Segmented
+				size="sm"
+				label={props.isEn ? "Schedule type" : "日程类型"}
+				value={props.mode}
+				options={[
+					{ value: "manual", label: props.isEn ? "Manual Plan" : "手动计划事项" },
+					{ value: "bot", label: props.isEn ? "Assign Bot Task" : "添加 Bot 干活" },
+				]}
+				onChange={props.onMode}
+			/>
+		</div>
 	);
 }
 
@@ -80,18 +69,19 @@ export function ScheduleTimeFields(props: {
 					data-testid="v2-schedule-end-time"
 				/>
 			</label>
-			<label className="v2-cap-label">
+			<div className="v2-cap-label">
 				{isEn ? "Repeat" : "重复周期"}
-				<select
-					className="v2-cap-field is-plain"
+				<Select
+					label={isEn ? "Repeat" : "重复周期"}
 					value={props.repeat}
-					onChange={(e) => props.setRepeat(e.target.value as PlanRepeat)}
-				>
-					{props.allowOnce !== false && <option value="once">{isEn ? "Once" : "单次"}</option>}
-					<option value="daily">{isEn ? "Daily" : "每天"}</option>
-					<option value="weekly">{isEn ? "Weekly" : "每周"}</option>
-				</select>
-			</label>
+					options={[
+						...(props.allowOnce !== false ? [{ value: "once", label: isEn ? "Once" : "单次" }] : []),
+						{ value: "daily", label: isEn ? "Daily" : "每天" },
+						{ value: "weekly", label: isEn ? "Weekly" : "每周" },
+					]}
+					onChange={(val) => props.setRepeat(val as PlanRepeat)}
+				/>
+			</div>
 		</div>
 	);
 }
@@ -158,21 +148,15 @@ export function BotTaskFields(props: {
 	const { isEn } = props;
 	return (
 		<>
-			<label className="v2-cap-label">
+			<div className="v2-cap-label" data-testid="v2-schedule-bot-select">
 				{isEn ? "Bot" : "执行 Bot"}
-				<select
-					className="v2-cap-field is-plain"
+				<Select
+					label={isEn ? "Bot" : "执行 Bot"}
 					value={props.botId}
-					onChange={(e) => props.setBotId(e.target.value)}
-					data-testid="v2-schedule-bot-select"
-				>
-					{props.bots.map((b) => (
-						<option key={b.id} value={b.id}>
-							{b.name}
-						</option>
-					))}
-				</select>
-			</label>
+					options={props.bots.map((b) => ({ value: b.id, label: b.name }))}
+					onChange={props.setBotId}
+				/>
+			</div>
 			<label className="v2-cap-label">
 				{isEn ? "Task Name" : "日程名称"}
 				<input

@@ -4,6 +4,7 @@ import { getPi } from "../../api";
 import { WordmarkLockup } from "../../components/ui/WordmarkLockup";
 import { useT } from "../../i18n";
 import { useUpdateStore } from "../../stores/update";
+import { MetaTag, StatusChip, V2Button } from "../primitives";
 import { updateAction } from "../update-action";
 import { GroupLabel, Rows, SettingRow, StreamBar } from "./parts";
 
@@ -88,14 +89,9 @@ function VersionRow({ info }: { info: AppInfo | null }) {
 				</span>
 			}
 			control={
-				<button
-					type="button"
-					className="v2-set-btn is-primary"
-					disabled={item.disabled}
-					onClick={item.onSelect}
-				>
+				<V2Button variant="primary" size="sm" disabled={item.disabled} onClick={item.onSelect}>
 					{item.label}
-				</button>
+				</V2Button>
 			}
 		>
 			<StreamBar active={busy} />
@@ -120,7 +116,7 @@ function PiKernelRow({ env }: { env: RuntimeEnvironmentStatus | null }) {
 					{hintText}
 				</span>
 			}
-			control={env ? <span className="v2-set-badge">{`SDK v${env.piSdkVersion}`}</span> : undefined}
+			control={env ? <MetaTag>{`SDK v${env.piSdkVersion}`}</MetaTag> : undefined}
 		/>
 	);
 }
@@ -213,22 +209,13 @@ function AntigravityRow({
 			}
 			control={
 				<>
-					<button
-						type="button"
-						className="v2-set-btn"
-						disabled={updating}
-						onClick={() => void handleUpdate()}
-					>
+					<V2Button size="sm" disabled={updating} onClick={() => void handleUpdate()}>
 						{actionLabel}
-					</button>
+					</V2Button>
 					{downloadUrl && (
-						<button
-							type="button"
-							className="v2-set-btn"
-							onClick={() => void getPi().openExternal(downloadUrl)}
-						>
+						<V2Button size="sm" onClick={() => void getPi().openExternal(downloadUrl)}>
 							{t("settings.v2.about.antigravityDownload")}
-						</button>
+						</V2Button>
 					)}
 				</>
 			}
@@ -304,12 +291,12 @@ export function AboutTab() {
 				<SettingRow
 					title={t("settings.v2.about.squadron")}
 					hint={t("settings.v2.about.squadronHint")}
-					control={<span className="v2-set-badge">5 Bots</span>}
+					control={<MetaTag>5 Bots</MetaTag>}
 				/>
 				<SettingRow
 					title={t("settings.v2.about.privacy")}
 					hint={t("settings.v2.about.privacyHint")}
-					control={<span className="v2-set-chip is-ok">{t("settings.v2.about.privacyBadge")}</span>}
+					control={<StatusChip tone="ok">{t("settings.v2.about.privacyBadge")}</StatusChip>}
 				/>
 			</Rows>
 		</section>

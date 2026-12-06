@@ -3,7 +3,7 @@ import { useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { isDraftSessionId, useSessionsStore } from "../../stores/sessions";
-import { Button } from "../ui/Button";
+import { V2Button } from "../../v2/primitives";
 import { BotText } from "./BotText";
 import { EvidenceList } from "./HandoffEvidence";
 
@@ -90,9 +90,14 @@ function CandidateItem({
 			<EvidenceList items={candidate.sources} cwd={record.projectDir} />
 			{!decision && verified && (
 				<div className="mt-1 flex flex-wrap items-center gap-2">
-					<Button size="sm" disabled={!target || state === "busy" || state === "sent"} onClick={adopt}>
+					<V2Button
+						size="sm"
+						variant="secondary"
+						disabled={!target || state === "busy" || state === "sent"}
+						onClick={adopt}
+					>
 						{t("handoffs.candidates.adopt")}
-					</Button>
+					</V2Button>
 					<span className="text-[11px] text-ink-faint">
 						{state === "sent"
 							? t("handoffs.candidates.adoptSent")

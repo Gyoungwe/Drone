@@ -1,6 +1,7 @@
 import { type CSSProperties, useEffect, useState } from "react";
 import { useT } from "../../i18n";
 import { TranslationModelChip } from "../literature/TranslationModelChip";
+import { Segmented, V2Button } from "../primitives";
 import { TrashButton } from "./KnParts";
 import { PdfNoteReader } from "./PdfNoteReader";
 import { AnnDataBody, CsvBody, SectionList } from "./ReaderSections";
@@ -19,41 +20,38 @@ function MdZoomControls({ view }: { view: KnView }) {
 	const zoom = nav.readerZoom;
 	return (
 		<>
-			<button
-				type="button"
-				className="v2-cap-btn is-small"
+			<V2Button
+				size="sm"
 				aria-pressed={nav.highlight}
 				onClick={() => patch((n) => ({ highlight: !n.highlight }))}
 			>
 				{t(nav.highlight ? "memoryPage.v2.reader.highlightOn" : "memoryPage.v2.reader.highlightOff")}
-			</button>
+			</V2Button>
 			<div className="v2-kn-md-zoom">
-				<button
-					type="button"
-					className="v2-cap-btn is-small"
+				<V2Button
+					size="sm"
 					aria-label={t("memoryPage.v2.wiki.zoomOut")}
 					disabled={zoom <= MD_ZOOM_MIN}
 					onClick={() => patch({ readerZoom: Math.max(MD_ZOOM_MIN, zoom - MD_ZOOM_STEP) })}
 				>
 					−
-				</button>
-				<button
-					type="button"
-					className="v2-cap-btn is-small v2-kn-mono"
+				</V2Button>
+				<V2Button
+					size="sm"
+					className="v2-kn-mono"
 					title={t("memoryPage.v2.reader.zoomReset")}
 					onClick={() => patch({ readerZoom: 100 })}
 				>
 					{zoom}%
-				</button>
-				<button
-					type="button"
-					className="v2-cap-btn is-small"
+				</V2Button>
+				<V2Button
+					size="sm"
 					aria-label={t("memoryPage.v2.wiki.zoomIn")}
 					disabled={zoom >= MD_ZOOM_MAX}
 					onClick={() => patch({ readerZoom: Math.min(MD_ZOOM_MAX, zoom + MD_ZOOM_STEP) })}
 				>
 					+
-				</button>
+				</V2Button>
 			</div>
 		</>
 	);
@@ -82,38 +80,29 @@ function ReaderTopbar({
 	return (
 		<div className="v2-kn-reader-bar" role="toolbar" aria-label={t("memoryPage.v2.reader.toolbarLabel")}>
 			<div className="v2-kn-row">
-				<button type="button" className="v2-cap-btn is-small" onClick={() => patch({ readingDocId: null })}>
+				<V2Button size="sm" onClick={() => patch({ readingDocId: null })}>
 					{t("memoryPage.v2.reader.back")}
-				</button>
+				</V2Button>
 				<span className="v2-kn-ext">{doc.ext}</span>
 				<span className="v2-kn-dim">{t("memoryPage.v2.reader.mode")}</span>
 			</div>
 			<div className="v2-kn-row">
 				{hasPdf && doc.ext !== "PDF" && (
-					<div className="v2-kn-pills is-small">
-						<button
-							type="button"
-							aria-pressed={mode === "md"}
-							className={mode === "md" ? "is-on" : ""}
-							onClick={() => onMode("md")}
-						>
-							MD
-						</button>
-						<button
-							type="button"
-							aria-pressed={mode === "pdf"}
-							className={mode === "pdf" ? "is-on" : ""}
-							onClick={() => onMode("pdf")}
-						>
-							PDF
-						</button>
-					</div>
+					<Segmented
+						size="sm"
+						label={t("memoryPage.v2.reader.mode")}
+						value={mode}
+						options={[
+							{ value: "md", label: "MD" },
+							{ value: "pdf", label: "PDF" },
+						]}
+						onChange={onMode}
+					/>
 				)}
 				{mode === "md" && <MdZoomControls view={view} />}
 				<TranslationModelChip />
-				<button
-					type="button"
-					className="v2-cap-btn is-small"
+				<V2Button
+					size="sm"
 					disabled={!vaultReady}
 					title={
 						vaultReady
@@ -130,14 +119,10 @@ function ReaderTopbar({
 					}
 				>
 					{t("memoryPage.v2.reader.openExternal")}
-				</button>
-				<button
-					type="button"
-					className="v2-cap-btn is-primary is-small is-pill"
-					onClick={() => void view.actions.antExtract(doc)}
-				>
+				</V2Button>
+				<V2Button size="sm" variant="primary" onClick={() => void view.actions.antExtract(doc)}>
 					{t("memoryPage.v2.reader.extract")}
-				</button>
+				</V2Button>
 				<TrashButton
 					label={t("memoryPage.v2.delete.button")}
 					title={

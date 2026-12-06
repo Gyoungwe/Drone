@@ -156,8 +156,7 @@
 	min-width: 0;
 }
 
-.v2-kn-memory-bar .v2-kn-mono,
-.v2-kn-memory-bar .v2-cap-btn {
+.v2-kn-memory-bar .v2-kn-mono {
 	white-space: nowrap;
 	flex-shrink: 0;
 }
@@ -238,10 +237,6 @@
 	color: var(--color-ink-dim);
 }
 
-.v2-kn-memory-meta .v2-kn-ok-tag {
-	font-family: inherit;
-}
-
 /* ── 右侧关联溯源栏 ─────────────────────────── */
 
 .v2-kn-aside {
@@ -315,10 +310,6 @@
 .v2-kn-insp-group.is-last {
 	padding-bottom: 0;
 	border-bottom: 0;
-}
-
-.v2-kn-insp-group > .v2-cap-btn {
-	margin-top: var(--space-1);
 }
 
 .v2-kn-insp-meta {

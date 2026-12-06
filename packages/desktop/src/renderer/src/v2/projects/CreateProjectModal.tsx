@@ -2,6 +2,7 @@ import type { ComputeHost } from "@drone/shared";
 import { useState } from "react";
 import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useT } from "../../i18n";
+import { Select } from "../primitives";
 import type { NewProjectInput } from "./project-space-actions";
 import { PROJECT_DESCRIPTION_MAX } from "./use-project-meta";
 
@@ -69,22 +70,19 @@ export function CreateProjectModal({
 					maxLength={PROJECT_DESCRIPTION_MAX}
 					onChange={(e) => setDescription(e.target.value)}
 				/>
-				<label className="v2-bot-form-label" htmlFor="v2-proj-new-host">
-					{t("workbench.v2Projects.hostLabel")}
-				</label>
-				<select
-					id="v2-proj-new-host"
-					className="v2-bot-input is-full"
+				<span className="v2-bot-form-label">{t("workbench.v2Projects.hostLabel")}</span>
+				<Select
+					label={t("workbench.v2Projects.hostLabel")}
 					value={defaultHost}
-					onChange={(e) => setDefaultHost(e.target.value)}
-				>
-					<option value="">{t("workbench.v2Projects.noHost")}</option>
-					{hosts.map((h) => (
-						<option key={h.id} value={h.id}>
-							{h.kind === "local" ? t("workbench.v2Projects.thisMachine") : h.displayName}
-						</option>
-					))}
-				</select>
+					options={[
+						{ value: "", label: t("workbench.v2Projects.noHost") },
+						...hosts.map((h) => ({
+							value: h.id,
+							label: h.kind === "local" ? t("workbench.v2Projects.thisMachine") : h.displayName,
+						})),
+					]}
+					onChange={setDefaultHost}
+				/>
 				<span className="v2-bot-form-label">
 					{t("workbench.v2Projects.templateLabel")}
 					<span className="v2-proj-soon">{t("workbench.v2Projects.templateSoon")}</span>

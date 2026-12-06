@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
 import { useT } from "../../i18n";
 import { groupItems, useItemsStore } from "../../stores/items";
+import { InlineBanner, V2Button } from "../primitives";
 import { useMobileLinkPrefs } from "../settings/mobile-link-prefs";
 import { useMobileNavStore } from "./use-mobile-layout";
 
@@ -38,26 +39,23 @@ export function MobileHomeItemsStrip() {
 		hasNeedsYou && !readonly ? t("mobileV2.inbox.homeStripDecide") : t("mobileV2.inbox.homeStripView");
 
 	return (
-		<aside
-			className={`v2-m-home-strip${hasNeedsYou ? " is-warn" : ""}`}
-			data-testid="v2-mobile-home-items-strip"
-			aria-label={heading}
+		<InlineBanner
+			tone={hasNeedsYou ? "warn" : "info"}
+			testId="v2-mobile-home-items-strip"
+			className="v2-m-home-strip"
+			title={heading}
+			actions={
+				<V2Button
+					variant={hasNeedsYou ? "primary" : "secondary"}
+					size="touch"
+					data-testid="v2-mobile-home-items-goto"
+					onClick={() => useMobileNavStore.getState().setTab("inbox")}
+				>
+					{actionLabel}
+				</V2Button>
+			}
 		>
-			<div className="v2-m-home-strip-main">
-				<div className="v2-m-home-strip-head">
-					<span className={`v2-m-dot${hasNeedsYou ? " is-warn" : " is-active"}`} aria-hidden="true" />
-					<span className="v2-m-home-strip-title">{heading}</span>
-				</div>
-				<p className="v2-m-home-strip-preview">{preview}</p>
-			</div>
-			<button
-				type="button"
-				className="v2-m-home-strip-btn"
-				data-testid="v2-mobile-home-items-goto"
-				onClick={() => useMobileNavStore.getState().setTab("inbox")}
-			>
-				{actionLabel}
-			</button>
-		</aside>
+			<p className="v2-m-home-strip-preview">{preview}</p>
+		</InlineBanner>
 	);
 }

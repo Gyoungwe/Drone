@@ -7,7 +7,8 @@
 
 | 模板 | 接口 | 用在哪里 |
 | --- | --- | --- |
-| 弹窗卡片 | `<EditorialModal open title onClose? subtitle? tone? showTopAccentBar? badgeText? leadingMark? size? footerHint? actions? footer? role? blockEnter? onSubmit? testId?>`（`components/ui/EditorialModal.tsx`）；`tone: "default"\|"ok"\|"warn"\|"err"\|"working"`，`size: "sm"\|"md"\|"lg"`，`actions: { label, variant?: "primary"\|"secondary"\|"destructive", type?, autoFocus?, disabled?, onClick }[]`；不传 `onClose` = 必须作答 | 所有居中弹窗：确认 / 输入、信任确认、登录、技能源、插件批量、包确认、技能移除（旧 `ModalDialog` 已退役） |
+| 弹窗卡片 / 大浮层 | `<EditorialModal open title onClose? subtitle? tone? showTopAccentBar? badgeText? leadingMark? size? footerHint? actions? footer? role? blockEnter? onSubmit? testId?>`（`components/ui/EditorialModal.tsx`，底层原生 `<dialog closedby="any"\|"closerequest"\|"none">` + `showModal()` + Top Layer + `margin: auto`）与 `<EditorialSheet open onClose? ariaLabel? ariaLabelledBy? closeOnBackdropClick? className? testId?>`（`components/ui/EditorialSheet.tsx`，全屏大浮层/移动端全宽退化） | 全部居中弹窗（含 `VaultDeepContentTidyModal`、`MemoryConsolidateModal`、`ScheduleCreateModal`、`OnboardingModal`、`AskDialog`、`ExampleTaskDialog`）与大浮层（`SettingsSheet`、`ImagePreviewOverlay`）；旧 `ActionSurface` 已退役 |
+| 12 共享原语桶（`v2/primitives/`） | 统一入口 `v2/primitives/index.ts`（`primitives.css` + `primitives-nav.css`），锁定 8 级几何文法：动作按钮 `V2Button`（`variant: primary\|secondary\|ghost\|destructive\|link`，`size: xs\|sm\|md\|touch`，统一 `var(--radius-md)` 8px 严禁 999px）；页签 `UnderlineTabs`（1px 底线 + 方向键）；筛选胶囊 `FilterPillGroup`（`single\|multi`，999px 专享）；工具芯片 `ActionChip`（26px 999px）；元标签 `MetaTag`（6px 等宽）与 `CountBadge`（999px `tabular-nums`）；原生浮层 `PopoverCard`（`popover="auto"\|"manual"` + `position-anchor` + `position-try-fallbacks`）；原生折叠 `Fold`（`<details>`/`<summary>`）；页内横幅 `InlineBanner`（`<aside role="status\|alert">`，10px）；重导出并增强 `Segmented`（`count`/`size`/`fullWidth`）、`Select`（`size`/`placeholder`/`className`）、`Switch`、`StatusChip`、`EditorialModal`、`EditorialSheet`、`ContextMenu` | 全部 V2 桌面与移动端页面（W2/W3/W4 严禁再造局部按钮/标签/胶囊/弹层类） |
 | 菜单（右键 / 下拉 / 账户） | `useContextMenuStore.getState().open(x, y, groups)`；`groups: ContextMenuItem[][]`，项 `{ id, label, hint?, onSelect, danger?, disabled?, checked? }`（`hint` = 第二行说明） | 会话、项目右键；排列方式；「移动到」二级菜单（在原坐标再 `open` 一次）；输入框的项目 / 权限芯片 |
 | 输入框 | `useComposerController()`（`components/composer/use-composer-controller.ts`：草稿、发送 / 停止 / 排队、/ 命令、@ 引用与子智能体、图片、拖入与回形针文件 `files.attachPath`、键盘）+ 部件 `ComposerNotices / ComposerMenus / ComposerQuotes / ComposerInputBody`（`ComposerParts.tsx`）；外壳只写外框与底栏 | 旧 `Composer` 与 V2 `ResearchComposer` 同一套逻辑与部件；之后的会话页输入框直接复用 |
 | 输入弹窗 | `useContextMenuStore.getState().askText({ title, initial, confirmLabel, onSubmit })`，由 `blocks/DialogLayer` 渲染 | 会话重命名、项目重命名 |
@@ -15,11 +16,41 @@
 | 提示条 | `pushToast(severity, titleKey, detail?)`，由 `blocks/ToastStack` 渲染，detail 支持轻量 Markdown；停留 `toastDurationMs(detail)`（4.5–12s，按字数）。普通 Toast `detail` 经 `localizeRuntimeMessage(raw, language)`（`i18n/localize-runtime-message.ts`）双向中英本地化；扩展通知（`toast.extensionNotification`）经 `formatExtensionNotice(message, language) → { titleKey, hintKey?, source?, sourcePath?, body }`（`extension-notice.ts`）整理为双语「来自 文件名 · 要点 · 明细列表」 | 会话已移动、操作失败、插件通知 |
 | 宿主授权窗（主进程） | `showHostPromptSheet(window, { kind, title, detail, approve, deny, hint }, signal?) → Promise<boolean>`（`main/ui-plugins/window-sheets.ts`；页面 `host-prompt-page.ts`、窗口 `host-prompt-window.ts`）：无 preload、关 JS、沙箱的独立小窗，EditorialModal 外观；决定只来自一次性 nonce 链接，关闭 / Esc / 取消 = 拒绝；与同窗口其它宿主对话框排队。正文写法：空行分段、「标签：」加粗、「- / •」成列表 | 插件任务授权、插件策略授权、远程计算确认（安全边界上的决定不放进页面） |
 | 弹层正文 | `<PopupText text />`（`popup-text.ts`：段落 / 加粗 / 行内代码 / 列表 / 代码块；不渲染链接与 HTML） | 确认弹窗正文、提示条说明、权限卡说明 |
-| 外观 | `popups.css`（范围 `:root[data-ui="v2"]`，系统无衬线字体，等宽只给命令与路径） | 提示条、权限卡、右键菜单，以及 ActionSurface 抽屉 / 设置窗壳体（居中弹窗样式在 `components/ui/editorial-modal.css`） |
+| 外观 | `popups.css`（范围 `:root[data-ui="v2"]`，系统无衬线字体，等宽只给命令与路径） | 提示条、权限卡、右键菜单（居中弹窗与大浮层样式在 `components/ui/editorial-modal.css` 与 `editorial-sheet.css`） |
 | 品牌锁字 | `<WordmarkLockup size? eyebrow? title? subtitle? status? />`（`components/ui/WordmarkLockup.tsx`；`size: "hero" \| "compact"`，`status: "loading" \| "done" \| "idle"` 决定状态点颜色） | 启动动画（hero）；关于页等用 compact（新任务首页按负责人定沿用原时钟问候，不用锁字） |
 | 静止草坪 | `<MeadowLine className? />`（`components/ui/MeadowLine.tsx`；画布复用启动动画的 `attachCanvas` 与 `renderMeadowStill(frame)`：同一条地平线、128 株草叶与 10 处剪影，定格在播完的样子，取语义 Token 随主题重画；高 88px，透明度由调用方控制） | 新任务首页输入框下方；后续空状态 / 收尾处 |
 | 资源简介薄层 | 宿主 `getResourceBriefs(items) / generateResourceBriefs(items ≤6) / setResourceBrief(key, zh)`（`shared/host-api/resource-briefs.ts`，键 `${kind}:${id}` = 行 id，kind ∈ skill / repo / mcp / plugin / tool）；渲染端 `useResourceBriefs(items, ready)` 合上未过期简介（行模型带 `briefInput` 与 `brief?`）、`useBriefStore`（`progress` 供 `StreamBar` + 「正在生成中文简介 n/N」、`enqueue` 供安装流程）、抽屉部件 `<BriefEditor input original />`；输入构造统一用 `skills/brief-inputs.ts` | 技能与连接页的行说明与管理抽屉；之后 Bot 页能力清单直接复用 |
-| 统一主页面外壳 | `<WorkbenchShell header? side? sideHeader? sideLabel? sideOpen? onSideOpenChange? defaultSideOpen? compactBreakpoint? testId? className?>`（`v2/shell/WorkbenchShell.tsx` + `workbench-shell.css`）：中间主框与右侧栏均为 `14px` 圆角细边框卡片（`4px 10px 10px` 呼吸边、`8px` 间距）；桌面端（`>=640px`）恒为同图层 `data-mode="embedded"` 静态 flex 挤压（默认 `352px`，拖拽上限随视口钳制；仅 `<640px` 移动端保留抽屉，见三轮 T806a）；顶栏内置纯图标三点三线开关 `<SideToggleButton />` | 全部 V2 主页面：首页、会话、项目空间、Bot、主机、技能、知识与记忆、日程（设置页 `SettingsSheet` 同步 `14px` 圆角无暗色蒙层） |
+| 统一主页面外壳 | `<WorkbenchShell header? side? sideHeader? sideLabel? sideOpen? onSideOpenChange? defaultSideOpen? compactBreakpoint? testId? className?>`（`v2/shell/WorkbenchShell.tsx` + `workbench-shell.css`）：中间主框与右侧栏均为 `14px` 圆角细边框卡片（`4px 10px 10px` 呼吸边、`8px` 间距）；桌面端（`>767px`）恒为同图层 `data-mode="embedded"` 静态 flex 挤压（默认 `340px`，拖拽上限随视口钳制；仅 `<=767px` / `.v2-canvas.is-mobile` 移动端退化为全宽覆盖抽屉）；顶栏内置纯图标三点三线开关 `<SideToggleButton />` | 全部 V2 主页面：首页、会话、项目空间、Bot、主机、技能、知识与记忆、日程（设置页 `SettingsSheet` 同步 `14px` 圆角无暗色蒙层） |
+
+### V2 统一几何文法总表（8 级圆角与形态强约束）
+
+| 形态级别 | 圆角 / 外观 | 唯一对应原语 | 严禁越界规则 |
+| --- | --- | --- | --- |
+| 居中弹窗 / 大浮层 | `var(--radius-dialog)` (18px) + 原生 `<dialog closedby>` Top Layer | `EditorialModal` / `EditorialSheet` | 禁裸 `<dialog>`、禁 div 遮罩、禁第二套页头/底栏/关闭钮 |
+| 主工作区与右栏 | `var(--radius-xl)` (14px) + 1px 细线 | `WorkbenchShell` / `ResizableRail` | 保持统一壳层，不另写双栏容器 |
+| 浮层菜单 / 气泡 / 横幅 | `var(--radius-lg)` (10px) | `ContextMenu` / `PopoverCard` / `ToastStack` / `InlineBanner` | 禁手写绝对定位菜单/警示框 |
+| 动作按钮与表单控件 | `var(--radius-md)` (8px) | `V2Button` / `Select` / 文本输入框 | 严禁给普通动作按钮加 `999px`；移动端用 `V2Button size="touch"` (≥44px) |
+| 态与选（胶囊专享） | `999px` 全圆角 | `Switch` / `Segmented` / `FilterPillGroup` / `ActionChip` / `CountBadge` | 全圆角严格保留给开关、分段、筛选、工具芯片与计数角标 |
+| 只读元标签 / 双链芯片 | `var(--radius-sm)` (6px) + 等宽字 | `MetaTag` | 收编来源/分类/双链/调度器/端点小标签 |
+| 实时状态指标 | 无框 Zero-Box（6px 语义圆点 + 11px 字） | `StatusChip` | 严禁套实心底色或外框胶囊 |
+| 页面级子视图导航 | 1px 底线 | `UnderlineTabs` | 页面顶层切换用下划线页签，不与 `Segmented` 叠放 |
+
+### 12 共享原语 Props 契约总表（`v2/primitives/index.ts`）
+
+| # | 原语 | 核心 Props |
+| --- | --- | --- |
+| 1 | `EditorialModal` / `EditorialSheet` | `open`, `title`, `onClose?`, `subtitle?`, `tone?`, `size?`, `actions?`, `footer?`, `closeOnBackdropClick?`, `testId?` |
+| 2 | `V2Button` | `variant?: "primary"\|"secondary"\|"ghost"\|"destructive"\|"link"`, `size?: "xs"\|"sm"\|"md"\|"touch"`, `iconOnly?: boolean`（+ `ButtonHTMLAttributes`） |
+| 3 | `Segmented` | `value`, `options: { value, label, count?: number }[]`, `onChange`, `label`, `size?: "sm"\|"md"`, `fullWidth?: boolean` |
+| 4 | `UnderlineTabs` | `tabs: { id, label, count?: number, disabled?: boolean }[]`, `value`, `onChange`, `ariaLabel`, `className?`, `testId?` |
+| 5 | `Switch` | `checked`, `onCheckedChange`, `indeterminate?`, `disabled?`（+ `ComponentProps<"button">`） |
+| 6 | `Select` | `value`, `options: { value, label }[]`, `onChange`, `label`, `disabled?`, `size?: "sm"\|"md"`, `placeholder?`, `className?` |
+| 7 | `StatusChip` | `tone: "ok"\|"idle"\|"err"\|"working"\|"warn"`, `children` |
+| 8 | `FilterPillGroup` | `mode?: "single"\|"multi"`, `items: { id, label, count?, suffix?, active, disabled?, title? }[]`, `onToggle`, `ariaLabel`, `className?`, `testId?` |
+| 9 | `ActionChip` | `icon?`, `label`, `trailing?`, `caret?: boolean`, `active?: boolean`（+ `ButtonHTMLAttributes`） |
+| 10 | `MetaTag` / `CountBadge` | `MetaTag`: `tone?: "default"\|"accent"\|"warn"`, `href?`, `onClick?`, `title?`, `className?`, `testId?`, `children`; `CountBadge`: `count`, `tone?: "default"\|"warn"`, `ariaLabel?`, `className?`, `testId?` |
+| 11 | `PopoverCard` / `ContextMenu` | `PopoverCard`: `id?`, `open?`, `onOpenChange?`, `mode?: "auto"\|"manual"`, `anchorName?`, `placement?`, `ariaLabel?`, `className?`, `testId?`, `children`; `ContextMenu`: `useContextMenuStore().open(x, y, groups)` |
+| 12 | `Fold` / `InlineBanner` | `Fold`: `summary`, `trailing?`, `name?`, `defaultOpen?`, `open?`, `onToggle?`, `className?`, `testId?`, `children`; `InlineBanner`: `tone?: "info"\|"warn"\|"err"\|"ok"`, `title?`, `actions?`, `className?`, `testId?`, `children?` |
 
 ## 首页（`blocks/HomeBlock`）
 
@@ -84,7 +115,7 @@
   权限 / 插件 / 技能 / MCP / 知识库 / Zotero / 主机等挪去「技能与连接」，页面顶部说明去向（`moved`）。快捷键页已删（V2 不接快捷键，T726）。
 - 排版原语（`settings/parts.tsx`，各分页只拼这些）：`PanelHeader / GroupLabel / Rows / SettingRow({ title, hint?, control?, children? })`、
   `Segmented({ value, options, onChange, label })`、`Select(...)`、`StatusChip({ tone: "ok" | "idle" | "err" | "working" | "warn" })`、
-  `StreamBar({ active })`（2px 流光，只在检测 / 检查更新时出现）；样式 `settings/settings.css`（`v2-set-*`）与 `settings/decision-model.css`（右上角常驻胶囊关闭按钮 `.v2-set-close` 挂在 `.v2-set-sheet` 壳体上不随右侧滚动，`13px CloseIcon` + 「关闭」 + `ESC` 键帽，`data-testid="v2-settings-close"`）。
+  `StreamBar({ active })`（2px 流光，只在检测 / 检查更新时出现）；样式 `settings/settings.css`（`v2-set-*`）与 `settings/decision-model.css`（右上角常驻 `V2Button` 关闭按钮 `.v2-set-close`，统一 `var(--radius-md)` 8px 圆角，挂在 `.v2-set-sheet` 壳体上不随右侧滚动，`13px CloseIcon` + 「关闭」 + `ESC` 键帽，`data-testid="v2-settings-close"`）。
 - Jev 决策模型（`settings/DecisionModelSection` + `settings/DecisionModelFields` + `settings/decision-model-form.ts` + `settings/decision-model.css`，挂在 `ProvidersTab`「默认模型分配」与「接口端点与密钥」之间）：
   复用 `Rows / SettingRow / Segmented / StatusChip / StreamBar`、`askConfirm` 与 `pushToast`，对接桌面独占契约 `getPi().getDecisionModelSettings / saveDecisionModelSettings / setDecisionModelApiKey / clearDecisionModelApiKey / testDecisionModelConnection`；
   仅配置 TypeSafe API 密钥与「关闭 / 启用」开关（官方端点 `https://api.typesafe.ai/v1/`、滚动别名 `jev-latest` 与超时内部写死）；提供「检测连接与状态」按钮并在保存新密钥后自动探测生效模型版本（`resolvedModel`）与往返耗时；面板内置 3 个实际生效科研决策点与数据安全边界说明；文案在 `settings-provider-models.{zh,en}.ts`（`settings.v2.modelPicker.decisionModel.*`）。

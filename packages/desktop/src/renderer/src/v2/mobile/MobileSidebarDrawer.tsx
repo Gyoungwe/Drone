@@ -2,6 +2,7 @@ import type { SessionMeta } from "@drone/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { ChevronRightIcon, CloseIcon, CoffeeIcon, PlusIcon, ProjectsIcon } from "../../components/icons";
+import { useDialogLayer } from "../../components/ui/dialog-stack";
 import {
 	type SidebarProjectGroupData,
 	useSidebarSessionsData,
@@ -15,13 +16,14 @@ import { useSettingsStore } from "../../stores/settings";
 import { useUiStore } from "../../stores/ui";
 import { resolveSessionBot } from "../bot-session";
 import { useOnboardingStore } from "../onboarding/onboarding-model";
+import { V2Button } from "../primitives";
 import { useMobileLinkPrefs } from "../settings/mobile-link-prefs";
 import { useSidebarPrefs } from "../sidebar-prefs";
 import { arrangeProjectGroups } from "../sidebar-projects";
 import { DrawerNavEntries } from "./MobileDrawerNav";
 import { startMobileDraftTask } from "./MobileTopBar";
 import { useMobileNavStore } from "./use-mobile-layout";
-import "./mobile-drawer.css";
+import "./mobile.css";
 
 const SESSIONS_PER_PROJECT = 6;
 type Live = "running" | "awaiting" | undefined;
@@ -118,25 +120,28 @@ function DrawerHeader({
 			<span className="v2-m-drawer-title">{t("mobileV2.drawer.title")}</span>
 			<div className="v2-m-drawer-head-actions">
 				{!readonly && (
-					<button
-						type="button"
+					<V2Button
+						variant="secondary"
+						size="touch"
 						className="v2-m-drawer-new"
 						data-testid="v2-m-drawer-new-task"
 						onClick={onNewTask}
 					>
 						<PlusIcon size={14} />
 						<span>{t("mobileV2.drawer.newTask")}</span>
-					</button>
+					</V2Button>
 				)}
-				<button
-					type="button"
+				<V2Button
+					variant="ghost"
+					size="touch"
+					iconOnly
 					className="v2-m-drawer-close"
 					aria-label={t("mobileV2.drawer.close")}
 					data-testid="v2-mobile-drawer-close"
 					onClick={onClose}
 				>
 					<CloseIcon />
-				</button>
+				</V2Button>
 			</div>
 		</header>
 	);
@@ -146,8 +151,9 @@ function DrawerFooter({ onClose }: { onClose: () => void }) {
 	const t = useT();
 	return (
 		<footer className="v2-m-drawer-foot">
-			<button
-				type="button"
+			<V2Button
+				variant="secondary"
+				size="touch"
 				className="v2-m-drawer-foot-btn"
 				data-testid="v2-m-drawer-onboarding"
 				onClick={() => {
@@ -156,9 +162,10 @@ function DrawerFooter({ onClose }: { onClose: () => void }) {
 				}}
 			>
 				{t("mobileV2.drawer.setupGuide")}
-			</button>
-			<button
-				type="button"
+			</V2Button>
+			<V2Button
+				variant="secondary"
+				size="touch"
 				className="v2-m-drawer-foot-btn"
 				data-testid="v2-m-drawer-settings"
 				onClick={() => {
@@ -167,7 +174,7 @@ function DrawerFooter({ onClose }: { onClose: () => void }) {
 				}}
 			>
 				{t("mobileV2.drawer.settings")}
-			</button>
+			</V2Button>
 		</footer>
 	);
 }
@@ -227,27 +234,39 @@ function DrawerSessionsList({ onPick }: { onPick: (session: SessionMeta) => void
 	);
 }
 
-/** 手机端左滑抽屉边栏菜单：真实项目与历史会话切换、全量工作台入口、初始化引导与设置。 */
-export function MobileSidebarDrawer() {
+/** 手机端左滑抽屉边栏菜单（原生 <dialog closedby="any"> + Top Layer）：项目/会话、工作台入口、引导与设置。 */
+function OpenMobileDrawer({ onClose }: { onClose: () => void }) {
 	const t = useT();
-	const open = useMobileNavStore((s) => s.drawerOpen);
-	const setDrawerOpen = useMobileNavStore((s) => s.setDrawerOpen);
 	const readonly = useMobileLinkPrefs((s) => s.accessMode === "readonly");
-	const drawerRef = useRef<HTMLDivElement>(null);
+	const dialogRef = useRef<HTMLDialogElement>(null);
+	const closingByCleanupRef = useRef(false);
+	const closingRef = useRef(false);
+	const close = () => {
+		if (closingRef.current) return;
+		closingRef.current = true;
+		queueMicrotask(() => {
+			closingRef.current = false;
+		});
+		onClose();
+	};
+	useDialogLayer(close);
 
 	useEffect(() => {
-		if (!open) return undefined;
-		drawerRef.current?.focus();
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") setDrawerOpen(false);
+		const el = dialogRef.current;
+		if (!el) return;
+		closingByCleanupRef.current = false;
+		if (!el.open && el.isConnected) {
+			if (typeof el.showModal === "function") el.showModal();
+			else el.setAttribute("open", "");
+		}
+		el.focus();
+		return () => {
+			closingByCleanupRef.current = true;
+			if (el.open && typeof el.close === "function") el.close();
+			else el.removeAttribute("open");
 		};
-		document.addEventListener("keydown", onKeyDown);
-		return () => document.removeEventListener("keydown", onKeyDown);
-	}, [open, setDrawerOpen]);
+	}, []);
 
-	if (!open) return null;
-
-	const close = () => setDrawerOpen(false);
 	const pickSession = (session: SessionMeta) => {
 		useKnowledgeStore.getState().close();
 		if (session.sessionFile) void useProjectsStore.getState().openSession(session);
@@ -264,30 +283,36 @@ export function MobileSidebarDrawer() {
 	};
 
 	return (
-		<div className="v2-m-drawer-layer" data-testid="v2-mobile-drawer-layer">
-			<button
-				type="button"
-				className="v2-m-drawer-scrim"
-				aria-label={t("mobileV2.drawer.close")}
-				data-testid="v2-mobile-drawer-scrim"
-				onClick={close}
-			/>
-			<div
-				ref={drawerRef}
-				tabIndex={-1}
-				className="v2-m-drawer"
-				role="dialog"
-				aria-modal="true"
-				aria-label={t("mobileV2.drawer.title")}
-				data-testid="v2-mobile-drawer"
-			>
-				<DrawerHeader readonly={readonly} onNewTask={handleNewTask} onClose={close} />
-				<div className="v2-m-drawer-body">
-					<DrawerSessionsList onPick={pickSession} />
-					<DrawerNavEntries onClose={close} />
-				</div>
-				<DrawerFooter onClose={close} />
+		<dialog
+			ref={dialogRef}
+			tabIndex={-1}
+			closedby="any"
+			className="v2-m-drawer"
+			aria-label={t("mobileV2.drawer.title")}
+			data-testid="v2-mobile-drawer"
+			onCancel={(event) => {
+				event.preventDefault();
+				close();
+			}}
+			onClose={(event) => {
+				if (closingByCleanupRef.current) return;
+				if (typeof event.currentTarget.showModal === "function" && event.currentTarget.open) return;
+				close();
+			}}
+		>
+			<DrawerHeader readonly={readonly} onNewTask={handleNewTask} onClose={close} />
+			<div className="v2-m-drawer-body">
+				<DrawerSessionsList onPick={pickSession} />
+				<DrawerNavEntries onClose={close} />
 			</div>
-		</div>
+			<DrawerFooter onClose={close} />
+		</dialog>
 	);
+}
+
+export function MobileSidebarDrawer() {
+	const open = useMobileNavStore((s) => s.drawerOpen);
+	const setDrawerOpen = useMobileNavStore((s) => s.setDrawerOpen);
+	if (!open) return null;
+	return <OpenMobileDrawer onClose={() => setDrawerOpen(false)} />;
 }

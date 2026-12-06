@@ -3,6 +3,7 @@ import MarkdownRender from "markstream-react";
 import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import { selectTranscript, type UIMessage, useTranscriptStore } from "../../stores/transcript";
+import { V2Button } from "../primitives";
 import { StreamBar } from "../settings/parts";
 import type { OpenLiteraturePaper } from "./LiteratureCanvas";
 import { JumpSourceButton } from "./LiteratureOutlineBox";
@@ -181,23 +182,19 @@ function DragonflyComposer({
 			/>
 			<div className="v2-lit-df-composer-bar">
 				{busy ? (
-					<button
-						type="button"
-						className="v2-cap-btn is-small"
-						data-testid="lit-dragonfly-stop"
-						onClick={onAbort}
-					>
+					<V2Button size="xs" data-testid="lit-dragonfly-stop" onClick={onAbort}>
 						{t("literature.side.dragonflyStop")}
-					</button>
+					</V2Button>
 				) : (
-					<button
+					<V2Button
 						type="submit"
-						className="v2-cap-btn is-primary is-small"
+						variant="primary"
+						size="xs"
 						data-testid="lit-dragonfly-send"
 						disabled={disabled || !draft.trim()}
 					>
 						{t("literature.side.dragonflySend")}
-					</button>
+					</V2Button>
 				)}
 			</div>
 		</form>

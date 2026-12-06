@@ -12,6 +12,7 @@ export const enSkillsV2: typeof zhSkillsV2 = {
 	addPlugin: "Add plugin",
 	installed: "Installed",
 	recommended: "Recommended",
+	recommendedCatalog: "Catalog",
 	search: "Search skills, connections, MCP or plugins…",
 	botFilter: "Filter by bot",
 	allBots: "All bots",

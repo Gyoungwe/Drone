@@ -129,3 +129,11 @@
 	min-block-size: 0;
 	max-block-size: min(76vh, calc(100% - 32px));
 }
+
+/* 桌面端主滚动容器底部安全呼吸留白 */
+.v2-kn-sheet,
+.v2-cap-view,
+.v2-set-main,
+.v2-mlink-side {
+	padding-block-end: 40px;
+}

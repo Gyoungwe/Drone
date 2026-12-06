@@ -38,10 +38,6 @@
 	gap: var(--space-2);
 }
 
-.v2-pm-bulk .v2-set-btn {
-	height: 28px;
-}
-
 .v2-pm-sync-btn {
 	border-color: var(--color-ink-dim);
 	color: var(--color-ink);
@@ -256,11 +252,6 @@
 	align-items: center;
 	gap: var(--space-2);
 	margin-inline-start: auto;
-}
-
-.v2-pm-inline-test-actions .v2-set-btn,
-.v2-pm-inline-actions .v2-set-btn {
-	height: 28px;
 }
 
 .v2-pm-inline-config-row {

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { initDailyDir } from "../../lib/daily";
-import { Button } from "../ui/Button";
+import { V2Button } from "../../v2/primitives";
 
 type SwitchState = { status: P5BackgroundStatus } | { error: string };
 
@@ -83,9 +83,9 @@ function SwitchRow({
 		<li className="flex flex-wrap items-center gap-2" title={cwd}>
 			<span className="min-w-0 flex-1 text-ink-2">{text}</span>
 			{off && (
-				<Button size="sm" disabled={busy} onClick={turnOn}>
+				<V2Button size="sm" variant="secondary" disabled={busy} onClick={turnOn}>
 					{busy ? t("schedule.notice.turning") : t("schedule.notice.turnOn")}
-				</Button>
+				</V2Button>
 			)}
 			{error && (
 				<span className="w-full text-err" role="alert">

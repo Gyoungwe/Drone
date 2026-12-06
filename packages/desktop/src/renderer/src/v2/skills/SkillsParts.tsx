@@ -2,6 +2,7 @@ import { useState } from "react";
 import { getPi } from "../../api";
 import { useI18nStore, useT } from "../../i18n";
 import type { BotRow } from "../../stores/bots";
+import { Fold, Segmented, Select, UnderlineTabs, V2Button } from "../primitives";
 import { CapabilityRow, type RowEnv } from "./CapabilityRow";
 import { CATEGORIES, type CapItem, type Category } from "./capability-items";
 import type { RecItem } from "./recommended";
@@ -138,15 +139,15 @@ export function PageHead({
 				</div>
 			</div>
 			<div className="v2-cap-head-actions">
-				<button type="button" className="v2-cap-btn is-round" onClick={onUrl}>
+				<V2Button size="sm" onClick={onUrl}>
 					{t("skillsConnections.v2.addFromUrl")}
-				</button>
-				<button type="button" className="v2-cap-btn is-round" onClick={onCreateWithAi}>
+				</V2Button>
+				<V2Button size="sm" onClick={onCreateWithAi}>
 					{t("skillsConnections.v2.createWithAi")}
-				</button>
-				<button type="button" className="v2-cap-btn is-primary is-round" onClick={onPlugin}>
+				</V2Button>
+				<V2Button size="sm" variant="primary" onClick={onPlugin}>
 					+ {t("skillsConnections.v2.addPlugin")}
-				</button>
+				</V2Button>
 			</div>
 		</header>
 	);
@@ -164,26 +165,21 @@ export function Toolbar(props: {
 	rows: readonly BotRow[];
 }) {
 	const t = useT();
-	const language = useI18nStore((s) => s.language);
 	const bots = props.rows.filter((row) => row.bot.enabled);
 	const tabLabel = (tab: ViewTab) =>
-		tab === "recommended" ? (language === "zh" ? "推荐目录" : "Catalog") : t(`skillsConnections.v2.${tab}`);
+		tab === "recommended" ? t("skillsConnections.v2.recommendedCatalog") : t(`skillsConnections.v2.${tab}`);
 	return (
 		<div className="v2-cap-toolbar">
-			<div className="v2-set-seg" role="tablist">
-				{(["installed", "recommended"] as const).map((tab) => (
-					<button
-						key={tab}
-						type="button"
-						role="tab"
-						aria-selected={props.tab === tab}
-						className={props.tab === tab ? "is-on" : ""}
-						onClick={() => props.onTab(tab)}
-					>
-						{tabLabel(tab)} <span className="v2-cap-count">{props.counts[tab]}</span>
-					</button>
-				))}
-			</div>
+			<Segmented
+				label={t("skillsConnections.v2.title")}
+				value={props.tab}
+				options={(["installed", "recommended"] as const).map((tab) => ({
+					value: tab,
+					label: tabLabel(tab),
+					count: props.counts[tab],
+				}))}
+				onChange={props.onTab}
+			/>
 			<div className="v2-cap-toolbar-right">
 				<input
 					className="v2-cap-search"
@@ -194,19 +190,16 @@ export function Toolbar(props: {
 					onChange={(e) => props.onQuery(e.target.value)}
 				/>
 				{props.tab === "installed" && (
-					<select
-						className="v2-set-select"
-						aria-label={t("skillsConnections.v2.botFilter")}
+					<Select
+						size="sm"
+						label={t("skillsConnections.v2.botFilter")}
 						value={props.botKey}
-						onChange={(e) => props.onBot(e.target.value)}
-					>
-						<option value="">{t("skillsConnections.v2.allBots")}</option>
-						{bots.map((row) => (
-							<option key={row.key} value={row.key}>
-								{row.bot.name}
-							</option>
-						))}
-					</select>
+						options={[
+							{ value: "", label: t("skillsConnections.v2.allBots") },
+							...bots.map((row) => ({ value: row.key, label: row.bot.name })),
+						]}
+						onChange={props.onBot}
+					/>
 				)}
 			</div>
 		</div>
@@ -225,21 +218,17 @@ export function CategoryBar({
 }) {
 	const t = useT();
 	return (
-		<div className="v2-cap-cats" role="tablist" aria-label={t("skillsConnections.v2.categories")}>
-			{(["all", ...CATEGORIES] as const).map((cat) => (
-				<button
-					key={cat}
-					type="button"
-					role="tab"
-					aria-selected={value === cat}
-					className={value === cat ? "is-on" : ""}
-					onClick={() => onChange(cat)}
-				>
-					{t(`skillsConnections.v2.cat.${cat}`)}
-					<span className="v2-cap-count">{counts[cat]}</span>
-				</button>
-			))}
-		</div>
+		<UnderlineTabs
+			className="v2-cap-cats"
+			ariaLabel={t("skillsConnections.v2.categories")}
+			value={value}
+			tabs={(["all", ...CATEGORIES] as const).map((cat) => ({
+				id: cat,
+				label: t(`skillsConnections.v2.cat.${cat}`),
+				count: counts[cat],
+			}))}
+			onChange={onChange}
+		/>
 	);
 }
 
@@ -284,9 +273,9 @@ function RecommendedRow({ item, env }: { item: RecItem; env: RowEnv }) {
 							{isZh ? "本机已安装" : "Installed locally"}
 						</span>
 					) : (
-						<button type="button" className="v2-cap-btn is-primary" disabled={busy} onClick={add}>
+						<V2Button size="sm" variant="primary" disabled={busy} onClick={add}>
 							{busy ? (isZh ? "安装中…" : "Installing…") : isZh ? "一键安装" : "Install"}
-						</button>
+						</V2Button>
 					)}
 				</div>
 			</div>
@@ -331,16 +320,14 @@ function SkillAwareRows({
 			{installedSkills.length > 0 && <SkillRepoGroupList items={installedSkills} env={env} query={query} />}
 			{otherPrimary.length > 0 && <Rows items={otherPrimary} env={env} />}
 			{nonBio.length > 0 && (
-				<details
+				<Fold
 					className="v2-cap-nonbio"
-					data-testid="v2-nonbio-skills-details"
+					testId="v2-nonbio-skills-details"
 					open={expandNonBio || undefined}
+					summary={t("skillsConnections.v2.nonBioSection", { count: nonBio.length })}
 				>
-					<summary className="v2-cap-nonbio-summary">
-						{t("skillsConnections.v2.nonBioSection", { count: nonBio.length })}
-					</summary>
 					<Rows items={nonBio} env={env} />
-				</details>
+				</Fold>
 			)}
 		</>
 	);

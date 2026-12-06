@@ -129,7 +129,7 @@ describe("V2 ModelInlinePanel", () => {
 		);
 
 		fireEvent.click(panel.getByRole("switch", { name: "图片模型（支持图片输入）" }));
-		fireEvent.click(panel.getByRole("button", { name: "1M" }));
+		fireEvent.click(panel.getByRole("radio", { name: "1M" }));
 		fireEvent.click(panel.getByRole("button", { name: "保存模型设置" }));
 		await waitFor(() =>
 			expect(setModelOverride).toHaveBeenCalledWith({

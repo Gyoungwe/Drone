@@ -1,6 +1,7 @@
 import type { MouseEvent } from "react";
 import { type ContextMenuGroups, useContextMenuStore } from "../../components/ui/ContextMenu";
 import { useT } from "../../i18n";
+import { CountBadge, UnderlineTabs, V2Button } from "../primitives";
 import type { OpenLiteraturePaper } from "./LiteratureCanvas";
 import type { LiteratureSideTab } from "./LiteratureSidePane";
 import { LiteratureReaderTools } from "./LiteratureToolPopovers";
@@ -59,13 +60,11 @@ function ShelfTopbar(props: LiteratureTopbarProps) {
 		<div className="v2-lit-topbar" role="toolbar" aria-label={t("literature.shelf.title")}>
 			<div className="v2-lit-topbar-group">
 				<span className="v2-lit-shelf-heading">{t("literature.shelf.title")}</span>
-				<span className="v2-lit-shelf-count" data-testid="lit-shelf-count">
-					{props.shelfCount}
-				</span>
+				<CountBadge count={props.shelfCount} testId="lit-shelf-count" />
 				{props.paper && (
-					<button
-						type="button"
-						className="v2-cap-btn is-small v2-lit-continue-btn"
+					<V2Button
+						size="xs"
+						className="v2-lit-continue-btn"
 						data-testid="lit-continue-reading"
 						title={props.paper.path}
 						onClick={props.onContinueReading}
@@ -74,18 +73,13 @@ function ShelfTopbar(props: LiteratureTopbarProps) {
 							{t("literature.shelf.continueReading", { title: props.paper.title })}
 						</span>
 						<span aria-hidden="true">→</span>
-					</button>
+					</V2Button>
 				)}
 			</div>
 			<div className="v2-lit-topbar-group">
-				<button
-					type="button"
-					className="v2-cap-btn is-primary is-small"
-					data-testid="lit-open-file"
-					onClick={props.onPickFile}
-				>
+				<V2Button variant="primary" size="xs" data-testid="lit-open-file" onClick={props.onPickFile}>
 					{t("literature.shelf.importBtn")}
-				</button>
+				</V2Button>
 			</div>
 		</div>
 	);
@@ -98,31 +92,20 @@ export function LiteratureTopbar(props: LiteratureTopbarProps) {
 	return (
 		<div className="v2-lit-topbar" role="toolbar" aria-label={t("literature.title")}>
 			<div className="v2-lit-topbar-group">
-				<button
-					type="button"
-					className="v2-cap-btn is-small"
+				<V2Button
+					size="xs"
 					data-testid="lit-back-to-shelf"
 					title={t("literature.shelf.backToShelfHint")}
 					onClick={props.onBackToShelf}
 				>
 					← {t("literature.shelf.backToShelf")}
-				</button>
-				<button
-					type="button"
-					className="v2-cap-btn is-small"
-					data-testid="lit-open-file"
-					onClick={props.onPickFile}
-				>
+				</V2Button>
+				<V2Button size="xs" data-testid="lit-open-file" onClick={props.onPickFile}>
 					{t("literature.openFile")}
-				</button>
-				<button
-					type="button"
-					className="v2-cap-btn is-small"
-					data-testid="lit-recent-btn"
-					onClick={props.onOpenRecent}
-				>
+				</V2Button>
+				<V2Button size="xs" data-testid="lit-recent-btn" onClick={props.onOpenRecent}>
 					{t("literature.recentLabel")} ▾
-				</button>
+				</V2Button>
 				{paper && (
 					<span className="v2-lit-doc-title" title={paper.path}>
 						{paper.title}
@@ -160,20 +143,15 @@ export function LiteratureSideTabs({
 		{ id: "dragonfly", label: t("literature.side.tabDragonfly") },
 	];
 	return (
-		<div className="v2-lit-side-tabs" role="tablist" aria-label={t("literature.side.label")}>
-			{tabs.map((item) => (
-				<button
-					key={item.id}
-					type="button"
-					role="tab"
-					aria-selected={tab === item.id}
-					data-testid={`lit-tab-${item.id}`}
-					className={`v2-lit-side-tab${tab === item.id ? " is-active" : ""}`}
-					onClick={() => onChange(item.id)}
-				>
-					{item.label}
-				</button>
-			))}
-		</div>
+		<UnderlineTabs<LiteratureSideTab>
+			className="v2-lit-side-tabs"
+			ariaLabel={t("literature.side.label")}
+			value={tab}
+			tabs={tabs.map((item) => ({
+				id: item.id,
+				label: <span data-testid={`lit-tab-${item.id}`}>{item.label}</span>,
+			}))}
+			onChange={onChange}
+		/>
 	);
 }

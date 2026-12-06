@@ -4,6 +4,7 @@ import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { pushToast } from "../../stores/toasts";
 import { askConfirm } from "../confirm-store";
+import { Switch, V2Button } from "../primitives";
 import { ApiKeyRow, AvailableModelsRow, ConnectionBanner, UsagePointsRow } from "./DecisionModelFields";
 import { DEFAULT_DECISION_SETTINGS, decisionStatusMeta, JEV_LATEST_ALIAS } from "./decision-model-form";
 import { useJevSettingsFocus } from "./jev-focus-store";
@@ -167,28 +168,23 @@ function DecisionModelCompactControl(p: {
 	const { t } = p;
 	return (
 		<div className="v2-dm-compact-actions">
-			<button
-				type="button"
-				role="switch"
-				aria-checked={p.enabled}
+			<Switch
+				checked={p.enabled}
+				disabled={p.busy}
 				aria-label={t(`${DM}.title`)}
 				data-testid="v2-dm-master-switch"
-				className={`v2-dm-switch${p.enabled ? " is-on" : ""}`}
-				disabled={p.busy}
-				onClick={() => p.onToggle(p.enabled ? "off" : "on")}
-			>
-				<span className="v2-dm-switch-thumb" aria-hidden="true" />
-			</button>
-			<button
-				type="button"
-				className="v2-set-btn v2-dm-config-pill"
+				onCheckedChange={(checked) => p.onToggle(checked ? "on" : "off")}
+			/>
+			<V2Button
+				size="sm"
+				variant="secondary"
 				data-testid="v2-dm-expand-btn"
 				aria-expanded={p.expanded}
 				aria-controls="v2-dm-panel"
 				onClick={p.onToggleExpand}
 			>
 				{t(p.expanded ? `${DM}.collapse` : `${DM}.configure`)}
-			</button>
+			</V2Button>
 		</div>
 	);
 }

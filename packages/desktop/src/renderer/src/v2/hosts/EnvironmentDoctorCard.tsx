@@ -4,6 +4,7 @@ import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { pushToast } from "../../stores/toasts";
 import { askConfirm } from "../confirm-store";
+import { MetaTag, V2Button } from "../primitives";
 import { GroupLabel } from "../settings/parts";
 
 interface DoctorCheck {
@@ -147,19 +148,14 @@ function DoctorEnvFooter({
 			<div className="v2-doc-env-list">
 				<span className="v2-host-mono">{t("panel.compute.v2.doctor.envsLabel")}:</span>
 				{droneEnvs.length > 0 ? (
-					droneEnvs.map((name) => (
-						<span key={name} className="v2-doc-env-pill v2-host-mono">
-							{name}
-						</span>
-					))
+					droneEnvs.map((name) => <MetaTag key={name}>{name}</MetaTag>)
 				) : (
 					<span>{t("panel.compute.v2.doctor.noEnvs")}</span>
 				)}
 			</div>
 			<div className="v2-doc-actions">
-				<button
-					type="button"
-					className="v2-host-btn"
+				<V2Button
+					size="sm"
 					disabled={!preferredManager || bootstrapping}
 					title={preferredManager ? undefined : t("panel.compute.v2.doctor.bootstrapNeedManager")}
 					onClick={onBootstrap}
@@ -168,7 +164,7 @@ function DoctorEnvFooter({
 					{bootstrapping
 						? t("panel.compute.v2.doctor.bootstrapping")
 						: t("panel.compute.v2.doctor.bootstrapBtn")}
-				</button>
+				</V2Button>
 			</div>
 		</div>
 	);
@@ -219,9 +215,9 @@ export function EnvironmentDoctorCard({
 						<span className="v2-host-mono">
 							{t("panel.compute.v2.doctor.readySummary", { ready: readyCount, total: allChecks.length })}
 						</span>
-						<button type="button" className="v2-host-btn is-quiet" disabled={loading} onClick={onRefresh}>
+						<V2Button size="xs" variant="ghost" disabled={loading} onClick={onRefresh}>
 							{t("panel.compute.v2.doctor.recheck")}
-						</button>
+						</V2Button>
 					</span>
 				</span>
 			</GroupLabel>

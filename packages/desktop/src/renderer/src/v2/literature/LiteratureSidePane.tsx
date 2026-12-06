@@ -2,6 +2,7 @@ import "./literature-trail.css";
 import { useRef } from "react";
 import { useT } from "../../i18n";
 import type { ReaderHighlight } from "../knowledge/types";
+import { CountBadge, V2Button } from "../primitives";
 import type { OpenLiteraturePaper } from "./LiteratureCanvas";
 import { LiteratureDragonflyPane } from "./LiteratureDragonflyPane";
 import { LiteratureOutlineBox } from "./LiteratureOutlineBox";
@@ -64,9 +65,10 @@ function NotesTab(props: LiteratureSidePaneProps) {
 			<section className="v2-lit-side-group" aria-label={t("literature.side.notesHeading")}>
 				<h3 className="v2-lit-side-heading">
 					{t("literature.side.notesHeading")}
-					{ordered.length > 0 && <span className="v2-lit-count">{ordered.length}</span>}
-					<button
-						type="button"
+					{ordered.length > 0 && <CountBadge count={ordered.length} />}
+					<V2Button
+						variant="ghost"
+						size="xs"
 						className="v2-lit-order-btn"
 						data-testid="lit-trail-order"
 						data-order={props.trailOrder}
@@ -76,7 +78,7 @@ function NotesTab(props: LiteratureSidePaneProps) {
 						{props.trailOrder === "reading"
 							? t("literature.trail.orderReading")
 							: t("literature.trail.orderPage")}
-					</button>
+					</V2Button>
 				</h3>
 				{ordered.length === 0 ? (
 					<p className="v2-lit-side-empty">{t("literature.side.notesEmpty")}</p>

@@ -11,7 +11,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import { useTranscriptStore } from "../../stores/transcript";
-import { Button } from "../ui/Button";
+import { V2Button } from "../../v2/primitives";
 import { PromptCard, PromptKbd } from "../ui/PromptCard";
 
 /** 等待时长（每秒刷新）。 */
@@ -136,12 +136,12 @@ export function InlineAskCard({
 			footer={
 				<>
 					{page > 0 && (
-						<Button size="sm" variant="ghost" className="mr-auto" onClick={() => setPage((p) => p - 1)}>
+						<V2Button size="sm" variant="ghost" className="mr-auto" onClick={() => setPage((p) => p - 1)}>
 							{t("ask.inline.prev")}
-						</Button>
+						</V2Button>
 					)}
 					{!question.required && (
-						<Button
+						<V2Button
 							size="sm"
 							variant="secondary"
 							onClick={() => {
@@ -150,12 +150,12 @@ export function InlineAskCard({
 							}}
 						>
 							{t("ask.inline.skip")}
-						</Button>
+						</V2Button>
 					)}
-					<Button size="sm" variant="primary" disabled={busy} onClick={next}>
+					<V2Button size="sm" variant="primary" disabled={busy} onClick={next}>
 						{last ? t("ask.inline.submit") : t("ask.inline.next")}
 						<PromptKbd inverted>Enter</PromptKbd>
-					</Button>
+					</V2Button>
 				</>
 			}
 		>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useT } from "../../i18n";
+import { FilterPillGroup, MetaTag, V2Button } from "../primitives";
 import { LiteratureCoverThumb } from "./LiteratureCoverThumb";
 import {
 	categoryLabel,
@@ -96,19 +97,16 @@ function BookshelfCard({
 			<LiteratureCoverThumb item={item} category={category} progressPct={progress.pct} />
 			<header className="v2-lit-card-head">
 				<div className="v2-lit-card-badges">
-					<button
-						type="button"
+					<MetaTag
 						className={`v2-lit-cat-badge is-cat-${category}`}
-						data-testid="lit-shelf-category-badge"
+						testId="lit-shelf-category-badge"
 						title={copy.shelf.categoryCycleHint}
 						onClick={() => onCycleCategory(item.path, category)}
 					>
 						{categoryLabel(category, copy)}
-					</button>
-					{item.pinned && <span className="v2-lit-pill-tag">{t("literature.shelf.pinnedBadge")}</span>}
-					{item.source === "vault" && (
-						<span className="v2-lit-pill-tag">{t("literature.shelf.vaultBadge")}</span>
-					)}
+					</MetaTag>
+					{item.pinned && <MetaTag>{t("literature.shelf.pinnedBadge")}</MetaTag>}
+					{item.source === "vault" && <MetaTag>{t("literature.shelf.vaultBadge")}</MetaTag>}
 				</div>
 				<h3 className="v2-lit-card-title">
 					<button type="button" className="v2-lit-card-open" onClick={() => onOpen(item)}>
@@ -133,24 +131,24 @@ function BookshelfCard({
 				<span className="v2-lit-card-open-hint">{t("literature.shelf.openAction")} →</span>
 				{item.source === "recent" && (
 					<div className="v2-lit-card-actions">
-						<button
-							type="button"
-							className="v2-lit-card-action"
+						<V2Button
+							variant="ghost"
+							size="xs"
 							data-testid="lit-shelf-pin"
 							aria-pressed={Boolean(item.pinned)}
 							onClick={() => onTogglePin(item.path)}
 						>
 							{item.pinned ? t("literature.shelf.unpinAction") : t("literature.shelf.pinAction")}
-						</button>
-						<button
-							type="button"
-							className="v2-lit-card-action is-danger"
+						</V2Button>
+						<V2Button
+							variant="destructive"
+							size="xs"
 							data-testid="lit-shelf-remove"
 							title={t("literature.shelf.removeHint")}
 							onClick={() => onRemove(item.path)}
 						>
 							{t("literature.shelf.removeAction")}
-						</button>
+						</V2Button>
 					</div>
 				)}
 			</footer>
@@ -178,9 +176,9 @@ function ShelfEmptyPrompt({ onPickFile }: { onPickFile: () => void }) {
 			</svg>
 			<h2 className="v2-lit-empty-title">{t("literature.shelf.emptyTitle")}</h2>
 			<p className="v2-lit-empty-desc">{t("literature.shelf.emptyDesc")}</p>
-			<button type="button" className="v2-cap-btn is-primary" onClick={onPickFile}>
+			<V2Button variant="primary" size="md" onClick={onPickFile}>
 				{t("literature.shelf.importBtn")}
-			</button>
+			</V2Button>
 			<p className="v2-lit-empty-hint">{t("literature.empty.dropHint")}</p>
 		</div>
 	);
@@ -266,38 +264,33 @@ export function LiteratureBookshelf({
 					placeholder={t("literature.shelf.searchPlaceholder")}
 					aria-label={t("literature.shelf.searchLabel")}
 				/>
-				<div className="v2-lit-shelf-filters" role="tablist" aria-label={t("literature.shelf.searchLabel")}>
-					{filters.map((f) => (
-						<button
-							key={f.id}
-							type="button"
-							role="tab"
-							aria-selected={filter === f.id}
-							data-testid={`lit-shelf-filter-${f.id}`}
-							className={`v2-lit-filter-pill${filter === f.id ? " is-active" : ""}`}
-							onClick={() => setFilter(f.id)}
-						>
-							<span>{f.label}</span>
-							{counts[f.id] > 0 && <span className="v2-lit-filter-count">{counts[f.id]}</span>}
-						</button>
-					))}
-				</div>
+				<FilterPillGroup
+					mode="single"
+					className="v2-lit-shelf-filters"
+					ariaLabel={t("literature.shelf.searchLabel")}
+					items={filters.map((f) => ({
+						id: f.id,
+						label: <span data-testid={`lit-shelf-filter-${f.id}`}>{f.label}</span>,
+						count: counts[f.id] > 0 ? counts[f.id] : undefined,
+						active: filter === f.id,
+					}))}
+					onToggle={setFilter}
+				/>
 			</div>
 			{items.length === 0 ? (
 				<ShelfEmptyPrompt onPickFile={onPickFile} />
 			) : filtered.length === 0 ? (
 				<div className="v2-lit-shelf-nomatch" data-testid="lit-shelf-nomatch">
 					<p>{t("literature.shelf.noMatchTitle")}</p>
-					<button
-						type="button"
-						className="v2-cap-btn is-small"
+					<V2Button
+						size="sm"
 						onClick={() => {
 							setQuery("");
 							setFilter("all");
 						}}
 					>
 						{t("literature.shelf.clearFilter")}
-					</button>
+					</V2Button>
 				</div>
 			) : (
 				<div className="v2-lit-shelf-grid v2-lit-cover-grid" data-testid="lit-shelf-grid">

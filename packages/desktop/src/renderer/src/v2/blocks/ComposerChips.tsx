@@ -1,7 +1,7 @@
 import { type MouseEvent, useEffect, useMemo } from "react";
 import { getPi } from "../../api";
 import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
-import { ChevronDownIcon, CoffeeIcon, ProjectsIcon, ShieldIcon, WarningIcon } from "../../components/icons";
+import { CoffeeIcon, ProjectsIcon, ShieldIcon, WarningIcon } from "../../components/icons";
 import { type ContextMenuGroups, useContextMenuStore } from "../../components/ui/ContextMenu";
 import { useT } from "../../i18n";
 import { getDailyDirCached, isDailyCwd } from "../../lib/daily";
@@ -19,6 +19,7 @@ import {
 	buildProjectChoiceMenu,
 	type ProjectChoice,
 } from "../composer-menus";
+import { ActionChip } from "../primitives";
 
 /** 菜单在芯片正下方展开；若下方空间不足（如手机端或贴近底栏），传 anchorTop 向上翻转 */
 const openBelow = (
@@ -50,18 +51,16 @@ function ProjectChip() {
 		: (cwd?.split(/[\\/]/).findLast(Boolean) ?? t("projects.selectProject"));
 	const Icon = daily ? CoffeeIcon : ProjectsIcon;
 	return (
-		<button
-			type="button"
+		<ActionChip
 			className="v2-chip-btn"
 			disabled={locked}
 			title={locked ? t("workbench.v2Composer.projectLocked") : (cwd ?? undefined)}
 			onClick={(e) => openBelow(e, buildProjectChoiceMenu(cwd, choices, t))}
 			data-testid="v2-composer-project"
-		>
-			<Icon size={13} />
-			<span className="v2-chip-text">{name}</span>
-			{!locked && <ChevronDownIcon size={11} />}
-		</button>
+			icon={<Icon size={13} />}
+			label={<span className="v2-chip-text">{name}</span>}
+			caret={!locked}
+		/>
 	);
 }
 
@@ -91,8 +90,7 @@ function BotPickerChip() {
 		? activeBot.name
 		: `${t(`workbench.v2Composer.insect.${kind}`)} · ${t("workbench.v2Composer.leadBot")}`;
 	return (
-		<button
-			type="button"
+		<ActionChip
 			className={`v2-chip-btn is-bot${activeBot ? " is-specialized" : ""}`}
 			title={locked ? name : t("workbench.v2Composer.botPickerHint")}
 			onClick={(e) => {
@@ -105,11 +103,10 @@ function BotPickerChip() {
 			}}
 			data-testid="v2-composer-bot"
 			data-bot-id={activeBot?.id ?? "main"}
-		>
-			<BotAvatar kind={kind} size={24} />
-			<span className="v2-chip-text">{name}</span>
-			{!locked && <ChevronDownIcon size={11} />}
-		</button>
+			icon={<BotAvatar kind={kind} size={24} />}
+			label={<span className="v2-chip-text">{name}</span>}
+			caret={!locked}
+		/>
 	);
 }
 
@@ -155,8 +152,7 @@ function PermissionChip() {
 		if (sessionId) void useSessionsStore.getState().setSessionPermissionMode(sessionId, next);
 	};
 	return (
-		<button
-			type="button"
+		<ActionChip
 			className={`v2-chip-btn${full ? " is-warn" : ""}`}
 			disabled={gateOff}
 			title={gateOff ? t("composer.permissionGateOff") : t("composer.permissionMode")}
@@ -172,12 +168,13 @@ function PermissionChip() {
 				);
 			}}
 			data-testid="v2-composer-permission"
-		>
-			{full ? <WarningIcon size={12} /> : <ShieldIcon size={12} />}
-			<span className="v2-chip-text">
-				{full ? t("composer.permissionFullAccessTitle") : t("composer.permissionAutoTitle")}
-			</span>
-		</button>
+			icon={full ? <WarningIcon size={12} /> : <ShieldIcon size={12} />}
+			label={
+				<span className="v2-chip-text">
+					{full ? t("composer.permissionFullAccessTitle") : t("composer.permissionAutoTitle")}
+				</span>
+			}
+		/>
 	);
 }
 

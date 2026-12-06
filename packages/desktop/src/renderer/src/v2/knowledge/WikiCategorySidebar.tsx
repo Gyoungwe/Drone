@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useT } from "../../i18n";
+import { CountBadge, FilterPillGroup, MetaTag, StatusChip, UnderlineTabs, V2Button } from "../primitives";
 import { TrashButton } from "./KnParts";
 import type { WikiCategory, WikiFilter, WikiNode } from "./types";
 import type { KnView } from "./use-kn-view";
@@ -45,43 +46,32 @@ export function WikiFilterBar({ view }: { view: KnView }) {
 
 	return (
 		<div className="v2-kn-wiki-filters" data-testid="wiki-filter-bar">
-			<div className="v2-kn-wiki-cats" role="tablist" aria-label={t("memoryPage.v2.wiki.filterLabel")}>
-				{WIKI_FILTERS.map((cat) => (
-					<button
-						key={cat}
-						type="button"
-						role="tab"
-						aria-selected={view.nav.wikiCat === cat}
-						className={view.nav.wikiCat === cat ? "v2-kn-cat-pill is-on" : "v2-kn-cat-pill"}
-						onClick={() => view.patch({ wikiCat: cat, wikiExpandAll: false })}
-					>
-						<span>{t(`memoryPage.v2.wiki.cat.${cat}`)}</span>
-						<span className="v2-kn-cat-count">{counts[cat]}</span>
-					</button>
-				))}
-			</div>
+			<UnderlineTabs
+				className="v2-kn-wiki-cats"
+				ariaLabel={t("memoryPage.v2.wiki.filterLabel")}
+				value={view.nav.wikiCat}
+				tabs={WIKI_FILTERS.map((cat) => ({
+					id: cat,
+					label: t(`memoryPage.v2.wiki.cat.${cat}`),
+					count: counts[cat],
+				}))}
+				onChange={(cat) => view.patch({ wikiCat: cat, wikiExpandAll: false })}
+			/>
 			{tags.length > 1 && (
-				<div className="v2-kn-wiki-tags">
-					<button
-						type="button"
-						className={!view.nav.wikiTag ? "v2-kn-tag-pill is-on" : "v2-kn-tag-pill"}
-						aria-pressed={!view.nav.wikiTag}
-						onClick={() => view.patch({ wikiTag: "" })}
-					>
-						{t("memoryPage.v2.wiki.allTags")}
-					</button>
-					{tags.map((tag) => (
-						<button
-							key={tag}
-							type="button"
-							className={view.nav.wikiTag === tag ? "v2-kn-tag-pill is-on" : "v2-kn-tag-pill"}
-							aria-pressed={view.nav.wikiTag === tag}
-							onClick={() => view.patch({ wikiTag: view.nav.wikiTag === tag ? "" : tag })}
-						>
-							#{tag}
-						</button>
-					))}
-				</div>
+				<FilterPillGroup
+					className="v2-kn-wiki-tags"
+					mode="single"
+					ariaLabel={t("memoryPage.v2.wiki.allTags")}
+					items={[
+						{ id: "", label: t("memoryPage.v2.wiki.allTags"), active: !view.nav.wikiTag },
+						...tags.map((tag) => ({
+							id: tag,
+							label: `#${tag}`,
+							active: view.nav.wikiTag === tag,
+						})),
+					]}
+					onToggle={(tag) => view.patch({ wikiTag: tag && view.nav.wikiTag === tag ? "" : tag })}
+				/>
 			)}
 		</div>
 	);
@@ -112,7 +102,7 @@ export function WikiGroupedDirectory({ view }: { view: KnView }) {
 				<details key={cat} className="v2-kn-dir-group" open={cat === "concept" || groups.length <= 2}>
 					<summary className="v2-kn-dir-summary">
 						<span className="v2-kn-dir-title">{t(`memoryPage.v2.wiki.group.${cat}`)}</span>
-						<span className="v2-kn-mono v2-kn-cat-count">{items.length}</span>
+						<CountBadge count={items.length} />
 					</summary>
 					<div className="v2-kn-dir-list">
 						{items.map((n) => (
@@ -120,20 +110,16 @@ export function WikiGroupedDirectory({ view }: { view: KnView }) {
 								<div className="v2-kn-index-text">
 									<div className="v2-kn-row">
 										<span className="v2-kn-index-slug">[[{n.slug}]]</span>
-										<span className="v2-kn-tag">{n.kind}</span>
-										{n.tier === "hub" && <span className="v2-kn-tag">{t("memoryPage.v2.wiki.hubTag")}</span>}
-										{n.solidified && <span className="v2-kn-ok-tag">{t("memoryPage.v2.wiki.solidTag")}</span>}
+										<MetaTag>{n.kind}</MetaTag>
+										{n.tier === "hub" && <MetaTag>{t("memoryPage.v2.wiki.hubTag")}</MetaTag>}
+										{n.solidified && <StatusChip tone="ok">{t("memoryPage.v2.wiki.solidTag")}</StatusChip>}
 									</div>
 									<p>{n.summary}</p>
 								</div>
 								<div className="v2-kn-row">
-									<button
-										type="button"
-										className="v2-cap-btn is-small"
-										onClick={() => view.actions.focusWiki(n.id, false)}
-									>
+									<V2Button size="sm" onClick={() => view.actions.focusWiki(n.id, false)}>
 										{t("memoryPage.v2.wiki.viewLinks")}
-									</button>
+									</V2Button>
 									<TrashButton
 										label={t("memoryPage.v2.delete.button")}
 										title={

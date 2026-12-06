@@ -9,6 +9,7 @@ import { useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
 import { startBotSession } from "../bot-session";
 import { askConfirm } from "../confirm-store";
+import { MetaTag, V2Button } from "../primitives";
 import { WorkbenchShell } from "../shell/WorkbenchShell";
 import "../settings/settings.css";
 import "./bots.css";
@@ -49,19 +50,14 @@ function DetailHeader({
 			<div className="min-w-0 flex-1">
 				<div className="v2-bot-name">
 					{detail.name}
-					<span className="v2-bot-tag">{t(badgeKey(detail))}</span>
+					<MetaTag>{t(badgeKey(detail))}</MetaTag>
 				</div>
 				<div className="v2-bot-role">{detail.description}</div>
 			</div>
 			{detail.enabled && detail.state !== "invalid" && detail.state !== "conflict" && (
-				<button
-					type="button"
-					className="v2-bot-btn is-primary"
-					onClick={onStartChat}
-					data-testid="v2-bot-new-chat"
-				>
+				<V2Button size="sm" variant="primary" onClick={onStartChat} data-testid="v2-bot-new-chat">
 					{t("bots.v2.newChat")}
-				</button>
+				</V2Button>
 			)}
 			<span className="v2-bot-switch" title={detail.main ? t("bots.v2.mainCannotDisable") : undefined}>
 				{detail.enabled ? t("bots.v2.enabled") : t("bots.v2.disabled")}
@@ -91,9 +87,9 @@ function ApproveBar({ row, onDone }: { row: BotRow; onDone: () => void }) {
 				<strong>{t("bots.v2.approveTitle")}</strong>
 				<p>{t("bots.v2.approveBody")}</p>
 			</div>
-			<button type="button" className="v2-bot-btn is-primary" onClick={approve}>
+			<V2Button size="sm" variant="primary" onClick={approve}>
 				{t("bots.v2.approveButton")}
-			</button>
+			</V2Button>
 		</div>
 	);
 }
@@ -115,9 +111,9 @@ function DeleteRow({ detail, onDeleted }: { detail: BotDetail; onDeleted: () => 
 				<div className="v2-bot-delete-title">{t("bots.v2.deleteTitle")}</div>
 				<div className="v2-bot-role">{t("bots.v2.deleteHint")}</div>
 			</div>
-			<button type="button" className="v2-bot-btn is-danger" onClick={() => void remove().catch(fail)}>
+			<V2Button size="sm" variant="destructive" onClick={() => void remove().catch(fail)}>
 				{t("bots.v2.deleteButton")}
-			</button>
+			</V2Button>
 		</div>
 	);
 }

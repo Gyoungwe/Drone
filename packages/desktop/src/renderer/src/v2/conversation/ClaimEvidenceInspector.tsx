@@ -5,6 +5,7 @@ import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
+import { Fold, StatusChip, V2Button } from "../primitives";
 import {
 	extractProvenanceFromMessages,
 	formatShortHash,
@@ -56,19 +57,19 @@ function CapsuleTier({ capsule, cwd, t }: { capsule: ProvenanceCapsule; cwd: str
 			{(scriptHref || tableHref) && (
 				<div className="v2-prov-actions">
 					{scriptHref && capsule.scriptPath && (
-						<button
-							type="button"
-							className="v2-prov-chip-btn"
+						<V2Button
+							variant="secondary"
+							size="xs"
 							data-testid="v2-prov-open-script"
 							onClick={() => openLocal(scriptHref, capsule.scriptPath ?? "")}
 						>
 							{t("message.v2.phase4.provenance.openScript")} · {basenameOf(capsule.scriptPath)}
-						</button>
+						</V2Button>
 					)}
 					{tableHref && capsule.tablePath && (
-						<button
-							type="button"
-							className="v2-prov-chip-btn"
+						<V2Button
+							variant="secondary"
+							size="xs"
 							data-testid="v2-prov-open-table"
 							onClick={() =>
 								openLocal(
@@ -82,7 +83,7 @@ function CapsuleTier({ capsule, cwd, t }: { capsule: ProvenanceCapsule; cwd: str
 							{capsule.rowRef
 								? ` (${t("message.v2.phase4.provenance.rowLabel", { row: capsule.rowRef })})`
 								: ""}
-						</button>
+						</V2Button>
 					)}
 				</div>
 			)}
@@ -109,14 +110,16 @@ function HypothesisTier({
 				{hypothesis.planSha256 && (
 					<span title={hypothesis.planSha256}>plan:{formatShortHash(hypothesis.planSha256)}</span>
 				)}
-				<span className="v2-study-badge">{ledgerStatusLabel(hypothesis.ledgerStatus, t)}</span>
+				<StatusChip tone={hypothesis.ledgerStatus === "supported" ? "ok" : "idle"}>
+					{ledgerStatusLabel(hypothesis.ledgerStatus, t)}
+				</StatusChip>
 			</span>
 			{hypothesis.title && <span>{hypothesis.title}</span>}
 			{planHref && hypothesis.planPath && (
 				<div className="v2-prov-actions">
-					<button
-						type="button"
-						className="v2-prov-chip-btn"
+					<V2Button
+						variant="secondary"
+						size="xs"
 						onClick={() =>
 							openPreview({
 								href: planHref,
@@ -127,7 +130,7 @@ function HypothesisTier({
 						}
 					>
 						{t("message.v2.phase4.provenance.openPlan")}
-					</button>
+					</V2Button>
 				</div>
 			)}
 		</div>
@@ -175,16 +178,11 @@ function LiteratureTier({
 			{literature.excerpt && <blockquote className="v2-prov-excerpt">{literature.excerpt}</blockquote>}
 			{(safePdfPath || externalUrl) && (
 				<div className="v2-prov-actions">
-					<button
-						type="button"
-						className="v2-prov-chip-btn"
-						data-testid="v2-prov-open-literature"
-						onClick={handleOpen}
-					>
+					<V2Button variant="secondary" size="xs" data-testid="v2-prov-open-literature" onClick={handleOpen}>
 						{safePdfPath
 							? t("message.v2.phase4.provenance.openLiterature")
 							: t("message.v2.phase4.provenance.openExternal")}
-					</button>
+					</V2Button>
 				</div>
 			)}
 		</div>
@@ -203,14 +201,20 @@ function ProvenanceChainCard({
 	t: T;
 }) {
 	return (
-		<details className="v2-prov-card" open={defaultOpen} data-testid="v2-prov-chain">
-			<summary className="v2-prov-summary">
-				<span className="v2-prov-claim-text">{chain.claim.text}</span>
-				<span className="v2-prov-meta-row">
-					{chain.claim.metric && <span>{chain.claim.metric}</span>}
-					{chain.claim.location && <span>{chain.claim.location}</span>}
+		<Fold
+			className="v2-prov-card"
+			defaultOpen={defaultOpen}
+			testId="v2-prov-chain"
+			summary={
+				<span className="v2-prov-summary">
+					<span className="v2-prov-claim-text">{chain.claim.text}</span>
+					<span className="v2-prov-meta-row">
+						{chain.claim.metric && <span>{chain.claim.metric}</span>}
+						{chain.claim.location && <span>{chain.claim.location}</span>}
+					</span>
 				</span>
-			</summary>
+			}
+		>
 			<div className="v2-prov-tiers">
 				<div className="v2-prov-tier" data-testid="v2-prov-tier-claim">
 					<span className="v2-prov-tier-label">{t("message.v2.phase4.provenance.tierClaim")}</span>
@@ -220,7 +224,7 @@ function ProvenanceChainCard({
 				{chain.hypothesis && <HypothesisTier hypothesis={chain.hypothesis} cwd={cwd} t={t} />}
 				{chain.literature && <LiteratureTier literature={chain.literature} cwd={cwd} t={t} />}
 			</div>
-		</details>
+		</Fold>
 	);
 }
 

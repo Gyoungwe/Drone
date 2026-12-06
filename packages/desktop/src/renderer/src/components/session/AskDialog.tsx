@@ -1,8 +1,8 @@
 import type { AskAnswer, AskDecisionProposal, AskQuestion, AskRequest, AskResponse } from "@drone/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "../../i18n";
-import { ActionSurface } from "../ui/ActionSurface";
-import { Button } from "../ui/Button";
+import { V2Button } from "../../v2/primitives";
+import { EditorialModal } from "../ui/EditorialModal";
 import { PromptKbd } from "../ui/PromptCard";
 import { confirmOptionIndex, isDangerAskOption, isSimpleConfirm, orderedAskOptions } from "./ask-simple";
 import { formatCardText } from "./format-card-text";
@@ -166,28 +166,49 @@ export function AskDialog({
 
 	const simple = isSimpleConfirm(request);
 	const question = request.questions[0];
+	const modalTone = request.kind === "authorization" ? "warn" : "working";
+	const subtitle = request.kind
+		? request.kind === "authorization"
+			? t("ask.authorization")
+			: t("ask.clarification")
+		: undefined;
+	const footerHint =
+		requests.length > 1 ? t("ask.queued", { count: requests.length - 1 }) : t("ask.footerHint");
 	if (simple && question) {
 		const confirmValue = question.options[confirmOptionIndex(request)]?.value;
 		return (
-			<ActionSurface
-				contentRef={dialogRef}
-				ariaLabel={request.title ?? t("ask.title")}
-				tone={request.kind === "authorization" ? "warn" : "accent"}
-				height="fit"
+			<EditorialModal
+				open
+				size="md"
+				title={request.title ?? t("ask.title")}
+				subtitle={subtitle}
+				badgeText={t("ask.eyebrow")}
+				tone={modalTone}
+				showTopAccentBar
 				testId="ask-simple"
+				footerHint={footerHint}
+				footer={orderedAskOptions(request).map((option) => {
+					const confirm = option.value === confirmValue;
+					return (
+						<V2Button
+							key={option.value}
+							size="sm"
+							variant={confirm ? "primary" : isDangerAskOption(option) ? "destructive" : "secondary"}
+							disabled={sending}
+							onClick={() =>
+								void respond({
+									kind: "answer",
+									mode: "submit",
+									answers: { [question.id]: { values: [option.value] } },
+								})
+							}
+						>
+							{option.label}
+						</V2Button>
+					);
+				})}
 			>
-				<div className="border-b border-border px-5 py-4">
-					<p className="text-[11px] font-medium uppercase tracking-[0.08em] text-ink-faint">
-						{t("ask.eyebrow")}
-					</p>
-					<h3 className="mt-1 text-base font-semibold text-ink">{request.title ?? t("ask.title")}</h3>
-					{request.kind && (
-						<p className="mt-1 text-xs text-ink-dim">
-							{request.kind === "authorization" ? t("ask.authorization") : t("ask.clarification")}
-						</p>
-					)}
-				</div>
-				<div className="min-h-0 flex-1 scroll-fade overflow-y-auto px-5 py-4">
+				<div ref={dialogRef}>
 					{proposal && <ProposalProjection proposal={proposal} t={t} />}
 					<p className="whitespace-pre-wrap break-words rounded-lg bg-hover px-3 py-3 text-[13px] leading-relaxed text-ink select-text">
 						{formatCardText(question.prompt)}
@@ -195,37 +216,7 @@ export function AskDialog({
 					<Recommendation question={question} t={t} />
 					{error && <p className="mt-3 text-xs text-err">{error}</p>}
 				</div>
-				<div className="border-t border-border bg-canvas/60 px-5 py-3">
-					<div className="flex items-center justify-between gap-3">
-						<span className="min-w-0 truncate text-[11px] text-ink-faint">
-							{requests.length > 1 ? t("ask.queued", { count: requests.length - 1 }) : t("ask.footerHint")}
-						</span>
-						<div className="flex shrink-0 gap-2">
-							{orderedAskOptions(request).map((option) => {
-								const confirm = option.value === confirmValue;
-								return (
-									<Button
-										key={option.value}
-										size="sm"
-										variant={confirm ? "primary" : "secondary"}
-										tone={!confirm && isDangerAskOption(option) ? "danger" : "default"}
-										disabled={sending}
-										onClick={() =>
-											void respond({
-												kind: "answer",
-												mode: "submit",
-												answers: { [question.id]: { values: [option.value] } },
-											})
-										}
-									>
-										{option.label}
-									</Button>
-								);
-							})}
-						</div>
-					</div>
-				</div>
-			</ActionSurface>
+			</EditorialModal>
 		);
 	}
 
@@ -254,28 +245,41 @@ export function AskDialog({
 		}));
 
 	return (
-		<ActionSurface
-			contentRef={dialogRef}
-			ariaLabel={request.title ?? t("ask.title")}
-			tone={request.kind === "authorization" ? "warn" : "accent"}
+		<EditorialModal
+			open
+			size="lg"
+			title={request.title ?? t("ask.title")}
+			subtitle={
+				<>
+					{subtitle && <span>{subtitle} · </span>}
+					<span>{t("ask.progress", { answered, total: request.questions.length })}</span>
+				</>
+			}
+			badgeText={t("ask.eyebrow")}
+			tone={modalTone}
+			showTopAccentBar
 			testId="ask-dialog"
-			onEscape={() => void respond({ kind: "cancel" })}
+			closeOnBackdropClick={false}
+			onClose={() => void respond({ kind: "cancel" })}
+			footerHint={footerHint}
+			footer={
+				<>
+					<V2Button size="sm" variant="secondary" onClick={() => void respond({ kind: "cancel" })}>
+						{t("common.cancel")}
+						<PromptKbd>Esc</PromptKbd>
+					</V2Button>
+					<V2Button
+						size="sm"
+						variant="primary"
+						disabled={sending || !canSubmit}
+						onClick={() => void respond({ kind: "answer", mode: "submit", answers: drafts })}
+					>
+						{sending ? t("ask.submitting") : t("ask.submit")}
+					</V2Button>
+				</>
+			}
 		>
-			<div className="border-b border-border px-5 py-4">
-				<div className="text-[11px] font-medium uppercase tracking-[0.08em] text-ink-faint">
-					{t("ask.eyebrow")}
-				</div>
-				<h3 className="mt-1 text-base font-semibold text-ink">{request.title ?? t("ask.title")}</h3>
-				{request.kind && (
-					<p className="mt-1 text-xs text-ink-dim">
-						{request.kind === "authorization" ? t("ask.authorization") : t("ask.clarification")}
-					</p>
-				)}
-				<p className="mt-1 text-[12px] text-ink-dim">
-					{t("ask.progress", { answered, total: request.questions.length })}
-				</p>
-			</div>
-			<div className="min-h-0 flex-1 space-y-5 scroll-fade overflow-y-auto px-5 py-4">
+			<div ref={dialogRef} className="space-y-5">
 				{proposal && <ProposalProjection proposal={proposal} t={t} />}
 				{request.questions.map((item, questionIndex) => {
 					const draft = drafts[item.id] ?? {};
@@ -353,29 +357,8 @@ export function AskDialog({
 						</section>
 					);
 				})}
+				{error && <p className="text-xs text-err">{error}</p>}
 			</div>
-			<div className="border-t border-border bg-canvas/60 px-5 py-3">
-				{error && <p className="mb-2 text-xs text-err">{error}</p>}
-				<div className="flex items-center justify-between gap-3">
-					<span className="min-w-0 truncate text-[11px] text-ink-faint">
-						{requests.length > 1 ? t("ask.queued", { count: requests.length - 1 }) : t("ask.footerHint")}
-					</span>
-					<div className="flex shrink-0 gap-2">
-						<Button size="sm" variant="secondary" onClick={() => void respond({ kind: "cancel" })}>
-							{t("common.cancel")}
-							<PromptKbd>Esc</PromptKbd>
-						</Button>
-						<Button
-							size="sm"
-							variant="primary"
-							disabled={sending || !canSubmit}
-							onClick={() => void respond({ kind: "answer", mode: "submit", answers: drafts })}
-						>
-							{sending ? t("ask.submitting") : t("ask.submit")}
-						</Button>
-					</div>
-				</div>
-			</div>
-		</ActionSurface>
+		</EditorialModal>
 	);
 }

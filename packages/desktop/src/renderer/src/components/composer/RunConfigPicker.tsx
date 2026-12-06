@@ -3,7 +3,8 @@ import { useT } from "../../i18n";
 import { clampThinkingLevel, THINKING_LEVELS } from "../../lib/thinking";
 import { useSessionsStore } from "../../stores/sessions";
 import { MODEL_PICKER_FOCUS_EVENT } from "../../v2/conversation/BiosafetyFallbackBanner";
-import { ChevronDownIcon, WarningIcon } from "../icons";
+import { ActionChip } from "../../v2/primitives";
+import { WarningIcon } from "../icons";
 import { ModelPicker } from "./ModelPicker";
 import { PermissionPicker } from "./PermissionPicker";
 import { ThinkingPicker } from "./ThinkingPicker";
@@ -35,7 +36,6 @@ function RunConfigMenu({ menuId, openDown }: { menuId: string; openDown: boolean
 
 function useModelPickerFocus(
 	ref: React.RefObject<HTMLDivElement | null>,
-	triggerRef: React.RefObject<HTMLButtonElement | null>,
 	setOpenDown: (v: boolean) => void,
 	setOpen: (v: boolean) => void,
 ) {
@@ -45,30 +45,18 @@ function useModelPickerFocus(
 				setOpenDown(window.innerHeight - ref.current.getBoundingClientRect().bottom >= 210);
 			}
 			setOpen(true);
-			triggerRef.current?.focus();
+			ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
 		};
 		window.addEventListener(MODEL_PICKER_FOCUS_EVENT, onFocusPicker);
 		return () => window.removeEventListener(MODEL_PICKER_FOCUS_EVENT, onFocusPicker);
-	}, [ref, triggerRef, setOpenDown, setOpen]);
+	}, [ref, setOpenDown, setOpen]);
 }
 
-/**
- * 合并的「模型 · 强度」按钮（ClawsGO 式）：底栏只占一个 pill，点开是菜单，
- * 每行向右展开原有的选择列表（ModelPicker / ThinkingPicker 的 row 变体，逻辑不复制）。
- */
-export function RunConfigPicker() {
-	const t = useT();
-	const [open, setOpen] = useState(false);
-	const [openDown, setOpenDown] = useState(false);
-	const ref = useRef<HTMLDivElement>(null);
-	const triggerRef = useRef<HTMLButtonElement>(null);
-	const menuId = useId();
-	const models = useSessionsStore((s) => s.models);
-	const currentModel = useSessionsStore((s) => s.currentModel);
-	const globalThinking = useSessionsStore((s) => s.thinkingLevel);
-	const activeSession = useSessionsStore((s) => s.sessions.find((x) => x.sessionId === s.activeSessionId));
-	const fullAccess = useSessionsStore((s) => s.permissionModes[s.activeSessionId ?? ""] === "fullAccess");
-
+function useDismissOnOutside(
+	open: boolean,
+	ref: React.RefObject<HTMLDivElement | null>,
+	setOpen: (v: boolean) => void,
+) {
 	useEffect(() => {
 		if (!open) return;
 		const onPointerDown = (e: PointerEvent) => {
@@ -83,10 +71,16 @@ export function RunConfigPicker() {
 			window.removeEventListener("pointerdown", onPointerDown);
 			window.removeEventListener("keydown", onKeyDown);
 		};
-	}, [open]);
+	}, [open, ref, setOpen]);
+}
 
-	useModelPickerFocus(ref, triggerRef, setOpenDown, setOpen);
-
+function useRunConfigSummary() {
+	const t = useT();
+	const models = useSessionsStore((s) => s.models);
+	const currentModel = useSessionsStore((s) => s.currentModel);
+	const globalThinking = useSessionsStore((s) => s.thinkingLevel);
+	const activeSession = useSessionsStore((s) => s.sessions.find((x) => x.sessionId === s.activeSessionId));
+	const fullAccess = useSessionsStore((s) => s.permissionModes[s.activeSessionId ?? ""] === "fullAccess");
 	const effective = activeSession?.model ?? currentModel;
 	const model = effective
 		? models.find((m) => m.provider === effective.provider && m.id === effective.modelId)
@@ -98,12 +92,28 @@ export function RunConfigPicker() {
 	const levelText = (THINKING_LEVELS as readonly string[]).includes(level)
 		? t(`thinkingLevels.${level as (typeof THINKING_LEVELS)[number]}`)
 		: level;
+	return { modelLabel, levelText, fullAccess };
+}
+
+/**
+ * 合并的「模型 · 强度」按钮（ClawsGO 式）：底栏只占一个 pill，点开是菜单，
+ * 每行向右展开原有的选择列表（ModelPicker / ThinkingPicker 的 row 变体，逻辑不复制）。
+ */
+export function RunConfigPicker() {
+	const t = useT();
+	const [open, setOpen] = useState(false);
+	const [openDown, setOpenDown] = useState(false);
+	const ref = useRef<HTMLDivElement>(null);
+	const menuId = useId();
+	const { modelLabel, levelText, fullAccess } = useRunConfigSummary();
+
+	useDismissOnOutside(open, ref, setOpen);
+	useModelPickerFocus(ref, setOpenDown, setOpen);
 
 	const toggle = () => {
 		setOpen((v) => {
 			if (!v && ref.current) {
-				const rect = ref.current.getBoundingClientRect();
-				setOpenDown(window.innerHeight - rect.bottom >= 210);
+				setOpenDown(window.innerHeight - ref.current.getBoundingClientRect().bottom >= 210);
 			}
 			return !v;
 		});
@@ -111,28 +121,32 @@ export function RunConfigPicker() {
 
 	return (
 		<div ref={ref} className="relative flex min-w-0 items-center gap-1" data-testid="run-config-picker">
-			<button
-				ref={triggerRef}
-				type="button"
-				className="flex max-w-[260px] items-center gap-2 rounded-lg px-2 py-1 text-xs text-ink-dim transition-colors hover:bg-hover hover:text-ink"
+			<ActionChip
+				className="max-w-[260px]"
+				active={open}
 				onClick={toggle}
 				aria-expanded={open}
 				aria-controls={menuId}
 				aria-haspopup="menu"
 				title={t("composer.modelGroupHint")}
-			>
-				{fullAccess && (
-					<WarningIcon
-						size={12}
-						className="shrink-0 text-warn"
-						aria-label={t("composer.permissionFullAccess")}
-					/>
-				)}
-				<span className="truncate text-ink-2">{modelLabel}</span>
-				<span aria-hidden="true">·</span>
-				<span className="shrink-0">{levelText}</span>
-				<ChevronDownIcon className={open ? "rotate-180 transition-transform" : "transition-transform"} />
-			</button>
+				icon={
+					fullAccess ? (
+						<WarningIcon
+							size={12}
+							className="shrink-0 text-warn"
+							aria-label={t("composer.permissionFullAccess")}
+						/>
+					) : undefined
+				}
+				label={
+					<>
+						<span className="truncate text-ink-2">{modelLabel}</span>
+						<span aria-hidden="true">·</span>
+						<span className="shrink-0">{levelText}</span>
+					</>
+				}
+				caret
+			/>
 			{open && <RunConfigMenu menuId={menuId} openDown={openDown} />}
 		</div>
 	);

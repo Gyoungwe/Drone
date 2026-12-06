@@ -79,6 +79,8 @@ export function useConfirmHost(): HTMLElement | null {
 	return useContext(ConfirmHostContext)?.host ?? null;
 }
 
+/** 移动端 / 窄屏右栏自动折起与覆盖抽屉断点（px）。 */
+export const SHELL_MOBILE_BREAKPOINT = 767;
 /** 窄窗默认收起断点（px）：仅影响非受控右栏初次挂载是否默认展开；桌面端始终同图层挤压排版。 */
 export const SHELL_COMPACT_BREAKPOINT = 980;
 /** 含内分栏的三栏页面窄窗默认收起断点（px）。 */
@@ -198,6 +200,13 @@ export interface WorkbenchShellProps {
 	className?: string;
 }
 
+function isNarrowMobileShell(el: HTMLDivElement | null): boolean {
+	if (el?.closest(".v2-canvas.is-mobile")) return true;
+	const width =
+		el && el.clientWidth > 0 ? el.clientWidth : typeof window !== "undefined" ? window.innerWidth : 0;
+	return width > 0 && width <= SHELL_MOBILE_BREAKPOINT;
+}
+
 function useShellSideOpen(
 	shellRef: RefObject<HTMLDivElement | null>,
 	compact: boolean,
@@ -207,11 +216,19 @@ function useShellSideOpen(
 	onSideOpenChange: ((open: boolean) => void) | undefined,
 ) {
 	const controlled = sideOpen !== undefined;
-	const [internalOpen, setInternalOpen] = useState(() => defaultSideOpen ?? !compact);
+	const [internalOpen, setInternalOpen] = useState(() => {
+		if (isNarrowMobileShell(null)) return false;
+		return defaultSideOpen ?? !compact;
+	});
 	useLayoutEffect(() => {
-		if (controlled || defaultSideOpen !== undefined) return;
+		if (controlled) return;
 		const el = shellRef.current;
-		if (!el || el.clientWidth <= 0) return;
+		if (!el) return;
+		if (isNarrowMobileShell(el)) {
+			setInternalOpen(false);
+			return;
+		}
+		if (defaultSideOpen !== undefined || el.clientWidth <= 0) return;
 		setInternalOpen(el.clientWidth >= resolveShellBreakpoint(el, compactBreakpoint));
 	}, [compactBreakpoint, controlled, defaultSideOpen, shellRef]);
 	const open = controlled ? sideOpen : internalOpen;

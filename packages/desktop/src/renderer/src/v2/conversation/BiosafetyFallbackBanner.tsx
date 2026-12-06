@@ -1,6 +1,7 @@
 import type { UIMessage } from "@drone/shared";
 import { useT } from "../../i18n";
 import { pushToast } from "../../stores/toasts";
+import { InlineBanner, V2Button } from "../primitives";
 import "./phase4-workbench.css";
 
 /** 聚焦并展开底栏模型选择器的自定义窗口事件（由 RunConfigPicker 监听）。 */
@@ -105,9 +106,18 @@ export function BiosafetyFallbackBanner({
 		pushToast("info", "message.v2.phase4.biosafety.switchedToast");
 	};
 	return (
-		<aside className="v2-biosafety-banner" role="status" data-testid="biosafety-fallback-banner">
+		<InlineBanner
+			tone="warn"
+			testId="biosafety-fallback-banner"
+			className="v2-biosafety-banner"
+			title={t("message.v2.phase4.biosafety.title")}
+			actions={
+				<V2Button size="sm" onClick={handleSwitch} data-testid="biosafety-switch-model">
+					{t("message.v2.phase4.biosafety.switchModel")}
+				</V2Button>
+			}
+		>
 			<div className="v2-biosafety-copy">
-				<span className="v2-biosafety-title">{t("message.v2.phase4.biosafety.title")}</span>
 				<span>
 					{match.signals.length > 0
 						? t("message.v2.phase4.biosafety.body", { signals: match.signals.join(", ") })
@@ -117,14 +127,6 @@ export function BiosafetyFallbackBanner({
 					{t("message.v2.phase4.biosafety.suggested", { models: match.suggestedModels.join(" · ") })}
 				</span>
 			</div>
-			<button
-				type="button"
-				className="v2-study-btn"
-				onClick={handleSwitch}
-				data-testid="biosafety-switch-model"
-			>
-				{t("message.v2.phase4.biosafety.switchModel")}
-			</button>
-		</aside>
+		</InlineBanner>
 	);
 }

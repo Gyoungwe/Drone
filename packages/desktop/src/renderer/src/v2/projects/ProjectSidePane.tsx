@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { getPi } from "../../api";
 import type { SidebarProjectGroupData } from "../../components/workbench/SidebarSessions";
 import { useT } from "../../i18n";
+import { type ChipTone, StatusChip } from "../primitives";
 import { ProjectSideToc } from "./ProjectSessionOutline";
 import { fileActionIn } from "./project-space-actions";
 import { useProjectTrustState } from "./use-project-files";
@@ -113,9 +114,19 @@ export function ProjectSidePane({ group, hosts }: { group: SidebarProjectGroupDa
 									<span className="v2-side-row-title" title={item.title}>
 										{item.title}
 									</span>
-									<span className={`v2-side-badge is-${item.status}`}>
+									<StatusChip
+										tone={
+											(item.status === "done"
+												? "ok"
+												: item.status === "in_progress"
+													? "working"
+													: item.status === "needs_you"
+														? "warn"
+														: "idle") as ChipTone
+										}
+									>
 										{t(`workbench.v2Projects.sideItemStatus.${item.status}`)}
-									</span>
+									</StatusChip>
 								</div>
 								{item.doneMeans && (
 									<p className="v2-side-row-sub" title={item.doneMeans}>

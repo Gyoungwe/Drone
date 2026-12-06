@@ -4,6 +4,7 @@ import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { stripIpcErrorPrefix } from "../../lib/format";
 import { pushToast } from "../../stores/toasts";
+import { MetaTag, V2Button } from "../primitives";
 import { StatusChip, StreamBar } from "../settings/parts";
 
 const errMsg = (e: unknown) => stripIpcErrorPrefix(e instanceof Error ? e.message : String(e));
@@ -37,33 +38,32 @@ function WikiReviewDetail({
 				{preview.sources.length > 0 && (
 					<div className="v2-kn-onboard-chips">
 						{preview.sources.map((src) => (
-							<span key={`${src.path}:${src.startLine}`} className="v2-kn-onboard-chip">
+							<MetaTag key={`${src.path}:${src.startLine}`}>
 								{src.path} L{src.startLine}–{src.endLine}
-							</span>
+							</MetaTag>
 						))}
 					</div>
 				)}
 				<pre className="v2-kn-skel-pre">{preview.after}</pre>
 			</div>
 			<div className="v2-kn-modal-foot">
-				<button
-					type="button"
-					className="v2-cap-btn"
+				<V2Button
+					size="sm"
 					disabled={busy}
 					onClick={() => onDecide("reviewReject")}
 					data-testid="v2-kn-review-reject"
 				>
 					{t("memoryPage.v2.tidy.reviewRejectBtn")}
-				</button>
-				<button
-					type="button"
-					className="v2-cap-btn is-primary"
+				</V2Button>
+				<V2Button
+					size="sm"
+					variant="primary"
 					disabled={busy || !preview.canApply}
 					onClick={() => onDecide("reviewApply")}
 					data-testid="v2-kn-review-apply"
 				>
 					{t("memoryPage.v2.tidy.reviewApplyBtn")}
-				</button>
+				</V2Button>
 			</div>
 		</div>
 	);

@@ -6,11 +6,12 @@ import { buildFileMenu } from "../../components/ui/file-menu";
 import { useT } from "../../i18n";
 import { isDailyCwd } from "../../lib/daily";
 import { useUiStore } from "../../stores/ui";
+import { Fold as PrimitiveFold } from "../primitives";
 import type { OutputFile, OutputFolder } from "./pane-model";
 
 const baseName = (path: string) => path.split(/[\\/]/u).findLast(Boolean) ?? path;
 
-/** 一节：标题 + 折叠箭头（点标题收起 / 展开），右侧可挂小工具；节与节之间一条细线 */
+/** 一节：原生 <details>/<summary> 折叠原语，右侧可挂小工具；节与节之间一条细线 */
 export function Fold(props: {
 	title: string;
 	tool?: ReactNode;
@@ -18,18 +19,15 @@ export function Fold(props: {
 	testId?: string;
 	defaultOpen?: boolean;
 }) {
-	const [open, setOpen] = useState(props.defaultOpen ?? true);
 	return (
-		<section className="v2-fold" data-testid={props.testId}>
-			<div className="v2-fold-head">
-				<button type="button" className="v2-fold-title" aria-expanded={open} onClick={() => setOpen(!open)}>
-					{props.title}
-					<ChevronDownIcon size={12} className={open ? "" : "-rotate-90"} />
-				</button>
-				{props.tool}
-			</div>
-			{open && <div className="v2-fold-body">{props.children}</div>}
-		</section>
+		<PrimitiveFold
+			summary={props.title}
+			trailing={props.tool}
+			defaultOpen={props.defaultOpen ?? true}
+			testId={props.testId}
+		>
+			{props.children}
+		</PrimitiveFold>
 	);
 }
 

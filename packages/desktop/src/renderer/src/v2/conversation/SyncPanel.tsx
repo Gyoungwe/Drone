@@ -4,6 +4,7 @@ import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
+import { CountBadge, V2Button } from "../primitives";
 import { ChainTrajectorySection } from "./ChainTrajectorySection";
 import { ClaimEvidenceInspector, useProvenanceChains } from "./ClaimEvidenceInspector";
 import { ContextView } from "./ContextView";
@@ -76,7 +77,7 @@ function TaskSection({
 				<div className="v2-task-chain" data-testid="v2-pane-chain">
 					<div className="v2-task-subhead">
 						<span>{t("message.v2.panel.chainTitle")}</span>
-						<span className="v2-art-count">{chainNodes.length}</span>
+						<CountBadge count={chainNodes.length} />
 					</div>
 					<ChainTrajectorySection nodes={chainNodes} />
 				</div>
@@ -118,17 +119,22 @@ export function SyncPanel({ run = null }: SyncPanelProps) {
 				tool={
 					mergedFiles.length > 0 ? (
 						<span className="v2-fold-tools">
-							<span className="v2-art-count" data-testid="v2-pane-folders-count">
-								{t("message.v2.deliverables.count", { count: mergedFiles.length })}
-							</span>
-							<button
-								type="button"
-								className="v2-fold-action"
-								onClick={revealFirst}
+							<CountBadge
+								count={t("message.v2.deliverables.count", { count: mergedFiles.length })}
+								testId="v2-pane-folders-count"
+							/>
+							<V2Button
+								variant="ghost"
+								size="xs"
+								onClick={(e) => {
+									e.preventDefault();
+									e.stopPropagation();
+									revealFirst();
+								}}
 								title={t("message.v2.deliverables.openAll")}
 							>
 								{t("message.v2.deliverables.openAll")}
-							</button>
+							</V2Button>
 						</span>
 					) : undefined
 				}
@@ -140,9 +146,7 @@ export function SyncPanel({ run = null }: SyncPanelProps) {
 				title={t("message.v2.phase4.provenance.title")}
 				tool={
 					provenanceChains.length > 0 ? (
-						<span className="v2-art-count">
-							{t("message.v2.phase4.provenance.count", { count: provenanceChains.length })}
-						</span>
+						<CountBadge count={t("message.v2.phase4.provenance.count", { count: provenanceChains.length })} />
 					) : undefined
 				}
 				testId="v2-pane-provenance"

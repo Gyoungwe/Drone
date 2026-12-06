@@ -1,35 +1,6 @@
 /* V2 知识库绑定引导、导航骨架预览与整理 Diff 审核台样式（全语义 Token，不写死明暗色 HEX）。 */
 
-.v2-kn-vault-btn {
-	display: inline-flex;
-	align-items: center;
-	gap: var(--space-2);
-	max-width: min(100%, 54ch);
-	padding: 2px var(--space-3);
-	border: 1px solid var(--color-border);
-	border-radius: 999px;
-	background: var(--color-canvas);
-	color: var(--color-ink-2);
-	font: inherit;
-	font-size: 12px;
-	cursor: pointer;
-	transition:
-		border-color 0.15s var(--ease-editorial),
-		background-color 0.15s var(--ease-editorial);
-}
-
-.v2-kn-vault-btn > [role="status"] {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-
-.v2-kn-vault-btn:hover {
-	border-color: var(--color-ink-dim);
-	background: var(--color-hover);
-}
-
-.v2-kn-vault-btn[data-state="unconfigured"] {
+.v2-kn-vault[data-state="unconfigured"] {
 	border-color: color-mix(in oklab, var(--color-accent) 45%, var(--color-border));
 	background: color-mix(in oklab, var(--color-accent) 8%, var(--color-canvas));
 }
@@ -231,28 +202,6 @@
 	padding: 0;
 }
 
-.v2-kn-check-pill {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	padding: 3px var(--space-2);
-	border: 1px solid var(--color-border);
-	border-radius: 999px;
-	font-size: 12px;
-	color: var(--color-ink-2);
-	cursor: pointer;
-}
-
-.v2-kn-health-strip {
-	display: flex;
-	flex-wrap: wrap;
-	gap: var(--space-2);
-	padding: var(--space-2) var(--space-3);
-	border: 1px solid var(--color-border);
-	border-radius: 8px;
-	background: var(--color-canvas);
-}
-
 .v2-kn-health-card {
 	display: inline-flex;
 	align-items: center;
@@ -356,16 +305,6 @@
 	padding: var(--space-2) var(--space-3);
 	border-bottom: 1px solid var(--color-border);
 	background: var(--color-canvas);
-}
-
-.v2-kn-diff-head .v2-kn-pills {
-	flex: none;
-}
-
-.v2-kn-diff-head .v2-kn-pills > button {
-	white-space: nowrap;
-	flex-shrink: 0;
-	padding: 0 var(--space-2);
 }
 
 .v2-kn-diff-title {
@@ -641,34 +580,4 @@
 	gap: var(--space-2);
 	padding: var(--space-2) 0;
 	border-bottom: 1px solid var(--color-border);
-}
-
-.v2-kn-cap-item {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	height: 28px;
-	padding: 0 var(--space-3);
-	border: 1px solid var(--color-border);
-	border-radius: 999px;
-	background: var(--color-canvas);
-	color: var(--color-ink-2);
-	font: inherit;
-	font-size: 12px;
-	cursor: pointer;
-	transition:
-		border-color 0.15s var(--ease-editorial),
-		background-color 0.15s var(--ease-editorial),
-		color 0.15s var(--ease-editorial);
-}
-
-.v2-kn-cap-item:hover:not(:disabled) {
-	border-color: var(--color-ink-dim);
-	background: var(--color-hover);
-	color: var(--color-ink);
-}
-
-.v2-kn-cap-item:disabled {
-	opacity: 0.55;
-	cursor: default;
 }

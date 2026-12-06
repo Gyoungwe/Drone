@@ -4,7 +4,7 @@ import { getPi } from "../../api";
 import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
-import { Segmented } from "../settings/parts";
+import { Segmented, V2Button } from "../primitives";
 import { TidyPlanTab } from "./TidyPlanTab";
 import { VaultHistoryTab } from "./VaultHistoryTab";
 import { WikiReviewsTab } from "./WikiReviewsTab";
@@ -82,16 +82,16 @@ export function VaultTidyReviewModal({
 				{unbound ? (
 					<div className="v2-kn-empty">
 						<p>{t("memoryPage.v2.tidy.needBindHint")}</p>
-						<button
-							type="button"
-							className="v2-cap-btn is-primary"
+						<V2Button
+							size="sm"
+							variant="primary"
 							onClick={() => {
 								onClose();
 								onOpenBind();
 							}}
 						>
 							{t("memoryPage.v2.vaultUi.onboardPickBtn")}
-						</button>
+						</V2Button>
 					</div>
 				) : tab === "tidy" ? (
 					<TidyPlanTab revision={revision} cwd={cwd} onMutated={onMutated} autoScan={autoScan} />

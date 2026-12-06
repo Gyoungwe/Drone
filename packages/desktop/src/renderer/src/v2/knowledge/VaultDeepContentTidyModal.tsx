@@ -1,9 +1,11 @@
 import type { DecisionModelSettings } from "@drone/shared";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { getPi } from "../../api";
+import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useI18nStore } from "../../i18n";
 import { pushToast } from "../../stores/toasts";
 import { startBotSession } from "../bot-session";
+import { Select, StatusChip, V2Button } from "../primitives";
 import {
 	buildClusterPreview,
 	buildDeepTidyPrompt,
@@ -77,7 +79,7 @@ function DeepTidyFormBody(props: {
 					{isEn ? "Est. tokens" : "估算 Token"}:{" "}
 					<strong className="tabular-nums">~{formatTokens(estimate.estimatedTokens)}</strong>
 				</span>
-				<span className="v2-kn-jev-pill" data-ready={props.jevReady || undefined}>
+				<StatusChip tone={props.jevLoading ? "working" : props.jevReady ? "ok" : "idle"}>
 					{props.jevLoading
 						? isEn
 							? "Checking Jev…"
@@ -87,7 +89,7 @@ function DeepTidyFormBody(props: {
 							: isEn
 								? "Jev not configured"
 								: "Jev 未配置"}
-				</span>
+				</StatusChip>
 			</div>
 			<fieldset className="v2-kn-deep-engines">
 				<legend>{isEn ? "Collaborative Engine" : "协同整理引擎"}</legend>
@@ -129,17 +131,19 @@ function DeepTidyFormBody(props: {
 				</label>
 			</fieldset>
 			<div className="v2-kn-deep-row">
-				<label className="v2-kn-deep-label">
+				<div className="v2-kn-deep-label">
 					<span>{isEn ? "Scope" : "整理范围"}</span>
-					<select
-						className="v2-kn-source-select"
+					<Select
+						size="sm"
+						label={isEn ? "Scope" : "整理范围"}
 						value={props.scope}
-						onChange={(e) => props.setScope(e.target.value as DeepTidyScope)}
-					>
-						<option value="all">{isEn ? "Entire Vault" : "全库"}</option>
-						<option value="subdir">{isEn ? "Specific Subdirectory" : "指定子目录"}</option>
-					</select>
-				</label>
+						options={[
+							{ value: "all", label: isEn ? "Entire Vault" : "全库" },
+							{ value: "subdir", label: isEn ? "Specific Subdirectory" : "指定子目录" },
+						]}
+						onChange={(v) => props.setScope(v as DeepTidyScope)}
+					/>
+				</div>
 				{props.scope === "subdir" && (
 					<input
 						type="text"
@@ -216,10 +220,10 @@ function DeepTidyDialogFooter(props: {
 	onDispatch: () => void;
 }) {
 	return (
-		<div className="v2-kn-dialog-foot">
-			<button
-				type="button"
-				className="v2-cap-btn is-small"
+		<>
+			<V2Button
+				size="sm"
+				variant="secondary"
 				onClick={props.onTogglePreview}
 				data-testid="v2-kn-deep-tidy-preview-btn"
 			>
@@ -230,28 +234,26 @@ function DeepTidyDialogFooter(props: {
 					: props.isEn
 						? "Run Preflight Clusters"
 						: "生成分簇预检"}
-			</button>
-			<div className="v2-kn-dialog-actions">
-				<button type="button" className="v2-cap-btn is-small" onClick={props.onClose}>
-					{props.isEn ? "Cancel" : "取消"}
-				</button>
-				<button
-					type="button"
-					className="v2-cap-btn is-small is-primary"
-					disabled={props.busy || !props.canSubmit}
-					onClick={props.onDispatch}
-					data-testid="v2-kn-deep-tidy-submit"
-				>
-					{props.busy
-						? props.isEn
-							? "Dispatching…"
-							: "正在派发…"
-						: props.isEn
-							? "Start Deep Consolidation"
-							: "派发深度整理任务"}
-				</button>
-			</div>
-		</div>
+			</V2Button>
+			<V2Button size="sm" variant="secondary" onClick={props.onClose}>
+				{props.isEn ? "Cancel" : "取消"}
+			</V2Button>
+			<V2Button
+				size="sm"
+				variant="primary"
+				disabled={props.busy || !props.canSubmit}
+				onClick={props.onDispatch}
+				data-testid="v2-kn-deep-tidy-submit"
+			>
+				{props.busy
+					? props.isEn
+						? "Dispatching…"
+						: "正在派发…"
+					: props.isEn
+						? "Start Deep Consolidation"
+						: "派发深度整理任务"}
+			</V2Button>
+		</>
 	);
 }
 
@@ -330,45 +332,34 @@ function useDeepTidyState(
 	};
 }
 
-/** 原生 <dialog closedby="any"> 深度内容整理弹窗：评估 Token 规模、Jev 聚类预检与 SOP 派发。 */
+/** 深度内容整理弹窗：评估 Token 规模、Jev 聚类预检与 SOP 派发（统一 EditorialModal）。 */
 export function VaultDeepContentTidyModal({ docs, cwd, onClose }: VaultDeepContentTidyModalProps) {
 	const isEn = useI18nStore((s) => s.language === "en");
-	const titleId = useId();
-	const dialogRef = useRef<HTMLDialogElement | null>(null);
 	const s = useDeepTidyState(docs, cwd, isEn, onClose);
-	useEffect(() => {
-		const el = dialogRef.current;
-		if (el && !el.open && typeof el.showModal === "function") el.showModal();
-	}, []);
 	return (
-		<dialog
-			ref={dialogRef}
-			closedby={s.busy ? "none" : "any"}
-			aria-labelledby={titleId}
-			className="v2-kn-native-dialog"
-			data-testid="v2-kn-deep-tidy-modal"
-			onClose={() => !s.busy && onClose()}
+		<EditorialModal
+			open
+			size="lg"
+			title={isEn ? "Deep Content Consolidation" : "深度内容整理（精读重组）"}
+			subtitle={
+				isEn
+					? "Deep-reads full note bodies to merge fragmented topics, deduplicate notes, and draft structured chapters (consumes significant model tokens)."
+					: "深度内容整理会逐篇通读正文以识别重复笔记、合并碎片主题并提炼结构化章节（将消耗较多模型 Token）。"
+			}
+			onClose={s.busy ? undefined : onClose}
+			testId="v2-kn-deep-tidy-modal"
+			footer={
+				<DeepTidyDialogFooter
+					isEn={isEn}
+					showPreview={s.showPreview}
+					busy={s.busy}
+					canSubmit={s.goals.size > 0}
+					onTogglePreview={() => s.setShowPreview((v) => !v)}
+					onClose={onClose}
+					onDispatch={() => void s.dispatchTidy()}
+				/>
+			}
 		>
-			<div className="v2-kn-dialog-head">
-				<div>
-					<h2 id={titleId} className="v2-kn-dialog-title">
-						{isEn ? "Deep Content Consolidation" : "深度内容整理（精读重组）"}
-					</h2>
-					<p className="v2-kn-dialog-sub">
-						{isEn
-							? "Deep-reads full note bodies to merge fragmented topics, deduplicate notes, and draft structured chapters (consumes significant model tokens)."
-							: "深度内容整理会逐篇通读正文以识别重复笔记、合并碎片主题并提炼结构化章节（将消耗较多模型 Token）。"}
-					</p>
-				</div>
-				<button
-					type="button"
-					className="v2-cap-btn is-small"
-					onClick={onClose}
-					aria-label={isEn ? "Close" : "关闭"}
-				>
-					×
-				</button>
-			</div>
 			<DeepTidyFormBody
 				isEn={isEn}
 				engine={s.engine}
@@ -386,15 +377,6 @@ export function VaultDeepContentTidyModal({ docs, cwd, onClose }: VaultDeepConte
 				jevModelLabel={s.jevModelLabel}
 				showPreview={s.showPreview}
 			/>
-			<DeepTidyDialogFooter
-				isEn={isEn}
-				showPreview={s.showPreview}
-				busy={s.busy}
-				canSubmit={s.goals.size > 0}
-				onTogglePreview={() => s.setShowPreview((v) => !v)}
-				onClose={onClose}
-				onDispatch={() => void s.dispatchTidy()}
-			/>
-		</dialog>
+		</EditorialModal>
 	);
 }

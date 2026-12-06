@@ -8,7 +8,7 @@ import type {
 import { useState } from "react";
 import { useT } from "../../i18n";
 import { useHandoffAttentionStore } from "../../stores/handoff-attention";
-import { Button } from "../ui/Button";
+import { V2Button } from "../../v2/primitives";
 import { BotText } from "./BotText";
 import { formatRunTime } from "./bot-format";
 import { HandoffCandidates } from "./HandoffCandidates";
@@ -53,9 +53,9 @@ function HandledButton({ record }: { record: HandoffRecord }) {
 	};
 	return (
 		<div className="mt-2 flex flex-wrap items-center gap-2">
-			<Button size="sm" disabled={busy} onClick={mark}>
+			<V2Button size="sm" variant="secondary" disabled={busy} onClick={mark}>
 				{t("handoffs.waiting.handled")}
-			</Button>
+			</V2Button>
 			<span className="text-[11px] text-ink-faint">{t("handoffs.waiting.handledHint")}</span>
 			{error && (
 				<span className="w-full text-[11px] text-err" role="alert">

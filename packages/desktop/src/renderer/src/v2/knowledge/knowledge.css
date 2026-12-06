@@ -1,5 +1,5 @@
 /* V2 知识与记忆三层工作台（负责人原型 KnowledgeWikiMemoryView）：中栏纸面 + 右侧关联溯源栏，
-   去框化细线、语义 Token、4px 网格。按钮沿用 skills.css（v2-cap-btn），流光沿用 settings.css（v2-set-stream）。
+   去框化细线、语义 Token、4px 网格。按钮统一走 v2/primitives（V2Button），流光沿用 settings.css（v2-set-stream）。
    原型自带的 :root 色板已删除：浅绿底 / 选中底由现有 Token 混色得出，不写死明暗色值。 */
 
 .v2-kn {
@@ -50,10 +50,6 @@
 	color: var(--color-ink-faint);
 }
 
-.v2-kn .v2-cap-btn.is-pill {
-	border-radius: 999px;
-}
-
 /* ── 页头与工具条 ───────────────────────────── */
 
 .v2-kn-head {
@@ -89,50 +85,8 @@
 	border-bottom: 1px solid var(--color-border);
 }
 
-.v2-kn-pills {
-	display: inline-flex;
-	gap: 2px;
-	padding: 2px;
-	border: 1px solid var(--color-border);
-	border-radius: 999px;
-	background: var(--color-canvas);
-}
-
-.v2-kn-pills > button {
-	display: inline-flex;
-	align-items: center;
-	gap: var(--space-2);
-	height: 26px;
-	padding: 0 var(--space-3);
-	border: 0;
-	border-radius: 999px;
-	background: transparent;
-	color: var(--color-ink-2);
-	font: inherit;
-	font-size: 12px;
-	font-weight: 500;
-	cursor: pointer;
-	transition: background-color 0.15s var(--ease-editorial);
-}
-
-.v2-kn-pills > button:hover {
-	background: var(--color-hover);
-}
-
-.v2-kn-pills > button.is-on {
-	background: var(--color-ink);
-	color: var(--color-on-ink);
-}
-
-.v2-kn-pills .v2-kn-num {
-	font-size: 11px;
-	opacity: 0.7;
-}
-
-.v2-kn-pills.is-small > button {
-	height: 22px;
-	padding: 0 var(--space-3);
-	font-size: 11px;
+.v2-kn-toolbar .v2-kn-layer-tabs {
+	border-block-end: 0;
 }
 
 .v2-kn-vault {
@@ -194,45 +148,17 @@
 	gap: var(--space-2);
 }
 
-.v2-kn-chip,
-.v2-kn-tag,
-.v2-kn-ok-tag {
+.v2-kn-tag {
 	display: inline-flex;
 	align-items: center;
 	height: 20px;
 	padding: 0 var(--space-1);
-	border-radius: 5px;
-	font-size: 11px;
-	white-space: nowrap;
-}
-
-.v2-kn-chip {
-	border: 1px solid var(--color-border-strong);
-	background: var(--color-canvas);
-	color: var(--color-ink);
-	font-family: inherit;
-	cursor: pointer;
-	transition:
-		border-color 0.15s var(--ease-editorial),
-		background-color 0.15s var(--ease-editorial);
-}
-
-.v2-kn-chip:hover {
-	border-color: var(--color-ink);
-	background: var(--kn-select);
-}
-
-.v2-kn-tag {
 	border: 1px solid var(--color-border);
+	border-radius: 5px;
 	background: var(--color-canvas);
 	color: var(--color-ink-2);
-}
-
-.v2-kn-ok-tag {
-	background: var(--kn-ok-bg);
-	color: var(--color-ok);
-	font-weight: 500;
-	font-family: var(--v2-font-mono, var(--font-mono));
+	font-size: 11px;
+	white-space: nowrap;
 }
 
 .v2-kn-badge {

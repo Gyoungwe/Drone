@@ -2,6 +2,7 @@ import type { InstitutionalSaveInput, InstitutionalStatus } from "@drone/shared"
 import { useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
+import { V2Button } from "../primitives";
 import { Rows, Segmented, SettingRow, StatusChip } from "../settings/parts";
 
 type Form = Required<InstitutionalSaveInput>;
@@ -106,29 +107,27 @@ export function InstitutionalPanel() {
 				</p>
 			)}
 			<div className="v2-cred-actions">
-				<button
-					type="button"
-					className="v2-cap-btn is-primary"
+				<V2Button
+					size="sm"
+					variant="primary"
 					onClick={() => void getPi().saveInstitutionalConfig(form).then(apply, fail)}
 				>
 					{t("skillsConnections.v2.cred.save")}
-				</button>
-				<button
-					type="button"
-					className="v2-cap-btn"
+				</V2Button>
+				<V2Button
+					size="sm"
 					disabled={!status.electronAvailable}
 					onClick={() => void getPi().openInstitutionalLogin().catch(fail)}
 				>
 					{t("skillsConnections.v2.cred.openLogin")}
-				</button>
-				<button
-					type="button"
-					className="v2-cap-btn"
+				</V2Button>
+				<V2Button
+					size="sm"
 					disabled={!status.session.hasSessionCookies}
 					onClick={() => void getPi().clearInstitutionalSession().then(apply, fail)}
 				>
 					{t("skillsConnections.v2.cred.clearSession")}
-				</button>
+				</V2Button>
 			</div>
 		</div>
 	);

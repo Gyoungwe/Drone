@@ -1,4 +1,5 @@
 import { useT } from "../../i18n";
+import { V2Button } from "../primitives";
 import { GroupHead, MemoryQuote, pickAll, TrashButton, WikiChip } from "./KnParts";
 import type { KbDocument, WikiNode } from "./types";
 import type { KnView } from "./use-kn-view";
@@ -16,9 +17,8 @@ function ExternalOpenButton({
 }) {
 	const t = useT();
 	return (
-		<button
-			type="button"
-			className="v2-cap-btn is-small"
+		<V2Button
+			size="sm"
 			disabled={!vaultReady}
 			title={
 				vaultReady
@@ -29,7 +29,7 @@ function ExternalOpenButton({
 			onClick={onClick}
 		>
 			{t("memoryPage.v2.reader.openExternal")}
-		</button>
+		</V2Button>
 	);
 }
 
@@ -44,9 +44,9 @@ function DocSource({ view, doc }: { view: KnView; doc: KbDocument }) {
 			{reading ? (
 				<span className="v2-kn-reading">{t("memoryPage.v2.inspector.readingNow")}</span>
 			) : (
-				<button type="button" className="v2-cap-btn" onClick={() => view.actions.openReader(doc.id)}>
+				<V2Button size="sm" onClick={() => view.actions.openReader(doc.id)}>
 					{t("memoryPage.v2.inspector.openReader")}
-				</button>
+				</V2Button>
 			)}
 		</section>
 	);
@@ -74,13 +74,9 @@ function DocInspector({ view, doc }: { view: KnView; doc: KbDocument }) {
 					memories.map((m) => <MemoryQuote key={m.id} memory={m} />)
 				)}
 				<div className="v2-kn-row">
-					<button
-						type="button"
-						className="v2-cap-btn is-primary is-round"
-						onClick={() => void view.actions.antExtract(doc)}
-					>
+					<V2Button size="sm" variant="primary" onClick={() => void view.actions.antExtract(doc)}>
 						{t("memoryPage.v2.inspector.antWrite")}
-					</button>
+					</V2Button>
 					<ExternalOpenButton
 						vaultReady={view.vault.kind === "ready"}
 						isPdf={doc.ext === "PDF"}
@@ -152,13 +148,9 @@ function WikiInspector({ view, node }: { view: KnView; node: WikiNode }) {
 					<MemoryQuote key={m.id} memory={m} />
 				))}
 				<div className="v2-kn-row">
-					<button
-						type="button"
-						className="v2-cap-btn is-primary is-round"
-						onClick={() => void view.actions.solidifyNode(node)}
-					>
+					<V2Button size="sm" variant="primary" onClick={() => void view.actions.solidifyNode(node)}>
 						{t(node.solidified ? "memoryPage.v2.inspector.solidifyMore" : "memoryPage.v2.inspector.solidify")}
-					</button>
+					</V2Button>
 					<ExternalOpenButton
 						vaultReady={view.vault.kind === "ready"}
 						onClick={() => void view.actions.openInExternalEditor(node.id)}

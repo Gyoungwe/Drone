@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
+import { InboxIcon } from "../../components/icons";
 import { useT } from "../../i18n";
 import { useItemsStore } from "../../stores/items";
+import { CountBadge } from "../primitives";
 import { type MobileTab, useMobileNavStore } from "./use-mobile-layout";
 
 function navIcon(children: ReactNode) {
@@ -29,13 +31,7 @@ const TAB_ITEMS: readonly {
 	{
 		id: "inbox",
 		labelKey: "mobileV2.nav.inbox",
-		icon: () =>
-			navIcon(
-				<>
-					<polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
-					<path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
-				</>,
-			),
+		icon: () => <InboxIcon size={18} />,
 	},
 	{
 		id: "chat",
@@ -92,9 +88,12 @@ export function MobileTabBar() {
 						<span className="v2-m-tab-icon">
 							{item.icon()}
 							{badge > 0 && (
-								<span className="v2-m-tab-badge" data-testid="v2-mobile-inbox-badge">
-									{badge > 99 ? "99+" : badge}
-								</span>
+								<CountBadge
+									tone="warn"
+									className="v2-m-tab-badge"
+									testId="v2-mobile-inbox-badge"
+									count={badge > 99 ? "99+" : badge}
+								/>
 							)}
 						</span>
 						<span className="v2-m-tab-label">{t(item.labelKey)}</span>

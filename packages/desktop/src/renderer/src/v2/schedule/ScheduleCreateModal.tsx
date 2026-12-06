@@ -1,6 +1,7 @@
 import { BOT_WEEKDAYS, type BotScheduleEntry, type BotSummary } from "@drone/shared";
-import { useEffect, useId, useRef, useState } from "react";
+import { useState } from "react";
 import { cleanSchedule } from "../../components/bots/BotScheduleEditor";
+import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useI18nStore } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import {
@@ -125,8 +126,7 @@ function useScheduleCreateForm(props: ScheduleCreateModalProps) {
 			? form.title.trim().length > 0
 			: Boolean(form.botId) && form.botTask.trim().length > 0);
 
-	const handleSubmit = async (e: React.FormEvent) => {
-		e.preventDefault();
+	const handleSubmit = async () => {
 		if (busy || !canSubmit) return;
 		setBusy(true);
 		try {
@@ -163,7 +163,7 @@ function ScheduleCreateBody(props: {
 }) {
 	const { isEn, editingPlan, bots, form, setField, onStartChange, onModeChange } = props;
 	return (
-		<div className="v2-sch-dialog-body">
+		<div className="flex flex-col gap-3">
 			{!editingPlan && <ScheduleModePills isEn={isEn} mode={form.mode} onMode={onModeChange} />}
 			<ScheduleTimeFields
 				isEn={isEn}
@@ -205,74 +205,54 @@ function ScheduleCreateBody(props: {
 	);
 }
 
-/** 原生 <dialog closedby="any"> 日程快速新建弹窗：支持「手动计划事项」与「添加 Bot 干活」双模式。 */
+/** 日程快速新建弹窗：支持「手动计划事项」与「添加 Bot 干活」双模式（统一 EditorialModal）。 */
 export function ScheduleCreateModal(props: ScheduleCreateModalProps) {
 	const { editingPlan = null, bots, onClose } = props;
 	const isEn = useI18nStore((s) => s.language === "en");
-	const titleId = useId();
-	const dialogRef = useRef<HTMLDialogElement | null>(null);
 	const { form, setField, onStartChange, onModeChange, busy, canSubmit, handleSubmit } =
 		useScheduleCreateForm(props);
-	useEffect(() => {
-		const el = dialogRef.current;
-		if (el && !el.open && typeof el.showModal === "function") el.showModal();
-	}, []);
 	const submitText = scheduleSubmitLabel(isEn, busy, Boolean(editingPlan), form.mode);
+	const title = editingPlan
+		? isEn
+			? "Edit Manual Plan"
+			: "编辑计划事项"
+		: isEn
+			? "New Schedule Item"
+			: "新建日程";
 	return (
-		<dialog
-			ref={dialogRef}
-			closedby={busy ? "none" : "any"}
-			aria-labelledby={titleId}
-			className="v2-sch-dialog"
-			data-testid="v2-schedule-create-modal"
-			onClose={() => {
-				if (!busy) onClose();
-			}}
+		<EditorialModal
+			open
+			size="md"
+			title={title}
+			onClose={busy ? undefined : onClose}
+			onSubmit={() => void handleSubmit()}
+			testId="v2-schedule-create-modal"
+			actions={[
+				{
+					label: isEn ? "Cancel" : "取消",
+					variant: "secondary",
+					disabled: busy,
+					onClick: onClose,
+				},
+				{
+					label: submitText,
+					variant: "primary",
+					type: "submit",
+					disabled: busy || !canSubmit,
+					testId: "v2-schedule-create-submit",
+					onClick: () => undefined,
+				},
+			]}
 		>
-			<form onSubmit={(e) => void handleSubmit(e)}>
-				<div className="v2-sch-dialog-head">
-					<h2 id={titleId} className="v2-sch-dialog-title">
-						{editingPlan
-							? isEn
-								? "Edit Manual Plan"
-								: "编辑计划事项"
-							: isEn
-								? "New Schedule Item"
-								: "新建日程"}
-					</h2>
-					<button
-						type="button"
-						className="v2-cap-btn is-small"
-						disabled={busy}
-						onClick={onClose}
-						aria-label={isEn ? "Close" : "关闭"}
-					>
-						×
-					</button>
-				</div>
-				<ScheduleCreateBody
-					isEn={isEn}
-					editingPlan={editingPlan}
-					bots={bots}
-					form={form}
-					setField={setField}
-					onStartChange={onStartChange}
-					onModeChange={onModeChange}
-				/>
-				<div className="v2-sch-dialog-foot">
-					<button type="button" className="v2-cap-btn is-small" disabled={busy} onClick={onClose}>
-						{isEn ? "Cancel" : "取消"}
-					</button>
-					<button
-						type="submit"
-						className="v2-cap-btn is-small is-primary"
-						disabled={busy || !canSubmit}
-						data-testid="v2-schedule-create-submit"
-					>
-						{submitText}
-					</button>
-				</div>
-			</form>
-		</dialog>
+			<ScheduleCreateBody
+				isEn={isEn}
+				editingPlan={editingPlan}
+				bots={bots}
+				form={form}
+				setField={setField}
+				onStartChange={onStartChange}
+				onModeChange={onModeChange}
+			/>
+		</EditorialModal>
 	);
 }

@@ -1,24 +1,25 @@
 import type { MemoryEntryView } from "@drone/shared";
 import type { ReactNode } from "react";
 import { type MessageKey, useT } from "../../i18n";
-import { Segmented } from "../settings/parts";
+import { Select } from "../primitives";
 import { MEMORY_SORT_MODES, type MemorySortMode, sortMemory, useMemorySort } from "./memory-sort";
 
-/** 记忆排序切换（T805c）：按条数与时间 / 按时间最新 / 按来源条数；复用设置页 Segmented 模板。 */
+/** 记忆排序切换：使用 Select 原语避免与顶层页签、视图分段叠放。 */
 export function MemorySortBar() {
 	const t = useT();
 	const mode = useMemorySort((s) => s.mode);
 	const setMode = useMemorySort((s) => s.setMode);
 	return (
 		<div className="v2-kn-memory-sort" data-testid="v2-kn-memory-sort">
-			<Segmented
+			<Select
+				size="sm"
 				label={t("memoryPage.v2.memory.sort.label")}
 				value={mode}
 				options={MEMORY_SORT_MODES.map((value) => ({
 					value,
 					label: t(`memoryPage.v2.memory.sort.${value}`),
 				}))}
-				onChange={(next: MemorySortMode) => setMode(next)}
+				onChange={(next) => setMode(next as MemorySortMode)}
 			/>
 		</div>
 	);

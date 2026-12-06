@@ -5,6 +5,7 @@ import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
+import { InlineBanner, MetaTag } from "../primitives";
 import { GroupLabel, Rows, Segmented, Select, SettingRow } from "../settings/parts";
 import { type BotMemory, BotMemoryDocCard, docCounts } from "./BotSideMemorySection";
 import type { BotPatch } from "./bot-actions";
@@ -243,7 +244,7 @@ function TitleWithTag({ title, tag }: { title: string; tag: string }) {
 	return (
 		<span className="v2-bot-title-tag">
 			{title}
-			<span className="v2-bot-tag">{tag}</span>
+			<MetaTag>{tag}</MetaTag>
 		</span>
 	);
 }
@@ -283,7 +284,7 @@ export function PermissionSection({
 						/>
 					}
 				>
-					{full && <p className="v2-bot-warn">{t("bots.v2.permWarn", { name: detail.name })}</p>}
+					{full && <InlineBanner tone="warn">{t("bots.v2.permWarn", { name: detail.name })}</InlineBanner>}
 				</SettingRow>
 			</Rows>
 		</>

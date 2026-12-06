@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { useTranscriptStore } from "../../stores/transcript";
+import { CountBadge, V2Button } from "../primitives";
 import type { Live } from "./project-model";
 import { enterSession } from "./project-space-actions";
 import { tocFromJsonl } from "./session-jsonl-toc";
@@ -201,15 +202,15 @@ export function SessionBucketNav({
 export function SessionTocToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
 	const t = useT();
 	return (
-		<button
-			type="button"
-			className="v2-proj-link v2-proj-toc-btn"
+		<V2Button
+			variant="ghost"
+			size="xs"
 			aria-expanded={open}
 			data-testid="v2-proj-session-toc-btn"
 			onClick={onToggle}
 		>
 			{t("workbench.v2Projects.toc.button")} {open ? "▴" : "▾"}
-		</button>
+		</V2Button>
 	);
 }
 
@@ -237,9 +238,7 @@ export function ProjectSideToc({ sessions }: { sessions: readonly SessionMeta[] 
 							>
 								{s.name ?? t("projects.untitled")}
 							</button>
-							<span className="v2-side-badge">
-								{t("workbench.v2Projects.toc.messages", { count: s.messageCount ?? 0 })}
-							</span>
+							<CountBadge count={t("workbench.v2Projects.toc.messages", { count: s.messageCount ?? 0 })} />
 							<SessionTocToggle
 								open={open === s.sessionId}
 								onToggle={() => setOpen(open === s.sessionId ? null : s.sessionId)}

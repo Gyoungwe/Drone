@@ -3,6 +3,7 @@ import { type RefObject, useEffect, useRef } from "react";
 import { useT } from "../../i18n";
 import { TranslationPopover } from "../literature/TranslationPopover";
 import { useInlineTranslation } from "../literature/use-inline-translation";
+import { Select, V2Button } from "../primitives";
 import { HighlightStrip, SelectionFloatBar } from "./ReaderHighlightBar";
 import type { KbDocument } from "./types";
 import type { KnView } from "./use-kn-view";
@@ -29,45 +30,42 @@ function PdfZoomControls({ scale, fitWidth, rendering, onScale, onFitWidth }: Pd
 	const stepDown = () => onScale(ZOOM_STEPS.findLast((s) => s < scale - 0.01) ?? ZOOM_MIN);
 	const stepUp = () => onScale(ZOOM_STEPS.find((s) => s > scale + 0.01) ?? ZOOM_MAX);
 	const isPreset = ZOOM_STEPS.includes(scale as (typeof ZOOM_STEPS)[number]);
+	const options = [
+		...(!isPreset ? [{ value: "custom", label: `${pct}%` }] : []),
+		...ZOOM_STEPS.map((s) => ({ value: String(s), label: `${Math.round(s * 100)}%` })),
+	];
 	return (
 		<div className="v2-kn-row">
-			<button
-				type="button"
-				className="v2-cap-btn is-small"
+			<V2Button
+				size="sm"
 				aria-label={t("memoryPage.v2.wiki.zoomOut")}
 				disabled={scale <= ZOOM_MIN}
 				onClick={stepDown}
 			>
 				−
-			</button>
-			<select
+			</V2Button>
+			<Select
+				size="sm"
 				className="v2-kn-pdf-zoom-select"
-				aria-label={t("memoryPage.v2.reader.zoomSelect")}
+				label={t("memoryPage.v2.reader.zoomSelect")}
 				value={isPreset ? String(scale) : "custom"}
-				onChange={(e) => {
-					const val = Number(e.target.value);
+				options={options}
+				onChange={(next) => {
+					const val = Number(next);
 					if (!Number.isNaN(val)) onScale(val);
 				}}
-			>
-				{!isPreset && <option value="custom">{pct}%</option>}
-				{ZOOM_STEPS.map((s) => (
-					<option key={s} value={String(s)}>
-						{Math.round(s * 100)}%
-					</option>
-				))}
-			</select>
-			<button
-				type="button"
-				className="v2-cap-btn is-small"
+			/>
+			<V2Button
+				size="sm"
 				aria-label={t("memoryPage.v2.wiki.zoomIn")}
 				disabled={scale >= ZOOM_MAX}
 				onClick={stepUp}
 			>
 				+
-			</button>
-			<button type="button" className="v2-cap-btn is-small" aria-pressed={fitWidth} onClick={onFitWidth}>
+			</V2Button>
+			<V2Button size="sm" aria-pressed={fitWidth} onClick={onFitWidth}>
 				{t("memoryPage.v2.reader.fitWidth")}
-			</button>
+			</V2Button>
 			{rendering && (
 				<span className="v2-kn-faint" role="status">
 					{t("memoryPage.v2.reader.pdfRendering")}
@@ -92,25 +90,15 @@ export function PdfToolbar(props: {
 	return (
 		<div className="v2-kn-pdf-bar" role="toolbar" aria-label={t("memoryPage.v2.reader.pdfToolbar")}>
 			<div className="v2-kn-row">
-				<button
-					type="button"
-					className="v2-cap-btn is-small"
-					disabled={page <= 1}
-					onClick={() => onPage(page - 1)}
-				>
+				<V2Button size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>
 					{t("memoryPage.v2.reader.prevPage")}
-				</button>
+				</V2Button>
 				<span className="v2-kn-mono v2-kn-pdf-page-ind" aria-live="polite">
 					{t("memoryPage.v2.reader.pageOf", { page, total: numPages })}
 				</span>
-				<button
-					type="button"
-					className="v2-cap-btn is-small"
-					disabled={page >= numPages}
-					onClick={() => onPage(page + 1)}
-				>
+				<V2Button size="sm" disabled={page >= numPages} onClick={() => onPage(page + 1)}>
 					{t("memoryPage.v2.reader.nextPage")}
-				</button>
+				</V2Button>
 			</div>
 			<PdfZoomControls
 				scale={props.scale}

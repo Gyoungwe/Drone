@@ -1,5 +1,5 @@
-import type { RefObject } from "react";
 import { useI18nStore } from "../../i18n";
+import { PopoverCard } from "../primitives";
 import {
 	type AnnotationMode,
 	type AnnotationToolState,
@@ -11,7 +11,6 @@ import { useLitCopy } from "./literature-copy";
 
 export interface AnnotationPopoverPanelProps {
 	popoverId: string;
-	popoverRef: RefObject<HTMLDivElement | null>;
 	onToggle: (open: boolean) => void;
 	tool: AnnotationToolState;
 	onChange: (next: AnnotationToolState) => void;
@@ -60,7 +59,6 @@ function MorandiSwatchPicker({
 /** 标记工具浮层：高亮 / 下划线（莫兰迪色板 + 三档粗细）/ 文字批注 + 译后自动高亮。 */
 export function AnnotationPopoverPanel({
 	popoverId,
-	popoverRef,
 	onToggle,
 	tool,
 	onChange,
@@ -87,15 +85,13 @@ export function AnnotationPopoverPanel({
 		);
 
 	return (
-		<div
+		<PopoverCard
 			id={popoverId}
-			ref={popoverRef}
-			popover="auto"
+			mode="auto"
 			className="v2-lit-tool-popover is-anchor-annotate"
-			data-testid="lit-annotate-popover"
-			role="dialog"
-			aria-label={copy.mark.label}
-			onToggle={(event) => onToggle(event.newState === "open")}
+			testId="lit-annotate-popover"
+			ariaLabel={copy.mark.label}
+			onOpenChange={onToggle}
 		>
 			<div className="v2-lit-popover-section">
 				<div className="v2-lit-popover-seg">
@@ -157,6 +153,6 @@ export function AnnotationPopoverPanel({
 					<span className="v2-lit-popover-check">{highlightOnTranslate ? "✓" : ""}</span>
 				</button>
 			</div>
-		</div>
+		</PopoverCard>
 	);
 }
