@@ -146,6 +146,23 @@ describe("Jev fallback to the rule layer", () => {
 		expect(existsSync(jevCacheFile(dir))).toBe(false);
 	});
 
+	it("falls back to rules without calling Jev when catalogClassify is false", async () => {
+		const dir = await tempDir();
+		const entry = await skillWithBody(dir);
+		const registry = fakeRegistry({ choice: "bio-databases", confidence: 0.99 });
+		const layer = createModelLayer(dir);
+		layer.current = {
+			registry,
+			settings: {
+				jev: { provider: "typesafe", model: "jev-latest", apiKey: "k", catalogClassify: false },
+				threshold: 0.6,
+			},
+		};
+		const hints = await modelHints(layer, [entry], {}, dir);
+		expect(classifyEntry(entry, {}, hints.get(entry.key)).domainSource).toBe("rule");
+		expect(registry.classify).not.toHaveBeenCalled();
+	});
+
 	it("falls back when the service is offline or times out", async () => {
 		const dir = await tempDir();
 		const entry = await skillWithBody(dir);

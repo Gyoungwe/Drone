@@ -77,8 +77,22 @@ export function isAgentWorking(transcript: SessionTranscriptState): boolean {
 	return transcript.agentActive && (!streaming?.text || hasRunningWork);
 }
 
+function isHiddenRouteMessage(message: UIMessage | undefined): boolean {
+	return Boolean(
+		message &&
+			message.kind === "assistant" &&
+			message.route &&
+			message.route.source !== "jev" &&
+			!message.text &&
+			!message.thinking &&
+			message.tools.length === 0 &&
+			!message.progress &&
+			!message.hostStatus,
+	);
+}
+
 /**
- * 本轮还没有任何可见输出：agent 在跑，但最后一条用户消息之后既没有已提交的消息，
+ * 本轮还没有任何可见输出：agent 在跑，但最后一条用户消息之后既没有已提交的可见消息，
  * 流式容器里也没有思考 / 工具 / 子代理 / 正文。中央大动画只在这段等待里显示——
  * 一旦有内容可读就让位，长任务期间不再盖住工具卡与输出（运行状态由状态行小 orb 表示）。
  */
@@ -92,7 +106,9 @@ export function isAwaitingFirstOutput(transcript: SessionTranscriptState): boole
 			break;
 		}
 	}
-	if (messages.length - 1 > lastUser) return false;
+	for (let i = lastUser + 1; i < messages.length; i++) {
+		if (!isHiddenRouteMessage(messages[i])) return false;
+	}
 	const streaming = transcript.streaming;
 	if (!streaming) return true;
 	return (

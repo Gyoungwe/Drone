@@ -1,6 +1,7 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_DECISION_POINTS } from "@drone/shared";
 import { afterEach, describe, expect, it } from "vitest";
 import { pickLatestJevModel } from "../src/decisions/client";
 import { createDecisionPoint } from "../src/decisions/decision-point";
@@ -109,18 +110,20 @@ describe("probeDecisionModel security & error mapping", () => {
 });
 
 describe("testConnection concurrency", () => {
-	it("does not resurrect resolvedModel when clearApiKey runs while testConnection is in flight", async () => {
+	it("does not resurrect resolvedModel and preserves points when clearApiKey runs while testConnection is in flight", async () => {
 		const { point, started, respond } = await createDelayedPoint("drone-decisions-race-");
+		const customPoints = { catalogClassify: false, turnRouting: true, routineScreening: false };
+		await point.saveSettings({ enabled: true, points: customPoints });
 		const probePromise = point.testConnection();
 		await started;
 		await point.clearApiKey();
 		respond({ data: [{ id: "jev-1.14.0" }] });
 		const res = await probePromise;
 		expect(res.model).toBeUndefined();
-		expect(await point.getSettings()).toEqual({ enabled: true, apiKeySet: false });
+		expect(await point.getSettings()).toEqual({ enabled: true, points: customPoints, apiKeySet: false });
 	});
 
-	it("preserves concurrent saveSettings toggle while testConnection is in flight", async () => {
+	it("preserves concurrent saveSettings toggle and points while testConnection is in flight", async () => {
 		const { point, started, respond } = await createDelayedPoint("drone-decisions-toggle-");
 		const probePromise = point.testConnection();
 		await started;
@@ -130,6 +133,7 @@ describe("testConnection concurrency", () => {
 		expect(res).toMatchObject({ ok: true, enabled: false, model: "jev-1.14.3" });
 		expect(await point.getSettings()).toEqual({
 			enabled: false,
+			points: DEFAULT_DECISION_POINTS,
 			apiKeySet: true,
 			resolvedModel: "jev-1.14.3",
 		});

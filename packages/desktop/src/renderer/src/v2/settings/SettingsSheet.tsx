@@ -116,7 +116,10 @@ function Sheet({ version }: { version: string }) {
 	const t = useT();
 	const category = useSettingsStore((s) => s.category);
 	const jevPendingSeq = useJevSettingsFocus((s) => s.pendingSeq);
-	const close = () => useSettingsStore.getState().setOpen(false);
+	const close = () => {
+		useJevSettingsFocus.getState().ackExpand();
+		useSettingsStore.getState().setOpen(false);
+	};
 	const [{ tab, moved }, setView] = useState(() => resolveSettingsTab(category));
 	const sheetRef = useRef<HTMLDivElement>(null);
 	useDialogLayer(close);

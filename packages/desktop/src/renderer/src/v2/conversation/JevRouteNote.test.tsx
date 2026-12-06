@@ -97,4 +97,16 @@ describe("JevRouteNote", () => {
 		);
 		expect(screen.queryByTestId("v2-jev-route-note")).toBeNull();
 	});
+
+	it("renders route.text as escaped plain text without injecting HTML", () => {
+		const xssRoute: RouteHint = {
+			...jevRoute,
+			text: '<img src=x onerror="window.__xss=1"><script>window.__xss=2</script>',
+		};
+		render(<JevRouteNote route={xssRoute} />);
+		fireEvent.click(screen.getByTestId("v2-jev-route-toggle"));
+		const detail = screen.getByTestId("v2-jev-route-detail");
+		expect(detail.textContent).toBe(xssRoute.text);
+		expect(detail.querySelector("img, script")).toBeNull();
+	});
 });

@@ -84,8 +84,9 @@ describe("DecisionModelSection", () => {
 			apiKeySet: true,
 		});
 
-		render(<DecisionModelSection />);
+		const { unmount } = render(<DecisionModelSection />);
 		await waitFor(() => expect(screen.getByTestId("v2-dm-panel")).toBeTruthy());
+		expect(useJevSettingsFocus.getState().pendingSeq).toBe(0);
 		expect(screen.getByTestId("v2-dm-points-inactive-note").textContent).toContain("开启总开关后生效");
 
 		fireEvent.click(screen.getByTestId("v2-dm-point-turnRouting"));
@@ -96,6 +97,11 @@ describe("DecisionModelSection", () => {
 			});
 			expect(screen.getByTestId("v2-dm-point-turnRouting").getAttribute("aria-checked")).toBe("false");
 		});
+
+		unmount();
+		render(<DecisionModelSection />);
+		await waitFor(() => expect(piMock.getDecisionModelSettings).toHaveBeenCalledTimes(2));
+		expect(screen.queryByTestId("v2-dm-panel")).toBeNull();
 	});
 });
 

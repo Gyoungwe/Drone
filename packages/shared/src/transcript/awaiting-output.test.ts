@@ -33,6 +33,29 @@ describe("isAwaitingFirstOutput (center orb visibility)", () => {
 		expect(isAwaitingFirstOutput(state({ messages: [user, assistant], streaming: streaming() }))).toBe(false);
 	});
 
+	it("stays true for hidden rule/named route hints, and gives way for visible Jev route notes", () => {
+		const ruleRoute = {
+			kind: "assistant",
+			id: "route-hint-1",
+			text: "",
+			thinking: "",
+			tools: [],
+			timestamp: 1,
+			route: { domains: ["genomics"], source: "rule", confidence: 0.9, named: [], text: "hint" },
+		} as never;
+		const jevRoute = {
+			kind: "assistant",
+			id: "route-hint-2",
+			text: "",
+			thinking: "",
+			tools: [],
+			timestamp: 2,
+			route: { domains: ["genomics"], source: "jev", confidence: 0.84, named: [], text: "hint" },
+		} as never;
+		expect(isAwaitingFirstOutput(state({ messages: [user, ruleRoute], streaming: streaming() }))).toBe(true);
+		expect(isAwaitingFirstOutput(state({ messages: [user, jevRoute], streaming: streaming() }))).toBe(false);
+	});
+
 	it("is false when the agent is not running", () => {
 		expect(isAwaitingFirstOutput(state({ messages: [user], agentActive: false }))).toBe(false);
 	});

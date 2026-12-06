@@ -42,6 +42,7 @@ it("ignores other messages and malformed details", () => {
 		{ ...ok, named: "scanpy" },
 	])
 		expect(routeHintDisplay(hint(bad))).toBeNull();
+	expect(routeHintDisplay(hint({ ...ok, confidence: Number.NaN }))).toBeNull();
 	expect(routeHintDisplay(hint(ok, 7))).toBeNull();
 });
 
