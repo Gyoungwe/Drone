@@ -133,13 +133,19 @@ export function filterHistory(rows: readonly HistoryRow[], query: string, botId:
 	);
 }
 
-/** 月历一格里的一次：过去的是实际运行（按结果着色），从现在起是应触发时刻。 */
+/** 月历/周历一格里的一次：过去的是实际运行（按结果着色），从现在起是应触发时刻，或手动计划事项。 */
 export interface DayChip {
 	id: string;
 	at: number;
+	endTime?: string;
 	botId: string;
 	botName: string;
-	tone: "ok" | "warn" | "plan";
+	routineName?: string;
+	title?: string;
+	tone: "ok" | "warn" | "plan" | "manual";
+	kind?: "bot" | "manual";
+	done?: boolean;
+	planId?: string;
 }
 
 /** 解析 bot_wait 截止时刻（毫秒）；无截止或非法返回 null。 */
@@ -192,7 +198,9 @@ export function dayChips(
 			at: row.at,
 			botId: row.botId,
 			botName: row.botName,
+			routineName: row.routineName,
 			tone: warnStatus(row.status) ? ("warn" as const) : ("ok" as const),
+			kind: "bot" as const,
 		})),
 		...upcoming
 			.filter((run) => run.at >= now && items.some((item) => runMatches(item, run)))
@@ -201,7 +209,9 @@ export function dayChips(
 				at: run.at,
 				botId: run.botId,
 				botName: run.botName,
+				routineName: run.routineName,
 				tone: "plan" as const,
+				kind: "bot" as const,
 			})),
 		...waits
 			.filter((wait) => wait.status === "armed")
@@ -211,6 +221,7 @@ export function dayChips(
 				botId: wait.botId,
 				botName: botNames.get(wait.botId) ?? wait.botId,
 				tone: "plan" as const,
+				kind: "bot" as const,
 			})),
 	];
 	const byDay = new Map<number, DayChip[]>();

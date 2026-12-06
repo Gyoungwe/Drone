@@ -6,10 +6,13 @@ import { StreamBar } from "../settings/parts";
 import { WorkbenchShell } from "../shell/WorkbenchShell";
 import "../settings/settings.css";
 import "../skills/skills.css";
+import type { ManualSchedulePlan } from "./manual-plans";
 import { RescheduleWaitModal } from "./RescheduleWaitModal";
-import { DayHeader, type MonthCursor, MonthGrid } from "./ScheduleCalendar";
+import type { CalendarUnit, MonthCursor } from "./ScheduleCalendar";
+import { ScheduleCalendarView } from "./ScheduleCalendarView";
+import { ScheduleCreateModal } from "./ScheduleCreateModal";
 import { type EditorTarget, ScheduleEditor } from "./ScheduleEditor";
-import { HistoryItem, RunDetailModal, ScheduleHistory } from "./ScheduleHistory";
+import { RunDetailModal, ScheduleHistory } from "./ScheduleHistory";
 import { PageHead, type ScheduleTab, SectionLabel, Toolbar } from "./ScheduleParts";
 import { type RowEnv, ScheduleRow } from "./ScheduleRow";
 import {
@@ -20,26 +23,30 @@ import {
 	triggerWaitNowSchedule,
 } from "./schedule-actions";
 import {
-	dayChips,
 	dayStart,
 	filterHistory,
 	filterItems,
 	filterWaits,
 	type HistoryRow,
 	historyRows,
-	itemsOnDay,
 	monthGrid,
 	nextRun,
 	runMatches,
 	type ScheduleItem,
-	waitsOnDay,
 } from "./schedule-model";
 import { useRunNow } from "./use-run-now";
 import { useScheduleData } from "./use-schedule-data";
 import { WaitEventCard, type WaitRowEnv } from "./WaitEventCard";
 import "./schedule.css";
+import "./schedule-week.css";
 
 const EMPTY: UpcomingRun[] = [];
+
+type QuickCreateTarget = {
+	day: number;
+	startTime?: string;
+	editingPlan?: ManualSchedulePlan | null;
+};
 
 /** 「现在」每分钟走一格：下次触发、今天的格子与过去 / 将来的分界跟着动，又不会每次渲染都重查。 */
 function useMinuteClock(): number {
@@ -64,6 +71,7 @@ function useToggle() {
 
 function usePageState(now: number) {
 	const [tab, setTab] = useState<ScheduleTab>("calendar");
+	const [calUnit, setCalUnit] = useState<CalendarUnit>("month");
 	const [query, setQuery] = useState("");
 	const [botId, setBotId] = useState("");
 	const [cursor, setCursor] = useState<MonthCursor>(() => {
@@ -72,10 +80,13 @@ function usePageState(now: number) {
 	});
 	const [selected, setSelected] = useState(() => dayStart(now));
 	const [editor, setEditor] = useState<EditorTarget | null>(null);
+	const [quickCreate, setQuickCreate] = useState<QuickCreateTarget | null>(null);
 	const [detail, setDetail] = useState<HistoryRow | null>(null);
 	return {
 		tab,
 		setTab,
+		calUnit,
+		setCalUnit,
 		query,
 		setQuery,
 		botId,
@@ -86,6 +97,8 @@ function usePageState(now: number) {
 		setSelected,
 		editor,
 		setEditor,
+		quickCreate,
+		setQuickCreate,
 		detail,
 		setDetail,
 	};
@@ -130,7 +143,6 @@ function useWaitControls(onDone: () => void) {
 	return { cancelling, triggering, editingWait, setEditingWait, saving, cancel, triggerNow, saveReschedule };
 }
 
-/** 按搜索词与 bot 过滤：日程条目、bot_wait 等待与运行记录 */
 function useFilteredSchedule(data: ReturnType<typeof useScheduleData>, query: string, botId: string) {
 	const items = useMemo(() => filterItems(data.items, query, botId), [data.items, query, botId]);
 	const waits = useMemo(() => filterWaits(data.waits, query, botId), [data.waits, query, botId]);
@@ -141,7 +153,7 @@ function useFilteredSchedule(data: ReturnType<typeof useScheduleData>, query: st
 	return { items, waits, history };
 }
 
-/** 左侧导航「日程」（负责人设计稿 ScheduleView）：日历 / 列表 / 运行记录，日程存在各 bot 的定义里。 */
+/** 左侧导航「日程」：日历（月/周双视图 + 点击新建）/ 列表 / 运行记录。 */
 export function SchedulePage() {
 	const now = useMinuteClock();
 	const page = usePageState(now);
@@ -195,6 +207,15 @@ export function SchedulePage() {
 				</div>
 				{page.editor && (
 					<ScheduleEditor target={page.editor} bots={editableBots} onClose={() => page.setEditor(null)} />
+				)}
+				{page.quickCreate && (
+					<ScheduleCreateModal
+						initialDay={page.quickCreate.day}
+						initialStartTime={page.quickCreate.startTime}
+						editingPlan={page.quickCreate.editingPlan}
+						bots={editableBots}
+						onClose={() => page.setQuickCreate(null)}
+					/>
 				)}
 				{waitCtrl.editingWait && (
 					<RescheduleWaitModal
@@ -290,8 +311,14 @@ function ScheduleTabBody(props: TabBodyProps) {
 		);
 	}
 	return (
-		<CalendarView
-			page={props.page}
+		<ScheduleCalendarView
+			calUnit={props.page.calUnit}
+			onCalUnit={props.page.setCalUnit}
+			cursor={props.page.cursor}
+			onCursor={props.page.setCursor}
+			selected={props.page.selected}
+			onSelect={props.page.setSelected}
+			query={props.page.query}
 			grid={props.grid}
 			items={props.items}
 			waits={props.waits}
@@ -301,61 +328,10 @@ function ScheduleTabBody(props: TabBodyProps) {
 			row={row}
 			waitRow={waitRow}
 			bots={props.data.bots}
+			onOpenDetail={props.page.setDetail}
+			onQuickCreate={(day, startTime) => props.page.setQuickCreate({ day, startTime })}
+			onEditManualPlan={(plan) => props.page.setQuickCreate({ day: props.page.selected, editingPlan: plan })}
 		/>
-	);
-}
-
-function CalendarView(props: {
-	page: ReturnType<typeof usePageState>;
-	grid: ReturnType<typeof monthGrid>;
-	items: readonly ScheduleItem[];
-	waits: readonly WaitRecord[];
-	upcoming: readonly UpcomingRun[];
-	history: readonly HistoryRow[];
-	now: number;
-	row: (item: ScheduleItem) => ReactNode;
-	waitRow: (wait: WaitRecord) => ReactNode;
-	bots: ReturnType<typeof useScheduleData>["bots"];
-}) {
-	const t = useT();
-	const { page, now } = props;
-	const chips = useMemo(
-		() => dayChips(props.items, props.upcoming, props.history, now, props.waits, props.bots),
-		[props.items, props.upcoming, props.history, now, props.waits, props.bots],
-	);
-	const planned = itemsOnDay(props.items, props.upcoming, page.selected, now);
-	const dayWaits = waitsOnDay(props.waits, page.selected, now);
-	const past = props.history.filter((row) => dayStart(row.at) === page.selected);
-	const totalCount = planned.length + dayWaits.length + past.length;
-	return (
-		<>
-			<MonthGrid
-				cursor={page.cursor}
-				days={props.grid.days}
-				chips={chips}
-				selected={page.selected}
-				now={now}
-				onMonth={page.setCursor}
-				onSelect={page.setSelected}
-			/>
-			<DayHeader
-				day={page.selected}
-				count={totalCount}
-				onCreate={() => page.setEditor({ kind: "create", day: page.selected })}
-			/>
-			{planned.map(props.row)}
-			{dayWaits.map(props.waitRow)}
-			{past.map((row) => (
-				<HistoryItem
-					key={row.id}
-					row={row}
-					bot={props.bots.find((bot) => bot.id === row.botId)}
-					now={now}
-					onOpen={page.setDetail}
-				/>
-			))}
-			{totalCount === 0 && <p className="v2-cap-empty">{t("schedule.v2.dayEmpty")}</p>}
-		</>
 	);
 }
 
