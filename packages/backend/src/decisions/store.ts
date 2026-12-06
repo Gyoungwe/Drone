@@ -82,6 +82,18 @@ export function createDecisionStore(agentDir: () => string) {
 				enabled: next.enabled,
 				...(next.resolvedModel ? { resolvedModel: next.resolvedModel } : {}),
 			}),
+		updateSettings: async (
+			mutator: (current: StoredDecisionSettings) => StoredDecisionSettings,
+		): Promise<StoredDecisionSettings> => {
+			const written = await settings().update((raw) => {
+				const next = mutator(normalizeSettings(raw));
+				return {
+					enabled: next.enabled,
+					...(next.resolvedModel ? { resolvedModel: next.resolvedModel } : {}),
+				};
+			});
+			return normalizeSettings(written);
+		},
 		/** The key is bound to the origin it was saved for (official TypeSafe endpoint by default). */
 		readKey: async (baseUrl = JEV_OFFICIAL_BASE_URL): Promise<string | undefined> => {
 			const entry = (await auth().read())[DECISION_KEY_SLOT] as

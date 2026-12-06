@@ -143,4 +143,31 @@ describe("DecisionModelSection key clear & manual probe", () => {
 			expect(screen.getByTestId("v2-dm-test-fail").textContent).toContain("请求超时");
 		});
 	});
+
+	it("discards stale in-flight connection probe results when toggling enabled state", async () => {
+		let resolveProbe: ((value: DecisionModelConnectionResult) => void) | undefined;
+		piMock.getDecisionModelSettings.mockResolvedValue({ enabled: false, apiKeySet: true });
+		piMock.testDecisionModelConnection.mockImplementation(
+			() =>
+				new Promise<DecisionModelConnectionResult>((resolve) => {
+					resolveProbe = resolve;
+				}),
+		);
+		piMock.saveDecisionModelSettings.mockResolvedValue({ enabled: true, apiKeySet: true });
+
+		render(<DecisionModelSection />);
+		await waitFor(() => expect(piMock.getDecisionModelSettings).toHaveBeenCalledTimes(1));
+
+		fireEvent.click(screen.getByTestId("v2-dm-test-btn"));
+		fireEvent.click(screen.getByRole("button", { name: "启用" }));
+		await waitFor(() => {
+			expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain("已启用 · jev-latest");
+		});
+
+		resolveProbe?.({ ok: true, enabled: false, latencyMs: 50, model: "jev-1.13.0" });
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(screen.queryByTestId("v2-dm-test-ok")).toBeNull();
+		expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain("已启用 · jev-latest");
+	});
 });

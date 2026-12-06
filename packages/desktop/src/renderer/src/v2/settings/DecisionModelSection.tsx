@@ -1,5 +1,5 @@
 import type { DecisionModelConnectionResult, DecisionModelSettings } from "@drone/shared";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { pushToast } from "../../stores/toasts";
@@ -20,45 +20,61 @@ function useDecisionModelState() {
 	const [busy, setBusy] = useState(false);
 	const [testing, setTesting] = useState(false);
 	const [testResult, setTestResult] = useState<DecisionModelConnectionResult | null>(null);
+	const seqRef = useRef(0);
+	const mountedRef = useRef(true);
+	const isCurrent = (seq: number) => mountedRef.current && seq === seqRef.current;
 
 	useEffect(() => {
-		let cancelled = false;
+		mountedRef.current = true;
+		const seq = ++seqRef.current;
 		void Promise.resolve()
 			.then(() => getPi().getDecisionModelSettings())
 			.then((s) => {
-				if (!cancelled) setSettings(s);
+				if (mountedRef.current && seq === seqRef.current) setSettings(s);
 			})
-			.catch(failToast);
+			.catch((error) => {
+				if (mountedRef.current && seq === seqRef.current) failToast(error);
+			});
 		return () => {
-			cancelled = true;
+			mountedRef.current = false;
 		};
 	}, []);
 
 	const runTest = async () => {
+		const seq = ++seqRef.current;
 		setTesting(true);
 		setTestResult(null);
 		try {
 			const result = await getPi().testDecisionModelConnection();
+			if (!isCurrent(seq)) return;
 			setTestResult(result);
 			if (result.ok && result.model) {
 				setSettings((prev) =>
-					prev.resolvedModel === result.model ? prev : { ...prev, resolvedModel: result.model },
+					!prev.apiKeySet || prev.resolvedModel === result.model
+						? prev
+						: { ...prev, resolvedModel: result.model },
 				);
 			}
 		} catch (error) {
-			failToast(error);
+			if (isCurrent(seq)) failToast(error);
 		} finally {
-			setTesting(false);
+			if (isCurrent(seq)) setTesting(false);
 		}
 	};
 
 	const runBusy = (task: () => Promise<void>) => {
 		if (busy) return;
+		seqRef.current += 1;
 		setBusy(true);
+		setTesting(false);
 		setTestResult(null);
 		void task()
-			.catch(failToast)
-			.finally(() => setBusy(false));
+			.catch((error) => {
+				if (mountedRef.current) failToast(error);
+			})
+			.finally(() => {
+				if (mountedRef.current) setBusy(false);
+			});
 	};
 
 	return { settings, setSettings, apiKeyInput, setApiKeyInput, busy, testing, testResult, runTest, runBusy };

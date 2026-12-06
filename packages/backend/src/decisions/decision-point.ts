@@ -124,11 +124,21 @@ function buildEndpoint(deps: DecisionPointDeps, apiKey: string) {
 	};
 }
 
-async function cacheResolvedModel(store: DecisionStore, resolvedModel: string | undefined): Promise<void> {
-	if (!resolvedModel) return;
-	const current = await store.readSettings();
-	if (current.resolvedModel === resolvedModel) return;
-	await store.writeSettings({ enabled: current.enabled, resolvedModel });
+type KeyEpoch = { value: number };
+
+async function cacheResolvedModel(
+	store: DecisionStore,
+	baseUrl: string,
+	resolvedModel: string | undefined,
+	expectedEpoch: number,
+	keyEpoch: KeyEpoch,
+): Promise<void> {
+	if (!resolvedModel || keyEpoch.value !== expectedEpoch) return;
+	if ((await store.readKey(baseUrl)) === undefined) return;
+	if (keyEpoch.value !== expectedEpoch) return;
+	await store.updateSettings((current) =>
+		current.resolvedModel === resolvedModel ? current : { enabled: current.enabled, resolvedModel },
+	);
 }
 
 /** Judge one request: egress, model call or fallback, then one trail record. `force` ignores the off switch. */
@@ -136,6 +146,7 @@ async function judge(
 	deps: DecisionPointDeps,
 	store: DecisionStore,
 	breaker: Breaker,
+	keyEpoch: KeyEpoch,
 	request: DecisionRequest,
 	force: boolean,
 ): Promise<{ decision: Decision; latencyMs: number; resolvedModel?: string }> {
@@ -144,7 +155,9 @@ async function judge(
 	const now = deps.now ?? Date.now;
 	const egress = decisionEgress(request.question, request.input);
 	const started = now();
-	const apiKey = await store.readKey(resolveBaseUrl(deps));
+	const baseUrl = resolveBaseUrl(deps);
+	const epoch = keyEpoch.value;
+	const apiKey = await store.readKey(baseUrl);
 	const paused = force ? undefined : breaker.paused();
 	const outcome: ModelOutcome | undefined = apiKey
 		? (paused ??
@@ -156,7 +169,7 @@ async function judge(
 		: undefined;
 	if (outcome && outcome !== paused) breaker.record(outcome);
 	const resolvedModel = outcome?.ok ? outcome.resolvedModel : undefined;
-	if (resolvedModel) await cacheResolvedModel(store, resolvedModel);
+	if (resolvedModel) await cacheResolvedModel(store, baseUrl, resolvedModel, epoch, keyEpoch);
 	const decision = outcome ? modelDecision(request, outcome) : fallbackDecision(request, "no-key");
 	const latencyMs = Math.max(0, Math.round(now() - started));
 	await store.append({
@@ -180,38 +193,51 @@ async function runConnectionTest(
 	deps: DecisionPointDeps,
 	store: DecisionStore,
 	breaker: Breaker,
+	keyEpoch: KeyEpoch,
 ): Promise<DecisionModelConnectionResult> {
+	const baseUrl = resolveBaseUrl(deps);
+	const epoch = keyEpoch.value;
 	const settings = await store.readSettings();
-	const apiKey = await store.readKey(resolveBaseUrl(deps));
+	const apiKey = await store.readKey(baseUrl);
 	if (!apiKey) return { ok: false, enabled: settings.enabled, latencyMs: 0, reason: "no-key" };
 	const now = deps.now ?? Date.now;
 	const started = now();
 	const probe = await probeDecisionModel(buildEndpoint(deps, apiKey));
 	if (probe.ok) {
-		const model = probe.resolvedModel ?? settings.resolvedModel;
-		await cacheResolvedModel(store, probe.resolvedModel);
+		await cacheResolvedModel(store, baseUrl, probe.resolvedModel, epoch, keyEpoch);
+		const latest = await store.readSettings();
+		const model = keyEpoch.value === epoch ? (probe.resolvedModel ?? latest.resolvedModel) : undefined;
 		return {
 			ok: true,
-			enabled: settings.enabled,
+			enabled: latest.enabled,
 			latencyMs: Math.max(0, Math.round(now() - started)),
 			...(model ? { model } : {}),
 		};
 	}
 	if (!probe.unsupported) {
+		const latest = await store.readSettings();
 		return {
 			ok: false,
-			enabled: settings.enabled,
+			enabled: latest.enabled,
 			latencyMs: Math.max(0, Math.round(now() - started)),
 			reason: probe.reason,
 		};
 	}
 	const fallbackProbe = { question: "tool-risk.v1", input: { toolName: "bash", command: "ls" } } as const;
-	const { decision, latencyMs, resolvedModel } = await judge(deps, store, breaker, fallbackProbe, true);
+	const { decision, latencyMs, resolvedModel } = await judge(
+		deps,
+		store,
+		breaker,
+		keyEpoch,
+		fallbackProbe,
+		true,
+	);
+	const latest = await store.readSettings();
 	const ok = decision.source === "model" || decision.reason === "low-confidence";
-	const model = resolvedModel ?? settings.resolvedModel;
+	const model = keyEpoch.value === epoch ? (resolvedModel ?? latest.resolvedModel) : undefined;
 	return {
 		ok,
-		enabled: settings.enabled,
+		enabled: latest.enabled,
 		latencyMs,
 		...(ok && model ? { model } : {}),
 		...(ok ? {} : { reason: decision.reason }),
@@ -225,6 +251,7 @@ async function runConnectionTest(
 export function createDecisionPoint(deps: DecisionPointDeps): DecisionPoint {
 	const store = createDecisionStore(deps.agentDir);
 	const breaker = createBreaker(deps.now ?? Date.now);
+	const keyEpoch: KeyEpoch = { value: 0 };
 	const baseUrl = resolveBaseUrl(deps);
 	const view = async (): Promise<DecisionModelSettings> => {
 		const settings = await store.readSettings();
@@ -235,29 +262,30 @@ export function createDecisionPoint(deps: DecisionPointDeps): DecisionPoint {
 		};
 	};
 	return {
-		decide: async (request) => (await judge(deps, store, breaker, request, false)).decision,
+		decide: async (request) => (await judge(deps, store, breaker, keyEpoch, request, false)).decision,
 		getSettings: view,
 		saveSettings: async (input) => {
-			const current = await store.readSettings();
-			await store.writeSettings({
+			await store.updateSettings((current) => ({
 				enabled: input.enabled,
 				...(current.resolvedModel ? { resolvedModel: current.resolvedModel } : {}),
-			});
+			}));
 			return view();
 		},
 		setApiKey: async (key) => {
 			const trimmed = key.trim();
 			if (!trimmed) throw new Error("Decision model API key cannot be empty");
+			keyEpoch.value += 1;
 			await store.writeKey(trimmed, baseUrl);
+			await store.updateSettings((current) => ({ enabled: current.enabled }));
 			return view();
 		},
 		clearApiKey: async () => {
+			keyEpoch.value += 1;
 			await store.clearKey();
-			const current = await store.readSettings();
-			await store.writeSettings({ enabled: current.enabled });
+			await store.updateSettings((current) => ({ enabled: current.enabled }));
 			return view();
 		},
 		// Runs even while disabled so the user can verify key validity and resolved model before enabling.
-		testConnection: () => runConnectionTest(deps, store, breaker),
+		testConnection: () => runConnectionTest(deps, store, breaker, keyEpoch),
 	};
 }

@@ -108,14 +108,27 @@ function readModelString(payload: unknown): string | undefined {
 	return typeof model === "string" && model.trim() ? model.trim() : undefined;
 }
 
+function parseJevParts(id: string): { numeric: boolean; parts: number[]; prerelease: boolean } {
+	const raw = id.replace(/^jev-/i, "");
+	const match = /^(\d+(?:\.\d+)*)(?:([-+].+))?$/.exec(raw);
+	if (!match?.[1]) return { numeric: false, parts: [], prerelease: true };
+	return {
+		numeric: true,
+		parts: match[1].split(".").map(Number),
+		prerelease: Boolean(match[2]),
+	};
+}
+
 function compareJevVersion(a: string, b: string): number {
-	const partsA = a.replace(/^jev-/, "").split(".").map(Number);
-	const partsB = b.replace(/^jev-/, "").split(".").map(Number);
-	const len = Math.max(partsA.length, partsB.length);
+	const pa = parseJevParts(a);
+	const pb = parseJevParts(b);
+	if (pa.numeric !== pb.numeric) return pa.numeric ? -1 : 1;
+	const len = Math.max(pa.parts.length, pb.parts.length);
 	for (let i = 0; i < len; i++) {
-		const diff = (partsB[i] ?? 0) - (partsA[i] ?? 0);
-		if (Number.isFinite(diff) && diff !== 0) return diff;
+		const diff = (pb.parts[i] ?? 0) - (pa.parts[i] ?? 0);
+		if (diff !== 0) return diff;
 	}
+	if (pa.prerelease !== pb.prerelease) return pa.prerelease ? 1 : -1;
 	return b.localeCompare(a);
 }
 
@@ -139,8 +152,8 @@ export function pickLatestJevModel(payload: unknown): string | undefined {
 			}
 			return "";
 		})
-		.filter((id) => /^jev-/i.test(id));
-	const concrete = ids.filter((id) => id !== "jev-latest");
+		.filter((id) => /^jev-\S+/i.test(id));
+	const concrete = ids.filter((id) => id.toLowerCase() !== "jev-latest");
 	if (concrete.length > 0) return concrete.sort(compareJevVersion)[0];
 	return ids[0];
 }
@@ -162,8 +175,10 @@ export async function probeDecisionModel(endpoint: DecisionEndpoint): Promise<Pr
 		});
 		if (response.status === 404 || response.status === 405) return { ok: false, unsupported: true };
 		if (!response.ok) return { ok: false, reason: "http-error", status: response.status };
-		const body = await response.json().catch(() => null);
-		if (body === null) return { ok: false, reason: "malformed", status: response.status };
+		const body: unknown = await response.json().catch(() => null);
+		if (typeof body !== "object" || body === null) {
+			return { ok: false, reason: "malformed", status: response.status };
+		}
 		return { ok: true, resolvedModel: pickLatestJevModel(body) };
 	} catch {
 		return signal.aborted ? { ok: false, reason: "timeout" } : { ok: false, reason: "network" };
