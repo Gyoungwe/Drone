@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useT } from "../../i18n";
 import type { PaperSection } from "./literature-sections";
 import type { TrailEntry } from "./use-reading-trail";
@@ -9,6 +9,7 @@ export interface LiteratureOutlineBoxProps {
 	isPdf: boolean;
 	numPages: number | null;
 	currentPage: number;
+	expandSectionsNonce?: number;
 	onFocusEntry: (entry: TrailEntry) => void;
 	onJumpSource: (pageOrRange: string, text: string) => void;
 	onJumpSection: (section: PaperSection) => void;
@@ -127,8 +128,19 @@ function SectionList({
 export function LiteratureOutlineBox(props: LiteratureOutlineBoxProps) {
 	const t = useT();
 	const [mode, setMode] = useState<OutlineMode>("trail");
+	const [open, setOpen] = useState(true);
+	useEffect(() => {
+		if (!props.expandSectionsNonce) return;
+		setOpen(true);
+		setMode("sections");
+	}, [props.expandSectionsNonce]);
 	return (
-		<details className="v2-lit-outline" open data-testid="lit-outline-box">
+		<details
+			className="v2-lit-outline"
+			open={open}
+			onToggle={(e) => setOpen(e.currentTarget.open)}
+			data-testid="lit-outline-box"
+		>
 			<summary className="v2-lit-outline-summary">{t("literature.trail.outlineTitle")}</summary>
 			<fieldset className="v2-lit-outline-modes" aria-label={t("literature.trail.outlineTitle")}>
 				<button

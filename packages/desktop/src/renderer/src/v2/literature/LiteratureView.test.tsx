@@ -183,12 +183,13 @@ describe("TranslationModelChip & LiteratureView", () => {
 		});
 		render(<LiteratureView />);
 		await waitFor(() => expect(screen.getByTestId("lit-md-canvas")).toBeTruthy());
-		expect(screen.getByTestId("lit-auto-translate-toggle")).toBeTruthy();
+		expect(screen.getByTestId("lit-tool-annotate")).toBeTruthy();
+		expect(screen.getByTestId("lit-tool-translate")).toBeTruthy();
+		expect(screen.getByTestId("lit-tool-parallel")).toBeTruthy();
 		expect(screen.getByTestId("lit-translation-model-chip")).toBeTruthy();
 		expect(screen.getByTestId("lit-ask-dragonfly-btn")).toBeTruthy();
 		expect(screen.getByTestId("lit-side-notes")).toBeTruthy();
 	});
-
 	it("renders 4th default model row in Settings ProvidersTab and syncs with TranslationModelChip", async () => {
 		useSettingsStore.setState({ providers: [], refresh: vi.fn(async () => undefined) });
 		const pi = installMockPi({

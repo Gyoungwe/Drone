@@ -1,0 +1,283 @@
+import {
+	GlobalWorkerOptions,
+	getDocument,
+	type PDFDocumentProxy,
+	type PDFPageProxy,
+	type RenderTask,
+	Util,
+} from "pdfjs-dist";
+import PdfWorker from "pdfjs-dist/build/pdf.worker.mjs?worker";
+import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import { getPi } from "../../api";
+import type { PdfTextSpan } from "../knowledge/use-pdf-reader";
+
+/**
+ * 文献专用 PDF 渲染 Hook（根治目录跳页重影）：
+ * - 维护活跃 RenderTask 引用与单调递增 generation token；
+ * - 切页/缩放前必须先 cancel() 并 await 旧 task.promise 彻底结束；
+ * - 立即清空旧 spans，重置 canvas 尺寸并 clearRect 后再绘制新一帧。
+ */
+
+const workerState: { port: Worker | null } = { port: null };
+
+export function ensureLitPdfWorker(): void {
+	if (workerState.port || typeof Worker === "undefined") return;
+	workerState.port = new PdfWorker();
+	GlobalWorkerOptions.workerPort = workerState.port;
+}
+
+export function decodeLitPdfData(src: string): Uint8Array {
+	const comma = src.indexOf(",");
+	const encoded = comma >= 0 ? src.slice(comma + 1) : src;
+	const binary = atob(encoded);
+	const bytes = new Uint8Array(binary.length);
+	for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+	return bytes;
+}
+
+async function extractTextSpans(
+	pdfPage: PDFPageProxy,
+	viewport: ReturnType<PDFPageProxy["getViewport"]>,
+): Promise<PdfTextSpan[]> {
+	const content = await pdfPage.getTextContent();
+	const spans: PdfTextSpan[] = [];
+	content.items.forEach((item, idx) => {
+		if (!("str" in item) || !item.str.trim()) return;
+		const tx = Util.transform(viewport.transform, item.transform);
+		const fontSize = Math.max(8, Math.hypot(tx[2] ?? 0, tx[3] ?? 0));
+		spans.push({
+			key: `${idx}:${item.str.slice(0, 12)}`,
+			str: item.str,
+			left: tx[4] ?? 0,
+			top: (tx[5] ?? 0) - fontSize,
+			fontSize,
+			width: Math.max(0, item.width * viewport.scale),
+		});
+	});
+	return spans;
+}
+
+function useLitPdfDocument(
+	pdfPath: string,
+	resolveRoot: (() => Promise<string | null>) | undefined,
+	unavailableMsg: string,
+) {
+	const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
+	const [loading, setLoading] = useState(true);
+	const [error, setError] = useState<string | null>(null);
+
+	useEffect(() => {
+		let cancelled = false;
+		let loadingTask: ReturnType<typeof getDocument> | null = null;
+		setPdf(null);
+		setLoading(true);
+		setError(null);
+		void Promise.resolve(resolveRoot ? resolveRoot() : null)
+			.then((root) => getPi().previewFile(pdfPath, root ?? undefined, false))
+			.then((res) => {
+				if (cancelled) return;
+				if (!res.data) throw new Error(unavailableMsg);
+				ensureLitPdfWorker();
+				loadingTask = getDocument({ data: decodeLitPdfData(res.data) });
+				return loadingTask.promise;
+			})
+			.then((document) => {
+				if (!document) return;
+				if (cancelled) {
+					void document.cleanup().catch(() => undefined);
+					return;
+				}
+				setPdf(document);
+				setLoading(false);
+			})
+			.catch((reason: unknown) => {
+				if (!cancelled) {
+					setLoading(false);
+					setError(reason instanceof Error ? reason.message : String(reason));
+				}
+			});
+		return () => {
+			cancelled = true;
+			if (loadingTask) void loadingTask.destroy().catch(() => undefined);
+		};
+	}, [pdfPath, resolveRoot, unavailableMsg]);
+
+	return { pdf, loading, error, setError };
+}
+
+function normalizePage(page: number): number {
+	return Number.isFinite(page) && page >= 1 ? Math.floor(page) : 1;
+}
+
+/** 取消并等待上一个 RenderTask 彻底结束后再清空画布并渲染新页，防止并发绘制产生重影。 */
+export function useGhostFreePdfRender(opts: {
+	pdf: PDFDocumentProxy | null;
+	page: number;
+	scale: number;
+	fitWidth: boolean;
+	canvasRef: RefObject<HTMLCanvasElement | null>;
+	computeFitScale: (w: number) => number;
+	onBaseWidth: (w: number) => void;
+	onScaleSync: (s: number) => void;
+	onError: (msg: string) => void;
+}) {
+	const { pdf, page, scale, fitWidth, canvasRef, computeFitScale, onBaseWidth, onScaleSync, onError } = opts;
+	const [pageSize, setPageSize] = useState({ width: 612, height: 792 });
+	const [spans, setSpans] = useState<PdfTextSpan[]>([]);
+	const [rendering, setRendering] = useState(false);
+	const activeTaskRef = useRef<RenderTask | null>(null);
+	const genRef = useRef(0);
+	const callbacksRef = useRef({ computeFitScale, onBaseWidth, onScaleSync, onError });
+	callbacksRef.current = { computeFitScale, onBaseWidth, onScaleSync, onError };
+
+	useEffect(() => {
+		if (!pdf || !canvasRef.current) return;
+		const gen = ++genRef.current;
+		const safePage = Math.min(Math.max(1, page), Math.max(1, pdf.numPages));
+		setRendering(true);
+		setSpans([]);
+
+		const run = async () => {
+			const prevTask = activeTaskRef.current;
+			if (prevTask) {
+				activeTaskRef.current = null;
+				try {
+					prevTask.cancel();
+				} catch {
+					// ignore already-settled task
+				}
+				await prevTask.promise.catch(() => undefined);
+			}
+			if (genRef.current !== gen || !canvasRef.current) return;
+
+			const pdfPage: PDFPageProxy = await pdf.getPage(safePage);
+			if (genRef.current !== gen || !canvasRef.current) return;
+
+			const base = pdfPage.getViewport({ scale: 1 });
+			callbacksRef.current.onBaseWidth(base.width);
+			const eff = fitWidth ? callbacksRef.current.computeFitScale(base.width) : scale;
+			if (fitWidth && Math.abs(eff - scale) > 0.02) callbacksRef.current.onScaleSync(eff);
+
+			const viewport = pdfPage.getViewport({ scale: eff });
+			const dpr = window.devicePixelRatio || 1;
+			const canvas = canvasRef.current;
+			canvas.width = Math.floor(viewport.width * dpr);
+			canvas.height = Math.floor(viewport.height * dpr);
+			canvas.style.width = `${viewport.width}px`;
+			canvas.style.height = `${viewport.height}px`;
+			setPageSize({ width: viewport.width, height: viewport.height });
+
+			const ctx = canvas.getContext("2d");
+			if (!ctx) throw new Error("Canvas 2D context is unavailable");
+			ctx.setTransform(1, 0, 0, 1, 0, 0);
+			ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+			const task = pdfPage.render({
+				canvas,
+				canvasContext: ctx,
+				viewport,
+				...(dpr !== 1 ? { transform: [dpr, 0, 0, dpr, 0, 0] } : {}),
+			});
+			activeTaskRef.current = task;
+
+			const [textSpans] = await Promise.all([extractTextSpans(pdfPage, viewport), task.promise]);
+			if (activeTaskRef.current === task) activeTaskRef.current = null;
+			if (genRef.current !== gen) return;
+			setSpans(textSpans);
+			setRendering(false);
+		};
+
+		void run().catch((reason: unknown) => {
+			if (genRef.current === gen && (reason as { name?: string })?.name !== "RenderingCancelledException") {
+				setRendering(false);
+				callbacksRef.current.onError(reason instanceof Error ? reason.message : String(reason));
+			}
+		});
+
+		return () => {
+			genRef.current += 1;
+			const task = activeTaskRef.current;
+			if (task) {
+				try {
+					task.cancel();
+				} catch {
+					// ignore
+				}
+			}
+		};
+	}, [pdf, page, scale, fitWidth, canvasRef]);
+
+	return { pageSize, spans, rendering };
+}
+
+export function useLitPdfReaderState(
+	pdfPath: string,
+	resolveRoot: (() => Promise<string | null>) | undefined,
+	unavailableMsg: string,
+	stageRef: RefObject<HTMLDivElement | null>,
+	canvasRef: RefObject<HTMLCanvasElement | null>,
+	initialPage = 1,
+) {
+	const [page, setPage] = useState(() => normalizePage(initialPage));
+	const [scale, setScale] = useState(1);
+	const [fitWidth, setFitWidth] = useState(true);
+	const [baseWidth, setBaseWidth] = useState(612);
+
+	useEffect(() => {
+		void pdfPath;
+		setPage(normalizePage(initialPage));
+	}, [pdfPath, initialPage]);
+
+	const { pdf, loading, error, setError } = useLitPdfDocument(pdfPath, resolveRoot, unavailableMsg);
+
+	const computeFitScale = useCallback(
+		(naturalWidth: number) => {
+			const stageWidth = stageRef.current?.clientWidth || 720;
+			const usable = Math.max(220, stageWidth - 28);
+			return Math.min(2.5, Math.max(0.45, Math.round((usable / naturalWidth) * 100) / 100));
+		},
+		[stageRef],
+	);
+
+	useEffect(() => {
+		const el = stageRef.current;
+		if (!pdf || !fitWidth || !el || typeof ResizeObserver === "undefined") return;
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		const observer = new ResizeObserver(() => {
+			if (timer) clearTimeout(timer);
+			timer = setTimeout(() => {
+				const next = computeFitScale(baseWidth);
+				setScale((prev) => (Math.abs(next - prev) > 0.03 ? next : prev));
+			}, 80);
+		});
+		observer.observe(el);
+		return () => {
+			if (timer) clearTimeout(timer);
+			observer.disconnect();
+		};
+	}, [baseWidth, computeFitScale, fitWidth, stageRef, pdf]);
+
+	const render = useGhostFreePdfRender({
+		pdf,
+		page,
+		scale,
+		fitWidth,
+		canvasRef,
+		computeFitScale,
+		onBaseWidth: setBaseWidth,
+		onScaleSync: setScale,
+		onError: setError,
+	});
+
+	const onScale = useCallback((next: number) => {
+		setFitWidth(false);
+		setScale(next);
+	}, []);
+
+	const onFitWidth = useCallback(() => {
+		setFitWidth(true);
+		setScale(computeFitScale(baseWidth));
+	}, [baseWidth, computeFitScale]);
+
+	return { pdf, loading, error, page, setPage, scale, fitWidth, onScale, onFitWidth, ...render };
+}

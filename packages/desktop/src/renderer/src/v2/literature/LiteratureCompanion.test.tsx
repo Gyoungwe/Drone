@@ -176,6 +176,7 @@ describe("T804b path scoping & companion concurrency guards", () => {
 describe("T805b highlight-on-translate, jump-to-source and outline", () => {
 	it("marks translated sentences only while 译后高亮 is on and persists the toggle", async () => {
 		await openPaperOne();
+		fireEvent.click(screen.getByTestId("lit-tool-annotate"));
 		const toggle = screen.getByTestId("lit-highlight-on-translate-toggle");
 		expect(toggle.getAttribute("aria-pressed")).toBe("true");
 		stubSelection("Body text");
@@ -324,7 +325,7 @@ describe("T829 Literature Bookshelf home & reader switching", () => {
 		expect(screen.getByTestId("lit-shelf-card-notes").textContent).toContain("2 条笔记");
 		expect(screen.getByTestId("lit-continue-reading").textContent).toContain("TOX Exhaustion");
 
-		fireEvent.click(screen.getByTestId("lit-shelf-filter-pdf"));
+		fireEvent.click(screen.getByTestId("lit-shelf-filter-journal"));
 		expect(screen.getAllByTestId("lit-shelf-card")).toHaveLength(1);
 		fireEvent.click(screen.getByTestId("lit-shelf-filter-all"));
 		fireEvent.change(screen.getByTestId("lit-shelf-search"), { target: { value: "spatial" } });
