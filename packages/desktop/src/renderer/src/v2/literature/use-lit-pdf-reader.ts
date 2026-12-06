@@ -109,6 +109,59 @@ function normalizePage(page: number): number {
 	return Number.isFinite(page) && page >= 1 ? Math.floor(page) : 1;
 }
 
+async function renderSinglePdfPage(args: {
+	pdf: PDFDocumentProxy;
+	safePage: number;
+	scale: number;
+	fitWidth: boolean;
+	canvas: HTMLCanvasElement;
+	activeTaskRef: RefObject<RenderTask | null>;
+	isStale: () => boolean;
+	callbacks: {
+		computeFitScale: (w: number) => number;
+		onBaseWidth: (w: number) => void;
+		onScaleSync: (s: number) => void;
+	};
+}): Promise<{ width: number; height: number; spans: PdfTextSpan[] } | null> {
+	const prevTask = args.activeTaskRef.current;
+	if (prevTask) {
+		args.activeTaskRef.current = null;
+		try {
+			prevTask.cancel();
+		} catch {
+			// ignore already-settled task
+		}
+		await prevTask.promise.catch(() => undefined);
+	}
+	if (args.isStale()) return null;
+	const pdfPage: PDFPageProxy = await args.pdf.getPage(args.safePage);
+	if (args.isStale()) return null;
+	const base = pdfPage.getViewport({ scale: 1 });
+	args.callbacks.onBaseWidth(base.width);
+	const eff = args.fitWidth ? args.callbacks.computeFitScale(base.width) : args.scale;
+	if (args.fitWidth && Math.abs(eff - args.scale) > 0.02) args.callbacks.onScaleSync(eff);
+	const viewport = pdfPage.getViewport({ scale: eff });
+	const dpr = window.devicePixelRatio || 1;
+	args.canvas.width = Math.floor(viewport.width * dpr);
+	args.canvas.height = Math.floor(viewport.height * dpr);
+	args.canvas.style.width = `${viewport.width}px`;
+	args.canvas.style.height = `${viewport.height}px`;
+	const ctx = args.canvas.getContext("2d");
+	if (!ctx) throw new Error("Canvas 2D context is unavailable");
+	ctx.setTransform(1, 0, 0, 1, 0, 0);
+	ctx.clearRect(0, 0, args.canvas.width, args.canvas.height);
+	const task = pdfPage.render({
+		canvas: args.canvas,
+		canvasContext: ctx,
+		viewport,
+		...(dpr !== 1 ? { transform: [dpr, 0, 0, dpr, 0, 0] } : {}),
+	});
+	args.activeTaskRef.current = task;
+	const [spans] = await Promise.all([extractTextSpans(pdfPage, viewport), task.promise]);
+	if (args.activeTaskRef.current === task) args.activeTaskRef.current = null;
+	return args.isStale() ? null : { width: viewport.width, height: viewport.height, spans };
+}
+
 /** 取消并等待上一个 RenderTask 彻底结束后再清空画布并渲染新页，防止并发绘制产生重影。 */
 export function useGhostFreePdfRender(opts: {
 	pdf: PDFDocumentProxy | null;
@@ -131,78 +184,40 @@ export function useGhostFreePdfRender(opts: {
 	callbacksRef.current = { computeFitScale, onBaseWidth, onScaleSync, onError };
 
 	useEffect(() => {
-		if (!pdf || !canvasRef.current) return;
+		const canvas = canvasRef.current;
+		if (!pdf || !canvas) return;
 		const gen = ++genRef.current;
 		const safePage = Math.min(Math.max(1, page), Math.max(1, pdf.numPages));
 		setRendering(true);
 		setSpans([]);
-
-		const run = async () => {
-			const prevTask = activeTaskRef.current;
-			if (prevTask) {
-				activeTaskRef.current = null;
-				try {
-					prevTask.cancel();
-				} catch {
-					// ignore already-settled task
-				}
-				await prevTask.promise.catch(() => undefined);
-			}
-			if (genRef.current !== gen || !canvasRef.current) return;
-
-			const pdfPage: PDFPageProxy = await pdf.getPage(safePage);
-			if (genRef.current !== gen || !canvasRef.current) return;
-
-			const base = pdfPage.getViewport({ scale: 1 });
-			callbacksRef.current.onBaseWidth(base.width);
-			const eff = fitWidth ? callbacksRef.current.computeFitScale(base.width) : scale;
-			if (fitWidth && Math.abs(eff - scale) > 0.02) callbacksRef.current.onScaleSync(eff);
-
-			const viewport = pdfPage.getViewport({ scale: eff });
-			const dpr = window.devicePixelRatio || 1;
-			const canvas = canvasRef.current;
-			canvas.width = Math.floor(viewport.width * dpr);
-			canvas.height = Math.floor(viewport.height * dpr);
-			canvas.style.width = `${viewport.width}px`;
-			canvas.style.height = `${viewport.height}px`;
-			setPageSize({ width: viewport.width, height: viewport.height });
-
-			const ctx = canvas.getContext("2d");
-			if (!ctx) throw new Error("Canvas 2D context is unavailable");
-			ctx.setTransform(1, 0, 0, 1, 0, 0);
-			ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-			const task = pdfPage.render({
-				canvas,
-				canvasContext: ctx,
-				viewport,
-				...(dpr !== 1 ? { transform: [dpr, 0, 0, dpr, 0, 0] } : {}),
-			});
-			activeTaskRef.current = task;
-
-			const [textSpans] = await Promise.all([extractTextSpans(pdfPage, viewport), task.promise]);
-			if (activeTaskRef.current === task) activeTaskRef.current = null;
-			if (genRef.current !== gen) return;
-			setSpans(textSpans);
-			setRendering(false);
-		};
-
-		void run().catch((reason: unknown) => {
-			if (genRef.current === gen && (reason as { name?: string })?.name !== "RenderingCancelledException") {
+		void renderSinglePdfPage({
+			pdf,
+			safePage,
+			scale,
+			fitWidth,
+			canvas,
+			activeTaskRef,
+			isStale: () => genRef.current !== gen || !canvasRef.current,
+			callbacks: callbacksRef.current,
+		})
+			.then((res) => {
+				if (!res) return;
+				setPageSize({ width: res.width, height: res.height });
+				setSpans(res.spans);
 				setRendering(false);
-				callbacksRef.current.onError(reason instanceof Error ? reason.message : String(reason));
-			}
-		});
-
+			})
+			.catch((reason: unknown) => {
+				if (genRef.current === gen && (reason as { name?: string })?.name !== "RenderingCancelledException") {
+					setRendering(false);
+					callbacksRef.current.onError(reason instanceof Error ? reason.message : String(reason));
+				}
+			});
 		return () => {
 			genRef.current += 1;
-			const task = activeTaskRef.current;
-			if (task) {
-				try {
-					task.cancel();
-				} catch {
-					// ignore
-				}
+			try {
+				activeTaskRef.current?.cancel();
+			} catch {
+				// ignore
 			}
 		};
 	}, [pdf, page, scale, fitWidth, canvasRef]);

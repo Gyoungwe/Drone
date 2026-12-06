@@ -29,7 +29,25 @@ afterEach(() => {
 	vi.stubGlobal("React", React);
 });
 
-describe("T839c — Bot tool grouping & scoped global/project memory", () => {
+function scopedMemoryEntry(layer: "global" | "project", file: string, title: string, body: string) {
+	return {
+		ref: { layer, kind: "file" as const, file },
+		layer,
+		kind: "file" as const,
+		title,
+		body,
+		type: "project" as const,
+		author: "user",
+		authorKind: "user" as const,
+		claim: "fact" as const,
+		legacy: false,
+		reviewAs: "fact" as const,
+		externallyModified: false,
+		userEdited: false,
+	};
+}
+
+describe("T839c — Bot tool grouping", () => {
 	it("groups built-in and first-party extension tools without falling into ungrouped", async () => {
 		const bridge = botsBridge([
 			bot("main", {
@@ -60,7 +78,9 @@ describe("T839c — Bot tool grouping & scoped global/project memory", () => {
 		expect(detail.queryByText(/不在 Drone 自带清单里的方法/)).toBeNull();
 		expect(detail.queryByText("未分组")).toBeNull();
 	});
+});
 
+describe("T839c — scoped global/project memory", () => {
 	it("opens and saves project memory independently from global memory", async () => {
 		const bridge = botsBridge([bot("main", { name: "蜜蜂", main: true, avatar: "bee" })]);
 		const memoryEdit = vi.fn(async () => ({ revisionId: 2 }));
@@ -74,40 +94,8 @@ describe("T839c — Bot tool grouping & scoped global/project memory", () => {
 			listBotRuns: vi.fn(async () => ({ runs: [], total: 0, offset: 0 })),
 			listWaits: vi.fn(async () => []),
 			memoryEntries: vi.fn(async () => ({
-				global: [
-					{
-						ref: { layer: "global" as const, kind: "file" as const, file: "g.md" },
-						layer: "global" as const,
-						kind: "file" as const,
-						title: "全局规范",
-						body: "PDF 矢量图",
-						type: "project" as const,
-						author: "user",
-						authorKind: "user" as const,
-						claim: "fact" as const,
-						legacy: false,
-						reviewAs: "fact" as const,
-						externallyModified: false,
-						userEdited: false,
-					},
-				],
-				project: [
-					{
-						ref: { layer: "project" as const, kind: "file" as const, file: "p.md" },
-						layer: "project" as const,
-						kind: "file" as const,
-						title: "样本批次说明",
-						body: "对照组共 3 批",
-						type: "project" as const,
-						author: "user",
-						authorKind: "user" as const,
-						claim: "fact" as const,
-						legacy: false,
-						reviewAs: "fact" as const,
-						externallyModified: false,
-						userEdited: false,
-					},
-				],
+				global: [scopedMemoryEntry("global", "g.md", "全局规范", "PDF 矢量图")],
+				project: [scopedMemoryEntry("project", "p.md", "样本批次说明", "对照组共 3 批")],
 				projectAvailable: true,
 			})),
 			memoryEdit,

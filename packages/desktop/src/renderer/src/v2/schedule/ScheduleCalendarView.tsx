@@ -45,27 +45,21 @@ export interface ScheduleCalendarViewProps {
 	onEditManualPlan: (plan: ManualSchedulePlan) => void;
 }
 
-/** 日历标签页主体：支持月/周切换、Bot 日程与手动计划融合按时间排序、点击格子快速新建。 */
-export function ScheduleCalendarView(props: ScheduleCalendarViewProps) {
-	const t = useT();
+function useCalendarViewData(props: ScheduleCalendarViewProps) {
 	const plans = useManualPlansStore((s) => s.plans);
 	const endTimes = useManualPlansStore((s) => s.endTimes);
 	const toggleDone = useManualPlansStore((s) => s.toggleDone);
 	const removePlan = useManualPlansStore((s) => s.removePlan);
-
 	const weekDays = useMemo(() => weekDaysAround(props.selected), [props.selected]);
 	const visibleDays = props.calUnit === "week" ? weekDays : props.grid.days;
-
 	const baseChips = useMemo(
 		() => dayChips(props.items, props.upcoming, props.history, props.now, props.waits, props.bots),
 		[props.items, props.upcoming, props.history, props.now, props.waits, props.bots],
 	);
-
 	const chips = useMemo(
 		() => mergeCalendarChips(baseChips, visibleDays, plans, endTimes, props.query),
 		[baseChips, visibleDays, plans, endTimes, props.query],
 	);
-
 	const planned = itemsOnDay(props.items, props.upcoming, props.selected, props.now);
 	const dayWaits = waitsOnDay(props.waits, props.selected, props.now);
 	const past = props.history.filter((row) => dayStart(row.at) === props.selected);
@@ -76,28 +70,40 @@ export function ScheduleCalendarView(props: ScheduleCalendarViewProps) {
 				.sort((a, b) => parseTimeMinutes(a.startTime) - parseTimeMinutes(b.startTime)),
 		[plans, props.selected],
 	);
-	const totalCount = planned.length + dayWaits.length + past.length + dayManual.length;
+	return {
+		weekDays,
+		chips,
+		planned,
+		dayWaits,
+		past,
+		dayManual,
+		totalCount: planned.length + dayWaits.length + past.length + dayManual.length,
+		toggleDone,
+		removePlan,
+	};
+}
 
+/** 日历标签页主体：支持月/周切换、Bot 日程与手动计划融合按时间排序、点击格子快速新建。 */
+export function ScheduleCalendarView(props: ScheduleCalendarViewProps) {
+	const t = useT();
+	const d = useCalendarViewData(props);
 	const shiftWeek = (deltaWeeks: number) => {
-		const d = new Date(props.selected);
-		const next = new Date(d.getFullYear(), d.getMonth(), d.getDate() + deltaWeeks * 7);
+		const dt = new Date(props.selected);
+		const next = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate() + deltaWeeks * 7);
 		props.onSelect(next.getTime());
 		props.onCursor({ year: next.getFullYear(), month: next.getMonth() });
 	};
-
 	const goToday = () => {
-		const today = dayStart(props.now);
-		const d = new Date(props.now);
-		props.onCursor({ year: d.getFullYear(), month: d.getMonth() });
-		props.onSelect(today);
+		const dt = new Date(props.now);
+		props.onCursor({ year: dt.getFullYear(), month: dt.getMonth() });
+		props.onSelect(dayStart(props.now));
 	};
-
 	return (
 		<>
 			{props.calUnit === "week" ? (
 				<ScheduleWeekTimeline
-					days={weekDays}
-					chips={chips}
+					days={d.weekDays}
+					chips={d.chips}
 					selected={props.selected}
 					now={props.now}
 					onSelect={props.onSelect}
@@ -110,7 +116,7 @@ export function ScheduleCalendarView(props: ScheduleCalendarViewProps) {
 				<MonthGrid
 					cursor={props.cursor}
 					days={props.grid.days}
-					chips={chips}
+					chips={d.chips}
 					selected={props.selected}
 					now={props.now}
 					onMonth={props.onCursor}
@@ -121,21 +127,21 @@ export function ScheduleCalendarView(props: ScheduleCalendarViewProps) {
 			)}
 			<DayHeader
 				day={props.selected}
-				count={totalCount}
+				count={d.totalCount}
 				onCreate={() => props.onQuickCreate(props.selected)}
 			/>
-			{dayManual.map((plan) => (
+			{d.dayManual.map((plan) => (
 				<ManualPlanRow
 					key={plan.id}
 					plan={plan}
-					onToggleDone={() => toggleDone(plan.id)}
+					onToggleDone={() => d.toggleDone(plan.id)}
 					onEdit={() => props.onEditManualPlan(plan)}
-					onDelete={() => removePlan(plan.id)}
+					onDelete={() => d.removePlan(plan.id)}
 				/>
 			))}
-			{planned.map(props.row)}
-			{dayWaits.map(props.waitRow)}
-			{past.map((row) => (
+			{d.planned.map(props.row)}
+			{d.dayWaits.map(props.waitRow)}
+			{d.past.map((row) => (
 				<HistoryItem
 					key={row.id}
 					row={row}
@@ -144,7 +150,7 @@ export function ScheduleCalendarView(props: ScheduleCalendarViewProps) {
 					onOpen={props.onOpenDetail}
 				/>
 			))}
-			{totalCount === 0 && <p className="v2-cap-empty">{t("schedule.v2.dayEmpty")}</p>}
+			{d.totalCount === 0 && <p className="v2-cap-empty">{t("schedule.v2.dayEmpty")}</p>}
 		</>
 	);
 }

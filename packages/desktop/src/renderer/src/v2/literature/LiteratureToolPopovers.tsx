@@ -105,12 +105,9 @@ function TranslatePlacementPopover({
 	);
 }
 
-/** 顶栏右侧精致工具条：标记图标 + 译字图标 + 全字图标 + 翻译模型 + Paper2Agent 提问。 */
-export function LiteratureReaderTools(props: LiteratureReaderToolsProps) {
-	const copy = useLitCopy();
+function useDismissablePanel() {
 	const [openPanel, setOpenPanel] = useState<"annotate" | "translate" | null>(null);
 	const wrapRef = useRef<HTMLDivElement>(null);
-
 	useEffect(() => {
 		if (!openPanel) return;
 		const onDown = (event: MouseEvent) => {
@@ -126,14 +123,65 @@ export function LiteratureReaderTools(props: LiteratureReaderToolsProps) {
 			window.removeEventListener("keydown", onKey);
 		};
 	}, [openPanel]);
+	const togglePanel = (panel: "annotate" | "translate") =>
+		setOpenPanel((cur) => (cur === panel ? null : panel));
+	return { openPanel, setOpenPanel, wrapRef, togglePanel };
+}
 
+function TranslateToolAnchor(props: {
+	enabled: boolean;
+	placement: LiteratureReaderToolsProps["translationPlacement"];
+	open: boolean;
+	onToggle: () => void;
+	onToggleMenu: () => void;
+	onPlacementChange: LiteratureReaderToolsProps["onTranslationPlacementChange"];
+	onClose: () => void;
+}) {
+	const copy = useLitCopy();
+	return (
+		<div className="v2-lit-tool-anchor v2-lit-split-tool">
+			<button
+				type="button"
+				className={`v2-lit-glyph-tool${props.enabled ? " is-active" : ""}`}
+				aria-pressed={props.enabled}
+				aria-label={copy.translate.label}
+				title={copy.translate.hint}
+				data-testid="lit-tool-translate"
+				onClick={props.onToggle}
+			>
+				{copy.translate.glyph}
+			</button>
+			<button
+				type="button"
+				className="v2-lit-glyph-caret"
+				aria-expanded={props.open}
+				aria-label={copy.translate.placementTitle}
+				title={copy.translate.placementTitle}
+				data-testid="lit-tool-translate-menu"
+				onClick={props.onToggleMenu}
+			>
+				▾
+			</button>
+			{props.open && (
+				<TranslatePlacementPopover
+					placement={props.placement}
+					onChange={props.onPlacementChange}
+					onClose={props.onClose}
+				/>
+			)}
+		</div>
+	);
+}
+
+/** 顶栏右侧精致工具条：标记图标 + 译字图标 + 全字图标 + 翻译模型 + Paper2Agent 提问。 */
+export function LiteratureReaderTools(props: LiteratureReaderToolsProps) {
+	const copy = useLitCopy();
+	const { openPanel, setOpenPanel, wrapRef, togglePanel } = useDismissablePanel();
 	const activeMarkColor =
 		props.annotationTool.mode === "underline"
 			? props.annotationTool.underlineColor
 			: props.annotationTool.highlightColor;
 	const markActive = props.annotationTool.mode !== "none";
-	const togglePanel = (panel: "annotate" | "translate") =>
-		setOpenPanel((cur) => (cur === panel ? null : panel));
 
 	return (
 		<div ref={wrapRef} className="v2-lit-topbar-group v2-lit-tool-strip">
@@ -167,39 +215,15 @@ export function LiteratureReaderTools(props: LiteratureReaderToolsProps) {
 					/>
 				)}
 			</div>
-
-			<div className="v2-lit-tool-anchor v2-lit-split-tool">
-				<button
-					type="button"
-					className={`v2-lit-glyph-tool${props.selectionTranslateEnabled ? " is-active" : ""}`}
-					aria-pressed={props.selectionTranslateEnabled}
-					aria-label={copy.translate.label}
-					title={copy.translate.hint}
-					data-testid="lit-tool-translate"
-					onClick={props.onToggleSelectionTranslate}
-				>
-					{copy.translate.glyph}
-				</button>
-				<button
-					type="button"
-					className="v2-lit-glyph-caret"
-					aria-expanded={openPanel === "translate"}
-					aria-label={copy.translate.placementTitle}
-					title={copy.translate.placementTitle}
-					data-testid="lit-tool-translate-menu"
-					onClick={() => togglePanel("translate")}
-				>
-					▾
-				</button>
-				{openPanel === "translate" && (
-					<TranslatePlacementPopover
-						placement={props.translationPlacement}
-						onChange={props.onTranslationPlacementChange}
-						onClose={() => setOpenPanel(null)}
-					/>
-				)}
-			</div>
-
+			<TranslateToolAnchor
+				enabled={props.selectionTranslateEnabled}
+				placement={props.translationPlacement}
+				open={openPanel === "translate"}
+				onToggle={props.onToggleSelectionTranslate}
+				onToggleMenu={() => togglePanel("translate")}
+				onPlacementChange={props.onTranslationPlacementChange}
+				onClose={() => setOpenPanel(null)}
+			/>
 			<button
 				type="button"
 				className={`v2-lit-glyph-tool${props.parallelMode ? " is-active" : ""}`}
@@ -211,9 +235,7 @@ export function LiteratureReaderTools(props: LiteratureReaderToolsProps) {
 			>
 				{copy.parallel.glyph}
 			</button>
-
 			<TranslationModelChip />
-
 			<button
 				type="button"
 				className="v2-cap-btn is-primary is-small v2-lit-p2a-btn"

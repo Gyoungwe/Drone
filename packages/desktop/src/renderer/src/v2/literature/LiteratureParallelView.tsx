@@ -156,6 +156,83 @@ export interface LiteratureParallelViewProps {
 	blocks: readonly ParallelBlock[];
 }
 
+function ParallelColumns(props: {
+	blocks: readonly ParallelBlock[];
+	hoveredIndex: number | null;
+	setHoveredIndex: React.Dispatch<React.SetStateAction<number | null>>;
+	translations: Record<string, string>;
+	errors: Record<string, string>;
+	loadingIds: Record<string, boolean>;
+	leftRef: React.RefObject<HTMLDivElement | null>;
+	rightRef: React.RefObject<HTMLDivElement | null>;
+	syncScroll: (source: "left" | "right") => void;
+}) {
+	const copy = useLitCopy();
+	return (
+		<div className="v2-lit-parallel-grid">
+			<div
+				ref={props.leftRef}
+				className="v2-lit-parallel-col is-source"
+				data-testid="lit-parallel-source-col"
+				onScroll={() => props.syncScroll("left")}
+			>
+				<div className="v2-lit-parallel-col-head">{copy.parallel.originalHeading}</div>
+				{props.blocks.map((block) => {
+					const active = props.hoveredIndex === block.index;
+					return (
+						/* biome-ignore lint/a11y/noStaticElementInteractions: paired hover sync between source and translated blocks */
+						<div
+							key={block.id}
+							className={`v2-lit-parallel-block${block.isHeading ? " is-heading" : ""}${active ? " is-synced-hover" : ""}`}
+							data-testid={`lit-parallel-src-${block.index}`}
+							data-synced-hover={active ? "true" : "false"}
+							onMouseEnter={() => props.setHoveredIndex(block.index)}
+							onMouseLeave={() => props.setHoveredIndex((cur) => (cur === block.index ? null : cur))}
+						>
+							<span className="v2-lit-parallel-idx">{block.index + 1}</span>
+							<p className="v2-lit-parallel-text">{block.sourceText}</p>
+						</div>
+					);
+				})}
+			</div>
+			<div
+				ref={props.rightRef}
+				className="v2-lit-parallel-col is-translated"
+				data-testid="lit-parallel-trans-col"
+				onScroll={() => props.syncScroll("right")}
+			>
+				<div className="v2-lit-parallel-col-head">{copy.parallel.translatedHeading}</div>
+				{props.blocks.map((block) => {
+					const active = props.hoveredIndex === block.index;
+					const translated = props.translations[block.id];
+					const err = props.errors[block.id];
+					const loading = Boolean(props.loadingIds[block.id]);
+					return (
+						/* biome-ignore lint/a11y/noStaticElementInteractions: paired hover sync between source and translated blocks */
+						<div
+							key={block.id}
+							className={`v2-lit-parallel-block${block.isHeading ? " is-heading" : ""}${active ? " is-synced-hover" : ""}`}
+							data-testid={`lit-parallel-tgt-${block.index}`}
+							data-synced-hover={active ? "true" : "false"}
+							onMouseEnter={() => props.setHoveredIndex(block.index)}
+							onMouseLeave={() => props.setHoveredIndex((cur) => (cur === block.index ? null : cur))}
+						>
+							<span className="v2-lit-parallel-idx">{block.index + 1}</span>
+							{translated ? (
+								<p className="v2-lit-parallel-text">{translated}</p>
+							) : err ? (
+								<p className="v2-lit-parallel-err">{err}</p>
+							) : (
+								<p className="v2-lit-parallel-loading">{loading ? copy.parallel.translating : "…"}</p>
+							)}
+						</div>
+					);
+				})}
+			</div>
+		</div>
+	);
+}
+
 /** 全文 1:1 左右双栏对照阅读：等宽布局、双向悬停同步高亮、滚动位置联动。 */
 export function LiteratureParallelView({
 	paperPath,
@@ -173,13 +250,11 @@ export function LiteratureParallelView({
 		paperTitle,
 		blocks,
 	);
-
 	const doneCount = useMemo(
 		() => blocks.filter((b) => Boolean(translations[b.id])).length,
 		[blocks, translations],
 	);
 	const anyLoading = Object.keys(loadingIds).length > 0;
-
 	const syncScroll = useCallback((source: "left" | "right") => {
 		if (syncingRef.current && syncingRef.current !== source) return;
 		const from = source === "left" ? leftRef.current : rightRef.current;
@@ -194,7 +269,6 @@ export function LiteratureParallelView({
 			if (syncingRef.current === source) syncingRef.current = null;
 		});
 	}, []);
-
 	if (blocks.length === 0) {
 		return (
 			<div className="v2-lit-parallel-empty" data-testid="lit-parallel-view">
@@ -202,7 +276,6 @@ export function LiteratureParallelView({
 			</div>
 		);
 	}
-
 	return (
 		<section className="v2-lit-parallel" data-testid="lit-parallel-view" aria-label={copy.parallel.label}>
 			<header className="v2-lit-parallel-bar">
@@ -226,67 +299,17 @@ export function LiteratureParallelView({
 					</button>
 				</div>
 			</header>
-			<div className="v2-lit-parallel-grid">
-				<div
-					ref={leftRef}
-					className="v2-lit-parallel-col is-source"
-					data-testid="lit-parallel-source-col"
-					onScroll={() => syncScroll("left")}
-				>
-					<div className="v2-lit-parallel-col-head">{copy.parallel.originalHeading}</div>
-					{blocks.map((block) => {
-						const active = hoveredIndex === block.index;
-						return (
-							/* biome-ignore lint/a11y/noStaticElementInteractions: paired hover sync between source and translated blocks */
-							<div
-								key={block.id}
-								className={`v2-lit-parallel-block${block.isHeading ? " is-heading" : ""}${active ? " is-synced-hover" : ""}`}
-								data-testid={`lit-parallel-src-${block.index}`}
-								data-synced-hover={active ? "true" : "false"}
-								onMouseEnter={() => setHoveredIndex(block.index)}
-								onMouseLeave={() => setHoveredIndex((cur) => (cur === block.index ? null : cur))}
-							>
-								<span className="v2-lit-parallel-idx">{block.index + 1}</span>
-								<p className="v2-lit-parallel-text">{block.sourceText}</p>
-							</div>
-						);
-					})}
-				</div>
-				<div
-					ref={rightRef}
-					className="v2-lit-parallel-col is-translated"
-					data-testid="lit-parallel-trans-col"
-					onScroll={() => syncScroll("right")}
-				>
-					<div className="v2-lit-parallel-col-head">{copy.parallel.translatedHeading}</div>
-					{blocks.map((block) => {
-						const active = hoveredIndex === block.index;
-						const translated = translations[block.id];
-						const err = errors[block.id];
-						const loading = Boolean(loadingIds[block.id]);
-						return (
-							/* biome-ignore lint/a11y/noStaticElementInteractions: paired hover sync between source and translated blocks */
-							<div
-								key={block.id}
-								className={`v2-lit-parallel-block${block.isHeading ? " is-heading" : ""}${active ? " is-synced-hover" : ""}`}
-								data-testid={`lit-parallel-tgt-${block.index}`}
-								data-synced-hover={active ? "true" : "false"}
-								onMouseEnter={() => setHoveredIndex(block.index)}
-								onMouseLeave={() => setHoveredIndex((cur) => (cur === block.index ? null : cur))}
-							>
-								<span className="v2-lit-parallel-idx">{block.index + 1}</span>
-								{translated ? (
-									<p className="v2-lit-parallel-text">{translated}</p>
-								) : err ? (
-									<p className="v2-lit-parallel-err">{err}</p>
-								) : (
-									<p className="v2-lit-parallel-loading">{loading ? copy.parallel.translating : "…"}</p>
-								)}
-							</div>
-						);
-					})}
-				</div>
-			</div>
+			<ParallelColumns
+				blocks={blocks}
+				hoveredIndex={hoveredIndex}
+				setHoveredIndex={setHoveredIndex}
+				translations={translations}
+				errors={errors}
+				loadingIds={loadingIds}
+				leftRef={leftRef}
+				rightRef={rightRef}
+				syncScroll={syncScroll}
+			/>
 		</section>
 	);
 }

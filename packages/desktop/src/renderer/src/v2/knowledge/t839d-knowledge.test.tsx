@@ -156,7 +156,9 @@ describe("Mark #19 — Vault deep content tidy modal & capability strip", () => 
 		);
 		expect(onClose).toHaveBeenCalled();
 	});
+});
 
+describe("Mark #19 — Knowledge capability strip deep tidy entry", () => {
 	it("renders 6th capability entry '深度内容整理' when vault is ready", async () => {
 		const host = {
 			knowledgeRead: vi.fn(async ({ query }: { query: string }) => {

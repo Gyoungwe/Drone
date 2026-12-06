@@ -3,7 +3,7 @@ import { CONTEXT_RECALL_CUSTOM_TYPE, contextRecallDisplay, decodeContextRecall }
 import type { RouteHint } from "./route-hint";
 import { buildChatRows, emptyTranscript, groupProcessRows, reduceEvent } from "./transcript";
 
-describe("context-recall codec & transcript grouping", () => {
+describe("context-recall codec", () => {
 	it("decodes valid payloads and rejects zero-hit or malformed entries", () => {
 		expect(
 			decodeContextRecall({
@@ -55,7 +55,9 @@ describe("context-recall codec & transcript grouping", () => {
 			},
 		});
 	});
+});
 
+describe("context-recall transcript grouping", () => {
 	it("appends context_recall idempotently and groups Jev + recall into a ProcessSegment even without tools", () => {
 		const recall = {
 			durableCount: 2,

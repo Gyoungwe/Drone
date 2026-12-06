@@ -203,7 +203,9 @@ describe("V2 bot settings side pane", () => {
 		fireEvent.click(await screen.findByTestId("v2-side-toggle"));
 		expect(screen.queryByTestId("v2-bot-side-pane")).toBeNull();
 	});
+});
 
+describe("V2 bot settings side pane — responsive collapse", () => {
 	it("collapses side pane automatically on non-fullscreen viewports and compacts rail when opening a doc", async () => {
 		Object.defineProperty(window, "innerWidth", { value: 1040, configurable: true });
 		setupSideMemoryHost();

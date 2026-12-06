@@ -109,7 +109,9 @@ describe("T839b Mark #15 topbar tools, Morandi annotations, 译/全 linkage & 1:
 		fireEvent.click(screen.getByTestId("lit-translate-placement-inline"));
 		expect(localStorage.getItem("drone.v2.lit.translationPlacement")).toBe("inline");
 	});
+});
 
+describe("T839b Mark #15 — 1:1 parallel hover sync & PDF ghosting prevention", () => {
 	it("opens 1:1 parallel view on 全 click, expands outline, hides bottom notes, and syncs hover both ways", async () => {
 		installMockPi();
 		act(() => {
@@ -142,7 +144,9 @@ describe("T839b Mark #15 topbar tools, Morandi annotations, 译/全 linkage & 1:
 		expect(screen.getByTestId("lit-parallel-src-2").dataset.syncedHover).toBe("true");
 		expect(screen.getByTestId("lit-parallel-tgt-2").dataset.syncedHover).toBe("true");
 	});
+});
 
+describe("T839b Mark #15 — PDF ghosting prevention", () => {
 	it("cancels and awaits previous RenderTask before drawing next page to prevent PDF ghosting", async () => {
 		let resolveFirst!: () => void;
 		const cancelFirst = vi.fn(() => {

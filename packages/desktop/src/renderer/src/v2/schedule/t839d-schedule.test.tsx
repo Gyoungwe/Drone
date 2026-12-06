@@ -112,7 +112,9 @@ describe("Mark #24 — Schedule click-to-create, chronological sorting & Month/W
 		expect(list[0]?.endTime).toBe("10:30");
 		expect(list[1]?.endTime).toBe("11:30");
 	});
+});
 
+describe("Mark #24 — Schedule click-to-create & Month/Week views", () => {
 	it("opens ScheduleCreateModal on clicking a day cell, saves a manual plan and supports Bot mode", async () => {
 		const host = setupHost();
 		render(<SchedulePage />);

@@ -198,9 +198,22 @@ function Body({
 	return <Layers memory={view.memory} query={view.nav.query} onEdit={onEdit} onPickSource={onPickSource} />;
 }
 
-export function MemoryLayer({ view }: { view: KnView }) {
-	const t = useT();
-	const memory = view.memory;
+async function restoreConsolidationSnapshot(reload: () => Promise<void>): Promise<boolean> {
+	const snap = loadConsolidationSnapshot();
+	if (!snap) return false;
+	const pi = getPi();
+	for (const ref of snap.createdRefs) {
+		await pi.memoryDelete(snap.cwd, ref).catch(() => undefined);
+	}
+	for (const input of snap.deletedInputs) {
+		await pi.memoryCreate(snap.cwd, input);
+	}
+	saveConsolidationSnapshot(null);
+	await reload();
+	return true;
+}
+
+function useMemoryLayerState(memory: KnView["memory"]) {
 	const [editor, setEditor] = useState<MemoryEditorMode | null>(null);
 	const sortMode = useMemorySort((s) => s.mode);
 	const setSortMode = useMemorySort((s) => s.setMode);
@@ -226,99 +239,137 @@ export function MemoryLayer({ view }: { view: KnView }) {
 		setSourceRef("");
 		sourceSearch.clear();
 	};
-	const allEntries = [...(memory.project ?? []), ...memory.global];
 	const restoreSnapshot = async () => {
-		const snap = loadConsolidationSnapshot();
-		if (!snap || restoring) return;
+		if (restoring) return;
 		setRestoring(true);
 		try {
-			const pi = getPi();
-			for (const ref of snap.createdRefs) {
-				await pi.memoryDelete(snap.cwd, ref).catch(() => undefined);
-			}
-			for (const input of snap.deletedInputs) {
-				await pi.memoryCreate(snap.cwd, input);
-			}
-			saveConsolidationSnapshot(null);
-			setHasSnapshot(false);
-			await memory.page.reload();
+			if (await restoreConsolidationSnapshot(() => memory.page.reload())) setHasSnapshot(false);
 		} catch (e) {
 			pushToast("error", "memoryPage.v2.vaultUi.openDirFailed", e instanceof Error ? e.message : String(e));
 		} finally {
 			setRestoring(false);
 		}
 	};
+	return {
+		editor,
+		setEditor,
+		viewMode,
+		setViewMode,
+		consolidateOpen,
+		setConsolidateOpen,
+		restoring,
+		hasSnapshot,
+		setHasSnapshot,
+		sourceKind,
+		setSourceKind,
+		sourceRef,
+		setSourceRef,
+		sourceSearch,
+		close,
+		after,
+		runSourceSearch,
+		pickSource,
+		clearSource,
+		restoreSnapshot,
+	};
+}
+
+function MemoryLayerModals({
+	memory,
+	st,
+	allEntries,
+}: {
+	memory: KnView["memory"];
+	st: ReturnType<typeof useMemoryLayerState>;
+	allEntries: KnView["memory"]["global"];
+}) {
+	return (
+		<>
+			{st.editor && (
+				<MemoryEditor
+					mode={st.editor}
+					busy={memory.page.busy}
+					onClose={st.close}
+					onCreate={(input) => st.after(memory.page.create(input))}
+					onEdit={(entry, patch) => st.after(memory.page.edit(entry, patch))}
+				/>
+			)}
+			{st.consolidateOpen && (
+				<MemoryConsolidateModal
+					entries={allEntries}
+					cwd={memory.cwd}
+					onClose={() => st.setConsolidateOpen(false)}
+					onApplied={async () => {
+						st.setHasSnapshot(loadConsolidationSnapshot() !== null);
+						await memory.page.reload();
+					}}
+				/>
+			)}
+		</>
+	);
+}
+
+export function MemoryLayer({ view }: { view: KnView }) {
+	const t = useT();
+	const memory = view.memory;
+	const st = useMemoryLayerState(memory);
+	const allEntries = [...(memory.project ?? []), ...memory.global];
 	return (
 		<>
 			<MemoryLayerBar
 				total={memory.total}
 				busy={memory.page.busy}
 				ready={Boolean(memory.page.entries)}
-				viewMode={viewMode}
-				hasSnapshot={hasSnapshot}
-				restoring={restoring}
-				onViewMode={setViewMode}
-				onConsolidate={() => setConsolidateOpen(true)}
-				onRestoreSnapshot={() => void restoreSnapshot()}
-				onAdd={() => setEditor({ kind: "create", projectAvailable: memory.project !== null })}
+				viewMode={st.viewMode}
+				hasSnapshot={st.hasSnapshot}
+				restoring={st.restoring}
+				onViewMode={st.setViewMode}
+				onConsolidate={() => st.setConsolidateOpen(true)}
+				onRestoreSnapshot={() => void st.restoreSnapshot()}
+				onAdd={() => st.setEditor({ kind: "create", projectAvailable: memory.project !== null })}
 			/>
 			<MemorySortBar />
 			<MemorySourceFilterBar
-				sourceKind={sourceKind}
-				sourceRef={sourceRef}
-				loading={sourceSearch.loading}
-				hasActive={Boolean(sourceSearch.activeQuery)}
-				onKindChange={setSourceKind}
-				onRefChange={setSourceRef}
-				onSubmit={() => runSourceSearch(sourceKind, sourceRef)}
-				onClear={clearSource}
+				sourceKind={st.sourceKind}
+				sourceRef={st.sourceRef}
+				loading={st.sourceSearch.loading}
+				hasActive={Boolean(st.sourceSearch.activeQuery)}
+				onKindChange={st.setSourceKind}
+				onRefChange={st.setSourceRef}
+				onSubmit={() => st.runSourceSearch(st.sourceKind, st.sourceRef)}
+				onClear={st.clearSource}
 			/>
 			<Notice memory={memory} />
-			{sourceSearch.error && (
+			{st.sourceSearch.error && (
 				<p className="v2-kn-memory-error" role="alert">
-					{sourceSearch.error}
+					{st.sourceSearch.error}
 				</p>
 			)}
-			{sourceSearch.activeQuery && sourceSearch.results !== null ? (
+			{st.sourceSearch.activeQuery && st.sourceSearch.results !== null ? (
 				<Section
 					title={t("memoryPage.v2.memory.sourceResultsTitle", {
-						ref: sourceSearch.activeQuery.ref,
-						count: sourceSearch.results.length,
+						ref: st.sourceSearch.activeQuery.ref,
+						count: st.sourceSearch.results.length,
 					})}
-					items={sourceSearch.results}
-					total={sourceSearch.results.length}
+					items={st.sourceSearch.results}
+					total={st.sourceSearch.results.length}
 					memory={memory}
-					onEdit={(entry) => setEditor({ kind: "edit", entry })}
-					onPickSource={pickSource}
+					onEdit={(entry) => st.setEditor({ kind: "edit", entry })}
+					onPickSource={st.pickSource}
 					action={
-						<button type="button" className="v2-kn-link" onClick={clearSource}>
+						<button type="button" className="v2-kn-link" onClick={st.clearSource}>
 							{t("memoryPage.v2.memory.sourceClear")}
 						</button>
 					}
 				/>
 			) : (
-				<Body view={view} onEdit={(entry) => setEditor({ kind: "edit", entry })} onPickSource={pickSource} />
-			)}
-			{editor && (
-				<MemoryEditor
-					mode={editor}
-					busy={memory.page.busy}
-					onClose={close}
-					onCreate={(input) => after(memory.page.create(input))}
-					onEdit={(entry, patch) => after(memory.page.edit(entry, patch))}
+				<Body
+					view={view}
+					onEdit={(entry) => st.setEditor({ kind: "edit", entry })}
+					onPickSource={st.pickSource}
 				/>
 			)}
-			{consolidateOpen && (
-				<MemoryConsolidateModal
-					entries={allEntries}
-					cwd={memory.cwd}
-					onClose={() => setConsolidateOpen(false)}
-					onApplied={async () => {
-						setHasSnapshot(loadConsolidationSnapshot() !== null);
-						await memory.page.reload();
-					}}
-				/>
-			)}
+			<MemoryLayerModals memory={memory} st={st} allEntries={allEntries} />
 		</>
 	);
 }

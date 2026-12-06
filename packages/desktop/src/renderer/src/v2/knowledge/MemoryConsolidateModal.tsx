@@ -33,6 +33,126 @@ function toCreateInput(entry: MemoryEntryView): MemoryCreateInput {
 	};
 }
 
+async function runConsolidationPlan(
+	cwd: string | null,
+	selectedCandidates: readonly ConsolidationCandidate[],
+) {
+	const pi = getPi();
+	const createdRefs: MemoryEntryRef[] = [];
+	const deletedInputs: MemoryCreateInput[] = [];
+	for (const group of selectedCandidates) {
+		const primaryType = toCreateType(group.sourceEntries[0]?.type);
+		const created = await pi.memoryCreate(cwd, {
+			layer: group.layer,
+			kind: "file",
+			claim: group.sourceEntries[0]?.claim === "judgment" ? "judgment" : "fact",
+			type: primaryType,
+			title: group.title,
+			description: group.description,
+			body: group.body,
+		});
+		createdRefs.push(created.ref);
+		for (const src of group.sourceEntries) {
+			deletedInputs.push(toCreateInput(src));
+			await pi.memoryDelete(cwd, src.ref);
+		}
+	}
+	saveConsolidationSnapshot({ savedAt: Date.now(), cwd, createdRefs, deletedInputs });
+}
+
+function ConsolidateCandidateList(props: {
+	candidates: readonly ConsolidationCandidate[];
+	selectedIds: ReadonlySet<string>;
+	isEn: boolean;
+	onToggle: (id: string) => void;
+}) {
+	if (props.candidates.length === 0) {
+		return (
+			<p className="v2-kn-faint" data-testid="v2-kn-consolidate-empty">
+				{props.isEn
+					? "Current memories are already tidy—no duplicate or fragmented clusters found."
+					: "当前记忆已经比较整洁，暂未发现可归并的重复或零碎短句。"}
+			</p>
+		);
+	}
+	return (
+		<div className="v2-kn-consolidate-list">
+			{props.candidates.map((cand) => (
+				<label key={cand.id} className="v2-kn-consolidate-card">
+					<div className="v2-kn-consolidate-card-head">
+						<input
+							type="checkbox"
+							checked={props.selectedIds.has(cand.id)}
+							onChange={() => props.onToggle(cand.id)}
+						/>
+						<strong>{cand.title}</strong>
+						<span className="v2-kn-badge">{cand.sourceEntries.length} → 1</span>
+						<span className="v2-kn-faint">
+							{cand.reason === "duplicate"
+								? props.isEn
+									? "Near-duplicate"
+									: "近似重复"
+								: props.isEn
+									? "Fragmented notes"
+									: "同主题碎片"}
+						</span>
+					</div>
+					<div className="v2-kn-consolidate-diff">
+						<div className="v2-kn-consolidate-before">
+							{cand.sourceEntries.map((src) => (
+								<span
+									key={`${src.ref.layer}:${src.ref.kind}:${src.ref.kind === "file" ? src.ref.file : src.ref.id}`}
+								>
+									• {src.title}
+								</span>
+							))}
+						</div>
+						<pre className="v2-kn-consolidate-after">{cand.body}</pre>
+					</div>
+				</label>
+			))}
+		</div>
+	);
+}
+
+function ConsolidateDialogFooter(props: {
+	isEn: boolean;
+	selectedCount: number;
+	busy: boolean;
+	onClose: () => void;
+	onApply: () => void;
+}) {
+	return (
+		<div className="v2-kn-dialog-foot">
+			<span className="v2-kn-faint tabular-nums">
+				{props.isEn
+					? `Selected ${props.selectedCount} merge groups`
+					: `已选 ${props.selectedCount} 组归并方案`}
+			</span>
+			<div className="v2-kn-dialog-actions">
+				<button type="button" className="v2-cap-btn is-small" onClick={props.onClose}>
+					{props.isEn ? "Cancel" : "取消"}
+				</button>
+				<button
+					type="button"
+					className="v2-cap-btn is-small is-primary"
+					disabled={props.busy || props.selectedCount === 0}
+					onClick={props.onApply}
+					data-testid="v2-kn-consolidate-apply-btn"
+				>
+					{props.busy
+						? props.isEn
+							? "Applying…"
+							: "正在写回…"
+						: props.isEn
+							? "Apply & Save Snapshot"
+							: "确认归并写回"}
+				</button>
+			</div>
+		</div>
+	);
+}
+
 /** 原生 <dialog closedby="any"> 记忆归并整理弹窗：对比预览并支持一键写回与快照回滚。 */
 export function MemoryConsolidateModal({ entries, cwd, onClose, onApplied }: MemoryConsolidateModalProps) {
 	const isEn = useI18nStore((s) => s.language === "en");
@@ -55,41 +175,19 @@ export function MemoryConsolidateModal({ entries, cwd, onClose, onApplied }: Mem
 	);
 	const reducedCount = selectedCandidates.reduce((sum, c) => sum + (c.sourceEntries.length - 1), 0);
 	const projectedAfter = Math.max(0, plan.beforeCount - reducedCount);
-
-	const toggle = (id: string) => {
+	const toggle = (id: string) =>
 		setSelectedIds((prev) => {
 			const next = new Set(prev);
 			if (next.has(id)) next.delete(id);
 			else next.add(id);
 			return next;
 		});
-	};
 
 	const applyPlan = async () => {
 		if (busy || selectedCandidates.length === 0) return;
 		setBusy(true);
-		const createdRefs: MemoryEntryRef[] = [];
-		const deletedInputs: MemoryCreateInput[] = [];
 		try {
-			const pi = getPi();
-			for (const group of selectedCandidates) {
-				const primaryType = toCreateType(group.sourceEntries[0]?.type);
-				const created = await pi.memoryCreate(cwd, {
-					layer: group.layer,
-					kind: "file",
-					claim: group.sourceEntries[0]?.claim === "judgment" ? "judgment" : "fact",
-					type: primaryType,
-					title: group.title,
-					description: group.description,
-					body: group.body,
-				});
-				createdRefs.push(created.ref);
-				for (const src of group.sourceEntries) {
-					deletedInputs.push(toCreateInput(src));
-					await pi.memoryDelete(cwd, src.ref);
-				}
-			}
-			saveConsolidationSnapshot({ savedAt: Date.now(), cwd, createdRefs, deletedInputs });
+			await runConsolidationPlan(cwd, selectedCandidates);
 			await onApplied();
 			onClose();
 		} catch (e) {
@@ -128,75 +226,21 @@ export function MemoryConsolidateModal({ entries, cwd, onClose, onApplied }: Mem
 					×
 				</button>
 			</div>
-
 			<div className="v2-kn-dialog-body">
-				{plan.candidates.length === 0 ? (
-					<p className="v2-kn-faint" data-testid="v2-kn-consolidate-empty">
-						{isEn
-							? "Current memories are already tidy—no duplicate or fragmented clusters found."
-							: "当前记忆已经比较整洁，暂未发现可归并的重复或零碎短句。"}
-					</p>
-				) : (
-					<div className="v2-kn-consolidate-list">
-						{plan.candidates.map((cand: ConsolidationCandidate) => (
-							<label key={cand.id} className="v2-kn-consolidate-card">
-								<div className="v2-kn-consolidate-card-head">
-									<input
-										type="checkbox"
-										checked={selectedIds.has(cand.id)}
-										onChange={() => toggle(cand.id)}
-									/>
-									<strong>{cand.title}</strong>
-									<span className="v2-kn-badge">{cand.sourceEntries.length} → 1</span>
-									<span className="v2-kn-faint">
-										{cand.reason === "duplicate"
-											? isEn
-												? "Near-duplicate"
-												: "近似重复"
-											: isEn
-												? "Fragmented notes"
-												: "同主题碎片"}
-									</span>
-								</div>
-								<div className="v2-kn-consolidate-diff">
-									<div className="v2-kn-consolidate-before">
-										{cand.sourceEntries.map((src) => (
-											<span
-												key={`${src.ref.layer}:${src.ref.kind}:${src.ref.kind === "file" ? src.ref.file : src.ref.id}`}
-											>
-												• {src.title}
-											</span>
-										))}
-									</div>
-									<pre className="v2-kn-consolidate-after">{cand.body}</pre>
-								</div>
-							</label>
-						))}
-					</div>
-				)}
+				<ConsolidateCandidateList
+					candidates={plan.candidates}
+					selectedIds={selectedIds}
+					isEn={isEn}
+					onToggle={toggle}
+				/>
 			</div>
-
-			<div className="v2-kn-dialog-foot">
-				<span className="v2-kn-faint tabular-nums">
-					{isEn
-						? `Selected ${selectedCandidates.length} merge groups`
-						: `已选 ${selectedCandidates.length} 组归并方案`}
-				</span>
-				<div className="v2-kn-dialog-actions">
-					<button type="button" className="v2-cap-btn is-small" onClick={onClose}>
-						{isEn ? "Cancel" : "取消"}
-					</button>
-					<button
-						type="button"
-						className="v2-cap-btn is-small is-primary"
-						disabled={busy || selectedCandidates.length === 0}
-						onClick={() => void applyPlan()}
-						data-testid="v2-kn-consolidate-apply-btn"
-					>
-						{busy ? (isEn ? "Applying…" : "正在写回…") : isEn ? "Apply & Save Snapshot" : "确认归并写回"}
-					</button>
-				</div>
-			</div>
+			<ConsolidateDialogFooter
+				isEn={isEn}
+				selectedCount={selectedCandidates.length}
+				busy={busy}
+				onClose={onClose}
+				onApply={() => void applyPlan()}
+			/>
 		</dialog>
 	);
 }

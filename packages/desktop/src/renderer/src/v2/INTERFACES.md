@@ -397,3 +397,16 @@
 - **移动端 6 位纯数字配对码与记住设备重连（T833，`mobile-bridge/{MobilePairingGate,MobileBootstrapHost,device-credentials.ts,ws-ipc-transport.ts}`、`v2/settings/{MobileLinkTab,MobileLinkSections}`）**：
   - `MobilePairingGate` 改为 6 位纯数字配对 OTP 输入（匹配桌面端 `MobileLinkSections` 展示）并支持「记住此设备」凭据持久化，断线或重开后经 `device-credentials.ts` + `ws-ipc-transport.ts` 自动重连。
   - 复用模板：`EditorialModal` 风格卡片、`StatusChip`、`pushToast`。
+
+## 全站 26 项细修与体验升级（T839a–T839e）
+
+- **设置、壳体、输入框与扫码配对收口（T839a，`v2/settings/*`、`v2/blocks/ConversationBlock.tsx`、`v2/{sidebar,composer}.css`、`mobile-bridge/MobilePairingGate.tsx`）**：
+  - `ProvidersTab` 暴露可点击 `~/.pi/agent/models.json` 与 `auth.json` 按钮（经 `openResourceExternal` 自动创建 `{}` 或打开目录）；`DecisionModelSection` 补齐底线；`.v2-prov-auth-badge` 解除 180px 截断；`SettingsSheet` 左栏收窄为 136px（`drone.v2.rail.settings.v2`）；`ConversationBlock` 补齐 40px `sideHeader`；`WorkbenchNav` 导航/会话组加半透明语义蒙版；`composer.css` 外层 `:focus-within` 替代内部聚焦框；`MobileLinkSections` / `MobilePairingGate` 移除 6 位配对码仅保留扫码与记住设备重连。
+- **文献阅读与书架升级（T839b，`v2/literature/{LiteratureTopbar,LiteratureBookshelf,LiteratureCoverThumb,LiteratureParallelView,LiteratureMarkPopover,LiteratureToolPopovers,LiteratureAnnotationsOverlay}`）**：
+  - 书架新增 5 类科研文献分类栏与真实 PDF 首页封面缩略图；阅读器顶栏统一为标记/译/全/Paper2Agent 图标条，开启「全」进入 1:1 左右对照悬停联动并自动展开目录，零底部划词面板。复用 `WorkbenchShell`、`StatusChip`、`pushToast`。
+- **Bot 能力分组、双层记忆与技能来源同级化（T839c，`v2/bots/{CapabilitySection,bot-tool-catalog.ts,BotSideMemorySection}`、`v2/skills/{SkillsView,SkillsParts,builtin-skill-repos.tsx}`）**：
+  - Bot 能力全部归入语义分组；右栏记忆拆分为「全局记忆 / 项目记忆 `MEMORY.md`」；技能页移除顶部横幅，内置源与社区源同级列出并附可点击目录说明。复用 `DocShell`、`StatusChip`。
+- **知识库深度整理、记忆归并、Wiki 短名与日程周视图（T839d，`v2/knowledge/{wiki-node-names.ts,VaultDeepContentTidyModal,MemoryConsolidateModal,MemoryLayerBar}`、`v2/schedule/{ScheduleCalendarView,ScheduleWeekTimeline,ScheduleCreateModal,manual-plans.ts}`）**：
+  - Wiki 节点自动中文/清洗短名；知识库能力条新增「深度内容整理」与记忆「主题分组 / 整理记忆」归并弹窗；日程页支持「月 / 周」切换与点击格子起止时间新建手动计划或 Bot 任务。复用 `EditorialModal`、`WorkbenchShell`。
+- **主会话进程流 Jev 第一行与记忆/知识库召回同轨（T839e，`v2/conversation/{ProcessBlock,process-context-steps.ts,JevRouteNote,StepKindChip}`、`shared/src/context-recall.ts`）**：
+  - `ProcessBlock` 将 `Jev` 置顶第 1 行，紧随首轮自动召回与 Agent 主动召集的 `记忆` / `知识库` 步骤，与思考/工具调用同轨呈现。

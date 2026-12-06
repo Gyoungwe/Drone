@@ -195,27 +195,16 @@ export interface LiteratureBookshelfProps {
 	onRemovePaper: (path: string) => void;
 }
 
-export function LiteratureBookshelf({
-	items,
-	activePaperPath,
-	onOpenPaper,
-	onPickFile,
-	onTogglePin,
-	onRemovePaper,
-}: LiteratureBookshelfProps) {
-	const t = useT();
-	const copy = useLitCopy();
+function useBookshelfFilter(items: LiteratureBookshelfProps["items"]) {
 	const [query, setQuery] = useState("");
 	const [filter, setFilter] = useState<ShelfFilter>("all");
 	const [overrides, setOverrides] = useState<Record<string, LiteratureCategory>>(() =>
 		readCategoryOverrides(),
 	);
-
 	const categorized = useMemo(
 		() => items.map((item) => ({ item, category: inferLiteratureCategory(item, overrides) })),
 		[items, overrides],
 	);
-
 	const counts = useMemo(() => {
 		const map: Record<ShelfFilter, number> = {
 			all: categorized.length,
@@ -231,7 +220,6 @@ export function LiteratureBookshelf({
 		}
 		return map;
 	}, [categorized]);
-
 	const filtered = useMemo(() => {
 		const needle = query.trim().toLowerCase();
 		return categorized.filter(({ item, category }) => {
@@ -240,11 +228,24 @@ export function LiteratureBookshelf({
 			return !needle || item.title.toLowerCase().includes(needle) || item.path.toLowerCase().includes(needle);
 		});
 	}, [categorized, filter, query]);
-
 	const handleCycleCategory = useCallback((path: string, current: LiteratureCategory) => {
 		setOverrides(writeCategoryOverride(path, nextLiteratureCategory(current)));
 	}, []);
+	return { query, setQuery, filter, setFilter, counts, filtered, handleCycleCategory };
+}
 
+export function LiteratureBookshelf({
+	items,
+	activePaperPath,
+	onOpenPaper,
+	onPickFile,
+	onTogglePin,
+	onRemovePaper,
+}: LiteratureBookshelfProps) {
+	const t = useT();
+	const copy = useLitCopy();
+	const { query, setQuery, filter, setFilter, counts, filtered, handleCycleCategory } =
+		useBookshelfFilter(items);
 	const filters: Array<{ id: ShelfFilter; label: string }> = [
 		{ id: "all", label: copy.shelf.filterAll },
 		{ id: "journal", label: copy.shelf.filterJournal },
@@ -253,7 +254,6 @@ export function LiteratureBookshelf({
 		{ id: "review", label: copy.shelf.filterReview },
 		{ id: "recent", label: copy.shelf.filterRecent },
 	];
-
 	return (
 		<section className="v2-lit-shelf" data-testid="v2-lit-bookshelf" aria-label={t("literature.shelf.title")}>
 			<div className="v2-lit-shelf-controls">

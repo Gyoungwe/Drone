@@ -79,71 +79,76 @@ describe("stepsFromRows", () => {
 		]);
 		expect(steps[1]?.endedAt).toBe(3);
 	});
+});
 
-	it("orders Jev route first, first-turn memory/knowledge recall next, then active recall/knowledge tool steps", () => {
-		const rows: ChatRow[] = [
-			group("g1", [
-				{
-					thinking: "先查看记忆和知识库",
-					tools: [
-						tool("recall", '{"query":"单细胞质控"}', "done"),
-						tool("memory_save", '{"action":"read","name":"绘图规范"}', "done"),
-						tool("memory_save", '{"action":"save","name":"新结论"}', "done"),
-						tool("memory_save", '{"action":"forget","name":"旧路径"}', "done"),
-						tool("research_prepare_knowledge", '{"query":"tximport"}', "done"),
-						tool("knowledge_read", '{"path":"notes/tximport-release-vignette"}', "running"),
+function sampleRecallRows(): ChatRow[] {
+	return [
+		group("g1", [
+			{
+				thinking: "先查看记忆和知识库",
+				tools: [
+					tool("recall", '{"query":"单细胞质控"}', "done"),
+					tool("memory_save", '{"action":"read","name":"绘图规范"}', "done"),
+					tool("memory_save", '{"action":"save","name":"新结论"}', "done"),
+					tool("memory_save", '{"action":"forget","name":"旧路径"}', "done"),
+					tool("research_prepare_knowledge", '{"query":"tximport"}', "done"),
+					tool("knowledge_read", '{"path":"notes/tximport-release-vignette"}', "running"),
+				],
+			},
+		]),
+		{
+			kind: "message",
+			key: "recall-1",
+			message: {
+				kind: "assistant",
+				id: "recall-1",
+				text: "",
+				thinking: "",
+				tools: [],
+				timestamp: 2,
+				contextRecall: {
+					durableCount: 7,
+					observationCount: 2,
+					knowledgeCount: 2,
+					memoryTitles: ["绘图口径", "修改 plot.R"],
+					knowledgeItems: [
+						{ path: "tximport-release-vignette", title: "tximport 指南" },
+						{ path: "deseq2-notes", title: "DESeq2 笔记" },
 					],
 				},
-			]),
-			{
-				kind: "message",
-				key: "recall-1",
-				message: {
-					kind: "assistant",
-					id: "recall-1",
-					text: "",
-					thinking: "",
-					tools: [],
-					timestamp: 2,
-					contextRecall: {
-						durableCount: 7,
-						observationCount: 2,
-						knowledgeCount: 2,
-						memoryTitles: ["绘图口径", "修改 plot.R"],
-						knowledgeItems: [
-							{ path: "tximport-release-vignette", title: "tximport 指南" },
-							{ path: "deseq2-notes", title: "DESeq2 笔记" },
-						],
-					},
-				},
-				metaInGroup: true,
-				showActions: false,
-				streaming: false,
 			},
-			{
-				kind: "message",
-				key: "jev-1",
-				message: {
-					kind: "assistant",
-					id: "jev-1",
-					text: "",
-					thinking: "",
-					tools: [],
-					timestamp: 1,
-					route: {
-						domains: ["single-cell-omics"],
-						source: "jev",
-						confidence: 0.92,
-						named: ["scRNA-seq"],
-						text: "使用单细胞技能",
-					},
+			metaInGroup: true,
+			showActions: false,
+			streaming: false,
+		},
+		{
+			kind: "message",
+			key: "jev-1",
+			message: {
+				kind: "assistant",
+				id: "jev-1",
+				text: "",
+				thinking: "",
+				tools: [],
+				timestamp: 1,
+				route: {
+					domains: ["single-cell-omics"],
+					source: "jev",
+					confidence: 0.92,
+					named: ["scRNA-seq"],
+					text: "使用单细胞技能",
 				},
-				metaInGroup: true,
-				showActions: false,
-				streaming: false,
 			},
-		];
-		const steps = stepsFromRows(rows);
+			metaInGroup: true,
+			showActions: false,
+			streaming: false,
+		},
+	];
+}
+
+describe("stepsFromRows — Jev & recall ordering", () => {
+	it("orders Jev route first, first-turn memory/knowledge recall next, then active recall/knowledge tool steps", () => {
+		const steps = stepsFromRows(sampleRecallRows());
 		expect(steps.map((s) => [s.kind, s.verb, s.target])).toEqual([
 			["jev", "jev", "92%"],
 			["memory", "memoryRecall", "绘图口径…"],

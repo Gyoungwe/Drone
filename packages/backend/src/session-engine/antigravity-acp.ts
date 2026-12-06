@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
+import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import type { Api, Provider } from "@earendil-works/pi-ai";
 import {
 	createEventBus,
@@ -73,6 +73,63 @@ export interface AntigravityConnectionFactoryDeps {
 	isInteractiveLogin?: () => boolean;
 	applyInteractiveLoginEnv?: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
 	resolveManagedLaunch?: () => AntigravityAcpLaunchInfo;
+	resolveBundledNode?: () => string | null;
+}
+
+interface ClosableAcpConnection {
+	close?: () => Promise<void> | void;
+}
+
+const activeAcpConnections = new Set<ClosableAcpConnection>();
+
+export function resolveBundledNodeBinary(
+	resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath,
+	platform: NodeJS.Platform = process.platform,
+): string | null {
+	if (!resourcesPath) return null;
+	const candidate = join(resourcesPath, "plugin-runtime", platform === "win32" ? "node.exe" : "node");
+	try {
+		accessSync(candidate, constants.X_OK);
+		return statSync(candidate).isFile() ? candidate : null;
+	} catch {
+		return null;
+	}
+}
+
+export function applyBundledNodeEnv(
+	env: NodeJS.ProcessEnv | undefined,
+	bundledNode: string | null,
+): NodeJS.ProcessEnv | undefined {
+	if (!bundledNode) return env;
+	const next: NodeJS.ProcessEnv = { ...(env ?? process.env) };
+	if (!next.NODE) next.NODE = bundledNode;
+	const nodeDir = dirname(bundledNode);
+	const currentPath = next.PATH ?? next.Path ?? "";
+	const entries = currentPath.split(delimiter).filter(Boolean);
+	if (!entries.includes(nodeDir)) {
+		next.PATH = currentPath ? `${currentPath}${delimiter}${nodeDir}` : nodeDir;
+	}
+	return next;
+}
+
+function trackConnection<T>(conn: T): T {
+	const closable = conn as ClosableAcpConnection;
+	activeAcpConnections.add(closable);
+	if (typeof closable.close === "function") {
+		const originalClose = closable.close.bind(closable);
+		closable.close = () => {
+			activeAcpConnections.delete(closable);
+			return originalClose();
+		};
+	}
+	return conn;
+}
+
+/** Close all live Antigravity ACP connections after relogin or credential removal so the next turn reconnects cleanly. */
+export async function closeActiveAntigravityConnections(): Promise<void> {
+	const snapshot = [...activeAcpConnections];
+	activeAcpConnections.clear();
+	await Promise.allSettled(snapshot.map((conn) => Promise.resolve(conn.close?.())));
 }
 
 const runtimeState = {
@@ -161,26 +218,31 @@ export function createAntigravityConnectionFactory(
 	const hasDroneCli = deps.hasDroneCliLogin ?? (() => hasDroneAgyLogin(getAgentDir()));
 	const isInteractiveLogin = deps.isInteractiveLogin ?? isAntigravityInteractiveLoginActive;
 	const applyInteractiveEnv = deps.applyInteractiveLoginEnv ?? applyAntigravityInteractiveLoginEnv;
+	const resolveBundledNode = deps.resolveBundledNode ?? (() => resolveBundledNodeBinary());
 
 	return (options) => {
 		const interactive = isInteractiveLogin();
+		const bundledNode = resolveBundledNode();
 		const baseEnv = options.env ? { ...options.env } : undefined;
 		if (interactive) {
-			const env = applyInteractiveEnv(baseEnv ?? { ...process.env });
-			return new ConnectionCtor({ ...options, env });
+			const env = applyBundledNodeEnv(applyInteractiveEnv(baseEnv ?? { ...process.env }), bundledNode);
+			return trackConnection(new ConnectionCtor({ ...options, env }));
 		}
 		const agyBin = resolveLocalAgy();
 		if (agyBin && hasDroneCli()) {
 			const dir = getAgentDir();
-			return new ConnectionCtor({
-				...options,
-				command: agyBin,
-				args: buildDroneAgyArgs(dir, false),
-				env: buildDroneAgyEnv(baseEnv ?? process.env, dir),
-			});
+			return trackConnection(
+				new ConnectionCtor({
+					...options,
+					command: agyBin,
+					args: buildDroneAgyArgs(dir, false),
+					env: buildDroneAgyEnv(baseEnv ?? process.env, dir),
+				}),
+			);
 		}
 		if (hasProfileToken() && canResolveManagedLaunch(deps.resolveManagedLaunch)) {
-			return new ConnectionCtor({ ...options, ...(baseEnv ? { env: baseEnv } : {}) });
+			const env = applyBundledNodeEnv(baseEnv, bundledNode);
+			return trackConnection(new ConnectionCtor({ ...options, ...(env ? { env } : {}) }));
 		}
 		if (agyBin) {
 			// Local `agy` Go CLI persists OAuth in `~/.gemini` + Keychain and never writes `acp_token.json`;
@@ -189,14 +251,17 @@ export function createAntigravityConnectionFactory(
 				delete baseEnv.GEMINI_HOME;
 				delete baseEnv.AGY_ACP_FORCE_FILE_STORAGE;
 			}
-			return new ConnectionCtor({
-				...options,
-				command: agyBin,
-				args: ["acp"],
-				...(baseEnv ? { env: baseEnv } : {}),
-			});
+			return trackConnection(
+				new ConnectionCtor({
+					...options,
+					command: agyBin,
+					args: ["acp"],
+					...(baseEnv ? { env: baseEnv } : {}),
+				}),
+			);
 		}
-		return new ConnectionCtor({ ...options, ...(baseEnv ? { env: baseEnv } : {}) });
+		const env = applyBundledNodeEnv(baseEnv, bundledNode);
+		return trackConnection(new ConnectionCtor({ ...options, ...(env ? { env } : {}) }));
 	};
 }
 
@@ -215,6 +280,7 @@ export function wrapAntigravityProvider<TApi extends Api>(
 	const authAndRefresh = wrapAntigravityAuthAndRefresh(provider, detectStatus, agentDir, {
 		ensureReady: ensureAntigravityAcpReady,
 		resolveLocalAgy: () => resolveLocalAgyBinary(),
+		onCredentialsChanged: () => closeActiveAntigravityConnections(),
 		...options,
 	});
 	const baseStream = provider.stream;
@@ -317,6 +383,7 @@ export function createAntigravityAcpExtensionFactory(): ExtensionFactory {
  */
 export async function clearAntigravityAcpProfileCredentials(agentDir = getAgentDir()): Promise<void> {
 	await rm(profileCredentialDir(agentDir), { recursive: true, force: true });
+	await closeActiveAntigravityConnections();
 }
 
 export async function clearAntigravityAcpCredentialsForProvider(

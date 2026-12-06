@@ -73,7 +73,9 @@ describe("JevRouteNote", () => {
 		expect(openWithSpy).toHaveBeenCalledWith("models");
 		openWithSpy.mockRestore();
 	});
+});
 
+describe("JevRouteNote — ProcessBlock integration", () => {
 	it("no longer renders a standalone card in MessageItem; routes into ProcessBlock row 1 with expandable detail & settings action", () => {
 		const openWithSpy = vi.spyOn(useSettingsStore.getState(), "openWith").mockImplementation(() => undefined);
 		const msg = {
@@ -125,7 +127,9 @@ describe("JevRouteNote", () => {
 		expect(detail.textContent).toBe(xssRoute.text);
 		expect(detail.querySelector("img, script")).toBeNull();
 	});
+});
 
+describe("JevRouteNote — first-turn recall & live agent steps", () => {
 	it("renders first-turn memory/knowledge recall and live agent recall/knowledge steps inside ProcessBlock", () => {
 		const grouped = groupProcessRows(
 			buildChatRows(

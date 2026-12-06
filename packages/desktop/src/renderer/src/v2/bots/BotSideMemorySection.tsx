@@ -47,6 +47,60 @@ function useMemoryList(cwd: string | null) {
 	return { entries, reload };
 }
 
+async function executeMemoryDocSync(args: {
+	cwd: string | null;
+	editedMarkdown: string;
+	scope?: MemoryLayer;
+	global: MemoryEntries["global"];
+	project: MemoryEntries["global"];
+	projectAvailable: boolean;
+	t: ReturnType<typeof useT>;
+	reload: () => void;
+}): Promise<boolean> {
+	const pi = getPi();
+	const original =
+		args.scope === "global"
+			? args.global
+			: args.scope === "project"
+				? args.project
+				: [...args.global, ...args.project];
+	const result = await syncUnifiedMemoryDoc(
+		args.editedMarkdown,
+		original,
+		{
+			edit: async (entry, patch) => {
+				await pi.memoryEdit(args.cwd, entry.ref, patch);
+			},
+			create: async (input) => {
+				await pi.memoryCreate(args.cwd, input);
+			},
+			remove: async (entry) => {
+				await pi.memoryDelete(args.cwd, entry.ref);
+			},
+		},
+		{
+			projectAvailable:
+				args.scope === "project"
+					? args.projectAvailable
+					: args.scope === "global"
+						? false
+						: args.projectAvailable,
+			scope: args.scope,
+			confirmDelete: (removed) =>
+				askConfirm({
+					title: args.t("bots.v2.memoryDocDeleteTitle"),
+					body: args.t("bots.v2.memoryDocDeleteBody", { count: removed.length }),
+					confirmLabel: args.t("bots.v2.side.memoryDelete"),
+					danger: true,
+				}),
+		},
+	);
+	if (result.cancelled) return false;
+	args.reload();
+	pushToast("info", "bots.v2.memoryDocSaved");
+	return true;
+}
+
 /** Bot 页的统一记忆文档状态与无损双向保存（合成为一整篇 MEMORY.md，底层存储格式不变）。 */
 export function useBotMemory(cwd: string | null) {
 	const t = useT();
@@ -65,7 +119,6 @@ export function useBotMemory(cwd: string | null) {
 	);
 	const globalDoc = useMemo(() => serializeScopedMemoryDoc(global, "global"), [global]);
 	const projectDoc = useMemo(() => serializeScopedMemoryDoc(project, "project"), [project]);
-
 	const canWrite =
 		typeof pi.memoryEdit === "function" ||
 		typeof pi.memoryCreate === "function" ||
@@ -74,38 +127,16 @@ export function useBotMemory(cwd: string | null) {
 	const runSync = async (editedMarkdown: string, scope?: MemoryLayer): Promise<boolean> => {
 		setBusy(true);
 		try {
-			const original = scope === "global" ? global : scope === "project" ? project : [...global, ...project];
-			const result = await syncUnifiedMemoryDoc(
+			return await executeMemoryDocSync({
+				cwd,
 				editedMarkdown,
-				original,
-				{
-					edit: async (entry, patch) => {
-						await pi.memoryEdit(cwd, entry.ref, patch);
-					},
-					create: async (input) => {
-						await pi.memoryCreate(cwd, input);
-					},
-					remove: async (entry) => {
-						await pi.memoryDelete(cwd, entry.ref);
-					},
-				},
-				{
-					projectAvailable:
-						scope === "project" ? projectAvailable : scope === "global" ? false : projectAvailable,
-					scope,
-					confirmDelete: (removed) =>
-						askConfirm({
-							title: t("bots.v2.memoryDocDeleteTitle"),
-							body: t("bots.v2.memoryDocDeleteBody", { count: removed.length }),
-							confirmLabel: t("bots.v2.side.memoryDelete"),
-							danger: true,
-						}),
-				},
-			);
-			if (result.cancelled) return false;
-			reload();
-			pushToast("info", "bots.v2.memoryDocSaved");
-			return true;
+				scope,
+				global,
+				project,
+				projectAvailable,
+				t,
+				reload,
+			});
 		} catch (error) {
 			const msg = stripIpcErrorPrefix(error instanceof Error ? error.message : String(error));
 			pushToast("error", "bots.v2.side.memoryFailed", msg);

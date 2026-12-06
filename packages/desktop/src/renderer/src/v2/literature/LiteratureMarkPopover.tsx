@@ -16,6 +16,43 @@ export interface AnnotationPopoverPanelProps {
 	onClose: () => void;
 }
 
+function MorandiSwatchPicker({
+	label,
+	lang,
+	activeColor,
+	onSelect,
+}: {
+	label: string;
+	lang: string;
+	activeColor: string;
+	onSelect: (hex: string) => void;
+}) {
+	return (
+		<div className="v2-lit-popover-section">
+			<span className="v2-lit-popover-label">{label}</span>
+			<div className="v2-lit-swatch-row">
+				{MORANDI_PALETTE.map((swatch) => {
+					const selected = activeColor.toLowerCase() === swatch.hex.toLowerCase();
+					const name = lang === "en" ? swatch.labelEn : swatch.labelZh;
+					return (
+						<button
+							key={swatch.id}
+							type="button"
+							className={`v2-lit-swatch${selected ? " is-selected" : ""}`}
+							style={{ backgroundColor: swatch.hex }}
+							aria-label={name}
+							aria-pressed={selected}
+							title={name}
+							data-testid={`lit-morandi-swatch-${swatch.id}`}
+							onClick={() => onSelect(swatch.hex)}
+						/>
+					);
+				})}
+			</div>
+		</div>
+	);
+}
+
 /** 标记工具浮层：高亮 / 下划线（莫兰迪色板 + 三档粗细）/ 文字批注 + 译后自动高亮。 */
 export function AnnotationPopoverPanel({
 	tool,
@@ -35,14 +72,12 @@ export function AnnotationPopoverPanel({
 	];
 	const widthLabel = (w: UnderlineWidth) =>
 		w === 1 ? copy.mark.thin : w === 2 ? copy.mark.medium : copy.mark.thick;
-
-	const selectColor = (hex: string) => {
+	const selectColor = (hex: string) =>
 		onChange(
 			tool.mode === "underline"
 				? { ...tool, underlineColor: hex }
 				: { ...tool, mode: tool.mode === "none" ? "highlight" : tool.mode, highlightColor: hex },
 		);
-	};
 
 	return (
 		<div
@@ -70,32 +105,14 @@ export function AnnotationPopoverPanel({
 					))}
 				</div>
 			</div>
-
 			{(tool.mode === "highlight" || tool.mode === "underline" || tool.mode === "text") && (
-				<div className="v2-lit-popover-section">
-					<span className="v2-lit-popover-label">{copy.mark.color}</span>
-					<div className="v2-lit-swatch-row">
-						{MORANDI_PALETTE.map((swatch) => {
-							const selected = activeColor.toLowerCase() === swatch.hex.toLowerCase();
-							const name = lang === "en" ? swatch.labelEn : swatch.labelZh;
-							return (
-								<button
-									key={swatch.id}
-									type="button"
-									className={`v2-lit-swatch${selected ? " is-selected" : ""}`}
-									style={{ backgroundColor: swatch.hex }}
-									aria-label={name}
-									aria-pressed={selected}
-									title={name}
-									data-testid={`lit-morandi-swatch-${swatch.id}`}
-									onClick={() => selectColor(swatch.hex)}
-								/>
-							);
-						})}
-					</div>
-				</div>
+				<MorandiSwatchPicker
+					label={copy.mark.color}
+					lang={lang}
+					activeColor={activeColor}
+					onSelect={selectColor}
+				/>
 			)}
-
 			{tool.mode === "underline" && (
 				<div className="v2-lit-popover-section">
 					<span className="v2-lit-popover-label">{copy.mark.thickness}</span>
@@ -116,9 +133,7 @@ export function AnnotationPopoverPanel({
 					</div>
 				</div>
 			)}
-
 			{tool.mode === "text" && <p className="v2-lit-popover-hint">{copy.mark.textGuide}</p>}
-
 			<div className="v2-lit-popover-foot">
 				<button
 					type="button"

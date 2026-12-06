@@ -37,6 +37,7 @@ export interface AntigravityAuthWrapOptions {
 	createBrowserCapture?: typeof createAntigravityOAuthBrowserCapture;
 	resolveLocalAgy?: () => string | null;
 	runCliLogin?: typeof runAntigravityCliLogin;
+	onCredentialsChanged?: () => Promise<void> | void;
 }
 
 type AuthNotifyEvent = { type: "progress"; message: string } | { type: "auth_url"; url: string };
@@ -119,6 +120,57 @@ function raceWithAbort<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
 	});
 }
 
+async function runInteractiveAntigravityLogin<TApi extends Api>(
+	baseOAuth: NonNullable<NonNullable<Provider<TApi>["auth"]>["oauth"]>,
+	agentDir: () => string,
+	options: AntigravityAuthWrapOptions,
+	interaction: Parameters<typeof baseOAuth.login>[0],
+) {
+	const signal = extractSignal(interaction);
+	const notify = extractNotify(interaction);
+	if (signal?.aborted) throw new Error("Login cancelled");
+	const cliInteraction = interaction as AntigravityCliLoginInteraction | undefined;
+	const agyBin = options.resolveLocalAgy?.() ?? null;
+	if (agyBin && typeof cliInteraction?.prompt === "function") {
+		const runCli = options.runCliLogin ?? runAntigravityCliLogin;
+		const result = await runCli({
+			agyBin,
+			agentDir: agentDir(),
+			interaction: { signal, notify, prompt: cliInteraction.prompt.bind(cliInteraction) },
+		});
+		await options.onCredentialsChanged?.();
+		return result;
+	}
+	if (options.ensureReady) {
+		await raceWithAbort(
+			options.ensureReady((message) => notify?.({ type: "progress", message })),
+			signal,
+		);
+	}
+	if (signal?.aborted) throw new Error("Login cancelled");
+	const restore = await stashProfileToken(agentDir());
+	const captureFactory = options.createBrowserCapture ?? createAntigravityOAuthBrowserCapture;
+	let capture: AntigravityOAuthBrowserCapture | null = null;
+	try {
+		capture = notify
+			? captureFactory({ signal, onAuthUrl: (url) => notify({ type: "auth_url", url }) })
+			: null;
+		interactiveLoginState.active = true;
+		interactiveLoginState.capture = capture;
+		const result = await baseOAuth.login(interaction);
+		await options.onCredentialsChanged?.();
+		return result;
+	} catch (error) {
+		await restore();
+		if (signal?.aborted) throw new Error("Login cancelled");
+		throw error;
+	} finally {
+		interactiveLoginState.active = false;
+		interactiveLoginState.capture = null;
+		capture?.dispose();
+	}
+}
+
 function wrapAntigravityOAuth<TApi extends Api>(
 	baseOAuth: NonNullable<NonNullable<Provider<TApi>["auth"]>["oauth"]>,
 	detectStatus: () => Promise<AntigravityDetectedStatus>,
@@ -128,50 +180,9 @@ function wrapAntigravityOAuth<TApi extends Api>(
 	return {
 		...baseOAuth,
 		login(interaction: Parameters<typeof baseOAuth.login>[0]) {
-			return enqueueInteractiveLogin(async () => {
-				const signal = extractSignal(interaction);
-				const notify = extractNotify(interaction);
-				if (signal?.aborted) throw new Error("Login cancelled");
-				const cliInteraction = interaction as AntigravityCliLoginInteraction | undefined;
-				const agyBin = options.resolveLocalAgy?.() ?? null;
-				if (agyBin && typeof cliInteraction?.prompt === "function") {
-					const runCli = options.runCliLogin ?? runAntigravityCliLogin;
-					return await runCli({
-						agyBin,
-						agentDir: agentDir(),
-						interaction: { signal, notify, prompt: cliInteraction.prompt.bind(cliInteraction) },
-					});
-				}
-				if (options.ensureReady) {
-					await raceWithAbort(
-						options.ensureReady((message) => notify?.({ type: "progress", message })),
-						signal,
-					);
-				}
-				if (signal?.aborted) throw new Error("Login cancelled");
-				const restore = await stashProfileToken(agentDir());
-				const captureFactory = options.createBrowserCapture ?? createAntigravityOAuthBrowserCapture;
-				let capture: AntigravityOAuthBrowserCapture | null = null;
-				try {
-					capture = notify
-						? captureFactory({
-								signal,
-								onAuthUrl: (url) => notify({ type: "auth_url", url }),
-							})
-						: null;
-					interactiveLoginState.active = true;
-					interactiveLoginState.capture = capture;
-					return await baseOAuth.login(interaction);
-				} catch (error) {
-					await restore();
-					if (signal?.aborted) throw new Error("Login cancelled");
-					throw error;
-				} finally {
-					interactiveLoginState.active = false;
-					interactiveLoginState.capture = null;
-					capture?.dispose();
-				}
-			});
+			return enqueueInteractiveLogin(() =>
+				runInteractiveAntigravityLogin(baseOAuth, agentDir, options, interaction),
+			);
 		},
 		...(baseOAuth.toAuth
 			? {
