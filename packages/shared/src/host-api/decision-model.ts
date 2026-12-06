@@ -20,11 +20,16 @@ export const DEFAULT_DECISION_POINTS: DecisionPointsConfig = {
 	routineScreening: true,
 };
 
-/** Decision-model settings the user toggles. Endpoint, model alias and timeout are host-fixed. */
+/** Safe Jev model identifier (e.g. jev-latest, jev-preview, jev-1.14.0). */
+export const SAFE_JEV_MODEL_RE = /^jev-[a-z0-9][a-z0-9._-]{0,60}$/i;
+const jevModelId = Type.String({ pattern: "^[jJ][eE][vV]-[a-zA-Z0-9][a-zA-Z0-9._-]{0,60}$" });
+
+/** Decision-model settings the user toggles. Endpoint and timeout are host-fixed. */
 const settingsInput = Type.Object(
 	{
 		enabled: Type.Boolean(),
 		points: Type.Optional(DecisionPointsConfigSchema),
+		selectedModel: Type.Optional(jevModelId),
 	},
 	{ additionalProperties: false },
 );
@@ -37,6 +42,10 @@ const settingsView = Type.Object(
 		apiKeySet: Type.Boolean(),
 		/** Concrete Jev model version last observed from the TypeSafe service (e.g. jev-1.14.0). */
 		resolvedModel: Type.Optional(Type.String()),
+		/** User-chosen Jev model id; omitted or jev-latest follows the latest concrete model. */
+		selectedModel: Type.Optional(jevModelId),
+		/** Concrete Jev model ids cached from the last successful /models probe. */
+		availableModels: Type.Optional(Type.Array(jevModelId)),
 	},
 	{ additionalProperties: false },
 );
@@ -57,6 +66,7 @@ const connectionResult = Type.Object(
 		enabled: Type.Boolean(),
 		latencyMs: Type.Integer({ minimum: 0 }),
 		model: Type.Optional(Type.String()),
+		availableModels: Type.Optional(Type.Array(jevModelId)),
 		reason: Type.Optional(fallbackReason),
 	},
 	{ additionalProperties: false },

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_DECISION_POINTS } from "@drone/shared";
 import { afterEach, describe, expect, it } from "vitest";
-import { pickLatestJevModel } from "../src/decisions/client";
+import { listAvailableJevModels, pickLatestJevModel } from "../src/decisions/client";
 import { createDecisionPoint } from "../src/decisions/decision-point";
 import {
 	confidentAnswers,
@@ -55,7 +55,32 @@ async function createDelayedPoint(prefix: string) {
 	return { point, started, respond };
 }
 
-describe("pickLatestJevModel", () => {
+describe("listAvailableJevModels & pickLatestJevModel", () => {
+	it("extracts unique concrete jev-* models from data/models/array shapes sorted newest first", () => {
+		expect(
+			listAvailableJevModels({
+				data: [
+					{ id: "jev-latest" },
+					{ id: "jev-preview" },
+					{ id: "jev-1.14.0" },
+					{ id: "jev-1.14.0-beta" },
+					{ id: "JEV-1.14.0" },
+					{ id: "gpt-5" },
+					{ id: "jev-" },
+				],
+			}),
+		).toEqual(["jev-1.14.0", "jev-1.14.0-beta", "jev-preview"]);
+		expect(listAvailableJevModels({ models: [{ name: "jev-preview" }, { name: "jev-2.0.0" }] })).toEqual([
+			"jev-2.0.0",
+			"jev-preview",
+		]);
+		expect(listAvailableJevModels(["jev-1.12.0", "jev-latest", "jev-1.15.0"])).toEqual([
+			"jev-1.15.0",
+			"jev-1.12.0",
+		]);
+		expect(listAvailableJevModels({ data: [{ id: "jev-latest" }] })).toEqual([]);
+	});
+
 	it("prefers numeric semver over preview/prerelease/alias and handles case variants", () => {
 		expect(
 			pickLatestJevModel({
@@ -130,12 +155,83 @@ describe("testConnection concurrency", () => {
 		await point.saveSettings({ enabled: false });
 		respond({ data: [{ id: "jev-1.14.3" }] });
 		const res = await probePromise;
-		expect(res).toMatchObject({ ok: true, enabled: false, model: "jev-1.14.3" });
+		expect(res).toMatchObject({
+			ok: true,
+			enabled: false,
+			model: "jev-1.14.3",
+			availableModels: ["jev-1.14.3"],
+		});
 		expect(await point.getSettings()).toEqual({
 			enabled: false,
 			points: DEFAULT_DECISION_POINTS,
 			apiKeySet: true,
 			resolvedModel: "jev-1.14.3",
+			availableModels: ["jev-1.14.3"],
 		});
+	});
+});
+
+describe("selectedModel switching & availableModels caching", () => {
+	it("caches availableModels on probe, uses selectedModel for classify & fallback test, and clears cache on clearApiKey", async () => {
+		let modelsSupported = true;
+		const fake = await service((req) => {
+			if (req.method === "GET" && req.path === "/v1/models") {
+				return modelsSupported
+					? { json: { models: [{ name: "jev-latest" }, { name: "jev-preview" }, { name: "jev-1.14.0" }] } }
+					: { status: 404, text: "not found" };
+			}
+			return {
+				json: {
+					model: String(req.body.model),
+					answers: confidentAnswers(req.body.questions),
+				},
+			};
+		});
+		const { point } = await enabledDecisionPoint(fake.baseUrl);
+
+		const probe = await point.testConnection();
+		expect(probe).toMatchObject({
+			ok: true,
+			model: "jev-1.14.0",
+			availableModels: ["jev-1.14.0", "jev-preview"],
+		});
+		expect(await point.getSettings()).toMatchObject({
+			resolvedModel: "jev-1.14.0",
+			availableModels: ["jev-1.14.0", "jev-preview"],
+		});
+
+		const switched = await point.saveSettings({ enabled: true, selectedModel: "jev-preview" });
+		expect(switched.selectedModel).toBe("jev-preview");
+
+		// Classification request uses the explicitly selected model.
+		await point.decide({ question: "tool-risk.v1", input: { toolName: "bash", command: "ls" } });
+		const classifyReq = fake.requests.find((r) => r.method === "POST" && r.path === "/v1/systemone");
+		expect(classifyReq?.body.model).toBe("jev-preview");
+
+		// Connection test reports the selected model even via /models probe and uses it on /systemone fallback.
+		expect(await point.testConnection()).toMatchObject({
+			ok: true,
+			model: "jev-preview",
+			availableModels: ["jev-1.14.0", "jev-preview"],
+		});
+		modelsSupported = false;
+		expect(await point.testConnection()).toMatchObject({ ok: true, model: "jev-preview" });
+		const postReqs = fake.requests.filter((r) => r.method === "POST");
+		expect(postReqs[postReqs.length - 1]?.body.model).toBe("jev-preview");
+
+		// Switching back to jev-latest restores automatic rolling alias.
+		const reset = await point.saveSettings({ enabled: true, selectedModel: "jev-latest" });
+		expect(reset.selectedModel).toBeUndefined();
+		await point.decide({ question: "tool-risk.v1", input: { toolName: "bash", command: "ls" } });
+		const latestPost = fake.requests.filter((r) => r.method === "POST").at(-1);
+		expect(latestPost?.body.model).toBe("jev-latest");
+
+		// Invalid model id is rejected.
+		await expect(point.saveSettings({ enabled: true, selectedModel: "gpt-4" })).rejects.toThrow();
+
+		// Clearing API key clears resolvedModel and availableModels.
+		const cleared = await point.clearApiKey();
+		expect(cleared.resolvedModel).toBeUndefined();
+		expect(cleared.availableModels).toBeUndefined();
 	});
 });

@@ -4,8 +4,8 @@ import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { pushToast } from "../../stores/toasts";
 import { askConfirm } from "../confirm-store";
-import { ApiKeyRow, ConnectionBanner, UsagePointsRow } from "./DecisionModelFields";
-import { DEFAULT_DECISION_SETTINGS, decisionStatusMeta } from "./decision-model-form";
+import { ApiKeyRow, AvailableModelsRow, ConnectionBanner, UsagePointsRow } from "./DecisionModelFields";
+import { DEFAULT_DECISION_SETTINGS, decisionStatusMeta, JEV_LATEST_ALIAS } from "./decision-model-form";
 import { useJevSettingsFocus } from "./jev-focus-store";
 import { Rows, Segmented, SettingRow, StatusChip } from "./parts";
 
@@ -49,12 +49,22 @@ function useDecisionModelState() {
 			const result = await getPi().testDecisionModelConnection();
 			if (!isCurrent(seq)) return;
 			setTestResult(result);
-			if (result.ok && result.model) {
-				setSettings((prev) =>
-					!prev.apiKeySet || prev.resolvedModel === result.model
-						? prev
-						: { ...prev, resolvedModel: result.model },
-				);
+			if (result.ok) {
+				setSettings((prev) => {
+					if (!prev.apiKeySet) return prev;
+					const nextAvailable = result.availableModels?.length
+						? result.availableModels
+						: prev.availableModels;
+					const nextResolved =
+						result.availableModels?.[0] ??
+						(!prev.selectedModel && result.model ? result.model : prev.resolvedModel);
+					if (nextResolved === prev.resolvedModel && nextAvailable === prev.availableModels) return prev;
+					return {
+						...prev,
+						...(nextResolved ? { resolvedModel: nextResolved } : {}),
+						...(nextAvailable ? { availableModels: nextAvailable } : {}),
+					};
+				});
 			}
 		} catch (error) {
 			if (isCurrent(seq)) failToast(error);
@@ -129,11 +139,21 @@ function useDecisionModelHandlers(s: State, t: T, hideKey: () => void) {
 				}),
 		);
 	};
+	const onSelectModel = (model: string) => {
+		const current = s.settings.selectedModel ?? JEV_LATEST_ALIAS;
+		if (model === current) return;
+		s.runBusy(async () => {
+			s.setSettings(
+				await getPi().saveDecisionModelSettings({ enabled: s.settings.enabled, selectedModel: model }),
+			);
+			pushToast("info", `${DM}.modelSwitchedToast`, model);
+		});
+	};
 	const onTest = () => {
 		if (s.busy || s.testing) return;
 		void s.runTest();
 	};
-	return { onToggle, onTogglePoint, onSaveKey, onClearKey, onTest };
+	return { onToggle, onTogglePoint, onSaveKey, onClearKey, onSelectModel, onTest };
 }
 
 function DecisionModelCompactControl(p: {
@@ -212,6 +232,17 @@ function DecisionModelExpandedPanel({
 				onSaveKey={h.onSaveKey}
 				onClearKey={h.onClearKey}
 				onTest={h.onTest}
+				t={t}
+			/>
+			<AvailableModelsRow
+				apiKeySet={s.settings.apiKeySet}
+				resolvedModel={s.settings.resolvedModel}
+				selectedModel={s.settings.selectedModel}
+				availableModels={s.settings.availableModels}
+				busy={s.busy}
+				testing={s.testing}
+				onSelectModel={h.onSelectModel}
+				onRefresh={h.onTest}
 				t={t}
 			/>
 			<UsagePointsRow

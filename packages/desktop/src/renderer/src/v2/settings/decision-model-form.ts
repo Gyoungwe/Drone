@@ -22,6 +22,15 @@ export function countActiveDecisionPoints(points: DecisionPointsConfig): number 
 	return (points.catalogClassify ? 1 : 0) + (points.turnRouting ? 1 : 0) + (points.routineScreening ? 1 : 0);
 }
 
+export function effectiveDecisionModel(
+	settings: Pick<DecisionModelSettings, "selectedModel" | "resolvedModel">,
+): string {
+	if (settings.selectedModel && settings.selectedModel.toLowerCase() !== JEV_LATEST_ALIAS) {
+		return settings.selectedModel;
+	}
+	return settings.resolvedModel ?? JEV_LATEST_ALIAS;
+}
+
 export function decisionStatusMeta(settings: DecisionModelSettings, t: T): { tone: ChipTone; label: string } {
 	if (!settings.apiKeySet) {
 		return { tone: settings.enabled ? "warn" : "idle", label: t(`${DM}.statusNoKey`) };
@@ -33,7 +42,7 @@ export function decisionStatusMeta(settings: DecisionModelSettings, t: T): { ton
 	return {
 		tone: active > 0 ? "ok" : "warn",
 		label: t(`${DM}.statusEnabled`, {
-			model: settings.resolvedModel ?? JEV_LATEST_ALIAS,
+			model: effectiveDecisionModel(settings),
 			active,
 			total: 3,
 		}),
