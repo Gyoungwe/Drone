@@ -1,6 +1,7 @@
 import type { MemoryEntryView } from "@drone/shared";
 import { describe, expect, it, vi } from "vitest";
 import {
+	cleanMemoryMarkdownForPreview,
 	diffUnifiedMemoryDoc,
 	parseUnifiedMemoryDoc,
 	serializeUnifiedMemoryDoc,
@@ -46,24 +47,78 @@ const PROJECT_ENTRY = makeEntry({
 });
 
 describe("unified-memory-doc serialize & parse", () => {
-	it("serializes global and project entries into one structured MEMORY.md and round-trips without diff", () => {
+	it("serializes global and project entries into clean MEMORY.md without ref comments and round-trips without diff", () => {
 		const md = serializeUnifiedMemoryDoc({
 			global: [GLOBAL_ENTRY],
 			project: [PROJECT_ENTRY],
 			projectAvailable: true,
 		});
 		expect(md).toContain("# 全局记忆");
-		expect(md).toContain("## 优先输出高分辨率矢量 PDF 图表 [fact] <!-- ref:global:file:pdf.md -->");
+		expect(md).toContain("## 优先输出高分辨率矢量 PDF 图表");
 		expect(md).toContain("# 本项目记忆");
-		expect(md).toContain("## 外群固定选用 A. thaliana [judgment] <!-- ref:project:file:outgroup.md -->");
+		expect(md).toContain("## 外群固定选用 A. thaliana");
+		expect(md).not.toContain("<!-- ref:");
+		expect(md).not.toContain("[fact]");
+		expect(md).not.toContain("[judgment]");
 
 		const parsed = parseUnifiedMemoryDoc(md);
 		expect(parsed).toHaveLength(2);
-		expect(parsed[0]).toMatchObject({ layer: "global", title: GLOBAL_ENTRY.title, claim: "fact" });
-		expect(parsed[1]).toMatchObject({ layer: "project", title: PROJECT_ENTRY.title, claim: "judgment" });
+		expect(parsed[0]).toMatchObject({ layer: "global", title: GLOBAL_ENTRY.title, claimExplicit: false });
+		expect(parsed[1]).toMatchObject({ layer: "project", title: PROJECT_ENTRY.title, claimExplicit: false });
 
 		const diff = diffUnifiedMemoryDoc(md, [GLOBAL_ENTRY, PROJECT_ENTRY], { projectAvailable: true });
 		expect(diff).toEqual({ edits: [], creates: [], deletes: [] });
+	});
+
+	it("strips residual ref comments and claim tags for preview while preserving fenced code blocks", () => {
+		const raw = [
+			"# 全局记忆",
+			"",
+			"## 标题 [judgment] <!-- ref:global:file:a.md -->",
+			"正文",
+			"```md",
+			"## 示例 [fact] <!-- ref:global:file:keep.md -->",
+			"```",
+		].join("\n");
+		const cleaned = cleanMemoryMarkdownForPreview(raw);
+		expect(cleaned).toContain("## 标题\n正文");
+		expect(cleaned).not.toContain("<!-- ref:global:file:a.md -->");
+		expect(cleaned).toContain("## 示例 [fact] <!-- ref:global:file:keep.md -->");
+	});
+
+	it("syncs clean markdown edits by title or unchanged body without ref comments", async () => {
+		const edited = [
+			"# 全局记忆",
+			"",
+			"## 优先输出高分辨率矢量 PDF 图表",
+			"字体统一使用 Arial 无衬线。",
+			"",
+			"# 本项目记忆",
+			"",
+			"## 系统发育树外群规范",
+			PROJECT_ENTRY.body,
+		].join("\n");
+		const diff = diffUnifiedMemoryDoc(edited, [GLOBAL_ENTRY, PROJECT_ENTRY], { projectAvailable: true });
+		expect(diff.creates).toEqual([]);
+		expect(diff.deletes).toEqual([]);
+		expect(diff.edits).toEqual([
+			{
+				entry: GLOBAL_ENTRY,
+				patch: {
+					title: "优先输出高分辨率矢量 PDF 图表",
+					body: "字体统一使用 Arial 无衬线。",
+					claim: "fact",
+				},
+			},
+			{
+				entry: PROJECT_ENTRY,
+				patch: {
+					title: "系统发育树外群规范",
+					body: PROJECT_ENTRY.body,
+					claim: "judgment",
+				},
+			},
+		]);
 	});
 
 	it("builds a concise two-entry summary for the middle card", () => {

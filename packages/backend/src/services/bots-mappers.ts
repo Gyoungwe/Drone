@@ -86,6 +86,26 @@ export function mapHandoffRecord(record: PiBotsHandoffRecord): HandoffRecord {
 	};
 }
 
+const MAX_RUN_TASK_LEN = 240;
+const MAX_RUN_SUMMARY_LEN = 300;
+
+function firstLineSnippet(raw: string | undefined, maxLen: number): string | undefined {
+	const trimmed = raw?.trim();
+	if (!trimmed) return undefined;
+	const firstLine = trimmed
+		.split(/\r?\n/u)
+		.map((line) => line.trim())
+		.find(Boolean);
+	if (!firstLine) return undefined;
+	return firstLine.length > maxLen ? firstLine.slice(0, maxLen) : firstLine;
+}
+
+function truncateText(raw: string | undefined, maxLen: number): string | undefined {
+	const trimmed = raw?.trim();
+	if (!trimmed) return undefined;
+	return trimmed.length > maxLen ? trimmed.slice(0, maxLen) : trimmed;
+}
+
 export function mapRunRecord(record: PiBotsRunRecord): BotRunRecord {
 	const status: BotRunRecord["status"] =
 		record.status === "completed"
@@ -95,6 +115,8 @@ export function mapRunRecord(record: PiBotsRunRecord): BotRunRecord {
 				: record.status === "aborted"
 					? "aborted"
 					: "running";
+	const task = firstLineSnippet(record.brief?.goal?.trim() || record.task, MAX_RUN_TASK_LEN);
+	const summary = truncateText(record.summary, MAX_RUN_SUMMARY_LEN);
 	return {
 		runId: record.runId,
 		botId: record.to,
@@ -106,6 +128,8 @@ export function mapRunRecord(record: PiBotsRunRecord): BotRunRecord {
 		startedAt: Date.parse(record.startedAt) || Date.now(),
 		...(record.finishedAt ? { endedAt: Date.parse(record.finishedAt) || Date.now() } : {}),
 		status,
+		...(task ? { task } : {}),
+		...(summary ? { summary } : {}),
 		...(record.handoffId ? { handoffId: record.handoffId } : {}),
 	};
 }
