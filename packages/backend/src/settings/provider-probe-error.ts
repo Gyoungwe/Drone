@@ -17,6 +17,7 @@ export interface ExtractExecutorErrorOptions {
 }
 
 function inspectAssistantContent(content: unknown): { combinedText: string; hasToolCall: boolean } {
+	if (typeof content === "string") return { combinedText: content.trim(), hasToolCall: false };
 	if (!Array.isArray(content)) return { combinedText: "", hasToolCall: false };
 	const parts: string[] = [];
 	let hasToolCall = false;
@@ -79,7 +80,7 @@ export function extractExecutorErrorFromAssistant(
 	message: AssistantProbeMessageLike,
 	options?: ExtractExecutorErrorOptions,
 ): string | undefined {
-	if (!Array.isArray(message.content)) return undefined;
+	if (message.content === undefined) return undefined;
 	const { combinedText, hasToolCall } = inspectAssistantContent(message.content);
 	if (!hasToolCall && combinedText.length > 0) {
 		const matched = EXECUTOR_ERROR_RE.exec(combinedText);

@@ -171,11 +171,16 @@ function readSelectionIn(root: HTMLElement | null, fallbackPage: string): Active
 	if (!root.contains(range.commonAncestorContainer)) return null;
 	const rect = range.getBoundingClientRect();
 	const box = root.getBoundingClientRect();
+	const scrollTop = root.scrollTop || 0;
+	const scrollLeft = root.scrollLeft || 0;
 	return {
 		text,
 		pageOrRange: resolvePageLabel(range.commonAncestorContainer, fallbackPage),
-		top: Math.max(8, rect.top - box.top - 42),
-		left: Math.min(Math.max(12, rect.left - box.left + rect.width / 2), Math.max(12, box.width - 12)),
+		top: Math.max(8, rect.top - box.top + scrollTop - 42),
+		left: Math.min(
+			Math.max(12, rect.left - box.left + scrollLeft + rect.width / 2),
+			Math.max(12, Math.max(box.width, root.scrollWidth || box.width) - 12),
+		),
 		containerWidth: box.width,
 	};
 }

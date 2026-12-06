@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useEffect, useState } from "react";
+import { type RefObject, useCallback, useEffect, useMemo, useState } from "react";
 import { findSnippetRange } from "../knowledge/use-reader-highlights";
 
 export type AnnotationMode = "none" | "highlight" | "underline" | "text";
@@ -56,10 +56,26 @@ function readAllAnnotations(): Record<string, LiteratureAnnotation[]> {
 		const raw = localStorage.getItem(ANNOTATIONS_KEY);
 		if (!raw) return {};
 		const parsed: unknown = JSON.parse(raw);
-		return parsed && typeof parsed === "object" ? (parsed as Record<string, LiteratureAnnotation[]>) : {};
+		return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+			? (parsed as Record<string, LiteratureAnnotation[]>)
+			: {};
 	} catch {
 		return {};
 	}
+}
+
+function isValidAnnotation(item: unknown): item is LiteratureAnnotation {
+	if (!item || typeof item !== "object") return false;
+	const rec = item as Partial<LiteratureAnnotation>;
+	return (
+		typeof rec.id === "string" &&
+		rec.id.length > 0 &&
+		(rec.kind === "highlight" || rec.kind === "underline" || rec.kind === "text") &&
+		typeof rec.pageOrRange === "string" &&
+		typeof rec.text === "string" &&
+		typeof rec.color === "string" &&
+		rec.color.length > 0
+	);
 }
 
 function writeAllAnnotations(map: Record<string, LiteratureAnnotation[]>): void {
@@ -72,7 +88,7 @@ function writeAllAnnotations(map: Record<string, LiteratureAnnotation[]>): void 
 
 export function readPaperAnnotations(path: string): LiteratureAnnotation[] {
 	const list = readAllAnnotations()[path];
-	return Array.isArray(list) ? list : [];
+	return Array.isArray(list) ? list.filter(isValidAnnotation) : [];
 }
 
 function savePaperAnnotations(path: string, list: LiteratureAnnotation[]): void {
@@ -135,7 +151,10 @@ export function useLiteratureAnnotations(
 		setAnnotations(readPaperAnnotations(paperPath));
 	}, [paperPath]);
 
-	const pageAnnotations = annotations.filter((item) => item.pageOrRange === pageOrRange);
+	const pageAnnotations = useMemo(
+		() => annotations.filter((item) => item.pageOrRange === pageOrRange),
+		[annotations, pageOrRange],
+	);
 
 	useEffect(() => {
 		void contentKey;

@@ -135,10 +135,40 @@ describe("antigravity-acp-permission activation & helpers", () => {
 		]);
 	});
 
-	it("formats permission titles and selects allow options safely", () => {
+	it("formats permission titles and selects allow options safely without matching negative labels", () => {
 		expect(formatAntigravityPermissionTitle("Run command")).toBe("Antigravity 操作授权：Run command");
 		expect(selectAutoAllowPermissionOption(["1. Reject [reject once]", "2. Allow [allow always]"])).toBe(
 			"2. Allow [allow always]",
 		);
+		expect(
+			selectAutoAllowPermissionOption(["1. Do not allow [reject once]", "2. Never allow"]),
+		).toBeUndefined();
+	});
+
+	it("cancels pending AskGate selection when tool execution signal aborts alongside dialogOptions.signal", async () => {
+		const askGate = new AskGate(() => true);
+		askGate.bindSession("sess-acp-abort");
+		const ui = makeUiContext({} as PermissionGate, askGate);
+		const dialogAbort = new AbortController();
+		const toolAbort = new AbortController();
+		const tool: ToolDefinition = {
+			...createFakeUpstreamPermissionTool(),
+			async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
+				const selected = await ctx.ui.select("Approve?", ["1. Allow [allow once]"], {
+					signal: dialogAbort.signal,
+				});
+				return {
+					content: [{ type: "text", text: selected ?? "cancelled" }],
+					details: { cancelled: selected === undefined },
+				};
+			},
+		};
+		const wrapped = wrapAntigravityPermissionTool(tool, { getPermissionMode: () => "default" });
+		const pending = wrapped.execute("call-abort", { requestId: "req-abort" }, toolAbort.signal, undefined, {
+			ui,
+		} as unknown as ToolExecCtx);
+		toolAbort.abort();
+		const result = await pending;
+		expect(result.details).toEqual({ cancelled: true });
 	});
 });

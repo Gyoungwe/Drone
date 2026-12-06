@@ -183,12 +183,23 @@ export const SUMMARY_SYSTEM_PROMPT =
 function extractDurableTitles(text: string): string[] {
 	if (!text) return [];
 	const titles: string[] = [];
-	for (const match of text.matchAll(/^- \*\*([^*\n]+)\*\*/gmu)) {
+	for (const match of text.matchAll(/^- \*\*([^\n]+?)\*\*(?:\s+\[(?:fact|judgment)\])?/gmu)) {
 		const title = match[1]?.trim();
 		if (title) titles.push(title);
 		if (titles.length >= 12) break;
 	}
 	return titles;
+}
+
+function hasExistingContextRecallOrHistory(sessionManager: unknown): boolean {
+	const sm = sessionManager as { getBranch?: () => ReadonlyArray<{ type?: string; customType?: string }> };
+	if (typeof sm?.getBranch !== "function") return false;
+	const branch = sm.getBranch();
+	return branch.some(
+		(entry) =>
+			(entry.type === "custom" && entry.customType === CONTEXT_RECALL_CUSTOM_TYPE) ||
+			entry.type === "message",
+	);
 }
 
 type TrustCtx = { isProjectTrusted?: () => boolean };
@@ -212,6 +223,7 @@ export function makeMemoryExtension({
 		name: "memory",
 		factory: (pi) => {
 			let block: string | null = null;
+			let pendingRecall: Record<string, unknown> | null = null;
 			const inject = (
 				event: { systemPromptOptions?: { sections: Record<string, string> } },
 				sessionManager: object,
@@ -274,7 +286,10 @@ export function makeMemoryExtension({
 						block = [durable.text, rendered.text].filter(Boolean).join("\n\n");
 						store.markLoaded(projectId, durable.count + rendered.count);
 						const knowledgeCount = rendered.knowledgeCount ?? 0;
-						if (durable.count > 0 || rendered.count > 0 || knowledgeCount > 0) {
+						if (
+							(durable.count > 0 || rendered.count > 0 || knowledgeCount > 0) &&
+							!hasExistingContextRecallOrHistory(ctx.sessionManager)
+						) {
 							const memoryTitles = [
 								...extractDurableTitles(durable.text),
 								...hits.slice(0, rendered.count).map((hit) => hit.title),
@@ -284,15 +299,13 @@ export function makeMemoryExtension({
 							const knowledgeItems = related
 								.slice(0, knowledgeCount)
 								.map((item) => ({ path: item.path, title: item.title }));
-							if (typeof pi.appendEntry === "function") {
-								pi.appendEntry(CONTEXT_RECALL_CUSTOM_TYPE, {
-									durableCount: durable.count,
-									observationCount: rendered.count,
-									knowledgeCount,
-									memoryTitles,
-									knowledgeItems,
-								});
-							}
+							pendingRecall = {
+								durableCount: durable.count,
+								observationCount: rendered.count,
+								knowledgeCount,
+								memoryTitles,
+								knowledgeItems,
+							};
 						}
 					} catch (error) {
 						block = "";
@@ -300,6 +313,15 @@ export function makeMemoryExtension({
 					}
 				}
 				return inject(event, ctx.sessionManager);
+			});
+			pi.on("turn_start", () => {
+				if (!pendingRecall) return undefined;
+				const payload = pendingRecall;
+				pendingRecall = null;
+				if (typeof pi.appendEntry === "function") {
+					pi.appendEntry(CONTEXT_RECALL_CUSTOM_TYPE, payload);
+				}
+				return undefined;
 			});
 			pi.on("agent_end", (event, ctx) => {
 				if (!summarize || !trusted(ctx)) return undefined;

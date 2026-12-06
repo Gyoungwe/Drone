@@ -239,7 +239,6 @@ function PdfLiteratureCanvas(props: SharedCanvasCallbacks) {
 				/>
 			) : (
 				<PdfPageStage
-					key={`pdf-page-${st.page}`}
 					stageRef={stageRef}
 					canvasRef={canvasRef}
 					page={st.page}
@@ -248,8 +247,8 @@ function PdfLiteratureCanvas(props: SharedCanvasCallbacks) {
 					spans={st.spans}
 					hl={hl}
 					translation={flow.inlineTr}
-					hideTranslationPopover={props.translationPlacement !== "inline"}
-					onTranslate={flow.translate}
+					hideTranslationPopover={!props.selectionTranslateEnabled || props.translationPlacement !== "inline"}
+					onTranslate={props.selectionTranslateEnabled ? flow.translate : undefined}
 					onSaveSelectionMemory={(text, loc) => props.onSaveMemory(text, loc)}
 					onSaveTranslatedMemory={({ sourceText, pageOrRange, result }) =>
 						props.onSaveMemory(sourceText, pageOrRange, result.translation)
@@ -265,9 +264,10 @@ function MdLiteratureCanvas(props: SharedCanvasCallbacks) {
 	const { paper, onPageMeta, onHighlightsSync, onSections, onSaveMemory, onAskDragonfly } = props;
 	const t = useT();
 	const containerRef = useRef<HTMLDivElement>(null);
+	const bodyRef = useRef<HTMLDivElement>(null);
 	const { content, error } = useMarkdownContent(paper, onPageMeta, t("literature.mdUnavailable"));
 	const hl = useReaderHighlights(`lit:${paper.path}`, containerRef, "MD", content?.length ?? 0);
-	const ann = useLiteratureAnnotations(paper.path, containerRef, "MD", content?.length ?? 0);
+	const ann = useLiteratureAnnotations(paper.path, bodyRef, "MD", content?.length ?? 0);
 	const flow = useCanvasSelectionFlow(hl, ann, props);
 	const sections = useMemo(() => (content ? extractMarkdownSections(content) : []), [content]);
 	const parallelBlocks = useMemo(
@@ -275,7 +275,7 @@ function MdLiteratureCanvas(props: SharedCanvasCallbacks) {
 		[content, props.parallelMode],
 	);
 	useEffect(() => onSections(sections), [onSections, sections]);
-	usePassageJump(containerRef, props.jumpTarget, content !== null, String(content?.length ?? 0));
+	usePassageJump(bodyRef, props.jumpTarget, content !== null, String(content?.length ?? 0));
 	useEffect(
 		() => onHighlightsSync(hl.highlights, hl.removeHighlight),
 		[hl.highlights, hl.removeHighlight, onHighlightsSync],
@@ -301,11 +301,11 @@ function MdLiteratureCanvas(props: SharedCanvasCallbacks) {
 				selection={hl.selection}
 				onHighlight={hl.addHighlight}
 				onClear={hl.clearSelection}
-				onTranslate={flow.translate}
+				onTranslate={props.selectionTranslateEnabled ? flow.translate : undefined}
 				onSaveMemory={(text, loc) => onSaveMemory(text, loc)}
 				onAskDragonfly={onAskDragonfly}
 			/>
-			{props.translationPlacement === "inline" && (
+			{props.selectionTranslateEnabled && props.translationPlacement === "inline" && (
 				<TranslationPopover
 					state={flow.inlineTr.active}
 					onClose={flow.inlineTr.close}
@@ -323,7 +323,7 @@ function MdLiteratureCanvas(props: SharedCanvasCallbacks) {
 				onAddTextNote={flow.handleAddTextNote}
 				onRemoveAnnotation={ann.removeAnnotation}
 			/>
-			<div className="v2-kn-md-body markdown-body select-text">
+			<div ref={bodyRef} className="v2-kn-md-body markdown-body select-text">
 				<MarkdownRender content={content} final fade={false} deferNodesUntilVisible={false} />
 			</div>
 		</article>

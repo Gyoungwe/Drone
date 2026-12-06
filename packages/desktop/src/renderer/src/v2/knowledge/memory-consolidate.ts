@@ -101,16 +101,22 @@ function similarity(a: string, b: string): number {
 	return common / Math.max(sa.size, sb.size);
 }
 
+const MAX_MERGED_BODY_CHARS = 18_000;
+
 function buildMergedBody(entries: readonly MemoryEntryView[]): string {
 	const seen = new Set<string>();
 	const lines: string[] = [];
+	let length = 0;
 	for (const entry of entries) {
 		const raw = (entry.body || entry.description || entry.title).trim();
 		const norm = normalizeText(raw);
 		if (!raw || seen.has(norm)) continue;
 		seen.add(norm);
 		const label = entry.title.trim();
-		lines.push(label && !raw.startsWith(label) ? `- **${label}**：${raw}` : `- ${raw}`);
+		const line = label && !raw.startsWith(label) ? `- **${label}**：${raw}` : `- ${raw}`;
+		if (length + line.length + 1 > MAX_MERGED_BODY_CHARS) break;
+		lines.push(line);
+		length += line.length + 1;
 	}
 	return lines.join("\n");
 }
@@ -148,7 +154,7 @@ export function buildConsolidationPlan(
 			}
 		}
 		const fragments = list.filter((e) => (e.body || e.description).length < 180);
-		const sourceEntries = hasDup ? list : fragments.length >= 2 ? fragments : list;
+		const sourceEntries = hasDup ? list : fragments.length >= 2 ? fragments : [];
 		if (sourceEntries.length < 2) continue;
 
 		const scopeLabel = layer === "project" ? (isEn ? "Project" : "本项目") : isEn ? "Global" : "全局";
@@ -175,12 +181,21 @@ export function buildConsolidationPlan(
 	};
 }
 
-export function loadConsolidationSnapshot(): ConsolidationSnapshot | null {
+export function loadConsolidationSnapshot(expectedCwd?: string | null): ConsolidationSnapshot | null {
 	try {
 		const raw = globalThis.localStorage?.getItem(SNAPSHOT_KEY);
 		if (!raw) return null;
-		const parsed = JSON.parse(raw) as ConsolidationSnapshot;
-		return parsed && Array.isArray(parsed.deletedInputs) ? parsed : null;
+		const parsed = JSON.parse(raw) as Partial<ConsolidationSnapshot> | null;
+		if (
+			!parsed ||
+			typeof parsed !== "object" ||
+			!Array.isArray(parsed.deletedInputs) ||
+			!Array.isArray(parsed.createdRefs)
+		) {
+			return null;
+		}
+		if (expectedCwd !== undefined && (parsed.cwd ?? null) !== (expectedCwd ?? null)) return null;
+		return parsed as ConsolidationSnapshot;
 	} catch {
 		return null;
 	}

@@ -97,10 +97,19 @@ function FirstPartyActions({ group, env }: { group: SkillRepoGroup; env: RowEnv 
 
 function BuiltinPackActions({ group }: { group: SkillRepoGroup }) {
 	const isZh = useI18nStore((s) => s.language === "zh");
+	const [localBusy, setLocalBusy] = useState<"check" | "update" | null>(null);
 	const pack = group.builtinPack;
 	const installed = Boolean(pack?.installed || group.skills.length > 0);
 	const updateAvailable = Boolean(pack?.updateAvailable);
-	const busy = Boolean(pack?.busy);
+	const busy = Boolean(pack?.busy) || localBusy !== null;
+
+	const run = (mode: "check" | "update", work: () => Promise<unknown>) => {
+		if (busy) return;
+		setLocalBusy(mode);
+		void work()
+			.catch(reportFailure)
+			.finally(() => setLocalBusy(null));
+	};
 
 	return (
 		<>
@@ -108,17 +117,27 @@ function BuiltinPackActions({ group }: { group: SkillRepoGroup }) {
 				type="button"
 				className="v2-cap-btn is-small"
 				disabled={busy}
-				onClick={() => void useResearchSkillUpdateStore.getState().check().catch(reportFailure)}
+				onClick={() => run("check", () => useResearchSkillUpdateStore.getState().check())}
 			>
-				{isZh ? "检查更新" : "Check updates"}
+				{localBusy === "check" ? (isZh ? "检查中…" : "Checking…") : isZh ? "检查更新" : "Check updates"}
 			</button>
 			<button
 				type="button"
 				className={`v2-cap-btn is-small${!installed || updateAvailable ? " is-primary" : ""}`}
 				disabled={busy}
-				onClick={() => void useResearchSkillUpdateStore.getState().update().catch(reportFailure)}
+				onClick={() => run("update", () => useResearchSkillUpdateStore.getState().update())}
 			>
-				{installed ? (isZh ? "更新" : "Update") : isZh ? "安装" : "Install"}
+				{localBusy === "update"
+					? isZh
+						? "更新中…"
+						: "Updating…"
+					: installed
+						? isZh
+							? "更新"
+							: "Update"
+						: isZh
+							? "安装"
+							: "Install"}
 			</button>
 		</>
 	);
@@ -174,10 +193,13 @@ function GithubRepoActions({ group, env }: { group: SkillRepoGroup; env: RowEnv 
 		}
 		setBusy(true);
 		void (async () => {
-			for (const skill of updatable) {
-				await updateSkillItem(skill);
+			try {
+				for (const skill of updatable) {
+					await updateSkillItem(skill);
+				}
+			} finally {
+				env.onChanged();
 			}
-			env.onChanged();
 		})()
 			.catch(reportFailure)
 			.finally(() => setBusy(false));

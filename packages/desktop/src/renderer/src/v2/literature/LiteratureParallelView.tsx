@@ -13,6 +13,10 @@ export {
 } from "./pdf-layout-blocks";
 
 const parallelCache = new Map<string, string>();
+const putParallelCache = (k: string, v: string) => {
+	if (parallelCache.size >= 400) parallelCache.delete(parallelCache.keys().next().value as string);
+	parallelCache.set(k, v);
+};
 
 interface ParallelTranslationState {
 	translations: Record<string, string>;
@@ -31,21 +35,25 @@ function useParallelBlockTranslations(
 	const [errors, setErrors] = useState<Record<string, string>>({});
 	const [loadingIds, setLoadingIds] = useState<Record<string, boolean>>({});
 	const [nonce, setNonce] = useState(0);
+	const bypassNextRef = useRef(false);
 
 	const translatable = useMemo(
 		() => blocks.filter((b) => b.role !== "figure" && b.sourceText.trim().length > 0),
 		[blocks],
 	);
-
 	const retranslate = useCallback(() => {
 		for (const block of translatable) parallelCache.delete(`${paperPath}|${modelRef}|${block.sourceText}`);
+		bypassNextRef.current = true;
 		setTranslations({});
 		setErrors({});
 		setNonce((n) => n + 1);
 	}, [modelRef, paperPath, translatable]);
 
 	useEffect(() => {
+		void nonce;
 		let cancelled = false;
+		const bypassCache = bypassNextRef.current;
+		bypassNextRef.current = false;
 		const initial: Record<string, string> = {};
 		const pending: ParallelBlock[] = [];
 		for (const block of translatable) {
@@ -59,10 +67,7 @@ function useParallelBlockTranslations(
 			setLoadingIds({});
 			return;
 		}
-		const loadingMap: Record<string, boolean> = {};
-		for (const b of pending) loadingMap[b.id] = true;
-		setLoadingIds(loadingMap);
-
+		setLoadingIds(Object.fromEntries(pending.map((b) => [b.id, true])));
 		let cursor = 0;
 		const worker = async () => {
 			while (!cancelled && cursor < pending.length) {
@@ -74,26 +79,23 @@ function useParallelBlockTranslations(
 						mode: "translate",
 						modelRef,
 						title: paperTitle,
-						bypassCache: nonce > 0,
+						bypassCache,
 					});
 					if (cancelled) return;
-					parallelCache.set(`${paperPath}|${modelRef}|${block.sourceText}`, res.translation);
+					putParallelCache(`${paperPath}|${modelRef}|${block.sourceText}`, res.translation);
 					setTranslations((prev) => ({ ...prev, [block.id]: res.translation }));
 				} catch (err: unknown) {
-					if (cancelled) return;
-					setErrors((prev) => ({ ...prev, [block.id]: err instanceof Error ? err.message : String(err) }));
+					if (!cancelled)
+						setErrors((prev) => ({ ...prev, [block.id]: err instanceof Error ? err.message : String(err) }));
 				} finally {
-					if (!cancelled) {
+					if (!cancelled)
 						setLoadingIds((prev) => {
-							const next = { ...prev };
-							delete next[block.id];
-							return next;
+							const { [block.id]: _, ...rest } = prev;
+							return rest;
 						});
-					}
 				}
 			}
 		};
-
 		void Promise.all([worker(), worker()]);
 		return () => {
 			cancelled = true;
@@ -191,12 +193,9 @@ function TranslatedBlockContent(props: {
 	return <p className="v2-lit-parallel-text">{translated}</p>;
 }
 
-interface ParallelColumnsProps {
-	blocks: readonly ParallelBlock[];
+interface ParallelColumnsProps
+	extends Pick<LiteratureParallelViewProps, "blocks" | "pdfCanvasRef" | "pdfPageSize" | "pdfRendering"> {
 	hoveredIndex: number | null;
-	pdfCanvasRef?: RefObject<HTMLCanvasElement | null>;
-	pdfPageSize?: { width: number; height: number };
-	pdfRendering?: boolean;
 	translations: Record<string, string>;
 	errors: Record<string, string>;
 	loadingIds: Record<string, boolean>;
@@ -307,19 +306,22 @@ function useParallelScrollSync() {
 	const rightRef = useRef<HTMLDivElement>(null);
 	const rightBlockRefs = useRef<Map<number, HTMLDivElement>>(new Map());
 	const syncingRef = useRef<"left" | "right" | null>(null);
+	const suppressRightUntil = useRef(0);
 	const onHover = useCallback((index: number, source: "left" | "right") => {
 		setHoveredIndex(index);
-		if (source === "left")
+		if (source === "left") {
+			suppressRightUntil.current = Date.now() + 450;
 			rightBlockRefs.current.get(index)?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+		}
 	}, []);
 	const onLeave = useCallback((index: number) => setHoveredIndex((cur) => (cur === index ? null : cur)), []);
 	const syncScroll = useCallback((source: "left" | "right") => {
+		if (source === "right" && Date.now() < suppressRightUntil.current) return;
 		if (syncingRef.current && syncingRef.current !== source) return;
-		const from = source === "left" ? leftRef.current : rightRef.current;
-		const to = source === "left" ? rightRef.current : leftRef.current;
+		const [from, to] =
+			source === "left" ? [leftRef.current, rightRef.current] : [rightRef.current, leftRef.current];
 		if (!from || !to) return;
-		const maxFrom = from.scrollHeight - from.clientHeight;
-		const maxTo = to.scrollHeight - to.clientHeight;
+		const [maxFrom, maxTo] = [from.scrollHeight - from.clientHeight, to.scrollHeight - to.clientHeight];
 		if (maxFrom <= 0 || maxTo <= 0) return;
 		syncingRef.current = source;
 		to.scrollTop = (from.scrollTop / maxFrom) * maxTo;
@@ -348,13 +350,12 @@ export function LiteratureParallelView(props: LiteratureParallelViewProps) {
 		() => blocks.filter((b) => b.role !== "figure" && Boolean(translations[b.id])).length,
 		[blocks, translations],
 	);
-	if (!pdfCanvasRef && blocks.length === 0) {
+	if (!pdfCanvasRef && blocks.length === 0)
 		return (
 			<div className="v2-lit-parallel-empty" data-testid="lit-parallel-view">
 				<p>{copy.parallel.emptyPage}</p>
 			</div>
 		);
-	}
 	const progressText =
 		Object.keys(loadingIds).length > 0
 			? `${copy.parallel.translating} ${copy.parallel.progress(doneCount, translatableCount)}`

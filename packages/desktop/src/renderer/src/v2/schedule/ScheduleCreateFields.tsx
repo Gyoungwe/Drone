@@ -38,6 +38,7 @@ export function ScheduleModePills(props: {
 
 export function ScheduleTimeFields(props: {
 	isEn: boolean;
+	allowOnce?: boolean;
 	date: string;
 	setDate: (v: string) => void;
 	startTime: string;
@@ -86,7 +87,7 @@ export function ScheduleTimeFields(props: {
 					value={props.repeat}
 					onChange={(e) => props.setRepeat(e.target.value as PlanRepeat)}
 				>
-					<option value="once">{isEn ? "Once" : "单次"}</option>
+					{props.allowOnce !== false && <option value="once">{isEn ? "Once" : "单次"}</option>}
 					<option value="daily">{isEn ? "Daily" : "每天"}</option>
 					<option value="weekly">{isEn ? "Weekly" : "每周"}</option>
 				</select>

@@ -162,8 +162,13 @@ export function formatAntigravityCliLoginError(output: string): string {
 }
 
 async function stashDroneTokens(agentDir: string): Promise<() => Promise<void>> {
-	const { geminiDir, appDataDir } = droneAntigravityDirs(agentDir);
-	const targets = [...TOKEN_FILES.map((name) => join(appDataDir, name)), join(geminiDir, "oauth_creds.json")];
+	const { root, geminiDir, appDataDir } = droneAntigravityDirs(agentDir);
+	const legacyAppDataDir = join(root, "app-data");
+	const targets = [
+		...TOKEN_FILES.map((name) => join(appDataDir, name)),
+		...TOKEN_FILES.map((name) => join(legacyAppDataDir, name)),
+		join(geminiDir, "oauth_creds.json"),
+	];
 	const backups: Array<{ path: string; data: Buffer }> = [];
 	for (const target of targets) {
 		if (!existsSync(target)) continue;
@@ -198,12 +203,47 @@ async function promptAndSubmitCode(
 	child.stdin?.end(`${validated}\n`);
 }
 
+function attachLoginOutputReader(
+	child: ChildProcess,
+	interaction: AntigravityCliLoginInteraction,
+	controller: AbortController,
+	onPromptError: (err: unknown) => void,
+): { getOutput: () => string } {
+	let output = "";
+	let urlHandled = false;
+	const makeStreamHandler = () => {
+		let lineBuf = "";
+		return (chunk: Buffer) => {
+			const text = chunk.toString("utf8");
+			output = (output + text).slice(-4_000);
+			lineBuf += text;
+			const lines = lineBuf.split(/\r?\n/u);
+			lineBuf = lines.pop() ?? "";
+			for (const line of lines) {
+				if (urlHandled || controller.signal.aborted) continue;
+				const authUrl = extractAntigravityLoginUrl(line);
+				if (!authUrl) continue;
+				urlHandled = true;
+				interaction.notify?.({ type: "auth_url", url: authUrl });
+				void promptAndSubmitCode(child, interaction, controller.signal).catch((err: unknown) => {
+					onPromptError(err);
+					controller.abort();
+				});
+			}
+		};
+	};
+	child.stdout?.on("data", makeStreamHandler());
+	child.stderr?.on("data", makeStreamHandler());
+	return { getOutput: () => output };
+}
+
 /**
  * Orca-aligned interactive Google OAuth login via `agy acp --login` in Drone's isolated storage directory.
  * Avoids broken loopback `BROWSER` interception and never touches macOS Keychain or `~/.gemini/antigravity-cli`.
  */
 export async function runAntigravityCliLogin(options: AntigravityCliLoginOptions) {
 	const { agyBin, agentDir, interaction, timeoutMs = LOGIN_TIMEOUT_MS } = options;
+	if (interaction.signal?.aborted) throw new Error("Login cancelled");
 	const { geminiDir, appDataDir } = droneAntigravityDirs(agentDir);
 	mkdirSync(geminiDir, { recursive: true, mode: 0o700 });
 	mkdirSync(appDataDir, { recursive: true, mode: 0o700 });
@@ -225,31 +265,10 @@ export async function runAntigravityCliLogin(options: AntigravityCliLoginOptions
 
 	try {
 		interaction.notify?.({ type: "progress", message: "正在启动 Antigravity Google 登录授权…" });
-		let output = "";
-		let lineBuf = "";
-		let urlHandled = false;
 		let promptError: unknown = null;
-
-		const handleChunk = (chunk: Buffer) => {
-			const text = chunk.toString("utf8");
-			output = (output + text).slice(-4_000);
-			lineBuf += text;
-			const lines = lineBuf.split(/\r?\n/u);
-			lineBuf = lines.pop() ?? "";
-			for (const line of lines) {
-				if (urlHandled || controller.signal.aborted) continue;
-				const authUrl = extractAntigravityLoginUrl(line);
-				if (!authUrl) continue;
-				urlHandled = true;
-				interaction.notify?.({ type: "auth_url", url: authUrl });
-				void promptAndSubmitCode(child, interaction, controller.signal).catch((err: unknown) => {
-					promptError = err;
-					controller.abort();
-				});
-			}
-		};
-		child.stdout?.on("data", handleChunk);
-		child.stderr?.on("data", handleChunk);
+		const reader = attachLoginOutputReader(child, interaction, controller, (err) => {
+			promptError = err;
+		});
 
 		const exitCode = await new Promise<number | null>((resolveCode, rejectCode) => {
 			child.once("error", rejectCode);
@@ -258,7 +277,7 @@ export async function runAntigravityCliLogin(options: AntigravityCliLoginOptions
 		if (promptError) throw promptError;
 		if (interaction.signal?.aborted) throw new Error("Login cancelled");
 		if (controller.signal.aborted) throw new Error("Antigravity 登录超时，请重试。");
-		if (exitCode !== 0) throw new Error(formatAntigravityCliLoginError(output));
+		if (exitCode !== 0) throw new Error(formatAntigravityCliLoginError(reader.getOutput()));
 		return {
 			type: "oauth" as const,
 			access: DRONE_AGY_CLI_LOGIN_MARKER,
@@ -272,6 +291,7 @@ export async function runAntigravityCliLogin(options: AntigravityCliLoginOptions
 		clearTimeout(timer);
 		controller.signal.removeEventListener("abort", killChild);
 		interaction.signal?.removeEventListener("abort", onExternalAbort);
+		controller.abort();
 		killChild();
 	}
 }

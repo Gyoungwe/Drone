@@ -5,6 +5,7 @@ import { useI18nStore } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import {
 	addMinutesToTime,
+	isValidDateKey,
 	type ManualSchedulePlan,
 	type PlanRepeat,
 	parseDateKey,
@@ -108,10 +109,21 @@ function useScheduleCreateForm(props: ScheduleCreateModalProps) {
 			startTime: nextStart,
 			endTime: !prev.endTime || prev.endTime <= nextStart ? addMinutesToTime(nextStart, 60) : prev.endTime,
 		}));
+	const onModeChange = (nextMode: ScheduleCreateMode) =>
+		setForm((prev) => ({
+			...prev,
+			mode: nextMode,
+			repeat: nextMode === "bot" && prev.repeat === "once" ? "weekly" : prev.repeat,
+		}));
+	const timeValid =
+		isValidDateKey(form.date) &&
+		/^\d{2}:\d{2}$/u.test(form.startTime) &&
+		(!form.endTime.trim() || (/^\d{2}:\d{2}$/u.test(form.endTime) && form.endTime > form.startTime));
 	const canSubmit =
-		form.mode === "manual"
+		timeValid &&
+		(form.mode === "manual"
 			? form.title.trim().length > 0
-			: Boolean(form.botId) && form.botTask.trim().length > 0;
+			: Boolean(form.botId) && form.botTask.trim().length > 0);
 
 	const handleSubmit = async (e: React.FormEvent) => {
 		e.preventDefault();
@@ -125,7 +137,7 @@ function useScheduleCreateForm(props: ScheduleCreateModalProps) {
 			setBusy(false);
 		}
 	};
-	return { form, setField, onStartChange, busy, canSubmit, handleSubmit };
+	return { form, setField, onStartChange, onModeChange, busy, canSubmit, handleSubmit };
 }
 
 function scheduleSubmitLabel(
@@ -147,13 +159,15 @@ function ScheduleCreateBody(props: {
 	form: FormState;
 	setField: <K extends keyof FormState>(key: K, value: FormState[K]) => void;
 	onStartChange: (v: string) => void;
+	onModeChange: (v: ScheduleCreateMode) => void;
 }) {
-	const { isEn, editingPlan, bots, form, setField, onStartChange } = props;
+	const { isEn, editingPlan, bots, form, setField, onStartChange, onModeChange } = props;
 	return (
 		<div className="v2-sch-dialog-body">
-			{!editingPlan && <ScheduleModePills isEn={isEn} mode={form.mode} onMode={(v) => setField("mode", v)} />}
+			{!editingPlan && <ScheduleModePills isEn={isEn} mode={form.mode} onMode={onModeChange} />}
 			<ScheduleTimeFields
 				isEn={isEn}
+				allowOnce={form.mode === "manual"}
 				date={form.date}
 				setDate={(v) => setField("date", v)}
 				startTime={form.startTime}
@@ -197,7 +211,8 @@ export function ScheduleCreateModal(props: ScheduleCreateModalProps) {
 	const isEn = useI18nStore((s) => s.language === "en");
 	const titleId = useId();
 	const dialogRef = useRef<HTMLDialogElement | null>(null);
-	const { form, setField, onStartChange, busy, canSubmit, handleSubmit } = useScheduleCreateForm(props);
+	const { form, setField, onStartChange, onModeChange, busy, canSubmit, handleSubmit } =
+		useScheduleCreateForm(props);
 	useEffect(() => {
 		const el = dialogRef.current;
 		if (el && !el.open && typeof el.showModal === "function") el.showModal();
@@ -206,11 +221,13 @@ export function ScheduleCreateModal(props: ScheduleCreateModalProps) {
 	return (
 		<dialog
 			ref={dialogRef}
-			closedby="any"
+			closedby={busy ? "none" : "any"}
 			aria-labelledby={titleId}
 			className="v2-sch-dialog"
 			data-testid="v2-schedule-create-modal"
-			onClose={onClose}
+			onClose={() => {
+				if (!busy) onClose();
+			}}
 		>
 			<form onSubmit={(e) => void handleSubmit(e)}>
 				<div className="v2-sch-dialog-head">
@@ -226,6 +243,7 @@ export function ScheduleCreateModal(props: ScheduleCreateModalProps) {
 					<button
 						type="button"
 						className="v2-cap-btn is-small"
+						disabled={busy}
 						onClick={onClose}
 						aria-label={isEn ? "Close" : "关闭"}
 					>
@@ -239,9 +257,10 @@ export function ScheduleCreateModal(props: ScheduleCreateModalProps) {
 					form={form}
 					setField={setField}
 					onStartChange={onStartChange}
+					onModeChange={onModeChange}
 				/>
 				<div className="v2-sch-dialog-foot">
-					<button type="button" className="v2-cap-btn is-small" onClick={onClose}>
+					<button type="button" className="v2-cap-btn is-small" disabled={busy} onClick={onClose}>
 						{isEn ? "Cancel" : "取消"}
 					</button>
 					<button

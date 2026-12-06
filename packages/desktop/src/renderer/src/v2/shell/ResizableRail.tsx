@@ -58,7 +58,7 @@ export function ResizableRail({
 	return (
 		<div
 			className={`v2-rail-resizable${dragging ? " is-dragging" : ""}${className ? ` ${className}` : ""}`}
-			style={{ "--v2-rail-w": `${width}px` } as CSSProperties}
+			style={{ "--v2-rail-w": `${width}px`, "--v2-rail-min": `${min}px` } as CSSProperties}
 			data-rail-key={storageKey}
 		>
 			{children}

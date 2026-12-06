@@ -89,7 +89,13 @@ function StepRow({
 						>
 							{stepTitle(step, t, lang)}
 						</span>
-						{step.target && <span className="v2-step-target">{step.target}</span>}
+						{step.target && (
+							<span className="v2-step-target">
+								{step.tool.toLowerCase() === "antigravity_acp_permission" && lang.startsWith("en")
+									? "Antigravity permission"
+									: step.target}
+							</span>
+						)}
 					</span>
 					<span className={`v2-step-status${waiting ? " is-waiting" : ""}`}>
 						{stepStatusText(step, run.state, t)}
@@ -182,7 +188,7 @@ export function ProcessBlock({ run, onInspect }: { run: RunModel; onInspect?: (s
 			>
 				<span className="v2-process-headline">
 					<RunDot state={run.state} />
-					<span className="v2-process-title">{runHeadline(run, t)}</span>
+					<span className="v2-process-title">{runHeadline(run, t, language)}</span>
 				</span>
 				<span className="v2-process-caret" aria-hidden="true">
 					{folded ? "▸" : "▾"}

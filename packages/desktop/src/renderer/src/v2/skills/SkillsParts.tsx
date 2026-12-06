@@ -83,7 +83,7 @@ export function PageHead({
 					>
 						~/.pi/agent/skills
 					</button>
-					<span>、</span>
+					<span>{isZh ? "、" : ", "}</span>
 					<button
 						type="button"
 						className="v2-cap-path-link"

@@ -24,13 +24,47 @@ export type NewManualPlanInput = Omit<ManualSchedulePlan, "id" | "done" | "creat
 const PLANS_KEY = "drone.v2.manualSchedulePlans.v1";
 const END_TIMES_KEY = "drone.v2.scheduleEndTimes.v1";
 
-function readJson<T>(key: string, fallback: T): T {
+function isValidPlan(item: unknown): item is ManualSchedulePlan {
+	if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+	const p = item as Partial<ManualSchedulePlan>;
+	return (
+		typeof p.id === "string" &&
+		p.id.length > 0 &&
+		typeof p.title === "string" &&
+		typeof p.date === "string" &&
+		typeof p.startTime === "string" &&
+		(p.repeat === "once" || p.repeat === "daily" || p.repeat === "weekly") &&
+		typeof p.note === "string" &&
+		typeof p.tag === "string" &&
+		typeof p.done === "boolean" &&
+		typeof p.createdAt === "number"
+	);
+}
+
+function readStoredPlans(): ManualSchedulePlan[] {
 	try {
-		const raw = globalThis.localStorage?.getItem(key);
-		if (!raw) return fallback;
-		return JSON.parse(raw) as T;
+		const raw = globalThis.localStorage?.getItem(PLANS_KEY);
+		if (!raw) return [];
+		const parsed: unknown = JSON.parse(raw);
+		return Array.isArray(parsed) ? parsed.filter(isValidPlan) : [];
 	} catch {
-		return fallback;
+		return [];
+	}
+}
+
+function readStoredEndTimes(): Record<string, string> {
+	try {
+		const raw = globalThis.localStorage?.getItem(END_TIMES_KEY);
+		if (!raw) return {};
+		const parsed: unknown = JSON.parse(raw);
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+		const out: Record<string, string> = {};
+		for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+			if (typeof v === "string") out[k] = v;
+		}
+		return out;
+	} catch {
+		return {};
 	}
 }
 
@@ -50,10 +84,18 @@ export function toDateKey(dayMs: number): string {
 	return `${y}-${m}-${day}`;
 }
 
-export function parseDateKey(dateKey: string): number {
+export function isValidDateKey(dateKey: string): boolean {
+	if (!/^\d{4}-\d{2}-\d{2}$/u.test(dateKey)) return false;
 	const [y, m, d] = dateKey.split("-").map(Number);
-	if (!y || !m || !d) return dayStart(Date.now());
-	return new Date(y, m - 1, d).getTime();
+	if (!y || !m || !d) return false;
+	const parsed = new Date(y, m - 1, d);
+	return parsed.getFullYear() === y && parsed.getMonth() === m - 1 && parsed.getDate() === d;
+}
+
+export function parseDateKey(dateKey: string): number {
+	if (!isValidDateKey(dateKey)) return dayStart(Date.now());
+	const [y, m, d] = dateKey.split("-").map(Number);
+	return new Date(y as number, (m as number) - 1, d as number).getTime();
 }
 
 export function parseTimeMinutes(hhmm: string): number {
@@ -164,8 +206,8 @@ interface ManualPlansState {
 }
 
 export const useManualPlansStore = create<ManualPlansState>((set, get) => ({
-	plans: readJson<ManualSchedulePlan[]>(PLANS_KEY, []),
-	endTimes: readJson<Record<string, string>>(END_TIMES_KEY, {}),
+	plans: readStoredPlans(),
+	endTimes: readStoredEndTimes(),
 	addPlan: (input) => {
 		const created: ManualSchedulePlan = {
 			...input,
@@ -203,8 +245,8 @@ export const useManualPlansStore = create<ManualPlansState>((set, get) => ({
 	},
 	resetFromStorage: () => {
 		set({
-			plans: readJson<ManualSchedulePlan[]>(PLANS_KEY, []),
-			endTimes: readJson<Record<string, string>>(END_TIMES_KEY, {}),
+			plans: readStoredPlans(),
+			endTimes: readStoredEndTimes(),
 		});
 	},
 }));

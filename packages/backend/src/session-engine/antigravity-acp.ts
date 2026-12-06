@@ -25,7 +25,12 @@ import {
 	wrapAntigravityExtensionApi,
 } from "./antigravity-acp-permission";
 import { wrapAntigravityEventStream } from "./antigravity-acp-stream";
-import { buildDroneAgyArgs, buildDroneAgyEnv, hasDroneAgyLogin } from "./antigravity-cli-login";
+import {
+	buildDroneAgyArgs,
+	buildDroneAgyEnv,
+	droneAntigravityDirs,
+	hasDroneAgyLogin,
+} from "./antigravity-cli-login";
 import {
 	type AntigravityDetectedStatus,
 	createPiJiti,
@@ -376,7 +381,10 @@ export function createAntigravityAcpExtensionFactory(
  * accounts does not reuse the previously cached `acp_token.json`.
  */
 export async function clearAntigravityAcpProfileCredentials(agentDir = getAgentDir()): Promise<void> {
-	await rm(profileCredentialDir(agentDir), { recursive: true, force: true });
+	await Promise.all([
+		rm(profileCredentialDir(agentDir), { recursive: true, force: true }),
+		rm(droneAntigravityDirs(agentDir).root, { recursive: true, force: true }),
+	]);
 	await closeActiveAntigravityConnections();
 }
 

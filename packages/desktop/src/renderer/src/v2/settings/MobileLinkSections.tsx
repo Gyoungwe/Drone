@@ -75,13 +75,12 @@ function formatCountdown(secondsLeft: number): string {
 
 export function PairingStrip({
 	enabled,
-	otp,
 	pairUrl,
 	secondsLeft,
 	urls,
 }: {
 	enabled: boolean;
-	otp: string;
+	otp?: string;
 	pairUrl: string;
 	secondsLeft: number;
 	urls: MobileLinkUrls | null;
@@ -94,7 +93,16 @@ export function PairingStrip({
 	];
 	return (
 		<div className={`v2-mlink-pair-strip${enabled ? "" : " is-dim"}`} data-testid="v2-mlink-pair-card">
-			<RealQrSvg value={pairUrl || otp} label={t("mobileV2.settings.qrLabel")} />
+			{pairUrl ? (
+				<RealQrSvg value={pairUrl} label={t("mobileV2.settings.qrLabel")} />
+			) : (
+				<div
+					className="v2-mlink-qr-svg"
+					data-testid="v2-mlink-qr-svg"
+					role="img"
+					aria-label={t("mobileV2.settings.qrLabel")}
+				/>
+			)}
 			<div className="v2-mlink-pair-info">
 				<div className="v2-mlink-otp-row">
 					<span className="v2-mlink-otp-label">{t("mobileV2.settings.qrLabel")}</span>

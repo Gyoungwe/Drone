@@ -10,7 +10,7 @@ const EXT_RE = /\.(?:html?|markdown|md|pdf|txt|docx?|csv|tsv|h5ad|json|ya?ml)$/i
 const LEAD_FLUFF_RE = /^(?:用于|提供|关于|这是|介绍|实现|支持)/u;
 const TRAIL_PUNCT_RE = /[。，；：、.!?,;:]+$/u;
 const MODEL_NOISE_RE =
-	/为知识图谱|十二字|供助手调用|可调用|短名|提供.*名|只输出|不要句号|一个.*方法|助手.*工具|调用.*方法/u;
+	/为知识图谱|知识图谱节点|十二字|12字|精炼中文名|原名[:：]|供助手调用|可调用|短名|提供.*名|只输出|不要句号|一个.*方法|助手.*工具|调用.*方法/u;
 
 const KNOWN_DOMAIN_ZH_NAMES: ReadonlyArray<readonly [RegExp, string]> = [
 	[/\btximport\b/iu, "tximport 转录本定量"],
@@ -75,11 +75,12 @@ export function sanitizeWikiNodeTitle(slug: string, maxLen = 24): string {
 	if (text.startsWith("[[") && text.endsWith("]]")) text = text.slice(2, -2).trim();
 	const pipe = text.indexOf("|");
 	if (pipe >= 0) text = text.slice(pipe + 1).trim() || text.slice(0, pipe).trim();
+	text = text.replace(/[/\\]+$/u, "");
 	const lastSlash = Math.max(text.lastIndexOf("/"), text.lastIndexOf("\\"));
 	if (lastSlash >= 0 && lastSlash < text.length - 1) text = text.slice(lastSlash + 1);
 	text = text.replace(EXT_RE, "");
 	text = text.replaceAll(/[-_]+/gu, " ").replaceAll(/\s+/gu, " ").trim();
-	if (!text) return slug.trim() || "未命名节点";
+	if (!text) return "未命名节点";
 	return text.length <= maxLen ? text : `${text.slice(0, maxLen - 1).trimEnd()}…`;
 }
 
@@ -198,7 +199,7 @@ export function useWikiNodeNames(nodes: readonly WikiNode[]): ReadonlyMap<string
 			const sig = nodeSignature(node);
 			const input = wikiNodeBriefInput(node);
 			const brief = briefs[resourceBriefKey(input)];
-			const fromBrief = brief?.fresh && brief.zh ? formatConciseZhName(brief.zh, 14) : "";
+			const fromBrief = brief?.fresh && brief.zh ? formatConciseZhName(brief.zh, 12) : "";
 			const cachedZh = cache[node.id]?.sig === sig ? cache[node.id]?.zh : "";
 			const fromCache = cachedZh && !MODEL_NOISE_RE.test(cachedZh) ? cachedZh : "";
 			map.set(node.id, fromBrief || fromCache || sanitizeWikiNodeTitle(node.slug, 22));

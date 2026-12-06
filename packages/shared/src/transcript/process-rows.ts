@@ -146,10 +146,11 @@ export function groupProcessRows(rows: ChatRow[]): ChatRowOrProcess[] {
 	const flush = (next?: ChatRow) => {
 		if (pending.length === 0) return;
 		const stoppedAfter = isStoppedRow(next);
-		if (pending.every(isHiddenRouteRow) || pending.every(isSubagentRow)) {
+		const visible = pending.filter((row) => !isHiddenRouteRow(row));
+		if (visible.length === 0 || visible.every(isSubagentRow)) {
 			out.push(...pending);
-		} else if (pending.length === 1 && pending[0]?.kind === "metaGroup" && !stoppedAfter) {
-			out.push(pending[0]);
+		} else if (visible.length === 1 && visible[0]?.kind === "metaGroup" && !stoppedAfter) {
+			out.push(...pending);
 		} else {
 			out.push(buildSegment(pending, stoppedAfter));
 		}

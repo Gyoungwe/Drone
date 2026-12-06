@@ -79,7 +79,7 @@ export const zhMobileV2 = {
 		copiedOtp: "已复制 6 位配对码",
 		previewMobile: "预览手机端界面",
 		exitPreviewMobile: "退出手机端预览",
-		gatewayHonestNote: "使用手机相机或浏览器扫描左侧二维码即可安全接入；勾选记住设备后下次打开免扫码直连。",
+		gatewayHonestNote: "使用手机相机或浏览器扫描左侧二维码即可安全接入；配对成功后下次打开免扫码自动重连。",
 		gatewayListening: "监听中 :{port}",
 		gatewayStopped: "未监听",
 		endpointsLabel: "可达连接地址",

@@ -8,12 +8,14 @@ export interface AntigravityPermissionBridgeOptions {
 	readonly getPermissionMode?: () => PermissionMode;
 }
 
+const NEGATIVE_PERMISSION_RE = /\[reject\b|\b(?:reject|deny|cancel|never|disallow|refuse|don't|do\s+not)\b/iu;
+
 /** Pick the safest allow option emitted by `pi-antigravity-acp-provider` when session is in `fullAccess`. */
 export function selectAutoAllowPermissionOption(labels: readonly string[]): string | undefined {
 	return (
 		labels.find((label) => /\[allow\s+once\]/iu.test(label)) ??
 		labels.find((label) => /\[allow\s+always\]/iu.test(label)) ??
-		labels.find((label) => /\ballow\b/iu.test(label))
+		labels.find((label) => !NEGATIVE_PERMISSION_RE.test(label) && /\ballow\b/iu.test(label))
 	);
 }
 
@@ -47,9 +49,13 @@ export function wrapAntigravityPermissionTool(
 						const autoSelected = selectAutoAllowPermissionOption(labels);
 						if (autoSelected !== undefined) return autoSelected;
 					}
+					const mergedSignal =
+						signal && dialogOptions?.signal
+							? AbortSignal.any([signal, dialogOptions.signal])
+							: (dialogOptions?.signal ?? signal);
 					return ctx.ui.select(formatAntigravityPermissionTitle(title), labels, {
 						...dialogOptions,
-						...(signal && !dialogOptions?.signal ? { signal } : {}),
+						...(mergedSignal ? { signal: mergedSignal } : {}),
 					});
 				},
 			};

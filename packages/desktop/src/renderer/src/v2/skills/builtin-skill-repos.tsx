@@ -93,7 +93,10 @@ export function useBuiltinSkillRepoItems(
 			.filter((pack) => !HIDDEN_PACK_IDS.has(pack.id))
 			.map<CapItem>((pack) => {
 				const installed = Boolean(pack.installedCommit);
-				const updateAvailable = Boolean(pack.updateAvailable || state?.phase === "available");
+				const hasPerPackFlag = state?.packs?.some((p) => typeof p.updateAvailable === "boolean");
+				const updateAvailable = hasPerPackFlag
+					? Boolean(pack.updateAvailable)
+					: Boolean(pack.updateAvailable || state?.phase === "available");
 				const repo =
 					pack.repository ?? RESEARCH_SKILL_SOURCES.find((src) => src.id === pack.id)?.repository ?? pack.id;
 				const repoUrl = `https://github.com/${repo}`;

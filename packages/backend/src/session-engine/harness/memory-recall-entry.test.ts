@@ -48,6 +48,9 @@ describe("memory extension context-recall entry", () => {
 				{ messageType: "user", prompt: "画图", systemPrompt: "base", systemPromptOptions: { sections: {} } },
 				mockCtx,
 			);
+			// Must wait until turn_start (after user message is appended) so ProcessBlock stays below the user bubble.
+			expect(entries).toEqual([]);
+			await handlers.turn_start?.({}, mockCtx);
 			expect(entries).toEqual([
 				{
 					customType: CONTEXT_RECALL_CUSTOM_TYPE,
@@ -60,6 +63,40 @@ describe("memory extension context-recall entry", () => {
 					},
 				},
 			]);
+			// Subsequent turns do not emit again.
+			await handlers.turn_start?.({}, mockCtx);
+			expect(entries).toHaveLength(1);
+		} finally {
+			store.close();
+		}
+	});
+});
+
+describe("memory extension reopened session guard", () => {
+	it("skips duplicate recall entry when reopening a session that already has history", async () => {
+		const store = new MemoryStore(":memory:");
+		try {
+			const { entries, handlers } = bindMemoryExtension({
+				store,
+				projectId: "p-reopen",
+				durableMemory: async () => ({
+					text: "# 长期记忆\n- **绘图口径** [fact]：Arial 字体",
+					count: 1,
+				}),
+			});
+			const reopenedCtx = {
+				...mockCtx,
+				sessionManager: {
+					getSessionId: () => "s-reopen",
+					getBranch: () => [{ type: "message" }],
+				},
+			};
+			await handlers.before_agent_start?.(
+				{ messageType: "user", prompt: "继续", systemPrompt: "base", systemPromptOptions: { sections: {} } },
+				reopenedCtx,
+			);
+			await handlers.turn_start?.({}, reopenedCtx);
+			expect(entries).toEqual([]);
 		} finally {
 			store.close();
 		}

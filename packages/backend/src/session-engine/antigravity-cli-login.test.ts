@@ -150,3 +150,32 @@ describe("runAntigravityCliLogin", () => {
 		expect(await readFile(tokenPath, "utf8")).toContain("old-token");
 	});
 });
+
+describe("runAntigravityCliLogin stream isolation", () => {
+	it("keeps stdout and stderr line buffers separate so interleaved stderr text does not corrupt OAuth URL", async () => {
+		const agentDir = await makeTempDir();
+		const child = makeFakeChild();
+		child.stdin.on("data", () => child.emit("close", 0));
+		const spawnFn = vi.fn(() => {
+			queueMicrotask(() => {
+				child.stderr.write("Opening browser...");
+				child.stdout.write(`${VALID_URL}\n`);
+			});
+			return child as never;
+		});
+		const urls: string[] = [];
+		const cred = await runAntigravityCliLogin({
+			agyBin: "/usr/local/bin/agy",
+			agentDir,
+			spawnFn: spawnFn as never,
+			interaction: {
+				notify: (ev) => {
+					if (ev.type === "auth_url") urls.push(ev.url);
+				},
+				prompt: async () => "4/0A-interleaved",
+			},
+		});
+		expect(cred.access).toBe(DRONE_AGY_CLI_LOGIN_MARKER);
+		expect(urls).toEqual([VALID_URL]);
+	});
+});

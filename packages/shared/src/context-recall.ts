@@ -78,6 +78,7 @@ export function contextRecallDisplay(
 	};
 	if (message.role !== "custom" || message.customType !== CONTEXT_RECALL_CUSTOM_TYPE) return null;
 	const recall = decodeContextRecall(message.details ?? message.data);
-	const timestamp = typeof message.timestamp === "number" ? message.timestamp : 0;
+	const timestamp =
+		typeof message.timestamp === "number" && Number.isFinite(message.timestamp) ? message.timestamp : 0;
 	return recall ? { id: `context-recall-${timestamp}`, timestamp, recall } : null;
 }

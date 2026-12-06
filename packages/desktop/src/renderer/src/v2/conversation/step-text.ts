@@ -79,10 +79,10 @@ export function streamTicks(run: RunModel): StreamTick[] {
 	}));
 }
 
-export function runHeadline(run: RunModel, t: T): string {
+export function runHeadline(run: RunModel, t: T, lang = "zh"): string {
 	if (run.headline) return run.headline;
 	const active = run.steps.findLast((s) => s.status === "active");
-	if (run.state === "running") return active ? stepTitle(active, t) : t("message.v2.headline.running");
+	if (run.state === "running") return active ? stepTitle(active, t, lang) : t("message.v2.headline.running");
 	if (run.state === "waiting") return t("message.v2.headline.waiting");
 	return run.state === "done" ? t("message.v2.headline.done") : t(`message.v2.state.${run.state}`);
 }
@@ -93,7 +93,7 @@ const MEADOW_DEFAULTS = ["search", "analyze", "collab", "deliver"] as const;
  * 会话草坪四个地标的注释：本轮步骤够 4 个时按顺序均匀取 4 步（进行态 → 完成态），
  * 不够时用默认的科研闭环文案（检索 → 分析 → 协同与撰写 → 交付）补齐；失败的步骤注释为「{种类}调用失败」；一轮已结束时，做完的步骤一律用完成态。
  */
-export function meadowLabels(run: RunModel | null, t: T): MilestoneLabel[] {
+export function meadowLabels(run: RunModel | null, t: T, lang = "zh"): MilestoneLabel[] {
 	const steps = run?.steps ?? [];
 	const live = run?.state === "running" || run?.state === "waiting";
 	return MEADOW_DEFAULTS.map((key, k) => {
@@ -101,7 +101,7 @@ export function meadowLabels(run: RunModel | null, t: T): MilestoneLabel[] {
 		if (!step)
 			return { pending: t(`message.v2.meadow.${key}.pending`), done: t(`message.v2.meadow.${key}.done`) };
 		if (step.status === "error") {
-			const failed = stepTitle(step, t);
+			const failed = stepTitle(step, t, lang);
 			return { pending: failed, done: failed, failed: true };
 		}
 		const verb = `message.v2.verb.${step.verb}` as const;

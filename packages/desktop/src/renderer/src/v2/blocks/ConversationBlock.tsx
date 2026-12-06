@@ -2,7 +2,7 @@ import type { DeliveredFile, ProcessSegment, UIMessage } from "@drone/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { MessageList } from "../../components/chat/MessageList";
-import { useT } from "../../i18n";
+import { useI18nStore, useT } from "../../i18n";
 import { isDailyCwd } from "../../lib/daily";
 import { useBotsStore } from "../../stores/bots";
 import { useSessionsStore } from "../../stores/sessions";
@@ -189,7 +189,11 @@ export function ConversationBlock() {
 				</div>
 				<div className="v2-convo-foot">
 					<ResearchComposer submitLabel={t("composer.send")} />
-					<SessionMeadow progress={run?.progress ?? 1} state={state} labels={meadowLabels(run, t)} />
+					<SessionMeadow
+						progress={run?.progress ?? 1}
+						state={state}
+						labels={meadowLabels(run, t, useI18nStore.getState().language)}
+					/>
 				</div>
 			</div>
 		</WorkbenchShell>

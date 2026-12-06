@@ -167,7 +167,27 @@ export function buildSkillRepoGroups(items: readonly CapItem[], language: Langua
 			const group = getOrCreateGroup(map, resolveContainerIdentity(item, "builtin-pack"));
 			attachContainerMeta(group, item);
 		} else if (item.repoId) {
-			const group = getOrCreateGroup(map, resolveContainerIdentity(item, "custom-repo"));
+			const baseIdentity = resolveContainerIdentity(item, "custom-repo");
+			const existing = map.get(baseIdentity.id);
+			const conflictWithBuiltin =
+				baseIdentity.kind === "first-party" ||
+				baseIdentity.kind === "builtin-pack" ||
+				existing?.kind === "first-party" ||
+				existing?.kind === "builtin-pack";
+			const conflictWithOtherCustom = Boolean(
+				existing?.customRepoItem && existing.customRepoItem.repoId !== item.repoId,
+			);
+			const identity: RepoIdentity =
+				conflictWithBuiltin || conflictWithOtherCustom
+					? {
+							id: `custom:${item.repoId}`,
+							title: item.name || baseIdentity.title,
+							repoUrl: item.repoUrl ?? baseIdentity.repoUrl,
+							kind: "custom-repo",
+							isBuiltinSource: false,
+						}
+					: baseIdentity;
+			const group = getOrCreateGroup(map, identity);
 			attachContainerMeta(group, item);
 		} else {
 			skills.push(item);

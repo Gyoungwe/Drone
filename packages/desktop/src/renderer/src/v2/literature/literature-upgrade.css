@@ -478,12 +478,13 @@
 	flex-direction: column;
 	gap: 6px;
 	max-block-size: calc(100dvh - 210px);
-	padding: var(--space-3);
+	padding: 0 var(--space-3) var(--space-3);
 	border: 1px solid var(--color-border);
 	border-radius: var(--radius-md);
 	background: var(--color-surface);
 	overflow: auto;
 	overscroll-behavior: contain;
+	scroll-padding-top: 40px;
 }
 
 .v2-lit-parallel-col.is-pdf-canvas {
@@ -491,19 +492,28 @@
 }
 
 .v2-lit-parallel-col.is-translated {
-	padding: var(--space-3) var(--space-4);
+	padding: 0 var(--space-4) var(--space-3);
 }
 
 .v2-lit-parallel-col-head {
 	position: sticky;
 	inset-block-start: 0;
-	z-index: 3;
-	padding-block: 2px 6px;
+	inset-inline: 0;
+	z-index: 5;
+	flex-shrink: 0;
+	margin-inline: calc(var(--space-3) * -1);
+	padding: var(--space-3) var(--space-3) 8px;
 	border-bottom: 1px solid var(--color-border);
 	background: var(--color-surface);
 	font-size: 0.74rem;
 	font-weight: 600;
 	color: var(--color-ink-dim);
+}
+
+.v2-lit-parallel-col.is-translated .v2-lit-parallel-col-head {
+	margin-inline: calc(var(--space-4) * -1);
+	padding-inline: var(--space-4);
+	background: var(--color-surface);
 }
 
 .v2-lit-parallel-col.is-pdf-canvas .v2-lit-parallel-col-head {

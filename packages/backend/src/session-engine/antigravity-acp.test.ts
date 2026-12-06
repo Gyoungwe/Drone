@@ -118,19 +118,25 @@ it("forwards provider, permission tool, commands, and lifecycle hooks via inline
 	expect(extension?.handlers.get("session_shutdown")?.length ?? 0).toBeGreaterThan(0);
 });
 
-it("clears profile-scoped credentials only for antigravity-acp", async () => {
+it("clears profile-scoped and drone-isolated credentials only for antigravity-acp", async () => {
 	const agentDir = await mkdtemp(join(tmpdir(), "drone-agy-acp-"));
 	const profileDir = join(agentDir, "antigravity-acp-provider", "gemini", "antigravity-acp");
 	const tokenFile = join(profileDir, "acp_token.json");
+	const droneAgyDir = join(agentDir, "drone", "antigravity", "gemini", "antigravity-cli");
+	const droneTokenFile = join(droneAgyDir, "antigravity-oauth-token");
 	try {
 		await mkdir(profileDir, { recursive: true });
 		await writeFile(tokenFile, JSON.stringify({ refresh_token: "test" }), "utf8");
+		await mkdir(droneAgyDir, { recursive: true });
+		await writeFile(droneTokenFile, JSON.stringify({ refresh_token: "drone-test" }), "utf8");
 
 		await clearAntigravityAcpCredentialsForProvider("openai-codex", agentDir);
 		expect(existsSync(tokenFile)).toBe(true);
+		expect(existsSync(droneTokenFile)).toBe(true);
 
 		await clearAntigravityAcpCredentialsForProvider(ANTIGRAVITY_ACP_PROVIDER_ID, agentDir);
 		expect(existsSync(profileDir)).toBe(false);
+		expect(existsSync(droneTokenFile)).toBe(false);
 	} finally {
 		await rm(agentDir, { recursive: true, force: true });
 	}

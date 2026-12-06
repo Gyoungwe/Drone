@@ -305,11 +305,15 @@ export function buildPdfParallelBlocks(
 	);
 	const state = { seenTitle: false, seenSection: false };
 	const items: Array<Omit<ParallelBlock, "id" | "index">> = rawBlocks.map((raw) => {
+		const left = Math.min(0.98, Math.max(0, Number.isFinite(raw.left) ? raw.left / pw : 0));
+		const top = Math.min(0.988, Math.max(0, Number.isFinite(raw.top) ? raw.top / ph : 0));
+		const rawW = Number.isFinite(raw.right - raw.left) ? (raw.right - raw.left) / pw : 0.02;
+		const rawH = Number.isFinite(raw.bottom - raw.top) ? (raw.bottom - raw.top) / ph : 0.012;
 		const bbox: PdfBlockBBox = {
-			left: Math.max(0, raw.left / pw),
-			top: Math.max(0, raw.top / ph),
-			width: Math.min(1, Math.max(0.02, (raw.right - raw.left) / pw)),
-			height: Math.min(1, Math.max(0.012, (raw.bottom - raw.top) / ph)),
+			left,
+			top,
+			width: Math.min(1 - left, Math.max(0.02, rawW)),
+			height: Math.min(1 - top, Math.max(0.012, rawH)),
 		};
 		const role = classifyRole(raw, bbox, bodySize, maxTopFont, state);
 		const isHeading = role === "article-title" || role === "section-heading";

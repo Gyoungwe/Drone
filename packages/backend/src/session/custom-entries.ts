@@ -23,11 +23,12 @@ type CustomEntryLike = { type: string; customType?: unknown; data?: unknown; tim
 export function customEntryRawMessage(entry: CustomEntryLike): RawMessage | null {
 	if (entry.type !== "custom" || typeof entry.customType !== "string") return null;
 	if (!CUSTOM_ENTRY_TYPES.has(entry.customType)) return null;
+	const parsedTs = entry.timestamp ? new Date(entry.timestamp).getTime() : Number.NaN;
 	return {
 		role: "custom",
 		customType: entry.customType,
 		details: entry.data,
-		timestamp: entry.timestamp ? new Date(entry.timestamp).getTime() : Date.now(),
+		timestamp: Number.isFinite(parsedTs) ? parsedTs : Date.now(),
 	};
 }
 

@@ -304,7 +304,7 @@ function useDeepTidyState(
 				onClose();
 			}
 		} catch (e) {
-			pushToast("error", "memoryPage.v2.vaultUi.openDirFailed", e instanceof Error ? e.message : String(e));
+			pushToast("error", "memoryPage.errors.unknown", e instanceof Error ? e.message : String(e));
 		} finally {
 			setBusy(false);
 		}
@@ -343,11 +343,11 @@ export function VaultDeepContentTidyModal({ docs, cwd, onClose }: VaultDeepConte
 	return (
 		<dialog
 			ref={dialogRef}
-			closedby="any"
+			closedby={s.busy ? "none" : "any"}
 			aria-labelledby={titleId}
 			className="v2-kn-native-dialog"
 			data-testid="v2-kn-deep-tidy-modal"
-			onClose={onClose}
+			onClose={() => !s.busy && onClose()}
 		>
 			<div className="v2-kn-dialog-head">
 				<div>

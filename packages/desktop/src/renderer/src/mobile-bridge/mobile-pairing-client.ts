@@ -35,7 +35,7 @@ export async function exchangeOtpForCredentials(
 		if (response.status === 429) throw new Error("配对尝试过于频繁，请 1 分钟后再试 / Too many attempts");
 		throw new Error(
 			body.error === "invalid_or_expired_otp"
-				? "配对码无效或已过期 / Invalid or expired code"
+				? "扫码链接无效或已过期，请在桌面端刷新二维码后重新扫码 / QR link invalid or expired"
 				: "配对失败 / Pairing failed",
 		);
 	}

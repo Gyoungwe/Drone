@@ -1,5 +1,5 @@
 import type { MemoryEntryView, MemorySource, MemorySourceKind } from "@drone/shared";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { pushToast } from "../../stores/toasts";
@@ -198,8 +198,11 @@ function Body({
 	return <Layers memory={view.memory} query={view.nav.query} onEdit={onEdit} onPickSource={onPickSource} />;
 }
 
-async function restoreConsolidationSnapshot(reload: () => Promise<void>): Promise<boolean> {
-	const snap = loadConsolidationSnapshot();
+async function restoreConsolidationSnapshot(
+	expectedCwd: string | null,
+	reload: () => Promise<void>,
+): Promise<boolean> {
+	const snap = loadConsolidationSnapshot(expectedCwd);
 	if (!snap) return false;
 	const pi = getPi();
 	for (const ref of snap.createdRefs) {
@@ -221,7 +224,10 @@ function useMemoryLayerState(memory: KnView["memory"]) {
 	const setViewMode = (mode: MemoryViewMode) => setSortMode(mode === "grouped" ? "groups" : "recent");
 	const [consolidateOpen, setConsolidateOpen] = useState(false);
 	const [restoring, setRestoring] = useState(false);
-	const [hasSnapshot, setHasSnapshot] = useState(() => loadConsolidationSnapshot() !== null);
+	const [hasSnapshot, setHasSnapshot] = useState(() => loadConsolidationSnapshot(memory.cwd) !== null);
+	useEffect(() => {
+		setHasSnapshot(loadConsolidationSnapshot(memory.cwd) !== null);
+	}, [memory.cwd]);
 	const [sourceKind, setSourceKind] = useState<MemorySourceKind | "">("");
 	const [sourceRef, setSourceRef] = useState("");
 	const sourceSearch = useMemorySourceSearch(memory.cwd);
@@ -243,9 +249,9 @@ function useMemoryLayerState(memory: KnView["memory"]) {
 		if (restoring) return;
 		setRestoring(true);
 		try {
-			if (await restoreConsolidationSnapshot(() => memory.page.reload())) setHasSnapshot(false);
+			if (await restoreConsolidationSnapshot(memory.cwd, () => memory.page.reload())) setHasSnapshot(false);
 		} catch (e) {
-			pushToast("error", "memoryPage.v2.vaultUi.openDirFailed", e instanceof Error ? e.message : String(e));
+			pushToast("error", "memoryPage.errors.unknown", e instanceof Error ? e.message : String(e));
 		} finally {
 			setRestoring(false);
 		}

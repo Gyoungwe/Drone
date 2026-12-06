@@ -36,28 +36,34 @@ function toCreateInput(entry: MemoryEntryView): MemoryCreateInput {
 async function runConsolidationPlan(
 	cwd: string | null,
 	selectedCandidates: readonly ConsolidationCandidate[],
-) {
+): Promise<{ mutated: boolean }> {
 	const pi = getPi();
 	const createdRefs: MemoryEntryRef[] = [];
 	const deletedInputs: MemoryCreateInput[] = [];
-	for (const group of selectedCandidates) {
-		const primaryType = toCreateType(group.sourceEntries[0]?.type);
-		const created = await pi.memoryCreate(cwd, {
-			layer: group.layer,
-			kind: "file",
-			claim: group.sourceEntries[0]?.claim === "judgment" ? "judgment" : "fact",
-			type: primaryType,
-			title: group.title,
-			description: group.description,
-			body: group.body,
-		});
-		createdRefs.push(created.ref);
-		for (const src of group.sourceEntries) {
-			deletedInputs.push(toCreateInput(src));
-			await pi.memoryDelete(cwd, src.ref);
+	try {
+		for (const group of selectedCandidates) {
+			const primaryType = toCreateType(group.sourceEntries[0]?.type);
+			const created = await pi.memoryCreate(cwd, {
+				layer: group.layer,
+				kind: "file",
+				claim: group.sourceEntries[0]?.claim === "judgment" ? "judgment" : "fact",
+				type: primaryType,
+				title: group.title,
+				description: group.description,
+				body: group.body,
+			});
+			createdRefs.push(created.ref);
+			for (const src of group.sourceEntries) {
+				await pi.memoryDelete(cwd, src.ref);
+				deletedInputs.push(toCreateInput(src));
+			}
+		}
+		return { mutated: createdRefs.length > 0 || deletedInputs.length > 0 };
+	} finally {
+		if (createdRefs.length > 0 || deletedInputs.length > 0) {
+			saveConsolidationSnapshot({ savedAt: Date.now(), cwd, createdRefs, deletedInputs });
 		}
 	}
-	saveConsolidationSnapshot({ savedAt: Date.now(), cwd, createdRefs, deletedInputs });
 }
 
 function ConsolidateCandidateList(props: {
@@ -130,7 +136,7 @@ function ConsolidateDialogFooter(props: {
 					: `已选 ${props.selectedCount} 组归并方案`}
 			</span>
 			<div className="v2-kn-dialog-actions">
-				<button type="button" className="v2-cap-btn is-small" onClick={props.onClose}>
+				<button type="button" className="v2-cap-btn is-small" disabled={props.busy} onClick={props.onClose}>
 					{props.isEn ? "Cancel" : "取消"}
 				</button>
 				<button
@@ -153,22 +159,11 @@ function ConsolidateDialogFooter(props: {
 	);
 }
 
-/** 原生 <dialog closedby="any"> 记忆归并整理弹窗：对比预览并支持一键写回与快照回滚。 */
-export function MemoryConsolidateModal({ entries, cwd, onClose, onApplied }: MemoryConsolidateModalProps) {
-	const isEn = useI18nStore((s) => s.language === "en");
-	const titleId = useId();
-	const dialogRef = useRef<HTMLDialogElement | null>(null);
+function useConsolidateDialogState(entries: readonly MemoryEntryView[], isEn: boolean) {
 	const plan = useMemo(() => buildConsolidationPlan(entries, isEn), [entries, isEn]);
 	const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
 		() => new Set(plan.candidates.map((c) => c.id)),
 	);
-	const [busy, setBusy] = useState(false);
-
-	useEffect(() => {
-		const el = dialogRef.current;
-		if (el && !el.open && typeof el.showModal === "function") el.showModal();
-	}, []);
-
 	const selectedCandidates = useMemo(
 		() => plan.candidates.filter((c) => selectedIds.has(c.id)),
 		[plan.candidates, selectedIds],
@@ -182,6 +177,24 @@ export function MemoryConsolidateModal({ entries, cwd, onClose, onApplied }: Mem
 			else next.add(id);
 			return next;
 		});
+	return { plan, selectedIds, selectedCandidates, projectedAfter, toggle };
+}
+
+/** 原生 <dialog closedby="any"> 记忆归并整理弹窗：对比预览并支持一键写回与快照回滚。 */
+export function MemoryConsolidateModal({ entries, cwd, onClose, onApplied }: MemoryConsolidateModalProps) {
+	const isEn = useI18nStore((s) => s.language === "en");
+	const titleId = useId();
+	const dialogRef = useRef<HTMLDialogElement | null>(null);
+	const { plan, selectedIds, selectedCandidates, projectedAfter, toggle } = useConsolidateDialogState(
+		entries,
+		isEn,
+	);
+	const [busy, setBusy] = useState(false);
+
+	useEffect(() => {
+		const el = dialogRef.current;
+		if (el && !el.open && typeof el.showModal === "function") el.showModal();
+	}, []);
 
 	const applyPlan = async () => {
 		if (busy || selectedCandidates.length === 0) return;
@@ -191,7 +204,8 @@ export function MemoryConsolidateModal({ entries, cwd, onClose, onApplied }: Mem
 			await onApplied();
 			onClose();
 		} catch (e) {
-			pushToast("error", "memoryPage.v2.vaultUi.openDirFailed", e instanceof Error ? e.message : String(e));
+			await onApplied().catch(() => undefined);
+			pushToast("error", "memoryPage.errors.unknown", e instanceof Error ? e.message : String(e));
 		} finally {
 			setBusy(false);
 		}
@@ -200,11 +214,11 @@ export function MemoryConsolidateModal({ entries, cwd, onClose, onApplied }: Mem
 	return (
 		<dialog
 			ref={dialogRef}
-			closedby="any"
+			closedby={busy ? "none" : "any"}
 			aria-labelledby={titleId}
 			className="v2-kn-native-dialog"
 			data-testid="v2-kn-memory-consolidate-modal"
-			onClose={onClose}
+			onClose={() => !busy && onClose()}
 		>
 			<div className="v2-kn-dialog-head">
 				<div>
@@ -220,6 +234,7 @@ export function MemoryConsolidateModal({ entries, cwd, onClose, onApplied }: Mem
 				<button
 					type="button"
 					className="v2-cap-btn is-small"
+					disabled={busy}
 					onClick={onClose}
 					aria-label={isEn ? "Close" : "关闭"}
 				>

@@ -73,6 +73,7 @@ function projectUnitSquare(
 	const bottom = Math.min(vh, Math.max(...ys));
 	const w = right - left;
 	const h = bottom - top;
+	if (!Number.isFinite(w) || !Number.isFinite(h)) return null;
 	if (w < 36 || h < 28 || (w > vw * 0.92 && h > vh * 0.92)) return null;
 	return { left, top, right, bottom };
 }
@@ -95,9 +96,20 @@ export async function extractPdfFigureRegions(
 			const args = opList.argsArray[i];
 			if (fn === OPS.save) {
 				stack.push([...ctm]);
-			} else if (fn === OPS.restore) {
+			} else if (fn === OPS.restore || fn === OPS.paintFormXObjectEnd) {
 				ctm = stack.pop() ?? [1, 0, 0, 1, 0, 0];
-			} else if (fn === OPS.transform && Array.isArray(args) && args.length >= 6) {
+			} else if (fn === OPS.paintFormXObjectBegin) {
+				stack.push([...ctm]);
+				const formMatrix = Array.isArray(args) ? args[0] : undefined;
+				if (Array.isArray(formMatrix) && formMatrix.length >= 6 && formMatrix.every(Number.isFinite)) {
+					ctm = Util.transform(ctm, formMatrix as number[]);
+				}
+			} else if (
+				fn === OPS.transform &&
+				Array.isArray(args) &&
+				args.length >= 6 &&
+				args.every(Number.isFinite)
+			) {
 				ctm = Util.transform(ctm, args as number[]);
 			} else if (fn !== undefined && IMAGE_OPS.has(fn)) {
 				const rect = projectUnitSquare(viewport.transform, ctm, viewport.width, viewport.height);
@@ -105,6 +117,11 @@ export async function extractPdfFigureRegions(
 			}
 		}
 		return mergeOverlappingRects(rawRects, 10)
+			.filter((r) => {
+				const w = r.right - r.left;
+				const h = r.bottom - r.top;
+				return !(w > viewport.width * 0.92 && h > viewport.height * 0.92);
+			})
 			.toSorted((a, b) => a.top - b.top)
 			.map((r) => ({
 				left: r.left / viewport.width,
@@ -130,11 +147,19 @@ export function cropFiguresFromCanvas(
 	for (let i = 0; i < regions.length; i++) {
 		const region = regions[i];
 		if (!region) continue;
+		if (
+			!Number.isFinite(region.left) ||
+			!Number.isFinite(region.top) ||
+			!Number.isFinite(region.width) ||
+			!Number.isFinite(region.height)
+		) {
+			continue;
+		}
 		const sx = Math.max(0, Math.floor(region.left * canvas.width));
 		const sy = Math.max(0, Math.floor(region.top * canvas.height));
 		const sw = Math.min(canvas.width - sx, Math.ceil(region.width * canvas.width));
 		const sh = Math.min(canvas.height - sy, Math.ceil(region.height * canvas.height));
-		if (sw < 24 || sh < 20) continue;
+		if (!Number.isFinite(sw) || !Number.isFinite(sh) || sw < 24 || sh < 20) continue;
 		const ratio = Math.min(1, 1200 / Math.max(sw, sh));
 		const off = document.createElement("canvas");
 		off.width = Math.max(1, Math.round(sw * ratio));

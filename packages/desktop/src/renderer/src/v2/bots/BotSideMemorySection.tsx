@@ -22,29 +22,33 @@ export function docCounts(text: string | undefined): { lines: number; chars: num
 }
 
 function useMemoryList(cwd: string | null) {
-	const [entries, setEntries] = useState<MemoryEntries | null>(null);
+	const [state, setState] = useState<{ entries: MemoryEntries | null; loadedCwd: string | null }>({
+		entries: null,
+		loadedCwd: null,
+	});
 	const [rev, setRev] = useState(0);
 	const reload = useCallback(() => setRev((n) => n + 1), []);
 	useEffect(() => {
 		let live = true;
 		const pi = getPi();
+		setState((prev) => (prev.loadedCwd === cwd ? prev : { entries: null, loadedCwd: null }));
 		if (typeof pi.memoryEntries !== "function") {
-			setEntries(null);
+			setState({ entries: null, loadedCwd: cwd });
 			return;
 		}
 		void rev;
 		pi.memoryEntries(cwd ?? "")
 			.then((data) => {
-				if (live) setEntries(data);
+				if (live) setState({ entries: data, loadedCwd: cwd });
 			})
 			.catch(() => {
-				if (live) setEntries(null);
+				if (live) setState({ entries: null, loadedCwd: cwd });
 			});
 		return () => {
 			live = false;
 		};
 	}, [cwd, rev]);
-	return { entries, reload };
+	return { entries: state.loadedCwd === cwd ? state.entries : null, loadedCwd: state.loadedCwd, reload };
 }
 
 async function executeMemoryDocSync(args: {
@@ -104,7 +108,7 @@ async function executeMemoryDocSync(args: {
 /** Bot 页的统一记忆文档状态与无损双向保存（合成为一整篇 MEMORY.md，底层存储格式不变）。 */
 export function useBotMemory(cwd: string | null) {
 	const t = useT();
-	const { entries, reload } = useMemoryList(cwd);
+	const { entries, loadedCwd, reload } = useMemoryList(cwd);
 	const [busy, setBusy] = useState(false);
 	const pi = getPi();
 	const global = useMemo(() => sortByRecent(entries?.global ?? []), [entries]);
@@ -120,11 +124,13 @@ export function useBotMemory(cwd: string | null) {
 	const globalDoc = useMemo(() => serializeScopedMemoryDoc(global, "global"), [global]);
 	const projectDoc = useMemo(() => serializeScopedMemoryDoc(project, "project"), [project]);
 	const canWrite =
-		typeof pi.memoryEdit === "function" ||
-		typeof pi.memoryCreate === "function" ||
+		loadedCwd === cwd &&
+		typeof pi.memoryEdit === "function" &&
+		typeof pi.memoryCreate === "function" &&
 		typeof pi.memoryDelete === "function";
 
 	const runSync = async (editedMarkdown: string, scope?: MemoryLayer): Promise<boolean> => {
+		if (loadedCwd !== cwd) return false;
 		setBusy(true);
 		try {
 			return await executeMemoryDocSync({

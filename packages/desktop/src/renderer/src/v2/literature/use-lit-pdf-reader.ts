@@ -95,6 +95,7 @@ function useLitPdfDocument(
 				if (!document) return;
 				if (cancelled) {
 					void document.cleanup().catch(() => undefined);
+					void loadingTask?.destroy().catch(() => undefined);
 					return;
 				}
 				setPdf(document);
@@ -135,13 +136,13 @@ async function renderSinglePdfPage(args: {
 }): Promise<{ width: number; height: number; spans: LitPdfTextSpan[]; figures: PdfFigureCrop[] } | null> {
 	const prevTask = args.activeTaskRef.current;
 	if (prevTask) {
-		args.activeTaskRef.current = null;
 		try {
 			prevTask.cancel();
 		} catch {
 			// ignore already-settled task
 		}
 		await prevTask.promise.catch(() => undefined);
+		if (args.activeTaskRef.current === prevTask) args.activeTaskRef.current = null;
 	}
 	if (args.isStale()) return null;
 	const pdfPage: PDFPageProxy = await args.pdf.getPage(args.safePage);
@@ -172,12 +173,17 @@ async function renderSinglePdfPage(args: {
 		...(dpr !== 1 ? { transform: [dpr, 0, 0, dpr, 0, 0] } : {}),
 	});
 	args.activeTaskRef.current = task;
-	const [spans, figureRegions] = await Promise.all([
-		extractTextSpans(pdfPage, viewport),
-		extractPdfFigureRegions(pdfPage, viewport),
-		task.promise,
-	]);
-	if (args.activeTaskRef.current === task) args.activeTaskRef.current = null;
+	let spans: LitPdfTextSpan[];
+	let figureRegions: Awaited<ReturnType<typeof extractPdfFigureRegions>>;
+	try {
+		[spans, figureRegions] = await Promise.all([
+			extractTextSpans(pdfPage, viewport),
+			extractPdfFigureRegions(pdfPage, viewport),
+			task.promise,
+		]);
+	} finally {
+		if (args.activeTaskRef.current === task) args.activeTaskRef.current = null;
+	}
 	if (args.isStale()) return null;
 	const figures = cropFiguresFromCanvas(args.canvas, figureRegions, args.safePage);
 	return { width: viewport.width, height: viewport.height, spans, figures };
@@ -213,6 +219,7 @@ export function useGhostFreePdfRender(opts: {
 	const [figures, setFigures] = useState<PdfFigureCrop[]>([]);
 	const [rendering, setRendering] = useState(false);
 	const activeTaskRef = useRef<RenderTask | null>(null);
+	const renderChainRef = useRef<Promise<void>>(Promise.resolve());
 	const genRef = useRef(0);
 	const callbacksRef = useRef({ computeFitScale, onBaseWidth, onScaleSync, onError });
 	callbacksRef.current = { computeFitScale, onBaseWidth, onScaleSync, onError };
@@ -226,23 +233,32 @@ export function useGhostFreePdfRender(opts: {
 		setRendering(true);
 		setSpans([]);
 		setFigures([]);
-		void renderSinglePdfPage({
-			pdf,
-			safePage,
-			scale,
-			fitWidth,
-			canvas,
-			activeTaskRef,
-			isStale: () => genRef.current !== gen || !canvasRef.current,
-			callbacks: callbacksRef.current,
-		})
-			.then((res) => {
-				if (!res) return;
-				setPageSize({ width: res.width, height: res.height });
-				setSpans(res.spans);
-				setFigures(res.figures);
-				setRendering(false);
-			})
+		try {
+			activeTaskRef.current?.cancel();
+		} catch {
+			// ignore
+		}
+		const run = async () => {
+			if (genRef.current !== gen || !canvasRef.current) return;
+			const res = await renderSinglePdfPage({
+				pdf,
+				safePage,
+				scale,
+				fitWidth,
+				canvas,
+				activeTaskRef,
+				isStale: () => genRef.current !== gen || !canvasRef.current,
+				callbacks: callbacksRef.current,
+			});
+			if (!res || genRef.current !== gen) return;
+			setPageSize({ width: res.width, height: res.height });
+			setSpans(res.spans);
+			setFigures(res.figures);
+			setRendering(false);
+		};
+		renderChainRef.current = renderChainRef.current
+			.catch(() => undefined)
+			.then(run)
 			.catch((reason: unknown) => {
 				if (genRef.current === gen && (reason as { name?: string })?.name !== "RenderingCancelledException") {
 					setRendering(false);
@@ -293,6 +309,7 @@ export function useLitPdfReaderState(
 	);
 
 	useEffect(() => {
+		void renderKey;
 		const el = stageRef.current;
 		if (!pdf || !fitWidth || !el || typeof ResizeObserver === "undefined") return;
 		let timer: ReturnType<typeof setTimeout> | null = null;
@@ -308,7 +325,7 @@ export function useLitPdfReaderState(
 			if (timer) clearTimeout(timer);
 			observer.disconnect();
 		};
-	}, [baseWidth, computeFitScale, fitWidth, stageRef, pdf]);
+	}, [baseWidth, computeFitScale, fitWidth, stageRef, pdf, renderKey]);
 
 	const render = useGhostFreePdfRender({
 		pdf,

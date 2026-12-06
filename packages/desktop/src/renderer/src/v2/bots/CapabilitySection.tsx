@@ -74,7 +74,9 @@ function HostPicker({
 	const [picked, setPicked] = useState(() => new Set(detail.tools));
 	const [query, setQuery] = useState("");
 	const q = query.trim().toLowerCase();
-	const shown = options.filter((o) => !q || o.name.includes(q) || (o.label ?? "").toLowerCase().includes(q));
+	const shown = options.filter(
+		(o) => !q || o.name.toLowerCase().includes(q) || (o.label ?? "").toLowerCase().includes(q),
+	);
 	const toggle = (name: string) =>
 		setPicked((prev) => {
 			const next = new Set(prev);

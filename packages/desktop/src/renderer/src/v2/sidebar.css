@@ -282,7 +282,7 @@
 	position: relative;
 	display: flex;
 	flex: none;
-	inline-size: clamp(160px, var(--v2-rail-w), 38dvw);
+	inline-size: clamp(var(--v2-rail-min, 160px), var(--v2-rail-w), 38dvw);
 	min-block-size: 0;
 }
 
