@@ -2,50 +2,8 @@ import type { RouteHint } from "@drone/shared";
 import { useState } from "react";
 import { useI18nStore, useT } from "../../i18n";
 import { openSettingsToJev } from "../settings/jev-focus-store";
+import { domainLabel } from "./process-context-steps";
 import "./jev-route-note.css";
-
-const DOMAIN_LABELS_ZH: Readonly<Record<string, string>> = {
-	"single-cell-omics": "单细胞与转录组",
-	genomics: "基因组与序列进化",
-	"chem-protein-drug": "蛋白、化学与药物",
-	"stats-ml": "统计与机器学习",
-	"imaging-medical": "影像与医学",
-	"physics-geo-materials": "物理、地理与材料",
-	"data-compute": "数据与算力管线",
-	"figures-presentation": "绘图与展示",
-	"literature-web": "文献与联网检索",
-	"bio-databases": "生物数据库",
-	"writing-review": "写作与审稿",
-	"research-planning": "研究规划",
-	"lab-engineering": "实验平台与工程",
-	"knowledge-base": "知识库",
-	"external-apps": "外部应用与 MCP",
-	other: "其他",
-};
-
-const DOMAIN_LABELS_EN: Readonly<Record<string, string>> = {
-	"single-cell-omics": "Single-cell & Transcriptomics",
-	genomics: "Genomics & Phylogenetics",
-	"chem-protein-drug": "Protein, Chemistry & Drug",
-	"stats-ml": "Statistics & ML",
-	"imaging-medical": "Imaging & Medical",
-	"physics-geo-materials": "Physics, Geo & Materials",
-	"data-compute": "Data & Compute",
-	"figures-presentation": "Figures & Slides",
-	"literature-web": "Literature & Web",
-	"bio-databases": "Bio Databases",
-	"writing-review": "Writing & Review",
-	"research-planning": "Research Planning",
-	"lab-engineering": "Lab & Engineering",
-	"knowledge-base": "Knowledge Base",
-	"external-apps": "External Apps & MCP",
-	other: "Other",
-};
-
-function domainLabel(id: string, lang: string): string {
-	const map = lang === "en" ? DOMAIN_LABELS_EN : DOMAIN_LABELS_ZH;
-	return map[id] ?? id;
-}
 
 /**
  * 会话内触发 Jev 科研路由时的就近微提示条（Quiet Monochrome 去框化细线胶囊）。

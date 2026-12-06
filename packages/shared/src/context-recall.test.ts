@@ -1,0 +1,127 @@
+import { describe, expect, it } from "vitest";
+import { CONTEXT_RECALL_CUSTOM_TYPE, contextRecallDisplay, decodeContextRecall } from "./context-recall";
+import type { RouteHint } from "./route-hint";
+import { buildChatRows, emptyTranscript, groupProcessRows, reduceEvent } from "./transcript";
+
+describe("context-recall codec & transcript grouping", () => {
+	it("decodes valid payloads and rejects zero-hit or malformed entries", () => {
+		expect(
+			decodeContextRecall({
+				durableCount: 2,
+				observationCount: 1,
+				knowledgeCount: 1,
+				memoryTitles: ["绘图口径", "修改 plot.R"],
+				knowledgeItems: [{ path: "tximport-release-vignette", title: "tximport 指南" }],
+			}),
+		).toEqual({
+			durableCount: 2,
+			observationCount: 1,
+			knowledgeCount: 1,
+			memoryTitles: ["绘图口径", "修改 plot.R"],
+			knowledgeItems: [{ path: "tximport-release-vignette", title: "tximport 指南" }],
+		});
+		expect(
+			decodeContextRecall({
+				durableCount: 0,
+				observationCount: 0,
+				knowledgeCount: 0,
+				memoryTitles: [],
+				knowledgeItems: [],
+			}),
+		).toBeUndefined();
+		expect(decodeContextRecall({ durableCount: -1, observationCount: 0, knowledgeCount: 0 })).toBeUndefined();
+		expect(
+			contextRecallDisplay({
+				role: "custom",
+				customType: CONTEXT_RECALL_CUSTOM_TYPE,
+				details: {
+					durableCount: 1,
+					observationCount: 0,
+					knowledgeCount: 0,
+					memoryTitles: ["项目约定"],
+					knowledgeItems: [],
+				},
+				timestamp: 123,
+			}),
+		).toEqual({
+			id: "context-recall-123",
+			timestamp: 123,
+			recall: {
+				durableCount: 1,
+				observationCount: 0,
+				knowledgeCount: 0,
+				memoryTitles: ["项目约定"],
+				knowledgeItems: [],
+			},
+		});
+	});
+
+	it("appends context_recall idempotently and groups Jev + recall into a ProcessSegment even without tools", () => {
+		const recall = {
+			durableCount: 2,
+			observationCount: 1,
+			knowledgeCount: 1,
+			memoryTitles: ["绘图口径"],
+			knowledgeItems: [{ path: "qc-note", title: "质控笔记" }],
+		};
+		let state = reduceEvent(emptyTranscript(), { type: "context_recall", recall, timestamp: 100 });
+		state = reduceEvent(state, { type: "context_recall", recall, timestamp: 100 });
+		expect(state.messages).toHaveLength(1);
+
+		const jevRoute: RouteHint = {
+			domains: ["single-cell-omics"],
+			source: "jev",
+			confidence: 0.9,
+			named: ["scRNA-seq"],
+			text: "路由至单细胞领域",
+		};
+		const withJev = {
+			...state,
+			messages: [
+				{
+					kind: "assistant" as const,
+					id: "r1",
+					text: "",
+					thinking: "",
+					tools: [],
+					timestamp: 90,
+					route: jevRoute,
+				},
+				...state.messages,
+			],
+		};
+		const grouped = groupProcessRows(buildChatRows(withJev, "s1", 200));
+		expect(grouped).toHaveLength(1);
+		expect(grouped[0]?.kind).toBe("process");
+		if (grouped[0]?.kind === "process") {
+			expect(grouped[0].rows).toHaveLength(2);
+		}
+	});
+
+	it("keeps non-jev rule routes hidden without producing an empty ProcessSegment", () => {
+		const ruleRoute: RouteHint = {
+			domains: ["genomics"],
+			source: "rule",
+			confidence: 0.95,
+			named: [],
+			text: "rule hint",
+		};
+		const state = {
+			...emptyTranscript(),
+			messages: [
+				{
+					kind: "assistant" as const,
+					id: "r-rule",
+					text: "",
+					thinking: "",
+					tools: [],
+					timestamp: 50,
+					route: ruleRoute,
+				},
+			],
+		};
+		const grouped = groupProcessRows(buildChatRows(state, "s1", 100));
+		expect(grouped).toHaveLength(1);
+		expect(grouped[0]?.kind).toBe("message");
+	});
+});

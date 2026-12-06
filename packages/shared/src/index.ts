@@ -19,6 +19,7 @@ export {
 export * from "./causality";
 export * from "./compute";
 export * from "./context-meta";
+export * from "./context-recall";
 export * from "./deliver";
 export * from "./desktop-command";
 export * from "./desktop-prefs";

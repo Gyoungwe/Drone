@@ -220,7 +220,7 @@ export function buildChatRows(
 			});
 		}
 		if (message.thinking || message.tools.length) metaItems.push(committedMetaItem(message));
-		if (message.route || message.text || message.hostStatus) {
+		if (message.route || message.contextRecall || message.text || message.hostStatus) {
 			flushMeta();
 			rows.push({
 				kind: "message",

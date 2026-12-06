@@ -1,3 +1,4 @@
+import type { ContextRecall } from "../context-recall";
 import type { RouteHint } from "../route-hint";
 import type { ImageInput } from "../session";
 import type { ActivityEntry, SessionTranscriptState, StreamingState, UIMessage } from "./types";
@@ -151,6 +152,51 @@ export function appendRouteHint(
 				timestamp: route.timestamp,
 				route: route.route,
 			},
+		],
+	};
+}
+
+/** 去重写入首轮自动上下文召回（记忆 + 关联知识库）。 */
+export function appendContextRecall(
+	state: SessionTranscriptState,
+	entry: { id: string; timestamp: number; recall: ContextRecall },
+): SessionTranscriptState {
+	const dup = (m: UIMessage) =>
+		m.id === entry.id || (m.kind === "assistant" && m.contextRecall && m.timestamp === entry.timestamp);
+	if (state.messages.some(dup)) return state;
+	return {
+		...state,
+		messages: [
+			...state.messages,
+			{
+				kind: "assistant",
+				id: entry.id,
+				text: "",
+				thinking: "",
+				tools: [],
+				timestamp: entry.timestamp,
+				contextRecall: entry.recall,
+			},
+		],
+	};
+}
+
+/** 连续上下文蒸发事件合并为一条 system 消息。 */
+export function appendContextEvaporated(
+	state: SessionTranscriptState,
+	count: number,
+): SessionTranscriptState {
+	if (!(count > 0)) return state;
+	const last = state.messages.at(-1);
+	if (last?.kind === "system" && last.evaporated) {
+		const merged = { ...last, evaporated: { count: last.evaporated.count + count } };
+		return { ...state, messages: [...state.messages.slice(0, -1), merged] };
+	}
+	return {
+		...state,
+		messages: [
+			...state.messages,
+			{ kind: "system", id: newMessageId(), text: "", timestamp: Date.now(), evaporated: { count } },
 		],
 	};
 }

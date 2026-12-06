@@ -3,7 +3,6 @@ import { memo, useState } from "react";
 import { useT } from "../../i18n";
 import type { UIMessage } from "../../stores/transcript";
 import { BotProposalCard } from "../../v2/conversation/BotProposalCard";
-import { JevRouteNote } from "../../v2/conversation/JevRouteNote";
 import { AssistantMessage } from "./AssistantMessage";
 import { ErrorNote } from "./ErrorNote";
 import { ImagePreviewOverlay, imageSrc } from "./ImagePreview";
@@ -106,12 +105,12 @@ export const MessageItem = memo(function MessageItem({
 	}
 	if (
 		message.kind === "assistant" &&
-		message.route &&
+		(message.route || message.contextRecall) &&
 		!message.text &&
 		!message.thinking &&
 		!message.tools.length
 	) {
-		return message.route.source === "jev" ? <JevRouteNote route={message.route} /> : null;
+		return null;
 	}
 
 	if (!message.text && !message.thinking && !message.tools.length) return null;

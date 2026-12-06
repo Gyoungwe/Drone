@@ -1,3 +1,4 @@
+import type { ContextRecall } from "../context-recall";
 import type { UiError } from "../errors";
 import type { BotProposalDetails } from "../host-api/bots";
 import type { ProgressDisplay } from "../progress-display";
@@ -94,6 +95,7 @@ export type UIMessage =
 			readonly hostStatus?: true;
 			taskView?: TaskView;
 			route?: RouteHint;
+			contextRecall?: ContextRecall;
 			cycleId?: string;
 			usage?: ReportedUsage;
 			progress?: ProgressDisplay;

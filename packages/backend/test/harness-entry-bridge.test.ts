@@ -1,4 +1,4 @@
-import type { SessionEvent } from "@drone/shared";
+import { CONTEXT_RECALL_CUSTOM_TYPE, type SessionEvent } from "@drone/shared";
 import {
 	DELIVERY_CHECK_CHANNEL,
 	type DeliveryCheckRequest,
@@ -58,6 +58,27 @@ describe("harness entry bridge", () => {
 			"evap_batch",
 		]);
 		expect(derived).toEqual([{ sessionId: "s1", event: { type: "context_evaporated", count: 3 } }]);
+
+		send(CONTEXT_RECALL_CUSTOM_TYPE, {
+			durableCount: 2,
+			observationCount: 1,
+			knowledgeCount: 1,
+			memoryTitles: ["项目规范"],
+			knowledgeItems: [{ path: "notes/qc", title: "质控" }],
+		});
+		expect(derived.at(-1)).toMatchObject({
+			sessionId: "s1",
+			event: {
+				type: "context_recall",
+				recall: {
+					durableCount: 2,
+					observationCount: 1,
+					knowledgeCount: 1,
+					memoryTitles: ["项目规范"],
+					knowledgeItems: [{ path: "notes/qc", title: "质控" }],
+				},
+			},
+		});
 	});
 });
 
