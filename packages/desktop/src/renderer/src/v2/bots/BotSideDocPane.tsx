@@ -1,12 +1,12 @@
 import MarkdownRender from "markstream-react";
 import { type ReactNode, useEffect, useState } from "react";
-import { useT } from "../../i18n";
+import { useI18nStore, useT } from "../../i18n";
 import { pushToast } from "../../stores/toasts";
 import { type BotMemory, docCounts } from "./BotSideMemorySection";
-import { cleanMemoryMarkdownForPreview } from "./unified-memory-doc";
+import { cleanMemoryMarkdownForPreview, type MemoryLayer } from "./unified-memory-doc";
 
-/** 右栏检视目标：SOUL.md 或合成后的总 MEMORY.md 文档（两者共用同一套渲染 / 编辑 / 保存面板）。 */
-export type BotDocTarget = { kind: "soul" } | { kind: "memory-doc" };
+/** 右栏检视目标：SOUL.md 或按作用域拆分的全局/项目 MEMORY.md 文档（共用同一套渲染 / 编辑 / 保存面板）。 */
+export type BotDocTarget = { kind: "soul" } | { kind: "memory-doc"; scope: MemoryLayer };
 
 function DocShell(props: {
 	title: string;
@@ -128,21 +128,38 @@ export function SoulDoc(props: {
 	);
 }
 
-/** 合成后的总 MEMORY.md 检视与编辑器：复用 DocShell，默认展示与 SOUL.md 完全一致的 Markdown 预览态，底栏实时显示总行数与总字数。 */
-export function UnifiedMemoryDoc(props: { memory: BotMemory; onBack: () => void }) {
+/** 分域 MEMORY.md 检视与编辑器：仅加载与保存指定作用域（global / project），互不串改。 */
+export function UnifiedMemoryDoc(props: { scope: MemoryLayer; memory: BotMemory; onBack: () => void }) {
 	const t = useT();
-	const { memory } = props;
-	const [draft, setDraft] = useState(memory.unifiedDoc);
+	const language = useI18nStore((s) => s.language);
+	const { memory, scope } = props;
+	const sourceDoc = scope === "global" ? memory.globalDoc : memory.projectDoc;
+	const [draft, setDraft] = useState(sourceDoc);
 	const [editing, setEditing] = useState(false);
-	useEffect(() => setDraft(memory.unifiedDoc), [memory.unifiedDoc]);
+	useEffect(() => {
+		setDraft(sourceDoc);
+		setEditing(false);
+	}, [sourceDoc]);
+
+	const projectUnavailable = scope === "project" && !memory.projectAvailable;
+	const writable = memory.canWrite && !projectUnavailable;
+	const isZh = language === "zh";
+	const title =
+		scope === "global"
+			? isZh
+				? "MEMORY.md（全局）"
+				: "MEMORY.md (Global)"
+			: isZh
+				? "MEMORY.md（项目）"
+				: "MEMORY.md (Project)";
 
 	const save = async () => {
-		if (memory.busy || !memory.canWrite) return;
-		const ok = await memory.saveUnifiedDoc(draft);
+		if (memory.busy || !writable) return;
+		const ok = await memory.saveScopedDoc(scope, draft);
 		if (ok) setEditing(false);
 	};
 	const toggle = () => {
-		if (!editing && !memory.canWrite) {
+		if (!editing && !writable) {
 			pushToast("info", "bots.v2.doc.readOnly");
 			return;
 		}
@@ -151,12 +168,17 @@ export function UnifiedMemoryDoc(props: { memory: BotMemory; onBack: () => void 
 
 	const previewContent = cleanMemoryMarkdownForPreview(draft);
 	let saveBlock: string | null = null;
-	if (!memory.canWrite) saveBlock = t("bots.v2.doc.readOnly");
-	else if (draft === memory.unifiedDoc) saveBlock = t("bots.v2.doc.unchanged");
+	if (projectUnavailable) {
+		saveBlock = isZh ? "当前处于日常空间，未选择项目目录" : "No active project workspace selected";
+	} else if (!memory.canWrite) {
+		saveBlock = t("bots.v2.doc.readOnly");
+	} else if (draft === sourceDoc) {
+		saveBlock = t("bots.v2.doc.unchanged");
+	}
 
 	return (
 		<DocShell
-			title="MEMORY.md"
+			title={title}
 			editing={editing}
 			busy={memory.busy}
 			saveBlock={saveBlock}
@@ -170,7 +192,7 @@ export function UnifiedMemoryDoc(props: { memory: BotMemory; onBack: () => void 
 					className="v2-bot-doc-text"
 					spellCheck={false}
 					aria-label={t("bots.v2.memoryDocLabel")}
-					readOnly={!memory.canWrite}
+					readOnly={!writable}
 					value={draft}
 					onChange={(e) => setDraft(e.target.value)}
 				/>

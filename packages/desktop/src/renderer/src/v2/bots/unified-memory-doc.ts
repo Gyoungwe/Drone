@@ -1,6 +1,6 @@
 import type { MemoryCreateInput, MemoryEditPatch, MemoryEntryView } from "@drone/shared";
 
-type MemoryLayer = "global" | "project";
+export type MemoryLayer = "global" | "project";
 type MemoryClaim = "fact" | "judgment";
 
 export interface UnifiedMemoryInput {
@@ -52,17 +52,18 @@ function formatEntryBlock(entry: MemoryEntryView): string {
 	return body ? `${head}\n${body}` : head;
 }
 
+/** 仅序列化单一作用域（全局或项目）的长期记忆文档。 */
+export function serializeScopedMemoryDoc(entries: readonly MemoryEntryView[], scope: MemoryLayer): string {
+	const heading = scope === "global" ? "# 全局记忆" : "# 本项目记忆";
+	const blocks = entries.map(formatEntryBlock);
+	return blocks.length > 0 ? `${heading}\n\n${blocks.join("\n\n")}` : heading;
+}
+
 /** 将全局与项目长期记忆合成为一整篇结构化 Markdown 文档（MEMORY.md）。 */
 export function serializeUnifiedMemoryDoc(input: UnifiedMemoryInput): string {
-	const sections: string[] = [];
-	const globalBlocks = input.global.map(formatEntryBlock);
-	sections.push(globalBlocks.length > 0 ? `# 全局记忆\n\n${globalBlocks.join("\n\n")}` : "# 全局记忆");
-
+	const sections: string[] = [serializeScopedMemoryDoc(input.global, "global")];
 	if (input.projectAvailable || input.project.length > 0) {
-		const projectBlocks = input.project.map(formatEntryBlock);
-		sections.push(
-			projectBlocks.length > 0 ? `# 本项目记忆\n\n${projectBlocks.join("\n\n")}` : "# 本项目记忆",
-		);
+		sections.push(serializeScopedMemoryDoc(input.project, "project"));
 	}
 	return sections.join("\n\n");
 }
@@ -289,13 +290,20 @@ function preMatchSections(
 export function diffUnifiedMemoryDoc(
 	editedMarkdown: string,
 	originalEntries: readonly MemoryEntryView[],
-	options: { projectAvailable: boolean },
+	options: { projectAvailable: boolean; scope?: MemoryLayer },
 ): UnifiedMemoryDiff {
+	const scopedOriginal = options.scope
+		? originalEntries.filter((entry) => entry.layer === options.scope)
+		: originalEntries;
 	const byKey = new Map<string, MemoryEntryView>();
-	for (const entry of originalEntries) byKey.set(refKeyOf(entry), entry);
+	for (const entry of scopedOriginal) byKey.set(refKeyOf(entry), entry);
 
-	const parsed = parseUnifiedMemoryDoc(editedMarkdown, options.projectAvailable ? "project" : "global");
-	const { matched, seen } = preMatchSections(parsed, byKey, originalEntries);
+	const defaultLayer: MemoryLayer = options.scope ?? (options.projectAvailable ? "project" : "global");
+	const rawParsed = parseUnifiedMemoryDoc(editedMarkdown, defaultLayer);
+	const parsed = options.scope
+		? rawParsed.map((sec) => ({ ...sec, layer: options.scope as MemoryLayer }))
+		: rawParsed;
+	const { matched, seen } = preMatchSections(parsed, byKey, scopedOriginal);
 
 	const edits: Array<{ entry: MemoryEntryView; patch: MemoryEditPatch }> = [];
 	const creates: MemoryCreateInput[] = [];
@@ -303,7 +311,7 @@ export function diffUnifiedMemoryDoc(
 	for (let i = 0; i < parsed.length; i++) {
 		const sec = parsed[i];
 		if (!sec) continue;
-		const existing = matched[i] ?? matchExistingEntry(sec, byKey, originalEntries, seen);
+		const existing = matched[i] ?? matchExistingEntry(sec, byKey, scopedOriginal, seen);
 		if (existing) {
 			seen.add(refKeyOf(existing));
 			const origTitle = (existing.title ?? "").trim();
@@ -318,7 +326,8 @@ export function diffUnifiedMemoryDoc(
 				});
 			}
 		} else if (sec.title) {
-			const layer: MemoryLayer = sec.layer === "project" && !options.projectAvailable ? "global" : sec.layer;
+			const layer: MemoryLayer =
+				options.scope ?? (sec.layer === "project" && !options.projectAvailable ? "global" : sec.layer);
 			creates.push({
 				layer,
 				kind: "file",
@@ -330,7 +339,7 @@ export function diffUnifiedMemoryDoc(
 		}
 	}
 
-	const deletes = originalEntries.filter((entry) => !seen.has(refKeyOf(entry)));
+	const deletes = scopedOriginal.filter((entry) => !seen.has(refKeyOf(entry)));
 	return { edits, creates, deletes };
 }
 
@@ -341,11 +350,13 @@ export async function syncUnifiedMemoryDoc(
 	ops: UnifiedMemorySyncOps,
 	options: {
 		projectAvailable: boolean;
+		scope?: MemoryLayer;
 		confirmDelete?: (entries: readonly MemoryEntryView[]) => Promise<boolean>;
 	},
 ): Promise<UnifiedMemorySyncResult> {
 	const diff = diffUnifiedMemoryDoc(editedMarkdown, originalEntries, {
 		projectAvailable: options.projectAvailable,
+		scope: options.scope,
 	});
 	if (diff.deletes.length > 0 && options.confirmDelete) {
 		const ok = await options.confirmDelete(diff.deletes);

@@ -1,22 +1,23 @@
 import type { BotDetail } from "@drone/shared";
 import { useMemo, useState } from "react";
-import {
-	BOT_TOOL_GROUPS,
-	type BotToolGroup,
-	type BotToolOption,
-	botToolOptions,
-} from "../../components/bots/bot-tools";
 import { ChevronRightIcon } from "../../components/icons";
 import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useI18nStore, useT } from "../../i18n";
 import { GroupLabel } from "../settings/parts";
 import type { BotPatch } from "./bot-actions";
+import {
+	V2_BOT_TOOL_GROUPS,
+	type V2BotToolGroup,
+	type V2BotToolOption,
+	v2BotToolOptions,
+	v2ToolGroupLabel,
+} from "./bot-tool-catalog";
 
-type Filter = BotToolGroup | "all";
+type Filter = V2BotToolGroup | "all";
 
 function useToolOptions(tools: readonly string[]) {
 	const language = useI18nStore((s) => s.language);
-	return useMemo(() => botToolOptions(tools, language), [tools, language]);
+	return useMemo(() => v2BotToolOptions(tools, language), [tools, language]);
 }
 
 function FilterChips({
@@ -29,12 +30,13 @@ function FilterChips({
 	counts: Map<Filter, number>;
 }) {
 	const t = useT();
-	const groups: Filter[] = ["all", ...BOT_TOOL_GROUPS.filter((g) => (counts.get(g) ?? 0) > 0)];
+	const language = useI18nStore((s) => s.language);
+	const groups: Filter[] = ["all", ...V2_BOT_TOOL_GROUPS.filter((g) => (counts.get(g) ?? 0) > 0)];
 	return (
 		<div className="v2-bot-chips">
 			{groups.map((g) => (
 				<button key={g} type="button" className={g === value ? "is-active" : ""} onClick={() => onChange(g)}>
-					{g === "all" ? t("bots.v2.all") : t(`bots.tools.group.${g}`)}{" "}
+					{g === "all" ? t("bots.v2.all") : v2ToolGroupLabel(g, language)}{" "}
 					<span className="tabular-nums">{counts.get(g) ?? 0}</span>
 				</button>
 			))}
@@ -42,14 +44,14 @@ function FilterChips({
 	);
 }
 
-function ToolLine({ option, action }: { option: BotToolOption; action?: React.ReactNode }) {
-	const t = useT();
+function ToolLine({ option, action }: { option: V2BotToolOption; action?: React.ReactNode }) {
+	const language = useI18nStore((s) => s.language);
 	return (
 		<div className="v2-bot-cap">
 			<div className="min-w-0 flex-1">
 				<div className="v2-bot-cap-name">
-					{option.label ?? t("bots.v2.notInHost")}
-					<span className="v2-bot-tag">{t(`bots.tools.group.${option.group}`)}</span>
+					{option.label}
+					<span className="v2-bot-tag">{v2ToolGroupLabel(option.group, language)}</span>
 				</div>
 				<div className="v2-bot-cap-id">{option.name}</div>
 			</div>

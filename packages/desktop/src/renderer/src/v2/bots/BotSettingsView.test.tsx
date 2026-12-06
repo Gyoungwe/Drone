@@ -189,8 +189,12 @@ describe("V2 bot settings side pane", () => {
 		expect(within(side).getByText("Rscript exit code 1")).toBeTruthy();
 		expect(within(side).getByText("晨报")).toBeTruthy();
 		expect(await within(side).findByRole("button", { name: "SOUL.md" })).toBeTruthy();
-		expect(await within(side).findByRole("button", { name: "MEMORY.md" })).toBeTruthy();
-		expect(within(side).getByText("全局 1 条 · 项目 0 条")).toBeTruthy();
+		expect(await within(side).findByRole("button", { name: "MEMORY.md（全局）" })).toBeTruthy();
+		expect(await within(side).findByRole("button", { name: "MEMORY.md（项目）" })).toBeTruthy();
+		expect(within(side).getByTestId("v2-bot-side-memory-global").textContent).toContain("1 条");
+		expect(within(side).getByTestId("v2-bot-side-memory-project").textContent).toContain(
+			"日常空间（未选项目）",
+		);
 
 		fireEvent.click(within(side).getByRole("button", { name: /核对样本批次效应与 PCA 聚类/ }));
 		expect(switchSession).toHaveBeenCalledWith("sess-run-ok");
@@ -300,20 +304,21 @@ const EDITED_UNIFIED_DOC = [
 	"- 一律无衬线",
 ].join("\n");
 
-describe("V2 bot settings — unified MEMORY.md in middle and side doc pane", () => {
-	it("opens MEMORY.md in clean preview mode matching SOUL.md, then switches to edit mode and syncs edits/creates", async () => {
+describe("V2 bot settings — scoped MEMORY.md in middle and side doc pane", () => {
+	it("opens global MEMORY.md in clean preview mode, switches to edit mode, and syncs edits/creates without touching project memory", async () => {
 		const { memoryEdit, memoryCreate } = setupSideMemoryHost();
 		render(<BotSettingsView />);
 		const detail = within(await screen.findByTestId("v2-bot-detail"));
 		const midCard = await detail.findByTestId("v2-bot-memory-card");
-		expect(await within(midCard).findByRole("button", { name: "MEMORY.md" })).toBeTruthy();
+		expect(await within(midCard).findByRole("button", { name: "MEMORY.md（全局）" })).toBeTruthy();
+		expect(await within(midCard).findByRole("button", { name: "MEMORY.md（项目）" })).toBeTruthy();
 		expect(within(midCard).queryByRole("button", { name: "pdf.md" })).toBeNull();
 
 		const memSec = within(await screen.findByTestId("v2-bot-side-pane")).getByTestId("v2-bot-side-memory");
-		expect(within(memSec).getByText("全局 1 条 · 项目 0 条")).toBeTruthy();
-		fireEvent.click(await within(memSec).findByRole("button", { name: "MEMORY.md" }));
+		expect(within(memSec).getByTestId("v2-bot-side-memory-global").textContent).toContain("1 条");
+		fireEvent.click(await within(memSec).findByRole("button", { name: "MEMORY.md（全局）" }));
 		const doc = within(await screen.findByTestId("v2-bot-side-doc"));
-		expect(doc.getByText("MEMORY.md")).toBeTruthy();
+		expect(doc.getByText("MEMORY.md（全局）")).toBeTruthy();
 		expect(doc.getByTestId("mock-md").textContent).toContain("## 优先输出 PDF 图表");
 		expect(doc.getByTestId("mock-md").textContent).not.toContain("<!-- ref:");
 
@@ -351,15 +356,15 @@ describe("V2 bot settings — unified MEMORY.md in middle and side doc pane", ()
 	});
 });
 
-describe("V2 bot settings — unified MEMORY.md middle card & delete confirmation", () => {
-	it("clicking MEMORY.md in the middle column expands the side pane in preview mode, switches to edit, and confirms deletions", async () => {
+describe("V2 bot settings — scoped MEMORY.md middle card, delete confirmation & tool grouping", () => {
+	it("clicking MEMORY.md（全局） in the middle column expands the side pane, switches to edit, and confirms deletions", async () => {
 		const { memoryDelete } = setupSideMemoryHost();
 		render(<BotSettingsView />);
 		fireEvent.click(await screen.findByTestId("v2-side-toggle"));
 		expect(screen.queryByTestId("v2-bot-side-pane")).toBeNull();
 		const detail = within(await screen.findByTestId("v2-bot-detail"));
 		const midCard = await detail.findByTestId("v2-bot-memory-card");
-		fireEvent.click(await within(midCard).findByRole("button", { name: "MEMORY.md" }));
+		fireEvent.click(await within(midCard).findByRole("button", { name: "MEMORY.md（全局）" }));
 		const doc = within(await screen.findByTestId("v2-bot-side-doc"));
 		expect(doc.getByTestId("mock-md").textContent).toContain("优先输出 PDF 图表");
 		fireEvent.click(doc.getByRole("button", { name: "编辑" }));

@@ -76,6 +76,7 @@ export interface CapItem {
 	remove?: RemoveAction;
 	repoId?: string;
 	repoUpdateAvailable?: boolean;
+	builtinPack?: { id: string; installed: boolean; updateAvailable: boolean; busy: boolean };
 	briefInput?: ResourceBriefInput;
 	brief?: string;
 }

@@ -13,6 +13,7 @@ import {
 	stripBots,
 } from "./assignment";
 import { BriefEditor } from "./BriefEditor";
+import { BuiltinPackButtons } from "./builtin-skill-repos";
 import { type CapItem, type ConfigTarget, formatRepoDisplay } from "./capability-items";
 import {
 	checkSkillRepo,
@@ -380,9 +381,10 @@ export function CapabilityRow({ item, env }: { item: CapItem; env: RowEnv }) {
 						</>
 					)}
 					{item.repoId && <RepoUpdateButtons item={item} env={env} />}
+					{item.builtinPack && <BuiltinPackButtons pack={item.builtinPack} />}
 					<SkillUpdateButton item={item} env={env} compact />
 					<McpToggleButton item={item} env={env} />
-					<DeleteButton item={item} env={env} compact />
+					{!item.builtinPack && <DeleteButton item={item} env={env} compact />}
 					<button type="button" className="v2-cap-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
 						{manage}
 					</button>
