@@ -1,17 +1,28 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({
-	handlers: new Map<string, (...args: unknown[]) => unknown>(),
-	removeHandler: vi.fn((channel: string) => mocks.handlers.delete(channel)),
-}));
+const mocks = vi.hoisted(() => {
+	const mainFrame = {};
+	const mainSender = { mainFrame };
+	return {
+		handlers: new Map<string, (...args: unknown[]) => unknown>(),
+		removeHandler: vi.fn((channel: string) => mocks.handlers.delete(channel)),
+		mainFrame,
+		mainSender,
+	};
+});
 
 vi.mock("electron", () => ({
+	BrowserWindow: {
+		fromWebContents: (sender: unknown) => (sender === mocks.mainSender ? {} : null),
+	},
 	ipcMain: {
 		handle: (channel: string, handler: (...args: unknown[]) => unknown) =>
 			mocks.handlers.set(channel, handler),
 		removeHandler: mocks.removeHandler,
 	},
 }));
+
+const mainEvent = { sender: mocks.mainSender, senderFrame: mocks.mainFrame };
 
 import { canonicalProjectId } from "@drone/backend";
 import { channelOf, SubagentsContract } from "@drone/shared";
@@ -58,11 +69,11 @@ describe("registerSubagentsIpc", () => {
 		const runs = handlerFor("runs");
 
 		expect(await list({}, "session-1")).toMatchObject({ sessionId: "session-1" });
-		expect(await dispatch({}, "session-1", { tasks: [{ agent: "scout", task: "Inspect" }] })).toEqual({
+		expect(await dispatch(mainEvent, "session-1", { tasks: [{ agent: "scout", task: "Inspect" }] })).toEqual({
 			dispatchId: "d1",
 			runs: [],
 		});
-		expect(await abort({}, "run-1")).toBe(true);
+		expect(await abort(mainEvent, "run-1")).toBe(true);
 		expect(await runs({}, "session-1")).toEqual([]);
 		expect(listSessionSubagents).toHaveBeenCalledWith("session-1");
 		expect(dispatchSubagents).toHaveBeenCalledWith("session-1", {
@@ -146,7 +157,7 @@ describe("registerSubagentsIpc", () => {
 		registerSubagentsIpc(backend);
 
 		const dispatch = handlerFor("dispatch");
-		const receipt = await dispatch({}, "session-9", { tasks: [{ agent: "scout", task: "Inspect" }] });
+		const receipt = await dispatch(mainEvent, "session-9", { tasks: [{ agent: "scout", task: "Inspect" }] });
 		expect(receipt).toEqual({ dispatchId: "d9", runs: [run] });
 		expect(publish).toHaveBeenCalledWith(
 			"inquiry.decision",

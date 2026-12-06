@@ -72,8 +72,12 @@ describe("registerMcpIpc", () => {
 			setMcpServerEnabled: vi.fn(async () => config),
 		} as any;
 		registerMcpIpc(backend);
+		const mainFrame = {};
+		const sender = { mainFrame };
+		mocks.windows.add(sender);
+		const mainEvent = { sender, senderFrame: mainFrame };
 
-		const invalid = await handlerFor("setServerEnabled")({}, "docs", "true");
+		const invalid = await handlerFor("setServerEnabled")(mainEvent, "docs", "true");
 		expect(invalid).toMatchObject({ code: "invalid_arguments", severity: "error" });
 		expect(backend.setMcpServerEnabled).not.toHaveBeenCalled();
 	});
@@ -84,7 +88,10 @@ describe("registerMcpIpc", () => {
 			setMcpServerEnabled: vi.fn(async () => config),
 		} as any;
 		registerMcpIpc(backend);
-		await handlerFor("openConfig")({}, undefined);
+		const mainFrame = {};
+		const sender = { mainFrame };
+		mocks.windows.add(sender);
+		await handlerFor("openConfig")({ sender, senderFrame: mainFrame }, undefined);
 		expect(mocks.openPath).toHaveBeenCalledWith(config.path);
 	});
 
@@ -95,7 +102,10 @@ describe("registerMcpIpc", () => {
 			setServerEnabled: vi.fn(async () => config),
 		};
 		registerMcpIpc({ sessions: {}, mcp } as unknown as Parameters<typeof registerMcpIpc>[0]);
-		await handlerFor("setServerEnabled")({}, "docs", true, undefined);
+		const mainFrame = {};
+		const sender = { mainFrame };
+		mocks.windows.add(sender);
+		await handlerFor("setServerEnabled")({ sender, senderFrame: mainFrame }, "docs", true, undefined);
 		expect(mcp.setServerEnabled).toHaveBeenCalledWith("docs", true, undefined);
 	});
 
@@ -107,7 +117,10 @@ describe("registerMcpIpc", () => {
 		};
 		const backend = { mcp } as any;
 		registerMcpIpc(backend, { mcp });
-		await handlerFor("setServerEnabled")({}, "docs", true, undefined);
+		const mainFrame = {};
+		const sender = { mainFrame };
+		mocks.windows.add(sender);
+		await handlerFor("setServerEnabled")({ sender, senderFrame: mainFrame }, "docs", true, undefined);
 		expect(mcp.setServerEnabled).toHaveBeenCalledWith("docs", true, undefined);
 	});
 });

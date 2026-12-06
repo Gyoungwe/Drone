@@ -2,8 +2,26 @@ import type { BackendServices, SessionServicePort } from "@drone/backend";
 import type { SessionsApi } from "@drone/shared";
 import { SessionsContract } from "@drone/shared";
 import { bindContract, type ContractImplementation } from "./bind-contract";
+import { assertMainFrame } from "./caller-guard";
 
 type SessionContractMethod = keyof typeof SessionsContract.methods & string;
+
+const SESSIONS_READONLY = new Set<string>([
+	"listSessions",
+	"listAllSessions",
+	"getContextUsage",
+	"getContextBreakdown",
+	"getContextSegment",
+	"getFollowUpMessages",
+	"listSlashCommands",
+	"listSlashCommandsForCwd",
+	"getLoadedResources",
+	"getSessionMessages",
+	"peekSubagentMessages",
+	"getTodos",
+	"listModels",
+	"listProjectFiles",
+]);
 
 /** Register every session method through the schema-backed host contract. */
 export function registerSessionsIpc(
@@ -21,5 +39,9 @@ export function registerSessionsIpc(
 		}),
 	) as unknown as ContractImplementation<typeof SessionsContract>;
 
-	bindContract(SessionsContract, implementation);
+	bindContract(SessionsContract, implementation, {
+		beforeInvoke: (event, _contract, method) => {
+			if (!SESSIONS_READONLY.has(method)) assertMainFrame(event, "Sessions", method);
+		},
+	});
 }

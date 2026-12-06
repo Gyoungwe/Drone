@@ -1,0 +1,130 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AppContract, channelOf, MemoryContract, PermissionsContract } from "@drone/shared";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { WebSocket } from "ws";
+
+vi.mock("electron", () => ({
+	ipcMain: { handle: vi.fn(), removeHandler: vi.fn() },
+	BrowserWindow: { fromWebContents: vi.fn(() => null) },
+	protocol: { handle: vi.fn(), registerSchemesAsPrivileged: vi.fn() },
+	net: { fetch: vi.fn() },
+}));
+
+import { assertMobileMethodAllowed, MobileGatewayPolicyError } from "./policy";
+import { createMobileGateway } from "./server";
+
+interface WsClient {
+	ws: WebSocket;
+	nextMessage: () => Promise<Record<string, unknown>>;
+	waitClose: () => Promise<{ code: number; reason: string }>;
+}
+
+function connectWs(url: string, headers?: Record<string, string>): Promise<WsClient> {
+	return new Promise((resolve, reject) => {
+		const ws = new WebSocket(url, headers ? { headers } : undefined);
+		const queue: Record<string, unknown>[] = [];
+		const waiters: Array<(msg: Record<string, unknown>) => void> = [];
+		let closed: { code: number; reason: string } | null = null;
+		const closeWaiters: Array<(info: { code: number; reason: string }) => void> = [];
+		ws.on("message", (raw) => {
+			const parsed = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
+			const waiter = waiters.shift();
+			if (waiter) waiter(parsed);
+			else queue.push(parsed);
+		});
+		ws.on("close", (code, reason) => {
+			closed = { code, reason: reason.toString("utf8") };
+			for (const w of closeWaiters.splice(0)) w(closed);
+		});
+		ws.once("open", () =>
+			resolve({
+				ws,
+				nextMessage: () => {
+					const existing = queue.shift();
+					return existing ? Promise.resolve(existing) : new Promise((res) => waiters.push(res));
+				},
+				waitClose: () => (closed ? Promise.resolve(closed) : new Promise((res) => closeWaiters.push(res))),
+			}),
+		);
+		ws.once("error", reject);
+	});
+}
+
+const cleanups: Array<() => Promise<void>> = [];
+
+afterEach(async () => {
+	for (const fn of cleanups.splice(0).reverse()) await fn();
+});
+
+describe("R0a Mobile Gateway policy tightening", () => {
+	const BLOCKED_CHANNELS = [
+		channelOf(AppContract, "bootstrapBioEnv"),
+		channelOf(PermissionsContract, "probe"),
+		channelOf(MemoryContract, "setEnabled"),
+		channelOf(MemoryContract, "list"),
+		channelOf(MemoryContract, "remove"),
+		channelOf(MemoryContract, "promote"),
+	];
+
+	it("hard-blocks bootstrapBioEnv and all 5 retired unexposed channels in collaborate and readonly modes", () => {
+		for (const mode of ["collaborate", "readonly"] as const) {
+			for (const channel of BLOCKED_CHANNELS) {
+				let caught: unknown;
+				try {
+					assertMobileMethodAllowed(channel, [], mode);
+				} catch (err) {
+					caught = err;
+				}
+				expect(caught, `expected ${channel} to be blocked in ${mode} mode`).toBeInstanceOf(
+					MobileGatewayPolicyError,
+				);
+				expect((caught as MobileGatewayPolicyError).code).toBe("mobile_desktop_only");
+			}
+		}
+	});
+});
+
+describe("R0a Mobile Gateway WS Upgrade Origin allowlist (Capacitor Android https://localhost)", () => {
+	it("allows https://localhost with token auth while blocking cookie-only auth and non-allowlisted origins", async () => {
+		const root = await mkdtemp(join(tmpdir(), "drone-mobile-r0a-"));
+		const gateway = createMobileGateway({
+			storePath: join(root, "mobile-gateway.json"),
+			preferredPort: 0,
+			getAllowedRoots: async () => [root],
+			resolveHandler: () => vi.fn(async () => ({ ok: true })),
+		});
+		const state = await gateway.start();
+		cleanups.push(async () => {
+			await gateway.dispose();
+			await rm(root, { recursive: true, force: true });
+		});
+
+		const pairRes = await fetch(`http://127.0.0.1:${state.port}/mobile/pair`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ otp: state.pairing.otp, deviceName: "Pixel 9", platform: "android" }),
+		});
+		const paired = (await pairRes.json()) as { deviceToken: string };
+		const wsUrl = `ws://127.0.0.1:${state.port}/mobile/ws`;
+		const cookie = `drone_mobile_token=${encodeURIComponent(paired.deviceToken)}`;
+
+		// Android Capacitor origin: https://localhost must NOT 403 and authenticates via hello token
+		const androidWs = await connectWs(wsUrl, { origin: "https://localhost" });
+		androidWs.ws.send(JSON.stringify({ type: "hello", token: paired.deviceToken, lastSeq: 0 }));
+		expect(await androidWs.nextMessage()).toMatchObject({ type: "welcome" });
+		androidWs.ws.close();
+		await androidWs.waitClose();
+
+		// Cookie-only auth from https://localhost remains rejected (not same-origin with gateway port)
+		const androidCookieOnly = await connectWs(wsUrl, { origin: "https://localhost", cookie });
+		androidCookieOnly.ws.send(JSON.stringify({ type: "hello", token: "", lastSeq: 0 }));
+		expect((await androidCookieOnly.waitClose()).code).toBe(4001);
+
+		// Non-allowlisted external origins still get 403
+		await expect(connectWs(wsUrl, { origin: "https://evil.example", cookie })).rejects.toThrow(/403/);
+		await expect(connectWs(wsUrl, { origin: "https://localhost:8443", cookie })).rejects.toThrow(/403/);
+		await expect(connectWs(wsUrl, { origin: "http://localhost:5173", cookie })).rejects.toThrow(/403/);
+	});
+});

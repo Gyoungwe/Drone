@@ -2,11 +2,15 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	handlers: new Map<string, (...args: unknown[]) => unknown>(),
+	windows: new Set<unknown>(),
 	showItemInFolder: vi.fn(),
 	openPath: vi.fn(async () => ""),
 }));
 
 vi.mock("electron", () => ({
+	BrowserWindow: {
+		fromWebContents: (sender: unknown) => (mocks.windows.has(sender) ? {} : null),
+	},
 	ipcMain: {
 		handle: (channel: string, handler: (...args: unknown[]) => unknown) =>
 			mocks.handlers.set(channel, handler),
@@ -67,8 +71,12 @@ it("authenticates respondAsk with the invoking webContents", async () => {
 	};
 	registerPermissionSettingsIpc({ sessions: { respondAsk }, permissions } as any);
 	const handler = permissionHandler("respondAsk");
-	expect(await handler({ sender: { id: 42 } }, "question-id", { kind: "cancel" })).toBe(false);
-	expect(await handler({ sender: { id: 42 } }, "question-id", { kind: "cancel" }, 7)).toMatchObject({
+	const mainFrame = {};
+	const sender = { id: 42, mainFrame };
+	mocks.windows.add(sender);
+	const mainEvent = { sender, senderFrame: mainFrame };
+	expect(await handler(mainEvent, "question-id", { kind: "cancel" })).toBe(false);
+	expect(await handler(mainEvent, "question-id", { kind: "cancel" }, 7)).toMatchObject({
 		code: "invalid_arguments",
 	});
 	expect(respondAsk).toHaveBeenCalledExactlyOnceWith("question-id", { kind: "cancel" }, 42);

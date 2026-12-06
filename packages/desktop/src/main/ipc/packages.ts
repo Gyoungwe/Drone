@@ -5,7 +5,15 @@ import { updateInstalledSkill } from "../skill-updater";
 import { bindContract, type ContractImplementation } from "./bind-contract";
 import { assertMainFrame } from "./caller-guard";
 
-const PACKAGES_MUTATIONS = new Set(["updateInstalledSkill"]);
+const PACKAGES_MUTATIONS = new Set([
+	"installPackage",
+	"updatePackage",
+	"rollbackPackage",
+	"removePackage",
+	"previewPluginSource",
+	"installPluginSource",
+	"updateInstalledSkill",
+]);
 
 type PackageServices = Pick<BackendServices, "packages">;
 type ResolvedPackageService = Omit<BackendServices["packages"], "rollbackPackage"> &

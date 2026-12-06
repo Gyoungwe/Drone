@@ -1,6 +1,9 @@
 import { type BackendServices, canonicalProjectId, type SessionServicePort } from "@drone/backend";
 import { SubagentsContract } from "@drone/shared";
 import { bindContract, type ContractImplementation } from "./bind-contract";
+import { assertMainFrame } from "./caller-guard";
+
+const SUBAGENTS_MUTATIONS = new Set(["dispatch", "abort"]);
 
 type HostEventPublisher = { publish(topic: string, payload: unknown): void };
 
@@ -84,5 +87,9 @@ export function registerSubagentsIpc(
 		abort: (runId) => subagents.abort(runId),
 		runs: (sessionId) => subagents.listRuns(sessionId),
 	};
-	bindContract(SubagentsContract, implementation);
+	bindContract(SubagentsContract, implementation, {
+		beforeInvoke: (event, _contract, method) => {
+			if (SUBAGENTS_MUTATIONS.has(method)) assertMainFrame(event, "Subagents", method);
+		},
+	});
 }

@@ -5,7 +5,15 @@ import { shell } from "electron";
 import { bindContract, type ContractImplementation } from "./bind-contract";
 import { assertMainFrame } from "./caller-guard";
 
-const DESTRUCTIVE_MUTATIONS = new Set<string>(["removeServer", "removeUserSkill"]);
+const MCP_MUTATIONS = new Set<string>([
+	"setServerEnabled",
+	"addPreset",
+	"previewManifest",
+	"addFromManifest",
+	"removeServer",
+	"removeUserSkill",
+	"openConfig",
+]);
 
 /** MCP configuration/status IPC. Contract validation protects renderer input and output shapes. */
 export function registerMcpIpc(
@@ -53,7 +61,7 @@ export function registerMcpIpc(
 	};
 	bindContract(McpContract, implementation, {
 		beforeInvoke: (event, _contract, method) => {
-			if (DESTRUCTIVE_MUTATIONS.has(method)) assertMainFrame(event, "MCP", method);
+			if (MCP_MUTATIONS.has(method)) assertMainFrame(event, "MCP", method);
 		},
 	});
 }
