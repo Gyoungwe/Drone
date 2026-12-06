@@ -28,6 +28,9 @@ export interface LiteratureSidePaneProps extends TrailNoteActions {
 	focus: { id: string; nonce: number } | null;
 	companionSessionId: string | null;
 	companionSending: boolean;
+	/** 仅在开启「译」划词模式且非「全」对照模式时显示下方译文面板。 */
+	showTranslationNotes: boolean;
+	outlineExpandNonce?: number;
 	onTrailOrder: (order: TrailOrder) => void;
 	onFocusEntry: (entry: TrailEntry) => void;
 	onJumpSection: (section: PaperSection) => void;
@@ -106,6 +109,7 @@ export function LiteratureSidePane(props: LiteratureSidePaneProps) {
 					isPdf={props.paper.ext === "PDF"}
 					numPages={props.numPages}
 					currentPage={props.currentPage}
+					expandSectionsNonce={props.outlineExpandNonce}
 					onFocusEntry={props.onFocusEntry}
 					onJumpSource={props.onJumpSource}
 					onJumpSection={props.onJumpSection}
@@ -127,9 +131,9 @@ export function LiteratureSidePane(props: LiteratureSidePaneProps) {
 					onOpenInChat={props.onOpenCompanionInChat}
 					onQuickAsk={props.onAskPrompt}
 				/>
-			) : (
+			) : props.showTranslationNotes ? (
 				<NotesTab {...props} />
-			)}
+			) : null}
 		</div>
 	);
 }

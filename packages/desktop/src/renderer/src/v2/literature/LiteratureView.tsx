@@ -1,5 +1,6 @@
 import "./literature.css";
 import "./literature-popover.css";
+import "./literature-upgrade.css";
 import { type DragEvent, useCallback, useMemo, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
@@ -9,6 +10,7 @@ import { type BookshelfItem, LiteratureBookshelf, useBookshelfItems } from "./Li
 import { LiteratureCanvas, LiteratureEmptyState, type OpenLiteraturePaper } from "./LiteratureCanvas";
 import { LiteratureSidePane } from "./LiteratureSidePane";
 import { LiteratureSideTabs, LiteratureTopbar, openRecentContextMenu } from "./LiteratureTopbar";
+import { useLitCopy } from "./literature-copy";
 import type { PaperSection } from "./literature-sections";
 import {
 	type RecentPaper,
@@ -253,8 +255,11 @@ function LiteratureDropBody({ s }: { s: ViewState }) {
 				<LiteratureCanvas
 					key={s.paper.path}
 					paper={s.paper}
-					autoTranslate={s.prefs.autoTranslate}
+					selectionTranslateEnabled={s.prefs.selectionTranslateEnabled}
+					translationPlacement={s.prefs.translationPlacement}
 					highlightOnTranslate={s.prefs.highlightOnTranslate}
+					parallelMode={s.prefs.parallelMode}
+					annotationTool={s.prefs.annotationTool}
 					jumpTarget={s.jump.target}
 					onPageMeta={s.handlePageMeta}
 					onHighlightsSync={s.handleHighlightsSync}
@@ -277,6 +282,7 @@ function LiteratureDropBody({ s }: { s: ViewState }) {
 }
 
 function LiteratureSide({ s }: { s: ViewState }) {
+	const showTranslationNotes = s.prefs.selectionTranslateEnabled && !s.prefs.parallelMode;
 	return (
 		<LiteratureSidePane
 			tab={s.prefs.sideTab}
@@ -292,6 +298,8 @@ function LiteratureSide({ s }: { s: ViewState }) {
 			focus={s.trail.focus}
 			companionSessionId={s.companionSessionId}
 			companionSending={s.companionSending}
+			showTranslationNotes={showTranslationNotes}
+			outlineExpandNonce={s.prefs.outlineExpandNonce}
 			onTrailOrder={s.prefs.setTrailOrder}
 			onFocusEntry={s.focusEntry}
 			onJumpSource={s.jump.jumpToSource}
@@ -312,6 +320,7 @@ function LiteratureSide({ s }: { s: ViewState }) {
 
 export function LiteratureView() {
 	const t = useT();
+	const copy = useLitCopy();
 	const s = useLiteratureViewState();
 	const isReader = s.mode === "reader";
 	return (
@@ -323,8 +332,16 @@ export function LiteratureView() {
 					mode={s.mode}
 					shelfCount={s.shelfItems.length}
 					paper={s.paper}
-					autoTranslate={s.prefs.autoTranslate}
+					annotationTool={s.prefs.annotationTool}
+					onAnnotationToolChange={s.prefs.setAnnotationTool}
 					highlightOnTranslate={s.prefs.highlightOnTranslate}
+					onToggleHighlight={s.prefs.toggleHighlightOnTranslate}
+					selectionTranslateEnabled={s.prefs.selectionTranslateEnabled}
+					onToggleSelectionTranslate={s.prefs.toggleSelectionTranslate}
+					translationPlacement={s.prefs.translationPlacement}
+					onTranslationPlacementChange={s.prefs.setTranslationPlacement}
+					parallelMode={s.prefs.parallelMode}
+					onToggleParallelMode={s.prefs.toggleParallelMode}
 					onBackToShelf={() => s.setMode("shelf")}
 					onContinueReading={() => {
 						if (s.paper) s.setMode("reader");
@@ -333,9 +350,7 @@ export function LiteratureView() {
 					onOpenRecent={(e) =>
 						openRecentContextMenu(e, s.recent, s.paper?.path, t("literature.recentEmpty"), s.openPaper)
 					}
-					onToggleAuto={s.prefs.toggleAutoTranslate}
-					onToggleHighlight={s.prefs.toggleHighlightOnTranslate}
-					onAskBot={() => s.handleAskDragonfly()}
+					onAskBot={() => s.handleAskDragonfly(copy.paper2agent.prompt)}
 				/>
 			}
 			sideHeader={

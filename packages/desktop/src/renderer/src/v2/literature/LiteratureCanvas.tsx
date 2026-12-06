@@ -8,11 +8,17 @@ import { stripYamlFrontmatter } from "../../lib/format";
 import { PdfPageStage, PdfToolbar } from "../knowledge/PdfNoteReader";
 import { SelectionFloatBar } from "../knowledge/ReaderHighlightBar";
 import type { ReaderHighlight } from "../knowledge/types";
-import { usePdfReaderState } from "../knowledge/use-pdf-reader";
 import { type ActiveSelection, useReaderHighlights } from "../knowledge/use-reader-highlights";
+import { LiteratureAnnotationsOverlay } from "./LiteratureAnnotationsOverlay";
+import { groupPdfSpansToBlocks, LiteratureParallelView, splitMarkdownBlocks } from "./LiteratureParallelView";
+import { type AnnotationToolState, useLiteratureAnnotations } from "./literature-annotations";
 import { extractMarkdownSections, type PaperSection, usePdfSections } from "./literature-sections";
 import type { RecentPaper } from "./literature-storage";
 import { type PassageJumpTarget, usePassageJump } from "./passage-jump";
+import { TranslationPopover } from "./TranslationPopover";
+import { useInlineTranslation } from "./use-inline-translation";
+import { useLitPdfReaderState } from "./use-lit-pdf-reader";
+import type { TranslationPlacement } from "./use-literature-prefs";
 
 export interface OpenLiteraturePaper {
 	path: string;
@@ -24,54 +30,91 @@ export interface OpenLiteraturePaper {
 
 interface SharedCanvasCallbacks {
 	paper: OpenLiteraturePaper;
-	autoTranslate: boolean;
-	/** 译后高亮：划词翻译 / 精解触发时同步把原文句子标进正文高亮。 */
+	selectionTranslateEnabled: boolean;
+	translationPlacement: TranslationPlacement;
 	highlightOnTranslate: boolean;
+	parallelMode: boolean;
+	annotationTool: AnnotationToolState;
 	jumpTarget?: PassageJumpTarget | null;
 	onPageMeta: (page: number, numPages: number | null) => void;
 	onHighlightsSync: (items: readonly ReaderHighlight[], removeFn: (id: string) => void) => void;
 	onSections: (sections: readonly PaperSection[]) => void;
-	/** 划词「译 / 释」：不弹浮层，直接交给右栏阅读足迹。 */
 	onTranslate: (selection: ActiveSelection, mode: LiteratureTranslateMode) => void;
 	onSaveMemory: (text: string, pageOrRange: string, translation?: string) => void;
 	onAskDragonfly: (selection: { text: string; pageOrRange: string }) => void;
 }
 
 type ReaderHl = ReturnType<typeof useReaderHighlights>;
+type LitAnn = ReturnType<typeof useLiteratureAnnotations>;
 
-/** 统一划词翻译出口：按「译后高亮」开关标记正文 → 清掉选区浮条 → 交给右栏。 */
-function useSelectionTranslate(hl: ReaderHl, props: SharedCanvasCallbacks) {
-	const { highlightOnTranslate, onTranslate } = props;
+/** 统一处理划词标记（高亮/下划线/文字批注）与划词翻译去向（原文旁浮卡 / 右边栏）。 */
+function useCanvasSelectionFlow(hl: ReaderHl, ann: LitAnn, props: SharedCanvasCallbacks) {
+	const { highlightOnTranslate, onTranslate, translationPlacement, annotationTool } = props;
 	const { addHighlight, clearSelection } = hl;
+	const inlineTr = useInlineTranslation({ title: props.paper.title });
+	const [pendingQuote, setPendingQuote] = useState("");
+	const lastHandledRef = useRef("");
+
 	const translate = useCallback(
 		(selection: ActiveSelection, mode: LiteratureTranslateMode) => {
 			if (highlightOnTranslate) addHighlight(selection.text, selection.pageOrRange);
 			clearSelection();
-			onTranslate(selection, mode);
+			if (translationPlacement === "inline") {
+				inlineTr.translate(selection, mode);
+			} else {
+				onTranslate(selection, mode);
+			}
 		},
-		[addHighlight, clearSelection, highlightOnTranslate, onTranslate],
+		[addHighlight, clearSelection, highlightOnTranslate, inlineTr, onTranslate, translationPlacement],
 	);
-	useAutoTranslateSelection(props.autoTranslate, hl.selection, translate);
-	return translate;
-}
 
-function useAutoTranslateSelection(
-	autoTranslate: boolean,
-	selection: ReaderHl["selection"],
-	translate: (selection: ActiveSelection, mode: LiteratureTranslateMode) => void,
-) {
-	const lastAutoRef = useRef("");
 	useEffect(() => {
-		if (!selection) {
-			lastAutoRef.current = "";
+		const sel = hl.selection;
+		if (!sel) {
+			lastHandledRef.current = "";
 			return;
 		}
-		if (!autoTranslate) return;
-		const key = `${selection.pageOrRange}:${selection.text}`;
-		if (lastAutoRef.current === key) return;
-		lastAutoRef.current = key;
-		translate(selection, "translate");
-	}, [autoTranslate, selection, translate]);
+		const key = `${annotationTool.mode}:${sel.pageOrRange}:${sel.text}`;
+		if (lastHandledRef.current === key) return;
+		if (annotationTool.mode === "highlight") {
+			lastHandledRef.current = key;
+			ann.addAnnotation({
+				kind: "highlight",
+				text: sel.text,
+				color: annotationTool.highlightColor,
+				pageOrRange: sel.pageOrRange,
+			});
+			clearSelection();
+		} else if (annotationTool.mode === "underline") {
+			lastHandledRef.current = key;
+			ann.addAnnotation({
+				kind: "underline",
+				text: sel.text,
+				color: annotationTool.underlineColor,
+				width: annotationTool.underlineWidth,
+				pageOrRange: sel.pageOrRange,
+			});
+			clearSelection();
+		} else if (annotationTool.mode === "text") {
+			lastHandledRef.current = key;
+			setPendingQuote(sel.text);
+			clearSelection();
+		}
+	}, [ann, annotationTool, clearSelection, hl.selection]);
+
+	const handleAddTextNote = useCallback(
+		(note: string, quote: string) => {
+			ann.addAnnotation({
+				kind: "text",
+				text: quote,
+				note,
+				color: annotationTool.highlightColor,
+			});
+		},
+		[ann, annotationTool.highlightColor],
+	);
+
+	return { translate, inlineTr, pendingQuote, setPendingQuote, handleAddTextNote };
 }
 
 function useMarkdownContent(
@@ -108,7 +151,7 @@ function usePdfCanvasState(props: SharedCanvasCallbacks, unavailable: string) {
 	const stageRef = useRef<HTMLDivElement>(null);
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	const resolveRoot = useCallback(() => Promise.resolve(paper.cwd ?? null), [paper.cwd]);
-	const st = usePdfReaderState(
+	const st = useLitPdfReaderState(
 		paper.path,
 		resolveRoot,
 		unavailable,
@@ -116,13 +159,10 @@ function usePdfCanvasState(props: SharedCanvasCallbacks, unavailable: string) {
 		canvasRef,
 		paper.initialPage ?? 1,
 	);
-	const hl = useReaderHighlights(
-		`lit:${paper.path}`,
-		stageRef,
-		`p.${st.page}`,
-		`${st.pdf ? "ready" : "loading"}:${st.page}:${st.scale}:${st.spans.length}`,
-	);
-	const translate = useSelectionTranslate(hl, props);
+	const contentKey = `${st.pdf ? "ready" : "loading"}:${st.page}:${st.scale}:${st.spans.length}`;
+	const hl = useReaderHighlights(`lit:${paper.path}`, stageRef, `p.${st.page}`, contentKey);
+	const ann = useLiteratureAnnotations(paper.path, stageRef, `p.${st.page}`, contentKey);
+	const flow = useCanvasSelectionFlow(hl, ann, props);
 	const sections = usePdfSections(st.pdf);
 	useEffect(() => onSections(sections), [onSections, sections]);
 	useEffect(() => onPageMeta(st.page, st.pdf?.numPages ?? null), [onPageMeta, st.page, st.pdf?.numPages]);
@@ -135,36 +175,37 @@ function usePdfCanvasState(props: SharedCanvasCallbacks, unavailable: string) {
 		st.setPage(Math.min(Math.max(1, targetPage), Math.max(1, max)));
 	}, [targetNonce, targetPage, st.pdf?.numPages, st.setPage]);
 	const onTargetPage = targetPage === null || st.page === targetPage;
-	usePassageJump(
-		stageRef,
-		jumpTarget,
-		Boolean(st.pdf) && !st.rendering && onTargetPage,
-		`${st.page}:${st.rendering}:${st.spans.length}:${st.scale}`,
-	);
+	usePassageJump(stageRef, jumpTarget, Boolean(st.pdf) && !st.rendering && onTargetPage, contentKey);
 	useEffect(
 		() => onHighlightsSync(hl.highlights, hl.removeHighlight),
 		[hl.highlights, hl.removeHighlight, onHighlightsSync],
 	);
-	return { stageRef, canvasRef, st, hl, translate };
+	return { stageRef, canvasRef, st, hl, ann, flow };
 }
 
 function PdfLiteratureCanvas(props: SharedCanvasCallbacks) {
 	const t = useT();
 	const unavailable = t("memoryPage.v2.reader.pdfUnavailable");
-	const { stageRef, canvasRef, st, hl, translate } = usePdfCanvasState(props, unavailable);
+	const { stageRef, canvasRef, st, hl, ann, flow } = usePdfCanvasState(props, unavailable);
+	const parallelBlocks = useMemo(
+		() => (props.parallelMode ? groupPdfSpansToBlocks(st.spans, st.page) : []),
+		[props.parallelMode, st.page, st.spans],
+	);
 
-	if (st.loading)
+	if (st.loading) {
 		return (
 			<div className="v2-kn-pdf-state" role="status">
 				{t("memoryPage.v2.reader.pdfLoading")}
 			</div>
 		);
-	if (st.error || !st.pdf)
+	}
+	if (st.error || !st.pdf) {
 		return (
 			<div className="v2-kn-pdf-state is-error" role="alert">
 				{st.error ?? unavailable}
 			</div>
 		);
+	}
 	return (
 		<div className="v2-lit-pdf-wrap" data-testid="lit-pdf-canvas">
 			<PdfToolbar
@@ -177,19 +218,44 @@ function PdfLiteratureCanvas(props: SharedCanvasCallbacks) {
 				onScale={st.onScale}
 				onFitWidth={st.onFitWidth}
 			/>
-			<PdfPageStage
-				stageRef={stageRef}
-				canvasRef={canvasRef}
-				page={st.page}
-				numPages={st.pdf.numPages}
-				pageSize={st.pageSize}
-				spans={st.spans}
-				hl={hl}
-				hideTranslationPopover
-				onTranslate={translate}
-				onSaveSelectionMemory={(text, loc) => props.onSaveMemory(text, loc)}
-				onAskDragonfly={props.onAskDragonfly}
+			<LiteratureAnnotationsOverlay
+				tool={props.annotationTool}
+				pageAnnotations={ann.pageAnnotations}
+				pendingQuote={flow.pendingQuote}
+				onClearPendingQuote={() => flow.setPendingQuote("")}
+				onAddTextNote={flow.handleAddTextNote}
+				onRemoveAnnotation={ann.removeAnnotation}
 			/>
+			{props.parallelMode ? (
+				<>
+					<canvas ref={canvasRef} className="v2-lit-hidden-canvas" tabIndex={-1} />
+					<LiteratureParallelView
+						paperPath={props.paper.path}
+						paperTitle={props.paper.title}
+						pageLabel={`p.${st.page}`}
+						blocks={parallelBlocks}
+					/>
+				</>
+			) : (
+				<PdfPageStage
+					key={`pdf-page-${st.page}`}
+					stageRef={stageRef}
+					canvasRef={canvasRef}
+					page={st.page}
+					numPages={st.pdf.numPages}
+					pageSize={st.pageSize}
+					spans={st.spans}
+					hl={hl}
+					translation={flow.inlineTr}
+					hideTranslationPopover={props.translationPlacement !== "inline"}
+					onTranslate={flow.translate}
+					onSaveSelectionMemory={(text, loc) => props.onSaveMemory(text, loc)}
+					onSaveTranslatedMemory={({ sourceText, pageOrRange, result }) =>
+						props.onSaveMemory(sourceText, pageOrRange, result.translation)
+					}
+					onAskDragonfly={props.onAskDragonfly}
+				/>
+			)}
 		</div>
 	);
 }
@@ -200,8 +266,13 @@ function MdLiteratureCanvas(props: SharedCanvasCallbacks) {
 	const containerRef = useRef<HTMLDivElement>(null);
 	const { content, error } = useMarkdownContent(paper, onPageMeta, t("literature.mdUnavailable"));
 	const hl = useReaderHighlights(`lit:${paper.path}`, containerRef, "MD", content?.length ?? 0);
-	const translate = useSelectionTranslate(hl, props);
+	const ann = useLiteratureAnnotations(paper.path, containerRef, "MD", content?.length ?? 0);
+	const flow = useCanvasSelectionFlow(hl, ann, props);
 	const sections = useMemo(() => (content ? extractMarkdownSections(content) : []), [content]);
+	const parallelBlocks = useMemo(
+		() => (props.parallelMode && content ? splitMarkdownBlocks(content) : []),
+		[content, props.parallelMode],
+	);
 	useEffect(() => onSections(sections), [onSections, sections]);
 	usePassageJump(containerRef, props.jumpTarget, content !== null, String(content?.length ?? 0));
 	useEffect(
@@ -209,27 +280,59 @@ function MdLiteratureCanvas(props: SharedCanvasCallbacks) {
 		[hl.highlights, hl.removeHighlight, onHighlightsSync],
 	);
 
-	if (error)
+	if (error) {
 		return (
 			<div className="v2-kn-pdf-state is-error" role="alert">
 				{error}
 			</div>
 		);
-	if (content === null)
+	}
+	if (content === null) {
 		return (
 			<div className="v2-kn-pdf-state" role="status">
 				{t("literature.mdLoading")}
 			</div>
 		);
+	}
+	if (props.parallelMode) {
+		return (
+			<div className="v2-lit-md-parallel-wrap" data-testid="lit-md-canvas">
+				<LiteratureParallelView
+					paperPath={paper.path}
+					paperTitle={paper.title}
+					pageLabel="MD"
+					blocks={parallelBlocks}
+				/>
+			</div>
+		);
+	}
 	return (
 		<article ref={containerRef} className="v2-lit-md-stage" data-testid="lit-md-canvas" data-page-range="MD">
 			<SelectionFloatBar
 				selection={hl.selection}
 				onHighlight={hl.addHighlight}
 				onClear={hl.clearSelection}
-				onTranslate={translate}
+				onTranslate={flow.translate}
 				onSaveMemory={(text, loc) => onSaveMemory(text, loc)}
 				onAskDragonfly={onAskDragonfly}
+			/>
+			{props.translationPlacement === "inline" && (
+				<TranslationPopover
+					state={flow.inlineTr.active}
+					onClose={flow.inlineTr.close}
+					onRetry={flow.inlineTr.retry}
+					onSaveMemory={({ sourceText, pageOrRange, result }) =>
+						onSaveMemory(sourceText, pageOrRange, result.translation)
+					}
+				/>
+			)}
+			<LiteratureAnnotationsOverlay
+				tool={props.annotationTool}
+				pageAnnotations={ann.pageAnnotations}
+				pendingQuote={flow.pendingQuote}
+				onClearPendingQuote={() => flow.setPendingQuote("")}
+				onAddTextNote={flow.handleAddTextNote}
+				onRemoveAnnotation={ann.removeAnnotation}
 			/>
 			<div className="v2-kn-md-body markdown-body select-text">
 				<MarkdownRender content={content} final fade={false} deferNodesUntilVisible={false} />
@@ -262,11 +365,7 @@ export function LiteratureEmptyState({
 				strokeLinejoin="round"
 				aria-hidden="true"
 			>
-				<path d="M12 48c0-18 14-30 20-32 6 2 20 14 20 32" />
-				<path d="M32 16v36" />
-				<path d="M32 28c-6-2-10-6-12-10" />
-				<path d="M32 34c6-2 10-6 12-10" />
-				<path d="M16 52h32" />
+				<path d="M12 48c0-18 14-30 20-32 6 2 20 14 20 32M32 16v36M32 28c-6-2-10-6-12-10M32 34c6-2 10-6 12-10M16 52h32" />
 			</svg>
 			<h2 className="v2-lit-empty-title">{t("literature.empty.title")}</h2>
 			<p className="v2-lit-empty-desc">{t("literature.empty.desc")}</p>

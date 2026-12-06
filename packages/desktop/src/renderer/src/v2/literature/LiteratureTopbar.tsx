@@ -3,8 +3,10 @@ import { type ContextMenuGroups, useContextMenuStore } from "../../components/ui
 import { useT } from "../../i18n";
 import type { OpenLiteraturePaper } from "./LiteratureCanvas";
 import type { LiteratureSideTab } from "./LiteratureSidePane";
+import { LiteratureReaderTools } from "./LiteratureToolPopovers";
+import type { AnnotationToolState } from "./literature-annotations";
 import type { RecentPaper } from "./literature-storage";
-import { TranslationModelChip } from "./TranslationModelChip";
+import type { TranslationPlacement } from "./use-literature-prefs";
 
 export function openRecentContextMenu(
 	event: MouseEvent<HTMLButtonElement>,
@@ -34,14 +36,20 @@ export interface LiteratureTopbarProps {
 	mode: "shelf" | "reader";
 	shelfCount: number;
 	paper: OpenLiteraturePaper | null;
-	autoTranslate: boolean;
+	annotationTool: AnnotationToolState;
+	onAnnotationToolChange: (next: AnnotationToolState) => void;
 	highlightOnTranslate: boolean;
+	onToggleHighlight: () => void;
+	selectionTranslateEnabled: boolean;
+	onToggleSelectionTranslate: () => void;
+	translationPlacement: TranslationPlacement;
+	onTranslationPlacementChange: (next: TranslationPlacement) => void;
+	parallelMode: boolean;
+	onToggleParallelMode: () => void;
 	onBackToShelf: () => void;
 	onContinueReading: () => void;
 	onPickFile: () => void;
 	onOpenRecent: (event: MouseEvent<HTMLButtonElement>) => void;
-	onToggleAuto: () => void;
-	onToggleHighlight: () => void;
 	onAskBot: () => void;
 }
 
@@ -86,7 +94,7 @@ function ShelfTopbar(props: LiteratureTopbarProps) {
 export function LiteratureTopbar(props: LiteratureTopbarProps) {
 	const t = useT();
 	if (props.mode === "shelf") return <ShelfTopbar {...props} />;
-	const { paper, autoTranslate, highlightOnTranslate } = props;
+	const { paper } = props;
 	return (
 		<div className="v2-lit-topbar" role="toolbar" aria-label={t("literature.title")}>
 			<div className="v2-lit-topbar-group">
@@ -121,39 +129,20 @@ export function LiteratureTopbar(props: LiteratureTopbarProps) {
 					</span>
 				)}
 			</div>
-			<div className="v2-lit-topbar-group">
-				<button
-					type="button"
-					className="v2-cap-btn is-small"
-					aria-pressed={autoTranslate}
-					title={t("literature.autoTranslateHint")}
-					data-testid="lit-auto-translate-toggle"
-					onClick={props.onToggleAuto}
-				>
-					{t("literature.autoTranslate")}
-				</button>
-				<button
-					type="button"
-					className="v2-cap-btn is-small"
-					aria-pressed={highlightOnTranslate}
-					title={t("literature.highlightOnTranslateHint")}
-					data-testid="lit-highlight-on-translate-toggle"
-					onClick={props.onToggleHighlight}
-				>
-					{t("literature.highlightOnTranslate")}
-				</button>
-				<TranslationModelChip />
-				<button
-					type="button"
-					className="v2-cap-btn is-primary is-small"
-					disabled={!paper}
-					title={t("literature.askDragonflyHint")}
-					data-testid="lit-ask-dragonfly-btn"
-					onClick={props.onAskBot}
-				>
-					{t("literature.askDragonflyBot")}
-				</button>
-			</div>
+			<LiteratureReaderTools
+				hasPaper={Boolean(paper)}
+				annotationTool={props.annotationTool}
+				onAnnotationToolChange={props.onAnnotationToolChange}
+				highlightOnTranslate={props.highlightOnTranslate}
+				onToggleHighlightOnTranslate={props.onToggleHighlight}
+				selectionTranslateEnabled={props.selectionTranslateEnabled}
+				onToggleSelectionTranslate={props.onToggleSelectionTranslate}
+				translationPlacement={props.translationPlacement}
+				onTranslationPlacementChange={props.onTranslationPlacementChange}
+				parallelMode={props.parallelMode}
+				onToggleParallelMode={props.onToggleParallelMode}
+				onAskPaper2Agent={props.onAskBot}
+			/>
 		</div>
 	);
 }
