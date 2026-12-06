@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import type { AntigravityUpdateResult, RuntimeEnvironmentStatus } from "@drone/shared";
 import { getAgentDir, VERSION as PI_SDK_VERSION } from "@earendil-works/pi-coding-agent";
+import { hasDroneAgyLogin } from "./antigravity-cli-login";
 import {
 	defaultExecFile,
 	type ExecFailureError,
@@ -250,9 +251,10 @@ export async function detectAntigravityStatus(
 	const execFn = options.execFile ?? defaultExecFile;
 
 	const agyBin = resolveLocalAgyBinary({ homeDir, env, platform });
+	const hasDroneLogin = hasDroneAgyLogin(agentDir);
 	const hasProfileToken = hasProfileOAuthToken(agentDir);
 	const managedVersion = hasProfileToken || !agyBin ? readManagedAcpVersion(homeDir) : null;
-	const preferManaged = hasProfileToken && managedVersion !== null;
+	const preferManaged = !hasDroneLogin && hasProfileToken && managedVersion !== null;
 	const source = preferManaged ? "managed-acp" : agyBin ? "agy-cli" : managedVersion ? "managed-acp" : "none";
 	const version =
 		!preferManaged && agyBin && options.includeVersion !== false
@@ -265,7 +267,8 @@ export async function detectAntigravityStatus(
 		binaryPath: preferManaged ? null : agyBin,
 	} as const;
 
-	if (hasProfileToken) return { ...base, loggedIn: true, account: null, authMode: "profile-oauth" };
+	if (hasDroneLogin || hasProfileToken)
+		return { ...base, loggedIn: true, account: null, authMode: "profile-oauth" };
 	const keychainOk = options.keychainHasEntry
 		? await options.keychainHasEntry("gemini", "antigravity")
 		: await probeKeychain(homeDir, platform, execFn, !options.execFile);

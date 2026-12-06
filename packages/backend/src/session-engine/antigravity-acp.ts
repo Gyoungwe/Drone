@@ -20,6 +20,7 @@ import {
 	wrapAntigravityAuthAndRefresh,
 } from "./antigravity-acp-auth";
 import { wrapAntigravityEventStream } from "./antigravity-acp-stream";
+import { buildDroneAgyArgs, buildDroneAgyEnv, hasDroneAgyLogin } from "./antigravity-cli-login";
 import {
 	type AntigravityDetectedStatus,
 	createPiJiti,
@@ -68,6 +69,7 @@ interface LoadedAcpModules {
 export interface AntigravityConnectionFactoryDeps {
 	resolveLocalAgy?: () => string | null;
 	hasProfileToken?: () => boolean;
+	hasDroneCliLogin?: () => boolean;
 	isInteractiveLogin?: () => boolean;
 	applyInteractiveLoginEnv?: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
 	resolveManagedLaunch?: () => AntigravityAcpLaunchInfo;
@@ -156,6 +158,7 @@ export function createAntigravityConnectionFactory(
 ): AcpConnectionFactory {
 	const resolveLocalAgy = deps.resolveLocalAgy ?? (() => resolveLocalAgyBinary());
 	const hasProfileToken = deps.hasProfileToken ?? (() => hasProfileOAuthToken(getAgentDir()));
+	const hasDroneCli = deps.hasDroneCliLogin ?? (() => hasDroneAgyLogin(getAgentDir()));
 	const isInteractiveLogin = deps.isInteractiveLogin ?? isAntigravityInteractiveLoginActive;
 	const applyInteractiveEnv = deps.applyInteractiveLoginEnv ?? applyAntigravityInteractiveLoginEnv;
 
@@ -166,10 +169,19 @@ export function createAntigravityConnectionFactory(
 			const env = applyInteractiveEnv(baseEnv ?? { ...process.env });
 			return new ConnectionCtor({ ...options, env });
 		}
+		const agyBin = resolveLocalAgy();
+		if (agyBin && hasDroneCli()) {
+			const dir = getAgentDir();
+			return new ConnectionCtor({
+				...options,
+				command: agyBin,
+				args: buildDroneAgyArgs(dir, false),
+				env: buildDroneAgyEnv(baseEnv ?? process.env, dir),
+			});
+		}
 		if (hasProfileToken() && canResolveManagedLaunch(deps.resolveManagedLaunch)) {
 			return new ConnectionCtor({ ...options, ...(baseEnv ? { env: baseEnv } : {}) });
 		}
-		const agyBin = resolveLocalAgy();
 		if (agyBin) {
 			// Local `agy` Go CLI persists OAuth in `~/.gemini` + Keychain and never writes `acp_token.json`;
 			// clear profile overrides when falling back to local CLI without a profile token.
@@ -202,6 +214,7 @@ export function wrapAntigravityProvider<TApi extends Api>(
 	if (provider.id !== ANTIGRAVITY_ACP_PROVIDER_ID) return provider;
 	const authAndRefresh = wrapAntigravityAuthAndRefresh(provider, detectStatus, agentDir, {
 		ensureReady: ensureAntigravityAcpReady,
+		resolveLocalAgy: () => resolveLocalAgyBinary(),
 		...options,
 	});
 	const baseStream = provider.stream;

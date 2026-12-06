@@ -168,6 +168,7 @@ function DefaultModelRows({ t }: { t: T }) {
 			/>
 			<SearchModelRow t={t} options={options} />
 			<TranslationModelRow t={t} options={options} />
+			<DecisionModelSection embedded />
 		</Rows>
 	);
 }
@@ -267,10 +268,16 @@ export function ProvidersTab() {
 			/>
 			<GroupLabel>{t("settings.v2.providers.defaultsGroup")}</GroupLabel>
 			<DefaultModelRows t={t} />
-			<GroupLabel>{t("settings.v2.providers.endpointsGroup")}</GroupLabel>
+			<div className="v2-set-group-head">
+				<GroupLabel>{t("settings.v2.providers.endpointsGroup")}</GroupLabel>
+				<p className="v2-set-group-path-hint" data-testid="v2-providers-storage-hint">
+					{t("settings.v2.providers.storagePathBefore")}
+					<code>~/.pi/agent/models.json</code>
+					{t("settings.v2.providers.storagePathMiddle")}
+					<code>~/.pi/agent/auth.json</code>
+				</p>
+			</div>
 			<ProviderList t={t} />
-			<GroupLabel>{t("settings.v2.modelPicker.decisionModel.group")}</GroupLabel>
-			<DecisionModelSection />
 			<LoginDialog />
 		</section>
 	);

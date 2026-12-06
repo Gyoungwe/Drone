@@ -3,6 +3,12 @@ import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import type { Api, Provider } from "@earendil-works/pi-ai";
 import { atomicWriteFile } from "../atomic-write";
+import {
+	type AntigravityCliLoginInteraction,
+	DRONE_AGY_CLI_LOGIN_MARKER,
+	hasDroneAgyLogin,
+	runAntigravityCliLogin,
+} from "./antigravity-cli-login";
 import { type AntigravityDetectedStatus, hasProfileOAuthToken } from "./antigravity-local";
 import {
 	type AntigravityOAuthBrowserCapture,
@@ -29,6 +35,8 @@ const interactiveLoginState = {
 export interface AntigravityAuthWrapOptions {
 	ensureReady?: (onProgress?: (message: string) => void) => Promise<void>;
 	createBrowserCapture?: typeof createAntigravityOAuthBrowserCapture;
+	resolveLocalAgy?: () => string | null;
+	runCliLogin?: typeof runAntigravityCliLogin;
 }
 
 type AuthNotifyEvent = { type: "progress"; message: string } | { type: "auth_url"; url: string };
@@ -46,7 +54,11 @@ export const profileCredentialDir = (agentDir: string) =>
 	join(agentDir, "antigravity-acp-provider", "gemini", "antigravity-acp");
 
 function isLocalLoginMarker(value: string | undefined): boolean {
-	return value === LOCAL_AGY_LOGIN_MARKER || value === LEGACY_LOCAL_AGY_LOGIN_MARKER;
+	return (
+		value === LOCAL_AGY_LOGIN_MARKER ||
+		value === LEGACY_LOCAL_AGY_LOGIN_MARKER ||
+		value === DRONE_AGY_CLI_LOGIN_MARKER
+	);
 }
 
 function localAuthSourceLabel(status: Pick<AntigravityDetectedStatus, "account">): string {
@@ -120,6 +132,16 @@ function wrapAntigravityOAuth<TApi extends Api>(
 				const signal = extractSignal(interaction);
 				const notify = extractNotify(interaction);
 				if (signal?.aborted) throw new Error("Login cancelled");
+				const cliInteraction = interaction as AntigravityCliLoginInteraction | undefined;
+				const agyBin = options.resolveLocalAgy?.() ?? null;
+				if (agyBin && typeof cliInteraction?.prompt === "function") {
+					const runCli = options.runCliLogin ?? runAntigravityCliLogin;
+					return await runCli({
+						agyBin,
+						agentDir: agentDir(),
+						interaction: { signal, notify, prompt: cliInteraction.prompt.bind(cliInteraction) },
+					});
+				}
 				if (options.ensureReady) {
 					await raceWithAbort(
 						options.ensureReady((message) => notify?.({ type: "progress", message })),
@@ -154,6 +176,10 @@ function wrapAntigravityOAuth<TApi extends Api>(
 		...(baseOAuth.toAuth
 			? {
 					async toAuth(credential: Parameters<NonNullable<typeof baseOAuth.toAuth>>[0]) {
+						if (credential.access === DRONE_AGY_CLI_LOGIN_MARKER) {
+							if (!hasDroneAgyLogin(agentDir())) throw new Error(LOCAL_LOGIN_MISSING_MSG);
+							return { apiKey: DRONE_AGY_CLI_LOGIN_MARKER };
+						}
 						if (isLocalLoginMarker(credential.access)) {
 							const status = await detectStatus();
 							if (!status.loggedIn) throw new Error(LOCAL_LOGIN_MISSING_MSG);

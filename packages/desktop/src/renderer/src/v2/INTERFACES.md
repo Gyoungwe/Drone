@@ -376,9 +376,9 @@
 
 ## 设置、会话、文献、Bot、知识库、技能与手机互联细修（T827–T833）
 
-- **Jev 决策模型可用模型胶囊组（T827，`v2/settings/{DecisionModelFields,DecisionModelSection,decision-model-form.ts}`）**：
-  - `DecisionModelFields` 新增可用模型胶囊组，展示 `testDecisionModelConnection` 探测返回的可用 Jev 模型列表与当前激活模型（含版本标识），支持一键切换并经 `saveDecisionModelSettings` 持久化。
-  - 复用模板：`Rows / SettingRow / Segmented / StatusChip / StreamBar`、`pushToast`。
+- **Jev 决策模型可用模型胶囊组与模型设置区整合（T827 / T838，`v2/settings/{ProvidersTab,DecisionModelFields,DecisionModelSection,decision-model-form.ts,decision-model.css}`）**：
+  - `DecisionModelSection`（支持 `embedded` 模式）已并入 `ProvidersTab` 顶部「默认模型分配」分组，右侧收敛为单一 `role="switch"` 开关 + 细线胶囊 `配置/收起` 按钮；展开后提供可用模型胶囊组、密钥保存与 3 项决策点开关；下方提供商分组改名为「添加模型提供商」并展示 `~/.pi/agent/models.json` 与 `~/.pi/agent/auth.json` 存储位置说明。
+  - 复用模板：`Rows / SettingRow / StatusChip / StreamBar`、`pushToast`。
 - **回合底栏维度切换与独立记忆模块（T828，`v2/conversation/{V2TurnFooter,ContextView,MemoryContextModule,context-view.css}`）**：
   - `V2TurnFooter` 支持点击切换底栏指标维度（Token / 耗时 / 费用等），`ContextView` 去除重复记忆块并由独立 `<MemoryContextModule />` 承接本会话持久记忆与上下文注入明细。
   - 复用模板：`Fold`、`styles/drone-tokens.css` 语义 Token。
