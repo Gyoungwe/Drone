@@ -109,13 +109,4 @@ export const enWorkbench: typeof zhWorkbench = {
 			ant: "Ant",
 		},
 	},
-	modelNotSelected: "No model selected",
-	wikiReport: "Wiki report",
-	wikiDescription: "The research report is organized into stages and updates as the agent works.",
-	openInWiki: "Open in Wiki",
-	stage: {
-		completed: "Completed",
-		inProgress: "In progress",
-		pending: "Pending",
-	},
 };

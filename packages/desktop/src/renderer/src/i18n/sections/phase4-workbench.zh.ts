@@ -47,13 +47,6 @@ export const zhPhase4Workbench = {
 	},
 	context: {
 		cjkEstimate: "CJK 修正估算 · {tokens}",
-		bucketsLabel: "六项核心占比",
-		bucketSystem: "系统契约",
-		bucketTools: "常驻工具",
-		bucketSkills: "激活技能",
-		bucketMcp: "MCP",
-		bucketMemory: "长期记忆",
-		bucketHistory: "对话历史",
 		budgetLabel: "课题累计花费",
 		budgetNormal: "正常",
 		budgetWarn: "提醒（≥ $15）",

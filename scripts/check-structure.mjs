@@ -19,16 +19,15 @@
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { isMainModule } from "./is-main-module.mjs";
+import { REPO_ROOT as ROOT } from "./lib/script-utils.mjs";
 
 export const STRUCTURE_BASELINE_FILE = "scripts/fixtures/structure-baseline.json";
 export const LEGACY_KNOWLEDGE_FILE = "packages/plugin-api/src/legacy-knowledge.ts";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BASELINE_PATH = join(ROOT, STRUCTURE_BASELINE_FILE);
 const LEGACY_KNOWLEDGE_KEY = `legacy-file\t${LEGACY_KNOWLEDGE_FILE}`;
 const SHARED_SOURCE = "packages/shared/src/";

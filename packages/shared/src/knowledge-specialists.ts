@@ -1,5 +1,5 @@
 /** Built-in capability profiles. Project/user files may not override these identities. */
-export const KNOWLEDGE_SPECIALISTS = [
+export const PROTECTED_KNOWLEDGE_AGENTS = [
 	{
 		role: "navigator",
 		name: "knowledge-navigator",
@@ -37,51 +37,3 @@ export const KNOWLEDGE_SPECIALISTS = [
 		maxTokens: 12000,
 	},
 ] as const;
-export const PROTECTED_KNOWLEDGE_AGENTS = [...KNOWLEDGE_SPECIALISTS] as const;
-export type KnowledgeSpecialistRole = (typeof PROTECTED_KNOWLEDGE_AGENTS)[number]["role"];
-export type KnowledgeSpecialistMode = "automatic" | "manual" | "off";
-export interface KnowledgeSpecialistSettings {
-	mode: KnowledgeSpecialistMode;
-	revision: number;
-	maxRunsPerTurn: number;
-	maxRunsPerSession: number;
-	maxToolOperations: number;
-	concurrency: number;
-	queueLimit: number;
-	queueWaitMs: number;
-	timeoutMs: number;
-	maxTokensPerTurn: number;
-	maxTokensPerSession: number;
-	maxCostPerTurn: number;
-	maxCostPerSession: number;
-}
-export interface KnowledgeSpecialistRun {
-	id: string;
-	role: KnowledgeSpecialistRole;
-	name: string;
-	label: string;
-	status: "queued" | "running" | "completed" | "failed" | "cancelled" | "skipped";
-	action?: string;
-	model?: string;
-	thinkingLevel?: string;
-	startedAt?: number;
-	endedAt?: number;
-	inputTokens?: number;
-	outputTokens?: number;
-	cacheReadTokens?: number;
-	cacheWriteTokens?: number;
-	reasoningTokens?: number;
-	totalTokens?: number;
-	cost?: number;
-	usageReported?: boolean;
-	reportedFields?: string[];
-	decision?: "run" | "skip" | "wait" | "ask-user";
-	reasonCode?: string;
-	nextAction?: string;
-	elapsedMs?: number;
-	budget?: Record<string, number>;
-	sourceCount?: number;
-	summary?: string;
-	error?: string;
-	sources?: { path: string; hash: string; startLine: number; endLine: number; excerpt?: string }[];
-}

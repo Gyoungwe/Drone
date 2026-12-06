@@ -1,13 +1,8 @@
 import { zhKnowledgeV2 } from "./knowledge-v2.zh";
 /** 记忆页：两层记忆的每一条是谁记的、事实还是判断，改、删、撤销与清空。 */
 export const zhMemoryPage = {
-	nav: "记忆",
-	title: "记忆",
-	subtitle:
-		"bot、你和系统记下来、下次工作时会带上的要点。每一条你都可以改、删；改动会留下记录，多数可以撤销（清空不能）。",
 	layer: {
 		global: "所有项目通用",
-		project: "当前项目：{name}",
 		projectShort: "当前项目",
 	},
 	noProject: "现在没有打开项目，所以只有「所有项目通用」这一层。打开一个项目后，这里会多出它自己的记忆。",
@@ -16,14 +11,6 @@ export const zhMemoryPage = {
 	retry: "重试",
 	empty: "这一层还没有记忆。",
 	noMatch: "没有符合筛选的条目。",
-	filter: {
-		label: "筛选记忆",
-		layer: "哪一层",
-		author: "谁记的",
-		claim: "类型",
-		all: "全部",
-		bots: "各个 bot",
-	},
 	author: {
 		user: "你",
 		system: "系统自动记录",
@@ -37,18 +24,12 @@ export const zhMemoryPage = {
 		reviewAsJudgment: "待核对",
 	},
 	noTime: "没有记录时间",
-	file: "存成文件的要点",
 	externallyModified: "这条看起来在 Drone 之外被改过",
 	userEdited: "你改过",
 	edit: "改",
 	delete: "删",
-	editLabel: "修改「{title}」",
 	fieldTitle: "标题",
 	fieldBody: "内容",
-	save: "保存",
-	saving: "正在保存…",
-	cancel: "取消",
-	editNote: "这次修改会留下记录，通常可以撤销。",
 	toast: {
 		created: "已记下「{title}」。",
 		edited: "已改「{title}」。",
@@ -57,37 +38,7 @@ export const zhMemoryPage = {
 		noRecord: "这次改动没有留下记录，没法撤销。",
 		undo: "撤销",
 	},
-	history: {
-		title: "改动记录",
-		empty: "还没有改动记录。",
-		more: "再看更早的",
-		line: "{who} · {action} · {entry}",
-		gone: "一条已经不在的记忆",
-		project: "本项目",
-		cleared: "清空了本项目 {count} 条随手记录",
-		undo: "撤销这次",
-		undoOf: "（撤销了更早的一次改动）",
-		action: {
-			create: "新记",
-			edit: "改了",
-			delete: "删了",
-			undo: "撤销",
-			clear: "清空",
-		},
-		reason: {
-			"before-too-large": "改动前的内容太长，没有存下来，所以不能撤销。",
-			"clear-not-undoable": "清空不能撤销。",
-			other: "这次改动不能撤销。",
-		},
-	},
 	clear: {
-		button: "清空本项目记忆",
-		title: "清空本项目的记忆？",
-		body: "会清空本项目的 {count} 条随手记录；存成文件的要点不受影响。",
-		irreversible: "清空后不能撤销。",
-		noEnter: "按回车不会清空，请点「清空」按钮。",
-		confirm: "清空",
-		cancel: "取消",
 		done: "已清空 {count} 条。",
 	},
 	errors: {

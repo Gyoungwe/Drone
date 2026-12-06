@@ -68,5 +68,14 @@
 				"timeout": 120
 			}
 		]
+	},
+	"repo-stop-check": {
+		"Stop": [
+			{
+				"type": "command",
+				"command": "node ../.claude/hooks/stop-check.mjs --engine agy",
+				"timeout": 300
+			}
+		]
 	}
 }

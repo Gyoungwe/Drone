@@ -38,9 +38,6 @@ export const zhError = {
 		rateLimit: "请求过于频繁或服务端限流，稍候重试。",
 		compact: "会话过长。可执行 /compact 压缩上下文，或从此处分叉开启新会话。",
 		network: "网络连接异常，请检查网络后重试。",
-		streamGuard: "模型输出异常（病态流），已被安全机制中止。",
-		modelTimeout:
-			"连续 5 分钟未收到模型新事件。可检查模型服务，或在本会话继续剩余工作。已完成的工具操作不会自动重跑。",
 	},
 	retrying: "自动重试中 · 第 {attempt}/{maxAttempts} 次 · 等待 {delay}s",
 	modelWaiting: "超过 60 秒未收到模型新事件，仍在等待响应。连续 {minutes} 分钟无响应将自动停止。",

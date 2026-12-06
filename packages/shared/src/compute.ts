@@ -141,8 +141,7 @@ export type ComputeBudget = Static<typeof ComputeBudgetSchema>;
  * checksums and identifiers are persisted in the task contract, while the
  * compute package remains responsible for pure validation and planning.
  */
-export const ComputeSha256Schema = Type.String({ pattern: "^[a-fA-F0-9]{64}$" });
-export type ComputeSha256 = Static<typeof ComputeSha256Schema>;
+const ComputeSha256Schema = Type.String({ pattern: "^[a-fA-F0-9]{64}$" });
 
 export const ComputeDatasetFileSchema = Type.Object(
 	{
@@ -313,166 +312,6 @@ export const ComputeAuthorizationSchema = Type.Object(
 	{ additionalProperties: false },
 );
 export type ComputeAuthorization = Static<typeof ComputeAuthorizationSchema>;
-
-export const ComputeUsageSchema = Type.Object(
-	{
-		coreHours: Type.Number({ minimum: 0 }),
-		activeJobs: Type.Integer({ minimum: 0 }),
-		diskBytes: Type.Integer({ minimum: 0 }),
-	},
-	{ additionalProperties: false },
-);
-export type ComputeUsage = Static<typeof ComputeUsageSchema>;
-
-export interface ComputePolicyDecision {
-	readonly allowed: boolean;
-	readonly code:
-		| "ok"
-		| "missing_authorization"
-		| "host_not_allowed"
-		| "workflow_not_allowed"
-		| "remote_read_out_of_scope"
-		| "remote_write_out_of_scope"
-		| "agent_code_not_allowed"
-		| "wall_time_exceeded"
-		| "core_budget_exceeded"
-		| "concurrency_exceeded"
-		| "disk_budget_exceeded";
-	readonly detail: string;
-}
-
-export interface ComputeJobRequest {
-	readonly host: string;
-	readonly workflow: string;
-	readonly readPaths?: readonly string[];
-	readonly writePaths?: readonly string[];
-	readonly wallMinutes: number;
-	readonly coreHours: number;
-	readonly diskBytes?: number;
-	readonly agentCode?: boolean;
-}
-
-function pathWithin(root: string, candidate: string): boolean {
-	const segments = (value: string): string[] | null => {
-		if (!value.startsWith("/") || value.includes("\0")) return null;
-		const result: string[] = [];
-		for (const segment of value.replaceAll("\\", "/").split("/")) {
-			if (!segment || segment === ".") continue;
-			if (segment === "..") return null;
-			result.push(segment);
-		}
-		return result;
-	};
-	const base = segments(root);
-	const target = segments(candidate);
-	return Boolean(
-		base &&
-			target &&
-			target.length >= base.length &&
-			base.every((segment, index) => target[index] === segment),
-	);
-}
-
-/**
- * Host-side, fail-closed budget and scope check. The model never decides this
- * result; B1's service calls it immediately before a remote side effect.
- */
-export function checkComputeAuthorization(
-	authorization: ComputeAuthorization | null | undefined,
-	request: ComputeJobRequest,
-	usage: ComputeUsage = { coreHours: 0, activeJobs: 0, diskBytes: 0 },
-): ComputePolicyDecision {
-	if (!authorization)
-		return {
-			allowed: false,
-			code: "missing_authorization",
-			detail: "Compute is outside the approved task scope.",
-		};
-	if (
-		!Number.isFinite(request.wallMinutes) ||
-		request.wallMinutes < 0 ||
-		!Number.isFinite(request.coreHours) ||
-		request.coreHours < 0 ||
-		(request.diskBytes !== undefined && (!Number.isFinite(request.diskBytes) || request.diskBytes < 0)) ||
-		!Number.isFinite(usage.coreHours) ||
-		usage.coreHours < 0 ||
-		!Number.isInteger(usage.activeJobs) ||
-		usage.activeJobs < 0 ||
-		!Number.isInteger(usage.diskBytes) ||
-		usage.diskBytes < 0
-	)
-		return {
-			allowed: false,
-			code: "core_budget_exceeded",
-			detail: "Compute budget values must be finite and non-negative.",
-		};
-	if (!authorization.hosts.includes(request.host))
-		return {
-			allowed: false,
-			code: "host_not_allowed",
-			detail: "The host is outside the approved compute scope.",
-		};
-	if (!authorization.workflows.includes("*") && !authorization.workflows.includes(request.workflow))
-		return {
-			allowed: false,
-			code: "workflow_not_allowed",
-			detail: "The workflow is outside the approved module list.",
-		};
-	for (const path of request.readPaths ?? []) {
-		if (!authorization.remoteRead.some((root) => pathWithin(root, path)))
-			return {
-				allowed: false,
-				code: "remote_read_out_of_scope",
-				detail: "A remote read path is outside the approved roots.",
-			};
-	}
-	for (const path of request.writePaths ?? []) {
-		if (!authorization.remoteWrite.some((root) => pathWithin(root, path)))
-			return {
-				allowed: false,
-				code: "remote_write_out_of_scope",
-				detail: "A remote write path is outside the approved roots.",
-			};
-	}
-	if (request.agentCode && authorization.agentCode !== true)
-		return {
-			allowed: false,
-			code: "agent_code_not_allowed",
-			detail: "Agent-authored compute code is not approved.",
-		};
-	if (request.wallMinutes > authorization.budget.maxWalltimeMinutes)
-		return {
-			allowed: false,
-			code: "wall_time_exceeded",
-			detail: "The requested wall-clock limit exceeds the approved budget.",
-		};
-	if (
-		!Number.isFinite(request.coreHours) ||
-		usage.coreHours + request.coreHours > authorization.budget.maxCoreHours
-	)
-		return {
-			allowed: false,
-			code: "core_budget_exceeded",
-			detail: "The requested core-hours exceed the remaining approved budget.",
-		};
-	if (usage.activeJobs >= authorization.budget.maxConcurrentJobs)
-		return {
-			allowed: false,
-			code: "concurrency_exceeded",
-			detail: "The approved concurrent-job limit has been reached.",
-		};
-	if ((usage.diskBytes ?? 0) + (request.diskBytes ?? 0) > authorization.budget.maxDiskGb * 1024 ** 3)
-		return {
-			allowed: false,
-			code: "disk_budget_exceeded",
-			detail: "The requested disk use exceeds the remaining approved budget.",
-		};
-	return {
-		allowed: true,
-		code: "ok",
-		detail: "The request is within the approved compute scope and budget.",
-	};
-}
 
 export type ComputeJobState = "queued" | "running" | "succeeded" | "failed" | "cancelled" | "unknown";
 export const ComputeJobProcessSchema = Type.Object(
@@ -671,7 +510,6 @@ export const ComputeHostProfileSchema = Type.Object(
 	},
 	{ additionalProperties: false },
 );
-export type ComputeHostProfile = Static<typeof ComputeHostProfileSchema>;
 
 const WorkflowModuleSchema = Type.Object(
 	{
@@ -752,4 +590,3 @@ export const JobSpecSchema = Type.Object(
 	},
 	{ additionalProperties: false },
 );
-export type ComputeJobSpec = Static<typeof JobSpecSchema>;

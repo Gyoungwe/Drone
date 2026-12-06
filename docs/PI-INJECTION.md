@@ -1,6 +1,6 @@
 # Pi 注入约定
 
-> 仓库要求的一部分（T767，负责人 2026-12-03 定）。设计理念见 [AGENTS.md](../AGENTS.md)「设计理念」：除了前端，其他都是扩展包。基线 Pi SDK `1.7.0`。下文「出处」里的 `.md` 都在 `node_modules/@earendil-works/pi-coding-agent/docs/`；`types.d.ts` 指 `dist/core/extensions/types.d.ts`。扩展侧的配置、话题和条目格式见扩展仓 [纯 Pi extension 约定](https://github.com/Gyoungwe/drone-pi-extensions/blob/main/docs/PI-EXTENSION-CONVENTIONS.md)。
+> 仓库要求的一部分（T767，负责人 2026-12-03 定）。设计理念见 [AGENTS.md](../AGENTS.md)「设计理念」：除了前端，其他都是扩展包。基线 Pi SDK `1.8.0`。下文「出处」里的 `.md` 都在 `node_modules/@earendil-works/pi-coding-agent/docs/`；`types.d.ts` 指 `dist/core/extensions/types.d.ts`。扩展侧的配置、话题和条目格式见扩展仓 [纯 Pi extension 约定](https://github.com/Gyoungwe/drone-pi-extensions/blob/main/docs/PI-EXTENSION-CONVENTIONS.md)。
 
 ## 1. 能力地图：扩展、包和 skill 能注入什么
 
@@ -75,9 +75,9 @@
 
 | 层 | 包 | 放什么 | 仓 |
 |---|---|---|---|
-| 通用扩展 | `pi-core`、`pi-knowledge`、`pi-research`、`pi-inquiry`、`pi-discovery`、`pi-analysis`、`pi-evidence`，以及 `pi-lab-tools` | 领域工具、通用提醒；`ask_user`、`set_status`、todo 提醒归 pi-core；`ssh`、`bio_*`、`webfetch`、`show_image` 等归 pi-lab-tools | 扩展仓 |
-| 科研 harness | `drone-harness`（`packages/harness`，按 Pi package 发布） | 能力路由（统一索引、能力目录 skill、`capability_load`、按轮 `drone-route-hint`、`/capability-reindex`）、资源简介；在迁：提示层、turn-context、守卫、交付检查、上下文蒸发、权限闸门和任务授权桥、频道、Cloudflare 询问 | 本仓 |
-| bot | bot 扩展包 | bot 定义用 Pi 惯例的 `agents/*.md`；派发（`subagent`）、交接（`contact_supervisor`、`handoff_*`）、bot 记忆和身份都写成扩展 | 未定 |
+| 通用扩展 | `pi-core`、`pi-knowledge`、`pi-research`、`pi-inquiry`、`pi-discovery`、`pi-analysis`、`pi-evidence`、`pi-lab-tools`、`pi-studio` | 领域工具、通用提醒；`ask_user`、`set_status`、todo 提醒归 pi-core；`ssh`、`bio_*`、`webfetch`、`show_image` 等归 pi-lab-tools；Studio 交付视图工具归 pi-studio | 扩展仓 |
+| 科研 harness | `drone-harness`（`packages/harness`，按 Pi package 发布） | 能力路由（统一索引、能力目录 skill、`capability_load`、按轮 `drone-route-hint`、`/capability-reindex`）、资源简介、提示层、turn-context、守卫、交付检查、上下文蒸发、权限闸门和任务授权桥（含 16 个内置 skill 与 5 个内置 bot 定义） | 本仓 |
+| bot | `pi-bots` | bot 定义用 Pi 惯例的 `agents/*.md`；派发（`subagent`）、交接（`contact_supervisor`、`handoff_*`）、bot 记忆和身份 | 扩展仓 |
 | 宿主内联 | `drone-host`（不发布） | 桌面提示、回答语言、凭据应答、宿主事件、`compute_rerun`、`compute_sandbox_run` | 本仓 backend |
 
 `drone-harness` 规则：

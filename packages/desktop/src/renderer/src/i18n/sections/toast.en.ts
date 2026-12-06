@@ -20,5 +20,4 @@ export const enToast: typeof zhToast = {
 	modelsLoadFailed: "Failed to load models",
 	modelSwitchFailed: "Failed to switch model",
 	thinkingSwitchFailed: "Failed to switch thinking level",
-	knowledgeSetupFailed: "Setup failed",
 };

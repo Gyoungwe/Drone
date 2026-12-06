@@ -9,13 +9,12 @@
  */
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { checkMacAntigravitySupervisor } from "./lib/check-release-antigravity.mjs";
+import { sha256File as sha256 } from "./lib/script-utils.mjs";
 
 const execFileAsync = promisify(execFile);
 const args = process.argv.slice(2);
@@ -81,12 +80,6 @@ async function filesInRoot() {
 		.filter((entry) => entry.isFile())
 		.map((entry) => entry.name)
 		.sort();
-}
-
-async function sha256(path) {
-	const hash = createHash("sha256");
-	for await (const chunk of createReadStream(path)) hash.update(chunk);
-	return hash.digest("hex");
 }
 
 async function buildAssetManifest(files) {

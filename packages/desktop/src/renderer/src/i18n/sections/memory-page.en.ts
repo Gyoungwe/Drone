@@ -2,13 +2,8 @@ import { enKnowledgeV2 } from "./knowledge-v2.en";
 import type { zhMemoryPage } from "./memory-page.zh";
 
 export const enMemoryPage: typeof zhMemoryPage = {
-	nav: "Memory",
-	title: "Memory",
-	subtitle:
-		"Notes kept by the bots, by you and by the system, brought to the next piece of work. You can change or delete any of them; changes are recorded and most can be undone (clearing cannot).",
 	layer: {
 		global: "Across all projects",
-		project: "This project: {name}",
 		projectShort: "This project",
 	},
 	noProject:
@@ -18,14 +13,6 @@ export const enMemoryPage: typeof zhMemoryPage = {
 	retry: "Retry",
 	empty: "Nothing kept in this layer yet.",
 	noMatch: "Nothing matches these filters.",
-	filter: {
-		label: "Filter memory",
-		layer: "Layer",
-		author: "Kept by",
-		claim: "Kind",
-		all: "All",
-		bots: "Bots",
-	},
 	author: {
 		user: "You",
 		system: "Recorded automatically",
@@ -39,18 +26,12 @@ export const enMemoryPage: typeof zhMemoryPage = {
 		reviewAsJudgment: "To be checked",
 	},
 	noTime: "Time not recorded",
-	file: "Kept as a file",
 	externallyModified: "This entry looks like it was changed outside Drone",
 	userEdited: "Changed by you",
 	edit: "Edit",
 	delete: "Delete",
-	editLabel: "Edit “{title}”",
 	fieldTitle: "Title",
 	fieldBody: "Content",
-	save: "Save",
-	saving: "Saving…",
-	cancel: "Cancel",
-	editNote: "This change is recorded and can usually be undone.",
 	toast: {
 		created: "Saved “{title}”.",
 		edited: "Changed “{title}”.",
@@ -59,37 +40,7 @@ export const enMemoryPage: typeof zhMemoryPage = {
 		noRecord: "This change left no record, so it cannot be undone.",
 		undo: "Undo",
 	},
-	history: {
-		title: "Change history",
-		empty: "No changes recorded yet.",
-		more: "Show earlier",
-		line: "{who} · {action} · {entry}",
-		gone: "an entry that no longer exists",
-		project: "this project",
-		cleared: "cleared {count} quick notes in this project",
-		undo: "Undo this",
-		undoOf: "(undid an earlier change)",
-		action: {
-			create: "added",
-			edit: "edited",
-			delete: "deleted",
-			undo: "undid",
-			clear: "cleared",
-		},
-		reason: {
-			"before-too-large": "The content before this change was too long to keep, so it cannot be undone.",
-			"clear-not-undoable": "Clearing cannot be undone.",
-			other: "This change cannot be undone.",
-		},
-	},
 	clear: {
-		button: "Clear this project's memory",
-		title: "Clear this project's memory?",
-		body: "This clears {count} quick notes in this project; notes kept as files are not affected.",
-		irreversible: "Clearing cannot be undone.",
-		noEnter: "Pressing Enter will not clear anything; click “Clear”.",
-		confirm: "Clear",
-		cancel: "Cancel",
 		done: "Cleared {count} entries.",
 	},
 	errors: {

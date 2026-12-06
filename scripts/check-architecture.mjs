@@ -13,17 +13,16 @@ import { existsSync } from "node:fs";
  * PR description.
  */
 import { readdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { join, relative, sep } from "node:path";
 import process from "node:process";
-import { fileURLToPath } from "node:url";
 import {
 	allowsLegacyKnowledge,
 	isGlueSource,
 	STRUCTURE_BASELINE_FILE,
 	scanGlueSource,
 } from "./check-structure.mjs";
+import { REPO_ROOT as ROOT, walkFiles } from "./lib/script-utils.mjs";
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BASELINE_PATH = join(ROOT, "scripts/fixtures/architecture-baseline.json");
 const SCAN_ROOTS = ["packages", ".pi"];
 const SOURCE_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".mts", ".ts", ".tsx"]);
@@ -47,17 +46,12 @@ function canonical(finding) {
 }
 
 async function walk(dir, files = []) {
-	const entries = await readdir(dir, { withFileTypes: true });
-	for (const entry of entries) {
-		if (SKIP_PARTS.has(entry.name)) continue;
-		const path = join(dir, entry.name);
-		if (entry.isDirectory()) {
-			await walk(path, files);
-			continue;
-		}
-		if (SOURCE_EXTENSIONS.has(path.slice(path.lastIndexOf("."))) || isGlueSource(displayPath(path)))
-			files.push(path);
-	}
+	const found = await walkFiles(dir, {
+		skipNames: SKIP_PARTS,
+		include: (path) =>
+			SOURCE_EXTENSIONS.has(path.slice(path.lastIndexOf("."))) || isGlueSource(displayPath(path)),
+	});
+	files.push(...found);
 	return files;
 }
 
