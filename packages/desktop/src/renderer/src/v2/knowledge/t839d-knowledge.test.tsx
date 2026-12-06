@@ -14,7 +14,7 @@ import {
 	loadConsolidationSnapshot,
 } from "./memory-consolidate";
 import { VaultDeepContentTidyModal } from "./VaultDeepContentTidyModal";
-import { formatConciseZhName, sanitizeWikiNodeTitle } from "./wiki-node-names";
+import { formatConciseZhName, resolveKnownDomainZhName, sanitizeWikiNodeTitle } from "./wiki-node-names";
 
 vi.stubGlobal("React", React);
 
@@ -91,6 +91,11 @@ describe("Mark #14 — Wiki node naming & sanitization", () => {
 		expect(sanitizeWikiNodeTitle("notes/rna_seq-qc.md", 32)).toBe("rna seq qc");
 		expect(formatConciseZhName("tximport 转录本定量指南。用于生信分析", 12)).toBe("tximport 转录…");
 		expect(formatConciseZhName("转录本定量指南。", 12)).toBe("转录本定量指南");
+		expect(formatConciseZhName("为知识图谱节点提供十二字短名")).toBe("");
+		expect(formatConciseZhName("一个供助手调用的方法，用于读取数据")).toBe("");
+		expect(resolveKnownDomainZhName("tximport release vignette")).toBe("tximport 转录本定量");
+		expect(resolveKnownDomainZhName("STAR manual")).toBe("STAR 序列比对");
+		expect(resolveKnownDomainZhName("DESeq2 release vignette")).toBe("DESeq2 差异分析");
 	});
 });
 

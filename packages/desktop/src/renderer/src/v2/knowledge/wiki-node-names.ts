@@ -4,11 +4,39 @@ import { getPi } from "../../api";
 import { useBriefStore } from "../skills/brief-store";
 import type { WikiNode } from "./types";
 
-const STORAGE_KEY = "drone.v2.wikiNodeZhNames.v1";
+const STORAGE_KEY = "drone.v2.wikiNodeZhNames.v2";
 const CJK_RE = /[\u3400-\u9fff]/u;
 const EXT_RE = /\.(?:html?|markdown|md|pdf|txt|docx?|csv|tsv|h5ad|json|ya?ml)$/iu;
 const LEAD_FLUFF_RE = /^(?:用于|提供|关于|这是|介绍|实现|支持)/u;
 const TRAIL_PUNCT_RE = /[。，；：、.!?,;:]+$/u;
+const MODEL_NOISE_RE =
+	/为知识图谱|十二字|供助手调用|可调用|短名|提供.*名|只输出|不要句号|一个.*方法|助手.*工具|调用.*方法/u;
+
+const KNOWN_DOMAIN_ZH_NAMES: ReadonlyArray<readonly [RegExp, string]> = [
+	[/\btximport\b/iu, "tximport 转录本定量"],
+	[/\bstar\b.*\bmanual\b|^star$/iu, "STAR 序列比对"],
+	[/\bdeseq2\b/iu, "DESeq2 差异分析"],
+	[/\bsubread\b/iu, "Subread 计数指南"],
+	[/\bsalmon\b/iu, "Salmon 表达定量"],
+	[/\binterproscan\b/iu, "InterProScan 蛋白注释"],
+	[/\beggnog\b/iu, "eggNOG 功能注释"],
+	[/\bnf[\s-]*core[\s-]*rnaseq\b/iu, "nf-core RNA-seq 流程"],
+	[/\byahs\b/iu, "YaHS 染色体挂载"],
+	[/\bcanu\b/iu, "Canu 长读长组装"],
+	[/\bhifiasm\b/iu, "Hifiasm 基因组组装"],
+	[/\bbusco\b/iu, "BUSCO 完整性评估"],
+	[/\bhisat2\b/iu, "HISAT2 转录组比对"],
+	[/\bsamtools\b/iu, "SAMtools 比对处理"],
+	[/\bbcftools\b/iu, "BCFtools 变异检测"],
+	[/\bfastp\b|\btrimmomatic\b/iu, "测序质控过滤"],
+];
+
+export function resolveKnownDomainZhName(cleanedTitle: string): string | null {
+	for (const [pattern, zh] of KNOWN_DOMAIN_ZH_NAMES) {
+		if (pattern.test(cleanedTitle)) return zh;
+	}
+	return null;
+}
 
 interface CachedNodeName {
 	zh: string;
@@ -22,7 +50,12 @@ function readCache(): NodeNameCache {
 		const raw = globalThis.localStorage?.getItem(STORAGE_KEY);
 		if (!raw) return {};
 		const parsed = JSON.parse(raw) as unknown;
-		return parsed && typeof parsed === "object" ? (parsed as NodeNameCache) : {};
+		if (!parsed || typeof parsed !== "object") return {};
+		const clean: NodeNameCache = {};
+		for (const [id, entry] of Object.entries(parsed as NodeNameCache)) {
+			if (entry?.zh && !MODEL_NOISE_RE.test(entry.zh)) clean[id] = entry;
+		}
+		return clean;
 	} catch {
 		return {};
 	}
@@ -50,17 +83,17 @@ export function sanitizeWikiNodeTitle(slug: string, maxLen = 24): string {
 	return text.length <= maxLen ? text : `${text.slice(0, maxLen - 1).trimEnd()}…`;
 }
 
-/** 将轻量模型返回的中文简介裁剪为 ≤12 字的图谱节点短名。 */
-export function formatConciseZhName(raw: string, maxLen = 12): string {
-	const firstClause = raw
-		.trim()
-		.split(/[。；;\n]/u)[0]
-		?.trim();
-	let cleaned = (firstClause ?? raw.trim()).replace(TRAIL_PUNCT_RE, "").trim();
+/** 将轻量模型返回的中文简介裁剪为 ≤14 字的图谱节点短名，拒收复读/技能模板噪声。 */
+export function formatConciseZhName(raw: string, maxLen = 14): string {
+	const trimmed = raw.trim();
+	if (!trimmed || MODEL_NOISE_RE.test(trimmed)) return "";
+	const firstClause = trimmed.split(/[。；;\n]/u)[0]?.trim();
+	let cleaned = (firstClause ?? trimmed).replace(TRAIL_PUNCT_RE, "").trim();
+	if (!cleaned || MODEL_NOISE_RE.test(cleaned)) return "";
 	if (cleaned.length > maxLen) {
 		cleaned = cleaned.replace(LEAD_FLUFF_RE, "").trim();
 	}
-	if (!cleaned) return "";
+	if (!cleaned || MODEL_NOISE_RE.test(cleaned)) return "";
 	return cleaned.length <= maxLen ? cleaned : `${cleaned.slice(0, maxLen - 1).trimEnd()}…`;
 }
 
@@ -89,8 +122,9 @@ export function wikiNodeBriefInput(node: WikiNode): ResourceBriefInput {
 
 function needsModelZhName(node: WikiNode): boolean {
 	const cleaned = sanitizeWikiNodeTitle(node.slug, 48);
+	if (resolveKnownDomainZhName(cleaned)) return false;
 	// 已经是简洁中文名则无需再浪费模型请求
-	return !(CJK_RE.test(cleaned) && cleaned.length <= 12);
+	return !(CJK_RE.test(cleaned) && cleaned.length <= 14);
 }
 
 /**
@@ -155,11 +189,18 @@ export function useWikiNodeNames(nodes: readonly WikiNode[]): ReadonlyMap<string
 	return useMemo(() => {
 		const map = new Map<string, string>();
 		for (const node of nodes) {
+			const cleanedFull = sanitizeWikiNodeTitle(node.slug, 48);
+			const known = resolveKnownDomainZhName(cleanedFull);
+			if (known) {
+				map.set(node.id, known);
+				continue;
+			}
 			const sig = nodeSignature(node);
 			const input = wikiNodeBriefInput(node);
 			const brief = briefs[resourceBriefKey(input)];
-			const fromBrief = brief?.fresh && brief.zh ? formatConciseZhName(brief.zh, 12) : "";
-			const fromCache = cache[node.id]?.sig === sig ? cache[node.id]?.zh : "";
+			const fromBrief = brief?.fresh && brief.zh ? formatConciseZhName(brief.zh, 14) : "";
+			const cachedZh = cache[node.id]?.sig === sig ? cache[node.id]?.zh : "";
+			const fromCache = cachedZh && !MODEL_NOISE_RE.test(cachedZh) ? cachedZh : "";
 			map.set(node.id, fromBrief || fromCache || sanitizeWikiNodeTitle(node.slug, 22));
 		}
 		return map;

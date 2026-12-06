@@ -5,6 +5,7 @@ import { setReplyLanguage } from "@drone/backend";
 import type { HostFileAction, SavedTabs, UiState } from "@drone/shared";
 import { AppContract, isLocalResourceTarget } from "@drone/shared";
 import { app, BrowserWindow, clipboard, dialog, nativeImage, nativeTheme, shell } from "electron";
+import desktopPackage from "../../../package.json";
 import { applyAttentionBadge } from "../attention-badge";
 import { pickBackgroundImage } from "../background";
 import { ensureDailyDir } from "../daily";
@@ -76,8 +77,8 @@ const APP_MUTATIONS = new Set([
 export function registerAppIpc(): void {
 	const implementation: ContractImplementation<typeof AppContract> = {
 		getInfo: () => ({
-			name: app.getName(),
-			version: app.getVersion(),
+			name: app.isPackaged ? app.getName() : "Drone",
+			version: app.isPackaged ? app.getVersion() : desktopPackage.version,
 			electron: process.versions.electron ?? "",
 			chrome: process.versions.chrome ?? "",
 			node: process.versions.node ?? "",
