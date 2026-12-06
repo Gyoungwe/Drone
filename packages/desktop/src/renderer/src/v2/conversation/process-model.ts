@@ -77,6 +77,8 @@ export interface RunModel {
 	chain?: ChainNode[];
 	/** 本轮内嵌的子代理运行记录（单轮过程归并后在统一过程块下展示） */
 	subagentRuns?: SubagentRunUi[];
+	/** 本轮各子代理运行的完整返回输出（按 runId / key / agent 索引） */
+	subagentOutputs?: Record<string, string>;
 }
 
 const OUTPUT_LIMIT = 1200;
@@ -220,6 +222,60 @@ function artifactsOf(steps: ProcessStep[]): ProcessArtifact[] {
 		.flatMap((s) => parseDeliveryArgs(s.detail).map((file) => ({ ...file, stepId: s.id })));
 }
 
+function cleanPreviewLine(line: string): string {
+	return line
+		.replace(/^#{1,6}\s+/, "")
+		.replace(/^>\s*/, "")
+		.replace(/^[-*+]\s+/, "")
+		.replaceAll(/\*\*(.+?)\*\*/g, "$1")
+		.replaceAll(/`([^`]+)`/g, "$1")
+		.trim();
+}
+
+/** 从子 Bot 返回正文中提炼前 N 行关键结果摘要（去标题符与空行，用于悬停预览卡）。 */
+export function extractSubagentPreviewLines(output?: string, statusText?: string, maxLines = 5): string[] {
+	const raw = (output ?? "").trim();
+	if (raw) {
+		const lines = raw
+			.split(/\r?\n/)
+			.map(cleanPreviewLine)
+			.filter((line) => line.length > 0 && !/^[-=_]{3,}$/.test(line));
+		if (lines.length > 0) return lines.slice(0, maxLines);
+	}
+	const fallback = (statusText ?? "").trim();
+	return fallback ? [fallback] : [];
+}
+
+/** 从子 Bot 返回正文或状态文案中提取单行核心结论（≤ 80 字）。 */
+export function summarizeSubagentOutput(output?: string, statusText?: string): string {
+	const first = extractSubagentPreviewLines(output, statusText, 1)[0] ?? "";
+	if (!first) return "";
+	const sentence = first.split(/[。！？!?](?:\s|$)/)[0]?.trim() || first;
+	return sentence.length > 80 ? `${sentence.slice(0, 79)}…` : sentence;
+}
+
+function collectSubagentOutputs(
+	steps: readonly ProcessStep[],
+	runs: readonly SubagentRunUi[],
+	chain: readonly ChainNode[],
+): Record<string, string> {
+	const out: Record<string, string> = {};
+	for (const node of chain) {
+		if (node.output?.trim()) {
+			out[node.runId] = node.output;
+			out[node.id] = node.output;
+		}
+	}
+	const botSteps = steps.filter((s) => s.kind === "bot" && s.output.trim().length > 0);
+	botSteps.forEach((step, idx) => {
+		const run = runs[idx];
+		if (!run) return;
+		if (run.runId && !out[run.runId]) out[run.runId] = step.output;
+		if (!out[run.key]) out[run.key] = step.output;
+	});
+	return out;
+}
+
 /**
  * 过程段 → 本轮模型。waitingTitle = 当前会话待你确认的事项标题（权限 / 提问），运行中有它即「等你定」。
  */
@@ -235,6 +291,12 @@ export function deriveRun(segment: ProcessSegment, waitingTitle?: string): RunMo
 			: state === "running"
 				? (segment.statusText ?? segment.latestStage?.text)
 				: segment.latestStage?.text;
+	const rawChain = extractChainNodesFromRuns(subagentRuns, extractChainNodes(steps));
+	const subagentOutputs = collectSubagentOutputs(steps, subagentRuns, rawChain);
+	const chain = rawChain.map((node) => {
+		const out = node.output || subagentOutputs[node.runId] || subagentOutputs[node.id];
+		return out && out !== node.output ? { ...node, output: out } : node;
+	});
 	return {
 		steps,
 		state,
@@ -242,7 +304,8 @@ export function deriveRun(segment: ProcessSegment, waitingTitle?: string): RunMo
 		doneCount,
 		headline,
 		artifacts: artifactsOf(steps),
-		chain: extractChainNodesFromRuns(subagentRuns, extractChainNodes(steps)),
+		chain,
 		...(subagentRuns.length > 0 ? { subagentRuns } : {}),
+		...(Object.keys(subagentOutputs).length > 0 ? { subagentOutputs } : {}),
 	};
 }

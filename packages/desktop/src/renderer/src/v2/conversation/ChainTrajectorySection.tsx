@@ -1,115 +1,62 @@
-import { useState } from "react";
-import { BotAvatar, type BotRing, resolveBotAvatar } from "../../components/bots/BotAvatar";
-import { HandoffCard } from "../../components/bots/HandoffCard";
-import { useHandoff } from "../../components/bots/use-handoff";
-import { EditorialModal } from "../../components/ui/EditorialModal";
+import { useMemo, useState } from "react";
+import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { useT } from "../../i18n";
 import { useBotsStore } from "../../stores/bots";
-import type { ChainNode } from "./chain-trajectory";
+import {
+	BotChainInspectorModal,
+	chainNodeRing,
+	chainNodeStatusLabel,
+	chainNodeTone,
+} from "./BotChainInspectorModal";
+import { type ChainNode, groupChainNodesByBot } from "./chain-trajectory";
 
-function HandoffModal({ handoffId, onClose }: { handoffId: string; onClose: () => void }) {
-	const t = useT();
-	const handoff = useHandoff(handoffId);
-	return (
-		<EditorialModal
-			open
-			size="lg"
-			title={t("handoffs.card.title")}
-			subtitle={handoffId}
-			onClose={onClose}
-			actions={[{ label: t("common.close"), variant: "primary", onClick: onClose }]}
-		>
-			<HandoffCard handoff={handoff} running={false} />
-		</EditorialModal>
-	);
-}
-
-function ringForNode(node: ChainNode): BotRing {
-	if (node.status === "running") return "working";
-	if (node.status === "error" || node.verdict === "blocked") return "failed";
-	if (node.verdict === "issue") return "waiting";
-	return "none";
-}
-
-/** B2b：执行轨迹页签内的紧凑子代理联动列表（单行 V2 昆虫头像 + 状态徽标 + 可展开任务详情与 handoff 结论）。 */
+/** 右栏紧凑子代理联动列表：按目标 Bot 累计聚合（`analysis ×4`），点击展开历次联动交互详情弹窗。 */
 export function ChainTrajectorySection({ nodes }: { nodes: readonly ChainNode[] }) {
 	const t = useT();
 	const botRows = useBotsStore((s) => s.rows);
-	const [inspectHandoffId, setInspectHandoffId] = useState<string | null>(null);
-	if (!nodes.length) return null;
+	const groups = useMemo(() => groupChainNodesByBot(nodes), [nodes]);
+	const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
+	if (!groups.length) return null;
+
 	return (
 		<>
 			<ol className="v2-chain-list" data-testid="v2-chain-trajectory">
-				{nodes.map((node) => {
-					const tone =
-						node.verdict === "pass"
-							? "is-pass"
-							: node.verdict === "issue"
-								? "is-issue"
-								: node.verdict === "blocked" || node.status === "error"
-									? "is-blocked"
-									: node.status === "running"
-										? "is-running"
-										: "is-done";
-					const verdictLabel = node.verdict
-						? t(`handoffs.verdict.${node.verdict}`)
-						: node.status === "running"
-							? t("message.subagent.running")
-							: node.status === "error"
-								? t("message.subagent.failed")
-								: t("message.subagent.done");
-					const matchedAvatar = botRows.find((row) => row.bot.id === node.to || row.bot.name === node.to)?.bot
-						.avatar;
+				{groups.map((group) => {
+					const latest = group.latest;
+					const tone = chainNodeTone(latest);
+					const statusLabel = chainNodeStatusLabel(latest, t);
+					const matchedAvatar = botRows.find((r) => r.bot.id === group.botId || r.bot.name === group.botId)
+						?.bot.avatar;
 					return (
-						<li
-							key={node.id}
-							className={`v2-chain-row ${tone}`}
-							style={{ paddingLeft: `${8 + node.depth * 12}px` }}
-							data-testid="v2-chain-node"
-							data-depth={node.depth}
-						>
-							<div className="v2-chain-main">
+						<li key={group.botId} className={`v2-chain-row ${tone}`} data-testid="v2-chain-node">
+							<button
+								type="button"
+								className="v2-chain-bot-btn"
+								data-testid="v2-chain-bot-row"
+								data-bot={group.botId}
+								data-count={group.count}
+								onClick={() => setSelectedBotId(group.botId)}
+								title={t("message.v2.panel.chainOpenHint", { bot: group.botId, count: group.count })}
+							>
 								<BotAvatar
-									kind={resolveBotAvatar(matchedAvatar, node.to)}
+									kind={resolveBotAvatar(matchedAvatar, group.botId)}
 									size={24}
-									ring={ringForNode(node)}
+									ring={chainNodeRing(latest)}
 								/>
-								<span className="v2-chain-route" title={`${node.from} → ${node.to}`}>
-									{node.from} → {node.to}
-								</span>
-								{node.round != null && (
-									<span className="v2-chain-round">
-										{t("message.v2.panel.chainRound", { n: node.round })}
-									</span>
-								)}
-								<span className={`v2-chain-verdict ${tone}`}>{verdictLabel}</span>
-							</div>
-							{(node.task || node.handoffId) && (
-								<div className="v2-chain-foot">
-									{node.task && (
-										<details className="v2-chain-details">
-											<summary className="v2-chain-summary">{node.task}</summary>
-											<p className="v2-chain-brief">{node.task}</p>
-										</details>
-									)}
-									{node.handoffId && (
-										<button
-											type="button"
-											className="v2-chain-handoff-btn"
-											data-testid="v2-chain-open-handoff"
-											onClick={() => setInspectHandoffId(node.handoffId ?? null)}
-										>
-											{t("message.v2.panel.viewHandoff")}
-										</button>
-									)}
-								</div>
-							)}
+								<span className="v2-chain-route">{group.botId}</span>
+								<span className="v2-chain-count tabular-nums">×{group.count}</span>
+								<span className={`v2-chain-verdict ${tone}`}>{statusLabel}</span>
+							</button>
 						</li>
 					);
 				})}
 			</ol>
-			{inspectHandoffId && (
-				<HandoffModal handoffId={inspectHandoffId} onClose={() => setInspectHandoffId(null)} />
+			{selectedBotId && (
+				<BotChainInspectorModal
+					groups={groups}
+					initialBotId={selectedBotId}
+					onClose={() => setSelectedBotId(null)}
+				/>
 			)}
 		</>
 	);

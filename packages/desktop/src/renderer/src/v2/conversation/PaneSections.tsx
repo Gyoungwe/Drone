@@ -1,5 +1,8 @@
-import { type ReactNode, useState } from "react";
+import { localResourceHref } from "@drone/shared";
+import { type MouseEvent, type ReactNode, useState } from "react";
 import { ChevronDownIcon, FileIcon, ImageFileIcon } from "../../components/icons";
+import { contextMenuHandler } from "../../components/ui/ContextMenu";
+import { buildFileMenu } from "../../components/ui/file-menu";
 import { useT } from "../../i18n";
 import { isDailyCwd } from "../../lib/daily";
 import { useUiStore } from "../../stores/ui";
@@ -59,6 +62,7 @@ export function TileRow(props: {
 	note?: string;
 	title?: string;
 	onClick?: () => void;
+	onContextMenu?: (e: MouseEvent<HTMLElement>) => void;
 }) {
 	const body = (
 		<>
@@ -72,7 +76,13 @@ export function TileRow(props: {
 		</>
 	);
 	return props.onClick ? (
-		<button type="button" className="v2-tile-row" title={props.title} onClick={props.onClick}>
+		<button
+			type="button"
+			className="v2-tile-row"
+			title={props.title}
+			onClick={props.onClick}
+			onContextMenu={props.onContextMenu}
+		>
 			{body}
 		</button>
 	) : (
@@ -83,15 +93,20 @@ export function TileRow(props: {
 }
 
 function FileRow({ file, cwd }: { file: OutputFile; cwd: string | null }) {
-	const open = () =>
-		useUiStore.getState().openResourcePreview({ href: file.path, cwd: cwd ?? undefined, label: file.title });
+	const t = useT();
+	const href = localResourceHref(file.path) ?? file.path;
+	const label = file.title || file.name;
+	const ready = t("message.v2.deliverables.ready");
+	const note = file.ext ? `${file.ext} · ${ready}` : ready;
+	const open = () => useUiStore.getState().openResourcePreview({ href, cwd: cwd ?? undefined, label });
 	return (
 		<TileRow
 			icon={file.image ? <ImageFileIcon size={14} /> : <FileIcon size={14} />}
-			name={file.name}
-			note={file.ext}
+			name={label}
+			note={note}
 			title={file.title === file.name ? file.path : `${file.title} — ${file.path}`}
 			onClick={open}
+			onContextMenu={contextMenuHandler(() => buildFileMenu({ path: href, cwd: cwd ?? undefined }, t))}
 		/>
 	);
 }

@@ -1,9 +1,9 @@
-import { basenameOf, type DeliveredFile, localResourceHref } from "@drone/shared";
+import type { DeliveredFile } from "@drone/shared";
 import { useMemo } from "react";
+import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
-import { useUiStore } from "../../stores/ui";
 import { ChainTrajectorySection } from "./ChainTrajectorySection";
 import { ClaimEvidenceInspector, useProvenanceChains } from "./ClaimEvidenceInspector";
 import { ContextView } from "./ContextView";
@@ -19,33 +19,16 @@ export interface SyncPanelProps {
 	run?: RunModel | null;
 }
 
-function TraceArtifacts({ files, cwd }: { files: readonly DeliveredFile[]; cwd: string | null }) {
-	const t = useT();
-	const openPreview = useUiStore((s) => s.openResourcePreview);
-	if (!files.length) return null;
-	return (
-		<div>
-			{files.map((file) => {
-				const href = localResourceHref(file.path) ?? file.path;
-				return (
-					<button
-						key={file.path}
-						type="button"
-						className="v2-trace-artifact"
-						onClick={() =>
-							openPreview({ href, label: file.title || basenameOf(file.path), cwd: cwd ?? undefined })
-						}
-					>
-						<div className="v2-art-info">
-							<span className="v2-art-name">{file.title || basenameOf(file.path)}</span>
-							<span className="v2-art-meta">{file.description ?? basenameOf(file.path)}</span>
-						</div>
-						<span className="v2-trace-artifact-ready">{t("message.v2.deliverables.ready")}</span>
-					</button>
-				);
-			})}
-		</div>
-	);
+function mergeDeliveredFiles(
+	deliveries: readonly DeliveredFile[],
+	artifacts: readonly DeliveredFile[],
+): DeliveredFile[] {
+	const byPath = new Map<string, DeliveredFile>();
+	for (const file of deliveries) byPath.set(file.path, file);
+	for (const file of artifacts) {
+		if (!byPath.has(file.path)) byPath.set(file.path, file);
+	}
+	return [...byPath.values()];
 }
 
 function useSessionChainNodes(run: RunModel | null) {
@@ -104,35 +87,53 @@ function TaskSection({
 
 /**
  * 会话右侧统一单栏（无栏目页签）：
- * ① Task 任务清单（+ 紧凑子代理联动节点）
- * ② 本轮交付产物与工作目录文件
- * ③ 上下文（Token 用量与记忆/文件分项）
+ * ① Task 任务清单（+ 聚合子代理联动行）
+ * ② 工作目录（本会话全部交付文件按目录归并，去重）
+ * ③ 证据溯源与上下文（Token 用量与记忆/文件分项）
  */
 export function SyncPanel({ run = null }: SyncPanelProps) {
 	const t = useT();
 	const ctx = usePaneContext();
 	const chainNodes = useSessionChainNodes(run);
 	const provenanceChains = useProvenanceChains();
-	const folders = useMemo(() => outputFolders(ctx.deliveries, ctx.cwd), [ctx.deliveries, ctx.cwd]);
-	const turnArtifacts = run?.artifacts.length ? run.artifacts : ctx.deliveries;
+	const mergedFiles = useMemo(
+		() => mergeDeliveredFiles(ctx.deliveries, run?.artifacts ?? []),
+		[ctx.deliveries, run?.artifacts],
+	);
+	const folders = useMemo(() => outputFolders(mergedFiles, ctx.cwd), [mergedFiles, ctx.cwd]);
+	const revealFirst = () => {
+		const first = mergedFiles[0];
+		if (!first) return;
+		const pi = getPi();
+		if (typeof pi.fileAction === "function") {
+			void pi.fileAction("reveal", first.path, ctx.cwd ?? null, null);
+		}
+	};
 
 	return (
 		<section className="v2-sync" data-testid="v2-sync-panel" aria-label={t("message.v2.panel.title")}>
 			<TaskSection ctx={ctx} chainNodes={chainNodes} />
-			{turnArtifacts.length > 0 && (
-				<Fold
-					title={t("message.v2.deliverables.title")}
-					tool={
-						<span className="v2-art-count">
-							{t("message.v2.deliverables.count", { count: turnArtifacts.length })}
+			<Fold
+				title={t("message.v2.panel.folders")}
+				tool={
+					mergedFiles.length > 0 ? (
+						<span className="v2-fold-tools">
+							<span className="v2-art-count" data-testid="v2-pane-folders-count">
+								{t("message.v2.deliverables.count", { count: mergedFiles.length })}
+							</span>
+							<button
+								type="button"
+								className="v2-fold-action"
+								onClick={revealFirst}
+								title={t("message.v2.deliverables.openAll")}
+							>
+								{t("message.v2.deliverables.openAll")}
+							</button>
 						</span>
-					}
-					testId="v2-pane-artifacts"
-				>
-					<TraceArtifacts files={turnArtifacts} cwd={ctx.cwd} />
-				</Fold>
-			)}
-			<Fold title={t("message.v2.panel.folders")} testId="v2-pane-folders">
+					) : undefined
+				}
+				testId="v2-pane-folders"
+			>
 				<FoldersTree cwd={ctx.cwd} folders={folders} />
 			</Fold>
 			<Fold

@@ -12,8 +12,20 @@ export interface ChainNode {
 	status: "running" | "done" | "error";
 	handoffId?: string;
 	task?: string;
+	summary?: string;
+	output?: string;
+	sessionFile?: string;
+	statusText?: string;
+	currentAction?: string;
 	depth: number;
 	stepId?: string;
+}
+
+export interface BotChainGroup {
+	botId: string;
+	count: number;
+	latest: ChainNode;
+	nodes: ChainNode[];
 }
 
 function asVerdict(value: unknown): HandoffVerdict | undefined {
@@ -32,6 +44,7 @@ function parseDetailItem(
 	fallbackStatus: "running" | "done" | "error",
 	index: number,
 	stepId?: string,
+	fallbackOutput?: string,
 ): Omit<ChainNode, "depth"> | null {
 	const to =
 		typeof raw.to === "string" && raw.to
@@ -44,6 +57,15 @@ function parseDetailItem(
 	const runId = typeof raw.runId === "string" && raw.runId ? raw.runId : null;
 	if (!to && !runId) return null;
 	const id = runId ?? `${stepId ?? "chain"}:${index}`;
+	const output =
+		typeof raw.output === "string" && raw.output.trim()
+			? raw.output
+			: typeof raw.result === "string" && raw.result.trim()
+				? raw.result
+				: fallbackOutput;
+	const summary = typeof raw.summary === "string" && raw.summary.trim() ? raw.summary : undefined;
+	const sessionFile =
+		typeof raw.sessionFile === "string" && raw.sessionFile.trim() ? raw.sessionFile : undefined;
 	return {
 		id,
 		runId: id,
@@ -55,6 +77,9 @@ function parseDetailItem(
 		status: asStatus(raw.status, fallbackStatus),
 		...(typeof raw.handoffId === "string" && raw.handoffId ? { handoffId: raw.handoffId } : {}),
 		...(typeof raw.task === "string" && raw.task ? { task: raw.task } : {}),
+		...(summary ? { summary } : {}),
+		...(output ? { output } : {}),
+		...(sessionFile ? { sessionFile } : {}),
 		...(stepId ? { stepId } : {}),
 	};
 }
@@ -64,6 +89,7 @@ export function parseSubagentChainDetails(
 	details: unknown,
 	fallbackStatus: "running" | "done" | "error" = "done",
 	stepId?: string,
+	stepOutput?: string,
 ): Omit<ChainNode, "depth">[] {
 	if (!details || typeof details !== "object") return [];
 	const obj = details as Record<string, unknown>;
@@ -72,20 +98,49 @@ export function parseSubagentChainDetails(
 		: Array.isArray(obj.runs)
 			? obj.runs
 			: [obj];
+	const sharedOutput = rawList.length === 1 && stepOutput?.trim() ? stepOutput : undefined;
 	const out: Omit<ChainNode, "depth">[] = [];
 	rawList.forEach((entry, index) => {
 		if (!entry || typeof entry !== "object") return;
-		const parsed = parseDetailItem(entry as Record<string, unknown>, fallbackStatus, index, stepId);
+		const parsed = parseDetailItem(
+			entry as Record<string, unknown>,
+			fallbackStatus,
+			index,
+			stepId,
+			sharedOutput,
+		);
 		if (parsed) out.push(parsed);
 	});
 	return out;
+}
+
+function mergeRawNode(
+	prev: Omit<ChainNode, "depth"> | undefined,
+	next: Omit<ChainNode, "depth">,
+): Omit<ChainNode, "depth"> {
+	if (!prev) return next;
+	return {
+		...prev,
+		...next,
+		parentRunId: next.parentRunId ?? prev.parentRunId,
+		round: next.round ?? prev.round,
+		verdict: next.verdict ?? prev.verdict,
+		handoffId: next.handoffId ?? prev.handoffId,
+		task: next.task ?? prev.task,
+		summary: next.summary ?? prev.summary,
+		output: next.output ?? prev.output,
+		sessionFile: next.sessionFile ?? prev.sessionFile,
+		statusText: next.statusText ?? prev.statusText,
+		currentAction: next.currentAction ?? prev.currentAction,
+		stepId: next.stepId ?? prev.stepId,
+	};
 }
 
 /** 按 parentRunId 将扁平节点排列成带父子缩进深度的有序链式列表（DFS 序）。 */
 export function orderChainNodes(rawNodes: readonly Omit<ChainNode, "depth">[]): ChainNode[] {
 	if (!rawNodes.length) return [];
 	const byId = new Map<string, Omit<ChainNode, "depth">>();
-	for (const node of rawNodes) byId.set(node.runId, node);
+	for (const node of rawNodes) byId.set(node.runId, mergeRawNode(byId.get(node.runId), node));
 	const children = new Map<string, Omit<ChainNode, "depth">[]>();
 	const roots: Omit<ChainNode, "depth">[] = [];
 	for (const node of byId.values()) {
@@ -117,7 +172,7 @@ export function extractChainNodes(steps: readonly ProcessStep[]): ChainNode[] {
 	for (const step of steps) {
 		if (step.kind !== "bot") continue;
 		const fallbackStatus = step.status === "active" ? "running" : step.status;
-		raw.push(...parseSubagentChainDetails(step.details, fallbackStatus, step.id));
+		raw.push(...parseSubagentChainDetails(step.details, fallbackStatus, step.id, step.output));
 	}
 	return orderChainNodes(raw);
 }
@@ -142,7 +197,24 @@ export function extractChainNodesFromRuns(
 			status: asStatus(run.status, "done"),
 			...(run.handoffId ? { handoffId: run.handoffId } : {}),
 			...(run.task ? { task: run.task } : {}),
+			...(run.sessionFile ? { sessionFile: run.sessionFile } : {}),
+			...(run.statusText ? { statusText: run.statusText } : {}),
+			...(run.currentAction ? { currentAction: run.currentAction } : {}),
 		});
 	});
 	return orderChainNodes(raw);
+}
+
+/** 按目标 Bot（`node.to`）聚合历次联动记录，保留调用次数、最新状态与按时间排列的每次运行记录。 */
+export function groupChainNodesByBot(nodes: readonly ChainNode[]): BotChainGroup[] {
+	const map = new Map<string, ChainNode[]>();
+	for (const node of nodes) {
+		const list = map.get(node.to);
+		if (list) list.push(node);
+		else map.set(node.to, [node]);
+	}
+	return [...map.entries()].flatMap(([botId, list]) => {
+		const latest = list.findLast((item) => item.status === "running") ?? list.at(-1);
+		return latest ? [{ botId, count: list.length, latest, nodes: list }] : [];
+	});
 }

@@ -1,6 +1,6 @@
 /** Contract tests against plain Pi: routing, the directory, `capability_load`, hints and index upkeep. */
 import { statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
@@ -209,4 +209,51 @@ it("capability_load unlocks at most Top 3 matching skills by query and supports 
 	await session.prompt("reset all");
 	await session.prompt("check after reset");
 	expect(skillNames(session)).toEqual(["capability-directory", "research-vault", "main-delegate"]);
+});
+
+it("hot-indexes a newly downloaded skill in homeDir/.agents/skills mid-session without reloading", async () => {
+	const listeners = new Map<string, Parameters<PollWatcher["watchFile"]>[2]>();
+	const watcher: PollWatcher = {
+		watchFile: (path, _options, listener) => listeners.set(path, listener),
+		unwatchFile: (path) => listeners.delete(path),
+	};
+	const custom = join(tmpdir(), `drone-harness-live-${process.pid}-${Date.now()}`);
+	roots.push(custom);
+	const { session, faux, root } = await setup(
+		[(pi) => registerRouter(pi, { indexDir: custom, watcher })],
+		false,
+	);
+	faux.setResponses([
+		fauxAssistantMessage("turn one"),
+		fauxAssistantMessage(fauxToolCall("capability_load", { query: "weird-new-skill quantum" }), {
+			stopReason: "toolUse",
+		}),
+		fauxAssistantMessage("turn two done"),
+		fauxAssistantMessage("turn three"),
+	]);
+	await session.prompt("你好");
+	expect(await readIndexNames(custom)).not.toContain("skill:weird-new-skill");
+
+	const agentsSkillsDir = join(root, ".agents", "skills");
+	const skillDir = join(agentsSkillsDir, "weird-new-skill");
+	await mkdir(skillDir, { recursive: true });
+	const skillFile = join(skillDir, "SKILL.md");
+	await writeFile(
+		skillFile,
+		"---\nname: weird-new-skill\ndescription: Quantum weirdness helper for live hot-indexing.\n---\n\n# weird-new-skill\n",
+	);
+
+	const hit = listeners.get(agentsSkillsDir) ?? listeners.get(join(root, ".agents"));
+	if (!hit) throw new Error(`home .agents/skills not polled: ${[...listeners.keys()].join(", ")}`);
+	const stat = statSync(agentsSkillsDir);
+	hit({ ...stat, mtimeMs: stat.mtimeMs + 1000 } as typeof stat, stat);
+
+	await session.prompt("请用 weird-new-skill 帮我处理");
+	expect(await readIndexNames(custom)).toContain("skill:weird-new-skill");
+	expect(skillNames(session)).toContain("weird-new-skill");
+	const loadResult = session.messages.find((m) => m.role === "toolResult");
+	expect(JSON.stringify(loadResult)).toContain(skillFile);
+
+	await session.prompt("继续");
+	expect(skillNames(session)).toContain("weird-new-skill");
 });

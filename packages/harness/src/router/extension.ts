@@ -22,6 +22,7 @@ import {
 	unlockedSkills,
 } from "./expand.ts";
 import { namedSkills, ruleHint, splitPrompt } from "./hint.ts";
+import { type LiveSkillsCache, resolveLiveSkills } from "./live-skills.ts";
 import { hintText, renderUnlockedSelection } from "./render.ts";
 import {
 	createRouterState,
@@ -104,11 +105,18 @@ async function routeTurn(
 async function beforeAgentStart(
 	pi: ExtensionAPI,
 	state: RouterState,
+	liveCache: LiveSkillsCache,
 	event: BeforeAgentStartEvent,
 	ctx: ExtensionContext,
 ): Promise<BeforeAgentStartEventResult | undefined> {
 	const options = event.systemPromptOptions;
-	const loaded = options.skills ?? [];
+	const loaded = resolveLiveSkills(
+		options.skills ?? [],
+		requireConfig(state),
+		ctx.cwd,
+		state.dirty,
+		liveCache,
+	);
 	await refreshIndex(pi, state, loaded, ctx.modelRegistry);
 	for (const line of newDiagnostics(state)) ctx.ui.notify(`能力索引：${line}`, "warning");
 	const branch = ctx.sessionManager.getBranch();
@@ -223,9 +231,13 @@ function registerLoadTool(pi: ExtensionAPI, state: RouterState): void {
 /** Registers the router: index upkeep, level-0 directory, `capability_load`, hints and `/capability-reindex`. */
 export function registerRouter(pi: ExtensionAPI, options: RouterOptions = {}): void {
 	const state = createRouterState();
+	const liveCache: LiveSkillsCache = {};
 	pi.on("session_start", async (_event, ctx) => {
 		state.config ??= await resolveRouterConfig(options);
 		state.dirty = true;
+		liveCache.skills = undefined;
+		liveCache.scannedDirs = undefined;
+		liveCache.projectPiTrusted = undefined;
 		const config = state.config;
 		state.stopPolling ??= startPolling(
 			watchedPaths(config.agentDir, ctx.cwd, config.homeDir),
@@ -240,7 +252,7 @@ export function registerRouter(pi: ExtensionAPI, options: RouterOptions = {}): v
 		const file = directorySkillFile(requireConfig(state).indexDir);
 		return existsSync(file) ? { skillPaths: [dirname(dirname(file))] } : undefined;
 	});
-	pi.on("before_agent_start", (event, ctx) => beforeAgentStart(pi, state, event, ctx));
+	pi.on("before_agent_start", (event, ctx) => beforeAgentStart(pi, state, liveCache, event, ctx));
 	pi.on("session_shutdown", async () => {
 		state.stopPolling?.();
 		state.stopPolling = undefined;
@@ -249,13 +261,14 @@ export function registerRouter(pi: ExtensionAPI, options: RouterOptions = {}): v
 	pi.registerCommand("capability-reindex", {
 		description: "Rebuild the capability index and report what changed",
 		handler: async (_args, ctx) => {
-			const change = await refreshIndex(
-				pi,
-				state,
+			const liveSkills = resolveLiveSkills(
 				ctx.getSystemPromptOptions().skills ?? [],
-				ctx.modelRegistry,
+				requireConfig(state),
+				ctx.cwd,
 				true,
+				liveCache,
 			);
+			const change = await refreshIndex(pi, state, liveSkills, ctx.modelRegistry, true);
 			ctx.ui.notify(formatChange(change), "info");
 			const problems = diagnosticLines(state.entries);
 			for (const line of problems) state.warned.add(line);

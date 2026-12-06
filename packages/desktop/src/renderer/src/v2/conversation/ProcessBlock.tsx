@@ -1,11 +1,9 @@
-import type { SubagentRunUi } from "@drone/shared";
 import { useState } from "react";
-import { SubagentAvatar } from "../../components/chat/SubagentAvatar";
-import { avatarStateForPanelStatus, avatarStateForRunUi } from "../../components/chat/subagent-avatar";
 import { useT } from "../../i18n";
 import { useHostPromptStore } from "./host-prompt";
 import type { ProcessStep, RunModel } from "./process-model";
 import { StepKindChip } from "./StepKindChip";
+import { SubagentRunsStrip } from "./SubagentRunPreview";
 import { runHeadline, stepStatusText, stepTitle } from "./step-text";
 
 type T = ReturnType<typeof useT>;
@@ -131,44 +129,6 @@ function DecisionStrip({
 	);
 }
 
-function SubagentRunsStrip({ runs, t }: { runs: readonly SubagentRunUi[]; t: T }) {
-	return (
-		<div className="mt-2 space-y-2" data-testid="v2-process-subagents">
-			{runs.map((item) => {
-				const avatarState = item.panel
-					? avatarStateForPanelStatus(item.panel.status)
-					: avatarStateForRunUi(item.status, { expectsReply: item.supervisorRequest?.expectsReply === true });
-				const statusLabel =
-					item.status === "running"
-						? t("message.subagent.running")
-						: item.status === "error"
-							? t("message.subagent.failed")
-							: t("message.subagent.done");
-				const label = item.from && item.to ? `${item.from} → ${item.to}` : item.agent;
-				return (
-					<div
-						key={item.key}
-						className="flex min-w-0 items-center gap-2 rounded-lg border border-border/60 bg-surface/40 px-3 py-2 text-xs"
-						data-testid="subagent-run-row"
-					>
-						<SubagentAvatar
-							name={item.to ?? item.agent}
-							source={item.panel?.source}
-							size="md"
-							state={avatarState}
-						/>
-						<span className="truncate font-medium text-ink">{label}</span>
-						{item.task && <span className="min-w-0 flex-1 truncate text-ink-dim">{item.task}</span>}
-						<span className="shrink-0 rounded-full bg-surface-2 px-2 py-0.5 text-[11px] text-ink-faint">
-							{statusLabel}
-						</span>
-					</div>
-				);
-			})}
-		</div>
-	);
-}
-
 /**
  * 消息流里的过程块：一行摘要（无百分比数字）+ 仅运行中显示的 2px 流光细线 + 可展开的带徽标步骤列表；
  * 等待决定或出错时合并成一条提示条。运行结束自动收起步骤列表（用户手动切换后不再自动变）。
@@ -232,7 +192,9 @@ export function ProcessBlock({ run, onInspect }: { run: RunModel; onInspect?: (s
 					))}
 				</div>
 			)}
-			{run.subagentRuns && run.subagentRuns.length > 0 && <SubagentRunsStrip runs={run.subagentRuns} t={t} />}
+			{run.subagentRuns && run.subagentRuns.length > 0 && (
+				<SubagentRunsStrip runs={run.subagentRuns} outputs={run.subagentOutputs} chain={run.chain} />
+			)}
 		</section>
 	);
 }
