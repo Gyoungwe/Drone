@@ -14,8 +14,8 @@ import type {
 	SyncProviderModelsInput,
 } from "@drone/shared";
 import { SettingsContract } from "@drone/shared";
-import { BrowserWindow } from "electron";
 import { bindContract, type ContractImplementation } from "./bind-contract";
+import { assertMainFrame } from "./caller-guard";
 
 /** 设置写入、凭据、模型配置变更与消耗模型额度的补全仅接受应用主窗口主框架调用（插件 webview 与副框架被拒）。 */
 const SETTINGS_MUTATIONS = new Set([
@@ -42,17 +42,6 @@ const SETTINGS_MUTATIONS = new Set([
 	"respondProviderLogin",
 	"updateAntigravityRuntime",
 ]);
-
-function assertMainFrame(event: unknown, method: string): void {
-	const invokeEvent = event as { sender?: Electron.WebContents; senderFrame?: Electron.WebFrameMain | null };
-	if (
-		!invokeEvent.sender ||
-		!BrowserWindow.fromWebContents(invokeEvent.sender) ||
-		invokeEvent.senderFrame !== invokeEvent.sender.mainFrame
-	) {
-		throw new Error(`Settings ${method} requires the application main frame`);
-	}
-}
 
 function resolveSettingsServices(
 	backendOrServices: BackendServices | SessionServicePort,
@@ -134,7 +123,7 @@ export function registerSettingsIpc(
 	};
 	bindContract(SettingsContract, implementation, {
 		beforeInvoke: (event, _contract, method) => {
-			if (SETTINGS_MUTATIONS.has(method)) assertMainFrame(event, method);
+			if (SETTINGS_MUTATIONS.has(method)) assertMainFrame(event, "Settings", method);
 		},
 	});
 }

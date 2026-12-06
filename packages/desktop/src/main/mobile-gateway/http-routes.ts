@@ -1,0 +1,261 @@
+import { readFile, realpath, stat } from "node:fs/promises";
+import { request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
+import { extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import type { MobileAccessMode } from "@drone/shared";
+import { handleHtmlPreviewRequest } from "../html-preview-protocol";
+import { serveMobileFileRequest } from "./file-access";
+
+const STATIC_MIME: Record<string, string> = {
+	".html": "text/html; charset=utf-8",
+	".js": "text/javascript; charset=utf-8",
+	".mjs": "text/javascript; charset=utf-8",
+	".css": "text/css; charset=utf-8",
+	".json": "application/json; charset=utf-8",
+	".svg": "image/svg+xml",
+	".png": "image/png",
+	".jpg": "image/jpeg",
+	".jpeg": "image/jpeg",
+	".webp": "image/webp",
+	".ico": "image/x-icon",
+	".woff": "font/woff",
+	".woff2": "font/woff2",
+	".ttf": "font/ttf",
+	".wasm": "application/wasm",
+	".map": "application/json; charset=utf-8",
+};
+
+const MAX_PAIR_BODY_BYTES = 16 * 1024;
+const PAIR_RATE_LIMIT_MAX = 5;
+const PAIR_RATE_LIMIT_WINDOW_MS = 60_000;
+
+export interface PairRequestInput {
+	otp: string;
+	deviceName: string;
+	platform: string;
+	now: number;
+}
+
+export interface PairRequestResult {
+	ok: true;
+	deviceId: string;
+	deviceToken: string;
+	accessMode: MobileAccessMode;
+}
+
+export interface MobileHttpRouteDeps {
+	pairWithOtp(input: PairRequestInput): Promise<PairRequestResult | { ok: false; error: string }>;
+	authenticateBearer(token: string): boolean;
+	getAllowedRoots(): Promise<string[]>;
+	staticDir?: string;
+	devRendererUrl?: string;
+	now?: () => number;
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+	res.writeHead(status, {
+		"content-type": "application/json; charset=utf-8",
+		"cache-control": "no-store",
+	});
+	res.end(JSON.stringify(body));
+}
+
+function applyCorsHeaders(req: IncomingMessage, res: ServerResponse): void {
+	const origin = req.headers.origin;
+	if (!origin) return;
+	if (
+		origin === "capacitor://localhost" ||
+		origin === "ionic://localhost" ||
+		/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/i.test(origin)
+	) {
+		res.setHeader("access-control-allow-origin", origin);
+		res.setHeader("access-control-allow-headers", "authorization, content-type");
+		res.setHeader("access-control-allow-methods", "GET, POST, OPTIONS");
+	}
+}
+
+async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown> | null> {
+	const chunks: Buffer[] = [];
+	let total = 0;
+	for await (const chunk of req) {
+		const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+		total += buf.length;
+		if (total > MAX_PAIR_BODY_BYTES) return null;
+		chunks.push(buf);
+	}
+	try {
+		const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+		return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+			? (parsed as Record<string, unknown>)
+			: null;
+	} catch {
+		return null;
+	}
+}
+
+function extractBearerToken(req: IncomingMessage): string {
+	const auth = req.headers.authorization;
+	if (typeof auth !== "string") return "";
+	const match = /^Bearer\s+(\S+)$/i.exec(auth.trim());
+	return match?.[1] ?? "";
+}
+
+async function handleHtmlPreviewProxy(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+	if (req.method !== "GET") {
+		sendJson(res, 405, { error: "method_not_allowed" });
+		return;
+	}
+	const prefix = "/mobile/html-preview/";
+	const rest = url.pathname.slice(prefix.length);
+	const slash = rest.indexOf("/");
+	if (slash <= 0) {
+		sendJson(res, 400, { error: "invalid_preview_path" });
+		return;
+	}
+	const token = rest.slice(0, slash);
+	const filePart = rest.slice(slash + 1);
+	const response = await handleHtmlPreviewRequest(
+		new Request(`drone-html://${token}/${filePart}${url.search}`, { method: "GET" }),
+	);
+	const headers: Record<string, string> = {};
+	response.headers.forEach((value, key) => {
+		headers[key] =
+			key.toLowerCase() === "content-security-policy" ? value.replaceAll("drone-html:", "'self'") : value;
+	});
+	const body = Buffer.from(await response.arrayBuffer());
+	res.writeHead(response.status, headers);
+	res.end(body);
+}
+
+async function serveStaticFile(res: ServerResponse, staticDir: string, pathname: string): Promise<void> {
+	const decoded = decodeURIComponent(pathname).replace(/^\/+/, "");
+	const root = await realpath(staticDir).catch(() => null);
+	if (!root) {
+		sendJson(res, 503, { error: "renderer_assets_unavailable" });
+		return;
+	}
+	const tryPaths = decoded ? [resolve(root, decoded), join(root, "index.html")] : [join(root, "index.html")];
+	for (const candidate of tryPaths) {
+		const real = await realpath(candidate).catch(() => null);
+		if (!real) continue;
+		const rel = relative(root, real);
+		if (rel.startsWith("..") || isAbsolute(rel) || rel.split(sep).includes("..")) continue;
+		const info = await stat(real).catch(() => null);
+		if (!info?.isFile()) continue;
+		const content = await readFile(real);
+		const mime = STATIC_MIME[extname(real).toLowerCase()] ?? "application/octet-stream";
+		res.writeHead(200, {
+			"content-type": mime,
+			"content-length": String(content.length),
+			"cache-control": mime.startsWith("text/html") ? "no-store" : "public, max-age=300",
+		});
+		res.end(content);
+		return;
+	}
+	sendJson(res, 404, { error: "not_found" });
+}
+
+function proxyToDevServer(req: IncomingMessage, res: ServerResponse, devUrl: string): void {
+	const target = new URL(req.url ?? "/", devUrl);
+	const proxyReq = httpRequest(
+		target,
+		{
+			method: req.method,
+			headers: { ...req.headers, host: target.host },
+		},
+		(proxyRes) => {
+			res.writeHead(proxyRes.statusCode ?? 502, proxyRes.headers);
+			proxyRes.pipe(res);
+		},
+	);
+	proxyReq.on("error", () => {
+		if (!res.headersSent) sendJson(res, 502, { error: "dev_renderer_unreachable" });
+	});
+	req.pipe(proxyReq);
+}
+
+function createPairHandler(deps: MobileHttpRouteDeps) {
+	const rateBuckets = new Map<string, number[]>();
+	const nowFn = deps.now ?? (() => Date.now());
+
+	return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+		if (req.method !== "POST") {
+			sendJson(res, 405, { error: "method_not_allowed" });
+			return;
+		}
+		const now = nowFn();
+		const remoteIp = req.socket.remoteAddress ?? "unknown";
+		const bucket = (rateBuckets.get(remoteIp) ?? []).filter((ts) => now - ts < PAIR_RATE_LIMIT_WINDOW_MS);
+		if (bucket.length >= PAIR_RATE_LIMIT_MAX) {
+			rateBuckets.set(remoteIp, bucket);
+			sendJson(res, 429, { error: "rate_limited" });
+			return;
+		}
+		bucket.push(now);
+		rateBuckets.set(remoteIp, bucket);
+		const body = await readJsonBody(req);
+		if (!body || typeof body.otp !== "string") {
+			sendJson(res, 400, { error: "invalid_payload" });
+			return;
+		}
+		const result = await deps.pairWithOtp({
+			otp: body.otp,
+			deviceName: typeof body.deviceName === "string" ? body.deviceName : "Mobile Device",
+			platform: typeof body.platform === "string" ? body.platform : "mobile",
+			now,
+		});
+		if (!result.ok) {
+			sendJson(res, 401, { error: result.error });
+			return;
+		}
+		sendJson(res, 200, {
+			deviceId: result.deviceId,
+			deviceToken: result.deviceToken,
+			accessMode: result.accessMode,
+		});
+	};
+}
+
+/** 创建 Mobile Gateway HTTP 路由处理器（配对、限流、文件流、HTML 预览桥接与前端托管/反代）。 */
+export function createMobileHttpHandler(deps: MobileHttpRouteDeps) {
+	const handlePair = createPairHandler(deps);
+
+	return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+		applyCorsHeaders(req, res);
+		if (req.method === "OPTIONS") {
+			res.writeHead(204);
+			res.end();
+			return;
+		}
+		const url = new URL(req.url ?? "/", "http://127.0.0.1");
+		if (url.pathname === "/mobile/pair") {
+			await handlePair(req, res);
+			return;
+		}
+		if (url.pathname === "/mobile/files") {
+			if (req.method !== "GET") {
+				sendJson(res, 405, { error: "method_not_allowed" });
+				return;
+			}
+			const token = extractBearerToken(req);
+			if (!token || !deps.authenticateBearer(token)) {
+				sendJson(res, 401, { error: "unauthorized" });
+				return;
+			}
+			await serveMobileFileRequest(req, res, url, deps.getAllowedRoots);
+			return;
+		}
+		if (url.pathname.startsWith("/mobile/html-preview/")) {
+			await handleHtmlPreviewProxy(req, res, url);
+			return;
+		}
+		if (deps.devRendererUrl) {
+			proxyToDevServer(req, res, deps.devRendererUrl);
+			return;
+		}
+		if (deps.staticDir) {
+			await serveStaticFile(res, deps.staticDir, url.pathname);
+			return;
+		}
+		sendJson(res, 404, { error: "not_found" });
+	};
+}

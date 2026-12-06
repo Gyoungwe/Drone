@@ -1,23 +1,11 @@
 import type { BackendServices, SessionServicePort } from "@drone/backend";
 import { type PackageLifecycleReceipt, PackagesContract } from "@drone/shared";
-import { BrowserWindow } from "electron";
 import { latestPackageVersions, registryPluginMetadata } from "../package-versions";
 import { updateInstalledSkill } from "../skill-updater";
 import { bindContract, type ContractImplementation } from "./bind-contract";
+import { assertMainFrame } from "./caller-guard";
 
 const PACKAGES_MUTATIONS = new Set(["updateInstalledSkill"]);
-
-function assertMainFrame(event: unknown, method: string): void {
-	const invokeEvent = event as { sender?: Electron.WebContents; senderFrame?: Electron.WebFrameMain | null };
-	if (
-		!invokeEvent?.sender ||
-		!BrowserWindow.fromWebContents(invokeEvent.sender) ||
-		!invokeEvent.senderFrame ||
-		invokeEvent.senderFrame !== invokeEvent.sender.mainFrame
-	) {
-		throw new Error(`packages:${method} is only allowed from the main renderer frame`);
-	}
-}
 
 type PackageServices = Pick<BackendServices, "packages">;
 type ResolvedPackageService = Omit<BackendServices["packages"], "rollbackPackage"> &
@@ -96,7 +84,7 @@ export function registerPackagesIpc(
 	});
 	bindContract(PackagesContract, implementation, {
 		beforeInvoke(event, _contract, method) {
-			if (PACKAGES_MUTATIONS.has(method)) assertMainFrame(event, method);
+			if (PACKAGES_MUTATIONS.has(method)) assertMainFrame(event, "packages", method);
 		},
 	});
 }

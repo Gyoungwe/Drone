@@ -169,7 +169,6 @@
 	"suspicious/noExplicitAny\tpackages/desktop/src/main/ipc/compute.test.ts": 4,
 	"suspicious/noExplicitAny\tpackages/desktop/src/main/ipc/mcp.test.ts": 4,
 	"suspicious/noExplicitAny\tpackages/desktop/src/main/ipc/permissions.test.ts": 2,
-	"suspicious/noExplicitAny\tpackages/desktop/src/preload/index.ts": 3,
 	"suspicious/noExplicitAny\tpackages/desktop/src/renderer/src/components/chat/MessageItem.test.tsx": 1,
 	"suspicious/noExplicitAny\tpackages/desktop/src/renderer/src/stores/compute.test.ts": 3
 }

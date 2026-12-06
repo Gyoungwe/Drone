@@ -345,3 +345,14 @@
     - `ClaimEvidenceInspector` 读 `useTranscriptStore` 与 `window.pi.previewFile(".pi/drone/inquiry/provenance-graph.jsonl", cwd, true)`，脚本/CSV/方案走 `openResourcePreview`（`fragment: "L<row>"`、`confineToCwd: true`），文献走 `openLiteratureReader` / `openExternal`。
     - `BiosafetyFallbackBanner` 派发 `window.dispatchEvent(new Event("pi:focus-model-picker"))`，由 `RunConfigPicker` 监听聚焦展开底栏模型选择器并 `pushToast`。
   - **复用模板与 MWG**：`Fold`、`PreviewPaneHeader`、`pushToast`、`styles/drone-tokens.css` 语义 Token；卡片用 `<article>` + `container-type: inline-size` + `@container`，折叠用原生 `<details>`/`<summary>`，预算护栏用原生 `<meter>`，零浮动遮罩。
+
+## 手机互联与移动端自举（T817ab）
+
+- **共享同构客户端与契约（`@drone/shared`：`host-api/client.ts`、`host-api/mobile-link.ts`）**：
+  - `createPiClient(ipc: IpcTransportLike, platform)` 统一生成桌面 preload 与移动端 WebSocket 的 `window.pi`；新增 `MobileLinkContract`（`getState / setPrefs / refreshOtp / revokeDevice` + `changed` 事件），挂在 `window.pi.mobileLink`。
+- **移动端自举与配对门禁（`renderer/src/mobile-bridge/`、`main.tsx`、`v2/mobile/MobileDecisionCard.tsx`）**：
+  - `MobileBootstrapHost` + `MobilePairingGate`：当 `!window.pi` 时渲染 Quiet Monochrome 配对门禁（`mobile-pairing.css`，`100dvh` 安全区）；支持 `?pair=DRN-xxx-xxx` 自动调用 `POST /mobile/pair` 并以 `history.replaceState` 立即抹除 URL 参数，或手动输入网关与 60s 一次性码。
+  - `createMobileWsTransport`（`ws-ipc-transport.ts`）：首帧 `hello` 鉴权、`lastSeq` 断线补帧、`@capacitor/app` + `visibilitychange` 瞬时重连、`drone-html://` 自动改写为 `/mobile/html-preview/...`；凭据经 `device-credentials.ts`（`@capacitor/preferences` + `localStorage` 回退）持久化；`native-actions.ts` 封装 `@capacitor/haptics`（接入 `NeedsYouDecisionCard` 拍板触感）与 `@capacitor/share`。
+- **桌面端「手机互联」实装（`v2/settings/MobileLinkTab.tsx`、`MobileLinkSections.tsx`、`mobile-link.css`）**：
+  - 复用 `WorkbenchShell`、`GroupLabel / Rows / SettingRow / Segmented / StatusChip` 与 `Switch`；接入 `window.pi.mobileLink.{getState,setPrefs,refreshOtp,revokeDevice,onChanged}`。
+  - `RealQrSvg` 基于 `uqr` 渲染真实可扫 SVG 二维码（编码 `pairUrl`）；`PairingStrip` 展示真实隧道/局域网/回环地址与一键复制；`PairedDevicesList` 展示已授权设备在线态、最近活跃时间与即时吊销（服务端 `4001` 踢下线）。

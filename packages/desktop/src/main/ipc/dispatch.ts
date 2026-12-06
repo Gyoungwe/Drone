@@ -1,7 +1,8 @@
 import type { BackendServices } from "@drone/backend";
 import { channelOf, DispatchContract } from "@drone/shared";
-import { BrowserWindow, powerMonitor } from "electron";
+import { powerMonitor } from "electron";
 import { bindContract, type ContractImplementation } from "./bind-contract";
+import { assertMainFrame } from "./caller-guard";
 
 /** 「看过了」「处理掉一件等你定的事」「给 bot 发消息」「立即试跑」只认应用主窗口主框架（插件框架与其它 webContents 被拒）。 */
 const USER_ACTIONS = new Set([
@@ -10,16 +11,6 @@ const USER_ACTIONS = new Set([
 	"postChannelMessage",
 	"runRoutineNow",
 ]);
-
-function assertMainFrame(event: unknown, method: string): void {
-	const invokeEvent = event as { sender?: Electron.WebContents; senderFrame?: Electron.WebFrameMain | null };
-	if (
-		!invokeEvent.sender ||
-		!BrowserWindow.fromWebContents(invokeEvent.sender) ||
-		invokeEvent.senderFrame !== invokeEvent.sender.mainFrame
-	)
-		throw new Error(`Dispatch ${method} requires the application main frame`);
-}
 
 /**
  * 宿主分派器 IPC：留痕分页、追赶摘要、日程预览（只读），两个用户动作，变化整条推给渲染端
@@ -41,7 +32,7 @@ export function registerDispatchIpc(
 	};
 	const unbind = bindContract(DispatchContract, implementation, {
 		beforeInvoke: (event, _contract, method) => {
-			if (USER_ACTIONS.has(method)) assertMainFrame(event, method);
+			if (USER_ACTIONS.has(method)) assertMainFrame(event, "Dispatch", method);
 		},
 	});
 	const unsubscribe = dispatch.onEvent((event) =>

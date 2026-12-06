@@ -1,6 +1,7 @@
 import type { ItemRecord } from "@drone/shared";
 import { useEffect, useId, useRef, useState } from "react";
 import { useT } from "../../i18n";
+import { triggerDecisionHaptic } from "../../mobile-bridge/native-actions";
 import { ClampableText } from "../blocks/ClampableText";
 
 function DecisionReplyRow({
@@ -89,6 +90,7 @@ export function NeedsYouDecisionCard({
 		if (!trimmed || readonly || effectiveBusy || submittingRef.current) return false;
 		submittingRef.current = true;
 		setLocalBusy(true);
+		void triggerDecisionHaptic();
 		try {
 			return await onAnswer(item.id, trimmed);
 		} finally {

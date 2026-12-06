@@ -113,59 +113,6 @@ export function generatePairingOtp(): string {
 	return `DRN-${code.slice(0, 3)}-${code.slice(3, 6)}`;
 }
 
-export interface QrPreviewCell {
-	id: string;
-	x: number;
-	y: number;
-}
-
-/** 根据配对码生成稳定的 21×21 二维码预览点阵（含三处定位角标）。 */
-export function buildQrPreviewCells(seed: string): QrPreviewCell[] {
-	const size = 21;
-	const grid: boolean[][] = Array.from({ length: size }, () => Array<boolean>(size).fill(false));
-	const setCell = (r: number, c: number, val: boolean) => {
-		const row = grid[r];
-		if (row && c >= 0 && c < size) row[c] = val;
-	};
-	const stampFinder = (r0: number, c0: number) => {
-		for (let r = 0; r < 7; r += 1) {
-			for (let c = 0; c < 7; c += 1) {
-				const border = r === 0 || r === 6 || c === 0 || c === 6;
-				const center = r >= 2 && r <= 4 && c >= 2 && c <= 4;
-				setCell(r0 + r, c0 + c, border || center);
-			}
-		}
-	};
-	stampFinder(0, 0);
-	stampFinder(0, size - 7);
-	stampFinder(size - 7, 0);
-
-	let hash = 2166136261;
-	for (let i = 0; i < seed.length; i += 1) {
-		hash ^= seed.charCodeAt(i);
-		hash = Math.imul(hash, 16777619);
-	}
-	for (let r = 0; r < size; r += 1) {
-		for (let c = 0; c < size; c += 1) {
-			const inTopLeft = r < 8 && c < 8;
-			const inTopRight = r < 8 && c >= size - 8;
-			const inBottomLeft = r >= size - 8 && c < 8;
-			if (inTopLeft || inTopRight || inBottomLeft) continue;
-			hash = Math.imul(hash ^ (r * 31 + c * 17), 16777619) >>> 0;
-			setCell(r, c, (hash & 3) === 0 || ((r + c) % 5 === 0 && (hash & 1) === 1));
-		}
-	}
-	const cells: QrPreviewCell[] = [];
-	for (let r = 0; r < size; r += 1) {
-		const row = grid[r];
-		if (!row) continue;
-		for (let c = 0; c < size; c += 1) {
-			if (row[c]) cells.push({ id: `qr-${r}-${c}`, x: c, y: r });
-		}
-	}
-	return cells;
-}
-
 interface MobileLinkStore extends MobileLinkPrefs {
 	setEnabled: (enabled: boolean) => void;
 	setAccessMode: (accessMode: MobileAccessMode) => void;
