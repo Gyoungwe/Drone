@@ -19,15 +19,13 @@ Use this four-step workflow for reproducible computational analyses that should 
 ## 3. Path-based independent review & replay (`review`)
 
 - Pass **file path arguments** directly so each tool reads from disk inside the trusted workspace and verifies real byte SHA-256 digests:
-  - `evidence_validate_analysis_plan({ planPath })`
-  - `evidence_validate_manifest({ manifestPath })`
-  - `evidence_validate_capsule({ capsulePath })`
-  - `evidence_verify_replay({ checkpointPath, replayDir })`
+  - `evidence_validate_analysis_plan` with `{ planPath }`
+  - `evidence_validate_manifest` with `{ manifestPath }`
+  - `evidence_validate_capsule` with `{ capsulePath }`
+  - `evidence_verify_replay` with `{ checkpointPath, replayDir }`
 - **Never** use `read` on multi-MB single-line capsule JSON files or copy large JSON payloads into context.
 - Emit `handoff_report` with `verdict: "pass"` only when every validation and replay check passes.
 
 ## 4. Skill distillation (`main`)
 
-- **Only** after replay status is `reproduced` and `review` returns `verdict: "pass"`, call:
-  `studio_distill_skill({ slug, description, capsuleSha256, replayVerified: true, reviewVerdict: "pass", steps })`
-  in the main session to distill the verified workflow into a reusable skill.
+- **Only** after replay status is `reproduced` and `review` returns `verdict: "pass"`, call `studio_distill_skill` with `{ slug, description, capsuleSha256, replayVerified: true, reviewVerdict: "pass", steps }` in the main session to distill the verified workflow into a reusable skill.
