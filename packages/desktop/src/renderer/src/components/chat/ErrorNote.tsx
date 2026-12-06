@@ -1,7 +1,8 @@
 import { ERROR_CODES, errorCardActions, errorCodeOf, findContinuePoint, type UiError } from "@drone/shared";
 import { useMemo, useRef, useState } from "react";
 import { getPi } from "../../api";
-import { type MessageKey, useT } from "../../i18n";
+import { type MessageKey, useI18nStore, useT } from "../../i18n";
+import { localizeRuntimeMessage } from "../../i18n/localize-runtime-message";
 import { formatClock } from "../../lib/format";
 import { useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
@@ -28,6 +29,7 @@ export function ErrorNote({
 	error: UiError;
 }) {
 	const t = useT();
+	const language = useI18nStore((s) => s.language);
 	const [copied, setCopied] = useState(false);
 	const [recovering, setRecovering] = useState(false);
 	const [recoveryError, setRecoveryError] = useState("");
@@ -91,10 +93,17 @@ export function ErrorNote({
 		}
 	};
 
+	const rawTitle = t(error.titleKey as MessageKey, error.titleParams);
+	const displayTitle = localizeRuntimeMessage(rawTitle, language);
+	const rawHint = error.hintKey ? t(error.hintKey as MessageKey) : undefined;
+	const displayHint = rawHint ? localizeRuntimeMessage(rawHint, language) : undefined;
+	const displayRecoveryError = recoveryError ? localizeRuntimeMessage(recoveryError, language) : "";
+	const effectiveDetail = error.detail ?? (displayTitle !== rawTitle ? rawTitle : undefined);
+
 	const copyDetail = async () => {
-		if (!error.detail) return;
+		if (!effectiveDetail) return;
 		try {
-			await navigator.clipboard.writeText(error.detail);
+			await navigator.clipboard.writeText(effectiveDetail);
 			setCopied(true);
 			setTimeout(() => setCopied(false), 1800);
 		} catch {
@@ -110,7 +119,8 @@ export function ErrorNote({
 	const spec = ERROR_CODES[code];
 	const actions = useMemo(() => {
 		const list = [];
-		for (const action of spec.turnLevel ? errorCardActions(error) : error.actions) {
+		const baseActions = spec.turnLevel ? errorCardActions(error) : error.actions;
+		for (const action of baseActions) {
 			if (action === "continue") {
 				list.push({ action, label: t("error.action.continue") });
 				continue;
@@ -120,8 +130,11 @@ export function ErrorNote({
 			else if (action === "openSettings") list.push({ action, label: t("error.action.openSettings") });
 			else if (action === "copyDetail") list.push({ action, label: t("error.action.copyDetail") });
 		}
+		if (effectiveDetail && !list.some((item) => item.action === "copyDetail")) {
+			list.push({ action: "copyDetail", label: t("error.action.copyDetail") });
+		}
 		return list;
-	}, [error, spec.turnLevel, t]);
+	}, [effectiveDetail, error, spec.turnLevel, t]);
 
 	if (spec.turnLevel) {
 		const others = actions.filter((a) => a.action !== "continue");
@@ -137,16 +150,10 @@ export function ErrorNote({
 						<ErrorCircleIcon />
 					</span>
 					<div className="error-card-text">
-						<div className="error-card-title">
-							{continued ? t("error.card.resumed") : t(error.titleKey as MessageKey, error.titleParams)}
-						</div>
+						<div className="error-card-title">{continued ? t("error.card.resumed") : displayTitle}</div>
 						{!continued && (
 							<div className="error-card-sub">
-								{canContinue
-									? t("error.card.continueHint")
-									: error.hintKey
-										? t(error.hintKey as MessageKey)
-										: t("error.card.noContinue")}
+								{canContinue ? t("error.card.continueHint") : (displayHint ?? t("error.card.noContinue"))}
 							</div>
 						)}
 					</div>
@@ -161,13 +168,13 @@ export function ErrorNote({
 						</button>
 					)}
 				</div>
-				{recoveryError && <p role="alert">{recoveryError}</p>}
-				{(error.detail || others.length > 0) && (
+				{displayRecoveryError && <p role="alert">{displayRecoveryError}</p>}
+				{(effectiveDetail || others.length > 0) && (
 					<details className="error-card-details">
 						<summary>
 							<span className="error-note-meta">{meta}</span>
 						</summary>
-						{error.detail && <pre className="error-note-detail">{error.detail}</pre>}
+						{effectiveDetail && <pre className="error-note-detail">{effectiveDetail}</pre>}
 						<div className="error-note-actions">
 							{others.map(({ action, label }) => (
 								<button
@@ -185,7 +192,7 @@ export function ErrorNote({
 									{label}
 								</button>
 							))}
-							{error.detail && (
+							{effectiveDetail && (
 								<span className={`error-note-copied${copied ? " on" : ""}`}>{t("error.copied")}</span>
 							)}
 						</div>
@@ -201,18 +208,16 @@ export function ErrorNote({
 				<span className={`error-note-sev ${severityClass}`}>
 					<ErrorCircleIcon />
 				</span>
-				<span className="error-note-title truncate">
-					{t(error.titleKey as MessageKey, error.titleParams)}
-				</span>
+				<span className="error-note-title truncate">{displayTitle}</span>
 				<span className="error-note-meta">{meta}</span>
 				<span className="error-note-chev">
 					<ChevronRightIcon />
 				</span>
 			</summary>
-			{recoveryError && <p role="alert">{recoveryError}</p>}
+			{displayRecoveryError && <p role="alert">{displayRecoveryError}</p>}
 			<div className="error-note-body">
-				{error.detail && <pre className="error-note-detail">{error.detail}</pre>}
-				{error.hintKey && <p className="error-note-hint">{t(error.hintKey as MessageKey)}</p>}
+				{effectiveDetail && <pre className="error-note-detail">{effectiveDetail}</pre>}
+				{displayHint && <p className="error-note-hint">{displayHint}</p>}
 				<div className="error-note-actions">
 					{actions.map(({ action, label }) => (
 						<button
@@ -237,7 +242,7 @@ export function ErrorNote({
 							{label}
 						</button>
 					))}
-					{error.detail && (
+					{effectiveDetail && (
 						<span className={`error-note-copied${copied ? " on" : ""}`}>{t("error.copied")}</span>
 					)}
 				</div>

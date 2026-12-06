@@ -19,6 +19,7 @@ import {
 	JEV_DECISION_TIMEOUT_MS,
 	JEV_MODEL_ALIAS,
 	JEV_OFFICIAL_BASE_URL,
+	JEV_PROBE_TIMEOUT_MS,
 } from "./store";
 
 export interface DecisionRequest {
@@ -114,12 +115,12 @@ function resolveBaseUrl(deps: DecisionPointDeps): string {
 	return deps.baseUrl ?? JEV_OFFICIAL_BASE_URL;
 }
 
-function buildEndpoint(deps: DecisionPointDeps, apiKey: string) {
+function buildEndpoint(deps: DecisionPointDeps, apiKey: string, defaultTimeoutMs = JEV_DECISION_TIMEOUT_MS) {
 	return {
 		baseUrl: resolveBaseUrl(deps),
 		model: JEV_MODEL_ALIAS,
 		apiKey,
-		timeoutMs: deps.timeoutMs ?? JEV_DECISION_TIMEOUT_MS,
+		timeoutMs: deps.timeoutMs ?? defaultTimeoutMs,
 		fetch: deps.fetch,
 	};
 }
@@ -207,7 +208,7 @@ async function runConnectionTest(
 	if (!apiKey) return { ok: false, enabled: settings.enabled, latencyMs: 0, reason: "no-key" };
 	const now = deps.now ?? Date.now;
 	const started = now();
-	const probe = await probeDecisionModel(buildEndpoint(deps, apiKey));
+	const probe = await probeDecisionModel(buildEndpoint(deps, apiKey, JEV_PROBE_TIMEOUT_MS));
 	if (probe.ok) {
 		await cacheResolvedModel(store, baseUrl, probe.resolvedModel, epoch, keyEpoch);
 		const latest = await store.readSettings();

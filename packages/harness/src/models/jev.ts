@@ -81,11 +81,12 @@ export async function classifyTurn(
 	jev: JevAccess,
 	text: string,
 	threshold: number,
-): Promise<{ domain: string; confidence: number } | undefined> {
+): Promise<{ domain: string | null; confidence: number } | undefined> {
 	const message = scrub(text, TURN_TEXT_LIMIT);
 	if (!message) return undefined;
 	const answer = await jev.classify({ message }, TURN_QUESTION);
-	if (!answer || answer.choice === NO_DOMAIN || answer.confidence < threshold) return undefined;
+	if (!answer || answer.confidence < threshold) return undefined;
+	if (answer.choice === NO_DOMAIN) return { domain: null, confidence: answer.confidence };
 	return DOMAINS.some((domain) => domain.id === answer.choice)
 		? { domain: answer.choice, confidence: answer.confidence }
 		: undefined;

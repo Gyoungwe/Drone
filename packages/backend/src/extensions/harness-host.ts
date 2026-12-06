@@ -7,6 +7,7 @@ import { type BundledExtensionPackage, readBundledExtensions } from "./bundled";
 import { HostCredentialVault } from "./credential-vault";
 import type { HarnessDeps } from "./harness";
 import { HostEventHub } from "./host-events";
+import type { JevHostDecisionModel } from "./jev-host-awareness";
 import { KnowledgeReader } from "./knowledge-reader";
 import { MemoryReceiptLedger } from "./memory-receipts";
 import { PiBotsStoreLoader } from "./pi-bots-store";
@@ -41,6 +42,7 @@ export class HarnessHost {
 	readonly piBots = new PiBotsStoreLoader(() => this.bundled().find((pkg) => pkg.key === "pi-bots"));
 	private readonly receipts: MemoryReceiptLedger;
 	private tools: readonly ToolDefinition[] = [];
+	private decisionModel: JevHostDecisionModel | undefined;
 	private packages: BundledExtensionPackage[] | undefined;
 
 	constructor(private readonly options: HarnessHostOptions) {
@@ -64,11 +66,16 @@ export class HarnessHost {
 		this.tools = tools;
 	}
 
+	setDecisionModel(decisionModel: JevHostDecisionModel): void {
+		this.decisionModel = decisionModel;
+	}
+
 	deps(): HarnessDeps {
 		return {
 			credentials: this.credentials,
 			hostEvents: this.hostEvents,
 			tools: this.tools,
+			...(this.decisionModel ? { decisionModel: this.decisionModel } : {}),
 			onMemoryChanged: (sessionId, cwd, change) => {
 				void this.receipts
 					.record(sessionId, cwd, change)

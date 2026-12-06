@@ -122,6 +122,7 @@ function renderLimited(
 }
 
 export function hintText(domains: readonly DomainDefinition[], expanded: boolean): string {
+	if (domains.length === 0) return "通用问答 · 无需展开专科生信工具域。";
 	const names = domains.map((domain) => `【${domain.name}】(${domain.id})`).join("、");
 	return expanded
 		? `已展开${names}领域，相关 skill 已列出、工具已启用。`

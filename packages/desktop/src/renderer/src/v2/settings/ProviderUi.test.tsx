@@ -105,7 +105,9 @@ describe("V2 ProviderRow", () => {
 		act(() =>
 			useSettingsStore.setState({ testResults: { deepseek: { ok: false, error: "401 invalid key" } } }),
 		);
-		expect(screen.getByRole("alert").textContent).toBe("连接失败：401 invalid key");
+		expect(screen.getByRole("alert").textContent).toBe(
+			"连接失败：身份验证失败（401）：请检查 API 密钥或重新登录",
+		);
 		expect(screen.getByRole("button", { name: "编辑" }).className).toContain("is-primary");
 	});
 });

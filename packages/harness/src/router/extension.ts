@@ -61,7 +61,8 @@ async function jevHint(ctx: ExtensionContext, settings: ModelSettings, text: str
 	if (settings.jev?.turnRouting === false) return undefined;
 	const jev = await createJev(ctx.modelRegistry, settings);
 	const answer = jev ? await classifyTurn(jev, text, settings.threshold) : undefined;
-	return answer ? { domains: [answer.domain], confidence: answer.confidence } : undefined;
+	if (!answer) return undefined;
+	return { domains: answer.domain ? [answer.domain] : [], confidence: answer.confidence };
 }
 
 /** D4 rule hint (with the Jev fallback) and D7 named-skill expansion for one user turn. */

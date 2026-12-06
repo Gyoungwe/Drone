@@ -94,7 +94,7 @@ export async function enabledDecisionPoint(
 	const point = createDecisionPoint({
 		agentDir: () => agentDir,
 		baseUrl,
-		timeoutMs: options.timeoutMs ?? 1500,
+		...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
 		fetch: loopbackOnlyFetch,
 	});
 	await point.saveSettings({ enabled: true });
