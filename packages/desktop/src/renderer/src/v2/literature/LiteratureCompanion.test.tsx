@@ -26,7 +26,7 @@ type CreatedMeta = {
 	botId: string;
 };
 
-function installMockPi(createSession: () => Promise<CreatedMeta>) {
+function installMockPi(createSession: () => Promise<CreatedMeta>, overrides: Record<string, unknown> = {}) {
 	const pi = {
 		getTranslationModel: vi.fn(async () => null),
 		translateLiteratureSelection: vi.fn(async (input: { text: string }) => ({
@@ -49,6 +49,7 @@ function installMockPi(createSession: () => Promise<CreatedMeta>) {
 		listProjectAllowed: vi.fn(async () => []),
 		getDailyDir: vi.fn(async () => "/home/test/.drone/daily"),
 		saveTabs: vi.fn(async () => undefined),
+		...overrides,
 	};
 	(window as unknown as { pi: typeof pi }).pi = pi;
 	return pi;
@@ -239,5 +240,123 @@ describe("T805b highlight-on-translate, jump-to-source and outline", () => {
 
 		fireEvent.click(screen.getByTestId("lit-outline-mode-sections"));
 		expect(screen.getByTestId("lit-outline-sections").textContent).toContain("Paper");
+	});
+});
+
+function seedBookshelfStorage() {
+	const now = Date.now();
+	localStorage.setItem(
+		"drone:v2:lit:recent",
+		JSON.stringify([
+			{ path: "/papers/tox-2025.md", title: "TOX Exhaustion", ext: "MD", lastOpenedAt: now - 300_000 },
+			{
+				path: "/papers/liver-atlas.pdf",
+				title: "Single-cell Liver Atlas",
+				ext: "PDF",
+				lastOpenedAt: now - 3_600_000,
+				lastPage: 4,
+				totalPages: 18,
+			},
+		]),
+	);
+	localStorage.setItem(
+		"drone:v2:lit:notes",
+		JSON.stringify({
+			"/papers/liver-atlas.pdf": [
+				{
+					id: "n-1",
+					path: "/papers/liver-atlas.pdf",
+					pageOrRange: "p.4",
+					mode: "translate",
+					sourceText: "Spatial zonation",
+					translation: "空间分带",
+					terms: [],
+					modelUsed: "deepseek/deepseek-chat",
+					createdAt: now - 1000,
+				},
+				{
+					id: "n-2",
+					path: "/papers/liver-atlas.pdf",
+					pageOrRange: "p.4",
+					mode: "explain",
+					sourceText: "Hepatocyte trajectories",
+					translation: "肝细胞发育轨迹",
+					terms: [],
+					modelUsed: "deepseek/deepseek-chat",
+					createdAt: now - 500,
+				},
+			],
+		}),
+	);
+}
+
+describe("T829 Literature Bookshelf home & reader switching", () => {
+	const noopCreate = async (): Promise<CreatedMeta> => ({
+		sessionId: "s-noop",
+		cwd: "/home/test/.drone/daily",
+		active: true,
+		messageCount: 0,
+		createdAt: Date.now(),
+		botId: "literature",
+	});
+
+	it("opens bookshelf by default with side pane hidden, merges vault papers, and filters/searches", async () => {
+		seedBookshelfStorage();
+		installMockPi(noopCreate, {
+			knowledgeRead: vi.fn(async () => ({
+				state: "bound",
+				binding: { vaultId: "v-1", revision: 1, label: "BioVault" },
+				project: null,
+				index: { coverage: "full", noteCount: 2 },
+				recentNotes: [
+					{ path: "papers/spatial-omics.md", title: "Spatial Omics Review", kind: "paper", updatedAt: 100 },
+					{ path: "/papers/tox-2025.md", title: "Duplicate TOX", kind: "paper", updatedAt: 50 },
+				],
+			})),
+		});
+		render(<LiteratureView />);
+		expect(screen.getByTestId("v2-lit-bookshelf")).toBeTruthy();
+		expect(screen.queryByTestId("lit-md-canvas")).toBeNull();
+		expect(screen.queryByTestId("v2-shell-aside")).toBeNull();
+		await waitFor(() => expect(screen.getAllByTestId("lit-shelf-card")).toHaveLength(3));
+		expect(screen.getByTestId("lit-shelf-count").textContent).toBe("3");
+		expect(screen.getByText("读至第 4 / 18 页")).toBeTruthy();
+		expect(screen.getByTestId("lit-shelf-card-notes").textContent).toContain("2 条笔记");
+		expect(screen.getByTestId("lit-continue-reading").textContent).toContain("TOX Exhaustion");
+
+		fireEvent.click(screen.getByTestId("lit-shelf-filter-pdf"));
+		expect(screen.getAllByTestId("lit-shelf-card")).toHaveLength(1);
+		fireEvent.click(screen.getByTestId("lit-shelf-filter-all"));
+		fireEvent.change(screen.getByTestId("lit-shelf-search"), { target: { value: "spatial" } });
+		expect(screen.getAllByTestId("lit-shelf-card")).toHaveLength(1);
+		expect(screen.getByTestId("lit-shelf-card").textContent).toContain("Spatial Omics Review");
+	});
+
+	it("enters reader on card click, returns via back button, continues reading, and removes entries", async () => {
+		seedBookshelfStorage();
+		installMockPi(noopCreate, {
+			knowledgeRead: vi.fn(async () => {
+				throw new Error("vault offline");
+			}),
+		});
+		render(<LiteratureView />);
+		const cards = screen.getAllByTestId("lit-shelf-card");
+		expect(cards).toHaveLength(2);
+		fireEvent.click(cards[0]?.querySelector(".v2-lit-card-open") as HTMLElement);
+		await waitFor(() => expect(screen.getByTestId("lit-md-canvas")).toBeTruthy());
+		expect(screen.getByTestId("lit-back-to-shelf")).toBeTruthy();
+		expect(screen.getByTestId("lit-side-notes")).toBeTruthy();
+
+		fireEvent.click(screen.getByTestId("lit-back-to-shelf"));
+		expect(screen.getByTestId("v2-lit-bookshelf")).toBeTruthy();
+		expect(screen.queryByTestId("v2-shell-aside")).toBeNull();
+
+		fireEvent.click(screen.getByTestId("lit-continue-reading"));
+		await waitFor(() => expect(screen.getByTestId("lit-md-canvas")).toBeTruthy());
+
+		fireEvent.click(screen.getByTestId("lit-back-to-shelf"));
+		fireEvent.click(screen.getAllByTestId("lit-shelf-remove")[0] as HTMLElement);
+		expect(screen.getAllByTestId("lit-shelf-card")).toHaveLength(1);
+		expect(JSON.parse(localStorage.getItem("drone:v2:lit:recent") ?? "[]")).toHaveLength(1);
 	});
 });
