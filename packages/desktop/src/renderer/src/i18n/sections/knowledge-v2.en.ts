@@ -317,7 +317,7 @@ export const enKnowledgeV2: typeof zhKnowledgeV2 = {
 		modalSub:
 			"Review line-level unified diffs before applying atomic batches; every batch can be undone in one click",
 		tabsLabel: "Vault tidy and review tabs",
-		tabTidy: "Tidy Preview & Health",
+		tabTidy: "Tidy & Health",
 		tabModeB: "Mode B Migration",
 		tabReviews: "Wiki Reviews",
 		tabHistory: "History & Undo",

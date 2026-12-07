@@ -42,19 +42,14 @@ async function execModeBPlan(
 
 async function execModeBApply(
 	plan: KnowledgeModeBPlanView,
-	subDirsRaw: string,
-	slugDrafts: Record<string, string>,
 	cwd: string | undefined,
 ): Promise<KnowledgeModeBApplyResultView> {
-	const subDirs = parseSubDirs(subDirsRaw);
 	return (await getPi().knowledgeAct({
 		action: "modeBApply",
 		input: {
 			planId: plan.planId,
 			sourceVaultRoot: plan.sourceVaultRoot,
 			targetVaultRoot: plan.targetVaultRoot,
-			...(subDirs ? { subDirs } : {}),
-			slugOverrides: slugDrafts,
 		},
 		...(cwd ? { cwd } : {}),
 	})) as KnowledgeModeBApplyResultView;
@@ -70,30 +65,51 @@ async function execBindVault(targetVaultRoot: string): Promise<void> {
 	pushToast("info", "memoryPage.v2.vaultUi.boundToast", targetVaultRoot);
 }
 
-async function execUndoBatch(batchId: string, cwd: string | undefined): Promise<void> {
+async function execUndoBatch(
+	batchId: string,
+	targetVaultRoot: string,
+	cwd: string | undefined,
+): Promise<void> {
 	const res = (await getPi().knowledgeAct({
 		action: "modeBUndo",
-		input: { batchId },
+		input: { batchId, targetVaultRoot },
 		...(cwd ? { cwd } : {}),
 	})) as KnowledgeModeBUndoResultView;
 	pushToast("info", "memoryPage.v2.tidy.undoToast", `${res.batchId.slice(0, 8)} (-${res.removed})`);
 }
 
 function useModeBFormState(initialSourceVault: string) {
-	const [sourceVaultRoot, setSourceVaultRoot] = useState(initialSourceVault);
-	const [targetVaultRoot, setTargetVaultRoot] = useState("");
-	const [subDirsRaw, setSubDirsRaw] = useState("");
+	const [sourceVaultRoot, setSourceVaultRootRaw] = useState(initialSourceVault);
+	const [targetVaultRoot, setTargetVaultRootRaw] = useState("");
+	const [subDirsRaw, setSubDirsRawValue] = useState("");
+	const [plannedKey, setPlannedKey] = useState<string | null>(null);
 	const [slugDrafts, setSlugDrafts] = useState<Record<string, string>>({});
 	const [slugDirty, setSlugDirty] = useState(false);
 	const [confirmed, setConfirmed] = useState(false);
 
 	useEffect(() => {
-		if (initialSourceVault && !sourceVaultRoot) setSourceVaultRoot(initialSourceVault);
+		if (initialSourceVault && !sourceVaultRoot) setSourceVaultRootRaw(initialSourceVault);
 	}, [initialSourceVault, sourceVaultRoot]);
 
+	const currentKey = `${sourceVaultRoot.trim()}\0${targetVaultRoot.trim()}\0${subDirsRaw.trim()}`;
+	const planStale = plannedKey !== null && plannedKey !== currentKey;
+
+	const setSourceVaultRoot = (v: string) => {
+		setSourceVaultRootRaw(v);
+		setConfirmed(false);
+	};
+	const setTargetVaultRoot = (v: string) => {
+		setTargetVaultRootRaw(v);
+		setConfirmed(false);
+	};
+	const setSubDirsRaw = (v: string) => {
+		setSubDirsRawValue(v);
+		setConfirmed(false);
+	};
 	const updateSlug = (rawName: string, nextSlug: string) => {
 		setSlugDrafts((prev) => ({ ...prev, [rawName]: nextSlug }));
 		setSlugDirty(true);
+		setConfirmed(false);
 	};
 
 	return {
@@ -103,6 +119,9 @@ function useModeBFormState(initialSourceVault: string) {
 		setTargetVaultRoot,
 		subDirsRaw,
 		setSubDirsRaw,
+		currentKey,
+		planStale,
+		setPlannedKey,
 		slugDrafts,
 		setSlugDrafts,
 		slugDirty,
@@ -139,6 +158,7 @@ export function useModeBMigration(
 			setResult(null);
 			setUndone(false);
 			form.setConfirmed(false);
+			const key = form.currentKey;
 			const res = await execModeBPlan(
 				form.sourceVaultRoot.trim(),
 				form.targetVaultRoot.trim(),
@@ -147,14 +167,15 @@ export function useModeBMigration(
 				cwd,
 			);
 			setPlan(res);
+			form.setPlannedKey(key);
 			form.setSlugDrafts({ ...(res?.projectSlugs ?? {}) });
 			form.setSlugDirty(false);
 		});
 
 	const runApply = () => {
-		if (!plan || !form.confirmed) return;
+		if (!plan || !form.confirmed || form.slugDirty || form.planStale) return;
 		runTask(async () => {
-			const res = await execModeBApply(plan, form.subDirsRaw, form.slugDrafts, cwd);
+			const res = await execModeBApply(plan, cwd);
 			setResult(res);
 			setUndone(false);
 			pushToast(
@@ -177,7 +198,7 @@ export function useModeBMigration(
 	const undoBatch = () => {
 		if (!result?.batchId) return;
 		runTask(async () => {
-			await execUndoBatch(result.batchId, cwd);
+			await execUndoBatch(result.batchId, result.targetVaultRoot, cwd);
 			setUndone(true);
 			onMutated();
 		});

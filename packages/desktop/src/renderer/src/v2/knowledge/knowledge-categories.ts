@@ -36,13 +36,14 @@ const TYPE_PATTERNS: ReadonlyArray<readonly [KnowledgeCategoryId, RegExp]> = [
 ];
 
 const PATH_PATTERNS: ReadonlyArray<readonly [KnowledgeCategoryId, RegExp]> = [
-	["wiki", /(?:^|\/)wiki\//i],
+	["wiki", /(?:^|\/)(?:wiki|concepts?|entities)\//i],
 	["run", /(?:^|\/)runs?\//i],
-	["paper", /(?:^|\/)(?:library\/)?papers?\//i],
-	["method", /(?:^|\/)(?:library\/)?methods?\//i],
-	["software", /(?:^|\/)(?:library\/)?(?:software|tools?)\//i],
-	["dataset", /(?:^|\/)(?:library\/)?datasets?\//i],
-	["journal", /(?:^|\/)journal\//i],
+	["paper", /(?:^|\/)(?:library\/)?(?:papers?|literature|references?)\//i],
+	["method", /(?:^|\/)(?:library\/)?(?:methods?|protocols?|pipelines?)\//i],
+	["software", /(?:^|\/)(?:library\/)?(?:software|tools?|scripts?|modules?)\//i],
+	["dataset", /(?:^|\/)(?:library\/)?(?:datasets?|data)\//i],
+	["idea", /(?:^|\/)(?:ideas?|hypotheses)\//i],
+	["journal", /(?:^|\/)(?:40-)?journal\//i],
 	["inbox", /(?:^|\/)inbox\//i],
 	["project", /(?:^|\/)(?:10-)?projects?\//i],
 ];
@@ -61,21 +62,9 @@ export function classifyWikiNode(node: { kind: string; path?: string; id?: strin
 	return "other";
 }
 
-/** 构造筛选条顺序：`wiki`（默认）→ `all` → 其余 9 大标准类；`other` 仅在计数 >0 时展示。 */
+/** 构造筛选条顺序：`all` 恒排首位，其后严格按 `KNOWLEDGE_CATEGORIES` 展示 10 大标准类；`other` 仅在计数 >0 时展示。 */
 export function buildWikiFilterOrder(otherCount: number): WikiFilter[] {
-	const base: WikiFilter[] = [
-		"wiki",
-		"all",
-		"paper",
-		"method",
-		"software",
-		"dataset",
-		"idea",
-		"project",
-		"run",
-		"journal",
-		"inbox",
-	];
+	const base: WikiFilter[] = ["all", ...KNOWLEDGE_CATEGORIES];
 	if (otherCount > 0) base.push("other");
 	return base;
 }

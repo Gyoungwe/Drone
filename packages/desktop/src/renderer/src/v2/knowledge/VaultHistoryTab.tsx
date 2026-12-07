@@ -19,6 +19,25 @@ export interface VaultHistoryTabProps {
 	onMutated: () => void;
 }
 
+function isModeBBatch(item: KnowledgeTidyHistoryItemView): boolean {
+	if (item.kind === "mode-b") return true;
+	return (
+		item.kind === "text" &&
+		Array.isArray(item.items) &&
+		item.items.length > 0 &&
+		item.items.every((entry) => entry.beforeHash === "")
+	);
+}
+
+function isBatchReverted(item: KnowledgeTidyHistoryItemView): boolean {
+	if (item.undoneAt || item.revertedAt) return true;
+	return (
+		Array.isArray(item.items) &&
+		item.items.length > 0 &&
+		item.items.every((entry) => entry.status === "undone")
+	);
+}
+
 async function fetchVaultHistory(revision: number, cwd?: string): Promise<HistoryEntry[]> {
 	const scope = cwd ? { cwd } : {};
 	const [tidyRes, reviewRes] = await Promise.allSettled([
@@ -33,11 +52,11 @@ async function fetchVaultHistory(revision: number, cwd?: string): Promise<Histor
 	if (tidyRes.status === "fulfilled" && Array.isArray(tidyRes.value)) {
 		for (const item of tidyRes.value) {
 			next.push({
-				kind: item.kind === "mode-b" ? "mode-b" : "tidy",
+				kind: isModeBBatch(item) ? "mode-b" : "tidy",
 				id: item.id,
 				time: item.createdAt,
 				count: item.items?.length ?? 0,
-				reverted: Boolean(item.revertedAt),
+				reverted: isBatchReverted(item),
 			});
 		}
 	}
@@ -135,7 +154,7 @@ export function VaultHistoryTab({ revision, cwd, onMutated }: VaultHistoryTabPro
 							...scope,
 						}
 					: entry.kind === "mode-b"
-						? { action: "modeBUndo", input: { batchId: entry.id }, ...scope }
+						? { action: "modeBUndo", input: { revision, batchId: entry.id }, ...scope }
 						: { action: "tidyUndo", input: { revision, batchId: entry.id }, ...scope },
 			);
 			pushToast("info", "memoryPage.v2.tidy.undoToast", entry.id.slice(0, 8));

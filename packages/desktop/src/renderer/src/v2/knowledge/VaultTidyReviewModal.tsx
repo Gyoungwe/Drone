@@ -22,6 +22,33 @@ export interface VaultTidyReviewModalProps {
 	initialSourceVault?: string;
 }
 
+function useVaultBindingState(cwd?: string) {
+	const [revision, setRevision] = useState<number | null>(null);
+	const [unbound, setUnbound] = useState(false);
+
+	useEffect(() => {
+		let live = true;
+		void getPi()
+			.knowledgeRead({ query: "overview", ...(cwd ? { cwd } : {}) })
+			.then(
+				(res) => {
+					if (!live) return;
+					const overview = res as VaultOverviewView;
+					setRevision(overview?.binding ? overview.binding.revision : null);
+					setUnbound(!overview?.binding);
+				},
+				() => {
+					if (live) setUnbound(true);
+				},
+			);
+		return () => {
+			live = false;
+		};
+	}, [cwd]);
+
+	return { revision, unbound };
+}
+
 /** 存量知识库体检、整理方案实时 Diff 预览、模式 B 异构库纯知识迁移、Wiki 候选审核与变更撤销统一弹窗。 */
 export function VaultTidyReviewModal({
 	onClose,
@@ -34,33 +61,7 @@ export function VaultTidyReviewModal({
 	const t = useT();
 	const cwd = useSessionsStore((s) => s.cwd) || undefined;
 	const [tab, setTab] = useState<TidyTab>(initialTab);
-	const [revision, setRevision] = useState<number | null>(null);
-	const [unbound, setUnbound] = useState(false);
-
-	useEffect(() => {
-		let live = true;
-		void getPi()
-			.knowledgeRead({ query: "overview", ...(cwd ? { cwd } : {}) })
-			.then(
-				(res) => {
-					if (!live) return;
-					const overview = res as VaultOverviewView;
-					if (overview?.binding) {
-						setRevision(overview.binding.revision);
-						setUnbound(false);
-					} else {
-						setRevision(null);
-						setUnbound(true);
-					}
-				},
-				() => {
-					if (live) setUnbound(true);
-				},
-			);
-		return () => {
-			live = false;
-		};
-	}, [cwd]);
+	const { revision, unbound } = useVaultBindingState(cwd);
 
 	return (
 		<EditorialModal
@@ -73,6 +74,7 @@ export function VaultTidyReviewModal({
 		>
 			<div className="v2-kn-tidy-shell">
 				<UnderlineTabs
+					className="v2-kn-tidy-tabs"
 					value={tab}
 					ariaLabel={t("memoryPage.v2.tidy.tabsLabel")}
 					tabs={[

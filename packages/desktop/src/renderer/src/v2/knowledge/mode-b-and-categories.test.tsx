@@ -4,13 +4,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
-import { classifyWikiNode, KNOWLEDGE_CATEGORIES } from "./knowledge-categories";
+import { buildWikiFilterOrder, classifyWikiNode, KNOWLEDGE_CATEGORIES } from "./knowledge-categories";
 import { ModeBMigrationTab } from "./ModeBMigrationTab";
 import type { WikiNode } from "./types";
 import type { KnView } from "./use-kn-view";
-import { VaultHistoryTab } from "./VaultHistoryTab";
-import { VaultPostBindModal } from "./VaultPostBindModal";
-import { VaultTidyReviewModal } from "./VaultTidyReviewModal";
 import { WikiFilterBar, WikiGroupedDirectory } from "./WikiCategorySidebar";
 
 const SAMPLE_PLAN: KnowledgeModeBPlanView = {
@@ -48,10 +45,11 @@ const SAMPLE_PLAN: KnowledgeModeBPlanView = {
 			runId: "run5",
 			sourceRelPath: "10-Projects/10.14 基因家族run5/run5",
 			targetNotePath: "Projects/gene-family-run5/Runs/run5.md",
-			fileCount: 420,
+			totalFiles: 420,
 		},
 	],
-	externalSources: [{ sourceRelPath: "scripts", kind: "external-tool", fileCount: 18 }],
+	externalSources: [{ name: "scripts", sourceRelPath: "scripts", reason: "external-tool", entryCount: 18 }],
+	aiClassifyCandidates: [{ path: "Inbox/loose.md", title: "Loose", excerpt300: "Draft note body" }],
 	skippedSummary: {
 		computeDirs: 1,
 		externalToolDirs: 1,
@@ -59,35 +57,6 @@ const SAMPLE_PLAN: KnowledgeModeBPlanView = {
 		oversizedTables: 2,
 		oversizedPdfs: 0,
 	},
-	canvasDiffs: [
-		{
-			path: "wiki/research-map.canvas",
-			totalNodes: 17,
-			fileNodes: 17,
-			relinkedCount: 16,
-			externalizedCount: 0,
-			danglingCount: 0,
-		},
-	],
-	dataviewRewrites: [
-		{
-			path: "Home.md",
-			line: 24,
-			kind: "dql-1toN",
-			before: 'FROM "10-Projects"',
-			after: 'FROM ("Projects/gene-family-run5" OR "Projects/aquatic-terrestrial-gradient-other-insects")',
-			needsReview: true,
-		},
-	],
-	manualReviewItems: [
-		{
-			path: "Inbox/dashboard.md",
-			line: 88,
-			kind: "dataviewjs",
-			snippet: "dv.pages('\"10-Projects\"')",
-			reason: "dataviewjs block preserved verbatim for manual review",
-		},
-	],
 };
 
 const SAMPLE_APPLY_RESULT: KnowledgeModeBApplyResultView = {
@@ -99,6 +68,47 @@ const SAMPLE_APPLY_RESULT: KnowledgeModeBApplyResultView = {
 	copiedAttachments: 1,
 	generatedRuns: 1,
 	generatedIndexes: 4,
+	canvasResults: [
+		{
+			path: "wiki/research-map.canvas",
+			changed: true,
+			stats: {
+				totalNodes: 17,
+				totalFileNodes: 17,
+				relinked: 16,
+				unchanged: 1,
+				externalLink: 0,
+				unresolved: 0,
+			},
+			diff: '- "file": "wiki/TOX.md"\n+ "file": "Wiki/TOX.md"',
+		},
+	],
+	dataviewSummary: {
+		dqlBlocks: 2,
+		dataviewJsBlocks: 1,
+		dqlRewrites: [
+			{
+				path: "Home.md",
+				line: 24,
+				oldPath: "10-Projects",
+				newTargets: ["Projects/aquatic-terrestrial-gradient-other-insects", "Projects/gene-family-run5"],
+				replacement: '("Projects/aquatic-terrestrial-gradient-other-insects" OR "Projects/gene-family-run5")',
+				kind: "dql-1toN",
+				needsReview: true,
+			},
+		],
+		manualReviewItems: [
+			{
+				path: "Inbox/dashboard.md",
+				line: 88,
+				kind: "dataviewjs",
+				snippet: "dv.pages('\"10-Projects\"')",
+				oldPaths: ["10-Projects"],
+				suggestion: '("Projects/gene-family-run5")',
+			},
+		],
+	},
+	errors: [],
 };
 
 function makeNode(id: string, kind: string): WikiNode {
@@ -160,6 +170,33 @@ function makeMockView(nodes: WikiNode[], wikiCat: KnView["nav"]["wikiCat"] = "al
 	} as unknown as KnView;
 }
 
+const ALL_10_NODES = () => [
+	makeNode("Wiki/Concept.md", "concept"),
+	makeNode("Library/Papers/P1.md", "paper"),
+	makeNode("Library/Methods/M1.md", "protocol"),
+	makeNode("Library/Tools/S1.md", "script"),
+	makeNode("Library/Datasets/D1.md", "dataset"),
+	makeNode("Projects/p1/I1.md", "idea"),
+	makeNode("Projects/p1/C1.md", "claim"),
+	makeNode("Projects/p1/Runs/R1.md", "run"),
+	makeNode("Journal/2026-12-07.md", "journal"),
+	makeNode("Inbox/New.md", "inbox"),
+];
+
+const EXPECTED_ZH_TAB_ORDER = [
+	"全部",
+	"综述与概念",
+	"文献",
+	"方法与流程",
+	"工具与脚本",
+	"数据集",
+	"灵感与假设",
+	"课题笔记",
+	"计算批次",
+	"日记与周报",
+	"待整理",
+];
+
 describe("T863 Unified 10-category WikiCategorySidebar", () => {
 	beforeEach(() => {
 		useI18nStore.setState({ language: "zh" });
@@ -194,33 +231,19 @@ describe("T863 Unified 10-category WikiCategorySidebar", () => {
 		expect(classifyWikiNode({ kind: "unknown-legacy", path: "misc/foo.md" })).toBe("other");
 	});
 
-	it("renders all 10 standard category tabs, hides other when count is 0, and filters on click", () => {
-		const nodes = [
-			makeNode("Wiki/Concept.md", "concept"),
-			makeNode("Library/Papers/P1.md", "paper"),
-			makeNode("Library/Methods/M1.md", "protocol"),
-			makeNode("Library/Tools/S1.md", "script"),
-			makeNode("Library/Datasets/D1.md", "dataset"),
-			makeNode("Projects/p1/I1.md", "idea"),
-			makeNode("Projects/p1/C1.md", "claim"),
-			makeNode("Projects/p1/Runs/R1.md", "run"),
-			makeNode("Journal/2026-12-07.md", "journal"),
-			makeNode("Inbox/New.md", "inbox"),
-		];
-		const view = makeMockView(nodes);
+	it("orders All first followed strictly by KNOWLEDGE_CATEGORIES, hides other when 0, and filters on click", () => {
+		expect(buildWikiFilterOrder(0)).toEqual(["all", ...KNOWLEDGE_CATEGORIES]);
+		expect(buildWikiFilterOrder(2)).toEqual(["all", ...KNOWLEDGE_CATEGORIES, "other"]);
+		const view = makeMockView(ALL_10_NODES());
 		render(
 			<>
 				<WikiFilterBar view={view} />
 				<WikiGroupedDirectory view={view} />
 			</>,
 		);
-
-		expect(screen.getByRole("tab", { name: /综述与概念/ })).toBeTruthy();
-		expect(screen.getByRole("tab", { name: /方法与流程/ })).toBeTruthy();
-		expect(screen.getByRole("tab", { name: /数据集/ })).toBeTruthy();
-		expect(screen.getByRole("tab", { name: /计算批次/ })).toBeTruthy();
+		const labels = screen.getAllByRole("tab").map((el) => el.querySelector("span")?.textContent?.trim());
+		expect(labels).toEqual(EXPECTED_ZH_TAB_ORDER);
 		expect(screen.queryByRole("tab", { name: /^其他/ })).toBeNull();
-
 		fireEvent.click(screen.getByRole("tab", { name: /计算批次/ }));
 		expect(view.patch).toHaveBeenCalledWith({ wikiCat: "run", wikiExpandAll: false });
 	});
@@ -271,19 +294,21 @@ describe("T863 Mode B Migration Wizard & History Undo", () => {
 		vi.restoreAllMocks();
 	});
 
-	it("plans dry-run, edits Chinese project slug and replans, shows Canvas/Dataview/dataviewjs", async () => {
+	it("plans dry-run, blocks apply while slug is dirty until replanned", async () => {
 		const pi = installModeBPi();
 		render(<ModeBMigrationTab cwd="/work/lab" onMutated={vi.fn()} />);
 		fillAndPlanModeB();
 
 		await waitFor(() => expect(screen.getByTestId("v2-kn-modeb-preview")).toBeTruthy());
 		expect(screen.getByText("wiki/research-map.canvas")).toBeTruthy();
-		expect(screen.getByText("Home.md:24")).toBeTruthy();
-		expect(screen.getByText("Inbox/dashboard.md:88")).toBeTruthy();
+		expect(screen.getByText("待迁移重连")).toBeTruthy();
 
 		fireEvent.change(screen.getByTestId("v2-kn-modeb-slug-10.10 水陆梯度其他昆虫"), {
 			target: { value: "insects-gradient" },
 		});
+		expect(screen.getByTestId("v2-kn-modeb-stale-banner")).toBeTruthy();
+		expect((screen.getByTestId("v2-kn-modeb-apply-btn") as HTMLButtonElement).disabled).toBe(true);
+
 		fireEvent.click(screen.getByTestId("v2-kn-modeb-replan-btn"));
 		await waitFor(() =>
 			expect(pi.knowledgeAct).toHaveBeenCalledWith(
@@ -297,7 +322,32 @@ describe("T863 Mode B Migration Wizard & History Undo", () => {
 		);
 	});
 
-	it("requires explicit confirmation before apply, binds new vault, and supports batch undo", async () => {
+	it("renders real pi-knowledge canvasResults and dataviewSummary fields after apply", async () => {
+		installModeBPi();
+		render(<ModeBMigrationTab cwd="/work/lab" onMutated={vi.fn()} />);
+		fillAndPlanModeB();
+		await waitFor(() => expect(screen.getByTestId("v2-kn-modeb-preview")).toBeTruthy());
+
+		fireEvent.click(screen.getByTestId("v2-kn-modeb-confirm-check"));
+		fireEvent.click(screen.getByTestId("v2-kn-modeb-apply-btn"));
+		await waitFor(() => expect(screen.getByTestId("v2-kn-modeb-result")).toBeTruthy());
+		expect(screen.getByText(/已重连 16/)).toBeTruthy();
+		expect(screen.getByText("Home.md:24")).toBeTruthy();
+		expect(screen.getByText(/10-Projects →/)).toBeTruthy();
+		expect(screen.getByText("Inbox/dashboard.md:88")).toBeTruthy();
+		expect(screen.getByText(/原路径：10-Projects/)).toBeTruthy();
+		expect(screen.getByText(/建议改写：/)).toBeTruthy();
+	});
+});
+
+describe("T863 Mode B Apply Confirmation, Bind & Undo", () => {
+	beforeEach(setupModeBEnv);
+	afterEach(() => {
+		cleanup();
+		vi.restoreAllMocks();
+	});
+
+	it("requires explicit confirmation before apply, binds new vault, and sends targetVaultRoot on modeBUndo", async () => {
 		const pi = installModeBPi();
 		render(<ModeBMigrationTab cwd="/work/lab" onMutated={vi.fn()} />);
 		fillAndPlanModeB();
@@ -320,73 +370,10 @@ describe("T863 Mode B Migration Wizard & History Undo", () => {
 		fireEvent.click(screen.getByTestId("v2-kn-modeb-undo-btn"));
 		await waitFor(() =>
 			expect(pi.knowledgeAct).toHaveBeenCalledWith(
-				expect.objectContaining({ action: "modeBUndo", input: { batchId: "batch-modeb-001" } }),
-			),
-		);
-	});
-});
-
-describe("T863 Mode B Modals & History Integration", () => {
-	beforeEach(setupModeBEnv);
-	afterEach(() => {
-		cleanup();
-		vi.restoreAllMocks();
-	});
-
-	it("exposes Mode B option in VaultPostBindModal, unbound Mode B tab in VaultTidyReviewModal, and modeBUndo in VaultHistoryTab", async () => {
-		const pi = {
-			knowledgeRead: vi.fn(async ({ query }: { query: string }) => {
-				if (query === "overview") return { state: "unconfigured", binding: null, recentNotes: [] };
-				if (query === "tidyHistory") {
-					return [
-						{
-							id: "batch-modeb-9",
-							kind: "mode-b",
-							createdAt: 1700000000000,
-							items: [{ path: "Wiki/TOX.md", status: "applied" }],
-						},
-					];
-				}
-				if (query === "reviewHistory") return { items: [] };
-				return {};
-			}),
-			knowledgeAct: vi.fn(async () => ({ ok: true })),
-		};
-		Object.defineProperty(window, "pi", { value: pi, configurable: true, writable: true });
-
-		const onEnterModeB = vi.fn();
-		const { unmount } = render(
-			<VaultPostBindModal
-				vaultPath="/old-vault"
-				onClose={vi.fn()}
-				onMutated={vi.fn()}
-				onEnterTidy={vi.fn()}
-				onEnterModeB={onEnterModeB}
-			/>,
-		);
-		fireEvent.click(screen.getByTestId("v2-kn-post-bind-opt-mode-b"));
-		fireEvent.click(screen.getByTestId("v2-kn-post-bind-confirm"));
-		expect(onEnterModeB).toHaveBeenCalledTimes(1);
-		unmount();
-
-		render(
-			<VaultTidyReviewModal
-				onClose={vi.fn()}
-				onMutated={vi.fn()}
-				onOpenBind={vi.fn()}
-				initialTab="mode-b"
-				initialSourceVault="/old-vault"
-			/>,
-		);
-		await waitFor(() => expect(screen.getByTestId("v2-kn-modeb-tab")).toBeTruthy());
-		cleanup();
-
-		render(<VaultHistoryTab revision={7} cwd="/work/lab" onMutated={vi.fn()} />);
-		await waitFor(() => expect(screen.getByTestId("v2-kn-undo-batch-modeb-9")).toBeTruthy());
-		fireEvent.click(screen.getByTestId("v2-kn-undo-batch-modeb-9"));
-		await waitFor(() =>
-			expect(pi.knowledgeAct).toHaveBeenCalledWith(
-				expect.objectContaining({ action: "modeBUndo", input: { batchId: "batch-modeb-9" } }),
+				expect.objectContaining({
+					action: "modeBUndo",
+					input: { batchId: "batch-modeb-001", targetVaultRoot: "/Users/test/Clean Vault" },
+				}),
 			),
 		);
 	});

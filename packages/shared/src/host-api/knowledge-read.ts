@@ -181,8 +181,9 @@ export interface KnowledgeTidyHistoryItemView {
 	kind?: string;
 	planId?: string;
 	createdAt: number;
+	undoneAt?: number;
 	revertedAt?: number;
-	items?: Array<{ path: string; status: string }>;
+	items?: Array<{ path: string; status: string; beforeHash?: string }>;
 }
 
 export interface KnowledgeReviewItemView {
@@ -235,51 +236,73 @@ export interface KnowledgeModeBItemView {
 	sizeBytes: number;
 	excluded?: boolean;
 	classification?: {
-		category?: string;
-		type?: string;
-		project?: string | null;
-		reason?: string;
+		type: string;
+		noteClass?: string;
+		project?: string;
+		status?: string;
+		targetDir?: string;
+		summary?: string;
+		source?: string;
+		isExcalidraw?: boolean;
 	};
 }
 
 export interface KnowledgeModeBRunView {
-	projectSlug?: string;
-	runId?: string;
+	projectSlug: string;
+	projectDisplayName?: string;
+	runId: string;
+	runSlug?: string;
 	sourceRelPath: string;
+	sourceAbsPath?: string;
+	sourceFileUrl?: string;
+	reason?: string;
+	totalFiles: number;
 	targetNotePath: string;
-	fileCount?: number;
 }
 
 export interface KnowledgeModeBExternalSourceView {
+	name?: string;
 	sourceRelPath: string;
-	kind?: string;
-	fileCount?: number;
+	sourceAbsPath?: string;
+	sourceFileUrl?: string;
+	reason?: string;
+	entryCount: number;
+}
+
+export interface KnowledgeModeBCanvasStatsView {
+	totalNodes: number;
+	totalFileNodes: number;
+	relinked: number;
+	unchanged: number;
+	externalLink: number;
+	unresolved: number;
 }
 
 export interface KnowledgeModeBCanvasDiffView {
 	path: string;
-	totalNodes?: number;
-	fileNodes?: number;
-	relinkedCount?: number;
-	externalizedCount?: number;
-	danglingCount?: number;
+	changed?: boolean;
+	parseError?: string;
+	stats?: KnowledgeModeBCanvasStatsView;
+	diff?: string;
 }
 
 export interface KnowledgeModeBDataviewRewriteView {
 	path: string;
-	line?: number;
-	kind?: string;
-	before?: string;
-	after?: string;
-	needsReview?: boolean;
+	line: number;
+	oldPath: string;
+	newTargets?: string[];
+	replacement: string;
+	kind: string;
+	needsReview: boolean;
 }
 
 export interface KnowledgeModeBManualReviewView {
 	path: string;
-	line?: number;
-	kind?: string;
-	snippet?: string;
-	reason?: string;
+	line: number;
+	kind: string;
+	snippet: string;
+	oldPaths?: string[];
+	suggestion?: string;
 }
 
 export interface KnowledgeModeBPlanView {
@@ -294,7 +317,7 @@ export interface KnowledgeModeBPlanView {
 	dirMap: Record<string, string[]>;
 	computeRuns: KnowledgeModeBRunView[];
 	externalSources: KnowledgeModeBExternalSourceView[];
-	aiClassifyCandidates?: Array<{ sourceRelPath: string; title?: string; preview?: string }>;
+	aiClassifyCandidates?: Array<{ path: string; title: string; excerpt300: string }>;
 	skippedSummary: {
 		computeDirs: number;
 		externalToolDirs: number;

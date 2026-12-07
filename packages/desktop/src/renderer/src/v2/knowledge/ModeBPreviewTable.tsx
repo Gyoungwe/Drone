@@ -12,6 +12,7 @@ export interface ModeBPreviewTableProps {
 	slugDrafts: Record<string, string>;
 	slugDirty: boolean;
 	busy: boolean;
+	applied?: boolean;
 	canvasDiffs: readonly KnowledgeModeBCanvasDiffView[];
 	dataviewRewrites: readonly KnowledgeModeBDataviewRewriteView[];
 	manualReviewItems: readonly KnowledgeModeBManualReviewView[];
@@ -119,109 +120,158 @@ function ProjectSlugEditor({
 	);
 }
 
-function CanvasAndDataviewFolds({
+function CanvasRelinkFold({
+	plan,
+	applied,
 	canvasDiffs,
-	dataviewRewrites,
-	manualReviewItems,
-}: Pick<ModeBPreviewTableProps, "canvasDiffs" | "dataviewRewrites" | "manualReviewItems">) {
+}: {
+	plan: KnowledgeModeBPlanView;
+	applied: boolean;
+	canvasDiffs: readonly KnowledgeModeBCanvasDiffView[];
+}) {
 	const t = useT();
+	const plannedCanvases =
+		canvasDiffs.length === 0 && !applied
+			? plan.items.filter((item) => !item.excluded && item.kind === "canvas")
+			: [];
+	const totalCount = canvasDiffs.length > 0 ? canvasDiffs.length : plannedCanvases.length;
+
 	return (
-		<>
-			<Fold
-				summary={t("memoryPage.v2.modeB.canvasFoldTitle")}
-				trailing={<CountBadge count={canvasDiffs.length} />}
-				defaultOpen={canvasDiffs.length > 0}
-				testId="v2-kn-modeb-canvas-fold"
-			>
-				{canvasDiffs.length === 0 ? (
-					<span className="v2-kn-modeb-hint">{t("memoryPage.v2.modeB.canvasEmpty")}</span>
-				) : (
-					<ul className="v2-kn-modeb-list">
-						{canvasDiffs.map((c) => (
+		<Fold
+			summary={t("memoryPage.v2.modeB.canvasFoldTitle")}
+			trailing={<CountBadge count={totalCount} />}
+			defaultOpen={totalCount > 0}
+			testId="v2-kn-modeb-canvas-fold"
+		>
+			{totalCount === 0 ? (
+				<span className="v2-kn-modeb-hint">{t("memoryPage.v2.modeB.canvasEmpty")}</span>
+			) : canvasDiffs.length > 0 ? (
+				<ul className="v2-kn-modeb-list">
+					{canvasDiffs.map((c) => {
+						const relinked = c.stats?.relinked ?? 0;
+						const external = c.stats?.externalLink ?? 0;
+						const dangling = c.stats?.unresolved ?? 0;
+						return (
 							<li key={c.path} className="v2-kn-modeb-item">
 								<div className="v2-kn-modeb-item-head">
 									<span className="v2-kn-mono">{c.path}</span>
-									<StatusChip tone={(c.danglingCount ?? 0) > 0 ? "warn" : "ok"}>
-										{t("memoryPage.v2.modeB.canvasStats", {
-											relinked: c.relinkedCount ?? 0,
-											external: c.externalizedCount ?? 0,
-											dangling: c.danglingCount ?? 0,
-										})}
+									<StatusChip tone={c.parseError || dangling > 0 ? "warn" : "ok"}>
+										{c.parseError ?? t("memoryPage.v2.modeB.canvasStats", { relinked, external, dangling })}
 									</StatusChip>
 								</div>
+								{c.diff && <pre className="v2-kn-modeb-code">{c.diff}</pre>}
 							</li>
-						))}
-					</ul>
-				)}
-			</Fold>
+						);
+					})}
+				</ul>
+			) : (
+				<ul className="v2-kn-modeb-list">
+					{plannedCanvases.map((item) => (
+						<li key={item.sourceRelPath} className="v2-kn-modeb-item">
+							<div className="v2-kn-modeb-item-head">
+								<span className="v2-kn-mono">{item.sourceRelPath}</span>
+								<StatusChip tone="idle">{t("memoryPage.v2.modeB.canvasQueued")}</StatusChip>
+							</div>
+						</li>
+					))}
+				</ul>
+			)}
+		</Fold>
+	);
+}
 
-			<Fold
-				summary={t("memoryPage.v2.modeB.dataviewFoldTitle")}
-				trailing={<CountBadge count={dataviewRewrites.length} />}
-				defaultOpen={dataviewRewrites.some((r) => r.needsReview)}
-				testId="v2-kn-modeb-dataview-fold"
-			>
-				{dataviewRewrites.length === 0 ? (
-					<span className="v2-kn-modeb-hint">{t("memoryPage.v2.modeB.dataviewEmpty")}</span>
-				) : (
-					<ul className="v2-kn-modeb-list">
-						{dataviewRewrites.map((rw, idx) => (
-							<li key={`${rw.path}-${rw.line ?? idx}`} className="v2-kn-modeb-item">
-								<div className="v2-kn-modeb-item-head">
-									<span className="v2-kn-mono">
-										{rw.path}
-										{rw.line !== undefined ? `:${rw.line}` : ""}
-									</span>
-									<div className="v2-kn-row">
-										{rw.kind && <MetaTag>{rw.kind}</MetaTag>}
-										{rw.needsReview && (
-											<StatusChip tone="warn">{t("memoryPage.v2.modeB.needsReviewTag")}</StatusChip>
-										)}
-									</div>
+function DataviewRewriteFold({
+	applied,
+	dataviewRewrites,
+}: {
+	applied: boolean;
+	dataviewRewrites: readonly KnowledgeModeBDataviewRewriteView[];
+}) {
+	const t = useT();
+	const emptyKey = applied ? "memoryPage.v2.modeB.dataviewEmpty" : "memoryPage.v2.modeB.dataviewPendingApply";
+	return (
+		<Fold
+			summary={t("memoryPage.v2.modeB.dataviewFoldTitle")}
+			trailing={<CountBadge count={dataviewRewrites.length} />}
+			defaultOpen={dataviewRewrites.some((r) => r.needsReview)}
+			testId="v2-kn-modeb-dataview-fold"
+		>
+			{dataviewRewrites.length === 0 ? (
+				<span className="v2-kn-modeb-hint">{t(emptyKey)}</span>
+			) : (
+				<ul className="v2-kn-modeb-list">
+					{dataviewRewrites.map((rw) => (
+						<li key={`${rw.path}:${rw.line}:${rw.oldPath}:${rw.replacement}`} className="v2-kn-modeb-item">
+							<div className="v2-kn-modeb-item-head">
+								<span className="v2-kn-mono">{`${rw.path}:${rw.line}`}</span>
+								<div className="v2-kn-row">
+									{rw.kind && <MetaTag>{rw.kind}</MetaTag>}
+									{rw.needsReview && (
+										<StatusChip tone="warn">{t("memoryPage.v2.modeB.needsReviewTag")}</StatusChip>
+									)}
 								</div>
-								{(rw.before || rw.after) && (
-									<div className="v2-kn-modeb-code">
-										{rw.before ?? ""} → {rw.after ?? ""}
-									</div>
-								)}
-							</li>
-						))}
-					</ul>
-				)}
-			</Fold>
+							</div>
+							{(rw.oldPath || rw.replacement) && (
+								<div className="v2-kn-modeb-code">
+									{rw.oldPath} → {rw.replacement}
+								</div>
+							)}
+						</li>
+					))}
+				</ul>
+			)}
+		</Fold>
+	);
+}
 
-			<Fold
-				summary={t("memoryPage.v2.modeB.manualFoldTitle")}
-				trailing={<CountBadge count={manualReviewItems.length} />}
-				defaultOpen={manualReviewItems.length > 0}
-				testId="v2-kn-modeb-manual-fold"
-			>
-				{manualReviewItems.length === 0 ? (
-					<span className="v2-kn-modeb-hint">{t("memoryPage.v2.modeB.manualEmpty")}</span>
-				) : (
-					<ul className="v2-kn-modeb-list">
-						{manualReviewItems.map((item, idx) => (
-							<li key={`${item.path}-${item.line ?? idx}`} className="v2-kn-modeb-item">
-								<div className="v2-kn-modeb-item-head">
-									<span className="v2-kn-mono">
-										{item.path}
-										{item.line !== undefined ? `:${item.line}` : ""}
-									</span>
-									{item.kind && <MetaTag tone="warn">{item.kind}</MetaTag>}
-								</div>
-								{item.snippet && <code className="v2-kn-modeb-code">{item.snippet}</code>}
-								{item.reason && <span className="v2-kn-modeb-hint">{item.reason}</span>}
-							</li>
-						))}
-					</ul>
-				)}
-			</Fold>
-		</>
+function ManualReviewFold({
+	applied,
+	manualReviewItems,
+}: {
+	applied: boolean;
+	manualReviewItems: readonly KnowledgeModeBManualReviewView[];
+}) {
+	const t = useT();
+	const emptyKey = applied ? "memoryPage.v2.modeB.manualEmpty" : "memoryPage.v2.modeB.manualPendingApply";
+	return (
+		<Fold
+			summary={t("memoryPage.v2.modeB.manualFoldTitle")}
+			trailing={<CountBadge count={manualReviewItems.length} />}
+			defaultOpen={manualReviewItems.length > 0}
+			testId="v2-kn-modeb-manual-fold"
+		>
+			{manualReviewItems.length === 0 ? (
+				<span className="v2-kn-modeb-hint">{t(emptyKey)}</span>
+			) : (
+				<ul className="v2-kn-modeb-list">
+					{manualReviewItems.map((item) => (
+						<li key={`${item.path}:${item.line}:${item.kind}:${item.snippet}`} className="v2-kn-modeb-item">
+							<div className="v2-kn-modeb-item-head">
+								<span className="v2-kn-mono">{`${item.path}:${item.line}`}</span>
+								{item.kind && <MetaTag tone="warn">{item.kind}</MetaTag>}
+							</div>
+							{item.snippet && <code className="v2-kn-modeb-code">{item.snippet}</code>}
+							{item.oldPaths && item.oldPaths.length > 0 && (
+								<span className="v2-kn-modeb-hint">
+									{t("memoryPage.v2.modeB.manualOldPaths", { paths: item.oldPaths.join(", ") })}
+								</span>
+							)}
+							{item.suggestion && (
+								<span className="v2-kn-modeb-hint">
+									{t("memoryPage.v2.modeB.manualSuggestion", { suggestion: item.suggestion })}
+								</span>
+							)}
+						</li>
+					))}
+				</ul>
+			)}
+		</Fold>
 	);
 }
 
 /** 模式 B Dry-run 预览总览、中文课题 Slug 编辑表、Canvas/Dataview Diff 与人工复核清单。 */
 export function ModeBPreviewTable(props: ModeBPreviewTableProps) {
+	const applied = Boolean(props.applied);
 	return (
 		<div className="v2-kn-modeb" data-testid="v2-kn-modeb-preview">
 			<ModeBStatsGrid plan={props.plan} />
@@ -233,11 +283,9 @@ export function ModeBPreviewTable(props: ModeBPreviewTableProps) {
 				onSlugChange={props.onSlugChange}
 				onReplan={props.onReplan}
 			/>
-			<CanvasAndDataviewFolds
-				canvasDiffs={props.canvasDiffs}
-				dataviewRewrites={props.dataviewRewrites}
-				manualReviewItems={props.manualReviewItems}
-			/>
+			<CanvasRelinkFold plan={props.plan} applied={applied} canvasDiffs={props.canvasDiffs} />
+			<DataviewRewriteFold applied={applied} dataviewRewrites={props.dataviewRewrites} />
+			<ManualReviewFold applied={applied} manualReviewItems={props.manualReviewItems} />
 		</div>
 	);
 }

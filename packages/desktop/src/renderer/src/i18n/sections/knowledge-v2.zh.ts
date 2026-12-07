@@ -303,10 +303,10 @@ export const zhKnowledgeV2 = {
 		modalTitle: "知识库体检、整理预览与审核台",
 		modalSub: "先只读预览逐文件 Unified Diff，确认后再分批原子写回；每批均可一键撤销",
 		tabsLabel: "知识库整理与审核页签",
-		tabTidy: "整理预览与体检",
+		tabTidy: "整理与体检",
 		tabModeB: "模式 B 迁移",
-		tabReviews: "Wiki 候选审核",
-		tabHistory: "变更历史与一键撤销",
+		tabReviews: "Wiki 审核",
+		tabHistory: "变更历史",
 		needBindHint: "请先绑定一个本地知识库目录，再运行体检与整理预览。",
 		catGroupLabel: "整理修复类别",
 		cat: {

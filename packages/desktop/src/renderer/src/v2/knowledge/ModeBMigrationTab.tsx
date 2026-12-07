@@ -12,6 +12,41 @@ export interface ModeBMigrationTabProps {
 	onMutated: () => void;
 }
 
+function FolderField(props: {
+	id: string;
+	label: string;
+	value: string;
+	placeholder: string;
+	testId: string;
+	busy: boolean;
+	onChange: (v: string) => void;
+	onPick: () => void;
+}) {
+	const t = useT();
+	return (
+		<div className="v2-kn-modeb-field">
+			<label className="v2-kn-modeb-label" htmlFor={props.id}>
+				{props.label}
+			</label>
+			<div className="v2-kn-modeb-input-row">
+				<input
+					id={props.id}
+					type="text"
+					className="v2-kn-modeb-input v2-kn-mono"
+					value={props.value}
+					placeholder={props.placeholder}
+					disabled={props.busy}
+					onChange={(e) => props.onChange(e.target.value)}
+					data-testid={props.testId}
+				/>
+				<V2Button size="sm" disabled={props.busy} onClick={props.onPick}>
+					{t("memoryPage.v2.vaultUi.pickDirBtn")}
+				</V2Button>
+			</div>
+		</div>
+	);
+}
+
 function ModeBPathForm(props: {
 	sourceVaultRoot: string;
 	targetVaultRoot: string;
@@ -27,46 +62,26 @@ function ModeBPathForm(props: {
 	const canPlan = Boolean(props.sourceVaultRoot.trim() && props.targetVaultRoot.trim()) && !props.busy;
 	return (
 		<div className="v2-kn-modeb-form">
-			<div className="v2-kn-modeb-field">
-				<label className="v2-kn-modeb-label" htmlFor="v2-kn-modeb-src">
-					{t("memoryPage.v2.modeB.sourceLabel")}
-				</label>
-				<div className="v2-kn-modeb-input-row">
-					<input
-						id="v2-kn-modeb-src"
-						type="text"
-						className="v2-kn-modeb-input v2-kn-mono"
-						value={props.sourceVaultRoot}
-						placeholder={t("memoryPage.v2.modeB.sourcePlaceholder")}
-						disabled={props.busy}
-						onChange={(e) => props.onSourceChange(e.target.value)}
-						data-testid="v2-kn-modeb-src-input"
-					/>
-					<V2Button size="sm" disabled={props.busy} onClick={() => props.onPick(props.onSourceChange)}>
-						{t("memoryPage.v2.vaultUi.pickDirBtn")}
-					</V2Button>
-				</div>
-			</div>
-			<div className="v2-kn-modeb-field">
-				<label className="v2-kn-modeb-label" htmlFor="v2-kn-modeb-dst">
-					{t("memoryPage.v2.modeB.targetLabel")}
-				</label>
-				<div className="v2-kn-modeb-input-row">
-					<input
-						id="v2-kn-modeb-dst"
-						type="text"
-						className="v2-kn-modeb-input v2-kn-mono"
-						value={props.targetVaultRoot}
-						placeholder={t("memoryPage.v2.modeB.targetPlaceholder")}
-						disabled={props.busy}
-						onChange={(e) => props.onTargetChange(e.target.value)}
-						data-testid="v2-kn-modeb-dst-input"
-					/>
-					<V2Button size="sm" disabled={props.busy} onClick={() => props.onPick(props.onTargetChange)}>
-						{t("memoryPage.v2.vaultUi.pickDirBtn")}
-					</V2Button>
-				</div>
-			</div>
+			<FolderField
+				id="v2-kn-modeb-src"
+				label={t("memoryPage.v2.modeB.sourceLabel")}
+				value={props.sourceVaultRoot}
+				placeholder={t("memoryPage.v2.modeB.sourcePlaceholder")}
+				testId="v2-kn-modeb-src-input"
+				busy={props.busy}
+				onChange={props.onSourceChange}
+				onPick={() => props.onPick(props.onSourceChange)}
+			/>
+			<FolderField
+				id="v2-kn-modeb-dst"
+				label={t("memoryPage.v2.modeB.targetLabel")}
+				value={props.targetVaultRoot}
+				placeholder={t("memoryPage.v2.modeB.targetPlaceholder")}
+				testId="v2-kn-modeb-dst-input"
+				busy={props.busy}
+				onChange={props.onTargetChange}
+				onPick={() => props.onPick(props.onTargetChange)}
+			/>
 			<div className="v2-kn-modeb-field">
 				<label className="v2-kn-modeb-label" htmlFor="v2-kn-modeb-subdirs">
 					{t("memoryPage.v2.modeB.subDirsLabel")}
@@ -98,6 +113,48 @@ function ModeBPathForm(props: {
 	);
 }
 
+function ModeBConfirmBar(props: {
+	confirmed: boolean;
+	busy: boolean;
+	slugDirty: boolean;
+	planStale: boolean;
+	onConfirmedChange: (v: boolean) => void;
+	onApply: () => void;
+}) {
+	const t = useT();
+	const blocked = props.slugDirty || props.planStale;
+	return (
+		<>
+			{blocked && (
+				<InlineBanner tone="warn" testId="v2-kn-modeb-stale-banner">
+					{t(props.planStale ? "memoryPage.v2.modeB.planStaleHint" : "memoryPage.v2.modeB.slugDirtyHint")}
+				</InlineBanner>
+			)}
+			<div className="v2-kn-modeb-confirm">
+				<label className="v2-kn-check-label">
+					<input
+						type="checkbox"
+						checked={props.confirmed}
+						disabled={props.busy || blocked}
+						onChange={(e) => props.onConfirmedChange(e.target.checked)}
+						data-testid="v2-kn-modeb-confirm-check"
+					/>
+					<span>{t("memoryPage.v2.modeB.confirmCheck")}</span>
+				</label>
+				<V2Button
+					size="sm"
+					variant="primary"
+					disabled={props.busy || !props.confirmed || blocked}
+					onClick={props.onApply}
+					data-testid="v2-kn-modeb-apply-btn"
+				>
+					{t("memoryPage.v2.modeB.applyBtn")}
+				</V2Button>
+			</div>
+		</>
+	);
+}
+
 function ModeBResultBanner(props: {
 	result: KnowledgeModeBApplyResultView;
 	busy: boolean;
@@ -106,41 +163,59 @@ function ModeBResultBanner(props: {
 	onUndo: () => void;
 }) {
 	const t = useT();
+	const errors = props.result.errors ?? [];
 	return (
-		<InlineBanner
-			tone="ok"
-			title={t("memoryPage.v2.modeB.resultTitle", { batchId: props.result.batchId.slice(0, 8) })}
-			testId="v2-kn-modeb-result"
-			actions={
-				<div className="v2-kn-row">
-					<V2Button
-						size="sm"
-						variant="primary"
-						disabled={props.busy || props.undone}
-						onClick={props.onBindNew}
-						data-testid="v2-kn-modeb-bind-new-btn"
-					>
-						{t("memoryPage.v2.modeB.bindNewBtn")}
-					</V2Button>
-					<V2Button
-						size="sm"
-						disabled={props.busy || props.undone}
-						onClick={props.onUndo}
-						data-testid="v2-kn-modeb-undo-btn"
-					>
-						{props.undone ? t("memoryPage.v2.tidy.revertedLabel") : t("memoryPage.v2.modeB.undoBtn")}
-					</V2Button>
-				</div>
-			}
-		>
-			{t("memoryPage.v2.modeB.resultSummary", {
-				md: props.result.copiedMarkdown,
-				canvas: props.result.copiedCanvas,
-				attachments: props.result.copiedAttachments,
-				runs: props.result.generatedRuns,
-				indexes: props.result.generatedIndexes,
-			})}
-		</InlineBanner>
+		<>
+			<InlineBanner
+				tone={errors.length > 0 ? "warn" : "ok"}
+				title={t("memoryPage.v2.modeB.resultTitle", { batchId: props.result.batchId.slice(0, 8) })}
+				testId="v2-kn-modeb-result"
+				actions={
+					<div className="v2-kn-row">
+						<V2Button
+							size="sm"
+							variant="primary"
+							disabled={props.busy || props.undone}
+							onClick={props.onBindNew}
+							data-testid="v2-kn-modeb-bind-new-btn"
+						>
+							{t("memoryPage.v2.modeB.bindNewBtn")}
+						</V2Button>
+						<V2Button
+							size="sm"
+							disabled={props.busy || props.undone}
+							onClick={props.onUndo}
+							data-testid="v2-kn-modeb-undo-btn"
+						>
+							{props.undone ? t("memoryPage.v2.tidy.revertedLabel") : t("memoryPage.v2.modeB.undoBtn")}
+						</V2Button>
+					</div>
+				}
+			>
+				{t("memoryPage.v2.modeB.resultSummary", {
+					md: props.result.copiedMarkdown,
+					canvas: props.result.copiedCanvas,
+					attachments: props.result.copiedAttachments,
+					runs: props.result.generatedRuns,
+					indexes: props.result.generatedIndexes,
+				})}
+			</InlineBanner>
+			{errors.length > 0 && (
+				<InlineBanner
+					tone="err"
+					title={t("memoryPage.v2.modeB.resultErrorsTitle", { count: errors.length })}
+					testId="v2-kn-modeb-result-errors"
+				>
+					<ul className="v2-kn-modeb-list">
+						{errors.map((err) => (
+							<li key={`${err.path}-${err.error}`} className="v2-kn-mono">
+								{err.path}: {err.error}
+							</li>
+						))}
+					</ul>
+				</InlineBanner>
+			)}
+		</>
 	);
 }
 
@@ -185,33 +260,21 @@ export function ModeBMigrationTab({ cwd, initialSourceVault = "", onMutated }: M
 						slugDrafts={s.slugDrafts}
 						slugDirty={s.slugDirty}
 						busy={s.busy}
+						applied={s.result !== null}
 						canvasDiffs={s.result?.canvasResults ?? s.plan.canvasDiffs ?? []}
 						dataviewRewrites={s.result?.dataviewSummary?.dqlRewrites ?? s.plan.dataviewRewrites ?? []}
 						manualReviewItems={s.result?.dataviewSummary?.manualReviewItems ?? s.plan.manualReviewItems ?? []}
 						onSlugChange={s.updateSlug}
 						onReplan={() => s.runPlan(s.slugDrafts)}
 					/>
-					<div className="v2-kn-modeb-confirm">
-						<label className="v2-kn-check-label">
-							<input
-								type="checkbox"
-								checked={s.confirmed}
-								disabled={s.busy}
-								onChange={(e) => s.setConfirmed(e.target.checked)}
-								data-testid="v2-kn-modeb-confirm-check"
-							/>
-							<span>{t("memoryPage.v2.modeB.confirmCheck")}</span>
-						</label>
-						<V2Button
-							size="sm"
-							variant="primary"
-							disabled={s.busy || !s.confirmed}
-							onClick={s.runApply}
-							data-testid="v2-kn-modeb-apply-btn"
-						>
-							{t("memoryPage.v2.modeB.applyBtn")}
-						</V2Button>
-					</div>
+					<ModeBConfirmBar
+						confirmed={s.confirmed}
+						busy={s.busy}
+						slugDirty={s.slugDirty}
+						planStale={s.planStale}
+						onConfirmedChange={s.setConfirmed}
+						onApply={s.runApply}
+					/>
 				</>
 			)}
 			{s.result && (

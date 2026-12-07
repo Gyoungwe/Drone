@@ -1,5 +1,10 @@
 /* Mode B 异构库纯知识迁移向导与预览表样式（全语义 Token，MWG responsive-table + @container）。 */
 
+.v2-kn-tidy-shell {
+	container-type: inline-size;
+	min-inline-size: 0;
+}
+
 .v2-kn-modeb {
 	display: flex;
 	flex-direction: column;
@@ -179,6 +184,13 @@
 	overflow-wrap: anywhere;
 }
 
+pre.v2-kn-modeb-code {
+	margin: 0;
+	white-space: pre-wrap;
+	overflow-x: auto;
+	max-block-size: 180px;
+}
+
 .v2-kn-modeb-confirm {
 	display: flex;
 	align-items: center;
@@ -189,6 +201,17 @@
 	border: 1px solid var(--color-border);
 	border-radius: var(--radius-lg);
 	background: var(--color-canvas);
+}
+
+@container (width < 460px) {
+	.v2-kn-tidy-tabs {
+		gap: var(--space-3);
+	}
+
+	.v2-kn-tidy-tabs .v2-utab {
+		font-size: 12.5px;
+		min-block-size: 40px;
+	}
 }
 
 @container (width < 520px) {

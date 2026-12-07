@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactNode, useRef } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef } from "react";
 import "./primitives-nav.css";
 
 export interface UnderlineTabItem<T extends string = string> {
@@ -27,6 +27,14 @@ export function UnderlineTabs<T extends string = string>({
 	testId,
 }: UnderlineTabsProps<T>) {
 	const listRef = useRef<HTMLDivElement>(null);
+
+	useEffect(() => {
+		if (!value) return;
+		const active = listRef.current?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]');
+		if (active && typeof active.scrollIntoView === "function") {
+			active.scrollIntoView({ block: "nearest", inline: "nearest" });
+		}
+	}, [value]);
 
 	const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
 		const enabled = tabs.map((tab, i) => ({ tab, i })).filter((entry) => !entry.tab.disabled);
