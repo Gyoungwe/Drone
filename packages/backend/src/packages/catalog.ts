@@ -69,7 +69,10 @@ export interface CatalogQuery {
 }
 
 /** 抓取 pi.dev 社区包目录（服务端搜索/过滤/分页） */
-export async function fetchPackageCatalog(q: CatalogQuery): Promise<CatalogSearchResult> {
+export async function fetchPackageCatalog(
+	q: CatalogQuery,
+	fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<CatalogSearchResult> {
 	const url = new URL(CATALOG_BASE);
 	const query = q.query?.trim();
 	if (query) url.searchParams.set("name", query);
@@ -78,7 +81,7 @@ export async function fetchPackageCatalog(q: CatalogQuery): Promise<CatalogSearc
 	if (page > 1) url.searchParams.set("page", String(page));
 
 	log.info("fetch catalog", url.toString());
-	const res = await fetch(url, {
+	const res = await fetchImpl(url.toString(), {
 		headers: { "User-Agent": "drone", Accept: "text/html" },
 		signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
 	});

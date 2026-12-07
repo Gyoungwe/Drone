@@ -279,3 +279,28 @@ describe("resolveSkillRepository ancestor and frontmatter fallbacks", () => {
 		).toBeUndefined();
 	});
 });
+
+describe("resolveSkillRepository official research packs", () => {
+	it("maps unpinned skills installed under <agentDir>/skills/research-packs/<sourceId>/ to their official GitHub repo", () => {
+		const homeDir = makeTempDir("drone-skill-home-");
+		const agentDir = join(homeDir, ".pi", "agent");
+		const skillDir = join(
+			agentDir,
+			"skills",
+			"research-packs",
+			"bioskills",
+			"metagenomics",
+			"brand-new-skill",
+		);
+		mkdirSync(skillDir, { recursive: true });
+		const filePath = join(skillDir, "SKILL.md");
+		writeFileSync(filePath, "---\nname: brand-new-skill\ndescription: Upstream bioSkill\n---\n");
+
+		expect(
+			resolveSkillRepository({ name: "brand-new-skill", filePath, source: "local" }, { homeDir, agentDir }),
+		).toEqual({
+			repository: "https://github.com/GPTomics/bioSkills",
+			path: "metagenomics/brand-new-skill/SKILL.md",
+		});
+	});
+});

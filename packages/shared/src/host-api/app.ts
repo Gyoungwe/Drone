@@ -2,7 +2,11 @@ import { Type } from "typebox";
 import type { HostFileAction } from "../file-actions";
 import type { PreviewKind } from "../file-types";
 import type { BioEnvBootstrapRequest, BioEnvBootstrapResult, HostEnvironment } from "../host-env";
-import type { ResearchSkillUpdateState } from "../research-skill-update";
+import {
+	BUILTIN_RESEARCH_SKILL_SOURCE_IDS,
+	type BuiltinResearchSkillSource,
+	type ResearchSkillUpdateState,
+} from "../research-skill-update";
 import type { AppInfo, SavedTabs, UiState } from "../session";
 import type {
 	SkillRepositoryAddInput,
@@ -112,6 +116,18 @@ const KnowledgeVaultConfigSchema = Type.Object(
 	{ additionalProperties: false },
 );
 
+const OptionalResearchSkillSourceArgs = Type.Union([
+	Type.Tuple([]),
+	Type.Tuple([
+		Type.Union([
+			Type.Unsafe<BuiltinResearchSkillSource>(
+				Type.Union(BUILTIN_RESEARCH_SKILL_SOURCE_IDS.map((id) => Type.Literal(id))),
+			),
+			Type.Undefined(),
+		]),
+	]),
+]);
+
 export const AppContract = defineDomain("app", {
 	methods: {
 		getInfo: {
@@ -217,8 +233,8 @@ export const AppContract = defineDomain("app", {
 			args: Type.Tuple([]),
 			result: Type.Unsafe<ResearchSkillUpdateState>({ type: "object" }),
 		},
-		checkResearchSkills: { args: Type.Tuple([]), result: Type.Void() },
-		updateResearchSkills: { args: Type.Tuple([]), result: Type.Void() },
+		checkResearchSkills: { args: OptionalResearchSkillSourceArgs, result: Type.Void() },
+		updateResearchSkills: { args: OptionalResearchSkillSourceArgs, result: Type.Void() },
 		restartForResearchSkills: { args: Type.Tuple([]), result: Type.Void() },
 		listSkillRepositories: { args: Type.Tuple([]), result: SkillRepositoryListSchema },
 		previewSkillUrl: {
@@ -348,10 +364,10 @@ export interface AppApi {
 	onUpdateEvent(cb: (state: UpdateState) => void): () => void;
 	/** 读取官方 Nature/Scientific 技能包当前本地安装状态（不联网） */
 	getResearchSkillStatus(): Promise<ResearchSkillUpdateState>;
-	/** 用户显式检查内置 Nature/Scientific 技能包更新；状态经事件推送 */
-	checkResearchSkills(): Promise<void>;
-	/** 用户显式下载并安装/更新 Nature/Scientific 技能包至 Pi 原生 skills 目录 */
-	updateResearchSkills(): Promise<void>;
+	/** 用户显式检查内置科研技能包更新（可指定单个来源）；状态经事件推送 */
+	checkResearchSkills(sourceId?: BuiltinResearchSkillSource): Promise<void>;
+	/** 用户显式下载并安装/更新内置科研技能包至 Pi 原生 skills 目录（可指定单个来源） */
+	updateResearchSkills(sourceId?: BuiltinResearchSkillSource): Promise<void>;
 	/** 重启应用以载入已安装的研究技能包 */
 	restartForResearchSkills(): Promise<void>;
 	/** 订阅内置研究技能更新状态 */

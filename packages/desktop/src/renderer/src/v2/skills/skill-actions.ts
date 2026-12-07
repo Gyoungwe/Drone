@@ -195,7 +195,7 @@ export async function updateSkillItem(item: CapItem): Promise<boolean> {
 	if (target.kind === "repo") {
 		await pi.updateSkillRepository(target.repoId);
 	} else if (target.kind === "official") {
-		await pi.updateResearchSkills();
+		await (target.sourceId ? pi.updateResearchSkills(target.sourceId) : pi.updateResearchSkills());
 	} else {
 		await pi.updateInstalledSkill({
 			name: item.name,

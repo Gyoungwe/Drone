@@ -1,5 +1,9 @@
-import type { LoadedSkill, SkillRepositoryRecord } from "@drone/shared";
-import { DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES, researchSkillProfile } from "@drone/shared";
+import type { BuiltinResearchSkillSource, LoadedSkill, SkillRepositoryRecord } from "@drone/shared";
+import {
+	BUILTIN_RESEARCH_SKILL_SOURCE_IDS,
+	DRONE_BUILTIN_PLUGIN_PACKAGE_NAMES,
+	researchSkillProfile,
+} from "@drone/shared";
 import type { useT } from "../../i18n";
 import type { SkillUpdateTarget } from "./capability-items";
 
@@ -100,8 +104,22 @@ export function resolveSkillUpdate(
 			repoId: matchedRepo.id,
 			repoLabel: formatRepoDisplay(repoUrl ?? matchedRepo.source),
 		};
-	if (researchSkillProfile(skill.name))
-		return { kind: "official", repoLabel: formatRepoDisplay(repoUrl ?? skill.name) };
+	const packMatch = skill.path.replaceAll("\\", "/").match(/\/skills\/research-packs\/([^/]+)\//u);
+	if (packMatch?.[1] && (BUILTIN_RESEARCH_SKILL_SOURCE_IDS as readonly string[]).includes(packMatch[1])) {
+		return {
+			kind: "official",
+			sourceId: packMatch[1] as BuiltinResearchSkillSource,
+			repoLabel: formatRepoDisplay(repoUrl ?? skill.name),
+		};
+	}
+	const profile = researchSkillProfile(skill.name);
+	if (profile) {
+		return {
+			kind: "official",
+			...(profile.source !== "academic" ? { sourceId: profile.source } : {}),
+			repoLabel: formatRepoDisplay(repoUrl ?? skill.name),
+		};
+	}
 	if (!repoUrl || !GITHUB_REPO_RE.test(repoUrl)) return undefined;
 	return /\/(?:\.agents|\.pi\/agent)\/skills\//u.test(skill.path.replaceAll("\\", "/"))
 		? { kind: "github", skillPath: skill.path, repoUrl, repoLabel: formatRepoDisplay(repoUrl) }

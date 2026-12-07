@@ -1,3 +1,5 @@
+import { SessionsContract } from "@drone/shared";
+import { Check } from "typebox/value";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /** window.pi 的 mock：settings store 经 getPi() 访问，测试环境无 preload 注入 */
@@ -58,7 +60,13 @@ describe("settings store", () => {
 
 	it("loads skills for an empty workspace without requiring a real session", async () => {
 		await useSettingsStore.getState().refresh();
-		expect(piMock.listSlashCommandsForCwd).toHaveBeenCalledWith(undefined);
+		expect(piMock.listSlashCommandsForCwd).toHaveBeenCalledWith();
+		expect(
+			Check(
+				SessionsContract.methods.listSlashCommandsForCwd.args,
+				piMock.listSlashCommandsForCwd.mock.calls[0],
+			),
+		).toBe(true);
 		expect(useSettingsStore.getState().skills).toMatchObject([{ name: "research-vault" }]);
 	});
 });

@@ -1,6 +1,6 @@
 import { isSubagentPackage } from "@drone/shared";
-import { describe, expect, it } from "vitest";
-import { decodeHtmlEntities, parseCatalogHtml } from "../src/packages/catalog";
+import { describe, expect, it, vi } from "vitest";
+import { decodeHtmlEntities, fetchPackageCatalog, parseCatalogHtml } from "../src/packages/catalog";
 
 /** 按 pi.dev/packages 真实卡片结构构造的精简 fixture（字段位置/类名与线上一致） */
 function card(attrs: string, body: string): string {
@@ -100,5 +100,16 @@ describe("decodeHtmlEntities", () => {
 		expect(decodeHtmlEntities("a &amp; b &lt;c&gt; &quot;q&quot; &#39;s&#39; &nbsp;x")).toBe(
 			`a & b <c> "q" 's'  x`,
 		);
+	});
+});
+
+describe("fetchPackageCatalog", () => {
+	it("forwards requests through an injected fetchImpl", async () => {
+		const fetchImpl = vi.fn(async () => new Response(FIXTURE, { status: 200 }));
+		const result = await fetchPackageCatalog({ type: "extension", page: 1 }, fetchImpl);
+		expect(fetchImpl).toHaveBeenCalledOnce();
+		expect(String(fetchImpl.mock.calls[0]?.[0])).toBe("https://pi.dev/packages?type=extension");
+		expect(result.packages).toHaveLength(3);
+		expect(result.total).toBe(5472);
 	});
 });

@@ -106,10 +106,10 @@ describe("V2 skills — unified built-in upstream repos, storage paths & custom 
 		expect(pi.checkResearchSkills).not.toHaveBeenCalled();
 
 		fireEvent.click(natureRow.getByRole("button", { name: "检查更新" }));
-		await waitFor(() => expect(pi.checkResearchSkills).toHaveBeenCalledOnce());
+		await waitFor(() => expect(pi.checkResearchSkills).toHaveBeenCalledWith("nature"));
 
 		fireEvent.click(natureRow.getByRole("button", { name: "安装" }));
-		await waitFor(() => expect(pi.updateResearchSkills).toHaveBeenCalledOnce());
+		await waitFor(() => expect(pi.updateResearchSkills).toHaveBeenCalledWith("nature"));
 	});
 
 	it("shows Skill and MCP storage path hints in page header and opens paths on click", async () => {

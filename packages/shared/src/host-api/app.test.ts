@@ -74,3 +74,14 @@ describe("AppContract", () => {
 		expect(channelOf(AppContract, "researchSkillUpdateEvent")).toBe("skillPacks:updateEvent");
 	});
 });
+
+describe("AppContract research skill args", () => {
+	it("accepts optional single research skill sourceId while rejecting unknown IDs", () => {
+		expect(Check(AppContract.methods.checkResearchSkills.args, ["bioskills"])).toBe(true);
+		expect(Check(AppContract.methods.checkResearchSkills.args, [undefined])).toBe(true);
+		expect(Check(AppContract.methods.checkResearchSkills.args, ["unknown-source"])).toBe(false);
+		expect(Check(AppContract.methods.updateResearchSkills.args, [])).toBe(true);
+		expect(Check(AppContract.methods.updateResearchSkills.args, ["bioskills"])).toBe(true);
+		expect(Check(AppContract.methods.updateResearchSkills.args, ["unknown-source"])).toBe(false);
+	});
+});

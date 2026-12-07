@@ -1,4 +1,5 @@
 import type {
+	BuiltinResearchSkillSource,
 	ConfiguredPackageInfo,
 	InstitutionalStatus,
 	KnowledgeVaultConfig,
@@ -50,7 +51,7 @@ export type RemoveAction =
 	| { kind: "mcp"; name: string };
 export type SkillUpdateTarget =
 	| { kind: "repo"; repoId: string; repoLabel: string }
-	| { kind: "official"; repoLabel: string }
+	| { kind: "official"; sourceId?: BuiltinResearchSkillSource; repoLabel: string }
 	| { kind: "github"; skillPath: string; repoUrl: string; repoLabel: string };
 
 export interface CapItem {
@@ -85,7 +86,14 @@ export interface CapItem {
 	remove?: RemoveAction;
 	repoId?: string;
 	repoUpdateAvailable?: boolean;
-	builtinPack?: { id: string; installed: boolean; updateAvailable: boolean; busy: boolean };
+	builtinPack?: {
+		id: BuiltinResearchSkillSource;
+		installed: boolean;
+		updateAvailable: boolean;
+		busy: boolean;
+		busyPhase?: "checking" | "downloading";
+		percent?: number;
+	};
 	briefInput?: ResourceBriefInput;
 	brief?: string;
 }

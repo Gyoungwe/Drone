@@ -1,5 +1,9 @@
 import { createLogger } from "@drone/backend";
-import type { ResearchSkillSource, ResearchSkillUpdateState } from "@drone/shared";
+import type {
+	BuiltinResearchSkillSource,
+	ResearchSkillSource,
+	ResearchSkillUpdateState,
+} from "@drone/shared";
 import {
 	createResearchSkillUpdater,
 	OFFICIAL_RESEARCH_SKILL_SOURCES,
@@ -8,6 +12,7 @@ import {
 } from "@gyoungwe/drone-harness/research-skills";
 import { app } from "electron";
 import { readSkillRepositoryInstall } from "./skill-repositories";
+import { systemFetch } from "./system-fetch";
 
 const log = createLogger("research-skill-updater");
 
@@ -18,10 +23,12 @@ const bridgeState: {
 	updater: ResearchSkillUpdater | null;
 	lastState: ResearchSkillUpdateState | null;
 	listeners: Set<Listener>;
+	onPacksChanged: (() => Promise<void>) | null;
 } = {
 	updater: null,
 	lastState: null,
 	listeners: new Set(),
+	onPacksChanged: null,
 };
 
 function emit(state: ResearchSkillUpdateState): void {
@@ -34,12 +41,32 @@ function toPublicState(event: ResearchSkillUpdaterEvent): ResearchSkillUpdateSta
 	return event;
 }
 
-export function configureResearchSkillUpdater(options: { agentDir: string; userDataDir: string }): void {
+export function configureResearchSkillUpdater(options: {
+	agentDir: string;
+	userDataDir: string;
+	onPacksChanged?: () => Promise<void>;
+}): void {
 	bridgeState.lastState = null;
+	if (options.onPacksChanged !== undefined) {
+		bridgeState.onPacksChanged = options.onPacksChanged;
+	}
 	bridgeState.updater = createResearchSkillUpdater({
 		agentDir: options.agentDir,
+		fetchImpl: systemFetch,
 		onEvent: (event) => emit(toPublicState(event)),
+		onPacksChanged: async () => {
+			if (!bridgeState.onPacksChanged) return;
+			try {
+				await bridgeState.onPacksChanged();
+			} catch (error) {
+				log.warn("session reload after research skill update failed", error);
+			}
+		},
 	});
+}
+
+export function setResearchSkillReloadHandler(handler: (() => Promise<void>) | null): void {
+	bridgeState.onPacksChanged = handler;
 }
 
 export function onResearchSkillUpdateState(cb: Listener): () => void {
@@ -85,14 +112,14 @@ export function readResearchSkillPackInstall(userDataDir: string): {
 	};
 }
 
-export async function checkResearchSkillUpdates(): Promise<void> {
+export async function checkResearchSkillUpdates(sourceId?: BuiltinResearchSkillSource): Promise<void> {
 	if (!bridgeState.updater) return;
-	await bridgeState.updater.checkUpdates();
+	await bridgeState.updater.checkUpdates(sourceId ? [sourceId] : undefined);
 }
 
-export async function updateResearchSkills(): Promise<void> {
+export async function updateResearchSkills(sourceId?: BuiltinResearchSkillSource): Promise<void> {
 	if (!bridgeState.updater) return;
-	await bridgeState.updater.updatePacks();
+	await bridgeState.updater.updatePacks(sourceId ? [sourceId] : undefined);
 }
 
 export function restartForResearchSkills(): void {

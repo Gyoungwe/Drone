@@ -12,6 +12,8 @@ export interface OfficialResearchSkillSource {
 	readonly repository: string;
 	readonly defaultLicense: string;
 	readonly licenseFiles: readonly string[];
+	/** Whether this source is included in default all-source checks/updates (defaults to true). */
+	readonly active?: boolean;
 	/** Whitelisted path prefixes for SKILL.md discovery (defaults to `["skills/"]`). */
 	readonly allowedPathPrefixes?: readonly string[];
 	/** Skill names explicitly excluded from this source (e.g. non-bio or superseded skills). */
@@ -39,6 +41,7 @@ export const OFFICIAL_RESEARCH_SKILL_SOURCES: readonly OfficialResearchSkillSour
 		id: "anthropic-office",
 		repository: "anthropics/skills",
 		defaultLicense: "Apache-2.0",
+		active: false,
 		licenseFiles: [
 			"skills/docx/LICENSE.txt",
 			"skills/xlsx/LICENSE.txt",

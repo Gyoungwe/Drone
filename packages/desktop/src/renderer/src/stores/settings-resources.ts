@@ -26,11 +26,9 @@ export function skillsFromSlashCommands(commands: readonly SlashCommandInfo[]): 
 export async function loadDraftSkills(cwd: string | undefined): Promise<LoadedSkill[]> {
 	try {
 		const commands = await new Promise<SlashCommandInfo[]>((resolve, reject) => {
-			const timer = setTimeout(() => reject(new Error("Timed out while loading skills")), 5_000);
-			getPi()
-				.listSlashCommandsForCwd(cwd)
-				.then(resolve, reject)
-				.finally(() => clearTimeout(timer));
+			const timer = setTimeout(() => reject(new Error("Timed out while loading skills")), 15_000);
+			const request = cwd ? getPi().listSlashCommandsForCwd(cwd) : getPi().listSlashCommandsForCwd();
+			request.then(resolve, reject).finally(() => clearTimeout(timer));
 		});
 		return skillsFromSlashCommands(commands);
 	} catch (error) {

@@ -1,5 +1,6 @@
 import { Check } from "typebox/value";
 import { describe, expect, it } from "vitest";
+import { MCP_PRESETS } from "../mcp-presets";
 import { channelOf } from "./define";
 import { McpContract } from "./mcp";
 
@@ -68,5 +69,20 @@ describe("McpContract", () => {
 		).toBe(false);
 		const receipt = { manifestUrl: url, finalUrl: url, sha256, server, configPath: "/tmp/mcp.json", config };
 		expect(Check(McpContract.methods.addFromManifest.result, receipt)).toBe(true);
+	});
+
+	it("accepts all 14 MCP presets including the 6 bio presets and rejects unknown IDs", () => {
+		const ids = MCP_PRESETS.map((preset) => preset.id);
+		expect(ids).toHaveLength(14);
+		for (const bioId of ["biomcp", "tooluniverse", "pubmed", "jupyter", "r-mcptools", "galaxy"]) {
+			expect(ids).toContain(bioId);
+		}
+		for (const id of ids) {
+			expect(Check(McpContract.methods.addPreset.args, [id])).toBe(true);
+		}
+		expect(Check(McpContract.methods.addPreset.args, ["unknown-mcp"])).toBe(false);
+		expect(Check(McpContract.methods.addPreset.args, [])).toBe(false);
+		expect(Check(McpContract.methods.addPreset.args, ["biomcp", "extra"])).toBe(false);
+		expect(Check(McpContract.methods.addPreset.args, [123])).toBe(false);
 	});
 });

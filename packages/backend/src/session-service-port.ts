@@ -56,4 +56,6 @@ export interface SessionServicePort extends Omit<SessionsApi, "replySubagentSupe
 	listActiveSessionRuntime(): Array<{ sessionId: string; streaming: boolean; compacting: boolean }>;
 	getPendingPermissionRequests(): PermissionRequest[];
 	checkSessionWritable(sessionId: string): "ok" | "not_found" | "read_only";
+	/** Reload idle sessions' resource loaders after user-level skills or MCP config changes. */
+	reloadMcpSessions?(cwd?: string): Promise<void>;
 }

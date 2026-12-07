@@ -98,7 +98,7 @@ function useSkillsModel(page: ReturnType<typeof usePageState>) {
 	const catalog = useExtensionCatalog(page.tab === "recommended");
 	useDrawerRequest(page.setCategory, page.setPanel);
 	const { sources } = data;
-	const builtinRepos = useBuiltinSkillRepoItems(language, () => void data.refresh());
+	const builtinRepos = useBuiltinSkillRepoItems(language, data.refresh);
 	const built = useMemo(() => buildInstalled(sources, t), [sources, t]);
 	const briefedInstalled = useResourceBriefs(built, !data.loading);
 	const installed = useMemo(
