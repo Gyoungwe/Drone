@@ -12,7 +12,7 @@ import { MemorySortBar } from "./MemorySortBar";
 import { loadConsolidationSnapshot, saveConsolidationSnapshot } from "./memory-consolidate";
 import { useMemorySort } from "./memory-sort";
 import type { KnView } from "./use-kn-view";
-import { useMemorySourceSearch } from "./use-memory-layer";
+import { entryKey, useMemorySourceSearch } from "./use-memory-layer";
 
 /** 记忆层（真实数据）：本项目与全局两层，支持主题分组/时间流切换、零碎记忆归并整理与快照恢复。 */
 
@@ -43,12 +43,16 @@ function useMemoryLayerState(memory: KnView["memory"]) {
 	const [consolidateOpen, setConsolidateOpen] = useState(false);
 	const [restoring, setRestoring] = useState(false);
 	const [hasSnapshot, setHasSnapshot] = useState(() => loadConsolidationSnapshot(memory.cwd) !== null);
-	useEffect(() => {
-		setHasSnapshot(loadConsolidationSnapshot(memory.cwd) !== null);
-	}, [memory.cwd]);
 	const [sourceKind, setSourceKind] = useState<MemorySourceKind | "">("");
 	const [sourceRef, setSourceRef] = useState("");
 	const sourceSearch = useMemorySourceSearch(memory.cwd);
+	const clearSourceSearch = sourceSearch.clear;
+	useEffect(() => {
+		setHasSnapshot(loadConsolidationSnapshot(memory.cwd) !== null);
+		setSourceKind("");
+		setSourceRef("");
+		clearSourceSearch();
+	}, [memory.cwd, clearSourceSearch]);
 	const close = () => setEditor(null);
 	const after = (done: Promise<boolean>) => void done.then((ok) => ok && close());
 	const runSourceSearch = (kind: MemorySourceKind | "", ref: string) =>
@@ -138,6 +142,13 @@ export function MemoryLayer({ view }: { view: KnView }) {
 	const memory = view.memory;
 	const st = useMemoryLayerState(memory);
 	const allEntries = [...(memory.project ?? []), ...memory.global];
+	const selectedKey = view.inspectedMemory ? entryKey(view.inspectedMemory) : null;
+	const { pendingSourcePick, clearPendingSourcePick } = view;
+	useEffect(() => {
+		if (!pendingSourcePick) return;
+		st.pickSource(pendingSourcePick);
+		clearPendingSourcePick();
+	}, [pendingSourcePick, clearPendingSourcePick, st.pickSource]);
 	return (
 		<>
 			<MemoryLayerBar
@@ -179,6 +190,8 @@ export function MemoryLayer({ view }: { view: KnView }) {
 					items={st.sourceSearch.results}
 					total={st.sourceSearch.results.length}
 					memory={memory}
+					selectedKey={selectedKey}
+					onSelect={view.selectMemory}
 					onEdit={(entry) => st.setEditor({ kind: "edit", entry })}
 					onPickSource={st.pickSource}
 					action={

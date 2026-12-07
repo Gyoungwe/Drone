@@ -24,6 +24,7 @@ export interface NavState {
 	selectedWikiId: string;
 	hoveredWikiId: string | null;
 	selectedDocId: string | null;
+	selectedMemoryKey: string | null;
 	readingDocId: string | null;
 	highlight: boolean;
 	comfort: boolean;
@@ -47,6 +48,7 @@ function initialNav(layer: CognitiveLayer): NavState {
 		selectedWikiId: "",
 		hoveredWikiId: null,
 		selectedDocId: null,
+		selectedMemoryKey: null,
 		readingDocId: null,
 		highlight: true,
 		comfort: false,

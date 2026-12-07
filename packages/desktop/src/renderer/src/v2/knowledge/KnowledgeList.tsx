@@ -40,7 +40,10 @@ function DocRow({ view, doc }: { view: KnView; doc: KbDocument }) {
 				className="v2-kn-doc-hit"
 				aria-label={doc.title}
 				aria-pressed={selected}
-				onClick={() => view.patch({ selectedDocId: doc.id })}
+				onClick={() => {
+					view.patch({ selectedDocId: doc.id });
+					view.openSide();
+				}}
 				onDoubleClick={() => actions.openReader(doc.id)}
 			/>
 			<div className="v2-kn-doc-main">

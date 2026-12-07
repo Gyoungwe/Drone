@@ -22,6 +22,7 @@ import "./knowledge-pdf.css";
 import "./knowledge-graph.css";
 import "./knowledge-svg.css";
 import "./knowledge-panels.css";
+import "./knowledge-memory-inspector.css";
 import "./knowledge-vault-ui.css";
 import "./knowledge-mode-b.css";
 import "./knowledge-deep-tidy.css";
@@ -45,6 +46,8 @@ export function KnowledgeMemoryView({ initialLayer = "wiki" }: { initialLayer?: 
 			testId="knowledge-memory-view"
 			className="v2-kn"
 			sideLabel={t("memoryPage.v2.inspector.label")}
+			sideOpen={view.sideOpen}
+			onSideOpenChange={view.setSideOpen}
 			sideHeader={<InspectorHeader view={view} />}
 			side={<InspectorBody view={view} />}
 		>

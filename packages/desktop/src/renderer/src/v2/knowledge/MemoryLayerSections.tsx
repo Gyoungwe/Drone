@@ -27,6 +27,8 @@ export function MemorySection({
 	items,
 	total,
 	memory,
+	selectedKey,
+	onSelect,
 	onEdit,
 	onPickSource,
 	action,
@@ -35,6 +37,8 @@ export function MemorySection({
 	items: readonly MemoryEntryView[];
 	total: number;
 	memory: MemoryLayerData;
+	selectedKey?: string | null;
+	onSelect?: (entry: MemoryEntryView) => void;
 	onEdit: (entry: MemoryEntryView) => void;
 	onPickSource?: (source: MemorySource) => void;
 	action?: React.ReactNode;
@@ -59,6 +63,8 @@ export function MemorySection({
 							entry={entry}
 							bots={page.bots}
 							busy={page.busy}
+							selected={selectedKey === entryKey(entry)}
+							onSelect={onSelect ? () => onSelect(entry) : undefined}
 							onEdit={() => onEdit(entry)}
 							onDelete={() => onDelete(entry)}
 							onPickSource={onPickSource}
@@ -123,11 +129,15 @@ function ClearButton({ memory }: { memory: MemoryLayerData }) {
 function MemoryLayers({
 	memory,
 	query,
+	selectedKey,
+	onSelect,
 	onEdit,
 	onPickSource,
 }: {
 	memory: MemoryLayerData;
 	query: string;
+	selectedKey: string | null;
+	onSelect: (e: MemoryEntryView) => void;
 	onEdit: (e: MemoryEntryView) => void;
 	onPickSource: (source: MemorySource) => void;
 }) {
@@ -142,6 +152,8 @@ function MemoryLayers({
 					items={project.filter((entry) => matchesQuery(entry, query))}
 					total={project.length}
 					memory={memory}
+					selectedKey={selectedKey}
+					onSelect={onSelect}
 					onEdit={onEdit}
 					onPickSource={onPickSource}
 					action={<ClearButton memory={memory} />}
@@ -154,6 +166,8 @@ function MemoryLayers({
 				items={global.filter((entry) => matchesQuery(entry, query))}
 				total={global.length}
 				memory={memory}
+				selectedKey={selectedKey}
+				onSelect={onSelect}
 				onEdit={onEdit}
 				onPickSource={onPickSource}
 			/>
@@ -172,6 +186,7 @@ export function MemoryBody({
 }) {
 	const t = useT();
 	const { page } = view.memory;
+	const selectedKey = view.inspectedMemory ? entryKey(view.inspectedMemory) : null;
 	if (page.loadError)
 		return (
 			<p className="v2-kn-memory-error" role="alert">
@@ -183,6 +198,13 @@ export function MemoryBody({
 		);
 	if (!page.entries) return <p className="v2-kn-faint">{t("memoryPage.loading")}</p>;
 	return (
-		<MemoryLayers memory={view.memory} query={view.nav.query} onEdit={onEdit} onPickSource={onPickSource} />
+		<MemoryLayers
+			memory={view.memory}
+			query={view.nav.query}
+			selectedKey={selectedKey}
+			onSelect={view.selectMemory}
+			onEdit={onEdit}
+			onPickSource={onPickSource}
+		/>
 	);
 }

@@ -1,8 +1,11 @@
+import { cleanBotText } from "../../components/bots/BotText";
 import { useT } from "../../i18n";
 import { V2Button } from "../primitives";
 import { GroupHead, MemoryQuote, pickAll, TrashButton, WikiChip } from "./KnParts";
+import { MemoryInspectorPane } from "./MemoryInspectorPane";
 import type { KbDocument, WikiNode } from "./types";
 import type { KnView } from "./use-kn-view";
+import { entryKey } from "./use-memory-layer";
 
 /** 右侧关联溯源栏：选中资料时看出处、抽取的词条与提炼的记忆；否则看当前词条的定义、链接、出处与记忆。 */
 
@@ -174,20 +177,63 @@ function WikiInspector({ view, node }: { view: KnView; node: WikiNode }) {
 
 export function InspectorHeader({ view }: { view: KnView }) {
 	const t = useT();
+	const isMemory = view.nav.layer === "memory";
+	const mem = view.inspectedMemory;
 	const { inspectedDoc: doc, inspectedWiki: wiki } = view.derived;
-	const dot = doc ? "accent" : wiki?.solidified ? "ok" : "accent";
+	const dot = isMemory
+		? mem?.claim === "fact"
+			? "ok"
+			: "accent"
+		: doc
+			? "accent"
+			: wiki?.solidified
+				? "ok"
+				: "accent";
+	const memScope = mem
+		? t(mem.layer === "project" ? "memoryPage.layer.projectShort" : "memoryPage.layer.global")
+		: "";
+	const title = isMemory
+		? mem
+			? `${memScope} · ${cleanBotText(mem.title, true)}`
+			: t("memoryPage.v2.inspector.memoryTitle")
+		: doc
+			? doc.title
+			: wiki
+				? `[[${wiki.slug}]]`
+				: t("memoryPage.v2.inspector.label");
+	const badge = isMemory ? t("memoryPage.v2.inspector.memoryTitle") : t("memoryPage.v2.inspector.sync");
 	return (
 		<>
-			<div className="v2-kn-aside-title">
+			<div className="v2-kn-aside-title" title={title}>
 				<span className="v2-kn-legend-dot" data-dot={dot} />
-				<span>{doc ? doc.title : `[[${wiki?.slug ?? ""}]]`}</span>
+				<span>{title}</span>
 			</div>
-			<span className="v2-kn-aside-sync">{t("memoryPage.v2.inspector.sync")}</span>
+			<span className="v2-kn-aside-sync">{badge}</span>
 		</>
 	);
 }
 
 export function InspectorBody({ view }: { view: KnView }) {
+	const t = useT();
+	if (view.nav.layer === "memory") {
+		const entry = view.inspectedMemory;
+		return (
+			<div className="v2-kn-aside-body">
+				{entry ? (
+					<MemoryInspectorPane
+						key={entryKey(entry)}
+						entry={entry}
+						memory={view.memory}
+						onPickSource={view.pickMemorySource}
+					/>
+				) : (
+					<p className="v2-kn-mem-empty" data-testid="v2-kn-mem-empty">
+						{t("memoryPage.v2.inspector.memoryEmpty")}
+					</p>
+				)}
+			</div>
+		);
+	}
 	const { inspectedDoc: doc, inspectedWiki: wiki } = view.derived;
 	return (
 		<div className="v2-kn-aside-body">

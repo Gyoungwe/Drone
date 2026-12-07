@@ -11,8 +11,8 @@ import type {
 	SkillRepositoryRecord,
 	ZoteroStatus,
 } from "@drone/shared";
-import { isNonBioDefaultHiddenSkill, npmPackageName } from "@drone/shared";
-import type { MessageKey, useT } from "../../i18n";
+import { isNonBioDefaultHiddenSkill, MCP_PRESETS, npmPackageName } from "@drone/shared";
+import type { Language, MessageKey, useT } from "../../i18n";
 import type { BotRow } from "../../stores/bots";
 import { type AssignContext, type Assignment, isLit } from "./assignment";
 import {
@@ -96,6 +96,7 @@ export interface CapItem {
 	};
 	briefInput?: ResourceBriefInput;
 	brief?: string;
+	searchText?: string;
 }
 
 export interface CapSources {
@@ -176,7 +177,9 @@ function skillItems(src: CapSources, t: T): CapItem[] {
 	];
 }
 
-function mcpItems(src: CapSources, t: T): CapItem[] {
+const MCP_PRESET_BY_NAME = new Map(MCP_PRESETS.map((preset) => [preset.name, preset]));
+
+function mcpItems(src: CapSources, t: T, language: Language): CapItem[] {
 	const status = new Map((src.mcpStatus?.servers ?? []).map((s) => [s.name, s]));
 	return (src.mcpConfig?.servers ?? []).map((server) => {
 		const live = status.get(server.name);
@@ -184,12 +187,21 @@ function mcpItems(src: CapSources, t: T): CapItem[] {
 			? t("skillsConnections.v2.mcpDisabled")
 			: t("skillsConnections.v2.mcpTools", { count: live?.toolCount ?? 0 });
 		const scopeLabel = scopeText(server.scope === "project", t);
+		const preset = MCP_PRESET_BY_NAME.get(server.name);
+		const presetLabel = preset?.label[language];
+		const description = presetLabel
+			? `${presetLabel} · ${state} · ${scopeLabel}`
+			: `${state} · ${scopeLabel}`;
+		const searchText = preset
+			? `${preset.label.zh} ${preset.label.en} ${preset.description.zh} ${preset.description.en} ${preset.packageName}`
+			: undefined;
 		return {
 			id: `mcp:${server.name}`,
 			category: "mcp" as const,
 			name: server.name,
 			type: `MCP · ${server.transport}`,
-			description: `${state} · ${scopeLabel}`,
+			description,
+			...(searchText ? { searchText } : {}),
 			assign: { kind: "mcp" as const, name: server.name },
 			warn: live?.status === "needs-auth" ? ("skillsConnections.v2.needsSetup" as const) : undefined,
 			address: server.command ?? server.url ?? server.sourcePath,
@@ -238,8 +250,13 @@ function pluginItems(src: CapSources, t: T): CapItem[] {
 	});
 }
 
-export function buildInstalled(src: CapSources, t: T): CapItem[] {
-	return [...skillItems(src, t), ...connectorItems(src, t), ...mcpItems(src, t), ...pluginItems(src, t)];
+export function buildInstalled(src: CapSources, t: T, language: Language = "zh"): CapItem[] {
+	return [
+		...skillItems(src, t),
+		...connectorItems(src, t),
+		...mcpItems(src, t, language),
+		...pluginItems(src, t),
+	];
 }
 
 export function assignContext(src: CapSources): AssignContext {
@@ -271,6 +288,7 @@ export function filterItems<
 		type: string;
 		description: string;
 		brief?: string;
+		searchText?: string;
 		assign?: Assignment | null;
 	},
 >(items: readonly I[], filter: ListFilter, rows: readonly BotRow[], ctx: AssignContext): I[] {
@@ -279,7 +297,10 @@ export function filterItems<
 	return items.filter(
 		(it) =>
 			(filter.category === "all" || it.category === filter.category) &&
-			(!q || `${it.name} ${it.type} ${it.description} ${it.brief ?? ""}`.toLowerCase().includes(q)) &&
+			(!q ||
+				`${it.name} ${it.type} ${it.description} ${it.brief ?? ""} ${it.searchText ?? ""}`
+					.toLowerCase()
+					.includes(q)) &&
 			(!bot || !it.assign || isLit(it.assign, bot, ctx)),
 	);
 }

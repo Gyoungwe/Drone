@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { formatSkillsForPrompt } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { classifyEntry, type IndexedEntry } from "../src/router/classify.ts";
+import { classifyEntry, type IndexedEntry, needsModelDomain } from "../src/router/classify.ts";
 import { DOMAINS } from "../src/router/domains.ts";
 import type { CapabilityEntry } from "../src/router/entries.ts";
 import { namedSkills, ruleHint } from "../src/router/hint.ts";
@@ -72,7 +72,33 @@ describe("rule-layer classification", () => {
 		expect(classifyEntry(raw({ name: "zz" }), {}).domain).toBe("other");
 	});
 	it("ignores declared domains outside the table", () => {
-		expect(classifyEntry(raw({ name: "q", declaredDomain: "nope" }), {}).domainSource).not.toBe("declared");
+		const bogusEntry = raw({ name: "q", declaredDomain: "bogus" });
+		const classified = classifyEntry(bogusEntry, {});
+		expect(classified.domainSource).not.toBe("declared");
+		expect(classified.diagnostics).toEqual(['unknown declared domain "bogus"']);
+		expect(needsModelDomain(bogusEntry, {})).toBe(true);
+	});
+	it("maps aliased declared domain 'studio' to 'lab-engineering' without diagnostics", () => {
+		const studioEntry = raw({ name: "studio-create", declaredDomain: "studio" });
+		const classified = classifyEntry(studioEntry, {});
+		expect(classified.domain).toBe("lab-engineering");
+		expect(classified.domainSource).toBe("declared");
+		expect(classified.diagnostics).toBeUndefined();
+		expect(needsModelDomain(studioEntry, {})).toBe(false);
+
+		const padded = classifyEntry(raw({ name: "studio-padded", declaredDomain: "  Studio  " }), {});
+		expect(padded.domain).toBe("lab-engineering");
+		expect(padded.domainSource).toBe("declared");
+		expect(padded.diagnostics).toBeUndefined();
+	});
+	it("rejects whitespace-only and prototype-key declared domains with diagnostics", () => {
+		for (const bad of ["   ", "toString", "constructor"]) {
+			const entry = raw({ name: `bad-${bad.trim() || "blank"}`, declaredDomain: bad });
+			const classified = classifyEntry(entry, {});
+			expect(classified.domainSource).not.toBe("declared");
+			expect(classified.diagnostics).toEqual([`unknown declared domain "${bad}"`]);
+			expect(needsModelDomain(entry, {})).toBe(true);
+		}
 	});
 });
 

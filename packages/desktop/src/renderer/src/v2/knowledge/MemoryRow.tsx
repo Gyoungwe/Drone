@@ -68,7 +68,10 @@ function Sources({
 					className="v2-kn-source-chip"
 					data-testid="v2-kn-source-chip"
 					title={`${src.kind}: ${src.ref}`}
-					onClick={() => onPickSource?.(src)}
+					onClick={(e) => {
+						e.stopPropagation();
+						onPickSource?.(src);
+					}}
 				>
 					<span className="v2-kn-source-kind">{t(`memoryPage.v2.memory.sourceKind.${src.kind}`)}</span>
 					<span className="v2-kn-source-ref">{src.label || src.ref}</span>
@@ -82,6 +85,8 @@ export function MemoryRow({
 	entry,
 	bots,
 	busy,
+	selected,
+	onSelect,
 	onEdit,
 	onDelete,
 	onPickSource,
@@ -89,6 +94,8 @@ export function MemoryRow({
 	entry: MemoryEntryView;
 	bots: readonly BotSummary[];
 	busy: boolean;
+	selected?: boolean;
+	onSelect?: () => void;
 	onEdit: () => void;
 	onDelete: () => void;
 	onPickSource?: (source: MemorySource) => void;
@@ -96,14 +103,31 @@ export function MemoryRow({
 	const t = useT();
 	const title = cleanBotText(entry.title, true);
 	return (
-		<div className="v2-kn-memory" data-testid="v2-kn-memory-row">
+		<div className="v2-kn-memory" data-testid="v2-kn-memory-row" data-selected={selected || undefined}>
+			{onSelect && (
+				<button
+					type="button"
+					className="v2-kn-memory-hit"
+					aria-label={title}
+					aria-pressed={Boolean(selected)}
+					onClick={onSelect}
+				/>
+			)}
 			<div className="v2-kn-memory-head">
 				<div className="v2-kn-memory-text">{title}</div>
 				<span className="v2-kn-memory-actions">
-					<button type="button" className="v2-kn-link" disabled={busy} onClick={onEdit}>
+					<button
+						type="button"
+						className="v2-kn-link"
+						disabled={busy}
+						onClick={(e) => {
+							e.stopPropagation();
+							onEdit();
+						}}
+					>
 						{t("memoryPage.edit")}
 					</button>
-					<TrashButton label={t("memoryPage.delete")} disabled={busy} compact onClick={onDelete} />
+					<TrashButton label={t("memoryPage.delete")} disabled={busy} compact onClick={() => onDelete()} />
 				</span>
 			</div>
 			{entry.body.trim() && <p className="v2-kn-memory-body">{cleanBotText(entry.body, true)}</p>}
