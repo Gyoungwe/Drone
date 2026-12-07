@@ -85,7 +85,7 @@ jobs:
           ref: ${{ needs.resolve.outputs.ref }}
       - uses: actions/setup-node@v6
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: |
             package-lock.json
@@ -190,7 +190,7 @@ jobs:
           ref: ${{ needs.resolve.outputs.ref }}
       - uses: actions/setup-node@v6
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: |
             package-lock.json
@@ -356,7 +356,7 @@ jobs:
           ref: ${{ needs.resolve.outputs.ref }}
       - uses: actions/setup-node@v6
         with:
-          node-version: 22
+          node-version: 24
       - uses: actions/download-artifact@v4
         with:
           name: ${{ matrix.validation_name }}

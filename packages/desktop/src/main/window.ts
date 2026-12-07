@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import type { ThemeMode } from "@drone/shared";
 import { BrowserWindow, nativeTheme, screen, shell } from "electron";
 
-const __dirname = import.meta.dirname;
+const MAIN_DIR = import.meta.dirname;
 const ALLOWED_EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 const ALLOWED_SUBFRAME_REDIRECT_PROTOCOLS = new Set(["http:", "https:", "drone-html:"]);
 
@@ -132,7 +132,7 @@ export function createWindow(theme: "dark" | "light" = "light", hidden = false):
 			: {}),
 		backgroundColor: windowBackground(theme),
 		webPreferences: {
-			preload: join(__dirname, "../preload/index.cjs"),
+			preload: join(MAIN_DIR, "../preload/index.cjs"),
 			contextIsolation: true,
 			nodeIntegration: false,
 			sandbox: true,
@@ -146,7 +146,7 @@ export function createWindow(theme: "dark" | "light" = "light", hidden = false):
 		if (!hidden) window.show();
 	});
 
-	const rendererHtmlPath = join(__dirname, "../renderer/index.html");
+	const rendererHtmlPath = join(MAIN_DIR, "../renderer/index.html");
 	const guardMainNavigation = (
 		event: Electron.Event & { isMainFrame?: boolean; url?: string },
 		legacyUrl?: string,

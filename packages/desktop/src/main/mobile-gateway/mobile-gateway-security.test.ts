@@ -12,8 +12,9 @@ import {
 	SessionsContract,
 	SettingsContract,
 } from "@drone/shared";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, type Mock, vi } from "vitest";
 import { WebSocket } from "ws";
+import type { RegisteredChannelHandler } from "../ipc/bind-contract";
 
 vi.mock("electron", () => ({
 	ipcMain: { handle: vi.fn(), removeHandler: vi.fn() },
@@ -95,7 +96,7 @@ async function setupFixture() {
 	await symlink(join(prefixSibling, "secret.html"), join(trusted, "link-escape.html"));
 	await symlink(untrusted, join(trusted, "link-dir-escape"));
 
-	const calls = new Map<string, ReturnType<typeof vi.fn>>();
+	const calls = new Map<string, Mock<RegisteredChannelHandler>>();
 	const nowRef = { value: 1_700_000_000_000 };
 	const gateway = createMobileGateway({
 		storePath: join(root, "mobile-gateway.json"),
@@ -104,7 +105,7 @@ async function setupFixture() {
 		resolveHandler: (channel) => {
 			let fn = calls.get(channel);
 			if (!fn) {
-				fn = vi.fn(async () => ({ ok: true, channel }));
+				fn = vi.fn<RegisteredChannelHandler>(async () => ({ ok: true, channel }));
 				calls.set(channel, fn);
 			}
 			return fn;

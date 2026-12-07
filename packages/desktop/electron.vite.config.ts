@@ -2,17 +2,15 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig, externalizeDepsPlugin, type UserConfig } from "electron-vite";
+import { defineConfig, type UserConfig } from "electron-vite";
 import { withTencilDev } from "./scripts/tencil-dev";
 
 const config: UserConfig = {
 	main: {
-		plugins: [
-			externalizeDepsPlugin({ exclude: ["@drone/backend", "@drone/shared", "@gyoungwe/drone-harness"] }),
-		],
 		build: {
 			minify: true,
-			rollupOptions: {
+			externalizeDeps: { exclude: ["@drone/backend", "@drone/shared", "@gyoungwe/drone-harness"] },
+			rolldownOptions: {
 				// ssh2 has an optional cpu-features native module. Keep the package
 				// external so electron-builder can rebuild it for Electron's ABI;
 				// bundling a Node-built .node file makes packaged startup fail.
@@ -33,10 +31,10 @@ const config: UserConfig = {
 		},
 	},
 	preload: {
-		plugins: [externalizeDepsPlugin({ exclude: ["@drone/shared"] })],
 		build: {
 			minify: true,
-			rollupOptions: {
+			externalizeDeps: { exclude: ["@drone/shared"] },
+			rolldownOptions: {
 				output: {
 					format: "cjs",
 					entryFileNames: "index.cjs",
