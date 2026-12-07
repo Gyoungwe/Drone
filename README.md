@@ -10,8 +10,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Gyoungwe/Drone?style=flat-square" alt="License MIT"></a>
   <a href="https://github.com/Gyoungwe/Drone/releases"><img src="https://img.shields.io/github/downloads/Gyoungwe/Drone/total?style=flat-square" alt="Downloads"></a>
   <a href="https://github.com/Gyoungwe/Drone/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Gyoungwe/Drone/ci.yml?style=flat-square" alt="CI"></a>
-  <img src="https://img.shields.io/badge/node-%3E%3D22.19-339933?logo=nodedotjs&style=flat-square" alt="Node >=22.19">
-  <img src="https://img.shields.io/badge/platform-macOS%20(arm64%20%2F%20x64)-0a66c2?style=flat-square" alt="macOS (arm64 / x64)">
+  <img src="https://img.shields.io/badge/node-%3E%3D24.0-339933?logo=nodedotjs&style=flat-square" alt="Node >=24.0">
+  <img src="https://img.shields.io/badge/platform-macOS%2013%2B%20(arm64%20%2F%20x64)-0a66c2?style=flat-square" alt="macOS 13+ (arm64 / x64)">
 </p>
 <p align="center">
   <a href="README.md">English</a> | <a href="README.zh.md">简体中文</a>
@@ -96,9 +96,10 @@ Download prebuilt macOS installers from [GitHub Releases](https://github.com/Gyo
 
 | Platform | Installer / Archive |
 | --- | --- |
-| macOS (Apple Silicon) | `drone-mac-arm64.dmg` / `drone-mac-arm64.zip` |
-| macOS (Intel) | `drone-mac-x64.dmg` / `drone-mac-x64.zip` |
+| macOS 13+ (Apple Silicon) | `drone-mac-arm64.dmg` / `drone-mac-arm64.zip` |
+| macOS 13+ (Intel) | `drone-mac-x64.dmg` / `drone-mac-x64.zip` |
 
+> **System requirements**: **macOS 13+** (Ventura or later; Electron 44+ drops macOS 12 support).
 > **macOS first launch**: Releases are currently ad-hoc signed (not notarized). If Gatekeeper blocks launch, run `xattr -cr /Applications/Drone.app` (or allow in **System Settings → Privacy & Security**). In-app update checks notify you of new releases.
 > **Windows status**: Windows can be built locally from source, but is not currently part of the `v0.35.0` release gate.
 
@@ -125,7 +126,7 @@ flowchart LR
 
 ### Quick Start
 
-Prerequisites: **Node.js >= 22.19**.
+Prerequisites: **Node.js >= 24.0**.
 
 ```bash
 npm ci

@@ -24,7 +24,7 @@ describe("desktop prefs (P11)", () => {
 	});
 	it("login start opens hidden and forces a tray", () => {
 		const on = { ...DEFAULT_DESKTOP_PREFS, openAtLogin: true };
-		expect(loginItemSettings(on)).toEqual({ openAtLogin: true, openAsHidden: true, args: ["--hidden"] });
+		expect(loginItemSettings(on)).toEqual({ openAtLogin: true, args: ["--hidden"] });
 		expect(loginItemSettings(DEFAULT_DESKTOP_PREFS).args).toEqual([]);
 		expect(needsTray(DEFAULT_DESKTOP_PREFS, true)).toBe(true);
 		expect(needsTray(DEFAULT_DESKTOP_PREFS, false)).toBe(false);

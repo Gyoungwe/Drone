@@ -17,7 +17,7 @@ export interface FileActionHost {
 	openExternal(url: string): Promise<void>;
 	trashItem(path: string): Promise<void>;
 	showSaveDialog(defaultPath: string): Promise<string | null>;
-	writeClipboard(formats: { text?: string; buffers?: Record<string, Buffer> }): void;
+	writeClipboard(formats: { text?: string; buffers?: Record<string, Buffer> }): Promise<void> | void;
 }
 
 /**
@@ -47,6 +47,18 @@ export function clipboardFormats(
 			"x-special/gnome-copied-files": Buffer.from(`${cut ? "cut" : "copy"}\n${uri}`, "utf8"),
 		},
 	};
+}
+
+export function toClipboardItemData(formats: {
+	text?: string;
+	buffers?: Record<string, Buffer>;
+}): Record<string, Blob> {
+	const data: Record<string, Blob> = {};
+	if (formats.text) data["text/plain"] = new Blob([formats.text], { type: "text/plain" });
+	for (const [format, buffer] of Object.entries(formats.buffers ?? {})) {
+		data[`electron application/osclipboard;format="${format}"`] = new Blob([new Uint8Array(buffer)]);
+	}
+	return data;
 }
 
 export async function runFileAction(
@@ -86,7 +98,7 @@ export async function runFileAction(
 		}
 		case "cut":
 		case "copy":
-			host.writeClipboard(clipboardFormats(path, host.platform, action === "cut"));
+			await host.writeClipboard(clipboardFormats(path, host.platform, action === "cut"));
 			return null;
 		case "rename": {
 			const name = (arg ?? "").trim();

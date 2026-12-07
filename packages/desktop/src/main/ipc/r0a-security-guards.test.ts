@@ -14,7 +14,7 @@ vi.mock("electron", () => ({
 		getName: () => "Drone",
 		getVersion: () => "0.37.0",
 		getPath: () => "/tmp",
-		getLoginItemSettings: () => ({ wasOpenedAsHidden: false }),
+		getLoginItemSettings: () => ({ wasOpenedAtLogin: false }),
 		isPackaged: false,
 		setBadgeCount: vi.fn(),
 	},
@@ -27,7 +27,10 @@ vi.mock("electron", () => ({
 		fromWebContents: (sender: unknown) => (mocks.windows.has(sender) ? {} : null),
 		getAllWindows: () => [],
 	},
-	clipboard: { clear: vi.fn(), writeText: vi.fn(), writeBuffer: vi.fn() },
+	ClipboardItem: class ClipboardItem {
+		constructor(public readonly items: Record<string, unknown>) {}
+	},
+	clipboard: { clear: vi.fn(), write: vi.fn(async () => undefined), writeText: vi.fn(async () => undefined) },
 	dialog: { showSaveDialog: vi.fn(), showOpenDialog: vi.fn() },
 	nativeImage: { createFromDataURL: vi.fn() },
 	nativeTheme: { themeSource: "system" },

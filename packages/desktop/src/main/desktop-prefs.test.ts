@@ -29,7 +29,6 @@ describe("applyDesktopPrefs (P11)", () => {
 		applyDesktopPrefs({ openAtLogin: true }, h, true);
 		expect(h.setLoginItemSettings).toHaveBeenCalledWith({
 			openAtLogin: true,
-			openAsHidden: true,
 			args: ["--hidden"],
 		});
 		expect(currentDesktopPrefs().openAtLogin).toBe(true);
