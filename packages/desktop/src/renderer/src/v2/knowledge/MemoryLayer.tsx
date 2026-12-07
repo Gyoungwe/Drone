@@ -1,7 +1,8 @@
 import type { MemorySource, MemorySourceKind } from "@drone/shared";
 import { useEffect, useState } from "react";
 import { getPi } from "../../api";
-import { useT } from "../../i18n";
+import { useI18nStore, useT } from "../../i18n";
+import { localizeRuntimeMessage } from "../../i18n/localize-runtime-message";
 import { pushToast } from "../../stores/toasts";
 import { MemoryConsolidateModal } from "./MemoryConsolidateModal";
 import { MemoryEditor, type MemoryEditorMode } from "./MemoryEditor";
@@ -139,6 +140,7 @@ function MemoryLayerModals({
 
 export function MemoryLayer({ view }: { view: KnView }) {
 	const t = useT();
+	const language = useI18nStore((s) => s.language);
 	const memory = view.memory;
 	const st = useMemoryLayerState(memory);
 	const allEntries = [...(memory.project ?? []), ...memory.global];
@@ -178,7 +180,7 @@ export function MemoryLayer({ view }: { view: KnView }) {
 			<MemoryProposalBanner cwd={memory.cwd} onAccepted={() => memory.page.reload()} />
 			{st.sourceSearch.error && (
 				<p className="v2-kn-memory-error" role="alert">
-					{st.sourceSearch.error}
+					{localizeRuntimeMessage(st.sourceSearch.error, language)}
 				</p>
 			)}
 			{st.sourceSearch.activeQuery && st.sourceSearch.results !== null ? (

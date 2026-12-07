@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { type MessageKey, useT } from "../../i18n";
-import { MetaTag, Segmented } from "../primitives";
+import { MetaTag, V2Button } from "../primitives";
 
 const CATEGORY_KEYS: Record<string, MessageKey> = {
 	frontmatter: "memoryPage.v2.tidy.cat.frontmatter",
@@ -79,16 +79,24 @@ export function DiffPreviewPane({ path, diff, categories, summary }: DiffPreview
 					<span className="v2-kn-diff-stat is-add">+{added}</span>
 					<span className="v2-kn-diff-stat is-del">-{removed}</span>
 				</div>
-				<Segmented
-					size="sm"
-					label={path}
-					value={mode}
-					options={[
-						{ value: "diff", label: t("memoryPage.v2.tidy.viewDiff") },
-						{ value: "detail", label: t("memoryPage.v2.tidy.viewDetail") },
-					]}
-					onChange={setMode}
-				/>
+				<div className="v2-kn-diff-modes" role="toolbar" aria-label={path}>
+					<V2Button
+						size="xs"
+						variant={mode === "diff" ? "secondary" : "ghost"}
+						aria-pressed={mode === "diff"}
+						onClick={() => setMode("diff")}
+					>
+						{t("memoryPage.v2.tidy.viewDiff")}
+					</V2Button>
+					<V2Button
+						size="xs"
+						variant={mode === "detail" ? "secondary" : "ghost"}
+						aria-pressed={mode === "detail"}
+						onClick={() => setMode("detail")}
+					>
+						{t("memoryPage.v2.tidy.viewDetail")}
+					</V2Button>
+				</div>
 			</div>
 			{mode === "diff" ? (
 				<section className="v2-kn-diff-scroll" aria-label={path}>

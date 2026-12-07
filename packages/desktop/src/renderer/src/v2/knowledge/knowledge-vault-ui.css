@@ -66,17 +66,6 @@
 	gap: var(--space-2);
 }
 
-.v2-kn-onboard-chip {
-	display: inline-flex;
-	align-items: center;
-	padding: 2px var(--space-2);
-	border: 1px solid var(--color-border);
-	border-radius: 6px;
-	font-size: 11.5px;
-	color: var(--color-ink-2);
-	background: var(--color-surface);
-}
-
 .v2-kn-onboard-actions {
 	display: flex;
 	flex-wrap: wrap;
@@ -92,6 +81,16 @@
 	display: flex;
 	flex-direction: column;
 	gap: var(--space-4);
+}
+
+.v2-kn-tidy-shell,
+.v2-kn-tidy-tab {
+	flex: 1;
+	min-block-size: 0;
+}
+
+.v2-kn-tidy-tab {
+	overflow: hidden;
 }
 
 .v2-kn-skel-box {
@@ -172,6 +171,7 @@
 
 .v2-kn-modal-foot {
 	display: flex;
+	flex-shrink: 0;
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--space-2);
@@ -183,23 +183,16 @@
 
 .em-card[data-testid="v2-kn-tidy-modal"] {
 	max-width: min(860px, calc(100vw - 2rem));
+	block-size: min(82dvh, 720px);
 }
 
 .v2-kn-tidy-controls {
 	display: flex;
+	flex-shrink: 0;
 	align-items: center;
 	justify-content: space-between;
 	flex-wrap: wrap;
 	gap: var(--space-3);
-}
-
-.v2-kn-tidy-cats {
-	display: flex;
-	flex-wrap: wrap;
-	gap: var(--space-2);
-	border: 0;
-	margin: 0;
-	padding: 0;
 }
 
 .v2-kn-health-card {
@@ -217,15 +210,17 @@
 .v2-kn-tidy-split {
 	display: grid;
 	grid-template-columns: minmax(210px, 270px) minmax(0, 1fr);
+	grid-template-rows: minmax(0, 1fr);
 	gap: var(--space-3);
-	min-height: 300px;
-	max-height: 440px;
+	flex: 1;
+	min-block-size: 0;
 }
 
 .v2-kn-tidy-list {
 	border: 1px solid var(--color-border);
 	border-radius: 10px;
 	background: var(--color-canvas);
+	min-block-size: 0;
 	overflow-y: auto;
 	display: flex;
 	flex-direction: column;
@@ -293,12 +288,14 @@
 	background: var(--color-surface);
 	display: flex;
 	flex-direction: column;
+	min-block-size: 0;
 	min-width: 0;
 	overflow: hidden;
 }
 
 .v2-kn-diff-head {
 	display: flex;
+	flex-shrink: 0;
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--space-2);
@@ -340,6 +337,7 @@
 
 .v2-kn-diff-scroll {
 	flex: 1;
+	min-block-size: 0;
 	overflow: auto;
 	font-family: var(--v2-font-mono, var(--font-mono));
 	font-size: 11.5px;
@@ -386,6 +384,7 @@
 	display: flex;
 	flex-direction: column;
 	gap: var(--space-3);
+	min-block-size: 0;
 	overflow: auto;
 	flex: 1;
 }
@@ -569,15 +568,4 @@
 	font-size: 12px;
 	line-height: 1.55;
 	color: var(--color-ink-2);
-}
-
-/* ── 已绑定知识库紧凑能力入口条（T831） ───────────────────────── */
-
-.v2-kn-cap-bar {
-	display: flex;
-	align-items: center;
-	flex-wrap: wrap;
-	gap: var(--space-2);
-	padding: var(--space-2) 0;
-	border-bottom: 1px solid var(--color-border);
 }

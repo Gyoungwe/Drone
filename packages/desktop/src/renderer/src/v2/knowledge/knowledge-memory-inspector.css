@@ -198,7 +198,9 @@
 
 .v2-canvas.is-mobile .v2-kn-mem-bar .v2-btn,
 .v2-canvas.is-mobile .v2-kn-mem-bar .v2-kn-del-btn,
-.v2-canvas.is-mobile .v2-kn-mem-bar .v2-kn-del-btn.is-compact {
+.v2-canvas.is-mobile .v2-kn-mem-bar .v2-kn-del-btn.is-compact,
+.v2-canvas.is-mobile .v2-kn-memory-actions .v2-kn-link,
+.v2-canvas.is-mobile .v2-kn-memory-actions .v2-kn-del-btn {
 	min-block-size: 44px;
 	min-inline-size: 44px;
 	padding-inline: 12px;
@@ -208,7 +210,9 @@
 @media (max-width: 767px) {
 	.v2-kn-mem-bar .v2-btn,
 	.v2-kn-mem-bar .v2-kn-del-btn,
-	.v2-kn-mem-bar .v2-kn-del-btn.is-compact {
+	.v2-kn-mem-bar .v2-kn-del-btn.is-compact,
+	.v2-kn-memory-actions .v2-kn-link,
+	.v2-kn-memory-actions .v2-kn-del-btn {
 		min-block-size: 44px;
 		min-inline-size: 44px;
 		padding-inline: 12px;
