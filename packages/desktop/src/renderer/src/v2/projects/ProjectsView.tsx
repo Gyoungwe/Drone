@@ -5,7 +5,7 @@ import type { SidebarProjectGroupData } from "../../components/workbench/Sidebar
 import { useT } from "../../i18n";
 import { selectHosts, useComputeStore } from "../../stores/compute";
 import { useProjectsStore } from "../../stores/projects";
-import { StatusChip, UnderlineTabs, V2Button } from "../primitives";
+import { Select, StatusChip, UnderlineTabs, V2Button } from "../primitives";
 import { startTaskIn } from "../project-actions";
 import { WorkbenchShell } from "../shell/WorkbenchShell";
 import "../settings/settings.css";
@@ -47,7 +47,7 @@ function Head({
 		<header className="v2-proj-head">
 			<div className="min-w-0 flex-1">
 				<div className="v2-proj-title">
-					<h1>{group.label}</h1>
+					<h1 title={group.label}>{group.label}</h1>
 					{meta.stage && <StatusChip tone="ok">{meta.stage}</StatusChip>}
 					{archived && <StatusChip tone="idle">{t("workbench.v2Projects.archivedChip")}</StatusChip>}
 				</div>
@@ -224,7 +224,62 @@ function useCreate(onDone: () => void) {
 	return { busy, create };
 }
 
-const WIDE_SIDE_BREAKPOINT = 1180;
+const WIDE_SIDE_BREAKPOINT = 1280;
+const WIDE_RAIL_BREAKPOINT = 1280;
+
+function useIsCompactProjectRail(): boolean {
+	const [compact, setCompact] = useState(
+		() => typeof window !== "undefined" && window.innerWidth > 0 && window.innerWidth < WIDE_RAIL_BREAKPOINT,
+	);
+	useEffect(() => {
+		if (typeof window === "undefined") return undefined;
+		const onResize = () => setCompact(window.innerWidth > 0 && window.innerWidth < WIDE_RAIL_BREAKPOINT);
+		window.addEventListener("resize", onResize);
+		return () => window.removeEventListener("resize", onResize);
+	}, []);
+	return compact;
+}
+
+/** 窄容器/非宽屏顶部紧凑课题切换器：折叠页内 ProjectRail，消除 4 栏并排 */
+function CompactProjectSwitcher({
+	all,
+	selectedCwd,
+	onSelect,
+	onCreate,
+}: {
+	all: readonly SidebarProjectGroupData[];
+	selectedCwd: string | null;
+	onSelect: (cwd: string) => void;
+	onCreate: () => void;
+}) {
+	const t = useT();
+	if (all.length === 0) return null;
+	const options = all.map((g) => ({
+		value: g.cwd,
+		label: `${g.label} (${g.sessions.length})`,
+	}));
+	return (
+		<div className="v2-proj-switcher" data-testid="v2-proj-switcher">
+			<Select
+				size="sm"
+				label={t("workbench.v2Projects.title")}
+				value={selectedCwd ?? all[0]?.cwd ?? ""}
+				options={options}
+				onChange={onSelect}
+				className="v2-proj-switcher-select"
+			/>
+			<V2Button
+				size="xs"
+				onClick={onCreate}
+				aria-label={t("workbench.v2Sidebar.newProject")}
+				data-testid="v2-proj-switcher-create"
+			>
+				<PlusIcon size={12} />
+				{t("workbench.v2Sidebar.newProject")}
+			</V2Button>
+		</div>
+	);
+}
 
 /**
  * V2 项目空间（负责人 ProjectsView 原型，接真实数据）：左栏 = 课题目录（Bot 页同一左栏模板），
@@ -239,6 +294,7 @@ export function ProjectsView() {
 		() =>
 			typeof window === "undefined" || window.innerWidth === 0 || window.innerWidth >= WIDE_SIDE_BREAKPOINT,
 	);
+	const compactRail = useIsCompactProjectRail();
 	const { busy, create } = useCreate(() => setCreating(false));
 	// T742 时期存在本机的课题元数据：打开项目空间时一次性迁到后端（每次运行只迁一次，失败的留到下次）
 	useEffect(() => void migrateLocalProjectMeta(), []);
@@ -252,7 +308,11 @@ export function ProjectsView() {
 			sideOpen={sideOpen}
 			onSideOpenChange={setSideOpen}
 		>
-			<div className="v2-bot-view v2-proj" data-testid="v2-projects">
+			<div
+				className={`v2-bot-view v2-proj${compactRail ? " is-compact-rail" : ""}`}
+				data-testid="v2-projects"
+				data-rail-mode={compactRail ? "compact" : "expanded"}
+			>
 				<ProjectRail
 					rail={rail}
 					selectedCwd={selected?.cwd ?? null}
@@ -262,6 +322,12 @@ export function ProjectsView() {
 					onCreate={() => setCreating(true)}
 				/>
 				<main className="v2-bot-main">
+					<CompactProjectSwitcher
+						all={all}
+						selectedCwd={selected?.cwd ?? null}
+						onSelect={(cwd) => useProjectsStore.getState().select(cwd)}
+						onCreate={() => setCreating(true)}
+					/>
 					{view.loadError && <LoadError error={view.loadError} t={t} />}
 					{selected ? (
 						<ProjectHub

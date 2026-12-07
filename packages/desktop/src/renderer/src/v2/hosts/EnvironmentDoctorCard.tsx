@@ -156,6 +156,7 @@ function DoctorEnvFooter({
 			<div className="v2-doc-actions">
 				<V2Button
 					size="sm"
+					variant="secondary"
 					disabled={!preferredManager || bootstrapping}
 					title={preferredManager ? undefined : t("panel.compute.v2.doctor.bootstrapNeedManager")}
 					onClick={onBootstrap}
@@ -206,40 +207,60 @@ export function EnvironmentDoctorCard({
 		}
 	};
 
+	const showSkeleton =
+		loading &&
+		((mode === "local" && !env) || (mode === "remote" && (!host || host.capabilities.length === 0)));
+
 	return (
-		<section data-testid="v2-env-doctor">
+		<section data-testid="v2-env-doctor" aria-busy={showSkeleton || undefined}>
 			<GroupLabel>
 				<span className="v2-doc-head">
 					<span>{t("panel.compute.v2.doctor.title")}</span>
 					<span className="v2-doc-summary">
 						<span className="v2-host-mono">
-							{t("panel.compute.v2.doctor.readySummary", { ready: readyCount, total: allChecks.length })}
+							{showSkeleton
+								? t("panel.compute.v2.probing")
+								: t("panel.compute.v2.doctor.readySummary", { ready: readyCount, total: allChecks.length })}
 						</span>
-						<V2Button size="xs" variant="ghost" disabled={loading} onClick={onRefresh}>
+						<V2Button size="sm" variant="secondary" disabled={loading} onClick={onRefresh}>
 							{t("panel.compute.v2.doctor.recheck")}
 						</V2Button>
 					</span>
 				</span>
 			</GroupLabel>
-			<div className="v2-doc-grid">
-				{groups.map((group) => (
-					<div key={group.key} className="v2-doc-group">
-						<div className="v2-doc-group-title">{t(`panel.compute.v2.doctor.${group.key}`)}</div>
-						{group.items.map((item) => (
-							<div key={item.id} className="v2-doc-item" data-testid={`v2-doc-item-${item.id}`}>
-								<span className="v2-doc-item-name">
-									<span className={`v2-host-dot is-${item.ready ? "ok" : "idle"}`} aria-hidden="true" />
-									<span>{item.label}</span>
-								</span>
-								<span className={`v2-doc-item-ver v2-host-mono${item.ready ? "" : " is-missing"}`}>
-									{item.version ??
-										(item.ready ? t("panel.compute.v2.doctor.ready") : t("panel.compute.v2.doctor.missing"))}
-								</span>
-							</div>
-						))}
-					</div>
-				))}
-			</div>
+			{showSkeleton ? (
+				<div className="v2-doc-grid" data-testid="v2-doc-skeleton" aria-hidden="true">
+					{[0, 1, 2, 3].map((idx) => (
+						<div key={idx} className="v2-doc-group v2-host-skel-card">
+							<span className="v2-host-skel-bar is-short" />
+							<span className="v2-host-skel-bar is-detail" />
+							<span className="v2-host-skel-bar is-detail" />
+						</div>
+					))}
+				</div>
+			) : (
+				<div className="v2-doc-grid">
+					{groups.map((group) => (
+						<div key={group.key} className="v2-doc-group">
+							<div className="v2-doc-group-title">{t(`panel.compute.v2.doctor.${group.key}`)}</div>
+							{group.items.map((item) => (
+								<div key={item.id} className="v2-doc-item" data-testid={`v2-doc-item-${item.id}`}>
+									<span className="v2-doc-item-name">
+										<span className={`v2-host-dot is-${item.ready ? "ok" : "idle"}`} aria-hidden="true" />
+										<span>{item.label}</span>
+									</span>
+									<span className={`v2-doc-item-ver v2-host-mono${item.ready ? "" : " is-missing"}`}>
+										{item.version ??
+											(item.ready
+												? t("panel.compute.v2.doctor.ready")
+												: t("panel.compute.v2.doctor.missing"))}
+									</span>
+								</div>
+							))}
+						</div>
+					))}
+				</div>
+			)}
 			{mode === "local" ? (
 				<DoctorEnvFooter
 					droneEnvs={droneEnvs}

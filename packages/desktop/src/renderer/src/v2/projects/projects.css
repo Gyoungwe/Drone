@@ -1,5 +1,48 @@
 /* V2 项目空间（负责人 ProjectsView 原型）：左栏 + 详情沿用 bots.css 模板，这里只补项目中心；全部走语义 Token，明暗两套自动跟随 */
 
+.v2-proj {
+	container-type: inline-size;
+}
+
+.v2-proj-switcher {
+	display: none;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-2);
+	margin-bottom: var(--space-4);
+	padding-bottom: var(--space-3);
+	border-bottom: 1px solid var(--color-border);
+}
+
+.v2-proj-switcher-select {
+	min-inline-size: 0;
+	flex: 1;
+	max-inline-size: 320px;
+}
+
+/* 非宽屏（< 1280px）或窄容器（<= 780px）：折叠冗余页内 ProjectRail 为顶部紧凑课题选择器，消除 4 栏并排 */
+.v2-proj.is-compact-rail > .v2-rail-resizable {
+	display: none;
+}
+
+.v2-proj.is-compact-rail .v2-proj-switcher {
+	display: flex;
+}
+
+@container (max-width: 780px) {
+	.v2-proj > .v2-rail-resizable {
+		display: none;
+	}
+
+	.v2-proj-switcher {
+		display: flex;
+	}
+
+	.v2-proj .v2-bot-main {
+		padding: var(--space-4) var(--space-4) var(--space-8);
+	}
+}
+
 .v2-proj-mono {
 	font-family: var(--v2-font-mono, ui-monospace, monospace);
 	font-size: 11px;
@@ -86,6 +129,11 @@
 	font-weight: 600;
 	line-height: 28px;
 	color: var(--color-ink);
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+	overflow-wrap: anywhere;
 }
 
 .v2-proj-desc {
@@ -194,4 +242,33 @@
 	font-weight: 600;
 	line-height: 22px;
 	color: var(--color-ink);
+}
+
+/* 宽屏收敛页内 ProjectRail 视觉权重，释放主内容阅读宽度 */
+.v2-proj-rail {
+	background: var(--color-canvas);
+}
+
+/* 窄容器下项目抬头主 CTA 允许换行满宽、零裁切 */
+@container (max-width: 600px) {
+	.v2-proj-head {
+		flex-direction: column;
+		align-items: stretch;
+		gap: var(--space-3);
+	}
+
+	.v2-proj-path {
+		flex-wrap: wrap;
+		row-gap: 2px;
+	}
+
+	.v2-proj-primary {
+		inline-size: 100%;
+		justify-content: center;
+		height: auto;
+		min-block-size: 32px;
+		padding: var(--space-1) var(--space-3);
+		white-space: normal;
+		text-align: center;
+	}
 }

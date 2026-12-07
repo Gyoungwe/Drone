@@ -24,7 +24,7 @@ export const zhSettings = {
 	v2: {
 		title: "系统设置",
 		subtitle: "外观与模型",
-		footer: "Monochrome v2",
+		footer: "Drone",
 		tab: { appearance: "外观", providers: "模型提供商", mobile: "手机互联", about: "关于" },
 		moved: "「{name}」已移到「技能与连接」，V2 的这一页还没搭好；先在这里看外观设置。",
 		saved: "设置已更新",

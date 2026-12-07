@@ -25,7 +25,7 @@ export const enSettings: typeof zhSettings = {
 	v2: {
 		title: "Settings",
 		subtitle: "Appearance and models",
-		footer: "Monochrome v2",
+		footer: "Drone",
 		tab: { appearance: "Appearance", providers: "Model providers", mobile: "Mobile Link", about: "About" },
 		moved: "“{name}” moved to Skills & connections, which V2 has not built yet; showing Appearance for now.",
 		saved: "Settings updated",

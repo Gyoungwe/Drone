@@ -2,7 +2,14 @@ import type { SubagentPanelAgent } from "@drone/shared";
 import { type RefObject, useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { type AtToken, extractAtToken, filterFiles } from "./at-files";
-import { type AtMenuItem, atMenuItems, filterSubagents, subagentsOfferable } from "./at-subagents";
+import {
+	AT_AGENT_LIMIT,
+	AT_AGENT_PREVIEW_LIMIT,
+	type AtMenuItem,
+	atMenuItems,
+	filterSubagents,
+	subagentsOfferable,
+} from "./at-subagents";
 
 export interface UseAtCompletionOptions {
 	cwd: string | null;
@@ -50,11 +57,13 @@ export function useAtCompletion(options: UseAtCompletionOptions) {
 		atOpen &&
 		atToken !== null &&
 		subagentsOfferable({ tokenStart: atToken.start, slashCommand, subagent, dispatchable });
+	const filteredFiles = atOpen && atToken ? filterFiles(atFiles, atToken.query) : [];
+	const agentLimit = !atToken?.query && filteredFiles.length > 0 ? AT_AGENT_PREVIEW_LIMIT : AT_AGENT_LIMIT;
 	const atItems: AtMenuItem[] =
 		atOpen && atToken
 			? atMenuItems({
-					agents: agentsOffered ? filterSubagents(agents, atToken.query) : [],
-					files: filterFiles(atFiles, atToken.query),
+					agents: agentsOffered ? filterSubagents(agents, atToken.query, agentLimit) : [],
+					files: filteredFiles,
 				})
 			: [];
 

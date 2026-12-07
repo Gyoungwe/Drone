@@ -103,7 +103,7 @@ describe("SkillsView shorthand import & AI create entry", () => {
 			"https://raw.githubusercontent.com/vercel-labs/skills/HEAD/find-skills/SKILL.md",
 		);
 
-		fireEvent.click(modal.getByRole("button", { name: "添加至宿主库" }));
+		fireEvent.click(modal.getByRole("button", { name: "添加至内置工具库" }));
 		await waitFor(() =>
 			expect(pi.addSkillRepository).toHaveBeenCalledWith({
 				kind: "url",
@@ -126,7 +126,7 @@ describe("SkillsView — git tree shorthand and AI create entry", () => {
 			target: { value: "https://github.com/anthropics/skills/tree/main/skills/bio" },
 		});
 		fireEvent.change(modal.getByLabelText("许可协议"), { target: { value: "Apache-2.0" } });
-		fireEvent.click(modal.getByRole("button", { name: "添加至宿主库" }));
+		fireEvent.click(modal.getByRole("button", { name: "添加至内置工具库" }));
 
 		await waitFor(() =>
 			expect(pi.addSkillRepository).toHaveBeenCalledWith({

@@ -25,7 +25,7 @@ function matchesMobileViewport(): boolean {
 }
 
 interface MobileNavStore {
-	tab: MobileTab;
+	tab: MobileTab | null;
 	hubSection: MobileHubSection;
 	forcedPreview: boolean;
 	drawerOpen: boolean;
@@ -37,9 +37,9 @@ interface MobileNavStore {
 	syncFromUiView: (view: AppView) => void;
 }
 
-function viewToMobileState(view: AppView): { tab: MobileTab; hubSection?: MobileHubSection } | null {
-	if (view === "chat" || view === "skills" || view === "mobile" || view === "literature")
-		return { tab: "chat" };
+function viewToMobileState(view: AppView): { tab: MobileTab | null; hubSection?: MobileHubSection } | null {
+	if (view === "chat") return { tab: "chat" };
+	if (view === "skills" || view === "mobile" || view === "literature") return { tab: null };
 	if (view === "knowledge" || view === "memory") return { tab: "knowledge" };
 	if (view === "projects" || view === "bots" || view === "schedule" || view === "hosts") {
 		return { tab: "hub", hubSection: view };

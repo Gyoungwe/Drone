@@ -102,7 +102,7 @@ export const enMobileV2: MobileV2Messages = {
 		sideTailscaleShort: "Tailscale HTTPS",
 		sideCloudflareShort: "Cloudflare Tunnel",
 		sideBoundaryGroup: "Desktop-only boundary",
-		sideBoundaryMeta: "Enforced by server-side beforeInvoke; never exposed to mobile",
+		sideBoundaryMeta: "Enforced by server-side permission isolation; never exposed to mobile",
 		channelsGroup: "Network channels & push notifications",
 		lanTitle: "Direct LAN (Wi-Fi / hotspot)",
 		lanHint: "Low-latency local connection bound strictly to private LAN interfaces",

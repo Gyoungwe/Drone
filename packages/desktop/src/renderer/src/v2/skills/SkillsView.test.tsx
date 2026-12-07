@@ -225,7 +225,7 @@ describe("V2 skills and connections — Pi plugins per bot", () => {
 		fireEvent.click(row.getByRole("button", { name: "蜻蜓 · 未分配（点击点亮开通）" }));
 		await waitFor(() => expect(lastDraft(pi)).toMatchObject({ id: "literature", extensions: ["pi-plot"] }));
 		const official = await rowOf("plugin:user:npm:@gyoungwe/knowledge");
-		expect(official.getByText("宿主内置插件，所有助手可用")).toBeTruthy();
+		expect(official.getByText("内置工具库插件，所有助手可用")).toBeTruthy();
 		expect(official.queryByRole("button", { name: "全部" })).toBeNull();
 	});
 });
@@ -242,7 +242,7 @@ describe("V2 skills and connections — install", () => {
 		fireEvent.click(modal.getByRole("button", { name: "读取并核对" }));
 		expect(await modal.findByText(SHA)).toBeTruthy();
 		expect(pi.addSkillRepository).not.toHaveBeenCalled();
-		fireEvent.click(modal.getByRole("button", { name: "添加至宿主库" }));
+		fireEvent.click(modal.getByRole("button", { name: "添加至内置工具库" }));
 		await waitFor(() =>
 			expect(pi.addSkillRepository).toHaveBeenCalledWith({
 				kind: "url",
@@ -372,7 +372,7 @@ describe("V2 skills and connections — Chinese briefs: unavailable, edits and i
 		fireEvent.change(modal.getByLabelText("许可协议"), { target: { value: "MIT" } });
 		fireEvent.click(modal.getByRole("button", { name: "读取并核对" }));
 		await modal.findByText(SHA);
-		fireEvent.click(modal.getByRole("button", { name: "添加至宿主库" }));
+		fireEvent.click(modal.getByRole("button", { name: "添加至内置工具库" }));
 		await waitFor(() => expect(pi.generateResourceBriefs).toHaveBeenCalledTimes(2));
 		expect(pi.generateResourceBriefs.mock.calls[1]?.[0][0]).toEqual({
 			kind: "skill",
