@@ -11,7 +11,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { REPO_ROOT as ROOT } from "./lib/script-utils.mjs";
 
 const args = process.argv.slice(2);
@@ -321,7 +321,7 @@ async function run() {
 
 	const connectorSourcePaths = [
 		"packages/backend/src/institutional/status.ts",
-		"packages/backend/src/services/zotero.ts",
+		"packages/backend/src/zotero/service.ts",
 		"packages/shared/src/research-skill-sources.json",
 	];
 	const connectorSource = (await Promise.all(connectorSourcePaths.map(sourceText))).join("\n");

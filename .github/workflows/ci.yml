@@ -232,8 +232,8 @@ jobs:
         run: npm run test:sdk -- test/zero-domain-host-sdk.test.ts
 
   # The single required check for branch protection. Skipped jobs (dev-env-only PRs) pass;
-  # a failed or cancelled required job fails the gate. Matrix legs with continue-on-error
-  # (Windows) do not fail their job's aggregate result.
+  # a failed or cancelled required job fails the gate. Both macOS and Windows matrix legs
+  # are required hard gates.
   gate:
     name: CI gate
     if: always()
