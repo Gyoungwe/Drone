@@ -1,6 +1,7 @@
-import { readFile, stat } from "node:fs/promises";
+import { realpathSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
-import { JsonStore } from "@drone/backend";
+import { canonical, JsonStore } from "@drone/backend";
 import type { KnowledgeVaultConfig } from "@drone/shared";
 import { app } from "electron";
 
@@ -80,7 +81,8 @@ function readReviewMode(obj: Record<string, unknown> | null): "automatic" | "str
 export async function readKnowledgeVaultConfig(): Promise<KnowledgeVaultConfig> {
 	const root = await piSettingsStore(resolvePiSettingsPath()).readStrict();
 	const kn = isPlainObject(root["pi-knowledge"]) ? root["pi-knowledge"] : null;
-	const vault = readStringField(kn, "dir") ?? readStringField(kn, "vault");
+	const rawVault = readStringField(kn, "dir") ?? readStringField(kn, "vault");
+	const vault = rawVault && isAbsolute(rawVault) ? canonical(rawVault) : rawVault;
 	const enabled = typeof kn?.enabled === "boolean" ? kn.enabled : vault !== null;
 	const profile = readProfile(kn);
 	const reviewMode = readReviewMode(kn);
@@ -91,7 +93,7 @@ export async function readKnowledgeVaultConfig(): Promise<KnowledgeVaultConfig> 
 	return { vault, enabled, contactEmail, suggestedEmail, profile, reviewMode };
 }
 
-async function normalizeVaultDir(rawVault: string, enabled: boolean): Promise<string | null> {
+function normalizeVaultDir(rawVault: string, enabled: boolean): string | null {
 	if (enabled && !rawVault) {
 		throw new Error("Knowledge vault path is required when enabling pi-knowledge");
 	}
@@ -100,11 +102,11 @@ async function normalizeVaultDir(rawVault: string, enabled: boolean): Promise<st
 		throw new Error("Knowledge vault path must be an absolute path without NUL bytes");
 	}
 	const normalized = resolve(rawVault);
-	const info = await stat(normalized);
+	const info = statSync(normalized);
 	if (!info.isDirectory()) {
 		throw new Error("Knowledge vault path must be an existing directory");
 	}
-	return normalized;
+	return realpathSync(normalized);
 }
 
 function normalizeContactEmail(input: string | null | undefined): string | null | undefined {
@@ -140,7 +142,7 @@ function applyResearchEmail(
 export async function writeKnowledgeVaultConfig(input: KnowledgeVaultConfig): Promise<KnowledgeVaultConfig> {
 	const rawVault = typeof input.vault === "string" ? input.vault.trim() : "";
 	const enabled = Boolean(input.enabled);
-	const vault = await normalizeVaultDir(rawVault, enabled);
+	const vault = normalizeVaultDir(rawVault, enabled);
 	const emailInput = normalizeContactEmail(input.contactEmail);
 
 	if (input.profile !== undefined && !VALID_PROFILES.has(input.profile)) {

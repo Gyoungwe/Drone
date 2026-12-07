@@ -1,4 +1,5 @@
 import type { SessionMeta } from "@drone/shared";
+import { canonical } from "../project/project-roster";
 import type { RegisteredSession, SessionRegistry } from "../session/registry";
 import type { SessionEngine } from "../session-engine/engine";
 import { isSubagentSessionPath } from "../tools/subagent/runner";
@@ -41,7 +42,7 @@ export class SessionLifecycleService implements SessionLifecycleServicePort {
 			.map((info) => ({
 				sessionId: info.id,
 				sessionFile: info.path,
-				cwd: info.cwd || target,
+				cwd: canonical(info.cwd || target),
 				name: info.name,
 				active: false,
 				messageCount: info.messageCount,
@@ -58,7 +59,7 @@ export class SessionLifecycleService implements SessionLifecycleServicePort {
 			.map((info) => ({
 				sessionId: info.id,
 				sessionFile: info.path,
-				cwd: info.cwd || "",
+				cwd: canonical(info.cwd || ""),
 				name: info.name,
 				active: activeIds.has(info.id),
 				readOnly: isSubagentSessionPath(info.path) || undefined,

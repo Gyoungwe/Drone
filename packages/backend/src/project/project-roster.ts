@@ -1,6 +1,6 @@
 import { realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { ProjectRosterState } from "@drone/shared";
 import { JsonStore, JsonStoreCorruptedError } from "../json-store";
@@ -40,12 +40,29 @@ export interface ProjectRosterOptions {
 
 const isPlainPath = (cwd: string) => isAbsolute(cwd) && !cwd.split(/[\\/]/).includes("..");
 
-/** 能 realpath 就 realpath（去掉符号链接、/tmp → /private/tmp 之类），暂时不在的目录按原样保留。 */
+/**
+ * 能 realpath 就 realpath（去掉符号链接、/tmp → /private/tmp 之类）；
+ * 目标暂不存在时回溯到最近已存在祖先做 realpath 后拼接剩余段，避免软链祖先下未建目录失配。
+ */
 export function canonical(path: string): string {
+	if (!path.trim()) return "";
+	const resolved = resolve(path);
 	try {
-		return realpathSync(path);
+		return realpathSync(resolved);
 	} catch {
-		return resolve(path);
+		let cursor = resolved;
+		for (;;) {
+			const parent = dirname(cursor);
+			if (parent === cursor) return resolved;
+			cursor = parent;
+			try {
+				const realBase = realpathSync(cursor);
+				const tail = relative(cursor, resolved);
+				return tail ? join(realBase, tail) : realBase;
+			} catch {
+				// continue walking up to nearest existing ancestor
+			}
+		}
 	}
 }
 
@@ -61,10 +78,17 @@ function parseRoster(path: string, raw: string): RosterFile {
 	return value as RosterFile;
 }
 
-const stateOf = (file: RosterFile): ProjectRosterState => ({
-	projects: [...file.projects],
-	legacyImported: file.legacyImported === true,
-});
+const stateOf = (file: RosterFile): ProjectRosterState => {
+	const seen = new Set<string>();
+	const projects: string[] = [];
+	for (const entry of file.projects) {
+		const normalized = canonical(entry);
+		if (seen.has(normalized)) continue;
+		seen.add(normalized);
+		projects.push(normalized);
+	}
+	return { projects, legacyImported: file.legacyImported === true };
+};
 
 export function createProjectRoster(options: ProjectRosterOptions): ProjectRoster {
 	const path = join(droneDir(options.agentDir ?? getAgentDir()), PROJECT_ROSTER_FILE);
@@ -87,15 +111,15 @@ export function createProjectRoster(options: ProjectRosterOptions): ProjectRoste
 				return stateOf(written);
 			},
 		});
-	/** 按 realpath 去重追加；条目保留原写法（旧名册里的路径就是会话 cwd，改写会让侧栏一项拆成两项）。 */
+	/** 按 realpath 去重并统一落盘为规范路径（与会话列表同源归一化，消除 /tmp → /private/tmp 等重复项）。 */
 	const withRoots = (file: RosterFile, paths: readonly string[]): RosterFile => {
-		const seen = new Set(file.projects.map(canonical));
-		const projects = [...file.projects];
-		for (const path of paths) {
-			const key = canonical(path);
+		const seen = new Set<string>();
+		const projects: string[] = [];
+		for (const raw of [...file.projects, ...paths]) {
+			const key = canonical(raw);
 			if (seen.has(key) || key === daily) continue;
 			seen.add(key);
-			projects.push(path);
+			projects.push(key);
 		}
 		return { ...file, projects };
 	};

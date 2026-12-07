@@ -117,6 +117,26 @@ describe("V2 sidebar projects", () => {
 	});
 });
 
+describe("V2 sidebar: immediate project context menu", () => {
+	it("right-clicking project row or its label span opens the menu immediately even while trust query is pending", async () => {
+		let finishTrust!: (v: { trusted: boolean; decision: boolean; protectedResources: boolean }) => void;
+		pi.getProjectTrust.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					finishTrust = resolve;
+				}),
+		);
+		render(<SidebarProjects />);
+		const labelSpan = projectRow("alpha").querySelector(".v2-side-project-name") as HTMLElement;
+		fireEvent.contextMenu(labelSpan, { clientX: 48, clientY: 96 });
+		expect(useContextMenuStore.getState().menu).not.toBeNull();
+		expect(menuIds()).toContain("newTask");
+		expect(menuIds()).toContain("openSpace");
+		finishTrust({ trusted: true, decision: true, protectedResources: true });
+		await waitFor(() => expect(menuIds()).toContain("trust"));
+	});
+});
+
 describe("V2 sidebar: moving sessions", () => {
 	it("dragging a session onto another project moves it there", async () => {
 		render(<SidebarProjects />);

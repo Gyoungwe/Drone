@@ -75,4 +75,52 @@ describe("confined previews stay inside the working directory", () => {
 		expect((await previewLocalFile(join(project, "notes.txt"), project, true)).text).toBe("inside");
 		expect((await previewLocalFile("notes.txt", project, true)).text).toBe("inside");
 	});
+
+	it("returns empty text for missing optional confined files while still reading existing ones", async () => {
+		const { project } = await layout();
+		const rel = ".pi/drone/inquiry/provenance-graph.jsonl";
+
+		// 1. Missing optional provenance graph returns empty preview without throwing ENOENT.
+		const missing = await previewLocalFile(rel, project, true, true);
+		expect(missing.kind).toBe("text");
+		expect(missing.text).toBe("");
+		expect(missing.size).toBe(0);
+
+		// 2. Existing provenance graph returns its real JSONL content.
+		await mkdir(join(project, ".pi", "drone", "inquiry"), { recursive: true });
+		const line = '{"id":"c-1","claim":{"text":"p < 0.01"}}\n';
+		await writeFile(join(project, rel), line);
+		const present = await previewLocalFile(rel, project, true, true);
+		expect(present.text).toBe(line);
+
+		// 3. Default allowMissing=false still rejects missing confined files.
+		await expect(previewLocalFile("never-created.jsonl", project, true)).rejects.toThrow();
+	});
+});
+
+describe("confined allowMissing=true rejects traversal and symlink escapes", () => {
+	it("rejects traversal, absolute outside paths, and outside-pointing symlinks (existing or dangling)", async () => {
+		const { project, outside } = await layout();
+		await expect(previewLocalFile("../outside.txt", project, true, true)).rejects.toThrow(
+			"outside the project root",
+		);
+		await expect(previewLocalFile("../outside/missing.jsonl", project, true, true)).rejects.toThrow(
+			"outside the project root",
+		);
+		await expect(previewLocalFile(join(outside, "missing.jsonl"), project, true, true)).rejects.toThrow(
+			"outside the project root",
+		);
+		await symlink(outside, join(project, "escape-dir"));
+		await expect(previewLocalFile("escape-dir/missing.jsonl", project, true, true)).rejects.toThrow(
+			"outside the project root",
+		);
+		await symlink(join(outside, "dangling-target.jsonl"), join(project, "dangling-file.jsonl"));
+		await expect(previewLocalFile("dangling-file.jsonl", project, true, true)).rejects.toThrow(
+			"outside the project root",
+		);
+		await symlink(join(outside, "dangling-dir-target"), join(project, "dangling-dir"));
+		await expect(previewLocalFile("dangling-dir/missing.jsonl", project, true, true)).rejects.toThrow(
+			"outside the project root",
+		);
+	});
 });

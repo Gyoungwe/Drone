@@ -62,3 +62,17 @@ it("keeps project-relative resolution and explicit confinement intact", async ()
 	await expect(previewFile(outside, project, true)).rejects.toThrow("outside the project root");
 	await expect(previewFile(pdf, undefined, true)).rejects.toThrow("a project root is required");
 });
+
+it("forwards optional 4th allowMissing flag over the IPC contract without relaxing confinement", async () => {
+	const missing = await previewFile(".pi/drone/inquiry/provenance-graph.jsonl", project, true, true);
+	expect(missing).toMatchObject({ kind: "text", text: "", size: 0 });
+	await expect(
+		previewFile(".pi/drone/inquiry/provenance-graph.jsonl", project, true, false),
+	).rejects.toThrow();
+	await expect(previewFile("../outside.txt", project, true, true)).rejects.toThrow(
+		"outside the project root",
+	);
+	await expect(previewFile(join(root, "outside-missing.jsonl"), project, true, true)).rejects.toThrow(
+		"outside the project root",
+	);
+});

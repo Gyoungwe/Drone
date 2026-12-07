@@ -177,6 +177,7 @@ function ProjectGroup({
 				onClick={onToggle}
 				onContextMenu={(e) => {
 					e.preventDefault();
+					e.stopPropagation();
 					void openProjectMenu(e.clientX, e.clientY, group, t);
 				}}
 			>

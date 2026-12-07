@@ -1,6 +1,6 @@
 import { createReadStream } from "node:fs";
-import { open, realpath, stat } from "node:fs/promises";
-import { basename, extname, isAbsolute, relative, resolve, sep } from "node:path";
+import { lstat, open, readlink, realpath, stat } from "node:fs/promises";
+import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createGunzip, gunzipSync } from "node:zlib";
 import {
@@ -28,12 +28,67 @@ export function resolveResourcePath(target: string, cwd?: string): string {
 	}
 	return isAbsolute(raw) ? resolve(raw) : resolve(cwd || process.cwd(), raw);
 }
+function isOutsideRoot(root: string, target: string): boolean {
+	const rel = relative(root, target);
+	return rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel);
+}
+
+function isEnoent(error: unknown): boolean {
+	return (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
+}
+
+const MAX_SYMLINK_HOPS = 40;
+
+async function assertPathInsideRoot(root: string, candidate: string, depth = 0): Promise<void> {
+	if (depth > MAX_SYMLINK_HOPS) throw new Error("resource is outside the project root");
+	let cursor = candidate;
+	for (;;) {
+		try {
+			const info = await lstat(cursor);
+			if (info.isSymbolicLink()) {
+				const linkTarget = resolve(dirname(cursor), await readlink(cursor));
+				try {
+					const realTarget = await realpath(linkTarget);
+					if (isOutsideRoot(root, realTarget)) throw new Error("resource is outside the project root");
+					return;
+				} catch (targetError) {
+					if (!isEnoent(targetError)) throw targetError;
+					await assertPathInsideRoot(root, linkTarget, depth + 1);
+					return;
+				}
+			}
+			const realAncestor = await realpath(cursor);
+			if (isOutsideRoot(root, realAncestor)) throw new Error("resource is outside the project root");
+			return;
+		} catch (error) {
+			if (!isEnoent(error)) throw error;
+			const parent = dirname(cursor);
+			if (parent === cursor) throw new Error("resource is outside the project root");
+			cursor = parent;
+		}
+	}
+}
+
+function missingTextPreview(path: string): ResourcePreviewResult {
+	const name = basename(path);
+	return {
+		path,
+		name,
+		size: 0,
+		previewKind: fileTypeOf(name).previewKind,
+		kind: "text",
+		mimeType: "text/plain",
+		text: "",
+		encoding: "UTF-8",
+		truncated: false,
+	};
+}
+
 export async function resolveConfinedResourcePath(target: string, cwd?: string): Promise<string> {
 	if (!cwd) throw new Error("a project root is required for confined resource access");
 	const candidate = resolveResourcePath(target, cwd);
 	const [root, resolved] = await Promise.all([realpath(cwd), realpath(candidate)]);
-	const relativePath = relative(root, resolved);
-	if (relativePath === ".." || relativePath.startsWith(`..${sep}`) || isAbsolute(relativePath)) {
+	if (isOutsideRoot(root, resolved)) {
 		throw new Error("resource is outside the project root");
 	}
 	return resolved;
@@ -102,15 +157,47 @@ function decodeText(bytes: Buffer): { text: string; encoding: string } {
 		return { text: new TextDecoder("utf-16be").decode(bytes), encoding: "UTF-16BE" };
 	return { text: new TextDecoder("utf-8").decode(bytes), encoding: "UTF-8" };
 }
+async function resolvePreviewTarget(
+	target: string,
+	cwd: string | undefined,
+	confineToCwd: boolean,
+	allowMissing: boolean,
+): Promise<{ path: string } | { missing: ResourcePreviewResult }> {
+	if (!confineToCwd) return { path: resolveResourcePath(target, cwd) };
+	if (!allowMissing) return { path: await resolveConfinedResourcePath(target, cwd) };
+	if (!cwd) throw new Error("a project root is required for confined resource access");
+	const candidate = resolveResourcePath(target, cwd);
+	const root = await realpath(cwd);
+	if (isOutsideRoot(resolve(cwd), candidate) && isOutsideRoot(root, candidate)) {
+		throw new Error("resource is outside the project root");
+	}
+	try {
+		const path = await realpath(candidate);
+		if (isOutsideRoot(root, path)) throw new Error("resource is outside the project root");
+		return { path };
+	} catch (error) {
+		if (!isEnoent(error)) throw error;
+		await assertPathInsideRoot(root, candidate);
+		return { missing: missingTextPreview(candidate) };
+	}
+}
+
 export async function previewLocalFile(
 	target: string,
 	cwd?: string,
 	confineToCwd = false,
+	allowMissing = false,
 ): Promise<ResourcePreviewResult> {
-	const path = confineToCwd
-			? await resolveConfinedResourcePath(target, cwd)
-			: resolveResourcePath(target, cwd),
+	const resolved = await resolvePreviewTarget(target, cwd, confineToCwd, allowMissing);
+	if ("missing" in resolved) return resolved.missing;
+	const { path } = resolved;
+	let info: Awaited<ReturnType<typeof stat>>;
+	try {
 		info = await stat(path);
+	} catch (error) {
+		if (allowMissing && isEnoent(error)) return missingTextPreview(path);
+		throw error;
+	}
 	if (!info.isFile()) throw new Error("resource is not a file");
 	const name = basename(path),
 		ext = extname(path).toLowerCase(),

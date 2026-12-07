@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
 	type BackendServices,
+	canonical,
 	createBackend,
 	createLogger,
 	initLogging,
@@ -211,7 +212,12 @@ app.whenReady().then(async () => {
 		log.error("unhandled rejection", reason);
 	});
 
-	process.env.DRONE_KNOWLEDGE_DIR ||= join(app.getPath("userData"), "knowledge");
+	process.env.DRONE_KNOWLEDGE_DIR = canonical(
+		process.env.DRONE_KNOWLEDGE_DIR?.trim() || join(app.getPath("userData"), "knowledge"),
+	);
+	if (process.env.PI_CODING_AGENT_DIR?.trim()) {
+		process.env.PI_CODING_AGENT_DIR = canonical(process.env.PI_CODING_AGENT_DIR.trim());
+	}
 	// Reply language before any session loads: last UI choice, else the OS locale (renderer re-syncs on start).
 	setReplyLanguage(
 		(await loadUiState())?.language ?? (app.getLocale().toLowerCase().startsWith("zh") ? "zh" : "en"),
@@ -221,7 +227,9 @@ app.whenReady().then(async () => {
 		process.env.PYTHONUTF8 ||= "1";
 		process.env.PYTHONIOENCODING ||= "utf-8";
 	}
-	const agentDir = process.env.PI_CODING_AGENT_DIR || join(app.getPath("home"), ".pi", "agent");
+	const agentDir = canonical(
+		process.env.PI_CODING_AGENT_DIR?.trim() || join(app.getPath("home"), ".pi", "agent"),
+	);
 	configureResearchSkillUpdater({ agentDir, userDataDir: app.getPath("userData") });
 	configureSkillRepositoryManager(app.getPath("userData"));
 	const installedResearchSkills = readResearchSkillPackInstall(app.getPath("userData"));

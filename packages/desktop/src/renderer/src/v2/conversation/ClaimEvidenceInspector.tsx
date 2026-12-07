@@ -247,7 +247,7 @@ export function useProvenanceChains(
 		const pi = getPi();
 		if (typeof pi.previewFile !== "function") return;
 		void pi
-			.previewFile(PROVENANCE_GRAPH_REL_PATH, cwd, true)
+			.previewFile(PROVENANCE_GRAPH_REL_PATH, cwd, true, true)
 			.then((res) => {
 				if (!live) return;
 				setWorkspaceChains(res.text ? parseProvenanceJsonl(res.text) : []);

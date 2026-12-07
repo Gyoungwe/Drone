@@ -17,7 +17,7 @@ import { getAgentDir } from "../session-engine/engine";
 import type { StorageRegistry } from "../storage/registry";
 import { type ComputeCancelHost, cancelComputeJob } from "./compute-cleanup";
 import { createComputeInflight } from "./compute-inflight";
-import { asRecord, now, setRecordFields, statusOf } from "./compute-job-state";
+import { asRecord, now, parseHostsJson, sanitizeHost, setRecordFields, statusOf } from "./compute-job-state";
 import { assertComputePreflight, type ComputePreflightJobSpec } from "./compute-preflight";
 import { type ComputeReconcileHost, reconcileComputeJob } from "./compute-reconcile";
 
@@ -191,23 +191,6 @@ function specFingerprint(spec: unknown): string {
 	return createHash("sha256").update(JSON.stringify(withoutId)).digest("hex");
 }
 
-/** Host profiles are configuration, never a credential vault. */
-function sanitizeHost(host: HostProfile): HostProfile {
-	const copy = { ...asRecord(host) };
-	for (const key of [
-		"password",
-		"passphrase",
-		"privateKey",
-		"private_key",
-		"secret",
-		"token",
-		"credential",
-	]) {
-		delete copy[key];
-	}
-	return copy as unknown as HostProfile;
-}
-
 function eventStorePath(root: string, jobId: string): string {
 	return join(root, "events", `${safeJobId(jobId)}.jsonl`);
 }
@@ -245,6 +228,7 @@ export class ComputeService implements ComputeServicePort {
 			path: join(this.root, "hosts.json"),
 			storageId: "agent-compute-hosts",
 			defaultValue: () => [],
+			parse: parseHostsJson,
 		});
 	}
 

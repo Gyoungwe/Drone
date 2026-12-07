@@ -36,7 +36,7 @@ export {
 	type SkillMarkdownDownload,
 } from "./packages/skill-url";
 export { createProjectAgentsService, type ProjectAgentsService } from "./project/project-agents";
-export { createProjectRoster, type ProjectRoster } from "./project/project-roster";
+export { canonical, createProjectRoster, type ProjectRoster } from "./project/project-roster";
 export { createProjectSpaceService, type ProjectSpaceService } from "./project/project-space";
 export { canonicalProjectId, normalizeProjectId } from "./project-id";
 export { setReplyLanguage } from "./reply-language";

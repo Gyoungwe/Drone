@@ -101,13 +101,21 @@ function trustMenuItems(group: SidebarProjectGroupData, trust: ProjectTrustState
 	];
 }
 
-/** 右键打开项目菜单：先只读查一次信任现状（不弹窗），据此显示「信任」或「取消信任」 */
+/** 右键打开项目菜单：先用已知缓存同步弹出（避免等待 IPC 导致右键无响应），再只读刷新一次信任现状就地更新。 */
 export async function openProjectMenu(x: number, y: number, group: SidebarProjectGroupData, t: T) {
+	const menuStore = useContextMenuStore.getState();
+	const cached = group.daily ? undefined : useProjectTrustStore.getState().states[group.cwd];
+	menuStore.open(x, y, buildProjectMenu(group, t, cached));
+	if (group.daily) return;
+	const opened = useContextMenuStore.getState().menu;
 	const trust = await useProjectTrustStore
 		.getState()
 		.refresh(group.cwd)
 		.catch(() => undefined);
-	useContextMenuStore.getState().open(x, y, buildProjectMenu(group, t, trust));
+	if (useContextMenuStore.getState().menu !== opened) return;
+	if (Boolean(trust) !== Boolean(cached) || trust?.trusted !== cached?.trusted) {
+		useContextMenuStore.getState().open(x, y, buildProjectMenu(group, t, trust));
+	}
 }
 
 /** 项目右键菜单：在此新建任务 / 打开项目空间 / 在访达中显示 / 重命名 / 从列表移除 / 信任 / 删除项目（日常空间只有前三项）。 */

@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createProjectRoster, PROJECT_ROSTER_FILE } from "./project-roster";
+import { canonical, createProjectRoster, PROJECT_ROSTER_FILE } from "./project-roster";
 
 const dirs = { base: "", agent: "", daily: "", project: "" };
 const sessionCwds: string[] = [];
@@ -80,15 +80,35 @@ describe("legacy localStorage import", () => {
 		expect(await roster().importLegacy([join(dirs.base, "later")])).toEqual(state);
 	});
 
-	// 旧名册里的路径就是会话 cwd：改写成 realpath 会让侧栏同一个项目拆成两项
-	it("keeps legacy paths as written, still deduplicated by realpath", async () => {
+	it("canonicalizes and deduplicates legacy symlink paths by realpath", async () => {
 		const link = join(dirs.base, "link");
 		symlinkSync(dirs.project, link);
 		const state = await roster().importLegacy([link, dirs.project, join(link, "."), join(dirs.daily, ".")]);
-		expect(state.projects).toEqual([link]);
-		expect(await roster().add(dirs.project)).toEqual({ root: link, roster: state });
+		expect(state.projects).toEqual([dirs.project]);
+		expect(await roster().add(dirs.project)).toEqual({ root: dirs.project, roster: state });
 		expect(await roster().isRegistered(dirs.project)).toBe(true);
 		expect((await roster().remove(dirs.project)).projects).toEqual([]);
+	});
+
+	it("canonicalizes non-existent child paths under a symlinked ancestor", () => {
+		const link = join(dirs.base, "link-ancestor");
+		symlinkSync(dirs.project, link);
+		expect(canonical(join(link, "nested", "future-dir"))).toBe(join(dirs.project, "nested", "future-dir"));
+	});
+
+	it("handles empty strings, relative paths, dangling symlinks, and symlink loops without crashing or looping", () => {
+		expect(canonical("")).toBe("");
+		expect(canonical("   ")).toBe("");
+		expect(canonical(".")).toBe(realpathSync(process.cwd()));
+		const dangling = join(dirs.base, "dangling");
+		symlinkSync(join(dirs.base, "no-such-target"), dangling);
+		expect(canonical(dangling)).toBe(dangling);
+		const loopA = join(dirs.base, "loop-a");
+		const loopB = join(dirs.base, "loop-b");
+		symlinkSync(loopB, loopA);
+		symlinkSync(loopA, loopB);
+		expect(canonical(loopA)).toBe(loopA);
+		expect(canonical(join(loopA, "child"))).toBe(join(loopA, "child"));
 	});
 
 	it("keeps the marker unset when the import cannot be written, so the next start retries", async () => {

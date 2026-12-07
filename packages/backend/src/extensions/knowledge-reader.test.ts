@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { KnowledgeSkeletonResult } from "@drone/shared";
@@ -230,5 +230,54 @@ describe("KnowledgeReader symlink & recovery regressions", () => {
 		await expect(instance.query("binding", {})).rejects.toThrow("boom");
 		expect(await instance.act("resetHost", {})).toEqual({ reset: true });
 		expect(await instance.query("binding", {})).toEqual({ ok: true });
+	});
+});
+
+describe("KnowledgeReader symlink canonicalization", () => {
+	it("canonicalizes symlinked agentDir, cwd, and vaultRoot before forwarding", async () => {
+		const base = await realpath(await mkdtemp(join(tmpdir(), "drone-kb-sym-")));
+		try {
+			const realAgent = join(base, "real-agent");
+			const linkAgent = join(base, "link-agent");
+			const realProj = join(base, "real-proj");
+			const linkProj = join(base, "link-proj");
+			const realVault = join(base, "real-vault");
+			const linkVault = join(base, "link-vault");
+			await mkdir(realAgent);
+			await mkdir(realProj);
+			await mkdir(realVault);
+			await symlink(realAgent, linkAgent);
+			await symlink(realProj, linkProj);
+			await symlink(realVault, linkVault);
+
+			const request = vi.fn(async () => ({ v: 1, result: { ok: true } }));
+			const open = vi.fn(async () => ({
+				request,
+				callTool: vi.fn(async () => ({})),
+				dispose: vi.fn(async () => undefined),
+			}));
+			const instance = new KnowledgeReader({ agentDir: () => linkAgent, bundled: () => [PKG], open });
+			await instance.query("overview", {}, linkProj);
+			expect(open).toHaveBeenCalledWith({
+				agentDir: realAgent,
+				cwd: realAgent,
+				extensionPaths: ["/pkg/dist/index.readonly.mjs", "/pkg/dist/index.mjs"],
+			});
+			expect(request).toHaveBeenCalledWith("pi-knowledge:read", {
+				v: 1,
+				query: "overview",
+				input: {},
+				cwd: realProj,
+			});
+
+			const skel = (await instance.act(
+				"initSkeleton",
+				{ vaultRoot: linkVault, dryRun: true },
+				linkProj,
+			)) as KnowledgeSkeletonResult;
+			expect(skel.vaultRoot).toBe(realVault);
+		} finally {
+			await rm(base, { recursive: true, force: true });
+		}
 	});
 });

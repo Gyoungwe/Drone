@@ -1,5 +1,6 @@
 import { isAbsolute } from "node:path";
 import type { KnowledgeAction, KnowledgeReadQuery } from "@drone/shared";
+import { canonical } from "../project/project-roster";
 import { type ExtensionReadHost, openExtensionReadHost } from "../session-engine/extension-read-host";
 import { type BundledExtensionPackage, isReadonlyEntry } from "./bundled";
 import { initKnowledgeSkeleton } from "./knowledge-skeleton";
@@ -53,7 +54,8 @@ export class KnowledgeReader {
 		if (cwd !== undefined && !isAbsolute(cwd))
 			throw new Error("Knowledge reads need an absolute project path");
 		const host = await this.start();
-		const effectiveCwd = cwd ?? (TIDY_READ_QUERIES.has(query) ? this.options.agentDir() : undefined);
+		const rawCwd = cwd ?? (TIDY_READ_QUERIES.has(query) ? this.options.agentDir() : undefined);
+		const effectiveCwd = rawCwd ? canonical(rawCwd) : undefined;
 		const answer = (await host.request(READ_TOPIC, {
 			v: 1,
 			query,
@@ -67,29 +69,31 @@ export class KnowledgeReader {
 	async act(action: KnowledgeAction, input: unknown, cwd?: string): Promise<unknown> {
 		if (cwd !== undefined && !isAbsolute(cwd))
 			throw new Error("Knowledge actions need an absolute project path");
+		const normalizedCwd = cwd ? canonical(cwd) : undefined;
 		if (action === "resetHost") {
 			await this.dispose();
 			return { reset: true };
 		}
 		if (action === "initSkeleton") {
-			return this.runInitSkeleton(asRecord(input), cwd);
+			return this.runInitSkeleton(asRecord(input), normalizedCwd);
 		}
 		const host = await this.start();
 		if (action === "healthCheck") {
-			return host.callTool("knowledge_health_check", asRecord(input), cwd);
+			return host.callTool("knowledge_health_check", asRecord(input), normalizedCwd);
 		}
 		if (action === "createTidyPlan") {
-			return host.callTool("knowledge_tidy_plan", asRecord(input), cwd);
+			return host.callTool("knowledge_tidy_plan", asRecord(input), normalizedCwd);
 		}
+		const fallbackCwd = normalizedCwd ?? canonical(this.options.agentDir());
 		if (action === "tidyApply" || action === "tidyMoves" || action === "tidyUndo") {
 			const topicAction = action === "tidyApply" ? "apply" : action === "tidyMoves" ? "moves" : "undo";
-			return this.requestTopic(host, TIDY_TOPIC, topicAction, input, cwd ?? this.options.agentDir());
+			return this.requestTopic(host, TIDY_TOPIC, topicAction, input, fallbackCwd);
 		}
 		if (action === "modeBPlan" || action === "modeBApply" || action === "modeBUndo") {
-			return this.requestTopic(host, TIDY_TOPIC, action, input, cwd ?? this.options.agentDir());
+			return this.requestTopic(host, TIDY_TOPIC, action, input, fallbackCwd);
 		}
 		const reviewAction = action === "reviewApply" ? "apply" : action === "reviewReject" ? "reject" : "undo";
-		return this.requestTopic(host, REVIEW_TOPIC, reviewAction, input, cwd);
+		return this.requestTopic(host, REVIEW_TOPIC, reviewAction, input, normalizedCwd);
 	}
 
 	async dispose(): Promise<void> {
@@ -125,7 +129,7 @@ export class KnowledgeReader {
 			vaultRoot = extractVaultRoot(binding) ?? "";
 		}
 		if (!vaultRoot) throw new Error("No knowledge Vault path provided or bound");
-		const result = await initKnowledgeSkeleton({ vaultRoot, cwd, dryRun });
+		const result = await initKnowledgeSkeleton({ vaultRoot: canonical(vaultRoot), cwd, dryRun });
 		if (!dryRun && result.createdCount > 0) {
 			// Refresh the bound index when the active Vault matches the initialized folder.
 			await this.query("overview", {}, cwd).catch(() => undefined);
@@ -138,7 +142,7 @@ export class KnowledgeReader {
 		const pkg = this.options.bundled().find((item) => item.key === "pi-knowledge");
 		const entries = pkg ? orderKnowledgeEntries(pkg.entries) : [];
 		if (!entries.length) return Promise.reject(new Error("pi-knowledge is not installed"));
-		const agentDir = this.options.agentDir();
+		const agentDir = canonical(this.options.agentDir());
 		const host = (this.options.open ?? openExtensionReadHost)({
 			agentDir,
 			cwd: agentDir,
