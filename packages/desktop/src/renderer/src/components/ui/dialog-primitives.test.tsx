@@ -101,10 +101,15 @@ describe("EditorialModal template contract", () => {
 				<p>正文</p>
 			</EditorialModal>,
 		);
-		const classes = screen.getAllByRole("button").map((b) => [b.textContent, b.className]);
-		expect(classes).toContainEqual(["保存", "em-btn em-btn-primary"]);
-		expect(classes).toContainEqual(["删除", "em-btn em-btn-destructive"]);
-		fireEvent.click(screen.getByRole("button", { name: "保存" }));
+		const saveBtn = screen.getByRole("button", { name: "保存" });
+		const deleteBtn = screen.getByRole("button", { name: "删除" });
+		expect(saveBtn.className.split(/\s+/)).toEqual(
+			expect.arrayContaining(["v2-btn", "v2-btn--primary", "em-btn", "em-btn-primary"]),
+		);
+		expect(deleteBtn.className.split(/\s+/)).toEqual(
+			expect.arrayContaining(["v2-btn", "v2-btn--destructive", "em-btn", "em-btn-destructive"]),
+		);
+		fireEvent.click(saveBtn);
 		expect(onSave).toHaveBeenCalledOnce();
 		expect(document.querySelector(".em-hint")?.textContent).toBeTruthy();
 	});

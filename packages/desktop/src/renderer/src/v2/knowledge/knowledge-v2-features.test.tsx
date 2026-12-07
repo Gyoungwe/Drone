@@ -148,6 +148,7 @@ describe("vault-data PDF & Wiki classification", () => {
 
 describe("KnowledgeMemoryView T794c real memory save & trash delete", () => {
 	beforeEach(() => {
+		Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1440 });
 		useSessionsStore.setState({ cwd: "/work/liver-hcc" });
 		useI18nStore.setState({ language: "zh" });
 		useToastsStore.setState({ toasts: [] });
@@ -159,6 +160,7 @@ describe("KnowledgeMemoryView T794c real memory save & trash delete", () => {
 	afterEach(() => {
 		cleanup();
 		vi.unstubAllGlobals();
+		Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1024 });
 	});
 
 	it("saves real memory with provenance and trashes vault doc on confirm", async () => {
@@ -207,6 +209,7 @@ describe("KnowledgeMemoryView T794c real memory save & trash delete", () => {
 
 describe("KnowledgeMemoryView vault root resolution guards", () => {
 	beforeEach(() => {
+		Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1440 });
 		useSessionsStore.setState({ cwd: "/work/liver-hcc" });
 		useI18nStore.setState({ language: "zh" });
 		useToastsStore.setState({ toasts: [] });
@@ -218,6 +221,7 @@ describe("KnowledgeMemoryView vault root resolution guards", () => {
 	afterEach(() => {
 		cleanup();
 		vi.unstubAllGlobals();
+		Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1024 });
 	});
 
 	it("resolves vaultRoot from getKnowledgeVaultConfig when overview.binding omits root", async () => {

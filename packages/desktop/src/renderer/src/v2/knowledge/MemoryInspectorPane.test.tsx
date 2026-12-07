@@ -93,6 +93,7 @@ function stubMemoryPi(entries: { project: MemoryEntryView[]; global: MemoryEntry
 }
 
 beforeEach(async () => {
+	Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1440 });
 	await loadLanguage("zh");
 	useSessionsStore.setState({ cwd: "/work/liver-hcc" });
 	useI18nStore.setState({ language: "zh" });
@@ -107,6 +108,7 @@ afterEach(() => {
 	cleanup();
 	vi.clearAllMocks();
 	vi.unstubAllGlobals();
+	Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1024 });
 });
 
 async function testPreviewAndSwitch() {

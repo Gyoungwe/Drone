@@ -166,14 +166,14 @@ export function ModelPicker({ row }: { row?: string } = {}) {
 				className={
 					row
 						? "flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-[13px] text-ink transition-colors hover:bg-hover disabled:opacity-50"
-						: "flex max-w-[160px] items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-ink-dim transition-colors hover:bg-hover hover:text-ink"
+						: "flex max-w-[160px] items-center gap-2 rounded-lg px-2 py-1 text-xs text-ink-dim transition-colors hover:bg-hover hover:text-ink"
 				}
 				onClick={() => setOpen((v) => !v)}
 			>
 				{row ? (
 					<>
 						<span>{row}</span>
-						<span className="flex min-w-0 items-center gap-1.5 text-ink-dim">
+						<span className="flex min-w-0 items-center gap-2 text-ink-dim">
 							{warnDot}
 							<span className="truncate">{label}</span>
 							<ChevronRightIcon size={12} />

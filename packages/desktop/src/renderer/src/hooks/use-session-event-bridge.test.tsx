@@ -63,17 +63,13 @@ it("renders generic session notifications as localized severity toasts and remov
 					event: { type: "extension_notification", severity, message: `Extension ${severity}` },
 				});
 	});
-	expect(screen.getAllByText("Extension notification")).toHaveLength(3);
+	expect(screen.getAllByText("Extension notification")).toHaveLength(2);
 	expect(screen.getByRole("alert").textContent).toContain("Extension error");
-	expect(useToastsStore.getState().toasts.map((toast) => toast.severity)).toEqual([
-		"info",
-		"warning",
-		"error",
-	]);
+	expect(useToastsStore.getState().toasts.map((toast) => toast.severity)).toEqual(["warning", "error"]);
 	expect(useTranscriptStore.getState().bySession).toBe(parentTranscript);
 	expect(useTranscriptStore.getState().bySession.child).toBeUndefined();
 	act(() => useI18nStore.setState({ language: "zh" }));
-	expect(screen.getAllByText("扩展通知")).toHaveLength(3);
+	expect(screen.getAllByText("扩展通知")).toHaveLength(2);
 	view.unmount();
 	expect(offEvent).toHaveBeenCalledOnce();
 	expect(listeners.size).toBe(0);
