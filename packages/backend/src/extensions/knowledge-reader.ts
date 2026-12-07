@@ -85,6 +85,9 @@ export class KnowledgeReader {
 			const topicAction = action === "tidyApply" ? "apply" : action === "tidyMoves" ? "moves" : "undo";
 			return this.requestTopic(host, TIDY_TOPIC, topicAction, input, cwd ?? this.options.agentDir());
 		}
+		if (action === "modeBPlan" || action === "modeBApply" || action === "modeBUndo") {
+			return this.requestTopic(host, TIDY_TOPIC, action, input, cwd ?? this.options.agentDir());
+		}
 		const reviewAction = action === "reviewApply" ? "apply" : action === "reviewReject" ? "reject" : "undo";
 		return this.requestTopic(host, REVIEW_TOPIC, reviewAction, input, cwd);
 	}

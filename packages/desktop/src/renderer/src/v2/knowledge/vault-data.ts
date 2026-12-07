@@ -5,8 +5,10 @@ import type {
 	VaultOverviewView,
 	VaultRecentView,
 } from "@drone/shared";
-import { isPaperOrLiteratureNote } from "../reader/vault-reader-client";
-import type { KbData, KbDocument, KbFileExt, ReaderSection, WikiCategory, WikiEdge, WikiNode } from "./types";
+import { classifyWikiNode } from "./knowledge-categories";
+import type { KbData, KbDocument, KbFileExt, ReaderSection, WikiEdge, WikiNode } from "./types";
+
+export { classifyWikiNode };
 
 /**
  * pi-knowledge 读话题的视图模型 → 工作台三层数据（纯函数）。知识库 = 最近笔记（按类目合并去重），
@@ -64,17 +66,6 @@ export function extractLinkedPdf(text: string, notePath: string): string | undef
 	return undefined;
 }
 
-/** 按 kind 与路径前缀对 Wiki 节点分类：概念页 / 文献 / 软件 / 项目 / 其他笔记。 */
-export function classifyWikiNode(node: { kind: string; path?: string; id?: string }): WikiCategory {
-	const kind = node.kind.trim().toLowerCase();
-	const path = (node.path ?? node.id ?? "").trim();
-	if (kind === "wiki" || kind === "concept" || /^wiki\//i.test(path)) return "concept";
-	if (isPaperOrLiteratureNote(kind, path)) return "paper";
-	if (kind === "software" || /(?:^|\/)software\//i.test(path)) return "software";
-	if (kind === "project" || /(?:^|\/)projects\//i.test(path)) return "project";
-	return "note";
-}
-
 function deriveTags(path: string, kind: string): string[] {
 	const tags = new Set<string>();
 	const cleanKind = kind.trim();
@@ -126,7 +117,7 @@ function nodesFromGraph(graph: VaultGraphView, docIds: ReadonlySet<string>): Wik
 			category,
 			tags: deriveTags(node.path, node.kind),
 			tier: hub ? "hub" : "satellite",
-			tone: category === "concept" ? "accent" : "ok",
+			tone: category === "wiki" ? "accent" : "ok",
 			x: Math.round(CENTER.x + Math.cos(angle) * radius * 1.5),
 			y: Math.round(CENTER.y + Math.sin(angle) * radius * 0.8),
 			summary: node.path,

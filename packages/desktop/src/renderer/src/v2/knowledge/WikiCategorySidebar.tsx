@@ -2,47 +2,51 @@ import { useMemo } from "react";
 import { useT } from "../../i18n";
 import { CountBadge, FilterPillGroup, MetaTag, StatusChip, UnderlineTabs, V2Button } from "../primitives";
 import { TrashButton } from "./KnParts";
+import { ALL_WIKI_CATEGORIES, buildWikiFilterOrder, classifyWikiNode } from "./knowledge-categories";
 import type { WikiCategory, WikiFilter, WikiNode } from "./types";
 import type { KnView } from "./use-kn-view";
-import { classifyWikiNode } from "./vault-data";
 
 /**
- * Wiki 多维分类筛选条（概念词条 [默认] / 全部 / 文献 / 软件 / 项目 / 笔记 + 标签）
- * 与原生 `<details>` 可折叠分组目录。
+ * Wiki 统一 10 大分类筛选条（对齐 `drone-note/1`：综述与概念 / 文献 / 方法 / 工具 / 数据集 / 灵感 / 课题 / 计算批次 / 日记 / 待整理，
+ * 兜底 `other` 仅在计数 > 0 时显示）与原生 `<details>` 可折叠分组目录。
  */
-
-const WIKI_FILTERS: readonly WikiFilter[] = ["concept", "all", "paper", "software", "project", "note"];
-const CATEGORY_ORDER: readonly WikiCategory[] = ["concept", "paper", "software", "project", "note"];
 
 function categoryOf(node: WikiNode): WikiCategory {
 	return node.category ?? classifyWikiNode(node);
 }
 
+function summarizeWikiNodes(nodes: readonly WikiNode[]) {
+	const counts: Record<WikiFilter, number> = {
+		all: nodes.length,
+		wiki: 0,
+		paper: 0,
+		method: 0,
+		software: 0,
+		dataset: 0,
+		idea: 0,
+		project: 0,
+		run: 0,
+		journal: 0,
+		inbox: 0,
+		other: 0,
+	};
+	const tagCounts = new Map<string, number>();
+	for (const node of nodes) {
+		counts[categoryOf(node)] += 1;
+		for (const tag of node.tags ?? [node.kind]) {
+			if (tag) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
+		}
+	}
+	const tags = [...tagCounts.entries()]
+		.sort((a, b) => b[1] - a[1])
+		.slice(0, 8)
+		.map(([name]) => name);
+	return { counts, tags, filterOrder: buildWikiFilterOrder(counts.other) };
+}
+
 export function WikiFilterBar({ view }: { view: KnView }) {
 	const t = useT();
-	const { counts, tags } = useMemo(() => {
-		const map: Record<WikiFilter, number> = {
-			concept: 0,
-			all: view.data.nodes.length,
-			paper: 0,
-			software: 0,
-			project: 0,
-			note: 0,
-		};
-		const tagCounts = new Map<string, number>();
-		for (const node of view.data.nodes) {
-			const cat = categoryOf(node);
-			map[cat] += 1;
-			for (const tag of node.tags ?? [node.kind]) {
-				if (tag) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
-			}
-		}
-		const topTags = [...tagCounts.entries()]
-			.sort((a, b) => b[1] - a[1])
-			.slice(0, 8)
-			.map(([name]) => name);
-		return { counts: map, tags: topTags };
-	}, [view.data.nodes]);
+	const { counts, tags, filterOrder } = useMemo(() => summarizeWikiNodes(view.data.nodes), [view.data.nodes]);
 
 	return (
 		<div className="v2-kn-wiki-filters" data-testid="wiki-filter-bar">
@@ -50,7 +54,7 @@ export function WikiFilterBar({ view }: { view: KnView }) {
 				className="v2-kn-wiki-cats"
 				ariaLabel={t("memoryPage.v2.wiki.filterLabel")}
 				value={view.nav.wikiCat}
-				tabs={WIKI_FILTERS.map((cat) => ({
+				tabs={filterOrder.map((cat) => ({
 					id: cat,
 					label: t(`memoryPage.v2.wiki.cat.${cat}`),
 					count: counts[cat],
@@ -77,17 +81,45 @@ export function WikiFilterBar({ view }: { view: KnView }) {
 	);
 }
 
+function WikiDirEntryRow({ node, canDelete, view }: { node: WikiNode; canDelete: boolean; view: KnView }) {
+	const t = useT();
+	return (
+		<div className="v2-kn-index-row">
+			<div className="v2-kn-index-text">
+				<div className="v2-kn-row">
+					<span className="v2-kn-index-slug">[[{node.slug}]]</span>
+					<MetaTag>{node.kind}</MetaTag>
+					{node.tier === "hub" && <MetaTag>{t("memoryPage.v2.wiki.hubTag")}</MetaTag>}
+					{node.solidified && <StatusChip tone="ok">{t("memoryPage.v2.wiki.solidTag")}</StatusChip>}
+				</div>
+				<p>{node.summary}</p>
+			</div>
+			<div className="v2-kn-row">
+				<V2Button size="sm" onClick={() => view.actions.focusWiki(node.id, false)}>
+					{t("memoryPage.v2.wiki.viewLinks")}
+				</V2Button>
+				<TrashButton
+					label={t("memoryPage.v2.delete.button")}
+					title={
+						canDelete ? t("memoryPage.v2.delete.trashWikiHint") : t("memoryPage.v2.delete.unboundReason")
+					}
+					disabled={!canDelete}
+					compact
+					onClick={() => void view.actions.deleteVaultFile(node.id, node.slug)}
+				/>
+			</div>
+		</div>
+	);
+}
+
 export function WikiGroupedDirectory({ view }: { view: KnView }) {
 	const t = useT();
 	const canDelete = view.vault.kind === "ready";
 	const groups = useMemo(() => {
 		const buckets = new Map<WikiCategory, WikiNode[]>();
-		for (const cat of CATEGORY_ORDER) buckets.set(cat, []);
-		for (const node of view.derived.filteredNodes) {
-			const cat = categoryOf(node);
-			buckets.get(cat)?.push(node);
-		}
-		return CATEGORY_ORDER.map((cat) => ({ cat, items: buckets.get(cat) ?? [] })).filter(
+		for (const cat of ALL_WIKI_CATEGORIES) buckets.set(cat, []);
+		for (const node of view.derived.filteredNodes) buckets.get(categoryOf(node))?.push(node);
+		return ALL_WIKI_CATEGORIES.map((cat) => ({ cat, items: buckets.get(cat) ?? [] })).filter(
 			(g) => g.items.length > 0,
 		);
 	}, [view.derived.filteredNodes]);
@@ -99,40 +131,14 @@ export function WikiGroupedDirectory({ view }: { view: KnView }) {
 	return (
 		<div className="v2-kn-index" data-testid="wiki-grouped-directory">
 			{groups.map(({ cat, items }) => (
-				<details key={cat} className="v2-kn-dir-group" open={cat === "concept" || groups.length <= 2}>
+				<details key={cat} className="v2-kn-dir-group" open={cat === "wiki" || groups.length <= 2}>
 					<summary className="v2-kn-dir-summary">
 						<span className="v2-kn-dir-title">{t(`memoryPage.v2.wiki.group.${cat}`)}</span>
 						<CountBadge count={items.length} />
 					</summary>
 					<div className="v2-kn-dir-list">
-						{items.map((n) => (
-							<div key={n.id} className="v2-kn-index-row">
-								<div className="v2-kn-index-text">
-									<div className="v2-kn-row">
-										<span className="v2-kn-index-slug">[[{n.slug}]]</span>
-										<MetaTag>{n.kind}</MetaTag>
-										{n.tier === "hub" && <MetaTag>{t("memoryPage.v2.wiki.hubTag")}</MetaTag>}
-										{n.solidified && <StatusChip tone="ok">{t("memoryPage.v2.wiki.solidTag")}</StatusChip>}
-									</div>
-									<p>{n.summary}</p>
-								</div>
-								<div className="v2-kn-row">
-									<V2Button size="sm" onClick={() => view.actions.focusWiki(n.id, false)}>
-										{t("memoryPage.v2.wiki.viewLinks")}
-									</V2Button>
-									<TrashButton
-										label={t("memoryPage.v2.delete.button")}
-										title={
-											canDelete
-												? t("memoryPage.v2.delete.trashWikiHint")
-												: t("memoryPage.v2.delete.unboundReason")
-										}
-										disabled={!canDelete}
-										compact
-										onClick={() => void view.actions.deleteVaultFile(n.id, n.slug)}
-									/>
-								</div>
-							</div>
+						{items.map((node) => (
+							<WikiDirEntryRow key={node.id} node={node} canDelete={canDelete} view={view} />
 						))}
 					</div>
 				</details>

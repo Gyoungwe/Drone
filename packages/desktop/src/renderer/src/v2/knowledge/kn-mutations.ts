@@ -60,19 +60,19 @@ export function filterDocs(docs: readonly KbDocument[], cat: KbCategory, q: stri
 	);
 }
 
-/** 按分类 + 标签 + 搜索词过滤 Wiki 节点；若 Vault 中暂无 concept 节点，默认 concept 视图平滑回退为全部节点以免空图。 */
+/** 按分类 + 标签 + 搜索词过滤 Wiki 节点；若 Vault 中暂无 wiki 节点，默认 wiki 视图平滑回退为全部节点以免空图。 */
 export function filterNodes(
 	nodes: readonly WikiNode[],
 	q: string,
 	cat: WikiFilter = "all",
 	tag = "",
 ): WikiNode[] {
-	const hasConcepts = nodes.some((n) => (n.category ?? classifyWikiNode(n)) === "concept");
-	const effectiveCat = cat === "concept" && !hasConcepts ? "all" : cat;
+	const hasWiki = nodes.some((n) => (n.category ?? classifyWikiNode(n)) === "wiki");
+	const effectiveCat = cat === "wiki" && !hasWiki ? "all" : cat;
 	return nodes.filter((w) => {
 		const wCat = w.category ?? classifyWikiNode(w);
-		if (effectiveCat === "concept") {
-			if (wCat !== "concept" && w.tier !== "hub") return false;
+		if (effectiveCat === "wiki") {
+			if (wCat !== "wiki" && w.tier !== "hub") return false;
 		} else if (effectiveCat !== "all" && wCat !== effectiveCat) {
 			return false;
 		}

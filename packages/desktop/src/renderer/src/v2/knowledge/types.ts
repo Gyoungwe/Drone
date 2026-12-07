@@ -8,8 +8,19 @@ export type CognitiveLayer = "knowledge" | "wiki" | "memory";
 export type WikiSubView = "graph" | "index";
 export type KbFileExt = "PDF" | "H5AD" | "CSV" | "MD";
 export type KbCategory = KbFileExt | "all";
-export type WikiCategory = "concept" | "paper" | "software" | "project" | "note";
-export type WikiFilter = "concept" | "all" | "paper" | "software" | "project" | "note";
+export type WikiCategory =
+	| "wiki"
+	| "paper"
+	| "method"
+	| "software"
+	| "dataset"
+	| "idea"
+	| "project"
+	| "run"
+	| "journal"
+	| "inbox"
+	| "other";
+export type WikiFilter = "all" | WikiCategory;
 export type WikiNodeTier = "hub" | "satellite";
 export type WikiNodeTone = "ok" | "accent" | "warn";
 export type WikiEdgeKind = "causal" | "evidence" | "qc" | "delivery";

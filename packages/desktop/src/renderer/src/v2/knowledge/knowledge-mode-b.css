@@ -1,0 +1,240 @@
+/* Mode B 异构库纯知识迁移向导与预览表样式（全语义 Token，MWG responsive-table + @container）。 */
+
+.v2-kn-tidy-shell {
+	container-type: inline-size;
+	min-inline-size: 0;
+}
+
+.v2-kn-modeb {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-3);
+	min-inline-size: 0;
+}
+
+.v2-kn-modeb-form {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: var(--space-3);
+	padding: var(--space-3) var(--space-4);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-lg);
+	background: var(--color-canvas);
+}
+
+.v2-kn-modeb-field {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1);
+	min-inline-size: 0;
+}
+
+.v2-kn-modeb-label {
+	font-size: 12px;
+	font-weight: 600;
+	color: var(--color-ink);
+}
+
+.v2-kn-modeb-input-row {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-inline-size: 0;
+}
+
+.v2-kn-modeb-input {
+	flex: 1;
+	min-inline-size: 0;
+	min-block-size: 32px;
+	padding: 4px var(--space-2);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+	color: var(--color-ink);
+	font: inherit;
+	font-size: 12px;
+}
+
+.v2-kn-modeb-input:focus-visible {
+	outline: 2px solid var(--color-accent, var(--color-ink));
+	outline-offset: 1px;
+	border-color: var(--color-ink);
+}
+
+.v2-kn-modeb-hint {
+	font-size: 11.5px;
+	color: var(--color-ink-dim);
+	line-height: 1.45;
+}
+
+.v2-kn-modeb-actions {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+
+.v2-kn-modeb-stats {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
+	gap: var(--space-2);
+}
+
+.v2-kn-modeb-stat {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: var(--space-2) var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-canvas);
+}
+
+.v2-kn-modeb-stat-label {
+	font-size: 11px;
+	color: var(--color-ink-dim);
+}
+
+.v2-kn-modeb-stat-val {
+	font-family: var(--v2-font-mono, var(--font-mono));
+	font-size: 15px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	color: var(--color-ink);
+}
+
+.v2-kn-modeb-table-wrap {
+	overflow: auto;
+	max-inline-size: 100%;
+	max-block-size: 260px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-lg);
+	background: var(--color-canvas);
+	container-type: inline-size;
+}
+
+.v2-kn-modeb-table {
+	width: 100%;
+	border-collapse: separate;
+	border-spacing: 0;
+	font-size: 12px;
+}
+
+.v2-kn-modeb-table thead {
+	position: sticky;
+	inset-block-start: 0;
+	z-index: 1;
+	background: var(--color-surface);
+}
+
+.v2-kn-modeb-table th,
+.v2-kn-modeb-table td {
+	padding: var(--space-2) var(--space-3);
+	border-bottom: 1px solid var(--color-border);
+	text-align: left;
+	vertical-align: middle;
+	overflow-wrap: anywhere;
+}
+
+.v2-kn-modeb-table th {
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--color-ink-dim);
+}
+
+.v2-kn-modeb-table tbody tr:last-child td,
+.v2-kn-modeb-table tbody tr:last-child th {
+	border-bottom: 0;
+}
+
+.v2-kn-modeb-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+}
+
+.v2-kn-modeb-item {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: var(--space-2) var(--space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
+	font-size: 12px;
+	overflow-wrap: anywhere;
+}
+
+.v2-kn-modeb-item-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: var(--space-2);
+}
+
+.v2-kn-modeb-code {
+	font-family: var(--v2-font-mono, var(--font-mono));
+	font-size: 11px;
+	color: var(--color-ink-2);
+	overflow-wrap: anywhere;
+}
+
+pre.v2-kn-modeb-code {
+	margin: 0;
+	white-space: pre-wrap;
+	overflow-x: auto;
+	max-block-size: 180px;
+}
+
+.v2-kn-modeb-confirm {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: var(--space-3);
+	padding: var(--space-3) var(--space-4);
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-lg);
+	background: var(--color-canvas);
+}
+
+@container (width < 460px) {
+	.v2-kn-tidy-tabs {
+		gap: var(--space-3);
+	}
+
+	.v2-kn-tidy-tabs .v2-utab {
+		font-size: 12.5px;
+		min-block-size: 40px;
+	}
+}
+
+@container (width < 520px) {
+	.v2-kn-modeb-table,
+	.v2-kn-modeb-table thead,
+	.v2-kn-modeb-table tbody,
+	.v2-kn-modeb-table tr,
+	.v2-kn-modeb-table th,
+	.v2-kn-modeb-table td {
+		display: block;
+	}
+
+	.v2-kn-modeb-table thead {
+		display: none;
+	}
+
+	.v2-kn-modeb-table tbody tr {
+		padding: var(--space-2) var(--space-3);
+		border-bottom: 1px solid var(--color-border);
+	}
+
+	.v2-kn-modeb-table tbody td {
+		border-bottom: 0;
+		padding: 3px 0;
+	}
+}

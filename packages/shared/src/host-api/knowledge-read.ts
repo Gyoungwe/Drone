@@ -43,6 +43,9 @@ export const KnowledgeActionSchema = Type.Union([
 	Type.Literal("tidyApply"),
 	Type.Literal("tidyMoves"),
 	Type.Literal("tidyUndo"),
+	Type.Literal("modeBPlan"),
+	Type.Literal("modeBApply"),
+	Type.Literal("modeBUndo"),
 	Type.Literal("reviewApply"),
 	Type.Literal("reviewReject"),
 	Type.Literal("reviewUndo"),
@@ -178,8 +181,9 @@ export interface KnowledgeTidyHistoryItemView {
 	kind?: string;
 	planId?: string;
 	createdAt: number;
+	undoneAt?: number;
 	revertedAt?: number;
-	items?: Array<{ path: string; status: string }>;
+	items?: Array<{ path: string; status: string; beforeHash?: string }>;
 }
 
 export interface KnowledgeReviewItemView {
@@ -213,6 +217,143 @@ export interface KnowledgeReviewHistoryItemView {
 	afterHash: string;
 	reviewedAt: number;
 	reviewMethod: string;
+}
+
+export interface KnowledgeModeBPlanInput {
+	sourceVaultRoot: string;
+	targetVaultRoot: string;
+	subDirs?: string[];
+	slugOverrides?: Record<string, string>;
+	maxNonMdPerDir?: number;
+	maxTableBytes?: number;
+	maxPdfBytes?: number;
+}
+
+export interface KnowledgeModeBItemView {
+	sourceRelPath: string;
+	targetRelPath: string;
+	kind: "markdown" | "canvas" | "attachment";
+	sizeBytes: number;
+	excluded?: boolean;
+	classification?: {
+		type: string;
+		noteClass?: string;
+		project?: string;
+		status?: string;
+		targetDir?: string;
+		summary?: string;
+		source?: string;
+		isExcalidraw?: boolean;
+	};
+}
+
+export interface KnowledgeModeBRunView {
+	projectSlug: string;
+	projectDisplayName?: string;
+	runId: string;
+	runSlug?: string;
+	sourceRelPath: string;
+	sourceAbsPath?: string;
+	sourceFileUrl?: string;
+	reason?: string;
+	totalFiles: number;
+	targetNotePath: string;
+}
+
+export interface KnowledgeModeBExternalSourceView {
+	name?: string;
+	sourceRelPath: string;
+	sourceAbsPath?: string;
+	sourceFileUrl?: string;
+	reason?: string;
+	entryCount: number;
+}
+
+export interface KnowledgeModeBCanvasStatsView {
+	totalNodes: number;
+	totalFileNodes: number;
+	relinked: number;
+	unchanged: number;
+	externalLink: number;
+	unresolved: number;
+}
+
+export interface KnowledgeModeBCanvasDiffView {
+	path: string;
+	changed?: boolean;
+	parseError?: string;
+	stats?: KnowledgeModeBCanvasStatsView;
+	diff?: string;
+}
+
+export interface KnowledgeModeBDataviewRewriteView {
+	path: string;
+	line: number;
+	oldPath: string;
+	newTargets?: string[];
+	replacement: string;
+	kind: string;
+	needsReview: boolean;
+}
+
+export interface KnowledgeModeBManualReviewView {
+	path: string;
+	line: number;
+	kind: string;
+	snippet: string;
+	oldPaths?: string[];
+	suggestion?: string;
+}
+
+export interface KnowledgeModeBPlanView {
+	schema: "knowledge-mode-b/1";
+	planId: string;
+	sourceVaultRoot: string;
+	targetVaultRoot: string;
+	createdAt?: number;
+	projectSlugs: Record<string, string>;
+	projectDisplayNames: Record<string, string>;
+	items: KnowledgeModeBItemView[];
+	dirMap: Record<string, string[]>;
+	computeRuns: KnowledgeModeBRunView[];
+	externalSources: KnowledgeModeBExternalSourceView[];
+	aiClassifyCandidates?: Array<{ path: string; title: string; excerpt300: string }>;
+	skippedSummary: {
+		computeDirs: number;
+		externalToolDirs: number;
+		nonWhitelistedFiles: number;
+		oversizedTables: number;
+		oversizedPdfs: number;
+	};
+	canvasDiffs?: KnowledgeModeBCanvasDiffView[];
+	dataviewRewrites?: KnowledgeModeBDataviewRewriteView[];
+	manualReviewItems?: KnowledgeModeBManualReviewView[];
+}
+
+export interface KnowledgeModeBApplyResultView {
+	batchId: string;
+	planId: string;
+	targetVaultRoot: string;
+	copiedMarkdown: number;
+	copiedCanvas: number;
+	copiedAttachments: number;
+	generatedRuns: number;
+	generatedIndexes: number;
+	totalOutputBytes?: number;
+	canvasResults?: KnowledgeModeBCanvasDiffView[];
+	dataviewSummary?: {
+		dqlBlocks: number;
+		dataviewJsBlocks: number;
+		dqlRewrites: KnowledgeModeBDataviewRewriteView[];
+		manualReviewItems: KnowledgeModeBManualReviewView[];
+	};
+	errors?: Array<{ path: string; error: string }>;
+}
+
+export interface KnowledgeModeBUndoResultView {
+	batchId: string;
+	removed: number;
+	missing: number;
 }
 
 export interface KnowledgeReadApi {

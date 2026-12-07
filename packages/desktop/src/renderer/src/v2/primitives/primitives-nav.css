@@ -2,7 +2,17 @@
  * V2 共享原语样式表 B：UnderlineTabs / FilterPillGroup / ActionChip / PopoverCard（<= 220 行）
  */
 
-/* ---------- 1. UnderlineTabs (1px 底线) ---------- */
+/* ---------- 1. UnderlineTabs (1px 底线 + 滚动淡出提示) ---------- */
+@property --v2-utabs-fade-start {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
+}
+@property --v2-utabs-fade-end {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
+}
 .v2-utabs {
 	display: flex;
 	align-items: center;
@@ -10,6 +20,32 @@
 	border-block-end: 1px solid var(--color-border);
 	overflow-x: auto;
 	scrollbar-width: none;
+	scroll-snap-type: inline proximity;
+	scroll-padding-inline: 24px;
+	overscroll-behavior-x: contain;
+	scroll-behavior: smooth;
+	--fade-size: 24px;
+	mask:
+		linear-gradient(black, black) no-clip subtract,
+		linear-gradient(to right, black, transparent) 0 0 / var(--v2-utabs-fade-start) 100% no-repeat no-clip,
+		linear-gradient(to right, transparent, black) 100% 0 / var(--v2-utabs-fade-end) 100% no-repeat no-clip;
+	animation:
+		v2-utabs-reveal-start linear both,
+		v2-utabs-hide-end linear both;
+	animation-timeline: scroll(self inline);
+	animation-range:
+		0 var(--fade-size),
+		calc(100% - var(--fade-size)) 100%;
+}
+@keyframes v2-utabs-reveal-start {
+	to {
+		--v2-utabs-fade-start: var(--fade-size);
+	}
+}
+@keyframes v2-utabs-hide-end {
+	from {
+		--v2-utabs-fade-end: var(--fade-size);
+	}
 }
 .v2-utabs::-webkit-scrollbar {
 	display: none;
@@ -28,6 +64,7 @@
 	font-size: 13px;
 	font-weight: 500;
 	white-space: nowrap;
+	scroll-snap-align: start;
 	cursor: pointer;
 	transition: color 120ms ease;
 }

@@ -127,7 +127,7 @@ describe("vault-data PDF & Wiki classification", () => {
 			makeNode("Library/Papers/P1.md", "Paper 1", "paper"),
 			makeNode("Library/Software/Seurat.md", "Seurat", "software"),
 		];
-		expect(filterNodes(nodes, "", "concept").map((n) => n.id)).toEqual(["Wiki/TOX.md"]);
+		expect(filterNodes(nodes, "", "wiki").map((n) => n.id)).toEqual(["Wiki/TOX.md"]);
 		expect(filterNodes(nodes, "", "paper").map((n) => n.id)).toEqual(["Library/Papers/P1.md"]);
 		expect(filterNodes(nodes, "", "software").map((n) => n.id)).toEqual(["Library/Software/Seurat.md"]);
 		expect(filterNodes(nodes, "", "all")).toHaveLength(3);
