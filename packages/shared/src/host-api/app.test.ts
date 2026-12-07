@@ -85,3 +85,17 @@ describe("AppContract research skill args", () => {
 		expect(Check(AppContract.methods.updateResearchSkills.args, ["unknown-source"])).toBe(false);
 	});
 });
+
+describe("AppContract filePreview allowMissing arg", () => {
+	it("accepts optional 4th boolean allowMissing flag and rejects non-boolean values", () => {
+		expect(Check(AppContract.methods.filePreview.args, ["/papers/source.pdf", "/papers", true, true])).toBe(
+			true,
+		);
+		expect(
+			Check(AppContract.methods.filePreview.args, ["/papers/source.pdf", undefined, true, undefined]),
+		).toBe(true);
+		expect(Check(AppContract.methods.filePreview.args, ["/papers/source.pdf", "/papers", true, "yes"])).toBe(
+			false,
+		);
+	});
+});

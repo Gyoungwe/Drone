@@ -1,4 +1,4 @@
-import type { JobRecord, JobState } from "@drone/compute";
+import type { HostProfile, JobRecord, JobState } from "@drone/compute";
 
 const TERMINAL = new Set<JobState>(["succeeded", "failed", "cancelled", "blocked", "partial"]);
 export const POLLABLE = new Set<JobState>([
@@ -58,4 +58,32 @@ export function mergeStatus(previous: JobState, next: JobState): JobState {
 	if (isTerminal(next)) return next;
 	if ((STATUS_RANK[next] ?? -1) < (STATUS_RANK[previous] ?? -1)) return previous;
 	return next;
+}
+
+/** Normalize persisted hosts.json: accepts HostProfile[] or legacy { hosts: HostProfile[] }; rejects other shapes so JsonStore logs & falls back to []. */
+export function parseHostsJson(raw: string): HostProfile[] {
+	const parsed: unknown = JSON.parse(raw);
+	if (Array.isArray(parsed)) return parsed as HostProfile[];
+	if (parsed && typeof parsed === "object") {
+		const wrapped = (parsed as { hosts?: unknown }).hosts;
+		if (Array.isArray(wrapped)) return wrapped as HostProfile[];
+	}
+	throw new Error("compute hosts.json must be an array or { hosts: [] }");
+}
+
+/** Host profiles are configuration, never a credential vault. */
+export function sanitizeHost(host: HostProfile): HostProfile {
+	const copy = { ...asRecord(host) };
+	for (const key of [
+		"password",
+		"passphrase",
+		"privateKey",
+		"private_key",
+		"secret",
+		"token",
+		"credential",
+	]) {
+		delete copy[key];
+	}
+	return copy as unknown as HostProfile;
 }

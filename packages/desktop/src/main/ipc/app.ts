@@ -162,7 +162,7 @@ export function registerAppIpc(): void {
 		openExternal: (url) => {
 			if (typeof url === "string" && /^https?:\/\//.test(url)) return shell.openExternal(url);
 		},
-		filePreview: (...args) => previewLocalFile(args[0], args[1], args[2]),
+		filePreview: (...args) => previewLocalFile(args[0], args[1], args[2], args[3]),
 		htmlPreviewUrl: (...args) => issueHtmlPreviewUrl(resolveResourcePath(args[0], args[1])),
 		getFigureAnnotations: (...args) => getFigureAnnotations(resolveResourcePath(args[0], args[1])),
 		saveFigureAnnotations: (target, cwd, annotations) =>

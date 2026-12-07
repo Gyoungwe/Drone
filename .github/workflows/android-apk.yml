@@ -34,7 +34,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: android-apk-${{ github.event_name == 'workflow_call' && inputs.tag || github.ref }}
+  group: android-apk-${{ inputs.tag != '' && inputs.tag || github.event_name == 'release' && github.event.release.tag_name || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -46,7 +46,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
         with:
-          ref: ${{ (github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch') && inputs.tag != '' && inputs.tag || github.ref }}
+          ref: ${{ inputs.tag != '' && inputs.tag || github.event_name == 'release' && github.event.release.tag_name || github.ref }}
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v6
@@ -121,7 +121,7 @@ jobs:
           retention-days: 14
 
       - name: Attach drone-android.apk to GitHub Release (Obtainium-compatible stable asset name)
-        if: github.event_name == 'release' || github.event_name == 'workflow_call' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+        if: github.event_name != 'pull_request' && (github.event_name == 'release' || inputs.tag != '')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TARGET_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}

@@ -69,6 +69,107 @@ describe("项目右键菜单：信任 / 取消信任", () => {
 		item?.onSelect();
 		await vi.waitFor(() => expect(piMock.reviewProjectTrust).toHaveBeenCalledWith("/work/p"));
 	});
+
+	it("右键项目行时先同步弹出菜单（不等待 IPC），信任查回后再就地更新；若已关闭则不重新弹出", async () => {
+		useContextMenuStore.getState().close();
+		let resolveTrust!: (state: { trusted: boolean; decision: boolean; protectedResources: boolean }) => void;
+		piMock.getProjectTrust.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					resolveTrust = resolve;
+				}),
+		);
+		const pending = openProjectMenu(10, 20, group, t);
+		// 同步立即已弹出菜单，无需等待 getProjectTrust
+		expect(useContextMenuStore.getState().menu).not.toBeNull();
+		expect(useContextMenuStore.getState().menu?.x).toBe(10);
+		expect(useContextMenuStore.getState().menu?.y).toBe(20);
+		resolveTrust({ trusted: true, decision: true, protectedResources: true });
+		await pending;
+		expect(trustItem(useContextMenuStore.getState().menu?.groups ?? [])?.label).toBe(
+			"workbench.v2Sidebar.untrustProject",
+		);
+
+		// 若用户在异步刷新完成前关闭了菜单，刷新回来不得把菜单重新弹出来
+		let resolveClosed!: (state: { trusted: boolean; decision: boolean; protectedResources: boolean }) => void;
+		piMock.getProjectTrust.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					resolveClosed = resolve;
+				}),
+		);
+		const pendingClosed = openProjectMenu(30, 40, group, t);
+		expect(useContextMenuStore.getState().menu).not.toBeNull();
+		useContextMenuStore.getState().close();
+		resolveClosed({ trusted: false, decision: false, protectedResources: true });
+		await pendingClosed;
+		expect(useContextMenuStore.getState().menu).toBeNull();
+	});
+});
+
+describe("项目右键菜单竞态边界", () => {
+	const groupA = { cwd: "/work/a", label: "A", daily: false } as Parameters<typeof buildProjectMenu>[0];
+	const groupB = { cwd: "/work/b", label: "B", daily: false } as Parameters<typeof buildProjectMenu>[0];
+
+	it("快速连续右键 Project A → Project B 时，A 的迟到 refresh 不得覆写 B 菜单", async () => {
+		let resolveA!: (state: { trusted: boolean; decision: boolean; protectedResources: boolean }) => void;
+		let resolveB!: (state: { trusted: boolean; decision: boolean; protectedResources: boolean }) => void;
+		piMock.getProjectTrust
+			.mockImplementationOnce(
+				() =>
+					new Promise((resolve) => {
+						resolveA = resolve;
+					}),
+			)
+			.mockImplementationOnce(
+				() =>
+					new Promise((resolve) => {
+						resolveB = resolve;
+					}),
+			);
+
+		const pendingA = openProjectMenu(10, 20, groupA, t);
+		const pendingB = openProjectMenu(50, 60, groupB, t);
+		resolveA({ trusted: true, decision: true, protectedResources: true });
+		await pendingA;
+		expect(useContextMenuStore.getState().menu?.x).toBe(50);
+		expect(useContextMenuStore.getState().menu?.y).toBe(60);
+
+		resolveB({ trusted: false, decision: false, protectedResources: true });
+		await pendingB;
+		expect(useContextMenuStore.getState().menu?.x).toBe(50);
+		expect(trustItem(useContextMenuStore.getState().menu?.groups ?? [])?.label).toBe(
+			"workbench.v2Sidebar.trustProject",
+		);
+	});
+
+	it("切到会话菜单后 A 的在途 refresh 不得覆写，且缓存与刷新一致时不无谓重开菜单", async () => {
+		let resolveLate!: (state: { trusted: boolean; decision: boolean; protectedResources: boolean }) => void;
+		piMock.getProjectTrust.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					resolveLate = resolve;
+				}),
+		);
+		const pendingLate = openProjectMenu(70, 80, groupA, t);
+		useContextMenuStore
+			.getState()
+			.open(90, 100, [[{ id: "session-delete", label: "Delete", onSelect: vi.fn() }]]);
+		const sessionMenu = useContextMenuStore.getState().menu;
+		resolveLate({ trusted: false, decision: false, protectedResources: true });
+		await pendingLate;
+		expect(useContextMenuStore.getState().menu).toBe(sessionMenu);
+
+		piMock.getProjectTrust.mockResolvedValueOnce({
+			trusted: false,
+			decision: false,
+			protectedResources: true,
+		});
+		const pendingSame = openProjectMenu(11, 22, groupB, t);
+		const initialMenu = useContextMenuStore.getState().menu;
+		await pendingSame;
+		expect(useContextMenuStore.getState().menu).toBe(initialMenu);
+	});
 });
 
 describe("项目右键「打开项目空间」", () => {

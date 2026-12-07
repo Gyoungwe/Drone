@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ArtifactManifest, HostProfile, JobSpec } from "@drone/compute";
@@ -145,5 +145,32 @@ describe("ComputeService", () => {
 			),
 		).rejects.toThrow(/unsafe/i);
 		await service.dispose();
+	});
+
+	it("initializes cleanly from array, wrapped { hosts }, malformed shapes, mixed entries, and corrupted hosts.json", async () => {
+		const cases: Array<{ name: string; raw: string; expected: HostProfile[] }> = [
+			{ name: "array", raw: JSON.stringify([host()]), expected: [host()] },
+			{ name: "wrapped", raw: JSON.stringify({ hosts: [host()] }), expected: [host()] },
+			{ name: "null", raw: "null", expected: [] },
+			{ name: "number", raw: "123", expected: [] },
+			{ name: "empty-object", raw: JSON.stringify({}), expected: [] },
+			{ name: "bad-wrapped", raw: JSON.stringify({ hosts: "bad" }), expected: [] },
+			{
+				name: "mixed-array",
+				raw: JSON.stringify([host(), null, 123, {}, { alias: "../bad" }]),
+				expected: [host()],
+			},
+			{ name: "corrupted", raw: "{not valid json", expected: [] },
+		];
+		for (const item of cases) {
+			const root = await mkdtemp(join(tmpdir(), `drone-compute-hosts-${item.name}-`));
+			const computeDir = join(root, "drone", "compute");
+			await mkdir(computeDir, { recursive: true });
+			await writeFile(join(computeDir, "hosts.json"), item.raw, "utf8");
+			const service = new ComputeService({ storage: new StorageRegistry(), agentDir: root });
+			await expect(service.init()).resolves.toBeUndefined();
+			expect(await service.listHosts()).toEqual(item.expected);
+			await service.dispose();
+		}
 	});
 });

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -278,14 +278,15 @@ describe("saveKnowledgeVaultConfig security & atomic persistence", () => {
 				saveHandler?.(main, { vault: vaultA, enabled: true }),
 				saveHandler?.(main, { vault: vaultB, enabled: true, contactEmail: "lab@university.edu" }),
 			]);
+			const realVaultB = await realpath(vaultB);
 			const saved = JSON.parse(await readFile(settingsPath, "utf8")) as Record<string, unknown>;
 			expect(saved.packages).toEqual(["npm:@gyoungwe/knowledge"]);
 			expect(saved.providers).toEqual({ anthropic: { ok: true } });
-			expect(saved["pi-knowledge"]).toEqual({ enabled: true, dir: vaultB, vault: vaultB });
+			expect(saved["pi-knowledge"]).toEqual({ enabled: true, dir: realVaultB, vault: realVaultB });
 			expect(saved["pi-research"]).toEqual({ contactEmail: "lab@university.edu" });
 			expect((await readdir(agentDir)).filter((f) => f.endsWith(".tmp"))).toEqual([]);
 			await expect(getHandler?.(main)).resolves.toMatchObject({
-				vault: vaultB,
+				vault: realVaultB,
 				enabled: true,
 				contactEmail: "lab@university.edu",
 			});
