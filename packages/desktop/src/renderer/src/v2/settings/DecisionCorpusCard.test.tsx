@@ -9,6 +9,7 @@ import {
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
+import { useToastsStore } from "../../stores/toasts";
 import { DecisionModelSection } from "./DecisionModelSection";
 import { useJevSettingsFocus } from "./jev-focus-store";
 
@@ -31,6 +32,7 @@ const allPoints = { ...DEFAULT_DECISION_POINTS };
 
 beforeEach(() => {
 	useI18nStore.setState({ language: "zh" });
+	useToastsStore.setState({ toasts: [] });
 	useJevSettingsFocus.setState({ pendingSeq: 0 });
 	vi.clearAllMocks();
 });
@@ -89,6 +91,9 @@ describe("DecisionCorpusCard inside DecisionModelSection", () => {
 		await waitFor(() => {
 			expect(piMock.exportDecisionCorpus).toHaveBeenCalledWith("clean-open");
 		});
+		const exportToast = useToastsStore.getState().toasts.at(-1);
+		expect(exportToast?.detail).toContain("14");
+		expect(exportToast?.detail).not.toContain("{count}");
 
 		fireEvent.click(screen.getByTestId("v2-dm-corpus-clear"));
 		await waitFor(() => expect(screen.getByTestId("v2-dm-corpus-clear-modal")).toBeTruthy());
@@ -97,5 +102,8 @@ describe("DecisionCorpusCard inside DecisionModelSection", () => {
 			expect(piMock.clearDecisionCorpus).toHaveBeenCalledTimes(1);
 			expect(screen.getByTestId("v2-dm-corpus-total").textContent).toContain("0");
 		});
+		const clearToast = useToastsStore.getState().toasts.at(-1);
+		expect(clearToast?.detail).toContain("18");
+		expect(clearToast?.detail).not.toContain("{count}");
 	});
 });

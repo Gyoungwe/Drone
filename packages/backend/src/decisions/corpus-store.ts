@@ -87,65 +87,76 @@ export function sanitizeCorpusInput(
 	return clean;
 }
 
+const scrubValue = (v: DecisionValue): DecisionValue => (typeof v === "string" ? doubleScrubText(v, 120) : v);
+
 function sanitizeTeacher(teacher: CorpusTeacherJudgment | null): CorpusTeacherJudgment | null {
 	if (!teacher) return null;
 	return {
 		model: doubleScrubText(teacher.model, 120),
 		trigger: teacher.trigger,
 		licenseTier: teacher.licenseTier,
-		expected: { ...teacher.expected },
+		expected: Object.fromEntries(Object.entries(teacher.expected).map(([k, v]) => [k, scrubValue(v)])),
 		rationale: doubleScrubText(teacher.rationale, TEACHER_RATIONALE_MAX_CHARS),
 	};
 }
 
 function sanitizeOutcome(outcome: CorpusOutcome | null): CorpusOutcome | null {
 	if (!outcome) return null;
+	const { calledKnowledgeSearch, calledHarnessRecall, citedCandidates, userAction, expected } = outcome;
 	return {
 		licenseTier: "user-outcome",
-		...(outcome.calledKnowledgeSearch !== undefined
-			? { calledKnowledgeSearch: outcome.calledKnowledgeSearch }
+		...(calledKnowledgeSearch !== undefined ? { calledKnowledgeSearch } : {}),
+		...(calledHarnessRecall !== undefined ? { calledHarnessRecall } : {}),
+		...(citedCandidates
+			? { citedCandidates: citedCandidates.slice(0, 12).map((item) => doubleScrubText(item, 160)) }
 			: {}),
-		...(outcome.calledHarnessRecall !== undefined
-			? { calledHarnessRecall: outcome.calledHarnessRecall }
+		...(userAction !== undefined ? { userAction } : {}),
+		...(expected
+			? { expected: Object.fromEntries(Object.entries(expected).map(([k, v]) => [k, scrubValue(v)])) }
 			: {}),
-		...(outcome.citedCandidates
-			? { citedCandidates: outcome.citedCandidates.slice(0, 12).map((item) => doubleScrubText(item, 160)) }
-			: {}),
-		...(outcome.userAction !== undefined ? { userAction: outcome.userAction } : {}),
-		...(outcome.expected ? { expected: { ...outcome.expected } } : {}),
 	};
 }
 
 function sanitizeEntry(entry: CorpusEntryV1): CorpusEntryV1 {
+	const verdicts = Object.fromEntries(
+		Object.entries(entry.jev.verdicts).map(([k, [v, conf]]) => [k, [scrubValue(v), conf] as const]),
+	);
 	return {
 		v: 1,
 		traceId: doubleScrubText(entry.traceId, 80),
-		t: entry.t,
+		t: doubleScrubText(entry.t, 40),
 		question: entry.question,
 		input: sanitizeCorpusInput(entry.question, entry.input),
 		jev: {
 			model: doubleScrubText(entry.jev.model, 120),
 			source: entry.jev.source,
 			...(entry.jev.reason ? { reason: entry.jev.reason } : {}),
-			verdicts: entry.jev.verdicts,
+			verdicts,
 		},
 		teacher: sanitizeTeacher(entry.teacher),
 		outcome: sanitizeOutcome(entry.outcome),
 	};
 }
 
-async function ensureSecureDir(dir: string): Promise<void> {
-	await mkdir(dir, { recursive: true, mode: DIR_MODE });
-	await chmod(dir, DIR_MODE);
+function assertQuestionId(question: string): DecisionQuestionId {
+	if (!isDecisionQuestionId(question)) throw new Error(`Invalid decision question id: ${question}`);
+	return question;
 }
 
-async function writeSecureFile(filePath: string, content: string): Promise<void> {
-	await ensureSecureDir(dirname(filePath));
+async function writeSecureFile(filePath: string, content: string, secureDir: boolean): Promise<void> {
+	const dir = dirname(filePath);
+	await mkdir(dir, secureDir ? { recursive: true, mode: DIR_MODE } : { recursive: true });
+	if (secureDir) await chmod(dir, DIR_MODE);
 	const tempPath = `${filePath}.${randomBytes(6).toString("hex")}.tmp`;
-	await writeFile(tempPath, content, { encoding: "utf8", mode: FILE_MODE });
-	await chmod(tempPath, FILE_MODE);
-	await rename(tempPath, filePath);
-	await chmod(filePath, FILE_MODE);
+	try {
+		await writeFile(tempPath, content, { encoding: "utf8", mode: FILE_MODE, flag: "wx" });
+		await chmod(tempPath, FILE_MODE);
+		await rename(tempPath, filePath);
+		await chmod(filePath, FILE_MODE);
+	} catch (error) {
+		await rm(tempPath, { force: true }).catch(() => undefined);
+		throw error;
+	}
 }
 
 export function parseCorpusJsonl(raw: string): CorpusEntryV1[] {
@@ -174,24 +185,23 @@ async function readQuestionEntries(filePath: string): Promise<CorpusEntryV1[]> {
 	}
 }
 
-async function writeQuestionEntries(filePath: string, entries: readonly CorpusEntryV1[]): Promise<void> {
-	const bounded = entries.slice(-CORPUS_MAX_LINES_PER_QUESTION);
+async function writeQuestionEntries(
+	filePath: string,
+	entries: readonly CorpusEntryV1[],
+	maxLines = CORPUS_MAX_LINES_PER_QUESTION,
+): Promise<void> {
+	const bounded = entries.slice(-maxLines);
 	const body = bounded.length > 0 ? `${bounded.map((e) => JSON.stringify(e)).join("\n")}\n` : "";
-	await writeSecureFile(filePath, body);
+	await writeSecureFile(filePath, body, true);
 }
 
-function isCleanOpenEntry(entry: CorpusEntryV1): boolean {
-	if (entry.teacher?.licenseTier === "closed-api") {
-		return entry.outcome !== null;
-	}
-	return true;
-}
+const hasUntrustedTeacher = (entry: CorpusEntryV1): boolean =>
+	entry.teacher !== null && entry.teacher.licenseTier !== "open-weights";
 
-function stripClosedTeacher(entry: CorpusEntryV1): CorpusEntryV1 {
-	if (entry.teacher?.licenseTier === "closed-api") {
-		return { ...entry, teacher: null };
-	}
-	return entry;
+function filterCleanOpenEntries(entries: readonly CorpusEntryV1[]): CorpusEntryV1[] {
+	return entries
+		.filter((entry) => !hasUntrustedTeacher(entry) || entry.outcome !== null)
+		.map((entry) => (hasUntrustedTeacher(entry) ? { ...entry, teacher: null } : entry));
 }
 
 export interface DecisionCorpusStore {
@@ -212,7 +222,9 @@ export interface DecisionCorpusStore {
 async function readAllCorpusEntries(dir: string): Promise<{ entries: CorpusEntryV1[]; files: string[] }> {
 	let names: string[];
 	try {
-		names = (await readdir(dir)).filter((n) => n.endsWith(".jsonl")).sort();
+		names = (await readdir(dir))
+			.filter((n) => n.endsWith(".jsonl") && isDecisionQuestionId(n.slice(0, -".jsonl".length)))
+			.sort();
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return { entries: [], files: [] };
 		throw error;
@@ -247,7 +259,7 @@ async function appendEntryToFile(
 	const clean = sanitizeEntry(entry);
 	const existing = await readQuestionEntries(file);
 	existing.push(clean);
-	await writeQuestionEntries(file, existing.slice(-maxLines));
+	await writeQuestionEntries(file, existing, maxLines);
 	return clean;
 }
 
@@ -255,18 +267,42 @@ async function patchEntryInFile(
 	file: string,
 	traceId: string,
 	patch: { teacher?: CorpusTeacherJudgment; outcome?: CorpusOutcome },
+	maxLines: number,
 ): Promise<boolean> {
 	const existing = await readQuestionEntries(file);
 	const idx = existing.findIndex((item) => item.traceId === traceId);
 	const target = idx >= 0 ? existing[idx] : undefined;
 	if (!target) return false;
+	const mergedOutcome =
+		patch.outcome !== undefined
+			? sanitizeOutcome(target.outcome ? { ...target.outcome, ...patch.outcome } : patch.outcome)
+			: target.outcome;
 	existing[idx] = {
 		...target,
 		...(patch.teacher !== undefined ? { teacher: sanitizeTeacher(patch.teacher) } : {}),
-		...(patch.outcome !== undefined ? { outcome: sanitizeOutcome(patch.outcome) } : {}),
+		outcome: mergedOutcome,
 	};
-	await writeQuestionEntries(file, existing);
+	await writeQuestionEntries(file, existing, maxLines);
 	return true;
+}
+
+function createStoreLocker() {
+	const queues = new Map<string, Promise<unknown>>();
+	let barrier: Promise<unknown> = Promise.resolve();
+	const onQuestion = <T>(key: string, work: () => Promise<T>): Promise<T> => {
+		const next = Promise.all([barrier, queues.get(key) ?? Promise.resolve()]).then(work, work);
+		queues.set(
+			key,
+			next.catch(() => undefined),
+		);
+		return next;
+	};
+	const onAll = <T>(work: () => Promise<T>): Promise<T> => {
+		const next = Promise.all([barrier, ...queues.values()]).then(work, work);
+		barrier = next.catch(() => undefined);
+		return next;
+	};
+	return { onQuestion, onAll };
 }
 
 /** Local 0600 scrubbed JSONL corpus store under `~/.pi/agent/drone/decision-corpus/<question>.jsonl`. */
@@ -275,39 +311,39 @@ export function createDecisionCorpusStore(
 	maxLinesPerQuestion = CORPUS_MAX_LINES_PER_QUESTION,
 ): DecisionCorpusStore {
 	const corpusDir = () => join(droneDir(agentDir()), CORPUS_DIR_NAME);
-	const filePathFor = (question: DecisionQuestionId) => join(corpusDir(), `${question}.jsonl`);
-	const queues = new Map<string, Promise<unknown>>();
-	const serialize = <T>(key: string, work: () => Promise<T>): Promise<T> => {
-		const next = (queues.get(key) ?? Promise.resolve()).then(work, work);
-		queues.set(
-			key,
-			next.catch(() => undefined),
-		);
-		return next;
-	};
+	const filePathFor = (question: DecisionQuestionId) =>
+		join(corpusDir(), `${assertQuestionId(question)}.jsonl`);
+	const lock = createStoreLocker();
 	return {
 		corpusDir,
 		filePathFor,
-		append: (entry) =>
-			serialize(entry.question, () =>
-				appendEntryToFile(filePathFor(entry.question), entry, maxLinesPerQuestion),
-			),
-		patchByTraceId: (question, traceId, patch) =>
-			serialize(question, () => patchEntryInFile(filePathFor(question), traceId, patch)),
-		readQuestion: (question) => readQuestionEntries(filePathFor(question)),
-		getStats: async () => summarizeCorpusStats((await readAllCorpusEntries(corpusDir())).entries),
-		exportToFile: async (mode, destPath) => {
-			const { entries } = await readAllCorpusEntries(corpusDir());
-			const selected =
-				mode === "clean-open" ? entries.filter(isCleanOpenEntry).map(stripClosedTeacher) : entries;
-			const body = selected.length > 0 ? `${selected.map((e) => JSON.stringify(e)).join("\n")}\n` : "";
-			await writeSecureFile(destPath, body);
-			return { canceled: false, path: destPath, count: selected.length, mode };
+		append: (entry) => {
+			const q = assertQuestionId(entry.question);
+			return lock.onQuestion(q, () => appendEntryToFile(filePathFor(q), entry, maxLinesPerQuestion));
 		},
-		clear: async () => {
-			const { entries, files } = await readAllCorpusEntries(corpusDir());
-			await Promise.all(files.map((file) => rm(file, { force: true })));
-			return { cleared: entries.length };
+		patchByTraceId: (question, traceId, patch) => {
+			const q = assertQuestionId(question);
+			return lock.onQuestion(q, () => patchEntryInFile(filePathFor(q), traceId, patch, maxLinesPerQuestion));
 		},
+		readQuestion: (question) => {
+			const q = assertQuestionId(question);
+			return lock.onQuestion(q, () => readQuestionEntries(filePathFor(q)));
+		},
+		getStats: () =>
+			lock.onAll(async () => summarizeCorpusStats((await readAllCorpusEntries(corpusDir())).entries)),
+		exportToFile: (mode, destPath) =>
+			lock.onAll(async () => {
+				const { entries } = await readAllCorpusEntries(corpusDir());
+				const selected = mode === "clean-open" ? filterCleanOpenEntries(entries) : entries;
+				const body = selected.length > 0 ? `${selected.map((e) => JSON.stringify(e)).join("\n")}\n` : "";
+				await writeSecureFile(destPath, body, false);
+				return { canceled: false, path: destPath, count: selected.length, mode };
+			}),
+		clear: () =>
+			lock.onAll(async () => {
+				const { entries, files } = await readAllCorpusEntries(corpusDir());
+				await Promise.all(files.map((file) => rm(file, { force: true })));
+				return { cleared: entries.length };
+			}),
 	};
 }

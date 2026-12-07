@@ -4,15 +4,17 @@ import type { ModelSettings } from "../models/settings.ts";
 import { contentText } from "../prompt/branch.ts";
 import { recallFromBranch } from "../recall/index.ts";
 import {
+	boolQuestion,
 	buildProjectTags,
 	doubleScrubRecall,
+	GATE_QUESTIONS,
 	MEMORY_PROPOSAL_CHANNEL,
 	MEMORY_PROPOSAL_ENTRY,
+	MEMORY_QUESTIONS,
 	type MemoryProposalEvent,
 	type PreTurnRecallResult,
 	RECALL_CANDIDATES_CHANNEL,
 	RECALL_INJECT_MAX_CHARS,
-	RECALL_MESSAGE_TYPE,
 	RECALL_OUTCOME_CHANNEL,
 	type RecallCandidateItem,
 	type RecallCandidatesRequest,
@@ -20,21 +22,23 @@ import {
 	type TurnRecallTrace,
 } from "./recall-types.ts";
 
+export type {
+	MemoryProposalEvent,
+	PreTurnRecallResult,
+	RecallCandidateItem,
+	RecallCandidatesRequest,
+	RecallOutcomeEvent,
+	TurnRecallTrace,
+} from "./recall-types.ts";
 export {
 	buildProjectTags,
 	MEMORY_PROPOSAL_CHANNEL,
 	MEMORY_PROPOSAL_ENTRY,
-	type MemoryProposalEvent,
-	type PreTurnRecallResult,
 	RECALL_CANDIDATES_CHANNEL,
 	RECALL_INJECT_MAX_CHARS,
 	RECALL_MESSAGE_TYPE,
 	RECALL_OUTCOME_CHANNEL,
-	type RecallCandidateItem,
-	type RecallCandidatesRequest,
-	type RecallOutcomeEvent,
-	type TurnRecallTrace,
-};
+} from "./recall-types.ts";
 
 const RECALL_GATE_THRESHOLD = 0.7;
 const RECALL_RERANK_THRESHOLD = 0.65;
@@ -44,27 +48,6 @@ const RERANK_MAX_CANDIDATES = 12;
 const RERANK_ITEM_MAX_CHARS = 200;
 const RERANK_TOTAL_MAX_CHARS = 2_800;
 const RERANK_TOP_K = 3;
-
-const boolQ = (instructions: string) => ({
-	type: "bool" as const,
-	instructions,
-	criteria: { true: "Yes", false: "No" },
-});
-
-const GATE_QUESTIONS = {
-	needVault: boolQ("Does this request benefit from searching the local knowledge vault?"),
-	needSessionRecall: boolQ("Does this request need prior session or MEMORY.md recall?"),
-	needTemporal: boolQ("Does this request ask about recent/previous experiment timelines or conclusions?"),
-};
-
-const MEMORY_QUESTIONS = {
-	worthMemory: boolQ(
-		"Did this turn produce a reusable rule, preference, conclusion, or pitfall worth MEMORY.md?",
-	),
-	worthVault: boolQ(
-		"Did this turn produce verified domain knowledge worth a knowledge vault candidate card?",
-	),
-};
 
 type BoolClassifier = (
 	state: Readonly<Record<string, string>>,
@@ -122,7 +105,11 @@ function collectCoarseCandidates(
 			hasVault = value;
 		},
 	};
-	pi.events.emit(RECALL_CANDIDATES_CHANNEL, req);
+	try {
+		pi.events.emit(RECALL_CANDIDATES_CHANNEL, req);
+	} catch {
+		// Candidate provider errors degrade cleanly to branch-only recall.
+	}
 	if ((flags.needSessionRecall || flags.needTemporal) && candidates.length < RERANK_MAX_CANDIDATES) {
 		for (const [idx, hit] of recallFromBranch(
 			branch,
@@ -174,7 +161,7 @@ async function rerankCandidates(
 		total += line.length + 1;
 	}
 	const questions = Object.fromEntries(
-		lines.map((_, i) => [`c${i}`, boolQ(`Is candidate c${i} relevant to the user's request?`)]),
+		lines.map((_, i) => [`c${i}`, boolQuestion(`Is candidate c${i} relevant to the user's request?`)]),
 	);
 	const traceId = randomUUID();
 	const verdicts = await classify(
@@ -206,7 +193,8 @@ export async function runPreTurnRecall(
 	const projectTags = buildProjectTags(ctx.cwd, expandedDomains);
 	const emptyTrace: TurnRecallTrace = { injectedCandidates: [], userPrompt: doubleScrub(promptText, 400) };
 	if (settings.jev?.recallGate === false) return { projectTags, trace: emptyTrace };
-	const classify = classifierOverride ?? (await createBoolClassifier(ctx.modelRegistry, settings));
+	const classify =
+		classifierOverride ?? (await createBoolClassifier(ctx.modelRegistry, settings).catch(() => undefined));
 	if (!classify) return { projectTags, trace: emptyTrace };
 	const gateTraceId = randomUUID();
 	const probe = collectCoarseCandidates(pi, [], promptText, {
@@ -250,13 +238,17 @@ export async function runPreTurnRecall(
 
 function inspectTurnMessages(messages: readonly unknown[]) {
 	const tools = new Set<string>();
+	const assistantParts: string[] = [];
 	let assistantText = "";
 	for (const raw of messages) {
 		const msg = raw as { role?: unknown; content?: unknown; toolName?: unknown } | null;
 		if (msg?.role === "toolResult" && typeof msg.toolName === "string") tools.add(msg.toolName);
 		else if (msg?.role === "assistant") {
-			const text = contentText(msg.content, 1_200);
-			if (text) assistantText = text;
+			const text = contentText(msg.content, 4_000);
+			if (text) {
+				assistantText = text;
+				assistantParts.push(text);
+			}
 			if (Array.isArray(msg.content)) {
 				for (const part of msg.content) {
 					const call = part as { type?: unknown; name?: unknown } | null;
@@ -267,6 +259,7 @@ function inspectTurnMessages(messages: readonly unknown[]) {
 	}
 	return {
 		assistantSummary: doubleScrub(assistantText, 600),
+		assistantSearchLower: assistantParts.join("\n").slice(0, 8_000).toLowerCase(),
 		toolsUsed: [...tools],
 		calledKnowledgeSearch: tools.has("knowledge_search"),
 		calledHarnessRecall: tools.has("harness_recall"),
@@ -289,14 +282,13 @@ function emitOutcomeBackfills(
 		} satisfies RecallOutcomeEvent);
 	}
 	if (trace.rerankTraceId && trace.injectedCandidates.length > 0) {
-		const lower = turn.assistantSummary.toLowerCase();
 		const cited = trace.injectedCandidates
 			.filter((c) =>
 				[c.path, c.title, c.id]
 					.filter((v): v is string => Boolean(v && v.length >= 3))
-					.some((k) => lower.includes(k.toLowerCase())),
+					.some((k) => turn.assistantSearchLower.includes(k.toLowerCase())),
 			)
-			.map((c) => c.path ?? c.title ?? c.id);
+			.map((c) => doubleScrub(c.path ?? c.title ?? c.id, 160));
 		pi.events.emit(RECALL_OUTCOME_CHANNEL, {
 			v: 1,
 			traceId: trace.rerankTraceId,
@@ -315,24 +307,33 @@ export async function runPostTurnRecallAndMemoryGate(
 	messages: readonly unknown[],
 	classifierOverride?: BoolClassifier,
 ): Promise<void> {
-	const turn = inspectTurnMessages(messages);
-	emitOutcomeBackfills(pi, trace, turn);
-	if (settings.jev?.memoryWriteGate === false) return;
-	const classify = classifierOverride ?? (await createBoolClassifier(ctx.modelRegistry, settings));
-	if (!classify) return;
-	const verdicts = await classify(
-		{
-			userSummary: trace.userPrompt,
-			assistantSummary: turn.assistantSummary,
-			toolsUsed: doubleScrub(turn.toolsUsed.join(", "), 200),
-		},
-		MEMORY_QUESTIONS,
-	).catch(() => undefined);
-	if (!verdicts || Object.values(verdicts).some((v) => v.confidence < MEMORY_WRITE_THRESHOLD)) return;
-	const worthMemory = verdicts.worthMemory?.value === true;
-	const worthVault = verdicts.worthVault?.value === true;
-	if (!worthMemory && !worthVault) return;
-	const proposal: MemoryProposalEvent = { v: 1, traceId: randomUUID(), worthMemory, worthVault };
-	pi.appendEntry(MEMORY_PROPOSAL_ENTRY, proposal);
-	pi.events.emit(MEMORY_PROPOSAL_CHANNEL, proposal);
+	try {
+		const turn = inspectTurnMessages(messages);
+		try {
+			emitOutcomeBackfills(pi, trace, turn);
+		} catch {
+			// Listener errors on outcome backfill must never prevent memory gate or throw.
+		}
+		if (settings.jev?.memoryWriteGate === false) return;
+		const classify =
+			classifierOverride ?? (await createBoolClassifier(ctx.modelRegistry, settings).catch(() => undefined));
+		if (!classify) return;
+		const verdicts = await classify(
+			{
+				userSummary: trace.userPrompt,
+				assistantSummary: turn.assistantSummary,
+				toolsUsed: doubleScrub(turn.toolsUsed.join(", "), 200),
+			},
+			MEMORY_QUESTIONS,
+		).catch(() => undefined);
+		if (!verdicts || Object.values(verdicts).some((v) => v.confidence < MEMORY_WRITE_THRESHOLD)) return;
+		const worthMemory = verdicts.worthMemory?.value === true;
+		const worthVault = verdicts.worthVault?.value === true;
+		if (!worthMemory && !worthVault) return;
+		const proposal: MemoryProposalEvent = { v: 1, traceId: randomUUID(), worthMemory, worthVault };
+		pi.appendEntry(MEMORY_PROPOSAL_ENTRY, proposal);
+		pi.events.emit(MEMORY_PROPOSAL_CHANNEL, proposal);
+	} catch {
+		// Post-turn background work must never produce an unhandled rejection.
+	}
 }

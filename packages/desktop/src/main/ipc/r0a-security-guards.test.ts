@@ -198,6 +198,8 @@ describe("R0a IPC main-frame guards: credentials and decision-model", () => {
 			corpusCaptureEnabled: false,
 		};
 		const setApiKey = vi.fn(async () => ({ ...dmView, apiKeySet: true }));
+		const exportCorpus = vi.fn();
+		const clearCorpus = vi.fn();
 		registerDecisionModelIpc({
 			decisionModel: {
 				getSettings: vi.fn(async () => dmView),
@@ -205,6 +207,9 @@ describe("R0a IPC main-frame guards: credentials and decision-model", () => {
 				setApiKey,
 				clearApiKey: vi.fn(),
 				testConnection: vi.fn(),
+				getCorpusStats: vi.fn(),
+				exportCorpus,
+				clearCorpus,
 			} as never,
 		});
 
@@ -225,6 +230,8 @@ describe("R0a IPC main-frame guards: credentials and decision-model", () => {
 		]);
 		expect(saveZotero).not.toHaveBeenCalled();
 		expect(setApiKey).not.toHaveBeenCalled();
+		expect(exportCorpus).not.toHaveBeenCalled();
+		expect(clearCorpus).not.toHaveBeenCalled();
 		await expect(
 			getHandler(channelOf(DecisionModelContract, "setDecisionModelApiKey"))(main, "sk"),
 		).resolves.toEqual({ ...dmView, apiKeySet: true });

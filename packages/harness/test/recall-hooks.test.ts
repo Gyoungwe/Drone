@@ -165,3 +165,115 @@ describe("T860: harness recall-hooks (pre-turn gate+rerank & post-turn async mem
 		expect(classifier).not.toHaveBeenCalled();
 	});
 });
+
+function registerLargeVaultCandidates(pi: ExtensionAPI): void {
+	pi.events.on(RECALL_CANDIDATES_CHANNEL, (raw) => {
+		const req = raw as RecallCandidatesRequest;
+		req.setHasVault?.(true);
+		if (!req.needVault) return;
+		req.add(
+			Array.from({ length: 16 }, (_, i) => ({
+				id: `cand-${i}`,
+				title: `Note ${i}`,
+				path: `notes/cand-${i}.md`,
+				summary: `Body ${"Z".repeat(400)}`,
+				source: "vault" as const,
+			})),
+		);
+	});
+}
+
+describe("T860: harness recall-hooks bounds, fallback & long-reply citations", () => {
+	it("caps >12 candidates, falls back to original Top-3 on low confidence, and detects long-reply citations", async () => {
+		const { pi } = makeFakePi();
+		const ctx = makeFakeCtx();
+		const outcomes: RecallOutcomeEvent[] = [];
+		registerLargeVaultCandidates(pi);
+		pi.events.on(RECALL_OUTCOME_CHANNEL, (raw) => outcomes.push(raw as RecallOutcomeEvent));
+
+		let observedCandidatesPayload = "";
+		let observedQuestionCount = 0;
+		const lowConfRerank = vi.fn(
+			async (
+				state: Readonly<Record<string, string>>,
+				questions: Readonly<Record<string, unknown>>,
+			): Promise<Record<string, { value: boolean; confidence: number }>> => {
+				if (questions.needVault) {
+					return {
+						needVault: { value: true, confidence: 0.9 },
+						needSessionRecall: { value: false, confidence: 0.9 },
+						needTemporal: { value: false, confidence: 0.9 },
+					};
+				}
+				observedCandidatesPayload = state.candidates ?? "";
+				observedQuestionCount = Object.keys(questions).length;
+				return Object.fromEntries(Object.keys(questions).map((k) => [k, { value: true, confidence: 0.5 }]));
+			},
+		);
+
+		const pre = await runPreTurnRecall(
+			pi,
+			ctx,
+			{
+				threshold: 0.6,
+				jev: { provider: "typesafe", model: "jev-latest", recallGate: true, recallRerank: true },
+			},
+			"Compare all protocols",
+			["genomics"],
+			[],
+			lowConfRerank,
+		);
+		expect(observedQuestionCount).toBeLessThanOrEqual(12);
+		expect(observedCandidatesPayload.length).toBeLessThanOrEqual(2_800);
+		for (const line of observedCandidatesPayload.split("\n")) expect(line.length).toBeLessThanOrEqual(200);
+		expect(pre.trace.injectedCandidates.map((c) => c.id)).toEqual(["cand-0", "cand-1", "cand-2"]);
+
+		await runPostTurnRecallAndMemoryGate(
+			pi,
+			ctx,
+			{ threshold: 0.6, jev: { provider: "typesafe", model: "jev-latest", memoryWriteGate: true } },
+			pre.trace,
+			[{ role: "assistant", content: `${"Intro text. ".repeat(80)} See notes/cand-1.md for details.` }],
+			async () => {
+				throw new Error("classifier down");
+			},
+		);
+		expect(outcomes.find((o) => o.question === "recall-rerank.v1")?.citedCandidates).toEqual([
+			"notes/cand-1.md",
+		]);
+	});
+});
+
+describe("T860: harness recall-hooks fault isolation", () => {
+	it("absorbs registry and listener errors without rejecting pre-turn or post-turn recall hooks", async () => {
+		const { pi } = makeFakePi();
+		const badCtx = {
+			cwd: "/tmp/proj",
+			modelRegistry: {
+				findOfType: () => ({ id: "jev-latest" }),
+				getApiKeyForProvider: async () => {
+					throw new Error("keychain locked");
+				},
+				classify: vi.fn(),
+			},
+		} as unknown as ExtensionContext;
+		const badPre = await runPreTurnRecall(
+			pi,
+			badCtx,
+			{ threshold: 0.6, jev: { provider: "typesafe", model: "jev-latest", recallGate: true } },
+			"Check vault",
+			[],
+			[],
+		);
+		expect(badPre.contextBlock).toBeUndefined();
+		await expect(
+			runPostTurnRecallAndMemoryGate(
+				pi,
+				badCtx,
+				{ threshold: 0.6, jev: { provider: "typesafe", model: "jev-latest", memoryWriteGate: true } },
+				badPre.trace,
+				[],
+			),
+		).resolves.toBeUndefined();
+	});
+});

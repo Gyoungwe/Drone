@@ -138,13 +138,17 @@ describe("T860: corpus privacy, 0600 permissions & rolling cap", () => {
 		const skKey = "sk-live-secret9876543210abcdef";
 		const aizaKey = "AIzaSyD1234567890abcdefghijklmnopqrstuv";
 		const ghpKey = "ghp_1234567890abcdefghijklmnopqrstuvwx";
+		const akiaKey = "AKIAIOSFODNN7EXAMPLE";
+		const bearerJwt =
+			"Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U";
+		const credUrl = "https://alice:hunter2secret@api.example.com/v1?api_key=urlsecret999&token=tok888";
 		const longVaultTail = "UNIQUE_VAULT_SECRET_TAIL_MARKER_99999";
 
 		await point.decide({
 			question: "recall-gate.v1",
 			input: {
-				request: `Check ${pem} ${skKey} ${aizaKey} ${ghpKey} ${"V".repeat(1400)} ${longVaultTail}`,
-				projectTags: `tags ${skKey}`,
+				request: `Check ${pem} ${skKey} ${aizaKey} ${ghpKey} ${akiaKey} ${bearerJwt} ${credUrl} ${"V".repeat(1400)} ${longVaultTail}`,
+				projectTags: `tags ${skKey} ${akiaKey}`,
 				hasVault: true,
 				undeclaredVaultFullText: "SHOULD_BE_DROPPED_COMPLETELY",
 			},
@@ -156,19 +160,25 @@ describe("T860: corpus privacy, 0600 permissions & rolling cap", () => {
 		expect(statSync(corpusFile).mode & 0o777).toBe(0o600);
 
 		const raw = readFileSync(corpusFile, "utf8");
-		for (const secret of [
+		const forbidden = [
 			"MIIEowIBAAKCAQEAsecretbody",
 			skKey,
 			aizaKey,
 			ghpKey,
+			akiaKey,
+			"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9",
+			"hunter2secret",
+			"urlsecret999",
+			"tok888",
 			longVaultTail,
 			"SHOULD_BE_DROPPED",
-		]) {
-			expect(raw).not.toContain(secret);
-		}
+		];
+		for (const secret of forbidden) expect(raw).not.toContain(secret);
 		expect(String(parseCorpusJsonl(raw)[0]?.input.request).length).toBeLessThanOrEqual(1000);
 	});
+});
 
+describe("T860: corpus rolling max lines", () => {
 	it("enforces rolling max lines per question file", async () => {
 		const agentDir = makeAgentDir();
 		const store = createDecisionCorpusStore(() => agentDir, 5);
@@ -195,12 +205,23 @@ describe("T860: corpus privacy, 0600 permissions & rolling cap", () => {
 });
 
 describe("T860: licenseTier, teacher triggers, outcome backfill & clean-open export", () => {
-	it("classifies licenseTier and triggers gray-zone + 10% shadow sampling accurately", () => {
+	it("classifies licenseTier fail-closed and triggers gray-zone + 10% shadow sampling accurately", () => {
 		expect(classifyLicenseTier("ollama/qwen2.5:14b")).toBe("open-weights");
+		expect(classifyLicenseTier("qwen2.5:14b")).toBe("open-weights");
+		expect(classifyLicenseTier("gemma3:27b")).toBe("open-weights");
+		expect(classifyLicenseTier("llama3.3-70b")).toBe("open-weights");
 		expect(classifyLicenseTier("deepseek/deepseek-chat")).toBe("open-weights");
 		expect(classifyLicenseTier("google/gemma-4-27b")).toBe("open-weights");
+		expect(classifyLicenseTier("google/gemini-2.5-pro")).toBe("closed-api");
+		expect(classifyLicenseTier("google/unknown-model")).toBe("closed-api");
 		expect(classifyLicenseTier("anthropic/claude-sonnet-4")).toBe("closed-api");
 		expect(classifyLicenseTier("openai/gpt-5")).toBe("closed-api");
+		expect(classifyLicenseTier("openai/o3-mini")).toBe("closed-api");
+		expect(classifyLicenseTier("ollama/gpt-4o")).toBe("closed-api");
+		expect(classifyLicenseTier("local/claude-proxy")).toBe("closed-api");
+		expect(classifyLicenseTier("cohere/command-r")).toBe("closed-api");
+		expect(classifyLicenseTier("mystery-vendor/custom-v1")).toBe("closed-api");
+		expect(classifyLicenseTier("")).toBe("closed-api");
 		expect(classifyLicenseTier("anthropic/claude-sonnet-4", "user-outcome")).toBe("user-outcome");
 		expect(
 			selectTeacherTrigger({

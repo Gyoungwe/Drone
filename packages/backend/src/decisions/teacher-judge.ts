@@ -14,29 +14,29 @@ export const GRAY_ZONE_MIN_CONFIDENCE = 0.45;
 export const SHADOW_SAMPLE_RATE = 0.1;
 export const TEACHER_MAX_TOKENS = 128;
 
+const CLOSED_MODEL_PATTERNS: readonly RegExp[] = [
+	/(?:^|[/:\-_.\s])(?:claude|gemini|grok|command-r|gpt-[0-9]|o[134](?:-|$|[/:\-_.\s]))/i,
+];
+
+const CLOSED_PROVIDER_PATTERNS: readonly RegExp[] = [/^(?:anthropic|openai|cohere|xai)\//i];
+
 const OPEN_WEIGHTS_PATTERNS: readonly RegExp[] = [
-	/^ollama\//i,
-	/^local\//i,
-	/^lmstudio\//i,
-	/^vllm\//i,
-	/^llamacpp\//i,
-	/\b(?:deepseek|qwen|gemma|llama|mistral|mixtral|phi-[0-9]|yi-[0-9]|glm-[0-9]|internlm|baichuan|command-r|starcoder|codellama|olmo|falcon|rwkv)\b/i,
+	/^(?:ollama|local|lmstudio|vllm|llamacpp)\//i,
+	/(?:^|[/:\-_.\s])(?:deepseek|qwen|gemma|llama|mistral|mixtral|internlm|baichuan|starcoder|codellama|olmo|falcon|rwkv)(?:[0-9]|$|[/:\-_.\s])/i,
+	/(?:^|[/:\-_.\s])(?:phi|yi|glm)-?[0-9]/i,
 ];
 
-const CLOSED_API_PATTERNS: readonly RegExp[] = [
-	/^(?:anthropic|openai|google|gemini|bedrock|azure|vertex|cohere|xai)\//i,
-	/\b(?:claude|gpt-[0-9]|o[134]-|gemini|grok)\b/i,
-];
-
-/** Classifies training-data compliance tier for a teacher model or user-outcome label. */
+/** Fail-closed training-data compliance tier classifier for a teacher model or user-outcome label. */
 export function classifyLicenseTier(
 	modelId: string,
 	source: "teacher" | "user-outcome" = "teacher",
 ): CorpusLicenseTier {
 	if (source === "user-outcome") return "user-outcome";
 	const normalized = modelId.trim();
+	if (!normalized) return "closed-api";
+	if (CLOSED_MODEL_PATTERNS.some((re) => re.test(normalized))) return "closed-api";
+	if (CLOSED_PROVIDER_PATTERNS.some((re) => re.test(normalized))) return "closed-api";
 	if (OPEN_WEIGHTS_PATTERNS.some((re) => re.test(normalized))) return "open-weights";
-	if (CLOSED_API_PATTERNS.some((re) => re.test(normalized))) return "closed-api";
 	return "closed-api";
 }
 
@@ -187,7 +187,7 @@ export async function recordBehaviorOutcome(
 
 /**
  * Persists a scrubbed corpus entry and schedules async teacher judgment when triggered.
- * Teacher execution is strictly fire-and-forget so it never blocks the decision hot path.
+ * Teacher execution is strictly fire-and-forget and errors are absorbed so the hot path never fails.
  */
 export async function captureCorpusAndScheduleTeacher(params: {
 	readonly store: DecisionCorpusStore;
@@ -202,34 +202,38 @@ export async function captureCorpusAndScheduleTeacher(params: {
 	readonly teacherRunner?: TeacherModelRunner;
 	readonly teacherRng?: () => number;
 }): Promise<void> {
-	const cleanEntry = await params.store.append({
-		v: 1,
-		traceId: params.traceId,
-		t: params.startedIso,
-		question: params.question,
-		input: params.input as Record<string, string | boolean>,
-		jev: {
-			model: params.modelLabel,
-			source: params.decision.source,
-			...(params.decision.reason ? { reason: params.decision.reason } : {}),
-			verdicts: params.verdicts,
-		},
-		teacher: null,
-		outcome: null,
-	});
-	if (!params.teacherRunner) return;
-	const trigger = selectTeacherTrigger({
-		decision: params.decision,
-		rawMinConfidence: params.rawMinConfidence,
-		rng: params.teacherRng,
-	});
-	if (!trigger) return;
-	void runTeacherJudgment({
-		store: params.store,
-		runner: params.teacherRunner,
-		question: params.question,
-		traceId: params.traceId,
-		trigger,
-		scrubbedInput: cleanEntry.input,
-	});
+	try {
+		const cleanEntry = await params.store.append({
+			v: 1,
+			traceId: params.traceId,
+			t: params.startedIso,
+			question: params.question,
+			input: params.input as Record<string, string | boolean>,
+			jev: {
+				model: params.modelLabel,
+				source: params.decision.source,
+				...(params.decision.reason ? { reason: params.decision.reason } : {}),
+				verdicts: params.verdicts,
+			},
+			teacher: null,
+			outcome: null,
+		});
+		if (!params.teacherRunner) return;
+		const trigger = selectTeacherTrigger({
+			decision: params.decision,
+			rawMinConfidence: params.rawMinConfidence,
+			rng: params.teacherRng,
+		});
+		if (!trigger) return;
+		void runTeacherJudgment({
+			store: params.store,
+			runner: params.teacherRunner,
+			question: params.question,
+			traceId: params.traceId,
+			trigger,
+			scrubbedInput: cleanEntry.input,
+		});
+	} catch {
+		// Corpus capture errors must never fail or block the decision hot path.
+	}
 }

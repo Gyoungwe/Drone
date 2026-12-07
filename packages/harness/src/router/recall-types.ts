@@ -61,6 +61,29 @@ export interface PreTurnRecallResult {
 	readonly trace: TurnRecallTrace;
 }
 
+export const boolQuestion = (instructions: string) => ({
+	type: "bool" as const,
+	instructions,
+	criteria: { true: "Yes", false: "No" },
+});
+
+export const GATE_QUESTIONS = {
+	needVault: boolQuestion("Does this request benefit from searching the local knowledge vault?"),
+	needSessionRecall: boolQuestion("Does this request need prior session or MEMORY.md recall?"),
+	needTemporal: boolQuestion(
+		"Does this request ask about recent/previous experiment timelines or conclusions?",
+	),
+};
+
+export const MEMORY_QUESTIONS = {
+	worthMemory: boolQuestion(
+		"Did this turn produce a reusable rule, preference, conclusion, or pitfall worth MEMORY.md?",
+	),
+	worthVault: boolQuestion(
+		"Did this turn produce verified domain knowledge worth a knowledge vault candidate card?",
+	),
+};
+
 export function doubleScrubRecall(text: string, limit: number): string {
 	return scrubText(redactRecall(text), limit);
 }

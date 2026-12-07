@@ -19,7 +19,7 @@ const EMPTY_STATS: DecisionCorpusStats = {
 const failToast = (error: unknown) =>
 	pushToast("error", "contextMenu.failed", error instanceof Error ? error.message : String(error));
 
-function useDecisionCorpusState(busy: boolean) {
+function useDecisionCorpusState(busy: boolean, t: T) {
 	const [stats, setStats] = useState<DecisionCorpusStats>(EMPTY_STATS);
 	const [working, setWorking] = useState(false);
 	const [confirmClearOpen, setConfirmClearOpen] = useState(false);
@@ -50,7 +50,7 @@ function useDecisionCorpusState(busy: boolean) {
 			.exportDecisionCorpus(mode)
 			.then((res) => {
 				if (mountedRef.current && !res.canceled) {
-					pushToast("info", `${DM}.corpusExportedToast`, String(res.count));
+					pushToast("info", `${DM}.corpusExportedToast`, t(`${DM}.corpusStatTotal`, { count: res.count }));
 				}
 			})
 			.catch((error) => {
@@ -70,7 +70,7 @@ function useDecisionCorpusState(busy: boolean) {
 			.then((res) => {
 				if (!mountedRef.current) return;
 				setStats(EMPTY_STATS);
-				pushToast("info", `${DM}.corpusClearedToast`, String(res.cleared));
+				pushToast("info", `${DM}.corpusClearedToast`, t(`${DM}.corpusStatTotal`, { count: res.cleared }));
 			})
 			.catch((error) => {
 				if (mountedRef.current) failToast(error);
@@ -99,7 +99,7 @@ export function DecisionCorpusCard({
 	t: T;
 }) {
 	const { stats, working, confirmClearOpen, setConfirmClearOpen, onExport, onConfirmClear } =
-		useDecisionCorpusState(busy);
+		useDecisionCorpusState(busy, t);
 	const disabled = busy || working;
 
 	return (

@@ -169,8 +169,7 @@ async function judge(
 	force: boolean,
 ): Promise<{ decision: Decision; latencyMs: number; resolvedModel?: string }> {
 	const settings = await store.readSettings();
-	if (!settings.enabled && !force) return { decision: fallbackDecision(request, "disabled"), latencyMs: 0 };
-	if (!force && !isDecisionQuestionEnabled(settings.points, request.question)) {
+	if ((!settings.enabled || !isDecisionQuestionEnabled(settings.points, request.question)) && !force) {
 		return { decision: fallbackDecision(request, "disabled"), latencyMs: 0 };
 	}
 	const now = deps.now ?? Date.now;
@@ -195,8 +194,10 @@ async function judge(
 		await cacheProbeState(store, baseUrl, { resolvedModel }, epoch, keyEpoch);
 	}
 	const traceId = randomUUID();
-	const baseDecision = outcome ? modelDecision(request, outcome) : fallbackDecision(request, "no-key");
-	const decision: Decision = { ...baseDecision, traceId };
+	const decision: Decision = {
+		...(outcome ? modelDecision(request, outcome) : fallbackDecision(request, "no-key")),
+		traceId,
+	};
 	const latencyMs = Math.max(0, Math.round(now() - started));
 	const startedIso = new Date(started).toISOString();
 	const verdicts = compactVerdicts(decision);
@@ -215,9 +216,7 @@ async function judge(
 		scrubbed: egress.scrubbed,
 	});
 	if (settings.corpusCaptureEnabled && !force) {
-		const rawMinConfidence = outcome?.ok
-			? Math.min(...Object.values(outcome.verdicts).map((v) => v.confidence))
-			: undefined;
+		const confs = outcome?.ok ? Object.values(outcome.verdicts).map((v) => v.confidence) : [];
 		await captureCorpusAndScheduleTeacher({
 			store: corpus,
 			traceId,
@@ -227,7 +226,7 @@ async function judge(
 			decision,
 			modelLabel: resolvedModel ?? activeModel,
 			verdicts,
-			rawMinConfidence,
+			rawMinConfidence: confs.length > 0 ? Math.min(...confs) : undefined,
 			teacherRunner: deps.teacherRunner,
 			teacherRng: deps.teacherRng,
 		});

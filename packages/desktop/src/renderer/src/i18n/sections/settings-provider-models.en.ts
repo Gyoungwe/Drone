@@ -116,8 +116,8 @@ export const enSettingsProviderModels = {
 			"This permanently deletes all JSONL files under local decision-corpus/. Your Jev switches and API key are unaffected.",
 		corpusClearConfirm: "Clear all",
 		corpusCancel: "Cancel",
-		corpusExportedToast: "Exported {count} corpus sample(s)",
-		corpusClearedToast: "Cleared {count} local corpus sample(s)",
+		corpusExportedToast: "Local corpus exported",
+		corpusClearedToast: "Local corpus cleared",
 		corpusCaptureSavedToast: "Local scrubbed corpus capture setting updated",
 		privacyNote:
 			"Data boundary: only scrubbed short prompts or tool summary metadata are sent. Local sequencing/matrix datasets, full papers, script outputs, session history, and memory bodies never leave your machine. When disabled, unconfigured, timed out, or low-confidence, Drone falls back seamlessly to local rules.",

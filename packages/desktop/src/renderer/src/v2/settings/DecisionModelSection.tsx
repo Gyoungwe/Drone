@@ -260,7 +260,7 @@ function DecisionModelExpandedPanel({
 	);
 }
 
-/** Jev 决策模型（默认折叠单行，可并入默认模型分组，展开后含密钥、模型选择与 3 个独立科研决策点开关） */
+/** Jev 决策模型（默认折叠单行，可并入默认模型分组，展开后含密钥、模型选择与 6 个独立科研决策点开关及语料卡片） */
 export function DecisionModelSection({ embedded = false }: { embedded?: boolean } = {}) {
 	const t = useT();
 	const pendingSeq = useJevSettingsFocus((state) => state.pendingSeq);

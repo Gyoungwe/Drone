@@ -113,8 +113,8 @@ export const zhSettingsProviderModels = {
 		corpusClearBody: "将永久删除本机 decision-corpus 目录下的全部 JSONL 样本，不影响当前决策模型开关与密钥。",
 		corpusClearConfirm: "确认清空",
 		corpusCancel: "取消",
-		corpusExportedToast: "已导出 {count} 条语料",
-		corpusClearedToast: "已清空 {count} 条本地语料",
+		corpusExportedToast: "本地语料已导出",
+		corpusClearedToast: "本地语料已清空",
 		corpusCaptureSavedToast: "本地脱敏语料采集设置已更新",
 		privacyNote:
 			"数据安全边界：仅发送脱敏后的短提问或工具简介元数据；本地测序/矩阵样本、文献全文、分析脚本结果、会话上下文与项目记忆正文绝不外发；未启用、未填密钥、网络超时或置信度不足时一律无缝退回本地规则。",

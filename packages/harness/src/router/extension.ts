@@ -143,42 +143,10 @@ async function routeTurn(
 	return { namedNames, hint: { domains: hint.domains, expanded: false, details } };
 }
 
-async function beforeAgentStart(
-	pi: ExtensionAPI,
-	state: RouterState,
-	liveCache: LiveSkillsCache,
-	lastTrace: { current?: TurnRecallTrace },
-	event: BeforeAgentStartEvent,
-	ctx: ExtensionContext,
-): Promise<BeforeAgentStartEventResult | undefined> {
-	const options = event.systemPromptOptions;
-	const loaded = resolveLiveSkills(
-		options.skills ?? [],
-		requireConfig(state),
-		ctx.cwd,
-		state.dirty,
-		liveCache,
-	);
-	await refreshIndex(pi, state, loaded, ctx.modelRegistry);
-	for (const line of newDiagnostics(state)) ctx.ui.notify(`能力索引：${line}`, "warning");
-	const branch = ctx.sessionManager.getBranch();
-	const expanded = expandedDomains(branch);
-	const settings = resolveModelSettings(pi, requireConfig(state).models);
-	const [turn, recall] =
-		event.messageType === "user"
-			? await Promise.all([
-					routeTurn(pi, state, ctx, event.prompt, expanded, branch),
-					runPreTurnRecall(pi, ctx, settings, splitPrompt(event.prompt).text, expanded, branch),
-				])
-			: [{ namedNames: new Set<string>() } as TurnRoute, undefined];
-	lastTrace.current = recall?.trace;
-	const unlocked = unlockedSkills(ctx.sessionManager.getBranch(), state.entries);
-	options.skills = visibleSkills(loaded, state, {
-		resident: new Set([...residentSkillNames(loaded.map((skill) => skill.name)), ...pinnedSkillNames(state)]),
-		unlocked,
-		domains: expanded,
-		named: turn.namedNames,
-	});
+function buildPreTurnMessage(
+	turn: TurnRoute,
+	recall: Awaited<ReturnType<typeof runPreTurnRecall>> | undefined,
+): BeforeAgentStartEventResult | undefined {
 	if (!turn.hint && !recall?.contextBlock) return undefined;
 	const parts: string[] = [];
 	if (turn.hint) {
@@ -204,6 +172,47 @@ async function beforeAgentStart(
 			details,
 		},
 	};
+}
+
+async function beforeAgentStart(
+	pi: ExtensionAPI,
+	state: RouterState,
+	liveCache: LiveSkillsCache,
+	lastTrace: { current?: TurnRecallTrace },
+	event: BeforeAgentStartEvent,
+	ctx: ExtensionContext,
+): Promise<BeforeAgentStartEventResult | undefined> {
+	const options = event.systemPromptOptions;
+	const loaded = resolveLiveSkills(
+		options.skills ?? [],
+		requireConfig(state),
+		ctx.cwd,
+		state.dirty,
+		liveCache,
+	);
+	await refreshIndex(pi, state, loaded, ctx.modelRegistry);
+	for (const line of newDiagnostics(state)) ctx.ui.notify(`能力索引：${line}`, "warning");
+	const branch = ctx.sessionManager.getBranch();
+	const expanded = expandedDomains(branch);
+	const settings = resolveModelSettings(pi, requireConfig(state).models);
+	const [turn, recall] =
+		event.messageType === "user"
+			? await Promise.all([
+					routeTurn(pi, state, ctx, event.prompt, expanded, branch),
+					runPreTurnRecall(pi, ctx, settings, splitPrompt(event.prompt).text, expanded, branch).catch(
+						() => undefined,
+					),
+				])
+			: [{ namedNames: new Set<string>() } as TurnRoute, undefined];
+	lastTrace.current = recall?.trace;
+	const unlocked = unlockedSkills(ctx.sessionManager.getBranch(), state.entries);
+	options.skills = visibleSkills(loaded, state, {
+		resident: new Set([...residentSkillNames(loaded.map((skill) => skill.name)), ...pinnedSkillNames(state)]),
+		unlocked,
+		domains: expanded,
+		named: turn.namedNames,
+	});
+	return buildPreTurnMessage(turn, recall);
 }
 
 interface LoadToolParams {
@@ -323,10 +332,15 @@ export function registerRouter(pi: ExtensionAPI, options: RouterOptions = {}): v
 		const trace = lastTrace.current;
 		lastTrace.current = undefined;
 		if (!trace || !state.config) return;
-		const settings = resolveModelSettings(pi, state.config.models);
-		void runPostTurnRecallAndMemoryGate(pi, ctx, settings, trace, event.messages);
+		try {
+			const settings = resolveModelSettings(pi, state.config.models);
+			void runPostTurnRecallAndMemoryGate(pi, ctx, settings, trace, event.messages).catch(() => undefined);
+		} catch {
+			// Never block or throw at agent_end.
+		}
 	});
 	pi.on("session_shutdown", async () => {
+		lastTrace.current = undefined;
 		state.stopPolling?.();
 		state.stopPolling = undefined;
 	});
