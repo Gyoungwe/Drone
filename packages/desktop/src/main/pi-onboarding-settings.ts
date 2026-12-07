@@ -106,7 +106,7 @@ function normalizeVaultDir(rawVault: string, enabled: boolean): string | null {
 	if (!info.isDirectory()) {
 		throw new Error("Knowledge vault path must be an existing directory");
 	}
-	return realpathSync(normalized);
+	return realpathSync.native(normalized);
 }
 
 function normalizeContactEmail(input: string | null | undefined): string | null | undefined {

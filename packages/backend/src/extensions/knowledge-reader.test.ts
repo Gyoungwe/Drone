@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { KnowledgeSkeletonResult } from "@drone/shared";
 import { describe, expect, it, vi } from "vitest";
 import type { BundledExtensionPackage } from "./bundled";
@@ -45,17 +45,17 @@ describe("KnowledgeReader", () => {
 		expect(await instance.query("tidyHistory", { revision: 3 })).toEqual({ ok: "tidyHistory" });
 		expect(open).toHaveBeenCalledTimes(1);
 		expect(open).toHaveBeenCalledWith({
-			agentDir: "/agent",
-			cwd: "/agent",
+			agentDir: resolve("/agent"),
+			cwd: resolve("/agent"),
 			extensionPaths: ["/pkg/dist/index.readonly.mjs", "/pkg/dist/index.mjs"],
 		});
 		expect(request.mock.calls[0]).toEqual([
 			"pi-knowledge:read",
-			{ v: 1, query: "overview", input: {}, cwd: "/work/p" },
+			{ v: 1, query: "overview", input: {}, cwd: resolve("/work/p") },
 		]);
 		expect(request.mock.calls[1]).toEqual([
 			"pi-knowledge:read",
-			{ v: 1, query: "tidyPlans", input: { revision: 3 }, cwd: "/agent" },
+			{ v: 1, query: "tidyPlans", input: { revision: 3 }, cwd: resolve("/agent") },
 		]);
 	});
 
@@ -90,7 +90,7 @@ describe("KnowledgeReader", () => {
 			v: 1,
 			action: "apply",
 			input: { revision: 2, planId: "pl-1" },
-			cwd: "/work/p",
+			cwd: resolve("/work/p"),
 		});
 	});
 });
@@ -111,20 +111,20 @@ describe("KnowledgeReader Mode B forwarding", () => {
 			topic: "pi-knowledge:tidy",
 			action: "modeBPlan",
 			input: planInput,
-			cwd: "/agent",
+			cwd: resolve("/agent"),
 		});
 		const applyInput = { planId: "p-b1", sourceVaultRoot: "/old-vault", targetVaultRoot: "/new-vault" };
 		expect(await instance.act("modeBApply", applyInput, "/work/lab")).toEqual({
 			topic: "pi-knowledge:tidy",
 			action: "modeBApply",
 			input: applyInput,
-			cwd: "/work/lab",
+			cwd: resolve("/work/lab"),
 		});
 		expect(await instance.act("modeBUndo", { batchId: "b-mode-b-1" })).toEqual({
 			topic: "pi-knowledge:tidy",
 			action: "modeBUndo",
 			input: { batchId: "b-mode-b-1" },
-			cwd: "/agent",
+			cwd: resolve("/agent"),
 		});
 		expect(request).toHaveBeenCalledTimes(3);
 	});

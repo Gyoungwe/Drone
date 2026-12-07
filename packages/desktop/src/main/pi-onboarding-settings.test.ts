@@ -64,7 +64,7 @@ describe("pi-onboarding-settings JsonStore serialization", () => {
 
 		const saved = JSON.parse(readFileSync(settingsPath, "utf8")) as Record<string, unknown>;
 		expect(saved.theme).toBe("paper");
-		expect((saved["pi-knowledge"] as Record<string, unknown>)?.dir).toBe(realpathSync(vaultDir));
+		expect((saved["pi-knowledge"] as Record<string, unknown>)?.dir).toBe(realpathSync.native(vaultDir));
 		for (let i = 0; i < 12; i++) {
 			expect(saved[`concurrent_${i}`]).toBe(i);
 		}
