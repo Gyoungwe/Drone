@@ -1,0 +1,142 @@
+// @vitest-environment jsdom
+import type { PendingMemoryProposal } from "@drone/shared";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const pi = {
+	listPendingMemoryProposals: vi.fn<() => Promise<PendingMemoryProposal[]>>(),
+	resolveDecisionOutcome: vi.fn(),
+	memoryCreate: vi.fn(),
+};
+
+vi.mock("../../api", () => ({ getPi: () => pi }));
+
+import { MemoryProposalBanner } from "./MemoryProposalBanner";
+
+const PROPOSALS: PendingMemoryProposal[] = [
+	{
+		sessionId: "sess-1",
+		cwd: "/work/rna",
+		traceId: "memacc01-proposal-1",
+		worthMemory: true,
+		worthVault: false,
+		createdAt: 1_700_000_000_000,
+	},
+	{
+		sessionId: "sess-1",
+		cwd: "/work/rna",
+		traceId: "memrej02-proposal-2",
+		worthMemory: true,
+		worthVault: true,
+		createdAt: 1_700_000_000_100,
+	},
+];
+
+beforeEach(() => {
+	vi.clearAllMocks();
+	pi.listPendingMemoryProposals.mockResolvedValue(PROPOSALS);
+	pi.resolveDecisionOutcome.mockResolvedValue({ recorded: true });
+	pi.memoryCreate.mockResolvedValue({ ref: { layer: "project", kind: "observation", id: 1 } });
+});
+
+afterEach(() => cleanup());
+
+describe("MemoryProposalBanner", () => {
+	it("persists memory and records accepted outcome when user accepts", async () => {
+		const onAccepted = vi.fn();
+		render(<MemoryProposalBanner cwd="/work/rna" onAccepted={onAccepted} />);
+
+		const acceptBtn = await screen.findByTestId("memory-proposal-accept-memacc01");
+		fireEvent.click(acceptBtn);
+
+		await waitFor(() =>
+			expect(pi.memoryCreate).toHaveBeenCalledWith(
+				"/work/rna",
+				expect.objectContaining({ layer: "project", kind: "note", claim: "judgment" }),
+			),
+		);
+		expect(pi.resolveDecisionOutcome).toHaveBeenCalledWith({
+			question: "memory-write-gate.v1",
+			traceId: "memacc01-proposal-1",
+			userAction: "accepted",
+		});
+		expect(onAccepted).toHaveBeenCalledTimes(1);
+	});
+
+	it("records rejected outcome without writing memory or vault when user dismisses", async () => {
+		pi.listPendingMemoryProposals.mockResolvedValue(PROPOSALS.slice(1));
+		render(<MemoryProposalBanner cwd="/work/rna" />);
+
+		const rejectBtn = await screen.findByTestId("memory-proposal-reject-memrej02");
+		fireEvent.click(rejectBtn);
+
+		await waitFor(() =>
+			expect(pi.resolveDecisionOutcome).toHaveBeenCalledWith({
+				question: "memory-write-gate.v1",
+				traceId: "memrej02-proposal-2",
+				userAction: "rejected",
+			}),
+		);
+		expect(pi.memoryCreate).not.toHaveBeenCalled();
+		expect(screen.queryByTestId("memory-proposal-list")).toBeNull();
+	});
+});
+
+describe("MemoryProposalBanner concurrency & failure rollback", () => {
+	it("blocks same-tick double-click and accept+dismiss re-entrancy so memoryCreate runs only once", async () => {
+		let resolveCreate!: (v: unknown) => void;
+		pi.memoryCreate.mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					resolveCreate = resolve;
+				}),
+		);
+		render(<MemoryProposalBanner cwd="/work/rna" />);
+
+		const acceptBtn = await screen.findByTestId("memory-proposal-accept-memacc01");
+		const rejectBtn = screen.getByTestId("memory-proposal-reject-memacc01");
+		fireEvent.click(acceptBtn);
+		fireEvent.click(acceptBtn);
+		fireEvent.click(rejectBtn);
+
+		expect(pi.memoryCreate).toHaveBeenCalledTimes(1);
+		resolveCreate({ ref: { layer: "project", kind: "observation", id: 1 } });
+
+		await waitFor(() => expect(pi.resolveDecisionOutcome).toHaveBeenCalledTimes(1));
+		expect(pi.resolveDecisionOutcome).toHaveBeenCalledWith({
+			question: "memory-write-gate.v1",
+			traceId: "memacc01-proposal-1",
+			userAction: "accepted",
+		});
+	});
+
+	it("keeps proposal and skips resolveDecisionOutcome when memoryCreate throws, and avoids duplicate write on retry", async () => {
+		pi.listPendingMemoryProposals.mockResolvedValue(PROPOSALS.slice(0, 1));
+		pi.memoryCreate.mockRejectedValueOnce(new Error("disk full"));
+		render(<MemoryProposalBanner cwd="/work/rna" />);
+
+		const acceptBtn = await screen.findByTestId("memory-proposal-accept-memacc01");
+		fireEvent.click(acceptBtn);
+
+		await waitFor(() => expect(pi.memoryCreate).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect((acceptBtn as HTMLButtonElement).disabled).toBe(false));
+		expect(pi.resolveDecisionOutcome).not.toHaveBeenCalled();
+		expect(screen.getByTestId("memory-proposal-card-memacc01")).toBeTruthy();
+
+		// Retry: memoryCreate succeeds, resolveDecisionOutcome fails once, then final retry must not write twice
+		pi.memoryCreate.mockResolvedValueOnce({ ref: { layer: "project", kind: "observation", id: 2 } });
+		pi.resolveDecisionOutcome.mockRejectedValueOnce(new Error("corpus busy"));
+		fireEvent.click(acceptBtn);
+
+		await waitFor(() => expect(pi.resolveDecisionOutcome).toHaveBeenCalledTimes(1));
+		await waitFor(() => expect((acceptBtn as HTMLButtonElement).disabled).toBe(false));
+		expect(screen.getByTestId("memory-proposal-card-memacc01")).toBeTruthy();
+
+		pi.resolveDecisionOutcome.mockResolvedValueOnce({ recorded: true });
+		fireEvent.click(acceptBtn);
+
+		await waitFor(() => expect(screen.queryByTestId("memory-proposal-list")).toBeNull());
+		expect(pi.memoryCreate).toHaveBeenCalledTimes(2);
+		expect(pi.resolveDecisionOutcome).toHaveBeenCalledTimes(2);
+	});
+});

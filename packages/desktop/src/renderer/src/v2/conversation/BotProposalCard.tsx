@@ -39,16 +39,20 @@ function ProposalMetaGrid({ draft }: { draft: BotProposalDetails["draft"] }) {
 function ProposalActions({
 	created,
 	creating,
+	rejected,
 	hasConflict,
 	cwd,
 	onCreate,
+	onReject,
 	onOpenSettings,
 }: {
 	created: BotDetail | null;
 	creating: boolean;
+	rejected: boolean;
 	hasConflict: boolean;
 	cwd: string | null;
 	onCreate: () => void;
+	onReject: () => void;
 	onOpenSettings: () => void;
 }) {
 	const t = useT();
@@ -66,42 +70,63 @@ function ProposalActions({
 						{t("bots.v2.proposal.startChat")}
 					</V2Button>
 				</>
+			) : rejected ? (
+				<StatusChip tone="idle">
+					<span data-testid="bot-proposal-rejected">{t("bots.v2.proposal.rejected")}</span>
+				</StatusChip>
 			) : (
-				<V2Button
-					variant="primary"
-					size="sm"
-					disabled={creating}
-					onClick={onCreate}
-					data-testid="bot-proposal-create"
-				>
-					{creating
-						? t("bots.v2.proposal.creating")
-						: hasConflict
-							? t("bots.v2.proposal.createOverwrite")
-							: t("bots.v2.proposal.create")}
-				</V2Button>
+				<>
+					<V2Button
+						variant="ghost"
+						size="sm"
+						disabled={creating}
+						onClick={onReject}
+						data-testid="bot-proposal-reject"
+					>
+						{t("bots.v2.proposal.reject")}
+					</V2Button>
+					<V2Button
+						variant="primary"
+						size="sm"
+						disabled={creating}
+						onClick={onCreate}
+						data-testid="bot-proposal-create"
+					>
+						{creating
+							? t("bots.v2.proposal.creating")
+							: hasConflict
+								? t("bots.v2.proposal.createOverwrite")
+								: t("bots.v2.proposal.create")}
+					</V2Button>
+				</>
 			)}
 		</footer>
 	);
 }
 
-/**
- * B4b：对话内 Bot 提议卡片（`BOT_PROPOSAL_CUSTOM_TYPE = "pi-bots:proposal"`）。
- * 展示草稿元数据、冲突提示与可折叠 prompt markdown 预览；用户点击「创建 Bot」才写盘。
- */
-export function BotProposalCard({ details }: { details: BotProposalDetails }) {
+function reportBotProposalOutcome(traceId: string | undefined, userAction: "accepted" | "rejected") {
+	const trimmed = traceId?.trim();
+	if (!trimmed) return;
+	const pi = getPi();
+	if (typeof pi.resolveDecisionOutcome !== "function") return;
+	void pi
+		.resolveDecisionOutcome({ question: "bot-dispatch.v1", traceId: trimmed, userAction })
+		.catch(() => undefined);
+}
+
+function useBotProposalActions(details: BotProposalDetails, cwd: string | null) {
 	const t = useT();
-	const cwd = useSessionsStore((s) => s.cwd);
-	const { draft, conflicts, markdown } = details;
-	const [showPreview, setShowPreview] = useState(false);
+	const { draft, conflicts } = details;
 	const [creating, setCreating] = useState(false);
 	const creatingRef = useRef(false);
+	const settledRef = useRef(false);
 	const [created, setCreated] = useState<BotDetail | null>(null);
+	const [rejected, setRejected] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const hasConflict = conflicts.length > 0;
 
 	const handleCreate = async () => {
-		if (creating || creatingRef.current || created) return;
+		if (creatingRef.current || settledRef.current) return;
 		creatingRef.current = true;
 		setCreating(true);
 		setError(null);
@@ -118,7 +143,9 @@ export function BotProposalCard({ details }: { details: BotProposalDetails }) {
 				overwrite = true;
 			}
 			const saved = await getPi().createBotFromProposal({ draft, overwrite });
+			settledRef.current = true;
 			setCreated(saved);
+			reportBotProposalOutcome(details.traceId, "accepted");
 			await useBotsStore.getState().load(cwd);
 			pushToast("info", "bots.v2.proposal.createdToast", saved.name);
 		} catch (err) {
@@ -130,6 +157,28 @@ export function BotProposalCard({ details }: { details: BotProposalDetails }) {
 			setCreating(false);
 		}
 	};
+
+	const handleReject = () => {
+		if (creatingRef.current || settledRef.current) return;
+		settledRef.current = true;
+		setRejected(true);
+		reportBotProposalOutcome(details.traceId, "rejected");
+	};
+
+	return { creating, created, rejected, error, hasConflict, handleCreate, handleReject };
+}
+
+/**
+ * B4b：对话内 Bot 提议卡片（`BOT_PROPOSAL_CUSTOM_TYPE = "pi-bots:proposal"`）。
+ * 展示草稿元数据、冲突提示与可折叠 prompt markdown 预览；用户点击「创建 Bot」才写盘。
+ */
+export function BotProposalCard({ details }: { details: BotProposalDetails }) {
+	const t = useT();
+	const cwd = useSessionsStore((s) => s.cwd);
+	const { draft, conflicts, markdown } = details;
+	const [showPreview, setShowPreview] = useState(false);
+	const { creating, created, rejected, error, hasConflict, handleCreate, handleReject } =
+		useBotProposalActions(details, cwd);
 
 	const openSettings = () => {
 		useBotsStore.getState().select(created?.id ?? draft.id);
@@ -178,9 +227,11 @@ export function BotProposalCard({ details }: { details: BotProposalDetails }) {
 			<ProposalActions
 				created={created}
 				creating={creating}
+				rejected={rejected}
 				hasConflict={hasConflict}
 				cwd={cwd}
 				onCreate={() => void handleCreate()}
+				onReject={handleReject}
 				onOpenSettings={openSettings}
 			/>
 		</section>

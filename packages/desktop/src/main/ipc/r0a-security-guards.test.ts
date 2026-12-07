@@ -166,6 +166,20 @@ describe("R0a IPC main-frame guards across 7 domains", () => {
 	});
 });
 
+const DM_VIEW = {
+	enabled: false,
+	points: {
+		catalogClassify: true,
+		turnRouting: true,
+		routineScreening: true,
+		recallGate: true,
+		recallRerank: true,
+		memoryWriteGate: true,
+	},
+	apiKeySet: false,
+	corpusCaptureEnabled: false,
+};
+
 describe("R0a IPC main-frame guards: credentials and decision-model", () => {
 	beforeEach(() => {
 		mocks.handlers.clear();
@@ -184,25 +198,13 @@ describe("R0a IPC main-frame guards: credentials and decision-model", () => {
 			} as never,
 			zotero: { getStatus: vi.fn(async () => ({ configured: false })) } as never,
 		});
-		const dmView = {
-			enabled: false,
-			points: {
-				catalogClassify: true,
-				turnRouting: true,
-				routineScreening: true,
-				recallGate: true,
-				recallRerank: true,
-				memoryWriteGate: true,
-			},
-			apiKeySet: false,
-			corpusCaptureEnabled: false,
-		};
-		const setApiKey = vi.fn(async () => ({ ...dmView, apiKeySet: true }));
+		const setApiKey = vi.fn(async () => ({ ...DM_VIEW, apiKeySet: true }));
 		const exportCorpus = vi.fn();
 		const clearCorpus = vi.fn();
+		const resolveDecisionOutcome = vi.fn(async () => true);
 		registerDecisionModelIpc({
 			decisionModel: {
-				getSettings: vi.fn(async () => dmView),
+				getSettings: vi.fn(async () => DM_VIEW),
 				saveSettings: vi.fn(),
 				setApiKey,
 				clearApiKey: vi.fn(),
@@ -211,6 +213,7 @@ describe("R0a IPC main-frame guards: credentials and decision-model", () => {
 				exportCorpus,
 				clearCorpus,
 			} as never,
+			decisionFeedback: { listPendingMemoryProposals: vi.fn(() => []), resolveDecisionOutcome },
 		});
 
 		const { main, subframe } = makeEvents();
@@ -227,14 +230,15 @@ describe("R0a IPC main-frame guards: credentials and decision-model", () => {
 			[channelOf(DecisionModelContract, "testDecisionModelConnection"), []],
 			[channelOf(DecisionModelContract, "exportDecisionCorpus"), ["all"]],
 			[channelOf(DecisionModelContract, "clearDecisionCorpus"), []],
+			[
+				channelOf(DecisionModelContract, "resolveDecisionOutcome"),
+				[{ question: "memory-write-gate.v1", traceId: "trace-1", userAction: "accepted" }],
+			],
 		]);
-		expect(saveZotero).not.toHaveBeenCalled();
-		expect(setApiKey).not.toHaveBeenCalled();
-		expect(exportCorpus).not.toHaveBeenCalled();
-		expect(clearCorpus).not.toHaveBeenCalled();
-		await expect(
-			getHandler(channelOf(DecisionModelContract, "setDecisionModelApiKey"))(main, "sk"),
-		).resolves.toEqual({ ...dmView, apiKeySet: true });
+		for (const fn of [saveZotero, setApiKey, exportCorpus, clearCorpus, resolveDecisionOutcome])
+			expect(fn).not.toHaveBeenCalled();
+		const res = await getHandler(channelOf(DecisionModelContract, "setDecisionModelApiKey"))(main, "sk");
+		expect(res).toEqual({ ...DM_VIEW, apiKeySet: true });
 	});
 });
 

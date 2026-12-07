@@ -1,14 +1,20 @@
 import { useCallback } from "react";
 import { create } from "zustand";
 import { readStorageString, writeStorageString } from "../lib/storage";
-import { en } from "./en";
-import { type Messages, zh } from "./zh";
+import type { Messages } from "./zh";
 
 export type Language = "zh" | "en";
 
 const STORAGE_KEY = "drone.v2.lang";
 const LEGACY_STORAGE_KEYS = ["pi-desktop.lang"] as const;
-const dictionaries: Record<Language, Messages> = { zh, en };
+
+type PreloadGlobal = typeof globalThis & {
+	__DRONE_I18N_PRELOAD__?: Partial<Record<Language, Messages>>;
+};
+
+const preloaded = (globalThis as PreloadGlobal).__DRONE_I18N_PRELOAD__;
+const dictionaries: Partial<Record<Language, Messages>> = preloaded ? { ...preloaded } : {};
+const pendingLoads: Partial<Record<Language, Promise<Messages>>> = {};
 
 /** 默认跟随系统语言（仅首期支持中/英，其他按英文处理） */
 function detectLanguage(): Language {
@@ -20,6 +26,7 @@ function detectLanguage(): Language {
 
 interface I18nStore {
 	language: Language;
+	loadedRevision: number;
 	setLanguage: (language: Language) => void;
 }
 
@@ -31,15 +38,52 @@ export function syncLanguageToHost(language: Language): void {
 	void pi?.saveUiState?.({ language })?.catch?.(() => undefined);
 }
 
+/** 按需动态加载指定语言字典并缓存；加载完成后递增 loadedRevision 通知订阅组件刷新。 */
+export function loadLanguage(language: Language): Promise<Messages> {
+	const cached = dictionaries[language];
+	if (cached) return Promise.resolve(cached);
+	const inflight = pendingLoads[language];
+	if (inflight) return inflight;
+	const loader =
+		language === "zh" ? import("./zh").then((mod) => mod.zh) : import("./en").then((mod) => mod.en);
+	const task = loader.then(
+		(messages) => {
+			dictionaries[language] = messages;
+			delete pendingLoads[language];
+			useI18nStore.setState((s) => ({ loadedRevision: s.loadedRevision + 1 }));
+			return messages;
+		},
+		(err: unknown) => {
+			delete pendingLoads[language];
+			throw err;
+		},
+	);
+	pendingLoads[language] = task;
+	return task;
+}
+
+export function isLanguageLoaded(language: Language): boolean {
+	return dictionaries[language] !== undefined;
+}
+
+/** 首帧渲染前预加载当前激活语言字典，确保零闪烁。 */
+export function initI18n(): Promise<Messages> {
+	return loadLanguage(useI18nStore.getState().language);
+}
+
 const initialLanguage = detectLanguage();
 syncLanguageToHost(initialLanguage);
 
 export const useI18nStore = create<I18nStore>((set) => ({
 	language: initialLanguage,
+	loadedRevision: 0,
 	setLanguage: (language) => {
 		writeStorageString(STORAGE_KEY, language);
 		set({ language });
 		syncLanguageToHost(language);
+		if (!dictionaries[language]) {
+			void loadLanguage(language).catch(() => undefined);
+		}
 	},
 }));
 
@@ -64,7 +108,9 @@ export function translate(
 	key: MessageKey,
 	params?: Record<string, string | number>,
 ): string {
-	const template = lookup(dictionaries[language], key) ?? key;
+	const fallbackLang: Language = language === "zh" ? "en" : "zh";
+	const dict = dictionaries[language] ?? dictionaries[fallbackLang];
+	const template = lookup(dict, key) ?? key;
 	if (!params) return template;
 	return template.replaceAll(/\{(\w+)\}/g, (_, name: string) => String(params[name] ?? `{${name}}`));
 }
@@ -72,8 +118,12 @@ export function translate(
 /** 组件内使用：const t = useT(); t("settings.title") / t("permission.queued", { count: 2 }) */
 export function useT() {
 	const language = useI18nStore((s) => s.language);
+	const loadedRevision = useI18nStore((s) => s.loadedRevision);
 	return useCallback(
-		(key: MessageKey, params?: Record<string, string | number>) => translate(language, key, params),
-		[language],
+		(key: MessageKey, params?: Record<string, string | number>) => {
+			void loadedRevision;
+			return translate(language, key, params);
+		},
+		[language, loadedRevision],
 	);
 }

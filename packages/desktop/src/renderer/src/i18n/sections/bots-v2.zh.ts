@@ -112,6 +112,8 @@ export const zhBotsV2 = {
 		create: "创建 Bot",
 		createOverwrite: "覆写并创建 Bot",
 		creating: "正在创建…",
+		reject: "忽略",
+		rejected: "已忽略该提议",
 		created: "已创建用户级 Bot",
 		createdToast: "已创建 Bot：{name}",
 		openSettings: "打开 Bot 设置",

@@ -30,26 +30,40 @@ const setters = {
 	setSubagent: vi.fn(),
 };
 
+function ComposerProbe({
+	args,
+	onReady,
+}: {
+	args: Parameters<typeof useComposerSend>[0];
+	onReady: (send: ReturnType<typeof useComposerSend>) => void;
+}) {
+	onReady(useComposerSend(args));
+	return null;
+}
+
 function composer(text = "hello", overrides: Partial<Parameters<typeof useComposerSend>[0]> = {}) {
 	let send: ReturnType<typeof useComposerSend> | undefined;
-	function Probe() {
-		send = useComposerSend({
-			activeSessionId: "s",
-			text,
-			images: [],
-			attachments: [],
-			quotes: [],
-			slashCommand: null,
-			subagent: null,
-			followUpQueue: [],
-			compacting: false,
-			imagesSupported: true,
-			...setters,
-			...overrides,
-		});
-		return null;
-	}
-	renderToString(createElement(Probe));
+	renderToString(
+		createElement(ComposerProbe, {
+			args: {
+				activeSessionId: "s",
+				text,
+				images: [],
+				attachments: [],
+				quotes: [],
+				slashCommand: null,
+				subagent: null,
+				followUpQueue: [],
+				compacting: false,
+				imagesSupported: true,
+				...setters,
+				...overrides,
+			},
+			onReady: (fn) => {
+				send = fn;
+			},
+		}),
+	);
 	if (!send) throw new Error("Composer not rendered");
 	return send;
 }

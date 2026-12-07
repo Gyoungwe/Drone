@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AppContract, channelOf } from "@drone/shared";
+import { AppContract, channelOf, DecisionModelContract } from "@drone/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 
@@ -59,9 +59,12 @@ afterEach(async () => {
 });
 
 describe("R0a Mobile Gateway policy tightening", () => {
-	const BLOCKED_CHANNELS = [channelOf(AppContract, "bootstrapBioEnv")];
+	const BLOCKED_CHANNELS = [
+		channelOf(AppContract, "bootstrapBioEnv"),
+		channelOf(DecisionModelContract, "resolveDecisionOutcome"),
+	];
 
-	it("hard-blocks bootstrapBioEnv in collaborate and readonly modes", () => {
+	it("hard-blocks desktop-only channels in collaborate and readonly modes while allowing readonly pending proposal reads", () => {
 		for (const mode of ["collaborate", "readonly"] as const) {
 			for (const channel of BLOCKED_CHANNELS) {
 				let caught: unknown;
@@ -76,6 +79,13 @@ describe("R0a Mobile Gateway policy tightening", () => {
 				expect((caught as MobileGatewayPolicyError).code).toBe("mobile_desktop_only");
 			}
 		}
+		expect(() =>
+			assertMobileMethodAllowed(
+				channelOf(DecisionModelContract, "listPendingMemoryProposals"),
+				[],
+				"readonly",
+			),
+		).not.toThrow();
 	});
 });
 

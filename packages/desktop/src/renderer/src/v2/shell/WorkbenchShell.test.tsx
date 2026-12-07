@@ -124,25 +124,26 @@ describe("WorkbenchShell", () => {
 	});
 });
 
+function ConfirmHostProbe() {
+	const host = useConfirmHost();
+	return <span data-testid="host-probe">{host?.dataset.confirmHost ?? "none"}</span>;
+}
+
 describe("ConfirmHostProvider", () => {
 	it("registers .v2-shell-main as the confirm host and clears it on unmount", () => {
-		function HostProbe() {
-			const host = useConfirmHost();
-			return <span data-testid="host-probe">{host?.dataset.confirmHost ?? "none"}</span>;
-		}
 		const { rerender } = render(
 			<ConfirmHostProvider>
 				<WorkbenchShell testId="shell-host">
 					<div>主区</div>
 				</WorkbenchShell>
-				<HostProbe />
+				<ConfirmHostProbe />
 			</ConfirmHostProvider>,
 		);
 		expect(screen.getByTestId("host-probe").textContent).toBe("true");
 
 		rerender(
 			<ConfirmHostProvider>
-				<HostProbe />
+				<ConfirmHostProbe />
 			</ConfirmHostProvider>,
 		);
 		expect(screen.getByTestId("host-probe").textContent).toBe("none");

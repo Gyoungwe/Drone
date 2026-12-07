@@ -57,5 +57,18 @@ export const enMemoryPage: typeof zhMemoryPage = {
 		turnedOff: "Memory is turned off for this project; you can turn it on in Settings.",
 		unknown: "That did not work. Refresh and try again.",
 	},
+	proposal: {
+		title: "Pending memory proposal",
+		targets: "Suggested target: {targets}",
+		targetMemory: "MEMORY.md",
+		targetVault: "Vault candidate card",
+		accept: "Accept",
+		reject: "Dismiss",
+		accepting: "Saving…",
+		acceptedToast: "Memory proposal accepted and recorded.",
+		rejectedToast: "Memory proposal dismissed.",
+		noteTitle: "Memory proposal {id}",
+		noteBody: "User accepted the memory proposal from session {session} (target: {targets}).",
+	},
 	v2: enKnowledgeV2,
 };

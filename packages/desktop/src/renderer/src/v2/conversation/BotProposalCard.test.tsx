@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const pi = {
 	createBotFromProposal: vi.fn(),
 	listBots: vi.fn().mockResolvedValue([]),
+	resolveDecisionOutcome: vi.fn().mockResolvedValue({ recorded: true }),
 };
 
 vi.mock("../../api", () => ({ getPi: () => pi }));
@@ -44,28 +45,30 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
+const SAVED_BOT = {
+	id: "sc-qc",
+	name: "单细胞质控助手",
+	description: PROPOSAL.draft.description,
+	source: "user",
+	approval: "approved",
+	confirmedBefore: true,
+	state: "ready",
+	issues: [],
+	tools: PROPOSAL.draft.tools,
+	enabled: true,
+	memoryAccess: { global: "read", project: "readwrite" },
+	permission: "ask",
+	schedule: [],
+	playbooks: [],
+	working: false,
+	main: false,
+	overridesBuiltin: false,
+	prompt: PROPOSAL.draft.body,
+};
+
 describe("B4b BotProposalCard", () => {
 	it("renders draft metadata, toggles markdown preview, and calls createBotFromProposal", async () => {
-		pi.createBotFromProposal.mockResolvedValue({
-			id: "sc-qc",
-			name: "单细胞质控助手",
-			description: PROPOSAL.draft.description,
-			source: "user",
-			approval: "approved",
-			confirmedBefore: true,
-			state: "ready",
-			issues: [],
-			tools: PROPOSAL.draft.tools,
-			enabled: true,
-			memoryAccess: { global: "read", project: "readwrite" },
-			permission: "ask",
-			schedule: [],
-			playbooks: [],
-			working: false,
-			main: false,
-			overridesBuiltin: false,
-			prompt: PROPOSAL.draft.body,
-		});
+		pi.createBotFromProposal.mockResolvedValue(SAVED_BOT);
 
 		render(<BotProposalCard details={PROPOSAL} />);
 		expect(screen.getByTestId("bot-proposal-card").textContent).toContain("单细胞质控助手");
@@ -81,5 +84,77 @@ describe("B4b BotProposalCard", () => {
 			}),
 		);
 		expect(await screen.findByTestId("bot-proposal-created")).toBeTruthy();
+		expect(pi.resolveDecisionOutcome).not.toHaveBeenCalled();
+	});
+
+	it("reports bot-dispatch.v1 outcome when traceId is present on accept and reject", async () => {
+		pi.createBotFromProposal.mockResolvedValue(SAVED_BOT);
+
+		const { unmount } = render(<BotProposalCard details={{ ...PROPOSAL, traceId: "trace-bot-accept" }} />);
+		fireEvent.click(screen.getByTestId("bot-proposal-create"));
+		await waitFor(() =>
+			expect(pi.resolveDecisionOutcome).toHaveBeenCalledWith({
+				question: "bot-dispatch.v1",
+				traceId: "trace-bot-accept",
+				userAction: "accepted",
+			}),
+		);
+		unmount();
+
+		vi.clearAllMocks();
+		render(<BotProposalCard details={{ ...PROPOSAL, traceId: "trace-bot-reject" }} />);
+		fireEvent.click(screen.getByTestId("bot-proposal-reject"));
+		expect(screen.getByTestId("bot-proposal-rejected")).toBeTruthy();
+		expect(pi.resolveDecisionOutcome).toHaveBeenCalledWith({
+			question: "bot-dispatch.v1",
+			traceId: "trace-bot-reject",
+			userAction: "rejected",
+		});
+	});
+});
+
+describe("B4b BotProposalCard concurrency & failure guards", () => {
+	it("prevents same-tick create+reject and double-reject races", async () => {
+		let resolveCreate!: (v: unknown) => void;
+		pi.createBotFromProposal.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					resolveCreate = resolve;
+				}),
+		);
+		const first = render(<BotProposalCard details={{ ...PROPOSAL, traceId: "trace-race-1" }} />);
+		fireEvent.click(screen.getByTestId("bot-proposal-create"));
+		fireEvent.click(screen.getByTestId("bot-proposal-reject"));
+		expect(pi.resolveDecisionOutcome).not.toHaveBeenCalled();
+		resolveCreate(SAVED_BOT);
+		await waitFor(() => expect(screen.getByTestId("bot-proposal-created")).toBeTruthy());
+		expect(pi.resolveDecisionOutcome).toHaveBeenCalledTimes(1);
+		expect(pi.resolveDecisionOutcome).toHaveBeenCalledWith({
+			question: "bot-dispatch.v1",
+			traceId: "trace-race-1",
+			userAction: "accepted",
+		});
+		first.unmount();
+
+		vi.clearAllMocks();
+		render(<BotProposalCard details={{ ...PROPOSAL, traceId: "trace-race-2" }} />);
+		const rejectBtn = screen.getByTestId("bot-proposal-reject");
+		fireEvent.click(rejectBtn);
+		fireEvent.click(rejectBtn);
+		expect(pi.resolveDecisionOutcome).toHaveBeenCalledTimes(1);
+	});
+
+	it("skips outcome reporting when createBotFromProposal fails and keeps reject available", async () => {
+		pi.createBotFromProposal.mockRejectedValueOnce(new Error("write failed"));
+		render(<BotProposalCard details={{ ...PROPOSAL, traceId: "trace-fail-1" }} />);
+		fireEvent.click(screen.getByTestId("bot-proposal-create"));
+		expect(await screen.findByRole("alert")).toBeTruthy();
+		expect(pi.resolveDecisionOutcome).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByTestId("bot-proposal-reject"));
+		expect(pi.resolveDecisionOutcome).toHaveBeenCalledWith({
+			question: "bot-dispatch.v1",
+			traceId: "trace-fail-1",
+			userAction: "rejected",
+		});
 	});
 });

@@ -37,18 +37,19 @@ it("shows only the top modal and hides lower ones from AT", () => {
 	expect(screen.getByRole("dialog", { name: "example" })).toBeTruthy();
 });
 
+function StackedEscapeHarness({ closeAsk }: { closeAsk: () => void }) {
+	const [example, setExample] = useState(true);
+	return (
+		<>
+			<ModalSurface name="ask" onClose={closeAsk} />
+			{example ? <ModalSurface name="example" onClose={() => setExample(false)} /> : null}
+		</>
+	);
+}
+
 it("Escape closes the top layer only, then the next one becomes active", () => {
 	const closeAsk = vi.fn();
-	function Harness() {
-		const [example, setExample] = useState(true);
-		return (
-			<>
-				<ModalSurface name="ask" onClose={closeAsk} />
-				{example ? <ModalSurface name="example" onClose={() => setExample(false)} /> : null}
-			</>
-		);
-	}
-	render(<Harness />);
+	render(<StackedEscapeHarness closeAsk={closeAsk} />);
 	act(() => {
 		fireEvent.keyDown(document, { key: "Escape" });
 	});
@@ -73,19 +74,20 @@ it("a modal without onClose swallows Escape so layers below stay open", () => {
 	expect(below).not.toHaveBeenCalled();
 });
 
+function FocusRestoreHarness() {
+	const [open, setOpen] = useState(false);
+	return (
+		<>
+			<button type="button" onClick={() => setOpen(true)}>
+				opener
+			</button>
+			{open ? <ModalSurface name="ask" onClose={() => setOpen(false)} /> : null}
+		</>
+	);
+}
+
 it("restores focus to the opener when the modal closes", () => {
-	function Harness() {
-		const [open, setOpen] = useState(false);
-		return (
-			<>
-				<button type="button" onClick={() => setOpen(true)}>
-					opener
-				</button>
-				{open ? <ModalSurface name="ask" onClose={() => setOpen(false)} /> : null}
-			</>
-		);
-	}
-	render(<Harness />);
+	render(<FocusRestoreHarness />);
 	const opener = screen.getByText("opener");
 	opener.focus();
 	fireEvent.click(opener);
@@ -106,22 +108,23 @@ it("TrustDialog answers by option index and lands focus on the safe choice", asy
 	expect(onRespond).toHaveBeenCalledWith("t", 0);
 });
 
+function NestedSheetModalHarness() {
+	const [sheetOpen, setSheetOpen] = useState(true);
+	const [modalOpen, setModalOpen] = useState(false);
+	return (
+		<EditorialSheet open={sheetOpen} onClose={() => setSheetOpen(false)} ariaLabel="设置" testId="sheet">
+			<button type="button" onClick={() => setModalOpen(true)}>
+				open-nested
+			</button>
+			<EditorialModal open={modalOpen} title="编辑模型" testId="nested" onClose={() => setModalOpen(false)}>
+				<button type="button">nested-action</button>
+			</EditorialModal>
+		</EditorialSheet>
+	);
+}
+
 it("EditorialSheet + nested EditorialModal follow LIFO Escape and restore focus to the sheet trigger", () => {
-	function Harness() {
-		const [sheetOpen, setSheetOpen] = useState(true);
-		const [modalOpen, setModalOpen] = useState(false);
-		return (
-			<EditorialSheet open={sheetOpen} onClose={() => setSheetOpen(false)} ariaLabel="设置" testId="sheet">
-				<button type="button" onClick={() => setModalOpen(true)}>
-					open-nested
-				</button>
-				<EditorialModal open={modalOpen} title="编辑模型" testId="nested" onClose={() => setModalOpen(false)}>
-					<button type="button">nested-action</button>
-				</EditorialModal>
-			</EditorialSheet>
-		);
-	}
-	render(<Harness />);
+	render(<NestedSheetModalHarness />);
 	const trigger = screen.getByText("open-nested");
 	trigger.focus();
 	fireEvent.click(trigger);

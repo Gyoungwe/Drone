@@ -110,6 +110,52 @@ const corpusClearResult = Type.Object(
 	{ additionalProperties: false },
 );
 
+const pendingMemoryProposal = Type.Object(
+	{
+		sessionId: Type.String(),
+		cwd: Type.String(),
+		traceId: Type.String({ minLength: 1, maxLength: 128 }),
+		worthMemory: Type.Boolean(),
+		worthVault: Type.Boolean(),
+		createdAt: Type.Integer({ minimum: 0 }),
+	},
+	{ additionalProperties: false },
+);
+
+const decisionOutcomeQuestion = Type.Union([
+	Type.Literal("memory-write-gate.v1"),
+	Type.Literal("bot-dispatch.v1"),
+]);
+
+const decisionUserAction = Type.Union([
+	Type.Literal("accepted"),
+	Type.Literal("edited"),
+	Type.Literal("rejected"),
+	Type.Literal("overridden"),
+	Type.Literal("ignored"),
+	Type.Literal("dismissed"),
+]);
+
+const nonBlankLine = (maxLength: number) =>
+	Type.String({ minLength: 1, maxLength, pattern: "^\\S(?:[^\\r\\n]*\\S)?$" });
+
+const resolveDecisionOutcomeInput = Type.Object(
+	{
+		question: decisionOutcomeQuestion,
+		traceId: nonBlankLine(128),
+		userAction: decisionUserAction,
+		targetRoute: Type.Optional(nonBlankLine(200)),
+	},
+	{ additionalProperties: false },
+);
+
+const resolveDecisionOutcomeResult = Type.Object(
+	{
+		recorded: Type.Boolean(),
+	},
+	{ additionalProperties: false },
+);
+
 export type DecisionModelSettingsInput = Static<typeof settingsInput>;
 export type DecisionModelSettings = Static<typeof settingsView>;
 export type DecisionFallbackReason = Static<typeof fallbackReason>;
@@ -118,6 +164,11 @@ export type DecisionCorpusExportMode = Static<typeof corpusExportMode>;
 export type DecisionCorpusStats = Static<typeof corpusStats>;
 export type DecisionCorpusExportResult = Static<typeof corpusExportResult>;
 export type DecisionCorpusClearResult = Static<typeof corpusClearResult>;
+export type PendingMemoryProposal = Static<typeof pendingMemoryProposal>;
+export type DecisionOutcomeQuestion = Static<typeof decisionOutcomeQuestion>;
+export type DecisionUserAction = Static<typeof decisionUserAction>;
+export type ResolveDecisionOutcomeInput = Static<typeof resolveDecisionOutcomeInput>;
+export type ResolveDecisionOutcomeResult = Static<typeof resolveDecisionOutcomeResult>;
 
 /** Decision point (small yes/no, choice and score judgments) settings, connection test, and local corpus management; desktop only. */
 export const DecisionModelContract = defineDomain("decisionModel", {
@@ -142,6 +193,16 @@ export const DecisionModelContract = defineDomain("decisionModel", {
 			access: "desktop",
 		},
 		clearDecisionCorpus: { args: Type.Tuple([]), result: corpusClearResult, access: "desktop" },
+		listPendingMemoryProposals: {
+			args: Type.Tuple([]),
+			result: Type.Array(pendingMemoryProposal),
+			access: "desktop",
+		},
+		resolveDecisionOutcome: {
+			args: Type.Tuple([resolveDecisionOutcomeInput]),
+			result: resolveDecisionOutcomeResult,
+			access: "desktop",
+		},
 	},
 });
 

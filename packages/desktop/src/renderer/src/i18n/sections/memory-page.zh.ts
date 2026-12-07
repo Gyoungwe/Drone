@@ -55,5 +55,18 @@ export const zhMemoryPage = {
 		turnedOff: "本项目的记忆已经关掉了，可以在设置里打开。",
 		unknown: "没成功，请刷新后再试一次。",
 	},
+	proposal: {
+		title: "待确认记忆沉淀提案",
+		targets: "建议写入：{targets}",
+		targetMemory: "MEMORY.md",
+		targetVault: "知识库候选卡片",
+		accept: "采纳",
+		reject: "忽略",
+		accepting: "正在写入…",
+		acceptedToast: "已采纳并记录记忆沉淀提案。",
+		rejectedToast: "已忽略该记忆沉淀提案。",
+		noteTitle: "记忆沉淀提案 {id}",
+		noteBody: "用户已确认采纳来自会话 {session} 的记忆沉淀提案（目标：{targets}）。",
+	},
 	v2: zhKnowledgeV2,
 };

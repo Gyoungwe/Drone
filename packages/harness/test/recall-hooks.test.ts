@@ -1,5 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
+import { isTemporalRecallTool } from "../src/router/recall-corpus-bridge.ts";
 import {
 	MEMORY_PROPOSAL_CHANNEL,
 	MEMORY_PROPOSAL_ENTRY,
@@ -275,5 +276,99 @@ describe("T860: harness recall-hooks fault isolation", () => {
 				[],
 			),
 		).resolves.toBeUndefined();
+	});
+});
+
+describe("Wave U1: decoupled calledTemporalRecall signal", () => {
+	it("marks calledHarnessRecall=true and calledTemporalRecall=false for plain harness_recall calls", async () => {
+		const { pi } = makeFakePi();
+		const outcomes: Array<Record<string, unknown>> = [];
+		pi.events.on(RECALL_OUTCOME_CHANNEL, (p) => outcomes.push(p as Record<string, unknown>));
+		const ctx = { cwd: "/tmp/proj", modelRegistry: {} } as unknown as ExtensionContext;
+		await runPostTurnRecallAndMemoryGate(
+			pi,
+			ctx,
+			{ threshold: 0.6, jev: { provider: "typesafe", model: "jev-latest", memoryWriteGate: false } },
+			{ gateTraceId: "gate-plain", injectedCandidates: [], userPrompt: "Check earlier result" },
+			[
+				{
+					role: "assistant",
+					content: [{ type: "toolCall", name: "harness_recall", arguments: { query: "DESeq2" } }],
+				},
+				{ role: "toolResult", toolName: "harness_recall", content: "ok", details: { scope: "session" } },
+			],
+		);
+		expect(outcomes.find((o) => o.question === "recall-gate.v1")).toMatchObject({
+			traceId: "gate-plain",
+			calledHarnessRecall: true,
+			calledTemporalRecall: false,
+		});
+	});
+
+	it("marks calledTemporalRecall=true when harness_recall carries temporal arguments or temporal tool is invoked", async () => {
+		const { pi } = makeFakePi();
+		const outcomes: Array<Record<string, unknown>> = [];
+		pi.events.on(RECALL_OUTCOME_CHANNEL, (p) => outcomes.push(p as Record<string, unknown>));
+		const ctx = { cwd: "/tmp/proj", modelRegistry: {} } as unknown as ExtensionContext;
+		await runPostTurnRecallAndMemoryGate(
+			pi,
+			ctx,
+			{ threshold: 0.6, jev: { provider: "typesafe", model: "jev-latest", memoryWriteGate: false } },
+			{ gateTraceId: "gate-temporal-arg", injectedCandidates: [], userPrompt: "What changed since Monday?" },
+			[
+				{
+					role: "assistant",
+					content: [
+						{
+							type: "toolCall",
+							name: "harness_recall",
+							arguments: { query: "batch", since: "2026-12-01" },
+						},
+					],
+				},
+			],
+		);
+		expect(outcomes.find((o) => o.traceId === "gate-temporal-arg")).toMatchObject({
+			calledHarnessRecall: true,
+			calledTemporalRecall: true,
+		});
+
+		await runPostTurnRecallAndMemoryGate(
+			pi,
+			ctx,
+			{ threshold: 0.6, jev: { provider: "typesafe", model: "jev-latest", memoryWriteGate: false } },
+			{ gateTraceId: "gate-temporal-tool", injectedCandidates: [], userPrompt: "Timeline check" },
+			[{ role: "toolResult", toolName: "harness_temporal_recall", content: "ok" }],
+		);
+		expect(outcomes.find((o) => o.traceId === "gate-temporal-tool")).toMatchObject({
+			calledHarnessRecall: false,
+			calledTemporalRecall: true,
+		});
+	});
+});
+
+describe("Wave U1: isTemporalRecallTool negative & structured-range boundaries", () => {
+	it("rejects blank/malformed/non-temporal payloads and accepts structured non-empty timeRange", () => {
+		const neg: unknown[] = [
+			undefined,
+			null,
+			"",
+			"{malformed",
+			["since"],
+			{ query: "q", since: "   ", before: "" },
+			{ query: "q", temporal: "true" },
+			{ query: "q", temporal: false },
+			{ query: "q", mode: "session" },
+			{ query: "q", timeRange: { from: "  " } },
+		];
+		for (const payload of neg) expect(isTemporalRecallTool("harness_recall", payload)).toBe(false);
+		expect(
+			isTemporalRecallTool(
+				"harness_recall",
+				JSON.stringify({ query: "q", timeRange: { from: "2026-12-01" } }),
+			),
+		).toBe(true);
+		expect(isTemporalRecallTool("harness_recall", { mode: "temporal" })).toBe(true);
+		expect(isTemporalRecallTool("harness_recall", { temporal: true })).toBe(true);
 	});
 });

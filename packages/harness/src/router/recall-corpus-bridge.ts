@@ -191,6 +191,39 @@ function safeEmitOutcome(pi: ExtensionAPI, event: RecallOutcomeEvent): void {
 	}
 }
 
+const TEMPORAL_RECALL_KEYS = ["timeRange", "since", "until", "after", "before"] as const;
+
+function hasNonEmptyTemporalValue(value: unknown, allowRangeObject: boolean): boolean {
+	if (typeof value === "string") return value.trim().length > 0;
+	if (!allowRangeObject || !value || typeof value !== "object" || Array.isArray(value)) return false;
+	return Object.values(value as Record<string, unknown>).some(
+		(entry) =>
+			(typeof entry === "string" && entry.trim().length > 0) ||
+			(typeof entry === "number" && Number.isFinite(entry) && entry > 0),
+	);
+}
+
+export function isTemporalRecallTool(name: string, payload: unknown): boolean {
+	const lower = name.toLowerCase();
+	if (lower.includes("temporal") && lower.includes("recall")) return true;
+	if (name !== "harness_recall") return false;
+	let obj = payload;
+	if (typeof obj === "string") {
+		try {
+			obj = JSON.parse(obj);
+		} catch {
+			return false;
+		}
+	}
+	if (!obj || typeof obj !== "object" || Array.isArray(obj)) return false;
+	const rec = obj as Record<string, unknown>;
+	return (
+		rec.temporal === true ||
+		rec.mode === "temporal" ||
+		TEMPORAL_RECALL_KEYS.some((k) => hasNonEmptyTemporalValue(rec[k], k === "timeRange"))
+	);
+}
+
 export function emitTurnOutcomeBackfills(
 	pi: ExtensionAPI,
 	trace: TurnRecallTrace,

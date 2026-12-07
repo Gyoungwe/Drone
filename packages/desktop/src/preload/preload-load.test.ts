@@ -115,6 +115,8 @@ describe("preload decision model", () => {
 			"getDecisionCorpusStats",
 			"exportDecisionCorpus",
 			"clearDecisionCorpus",
+			"listPendingMemoryProposals",
+			"resolveDecisionOutcome",
 		] as const)
 			expect(typeof pi[name]).toBe("function");
 		ipc.invoke.mockClear();

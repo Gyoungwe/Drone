@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { ChevronDownIcon } from "../../components/icons";
 import { useT } from "../../i18n";
 import { openKnowledgeFor } from "../../stores/knowledge";
+import { MemoryProposalBanner } from "../knowledge/MemoryProposalBanner";
 import { useMemoryEntries } from "../use-memory-entries";
 import { SegmentRow } from "./ContextView";
 import { formatTokens } from "./context-model";
@@ -110,6 +111,7 @@ export function MemoryContextModule({
 				cwd={cwd}
 				onToggle={() => setOpen((prev) => !prev)}
 			/>
+			<MemoryProposalBanner cwd={cwd} />
 			{open && (
 				<div className="v2-ctx-memory-body" data-testid="v2-ctx-memory-body">
 					{segments.length > 0 ? (
