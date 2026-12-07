@@ -23,6 +23,12 @@ import {
 } from "./expand.ts";
 import { namedSkills, ruleHint, splitPrompt } from "./hint.ts";
 import { type LiveSkillsCache, resolveLiveSkills } from "./live-skills.ts";
+import {
+	RECALL_MESSAGE_TYPE,
+	runPostTurnRecallAndMemoryGate,
+	runPreTurnRecall,
+	type TurnRecallTrace,
+} from "./recall-hooks.ts";
 import { hintText, renderUnlockedSelection } from "./render.ts";
 import {
 	createRouterState,
@@ -137,10 +143,42 @@ async function routeTurn(
 	return { namedNames, hint: { domains: hint.domains, expanded: false, details } };
 }
 
+function buildPreTurnMessage(
+	turn: TurnRoute,
+	recall: Awaited<ReturnType<typeof runPreTurnRecall>> | undefined,
+): BeforeAgentStartEventResult | undefined {
+	if (!turn.hint && !recall?.contextBlock) return undefined;
+	const parts: string[] = [];
+	if (turn.hint) {
+		const baseContent = hintText(domainsOf(turn.hint.domains), turn.hint.expanded);
+		const confidence =
+			typeof turn.hint.details.confidence === "number" ? turn.hint.details.confidence : undefined;
+		const botSuggestion = botDispatchSuggestion(turn.hint.domains, confidence);
+		parts.push(botSuggestion ? `${baseContent}\n${botSuggestion}` : baseContent);
+	}
+	if (recall?.contextBlock) parts.push(recall.contextBlock);
+	const details = turn.hint
+		? { ...turn.hint.details, ...(recall?.projectTags ? { projectTags: recall.projectTags } : {}) }
+		: {
+				v: 1,
+				projectTags: recall?.projectTags ?? "",
+				recallCount: recall?.trace.injectedCandidates.length ?? 0,
+			};
+	return {
+		message: {
+			customType: turn.hint ? HINT_MESSAGE : RECALL_MESSAGE_TYPE,
+			content: parts.join("\n\n"),
+			display: false,
+			details,
+		},
+	};
+}
+
 async function beforeAgentStart(
 	pi: ExtensionAPI,
 	state: RouterState,
 	liveCache: LiveSkillsCache,
+	lastTrace: { current?: TurnRecallTrace },
 	event: BeforeAgentStartEvent,
 	ctx: ExtensionContext,
 ): Promise<BeforeAgentStartEventResult | undefined> {
@@ -156,10 +194,17 @@ async function beforeAgentStart(
 	for (const line of newDiagnostics(state)) ctx.ui.notify(`能力索引：${line}`, "warning");
 	const branch = ctx.sessionManager.getBranch();
 	const expanded = expandedDomains(branch);
-	const turn: TurnRoute =
+	const settings = resolveModelSettings(pi, requireConfig(state).models);
+	const [turn, recall] =
 		event.messageType === "user"
-			? await routeTurn(pi, state, ctx, event.prompt, expanded, branch)
-			: { namedNames: new Set() };
+			? await Promise.all([
+					routeTurn(pi, state, ctx, event.prompt, expanded, branch),
+					runPreTurnRecall(pi, ctx, settings, splitPrompt(event.prompt).text, expanded, branch).catch(
+						() => undefined,
+					),
+				])
+			: [{ namedNames: new Set<string>() } as TurnRoute, undefined];
+	lastTrace.current = recall?.trace;
 	const unlocked = unlockedSkills(ctx.sessionManager.getBranch(), state.entries);
 	options.skills = visibleSkills(loaded, state, {
 		resident: new Set([...residentSkillNames(loaded.map((skill) => skill.name)), ...pinnedSkillNames(state)]),
@@ -167,13 +212,7 @@ async function beforeAgentStart(
 		domains: expanded,
 		named: turn.namedNames,
 	});
-	if (!turn.hint) return undefined;
-	const baseContent = hintText(domainsOf(turn.hint.domains), turn.hint.expanded);
-	const confidence =
-		typeof turn.hint.details.confidence === "number" ? turn.hint.details.confidence : undefined;
-	const botSuggestion = botDispatchSuggestion(turn.hint.domains, confidence);
-	const content = botSuggestion ? `${baseContent}\n${botSuggestion}` : baseContent;
-	return { message: { customType: HINT_MESSAGE, content, display: false, details: turn.hint.details } };
+	return buildPreTurnMessage(turn, recall);
 }
 
 interface LoadToolParams {
@@ -267,6 +306,7 @@ function registerLoadTool(pi: ExtensionAPI, state: RouterState): void {
 export function registerRouter(pi: ExtensionAPI, options: RouterOptions = {}): void {
 	const state = createRouterState();
 	const liveCache: LiveSkillsCache = {};
+	const lastTrace: { current?: TurnRecallTrace } = {};
 	pi.on("session_start", async (_event, ctx) => {
 		state.config ??= await resolveRouterConfig(options);
 		state.dirty = true;
@@ -287,8 +327,20 @@ export function registerRouter(pi: ExtensionAPI, options: RouterOptions = {}): v
 		const file = directorySkillFile(requireConfig(state).indexDir);
 		return existsSync(file) ? { skillPaths: [dirname(dirname(file))] } : undefined;
 	});
-	pi.on("before_agent_start", (event, ctx) => beforeAgentStart(pi, state, liveCache, event, ctx));
+	pi.on("before_agent_start", (event, ctx) => beforeAgentStart(pi, state, liveCache, lastTrace, event, ctx));
+	pi.on("agent_end", (event, ctx) => {
+		const trace = lastTrace.current;
+		lastTrace.current = undefined;
+		if (!trace || !state.config) return;
+		try {
+			const settings = resolveModelSettings(pi, state.config.models);
+			void runPostTurnRecallAndMemoryGate(pi, ctx, settings, trace, event.messages).catch(() => undefined);
+		} catch {
+			// Never block or throw at agent_end.
+		}
+	});
 	pi.on("session_shutdown", async () => {
+		lastTrace.current = undefined;
 		state.stopPolling?.();
 		state.stopPolling = undefined;
 	});

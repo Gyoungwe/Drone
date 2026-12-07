@@ -116,9 +116,9 @@
 - 排版原语（`settings/parts.tsx`，各分页只拼这些）：`PanelHeader / GroupLabel / Rows / SettingRow({ title, hint?, control?, children? })`、
   `Segmented({ value, options, onChange, label })`、`Select(...)`、`StatusChip({ tone: "ok" | "idle" | "err" | "working" | "warn" })`、
   `StreamBar({ active })`（2px 流光，只在检测 / 检查更新时出现）；样式 `settings/settings.css`（`v2-set-*`）与 `settings/decision-model.css`（右上角常驻 `V2Button` 关闭按钮 `.v2-set-close`，统一 `var(--radius-md)` 8px 圆角，挂在 `.v2-set-sheet` 壳体上不随右侧滚动，`13px CloseIcon` + 「关闭」 + `ESC` 键帽，`data-testid="v2-settings-close"`）。
-- Jev 决策模型（`settings/DecisionModelSection` + `settings/DecisionModelFields` + `settings/decision-model-form.ts` + `settings/decision-model.css`，挂在 `ProvidersTab`「默认模型分配」与「接口端点与密钥」之间）：
-  复用 `Rows / SettingRow / Segmented / StatusChip / StreamBar`、`askConfirm` 与 `pushToast`，对接桌面独占契约 `getPi().getDecisionModelSettings / saveDecisionModelSettings / setDecisionModelApiKey / clearDecisionModelApiKey / testDecisionModelConnection`；
-  仅配置 TypeSafe API 密钥与「关闭 / 启用」开关（官方端点 `https://api.typesafe.ai/v1/`、滚动别名 `jev-latest` 与超时内部写死）；提供「检测连接与状态」按钮并在保存新密钥后自动探测生效模型版本（`resolvedModel`）与往返耗时；面板内置 3 个实际生效科研决策点与数据安全边界说明；文案在 `settings-provider-models.{zh,en}.ts`（`settings.v2.modelPicker.decisionModel.*`）。
+- Jev 决策模型（`settings/DecisionModelSection` + `settings/DecisionModelFields` + `settings/DecisionCorpusCard` + `settings/decision-model-form.ts` + `settings/decision-model.css`，挂在 `ProvidersTab`「默认模型分配」与「接口端点与密钥」之间）：
+  复用 `Rows / SettingRow / Switch / V2Button / FilterPillGroup / MetaTag / StatusChip / StreamBar / EditorialModal`、`askConfirm` 与 `pushToast`，对接桌面独占契约 `getPi().getDecisionModelSettings / saveDecisionModelSettings / setDecisionModelApiKey / clearDecisionModelApiKey / testDecisionModelConnection / getDecisionCorpusStats / exportDecisionCorpus / clearDecisionCorpus`；
+  仅配置 TypeSafe API 密钥与总开关（官方端点 `https://api.typesafe.ai/v1/`、滚动别名 `jev-latest` 与超时内部写死，严禁新增独立裁判模型选择器）；展开区展示 6 个独立科研决策点开关（目录归类、提问路由、例行筛选、召回门控、粗召精排 Top-3、回合后记忆/知识沉淀）与底部「本地脱敏语料采集」卡片（默认关，展示 `总条数 / 含裁判 / 含行为回填`、全量/开源行为子集 JSONL 导出与经 `EditorialModal` 二次确认的清空动作）；文案在 `settings-provider-models.{zh,en}.ts`（`settings.v2.modelPicker.decisionModel.*`）。
 - 外观：主题 `useThemeStore.setMode`；语言 `useI18nStore.setLanguage`；启动动画节奏 `getSplashPreference / setSplashPreference`
   （`"auto" | "full" | "fast" | "off"`，`splash.ts`；旧开关值迁移为 `off`）；首页草坡线与正文字号 `useV2Prefs`
   （`settings/v2-prefs.ts`，localStorage `drone.v2.prefs`：`{ homeHorizon, readerFontSize: 14 | 15 | 16 }`），

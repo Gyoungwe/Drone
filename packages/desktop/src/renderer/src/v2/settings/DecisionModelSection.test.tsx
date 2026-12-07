@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import {
 	DEFAULT_DECISION_POINTS,
+	type DecisionCorpusClearResult,
+	type DecisionCorpusExportResult,
+	type DecisionCorpusStats,
 	type DecisionModelConnectionResult,
 	type DecisionModelSettings,
 } from "@drone/shared";
@@ -17,6 +20,9 @@ const { piMock, askConfirmMock } = vi.hoisted(() => ({
 		setDecisionModelApiKey: vi.fn<(key: string) => Promise<DecisionModelSettings>>(),
 		clearDecisionModelApiKey: vi.fn<() => Promise<DecisionModelSettings>>(),
 		testDecisionModelConnection: vi.fn<() => Promise<DecisionModelConnectionResult>>(),
+		getDecisionCorpusStats: vi.fn<() => Promise<DecisionCorpusStats>>(),
+		exportDecisionCorpus: vi.fn<(mode: string) => Promise<DecisionCorpusExportResult>>(),
+		clearDecisionCorpus: vi.fn<() => Promise<DecisionCorpusClearResult>>(),
 	},
 	askConfirmMock: vi.fn<() => Promise<boolean>>(),
 }));
@@ -29,6 +35,7 @@ const baseSettings: DecisionModelSettings = {
 	enabled: false,
 	points: allPoints,
 	apiKeySet: false,
+	corpusCaptureEnabled: false,
 };
 
 beforeEach(() => {
@@ -36,6 +43,12 @@ beforeEach(() => {
 	useJevSettingsFocus.setState({ pendingSeq: 0 });
 	vi.clearAllMocks();
 	piMock.getDecisionModelSettings.mockResolvedValue(baseSettings);
+	piMock.getDecisionCorpusStats.mockResolvedValue({
+		total: 0,
+		withTeacher: 0,
+		withOutcome: 0,
+		byQuestion: {},
+	});
 	askConfirmMock.mockResolvedValue(true);
 });
 
@@ -44,17 +57,18 @@ afterEach(() => {
 });
 
 describe("DecisionModelSection", () => {
-	it("defaults to collapsed compact single row and expands to show key-only UI and 3 switchable points", async () => {
+	it("defaults to collapsed compact single row and expands to show key-only UI and 6 switchable points", async () => {
 		piMock.getDecisionModelSettings.mockResolvedValue({
 			enabled: true,
-			points: { catalogClassify: true, turnRouting: true, routineScreening: false },
+			points: { ...allPoints, routineScreening: false },
 			apiKeySet: true,
+			corpusCaptureEnabled: false,
 			resolvedModel: "jev-1.14.0",
 		});
 		render(<DecisionModelSection />);
 		await waitFor(() => {
 			expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain(
-				"已启用 · jev-1.14.0 · 2/3 项开启",
+				"已启用 · jev-1.14.0 · 5/6 项开启",
 			);
 		});
 		expect(screen.queryByTestId("v2-dm-panel")).toBeNull();
@@ -66,6 +80,10 @@ describe("DecisionModelSection", () => {
 		expect(screen.getByTestId("v2-dm-point-catalogClassify").getAttribute("aria-checked")).toBe("true");
 		expect(screen.getByTestId("v2-dm-point-turnRouting").getAttribute("aria-checked")).toBe("true");
 		expect(screen.getByTestId("v2-dm-point-routineScreening").getAttribute("aria-checked")).toBe("false");
+		expect(screen.getByTestId("v2-dm-point-recallGate").getAttribute("aria-checked")).toBe("true");
+		expect(screen.getByTestId("v2-dm-point-recallRerank").getAttribute("aria-checked")).toBe("true");
+		expect(screen.getByTestId("v2-dm-point-memoryWriteGate").getAttribute("aria-checked")).toBe("true");
+		expect(screen.getByTestId("v2-dm-corpus-switch").getAttribute("aria-checked")).toBe("false");
 	});
 
 	it("auto-expands when opened via useJevSettingsFocus and toggles individual point switches", async () => {
@@ -74,11 +92,13 @@ describe("DecisionModelSection", () => {
 			enabled: false,
 			points: allPoints,
 			apiKeySet: true,
+			corpusCaptureEnabled: false,
 		});
 		piMock.saveDecisionModelSettings.mockResolvedValue({
 			enabled: false,
-			points: { catalogClassify: true, turnRouting: false, routineScreening: true },
+			points: { ...allPoints, turnRouting: false },
 			apiKeySet: true,
+			corpusCaptureEnabled: false,
 		});
 
 		const { unmount } = render(<DecisionModelSection />);
@@ -90,7 +110,7 @@ describe("DecisionModelSection", () => {
 		await waitFor(() => {
 			expect(piMock.saveDecisionModelSettings).toHaveBeenCalledWith({
 				enabled: false,
-				points: { catalogClassify: true, turnRouting: false, routineScreening: true },
+				points: { ...allPoints, turnRouting: false },
 			});
 			expect(screen.getByTestId("v2-dm-point-turnRouting").getAttribute("aria-checked")).toBe("false");
 		});
@@ -104,7 +124,12 @@ describe("DecisionModelSection", () => {
 
 describe("DecisionModelSection key save & master toggle", () => {
 	it("saves API key, resets masked visibility, and automatically runs a connection probe", async () => {
-		piMock.setDecisionModelApiKey.mockResolvedValue({ enabled: true, points: allPoints, apiKeySet: true });
+		piMock.setDecisionModelApiKey.mockResolvedValue({
+			enabled: true,
+			points: allPoints,
+			apiKeySet: true,
+			corpusCaptureEnabled: false,
+		});
 		piMock.testDecisionModelConnection.mockResolvedValue({
 			ok: true,
 			enabled: true,
@@ -126,14 +151,24 @@ describe("DecisionModelSection key save & master toggle", () => {
 		});
 		expect(piMock.setDecisionModelApiKey).toHaveBeenCalledWith("ts_live_12345");
 		expect(piMock.testDecisionModelConnection).toHaveBeenCalledTimes(1);
-		expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain("已启用 · jev-1.14.2 · 3/3 项开启");
+		expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain("已启用 · jev-1.14.2 · 6/6 项开启");
 		expect((screen.getByTestId("v2-dm-key-input") as HTMLInputElement).value).toBe("");
 		expect((screen.getByTestId("v2-dm-key-input") as HTMLInputElement).type).toBe("password");
 	});
 
 	it("toggles enabled state with the narrowed contract payload", async () => {
-		piMock.getDecisionModelSettings.mockResolvedValue({ enabled: false, points: allPoints, apiKeySet: true });
-		piMock.saveDecisionModelSettings.mockResolvedValue({ enabled: true, points: allPoints, apiKeySet: true });
+		piMock.getDecisionModelSettings.mockResolvedValue({
+			enabled: false,
+			points: allPoints,
+			apiKeySet: true,
+			corpusCaptureEnabled: false,
+		});
+		piMock.saveDecisionModelSettings.mockResolvedValue({
+			enabled: true,
+			points: allPoints,
+			apiKeySet: true,
+			corpusCaptureEnabled: false,
+		});
 
 		render(<DecisionModelSection />);
 		await waitFor(() => expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain("已关闭"));
@@ -142,7 +177,7 @@ describe("DecisionModelSection key save & master toggle", () => {
 		await waitFor(() => {
 			expect(piMock.saveDecisionModelSettings).toHaveBeenCalledWith({ enabled: true });
 			expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain(
-				"已启用 · jev-latest · 3/3 项开启",
+				"已启用 · jev-latest · 6/6 项开启",
 			);
 		});
 	});
@@ -154,12 +189,14 @@ describe("DecisionModelSection key clear & manual probe", () => {
 			enabled: true,
 			points: allPoints,
 			apiKeySet: true,
+			corpusCaptureEnabled: false,
 			resolvedModel: "jev-1.14.0",
 		});
 		piMock.clearDecisionModelApiKey.mockResolvedValue({
 			enabled: true,
 			points: allPoints,
 			apiKeySet: false,
+			corpusCaptureEnabled: false,
 		});
 
 		render(<DecisionModelSection />);
@@ -175,7 +212,12 @@ describe("DecisionModelSection key clear & manual probe", () => {
 	});
 
 	it("renders active state, resolved model and latency on manual connection test, and reason on failure", async () => {
-		piMock.getDecisionModelSettings.mockResolvedValue({ enabled: false, points: allPoints, apiKeySet: true });
+		piMock.getDecisionModelSettings.mockResolvedValue({
+			enabled: false,
+			points: allPoints,
+			apiKeySet: true,
+			corpusCaptureEnabled: false,
+		});
 		piMock.testDecisionModelConnection
 			.mockResolvedValueOnce({ ok: true, enabled: false, latencyMs: 42, model: "jev-1.14.0" })
 			.mockResolvedValueOnce({ ok: false, enabled: false, latencyMs: 1500, reason: "timeout" });
@@ -197,17 +239,29 @@ describe("DecisionModelSection key clear & manual probe", () => {
 			expect(screen.getByTestId("v2-dm-test-fail").textContent).toContain("请求超时");
 		});
 	});
+});
 
+describe("DecisionModelSection stale probe discard", () => {
 	it("discards stale in-flight connection probe results when toggling enabled state", async () => {
 		let resolveProbe: ((value: DecisionModelConnectionResult) => void) | undefined;
-		piMock.getDecisionModelSettings.mockResolvedValue({ enabled: false, points: allPoints, apiKeySet: true });
+		piMock.getDecisionModelSettings.mockResolvedValue({
+			enabled: false,
+			points: allPoints,
+			apiKeySet: true,
+			corpusCaptureEnabled: false,
+		});
 		piMock.testDecisionModelConnection.mockImplementation(
 			() =>
 				new Promise<DecisionModelConnectionResult>((resolve) => {
 					resolveProbe = resolve;
 				}),
 		);
-		piMock.saveDecisionModelSettings.mockResolvedValue({ enabled: true, points: allPoints, apiKeySet: true });
+		piMock.saveDecisionModelSettings.mockResolvedValue({
+			enabled: true,
+			points: allPoints,
+			apiKeySet: true,
+			corpusCaptureEnabled: false,
+		});
 
 		render(<DecisionModelSection />);
 		await waitFor(() => expect(piMock.getDecisionModelSettings).toHaveBeenCalledTimes(1));
@@ -217,7 +271,7 @@ describe("DecisionModelSection key clear & manual probe", () => {
 		fireEvent.click(screen.getByTestId("v2-dm-master-switch"));
 		await waitFor(() => {
 			expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain(
-				"已启用 · jev-latest · 3/3 项开启",
+				"已启用 · jev-latest · 6/6 项开启",
 			);
 		});
 
@@ -225,7 +279,7 @@ describe("DecisionModelSection key clear & manual probe", () => {
 		await Promise.resolve();
 		await Promise.resolve();
 		expect(screen.queryByTestId("v2-dm-test-ok")).toBeNull();
-		expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain("已启用 · jev-latest · 3/3 项开启");
+		expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain("已启用 · jev-latest · 6/6 项开启");
 	});
 });
 
@@ -235,6 +289,7 @@ describe("DecisionModelSection available models picker", () => {
 			enabled: true,
 			points: allPoints,
 			apiKeySet: true,
+			corpusCaptureEnabled: false,
 			resolvedModel: "jev-1.14.0",
 			availableModels: ["jev-1.14.0", "jev-preview"],
 		});
@@ -243,6 +298,7 @@ describe("DecisionModelSection available models picker", () => {
 				enabled: true,
 				points: allPoints,
 				apiKeySet: true,
+				corpusCaptureEnabled: false,
 				resolvedModel: "jev-1.14.0",
 				selectedModel: "jev-preview",
 				availableModels: ["jev-1.14.0", "jev-preview"],
@@ -251,6 +307,7 @@ describe("DecisionModelSection available models picker", () => {
 				enabled: true,
 				points: allPoints,
 				apiKeySet: true,
+				corpusCaptureEnabled: false,
 				resolvedModel: "jev-1.14.0",
 				availableModels: ["jev-1.14.0", "jev-preview"],
 			});
@@ -278,7 +335,7 @@ describe("DecisionModelSection available models picker", () => {
 				screen.getByTestId("v2-dm-model-jev-preview").closest('[role="radio"]')?.getAttribute("aria-checked"),
 			).toBe("true");
 			expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain(
-				"已启用 · jev-preview · 3/3 项开启",
+				"已启用 · jev-preview · 6/6 项开启",
 			);
 		});
 
@@ -292,7 +349,7 @@ describe("DecisionModelSection available models picker", () => {
 				screen.getByTestId("v2-dm-model-jev-latest").closest('[role="radio"]')?.getAttribute("aria-checked"),
 			).toBe("true");
 			expect(screen.getByTestId("v2-dm-enable-row").textContent).toContain(
-				"已启用 · jev-1.14.0 · 3/3 项开启",
+				"已启用 · jev-1.14.0 · 6/6 项开启",
 			);
 		});
 	});
@@ -304,6 +361,7 @@ describe("DecisionModelSection available models refresh", () => {
 			enabled: true,
 			points: allPoints,
 			apiKeySet: true,
+			corpusCaptureEnabled: false,
 		});
 		piMock.testDecisionModelConnection.mockResolvedValue({
 			ok: true,

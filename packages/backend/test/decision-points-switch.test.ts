@@ -31,16 +31,30 @@ describe("decision point per-point switches", () => {
 			catalogClassify: true,
 			turnRouting: true,
 			routineScreening: true,
+			recallGate: true,
+			recallRerank: true,
+			memoryWriteGate: true,
 		});
+		expect(initial.corpusCaptureEnabled).toBe(false);
 
 		const updated = await point.saveSettings({
 			enabled: true,
-			points: { catalogClassify: true, turnRouting: false, routineScreening: false },
+			points: {
+				catalogClassify: true,
+				turnRouting: false,
+				routineScreening: false,
+				recallGate: true,
+				recallRerank: false,
+				memoryWriteGate: true,
+			},
 		});
 		expect(updated.points).toEqual({
 			catalogClassify: true,
 			turnRouting: false,
 			routineScreening: false,
+			recallGate: true,
+			recallRerank: false,
+			memoryWriteGate: true,
 		});
 
 		// Saving only `enabled` preserves stored per-point switches.

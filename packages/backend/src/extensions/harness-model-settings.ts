@@ -37,6 +37,9 @@ export async function readHarnessModelSettings(
 						apiKey,
 						catalogClassify: settings.points.catalogClassify,
 						turnRouting: settings.points.turnRouting,
+						recallGate: settings.points.recallGate,
+						recallRerank: settings.points.recallRerank,
+						memoryWriteGate: settings.points.memoryWriteGate,
 						...(resolvedModel ? { resolvedModel } : {}),
 					},
 				}

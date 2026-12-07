@@ -86,6 +86,8 @@ const DESKTOP_ONLY_CHANNELS = new Set<string>([
 	channelOf(DecisionModelContract, "saveDecisionModelSettings"),
 	channelOf(DecisionModelContract, "setDecisionModelApiKey"),
 	channelOf(DecisionModelContract, "clearDecisionModelApiKey"),
+	channelOf(DecisionModelContract, "exportDecisionCorpus"),
+	channelOf(DecisionModelContract, "clearDecisionCorpus"),
 	// 2. 扩展与 MCP 安装/变更
 	channelOf(PackagesContract, "installPackage"),
 	channelOf(PackagesContract, "updatePackage"),
@@ -213,6 +215,7 @@ const READONLY_ALLOWED_CHANNELS = new Set<string>([
 	channelOf(ExtensionCredentialsContract, "zoteroStatus"),
 	channelOf(InstitutionalContract, "getStatus"),
 	channelOf(DecisionModelContract, "getDecisionModelSettings"),
+	channelOf(DecisionModelContract, "getDecisionCorpusStats"),
 	channelOf(PermissionsContract, "getConfig"),
 	channelOf(PermissionsContract, "getMode"),
 	channelOf(PermissionsContract, "contextManagerGetConfig"),

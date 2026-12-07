@@ -137,10 +137,99 @@ const ROUTINE_SCREENING: DecisionQuestionSpec = {
 	fallback: () => ({ worth: 1 }),
 };
 
+function boolQuestion(instructions: string, yes: string, no = "No"): ClassifierQuestion {
+	return {
+		type: "bool",
+		instructions,
+		criteria: { true: yes, false: no },
+	};
+}
+
+export const RECALL_RERANK_MAX_CANDIDATES = 12;
+
+const RECALL_GATE: DecisionQuestionSpec = {
+	kind: "bool",
+	purpose:
+		"Harness pre-turn (concurrent with bot-dispatch): decide whether vault knowledge, session/memory recall, or temporal recall should be fetched",
+	questions: {
+		needVault: boolQuestion(
+			"Does this user request likely benefit from searching the local research knowledge vault (pi-knowledge notes/wiki)?",
+			"Yes; local knowledge vault notes are likely relevant",
+			"No; vault search is unnecessary",
+		),
+		needSessionRecall: boolQuestion(
+			"Does this user request refer to prior conversation context, durable project rules, or MEMORY.md history?",
+			"Yes; session or MEMORY.md recall is likely helpful",
+			"No; session or memory recall is unnecessary",
+		),
+		needTemporal: boolQuestion(
+			"Does this user request ask about recent/previous experiment conclusions, timelines, or what happened last time?",
+			"Yes; temporal retrieval of recent conclusions is needed",
+			"No; temporal retrieval is unnecessary",
+		),
+	},
+	egress: { request: 1000, projectTags: 300, hasVault: 5 },
+	threshold: 0.7,
+	fallback: () => ({ needVault: false, needSessionRecall: false, needTemporal: false }),
+};
+
+function buildRerankQuestions(): Record<string, ClassifierQuestion> {
+	const entries: [string, ClassifierQuestion][] = [];
+	for (let i = 0; i < RECALL_RERANK_MAX_CANDIDATES; i += 1) {
+		entries.push([
+			`c${i}`,
+			boolQuestion(
+				`Is candidate c${i} directly relevant to answering the user's request? Answer false if c${i} is absent.`,
+				`Yes; candidate c${i} is highly relevant`,
+				`No; candidate c${i} is irrelevant or absent`,
+			),
+		]);
+	}
+	return Object.fromEntries(entries);
+}
+
+const RECALL_RERANK_FALLBACK = Object.freeze(
+	Object.fromEntries(Array.from({ length: RECALL_RERANK_MAX_CANDIDATES }, (_, i) => [`c${i}`, false])),
+);
+
+const RECALL_RERANK: DecisionQuestionSpec = {
+	kind: "bool",
+	purpose:
+		"Harness pre-turn rerank: batch-judge up to 12 coarse recall candidate summaries so only Top-3 relevant items enter context",
+	questions: buildRerankQuestions(),
+	egress: { request: 600, candidates: 2800 },
+	threshold: 0.65,
+	fallback: () => ({ ...RECALL_RERANK_FALLBACK }),
+};
+
+const MEMORY_WRITE_GATE: DecisionQuestionSpec = {
+	kind: "bool",
+	purpose:
+		"Harness post-turn async gate (agent_end): decide whether this turn produced durable rules/conclusions worth proposing for MEMORY.md or Vault",
+	questions: {
+		worthMemory: boolQuestion(
+			"Did this turn establish a reusable project rule, workflow preference, key conclusion, or pitfall worth saving to MEMORY.md?",
+			"Yes; worth proposing a MEMORY.md note",
+			"No; ephemeral turn not worth saving to MEMORY.md",
+		),
+		worthVault: boolQuestion(
+			"Did this turn synthesize verified domain knowledge, protocol findings, or literature notes worth proposing as a knowledge vault card?",
+			"Yes; worth proposing a knowledge vault candidate",
+			"No; not worth creating a vault candidate card",
+		),
+	},
+	egress: { userSummary: 400, assistantSummary: 600, toolsUsed: 200 },
+	threshold: 0.75,
+	fallback: () => ({ worthMemory: false, worthVault: false }),
+};
+
 export const DECISION_QUESTIONS = {
 	"tool-risk.v1": TOOL_RISK,
 	"bot-dispatch.v1": BOT_DISPATCH,
 	"routine-screening.v1": ROUTINE_SCREENING,
+	"recall-gate.v1": RECALL_GATE,
+	"recall-rerank.v1": RECALL_RERANK,
+	"memory-write-gate.v1": MEMORY_WRITE_GATE,
 } as const satisfies Record<string, DecisionQuestionSpec>;
 
 export type DecisionQuestionId = keyof typeof DECISION_QUESTIONS;

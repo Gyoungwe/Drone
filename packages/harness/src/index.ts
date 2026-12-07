@@ -107,6 +107,22 @@ export {
 } from "./router/config.ts";
 export { EXPANDED_ENTRY, type ExpandedRecord } from "./router/expand.ts";
 export { HINT_MESSAGE, HINT_THRESHOLD, registerRouter } from "./router/extension.ts";
+export {
+	buildProjectTags,
+	MEMORY_PROPOSAL_CHANNEL,
+	MEMORY_PROPOSAL_ENTRY,
+	type MemoryProposalEvent,
+	RECALL_CANDIDATES_CHANNEL,
+	RECALL_INJECT_MAX_CHARS,
+	RECALL_MESSAGE_TYPE,
+	RECALL_OUTCOME_CHANNEL,
+	type RecallCandidateItem,
+	type RecallCandidatesRequest,
+	type RecallOutcomeEvent,
+	runPostTurnRecallAndMemoryGate,
+	runPreTurnRecall,
+	type TurnRecallTrace,
+} from "./router/recall-hooks.ts";
 export { CONTRIBUTE_CHANNEL, type ContributeRequest, LOAD_TOOL } from "./router/router.ts";
 export {
 	REDACTED,

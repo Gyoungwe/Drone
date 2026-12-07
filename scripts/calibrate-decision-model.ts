@@ -10,7 +10,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseCalibrationSamples, runCalibration } from "../packages/backend/src/decisions/calibration";
+import { parseCalibrationFile, runCalibration } from "../packages/backend/src/decisions/calibration";
 import { createDecisionPoint } from "../packages/backend/src/decisions/decision-point";
 
 async function main(): Promise<number> {
@@ -18,7 +18,7 @@ async function main(): Promise<number> {
 	const { DECISION_CALIBRATION_URL: baseUrl, DECISION_CALIBRATION_KEY: key } = process.env;
 	if (!fixture || !baseUrl || !key) {
 		console.error(
-			"usage: DECISION_CALIBRATION_URL=… DECISION_CALIBRATION_KEY=… calibrate-decision-model <samples.json> [min]",
+			"usage: DECISION_CALIBRATION_URL=… DECISION_CALIBRATION_KEY=… calibrate-decision-model <samples.json|corpus.jsonl> [min]",
 		);
 		return 2;
 	}
@@ -27,7 +27,7 @@ async function main(): Promise<number> {
 		const point = createDecisionPoint({ agentDir: () => agentDir, baseUrl, timeoutMs: 10_000 });
 		await point.saveSettings({ enabled: true });
 		await point.setApiKey(key);
-		const samples = parseCalibrationSamples(JSON.parse(readFileSync(fixture, "utf8")));
+		const samples = parseCalibrationFile(readFileSync(fixture, "utf8"));
 		const report = await runCalibration(point, samples, Number(min));
 		console.log(JSON.stringify(report, null, 2));
 		return report.passed ? 0 : 1;

@@ -1,0 +1,97 @@
+import { basename } from "node:path";
+import { redactRecall } from "../recall/index.ts";
+import { scrubText } from "../scrub-secrets.ts";
+
+export const RECALL_CANDIDATES_CHANNEL = "drone:harness/recall-candidates/v1";
+export const RECALL_OUTCOME_CHANNEL = "drone:harness/recall-outcome/v1";
+export const MEMORY_PROPOSAL_CHANNEL = "drone:harness/memory-proposal/v1";
+export const MEMORY_PROPOSAL_ENTRY = "drone-memory-proposal-v1";
+export const RECALL_MESSAGE_TYPE = "drone-recall-context";
+export const RECALL_INJECT_MAX_CHARS = 1_200;
+
+export interface RecallCandidateItem {
+	readonly id: string;
+	readonly title?: string;
+	readonly path?: string;
+	readonly summary: string;
+	readonly source: "vault" | "session" | "memory" | "temporal";
+}
+
+export interface RecallCandidatesRequest {
+	readonly v: 1;
+	readonly query: string;
+	readonly needVault: boolean;
+	readonly needSessionRecall: boolean;
+	readonly needTemporal: boolean;
+	readonly limit: number;
+	add(items: readonly RecallCandidateItem[]): void;
+	setHasVault?(hasVault: boolean): void;
+}
+
+export interface RecallOutcomeEvent {
+	readonly v: 1;
+	readonly traceId: string;
+	readonly question: "recall-gate.v1" | "recall-rerank.v1" | "bot-dispatch.v1" | "memory-write-gate.v1";
+	readonly licenseTier: "user-outcome";
+	readonly calledKnowledgeSearch?: boolean;
+	readonly calledHarnessRecall?: boolean;
+	readonly citedCandidates?: readonly string[];
+	readonly userAction?: "accepted" | "edited" | "rejected" | "overridden" | "ignored" | null;
+}
+
+export interface MemoryProposalEvent {
+	readonly v: 1;
+	readonly traceId: string;
+	readonly worthMemory: boolean;
+	readonly worthVault: boolean;
+}
+
+export interface TurnRecallTrace {
+	readonly gateTraceId?: string;
+	readonly rerankTraceId?: string;
+	readonly dispatchTraceId?: string;
+	readonly suggestedBot?: string;
+	readonly injectedCandidates: readonly RecallCandidateItem[];
+	readonly userPrompt: string;
+}
+
+export interface PreTurnRecallResult {
+	readonly projectTags: string;
+	readonly contextBlock?: string;
+	readonly trace: TurnRecallTrace;
+}
+
+export const boolQuestion = (instructions: string) => ({
+	type: "bool" as const,
+	instructions,
+	criteria: { true: "Yes", false: "No" },
+});
+
+export const GATE_QUESTIONS = {
+	needVault: boolQuestion("Does this request benefit from searching the local knowledge vault?"),
+	needSessionRecall: boolQuestion("Does this request need prior session or MEMORY.md recall?"),
+	needTemporal: boolQuestion(
+		"Does this request ask about recent/previous experiment timelines or conclusions?",
+	),
+};
+
+export const MEMORY_QUESTIONS = {
+	worthMemory: boolQuestion(
+		"Did this turn produce a reusable rule, preference, conclusion, or pitfall worth MEMORY.md?",
+	),
+	worthVault: boolQuestion(
+		"Did this turn produce verified domain knowledge worth a knowledge vault candidate card?",
+	),
+};
+
+export function doubleScrubRecall(text: string, limit: number): string {
+	return scrubText(redactRecall(text), limit);
+}
+
+/** Builds a compact, scrubbed project-tag line (<=300 chars) shared by recall-gate and bot-dispatch. */
+export function buildProjectTags(cwd: string, expandedDomains: Iterable<string>): string {
+	const dirName = basename(cwd || "");
+	const domains = [...expandedDomains].slice(0, 8);
+	const parts = [dirName ? `project:${dirName}` : "", ...domains.map((d) => `domain:${d}`)].filter(Boolean);
+	return doubleScrubRecall(parts.join(", "), 300);
+}

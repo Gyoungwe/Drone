@@ -1,4 +1,9 @@
+import { randomUUID } from "node:crypto";
 import {
+	type DecisionCorpusClearResult,
+	type DecisionCorpusExportMode,
+	type DecisionCorpusExportResult,
+	type DecisionCorpusStats,
 	type DecisionFallbackReason,
 	type DecisionModelConnectionResult,
 	type DecisionModelSettings,
@@ -6,6 +11,7 @@ import {
 	SAFE_JEV_MODEL_RE,
 } from "@drone/shared";
 import { askDecisionModel, type ModelOutcome, probeDecisionModel } from "./client";
+import { type CorpusOutcome, createDecisionCorpusStore, type DecisionCorpusStore } from "./corpus-store";
 import { decisionEgress, egressFingerprint } from "./egress";
 import {
 	DECISION_QUESTIONS,
@@ -13,7 +19,9 @@ import {
 	type DecisionQuestionId,
 	type DecisionValue,
 } from "./questions";
+import { isDecisionQuestionEnabled } from "./recall-points";
 import {
+	cacheProbeState,
 	createDecisionStore,
 	type DecisionRecord,
 	type DecisionStore,
@@ -21,7 +29,13 @@ import {
 	JEV_MODEL_ALIAS,
 	JEV_OFFICIAL_BASE_URL,
 	JEV_PROBE_TIMEOUT_MS,
+	type KeyEpoch,
 } from "./store";
+import {
+	captureCorpusAndScheduleTeacher,
+	recordBehaviorOutcome,
+	type TeacherModelRunner,
+} from "./teacher-judge";
 
 export interface DecisionRequest {
 	readonly question: DecisionQuestionId;
@@ -38,6 +52,7 @@ export interface DecisionAnswer {
 }
 
 export interface Decision {
+	readonly traceId?: string;
 	readonly question: DecisionQuestionId;
 	readonly source: "model" | "fallback";
 	readonly reason?: DecisionFallbackReason;
@@ -50,10 +65,18 @@ export interface DecisionModelServicePort {
 	setApiKey(key: string): Promise<DecisionModelSettings>;
 	clearApiKey(): Promise<DecisionModelSettings>;
 	testConnection(): Promise<DecisionModelConnectionResult>;
+	getCorpusStats(): Promise<DecisionCorpusStats>;
+	exportCorpus(mode: DecisionCorpusExportMode, destPath: string): Promise<DecisionCorpusExportResult>;
+	clearCorpus(): Promise<DecisionCorpusClearResult>;
 }
 
 export interface DecisionPoint extends DecisionModelServicePort {
 	decide(request: DecisionRequest): Promise<Decision>;
+	recordOutcome(
+		question: DecisionQuestionId,
+		traceId: string,
+		outcome: Omit<CorpusOutcome, "licenseTier">,
+	): Promise<boolean>;
 }
 
 export interface DecisionPointDeps {
@@ -64,6 +87,10 @@ export interface DecisionPointDeps {
 	/** Injected in tests to keep every request on the loopback interface. */
 	readonly fetch?: typeof fetch;
 	readonly now?: () => number;
+	/** Optional async teacher model runner (reuses active/default main model, never blocks hot path). */
+	readonly teacherRunner?: TeacherModelRunner;
+	/** Injectable RNG for deterministic 10% shadow sampling in tests. */
+	readonly teacherRng?: () => number;
 }
 
 /** After this many slow or failed requests in a row, the service is skipped for a while (same fallback, no wait). */
@@ -131,54 +158,18 @@ function buildEndpoint(
 	};
 }
 
-type KeyEpoch = { value: number };
-
-function sameStringList(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
-	if (a === b) return true;
-	if (!a || !b || a.length !== b.length) return false;
-	return a.every((v, i) => v === b[i]);
-}
-
-async function cacheProbeState(
-	store: DecisionStore,
-	baseUrl: string,
-	patch: { readonly resolvedModel?: string; readonly availableModels?: readonly string[] },
-	expectedEpoch: number,
-	keyEpoch: KeyEpoch,
-): Promise<void> {
-	const hasModels = patch.availableModels && patch.availableModels.length > 0;
-	if (!patch.resolvedModel && !hasModels) return;
-	if (keyEpoch.value !== expectedEpoch) return;
-	if ((await store.readKey(baseUrl)) === undefined) return;
-	if (keyEpoch.value !== expectedEpoch) return;
-	await store.updateSettings((current) => {
-		const nextResolved = patch.resolvedModel ?? current.resolvedModel;
-		const nextAvailable = hasModels ? patch.availableModels : current.availableModels;
-		if (current.resolvedModel === nextResolved && sameStringList(current.availableModels, nextAvailable)) {
-			return current;
-		}
-		return {
-			enabled: current.enabled,
-			points: current.points,
-			...(current.selectedModel ? { selectedModel: current.selectedModel } : {}),
-			...(nextResolved ? { resolvedModel: nextResolved } : {}),
-			...(nextAvailable?.length ? { availableModels: nextAvailable } : {}),
-		};
-	});
-}
-
 /** Judge one request: egress, model call or fallback, then one trail record. `force` ignores the off switch. */
 async function judge(
 	deps: DecisionPointDeps,
 	store: DecisionStore,
+	corpus: DecisionCorpusStore,
 	breaker: Breaker,
 	keyEpoch: KeyEpoch,
 	request: DecisionRequest,
 	force: boolean,
 ): Promise<{ decision: Decision; latencyMs: number; resolvedModel?: string }> {
 	const settings = await store.readSettings();
-	if (!settings.enabled && !force) return { decision: fallbackDecision(request, "disabled"), latencyMs: 0 };
-	if (!force && request.question === "routine-screening.v1" && !settings.points.routineScreening) {
+	if ((!settings.enabled || !isDecisionQuestionEnabled(settings.points, request.question)) && !force) {
 		return { decision: fallbackDecision(request, "disabled"), latencyMs: 0 };
 	}
 	const now = deps.now ?? Date.now;
@@ -202,15 +193,21 @@ async function judge(
 	if (resolvedModel && !settings.selectedModel) {
 		await cacheProbeState(store, baseUrl, { resolvedModel }, epoch, keyEpoch);
 	}
-	const decision = outcome ? modelDecision(request, outcome) : fallbackDecision(request, "no-key");
+	const traceId = randomUUID();
+	const decision: Decision = {
+		...(outcome ? modelDecision(request, outcome) : fallbackDecision(request, "no-key")),
+		traceId,
+	};
 	const latencyMs = Math.max(0, Math.round(now() - started));
+	const startedIso = new Date(started).toISOString();
+	const verdicts = compactVerdicts(decision);
 	await store.append({
-		t: new Date(started).toISOString(),
+		t: startedIso,
 		question: request.question,
 		source: decision.source,
 		...(decision.reason ? { reason: decision.reason } : {}),
 		...(outcome && !outcome.ok && outcome.status !== undefined ? { status: outcome.status } : {}),
-		verdicts: compactVerdicts(decision),
+		verdicts,
 		latencyMs,
 		...(outcome?.usage ? { usage: outcome.usage } : {}),
 		sent: egressFingerprint(egress.context),
@@ -218,12 +215,29 @@ async function judge(
 		truncated: egress.truncated.length,
 		scrubbed: egress.scrubbed,
 	});
+	if (settings.corpusCaptureEnabled && !force) {
+		const confs = outcome?.ok ? Object.values(outcome.verdicts).map((v) => v.confidence) : [];
+		await captureCorpusAndScheduleTeacher({
+			store: corpus,
+			traceId,
+			startedIso,
+			question: request.question,
+			input: request.input,
+			decision,
+			modelLabel: resolvedModel ?? activeModel,
+			verdicts,
+			rawMinConfidence: confs.length > 0 ? Math.min(...confs) : undefined,
+			teacherRunner: deps.teacherRunner,
+			teacherRng: deps.teacherRng,
+		});
+	}
 	return { decision, latencyMs, resolvedModel };
 }
 
 async function runConnectionTest(
 	deps: DecisionPointDeps,
 	store: DecisionStore,
+	corpus: DecisionCorpusStore,
 	breaker: Breaker,
 	keyEpoch: KeyEpoch,
 ): Promise<DecisionModelConnectionResult> {
@@ -271,6 +285,7 @@ async function runConnectionTest(
 	const { decision, latencyMs, resolvedModel } = await judge(
 		deps,
 		store,
+		corpus,
 		breaker,
 		keyEpoch,
 		fallbackProbe,
@@ -289,48 +304,68 @@ async function runConnectionTest(
 	};
 }
 
+async function readDecisionView(store: DecisionStore, baseUrl: string): Promise<DecisionModelSettings> {
+	const settings = await store.readSettings();
+	return {
+		enabled: settings.enabled,
+		points: settings.points,
+		apiKeySet: (await store.readKey(baseUrl)) !== undefined,
+		corpusCaptureEnabled: settings.corpusCaptureEnabled,
+		...(settings.resolvedModel ? { resolvedModel: settings.resolvedModel } : {}),
+		...(settings.selectedModel ? { selectedModel: settings.selectedModel } : {}),
+		...(settings.availableModels?.length ? { availableModels: [...settings.availableModels] } : {}),
+	};
+}
+
+async function applySettingsSave(store: DecisionStore, input: DecisionModelSettingsInput): Promise<void> {
+	if (input.selectedModel !== undefined && !SAFE_JEV_MODEL_RE.test(input.selectedModel.trim())) {
+		throw new Error("Invalid Jev decision model identifier");
+	}
+	await store.updateSettings((current) => {
+		const nextSelected =
+			input.selectedModel === undefined
+				? current.selectedModel
+				: input.selectedModel.trim().toLowerCase() === JEV_MODEL_ALIAS
+					? undefined
+					: input.selectedModel.trim();
+		return {
+			enabled: input.enabled,
+			points: input.points ?? current.points,
+			corpusCaptureEnabled: input.corpusCaptureEnabled ?? current.corpusCaptureEnabled,
+			...(current.resolvedModel ? { resolvedModel: current.resolvedModel } : {}),
+			...(nextSelected ? { selectedModel: nextSelected } : {}),
+			...(current.availableModels?.length ? { availableModels: current.availableModels } : {}),
+		};
+	});
+}
+
 /**
  * The host's decision point. Off, keyless or failing, it answers with the question's deterministic
  * fallback and says why; it never throws for a model failure. Judgments made while enabled are recorded.
  */
 export function createDecisionPoint(deps: DecisionPointDeps): DecisionPoint {
 	const store = createDecisionStore(deps.agentDir);
+	const corpus = createDecisionCorpusStore(deps.agentDir);
 	const breaker = createBreaker(deps.now ?? Date.now);
 	const keyEpoch: KeyEpoch = { value: 0 };
 	const baseUrl = resolveBaseUrl(deps);
-	const view = async (): Promise<DecisionModelSettings> => {
-		const settings = await store.readSettings();
-		return {
-			enabled: settings.enabled,
-			points: settings.points,
-			apiKeySet: (await store.readKey(baseUrl)) !== undefined,
-			...(settings.resolvedModel ? { resolvedModel: settings.resolvedModel } : {}),
-			...(settings.selectedModel ? { selectedModel: settings.selectedModel } : {}),
-			...(settings.availableModels?.length ? { availableModels: [...settings.availableModels] } : {}),
-		};
-	};
+	const view = () => readDecisionView(store, baseUrl);
+	const resetProbeCache = () =>
+		store.updateSettings((current) => ({
+			enabled: current.enabled,
+			points: current.points,
+			corpusCaptureEnabled: current.corpusCaptureEnabled,
+			...(current.selectedModel ? { selectedModel: current.selectedModel } : {}),
+		}));
 	return {
-		decide: async (request) => (await judge(deps, store, breaker, keyEpoch, request, false)).decision,
+		decide: async (request) => (await judge(deps, store, corpus, breaker, keyEpoch, request, false)).decision,
+		recordOutcome: (question, traceId, outcome) => recordBehaviorOutcome(corpus, question, traceId, outcome),
+		getCorpusStats: () => corpus.getStats(),
+		exportCorpus: (mode, destPath) => corpus.exportToFile(mode, destPath),
+		clearCorpus: () => corpus.clear(),
 		getSettings: view,
 		saveSettings: async (input) => {
-			if (input.selectedModel !== undefined && !SAFE_JEV_MODEL_RE.test(input.selectedModel.trim())) {
-				throw new Error("Invalid Jev decision model identifier");
-			}
-			await store.updateSettings((current) => {
-				const nextSelected =
-					input.selectedModel === undefined
-						? current.selectedModel
-						: input.selectedModel.trim().toLowerCase() === JEV_MODEL_ALIAS
-							? undefined
-							: input.selectedModel.trim();
-				return {
-					enabled: input.enabled,
-					points: input.points ?? current.points,
-					...(current.resolvedModel ? { resolvedModel: current.resolvedModel } : {}),
-					...(nextSelected ? { selectedModel: nextSelected } : {}),
-					...(current.availableModels?.length ? { availableModels: current.availableModels } : {}),
-				};
-			});
+			await applySettingsSave(store, input);
 			return view();
 		},
 		setApiKey: async (key) => {
@@ -338,24 +373,15 @@ export function createDecisionPoint(deps: DecisionPointDeps): DecisionPoint {
 			if (!trimmed) throw new Error("Decision model API key cannot be empty");
 			keyEpoch.value += 1;
 			await store.writeKey(trimmed, baseUrl);
-			await store.updateSettings((current) => ({
-				enabled: current.enabled,
-				points: current.points,
-				...(current.selectedModel ? { selectedModel: current.selectedModel } : {}),
-			}));
+			await resetProbeCache();
 			return view();
 		},
 		clearApiKey: async () => {
 			keyEpoch.value += 1;
 			await store.clearKey();
-			await store.updateSettings((current) => ({
-				enabled: current.enabled,
-				points: current.points,
-				...(current.selectedModel ? { selectedModel: current.selectedModel } : {}),
-			}));
+			await resetProbeCache();
 			return view();
 		},
-		// Runs even while disabled so the user can verify key validity and resolved model before enabling.
-		testConnection: () => runConnectionTest(deps, store, breaker, keyEpoch),
+		testConnection: () => runConnectionTest(deps, store, corpus, breaker, keyEpoch),
 	};
 }

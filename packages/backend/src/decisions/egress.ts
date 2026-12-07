@@ -30,7 +30,15 @@ export function decisionEgress(
 	const scrubbed: Partial<Record<ScrubKind, number>> = {};
 	for (const [field, value] of Object.entries(input)) {
 		const limit = Object.hasOwn(spec.egress, field) ? spec.egress[field] : undefined;
-		if (limit === undefined || typeof value !== "string") {
+		if (limit === undefined) {
+			dropped.push(field);
+			continue;
+		}
+		if (typeof value === "boolean") {
+			state[field] = value ? "true" : "false";
+			continue;
+		}
+		if (typeof value !== "string") {
 			dropped.push(field);
 			continue;
 		}
