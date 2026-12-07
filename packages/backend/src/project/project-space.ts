@@ -79,7 +79,7 @@ export function protectedRootReason(root: string, home: string, daily: string): 
 export function projectRoot(cwd: string): string {
 	if (!isAbsolute(cwd) || cwd.split(/[\\/]/).includes(".."))
 		throw new Error(`项目路径须是不含 .. 的绝对路径：${cwd}`);
-	const root = realpathSync.native(cwd);
+	const root = realpathSync(cwd);
 	if (!statSync(root).isDirectory()) throw new Error(`项目路径不是文件夹：${cwd}`);
 	return root;
 }
@@ -95,7 +95,7 @@ function assertContained(root: string): void {
 		}
 	}
 	try {
-		if (realpathSync.native(dir) !== dir) throw new Error(`拒绝经符号链接读写课题元数据：${dir}`);
+		if (realpathSync(dir) !== dir) throw new Error(`拒绝经符号链接读写课题元数据：${dir}`);
 	} catch (error) {
 		if (!isEnoent(error)) throw error;
 	}

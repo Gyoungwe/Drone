@@ -51,9 +51,9 @@ beforeEach(() => {
 	dirs.project = join(dirs.base, "project");
 	mkdirSync(dirs.project);
 	trusted.clear();
-	trusted.add(realpathSync.native(dirs.project));
+	trusted.add(realpathSync(dirs.project));
 	registered.clear();
-	registered.add(realpathSync.native(dirs.project));
+	registered.add(realpathSync(dirs.project));
 	failRename.on = false;
 	failRename.beforeWrite = undefined;
 });
@@ -137,7 +137,7 @@ describe("project space only for registered projects", () => {
 		const home = join(dirs.project, "home");
 		mkdirSync(home);
 		for (const root of [home, dirs.project]) {
-			const real = realpathSync.native(root);
+			const real = realpathSync(root);
 			trusted.add(real);
 			registered.add(real);
 			await expect(spaceWith({ home }).set(root, { stage: "x" })).rejects.toThrow(/家目录/);
@@ -151,8 +151,8 @@ describe("project space only for registered projects", () => {
 		const inner = join(dirs.project, "inner");
 		mkdirSync(inner);
 		for (const root of [dirs.project, inner]) {
-			trusted.add(realpathSync.native(root));
-			registered.add(realpathSync.native(root));
+			trusted.add(realpathSync(root));
+			registered.add(realpathSync(root));
 			await expect(spaceWith({ dailyDir: dirs.project }).set(root, { stage: "x" })).rejects.toThrow(
 				/日常空间/,
 			);

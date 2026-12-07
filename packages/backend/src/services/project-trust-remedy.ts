@@ -18,7 +18,7 @@ const ALWAYS_TRUSTED: ProjectTrustState = { trusted: true, decision: null, prote
 
 const canonical = (path: string) => {
 	try {
-		return realpathSync.native(resolve(path));
+		return realpathSync(resolve(path));
 	} catch {
 		return resolve(path);
 	}

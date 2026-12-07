@@ -50,7 +50,7 @@ describe("SessionLifecycleService", () => {
 	});
 
 	it("canonicalizes symlinked session cwd in list and listAll", async () => {
-		const base = realpathSync.native(mkdtempSync(join(tmpdir(), "drone-session-lifecycle-")));
+		const base = realpathSync(mkdtempSync(join(tmpdir(), "drone-session-lifecycle-")));
 		try {
 			const realProj = join(base, "project-demo");
 			const linkProj = join(base, "link-demo");

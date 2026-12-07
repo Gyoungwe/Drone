@@ -24,7 +24,7 @@ const roster = () =>
 const rosterFile = () => JSON.parse(readFileSync(join(dirs.agent, "drone", PROJECT_ROSTER_FILE), "utf8"));
 
 beforeEach(() => {
-	dirs.base = realpathSync.native(mkdtempSync(join(tmpdir(), "drone-project-roster-")));
+	dirs.base = realpathSync(mkdtempSync(join(tmpdir(), "drone-project-roster-")));
 	dirs.agent = join(dirs.base, "agent");
 	dirs.daily = join(dirs.base, "daily");
 	dirs.project = join(dirs.base, "project");
@@ -99,7 +99,7 @@ describe("legacy localStorage import", () => {
 	it("handles empty strings, relative paths, dangling symlinks, and symlink loops without crashing or looping", () => {
 		expect(canonical("")).toBe("");
 		expect(canonical("   ")).toBe("");
-		expect(canonical(".")).toBe(realpathSync.native(process.cwd()));
+		expect(canonical(".")).toBe(realpathSync(process.cwd()));
 		const dangling = join(dirs.base, "dangling");
 		symlinkSync(join(dirs.base, "no-such-target"), dangling);
 		expect(canonical(dangling)).toBe(dangling);

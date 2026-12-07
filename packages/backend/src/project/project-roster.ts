@@ -48,7 +48,7 @@ export function canonical(path: string): string {
 	if (!path.trim()) return "";
 	const resolved = resolve(path);
 	try {
-		return realpathSync.native(resolved);
+		return realpathSync(resolved);
 	} catch {
 		let cursor = resolved;
 		for (;;) {
@@ -56,7 +56,7 @@ export function canonical(path: string): string {
 			if (parent === cursor) return resolved;
 			cursor = parent;
 			try {
-				const realBase = realpathSync.native(cursor);
+				const realBase = realpathSync(cursor);
 				const tail = relative(cursor, resolved);
 				return tail ? join(realBase, tail) : realBase;
 			} catch {
@@ -126,7 +126,7 @@ export function createProjectRoster(options: ProjectRosterOptions): ProjectRoste
 
 	async function add(cwd: string) {
 		if (!isPlainPath(cwd)) throw new Error(`项目路径须是不含 .. 的绝对路径：${cwd}`);
-		const root = realpathSync.native(cwd);
+		const root = realpathSync(cwd);
 		if (!statSync(root).isDirectory()) throw new Error(`项目路径不是文件夹：${cwd}`);
 		if (root === daily) throw new Error("日常空间不是项目，不能添加");
 		const roster = await update((file) => withRoots(file, [root]));

@@ -18,7 +18,7 @@ export interface TrustOptionInternal {
 /** trust.json key 与 CLI 对齐：realpath 解析符号链接（如 macOS /tmp → /private/tmp） */
 function canonicalize(path: string): string {
 	try {
-		return realpathSync.native(path);
+		return realpathSync(path);
 	} catch {
 		return path;
 	}
