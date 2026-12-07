@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import type {
@@ -7,9 +8,9 @@ import type {
 	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { classifyTurn, createJev } from "../models/jev.ts";
+import { classifyTurnDetailed, createJev } from "../models/jev.ts";
 import { DEFAULT_JEV_THRESHOLD, type ModelSettings, resolveModelSettings } from "../models/settings.ts";
-import { botDispatchSuggestion } from "./bot-dispatch.ts";
+import { AVAILABLE_BOT_ROUTES, botDispatchSuggestion, domainToBotRoute } from "./bot-dispatch.ts";
 import { diagnosticLines } from "./classify.ts";
 import { type RouterOptions, residentSkillNames, resolveRouterConfig } from "./config.ts";
 import { domainById } from "./domains.ts";
@@ -23,6 +24,7 @@ import {
 } from "./expand.ts";
 import { namedSkills, ruleHint, splitPrompt } from "./hint.ts";
 import { type LiveSkillsCache, resolveLiveSkills } from "./live-skills.ts";
+import { emitBotDispatchCorpus, mergeTurnRecallTrace } from "./recall-corpus-bridge.ts";
 import {
 	RECALL_MESSAGE_TYPE,
 	runPostTurnRecallAndMemoryGate,
@@ -58,6 +60,8 @@ function domainsOf(ids: Iterable<string>) {
 interface TurnRoute {
 	namedNames: Set<string>;
 	hint?: { domains: string[]; expanded: boolean; details: Record<string, unknown> };
+	dispatchTraceId?: string;
+	suggestedBot?: string;
 }
 
 /**
@@ -92,6 +96,7 @@ function previousUserIntent(branch: readonly unknown[]): string | undefined {
  * is never logged or written to the index; `details` carry no text.
  */
 async function jevHint(
+	pi: ExtensionAPI,
 	ctx: ExtensionContext,
 	settings: ModelSettings,
 	text: string,
@@ -99,9 +104,29 @@ async function jevHint(
 ) {
 	if (settings.jev?.turnRouting === false) return undefined;
 	const jev = await createJev(ctx.modelRegistry, settings);
-	const answer = jev ? await classifyTurn(jev, text, settings.threshold, previousUserText) : undefined;
+	const answer = jev
+		? await classifyTurnDetailed(jev, text, settings.threshold, previousUserText)
+		: undefined;
 	if (!answer) return undefined;
-	return { domains: answer.domain ? [answer.domain] : [], confidence: answer.confidence };
+	const domains = answer.domain ? [answer.domain] : [];
+	const route = domainToBotRoute(domains);
+	const dispatchTraceId = randomUUID();
+	emitBotDispatchCorpus(pi, {
+		traceId: dispatchTraceId,
+		modelLabel: answer.model,
+		request: text,
+		candidates: AVAILABLE_BOT_ROUTES,
+		route,
+		confidence: answer.confidence,
+		belowThreshold: answer.belowThreshold,
+	});
+	if (answer.belowThreshold) return undefined;
+	return {
+		domains,
+		confidence: answer.confidence,
+		dispatchTraceId,
+		suggestedBot: route !== "none" ? route : undefined,
+	};
 }
 
 /** D4 rule hint (with the Jev fallback) and D7 named-skill expansion for one user turn. */
@@ -128,9 +153,9 @@ async function routeTurn(
 	const settings = resolveModelSettings(pi, requireConfig(state).models);
 	const hint =
 		rule && rule.confidence >= settings.threshold
-			? { ...rule, source: "rule" }
-			: await jevHint(ctx, settings, text, previousUserIntent(branch)).then((jev) =>
-					jev ? { ...jev, source: "jev" } : undefined,
+			? { ...rule, source: "rule" as const, dispatchTraceId: undefined, suggestedBot: undefined }
+			: await jevHint(pi, ctx, settings, text, previousUserIntent(branch)).then((jev) =>
+					jev ? { ...jev, source: "jev" as const } : undefined,
 				);
 	if (!hint) return { namedNames };
 	const details = {
@@ -140,7 +165,12 @@ async function routeTurn(
 		confidence: hint.confidence,
 		named: [],
 	};
-	return { namedNames, hint: { domains: hint.domains, expanded: false, details } };
+	return {
+		namedNames,
+		hint: { domains: hint.domains, expanded: false, details },
+		...(hint.dispatchTraceId ? { dispatchTraceId: hint.dispatchTraceId } : {}),
+		...(hint.suggestedBot ? { suggestedBot: hint.suggestedBot } : {}),
+	};
 }
 
 function buildPreTurnMessage(
@@ -204,7 +234,7 @@ async function beforeAgentStart(
 					),
 				])
 			: [{ namedNames: new Set<string>() } as TurnRoute, undefined];
-	lastTrace.current = recall?.trace;
+	lastTrace.current = mergeTurnRecallTrace(recall?.trace, turn.dispatchTraceId, turn.suggestedBot);
 	const unlocked = unlockedSkills(ctx.sessionManager.getBranch(), state.entries);
 	options.skills = visibleSkills(loaded, state, {
 		resident: new Set([...residentSkillNames(loaded.map((skill) => skill.name)), ...pinnedSkillNames(state)]),

@@ -95,6 +95,33 @@ export function buildTurnRoutingMessage(text: string, previousUserText?: string)
 	return `${current}\n上一轮用户意图摘录：${previous}`;
 }
 
+export interface TurnClassificationDetail {
+	readonly domain: string | null;
+	readonly confidence: number;
+	readonly belowThreshold: boolean;
+	readonly model: string;
+}
+
+/** D4 fallback with raw confidence details for corpus capture (preserves gray-zone below-threshold samples). */
+export async function classifyTurnDetailed(
+	jev: JevAccess,
+	text: string,
+	threshold: number,
+	previousUserText?: string,
+): Promise<TurnClassificationDetail | undefined> {
+	const message = buildTurnRoutingMessage(text, previousUserText);
+	if (!message) return undefined;
+	const answer = await jev.classify({ message }, TURN_QUESTION);
+	if (!answer) return undefined;
+	const belowThreshold = answer.confidence < threshold;
+	if (answer.choice === NO_DOMAIN) {
+		return { domain: null, confidence: answer.confidence, belowThreshold, model: jev.model };
+	}
+	return DOMAINS.some((domain) => domain.id === answer.choice)
+		? { domain: answer.choice, confidence: answer.confidence, belowThreshold, model: jev.model }
+		: undefined;
+}
+
 /** D4 fallback: only the user's own sentence (plus a <=180-char prior user intent excerpt for short follow-ups) is sent. */
 export async function classifyTurn(
 	jev: JevAccess,
@@ -102,14 +129,9 @@ export async function classifyTurn(
 	threshold: number,
 	previousUserText?: string,
 ): Promise<{ domain: string | null; confidence: number } | undefined> {
-	const message = buildTurnRoutingMessage(text, previousUserText);
-	if (!message) return undefined;
-	const answer = await jev.classify({ message }, TURN_QUESTION);
-	if (!answer || answer.confidence < threshold) return undefined;
-	if (answer.choice === NO_DOMAIN) return { domain: null, confidence: answer.confidence };
-	return DOMAINS.some((domain) => domain.id === answer.choice)
-		? { domain: answer.choice, confidence: answer.confidence }
-		: undefined;
+	const detail = await classifyTurnDetailed(jev, text, threshold, previousUserText);
+	if (!detail || detail.belowThreshold) return undefined;
+	return { domain: detail.domain, confidence: detail.confidence };
 }
 
 /** Runs `work` over `items` with at most `limit` in flight. */

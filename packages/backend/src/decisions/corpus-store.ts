@@ -39,8 +39,11 @@ export interface CorpusOutcome {
 	readonly licenseTier: "user-outcome";
 	readonly calledKnowledgeSearch?: boolean;
 	readonly calledHarnessRecall?: boolean;
+	readonly calledTemporalRecall?: boolean;
 	readonly citedCandidates?: readonly string[];
-	readonly userAction?: "accepted" | "edited" | "rejected" | "overridden" | "ignored" | null;
+	readonly candidateSlots?: Readonly<Record<string, string>>;
+	readonly userAction?: "accepted" | "edited" | "rejected" | "overridden" | "ignored" | "dismissed" | null;
+	readonly targetRoute?: string;
 	readonly expected?: Readonly<Record<string, DecisionValue>>;
 }
 
@@ -102,15 +105,35 @@ function sanitizeTeacher(teacher: CorpusTeacherJudgment | null): CorpusTeacherJu
 
 function sanitizeOutcome(outcome: CorpusOutcome | null): CorpusOutcome | null {
 	if (!outcome) return null;
-	const { calledKnowledgeSearch, calledHarnessRecall, citedCandidates, userAction, expected } = outcome;
+	const {
+		calledKnowledgeSearch,
+		calledHarnessRecall,
+		calledTemporalRecall,
+		citedCandidates,
+		candidateSlots,
+		userAction,
+		targetRoute,
+		expected,
+	} = outcome;
 	return {
 		licenseTier: "user-outcome",
 		...(calledKnowledgeSearch !== undefined ? { calledKnowledgeSearch } : {}),
 		...(calledHarnessRecall !== undefined ? { calledHarnessRecall } : {}),
+		...(calledTemporalRecall !== undefined ? { calledTemporalRecall } : {}),
 		...(citedCandidates
 			? { citedCandidates: citedCandidates.slice(0, 12).map((item) => doubleScrubText(item, 160)) }
 			: {}),
+		...(candidateSlots
+			? {
+					candidateSlots: Object.fromEntries(
+						Object.entries(candidateSlots)
+							.slice(0, 12)
+							.map(([k, v]) => [doubleScrubText(k, 16), doubleScrubText(v, 160)]),
+					),
+				}
+			: {}),
 		...(userAction !== undefined ? { userAction } : {}),
+		...(targetRoute !== undefined ? { targetRoute: doubleScrubText(targetRoute, 120) } : {}),
 		...(expected
 			? { expected: Object.fromEntries(Object.entries(expected).map(([k, v]) => [k, scrubValue(v)])) }
 			: {}),
