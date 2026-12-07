@@ -49,7 +49,6 @@ export default defineConfig({
 		// Temporary HOME and PI_CODING_AGENT_DIR per test process, in both projects: never the real ~/.pi (T762).
 		setupFiles: [fileURLToPath(new URL("../harness/test/setup-home.ts", import.meta.url))],
 		hookTimeout: process.platform === "win32" ? 30_000 : 10_000,
-		minWorkers: 1,
 		projects: [
 			{
 				extends: true,

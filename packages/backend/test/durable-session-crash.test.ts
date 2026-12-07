@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { stableStringify } from "@drone/shared";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -26,12 +27,27 @@ afterEach(() => {
 	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+function resolveJitiCli(): string {
+	// Resolve jiti through @earendil-works/pi-coding-agent (a direct dependency of @drone/backend)
+	// rather than assuming root hoisting or hardcoding an unexported internal path.
+	const piEntryPath = fileURLToPath(import.meta.resolve("@earendil-works/pi-coding-agent"));
+	const jitiPkgPath = createRequire(piEntryPath).resolve("jiti/package.json");
+	const jitiPkg = JSON.parse(readFileSync(jitiPkgPath, "utf8")) as { bin?: string | { jiti?: string } };
+	const binRel = typeof jitiPkg.bin === "string" ? jitiPkg.bin : jitiPkg.bin?.jiti;
+	if (!binRel) throw new Error(`jiti package at ${jitiPkgPath} does not declare a jiti bin`);
+	return resolve(dirname(jitiPkgPath), binRel);
+}
+
+const JITI_CLI = resolveJitiCli();
+
 function runChild(script: string, args: string[]) {
-	const path = join(dirs[0] as string, `${args[0]}.mjs`);
+	// Use .mts (not .mjs) so jiti transpiles in a single pass instead of trying native ESM import first
+	// (on Node 24 native TS stripping partially executes the script before falling back to jiti transpile).
+	const path = join(dirs[0] as string, `${args[0]}.mts`);
 	writeFileSync(path, script);
-	const viteNode = resolve(__dirname, "../../../node_modules/vite-node/vite-node.mjs");
-	return spawnSync(process.execPath, [viteNode, path, ...args.slice(1)], {
+	return spawnSync(process.execPath, [JITI_CLI, path, ...args.slice(1)], {
 		encoding: "utf8",
+		env: { ...process.env, JITI_FS_CACHE: "0" },
 	});
 }
 
@@ -109,7 +125,7 @@ writeFileSync(state.dir + "/recovery.json", JSON.stringify({
 }));`,
 			["recover", state],
 		);
-		expect(recover.status).toBe(0);
+		expect(recover.status, recover.stderr || recover.stdout).toBe(0);
 		const first = JSON.parse(readFileSync(join(dir, "recovery.json"), "utf8"));
 		expect(first.repaired).toEqual([
 			{ id: "safe-1", started: true, replay: "safe", partial: null },
@@ -137,7 +153,7 @@ writeFileSync(effectsPath, JSON.stringify(effects) + "\\n");
 writeFileSync(state.dir + "/recovery.json", JSON.stringify({ repaired: repaired.length, drained: drained.length, effectCount: effects.length }));`,
 			["recover-again", state],
 		);
-		expect(second.status).toBe(0);
+		expect(second.status, second.stderr || second.stdout).toBe(0);
 		expect(JSON.parse(readFileSync(join(dir, "recovery.json"), "utf8"))).toEqual({
 			repaired: 0,
 			drained: 0,

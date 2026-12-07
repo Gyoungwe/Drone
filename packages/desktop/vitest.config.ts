@@ -2,8 +2,10 @@ import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
-	esbuild: {
-		jsx: "automatic",
+	oxc: {
+		jsx: {
+			runtime: "automatic",
+		},
 	},
 	test: {
 		// resources/ 下是随包分发的技能/插件源码（research-skills 由 sync 脚本生成、git-ignored），
