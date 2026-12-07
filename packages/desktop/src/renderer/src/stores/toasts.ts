@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { MessageKey } from "../i18n";
 
-/** 全局 Toast（顶栏右侧浮动）：非阻塞、自动消失——只用于「需要人知道但不用当场处理」的通知 */
+/** 全局 Toast（右下角浮动）：非阻塞、自动消失——只用于「需要人知道但不用当场处理」的通知 */
 
 export type ToastSeverity = "error" | "warning" | "info";
 
@@ -18,12 +18,19 @@ interface ToastsState {
 	toasts: AppToast[];
 	push: (severity: ToastSeverity, titleKey: MessageKey, detail?: string) => void;
 	dismiss: (id: string) => void;
+	clearInfo: () => void;
 }
 
 let nextToastId = 0;
 
-/** 停留时长：读得完再消失——4.5s 起，说明每字约 40ms，上限 12s */
-export function toastDurationMs(detail: string | undefined): number {
+/** 同屏最多保留 2 条提示，避免堆叠遮挡内容 */
+export const MAX_VISIBLE_TOASTS = 2;
+
+/** 停留时长：info 级 2.5s 起（上限 3.5s）；error/warning 4.5s 起（按字数延长至最多 12s） */
+export function toastDurationMs(detail: string | undefined, severity: ToastSeverity = "warning"): number {
+	if (severity === "info") {
+		return Math.min(3500, Math.max(2500, 2000 + (detail?.length ?? 0) * 20));
+	}
 	return Math.min(12000, Math.max(4500, 2500 + (detail?.length ?? 0) * 40));
 }
 
@@ -40,15 +47,22 @@ export const useToastsStore = create<ToastsState>()((set, get) => ({
 			detail,
 			timestamp: Date.now(),
 		};
-		set((state) => ({ toasts: [...state.toasts.slice(-3), toast] }));
-		// 自动消失（4.5s 起，长说明按字数延长、最多 12s；新 toast 挤掉最老的，栈上限 4）
-		setTimeout(() => {
-			set((state) => ({ toasts: state.toasts.filter((t) => t.id !== toast.id) }));
-		}, toastDurationMs(detail));
+		set((state) => ({ toasts: [...state.toasts.slice(-(MAX_VISIBLE_TOASTS - 1)), toast] }));
+		// 自动消失：新 toast 挤掉最老的，栈上限 2
+		setTimeout(
+			() => {
+				set((state) => ({ toasts: state.toasts.filter((t) => t.id !== toast.id) }));
+			},
+			toastDurationMs(detail, severity),
+		);
 	},
 	dismiss: (id) => set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
+	clearInfo: () => set((state) => ({ toasts: state.toasts.filter((t) => t.severity !== "info") })),
 }));
 
 /** 便捷入口（store 外调用：主进程回调/持久化 catch 等） */
 export const pushToast = (severity: ToastSeverity, titleKey: MessageKey, detail?: string) =>
 	useToastsStore.getState().push(severity, titleKey, detail);
+
+/** 切页时清理已完成的 info 级提示，保留 error/warning */
+export const clearInfoToasts = () => useToastsStore.getState().clearInfo();
