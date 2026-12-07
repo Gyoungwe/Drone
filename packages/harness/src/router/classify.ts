@@ -24,6 +24,21 @@ export interface ModelHints {
 
 const BRIEF_LIMIT = 80;
 
+/** Canonical aliases for legacy or extension-declared domain names not in the 15-domain table. */
+export const DOMAIN_ALIASES: Readonly<Record<string, string>> = {
+	studio: "lab-engineering",
+};
+
+/** Resolve a declared or override domain to a known domain ID (direct match or canonical alias). */
+export function resolveKnownDomain(raw: string | undefined): string | undefined {
+	if (raw === undefined) return undefined;
+	const normalized = raw.trim().toLowerCase();
+	if (!normalized) return undefined;
+	if (DOMAIN_IDS.has(normalized)) return normalized;
+	const aliased = Object.hasOwn(DOMAIN_ALIASES, normalized) ? DOMAIN_ALIASES[normalized] : undefined;
+	return aliased !== undefined && DOMAIN_IDS.has(aliased) ? aliased : undefined;
+}
+
 function briefOf(description: string): string {
 	const flat = description.replaceAll(/\s+/g, " ").trim();
 	const sentence = flat.match(/^(.+?[。！？.!?])(?:\s|$)/)?.[1] ?? flat;
@@ -49,17 +64,17 @@ export function needsModelDomain(
 	entry: CapabilityEntry,
 	overrides: Readonly<Record<string, string>>,
 ): boolean {
-	const declared = entry.declaredDomain !== undefined && DOMAIN_IDS.has(entry.declaredDomain);
-	const override = overrides[entry.key];
-	return !declared && !(override !== undefined && DOMAIN_IDS.has(override));
+	const declared = resolveKnownDomain(entry.declaredDomain) !== undefined;
+	const override = resolveKnownDomain(overrides[entry.key]) !== undefined;
+	return !declared && !override;
 }
 
 /** Declared or manual domains that are not in the domain table: reported, never silently dropped. */
 function domainDiagnostics(entry: CapabilityEntry, override: string | undefined): string[] {
 	const found: string[] = [];
-	if (entry.declaredDomain !== undefined && !DOMAIN_IDS.has(entry.declaredDomain))
+	if (entry.declaredDomain !== undefined && resolveKnownDomain(entry.declaredDomain) === undefined)
 		found.push(`unknown declared domain "${entry.declaredDomain}"`);
-	if (override !== undefined && !DOMAIN_IDS.has(override))
+	if (override !== undefined && resolveKnownDomain(override) === undefined)
 		found.push(`unknown override domain "${override}"`);
 	return found;
 }
@@ -69,9 +84,10 @@ function placeEntry(
 	override: string | undefined,
 	hints: ModelHints,
 ): Pick<IndexedEntry, "domain" | "domainSource"> {
-	if (entry.declaredDomain && DOMAIN_IDS.has(entry.declaredDomain))
-		return { domain: entry.declaredDomain, domainSource: "declared" };
-	if (override && DOMAIN_IDS.has(override)) return { domain: override, domainSource: "override" };
+	const declared = resolveKnownDomain(entry.declaredDomain);
+	if (declared) return { domain: declared, domainSource: "declared" };
+	const resolvedOverride = resolveKnownDomain(override);
+	if (resolvedOverride) return { domain: resolvedOverride, domainSource: "override" };
 	if (hints.domain && DOMAIN_IDS.has(hints.domain)) return { domain: hints.domain, domainSource: "model" };
 	const rule = ruleDomain(`${entry.name.replaceAll(/[-_]/g, " ")} ${entry.description} ${entry.origin}`);
 	if (rule) return { domain: rule, domainSource: "rule" };

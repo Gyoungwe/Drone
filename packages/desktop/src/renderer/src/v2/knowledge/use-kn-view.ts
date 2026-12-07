@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import type { MemoryEntryView, MemorySource } from "@drone/shared";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
 import { useKnowledgeStore } from "../../stores/knowledge";
+import { SHELL_COMPACT_BREAKPOINT } from "../shell/WorkbenchShell";
 import {
 	antExtract,
 	citePassage,
@@ -18,7 +20,7 @@ import { addNode, createLink, radialFocus, toggleLinkMode, togglePhysics, zoomBy
 import type { CognitiveLayer, GraphCamera, KbData, KbDocument, WikiNode } from "./types";
 import { type GraphPhysics, useGraphPhysics } from "./use-graph-physics";
 import { type KnDerived, type NavPatch, type NavState, useKnDerived, useKnState } from "./use-kn-state";
-import { type MemoryLayerData, useMemoryLayer } from "./use-memory-layer";
+import { entryKey, type MemoryLayerData, matchesQuery, useMemoryLayer } from "./use-memory-layer";
 import { useVaultData, type VaultStatus } from "./use-vault-data";
 import type { TidyTab } from "./VaultTidyReviewModal";
 import { docFromNote } from "./vault-data";
@@ -57,6 +59,19 @@ export interface KnView {
 	actions: KnActions;
 	/** 记忆层的真实数据（宿主记忆接口） */
 	memory: MemoryLayerData;
+	/** 当前在记忆层右栏检视的条目 */
+	inspectedMemory: MemoryEntryView | null;
+	/** 选中一条记忆并自动展开右侧栏 */
+	selectMemory: (entry: MemoryEntryView) => void;
+	/** 右侧栏受控展开状态 */
+	sideOpen: boolean;
+	setSideOpen: (open: boolean) => void;
+	/** 展开右侧栏（如点击资料卡片时） */
+	openSide: () => void;
+	/** 右栏点击来源芯片后通知左栏执行来源反查 */
+	pendingSourcePick: MemorySource | null;
+	pickMemorySource: (source: MemorySource) => void;
+	clearPendingSourcePick: () => void;
 	/** 知识库 / Wiki 的数据来源状态（pi-knowledge 读话题） */
 	vault: VaultStatus;
 	/** 绑定/整理弹窗状态 */
@@ -170,6 +185,58 @@ function useVaultModalControls() {
 	};
 }
 
+function useMemoryInspection(nav: NavState, patch: (p: NavPatch) => void, memory: MemoryLayerData) {
+	const [sideOpen, setSideOpen] = useState(
+		() => typeof window === "undefined" || window.innerWidth >= SHELL_COMPACT_BREAKPOINT,
+	);
+	const [pendingSourcePick, setPendingSourcePick] = useState<MemorySource | null>(null);
+	const openSide = useCallback(() => setSideOpen(true), []);
+	const allMemories = useMemo(
+		() => [...(memory.project ?? []), ...memory.global],
+		[memory.project, memory.global],
+	);
+	const visibleMemories = useMemo(
+		() => (nav.query.trim() ? allMemories.filter((entry) => matchesQuery(entry, nav.query)) : allMemories),
+		[allMemories, nav.query],
+	);
+	const prevCwdRef = useRef(memory.cwd);
+	useEffect(() => {
+		if (prevCwdRef.current === memory.cwd) return;
+		prevCwdRef.current = memory.cwd;
+		patch({ selectedMemoryKey: null });
+	}, [memory.cwd, patch]);
+	const inspectedMemory = useMemo(() => {
+		if (nav.layer !== "memory") return null;
+		if (nav.selectedMemoryKey) {
+			const hit = visibleMemories.find((entry) => entryKey(entry) === nav.selectedMemoryKey);
+			if (hit) return hit;
+		}
+		return visibleMemories[0] ?? null;
+	}, [nav.layer, nav.selectedMemoryKey, visibleMemories]);
+	const selectMemory = useCallback(
+		(entry: MemoryEntryView) => {
+			patch((prev) => ({
+				selectedMemoryKey: entryKey(entry),
+				...(prev.query.trim() && !matchesQuery(entry, prev.query) ? { query: "" } : {}),
+			}));
+			setSideOpen(true);
+		},
+		[patch],
+	);
+	const pickMemorySource = useCallback((source: MemorySource) => setPendingSourcePick(source), []);
+	const clearPendingSourcePick = useCallback(() => setPendingSourcePick(null), []);
+	return {
+		inspectedMemory,
+		selectMemory,
+		sideOpen,
+		setSideOpen,
+		openSide,
+		pendingSourcePick,
+		pickMemorySource,
+		clearPendingSourcePick,
+	};
+}
+
 export function useKnView(initialLayer: CognitiveLayer): KnView {
 	const t = useT();
 	const { data, setData, nav, patch } = useKnState(initialLayer);
@@ -203,6 +270,7 @@ export function useKnView(initialLayer: CognitiveLayer): KnView {
 		},
 	};
 	const modals = useVaultModalControls();
+	const memInspect = useMemoryInspection(nav, patch, memory);
 	const pending = useKnowledgeStore((s) => s.note);
 	const ready = source.status.kind === "ready";
 	const { readNote } = source;
@@ -227,6 +295,7 @@ export function useKnView(initialLayer: CognitiveLayer): KnView {
 		panning,
 		actions,
 		memory,
+		...memInspect,
 		vault: source.status,
 		...modals,
 		pendingBadgeCount,

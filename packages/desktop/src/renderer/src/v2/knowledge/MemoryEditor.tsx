@@ -37,7 +37,7 @@ function initial(mode: MemoryEditorMode) {
 
 type Form = ReturnType<typeof initial>;
 
-function SourcesEditor({
+export function MemorySourcesEditor({
 	sources,
 	onChange,
 }: {
@@ -171,7 +171,9 @@ function MemoryFields({
 					onChange={(e) => onChange({ ...form, body: e.target.value })}
 				/>
 			</label>
-			<SourcesEditor sources={form.sources} onChange={(sources) => onChange({ ...form, sources })} />
+			{(mode.kind === "create" || mode.entry.kind === "file") && (
+				<MemorySourcesEditor sources={form.sources} onChange={(sources) => onChange({ ...form, sources })} />
+			)}
 		</div>
 	);
 }
@@ -192,13 +194,16 @@ export function MemoryEditor({
 	const t = useT();
 	const [form, setForm] = useState(() => initial(mode));
 	const valid = form.title.trim().length > 0;
+	const supportsSources = mode.kind === "create" || mode.entry.kind === "file";
 	const submit = () => {
 		if (!valid || busy) return;
 		const fields = {
 			title: form.title.trim(),
 			body: form.body,
 			claim: form.claim,
-			...(form.sources.length > 0 || mode.kind === "edit" ? { sources: form.sources } : {}),
+			...(supportsSources && (form.sources.length > 0 || mode.kind === "edit")
+				? { sources: form.sources }
+				: {}),
 		};
 		if (mode.kind === "edit") onEdit(mode.entry, fields);
 		else onCreate({ ...fields, layer: form.layer, kind: "file", type: "project" });

@@ -1,0 +1,217 @@
+/* 记忆卡片点击选中态与右侧栏预览/直编样式（独立文件以遵守 400 行结构棘轮） */
+
+.v2-kn-memory {
+	position: relative;
+	transition:
+		background 0.14s ease,
+		border-color 0.14s ease;
+}
+
+.v2-kn-memory:has(.v2-kn-memory-hit) {
+	padding-inline: 10px;
+	margin-inline: -10px;
+	border-radius: var(--radius-md);
+}
+
+.v2-kn-memory-hit {
+	position: absolute;
+	inset: 0;
+	border: 0;
+	padding: 0;
+	background: transparent;
+	border-radius: inherit;
+	cursor: pointer;
+	z-index: 0;
+}
+
+.v2-kn-memory-hit:focus-visible {
+	outline: none;
+}
+
+.v2-kn-memory:has(.v2-kn-memory-hit:hover) {
+	background: var(--color-hover);
+}
+
+.v2-kn-memory:has(.v2-kn-memory-hit:focus-visible) {
+	outline: 2px solid color-mix(in srgb, var(--color-accent) 45%, transparent);
+	outline-offset: -2px;
+}
+
+.v2-kn-memory[data-selected="true"] {
+	background: color-mix(in srgb, var(--color-accent) 8%, transparent);
+	box-shadow: inset 2px 0 0 var(--color-accent);
+}
+
+.v2-kn-memory-actions,
+.v2-kn-memory-sources {
+	position: relative;
+	z-index: 1;
+}
+
+/* 记忆层顶栏紧凑态换行（避免在 960px 展开右栏时挤压成竖列或与胶囊重叠；不改动 460L knowledge-panels.css） */
+.v2-kn-memory-bar {
+	flex-wrap: wrap;
+	gap: var(--space-2) var(--space-3);
+	margin-top: var(--space-4);
+}
+
+.v2-kn-memory-bar > :first-child {
+	flex: 1 1 260px;
+	min-inline-size: min(100%, 240px);
+	margin: 0;
+}
+
+.v2-kn-memory-bar > .v2-kn-memory-bar-actions {
+	margin-inline-start: auto;
+}
+
+/* 右侧栏记忆预览与原地编辑面板 */
+.v2-kn-mem-pane {
+	display: flex;
+	flex-direction: column;
+	min-height: 100%;
+	gap: 12px;
+}
+
+.v2-kn-mem-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding-bottom: 10px;
+	border-bottom: 1px solid var(--color-border);
+	flex-shrink: 0;
+}
+
+.v2-kn-mem-bar-left {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.v2-kn-mem-bar .v2-kn-del-btn {
+	min-block-size: 28px;
+	border-radius: var(--radius-md);
+}
+
+.v2-kn-mem-body {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.v2-kn-mem-meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 10px;
+	font-size: 11.5px;
+	color: var(--color-ink-dim);
+}
+
+.v2-kn-mem-md {
+	font-size: 13px;
+	line-height: 1.65;
+	color: var(--color-ink);
+	overflow-wrap: break-word;
+}
+
+.v2-kn-mem-md :where(a, code) {
+	overflow-wrap: anywhere;
+}
+
+.v2-kn-mem-sources {
+	padding-top: 10px;
+	border-top: 1px solid var(--color-border);
+}
+
+.v2-kn-mem-section-label {
+	font-size: 11px;
+	font-weight: 600;
+	color: var(--color-ink-dim);
+	margin-bottom: 6px;
+}
+
+.v2-kn-mem-form {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+/* 右栏窄容器（默认 340px）内出处来源添加行改为两行网格，保证引用标识与展示名称均清晰可输入 */
+.v2-kn-mem-form .v2-kn-editor-source-add {
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	gap: 6px;
+}
+
+.v2-kn-mem-form .v2-kn-editor-source-add > input {
+	min-inline-size: 0;
+	inline-size: 100%;
+}
+
+.v2-kn-mem-form .v2-kn-editor-source-add > :nth-child(2) {
+	grid-column: 2 / -1;
+}
+
+.v2-kn-mem-form .v2-kn-editor-source-add > :nth-child(3) {
+	grid-column: 1 / 3;
+}
+
+.v2-kn-mem-form .v2-kn-editor-source-add > :nth-child(4) {
+	grid-column: 3;
+}
+
+.v2-kn-mem-textarea {
+	field-sizing: content;
+	width: 100%;
+	height: auto;
+	min-block-size: 10lh;
+	max-block-size: 60vh;
+	resize: vertical;
+	line-height: 1.55;
+	font-family: var(--v2-font-mono, ui-monospace, monospace);
+	font-size: 12.5px;
+}
+
+.v2-kn-mem-foot {
+	padding-top: 8px;
+	border-top: 1px solid var(--color-border);
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	flex-shrink: 0;
+}
+
+.v2-kn-mem-counts {
+	font-size: 11px;
+	color: var(--color-ink-dim);
+}
+
+.v2-kn-mem-empty {
+	padding: 20px 4px;
+	font-size: 12.5px;
+	line-height: 1.6;
+	color: var(--color-ink-dim);
+}
+
+.v2-canvas.is-mobile .v2-kn-mem-bar .v2-btn,
+.v2-canvas.is-mobile .v2-kn-mem-bar .v2-kn-del-btn,
+.v2-canvas.is-mobile .v2-kn-mem-bar .v2-kn-del-btn.is-compact {
+	min-block-size: 44px;
+	min-inline-size: 44px;
+	padding-inline: 12px;
+	border-radius: var(--radius-md);
+}
+
+@media (max-width: 767px) {
+	.v2-kn-mem-bar .v2-btn,
+	.v2-kn-mem-bar .v2-kn-del-btn,
+	.v2-kn-mem-bar .v2-kn-del-btn.is-compact {
+		min-block-size: 44px;
+		min-inline-size: 44px;
+		padding-inline: 12px;
+		border-radius: var(--radius-md);
+	}
+}

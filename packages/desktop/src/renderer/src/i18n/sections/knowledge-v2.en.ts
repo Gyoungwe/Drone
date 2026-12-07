@@ -203,6 +203,10 @@ export const enKnowledgeV2: typeof zhKnowledgeV2 = {
 		memoryCount: "{count} items",
 		solidify: "Save this entry to project memory",
 		solidifyMore: "Saved to project memory (add a new conclusion)",
+		memoryTitle: "Memory Preview",
+		memoryEmpty: "Select a memory card on the left to preview or edit it here, or click “+ Add” above.",
+		memoryNoBody: "No detailed body yet. Click Edit to add notes.",
+		memorySources: "Sources",
 	},
 	delete: {
 		button: "Delete",

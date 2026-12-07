@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { getPi } from "../../api";
 import { useI18nStore, useT } from "../../i18n";
 import { useBotsStore } from "../../stores/bots";
@@ -99,7 +99,7 @@ function useSkillsModel(page: ReturnType<typeof usePageState>) {
 	useDrawerRequest(page.setCategory, page.setPanel);
 	const { sources } = data;
 	const builtinRepos = useBuiltinSkillRepoItems(language, data.refresh);
-	const built = useMemo(() => buildInstalled(sources, t), [sources, t]);
+	const built = useMemo(() => buildInstalled(sources, t, language), [sources, t, language]);
 	const briefedInstalled = useResourceBriefs(built, !data.loading);
 	const installed = useMemo(
 		() => [...briefedInstalled, ...builtinRepos.items],
@@ -215,11 +215,22 @@ export function SkillsView() {
 	const { rows, data, installed, recommended, pool, visible, briefProgress, ctx, selectedItem, packError } =
 		useSkillsModel(page);
 	const onConfig = (target: ConfigTarget) => page.setPanel(target);
+	const handleChanged = useCallback(() => {
+		void useCatalogStore.getState().refreshConfiguredPackages();
+		void data.refresh();
+	}, [data.refresh]);
+	const handleTabChange = useCallback(
+		(nextTab: ViewTab) => {
+			page.setTab(nextTab);
+			if (nextTab === "installed") void data.refresh();
+		},
+		[page.setTab, data.refresh],
+	);
 	const env: RowEnv = {
 		rows,
 		ctx,
 		cwd: data.cwd,
-		onChanged: () => void data.refresh(),
+		onChanged: handleChanged,
 		onConfig,
 		selectedId: selectedItem?.id ?? null,
 		onSelect: (item) => page.setSelectedId((prev) => (prev === item.id ? null : item.id)),
@@ -256,7 +267,7 @@ export function SkillsView() {
 					/>
 					<Toolbar
 						tab={page.tab}
-						onTab={page.setTab}
+						onTab={handleTabChange}
 						counts={{ installed: installed.length, recommended: recommended.filter((r) => !r.added).length }}
 						query={page.query}
 						onQuery={page.setQuery}
@@ -274,7 +285,7 @@ export function SkillsView() {
 					{page.tab === "recommended" && <RecommendedNotice />}
 					<CapabilityList items={visible} grouped={page.category === "all"} env={env} query={page.query} />
 				</div>
-				<SkillsModals page={page} onDone={done} onRefresh={() => void data.refresh()} />
+				<SkillsModals page={page} onDone={done} onRefresh={handleChanged} />
 			</div>
 		</WorkbenchShell>
 	);

@@ -7,7 +7,7 @@ import type {
 	SkillRepositoryRecord,
 	ZoteroStatus,
 } from "@drone/shared";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { useBotsStore } from "../../stores/bots";
 import { useCatalogStore } from "../../stores/catalog";
@@ -78,6 +78,11 @@ export function useSkillsData() {
 	const [live, setLive] = useState<LiveState>(EMPTY);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
+	const knownMcpServersRef = useRef<Set<string>>(new Set());
+
+	useEffect(() => {
+		knownMcpServersRef.current = new Set((live.mcpConfig?.servers ?? []).map((s) => s.name));
+	}, [live.mcpConfig]);
 
 	const refresh = useCallback(async () => {
 		setLoading(true);
@@ -91,10 +96,55 @@ export function useSkillsData() {
 	}, [cwd]);
 
 	useEffect(() => {
+		let cancelled = false;
+		let configTimer: ReturnType<typeof setTimeout> | undefined;
+		let configPending = false;
+		let configQueued = false;
+
+		const syncMcpConfig = () => {
+			if (cancelled) return;
+			if (configPending) {
+				configQueued = true;
+				return;
+			}
+			configPending = true;
+			void getPi()
+				.getMcpConfig(cwd ?? undefined)
+				.then((mcpConfig) => {
+					if (!cancelled) setLive((prev) => ({ ...prev, mcpConfig }));
+				})
+				.catch(() => undefined)
+				.finally(() => {
+					configPending = false;
+					if (configQueued && !cancelled) {
+						configQueued = false;
+						syncMcpConfig();
+					}
+				});
+		};
+
 		void refresh();
-		return window.pi.onMcpEvent((event) => {
-			if (event.cwd === cwd) setLive((prev) => ({ ...prev, mcpStatus: event.status }));
+		const unsubscribe = getPi().onMcpEvent((event) => {
+			if (cwd !== null && event.cwd !== cwd) return;
+			setLive((prev) => ({ ...prev, mcpStatus: event.status }));
+			const hasNewServer = event.status.servers.some((s) => !knownMcpServersRef.current.has(s.name));
+			if (!hasNewServer) return;
+			if (configPending) {
+				configQueued = true;
+				return;
+			}
+			if (!configTimer) {
+				configTimer = setTimeout(() => {
+					configTimer = undefined;
+					syncMcpConfig();
+				}, 80);
+			}
 		});
+		return () => {
+			cancelled = true;
+			if (configTimer !== undefined) clearTimeout(configTimer);
+			unsubscribe();
+		};
 	}, [cwd, refresh]);
 
 	const sources = useMemo<CapSources>(() => ({ ...live, skills, configured }), [live, skills, configured]);

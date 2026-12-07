@@ -194,6 +194,10 @@ export const zhKnowledgeV2 = {
 		memoryCount: "{count} 条",
 		solidify: "固化此词条为项目记忆",
 		solidifyMore: "已固化至项目记忆（追加新结论）",
+		memoryTitle: "记忆预览",
+		memoryEmpty: "点击左侧任一记忆卡片即可在此预览全文与编辑，或点上方「+ 记一条」新增。",
+		memoryNoBody: "该条记忆暂无补充正文，可点击「编辑」补充细节。",
+		memorySources: "出处来源",
 	},
 	delete: {
 		button: "删除",

@@ -266,6 +266,9 @@
 - 记忆层已接真实数据：`useMemoryLayer()`（`KnView.memory`）= 当前会话 `cwd` 下 `useMemoryPage`（`memoryEntries / listBots`，`create / edit / remove / undo / clear`）。文件型条目（全局、项目两层）由后端经 pi-core 库读写（`.pi/pi-core/memory`，改动记作用户），观察仍归宿主；提示条的「撤销」带 `MemoryUndoTarget`（`{ kind: "file", layer, revisionId }` 走 pi-core 记录，`{ kind: "observation", revisionId }` 走宿主记录）。
   本项目与全局两节，按页内搜索过滤；行 `MemoryRow`（标题 + 两行内容 + 类型 / 作者 / 时间 / 已改过 / 已沉淀 / 外部改动）；`MemoryEditor`（弹窗卡片模板：层、事实 / 判断、标题、内容）；
   改动后页内一行提示带「撤销」；清空本项目自动记录走 `askConfirm`（危险、不可撤销）。标签页计数 = 两层条目合计。
+- 记忆层右栏预览与原地直编（T876b，`knowledge/{MemoryInspectorPane.tsx,knowledge-memory-inspector.css}` + `Inspector.tsx`）：
+  - `MemoryRow` 增加拉伸非嵌套命中按钮 `.v2-kn-memory-hit`（`aria-pressed`、`data-selected`），点击任意记忆卡片即选中并自动展开 `WorkbenchShell` 右侧栏（含 960×640 非全屏与 390×844 移动端，同时保留顶栏 `SideToggleButton` 手动开关）；行内「改 / 删」与来源芯片置于 `z-index: 1` 且 `stopPropagation`。
+  - `MemoryInspectorPane({ entry, memory, onPickSource? })` 复用 `StaticMarkdown`、`V2Button`（8px 圆角）、`Segmented`、`MetaTag`、`TrashButton` 与抽取自 `MemoryEditor.tsx` 的 `MemorySourcesEditor`，默认完整渲染 Markdown 正文/元信息/出处来源芯片（点击来源芯片打通左栏反查），点击「编辑」原地切换至 `field-sizing: content` 表单并保留 `sources` 调用 `memory.page.edit`，底部显示行列字数统计（`bots.v2.soulCount`）；空态及未绑定态不再输出 `[[]]`。
 - 知识库与 Wiki 接 pi-knowledge 读话题与宿主受控管理动作（T818）：`useVaultData(setData)`（`KnView.vault` = `loading | unconfigured | ready{label, project, noteCount, vaultRoot} | error`）经 `window.pi.knowledgeRead({ query, input?, cwd })`（含 `tidyPlans / tidyFiles / tidyHistory`）取 `overview → graph + recentByCategory`，并经 `window.pi.knowledgeAct({ action, input?, cwd })`（受 `requireMainFrame` 保护）执行 `healthCheck`、`createTidyPlan`、`initSkeleton`（`dryRun: true/false`，Create-Only `flag: "wx"`）、`tidyApply / tidyMoves / tidyUndo`、`reviewApply / reviewReject / reviewUndo` 与 `resetHost`。
 - 显式绑定与整理审核台（T818）：
   - 顶栏 `PageHead` 提供【绑定知识库 / 知识库设置】与【体检与整理审核】（附待处理 Wiki/整理数量徽标）按钮，工具栏 `VaultLabel` 升级为可点击胶囊按钮；
