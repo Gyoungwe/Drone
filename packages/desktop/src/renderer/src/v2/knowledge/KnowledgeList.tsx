@@ -51,6 +51,7 @@ function DocRow({ view, doc }: { view: KnView; doc: KbDocument }) {
 				<div className="v2-kn-doc-text">
 					<div className="v2-kn-doc-title">{doc.title}</div>
 					<div className="v2-kn-doc-meta">{doc.meta}</div>
+					{doc.excerpt && <p className="v2-kn-excerpt">{doc.excerpt}</p>}
 					<div className="v2-kn-chips">
 						{pickAll(view.data.nodes, doc.wikiIds).map((w) => (
 							<WikiChip key={w.id} node={w} onClick={() => actions.focusWiki(w.id, true)} />

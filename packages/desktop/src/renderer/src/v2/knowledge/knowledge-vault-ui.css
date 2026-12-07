@@ -60,7 +60,8 @@
 	max-width: 62ch;
 }
 
-.v2-kn-onboard-chips {
+.v2-kn-onboard-chips,
+.v2-kn-post-bind-stats {
 	display: flex;
 	flex-wrap: wrap;
 	gap: var(--space-2);
@@ -88,7 +89,8 @@
 
 .v2-kn-bind-body,
 .v2-kn-tidy-shell,
-.v2-kn-tidy-tab {
+.v2-kn-tidy-tab,
+.v2-kn-post-bind-body {
 	display: flex;
 	flex-direction: column;
 	gap: var(--space-4);
@@ -312,15 +314,24 @@
 	align-items: center;
 	gap: var(--space-2);
 	font-size: 12px;
+	flex: 1 1 0;
 	min-width: 0;
 	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
+.v2-kn-diff-head > .v2-kn-mono,
 .v2-kn-diff-title > .v2-kn-mono {
+	flex: 1 1 0;
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+
+.v2-kn-diff-head > .v2-set-seg,
+.v2-kn-diff-head > .v2-set-chip {
+	flex: none;
 }
 
 .v2-kn-diff-stat {
@@ -432,13 +443,6 @@
 }
 
 /* ── 绑定后即时体检与整理方式向导弹窗（T831） ───────────────────────── */
-
-.v2-kn-post-bind-body {
-	display: flex;
-	flex-direction: column;
-	gap: var(--space-4);
-}
-
 .v2-kn-post-bind-summary {
 	display: flex;
 	flex-wrap: wrap;
@@ -460,12 +464,6 @@
 	color: var(--color-ink);
 }
 
-.v2-kn-post-bind-stats {
-	display: flex;
-	flex-wrap: wrap;
-	gap: var(--space-2);
-}
-
 .v2-kn-post-bind-stat {
 	display: inline-flex;
 	align-items: center;
@@ -484,13 +482,17 @@
 	font-weight: 600;
 }
 
+.v2-kn-strategy-group,
+.v2-kn-strategy-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+}
+
 .v2-kn-strategy-group {
 	margin: 0;
 	padding: 0;
 	border: 0;
-	display: flex;
-	flex-direction: column;
-	gap: var(--space-2);
 }
 
 .v2-kn-strategy-legend {
@@ -499,12 +501,6 @@
 	font-size: 13px;
 	font-weight: 600;
 	color: var(--color-ink);
-}
-
-.v2-kn-strategy-list {
-	display: flex;
-	flex-direction: column;
-	gap: var(--space-2);
 }
 
 .v2-kn-strategy-card {

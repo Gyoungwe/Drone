@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+	applyDefaultKnowledgeDir,
 	bootstrapBioEnv,
 	type HostEnvDeps,
 	parseVmStatAvailableBytes,
@@ -131,5 +132,23 @@ describe("bootstrapBioEnv", () => {
 
 		const badManager = await bootstrapBioEnv({ envName: "bio-core", manager: "pip" as never }, { homeDir });
 		expect(badManager.ok).toBe(false);
+	});
+});
+
+describe("applyDefaultKnowledgeDir", () => {
+	it("does not pollute DRONE_KNOWLEDGE_DIR when PI_CODING_AGENT_DIR is explicitly set", () => {
+		const env: NodeJS.ProcessEnv = { PI_CODING_AGENT_DIR: "/tmp/isolated-agent" };
+		applyDefaultKnowledgeDir(env, "/Users/test/Library/Application Support/Drone");
+		expect(env.DRONE_KNOWLEDGE_DIR).toBeUndefined();
+	});
+
+	it("falls back to userData/knowledge when PI_CODING_AGENT_DIR is unset or blank", () => {
+		const env: NodeJS.ProcessEnv = { PI_CODING_AGENT_DIR: "   " };
+		applyDefaultKnowledgeDir(env, "/Users/test/Library/Application Support/Drone");
+		expect(env.DRONE_KNOWLEDGE_DIR).toBe(join("/Users/test/Library/Application Support/Drone", "knowledge"));
+
+		const explicit: NodeJS.ProcessEnv = { DRONE_KNOWLEDGE_DIR: "/custom/knowledge" };
+		applyDefaultKnowledgeDir(explicit, "/Users/test/Library/Application Support/Drone");
+		expect(explicit.DRONE_KNOWLEDGE_DIR).toBe("/custom/knowledge");
 	});
 });

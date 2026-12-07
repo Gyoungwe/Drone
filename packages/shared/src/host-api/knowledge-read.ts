@@ -99,6 +99,25 @@ export interface VaultRecentView {
 	groups: Record<string, VaultNoteView[]>;
 }
 
+export interface VaultSearchHitView {
+	path: string;
+	title: string;
+	kind: string;
+	hash: string;
+	text: string;
+	startLine: number;
+	endLine: number;
+}
+
+export interface VaultSearchResultView {
+	query: string;
+	revision: number;
+	bindingRevision: number;
+	coverage: string;
+	complete: boolean;
+	hits: VaultSearchHitView[];
+}
+
 export type VaultNoteReadView =
 	| { path: string; missing: true }
 	| {

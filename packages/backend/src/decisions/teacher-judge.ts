@@ -9,6 +9,7 @@ import {
 	type TeacherTrigger,
 } from "./corpus-store";
 import type { Decision } from "./decision-point";
+import { decisionEgress, egressFingerprint } from "./egress";
 import { DECISION_QUESTIONS, type DecisionQuestionId, type DecisionValue } from "./questions";
 import type { DecisionStore } from "./store";
 
@@ -201,7 +202,7 @@ export interface ExternalDecisionRecord {
 	readonly startedIso?: string;
 }
 
-/** Captures an external (extension-originated) decision into the corpus and schedules async teacher judge. */
+/** Records an external decision into `decision-trail.json` when enabled, and captures corpus/teacher if enabled. */
 export async function recordExternalCorpusEntry(params: {
 	readonly store: DecisionStore;
 	readonly corpus: DecisionCorpusStore;
@@ -212,8 +213,26 @@ export async function recordExternalCorpusEntry(params: {
 }): Promise<boolean> {
 	try {
 		const settings = await params.store.readSettings();
-		if (!settings.corpusCaptureEnabled) return false;
 		const { record } = params;
+		const startedIso = record.startedIso ?? new Date((params.now ?? Date.now)()).toISOString();
+		let recorded = false;
+		if (settings.enabled && Object.hasOwn(DECISION_QUESTIONS, record.question)) {
+			const egress = decisionEgress(record.question, record.input);
+			await params.store.append({
+				t: startedIso,
+				question: record.question,
+				source: record.jev.source,
+				...(record.jev.reason ? { reason: record.jev.reason } : {}),
+				verdicts: record.jev.verdicts,
+				latencyMs: 0,
+				sent: egressFingerprint(egress.context),
+				dropped: egress.dropped.length,
+				truncated: egress.truncated.length,
+				scrubbed: egress.scrubbed,
+			});
+			recorded = true;
+		}
+		if (!settings.corpusCaptureEnabled) return recorded;
 		const decision: Decision = {
 			traceId: record.traceId,
 			question: record.question,
@@ -226,7 +245,7 @@ export async function recordExternalCorpusEntry(params: {
 		await captureCorpusAndScheduleTeacher({
 			store: params.corpus,
 			traceId: record.traceId,
-			startedIso: record.startedIso ?? new Date((params.now ?? Date.now)()).toISOString(),
+			startedIso,
 			question: record.question,
 			input: record.input,
 			decision,
