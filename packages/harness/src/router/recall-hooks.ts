@@ -4,6 +4,11 @@ import type { ModelSettings } from "../models/settings.ts";
 import { contentText } from "../prompt/branch.ts";
 import { recallFromBranch } from "../recall/index.ts";
 import {
+	buildCandidateSlotMap,
+	emitBoolDecisionCorpus,
+	emitTurnOutcomeBackfills,
+} from "./recall-corpus-bridge.ts";
+import {
 	boolQuestion,
 	buildProjectTags,
 	doubleScrubRecall,
@@ -15,13 +20,12 @@ import {
 	type PreTurnRecallResult,
 	RECALL_CANDIDATES_CHANNEL,
 	RECALL_INJECT_MAX_CHARS,
-	RECALL_OUTCOME_CHANNEL,
 	type RecallCandidateItem,
 	type RecallCandidatesRequest,
-	type RecallOutcomeEvent,
 	type TurnRecallTrace,
 } from "./recall-types.ts";
 
+export { DECISION_CORPUS_CHANNEL, type DecisionCorpusEvent } from "./recall-corpus-bridge.ts";
 export type {
 	MemoryProposalEvent,
 	PreTurnRecallResult,
@@ -44,10 +48,16 @@ const RECALL_GATE_THRESHOLD = 0.7;
 const RECALL_RERANK_THRESHOLD = 0.65;
 const MEMORY_WRITE_THRESHOLD = 0.75;
 const RECALL_TIMEOUT_MS = 4_500;
+const CANDIDATES_TIMEOUT_MS = 1_500;
 const RERANK_MAX_CANDIDATES = 12;
 const RERANK_ITEM_MAX_CHARS = 200;
 const RERANK_TOTAL_MAX_CHARS = 2_800;
 const RERANK_TOP_K = 3;
+
+const resolveModelLabel = (settings: ModelSettings): string =>
+	settings.jev
+		? `${settings.jev.provider}/${settings.jev.resolvedModel ?? settings.jev.model}`
+		: "jev-latest";
 
 type BoolClassifier = (
 	state: Readonly<Record<string, string>>,
@@ -85,13 +95,14 @@ async function createBoolClassifier(
 	};
 }
 
-function collectCoarseCandidates(
+async function collectCoarseCandidates(
 	pi: ExtensionAPI,
 	branch: readonly unknown[],
 	query: string,
 	flags: { needVault: boolean; needSessionRecall: boolean; needTemporal: boolean },
-): { candidates: RecallCandidateItem[]; hasVault: boolean } {
+): Promise<{ candidates: RecallCandidateItem[]; hasVault: boolean }> {
 	const candidates: RecallCandidateItem[] = [];
+	const pending: Promise<unknown>[] = [];
 	let hasVault = false;
 	const req: RecallCandidatesRequest = {
 		v: 1,
@@ -104,11 +115,24 @@ function collectCoarseCandidates(
 		setHasVault: (value) => {
 			hasVault = value;
 		},
+		waitUntil: (promise) => {
+			pending.push(Promise.resolve(promise).catch(() => undefined));
+		},
 	};
 	try {
 		pi.events.emit(RECALL_CANDIDATES_CHANNEL, req);
 	} catch {
 		// Candidate provider errors degrade cleanly to branch-only recall.
+	}
+	if (pending.length > 0) {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		await Promise.race([
+			Promise.allSettled(pending),
+			new Promise<void>((resolve) => {
+				timer = setTimeout(resolve, CANDIDATES_TIMEOUT_MS);
+			}),
+		]);
+		if (timer) clearTimeout(timer);
 	}
 	if ((flags.needSessionRecall || flags.needTemporal) && candidates.length < RERANK_MAX_CANDIDATES) {
 		for (const [idx, hit] of recallFromBranch(
@@ -144,40 +168,57 @@ function formatBoundedRecallBlock(selected: readonly RecallCandidateItem[]): str
 }
 
 async function rerankCandidates(
+	pi: ExtensionAPI,
+	modelLabel: string,
 	classify: BoolClassifier | undefined,
 	enabled: boolean,
 	requestText: string,
 	candidates: readonly RecallCandidateItem[],
-): Promise<{ traceId?: string; selected: RecallCandidateItem[] }> {
+): Promise<{ traceId?: string; selected: RecallCandidateItem[]; candidateSlots?: Record<string, string> }> {
 	if (candidates.length === 0) return { selected: [] };
 	if (!classify || !enabled) return { selected: candidates.slice(0, RERANK_TOP_K) };
 	const capped = candidates.slice(0, RERANK_MAX_CANDIDATES);
 	const lines: string[] = [];
+	const included: RecallCandidateItem[] = [];
 	let total = 0;
 	for (const [i, item] of capped.entries()) {
 		const line = `c${i}[${doubleScrub(item.id, 40)}]: ${doubleScrub(item.summary, RERANK_ITEM_MAX_CHARS - 48)}`;
 		if (total + line.length + 1 > RERANK_TOTAL_MAX_CHARS) break;
 		lines.push(line);
+		included.push(item);
 		total += line.length + 1;
 	}
 	const questions = Object.fromEntries(
 		lines.map((_, i) => [`c${i}`, boolQuestion(`Is candidate c${i} relevant to the user's request?`)]),
 	);
 	const traceId = randomUUID();
-	const verdicts = await classify(
-		{ request: doubleScrub(requestText, 600), candidates: lines.join("\n") },
-		questions,
-	).catch(() => undefined);
-	if (!verdicts || Object.values(verdicts).some((v) => v.confidence < RECALL_RERANK_THRESHOLD)) {
-		return { traceId, selected: capped.slice(0, RERANK_TOP_K) };
+	const candidateSlots = buildCandidateSlotMap(included);
+	const scrubbedReq = doubleScrub(requestText, 600);
+	const candidatesText = lines.join("\n");
+	const verdicts = await classify({ request: scrubbedReq, candidates: candidatesText }, questions).catch(
+		() => undefined,
+	);
+	const lowConf = !verdicts || Object.values(verdicts).some((v) => v.confidence < RECALL_RERANK_THRESHOLD);
+	if (verdicts) {
+		emitBoolDecisionCorpus(pi, {
+			traceId,
+			question: "recall-rerank.v1",
+			modelLabel,
+			input: { request: scrubbedReq, candidates: candidatesText },
+			verdicts,
+			lowConf,
+			fallbackValues: Object.fromEntries(lines.map((_, i) => [`c${i}`, false])),
+			candidateSlots,
+		});
 	}
-	const selected = capped
+	if (lowConf) return { traceId, selected: capped.slice(0, RERANK_TOP_K), candidateSlots };
+	const selected = included
 		.map((item, idx) => ({ item, v: verdicts[`c${idx}`], idx }))
 		.filter((row) => row.v?.value === true)
 		.sort((a, b) => (b.v?.confidence ?? 0) - (a.v?.confidence ?? 0) || a.idx - b.idx)
 		.slice(0, RERANK_TOP_K)
 		.map((row) => row.item);
-	return { traceId, selected };
+	return { traceId, selected, candidateSlots };
 }
 
 /** Pre-turn recall-gate + recall-rerank pipeline (designed to run in parallel with turn routing via Promise.all). */
@@ -196,19 +237,31 @@ export async function runPreTurnRecall(
 	const classify =
 		classifierOverride ?? (await createBoolClassifier(ctx.modelRegistry, settings).catch(() => undefined));
 	if (!classify) return { projectTags, trace: emptyTrace };
+	const modelLabel = resolveModelLabel(settings);
 	const gateTraceId = randomUUID();
-	const probe = collectCoarseCandidates(pi, [], promptText, {
+	const probe = await collectCoarseCandidates(pi, [], promptText, {
 		needVault: false,
 		needSessionRecall: false,
 		needTemporal: false,
 	});
+	const scrubbedReq = doubleScrub(promptText, 1000);
 	const verdicts = await classify(
-		{ request: doubleScrub(promptText, 1000), projectTags, hasVault: String(probe.hasVault) },
+		{ request: scrubbedReq, projectTags, hasVault: String(probe.hasVault) },
 		GATE_QUESTIONS,
 	).catch(() => undefined);
-	if (!verdicts || Object.values(verdicts).some((v) => v.confidence < RECALL_GATE_THRESHOLD)) {
-		return { projectTags, trace: { ...emptyTrace, gateTraceId } };
+	const lowConf = !verdicts || Object.values(verdicts).some((v) => v.confidence < RECALL_GATE_THRESHOLD);
+	if (verdicts) {
+		emitBoolDecisionCorpus(pi, {
+			traceId: gateTraceId,
+			question: "recall-gate.v1",
+			modelLabel,
+			input: { request: scrubbedReq, projectTags, hasVault: probe.hasVault },
+			verdicts,
+			lowConf,
+			fallbackValues: { needVault: false, needSessionRecall: false, needTemporal: false },
+		});
 	}
+	if (lowConf) return { projectTags, trace: { ...emptyTrace, gateTraceId } };
 	const flags = {
 		needVault: verdicts.needVault?.value === true,
 		needSessionRecall: verdicts.needSessionRecall?.value === true,
@@ -217,8 +270,10 @@ export async function runPreTurnRecall(
 	if (!flags.needVault && !flags.needSessionRecall && !flags.needTemporal) {
 		return { projectTags, trace: { ...emptyTrace, gateTraceId } };
 	}
-	const { candidates } = collectCoarseCandidates(pi, branch, promptText, flags);
+	const { candidates } = await collectCoarseCandidates(pi, branch, promptText, flags);
 	const reranked = await rerankCandidates(
+		pi,
+		modelLabel,
 		classify,
 		settings.jev?.recallRerank !== false,
 		promptText,
@@ -231,6 +286,7 @@ export async function runPreTurnRecall(
 			gateTraceId,
 			rerankTraceId: reranked.traceId,
 			injectedCandidates: reranked.selected,
+			...(reranked.candidateSlots ? { rerankCandidateSlots: reranked.candidateSlots } : {}),
 			userPrompt: emptyTrace.userPrompt,
 		},
 	};
@@ -263,40 +319,8 @@ function inspectTurnMessages(messages: readonly unknown[]) {
 		toolsUsed: [...tools],
 		calledKnowledgeSearch: tools.has("knowledge_search"),
 		calledHarnessRecall: tools.has("harness_recall"),
+		calledTemporalRecall: tools.has("harness_recall"),
 	};
-}
-
-function emitOutcomeBackfills(
-	pi: ExtensionAPI,
-	trace: TurnRecallTrace,
-	turn: ReturnType<typeof inspectTurnMessages>,
-): void {
-	if (trace.gateTraceId) {
-		pi.events.emit(RECALL_OUTCOME_CHANNEL, {
-			v: 1,
-			traceId: trace.gateTraceId,
-			question: "recall-gate.v1",
-			licenseTier: "user-outcome",
-			calledKnowledgeSearch: turn.calledKnowledgeSearch,
-			calledHarnessRecall: turn.calledHarnessRecall,
-		} satisfies RecallOutcomeEvent);
-	}
-	if (trace.rerankTraceId && trace.injectedCandidates.length > 0) {
-		const cited = trace.injectedCandidates
-			.filter((c) =>
-				[c.path, c.title, c.id]
-					.filter((v): v is string => Boolean(v && v.length >= 3))
-					.some((k) => turn.assistantSearchLower.includes(k.toLowerCase())),
-			)
-			.map((c) => doubleScrub(c.path ?? c.title ?? c.id, 160));
-		pi.events.emit(RECALL_OUTCOME_CHANNEL, {
-			v: 1,
-			traceId: trace.rerankTraceId,
-			question: "recall-rerank.v1",
-			licenseTier: "user-outcome",
-			citedCandidates: cited,
-		} satisfies RecallOutcomeEvent);
-	}
 }
 
 export async function runPostTurnRecallAndMemoryGate(
@@ -310,7 +334,7 @@ export async function runPostTurnRecallAndMemoryGate(
 	try {
 		const turn = inspectTurnMessages(messages);
 		try {
-			emitOutcomeBackfills(pi, trace, turn);
+			emitTurnOutcomeBackfills(pi, trace, turn);
 		} catch {
 			// Listener errors on outcome backfill must never prevent memory gate or throw.
 		}
@@ -318,19 +342,32 @@ export async function runPostTurnRecallAndMemoryGate(
 		const classify =
 			classifierOverride ?? (await createBoolClassifier(ctx.modelRegistry, settings).catch(() => undefined));
 		if (!classify) return;
+		const toolsUsedText = doubleScrub(turn.toolsUsed.join(", "), 200);
 		const verdicts = await classify(
-			{
-				userSummary: trace.userPrompt,
-				assistantSummary: turn.assistantSummary,
-				toolsUsed: doubleScrub(turn.toolsUsed.join(", "), 200),
-			},
+			{ userSummary: trace.userPrompt, assistantSummary: turn.assistantSummary, toolsUsed: toolsUsedText },
 			MEMORY_QUESTIONS,
 		).catch(() => undefined);
-		if (!verdicts || Object.values(verdicts).some((v) => v.confidence < MEMORY_WRITE_THRESHOLD)) return;
+		if (!verdicts) return;
+		const proposalTraceId = randomUUID();
+		const lowConf = Object.values(verdicts).some((v) => v.confidence < MEMORY_WRITE_THRESHOLD);
+		emitBoolDecisionCorpus(pi, {
+			traceId: proposalTraceId,
+			question: "memory-write-gate.v1",
+			modelLabel: resolveModelLabel(settings),
+			input: {
+				userSummary: trace.userPrompt,
+				assistantSummary: turn.assistantSummary,
+				toolsUsed: toolsUsedText,
+			},
+			verdicts,
+			lowConf,
+			fallbackValues: { worthMemory: false, worthVault: false },
+		});
+		if (lowConf) return;
 		const worthMemory = verdicts.worthMemory?.value === true;
 		const worthVault = verdicts.worthVault?.value === true;
 		if (!worthMemory && !worthVault) return;
-		const proposal: MemoryProposalEvent = { v: 1, traceId: randomUUID(), worthMemory, worthVault };
+		const proposal: MemoryProposalEvent = { v: 1, traceId: proposalTraceId, worthMemory, worthVault };
 		pi.appendEntry(MEMORY_PROPOSAL_ENTRY, proposal);
 		pi.events.emit(MEMORY_PROPOSAL_CHANNEL, proposal);
 	} catch {

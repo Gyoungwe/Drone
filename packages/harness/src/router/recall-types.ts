@@ -26,7 +26,11 @@ export interface RecallCandidatesRequest {
 	readonly limit: number;
 	add(items: readonly RecallCandidateItem[]): void;
 	setHasVault?(hasVault: boolean): void;
+	/** Optional async provider registration; host listeners may pass a promise resolved within timeout. */
+	waitUntil?(promise: Promise<unknown>): void;
 }
+
+export type OutcomeUserAction = "accepted" | "edited" | "rejected" | "overridden" | "ignored" | "dismissed";
 
 export interface RecallOutcomeEvent {
 	readonly v: 1;
@@ -35,8 +39,11 @@ export interface RecallOutcomeEvent {
 	readonly licenseTier: "user-outcome";
 	readonly calledKnowledgeSearch?: boolean;
 	readonly calledHarnessRecall?: boolean;
+	readonly calledTemporalRecall?: boolean;
 	readonly citedCandidates?: readonly string[];
-	readonly userAction?: "accepted" | "edited" | "rejected" | "overridden" | "ignored" | null;
+	readonly candidateSlots?: Readonly<Record<string, string>>;
+	readonly userAction?: OutcomeUserAction | null;
+	readonly targetRoute?: string;
 }
 
 export interface MemoryProposalEvent {
@@ -52,6 +59,7 @@ export interface TurnRecallTrace {
 	readonly dispatchTraceId?: string;
 	readonly suggestedBot?: string;
 	readonly injectedCandidates: readonly RecallCandidateItem[];
+	readonly rerankCandidateSlots?: Readonly<Record<string, string>>;
 	readonly userPrompt: string;
 }
 

@@ -20,6 +20,7 @@ import type { Model } from "@earendil-works/pi-ai";
 import { BotHostRuntime } from "./bots/host-runtime";
 import { createDecisionPoint } from "./decisions/decision-point";
 import { createDecisionLandings, type DecisionLandings } from "./decisions/landings";
+import { createTeacherRunner } from "./decisions/teacher-runner-factory";
 import { buildDiagnostics, type DiagnosticsOptions } from "./diagnostics";
 import { HarnessHost, packagedExtensionRoots } from "./extensions/harness-host";
 import { PI_BOTS_EVENTS } from "./extensions/pi-bots-host";
@@ -96,7 +97,13 @@ export class SessionService {
 	readonly trustHandlers = new Set<(req: TrustRequest) => void>();
 	readonly loginHandlers = new Set<(payload: LoginEventPayload) => void>();
 	readonly mcpHandlers = new Set<(cwd: string, status: McpStatus) => void>();
-	readonly decisionModel = createDecisionPoint({ agentDir: () => getAgentDir() });
+	readonly decisionModel = createDecisionPoint({
+		agentDir: () => getAgentDir(),
+		teacherRunner: createTeacherRunner({
+			getActiveModel: () => this.registry.list().find((entry) => entry.session.model)?.session.model,
+			getModelRuntime: () => this.getModelRuntime(),
+		}),
+	});
 	readonly landings: DecisionLandings = createDecisionLandings(this.decisionModel);
 	readonly activeEventBuses = new Set<EventBus>();
 	onPiBotsWaitChanged?: (payload: Record<string, unknown>) => void;
@@ -166,6 +173,7 @@ export class SessionService {
 			agentDir: () => getAgentDir(),
 			keyProtector: () => this.options.hostKeyProtector,
 		});
+		this.harness.setDecisionModel(this.decisionModel);
 		this.bots = new BotHostRuntime({
 			bundled: () => this.options.bundledBots,
 			keyProtector: () => this.options.hostKeyProtector,

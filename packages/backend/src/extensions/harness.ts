@@ -1,8 +1,11 @@
+import type { DecisionPoint } from "../decisions/decision-point";
 import { createLogger } from "../log";
 import type { ExtensionAPI, ExtensionContext, InlineExtension, ToolDefinition } from "../session-engine/sdk";
 import type { HostCredentialVault } from "./credential-vault";
+import { attachHarnessDecisionBridge, type PendingMemoryProposal } from "./harness-decision-bridge";
 import type { EventBus, HostEventHub } from "./host-events";
 import { attachJevHostAwareness, type JevHostDecisionModel } from "./jev-host-awareness";
+import type { KnowledgeReader } from "./knowledge-reader";
 
 const log = createLogger("harness");
 
@@ -27,8 +30,13 @@ export interface HarnessDeps {
 	readonly onMemoryChanged?: (sessionId: string, cwd: string, change: MemoryChange) => void;
 	/** Host tools offered to extensions (`compute_rerun`, `compute_sandbox_run`); main sessions only. */
 	readonly tools?: readonly ToolDefinition[];
-	/** Read-only Jev settings & probe port for main-session host awareness. */
-	readonly decisionModel?: JevHostDecisionModel;
+	/** Read-only Jev settings & probe port plus optional corpus/outcome capture for main sessions. */
+	readonly decisionModel?: JevHostDecisionModel &
+		Partial<Pick<DecisionPoint, "recordExternalDecision" | "recordOutcome">>;
+	/** Read-only Vault query port for bounded recall coarse candidate retrieval. */
+	readonly knowledge?: Pick<KnowledgeReader, "query">;
+	/** Non-mutating sink for memory/vault write proposals emitted at agent_end. */
+	readonly onMemoryProposal?: (proposal: PendingMemoryProposal) => void;
 }
 
 type Payload = Record<string, unknown>;
@@ -119,7 +127,17 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 				detach = [
 					...credentialListeners(bus, deps),
 					...memoryListeners(bus, deps, session),
-					...(kind === "main" ? [deps.hostEvents.attach(session.id, session.cwd, bus)] : []),
+					...(kind === "main"
+						? [
+								deps.hostEvents.attach(session.id, session.cwd, bus),
+								attachHarnessDecisionBridge(bus, session.id, session.cwd, {
+									decisionModel: deps.decisionModel,
+									knowledge: deps.knowledge,
+									onMemoryProposal: deps.onMemoryProposal,
+									...(ctx.hasUI ? { notifyProposal: (msg) => ctx.ui.notify(msg, "info") } : {}),
+								}),
+							]
+						: []),
 				];
 			});
 			pi.on("agent_end", (_event, ctx: ExtensionContext) => {

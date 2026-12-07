@@ -11,6 +11,19 @@ const DOMAIN_TO_BOT_ROUTE: Readonly<Record<string, BotDispatchRoute>> = {
 	"writing-review": { botId: "review", playbook: "result-review" },
 };
 
+export const AVAILABLE_BOT_ROUTES = Object.values(DOMAIN_TO_BOT_ROUTE)
+	.map((r) => `${r.botId}/${r.playbook}`)
+	.join(", ");
+
+/** Maps routed capability domain IDs to a canonical `botId/playbook` route string, or `"none"`. */
+export function domainToBotRoute(domains: readonly string[]): string {
+	for (const domain of domains) {
+		const route = DOMAIN_TO_BOT_ROUTE[domain];
+		if (route) return `${route.botId}/${route.playbook}`;
+	}
+	return "none";
+}
+
 /** Returns a short advisory suggestion when routed domains match a specialist bot playbook. */
 export function botDispatchSuggestion(domains: readonly string[], confidence?: number): string | undefined {
 	for (const domain of domains) {

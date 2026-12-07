@@ -1,4 +1,7 @@
 import { join } from "node:path";
+import type { CorpusOutcome } from "../decisions/corpus-store";
+import type { DecisionPoint } from "../decisions/decision-point";
+import type { DecisionQuestionId } from "../decisions/questions";
 import { createLogger } from "../log";
 import type { ToolDefinition } from "../session-engine/sdk";
 import { droneDir } from "../storage/drone-dir";
@@ -6,6 +9,7 @@ import type { KeyProtector } from "../storage/host-signing-key";
 import { type BundledExtensionPackage, readBundledExtensions } from "./bundled";
 import { HostCredentialVault } from "./credential-vault";
 import type { HarnessDeps } from "./harness";
+import { MemoryProposalQueue, type PendingMemoryProposal } from "./harness-decision-bridge";
 import { HostEventHub } from "./host-events";
 import type { JevHostDecisionModel } from "./jev-host-awareness";
 import { KnowledgeReader } from "./knowledge-reader";
@@ -41,8 +45,11 @@ export class HarnessHost {
 	/** pi-bots read-only store subpath (roster, handoffs, runs, items, waits). */
 	readonly piBots = new PiBotsStoreLoader(() => this.bundled().find((pkg) => pkg.key === "pi-bots"));
 	private readonly receipts: MemoryReceiptLedger;
+	private readonly memoryProposals = new MemoryProposalQueue();
 	private tools: readonly ToolDefinition[] = [];
-	private decisionModel: JevHostDecisionModel | undefined;
+	private decisionModel:
+		| (JevHostDecisionModel & Partial<Pick<DecisionPoint, "recordExternalDecision" | "recordOutcome">>)
+		| undefined;
 	private packages: BundledExtensionPackage[] | undefined;
 
 	constructor(private readonly options: HarnessHostOptions) {
@@ -66,8 +73,25 @@ export class HarnessHost {
 		this.tools = tools;
 	}
 
-	setDecisionModel(decisionModel: JevHostDecisionModel): void {
+	setDecisionModel(
+		decisionModel: JevHostDecisionModel &
+			Partial<Pick<DecisionPoint, "recordExternalDecision" | "recordOutcome">>,
+	): void {
 		this.decisionModel = decisionModel;
+	}
+
+	listPendingMemoryProposals(): readonly PendingMemoryProposal[] {
+		return this.memoryProposals.list();
+	}
+
+	async resolveDecisionOutcome(
+		question: DecisionQuestionId,
+		traceId: string,
+		outcome: Omit<CorpusOutcome, "licenseTier">,
+	): Promise<boolean> {
+		if (question === "memory-write-gate.v1") this.memoryProposals.remove(traceId);
+		if (!this.decisionModel?.recordOutcome) return false;
+		return this.decisionModel.recordOutcome(question, traceId, outcome);
 	}
 
 	deps(): HarnessDeps {
@@ -75,7 +99,11 @@ export class HarnessHost {
 			credentials: this.credentials,
 			hostEvents: this.hostEvents,
 			tools: this.tools,
+			knowledge: this.knowledge,
 			...(this.decisionModel ? { decisionModel: this.decisionModel } : {}),
+			onMemoryProposal: (proposal) => {
+				this.memoryProposals.add(proposal);
+			},
 			onMemoryChanged: (sessionId, cwd, change) => {
 				void this.receipts
 					.record(sessionId, cwd, change)

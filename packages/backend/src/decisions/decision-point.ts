@@ -33,7 +33,9 @@ import {
 } from "./store";
 import {
 	captureCorpusAndScheduleTeacher,
+	type ExternalDecisionRecord,
 	recordBehaviorOutcome,
+	recordExternalCorpusEntry,
 	type TeacherModelRunner,
 } from "./teacher-judge";
 
@@ -72,6 +74,7 @@ export interface DecisionModelServicePort {
 
 export interface DecisionPoint extends DecisionModelServicePort {
 	decide(request: DecisionRequest): Promise<Decision>;
+	recordExternalDecision(record: ExternalDecisionRecord): Promise<boolean>;
 	recordOutcome(
 		question: DecisionQuestionId,
 		traceId: string,
@@ -359,6 +362,15 @@ export function createDecisionPoint(deps: DecisionPointDeps): DecisionPoint {
 		}));
 	return {
 		decide: async (request) => (await judge(deps, store, corpus, breaker, keyEpoch, request, false)).decision,
+		recordExternalDecision: (record) =>
+			recordExternalCorpusEntry({
+				store,
+				corpus,
+				record,
+				now: deps.now,
+				teacherRunner: deps.teacherRunner,
+				teacherRng: deps.teacherRng,
+			}),
 		recordOutcome: (question, traceId, outcome) => recordBehaviorOutcome(corpus, question, traceId, outcome),
 		getCorpusStats: () => corpus.getStats(),
 		exportCorpus: (mode, destPath) => corpus.exportToFile(mode, destPath),

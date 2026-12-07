@@ -109,6 +109,8 @@ export { EXPANDED_ENTRY, type ExpandedRecord } from "./router/expand.ts";
 export { HINT_MESSAGE, HINT_THRESHOLD, registerRouter } from "./router/extension.ts";
 export {
 	buildProjectTags,
+	DECISION_CORPUS_CHANNEL,
+	type DecisionCorpusEvent,
 	MEMORY_PROPOSAL_CHANNEL,
 	MEMORY_PROPOSAL_ENTRY,
 	type MemoryProposalEvent,

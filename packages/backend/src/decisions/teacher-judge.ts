@@ -1,3 +1,4 @@
+import type { DecisionFallbackReason } from "@drone/shared";
 import {
 	type CorpusLicenseTier,
 	type CorpusOutcome,
@@ -9,6 +10,7 @@ import {
 } from "./corpus-store";
 import type { Decision } from "./decision-point";
 import { DECISION_QUESTIONS, type DecisionQuestionId, type DecisionValue } from "./questions";
+import type { DecisionStore } from "./store";
 
 export const GRAY_ZONE_MIN_CONFIDENCE = 0.45;
 export const SHADOW_SAMPLE_RATE = 0.1;
@@ -185,10 +187,60 @@ export async function recordBehaviorOutcome(
 	});
 }
 
-/**
- * Persists a scrubbed corpus entry and schedules async teacher judgment when triggered.
- * Teacher execution is strictly fire-and-forget and errors are absorbed so the hot path never fails.
- */
+export interface ExternalDecisionRecord {
+	readonly traceId: string;
+	readonly question: DecisionQuestionId;
+	readonly input: Readonly<Record<string, unknown>>;
+	readonly jev: {
+		readonly model: string;
+		readonly source: "model" | "fallback";
+		readonly reason?: DecisionFallbackReason;
+		readonly verdicts: Readonly<Record<string, readonly [DecisionValue, number | null]>>;
+	};
+	readonly rawMinConfidence?: number;
+	readonly startedIso?: string;
+}
+
+/** Captures an external (extension-originated) decision into the corpus and schedules async teacher judge. */
+export async function recordExternalCorpusEntry(params: {
+	readonly store: DecisionStore;
+	readonly corpus: DecisionCorpusStore;
+	readonly record: ExternalDecisionRecord;
+	readonly now?: () => number;
+	readonly teacherRunner?: TeacherModelRunner;
+	readonly teacherRng?: () => number;
+}): Promise<boolean> {
+	try {
+		const settings = await params.store.readSettings();
+		if (!settings.corpusCaptureEnabled) return false;
+		const { record } = params;
+		const decision: Decision = {
+			traceId: record.traceId,
+			question: record.question,
+			source: record.jev.source,
+			...(record.jev.reason ? { reason: record.jev.reason } : {}),
+			verdicts: Object.fromEntries(
+				Object.entries(record.jev.verdicts).map(([k, [value, confidence]]) => [k, { value, confidence }]),
+			),
+		};
+		await captureCorpusAndScheduleTeacher({
+			store: params.corpus,
+			traceId: record.traceId,
+			startedIso: record.startedIso ?? new Date((params.now ?? Date.now)()).toISOString(),
+			question: record.question,
+			input: record.input,
+			decision,
+			modelLabel: record.jev.model,
+			verdicts: record.jev.verdicts,
+			rawMinConfidence: record.rawMinConfidence,
+			teacherRunner: params.teacherRunner,
+			teacherRng: params.teacherRng,
+		});
+		return true;
+	} catch {
+		return false;
+	}
+}
 export async function captureCorpusAndScheduleTeacher(params: {
 	readonly store: DecisionCorpusStore;
 	readonly traceId: string;
