@@ -148,7 +148,8 @@ describe("createResearchSkillUpdater check and install", () => {
 		});
 		const event = await updater.checkUpdates();
 		expect(event.phase).toBe("available");
-		expect(calls).toHaveLength(10);
+		expect(calls).toHaveLength(8);
+		expect(calls.some((url) => url.includes("anthropics/skills"))).toBe(false);
 		expect(calls[1]).toContain("commits/main.atom");
 	});
 
@@ -232,7 +233,7 @@ describe("createResearchSkillUpdater safety and rollback", () => {
 		expect(failed.phase).toBe("error");
 		if (failed.phase === "error") expect(failed.message).toContain("non-regular file refused");
 		const afterRollback = readInstalledResearchSkills(agentDir);
-		expect(afterRollback.nature?.commit).toBe(NATURE_V1);
+		expect(afterRollback.nature?.commit).toBe(NATURE_V2);
 		expect(afterRollback.scientific?.commit).toBe(SCI_V1);
 	});
 });

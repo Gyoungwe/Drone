@@ -126,6 +126,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		traces: service.traces,
 		packageVersions,
 		...(options.isBuiltinPackage ? { isBuiltinPackage: options.isBuiltinPackage } : {}),
+		...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
 	});
 	service.projectLoader = new ProjectResourceLoader({
 		trustStore: service.projectTrust.store,

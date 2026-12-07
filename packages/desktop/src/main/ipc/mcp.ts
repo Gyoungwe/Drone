@@ -2,6 +2,7 @@ import type { BackendServices } from "@drone/backend";
 import { installMcpManifest, previewMcpManifest } from "@drone/backend";
 import { McpContract } from "@drone/shared";
 import { shell } from "electron";
+import { systemFetch } from "../system-fetch";
 import { bindContract, type ContractImplementation } from "./bind-contract";
 import { assertMainFrame } from "./caller-guard";
 
@@ -27,8 +28,8 @@ export function registerMcpIpc(services: Pick<BackendServices, "mcp">): void {
 				return Promise.reject(new Error("MCP preset service unavailable"));
 			return mcp.addPreset(id);
 		},
-		previewManifest: (url) => previewMcpManifest(url, { mcp }),
-		addFromManifest: (url, sha256) => installMcpManifest(url, sha256, { mcp }),
+		previewManifest: (url) => previewMcpManifest(url, { mcp, fetcher: systemFetch }),
+		addFromManifest: (url, sha256) => installMcpManifest(url, sha256, { mcp, fetcher: systemFetch }),
 		removeServer: (...args) => {
 			if (typeof mcp.removeServer !== "function")
 				return Promise.reject(new Error("MCP remove service unavailable"));

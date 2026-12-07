@@ -75,6 +75,8 @@ export interface PackageServiceDependencies {
 	isBuiltinPackage?: (name: string) => boolean;
 	/** git / local-path third-party packages (owner decision 2026-12-02). */
 	sourceInstaller?: PackageSourceInstaller;
+	/** Custom fetch implementation (e.g. Electron net.fetch for system proxy support). */
+	fetchImpl?: typeof fetch;
 }
 
 export interface PackageServicePort {
@@ -106,7 +108,7 @@ export class PackageService implements PackageServicePort {
 		type?: CatalogPackageType | "",
 		page?: number,
 	): Promise<CatalogSearchResult> {
-		return fetchPackageCatalog({ query, type: type || undefined, page });
+		return fetchPackageCatalog({ query, type: type || undefined, page }, this.deps.fetchImpl);
 	}
 
 	async listConfiguredPackages(): Promise<ConfiguredPackageInfo[]> {

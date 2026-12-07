@@ -112,32 +112,40 @@ function BuiltinPackActions({ group }: { group: SkillRepoGroup }) {
 			.finally(() => setLocalBusy(null));
 	};
 
+	const checking = localBusy === "check" || pack?.busyPhase === "checking";
+	const downloading = pack?.busyPhase === "downloading";
+	const updateLabel = downloading
+		? isZh
+			? `更新中 ${pack?.percent ?? 0}%`
+			: `Updating ${pack?.percent ?? 0}%`
+		: localBusy === "update"
+			? isZh
+				? "更新中…"
+				: "Updating…"
+			: installed
+				? isZh
+					? "更新"
+					: "Update"
+				: isZh
+					? "安装"
+					: "Install";
+
 	return (
 		<>
 			<V2Button
 				size="sm"
 				disabled={busy}
-				onClick={() => run("check", () => useResearchSkillUpdateStore.getState().check())}
+				onClick={() => run("check", () => useResearchSkillUpdateStore.getState().check(pack?.id))}
 			>
-				{localBusy === "check" ? (isZh ? "检查中…" : "Checking…") : isZh ? "检查更新" : "Check updates"}
+				{checking ? (isZh ? "检查中…" : "Checking…") : isZh ? "检查更新" : "Check updates"}
 			</V2Button>
 			<V2Button
 				size="sm"
 				variant={!installed || updateAvailable ? "primary" : "secondary"}
 				disabled={busy}
-				onClick={() => run("update", () => useResearchSkillUpdateStore.getState().update())}
+				onClick={() => run("update", () => useResearchSkillUpdateStore.getState().update(pack?.id))}
 			>
-				{localBusy === "update"
-					? isZh
-						? "更新中…"
-						: "Updating…"
-					: installed
-						? isZh
-							? "更新"
-							: "Update"
-						: isZh
-							? "安装"
-							: "Install"}
+				{updateLabel}
 			</V2Button>
 		</>
 	);

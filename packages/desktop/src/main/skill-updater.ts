@@ -7,6 +7,7 @@ import { hasAsciiControlChars, type ParsedGitHubRepo, parseGitHubSkillRepoUrl } 
 import type { UpdateInstalledSkillInput, UpdateInstalledSkillResult } from "@drone/shared";
 import { extractSafeTarGz } from "@gyoungwe/drone-harness/research-skills";
 import { isWithin } from "./skill-repository-sources";
+import { systemFetch } from "./system-fetch";
 
 export { parseGitHubSkillRepoUrl } from "@drone/backend";
 
@@ -224,7 +225,7 @@ export async function updateInstalledSkill(
 		const tarball = join(workDir, "archive.tar.gz");
 		const extractDir = join(workDir, "extract");
 		await fsp.mkdir(extractDir, { recursive: true });
-		await downloadTarball(parsed, tarball, deps?.fetchImpl ?? fetch);
+		await downloadTarball(parsed, tarball, deps?.fetchImpl ?? systemFetch);
 		await extractSafeTarGz(tarball, extractDir, { maxExtractedBytes: MAX_BYTES });
 		const keys = [...new Set([input.name, basename(targetDir)])];
 		const sourceDir = await locateSourceDir(

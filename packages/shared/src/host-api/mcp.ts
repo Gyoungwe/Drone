@@ -1,8 +1,13 @@
 import { type Static, Type } from "typebox";
 import type { McpConfigSnapshot, McpPreset, McpStatus, McpStatusEvent } from "../mcp";
 import type { McpDiagnostic } from "../mcp-external";
+import { MCP_PRESETS } from "../mcp-presets";
 import { Sha256Schema } from "./common-schemas";
 import { defineDomain } from "./define";
+
+const McpPresetIdSchema = Type.Unsafe<McpPreset["id"]>(
+	Type.Union(MCP_PRESETS.map((preset) => Type.Literal(preset.id))),
+);
 
 const OptionalCwdArgs = Type.Union([
 	Type.Tuple([]),
@@ -163,18 +168,7 @@ export const McpContract = defineDomain("mcp", {
 			result: Type.Void(),
 		},
 		addPreset: {
-			args: Type.Tuple([
-				Type.Union([
-					Type.Literal("playwright"),
-					Type.Literal("playwright-chrome"),
-					Type.Literal("mcp-fetch"),
-					Type.Literal("mcp-filesystem"),
-					Type.Literal("mcp-memory"),
-					Type.Literal("mcp-git"),
-					Type.Literal("mcp-sequential-thinking"),
-					Type.Literal("mcp-time"),
-				]),
-			]),
+			args: Type.Tuple([McpPresetIdSchema]),
 			result: Type.Unsafe<McpConfigSnapshot>(ConfigSchema),
 		},
 		/** Download and validate an MCP manifest (https, 64 KiB) without changing configuration. */

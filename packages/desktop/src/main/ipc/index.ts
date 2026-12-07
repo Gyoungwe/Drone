@@ -16,7 +16,7 @@ import {
 } from "@drone/shared";
 import { BrowserWindow } from "electron";
 import { broadcastToMobileGateway } from "../mobile-gateway/bootstrap";
-import { onResearchSkillUpdateState } from "../research-skill-updater";
+import { onResearchSkillUpdateState, setResearchSkillReloadHandler } from "../research-skill-updater";
 import { onUpdateState } from "../updater";
 import { registerAppIpc } from "./app";
 import { registerBackgroundJobsIpc } from "./background-jobs";
@@ -77,6 +77,11 @@ export function registerIpc(backendServices: BackendServices): void {
 	onUpdateState((state) => {
 		sendToRenderer(channelOf(AppContract, "updateEvent"), state);
 	});
+	setResearchSkillReloadHandler(
+		backendServices.sessions.reloadMcpSessions
+			? () => backendServices.sessions.reloadMcpSessions?.() ?? Promise.resolve()
+			: null,
+	);
 	onResearchSkillUpdateState((state) => {
 		sendToRenderer(channelOf(AppContract, "researchSkillUpdateEvent"), state);
 	});

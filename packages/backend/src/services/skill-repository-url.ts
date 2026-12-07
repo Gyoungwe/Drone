@@ -115,6 +115,19 @@ function resolveFromOfficialPacks(
 	name: string,
 	paths: readonly string[],
 ): ResolvedSkillRepository | undefined {
+	for (const candidate of paths) {
+		const normalizedPath = candidate.replaceAll("\\", "/");
+		const packMatch = normalizedPath.match(/\/skills\/research-packs\/([^/]+)\/(.+)$/u);
+		if (packMatch?.[1]) {
+			const packEntry = RESEARCH_SKILL_SOURCES.find((entry) => entry.id === packMatch[1]);
+			if (packEntry) {
+				return {
+					repository: `https://github.com/${packEntry.repository}`,
+					...(packMatch[2] ? { path: packMatch[2] } : {}),
+				};
+			}
+		}
+	}
 	const profile = researchSkillProfile(name);
 	if (profile) {
 		const sourceEntry = RESEARCH_SKILL_SOURCES.find((entry) => entry.id === profile.source);

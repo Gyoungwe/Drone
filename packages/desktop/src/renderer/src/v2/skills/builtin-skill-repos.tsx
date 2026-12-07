@@ -1,4 +1,5 @@
 import {
+	type BuiltinResearchSkillSource,
 	RESEARCH_SKILL_SOURCES,
 	type ResearchSkillUpdatePack,
 	type ResearchSkillUpdateState,
@@ -19,10 +20,17 @@ const REPO_DISPLAY_NAMES: Readonly<Record<string, string>> = {
 };
 
 export interface BuiltinPackMeta {
-	id: string;
+	id: BuiltinResearchSkillSource;
 	installed: boolean;
 	updateAvailable: boolean;
 	busy: boolean;
+	busyPhase?: "checking" | "downloading";
+	percent?: number;
+}
+
+function isPackActive(packId: BuiltinResearchSkillSource, state: ResearchSkillUpdateState | null): boolean {
+	if (!state || (state.phase !== "checking" && state.phase !== "downloading")) return false;
+	return !state.activePackId || state.activePackId === packId;
 }
 
 function defaultPacks(): ResearchSkillUpdatePack[] {
@@ -40,10 +48,10 @@ function packDescription(
 	language: Language,
 ): string {
 	const isZh = language === "zh";
-	if (state?.phase === "checking") {
+	if (state?.phase === "checking" && isPackActive(pack.id, state)) {
 		return isZh ? "正在检查上游仓库更新…" : "Checking upstream repository…";
 	}
-	if (state?.phase === "downloading") {
+	if (state?.phase === "downloading" && isPackActive(pack.id, state)) {
 		return isZh
 			? `正在按需下载并安装（${state.percent}%）…`
 			: `Downloading and installing (${state.percent}%)…`;
@@ -60,10 +68,6 @@ function packDescription(
 		: "Not downloaded · Click Install to write into ~/.pi/agent/skills";
 }
 
-function isHiddenPackError(message: string): boolean {
-	return /anthropic-office/i.test(message);
-}
-
 /** 将真实上游科研技能仓库（Nature Skills、K-Dense 等）转为与普通技能同级的列表项，彻底去掉顶部独立横幅。 */
 export function useBuiltinSkillRepoItems(
 	language: Language,
@@ -71,6 +75,9 @@ export function useBuiltinSkillRepoItems(
 ): { items: CapItem[]; error: string | null } {
 	const state = useResearchSkillUpdateStore((s) => s.state);
 	const prevPhase = useRef<ResearchSkillUpdateState["phase"] | null>(null);
+	const prevError = useRef<string | null>(null);
+	const onInstalledRef = useRef(onInstalled);
+	onInstalledRef.current = onInstalled;
 
 	useEffect(() => {
 		void useResearchSkillUpdateStore
@@ -81,14 +88,19 @@ export function useBuiltinSkillRepoItems(
 
 	useEffect(() => {
 		if (state?.phase === "ready" && prevPhase.current !== "ready") {
-			onInstalled();
+			onInstalledRef.current();
+		}
+		if (state?.phase === "error" && state.message && prevError.current !== state.message) {
+			reportFailure(state.message);
+			prevError.current = state.message;
+		} else if (state?.phase !== "error") {
+			prevError.current = null;
 		}
 		prevPhase.current = state?.phase ?? null;
-	}, [state?.phase, onInstalled]);
+	}, [state]);
 
 	const items = useMemo<CapItem[]>(() => {
 		const rawPacks = state?.packs && state.packs.length > 0 ? state.packs : defaultPacks();
-		const busy = state?.phase === "checking" || state?.phase === "downloading";
 		const isZh = language === "zh";
 		return rawPacks
 			.filter((pack) => !HIDDEN_PACK_IDS.has(pack.id))
@@ -98,6 +110,10 @@ export function useBuiltinSkillRepoItems(
 				const updateAvailable = hasPerPackFlag
 					? Boolean(pack.updateAvailable)
 					: Boolean(pack.updateAvailable || state?.phase === "available");
+				const active = isPackActive(pack.id, state);
+				const busyPhase =
+					active && (state?.phase === "checking" || state?.phase === "downloading") ? state.phase : undefined;
+				const percent = active && state?.phase === "downloading" ? state.percent : undefined;
 				const repo =
 					pack.repository ?? RESEARCH_SKILL_SOURCES.find((src) => src.id === pack.id)?.repository ?? pack.id;
 				const repoUrl = `https://github.com/${repo}`;
@@ -117,13 +133,15 @@ export function useBuiltinSkillRepoItems(
 						id: pack.id,
 						installed,
 						updateAvailable,
-						busy,
+						busy: active,
+						...(busyPhase ? { busyPhase } : {}),
+						...(percent !== undefined ? { percent } : {}),
 					},
 				};
 			});
 	}, [state, language]);
 
-	const error = state?.phase === "error" && !isHiddenPackError(state.message) ? state.message : null;
+	const error = state?.phase === "error" ? state.message : null;
 	return { items, error };
 }
 
@@ -132,16 +150,29 @@ export function BuiltinPackButtons({ pack }: { pack: BuiltinPackMeta }) {
 	const language = useI18nStore((s) => s.language);
 	const isZh = language === "zh";
 	const onCheck = () => {
-		void useResearchSkillUpdateStore.getState().check().catch(reportFailure);
+		void useResearchSkillUpdateStore.getState().check(pack.id).catch(reportFailure);
 	};
 	const onUpdate = () => {
-		void useResearchSkillUpdateStore.getState().update().catch(reportFailure);
+		void useResearchSkillUpdateStore.getState().update(pack.id).catch(reportFailure);
 	};
-	const primaryLabel = pack.installed ? (isZh ? "更新" : "Update") : isZh ? "安装" : "Install";
+	const checkLabel =
+		pack.busyPhase === "checking" ? (isZh ? "检查中…" : "Checking…") : isZh ? "检查更新" : "Check updates";
+	const primaryLabel =
+		pack.busyPhase === "downloading"
+			? isZh
+				? `更新中 ${pack.percent ?? 0}%`
+				: `Updating ${pack.percent ?? 0}%`
+			: pack.installed
+				? isZh
+					? "更新"
+					: "Update"
+				: isZh
+					? "安装"
+					: "Install";
 	return (
 		<>
 			<V2Button size="sm" disabled={pack.busy} onClick={onCheck}>
-				{isZh ? "检查更新" : "Check updates"}
+				{checkLabel}
 			</V2Button>
 			<V2Button
 				size="sm"

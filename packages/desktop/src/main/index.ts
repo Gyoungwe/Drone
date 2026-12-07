@@ -3,6 +3,7 @@ import { researchSkillPackPaths } from "./research-skill-packs";
 import { configureResearchSkillUpdater, readResearchSkillPackInstall } from "./research-skill-updater";
 import { configureSkillRepositoryManager } from "./skill-repositories";
 import { readSshConfigHosts } from "./ssh-config";
+import { systemFetch } from "./system-fetch";
 import { desktopSystemPrompt } from "./system-prompt";
 import "./pi-package-dir";
 import "./dev-agent-dir";
@@ -244,6 +245,7 @@ app.whenReady().then(async () => {
 			);
 	backendServices = createBackend({
 		userDataDir: app.getPath("userData"),
+		fetchImpl: systemFetch,
 		// Bot mode: read-only bundled bot definitions and the 0600 local file key protector (T802).
 		...botHostOptions(),
 		computeAuthorizeRemoteOperation: authorizeComputeOperation,

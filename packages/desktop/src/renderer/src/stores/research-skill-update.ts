@@ -1,4 +1,4 @@
-import type { ResearchSkillUpdateState } from "@drone/shared";
+import type { BuiltinResearchSkillSource, ResearchSkillUpdateState } from "@drone/shared";
 import { create } from "zustand";
 import { getPi } from "../api";
 
@@ -7,9 +7,9 @@ interface ResearchSkillUpdateStore {
 	/** Read local installed status without touching the network. */
 	loadStatus: () => Promise<void>;
 	/** Explicit user action; no startup/timer check is performed by the store. */
-	check: () => Promise<void>;
+	check: (sourceId?: BuiltinResearchSkillSource) => Promise<void>;
 	/** Explicit user action to download, license-filter and install into Pi native skills dir. */
-	update: () => Promise<void>;
+	update: (sourceId?: BuiltinResearchSkillSource) => Promise<void>;
 }
 
 export const useResearchSkillUpdateStore = create<ResearchSkillUpdateStore>()((set) => ({
@@ -20,8 +20,8 @@ export const useResearchSkillUpdateStore = create<ResearchSkillUpdateStore>()((s
 		const status = await pi.getResearchSkillStatus();
 		set((prev) => (prev.state ? prev : { state: status }));
 	},
-	check: () => getPi().checkResearchSkills(),
-	update: () => getPi().updateResearchSkills(),
+	check: (sourceId) => (sourceId ? getPi().checkResearchSkills(sourceId) : getPi().checkResearchSkills()),
+	update: (sourceId) => (sourceId ? getPi().updateResearchSkills(sourceId) : getPi().updateResearchSkills()),
 }));
 
 const subscription = { active: false };
