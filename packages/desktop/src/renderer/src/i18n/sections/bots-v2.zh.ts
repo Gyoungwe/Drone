@@ -15,6 +15,7 @@ export const zhBotsV2 = {
 	badgeProject: "项目助手",
 	enabled: "已启用",
 	disabled: "已停用",
+	alwaysEnabled: "始终启用",
 	toggleLabel: "启用或停用该助手",
 	mainCannotDisable: "主助手不能停用",
 	groupBasic: "基础信息与模型",

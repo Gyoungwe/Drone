@@ -9,6 +9,8 @@
 	align-items: center;
 	justify-content: center;
 	gap: 6px;
+	min-block-size: 24px;
+	min-inline-size: 24px;
 	padding: 0 12px;
 	border: 1px solid var(--color-border);
 	border-radius: var(--radius-md);
@@ -75,17 +77,21 @@
 	color: var(--color-ink);
 }
 .v2-btn--destructive {
-	border-color: var(--color-border-strong);
-	background: var(--color-surface);
+	border-color: color-mix(in oklab, var(--color-err) 45%, var(--color-border-strong));
+	background: var(--color-err-bg);
 	color: var(--color-err);
+	font-weight: 600;
 }
 .v2-btn--destructive:hover:not(:disabled) {
 	border-color: var(--color-err);
-	background: var(--color-err-bg);
+	background: var(--color-err);
+	color: var(--color-on-ink);
 }
 .v2-btn--link {
 	height: auto;
-	padding: 0;
+	min-block-size: 24px;
+	min-inline-size: 24px;
+	padding: 2px 0;
 	border: 0;
 	background: transparent;
 	color: var(--color-ink-2);
@@ -263,7 +269,8 @@
 
 /* ---------- 5. Segmented & Select 增强修饰符 ---------- */
 .v2-set-seg.is-sm button {
-	height: 22px;
+	min-block-size: 24px;
+	height: 24px;
 	padding: 0 8px;
 	font-size: 11px;
 }
@@ -285,4 +292,20 @@
 	height: 28px;
 	padding: 0 var(--space-2);
 	font-size: 11.5px;
+}
+
+/* ---------- 6. 移动端触控热区下限（>= 44px，保持 8px 圆角） ---------- */
+.v2-canvas.is-mobile .v2-btn,
+.v2-canvas.is-mobile .v2-btn--xs,
+.v2-canvas.is-mobile .v2-btn--sm,
+.v2-canvas.is-mobile .v2-btn--md,
+.v2-canvas.is-mobile .v2-btn--link {
+	min-block-size: 44px;
+	min-inline-size: 44px;
+	height: auto;
+}
+.v2-canvas.is-mobile .v2-set-seg button,
+.v2-canvas.is-mobile .v2-set-select,
+.v2-canvas.is-mobile .v2-fold-summary {
+	min-block-size: 44px;
 }

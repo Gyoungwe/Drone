@@ -52,11 +52,9 @@ describe("V2 bot settings", () => {
 		expect(await detail.findByText("蜜蜂")).toBeTruthy();
 		expect(screen.getByText("内置助手", { selector: ".v2-bot-group-label span" })).toBeTruthy();
 		expect(screen.getByText("自定义助手", { selector: ".v2-bot-group-label span" })).toBeTruthy();
-		// 主助手不能停用
-		expect(
-			detail.getByRole("switch").hasAttribute("disabled") ||
-				detail.getByRole("switch").getAttribute("aria-disabled") === "true",
-		).toBe(true);
+		// 主助手始终启用：渲染无框 StatusChip 而非禁用灰态 Switch
+		expect(detail.getByText("始终启用")).toBeTruthy();
+		expect(detail.queryByRole("switch")).toBeNull();
 	});
 
 	it("editing a built-in bot copies it to the user's version first and keeps its schedule", async () => {
@@ -382,5 +380,15 @@ describe("V2 bot settings — scoped MEMORY.md middle card, delete confirmation 
 		await waitFor(() =>
 			expect(memoryDelete).toHaveBeenCalledWith(null, { layer: "global", kind: "file", file: "pdf.md" }),
 		);
+	});
+
+	it("marks the workbench shell as a bot-shell container and exposes SOUL.md link button", async () => {
+		setup();
+		render(<BotSettingsView />);
+		const detail = within(await screen.findByTestId("v2-bot-detail"));
+		const shell = screen.getByTestId("v2-bot-settings").closest(".v2-bot-shell");
+		expect(shell).not.toBeNull();
+		const soulBtn = await detail.findByRole("button", { name: "SOUL.md" });
+		expect(soulBtn.className).toContain("v2-bot-link");
 	});
 });
