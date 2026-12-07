@@ -4,7 +4,16 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { setReplyLanguage } from "@drone/backend";
 import type { HostFileAction, SavedTabs, UiState } from "@drone/shared";
 import { AppContract, isLocalResourceTarget } from "@drone/shared";
-import { app, BrowserWindow, clipboard, dialog, nativeImage, nativeTheme, shell } from "electron";
+import {
+	app,
+	BrowserWindow,
+	ClipboardItem,
+	clipboard,
+	dialog,
+	nativeImage,
+	nativeTheme,
+	shell,
+} from "electron";
 import desktopPackage from "../../../package.json";
 import { applyAttentionBadge } from "../attention-badge";
 import { pickBackgroundImage } from "../background";
@@ -12,7 +21,7 @@ import { ensureDailyDir } from "../daily";
 import { electronDesktopHost } from "../desktop-host";
 import { applyDesktopPrefs, currentDesktopPrefs } from "../desktop-prefs";
 import { getFigureAnnotations, saveFigureAnnotations } from "../figure-annotations";
-import { ensureExternalOpenSucceeded, runFileAction } from "../file-actions";
+import { ensureExternalOpenSucceeded, runFileAction, toClipboardItemData } from "../file-actions";
 import { previewLocalFile, resolveConfinedResourcePath, resolveResourcePath } from "../file-preview";
 import { formalKnowledgeVault } from "../formal-knowledge";
 import { bootstrapBioEnv, defaultHostEnvDeps, probeHostEnvironment } from "../host-env";
@@ -231,11 +240,13 @@ export function registerAppIpc(): void {
 							: await dialog.showSaveDialog({ defaultPath });
 						return result.canceled || !result.filePath ? null : result.filePath;
 					},
-					writeClipboard: ({ text, buffers }) => {
-						clipboard.clear();
-						if (text) clipboard.writeText(text);
-						for (const [format, buffer] of Object.entries(buffers ?? {}))
-							clipboard.writeBuffer(format, buffer);
+					writeClipboard: async (formats) => {
+						const data = toClipboardItemData(formats);
+						if (Object.keys(data).length === 0) {
+							clipboard.clear();
+							return;
+						}
+						await clipboard.write([new ClipboardItem(data)]);
 					},
 				},
 				action as HostFileAction,

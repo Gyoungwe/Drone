@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { clipboardFormats, type FileActionHost, runFileAction } from "./file-actions";
+import { clipboardFormats, type FileActionHost, runFileAction, toClipboardItemData } from "./file-actions";
 
 function host(over: Partial<FileActionHost> = {}): FileActionHost {
 	return {
@@ -92,5 +92,33 @@ describe("file actions (P7)", () => {
 		);
 		const mac = clipboardFormats("/p/<a>.txt", "darwin", false);
 		expect(mac.buffers?.NSFilenamesPboardType?.toString()).toContain("<string>/p/&lt;a&gt;.txt</string>");
+	});
+	it("maps clipboard formats to Electron 45 ClipboardItem blobs and awaits async writes", async () => {
+		const { file } = await fixture();
+		const mac = toClipboardItemData(clipboardFormats("/p/a.txt", "darwin", false));
+		expect(await mac["text/plain"]?.text()).toBe("/p/a.txt");
+		expect(await mac['electron application/osclipboard;format="NSFilenamesPboardType"']?.text()).toContain(
+			"<string>/p/a.txt</string>",
+		);
+		const win = toClipboardItemData(clipboardFormats("C:\\p\\a.txt", "win32", true));
+		expect(await win["text/plain"]?.text()).toBe("C:\\p\\a.txt");
+		const winName = win['electron application/osclipboard;format="FileNameW"'];
+		const winDrop = win['electron application/osclipboard;format="Preferred DropEffect"'];
+		expect(winName && Buffer.from(await winName.arrayBuffer()).toString("utf16le")).toBe("C:\\p\\a.txt\0");
+		expect(winDrop && [...new Uint8Array(await winDrop.arrayBuffer())]).toEqual([2, 0, 0, 0]);
+		const linux = toClipboardItemData(clipboardFormats("/p/a.txt", "linux", true));
+		expect(
+			await linux['electron application/osclipboard;format="x-special/gnome-copied-files"']?.text(),
+		).toBe(`cut\n${pathToFileURL("/p/a.txt").href}`);
+		expect(toClipboardItemData({})).toEqual({});
+		let settled = false;
+		const h = host({
+			writeClipboard: async () => {
+				await Promise.resolve();
+				settled = true;
+			},
+		});
+		await runFileAction(h, "copy", file, null, null);
+		expect(settled).toBe(true);
 	});
 });

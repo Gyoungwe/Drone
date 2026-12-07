@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("electron", () => ({
 	app: {
-		getLoginItemSettings: () => ({ wasOpenedAsHidden: false }),
+		getLoginItemSettings: () => ({ wasOpenedAtLogin: false }),
 		getPath: () => "/tmp",
 		getVersion: () => "0.0.0",
 	},

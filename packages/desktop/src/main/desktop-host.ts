@@ -4,7 +4,7 @@ import type { DesktopPrefsHost } from "./desktop-prefs";
 
 export const launchedHidden =
 	process.argv.includes(HIDDEN_LAUNCH_ARG) ||
-	(process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAsHidden);
+	(process.platform === "darwin" && app.getLoginItemSettings().wasOpenedAtLogin);
 
 function showMainWindow(): void {
 	const win = BrowserWindow.getAllWindows()[0];

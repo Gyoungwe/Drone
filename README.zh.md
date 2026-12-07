@@ -10,8 +10,8 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Gyoungwe/Drone?style=flat-square" alt="License MIT"></a>
   <a href="https://github.com/Gyoungwe/Drone/releases"><img src="https://img.shields.io/github/downloads/Gyoungwe/Drone/total?style=flat-square" alt="Downloads"></a>
   <a href="https://github.com/Gyoungwe/Drone/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Gyoungwe/Drone/ci.yml?style=flat-square" alt="CI"></a>
-  <img src="https://img.shields.io/badge/node-%3E%3D22.19-339933?logo=nodedotjs&style=flat-square" alt="Node >=22.19">
-  <img src="https://img.shields.io/badge/platform-macOS%20(arm64%20%2F%20x64)-0a66c2?style=flat-square" alt="macOS (arm64 / x64)">
+  <img src="https://img.shields.io/badge/node-%3E%3D24.0-339933?logo=nodedotjs&style=flat-square" alt="Node >=24.0">
+  <img src="https://img.shields.io/badge/platform-macOS%2013%2B%20(arm64%20%2F%20x64)-0a66c2?style=flat-square" alt="macOS 13+ (arm64 / x64)">
 </p>
 <p align="center">
   <a href="README.md">English</a> | <a href="README.zh.md">简体中文</a>
@@ -96,9 +96,10 @@ Drone 在 Electron 主进程中直接内嵌官方 `@earendil-works/pi-coding-age
 
 | 平台 | 安装包 / 压缩包 |
 | --- | --- |
-| macOS（Apple Silicon） | `drone-mac-arm64.dmg` / `drone-mac-arm64.zip` |
-| macOS（Intel） | `drone-mac-x64.dmg` / `drone-mac-x64.zip` |
+| macOS 13+（Apple Silicon） | `drone-mac-arm64.dmg` / `drone-mac-arm64.zip` |
+| macOS 13+（Intel） | `drone-mac-x64.dmg` / `drone-mac-x64.zip` |
 
+> **系统要求**：**macOS 13+**（Ventura 及以上；Electron 44+ 停止支持 macOS 12）。
 > **macOS 首次启动说明**：当前发布包为 ad-hoc 签名（未公证）。若 Gatekeeper 拦截，可执行 `xattr -cr /Applications/Drone.app`（或在 **系统设置 → 隐私与安全性** 中允许打开）。应用内置更新检查，可及时提示新版本。
 > **Windows 说明**：Windows 当前仅支持从源码本地构建，暂未纳入 `v0.35.0` 发布门禁。
 
@@ -125,7 +126,7 @@ flowchart LR
 
 ### 快速启动
 
-前置要求：**Node.js >= 22.19**。
+前置要求：**Node.js >= 24.0**。
 
 ```bash
 npm ci

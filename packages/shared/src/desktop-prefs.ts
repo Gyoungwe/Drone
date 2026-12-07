@@ -39,15 +39,13 @@ export function normalizeDesktopPrefs(raw: unknown): DesktopPrefs {
 
 export const HIDDEN_LAUNCH_ARG = "--hidden";
 
-/** Electron setLoginItemSettings 参数；登录启动一律隐藏窗口（macOS openAsHidden，Windows 用启动参数）。 */
+/** Electron setLoginItemSettings 参数；登录启动一律隐藏窗口（macOS 13+ 由 wasOpenedAtLogin 识别，Windows 用 --hidden 启动参数）。 */
 export function loginItemSettings(prefs: DesktopPrefs): {
 	openAtLogin: boolean;
-	openAsHidden: boolean;
 	args: string[];
 } {
 	return {
 		openAtLogin: prefs.openAtLogin,
-		openAsHidden: prefs.openAtLogin,
 		args: prefs.openAtLogin ? [HIDDEN_LAUNCH_ARG] : [],
 	};
 }
