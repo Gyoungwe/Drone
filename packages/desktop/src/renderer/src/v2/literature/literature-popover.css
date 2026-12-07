@@ -257,6 +257,45 @@
 	overflow-wrap: anywhere;
 }
 
+/* Topbar hierarchy & narrow-desktop safeguards (UX-013):
+   Strictly 1 solid primary CTA (Paper2Agent); active icon toggles stay quiet monochrome */
+.v2-lit-topbar .v2-lit-icon-tool.is-active,
+.v2-lit-topbar .v2-lit-glyph-tool.is-active {
+	border-color: var(--color-ink);
+	background: color-mix(in srgb, var(--color-ink) 10%, var(--color-surface));
+	color: var(--color-ink);
+}
+
+.v2-lit-topbar-actions {
+	gap: 6px;
+}
+
+.v2-lit-more-btn {
+	min-inline-size: 28px;
+	padding-inline: 6px;
+}
+
+@media (max-width: 1180px) {
+	.v2-lit-shell .v2-shell-head {
+		block-size: auto;
+		min-block-size: 40px;
+		padding-block: 6px;
+	}
+	.v2-lit-topbar {
+		row-gap: 6px;
+	}
+	.v2-lit-topbar-nav {
+		flex: 1 1 160px;
+	}
+	.v2-lit-model-prefix,
+	.v2-lit-model-sep {
+		display: none;
+	}
+	.v2-lit-model-chip {
+		max-inline-size: 132px;
+	}
+}
+
 /* Narrow-viewport safeguards: zero clipped topbar buttons, wrapped selection toolbar & centered popover */
 @media (max-width: 767px) {
 	.v2-lit-shell .v2-shell-head {

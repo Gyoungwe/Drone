@@ -68,6 +68,7 @@ export const zhSettings = {
 			translationHint: "用于文献阅读与知识库划词翻译；未单独指定时自动沿用轻量摘要模型或主模型",
 			translationAuto: "自动（跟随轻量摘要 / 主模型）",
 			noModels: "还没有可用模型，先在下面配置一个提供商",
+			configureFirst: "请先配置模型提供商",
 			endpointsGroup: "添加模型提供商",
 			storagePathBefore: "配置写入 ",
 			storagePathMiddle: "，凭据写入 ",

@@ -24,6 +24,7 @@ import { ProviderEditor } from "./ProviderEditor";
 import { ProviderRow } from "./ProviderRow";
 import { GroupLabel, PanelHeader, Rows, Select, SettingRow } from "./parts";
 import { sortLoginProviders, supportsInteractiveLogin } from "./provider-editor";
+import "./providers-tab.css";
 
 type T = ReturnType<typeof useT>;
 
@@ -131,10 +132,12 @@ function DefaultModelRows({ t }: { t: T }) {
 				hint={empty ? t("settings.v2.providers.noModels") : t("settings.v2.providers.primaryHint")}
 				control={
 					<Select
+						className="v2-providers-model-select"
 						label={t("settings.v2.providers.primary")}
 						disabled={empty}
 						value={primaryValue}
-						options={primaryValue || empty ? options : [{ value: "", label: "—" }, ...options]}
+						placeholder={empty ? t("settings.v2.providers.configureFirst") : undefined}
+						options={empty ? [] : primaryValue ? options : [{ value: "", label: "—" }, ...options]}
 						onChange={(value) => {
 							const ref = parseRef(value);
 							if (!ref) return;
@@ -260,6 +263,7 @@ export function ProvidersTab() {
 	return (
 		<section
 			id="v2-settings-panel-providers"
+			className="v2-providers-panel"
 			role="tabpanel"
 			aria-labelledby="v2-settings-tab-providers"
 			aria-label={t("settings.v2.tab.providers")}

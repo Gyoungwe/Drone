@@ -15,6 +15,8 @@ interface LitPageExtra {
 }
 
 const EMPTY_EXTRA: LitPageExtra = { spans: [], figures: [] };
+/** 自动适应宽度时的最小可读缩放比例，避免窄窗默认缩到 49% 无法阅读；用户手动缩小不受此限制。 */
+export const MIN_LIT_PDF_AUTO_SCALE = 0.8;
 
 async function extractTextSpans(
 	pdfPage: PDFPageProxy,
@@ -101,7 +103,14 @@ export function useLitPdfReaderState(
 	}, [pdfPath, initialPage]);
 
 	const { pdf, loading, error, setError } = usePdfFileDocument(pdfPath, resolveRoot, unavailableMsg);
-	const computeFitScale = usePdfStageFitWidth(stageRef, pdf, fitWidth, baseWidth, setScale, renderKey);
+	const setAutoScale = useCallback((updater: (prev: number) => number) => {
+		setScale((prev) => Math.max(MIN_LIT_PDF_AUTO_SCALE, updater(prev)));
+	}, []);
+	const rawComputeFitScale = usePdfStageFitWidth(stageRef, pdf, fitWidth, baseWidth, setAutoScale, renderKey);
+	const computeFitScale = useCallback(
+		(naturalWidth: number) => Math.max(MIN_LIT_PDF_AUTO_SCALE, rawComputeFitScale(naturalWidth)),
+		[rawComputeFitScale],
+	);
 
 	const render = useGhostFreePdfRender({
 		pdf,

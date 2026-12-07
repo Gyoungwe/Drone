@@ -67,6 +67,7 @@ export const zhMobileV2 = {
 		pairingGroup: "手机端连接与扫码配对",
 		enableTitle: "启用手机端网页互联",
 		enableHint: "开启后允许已配对手机通过局域网或 Tailscale 访问当前工作台",
+		enableRequiredHint: "开启手机互联后生效",
 		qrLabel: "一次性扫码配对预览",
 		qrCountdown: "{time} 后过期",
 		qrExpired: "已过期，请刷新",
