@@ -140,6 +140,25 @@ function useScheduleCreateForm(props: ScheduleCreateModalProps) {
 	return { form, setField, onStartChange, onModeChange, busy, canSubmit, handleSubmit };
 }
 
+function scheduleCreateDisabledReason(form: FormState, isEn: boolean): string | null {
+	const missing: string[] = [];
+	if (form.mode === "manual") {
+		if (!form.title.trim()) missing.push(isEn ? "plan title" : "计划标题");
+	} else {
+		if (!form.botId) missing.push(isEn ? "bot" : "执行 Bot");
+		if (!form.botTask.trim()) missing.push(isEn ? "task instructions" : "任务指令");
+	}
+	if (!isValidDateKey(form.date)) missing.push(isEn ? "date" : "日期");
+	if (!/^\d{2}:\d{2}$/u.test(form.startTime)) missing.push(isEn ? "trigger time" : "触发时间");
+	if (missing.length > 0) {
+		return isEn ? `Please enter ${missing.join(" and ")}` : `请填写${missing.join("与")}`;
+	}
+	if (form.endTime.trim() && (!/^\d{2}:\d{2}$/u.test(form.endTime) || form.endTime <= form.startTime)) {
+		return isEn ? "End time must be after start time" : "结束时间需晚于开始时间";
+	}
+	return null;
+}
+
 function scheduleSubmitLabel(
 	isEn: boolean,
 	busy: boolean,
@@ -212,6 +231,7 @@ export function ScheduleCreateModal(props: ScheduleCreateModalProps) {
 	const { form, setField, onStartChange, onModeChange, busy, canSubmit, handleSubmit } =
 		useScheduleCreateForm(props);
 	const submitText = scheduleSubmitLabel(isEn, busy, Boolean(editingPlan), form.mode);
+	const disableReason = scheduleCreateDisabledReason(form, isEn);
 	const title = editingPlan
 		? isEn
 			? "Edit Manual Plan"
@@ -227,6 +247,18 @@ export function ScheduleCreateModal(props: ScheduleCreateModalProps) {
 			onClose={busy ? undefined : onClose}
 			onSubmit={() => void handleSubmit()}
 			testId="v2-schedule-create-modal"
+			footer={
+				!busy && disableReason ? (
+					<span
+						className="v2-sch-submit-reason"
+						role="status"
+						aria-live="polite"
+						data-testid="v2-schedule-create-reason"
+					>
+						{disableReason}
+					</span>
+				) : undefined
+			}
 			actions={[
 				{
 					label: isEn ? "Cancel" : "取消",

@@ -68,7 +68,7 @@ afterEach(() => {
 
 const listTab = async () => {
 	render(<SchedulePage />);
-	fireEvent.click(await screen.findByRole("button", { name: /列表/ }));
+	fireEvent.click(await screen.findByRole("tab", { name: /列表/ }));
 	return screen.findByTestId("v2-schedule-row");
 };
 
@@ -91,16 +91,32 @@ describe("V2 schedule page", () => {
 		expect(host.saveBot.mock.calls[0]?.[0].schedule).toEqual([{ ...morning, enabled: false }]);
 	});
 
-	it("creates a monthly schedule from the editor", async () => {
+	it("creates a monthly schedule from the editor with required attributes and disabled reason", async () => {
 		const host = setup();
 		render(<SchedulePage />);
+		const tablist = await screen.findByRole("tablist", { name: "日程" });
+		expect(within(tablist).getAllByRole("tab")).toHaveLength(3);
 		fireEvent.click(await screen.findByRole("button", { name: "+ 新建日程" }));
 		const editor = within(await screen.findByTestId("v2-schedule-editor"));
-		fireEvent.change(editor.getByPlaceholderText(/每周一晨间/), { target: { value: "月度归档" } });
+		const submitBtn = screen.getByRole("button", { name: "创建日程" }) as HTMLButtonElement;
+		expect(submitBtn.disabled).toBe(true);
+		expect(screen.getByTestId("v2-schedule-editor-reason").textContent).toContain("日程名称");
+		expect(screen.getByTestId("v2-schedule-editor-reason").textContent).toContain("任务指令");
+
+		const nameInput = editor.getByPlaceholderText(/每周一晨间/);
+		const taskInput = editor.getByPlaceholderText(/写清楚/);
+		expect(nameInput.hasAttribute("required")).toBe(true);
+		expect(nameInput.getAttribute("aria-required")).toBe("true");
+		expect(taskInput.hasAttribute("required")).toBe(true);
+		expect(taskInput.getAttribute("aria-required")).toBe("true");
+
+		fireEvent.change(nameInput, { target: { value: "月度归档" } });
 		fireEvent.click(editor.getByRole("button", { name: "每月几号" }));
 		fireEvent.change(editor.getByRole("combobox", { name: /每月几号/ }), { target: { value: "15" } });
-		fireEvent.change(editor.getByPlaceholderText(/写清楚/), { target: { value: "归档本月记录" } });
-		fireEvent.click(screen.getByRole("button", { name: "创建日程" }));
+		fireEvent.change(taskInput, { target: { value: "归档本月记录" } });
+		expect(submitBtn.disabled).toBe(false);
+		expect(screen.queryByTestId("v2-schedule-editor-reason")).toBeNull();
+		fireEvent.click(submitBtn);
 		await waitFor(() => expect(host.saveBot).toHaveBeenCalled());
 		expect(host.saveBot.mock.calls[0]?.[0].schedule?.[1]).toEqual({
 			name: "月度归档",
@@ -115,7 +131,7 @@ describe("V2 schedule page", () => {
 	it("shows scheduled runs with their result and the trial mark in run history", async () => {
 		setup();
 		render(<SchedulePage />);
-		fireEvent.click(await screen.findByRole("button", { name: /运行记录/ }));
+		fireEvent.click(await screen.findByRole("tab", { name: /运行记录/ }));
 		const row = within(await screen.findByTestId("v2-schedule-history-row"));
 		expect(row.getByText("已完成")).toBeTruthy();
 		expect(row.getByText("新增 4 篇")).toBeTruthy();
@@ -145,7 +161,7 @@ describe("V2 schedule page — bot_wait", () => {
 		expect(calRow.getByText("一次性定时")).toBeTruthy();
 		expect(calRow.getByText("nemopteridae")).toBeTruthy();
 
-		fireEvent.click(screen.getByRole("button", { name: /列表/ }));
+		fireEvent.click(screen.getByRole("tab", { name: /列表/ }));
 		const listRow = within(await screen.findByTestId("v2-schedule-wait-row"));
 		fireEvent.click(listRow.getByRole("button", { name: "取消" }));
 		await waitFor(() => expect(useConfirmStore.getState().pending?.danger).toBe(true));
@@ -173,7 +189,7 @@ describe("V2 schedule page — bot_wait markdown & actions", () => {
 		];
 		const host = setup(waits);
 		render(<SchedulePage />);
-		fireEvent.click(await screen.findByRole("button", { name: /列表/ }));
+		fireEvent.click(await screen.findByRole("tab", { name: /列表/ }));
 		const row = within(await screen.findByTestId("v2-schedule-wait-row"));
 		expect(row.getByTestId("v2-wait-title").textContent).toBe(
 			'检索"旌蛉（Nemopteridae）肠道微生物"相关文献。',

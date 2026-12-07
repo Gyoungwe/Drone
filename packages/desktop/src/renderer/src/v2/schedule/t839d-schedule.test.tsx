@@ -120,10 +120,21 @@ describe("Mark #24 — Schedule click-to-create & Month/Week views", () => {
 
 		const modal = await screen.findByTestId("v2-schedule-create-modal");
 		expect(modal.getAttribute("closedby")).toBe("any");
-		fireEvent.change(screen.getByTestId("v2-schedule-start-time"), { target: { value: "09:30" } });
+		expect(screen.getByTestId("v2-schedule-mode-pills").className).toContain("v2-sch-mode-pills");
+		const submitBtn = screen.getByTestId("v2-schedule-create-submit") as HTMLButtonElement;
+		expect(submitBtn.disabled).toBe(true);
+		expect(screen.getByTestId("v2-schedule-create-reason").textContent).toContain("计划标题");
+		const startInput = screen.getByTestId("v2-schedule-start-time");
+		const titleInput = screen.getByTestId("v2-schedule-manual-title");
+		expect(startInput.hasAttribute("required")).toBe(true);
+		expect(titleInput.hasAttribute("required")).toBe(true);
+		expect(titleInput.getAttribute("aria-required")).toBe("true");
+		fireEvent.change(startInput, { target: { value: "09:30" } });
 		fireEvent.change(screen.getByTestId("v2-schedule-end-time"), { target: { value: "10:30" } });
-		fireEvent.change(screen.getByTestId("v2-schedule-manual-title"), { target: { value: "整理实验数据" } });
-		fireEvent.click(screen.getByTestId("v2-schedule-create-submit"));
+		fireEvent.change(titleInput, { target: { value: "整理实验数据" } });
+		expect(submitBtn.disabled).toBe(false);
+		expect(screen.queryByTestId("v2-schedule-create-reason")).toBeNull();
+		fireEvent.click(submitBtn);
 
 		const manualRow = await screen.findByTestId("v2-schedule-manual-row");
 		expect(within(manualRow).getByText("整理实验数据")).toBeTruthy();
@@ -133,9 +144,14 @@ describe("Mark #24 — Schedule click-to-create & Month/Week views", () => {
 		fireEvent.click(dayBtns[0] as HTMLElement);
 		await screen.findByTestId("v2-schedule-create-modal");
 		fireEvent.click(screen.getByRole("button", { name: "添加 Bot 干活" }));
-		fireEvent.change(screen.getByTestId("v2-schedule-bot-task"), {
+		expect(screen.getByTestId("v2-schedule-create-reason").textContent).toContain("任务指令");
+		const botTaskInput = screen.getByTestId("v2-schedule-bot-task");
+		expect(botTaskInput.hasAttribute("required")).toBe(true);
+		expect(botTaskInput.getAttribute("aria-required")).toBe("true");
+		fireEvent.change(botTaskInput, {
 			target: { value: "抓取最新 PubMed 论文" },
 		});
+		expect(screen.queryByTestId("v2-schedule-create-reason")).toBeNull();
 		fireEvent.click(screen.getByTestId("v2-schedule-create-submit"));
 		await waitFor(() => expect(host.saveBot).toHaveBeenCalled());
 	});

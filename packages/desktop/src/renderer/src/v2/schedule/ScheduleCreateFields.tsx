@@ -10,7 +10,7 @@ export function ScheduleModePills(props: {
 	onMode: (mode: ScheduleCreateMode) => void;
 }) {
 	return (
-		<div data-testid="v2-schedule-mode-pills">
+		<div className="v2-sch-mode-pills" data-testid="v2-schedule-mode-pills">
 			<Segmented
 				size="sm"
 				label={props.isEn ? "Schedule type" : "日程类型"}
@@ -41,19 +41,31 @@ export function ScheduleTimeFields(props: {
 	return (
 		<div className="v2-sch-time-grid">
 			<label className="v2-cap-label">
-				{isEn ? "Date" : "日期"}
+				<span className="v2-sch-label-text">
+					{isEn ? "Date" : "日期"}
+					<span className="v2-sch-req" aria-hidden="true">
+						*
+					</span>
+				</span>
 				<input
 					type="date"
 					className="v2-cap-field is-plain"
+					required
 					value={props.date}
 					onChange={(e) => props.setDate(e.target.value)}
 				/>
 			</label>
 			<label className="v2-cap-label">
-				{isEn ? "Start Time" : "开始/触发时间"}
+				<span className="v2-sch-label-text">
+					{isEn ? "Start Time" : "开始/触发时间"}
+					<span className="v2-sch-req" aria-hidden="true">
+						*
+					</span>
+				</span>
 				<input
 					type="time"
 					className="v2-cap-field is-plain"
+					required
 					value={props.startTime}
 					onChange={(e) => props.onStartChange(e.target.value)}
 					data-testid="v2-schedule-start-time"
@@ -99,9 +111,16 @@ export function ManualPlanFields(props: {
 	return (
 		<>
 			<label className="v2-cap-label">
-				{isEn ? "Plan Title" : "计划标题"}
+				<span className="v2-sch-label-text">
+					{isEn ? "Plan Title" : "计划标题"}
+					<span className="v2-sch-req" aria-hidden="true">
+						*
+					</span>
+				</span>
 				<input
 					className="v2-cap-field is-plain"
+					required
+					aria-required="true"
 					value={props.title}
 					maxLength={100}
 					placeholder={isEn ? "e.g. Review RNA-seq QC figures" : "例如：复核 RNA-seq 质控图与组会材料"}
@@ -149,7 +168,12 @@ export function BotTaskFields(props: {
 	return (
 		<>
 			<div className="v2-cap-label" data-testid="v2-schedule-bot-select">
-				{isEn ? "Bot" : "执行 Bot"}
+				<span className="v2-sch-label-text">
+					{isEn ? "Bot" : "执行 Bot"}
+					<span className="v2-sch-req" aria-hidden="true">
+						*
+					</span>
+				</span>
 				<Select
 					label={isEn ? "Bot" : "执行 Bot"}
 					value={props.botId}
@@ -168,9 +192,16 @@ export function BotTaskFields(props: {
 				/>
 			</label>
 			<label className="v2-cap-label">
-				{isEn ? "Instructions" : "任务指令"}
+				<span className="v2-sch-label-text">
+					{isEn ? "Instructions" : "任务指令"}
+					<span className="v2-sch-req" aria-hidden="true">
+						*
+					</span>
+				</span>
 				<textarea
 					className="v2-cap-field is-plain v2-sch-textarea"
+					required
+					aria-required="true"
 					value={props.botTask}
 					maxLength={2000}
 					placeholder={isEn ? "Describe what the bot should execute…" : "写清楚要 Bot 执行的任务与输出格式…"}
