@@ -5,6 +5,7 @@ import { useT } from "../../i18n";
 import { pushToast } from "../../stores/toasts";
 import { askConfirm } from "../confirm-store";
 import { Switch, V2Button } from "../primitives";
+import { DecisionCorpusCard } from "./DecisionCorpusCard";
 import { ApiKeyRow, AvailableModelsRow, ConnectionBanner, UsagePointsRow } from "./DecisionModelFields";
 import { DEFAULT_DECISION_SETTINGS, decisionStatusMeta, JEV_LATEST_ALIAS } from "./decision-model-form";
 import { useJevSettingsFocus } from "./jev-focus-store";
@@ -150,11 +151,23 @@ function useDecisionModelHandlers(s: State, t: T, hideKey: () => void) {
 			pushToast("info", `${DM}.modelSwitchedToast`, model);
 		});
 	};
+	const onToggleCorpusCapture = (corpusCaptureEnabled: boolean) => {
+		if (corpusCaptureEnabled === s.settings.corpusCaptureEnabled) return;
+		s.runBusy(async () => {
+			s.setSettings(
+				await getPi().saveDecisionModelSettings({
+					enabled: s.settings.enabled,
+					corpusCaptureEnabled,
+				}),
+			);
+			pushToast("info", `${DM}.corpusCaptureSavedToast`);
+		});
+	};
 	const onTest = () => {
 		if (s.busy || s.testing) return;
 		void s.runTest();
 	};
-	return { onToggle, onTogglePoint, onSaveKey, onClearKey, onSelectModel, onTest };
+	return { onToggle, onTogglePoint, onToggleCorpusCapture, onSaveKey, onClearKey, onSelectModel, onTest };
 }
 
 function DecisionModelCompactControl(p: {
@@ -235,6 +248,12 @@ function DecisionModelExpandedPanel({
 				points={s.settings.points}
 				busy={s.busy}
 				onTogglePoint={h.onTogglePoint}
+				t={t}
+			/>
+			<DecisionCorpusCard
+				corpusCaptureEnabled={s.settings.corpusCaptureEnabled}
+				busy={s.busy}
+				onToggleCapture={h.onToggleCorpusCapture}
 				t={t}
 			/>
 		</div>

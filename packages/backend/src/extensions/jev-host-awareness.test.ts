@@ -14,8 +14,16 @@ import {
 const ENABLED_SETTINGS: DecisionModelSettings = {
 	enabled: true,
 	apiKeySet: true,
+	corpusCaptureEnabled: false,
 	resolvedModel: "jev-1.14.0",
-	points: { catalogClassify: true, turnRouting: true, routineScreening: true },
+	points: {
+		catalogClassify: true,
+		turnRouting: true,
+		routineScreening: true,
+		recallGate: true,
+		recallRerank: true,
+		memoryWriteGate: true,
+	},
 };
 
 function makeFakePi() {
@@ -183,7 +191,15 @@ describe("makeHarnessExtension Jev wiring and formatting", () => {
 		const block = buildJevAwarenessBlock({
 			enabled: true,
 			apiKeySet: true,
-			points: { catalogClassify: false, turnRouting: true, routineScreening: false },
+			corpusCaptureEnabled: false,
+			points: {
+				catalogClassify: false,
+				turnRouting: true,
+				routineScreening: false,
+				recallGate: false,
+				recallRerank: false,
+				memoryWriteGate: false,
+			},
 		});
 		expect(block).toContain("已开决策点：提问路由");
 		expect(block).toContain("模型：jev-latest");

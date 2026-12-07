@@ -11,16 +11,29 @@ const DEFAULT_DECISION_POINTS: DecisionPointsConfig = {
 	catalogClassify: true,
 	turnRouting: true,
 	routineScreening: true,
+	recallGate: true,
+	recallRerank: true,
+	memoryWriteGate: true,
 };
+
+export const DECISION_POINT_TOTAL = 6;
 
 export const DEFAULT_DECISION_SETTINGS: DecisionModelSettings = {
 	enabled: false,
 	points: { ...DEFAULT_DECISION_POINTS },
 	apiKeySet: false,
+	corpusCaptureEnabled: false,
 };
 
 export function countActiveDecisionPoints(points: DecisionPointsConfig): number {
-	return (points.catalogClassify ? 1 : 0) + (points.turnRouting ? 1 : 0) + (points.routineScreening ? 1 : 0);
+	return (
+		(points.catalogClassify ? 1 : 0) +
+		(points.turnRouting ? 1 : 0) +
+		(points.routineScreening ? 1 : 0) +
+		(points.recallGate ? 1 : 0) +
+		(points.recallRerank ? 1 : 0) +
+		(points.memoryWriteGate ? 1 : 0)
+	);
 }
 
 export function effectiveDecisionModel(
@@ -45,7 +58,7 @@ export function decisionStatusMeta(settings: DecisionModelSettings, t: T): { ton
 		label: t(`${DM}.statusEnabled`, {
 			model: effectiveDecisionModel(settings),
 			active,
-			total: 3,
+			total: DECISION_POINT_TOTAL,
 		}),
 	};
 }

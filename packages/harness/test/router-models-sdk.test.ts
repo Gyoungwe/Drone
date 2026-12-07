@@ -55,7 +55,7 @@ it("D4: with the user's key, only the user's sentence goes to Jev when the rule 
 	]);
 	expect(JSON.stringify(turnCalls)).not.toContain("earlier answer");
 	expect(calls.every((call) => call.apiKey === "user-key")).toBe(true);
-	const entryStates = calls.filter((call) => !("message" in call.state)).map((call) => call.state);
+	const entryStates = calls.filter((call) => "kind" in call.state).map((call) => call.state);
 	expect(entryStates.every((state) => Object.keys(state).sort().join() === "description,kind,name")).toBe(
 		true,
 	);

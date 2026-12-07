@@ -112,6 +112,9 @@ describe("preload decision model", () => {
 			"setDecisionModelApiKey",
 			"clearDecisionModelApiKey",
 			"testDecisionModelConnection",
+			"getDecisionCorpusStats",
+			"exportDecisionCorpus",
+			"clearDecisionCorpus",
 		] as const)
 			expect(typeof pi[name]).toBe("function");
 		ipc.invoke.mockClear();

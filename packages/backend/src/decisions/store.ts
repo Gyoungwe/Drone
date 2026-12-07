@@ -20,15 +20,17 @@ export const JEV_PROBE_TIMEOUT_MS = 6000;
 export interface StoredDecisionSettings {
 	readonly enabled: boolean;
 	readonly points: DecisionPointsConfig;
+	readonly corpusCaptureEnabled: boolean;
 	readonly resolvedModel?: string;
 	readonly selectedModel?: string;
 	readonly availableModels?: readonly string[];
 }
 
-/** Off until the user turns it on and stores a key; all 3 research points default to on. */
+/** Off until the user turns it on and stores a key; all 6 research points default to on; corpus capture defaults to off. */
 export const DEFAULT_DECISION_SETTINGS: StoredDecisionSettings = {
 	enabled: false,
 	points: { ...DEFAULT_DECISION_POINTS },
+	corpusCaptureEnabled: false,
 };
 
 /** Key slot in the existing credential store (auth.json, a 0600 plain file any local process can read). */
@@ -61,6 +63,9 @@ function normalizePoints(raw: unknown): DecisionPointsConfig {
 		catalogClassify: record?.catalogClassify !== false,
 		turnRouting: record?.turnRouting !== false,
 		routineScreening: record?.routineScreening !== false,
+		recallGate: record?.recallGate !== false,
+		recallRerank: record?.recallRerank !== false,
+		memoryWriteGate: record?.memoryWriteGate !== false,
 	};
 }
 
@@ -96,6 +101,7 @@ function normalizeSettings(raw: JsonObject): StoredDecisionSettings {
 	return {
 		enabled: raw.enabled === true,
 		points: normalizePoints(raw.points),
+		corpusCaptureEnabled: raw.corpusCaptureEnabled === true,
 		...(resolvedModel ? { resolvedModel } : {}),
 		...(selectedModel ? { selectedModel } : {}),
 		...(availableModels ? { availableModels } : {}),
@@ -108,6 +114,7 @@ function serializeSettings(next: StoredDecisionSettings): JsonObject {
 	return {
 		enabled: next.enabled,
 		points: normalizePoints(next.points),
+		corpusCaptureEnabled: next.corpusCaptureEnabled === true,
 		...(next.resolvedModel ? { resolvedModel: next.resolvedModel } : {}),
 		...(selectedModel ? { selectedModel } : {}),
 		...(availableModels ? { availableModels } : {}),
@@ -170,3 +177,40 @@ export function createDecisionStore(agentDir: () => string) {
 }
 
 export type DecisionStore = ReturnType<typeof createDecisionStore>;
+
+export type KeyEpoch = { value: number };
+
+function sameStringList(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
+	if (a === b) return true;
+	if (!a || !b || a.length !== b.length) return false;
+	return a.every((v, i) => v === b[i]);
+}
+
+export async function cacheProbeState(
+	store: DecisionStore,
+	baseUrl: string,
+	patch: { readonly resolvedModel?: string; readonly availableModels?: readonly string[] },
+	expectedEpoch: number,
+	keyEpoch: KeyEpoch,
+): Promise<void> {
+	const hasModels = patch.availableModels && patch.availableModels.length > 0;
+	if (!patch.resolvedModel && !hasModels) return;
+	if (keyEpoch.value !== expectedEpoch) return;
+	if ((await store.readKey(baseUrl)) === undefined) return;
+	if (keyEpoch.value !== expectedEpoch) return;
+	await store.updateSettings((current) => {
+		const nextResolved = patch.resolvedModel ?? current.resolvedModel;
+		const nextAvailable = hasModels ? patch.availableModels : current.availableModels;
+		if (current.resolvedModel === nextResolved && sameStringList(current.availableModels, nextAvailable)) {
+			return current;
+		}
+		return {
+			enabled: current.enabled,
+			points: current.points,
+			corpusCaptureEnabled: current.corpusCaptureEnabled,
+			...(current.selectedModel ? { selectedModel: current.selectedModel } : {}),
+			...(nextResolved ? { resolvedModel: nextResolved } : {}),
+			...(nextAvailable?.length ? { availableModels: nextAvailable } : {}),
+		};
+	});
+}

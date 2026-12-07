@@ -27,7 +27,18 @@ describe("DecisionModelContract", () => {
 		expect(Check(args, [{ enabled: true, selectedModel: "" }])).toBe(false);
 		expect(
 			Check(args, [
-				{ enabled: true, points: { catalogClassify: false, turnRouting: true, routineScreening: false } },
+				{
+					enabled: true,
+					points: {
+						catalogClassify: false,
+						turnRouting: true,
+						routineScreening: false,
+						recallGate: true,
+						recallRerank: false,
+						memoryWriteGate: true,
+					},
+					corpusCaptureEnabled: true,
+				},
 			]),
 		).toBe(true);
 		expect(Check(args, [{ enabled: true, points: { ...points, extra: true } }])).toBe(false);
@@ -36,28 +47,80 @@ describe("DecisionModelContract", () => {
 		expect(Check(args, [{ ...settings, timeoutMs: 1500 }])).toBe(false);
 		expect(Check(args, [{ ...settings, apiKey: "sk-x" }])).toBe(false);
 	});
+});
 
+describe("DecisionModelContract settings result", () => {
 	it("never carries the key in a settings result, only apiKeySet and optional model metadata", () => {
 		const { result } = DecisionModelContract.methods.getDecisionModelSettings;
-		expect(Check(result, { enabled: true, points, apiKeySet: true })).toBe(true);
+		expect(Check(result, { enabled: true, points, apiKeySet: true, corpusCaptureEnabled: false })).toBe(true);
 		expect(
 			Check(result, {
 				enabled: true,
 				points,
 				apiKeySet: true,
+				corpusCaptureEnabled: true,
 				resolvedModel: "jev-1.14.0",
 				selectedModel: "jev-preview",
 				availableModels: ["jev-1.14.0", "jev-preview"],
 			}),
 		).toBe(true);
-		expect(Check(result, { enabled: true, points, apiKeySet: true, selectedModel: "other-1" })).toBe(false);
-		expect(Check(result, { enabled: true, points, apiKeySet: true, availableModels: ["gpt-4"] })).toBe(false);
-		expect(Check(result, { enabled: true, apiKeySet: true })).toBe(false);
-		expect(Check(result, { enabled: true, points, apiKeySet: true, apiKey: "sk-x" })).toBe(false);
 		expect(
-			Check(result, { enabled: true, points, apiKeySet: true, baseUrl: "https://api.typesafe.ai/v1/" }),
+			Check(result, {
+				enabled: true,
+				points,
+				apiKeySet: true,
+				corpusCaptureEnabled: false,
+				selectedModel: "other-1",
+			}),
+		).toBe(false);
+		expect(
+			Check(result, {
+				enabled: true,
+				points,
+				apiKeySet: true,
+				corpusCaptureEnabled: false,
+				availableModels: ["gpt-4"],
+			}),
+		).toBe(false);
+		expect(Check(result, { enabled: true, apiKeySet: true, corpusCaptureEnabled: false })).toBe(false);
+		expect(
+			Check(result, { enabled: true, points, apiKeySet: true, corpusCaptureEnabled: false, apiKey: "sk-x" }),
+		).toBe(false);
+		expect(
+			Check(result, {
+				enabled: true,
+				points,
+				apiKeySet: true,
+				corpusCaptureEnabled: false,
+				baseUrl: "https://api.typesafe.ai/v1/",
+			}),
 		).toBe(false);
 		expect(Check(DecisionModelContract.methods.setDecisionModelApiKey.args, [""])).toBe(false);
+	});
+});
+
+describe("DecisionModelContract corpus & connection results", () => {
+	it("validates local corpus stats, export mode, and clear results", () => {
+		expect(
+			Check(DecisionModelContract.methods.getDecisionCorpusStats.result, {
+				total: 12,
+				withTeacher: 4,
+				withOutcome: 9,
+				byQuestion: { "recall-gate.v1": 6, "bot-dispatch.v1": 6 },
+			}),
+		).toBe(true);
+		expect(Check(DecisionModelContract.methods.exportDecisionCorpus.args, ["all"])).toBe(true);
+		expect(Check(DecisionModelContract.methods.exportDecisionCorpus.args, ["clean-open"])).toBe(true);
+		expect(Check(DecisionModelContract.methods.exportDecisionCorpus.args, ["invalid"])).toBe(false);
+		expect(
+			Check(DecisionModelContract.methods.exportDecisionCorpus.result, {
+				canceled: false,
+				path: "/tmp/jev-corpus.jsonl",
+				count: 10,
+				mode: "clean-open",
+			}),
+		).toBe(true);
+		expect(Check(DecisionModelContract.methods.clearDecisionCorpus.result, { cleared: 12 })).toBe(true);
 	});
 
 	it("reports connection results with enabled state, optional model, availableModels and known fallback reason", () => {

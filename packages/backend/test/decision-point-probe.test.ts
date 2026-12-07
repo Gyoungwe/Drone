@@ -137,7 +137,12 @@ describe("probeDecisionModel security & error mapping", () => {
 describe("testConnection concurrency", () => {
 	it("does not resurrect resolvedModel and preserves points when clearApiKey runs while testConnection is in flight", async () => {
 		const { point, started, respond } = await createDelayedPoint("drone-decisions-race-");
-		const customPoints = { catalogClassify: false, turnRouting: true, routineScreening: false };
+		const customPoints = {
+			...DEFAULT_DECISION_POINTS,
+			catalogClassify: false,
+			turnRouting: true,
+			routineScreening: false,
+		};
 		await point.saveSettings({ enabled: true, points: customPoints });
 		const probePromise = point.testConnection();
 		await started;
@@ -145,7 +150,12 @@ describe("testConnection concurrency", () => {
 		respond({ data: [{ id: "jev-1.14.0" }] });
 		const res = await probePromise;
 		expect(res.model).toBeUndefined();
-		expect(await point.getSettings()).toEqual({ enabled: true, points: customPoints, apiKeySet: false });
+		expect(await point.getSettings()).toEqual({
+			enabled: true,
+			points: customPoints,
+			apiKeySet: false,
+			corpusCaptureEnabled: false,
+		});
 	});
 
 	it("preserves concurrent saveSettings toggle and points while testConnection is in flight", async () => {
@@ -165,6 +175,7 @@ describe("testConnection concurrency", () => {
 			enabled: false,
 			points: DEFAULT_DECISION_POINTS,
 			apiKeySet: true,
+			corpusCaptureEnabled: false,
 			resolvedModel: "jev-1.14.3",
 			availableModels: ["jev-1.14.3"],
 		});

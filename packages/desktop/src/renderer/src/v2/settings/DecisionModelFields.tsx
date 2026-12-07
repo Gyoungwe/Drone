@@ -9,12 +9,15 @@ const DM = "settings.v2.modelPicker.decisionModel" as const;
 
 const USAGE_POINTS: ReadonlyArray<{
 	key: DecisionPointKey;
-	titleKey: `${typeof DM}.usage${1 | 2 | 3}Title`;
-	descKey: `${typeof DM}.usage${1 | 2 | 3}Desc`;
+	titleKey: `${typeof DM}.usage${1 | 2 | 3 | 4 | 5 | 6}Title`;
+	descKey: `${typeof DM}.usage${1 | 2 | 3 | 4 | 5 | 6}Desc`;
 }> = [
 	{ key: "catalogClassify", titleKey: `${DM}.usage1Title`, descKey: `${DM}.usage1Desc` },
 	{ key: "turnRouting", titleKey: `${DM}.usage2Title`, descKey: `${DM}.usage2Desc` },
 	{ key: "routineScreening", titleKey: `${DM}.usage3Title`, descKey: `${DM}.usage3Desc` },
+	{ key: "recallGate", titleKey: `${DM}.usage4Title`, descKey: `${DM}.usage4Desc` },
+	{ key: "recallRerank", titleKey: `${DM}.usage5Title`, descKey: `${DM}.usage5Desc` },
+	{ key: "memoryWriteGate", titleKey: `${DM}.usage6Title`, descKey: `${DM}.usage6Desc` },
 ];
 
 export function ConnectionBanner({

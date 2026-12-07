@@ -42,7 +42,15 @@ describe("harness model settings (host side)", () => {
 		expect((await readHarnessModelSettings(() => dir, summary)).jev).toBeUndefined();
 		await store.writeSettings({
 			enabled: true,
-			points: { catalogClassify: false, turnRouting: true, routineScreening: true },
+			points: {
+				catalogClassify: false,
+				turnRouting: true,
+				routineScreening: true,
+				recallGate: true,
+				recallRerank: true,
+				memoryWriteGate: true,
+			},
+			corpusCaptureEnabled: false,
 			resolvedModel: "jev-1.14.0",
 		});
 		expect(
@@ -56,6 +64,9 @@ describe("harness model settings (host side)", () => {
 				apiKey: "sk-user-key",
 				catalogClassify: false,
 				turnRouting: true,
+				recallGate: true,
+				recallRerank: true,
+				memoryWriteGate: true,
 				resolvedModel: "jev-1.14.0",
 			},
 		});
@@ -90,7 +101,15 @@ describe("harness model settings selectedModel pass-through", () => {
 		await store.writeKey("sk-user-key", JEV_OFFICIAL_BASE_URL);
 		await store.writeSettings({
 			enabled: true,
-			points: { catalogClassify: true, turnRouting: true, routineScreening: false },
+			points: {
+				catalogClassify: true,
+				turnRouting: true,
+				routineScreening: false,
+				recallGate: true,
+				recallRerank: true,
+				memoryWriteGate: true,
+			},
+			corpusCaptureEnabled: false,
 			resolvedModel: "jev-1.14.0",
 			selectedModel: "jev-preview",
 		});
@@ -105,13 +124,24 @@ describe("harness model settings selectedModel pass-through", () => {
 				apiKey: "sk-user-key",
 				catalogClassify: true,
 				turnRouting: true,
+				recallGate: true,
+				recallRerank: true,
+				memoryWriteGate: true,
 				resolvedModel: "jev-preview",
 			},
 		});
 
 		await store.writeSettings({
 			enabled: true,
-			points: { catalogClassify: true, turnRouting: true, routineScreening: false },
+			points: {
+				catalogClassify: true,
+				turnRouting: true,
+				routineScreening: false,
+				recallGate: true,
+				recallRerank: true,
+				memoryWriteGate: true,
+			},
+			corpusCaptureEnabled: false,
 			resolvedModel: "jev-1.14.0",
 			selectedModel: "jev-latest",
 		});
@@ -125,6 +155,9 @@ describe("harness model settings selectedModel pass-through", () => {
 				apiKey: "sk-user-key",
 				catalogClassify: true,
 				turnRouting: true,
+				recallGate: true,
+				recallRerank: true,
+				memoryWriteGate: true,
 				resolvedModel: "jev-1.14.0",
 			},
 		});

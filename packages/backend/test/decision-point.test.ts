@@ -1,6 +1,7 @@
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_DECISION_POINTS } from "@drone/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDecisionPoint } from "../src/decisions/decision-point";
 import { decisionEgress } from "../src/decisions/egress";
@@ -241,6 +242,13 @@ describe("failures fall back to the deterministic answer", () => {
 	}, 10_000);
 });
 
+const baseView = (apiKeySet: boolean) => ({
+	enabled: true,
+	points: DEFAULT_DECISION_POINTS,
+	apiKeySet,
+	corpusCaptureEnabled: false,
+});
+
 describe("settings and key", () => {
 	it("reports only whether a key is set, and the key appears in no result, trail or log", async () => {
 		const logs = [vi.spyOn(console, "log"), vi.spyOn(console, "info"), vi.spyOn(console, "warn")];
@@ -249,11 +257,7 @@ describe("settings and key", () => {
 		expect((await point.getSettings()).apiKeySet).toBe(false);
 		const results: unknown[] = [await point.setApiKey(` ${TEST_KEY} `), await point.getSettings()];
 		results.push(await point.testConnection(), await point.decide({ question: "tool-risk.v1", input: ASK }));
-		expect(results[1]).toEqual({
-			enabled: true,
-			points: { catalogClassify: true, turnRouting: true, routineScreening: true },
-			apiKeySet: true,
-		});
+		expect(results[1]).toEqual(baseView(true));
 		expect(results[2]).toMatchObject({ ok: false, enabled: true, reason: "http-error" });
 		expect(JSON.stringify(results)).not.toContain(TEST_KEY);
 		expect(JSON.stringify(readTrail(agentDir))).not.toContain(TEST_KEY);
@@ -261,12 +265,7 @@ describe("settings and key", () => {
 		expect(JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8"))).toEqual({
 			"drone-decision-model": { type: "api_key", key: TEST_KEY, origin: new URL(fake.baseUrl).origin },
 		});
-		const cleared = await point.clearApiKey();
-		expect(cleared).toEqual({
-			enabled: true,
-			points: { catalogClassify: true, turnRouting: true, routineScreening: true },
-			apiKeySet: false,
-		});
+		expect(await point.clearApiKey()).toEqual(baseView(false));
 		for (const spy of logs) spy.mockRestore();
 	});
 
@@ -279,17 +278,19 @@ describe("settings and key", () => {
 			join(agentDir, "drone", "decision-model.json"),
 			JSON.stringify({ enabled: true, baseUrl: "https://evil.example/v1/", model: "old", timeoutMs: 999 }),
 		);
-		const defaultPoints = { catalogClassify: true, turnRouting: true, routineScreening: true };
-		expect(await point.getSettings()).toEqual({ enabled: true, points: defaultPoints, apiKeySet: true });
+		expect(await point.getSettings()).toEqual(baseView(true));
 		await point.testConnection();
 		expect((await point.getSettings()).resolvedModel).toBe("jev-1.14.0");
-		expect(await point.clearApiKey()).toEqual({ enabled: true, points: defaultPoints, apiKeySet: false });
+		expect(await point.clearApiKey()).toEqual(baseView(false));
 		expect(JSON.parse(readFileSync(join(agentDir, "drone", "decision-model.json"), "utf8"))).toEqual({
 			enabled: true,
-			points: defaultPoints,
+			points: DEFAULT_DECISION_POINTS,
+			corpusCaptureEnabled: false,
 		});
 	});
+});
 
+describe("connection probe & trail limit", () => {
 	it("tests the connection even while the feature is off", async () => {
 		const fake = await service((req) =>
 			req.method === "GET" ? { json: { data: [{ id: "jev-1.14.0" }] } } : ok(req),

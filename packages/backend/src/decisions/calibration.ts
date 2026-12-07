@@ -1,3 +1,4 @@
+import type { CorpusEntryV1 } from "./corpus-store";
 import type { DecisionPoint } from "./decision-point";
 import { type DecisionQuestionId, type DecisionValue, isDecisionQuestionId } from "./questions";
 
@@ -44,6 +45,63 @@ export function parseCalibrationSamples(raw: unknown): CalibrationSample[] {
 			expected: sample.expected as Record<string, DecisionValue>,
 		};
 	});
+}
+
+function deriveExpectedFromCorpus(entry: CorpusEntryV1): Record<string, DecisionValue> | undefined {
+	if (entry.outcome?.expected && Object.keys(entry.outcome.expected).length > 0) {
+		return { ...entry.outcome.expected };
+	}
+	if (entry.teacher?.expected && Object.keys(entry.teacher.expected).length > 0) {
+		return { ...entry.teacher.expected };
+	}
+	if (entry.question === "recall-gate.v1" && entry.outcome) {
+		const derived: Record<string, DecisionValue> = {};
+		if (typeof entry.outcome.calledKnowledgeSearch === "boolean") {
+			derived.needVault = entry.outcome.calledKnowledgeSearch;
+		}
+		if (typeof entry.outcome.calledHarnessRecall === "boolean") {
+			derived.needSessionRecall = entry.outcome.calledHarnessRecall;
+		}
+		if (Object.keys(derived).length > 0) return derived;
+	}
+	return undefined;
+}
+
+/**
+ * Parses either a JSON array of `CalibrationSample` or a `v: 1` decision corpus JSONL file.
+ * Unlabeled corpus lines (without teacher or outcome labels) are skipped; unknown questions throw.
+ */
+export function parseCalibrationFile(rawText: string): CalibrationSample[] {
+	const trimmed = rawText.trim();
+	if (!trimmed) return [];
+	if (trimmed.startsWith("[")) {
+		return parseCalibrationSamples(JSON.parse(trimmed));
+	}
+	const samples: CalibrationSample[] = [];
+	const lines = trimmed.split("\n");
+	for (const [index, line] of lines.entries()) {
+		const text = line.trim();
+		if (!text) continue;
+		const parsed = JSON.parse(text) as Record<string, unknown>;
+		if (parsed.v === 1) {
+			if (typeof parsed.question !== "string" || !isDecisionQuestionId(parsed.question)) {
+				throw new Error(`Corpus line ${index} has an unknown question`);
+			}
+			if (typeof parsed.input !== "object" || parsed.input === null) {
+				throw new Error(`Corpus line ${index} has no input`);
+			}
+			const expected = deriveExpectedFromCorpus(parsed as unknown as CorpusEntryV1);
+			if (!expected) continue;
+			samples.push({
+				question: parsed.question,
+				input: parsed.input as Record<string, unknown>,
+				expected,
+			});
+			continue;
+		}
+		samples.push(...parseCalibrationSamples([parsed]));
+	}
+	return samples;
 }
 
 /**

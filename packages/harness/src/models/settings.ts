@@ -14,6 +14,9 @@ export interface HostModelSettings {
 		resolvedModel?: string;
 		catalogClassify?: boolean;
 		turnRouting?: boolean;
+		recallGate?: boolean;
+		recallRerank?: boolean;
+		memoryWriteGate?: boolean;
 	};
 	/** Settings › Model providers › summary model, `provider/model`. */
 	summaryModel?: string;
@@ -41,6 +44,9 @@ export interface ModelSettings {
 		resolvedModel?: string;
 		catalogClassify?: boolean;
 		turnRouting?: boolean;
+		recallGate?: boolean;
+		recallRerank?: boolean;
+		memoryWriteGate?: boolean;
 	};
 	summary?: ModelRef;
 	threshold: number;
@@ -72,7 +78,10 @@ function isHostSettings(value: unknown): value is HostModelSettings {
 				(jev.model === undefined || typeof jev.model === "string") &&
 				(jev.resolvedModel === undefined || typeof jev.resolvedModel === "string") &&
 				(jev.catalogClassify === undefined || typeof jev.catalogClassify === "boolean") &&
-				(jev.turnRouting === undefined || typeof jev.turnRouting === "boolean"))) &&
+				(jev.turnRouting === undefined || typeof jev.turnRouting === "boolean") &&
+				(jev.recallGate === undefined || typeof jev.recallGate === "boolean") &&
+				(jev.recallRerank === undefined || typeof jev.recallRerank === "boolean") &&
+				(jev.memoryWriteGate === undefined || typeof jev.memoryWriteGate === "boolean"))) &&
 		(record.summaryModel === undefined || typeof record.summaryModel === "string") &&
 		(record.jevThreshold === undefined || typeof record.jevThreshold === "number")
 	);
@@ -112,6 +121,11 @@ export function resolveModelSettings(pi: ExtensionAPI, file: FileModelSettings):
 								? { catalogClassify: host.jev.catalogClassify }
 								: {}),
 							...(host.jev.turnRouting !== undefined ? { turnRouting: host.jev.turnRouting } : {}),
+							...(host.jev.recallGate !== undefined ? { recallGate: host.jev.recallGate } : {}),
+							...(host.jev.recallRerank !== undefined ? { recallRerank: host.jev.recallRerank } : {}),
+							...(host.jev.memoryWriteGate !== undefined
+								? { memoryWriteGate: host.jev.memoryWriteGate }
+								: {}),
 						}
 					: undefined,
 			summary,

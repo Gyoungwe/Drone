@@ -37,6 +37,9 @@ function formatActivePoints(points: DecisionModelSettings["points"]): string {
 	if (points.catalogClassify) labels.push("目录归类");
 	if (points.turnRouting) labels.push("提问路由");
 	if (points.routineScreening) labels.push("例行筛选");
+	if (points.recallGate) labels.push("召回门控");
+	if (points.recallRerank) labels.push("召回精排");
+	if (points.memoryWriteGate) labels.push("记忆沉淀");
 	return labels.length > 0 ? labels.join("、") : "无";
 }
 
@@ -65,7 +68,7 @@ export function buildJevAwarenessBlock(
 	const lines = [
 		"# Drone 内置 Jev 科研判别模型（宿主说明）",
 		"在 Drone 科研工作台中，Jev 指内置的 TypeSafe System One 轻量科研判别小模型（绝不是 Java 的 jenv 版本管理器，除非用户明确提到 Java/JDK/jenv）。",
-		"它在后台承担 3 个可独立开关的辅助决策点：① 工具与技能目录自动归类（catalogClassify）、② 疑难提问的科研意图路由（turnRouting，决定是否预展开专科生信技能域）、③ 定时例行科研巡检价值筛选（routineScreening）。",
+		"它在后台承担 6 个可独立开关的辅助决策点：① 工具与技能目录自动归类（catalogClassify）、② 疑难提问的科研意图路由（turnRouting）、③ 定时例行科研巡检价值筛选（routineScreening）、④ 知识与记忆召回门控（recallGate）、⑤ 粗召候选精排 Top-3（recallRerank）、⑥ 回合后记忆/知识库沉淀判断（memoryWriteGate）。",
 		`当前状态：${settings.enabled ? "已启用" : "未启用"} | 密钥：${settings.apiKeySet ? "已配置" : "未配置"} | 已开决策点：${formatActivePoints(settings.points)} | 模型：${model}`,
 	];
 	if (probe) lines.push(formatProbeLine(settings, probe));

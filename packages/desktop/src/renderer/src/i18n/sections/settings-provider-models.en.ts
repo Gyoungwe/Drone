@@ -83,7 +83,7 @@ export const enSettingsProviderModels = {
 		modelsEmptyHint: "Click Check connection or Refresh to fetch available models",
 		modelsNeedKeyHint: "Save an API key to fetch and switch available models",
 		modelSwitchedToast: "Jev decision model switched",
-		usageTitle: "3 research stages powered by Jev",
+		usageTitle: "6 research stages powered by Jev",
 		usage1Title: "Automatic research tool & skill categorization",
 		usage1Desc:
 			"When installing unlabeled bioinformatics tools, skills, or external databases (MCP), classifies them by name and one-line summary into research subdomains (Literature / Omics & Single-Cell / Knowledge Base / Figures & Review).",
@@ -93,6 +93,32 @@ export const enSettingsProviderModels = {
 		usage3Title: "Value screening for scheduled research routines",
 		usage3Desc:
 			"Evaluates goal value before scheduled literature tracking or knowledge patrols run, skipping low-yield empty runs to reduce background noise.",
+		usage4Title: "Knowledge & memory recall gate",
+		usage4Desc:
+			"Runs concurrently with intent routing before each turn to decide whether vault notes, session memory, or recent experiment conclusions should be retrieved without adding serial latency.",
+		usage5Title: "Batch recall candidate reranking (Top-3)",
+		usage5Desc:
+			"Judges up to 12 scrubbed coarse recall summaries in one batch and injects only the Top-3 bounded excerpts so noise never floods the context window.",
+		usage6Title: "Post-turn memory & vault write gate",
+		usage6Desc:
+			"Runs asynchronously after each turn to evaluate whether durable rules or findings deserve a MEMORY.md or Vault candidate proposal; never silently edits Vault files.",
+		corpusTitle: "Local scrubbed corpus capture (calibration & flywheel)",
+		corpusHint:
+			"Off by default. When enabled, stores double-scrubbed short fields, async main-model checks, and behavior outcomes locally in ~/.pi/agent/drone/decision-corpus/ (0600 permissions) and never uploads them.",
+		corpusStatTotal: "Total {count}",
+		corpusStatTeacher: "With teacher {count}",
+		corpusStatOutcome: "With outcome {count}",
+		corpusExportAll: "Export full JSONL (calibration)",
+		corpusExportCleanOpen: "Export open/outcome subset",
+		corpusClear: "Clear corpus",
+		corpusClearTitle: "Clear local scrubbed corpus?",
+		corpusClearBody:
+			"This permanently deletes all JSONL files under local decision-corpus/. Your Jev switches and API key are unaffected.",
+		corpusClearConfirm: "Clear all",
+		corpusCancel: "Cancel",
+		corpusExportedToast: "Exported {count} corpus sample(s)",
+		corpusClearedToast: "Cleared {count} local corpus sample(s)",
+		corpusCaptureSavedToast: "Local scrubbed corpus capture setting updated",
 		privacyNote:
 			"Data boundary: only scrubbed short prompts or tool summary metadata are sent. Local sequencing/matrix datasets, full papers, script outputs, session history, and memory bodies never leave your machine. When disabled, unconfigured, timed out, or low-confidence, Drone falls back seamlessly to local rules.",
 	},
