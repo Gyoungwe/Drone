@@ -40,7 +40,7 @@ function initialNav(layer: CognitiveLayer): NavState {
 		layer,
 		subView: "graph",
 		kbCat: "all",
-		wikiCat: "concept",
+		wikiCat: "wiki",
 		wikiTag: "",
 		wikiExpandAll: false,
 		query: "",

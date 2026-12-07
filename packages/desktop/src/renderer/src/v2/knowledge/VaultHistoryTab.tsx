@@ -10,7 +10,7 @@ import { StatusChip, StreamBar } from "../settings/parts";
 const errMsg = (e: unknown) => stripIpcErrorPrefix(e instanceof Error ? e.message : String(e));
 
 type HistoryEntry =
-	| { kind: "tidy"; id: string; time: number; count: number; reverted: boolean }
+	| { kind: "tidy" | "mode-b"; id: string; time: number; count: number; reverted: boolean }
 	| { kind: "review"; id: string; time: number; path: string; expectedHash: string };
 
 export interface VaultHistoryTabProps {
@@ -33,7 +33,7 @@ async function fetchVaultHistory(revision: number, cwd?: string): Promise<Histor
 	if (tidyRes.status === "fulfilled" && Array.isArray(tidyRes.value)) {
 		for (const item of tidyRes.value) {
 			next.push({
-				kind: "tidy",
+				kind: item.kind === "mode-b" ? "mode-b" : "tidy",
 				id: item.id,
 				time: item.createdAt,
 				count: item.items?.length ?? 0,
@@ -53,6 +53,48 @@ async function fetchVaultHistory(revision: number, cwd?: string): Promise<Histor
 		}
 	}
 	return next.sort((a, b) => b.time - a.time);
+}
+
+function HistoryEntryRow({
+	entry,
+	busy,
+	onUndo,
+}: {
+	entry: HistoryEntry;
+	busy: boolean;
+	onUndo: (entry: HistoryEntry) => void;
+}) {
+	const t = useT();
+	const chipKey =
+		entry.kind === "mode-b"
+			? "memoryPage.v2.tidy.historyModeB"
+			: entry.kind === "tidy"
+				? "memoryPage.v2.tidy.historyTidy"
+				: "memoryPage.v2.tidy.historyReview";
+	const isReverted = entry.kind !== "review" && entry.reverted;
+	return (
+		<li className="v2-kn-history-row">
+			<div>
+				<div className="v2-kn-history-title">
+					<StatusChip tone={entry.kind === "review" ? "idle" : "ok"}>{t(chipKey)}</StatusChip>
+					<span className="v2-kn-mono">
+						{entry.kind === "review"
+							? entry.path
+							: t("memoryPage.v2.tidy.historyCount", { count: entry.count })}
+					</span>
+				</div>
+				<div className="v2-kn-history-meta">{new Date(entry.time).toLocaleString()}</div>
+			</div>
+			<V2Button
+				size="sm"
+				disabled={busy || isReverted}
+				onClick={() => onUndo(entry)}
+				data-testid={`v2-kn-undo-${entry.id}`}
+			>
+				{isReverted ? t("memoryPage.v2.tidy.revertedLabel") : t("memoryPage.v2.tidy.undoBtn")}
+			</V2Button>
+		</li>
+	);
 }
 
 /** 变更历史与一键撤销页签：聚合整理批次与 Wiki 写入记录，支持整批撤销。 */
@@ -86,13 +128,15 @@ export function VaultHistoryTab({ revision, cwd, onMutated }: VaultHistoryTabPro
 		try {
 			const scope = cwd ? { cwd } : {};
 			await getPi().knowledgeAct(
-				entry.kind === "tidy"
-					? { action: "tidyUndo", input: { revision, batchId: entry.id }, ...scope }
-					: {
+				entry.kind === "review"
+					? {
 							action: "reviewUndo",
 							input: { revision, id: entry.id, expectedHash: entry.expectedHash },
 							...scope,
-						},
+						}
+					: entry.kind === "mode-b"
+						? { action: "modeBUndo", input: { batchId: entry.id }, ...scope }
+						: { action: "tidyUndo", input: { revision, batchId: entry.id }, ...scope },
 			);
 			pushToast("info", "memoryPage.v2.tidy.undoToast", entry.id.slice(0, 8));
 			await loadHistory();
@@ -117,35 +161,12 @@ export function VaultHistoryTab({ revision, cwd, onMutated }: VaultHistoryTabPro
 			) : (
 				<ul className="v2-kn-history-list">
 					{entries.map((entry) => (
-						<li key={`${entry.kind}-${entry.id}`} className="v2-kn-history-row">
-							<div>
-								<div className="v2-kn-history-title">
-									<StatusChip tone={entry.kind === "tidy" ? "ok" : "idle"}>
-										{t(
-											entry.kind === "tidy"
-												? "memoryPage.v2.tidy.historyTidy"
-												: "memoryPage.v2.tidy.historyReview",
-										)}
-									</StatusChip>
-									<span className="v2-kn-mono">
-										{entry.kind === "tidy"
-											? t("memoryPage.v2.tidy.historyCount", { count: entry.count })
-											: entry.path}
-									</span>
-								</div>
-								<div className="v2-kn-history-meta">{new Date(entry.time).toLocaleString()}</div>
-							</div>
-							<V2Button
-								size="sm"
-								disabled={busy || (entry.kind === "tidy" && entry.reverted)}
-								onClick={() => void undo(entry)}
-								data-testid={`v2-kn-undo-${entry.id}`}
-							>
-								{entry.kind === "tidy" && entry.reverted
-									? t("memoryPage.v2.tidy.revertedLabel")
-									: t("memoryPage.v2.tidy.undoBtn")}
-							</V2Button>
-						</li>
+						<HistoryEntryRow
+							key={`${entry.kind}-${entry.id}`}
+							entry={entry}
+							busy={busy}
+							onUndo={(e) => void undo(e)}
+						/>
 					))}
 				</ul>
 			)}

@@ -95,6 +95,41 @@ describe("KnowledgeReader", () => {
 	});
 });
 
+describe("KnowledgeReader Mode B forwarding", () => {
+	it("forwards modeBPlan, modeBApply, and modeBUndo to pi-knowledge:tidy with fallback agentDir cwd", async () => {
+		const { instance, request } = reader((topic, p) => ({
+			v: 1,
+			action: p.action,
+			result: { topic, action: p.action, input: p.input, cwd: p.cwd },
+		}));
+		const planInput = {
+			sourceVaultRoot: "/old-vault",
+			targetVaultRoot: "/new-vault",
+			subDirs: ["10-Projects"],
+		};
+		expect(await instance.act("modeBPlan", planInput)).toEqual({
+			topic: "pi-knowledge:tidy",
+			action: "modeBPlan",
+			input: planInput,
+			cwd: "/agent",
+		});
+		const applyInput = { planId: "p-b1", sourceVaultRoot: "/old-vault", targetVaultRoot: "/new-vault" };
+		expect(await instance.act("modeBApply", applyInput, "/work/lab")).toEqual({
+			topic: "pi-knowledge:tidy",
+			action: "modeBApply",
+			input: applyInput,
+			cwd: "/work/lab",
+		});
+		expect(await instance.act("modeBUndo", { batchId: "b-mode-b-1" })).toEqual({
+			topic: "pi-knowledge:tidy",
+			action: "modeBUndo",
+			input: { batchId: "b-mode-b-1" },
+			cwd: "/agent",
+		});
+		expect(request).toHaveBeenCalledTimes(3);
+	});
+});
+
 describe("KnowledgeReader skeleton & lifecycle", () => {
 	it("previews and Create-Only initializes navigation skeleton without overwriting existing files", async () => {
 		const vaultDir = await mkdtemp(join(tmpdir(), "drone-kb-skel-"));

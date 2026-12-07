@@ -4,12 +4,13 @@ import { getPi } from "../../api";
 import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
-import { Segmented, V2Button } from "../primitives";
+import { UnderlineTabs, V2Button } from "../primitives";
+import { ModeBMigrationTab } from "./ModeBMigrationTab";
 import { TidyPlanTab } from "./TidyPlanTab";
 import { VaultHistoryTab } from "./VaultHistoryTab";
 import { WikiReviewsTab } from "./WikiReviewsTab";
 
-type TidyTab = "tidy" | "reviews" | "history";
+export type TidyTab = "tidy" | "mode-b" | "reviews" | "history";
 
 export interface VaultTidyReviewModalProps {
 	onClose: () => void;
@@ -18,15 +19,17 @@ export interface VaultTidyReviewModalProps {
 	/** 打开时自动触发一次健康体检与整理方案 Diff 预览 */
 	autoScan?: boolean;
 	initialTab?: TidyTab;
+	initialSourceVault?: string;
 }
 
-/** 存量知识库体检、整理方案实时 Diff 预览、Wiki 候选审核与变更撤销统一弹窗。 */
+/** 存量知识库体检、整理方案实时 Diff 预览、模式 B 异构库纯知识迁移、Wiki 候选审核与变更撤销统一弹窗。 */
 export function VaultTidyReviewModal({
 	onClose,
 	onMutated,
 	onOpenBind,
 	autoScan = false,
 	initialTab = "tidy",
+	initialSourceVault,
 }: VaultTidyReviewModalProps) {
 	const t = useT();
 	const cwd = useSessionsStore((s) => s.cwd) || undefined;
@@ -69,17 +72,20 @@ export function VaultTidyReviewModal({
 			testId="v2-kn-tidy-modal"
 		>
 			<div className="v2-kn-tidy-shell">
-				<Segmented
+				<UnderlineTabs
 					value={tab}
-					label={t("memoryPage.v2.tidy.tabsLabel")}
-					options={[
-						{ value: "tidy", label: t("memoryPage.v2.tidy.tabTidy") },
-						{ value: "reviews", label: t("memoryPage.v2.tidy.tabReviews") },
-						{ value: "history", label: t("memoryPage.v2.tidy.tabHistory") },
+					ariaLabel={t("memoryPage.v2.tidy.tabsLabel")}
+					tabs={[
+						{ id: "tidy", label: t("memoryPage.v2.tidy.tabTidy") },
+						{ id: "mode-b", label: t("memoryPage.v2.tidy.tabModeB") },
+						{ id: "reviews", label: t("memoryPage.v2.tidy.tabReviews") },
+						{ id: "history", label: t("memoryPage.v2.tidy.tabHistory") },
 					]}
 					onChange={setTab}
 				/>
-				{unbound ? (
+				{tab === "mode-b" ? (
+					<ModeBMigrationTab cwd={cwd} initialSourceVault={initialSourceVault} onMutated={onMutated} />
+				) : unbound ? (
 					<div className="v2-kn-empty">
 						<p>{t("memoryPage.v2.tidy.needBindHint")}</p>
 						<V2Button

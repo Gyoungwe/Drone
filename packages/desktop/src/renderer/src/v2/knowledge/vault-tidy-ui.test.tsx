@@ -194,7 +194,7 @@ describe("Knowledge Tidy Diff & Skills Connector UI (T818)", () => {
 		);
 		expect(onMutated).toHaveBeenCalledTimes(1);
 
-		fireEvent.click(screen.getByRole("button", { name: /变更历史/ }));
+		fireEvent.click(screen.getByRole("tab", { name: /变更历史/ }));
 		await waitFor(() => expect(screen.getByTestId("v2-kn-undo-batch-99")).toBeTruthy());
 		fireEvent.click(screen.getByTestId("v2-kn-undo-batch-99"));
 		await waitFor(() =>

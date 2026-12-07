@@ -23,6 +23,7 @@ import "./knowledge-graph.css";
 import "./knowledge-svg.css";
 import "./knowledge-panels.css";
 import "./knowledge-vault-ui.css";
+import "./knowledge-mode-b.css";
 import "./knowledge-deep-tidy.css";
 
 /**
@@ -72,7 +73,8 @@ export function KnowledgeMemoryView({ initialLayer = "wiki" }: { initialLayer?: 
 					vaultPath={view.postBindVaultPath}
 					onClose={() => view.setVaultModal(null)}
 					onMutated={() => view.refreshVault()}
-					onEnterTidy={() => view.openTidy({ autoScan: true })}
+					onEnterTidy={() => view.openTidy({ autoScan: true, initialTab: "tidy" })}
+					onEnterModeB={() => view.openTidy({ initialTab: "mode-b", sourceVault: view.postBindVaultPath })}
 				/>
 			)}
 			{view.vaultModal === "tidy" && (
@@ -81,6 +83,8 @@ export function KnowledgeMemoryView({ initialLayer = "wiki" }: { initialLayer?: 
 					onMutated={() => view.refreshVault()}
 					onOpenBind={() => view.setVaultModal("bind")}
 					autoScan={view.tidyAutoScan}
+					initialTab={view.tidyInitialTab}
+					initialSourceVault={view.modeBSourceVault}
 				/>
 			)}
 			{view.vaultModal === "deep-tidy" && (

@@ -10,13 +10,14 @@ import { startBotSession } from "../bot-session";
 import { V2Button } from "../primitives";
 import { StatusChip, StreamBar } from "../settings/parts";
 
-export type PostBindStrategy = "skeleton" | "tidy" | "ant";
+export type PostBindStrategy = "skeleton" | "tidy" | "mode-b" | "ant";
 
 export interface VaultPostBindModalProps {
 	vaultPath: string;
 	onClose: () => void;
 	onMutated: () => void;
 	onEnterTidy: () => void;
+	onEnterModeB?: () => void;
 }
 
 interface QuickSummary {
@@ -150,6 +151,13 @@ function StrategyCardGroup({
 			t("memoryPage.v2.postBind.recommendedBadge"),
 			"ok",
 		],
+		[
+			"mode-b",
+			t("memoryPage.v2.postBind.optModeBTitle"),
+			t("memoryPage.v2.postBind.optModeBDesc"),
+			t("memoryPage.v2.postBind.modeBBadge"),
+			"ok",
+		],
 		["ant", t("memoryPage.v2.postBind.optAntTitle"), t("memoryPage.v2.postBind.optAntDesc")],
 	];
 	return (
@@ -184,7 +192,7 @@ function StrategyCardGroup({
 }
 
 async function executePostBindStrategy(
-	strategy: Exclude<PostBindStrategy, "tidy">,
+	strategy: Exclude<PostBindStrategy, "tidy" | "mode-b">,
 	vaultPath: string,
 	cwd: string | undefined,
 	t: ReturnType<typeof useT>,
@@ -211,7 +219,13 @@ async function executePostBindStrategy(
 }
 
 /** 绑定知识库后立即弹出的「体检与整理方式」向导弹窗。 */
-export function VaultPostBindModal({ vaultPath, onClose, onMutated, onEnterTidy }: VaultPostBindModalProps) {
+export function VaultPostBindModal({
+	vaultPath,
+	onClose,
+	onMutated,
+	onEnterTidy,
+	onEnterModeB,
+}: VaultPostBindModalProps) {
 	const t = useT();
 	const cwd = useSessionsStore((s) => s.cwd) || undefined;
 	const summary = useQuickSummary(vaultPath, cwd);
@@ -221,6 +235,7 @@ export function VaultPostBindModal({ vaultPath, onClose, onMutated, onEnterTidy 
 
 	const handleConfirm = async () => {
 		if (strategy === "tidy") return onEnterTidy();
+		if (strategy === "mode-b") return (onEnterModeB ?? onEnterTidy)();
 		setBusy(true);
 		setError(null);
 		try {
@@ -236,9 +251,11 @@ export function VaultPostBindModal({ vaultPath, onClose, onMutated, onEnterTidy 
 	const confirmKey =
 		strategy === "skeleton"
 			? "memoryPage.v2.postBind.confirmSkeleton"
-			: strategy === "ant"
-				? "memoryPage.v2.postBind.confirmAnt"
-				: "memoryPage.v2.postBind.confirmTidy";
+			: strategy === "mode-b"
+				? "memoryPage.v2.postBind.confirmModeB"
+				: strategy === "ant"
+					? "memoryPage.v2.postBind.confirmAnt"
+					: "memoryPage.v2.postBind.confirmTidy";
 
 	return (
 		<EditorialModal

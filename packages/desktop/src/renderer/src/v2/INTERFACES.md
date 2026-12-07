@@ -451,3 +451,14 @@
   - `SkillRepoGroupList` + `skill-repo-groups.ts` 将已安装技能按上游来源仓库归组为「顶部仓库分类跳转目录条 → 一级仓库标题（含 `Gyoungwe/Drone` 与第三方仓库）→ 二级缩进技能列表」，`RepoGroupActions`（`SkillRepoActions.tsx`）统一全部仓库标题右侧「检查更新 / 更新」排版。复用 `CapabilityRow`、`SkillPreviewPane`、`v2-cap-btn`。
 - **Antigravity ACP 权限桥接与过程块文案（T840c，`backend/src/session-engine/antigravity-acp-permission.ts`、`v2/conversation/{process-model.ts,step-text.ts}`）**：
   - `ProcessBlock` 识别 `antigravity_acp_permission`，展示「等待 / 已完成 / 失败 Antigravity 操作授权」而非原始 UUID；后端通过 `INTERNAL_PROVIDER_BRIDGE_TOOLS` 与 `protectInternalProviderBridgeTools` 防止 Bot 切换裁剪并联动会话权限模式（`default` 经 `AskGate` 弹窗选择、`fullAccess` 自动放行）。
+
+## 知识库统一 10 分类与模式 B 异构库纯知识迁移向导（T863 / #216）
+
+- **统一 10 大知识分类映射与侧边栏筛选（`v2/knowledge/{knowledge-categories.ts,WikiCategorySidebar.tsx,types.ts,kn-mutations.ts,vault-data.ts}`）**：
+  - `KNOWLEDGE_CATEGORIES` 对齐 `pi-knowledge` `drone-note/1` 唯一真源（`wiki / paper / method / software / dataset / idea / project / run / journal / inbox`，兜底 `other` 仅在计数 >0 时显示），`classifyWikiNode()` 统一映射 `concept / entity / protocol / script / dataset / run` 等类型与路径语义。
+  - 复用模板：`UnderlineTabs`、`FilterPillGroup`、`CountBadge`、`MetaTag`、`StatusChip`、`V2Button`。
+- **模式 B 异构库纯知识迁移向导与预览表（`v2/knowledge/{ModeBMigrationTab.tsx,ModeBPreviewTable.tsx,knowledge-mode-b.css,VaultPostBindModal.tsx,VaultTidyReviewModal.tsx,VaultHistoryTab.tsx}`）**：
+  - `VaultPostBindModal` 新增 `"mode-b"` 策略卡（`onEnterModeB`）；`VaultTidyReviewModal` 升级为 `UnderlineTabs` 并新增「模式 B 迁移」页签（支持未绑定状态直达），经 `window.pi.knowledgeAct` 转发 `modeBPlan` / `modeBApply` / `modeBUndo`（桌面主帧 `assertMainFrame` 守卫）。
+  - `ModeBMigrationTab` + `ModeBPreviewTable` 提供只读源库/目标库/子目录试跑表单、Dry-run 总览统计、可编辑中文课题 Slug 响应式表（sticky `thead` + `@container` 窄屏堆叠）、`.canvas` / `dataview` DQL / `dataviewjs` 折叠复核清单、显式勾选确认执行、一键绑定新 Vault 与批次撤销（同步衔接 `VaultHistoryTab`）。
+  - 复用模板：`EditorialModal`、`UnderlineTabs`、`InlineBanner`、`Fold`、`V2Button`、`StatusChip`、`MetaTag`、`CountBadge`、`StreamBar`、`pushToast`。
+

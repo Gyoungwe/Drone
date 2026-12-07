@@ -20,6 +20,7 @@ import { type GraphPhysics, useGraphPhysics } from "./use-graph-physics";
 import { type KnDerived, type NavPatch, type NavState, useKnDerived, useKnState } from "./use-kn-state";
 import { type MemoryLayerData, useMemoryLayer } from "./use-memory-layer";
 import { useVaultData, type VaultStatus } from "./use-vault-data";
+import type { TidyTab } from "./VaultTidyReviewModal";
 import { docFromNote } from "./vault-data";
 
 /** 页面组合根：数据 + 导航 + 推导 + 图谱物理 + 动作，整体交给各层组件。 */
@@ -65,8 +66,12 @@ export interface KnView {
 	postBindVaultPath: string;
 	/** 打开整理弹窗时是否自动触发一次健康体检与 tidyPlan 扫描 */
 	tidyAutoScan: boolean;
+	/** 打开整理弹窗时的初始页签 */
+	tidyInitialTab: TidyTab;
+	/** 模式 B 向导的默认只读源库路径 */
+	modeBSourceVault: string;
 	openPostBind: (vaultPath: string) => void;
-	openTidy: (opts?: { autoScan?: boolean }) => void;
+	openTidy: (opts?: { autoScan?: boolean; initialTab?: TidyTab; sourceVault?: string }) => void;
 	/** 待审核 Wiki 候选 + 待应用整理方案数量徽标 */
 	pendingBadgeCount: number;
 	/** 主动刷新 Vault 索引与列表 */
@@ -133,8 +138,13 @@ function useVaultModalControls() {
 	const [vaultModal, setVaultModalRaw] = useState<VaultModalKind>(null);
 	const [postBindVaultPath, setPostBindVaultPath] = useState("");
 	const [tidyAutoScan, setTidyAutoScan] = useState(false);
+	const [tidyInitialTab, setTidyInitialTab] = useState<TidyTab>("tidy");
+	const [modeBSourceVault, setModeBSourceVault] = useState("");
 	const setVaultModal = (modal: VaultModalKind) => {
-		if (modal !== "tidy") setTidyAutoScan(false);
+		if (modal !== "tidy") {
+			setTidyAutoScan(false);
+			setTidyInitialTab("tidy");
+		}
 		setVaultModalRaw(modal);
 	};
 	const openPostBind = (vaultPath: string) => {
@@ -142,11 +152,22 @@ function useVaultModalControls() {
 		setTidyAutoScan(false);
 		setVaultModalRaw("post-bind");
 	};
-	const openTidy = (opts?: { autoScan?: boolean }) => {
+	const openTidy = (opts?: { autoScan?: boolean; initialTab?: TidyTab; sourceVault?: string }) => {
 		setTidyAutoScan(Boolean(opts?.autoScan));
+		setTidyInitialTab(opts?.initialTab ?? "tidy");
+		if (opts?.sourceVault !== undefined) setModeBSourceVault(opts.sourceVault);
 		setVaultModalRaw("tidy");
 	};
-	return { vaultModal, setVaultModal, postBindVaultPath, tidyAutoScan, openPostBind, openTidy };
+	return {
+		vaultModal,
+		setVaultModal,
+		postBindVaultPath,
+		tidyAutoScan,
+		tidyInitialTab,
+		modeBSourceVault,
+		openPostBind,
+		openTidy,
+	};
 }
 
 export function useKnView(initialLayer: CognitiveLayer): KnView {
