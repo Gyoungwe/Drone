@@ -1,8 +1,6 @@
 import { type PDFDocumentProxy, type PDFPageProxy, Util } from "pdfjs-dist";
 import { type RefObject, useCallback, useEffect, useState } from "react";
 import {
-	decodePdfData,
-	ensurePdfWorker,
 	normalizePdfPage,
 	useGhostFreePdfPageRender,
 	usePdfFileDocument,
@@ -10,9 +8,6 @@ import {
 } from "../../lib/pdf-engine";
 import { cropFiguresFromCanvas, extractPdfFigureRegions, type PdfFigureCrop } from "./pdf-figure-crops";
 import type { LitPdfTextSpan } from "./pdf-layout-blocks";
-
-export const ensureLitPdfWorker = ensurePdfWorker;
-export const decodeLitPdfData = decodePdfData;
 
 interface LitPageExtra {
 	spans: LitPdfTextSpan[];

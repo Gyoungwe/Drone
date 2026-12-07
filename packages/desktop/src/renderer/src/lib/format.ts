@@ -40,11 +40,6 @@ export function formatTokenCount(value: number, options: TokenFormatOptions = {}
 	return String(value);
 }
 
-/** 紧凑数字：1.2k / 3.45M（token 计数） */
-export function compactNumber(n: number): string {
-	return n >= 1000 ? formatTokenCount(n, { millionDecimals: 2 }) : String(Math.round(n));
-}
-
 /** 24 小时制时钟（`HH:MM`）；无效时间戳返回空串 */
 export function formatClock(value: number | Date): string {
 	const d = value instanceof Date ? value : new Date(value);
