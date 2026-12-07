@@ -1,0 +1,198 @@
+/*
+ * Bot 设置页窄容器与移动端自适应样式（<= 250 行）：
+ * 1. 遵循 #186 同平面原则（不做覆盖抽屉）：@container bot-view (max-width: 560px) 下
+ *    将左栏名册收敛为顶部紧凑横向 Bot 选择栏，彻底消除 960×640 四栏并排挤压。
+ * 2. 移动端（.v2-canvas.is-mobile）下文档链接与名册项热区统一 >= 44px。
+ */
+
+.v2-bot-shell .v2-shell-main {
+	container: bot-shell-main / inline-size;
+}
+
+.v2-bot-view {
+	container: bot-view / inline-size;
+}
+
+/* ---------- 非全屏防过挤自适应（同平面排版 + @container 窄容器换行） ---------- */
+.v2-bot-view.is-compact-rail .v2-rail-resizable.is-compact-rail {
+	inline-size: clamp(168px, 18vw, 184px);
+}
+
+.v2-bot-rail.is-compact {
+	padding: var(--space-3) var(--space-2);
+}
+
+.v2-bot-rail.is-compact .v2-bot-rail-head {
+	flex-wrap: wrap;
+	padding: 0 var(--space-1) var(--space-2);
+}
+
+.v2-bot-rail.is-compact .v2-bot-rail-sub {
+	display: none;
+}
+
+.v2-bot-rail.is-compact .v2-bot-item {
+	padding: var(--space-1) var(--space-2);
+}
+
+.v2-bot-shell-compact .v2-shell-aside {
+	max-inline-size: clamp(240px, 36%, 320px);
+}
+
+@container bot-shell-main (max-width: 560px) {
+	.v2-bot-view {
+		flex-direction: column;
+	}
+
+	.v2-bot-view > .v2-rail-resizable,
+	.v2-bot-view.is-compact-rail > .v2-rail-resizable.is-compact-rail {
+		inline-size: 100%;
+		max-inline-size: 100%;
+		block-size: auto;
+		flex: none;
+	}
+
+	.v2-bot-view > .v2-rail-resizable > .v2-rail-resizer {
+		display: none;
+	}
+
+	.v2-bot-rail,
+	.v2-bot-rail.is-compact {
+		width: 100%;
+		flex-direction: row;
+		flex-wrap: nowrap;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-2) var(--space-3);
+		border-right: 0;
+		border-bottom: 1px solid var(--color-border);
+		overflow-x: auto;
+		overflow-y: hidden;
+		scrollbar-width: none;
+	}
+
+	.v2-bot-rail::-webkit-scrollbar {
+		display: none;
+	}
+
+	.v2-bot-rail-head,
+	.v2-bot-rail.is-compact .v2-bot-rail-head {
+		flex: none;
+		align-items: center;
+		padding: 0;
+		border-bottom: 0;
+	}
+
+	.v2-bot-rail-title,
+	.v2-bot-rail-sub,
+	.v2-bot-group-label,
+	.v2-bot-rail-foot,
+	.v2-bot-empty,
+	.v2-bot-item-role {
+		display: none;
+	}
+
+	.v2-bot-group {
+		display: contents;
+	}
+
+	.v2-bot-item,
+	.v2-bot-rail.is-compact .v2-bot-item {
+		width: auto;
+		flex: none;
+		min-block-size: 32px;
+		padding: 4px 10px;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-md);
+		background: var(--color-surface);
+	}
+
+	.v2-bot-item.is-active {
+		border-color: var(--color-ink);
+		background: var(--color-hover);
+	}
+}
+
+@container bot-main (inline-size < 540px) {
+	.v2-bot-head {
+		flex-wrap: wrap;
+		gap: var(--space-3);
+	}
+
+	.v2-bot-main .v2-set-row {
+		flex-direction: column;
+		align-items: stretch;
+		gap: var(--space-2);
+	}
+
+	.v2-bot-main .v2-set-row-control {
+		flex-wrap: wrap;
+		justify-content: flex-start;
+		min-inline-size: 0;
+		max-inline-size: 100%;
+	}
+
+	.v2-bot-main .v2-set-select {
+		inline-size: 100%;
+		max-inline-size: 100%;
+	}
+
+	.v2-bot-main .v2-set-seg {
+		flex-wrap: wrap;
+		max-inline-size: 100%;
+	}
+
+	.v2-bot-fields {
+		display: flex;
+		flex-wrap: wrap;
+		inline-size: 100%;
+	}
+
+	.v2-bot-input,
+	.v2-bot-input.is-wide {
+		flex: 1 1 140px;
+		inline-size: auto;
+		min-inline-size: 0;
+	}
+
+	.v2-bot-soul {
+		flex-direction: column;
+		gap: var(--space-2);
+	}
+
+	.v2-bot-soul-actions {
+		flex-wrap: wrap;
+		gap: var(--space-2) var(--space-3);
+	}
+
+	.v2-bot-approve,
+	.v2-bot-delete {
+		flex-direction: column;
+		align-items: flex-start;
+		gap: var(--space-2);
+	}
+
+	.v2-bot-cap {
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+}
+
+@container bot-main (inline-size < 400px) {
+	.v2-bot-head {
+		flex-direction: column;
+		align-items: flex-start;
+	}
+}
+
+/* ---------- 移动端触控热区（>= 44px） ---------- */
+.v2-canvas.is-mobile .v2-bot-view {
+	flex-direction: column;
+}
+
+.v2-canvas.is-mobile .v2-bot-link,
+.v2-canvas.is-mobile .v2-side-link,
+.v2-canvas.is-mobile .v2-bot-soul-actions button,
+.v2-canvas.is-mobile .v2-bot-item {
+	min-block-size: 44px;
+}

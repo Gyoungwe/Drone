@@ -1,11 +1,11 @@
 import type { ThemeMode } from "@drone/shared";
 import { useState } from "react";
-import { Switch } from "../../components/ui/Switch";
 import { type Language, useI18nStore, useT } from "../../i18n";
 import { getSplashPreference, type SplashPreference, setSplashPreference } from "../../splash";
 import { useThemeStore } from "../../stores/theme";
 import { pushToast } from "../../stores/toasts";
-import { GroupLabel, PanelHeader, Rows, Segmented, Select, SettingRow } from "./parts";
+import { Segmented, Select, Switch } from "../primitives";
+import { GroupLabel, PanelHeader, Rows, SettingRow } from "./parts";
 import { READER_FONT_SIZES, type ReaderFontSize, useV2Prefs } from "./v2-prefs";
 
 type T = ReturnType<typeof useT>;

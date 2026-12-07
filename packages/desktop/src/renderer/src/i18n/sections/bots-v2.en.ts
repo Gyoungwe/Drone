@@ -15,6 +15,7 @@ export const enBotsV2 = {
 	badgeProject: "Project",
 	enabled: "Enabled",
 	disabled: "Disabled",
+	alwaysEnabled: "Always enabled",
 	toggleLabel: "Enable or disable this bot",
 	mainCannotDisable: "The main bot can't be disabled",
 	groupBasic: "Basics and model",

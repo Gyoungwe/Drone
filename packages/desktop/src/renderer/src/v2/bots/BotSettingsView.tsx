@@ -9,10 +9,11 @@ import { useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
 import { startBotSession } from "../bot-session";
 import { askConfirm } from "../confirm-store";
-import { MetaTag, V2Button } from "../primitives";
+import { MetaTag, StatusChip, V2Button } from "../primitives";
 import { WorkbenchShell } from "../shell/WorkbenchShell";
 import "../settings/settings.css";
 import "./bots.css";
+import "./bots-responsive.css";
 import { BotRail } from "./BotRail";
 import { BasicsSection, MemorySection, PermissionSection, ScheduleSummary, SoulSection } from "./BotSections";
 import type { BotDocTarget } from "./BotSideDocPane";
@@ -59,15 +60,21 @@ function DetailHeader({
 					{t("bots.v2.newChat")}
 				</V2Button>
 			)}
-			<span className="v2-bot-switch" title={detail.main ? t("bots.v2.mainCannotDisable") : undefined}>
-				{detail.enabled ? t("bots.v2.enabled") : t("bots.v2.disabled")}
-				<Switch
-					checked={detail.enabled}
-					disabled={readOnly || detail.main}
-					aria-label={t("bots.v2.toggleLabel")}
-					onCheckedChange={onToggle}
-				/>
-			</span>
+			{detail.main ? (
+				<span className="v2-bot-switch" title={t("bots.v2.mainCannotDisable")}>
+					<StatusChip tone="ok">{t("bots.v2.alwaysEnabled")}</StatusChip>
+				</span>
+			) : (
+				<span className="v2-bot-switch">
+					{detail.enabled ? t("bots.v2.enabled") : t("bots.v2.disabled")}
+					<Switch
+						checked={detail.enabled}
+						disabled={readOnly}
+						aria-label={t("bots.v2.toggleLabel")}
+						onCheckedChange={onToggle}
+					/>
+				</span>
+			)}
 		</header>
 	);
 }
@@ -298,7 +305,7 @@ export function BotSettingsView() {
 	};
 	return (
 		<WorkbenchShell
-			className={compactRail ? "v2-bot-shell-compact" : undefined}
+			className={compactRail ? "v2-bot-shell v2-bot-shell-compact" : "v2-bot-shell"}
 			side={
 				row ? (
 					<BotSidePane

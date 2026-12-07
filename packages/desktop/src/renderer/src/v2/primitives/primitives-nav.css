@@ -56,6 +56,7 @@
 	flex: none;
 	align-items: center;
 	gap: 6px;
+	min-block-size: 32px;
 	padding: 8px 2px;
 	border: 0;
 	background: transparent;
@@ -224,4 +225,12 @@
 .v2-popover-card[data-placement="top-end"] {
 	position-area: block-start span-inline-start;
 	margin: 0 0 4px;
+}
+
+/* ---------- 5. 移动端导航与胶囊触控热区（>= 44px） ---------- */
+.v2-canvas.is-mobile .v2-utab,
+.v2-canvas.is-mobile .v2-fpill,
+.v2-canvas.is-mobile .v2-achip {
+	min-block-size: 44px;
+	height: auto;
 }
