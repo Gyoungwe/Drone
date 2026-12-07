@@ -157,3 +157,30 @@
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: var(--space-3);
 }
+
+.v2-sch-mode-pills {
+	display: flex;
+	align-items: center;
+}
+
+.v2-sch-mode-pills .v2-set-seg,
+.v2-cap-form .v2-cap-label > .v2-set-seg {
+	inline-size: fit-content;
+	align-self: flex-start;
+}
+
+.v2-sch-label-text {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+}
+
+.v2-sch-req {
+	color: var(--color-err);
+	font-weight: 600;
+}
+
+.v2-sch-submit-reason {
+	font-size: 11.5px;
+	color: var(--color-ink-dim);
+}

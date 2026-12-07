@@ -155,7 +155,7 @@ export function SchedulePage() {
 	const editableBots = data.bots.filter((bot) => bot.source !== "project");
 	return (
 		<WorkbenchShell>
-			<div className="v2-cap-view" data-testid="v2-schedule">
+			<div className="v2-cap-view v2-sch-view" data-testid="v2-schedule">
 				<div className="v2-cap-col">
 					<PageHead onCreate={() => page.setEditor({ kind: "create" })} />
 					<Toolbar
