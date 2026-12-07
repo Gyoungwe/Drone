@@ -151,19 +151,38 @@ describe("pdf-engine lifecycle hooks", () => {
 			previewFile: vi.fn(async () => ({ data: btoa("%PDF-1.7") })),
 		});
 
-		function Probe() {
-			const { pdf, loading } = usePdfFileDocument("/tmp/a.pdf", undefined, "unavailable");
-			const text = loading ? "loading" : pdf ? `pages:${pdf.numPages}` : "none";
-			return createElement("div", { "data-testid": "probe" }, text);
-		}
-
-		const { getByTestId, unmount } = render(createElement(Probe));
+		const { getByTestId, unmount } = render(createElement(PdfDocProbe));
 		await waitFor(() => expect(getByTestId("probe").textContent).toBe("pages:2"));
 		unmount();
 		expect(docCleanup).toHaveBeenCalledTimes(1);
 		expect(taskDestroy).toHaveBeenCalledTimes(1);
 	});
 });
+
+function PdfDocProbe() {
+	const { pdf, loading } = usePdfFileDocument("/tmp/a.pdf", undefined, "unavailable");
+	const text = loading ? "loading" : pdf ? `pages:${pdf.numPages}` : "none";
+	return createElement("div", { "data-testid": "probe" }, text);
+}
+
+function GhostFreePdfViewer({ doc }: { doc: PDFDocumentProxy | null }) {
+	const canvasRef = useRef<HTMLCanvasElement>(null);
+	const { rendering } = useGhostFreePdfPageRender({
+		pdf: doc,
+		page: 1,
+		scale: 1,
+		fitWidth: false,
+		canvasRef,
+		initialExtra: undefined,
+		onError: vi.fn(),
+	});
+	return createElement(
+		"div",
+		null,
+		createElement("span", { "data-testid": "state" }, rendering ? "rendering" : "idle"),
+		createElement("canvas", { ref: canvasRef }),
+	);
+}
 
 function createPendingRenderPdf() {
 	let resolveRender!: () => void;
@@ -189,28 +208,9 @@ describe("pdf-engine ghost-free render hook", () => {
 		const ctx = { setTransform: vi.fn(), clearRect: vi.fn() } as unknown as CanvasRenderingContext2D;
 		const getContextSpy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx);
 		try {
-			function Viewer({ doc }: { doc: PDFDocumentProxy | null }) {
-				const canvasRef = useRef<HTMLCanvasElement>(null);
-				const { rendering } = useGhostFreePdfPageRender({
-					pdf: doc,
-					page: 1,
-					scale: 1,
-					fitWidth: false,
-					canvasRef,
-					initialExtra: undefined,
-					onError: vi.fn(),
-				});
-				return createElement(
-					"div",
-					null,
-					createElement("span", { "data-testid": "state" }, rendering ? "rendering" : "idle"),
-					createElement("canvas", { ref: canvasRef }),
-				);
-			}
-
-			const { getByTestId, rerender } = render(createElement(Viewer, { doc: pdf }));
+			const { getByTestId, rerender } = render(createElement(GhostFreePdfViewer, { doc: pdf }));
 			await waitFor(() => expect(getByTestId("state").textContent).toBe("rendering"));
-			rerender(createElement(Viewer, { doc: null }));
+			rerender(createElement(GhostFreePdfViewer, { doc: null }));
 			await waitFor(() => expect(getByTestId("state").textContent).toBe("idle"));
 			expect(cancel).toHaveBeenCalled();
 		} finally {

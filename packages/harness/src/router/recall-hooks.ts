@@ -7,6 +7,7 @@ import {
 	buildCandidateSlotMap,
 	emitBoolDecisionCorpus,
 	emitTurnOutcomeBackfills,
+	isTemporalRecallTool,
 } from "./recall-corpus-bridge.ts";
 import {
 	boolQuestion,
@@ -296,10 +297,13 @@ function inspectTurnMessages(messages: readonly unknown[]) {
 	const tools = new Set<string>();
 	const assistantParts: string[] = [];
 	let assistantText = "";
+	let calledTemporalRecall = false;
 	for (const raw of messages) {
-		const msg = raw as { role?: unknown; content?: unknown; toolName?: unknown } | null;
-		if (msg?.role === "toolResult" && typeof msg.toolName === "string") tools.add(msg.toolName);
-		else if (msg?.role === "assistant") {
+		const msg = raw as { role?: unknown; content?: unknown; toolName?: unknown; details?: unknown } | null;
+		if (msg?.role === "toolResult" && typeof msg.toolName === "string") {
+			tools.add(msg.toolName);
+			if (isTemporalRecallTool(msg.toolName, msg.details)) calledTemporalRecall = true;
+		} else if (msg?.role === "assistant") {
 			const text = contentText(msg.content, 4_000);
 			if (text) {
 				assistantText = text;
@@ -307,8 +311,16 @@ function inspectTurnMessages(messages: readonly unknown[]) {
 			}
 			if (Array.isArray(msg.content)) {
 				for (const part of msg.content) {
-					const call = part as { type?: unknown; name?: unknown } | null;
-					if (call?.type === "toolCall" && typeof call.name === "string") tools.add(call.name);
+					const call = part as {
+						type?: unknown;
+						name?: unknown;
+						arguments?: unknown;
+						input?: unknown;
+					} | null;
+					if (call?.type === "toolCall" && typeof call.name === "string") {
+						tools.add(call.name);
+						if (isTemporalRecallTool(call.name, call.arguments ?? call.input)) calledTemporalRecall = true;
+					}
 				}
 			}
 		}
@@ -319,7 +331,7 @@ function inspectTurnMessages(messages: readonly unknown[]) {
 		toolsUsed: [...tools],
 		calledKnowledgeSearch: tools.has("knowledge_search"),
 		calledHarnessRecall: tools.has("harness_recall"),
-		calledTemporalRecall: tools.has("harness_recall"),
+		calledTemporalRecall,
 	};
 }
 

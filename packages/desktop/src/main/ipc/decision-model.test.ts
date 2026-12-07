@@ -76,6 +76,46 @@ it("dispatches each decision model method with the exact service arguments", asy
 	expect(await invoke("decisionModel:clearDecisionCorpus")).toStrictEqual({ cleared: 3 });
 });
 
+it("dispatches pending memory proposals and decision outcome resolution", async () => {
+	const decisionModel = {
+		getSettings: vi.fn(),
+		saveSettings: vi.fn(),
+		setApiKey: vi.fn(),
+		clearApiKey: vi.fn(),
+		testConnection: vi.fn(),
+		getCorpusStats: vi.fn(),
+		exportCorpus: vi.fn(),
+		clearCorpus: vi.fn(),
+	};
+	const proposal = {
+		sessionId: "s-1",
+		cwd: "/work/rna",
+		traceId: "trace-mem-1",
+		worthMemory: true,
+		worthVault: false,
+		createdAt: 1_700_000_000_000,
+	};
+	const decisionFeedback = {
+		listPendingMemoryProposals: vi.fn(() => [proposal]),
+		resolveDecisionOutcome: vi.fn(async () => true),
+	};
+	registerDecisionModelIpc({ decisionModel, decisionFeedback });
+
+	expect(await invoke("decisionModel:listPendingMemoryProposals")).toStrictEqual([proposal]);
+	expect(
+		await invoke("decisionModel:resolveDecisionOutcome", {
+			question: "memory-write-gate.v1",
+			traceId: "trace-mem-1",
+			userAction: "accepted",
+		}),
+	).toStrictEqual({ recorded: true });
+	expect(decisionFeedback.resolveDecisionOutcome).toHaveBeenCalledExactlyOnceWith(
+		"memory-write-gate.v1",
+		"trace-mem-1",
+		{ userAction: "accepted" },
+	);
+});
+
 it("rejects invalid settings before they reach the service", async () => {
 	const decisionModel = {
 		getSettings: vi.fn(),
@@ -94,4 +134,37 @@ it("rejects invalid settings before they reach the service", async () => {
 	});
 	expect(result).toMatchObject({ code: "invalid_arguments" });
 	expect(decisionModel.saveSettings).not.toHaveBeenCalled();
+});
+
+it("fails closed on invalid resolveDecisionOutcome arguments before reaching decisionFeedback", async () => {
+	const decisionModel = {
+		getSettings: vi.fn(),
+		saveSettings: vi.fn(),
+		setApiKey: vi.fn(),
+		clearApiKey: vi.fn(),
+		testConnection: vi.fn(),
+		getCorpusStats: vi.fn(),
+		exportCorpus: vi.fn(),
+		clearCorpus: vi.fn(),
+	};
+	const decisionFeedback = {
+		listPendingMemoryProposals: vi.fn(() => []),
+		resolveDecisionOutcome: vi.fn(async () => true),
+	};
+	registerDecisionModelIpc({ decisionModel, decisionFeedback });
+
+	const badPayloads: unknown[] = [
+		{ question: "recall-gate.v1", traceId: "trace-1", userAction: "accepted" },
+		{ question: "memory-write-gate.v1", traceId: "", userAction: "accepted" },
+		{ question: "memory-write-gate.v1", traceId: "   ", userAction: "accepted" },
+		{ question: "memory-write-gate.v1", traceId: "trace\n1", userAction: "accepted" },
+		{ question: "bot-dispatch.v1", traceId: "trace-1", userAction: "invalid-action" },
+		{ question: "bot-dispatch.v1", traceId: "trace-1", userAction: "overridden", targetRoute: "   " },
+	];
+	for (const payload of badPayloads) {
+		expect(await invoke("decisionModel:resolveDecisionOutcome", payload)).toMatchObject({
+			code: "invalid_arguments",
+		});
+	}
+	expect(decisionFeedback.resolveDecisionOutcome).not.toHaveBeenCalled();
 });

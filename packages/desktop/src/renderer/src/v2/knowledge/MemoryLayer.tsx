@@ -7,6 +7,7 @@ import { MemoryConsolidateModal } from "./MemoryConsolidateModal";
 import { MemoryEditor, type MemoryEditorMode } from "./MemoryEditor";
 import { MemoryLayerBar, MemorySourceFilterBar, type MemoryViewMode } from "./MemoryLayerBar";
 import { MemoryBody, MemoryNotice, MemorySection } from "./MemoryLayerSections";
+import { MemoryProposalBanner } from "./MemoryProposalBanner";
 import { MemorySortBar } from "./MemorySortBar";
 import { loadConsolidationSnapshot, saveConsolidationSnapshot } from "./memory-consolidate";
 import { useMemorySort } from "./memory-sort";
@@ -163,6 +164,7 @@ export function MemoryLayer({ view }: { view: KnView }) {
 				onClear={st.clearSource}
 			/>
 			<MemoryNotice memory={memory} />
+			<MemoryProposalBanner cwd={memory.cwd} onAccepted={() => memory.page.reload()} />
 			{st.sourceSearch.error && (
 				<p className="v2-kn-memory-error" role="alert">
 					{st.sourceSearch.error}

@@ -11,6 +11,7 @@ const DECISION_MODEL_MUTATIONS = new Set([
 	"testDecisionModelConnection",
 	"exportDecisionCorpus",
 	"clearDecisionCorpus",
+	"resolveDecisionOutcome",
 ]);
 
 async function pickCorpusExportPath(mode: DecisionCorpusExportMode): Promise<string | undefined> {
@@ -25,8 +26,10 @@ async function pickCorpusExportPath(mode: DecisionCorpusExportMode): Promise<str
 	return result.canceled || !result.filePath ? undefined : result.filePath;
 }
 
-export function registerDecisionModelIpc(services: Pick<BackendServices, "decisionModel">): void {
-	const { decisionModel } = services;
+export function registerDecisionModelIpc(
+	services: Pick<BackendServices, "decisionModel"> & Partial<Pick<BackendServices, "decisionFeedback">>,
+): void {
+	const { decisionModel, decisionFeedback } = services;
 	bindContract(
 		DecisionModelContract,
 		{
@@ -42,6 +45,15 @@ export function registerDecisionModelIpc(services: Pick<BackendServices, "decisi
 				return decisionModel.exportCorpus(mode, targetPath);
 			},
 			clearDecisionCorpus: () => decisionModel.clearCorpus(),
+			listPendingMemoryProposals: () => [...(decisionFeedback?.listPendingMemoryProposals() ?? [])],
+			resolveDecisionOutcome: async (input) => {
+				if (!decisionFeedback) return { recorded: false };
+				const recorded = await decisionFeedback.resolveDecisionOutcome(input.question, input.traceId, {
+					userAction: input.userAction,
+					...(input.targetRoute ? { targetRoute: input.targetRoute } : {}),
+				});
+				return { recorded };
+			},
 		},
 		{
 			beforeInvoke: (event, _contract, method) => {

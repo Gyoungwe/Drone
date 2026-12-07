@@ -105,6 +105,8 @@ export interface BackendServices {
 	/** Per-workspace background jobs settings and daily usage. */
 	backgroundJobs: BackgroundJobsServicePort;
 	decisionModel: DecisionModelServicePort;
+	/** Pending Jev memory proposals & user-outcome feedback bridge (HarnessHost). */
+	decisionFeedback: Pick<SessionService["harness"], "listPendingMemoryProposals" | "resolveDecisionOutcome">;
 	/** Renderer-facing projection over the durable B1 compute service. */
 	computeAdapter: ComputeHostAdapter;
 	/** Lightweight academic selection translation / explanation using 3-tier model fallback. */
@@ -356,6 +358,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		compute,
 		backgroundJobs,
 		decisionModel: sessions.decisionModel,
+		decisionFeedback: sessions.harness,
 		memory: createMemoryServicePort(memory, sessions.harness.piCore),
 		computeAdapter,
 		translateLiteratureSelection: createLiteratureTranslator({

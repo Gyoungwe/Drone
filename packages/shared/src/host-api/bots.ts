@@ -335,6 +335,7 @@ export const BotProposalDetailsSchema = Type.Object(
 		markdown: Type.String(),
 		targetPath: Type.String(),
 		conflicts: Type.Array(Type.String()),
+		traceId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
 	},
 	{ additionalProperties: false },
 );

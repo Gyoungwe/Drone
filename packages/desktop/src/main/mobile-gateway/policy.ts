@@ -88,6 +88,7 @@ const DESKTOP_ONLY_CHANNELS = new Set<string>([
 	channelOf(DecisionModelContract, "clearDecisionModelApiKey"),
 	channelOf(DecisionModelContract, "exportDecisionCorpus"),
 	channelOf(DecisionModelContract, "clearDecisionCorpus"),
+	channelOf(DecisionModelContract, "resolveDecisionOutcome"),
 	// 2. 扩展与 MCP 安装/变更
 	channelOf(PackagesContract, "installPackage"),
 	channelOf(PackagesContract, "updatePackage"),
@@ -216,6 +217,7 @@ const READONLY_ALLOWED_CHANNELS = new Set<string>([
 	channelOf(InstitutionalContract, "getStatus"),
 	channelOf(DecisionModelContract, "getDecisionModelSettings"),
 	channelOf(DecisionModelContract, "getDecisionCorpusStats"),
+	channelOf(DecisionModelContract, "listPendingMemoryProposals"),
 	channelOf(PermissionsContract, "getConfig"),
 	channelOf(PermissionsContract, "getMode"),
 	channelOf(PermissionsContract, "contextManagerGetConfig"),

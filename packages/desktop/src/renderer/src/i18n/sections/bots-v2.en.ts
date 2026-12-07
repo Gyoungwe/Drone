@@ -114,6 +114,8 @@ export const enBotsV2 = {
 		create: "Create Bot",
 		createOverwrite: "Overwrite & create Bot",
 		creating: "Creating…",
+		reject: "Dismiss",
+		rejected: "Proposal dismissed",
 		created: "User bot created",
 		createdToast: "Bot created: {name}",
 		openSettings: "Open Bot settings",
