@@ -1,12 +1,12 @@
 import type { KnowledgeSkeletonResult } from "@drone/shared";
-import { useState } from "react";
+import { type CSSProperties, useId, useState } from "react";
 import { getPi } from "../../api";
-import { useI18nStore, useT } from "../../i18n";
+import { useT } from "../../i18n";
 import { stripIpcErrorPrefix } from "../../lib/format";
 import { pushToast } from "../../stores/toasts";
 import { useUiStore } from "../../stores/ui";
 import { startBotSession } from "../bot-session";
-import { CountBadge, V2Button } from "../primitives";
+import { PopoverCard, V2Button } from "../primitives";
 import type { KnView } from "./use-kn-view";
 
 const errMsg = (e: unknown) => stripIpcErrorPrefix(e instanceof Error ? e.message : String(e));
@@ -40,15 +40,77 @@ async function runOpenVaultDir(view: KnView, t: ReturnType<typeof useT>): Promis
 	await getPi().fileAction("openDefault", vaultRoot, vaultRoot, null);
 }
 
-/** 已绑定知识库的紧凑能力入口条：体检与整理审核、补齐导航骨架、蚂蚁概念抽取、打开目录、WebDAV 同步与策略。 */
+function MoreToolsPopover(props: {
+	popoverId: string;
+	open: boolean;
+	busy: boolean;
+	onOpenChange: (open: boolean) => void;
+	onToggle: () => void;
+	onInitSkeleton: () => void;
+	onOpenDir: () => void;
+	onOpenSync: () => void;
+}) {
+	const t = useT();
+	return (
+		<>
+			<V2Button
+				size="sm"
+				variant="ghost"
+				aria-expanded={props.open}
+				aria-controls={props.popoverId}
+				style={{ anchorName: "--v2-kn-cap-more" } as CSSProperties}
+				onClick={props.onToggle}
+				data-testid="v2-kn-cap-more"
+			>
+				{t("memoryPage.v2.capabilities.more")} ⋯
+			</V2Button>
+			<PopoverCard
+				id={props.popoverId}
+				anchorName="--v2-kn-cap-more"
+				placement="bottom-start"
+				open={props.open}
+				onOpenChange={props.onOpenChange}
+				ariaLabel={t("memoryPage.v2.capabilities.moreLabel")}
+				className="v2-kn-cap-menu"
+				testId="v2-kn-cap-more-menu"
+			>
+				<V2Button
+					size="sm"
+					variant="ghost"
+					disabled={props.busy}
+					onClick={props.onInitSkeleton}
+					data-testid="v2-kn-cap-skeleton"
+				>
+					{t("memoryPage.v2.capabilities.skeleton")}
+				</V2Button>
+				<V2Button
+					size="sm"
+					variant="ghost"
+					disabled={props.busy}
+					onClick={props.onOpenDir}
+					data-testid="v2-kn-cap-open-dir"
+				>
+					{t("memoryPage.v2.capabilities.openDir")}
+				</V2Button>
+				<V2Button size="sm" variant="ghost" onClick={props.onOpenSync} data-testid="v2-kn-cap-sync">
+					{t("memoryPage.v2.capabilities.sync")}
+				</V2Button>
+			</PopoverCard>
+		</>
+	);
+}
+
+/** 已绑定知识库的紧凑工具条：去重主按钮，常用工具轻量化展示，低频工具收纳至「更多 ⋯」浮层。 */
 export function KnowledgeCapabilitiesStrip({ view }: { view: KnView }) {
 	const t = useT();
-	const isEn = useI18nStore((s) => s.language === "en");
+	const popoverId = useId();
 	const [busyKey, setBusyKey] = useState<string | null>(null);
+	const [moreOpen, setMoreOpen] = useState(false);
 	if (view.vault.kind !== "ready" || view.nav.layer === "memory") return null;
 
 	const runBusy = async (key: string, fn: () => Promise<unknown>, reportError = true) => {
 		setBusyKey(key);
+		setMoreOpen(false);
 		try {
 			await fn();
 		} catch (e) {
@@ -58,10 +120,8 @@ export function KnowledgeCapabilitiesStrip({ view }: { view: KnView }) {
 		}
 	};
 
-	const handleInitSkeleton = () => runBusy("skeleton", () => runInitSkeleton(view, t));
-	const handleAntBot = () => runBusy("ant", () => startBotSession("knowledge", view.memory.cwd), false);
-	const handleOpenDir = () => runBusy("dir", () => runOpenVaultDir(view, t));
 	const handleOpenSync = () => {
+		setMoreOpen(false);
 		const ui = useUiStore.getState();
 		ui.setCapabilityDrawer("knowledge");
 		ui.setView("skills");
@@ -73,45 +133,34 @@ export function KnowledgeCapabilitiesStrip({ view }: { view: KnView }) {
 			aria-label={t("memoryPage.v2.capabilities.barLabel")}
 			data-testid="v2-kn-capabilities-bar"
 		>
-			<V2Button size="sm" onClick={() => view.openTidy()} data-testid="v2-kn-cap-tidy">
-				<span>{t("memoryPage.v2.capabilities.tidy")}</span>
-				{view.pendingBadgeCount > 0 && <CountBadge count={view.pendingBadgeCount} />}
-			</V2Button>
 			<V2Button
 				size="sm"
+				variant="ghost"
 				disabled={busyKey !== null}
-				onClick={() => void handleInitSkeleton()}
-				data-testid="v2-kn-cap-skeleton"
-			>
-				{t("memoryPage.v2.capabilities.skeleton")}
-			</V2Button>
-			<V2Button
-				size="sm"
-				disabled={busyKey !== null}
-				onClick={() => void handleAntBot()}
+				onClick={() => void runBusy("ant", () => startBotSession("knowledge", view.memory.cwd), false)}
 				data-testid="v2-kn-cap-ant"
 			>
 				{t("memoryPage.v2.capabilities.ant")}
 			</V2Button>
 			<V2Button
 				size="sm"
-				disabled={busyKey !== null}
-				onClick={() => void handleOpenDir()}
-				data-testid="v2-kn-cap-open-dir"
-			>
-				{t("memoryPage.v2.capabilities.openDir")}
-			</V2Button>
-			<V2Button size="sm" onClick={handleOpenSync} data-testid="v2-kn-cap-sync">
-				{t("memoryPage.v2.capabilities.sync")}
-			</V2Button>
-			<V2Button
-				size="sm"
-				title={isEn ? "Deep-read & consolidate notes · Jev clustering" : "精读全文归并重组 · 支持 Jev 聚类"}
+				variant="ghost"
+				title={t("memoryPage.v2.capabilities.deepTidyHint")}
 				onClick={() => view.setVaultModal("deep-tidy")}
 				data-testid="v2-kn-cap-deep-tidy"
 			>
-				{isEn ? "Deep Content Tidy" : "深度内容整理"}
+				{t("memoryPage.v2.capabilities.deepTidy")}
 			</V2Button>
+			<MoreToolsPopover
+				popoverId={popoverId}
+				open={moreOpen}
+				busy={busyKey !== null}
+				onOpenChange={setMoreOpen}
+				onToggle={() => setMoreOpen((open) => !open)}
+				onInitSkeleton={() => void runBusy("skeleton", () => runInitSkeleton(view, t))}
+				onOpenDir={() => void runBusy("dir", () => runOpenVaultDir(view, t))}
+				onOpenSync={handleOpenSync}
+			/>
 		</nav>
 	);
 }

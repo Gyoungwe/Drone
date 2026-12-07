@@ -241,10 +241,13 @@ describe("T863 Unified 10-category WikiCategorySidebar", () => {
 				<WikiGroupedDirectory view={view} />
 			</>,
 		);
-		const labels = screen.getAllByRole("tab").map((el) => el.querySelector("span")?.textContent?.trim());
+		const filterBar = screen.getByTestId("wiki-filter-bar");
+		const labels = Array.from(filterBar.querySelectorAll("button"))
+			.map((el) => el.querySelector("span")?.textContent?.trim() ?? "")
+			.filter((label) => label && !label.startsWith("#"));
 		expect(labels).toEqual(EXPECTED_ZH_TAB_ORDER);
-		expect(screen.queryByRole("tab", { name: /^其他/ })).toBeNull();
-		fireEvent.click(screen.getByRole("tab", { name: /计算批次/ }));
+		expect(screen.queryByRole("button", { name: /^其他/ })).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: /计算批次/ }));
 		expect(view.patch).toHaveBeenCalledWith({ wikiCat: "run", wikiExpandAll: false });
 	});
 });

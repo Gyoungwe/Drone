@@ -208,11 +208,18 @@
 
 .v2-kn-wiki-filters {
 	display: flex;
-	flex-direction: column;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
 	gap: var(--space-2);
 	padding: var(--space-2) var(--space-4);
 	border-bottom: 1px solid var(--color-border);
 	background: var(--color-surface);
+}
+
+.v2-kn-wiki-pills {
+	flex: 1 1 auto;
+	min-inline-size: 0;
 }
 
 .v2-kn-cat-pill,
@@ -286,7 +293,7 @@
 	min-block-size: 26px;
 	padding: 0 var(--space-2);
 	border: 1px solid var(--color-border);
-	border-radius: var(--radius-sm);
+	border-radius: var(--radius-md);
 	background: var(--color-surface);
 	color: var(--color-ink-2);
 	font: inherit;

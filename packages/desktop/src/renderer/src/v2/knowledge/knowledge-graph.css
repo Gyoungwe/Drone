@@ -101,13 +101,19 @@
 .v2-kn-graph {
 	position: relative;
 	width: 100%;
-	height: 430px;
+	height: clamp(500px, 64dvh, 620px);
 	overflow: hidden;
 	background-color: var(--color-canvas);
 	background-image: radial-gradient(var(--color-border-strong) 0.9px, transparent 0.9px);
 	user-select: none;
 	touch-action: none;
 	cursor: grab;
+}
+
+@media (max-width: 640px) {
+	.v2-kn-graph {
+		height: clamp(380px, 56dvh, 520px);
+	}
 }
 
 .v2-kn-graph[data-cursor="grabbing"] {
@@ -128,6 +134,7 @@
 	position: absolute;
 	top: var(--space-3);
 	left: var(--space-3);
+	right: 170px;
 	z-index: 1;
 	display: flex;
 	flex-wrap: wrap;
@@ -135,49 +142,76 @@
 	gap: var(--space-2);
 }
 
-.v2-kn-hud-btn {
+.v2-kn-hud-switch {
 	display: inline-flex;
 	align-items: center;
-	height: 26px;
-	padding: 0 var(--space-3);
+	gap: var(--space-2);
+	padding: 2px var(--space-2);
 	border: 1px solid var(--color-border);
-	border-radius: 999px;
+	border-radius: var(--radius-md);
 	background: var(--color-surface);
 	color: var(--color-ink-2);
-	font: inherit;
 	font-size: 11.5px;
 	font-weight: 500;
 	cursor: pointer;
-	transition:
-		border-color 0.15s var(--ease-editorial),
-		background-color 0.15s var(--ease-editorial);
 }
 
-.v2-kn-hud-btn:hover {
-	border-color: var(--color-border-strong);
-	background: var(--color-hover);
-	color: var(--color-ink);
+.v2-kn-wiki-corner {
+	position: absolute;
+	top: var(--space-3);
+	right: var(--space-3);
+	z-index: 1;
 }
 
-.v2-kn-hud-btn[data-on],
-.v2-kn-hud-btn[data-on]:hover {
-	border-color: var(--color-ink);
-	background: var(--color-ink);
-	color: var(--color-on-ink);
+.v2-kn-wiki-view-switch {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	padding: 2px;
+	border: 1px solid var(--color-border);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
 }
 
-.v2-kn-graph-hint {
+.v2-kn-graph-empty {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: var(--space-3);
+	padding: var(--space-6);
+	text-align: center;
+	font-size: 13px;
+	color: var(--color-ink-dim);
+}
+
+.v2-kn-wiki-empty {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--space-3);
+}
+
+.v2-kn-graph-foot {
 	position: absolute;
 	bottom: var(--space-3);
 	left: var(--space-3);
 	z-index: 1;
-	padding: var(--space-1) var(--space-3);
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1);
+	pointer-events: none;
+}
+
+.v2-kn-graph-hint {
+	padding: var(--space-1) var(--space-2);
 	border: 1px solid var(--color-border);
-	border-radius: 999px;
+	border-radius: var(--radius-md);
 	background: var(--color-surface);
 	font-size: 11px;
 	color: var(--color-ink-dim);
-	pointer-events: none;
 }
 
 .v2-kn-zoom {
@@ -187,31 +221,11 @@
 	z-index: 1;
 	display: flex;
 	align-items: center;
-	gap: var(--space-1);
+	gap: 2px;
 	padding: 2px;
 	border: 1px solid var(--color-border);
-	border-radius: var(--radius-lg);
+	border-radius: var(--radius-md);
 	background: var(--color-surface);
-}
-
-.v2-kn-zoom > button {
-	height: 26px;
-	padding: 0 var(--space-2);
-	border: 0;
-	border-radius: 7px;
-	background: none;
-	color: var(--color-ink-2);
-	font: 12px / 1 var(--v2-font-mono, var(--font-mono));
-	cursor: pointer;
-}
-
-.v2-kn-zoom > button.is-text {
-	font: 500 11.5px / 1 var(--v2-font-ui, inherit);
-}
-
-.v2-kn-zoom > button:hover {
-	background: var(--color-hover);
-	color: var(--color-ink);
 }
 
 .v2-kn-zoom-value {

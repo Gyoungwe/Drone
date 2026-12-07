@@ -1,5 +1,6 @@
 import type { KnowledgeTidyFileChangeView, KnowledgeTidyPlanSummaryView } from "@drone/shared";
-import { useT } from "../../i18n";
+import { useI18nStore, useT } from "../../i18n";
+import { localizeRuntimeMessage } from "../../i18n/localize-runtime-message";
 import { FilterPillGroup, InlineBanner, StatusChip, V2Button } from "../primitives";
 import { StreamBar } from "../settings/parts";
 import { DiffPreviewPane } from "./DiffPreviewPane";
@@ -126,6 +127,7 @@ function TidyHealthBanner({ entries }: { entries: readonly [string, number][] })
 /** 整理预览与体检页签：只读体检计数 + 生成整理方案 + 左侧文件勾选/移动清单 + 右侧实时 Unified Diff 预览 + 原子应用。 */
 export function TidyPlanTab({ revision, cwd, onMutated, autoScan = false }: TidyPlanTabProps) {
 	const t = useT();
+	const language = useI18nStore((s) => s.language);
 	const s = useTidyPlanState(revision, cwd, onMutated, autoScan);
 	const activeFile = s.files.find((f) => f.path === s.selectedPath) ?? s.files[0] ?? null;
 	const activeCount = s.files.length - s.excluded.size;
@@ -144,7 +146,7 @@ export function TidyPlanTab({ revision, cwd, onMutated, autoScan = false }: Tidy
 			{s.health && <TidyHealthBanner entries={healthEntries} />}
 			{s.error && (
 				<p role="alert" className="v2-cap-note">
-					{s.error}
+					{localizeRuntimeMessage(s.error, language)}
 				</p>
 			)}
 			{s.files.length > 0 ? (
