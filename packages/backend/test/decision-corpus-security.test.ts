@@ -52,13 +52,15 @@ describe("T860: corpus security boundaries & /tmp export", () => {
 		).toThrow(/Invalid decision question id/);
 		await store.append(mkEntry("tmp-1", "export me"));
 		const tmpExport = join(
-			"/tmp",
+			process.platform === "win32" ? tmpdir() : "/tmp",
 			`drone-t860-export-${Date.now()}-${Math.random().toString(16).slice(2)}.jsonl`,
 		);
 		try {
 			const res = await store.exportToFile("all", tmpExport);
 			expect(res.count).toBe(1);
-			expect(statSync(tmpExport).mode & 0o777).toBe(0o600);
+			if (process.platform !== "win32") {
+				expect(statSync(tmpExport).mode & 0o777).toBe(0o600);
+			}
 		} finally {
 			rmSync(tmpExport, { force: true });
 		}
