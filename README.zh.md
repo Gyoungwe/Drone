@@ -100,8 +100,10 @@ Drone 在 Electron 主进程中直接内嵌官方 `@earendil-works/pi-coding-age
 | macOS 13+（Intel） | `drone-mac-x64.dmg` / `drone-mac-x64.zip` |
 
 > **系统要求**：**macOS 13+**（Ventura 及以上；Electron 44+ 停止支持 macOS 12）。
+> **macOS Homebrew 零摩擦安装与升级**：可执行 `brew tap Gyoungwe/drone && brew install --cask drone`（升级：`brew upgrade --cask drone`）。
 > **macOS 首次启动说明**：当前发布包为 ad-hoc 签名（未公证）。若 Gatekeeper 拦截，可执行 `xattr -cr /Applications/Drone.app`（或在 **系统设置 → 隐私与安全性** 中允许打开）。应用内置更新检查，可及时提示新版本。
-> **Windows 说明**：Windows 当前仅支持从源码本地构建，暂未纳入 `v0.35.0` 发布门禁。
+> **移动端伴侣（iPhone PWA 推送 & Android APK）**：在桌面端 **设置 › 手机互联** 扫码接入。iPhone（iOS 16.4+）通过 HTTPS（如 Tailscale `*.ts.net`）打开后点击 **分享 → 添加到主屏幕** 即可开启免过期原生 Web Push 推送；Android 可直接下载 [GitHub Releases](https://github.com/Gyoungwe/Drone/releases) 中的 `drone-android.apk`（支持开源 [Obtainium](https://obtainium.imranr.dev/) 自动追踪升级）。
+> **Windows 与代码签名**：Windows 安装包支持本地源码构建，并已预接 SignPath Foundation 免费开源代码签名流水线（公开策略见 [`docs/code-signing-policy.md`](docs/code-signing-policy.md)）。
 
 ---
 

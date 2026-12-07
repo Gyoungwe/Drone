@@ -1,11 +1,13 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { createConnection } from "node:net";
 import type { Duplex } from "node:stream";
+import { createLogger } from "@drone/backend";
 import type { MobileLinkPrefsPatch, MobileLinkState } from "@drone/shared";
 import { WebSocketServer } from "ws";
 import { getRegisteredChannelHandler, type RegisteredChannelHandler } from "../ipc/bind-contract";
 import { createMobileHttpHandler, isSameOriginHeader } from "./http-routes";
 import { discoverMobileUrls, isRemoteIpAllowed, pickPreferredOrigin, resolveBindHost } from "./network";
+import { createPushEventThrottle, extractPushNotificationFromBroadcast } from "./push-events";
 import {
 	createMobileGatewayStore,
 	DEFAULT_GATEWAY_PORT,
@@ -13,7 +15,10 @@ import {
 	type MobileGatewayStore,
 	verifyOtpConstantTime,
 } from "./store";
+import { createMobileWebPushService, type MobileWebPushService } from "./web-push";
 import { createMobileWsHub, type MobileWsHub } from "./ws-session";
+
+const log = createLogger("mobile-gateway");
 
 const OTP_TTL_MS = 300_000;
 const HEARTBEAT_MS = 15_000;
@@ -27,6 +32,7 @@ export interface MobileGatewayOptions {
 	resolveHandler?: (channel: string) => RegisteredChannelHandler | undefined;
 	onStateChanged?: (state: MobileLinkState) => void;
 	now?: () => number;
+	pushFetch?: typeof fetch;
 }
 
 export interface MobileGateway {
@@ -132,46 +138,12 @@ async function stopGatewayListener(runtime: GatewayRuntime, wsHub: MobileWsHub):
 	runtime.listening = false;
 }
 
-async function startGatewayListener(
-	options: MobileGatewayOptions,
+function attachUpgradeHandler(
+	server: Server,
+	wss: WebSocketServer,
 	store: MobileGatewayStore,
-	runtime: GatewayRuntime,
-	wsHub: MobileWsHub,
-	nowFn: () => number,
-	onChanged: () => void,
-): Promise<void> {
-	const persisted = store.getState();
-	if (!persisted.enabled) return;
-	const host = resolveBindHost(persisted.channels);
-	const httpHandler = createMobileHttpHandler({
-		pairWithOtp: async ({ otp, deviceName, platform, now }) => {
-			if (now > runtime.otpExpiresAt || !verifyOtpConstantTime(otp, runtime.otp)) {
-				return { ok: false, error: "invalid_or_expired_otp" };
-			}
-			runtime.otp = generateGatewayOtp();
-			runtime.otpExpiresAt = nowFn() + OTP_TTL_MS;
-			const { device, token } = await store.registerDevice({ name: deviceName, platform, now });
-			onChanged();
-			return { ok: true, deviceId: device.id, deviceToken: token, accessMode: store.getState().accessMode };
-		},
-		authenticateToken: (token) => {
-			const device = store.authenticateToken(token, nowFn());
-			if (!device) return null;
-			return {
-				deviceId: device.id,
-				deviceName: device.name,
-				accessMode: store.getState().accessMode,
-			};
-		},
-		getAllowedRoots: options.getAllowedRoots,
-		getChannels: () => store.getState().channels,
-		staticDir: options.staticDir,
-		devRendererUrl: options.devRendererUrl,
-		now: nowFn,
-	});
-	const server = createServer((req, res) => void httpHandler(req, res));
-	const wss = new WebSocketServer({ noServer: true });
-	wss.on("connection", (ws, req) => wsHub.attach(ws, req));
+	devRendererUrl: string | undefined,
+): void {
 	server.on("upgrade", (req, socket, head) => {
 		if (!isRemoteIpAllowed(req.socket.remoteAddress, store.getState().channels)) {
 			socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
@@ -198,12 +170,53 @@ async function startGatewayListener(
 				return;
 			}
 			wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
-		} else if (options.devRendererUrl) {
-			proxyUpgradeToDevServer(req, socket, head, options.devRendererUrl);
+		} else if (devRendererUrl) {
+			proxyUpgradeToDevServer(req, socket, head, devRendererUrl);
 		} else {
 			socket.destroy();
 		}
 	});
+}
+
+async function startGatewayListener(
+	options: MobileGatewayOptions,
+	store: MobileGatewayStore,
+	webPush: MobileWebPushService,
+	runtime: GatewayRuntime,
+	wsHub: MobileWsHub,
+	nowFn: () => number,
+	onChanged: () => void,
+): Promise<void> {
+	const persisted = store.getState();
+	if (!persisted.enabled) return;
+	const host = resolveBindHost(persisted.channels);
+	const httpHandler = createMobileHttpHandler({
+		pairWithOtp: async ({ otp, deviceName, platform, now }) => {
+			if (now > runtime.otpExpiresAt || !verifyOtpConstantTime(otp, runtime.otp)) {
+				return { ok: false, error: "invalid_or_expired_otp" };
+			}
+			runtime.otp = generateGatewayOtp();
+			runtime.otpExpiresAt = nowFn() + OTP_TTL_MS;
+			const { device, token } = await store.registerDevice({ name: deviceName, platform, now });
+			onChanged();
+			return { ok: true, deviceId: device.id, deviceToken: token, accessMode: store.getState().accessMode };
+		},
+		authenticateToken: (token) => {
+			const device = store.authenticateToken(token, nowFn());
+			if (!device) return null;
+			return { deviceId: device.id, deviceName: device.name, accessMode: store.getState().accessMode };
+		},
+		getAllowedRoots: options.getAllowedRoots,
+		getChannels: () => store.getState().channels,
+		handlePushRoute: (req, res, pathname, deviceId) => webPush.handleHttpRoute(req, res, pathname, deviceId),
+		staticDir: options.staticDir,
+		devRendererUrl: options.devRendererUrl,
+		now: nowFn,
+	});
+	const server = createServer((req, res) => void httpHandler(req, res));
+	const wss = new WebSocketServer({ noServer: true });
+	wss.on("connection", (ws, req) => wsHub.attach(ws, req));
+	attachUpgradeHandler(server, wss, store, options.devRendererUrl);
 	const actualPort = await listenWithPortFallback(server, options.preferredPort ?? persisted.port, host);
 	runtime.server = server;
 	runtime.wss = wss;
@@ -214,10 +227,32 @@ async function startGatewayListener(
 	runtime.heartbeat.unref();
 }
 
+function dispatchPushForBroadcast(
+	webPush: MobileWebPushService,
+	throttle: ReturnType<typeof createPushEventThrottle>,
+	channel: string,
+	payload: unknown,
+): void {
+	const notification = extractPushNotificationFromBroadcast(channel, payload);
+	if (!notification || !throttle.shouldSend(notification.tag)) return;
+	void webPush.sendPushToAll(notification).catch((error: unknown) => {
+		log.warn("mobile web push delivery failed", {
+			tag: notification.tag,
+			message: error instanceof Error ? error.message : String(error),
+		});
+	});
+}
+
 /** 创建主进程 Mobile Gateway（HTTP + WS + OTP 配对 + 端口顺延持久化）。 */
 export function createMobileGateway(options: MobileGatewayOptions): MobileGateway {
 	const store = createMobileGatewayStore(options.storePath);
 	const nowFn = options.now ?? (() => Date.now());
+	const webPush = createMobileWebPushService({
+		storePath: options.storePath,
+		fetchImpl: options.pushFetch,
+		now: nowFn,
+	});
+	const pushThrottle = createPushEventThrottle(15_000, nowFn);
 	const runtime: GatewayRuntime = {
 		server: null,
 		wss: null,
@@ -239,25 +274,25 @@ export function createMobileGateway(options: MobileGatewayOptions): MobileGatewa
 		options.onStateChanged?.(snapshot);
 		return snapshot;
 	};
+	const startListener = () =>
+		startGatewayListener(options, store, webPush, runtime, wsHub, nowFn, emitChanged);
 
 	return {
 		async start() {
 			await store.load();
-			if (store.getState().enabled)
-				await startGatewayListener(options, store, runtime, wsHub, nowFn, emitChanged);
+			await webPush.init();
+			if (store.getState().enabled) await startListener();
 			return emitChanged();
 		},
 		dispose: () => stopGatewayListener(runtime, wsHub),
 		getState: () => buildGatewayState(store, runtime, wsHub),
 		async setPrefs(patch) {
 			const prev = store.getState();
-			const prevHost = resolveBindHost(prev.channels);
 			const next = await store.updatePrefs(patch);
-			if (!next.enabled) {
+			if (!next.enabled) await stopGatewayListener(runtime, wsHub);
+			else if (!runtime.listening || resolveBindHost(prev.channels) !== resolveBindHost(next.channels)) {
 				await stopGatewayListener(runtime, wsHub);
-			} else if (!runtime.listening || prevHost !== resolveBindHost(next.channels)) {
-				await stopGatewayListener(runtime, wsHub);
-				await startGatewayListener(options, store, runtime, wsHub, nowFn, emitChanged);
+				await startListener();
 			}
 			if (prev.accessMode !== next.accessMode) wsHub.broadcastMode(next.accessMode);
 			wsHub.enforceChannels(next.channels);
@@ -270,9 +305,13 @@ export function createMobileGateway(options: MobileGatewayOptions): MobileGatewa
 		},
 		async revokeDevice(deviceId) {
 			await store.revokeDevice(deviceId);
+			await webPush.removeDeviceSubscriptions(deviceId).catch(() => undefined);
 			wsHub.disconnectDevice(deviceId);
 			return emitChanged();
 		},
-		broadcast: (channel, payload) => wsHub.broadcast(channel, payload),
+		broadcast: (channel, payload) => {
+			wsHub.broadcast(channel, payload);
+			dispatchPushForBroadcast(webPush, pushThrottle, channel, payload);
+		},
 	};
 }

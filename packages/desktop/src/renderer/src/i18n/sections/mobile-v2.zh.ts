@@ -131,6 +131,23 @@ export const zhMobileV2 = {
 		deviceRevoked: "该设备已被桌面端移除，请重新扫码配对",
 		offlineRemembered: "已记住设备 · 暂时无法连接桌面端，待桌面启动后点击重连即可，无需重新配对",
 	},
+	push: {
+		title: "任务完成推送",
+		hint: "开启后，在研究任务完成、计算作业结束或需要你拍板时实时推送系统通知。",
+		iosTitle: "iPhone 添加到主屏幕以开启原生推送",
+		iosHint: "在 Safari 点击底部「分享」→「添加到主屏幕」，再从主屏幕图标打开 Drone 即可开启免过期原生通知。",
+		httpsRequiredHint: "通过 HTTPS（如 Tailscale *.ts.net 或安全隧道）访问时可开启浏览器 Web Push 推送。",
+		deniedHint: "系统通知权限已被拒绝，请在浏览器或系统设置中重新允许通知。",
+		statusOn: "已开启",
+		statusOff: "未开启",
+		statusDenied: "已拦截",
+		enableBtn: "开启推送",
+		disableBtn: "关闭推送",
+		working: "处理中…",
+		enabledToast: "已开启任务完成推送",
+		disabledToast: "已关闭任务完成推送",
+		failedToast: "推送设置失败",
+	},
 };
 
 export type MobileV2Messages = typeof zhMobileV2;

@@ -1,0 +1,130 @@
+name: Android APK
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: v* release tag to build and attach drone-android.apk to.
+        required: true
+        type: string
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+      ANDROID_KEY_ALIAS:
+        required: false
+      ANDROID_KEY_PASSWORD:
+        required: false
+  pull_request:
+    paths:
+      - mobile/**
+      - .github/workflows/android-apk.yml
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Optional v* tag to attach drone-android.apk to (defaults to current ref build only).
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-${{ github.event_name == 'workflow_call' && inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    env:
+      NODE_OPTIONS: --max-old-space-size=8192
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ (github.event_name == 'workflow_call' || github.event_name == 'workflow_dispatch') && inputs.tag != '' && inputs.tag || github.ref }}
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            mobile/package-lock.json
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install workspace dependencies and build desktop renderer
+        run: |
+          npm ci --prefer-offline --no-audit --no-fund
+          npm run build -w packages/desktop
+
+      - name: Install mobile shell dependencies and sync Capacitor Android
+        working-directory: mobile
+        run: |
+          npm ci --prefer-offline --no-audit --no-fund
+          npx cap sync android
+
+      - name: Build PR debug APK
+        if: github.event_name == 'pull_request'
+        working-directory: mobile/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../../drone-android.apk
+          ls -lh ../../drone-android.apk
+
+      - name: Build release APK (self-signed keystore if configured, else debug fallback)
+        if: github.event_name != 'pull_request'
+        working-directory: mobile/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          DRONE_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          DRONE_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          DRONE_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${DRONE_ANDROID_KEYSTORE_PASSWORD:-}" ] && [ -n "${DRONE_ANDROID_KEY_ALIAS:-}" ] && [ -n "${DRONE_ANDROID_KEY_PASSWORD:-}" ]; then
+            KEYSTORE_FILE="${RUNNER_TEMP}/drone-release.keystore"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            trap 'rm -f "$KEYSTORE_FILE"' EXIT
+            export DRONE_ANDROID_KEYSTORE_PATH="$KEYSTORE_FILE"
+            ./gradlew assembleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk ../../drone-android.apk
+            echo "Built signed release APK: drone-android.apk"
+          else
+            echo "::notice::ANDROID_KEYSTORE_BASE64 secrets not configured; building self-signed debug APK for direct install / Obtainium testing."
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk ../../drone-android.apk
+          fi
+          ls -lh ../../drone-android.apk
+
+      - name: Upload drone-android.apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: drone-android-apk
+          path: drone-android.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Attach drone-android.apk to GitHub Release (Obtainium-compatible stable asset name)
+        if: github.event_name == 'release' || github.event_name == 'workflow_call' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TARGET_TAG" drone-android.apk -R "${{ github.repository }}" --clobber

@@ -18,6 +18,7 @@ import {
 	MobileNeedsYouSection,
 	MobileSummaryCard,
 } from "./MobileInboxSections";
+import { MobilePushBanner } from "./MobilePushBanner";
 import { useMobileNavStore } from "./use-mobile-layout";
 import "./mobile-inbox.css";
 
@@ -120,6 +121,7 @@ export function MobileInboxView() {
 				readonly={readonly}
 				onCatchUp={handleCatchUp}
 			/>
+			<MobilePushBanner />
 			<MobileNeedsYouSection
 				items={grouped.needsYou}
 				answeringId={answeringId}

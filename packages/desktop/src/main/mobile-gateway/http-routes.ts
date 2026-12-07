@@ -37,6 +37,12 @@ export interface MobileHttpRouteDeps {
 	authenticateToken(token: string): AuthenticatedMobileSession | null;
 	getAllowedRoots(): Promise<string[]>;
 	getChannels?: () => MobileLinkChannels;
+	handlePushRoute?: (
+		req: IncomingMessage,
+		res: ServerResponse,
+		pathname: string,
+		deviceId: string,
+	) => Promise<void>;
 	staticDir?: string;
 	devRendererUrl?: string;
 	now?: () => number;
@@ -207,10 +213,11 @@ async function serveStaticFile(res: ServerResponse, staticDir: string, pathname:
 		const content = await readFile(real);
 		const mime =
 			extname(real).toLowerCase() === ".map" ? "application/json; charset=utf-8" : contentTypeOf(real);
+		const isNoCacheAsset = mime.startsWith("text/html") || decoded === "sw.js";
 		res.writeHead(200, {
 			"content-type": mime,
 			"content-length": String(content.length),
-			"cache-control": mime.startsWith("text/html") ? "no-store" : "public, max-age=300",
+			"cache-control": isNoCacheAsset ? "no-store" : "public, max-age=300",
 		});
 		res.end(content);
 		return;
@@ -346,6 +353,12 @@ export function createMobileHttpHandler(deps: MobileHttpRouteDeps) {
 		if (!url) return sendJson(res, 400, { error: "invalid_request_url" });
 		if (url.pathname === "/mobile/pair") return handlePair(req, res);
 		if (url.pathname === "/mobile/session") return handleSessionProbe(req, res, deps);
+		if (url.pathname.startsWith("/mobile/push/") && deps.handlePushRoute) {
+			const token = extractBearerToken(req) || extractSameOriginMobileCookie(req);
+			const session = token ? deps.authenticateToken(token) : null;
+			if (!session) return sendJson(res, 401, { error: "unauthorized" });
+			return deps.handlePushRoute(req, res, url.pathname, session.deviceId);
+		}
 		if (url.pathname === "/mobile/files") {
 			if (req.method !== "GET") return sendJson(res, 405, { error: "method_not_allowed" });
 			const token = extractBearerToken(req) || extractSameOriginMobileCookie(req);

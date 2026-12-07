@@ -60,6 +60,7 @@ const ROWS: Row[] = [
 	["txt log out err fai dict", "text/plain", "text"],
 	["md markdown mdown rmd", "text/markdown", "markdown", "markdown"],
 	["json", "application/json", "json", "json"],
+	["webmanifest", "application/manifest+json", "json", "json"],
 	["jsonl ndjson", "application/x-ndjson", "code", "json"],
 	["csv", "text/csv", "table"],
 	["tsv gff gff3 gtf bed bedgraph vcf sam", "text/tab-separated-values", "table"],

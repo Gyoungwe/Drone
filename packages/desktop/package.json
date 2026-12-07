@@ -22,6 +22,7 @@
 		"start": "electron-vite preview"
 	},
 	"dependencies": {
+		"@block65/webcrypto-web-push": "2.0.0",
 		"@drone/backend": "*",
 		"@drone/shared": "*",
 		"@earendil-works/pi-ai": "1.8.0",

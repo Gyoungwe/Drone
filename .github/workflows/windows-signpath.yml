@@ -1,0 +1,162 @@
+name: Windows SignPath Release
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: v* release tag to build, sign, and attach Windows installers to.
+        required: true
+        type: string
+    secrets:
+      SIGNPATH_API_TOKEN:
+        required: false
+      SIGNPATH_ORGANIZATION_ID:
+        required: false
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Optional v* tag to attach signed Windows installers to.
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-signpath-${{ github.event_name == 'workflow_call' && inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check-config:
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.check.outputs.enabled }}
+      target_tag: ${{ steps.check.outputs.target_tag }}
+    steps:
+      - id: check
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          TAG=""
+          if [ "$EVENT_NAME" = "release" ]; then
+            TAG="$RELEASE_TAG"
+          elif [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          fi
+          echo "target_tag=$TAG" >> "$GITHUB_OUTPUT"
+          if [ -n "${SIGNPATH_API_TOKEN:-}" ] && [ -n "${SIGNPATH_ORGANIZATION_ID:-}" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::SIGNPATH_API_TOKEN or SIGNPATH_ORGANIZATION_ID not configured; skipping Windows SignPath signing cleanly. See docs/code-signing-policy.md to activate."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-and-sign-windows:
+    needs: check-config
+    if: needs.check-config.outputs.enabled == 'true'
+    runs-on: windows-latest
+    env:
+      NODE_OPTIONS: --max-old-space-size=8192
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.check-config.outputs.target_tag != '' && needs.check-config.outputs.target_tag || github.ref }}
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/desktop/pi-packages/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit --no-fund
+
+      - name: Build unsigned Windows NSIS installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npm run dist -w packages/desktop -- --win --x64 --publish never
+
+      - name: Collect unsigned Windows installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path windows-unsigned | Out-Null
+          Get-ChildItem -Path packages/desktop/dist -File -Filter "*.exe" | Copy-Item -Destination windows-unsigned/
+          $files = Get-ChildItem -Path windows-unsigned -File
+          if ($files.Count -eq 0) { throw "No Windows .exe installer found." }
+          $files | Format-Table Name, Length
+
+      - name: Upload unsigned Windows installer for SignPath
+        id: upload-unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-unsigned-installer
+          path: windows-unsigned/*
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Submit signing request to SignPath Foundation
+        id: signpath
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'drone' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG || 'windows-installer' }}
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: windows-signed
+
+      - name: Verify Authenticode signature on signed Windows installer
+        shell: pwsh
+        run: |
+          $signedFiles = @(Get-ChildItem -Path windows-signed -Recurse -File -Filter "*.exe")
+          if ($signedFiles.Count -eq 0) {
+            throw "No signed Windows .exe installer found in windows-signed/."
+          }
+          foreach ($file in $signedFiles) {
+            Write-Host "Verifying Authenticode signature: $($file.FullName)"
+            node scripts/check-release-signing.mjs --verify --platform windows --artifact $file.FullName
+            if ($LASTEXITCODE -ne 0) {
+              throw "Authenticode signature verification failed for $($file.Name) (exit $LASTEXITCODE)"
+            }
+          }
+
+      - name: Upload signed Windows installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-signed-installer
+          path: windows-signed/**/*.exe
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Attach signed Windows installer to GitHub Release
+        if: needs.check-config.outputs.target_tag != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_TAG: ${{ needs.check-config.outputs.target_tag }}
+        run: |
+          $signedFiles = @(Get-ChildItem -Path windows-signed -Recurse -File -Filter "*.exe")
+          if ($signedFiles.Count -eq 0) {
+            throw "No signed Windows .exe installer found to upload."
+          }
+          foreach ($file in $signedFiles) {
+            gh release upload "$env:TARGET_TAG" $file.FullName -R "${{ github.repository }}" --clobber
+            if ($LASTEXITCODE -ne 0) {
+              throw "Failed to upload $($file.Name) to release $env:TARGET_TAG (exit $LASTEXITCODE)"
+            }
+          }

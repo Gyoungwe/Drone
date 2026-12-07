@@ -3,6 +3,9 @@ import type { zhSettingsV2About } from "./settings-v2-about.zh";
 export const enSettingsV2About: typeof zhSettingsV2About = {
 	group: "Version and privacy",
 	version: "Desktop version",
+	homebrew: "macOS Homebrew upgrade",
+	homebrewCopy: "Copy command",
+	homebrewCopied: "Copied",
 	piKernel: "Pi Kernel",
 	piKernelHint: "Pi SDK {sdk} (updated with desktop app)",
 	piKernelHintWithCli: "Pi SDK {sdk} (updated with desktop app · local CLI {cli})",

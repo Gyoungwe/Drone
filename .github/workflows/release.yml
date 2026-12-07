@@ -400,6 +400,86 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release edit "$RELEASE_TAG" -R "${{ github.repository }}" --draft=false
 
+  homebrew-cask:
+    needs: [resolve, finalize]
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Download macOS DMGs and render Casks/drone.rb
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-dmgs homebrew-cask/Casks
+          gh release download "$RELEASE_TAG" \
+            -R "${{ github.repository }}" \
+            --pattern "drone-mac-arm64.dmg" \
+            --pattern "drone-mac-x64.dmg" \
+            --dir release-dmgs
+          node scripts/generate-homebrew-cask.mjs \
+            --version "${RELEASE_TAG#v}" \
+            --dist-dir release-dmgs \
+            --out homebrew-cask/Casks/drone.rb
+          ruby -c homebrew-cask/Casks/drone.rb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: homebrew-cask-formula
+          path: homebrew-cask/Casks/drone.rb
+          if-no-files-found: error
+          retention-days: 14
+      - name: Push Casks/drone.rb to Gyoungwe/homebrew-drone when configured
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP_REPO: Gyoungwe/homebrew-drone
+        run: |
+          set -euo pipefail
+          if [ -z "${HOMEBREW_TAP_TOKEN:-}" ]; then
+            echo "HOMEBREW_TAP_TOKEN not set; skipping automatic Homebrew tap push."
+            exit 0
+          fi
+          TAP_URL="https://github.com/${TAP_REPO}.git"
+          BASIC_AUTH="$(printf 'x-access-token:%s' "$HOMEBREW_TAP_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::${BASIC_AUTH}"
+          EXTRA_HEADER="AUTHORIZATION: basic ${BASIC_AUTH}"
+          if ! git -c "http.https://github.com/.extraheader=${EXTRA_HEADER}" ls-remote "$TAP_URL" >/dev/null 2>&1; then
+            echo "::notice::Homebrew tap repository ${TAP_REPO} is not yet accessible; skipping push without failing release."
+            exit 0
+          fi
+          git -c "http.https://github.com/.extraheader=${EXTRA_HEADER}" clone --depth 1 "$TAP_URL" tap-repo
+          mkdir -p tap-repo/Casks
+          cp homebrew-cask/Casks/drone.rb tap-repo/Casks/drone.rb
+          cd tap-repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/drone.rb
+          if git diff --cached --quiet -- Casks/drone.rb; then
+            echo "Casks/drone.rb is already up to date."
+            exit 0
+          fi
+          git commit -m "drone ${RELEASE_TAG#v}"
+          git -c "http.https://github.com/.extraheader=${EXTRA_HEADER}" push origin HEAD
+
+  android-apk:
+    needs: [resolve, finalize]
+    uses: ./.github/workflows/android-apk.yml
+    with:
+      tag: ${{ needs.resolve.outputs.tag }}
+    secrets: inherit
+
+  windows-signpath:
+    needs: [resolve, finalize]
+    uses: ./.github/workflows/windows-signpath.yml
+    with:
+      tag: ${{ needs.resolve.outputs.tag }}
+    secrets: inherit
+
   website:
     needs: finalize
     runs-on: ubuntu-latest

@@ -16,3 +16,7 @@ This application handles API keys for LLM providers:
 - User data under `~/.pi/agent/` (`sessions/*.jsonl`, `auth.json`) may contain sensitive content. Be careful what you include in bug reports — redact keys and personal data.
 
 If you find a code path that could leak keys into logs, the renderer, or crash reports, that is in scope and we'd like to hear about it.
+
+## Code signing policy
+
+Official Windows release signing (SignPath Foundation) provenance, team roles, and privacy commitments are documented in [docs/code-signing-policy.md](docs/code-signing-policy.md).
