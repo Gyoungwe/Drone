@@ -32,7 +32,7 @@ const service = () =>
 const agentsPath = () => join(dirs.project, PROJECT_AGENTS_FILE);
 
 beforeEach(() => {
-	dirs.base = realpathSync(mkdtempSync(join(tmpdir(), "drone-project-agents-")));
+	dirs.base = realpathSync.native(mkdtempSync(join(tmpdir(), "drone-project-agents-")));
 	dirs.home = join(dirs.base, "home");
 	dirs.project = join(dirs.home, "project");
 	dirs.daily = join(dirs.home, "daily");
