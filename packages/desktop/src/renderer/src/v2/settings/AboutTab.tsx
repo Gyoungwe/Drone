@@ -99,6 +99,41 @@ function VersionRow({ info }: { info: AppInfo | null }) {
 	);
 }
 
+const HOMEBREW_UPGRADE_CMD = "brew tap Gyoungwe/drone && brew upgrade --cask drone";
+
+/** macOS Homebrew Cask 一键升级指引行（零成本开源分发渠道） */
+function HomebrewUpgradeRow() {
+	const t = useT();
+	const [copied, setCopied] = useState(false);
+
+	const handleCopy = useCallback(async () => {
+		try {
+			await navigator.clipboard.writeText(HOMEBREW_UPGRADE_CMD);
+			setCopied(true);
+			window.setTimeout(() => setCopied(false), 1800);
+		} catch {
+			setCopied(false);
+		}
+	}, []);
+
+	return (
+		<SettingRow
+			testId="v2-about-homebrew"
+			title={t("settings.v2.about.homebrew")}
+			hint={
+				<code className="v2-set-mono block break-all" title={HOMEBREW_UPGRADE_CMD}>
+					{HOMEBREW_UPGRADE_CMD}
+				</code>
+			}
+			control={
+				<V2Button size="sm" onClick={() => void handleCopy()}>
+					{copied ? t("settings.v2.about.homebrewCopied") : t("settings.v2.about.homebrewCopy")}
+				</V2Button>
+			}
+		/>
+	);
+}
+
 /** Pi 内核行：展示内置 Pi SDK 版本与可选的本机 Pi CLI 版本 */
 function PiKernelRow({ env }: { env: RuntimeEnvironmentStatus | null }) {
 	const t = useT();
@@ -286,6 +321,7 @@ export function AboutTab() {
 			<GroupLabel>{t("settings.v2.about.group")}</GroupLabel>
 			<Rows>
 				<VersionRow info={info} />
+				<HomebrewUpgradeRow />
 				<PiKernelRow env={env} />
 				<AntigravityRow env={env} onRefreshEnv={refreshEnv} />
 				<SettingRow

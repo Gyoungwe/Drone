@@ -40,6 +40,8 @@ const config: KnipConfig = {
 				"scripts/check-zero-domain.test.mjs",
 				"scripts/eval-mainline.mjs",
 				"scripts/eval-mainline.test.mjs",
+				"scripts/generate-homebrew-cask.mjs",
+				"scripts/generate-homebrew-cask.test.mjs",
 				"scripts/guardrails-hooks.test.mjs",
 				"scripts/is-main-module.test.mjs",
 				"scripts/lib/check-release-asar.mjs",

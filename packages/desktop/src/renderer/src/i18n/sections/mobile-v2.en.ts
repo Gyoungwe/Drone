@@ -141,4 +141,23 @@ export const enMobileV2: MobileV2Messages = {
 		offlineRemembered:
 			"Remembered device · Desktop temporarily unreachable. Tap reconnect once desktop is running.",
 	},
+	push: {
+		title: "Completion notifications",
+		hint: "Receive system push alerts when research tasks finish, compute jobs complete, or your approval is needed.",
+		iosTitle: "Add to Home Screen for iPhone notifications",
+		iosHint:
+			"In Safari, tap Share → Add to Home Screen, then launch Drone from the Home Screen icon to enable native Web Push.",
+		httpsRequiredHint:
+			"Open Drone over HTTPS (such as Tailscale *.ts.net) to enable browser Web Push alerts.",
+		deniedHint: "Notification permission was denied. Re-enable notifications in browser or system settings.",
+		statusOn: "Enabled",
+		statusOff: "Off",
+		statusDenied: "Blocked",
+		enableBtn: "Enable push",
+		disableBtn: "Disable push",
+		working: "Updating…",
+		enabledToast: "Completion notifications enabled",
+		disabledToast: "Completion notifications disabled",
+		failedToast: "Failed to update notifications",
+	},
 };

@@ -67,6 +67,7 @@ V1 界面与托管 UI 插件已彻底退役，当前统一使用 **Quiet Monochr
 - [extension-hooks.md](extension-hooks.md) — 扩展生命周期 hook 与宿主事件约定
 - [capability-governance.md](capability-governance.md) — 能力分级与治理规则
 - [distribution-parity.md](distribution-parity.md) — 打包分发能力边界
+- [code-signing-policy.md](code-signing-policy.md) — 开源代码签名策略声明（SignPath Foundation）与 0 元分发激活清单
 
 ### 权限、任务授权与凭据
 - [task-authorization.md](task-authorization.md) — 一次任务授权闭环与权限边界

@@ -1,6 +1,9 @@
 export const zhSettingsV2About = {
 	group: "版本与隐私",
 	version: "当前桌面端版本",
+	homebrew: "macOS Homebrew 零摩擦升级",
+	homebrewCopy: "复制命令",
+	homebrewCopied: "已复制",
 	piKernel: "Pi 内核",
 	piKernelHint: "Pi SDK {sdk}（随桌面版更新）",
 	piKernelHintWithCli: "Pi SDK {sdk}（随桌面版更新 · 本机 CLI {cli}）",

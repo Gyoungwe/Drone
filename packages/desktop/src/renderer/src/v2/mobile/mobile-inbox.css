@@ -234,3 +234,41 @@
 	outline: 2px solid var(--color-ink);
 	outline-offset: 2px;
 }
+.v2-m-push-banner {
+	width: 100%;
+	box-sizing: border-box;
+}
+.v2-m-push-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px 12px;
+	width: 100%;
+	min-inline-size: 0;
+}
+.v2-m-push-body {
+	display: flex;
+	flex: 1 1 180px;
+	min-inline-size: 0;
+	flex-direction: column;
+	gap: 4px;
+}
+.v2-m-push-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+.v2-m-push-title {
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--color-ink);
+}
+.v2-m-push-hint {
+	margin: 0;
+	font-size: 12px;
+	line-height: 18px;
+	color: var(--color-ink-dim);
+	text-wrap: pretty;
+}
