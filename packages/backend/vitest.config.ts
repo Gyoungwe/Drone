@@ -47,7 +47,7 @@ export default defineConfig({
 		// timed out file-heavy tests (discovery service, experience store) at random.
 		testTimeout: process.platform === "win32" ? 30_000 : 5_000,
 		// Temporary HOME and PI_CODING_AGENT_DIR per test process, in both projects: never the real ~/.pi (T762).
-		setupFiles: ["../harness/test/setup-home.ts"],
+		setupFiles: [fileURLToPath(new URL("../harness/test/setup-home.ts", import.meta.url))],
 		hookTimeout: process.platform === "win32" ? 30_000 : 10_000,
 		minWorkers: 1,
 		projects: [

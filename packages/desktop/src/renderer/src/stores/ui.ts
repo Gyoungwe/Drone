@@ -60,10 +60,8 @@ interface UiStore {
 	resourcePreview: ResourcePreviewTarget | null;
 	openResourcePreview: (target: ResourcePreviewTarget) => void;
 	clearResourcePreview: () => void;
-	/** 兼容旧调用（待 T856 退役 TurnFooter 后收口） */
+	/** 切回对话右栏进程视图并清掉资源预览 */
 	showDiffSidebar: () => void;
-	setDiffFocus: (_sectionKey: string) => void;
-	focusProcessTurn: (_turnIndex: number) => void;
 
 	/** 从对话右栏预览一键跳入专职文献阅读台精读 */
 	literatureTarget: LiteratureReaderTarget | null;
@@ -86,8 +84,6 @@ export const useUiStore = create<UiStore>((set) => ({
 	openResourcePreview: (target) => set({ panelOpen: true, panelTab: "process", resourcePreview: target }),
 	clearResourcePreview: () => set({ resourcePreview: null }),
 	showDiffSidebar: () => set({ panelOpen: true, panelTab: "process", resourcePreview: null }),
-	setDiffFocus: () => set({ panelOpen: true, panelTab: "process", resourcePreview: null }),
-	focusProcessTurn: () => set({ panelOpen: true, panelTab: "process" }),
 
 	literatureTarget: null,
 	openLiteratureReader: (target) =>

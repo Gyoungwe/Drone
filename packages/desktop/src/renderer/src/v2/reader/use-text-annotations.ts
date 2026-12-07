@@ -84,13 +84,21 @@ function useHighlightStore(docId: string) {
 }
 
 function useAnnotationStore(paperPath: string, pageOrRange: string) {
-	const [annotations, setAnnotations] = useState<LiteratureAnnotation[]>(() =>
-		readPaperAnnotations(paperPath),
-	);
+	const [state, setState] = useState<{ path: string; items: LiteratureAnnotation[] }>(() => ({
+		path: paperPath,
+		items: readPaperAnnotations(paperPath),
+	}));
 
 	useEffect(() => {
-		setAnnotations(readPaperAnnotations(paperPath));
+		setState((prev) =>
+			prev.path === paperPath ? prev : { path: paperPath, items: readPaperAnnotations(paperPath) },
+		);
 	}, [paperPath]);
+
+	const annotations = useMemo(
+		() => (state.path === paperPath ? state.items : readPaperAnnotations(paperPath)),
+		[paperPath, state],
+	);
 
 	const pageAnnotations = useMemo(
 		() => annotations.filter((item) => item.pageOrRange === pageOrRange),
@@ -111,10 +119,11 @@ function useAnnotationStore(paperPath: string, pageOrRange: string) {
 				...(input.kind === "underline" ? { width: input.width ?? 2 } : {}),
 				createdAt: Date.now(),
 			};
-			setAnnotations((prev) => {
-				const next = [item, ...prev];
+			setState((prev) => {
+				const base = prev.path === paperPath ? prev.items : readPaperAnnotations(paperPath);
+				const next = [item, ...base];
 				savePaperAnnotations(paperPath, next);
-				return next;
+				return { path: paperPath, items: next };
 			});
 			return item;
 		},
@@ -123,10 +132,11 @@ function useAnnotationStore(paperPath: string, pageOrRange: string) {
 
 	const removeAnnotation = useCallback(
 		(id: string) => {
-			setAnnotations((prev) => {
-				const next = prev.filter((item) => item.id !== id);
+			setState((prev) => {
+				const base = prev.path === paperPath ? prev.items : readPaperAnnotations(paperPath);
+				const next = base.filter((item) => item.id !== id);
 				savePaperAnnotations(paperPath, next);
-				return next;
+				return { path: paperPath, items: next };
 			});
 		},
 		[paperPath],

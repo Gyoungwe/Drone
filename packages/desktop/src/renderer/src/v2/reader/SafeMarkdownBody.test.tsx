@@ -28,6 +28,10 @@ describe("SafeMarkdownBody href classifier", () => {
 			"\u0001javascript:alert(1)",
 			"java%0ascript:alert(1)",
 			"%6aavascript:alert(1)",
+			"%256aavascript:alert(1)",
+			"%256aavascript%253aalert(1)",
+			"java%2509script:alert(1)",
+			"javascript%3a%ZZalert(1)",
 			"data:text/html,<script>alert(1)</script>",
 			"DATA:text/html;base64,PHNjcmlwdD4=",
 			"vbscript:msgbox(1)",
@@ -38,6 +42,29 @@ describe("SafeMarkdownBody href classifier", () => {
 		for (const href of dangerous) {
 			expect(isDangerousHref(href), href).toBe(true);
 			expect(classifySafeHref(href), href).toEqual({ kind: "blocked" });
+		}
+	});
+
+	it("blocks protocol-relative URLs, encoded/unlisted schemes, and control-char or malformed http links", () => {
+		const blocked = [
+			"//evil.com/phish",
+			"///etc/passwd",
+			"\\\\evil.com\\share",
+			"/\\evil.com",
+			"/%2fevil.com",
+			"%2f%2fevil.com",
+			"mailto:victim@example.com",
+			"mailto%3avictim@example.com",
+			"custom-unlisted://foo",
+			"custom-unlisted%3a//foo",
+			"http\t://evil.com",
+			"https://evil.com/\u0000x",
+			"http ://evil.com",
+			"https://",
+			"drone-wiki ://TOX",
+		];
+		for (const href of blocked) {
+			expect(classifySafeHref(href, ["drone-wiki://"]), href).toEqual({ kind: "blocked" });
 		}
 	});
 
@@ -95,6 +122,9 @@ describe("SafeMarkdownBody click interception", () => {
 			const event = new MouseEvent("click", { bubbles: true, cancelable: true });
 			link?.dispatchEvent(event);
 			expect(event.defaultPrevented, md).toBe(true);
+			const auxEvent = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
+			link?.dispatchEvent(auxEvent);
+			expect(auxEvent.defaultPrevented, `${md} auxclick`).toBe(true);
 			unmount();
 		}
 		expect(openExternal).not.toHaveBeenCalled();

@@ -65,6 +65,7 @@ export function usePdfFileDocument(
 	useEffect(() => {
 		let cancelled = false;
 		let loadingTask: ReturnType<typeof getDocument> | null = null;
+		let loadedDoc: PDFDocumentProxy | null = null;
 		setPdf(null);
 		setLoading(true);
 		setError(null);
@@ -83,6 +84,7 @@ export function usePdfFileDocument(
 					void loadingTask?.destroy().catch(() => undefined);
 					return;
 				}
+				loadedDoc = document;
 				setPdf(document);
 				setLoading(false);
 			})
@@ -94,6 +96,7 @@ export function usePdfFileDocument(
 			});
 		return () => {
 			cancelled = true;
+			if (loadedDoc) void loadedDoc.cleanup().catch(() => undefined);
 			if (loadingTask) void loadingTask.destroy().catch(() => undefined);
 		};
 	}, [pdfPath, resolveRoot, unavailableMsg]);
@@ -241,7 +244,10 @@ export function useGhostFreePdfPageRender<TExtra>(opts: {
 	useEffect(() => {
 		void renderKey;
 		const canvas = canvasRef.current;
-		if (!pdf || !canvas) return;
+		if (!pdf || !canvas) {
+			setRendering(false);
+			return;
+		}
 		const gen = ++genRef.current;
 		const safePage = Math.min(Math.max(1, page), Math.max(1, pdf.numPages));
 		setRendering(true);
@@ -273,9 +279,11 @@ export function useGhostFreePdfPageRender<TExtra>(opts: {
 			.catch(() => undefined)
 			.then(run)
 			.catch((reason: unknown) => {
-				if (genRef.current === gen && !isRenderCancelledError(reason)) {
+				if (genRef.current === gen) {
 					setRendering(false);
-					latestRef.current.onError(reason instanceof Error ? reason.message : String(reason));
+					if (!isRenderCancelledError(reason)) {
+						latestRef.current.onError(reason instanceof Error ? reason.message : String(reason));
+					}
 				}
 			});
 		return () => {

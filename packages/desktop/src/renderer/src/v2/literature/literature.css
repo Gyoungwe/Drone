@@ -373,8 +373,11 @@
 	position: relative;
 	container-type: inline-size;
 	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	grid-template-rows: auto 1fr auto;
 	gap: var(--space-2);
+	min-inline-size: 0;
+	box-sizing: border-box;
 	padding: var(--space-3);
 	border: 1px solid var(--color-border);
 	border-radius: var(--radius-md);
@@ -505,9 +508,11 @@
 
 .v2-lit-card-foot {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
-	gap: var(--space-2);
+	gap: 6px var(--space-2);
+	min-inline-size: 0;
 	padding-block-start: var(--space-2);
 	border-top: 1px solid var(--color-border);
 	font-size: 0.73rem;
@@ -521,8 +526,11 @@
 
 .v2-lit-card-actions {
 	display: inline-flex;
+	flex-wrap: wrap;
 	align-items: center;
+	justify-content: flex-end;
 	gap: 6px;
+	min-inline-size: 0;
 	opacity: 0.72;
 	transition: opacity 140ms ease;
 }
@@ -535,6 +543,7 @@
 .v2-lit-card-foot button {
 	position: relative;
 	z-index: 1;
+	white-space: nowrap;
 }
 
 .v2-lit-card-action {

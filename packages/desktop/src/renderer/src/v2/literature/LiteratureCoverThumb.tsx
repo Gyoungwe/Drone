@@ -33,6 +33,10 @@ function openCoverDb(): Promise<IDBDatabase | null> {
 	if (typeof indexedDB === "undefined") return Promise.resolve(null);
 	if (idbState.dbPromise) return idbState.dbPromise;
 	idbState.dbPromise = new Promise<IDBDatabase | null>((resolve) => {
+		const fail = () => {
+			idbState.dbPromise = null;
+			resolve(null);
+		};
 		try {
 			const req = indexedDB.open(IDB_NAME, 1);
 			req.onupgradeneeded = () => {
@@ -41,10 +45,21 @@ function openCoverDb(): Promise<IDBDatabase | null> {
 					db.createObjectStore(IDB_STORE, { keyPath: "path" });
 				}
 			};
-			req.onsuccess = () => resolve(req.result);
-			req.onerror = () => resolve(null);
+			req.onsuccess = () => {
+				const db = req.result;
+				db.onclose = () => {
+					idbState.dbPromise = null;
+				};
+				db.onversionchange = () => {
+					db.close();
+					idbState.dbPromise = null;
+				};
+				resolve(db);
+			};
+			req.onerror = fail;
+			req.onblocked = fail;
 		} catch {
-			resolve(null);
+			fail();
 		}
 	});
 	return idbState.dbPromise;
@@ -62,19 +77,27 @@ async function readCoverFromIdb(path: string): Promise<string | null> {
 	const db = await openCoverDb();
 	if (!db) return null;
 	return new Promise<string | null>((resolve) => {
+		let settled = false;
+		const finish = (value: string | null) => {
+			if (settled) return;
+			settled = true;
+			resolve(value);
+		};
 		try {
 			const tx = db.transaction(IDB_STORE, "readonly");
+			tx.onabort = () => finish(null);
+			tx.onerror = () => finish(null);
 			const req = tx.objectStore(IDB_STORE).get(path);
 			req.onsuccess = () => {
 				const rec = req.result as { dataUrl?: unknown } | undefined;
 				const url =
 					typeof rec?.dataUrl === "string" && rec.dataUrl.startsWith("data:image/") ? rec.dataUrl : null;
 				if (url) setMemoryCover(path, url);
-				resolve(url);
+				finish(url);
 			};
-			req.onerror = () => resolve(null);
+			req.onerror = () => finish(null);
 		} catch {
-			resolve(null);
+			finish(null);
 		}
 	});
 }
@@ -160,12 +183,14 @@ async function renderPdfFirstPageThumb(path: string, cwd?: string): Promise<stri
 			canvas.height = 0;
 			if (pdf) await pdf.cleanup().catch(() => undefined);
 			if (loadingTask) await loadingTask.destroy().catch(() => undefined);
-			inflightCoverLoads.delete(path);
 		}
 	});
 
-	inflightCoverLoads.set(path, job);
-	return job;
+	const tracked = job.finally(() => {
+		if (inflightCoverLoads.get(path) === tracked) inflightCoverLoads.delete(path);
+	});
+	inflightCoverLoads.set(path, tracked);
+	return tracked;
 }
 
 export function clearCoverThumbCacheForTest(): void {

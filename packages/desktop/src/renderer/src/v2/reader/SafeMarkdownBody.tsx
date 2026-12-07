@@ -4,6 +4,16 @@ import { getPi } from "../../api";
 
 const DANGEROUS_PROTOCOL_RE = /^(?:javascript|data|vbscript|file):/i;
 const ANY_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+const PROTOCOL_RELATIVE_RE = /^[/\\]{2}/;
+const MAX_DECODE_ROUNDS = 4;
+
+function hasControlChar(raw: string): boolean {
+	for (let i = 0; i < raw.length; i++) {
+		const code = raw.charCodeAt(i);
+		if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
+	}
+	return false;
+}
 
 function stripControlAndSpace(raw: string): string {
 	let out = "";
@@ -15,18 +25,39 @@ function stripControlAndSpace(raw: string): string {
 	return out;
 }
 
-function safeDecode(raw: string): string {
+function decodeOnce(raw: string): string {
 	try {
 		return decodeURIComponent(raw);
 	} catch {
-		return raw;
+		return raw.replaceAll(/%([0-9a-fA-F]{2})/g, (_m, hex: string) =>
+			String.fromCharCode(Number.parseInt(hex, 16)),
+		);
+	}
+}
+
+function decodeIteratively(raw: string): string {
+	let current = raw;
+	for (let round = 0; round < MAX_DECODE_ROUNDS; round++) {
+		const next = decodeOnce(current);
+		if (next === current) break;
+		current = next;
+	}
+	return current;
+}
+
+function isValidHttpUrl(href: string): boolean {
+	try {
+		const parsed = new URL(href);
+		return parsed.protocol === "http:" || parsed.protocol === "https:";
+	} catch {
+		return false;
 	}
 }
 
 export function isDangerousHref(rawHref: string): boolean {
 	const compact = stripControlAndSpace(rawHref);
 	if (DANGEROUS_PROTOCOL_RE.test(compact)) return true;
-	const decodedCompact = stripControlAndSpace(safeDecode(rawHref));
+	const decodedCompact = stripControlAndSpace(decodeIteratively(rawHref));
 	return DANGEROUS_PROTOCOL_RE.test(decodedCompact);
 }
 
@@ -39,18 +70,25 @@ export type SafeHrefAction =
 
 export function classifySafeHref(rawHref: string, allowedSchemes?: readonly string[]): SafeHrefAction {
 	const trimmed = rawHref.trim();
-	if (!trimmed || isDangerousHref(trimmed)) return { kind: "blocked" };
+	if (!trimmed || hasControlChar(trimmed) || isDangerousHref(trimmed)) return { kind: "blocked" };
 	const compact = stripControlAndSpace(trimmed);
+	const decodedCompact = stripControlAndSpace(decodeIteratively(trimmed));
+	if (PROTOCOL_RELATIVE_RE.test(compact) || PROTOCOL_RELATIVE_RE.test(decodedCompact)) {
+		return { kind: "blocked" };
+	}
 	if (allowedSchemes) {
+		const lowerTrimmed = trimmed.toLowerCase();
 		for (const scheme of allowedSchemes) {
-			if (compact.toLowerCase().startsWith(scheme.toLowerCase())) {
+			if (lowerTrimmed.startsWith(scheme.toLowerCase())) {
 				return { kind: "custom", href: trimmed };
 			}
 		}
 	}
-	if (/^https?:\/\//i.test(compact)) return { kind: "external", href: trimmed };
+	if (/^https?:\/\//i.test(compact)) {
+		return isValidHttpUrl(trimmed) ? { kind: "external", href: trimmed } : { kind: "blocked" };
+	}
 	if (trimmed.startsWith("#")) return { kind: "anchor", href: trimmed };
-	if (ANY_SCHEME_RE.test(compact)) return { kind: "blocked" };
+	if (ANY_SCHEME_RE.test(compact) || ANY_SCHEME_RE.test(decodedCompact)) return { kind: "blocked" };
 	return { kind: "relative", href: trimmed };
 }
 
@@ -107,7 +145,7 @@ export function SafeMarkdownBody({
 	return (
 		// biome-ignore lint/a11y/noStaticElementInteractions: delegated link click guard for rendered markdown anchors
 		// biome-ignore lint/a11y/useKeyWithClickEvents: native anchor elements handle keyboard activation and bubble click
-		<div ref={bodyRef} className={className} onClick={handleClick}>
+		<div ref={bodyRef} className={className} onClick={handleClick} onAuxClick={handleClick}>
 			<MarkdownRender
 				content={content}
 				final={final}

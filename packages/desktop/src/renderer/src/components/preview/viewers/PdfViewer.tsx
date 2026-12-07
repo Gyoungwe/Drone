@@ -34,7 +34,7 @@ export function PdfViewer({ src, initialPage }: PreviewRendererProps) {
 			void loadingTask.promise
 				.then((document) => {
 					if (cancelled) {
-						void document.cleanup();
+						void document.cleanup().catch(() => undefined);
 						return;
 					}
 					setPdf(document);

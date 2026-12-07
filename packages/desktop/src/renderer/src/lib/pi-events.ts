@@ -5,8 +5,12 @@ type SessionEventPayload = { sessionId: string; event: SessionEvent };
 type HandoffPayload = { handoff: HandoffRecord };
 type DispatchPayload = { event: DispatchEvent };
 
+interface ChannelEntry<T> {
+	fn: (payload: T) => void;
+}
+
 interface Channel<T> {
-	listeners: Set<(payload: T) => void>;
+	listeners: Set<ChannelEntry<T>>;
 	unsubscribe: (() => void) | null;
 }
 
@@ -42,17 +46,26 @@ function subscribeChannel<T>(
 	register: (emit: (payload: T) => void) => () => void,
 	listener: (payload: T) => void,
 ): () => void {
-	channel.listeners.add(listener);
+	const entry: ChannelEntry<T> = { fn: listener };
+	channel.listeners.add(entry);
 	if (!channel.unsubscribe) {
-		channel.unsubscribe = register((payload) => {
-			for (const fn of [...channel.listeners]) fn(payload);
-		});
+		try {
+			const off = register((payload) => {
+				for (const current of [...channel.listeners]) {
+					if (channel.listeners.has(current)) current.fn(payload);
+				}
+			});
+			channel.unsubscribe = typeof off === "function" ? off : () => undefined;
+		} catch (error) {
+			channel.listeners.delete(entry);
+			throw error;
+		}
 	}
 	let active = true;
 	return () => {
 		if (!active) return;
 		active = false;
-		channel.listeners.delete(listener);
+		channel.listeners.delete(entry);
 		if (channel.listeners.size === 0 && channel.unsubscribe) {
 			const off = channel.unsubscribe;
 			channel.unsubscribe = null;
