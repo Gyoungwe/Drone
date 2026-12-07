@@ -27,6 +27,7 @@ import { consoleDedupLogLine, consoleSignature, createConsoleDeduper } from "./c
 import { electronDesktopHost, launchedHidden } from "./desktop-host";
 import { applyDesktopPrefs } from "./desktop-prefs";
 import { applyExtraCaCerts } from "./extra-ca-certs";
+import { applyDefaultKnowledgeDir } from "./host-env";
 import { HTML_PREVIEW_PROTOCOL, handleHtmlPreviewRequest } from "./html-preview-protocol";
 import { registerIpc, sendToRenderer } from "./ipc";
 import { migrateLegacyUserDir } from "./legacy-migration";
@@ -212,9 +213,10 @@ app.whenReady().then(async () => {
 		log.error("unhandled rejection", reason);
 	});
 
-	process.env.DRONE_KNOWLEDGE_DIR = canonical(
-		process.env.DRONE_KNOWLEDGE_DIR?.trim() || join(app.getPath("userData"), "knowledge"),
-	);
+	applyDefaultKnowledgeDir(process.env, app.getPath("userData"));
+	if (process.env.DRONE_KNOWLEDGE_DIR?.trim()) {
+		process.env.DRONE_KNOWLEDGE_DIR = canonical(process.env.DRONE_KNOWLEDGE_DIR.trim());
+	}
 	if (process.env.PI_CODING_AGENT_DIR?.trim()) {
 		process.env.PI_CODING_AGENT_DIR = canonical(process.env.PI_CODING_AGENT_DIR.trim());
 	}

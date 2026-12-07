@@ -4,13 +4,15 @@ import type {
 	VaultNoteReadView,
 	VaultOverviewView,
 	VaultRecentView,
+	VaultSearchHitView,
+	VaultSearchResultView,
 } from "@drone/shared";
 import { type Dispatch, type SetStateAction, useCallback, useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { stripIpcErrorPrefix } from "../../lib/format";
 import { useSessionsStore } from "../../stores/sessions";
 import { resolveConfiguredVaultRoot } from "../reader/vault-reader-client";
-import type { KbData } from "./types";
+import type { CognitiveLayer, KbData } from "./types";
 import { EMPTY_DATA, extractLinkedPdf, noteSections, vaultData } from "./vault-data";
 
 /** 知识库 / Wiki 的真实数据：经宿主转发 `pi-knowledge:read`，cwd 限当前项目，绑定 revision 变了就整页重取。 */
@@ -23,6 +25,8 @@ export type VaultStatus =
 
 export interface VaultSource {
 	status: VaultStatus;
+	/** 后端 FTS 全文检索命中结果；null 表示未启用搜索或降级到本地筛选。 */
+	searchHits: readonly VaultSearchHitView[] | null;
 	/** 读一篇笔记并挂到对应资料上（阅读器用）。 */
 	readNote: (path: string) => void;
 	/** 刷新 Vault 索引与列表（移入回收站后调用）。 */
@@ -33,6 +37,8 @@ export interface VaultSource {
 
 const GRAPH_LIMIT = 160;
 const RECENT_LIMIT = 40;
+const SEARCH_LIMIT = 40;
+const SEARCH_DEBOUNCE_MS = 200;
 
 const message = (error: unknown) =>
 	stripIpcErrorPrefix(error instanceof Error ? error.message : String(error));
@@ -78,12 +84,62 @@ async function loadVault(
 	return { status, data: vaultData(overview, graph, recent), revision, vaultRoot };
 }
 
-export function useVaultData(setData: Dispatch<SetStateAction<KbData>>): VaultSource {
+function useVaultFtsSearch(
+	cwd: string | null,
+	searchQuery: string,
+	layer: CognitiveLayer,
+	ready: boolean,
+	revision: Readonly<{ current: number | null }>,
+): readonly VaultSearchHitView[] | null {
+	const [searchHits, setSearchHits] = useState<readonly VaultSearchHitView[] | null>(null);
+	const searchSeq = useRef(0);
+
+	useEffect(() => {
+		const trimmed = searchQuery.trim();
+		const bound = revision.current;
+		if (!trimmed || (layer !== "knowledge" && layer !== "wiki") || !ready || bound === null) {
+			searchSeq.current += 1;
+			setSearchHits(null);
+			return;
+		}
+		const seq = ++searchSeq.current;
+		const timer = setTimeout(() => {
+			read<VaultSearchResultView>(cwd, "search", {
+				query: trimmed,
+				revision: bound,
+				limit: SEARCH_LIMIT,
+			}).then(
+				(res) => {
+					if (seq !== searchSeq.current) return;
+					setSearchHits(Array.isArray(res?.hits) ? res.hits : []);
+				},
+				(error: unknown) => {
+					if (seq !== searchSeq.current) return;
+					console.warn("[knowledge] FTS search failed, falling back to local filter:", message(error));
+					setSearchHits(null);
+				},
+			);
+		}, SEARCH_DEBOUNCE_MS);
+		return () => {
+			clearTimeout(timer);
+			searchSeq.current += 1;
+		};
+	}, [cwd, layer, ready, revision, searchQuery]);
+
+	return searchHits;
+}
+
+export function useVaultData(
+	setData: Dispatch<SetStateAction<KbData>>,
+	searchQuery = "",
+	layer: CognitiveLayer = "knowledge",
+): VaultSource {
 	const cwd = useSessionsStore((s) => s.cwd) || null;
 	const [status, setStatus] = useState<VaultStatus>({ kind: "loading" });
 	const [generation, setGeneration] = useState(0);
 	const revision = useRef<number | null>(null);
 	const rootRef = useRef<string | null>(null);
+	const searchHits = useVaultFtsSearch(cwd, searchQuery, layer, status.kind === "ready", revision);
 
 	useEffect(() => {
 		let live = true;
@@ -156,5 +212,5 @@ export function useVaultData(setData: Dispatch<SetStateAction<KbData>>): VaultSo
 		[cwd, setData],
 	);
 
-	return { status, readNote, refresh, resolveVaultRoot };
+	return { status, searchHits, readNote, refresh, resolveVaultRoot };
 }

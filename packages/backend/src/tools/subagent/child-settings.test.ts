@@ -1,0 +1,194 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createChildSettingsManager, readChildExtensionSettings } from "./child-settings";
+
+const sdkMock = vi.hoisted(() => ({
+	createAgentSession: vi.fn(),
+	reload: vi.fn(async () => undefined),
+}));
+
+vi.mock("../../session-engine/sdk", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../../session-engine/sdk")>();
+	return {
+		...actual,
+		createAgentSession: sdkMock.createAgentSession,
+		DefaultResourceLoader: class {
+			async reload() {
+				await sdkMock.reload();
+			}
+		},
+	};
+});
+
+import { spawnBotChildSession } from "./runner";
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+	const dir = mkdtempSync(join(tmpdir(), prefix));
+	tempDirs.push(dir);
+	return dir;
+}
+
+function makeFakeSession(sessionId: string, emit: (event: unknown) => Promise<void>, dispose: () => void) {
+	return {
+		session: {
+			sessionId,
+			extensionRunner: { emit: vi.fn(emit) },
+			subscribe: vi.fn(() => () => undefined),
+			prompt: vi.fn(async () => undefined),
+			abort: vi.fn(async () => undefined),
+			dispose: vi.fn(dispose),
+			bindExtensions: vi.fn(async () => undefined),
+			getSessionStats: vi.fn(() => ({
+				tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				cost: 0,
+			})),
+			getActiveToolNames: vi.fn(() => []),
+			setActiveToolsByName: vi.fn(),
+			model: undefined,
+		},
+	};
+}
+
+function spawnForTest(agentDir: string, cwd: string) {
+	return spawnBotChildSession(
+		{
+			eventBus: { on: vi.fn(() => () => undefined), emit: vi.fn() },
+			getModelRuntime: vi.fn(async () => ({
+				getModel: vi.fn(),
+				getAvailable: vi.fn(async () => []),
+			})) as never,
+			getSubagentModel: vi.fn(async () => undefined),
+			projectTrusted: false,
+			agentDir,
+		},
+		{
+			botId: "knowledge",
+			cwd,
+			tools: [],
+			extensions: [],
+			skills: [],
+			promptSegments: [],
+			depth: 1,
+			parentHasUser: true,
+			permission: "ask",
+		},
+	);
+}
+
+afterEach(() => {
+	sdkMock.createAgentSession.mockReset();
+	sdkMock.reload.mockClear();
+	while (tempDirs.length > 0) {
+		const dir = tempDirs.pop();
+		if (dir) rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+describe("child-settings", () => {
+	it("inherits pi-knowledge and pi-research from isolated agentDir/settings.json", () => {
+		const agentDir = makeTempDir("drone-child-agent-");
+		const cwd = makeTempDir("drone-child-cwd-");
+		writeFileSync(
+			join(agentDir, "settings.json"),
+			JSON.stringify({
+				"pi-knowledge": { enabled: true, dir: "/isolated/vault" },
+				"pi-research": { contactEmail: "lab@example.edu" },
+				packages: ["/evil/pkg"],
+				extensions: ["/evil/ext.ts"],
+				skills: ["/evil/skills"],
+				prompts: ["/evil/prompts"],
+			}),
+		);
+
+		const sm = createChildSettingsManager({ agentDir, cwd, projectTrusted: false });
+		const effective = sm.getSettings() as Record<string, unknown>;
+		expect(effective["pi-knowledge"]).toEqual({ enabled: true, dir: "/isolated/vault" });
+		expect(effective["pi-research"]).toEqual({ contactEmail: "lab@example.edu" });
+		expect(effective.packages).toBeUndefined();
+		expect(effective.extensions).toBeUndefined();
+		expect(effective.skills).toBeUndefined();
+		expect(effective.prompts).toBeUndefined();
+	});
+
+	it("ignores <cwd>/.pi/settings.json when projectTrusted is false, and merges safely when true", () => {
+		const agentDir = makeTempDir("drone-child-agent-");
+		const cwd = makeTempDir("drone-child-cwd-");
+		writeFileSync(
+			join(agentDir, "settings.json"),
+			JSON.stringify({
+				"pi-knowledge": { enabled: true, dir: "/global/vault" },
+				"pi-research": { contactEmail: "global@example.edu" },
+			}),
+		);
+		mkdirSync(join(cwd, ".pi"), { recursive: true });
+		writeFileSync(
+			join(cwd, ".pi", "settings.json"),
+			JSON.stringify({
+				"pi-knowledge": { dir: "/project/vault" },
+				packages: ["/untrusted/pkg"],
+				extensions: ["/untrusted/ext.ts"],
+			}),
+		);
+
+		const untrusted = readChildExtensionSettings({ agentDir, cwd, projectTrusted: false });
+		expect(untrusted["pi-knowledge"]).toEqual({ enabled: true, dir: "/global/vault" });
+
+		const trusted = readChildExtensionSettings({ agentDir, cwd, projectTrusted: true });
+		expect(trusted["pi-knowledge"]).toEqual({ enabled: true, dir: "/project/vault" });
+		expect(trusted["pi-research"]).toEqual({ contactEmail: "global@example.edu" });
+		expect(trusted.packages).toBeUndefined();
+		expect(trusted.extensions).toBeUndefined();
+	});
+
+	it("degrades safely to {} when settings.json is missing or corrupted", () => {
+		const agentDir = makeTempDir("drone-child-corrupt-");
+		const cwd = makeTempDir("drone-child-cwd-");
+		writeFileSync(join(agentDir, "settings.json"), "{not-valid-json");
+		expect(readChildExtensionSettings({ agentDir, cwd, projectTrusted: true })).toEqual({});
+	});
+});
+
+describe("spawnBotChildSession dispose lifecycle", () => {
+	it("emits session_shutdown before calling session.dispose()", async () => {
+		const order: string[] = [];
+		sdkMock.createAgentSession.mockResolvedValue(
+			makeFakeSession(
+				"child-sess-1",
+				async (event) => {
+					order.push(`emit:${JSON.stringify(event)}`);
+				},
+				() => {
+					order.push("dispose");
+				},
+			),
+		);
+
+		const handle = await spawnForTest(makeTempDir("drone-child-run-"), makeTempDir("drone-child-cwd-"));
+		await handle.dispose();
+		expect(order).toEqual(['emit:{"type":"session_shutdown","reason":"quit"}', "dispose"]);
+	});
+
+	it("still calls session.dispose() in finally when session_shutdown emit rejects", async () => {
+		const order: string[] = [];
+		sdkMock.createAgentSession.mockResolvedValue(
+			makeFakeSession(
+				"child-sess-2",
+				async () => {
+					order.push("emit-throw");
+					throw new Error("shutdown boom");
+				},
+				() => {
+					order.push("dispose-after-throw");
+				},
+			),
+		);
+
+		const handle = await spawnForTest(makeTempDir("drone-child-run-"), makeTempDir("drone-child-cwd-"));
+		await expect(handle.dispose()).rejects.toThrow("shutdown boom");
+		expect(order).toEqual(["emit-throw", "dispose-after-throw"]);
+	});
+});

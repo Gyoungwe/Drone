@@ -1,5 +1,6 @@
+import type { VaultSearchHitView } from "@drone/shared";
 import type { KbCategory, KbData, KbDocument, LinkedMemory, WikiEdge, WikiFilter, WikiNode } from "./types";
-import { classifyWikiNode } from "./vault-data";
+import { classifyWikiNode, docFromNote } from "./vault-data";
 
 /** 三层数据的纯变更：写入记忆（同步资料 / 词条的反向索引）、建链、加词条、删路径，以及筛选。 */
 
@@ -60,12 +61,41 @@ export function filterDocs(docs: readonly KbDocument[], cat: KbCategory, q: stri
 	);
 }
 
+/** 融合后端 FTS 检索命中（含不在最近 40 条内的旧笔记）与本地匹配，保留正文摘要 `hit.text`。 */
+export function mergeSearchDocs(
+	docs: readonly KbDocument[],
+	hits: readonly VaultSearchHitView[] | null,
+	cat: KbCategory,
+	q: string,
+): KbDocument[] {
+	if (hits === null) return filterDocs(docs, cat, q);
+	const byPath = new Map(docs.map((d) => [d.id, d]));
+	const merged: KbDocument[] = [];
+	const seen = new Set<string>();
+	for (const hit of hits) {
+		if (!hit.path || seen.has(hit.path)) continue;
+		seen.add(hit.path);
+		const existing = byPath.get(hit.path);
+		const excerpt = hit.text.trim();
+		const base = existing ?? docFromNote({ path: hit.path, title: hit.title, kind: hit.kind }, false);
+		merged.push(excerpt ? { ...base, excerpt } : base);
+	}
+	for (const doc of filterDocs(docs, "all", q)) {
+		if (!seen.has(doc.id)) {
+			seen.add(doc.id);
+			merged.push(doc);
+		}
+	}
+	return cat === "all" ? merged : merged.filter((d) => d.ext === cat);
+}
+
 /** 按分类 + 标签 + 搜索词过滤 Wiki 节点；若 Vault 中暂无 wiki 节点，默认 wiki 视图平滑回退为全部节点以免空图。 */
 export function filterNodes(
 	nodes: readonly WikiNode[],
 	q: string,
 	cat: WikiFilter = "all",
 	tag = "",
+	ftsHitPaths?: ReadonlySet<string> | null,
 ): WikiNode[] {
 	const hasWiki = nodes.some((n) => (n.category ?? classifyWikiNode(n)) === "wiki");
 	const effectiveCat = cat === "wiki" && !hasWiki ? "all" : cat;
@@ -78,6 +108,7 @@ export function filterNodes(
 		}
 		if (tag && !(w.tags ?? [w.kind]).includes(tag)) return false;
 		if (!q) return true;
+		if (ftsHitPaths?.has(w.id)) return true;
 		return has(w.slug, q) || has(w.summary, q) || has(w.kind, q) || has(w.id, q);
 	});
 }

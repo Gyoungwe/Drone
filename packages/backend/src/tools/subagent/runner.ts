@@ -26,7 +26,6 @@ import {
 	getAgentDir,
 	type ModelRuntime,
 	SessionManager,
-	SettingsManager,
 } from "../../session-engine/sdk";
 import { activateAllowedDeferredTools, childExtensionOptions } from "./child-extensions";
 import {
@@ -35,6 +34,7 @@ import {
 	resolveChildMcpServers,
 	resolveChildSessionTools,
 } from "./child-mcp";
+import { createChildSettingsManager } from "./child-settings";
 
 export interface SubagentUsage {
 	input: number;
@@ -70,7 +70,7 @@ export interface BotChildSessionHandle {
 	prompt(text: string): Promise<void>;
 	subscribe(listener: (event: unknown) => void): () => void;
 	abort(): Promise<void>;
-	dispose(): void;
+	dispose(): Promise<void> | void;
 	getLastAssistantText(): string | undefined;
 	getLastStopReason(): string | undefined;
 	getLastErrorMessage(): string | undefined;
@@ -163,21 +163,14 @@ export async function resolveModel(
 	return matches.length === 1 ? matches[0] : fallback;
 }
 
-/**
- * Security invariant: `permission: "full"` is ONLY honored when `depth === 1` AND the parent
- * session is an interactive user session (`parentHasUser === true`). Deeper or background runs
- * always downgrade to `"default"` (`ask`).
- */
+/** `permission: "full"` requires `depth === 1` and interactive `parentHasUser === true`; otherwise `"default"`. */
 export function resolveChildPermissionMode(
 	req: Pick<SpawnBotChildRequest, "permission" | "depth" | "parentHasUser">,
 ): PermissionMode {
 	return req.permission === "full" && req.depth === 1 && req.parentHasUser ? "fullAccess" : "default";
 }
 
-/**
- * Inherited `fullAccess` in a child bot (irreversible ops and Antigravity ACP permission auto-allow)
- * requires BOTH the child's own permission invariant (`resolveChildPermissionMode`) AND an interactive `fullAccess` parent.
- */
+/** Inherited `fullAccess` requires both `resolveChildPermissionMode` and an interactive `fullAccess` parent. */
 export function resolveChildAntigravityPermissionMode(
 	req: Pick<SpawnBotChildRequest, "permission" | "depth" | "parentHasUser" | "parentSessionId">,
 	parentMode?: (parentSessionId: string) => PermissionMode,
@@ -254,13 +247,8 @@ export function createChildMessageTracker() {
 
 /**
  * Assemble a host-controlled child `AgentSession` for `@gyoungwe/pi-bots` (`pi-bots:session.spawn/v1`).
- *
- * Key invariants:
- * - Shares the parent session's `eventBus` (fixes T762).
- * - Loads `noExtensions: true` + bundled `*.readonly.*` + whitelisted third-party `*.readonly.*`.
- * - Defers `session.bindExtensions(...)` until the first `prompt()` call so `pi-bots/child-runner`
- *   has already run `rekeyChildContext(placeholderId, session.sessionId, runCtx)` before `session_start`
- *   fires and `pi-bots` readonly entry registers `contact_supervisor` / `handoff_report` / `subagent`.
+ * Shares parent `eventBus` (T762), isolates extensions via `childExtensionOptions`, and defers `bindExtensions`
+ * until the first `prompt()` so `rekeyChildContext` runs before `session_start`.
  */
 export async function spawnBotChildSession(
 	deps: SpawnBotChildDeps,
@@ -275,7 +263,11 @@ export async function spawnBotChildSession(
 	const childDir = join(subagentSessionsRoot(agentDir), projectSlug(req.cwd));
 	await mkdir(childDir, { recursive: true });
 
-	const settingsManager = SettingsManager.inMemory();
+	const settingsManager = createChildSettingsManager({
+		agentDir,
+		cwd: req.cwd,
+		projectTrusted: deps.projectTrusted,
+	});
 	const bundled = deps.projectTrusted ? (deps.extensionHarness?.bundled() ?? []) : [];
 	const childExt = childExtensionOptions({
 		cwd: req.cwd,
@@ -383,10 +375,14 @@ export async function spawnBotChildSession(
 		},
 		subscribe: (listener) => session.subscribe(listener as never),
 		abort: () => session.abort(),
-		dispose: () => {
+		dispose: async () => {
 			unsub();
 			diagnostics?.dispose();
-			session.dispose();
+			try {
+				await session.extensionRunner?.emit({ type: "session_shutdown", reason: "quit" });
+			} finally {
+				session.dispose();
+			}
 		},
 		getLastAssistantText: tracker.getLastAssistantText,
 		getLastStopReason: tracker.getLastStopReason,

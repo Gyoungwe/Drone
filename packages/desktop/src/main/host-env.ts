@@ -242,3 +242,12 @@ export function defaultHostEnvDeps(diskPath: string): HostEnvDeps {
 		now: () => new Date(),
 	};
 }
+
+/**
+ * Sets `DRONE_KNOWLEDGE_DIR` fallback only when `PI_CODING_AGENT_DIR` is not explicitly overridden.
+ * Prevents isolated runs (with custom `PI_CODING_AGENT_DIR`) from inheriting host `userData/knowledge`.
+ */
+export function applyDefaultKnowledgeDir(env: NodeJS.ProcessEnv, userDataDir: string): void {
+	if (env.PI_CODING_AGENT_DIR?.trim()) return;
+	env.DRONE_KNOWLEDGE_DIR ||= join(userDataDir, "knowledge");
+}

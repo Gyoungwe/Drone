@@ -240,7 +240,8 @@ function useMemoryInspection(nav: NavState, patch: (p: NavPatch) => void, memory
 export function useKnView(initialLayer: CognitiveLayer): KnView {
 	const t = useT();
 	const { data, setData, nav, patch } = useKnState(initialLayer);
-	const derived = useKnDerived(data, nav);
+	const source = useVaultData(setData, nav.query, nav.layer);
+	const derived = useKnDerived(data, nav, source.searchHits);
 	const { physics, cam, panning } = useGraphPhysics({
 		nodes: data.nodes,
 		edges: data.edges,
@@ -248,7 +249,6 @@ export function useKnView(initialLayer: CognitiveLayer): KnView {
 		physicsOn: nav.physicsOn,
 		onNodeTap: (id) => patch({ selectedDocId: null, selectedWikiId: id }),
 	});
-	const source = useVaultData(setData);
 	const memory = useMemoryLayer();
 	const bound = bindActions({
 		data,
@@ -265,6 +265,11 @@ export function useKnView(initialLayer: CognitiveLayer): KnView {
 	const actions: KnActions = {
 		...bound,
 		openReader: (docId) => {
+			if (!data.docs.some((doc) => doc.id === docId)) {
+				const hit = derived.docs.find((doc) => doc.id === docId);
+				if (hit)
+					setData((d) => (d.docs.some((doc) => doc.id === docId) ? d : { ...d, docs: [hit, ...d.docs] }));
+			}
 			bound.openReader(docId);
 			if (!data.docs.find((doc) => doc.id === docId)?.readerSections) source.readNote(docId);
 		},

@@ -1,6 +1,7 @@
+import type { VaultSearchHitView } from "@drone/shared";
 import { useCallback, useMemo, useState } from "react";
 import { neighborSet } from "./geometry";
-import { filterDocs, filterNodes, focusGraphNodes } from "./kn-mutations";
+import { filterNodes, focusGraphNodes, mergeSearchDocs } from "./kn-mutations";
 import type {
 	CognitiveLayer,
 	KbCategory,
@@ -89,12 +90,24 @@ export interface KnDerived {
 const byId = <T extends { id: string }>(list: readonly T[], id: string | null) =>
 	id ? (list.find((item) => item.id === id) ?? null) : null;
 
-export function useKnDerived(data: KbData, nav: NavState): KnDerived {
+export function useKnDerived(
+	data: KbData,
+	nav: NavState,
+	searchHits: readonly VaultSearchHitView[] | null = null,
+): KnDerived {
 	const q = nav.query.trim().toLowerCase();
-	const docs = useMemo(() => filterDocs(data.docs, nav.kbCat, q), [data.docs, nav.kbCat, q]);
+	const activeHits = q ? searchHits : null;
+	const docs = useMemo(
+		() => mergeSearchDocs(data.docs, activeHits, nav.kbCat, q),
+		[data.docs, activeHits, nav.kbCat, q],
+	);
+	const ftsHitPaths = useMemo(
+		() => (activeHits ? new Set(activeHits.map((hit) => hit.path)) : null),
+		[activeHits],
+	);
 	const filteredNodes = useMemo(
-		() => filterNodes(data.nodes, q, nav.wikiCat, nav.wikiTag),
-		[data.nodes, q, nav.wikiCat, nav.wikiTag],
+		() => filterNodes(data.nodes, q, nav.wikiCat, nav.wikiTag, ftsHitPaths),
+		[data.nodes, q, nav.wikiCat, nav.wikiTag, ftsHitPaths],
 	);
 	const nodes = useMemo(
 		() => focusGraphNodes(filteredNodes, data.edges, nav.selectedWikiId, nav.wikiExpandAll),
@@ -111,8 +124,8 @@ export function useKnDerived(data: KbData, nav: NavState): KnDerived {
 		visibleIds,
 		focusId,
 		neighbors,
-		inspectedDoc: byId(data.docs, nav.selectedDocId),
+		inspectedDoc: byId(docs, nav.selectedDocId) ?? byId(data.docs, nav.selectedDocId),
 		inspectedWiki: byId(data.nodes, nav.selectedWikiId) ?? filteredNodes[0] ?? data.nodes[0] ?? null,
-		readingDoc: byId(data.docs, nav.readingDocId),
+		readingDoc: byId(data.docs, nav.readingDocId) ?? byId(docs, nav.readingDocId),
 	};
 }
