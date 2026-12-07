@@ -1,9 +1,6 @@
-import type { DecisionFallbackReason } from "@drone/shared";
 import {
 	DECISION_CORPUS_CHANNEL,
-	type DecisionCorpusEvent,
 	MEMORY_PROPOSAL_CHANNEL,
-	type MemoryProposalEvent,
 	RECALL_CANDIDATES_CHANNEL,
 	RECALL_OUTCOME_CHANNEL,
 	type RecallCandidateItem,
@@ -13,6 +10,7 @@ import {
 import { doubleScrubText } from "../decisions/corpus-store";
 import type { DecisionPoint } from "../decisions/decision-point";
 import { type DecisionQuestionId, isDecisionQuestionId } from "../decisions/questions";
+import type { ExternalDecisionRecord } from "../decisions/teacher-judge";
 import type { EventBus } from "../session-engine/sdk";
 import type { KnowledgeReader } from "./knowledge-reader";
 
@@ -20,6 +18,7 @@ const DEFAULT_VAULT_TIMEOUT_MS = 1_500;
 const MAX_VAULT_CANDIDATES = 12;
 const MAX_SNIPPET_CHARS = 200;
 const MAX_PENDING_PROPOSALS = 50;
+const MAX_PENDING_CAPTURES = 256;
 
 export interface PendingMemoryProposal {
 	readonly sessionId: string;
@@ -39,29 +38,43 @@ export interface HarnessDecisionBridgeDeps {
 }
 
 const VALID_ACTIONS = new Set(["accepted", "edited", "rejected", "overridden", "ignored", "dismissed"]);
+const VALID_REASONS = new Set(["disabled", "no-key", "network", "timeout", "http-error", "low-confidence"]);
 
-function isObj(value: unknown): value is Record<string, unknown> {
-	return value !== null && typeof value === "object" && !Array.isArray(value);
-}
+const isObj = (v: unknown): v is Record<string, unknown> =>
+	v !== null && typeof v === "object" && !Array.isArray(v);
+const trimStr = (v: unknown): string | undefined =>
+	typeof v === "string" && v.trim() ? v.trim() : undefined;
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+function withTimeout<T>(work: (isExpired: () => boolean) => Promise<T>, ms: number): Promise<T | undefined> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	let expired = false;
 	const deadline = new Promise<undefined>((resolve) => {
-		timer = setTimeout(() => resolve(undefined), ms);
+		timer = setTimeout(() => {
+			expired = true;
+			resolve(undefined);
+		}, ms);
 	});
-	return Promise.race([promise.catch(() => undefined), deadline]).finally(() => {
+	const run = Promise.resolve()
+		.then(() => work(() => expired))
+		.catch(() => undefined);
+	return Promise.race([run, deadline]).finally(() => {
 		if (timer) clearTimeout(timer);
 	});
 }
 
 function hasBoundVault(binding: unknown): boolean {
-	if (!isObj(binding)) return false;
+	if (!isObj(binding) || binding.state === "unconfigured" || binding.bound === false) return false;
 	if (binding.state === "bound" || binding.bound === true) return true;
-	for (const key of ["vault", "vaultRoot", "root", "dir", "vaultId", "path"]) {
-		const val = binding[key];
-		if (typeof val === "string" && val.trim().length > 0) return true;
+	if (["vault", "vaultRoot", "root", "dir", "vaultId", "path"].some((k) => Boolean(trimStr(binding[k])))) {
+		return true;
 	}
 	return isObj(binding.binding) && hasBoundVault(binding.binding);
+}
+
+function extractBindingRevision(binding: unknown): number | undefined {
+	if (!isObj(binding)) return undefined;
+	if (typeof binding.revision === "number" && Number.isFinite(binding.revision)) return binding.revision;
+	return isObj(binding.binding) ? extractBindingRevision(binding.binding) : undefined;
 }
 
 function extractRawHits(raw: unknown): unknown[] {
@@ -74,20 +87,19 @@ function extractRawHits(raw: unknown): unknown[] {
 }
 
 function normalizeVaultCandidates(raw: unknown, limit: number): RecallCandidateItem[] {
-	const hits = extractRawHits(raw);
 	const out: RecallCandidateItem[] = [];
 	const cap = Math.min(MAX_VAULT_CANDIDATES, Math.max(1, limit));
-	for (const hit of hits) {
+	for (const hit of extractRawHits(raw)) {
 		if (out.length >= cap) break;
 		if (!isObj(hit)) continue;
-		const path = typeof hit.path === "string" && hit.path.trim() ? hit.path.trim() : undefined;
-		const title = typeof hit.title === "string" && hit.title.trim() ? hit.title.trim() : undefined;
-		const id = (typeof hit.id === "string" && hit.id.trim()) || path || title;
+		const path = trimStr(hit.path);
+		const title = trimStr(hit.title);
+		const id = trimStr(hit.id) || path || title;
 		if (!id) continue;
 		const rawSnippet =
-			(typeof hit.snippet === "string" && hit.snippet) ||
-			(typeof hit.excerpt === "string" && hit.excerpt) ||
-			(typeof hit.summary === "string" && hit.summary) ||
+			[hit.snippet, hit.excerpt, hit.summary, hit.text].find(
+				(v): v is string => typeof v === "string" && v.length > 0,
+			) ||
 			title ||
 			path ||
 			id;
@@ -102,35 +114,93 @@ function normalizeVaultCandidates(raw: unknown, limit: number): RecallCandidateI
 	return out;
 }
 
-function parseCorpusEvent(raw: unknown): DecisionCorpusEvent | undefined {
-	if (!isObj(raw) || raw.v !== 1) return undefined;
-	if (typeof raw.traceId !== "string" || !raw.traceId.trim()) return undefined;
-	if (typeof raw.question !== "string" || !isDecisionQuestionId(raw.question)) return undefined;
-	if (!isObj(raw.input) || !isObj(raw.jev) || !isObj(raw.jev.verdicts)) return undefined;
-	if (raw.jev.source !== "model" && raw.jev.source !== "fallback") return undefined;
-	return raw as unknown as DecisionCorpusEvent;
+type ParsedOutcome = {
+	question: DecisionQuestionId;
+	traceId: string;
+	outcome: Omit<RecallOutcomeEvent, "v" | "traceId" | "question" | "licenseTier">;
+};
+
+function parseVerdicts(raw: Record<string, unknown>) {
+	const out: Record<string, readonly [boolean | string | number, number | null]> = {};
+	for (const [key, entry] of Object.entries(raw)) {
+		if (!Array.isArray(entry) || entry.length !== 2) return undefined;
+		const [val, conf] = entry;
+		const okVal = typeof val === "boolean" || typeof val === "string" || Number.isFinite(val);
+		if (!okVal || (conf !== null && !Number.isFinite(conf))) return undefined;
+		out[key] = [val as boolean | string | number, conf as number | null];
+	}
+	return Object.keys(out).length > 0 ? out : undefined;
 }
 
-function parseOutcomeEvent(
-	raw: unknown,
-): { question: DecisionQuestionId; event: RecallOutcomeEvent } | undefined {
-	if (!isObj(raw) || raw.v !== 1) return undefined;
-	if (typeof raw.traceId !== "string" || !raw.traceId.trim()) return undefined;
-	if (typeof raw.question !== "string" || !isDecisionQuestionId(raw.question)) return undefined;
-	return { question: raw.question, event: raw as unknown as RecallOutcomeEvent };
+function parseCorpusEvent(raw: unknown): ExternalDecisionRecord | undefined {
+	if (!isObj(raw) || raw.v !== 1 || !isObj(raw.input) || !isObj(raw.jev) || !isObj(raw.jev.verdicts)) {
+		return undefined;
+	}
+	const traceId = trimStr(raw.traceId);
+	const model = trimStr(raw.jev.model);
+	if (!traceId || !model || typeof raw.question !== "string" || !isDecisionQuestionId(raw.question)) {
+		return undefined;
+	}
+	const { source, reason } = raw.jev;
+	if (
+		(source !== "model" && source !== "fallback") ||
+		(reason !== undefined && !VALID_REASONS.has(String(reason)))
+	) {
+		return undefined;
+	}
+	const verdicts = parseVerdicts(raw.jev.verdicts);
+	if (!verdicts) return undefined;
+	const rawMinConfidence = Number.isFinite(raw.rawMinConfidence)
+		? (raw.rawMinConfidence as number)
+		: undefined;
+	return {
+		traceId,
+		question: raw.question,
+		input: raw.input,
+		jev: {
+			model,
+			source,
+			...(typeof reason === "string" ? { reason: reason as ExternalDecisionRecord["jev"]["reason"] } : {}),
+			verdicts,
+		},
+		...(rawMinConfidence !== undefined ? { rawMinConfidence } : {}),
+	};
 }
 
-function formatProposalNotice(proposal: MemoryProposalEvent): string {
-	const targets: string[] = [];
-	if (proposal.worthMemory) targets.push("MEMORY.md");
-	if (proposal.worthVault) targets.push("知识库候选卡片");
-	return `本轮对话产生可沉淀建议（${targets.join(" / ")}，提案 ID: ${proposal.traceId.slice(0, 8)}），需您确认后才会写入。`;
+function parseOutcomeEvent(raw: unknown): ParsedOutcome | undefined {
+	const traceId = isObj(raw) && raw.v === 1 ? trimStr(raw.traceId) : undefined;
+	if (!isObj(raw) || !traceId || typeof raw.question !== "string" || !isDecisionQuestionId(raw.question)) {
+		return undefined;
+	}
+	const outcome: Record<string, unknown> = {};
+	for (const flag of ["calledKnowledgeSearch", "calledHarnessRecall", "calledTemporalRecall"] as const) {
+		if (typeof raw[flag] === "boolean") outcome[flag] = raw[flag];
+	}
+	if (Array.isArray(raw.citedCandidates)) {
+		outcome.citedCandidates = raw.citedCandidates.filter((item): item is string => typeof item === "string");
+	}
+	if (isObj(raw.candidateSlots)) {
+		const slots = Object.fromEntries(
+			Object.entries(raw.candidateSlots).filter((e): e is [string, string] => typeof e[1] === "string"),
+		);
+		if (Object.keys(slots).length > 0) outcome.candidateSlots = slots;
+	}
+	if (raw.userAction === null || (typeof raw.userAction === "string" && VALID_ACTIONS.has(raw.userAction))) {
+		outcome.userAction = raw.userAction;
+	}
+	const targetRoute = trimStr(raw.targetRoute);
+	if (targetRoute) outcome.targetRoute = targetRoute;
+	return Object.keys(outcome).length > 0
+		? { question: raw.question, traceId, outcome: outcome as ParsedOutcome["outcome"] }
+		: undefined;
 }
 
-/**
- * Bounded in-memory queue for pending memory/vault write proposals emitted by the harness.
- * Never mutates Vault or MEMORY.md directly; records user accept/edit/reject decisions into corpus.
- */
+function formatProposalNotice(traceId: string, worthMemory: boolean, worthVault: boolean): string {
+	const targets = [worthMemory ? "MEMORY.md" : "", worthVault ? "知识库候选卡片" : ""].filter(Boolean);
+	return `本轮对话产生可沉淀建议（${targets.join(" / ")}，提案 ID: ${traceId.slice(0, 8)}），需您确认后才会写入。`;
+}
+
+/** Bounded in-memory queue for pending memory/vault write proposals; never mutates Vault or MEMORY.md. */
 export class MemoryProposalQueue {
 	private readonly items: PendingMemoryProposal[] = [];
 
@@ -138,9 +208,8 @@ export class MemoryProposalQueue {
 		const idx = this.items.findIndex((p) => p.traceId === proposal.traceId);
 		if (idx >= 0) this.items.splice(idx, 1);
 		this.items.push(proposal);
-		if (this.items.length > MAX_PENDING_PROPOSALS) {
+		if (this.items.length > MAX_PENDING_PROPOSALS)
 			this.items.splice(0, this.items.length - MAX_PENDING_PROPOSALS);
-		}
 	}
 
 	remove(traceId: string): boolean {
@@ -161,26 +230,21 @@ function onCorpusChannel(
 	pendingCaptures: Map<string, Promise<unknown>>,
 ): () => void {
 	return bus.on(DECISION_CORPUS_CHANNEL, (raw) => {
-		const evt = parseCorpusEvent(raw);
-		if (!evt || !deps.decisionModel?.recordExternalDecision) return;
-		const key = `${evt.question}:${evt.traceId}`;
-		const task = deps.decisionModel
-			.recordExternalDecision({
-				traceId: evt.traceId,
-				question: evt.question,
-				input: evt.input,
-				jev: {
-					model: evt.jev.model,
-					source: evt.jev.source,
-					...(evt.jev.reason ? { reason: evt.jev.reason as DecisionFallbackReason } : {}),
-					verdicts: evt.jev.verdicts,
-				},
-				...(evt.rawMinConfidence !== undefined ? { rawMinConfidence: evt.rawMinConfidence } : {}),
-			})
+		const record = parseCorpusEvent(raw);
+		const recordExternal = deps.decisionModel?.recordExternalDecision;
+		if (!record || !recordExternal) return;
+		const key = `${record.question}:${record.traceId}`;
+		const task = Promise.resolve(pendingCaptures.get(key))
+			.catch(() => undefined)
+			.then(() => recordExternal(record))
 			.catch(() => undefined)
 			.finally(() => {
 				if (pendingCaptures.get(key) === task) pendingCaptures.delete(key);
 			});
+		if (!pendingCaptures.has(key) && pendingCaptures.size >= MAX_PENDING_CAPTURES) {
+			const oldest = pendingCaptures.keys().next().value;
+			if (oldest !== undefined) pendingCaptures.delete(oldest);
+		}
 		pendingCaptures.set(key, task);
 	});
 }
@@ -192,34 +256,13 @@ function onOutcomeChannel(
 ): () => void {
 	return bus.on(RECALL_OUTCOME_CHANNEL, (raw) => {
 		const parsed = parseOutcomeEvent(raw);
-		if (!parsed || !deps.decisionModel?.recordOutcome) return;
-		const { event, question } = parsed;
-		const userAction =
-			typeof event.userAction === "string" && VALID_ACTIONS.has(event.userAction)
-				? event.userAction
-				: undefined;
-		const key = `${question}:${event.traceId}`;
-		const inflight = pendingCaptures.get(key);
-		const recordOutcome = deps.decisionModel.recordOutcome;
+		const recordOutcome = deps.decisionModel?.recordOutcome;
+		if (!parsed || !recordOutcome) return;
+		const { question, traceId, outcome } = parsed;
+		const inflight = pendingCaptures.get(`${question}:${traceId}`);
 		void Promise.resolve(inflight)
 			.catch(() => undefined)
-			.then(() =>
-				recordOutcome(question, event.traceId, {
-					...(event.calledKnowledgeSearch !== undefined
-						? { calledKnowledgeSearch: event.calledKnowledgeSearch }
-						: {}),
-					...(event.calledHarnessRecall !== undefined
-						? { calledHarnessRecall: event.calledHarnessRecall }
-						: {}),
-					...(event.calledTemporalRecall !== undefined
-						? { calledTemporalRecall: event.calledTemporalRecall }
-						: {}),
-					...(event.citedCandidates ? { citedCandidates: event.citedCandidates } : {}),
-					...(event.candidateSlots ? { candidateSlots: event.candidateSlots } : {}),
-					...(userAction !== undefined ? { userAction } : {}),
-					...(typeof event.targetRoute === "string" ? { targetRoute: event.targetRoute } : {}),
-				}),
-			)
+			.then(() => recordOutcome(question, traceId, outcome))
 			.catch(() => undefined);
 	});
 }
@@ -234,19 +277,26 @@ function onCandidatesChannel(
 		if (!isObj(raw) || raw.v !== 1 || typeof raw.add !== "function" || !deps.knowledge) return;
 		const req = raw as unknown as RecallCandidatesRequest;
 		const knowledge = deps.knowledge;
-		const work = withTimeout(
-			(async () => {
-				const binding = await knowledge.query("binding", {}, cwd);
-				const bound = hasBoundVault(binding);
-				req.setHasVault?.(bound);
-				if (!bound || !req.needVault || !req.query.trim()) return;
-				const limit = Math.min(MAX_VAULT_CANDIDATES, Math.max(1, req.limit || MAX_VAULT_CANDIDATES));
-				const found = await knowledge.query("search", { query: req.query, limit }, cwd);
-				const items = normalizeVaultCandidates(found, limit);
-				if (items.length > 0) req.add(items);
-			})(),
-			timeoutMs,
-		);
+		const work = withTimeout(async (isExpired) => {
+			const binding = await knowledge.query("binding", {}, cwd);
+			if (isExpired()) return;
+			const bound = hasBoundVault(binding);
+			req.setHasVault?.(bound);
+			const query = typeof req.query === "string" ? req.query.trim() : "";
+			if (!bound || !req.needVault || !query) return;
+			const rawLimit =
+				typeof req.limit === "number" && Number.isFinite(req.limit) ? req.limit : MAX_VAULT_CANDIDATES;
+			const limit = Math.min(MAX_VAULT_CANDIDATES, Math.max(1, Math.floor(rawLimit)));
+			const revision = extractBindingRevision(binding);
+			const found = await knowledge.query(
+				"search",
+				{ query, limit, ...(revision !== undefined ? { revision } : {}) },
+				cwd,
+			);
+			if (isExpired()) return;
+			const items = normalizeVaultCandidates(found, limit);
+			if (items.length > 0) req.add(items);
+		}, timeoutMs);
 		if (typeof req.waitUntil === "function") req.waitUntil(work);
 		else void work;
 	});
@@ -259,28 +309,22 @@ function onProposalChannel(
 	deps: HarnessDecisionBridgeDeps,
 ): () => void {
 	return bus.on(MEMORY_PROPOSAL_CHANNEL, (raw) => {
-		if (!isObj(raw) || raw.v !== 1 || typeof raw.traceId !== "string") return;
-		if (typeof raw.worthMemory !== "boolean" || typeof raw.worthVault !== "boolean") return;
-		const proposal: PendingMemoryProposal = {
-			sessionId,
-			cwd,
-			traceId: raw.traceId,
-			worthMemory: raw.worthMemory,
-			worthVault: raw.worthVault,
-			createdAt: Date.now(),
-		};
-		deps.onMemoryProposal?.(proposal);
-		deps.notifyProposal?.(formatProposalNotice(raw as unknown as MemoryProposalEvent));
+		const traceId = isObj(raw) && raw.v === 1 ? trimStr(raw.traceId) : undefined;
+		if (!isObj(raw) || !traceId) return;
+		const { worthMemory, worthVault } = raw;
+		if (
+			typeof worthMemory !== "boolean" ||
+			typeof worthVault !== "boolean" ||
+			(!worthMemory && !worthVault)
+		) {
+			return;
+		}
+		deps.onMemoryProposal?.({ sessionId, cwd, traceId, worthMemory, worthVault, createdAt: Date.now() });
+		deps.notifyProposal?.(formatProposalNotice(traceId, worthMemory, worthVault));
 	});
 }
 
-/**
- * Attaches host-side listeners for the 4 versioned harness decision/recall channels on one session's bus:
- * - `DECISION_CORPUS_CHANNEL` -> DecisionPoint.recordExternalDecision
- * - `RECALL_OUTCOME_CHANNEL` -> DecisionPoint.recordOutcome
- * - `RECALL_CANDIDATES_CHANNEL` -> bounded read-only Vault coarse recall via KnowledgeReader
- * - `MEMORY_PROPOSAL_CHANNEL` -> non-mutating proposal queue & notification
- */
+/** Attaches host listeners for decision-corpus, recall-outcome, recall-candidates, and memory-proposal channels. */
 export function attachHarnessDecisionBridge(
 	bus: EventBus,
 	sessionId: string,
@@ -297,5 +341,6 @@ export function attachHarnessDecisionBridge(
 	];
 	return () => {
 		for (const off of offs) off();
+		pendingCaptures.clear();
 	};
 }

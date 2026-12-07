@@ -43,7 +43,9 @@ export function createTeacherRunner(deps: TeacherRunnerFactoryDeps): TeacherMode
 			const runtime = await deps.getModelRuntime();
 			const model = deps.getActiveModel() ?? resolveDefault(runtime);
 			if (!model) return undefined;
-			const cappedMaxTokens = Math.max(1, Math.min(TEACHER_MAX_TOKENS, Math.floor(maxTokens)));
+			const cappedMaxTokens = Number.isFinite(maxTokens)
+				? Math.max(1, Math.min(TEACHER_MAX_TOKENS, Math.floor(maxTokens)))
+				: TEACHER_MAX_TOKENS;
 			const result = await execute(runtime, {
 				model,
 				prompt,

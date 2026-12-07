@@ -6,6 +6,7 @@ import {
 	DISPATCH_ROUTES,
 	isDecisionQuestionId,
 	NO_DISPATCH,
+	RECALL_RERANK_MAX_CANDIDATES,
 } from "./questions";
 
 /** One labeled example: the input a caller would pass and the answers a good model gives. */
@@ -78,13 +79,24 @@ function deriveRecallGateExpected(entry: CorpusEntryV1): Record<string, Decision
 	return Object.keys(derived).length > 0 ? derived : undefined;
 }
 
+function isValidRerankSlot(slot: string): boolean {
+	const match = /^c(\d+)$/.exec(slot);
+	if (!match?.[1]) return false;
+	const idx = Number(match[1]);
+	return Number.isInteger(idx) && idx >= 0 && idx < RECALL_RERANK_MAX_CANDIDATES;
+}
+
 function deriveRecallRerankExpected(entry: CorpusEntryV1): Record<string, DecisionValue> | undefined {
 	if (!entry.outcome || !Array.isArray(entry.outcome.citedCandidates)) return undefined;
 	const parsedIds = parseRerankCandidateIds(entry.input.candidates);
 	const slotMap = entry.outcome.candidateSlots ?? {};
-	const slots = [...new Set([...Object.keys(slotMap), ...Object.keys(parsedIds)])];
+	const slots = [...new Set([...Object.keys(slotMap), ...Object.keys(parsedIds)])].filter(isValidRerankSlot);
 	if (slots.length === 0) return undefined;
-	const cited = new Set(entry.outcome.citedCandidates.map((item) => item.trim().toLowerCase()));
+	const cited = new Set(
+		entry.outcome.citedCandidates
+			.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+			.map((item) => item.trim().toLowerCase()),
+	);
 	const derived: Record<string, DecisionValue> = {};
 	for (const slot of slots) {
 		const aliases = [slotMap[slot], parsedIds[slot]]
@@ -98,36 +110,49 @@ function deriveRecallRerankExpected(entry: CorpusEntryV1): Record<string, Decisi
 function deriveMemoryWriteExpected(entry: CorpusEntryV1): Record<string, DecisionValue> | undefined {
 	const action = entry.outcome?.userAction;
 	if (!action) return undefined;
-	if (action === "accepted" || action === "edited") {
-		const worthMemory = entry.jev.verdicts.worthMemory?.[0] === true;
-		const worthVault = entry.jev.verdicts.worthVault?.[0] === true;
-		return worthMemory || worthVault ? { worthMemory, worthVault } : { worthMemory: true, worthVault: false };
+	const wm = entry.jev?.verdicts?.worthMemory?.[0];
+	const wv = entry.jev?.verdicts?.worthVault?.[0];
+	const worthMemory = wm === true;
+	const worthVault = wv === true;
+	const hasPositive = worthMemory || worthVault;
+	if (action === "accepted") {
+		if (hasPositive) return { worthMemory, worthVault };
+		if (entry.jev?.source === "model" && typeof wm === "boolean" && typeof wv === "boolean") {
+			return { worthMemory: false, worthVault: false };
+		}
+		return undefined;
 	}
-	if (action === "rejected" || action === "dismissed" || action === "ignored") {
+	if (action === "edited") {
+		return hasPositive ? { worthMemory, worthVault } : undefined;
+	}
+	if (action === "rejected") {
+		return hasPositive ? { worthMemory: false, worthVault: false } : undefined;
+	}
+	if (action === "dismissed" || action === "ignored") {
 		return { worthMemory: false, worthVault: false };
 	}
 	return undefined;
 }
 
+function isValidDispatchRoute(route: unknown): route is string {
+	return typeof route === "string" && (route === NO_DISPATCH || Object.hasOwn(DISPATCH_ROUTES, route));
+}
+
 function deriveBotDispatchExpected(entry: CorpusEntryV1): Record<string, DecisionValue> | undefined {
 	const action = entry.outcome?.userAction;
 	if (!action) return undefined;
+	const rawRoute = entry.jev?.verdicts?.route?.[0];
 	if (action === "accepted") {
-		const rawRoute = entry.jev.verdicts.route?.[0];
-		const route =
-			typeof rawRoute === "string" && (rawRoute === NO_DISPATCH || Object.hasOwn(DISPATCH_ROUTES, rawRoute))
-				? rawRoute
-				: NO_DISPATCH;
-		return { route };
+		return isValidDispatchRoute(rawRoute) ? { route: rawRoute } : undefined;
 	}
 	if (action === "overridden") {
-		const target = entry.outcome?.targetRoute?.trim();
-		if (target && (target === NO_DISPATCH || Object.hasOwn(DISPATCH_ROUTES, target))) {
-			return { route: target };
-		}
-		return undefined;
+		const target = typeof entry.outcome?.targetRoute === "string" ? entry.outcome.targetRoute.trim() : "";
+		return target && isValidDispatchRoute(target) ? { route: target } : undefined;
 	}
-	if (action === "rejected" || action === "dismissed" || action === "ignored") {
+	if (action === "rejected") {
+		return rawRoute === NO_DISPATCH ? undefined : { route: NO_DISPATCH };
+	}
+	if (action === "dismissed" || action === "ignored") {
 		return { route: NO_DISPATCH };
 	}
 	return undefined;

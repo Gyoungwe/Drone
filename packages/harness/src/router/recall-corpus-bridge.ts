@@ -155,6 +155,42 @@ export function buildCandidateSlotMap(candidates: readonly RecallCandidateItem[]
 	return slots;
 }
 
+const BEFORE_REF_BOUNDARY_RE = /[a-z0-9_./\\-]/;
+const AFTER_REF_IDENT_RE = /[a-z0-9_/-]/;
+
+/** Boundary-aware reference match so short paths/ids (e.g. `qc.md` or `des`) never match `rna-qc.md` / `deseq2.md`. */
+export function containsExactReference(haystackLower: string, rawNeedle: string): boolean {
+	const needle = rawNeedle.trim().toLowerCase();
+	if (needle.length < 3) return false;
+	let from = 0;
+	while (from <= haystackLower.length - needle.length) {
+		const idx = haystackLower.indexOf(needle, from);
+		if (idx < 0) return false;
+		const prev = idx > 0 ? haystackLower[idx - 1] : "";
+		const nextIdx = idx + needle.length;
+		const next = nextIdx < haystackLower.length ? haystackLower[nextIdx] : "";
+		const afterNext = nextIdx + 1 < haystackLower.length ? haystackLower[nextIdx + 1] : "";
+		const badPrev = Boolean(prev && BEFORE_REF_BOUNDARY_RE.test(prev));
+		const badNext = Boolean(
+			next &&
+				(AFTER_REF_IDENT_RE.test(next) ||
+					next === "\\" ||
+					(next === "." && Boolean(afterNext && /[a-z0-9_-]/.test(afterNext)))),
+		);
+		if (!badPrev && !badNext) return true;
+		from = idx + 1;
+	}
+	return false;
+}
+
+function safeEmitOutcome(pi: ExtensionAPI, event: RecallOutcomeEvent): void {
+	try {
+		pi.events.emit(RECALL_OUTCOME_CHANNEL, event);
+	} catch {
+		// Standalone Pi or listener errors must never break post-turn processing.
+	}
+}
+
 export function emitTurnOutcomeBackfills(
 	pi: ExtensionAPI,
 	trace: TurnRecallTrace,
@@ -166,7 +202,7 @@ export function emitTurnOutcomeBackfills(
 	},
 ): void {
 	if (trace.gateTraceId) {
-		pi.events.emit(RECALL_OUTCOME_CHANNEL, {
+		safeEmitOutcome(pi, {
 			v: 1,
 			traceId: trace.gateTraceId,
 			question: "recall-gate.v1",
@@ -174,23 +210,23 @@ export function emitTurnOutcomeBackfills(
 			calledKnowledgeSearch: turn.calledKnowledgeSearch,
 			calledHarnessRecall: turn.calledHarnessRecall,
 			calledTemporalRecall: turn.calledTemporalRecall,
-		} satisfies RecallOutcomeEvent);
+		});
 	}
 	if (trace.rerankTraceId && trace.injectedCandidates.length > 0) {
 		const cited = trace.injectedCandidates
 			.filter((c) =>
 				[c.path, c.title, c.id]
 					.filter((v): v is string => Boolean(v && v.length >= 3))
-					.some((k) => turn.assistantSearchLower.includes(k.toLowerCase())),
+					.some((k) => containsExactReference(turn.assistantSearchLower, k)),
 			)
 			.map((c) => doubleScrubRecall(c.path ?? c.title ?? c.id, 160));
-		pi.events.emit(RECALL_OUTCOME_CHANNEL, {
+		safeEmitOutcome(pi, {
 			v: 1,
 			traceId: trace.rerankTraceId,
 			question: "recall-rerank.v1",
 			licenseTier: "user-outcome",
 			citedCandidates: cited,
 			...(trace.rerankCandidateSlots ? { candidateSlots: trace.rerankCandidateSlots } : {}),
-		} satisfies RecallOutcomeEvent);
+		});
 	}
 }

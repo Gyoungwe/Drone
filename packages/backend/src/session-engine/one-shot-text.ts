@@ -42,13 +42,15 @@ export async function runOneShotText(
 	runtime: Pick<ModelRuntime, "completeSimple">,
 	req: OneShotTextRequest,
 ): Promise<OneShotTextResult | undefined> {
+	if (!req.model?.provider || !req.model?.id) return undefined;
+	const timeoutMs = Number.isFinite(req.timeoutMs) ? Math.max(1, Math.floor(req.timeoutMs)) : 10_000;
 	const controller = new AbortController();
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const deadline = new Promise<undefined>((resolve) => {
 		timer = setTimeout(() => {
 			controller.abort();
 			resolve(undefined);
-		}, req.timeoutMs);
+		}, timeoutMs);
 	});
 	const completion = Promise.resolve()
 		.then(() =>
@@ -58,7 +60,7 @@ export async function runOneShotText(
 					...(req.systemPrompt ? { systemPrompt: req.systemPrompt } : {}),
 					messages: [{ role: "user", content: req.prompt, timestamp: Date.now() }],
 				},
-				{ maxTokens: req.maxTokens, maxRetries: 0, signal: controller.signal, timeoutMs: req.timeoutMs },
+				{ maxTokens: req.maxTokens, maxRetries: 0, signal: controller.signal, timeoutMs },
 			),
 		)
 		.catch(() => undefined);
@@ -66,6 +68,7 @@ export async function runOneShotText(
 		const response = await Promise.race([completion, deadline]);
 		if (!response || controller.signal.aborted) return undefined;
 		if (response.stopReason === "error" || response.stopReason === "aborted") return undefined;
+		if (!Array.isArray(response.content)) return undefined;
 		const text = response.content
 			.flatMap((part) => (part.type === "text" ? [part.text] : []))
 			.join("\n")
