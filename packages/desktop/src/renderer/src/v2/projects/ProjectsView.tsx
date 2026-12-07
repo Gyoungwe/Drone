@@ -47,7 +47,7 @@ function Head({
 		<header className="v2-proj-head">
 			<div className="min-w-0 flex-1">
 				<div className="v2-proj-title">
-					<h1>{group.label}</h1>
+					<h1 title={group.label}>{group.label}</h1>
 					{meta.stage && <StatusChip tone="ok">{meta.stage}</StatusChip>}
 					{archived && <StatusChip tone="idle">{t("workbench.v2Projects.archivedChip")}</StatusChip>}
 				</div>

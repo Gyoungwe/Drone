@@ -98,7 +98,7 @@ export const zhMobileV2 = {
 		sideTailscaleShort: "Tailscale HTTPS",
 		sideCloudflareShort: "Cloudflare Tunnel",
 		sideBoundaryGroup: "桌面独占安全边界",
-		sideBoundaryMeta: "服务端 beforeInvoke 硬隔离，永不对手机端开放",
+		sideBoundaryMeta: "服务端操作权限隔离，永不对手机端开放",
 		channelsGroup: "跨网通道与完成推送",
 		lanTitle: "局域网直连（Wi-Fi / 热点）",
 		lanHint: "同一实验室 Wi-Fi 或手机热点下低延迟直连，仅绑定本机内网网卡",

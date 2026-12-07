@@ -5,6 +5,50 @@ import { useSessionsStore } from "../stores/sessions";
 import { MAIN_BOT_ID } from "./bot-session";
 
 type T = ReturnType<typeof useT>;
+type ModelOption = ReturnType<typeof useSessionsStore.getState>["models"][number];
+
+export interface ModelRef {
+	provider?: string | null;
+	modelId?: string | null;
+}
+
+export interface ResolvedModelDisplay {
+	model: ModelOption | null;
+	label: string;
+	missing: boolean;
+}
+
+function isInvalidModelSegment(value: string | null | undefined): boolean {
+	const trimmed = value?.trim().toLowerCase() ?? "";
+	return !trimmed || trimmed === "unknown";
+}
+
+/**
+ * 解析当前生效模型的展示标签：当 provider/modelId 为空或 unknown、或找不到带 label 的模型时，
+ * 返回友好占位文案「未选择模型」并标记 missing，避免暴露 `unknown/unknown`。
+ */
+export function resolveModelDisplay(
+	effective: ModelRef | null | undefined,
+	models: readonly ModelOption[],
+	t: T,
+): ResolvedModelDisplay {
+	if (!effective || isInvalidModelSegment(effective.provider) || isInvalidModelSegment(effective.modelId)) {
+		return { model: null, label: t("composer.noModelSelected"), missing: true };
+	}
+	const model = models.find((m) => m.provider === effective.provider && m.id === effective.modelId) ?? null;
+	const label = model?.label?.trim();
+	if (!model || !label) {
+		return { model, label: t("composer.noModelSelected"), missing: true };
+	}
+	return { model, label, missing: false };
+}
+
+/** 判断模型是否支持思考档位：未选择模型或仅含 off/空数组时返回 false。 */
+export function modelSupportsThinking(model: ModelOption | null): boolean {
+	if (!model) return false;
+	if (!model.thinkingLevels) return true;
+	return model.thinkingLevels.some((level) => level !== "off");
+}
 
 export interface ProjectChoice {
 	cwd: string;

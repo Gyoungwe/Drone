@@ -19,7 +19,18 @@ export const enComposer: typeof zhComposer = {
 	stop: "Stop",
 	send: "Send",
 	modelDefault: "Select model",
+	noModelSelected: "No model selected",
+	noModelPopoverTitle: "No models configured yet",
+	noModelPopoverBody:
+		"No model service is available right now. Configure a provider or sign in from Settings.",
+	goToSettings: "Configure",
 	modelGroupHint: "Model · thinking depth",
+	slashBuiltin: {
+		compact: "Compress session context",
+		name: "Set session display name",
+		export: "Export session (.html/.jsonl)",
+		settings: "Open settings",
+	},
 	noModelHint: "No model is configured. Open Settings to add a model service, then send.",
 	imageUnsupported:
 		"The current model doesn't support image input — remove the image or switch to a multimodal model",

@@ -110,7 +110,9 @@ export function MobileTopBar() {
 					<PanelLeftIcon size={18} />
 				</V2Button>
 				{inConversation && <RunDot state={streaming ? "running" : "done"} />}
-				<span className="v2-m-topbar-title">{title}</span>
+				<h1 className="v2-m-topbar-title m-0" title={title} aria-label={title}>
+					{title}
+				</h1>
 			</div>
 			<div className="v2-m-topbar-right">
 				{readonly && (

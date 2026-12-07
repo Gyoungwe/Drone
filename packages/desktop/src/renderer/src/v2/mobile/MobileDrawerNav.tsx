@@ -28,7 +28,7 @@ interface DrawerEntry {
 
 function buildDrawerEntries(
 	t: ReturnType<typeof useT>,
-	tab: MobileTab,
+	tab: MobileTab | null,
 	view: AppView,
 	needsYouCount: number,
 ): DrawerEntry[] {

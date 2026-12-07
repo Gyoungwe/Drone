@@ -129,6 +129,11 @@
 	font-weight: 600;
 	line-height: 28px;
 	color: var(--color-ink);
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+	overflow-wrap: anywhere;
 }
 
 .v2-proj-desc {

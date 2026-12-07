@@ -3,6 +3,61 @@
  * 独立于 hosts.css（440 行基线冻结），全部颜色走语义 Token，原生 <progress> 遵循 MWG progress 指南。
  */
 
+/* ---------- 主机页排版修正与检测骨架（UX-039） ---------- */
+.v2-hosts .v2-bot-rail-sub {
+	text-wrap: balance;
+	word-break: keep-all;
+	overflow-wrap: break-word;
+}
+
+.v2-host-gauge.is-wide {
+	grid-column: 1 / -1;
+}
+
+.v2-host-skel-bar {
+	display: block;
+	height: 12px;
+	border-radius: var(--radius-sm);
+	background: var(--color-hover);
+	animation: v2-host-skel-pulse 1.4s ease-in-out infinite;
+}
+
+.v2-host-skel-bar.is-short {
+	width: 38%;
+}
+
+.v2-host-skel-bar.is-pct {
+	width: 36px;
+}
+
+.v2-host-skel-bar.is-detail {
+	width: 72%;
+	height: 10px;
+}
+
+.v2-host-skel-rail {
+	width: 100%;
+	background: var(--color-hover);
+	animation: v2-host-skel-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes v2-host-skel-pulse {
+	0%,
+	100% {
+		opacity: 0.45;
+	}
+	50% {
+		opacity: 0.9;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.v2-host-skel-bar,
+	.v2-host-skel-rail {
+		animation: none;
+	}
+}
+
 /* ---------- 生信环境一键体检面板 ---------- */
 .v2-doc-head,
 .v2-doc-item,

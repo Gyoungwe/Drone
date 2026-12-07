@@ -47,7 +47,7 @@ function HostHeader({
 					</div>
 					<div className="v2-host-endpoint v2-host-mono">{line}</div>
 				</div>
-				<V2Button size="sm" disabled={probing} onClick={onProbe}>
+				<V2Button size="sm" variant="secondary" disabled={probing} onClick={onProbe}>
 					{probing ? t("panel.compute.v2.probing") : (probeLabel ?? t("panel.compute.v2.probe"))}
 				</V2Button>
 			</header>
@@ -56,11 +56,15 @@ function HostHeader({
 	);
 }
 
-/** 1px 细线负载条：标题 + 等宽百分比 / 3px 条 / 说明 */
+/** 1px 细线负载条：标题 + 等宽百分比 / 3px 条 / 说明；工作区存储（disk）占满整行 */
 function HairlineGauge({ gauge }: { gauge: Gauge }) {
 	const t = useT();
 	return (
-		<div className="v2-host-gauge" data-testid="v2-host-gauge">
+		<div
+			className={`v2-host-gauge${gauge.key === "disk" ? " is-wide" : ""}`}
+			data-gauge={gauge.key}
+			data-testid="v2-host-gauge"
+		>
 			<div className="v2-host-gauge-head">
 				<span>{t(`panel.compute.v2.gauge.${gauge.key}`)}</span>
 				<span className="v2-host-mono">{gauge.pct == null ? "—" : `${gauge.pct}%`}</span>
@@ -70,6 +74,31 @@ function HairlineGauge({ gauge }: { gauge: Gauge }) {
 			</div>
 			<div className="v2-host-gauge-detail">{gauge.detail}</div>
 		</div>
+	);
+}
+
+/** 本地资源检测中的骨架占位（CPU、内存各半宽，工作区存储满宽） */
+function GaugesSkeleton() {
+	return (
+		<>
+			{(["cpu", "memory", "disk"] as const).map((key) => (
+				<div
+					key={key}
+					className={`v2-host-gauge v2-host-skel-card${key === "disk" ? " is-wide" : ""}`}
+					aria-hidden="true"
+					data-testid="v2-host-gauge-skeleton"
+				>
+					<div className="v2-host-gauge-head">
+						<span className="v2-host-skel-bar is-short" />
+						<span className="v2-host-skel-bar is-pct" />
+					</div>
+					<div className="v2-host-gauge-rail">
+						<span className="v2-host-skel-rail" />
+					</div>
+					<span className="v2-host-skel-bar is-detail" />
+				</div>
+			))}
+		</>
 	);
 }
 
@@ -122,11 +151,12 @@ export function LocalDetail({
 				onProbe={onProbe}
 			/>
 			<GroupLabel>{t("panel.compute.v2.loadTitle")}</GroupLabel>
-			<div className="v2-host-gauges">
-				{env &&
-					localGauges(env, t("panel.compute.v2.cores", { cores: env.cpu.cores })).map((gauge) => (
-						<HairlineGauge key={gauge.key} gauge={gauge} />
-					))}
+			<div className="v2-host-gauges" aria-busy={loading && !env ? true : undefined}>
+				{env
+					? localGauges(env, t("panel.compute.v2.cores", { cores: env.cpu.cores })).map((gauge) => (
+							<HairlineGauge key={gauge.key} gauge={gauge} />
+						))
+					: loading && <GaugesSkeleton />}
 			</div>
 			<EnvRows
 				rows={[
