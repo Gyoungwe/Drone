@@ -3,13 +3,23 @@ import type { ProviderInfo } from "@drone/shared";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
+import { useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
 import { ProviderModelPicker } from "./ProviderModelPicker";
+import { ProvidersTab } from "./ProvidersTab";
 
 const testProvider = vi.fn(async (_provider: string, modelId?: string) =>
 	modelId === "claude-opus-5" ? { ok: false, error: "401 unauthorized" } : { ok: true, modelId },
 );
-vi.mock("../../api", () => ({ getPi: () => ({ testProvider }) }));
+vi.mock("../../api", () => ({
+	getPi: () => ({
+		testProvider,
+		loadUiState: vi.fn(async () => ({})),
+		getSummaryModel: vi.fn(async () => null),
+		getSearchModel: vi.fn(async () => null),
+		getTranslationModel: vi.fn(async () => null),
+	}),
+}));
 
 const anthropic: ProviderInfo = {
 	id: "anthropic",
@@ -158,5 +168,16 @@ describe("V2 ModelInlinePanel", () => {
 				maxTokens: null,
 			}),
 		);
+	});
+});
+
+describe("ProvidersTab empty-model placeholder (UX-017)", () => {
+	it("shows clear placeholder in primary model select when no authenticated models exist", async () => {
+		useSessionsStore.setState({ models: [], currentModel: null });
+		useSettingsStore.setState({ providers: [], refresh: vi.fn(async () => undefined) });
+		render(<ProvidersTab />);
+		const select = (await screen.findByLabelText("主推理模型")) as HTMLSelectElement;
+		expect(select.disabled).toBe(true);
+		expect(Array.from(select.options).map((o) => o.textContent)).toContain("请先配置模型提供商");
 	});
 });

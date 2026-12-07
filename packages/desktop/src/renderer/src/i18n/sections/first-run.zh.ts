@@ -8,6 +8,7 @@ export const zhFirstRun = {
 		finish: "完成初始化",
 		saving: "保存中…",
 		loading: "正在检查本机配置…",
+		probingHint: "正在探测环境，请稍候（也可先跳过）",
 		loadFailed: "读取配置失败：{error}",
 		saveFailed: "保存失败：{error}",
 		step1: {

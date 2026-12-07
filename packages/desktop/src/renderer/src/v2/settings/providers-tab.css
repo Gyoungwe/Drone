@@ -1,0 +1,9 @@
+/* ProvidersTab 局部布局样式（UX-017）：保证无模型占位宽度与窄窗顶栏关闭按钮安全距 */
+
+.v2-providers-panel .v2-set-header {
+	padding-inline-end: 40px;
+}
+
+.v2-providers-model-select {
+	min-inline-size: 220px;
+}

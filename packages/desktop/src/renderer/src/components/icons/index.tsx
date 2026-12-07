@@ -5,6 +5,7 @@ import {
 	ArrowDown01Icon,
 	ArrowRight01Icon,
 	BookOpen01Icon,
+	Brain02Icon,
 	Calendar03Icon,
 	Cancel01Icon,
 	CloudServerIcon,
@@ -200,9 +201,9 @@ export function PanelLeftIcon({ size = 14, className }: IconProps) {
 	return <Hi icon={LayoutLeftIcon} size={size} className={className} />;
 }
 
-/** 知识库线性图标（与侧栏线性图标族统一） */
+/** 知识库与记忆线性图标（与文献阅读书本图标区分，收起图标轨状态也清晰可辨） */
 export function KnowledgeNavIcon({ size = 16, className }: IconProps) {
-	return <Hi icon={BookOpen01Icon} size={size} className={className} />;
+	return <Hi icon={Brain02Icon} size={size} className={className} />;
 }
 
 /** 文献精读线性图标（与侧栏线性图标族统一） */

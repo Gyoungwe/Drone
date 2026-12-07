@@ -33,10 +33,41 @@ export function openRecentContextMenu(
 	useContextMenuStore.getState().open(rect.left, rect.bottom + 6, groups);
 }
 
+export function openReaderOverflowMenu(
+	event: MouseEvent<HTMLButtonElement>,
+	opts: {
+		openFileLabel: string;
+		recent: readonly RecentPaper[];
+		activePath: string | undefined;
+		emptyLabel: string;
+		onPickFile: () => void;
+		onOpen: (target: { path: string; title?: string; page?: number; cwd?: string }) => void;
+	},
+) {
+	const rect = event.currentTarget.getBoundingClientRect();
+	const recentGroup =
+		opts.recent.length === 0
+			? [{ id: "recent-empty", label: opts.emptyLabel, disabled: true, onSelect: () => undefined }]
+			: opts.recent.map((item) => ({
+					id: `recent-${item.path}`,
+					label: item.title,
+					hint: item.ext,
+					checked: opts.activePath === item.path,
+					onSelect: () =>
+						opts.onOpen({ path: item.path, title: item.title, page: item.lastPage, cwd: item.cwd }),
+				}));
+	const groups: ContextMenuGroups = [
+		[{ id: "lit-overflow-open-file", label: opts.openFileLabel, onSelect: opts.onPickFile }],
+		recentGroup,
+	];
+	useContextMenuStore.getState().open(rect.left, rect.bottom + 6, groups);
+}
+
 export interface LiteratureTopbarProps {
 	mode: "shelf" | "reader";
 	shelfCount: number;
 	paper: OpenLiteraturePaper | null;
+	recent?: readonly RecentPaper[];
 	annotationTool: AnnotationToolState;
 	onAnnotationToolChange: (next: AnnotationToolState) => void;
 	highlightOnTranslate: boolean;
@@ -51,6 +82,7 @@ export interface LiteratureTopbarProps {
 	onContinueReading: () => void;
 	onPickFile: () => void;
 	onOpenRecent: (event: MouseEvent<HTMLButtonElement>) => void;
+	onOpenPaper?: (target: { path: string; title?: string; page?: number; cwd?: string }) => void;
 	onAskBot: () => void;
 }
 
@@ -89,9 +121,23 @@ export function LiteratureTopbar(props: LiteratureTopbarProps) {
 	const t = useT();
 	if (props.mode === "shelf") return <ShelfTopbar {...props} />;
 	const { paper } = props;
+	const handleOverflow = (event: MouseEvent<HTMLButtonElement>) => {
+		if (props.recent && props.onOpenPaper) {
+			openReaderOverflowMenu(event, {
+				openFileLabel: t("literature.openFile"),
+				recent: props.recent,
+				activePath: paper?.path,
+				emptyLabel: t("literature.recentEmpty"),
+				onPickFile: props.onPickFile,
+				onOpen: props.onOpenPaper,
+			});
+			return;
+		}
+		props.onOpenRecent(event);
+	};
 	return (
 		<div className="v2-lit-topbar" role="toolbar" aria-label={t("literature.title")}>
-			<div className="v2-lit-topbar-group">
+			<div className="v2-lit-topbar-group v2-lit-topbar-nav">
 				<V2Button
 					size="xs"
 					data-testid="lit-back-to-shelf"
@@ -100,32 +146,38 @@ export function LiteratureTopbar(props: LiteratureTopbarProps) {
 				>
 					← {t("literature.shelf.backToShelf")}
 				</V2Button>
-				<V2Button size="xs" data-testid="lit-open-file" onClick={props.onPickFile}>
-					{t("literature.openFile")}
-				</V2Button>
-				<V2Button size="xs" data-testid="lit-recent-btn" onClick={props.onOpenRecent}>
-					{t("literature.recentLabel")} ▾
-				</V2Button>
 				{paper && (
 					<span className="v2-lit-doc-title" title={paper.path}>
 						{paper.title}
 					</span>
 				)}
 			</div>
-			<LiteratureReaderTools
-				hasPaper={Boolean(paper)}
-				annotationTool={props.annotationTool}
-				onAnnotationToolChange={props.onAnnotationToolChange}
-				highlightOnTranslate={props.highlightOnTranslate}
-				onToggleHighlightOnTranslate={props.onToggleHighlight}
-				selectionTranslateEnabled={props.selectionTranslateEnabled}
-				onToggleSelectionTranslate={props.onToggleSelectionTranslate}
-				translationPlacement={props.translationPlacement}
-				onTranslationPlacementChange={props.onTranslationPlacementChange}
-				parallelMode={props.parallelMode}
-				onToggleParallelMode={props.onToggleParallelMode}
-				onAskPaper2Agent={props.onAskBot}
-			/>
+			<div className="v2-lit-topbar-group v2-lit-topbar-actions">
+				<LiteratureReaderTools
+					hasPaper={Boolean(paper)}
+					annotationTool={props.annotationTool}
+					onAnnotationToolChange={props.onAnnotationToolChange}
+					highlightOnTranslate={props.highlightOnTranslate}
+					onToggleHighlightOnTranslate={props.onToggleHighlight}
+					selectionTranslateEnabled={props.selectionTranslateEnabled}
+					onToggleSelectionTranslate={props.onToggleSelectionTranslate}
+					translationPlacement={props.translationPlacement}
+					onTranslationPlacementChange={props.onTranslationPlacementChange}
+					parallelMode={props.parallelMode}
+					onToggleParallelMode={props.onToggleParallelMode}
+					onAskPaper2Agent={props.onAskBot}
+				/>
+				<V2Button
+					size="xs"
+					className="v2-lit-more-btn"
+					data-testid="lit-more-btn"
+					aria-label={`${t("literature.openFile")} / ${t("literature.recentLabel")}`}
+					title={`${t("literature.openFile")} / ${t("literature.recentLabel")}`}
+					onClick={handleOverflow}
+				>
+					⋯
+				</V2Button>
+			</div>
 		</div>
 	);
 }

@@ -119,6 +119,7 @@ export function LiteratureView() {
 					mode={s.mode}
 					shelfCount={s.shelfItems.length}
 					paper={s.paper}
+					recent={s.recent}
 					annotationTool={s.prefs.annotationTool}
 					onAnnotationToolChange={s.prefs.setAnnotationTool}
 					highlightOnTranslate={s.prefs.highlightOnTranslate}
@@ -137,6 +138,7 @@ export function LiteratureView() {
 					onOpenRecent={(e) =>
 						openRecentContextMenu(e, s.recent, s.paper?.path, t("literature.recentEmpty"), s.openPaper)
 					}
+					onOpenPaper={s.openPaper}
 					onAskBot={() => s.handleAskDragonfly(copy.paper2agent.prompt)}
 				/>
 			}

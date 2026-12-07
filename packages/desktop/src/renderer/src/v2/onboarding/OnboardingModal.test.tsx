@@ -195,6 +195,16 @@ describe("OnboardingModal step 1 & splash sequencing", () => {
 		expect(useSettingsStore.getState().open).toBe(true);
 		expect(useSettingsStore.getState().category).toBe("models");
 	});
+
+	it("disables Next and shows probing hint while initial environment detection is in progress, keeping Skip enabled", () => {
+		testState.pi.listProviders.mockImplementationOnce(() => new Promise(() => undefined));
+		render(<OnboardingModal />);
+		expect(screen.getByTestId("v2-ob-probing-hint")).toBeTruthy();
+		expect((screen.getByRole("button", { name: "下一步" }) as HTMLButtonElement).disabled).toBe(true);
+		expect((screen.getByRole("button", { name: "稍后设置 / 跳过" }) as HTMLButtonElement).disabled).toBe(
+			false,
+		);
+	});
 });
 
 describe("OnboardingModal steps 2 & 3 flows", () => {

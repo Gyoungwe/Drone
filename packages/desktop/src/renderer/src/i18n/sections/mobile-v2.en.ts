@@ -70,6 +70,7 @@ export const enMobileV2: MobileV2Messages = {
 		pairingGroup: "Mobile connection & QR pairing",
 		enableTitle: "Enable mobile web link",
 		enableHint: "Allow paired phones to connect to this workbench over LAN or Tailscale",
+		enableRequiredHint: "Takes effect after enabling Mobile Link",
 		qrLabel: "One-time pairing QR preview",
 		qrCountdown: "Expires in {time}",
 		qrExpired: "Expired — refresh to regenerate",
