@@ -82,7 +82,9 @@ describe("T883-b Knowledge & Memory IA Slimming", () => {
 		expect(screen.getByTestId("v2-kn-head-tidy-btn").className).toContain("v2-btn--primary");
 		expect(screen.queryByRole("button", { name: "蚂蚁联动抽取" })).toBeNull();
 		expect(screen.queryByTestId("v2-kn-cap-tidy")).toBeNull();
-		expect(screen.getByTestId("v2-kn-cap-more")).toBeTruthy();
+		const menu = screen.getByTestId("v2-kn-cap-more-menu");
+		expect(menu.getAttribute("popover")).toBe("auto");
+		expect(screen.getByTestId("v2-kn-cap-more").getAttribute("popovertarget")).toBe(menu.id);
 		expect(screen.getByTestId("v2-kn-cap-open-dir")).toBeTruthy();
 	});
 

@@ -80,3 +80,47 @@ describe("WorkbenchShell narrow-window mutual exclusion, headless shell & toast 
 		expect(useToastsStore.getState().toasts.map((t) => t.severity)).toEqual(["error"]);
 	});
 });
+
+describe("WorkbenchShell controlled right panel vs expanded left nav (#186)", () => {
+	it("collapses the expanded left nav when a controlled right panel opens without the toggle in narrow widths (#186)", () => {
+		Object.defineProperty(window, "innerWidth", { value: 960, configurable: true, writable: true });
+		localStorage.setItem(SIDEBAR_COLLAPSE_KEY, "0");
+		const onSideOpenChange = vi.fn();
+		render(
+			<>
+				<WorkbenchNav sessions={<div>sessions</div>} account={<div>account</div>} />
+				<WorkbenchShell
+					testId="shell-controlled"
+					sideOpen
+					onSideOpenChange={onSideOpenChange}
+					side={<div>内容</div>}
+				>
+					<div>主区</div>
+				</WorkbenchShell>
+			</>,
+		);
+		expect(screen.getByTestId("workbench-nav").dataset.collapsed).toBe("true");
+		expect(screen.getByTestId("v2-shell-aside")).toBeTruthy();
+		expect(onSideOpenChange).not.toHaveBeenCalled();
+	});
+
+	it("keeps a controlled right panel open beside an expanded left nav on wide windows", () => {
+		localStorage.setItem(SIDEBAR_COLLAPSE_KEY, "0");
+		const onSideOpenChange = vi.fn();
+		render(
+			<>
+				<WorkbenchNav sessions={<div>sessions</div>} account={<div>account</div>} />
+				<WorkbenchShell
+					testId="shell-wide"
+					sideOpen
+					onSideOpenChange={onSideOpenChange}
+					side={<div>内容</div>}
+				>
+					<div>主区</div>
+				</WorkbenchShell>
+			</>,
+		);
+		expect(screen.getByTestId("workbench-nav").dataset.collapsed).toBe("false");
+		expect(onSideOpenChange).not.toHaveBeenCalled();
+	});
+});

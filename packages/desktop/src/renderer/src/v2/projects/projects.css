@@ -16,7 +16,7 @@
 }
 
 .v2-shell.has-side .v2-proj-switcher {
-	padding-inline-end: 44px;
+	padding-inline-end: var(--v2-shell-toggle-gutter, 0px);
 }
 
 .v2-proj-switcher-select {
@@ -264,7 +264,7 @@
 }
 
 /* 窄容器下项目抬头主 CTA 允许换行满宽、零裁切 */
-@container (max-width: 600px) {
+@container bot-main (max-width: 600px) {
 	.v2-proj-head {
 		flex-direction: column;
 		align-items: stretch;

@@ -244,6 +244,10 @@ function useMutualRailExclusion(open: boolean, setOpen: (next: boolean) => void,
 		observer.observe(nav, { attributes: true, attributeFilter: ["data-collapsed"], attributeOldValue: true });
 		return () => observer.disconnect();
 	}, []);
+	// 右栏不经开关点击而展开（受控右栏如文献阅读器进入阅读态）或宽窗缩到窄窗：与开关同语义，收起左导航
+	useEffect(() => {
+		if (open && isMutualRailWidth(shellWidth)) collapseLeftNavIfOpen();
+	}, [open, shellWidth]);
 }
 
 function useShellSideOpen(

@@ -206,12 +206,17 @@ describe("V2 schedule page — bot_wait markdown & actions", () => {
 		fireEvent.click(row.getByRole("button", { name: "修改时间" }));
 		const modal = within(await screen.findByTestId("v2-wait-reschedule-modal"));
 		const input = modal.getByLabelText("新触发时间");
-		fireEvent.change(input, { target: { value: "2026-12-08T10:30" } });
+		// 动态取 2 小时后的本地时间：不依赖当天日期与时区（UTC+11 时本地上午换算为前一 UTC 日）
+		const future = new Date(Date.now() + 2 * 60 * 60 * 1000);
+		future.setSeconds(0, 0);
+		const pad = (n: number) => String(n).padStart(2, "0");
+		const localValue = `${future.getFullYear()}-${pad(future.getMonth() + 1)}-${pad(future.getDate())}T${pad(future.getHours())}:${pad(future.getMinutes())}`;
+		fireEvent.change(input, { target: { value: localValue } });
 		fireEvent.click(screen.getByRole("button", { name: "保存时间" }));
 		await waitFor(() =>
 			expect(host.updateWait).toHaveBeenCalledWith({
 				id: "wait-md-1",
-				deadlineAt: expect.stringMatching(/^2026-12-08T/),
+				deadlineAt: future.toISOString(),
 			}),
 		);
 	});

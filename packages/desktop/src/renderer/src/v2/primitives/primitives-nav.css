@@ -215,6 +215,10 @@
 		flip-block flip-inline;
 	overscroll-behavior: contain;
 }
+/* 关闭态硬隔离：消费者 className 写 display 时仍不得常驻文档流（原生 UA 规则特异性过低） */
+.v2-popover-card[popover]:not(:popover-open) {
+	display: none;
+}
 .v2-popover-card[data-placement="bottom-end"] {
 	position-area: block-end span-inline-start;
 }

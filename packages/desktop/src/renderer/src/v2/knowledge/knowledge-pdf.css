@@ -156,7 +156,7 @@
 .v2-kn-pdf-stage {
 	position: relative;
 	display: flex;
-	justify-content: center;
+	justify-content: safe center;
 	overflow: auto;
 	padding: var(--space-4);
 	border: 1px solid var(--color-border);

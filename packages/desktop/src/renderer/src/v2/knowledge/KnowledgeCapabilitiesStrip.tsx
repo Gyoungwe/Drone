@@ -45,7 +45,6 @@ function MoreToolsPopover(props: {
 	open: boolean;
 	busy: boolean;
 	onOpenChange: (open: boolean) => void;
-	onToggle: () => void;
 	onInitSkeleton: () => void;
 	onOpenDir: () => void;
 	onOpenSync: () => void;
@@ -57,9 +56,8 @@ function MoreToolsPopover(props: {
 				size="sm"
 				variant="ghost"
 				aria-expanded={props.open}
-				aria-controls={props.popoverId}
+				popoverTarget={props.popoverId}
 				style={{ anchorName: "--v2-kn-cap-more" } as CSSProperties}
-				onClick={props.onToggle}
 				data-testid="v2-kn-cap-more"
 			>
 				{t("memoryPage.v2.capabilities.more")} ⋯
@@ -156,7 +154,6 @@ export function KnowledgeCapabilitiesStrip({ view }: { view: KnView }) {
 				open={moreOpen}
 				busy={busyKey !== null}
 				onOpenChange={setMoreOpen}
-				onToggle={() => setMoreOpen((open) => !open)}
 				onInitSkeleton={() => void runBusy("skeleton", () => runInitSkeleton(view, t))}
 				onOpenDir={() => void runBusy("dir", () => runOpenVaultDir(view, t))}
 				onOpenSync={handleOpenSync}

@@ -51,7 +51,7 @@
 }
 
 .v2-kn-list {
-	container-type: inline-size;
+	container: kn-list / inline-size;
 }
 
 .v2-kn-doc {
@@ -67,7 +67,7 @@
 	transition: background-color 0.15s var(--ease-editorial);
 }
 
-@container (max-width: 520px) {
+@container kn-list (max-width: 520px) {
 	.v2-kn-doc {
 		flex-direction: column;
 		gap: var(--space-3);
