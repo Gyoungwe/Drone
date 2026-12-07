@@ -2,14 +2,13 @@
 
 import { emptyTranscript } from "@drone/shared";
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { contextBreakdownFixture } from "../../../../../test/fixtures/context-breakdown";
 import { plantScale } from "../../components/shell/splash/scene";
 import { translate, useI18nStore } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
 import { type SessionEntry, useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
-import { contextBreakdownFixture } from "./fixtures/context-breakdown";
 import { useHostPromptStore } from "./host-prompt";
 import { ProcessBlock } from "./ProcessBlock";
 import type { ProcessStep, RunModel } from "./process-model";
@@ -19,7 +18,6 @@ import { SyncPanel } from "./SyncPanel";
 import { meadowLabels, stepStatusText, stepTitle, streamTicks } from "./step-text";
 import { useWaitingTitle } from "./use-conversation-run";
 
-vi.stubGlobal("React", React);
 vi.mock("../../components/diff/ResourceSidebar", () => ({
 	ResourceSidebar: ({
 		target,
@@ -78,7 +76,6 @@ afterEach(() => {
 const restorePi = () => {
 	cleanup();
 	vi.unstubAllGlobals();
-	vi.stubGlobal("React", React);
 };
 
 describe("SessionMeadow growth", () => {

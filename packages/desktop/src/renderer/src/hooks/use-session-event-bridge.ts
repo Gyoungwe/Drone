@@ -1,6 +1,7 @@
 import type { SessionEvent, TrustRequest } from "@drone/shared";
 import { useEffect } from "react";
 import { getPi } from "../api";
+import { subscribeSessionEvent } from "../lib/pi-events";
 import { EventConflator } from "../stores/event-conflator";
 import { useSessionsStore } from "../stores/sessions";
 import { useSubagentsStore } from "../stores/subagents";
@@ -33,21 +34,23 @@ export function useSessionEventBridge({
 				});
 			},
 		});
-		const offEvent = pi.onEvent(({ sessionId, event }: { sessionId: string; event: SessionEvent }) => {
-			if (event.type === "extension_notification") {
-				if (useSessionsStore.getState().activeSessionId !== sessionId) return;
-				if (shouldSuppressExtensionNotice(event.message, event.severity)) return;
-				pushToast(event.severity, "toast.extensionNotification", event.message);
-				return;
-			}
-			if (event.type === "session_info_changed") {
-				useSessionsStore.getState().updateSessionName(sessionId, event.name);
-				return; // 会话名走 sessions store；reducer 对该类型本就无操作
-			}
-			// 面板派发运行：面板 store 直接落（列表 / 徽标 / 审批归因），同时进 reducer 维护聊天里的派发行
-			if (event.type === "subagent_run") useSubagentsStore.getState().applyRun(sessionId, event.run);
-			conflator.push(sessionId, event);
-		});
+		const offEvent = subscribeSessionEvent(
+			({ sessionId, event }: { sessionId: string; event: SessionEvent }) => {
+				if (event.type === "extension_notification") {
+					if (useSessionsStore.getState().activeSessionId !== sessionId) return;
+					if (shouldSuppressExtensionNotice(event.message, event.severity)) return;
+					pushToast(event.severity, "toast.extensionNotification", event.message);
+					return;
+				}
+				if (event.type === "session_info_changed") {
+					useSessionsStore.getState().updateSessionName(sessionId, event.name);
+					return; // 会话名走 sessions store；reducer 对该类型本就无操作
+				}
+				// 面板派发运行：面板 store 直接落（列表 / 徽标 / 审批归因），同时进 reducer 维护聊天里的派发行
+				if (event.type === "subagent_run") useSubagentsStore.getState().applyRun(sessionId, event.run);
+				conflator.push(sessionId, event);
+			},
+		);
 		const offPermission = pi.onPermissionRequest((req) => {
 			useTranscriptStore.getState().addPermission(req.sessionId, req);
 		});

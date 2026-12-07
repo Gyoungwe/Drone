@@ -40,11 +40,6 @@ export function formatTokenCount(value: number, options: TokenFormatOptions = {}
 	return String(value);
 }
 
-/** 紧凑数字：1.2k / 3.45M（token 计数） */
-export function compactNumber(n: number): string {
-	return n >= 1000 ? formatTokenCount(n, { millionDecimals: 2 }) : String(Math.round(n));
-}
-
 /** 24 小时制时钟（`HH:MM`）；无效时间戳返回空串 */
 export function formatClock(value: number | Date): string {
 	const d = value instanceof Date ? value : new Date(value);
@@ -62,4 +57,19 @@ const YAML_FRONTMATTER_RE = /^(?:\uFEFF)?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:
 /** 剥离 Markdown 开头 YAML frontmatter（`--- ... ---`），避免被解析器误渲染为 Setext 二级标题。 */
 export function stripYamlFrontmatter(markdown: string): string {
 	return markdown.replace(YAML_FRONTMATTER_RE, "").replace(/^(?:\r?\n)+/, "");
+}
+
+/** 统一错误文本提取：优先取 Error.message，空串时回退 fallback。 */
+export function formatErrorMessage(error: unknown, fallback = ""): string {
+	const raw =
+		error instanceof Error ? error.message : typeof error === "string" ? error : String(error ?? "");
+	const trimmed = raw.trim();
+	return trimmed || fallback;
+}
+
+/** 提取路径末段文件名/目录名（兼容 POSIX `/` 与 Windows `\`，自动忽略末尾分隔符）。 */
+export function basenameOf(filePath: string): string {
+	const trimmed = filePath.replace(/[\\/]+$/, "");
+	if (!trimmed) return filePath;
+	return trimmed.split(/[\\/]/).at(-1) || trimmed;
 }

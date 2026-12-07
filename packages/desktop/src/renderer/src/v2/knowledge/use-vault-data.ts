@@ -9,6 +9,7 @@ import { type Dispatch, type SetStateAction, useCallback, useEffect, useRef, use
 import { getPi } from "../../api";
 import { stripIpcErrorPrefix } from "../../lib/format";
 import { useSessionsStore } from "../../stores/sessions";
+import { resolveConfiguredVaultRoot } from "../reader/vault-reader-client";
 import type { KbData } from "./types";
 import { EMPTY_DATA, extractLinkedPdf, noteSections, vaultData } from "./vault-data";
 
@@ -52,29 +53,6 @@ function read<T>(cwd: string | null, query: KnowledgeReadRequest["query"], input
 		...(input === undefined ? {} : { input }),
 		...(cwd ? { cwd } : {}),
 	}) as Promise<T>;
-}
-
-async function resolveConfiguredVaultRoot(): Promise<string | null> {
-	const pi = getPi();
-	if (typeof pi.getKnowledgeVaultConfig === "function") {
-		try {
-			const cfg = await pi.getKnowledgeVaultConfig();
-			if (cfg?.enabled && typeof cfg.vault === "string" && cfg.vault.trim()) {
-				return cfg.vault.trim();
-			}
-		} catch {
-			// ignore when mocked or unavailable
-		}
-	}
-	if (typeof pi.formalKnowledgeVault === "function") {
-		try {
-			const formal = await pi.formalKnowledgeVault();
-			if (typeof formal === "string" && formal.trim()) return formal.trim();
-		} catch {
-			// ignore when mocked or unavailable
-		}
-	}
-	return null;
 }
 
 async function loadVault(

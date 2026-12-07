@@ -1,12 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../../i18n";
 import { useProviderLoginStore } from "../../../stores/provider-login";
 import { LoginDialog } from "./LoginDialog";
-
-vi.stubGlobal("React", React);
 
 beforeEach(() => {
 	Object.defineProperty(window, "pi", {

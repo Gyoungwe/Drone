@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	ActionChip,
@@ -16,8 +15,6 @@ import {
 	UnderlineTabs,
 	V2Button,
 } from "./index";
-
-vi.stubGlobal("React", React);
 
 afterEach(() => {
 	cleanup();

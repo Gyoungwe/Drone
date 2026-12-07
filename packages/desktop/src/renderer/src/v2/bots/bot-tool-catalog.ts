@@ -65,6 +65,12 @@ const BUILTIN_TOOLS: Readonly<Record<string, { group: Exclude<V2BotToolGroup, "o
 	codemode: tool("orchestration", "代码编排执行工具链", "Execute tool chain via codemode"),
 	harness_recall: tool("orchestration", "召回历史上下文", "Recall harness context"),
 
+	// 能力工坊 Studio
+	studio_check: tool("studio", "检查技能与扩展环境", "Check studio skills & environment"),
+	studio_import: tool("studio", "导入技能或包装本地脚本", "Import skill or wrap local script"),
+	studio_verify: tool("studio", "校验技能、扩展、MCP 与 Hook", "Verify skill, extension, MCP & hook"),
+	studio_distill_skill: tool("studio", "沉淀已复现流程为可复用技能", "Distill verified workflow into skill"),
+
 	// 生信分析与实验工具
 	analysis_list_adapters: tool("analysis", "查看可用分析流程", "List available analysis workflows"),
 	analysis_assess_readiness: tool("analysis", "分析前环境与数据检查", "Pre-analysis readiness check"),

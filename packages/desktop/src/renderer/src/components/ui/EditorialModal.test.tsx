@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 
 import { cleanup, render, screen } from "@testing-library/react";
-import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EditorialModal } from "./EditorialModal";
 
@@ -47,7 +46,6 @@ afterEach(() => {
 
 describe("EditorialModal [data-autofocus] with native showModal", () => {
 	it("moves focus to [data-autofocus] button when showModal focuses the dialog element itself", () => {
-		vi.stubGlobal("React", React);
 		stubDialogShowModal((dialog) => {
 			dialog.tabIndex = -1;
 			dialog.focus();
@@ -71,7 +69,6 @@ describe("EditorialModal [data-autofocus] with native showModal", () => {
 	});
 
 	it("moves focus to [data-autofocus] button when showModal focuses the first focusable element", () => {
-		vi.stubGlobal("React", React);
 		stubDialogShowModal((dialog) => {
 			dialog.querySelector<HTMLElement>("button")?.focus();
 		});
@@ -96,7 +93,6 @@ describe("EditorialModal [data-autofocus] with native showModal", () => {
 
 describe("EditorialModal fallback and body input focus with native showModal", () => {
 	it("falls back to first focusable element when showModal focuses the dialog and no autoFocus action exists", () => {
-		vi.stubGlobal("React", React);
 		stubDialogShowModal((dialog) => {
 			dialog.tabIndex = -1;
 			dialog.focus();
@@ -119,7 +115,6 @@ describe("EditorialModal fallback and body input focus with native showModal", (
 	});
 
 	it("preserves focus on a child <input autoFocus /> inside the modal body", () => {
-		vi.stubGlobal("React", React);
 		stubDialogShowModal((dialog) => {
 			dialog.tabIndex = -1;
 			dialog.focus();

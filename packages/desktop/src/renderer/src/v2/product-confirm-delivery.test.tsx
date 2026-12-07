@@ -1,11 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const pi = vi.hoisted(() => ({ fileAction: vi.fn(async () => null) }));
 const listProps = vi.hoisted(() => [] as Array<Record<string, unknown>>);
-vi.stubGlobal("React", React);
 vi.mock("../api", () => ({ getPi: () => pi }));
 vi.mock("../components/chat/MessageList", () => ({
 	MessageList: (props: Record<string, unknown>) => {
@@ -22,14 +20,14 @@ vi.mock("./conversation/SidePane", () => ({
 vi.mock("./blocks/ResearchComposer", () => ({ ResearchComposer: () => null }));
 vi.mock("./conversation/SessionMeadow", () => ({ SessionMeadow: () => null }));
 
-import { DeliveryCards } from "../components/chat/DeliveryCards";
 import { useContextMenuStore } from "../components/ui/ContextMenu";
 import { ConversationBlock } from "./blocks/ConversationBlock";
 import { useConfirmStore } from "./confirm-store";
+import { DeliverablesSection } from "./conversation/DeliverablesSection";
 import { askTrashConfirm } from "./product-confirms";
 
-// T727 review: delivery cards in the V2 conversation (MessageList → DeliveryCards) had a file menu whose
-// "Delete" still used window.confirm. V2 now passes the product dialog down; declining keeps the file.
+// T727 review: delivery cards in the V2 conversation (MessageList → DeliverablesSection) had a file menu
+// whose "Delete" still used window.confirm. V2 now passes the product dialog down; declining keeps the file.
 
 describe("V2 delivery card delete uses the product dialog", () => {
 	const nativeConfirm = vi.fn(() => true);
@@ -37,7 +35,6 @@ describe("V2 delivery card delete uses the product dialog", () => {
 		cleanup();
 		vi.clearAllMocks();
 		vi.unstubAllGlobals();
-		vi.stubGlobal("React", React);
 		listProps.length = 0;
 		useConfirmStore.setState({ pending: null });
 		useContextMenuStore.setState({ menu: null });
@@ -51,7 +48,7 @@ describe("V2 delivery card delete uses the product dialog", () => {
 	it("Delete on a delivery card asks in the product dialog; Cancel keeps the file", async () => {
 		vi.stubGlobal("confirm", nativeConfirm);
 		render(
-			<DeliveryCards
+			<DeliverablesSection
 				sessionId={null}
 				files={[{ path: "/p/out/report.pdf", title: "报告" }]}
 				confirmTrash={askTrashConfirm}

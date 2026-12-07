@@ -10,8 +10,6 @@ import { extractPdfFigureRegions } from "./pdf-figure-crops";
 import { buildPdfParallelBlocks, type LitPdfTextSpan } from "./pdf-layout-blocks";
 import { clearInlineTranslationCache } from "./use-inline-translation";
 
-vi.stubGlobal("React", React);
-
 beforeEach(() => {
 	localStorage.clear();
 	clearInlineTranslationCache();

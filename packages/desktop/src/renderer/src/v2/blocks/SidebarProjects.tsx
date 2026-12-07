@@ -1,24 +1,20 @@
 import type { SessionMeta } from "@drone/shared";
-import { type DragEvent, type MouseEvent, useMemo, useState } from "react";
+import { type DragEvent, type MouseEvent, useState } from "react";
 import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { ChevronRightIcon, CoffeeIcon, PlusIcon, ProjectsIcon, SortIcon } from "../../components/icons";
 import { useContextMenuStore } from "../../components/ui/ContextMenu";
-import {
-	type SidebarProjectGroupData,
-	useSidebarSessionsData,
-} from "../../components/workbench/SidebarSessions";
-import { useI18nStore, useT } from "../../i18n";
+import type { SidebarProjectGroupData } from "../../components/workbench/SidebarSessions";
+import { useT } from "../../i18n";
 import { useBotsStore } from "../../stores/bots";
 import { useKnowledgeStore } from "../../stores/knowledge";
 import { useProjectsStore } from "../../stores/projects";
-import { useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
 import { useUiStore } from "../../stores/ui";
 import { resolveSessionBot } from "../bot-session";
 import { buildMoveMenu, buildSortMenu, moveSessionTo, openProjectMenu } from "../project-actions";
 import { buildSidebarSessionMenu } from "../session-menu";
 import { useSidebarPrefs } from "../sidebar-prefs";
-import { arrangeProjectGroups } from "../sidebar-projects";
+import { useArrangedSidebarProjects } from "../use-arranged-sidebar-projects";
 
 const SESSIONS_PER_PROJECT = 5;
 /** 拖动会话时 dataTransfer 里的类型：值为 sessionId */
@@ -211,21 +207,9 @@ function ProjectGroup({
  */
 export function SidebarProjects() {
 	const t = useT();
-	const language = useI18nStore((s) => s.language);
-	const { running, groups, liveOf } = useSidebarSessionsData();
-	const sort = useSidebarPrefs((s) => s.sort);
-	const aliases = useSidebarPrefs((s) => s.aliases);
-	const hidden = useSidebarPrefs((s) => s.hidden);
-	const arranged = useMemo(
-		() => arrangeProjectGroups(groups, { sort, aliases, hidden }, language === "zh" ? "zh-CN" : "en"),
-		[groups, sort, aliases, hidden, language],
-	);
+	const { running, arranged, liveOf, activeSessionId, isOpen, toggleOpen } = useArrangedSidebarProjects();
 	const allSessions = useProjectsStore((s) => s.allSessions);
 	const findSession = (id: string) => allSessions.find((s) => s.sessionId === id);
-	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
-	const activeCwd = useSessionsStore((s) => s.cwd);
-	const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-	const isOpen = (cwd: string, index: number) => expanded[cwd] ?? (cwd === activeCwd || index < 2);
 	const onSessionMenu = (e: MouseEvent, session: SessionMeta) => {
 		e.preventDefault();
 		const { clientX: x, clientY: y } = e;
@@ -263,7 +247,7 @@ export function SidebarProjects() {
 						key={group.cwd}
 						group={group}
 						open={isOpen(group.cwd, index)}
-						onToggle={() => setExpanded((prev) => ({ ...prev, [group.cwd]: !isOpen(group.cwd, index) }))}
+						onToggle={() => toggleOpen(group.cwd, index)}
 						activeSessionId={activeSessionId}
 						liveOf={liveOf}
 						onSessionMenu={onSessionMenu}

@@ -1,8 +1,9 @@
 import { GearIcon, PanelLeftIcon, PlusIcon } from "../../components/icons";
 import { useT } from "../../i18n";
 import { initDailyDir } from "../../lib/daily";
+import { basenameOf } from "../../lib/format";
 import { useProjectsStore } from "../../stores/projects";
-import { useSessionsStore } from "../../stores/sessions";
+import { selectActiveSession, useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
 import { useTranscriptStore } from "../../stores/transcript";
 import { useUiStore } from "../../stores/ui";
@@ -16,11 +17,7 @@ function useTopBarTitle() {
 	const tab = useMobileNavStore((s) => s.tab);
 	const view = useUiStore((s) => s.view);
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
-	const activeSessionName = useSessionsStore((s) =>
-		s.activeSessionId
-			? (s.sessions.find((item) => item.sessionId === s.activeSessionId)?.name ?? null)
-			: null,
-	);
+	const activeSessionName = useSessionsStore((s) => selectActiveSession(s)?.name ?? null);
 	const fallbackSessionName = useProjectsStore((s) =>
 		activeSessionId ? (s.allSessions.find((item) => item.sessionId === activeSessionId)?.name ?? null) : null,
 	);
@@ -34,7 +31,7 @@ function useTopBarTitle() {
 	const activeProjectName = useProjectsStore((s) => {
 		const dir = s.selectedCwd;
 		if (!dir) return null;
-		return dir.split(/[\\/]/).findLast(Boolean) ?? null;
+		return basenameOf(dir) || null;
 	});
 
 	const inConversation = tab === "chat" && view === "chat" && hasMessages;

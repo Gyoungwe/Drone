@@ -1,5 +1,65 @@
 /* V2 侧栏：Orca 风格清晰分隔（右边界细线 + 宽屏默认 248px 项目/会话栏 + 折叠为 56px 图标轨） */
 
+/* ---------- 左侧导航栏基础：图标竖排，选中态即当前视图（原 shell.css 迁入） ---------- */
+.workbench-nav {
+	flex: none;
+	width: 56px;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--space-2);
+	padding: var(--space-3) 0 var(--space-3);
+	border-right: 1px solid var(--color-border);
+	background: color-mix(in srgb, var(--color-surface) 94%, var(--color-canvas));
+}
+.workbench-nav-list {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--space-1);
+	width: 100%;
+}
+.workbench-nav-item {
+	position: relative;
+	display: flex;
+	height: 40px;
+	width: 40px;
+	align-items: center;
+	justify-content: center;
+	border-radius: var(--radius-md);
+	color: var(--color-ink-dim);
+	transition:
+		background-color 0.16s ease,
+		color 0.16s ease;
+}
+/* 图标栏只展示 icon，文字留给 title / 读屏 */
+.workbench-nav-item > span {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+}
+.workbench-nav-item:hover {
+	background: var(--color-hover);
+	color: var(--color-ink);
+}
+.workbench-nav-item.is-active {
+	background: var(--highlight);
+	color: var(--color-ink);
+}
+.workbench-nav-item.is-active::before {
+	content: "";
+	position: absolute;
+	left: -8px;
+	top: 10px;
+	bottom: 10px;
+	width: 3px;
+	border-radius: 999px;
+	background: var(--color-accent);
+}
+
 :root[data-ui="v2"] .workbench-nav {
 	position: relative;
 	border-right: 1px solid var(--color-border);

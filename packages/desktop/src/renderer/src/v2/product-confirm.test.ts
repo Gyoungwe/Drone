@@ -10,8 +10,7 @@ vi.mock("../api", () => ({ getPi: () => pi }));
 
 import { buildFileMenu } from "../components/ui/file-menu";
 import { translate } from "../i18n";
-import { installUpdateWithGuard } from "../lib/install-update-app";
-import { restartForResearchSkillsWithGuard } from "../lib/restart-research-skills";
+import { installUpdateWithGuard, restartForResearchSkillsWithGuard } from "../lib/install-update-app";
 import { useTranscriptStore } from "../stores/transcript";
 import { useConfirmStore } from "./confirm-store";
 import { askRestartConfirm, askTrashConfirm } from "./product-confirms";

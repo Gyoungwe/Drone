@@ -120,9 +120,3 @@ export function workspaceRoot(cwds: readonly string[]): string | null {
 	const root = first.slice(0, length).join("/");
 	return root || "/";
 }
-
-export function extOf(path: string): string {
-	const name = path.split(/[\\/]/u).pop() ?? path;
-	const dot = name.lastIndexOf(".");
-	return dot > 0 ? name.slice(dot + 1).toUpperCase() : "FILE";
-}

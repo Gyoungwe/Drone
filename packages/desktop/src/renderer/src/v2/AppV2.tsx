@@ -1,8 +1,8 @@
 import { lazy, Suspense, useEffect } from "react";
-import { ExampleTaskDialog } from "../components/tasks/ExampleTaskDialog";
 import { WorkbenchNav } from "../components/workbench/WorkbenchNav";
 import { useAppBootstrap } from "../hooks/use-app-bootstrap";
 import { useT } from "../i18n";
+import { useKnowledgeStore } from "../stores/knowledge";
 import { useSessionsStore } from "../stores/sessions";
 import { useTranscriptStore } from "../stores/transcript";
 import { useUiStore } from "../stores/ui";
@@ -13,7 +13,6 @@ import { HomeBlock } from "./blocks/HomeBlock";
 import { SettingsButton } from "./blocks/SettingsButton";
 import { SidebarProjects } from "./blocks/SidebarProjects";
 import { ToastStack } from "./blocks/ToastStack";
-import { useKnowledgeTarget } from "./knowledge/memory-target";
 import { MobileSidebarDrawer } from "./mobile/MobileSidebarDrawer";
 import { MobileTabBar } from "./mobile/MobileTabBar";
 import { MobileTopBar } from "./mobile/MobileTopBar";
@@ -64,7 +63,7 @@ function V2Main({ activeSessionId }: { activeSessionId: string | null }) {
 		const entry = activeSessionId ? s.bySession[activeSessionId] : undefined;
 		return !entry || (entry.messages.length === 0 && !entry.streaming);
 	});
-	const knowledgeLayer = useKnowledgeTarget((s) => s.layer);
+	const knowledgeLayer = useKnowledgeStore((s) => s.targetLayer);
 	const route = resolveV2Route(view, showEmpty, knowledgeLayer);
 	if (route.kind === "home") return <HomeBlock />;
 	if (route.kind === "conversation") return <ConversationBlock />;
@@ -184,7 +183,6 @@ export function AppV2() {
 			)}
 			<SettingsSheet version={import.meta.env.DRONE_VERSION} />
 			<OnboardingModal />
-			<ExampleTaskDialog />
 			<DialogLayer />
 			<ToastStack />
 		</div>

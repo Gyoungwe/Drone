@@ -1,43 +1,9 @@
-import {
-	GlobalWorkerOptions,
-	getDocument,
-	type PDFDocumentProxy,
-	type PDFPageProxy,
-	type RenderTask,
-} from "pdfjs-dist";
-import PdfWorker from "pdfjs-dist/build/pdf.worker.mjs?worker";
+import type { PDFDocumentProxy } from "pdfjs-dist";
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../../../i18n";
+import { loadPdfDocumentFromData, useGhostFreePdfPageRender } from "../../../lib/pdf-engine";
 import type { PreviewRendererProps } from "../preview-registry";
 import "../../diff/resource-reader.css";
-
-let workerPort: Worker | null = null;
-
-/**
- * PDF.js requires an explicit worker in a bundled Electron renderer. Keeping the
- * worker setup here avoids Chromium's built-in PDF extension, which cannot
- * reliably render data: URLs in the packaged app.
- */
-function ensureWorker(): void {
-	if (workerPort || typeof Worker === "undefined") return;
-	workerPort = new PdfWorker();
-	GlobalWorkerOptions.workerPort = workerPort;
-}
-
-function decodePdfData(src: string): Uint8Array {
-	const comma = src.indexOf(",");
-	if (comma < 0) throw new Error("Invalid PDF preview data");
-	const encoded = src.slice(comma + 1);
-	const binary = atob(encoded);
-	const bytes = new Uint8Array(binary.length);
-	for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-	return bytes;
-}
-
-function cancelRender(task: RenderTask | null): void {
-	if (!task) return;
-	task.cancel();
-}
 
 /** Render local PDF bytes directly with PDF.js instead of a Chromium PDF iframe. */
 export function PdfViewer({ src, initialPage }: PreviewRendererProps) {
@@ -46,7 +12,6 @@ export function PdfViewer({ src, initialPage }: PreviewRendererProps) {
 	const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
 	const [page, setPage] = useState(1);
 	const [loading, setLoading] = useState(true);
-	const [rendering, setRendering] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [pageNotice, setPageNotice] = useState<string | null>(null);
 
@@ -58,19 +23,18 @@ export function PdfViewer({ src, initialPage }: PreviewRendererProps) {
 			return;
 		}
 		let cancelled = false;
-		let loadingTask: ReturnType<typeof getDocument> | null = null;
+		let loadingTask: ReturnType<typeof loadPdfDocumentFromData> | null = null;
 		setPdf(null);
 		setPage(1);
 		setPageNotice(null);
 		setLoading(true);
 		setError(null);
 		try {
-			ensureWorker();
-			loadingTask = getDocument({ data: decodePdfData(src) });
+			loadingTask = loadPdfDocumentFromData(src, true);
 			void loadingTask.promise
 				.then((document) => {
 					if (cancelled) {
-						void document.cleanup();
+						void document.cleanup().catch(() => undefined);
 						return;
 					}
 					setPdf(document);
@@ -99,47 +63,16 @@ export function PdfViewer({ src, initialPage }: PreviewRendererProps) {
 		};
 	}, [src, initialPage, t]);
 
-	useEffect(() => {
-		if (!pdf || !canvasRef.current) return;
-		let cancelled = false;
-		let renderTask: RenderTask | null = null;
-		setRendering(true);
-		setError(null);
-		void pdf
-			.getPage(page)
-			.then((pdfPage: PDFPageProxy) => {
-				if (cancelled || !canvasRef.current) return;
-				const viewport = pdfPage.getViewport({ scale: 1 });
-				const outputScale = window.devicePixelRatio || 1;
-				const canvas = canvasRef.current;
-				canvas.width = Math.floor(viewport.width * outputScale);
-				canvas.height = Math.floor(viewport.height * outputScale);
-				canvas.style.width = `${viewport.width}px`;
-				canvas.style.height = "auto";
-				const context = canvas.getContext("2d");
-				if (!context) throw new Error("Canvas 2D context is unavailable");
-				renderTask = pdfPage.render({
-					canvas,
-					canvasContext: context,
-					viewport,
-					...(outputScale !== 1 ? { transform: [outputScale, 0, 0, outputScale, 0, 0] } : {}),
-				});
-				return renderTask.promise;
-			})
-			.then(() => {
-				if (!cancelled) setRendering(false);
-			})
-			.catch((reason: unknown) => {
-				if (!cancelled && (reason as { name?: string })?.name !== "RenderingCancelledException") {
-					setRendering(false);
-					setError(reason instanceof Error ? reason.message : String(reason));
-				}
-			});
-		return () => {
-			cancelled = true;
-			cancelRender(renderTask);
-		};
-	}, [pdf, page]);
+	const { rendering } = useGhostFreePdfPageRender({
+		pdf,
+		page,
+		scale: 1,
+		fitWidth: false,
+		canvasRef,
+		initialExtra: undefined,
+		heightStyle: "auto",
+		onError: setError,
+	});
 
 	if (!src) return <div className="resource-empty">{t("resource.viewer.mediaTooLarge")}</div>;
 	if (loading)

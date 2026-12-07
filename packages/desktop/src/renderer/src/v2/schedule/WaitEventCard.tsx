@@ -1,6 +1,6 @@
 import type { BotSummary, WaitRecord } from "@drone/shared";
-import MarkdownRender from "markstream-react";
 import { useState } from "react";
+import { StaticMarkdown } from "../../components/StaticMarkdown";
 import { useT } from "../../i18n";
 import { MetaTag, V2Button } from "../primitives";
 import { BotMark } from "./ScheduleParts";
@@ -105,7 +105,7 @@ export function WaitEventCard({ wait, bot, env }: { wait: WaitRecord; bot?: BotS
 							</button>
 							{expanded && (
 								<div className="v2-sch-md-body" data-testid="v2-wait-md-body">
-									<MarkdownRender content={wait.prompt} final fade={false} deferNodesUntilVisible={false} />
+									<StaticMarkdown content={wait.prompt} />
 								</div>
 							)}
 						</>

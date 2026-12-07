@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import React from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { useSettingsStore } from "../../stores/settings";
 import { useUiStore } from "../../stores/ui";
@@ -12,8 +12,6 @@ import {
 	writeSidebarCollapsed,
 } from "../../v2/sidebar-prefs";
 import { isPrimaryNavActive, WORKBENCH_NAV_ORDER, WorkbenchNav } from "./WorkbenchNav";
-
-vi.stubGlobal("React", React);
 
 afterEach(() => {
 	cleanup();

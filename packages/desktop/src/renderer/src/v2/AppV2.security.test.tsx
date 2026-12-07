@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import type { AskRequest, PermissionRequest, TrustRequest } from "@drone/shared";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../i18n";
 import { useSessionsStore } from "../stores/sessions";
@@ -79,7 +78,6 @@ const pi = vi.hoisted(() => ({
 	getBot: vi.fn(async () => ({ ...BOT_SUMMARY, prompt: "Inspect project files carefully." })),
 }));
 
-vi.stubGlobal("React", React);
 vi.mock("../api", () => ({ getPi: () => pi }));
 vi.mock("../hooks/use-app-bootstrap", () => ({ useAppBootstrap: () => undefined }));
 vi.mock("./conversation/host-prompt", () => ({ useHostPromptBridge: () => undefined }));
@@ -92,7 +90,6 @@ vi.mock("./blocks/DialogLayer", () => ({ DialogLayer: () => null }));
 vi.mock("./blocks/ToastStack", () => ({ ToastStack: () => null }));
 vi.mock("./settings/SettingsSheet", () => ({ SettingsSheet: () => null }));
 vi.mock("./settings/v2-prefs", () => ({ useApplyV2Prefs: () => undefined }));
-vi.mock("../components/tasks/ExampleTaskDialog", () => ({ ExampleTaskDialog: () => null }));
 vi.mock("../components/workbench/WorkbenchNav", () => ({ WorkbenchNav: () => <aside /> }));
 
 import { AppV2 } from "./AppV2";

@@ -1,9 +1,6 @@
-import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { AssistantMessage } from "./AssistantMessage";
-
-vi.stubGlobal("React", React);
 
 vi.mock("../../i18n", () => ({
 	useT: () => (key: string, params?: Record<string, string | number>) => {
@@ -14,6 +11,7 @@ vi.mock("../../i18n", () => ({
 	},
 }));
 vi.mock("../../stores/sessions", () => ({
+	selectActiveSession: () => undefined,
 	useSessionsStore: (selector: (state: { currentModel: { modelId: string } }) => unknown) =>
 		selector({ currentModel: { modelId: "gpt-research" } }),
 }));

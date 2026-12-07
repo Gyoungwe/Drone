@@ -1,17 +1,14 @@
 import type {
-	ContextManagerMode,
 	CustomProviderInput,
 	CustomProviderUpdateInput,
-	HostPluginPackage,
 	LoadedExtension,
 	LoadedSkill,
 	ModelPrefs,
 	ProviderInfo,
 	ProviderModelOverrideInput,
 	ProviderTestResult,
-	ResourceDiagnosticInfo,
-	SessionPackageVersion,
 	SubagentInfo,
+	SubagentThinkingLevel,
 	SyncProviderModelsInput,
 	SyncProviderModelsResult,
 } from "@drone/shared";
@@ -41,6 +38,14 @@ export type SettingsCategory =
 	| "about"
 	| `plugin:${string}`;
 
+export type CheckPhase = "idle" | "testing" | "ok" | "fail";
+
+export function checkPhase(result: ProviderTestResult | "testing" | undefined): CheckPhase {
+	if (result === "testing") return "testing";
+	if (!result) return "idle";
+	return result.ok ? "ok" : "fail";
+}
+
 interface SettingsStore {
 	/** 面板是否打开 */
 	open: boolean;
@@ -51,21 +56,15 @@ interface SettingsStore {
 	modelPrefs: ModelPrefs | null;
 	subagents: SubagentInfo[];
 	loading: boolean;
-	/** 联网刷新模型目录进行中（默认刷新只走本地，见 refreshProvidersFromNetwork） */
-	refreshing: boolean;
 	/** 内置权限门控已被手改 permissions.json 关闭 */
 	permissionGateOff: boolean | null;
-	contextManagerMode: ContextManagerMode | null;
-	channelWatchEnabled: boolean | null;
 	/** 当前活跃会话已加载的 skills（null = 未加载/无会话） */
 	skills: LoadedSkill[] | null;
-	skillDiagnostics: ResourceDiagnosticInfo[];
 	extensions: LoadedExtension[] | null;
-	hostPlugins: HostPluginPackage[] | null;
-	packageVersions: { sessionId: string; packages: SessionPackageVersion[] } | null;
-	extensionErrors: { path: string; error: string }[];
 	/** providerId → 测试结果（"testing" 表示进行中） */
 	testResults: Record<string, ProviderTestResult | "testing">;
+	/** providerId → 最近一次连通检测往返耗时（ms） */
+	testLatency: Record<string, number>;
 	error: string | null;
 	setOpen: (open: boolean) => void;
 	/** 打开并（可选）定位到指定分类 */
@@ -73,8 +72,6 @@ interface SettingsStore {
 	setCategory: (category: SettingsCategory) => void;
 	refresh: () => Promise<void>;
 	refreshSessionResources: (sessionId: string) => Promise<void>;
-	/** 从 pi.dev 联网拉取最新模型目录（绕过新鲜度窗口；成功后同步模型选择器数据） */
-	refreshProvidersFromNetwork: () => Promise<void>;
 	saveKey: (providerId: string, key: string) => Promise<void>;
 	removeCredential: (providerId: string) => Promise<void>;
 	addCustom: (input: CustomProviderInput) => Promise<void>;
@@ -90,13 +87,7 @@ interface SettingsStore {
 	setModelHidden: (provider: string, modelId: string, hidden: boolean) => Promise<void>;
 	setModelsHidden: (provider: string, modelIds: string[], hidden: boolean) => Promise<void>;
 	setSubagentModel: (agent: string, modelRef: string | null) => Promise<void>;
-	setSubagentThinking: (
-		agent: string,
-		level: import("@drone/shared").SubagentThinkingLevel | null,
-	) => Promise<void>;
-	setBackgroundReviewerModel: (enabled: boolean) => Promise<void>;
-	setContextManagerMode: (mode: ContextManagerMode) => Promise<void>;
-	setChannelWatchEnabled: (enabled: boolean) => Promise<void>;
+	setSubagentThinking: (agent: string, level: SubagentThinkingLevel | null) => Promise<void>;
 }
 
 const emptyModelPrefs = (): ModelPrefs => ({
@@ -108,7 +99,6 @@ const emptyModelPrefs = (): ModelPrefs => ({
 
 export const useSettingsStore = create<SettingsStore>((set, get) => {
 	let resourceRequest = 0;
-	/** 变更后刷新 provider 列表与模型选择器数据 */
 	const afterMutation = async () => {
 		await get().refresh();
 		await useSessionsStore.getState().loadModels();
@@ -121,21 +111,15 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
 		modelPrefs: null,
 		subagents: [],
 		loading: false,
-		refreshing: false,
 		permissionGateOff: null,
-		contextManagerMode: null,
-		channelWatchEnabled: null,
 		skills: null,
-		skillDiagnostics: [],
 		extensions: null,
-		hostPlugins: null,
-		packageVersions: null,
-		extensionErrors: [],
 		testResults: {},
+		testLatency: {},
 		error: null,
 
 		setOpen: (open) => {
-			set({ open, testResults: {}, error: null });
+			set({ open, testResults: {}, testLatency: {}, error: null });
 			if (open) void get().refresh();
 		},
 
@@ -153,17 +137,22 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
 						: null;
 			if (capabilityDrawer) {
 				useUiStore.getState().setCapabilityDrawer(capabilityDrawer);
-				useUiStore.getState().setKnowledgeTab(capabilityDrawer === "knowledge" ? "settings" : "home");
 				useUiStore.getState().setView(capabilityDrawer === "knowledge" ? "knowledge" : "skills");
-				set({ open: false, testResults: {}, error: null });
+				set({ open: false, testResults: {}, testLatency: {}, error: null });
 				return;
 			}
 			if (category === "compute") {
 				useUiStore.getState().setView("hosts");
-				set({ open: false, testResults: {}, error: null });
+				set({ open: false, testResults: {}, testLatency: {}, error: null });
 				return;
 			}
-			set((state) => ({ category: category ?? state.category, open: true, testResults: {}, error: null }));
+			set((state) => ({
+				category: category ?? state.category,
+				open: true,
+				testResults: {},
+				testLatency: {},
+				error: null,
+			}));
 			void get().refresh();
 		},
 
@@ -176,14 +165,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
 			try {
 				const resources = await getPi().getLoadedResources(sessionId);
 				if (request !== resourceRequest || !active()) return;
-				set({
-					skills: resources.skills,
-					skillDiagnostics: resources.skillDiagnostics,
-					extensions: resources.extensions,
-					hostPlugins: resources.hostPlugins ?? [],
-					packageVersions: { sessionId, packages: resources.packageVersions ?? [] },
-					extensionErrors: resources.extensionErrors,
-				});
+				set({ skills: resources.skills, extensions: resources.extensions });
 			} catch (error) {
 				if (request === resourceRequest && active())
 					set({ error: error instanceof Error ? error.message : String(error) });
@@ -195,14 +177,6 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
 			void getPi()
 				.getPermissionConfig()
 				.then((permission) => set({ permissionGateOff: !permission.enabled }))
-				.catch(() => {});
-			void getPi()
-				.getContextManagerConfig()
-				.then((cm) => set({ contextManagerMode: cm.mode }))
-				.catch(() => {});
-			void getPi()
-				.getChannelWatchConfig()
-				.then((cw) => set({ channelWatchEnabled: cw.enabled }))
 				.catch(() => {});
 			try {
 				const [providers, modelPrefs, subagents] = await Promise.all([
@@ -223,49 +197,11 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
 						current.activeSessionId === activeSessionId &&
 						current.cwd === cwd
 					)
-						set({
-							skills,
-							skillDiagnostics: [],
-							extensions: [],
-							hostPlugins: null,
-							packageVersions: null,
-							extensionErrors: [],
-						});
+						set({ skills, extensions: [] });
 				}
 			} catch (error) {
 				set({ loading: false, error: error instanceof Error ? error.message : String(error) });
 			}
-		},
-
-		refreshProvidersFromNetwork: async () => {
-			set({ refreshing: true, error: null });
-			try {
-				const providers = await getPi().listProviders({ forceNetwork: true });
-				set({ providers, refreshing: false });
-				await useSessionsStore.getState().loadModels();
-			} catch (error) {
-				set({ refreshing: false, error: error instanceof Error ? error.message : String(error) });
-			}
-		},
-
-		setContextManagerMode: async (mode) => {
-			const previous = get().contextManagerMode;
-			await optimisticUpdate({
-				apply: () => set({ contextManagerMode: mode }),
-				sync: () => getPi().setContextManagerMode(mode),
-				revert: () => set({ contextManagerMode: previous }),
-				onError: (error) => set({ error: error instanceof Error ? error.message : String(error) }),
-			});
-		},
-
-		setChannelWatchEnabled: async (enabled) => {
-			const previous = get().channelWatchEnabled;
-			await optimisticUpdate({
-				apply: () => set({ channelWatchEnabled: enabled }),
-				sync: () => getPi().setChannelWatchEnabled(enabled),
-				revert: () => set({ channelWatchEnabled: previous }),
-				onError: (error) => set({ error: error instanceof Error ? error.message : String(error) }),
-			});
 		},
 
 		saveKey: async (providerId, key) => {
@@ -408,25 +344,6 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
 			}
 		},
 
-		setBackgroundReviewerModel: async (enabled) => {
-			const previous = get().modelPrefs;
-			const base = previous ?? emptyModelPrefs();
-			await optimisticUpdate({
-				apply: () => set({ modelPrefs: { ...base, backgroundReviewerModel: enabled } }),
-				sync: async () => {
-					const modelPrefs = await getPi().setBackgroundReviewerModel(enabled);
-					set({ modelPrefs });
-				},
-				revert: async () => {
-					const modelPrefs = await getPi()
-						.getModelPrefs()
-						.catch(() => previous);
-					set({ modelPrefs });
-				},
-				onError: (error) => set({ error: error instanceof Error ? error.message : String(error) }),
-			});
-		},
-
 		test: async (providerId) => {
 			set((state) => ({ testResults: { ...state.testResults, [providerId]: "testing" } }));
 			try {
@@ -443,3 +360,14 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
 		},
 	};
 });
+
+/** 连通检测：复用 useSettingsStore.test 并记录往返耗时（ms）。 */
+export async function checkProvider(
+	providerId: string,
+	now: () => number = () => performance.now(),
+): Promise<void> {
+	const start = now();
+	await useSettingsStore.getState().test(providerId);
+	const ms = Math.round(now() - start);
+	useSettingsStore.setState((s) => ({ testLatency: { ...s.testLatency, [providerId]: ms } }));
+}

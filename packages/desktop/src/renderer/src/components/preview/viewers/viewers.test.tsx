@@ -1,5 +1,5 @@
 import type { ResourcePreviewResult } from "@drone/shared";
-import React, { createElement } from "react";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
@@ -8,7 +8,6 @@ vi.mock("../../diff/ResourceCode", () => ({ ResourceCode: ({ text }: { text: str
 vi.mock("../../diff/ResourceMarkdown", () => ({
 	ResourceMarkdown: ({ text }: { text: string }) => `md:${text}`,
 }));
-vi.stubGlobal("React", React);
 
 import { previewRendererFor, routePreview } from "../preview-registry";
 import "./index";

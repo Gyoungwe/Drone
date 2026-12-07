@@ -1,12 +1,11 @@
 import type { ResourcePreviewResult } from "@drone/shared";
-import React, { createElement } from "react";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../i18n", () => ({ useT: () => (key: string) => key }));
 vi.mock("../../diff/ResourceCode", () => ({ ResourceCode: () => null }));
 vi.mock("../../diff/ResourceMarkdown", () => ({ ResourceMarkdown: () => null }));
-vi.stubGlobal("React", React);
 
 import { previewRendererFor } from "../preview-registry";
 import { DocOutlineViewer } from "./DocOutlineViewer";

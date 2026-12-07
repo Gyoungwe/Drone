@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import type { TrustRequest } from "@drone/shared";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import React from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { TrustDialog } from "./TrustDialog";
 
@@ -9,7 +8,6 @@ vi.mock("../../i18n", () => ({
 	useT: () => (key: string, params?: Record<string, unknown>) =>
 		params ? `${key}:${Object.values(params).join(",")}` : key,
 }));
-vi.stubGlobal("React", React);
 afterEach(cleanup);
 
 const request = (id: string): TrustRequest => ({

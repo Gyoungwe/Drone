@@ -5,8 +5,6 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatCodeBlock } from "./ChatCodeBlock";
 
-vi.stubGlobal("React", React);
-
 const theme = vi.hoisted(() => ({ resolved: "light" as "light" | "dark" }));
 vi.mock("../../stores/theme", () => ({
 	useThemeStore: (select: (value: { resolved: string }) => unknown) => select({ resolved: theme.resolved }),

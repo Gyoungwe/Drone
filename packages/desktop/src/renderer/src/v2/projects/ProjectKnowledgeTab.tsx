@@ -1,6 +1,6 @@
 import type { SidebarProjectGroupData } from "../../components/workbench/SidebarSessions";
 import { useT } from "../../i18n";
-import { openKnowledgeFor } from "../knowledge/memory-target";
+import { openKnowledgeFor } from "../../stores/knowledge";
 import type { ProjectMemoryState } from "./use-projects-view";
 
 function MemoryBody({ group, memory }: { group: SidebarProjectGroupData; memory: ProjectMemoryState }) {

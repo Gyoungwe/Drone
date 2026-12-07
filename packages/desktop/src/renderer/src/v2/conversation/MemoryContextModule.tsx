@@ -1,9 +1,9 @@
 import type { ContextCategoryInfo, MemoryEntries, MemoryEntryView } from "@drone/shared";
-import { useEffect, useMemo, useState } from "react";
-import { getPi } from "../../api";
+import { useMemo, useState } from "react";
 import { ChevronDownIcon } from "../../components/icons";
 import { useT } from "../../i18n";
-import { openKnowledgeFor } from "../knowledge/memory-target";
+import { openKnowledgeFor } from "../../stores/knowledge";
+import { useMemoryEntries } from "../use-memory-entries";
 import { SegmentRow } from "./ContextView";
 import { formatTokens } from "./context-model";
 
@@ -15,29 +15,6 @@ function pickRecentMemoryEntries(entries: MemoryEntries | null): readonly Memory
 	return combined
 		.sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0))
 		.slice(0, MAX_DISK_PREVIEW);
-}
-
-function useMemoryEntries(cwd: string | null): MemoryEntries | null {
-	const [entries, setEntries] = useState<MemoryEntries | null>(null);
-	useEffect(() => {
-		let live = true;
-		const pi = getPi();
-		if (typeof pi.memoryEntries !== "function") {
-			setEntries(null);
-			return;
-		}
-		pi.memoryEntries(cwd ?? "")
-			.then((data) => {
-				if (live) setEntries(data);
-			})
-			.catch(() => {
-				if (live) setEntries(null);
-			});
-		return () => {
-			live = false;
-		};
-	}, [cwd]);
-	return entries;
 }
 
 function MemoryModuleHeader({
@@ -119,7 +96,7 @@ export function MemoryContextModule({
 }) {
 	const t = useT();
 	const [open, setOpen] = useState(false);
-	const entries = useMemoryEntries(cwd);
+	const { entries } = useMemoryEntries(cwd);
 	const segments = category?.segments ?? [];
 	const previewEntries = useMemo(() => pickRecentMemoryEntries(entries), [entries]);
 

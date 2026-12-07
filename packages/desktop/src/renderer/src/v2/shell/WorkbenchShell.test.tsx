@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkbenchNav } from "../../components/workbench/WorkbenchNav";
 import { useI18nStore } from "../../i18n";
@@ -13,8 +12,6 @@ import {
 	useConfirmHost,
 	WorkbenchShell,
 } from "./WorkbenchShell";
-
-vi.stubGlobal("React", React);
 
 const observerState = {
 	callback: null as ((entries: Array<{ contentRect: { width: number } }>) => void) | null,
@@ -48,7 +45,6 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
-	vi.stubGlobal("React", React);
 });
 
 describe("WorkbenchShell", () => {

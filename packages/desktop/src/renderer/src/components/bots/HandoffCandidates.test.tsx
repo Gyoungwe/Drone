@@ -1,15 +1,12 @@
 // @vitest-environment jsdom
 import type { HandoffCandidate, HandoffRecord } from "@drone/shared";
 import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { handoffAsksUser } from "../../stores/handoff-attention";
 import { useSessionsStore } from "../../stores/sessions";
 import { handoff, report } from "./fixtures/handoff-fixtures";
 import { HandoffCandidates } from "./HandoffCandidates";
-
-vi.stubGlobal("React", React);
 
 // T676: the brief card shows a bot's candidates read-only with an "Adopt" button. The button only asks
 // the main session (it writes nothing); a record that cannot be verified offers no button.

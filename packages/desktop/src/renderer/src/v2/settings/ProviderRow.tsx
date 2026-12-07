@@ -2,12 +2,11 @@ import type { ProviderInfo, ProviderTestResult } from "@drone/shared";
 import { ProviderVendorIcon } from "../../components/settings/providers/ProviderVendorIcon";
 import { type Language, type MessageKey, useI18nStore, useT } from "../../i18n";
 import { localizeRuntimeMessage } from "../../i18n/localize-runtime-message";
-import { useSettingsStore } from "../../stores/settings";
+import { checkPhase, checkProvider, useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
 import { type ChipTone, StatusChip, V2Button } from "../primitives";
 import { startProviderLoginAndCheck } from "./ProviderAuthSection";
 import { StreamBar } from "./parts";
-import { checkPhase, checkProvider, useProviderChecks } from "./provider-checks";
 import { supportsInteractiveLogin } from "./provider-editor";
 
 type T = ReturnType<typeof useT>;
@@ -44,7 +43,7 @@ function modelLabel(provider: ProviderInfo, modelId: string | undefined): string
 /** 进行态 → 完成态：检测中「正在检测连通…」+ 流光；成功点亮绿点「连通正常 · X 已回复 · N ms」；失败给原因 */
 function CheckLine({ provider, test, t }: { provider: ProviderInfo; test: TestState; t: T }) {
 	const language = useI18nStore((s) => s.language);
-	const ms = useProviderChecks((s) => s.latency[provider.id]);
+	const ms = useSettingsStore((s) => s.testLatency[provider.id]);
 	const phase = checkPhase(test);
 	if (phase === "idle") {
 		const hint = hintFor(provider, t, language);

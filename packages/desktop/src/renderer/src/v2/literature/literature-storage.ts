@@ -5,10 +5,14 @@ import type {
 	VaultOverviewView,
 } from "@drone/shared";
 import { getPi } from "../../api";
+import {
+	isPaperOrLiteratureNote,
+	joinVaultPath,
+	resolveConfiguredVaultRoot,
+} from "../reader/vault-reader-client";
 
 const RECENT_KEY = "drone:v2:lit:recent";
 const NOTES_KEY = "drone:v2:lit:notes";
-const AUTO_TRANSLATE_KEY = "drone:v2:lit:auto-translate";
 const ANCHORS_KEY = "drone:v2:lit:companion-anchors";
 export const HIGHLIGHT_ON_TRANSLATE_KEY = "drone.v2.lit.highlightOnTranslate";
 const MAX_RECENT = 20;
@@ -158,13 +162,7 @@ function isVaultLiteratureNote(note: VaultNoteView): boolean {
 	const ext = detectLiteratureExt(note.path);
 	if (!ext) return false;
 	if (ext === "PDF") return true;
-	const kind = (note.kind ?? "").trim().toLowerCase();
-	return kind === "paper" || kind === "literature" || /(?:^|\/)(?:papers|literature)\//i.test(note.path);
-}
-
-function joinVaultPath(root: string | null, notePath: string): string {
-	if (!root || notePath.startsWith("/") || /^[a-zA-Z]:[\\/]/.test(notePath)) return notePath;
-	return `${root.replace(/\/+$/, "")}/${notePath.replace(/^\/+/, "")}`;
+	return isPaperOrLiteratureNote(note.kind, note.path);
 }
 
 export async function fetchVaultLiterature(cwd: string | null): Promise<BookshelfItem[]> {
@@ -176,12 +174,7 @@ export async function fetchVaultLiterature(cwd: string | null): Promise<Bookshel
 			...(cwd ? { cwd } : {}),
 		})) as VaultOverviewView | null;
 		if (!overview?.binding || !Array.isArray(overview.recentNotes)) return [];
-		const cfg =
-			typeof pi.getKnowledgeVaultConfig === "function"
-				? await pi.getKnowledgeVaultConfig().catch(() => null)
-				: null;
-		const vaultRoot =
-			cfg?.enabled && typeof cfg.vault === "string" && cfg.vault.trim() ? cfg.vault.trim() : null;
+		const vaultRoot = await resolveConfiguredVaultRoot();
 		const items: BookshelfItem[] = [];
 		for (const note of overview.recentNotes) {
 			if (!note?.path || !isVaultLiteratureNote(note)) continue;
@@ -262,22 +255,6 @@ export function readBoolPref(key: string, fallback: boolean): boolean {
 export function writeBoolPref(key: string, enabled: boolean): void {
 	try {
 		if (typeof localStorage !== "undefined") localStorage.setItem(key, enabled ? "true" : "false");
-	} catch {
-		// ignore
-	}
-}
-
-export function readAutoTranslatePref(): boolean {
-	try {
-		return typeof localStorage !== "undefined" && localStorage.getItem(AUTO_TRANSLATE_KEY) === "1";
-	} catch {
-		return false;
-	}
-}
-
-export function writeAutoTranslatePref(enabled: boolean): void {
-	try {
-		if (typeof localStorage !== "undefined") localStorage.setItem(AUTO_TRANSLATE_KEY, enabled ? "1" : "0");
 	} catch {
 		// ignore
 	}

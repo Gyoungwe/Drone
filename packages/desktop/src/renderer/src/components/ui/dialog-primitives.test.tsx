@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { V2Button } from "../../v2/primitives";
 import { EditorialModal } from "./EditorialModal";
@@ -14,7 +13,6 @@ afterEach(() => {
 
 describe("EditorialModal & PromptCard unified primitives", () => {
 	it("EditorialModal renders at body so a masked or clipped ancestor cannot cut it off", () => {
-		vi.stubGlobal("React", React);
 		render(
 			<div data-testid="masked-scroller" style={{ overflow: "hidden" }}>
 				<EditorialModal open title="勾选启用项" onClose={() => undefined}>
@@ -31,7 +29,6 @@ describe("EditorialModal & PromptCard unified primitives", () => {
 	});
 
 	it("EditorialModal renders unified header/footer, closes on Esc, and blocks Enter when blockEnter is set", () => {
-		vi.stubGlobal("React", React);
 		const onClose = vi.fn();
 		const onConfirm = vi.fn();
 		render(
@@ -69,7 +66,6 @@ describe("EditorialModal & PromptCard unified primitives", () => {
 	});
 
 	it("PromptCard renders tone bar, detail box, error alert, and footer actions", () => {
-		vi.stubGlobal("React", React);
 		render(
 			<PromptCard
 				tone="warn"
@@ -90,7 +86,6 @@ describe("EditorialModal & PromptCard unified primitives", () => {
 
 describe("EditorialModal template contract", () => {
 	it("renders actions as 32px template buttons with the ESC hint on the left", () => {
-		vi.stubGlobal("React", React);
 		const onSave = vi.fn();
 		render(
 			<EditorialModal
@@ -115,7 +110,6 @@ describe("EditorialModal template contract", () => {
 	});
 
 	it("without onClose there is no close button, no ESC hint, and Escape does not close", () => {
-		vi.stubGlobal("React", React);
 		render(
 			<EditorialModal open title="必须作答" actions={[{ label: "好", onClick: () => undefined }]}>
 				<p>正文</p>

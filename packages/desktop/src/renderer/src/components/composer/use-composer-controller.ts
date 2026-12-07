@@ -4,7 +4,7 @@ import { useSessionReadOnly } from "../../hooks/use-session-state";
 import { useT } from "../../i18n";
 import { useBotsStore } from "../../stores/bots";
 import { COMPOSER_FOCUS_EVENT } from "../../stores/drafts";
-import { useSessionsStore } from "../../stores/sessions";
+import { selectActiveSession, useSessionsStore } from "../../stores/sessions";
 import { selectTranscript, useTranscriptStore } from "../../stores/transcript";
 import { restoreSubagentText } from "./at-subagents";
 import { composerRunActive } from "./composer-run";
@@ -23,9 +23,7 @@ function useComposerModel() {
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
 	const models = useSessionsStore((s) => s.models);
 	const currentModel = useSessionsStore((s) => s.currentModel);
-	const activeModel = useSessionsStore(
-		(s) => s.sessions.find((x) => x.sessionId === s.activeSessionId)?.model,
-	);
+	const activeModel = useSessionsStore((s) => selectActiveSession(s)?.model);
 	const effectiveModel = activeModel ?? currentModel;
 	const info = effectiveModel
 		? models.find((m) => m.provider === effectiveModel.provider && m.id === effectiveModel.modelId)

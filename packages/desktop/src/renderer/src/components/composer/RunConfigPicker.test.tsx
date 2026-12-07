@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import React from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useSessionsStore } from "../../stores/sessions";
 import { RunConfigPicker } from "./RunConfigPicker";
@@ -11,7 +10,6 @@ vi.mock("./ThinkingPicker", () => ({ ThinkingPicker: ({ row }: { row?: string })
 vi.mock("./PermissionPicker", () => ({
 	PermissionPicker: ({ row }: { row?: string }) => <span>{row}</span>,
 }));
-vi.stubGlobal("React", React);
 afterEach(cleanup);
 
 it("shows model and effort, and opens a menu with model, effort and permission rows only", () => {

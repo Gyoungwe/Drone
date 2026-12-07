@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import type { ItemRecord } from "@drone/shared";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ContextMenuView } from "../../components/ui/ContextMenu";
 import { useI18nStore } from "../../i18n";
@@ -11,7 +10,6 @@ import { useMobileLinkPrefs } from "../settings/mobile-link-prefs";
 import { NeedsYouDecisionCard } from "./MobileDecisionCard";
 import { useMobileNavStore } from "./use-mobile-layout";
 
-vi.stubGlobal("React", React);
 vi.mock("../blocks/ResearchComposer", () => ({ ResearchComposer: () => <div data-testid="composer" /> }));
 
 const mocks = vi.hoisted(() => ({

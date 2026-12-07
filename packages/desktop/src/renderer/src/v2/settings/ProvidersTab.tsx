@@ -4,7 +4,7 @@ import { getPi } from "../../api";
 import { LoginDialog } from "../../components/settings/providers/LoginDialog";
 import { useT } from "../../i18n";
 import { useSessionsStore } from "../../stores/sessions";
-import { useSettingsStore } from "../../stores/settings";
+import { checkProvider, useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
 import { useTranslationModelStore } from "../literature/translation-model-store";
 import { DecisionModelSection } from "./DecisionModelSection";
@@ -23,7 +23,6 @@ import { OAuthQuickBar, startProviderLoginAndCheck } from "./ProviderAuthSection
 import { ProviderEditor } from "./ProviderEditor";
 import { ProviderRow } from "./ProviderRow";
 import { GroupLabel, PanelHeader, Rows, Select, SettingRow } from "./parts";
-import { checkProvider } from "./provider-checks";
 import { sortLoginProviders, supportsInteractiveLogin } from "./provider-editor";
 
 type T = ReturnType<typeof useT>;

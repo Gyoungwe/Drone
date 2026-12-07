@@ -1,13 +1,15 @@
-import { getDocument } from "pdfjs-dist";
 import { useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
+import { loadPdfDocumentFromData } from "../../lib/pdf-engine";
+import { removeStorageItem } from "../../lib/storage";
 import { categoryLabel, derivePublicationMasthead, type LiteratureCategory } from "./literature-categories";
 import { useLitCopy } from "./literature-copy";
 import type { BookshelfItem } from "./literature-storage";
-import { decodeLitPdfData, ensureLitPdfWorker } from "./use-lit-pdf-reader";
 
-const COVER_CACHE_KEY = "drone:v2:lit:cover-cache";
-const MAX_STORED_COVERS = 14;
+const LEGACY_LOCALSTORAGE_KEY = "drone:v2:lit:cover-cache";
+const IDB_NAME = "drone-lit-cover-cache";
+const IDB_STORE = "covers";
+const MAX_STORED_COVERS = 48;
 const MAX_MEMORY_COVERS = 48;
 const MAX_CONCURRENT_COVERS = 2;
 const TARGET_THUMB_WIDTH = 420;
@@ -15,6 +17,110 @@ const TARGET_THUMB_WIDTH = 420;
 const memoryCoverCache = new Map<string, string>();
 const inflightCoverLoads = new Map<string, Promise<string | null>>();
 const coverQueueState = { active: 0, waiters: [] as Array<() => void> };
+const idbState: { dbPromise: Promise<IDBDatabase | null> | null; legacyCleared: boolean } = {
+	dbPromise: null,
+	legacyCleared: false,
+};
+
+function clearLegacyLocalStorageOnce(): void {
+	if (idbState.legacyCleared) return;
+	idbState.legacyCleared = true;
+	removeStorageItem(LEGACY_LOCALSTORAGE_KEY);
+}
+
+function openCoverDb(): Promise<IDBDatabase | null> {
+	clearLegacyLocalStorageOnce();
+	if (typeof indexedDB === "undefined") return Promise.resolve(null);
+	if (idbState.dbPromise) return idbState.dbPromise;
+	idbState.dbPromise = new Promise<IDBDatabase | null>((resolve) => {
+		const fail = () => {
+			idbState.dbPromise = null;
+			resolve(null);
+		};
+		try {
+			const req = indexedDB.open(IDB_NAME, 1);
+			req.onupgradeneeded = () => {
+				const db = req.result;
+				if (!db.objectStoreNames.contains(IDB_STORE)) {
+					db.createObjectStore(IDB_STORE, { keyPath: "path" });
+				}
+			};
+			req.onsuccess = () => {
+				const db = req.result;
+				db.onclose = () => {
+					idbState.dbPromise = null;
+				};
+				db.onversionchange = () => {
+					db.close();
+					idbState.dbPromise = null;
+				};
+				resolve(db);
+			};
+			req.onerror = fail;
+			req.onblocked = fail;
+		} catch {
+			fail();
+		}
+	});
+	return idbState.dbPromise;
+}
+
+function setMemoryCover(path: string, dataUrl: string): void {
+	if (memoryCoverCache.size >= MAX_MEMORY_COVERS) {
+		const oldest = memoryCoverCache.keys().next().value;
+		if (oldest !== undefined) memoryCoverCache.delete(oldest);
+	}
+	memoryCoverCache.set(path, dataUrl);
+}
+
+async function readCoverFromIdb(path: string): Promise<string | null> {
+	const db = await openCoverDb();
+	if (!db) return null;
+	return new Promise<string | null>((resolve) => {
+		let settled = false;
+		const finish = (value: string | null) => {
+			if (settled) return;
+			settled = true;
+			resolve(value);
+		};
+		try {
+			const tx = db.transaction(IDB_STORE, "readonly");
+			tx.onabort = () => finish(null);
+			tx.onerror = () => finish(null);
+			const req = tx.objectStore(IDB_STORE).get(path);
+			req.onsuccess = () => {
+				const rec = req.result as { dataUrl?: unknown } | undefined;
+				const url =
+					typeof rec?.dataUrl === "string" && rec.dataUrl.startsWith("data:image/") ? rec.dataUrl : null;
+				if (url) setMemoryCover(path, url);
+				finish(url);
+			};
+			req.onerror = () => finish(null);
+		} catch {
+			finish(null);
+		}
+	});
+}
+
+async function writeCoverToIdb(path: string, dataUrl: string): Promise<void> {
+	setMemoryCover(path, dataUrl);
+	const db = await openCoverDb();
+	if (!db) return;
+	try {
+		const tx = db.transaction(IDB_STORE, "readwrite");
+		const store = tx.objectStore(IDB_STORE);
+		store.put({ path, dataUrl, at: Date.now() });
+		const allReq = store.getAll();
+		allReq.onsuccess = () => {
+			const rows = (allReq.result as Array<{ path: string; at?: number }>) ?? [];
+			if (rows.length <= MAX_STORED_COVERS) return;
+			rows.sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+			for (const stale of rows.slice(0, rows.length - MAX_STORED_COVERS)) store.delete(stale.path);
+		};
+	} catch {
+		// ignore quota / transaction errors
+	}
+}
 
 async function withCoverConcurrencyLimit<T>(work: () => Promise<T>): Promise<T> {
 	if (coverQueueState.active >= MAX_CONCURRENT_COVERS) {
@@ -29,66 +135,25 @@ async function withCoverConcurrencyLimit<T>(work: () => Promise<T>): Promise<T> 
 	}
 }
 
-function readStoredCover(path: string): string | null {
+/** 离屏渲染 PDF 第 1 页真实首页缩略图（含期刊刊头、标题、作者与首页配图），转轻量 JPEG 存入 IndexedDB。 */
+async function renderPdfFirstPageThumb(path: string, cwd?: string): Promise<string | null> {
 	const mem = memoryCoverCache.get(path);
 	if (mem) return mem;
-	try {
-		if (typeof localStorage === "undefined") return null;
-		const raw = localStorage.getItem(COVER_CACHE_KEY);
-		if (!raw) return null;
-		const parsed = JSON.parse(raw) as Record<string, string>;
-		const hit = parsed?.[path];
-		if (typeof hit === "string" && hit.startsWith("data:image/")) {
-			memoryCoverCache.set(path, hit);
-			return hit;
-		}
-	} catch {
-		// ignore malformed cache
-	}
-	return null;
-}
-
-function writeStoredCover(path: string, dataUrl: string): void {
-	if (memoryCoverCache.size >= MAX_MEMORY_COVERS) {
-		const oldest = memoryCoverCache.keys().next().value;
-		if (oldest !== undefined) memoryCoverCache.delete(oldest);
-	}
-	memoryCoverCache.set(path, dataUrl);
-	try {
-		if (typeof localStorage === "undefined") return;
-		const raw = localStorage.getItem(COVER_CACHE_KEY);
-		const parsedRaw: unknown = raw ? JSON.parse(raw) : {};
-		const parsed =
-			parsedRaw && typeof parsedRaw === "object" && !Array.isArray(parsedRaw)
-				? (parsedRaw as Record<string, string>)
-				: {};
-		const entries = Object.entries(parsed).filter(([k]) => k !== path);
-		entries.push([path, dataUrl]);
-		const trimmed = Object.fromEntries(entries.slice(-MAX_STORED_COVERS));
-		localStorage.setItem(COVER_CACHE_KEY, JSON.stringify(trimmed));
-	} catch {
-		// ignore quota errors
-	}
-}
-
-/** 离屏渲染 PDF 第 1 页真实首页缩略图（含期刊刊头、标题、作者与首页配图），转轻量 JPEG 缓存。 */
-async function renderPdfFirstPageThumb(path: string, cwd?: string): Promise<string | null> {
-	const cached = readStoredCover(path);
-	if (cached) return cached;
 	const existing = inflightCoverLoads.get(path);
 	if (existing) return existing;
 
 	const job = withCoverConcurrencyLimit(async (): Promise<string | null> => {
-		let loadingTask: ReturnType<typeof getDocument> | null = null;
-		let pdf: Awaited<ReturnType<typeof getDocument>["promise"]> | null = null;
+		const persisted = await readCoverFromIdb(path);
+		if (persisted) return persisted;
+		let loadingTask: ReturnType<typeof loadPdfDocumentFromData> | null = null;
+		let pdf: Awaited<ReturnType<typeof loadPdfDocumentFromData>["promise"]> | null = null;
 		const canvas = document.createElement("canvas");
 		try {
 			const pi = getPi();
 			if (typeof pi?.previewFile !== "function") return null;
 			const res = await pi.previewFile(path, cwd, false);
 			if (!res?.data) return null;
-			ensureLitPdfWorker();
-			loadingTask = getDocument({ data: decodeLitPdfData(res.data) });
+			loadingTask = loadPdfDocumentFromData(res.data);
 			pdf = await loadingTask.promise;
 			const page = await pdf.getPage(1);
 			try {
@@ -104,7 +169,7 @@ async function renderPdfFirstPageThumb(path: string, cwd?: string): Promise<stri
 				await page.render({ canvas, canvasContext: ctx, viewport }).promise;
 				const dataUrl = canvas.toDataURL("image/jpeg", 0.86);
 				if (dataUrl.startsWith("data:image/")) {
-					writeStoredCover(path, dataUrl);
+					void writeCoverToIdb(path, dataUrl);
 					return dataUrl;
 				}
 				return null;
@@ -118,17 +183,21 @@ async function renderPdfFirstPageThumb(path: string, cwd?: string): Promise<stri
 			canvas.height = 0;
 			if (pdf) await pdf.cleanup().catch(() => undefined);
 			if (loadingTask) await loadingTask.destroy().catch(() => undefined);
-			inflightCoverLoads.delete(path);
 		}
 	});
 
-	inflightCoverLoads.set(path, job);
-	return job;
+	const tracked = job.finally(() => {
+		if (inflightCoverLoads.get(path) === tracked) inflightCoverLoads.delete(path);
+	});
+	inflightCoverLoads.set(path, tracked);
+	return tracked;
 }
 
 export function clearCoverThumbCacheForTest(): void {
 	memoryCoverCache.clear();
 	inflightCoverLoads.clear();
+	idbState.dbPromise = null;
+	idbState.legacyCleared = false;
 }
 
 export interface LiteratureCoverThumbProps {
@@ -143,10 +212,12 @@ export function LiteratureCoverThumb({ item, category, progressPct }: Literature
 	const isPdf = item.ext === "PDF" || /\.pdf$/iu.test(item.path);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const [visible, setVisible] = useState(() => typeof IntersectionObserver === "undefined");
-	const [thumbUrl, setThumbUrl] = useState<string | null>(() => (isPdf ? readStoredCover(item.path) : null));
+	const [thumbUrl, setThumbUrl] = useState<string | null>(() =>
+		isPdf ? (memoryCoverCache.get(item.path) ?? null) : null,
+	);
 
 	useEffect(() => {
-		setThumbUrl(isPdf ? readStoredCover(item.path) : null);
+		setThumbUrl(isPdf ? (memoryCoverCache.get(item.path) ?? null) : null);
 	}, [isPdf, item.path]);
 
 	useEffect(() => {

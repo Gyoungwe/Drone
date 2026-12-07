@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import type { ProviderInfo } from "@drone/shared";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LoginDialog } from "../../components/settings/providers/LoginDialog";
 import { ProviderVendorIcon } from "../../components/settings/providers/ProviderVendorIcon";
@@ -13,9 +12,6 @@ import { useConfirmStore } from "../confirm-store";
 import { ProviderEditor } from "./ProviderEditor";
 import { ProviderRow } from "./ProviderRow";
 import { ProvidersTab } from "./ProvidersTab";
-import { useProviderChecks } from "./provider-checks";
-
-vi.stubGlobal("React", React);
 
 const deepseek: ProviderInfo = {
 	id: "deepseek",
@@ -69,7 +65,7 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	useConfirmStore.getState().settle(false);
-	useProviderChecks.setState({ latency: {} });
+	useSettingsStore.setState({ testLatency: {} });
 	useProviderLoginStore.setState({ login: null });
 });
 
@@ -91,7 +87,7 @@ describe("V2 ProviderRow", () => {
 		expect(screen.getByRole("progressbar")).toBeTruthy();
 
 		act(() => {
-			useProviderChecks.setState({ latency: { deepseek: 132 } });
+			useSettingsStore.setState({ testLatency: { deepseek: 132 } });
 			useSettingsStore.setState({ testResults: { deepseek: { ok: true, modelId: "v4-flash" } } });
 		});
 		expect(screen.getByTestId("v2-provider-ok").textContent).toBe(

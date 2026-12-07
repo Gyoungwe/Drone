@@ -9,6 +9,11 @@ import { pushToast } from "../../stores/toasts";
 import { V2Button } from "../primitives";
 import { Rows, SettingRow, StatusChip } from "../settings/parts";
 import { VaultPolicyRows, type VaultProfile, type VaultReviewMode } from "./VaultPolicyRows";
+import {
+	fetchVaultBindContext,
+	fetchVaultSkeletonPreview,
+	saveVaultConfigAndReset,
+} from "./vault-bind-client";
 
 type Profile = VaultProfile;
 type ReviewMode = VaultReviewMode;
@@ -27,10 +32,9 @@ async function saveVaultBinding(
 	skeleton: KnowledgeSkeletonResult | null,
 	cwd?: string,
 ): Promise<void> {
+	await saveVaultConfigAndReset({ vault, enabled: true, profile, reviewMode });
 	const pi = getPi();
-	await pi.saveKnowledgeVaultConfig({ vault, enabled: true, profile, reviewMode });
 	if (typeof pi.knowledgeAct !== "function") return;
-	await pi.knowledgeAct({ action: "resetHost" });
 	if (initMissing && skeleton && skeleton.createdCount > 0) {
 		await pi.knowledgeAct({
 			action: "initSkeleton",
@@ -43,28 +47,15 @@ async function saveVaultBinding(
 function useVaultBindInit(onConfig: (cfg: KnowledgeVaultConfig) => void, onFormal: (dir: string) => void) {
 	useEffect(() => {
 		let live = true;
-		const pi = getPi();
-		void Promise.allSettled([
-			pi.getKnowledgeVaultConfig(),
-			typeof pi.formalKnowledgeVault === "function" ? pi.formalKnowledgeVault() : Promise.resolve(null),
-		]).then(([cfgRes, formalRes]) => {
+		void fetchVaultBindContext(false).then(({ cfg, formal }) => {
 			if (!live) return;
-			if (cfgRes.status === "fulfilled" && cfgRes.value) onConfig(cfgRes.value);
-			if (formalRes.status === "fulfilled" && formalRes.value) onFormal(formalRes.value);
+			if (cfg) onConfig(cfg);
+			if (formal) onFormal(formal);
 		});
 		return () => {
 			live = false;
 		};
 	}, [onConfig, onFormal]);
-}
-
-async function fetchSkeletonPreview(dir: string, cwd?: string): Promise<KnowledgeSkeletonResult | null> {
-	if (!dir || typeof getPi().knowledgeAct !== "function") return null;
-	return (await getPi().knowledgeAct({
-		action: "initSkeleton",
-		input: { vaultRoot: dir, dryRun: true },
-		...(cwd ? { cwd } : {}),
-	})) as KnowledgeSkeletonResult;
 }
 
 interface BindUiState {
@@ -99,7 +90,7 @@ function useVaultBindState(onBound: (vaultPath: string) => void) {
 	const loadPreview = useCallback(
 		async (dir: string) => {
 			try {
-				const res = await fetchSkeletonPreview(dir, cwd);
+				const res = await fetchVaultSkeletonPreview(dir, cwd);
 				const first = (res?.items.find((i) => i.status === "will-create") ?? res?.items[0])?.path ?? null;
 				patch({ skeleton: res, expandedPath: first });
 			} catch (e) {

@@ -2,9 +2,8 @@ import type { ProviderInfo } from "@drone/shared";
 import { ProviderVendorIcon } from "../../components/settings/providers/ProviderVendorIcon";
 import { useT } from "../../i18n";
 import { useProviderLoginStore } from "../../stores/provider-login";
-import { useSettingsStore } from "../../stores/settings";
+import { checkProvider, useSettingsStore } from "../../stores/settings";
 import { FilterPillGroup, StatusChip, V2Button } from "../primitives";
-import { checkProvider } from "./provider-checks";
 import { isPureOAuthProvider } from "./provider-editor";
 
 /** 发起官方 OAuth / 云账号交互登录；登录并刷新凭证成功后自动跑一次连通检测 */

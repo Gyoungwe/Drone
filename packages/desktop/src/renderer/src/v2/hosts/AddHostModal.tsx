@@ -1,25 +1,14 @@
 import type { ComputeSshConfigHost } from "@drone/shared";
-import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
+import { type Dispatch, type SetStateAction, useState } from "react";
 import { getPi } from "../../api";
 import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useT } from "../../i18n";
 import { V2Button } from "../primitives";
 import { Segmented, StreamBar } from "../settings/parts";
 import { EMPTY_HOST_FORM, type HostForm, hostInputFromForm } from "./host-model";
+import { useSshConfigHosts } from "./use-ssh-config-hosts";
 
 type TextField = Exclude<keyof HostForm, "kind">;
-
-/** 本机 ~/.ssh/config 里的主机：一键填表（只读配置索引，不读私钥内容） */
-function useSshConfigHosts(): ComputeSshConfigHost[] {
-	const [hosts, setHosts] = useState<ComputeSshConfigHost[]>([]);
-	useEffect(() => {
-		getPi()
-			.listSshConfig()
-			.then((list) => setHosts(Array.isArray(list) ? list : []))
-			.catch(() => setHosts([]));
-	}, []);
-	return hosts;
-}
 
 const formFromSshConfig = (entry: ComputeSshConfigHost): HostForm => ({
 	...EMPTY_HOST_FORM,

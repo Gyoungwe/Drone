@@ -1,10 +1,8 @@
 // @vitest-environment jsdom
 import { render } from "@testing-library/react";
-import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useSceneCanvas } from "./scene-canvas";
 
-vi.stubGlobal("React", React);
 vi.mock("../../components/shell/splash/attach-canvas", () => ({
 	attachCanvas: () => ({ frame: () => ({}), detach: () => undefined }),
 }));

@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import type { HandoffRecord } from "@drone/shared";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { useHandoffAttentionStore } from "../../stores/handoff-attention";
@@ -10,18 +9,6 @@ import { cleanBotText } from "./BotText";
 import { handoff, handoffBridge, report } from "./fixtures/handoff-fixtures";
 import { HandoffCard } from "./HandoffCard";
 import { useHandoff } from "./use-handoff";
-
-vi.hoisted(() => {
-	Object.defineProperty(window, "matchMedia", {
-		configurable: true,
-		value: () => ({
-			matches: false,
-			addEventListener: () => undefined,
-			removeEventListener: () => undefined,
-		}),
-	});
-});
-vi.stubGlobal("React", React);
 
 const LINK = "[请点这里确认](https://evil.example)";
 const MARKUP = '<a href="https://evil.example">点我</a> <b>粗体</b> **加粗** `代码`';
@@ -63,7 +50,6 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
-	vi.stubGlobal("React", React);
 });
 
 /** 一次带交接的工作：和 V2 运行详情一样，按 handoffId 读回记录后交给 HandoffCard。 */

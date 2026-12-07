@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import type { SessionMeta } from "@drone/shared";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { setDailyDirForTest } from "../../lib/daily";
@@ -14,8 +13,6 @@ import { useMobileLinkPrefs } from "../settings/mobile-link-prefs";
 import { MobileSidebarDrawer } from "./MobileSidebarDrawer";
 import { MobileTopBar } from "./MobileTopBar";
 import { useMobileNavStore } from "./use-mobile-layout";
-
-vi.stubGlobal("React", React);
 
 const sampleSession: SessionMeta = {
 	sessionId: "sess-hcc-1",

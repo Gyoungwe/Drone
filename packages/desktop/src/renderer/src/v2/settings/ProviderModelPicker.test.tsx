@@ -1,13 +1,10 @@
 // @vitest-environment jsdom
 import type { ProviderInfo } from "@drone/shared";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { useSettingsStore } from "../../stores/settings";
 import { ProviderModelPicker } from "./ProviderModelPicker";
-
-vi.stubGlobal("React", React);
 
 const testProvider = vi.fn(async (_provider: string, modelId?: string) =>
 	modelId === "claude-opus-5" ? { ok: false, error: "401 unauthorized" } : { ok: true, modelId },

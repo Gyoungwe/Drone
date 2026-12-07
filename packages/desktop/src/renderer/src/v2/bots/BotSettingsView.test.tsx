@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bot, botsBridge } from "../../components/bots/fixtures/bot-fixtures";
 import { useI18nStore } from "../../i18n";
@@ -10,8 +9,6 @@ import { useSettingsStore } from "../../stores/settings";
 import { useUiStore } from "../../stores/ui";
 import { useConfirmStore } from "../confirm-store";
 import { BotSettingsView } from "./BotSettingsView";
-
-vi.stubGlobal("React", React);
 
 vi.mock("markstream-react", () => ({
 	default: ({ content }: { content: string }) => <div data-testid="mock-md">{content}</div>,
@@ -40,7 +37,6 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
-	vi.stubGlobal("React", React);
 });
 
 const openBot = async (name: string) => {

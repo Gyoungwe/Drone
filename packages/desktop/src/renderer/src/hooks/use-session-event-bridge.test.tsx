@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { SessionEventEnvelope } from "@drone/shared";
 import { act, cleanup, render, screen } from "@testing-library/react";
-import React, { createElement } from "react";
+import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useI18nStore } from "../i18n";
 import { useCatalogStore } from "../stores/catalog";
@@ -17,7 +17,6 @@ function App() {
 	return createElement(ToastStack);
 }
 beforeEach(() => {
-	vi.stubGlobal("React", React);
 	vi.useFakeTimers();
 	useToastsStore.setState({ toasts: [] });
 	useTranscriptStore.setState({ bySession: {} });

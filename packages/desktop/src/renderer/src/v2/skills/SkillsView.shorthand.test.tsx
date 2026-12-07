@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import type { McpConfigSnapshot, McpStatus } from "@drone/shared";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bot, botsBridge } from "../../components/bots/fixtures/bot-fixtures";
 import { useI18nStore } from "../../i18n";
@@ -14,8 +13,7 @@ import { useUiStore } from "../../stores/ui";
 import { useBriefStore } from "./brief-store";
 import { SkillsView } from "./SkillsView";
 
-vi.stubGlobal("React", React);
-vi.mock("../../lib/restart-research-skills", () => ({
+vi.mock("../../lib/install-update-app", () => ({
 	restartForResearchSkillsWithGuard: vi.fn(async () => true),
 }));
 
@@ -74,7 +72,6 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
-	vi.stubGlobal("React", React);
 });
 
 describe("SkillsView shorthand import & AI create entry", () => {

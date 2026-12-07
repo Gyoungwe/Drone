@@ -1,4 +1,4 @@
-import React, { createElement } from "react";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
@@ -6,8 +6,6 @@ vi.mock("../../i18n", () => ({
 	useT: () => (key: string, params?: Record<string, string | number>) =>
 		params ? `${key}:${JSON.stringify(params)}` : key,
 }));
-
-vi.stubGlobal("React", React);
 
 import { AlignmentReader, alignmentRuler, TreeReader } from "./ResourceBioViewers";
 

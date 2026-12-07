@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import { clampThinkingLevel, THINKING_LEVELS } from "../../lib/thinking";
-import { useSessionsStore } from "../../stores/sessions";
+import { selectActiveSession, useSessionsStore } from "../../stores/sessions";
 import { MODEL_PICKER_FOCUS_EVENT } from "../../v2/conversation/BiosafetyFallbackBanner";
 import { ActionChip } from "../../v2/primitives";
 import { WarningIcon } from "../icons";
@@ -79,7 +79,7 @@ function useRunConfigSummary() {
 	const models = useSessionsStore((s) => s.models);
 	const currentModel = useSessionsStore((s) => s.currentModel);
 	const globalThinking = useSessionsStore((s) => s.thinkingLevel);
-	const activeSession = useSessionsStore((s) => s.sessions.find((x) => x.sessionId === s.activeSessionId));
+	const activeSession = useSessionsStore(selectActiveSession);
 	const fullAccess = useSessionsStore((s) => s.permissionModes[s.activeSessionId ?? ""] === "fullAccess");
 	const effective = activeSession?.model ?? currentModel;
 	const model = effective

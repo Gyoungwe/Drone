@@ -26,7 +26,6 @@ export * from "./diagnostics";
 export * from "./doc-outline";
 export * from "./error-codes";
 export * from "./errors";
-export * from "./example-tasks";
 export * from "./execution";
 export * from "./file-actions";
 export * from "./file-types";
@@ -73,7 +72,6 @@ export {
 export * from "./route-hint";
 export * from "./run-state";
 export * from "./runtime";
-export * from "./search-palette";
 export * from "./session";
 export * from "./settings";
 export * from "./skill-catalog";

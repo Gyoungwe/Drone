@@ -5,6 +5,7 @@ import type {
 	VaultOverviewView,
 	VaultRecentView,
 } from "@drone/shared";
+import { isPaperOrLiteratureNote } from "../reader/vault-reader-client";
 import type { KbData, KbDocument, KbFileExt, ReaderSection, WikiCategory, WikiEdge, WikiNode } from "./types";
 
 /**
@@ -68,7 +69,7 @@ export function classifyWikiNode(node: { kind: string; path?: string; id?: strin
 	const kind = node.kind.trim().toLowerCase();
 	const path = (node.path ?? node.id ?? "").trim();
 	if (kind === "wiki" || kind === "concept" || /^wiki\//i.test(path)) return "concept";
-	if (kind === "paper" || /(?:^|\/)papers\//i.test(path)) return "paper";
+	if (isPaperOrLiteratureNote(kind, path)) return "paper";
 	if (kind === "software" || /(?:^|\/)software\//i.test(path)) return "software";
 	if (kind === "project" || /(?:^|\/)projects\//i.test(path)) return "project";
 	return "note";

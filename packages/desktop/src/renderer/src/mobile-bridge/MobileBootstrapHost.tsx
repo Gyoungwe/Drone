@@ -1,9 +1,7 @@
 import { createPiClient, type PiApi } from "@drone/shared";
 import { useCallback, useRef, useState } from "react";
 import { AppErrorBoundary } from "../components/AppErrorBoundary";
-import { useDesktopPrefsStore } from "../stores/desktop-prefs";
-import { useThemeStore } from "../stores/theme";
-import { useUiPreferencesStore } from "../stores/ui-preferences";
+import { initUiStateStores } from "../stores/desktop-prefs";
 import { AppV2 } from "../v2/AppV2";
 import { useMobileLinkPrefs } from "../v2/settings/mobile-link-prefs";
 import { clearMobileCredentials, type MobileCredentials } from "./device-credentials";
@@ -51,20 +49,7 @@ export function MobileBootstrapHost() {
 		}
 		useMobileLinkPrefs.getState().setAccessMode(welcome.accessMode);
 		setWindowPi(createPiClient(transport, "darwin"));
-		await Promise.all([
-			useThemeStore
-				.getState()
-				.init()
-				.catch(() => undefined),
-			useUiPreferencesStore
-				.getState()
-				.init()
-				.catch(() => undefined),
-			useDesktopPrefsStore
-				.getState()
-				.init()
-				.catch(() => undefined),
-		]);
+		await initUiStateStores().catch(() => undefined);
 		setNotice(null);
 		setReady(true);
 	}, []);

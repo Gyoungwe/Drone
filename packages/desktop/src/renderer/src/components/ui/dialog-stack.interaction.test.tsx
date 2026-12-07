@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { TrustRequest } from "@drone/shared";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import React, { useState } from "react";
+import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { dialogStack } from "./dialog-stack";
 import { EditorialModal } from "./EditorialModal";
@@ -10,7 +10,6 @@ import { EditorialSheet } from "./EditorialSheet";
 vi.mock("../../i18n", () => ({
 	useT: () => (key: string) => key,
 }));
-vi.stubGlobal("React", React);
 
 afterEach(() => {
 	cleanup();

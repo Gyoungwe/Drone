@@ -128,7 +128,7 @@
 	height: 30px;
 	padding: 0 var(--space-4);
 	border: 0;
-	border-radius: 999px;
+	border-radius: var(--radius-md);
 	background: var(--color-ink);
 	font-size: 12px;
 	font-weight: 500;

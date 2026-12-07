@@ -1,6 +1,6 @@
 import "./literature-dragonfly.css";
-import MarkdownRender from "markstream-react";
 import { type FormEvent, type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { StaticMarkdown } from "../../components/StaticMarkdown";
 import { useT } from "../../i18n";
 import { selectTranscript, type UIMessage, useTranscriptStore } from "../../stores/transcript";
 import { V2Button } from "../primitives";
@@ -83,7 +83,7 @@ function DragonflyMessageBubble({ msg, badge }: { msg: UIMessage; badge?: Anchor
 			<article className="v2-lit-df-msg is-assistant" data-testid="lit-dragonfly-msg-assistant">
 				<span className="v2-lit-df-role">{t("literature.side.dragonflyBot")}</span>
 				<div className="v2-lit-df-md markdown-body select-text">
-					<MarkdownRender content={msg.text} final fade={false} deferNodesUntilVisible={false} />
+					<StaticMarkdown content={msg.text} />
 				</div>
 			</article>
 		);
@@ -273,12 +273,7 @@ export function LiteratureDragonflyPane({
 							<article className="v2-lit-df-msg is-assistant" data-testid="lit-dragonfly-streaming">
 								<span className="v2-lit-df-role">{t("literature.side.dragonflyBot")}</span>
 								<div className="v2-lit-df-md markdown-body select-text">
-									<MarkdownRender
-										content={streamText}
-										final={false}
-										fade={false}
-										deferNodesUntilVisible={false}
-									/>
+									<StaticMarkdown content={streamText} final={false} />
 								</div>
 							</article>
 						)}

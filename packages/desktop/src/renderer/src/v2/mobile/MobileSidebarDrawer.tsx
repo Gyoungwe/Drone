@@ -1,25 +1,19 @@
 import type { SessionMeta } from "@drone/shared";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { ChevronRightIcon, CloseIcon, CoffeeIcon, PlusIcon, ProjectsIcon } from "../../components/icons";
 import { useDialogLayer } from "../../components/ui/dialog-stack";
-import {
-	type SidebarProjectGroupData,
-	useSidebarSessionsData,
-} from "../../components/workbench/SidebarSessions";
-import { useI18nStore, useT } from "../../i18n";
+import type { SidebarProjectGroupData } from "../../components/workbench/SidebarSessions";
+import { useT } from "../../i18n";
 import { useBotsStore } from "../../stores/bots";
 import { useKnowledgeStore } from "../../stores/knowledge";
-import { useProjectsStore } from "../../stores/projects";
-import { useSessionsStore } from "../../stores/sessions";
 import { useSettingsStore } from "../../stores/settings";
-import { useUiStore } from "../../stores/ui";
 import { resolveSessionBot } from "../bot-session";
 import { useOnboardingStore } from "../onboarding/onboarding-model";
 import { V2Button } from "../primitives";
+import { openSidebarSession } from "../session-navigation";
 import { useMobileLinkPrefs } from "../settings/mobile-link-prefs";
-import { useSidebarPrefs } from "../sidebar-prefs";
-import { arrangeProjectGroups } from "../sidebar-projects";
+import { useArrangedSidebarProjects } from "../use-arranged-sidebar-projects";
 import { DrawerNavEntries } from "./MobileDrawerNav";
 import { startMobileDraftTask } from "./MobileTopBar";
 import { useMobileNavStore } from "./use-mobile-layout";
@@ -181,19 +175,7 @@ function DrawerFooter({ onClose }: { onClose: () => void }) {
 
 function DrawerSessionsList({ onPick }: { onPick: (session: SessionMeta) => void }) {
 	const t = useT();
-	const language = useI18nStore((s) => s.language);
-	const { running, groups, liveOf } = useSidebarSessionsData();
-	const sort = useSidebarPrefs((s) => s.sort);
-	const aliases = useSidebarPrefs((s) => s.aliases);
-	const hidden = useSidebarPrefs((s) => s.hidden);
-	const arranged = useMemo(
-		() => arrangeProjectGroups(groups, { sort, aliases, hidden }, language === "zh" ? "zh-CN" : "en"),
-		[groups, sort, aliases, hidden, language],
-	);
-	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
-	const activeCwd = useSessionsStore((s) => s.cwd);
-	const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-	const isOpen = (cwd: string, index: number) => expanded[cwd] ?? (cwd === activeCwd || index < 2);
+	const { running, arranged, liveOf, activeSessionId, isOpen, toggleOpen } = useArrangedSidebarProjects();
 	return (
 		<>
 			{running.length > 0 && (
@@ -222,7 +204,7 @@ function DrawerSessionsList({ onPick }: { onPick: (session: SessionMeta) => void
 							key={group.cwd}
 							group={group}
 							open={isOpen(group.cwd, index)}
-							onToggle={() => setExpanded((prev) => ({ ...prev, [group.cwd]: !isOpen(group.cwd, index) }))}
+							onToggle={() => toggleOpen(group.cwd, index)}
 							activeSessionId={activeSessionId}
 							liveOf={liveOf}
 							onPick={onPick}
@@ -268,11 +250,9 @@ function OpenMobileDrawer({ onClose }: { onClose: () => void }) {
 	}, []);
 
 	const pickSession = (session: SessionMeta) => {
-		useKnowledgeStore.getState().close();
-		if (session.sessionFile) void useProjectsStore.getState().openSession(session);
-		else useSessionsStore.getState().switchSession(session.sessionId);
-		useUiStore.getState().setView("chat");
-		useMobileNavStore.getState().setTab("chat");
+		openSidebarSession(session, {
+			onAfterSwitch: () => useMobileNavStore.getState().setTab("chat"),
+		});
 		close();
 	};
 	const handleNewTask = () => {

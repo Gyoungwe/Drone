@@ -1,6 +1,6 @@
-import MarkdownRender from "markstream-react";
 import { useEffect, useState } from "react";
 import { getPi } from "../../api";
+import { StaticMarkdown } from "../../components/StaticMarkdown";
 import { useT } from "../../i18n";
 import { stripYamlFrontmatter } from "../../lib/format";
 import { V2Button } from "../primitives";
@@ -11,7 +11,7 @@ import { PreviewZhBrief } from "./SkillPreviewBrief";
 function SkillDocBody({ text }: { text: string }) {
 	return (
 		<div className="v2-cap-doc-md">
-			<MarkdownRender content={text} final fade={false} deferNodesUntilVisible={false} />
+			<StaticMarkdown content={text} />
 		</div>
 	);
 }

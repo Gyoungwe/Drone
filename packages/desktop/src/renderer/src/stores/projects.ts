@@ -2,21 +2,20 @@ import type { ProjectRosterState, SessionMeta } from "@drone/shared";
 import { create } from "zustand";
 import { getPi } from "../api";
 import { initDailyDir, isDailyCwd } from "../lib/daily";
+import { basenameOf, formatErrorMessage } from "../lib/format";
+import { readStorageJson, removeStorageItem } from "../lib/storage";
 import { useSessionsStore } from "./sessions";
 
 /** 旧版把手动添加的项目存在 localStorage；启动时一次性导入后端名册，回读核对通过后删掉。 */
 const LEGACY_KEY = "pi-desktop.projects";
 
+function isUnknownArray(value: unknown): value is unknown[] {
+	return Array.isArray(value);
+}
+
 /** 旧数据损坏时无可恢复，按空名册导入（导入后照常删掉）。 */
 function readLegacyProjects(): string[] {
-	const raw = localStorage.getItem(LEGACY_KEY);
-	let parsed: unknown = [];
-	try {
-		parsed = raw ? JSON.parse(raw) : [];
-	} catch (error) {
-		console.warn("旧项目名册损坏，按空名册导入", error);
-	}
-	return Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === "string") : [];
+	return readStorageJson(LEGACY_KEY, isUnknownArray, []).filter((p): p is string => typeof p === "string");
 }
 
 /**
@@ -31,7 +30,7 @@ async function loadRoster(): Promise<string[]> {
 		roster = await pi.listProjects();
 		if (!roster.legacyImported) roster = await pi.importLegacyProjects(legacy);
 		if (!roster.legacyImported) throw new Error("project roster import was not recorded");
-		localStorage.removeItem(LEGACY_KEY);
+		removeStorageItem(LEGACY_KEY);
 		return roster.projects;
 	} catch (error) {
 		console.error("项目名册读取或导入失败，保留旧名册下次启动重试", error);
@@ -62,7 +61,11 @@ interface ProjectsStore {
 	searchScope: ProjectSearchScope;
 	loading: boolean;
 	loaded: boolean;
+	/** 最近一次项目空间重载失败的原因；null = 无错误 */
+	loadError: string | null;
 	load: () => Promise<void>;
+	/** 项目空间只读重读全部会话：成功写回 allSessions，失败记入 loadError（不当成「没有会话」） */
+	reload: () => Promise<void>;
 	select: (cwd: string | null) => void;
 	setSearch: (search: string) => void;
 	setSearchScope: (scope: ProjectSearchScope) => void;
@@ -75,6 +78,39 @@ interface ProjectsStore {
 	openSession: (session: SessionMeta) => Promise<void>;
 }
 
+type ProjectsSet = (
+	partial: Partial<ProjectsStore> | ((state: ProjectsStore) => Partial<ProjectsStore>),
+) => void;
+type ProjectsGet = () => ProjectsStore;
+
+async function reloadProjectSessions(set: ProjectsSet): Promise<void> {
+	set({ loadError: null });
+	try {
+		const allSessions = await getPi().listAllSessions();
+		set({ allSessions, loaded: true });
+	} catch (error) {
+		set({ loadError: formatErrorMessage(error) });
+	}
+}
+
+async function loadProjectsAction(set: ProjectsSet, get: ProjectsGet): Promise<void> {
+	set({ loading: true });
+	try {
+		const [allSessions, addedProjects] = await Promise.all([
+			getPi().listAllSessions(),
+			loadRoster(),
+			initDailyDir(),
+		]);
+		set({ allSessions, addedProjects, loading: false, loaded: true });
+		if (!get().selectedCwd) {
+			const projects = deriveProjects(get());
+			if (projects[0]) set({ selectedCwd: projects[0].cwd });
+		}
+	} catch {
+		set({ loading: false, loaded: true });
+	}
+}
+
 export const useProjectsStore = create<ProjectsStore>((set, get) => ({
 	allSessions: [],
 	addedProjects: [],
@@ -83,26 +119,10 @@ export const useProjectsStore = create<ProjectsStore>((set, get) => ({
 	searchScope: "currentFirst",
 	loading: false,
 	loaded: false,
+	loadError: null,
 
-	load: async () => {
-		set({ loading: true });
-		try {
-			// 日常目录与全量会话并行取；目录进 lib/daily 模块缓存（isDailyCwd 同步判定供各组件用）
-			const [allSessions, addedProjects] = await Promise.all([
-				getPi().listAllSessions(),
-				loadRoster(),
-				initDailyDir(),
-			]);
-			set({ allSessions, addedProjects, loading: false, loaded: true });
-			const { selectedCwd } = get();
-			if (!selectedCwd) {
-				const projects = deriveProjects(get());
-				if (projects[0]) set({ selectedCwd: projects[0].cwd });
-			}
-		} catch {
-			set({ loading: false, loaded: true });
-		}
-	},
+	reload: () => reloadProjectSessions(set),
+	load: () => loadProjectsAction(set, get),
 
 	select: (cwd) => set({ selectedCwd: cwd, search: "" }),
 
@@ -163,7 +183,7 @@ export function deriveProjects(state: Pick<ProjectsStore, "allSessions" | "added
 	const byCwd = new Map<string, ProjectEntry>();
 	for (const session of state.allSessions) {
 		if (!session.cwd || isDailyCwd(session.cwd)) continue;
-		const name = session.cwd.split("/").findLast(Boolean) ?? session.cwd;
+		const name = basenameOf(session.cwd);
 		const modified = session.modifiedAt ?? session.createdAt;
 		const existing = byCwd.get(session.cwd);
 		if (existing) {
@@ -188,7 +208,7 @@ export function deriveProjects(state: Pick<ProjectsStore, "allSessions" | "added
 		} else {
 			byCwd.set(cwd, {
 				cwd,
-				name: cwd.split("/").findLast(Boolean) ?? cwd,
+				name: basenameOf(cwd),
 				sessionCount: 0,
 				lastActive: 0,
 				addedIndex: idx,

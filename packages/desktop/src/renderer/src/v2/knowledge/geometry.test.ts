@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { SAMPLE_EDGES, SAMPLE_NODES } from "../../../../../test/fixtures/sample-graph";
 import {
 	bezierEdge,
 	clientToWorld,
@@ -13,7 +14,6 @@ import {
 	zoomCamera,
 } from "./geometry";
 import { initialState, stepNode } from "./physics";
-import { SAMPLE_EDGES, SAMPLE_NODES } from "./sample-graph";
 
 const tox = SAMPLE_NODES[0];
 if (!tox) throw new Error("sample nodes missing");

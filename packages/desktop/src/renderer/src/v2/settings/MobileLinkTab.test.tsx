@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import {
@@ -21,8 +20,6 @@ import {
 	parseMobileLinkPrefs,
 	useMobileLinkPrefs,
 } from "./mobile-link-prefs";
-
-vi.stubGlobal("React", React);
 
 beforeEach(() => {
 	localStorage.clear();

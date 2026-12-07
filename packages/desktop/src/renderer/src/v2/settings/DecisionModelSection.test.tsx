@@ -5,13 +5,10 @@ import {
 	type DecisionModelSettings,
 } from "@drone/shared";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useI18nStore } from "../../i18n";
 import { DecisionModelSection } from "./DecisionModelSection";
 import { useJevSettingsFocus } from "./jev-focus-store";
-
-vi.stubGlobal("React", React);
 
 const { piMock, askConfirmMock } = vi.hoisted(() => ({
 	piMock: {

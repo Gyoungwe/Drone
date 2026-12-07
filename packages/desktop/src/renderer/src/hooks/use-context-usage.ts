@@ -1,6 +1,7 @@
 import type { ContextBreakdown, ContextUsageInfo, PiApi } from "@drone/shared";
 import { useEffect, useState } from "react";
 import { getPi } from "../api";
+import { subscribeSessionEvent } from "../lib/pi-events";
 import { isDraftSessionId } from "../stores/sessions";
 import { createContextUsageRefresh } from "./context-usage-refresh";
 
@@ -27,7 +28,7 @@ function useContextRefresh<T>(sessionId: string | null, read: ContextReader<T>):
 			(value) => setData({ id: sessionId, value }),
 		);
 		void reader.refresh();
-		const off = getPi().onEvent(({ sessionId: sid, event }) => {
+		const off = subscribeSessionEvent(({ sessionId: sid, event }) => {
 			if (sid === sessionId && CONTEXT_REFRESH_EVENTS.has(event.type)) void reader.refresh();
 		});
 		return () => {
