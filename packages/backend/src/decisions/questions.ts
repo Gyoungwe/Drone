@@ -75,6 +75,7 @@ export const DISPATCH_ROUTES = {
 	"knowledge/knowledge-wiki-proposal": { botId: "knowledge", playbook: "knowledge-wiki-proposal" },
 	"knowledge/knowledge-explainer": { botId: "knowledge", playbook: "knowledge-explainer" },
 	"analysis/differential-expression": { botId: "analysis", playbook: "differential-expression" },
+	"analysis/evidence-flywheel": { botId: "analysis", playbook: "evidence-flywheel" },
 	"review/result-review": { botId: "review", playbook: "result-review" },
 } as const satisfies Record<string, { botId: string; playbook: string }>;
 export type DispatchRoute = keyof typeof DISPATCH_ROUTES;
@@ -106,6 +107,8 @@ const BOT_DISPATCH: DecisionQuestionSpec = {
 					"The knowledge bot's explainer playbook: drafting an explanation grounded in the knowledge base",
 				"analysis/differential-expression":
 					"The analysis bot's differential-expression playbook: a two-group differential expression analysis on registered count data",
+				"analysis/evidence-flywheel":
+					"The analysis bot's evidence-flywheel playbook: reproducible computational analysis (genomics, phylogenetics, VCF, CRISPR, or derived tables) with frozen plan and evidence capture",
 				"review/result-review":
 					"The review bot's result-review playbook: checking analysis result files before they are delivered",
 			},

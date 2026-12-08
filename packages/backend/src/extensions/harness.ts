@@ -6,6 +6,7 @@ import { attachHarnessDecisionBridge, type PendingMemoryProposal } from "./harne
 import type { EventBus, HostEventHub } from "./host-events";
 import { attachJevHostAwareness, type JevHostDecisionModel } from "./jev-host-awareness";
 import type { KnowledgeReader } from "./knowledge-reader";
+import { attachPdfRenderBridge, type PdfRenderBridgeOptions } from "./pdf-render-bridge";
 
 const log = createLogger("harness");
 
@@ -37,6 +38,8 @@ export interface HarnessDeps {
 	readonly knowledge?: Pick<KnowledgeReader, "query">;
 	/** Non-mutating sink for memory/vault write proposals emitted at agent_end. */
 	readonly onMemoryProposal?: (proposal: PendingMemoryProposal) => void;
+	/** Optional host PDF page visual renderer (`pi-research:render-pdf-pages` v1). */
+	readonly pdfRender?: PdfRenderBridgeOptions;
 }
 
 type Payload = Record<string, unknown>;
@@ -127,6 +130,7 @@ export function makeHarnessExtension(deps: HarnessDeps, kind: "main" | "bot"): I
 				detach = [
 					...credentialListeners(bus, deps),
 					...memoryListeners(bus, deps, session),
+					...(deps.pdfRender ? [attachPdfRenderBridge(bus, session.cwd, deps.pdfRender)] : []),
 					...(kind === "main"
 						? [
 								deps.hostEvents.attach(session.id, session.cwd, bus),

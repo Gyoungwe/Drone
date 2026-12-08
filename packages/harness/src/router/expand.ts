@@ -190,6 +190,40 @@ export function assertDomainIds(ids: readonly string[]): void {
 		);
 }
 
+function entryMatchesQuery(
+	entry: IndexedEntry,
+	queryLower: string,
+	queryTokens: ReadonlySet<string>,
+): boolean {
+	const haystack = `${entry.name} ${entry.description} ${entry.brief} ${entry.domain} ${entry.tools.join(" ")}`;
+	if (haystack.toLowerCase().includes(queryLower)) return true;
+	for (const token of tokenize(haystack)) {
+		if (queryTokens.has(token)) return true;
+	}
+	return false;
+}
+
+function inferQueryDomains(
+	entries: readonly IndexedEntry[],
+	query: string,
+	rankedSkills: readonly IndexedEntry[],
+): string[] {
+	const trimmed = query.trim();
+	if (!trimmed) return [];
+	const queryLower = trimmed.toLowerCase();
+	const queryTokens = new Set(tokenize(trimmed));
+	const inferred = new Set<string>();
+	for (const skill of rankedSkills) {
+		if (entryMatchesQuery(skill, queryLower, queryTokens)) inferred.add(skill.domain);
+	}
+	for (const entry of entries) {
+		if (entry.kind !== "skill" && entryMatchesQuery(entry, queryLower, queryTokens)) {
+			inferred.add(entry.domain);
+		}
+	}
+	return [...inferred];
+}
+
 /**
  * Activates the domains' tools and unlocks at most Top 2-3 matching skills (hard cap 3) on the branch.
  * Permission checks stay in `tool_call`; activation only makes a tool visible.
@@ -202,6 +236,18 @@ export function expandDomains(
 	options: { query?: string; maxSkills?: number; explicitSkills?: readonly string[] } = {},
 ): ExpandedRecord {
 	const wanted = new Set(domains);
+	const rankedSkills = options.explicitSkills?.length
+		? []
+		: rankSkills(entries, {
+				domains: [...wanted],
+				query: options.query,
+				maxSkills: options.maxSkills,
+			});
+	if (wanted.size === 0 && options.query?.trim()) {
+		for (const domain of inferQueryDomains(entries, options.query, rankedSkills)) {
+			wanted.add(domain);
+		}
+	}
 	const active = pi.getActiveTools();
 	const tools = wanted.size
 		? entries
@@ -218,11 +264,7 @@ export function expandDomains(
 	if (activated.length) pi.setActiveTools([...active, ...activated]);
 	const selectedSkills = options.explicitSkills?.length
 		? [...new Set(options.explicitSkills)]
-		: rankSkills(entries, {
-				domains: [...wanted],
-				query: options.query,
-				maxSkills: options.maxSkills,
-			}).map((entry) => entry.name);
+		: rankedSkills.map((entry) => entry.name);
 	const record: ExpandedRecord = {
 		v: 1,
 		action: "load",

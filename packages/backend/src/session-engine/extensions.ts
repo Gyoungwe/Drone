@@ -34,6 +34,7 @@ import { canonicalProjectId } from "../project-id";
 import type { AskGate } from "../session/ask-gate";
 import type { ContextInjections } from "../session/context-injections";
 import type { SessionTraces } from "../session/traces";
+import { disableThinkingOptions } from "../settings/provider-probe-error";
 import { createAntigravityAcpExtensionFactory } from "./antigravity-acp";
 import { loadDurableMemoryBlock } from "./harness/durable-memory-block";
 import { makeMemoryExtension, SUMMARY_SYSTEM_PROMPT } from "./harness/memory";
@@ -169,6 +170,34 @@ export function createHostEventBus(
 	return bus;
 }
 
+function createMemorySummarizer(
+	deps: SessionExtensionDependencies,
+	preferencesLoaded: Promise<string | undefined> | undefined,
+) {
+	return async (transcript: string, model: unknown): Promise<string> => {
+		if (!model) return "";
+		await preferencesLoaded;
+		const runtime = await deps.getModelRuntime();
+		const targetModel =
+			(await summaryModel(runtime, deps.getSummaryModel)) ??
+			(model as Parameters<ModelRuntime["completeSimple"]>[0]);
+		const response = await runtime.completeSimple(
+			targetModel,
+			{
+				systemPrompt: SUMMARY_SYSTEM_PROMPT,
+				messages: [{ role: "user", content: transcript, timestamp: Date.now() }],
+			},
+			{ maxTokens: 500, maxRetries: 1, ...disableThinkingOptions(targetModel) },
+		);
+		if (response.stopReason === "error" || response.stopReason === "aborted") return "";
+		return (response.content as Array<{ type: string; text?: string }>)
+			.filter((part) => part.type === "text")
+			.map((part) => part.text ?? "")
+			.join("\n")
+			.trim();
+	};
+}
+
 /** Build the inline extensions attached to a project session. */
 export function buildSessionExtensionFactories(
 	deps: SessionExtensionDependencies,
@@ -223,26 +252,7 @@ export function buildSessionExtensionFactories(
 								loadDurableMemoryBlock({ piCore, cwd, allowedLayers, botId: "main" }),
 						}
 					: {}),
-				summarize: async (transcript, model) => {
-					if (!model) return "";
-					await preferencesLoaded;
-					const runtime = await deps.getModelRuntime();
-					const response = await runtime.completeSimple(
-						(await summaryModel(runtime, deps.getSummaryModel)) ??
-							(model as Parameters<ModelRuntime["completeSimple"]>[0]),
-						{
-							systemPrompt: SUMMARY_SYSTEM_PROMPT,
-							messages: [{ role: "user", content: transcript, timestamp: Date.now() }],
-						},
-						{ maxTokens: 500, maxRetries: 1 },
-					);
-					if (response.stopReason === "error" || response.stopReason === "aborted") return "";
-					return (response.content as Array<{ type: string; text?: string }>)
-						.filter((part) => part.type === "text")
-						.map((part) => part.text ?? "")
-						.join("\n")
-						.trim();
-				},
+				summarize: createMemorySummarizer(deps, preferencesLoaded),
 			}),
 		);
 	}

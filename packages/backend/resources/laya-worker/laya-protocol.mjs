@@ -17,7 +17,7 @@ export const RERANK_RELEVANT_QUESTION = Object.freeze({
 });
 
 const RERANK_SLOT_KEY_RE = /^c\d+$/;
-const CANDIDATE_LINE_RE = /^(c\d+)\[([^\]]+)\]:\s*(.*)$/;
+const CANDIDATE_LINE_RE = /^(c\d+)\[(.+?)\]:\s*(.*)$/;
 
 export function round4(x) {
 	return Math.round(x * 1e4) / 1e4;

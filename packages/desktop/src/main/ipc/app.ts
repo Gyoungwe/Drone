@@ -4,16 +4,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { setReplyLanguage } from "@drone/backend";
 import type { HostFileAction, SavedTabs, UiState } from "@drone/shared";
 import { AppContract, isLocalResourceTarget } from "@drone/shared";
-import {
-	app,
-	BrowserWindow,
-	ClipboardItem,
-	clipboard,
-	dialog,
-	nativeImage,
-	nativeTheme,
-	shell,
-} from "electron";
+import { app, ClipboardItem, clipboard, dialog, nativeImage, nativeTheme, shell } from "electron";
 import desktopPackage from "../../../package.json";
 import { applyAttentionBadge } from "../attention-badge";
 import { pickBackgroundImage } from "../background";
@@ -44,6 +35,7 @@ import { previewSkillUrl } from "../skill-repository-sources";
 import { loadTabs, saveTabs } from "../tabs";
 import { loadUiState, saveUiState } from "../ui-state";
 import { checkForUpdates, downloadUpdate, installUpdate } from "../updater";
+import { getAppWindows } from "../window";
 import { bindContract, type ContractImplementation } from "./bind-contract";
 import { assertMainFrame } from "./caller-guard";
 import { materializeSaveContent } from "./save-content";
@@ -215,7 +207,7 @@ export function registerAppIpc(): void {
 				{
 					platform: process.platform,
 					setBadgeCount: (n) => app.setBadgeCount(n),
-					window: BrowserWindow.getAllWindows()[0] ?? null,
+					window: getAppWindows()[0] ?? null,
 					imageFromDataUrl: (url) => nativeImage.createFromDataURL(url),
 				},
 				count,
@@ -234,7 +226,7 @@ export function registerAppIpc(): void {
 					trashItem: (path) => shell.trashItem(path),
 					showSaveDialog: async (name) => {
 						const defaultPath = join(currentDesktopPrefs().downloadDir ?? app.getPath("downloads"), name);
-						const window = BrowserWindow.getAllWindows()[0];
+						const window = getAppWindows()[0];
 						const result = window
 							? await dialog.showSaveDialog(window, { defaultPath })
 							: await dialog.showSaveDialog({ defaultPath });
@@ -264,7 +256,7 @@ export function registerAppIpc(): void {
 			if (state.desktop) applyDesktopPrefs(state.desktop, electronDesktopHost, app.isPackaged);
 			return saveUiState(state as Partial<UiState>);
 		},
-		pickBackgroundImage: () => pickBackgroundImage(BrowserWindow.getAllWindows()[0]),
+		pickBackgroundImage: () => pickBackgroundImage(getAppWindows()[0]),
 		checkForUpdates: () => checkForUpdates(),
 		downloadUpdate: () => downloadUpdate(),
 		installUpdate: () => installUpdate(),
@@ -279,7 +271,7 @@ export function registerAppIpc(): void {
 		updateSkillRepository: (id) => updateSkillRepository(id),
 		removeSkillRepository: (id) => removeSkillRepository(id),
 		saveFileDialog: async (defaultName, content) => {
-			const window = BrowserWindow.getAllWindows()[0];
+			const window = getAppWindows()[0];
 			const options: Electron.SaveDialogOptions = {
 				defaultPath: defaultName,
 				filters: [{ name: "All Files", extensions: ["*"] }],
@@ -295,7 +287,7 @@ export function registerAppIpc(): void {
 		},
 		pickPath: async (...args) => {
 			const [kind, defaultPath] = args;
-			const window = BrowserWindow.getAllWindows()[0];
+			const window = getAppWindows()[0];
 			const options: Electron.OpenDialogOptions = {
 				properties: kind === "directory" ? ["openDirectory"] : ["openFile"],
 				...(defaultPath ? { defaultPath } : {}),
@@ -306,7 +298,7 @@ export function registerAppIpc(): void {
 			return result.canceled ? null : (result.filePaths[0] ?? null);
 		},
 		pickDirectory: async () => {
-			const window = BrowserWindow.getAllWindows()[0];
+			const window = getAppWindows()[0];
 			const result = window
 				? await dialog.showOpenDialog(window, { properties: ["openDirectory", "createDirectory"] })
 				: await dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory"] });

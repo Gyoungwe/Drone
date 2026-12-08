@@ -7,10 +7,16 @@ import {
 	type ContextSegmentText,
 	type ImageInput,
 } from "@drone/shared";
-import { estTokens, IMAGE_FULL_TOKENS } from "@gyoungwe/drone-harness/evaporation";
+import { IMAGE_FULL_TOKENS } from "@gyoungwe/drone-harness/evaporation";
 import { redactRecall } from "@gyoungwe/drone-harness/recall";
 import type { ContextInjections } from "./context-injections";
-import { conversationSegments, fixedSegments, type RawSegment, type ToolSource } from "./context-segments";
+import {
+	conversationSegments,
+	estimateSegmentTokens,
+	fixedSegments,
+	type RawSegment,
+	type ToolSource,
+} from "./context-segments";
 
 /** 读上下文构成要用到的会话面（Pi AgentSession 的只读子集）。 */
 export interface BreakdownSession {
@@ -165,7 +171,7 @@ export class ContextBreakdownReader {
 		const text = raw.text();
 		const images = raw.images?.().length ?? 0;
 		return {
-			tokens: estTokens(text) + images * IMAGE_FULL_TOKENS,
+			tokens: estimateSegmentTokens(text) + images * IMAGE_FULL_TOKENS,
 			label: raw.kind === "file" ? raw.label : clip(raw.label || text),
 			images,
 		};

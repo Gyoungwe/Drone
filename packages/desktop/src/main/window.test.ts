@@ -80,11 +80,15 @@ vi.mock("electron", () => ({
 }));
 
 import {
+	applyChromeTheme,
 	computeInitialWindowSize,
 	createWindow,
+	getAppWindows,
 	isAllowedAppNavigation,
 	isAllowedExternalUrl,
 	isAllowedSubframeRedirect,
+	isHelperWindow,
+	markHelperWindow,
 } from "./window";
 
 describe("isAllowedExternalUrl", () => {
@@ -310,5 +314,22 @@ describe("computeInitialWindowSize and createWindow workArea adaptation", () => 
 		mocks.getPrimaryDisplay.mockReturnValue({ workArea: { x: 0, y: 25, width: 1280, height: 740 } });
 		createWindow("light", true);
 		expect(mocks.getLastWindowOptions()).toMatchObject({ width: 1101, height: 636 });
+	});
+});
+
+describe("helper window isolation (getAppWindows / applyChromeTheme)", () => {
+	it("excludes marked hidden helper windows from getAppWindows and applyChromeTheme", () => {
+		const mainWin = new mocks.MockBrowserWindow();
+		const hiddenPdfWin = new mocks.MockBrowserWindow();
+		markHelperWindow(hiddenPdfWin);
+		expect(isHelperWindow(hiddenPdfWin)).toBe(true);
+		expect(isHelperWindow(mainWin)).toBe(false);
+
+		mocks.MockBrowserWindow.getAllWindows.mockReturnValue([hiddenPdfWin, mainWin] as never);
+		expect(getAppWindows()).toEqual([mainWin]);
+
+		applyChromeTheme("dark");
+		expect(mainWin.setBackgroundColor).toHaveBeenCalledWith("#171717");
+		expect(hiddenPdfWin.setBackgroundColor).not.toHaveBeenCalled();
 	});
 });

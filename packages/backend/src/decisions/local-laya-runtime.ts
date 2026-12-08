@@ -3,7 +3,7 @@ import {
 	type DecisionModelConnectionResult,
 	type DecisionModelSettings,
 	type LocalLayaStatusView,
-	SAFE_JEV_MODEL_RE,
+	SAFE_DECISION_MODEL_RE,
 } from "@drone/shared";
 import { createLogger } from "../log";
 import { droneDir } from "../storage/drone-dir";
@@ -63,7 +63,7 @@ export interface LocalLayaRuntime extends LocalLayaInstallerPort {
 export function sanitizeLocalConnectionResult(
 	result: LocalLayaConnectionResult,
 ): DecisionModelConnectionResult {
-	const safeModels = result.availableModels?.filter((id) => SAFE_JEV_MODEL_RE.test(id));
+	const safeModels = result.availableModels?.filter((id) => SAFE_DECISION_MODEL_RE.test(id));
 	return {
 		ok: result.ok,
 		enabled: result.enabled,

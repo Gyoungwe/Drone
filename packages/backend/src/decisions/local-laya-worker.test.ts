@@ -349,3 +349,27 @@ describe("createLocalLayaRunner with mocked ORT session", () => {
 		await runner.close();
 	});
 });
+
+describe("P1-9: rerank candidate bracket parsing", () => {
+	it("parses rerank candidates whose IDs or titles contain nested square brackets", async () => {
+		const { parseRerankCandidates } = await loadProtocol();
+		const text = [
+			"c0[Notes/Foo[v2].md]: DESeq2 protocol with [batch]: cohort-A",
+			"c1[Experiments/Run[1][final].md]: QC summary for replicate [3]",
+			"c2[plain.md]: simple summary",
+		].join("\n");
+		const parsed = parseRerankCandidates(text);
+		expect(parsed.get("c0")).toEqual({
+			title: "Notes/Foo[v2].md",
+			summary: "DESeq2 protocol with [batch]: cohort-A",
+		});
+		expect(parsed.get("c1")).toEqual({
+			title: "Experiments/Run[1][final].md",
+			summary: "QC summary for replicate [3]",
+		});
+		expect(parsed.get("c2")).toEqual({
+			title: "plain.md",
+			summary: "simple summary",
+		});
+	});
+});

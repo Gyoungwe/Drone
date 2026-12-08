@@ -6,6 +6,21 @@ import { BrowserWindow, nativeTheme, screen, shell } from "electron";
 const MAIN_DIR = import.meta.dirname;
 const ALLOWED_EXTERNAL_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
 const ALLOWED_SUBFRAME_REDIRECT_PROTOCOLS = new Set(["http:", "https:", "drone-html:"]);
+const helperWindows = new WeakSet<object>();
+
+/** 标记内部隐藏辅助窗口（如 PDF 离屏渲染窗），避免混入主窗口事件广播、主题同步、Dock 激活与托盘唤出。 */
+export function markHelperWindow(win: object): void {
+	helperWindows.add(win);
+}
+
+export function isHelperWindow(win: object): boolean {
+	return helperWindows.has(win);
+}
+
+/** 返回所有用户可见/主界面应用窗口（排除内部隐藏辅助窗口）。 */
+export function getAppWindows(): BrowserWindow[] {
+	return BrowserWindow.getAllWindows().filter((win) => !helperWindows.has(win));
+}
 
 function hasAsciiControlChars(value: string): boolean {
 	for (let i = 0; i < value.length; i += 1) {
@@ -94,7 +109,7 @@ function titleBarOverlay(theme: "dark" | "light"): Electron.TitleBarOverlay {
 /** 主题切换后同步窗口底色与 Windows 窗口按钮覆盖层（macOS 红绿灯由系统绘制，无需处理） */
 export function applyChromeTheme(mode: ThemeMode): void {
 	const resolved = resolveTheme(mode);
-	for (const win of BrowserWindow.getAllWindows()) {
+	for (const win of getAppWindows()) {
 		win.setBackgroundColor(windowBackground(resolved));
 		if (process.platform === "win32") win.setTitleBarOverlay(titleBarOverlay(resolved));
 	}

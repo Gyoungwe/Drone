@@ -7,13 +7,14 @@ interface BotDispatchRoute {
 const DOMAIN_TO_BOT_ROUTE: Readonly<Record<string, BotDispatchRoute>> = {
 	"literature-web": { botId: "literature", playbook: "literature-quick-check" },
 	"knowledge-base": { botId: "knowledge", playbook: "knowledge-search-check" },
-	genomics: { botId: "analysis", playbook: "differential-expression" },
+	"single-cell-omics": { botId: "analysis", playbook: "differential-expression" },
+	genomics: { botId: "analysis", playbook: "evidence-flywheel" },
 	"writing-review": { botId: "review", playbook: "result-review" },
 };
 
-export const AVAILABLE_BOT_ROUTES = Object.values(DOMAIN_TO_BOT_ROUTE)
-	.map((r) => `${r.botId}/${r.playbook}`)
-	.join(", ");
+export const AVAILABLE_BOT_ROUTES = [
+	...new Set(Object.values(DOMAIN_TO_BOT_ROUTE).map((r) => `${r.botId}/${r.playbook}`)),
+].join(", ");
 
 /** Maps routed capability domain IDs to a canonical `botId/playbook` route string, or `"none"`. */
 export function domainToBotRoute(domains: readonly string[]): string {

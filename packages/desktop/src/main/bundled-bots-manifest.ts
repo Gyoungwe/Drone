@@ -30,6 +30,6 @@ export const BUNDLED_BOT_DIGESTS: Readonly<Record<string, string>> = {
 	"playbooks/main-deliver/SKILL.md": "88d58f6bdc1f8762792970308ce692543f92e329369197b56533929dd57267ac",
 	"playbooks/rebuttal-response-loop/SKILL.md":
 		"9fada5b0fea504df93be3cf8544e3dbf397f3cadd0b1c74d92edabef50560249",
-	"playbooks/result-review/SKILL.md": "3da2aa4af6e6edabe7926b3563116ac82d304df2d6f91be2db0eaaeedbd6ea17",
+	"playbooks/result-review/SKILL.md": "6d352f7d5b4b49b91d0dd464a1497e7fad95e7e8a6b77c9406153bd21bf04f12",
 	"review.md": "0b46c7f08f32620dc9c0f040793d050d64e8eb1969c6a026ee0b8f3a725842ca",
 };

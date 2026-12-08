@@ -141,6 +141,8 @@ export interface BackendOptions extends SessionServiceOptions {
 	inquiryProjectId?: string;
 	/** Existing v0.19.0 ledger mounted read-only while project ledgers are enabled. */
 	legacyInquiryDir?: string;
+	renderPdfPages?: import("./extensions/pdf-render-bridge").PdfPageRenderer;
+	pdfAllowedRoots?: (sessionCwd: string) => readonly string[];
 }
 
 export function resolveWaitCwd(projectDir: string | undefined, fallback: string): string {
@@ -196,6 +198,11 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 				})),
 	});
 	sessions.harness.setDecisionModel(sessions.decisionModel);
+	if (options.renderPdfPages)
+		sessions.harness.setPdfRender({
+			renderPdfPages: options.renderPdfPages,
+			allowedRoots: options.pdfAllowedRoots,
+		});
 	const defaultProjectId = canonicalProjectId(
 		options.inquiryProjectId ?? options.defaultCwd ?? process.cwd(),
 	);

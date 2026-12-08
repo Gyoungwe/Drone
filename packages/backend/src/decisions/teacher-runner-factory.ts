@@ -3,8 +3,9 @@ import type {
 	OneShotTextRequest,
 	OneShotTextResult,
 } from "../session-engine/one-shot-text";
-import { resolveDefaultMainModel, runOneShotText } from "../session-engine/one-shot-text";
+import { resolveDefaultMainModel } from "../session-engine/one-shot-text";
 import type { ModelRuntime } from "../session-engine/sdk";
+import { disableThinkingOptions, type ThinkingModelLike } from "../settings/provider-probe-error";
 import { TEACHER_MAX_TOKENS, type TeacherModelRunner } from "./teacher-judge";
 
 export const DEFAULT_TEACHER_TIMEOUT_MS = 10_000;
@@ -28,15 +29,69 @@ const TEACHER_SYSTEM_PROMPT =
 	"You are a concise structured decision judge. Output ONLY valid compact JSON matching the requested schema.";
 
 /**
+ * Executes a bounded one-shot completion with thinking explicitly disabled so short `<=128` token
+ * teacher calls never burn their entire output budget inside `<think>` blocks.
+ */
+async function runTeacherOneShot(
+	runtime: Pick<ModelRuntime, "completeSimple">,
+	req: OneShotTextRequest,
+): Promise<OneShotTextResult | undefined> {
+	if (!req.model?.provider || !req.model?.id) return undefined;
+	const timeoutMs = Number.isFinite(req.timeoutMs) ? Math.max(1, Math.floor(req.timeoutMs)) : 10_000;
+	const controller = new AbortController();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const deadline = new Promise<undefined>((resolve) => {
+		timer = setTimeout(() => {
+			controller.abort();
+			resolve(undefined);
+		}, timeoutMs);
+	});
+	const completion = Promise.resolve()
+		.then(() =>
+			runtime.completeSimple(
+				req.model,
+				{
+					...(req.systemPrompt ? { systemPrompt: req.systemPrompt } : {}),
+					messages: [{ role: "user", content: req.prompt, timestamp: Date.now() }],
+				},
+				{
+					maxTokens: req.maxTokens,
+					maxRetries: 0,
+					signal: controller.signal,
+					timeoutMs,
+					...disableThinkingOptions(req.model as ThinkingModelLike),
+				},
+			),
+		)
+		.catch(() => undefined);
+	try {
+		const response = await Promise.race([completion, deadline]);
+		if (!response || controller.signal.aborted) return undefined;
+		if (response.stopReason === "error" || response.stopReason === "aborted") return undefined;
+		if (!Array.isArray(response.content)) return undefined;
+		const text = response.content
+			.flatMap((part) => (part.type === "text" ? [part.text] : []))
+			.join("\n")
+			.trim();
+		if (!text) return undefined;
+		return { model: `${req.model.provider}/${req.model.id}`, text };
+	} catch {
+		return undefined;
+	} finally {
+		if (timer) clearTimeout(timer);
+	}
+}
+
+/**
  * Builds an async, non-blocking production TeacherModelRunner that reuses the active or default
- * configured main model, enforces `maxTokens <= 128` and an independent timeout, preserves the
- * exact `provider/model-id` for fail-closed `classifyLicenseTier`, and silently returns `undefined`
- * on any unavailability or error.
+ * configured main model, enforces `maxTokens <= 128` and an independent timeout, explicitly
+ * disables thinking/reasoning, preserves the exact `provider/model-id` for fail-closed
+ * `classifyLicenseTier`, and silently returns `undefined` on any unavailability or error.
  */
 export function createTeacherRunner(deps: TeacherRunnerFactoryDeps): TeacherModelRunner {
 	const timeoutMs = deps.timeoutMs ?? DEFAULT_TEACHER_TIMEOUT_MS;
 	const resolveDefault = deps.resolveDefaultModel ?? ((runtime) => resolveDefaultMainModel(runtime));
-	const execute = deps.runOneShot ?? runOneShotText;
+	const execute = deps.runOneShot ?? runTeacherOneShot;
 
 	return async ({ prompt, maxTokens }) => {
 		try {

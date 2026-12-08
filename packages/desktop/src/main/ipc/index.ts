@@ -14,10 +14,10 @@ import {
 	SessionsContract,
 	SettingsContract,
 } from "@drone/shared";
-import { BrowserWindow } from "electron";
 import { broadcastToMobileGateway } from "../mobile-gateway/bootstrap";
 import { onResearchSkillUpdateState, setResearchSkillReloadHandler } from "../research-skill-updater";
 import { onUpdateState } from "../updater";
+import { getAppWindows } from "../window";
 import { registerAppIpc } from "./app";
 import { registerBackgroundJobsIpc } from "./background-jobs";
 import { registerBotsIpc } from "./bots";
@@ -41,7 +41,7 @@ import { registerSubagentsIpc } from "./subagents";
 
 /** 向 renderer 推事件（backend 事件转发 + 更新状态共用） */
 export function sendToRenderer(channel: string, payload: unknown): void {
-	const window = BrowserWindow.getAllWindows()[0];
+	const window = getAppWindows()[0];
 	if (window && !window.isDestroyed()) {
 		window.webContents.send(channel, payload);
 	}
