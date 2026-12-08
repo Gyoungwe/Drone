@@ -1,4 +1,4 @@
-import type { useT } from "../../i18n";
+import { decisionFallbackReasonLabel, type useT } from "../../i18n";
 import { MetaTag } from "../primitives";
 import type { ContextStepMeta } from "./process-context-steps";
 import "./recall-step-detail.css";
@@ -8,9 +8,22 @@ type KnowledgeRecallMeta = Extract<ContextStepMeta, { type: "knowledgeRecall" }>
 
 const pct = (value?: number) => (value !== undefined ? ` ${Math.round(value * 100)}%` : "");
 
+function gateStateText(on: boolean, conf: number | undefined, isFallback: boolean, t: T): string {
+	if (!isFallback) {
+		const state = t(on ? "message.v2.contextRecall.gateOn" : "message.v2.contextRecall.gateOff");
+		return `${state}${pct(conf)}`;
+	}
+	const fallbackState = t(
+		on ? "message.v2.contextRecall.gateFallbackOn" : "message.v2.contextRecall.gateFallbackOff",
+	);
+	if (conf === undefined) return fallbackState;
+	return `${fallbackState}${t("message.v2.contextRecall.gateFallbackRaw", { pct: Math.round(conf * 100) })}`;
+}
+
 /** 展开态召回门控与精排细节（复用 MetaTag 展示精排保留的文档标题）。 */
 export function RecallStepDetail({ meta, t }: { meta: KnowledgeRecallMeta; t: T }) {
 	const { recallGate, recallRerank } = meta;
+	const isGateFallback = Boolean(recallGate?.fallbackReason);
 	const gateItems = recallGate
 		? [
 				{
@@ -41,15 +54,15 @@ export function RecallStepDetail({ meta, t }: { meta: KnowledgeRecallMeta; t: T 
 						<span className="v2-step-detail-label">{t("message.v2.contextRecall.gateLabel")}</span>
 						{gateItems.map((item) => (
 							<span key={item.key} className={`v2-recall-gate-item tabular-nums${item.on ? " is-on" : ""}`}>
-								{item.label} ·{" "}
-								{t(item.on ? "message.v2.contextRecall.gateOn" : "message.v2.contextRecall.gateOff")}
-								{pct(item.conf)}
+								{item.label} · {gateStateText(item.on, item.conf, isGateFallback, t)}
 							</span>
 						))}
 					</div>
 					{recallGate.fallbackReason && (
 						<span className="v2-recall-fallback">
-							{t("message.v2.contextRecall.gateFallback", { reason: recallGate.fallbackReason })}
+							{t("message.v2.contextRecall.gateFallback", {
+								reason: decisionFallbackReasonLabel(recallGate.fallbackReason, t),
+							})}
 						</span>
 					)}
 				</div>
@@ -80,7 +93,9 @@ export function RecallStepDetail({ meta, t }: { meta: KnowledgeRecallMeta; t: T 
 					)}
 					{recallRerank.fallbackReason && (
 						<span className="v2-recall-fallback">
-							{t("message.v2.contextRecall.rerankFallback", { reason: recallRerank.fallbackReason })}
+							{t("message.v2.contextRecall.rerankFallback", {
+								reason: decisionFallbackReasonLabel(recallRerank.fallbackReason, t),
+							})}
 						</span>
 					)}
 				</div>

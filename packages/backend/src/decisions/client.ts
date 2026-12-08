@@ -82,7 +82,7 @@ function normalizeScoreValue(
 	if (typeof rawScore !== "number" || !Number.isFinite(rawScore) || rawScore < 0) return undefined;
 	const maxLevel = Math.max(1, question.criteria.length - 1);
 	if (rawScore > maxLevel) return undefined;
-	const normalized = hasLegendScale || rawScore > 1 ? rawScore / maxLevel : rawScore;
+	const normalized = hasLegendScale ? rawScore / maxLevel : rawScore;
 	return unit(normalized) ? normalized : undefined;
 }
 

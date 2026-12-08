@@ -127,3 +127,25 @@ export function useT() {
 		[language, loadedRevision],
 	);
 }
+
+const DECISION_FALLBACK_KEYS: Readonly<Record<string, MessageKey>> = {
+	"low-confidence": "decisionFallback.lowConfidence",
+	malformed: "decisionFallback.malformed",
+	timeout: "decisionFallback.timeout",
+	"http-error": "decisionFallback.httpError",
+	network: "decisionFallback.network",
+	"circuit-open": "decisionFallback.circuitOpen",
+	disabled: "decisionFallback.disabled",
+	"no-key": "decisionFallback.noKey",
+	"local-not-installed": "decisionFallback.localNotInstalled",
+	aborted: "decisionFallback.aborted",
+};
+
+/** 将决策回退原因码映射为当前语言的可读文案；未知原因码安全回落原串。 */
+export function decisionFallbackReasonLabel(
+	reason: string,
+	t: (key: MessageKey, params?: Record<string, string | number>) => string,
+): string {
+	const key = DECISION_FALLBACK_KEYS[reason];
+	return key ? t(key) : reason;
+}

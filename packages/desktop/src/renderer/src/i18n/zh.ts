@@ -33,6 +33,18 @@ export const zh = {
 		delete: "删除",
 		close: "关闭",
 	},
+	decisionFallback: {
+		lowConfidence: "置信度不足",
+		malformed: "响应异常",
+		timeout: "请求超时",
+		httpError: "接口异常",
+		network: "网络异常",
+		circuitOpen: "熔断保护",
+		disabled: "未启用",
+		noKey: "未配置密钥",
+		localNotInstalled: "本地模型未安装",
+		aborted: "已取消",
+	},
 	skillsCatalog: zhSkillsCatalog,
 	ask: zhAsk,
 	appError: {

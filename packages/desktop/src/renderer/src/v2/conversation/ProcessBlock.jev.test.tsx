@@ -214,3 +214,64 @@ describe("ProcessBlock — local Laya route & recallGate/recallRerank", () => {
 		expect(screen.getByTestId("v2-recall-rerank-titles").textContent).toContain("Lin2026-LiverAtlas.md");
 	});
 });
+
+const RECALL_FALLBACK_MESSAGES = [
+	{
+		kind: "assistant" as const,
+		id: "laya-fallback-1",
+		text: "",
+		thinking: "",
+		tools: [],
+		timestamp: 1,
+		contextRecall: {
+			durableCount: 0,
+			observationCount: 0,
+			knowledgeCount: 0,
+			memoryTitles: [],
+			knowledgeItems: [],
+			engine: "laya-local" as const,
+			recallGate: {
+				needVault: false,
+				needSessionRecall: false,
+				needTemporal: false,
+				confidences: { needVault: 0.62, needSessionRecall: 0.51, needTemporal: 0.44 },
+				fallbackReason: "low-confidence",
+			},
+			recallRerank: { totalCandidates: 4, keptCount: 4, fallbackReason: "timeout" },
+		},
+	},
+];
+
+describe("ProcessBlock — recallGate/recallRerank fallback localization", () => {
+	it("localizes fallback reasons in zh/en and avoids misleading off-percentage on fallback", () => {
+		const grouped = groupProcessRows(
+			buildChatRows(
+				{ ...emptyTranscript(), agentActive: true, messages: RECALL_FALLBACK_MESSAGES },
+				"s1",
+				10,
+			),
+		);
+		const seg = grouped.find((r): r is ProcessSegment => r.kind === "process");
+		expect(seg).toBeTruthy();
+		if (!seg) return;
+		const run = deriveRun({ ...seg, working: true });
+		const { rerender } = render(<ProcessBlock run={run} />);
+
+		const step = screen.getByTestId("v2-process-step");
+		expect(step.textContent).toContain("门控回退（置信度不足）");
+		expect(step.textContent).toContain("精排回退（请求超时）");
+		fireEvent.click(step.querySelector("button.v2-step-head") as HTMLElement);
+		const detail = screen.getByTestId("v2-recall-step-detail");
+		expect(detail.textContent).toContain("知识库 · 默认关闭 / 原始 62%");
+		expect(detail.textContent).not.toContain("知识库 · 关闭 62%");
+		expect(detail.textContent).toContain("门控回退（置信度不足）");
+		expect(detail.textContent).toContain("精排回退（请求超时）");
+
+		useI18nStore.setState({ language: "en" });
+		rerender(<ProcessBlock run={run} />);
+		expect(step.textContent).toContain("Gate fallback (low confidence)");
+		expect(step.textContent).toContain("Rerank fallback (timed out)");
+		expect(detail.textContent).toContain("Vault · Default off / raw 62%");
+		expect(detail.textContent).not.toContain("Vault · Off 62%");
+	});
+});

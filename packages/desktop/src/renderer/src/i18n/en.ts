@@ -34,6 +34,18 @@ export const en: Messages = {
 		delete: "Delete",
 		close: "Close",
 	},
+	decisionFallback: {
+		lowConfidence: "low confidence",
+		malformed: "malformed response",
+		timeout: "timed out",
+		httpError: "HTTP error",
+		network: "network error",
+		circuitOpen: "circuit breaker open",
+		disabled: "disabled",
+		noKey: "missing API key",
+		localNotInstalled: "local engine not installed",
+		aborted: "aborted",
+	},
 	skillsCatalog: enSkillsCatalog,
 	ask: enAsk,
 	appError: {

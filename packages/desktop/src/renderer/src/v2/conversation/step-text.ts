@@ -1,5 +1,5 @@
 import type { MilestoneLabel } from "../../components/shell/splash/draw-milestones";
-import type { useT } from "../../i18n";
+import { decisionFallbackReasonLabel, type useT } from "../../i18n";
 import { type ContextStepMeta, domainLabel } from "./process-context-steps";
 import type { ProcessStep, RunModel, RunState } from "./process-model";
 
@@ -23,7 +23,11 @@ function formatKnowledgeRecallTitle(meta: KnowledgeRecallMeta, t: T): string {
 	if (recallGate) {
 		parts.push(t("message.v2.contextRecall.gateLabel"));
 		if (recallGate.fallbackReason) {
-			parts.push(t("message.v2.contextRecall.gateFallback", { reason: recallGate.fallbackReason }));
+			parts.push(
+				t("message.v2.contextRecall.gateFallback", {
+					reason: decisionFallbackReasonLabel(recallGate.fallbackReason, t),
+				}),
+			);
 		} else {
 			const gates: string[] = [];
 			const addGate = (on: boolean, key: "gateVault" | "gateSession" | "gateTemporal", conf?: number) => {
@@ -40,7 +44,9 @@ function formatKnowledgeRecallTitle(meta: KnowledgeRecallMeta, t: T): string {
 	if (recallRerank) {
 		parts.push(
 			recallRerank.fallbackReason
-				? t("message.v2.contextRecall.rerankFallback", { reason: recallRerank.fallbackReason })
+				? t("message.v2.contextRecall.rerankFallback", {
+						reason: decisionFallbackReasonLabel(recallRerank.fallbackReason, t),
+					})
 				: t("message.v2.contextRecall.rerankKept", {
 						kept: recallRerank.keptCount,
 						total: recallRerank.totalCandidates,

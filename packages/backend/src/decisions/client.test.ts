@@ -54,11 +54,34 @@ describe("local Laya and direct readVerdicts score normalization", () => {
 		if (local.ok) expect(local.verdicts.worth?.value).toBeCloseTo(0.5986, 4);
 	});
 
-	it("normalizes direct readVerdicts scores in (1, maxLevel] and rejects out-of-range scores", () => {
-		const mid = readVerdicts(SCREENING, { worth: { type: "score", score: 1.37, confidence: 0.65 } });
-		expect(mid?.worth?.value).toBeCloseTo(0.685, 4);
+	it("rejects out-of-unit (>1) scores without legend as malformed while normalizing with legend", async () => {
+		const withoutLegend = await askWithMock("http://127.0.0.1:43210/v1", "drone-laya-zh-en-v1", {
+			id: "laya-bad",
+			model: "drone-laya-zh-en-v1",
+			answers: { worth: { type: "score", score: 1.5, confidence: 0.8 } },
+		});
+		expect(withoutLegend).toMatchObject({ ok: false, reason: "malformed" });
+
+		const withLegend = await askWithMock("https://api.typesafe.ai/v1/", "jev-preview", {
+			model: "jev-1.14.0",
+			answers: { worth: { type: "score", score: 1.5, confidence: 0.8, legend: LEGEND } },
+		});
+		expect(withLegend.ok).toBe(true);
+		if (withLegend.ok) expect(withLegend.verdicts.worth?.value).toBeCloseTo(0.75, 4);
+	});
+
+	it("normalizes direct readVerdicts scores only when legend is declared and rejects out-of-range scores", () => {
 		expect(
-			readVerdicts(SCREENING, { worth: { type: "score", score: 2.5, confidence: 0.8 } }),
+			readVerdicts(SCREENING, { worth: { type: "score", score: 1.5, confidence: 0.65 } }),
+		).toBeUndefined();
+		const withLegend = readVerdicts(
+			SCREENING,
+			{ worth: { type: "score", score: 1.5, confidence: 0.65 } },
+			new Set(["worth"]),
+		);
+		expect(withLegend?.worth?.value).toBeCloseTo(0.75, 4);
+		expect(
+			readVerdicts(SCREENING, { worth: { type: "score", score: 2.5, confidence: 0.8 } }, new Set(["worth"])),
 		).toBeUndefined();
 		expect(
 			readVerdicts(SCREENING, { worth: { type: "score", score: -0.1, confidence: 0.8 } }),

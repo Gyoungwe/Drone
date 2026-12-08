@@ -2,7 +2,7 @@ import type { BotSummary, RoutineScreeningInfo } from "@drone/shared";
 import { HandoffCard } from "../../components/bots/HandoffCard";
 import { useHandoff } from "../../components/bots/use-handoff";
 import { EditorialModal } from "../../components/ui/EditorialModal";
-import { useT } from "../../i18n";
+import { decisionFallbackReasonLabel, useT } from "../../i18n";
 import { StatusChip, V2Button } from "../primitives";
 import { BotMark, SectionLabel, StatusTag } from "./ScheduleParts";
 import { duration, type HistoryRow, shortWhen } from "./schedule-model";
@@ -18,7 +18,9 @@ function screeningEngineLabel(engine: RoutineScreeningInfo["engine"], t: T): str
 function ScreeningLine({ screening, t }: { screening: RoutineScreeningInfo; t: T }) {
 	const engine = screeningEngineLabel(screening.engine, t);
 	if (screening.source === "fallback") {
-		const reason = screening.fallbackReason || t("schedule.v2.screening.fallbackUnknown");
+		const reason = screening.fallbackReason
+			? decisionFallbackReasonLabel(screening.fallbackReason, t)
+			: t("schedule.v2.screening.fallbackUnknown");
 		return (
 			<div className="v2-sch-screening" data-testid="v2-schedule-screening">
 				<StatusChip tone="warn">{t("schedule.v2.screening.fallback", { engine, reason })}</StatusChip>
