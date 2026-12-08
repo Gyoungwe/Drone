@@ -131,6 +131,13 @@ export const zhMobileV2 = {
 		reconnectingDesktop: "正在重新连接桌面端…",
 		deviceRevoked: "该设备已被桌面端移除，请重新扫码配对",
 		offlineRemembered: "已记住设备 · 暂时无法连接桌面端，待桌面启动后点击重连即可，无需重新配对",
+		manualTitle: "手动配对或粘贴配对链接",
+		manualOriginLabel: "桌面端地址或完整配对链接",
+		manualOriginPlaceholder: "http://192.168.1.x:端口 或粘贴含 ?pair= 的完整链接",
+		manualOtpLabel: "6 位配对码（粘贴完整链接时可留空）",
+		manualOtpPlaceholder: "输入 6 位数字配对码",
+		manualSubmit: "连接桌面端",
+		manualInvalidInput: "请输入有效的桌面端地址（http/https）与配对码，或直接粘贴完整配对链接",
 	},
 	push: {
 		title: "任务完成推送",

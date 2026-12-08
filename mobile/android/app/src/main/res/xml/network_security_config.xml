@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Allow local LAN / hotspot / EasyTier gateway pairing alongside HTTPS/WSS -->
+    <!--
+        Android <domain> does not support CIDR ranges for dynamic private LAN IPv4 addresses
+        (192.168.x.x / 10.x.x.x / 172.16-31.x.x). Cleartext is retained for local LAN/hotspot
+        desktop gateway pairing, while HTTPS/WSS strictly trusts only system CAs (no user CAs),
+        android:allowBackup is disabled, and native credentials stay in Capacitor Preferences only.
+    -->
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />

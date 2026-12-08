@@ -9,11 +9,19 @@ interface UpdateStore {
 
 export const useUpdateStore = create<UpdateStore>()(() => ({ state: null }));
 
-let subscribed = false;
+let unsubUpdateEvent: (() => void) | null = null;
 
-/** 订阅 update:event → store（App 挂载时调用一次；StrictMode 双执行由模块级标志防重） */
-export function initUpdateStore(): void {
-	if (subscribed) return;
-	subscribed = true;
-	getPi().onUpdateEvent((state) => useUpdateStore.setState({ state }));
+/** 退订并复位自动更新事件监听（幂等，用于卸载或移动端重配切换 window.pi） */
+export function resetUpdateStore(): void {
+	const unsub = unsubUpdateEvent;
+	unsubUpdateEvent = null;
+	unsub?.();
+}
+
+/** 订阅 update:event → store（返回幂等退订函数） */
+export function initUpdateStore(): () => void {
+	if (!unsubUpdateEvent) {
+		unsubUpdateEvent = getPi().onUpdateEvent((state) => useUpdateStore.setState({ state }));
+	}
+	return resetUpdateStore;
 }

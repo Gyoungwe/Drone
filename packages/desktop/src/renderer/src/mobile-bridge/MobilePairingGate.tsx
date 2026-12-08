@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { App as CapacitorApp } from "@capacitor/app";
+import { Capacitor } from "@capacitor/core";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
 import { InlineBanner, StatusChip, V2Button } from "../v2/primitives";
 import {
@@ -13,6 +15,8 @@ import {
 	consumePairOtpFromUrl,
 	defaultGatewayOrigin,
 	exchangeOtpForCredentials,
+	parsePairingDeepLink,
+	parsePairingInput,
 	probeCookieSession,
 } from "./mobile-pairing-client";
 import { isMobileAuthError } from "./ws-ipc-transport";
@@ -67,8 +71,20 @@ function RememberedReconnectCard(props: {
 	);
 }
 
-function QrOnlyGuidanceCard(props: { busy: boolean; statusText: string | null }) {
+function QrOnlyGuidanceCard(props: {
+	busy: boolean;
+	statusText: string | null;
+	onManualPair: (originInput: string, otpInput: string) => void;
+}) {
 	const t = useT();
+	const [originInput, setOriginInput] = useState("");
+	const [otpInput, setOtpInput] = useState("");
+
+	const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+		event.preventDefault();
+		props.onManualPair(originInput, otpInput);
+	};
+
 	return (
 		<div className="v2-mpair-reconnect" data-testid="v2-mobile-qr-only-card">
 			<p className="v2-mpair-reconnect-hint">
@@ -79,6 +95,47 @@ function QrOnlyGuidanceCard(props: { busy: boolean; statusText: string | null })
 					{props.statusText}
 				</InlineBanner>
 			)}
+			<form className="v2-mpair-form" onSubmit={handleSubmit}>
+				<p className="v2-mpair-form-title">{t("mobileV2.pairing.manualTitle")}</p>
+				<label className="v2-mpair-field">
+					<span>{t("mobileV2.pairing.manualOriginLabel")}</span>
+					<input
+						type="text"
+						className="v2-mpair-input"
+						data-testid="v2-mobile-pair-origin"
+						placeholder={t("mobileV2.pairing.manualOriginPlaceholder")}
+						value={originInput}
+						disabled={props.busy}
+						autoCapitalize="none"
+						autoCorrect="off"
+						spellCheck={false}
+						onChange={(e) => setOriginInput(e.target.value)}
+					/>
+				</label>
+				<label className="v2-mpair-field">
+					<span>{t("mobileV2.pairing.manualOtpLabel")}</span>
+					<input
+						type="text"
+						inputMode="numeric"
+						autoComplete="one-time-code"
+						className="v2-mpair-input"
+						data-testid="v2-mobile-pair-otp"
+						placeholder={t("mobileV2.pairing.manualOtpPlaceholder")}
+						value={otpInput}
+						disabled={props.busy}
+						onChange={(e) => setOtpInput(e.target.value)}
+					/>
+				</label>
+				<V2Button
+					type="submit"
+					variant="primary"
+					size="touch"
+					disabled={props.busy || !originInput.trim()}
+					data-testid="v2-mobile-pair-submit"
+				>
+					{props.busy ? t("mobileV2.pairing.connectingDesktop") : t("mobileV2.pairing.manualSubmit")}
+				</V2Button>
+			</form>
 		</div>
 	);
 }
@@ -92,6 +149,14 @@ async function bootstrapMobilePairing(
 	if (urlOtp && origin) {
 		await completePairing(origin, urlOtp, detectMobileClientInfo().deviceName, true);
 		return true;
+	}
+	if (Capacitor.isNativePlatform()) {
+		const launch = await CapacitorApp.getLaunchUrl().catch(() => null);
+		const parsed = launch?.url ? parsePairingDeepLink(launch.url) : null;
+		if (parsed) {
+			await completePairing(parsed.origin, parsed.otp, detectMobileClientInfo().deviceName, true);
+			return true;
+		}
 	}
 	const saved = await loadMobileCredentials();
 	if (saved) return (await attemptSavedReconnect(saved)) === "connected";
@@ -162,17 +227,41 @@ function useMobilePairingBootstrap(
 		});
 	}, [attemptSavedReconnect, completePairing, setBusy]);
 
-	return { attemptSavedReconnect };
+	useEffect(() => {
+		if (!Capacitor.isNativePlatform()) return;
+		let disposed = false;
+		let removeListener: (() => void) | undefined;
+		void CapacitorApp.addListener("appUrlOpen", ({ url }) => {
+			const parsed = parsePairingDeepLink(url);
+			if (parsed) void completePairing(parsed.origin, parsed.otp, detectMobileClientInfo().deviceName, true);
+		})
+			.then((handle) => {
+				if (disposed) {
+					void handle.remove();
+					return;
+				}
+				removeListener = () => {
+					void handle.remove();
+				};
+			})
+			.catch(() => undefined);
+		return () => {
+			disposed = true;
+			removeListener?.();
+		};
+	}, [completePairing]);
+
+	return { attemptSavedReconnect, completePairing };
 }
 
-/** 移动端无 window.pi 时的配对门禁：仅保留扫码直连与已记住设备自动重连，网络波动不误删已记住凭据。 */
+/** 移动端无 window.pi 时的配对门禁：支持扫码直连、Deep Link、手动地址/配对码接入与已记住设备自动重连。 */
 export function MobilePairingGate({ initialNotice, onPaired }: MobilePairingGateProps) {
 	const t = useT();
 	const [rememberedOffline, setRememberedOffline] = useState<MobileCredentials | null>(null);
 	const [busy, setBusy] = useState(true);
 	const [statusText, setStatusText] = useState<string | null>(initialNotice ?? null);
 
-	const { attemptSavedReconnect } = useMobilePairingBootstrap(
+	const { attemptSavedReconnect, completePairing } = useMobilePairingBootstrap(
 		onPaired,
 		setBusy,
 		setStatusText,
@@ -190,8 +279,19 @@ export function MobilePairingGate({ initialNotice, onPaired }: MobilePairingGate
 	};
 
 	const handleSwitchPairing = () => {
-		setRememberedOffline(null);
-		setStatusText(null);
+		void clearMobileCredentials().finally(() => {
+			setRememberedOffline(null);
+			setStatusText(null);
+		});
+	};
+
+	const handleManualPair = (originInput: string, otpInput: string) => {
+		const parsed = parsePairingInput(originInput, otpInput);
+		if (!parsed) {
+			setStatusText(t("mobileV2.pairing.manualInvalidInput"));
+			return;
+		}
+		void completePairing(parsed.origin, parsed.otp, detectMobileClientInfo().deviceName, true);
 	};
 
 	return (
@@ -211,7 +311,7 @@ export function MobilePairingGate({ initialNotice, onPaired }: MobilePairingGate
 						onSwitchPairing={handleSwitchPairing}
 					/>
 				) : (
-					<QrOnlyGuidanceCard busy={busy} statusText={statusText} />
+					<QrOnlyGuidanceCard busy={busy} statusText={statusText} onManualPair={handleManualPair} />
 				)}
 			</section>
 		</main>

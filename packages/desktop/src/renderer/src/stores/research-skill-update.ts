@@ -24,10 +24,20 @@ export const useResearchSkillUpdateStore = create<ResearchSkillUpdateStore>()((s
 	update: (sourceId) => (sourceId ? getPi().updateResearchSkills(sourceId) : getPi().updateResearchSkills()),
 }));
 
-const subscription = { active: false };
+const subscription: { unsub: (() => void) | null } = { unsub: null };
 
-export function initResearchSkillUpdateStore(): void {
-	if (subscription.active) return;
-	subscription.active = true;
-	getPi().onResearchSkillUpdateEvent((state) => useResearchSkillUpdateStore.setState({ state }));
+/** 退订并复位科研技能更新事件监听（幂等，用于卸载或移动端重配切换 window.pi） */
+export function resetResearchSkillUpdateStore(): void {
+	const unsub = subscription.unsub;
+	subscription.unsub = null;
+	unsub?.();
+}
+
+export function initResearchSkillUpdateStore(): () => void {
+	if (!subscription.unsub) {
+		subscription.unsub = getPi().onResearchSkillUpdateEvent((state) =>
+			useResearchSkillUpdateStore.setState({ state }),
+		);
+	}
+	return resetResearchSkillUpdateStore;
 }

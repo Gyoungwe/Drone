@@ -70,7 +70,7 @@ export async function loadMobileCredentials(): Promise<MobileCredentials | null>
 	return null;
 }
 
-/** 保存设备凭据：remember=true 持久化至原生/localStorage，false 仅存于当前标签页 sessionStorage。 */
+/** 保存设备凭据：原生壳仅持久化至 Capacitor Preferences（避免明文双写 localStorage），网页端持久化至 localStorage。 */
 export async function saveMobileCredentials(creds: MobileCredentials, remember = true): Promise<void> {
 	const serialized = JSON.stringify({ ...creds, remembered: remember });
 	if (!remember) {
@@ -91,13 +91,19 @@ export async function saveMobileCredentials(creds: MobileCredentials, remember =
 		}
 		return;
 	}
+	const isNative = Capacitor.isNativePlatform();
+	let savedToPreferences = false;
 	try {
 		await Preferences.set({ key: CREDENTIALS_KEY, value: serialized });
+		savedToPreferences = true;
 	} catch {
-		// Ignore preference error and fall through to localStorage
+		// Ignore preference error and fall through to localStorage on web
 	}
 	try {
-		if (typeof localStorage !== "undefined") localStorage.setItem(CREDENTIALS_KEY, serialized);
+		if (typeof localStorage !== "undefined") {
+			if (isNative && savedToPreferences) localStorage.removeItem(CREDENTIALS_KEY);
+			else localStorage.setItem(CREDENTIALS_KEY, serialized);
+		}
 	} catch {
 		// Ignore storage quota error
 	}

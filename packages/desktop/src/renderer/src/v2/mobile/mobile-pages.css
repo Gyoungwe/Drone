@@ -20,7 +20,7 @@
 		overscroll-behavior: contain;
 	}
 	.context-menu-item {
-		min-block-size: 40px;
+		min-block-size: 44px;
 		white-space: normal;
 	}
 }
@@ -216,7 +216,7 @@
 	& .v2-perm-actions {
 		gap: 8px;
 		& button {
-			min-block-size: 40px;
+			min-block-size: 44px;
 			flex: 1 1 auto;
 		}
 	}
@@ -250,7 +250,7 @@
 	& .v2-bot-item {
 		inline-size: auto;
 		max-inline-size: min(60vw, 240px);
-		min-block-size: 38px;
+		min-block-size: 44px;
 		padding: 6px 10px;
 		border: 1px solid var(--color-border);
 		border-radius: 999px;
@@ -304,7 +304,7 @@
 	}
 	& .v2-proj-primary {
 		inline-size: 100%;
-		min-block-size: 40px;
+		min-block-size: 44px;
 		justify-content: center;
 	}
 	& .v2-proj-kpis {
@@ -341,7 +341,7 @@
 		padding-block-end: 14px;
 	}
 	& .v2-cap-search {
-		min-block-size: 36px;
+		min-block-size: 44px;
 	}
 	& .v2-cap-row {
 		align-items: flex-start;

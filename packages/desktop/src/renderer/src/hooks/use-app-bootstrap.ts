@@ -4,6 +4,7 @@ import { notifyCompletion } from "../lib/completion-notify";
 import { initDailyDir } from "../lib/daily";
 import { onTurnSettled } from "../lib/turn-settled";
 import { useComputeStore } from "../stores/compute";
+import { useHandoffAttentionStore } from "../stores/handoff-attention";
 import { initResearchSkillUpdateStore } from "../stores/research-skill-update";
 import { useSessionsStore } from "../stores/sessions";
 import { initUpdateStore } from "../stores/update";
@@ -31,12 +32,17 @@ export function useAppBootstrap(): void {
 			useSessionsStore.getState().loadModels(),
 			useSessionsStore.getState().restoreTabs(),
 		]);
-		initUpdateStore();
-		initResearchSkillUpdateStore();
+		const disposeUpdate = initUpdateStore();
+		const disposeResearchSkillUpdate = initResearchSkillUpdateStore();
 		// 日常空间目录缓存（pill/轨道/侧栏的空间归属判定依赖；失败静默，入口退化为不显示）
 		void initDailyDir();
 		const disposeCompute = useComputeStore.getState().init();
 		void Promise.allSettled([useComputeStore.getState().refresh(), useComputeStore.getState().refreshJobs()]);
-		return disposeCompute;
+		return () => {
+			disposeCompute();
+			disposeUpdate();
+			disposeResearchSkillUpdate();
+			useHandoffAttentionStore.getState().reset();
+		};
 	}, []);
 }

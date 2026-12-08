@@ -101,6 +101,22 @@ export async function getWebPushStatus(): Promise<WebPushClientStatus> {
 	};
 }
 
+function applicationServerKeyMatches(
+	existingKey: ArrayBuffer | ArrayBufferView | null | undefined,
+	expected: Uint8Array,
+): boolean {
+	if (!existingKey) return false;
+	const current =
+		existingKey instanceof ArrayBuffer
+			? new Uint8Array(existingKey)
+			: new Uint8Array(existingKey.buffer, existingKey.byteOffset, existingKey.byteLength);
+	if (current.byteLength !== expected.byteLength) return false;
+	for (let i = 0; i < expected.byteLength; i += 1) {
+		if (current[i] !== expected[i]) return false;
+	}
+	return true;
+}
+
 /** 申请系统通知权限并向 Mobile Gateway 注册 Web Push 订阅。 */
 export async function subscribeWebPush(): Promise<WebPushClientStatus> {
 	const current = await getWebPushStatus();
@@ -127,12 +143,18 @@ export async function subscribeWebPush(): Promise<WebPushClientStatus> {
 	const keyBody = (await keyResp.json()) as { enabled?: boolean; publicKey?: string };
 	if (!keyBody.enabled || !keyBody.publicKey) throw new Error("push_vapid_unavailable");
 
+	const expectedKey = base64UrlToUint8Array(keyBody.publicKey);
 	const existing = await reg.pushManager.getSubscription();
+	let activeSub: PushSubscription | null = existing;
+	if (existing && !applicationServerKeyMatches(existing.options?.applicationServerKey, expectedKey)) {
+		await existing.unsubscribe();
+		activeSub = null;
+	}
 	const subscription =
-		existing ??
+		activeSub ??
 		(await reg.pushManager.subscribe({
 			userVisibleOnly: true,
-			applicationServerKey: base64UrlToUint8Array(keyBody.publicKey),
+			applicationServerKey: expectedKey,
 		}));
 	const json = subscription.toJSON();
 	if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) {

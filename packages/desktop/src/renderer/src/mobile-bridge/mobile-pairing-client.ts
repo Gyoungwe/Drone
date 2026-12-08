@@ -1,7 +1,8 @@
+import { Capacitor } from "@capacitor/core";
 import { detectMobileClientInfo, type MobileCredentials } from "./device-credentials";
 
 export function defaultGatewayOrigin(): string {
-	if (typeof window === "undefined") return "";
+	if (typeof window === "undefined" || Capacitor.isNativePlatform()) return "";
 	const { protocol, origin } = window.location;
 	return protocol === "http:" || protocol === "https:" ? origin : "";
 }
@@ -79,4 +80,44 @@ export function buildCandidateOrigins(savedOrigin: string): string[] {
 	const current = defaultGatewayOrigin();
 	if (current && current !== savedOrigin) return [current, savedOrigin];
 	return [savedOrigin];
+}
+
+/** 解析手动输入的网关地址、完整配对链接（?pair=...）或自定义协议 Deep Link（drone://pair?origin=...&pair=...）。 */
+export function parsePairingInput(rawInput: string, rawOtp: string): { origin: string; otp: string } | null {
+	const trimmedInput = rawInput.trim();
+	const fallbackOtp = rawOtp.trim();
+	if (!trimmedInput) return null;
+	if (/^drone:\/\//i.test(trimmedInput)) {
+		try {
+			const parsed = new URL(trimmedInput);
+			const rawOrigin =
+				parsed.searchParams.get("origin") ??
+				parsed.searchParams.get("gateway") ??
+				parsed.searchParams.get("url") ??
+				"";
+			const otp = (parsed.searchParams.get("pair") ?? parsed.searchParams.get("otp") ?? fallbackOtp).trim();
+			const normalized = normalizeOrigin(rawOrigin);
+			const originUrl = normalized ? new URL(normalized) : null;
+			if (!originUrl || (originUrl.protocol !== "http:" && originUrl.protocol !== "https:") || !otp) {
+				return null;
+			}
+			return { origin: originUrl.origin, otp };
+		} catch {
+			return null;
+		}
+	}
+	try {
+		const url = new URL(normalizeOrigin(trimmedInput));
+		if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+		const urlOtp = (url.searchParams.get("pair") ?? url.searchParams.get("otp") ?? "").trim();
+		const otp = urlOtp || fallbackOtp;
+		if (!otp) return null;
+		return { origin: url.origin, otp };
+	} catch {
+		return null;
+	}
+}
+
+export function parsePairingDeepLink(rawUrl: string): { origin: string; otp: string } | null {
+	return parsePairingInput(rawUrl, "");
 }
