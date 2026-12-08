@@ -10,6 +10,12 @@ export {
 	type ResourceBriefHost,
 	type ResourceBriefServicePort,
 } from "./extensions/harness-briefs";
+export type {
+	PdfPageRenderer,
+	PdfPageRenderOutput,
+	PdfPageRenderParams,
+	RenderedPdfPageImage,
+} from "./extensions/pdf-render-bridge";
 export * from "./institutional";
 export {
 	JsonStore,
