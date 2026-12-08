@@ -6,11 +6,14 @@
 export const ROUTE_HINT_CUSTOM_TYPE = "drone-route-hint";
 
 export type RouteHintSource = "rule" | "jev" | "named";
+export type RouteHintEngine = "laya-local" | "hosted-jev";
 
 export interface RouteHint {
 	/** Capability-index domain ids, at most a few. */
 	domains: string[];
 	source: RouteHintSource;
+	/** Which decision engine produced a model route (`laya-local` vs `hosted-jev`). */
+	engine?: RouteHintEngine;
 	confidence: number;
 	/** Skills the user named (`/skill:x` or by name); their domains were expanded before the turn. */
 	named: string[];
@@ -19,6 +22,7 @@ export interface RouteHint {
 }
 
 const SOURCES = new Set<RouteHintSource>(["rule", "jev", "named"]);
+const ENGINES = new Set<RouteHintEngine>(["laya-local", "hosted-jev"]);
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/u;
 
 const ids = (value: unknown, max: number): string[] | undefined =>
@@ -38,7 +42,11 @@ export function decodeRouteHint(details: unknown, text: unknown): RouteHint | un
 	if (d.v !== 1 || !domains || !named || !SOURCES.has(source)) return undefined;
 	if (typeof confidence !== "number" || !Number.isFinite(confidence) || confidence < 0 || confidence > 1)
 		return undefined;
-	return { domains, source, confidence, named, text };
+	const engine =
+		typeof d.engine === "string" && ENGINES.has(d.engine as RouteHintEngine)
+			? (d.engine as RouteHintEngine)
+			: undefined;
+	return { domains, source, ...(engine ? { engine } : {}), confidence, named, text };
 }
 
 /** A transcript row for a hint message, keyed by its timestamp (hints carry no id of their own). */

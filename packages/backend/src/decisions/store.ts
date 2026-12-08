@@ -48,9 +48,11 @@ export interface DecisionRecord {
 	readonly t: string;
 	readonly question: DecisionQuestionId;
 	readonly source: "model" | "fallback";
+	readonly engine?: "laya-local" | "hosted-jev";
 	readonly reason?: DecisionFallbackReason;
 	readonly status?: number;
 	readonly verdicts: Readonly<Record<string, readonly [DecisionValue, number | null]>>;
+	readonly rawConfidences?: Readonly<Record<string, number>>;
 	readonly latencyMs: number;
 	readonly usage?: DecisionUsage;
 	readonly sent: { readonly sha256: string; readonly chars: number };

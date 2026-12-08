@@ -62,6 +62,16 @@ export const zhScheduleV2 = {
 	manual: "试跑",
 	details: "查看详情",
 	detailTitle: "运行详情",
+	screening: {
+		engineLaya: "Laya",
+		engineJev: "Jev",
+		engineDefault: "决策模型",
+		pass: "{engine} 筛查 {score} ≥ {threshold} · 放行",
+		skipped: "{engine} 筛查 {score} < {threshold} · 已跳过",
+		confidence: "置信度 {pct}%",
+		fallback: "{engine} 筛查回退（{reason}）· 照常运行",
+		fallbackUnknown: "未知原因",
+	},
 	status: {
 		pass: "已完成",
 		issue: "等你定",

@@ -8,12 +8,14 @@ import type {
 	McpStatus,
 	PackageSourceRecord,
 	ResourceBriefInput,
+	SkillDomainSource,
 	SkillRepositoryRecord,
 	ZoteroStatus,
 } from "@drone/shared";
 import { isNonBioDefaultHiddenSkill, MCP_PRESETS, npmPackageName } from "@drone/shared";
 import type { Language, MessageKey, useT } from "../../i18n";
 import type { BotRow } from "../../stores/bots";
+import { domainLabel as resolveDomainLabel } from "../conversation/process-context-steps";
 import { type AssignContext, type Assignment, isLit } from "./assignment";
 import {
 	mcpBriefInput,
@@ -97,6 +99,9 @@ export interface CapItem {
 	briefInput?: ResourceBriefInput;
 	brief?: string;
 	searchText?: string;
+	domain?: string;
+	domainLabel?: string;
+	domainSource?: SkillDomainSource;
 }
 
 export interface CapSources {
@@ -111,7 +116,21 @@ export interface CapSources {
 	knowledgeVault?: KnowledgeVaultConfig | null;
 }
 
-function skillItems(src: CapSources, t: T): CapItem[] {
+function resolveSkillDomain(skill: LoadedSkill, language: Language) {
+	const resolvedDomainLabel =
+		language === "en" && skill.domain
+			? resolveDomainLabel(skill.domain, "en")
+			: (skill.domainLabel ?? (skill.domain ? resolveDomainLabel(skill.domain, language) : undefined));
+	const searchText = [skill.domain, skill.domainLabel, resolvedDomainLabel].filter(Boolean).join(" ");
+	return {
+		...(skill.domain ? { domain: skill.domain } : {}),
+		...(resolvedDomainLabel ? { domainLabel: resolvedDomainLabel } : {}),
+		...(skill.domainSource ? { domainSource: skill.domainSource } : {}),
+		...(searchText ? { searchText } : {}),
+	};
+}
+
+function skillItems(src: CapSources, t: T, language: Language): CapItem[] {
 	const managed = new Set(src.repositories.map((r) => r.source));
 	const repoByUrl = new Map(
 		src.repositories.flatMap((r) => {
@@ -130,7 +149,6 @@ function skillItems(src: CapSources, t: T): CapItem[] {
 			(normRepo ? repoByUrl.get(normRepo) : undefined) ?? src.repositories.find((r) => r.name === skill.name);
 		const repoUrl =
 			resolveSkillRepoUrl(skill) ?? (matched ? normalizeWebRepoUrl(matched.source, true) : undefined);
-		const builtinOrigin = resolveBuiltinOrigin(skill);
 		const origin = repoUrl ? undefined : resolveSkillOrigin(skill, t);
 		const scopeLabel = removable
 			? scopeText(skill.scope === "project" || skill.source === "project", t)
@@ -146,11 +164,12 @@ function skillItems(src: CapSources, t: T): CapItem[] {
 			repoUrl,
 			originLabel: origin?.label,
 			originShort: origin?.short,
-			builtinOrigin,
+			builtinOrigin: resolveBuiltinOrigin(skill),
 			skillUpdate: resolveSkillUpdate(skill, repoUrl, matched),
 			scopeLabel,
 			isSkillDoc: true,
 			...(isNonBioDefaultHiddenSkill(skill.name) ? { nonBioHidden: true } : {}),
+			...resolveSkillDomain(skill, language),
 			remove: removable ? { kind: "skill", path: skill.path } : undefined,
 			briefInput: skillBriefInput(skill),
 		});
@@ -252,7 +271,7 @@ function pluginItems(src: CapSources, t: T): CapItem[] {
 
 export function buildInstalled(src: CapSources, t: T, language: Language = "zh"): CapItem[] {
 	return [
-		...skillItems(src, t),
+		...skillItems(src, t, language),
 		...connectorItems(src, t),
 		...mcpItems(src, t, language),
 		...pluginItems(src, t),

@@ -105,6 +105,7 @@ export {
 	RETRIEVAL_ENTRY_CANDIDATES,
 	type RouterOptions,
 } from "./router/config.ts";
+export { domainById } from "./router/domains.ts";
 export { EXPANDED_ENTRY, type ExpandedRecord } from "./router/expand.ts";
 export { HINT_MESSAGE, HINT_THRESHOLD, registerRouter } from "./router/extension.ts";
 export {
@@ -126,6 +127,7 @@ export {
 	type TurnRecallTrace,
 } from "./router/recall-hooks.ts";
 export { CONTRIBUTE_CHANNEL, type ContributeRequest, LOAD_TOOL } from "./router/router.ts";
+export { indexFile, projectIndexDir } from "./router/store.ts";
 export {
 	REDACTED,
 	redactSecrets,

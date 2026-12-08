@@ -57,7 +57,7 @@ export const zhSettingsProviderModels = {
 		localStatusInstalling: "下载校验中 {pct}% · {downloaded}/{total} MB",
 		localStatusInstallingIndeterminate: "正在{stage}…",
 		localStatusReadyIdle: "已安装 · 空闲零内存",
-		localStatusRunning: "运行中",
+		localStatusRunning: "已安装 · 运行中（空闲 5 分钟自动释放）",
 		localStatusUnsupported: "当前平台暂不支持",
 		localStatusError: "安装失败",
 		localHeaderNotInstalled: "本地未安装",

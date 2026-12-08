@@ -158,3 +158,23 @@ it("passes bounded previous user intent on short follow-ups without leaking assi
 	expect(turnCalls[1]?.state).toEqual({ message: longPrompt });
 	expect(JSON.stringify(turnCalls)).not.toContain("SECRET_ASSISTANT_BODY_DO_NOT_SEND");
 });
+
+it("T886: host settings landing after session_start still classify the catalog on the next turn", async () => {
+	// Drone answers `{}` until its first async settings read lands (slow for local Laya).
+	const host = { ready: false };
+	const late: ExtensionFactory = (pi) => {
+		pi.events.on(MODEL_SETTINGS_CHANNEL, (data) =>
+			(data as ModelSettingsRequest).answer(host.ready ? { jev: { apiKey: "user-key" } } : {}),
+		);
+	};
+	const { session, faux, runtime, indexDir } = await setup([late]);
+	const calls = stubJev(runtime, 0.9, { choice: "none", confidence: 0.9 });
+	faux.setResponses([fauxAssistantMessage("one"), fauxAssistantMessage("two")]);
+	await session.prompt("帮我做单细胞聚类分析");
+	expect(calls.some((call) => !("message" in call.state))).toBe(false);
+	host.ready = true;
+	await session.prompt("继续做单细胞聚类分析");
+	expect(calls.some((call) => !("message" in call.state))).toBe(true);
+	const index = await readFile(join(indexDir, "index.json"), "utf8");
+	expect(index).toMatch(/"domainSource": "model"/);
+});

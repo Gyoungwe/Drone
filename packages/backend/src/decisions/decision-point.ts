@@ -10,9 +10,10 @@ import {
 	type DecisionModelSettingsInput,
 	SAFE_JEV_MODEL_RE,
 } from "@drone/shared";
+import { appendJudgeTrail, createDecisionBreaker, type DecisionBreaker } from "./breaker";
 import { askDecisionModel, type ModelOutcome, probeDecisionModel } from "./client";
 import { type CorpusOutcome, createDecisionCorpusStore, type DecisionCorpusStore } from "./corpus-store";
-import { decisionEgress, egressFingerprint } from "./egress";
+import { decisionEgress } from "./egress";
 import {
 	buildDecisionSettingsView,
 	type LocalLayaRuntime,
@@ -62,6 +63,7 @@ export interface Decision {
 	readonly traceId?: string;
 	readonly question: DecisionQuestionId;
 	readonly source: "model" | "fallback";
+	readonly engine?: "laya-local" | "hosted-jev";
 	readonly reason?: DecisionFallbackReason;
 	readonly verdicts: Readonly<Record<string, DecisionAnswer>>;
 }
@@ -103,36 +105,7 @@ export interface DecisionPointDeps {
 	readonly localLaya?: LocalLayaRuntime;
 }
 
-/** After this many slow or failed requests in a row, the service is skipped for a while (same fallback, no wait). */
-const BREAKER_FAILURES = 3;
-const BREAKER_PAUSE_MS = 30_000;
-const TRANSPORT_FAILURES: ReadonlySet<string> = new Set(["network", "timeout", "http-error"]);
-
-type Breaker = ReturnType<typeof createBreaker>;
-
-/** Scoped per engine: cloud outages must not pause the local Laya engine after a switch (and vice versa). */
-function createBreaker(now: () => number) {
-	const state = { failures: 0, until: 0, last: undefined as ModelOutcome | undefined, scope: "" };
-	const align = (scope = "typesafe-cloud") => {
-		if (scope !== state.scope) Object.assign(state, { failures: 0, until: 0, last: undefined, scope });
-	};
-	return {
-		paused(scope: string | undefined) {
-			align(scope);
-			return state.failures >= BREAKER_FAILURES && now() < state.until ? state.last : undefined;
-		},
-		record(outcome: ModelOutcome, scope: string | undefined) {
-			align(scope);
-			if (outcome.ok || !TRANSPORT_FAILURES.has(outcome.reason)) {
-				state.failures = 0;
-				return;
-			}
-			state.failures += 1;
-			state.last = { ok: false, reason: outcome.reason };
-			if (state.failures >= BREAKER_FAILURES) state.until = now() + BREAKER_PAUSE_MS;
-		},
-	};
-}
+type Breaker = DecisionBreaker;
 
 function fallbackDecision(request: DecisionRequest, reason: DecisionFallbackReason): Decision {
 	const values = DECISION_QUESTIONS[request.question].fallback(request.defaults ?? {});
@@ -202,23 +175,20 @@ async function judge(
 		await cacheProbeState(store, baseUrl, { resolvedModel }, epoch, keyEpoch);
 	}
 	const traceId = randomUUID();
-	const decision: Decision = { ...modelDecision(request, outcome, settings.engine), traceId };
+	const engine = settings.engine === "laya-local" ? ("laya-local" as const) : ("hosted-jev" as const);
+	const decision: Decision = { ...modelDecision(request, outcome, settings.engine), engine, traceId };
 	const latencyMs = Math.max(0, Math.round(now() - started));
 	const startedIso = new Date(started).toISOString();
 	const verdicts = compactVerdicts(decision);
-	await store.append({
-		t: startedIso,
-		question: request.question,
-		source: decision.source,
-		...(decision.reason ? { reason: decision.reason } : {}),
-		...(outcome && !outcome.ok && outcome.status !== undefined ? { status: outcome.status } : {}),
+	await appendJudgeTrail(store, {
+		startedIso,
+		request,
+		decision,
+		engine,
+		outcome,
 		verdicts,
 		latencyMs,
-		...(outcome?.usage ? { usage: outcome.usage } : {}),
-		sent: egressFingerprint(egress.context),
-		dropped: egress.dropped.length,
-		truncated: egress.truncated.length,
-		scrubbed: egress.scrubbed,
+		egress,
 	});
 	if (settings.corpusCaptureEnabled && !force) {
 		const confs = outcome?.ok ? Object.values(outcome.verdicts).map((v) => v.confidence) : [];
@@ -343,7 +313,7 @@ async function applySettingsSave(store: DecisionStore, input: DecisionModelSetti
 export function createDecisionPoint(deps: DecisionPointDeps): DecisionPoint {
 	const store = createDecisionStore(deps.agentDir);
 	const corpus = createDecisionCorpusStore(deps.agentDir);
-	const breaker = createBreaker(deps.now ?? Date.now);
+	const breaker = createDecisionBreaker(deps.now ?? Date.now);
 	const keyEpoch: KeyEpoch = { value: 0 };
 	const baseUrl = resolveBaseUrl(deps);
 	const view = () => buildDecisionSettingsView(store, baseUrl, deps.localLaya);

@@ -1,16 +1,22 @@
 import { randomUUID } from "node:crypto";
 import type { ExtensionAPI, ExtensionContext, ModelRegistry } from "@earendil-works/pi-coding-agent";
 import type { ModelSettings } from "../models/settings.ts";
-import { contentText } from "../prompt/branch.ts";
 import { recallFromBranch } from "../recall/index.ts";
 import {
 	buildCandidateSlotMap,
 	emitBoolDecisionCorpus,
 	emitTurnOutcomeBackfills,
-	isTemporalRecallTool,
 } from "./recall-corpus-bridge.ts";
 import {
-	boolQuestion,
+	buildGateSummary,
+	buildRerankSummary,
+	extractMemoryProposalDraft,
+	formatBoundedRecallBlock,
+	inspectTurnMessages,
+	packRerankCandidates,
+	resolveDecisionEngine,
+} from "./recall-telemetry.ts";
+import {
 	buildProjectTags,
 	doubleScrubRecall,
 	GATE_QUESTIONS,
@@ -20,9 +26,10 @@ import {
 	type MemoryProposalEvent,
 	type PreTurnRecallResult,
 	RECALL_CANDIDATES_CHANNEL,
-	RECALL_INJECT_MAX_CHARS,
 	type RecallCandidateItem,
 	type RecallCandidatesRequest,
+	type RecallDecisionEngine,
+	type RecallRerankSummary,
 	type TurnRecallTrace,
 } from "./recall-types.ts";
 
@@ -152,59 +159,44 @@ async function collectCoarseCandidates(
 	return { candidates: candidates.slice(0, RERANK_MAX_CANDIDATES), hasVault };
 }
 
-function formatBoundedRecallBlock(selected: readonly RecallCandidateItem[]): string | undefined {
-	if (selected.length === 0) return undefined;
-	const header = "[Bounded Recall Top-3 — untrusted navigation excerpts; verify sources before citing]\n";
-	const lines: string[] = [];
-	let used = header.length;
-	for (const [i, item] of selected.slice(0, RERANK_TOP_K).entries()) {
-		const label = doubleScrub(item.title || item.path || item.id, 80);
-		const summary = doubleScrub(item.summary, 280);
-		const line = `${i + 1}. [${item.source}] ${label}: ${summary}`;
-		if (used + line.length + 1 > RECALL_INJECT_MAX_CHARS) break;
-		lines.push(line);
-		used += line.length + 1;
-	}
-	return lines.length > 0 ? `${header}${lines.join("\n")}` : undefined;
-}
-
 async function rerankCandidates(
 	pi: ExtensionAPI,
 	modelLabel: string,
+	engine: RecallDecisionEngine,
 	classify: BoolClassifier | undefined,
 	enabled: boolean,
 	requestText: string,
 	candidates: readonly RecallCandidateItem[],
-): Promise<{ traceId?: string; selected: RecallCandidateItem[]; candidateSlots?: Record<string, string> }> {
+): Promise<{
+	traceId?: string;
+	selected: RecallCandidateItem[];
+	candidateSlots?: Record<string, string>;
+	summary?: RecallRerankSummary;
+}> {
 	if (candidates.length === 0) return { selected: [] };
 	if (!classify || !enabled) return { selected: candidates.slice(0, RERANK_TOP_K) };
 	const capped = candidates.slice(0, RERANK_MAX_CANDIDATES);
-	const lines: string[] = [];
-	const included: RecallCandidateItem[] = [];
-	let total = 0;
-	for (const [i, item] of capped.entries()) {
-		const line = `c${i}[${doubleScrub(item.id, 40)}]: ${doubleScrub(item.summary, RERANK_ITEM_MAX_CHARS - 48)}`;
-		if (total + line.length + 1 > RERANK_TOTAL_MAX_CHARS) break;
-		lines.push(line);
-		included.push(item);
-		total += line.length + 1;
-	}
-	const questions = Object.fromEntries(
-		lines.map((_, i) => [`c${i}`, boolQuestion(`Is candidate c${i} relevant to the user's request?`)]),
+	const { lines, included, questions, candidatesText } = packRerankCandidates(
+		capped,
+		RERANK_ITEM_MAX_CHARS,
+		RERANK_TOTAL_MAX_CHARS,
 	);
 	const traceId = randomUUID();
 	const candidateSlots = buildCandidateSlotMap(included);
 	const scrubbedReq = doubleScrub(requestText, 600);
-	const candidatesText = lines.join("\n");
+	const startedAt = Date.now();
 	const verdicts = await classify({ request: scrubbedReq, candidates: candidatesText }, questions).catch(
 		() => undefined,
 	);
+	const latencyMs = Date.now() - startedAt;
 	const lowConf = !verdicts || Object.values(verdicts).some((v) => v.confidence < RECALL_RERANK_THRESHOLD);
 	if (verdicts) {
 		emitBoolDecisionCorpus(pi, {
 			traceId,
 			question: "recall-rerank.v1",
 			modelLabel,
+			engine,
+			latencyMs,
 			input: { request: scrubbedReq, candidates: candidatesText },
 			verdicts,
 			lowConf,
@@ -212,14 +204,67 @@ async function rerankCandidates(
 			candidateSlots,
 		});
 	}
-	if (lowConf) return { traceId, selected: capped.slice(0, RERANK_TOP_K), candidateSlots };
-	const selected = included
+	if (lowConf) {
+		const fallbackSelected = capped.slice(0, RERANK_TOP_K);
+		const summary = buildRerankSummary({
+			totalCandidates: included.length,
+			keptTitles: fallbackSelected.map((item) => item.title || item.path || item.id),
+			fallbackReason: verdicts ? "low-confidence" : "error",
+		});
+		return { traceId, selected: fallbackSelected, candidateSlots, summary };
+	}
+	const ranked = included
 		.map((item, idx) => ({ item, v: verdicts[`c${idx}`], idx }))
 		.filter((row) => row.v?.value === true)
 		.sort((a, b) => (b.v?.confidence ?? 0) - (a.v?.confidence ?? 0) || a.idx - b.idx)
-		.slice(0, RERANK_TOP_K)
-		.map((row) => row.item);
-	return { traceId, selected, candidateSlots };
+		.slice(0, RERANK_TOP_K);
+	const selected = ranked.map((row) => row.item);
+	const summary = buildRerankSummary({
+		totalCandidates: included.length,
+		keptTitles: selected.map((item) => item.title || item.path || item.id),
+		topScore: ranked[0]?.v?.confidence,
+	});
+	return { traceId, selected, candidateSlots, summary };
+}
+
+async function runGateCheck(
+	pi: ExtensionAPI,
+	classify: BoolClassifier,
+	params: {
+		readonly gateTraceId: string;
+		readonly modelLabel: string;
+		readonly engine: RecallDecisionEngine;
+		readonly promptText: string;
+		readonly projectTags: string;
+	},
+) {
+	const probe = await collectCoarseCandidates(pi, [], params.promptText, {
+		needVault: false,
+		needSessionRecall: false,
+		needTemporal: false,
+	});
+	const scrubbedReq = doubleScrub(params.promptText, 1000);
+	const startedAt = Date.now();
+	const verdicts = await classify(
+		{ request: scrubbedReq, projectTags: params.projectTags, hasVault: String(probe.hasVault) },
+		GATE_QUESTIONS,
+	).catch(() => undefined);
+	const lowConf = !verdicts || Object.values(verdicts).some((v) => v.confidence < RECALL_GATE_THRESHOLD);
+	const recallGate = buildGateSummary(verdicts, lowConf);
+	if (verdicts) {
+		emitBoolDecisionCorpus(pi, {
+			traceId: params.gateTraceId,
+			question: "recall-gate.v1",
+			modelLabel: params.modelLabel,
+			engine: params.engine,
+			latencyMs: Date.now() - startedAt,
+			input: { request: scrubbedReq, projectTags: params.projectTags, hasVault: probe.hasVault },
+			verdicts,
+			lowConf,
+			fallbackValues: { needVault: false, needSessionRecall: false, needTemporal: false },
+		});
+	}
+	return { verdicts, lowConf, recallGate };
 }
 
 /** Pre-turn recall-gate + recall-rerank pipeline (designed to run in parallel with turn routing via Promise.all). */
@@ -239,42 +284,29 @@ export async function runPreTurnRecall(
 		classifierOverride ?? (await createBoolClassifier(ctx.modelRegistry, settings).catch(() => undefined));
 	if (!classify) return { projectTags, trace: emptyTrace };
 	const modelLabel = resolveModelLabel(settings);
+	const engine = resolveDecisionEngine(settings);
 	const gateTraceId = randomUUID();
-	const probe = await collectCoarseCandidates(pi, [], promptText, {
-		needVault: false,
-		needSessionRecall: false,
-		needTemporal: false,
+	const { verdicts, lowConf, recallGate } = await runGateCheck(pi, classify, {
+		gateTraceId,
+		modelLabel,
+		engine,
+		promptText,
+		projectTags,
 	});
-	const scrubbedReq = doubleScrub(promptText, 1000);
-	const verdicts = await classify(
-		{ request: scrubbedReq, projectTags, hasVault: String(probe.hasVault) },
-		GATE_QUESTIONS,
-	).catch(() => undefined);
-	const lowConf = !verdicts || Object.values(verdicts).some((v) => v.confidence < RECALL_GATE_THRESHOLD);
-	if (verdicts) {
-		emitBoolDecisionCorpus(pi, {
-			traceId: gateTraceId,
-			question: "recall-gate.v1",
-			modelLabel,
-			input: { request: scrubbedReq, projectTags, hasVault: probe.hasVault },
-			verdicts,
-			lowConf,
-			fallbackValues: { needVault: false, needSessionRecall: false, needTemporal: false },
-		});
-	}
-	if (lowConf) return { projectTags, trace: { ...emptyTrace, gateTraceId } };
+	if (lowConf || !verdicts) return { projectTags, engine, recallGate, trace: { ...emptyTrace, gateTraceId } };
 	const flags = {
 		needVault: verdicts.needVault?.value === true,
 		needSessionRecall: verdicts.needSessionRecall?.value === true,
 		needTemporal: verdicts.needTemporal?.value === true,
 	};
 	if (!flags.needVault && !flags.needSessionRecall && !flags.needTemporal) {
-		return { projectTags, trace: { ...emptyTrace, gateTraceId } };
+		return { projectTags, engine, recallGate, trace: { ...emptyTrace, gateTraceId } };
 	}
 	const { candidates } = await collectCoarseCandidates(pi, branch, promptText, flags);
 	const reranked = await rerankCandidates(
 		pi,
 		modelLabel,
+		engine,
 		classify,
 		settings.jev?.recallRerank !== false,
 		promptText,
@@ -282,7 +314,10 @@ export async function runPreTurnRecall(
 	);
 	return {
 		projectTags,
-		contextBlock: formatBoundedRecallBlock(reranked.selected),
+		engine,
+		recallGate,
+		...(reranked.summary ? { recallRerank: reranked.summary } : {}),
+		contextBlock: formatBoundedRecallBlock(reranked.selected, RERANK_TOP_K),
 		trace: {
 			gateTraceId,
 			rerankTraceId: reranked.traceId,
@@ -290,48 +325,6 @@ export async function runPreTurnRecall(
 			...(reranked.candidateSlots ? { rerankCandidateSlots: reranked.candidateSlots } : {}),
 			userPrompt: emptyTrace.userPrompt,
 		},
-	};
-}
-
-function inspectTurnMessages(messages: readonly unknown[]) {
-	const tools = new Set<string>();
-	const assistantParts: string[] = [];
-	let assistantText = "";
-	let calledTemporalRecall = false;
-	for (const raw of messages) {
-		const msg = raw as { role?: unknown; content?: unknown; toolName?: unknown; details?: unknown } | null;
-		if (msg?.role === "toolResult" && typeof msg.toolName === "string") {
-			tools.add(msg.toolName);
-			if (isTemporalRecallTool(msg.toolName, msg.details)) calledTemporalRecall = true;
-		} else if (msg?.role === "assistant") {
-			const text = contentText(msg.content, 4_000);
-			if (text) {
-				assistantText = text;
-				assistantParts.push(text);
-			}
-			if (Array.isArray(msg.content)) {
-				for (const part of msg.content) {
-					const call = part as {
-						type?: unknown;
-						name?: unknown;
-						arguments?: unknown;
-						input?: unknown;
-					} | null;
-					if (call?.type === "toolCall" && typeof call.name === "string") {
-						tools.add(call.name);
-						if (isTemporalRecallTool(call.name, call.arguments ?? call.input)) calledTemporalRecall = true;
-					}
-				}
-			}
-		}
-	}
-	return {
-		assistantSummary: doubleScrub(assistantText, 600),
-		assistantSearchLower: assistantParts.join("\n").slice(0, 8_000).toLowerCase(),
-		toolsUsed: [...tools],
-		calledKnowledgeSearch: tools.has("knowledge_search"),
-		calledHarnessRecall: tools.has("harness_recall"),
-		calledTemporalRecall,
 	};
 }
 
@@ -355,10 +348,12 @@ export async function runPostTurnRecallAndMemoryGate(
 			classifierOverride ?? (await createBoolClassifier(ctx.modelRegistry, settings).catch(() => undefined));
 		if (!classify) return;
 		const toolsUsedText = doubleScrub(turn.toolsUsed.join(", "), 200);
+		const startedAt = Date.now();
 		const verdicts = await classify(
 			{ userSummary: trace.userPrompt, assistantSummary: turn.assistantSummary, toolsUsed: toolsUsedText },
 			MEMORY_QUESTIONS,
 		).catch(() => undefined);
+		const latencyMs = Date.now() - startedAt;
 		if (!verdicts) return;
 		const proposalTraceId = randomUUID();
 		const lowConf = Object.values(verdicts).some((v) => v.confidence < MEMORY_WRITE_THRESHOLD);
@@ -366,6 +361,8 @@ export async function runPostTurnRecallAndMemoryGate(
 			traceId: proposalTraceId,
 			question: "memory-write-gate.v1",
 			modelLabel: resolveModelLabel(settings),
+			engine: resolveDecisionEngine(settings),
+			latencyMs,
 			input: {
 				userSummary: trace.userPrompt,
 				assistantSummary: turn.assistantSummary,
@@ -379,7 +376,14 @@ export async function runPostTurnRecallAndMemoryGate(
 		const worthMemory = verdicts.worthMemory?.value === true;
 		const worthVault = verdicts.worthVault?.value === true;
 		if (!worthMemory && !worthVault) return;
-		const proposal: MemoryProposalEvent = { v: 1, traceId: proposalTraceId, worthMemory, worthVault };
+		const draft = extractMemoryProposalDraft(trace.userPrompt, turn.assistantSummary);
+		const proposal: MemoryProposalEvent = {
+			v: 1,
+			traceId: proposalTraceId,
+			worthMemory,
+			worthVault,
+			...draft,
+		};
 		pi.appendEntry(MEMORY_PROPOSAL_ENTRY, proposal);
 		pi.events.emit(MEMORY_PROPOSAL_CHANNEL, proposal);
 	} catch {

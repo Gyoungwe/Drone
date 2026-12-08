@@ -105,6 +105,13 @@ const RecallResultSchema = Type.Object(
 	{ additionalProperties: false },
 );
 
+const SkillDomainSourceSchema = Type.Union([
+	Type.Literal("frontmatter"),
+	Type.Literal("jev"),
+	Type.Literal("laya-local"),
+	Type.Literal("rule"),
+]);
+
 const LoadedSkillSchema = Type.Object(
 	{
 		name: Id,
@@ -116,6 +123,9 @@ const LoadedSkillSchema = Type.Object(
 		repositoryCommit: Type.Optional(Type.String()),
 		repositoryPath: Type.Optional(Type.String()),
 		disableModelInvocation: Type.Boolean(),
+		domain: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+		domainLabel: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
+		domainSource: Type.Optional(SkillDomainSourceSchema),
 	},
 	{ additionalProperties: false },
 );

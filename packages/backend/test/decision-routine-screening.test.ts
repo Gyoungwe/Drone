@@ -41,6 +41,13 @@ describe("routine screening landing", () => {
 			expect(screened).toEqual({
 				run: true,
 				decision: { score: null, threshold: null },
+				screening: {
+					source: "fallback",
+					engine: "hosted-jev",
+					threshold: ROUTINE_RUN_MIN_SCORE,
+					skipped: false,
+					fallbackReason: failure,
+				},
 				reason: `screening-fallback: decision model unavailable (${failure}); ran as scheduled`,
 			});
 			if (failure === "no-key") expect(fake.requests).toHaveLength(0);
@@ -52,6 +59,14 @@ describe("routine screening landing", () => {
 		expect(await createRoutineScreen(low.point)(ROUTINE)).toEqual({
 			run: false,
 			decision: { score: 0.1, threshold: ROUTINE_RUN_MIN_SCORE },
+			screening: {
+				source: "model",
+				engine: "hosted-jev",
+				score: 0.1,
+				threshold: ROUTINE_RUN_MIN_SCORE,
+				confidence: 0.92,
+				skipped: true,
+			},
 			reason: `screened-out: the decision model scored this run 0.10, below the threshold ${ROUTINE_RUN_MIN_SCORE}`,
 		});
 		expect(low.fake.requests[0]?.body.state).toEqual({
@@ -63,6 +78,14 @@ describe("routine screening landing", () => {
 		expect(await createRoutineScreen(high.point)(ROUTINE)).toEqual({
 			run: true,
 			decision: { score: 0.9, threshold: ROUTINE_RUN_MIN_SCORE },
+			screening: {
+				source: "model",
+				engine: "hosted-jev",
+				score: 0.9,
+				threshold: ROUTINE_RUN_MIN_SCORE,
+				confidence: 0.92,
+				skipped: false,
+			},
 		});
 	});
 });

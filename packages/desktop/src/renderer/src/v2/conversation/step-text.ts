@@ -1,6 +1,6 @@
 import type { MilestoneLabel } from "../../components/shell/splash/draw-milestones";
-import type { useT } from "../../i18n";
-import { domainLabel } from "./process-context-steps";
+import { decisionFallbackReasonLabel, type useT } from "../../i18n";
+import { type ContextStepMeta, domainLabel } from "./process-context-steps";
 import type { ProcessStep, RunModel, RunState } from "./process-model";
 
 export interface StreamTick {
@@ -10,6 +10,51 @@ export interface StreamTick {
 }
 
 type T = ReturnType<typeof useT>;
+type KnowledgeRecallMeta = Extract<ContextStepMeta, { type: "knowledgeRecall" }>;
+
+function formatKnowledgeRecallTitle(meta: KnowledgeRecallMeta, t: T): string {
+	const { engine, recallGate, recallRerank } = meta;
+	if (!recallGate && !recallRerank) {
+		return t("message.v2.contextRecall.knowledge", { count: meta.knowledgeCount });
+	}
+	const parts: string[] = [];
+	if (engine === "laya-local") parts.push(t("message.v2.contextRecall.engineLaya"));
+	else if (engine === "hosted-jev") parts.push(t("message.v2.contextRecall.engineJev"));
+	if (recallGate) {
+		parts.push(t("message.v2.contextRecall.gateLabel"));
+		if (recallGate.fallbackReason) {
+			parts.push(
+				t("message.v2.contextRecall.gateFallback", {
+					reason: decisionFallbackReasonLabel(recallGate.fallbackReason, t),
+				}),
+			);
+		} else {
+			const gates: string[] = [];
+			const addGate = (on: boolean, key: "gateVault" | "gateSession" | "gateTemporal", conf?: number) => {
+				if (!on) return;
+				const pct = conf !== undefined ? ` ${Math.round(conf * 100)}%` : "";
+				gates.push(`${t(`message.v2.contextRecall.${key}`)}${pct}`);
+			};
+			addGate(recallGate.needVault, "gateVault", recallGate.confidences?.needVault);
+			addGate(recallGate.needSessionRecall, "gateSession", recallGate.confidences?.needSessionRecall);
+			addGate(recallGate.needTemporal, "gateTemporal", recallGate.confidences?.needTemporal);
+			parts.push(gates.length > 0 ? gates.join(" / ") : t("message.v2.contextRecall.gateNone"));
+		}
+	}
+	if (recallRerank) {
+		parts.push(
+			recallRerank.fallbackReason
+				? t("message.v2.contextRecall.rerankFallback", {
+						reason: decisionFallbackReasonLabel(recallRerank.fallbackReason, t),
+					})
+				: t("message.v2.contextRecall.rerankKept", {
+						kept: recallRerank.keptCount,
+						total: recallRerank.totalCandidates,
+					}),
+		);
+	}
+	return parts.join(" · ");
+}
 
 /** 步骤标题：预备上下文步骤（Jev / 首轮记忆与知识库召回）按结构化元数据格式化；其余按进行态 / 完成态；出错为「{种类}调用失败」 */
 export function stepTitle(step: ProcessStep, t: T, lang = "zh"): string {
@@ -51,7 +96,7 @@ export function stepTitle(step: ProcessStep, t: T, lang = "zh"): string {
 		return t("message.v2.contextRecall.memoryObservation", { count: observationCount });
 	}
 	if (step.contextMeta?.type === "knowledgeRecall") {
-		return t("message.v2.contextRecall.knowledge", { count: step.contextMeta.knowledgeCount });
+		return formatKnowledgeRecallTitle(step.contextMeta, t);
 	}
 	return t(`message.v2.verb.${step.verb}.${step.status === "done" ? "done" : "pending"}`);
 }

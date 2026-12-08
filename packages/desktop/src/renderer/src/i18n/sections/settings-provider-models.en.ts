@@ -57,7 +57,7 @@ export const enSettingsProviderModels = {
 		localStatusInstalling: "Installing {pct}% · {downloaded}/{total} MB",
 		localStatusInstallingIndeterminate: "{stage}…",
 		localStatusReadyIdle: "Installed · idle (0 MB RAM)",
-		localStatusRunning: "Running",
+		localStatusRunning: "Installed · Running (auto-exits after 5 min idle)",
 		localStatusUnsupported: "Unsupported on this platform",
 		localStatusError: "Install failed",
 		localHeaderNotInstalled: "Local not installed",

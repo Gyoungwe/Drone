@@ -148,3 +148,130 @@ describe("ProcessBlock — first-turn recall & live agent steps", () => {
 		expect(steps[2]?.textContent).toContain("[[tximport-release-vignette]] tximport 指南");
 	});
 });
+
+describe("ProcessBlock — local Laya route & recallGate/recallRerank", () => {
+	it("shows Laya badge for local engine route and renders recallGate + recallRerank summary and expandable MetaTags", () => {
+		const messages = [
+			{
+				kind: "assistant" as const,
+				id: "laya-route-1",
+				text: "",
+				thinking: "",
+				tools: [],
+				timestamp: 1,
+				route: { ...jevRoute, engine: "laya-local" as const, domains: ["genomics"], confidence: 0.91 },
+			},
+			{
+				kind: "assistant" as const,
+				id: "laya-rec-1",
+				text: "",
+				thinking: "",
+				tools: [],
+				timestamp: 2,
+				contextRecall: {
+					durableCount: 0,
+					observationCount: 0,
+					knowledgeCount: 1,
+					memoryTitles: [],
+					knowledgeItems: [],
+					engine: "laya-local" as const,
+					recallGate: {
+						needVault: true,
+						needSessionRecall: false,
+						needTemporal: false,
+						confidences: { needVault: 0.93, needSessionRecall: 0.12, needTemporal: 0.08 },
+					},
+					recallRerank: {
+						totalCandidates: 3,
+						keptCount: 1,
+						topScore: 0.87,
+						titles: ["Lin2026-LiverAtlas.md"],
+					},
+				},
+			},
+		];
+		const grouped = groupProcessRows(
+			buildChatRows({ ...emptyTranscript(), agentActive: true, messages }, "s1", 10),
+		);
+		const seg = grouped.find((r): r is ProcessSegment => r.kind === "process");
+		expect(seg).toBeTruthy();
+		if (!seg) return;
+		render(<ProcessBlock run={deriveRun({ ...seg, working: true })} />);
+
+		const steps = screen.getAllByTestId("v2-process-step");
+		expect(steps[0]?.textContent).toContain("Laya");
+		expect(steps[0]?.textContent).not.toContain("Jev");
+		expect(steps[0]?.textContent).toContain("基因组与序列进化");
+		expect(steps[0]?.textContent).toContain("91%");
+
+		expect(steps[1]?.textContent).toContain("Laya · 召回门控 · 知识库 93% · 精排保留 1/3 篇");
+		fireEvent.click(steps[1]?.querySelector("button.v2-step-head") as HTMLElement);
+		const detail = screen.getByTestId("v2-recall-step-detail");
+		expect(detail.textContent).toContain("知识库 · 开启 93%");
+		expect(detail.textContent).toContain("历史会话 · 关闭 12%");
+		expect(detail.textContent).toContain("近期结论 · 关闭 8%");
+		expect(detail.textContent).toContain("最高分 0.87");
+		expect(screen.getByTestId("v2-recall-rerank-titles").textContent).toContain("Lin2026-LiverAtlas.md");
+	});
+});
+
+const RECALL_FALLBACK_MESSAGES = [
+	{
+		kind: "assistant" as const,
+		id: "laya-fallback-1",
+		text: "",
+		thinking: "",
+		tools: [],
+		timestamp: 1,
+		contextRecall: {
+			durableCount: 0,
+			observationCount: 0,
+			knowledgeCount: 0,
+			memoryTitles: [],
+			knowledgeItems: [],
+			engine: "laya-local" as const,
+			recallGate: {
+				needVault: false,
+				needSessionRecall: false,
+				needTemporal: false,
+				confidences: { needVault: 0.62, needSessionRecall: 0.51, needTemporal: 0.44 },
+				fallbackReason: "low-confidence",
+			},
+			recallRerank: { totalCandidates: 4, keptCount: 4, fallbackReason: "timeout" },
+		},
+	},
+];
+
+describe("ProcessBlock — recallGate/recallRerank fallback localization", () => {
+	it("localizes fallback reasons in zh/en and avoids misleading off-percentage on fallback", () => {
+		const grouped = groupProcessRows(
+			buildChatRows(
+				{ ...emptyTranscript(), agentActive: true, messages: RECALL_FALLBACK_MESSAGES },
+				"s1",
+				10,
+			),
+		);
+		const seg = grouped.find((r): r is ProcessSegment => r.kind === "process");
+		expect(seg).toBeTruthy();
+		if (!seg) return;
+		const run = deriveRun({ ...seg, working: true });
+		const { rerender } = render(<ProcessBlock run={run} />);
+
+		const step = screen.getByTestId("v2-process-step");
+		expect(step.textContent).toContain("门控回退（置信度不足）");
+		expect(step.textContent).toContain("精排回退（请求超时）");
+		fireEvent.click(step.querySelector("button.v2-step-head") as HTMLElement);
+		const detail = screen.getByTestId("v2-recall-step-detail");
+		expect(detail.textContent).toContain("知识库 · 默认关闭 / 原始 62%");
+		expect(detail.textContent).not.toContain("知识库 · 关闭 62%");
+		expect(detail.textContent).toContain("门控回退（置信度不足）");
+		expect(detail.textContent).toContain("精排回退（请求超时）");
+
+		useI18nStore.setState({ language: "en" });
+		rerender(<ProcessBlock run={run} />);
+		expect(step.textContent).toContain("Gate fallback (low confidence)");
+		expect(step.textContent).toContain("Rerank fallback (timed out)");
+		expect(detail.textContent).toContain("Vault · Default off / raw 62%");
+		expect(detail.textContent).not.toContain("Vault · Off 62%");
+	});
+});

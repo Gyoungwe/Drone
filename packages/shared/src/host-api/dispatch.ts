@@ -52,6 +52,21 @@ export const DispatchDecisionSchema = Type.Object(
 	{ additionalProperties: false },
 );
 
+/** 例行任务筛查元数据（T886）：供前端展示分数、阈值、置信度、引擎与回退原因。 */
+export const RoutineScreeningInfoSchema = Type.Object(
+	{
+		source: Type.Union([Type.Literal("model"), Type.Literal("fallback")]),
+		engine: Type.Optional(Type.Union([Type.Literal("laya-local"), Type.Literal("hosted-jev")])),
+		score: Type.Optional(Type.Number()),
+		threshold: Type.Optional(Type.Number()),
+		confidence: Type.Optional(Type.Number()),
+		skipped: Type.Optional(Type.Boolean()),
+		fallbackReason: Type.Optional(Type.String({ maxLength: 120 })),
+	},
+	{ additionalProperties: false },
+);
+export type RoutineScreeningInfo = Static<typeof RoutineScreeningInfoSchema>;
+
 const text = (max: number) => Type.String({ maxLength: max });
 
 /** 一行留痕。字段足够让界面直接写成一句话。 */
@@ -79,6 +94,7 @@ export const DispatchEventSchema = Type.Object(
 		handoffId: Type.Optional(Type.String({ minLength: 1 })),
 		project: Type.Union([Type.String({ minLength: 1 }), Type.Null()]),
 		decision: DispatchDecisionSchema,
+		screening: Type.Optional(RoutineScreeningInfoSchema),
 	},
 	{ additionalProperties: false },
 );

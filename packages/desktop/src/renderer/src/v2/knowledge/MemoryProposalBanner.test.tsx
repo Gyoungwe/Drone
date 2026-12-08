@@ -80,6 +80,38 @@ describe("MemoryProposalBanner", () => {
 		expect(pi.memoryCreate).not.toHaveBeenCalled();
 		expect(screen.queryByTestId("memory-proposal-list")).toBeNull();
 	});
+
+	it("previews suggestedTitle/suggestedContent and persists them when accepted", async () => {
+		pi.listPendingMemoryProposals.mockResolvedValue([
+			{
+				sessionId: "sess-real",
+				cwd: "/work/rna",
+				traceId: "memreal1-proposal-3",
+				worthMemory: true,
+				worthVault: false,
+				createdAt: 1_700_000_000_200,
+				suggestedTitle: "单细胞绘图字体与 DPI 约定",
+				suggestedContent: "所有 Nature 风格多面板图统一使用 Helvetica 7pt，导出 300 DPI PDF。",
+			},
+		]);
+		render(<MemoryProposalBanner cwd="/work/rna" />);
+
+		expect((await screen.findByTestId("memory-proposal-title-memreal1")).textContent).toBe(
+			"单细胞绘图字体与 DPI 约定",
+		);
+		expect(screen.getByTestId("memory-proposal-preview-memreal1").textContent).toContain("Helvetica 7pt");
+
+		fireEvent.click(screen.getByTestId("memory-proposal-accept-memreal1"));
+		await waitFor(() =>
+			expect(pi.memoryCreate).toHaveBeenCalledWith(
+				"/work/rna",
+				expect.objectContaining({
+					title: "单细胞绘图字体与 DPI 约定",
+					body: "所有 Nature 风格多面板图统一使用 Helvetica 7pt，导出 300 DPI PDF。",
+				}),
+			),
+		);
+	});
 });
 
 describe("MemoryProposalBanner concurrency & failure rollback", () => {

@@ -31,6 +31,7 @@ import {
 	scanInstalledPackages,
 } from "./installed-package-scan";
 import type { SessionPackageVersions } from "./session-package-versions";
+import { createSkillDomainResolver } from "./skill-domain-resolver";
 import { createSkillRepositoryResolver } from "./skill-repository-url";
 
 export interface SessionResourceHost {
@@ -51,14 +52,16 @@ export class SessionResourceService {
 	private readonly mcpHandlers = new Set<(cwd: string, status: McpStatus) => void>();
 	constructor(private readonly host: SessionResourceHost) {}
 
-	private createSkillMapper(): SlashSkillResolver {
+	private createSkillMapper(cwd?: string): SlashSkillResolver {
 		const resolveRepo = createSkillRepositoryResolver();
+		const resolveDomain = createSkillDomainResolver(cwd);
 		return (skill): LoadedSkill => {
 			const upstream = resolveRepo({
 				name: skill.name,
 				filePath: skill.filePath,
 				source: skill.sourceInfo.source,
 			});
+			const domain = resolveDomain({ name: skill.name, filePath: skill.filePath });
 			return {
 				name: skill.name,
 				description: skill.description,
@@ -71,6 +74,7 @@ export class SessionResourceService {
 							...(upstream.path ? { repositoryPath: upstream.path } : {}),
 						}
 					: {}),
+				...(domain ? domain : {}),
 				disableModelInvocation: skill.disableModelInvocation,
 			};
 		};
@@ -107,7 +111,8 @@ export class SessionResourceService {
 
 	/** 列出斜杠命令：内置（标记 supported）+ prompt 模板 + skill + 扩展命令 */
 	async listSlashCommands(sessionId: string): Promise<SlashCommandInfo[]> {
-		return slashCommandsForSession(this.host.requireSession(sessionId).session, this.createSkillMapper());
+		const entry = this.host.requireSession(sessionId);
+		return slashCommandsForSession(entry.session, this.createSkillMapper(entry.cwd));
 	}
 
 	/**
@@ -120,7 +125,7 @@ export class SessionResourceService {
 		const { resourceLoader } = await this.host.projectLoader.load(target, {
 			askTrust: false,
 		});
-		return slashCommandsForLoader(resourceLoader, this.createSkillMapper());
+		return slashCommandsForLoader(resourceLoader, this.createSkillMapper(target));
 	}
 
 	/** 项目信任前置决策（添加项目/切换 draft cwd 时由 renderer 调用） */
@@ -184,7 +189,7 @@ export class SessionResourceService {
 		const session = entry.session;
 		const skillResult = session.resourceLoader.getSkills();
 		const extResult = session.resourceLoader.getExtensions();
-		const mapSkill = this.createSkillMapper();
+		const mapSkill = this.createSkillMapper(entry.cwd);
 		return {
 			skills: skillResult.skills.map(mapSkill),
 			skillDiagnostics: [

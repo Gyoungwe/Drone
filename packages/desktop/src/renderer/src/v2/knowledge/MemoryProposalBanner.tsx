@@ -25,14 +25,20 @@ async function persistAcceptedProposal(
 	if (!proposal.worthMemory || typeof pi.memoryCreate !== "function") return;
 	const targetCwd = proposal.cwd || cwd || null;
 	const shortId = proposal.traceId.slice(0, 8);
+	const suggestedTitle = proposal.suggestedTitle?.trim();
+	const suggestedContent = proposal.suggestedContent?.trim();
+	const title = suggestedTitle || t("memoryPage.proposal.noteTitle", { id: shortId });
+	const body =
+		suggestedContent ||
+		t("memoryPage.proposal.noteBody", {
+			session: proposal.sessionId || "-",
+			targets: formatTargets(proposal, t),
+		});
 	await pi.memoryCreate(targetCwd, {
 		layer: targetCwd ? "project" : "global",
 		kind: "note",
-		title: t("memoryPage.proposal.noteTitle", { id: shortId }),
-		body: t("memoryPage.proposal.noteBody", {
-			session: proposal.sessionId || "-",
-			targets: formatTargets(proposal, t),
-		}),
+		title,
+		body,
 		claim: "judgment",
 	});
 }
@@ -132,6 +138,8 @@ function ProposalItem({
 	const targets = formatTargets(proposal, t);
 	const sourceLabel = resolveProposalSource(proposal, sessionName, t);
 	const timeLabel = proposal.createdAt ? formatRunTime(proposal.createdAt) : null;
+	const suggestedTitle = proposal.suggestedTitle?.trim();
+	const suggestedContent = proposal.suggestedContent?.trim();
 	return (
 		<InlineBanner
 			tone="info"
@@ -167,6 +175,20 @@ function ProposalItem({
 				</div>
 			}
 		>
+			{(suggestedTitle || suggestedContent) && (
+				<div className="v2-proposal-draft">
+					{suggestedTitle && (
+						<div className="v2-proposal-title" data-testid={`memory-proposal-title-${shortId}`}>
+							{suggestedTitle}
+						</div>
+					)}
+					{suggestedContent && (
+						<p className="v2-proposal-preview" data-testid={`memory-proposal-preview-${shortId}`}>
+							{suggestedContent}
+						</p>
+					)}
+				</div>
+			)}
 			<div className="flex flex-wrap items-center gap-2">
 				<span>
 					{sourceLabel ? `${sourceLabel} · ` : ""}

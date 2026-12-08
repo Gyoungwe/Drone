@@ -7,9 +7,13 @@ import type { CapabilityEntry } from "./entries.ts";
  */
 export type DomainSource = "declared" | "override" | "model" | "rule" | "fallback";
 
+export type DomainEngine = "laya-local" | "hosted-jev";
+
 export interface IndexedEntry extends CapabilityEntry {
 	domain: string;
 	domainSource: DomainSource;
+	/** Which decision engine produced `domainSource === "model"`. */
+	domainEngine?: DomainEngine;
 	/** One-line summary: the summary model's Chinese brief (D3), else the description's first sentence. */
 	brief: string;
 	/** Problems found while classifying (e.g. an unknown declared domain); stored in the index and warned about. */
@@ -19,6 +23,7 @@ export interface IndexedEntry extends CapabilityEntry {
 /** Model-layer results for one entry, already filtered: a Jev domain at or above the threshold, a fresh brief. */
 export interface ModelHints {
 	domain?: string;
+	domainEngine?: DomainEngine;
 	brief?: string;
 }
 
@@ -83,12 +88,18 @@ function placeEntry(
 	entry: CapabilityEntry,
 	override: string | undefined,
 	hints: ModelHints,
-): Pick<IndexedEntry, "domain" | "domainSource"> {
+): Pick<IndexedEntry, "domain" | "domainSource" | "domainEngine"> {
 	const declared = resolveKnownDomain(entry.declaredDomain);
 	if (declared) return { domain: declared, domainSource: "declared" };
 	const resolvedOverride = resolveKnownDomain(override);
 	if (resolvedOverride) return { domain: resolvedOverride, domainSource: "override" };
-	if (hints.domain && DOMAIN_IDS.has(hints.domain)) return { domain: hints.domain, domainSource: "model" };
+	if (hints.domain && DOMAIN_IDS.has(hints.domain)) {
+		return {
+			domain: hints.domain,
+			domainSource: "model",
+			...(hints.domainEngine ? { domainEngine: hints.domainEngine } : {}),
+		};
+	}
 	const rule = ruleDomain(`${entry.name.replaceAll(/[-_]/g, " ")} ${entry.description} ${entry.origin}`);
 	if (rule) return { domain: rule, domainSource: "rule" };
 	return { domain: fallbackDomain(entry), domainSource: "fallback" };

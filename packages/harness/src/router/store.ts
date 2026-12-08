@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile, rename } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { atomicWriteFile } from "../fs-json.ts";
 import type { DomainSource, IndexedEntry } from "./classify.ts";
 import { fingerprintOf } from "./entries.ts";
@@ -26,6 +27,19 @@ export function indexFile(indexDir: string): string {
 
 export function directorySkillFile(indexDir: string): string {
 	return join(indexDir, "skill", DIRECTORY_SKILL, "SKILL.md");
+}
+
+/** Isolated per-project capability index dir so project skills never leak across projects. */
+export function projectIndexDir(indexDir: string, cwd: string): string {
+	const hash = createHash("sha256").update(resolve(cwd)).digest("hex").slice(0, 16);
+	return join(indexDir, "projects", hash);
+}
+
+/** Skill root for resource discovery: the project-isolated directory once written, else the global one. */
+export function directorySkillRoot(indexDir: string, cwd?: string): string | undefined {
+	const candidates = cwd ? [projectIndexDir(indexDir, cwd), indexDir] : [indexDir];
+	const dir = candidates.find((candidate) => existsSync(directorySkillFile(candidate)));
+	return dir ? join(dir, "skill") : undefined;
 }
 
 /** Domain and brief count too: a Jev answer or a new brief changes the index without changing the source. */
@@ -98,13 +112,32 @@ function diff(next: readonly IndexedEntry[], previous: readonly IndexedEntry[]):
 	};
 }
 
+async function writeIndexBundle(
+	dir: string,
+	merged: readonly IndexedEntry[],
+	existing?: CapabilityIndex,
+): Promise<CapabilityIndex> {
+	const fingerprint = indexFingerprint(merged);
+	const index: CapabilityIndex =
+		existing?.fingerprint === fingerprint
+			? existing
+			: { v: 1, generatedAt: new Date().toISOString(), fingerprint, entries: [...merged] };
+	if (index !== existing) await writeAtomic(indexFile(dir), `${JSON.stringify(index, null, "\t")}\n`);
+	for (const domain of listedDomains(merged))
+		await writeIfChanged(domainFile(dir, domain.id), renderDomain(domain, merged));
+	await writeIfChanged(directorySkillFile(dir), directoryBody(merged, dir));
+	return index;
+}
+
 /**
  * Re-reads the index, merges, then writes `index.json`, every `domains/<id>.md` and the directory skill.
- * Project-scope entries stay in memory: the shared index serves every project.
+ * Project-scope entries stay out of the shared global index; when `options.cwd` is given, they are
+ * persisted into a project-isolated subdirectory so that project's capability-directory reflects them.
  */
 export async function persistIndex(
 	indexDir: string,
 	entries: readonly IndexedEntry[],
+	options?: { readonly cwd?: string },
 ): Promise<{ index: CapabilityIndex; change: IndexChange }> {
 	const existing = await readIndex(indexDir);
 	const previous = existing?.entries ?? [];
@@ -112,14 +145,13 @@ export async function persistIndex(
 		entries.filter((entry) => entry.scope !== "project"),
 		previous,
 	);
-	const fingerprint = indexFingerprint(merged);
-	const index: CapabilityIndex =
-		existing?.fingerprint === fingerprint
-			? existing
-			: { v: 1, generatedAt: new Date().toISOString(), fingerprint, entries: merged };
-	if (index !== existing) await writeAtomic(indexFile(indexDir), `${JSON.stringify(index, null, "\t")}\n`);
-	for (const domain of listedDomains(merged))
-		await writeIfChanged(domainFile(indexDir, domain.id), renderDomain(domain, merged));
-	await writeIfChanged(directorySkillFile(indexDir), directoryBody(merged, indexDir));
+	const index = await writeIndexBundle(indexDir, merged, existing);
+	const projectEntries = entries.filter((entry) => entry.scope === "project");
+	if (options?.cwd && projectEntries.length > 0) {
+		const projDir = projectIndexDir(indexDir, options.cwd);
+		const projExisting = await readIndex(projDir);
+		const projMerged = mergeEntries(entries, previous);
+		await writeIndexBundle(projDir, projMerged, projExisting);
+	}
 	return { index, change: diff(merged, previous) };
 }

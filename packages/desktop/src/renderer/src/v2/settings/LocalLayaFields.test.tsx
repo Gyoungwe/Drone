@@ -12,6 +12,7 @@ const { piMock, askConfirmMock } = vi.hoisted(() => ({
 	piMock: {
 		getDecisionModelSettings: vi.fn<() => Promise<DecisionModelSettings>>(),
 		saveDecisionModelSettings: vi.fn<(input: unknown) => Promise<DecisionModelSettings>>(),
+		testDecisionModelConnection: vi.fn(),
 		getDecisionCorpusStats: vi.fn(),
 		installLocalLayaModel: vi.fn<() => Promise<LocalLayaStatusView>>(),
 		cancelLocalLayaInstall: vi.fn<() => Promise<void>>(),
@@ -207,7 +208,9 @@ describe("LocalLayaFields installed & error states", () => {
 			/>,
 		);
 
-		expect(screen.getByTestId("v2-dm-local-status").textContent).toContain("运行中");
+		expect(screen.getByTestId("v2-dm-local-status").textContent).toContain(
+			"已安装 · 运行中（空闲 5 分钟自动释放）",
+		);
 		expect(screen.getByTestId("v2-dm-local-meta").textContent).toContain("本地自定义目录");
 		expect(screen.getByTestId("v2-dm-local-meta").textContent).toContain("340 MB");
 		expect(screen.getByTestId("v2-dm-local-dir").textContent).toContain("/Users/test/models/my-laya");
@@ -309,6 +312,54 @@ describe("DecisionModelSection local Laya engine & live progress", () => {
 
 		unmount();
 		expect(unsub).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("DecisionModelSection local Laya warmup refresh", () => {
+	it("refreshes local Laya running state immediately after warmup test and reverts to idle on progress event", async () => {
+		let emitProgress: ((status: LocalLayaStatusView) => void) | undefined;
+		const idleStatus: LocalLayaStatusView = {
+			installed: true,
+			runtimeReady: true,
+			platformSupported: true,
+			modelId: "drone-laya-zh-en-v1",
+			modelSource: "builtin-hf",
+			modelDir: "/tmp/laya",
+			diskBytes: 355 * MB,
+			state: "ready-idle",
+		};
+		const base: DecisionModelSettings = {
+			enabled: true,
+			engine: "laya-local",
+			points: { ...DEFAULT_DECISION_POINTS },
+			apiKeySet: false,
+			corpusCaptureEnabled: false,
+			localLaya: idleStatus,
+		};
+		piMock.getDecisionModelSettings
+			.mockResolvedValueOnce(base)
+			.mockResolvedValueOnce({ ...base, localLaya: { ...idleStatus, state: "running" } });
+		piMock.testDecisionModelConnection.mockResolvedValue({ ok: true, enabled: true, latencyMs: 120 });
+		piMock.onLocalLayaProgress.mockImplementation((cb) => {
+			emitProgress = cb;
+			return () => undefined;
+		});
+
+		render(<DecisionModelSection />);
+		await waitFor(() => expect(piMock.getDecisionModelSettings).toHaveBeenCalledTimes(1));
+		fireEvent.click(screen.getByTestId("v2-dm-expand-btn"));
+		expect(screen.getByTestId("v2-dm-local-status").textContent).toContain("已安装 · 空闲零内存");
+
+		fireEvent.click(screen.getByTestId("v2-dm-local-test"));
+		await waitFor(() =>
+			expect(screen.getByTestId("v2-dm-local-status").textContent).toContain(
+				"已安装 · 运行中（空闲 5 分钟自动释放）",
+			),
+		);
+		emitProgress?.(idleStatus);
+		await waitFor(() =>
+			expect(screen.getByTestId("v2-dm-local-status").textContent).toContain("已安装 · 空闲零内存"),
+		);
 	});
 });
 

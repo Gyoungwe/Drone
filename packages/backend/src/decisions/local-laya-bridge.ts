@@ -38,6 +38,7 @@ export interface LocalLayaBridgeConfig {
 	readonly isPackaged?: boolean;
 	readonly tokenizersEntry?: string;
 	readonly maxBodyBytes?: number;
+	readonly onStateChange?: (state: LocalLayaRuntimeState) => void;
 }
 type WorkerMsg = { id?: string; type?: string; ok?: boolean; result?: unknown; error?: string };
 type Pending = {
@@ -277,6 +278,7 @@ export class LocalLayaBridge {
 					settled = true;
 					clearTimeout(timer);
 					this.worker = child;
+					this.config.onStateChange?.("running");
 					return ok(child);
 				}
 				if (!settled && msg?.type === "init_error") return fail(msg.error ?? "Laya worker init failed");
@@ -293,6 +295,7 @@ export class LocalLayaBridge {
 				if (this.worker === child) {
 					this.worker = null;
 					this.resetIdleTimer(false);
+					this.config.onStateChange?.("ready-idle");
 				}
 				const reason = `Laya worker exited (code=${String(code)}, signal=${String(signal)})`;
 				this.rejectPending(new Error(reason), (p) => p.child === child);
@@ -337,6 +340,7 @@ export class LocalLayaBridge {
 		const child = this.worker;
 		this.worker = null;
 		if (!child) return;
+		this.config.onStateChange?.("ready-idle");
 		this.rejectPending(new Error("Laya worker stopped"), (p) => p.child === child);
 		if (child.exitCode !== null) return;
 		await new Promise<void>((done) => {
