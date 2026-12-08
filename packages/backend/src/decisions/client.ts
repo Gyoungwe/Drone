@@ -74,9 +74,22 @@ function classifierModel(endpoint: DecisionEndpoint): ClassifierModel<string> {
 const unit = (value: unknown): value is number =>
 	typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
 
+function normalizeScoreValue(
+	question: Extract<DecisionQuestionSpec["questions"][string], { type: "score" }>,
+	rawScore: unknown,
+	hasLegendScale: boolean,
+): number | undefined {
+	if (typeof rawScore !== "number" || !Number.isFinite(rawScore) || rawScore < 0) return undefined;
+	const maxLevel = Math.max(1, question.criteria.length - 1);
+	if (rawScore > maxLevel) return undefined;
+	const normalized = hasLegendScale || rawScore > 1 ? rawScore / maxLevel : rawScore;
+	return unit(normalized) ? normalized : undefined;
+}
+
 function verdictFor(
 	question: DecisionQuestionSpec["questions"][string],
 	answer: ClassifierResult["answers"][string] | undefined,
+	hasLegendScale = false,
 ): DecisionVerdict | undefined {
 	if (!answer || answer.type !== question.type) return undefined;
 	if (answer.type === "bool") {
@@ -89,8 +102,10 @@ function verdictFor(
 		const confidence = answer.probabilities[answer.choice] ?? answer.confidence;
 		return unit(confidence) ? { value: answer.choice, confidence } : undefined;
 	}
-	return unit(answer.score) && unit(answer.confidence)
-		? { value: answer.score, confidence: answer.confidence }
+	if (question.type !== "score") return undefined;
+	const score = normalizeScoreValue(question, answer.score, hasLegendScale);
+	return score !== undefined && unit(answer.confidence)
+		? { value: score, confidence: answer.confidence }
 		: undefined;
 }
 
@@ -98,14 +113,28 @@ function verdictFor(
 export function readVerdicts(
 	spec: DecisionQuestionSpec,
 	answers: ClassifierResult["answers"],
+	scoreLegendIds?: ReadonlySet<string>,
 ): Record<string, DecisionVerdict> | undefined {
 	const verdicts: Record<string, DecisionVerdict> = {};
 	for (const [id, question] of Object.entries(spec.questions)) {
-		const verdict = verdictFor(question, answers[id]);
+		const verdict = verdictFor(question, answers[id], scoreLegendIds?.has(id) === true);
 		if (!verdict) return undefined;
 		verdicts[id] = verdict;
 	}
 	return verdicts;
+}
+
+function readScoreLegendIds(payload: unknown): Set<string> {
+	const ids = new Set<string>();
+	if (typeof payload !== "object" || payload === null) return ids;
+	const answers = (payload as Record<string, unknown>).answers;
+	if (typeof answers !== "object" || answers === null || Array.isArray(answers)) return ids;
+	for (const [id, entry] of Object.entries(answers as Record<string, unknown>)) {
+		if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+		const legend = (entry as Record<string, unknown>).legend;
+		if (typeof legend === "object" && legend !== null && !Array.isArray(legend)) ids.add(id);
+	}
+	return ids;
 }
 
 const SAFE_MODEL_STRING_RE = /^[a-z0-9][a-z0-9._:/-]{0,63}$/i;
@@ -221,7 +250,12 @@ export async function askDecisionModel(
 	spec: DecisionQuestionSpec,
 	context: ClassifierContext,
 ): Promise<ModelOutcome> {
-	const transport: { status?: number; failed?: boolean; resolvedModel?: string } = {};
+	const transport: {
+		status?: number;
+		failed?: boolean;
+		resolvedModel?: string;
+		scoreLegendIds?: Set<string>;
+	} = {};
 	const send = endpoint.fetch ?? globalThis.fetch;
 	const tracked: typeof fetch = async (input, init) => {
 		try {
@@ -235,6 +269,7 @@ export async function askDecisionModel(
 					.catch(() => null);
 				const model = readModelString(parsed);
 				if (model) transport.resolvedModel = model;
+				transport.scoreLegendIds = readScoreLegendIds(parsed);
 			}
 			return response;
 		} catch (error) {
@@ -253,7 +288,7 @@ export async function askDecisionModel(
 	const status = transport.status;
 	if (signal.aborted) return { ok: false, reason: "timeout", status, usage };
 	if (result.stopReason === "stop") {
-		const verdicts = readVerdicts(spec, result.answers);
+		const verdicts = readVerdicts(spec, result.answers, transport.scoreLegendIds);
 		if (verdicts) {
 			return {
 				ok: true,

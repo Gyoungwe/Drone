@@ -1,4 +1,4 @@
-import type { DispatchEvent } from "@drone/shared";
+import type { DispatchEvent, RoutineScreeningInfo } from "@drone/shared";
 import { createLogger } from "../log";
 import type { DecisionPoint } from "./decision-point";
 import { ROUTINE_RUN_MIN_SCORE } from "./questions";
@@ -16,6 +16,7 @@ export interface ScreenedRoutine {
 export interface RoutineScreening {
 	readonly run: boolean;
 	readonly decision: DispatchEvent["decision"];
+	readonly screening?: RoutineScreeningInfo;
 	readonly reason?: string;
 }
 
@@ -43,6 +44,12 @@ export function createRoutineScreen(point: Pick<DecisionPoint, "decide">): Routi
 			return {
 				run: true,
 				decision: UNSCORED,
+				screening: {
+					source: "fallback",
+					threshold: ROUTINE_RUN_MIN_SCORE,
+					skipped: false,
+					fallbackReason: "error",
+				},
 				reason: "screening-fallback: the decision check failed; ran as scheduled",
 			};
 		if (decision.source === "fallback")
@@ -51,16 +58,34 @@ export function createRoutineScreen(point: Pick<DecisionPoint, "decide">): Routi
 				: {
 						run: true,
 						decision: UNSCORED,
+						screening: {
+							source: "fallback",
+							...(decision.engine ? { engine: decision.engine } : {}),
+							threshold: ROUTINE_RUN_MIN_SCORE,
+							skipped: false,
+							...(decision.reason ? { fallbackReason: decision.reason } : {}),
+						},
 						reason: `screening-fallback: decision model unavailable (${decision.reason}); ran as scheduled`,
 					};
 		const score = Number(decision.verdicts.worth?.value);
+		const confidence = decision.verdicts.worth?.confidence;
 		const scored = { score, threshold: ROUTINE_RUN_MIN_SCORE };
-		return score < ROUTINE_RUN_MIN_SCORE
+		const skipped = score < ROUTINE_RUN_MIN_SCORE;
+		const screening: RoutineScreeningInfo = {
+			source: "model",
+			...(decision.engine ? { engine: decision.engine } : {}),
+			score,
+			threshold: ROUTINE_RUN_MIN_SCORE,
+			...(typeof confidence === "number" ? { confidence } : {}),
+			skipped,
+		};
+		return skipped
 			? {
 					run: false,
 					decision: scored,
+					screening,
 					reason: `screened-out: the decision model scored this run ${score.toFixed(2)}, below the threshold ${ROUTINE_RUN_MIN_SCORE}`,
 				}
-			: { run: true, decision: scored };
+			: { run: true, decision: scored, screening };
 	};
 }

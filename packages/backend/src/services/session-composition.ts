@@ -4,7 +4,7 @@ import type { ContextManagerMode, PermissionMode } from "@drone/shared";
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { readChannelWatchEnabled, writeChannelWatchEnabled } from "@gyoungwe/drone-harness/channel";
 import { readContextManagerMode, writeContextManagerMode } from "@gyoungwe/drone-harness/evaporation";
-import { readHarnessModelSettings } from "../extensions/harness-model-settings";
+import { type HarnessSettingsLatest, readHarnessModelSettings } from "../extensions/harness-model-settings";
 import { createLogger } from "../log";
 import { McpService } from "../mcp/service";
 import { PackageAdmin } from "../packages/admin";
@@ -293,6 +293,7 @@ export function makeSessionMoveDeps(host: SessionHost) {
 export function buildSessionExtensionDeps(
 	host: SessionHost & {
 		readonly activeEventBuses: Set<EventBus>;
+		readonly harnessSettingsLatest?: HarnessSettingsLatest;
 		onPiBotsWaitChanged?: (payload: Record<string, unknown>) => void;
 		onPiBotsWaitTriggered?: (payload: Record<string, unknown>) => void;
 		onPiBotsItemAnswered?: (payload: Record<string, unknown>) => void;
@@ -321,6 +322,7 @@ export function buildSessionExtensionDeps(
 				localLaya: host.options.localLaya,
 				syncLocalLayaProvider: (endpoint) => host.sessionEngine.syncLocalLayaProvider(endpoint),
 			}),
+		...(host.harnessSettingsLatest ? { harnessSettingsLatest: host.harnessSettingsLatest } : {}),
 		traces: host.traces,
 		contextInjections: host.contextInjections,
 		onEvent: (sessionId, event) => host.emitEvent(sessionId, event),

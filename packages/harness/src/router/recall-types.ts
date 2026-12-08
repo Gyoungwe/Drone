@@ -51,6 +51,30 @@ export interface MemoryProposalEvent {
 	readonly traceId: string;
 	readonly worthMemory: boolean;
 	readonly worthVault: boolean;
+	readonly suggestedTitle?: string;
+	readonly suggestedContent?: string;
+}
+
+export type RecallDecisionEngine = "laya-local" | "hosted-jev";
+
+export interface RecallGateSummary {
+	readonly needVault: boolean;
+	readonly needSessionRecall: boolean;
+	readonly needTemporal: boolean;
+	readonly confidences?: {
+		readonly needVault?: number;
+		readonly needSessionRecall?: number;
+		readonly needTemporal?: number;
+	};
+	readonly fallbackReason?: string;
+}
+
+export interface RecallRerankSummary {
+	readonly totalCandidates: number;
+	readonly keptCount: number;
+	readonly topScore?: number;
+	readonly titles?: readonly string[];
+	readonly fallbackReason?: string;
 }
 
 export interface TurnRecallTrace {
@@ -66,6 +90,9 @@ export interface TurnRecallTrace {
 export interface PreTurnRecallResult {
 	readonly projectTags: string;
 	readonly contextBlock?: string;
+	readonly engine?: RecallDecisionEngine;
+	readonly recallGate?: RecallGateSummary;
+	readonly recallRerank?: RecallRerankSummary;
 	readonly trace: TurnRecallTrace;
 }
 

@@ -1,11 +1,46 @@
-import type { BotSummary } from "@drone/shared";
+import type { BotSummary, RoutineScreeningInfo } from "@drone/shared";
 import { HandoffCard } from "../../components/bots/HandoffCard";
 import { useHandoff } from "../../components/bots/use-handoff";
 import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useT } from "../../i18n";
-import { V2Button } from "../primitives";
+import { StatusChip, V2Button } from "../primitives";
 import { BotMark, SectionLabel, StatusTag } from "./ScheduleParts";
 import { duration, type HistoryRow, shortWhen } from "./schedule-model";
+
+type T = ReturnType<typeof useT>;
+
+function screeningEngineLabel(engine: RoutineScreeningInfo["engine"], t: T): string {
+	if (engine === "laya-local") return t("schedule.v2.screening.engineLaya");
+	if (engine === "hosted-jev") return t("schedule.v2.screening.engineJev");
+	return t("schedule.v2.screening.engineDefault");
+}
+
+function ScreeningLine({ screening, t }: { screening: RoutineScreeningInfo; t: T }) {
+	const engine = screeningEngineLabel(screening.engine, t);
+	if (screening.source === "fallback") {
+		const reason = screening.fallbackReason || t("schedule.v2.screening.fallbackUnknown");
+		return (
+			<div className="v2-sch-screening" data-testid="v2-schedule-screening">
+				<StatusChip tone="warn">{t("schedule.v2.screening.fallback", { engine, reason })}</StatusChip>
+			</div>
+		);
+	}
+	const score = screening.score !== undefined ? screening.score.toFixed(2) : "-";
+	const threshold = screening.threshold !== undefined ? screening.threshold.toFixed(2) : "-";
+	const label = screening.skipped
+		? t("schedule.v2.screening.skipped", { engine, score, threshold })
+		: t("schedule.v2.screening.pass", { engine, score, threshold });
+	const conf =
+		screening.confidence !== undefined
+			? t("schedule.v2.screening.confidence", { pct: Math.round(screening.confidence * 100) })
+			: null;
+	return (
+		<div className="v2-sch-screening tabular-nums" data-testid="v2-schedule-screening">
+			<StatusChip tone={screening.skipped ? "idle" : "ok"}>{label}</StatusChip>
+			{conf && <span className="v2-cap-mono">{conf}</span>}
+		</div>
+	);
+}
 
 /** 运行详情：交接记录（任务书与回报）原样用旧界面的 HandoffCard。 */
 export function RunDetailModal({ row, onClose }: { row: HistoryRow; onClose: () => void }) {
@@ -53,6 +88,7 @@ export function HistoryItem({
 						</span>
 					</div>
 					<p className="v2-sch-task">{row.summary}</p>
+					{row.screening && <ScreeningLine screening={row.screening} t={t} />}
 					<div className="v2-sch-meta">
 						{t("schedule.v2.runner")}
 						<strong>{row.botName}</strong>

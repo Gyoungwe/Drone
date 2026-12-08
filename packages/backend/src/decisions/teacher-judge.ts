@@ -194,11 +194,14 @@ export interface ExternalDecisionRecord {
 	readonly input: Readonly<Record<string, unknown>>;
 	readonly jev: {
 		readonly model: string;
+		readonly engine?: "laya-local" | "hosted-jev";
 		readonly source: "model" | "fallback";
 		readonly reason?: DecisionFallbackReason;
 		readonly verdicts: Readonly<Record<string, readonly [DecisionValue, number | null]>>;
 	};
+	readonly latencyMs?: number;
 	readonly rawMinConfidence?: number;
+	readonly rawConfidences?: Readonly<Record<string, number>>;
 	readonly startedIso?: string;
 }
 
@@ -218,13 +221,23 @@ export async function recordExternalCorpusEntry(params: {
 		let recorded = false;
 		if (settings.enabled && Object.hasOwn(DECISION_QUESTIONS, record.question)) {
 			const egress = decisionEgress(record.question, record.input);
+			const latencyMs =
+				typeof record.latencyMs === "number" && Number.isFinite(record.latencyMs) && record.latencyMs >= 0
+					? Math.round(record.latencyMs)
+					: 0;
+			const engine =
+				record.jev.engine ?? (record.jev.model.startsWith("laya-local/") ? "laya-local" : "hosted-jev");
 			await params.store.append({
 				t: startedIso,
 				question: record.question,
 				source: record.jev.source,
+				engine,
 				...(record.jev.reason ? { reason: record.jev.reason } : {}),
 				verdicts: record.jev.verdicts,
-				latencyMs: 0,
+				...(record.rawConfidences && Object.keys(record.rawConfidences).length > 0
+					? { rawConfidences: record.rawConfidences }
+					: {}),
+				latencyMs,
 				sent: egressFingerprint(egress.context),
 				dropped: egress.dropped.length,
 				truncated: egress.truncated.length,

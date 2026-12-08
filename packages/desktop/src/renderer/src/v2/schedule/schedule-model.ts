@@ -1,4 +1,11 @@
-import type { BotScheduleEntry, BotSummary, DispatchEvent, UpcomingRun, WaitRecord } from "@drone/shared";
+import type {
+	BotScheduleEntry,
+	BotSummary,
+	DispatchEvent,
+	RoutineScreeningInfo,
+	UpcomingRun,
+	WaitRecord,
+} from "@drone/shared";
 
 /** 一条日程 = 某个 bot 定义里的第 index 条例行任务（立即试跑、编辑、删除都按 botId + index 指向它）。 */
 export interface ScheduleItem {
@@ -89,6 +96,7 @@ export interface HistoryRow {
 	summary: string;
 	handoffId?: string;
 	manual: boolean;
+	screening?: RoutineScreeningInfo;
 }
 
 const ENDINGS = new Set(["completed", "failed", "interrupted", "skipped", "missed", "rejected"]);
@@ -101,23 +109,32 @@ function statusOf(event: DispatchEvent): HistoryStatus {
 /** 留痕（新到旧）→ 运行记录：只要定时来源的结束行，摘要优先回报，其次原因，再次要做的事。 */
 export function historyRows(events: readonly DispatchEvent[]): HistoryRow[] {
 	const started = new Map<string, number>();
-	for (const event of events)
-		if (event.kind === "started" && event.taskId) started.set(event.taskId, event.at);
+	const startedScreening = new Map<string, RoutineScreeningInfo>();
+	for (const event of events) {
+		if (event.kind === "started" && event.taskId) {
+			started.set(event.taskId, event.at);
+			if (event.screening) startedScreening.set(event.taskId, event.screening);
+		}
+	}
 	return events
 		.filter((event) => event.source === "schedule" && ENDINGS.has(event.kind))
-		.map((event) => ({
-			id: `${event.seq}`,
-			botId: event.botId,
-			botName: event.botName,
-			routineName: event.routineName ?? "",
-			goal: event.goal,
-			at: event.at,
-			startedAt: event.taskId ? (started.get(event.taskId) ?? null) : null,
-			status: statusOf(event),
-			summary: event.summary || event.reason || event.goal,
-			...(event.handoffId ? { handoffId: event.handoffId } : {}),
-			manual: event.triggerId.includes("@manual-"),
-		}));
+		.map((event) => {
+			const screening = event.screening ?? (event.taskId ? startedScreening.get(event.taskId) : undefined);
+			return {
+				id: `${event.seq}`,
+				botId: event.botId,
+				botName: event.botName,
+				routineName: event.routineName ?? "",
+				goal: event.goal,
+				at: event.at,
+				startedAt: event.taskId ? (started.get(event.taskId) ?? null) : null,
+				status: statusOf(event),
+				summary: event.summary || event.reason || event.goal,
+				...(event.handoffId ? { handoffId: event.handoffId } : {}),
+				...(screening ? { screening } : {}),
+				manual: event.triggerId.includes("@manual-"),
+			};
+		});
 }
 
 /** 运行记录的搜索与按 bot 筛选（与日程表同一套条件）。 */

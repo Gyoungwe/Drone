@@ -6,12 +6,14 @@ import {
 	type CreateAgentSessionOptions,
 	type CreateAgentSessionResult,
 	createAgentSession,
+	createProvider,
 	getAgentDir,
 	getSupportedThinkingLevels,
 	type LoadExtensionsResult,
 	ModelRuntime,
 	ProjectTrustStore,
 	SessionManager,
+	typesafeSystemOneApi,
 } from "./sdk";
 
 /**
@@ -33,7 +35,7 @@ export class SessionEngine {
 		if (!this.modelPromise) {
 			this.modelPromise = ModelRuntime.create().then(async (runtime) => {
 				await registerAntigravityAcpProvider(runtime);
-				this.applyLocalLayaProvider(runtime, this.localLayaEndpoint);
+				await this.applyLocalLayaProvider(runtime, this.localLayaEndpoint);
 				return runtime;
 			});
 		}
@@ -45,35 +47,56 @@ export class SessionEngine {
 	async syncLocalLayaProvider(endpoint: LocalLayaEndpoint | null): Promise<void> {
 		this.localLayaEndpoint = endpoint;
 		const runtime = this.modelRuntime ?? (endpoint ? await this.getModelRuntime() : undefined);
-		if (runtime) this.applyLocalLayaProvider(runtime, endpoint);
+		if (runtime) await this.applyLocalLayaProvider(runtime, endpoint);
 	}
 
-	private applyLocalLayaProvider(runtime: ModelRuntime, endpoint: LocalLayaEndpoint | null): void {
+	private async applyLocalLayaProvider(
+		runtime: ModelRuntime,
+		endpoint: LocalLayaEndpoint | null,
+	): Promise<void> {
 		const nextKey = endpoint ? `${endpoint.baseUrl}\0${endpoint.apiKey}\0${endpoint.modelId}` : null;
 		if (nextKey === this.localLayaRegisteredKey) return;
 		this.localLayaRegisteredKey = nextKey;
 		if (!endpoint) {
 			if (runtime.getRegisteredProviderIds().includes(LOCAL_LAYA_PROVIDER)) {
 				runtime.unregisterProvider(LOCAL_LAYA_PROVIDER);
+				await runtime.refresh({ providers: [LOCAL_LAYA_PROVIDER], allowNetwork: false });
 			}
 			return;
 		}
-		runtime.registerProvider(LOCAL_LAYA_PROVIDER, {
-			baseUrl: endpoint.baseUrl,
-			apiKey: endpoint.apiKey,
-			models: [
-				{
-					type: "classifier",
-					id: endpoint.modelId,
-					name: endpoint.modelId,
-					api: "typesafe-system-one",
-					baseUrl: endpoint.baseUrl,
-					input: ["text"],
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-					contextWindow: 64_000,
+		runtime.registerNativeProvider(
+			createProvider({
+				id: LOCAL_LAYA_PROVIDER,
+				name: "Local Laya",
+				baseUrl: endpoint.baseUrl,
+				auth: {
+					apiKey: {
+						name: "Local Laya loopback token",
+						resolve: async ({ signal }) => {
+							signal.throwIfAborted();
+							return { auth: { apiKey: endpoint.apiKey }, source: "local-laya-loopback" };
+						},
+					},
 				},
-			],
-		});
+				models: [
+					{
+						type: "classifier",
+						id: endpoint.modelId,
+						name: endpoint.modelId,
+						api: "typesafe-system-one",
+						provider: LOCAL_LAYA_PROVIDER,
+						baseUrl: endpoint.baseUrl,
+						input: ["text"],
+						cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+						contextWindow: 64_000,
+					},
+				],
+				classifiers: {
+					"typesafe-system-one": typesafeSystemOneApi(),
+				},
+			}),
+		);
+		await runtime.refresh({ providers: [LOCAL_LAYA_PROVIDER], allowNetwork: false });
 	}
 
 	/** Session lifecycle operations stay behind the SDK boundary. */

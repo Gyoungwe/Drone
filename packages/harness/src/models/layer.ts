@@ -68,12 +68,15 @@ export async function modelHints(
 		: new Map();
 	const inputs = entries.flatMap((entry) => briefInput(entry) ?? []);
 	const briefs = layer.briefs.get(inputs);
+	const domainEngine = jev?.model.startsWith("laya-local/") ? "laya-local" : jev ? "hosted-jev" : undefined;
 	for (const entry of entries) {
 		const answer = answers.get(entry.key);
 		const brief = briefs[entry.key];
+		const matchedDomain =
+			answer && current && answer.confidence >= current.settings.threshold ? answer.domain : undefined;
 		hints.set(entry.key, {
-			domain:
-				answer && current && answer.confidence >= current.settings.threshold ? answer.domain : undefined,
+			domain: matchedDomain,
+			...(matchedDomain && domainEngine ? { domainEngine } : {}),
 			brief: brief?.fresh ? brief.zh : undefined,
 		});
 	}

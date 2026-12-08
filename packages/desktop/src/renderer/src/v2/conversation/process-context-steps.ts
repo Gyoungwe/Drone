@@ -1,4 +1,11 @@
-import type { ChatRow, ContextRecallKnowledgeItem, RouteHint } from "@drone/shared";
+import type {
+	ChatRow,
+	ContextRecallEngine,
+	ContextRecallGate,
+	ContextRecallKnowledgeItem,
+	ContextRecallRerank,
+	RouteHint,
+} from "@drone/shared";
 
 export type ContextStepMeta =
 	| { type: "jev"; route: RouteHint }
@@ -12,6 +19,9 @@ export type ContextStepMeta =
 			type: "knowledgeRecall";
 			knowledgeCount: number;
 			knowledgeItems: ContextRecallKnowledgeItem[];
+			engine?: ContextRecallEngine;
+			recallGate?: ContextRecallGate;
+			recallRerank?: ContextRecallRerank;
 	  };
 
 const DOMAIN_LABELS_ZH: Readonly<Record<string, string>> = {
@@ -202,11 +212,14 @@ export function recallStepsFromRows(rows: readonly ChatRow[]): ContextStepSeed[]
 				},
 			});
 		}
-		if (recall.knowledgeCount > 0) {
+		if (recall.knowledgeCount > 0 || recall.recallGate || recall.recallRerank) {
 			const first = recall.knowledgeItems[0];
+			const firstTitle = recall.recallRerank?.titles?.[0];
 			const target = first
 				? truncate(recall.knowledgeItems.length > 1 ? `[[${first.path}]] …` : `[[${first.path}]]`)
-				: "";
+				: firstTitle
+					? truncate((recall.recallRerank?.titles?.length ?? 0) > 1 ? `${firstTitle}…` : firstTitle)
+					: "";
 			steps.push({
 				id: `${row.key}:recall-knowledge`,
 				kind: "knowledge",
@@ -224,6 +237,9 @@ export function recallStepsFromRows(rows: readonly ChatRow[]): ContextStepSeed[]
 					type: "knowledgeRecall",
 					knowledgeCount: recall.knowledgeCount,
 					knowledgeItems: recall.knowledgeItems,
+					...(recall.engine ? { engine: recall.engine } : {}),
+					...(recall.recallGate ? { recallGate: recall.recallGate } : {}),
+					...(recall.recallRerank ? { recallRerank: recall.recallRerank } : {}),
 				},
 			});
 		}

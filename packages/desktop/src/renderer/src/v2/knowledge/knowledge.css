@@ -266,3 +266,27 @@
 	flex-shrink: 0;
 	gap: 2px;
 }
+
+.v2-proposal-draft {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	margin-bottom: var(--space-1);
+}
+
+.v2-proposal-title {
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--color-ink);
+}
+
+.v2-proposal-preview {
+	margin: 0;
+	font-size: 12px;
+	line-height: 1.45;
+	color: var(--color-ink-muted);
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}

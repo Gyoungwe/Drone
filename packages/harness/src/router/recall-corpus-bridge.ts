@@ -30,11 +30,14 @@ export interface DecisionCorpusEvent {
 	readonly input: Readonly<Record<string, string | boolean>>;
 	readonly jev: {
 		readonly model: string;
+		readonly engine?: "laya-local" | "hosted-jev";
 		readonly source: "model" | "fallback";
 		readonly reason?: CorpusFallbackReason;
 		readonly verdicts: Readonly<Record<string, readonly [boolean | string | number, number | null]>>;
 	};
+	readonly latencyMs?: number;
 	readonly rawMinConfidence?: number;
+	readonly rawConfidences?: Readonly<Record<string, number>>;
 	readonly candidateSlots?: Readonly<Record<string, string>>;
 }
 
@@ -75,6 +78,8 @@ export function emitBoolDecisionCorpus(
 		readonly traceId: string;
 		readonly question: Exclude<CorpusDecisionQuestion, "bot-dispatch.v1">;
 		readonly modelLabel: string;
+		readonly engine?: "laya-local" | "hosted-jev";
+		readonly latencyMs?: number;
 		readonly input: Readonly<Record<string, string | boolean>>;
 		readonly verdicts: Readonly<Record<string, { value: boolean; confidence: number }>>;
 		readonly lowConf: boolean;
@@ -83,6 +88,9 @@ export function emitBoolDecisionCorpus(
 	},
 ): void {
 	const compact = toCompactBoolVerdicts(params.verdicts, params.lowConf ? params.fallbackValues : undefined);
+	const rawConfidences = params.lowConf
+		? Object.fromEntries(Object.entries(params.verdicts).map(([k, v]) => [k, v.confidence]))
+		: undefined;
 	emitDecisionCorpus(pi, {
 		v: 1,
 		traceId: params.traceId,
@@ -90,11 +98,14 @@ export function emitBoolDecisionCorpus(
 		input: params.input,
 		jev: {
 			model: params.modelLabel,
+			...(params.engine ? { engine: params.engine } : {}),
 			source: params.lowConf ? "fallback" : "model",
 			...(params.lowConf ? { reason: "low-confidence" } : {}),
 			verdicts: compact.verdicts,
 		},
+		...(params.latencyMs !== undefined ? { latencyMs: Math.max(0, Math.round(params.latencyMs)) } : {}),
 		rawMinConfidence: compact.rawMinConfidence,
+		...(rawConfidences ? { rawConfidences } : {}),
 		...(params.candidateSlots ? { candidateSlots: params.candidateSlots } : {}),
 	});
 }
@@ -104,6 +115,8 @@ export function emitBotDispatchCorpus(
 	params: {
 		readonly traceId: string;
 		readonly modelLabel: string;
+		readonly engine?: "laya-local" | "hosted-jev";
+		readonly latencyMs?: number;
 		readonly request: string;
 		readonly candidates: string;
 		readonly route: string;
@@ -121,13 +134,16 @@ export function emitBotDispatchCorpus(
 		},
 		jev: {
 			model: params.modelLabel,
+			...(params.engine ? { engine: params.engine } : {}),
 			source: params.belowThreshold ? "fallback" : "model",
 			...(params.belowThreshold ? { reason: "low-confidence" } : {}),
 			verdicts: {
 				route: params.belowThreshold ? ["none", null] : [params.route, params.confidence],
 			},
 		},
+		...(params.latencyMs !== undefined ? { latencyMs: Math.max(0, Math.round(params.latencyMs)) } : {}),
 		rawMinConfidence: params.confidence,
+		...(params.belowThreshold ? { rawConfidences: { route: params.confidence } } : {}),
 	});
 }
 

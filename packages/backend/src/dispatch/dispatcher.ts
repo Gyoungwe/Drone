@@ -72,6 +72,7 @@ type Outcome = Partial<DispatchTask> & { state: DispatchTask["state"] };
 type Held = Partial<DispatchTask> & {
 	state: "rejected" | "skipped" | "awaiting-confirmation" | "queued";
 	decision?: DispatchEvent["decision"];
+	screening?: DispatchEvent["screening"];
 };
 type Start = { start: true; bot: DispatchBotDescriptor; cwd: string; screened?: RoutineScreening };
 
@@ -215,6 +216,7 @@ export class HostDispatcher {
 			return {
 				state: "skipped",
 				decision: screened.decision,
+				...(screened.screening ? { screening: screened.screening } : {}),
 				...(screened.reason ? { reason: screened.reason } : {}),
 			};
 		return { start: true, bot, cwd, ...(screened ? { screened } : {}) };
@@ -222,7 +224,7 @@ export class HostDispatcher {
 
 	/** 不起工作的决定：改任务状态并写一行（排队、等确认只在状态变化时写一次）。 */
 	private settle(task: DispatchTask, outcome: Held): Promise<void> {
-		const { decision, ...change } = outcome;
+		const { decision, screening, ...change } = outcome;
 		return this.apply((txn) => {
 			txn.setTask(task.taskId, change);
 			txn.event({
@@ -230,6 +232,7 @@ export class HostDispatcher {
 				kind: outcome.state,
 				...(outcome.reason ? { reason: outcome.reason } : {}),
 				...(decision ? { decision } : {}),
+				...(screening ? { screening } : {}),
 			});
 		});
 	}
@@ -244,6 +247,7 @@ export class HostDispatcher {
 					...eventOf({ ...task, botName: bot.name }),
 					kind: "started",
 					...(screened ? { decision: screened.decision } : {}),
+					...(screened?.screening ? { screening: screened.screening } : {}),
 					...(screened?.reason ? { reason: screened.reason } : {}),
 				});
 			});
@@ -251,12 +255,17 @@ export class HostDispatcher {
 			this.running.delete(task.taskId);
 			throw error;
 		}
-		void this.work(task, bot, cwd).catch((error: unknown) =>
+		void this.work(task, bot, cwd, screened).catch((error: unknown) =>
 			log.error("dispatch result not recorded", { taskId: task.taskId, error: String(error) }),
 		);
 	}
 
-	private async work(task: DispatchTask, bot: DispatchBotDescriptor, cwd: string): Promise<void> {
+	private async work(
+		task: DispatchTask,
+		bot: DispatchBotDescriptor,
+		cwd: string,
+		screened?: RoutineScreening,
+	): Promise<void> {
 		let outcome: Outcome;
 		const controller = new AbortController();
 		this.aborts.add(controller);
@@ -302,6 +311,8 @@ export class HostDispatcher {
 				txn.event({
 					...eventOf({ ...task, botName: bot.name }),
 					kind: state === "completed" ? "completed" : "failed",
+					...(screened ? { decision: screened.decision } : {}),
+					...(screened?.screening ? { screening: screened.screening } : {}),
 					...(handoffId ? { handoffId } : {}),
 					...(verdict ? { verdict } : {}),
 					...(summary ? { summary: summary.slice(0, 500) } : {}),

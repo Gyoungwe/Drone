@@ -1,0 +1,34 @@
+.v2-recall-detail {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2);
+	font-size: 12px;
+	color: var(--color-ink-muted);
+}
+
+.v2-recall-section {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-1);
+}
+
+.v2-recall-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2);
+}
+
+.v2-recall-gate-item {
+	font-size: 11px;
+	color: var(--color-ink-dim);
+}
+
+.v2-recall-gate-item.is-on {
+	color: var(--color-ink);
+}
+
+.v2-recall-fallback {
+	font-size: 11px;
+	color: var(--color-ink-dim);
+}

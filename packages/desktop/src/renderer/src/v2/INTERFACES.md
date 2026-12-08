@@ -480,3 +480,18 @@
   - 在保留 `NeedsYouDecisionCard` 不变的基础上新增 `<MobileDecisionEngineCard settings />`，于移动端设置视图展示当前启用的决策引擎（「本地 Laya ONNX（离线）」或「TypeSafe 云端」）、无框 `StatusChip` 就绪状态与活跃决策点计数；不暴露桌面独占的安装/卸载/本地导入/写操作按钮，折叠展开按钮使用 `<V2Button size="touch">`（`>= 44px` 触控热区）。
   - 复用模板：`StatusChip`、`MetaTag`、`InlineBanner`、`V2Button`。
 
+## 6 科研决策点 V2 前端触发反馈与运行态刷新（T886-B）
+
+- **对话过程块本地 Laya 路由与召回门控/精排（`v2/conversation/{ProcessBlock.tsx,StepKindChip.tsx,RecallStepDetail.tsx,recall-step-detail.css,process-context-steps.ts,step-text.ts}`）**：
+  - `StepKindChip` 新增可选 `label?: string`，当 `route.engine === "laya-local"` 时将路由芯片标为 `Laya`，`hosted-jev` 或缺省保持 `Jev`。
+  - `ContextStepMeta` 的 `knowledgeRecall` 分支扩展 `engine` / `recallGate` / `recallRerank`；存在门控或精排时，`stepTitle` 渲染紧凑摘要（如 `Laya · 召回门控 · 知识库 93% · 精排保留 1/3 篇` 及柔和回退说明），展开态由 `<RecallStepDetail meta t />` 展示三开关判定与置信度，并用 `MetaTag` 呈现精排保留的文档标题芯片。
+- **日程运行记录筛查元数据（`v2/schedule/{schedule-model.ts,ScheduleHistory.tsx,schedule.css}`）**：
+  - `HistoryRow` 新增可选 `screening?: RoutineScreeningInfo`（由 `historyRows` 优先取结束事件、其次同 `taskId` 的 `started` 事件）；`HistoryItem` 内渲染 `<ScreeningLine>`，复用无框 `StatusChip` 区分 `Laya/Jev 筛查放行`、`筛查跳过` 与 `筛查回退（<reason>）· 照常运行`。
+- **技能页领域归类标签与来源（`v2/skills/{capability-items.ts,CapabilityRow.tsx,SkillPreviewPane.tsx}`）**：
+  - `CapItem` 透传 `LoadedSkill` 的 `domain` / `domainLabel` / `domainSource`；列表行用 `MetaTag` 呈现科研领域，行内展开抽屉与右侧 `SkillPreviewPane` 展示归类来源（`Laya 自动归类` / `Jev 自动归类` / `前置标注` / `规则匹配`），无数据时不渲染空壳。
+- **记忆沉淀提案预览与真实正文落盘（`v2/knowledge/{MemoryProposalBanner.tsx,knowledge.css}`）**：
+  - `ProposalItem` 展示 `suggestedTitle` 与 2 行 `line-clamp` 截断的 `suggestedContent` 预览；`persistAcceptedProposal` 优先写入真实标题与正文，仅在缺省时回退默认模板。
+- **设置页本地 Laya 热身运行态即时刷新（`v2/settings/{DecisionModelSection.tsx,LocalLayaFields.tsx}`、`i18n/sections/settings-provider-models.{zh,en}.ts`）**：
+  - `localStatusRunning` 文案升级为「已安装 · 运行中（空闲 5 分钟自动释放）」/ `Installed · Running (auto-exits after 5 min idle)`；`DecisionModelSection` 在本地 Laya 热身测试成功后立即拉取最新 `localLaya` 状态，并与 `onLocalLayaProgress` 实时推送协同刷新。
+
+

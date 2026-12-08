@@ -102,12 +102,12 @@ const ICONS: Record<StepKind, () => ReactNode> = {
 };
 
 /** 步骤种类芯片：18px 高、细边、按种类着色（样式见 conversation.css 的 .v2-kind.is-*） */
-export function StepKindChip({ kind }: { kind: StepKind }) {
+export function StepKindChip({ kind, label }: { kind: StepKind; label?: string }) {
 	const t = useT();
 	return (
 		<span className={`v2-kind is-${kind}`}>
 			{ICONS[kind]()}
-			<span>{t(`message.v2.kind.${kind}`)}</span>
+			<span>{label ?? t(`message.v2.kind.${kind}`)}</span>
 		</span>
 	);
 }

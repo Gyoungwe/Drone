@@ -4,6 +4,7 @@ import { InlineBanner, StatusChip, V2Button } from "../primitives";
 import { openSettingsToJev } from "../settings/jev-focus-store";
 import { useHostPromptStore } from "./host-prompt";
 import type { ProcessStep, RunModel } from "./process-model";
+import { RecallStepDetail } from "./RecallStepDetail";
 import { StepKindChip } from "./StepKindChip";
 import { SubagentRunsStrip } from "./SubagentRunPreview";
 import { runHeadline, stepStatusText, stepTitle } from "./step-text";
@@ -17,8 +18,14 @@ export function RunDot({ state }: { state: RunModel["state"] }) {
 
 function StepDetail({ step, t, onInspect }: { step: ProcessStep; t: T; onInspect?: () => void }) {
 	const isJev = step.kind === "jev";
+	const recallMeta =
+		step.contextMeta?.type === "knowledgeRecall" &&
+		(step.contextMeta.recallGate || step.contextMeta.recallRerank)
+			? step.contextMeta
+			: null;
 	return (
 		<div className="v2-step-detail" data-testid={isJev ? "v2-jev-step-detail" : undefined}>
+			{recallMeta && <RecallStepDetail meta={recallMeta} t={t} />}
 			{step.detail && <pre className={`v2-code-block${isJev ? " is-prose" : ""}`}>{step.detail}</pre>}
 			{step.output && (
 				<>
@@ -70,6 +77,10 @@ function StepRow({
 }) {
 	const waiting = run.state === "waiting" && step.status === "active";
 	const node = waiting ? "is-waiting" : `is-${step.status}`;
+	const chipLabel =
+		step.contextMeta?.type === "jev" && step.contextMeta.route.engine === "laya-local"
+			? t("message.v2.kind.laya")
+			: undefined;
 	return (
 		<div
 			className={`v2-step${last ? " is-last" : ""}`}
@@ -84,7 +95,7 @@ function StepRow({
 			<div className="v2-step-body">
 				<button type="button" className="v2-step-head" onClick={onToggle} aria-expanded={expanded}>
 					<span className="v2-step-main">
-						<StepKindChip kind={step.kind} />
+						<StepKindChip kind={step.kind} label={chipLabel} />
 						<span
 							className={`v2-step-title is-${step.status}${step.kind === "thinking" ? " is-thinking" : ""}`}
 						>

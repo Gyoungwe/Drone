@@ -15,7 +15,11 @@ import {
 import type { BotHostRuntime } from "../bots/host-runtime";
 import type { SshHostEntry } from "../compute/ssh-host-config";
 import type { HarnessHost } from "../extensions/harness-host";
-import { answerHarnessModelSettings, type HostModelSettings } from "../extensions/harness-model-settings";
+import {
+	answerHarnessModelSettings,
+	type HarnessSettingsLatest,
+	type HostModelSettings,
+} from "../extensions/harness-model-settings";
 import {
 	answerLabToolsRemotePolicy,
 	answerLabToolsSshHosts,
@@ -80,6 +84,7 @@ export interface SessionExtensionDependencies {
 	getSubagentThinking?: (agentName: string) => Promise<ModelThinkingLevel | undefined>;
 	getSummaryModel?: () => Promise<string | undefined>;
 	harnessModelSettings?: () => Promise<HostModelSettings>;
+	harnessSettingsLatest?: HarnessSettingsLatest;
 	traces: SessionTraces;
 	onEvent: (sessionId: string, event: SessionEvent) => void;
 	registerLiveChild?: (sessionId: string, control: LiveChildControl) => () => void;
@@ -141,7 +146,8 @@ export function createHostEventBus(
 			onItemAnswered: deps.onItemAnswered,
 		});
 	}
-	if (deps.harnessModelSettings) answerHarnessModelSettings(bus, deps.harnessModelSettings);
+	if (deps.harnessModelSettings)
+		answerHarnessModelSettings(bus, deps.harnessModelSettings, deps.harnessSettingsLatest);
 	if (bridge?.askGate) answerPiCoreAsk(bus, { askGate: bridge.askGate, allowChildSession: true });
 	if (deps.listSshHosts) answerLabToolsSshHosts(bus, deps.listSshHosts);
 	if (deps.onSshActivity) {

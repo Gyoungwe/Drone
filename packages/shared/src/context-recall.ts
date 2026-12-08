@@ -5,9 +5,31 @@
  */
 export const CONTEXT_RECALL_CUSTOM_TYPE = "drone-context-recall";
 
+export type ContextRecallEngine = "laya-local" | "hosted-jev";
+
 export interface ContextRecallKnowledgeItem {
 	path: string;
 	title: string;
+}
+
+export interface ContextRecallGate {
+	needVault: boolean;
+	needSessionRecall: boolean;
+	needTemporal: boolean;
+	confidences?: {
+		needVault?: number;
+		needSessionRecall?: number;
+		needTemporal?: number;
+	};
+	fallbackReason?: string;
+}
+
+export interface ContextRecallRerank {
+	totalCandidates: number;
+	keptCount: number;
+	topScore?: number;
+	titles?: string[];
+	fallbackReason?: string;
 }
 
 export interface ContextRecall {
@@ -16,12 +38,18 @@ export interface ContextRecall {
 	knowledgeCount: number;
 	memoryTitles: string[];
 	knowledgeItems: ContextRecallKnowledgeItem[];
+	engine?: ContextRecallEngine;
+	recallGate?: ContextRecallGate;
+	recallRerank?: ContextRecallRerank;
 }
 
 const MAX_ITEMS = 32;
 
 const nonNegInt = (value: unknown): number | undefined =>
 	typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
+
+const unitNum = (value: unknown): number | undefined =>
+	typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1 ? value : undefined;
 
 const cleanString = (value: unknown, max: number): string | undefined => {
 	if (typeof value !== "string") return undefined;
@@ -30,7 +58,65 @@ const cleanString = (value: unknown, max: number): string | undefined => {
 	return trimmed.length > max ? `${trimmed.slice(0, max - 1)}…` : trimmed;
 };
 
-/** Decodes a `drone-context-recall` payload; returns undefined if malformed or zero-hit. */
+function decodeRecallGate(raw: unknown): ContextRecallGate | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const r = raw as Record<string, unknown>;
+	if (
+		typeof r.needVault !== "boolean" ||
+		typeof r.needSessionRecall !== "boolean" ||
+		typeof r.needTemporal !== "boolean"
+	) {
+		return undefined;
+	}
+	const rawConf =
+		r.confidences && typeof r.confidences === "object"
+			? (r.confidences as Record<string, unknown>)
+			: undefined;
+	const confidences = rawConf
+		? {
+				...(unitNum(rawConf.needVault) !== undefined ? { needVault: unitNum(rawConf.needVault) } : {}),
+				...(unitNum(rawConf.needSessionRecall) !== undefined
+					? { needSessionRecall: unitNum(rawConf.needSessionRecall) }
+					: {}),
+				...(unitNum(rawConf.needTemporal) !== undefined
+					? { needTemporal: unitNum(rawConf.needTemporal) }
+					: {}),
+			}
+		: undefined;
+	const fallbackReason = cleanString(r.fallbackReason, 120);
+	return {
+		needVault: r.needVault,
+		needSessionRecall: r.needSessionRecall,
+		needTemporal: r.needTemporal,
+		...(confidences && Object.keys(confidences).length > 0 ? { confidences } : {}),
+		...(fallbackReason ? { fallbackReason } : {}),
+	};
+}
+
+function decodeRecallRerank(raw: unknown): ContextRecallRerank | undefined {
+	if (!raw || typeof raw !== "object") return undefined;
+	const r = raw as Record<string, unknown>;
+	const totalCandidates = nonNegInt(r.totalCandidates);
+	const keptCount = nonNegInt(r.keptCount);
+	if (totalCandidates === undefined || keptCount === undefined) return undefined;
+	const topScore = unitNum(r.topScore);
+	const titles = Array.isArray(r.titles)
+		? r.titles
+				.map((t) => cleanString(t, 160))
+				.filter((t): t is string => Boolean(t))
+				.slice(0, MAX_ITEMS)
+		: undefined;
+	const fallbackReason = cleanString(r.fallbackReason, 120);
+	return {
+		totalCandidates,
+		keptCount,
+		...(topScore !== undefined ? { topScore } : {}),
+		...(titles && titles.length > 0 ? { titles } : {}),
+		...(fallbackReason ? { fallbackReason } : {}),
+	};
+}
+
+/** Decodes a `drone-context-recall` payload; returns undefined if malformed or empty. */
 export function decodeContextRecall(details: unknown): ContextRecall | undefined {
 	if (!details || typeof details !== "object") return undefined;
 	const d = details as Record<string, unknown>;
@@ -39,7 +125,11 @@ export function decodeContextRecall(details: unknown): ContextRecall | undefined
 	const knowledgeCount = nonNegInt(d.knowledgeCount);
 	if (durableCount === undefined || observationCount === undefined || knowledgeCount === undefined)
 		return undefined;
-	if (durableCount + observationCount + knowledgeCount <= 0) return undefined;
+	const engine: ContextRecallEngine | undefined =
+		d.engine === "laya-local" || d.engine === "hosted-jev" ? d.engine : undefined;
+	const recallGate = decodeRecallGate(d.recallGate);
+	const recallRerank = decodeRecallRerank(d.recallRerank);
+	if (durableCount + observationCount + knowledgeCount <= 0 && !recallGate && !recallRerank) return undefined;
 
 	const rawTitles = Array.isArray(d.memoryTitles) ? d.memoryTitles : [];
 	const memoryTitles: string[] = [];
@@ -61,7 +151,16 @@ export function decodeContextRecall(details: unknown): ContextRecall | undefined
 		if (knowledgeItems.length >= MAX_ITEMS) break;
 	}
 
-	return { durableCount, observationCount, knowledgeCount, memoryTitles, knowledgeItems };
+	return {
+		durableCount,
+		observationCount,
+		knowledgeCount,
+		memoryTitles,
+		knowledgeItems,
+		...(engine ? { engine } : {}),
+		...(recallGate ? { recallGate } : {}),
+		...(recallRerank ? { recallRerank } : {}),
+	};
 }
 
 /** A transcript row for a context-recall custom entry/message, keyed by timestamp. */

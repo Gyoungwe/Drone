@@ -3,6 +3,9 @@ import type { SessionPackageVersion } from "./packages";
 /** 已加载资源的作用域（用户级 ~/.pi/agent / 项目级 / 临时合成） */
 export type ResourceScope = "user" | "project" | "temporary";
 
+/** 技能领域分类来源（frontmatter 声明 / 托管 Jev / 本地 Laya / 规则层） */
+export type SkillDomainSource = "frontmatter" | "jev" | "laya-local" | "rule";
+
 /** 已加载的 skill（设置页 skills 面板数据源） */
 export interface LoadedSkill {
 	name: string;
@@ -21,6 +24,12 @@ export interface LoadedSkill {
 	repositoryPath?: string;
 	/** 是否禁用模型自动调用（仅手动触发） */
 	disableModelInvocation: boolean;
+	/** 归属科研能力域 ID（来自能力索引分类结果） */
+	domain?: string;
+	/** 归属科研能力域中文名称 */
+	domainLabel?: string;
+	/** 领域分类来源 */
+	domainSource?: SkillDomainSource;
 }
 
 /** 已加载的扩展（设置页 extensions 面板数据源） */

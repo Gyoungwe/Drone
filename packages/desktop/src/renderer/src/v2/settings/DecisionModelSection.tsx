@@ -49,6 +49,8 @@ function useDecisionModelState() {
 	const [testResult, setTestResult] = useState<DecisionModelConnectionResult | null>(null);
 	const seqRef = useRef(0);
 	const mountedRef = useRef(true);
+	const engineRef = useRef<DecisionModelEngine | undefined>(undefined);
+	engineRef.current = settings.engine;
 	const isCurrent = (seq: number) => mountedRef.current && seq === seqRef.current;
 
 	useEffect(() => {
@@ -83,7 +85,17 @@ function useDecisionModelState() {
 			const result = await getPi().testDecisionModelConnection();
 			if (!isCurrent(seq)) return;
 			setTestResult(result);
-			if (result.ok) setSettings((prev) => applyProbeResult(prev, result));
+			if (result.ok) {
+				setSettings((prev) => applyProbeResult(prev, result));
+				if (engineRef.current === "laya-local") {
+					const latest = await getPi()
+						.getDecisionModelSettings()
+						.catch(() => null);
+					if (latest?.localLaya && isCurrent(seq)) {
+						setSettings((prev) => ({ ...prev, localLaya: latest.localLaya }));
+					}
+				}
+			}
 		} catch (error) {
 			if (isCurrent(seq)) failToast(error);
 		} finally {

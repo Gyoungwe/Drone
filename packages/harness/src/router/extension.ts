@@ -1,6 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
-import { dirname } from "node:path";
 import type {
 	BeforeAgentStartEvent,
 	BeforeAgentStartEventResult,
@@ -31,6 +29,12 @@ import {
 	runPreTurnRecall,
 	type TurnRecallTrace,
 } from "./recall-hooks.ts";
+import {
+	buildContextRecallEntry,
+	CONTEXT_RECALL_ENTRY_TYPE,
+	previousUserIntent,
+	resolveDecisionEngine,
+} from "./recall-telemetry.ts";
 import { hintText, renderUnlockedSelection } from "./render.ts";
 import {
 	createRouterState,
@@ -43,7 +47,7 @@ import {
 	requireConfig,
 	visibleSkills,
 } from "./router.ts";
-import { directorySkillFile } from "./store.ts";
+import { directorySkillRoot } from "./store.ts";
 import { startPolling, watchedPaths } from "./watch.ts";
 
 export const HINT_MESSAGE = "drone-route-hint";
@@ -65,32 +69,6 @@ interface TurnRoute {
 }
 
 /**
- * Extracts only the latest prior user utterance text from the session branch (stripped of any expanded
- * `<skill>` wrapper). Never reads assistant replies, tool outputs, file contents, or memory entries.
- */
-function previousUserIntent(branch: readonly unknown[]): string | undefined {
-	for (let i = branch.length - 1; i >= 0; i--) {
-		const entry = branch[i] as { type?: unknown; message?: { role?: unknown; content?: unknown } } | null;
-		if (entry?.type !== "message" || entry.message?.role !== "user") continue;
-		const content = entry.message.content;
-		const raw =
-			typeof content === "string"
-				? content
-				: Array.isArray(content)
-					? content
-							.flatMap((block) => {
-								const part = block as { type?: unknown; text?: unknown } | null;
-								return part?.type === "text" && typeof part.text === "string" ? [part.text] : [];
-							})
-							.join("\n")
-					: "";
-		const text = splitPrompt(raw).text.trim();
-		if (text) return text;
-	}
-	return undefined;
-}
-
-/**
  * D4 fallback: the rule layer could not tell, so only the user's own sentence (and a bounded prior user
  * intent excerpt for short follow-ups) goes to Jev — and only when the user supplied a key. The sentence
  * is never logged or written to the index; `details` carry no text.
@@ -104,16 +82,21 @@ async function jevHint(
 ) {
 	if (settings.jev?.turnRouting === false) return undefined;
 	const jev = await createJev(ctx.modelRegistry, settings);
+	const startedAt = Date.now();
 	const answer = jev
 		? await classifyTurnDetailed(jev, text, settings.threshold, previousUserText)
 		: undefined;
+	const latencyMs = Date.now() - startedAt;
 	if (!answer) return undefined;
+	const engine = resolveDecisionEngine(settings);
 	const domains = answer.domain ? [answer.domain] : [];
 	const route = domainToBotRoute(domains);
 	const dispatchTraceId = randomUUID();
 	emitBotDispatchCorpus(pi, {
 		traceId: dispatchTraceId,
 		modelLabel: answer.model,
+		engine,
+		latencyMs,
 		request: text,
 		candidates: AVAILABLE_BOT_ROUTES,
 		route,
@@ -124,6 +107,7 @@ async function jevHint(
 	return {
 		domains,
 		confidence: answer.confidence,
+		engine,
 		dispatchTraceId,
 		suggestedBot: route !== "none" ? route : undefined,
 	};
@@ -153,7 +137,13 @@ async function routeTurn(
 	const settings = resolveModelSettings(pi, requireConfig(state).models);
 	const hint =
 		rule && rule.confidence >= settings.threshold
-			? { ...rule, source: "rule" as const, dispatchTraceId: undefined, suggestedBot: undefined }
+			? {
+					...rule,
+					source: "rule" as const,
+					engine: undefined,
+					dispatchTraceId: undefined,
+					suggestedBot: undefined,
+				}
 			: await jevHint(pi, ctx, settings, text, previousUserIntent(branch)).then((jev) =>
 					jev ? { ...jev, source: "jev" as const } : undefined,
 				);
@@ -162,6 +152,7 @@ async function routeTurn(
 		v: 1,
 		domains: hint.domains,
 		source: hint.source,
+		...(hint.engine ? { engine: hint.engine } : {}),
 		confidence: hint.confidence,
 		named: [],
 	};
@@ -220,7 +211,7 @@ async function beforeAgentStart(
 		state.dirty,
 		liveCache,
 	);
-	await refreshIndex(pi, state, loaded, ctx.modelRegistry);
+	await refreshIndex(pi, state, loaded, ctx.modelRegistry, false, ctx.cwd);
 	for (const line of newDiagnostics(state)) ctx.ui.notify(`能力索引：${line}`, "warning");
 	const branch = ctx.sessionManager.getBranch();
 	const expanded = expandedDomains(branch);
@@ -235,6 +226,8 @@ async function beforeAgentStart(
 				])
 			: [{ namedNames: new Set<string>() } as TurnRoute, undefined];
 	lastTrace.current = mergeTurnRecallTrace(recall?.trace, turn.dispatchTraceId, turn.suggestedBot);
+	const recallEntry = buildContextRecallEntry(recall);
+	if (recallEntry) pi.appendEntry(CONTEXT_RECALL_ENTRY_TYPE, recallEntry);
 	const unlocked = unlockedSkills(ctx.sessionManager.getBranch(), state.entries);
 	options.skills = visibleSkills(loaded, state, {
 		resident: new Set([...residentSkillNames(loaded.map((skill) => skill.name)), ...pinnedSkillNames(state)]),
@@ -353,9 +346,9 @@ export function registerRouter(pi: ExtensionAPI, options: RouterOptions = {}): v
 			},
 		);
 	});
-	pi.on("resources_discover", async () => {
-		const file = directorySkillFile(requireConfig(state).indexDir);
-		return existsSync(file) ? { skillPaths: [dirname(dirname(file))] } : undefined;
+	pi.on("resources_discover", async (event) => {
+		const root = directorySkillRoot(requireConfig(state).indexDir, event.cwd);
+		return root ? { skillPaths: [root] } : undefined;
 	});
 	pi.on("before_agent_start", (event, ctx) => beforeAgentStart(pi, state, liveCache, lastTrace, event, ctx));
 	pi.on("agent_end", (event, ctx) => {
@@ -385,7 +378,7 @@ export function registerRouter(pi: ExtensionAPI, options: RouterOptions = {}): v
 				true,
 				liveCache,
 			);
-			const change = await refreshIndex(pi, state, liveSkills, ctx.modelRegistry, true);
+			const change = await refreshIndex(pi, state, liveSkills, ctx.modelRegistry, true, ctx.cwd);
 			ctx.ui.notify(formatChange(change), "info");
 			const problems = diagnosticLines(state.entries);
 			for (const line of problems) state.warned.add(line);

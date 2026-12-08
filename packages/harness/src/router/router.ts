@@ -1,7 +1,7 @@
 import { dirname } from "node:path";
 import type { ExtensionAPI, ModelRegistry, Skill } from "@earendil-works/pi-coding-agent";
 import { createModelLayer, type ModelLayer, modelHints, startBriefFill } from "../models/layer.ts";
-import { resolveModelSettings } from "../models/settings.ts";
+import { type ModelSettings, resolveModelSettings } from "../models/settings.ts";
 import { classifyEntry, diagnosticLines, type IndexedEntry } from "./classify.ts";
 import type { RouterConfig } from "./config.ts";
 import { connectorEntries, isContributedEntry, skillEntries, toolEntries } from "./entries.ts";
@@ -12,7 +12,13 @@ import {
 	SKILL_BRIEF_CHAR_LIMIT,
 	SKILL_CATALOG_TOKEN_BUDGET,
 } from "./render.ts";
-import { directorySkillFile, type IndexChange, indexFingerprint, persistIndex } from "./store.ts";
+import {
+	directorySkillFile,
+	type IndexChange,
+	indexFingerprint,
+	persistIndex,
+	projectIndexDir,
+} from "./store.ts";
 
 /** Connectors answer synchronously on this channel; with no listener the index simply has no connectors. */
 export const CONTRIBUTE_CHANNEL = "drone:capability-index/contribute/v1";
@@ -32,6 +38,10 @@ export interface RouterState {
 	stopPolling?: () => void;
 	/** Created with the config at session_start. */
 	models?: ModelLayer;
+	/** Last project cwd indexed in this session, used to locate project-scoped capability-directory. */
+	lastCwd?: string;
+	/** Classifier identity the index was last built with; a change (e.g. host settings landing late) rebuilds. */
+	indexedJev?: string;
 	/** Diagnostics already shown in this session, so each is warned about once. */
 	warned: Set<string>;
 }
@@ -76,6 +86,7 @@ async function collectEntries(
 	state: RouterState,
 	skills: readonly Skill[],
 	registry: ModelRegistry,
+	settings: ModelSettings,
 ): Promise<{ entries: IndexedEntry[]; startBriefs: () => void }> {
 	const config = requireConfig(state);
 	const own = skills.filter((skill) => skill.name !== DIRECTORY_SKILL);
@@ -85,7 +96,7 @@ async function collectEntries(
 		...connectorEntries(requestContributions(pi).filter(isContributedEntry)),
 	];
 	const models = requireModels(state);
-	models.current = { registry, settings: resolveModelSettings(pi, config.models) };
+	models.current = { registry, settings };
 	const hints = await modelHints(models, raw, config.overrides, config.agentDir);
 	const markDirty = () => {
 		state.dirty = true;
@@ -94,6 +105,12 @@ async function collectEntries(
 		entries: raw.map((entry) => classifyEntry(entry, config.overrides, hints.get(entry.key))),
 		startBriefs: () => startBriefFill(models, raw, hints, markDirty),
 	};
+}
+
+/** Which classifier (if any) catalog classification would use; "" when off. */
+function indexJevKey(settings: ModelSettings): string {
+	const jev = settings.jev;
+	return jev && jev.catalogClassify !== false ? `${jev.provider}/${jev.resolvedModel ?? jev.model}` : "";
 }
 
 /**
@@ -106,23 +123,31 @@ export async function refreshIndex(
 	skills: readonly Skill[],
 	registry: ModelRegistry,
 	force = false,
+	cwd?: string,
 ): Promise<IndexChange | undefined> {
-	if (!state.dirty && !force) return undefined;
 	const config = requireConfig(state);
-	const { entries, startBriefs } = await collectEntries(pi, state, skills, registry);
+	const settings = resolveModelSettings(pi, config.models);
+	const jevKey = indexJevKey(settings);
+	if (!state.dirty && !force && jevKey === state.indexedJev) return undefined;
+	const { entries, startBriefs } = await collectEntries(pi, state, skills, registry, settings);
+	state.indexedJev = jevKey;
 	const fingerprint = indexFingerprint(entries);
 	state.entries = entries;
+	if (cwd) state.lastCwd = cwd;
 	state.dirty = false;
 	startBriefs();
 	if (!force && fingerprint === state.fingerprint) return undefined;
-	const { change } = await persistIndex(config.indexDir, entries);
+	const { change } = await persistIndex(config.indexDir, entries, cwd ? { cwd } : undefined);
 	state.fingerprint = fingerprint;
 	return change;
 }
 
 /** The level-0 directory, injected as a skill so it sits in `<available_skills>` with a stable description. */
 function directorySkill(state: RouterState): Skill {
-	const filePath = directorySkillFile(requireConfig(state).indexDir);
+	const indexDir = requireConfig(state).indexDir;
+	const hasProjectEntries = Boolean(state.lastCwd) && state.entries.some((e) => e.scope === "project");
+	const dir = hasProjectEntries && state.lastCwd ? projectIndexDir(indexDir, state.lastCwd) : indexDir;
+	const filePath = directorySkillFile(dir);
 	return {
 		name: DIRECTORY_SKILL,
 		description: directoryDescription(state.entries),

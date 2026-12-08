@@ -28,10 +28,18 @@ function InlineDrawer({ item, env }: { item: CapItem; env: RowEnv }) {
 	const t = useT();
 	const mainKey = env.rows.find((row) => row.bot.main)?.key;
 	const { config } = item;
+	const domainDisplay = item.domainLabel || item.domain;
 	return (
 		<div className="v2-cap-drawer" data-testid="v2-cap-drawer">
 			{item.briefInput && (
 				<BriefEditor key={item.brief ?? ""} input={item.briefInput} original={item.description} />
+			)}
+			{(domainDisplay || item.domainSource) && (
+				<div className="v2-cap-note" data-testid={`v2-cap-domain-detail-${item.id}`}>
+					{domainDisplay && <span>{domainDisplay}</span>}
+					{domainDisplay && item.domainSource ? " · " : ""}
+					{item.domainSource && <span>{t(`skillsConnections.v2.domainSource.${item.domainSource}`)}</span>}
+				</div>
 			)}
 			{item.address && (
 				<input
@@ -120,6 +128,16 @@ export function CapabilityRow({ item, env }: { item: CapItem; env: RowEnv }) {
 							)}
 						</button>
 						<RowOriginBadge item={item} />
+						{(item.domainLabel || item.domain) && (
+							<MetaTag
+								title={
+									item.domainSource ? t(`skillsConnections.v2.domainSource.${item.domainSource}`) : undefined
+								}
+								testId={`v2-cap-domain-${item.id}`}
+							>
+								{item.domainLabel || item.domain}
+							</MetaTag>
+						)}
 					</div>
 					{(item.brief || item.description) && (
 						<button

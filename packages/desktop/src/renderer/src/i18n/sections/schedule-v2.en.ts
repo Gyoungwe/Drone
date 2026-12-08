@@ -65,6 +65,16 @@ export const enScheduleV2: typeof zhScheduleV2 = {
 	manual: "Trial",
 	details: "Details",
 	detailTitle: "Run details",
+	screening: {
+		engineLaya: "Laya",
+		engineJev: "Jev",
+		engineDefault: "Decision model",
+		pass: "{engine} screened {score} ≥ {threshold} · Run",
+		skipped: "{engine} screened {score} < {threshold} · Skipped",
+		confidence: "confidence {pct}%",
+		fallback: "{engine} screening fallback ({reason}) · Ran anyway",
+		fallbackUnknown: "unknown",
+	},
 	status: {
 		pass: "Done",
 		issue: "Needs you",

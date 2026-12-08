@@ -82,13 +82,22 @@ function isRequest(value: unknown): value is ModelSettingsRequest {
 	return typeof request === "object" && request?.v === 1 && typeof request.answer === "function";
 }
 
+/** Last settings read, shared by every session of one host so a new session starts from it, not `{}`. */
+export interface HarnessSettingsLatest {
+	value: HostModelSettings;
+}
+
 /**
  * Answers the harness on one session's own event bus. The harness asks synchronously during the emit, so
- * the answer is the last read (empty, i.e. Jev off, until the first read lands) and each request refreshes
- * it for the next turn. Always answering keeps the harness off Pi's own credentials inside Drone.
+ * the answer is the last read (shared across the host's sessions; empty, i.e. Jev off, until the very
+ * first read lands) and each request refreshes it for the next turn. Always answering keeps the harness
+ * off Pi's own credentials inside Drone.
  */
-export function answerHarnessModelSettings(bus: EventBus, read: () => Promise<HostModelSettings>): void {
-	const latest: { value: HostModelSettings } = { value: {} };
+export function answerHarnessModelSettings(
+	bus: EventBus,
+	read: () => Promise<HostModelSettings>,
+	latest: HarnessSettingsLatest = { value: {} },
+): void {
 	const refresh = () =>
 		void read().then(
 			(value) => {

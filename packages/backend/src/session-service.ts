@@ -23,6 +23,7 @@ import { createDecisionLandings, type DecisionLandings } from "./decisions/landi
 import { createTeacherRunner } from "./decisions/teacher-runner-factory";
 import { buildDiagnostics, type DiagnosticsOptions } from "./diagnostics";
 import { HarnessHost, packagedExtensionRoots } from "./extensions/harness-host";
+import type { HarnessSettingsLatest } from "./extensions/harness-model-settings";
 import { PI_BOTS_EVENTS } from "./extensions/pi-bots-host";
 import { createLogger } from "./log";
 import type { McpService } from "./mcp/service";
@@ -100,6 +101,7 @@ export class SessionService {
 	readonly decisionModel: DecisionPoint;
 	readonly landings: DecisionLandings;
 	readonly activeEventBuses = new Set<EventBus>();
+	readonly harnessSettingsLatest: HarnessSettingsLatest = { value: {} };
 	onPiBotsWaitChanged?: (payload: Record<string, unknown>) => void;
 	onPiBotsWaitTriggered?: (payload: Record<string, unknown>) => void;
 	onPiBotsItemAnswered?: (payload: Record<string, unknown>) => void;

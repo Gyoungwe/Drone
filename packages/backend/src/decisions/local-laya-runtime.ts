@@ -170,6 +170,7 @@ async function runLocalConnectionTest(
 	installer: LocalLayaInstallerPort,
 	bridge: LocalLayaBridge,
 	syncBridge: (status: LocalLayaStatusView) => Promise<boolean>,
+	emitProgress: (status: LocalLayaStatusView) => void,
 	enabled?: boolean,
 ): Promise<LocalLayaConnectionResult> {
 	const settings = await store.readSettings();
@@ -196,7 +197,25 @@ async function runLocalConnectionTest(
 			message: warmup.error ?? "本地 Laya 模型热身失败",
 		};
 	}
+	emitProgress(await installer.getStatus());
 	return { ok: true, enabled: isEnabled, latencyMs, model: warmup.model, availableModels: [warmup.model] };
+}
+
+async function resolveLocalEndpoint(
+	store: DecisionStore,
+	installer: LocalLayaInstallerPort,
+	bridge: LocalLayaBridge,
+	syncBridge: (status: LocalLayaStatusView) => Promise<boolean>,
+): Promise<LocalLayaEndpoint | null> {
+	try {
+		const settings = await store.readSettings();
+		if (settings.engine !== "laya-local") return null;
+		const status = await installer.getStatus();
+		return (await syncBridge(status)) ? await bridge.getEndpoint() : null;
+	} catch (error) {
+		log.warn("local laya endpoint unavailable", { error: String(error) });
+		return null;
+	}
 }
 
 /** Creates the unified Local Laya runtime (installer + loopback worker bridge). */
@@ -205,20 +224,28 @@ export function createLocalLayaRuntime(options: LocalLayaRuntimeOptions): LocalL
 	const rootDir = () => options.rootDir ?? join(droneDir(options.agentDir()), "local-laya");
 	const runtimeDir = () => join(rootDir(), "runtime");
 	const listeners = new Set<(status: LocalLayaStatusView) => void>();
+	const emitProgress = (status: LocalLayaStatusView) => {
+		for (const cb of listeners) cb(status);
+	};
+	let installerRef: LocalLayaInstallerPort | undefined;
 	const bridge = new LocalLayaBridge({
 		modelDir: "",
 		runtimeDir: runtimeDir(),
 		modelId: options.manifest?.modelId ?? LOCAL_LAYA_MODEL_ID,
 		...options.bridgeOverrides,
+		onStateChange: () => {
+			void installerRef
+				?.getStatus()
+				.then(emitProgress)
+				.catch(() => undefined);
+		},
 	});
 	const installer = createLocalLayaInstaller({
 		...options,
 		store,
 		isWorkerRunning: () => bridge.getRuntimeState() === "running",
 	});
-	const emitProgress = (status: LocalLayaStatusView) => {
-		for (const cb of listeners) cb(status);
-	};
+	installerRef = installer;
 	const unsubscribeInstaller = installer.onProgress(emitProgress);
 	const syncBridge = async (status: LocalLayaStatusView): Promise<boolean> => {
 		if (!status.installed || !status.runtimeReady || !status.modelDir) return false;
@@ -253,19 +280,9 @@ export function createLocalLayaRuntime(options: LocalLayaRuntimeOptions): LocalL
 			listeners.add(cb);
 			return () => void listeners.delete(cb);
 		},
-		resolveActiveEndpoint: async (): Promise<LocalLayaEndpoint | null> => {
-			try {
-				const settings = await store.readSettings();
-				if (settings.engine !== "laya-local") return null;
-				const status = await installer.getStatus();
-				return (await syncBridge(status)) ? await bridge.getEndpoint() : null;
-			} catch (error) {
-				log.warn("local laya endpoint unavailable", { error: String(error) });
-				return null;
-			}
-		},
+		resolveActiveEndpoint: () => resolveLocalEndpoint(store, installer, bridge, syncBridge),
 		testConnection: (enabled?: boolean) =>
-			runLocalConnectionTest(store, installer, bridge, syncBridge, enabled),
+			runLocalConnectionTest(store, installer, bridge, syncBridge, emitProgress, enabled),
 		getWorkerPid: () => bridge.getWorkerPid(),
 		dispose: async () => {
 			unsubscribeInstaller();

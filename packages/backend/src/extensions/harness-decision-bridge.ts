@@ -27,6 +27,8 @@ export interface PendingMemoryProposal {
 	readonly worthMemory: boolean;
 	readonly worthVault: boolean;
 	readonly createdAt: number;
+	readonly suggestedTitle?: string;
+	readonly suggestedContent?: string;
 }
 
 export interface HarnessDecisionBridgeDeps {
@@ -161,17 +163,37 @@ function parseCorpusEvent(raw: unknown): ExternalDecisionRecord | undefined {
 	const rawMinConfidence = Number.isFinite(raw.rawMinConfidence)
 		? (raw.rawMinConfidence as number)
 		: undefined;
+	const latencyMs =
+		typeof raw.latencyMs === "number" && Number.isFinite(raw.latencyMs) && raw.latencyMs >= 0
+			? Math.round(raw.latencyMs)
+			: undefined;
+	const engine =
+		raw.jev.engine === "laya-local" || raw.jev.engine === "hosted-jev"
+			? raw.jev.engine
+			: model.startsWith("laya-local/")
+				? "laya-local"
+				: "hosted-jev";
+	const rawConfidences = isObj(raw.rawConfidences)
+		? Object.fromEntries(
+				Object.entries(raw.rawConfidences).filter(
+					(e): e is [string, number] => typeof e[1] === "number" && Number.isFinite(e[1]),
+				),
+			)
+		: undefined;
 	return {
 		traceId,
 		question: raw.question,
 		input: raw.input,
 		jev: {
 			model,
+			engine,
 			source,
 			...(typeof reason === "string" ? { reason: reason as ExternalDecisionRecord["jev"]["reason"] } : {}),
 			verdicts,
 		},
+		...(latencyMs !== undefined ? { latencyMs } : {}),
 		...(rawMinConfidence !== undefined ? { rawMinConfidence } : {}),
+		...(rawConfidences && Object.keys(rawConfidences).length > 0 ? { rawConfidences } : {}),
 	};
 }
 
@@ -327,7 +349,18 @@ function onProposalChannel(
 		) {
 			return;
 		}
-		deps.onMemoryProposal?.({ sessionId, cwd, traceId, worthMemory, worthVault, createdAt: Date.now() });
+		const suggestedTitle = trimStr(raw.suggestedTitle)?.slice(0, 160);
+		const suggestedContent = trimStr(raw.suggestedContent)?.slice(0, 800);
+		deps.onMemoryProposal?.({
+			sessionId,
+			cwd,
+			traceId,
+			worthMemory,
+			worthVault,
+			createdAt: Date.now(),
+			...(suggestedTitle ? { suggestedTitle } : {}),
+			...(suggestedContent ? { suggestedContent } : {}),
+		});
 		deps.notifyProposal?.(formatProposalNotice(traceId, worthMemory, worthVault));
 	});
 }

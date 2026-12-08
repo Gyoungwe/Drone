@@ -73,6 +73,18 @@ function PreviewFacts({ item, cwd }: { item: CapItem; cwd: string | null }) {
 			{item.scopeLabel && (
 				<PreviewFact label={t("skillsConnections.v2.preview.scope")} value={item.scopeLabel} />
 			)}
+			{(item.domainLabel || item.domain) && (
+				<div className="v2-cap-fact" data-testid="v2-skill-preview-domain">
+					<span>{t("skillsConnections.v2.preview.domain")}</span>
+					<span>{item.domainLabel || item.domain}</span>
+				</div>
+			)}
+			{item.domainSource && (
+				<div className="v2-cap-fact" data-testid="v2-skill-preview-domain-source">
+					<span>{t("skillsConnections.v2.preview.domainSource")}</span>
+					<span>{t(`skillsConnections.v2.domainSource.${item.domainSource}`)}</span>
+				</div>
+			)}
 			{repoUrl ? (
 				<div className="v2-cap-fact">
 					<span>{t("skillsConnections.v2.preview.repo")}</span>
