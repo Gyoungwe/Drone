@@ -278,6 +278,8 @@ describe("DecisionModelSection local Laya engine & live progress", () => {
 		const { unmount } = render(<DecisionModelSection />);
 		await waitFor(() => expect(piMock.getDecisionModelSettings).toHaveBeenCalledTimes(1));
 		fireEvent.click(screen.getByTestId("v2-dm-expand-btn"));
+		const privacy = () => screen.getByTestId("v2-dm-privacy-note").textContent ?? "";
+		expect(privacy()).toContain("仅发送脱敏后的短提问");
 		fireEvent.click(screen.getByRole("button", { name: "本地引擎（Laya · 免费离线）" }));
 
 		await waitFor(() => {
@@ -287,6 +289,8 @@ describe("DecisionModelSection local Laya engine & live progress", () => {
 		expect(screen.queryByTestId("v2-dm-key-row")).toBeNull();
 		expect(screen.getByTestId("v2-dm-usage-points")).toBeTruthy();
 		expect(screen.getByTestId("v2-dm-corpus-card")).toBeTruthy();
+		expect(privacy()).toContain("决策数据零出境");
+		expect(privacy()).not.toContain("仅发送脱敏后的短提问");
 
 		emitProgress?.({
 			installed: false,

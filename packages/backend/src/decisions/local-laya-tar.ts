@@ -29,15 +29,15 @@ function readNum(buf: Buffer, start: number, len: number): number {
 	return parsed;
 }
 
+/** PAX record lengths count bytes, so slice the Buffer (not the decoded string) for non-ASCII paths. */
 function parsePaxPath(payload: Buffer): string | undefined {
 	let cursor = 0;
-	const text = payload.toString("utf8");
-	while (cursor < text.length) {
-		const sp = text.indexOf(" ", cursor);
+	while (cursor < payload.length) {
+		const sp = payload.indexOf(0x20, cursor);
 		if (sp === -1) break;
-		const len = Number.parseInt(text.slice(cursor, sp), 10);
+		const len = Number.parseInt(payload.toString("utf8", cursor, sp), 10);
 		if (!Number.isFinite(len) || len <= 0) break;
-		const rec = text.slice(sp + 1, cursor + len).replace(/\n$/, "");
+		const rec = payload.toString("utf8", sp + 1, cursor + len).replace(/\n$/, "");
 		if (rec.startsWith("path=")) return rec.slice(5);
 		cursor += len;
 	}

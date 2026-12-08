@@ -295,6 +295,7 @@ function DecisionModelExpandedPanel(p: {
 			)}
 			<UsagePointsRow
 				enabled={s.settings.enabled}
+				engine={engine}
 				points={s.settings.points}
 				busy={s.busy}
 				onTogglePoint={h.onTogglePoint}

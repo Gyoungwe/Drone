@@ -41,6 +41,7 @@ export interface LocalLayaBridgeConfig {
 }
 type WorkerMsg = { id?: string; type?: string; ok?: boolean; result?: unknown; error?: string };
 type Pending = {
+	readonly child: ChildProcess;
 	resolve: (v: unknown) => void;
 	reject: (e: Error) => void;
 	timer: ReturnType<typeof setTimeout>;
@@ -170,13 +171,12 @@ export class LocalLayaBridge {
 	async testWarmup(): Promise<LocalLayaWarmupResult> {
 		const model = this.config.modelId ?? "drone-laya-zh-en-v1";
 		const t0 = performance.now();
-		try {
-			await this.runWorkerTask("ping", undefined);
-			return { ok: true, latencyMs: Math.round((performance.now() - t0) * 10) / 10, model };
-		} catch (err) {
-			const latencyMs = Math.round((performance.now() - t0) * 10) / 10;
-			return { ok: false, latencyMs, model, error: errMsg(err, String(err)) };
-		}
+		const error = await this.runWorkerTask("ping", undefined).then(
+			() => undefined,
+			(err: unknown) => errMsg(err, String(err)),
+		);
+		const latencyMs = Math.round((performance.now() - t0) * 10) / 10;
+		return error === undefined ? { ok: true, latencyMs, model } : { ok: false, latencyMs, model, error };
 	}
 	async reconfigure(patch: Partial<LocalLayaBridgeConfig>): Promise<void> {
 		const prevKey = workerKey(this.config);
@@ -290,9 +290,12 @@ export class LocalLayaBridge {
 			});
 			child.once("error", (err) => fail(`Failed to spawn Laya worker: ${err.message}`));
 			child.once("exit", (code, signal) => {
-				if (this.worker === child) this.worker = null;
-				this.resetIdleTimer(false);
-				this.failPending(new Error(`Laya worker exited (code=${String(code)}, signal=${String(signal)})`));
+				if (this.worker === child) {
+					this.worker = null;
+					this.resetIdleTimer(false);
+				}
+				const reason = `Laya worker exited (code=${String(code)}, signal=${String(signal)})`;
+				this.rejectPending(new Error(reason), (p) => p.child === child);
 				if (!settled) fail(`Laya worker exited before ready (code=${String(code)})`);
 			});
 		});
@@ -300,26 +303,20 @@ export class LocalLayaBridge {
 	private sendIpcRequest(child: ChildProcess, type: string, payload: unknown): Promise<unknown> {
 		const id = `req-${++this.seq}`;
 		const ms = this.config.requestTimeoutMs ?? 30_000;
+		const timeout = new Error(`Laya worker request timed out after ${ms}ms`);
 		return new Promise((ok, fail) => {
-			const timer = setTimeout(() => {
-				this.pending.delete(id);
-				fail(new Error(`Laya worker request timed out after ${ms}ms`));
-			}, ms);
-			this.pending.set(id, { resolve: ok, reject: fail, timer });
-			child.send({ id, type, payload }, (err) => {
-				if (!err) return;
-				this.pending.delete(id);
-				clearTimeout(timer);
-				fail(err);
-			});
+			const timer = setTimeout(() => this.rejectPending(timeout, (_, key) => key === id), ms);
+			this.pending.set(id, { child, resolve: ok, reject: fail, timer });
+			child.send({ id, type, payload }, (err) => err && this.rejectPending(err, (_, key) => key === id));
 		});
 	}
-	private failPending(error: Error): void {
-		for (const entry of this.pending.values()) {
+	private rejectPending(error: Error, match: (entry: Pending, id: string) => boolean): void {
+		for (const [id, entry] of this.pending) {
+			if (!match(entry, id)) continue;
+			this.pending.delete(id);
 			clearTimeout(entry.timer);
 			entry.reject(error);
 		}
-		this.pending.clear();
 	}
 	private resetIdleTimer(schedule: boolean): void {
 		if (this.idleTimer) clearTimeout(this.idleTimer);
@@ -334,10 +331,14 @@ export class LocalLayaBridge {
 	}
 	private async stopWorker(): Promise<void> {
 		this.resetIdleTimer(false);
+		// A booting worker would otherwise become `this.worker` after dispose and leak; stale exits only
+		// reject their own requests (rejectPending by child), never a successor's.
+		if (this.workerStart) await this.workerStart.catch(() => undefined);
 		const child = this.worker;
 		this.worker = null;
-		this.failPending(new Error("Laya worker stopped"));
-		if (!child || child.exitCode !== null) return;
+		if (!child) return;
+		this.rejectPending(new Error("Laya worker stopped"), (p) => p.child === child);
+		if (child.exitCode !== null) return;
 		await new Promise<void>((done) => {
 			const killTimer = setTimeout(() => done(void child.kill("SIGKILL")), 3_000);
 			child.once("exit", () => done(void clearTimeout(killTimer)));

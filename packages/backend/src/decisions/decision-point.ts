@@ -17,7 +17,7 @@ import {
 	buildDecisionSettingsView,
 	type LocalLayaRuntime,
 	resolveDecisionTarget,
-	sanitizeLocalConnectionResult,
+	testLocalDecisionEngine,
 } from "./local-laya-runtime";
 import {
 	DECISION_QUESTIONS,
@@ -110,11 +110,19 @@ const TRANSPORT_FAILURES: ReadonlySet<string> = new Set(["network", "timeout", "
 
 type Breaker = ReturnType<typeof createBreaker>;
 
+/** Scoped per engine: cloud outages must not pause the local Laya engine after a switch (and vice versa). */
 function createBreaker(now: () => number) {
-	const state = { failures: 0, until: 0, last: undefined as ModelOutcome | undefined };
+	const state = { failures: 0, until: 0, last: undefined as ModelOutcome | undefined, scope: "" };
+	const align = (scope = "typesafe-cloud") => {
+		if (scope !== state.scope) Object.assign(state, { failures: 0, until: 0, last: undefined, scope });
+	};
 	return {
-		paused: () => (state.failures >= BREAKER_FAILURES && now() < state.until ? state.last : undefined),
-		record(outcome: ModelOutcome) {
+		paused(scope: string | undefined) {
+			align(scope);
+			return state.failures >= BREAKER_FAILURES && now() < state.until ? state.last : undefined;
+		},
+		record(outcome: ModelOutcome, scope: string | undefined) {
+			align(scope);
 			if (outcome.ok || !TRANSPORT_FAILURES.has(outcome.reason)) {
 				state.failures = 0;
 				return;
@@ -178,12 +186,12 @@ async function judge(
 		localLaya: deps.localLaya,
 	});
 	const activeModel = target?.activeModel ?? settings.selectedModel ?? JEV_MODEL_ALIAS;
-	const paused = force ? undefined : breaker.paused();
+	const paused = force ? undefined : breaker.paused(settings.engine);
 	const outcome: ModelOutcome | undefined = target
 		? (paused ??
 			(await askDecisionModel(target.endpoint, DECISION_QUESTIONS[request.question], egress.context)))
 		: undefined;
-	if (outcome && outcome !== paused) breaker.record(outcome);
+	if (outcome && outcome !== paused) breaker.record(outcome, settings.engine);
 	const resolvedModel = outcome?.ok ? outcome.resolvedModel : undefined;
 	if (resolvedModel && !settings.selectedModel && !target?.isLocal) {
 		await cacheProbeState(store, baseUrl, { resolvedModel }, epoch, keyEpoch);
@@ -319,8 +327,8 @@ async function applySettingsSave(store: DecisionStore, input: DecisionModelSetti
 		return {
 			enabled: input.enabled,
 			engine: input.engine ?? current.engine ?? "typesafe-cloud",
-			localModelDir:
-				input.localModelDir !== undefined ? input.localModelDir : (current.localModelDir ?? null),
+			// New paths only via the validated importLocalLayaModel; settings may only clear it.
+			localModelDir: input.localModelDir === null ? null : (current.localModelDir ?? null),
 			points: input.points ?? current.points,
 			corpusCaptureEnabled: input.corpusCaptureEnabled ?? current.corpusCaptureEnabled,
 			...(current.resolvedModel ? { resolvedModel: current.resolvedModel } : {}),
@@ -382,11 +390,7 @@ export function createDecisionPoint(deps: DecisionPointDeps): DecisionPoint {
 		},
 		testConnection: async () => {
 			const settings = await store.readSettings();
-			if (settings.engine === "laya-local") {
-				return deps.localLaya
-					? sanitizeLocalConnectionResult(await deps.localLaya.testConnection(settings.enabled))
-					: { ok: false, enabled: settings.enabled, latencyMs: 0, reason: "disabled" };
-			}
+			if (settings.engine === "laya-local") return testLocalDecisionEngine(deps.localLaya, settings.enabled);
 			return runConnectionTest(deps, store, corpus, breaker, keyEpoch);
 		},
 	};

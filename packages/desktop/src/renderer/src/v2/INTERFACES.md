@@ -472,7 +472,7 @@
 ## 本地 Laya ONNX 决策引擎切换与一键安装（T884-L3 / #289）
 
 - **引擎切换与本地模型安装配置区（`v2/settings/{DecisionModelSection.tsx,LocalLayaFields.tsx,local-laya.css}`）**：
-  - `DecisionModelSection` 展开面板顶部新增 `DecisionEngineSwitchRow`（复用 `<Segmented>`），支持 `"laya-local"`（本地引擎）与 `"typesafe-cloud"`（云端引擎）即时切换（调 `getPi().saveDecisionModelSettings({ enabled, engine })`），并挂载 `getPi().onLocalLayaProgress?.(...)` 实时订阅与卸载清理；下方 6 个决策点开关与 `DecisionCorpusCard` 100% 复用不变。
+  - `DecisionModelSection` 展开面板顶部新增 `DecisionEngineSwitchRow`（复用 `<Segmented>`），支持 `"laya-local"`（本地引擎）与 `"typesafe-cloud"`（云端引擎）即时切换（调 `getPi().saveDecisionModelSettings({ enabled, engine })`），并挂载 `getPi().onLocalLayaProgress?.(...)` 实时订阅与卸载清理；下方 6 个决策点开关与 `DecisionCorpusCard` 100% 复用不变；`<UsagePointsRow engine? />` 按引擎切换底部隐私边界文案（`privacyNote` 云端 / `privacyNoteLocal` 本地回环零出境）。
   - `<LocalLayaFields status resolvedModel? busy testing testResult setSettings runBusy onTest t />` 完整承接未安装 / 平台不支持 / 安装中（原生 `<progress>` + `aria-live="polite"` 阶段与 MB 进度 + 取消）/ 已安装（来源与磁盘 `<MetaTag>` + 本地热身检测 / 导入本地目录 / `askConfirm({ danger: true })` 卸载）/ 错误 5 态；说明 `<InlineBanner>` 仅在未安装、平台不支持或报错时渲染。
   - 对接桌面独占契约：`installLocalLayaModel`、`cancelLocalLayaInstall`、`importLocalLayaModel`、`uninstallLocalLayaModel`、`testDecisionModelConnection` 与 `onLocalLayaProgress`。
   - 复用模板：`SettingRow`、`Segmented`、`StatusChip`、`V2Button`（`size="sm"`，8px 圆角）、`MetaTag`、`InlineBanner`、`ConnectionBanner`、`askConfirm`、`pushToast`。

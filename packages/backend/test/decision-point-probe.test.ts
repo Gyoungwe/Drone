@@ -152,6 +152,8 @@ describe("testConnection concurrency", () => {
 		expect(res.model).toBeUndefined();
 		expect(await point.getSettings()).toEqual({
 			enabled: true,
+			engine: "typesafe-cloud",
+			localModelDir: null,
 			points: customPoints,
 			apiKeySet: false,
 			corpusCaptureEnabled: false,
@@ -173,6 +175,8 @@ describe("testConnection concurrency", () => {
 		});
 		expect(await point.getSettings()).toEqual({
 			enabled: false,
+			engine: "typesafe-cloud",
+			localModelDir: null,
 			points: DEFAULT_DECISION_POINTS,
 			apiKeySet: true,
 			corpusCaptureEnabled: false,

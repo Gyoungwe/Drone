@@ -244,6 +244,8 @@ describe("failures fall back to the deterministic answer", () => {
 
 const baseView = (apiKeySet: boolean) => ({
 	enabled: true,
+	engine: "typesafe-cloud",
+	localModelDir: null,
 	points: DEFAULT_DECISION_POINTS,
 	apiKeySet,
 	corpusCaptureEnabled: false,
@@ -284,6 +286,8 @@ describe("settings and key", () => {
 		expect(await point.clearApiKey()).toEqual(baseView(false));
 		expect(JSON.parse(readFileSync(join(agentDir, "drone", "decision-model.json"), "utf8"))).toEqual({
 			enabled: true,
+			engine: "typesafe-cloud",
+			localModelDir: null,
 			points: DEFAULT_DECISION_POINTS,
 			corpusCaptureEnabled: false,
 		});

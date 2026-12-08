@@ -74,6 +74,15 @@ export function sanitizeLocalConnectionResult(
 	};
 }
 
+/** Connection test for the `laya-local` engine; strictly contract-shaped for IPC. */
+export async function testLocalDecisionEngine(
+	localLaya: LocalLayaRuntime | undefined,
+	enabled: boolean,
+): Promise<DecisionModelConnectionResult> {
+	if (!localLaya) return { ok: false, enabled, latencyMs: 0, reason: "disabled" };
+	return sanitizeLocalConnectionResult(await localLaya.testConnection(enabled));
+}
+
 export interface ResolvedDecisionTarget {
 	readonly endpoint: DecisionEndpoint;
 	readonly activeModel: string;

@@ -7,7 +7,7 @@
  * - Communicates with the host loopback bridge over Node IPC.
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -269,9 +269,12 @@ async function runIpcWorker() {
 	process.on("message", (msg) => void handleIpcMessage(runner, msg, shutdown));
 }
 
+// ESM `import.meta.url` is the realpath; compare against the realpath of argv[1] so a symlinked install
+// or temp dir (e.g. macOS /var -> /private/var) does not silently skip the worker and exit 0.
 const isEntrypoint =
 	typeof process.argv[1] === "string" &&
-	import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+	existsSync(process.argv[1]) &&
+	import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
 
 if (isEntrypoint && process.argv.includes("--worker")) {
 	void runIpcWorker();

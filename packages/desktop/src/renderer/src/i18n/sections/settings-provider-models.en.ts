@@ -166,5 +166,7 @@ export const enSettingsProviderModels = {
 		corpusCaptureSavedToast: "Local scrubbed corpus capture setting updated",
 		privacyNote:
 			"Data boundary: only scrubbed short prompts or tool summary metadata are sent. Local sequencing/matrix datasets, full papers, script outputs, session history, and memory bodies never leave your machine. When disabled, unconfigured, timed out, or low-confidence, Drone falls back seamlessly to local rules.",
+		privacyNoteLocal:
+			"Data boundary (local engine): all 6 decision points run inside an on-device Laya ONNX worker over 127.0.0.1 loopback only, so decision data never leaves your machine and costs nothing. The only network use is the one-time install, which downloads the model from Hugging Face / HF Mirror / GitHub and verifies every file by SHA-256. Only if you separately turn on local scrubbed corpus capture below are sampled scrubbed fields reviewed asynchronously by your current main model. When not installed, disabled, or low-confidence, Drone falls back seamlessly to local rules.",
 	},
 };
