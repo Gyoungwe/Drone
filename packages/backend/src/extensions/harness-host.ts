@@ -14,6 +14,7 @@ import { HostEventHub } from "./host-events";
 import type { JevHostDecisionModel } from "./jev-host-awareness";
 import { KnowledgeReader } from "./knowledge-reader";
 import { MemoryReceiptLedger } from "./memory-receipts";
+import type { PdfRenderBridgeOptions } from "./pdf-render-bridge";
 import { PiBotsStoreLoader } from "./pi-bots-store";
 import { PiCoreLibraryLoader } from "./pi-core-library";
 
@@ -50,6 +51,7 @@ export class HarnessHost {
 	private decisionModel:
 		| (JevHostDecisionModel & Partial<Pick<DecisionPoint, "recordExternalDecision" | "recordOutcome">>)
 		| undefined;
+	private pdfRender: PdfRenderBridgeOptions | undefined;
 	private packages: BundledExtensionPackage[] | undefined;
 
 	constructor(private readonly options: HarnessHostOptions) {
@@ -80,6 +82,10 @@ export class HarnessHost {
 		this.decisionModel = decisionModel;
 	}
 
+	setPdfRender(pdfRender: PdfRenderBridgeOptions | undefined): void {
+		this.pdfRender = pdfRender;
+	}
+
 	listPendingMemoryProposals(): readonly PendingMemoryProposal[] {
 		return this.memoryProposals.list();
 	}
@@ -101,6 +107,7 @@ export class HarnessHost {
 			tools: this.tools,
 			knowledge: this.knowledge,
 			...(this.decisionModel ? { decisionModel: this.decisionModel } : {}),
+			...(this.pdfRender ? { pdfRender: this.pdfRender } : {}),
 			onMemoryProposal: (proposal) => {
 				this.memoryProposals.add(proposal);
 			},

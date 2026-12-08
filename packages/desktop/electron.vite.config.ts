@@ -35,9 +35,13 @@ const config: UserConfig = {
 			minify: true,
 			externalizeDeps: { exclude: ["@drone/shared"] },
 			rolldownOptions: {
+				input: {
+					index: resolve(__dirname, "src/preload/index.ts"),
+					"pdf-render": resolve(__dirname, "src/preload/pdf-render.ts"),
+				},
 				output: {
 					format: "cjs",
-					entryFileNames: "index.cjs",
+					entryFileNames: "[name].cjs",
 				},
 			},
 		},
@@ -50,6 +54,12 @@ const config: UserConfig = {
 	renderer: {
 		build: {
 			minify: true,
+			rolldownOptions: {
+				input: {
+					index: resolve(__dirname, "src/renderer/index.html"),
+					"pdf-render": resolve(__dirname, "src/renderer/pdf-render.html"),
+				},
+			},
 		},
 		resolve: {
 			alias: {

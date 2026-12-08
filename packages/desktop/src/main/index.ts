@@ -33,6 +33,7 @@ import { registerIpc, sendToRenderer } from "./ipc";
 import { migrateLegacyUserDir } from "./legacy-migration";
 import { buildMenuTemplate } from "./menu";
 import { startMobileGateway, stopMobileGateway } from "./mobile-gateway/bootstrap";
+import { createElectronPdfPageRenderer, type ElectronPdfPageRendererHandle } from "./pdf-page-renderer";
 import { loadUiState } from "./ui-state";
 import { initUpdater, scheduleAutoUpdateCheck } from "./updater";
 import { applyChromeTheme, createWindow, resolveTheme } from "./window";
@@ -47,6 +48,7 @@ if (process.platform === "linux") {
 }
 let backendServices: BackendServices | undefined;
 let latestIncidentSnapshot: ReturnType<typeof buildIncidentSnapshot> | undefined;
+const pdfRendererHolder: { current?: ElectronPdfPageRendererHandle } = {};
 
 /** renderer 加载自定义背景图的协议（pi-bg://background/<文件名>，只读 userData/backgrounds/） */
 const BG_PROTOCOL = "pi-bg";
@@ -253,6 +255,8 @@ app.whenReady().then(async () => {
 		: ["../../extension-packages/node_modules", "../../../../node_modules"].map((dir) =>
 				join(import.meta.dirname, dir),
 			);
+	const pdfPageRenderer = createElectronPdfPageRenderer();
+	pdfRendererHolder.current = pdfPageRenderer;
 	backendServices = createBackend({
 		userDataDir: app.getPath("userData"),
 		fetchImpl: systemFetch,
@@ -260,6 +264,13 @@ app.whenReady().then(async () => {
 		...botHostOptions(),
 		computeAuthorizeRemoteOperation: authorizeComputeOperation,
 		computeSshConfig: () => readSshConfigHosts(),
+		renderPdfPages: pdfPageRenderer.renderPdfPages,
+		pdfAllowedRoots: (sessionCwd) => [
+			sessionCwd,
+			...(process.env.DRONE_KNOWLEDGE_DIR ? [process.env.DRONE_KNOWLEDGE_DIR] : []),
+			join(app.getPath("userData"), "knowledge"),
+			join(agentDir, "drone"),
+		],
 		// Use one ledger per canonical workspace. The old single ledger remains
 		// mounted read-only so an upgrade never rewrites unknown future schemas.
 		projectsDir: join(app.getPath("userData"), "inquiry-projects"),
@@ -277,6 +288,7 @@ app.whenReady().then(async () => {
 			additionalPromptTemplatePaths: researchSkillPacks.promptPaths,
 		},
 	});
+	backendServices.runtime.registerDisposable?.({ dispose: () => pdfPageRenderer.dispose() });
 	await backendServices.sessions.init();
 
 	// 心跳（决策 3，60s unref）：renderer 内存 + 每会话事件速率——白屏/冻结事故「死前多忙」的
@@ -321,6 +333,7 @@ app.on("window-all-closed", () => {
 const appLifecycle = registerAppLifecycle(app, {
 	log,
 	cleanup: async () => {
+		pdfRendererHolder.current?.dispose();
 		log.info("app shutdown: stopping mobile gateway");
 		await stopMobileGateway();
 		log.info("app shutdown: disposing backend services");
