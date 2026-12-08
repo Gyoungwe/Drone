@@ -128,9 +128,20 @@ export function computeInitialWindowSize(workArea?: { width: number; height: num
 	return { width, height };
 }
 
+export interface CreateWindowPaths {
+	readonly preloadDir?: string;
+	readonly rendererDir?: string;
+}
+
 /** hidden：登录启动只开托盘（P11/P20），窗口创建但不显示，从托盘唤出。 */
-export function createWindow(theme: "dark" | "light" = "light", hidden = false): BrowserWindow {
+export function createWindow(
+	theme: "dark" | "light" = "light",
+	hidden = false,
+	paths: CreateWindowPaths = {},
+): BrowserWindow {
 	const { width, height } = computeInitialWindowSize();
+	const preloadDir = paths.preloadDir ?? join(MAIN_DIR, "../preload");
+	const rendererDir = paths.rendererDir ?? join(MAIN_DIR, "../renderer");
 	const window = new BrowserWindow({
 		width,
 		height,
@@ -147,7 +158,7 @@ export function createWindow(theme: "dark" | "light" = "light", hidden = false):
 			: {}),
 		backgroundColor: windowBackground(theme),
 		webPreferences: {
-			preload: join(MAIN_DIR, "../preload/index.cjs"),
+			preload: join(preloadDir, "index.cjs"),
 			contextIsolation: true,
 			nodeIntegration: false,
 			sandbox: true,
@@ -161,7 +172,7 @@ export function createWindow(theme: "dark" | "light" = "light", hidden = false):
 		if (!hidden) window.show();
 	});
 
-	const rendererHtmlPath = join(MAIN_DIR, "../renderer/index.html");
+	const rendererHtmlPath = join(rendererDir, "index.html");
 	const guardMainNavigation = (
 		event: Electron.Event & { isMainFrame?: boolean; url?: string },
 		legacyUrl?: string,

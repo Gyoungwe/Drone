@@ -11,6 +11,10 @@ const config: UserConfig = {
 			minify: true,
 			externalizeDeps: { exclude: ["@drone/backend", "@drone/shared", "@gyoungwe/drone-harness"] },
 			rolldownOptions: {
+				input: {
+					index: resolve(__dirname, "src/main/bootstrap.ts"),
+					core: resolve(__dirname, "src/main/core.ts"),
+				},
 				// ssh2 has an optional cpu-features native module. Keep the package
 				// external so electron-builder can rebuild it for Electron's ABI;
 				// bundling a Node-built .node file makes packaged startup fail.

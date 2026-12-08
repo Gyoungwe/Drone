@@ -33,7 +33,6 @@
 	"module-let\tpackages/desktop/src/main/figure-annotations.ts": 1,
 	"module-let\tpackages/desktop/src/main/file-preview.test.ts": 1,
 	"module-let\tpackages/desktop/src/main/html-preview-protocol.test.ts": 1,
-	"module-let\tpackages/desktop/src/main/index.ts": 2,
 	"module-let\tpackages/desktop/src/main/ipc/save-content.test.ts": 1,
 	"module-let\tpackages/desktop/src/main/skill-repositories.ts": 1,
 	"module-let\tpackages/desktop/src/main/updater.ts": 4,
