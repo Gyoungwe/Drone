@@ -13,6 +13,7 @@ interface SubagentsState {
 
 	applyRun: (sessionId: string, run: SubagentPanelRun) => void;
 	focusRun: (runId: string | null) => void;
+	clearSession: (sessionId: string) => void;
 }
 
 const EMPTY_RUNS: Record<string, SubagentPanelRun> = {};
@@ -30,6 +31,13 @@ export const useSubagentsStore = create<SubagentsState>((set) => ({
 		})),
 
 	focusRun: (runId) => set({ focusRunId: runId }),
+	clearSession: (sessionId) =>
+		set((state) => {
+			if (!(sessionId in state.runsBySession)) return state;
+			const next = { ...state.runsBySession };
+			delete next[sessionId];
+			return { runsBySession: next };
+		}),
 }));
 
 /** 审批请求 → 归因的面板运行（审批坞来源胶囊 / 「查看该运行」） */

@@ -49,7 +49,7 @@ export interface ProjectEntry {
 	addedIndex: number;
 }
 
-export type ProjectSearchScope = "currentFirst" | "all";
+type ProjectSearchScope = "currentFirst" | "all";
 
 interface ProjectsStore {
 	/** 磁盘上的全部历史会话（跨项目） */

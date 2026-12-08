@@ -94,7 +94,7 @@ it("a fast SDK run cannot be restarted by a late prompt acknowledgement", async 
 		return { kind: "agent" };
 	});
 	await composer().handleSend();
-	expect(useTranscriptStore.getState().bySession.s?.agentActive).toBe(false);
+	expect(useTranscriptStore.getState().bySession.s?.agentActive ?? false).toBe(false);
 });
 it("a queued-send failure cannot resurrect an already settled run", async () => {
 	pi.prompt.mockImplementation(async () => {
@@ -102,13 +102,13 @@ it("a queued-send failure cannot resurrect an already settled run", async () => 
 		throw new Error("queue rejected");
 	});
 	await composer().handleSend();
-	expect(useTranscriptStore.getState().bySession.s?.agentActive).toBe(false);
+	expect(useTranscriptStore.getState().bySession.s?.agentActive ?? false).toBe(false);
 });
 it("repeated UI-only commands never synthesize an agent run", async () => {
 	pi.prompt.mockResolvedValue({ kind: "command" });
 	for (let i = 0; i < 3; i++) await composer("/obsidian-review").handleSend();
 	expect(pi.prompt).toHaveBeenCalledTimes(3);
-	expect(useTranscriptStore.getState().bySession.s?.agentActive).toBe(false);
+	expect(useTranscriptStore.getState().bySession.s?.agentActive ?? false).toBe(false);
 });
 it("a setup command receipt does not clear its subsequent SDK handoff", async () => {
 	pi.prompt.mockImplementation(async () => {

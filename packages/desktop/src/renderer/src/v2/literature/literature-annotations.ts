@@ -1,3 +1,4 @@
+import { readStorageJson, writeStorageJson } from "../../lib/storage";
 import { findSnippetRange } from "../knowledge/use-reader-highlights";
 
 export type AnnotationMode = "none" | "highlight" | "underline" | "text";
@@ -49,18 +50,11 @@ export interface LiteratureAnnotation {
 
 const ANNOTATIONS_KEY = "drone:v2:lit:annotations";
 
+const isAnnotationRecord = (v: unknown): v is Record<string, LiteratureAnnotation[]> =>
+	Boolean(v && typeof v === "object" && !Array.isArray(v));
+
 function readAllAnnotations(): Record<string, LiteratureAnnotation[]> {
-	try {
-		if (typeof localStorage === "undefined") return {};
-		const raw = localStorage.getItem(ANNOTATIONS_KEY);
-		if (!raw) return {};
-		const parsed: unknown = JSON.parse(raw);
-		return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-			? (parsed as Record<string, LiteratureAnnotation[]>)
-			: {};
-	} catch {
-		return {};
-	}
+	return readStorageJson(ANNOTATIONS_KEY, isAnnotationRecord, {});
 }
 
 function isValidAnnotation(item: unknown): item is LiteratureAnnotation {
@@ -78,11 +72,7 @@ function isValidAnnotation(item: unknown): item is LiteratureAnnotation {
 }
 
 function writeAllAnnotations(map: Record<string, LiteratureAnnotation[]>): void {
-	try {
-		if (typeof localStorage !== "undefined") localStorage.setItem(ANNOTATIONS_KEY, JSON.stringify(map));
-	} catch {
-		// ignore quota errors
-	}
+	writeStorageJson(ANNOTATIONS_KEY, map);
 }
 
 export function readPaperAnnotations(path: string): LiteratureAnnotation[] {

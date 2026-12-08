@@ -18,7 +18,6 @@ export const enComposer: typeof zhComposer = {
 	compacting: "Compacting context — send when it finishes",
 	stop: "Stop",
 	send: "Send",
-	modelDefault: "Select model",
 	noModelSelected: "No model selected",
 	noModelPopoverTitle: "No models configured yet",
 	noModelPopoverBody:

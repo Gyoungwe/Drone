@@ -1,21 +1,16 @@
 import type {
-	CustomProviderInput,
-	CustomProviderUpdateInput,
 	LoadedExtension,
 	LoadedSkill,
 	ModelPrefs,
 	ProviderInfo,
-	ProviderModelOverrideInput,
 	ProviderTestResult,
 	SubagentInfo,
-	SubagentThinkingLevel,
-	SyncProviderModelsInput,
-	SyncProviderModelsResult,
 } from "@drone/shared";
 import { create } from "zustand";
 import { getPi } from "../api";
-import { optimisticUpdate } from "../lib/optimistic";
+import { formatErrorMessage } from "../lib/format";
 import { isDraftSessionId, useSessionsStore } from "./sessions";
+import { createSettingsProviderActions, type SettingsProviderActions } from "./settings-providers";
 import { loadDraftSkills } from "./settings-resources";
 import { useUiStore } from "./ui";
 
@@ -46,7 +41,7 @@ export function checkPhase(result: ProviderTestResult | "testing" | undefined): 
 	return result.ok ? "ok" : "fail";
 }
 
-interface SettingsStore {
+interface SettingsStore extends SettingsProviderActions {
 	/** 面板是否打开 */
 	open: boolean;
 	/** 当前设置分类（/settings 命令可定位到指定面板） */
@@ -72,30 +67,7 @@ interface SettingsStore {
 	setCategory: (category: SettingsCategory) => void;
 	refresh: () => Promise<void>;
 	refreshSessionResources: (sessionId: string) => Promise<void>;
-	saveKey: (providerId: string, key: string) => Promise<void>;
-	removeCredential: (providerId: string) => Promise<void>;
-	addCustom: (input: CustomProviderInput) => Promise<void>;
-	updateCustom: (input: CustomProviderUpdateInput) => Promise<void>;
-	removeCustom: (providerId: string) => Promise<void>;
-	/** 内置 provider 的可选 baseUrl 覆写（留空 = 清除覆写回官方） */
-	setProviderBaseUrl: (providerId: string, baseUrl: string, apiKey?: string) => Promise<void>;
-	test: (providerId: string) => Promise<void>;
-	/** 单模型属性覆写（图片输入 / 上下文窗口）；写盘后刷新 provider 列表与模型选择器 */
-	setModelOverride: (input: ProviderModelOverrideInput) => Promise<void>;
-	/** 同步上游模型列表并落盘刷新 */
-	syncProviderModels: (input: SyncProviderModelsInput) => Promise<SyncProviderModelsResult>;
-	setModelHidden: (provider: string, modelId: string, hidden: boolean) => Promise<void>;
-	setModelsHidden: (provider: string, modelIds: string[], hidden: boolean) => Promise<void>;
-	setSubagentModel: (agent: string, modelRef: string | null) => Promise<void>;
-	setSubagentThinking: (agent: string, level: SubagentThinkingLevel | null) => Promise<void>;
 }
-
-const emptyModelPrefs = (): ModelPrefs => ({
-	hiddenModels: {},
-	subagentModels: {},
-	subagentThinking: {},
-	backgroundReviewerModel: false,
-});
 
 export const useSettingsStore = create<SettingsStore>((set, get) => {
 	let resourceRequest = 0;
@@ -167,8 +139,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
 				if (request !== resourceRequest || !active()) return;
 				set({ skills: resources.skills, extensions: resources.extensions });
 			} catch (error) {
-				if (request === resourceRequest && active())
-					set({ error: error instanceof Error ? error.message : String(error) });
+				if (request === resourceRequest && active()) set({ error: formatErrorMessage(error) });
 			}
 		},
 
@@ -200,164 +171,11 @@ export const useSettingsStore = create<SettingsStore>((set, get) => {
 						set({ skills, extensions: [] });
 				}
 			} catch (error) {
-				set({ loading: false, error: error instanceof Error ? error.message : String(error) });
+				set({ loading: false, error: formatErrorMessage(error) });
 			}
 		},
 
-		saveKey: async (providerId, key) => {
-			try {
-				await getPi().saveApiKey(providerId, key);
-				await afterMutation();
-			} catch (error) {
-				set({ error: error instanceof Error ? error.message : String(error) });
-			}
-		},
-
-		removeCredential: async (providerId) => {
-			try {
-				await getPi().removeCredential(providerId);
-				await afterMutation();
-			} catch (error) {
-				set({ error: error instanceof Error ? error.message : String(error) });
-			}
-		},
-
-		addCustom: async (input) => {
-			try {
-				await getPi().addCustomProvider(input);
-				await afterMutation();
-			} catch (error) {
-				set({ error: error instanceof Error ? error.message : String(error) });
-				throw error;
-			}
-		},
-
-		updateCustom: async (input) => {
-			try {
-				await getPi().updateCustomProvider(input);
-				await afterMutation();
-			} catch (error) {
-				set({ error: error instanceof Error ? error.message : String(error) });
-				throw error;
-			}
-		},
-
-		removeCustom: async (providerId) => {
-			try {
-				await getPi().removeCustomProvider(providerId);
-				await afterMutation();
-			} catch (error) {
-				set({ error: error instanceof Error ? error.message : String(error) });
-			}
-		},
-
-		setProviderBaseUrl: async (providerId, baseUrl, apiKey) => {
-			try {
-				await getPi().setProviderBaseUrl(providerId, baseUrl, apiKey);
-				await afterMutation();
-			} catch (error) {
-				set({ error: error instanceof Error ? error.message : String(error) });
-				throw error;
-			}
-		},
-
-		setModelOverride: async (input) => {
-			await getPi().setProviderModelOverride(input);
-			await afterMutation();
-		},
-
-		syncProviderModels: async (input) => {
-			const result = await getPi().syncProviderModels(input);
-			await afterMutation();
-			return result;
-		},
-
-		setModelHidden: async (provider, modelId, hidden) => {
-			const previous = get().modelPrefs;
-			const base = previous ?? emptyModelPrefs();
-			const ids = new Set(base.hiddenModels[provider] ?? []);
-			if (hidden) ids.add(modelId);
-			else ids.delete(modelId);
-			const hiddenModels = { ...base.hiddenModels };
-			if (ids.size) hiddenModels[provider] = [...ids];
-			else delete hiddenModels[provider];
-			await optimisticUpdate({
-				apply: () => set({ modelPrefs: { ...base, hiddenModels } }),
-				sync: async () => {
-					await getPi().setModelHidden(provider, modelId, hidden);
-					await useSessionsStore.getState().loadModels();
-				},
-				revert: async () => {
-					const modelPrefs = await getPi()
-						.getModelPrefs()
-						.catch(() => previous);
-					set({ modelPrefs });
-				},
-				onError: (error) => set({ error: error instanceof Error ? error.message : String(error) }),
-			});
-		},
-
-		setModelsHidden: async (provider, modelIds, hidden) => {
-			const previous = get().modelPrefs;
-			const base = previous ?? emptyModelPrefs();
-			const hiddenSet = new Set(base.hiddenModels[provider] ?? []);
-			for (const id of modelIds) {
-				if (hidden) hiddenSet.add(id);
-				else hiddenSet.delete(id);
-			}
-			const hiddenModels = { ...base.hiddenModels };
-			if (hiddenSet.size) hiddenModels[provider] = [...hiddenSet];
-			else delete hiddenModels[provider];
-			await optimisticUpdate({
-				apply: () => set({ modelPrefs: { ...base, hiddenModels } }),
-				sync: async () => {
-					await getPi().setModelsHidden(provider, modelIds, hidden);
-					await useSessionsStore.getState().loadModels();
-				},
-				revert: async () => {
-					const modelPrefs = await getPi()
-						.getModelPrefs()
-						.catch(() => previous);
-					set({ modelPrefs });
-				},
-				onError: (error) => set({ error: error instanceof Error ? error.message : String(error) }),
-			});
-		},
-
-		setSubagentModel: async (agent, modelRef) => {
-			const previous = get().modelPrefs;
-			try {
-				const modelPrefs = await getPi().setSubagentModel(agent, modelRef);
-				set({ modelPrefs });
-			} catch (error) {
-				set({ modelPrefs: previous, error: error instanceof Error ? error.message : String(error) });
-			}
-		},
-
-		setSubagentThinking: async (agent, level) => {
-			const previous = get().modelPrefs;
-			try {
-				const modelPrefs = await getPi().setSubagentThinking(agent, level);
-				set({ modelPrefs });
-			} catch (error) {
-				set({ modelPrefs: previous, error: error instanceof Error ? error.message : String(error) });
-			}
-		},
-
-		test: async (providerId) => {
-			set((state) => ({ testResults: { ...state.testResults, [providerId]: "testing" } }));
-			try {
-				const result = await getPi().testProvider(providerId);
-				set((state) => ({ testResults: { ...state.testResults, [providerId]: result } }));
-			} catch (error) {
-				set((state) => ({
-					testResults: {
-						...state.testResults,
-						[providerId]: { ok: false, error: error instanceof Error ? error.message : String(error) },
-					},
-				}));
-			}
-		},
+		...createSettingsProviderActions(set, get, afterMutation),
 	};
 });
 

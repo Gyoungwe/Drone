@@ -7,12 +7,11 @@ import type {
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
-import { stripIpcErrorPrefix } from "../../lib/format";
+import { formatIpcError as errMsg } from "../../lib/format";
 import { pushToast } from "../../stores/toasts";
 
 export const ALL_TIDY_CATEGORIES = ["frontmatter", "encoding", "links", "moves", "logseq", "format"] as const;
 const DEFAULT_SELECTED = new Set<string>(["frontmatter", "encoding", "links", "moves"]);
-const errMsg = (e: unknown) => stripIpcErrorPrefix(e instanceof Error ? e.message : String(e));
 
 function toggleInSet(prev: Set<string>, key: string): Set<string> {
 	const next = new Set(prev);

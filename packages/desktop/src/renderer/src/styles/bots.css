@@ -62,25 +62,3 @@
 	font-weight: 600;
 	line-height: 1;
 }
-
-/* 名册行：选中 / 焦点 */
-.bot-roster-row {
-	display: flex;
-	width: 100%;
-	align-items: flex-start;
-	gap: 12px;
-	border-radius: var(--radius-md);
-	padding: 8px;
-	text-align: left;
-	outline: none;
-}
-.bot-roster-row:hover {
-	background: var(--color-hover);
-}
-.bot-roster-row[aria-selected="true"] {
-	background: var(--color-hover);
-	box-shadow: inset 2px 0 0 var(--color-ink);
-}
-.bot-roster-row:focus-visible {
-	box-shadow: 0 0 0 2px var(--color-accent);
-}

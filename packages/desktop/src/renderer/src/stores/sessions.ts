@@ -1,88 +1,27 @@
-import type { AvailableModel, PermissionMode, SavedTabs, SessionMeta } from "@drone/shared";
-import { messagesToUIMessages } from "@drone/shared";
+import type { AvailableModel, PermissionMode, SessionMeta } from "@drone/shared";
 import { create } from "zustand";
 import { getPi } from "../api";
-import { stripIpcErrorPrefix } from "../lib/format";
 import { optimisticUpdate } from "../lib/optimistic";
-import { clampThinkingLevel } from "../lib/thinking";
 import { COMPOSER_FOCUS_EVENT, useDraftStore } from "./drafts";
+import { chooseInitialModel, createSessionModelActions, errText } from "./sessions-model-selection";
+import {
+	loadSessionBundle,
+	persistTabs,
+	restoreSavedTabs,
+	selectActiveSession,
+} from "./sessions-tabs-persistence";
+import { useSubagentsStore } from "./subagents";
 import { pushToast } from "./toasts";
 import { useTranscriptStore } from "./transcript";
 import { useUiStore } from "./ui";
+
+export { chooseInitialModel, selectActiveSession };
 
 /** 草稿会话 id 前缀：新会话 tab 的占位条目，只存在于 renderer 内存，后端永远不会看到 */
 export const DRAFT_SESSION_PREFIX = "draft:";
 
 export function isDraftSessionId(sessionId: string | null | undefined): boolean {
 	return typeof sessionId === "string" && sessionId.startsWith(DRAFT_SESSION_PREFIX);
-}
-
-const OPENAI_CODEX_PROVIDER = "openai-codex";
-const OPENAI_CODEX_PREFERRED_MODELS = ["gpt-6.1-sol", "gpt-6-sol", "gpt-6-astra"] as const;
-// 这些是 0.13.0 内置目录里作为首选项留下的旧 Codex 模型。用户明确选择的
-// 其它旧模型仍然保留，升级只迁移 SDK 升级前自动选中的默认值。
-const LEGACY_OPENAI_CODEX_DEFAULTS = new Set(["gpt-5.3-codex", "gpt-5.3-codex-spark", "gpt-5.6-sol"]);
-
-type ModelRef = { provider: string; modelId: string };
-
-function latestOpenAICodexModel(models: AvailableModel[]): AvailableModel | undefined {
-	for (const modelId of OPENAI_CODEX_PREFERRED_MODELS) {
-		const model = models.find(
-			(candidate) => candidate.provider === OPENAI_CODEX_PROVIDER && candidate.id === modelId,
-		);
-		if (model) return model;
-	}
-	return undefined;
-}
-
-/** Choose the initial model after a provider/catalog refresh, migrating legacy Codex defaults. */
-export function chooseInitialModel(
-	models: AvailableModel[],
-	savedModel: ModelRef | null,
-	currentModel: ModelRef | null,
-): { model: ModelRef | null; migrated: boolean } {
-	const available = (ref: ModelRef | null): ModelRef | null =>
-		ref && models.some((candidate) => candidate.provider === ref.provider && candidate.id === ref.modelId)
-			? ref
-			: null;
-
-	const saved = available(savedModel);
-	if (saved && saved.provider === OPENAI_CODEX_PROVIDER && LEGACY_OPENAI_CODEX_DEFAULTS.has(saved.modelId)) {
-		const preferred = latestOpenAICodexModel(models);
-		if (preferred) return { model: { provider: preferred.provider, modelId: preferred.id }, migrated: true };
-	}
-
-	const retained = saved ?? available(currentModel);
-	if (retained) return { model: retained, migrated: false };
-
-	const preferredCodex = latestOpenAICodexModel(models.filter((model) => model.authed));
-	const fallback = preferredCodex ?? models.find((model) => model.authed) ?? models[0];
-	return {
-		model: fallback ? { provider: fallback.provider, modelId: fallback.id } : null,
-		migrated: false,
-	};
-}
-
-/**
- * 打开会话时同步四件套：消息历史（可选跳过 live 态）、排队队列、todo 面板、权限模式。
- * 取数并行，应用顺序保持 history → queue → todos；权限模式对齐后端真值（spec permission-mode D1）。
- */
-async function loadSessionBundle(sessionId: string, opts?: { skipHistoryIfLive?: boolean }): Promise<void> {
-	// skip 判定在入口一次性取值：并行发起 IPC 前先确定是否跳过历史（agent 运行中保流式态，见 openFromHistory 注释）
-	const skipHistory =
-		opts?.skipHistoryIfLive === true &&
-		useTranscriptStore.getState().bySession[sessionId]?.agentActive === true;
-	const [history, followUpQueue, todos, permissionMode] = await Promise.all([
-		skipHistory ? Promise.resolve(null) : getPi().getSessionMessages(sessionId),
-		getPi().getFollowUpMessages(sessionId),
-		getPi().getTodos(sessionId),
-		getPi().getPermissionMode(sessionId),
-	]);
-	const t = useTranscriptStore.getState();
-	if (history) t.loadHistory(sessionId, messagesToUIMessages(history));
-	t.setFollowUpQueue(sessionId, followUpQueue);
-	t.loadTodos(sessionId, todos);
-	applyBackendPermissionMode(sessionId, permissionMode);
 }
 
 /** 后端真值写入本 map（default = 删 key，保持「缺 key = default」语义） */
@@ -93,43 +32,6 @@ function applyBackendPermissionMode(sessionId: string, mode: PermissionMode): vo
 		else permissionModes[sessionId] = mode;
 		return { permissionModes };
 	});
-}
-
-/** toast detail 展示：剥掉 Electron IPC 包装前缀（`Error invoking remote method 'x': Error: `），截断只留首段 */
-function errText(error: unknown): string | undefined {
-	const raw = error instanceof Error ? error.message : typeof error === "string" ? error : undefined;
-	const clean = raw ? stripIpcErrorPrefix(raw) : undefined;
-	return clean && clean.length > 140 ? `${clean.slice(0, 140)}…` : clean;
-}
-
-/** 并发恢复互斥：StrictMode 下 bootstrap effect 会并行调用 restoreTabs */
-let restoreTabsInflight: Promise<void> | null = null;
-
-/** 顶栏打开的会话持久化（重启恢复用）；由主进程写 userData/tabs.json，不依赖 renderer localStorage */
-function persistTabs(state: Pick<SessionsStore, "sessions" | "activeSessionId">): void {
-	try {
-		getPi()
-			.saveTabs({
-				files: [...new Set(state.sessions.map((s) => s.sessionFile).filter((f): f is string => Boolean(f)))],
-				activeFile: selectActiveSession(state)?.sessionFile ?? null,
-			})
-			.catch((error) => {
-				console.error("tabs 持久化失败", error);
-				pushToast("warning", "toast.tabsSaveFailed", errText(error));
-			});
-	} catch (error) {
-		console.error("tabs 持久化失败", error);
-		pushToast("warning", "toast.tabsSaveFailed", errText(error));
-	}
-}
-
-export function selectActiveSession(state: {
-	sessions?: SessionMeta[];
-	activeSessionId: string | null;
-}): SessionMeta | undefined {
-	return state.activeSessionId
-		? state.sessions?.find((s) => s.sessionId === state.activeSessionId)
-		: undefined;
 }
 
 interface SessionsStore {
@@ -200,11 +102,9 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 			useTranscriptStore.getState().resetSession(enriched.sessionId);
 			if (activate) useUiStore.getState().clearResourcePreview();
 			persistTabs(get());
-			// 侧栏「最近」读 ProjectsStore 的磁盘历史：新建后刷新，立即可见
 			void import("./projects").then(({ useProjectsStore }) => useProjectsStore.getState().load());
 			return enriched.sessionId;
 		} catch (error) {
-			// 失败时 draft tab 保留，用户重试即可；toast 提示（非会话内容，不残留）
 			console.error("创建会话失败", error);
 			pushToast("warning", "toast.sessionCreateFailed", errText(error));
 		}
@@ -213,7 +113,6 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 	createDraftSession: (cwd) => {
 		const targetCwd = cwd ?? get().cwd;
 		if (!targetCwd) return;
-		// 信任前置：未决项目立即弹窗（结果落 trust.json），draft 拉斜杠命令/转正建会话直接命中缓存
 		void getPi()
 			.ensureProjectTrust(targetCwd)
 			.then(() => set((s) => ({ trustVersion: s.trustVersion + 1 })))
@@ -241,7 +140,6 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 	},
 
 	setDraftCwd: (cwd) => {
-		// 同 createDraftSession：cwd 变化即前置信任决策
 		void getPi()
 			.ensureProjectTrust(cwd)
 			.then(() => set((s) => ({ trustVersion: s.trustVersion + 1 })))
@@ -286,18 +184,15 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 		if (!moved) return;
 		next.splice(to, 0, moved);
 		set({ sessions: next });
-		// draft 无 sessionFile 会被过滤，落盘的是真实会话的新视觉顺序
 		persistTabs(get());
 	},
 
 	closeSession: async (sessionId) => {
 		const isDraft = isDraftSessionId(sessionId);
-		// draft 没有后端会话，纯本地移除
 		if (!isDraft) {
 			try {
 				await getPi().closeSession(sessionId);
 			} catch (error) {
-				// 会话关闭失败：UI 状态保留（用户可重试），显形不静默（曾「点了没反应」）
 				console.error("关闭会话失败", error);
 				pushToast("warning", "toast.closeFailed", errText(error));
 				return;
@@ -305,16 +200,16 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 		}
 		const wasActive = get().activeSessionId === sessionId;
 		useTranscriptStore.getState().resetSession(sessionId);
+		useSubagentsStore.getState().clearSession(sessionId);
+		useDraftStore.getState().clearSession(sessionId);
 		if (wasActive) useUiStore.getState().clearResourcePreview();
 		set((state) => {
 			const sessions = state.sessions.filter((s) => s.sessionId !== sessionId);
 			const activeSessionId =
 				state.activeSessionId === sessionId ? (sessions[0]?.sessionId ?? null) : state.activeSessionId;
-			// 切 active 后 cwd 同步到新活跃会话的项目（否则跨项目关会话后 cwd 残留旧项目，新建会话归属错）（B5）
 			const cwd = activeSessionId
 				? (sessions.find((s) => s.sessionId === activeSessionId)?.cwd ?? state.cwd)
 				: state.cwd;
-			// 权限模式随会话销毁归零（后端 holder 同点位清理；draft 态本就纯 renderer）
 			const permissionModes = { ...state.permissionModes };
 			delete permissionModes[sessionId];
 			return { sessions, activeSessionId, cwd, permissionModes };
@@ -331,7 +226,7 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 				cwd: meta.cwd,
 			}));
 			useUiStore.getState().clearResourcePreview();
-			await loadSessionBundle(meta.sessionId, { skipHistoryIfLive: true });
+			await loadSessionBundle(meta.sessionId, applyBackendPermissionMode, { skipHistoryIfLive: true });
 			persistTabs(get());
 			void import("./projects").then(({ useProjectsStore }) => useProjectsStore.getState().load());
 		} catch (error) {
@@ -342,7 +237,6 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 
 	forkSession: async (ref) => {
 		const { activeSessionId } = get();
-		// draft 还没有消息，无可分叉（UI 上也到不了这里，防御性拦截）
 		if (!activeSessionId || isDraftSessionId(activeSessionId)) return undefined;
 		try {
 			const meta = await getPi().forkSession(activeSessionId, ref);
@@ -351,7 +245,7 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 				activeSessionId: meta.sessionId,
 			}));
 			useUiStore.getState().clearResourcePreview();
-			await loadSessionBundle(meta.sessionId);
+			await loadSessionBundle(meta.sessionId, applyBackendPermissionMode);
 			persistTabs(get());
 			void import("./projects").then(({ useProjectsStore }) => useProjectsStore.getState().load());
 			return meta.sessionId;
@@ -364,18 +258,15 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 
 	recallMessage: async (ref) => {
 		const { activeSessionId } = get();
-		// draft 还没有消息，无可撤回（UI 上也到不了这里，防御性拦截）
 		if (!activeSessionId || isDraftSessionId(activeSessionId)) return;
 		try {
 			const recalled = await getPi().recallMessage(activeSessionId, ref);
-			// 内容回填草稿：已有草稿文本时换行拼接（与排队取回一致），图片追加在尾部
 			useDraftStore.getState().updateDraft(activeSessionId, (d) => ({
 				...d,
 				text: d.text ? `${d.text}\n${recalled.text}` : recalled.text,
 				images: recalled.images.length > 0 ? [...d.images, ...recalled.images] : d.images,
 			}));
-			// 重建消息流 + 队列/todo 对齐（同 fork 的恢复套路；会话 meta 不变无需更新）
-			await loadSessionBundle(activeSessionId);
+			await loadSessionBundle(activeSessionId, applyBackendPermissionMode);
 			window.dispatchEvent(new CustomEvent(COMPOSER_FOCUS_EVENT));
 		} catch (error) {
 			console.error("撤回消息失败", error);
@@ -383,196 +274,30 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 		}
 	},
 
-	restoreTabs: async () => {
-		// React StrictMode double-mounts bootstrap effects; parallel restoreTabs used to
-		// open the same session file twice and leave the renderer with an empty session list.
-		if (restoreTabsInflight) return restoreTabsInflight;
-		restoreTabsInflight = (async () => {
-			try {
-				const saved: SavedTabs | null = await getPi().loadTabs();
-				if (!saved || saved.files.length === 0) return;
-				const opened: SessionMeta[] = [];
-				const seen = new Set<string>();
-				const seenFiles = new Set<string>();
-				let activeId: string | null = null;
-				for (const file of saved.files) {
-					if (seenFiles.has(file)) continue;
-					seenFiles.add(file);
-					try {
-						const meta = await getPi().openSession(file);
-						if (seen.has(meta.sessionId)) continue;
-						seen.add(meta.sessionId);
-						opened.push(meta);
-						if (meta.sessionFile === saved.activeFile) activeId = meta.sessionId;
-					} catch {
-						// 会话文件已被删除等：跳过
-					}
-				}
-				// 每个会话三件套并行取（原先 3×N 次串行往返，首启时长期占住主线程 → 开屏掉帧）
-				await Promise.all(
-					opened.map(async (meta) => {
-						try {
-							await loadSessionBundle(meta.sessionId);
-						} catch {
-							// 单会话数据取不到不影响其它 tab 恢复
-						}
-					}),
-				);
-				if (opened.length === 0) return;
+	restoreTabs: () =>
+		restoreSavedTabs(
+			(opened, activeId) => {
 				const lastOpened = opened.at(-1);
 				if (!lastOpened) return;
 				set((state) => {
 					const existing = state.sessions.filter((s) => !opened.some((o) => o.sessionId === s.sessionId));
 					const sessions = [...existing, ...opened];
-					const activeSessionId = state.activeSessionId ?? activeId ?? lastOpened.sessionId; // 恢复期间用户已选的优先
+					const activeSessionId = state.activeSessionId ?? activeId ?? lastOpened.sessionId;
 					const cwd = sessions.find((s) => s.sessionId === activeSessionId)?.cwd ?? null;
 					return { sessions, activeSessionId, cwd };
 				});
-				persistTabs(get());
-			} finally {
-				restoreTabsInflight = null;
-			}
-		})();
-		return restoreTabsInflight;
-	},
+			},
+			applyBackendPermissionMode,
+			get,
+		),
 
 	pickDirectory: async () => {
 		const cwd = await getPi().pickDirectory();
-		// 走 setDraftCwd：活跃 tab 是 draft 时同步更新其条目
 		if (cwd) get().setDraftCwd(cwd);
 	},
 
-	loadModels: async () => {
-		try {
-			const models = await getPi().listModels();
-			// 复用上次使用的模型/思考级别；SDK 升级后迁移旧 Codex 默认到最新模型。
-			const saved = await getPi().loadUiState();
-			const current = get().currentModel;
-			const { model: nextCurrentModel, migrated } = chooseInitialModel(
-				models,
-				saved?.currentModel ?? null,
-				current,
-			);
-			// 持久化级别也按当前选中模型的能力夹紧（避免恢复后 store 与 UI/SDK 实际生效值不一致）
-			const nextModelRecord = nextCurrentModel
-				? models.find((m) => m.provider === nextCurrentModel.provider && m.id === nextCurrentModel.modelId)
-				: undefined;
-			const supportedLevels = nextModelRecord?.thinkingLevels;
-			const rawLevel = saved?.thinkingLevel ?? get().thinkingLevel;
-			const clampedLevel =
-				supportedLevels && supportedLevels.length > 0
-					? clampThinkingLevel(rawLevel, supportedLevels)
-					: rawLevel;
-			set({
-				models,
-				currentModel: nextCurrentModel,
-				thinkingLevel: clampedLevel,
-			});
-			if (migrated && nextCurrentModel) {
-				getPi()
-					.saveUiState({ currentModel: nextCurrentModel })
-					.catch((error) => console.error("模型默认迁移持久化失败", error));
-			}
-		} catch (error) {
-			console.error("加载模型列表失败", error);
-			pushToast("warning", "toast.modelsLoadFailed", errText(error));
-		}
-	},
+	...createSessionModelActions(set, get, isDraftSessionId, selectActiveSession),
 
-	setCurrentModel: async (provider, modelId) => {
-		const { activeSessionId, currentModel: previousModel, thinkingLevel: previousLevel, models } = get();
-		const previousSession = selectActiveSession(get());
-		const nextModel = models.find((m) => m.provider === provider && m.id === modelId);
-		const thinkingLevel =
-			nextModel?.thinkingLevels && nextModel.thinkingLevels.length > 0
-				? clampThinkingLevel(previousLevel, nextModel.thinkingLevels)
-				: previousLevel;
-		const live = activeSessionId && !isDraftSessionId(activeSessionId);
-		await optimisticUpdate({
-			apply: () => {
-				set((state) => ({
-					currentModel: { provider, modelId },
-					thinkingLevel,
-					sessions: state.sessions.map((s) =>
-						s.sessionId === activeSessionId ? { ...s, model: { provider, modelId }, thinkingLevel } : s,
-					),
-				}));
-				getPi()
-					.saveUiState({ currentModel: { provider, modelId }, thinkingLevel })
-					.catch((error) => {
-						console.error("ui-state 持久化失败", error);
-						pushToast("warning", "toast.uiStateSaveFailed", errText(error));
-					});
-			},
-			sync: () => (live ? getPi().setModel(activeSessionId, provider, modelId) : Promise.resolve()),
-			// SDK 同步失败（如凭证缺失/模型不可用）：回滚乐观态 + 重新持久化
-			revert: () => {
-				set((state) => ({
-					currentModel: previousModel,
-					thinkingLevel: previousLevel,
-					sessions: state.sessions.map((s) =>
-						s.sessionId === activeSessionId
-							? {
-									...s,
-									model: previousSession?.model ?? null,
-									thinkingLevel: previousSession?.thinkingLevel ?? null,
-								}
-							: s,
-					),
-				}));
-				getPi()
-					.saveUiState({ currentModel: previousModel, thinkingLevel: previousLevel })
-					.catch((e) => console.error("ui-state 回滚持久化失败", e));
-			},
-			onError: (error) => {
-				console.error("切换模型失败", error);
-				pushToast("warning", "toast.modelSwitchFailed", errText(error));
-			},
-		});
-	},
-
-	setThinkingLevel: async (level) => {
-		const { activeSessionId, thinkingLevel: previousLevel } = get();
-		const previousSession = selectActiveSession(get());
-		const live = activeSessionId && !isDraftSessionId(activeSessionId);
-		await optimisticUpdate({
-			apply: () => {
-				set((state) => ({
-					thinkingLevel: level,
-					sessions: state.sessions.map((s) =>
-						s.sessionId === activeSessionId ? { ...s, thinkingLevel: level } : s,
-					),
-				}));
-				getPi()
-					.saveUiState({ thinkingLevel: level })
-					.catch((error) => console.error("ui-state 持久化失败", error));
-			},
-			sync: () => (live ? getPi().setThinkingLevel(activeSessionId, level) : Promise.resolve()),
-			revert: () => {
-				set((state) => ({
-					thinkingLevel: previousLevel,
-					sessions: state.sessions.map((s) =>
-						s.sessionId === activeSessionId
-							? { ...s, thinkingLevel: previousSession?.thinkingLevel ?? null }
-							: s,
-					),
-				}));
-				getPi()
-					.saveUiState({ thinkingLevel: previousLevel })
-					.catch((e) => console.error("ui-state 回滚持久化失败", e));
-			},
-			onError: (error) => {
-				console.error("切换思考深度失败", error);
-				pushToast("warning", "toast.thinkingSwitchFailed", errText(error));
-			},
-		});
-	},
-
-	/**
-	 * 切换会话权限模式：draft 态纯 renderer 内存（转正时 ensureSession 应用到后端）；
-	 * 真实会话乐观更新 + IPC 同步，失败回滚 + toast（范式同 setContextManagerMode）。
-	 * 后端为内存态即时生效（每次 tool_call 实时读），无需重升会话。
-	 */
 	setSessionPermissionMode: async (sessionId, mode) => {
 		const setMode = (value: PermissionMode) =>
 			set((state) => ({
@@ -582,7 +307,6 @@ export const useSessionsStore = create<SessionsStore>((set, get) => ({
 						: { ...state.permissionModes, [sessionId]: value },
 			}));
 		const previous = get().permissionModes[sessionId] ?? "default";
-		// draft 无后端会话：sync 直通（no-op → 不回滚）
 		const live = !isDraftSessionId(sessionId);
 		await optimisticUpdate({
 			apply: () => setMode(mode),

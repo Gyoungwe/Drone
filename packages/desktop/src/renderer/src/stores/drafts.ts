@@ -38,6 +38,8 @@ interface DraftStore {
 	bySession: Record<string, DraftEntry>;
 	/** 更新某会话草稿（传整个条目的变换函数）；结果全空时删除条目 */
 	updateDraft: (key: string, updater: (entry: DraftEntry) => DraftEntry) => void;
+	/** 关闭会话时清除草稿条目（释放内含 base64 图片等大对象） */
+	clearSession: (key: string) => void;
 }
 
 function isEmpty(entry: DraftEntry): boolean {
@@ -63,5 +65,12 @@ export const useDraftStore = create<DraftStore>((set) => ({
 				return { bySession: rest };
 			}
 			return { bySession: { ...state.bySession, [key]: next } };
+		}),
+	clearSession: (key) =>
+		set((state) => {
+			if (!(key in state.bySession)) return state;
+			const rest = { ...state.bySession };
+			delete rest[key];
+			return { bySession: rest };
 		}),
 }));

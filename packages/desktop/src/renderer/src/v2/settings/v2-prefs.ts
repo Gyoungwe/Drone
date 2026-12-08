@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { create } from "zustand";
+import { readStorageString, writeStorageJson } from "../../lib/storage";
 
 /** V2 外观偏好（设置 › 外观）：首页草坡地平线、工作台正文字号。只存本机。 */
 export type ReaderFontSize = 14 | 15 | 16;
@@ -35,12 +36,7 @@ export function parseV2Prefs(raw: string | null): V2Prefs {
 }
 
 function load(): V2Prefs {
-	try {
-		return parseV2Prefs(localStorage.getItem(KEY));
-	} catch {
-		// localStorage 不可用：只在本次运行生效
-		return DEFAULT_V2_PREFS;
-	}
+	return parseV2Prefs(readStorageString(KEY));
 }
 
 interface V2PrefsStore extends V2Prefs {
@@ -52,11 +48,7 @@ export const useV2Prefs = create<V2PrefsStore>((set, get) => {
 	const save = (patch: Partial<V2Prefs>) => {
 		set(patch);
 		const { homeHorizon, readerFontSize } = get();
-		try {
-			localStorage.setItem(KEY, JSON.stringify({ homeHorizon, readerFontSize }));
-		} catch {
-			// 存储不可用：本次运行内仍生效
-		}
+		writeStorageJson(KEY, { homeHorizon, readerFontSize });
 	};
 	return {
 		...load(),

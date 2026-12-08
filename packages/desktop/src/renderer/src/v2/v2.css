@@ -67,40 +67,6 @@
 	opacity: 0.55;
 }
 
-/* 去框化：项目选择的图标不再套方框 / 底色 */
-.v2-home .project-picker-icon {
-	width: auto;
-	border: 0;
-	background: transparent;
-	color: var(--color-ink-dim);
-	font-weight: 600;
-}
-
-/* 「还没搭」页：居中两行说明 */
-.v2-not-built {
-	flex: 1;
-	min-height: 0;
-	display: flex;
-	flex-direction: column;
-	align-items: center;
-	justify-content: center;
-	gap: 8px;
-	text-align: center;
-}
-
-.v2-not-built-title {
-	margin: 0;
-	font-size: 16px;
-	font-weight: 600;
-}
-
-.v2-not-built-hint {
-	margin: 0;
-	max-width: 360px;
-	font-size: 13px;
-	color: var(--color-ink-faint);
-}
-
 /* 浮动确认层：在当前主工作区正中呈现（跨全屏/非全屏与左右边栏开合状态稳定居中） */
 .v2-confirm-dock {
 	position: absolute;

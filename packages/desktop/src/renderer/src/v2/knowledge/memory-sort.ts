@@ -1,5 +1,6 @@
 import type { MemoryEntryView } from "@drone/shared";
 import { create } from "zustand";
+import { readStorageString, writeStorageString } from "../../lib/storage";
 
 /**
  * 记忆列表排序（T805c）：
@@ -61,21 +62,12 @@ function isMode(value: unknown): value is MemorySortMode {
 }
 
 export function readMemorySort(): MemorySortMode {
-	try {
-		const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(MEMORY_SORT_KEY);
-		return isMode(raw) ? raw : "groups";
-	} catch {
-		// 存储不可用：用默认排序
-		return "groups";
-	}
+	const raw = readStorageString(MEMORY_SORT_KEY);
+	return isMode(raw) ? raw : "groups";
 }
 
 function writeMemorySort(mode: MemorySortMode): void {
-	try {
-		if (typeof localStorage !== "undefined") localStorage.setItem(MEMORY_SORT_KEY, mode);
-	} catch {
-		// 存储不可用：本次会话内仍生效
-	}
+	writeStorageString(MEMORY_SORT_KEY, mode);
 }
 
 export const useMemorySort = create<{ mode: MemorySortMode; setMode: (mode: MemorySortMode) => void }>(

@@ -396,16 +396,6 @@
 }
 
 /* ---------- 设置窗旧选择器清理（居中弹窗与抽屉统一走 EditorialModal / EditorialSheet） ---------- */
-:root[data-ui="v2"] .settings-dialog-shell {
-	background: oklch(0 0 0 / 0.2);
-	backdrop-filter: none;
-	animation: v2-pop-fade 140ms ease-out;
-}
-
-[data-theme="dark"][data-ui="v2"] .settings-dialog-shell {
-	background: rgb(9 17 29 / 0.65);
-}
-
 :root[data-ui="v2"] .settings-dialog {
 	background: var(--color-surface);
 	border: 1px solid var(--color-border-strong);
@@ -438,8 +428,7 @@
 @media (prefers-reduced-motion: reduce) {
 	.v2-toast,
 	.v2-perm,
-	:root[data-ui="v2"] .context-menu,
-	:root[data-ui="v2"] .settings-dialog-shell {
+	:root[data-ui="v2"] .context-menu {
 		animation: none;
 	}
 }

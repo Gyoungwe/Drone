@@ -175,7 +175,8 @@ describe("startBotSession inline mode", () => {
 		expect(useUiStore.getState().view).toBe("literature");
 		expect(useSessionsStore.getState().activeSessionId).toBe("s-main-1");
 		expect(useSessionsStore.getState().cwd).toBe("/work/rna");
-		expect(useTranscriptStore.getState().bySession["s-lit-inline"]).toBeDefined();
+		expect(useSessionsStore.getState().sessions.some((s) => s.sessionId === "s-lit-inline")).toBe(true);
+		expect(useTranscriptStore.getState().bySession["s-lit-inline"]).toBeUndefined();
 		setDailyDirForTest(null);
 	});
 });

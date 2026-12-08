@@ -5,6 +5,7 @@ import type {
 	VaultOverviewView,
 } from "@drone/shared";
 import { getPi } from "../../api";
+import { readStorageString, writeStorageJson, writeStorageString } from "../../lib/storage";
 import {
 	isPaperOrLiteratureNote,
 	joinVaultPath,
@@ -57,21 +58,17 @@ export interface CompanionAnchor {
 }
 
 function safeReadJson<T>(key: string, fallback: T): T {
+	const raw = readStorageString(key);
+	if (!raw) return fallback;
 	try {
-		if (typeof localStorage === "undefined") return fallback;
-		const raw = localStorage.getItem(key);
-		return raw ? (JSON.parse(raw) as T) : fallback;
+		return JSON.parse(raw) as T;
 	} catch {
 		return fallback;
 	}
 }
 
 function safeWriteJson(key: string, value: unknown): void {
-	try {
-		if (typeof localStorage !== "undefined") localStorage.setItem(key, JSON.stringify(value));
-	} catch {
-		// ignore quota/private mode errors
-	}
+	writeStorageJson(key, value);
 }
 
 export function detectLiteratureExt(filePath: string): "PDF" | "MD" | null {
@@ -243,19 +240,10 @@ export function saveCompanionAnchors(path: string, anchors: CompanionAnchor[]): 
 }
 
 export function readBoolPref(key: string, fallback: boolean): boolean {
-	try {
-		if (typeof localStorage === "undefined") return fallback;
-		const raw = localStorage.getItem(key);
-		return raw === null ? fallback : raw === "1" || raw === "true";
-	} catch {
-		return fallback;
-	}
+	const raw = readStorageString(key);
+	return raw === null ? fallback : raw === "1" || raw === "true";
 }
 
 export function writeBoolPref(key: string, enabled: boolean): void {
-	try {
-		if (typeof localStorage !== "undefined") localStorage.setItem(key, enabled ? "true" : "false");
-	} catch {
-		// ignore
-	}
+	writeStorageString(key, enabled ? "true" : "false");
 }

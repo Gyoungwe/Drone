@@ -7,6 +7,7 @@ import type {
 import { useEffect, useId, useRef, useState } from "react";
 import { useI18nStore, useT } from "../../i18n";
 import { localizeRuntimeMessage } from "../../i18n/localize-runtime-message";
+import { formatErrorMessage as errMsg } from "../../lib/format";
 import { useSettingsStore } from "../../stores/settings";
 import { pushToast } from "../../stores/toasts";
 import { PopupText } from "../blocks/PopupText";
@@ -30,7 +31,6 @@ export interface ProviderDraftCredentials {
 
 type Overrides = Omit<ProviderModelOverrideInput, "providerId" | "modelId">;
 type T = ReturnType<typeof useT>;
-const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 function TestLine({ test, t }: { test: ModelTestState; t: T }) {
 	const language = useI18nStore((s) => s.language);

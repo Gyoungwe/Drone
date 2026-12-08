@@ -2,14 +2,12 @@ import type { KnowledgeSkeletonResult } from "@drone/shared";
 import { type CSSProperties, useId, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
-import { stripIpcErrorPrefix } from "../../lib/format";
+import { formatIpcError as errMsg } from "../../lib/format";
 import { pushToast } from "../../stores/toasts";
 import { useUiStore } from "../../stores/ui";
 import { startBotSession } from "../bot-session";
 import { PopoverCard, V2Button } from "../primitives";
 import type { KnView } from "./use-kn-view";
-
-const errMsg = (e: unknown) => stripIpcErrorPrefix(e instanceof Error ? e.message : String(e));
 
 async function runInitSkeleton(view: KnView, t: ReturnType<typeof useT>): Promise<void> {
 	const vaultRoot = await view.actions.resolveVaultRoot();

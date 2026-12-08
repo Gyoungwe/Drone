@@ -1,6 +1,7 @@
 import type { ProjectAgentsFile, SessionMeta } from "@drone/shared";
 import { getPi } from "../../api";
 import type { useT } from "../../i18n";
+import { formatErrorMessage as errorText } from "../../lib/format";
 import { useKnowledgeStore } from "../../stores/knowledge";
 import { deriveProjects, useProjectsStore } from "../../stores/projects";
 import { pushToast } from "../../stores/toasts";
@@ -10,8 +11,6 @@ import { useSidebarPrefs } from "../sidebar-prefs";
 import { setProjectArchived, setProjectMeta } from "./use-project-meta";
 
 type T = ReturnType<typeof useT>;
-
-const errorText = (error: unknown) => String((error as Error)?.message ?? error);
 
 /** 项目空间的动作：每一项都由用户点击触发（浏览本身不调用这里的任何写入或弹窗） */
 

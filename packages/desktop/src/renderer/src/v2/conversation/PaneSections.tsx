@@ -5,11 +5,10 @@ import { contextMenuHandler } from "../../components/ui/ContextMenu";
 import { buildFileMenu } from "../../components/ui/file-menu";
 import { useT } from "../../i18n";
 import { isDailyCwd } from "../../lib/daily";
+import { basenameOf as baseName } from "../../lib/format";
 import { useUiStore } from "../../stores/ui";
 import { Fold as PrimitiveFold } from "../primitives";
 import type { OutputFile, OutputFolder } from "./pane-model";
-
-const baseName = (path: string) => path.split(/[\\/]/u).findLast(Boolean) ?? path;
 
 /** 一节：原生 <details>/<summary> 折叠原语，右侧可挂小工具；节与节之间一条细线 */
 export function Fold(props: {

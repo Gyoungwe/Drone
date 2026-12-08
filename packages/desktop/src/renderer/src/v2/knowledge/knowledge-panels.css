@@ -129,7 +129,7 @@
 .v2-kn-claim {
 	padding: 0 6px;
 	border: 1px solid currentColor;
-	border-radius: 999px;
+	border-radius: var(--radius-sm);
 	line-height: 16px;
 }
 
@@ -389,7 +389,7 @@
 	min-block-size: 24px;
 	gap: 4px;
 	padding: 2px 8px;
-	border-radius: 999px;
+	border-radius: var(--radius-sm);
 	border: 1px solid var(--color-border);
 	background: var(--color-surface-2);
 	font-size: 11px;

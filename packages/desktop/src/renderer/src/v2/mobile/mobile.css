@@ -152,8 +152,9 @@
 	line-height: 14px;
 }
 
-/* ---------- 左滑抽屉（原生 <dialog closedby="any"> Top Layer） ---------- */
-dialog.v2-m-drawer {
+/* ---------- 左滑抽屉（复用 EditorialSheet Top Layer 原语） ---------- */
+dialog.em-sheet.v2-m-drawer,
+.v2-canvas.is-mobile dialog.em-sheet.v2-m-drawer {
 	position: fixed;
 	inset-block: 0;
 	inset-inline: 0 auto;
@@ -164,6 +165,7 @@ dialog.v2-m-drawer {
 	block-size: 100dvh;
 	max-block-size: 100dvh;
 	border: 0;
+	border-radius: 0;
 	border-inline-end: 1px solid var(--color-border-strong);
 	background: var(--color-canvas);
 	color: var(--color-ink);
@@ -172,14 +174,6 @@ dialog.v2-m-drawer {
 	&[open] {
 		display: flex;
 		flex-direction: column;
-	}
-	&:modal {
-		overscroll-behavior: contain;
-	}
-	&::backdrop {
-		overflow: hidden;
-		overscroll-behavior: contain;
-		background: color-mix(in oklab, var(--color-ink) 28%, transparent);
 	}
 }
 .v2-m-drawer-head {
@@ -220,10 +214,17 @@ dialog.v2-m-drawer {
 	color: var(--color-ink-dim);
 }
 .v2-m-drawer-sec-title {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
 	padding: 4px 8px;
 	font-size: 11px;
 	font-weight: 600;
 	letter-spacing: 0.04em;
+}
+.v2-m-hub-readonly {
+	padding: 8px 12px 0;
 }
 .v2-m-drawer-empty {
 	margin: 0;

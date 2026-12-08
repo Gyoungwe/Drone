@@ -133,7 +133,6 @@
 	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/renderer/src/lib/completion-notify.ts": 1,
 	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/renderer/src/lib/optimistic.test.ts": 1,
 	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/renderer/src/stores/catalog.test.ts": 1,
-	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/renderer/src/stores/compute.ts": 1,
 	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/renderer/src/stores/projects.ts": 1,
 	"suspicious/noEmptyBlockStatements\tpackages/desktop/src/renderer/src/stores/settings.ts": 1,
 	"suspicious/noEmptyBlockStatements\tpackages/shared/src/host-api/define.test.ts": 1,

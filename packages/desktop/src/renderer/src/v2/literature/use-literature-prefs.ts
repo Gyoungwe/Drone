@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { readStorageString, writeStorageString } from "../../lib/storage";
 import type { LiteratureSideTab } from "./LiteratureSidePane";
 import { type AnnotationToolState, DEFAULT_ANNOTATION_TOOL } from "./literature-annotations";
 import { HIGHLIGHT_ON_TRANSLATE_KEY, readBoolPref, writeBoolPref } from "./literature-storage";
@@ -10,21 +11,11 @@ const SELECTION_TRANSLATE_KEY = "drone.v2.lit.selectionTranslate";
 const TRANSLATION_PLACEMENT_KEY = "drone.v2.lit.translationPlacement";
 
 function readPlacementPref(): TranslationPlacement {
-	try {
-		if (typeof localStorage === "undefined") return "sidebar";
-		const raw = localStorage.getItem(TRANSLATION_PLACEMENT_KEY);
-		return raw === "inline" ? "inline" : "sidebar";
-	} catch {
-		return "sidebar";
-	}
+	return readStorageString(TRANSLATION_PLACEMENT_KEY) === "inline" ? "inline" : "sidebar";
 }
 
 function writePlacementPref(next: TranslationPlacement): void {
-	try {
-		if (typeof localStorage !== "undefined") localStorage.setItem(TRANSLATION_PLACEMENT_KEY, next);
-	} catch {
-		// ignore
-	}
+	writeStorageString(TRANSLATION_PLACEMENT_KEY, next);
 }
 
 /** 文献页界面偏好：标记工具、划词翻译开关与位置、全文 1:1 对照模式、右栏页签与目录联动。 */
