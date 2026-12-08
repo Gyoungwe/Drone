@@ -3,15 +3,15 @@
 	"private": true,
 	"description": "Pure Pi extensions shipped inside the Drone desktop installer. Each tarball is the exact GitHub Release asset named in extensions.lock.json (tag + SHA-256), fetched and verified by scripts/stage-extension-packages.mjs.",
 	"dependencies": {
-		"@gyoungwe/pi-core": "file:tarballs/gyoungwe-pi-core-1.2.1.tgz",
-		"@gyoungwe/pi-bots": "file:tarballs/gyoungwe-pi-bots-0.1.5.tgz",
-		"@gyoungwe/pi-lab-tools": "file:tarballs/gyoungwe-pi-lab-tools-0.3.2.tgz",
-		"@gyoungwe/pi-studio": "file:tarballs/gyoungwe-pi-studio-0.2.2.tgz",
-		"@gyoungwe/pi-knowledge": "file:tarballs/gyoungwe-pi-knowledge-1.2.2.tgz",
-		"@gyoungwe/pi-research": "file:tarballs/gyoungwe-pi-research-1.1.4.tgz",
-		"@gyoungwe/pi-inquiry": "file:tarballs/gyoungwe-pi-inquiry-1.1.3.tgz",
-		"@gyoungwe/pi-discovery": "file:tarballs/gyoungwe-pi-discovery-1.1.1.tgz",
-		"@gyoungwe/pi-analysis": "file:tarballs/gyoungwe-pi-analysis-1.1.2.tgz",
-		"@gyoungwe/pi-evidence": "file:tarballs/gyoungwe-pi-evidence-1.2.1.tgz"
+		"@gyoungwe/pi-core": "file:tarballs/gyoungwe-pi-core-1.2.2.tgz",
+		"@gyoungwe/pi-bots": "file:tarballs/gyoungwe-pi-bots-0.1.6.tgz",
+		"@gyoungwe/pi-lab-tools": "file:tarballs/gyoungwe-pi-lab-tools-0.3.3.tgz",
+		"@gyoungwe/pi-studio": "file:tarballs/gyoungwe-pi-studio-0.2.3.tgz",
+		"@gyoungwe/pi-knowledge": "file:tarballs/gyoungwe-pi-knowledge-1.2.3.tgz",
+		"@gyoungwe/pi-research": "file:tarballs/gyoungwe-pi-research-1.1.5.tgz",
+		"@gyoungwe/pi-inquiry": "file:tarballs/gyoungwe-pi-inquiry-1.1.4.tgz",
+		"@gyoungwe/pi-discovery": "file:tarballs/gyoungwe-pi-discovery-1.1.2.tgz",
+		"@gyoungwe/pi-analysis": "file:tarballs/gyoungwe-pi-analysis-1.1.3.tgz",
+		"@gyoungwe/pi-evidence": "file:tarballs/gyoungwe-pi-evidence-1.2.2.tgz"
 	}
 }
