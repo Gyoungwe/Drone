@@ -117,11 +117,36 @@ describe("preload decision model", () => {
 			"clearDecisionCorpus",
 			"listPendingMemoryProposals",
 			"resolveDecisionOutcome",
+			"installLocalLayaModel",
+			"cancelLocalLayaInstall",
+			"uninstallLocalLayaModel",
+			"importLocalLayaModel",
+			"onLocalLayaProgress",
 		] as const)
 			expect(typeof pi[name]).toBe("function");
 		ipc.invoke.mockClear();
 		await pi.setDecisionModelApiKey("sk-1");
-		expect(ipc.invoke.mock.calls).toEqual([["decisionModel:setDecisionModelApiKey", "sk-1"]]);
+		await pi.installLocalLayaModel();
+		await pi.cancelLocalLayaInstall();
+		await pi.uninstallLocalLayaModel();
+		await pi.importLocalLayaModel("/models/custom");
+		expect(ipc.invoke.mock.calls).toEqual([
+			["decisionModel:setDecisionModelApiKey", "sk-1"],
+			["decisionModel:installLocalLayaModel"],
+			["decisionModel:cancelLocalLayaInstall"],
+			["decisionModel:uninstallLocalLayaModel"],
+			["decisionModel:importLocalLayaModel", "/models/custom"],
+		]);
 		ipc.invoke.mockClear();
+
+		const onProgress = vi.fn();
+		const unsubscribe = pi.onLocalLayaProgress(onProgress);
+		const lastReg = ipc.on.mock.lastCall;
+		if (!lastReg) throw new Error("Missing localLayaProgress listener");
+		expect(lastReg[0]).toBe("decisionModel:localLayaProgress");
+		lastReg[1]({}, { state: "installing" });
+		expect(onProgress).toHaveBeenCalledExactlyOnceWith({ state: "installing" });
+		unsubscribe();
+		expect(ipc.removeListener).toHaveBeenLastCalledWith("decisionModel:localLayaProgress", lastReg[1]);
 	});
 });

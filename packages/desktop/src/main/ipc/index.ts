@@ -70,7 +70,7 @@ export function registerIpc(backendServices: BackendServices): void {
 	registerExtensionCredentialsIpc(backendServices);
 	registerMemoryIpc(backendServices);
 	registerBackgroundJobsIpc(backendServices);
-	registerDecisionModelIpc(backendServices);
+	registerDecisionModelIpc(backendServices, sendToRenderer);
 	registerResourceBriefsIpc(backendServices);
 	registerProjectSpaceIpc(backendServices);
 	forwardSessionEvents(backendServices.sessions, backendServices.approvals);

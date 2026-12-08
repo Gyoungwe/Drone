@@ -2,6 +2,7 @@ import { join } from "node:path";
 import {
 	DEFAULT_DECISION_POINTS,
 	type DecisionFallbackReason,
+	type DecisionModelEngine,
 	type DecisionPointsConfig,
 	SAFE_JEV_MODEL_RE,
 } from "@drone/shared";
@@ -19,6 +20,8 @@ export const JEV_PROBE_TIMEOUT_MS = 6000;
 /** Persisted decision-model settings in decision-model.json (endpoint and timeout are host-fixed). */
 export interface StoredDecisionSettings {
 	readonly enabled: boolean;
+	readonly engine?: DecisionModelEngine;
+	readonly localModelDir?: string | null;
 	readonly points: DecisionPointsConfig;
 	readonly corpusCaptureEnabled: boolean;
 	readonly resolvedModel?: string;
@@ -29,6 +32,8 @@ export interface StoredDecisionSettings {
 /** Off until the user turns it on and stores a key; all 6 research points default to on; corpus capture defaults to off. */
 export const DEFAULT_DECISION_SETTINGS: StoredDecisionSettings = {
 	enabled: false,
+	engine: "typesafe-cloud",
+	localModelDir: null,
 	points: { ...DEFAULT_DECISION_POINTS },
 	corpusCaptureEnabled: false,
 };
@@ -93,6 +98,16 @@ function normalizeAvailableModels(raw: unknown): string[] | undefined {
 	return seen.size > 0 ? [...seen.values()] : undefined;
 }
 
+function normalizeEngine(raw: unknown): DecisionModelEngine {
+	return raw === "laya-local" ? "laya-local" : "typesafe-cloud";
+}
+
+function normalizeLocalModelDir(raw: unknown): string | null {
+	if (typeof raw !== "string") return null;
+	const trimmed = raw.trim();
+	return trimmed.length > 0 ? trimmed : null;
+}
+
 function normalizeSettings(raw: JsonObject): StoredDecisionSettings {
 	const resolvedModel =
 		typeof raw.resolvedModel === "string" && raw.resolvedModel.trim() ? raw.resolvedModel.trim() : undefined;
@@ -100,6 +115,8 @@ function normalizeSettings(raw: JsonObject): StoredDecisionSettings {
 	const availableModels = normalizeAvailableModels(raw.availableModels);
 	return {
 		enabled: raw.enabled === true,
+		engine: normalizeEngine(raw.engine),
+		localModelDir: normalizeLocalModelDir(raw.localModelDir),
 		points: normalizePoints(raw.points),
 		corpusCaptureEnabled: raw.corpusCaptureEnabled === true,
 		...(resolvedModel ? { resolvedModel } : {}),
@@ -113,6 +130,8 @@ function serializeSettings(next: StoredDecisionSettings): JsonObject {
 	const availableModels = normalizeAvailableModels(next.availableModels);
 	return {
 		enabled: next.enabled,
+		engine: normalizeEngine(next.engine),
+		localModelDir: normalizeLocalModelDir(next.localModelDir),
 		points: normalizePoints(next.points),
 		corpusCaptureEnabled: next.corpusCaptureEnabled === true,
 		...(next.resolvedModel ? { resolvedModel: next.resolvedModel } : {}),
@@ -206,6 +225,8 @@ export async function cacheProbeState(
 		}
 		return {
 			enabled: current.enabled,
+			engine: current.engine,
+			localModelDir: current.localModelDir,
 			points: current.points,
 			corpusCaptureEnabled: current.corpusCaptureEnabled,
 			...(current.selectedModel ? { selectedModel: current.selectedModel } : {}),
