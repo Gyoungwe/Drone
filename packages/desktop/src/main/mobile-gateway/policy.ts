@@ -53,7 +53,7 @@ export class MobileGatewayPolicyError extends Error {
 /**
  * 6 大类桌面独占操作：任何移动端连接（含 collaborate）一律服务端硬拦截。
  */
-const DESKTOP_ONLY_CHANNELS = new Set<string>([
+export const DESKTOP_ONLY_CHANNELS: ReadonlySet<string> = new Set<string>([
 	// 1. API / OAuth 凭据与提供商写配置
 	channelOf(SettingsContract, "saveApiKey"),
 	channelOf(SettingsContract, "removeCredential"),
@@ -63,6 +63,7 @@ const DESKTOP_ONLY_CHANNELS = new Set<string>([
 	channelOf(SettingsContract, "setProviderBaseUrl"),
 	channelOf(SettingsContract, "setProviderModelOverride"),
 	channelOf(SettingsContract, "syncProviderModels"),
+	channelOf(SettingsContract, "testProvider"),
 	channelOf(SettingsContract, "setModelHidden"),
 	channelOf(SettingsContract, "setModelsHidden"),
 	channelOf(SettingsContract, "setSubagentModel"),
@@ -86,6 +87,7 @@ const DESKTOP_ONLY_CHANNELS = new Set<string>([
 	channelOf(DecisionModelContract, "saveDecisionModelSettings"),
 	channelOf(DecisionModelContract, "setDecisionModelApiKey"),
 	channelOf(DecisionModelContract, "clearDecisionModelApiKey"),
+	channelOf(DecisionModelContract, "testDecisionModelConnection"),
 	channelOf(DecisionModelContract, "exportDecisionCorpus"),
 	channelOf(DecisionModelContract, "clearDecisionCorpus"),
 	channelOf(DecisionModelContract, "resolveDecisionOutcome"),
@@ -160,7 +162,7 @@ const DESKTOP_ONLY_CHANNELS = new Set<string>([
 ]);
 
 /** readonly 模式下仅放行的只读查询白名单。 */
-const READONLY_ALLOWED_CHANNELS = new Set<string>([
+export const READONLY_ALLOWED_CHANNELS: ReadonlySet<string> = new Set<string>([
 	// Sessions 只读
 	channelOf(SessionsContract, "listSessions"),
 	channelOf(SessionsContract, "listAllSessions"),
@@ -261,6 +263,7 @@ const BLOCKED_BROADCAST_CHANNELS = new Set<string>([
 const PERMISSION_SET_MODE_CHANNEL = channelOf(PermissionsContract, "setMode");
 const APP_SAVE_UI_STATE_CHANNEL = channelOf(AppContract, "saveUiState");
 const GET_DECISION_MODEL_SETTINGS_CHANNEL = channelOf(DecisionModelContract, "getDecisionModelSettings");
+const LOCAL_LAYA_PROGRESS_CHANNEL = channelOf(DecisionModelContract, "localLayaProgress");
 
 export function isMobileBroadcastBlocked(channel: string): boolean {
 	return BLOCKED_BROADCAST_CHANNELS.has(channel);
@@ -319,4 +322,10 @@ export function redactMobileInvokeResult(channel: string, data: unknown): unknow
 		redacted.localLaya = { ...data.localLaya, modelDir: null };
 	}
 	return redacted;
+}
+
+/** 纯函数脱敏：避免经手机网关广播或 512 重放环泄露宿主机绝对路径。 */
+export function redactMobileBroadcastPayload(channel: string, payload: unknown): unknown {
+	if (channel !== LOCAL_LAYA_PROGRESS_CHANNEL || !isPlainObject(payload)) return payload;
+	return { ...payload, modelDir: null };
 }

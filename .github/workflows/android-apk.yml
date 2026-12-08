@@ -31,7 +31,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: android-apk-${{ inputs.tag != '' && inputs.tag || github.event_name == 'release' && github.event.release.tag_name || github.ref }}
@@ -120,8 +120,20 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  attach-release:
+    needs: build-android-apk
+    if: github.event_name != 'pull_request' && (github.event_name == 'release' || inputs.tag != '')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download drone-android.apk artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: drone-android-apk
+          path: .
+
       - name: Attach drone-android.apk to GitHub Release (Obtainium-compatible stable asset name)
-        if: github.event_name != 'pull_request' && (github.event_name == 'release' || inputs.tag != '')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TARGET_TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}

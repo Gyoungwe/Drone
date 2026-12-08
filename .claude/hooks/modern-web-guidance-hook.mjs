@@ -19,14 +19,15 @@ import {
 	extractToolPath,
 	hookEnv,
 	listChangedRepoFiles,
-	maybeAutoUpdate,
 	readJsonSafe,
 	resolveWorktreeContext,
+	resolveWorktreeForToolPath,
 	runLegacyScan,
 	stateRoot,
 	TWELVE_HOURS_MS,
 	writeJsonSafe,
 } from "./modern-web-guidance-support.mjs";
+import { maybeAutoUpdate } from "./modern-web-guidance-update.mjs";
 
 const REPO_FALLBACK = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const UI_PREFIX = "packages/desktop/src/renderer/";
@@ -135,10 +136,12 @@ function isToolError(payload) {
 }
 
 function handlePreToolUse(engine, ctx, payload) {
-	const baseDir = payload.cwd ? resolve(payload.cwd) : ctx.root;
-	const relPath = toRepoRelPath(ctx.root, extractToolPath(payload), baseDir);
+	const rawPath = extractToolPath(payload);
+	const targetCtx = resolveWorktreeForToolPath(rawPath, ctx);
+	const baseDir = payload.cwd ? resolve(payload.cwd) : targetCtx.root;
+	const relPath = toRepoRelPath(targetCtx.root, rawPath, baseDir);
 	if (!isUiTargetFile(relPath)) return emitDecision(engine, "PreToolUse", { block: false });
-	const receipt = loadReceipt(ctx);
+	const receipt = loadReceipt(targetCtx);
 	if (isConfirmed(receipt)) return emitDecision(engine, "PreToolUse", { block: false });
 	return emitDecision(engine, "PreToolUse", {
 		block: true,

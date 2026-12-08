@@ -31,6 +31,7 @@ import {
 	listChangedRepoFiles,
 	readJsonSafe,
 	resolveWorktreeContext,
+	resolveWorktreeForToolPath,
 	stateRoot,
 	TWELVE_HOURS_MS,
 	writeJsonSafe,
@@ -70,11 +71,12 @@ function saveReceipt(ctx, receipt) {
 }
 
 function handlePreToolUse(engine, ctx, payload) {
-	const baseDir = payload.cwd ? resolve(payload.cwd) : ctx.root;
 	const rawPath = extractToolPath(payload);
 	if (!rawPath) return emitDecision(engine, "PreToolUse", { block: false });
+	const targetCtx = resolveWorktreeForToolPath(rawPath, ctx);
+	const baseDir = payload.cwd ? resolve(payload.cwd) : targetCtx.root;
 	const absPath = canonicalizeNearest(resolve(baseDir, rawPath));
-	const relPath = relative(ctx.root, absPath).replaceAll("\\", "/");
+	const relPath = relative(targetCtx.root, absPath).replaceAll("\\", "/");
 	if (basename(absPath) !== "package.json") {
 		return emitDecision(engine, "PreToolUse", { block: false });
 	}
@@ -83,7 +85,7 @@ function handlePreToolUse(engine, ctx, payload) {
 	const existing = existsSync(absPath) ? readFileSync(absPath, "utf8") : "";
 	const addedPkgs = extractNewlyAddedPackages(payload, existing);
 	if (addedPkgs.length === 0) return emitDecision(engine, "PreToolUse", { block: false });
-	const receipt = loadReceipt(ctx);
+	const receipt = loadReceipt(targetCtx);
 	const hits = addedPkgs
 		.filter((pkg) => !receipt.ackedDeps?.[pkg])
 		.map((pkg) => describeE18eMatch(pkg, catalog))

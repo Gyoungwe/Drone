@@ -17,6 +17,7 @@ import {
 	assertMobileMethodAllowed,
 	isMobileBroadcastBlocked,
 	MobileGatewayPolicyError,
+	redactMobileBroadcastPayload,
 	redactMobileInvokeResult,
 } from "./policy";
 import type { MobileGatewayStore } from "./store";
@@ -298,7 +299,8 @@ export function createMobileWsHub(deps: WsHubDeps): MobileWsHub {
 		attach: (ws, req) => attachMobileClient(deps, clients, ring, counters, ws, req),
 		broadcast(channel, payload) {
 			if (isMobileBroadcastBlocked(channel)) return;
-			const entry: BufferedEvent = { seq: ++counters.seq, channel, payload };
+			const safePayload = redactMobileBroadcastPayload(channel, payload);
+			const entry: BufferedEvent = { seq: ++counters.seq, channel, payload: safePayload };
 			ring.push(entry);
 			if (ring.length > EVENT_RING_CAPACITY) ring.shift();
 			for (const client of clients) sendWs(client.ws, { type: "event", ...entry });

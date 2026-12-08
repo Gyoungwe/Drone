@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
 
@@ -150,86 +150,6 @@ export function extractMwgInvocations(commandLine) {
 	return hits;
 }
 
-function localCliVersion(env) {
-	const res = spawnTool("modern-web-guidance", "DRONE_MWG_BIN_SCRIPT", ["--version"], {
-		env,
-		encoding: "utf8",
-		timeout: 3000,
-	});
-	return res.status === 0 ? res.stdout.trim() : null;
-}
-
-function ensureGeminiSkillLinks() {
-	const srcBase = join(homedir(), ".agents", "skills");
-	const dstBase = join(homedir(), ".gemini", "config", "skills");
-	mkdirSync(dstBase, { recursive: true });
-	for (const name of ["modern-web-guidance", "chrome-extensions"]) {
-		const src = join(srcBase, name);
-		const dst = join(dstBase, name);
-		if (existsSync(src) && !existsSync(dst)) {
-			try {
-				symlinkSync(src, dst);
-			} catch {
-				// Ignore concurrent symlink creation race.
-			}
-		}
-	}
-}
-
-function runUpgradeInstall(env, skillExists) {
-	const regEnv = { ...env, npm_config_registry: "https://registry.npmjs.org" };
-	const npmRes = spawnSync("npm", ["install", "-g", "modern-web-guidance@latest"], {
-		env: regEnv,
-		encoding: "utf8",
-		timeout: 20000,
-	});
-	const skillArgs = skillExists
-		? ["-y", "skills", "update", "modern-web-guidance", "-g", "-y"]
-		: ["-y", "skills", "add", "GoogleChrome/modern-web-guidance", "--skill", "*", "-g", "-a", "*", "-y"];
-	spawnSync("npx", skillArgs, { env: regEnv, encoding: "utf8", timeout: 25000 });
-	ensureGeminiSkillLinks();
-	return npmRes.status === 0;
-}
-
-export function maybeAutoUpdate(force = false) {
-	const env = hookEnv();
-	const stateFile = join(stateRoot(), "update-state.json");
-	const rawInterval = Number(process.env.DRONE_MWG_UPDATE_INTERVAL_MS);
-	const intervalMs = Number.isFinite(rawInterval) && rawInterval >= 0 ? rawInterval : TWELVE_HOURS_MS;
-	const prev = readJsonSafe(stateFile);
-	const skillExists = existsSync(join(homedir(), ".agents", "skills", "modern-web-guidance", "SKILL.md"));
-	const curVer = localCliVersion(env);
-	const freshCheck = prev && Number.isFinite(prev.checkedAt) && Date.now() - prev.checkedAt < intervalMs;
-	if (!force && freshCheck && ((curVer && skillExists) || prev.offline || prev.skippedNetwork)) {
-		return { updated: false, version: curVer, throttled: true };
-	}
-	if (process.env.DRONE_MWG_SKIP_NETWORK === "1") {
-		writeJsonSafe(stateFile, { checkedAt: Date.now(), version: curVer, skippedNetwork: true });
-		return { updated: false, version: curVer, skippedNetwork: true };
-	}
-	const view = spawnSync("npm", ["view", "modern-web-guidance", "version"], {
-		env: { ...env, npm_config_registry: "https://registry.npmjs.org" },
-		encoding: "utf8",
-		timeout: 5000,
-	});
-	const remoteVer = view.status === 0 ? view.stdout.trim() : null;
-	if (!remoteVer) {
-		writeJsonSafe(stateFile, { checkedAt: Date.now(), version: curVer, offline: true });
-		return { updated: false, version: curVer, offline: true };
-	}
-	if (curVer === remoteVer && skillExists) {
-		writeJsonSafe(stateFile, { checkedAt: Date.now(), version: curVer });
-		return { updated: false, version: curVer };
-	}
-	const ok = runUpgradeInstall(env, skillExists);
-	writeJsonSafe(stateFile, {
-		checkedAt: Date.now(),
-		version: ok ? remoteVer : curVer,
-		previousVersion: curVer,
-	});
-	return { updated: ok, from: curVer, to: remoteVer };
-}
-
 function splitNull(buf) {
 	return buf.toString("utf8").split("\0").filter(Boolean);
 }
@@ -325,8 +245,19 @@ export function canonicalizeNearest(target) {
 	}
 }
 
-export function resolveWorktreeContext(startCwd, fallbackRoot) {
-	const base = canonicalizeNearest(startCwd || process.env.CLAUDE_PROJECT_DIR || fallbackRoot);
+function nearestExistingDir(targetPath) {
+	let current = canonicalizeNearest(targetPath);
+	while (!existsSync(current)) {
+		const parent = dirname(current);
+		if (parent === current) break;
+		current = parent;
+	}
+	return current;
+}
+
+function tryResolveGitContext(dir) {
+	const base = canonicalizeNearest(dir);
+	if (!existsSync(base)) return null;
 	const gitOpts = { cwd: base, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] };
 	try {
 		const root = canonicalizeNearest(execFileSync("git", ["rev-parse", "--show-toplevel"], gitOpts).trim());
@@ -335,8 +266,30 @@ export function resolveWorktreeContext(startCwd, fallbackRoot) {
 		const branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], rootOpts).trim();
 		return { root, headSha, branch };
 	} catch {
-		return { root: base, headSha: "unknown", branch: "" };
+		return null;
 	}
+}
+
+export function resolveWorktreeContext(startCwd, fallbackRoot) {
+	const candidates = [startCwd, process.env.CLAUDE_PROJECT_DIR, fallbackRoot].filter(
+		(entry) => typeof entry === "string" && entry.trim().length > 0,
+	);
+	const seen = new Set();
+	for (const candidate of candidates) {
+		const normalized = canonicalizeNearest(candidate);
+		if (seen.has(normalized)) continue;
+		seen.add(normalized);
+		const resolved = tryResolveGitContext(normalized);
+		if (resolved) return resolved;
+	}
+	const base = canonicalizeNearest(candidates[0] ?? ".");
+	return { root: base, headSha: "unknown", branch: "" };
+}
+
+export function resolveWorktreeForToolPath(rawPath, baseCtx) {
+	if (typeof rawPath !== "string" || !isAbsolute(rawPath)) return baseCtx;
+	const targetDir = nearestExistingDir(dirname(rawPath));
+	return tryResolveGitContext(targetDir) ?? baseCtx;
 }
 
 export function extractToolPath(payload) {

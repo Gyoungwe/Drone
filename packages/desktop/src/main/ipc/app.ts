@@ -108,6 +108,7 @@ const MAX_DROPPED_ATTACHMENT_BYTES = 100 * 1024 * 1024;
 /** 写盘、联网更新、外部打开与文件对话框操作仅接受应用主窗口主框架调用。 */
 const APP_MUTATIONS = new Set([
 	"openExternal",
+	"htmlPreviewUrl",
 	"saveFigureAnnotations",
 	"importDroppedFile",
 	"resourceOpenExternal",
