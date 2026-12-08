@@ -339,15 +339,23 @@ export function makeMemoryExtension({
 						const clean = cleanMemoryText(text, 900);
 						if (!clean) return;
 						const [first = "", ...rest] = text.split("\n").map((line) => cleanMemoryText(line, 120));
-						store.upsertSummary(
-							projectId,
-							sessionId,
-							first || clean.slice(0, 60),
-							cleanMemoryText(rest.join(" "), 900),
-						);
+						try {
+							store.upsertSummary(
+								projectId,
+								sessionId,
+								first || clean.slice(0, 60),
+								cleanMemoryText(rest.join(" "), 900),
+							);
+						} catch (error) {
+							if (store.isClosed?.() || String(error).includes("database is not open")) {
+								log.debug("memory summary skipped after store closed", { error: String(error) });
+								return;
+							}
+							throw error;
+						}
 					})
 					.catch((error) => {
-						if (store.isClosed?.() || String(error).includes("database is not open")) {
+						if (store.isClosed?.()) {
 							log.debug("memory summary skipped after store closed", { error: String(error) });
 							return;
 						}

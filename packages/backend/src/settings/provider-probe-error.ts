@@ -47,6 +47,7 @@ export interface ThinkingModelLike {
 	baseUrl?: string;
 	reasoning?: boolean;
 	compat?: { thinkingFormat?: string; supportsReasoningEffort?: boolean } | Record<string, unknown>;
+	thinkingLevelMap?: { off?: string | null } | Record<string, unknown>;
 }
 
 export interface DisableThinkingStreamOptions {
@@ -113,7 +114,9 @@ export function disableThinkingOnPayload(payload: unknown, model?: unknown): unk
 	}
 	if (format === "openai") {
 		if (compat?.supportsReasoningEffort === false) return undefined;
-		return { ...payload, reasoning_effort: "none" };
+		const levelMap = isRecord(target.thinkingLevelMap) ? target.thinkingLevelMap : undefined;
+		if (levelMap && typeof levelMap.off !== "string") return undefined;
+		return { ...payload, reasoning_effort: typeof levelMap?.off === "string" ? levelMap.off : "none" };
 	}
 	if (format !== undefined || !isLocalOpenAIEndpoint(target)) return undefined;
 	const existing = isRecord(payload.chat_template_kwargs) ? payload.chat_template_kwargs : {};

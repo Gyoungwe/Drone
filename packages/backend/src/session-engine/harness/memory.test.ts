@@ -357,6 +357,11 @@ describe("memory extension", () => {
 	it("skips writing and does not warn when store closes before async summarize resolves (T894)", async () => {
 		store = new MemoryStore(":memory:");
 		const logs: string[] = [];
+		const turn = [
+			{ role: "user", content: "hi" },
+			{ role: "assistant", content: "hello" },
+		];
+		const flush = () => new Promise((r) => setTimeout(r, 0));
 		const writeSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
 			logs.push(String(chunk));
 			return true;
@@ -366,28 +371,26 @@ describe("memory extension", () => {
 			const pending = new Promise<string>((resolve) => {
 				resolveSummary = resolve;
 			});
-			const s = session("s-dispose", true, () => pending);
-			s.end([
-				{ role: "user", content: "hi" },
-				{ role: "assistant", content: "hello" },
-			]);
+			session("s-dispose", true, () => pending).end(turn);
 			store.close();
 			expect(store.isClosed()).toBe(true);
 			resolveSummary?.("会话标题\n会话摘要正文");
-			await new Promise((r) => setTimeout(r, 0));
+			await flush();
 			expect(logs.some((line) => line.includes("memory summary failed"))).toBe(false);
-
-			// Real summarize failure while store is still open must still log warn.
 			store = new MemoryStore(":memory:");
-			const failing = session("s-fail", true, async () => {
-				throw new Error("remote timeout");
-			});
-			failing.end([
-				{ role: "user", content: "hi" },
-				{ role: "assistant", content: "hello" },
-			]);
-			await new Promise((r) => setTimeout(r, 0));
+			session("s-fail", true, async () => {
+				throw new Error("remote proxy: database is not open");
+			}).end(turn);
+			await flush();
 			expect(logs.some((line) => line.includes("warn") && line.includes("memory summary failed"))).toBe(true);
+			logs.length = 0;
+			store = new MemoryStore(":memory:");
+			vi.spyOn(store, "upsertSummary").mockImplementationOnce(() => {
+				throw new Error("database is not open");
+			});
+			session("s-boundary", true, async () => "标题\n正文").end(turn);
+			await flush();
+			expect(logs.some((line) => line.includes("memory summary failed"))).toBe(false);
 		} finally {
 			writeSpy.mockRestore();
 		}
