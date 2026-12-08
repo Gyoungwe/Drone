@@ -324,7 +324,7 @@ export function makeMemoryExtension({
 				return undefined;
 			});
 			pi.on("agent_end", (event, ctx) => {
-				if (!summarize || !trusted(ctx)) return undefined;
+				if (!summarize || !trusted(ctx) || store.isClosed?.()) return undefined;
 				try {
 					if (!store.isEnabled(projectId)) return undefined;
 				} catch {
@@ -335,6 +335,7 @@ export function makeMemoryExtension({
 				if (!transcript) return undefined;
 				void summarize(transcript, (ctx as { model?: unknown }).model)
 					.then((text) => {
+						if (store.isClosed?.()) return;
 						const clean = cleanMemoryText(text, 900);
 						if (!clean) return;
 						const [first = "", ...rest] = text.split("\n").map((line) => cleanMemoryText(line, 120));
@@ -345,7 +346,13 @@ export function makeMemoryExtension({
 							cleanMemoryText(rest.join(" "), 900),
 						);
 					})
-					.catch((error) => log.warn("memory summary failed", { error: String(error) }));
+					.catch((error) => {
+						if (store.isClosed?.() || String(error).includes("database is not open")) {
+							log.debug("memory summary skipped after store closed", { error: String(error) });
+							return;
+						}
+						log.warn("memory summary failed", { error: String(error) });
+					});
 				return undefined;
 			});
 			pi.on("tool_result", (event, ctx) => {

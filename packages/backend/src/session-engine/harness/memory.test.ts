@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryStore } from "../../memory/store";
 import { ContextInjections } from "../../session/context-injections";
 import {
@@ -352,5 +352,44 @@ describe("memory extension", () => {
 		expect(out).toContain("修改 plot.R");
 		expect(injections.memoryBlock(ctx.sessionManager)).toBe(out);
 		expect(store.status("p1").lastLoaded).toBe(2);
+	});
+
+	it("skips writing and does not warn when store closes before async summarize resolves (T894)", async () => {
+		store = new MemoryStore(":memory:");
+		const logs: string[] = [];
+		const writeSpy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
+			logs.push(String(chunk));
+			return true;
+		});
+		try {
+			let resolveSummary: ((value: string) => void) | undefined;
+			const pending = new Promise<string>((resolve) => {
+				resolveSummary = resolve;
+			});
+			const s = session("s-dispose", true, () => pending);
+			s.end([
+				{ role: "user", content: "hi" },
+				{ role: "assistant", content: "hello" },
+			]);
+			store.close();
+			expect(store.isClosed()).toBe(true);
+			resolveSummary?.("会话标题\n会话摘要正文");
+			await new Promise((r) => setTimeout(r, 0));
+			expect(logs.some((line) => line.includes("memory summary failed"))).toBe(false);
+
+			// Real summarize failure while store is still open must still log warn.
+			store = new MemoryStore(":memory:");
+			const failing = session("s-fail", true, async () => {
+				throw new Error("remote timeout");
+			});
+			failing.end([
+				{ role: "user", content: "hi" },
+				{ role: "assistant", content: "hello" },
+			]);
+			await new Promise((r) => setTimeout(r, 0));
+			expect(logs.some((line) => line.includes("warn") && line.includes("memory summary failed"))).toBe(true);
+		} finally {
+			writeSpy.mockRestore();
+		}
 	});
 });

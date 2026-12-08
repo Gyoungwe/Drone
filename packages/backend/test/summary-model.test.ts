@@ -35,7 +35,7 @@ describe("summaryCompleter", () => {
 		expect(getRuntime).not.toHaveBeenCalled();
 	});
 
-	it("asks only the summary model and returns its trimmed text", async () => {
+	it("asks only the summary model with thinking disabled and returns its trimmed text", async () => {
 		const runtime = runtimeWith({ stopReason: "stop", content: [{ type: "text", text: " 单细胞分析 " }] });
 		const complete = summaryCompleter(
 			async () => runtime as never,
@@ -45,8 +45,16 @@ describe("summaryCompleter", () => {
 		expect(runtime.completeSimple).toHaveBeenCalledWith(
 			flash,
 			expect.objectContaining({ systemPrompt: "system" }),
-			{ maxTokens: 100, maxRetries: 0 },
+			expect.objectContaining({
+				maxTokens: 100,
+				maxRetries: 0,
+				reasoning: undefined,
+				onPayload: expect.any(Function),
+			}),
 		);
+		const callOptions = runtime.completeSimple.mock.calls[0]?.[2] as Record<string, unknown>;
+		expect("reasoning" in callOptions).toBe(true);
+		expect(callOptions.reasoning).toBeUndefined();
 	});
 
 	it("throws the model error instead of returning empty text", async () => {
@@ -56,5 +64,67 @@ describe("summaryCompleter", () => {
 			async () => "deepseek/v4-flash",
 		);
 		await expect(complete("system", "text", 100)).rejects.toThrow("quota exceeded");
+	});
+});
+
+describe("summaryCompleter thinking-off (T894)", () => {
+	it("passes disableThinking onPayload for compat.thinkingFormat=openai endpoints", async () => {
+		const openaiCompatModel = {
+			id: "qwen4-35b-a3b",
+			provider: "custom-openai-compat",
+			api: "openai-completions",
+			baseUrl: "https://llm.example.com/v1",
+			compat: { thinkingFormat: "openai" },
+		};
+		const completeSimple = vi.fn(async () => ({
+			stopReason: "stop",
+			content: [{ type: "text", text: "摘要内容" }],
+		}));
+		const complete = summaryCompleter(
+			async () => ({ getModel: vi.fn(() => openaiCompatModel), completeSimple }) as never,
+			async () => "custom-openai-compat/qwen4-35b-a3b",
+		);
+		expect(await complete("system", "text", 256)).toBe("摘要内容");
+		const opts = completeSimple.mock.calls[0]?.[2] as {
+			reasoning?: unknown;
+			onPayload?: (payload: unknown, model?: unknown) => unknown;
+		};
+		expect("reasoning" in opts).toBe(true);
+		expect(opts.reasoning).toBeUndefined();
+		expect(opts.onPayload?.({ model: "qwen4-35b-a3b", messages: [] }, openaiCompatModel)).toEqual({
+			model: "qwen4-35b-a3b",
+			messages: [],
+			reasoning_effort: "none",
+		});
+	});
+
+	it("passes disableThinking onPayload for local OpenAI-compatible endpoints", async () => {
+		const localModel = {
+			id: "qwen4-35b-a3b",
+			provider: "strata",
+			api: "openai-completions",
+			baseUrl: "http://10.126.126.5:8080/v1",
+		};
+		const completeSimple = vi.fn(async () => ({
+			stopReason: "stop",
+			content: [{ type: "text", text: "本地摘要" }],
+		}));
+		const complete = summaryCompleter(
+			async () => ({ getModel: vi.fn(() => localModel), completeSimple }) as never,
+			async () => "strata/qwen4-35b-a3b",
+		);
+		expect(await complete("system", "text", 128)).toBe("本地摘要");
+		const opts = completeSimple.mock.calls[0]?.[2] as {
+			reasoning?: unknown;
+			onPayload?: (payload: unknown, model?: unknown) => unknown;
+		};
+		expect("reasoning" in opts).toBe(true);
+		expect(opts.reasoning).toBeUndefined();
+		expect(opts.onPayload?.({ model: "qwen4-35b-a3b", messages: [] }, localModel)).toEqual({
+			model: "qwen4-35b-a3b",
+			messages: [],
+			enable_thinking: false,
+			chat_template_kwargs: { enable_thinking: false },
+		});
 	});
 });

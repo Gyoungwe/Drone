@@ -96,6 +96,7 @@ export function searchGrams(text: string): string[] {
 export class MemoryStore {
 	private readonly db: DatabaseSync;
 	private readonly loaded = new Map<string, number>();
+	private closed = false;
 
 	constructor(path: string) {
 		if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -308,7 +309,13 @@ export class MemoryStore {
 		this.loaded.delete(projectId);
 	}
 
+	isClosed(): boolean {
+		return this.closed;
+	}
+
 	close(): void {
+		if (this.closed) return;
+		this.closed = true;
 		this.db.close();
 	}
 }

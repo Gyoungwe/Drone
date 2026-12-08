@@ -1,4 +1,5 @@
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import { disableThinkingOptions } from "../settings/provider-probe-error";
 
 type SummaryTarget = Parameters<ModelRuntime["completeSimple"]>[0];
 
@@ -38,7 +39,7 @@ export function summaryCompleter(
 		const response = await runtime.completeSimple(
 			model,
 			{ systemPrompt, messages: [{ role: "user", content: text, timestamp: Date.now() }] },
-			{ maxTokens, maxRetries: 0 },
+			{ maxTokens, maxRetries: 0, ...disableThinkingOptions(model) },
 		);
 		if (response.stopReason === "error" || response.stopReason === "aborted")
 			throw new Error(String(response.errorMessage || `summary model ${response.stopReason}`).slice(0, 300));

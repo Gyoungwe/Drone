@@ -262,3 +262,64 @@ describe("disableThinkingOnPayload cloud safety & local llama.cpp (P0-6)", () =>
 		});
 	});
 });
+
+describe("disableThinkingOnPayload compat.thinkingFormat=openai (T894)", () => {
+	it("injects reasoning_effort=none for non-official openai-format endpoints", () => {
+		const model = {
+			id: "qwen4-35b-a3b",
+			provider: "custom-openai-compat",
+			api: "openai-completions",
+			baseUrl: "https://llm.example.com/v1",
+			compat: { thinkingFormat: "openai" },
+		};
+		expect(disableThinkingOnPayload({ model: "qwen4-35b-a3b", messages: [] }, model)).toEqual({
+			model: "qwen4-35b-a3b",
+			messages: [],
+			reasoning_effort: "none",
+		});
+	});
+
+	it("does not inject reasoning_effort when supportsReasoningEffort is false", () => {
+		const model = {
+			id: "qwen4-35b-a3b",
+			provider: "custom-openai-compat",
+			api: "openai-completions",
+			baseUrl: "https://llm.example.com/v1",
+			compat: { thinkingFormat: "openai", supportsReasoningEffort: false },
+		};
+		expect(disableThinkingOnPayload({ model: "qwen4-35b-a3b" }, model)).toBeUndefined();
+	});
+
+	it("leaves official OpenAI endpoints untouched even with thinkingFormat=openai", () => {
+		const officialByProvider = {
+			id: "gpt-5",
+			provider: "openai",
+			api: "openai-completions",
+			baseUrl: "https://api.openai.com/v1",
+			compat: { thinkingFormat: "openai" },
+		};
+		expect(disableThinkingOnPayload({ model: "gpt-5" }, officialByProvider)).toBeUndefined();
+
+		const officialByUrl = {
+			id: "gpt-5",
+			provider: "custom",
+			api: "openai-completions",
+			baseUrl: "https://api.openai.com/v1",
+			compat: { thinkingFormat: "openai" },
+		};
+		expect(disableThinkingOnPayload({ model: "gpt-5" }, officialByUrl)).toBeUndefined();
+	});
+
+	it("does not override explicit reasoning_effort provided by caller", () => {
+		const model = {
+			id: "qwen4-35b-a3b",
+			provider: "custom-openai-compat",
+			api: "openai-completions",
+			baseUrl: "https://llm.example.com/v1",
+			compat: { thinkingFormat: "openai" },
+		};
+		expect(
+			disableThinkingOnPayload({ model: "qwen4-35b-a3b", reasoning_effort: "low" }, model),
+		).toBeUndefined();
+	});
+});

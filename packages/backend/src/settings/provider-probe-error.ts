@@ -46,7 +46,7 @@ export interface ThinkingModelLike {
 	provider?: string;
 	baseUrl?: string;
 	reasoning?: boolean;
-	compat?: { thinkingFormat?: string } | Record<string, unknown>;
+	compat?: { thinkingFormat?: string; supportsReasoningEffort?: boolean } | Record<string, unknown>;
 }
 
 export interface DisableThinkingStreamOptions {
@@ -93,7 +93,8 @@ export function disableThinkingOnPayload(payload: unknown, model?: unknown): unk
 	const target = isRecord(model) ? (model as ThinkingModelLike) : undefined;
 	if (target?.api !== "openai-completions" || isOfficialOpenAIEndpoint(target)) return undefined;
 	if (hasExplicitThinkingControl(payload)) return undefined;
-	const format = isRecord(target.compat) ? target.compat.thinkingFormat : undefined;
+	const compat = isRecord(target.compat) ? target.compat : undefined;
+	const format = compat?.thinkingFormat;
 	if (format === "qwen") {
 		return { ...payload, enable_thinking: false };
 	}
@@ -109,6 +110,10 @@ export function disableThinkingOnPayload(payload: unknown, model?: unknown): unk
 	}
 	if (format === "openrouter") {
 		return { ...payload, reasoning: { effort: "none" } };
+	}
+	if (format === "openai") {
+		if (compat?.supportsReasoningEffort === false) return undefined;
+		return { ...payload, reasoning_effort: "none" };
 	}
 	if (format !== undefined || !isLocalOpenAIEndpoint(target)) return undefined;
 	const existing = isRecord(payload.chat_template_kwargs) ? payload.chat_template_kwargs : {};
