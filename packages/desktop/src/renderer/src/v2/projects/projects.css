@@ -25,15 +25,7 @@
 	max-inline-size: 320px;
 }
 
-/* 非宽屏（< 1280px）或窄容器（<= 780px）：折叠冗余页内 ProjectRail 为顶部紧凑课题选择器，消除 4 栏并排 */
-.v2-proj.is-compact-rail > .v2-rail-resizable {
-	display: none;
-}
-
-.v2-proj.is-compact-rail .v2-proj-switcher {
-	display: flex;
-}
-
+/* 窄容器（<= 780px）：单轨由容器查询折叠页内 ProjectRail 为顶部紧凑课题选择器，消除 4 栏并排 */
 @container v2-proj (max-width: 780px) {
 	.v2-proj > .v2-rail-resizable {
 		display: none;

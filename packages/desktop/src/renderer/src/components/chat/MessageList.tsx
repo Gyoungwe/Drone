@@ -41,6 +41,7 @@ export function MessageList({
 	renderMessage,
 	renderDeliveries,
 	renderTurnFooter,
+	showCopyAction = true,
 }: {
 	/** 过程段的外观由外壳决定（V2 传自己的过程块） */
 	renderProcess: (segment: ProcessSegment) => React.ReactNode;
@@ -58,6 +59,8 @@ export function MessageList({
 	}) => React.ReactNode;
 	/** 兼容调用方透传的删除确认回调（实际交付区由 renderDeliveries 渲染） */
 	confirmTrash?: ConfirmTrash;
+	/** 是否在消息操作行渲染复制按钮（V2 轮末自带复制正文时传 false） */
+	showCopyAction?: boolean;
 }) {
 	const t = useT();
 	const activeSessionId = useSessionsStore((s) => s.activeSessionId);
@@ -247,6 +250,7 @@ export function MessageList({
 				message={row.message}
 				metaInGroup={row.metaInGroup}
 				showActions={row.showActions}
+				showCopyAction={showCopyAction}
 				streaming={row.streaming}
 				sessionId={activeSessionId}
 				turnTiming={

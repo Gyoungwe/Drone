@@ -127,7 +127,7 @@ dialog.v2-onboarding {
 	margin: auto;
 }
 
-/* ---------- 4. 矮窗对话区高度释放（UX-005）与同回合复制入口收口（UX-038） ---------- */
+/* ---------- 4. 矮窗对话区高度释放（UX-005） ---------- */
 .v2-convo-foot .v2-composer > button[type="button"] {
 	margin-bottom: var(--space-1);
 	padding: 5px var(--space-3);
@@ -145,13 +145,4 @@ dialog.v2-onboarding {
 	.v2-convo-foot {
 		padding-block: var(--space-1) var(--space-2);
 	}
-}
-
-/* V2 会话流中 V2TurnFooter 已提供「复制正文」，收敛助手消息行重复的图标复制按钮（保留分叉按钮） */
-.v2-convo
-	.v2-convo-list
-	.group.msg-enter
-	> .flex.items-center
-	> button:first-child:is([aria-label*="复制"], [aria-label*="Copy"], [aria-label*="Copied"]) {
-	display: none;
 }

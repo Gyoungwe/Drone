@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type { MemoryEntries, ProjectAgentsFile, ProjectMeta, SessionMeta } from "@drone/shared";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -59,13 +61,13 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 
-describe("V2 项目空间：窄窗紧凑课题切换器 (UX-002 / UX-019)", () => {
-	it("在 960px 窄窗下折叠页内左栏为顶部紧凑选择器并支持切课题与新建", async () => {
+describe("V2 项目空间：窄容器紧凑课题切换器 (UX-002 / UX-019)", () => {
+	it("顶部紧凑课题切换器支持切换课题与新建项目，根节点不依赖 JS 双轨类名", async () => {
 		Object.defineProperty(window, "innerWidth", { value: 960, configurable: true, writable: true });
 		render(<ProjectsView />);
 		const root = screen.getByTestId("v2-projects");
-		expect(root.dataset.railMode).toBe("compact");
-		expect(root.className).toContain("is-compact-rail");
+		expect(root.className).toBe("v2-bot-view v2-proj");
+		expect(root.dataset.railMode).toBeUndefined();
 
 		const switcher = screen.getByTestId("v2-proj-switcher");
 		fireEvent.change(within(switcher).getByRole("combobox"), { target: { value: "/work/beta" } });
@@ -75,11 +77,17 @@ describe("V2 项目空间：窄窗紧凑课题切换器 (UX-002 / UX-019)", () =
 		expect(await screen.findByTestId("v2-proj-create")).toBeTruthy();
 	});
 
-	it("在 1440px 宽屏下展开页内左栏", () => {
-		Object.defineProperty(window, "innerWidth", { value: 1440, configurable: true, writable: true });
-		render(<ProjectsView />);
-		const root = screen.getByTestId("v2-projects");
-		expect(root.dataset.railMode).toBe("expanded");
-		expect(root.className).not.toContain("is-compact-rail");
+	it("projects.css 仅由具名 @container v2-proj (max-width: 780px) 单轨控制显隐，无 is-compact-rail 或 window.resize 双轨", () => {
+		const css = readFileSync(resolve(__dirname, "projects.css"), "utf8");
+		const tsx = readFileSync(resolve(__dirname, "ProjectsView.tsx"), "utf8");
+
+		expect(css).toContain("container-name: v2-proj;");
+		expect(css).toMatch(
+			/@container v2-proj \(max-width: 780px\)[\s\S]*?\.v2-proj > \.v2-rail-resizable\s*\{\s*display: none;\s*\}[\s\S]*?\.v2-proj-switcher\s*\{\s*display: flex;\s*\}/u,
+		);
+		expect(css).not.toContain("is-compact-rail");
+		expect(tsx).not.toContain("is-compact-rail");
+		expect(tsx).not.toContain("data-rail-mode");
+		expect(tsx).not.toContain('addEventListener("resize"');
 	});
 });

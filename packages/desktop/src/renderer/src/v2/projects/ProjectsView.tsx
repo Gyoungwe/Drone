@@ -225,22 +225,8 @@ function useCreate(onDone: () => void) {
 }
 
 const WIDE_SIDE_BREAKPOINT = 1280;
-const WIDE_RAIL_BREAKPOINT = 1280;
 
-function useIsCompactProjectRail(): boolean {
-	const [compact, setCompact] = useState(
-		() => typeof window !== "undefined" && window.innerWidth > 0 && window.innerWidth < WIDE_RAIL_BREAKPOINT,
-	);
-	useEffect(() => {
-		if (typeof window === "undefined") return undefined;
-		const onResize = () => setCompact(window.innerWidth > 0 && window.innerWidth < WIDE_RAIL_BREAKPOINT);
-		window.addEventListener("resize", onResize);
-		return () => window.removeEventListener("resize", onResize);
-	}, []);
-	return compact;
-}
-
-/** 窄容器/非宽屏顶部紧凑课题切换器：折叠页内 ProjectRail，消除 4 栏并排 */
+/** 窄容器顶部紧凑课题切换器：由 @container v2-proj 折叠页内 ProjectRail，消除 4 栏并排 */
 function CompactProjectSwitcher({
 	all,
 	selectedCwd,
@@ -294,7 +280,6 @@ export function ProjectsView() {
 		() =>
 			typeof window === "undefined" || window.innerWidth === 0 || window.innerWidth >= WIDE_SIDE_BREAKPOINT,
 	);
-	const compactRail = useIsCompactProjectRail();
 	const { busy, create } = useCreate(() => setCreating(false));
 	// T742 时期存在本机的课题元数据：打开项目空间时一次性迁到后端（每次运行只迁一次，失败的留到下次）
 	useEffect(() => void migrateLocalProjectMeta(), []);
@@ -308,11 +293,7 @@ export function ProjectsView() {
 			sideOpen={sideOpen}
 			onSideOpenChange={setSideOpen}
 		>
-			<div
-				className={`v2-bot-view v2-proj${compactRail ? " is-compact-rail" : ""}`}
-				data-testid="v2-projects"
-				data-rail-mode={compactRail ? "compact" : "expanded"}
-			>
+			<div className="v2-bot-view v2-proj" data-testid="v2-projects">
 				<ProjectRail
 					rail={rail}
 					selectedCwd={selected?.cwd ?? null}
