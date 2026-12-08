@@ -41,7 +41,7 @@ export const DEFAULT_DECISION_SETTINGS: StoredDecisionSettings = {
 };
 
 /** Key slot in the existing credential store (auth.json, a 0600 plain file any local process can read). */
-export const DECISION_KEY_SLOT = "drone-decision-model";
+const DECISION_KEY_SLOT = "drone-decision-model";
 /** Newest records kept in the trail. */
 export const DECISION_TRAIL_LIMIT = 500;
 

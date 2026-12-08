@@ -70,7 +70,7 @@ export function thirdPartyPackages(
 	});
 }
 
-export function isListedPackage(pkg: ThirdPartyPackage, allow: readonly string[]): boolean {
+function isListedPackage(pkg: ThirdPartyPackage, allow: readonly string[]): boolean {
 	return allow.includes(pkg.source) || (pkg.name !== undefined && allow.includes(pkg.name));
 }
 
@@ -167,7 +167,7 @@ function discoveredHostPackageRoots(cwd: string, agentDir: string): string[] {
  * User or project copies of host packages (`@gyoungwe/*`, built-in names), configured in settings or
  * dropped into an auto-discovered `extensions/` folder: the App's bundled version wins.
  */
-export function shadowedHostPackageRoots(cwd: string, agentDir: string, settings: SettingsManager): string[] {
+function shadowedHostPackageRoots(cwd: string, agentDir: string, settings: SettingsManager): string[] {
 	const manager = new DefaultPackageManager({ cwd, agentDir, settingsManager: settings });
 	const configured = manager.listConfiguredPackages().flatMap((pkg) => {
 		const root = pkg.installedPath ?? manager.getInstalledPath(pkg.source, pkg.scope);

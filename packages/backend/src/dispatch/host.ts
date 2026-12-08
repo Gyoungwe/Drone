@@ -83,7 +83,7 @@ export function unattendedProjectTrusted(
 }
 
 /** 宿主能力：名册、本进程内的确认（只读）、后台开关与用量、信任、日常空间、`/bot run` 唤醒。 */
-export function createHostDispatchHost(deps: HostDispatchDeps): DispatchHost {
+function createHostDispatchHost(deps: HostDispatchDeps): DispatchHost {
 	const backgroundJobs = createBackgroundJobsGate({ agentDir: deps.agentDir, clock: () => new Date() });
 	return {
 		findBot: async (botId) => {

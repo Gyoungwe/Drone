@@ -57,7 +57,7 @@ function readNumber(record: Record<string, unknown>, ...keys: string[]): number 
 	return undefined;
 }
 
-export function resolveTerminalStatus(event: ComputeEvent): TerminalJobStatus | null {
+function resolveTerminalStatus(event: ComputeEvent): TerminalJobStatus | null {
 	if (event.status && TERMINAL_STATUSES.has(event.status)) {
 		return event.status as TerminalJobStatus;
 	}
@@ -65,7 +65,7 @@ export function resolveTerminalStatus(event: ComputeEvent): TerminalJobStatus | 
 	return null;
 }
 
-export function buildJobFinishedPayload(
+function buildJobFinishedPayload(
 	event: ComputeEvent,
 	status: TerminalJobStatus,
 	job: JobRecord | null,

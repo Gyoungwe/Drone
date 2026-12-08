@@ -114,7 +114,7 @@ export class ToolManifest {
 	}
 }
 
-export function coreActivity(name: string): ToolActivity | null {
+function coreActivity(name: string): ToolActivity | null {
 	const lower = name.toLowerCase();
 	return CORE_ACTIVITIES.find((entry) => entry.test(lower))?.activity ?? null;
 }

@@ -13,8 +13,8 @@ import { decisionEgress, egressFingerprint } from "./egress";
 import { DECISION_QUESTIONS, type DecisionQuestionId, type DecisionValue } from "./questions";
 import type { DecisionStore } from "./store";
 
-export const GRAY_ZONE_MIN_CONFIDENCE = 0.45;
-export const SHADOW_SAMPLE_RATE = 0.1;
+const GRAY_ZONE_MIN_CONFIDENCE = 0.45;
+const SHADOW_SAMPLE_RATE = 0.1;
 export const TEACHER_MAX_TOKENS = 128;
 
 const CLOSED_MODEL_PATTERNS: readonly RegExp[] = [
@@ -86,7 +86,7 @@ export type TeacherModelRunner = (params: {
 }) => Promise<TeacherModelCompletion | undefined>;
 
 /** Builds a compact, bounded prompt asking the main model for enum JSON + <=40 char rationale. */
-export function buildTeacherPrompt(
+function buildTeacherPrompt(
 	question: DecisionQuestionId,
 	scrubbedInput: Readonly<Record<string, string | boolean>>,
 ): string {
@@ -118,7 +118,7 @@ function coerceExpectedValue(
 }
 
 /** Parses and validates the teacher model's compact JSON response. */
-export function parseTeacherResponse(
+function parseTeacherResponse(
 	question: DecisionQuestionId,
 	text: string,
 ): { expected: Record<string, DecisionValue>; rationale: string } | undefined {
@@ -148,7 +148,7 @@ export function parseTeacherResponse(
 }
 
 /** Runs teacher judgment asynchronously and patches the corpus record by `traceId`. Never throws. */
-export async function runTeacherJudgment(params: {
+async function runTeacherJudgment(params: {
 	readonly store: DecisionCorpusStore;
 	readonly runner: TeacherModelRunner;
 	readonly question: DecisionQuestionId;

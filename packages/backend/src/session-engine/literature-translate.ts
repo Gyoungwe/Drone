@@ -8,7 +8,7 @@ import type {
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 
 export const LITERATURE_TRANSLATE_MAX_CHARS = 4000;
-export const LITERATURE_TRANSLATE_TIMEOUT_MS = 30_000;
+const LITERATURE_TRANSLATE_TIMEOUT_MS = 30_000;
 const MAX_TITLE_CHARS = 240;
 const MAX_TERMS = 12;
 const MAX_OUTPUT_TOKENS = 1200;

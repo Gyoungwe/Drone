@@ -20,7 +20,7 @@ interface StoredLocalKey {
 	savedAt: string;
 }
 
-export const ZOTERO_LOCAL_API = "http://127.0.0.1:23119/api";
+const ZOTERO_LOCAL_API = "http://127.0.0.1:23119/api";
 const APP_NAME = "Drone";
 /** 授权要等用户在 Zotero 里点按钮，给足时间 */
 const AUTHORIZE_TIMEOUT_MS = 60_000;
@@ -67,7 +67,7 @@ export async function applyStoredZoteroLocalKey(env: NodeJS.ProcessEnv = process
  * 当前 Zotero 数据库的 server ID：本机 API 每个响应都带 Zotero-Server-ID 头；不支持本机写入的旧版本
  * 不带。不可达返回 { reachable: false }。
  */
-export async function probeZoteroServerId(
+async function probeZoteroServerId(
 	fetchImpl: typeof fetch = fetch,
 ): Promise<{ reachable: boolean; serverId: string | null }> {
 	try {

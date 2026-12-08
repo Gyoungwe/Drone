@@ -1,8 +1,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { CustomProviderModelInput, ProviderModelInfo, ProviderModelOverrideInput } from "@drone/shared";
-
-type JsonObject = Record<string, unknown>;
+import { isPlainObject as isObject, type JsonObject } from "./json-record";
 
 /** 运行时模型里本模块关心的字段（SDK Model 的结构子集） */
 export interface RuntimeModelLike {
@@ -17,9 +16,6 @@ export interface RuntimeModelLike {
 const OVERRIDE_FIELDS = ["input", "contextWindow", "maxTokens"] as const;
 const CONTEXT_WINDOW_RANGE = { min: 1024, max: 10_000_000 } as const;
 const MAX_TOKENS_RANGE = { min: 1, max: 10_000_000 } as const;
-
-const isObject = (value: unknown): value is JsonObject =>
-	Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
 const hasImage = (input: unknown) => Array.isArray(input) && input.includes("image");
 

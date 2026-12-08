@@ -4,30 +4,17 @@ import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/p
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { gunzip as gunzipCb } from "node:zlib";
+import {
+	isZeroTarBlock,
+	nextTarBlockOffset,
+	readTarNumber,
+	readTarString,
+	TAR_BLOCK_SIZE,
+} from "../tar-ustar";
 
 const gunzip = promisify(gunzipCb);
-const BLOCK_SIZE = 512;
 const DEFAULT_MAX_EXTRACT_BYTES = 512 * 1024 * 1024;
 const WINDOWS_DRIVE_RE = /^[a-zA-Z]:/;
-
-function readStr(buf: Buffer, start: number, len: number): string {
-	const slice = buf.subarray(start, start + len);
-	const nul = slice.indexOf(0);
-	return (nul === -1 ? slice : slice.subarray(0, nul)).toString("utf8");
-}
-
-function readNum(buf: Buffer, start: number, len: number): number {
-	if (((buf[start] ?? 0) & 0x80) !== 0) {
-		let val = 0;
-		for (let i = start + 1; i < start + len; i += 1) val = val * 256 + (buf[i] ?? 0);
-		return val;
-	}
-	const text = readStr(buf, start, len).trim();
-	if (!text) return 0;
-	const parsed = Number.parseInt(text, 8);
-	if (!Number.isFinite(parsed) || parsed < 0) throw new Error(`Invalid tar numeric field: ${text}`);
-	return parsed;
-}
 
 /** PAX record lengths count bytes, so slice the Buffer (not the decoded string) for non-ASCII paths. */
 function parsePaxPath(payload: Buffer): string | undefined {
@@ -70,19 +57,19 @@ function parseTarEntries(tar: Buffer, maxBytes: number) {
 	let offset = 0;
 	let totalBytes = 0;
 	let nextLongPath: string | undefined;
-	while (offset + BLOCK_SIZE <= tar.length) {
-		if (tar.subarray(offset, offset + BLOCK_SIZE).every((b) => b === 0)) break;
-		const name = readStr(tar, offset, 100);
-		const mode = readNum(tar, offset + 100, 8);
-		const size = readNum(tar, offset + 124, 12);
+	while (offset + TAR_BLOCK_SIZE <= tar.length) {
+		if (isZeroTarBlock(tar, offset)) break;
+		const name = readTarString(tar, offset, 100);
+		const mode = readTarNumber(tar, offset + 100, 8);
+		const size = readTarNumber(tar, offset + 124, 12);
 		const typeFlag = String.fromCharCode(tar[offset + 156] ?? 0);
-		const prefix = readStr(tar, offset + 345, 155);
-		const dataStart = offset + BLOCK_SIZE;
+		const prefix = readTarString(tar, offset + 345, 155);
+		const dataStart = offset + TAR_BLOCK_SIZE;
 		if (dataStart + size > tar.length) throw new Error("Truncated tar archive entry");
 		const data = tar.subarray(dataStart, dataStart + size);
-		offset = dataStart + Math.ceil(size / BLOCK_SIZE) * BLOCK_SIZE;
+		offset = nextTarBlockOffset(dataStart, size);
 		if (typeFlag === "L") {
-			nextLongPath = readStr(data, 0, data.length);
+			nextLongPath = readTarString(data, 0, data.length);
 		} else if (typeFlag === "x") {
 			nextLongPath = parsePaxPath(data) ?? nextLongPath;
 		} else if (typeFlag !== "g") {
@@ -106,7 +93,9 @@ export async function extractTarGz(
 	options: { readonly maxExtractedBytes?: number } = {},
 ): Promise<void> {
 	const maxBytes = options.maxExtractedBytes ?? DEFAULT_MAX_EXTRACT_BYTES;
-	const tar = await gunzip(await readFile(archivePath), { maxOutputLength: maxBytes + BLOCK_SIZE * 1024 });
+	const tar = await gunzip(await readFile(archivePath), {
+		maxOutputLength: maxBytes + TAR_BLOCK_SIZE * 1024,
+	});
 	const entries = parseTarEntries(tar, maxBytes);
 	const resolvedDest = resolve(destDir);
 	await mkdir(resolvedDest, { recursive: true, mode: 0o700 });

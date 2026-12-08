@@ -30,12 +30,12 @@ export interface ModelHints {
 const BRIEF_LIMIT = 80;
 
 /** Canonical aliases for legacy or extension-declared domain names not in the 15-domain table. */
-export const DOMAIN_ALIASES: Readonly<Record<string, string>> = {
+const DOMAIN_ALIASES: Readonly<Record<string, string>> = {
 	studio: "lab-engineering",
 };
 
 /** Resolve a declared or override domain to a known domain ID (direct match or canonical alias). */
-export function resolveKnownDomain(raw: string | undefined): string | undefined {
+function resolveKnownDomain(raw: string | undefined): string | undefined {
 	if (raw === undefined) return undefined;
 	const normalized = raw.trim().toLowerCase();
 	if (!normalized) return undefined;

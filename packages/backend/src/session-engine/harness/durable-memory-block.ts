@@ -7,7 +7,7 @@ import { projectLayerAvailable } from "../../memory/placement";
 const log = createLogger("durable-memory");
 
 /** 长期记忆完整正文块的 token 预算（一次性整块加载，无需逐条调工具读）。 */
-export const DURABLE_MEMORY_BUDGET = 2400;
+const DURABLE_MEMORY_BUDGET = 2400;
 
 const HEADER = "# 长期记忆（已完整加载，直接使用，无需再逐条调用工具读取）";
 
@@ -19,7 +19,7 @@ function estimateTokens(text: string): number {
 }
 
 /** 清洗长期记忆正文：剥离 <private> 标签并脱敏密钥，保留合理段落换行。 */
-export function cleanDurableMemoryText(text: string): string {
+function cleanDurableMemoryText(text: string): string {
 	return redactRecall(text.replaceAll(/<private>[\s\S]*?(?:<\/private>|$)/giu, " "))
 		.replaceAll("\r\n", "\n")
 		.replaceAll(/\n{3,}/gu, "\n\n")
@@ -27,7 +27,7 @@ export function cleanDurableMemoryText(text: string): string {
 }
 
 /** 作者可见性：主会话与各 Bot 均能读 user、无作者历史条目及自身写入的条目。 */
-export function isMemoryVisibleToBot(author: string | null | undefined, botId?: string): boolean {
+function isMemoryVisibleToBot(author: string | null | undefined, botId?: string): boolean {
 	if (!author || author === USER_AUTHOR) return true;
 	if (!botId) return true;
 	return author === `bot:${botId}`;

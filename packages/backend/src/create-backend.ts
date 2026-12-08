@@ -1,5 +1,4 @@
-import { existsSync, statSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import type {
 	ComputeHost,
 	ComputeSshConfigHost,
@@ -13,10 +12,8 @@ import type { DecisionModelServicePort } from "./decisions/decision-point";
 import { createLocalLayaRuntime, type LocalLayaRuntime } from "./decisions/local-laya-runtime";
 import type { DiagnosticsServicePort } from "./diagnostics";
 import { startHostDispatch } from "./dispatch/host";
-import { WaitRelayService } from "./dispatch/wait-relay";
 import { attachInquiryHostComposition, attachLocalExecutionRecorder } from "./inquiry-host-composition";
 import type { McpServicePort } from "./mcp/service";
-import { dailyWorkspaceDir } from "./memory/placement";
 import { MemoryStore } from "./memory/store";
 import { canonicalProjectId } from "./project-id";
 import { createDroneRuntime } from "./runtime";
@@ -28,9 +25,8 @@ import {
 	type ComputeRemoteOperation,
 	createComputeServiceAdapter,
 } from "./services/compute-adapter";
-import { attachComputeJobWakeup } from "./services/compute-job-wakeup";
 import type { InstitutionalServicePort } from "./services/institutional";
-import { ItemsService, type ItemsServicePort } from "./services/items";
+import type { ItemsServicePort } from "./services/items";
 import { createMemoryServicePort, type MemoryServicePort } from "./services/memory-port";
 import {
 	type BackgroundJobsServicePort,
@@ -42,6 +38,7 @@ import type { ProjectTrustService } from "./services/project-trust";
 import type { SessionLifecycleServicePort } from "./services/session-lifecycle";
 import type { SessionPermissionServicePort } from "./services/session-permissions";
 import type { SubagentServicePort } from "./services/subagents";
+import { composeItemsAndWaits } from "./services/wait-composition";
 import type { SessionEngine } from "./session-engine/engine";
 import { getAgentDir } from "./session-engine/engine";
 import { createLiteratureTranslator } from "./session-engine/literature-translate";
@@ -54,7 +51,7 @@ import { droneDir, migrateDronePrivateFiles } from "./storage/drone-dir";
 import { applyStoredZoteroLocalKey } from "./zotero/local-write";
 import type { ZoteroServicePort } from "./zotero/service";
 
-export type { MemoryServicePort } from "./services/memory-port";
+export { resolveWaitCwd } from "./services/wait-composition";
 export type { SessionServicePort } from "./session-service-port";
 
 export interface BackendServices {
@@ -143,18 +140,6 @@ export interface BackendOptions extends SessionServiceOptions {
 	legacyInquiryDir?: string;
 	renderPdfPages?: import("./extensions/pdf-render-bridge").PdfPageRenderer;
 	pdfAllowedRoots?: (sessionCwd: string) => readonly string[];
-}
-
-export function resolveWaitCwd(projectDir: string | undefined, fallback: string): string {
-	const dir = typeof projectDir === "string" ? projectDir.trim() : "";
-	if (dir && !dir.includes("\0") && isAbsolute(dir)) {
-		try {
-			if (existsSync(dir) && statSync(dir).isDirectory()) return dir;
-		} catch {
-			/* fall back to default cwd */
-		}
-	}
-	return fallback;
 }
 
 /**
@@ -252,87 +237,12 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 		runtime.compute = { service: compute, adapter: computeAdapter };
 	}
 	void computeAdapter.init?.();
-	let waitRelay!: WaitRelayService;
-	const items = new ItemsService({
-		bots: sessions.bots,
-		sendAnswerCommand: async (item, command) => {
-			const existing = item.linkedSessions
-				.map((id) => sessions.registry.get(id))
-				.find((entry) => entry && !entry.readOnly);
-			if (existing) {
-				await sessions.prompt(existing.session.sessionId, command);
-				return;
-			}
-			const cwd = options.defaultCwd ?? dailyWorkspaceDir();
-			const created = await sessions.createSession({ cwd });
-			try {
-				await sessions.prompt(created.sessionId, command);
-			} finally {
-				await sessions.closeSession(created.sessionId).catch(() => undefined);
-			}
-		},
-		sendWaitCommand: async (wait, command) => {
-			const existing = sessions.registry.list().find((entry) => !entry.readOnly);
-			if (existing) {
-				await sessions.prompt(existing.session.sessionId, command);
-				return;
-			}
-			const cwd = resolveWaitCwd(wait.projectDir, options.defaultCwd ?? dailyWorkspaceDir());
-			const created = await sessions.createSession({ cwd });
-			try {
-				await sessions.prompt(created.sessionId, command);
-			} finally {
-				await sessions.closeSession(created.sessionId).catch(() => undefined);
-			}
-		},
-		triggerWaitNow: (wait) => waitRelay.triggerNow(wait),
-		onWaitCancelled: () => {
-			void waitRelay.refresh();
-		},
-		onWaitUpdated: () => {
-			void waitRelay.refresh();
-		},
+	const { items, dispose: disposeWaits } = composeItemsAndWaits({
+		sessions,
+		compute,
+		defaultCwd: options.defaultCwd,
+		dailyDiscovery: options.dailyDiscovery,
 	});
-	waitRelay = new WaitRelayService({
-		bots: sessions.bots,
-		broadcastEvent: (topic, payload) => sessions.broadcastPiBotsEvent(topic, payload),
-		wakeBot: async (wait, reason) => {
-			const cwd = resolveWaitCwd(wait.projectDir, options.defaultCwd ?? dailyWorkspaceDir());
-			const created = await sessions.createSession({ cwd });
-			try {
-				if (reason === "deadline-expired") {
-					sessions.broadcastPiBotsEvent("wait.deadline_expired", { waitId: wait.id });
-				}
-				await sessions.prompt(created.sessionId, `/bot run ${wait.botId} --source schedule ${wait.prompt}`);
-			} finally {
-				await sessions.closeSession(created.sessionId).catch(() => undefined);
-			}
-		},
-		onFired: (wait) => {
-			items.notify({ reason: "wait-triggered", waitId: wait.id });
-		},
-	});
-	sessions.onPiBotsWaitChanged = (payload) => {
-		void waitRelay.refresh();
-		items.notify({
-			reason: "wait-changed",
-			...(typeof payload.waitId === "string" ? { waitId: payload.waitId } : {}),
-		});
-	};
-	sessions.onPiBotsWaitTriggered = (payload) => {
-		items.notify({
-			reason: "wait-triggered",
-			...(typeof payload.waitId === "string" ? { waitId: payload.waitId } : {}),
-		});
-	};
-	sessions.onPiBotsItemAnswered = (payload) => {
-		items.notify({
-			reason: "item-answered",
-			...(typeof payload.itemId === "string" ? { itemId: payload.itemId } : {}),
-		});
-	};
-	const detachComputeWaits = attachComputeJobWakeup({ compute, waitRelay });
-	if (options.dailyDiscovery !== false) void waitRelay.refresh();
 	let botService!: BotService;
 	const dispatch = startHostDispatch(sessions, runtime, {
 		...options,
@@ -386,8 +296,7 @@ export function createBackend(options: BackendOptions = {}): BackendServices {
 			},
 		}),
 		dispose: async () => {
-			waitRelay.stop();
-			detachComputeWaits();
+			disposeWaits();
 			detachInquiryComputeEvents();
 			await sessions.dispose();
 			await localLaya.dispose();

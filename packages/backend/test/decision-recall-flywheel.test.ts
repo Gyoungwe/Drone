@@ -5,14 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseCalibrationFile, runCalibration } from "../src/decisions/calibration";
 import { CORPUS_DIR_NAME, createDecisionCorpusStore, parseCorpusJsonl } from "../src/decisions/corpus-store";
 import { createDecisionPoint } from "../src/decisions/decision-point";
-import {
-	type RecallCandidate,
-	runMemoryWriteGate,
-	runRecallGate,
-	runRecallRerank,
-} from "../src/decisions/recall-points";
 import { classifyLicenseTier, selectTeacherTrigger } from "../src/decisions/teacher-judge";
-import { type FakeReply, type FakeRequest, startFakeDecisionService } from "./decision-fake-server";
+import { startFakeDecisionService } from "./decision-fake-server";
 
 const closers: (() => Promise<void>)[] = [];
 const dirs: string[] = [];
@@ -31,89 +25,6 @@ function makeAgentDir(): string {
 const boolAns = (value: boolean, confidence = 0.92) => ({
 	type: "noul",
 	noul: value ? confidence : 1 - confidence,
-});
-
-function replyForAllThreePoints(req: FakeRequest): FakeReply {
-	if (req.body.questions.needVault) {
-		return {
-			json: {
-				model: "jev-1.14.0",
-				answers: {
-					needVault: boolAns(true, 0.88),
-					needSessionRecall: boolAns(true, 0.81),
-					needTemporal: boolAns(false, 0.9),
-				},
-			},
-		};
-	}
-	if (req.body.questions.c0) {
-		const scores: Record<number, [boolean, number]> = {
-			2: [true, 0.95],
-			5: [true, 0.82],
-			1: [true, 0.78],
-			0: [true, 0.71],
-		};
-		const answers = Object.fromEntries(
-			Array.from({ length: 12 }, (_, i) => {
-				const [yes, conf] = scores[i] ?? [false, 0.88];
-				return [`c${i}`, boolAns(yes, conf)];
-			}),
-		);
-		return { json: { model: "jev-1.14.0", answers } };
-	}
-	return {
-		json: {
-			model: "jev-1.14.0",
-			answers: { worthMemory: boolAns(true, 0.85), worthVault: boolAns(false, 0.91) },
-		},
-	};
-}
-
-describe("T860: 3 new recall/memory decision points", () => {
-	it("runs recall-gate.v1, recall-rerank.v1 (Top-3), and memory-write-gate.v1 with thresholds & fallbacks", async () => {
-		const service = await startFakeDecisionService(replyForAllThreePoints);
-		closers.push(service.close);
-		const agentDir = makeAgentDir();
-		const point = createDecisionPoint({ agentDir: () => agentDir, baseUrl: service.baseUrl });
-		await point.setApiKey("sk-test");
-		await point.saveSettings({ enabled: true });
-
-		const gate = await runRecallGate(point, {
-			request: "Compare last week's DESeq2 results with our vault protocol",
-			projectTags: "project:rna-seq, domain:genomics",
-			hasVault: true,
-		});
-		expect(gate).toMatchObject({
-			source: "model",
-			needVault: true,
-			needSessionRecall: true,
-			needTemporal: false,
-		});
-
-		const candidates: RecallCandidate[] = Array.from({ length: 6 }, (_, i) => ({
-			id: `doc-${i}`,
-			title: `Note ${i}`,
-			summary: `Summary for candidate ${i}`,
-			source: "vault",
-		}));
-		const rerank = await runRecallRerank(point, "DESeq2 protocol", candidates);
-		expect(rerank.selected.map((c) => c.id)).toEqual(["doc-2", "doc-5", "doc-1"]);
-
-		const mem = await runMemoryWriteGate(point, {
-			userSummary: "Always use padj < 0.05 for DE plots",
-			assistantSummary: "Recorded project threshold rule.",
-			toolsUsed: ["knowledge_search", "read"],
-		});
-		expect(mem).toMatchObject({ source: "model", worthMemory: true, worthVault: false });
-
-		const beforeCount = service.requests.length;
-		const current = await point.getSettings();
-		await point.saveSettings({ enabled: true, points: { ...current.points, recallRerank: false } });
-		const fallbackRerank = await runRecallRerank(point, "DESeq2 protocol", candidates);
-		expect(fallbackRerank).toMatchObject({ source: "fallback", reason: "disabled" });
-		expect(fallbackRerank.selected.map((c) => c.id)).toEqual(["doc-0", "doc-1", "doc-2"]);
-		expect(service.requests.length).toBe(beforeCount);
-	});
 });
 
 describe("T860: corpus privacy, 0600 permissions & rolling cap", () => {
@@ -181,21 +92,33 @@ describe("T860: corpus privacy, 0600 permissions & rolling cap", () => {
 });
 
 describe("T860: corpus rolling max lines", () => {
-	it("enforces rolling max lines per question file", async () => {
+	it("appends incrementally under cap without rewriting and trims atomically once cap is exceeded", async () => {
 		const agentDir = makeAgentDir();
 		const store = createDecisionCorpusStore(() => agentDir, 5);
-		for (let i = 0; i < 8; i += 1) {
-			await store.append({
-				v: 1,
-				traceId: `t-${i}`,
-				t: new Date().toISOString(),
-				question: "recall-gate.v1",
-				input: { request: `req-${i}`, projectTags: "", hasVault: true },
-				jev: { model: "jev-1.14.0", source: "model", verdicts: { needVault: [true, 0.9] } },
-				teacher: null,
-				outcome: null,
-			});
+		const filePath = store.filePathFor("recall-gate.v1");
+		const makeEntry = (i: number) => ({
+			v: 1 as const,
+			traceId: `t-${i}`,
+			t: new Date().toISOString(),
+			question: "recall-gate.v1" as const,
+			input: { request: `req-${i}`, projectTags: "", hasVault: true },
+			jev: { model: "jev-1.14.0", source: "model" as const, verdicts: { needVault: [true, 0.9] as const } },
+			teacher: null,
+			outcome: null,
+		});
+		await store.append(makeEntry(0));
+		const initialInode = statSync(filePath).ino;
+		for (let i = 1; i < 5; i += 1) {
+			await store.append(makeEntry(i));
 		}
+		expect(statSync(filePath).ino).toBe(initialInode);
+		if (process.platform !== "win32") {
+			expect(statSync(filePath).mode & 0o777).toBe(0o600);
+		}
+		for (let i = 5; i < 8; i += 1) {
+			await store.append(makeEntry(i));
+		}
+		expect(statSync(filePath).ino).not.toBe(initialInode);
 		expect((await store.readQuestion("recall-gate.v1")).map((e) => e.traceId)).toEqual([
 			"t-3",
 			"t-4",

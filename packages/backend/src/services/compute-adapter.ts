@@ -18,14 +18,12 @@ import type {
 import { getAgentDir } from "../session-engine/engine";
 import type { StorageRegistry } from "../storage/registry";
 import type { ComputeExecutor, ComputeService, ComputeServicePort } from "./compute";
+import * as hostProjection from "./compute-host-projection";
 import {
 	applySshActivityToHost,
 	applySshProbeToHost,
-	defaultComputeHost,
-	normalizePersistedHost,
 	parseSshActivityEvent,
 	probeHostViaOpenSsh,
-	projectRunnerProbeHost,
 	type SshProbeRunner,
 } from "./compute-ssh-probe";
 
@@ -103,7 +101,7 @@ const MAX_LOG_BYTES = 1_048_576;
 
 function desktopMetaOf(profile: HostProfile): PersistedHost | null {
 	const raw = asRecord(profile).desktop;
-	return raw ? (normalizePersistedHost(raw) ?? null) : null;
+	return raw ? (hostProjection.normalizePersistedHost(raw) ?? null) : null;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -284,7 +282,7 @@ function computeJob(job: JobRecord): ComputeJob {
  * only persists the fields that belong to the desktop contract and maps the
  * richer runner state into the smaller UI state vocabulary.
  */
-export class ComputeServiceAdapter implements ComputeHostAdapter {
+class ComputeServiceAdapter implements ComputeHostAdapter {
 	private readonly service: ComputeServicePort;
 	private readonly legacyHostsPath: string;
 	private readonly metadata = new Map<string, PersistedHost>();
@@ -349,7 +347,7 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 		if (!Array.isArray(raw)) return;
 		const byAlias = new Map(profiles.map((profile) => [profile.alias, profile]));
 		for (const value of raw) {
-			const host = normalizePersistedHost(value);
+			const host = hostProjection.normalizePersistedHost(value);
 			if (!host || this.metadata.has(host.alias)) continue;
 			const profile = byAlias.get(host.alias);
 			if (!profile) continue;
@@ -434,7 +432,7 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 		const old = this.metadata.get(input.alias) ?? (previous ? desktopMetaOf(previous) : null);
 		const timestamp = new Date().toISOString();
 		const host: ComputeHost = {
-			...(old ?? defaultComputeHost(profile)),
+			...(old ?? hostProjection.defaultComputeHost(profile)),
 			id: input.alias,
 			alias: input.alias,
 			displayName: input.displayName,
@@ -472,7 +470,7 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 		if (runnerAvailable) {
 			try {
 				const capability = await this.service.probeHost(id);
-				return await this.saveProbedHost(projectRunnerProbeHost(existing, capability));
+				return await this.saveProbedHost(hostProjection.projectRunnerProbeHost(existing, capability));
 			} catch (error) {
 				if (!isRemoteSsh) {
 					await this.recordProbeFailure(id, error);
@@ -803,14 +801,14 @@ export class ComputeServiceAdapter implements ComputeHostAdapter {
 	private projectHost(profile: HostProfile): ComputeHost {
 		const existing = this.metadata.get(profile.alias) ?? desktopMetaOf(profile);
 		if (existing) return structuredClone(existing);
-		return defaultComputeHost(profile);
+		return hostProjection.defaultComputeHost(profile);
 	}
 
 	private async syncMetadata(profiles?: readonly HostProfile[], prune = true): Promise<void> {
 		const values = profiles ?? (await this.service.listHosts());
 		for (const profile of values) {
 			if (this.metadata.has(profile.alias)) continue;
-			const meta = desktopMetaOf(profile) ?? defaultComputeHost(profile);
+			const meta = desktopMetaOf(profile) ?? hostProjection.defaultComputeHost(profile);
 			this.metadata.set(profile.alias, meta);
 		}
 		const aliases = prune ? new Set(values.map((profile) => profile.alias)) : undefined;

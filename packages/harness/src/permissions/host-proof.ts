@@ -20,7 +20,7 @@ function hostGateSecret(): Buffer {
 	return secret;
 }
 
-export function signHostGateChallenge(challenge: string, sessionId?: string): string {
+function signHostGateChallenge(challenge: string, sessionId?: string): string {
 	return createHmac("sha256", hostGateSecret())
 		.update(`${sessionId ?? ""}\0${challenge}`)
 		.digest("hex");

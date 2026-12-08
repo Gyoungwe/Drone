@@ -62,7 +62,7 @@ function stringList(value: unknown): string[] {
 	return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
 
-export function normalizeSourceRequest(request: SourceRequest): SourceRequest {
+function normalizeSourceRequest(request: SourceRequest): SourceRequest {
 	if (request.kind === "git") {
 		const ref = validateGitRef(request.ref);
 		return { kind: "git", url: validateGitUrl(request.url), ...(ref ? { ref } : {}) };

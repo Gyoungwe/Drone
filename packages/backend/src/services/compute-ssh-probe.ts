@@ -4,15 +4,6 @@ import type { ComputeHost } from "@drone/shared";
 import { appendOpenSshHostArgs, isSafeSshToken } from "../compute/ssh-host-config";
 import { asRecord, isoTime, nonNegInt, own, positiveInt } from "./compute-host-projection";
 
-export {
-	capabilityNames,
-	capabilityResources,
-	defaultComputeHost,
-	normalizePersistedHost,
-	profileKind,
-	projectRunnerProbeHost,
-} from "./compute-host-projection";
-
 export interface SshProbeExecResult {
 	readonly stdout: string;
 	readonly stderr: string;
@@ -58,10 +49,7 @@ const SSH_PROBE_COMMAND =
 const firstStr = (...values: unknown[]): string | undefined =>
 	values.find((v): v is string => typeof v === "string" && v.length > 0);
 
-export function defaultOpenSshRunner(
-	args: readonly string[],
-	timeoutMs: number,
-): Promise<SshProbeExecResult> {
+function defaultOpenSshRunner(args: readonly string[], timeoutMs: number): Promise<SshProbeExecResult> {
 	return new Promise((resolve) => {
 		execFile(
 			"ssh",

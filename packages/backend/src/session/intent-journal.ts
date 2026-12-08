@@ -16,7 +16,7 @@ export { stableStringify };
  *
  * 不改写 pi 自己的会话 JSONL：侧车文件可以随时删除，旧会话没有侧车也照常打开。
  */
-export const INTENT_JOURNAL_VERSION = 1 as const;
+const INTENT_JOURNAL_VERSION = 1 as const;
 /** safe 工具保留原始参数用于重跑；超出上限只留哈希。 */
 const MAX_ARGS_BYTES = 16 * 1024;
 
@@ -223,11 +223,11 @@ interface ToolEventLike {
 }
 
 /** 部分输出刷盘的默认节流间隔与保留上限（尾部）。 */
-export const PARTIAL_OUTPUT_INTERVAL_MS = 2000;
-export const PARTIAL_OUTPUT_MAX_CHARS = 16 * 1024;
+const PARTIAL_OUTPUT_INTERVAL_MS = 2000;
+const PARTIAL_OUTPUT_MAX_CHARS = 16 * 1024;
 
 /** 从 tool_execution_update 的 partialResult 提取累计文本（pi 的 bash 等工具每次给出截至此刻的输出）。 */
-export function partialText(partialResult: unknown): string {
+function partialText(partialResult: unknown): string {
 	const content = (partialResult as { content?: unknown } | null)?.content;
 	if (!Array.isArray(content)) return typeof partialResult === "string" ? partialResult : "";
 	return content

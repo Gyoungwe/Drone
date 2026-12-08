@@ -33,7 +33,7 @@ export function serverMap(value: Record<string, unknown>): Record<string, unknow
 		: {};
 }
 
-export function parseMcpConfigObject(raw: string, label: string): Record<string, unknown> {
+function parseMcpConfigObject(raw: string, label: string): Record<string, unknown> {
 	// Windows PowerShell 5 (`Set-Content -Encoding UTF8`) writes a BOM, which JSON.parse rejects.
 	const value: unknown = JSON.parse(raw.replace(/^\uFEFF/u, ""));
 	if (!value || typeof value !== "object" || Array.isArray(value)) {

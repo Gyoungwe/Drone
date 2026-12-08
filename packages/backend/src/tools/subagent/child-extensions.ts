@@ -56,10 +56,7 @@ const CHILD_EXEC_TOOLS = new Set([
  * full domain extension entries. `review` and pure read-only bots (`literature`, `knowledge`) stay
  * strictly limited to `*.readonly.*` entries for physical read-only isolation.
  */
-export function childNeedsExecExtensions(
-	botId: string | undefined,
-	tools: readonly string[] | undefined,
-): boolean {
+function childNeedsExecExtensions(botId: string | undefined, tools: readonly string[] | undefined): boolean {
 	if (botId?.trim().toLowerCase() === "review") return false;
 	if (!tools?.length) return false;
 	return tools.some((tool) => CHILD_EXEC_TOOLS.has(tool));

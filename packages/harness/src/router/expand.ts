@@ -31,7 +31,7 @@ function isExpandedRecord(value: unknown): value is ExpandedRecord {
 }
 
 /** Clamp requested `maxSkills` into `[1, MAX_UNLOCKED_SKILLS_PER_LOAD]` (default 3). */
-export function clampMaxSkills(maxSkills: number | undefined): number {
+function clampMaxSkills(maxSkills: number | undefined): number {
 	if (typeof maxSkills !== "number" || !Number.isFinite(maxSkills)) return MAX_UNLOCKED_SKILLS_PER_LOAD;
 	return Math.min(MAX_UNLOCKED_SKILLS_PER_LOAD, Math.max(1, Math.floor(maxSkills)));
 }
@@ -66,7 +66,7 @@ function termCounts(tokens: readonly string[]): Map<string, number> {
  * Rank candidate skills by BM25-weighted term relevance over name, description/brief and domain,
  * returning at most `clampMaxSkills(maxSkills)` (hard cap 3) skills.
  */
-export function rankSkills(
+function rankSkills(
 	entries: readonly IndexedEntry[],
 	options: { domains?: readonly string[]; query?: string; maxSkills?: number },
 ): IndexedEntry[] {
