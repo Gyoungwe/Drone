@@ -40,27 +40,30 @@ describe("V2 AppearanceTab", () => {
 		expect(screen.getByRole("button", { name: "关闭" }).getAttribute("aria-pressed")).toBe("true");
 	});
 
-	it("toggles the home horizon and changes the reading size in the V2 prefs", () => {
+	it("toggles the home horizon and omits the legacy reading-size combobox", () => {
 		render(<AppearanceTab />);
+		expect(screen.queryByRole("combobox")).toBeNull();
 		fireEvent.click(screen.getByRole("switch", { name: "首页输入框下方显示草坡地平线" }));
 		expect(useV2Prefs.getState().homeHorizon).toBe(false);
-		fireEvent.change(screen.getByRole("combobox", { name: "工作台正文字号" }), { target: { value: "16" } });
-		expect(useV2Prefs.getState().readerFontSize).toBe(16);
 		expect(JSON.parse(localStorage.getItem("drone.v2.prefs") ?? "{}")).toEqual({
 			homeHorizon: false,
-			readerFontSize: 16,
 			uiFontScale: "md",
 			codeFontScale: "md",
 		});
 	});
 
-	it("updates independent UI and code font scales via four-step Segmented controls", () => {
+	it("updates independent UI/body and code font scales via four-step Segmented controls", () => {
 		render(<AppearanceTab />);
-		const uiGroup = screen.getByRole("group", { name: "界面字号" });
+		const uiGroup = screen.getByRole("group", { name: "界面与正文字号" });
 		const codeGroup = screen.getByRole("group", { name: "代码字号" });
 		fireEvent.click(uiGroup.querySelector('button[aria-pressed="false"]:last-of-type') as HTMLElement);
 		fireEvent.click(codeGroup.querySelector('button[aria-pressed="false"]:first-of-type') as HTMLElement);
 		expect(useV2Prefs.getState().uiFontScale).toBe("xl");
 		expect(useV2Prefs.getState().codeFontScale).toBe("sm");
+		expect(JSON.parse(localStorage.getItem("drone.v2.prefs") ?? "{}")).toEqual({
+			homeHorizon: true,
+			uiFontScale: "xl",
+			codeFontScale: "sm",
+		});
 	});
 });

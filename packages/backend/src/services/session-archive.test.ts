@@ -48,7 +48,7 @@ describe("SessionArchiveService", () => {
 		expect(service.listArchivedSessionIds()).toEqual(["sess-1", "sess-2"]);
 
 		const mode = statSync(expectedPath).mode & 0o777;
-		expect(mode).toBe(0o600);
+		if (process.platform !== "win32") expect(mode).toBe(0o600);
 		expect(JSON.parse(readFileSync(expectedPath, "utf8"))).toEqual({
 			version: 1,
 			archivedIds: ["sess-1", "sess-2"],

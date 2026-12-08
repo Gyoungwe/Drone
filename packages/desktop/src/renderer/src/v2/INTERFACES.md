@@ -120,9 +120,10 @@
   复用 `Rows / SettingRow / Switch / V2Button / FilterPillGroup / MetaTag / StatusChip / StreamBar / EditorialModal`、`askConfirm` 与 `pushToast`，对接桌面独占契约 `getPi().getDecisionModelSettings / saveDecisionModelSettings / setDecisionModelApiKey / clearDecisionModelApiKey / testDecisionModelConnection / getDecisionCorpusStats / exportDecisionCorpus / clearDecisionCorpus`；
   仅配置 TypeSafe API 密钥与总开关（官方端点 `https://api.typesafe.ai/v1/`、滚动别名 `jev-latest` 与超时内部写死，严禁新增独立裁判模型选择器）；展开区展示 6 个独立科研决策点开关（目录归类、提问路由、例行筛选、召回门控、粗召精排 Top-3、回合后记忆/知识沉淀）与底部「本地脱敏语料采集」卡片（默认关，展示 `总条数 / 含裁判 / 含行为回填`、全量/开源行为子集 JSONL 导出与经 `EditorialModal` 二次确认的清空动作）；文案在 `settings-provider-models.{zh,en}.ts`（`settings.v2.modelPicker.decisionModel.*`）。
 - 外观：主题 `useThemeStore.setMode`；语言 `useI18nStore.setLanguage`；启动动画节奏 `getSplashPreference / setSplashPreference`
-  （`"auto" | "full" | "fast" | "off"`，`splash.ts`；旧开关值迁移为 `off`）；首页草坡线与正文字号 `useV2Prefs`
-  （`settings/v2-prefs.ts`，localStorage `drone.v2.prefs`：`{ homeHorizon, readerFontSize: 14 | 15 | 16 }`），
-  `useApplyV2Prefs()` 在 AppV2 把它们落到根节点：`data-home-horizon` 控制 `.v2-home-meadow`，`--v2-reader-font-size` 控制 `.markdown-body`。
+  （`"auto" | "full" | "fast" | "off"`，`splash.ts`；旧开关值迁移为 `off`）；首页草坡线与四档字号 `useV2Prefs`
+  （`settings/v2-prefs.ts`，localStorage `drone.v2.prefs`：`{ homeHorizon, uiFontScale: FontScale, codeFontScale: FontScale }`，仅含旧 `readerFontSize: 14 | 15 | 16` 时在 `parseV2Prefs` 无感迁移至 `sm | md | lg`），
+  外观页以两行独立四档 `Segmented`（「界面与正文字号」「代码字号」）统一控制，
+  `useApplyV2Prefs()` 在 AppV2 把它们落到根节点：`data-home-horizon` 控制 `.v2-home-meadow`，`uiFontScale` 同步驱动 `--v2-ui-font-size`（`13–16px`）与 `--v2-reader-font-size`（`14–17px`，默认 `md` 保持 `15px`），`codeFontScale` 驱动 `--v2-code-font-size`（`12–15px`）。
 - 模型提供商：主推理模型 = 新任务默认（`loadDefaultModel / setDefaultModel`，没有进行中的会话时走 `setCurrentModel`，否则只写 ui-state）；
   轻量摘要模型 `getPi().getSummaryModel / setSummaryModel(provider/model | null)`（后端用于会话记忆摘要，不进公开 `ModelPrefs`）；
   搜索模型 `getPi().getSearchModel / setSearchModel(provider/model | null)`（读写共享 `settings.json` 的 `pi-research.searchModel`，清空回落 `deepseek/deepseek-flash`）。

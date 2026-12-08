@@ -4,9 +4,9 @@ import { type Language, useI18nStore, useT } from "../../i18n";
 import { getSplashPreference, type SplashPreference, setSplashPreference } from "../../splash";
 import { useThemeStore } from "../../stores/theme";
 import { pushToast } from "../../stores/toasts";
-import { Segmented, Select, Switch } from "../primitives";
+import { Segmented, Switch } from "../primitives";
 import { GroupLabel, PanelHeader, Rows, SettingRow } from "./parts";
-import { FONT_SCALES, type FontScale, READER_FONT_SIZES, type ReaderFontSize, useV2Prefs } from "./v2-prefs";
+import { FONT_SCALES, type FontScale, useV2Prefs } from "./v2-prefs";
 
 type T = ReturnType<typeof useT>;
 
@@ -107,8 +107,6 @@ function DetailRows({ t }: { t: T }) {
 	const [splash, setSplash] = useState(() => getSplashPreference());
 	const homeHorizon = useV2Prefs((s) => s.homeHorizon);
 	const setHomeHorizon = useV2Prefs((s) => s.setHomeHorizon);
-	const fontSize = useV2Prefs((s) => s.readerFontSize);
-	const setFontSize = useV2Prefs((s) => s.setReaderFontSize);
 	return (
 		<Rows>
 			<SettingRow
@@ -154,30 +152,11 @@ function DetailRows({ t }: { t: T }) {
 				}
 			/>
 			<FontScaleRows t={t} />
-			<SettingRow
-				title={t("settings.v2.appearance.fontSize")}
-				hint={t("settings.v2.appearance.fontSizeHint")}
-				control={
-					<Select
-						label={t("settings.v2.appearance.fontSize")}
-						value={String(fontSize)}
-						options={READER_FONT_SIZES.map((size) => ({
-							value: String(size),
-							label: t(`settings.v2.appearance.font${size}`),
-						}))}
-						onChange={(value) => {
-							const size = Number(value) as ReaderFontSize;
-							setFontSize(size);
-							saved(t(`settings.v2.appearance.font${size}`));
-						}}
-					/>
-				}
-			/>
 		</Rows>
 	);
 }
 
-/** 外观：主题色调 + 语言 / 启动动画节奏 / 首页草坡线 / 正文字号（旧「通用」里的语言并入这里） */
+/** 外观：主题色调 + 语言 / 启动动画节奏 / 首页草坡线 / 界面正文与代码四档字号（旧「通用」里的语言并入这里） */
 export function AppearanceTab() {
 	const t = useT();
 	return (
