@@ -2,6 +2,7 @@ import type { AgentSessionEvent as PiAgentSessionEvent } from "@earendil-works/p
 import type { ContextRecall } from "./context-recall";
 import type { BotProposalDetails } from "./host-api/bots";
 import type { LoadedSkill } from "./loaded-resources";
+import type { PendingQueueItem } from "./pending-queue";
 import type { ProgressDisplay } from "./progress-display";
 import type { RouteHint } from "./route-hint";
 import type { SkillInvocationDisplay } from "./skill-invocation";
@@ -295,10 +296,14 @@ export interface HostActivityStamp {
 export type ToolExecutionStartEvent = Extract<PiAgentSessionEvent, { type: "tool_execution_start" }> & {
 	hostActivity?: HostActivityStamp;
 };
+export type QueueUpdateEvent = Extract<PiAgentSessionEvent, { type: "queue_update" }> & {
+	pendingMessages?: PendingQueueItem[];
+};
 
 export type SessionEvent =
-	| Exclude<PiAgentSessionEvent, { type: "tool_execution_start" }>
+	| Exclude<PiAgentSessionEvent, { type: "tool_execution_start" | "queue_update" }>
 	| ToolExecutionStartEvent
+	| QueueUpdateEvent
 	| SubagentMutexEvent
 	| ContextEvaporatedEvent
 	| ContextRecallEvent

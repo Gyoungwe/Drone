@@ -510,5 +510,16 @@
   - 主进程注册只读 `drone-media://media/<sha256>.<ext>` 协议（严格 SHA-256 文件名白名单 + `lstat`/`realpath` 拒绝 symlink 与路径穿越 + `immutable` 强缓存）；前端 `<DeferredMediaImage image alt className? />` 经共享单实例 `IntersectionObserver`（`rootMargin: 300px`）进视口异步解码、离屏保持等宽高比占位（CLS = 0），点击经 `imageSrc` 打开既有 `ImagePreviewOverlay`。
   - 复用模板：`V2Button`、`ImagePreviewOverlay`（`EditorialSheet` Top Layer）、语义 Token。
 
+## 待发送消息「3 条卡片堆 + 运行中 steer 提前引导」（T897 Wave B1 / #331）
+
+- **3 条待发送卡片堆（`v2/blocks/PendingQueueStack.tsx` + `pending-queue.css`）**：
+  - 挂载于 `ResearchComposer.tsx` 输入框正上方（`ComposerNotices` 传 `hideQueueBar` 避免与旧 `QueueBar` 重复渲染），数据源为 `transcript.pendingMessages`（严格由后端 `queue_update` 广播与打开会话时的 `getPendingQueue` 驱动，客户端不本地抢写队列顺序或状态）。
+  - Props：`{ items: readonly PendingQueueItem[]; disabled?: boolean; onAction: (itemId: string, action: QueueActionKind) => void }`；逐条动作经 `useComposerSend.handleQueueAction` 调用 `getPi().queueAction({ sessionId, itemId, action })`（`takeBack` / `delete` / `steer` / `unsteer`）；停止（`handleStop`）经 `clearQueue` 整组取回 `steering + followUp` 并合并回填草稿，不丢已输入文本。
+  - 交互与无障碍：单条隐藏折叠箭头但保留 24px 对齐槽位防按钮跳动；多条折叠态下层仅露底边轮廓且 `aria-hidden="true"`、不画正文防透字、无聚焦子项；展开态逐条提供 `提前引导` / `撤回排队` / `取回编辑` / `删除`。
+  - 复用模板：`V2Button`（`size="sm"` / `size="xs" iconOnly`，8px 圆角）、`StatusChip`（`tone="working"` 无框「引导中」）、`MetaTag`（6px 附件计数占位）。
+- **高光「引导中」气泡（`v2/blocks/SteeringBubble.tsx`）**：
+  - 挂载于 `ConversationBlock.tsx` 的 `.v2-convo-foot` 顶部（消息流与 `ResearchComposer` 之间，不修改 `MessageList.tsx`），展示当前尚未进入模型上下文的 `kind === "steer"` 条目，进入上下文并由后端 `queue_update` 消去后原位消退转正。
+  - 复用模板：`StatusChip`（`tone="working"`）、`MetaTag`。
+
 
 

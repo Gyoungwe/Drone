@@ -7,6 +7,9 @@ const pi = vi.hoisted(() => ({
 	dispatchSubagents: vi.fn(),
 	getProjectTrust: vi.fn(),
 	reviewProjectTrust: vi.fn(),
+	clearQueue: vi.fn(),
+	abort: vi.fn(),
+	queueAction: vi.fn(),
 }));
 vi.mock("../../api", () => ({ getPi: () => pi }));
 vi.mock("../../i18n", () => ({
@@ -199,5 +202,38 @@ it("已信任项目：不弹信任确认", async () => {
 	pi.prompt.mockResolvedValue({ kind: "agent" });
 	await composer("hello").handleSend();
 	expect(pi.reviewProjectTrust).not.toHaveBeenCalled();
+	expect(pi.prompt).toHaveBeenCalled();
+});
+it("handleStop merges steering and followUp into existing draft without losing typed text", async () => {
+	pi.clearQueue.mockResolvedValue({ steering: ["urgent steer"], followUp: ["next step", "last step"] });
+	pi.abort.mockResolvedValue(undefined);
+	let draft = "unsent draft";
+	const setText = vi.fn((updater: string | ((prev: string) => string)) => {
+		draft = typeof updater === "function" ? updater(draft) : updater;
+	});
+	await composer(draft, { setText }).handleStop();
+	expect(draft).toBe("unsent draft\nurgent steer\nnext step\nlast step");
+	expect(pi.abort).toHaveBeenCalledWith("s");
+});
+it("handleQueueAction takeBack appends takenBackText to existing draft without mutating local queue", async () => {
+	pi.queueAction.mockResolvedValue({ ok: true, takenBackText: "queued note", pending: [] });
+	let draft = "current";
+	const setText = vi.fn((updater: string | ((prev: string) => string)) => {
+		draft = typeof updater === "function" ? updater(draft) : updater;
+	});
+	await composer(draft, { setText }).handleQueueAction("q-1", "takeBack");
+	expect(pi.queueAction).toHaveBeenCalledWith({ sessionId: "s", itemId: "q-1", action: "takeBack" });
+	expect(draft).toBe("current\nqueued note");
+});
+it("blocks 4th normal message when 3 pending items exist but allows slash commands", async () => {
+	pi.prompt.mockResolvedValue({ kind: "command" });
+	const three = [
+		{ id: "q-1", kind: "steer" as const, pendingOrder: 0, text: "a", createdAt: 1 },
+		{ id: "q-2", kind: "followUp" as const, pendingOrder: 1, text: "b", createdAt: 2 },
+		{ id: "q-3", kind: "followUp" as const, pendingOrder: 2, text: "c", createdAt: 3 },
+	];
+	await composer("fourth message", { pendingMessages: three }).handleSend();
+	expect(pi.prompt).not.toHaveBeenCalled();
+	await composer("/status", { pendingMessages: three }).handleSend();
 	expect(pi.prompt).toHaveBeenCalled();
 });

@@ -3,7 +3,10 @@ import type {
 	ContextSegmentText,
 	ContextUsageInfo,
 	ImageInput,
+	PendingQueueItem,
 	PromptReceipt,
+	QueueActionInput,
+	QueueActionResult,
 	SessionStats,
 } from "@drone/shared";
 import type { ThinkingLevel } from "@earendil-works/pi-ai";
@@ -12,10 +15,12 @@ import { ContextBreakdownReader } from "../session/context-breakdown";
 import type { ContextInjections } from "../session/context-injections";
 import { inboxFor } from "../session/durable-inbox";
 import type { ModelWaitMonitor } from "../session/model-wait";
+import { isLocalSlashCommand, type PendingQueueCoordinator } from "../session/pending-queue";
 import type { EventRateTracker } from "../session/rates";
 import type { SessionRecovery } from "../session/recovery";
 import type { RegisteredSession, SessionRegistry } from "../session/registry";
 import type { ModelRuntime, SessionEngine } from "../session-engine/engine";
+import type { AgentSession } from "../session-engine/sdk";
 
 const log = createLogger("backend");
 
@@ -26,6 +31,7 @@ export interface SessionControlHost {
 	readonly eventRates: EventRateTracker;
 	readonly registry: SessionRegistry;
 	readonly contextInjections: ContextInjections;
+	readonly pendingQueue?: PendingQueueCoordinator<AgentSession>;
 	getModelRuntime(): Promise<ModelRuntime>;
 	requireSession(id: string): RegisteredSession;
 	log: { info: (message: string, ...args: unknown[]) => void };
@@ -81,67 +87,40 @@ export class SessionControlService {
 		});
 		// Own prompt lifecycle classification at this seam. The renderer cannot know which
 		// slash commands are extension commands, and extension commands emit no agent events.
-		const spaceIndex = text.indexOf(" ");
-		const commandName = text.startsWith("/") ? text.slice(1, spaceIndex === -1 ? undefined : spaceIndex) : "";
-		const isExtensionCommand = !!commandName && !!entry.session.extensionRunner.getCommand(commandName);
-		let receipt: PromptReceipt = isExtensionCommand
+		const isLocalCommand = isLocalSlashCommand(
+			text,
+			(name) => !!entry.session.extensionRunner.getCommand(name),
+		);
+		let receipt: PromptReceipt = isLocalCommand
 			? { kind: "command" }
 			: entry.session.isStreaming
 				? { kind: "queued" }
 				: { kind: "agent" };
-		// 持久化队列 + requestId 去重：排队消息崩溃后可恢复；重复提交（双击 / IPC 重试）不再二次投递。
-		// 带图片的消息无法完整持久化，不进入持久队列。
+		// 3 条排队上限（仅针对进入模型队列的流式提交，本地斜杠命令不占名额）
+		const queuedItem =
+			receipt.kind === "queued" && this.host.pendingQueue
+				? this.host.pendingQueue.enqueue(sessionId, { text, images })
+				: undefined;
 		const sessionFile = entry.session.sessionFile;
-		let inboxAccepted = false;
 		const acceptedQueued = receipt.kind === "queued";
-		if (sessionFile && !isExtensionCommand && !images?.length && (acceptedQueued || requestId)) {
-			try {
-				if (!inboxFor(sessionFile).accept(text, requestId, acceptedQueued)) {
-					log.info("duplicate prompt ignored", sessionId, { requestId });
-					return receipt;
-				}
-				inboxAccepted = true;
-			} catch (error) {
-				log.info("durable inbox unavailable", sessionId, { error: String(error) });
-			}
+		const inboxState = this.acceptInboxIfNeeded(
+			sessionId,
+			sessionFile,
+			text,
+			requestId,
+			acceptedQueued,
+			isLocalCommand,
+			!!images?.length,
+		);
+		if (inboxState === "duplicate") {
+			if (queuedItem) this.host.pendingQueue?.rollback(sessionId, queuedItem.id);
+			return receipt;
 		}
-		// session.prompt() 非流式路径会 await 整个 run（直到 agent_settled）；渲染端只需要
-		// “已受理/已入队”回执——用 preflightResult 提前返回，否则 IPC 挂一整轮，渲染端
-		// sending 状态被占住，运行中的 followUp 排队发送被防重发守卫静默拦截。
-		// preflight 前抛错（无模型/无 key/compaction 中）照常 reject 传给渲染端；
-		// ack 之后 run 期错误不再回传（走事件流呈现），then 的 reject 在已 resolve 后为 no-op。
 		try {
-			await new Promise<void>((resolve, reject) => {
-				this.host.sessionEngine
-					.prompt(entry.session, text, {
-						// 运行中发送走 followUp 排队（agent 完成后自动投递；steer 打断暂不支持）
-						// SDK 要求 streaming 时必传 streamingBehavior，否则抛错
-						streamingBehavior: "followUp",
-						images: images?.map((image) => ({
-							type: "image" as const,
-							data: image.data,
-							mimeType: image.mimeType,
-						})),
-						preflightResult: (disposition) => {
-							if (disposition === "handled" && receipt.kind === "queued" && sessionFile) {
-								inboxFor(sessionFile).sync([
-									...entry.session.getSteeringMessages(),
-									...entry.session.getFollowUpMessages(),
-								]);
-							}
-							receipt = {
-								kind: disposition === "handled" ? "command" : disposition === "queued" ? "queued" : "agent",
-							};
-							resolve();
-						},
-					})
-					.then(
-						() => resolve(),
-						(err) => reject(err),
-					);
-			});
+			receipt = await this.dispatchPromptPreflight(entry, sessionId, text, images, receipt, queuedItem);
 		} catch (error) {
-			if (inboxAccepted && sessionFile) {
+			if (queuedItem) this.host.pendingQueue?.rollback(sessionId, queuedItem.id);
+			if (inboxState === "accepted" && sessionFile) {
 				try {
 					inboxFor(sessionFile).rollback(text, requestId, acceptedQueued);
 				} catch (rollbackError) {
@@ -150,6 +129,71 @@ export class SessionControlService {
 			}
 			throw error;
 		}
+		return receipt;
+	}
+
+	private acceptInboxIfNeeded(
+		sessionId: string,
+		sessionFile: string | undefined,
+		text: string,
+		requestId: string | undefined,
+		acceptedQueued: boolean,
+		isLocalCommand: boolean,
+		hasImages: boolean,
+	): "accepted" | "duplicate" | "skipped" {
+		if (!sessionFile || isLocalCommand || hasImages || (!acceptedQueued && !requestId)) return "skipped";
+		try {
+			if (!inboxFor(sessionFile).accept(text, requestId, acceptedQueued)) {
+				log.info("duplicate prompt ignored", sessionId, { requestId });
+				return "duplicate";
+			}
+			return "accepted";
+		} catch (error) {
+			log.info("durable inbox unavailable", sessionId, { error: String(error) });
+			return "skipped";
+		}
+	}
+
+	private async dispatchPromptPreflight(
+		entry: RegisteredSession,
+		sessionId: string,
+		text: string,
+		images: ImageInput[] | undefined,
+		initialReceipt: PromptReceipt,
+		queuedItem: PendingQueueItem | undefined,
+	): Promise<PromptReceipt> {
+		let receipt = initialReceipt;
+		const sessionFile = entry.session.sessionFile;
+		await new Promise<void>((resolve, reject) => {
+			this.host.sessionEngine
+				.prompt(entry.session, text, {
+					streamingBehavior: "followUp",
+					images: images?.map((image) => ({
+						type: "image" as const,
+						data: image.data,
+						mimeType: image.mimeType,
+					})),
+					preflightResult: (disposition) => {
+						if (disposition === "handled" && queuedItem) {
+							this.host.pendingQueue?.rollback(sessionId, queuedItem.id);
+						}
+						if (disposition === "handled" && receipt.kind === "queued" && sessionFile) {
+							inboxFor(sessionFile).sync([
+								...entry.session.getSteeringMessages(),
+								...entry.session.getFollowUpMessages(),
+							]);
+						}
+						receipt = {
+							kind: disposition === "handled" ? "command" : disposition === "queued" ? "queued" : "agent",
+						};
+						resolve();
+					},
+				})
+				.then(
+					() => resolve(),
+					(err) => reject(err),
+				);
+		});
 		return receipt;
 	}
 
@@ -166,6 +210,9 @@ export class SessionControlService {
 		const entry = this.host.registry.get(sessionId);
 		if (!entry) return;
 		log.info("abort", sessionId);
+		if (this.host.pendingQueue && this.host.pendingQueue.count(sessionId) > 0) {
+			this.host.pendingQueue.clear(entry.session);
+		}
 		await this.host.sessionEngine.abort(entry.session);
 	}
 
@@ -182,6 +229,7 @@ export class SessionControlService {
 		const entry = this.host.registry.get(sessionId);
 		if (!entry) return { steering: [], followUp: [] };
 		log.info("clearQueue", sessionId);
+		if (this.host.pendingQueue) return this.host.pendingQueue.clear(entry.session);
 		return this.host.sessionEngine.clearQueue(entry.session);
 	}
 
@@ -190,6 +238,29 @@ export class SessionControlService {
 		const entry = this.host.registry.get(sessionId);
 		if (!entry) return [];
 		return [...entry.session.getFollowUpMessages()];
+	}
+
+	/** 当前结构化待发送队列（含 steer + followUp，附件仅计数摘要）；无会话返回空 */
+	async getPendingQueue(sessionId: string): Promise<PendingQueueItem[]> {
+		const entry = this.host.registry.get(sessionId);
+		if (!entry) return [];
+		return this.host.pendingQueue ? this.host.pendingQueue.list(sessionId, entry.session) : [];
+	}
+
+	/** 对单条待发送消息执行操作：takeBack / delete / steer / unsteer */
+	async queueAction(input: QueueActionInput): Promise<QueueActionResult> {
+		const entry = this.host.registry.get(input.sessionId);
+		if (!entry) return { ok: false, reason: "Session not found", pending: [] };
+		if (entry.readOnly) {
+			return {
+				ok: false,
+				reason: "Session is read-only",
+				pending: this.host.pendingQueue?.list(input.sessionId, entry.session) ?? [],
+			};
+		}
+		if (!this.host.pendingQueue) return { ok: false, reason: "Pending queue unavailable", pending: [] };
+		log.info("queueAction", input.sessionId, { itemId: input.itemId, action: input.action });
+		return this.host.pendingQueue.applyAction(entry.session, input);
 	}
 
 	async setModel(sessionId: string, provider: string, modelId: string): Promise<void> {

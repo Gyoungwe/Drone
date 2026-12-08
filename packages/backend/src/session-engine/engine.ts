@@ -212,6 +212,22 @@ export class SessionEngine {
 		return session.clearQueue();
 	}
 
+	steer(
+		session: AgentSession,
+		text: string,
+		images?: Parameters<AgentSession["steer"]>[1],
+	): ReturnType<AgentSession["steer"]> {
+		return session.steer(text, images);
+	}
+
+	followUp(
+		session: AgentSession,
+		text: string,
+		images?: Parameters<AgentSession["followUp"]>[1],
+	): ReturnType<AgentSession["followUp"]> {
+		return session.followUp(text, images);
+	}
+
 	setModel(session: AgentSession, model: Parameters<AgentSession["setModel"]>[0]): Promise<void> {
 		return session.setModel(model);
 	}

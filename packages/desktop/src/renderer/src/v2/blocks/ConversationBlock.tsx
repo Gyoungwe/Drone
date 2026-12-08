@@ -24,6 +24,7 @@ import { withheldKind } from "../conversation/withheld";
 import { askTrashConfirm } from "../product-confirms";
 import { WorkbenchShell } from "../shell/WorkbenchShell";
 import { ResearchComposer } from "./ResearchComposer";
+import { SteeringBubble } from "./SteeringBubble";
 import "../conversation/conversation.css";
 import "../conversation/conversation-prose.css";
 
@@ -122,6 +123,7 @@ export function ConversationBlock() {
 	const cwd = useSessionsStore((s) => s.cwd);
 	const model = useSessionsStore((s) => s.currentModel);
 	const messages = useTranscriptStore((s) => selectTranscript(s, sessionId).messages);
+	const pendingMessages = useTranscriptStore((s) => selectTranscript(s, sessionId).pendingMessages);
 	const { run, segment } = useConversationRun(sessionId);
 	const waitingTitle = useWaitingTitle(sessionId);
 	const panel = useSyncPanelState(sessionId);
@@ -186,6 +188,7 @@ export function ConversationBlock() {
 					/>
 				</div>
 				<div className="v2-convo-foot">
+					<SteeringBubble items={pendingMessages} />
 					<ResearchComposer submitLabel={t("composer.send")} />
 					<SessionMeadow
 						progress={run?.progress ?? 1}

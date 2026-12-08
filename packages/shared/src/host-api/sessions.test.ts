@@ -22,6 +22,8 @@ const methodNames = [
 	"getContextSegment",
 	"clearQueue",
 	"getFollowUpMessages",
+	"getPendingQueue",
+	"queueAction",
 	"listSlashCommands",
 	"listSlashCommandsForCwd",
 	"setSessionName",
@@ -86,6 +88,17 @@ describe("SessionsContract", () => {
 			Check(SessionsContract.methods.prompt.args, ["session-1", "hello", [], { clientMessageId: "" }]),
 		).toBe(false);
 		expect(Check(SessionsContract.methods.prompt.result, { kind: "agent", ...ids })).toBe(true);
+		expect(Check(SessionsContract.methods.getPendingQueue.args, ["session-1"])).toBe(true);
+		expect(
+			Check(SessionsContract.methods.queueAction.args, [
+				{ sessionId: "session-1", itemId: "q-1", action: "steer" },
+			]),
+		).toBe(true);
+		expect(
+			Check(SessionsContract.methods.queueAction.args, [
+				{ sessionId: "session-1", itemId: "q-1", action: "invalid" },
+			]),
+		).toBe(false);
 	});
 });
 

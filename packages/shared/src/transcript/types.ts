@@ -1,6 +1,7 @@
 import type { ContextRecall } from "../context-recall";
 import type { UiError } from "../errors";
 import type { BotProposalDetails } from "../host-api/bots";
+import type { PendingQueueItem } from "../pending-queue";
 import type { ProgressDisplay } from "../progress-display";
 import type { PublicProgressStep } from "../public-timeline";
 import type { RouteHint } from "../route-hint";
@@ -248,6 +249,8 @@ export interface SessionTranscriptState {
 	unseenCompletion: boolean;
 	/** 运行中排队的 followUp 消息文本（SDK queue_update 事件整组替换；agent 完成自动投递后清空） */
 	followUpQueue: string[];
+	/** 运行中排队的结构化消息列表（含 followUp 与 steer，严格由后端 queue_update 驱动） */
+	pendingMessages: PendingQueueItem[];
 	/** 上下文压缩进行中（compaction_start/end 驱动；期间禁发——SDK 拒绝压缩中的 prompt，前端提前拦截保草稿） */
 	compacting: boolean;
 	/** todo 工具维护的任务列表（跨 turn 存活；compaction 后由 loadTodos 从 backend 恢复） */
@@ -276,6 +279,7 @@ export function emptyTranscript(): SessionTranscriptState {
 		agentActive: false,
 		unseenCompletion: false,
 		followUpQueue: [],
+		pendingMessages: [],
 		compacting: false,
 		todos: [],
 		pendingLlmError: null,

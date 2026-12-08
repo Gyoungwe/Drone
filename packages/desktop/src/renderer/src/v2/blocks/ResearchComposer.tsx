@@ -16,6 +16,7 @@ import { StopIcon } from "../../components/icons";
 import { useT } from "../../i18n";
 import { useSettingsStore } from "../../stores/settings";
 import { ComposerChips } from "./ComposerChips";
+import { PendingQueueStack } from "./PendingQueueStack";
 import "../composer.css";
 
 function PaperclipGlyph() {
@@ -141,7 +142,14 @@ export function ResearchComposer({ submitLabel }: { submitLabel?: string }) {
 				void c.files.handleDrop(event);
 			}}
 		>
-			<ComposerNotices c={c} />
+			<ComposerNotices c={c} hideQueueBar />
+			<PendingQueueStack
+				items={c.transcript?.pendingMessages ?? []}
+				disabled={c.readOnly}
+				onAction={(itemId, action) =>
+					void c.send.handleQueueAction(itemId, action, () => c.textareaRef.current?.focus())
+				}
+			/>
 			<div className={`v2-composer-card${dragActive ? " is-drop" : ""}`}>
 				<ComposerMenus c={c} />
 				<ComposerQuotes c={c} className="v2-composer-quotes" />

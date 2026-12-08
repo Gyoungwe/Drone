@@ -45,6 +45,7 @@ export * from "./mesh-preview";
 export * from "./notebook-preview";
 export * from "./npy-preview";
 export * from "./packages";
+export * from "./pending-queue";
 export * from "./permission-settings";
 export * from "./plugin-sources";
 export * from "./progress-display";

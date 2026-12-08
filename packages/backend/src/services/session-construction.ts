@@ -26,6 +26,7 @@ import {
 	shouldAutoResume,
 } from "../session/interrupted-tools";
 import { autoNameSession } from "../session/naming";
+import type { PendingQueueCoordinator } from "../session/pending-queue";
 import type { SessionRegistry } from "../session/registry";
 import type { SessionTraces } from "../session/traces";
 import { makeUiContext } from "../session/ui-context";
@@ -61,6 +62,7 @@ export interface SessionConstructionHost {
 	readonly askGates?: Map<string, Set<AskGate>>;
 	readonly activeEventBuses?: Set<EventBus>;
 	readonly traces: SessionTraces;
+	readonly pendingQueue?: PendingQueueCoordinator<AgentSession>;
 	readonly storage: Pick<StorageRegistry, "registerDiscoveredRoot">;
 	readonly projectLoader: ProjectResourceLoader;
 	readonly packageVersions: SessionPackageVersions;
@@ -286,6 +288,12 @@ export class SessionConstructionService {
 			recordIntent(event);
 			observeInbox(session.sessionFile, event);
 			autoNameSession(session, event);
+			if (event.type === "queue_update" && this.host.pendingQueue) {
+				const projected = this.host.pendingQueue.observeSdkQueueUpdate(session.sessionId, event);
+				if (projected) this.host.emitEvent(session.sessionId, projected);
+				return;
+			}
+			if (event.type === "agent_settled") this.host.pendingQueue?.reconcileSettled(session);
 			this.host.emitEvent(session.sessionId, event);
 		});
 	}

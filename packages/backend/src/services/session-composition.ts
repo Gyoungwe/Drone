@@ -10,13 +10,14 @@ import { PackageAdmin } from "../packages/admin";
 import { ProjectResourceLoader } from "../project/trust-loader";
 import { addAllowedPattern } from "../project/workspace-store";
 import { createDroneRuntime } from "../runtime";
+import { PendingQueueCoordinator } from "../session/pending-queue";
 import { getAgentDir } from "../session-engine/engine";
 import {
 	buildSessionExtensionFactories,
 	createHostEventBus,
 	type SessionExtensionDependencies,
 } from "../session-engine/extensions";
-import type { EventBus } from "../session-engine/sdk";
+import type { AgentSession, EventBus } from "../session-engine/sdk";
 import type { SessionServiceOptions } from "../session-service";
 import { createDefaultStorageRegistry } from "../storage/registry";
 import { type ApprovalDecision, ApprovalService, projectMemoryPattern } from "./approvals";
@@ -83,6 +84,12 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		requireSession: (id) => service.requireSession(id),
 		log,
 	});
+	service.pendingQueue = new PendingQueueCoordinator<AgentSession>({
+		clearQueue: (session) => service.sessionEngine.clearQueue(session),
+		steer: (session, text, images) => service.sessionEngine.steer(session, text, images),
+		followUp: (session, text, images) => service.sessionEngine.followUp(session, text, images),
+		emitEvent: (sessionId, event) => service.emitEvent(sessionId, event),
+	});
 	service.control = new SessionControlService({
 		sessionEngine: service.sessionEngine,
 		recovery: service.recovery,
@@ -90,6 +97,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		eventRates: service.eventRates,
 		registry: service.registry,
 		contextInjections: service.contextInjections,
+		pendingQueue: service.pendingQueue,
 		getModelRuntime: () => service.getModelRuntime(),
 		requireSession: (id) => service.requireSession(id),
 		log,
@@ -145,6 +153,7 @@ export function initializeSessionComposition(service: SessionHost, options: Sess
 		askGates: service.askGates,
 		activeEventBuses: service.activeEventBuses,
 		traces: service.traces,
+		pendingQueue: service.pendingQueue,
 		storage: service.storage,
 		projectLoader: service.projectLoader,
 		packageVersions,

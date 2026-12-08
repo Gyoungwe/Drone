@@ -52,15 +52,18 @@ export async function loadSessionBundle(
 	const skipHistory =
 		opts?.skipHistoryIfLive === true &&
 		useTranscriptStore.getState().bySession[sessionId]?.agentActive === true;
-	const [history, followUpQueue, todos, permissionMode] = await Promise.all([
-		skipHistory ? Promise.resolve(null) : getPi().getSessionMessages(sessionId),
-		getPi().getFollowUpMessages(sessionId),
-		getPi().getTodos(sessionId),
-		getPi().getPermissionMode(sessionId),
+	const pi = getPi();
+	const [history, followUpQueue, pendingQueue, todos, permissionMode] = await Promise.all([
+		skipHistory ? Promise.resolve(null) : pi.getSessionMessages(sessionId),
+		pi.getFollowUpMessages(sessionId),
+		typeof pi.getPendingQueue === "function" ? pi.getPendingQueue(sessionId) : Promise.resolve(null),
+		pi.getTodos(sessionId),
+		pi.getPermissionMode(sessionId),
 	]);
 	const t = useTranscriptStore.getState();
 	if (history) t.loadHistory(sessionId, messagesToUIMessages(history));
-	t.setFollowUpQueue(sessionId, followUpQueue);
+	if (Array.isArray(pendingQueue)) t.setPendingMessages(sessionId, pendingQueue);
+	else t.setFollowUpQueue(sessionId, followUpQueue);
 	t.loadTodos(sessionId, todos);
 	applyPermissionMode(sessionId, permissionMode);
 }

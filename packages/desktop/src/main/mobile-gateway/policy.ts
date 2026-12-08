@@ -172,6 +172,7 @@ export const READONLY_ALLOWED_CHANNELS: ReadonlySet<string> = new Set<string>([
 	channelOf(SessionsContract, "getContextBreakdown"),
 	channelOf(SessionsContract, "getContextSegment"),
 	channelOf(SessionsContract, "getFollowUpMessages"),
+	channelOf(SessionsContract, "getPendingQueue"),
 	channelOf(SessionsContract, "listSlashCommands"),
 	channelOf(SessionsContract, "listSlashCommandsForCwd"),
 	channelOf(SessionsContract, "getLoadedResources"),
@@ -266,6 +267,9 @@ const PERMISSION_SET_MODE_CHANNEL = channelOf(PermissionsContract, "setMode");
 const APP_SAVE_UI_STATE_CHANNEL = channelOf(AppContract, "saveUiState");
 const GET_DECISION_MODEL_SETTINGS_CHANNEL = channelOf(DecisionModelContract, "getDecisionModelSettings");
 const LOCAL_LAYA_PROGRESS_CHANNEL = channelOf(DecisionModelContract, "localLayaProgress");
+const GET_PENDING_QUEUE_CHANNEL = channelOf(SessionsContract, "getPendingQueue");
+const QUEUE_ACTION_CHANNEL = channelOf(SessionsContract, "queueAction");
+const SESSION_EVENT_CHANNEL = channelOf(SessionsContract, "event");
 
 export function isMobileBroadcastBlocked(channel: string): boolean {
 	return BLOCKED_BROADCAST_CHANNELS.has(channel);
@@ -316,8 +320,39 @@ export function assertMobileMethodAllowed(
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
 	typeof v === "object" && v !== null && !Array.isArray(v);
 
+const ABSOLUTE_AT_ATTACHMENT_RE = /@(?:\/[^\s]+|[A-Za-z]:\\[^\s]+)/g;
+
+function sanitizeMobileQueueText(text: string): string {
+	return text.replaceAll(ABSOLUTE_AT_ATTACHMENT_RE, "[attachment]");
+}
+
+function sanitizeMobilePendingItem(raw: unknown): unknown {
+	if (!isPlainObject(raw)) return raw;
+	const item: Record<string, unknown> = {
+		id: raw.id,
+		kind: raw.kind,
+		pendingOrder: raw.pendingOrder,
+		text: typeof raw.text === "string" ? sanitizeMobileQueueText(raw.text) : "",
+		createdAt: raw.createdAt,
+	};
+	if (typeof raw.attachmentCount === "number" && raw.attachmentCount > 0) {
+		item.attachmentCount = raw.attachmentCount;
+	}
+	return item;
+}
+
 /** 纯函数脱敏：避免经手机网关返回宿主机绝对路径（保留渲染所需的其余字段）。 */
 export function redactMobileInvokeResult(channel: string, data: unknown): unknown {
+	if (channel === GET_PENDING_QUEUE_CHANNEL && Array.isArray(data)) {
+		return data.map(sanitizeMobilePendingItem);
+	}
+	if (channel === QUEUE_ACTION_CHANNEL && isPlainObject(data)) {
+		const next: Record<string, unknown> = { ...data };
+		if (Array.isArray(data.pending)) next.pending = data.pending.map(sanitizeMobilePendingItem);
+		if (typeof data.takenBackText === "string")
+			next.takenBackText = sanitizeMobileQueueText(data.takenBackText);
+		return next;
+	}
 	if (channel !== GET_DECISION_MODEL_SETTINGS_CHANNEL || !isPlainObject(data)) return data;
 	const redacted: Record<string, unknown> = { ...data, localModelDir: null };
 	if (isPlainObject(data.localLaya)) {
@@ -328,6 +363,28 @@ export function redactMobileInvokeResult(channel: string, data: unknown): unknow
 
 /** 纯函数脱敏：避免经手机网关广播或 512 重放环泄露宿主机绝对路径。 */
 export function redactMobileBroadcastPayload(channel: string, payload: unknown): unknown {
-	if (channel !== LOCAL_LAYA_PROGRESS_CHANNEL || !isPlainObject(payload)) return payload;
-	return { ...payload, modelDir: null };
+	if (channel === LOCAL_LAYA_PROGRESS_CHANNEL && isPlainObject(payload)) {
+		return { ...payload, modelDir: null };
+	}
+	if (channel === SESSION_EVENT_CHANNEL && isPlainObject(payload) && isPlainObject(payload.event)) {
+		const ev = payload.event;
+		if (ev.type === "queue_update") {
+			return {
+				...payload,
+				event: {
+					...ev,
+					steering: Array.isArray(ev.steering)
+						? ev.steering.map((s) => (typeof s === "string" ? sanitizeMobileQueueText(s) : s))
+						: ev.steering,
+					followUp: Array.isArray(ev.followUp)
+						? ev.followUp.map((s) => (typeof s === "string" ? sanitizeMobileQueueText(s) : s))
+						: ev.followUp,
+					...(Array.isArray(ev.pendingMessages)
+						? { pendingMessages: ev.pendingMessages.map(sanitizeMobilePendingItem) }
+						: {}),
+				},
+			};
+		}
+	}
+	return payload;
 }

@@ -18,7 +18,13 @@ import type { ComposerController } from "./use-composer-controller";
  */
 
 /** 输入框上方的提示区 */
-export function ComposerNotices({ c }: { c: ComposerController }) {
+export function ComposerNotices({
+	c,
+	hideQueueBar = false,
+}: {
+	c: ComposerController;
+	hideQueueBar?: boolean;
+}) {
 	const t = useT();
 	const openSettings = useSettingsStore((s) => s.openWith);
 	const { send, draft } = c;
@@ -31,7 +37,7 @@ export function ComposerNotices({ c }: { c: ComposerController }) {
 					{send.feedback.message}
 				</p>
 			)}
-			{queue.length > 0 && (
+			{!hideQueueBar && queue.length > 0 && (
 				<QueueBar
 					text={queue[0] ?? ""}
 					onRestore={() => void send.handleRestoreQueue(() => c.textareaRef.current?.focus())}
