@@ -4,6 +4,7 @@ import {
 	type PDFDocumentProxy,
 	type PDFPageProxy,
 	type RenderTask,
+	Util,
 } from "pdfjs-dist";
 import PdfWorker from "pdfjs-dist/build/pdf.worker.mjs?worker";
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
@@ -297,4 +298,49 @@ export function useGhostFreePdfPageRender<TExtra>(opts: {
 	}, [pdf, page, scale, fitWidth, canvasRef, renderKey, heightStyle]);
 
 	return { pageSize, extra, rendering };
+}
+
+export interface ExtractedPdfTextSpan {
+	key: string;
+	str: string;
+	left: number;
+	top: number;
+	fontSize: number;
+	height: number;
+	width: number;
+	fontName?: string;
+	isBold: boolean;
+	isItalic: boolean;
+}
+
+/** 从 PDF 页面提取带坐标与字重/斜体元数据的文本 span 列表（供知识库与文献阅读器共用）。 */
+export async function extractPdfTextSpans(
+	pdfPage: PDFPageProxy,
+	viewport: ReturnType<PDFPageProxy["getViewport"]>,
+): Promise<ExtractedPdfTextSpan[]> {
+	const content = await pdfPage.getTextContent();
+	const styles = (content as { styles?: Record<string, { fontFamily?: string }> }).styles ?? {};
+	const spans: ExtractedPdfTextSpan[] = [];
+	content.items.forEach((item, idx) => {
+		if (!("str" in item) || !item.str.trim()) return;
+		const tx = Util.transform(viewport.transform, item.transform);
+		const fontSize = Math.max(8, Math.hypot(tx[2] ?? 0, tx[3] ?? 0));
+		const fontName = "fontName" in item && typeof item.fontName === "string" ? item.fontName : undefined;
+		const family = fontName ? (styles[fontName]?.fontFamily ?? "") : "";
+		const fontMeta = `${fontName ?? ""} ${family}`;
+		const rawHeight = "height" in item && typeof item.height === "number" ? item.height * viewport.scale : 0;
+		spans.push({
+			key: `${idx}:${item.str.slice(0, 12)}`,
+			str: item.str,
+			left: tx[4] ?? 0,
+			top: (tx[5] ?? 0) - fontSize,
+			fontSize,
+			height: Math.max(fontSize, rawHeight),
+			width: Math.max(0, item.width * viewport.scale),
+			fontName,
+			isBold: /bold|black|heavy|demi|semibold|medi/i.test(fontMeta),
+			isItalic: /italic|oblique/i.test(fontMeta),
+		});
+	});
+	return spans;
 }

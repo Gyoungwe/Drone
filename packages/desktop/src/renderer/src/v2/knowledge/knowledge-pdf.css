@@ -222,34 +222,6 @@
 	min-inline-size: 0;
 }
 
-.v2-kn-cat-pill,
-.v2-kn-tag-pill {
-	display: inline-flex;
-	align-items: center;
-	gap: 5px;
-	min-block-size: 24px;
-	padding: 2px 10px;
-	border: 1px solid var(--color-border);
-	border-radius: 999px;
-	background: var(--color-canvas);
-	color: var(--color-ink-2);
-	font: inherit;
-	font-size: 0.72rem;
-	cursor: pointer;
-}
-
-.v2-kn-cat-pill.is-on,
-.v2-kn-tag-pill.is-on {
-	border-color: var(--color-ink);
-	background: var(--color-ink);
-	color: var(--color-on-ink);
-}
-
-.v2-kn-cat-pill.is-on .v2-kn-cat-count {
-	color: inherit;
-	opacity: 0.8;
-}
-
 .v2-kn-dir-group {
 	border-bottom: 1px solid var(--color-border);
 	padding: var(--space-2) 0;

@@ -67,9 +67,21 @@ export function formatErrorMessage(error: unknown, fallback = ""): string {
 	return trimmed || fallback;
 }
 
+/** 提取错误文本并剥离 Electron IPC 包装前缀。 */
+export function formatIpcError(error: unknown, fallback = ""): string {
+	return stripIpcErrorPrefix(formatErrorMessage(error, fallback));
+}
+
 /** 提取路径末段文件名/目录名（兼容 POSIX `/` 与 Windows `\`，自动忽略末尾分隔符）。 */
 export function basenameOf(filePath: string): string {
 	const trimmed = filePath.replace(/[\\/]+$/, "");
 	if (!trimmed) return filePath;
 	return trimmed.split(/[\\/]/).at(-1) || trimmed;
+}
+
+/** 检查系统是否开启「减少动态效果」偏好（SSR / 测试环境安全降级为 false）。 */
+export function prefersReducedMotion(): boolean {
+	return (
+		typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
+	);
 }

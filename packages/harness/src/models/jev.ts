@@ -21,7 +21,7 @@ const DESCRIPTION_LIMIT = 1_000;
 /** D4: the user's sentence is cut to this before it leaves. */
 export const TURN_TEXT_LIMIT = 2_000;
 /** Short follow-up utterances below this length include a bounded previous user intent excerpt. */
-export const SHORT_TURN_CONTEXT_THRESHOLD = 80;
+const SHORT_TURN_CONTEXT_THRESHOLD = 80;
 /** Hard cap for the previous user intent excerpt appended to short follow-ups (no files/memory). */
 export const PREVIOUS_USER_INTENT_LIMIT = 180;
 const NO_DOMAIN = "none";

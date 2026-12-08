@@ -1,5 +1,5 @@
 /** P14 AwaitingInput 角标：macOS / Linux 用 dock 计数，Windows 用任务栏 overlay icon + 闪烁。 */
-export interface BadgeWindow {
+interface BadgeWindow {
 	setOverlayIcon(image: unknown, description: string): void;
 	flashFrame(flag: boolean): void;
 	isFocused(): boolean;

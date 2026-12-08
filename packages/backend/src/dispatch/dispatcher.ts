@@ -94,7 +94,7 @@ const REASONS = {
 } as const;
 
 /** 一次后台工作最长跑这么久（卡住的工作不会一直占着名额）。 */
-export const BACKGROUND_RUN_MAX_MS = 60 * 60 * 1000;
+const BACKGROUND_RUN_MAX_MS = 60 * 60 * 1000;
 
 /**
  * 宿主分派器（唯一一个）：频道消息与例行任务到点都经它。一次触发先在一个事务里落任务行与一条事件，

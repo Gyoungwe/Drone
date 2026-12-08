@@ -259,54 +259,6 @@
 	font-size: 11px;
 }
 
-.v2-host-jobbar-rail {
-	position: relative;
-	height: 2px;
-	flex: 1;
-	overflow: hidden;
-	border-radius: 999px;
-	background: var(--color-border);
-}
-
-.v2-host-jobbar-fill {
-	position: relative;
-	display: block;
-	height: 100%;
-	overflow: hidden;
-	border-radius: 999px;
-	background: var(--color-ink);
-	transition: width 500ms var(--ease-editorial, ease);
-}
-
-.v2-host-jobbar-flow {
-	position: absolute;
-	inset: 0 auto 0 0;
-	width: 56%;
-	background: linear-gradient(
-		90deg,
-		transparent 0%,
-		var(--color-stream-mid) 50%,
-		var(--color-stream-head) 92%,
-		var(--color-stream-core) 100%
-	);
-	animation: v2-host-flow 1.8s var(--ease-editorial, ease) infinite;
-}
-
-@keyframes v2-host-flow {
-	from {
-		transform: translateX(-100%);
-	}
-	to {
-		transform: translateX(260%);
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.v2-host-jobbar-flow {
-		animation: none;
-	}
-}
-
 .v2-host-log {
 	margin: 0 0 var(--space-3);
 	max-height: 240px;

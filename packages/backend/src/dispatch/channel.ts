@@ -9,7 +9,7 @@ import { droneDir } from "../storage/drone-dir";
 const log = createLogger("global-channel");
 
 /** 全局频道根：程序数据目录（agentDir，开发版与正式版各一份）下，不在任何项目里。 */
-export const GLOBAL_CHANNEL_DIR = "channel";
+const GLOBAL_CHANNEL_DIR = "channel";
 export const globalChannelRoot = (agentDir: string) => join(droneDir(agentDir), GLOBAL_CHANNEL_DIR);
 
 /** 频道里的一条消息（`## 时间 · 来源` 标题 + 正文 + `---`，与项目频道同一格式）。 */

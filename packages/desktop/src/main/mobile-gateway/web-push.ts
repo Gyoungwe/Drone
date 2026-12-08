@@ -21,7 +21,7 @@ const MAX_SUBSCRIPTIONS_PER_DEVICE = 4;
 const PUSH_TTL_SECONDS = 300;
 const PUSH_FETCH_TIMEOUT_MS = 10_000;
 
-export interface StoredPushSubscription {
+interface StoredPushSubscription {
 	deviceId: string;
 	endpoint: string;
 	keys: {
@@ -43,7 +43,7 @@ interface PersistedWebPushState {
 	subscriptions: StoredPushSubscription[];
 }
 
-export interface SendPushSummary {
+interface SendPushSummary {
 	sent: number;
 	failed: number;
 	removed: number;

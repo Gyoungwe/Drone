@@ -15,7 +15,7 @@ import type {
  * pi 内置斜杠命令表（桌面端只保留有实际用途的；TUI 专属/已有 UI 等价物的不列出）。
  * 注：模板/skill/扩展命令不由这里列出，SDK prompt() 原生处理。
  */
-export const BUILTIN_SLASH_COMMANDS: SlashCommandInfo[] = [
+const BUILTIN_SLASH_COMMANDS: SlashCommandInfo[] = [
 	{
 		name: "compact",
 		description: "Compress session context",

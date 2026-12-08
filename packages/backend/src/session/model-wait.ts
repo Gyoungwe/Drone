@@ -1,7 +1,7 @@
 import { type ModelWaitEvent, type SessionEvent, sanitizeProviderError } from "@drone/shared";
 
-export const MODEL_WAIT_WARNING_MS = 60_000;
-export const MODEL_WAIT_TIMEOUT_MS = 300_000;
+const MODEL_WAIT_WARNING_MS = 60_000;
+const MODEL_WAIT_TIMEOUT_MS = 300_000;
 
 interface Waiting {
 	lastActivityAt: number;

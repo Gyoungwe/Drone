@@ -5,7 +5,7 @@ import type { EvapClass, EvapConfig, EvapImageBlock, EvapTextBlock } from "./typ
 /** 「[输出已淘汰：…]」类标记行 token */
 export const MARKER_TOKENS = 30;
 /** external 类 stub 标记 token */
-export const EXTERNAL_MARKER_TOKENS = 40;
+const EXTERNAL_MARKER_TOKENS = 40;
 /** 用户贴的代码块折叠字节门槛 */
 export const FOLD_BLOCK_MIN_BYTES = 512;
 /** 用户代码块折叠保留头行数 */
@@ -20,7 +20,7 @@ export function sha12(text: string): string {
 	return createHash("sha256").update(text).digest("hex").slice(0, 12);
 }
 
-export function headTailTokens(lines: string[], head: number, tail: number): number {
+function headTailTokens(lines: string[], head: number, tail: number): number {
 	if (lines.length <= head + tail + 2) return -1;
 	return (
 		estTokens(lines.slice(0, head).join("\n")) + estTokens(lines.slice(-tail).join("\n")) + MARKER_TOKENS

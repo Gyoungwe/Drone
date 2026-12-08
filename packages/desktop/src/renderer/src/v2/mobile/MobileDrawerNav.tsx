@@ -14,7 +14,8 @@ import { useT } from "../../i18n";
 import { useItemsStore } from "../../stores/items";
 import { useKnowledgeStore } from "../../stores/knowledge";
 import { type AppView, useUiStore } from "../../stores/ui";
-import { CountBadge } from "../primitives";
+import { CountBadge, StatusChip } from "../primitives";
+import { useMobileLinkPrefs } from "../settings/mobile-link-prefs";
 import { type MobileTab, useMobileNavStore } from "./use-mobile-layout";
 
 interface DrawerEntry {
@@ -120,11 +121,19 @@ export function DrawerNavEntries({ onClose }: { onClose: () => void }) {
 	const view = useUiStore((s) => s.view);
 	const tab = useMobileNavStore((s) => s.tab);
 	const needsYouCount = useItemsStore((s) => s.needsYouCount);
+	const readonly = useMobileLinkPrefs((s) => s.accessMode === "readonly");
 	const entries = buildDrawerEntries(t, tab, view, needsYouCount);
 
 	return (
-		<nav className="v2-m-drawer-nav" aria-label={t("mobileV2.drawer.entriesGroup")}>
-			<div className="v2-m-drawer-sec-title">{t("mobileV2.drawer.entriesGroup")}</div>
+		<nav
+			className="v2-m-drawer-nav"
+			aria-label={t("mobileV2.drawer.entriesGroup")}
+			data-readonly={readonly ? "true" : undefined}
+		>
+			<div className="v2-m-drawer-sec-title">
+				<span>{t("mobileV2.drawer.entriesGroup")}</span>
+				{readonly && <StatusChip tone="warn">{t("mobileV2.topBar.modeReadonly")}</StatusChip>}
+			</div>
 			{entries.map((entry) => (
 				<button
 					key={entry.id}

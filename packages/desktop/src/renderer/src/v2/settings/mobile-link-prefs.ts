@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { readStorageString, writeStorageJson } from "../../lib/storage";
 
 export type MobileAccessMode = "collaborate" | "readonly";
 
@@ -74,22 +75,11 @@ export function parseMobileLinkPrefs(raw: string | null): MobileLinkPrefs {
 }
 
 function readStoredPrefs(): MobileLinkPrefs {
-	try {
-		if (typeof localStorage === "undefined") return DEFAULT_MOBILE_LINK_PREFS;
-		return parseMobileLinkPrefs(localStorage.getItem(MOBILE_LINK_STORAGE_KEY));
-	} catch {
-		return DEFAULT_MOBILE_LINK_PREFS;
-	}
+	return parseMobileLinkPrefs(readStorageString(MOBILE_LINK_STORAGE_KEY));
 }
 
 function writeStoredPrefs(prefs: MobileLinkPrefs): void {
-	try {
-		if (typeof localStorage !== "undefined") {
-			localStorage.setItem(MOBILE_LINK_STORAGE_KEY, JSON.stringify(prefs));
-		}
-	} catch {
-		// 隐私模式或存储配额受限时忽略持久化
-	}
+	writeStorageJson(MOBILE_LINK_STORAGE_KEY, prefs);
 }
 
 /** 使用 CSPRNG + 拒绝采样生成无偏 6 位纯数字一次性配对码（如 482915），仅作本地预览演示。 */

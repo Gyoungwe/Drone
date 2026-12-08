@@ -6,7 +6,6 @@ import type {
 	LoginEventPayload,
 	McpStatus,
 	PermissionMode,
-	PermissionRequest,
 	ProjectTrustState,
 	SessionEvent,
 	SessionMessage,
@@ -54,7 +53,6 @@ export interface SessionServicePort extends Omit<SessionsApi, "replySubagentSupe
 	setChannelWatchEnabled(enabled: boolean): void;
 	peekSessionMessages(sessionId: string): Promise<SessionMessage[] | null>;
 	listActiveSessionRuntime(): Array<{ sessionId: string; streaming: boolean; compacting: boolean }>;
-	getPendingPermissionRequests(): PermissionRequest[];
 	checkSessionWritable(sessionId: string): "ok" | "not_found" | "read_only";
 	/** Reload idle sessions' resource loaders after user-level skills or MCP config changes. */
 	reloadMcpSessions?(cwd?: string): Promise<void>;

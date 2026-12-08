@@ -1,5 +1,6 @@
 import { type KeyboardEvent, type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
 import { create } from "zustand";
+import { readStorageString, writeStorageJson, writeStorageString } from "../lib/storage";
 
 /** V2 侧栏的本地偏好：项目排序、项目显示名、从列表移除的项目。只存本机，不改磁盘上的文件夹。 */
 export type ProjectSort = "recent" | "name" | "count";
@@ -39,26 +40,16 @@ export function clampSidebarWidth(width: number, viewportWidth?: number): number
 }
 
 export function readInitialSidebarWidth(): number {
-	try {
-		const raw = typeof localStorage !== "undefined" ? localStorage.getItem(SIDEBAR_WIDTH_KEY) : null;
-		if (raw !== null) {
-			const parsed = Number(raw);
-			if (Number.isFinite(parsed) && parsed > 0) return clampSidebarWidth(parsed);
-		}
-	} catch {
-		// 存储不可用：使用默认宽度
+	const raw = readStorageString(SIDEBAR_WIDTH_KEY);
+	if (raw !== null) {
+		const parsed = Number(raw);
+		if (Number.isFinite(parsed) && parsed > 0) return clampSidebarWidth(parsed);
 	}
 	return DEFAULT_SIDEBAR_WIDTH;
 }
 
 export function writeSidebarWidth(width: number): void {
-	try {
-		if (typeof localStorage !== "undefined") {
-			localStorage.setItem(SIDEBAR_WIDTH_KEY, String(clampSidebarWidth(width)));
-		}
-	} catch {
-		// 存储不可用：只在本次会话生效
-	}
+	writeStorageString(SIDEBAR_WIDTH_KEY, String(clampSidebarWidth(width)));
 }
 
 function releaseCaptureSafely(el: HTMLDivElement | null, pointerId: number): void {
@@ -223,25 +214,15 @@ export function useHorizontalResize(opts: {
 
 /** 读取 V2 左侧栏初始折叠态：未显式写入时，>=1100px 默认展开，忽略旧键 drone.sidebar.collapsed=1。 */
 export function readInitialSidebarCollapsed(viewportWidth?: number): boolean {
-	try {
-		const saved = typeof localStorage !== "undefined" ? localStorage.getItem(SIDEBAR_COLLAPSE_KEY) : null;
-		if (saved === "1") return true;
-		if (saved === "0") return false;
-	} catch {
-		// 存储不可用：按视口宽度回退
-	}
+	const saved = readStorageString(SIDEBAR_COLLAPSE_KEY);
+	if (saved === "1") return true;
+	if (saved === "0") return false;
 	const width = viewportWidth ?? (typeof window !== "undefined" ? window.innerWidth : 0);
 	return width > 0 && width < SIDEBAR_WIDE_BREAKPOINT;
 }
 
 export function writeSidebarCollapsed(collapsed: boolean): void {
-	try {
-		if (typeof localStorage !== "undefined") {
-			localStorage.setItem(SIDEBAR_COLLAPSE_KEY, collapsed ? "1" : "0");
-		}
-	} catch {
-		// 存储不可用：只在本次会话生效
-	}
+	writeStorageString(SIDEBAR_COLLAPSE_KEY, collapsed ? "1" : "0");
 }
 
 function stringRecord<V>(value: unknown, keep: (v: unknown) => v is V): Record<string, V> {
@@ -268,12 +249,7 @@ export function parseSidebarPrefs(raw: string | null): SidebarPrefs {
 }
 
 function load(): SidebarPrefs {
-	try {
-		return parseSidebarPrefs(localStorage.getItem(KEY));
-	} catch {
-		// localStorage 不可用（隐私模式等）：只在本次运行生效
-		return DEFAULT_SIDEBAR_PREFS;
-	}
+	return parseSidebarPrefs(readStorageString(KEY));
 }
 
 interface SidebarPrefsStore extends SidebarPrefs {
@@ -287,11 +263,7 @@ export const useSidebarPrefs = create<SidebarPrefsStore>((set, get) => {
 	const save = (next: Partial<SidebarPrefs>) => {
 		set(next);
 		const { sort, aliases, hidden } = get();
-		try {
-			localStorage.setItem(KEY, JSON.stringify({ sort, aliases, hidden }));
-		} catch {
-			// 存储不可用：只在本次运行生效
-		}
+		writeStorageJson(KEY, { sort, aliases, hidden });
 	};
 	return {
 		...load(),
@@ -308,20 +280,12 @@ export const useSidebarPrefs = create<SidebarPrefsStore>((set, get) => {
 
 /** 按 storageKey 读写内分栏宽度（ResizableRail 用）；存储不可用或值无效时回到默认宽度。 */
 export function readRailWidth(key: string, fallback: number, clamp: (width: number) => number): number {
-	try {
-		const raw = typeof localStorage !== "undefined" ? localStorage.getItem(key) : null;
-		const parsed = raw === null ? Number.NaN : Number(raw);
-		if (Number.isFinite(parsed) && parsed > 0) return clamp(parsed);
-	} catch {
-		// 存储不可用：使用默认宽度
-	}
+	const raw = readStorageString(key);
+	const parsed = raw === null ? Number.NaN : Number(raw);
+	if (Number.isFinite(parsed) && parsed > 0) return clamp(parsed);
 	return clamp(fallback);
 }
 
 export function writeRailWidth(key: string, width: number): void {
-	try {
-		if (typeof localStorage !== "undefined") localStorage.setItem(key, String(width));
-	} catch {
-		// 存储不可用：只在本次会话生效
-	}
+	writeStorageString(key, String(width));
 }

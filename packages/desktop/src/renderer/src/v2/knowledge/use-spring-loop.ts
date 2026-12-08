@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { prefersReducedMotion } from "../../lib/format";
 import { edgeGeom, nodeTone, quadPoint, zoomCamera } from "./geometry";
 import { ensureStates, stepNode } from "./physics";
 import { type GraphPhysics, placeNode, spawnRipple, syncEdges } from "./use-graph-physics";
@@ -8,12 +9,6 @@ import { type GraphPhysics, placeNode, spawnRipple, syncEdges } from "./use-grap
 interface Clock {
 	t: number;
 	pulse: number;
-}
-
-function prefersReducedMotion(): boolean {
-	return (
-		typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches
-	);
 }
 
 /** 弹簧推进：被拖动的节点不动，相连节点受牵引；其余朝目标回弹并微漂浮。 */

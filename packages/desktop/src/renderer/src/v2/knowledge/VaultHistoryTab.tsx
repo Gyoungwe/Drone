@@ -2,12 +2,10 @@ import type { KnowledgeReviewHistoryItemView, KnowledgeTidyHistoryItemView } fro
 import { useCallback, useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
-import { stripIpcErrorPrefix } from "../../lib/format";
+import { formatIpcError as errMsg } from "../../lib/format";
 import { pushToast } from "../../stores/toasts";
 import { V2Button } from "../primitives";
 import { StatusChip, StreamBar } from "../settings/parts";
-
-const errMsg = (e: unknown) => stripIpcErrorPrefix(e instanceof Error ? e.message : String(e));
 
 type HistoryEntry =
 	| { kind: "tidy" | "mode-b"; id: string; time: number; count: number; reverted: boolean }

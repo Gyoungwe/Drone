@@ -2,6 +2,7 @@ import type { ProviderInfo, ProviderModelInfo } from "@drone/shared";
 import { type KeyboardEvent, useId, useMemo, useState } from "react";
 import { getPi } from "../../api";
 import { useT } from "../../i18n";
+import { formatErrorMessage as errorText } from "../../lib/format";
 import { useSettingsStore } from "../../stores/settings";
 import { Segmented, V2Button } from "../primitives";
 import {
@@ -32,7 +33,6 @@ const FILTER_KEYS = {
 	usage: "settings.v2.modelPicker.filterUsage",
 } as const satisfies Record<ModelFilter, string>;
 
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const swallowEnter = (event: KeyboardEvent<HTMLInputElement>) => {
 	if (event.key === "Enter") event.preventDefault();
 };

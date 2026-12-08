@@ -255,7 +255,7 @@ function nearestExistingDir(targetPath) {
 	return current;
 }
 
-function tryResolveGitContext(dir) {
+export function tryResolveGitContext(dir) {
 	const base = canonicalizeNearest(dir);
 	if (!existsSync(base)) return null;
 	const gitOpts = { cwd: base, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] };

@@ -1,14 +1,23 @@
 import type { BotSummary, P5BackgroundStatus } from "@drone/shared";
 import { useEffect, useState } from "react";
 import { getPi } from "../../api";
-import { routineWorkspaces } from "../../components/schedule/BackgroundNotice";
 import { useT } from "../../i18n";
 import { initDailyDir } from "../../lib/daily";
+import { basenameOf as baseName } from "../../lib/format";
 import { InlineBanner, V2Button } from "../primitives";
 
 type SwitchState = { status: P5BackgroundStatus } | { error: string };
 
-const baseName = (path: string) => path.split(/[\\/]/u).findLast(Boolean) ?? path;
+/**
+ * 定期任务在哪些工作区里做：没写项目的在日常空间（发给 bot 的消息也在那里），写了项目的在各自项目。
+ * 后台任务开关按工作区存，所以日常空间那份总要看。
+ */
+export function routineWorkspaces(bots: readonly BotSummary[], dailyDir: string): string[] {
+	const projects = bots.flatMap((bot) =>
+		bot.schedule.filter((entry) => entry.enabled && entry.project).map((entry) => entry.project ?? ""),
+	);
+	return [dailyDir, ...new Set(projects.filter((project) => project && project !== dailyDir))];
+}
 
 function useSwitches(bots: readonly BotSummary[]) {
 	const [daily, setDaily] = useState<string | null>(null);

@@ -1,13 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { JsonStore, JsonStoreCorruptedError } from "../json-store";
+import { isPlainObject } from "./json-record";
 
 const MODEL_REF_RE = /^[^/\s]+\/\S+$/;
 const NON_OBJECT_ERROR = "Refusing to overwrite non-object settings.json";
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
 
 function parseSettingsObject(raw: string): Record<string, unknown> {
 	const parsed: unknown = JSON.parse(raw.replace(/^\uFEFF/u, ""));

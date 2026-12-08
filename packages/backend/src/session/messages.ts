@@ -147,7 +147,7 @@ export function resolveForkEntryId(
 export type RawMessageProjector = (messages: RawMessage[]) => RawMessage[];
 
 /** 只读解析当前分支，不走可能迁移写盘的 SessionManager.open。 */
-export function readRawMessagesFromContent(content: string): RawMessage[] {
+function readRawMessagesFromContent(content: string): RawMessage[] {
 	const entries = parseSessionEntries(content);
 	const byId = new Map<string, (typeof entries)[number]>();
 	for (const entry of entries) {

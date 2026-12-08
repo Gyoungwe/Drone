@@ -15,7 +15,6 @@ export const zhComposer = {
 	compacting: "正在压缩上下文，完成后再发送",
 	stop: "停止",
 	send: "发送",
-	modelDefault: "选择模型",
 	noModelSelected: "未选择模型",
 	noModelPopoverTitle: "尚未配置可用模型",
 	noModelPopoverBody: "当前没有可用的模型服务，请先在设置中配置提供商或登录账号。",

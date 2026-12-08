@@ -1,4 +1,5 @@
 import { type RefObject, useCallback, useEffect, useState } from "react";
+import { readStorageJson, writeStorageJson } from "../../lib/storage";
 import type { ReaderHighlight } from "./types";
 
 /**
@@ -33,23 +34,15 @@ export function clampFloatingLeft(
 	return Math.min(Math.max(minLeft, rawLeft), maxLeft);
 }
 
+const isHighlightRecord = (v: unknown): v is Record<string, ReaderHighlight[]> =>
+	Boolean(v && typeof v === "object" && !Array.isArray(v));
+
 export function readStoredHighlights(): Record<string, ReaderHighlight[]> {
-	try {
-		const raw = localStorage.getItem(STORAGE_KEY);
-		if (!raw) return {};
-		const parsed: unknown = JSON.parse(raw);
-		return parsed && typeof parsed === "object" ? (parsed as Record<string, ReaderHighlight[]>) : {};
-	} catch {
-		return {};
-	}
+	return readStorageJson(STORAGE_KEY, isHighlightRecord, {});
 }
 
 export function writeStoredHighlights(map: Record<string, ReaderHighlight[]>): void {
-	try {
-		localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
-	} catch {
-		// quota or private mode
-	}
+	writeStorageJson(STORAGE_KEY, map);
 }
 
 function collectTextNodes(root: HTMLElement): Text[] {

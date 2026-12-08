@@ -2,12 +2,11 @@ import type { BotSummary, WaitRecord } from "@drone/shared";
 import { useState } from "react";
 import { StaticMarkdown } from "../../components/StaticMarkdown";
 import { useT } from "../../i18n";
+import { basenameOf as baseName } from "../../lib/format";
 import { MetaTag, V2Button } from "../primitives";
 import { BotMark } from "./ScheduleParts";
 import { shortWhen, waitDeadlineMs } from "./schedule-model";
 import "./wait-card.css";
-
-const baseName = (path: string) => path.split(/[\\/]/u).findLast(Boolean) ?? path;
 
 const TITLE_PREFIX_RE = /^(?:【[^】]{1,20}】|\[[^\]]{1,20}\]|#+\s*|\d+[.)、]\s*)+/u;
 const BOILERPLATE_PREFIX_RE = /^(?:执行(?:昨天|今天|之前)?排定的任务[：:]\s*|定时任务[：:]\s*)/u;

@@ -168,7 +168,6 @@ describe("DurableInbox preflight rollback", () => {
 			modelWait: { cleanup: vi.fn() } as never,
 			eventRates: { prune: vi.fn(), snapshot: vi.fn(() => new Map()) } as never,
 			registry: new SessionRegistry(),
-			approvals: { listPending: () => [] } as never,
 			contextInjections: {} as never,
 			getModelRuntime: vi.fn() as never,
 			requireSession: () => ({ session, cwd: dir, unsubscribe: vi.fn() }),

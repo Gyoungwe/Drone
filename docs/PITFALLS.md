@@ -1,6 +1,6 @@
 # Drone 踩坑记录（当前高频索引）
 
-> **说明**：原 122 KiB 历史记录已按主题与时期拆分为 `docs/pitfalls/` 分卷（每卷 ≤ 12 KiB），本文件仅保留当前 `v0.37.0` / `Pi SDK 1.8.0` 周期内高频有效的条目与分卷索引。新踩坑条目如使本文件接近 12 KiB，请将过期条目归档至最新分卷。
+> **说明**：原 122 KiB 历史记录已按主题与时期拆分为 `docs/pitfalls/` 分卷（每卷 ≤ 12 KiB），本文件仅保留当前 `v0.39.0` / `Pi SDK 1.8.0` 周期内高频有效的条目与分卷索引。新踩坑条目如使本文件接近 12 KiB，请将过期条目归档至最新分卷。
 
 ## 历史分卷索引
 
@@ -19,6 +19,12 @@
 | [11-archive-part-8.md](pitfalls/11-archive-part-8.md) | （按时期分卷 #8） | 6 条 |
 
 ---
+
+## 2026-12-08 · Electron 45.6.1 / Local Laya / 隐藏 PDF 渲染窗口隔离
+
+- **Electron 45.6.1（Chromium 156）**：前端原生特性基线以 `.mwgrc`（`limited` + `allowVolatileFeatures`）为准；升级后注意保持 `modern-web-guidance` 钩子提示与原生 `<dialog closedby>` / Top Layer 语义一致，不引入旧内核 polyfill。
+- **Local Laya（`laya-local`）**：本地决策模型在独立子进程 `laya-local-worker.mjs` 运行；打包态须通过 `electron-builder.yml` 的 `extraResources` 将 `@huggingface/tokenizers` 与 `laya-worker/` 随包分发（ORT tarball 不自带 tokenizer），且未安装/未就绪时必须 fail-open 返回 `local-not-installed` 退回主链，不阻塞对话。
+- **隐藏 PDF 渲染窗口隔离（`pdf-render-bridge.ts`）**：`pi-research:render-pdf-pages` 须使用 `show: false`、`nodeIntegration: false`、`contextIsolation: true`、`sandbox: true` 的专用隐藏窗口及独立受限会话渲染本地 PDF，严禁复用主窗口或开放外部网络访问，渲染完成后及时释放句柄。
 
 ## 2026-12-02 · 无归属的系统对话框会卡住整个主进程；授权放宿主独立窗
 

@@ -3,12 +3,11 @@ import { scheduleRhythm } from "../../components/bots/bot-format";
 import { StaticMarkdown } from "../../components/StaticMarkdown";
 import { Switch } from "../../components/ui/Switch";
 import { useT } from "../../i18n";
+import { basenameOf as baseName } from "../../lib/format";
 import { MetaTag, V2Button } from "../primitives";
 import { BotMark, StatusTag } from "./ScheduleParts";
 import { type HistoryRow, type ScheduleItem, shortWhen } from "./schedule-model";
 import { extractWaitTitle } from "./WaitEventCard";
-
-const baseName = (path: string) => path.split(/[\\/]/u).findLast(Boolean) ?? path;
 
 export interface RowEnv {
 	now: number;

@@ -16,7 +16,7 @@ import {
 	pythonPackagesCommand,
 } from "@drone/shared";
 
-export type ProbeExec = (command: string, args: string[]) => Promise<string | null>;
+type ProbeExec = (command: string, args: string[]) => Promise<string | null>;
 
 export interface HostEnvDeps {
 	platform: string;
@@ -31,7 +31,7 @@ export interface HostEnvDeps {
 }
 
 /** 固定命令、只读、5s 超时；失败返回 null（工具未安装不是错误）。 */
-export const defaultExec: ProbeExec = (command, args) =>
+const defaultExec: ProbeExec = (command, args) =>
 	new Promise((resolve) => {
 		execFile(
 			command,
@@ -124,7 +124,7 @@ export async function probeHostEnvironment(deps: HostEnvDeps): Promise<HostEnvir
 
 const SAFE_ENV_NAME = /^[a-z0-9][a-z0-9._-]{0,47}$/;
 
-export async function listIsolatedDroneEnvs(homeDir: string): Promise<string[]> {
+async function listIsolatedDroneEnvs(homeDir: string): Promise<string[]> {
 	try {
 		const entries = await readdir(join(homeDir, ".drone", "envs"), { withFileTypes: true });
 		return entries

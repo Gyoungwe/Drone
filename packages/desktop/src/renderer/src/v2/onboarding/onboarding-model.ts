@@ -1,5 +1,6 @@
 import type { ComputeHost, HostToolVersion, ProviderInfo, ProviderTestResult } from "@drone/shared";
 import { create } from "zustand";
+import { readStorageString, writeStorageString } from "../../lib/storage";
 
 export const ONBOARDING_DONE_KEY = "drone.v2.onboarding.done";
 export const ONBOARDING_VERSION = "1";
@@ -83,23 +84,11 @@ export function formatRamGb(bytes: number): string {
 }
 
 export function isOnboardingDone(): boolean {
-	try {
-		return (
-			typeof localStorage !== "undefined" && localStorage.getItem(ONBOARDING_DONE_KEY) === ONBOARDING_VERSION
-		);
-	} catch {
-		return false;
-	}
+	return readStorageString(ONBOARDING_DONE_KEY) === ONBOARDING_VERSION;
 }
 
 export function markOnboardingDone(): void {
-	try {
-		if (typeof localStorage !== "undefined") {
-			localStorage.setItem(ONBOARDING_DONE_KEY, ONBOARDING_VERSION);
-		}
-	} catch {
-		// 存储不可用时仅在本次会话关闭引导
-	}
+	writeStorageString(ONBOARDING_DONE_KEY, ONBOARDING_VERSION);
 }
 
 export function hasOnboardingHostApi(): boolean {

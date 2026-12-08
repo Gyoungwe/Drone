@@ -102,7 +102,7 @@
 	align-items: center;
 	justify-content: center;
 	border: 1px solid transparent;
-	border-radius: 6px;
+	border-radius: var(--radius-md);
 	background: transparent;
 	color: var(--color-ink-dim);
 	cursor: pointer;

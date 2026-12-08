@@ -1,6 +1,7 @@
-import { type PDFDocumentProxy, type PDFPageProxy, Util } from "pdfjs-dist";
+import type { PDFDocumentProxy } from "pdfjs-dist";
 import { type RefObject, useEffect, useState } from "react";
 import {
+	extractPdfTextSpans,
 	normalizePdfPage,
 	useGhostFreePdfPageRender,
 	usePdfFileDocument,
@@ -17,28 +18,6 @@ export interface PdfTextSpan {
 }
 
 const EMPTY_SPANS: PdfTextSpan[] = [];
-
-async function extractTextSpans(
-	pdfPage: PDFPageProxy,
-	viewport: ReturnType<PDFPageProxy["getViewport"]>,
-): Promise<PdfTextSpan[]> {
-	const content = await pdfPage.getTextContent();
-	const spans: PdfTextSpan[] = [];
-	content.items.forEach((item, idx) => {
-		if (!("str" in item) || !item.str.trim()) return;
-		const tx = Util.transform(viewport.transform, item.transform);
-		const fontSize = Math.max(8, Math.hypot(tx[2] ?? 0, tx[3] ?? 0));
-		spans.push({
-			key: `${idx}:${item.str.slice(0, 12)}`,
-			str: item.str,
-			left: tx[4] ?? 0,
-			top: (tx[5] ?? 0) - fontSize,
-			fontSize,
-			width: Math.max(0, item.width * viewport.scale),
-		});
-	});
-	return spans;
-}
 
 export function usePdfPageRender(opts: {
 	pdf: PDFDocumentProxy | null;
@@ -58,7 +37,7 @@ export function usePdfPageRender(opts: {
 	} = useGhostFreePdfPageRender({
 		...opts,
 		initialExtra: EMPTY_SPANS,
-		extractExtra: (pdfPage, viewport) => extractTextSpans(pdfPage, viewport),
+		extractExtra: (pdfPage, viewport) => extractPdfTextSpans(pdfPage, viewport),
 	});
 	return { pageSize, spans, rendering };
 }

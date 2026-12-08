@@ -311,9 +311,6 @@
 .approval-exit {
 	animation: approval-exit 0.15s ease-in forwards;
 }
-.approval-composer-enter {
-	animation: approval-enter 0.18s ease-out;
-}
 @keyframes approval-enter {
 	from {
 		transform: translateY(10px) scale(0.99);
@@ -336,8 +333,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
 	.approval-enter,
-	.approval-exit,
-	.approval-composer-enter {
+	.approval-exit {
 		animation: none;
 	}
 }
@@ -377,43 +373,6 @@
 @media (prefers-reduced-motion: reduce) {
 	.selection-pop {
 		animation: none;
-	}
-}
-
-/* todo 完成对勾描边绘制：仅新挂载的行触发（React 复用 DOM 节点不会重放动画） */
-.todo-check-path {
-	stroke-dasharray: 16;
-	stroke-dashoffset: 16;
-	animation: todo-check-draw 0.45s cubic-bezier(0.65, 0, 0.35, 1) 0.05s forwards;
-}
-@keyframes todo-check-draw {
-	to {
-		stroke-dashoffset: 0;
-	}
-}
-
-@media (prefers-reduced-motion: reduce) {
-	.todo-check-path {
-		animation: none;
-		stroke-dashoffset: 0;
-	}
-	.meta-dot-running {
-		animation: none;
-	}
-}
-
-/* 工作中折叠组圆点行：运行中工具 = 空心呼吸点（done 实心 ink / error 灰用 Tailwind 类，见 MetaGroup） */
-.meta-dot-running {
-	border: 1px solid var(--color-ink-dim);
-	animation: meta-dot-breathe 1.6s ease-in-out infinite;
-}
-@keyframes meta-dot-breathe {
-	0%,
-	100% {
-		opacity: 1;
-	}
-	50% {
-		opacity: 0.35;
 	}
 }
 
@@ -527,51 +486,6 @@ code {
 }
 .chat-scrollbar::-webkit-scrollbar-thumb {
 	border-radius: 3px;
-}
-
-/* Working 文字高亮扫过（codex 风格）：光带只扫文字本身，背景不变（background-clip: text）。
-   光带为平滑对称单峰渐变（边缘 = currentColor 本色，图宽 200%）：行程端点 200% / -100% 处
-   渐变图恰好完全滑出视口两侧——动画精确走 200% → -100% 且 linear，循环无缝无重置卡顿。
-   渐变形状与 MetaGroup.tsx 的 bandGradient 保持一致（改则两边同步）。 */
-.shimmer-sweep {
-	background-image: linear-gradient(
-		90deg,
-		currentColor 0%,
-		color-mix(in srgb, currentColor 75%, var(--shimmer-highlight)) 28%,
-		color-mix(in srgb, currentColor 30%, var(--shimmer-highlight)) 46%,
-		color-mix(in srgb, var(--shimmer-highlight) 90%, currentColor) 50%,
-		color-mix(in srgb, currentColor 30%, var(--shimmer-highlight)) 54%,
-		color-mix(in srgb, currentColor 75%, var(--shimmer-highlight)) 72%,
-		currentColor 100%
-	);
-	background-size: 200% 100%;
-	background-position: 200% 0;
-	-webkit-background-clip: text;
-	background-clip: text;
-	-webkit-text-fill-color: transparent;
-	animation: shimmer-sweep 3.6s linear infinite;
-}
-@keyframes shimmer-sweep {
-	from {
-		background-position: 200% 0;
-	}
-	to {
-		background-position: -100% 0;
-	}
-}
-/* 扫光目标常态兜底：实心 currentColor 渐变 + text clip，渲染效果与普通文字一致；
-   让扫光元素始终走同一条渲染路径（clip:text + 透明填充），rAF 扫光只重写 backgroundImage
-  （光带位置烘焙在渐变 px 色标里，背景恒铺满元素）——挂载/卸载/清理的瞬间无纯色闪帧。 */
-.sweep-target {
-	background-image: linear-gradient(90deg, currentColor, currentColor);
-	-webkit-background-clip: text;
-	background-clip: text;
-	-webkit-text-fill-color: transparent;
-}
-@media (prefers-reduced-motion: reduce) {
-	.shimmer-sweep {
-		animation: none;
-	}
 }
 
 /* markstream-react 视觉覆写：组件样式均为 :where() 零优先级，此处规则必覆盖；对齐原 react-markdown 设计 */
@@ -862,17 +776,6 @@ code {
 
 @media (max-width: 820px) {
 	.workbench-nav {
-		display: none;
-	}
-	.sunburst-stage-grid {
-		grid-template-columns: repeat(4, minmax(0, 1fr));
-		gap: var(--space-1);
-		padding-inline: var(--space-2);
-	}
-	.sunburst-stage {
-		padding: 7px;
-	}
-	.sunburst-stage span:last-child {
 		display: none;
 	}
 }
@@ -1439,9 +1342,6 @@ code {
 @media (prefers-reduced-motion: reduce) {
 	.drone-switch,
 	.drone-dropdown__trigger,
-	.settings-dialog-shell input,
-	.settings-dialog-shell textarea,
-	.settings-dialog-shell select,
 	.project-page input,
 	.drone-composer textarea {
 		transition: none;

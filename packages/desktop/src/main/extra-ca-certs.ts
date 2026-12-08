@@ -51,7 +51,7 @@ function readBounded(path: string): Buffer {
 }
 
 /** 读取并校验证书文件：绝对路径、普通文件、不超过上限、至少一张且每张都能解析的 PEM 证书 */
-export function readExtraCaCertificates(path: string): string[] {
+function readExtraCaCertificates(path: string): string[] {
 	if (!isAbsolute(path)) throw new Error("不是绝对路径");
 	// 先 stat 再打开：直接指向 FIFO/设备/目录时不打开它
 	assertRegularWithinLimit(statSync(path));

@@ -152,7 +152,7 @@ function loadAntigravityAcpModules(): Promise<LoadedAcpModules> {
 }
 
 /** Ensure the verified standalone `agy_acp_server.par` runtime is installed and ready. */
-export async function ensureAntigravityAcpReady(onProgress?: (message: string) => void): Promise<void> {
+async function ensureAntigravityAcpReady(onProgress?: (message: string) => void): Promise<void> {
 	const { ensureAntigravityAcpReady: ensureReady } = await loadAntigravityAcpModules();
 	await ensureReady(onProgress);
 }
@@ -328,7 +328,7 @@ export function createAntigravityAcpExtensionFactory(
 }
 
 /** Remove profile-scoped Antigravity ACP credentials on logout. */
-export async function clearAntigravityAcpProfileCredentials(agentDir = getAgentDir()): Promise<void> {
+async function clearAntigravityAcpProfileCredentials(agentDir = getAgentDir()): Promise<void> {
 	// Close live subprocesses first so they cannot recreate token files or hold locks on Windows.
 	await closeActiveAntigravityConnections();
 	await Promise.all([

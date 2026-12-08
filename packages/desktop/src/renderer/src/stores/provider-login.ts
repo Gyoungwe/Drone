@@ -5,7 +5,7 @@ import { useSessionsStore } from "./sessions";
 import { useSettingsStore } from "./settings";
 
 /** 交互登录（OAuth / api_key，如 Google Vertex）流程的 UI 状态机；事件来自 backend LoginService 桥接 */
-export interface LoginFlowState {
+interface LoginFlowState {
 	/** renderer 生成的流程 id（事件归属/应答/取消关联） */
 	loginId: string;
 	providerId: string;

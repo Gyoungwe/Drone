@@ -19,7 +19,6 @@ import type {
 import type { Model } from "@earendil-works/pi-ai";
 import { BotHostRuntime } from "./bots/host-runtime";
 import { createDecisionPoint, type DecisionPoint } from "./decisions/decision-point";
-import { createDecisionLandings, type DecisionLandings } from "./decisions/landings";
 import { createTeacherRunner } from "./decisions/teacher-runner-factory";
 import { buildDiagnostics, type DiagnosticsOptions } from "./diagnostics";
 import { HarnessHost, packagedExtensionRoots } from "./extensions/harness-host";
@@ -69,7 +68,7 @@ import { ContextInjections } from "./session/context-injections";
 import { ModelWaitMonitor } from "./session/model-wait";
 import { EventRateTracker } from "./session/rates";
 import { SessionRecovery } from "./session/recovery";
-import { type EventForwarder, SessionRegistry } from "./session/registry";
+import { SessionRegistry } from "./session/registry";
 import { StreamGuard } from "./session/stream-guard";
 import { SessionTraces } from "./session/traces";
 import { getAgentDir, type ModelRuntime, SessionEngine } from "./session-engine/engine";
@@ -99,7 +98,6 @@ export class SessionService {
 	readonly loginHandlers = new Set<(payload: LoginEventPayload) => void>();
 	readonly mcpHandlers = new Set<(cwd: string, status: McpStatus) => void>();
 	readonly decisionModel: DecisionPoint;
-	readonly landings: DecisionLandings;
 	readonly activeEventBuses = new Set<EventBus>();
 	readonly harnessSettingsLatest: HarnessSettingsLatest = { value: {} };
 	onPiBotsWaitChanged?: (payload: Record<string, unknown>) => void;
@@ -172,7 +170,6 @@ export class SessionService {
 				getModelRuntime: () => this.getModelRuntime(),
 			}),
 		});
-		this.landings = createDecisionLandings(this.decisionModel);
 		this.harness = new HarnessHost({
 			roots: () => this.options.desktopIntegration?.extensionPackageRoots ?? packagedExtensionRoots(),
 			agentDir: () => getAgentDir(),
@@ -188,9 +185,6 @@ export class SessionService {
 		initializeSessionComposition(this, options);
 	}
 
-	get modelSettings(): ModelSettingsService {
-		return this.models;
-	}
 	get modelPrefs(): ModelSettingsService {
 		return this.models;
 	}
@@ -308,7 +302,6 @@ export class SessionService {
 	getStats = (sessionId: string) => this.control.getStats(sessionId);
 	getEventRates = () => this.control.getEventRates();
 	listActiveSessionRuntime = () => this.control.listActiveSessionRuntime();
-	getPendingPermissionRequests = () => this.control.getPendingPermissionRequests();
 	getContextUsage = (sessionId: string) => this.control.getContextUsage(sessionId);
 	getContextBreakdown = (sessionId: string) => this.control.getContextBreakdown(sessionId);
 	getContextSegment = (sessionId: string, segmentId: string) =>
@@ -383,4 +376,4 @@ export class SessionService {
 	dispose = () => disposeSessionHost(this);
 }
 
-export type { EventForwarder, Model };
+export type { Model };

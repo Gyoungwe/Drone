@@ -1,4 +1,5 @@
 import { type RefObject, useEffect, useRef, useState } from "react";
+import { prefersReducedMotion } from "../../lib/format";
 import { WordmarkLockup } from "../ui/WordmarkLockup";
 import { attachCanvas } from "./splash/attach-canvas";
 import type { MilestoneLabel } from "./splash/draw-milestones";
@@ -33,8 +34,6 @@ export interface DroneSplashOverlayProps {
 	onComplete?: () => void;
 	className?: string;
 }
-
-const prefersReducedMotion = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
 /** 画布尺寸（DPR 上限 2）+ 主题切换重取色板；返回当前绘制上下文的读取器与清理函数 */
 function useSplashLoop(

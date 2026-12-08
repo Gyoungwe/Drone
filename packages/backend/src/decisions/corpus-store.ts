@@ -1,5 +1,4 @@
-import { randomBytes } from "node:crypto";
-import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type {
 	DecisionCorpusClearResult,
@@ -9,6 +8,7 @@ import type {
 	DecisionFallbackReason,
 } from "@drone/shared";
 import { redactRecall } from "@gyoungwe/drone-harness/recall";
+import { atomicWriteFile } from "../atomic-write";
 import { droneDir } from "../storage/drone-dir";
 import {
 	DECISION_QUESTIONS,
@@ -19,7 +19,7 @@ import {
 import { scrubCommand } from "./scrub";
 
 export const CORPUS_DIR_NAME = "decision-corpus";
-export const CORPUS_MAX_LINES_PER_QUESTION = 5_000;
+const CORPUS_MAX_LINES_PER_QUESTION = 5_000;
 export const TEACHER_RATIONALE_MAX_CHARS = 40;
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
@@ -72,7 +72,7 @@ export function doubleScrubText(text: string, limit: number): string {
 }
 
 /** Sanitizes input strictly to the question's declared egress whitelist and character limits. */
-export function sanitizeCorpusInput(
+function sanitizeCorpusInput(
 	question: DecisionQuestionId,
 	input: Readonly<Record<string, unknown>>,
 ): Record<string, string | boolean> {
@@ -166,20 +166,14 @@ function assertQuestionId(question: string): DecisionQuestionId {
 	return question;
 }
 
+async function ensureSecureDir(dir: string): Promise<void> {
+	await mkdir(dir, { recursive: true, mode: DIR_MODE });
+	await chmod(dir, DIR_MODE);
+}
+
 async function writeSecureFile(filePath: string, content: string, secureDir: boolean): Promise<void> {
-	const dir = dirname(filePath);
-	await mkdir(dir, secureDir ? { recursive: true, mode: DIR_MODE } : { recursive: true });
-	if (secureDir) await chmod(dir, DIR_MODE);
-	const tempPath = `${filePath}.${randomBytes(6).toString("hex")}.tmp`;
-	try {
-		await writeFile(tempPath, content, { encoding: "utf8", mode: FILE_MODE, flag: "wx" });
-		await chmod(tempPath, FILE_MODE);
-		await rename(tempPath, filePath);
-		await chmod(filePath, FILE_MODE);
-	} catch (error) {
-		await rm(tempPath, { force: true }).catch(() => undefined);
-		throw error;
-	}
+	if (secureDir) await ensureSecureDir(dirname(filePath));
+	await atomicWriteFile(filePath, content, { mode: FILE_MODE, mkdir: !secureDir });
 }
 
 export function parseCorpusJsonl(raw: string): CorpusEntryV1[] {
@@ -199,13 +193,17 @@ export function parseCorpusJsonl(raw: string): CorpusEntryV1[] {
 	return entries;
 }
 
-async function readQuestionEntries(filePath: string): Promise<CorpusEntryV1[]> {
+async function readQuestionRaw(filePath: string): Promise<string> {
 	try {
-		return parseCorpusJsonl(await readFile(filePath, "utf8"));
+		return await readFile(filePath, "utf8");
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return [];
+		if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return "";
 		throw error;
 	}
+}
+
+async function readQuestionEntries(filePath: string): Promise<CorpusEntryV1[]> {
+	return parseCorpusJsonl(await readQuestionRaw(filePath));
 }
 
 async function writeQuestionEntries(
@@ -278,11 +276,31 @@ async function appendEntryToFile(
 	file: string,
 	entry: CorpusEntryV1,
 	maxLines: number,
+	lineCounts: Map<string, number>,
 ): Promise<CorpusEntryV1> {
 	const clean = sanitizeEntry(entry);
-	const existing = await readQuestionEntries(file);
-	existing.push(clean);
-	await writeQuestionEntries(file, existing, maxLines);
+	const cached = lineCounts.get(file);
+	let existing: CorpusEntryV1[] | undefined;
+	let needsLeadingNewline = false;
+	let current = cached;
+	if (current === undefined) {
+		const raw = await readQuestionRaw(file);
+		existing = parseCorpusJsonl(raw);
+		current = existing.length;
+		needsLeadingNewline = raw.length > 0 && !raw.endsWith("\n");
+	}
+	if (current + 1 <= maxLines) {
+		await ensureSecureDir(dirname(file));
+		const line = `${needsLeadingNewline ? "\n" : ""}${JSON.stringify(clean)}\n`;
+		await appendFile(file, line, { encoding: "utf8", mode: FILE_MODE });
+		if (cached === undefined) await chmod(file, FILE_MODE);
+		lineCounts.set(file, current + 1);
+		return clean;
+	}
+	const all = existing ?? (await readQuestionEntries(file));
+	all.push(clean);
+	await writeQuestionEntries(file, all, maxLines);
+	lineCounts.set(file, Math.min(all.length, maxLines));
 	return clean;
 }
 
@@ -291,6 +309,7 @@ async function patchEntryInFile(
 	traceId: string,
 	patch: { teacher?: CorpusTeacherJudgment; outcome?: CorpusOutcome },
 	maxLines: number,
+	lineCounts: Map<string, number>,
 ): Promise<boolean> {
 	const existing = await readQuestionEntries(file);
 	const idx = existing.findIndex((item) => item.traceId === traceId);
@@ -306,6 +325,7 @@ async function patchEntryInFile(
 		outcome: mergedOutcome,
 	};
 	await writeQuestionEntries(file, existing, maxLines);
+	lineCounts.set(file, Math.min(existing.length, maxLines));
 	return true;
 }
 
@@ -337,16 +357,21 @@ export function createDecisionCorpusStore(
 	const filePathFor = (question: DecisionQuestionId) =>
 		join(corpusDir(), `${assertQuestionId(question)}.jsonl`);
 	const lock = createStoreLocker();
+	const lineCounts = new Map<string, number>();
 	return {
 		corpusDir,
 		filePathFor,
 		append: (entry) => {
 			const q = assertQuestionId(entry.question);
-			return lock.onQuestion(q, () => appendEntryToFile(filePathFor(q), entry, maxLinesPerQuestion));
+			return lock.onQuestion(q, () =>
+				appendEntryToFile(filePathFor(q), entry, maxLinesPerQuestion, lineCounts),
+			);
 		},
 		patchByTraceId: (question, traceId, patch) => {
 			const q = assertQuestionId(question);
-			return lock.onQuestion(q, () => patchEntryInFile(filePathFor(q), traceId, patch, maxLinesPerQuestion));
+			return lock.onQuestion(q, () =>
+				patchEntryInFile(filePathFor(q), traceId, patch, maxLinesPerQuestion, lineCounts),
+			);
 		},
 		readQuestion: (question) => {
 			const q = assertQuestionId(question);
@@ -366,6 +391,7 @@ export function createDecisionCorpusStore(
 			lock.onAll(async () => {
 				const { entries, files } = await readAllCorpusEntries(corpusDir());
 				await Promise.all(files.map((file) => rm(file, { force: true })));
+				lineCounts.clear();
 				return { cleared: entries.length };
 			}),
 	};

@@ -1,4 +1,4 @@
-import type { AvailableModel, ModelPrefs } from "@drone/shared";
+import type { AvailableModel } from "@drone/shared";
 import type { ModelRuntime } from "../session-engine/engine";
 import { getSupportedThinkingLevels } from "../session-engine/engine";
 import type { ModelSettingsService } from "../settings/models";
@@ -50,32 +50,5 @@ export class SessionModelsService {
 						})
 				: [],
 		);
-	}
-
-	async getModelPrefs(): Promise<ModelPrefs> {
-		return this.host.getModelPrefsService().getPrefs();
-	}
-
-	async setModelHidden(provider: string, modelId: string, hidden: boolean): Promise<ModelPrefs> {
-		return this.host.getModelPrefsService().setModelHidden(provider, modelId, hidden);
-	}
-
-	async setModelsHidden(provider: string, modelIds: string[], hidden: boolean): Promise<ModelPrefs> {
-		return this.host.getModelPrefsService().setModelsHidden(provider, modelIds, hidden);
-	}
-
-	async setSubagentModel(agent: string, modelRef: string | null): Promise<ModelPrefs> {
-		return this.host.getModelPrefsService().setSubagentModel(agent, modelRef);
-	}
-
-	async setSubagentThinking(
-		agent: string,
-		level: import("@drone/shared").SubagentThinkingLevel | null,
-	): Promise<ModelPrefs> {
-		return this.host.getModelPrefsService().setSubagentThinking(agent, level);
-	}
-
-	async setBackgroundReviewerModel(enabled: boolean): Promise<ModelPrefs> {
-		return this.host.getModelPrefsService().setBackgroundReviewerModel(enabled);
 	}
 }

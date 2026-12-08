@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useT } from "../../i18n";
-import { stripIpcErrorPrefix } from "../../lib/format";
+import { formatIpcError as errMsg, basenameOf as tailName } from "../../lib/format";
 import { useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
 import { startBotSession } from "../bot-session";
@@ -29,12 +29,6 @@ interface QuickSummary {
 	loading: boolean;
 }
 
-const errMsg = (e: unknown) => stripIpcErrorPrefix(e instanceof Error ? e.message : String(e));
-const tailName = (p: string) =>
-	p
-		.replace(/[\\/]+$/, "")
-		.split(/[\\/]/)
-		.at(-1) || p;
 const countIssues = (h: KnowledgeHealthView | null) =>
 	!h
 		? 0

@@ -87,9 +87,7 @@ function QrOnlyGuidanceCard(props: {
 
 	return (
 		<div className="v2-mpair-reconnect" data-testid="v2-mobile-qr-only-card">
-			<p className="v2-mpair-reconnect-hint">
-				{props.busy ? t("mobileV2.pairing.connectingDesktop") : t("mobileV2.settings.gatewayHonestNote")}
-			</p>
+			{props.busy && <p className="v2-mpair-reconnect-hint">{t("mobileV2.pairing.connectingDesktop")}</p>}
 			{props.statusText && (
 				<InlineBanner tone="warn" testId="v2-mobile-pairing-status">
 					{props.statusText}

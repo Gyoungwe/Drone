@@ -67,7 +67,7 @@ type Row = MemoryHit & { contentHash?: string | null; layer?: MemoryLayer | null
  * 行 → 命中：补上层与「被外部改过」，不带出摘要本身。经接口写的行都有摘要：有摘要就比对；
  * 没摘要却有作者、类型或层的不是经接口写的（同文件型的规则），也算被外部改过。三样都没有的是早期记录。
  */
-export function toHit(row: Row): MemoryHit {
+function toHit(row: Row): MemoryHit {
 	const { contentHash: hash, ...hit } = row;
 	const stamped = row.author != null || row.claim != null || row.layer != null;
 	return {

@@ -10,7 +10,7 @@ export interface StreamGuardLimits {
 	totalBytes: number;
 }
 
-export const DEFAULT_STREAM_GUARD_LIMITS: StreamGuardLimits = {
+const DEFAULT_STREAM_GUARD_LIMITS: StreamGuardLimits = {
 	// 正常文本不可能连续 8KB 只出空白字符（代码缩进也夹非空白）；事故洪流几秒内即触发
 	wsRunBytes: 8 * 1024,
 	// 2MB ≈ 70 万 token 输出，远超任何 max_tokens 上限；write/edit 工具参数也到不了这个量

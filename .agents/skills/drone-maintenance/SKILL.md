@@ -9,7 +9,7 @@ Use this skill for changes that cross the Drone host, the `drone-pi-extensions` 
 
 ## Start every task
 
-1. Read [`AGENTS.md`](../../../AGENTS.md), [`docs/INDEX.md`](../../../docs/INDEX.md), and [`docs/final-pluginization-plan.md`](../../../docs/final-pluginization-plan.md).
+1. Read [`AGENTS.md`](../../../AGENTS.md), [`docs/INDEX.md`](../../../docs/INDEX.md), and [`docs/PI-INJECTION.md`](../../../docs/PI-INJECTION.md).
 2. Inspect both worktrees before editing:
 
    ```sh

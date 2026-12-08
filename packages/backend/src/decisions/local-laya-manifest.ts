@@ -35,15 +35,15 @@ export interface LocalLayaManifest {
 export type SupportedLayaPlatform = "darwin-arm64" | "win32-x64" | "win32-arm64" | "linux-x64";
 
 export const LOCAL_LAYA_MODEL_ID = "drone-laya-zh-en-v1";
-export const LOCAL_LAYA_HF_REPO = "YoungweGao/drone-laya-zh-en-onnx";
-export const LOCAL_LAYA_GITHUB_REPO = "Gyoungwe/drone-models";
-export const LOCAL_LAYA_GITHUB_TAG = "laya-zh-en-v1";
-export const LOCAL_LAYA_ORT_VERSION = "1.31.1";
+const LOCAL_LAYA_HF_REPO = "YoungweGao/drone-laya-zh-en-onnx";
+const LOCAL_LAYA_GITHUB_REPO = "Gyoungwe/drone-models";
+const LOCAL_LAYA_GITHUB_TAG = "laya-zh-en-v1";
+const LOCAL_LAYA_ORT_VERSION = "1.31.1";
 
 /** Locked Hugging Face commit revision verified by T884-L0. */
-export const LOCAL_LAYA_PINNED_REV = "b0b7baffed1c4f4e0ad2dc7c291067de8bf8ac67";
+const LOCAL_LAYA_PINNED_REV = "b0b7baffed1c4f4e0ad2dc7c291067de8bf8ac67";
 
-export const ALLOWED_LAYA_HOSTS: ReadonlySet<string> = new Set([
+const ALLOWED_LAYA_HOSTS: ReadonlySet<string> = new Set([
 	"huggingface.co",
 	"hf-mirror.com",
 	"github.com",
@@ -55,7 +55,7 @@ export const ALLOWED_LAYA_HOSTS: ReadonlySet<string> = new Set([
 ]);
 
 /** Locked 5-file metadata for clean-open `drone-laya-zh-en-v1` (zero personal data). */
-export const LOCAL_LAYA_MODEL_FILES: readonly LocalLayaFileSpec[] = [
+const LOCAL_LAYA_MODEL_FILES: readonly LocalLayaFileSpec[] = [
 	{
 		relPath: "laya.fp16.onnx",
 		hfPath: "laya.fp16.onnx",
@@ -97,7 +97,7 @@ export const LOCAL_LAYA_MODEL_FILES: readonly LocalLayaFileSpec[] = [
  * Locked single-platform ORT runtime tarballs (`onnxruntime-node@1.31.1`, verified by T884-L0).
  * `darwin-x64` is intentionally excluded (unsupported by ORT 1.31.1).
  */
-export const LOCAL_LAYA_RUNTIMES: Readonly<Record<SupportedLayaPlatform, LocalLayaRuntimeSpec>> = {
+const LOCAL_LAYA_RUNTIMES: Readonly<Record<SupportedLayaPlatform, LocalLayaRuntimeSpec>> = {
 	"darwin-arm64": {
 		platformKey: "darwin-arm64",
 		ortVersion: LOCAL_LAYA_ORT_VERSION,
@@ -179,19 +179,7 @@ function isPrivateOrLoopbackHost(hostname: string): boolean {
 	if (lower === "localhost" || lower.endsWith(".localhost") || lower === "::1" || lower === "0.0.0.0") {
 		return true;
 	}
-	const ipVersion = isIP(bare);
-	if (ipVersion === 6) return true;
-	if (ipVersion === 4) {
-		const parts = bare.split(".").map(Number);
-		if (parts.length !== 4) return true;
-		const [a, b] = parts;
-		if (a === 127 || a === 10 || a === 0) return true;
-		if (a === 172 && b !== undefined && b >= 16 && b <= 31) return true;
-		if (a === 192 && b === 168) return true;
-		if (a === 169 && b === 254) return true;
-		return true;
-	}
-	return false;
+	return isIP(bare) !== 0;
 }
 
 /**

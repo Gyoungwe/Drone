@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getPi } from "../../api";
 import { EditorialModal } from "../../components/ui/EditorialModal";
 import { useT } from "../../i18n";
-import { stripIpcErrorPrefix } from "../../lib/format";
+import { formatIpcError as errMsg } from "../../lib/format";
 import { useSessionsStore } from "../../stores/sessions";
 import { pushToast } from "../../stores/toasts";
 import { V2Button } from "../primitives";
@@ -17,7 +17,6 @@ import {
 
 type Profile = VaultProfile;
 type ReviewMode = VaultReviewMode;
-const errMsg = (e: unknown) => stripIpcErrorPrefix(e instanceof Error ? e.message : String(e));
 
 export interface VaultBindModalProps {
 	onClose: () => void;

@@ -29,7 +29,7 @@ export const HTML_PREVIEW_CSP = [
 const MAX_BYTES = 32 * 1024 * 1024;
 const MAX_ROOTS = 32;
 
-export type HtmlPreviewTheme = "light" | "dark";
+type HtmlPreviewTheme = "light" | "dark";
 
 const HOST_THEME_VARS: Record<HtmlPreviewTheme, string> = {
 	light: [
@@ -69,7 +69,7 @@ function hostThemeTag(theme: HtmlPreviewTheme): string {
 }
 
 /** 将零特异性宿主主题变量注入 HTML <head> 起始处（若无 <head> 则置于 <!doctype> 之后），不覆盖页面显式 :root 定义。 */
-export function injectHostTheme(html: string, theme: HtmlPreviewTheme): string {
+function injectHostTheme(html: string, theme: HtmlPreviewTheme): string {
 	const tag = hostThemeTag(theme);
 	const headMatch = /<head\b[^>]*>/i.exec(html);
 	const bodyOrScriptMatch = /<(?:body|script)\b/i.exec(html);

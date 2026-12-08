@@ -1,8 +1,6 @@
 import type { SessionMeta } from "@drone/shared";
-import { useEffect, useRef } from "react";
 import { BotAvatar, resolveBotAvatar } from "../../components/bots/BotAvatar";
 import { ChevronRightIcon, CloseIcon, CoffeeIcon, PlusIcon, ProjectsIcon } from "../../components/icons";
-import { useDialogLayer } from "../../components/ui/dialog-stack";
 import type { SidebarProjectGroupData } from "../../components/workbench/SidebarSessions";
 import { useT } from "../../i18n";
 import { useBotsStore } from "../../stores/bots";
@@ -10,7 +8,7 @@ import { useKnowledgeStore } from "../../stores/knowledge";
 import { useSettingsStore } from "../../stores/settings";
 import { resolveSessionBot } from "../bot-session";
 import { useOnboardingStore } from "../onboarding/onboarding-model";
-import { V2Button } from "../primitives";
+import { EditorialSheet, V2Button } from "../primitives";
 import { openSidebarSession } from "../session-navigation";
 import { useMobileLinkPrefs } from "../settings/mobile-link-prefs";
 import { useArrangedSidebarProjects } from "../use-arranged-sidebar-projects";
@@ -216,83 +214,49 @@ function DrawerSessionsList({ onPick }: { onPick: (session: SessionMeta) => void
 	);
 }
 
-/** 手机端左滑抽屉边栏菜单（原生 <dialog closedby="any"> + Top Layer）：项目/会话、工作台入口、引导与设置。 */
-function OpenMobileDrawer({ onClose }: { onClose: () => void }) {
-	const t = useT();
+/** 手机端左滑抽屉边栏菜单（复用 EditorialSheet Top Layer 原语）：项目/会话、工作台入口、引导与设置。 */
+function MobileDrawerContent({ onClose }: { onClose: () => void }) {
 	const readonly = useMobileLinkPrefs((s) => s.accessMode === "readonly");
-	const dialogRef = useRef<HTMLDialogElement>(null);
-	const closingByCleanupRef = useRef(false);
-	const closingRef = useRef(false);
-	const close = () => {
-		if (closingRef.current) return;
-		closingRef.current = true;
-		queueMicrotask(() => {
-			closingRef.current = false;
-		});
-		onClose();
-	};
-	useDialogLayer(close);
-
-	useEffect(() => {
-		const el = dialogRef.current;
-		if (!el) return;
-		closingByCleanupRef.current = false;
-		if (!el.open && el.isConnected) {
-			if (typeof el.showModal === "function") el.showModal();
-			else el.setAttribute("open", "");
-		}
-		el.focus();
-		return () => {
-			closingByCleanupRef.current = true;
-			if (el.open && typeof el.close === "function") el.close();
-			else el.removeAttribute("open");
-		};
-	}, []);
 
 	const pickSession = (session: SessionMeta) => {
 		openSidebarSession(session, {
 			onAfterSwitch: () => useMobileNavStore.getState().setTab("chat"),
 		});
-		close();
+		onClose();
 	};
 	const handleNewTask = () => {
 		if (readonly) return;
 		useKnowledgeStore.getState().close();
 		startMobileDraftTask();
-		close();
+		onClose();
 	};
 
 	return (
-		<dialog
-			ref={dialogRef}
-			tabIndex={-1}
-			closedby="any"
-			className="v2-m-drawer"
-			aria-label={t("mobileV2.drawer.title")}
-			data-testid="v2-mobile-drawer"
-			onCancel={(event) => {
-				event.preventDefault();
-				close();
-			}}
-			onClose={(event) => {
-				if (closingByCleanupRef.current) return;
-				if (typeof event.currentTarget.showModal === "function" && event.currentTarget.open) return;
-				close();
-			}}
-		>
-			<DrawerHeader readonly={readonly} onNewTask={handleNewTask} onClose={close} />
+		<>
+			<DrawerHeader readonly={readonly} onNewTask={handleNewTask} onClose={onClose} />
 			<div className="v2-m-drawer-body">
 				<DrawerSessionsList onPick={pickSession} />
-				<DrawerNavEntries onClose={close} />
+				<DrawerNavEntries onClose={onClose} />
 			</div>
-			<DrawerFooter onClose={close} />
-		</dialog>
+			<DrawerFooter onClose={onClose} />
+		</>
 	);
 }
 
 export function MobileSidebarDrawer() {
+	const t = useT();
 	const open = useMobileNavStore((s) => s.drawerOpen);
 	const setDrawerOpen = useMobileNavStore((s) => s.setDrawerOpen);
-	if (!open) return null;
-	return <OpenMobileDrawer onClose={() => setDrawerOpen(false)} />;
+	const close = () => setDrawerOpen(false);
+	return (
+		<EditorialSheet
+			open={open}
+			onClose={close}
+			ariaLabel={t("mobileV2.drawer.title")}
+			className="v2-m-drawer"
+			testId="v2-mobile-drawer"
+		>
+			<MobileDrawerContent onClose={close} />
+		</EditorialSheet>
+	);
 }

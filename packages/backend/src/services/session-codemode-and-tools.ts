@@ -8,7 +8,7 @@ import {
 } from "../session-engine/sdk";
 
 /** Pi's built-in `codemode` tool name (QuickJS script sandbox for concurrent MCP/tool calls). */
-export const CODEMODE_TOOL_NAME = "codemode";
+const CODEMODE_TOOL_NAME = "codemode";
 
 /** Retired status & legacy task-workbench tools excluded from main sessions (T810ab). */
 export const MAIN_SESSION_RETIRED_TOOLS: readonly string[] = [
@@ -21,7 +21,7 @@ export const MAIN_SESSION_RETIRED_TOOLS: readonly string[] = [
 ];
 
 /** Low-frequency management/replay tools demoted from `direct` to `deferred` on turn 1 of main sessions. */
-export const MAIN_SESSION_DEFERRED_TOOLS: ReadonlySet<string> = new Set([
+const MAIN_SESSION_DEFERRED_TOOLS: ReadonlySet<string> = new Set([
 	"item_open",
 	"item_update",
 	"item_note",
@@ -162,7 +162,7 @@ function buildRulesWithoutDocs(
  * Inline extension that strips Pi's built-in `promptSections.docs` (~349 tokens of Pi SDK dev docs)
  * while keeping the default preamble, `<tools>`, `<rules>`, and all other structured prompt sections intact.
  */
-export function createStripPiDocsExtension(): InlineExtension {
+function createStripPiDocsExtension(): InlineExtension {
 	return {
 		name: "drone-strip-pi-docs",
 		factory: (pi) => {

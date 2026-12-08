@@ -7,7 +7,7 @@
 
 | 模板 | 接口 | 用在哪里 |
 | --- | --- | --- |
-| 弹窗卡片 / 大浮层 | `<EditorialModal open title onClose? subtitle? tone? showTopAccentBar? badgeText? leadingMark? size? footerHint? actions? footer? role? blockEnter? onSubmit? testId?>`（`components/ui/EditorialModal.tsx`，底层原生 `<dialog closedby="any"\|"closerequest"\|"none">` + `showModal()` + Top Layer + `margin: auto`）与 `<EditorialSheet open onClose? ariaLabel? ariaLabelledBy? closeOnBackdropClick? className? testId?>`（`components/ui/EditorialSheet.tsx`，全屏大浮层/移动端全宽退化） | 全部居中弹窗（含 `VaultDeepContentTidyModal`、`MemoryConsolidateModal`、`ScheduleCreateModal`、`OnboardingModal`、`AskDialog`）与大浮层（`SettingsSheet`、`ImagePreviewOverlay`）；旧 `ActionSurface` 已退役 |
+| 弹窗卡片 / 大浮层 | `<EditorialModal open title onClose? subtitle? tone? showTopAccentBar? badgeText? leadingMark? size? footerHint? actions? footer? role? blockEnter? onSubmit? testId?>`（`components/ui/EditorialModal.tsx`，底层原生 `<dialog closedby="any"\|"closerequest"\|"none">` + `showModal()` + Top Layer + `margin: auto`）与 `<EditorialSheet open onClose? ariaLabel? ariaLabelledBy? closeOnBackdropClick? className? testId?>`（`components/ui/EditorialSheet.tsx`，全屏大浮层/移动端全宽与左抽屉变体） | 全部居中弹窗（含 `VaultDeepContentTidyModal`、`MemoryConsolidateModal`、`ScheduleCreateModal`、`OnboardingModal`、`AskDialog`）与大浮层/抽屉（`SettingsSheet`、`ImagePreviewOverlay`、`MobileSidebarDrawer`）；旧 `ActionSurface` 已退役 |
 | 12 共享原语桶（`v2/primitives/`） | 统一入口 `v2/primitives/index.ts`（`primitives.css` + `primitives-nav.css`），锁定 8 级几何文法：动作按钮 `V2Button`（`variant: primary\|secondary\|ghost\|destructive\|link`，`size: xs\|sm\|md\|touch`，统一 `var(--radius-md)` 8px 严禁 999px）；页签 `UnderlineTabs`（1px 底线 + 方向键）；筛选胶囊 `FilterPillGroup`（`single\|multi`，999px 专享）；工具芯片 `ActionChip`（26px 999px）；元标签 `MetaTag`（6px 等宽）与 `CountBadge`（999px `tabular-nums`）；原生浮层 `PopoverCard`（`popover="auto"\|"manual"` + `position-anchor` + `position-try-fallbacks`）；原生折叠 `Fold`（`<details>`/`<summary>`）；页内横幅 `InlineBanner`（`<aside role="status\|alert">`，10px）；重导出并增强 `Segmented`（`count`/`size`/`fullWidth`）、`Select`（`size`/`placeholder`/`className`）、`Switch`、`StatusChip`、`EditorialModal`、`EditorialSheet`、`ContextMenu` | 全部 V2 桌面与移动端页面（W2/W3/W4 严禁再造局部按钮/标签/胶囊/弹层类） |
 | 菜单（右键 / 下拉 / 账户） | `useContextMenuStore.getState().open(x, y, groups)`；`groups: ContextMenuItem[][]`，项 `{ id, label, hint?, onSelect, danger?, disabled?, checked? }`（`hint` = 第二行说明） | 会话、项目右键；排列方式；「移动到」二级菜单（在原坐标再 `open` 一次）；输入框的项目 / 权限芯片 |
 | 输入框 | `useComposerController()`（`components/composer/use-composer-controller.ts`：草稿、发送 / 停止 / 排队、/ 命令、@ 引用与子智能体、图片、拖入与回形针文件 `files.attachPath`、键盘）+ 部件 `ComposerNotices / ComposerMenus / ComposerQuotes / ComposerInputBody`（`ComposerParts.tsx`）；外壳只写外框与底栏 | 旧 `Composer` 与 V2 `ResearchComposer` 同一套逻辑与部件；之后的会话页输入框直接复用 |
@@ -57,7 +57,7 @@
 - 结构：`HomeGreeting now`（`chat/EmptyState` 导出：衬线时钟 `tabular-nums` + 日期 + 问候 + 介绍）
   → `ResearchComposer` → `MeadowLine`（静止草坪，透明度 0.55）。
 - 负责人定：沿用之前的字标 / 时间 / 文本方案，不加 `WordmarkLockup`；不要每日发现、主页卡片、插件主页区。
-- 去框化：`.v2-home .project-picker-icon` 去掉项目图标的方框与底色。
+- 首页聚焦态保持轻薄，不做额外图标底框。
 - 主区路由 `v2-route.ts`：`resolveV2Route(view, showEmpty, knowledgeLayer?)` → 对应积木；`projects` → 项目空间；没有落脚处的旧视图值（`plugin:*`）按聊天处理。
 
 ## 确认层（`blocks/ConfirmLayer`）
@@ -228,7 +228,7 @@
 ## 日程（`schedule/SchedulePage`）
 
 - 挂载：主区路由 `resolveV2Route("schedule") → { kind: "schedule" }`（侧栏「日程」）。负责人设计稿 ScheduleView，单栏 820px，页壳 / 工具条 / 行 / 按钮沿用技能页（`v2-cap-*`）：
-  `PageHead`（标题 +「新建日程」）→ `Toolbar`（日历 / 列表 / 运行记录分段 + 计数、搜索、按 Bot 筛选）→ `StreamBar`（读取中、试跑中）→ `BackgroundNotice`（复用旧页：后台开关关着时说明并给打开入口）→ 视图。
+  `PageHead`（标题 +「新建日程」）→ `Toolbar`（日历 / 列表 / 运行记录分段 + 计数、搜索、按 Bot 筛选）→ `StreamBar`（读取中、试跑中）→ `BackgroundNotice`（V2 `InlineBanner`：后台开关关着时说明并给打开入口）→ 视图。
 - 数据（`schedule/use-schedule-data.ts`）：日程 = 名册 `useBotsStore` 里各全局 bot 定义的 `schedule`（项目里带的不进宿主定时）；应触发时刻 `listUpcomingRuns`（月历窗 ∪ 之后 35 天，**按周分段查**：后端按时刻排序后截断 500 条）；
   运行记录 = `listDispatchEvents({ limit: 200 })` 里定时来源的结束行；`onDispatchChanged` 重读，定义的 digest / 启用变了重查时刻表。
 - 行模型（`schedule/schedule-model.ts`，纯函数）：`ScheduleItem { key: "botId#index", botId, index, bot, entry }`（试跑、编辑、删除都按 bot + 第几条指向）；

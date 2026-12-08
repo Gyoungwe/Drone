@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { HostProfile } from "@drone/compute";
 import type { ComputeSshConfigHost } from "@drone/shared";
+import { hasAsciiControlChars as hasControlChar } from "../services/skill-url-parse";
 import { droneDir } from "../storage/drone-dir";
 import { ComputeTransportError } from "./compute-operation-lifetime";
 import { type DefaultComputeExecutorOptions, expandHome } from "./runner-helpers";
@@ -97,14 +98,6 @@ export function resolveIdentityFile(path: string): string {
 }
 
 const SSH_CREDENTIAL_PATTERN = /(?:token|password|secret|private[_-]?key)\s*[=:]/iu;
-
-export function hasControlChar(value: string): boolean {
-	for (let i = 0; i < value.length; i += 1) {
-		const code = value.charCodeAt(i);
-		if (code < 0x20 || code === 0x7f) return true;
-	}
-	return false;
-}
 
 export function isSafeSshToken(value: string, allowAt = false): boolean {
 	if (!value || value.length > 253 || value.startsWith("-") || /\s/u.test(value) || hasControlChar(value))

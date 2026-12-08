@@ -5,23 +5,15 @@ import type {
 	ExtensionAPI,
 	ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
 import { classifyTurnDetailed, createJev } from "../models/jev.ts";
 import { DEFAULT_JEV_THRESHOLD, type ModelSettings, resolveModelSettings } from "../models/settings.ts";
 import { AVAILABLE_BOT_ROUTES, botDispatchSuggestion, domainToBotRoute } from "./bot-dispatch.ts";
 import { diagnosticLines } from "./classify.ts";
 import { type RouterOptions, residentSkillNames, resolveRouterConfig } from "./config.ts";
-import { domainById } from "./domains.ts";
-import {
-	assertDomainIds,
-	expandDomains,
-	expandedDomains,
-	MAX_UNLOCKED_SKILLS_PER_LOAD,
-	unloadCapabilities,
-	unlockedSkills,
-} from "./expand.ts";
+import { expandDomains, expandedDomains, unlockedSkills } from "./expand.ts";
 import { namedSkills, ruleHint, splitPrompt } from "./hint.ts";
 import { type LiveSkillsCache, resolveLiveSkills } from "./live-skills.ts";
+import { domainsOf, registerLoadTool } from "./load-tool.ts";
 import { emitBotDispatchCorpus, mergeTurnRecallTrace } from "./recall-corpus-bridge.ts";
 import {
 	RECALL_MESSAGE_TYPE,
@@ -35,11 +27,10 @@ import {
 	previousUserIntent,
 	resolveDecisionEngine,
 } from "./recall-telemetry.ts";
-import { hintText, renderUnlockedSelection } from "./render.ts";
+import { hintText } from "./render.ts";
 import {
 	createRouterState,
 	formatChange,
-	LOAD_TOOL,
 	newDiagnostics,
 	pinnedSkillNames,
 	type RouterState,
@@ -53,13 +44,6 @@ import { startPolling, watchedPaths } from "./watch.ts";
 export const HINT_MESSAGE = "drone-route-hint";
 /** E1 default: rule hints at or above the threshold are injected; below it Jev is asked (with the user's key). */
 export const HINT_THRESHOLD = DEFAULT_JEV_THRESHOLD;
-
-function domainsOf(ids: Iterable<string>) {
-	return [...ids].flatMap((id) => {
-		const domain = domainById(id);
-		return domain ? [domain] : [];
-	});
-}
 
 interface TurnRoute {
 	namedNames: Set<string>;
@@ -236,93 +220,6 @@ async function beforeAgentStart(
 		named: turn.namedNames,
 	});
 	return buildPreTurnMessage(turn, recall);
-}
-
-interface LoadToolParams {
-	action?: "load" | "unload" | "reset";
-	query?: string;
-	domain?: string;
-	domains?: string[];
-	skills?: string[];
-	maxSkills?: number;
-	task?: string;
-}
-
-function executeCapabilityLoad(pi: ExtensionAPI, state: RouterState, params: LoadToolParams) {
-	const action = params.action ?? "load";
-	const domains = [
-		...new Set([...(params.domains ?? []), ...(params.domain?.trim() ? [params.domain.trim()] : [])]),
-	];
-	if (domains.length) assertDomainIds(domains);
-	if (action === "reset") {
-		const record = unloadCapabilities(pi, { action: "reset" });
-		return {
-			content: [{ type: "text" as const, text: "Cleared all unlocked skills from the active catalog." }],
-			details: record,
-		};
-	}
-	if (action === "unload") {
-		const skills = params.skills?.filter((s) => s.trim().length > 0) ?? [];
-		const record = unloadCapabilities(pi, { action: "unload", domains, skills });
-		const what = skills.length
-			? `skills: ${skills.join(", ")}`
-			: domains.length
-				? `domains: ${domains.join(", ")}`
-				: "none";
-		return { content: [{ type: "text" as const, text: `Unloaded ${what}.` }], details: record };
-	}
-	const query = (params.query ?? params.task ?? "").trim();
-	if (!domains.length && !query) {
-		throw new Error("capability_load requires at least one domain or a query");
-	}
-	const record = expandDomains(pi, state.entries, domains, "capability_load", {
-		query,
-		maxSkills: params.maxSkills,
-	});
-	const selectedSet = new Set(record.skills ?? []);
-	const selectedEntries = state.entries.filter(
-		(entry) => entry.kind === "skill" && selectedSet.has(entry.name),
-	);
-	const text = renderUnlockedSelection(selectedEntries, domainsOf(record.domains), state.entries);
-	const activated = record.activated.length ? `\nActivated tools: ${record.activated.join(", ")}` : "";
-	return { content: [{ type: "text" as const, text: `${text}${activated}` }], details: record };
-}
-
-function registerLoadTool(pi: ExtensionAPI, state: RouterState): void {
-	pi.registerTool({
-		name: LOAD_TOOL,
-		label: "Capability load",
-		description:
-			"Unlock at most Top 2-3 matching skills (hard cap 3) by task query and/or domain from capability-directory, activate domain tools, or unload/reset completed-stage skills.",
-		promptSnippet: "Unlock Top 2-3 skills by query/domain or unload completed-stage skills",
-		parameters: Type.Object({
-			action: Type.Optional(
-				Type.Union([Type.Literal("load"), Type.Literal("unload"), Type.Literal("reset")], {
-					description:
-						"load (default), unload (deactivate skills/domains), or reset (clear all unlocked skills)",
-				}),
-			),
-			query: Type.Optional(Type.String({ description: "Task intent keywords to rank Top 2-3 skills" })),
-			domain: Type.Optional(Type.String({ description: "Single domain id from capability-directory" })),
-			domains: Type.Optional(
-				Type.Array(Type.String(), { description: "Domain ids from capability-directory" }),
-			),
-			skills: Type.Optional(
-				Type.Array(Type.String(), { description: "Skill names to unload when action is 'unload'" }),
-			),
-			maxSkills: Type.Optional(
-				Type.Integer({
-					minimum: 1,
-					maximum: MAX_UNLOCKED_SKILLS_PER_LOAD,
-					description: "Maximum skills to unlock (default 3, hard cap 3)",
-				}),
-			),
-			task: Type.Optional(Type.String({ description: "Alias for query: what the capability is needed for" })),
-		}),
-		async execute(_toolCallId, params) {
-			return executeCapabilityLoad(pi, state, params);
-		},
-	});
 }
 
 /** Registers the router: index upkeep, level-0 directory, `capability_load`, hints and `/capability-reindex`. */

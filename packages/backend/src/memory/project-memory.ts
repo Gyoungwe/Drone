@@ -9,7 +9,7 @@ import { writeMemoryFileSafely } from "./file-safety";
  * 系统提示只注入索引（每行一条：标题 + 一句话），正文按需用 read 读取，保持提示词精简。
  * 全局层（T661）用同样的格式与索引写法，目录在程序数据目录下（见 MemoryStore.globalDir）。
  */
-export const MEMORY_TYPES = ["user", "feedback", "project", "reference"] as const;
+const MEMORY_TYPES = ["user", "feedback", "project", "reference"] as const;
 export type MemoryType = (typeof MEMORY_TYPES)[number];
 
 export interface MemoryEntry {
@@ -25,14 +25,14 @@ export interface MemoryEntry {
 
 export type MemoryFile = MemoryEntry & { file: string };
 
-export const MEMORY_INDEX = "MEMORY.md";
+const MEMORY_INDEX = "MEMORY.md";
 /** 提示词里的项目索引行数上限（T661：项目 150 + 全局 50，总量与原来的 200 行相同）。 */
 
 export function memoryDir(cwd: string): string {
 	return join(cwd, ".pi", "memory");
 }
 
-export function memorySlug(name: string): string {
+function memorySlug(name: string): string {
 	const slug = name
 		.trim()
 		.toLowerCase()
@@ -78,7 +78,7 @@ function provenance(e: MemoryEntry): string {
 	return parts.length ? ` [${parts.join(", ")}]` : "";
 }
 
-export function renderMemoryIndex(entries: MemoryFile[]): string {
+function renderMemoryIndex(entries: MemoryFile[]): string {
 	const lines = entries
 		.slice()
 		.sort(
@@ -91,7 +91,7 @@ export function renderMemoryIndex(entries: MemoryFile[]): string {
 const isEntryFile = (file: string) => /^[^\\/]+\.md$/.test(file) && file !== MEMORY_INDEX;
 
 /** 一个记忆目录里的条目，带原文（算摘要用）。 */
-export function listMemoryDir(dir: string): Array<MemoryFile & { text: string }> {
+function listMemoryDir(dir: string): Array<MemoryFile & { text: string }> {
 	let files: string[];
 	try {
 		files = readdirSync(dir).filter(isEntryFile);
@@ -111,7 +111,7 @@ export function listMemories(cwd: string): MemoryFile[] {
 	return listMemoryDir(memoryDir(cwd)).map(({ text: _text, ...entry }) => entry);
 }
 
-export function rebuildMemoryIndex(dir: string): void {
+function rebuildMemoryIndex(dir: string): void {
 	atomicWriteFileSync(join(dir, MEMORY_INDEX), renderMemoryIndex(listMemoryDir(dir)), { mkdir: false });
 }
 

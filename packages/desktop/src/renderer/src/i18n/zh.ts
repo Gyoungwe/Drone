@@ -2,7 +2,6 @@ import { zhAsk } from "./sections/ask.zh";
 import { zhBots } from "./sections/bots.zh";
 import { zhComposer } from "./sections/composer.zh";
 import { zhError } from "./sections/error.zh";
-import { zhExamples } from "./sections/examples.zh";
 import { zhFirstRun } from "./sections/first-run.zh";
 import { zhHandoffs } from "./sections/handoffs.zh";
 import { zhHome } from "./sections/home.zh";
@@ -26,7 +25,6 @@ export const zh = {
 		compact: "收起高级技能",
 		unavailable: "当前会话未注册可用命令",
 	},
-	examples: zhExamples,
 	firstRun: zhFirstRun,
 	common: {
 		cancel: "取消",
@@ -53,23 +51,6 @@ export const zh = {
 		reload: "重新加载",
 	},
 	panel: zhPanel,
-	process: {
-		label: "过程",
-		running: "进行中",
-		stopped: "已停止",
-		stages: "{count} 个阶段",
-		tools: "{count} 次工具",
-		subagents: "{count} 个子代理",
-		earlier: "前面 {count} 步",
-	},
-	turnFooter: {
-		files: "{count} 个文件",
-		tools: "{count} 次工具",
-		responses: "{count} 次响应",
-		errors: "{count} 个错误",
-		inPanel: "在右侧「过程」页签查看明细",
-		outputAverage: "本轮平均 {rate} 输出 tok/s（含工具等待）",
-	},
 	workbench: zhWorkbench,
 	bots: zhBots,
 	handoffs: zhHandoffs,
@@ -208,16 +189,8 @@ export const zh = {
 			deleteBody: "会话记录会一起删除，此操作不可撤销。",
 		},
 		tab: {
-			close: "关闭",
-			closeOthers: "关闭其他",
-			closeRight: "关闭右侧",
-			closeAll: "全部关闭",
-			pin: "置顶",
-			unpin: "取消置顶",
 			rename: "重命名",
-			hide: "隐藏",
 			delete: "删除任务",
-			confirmDelete: "删除这个任务及其会话记录？此操作不可撤销。",
 		},
 	},
 	toast: zhToast,

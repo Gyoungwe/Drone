@@ -38,12 +38,8 @@ dialog.em-dialog:modal {
 dialog.em-dialog::backdrop {
 	overflow: hidden;
 	overscroll-behavior: contain;
-	background: oklch(0 0 0 / 0.2);
+	background: var(--color-backdrop);
 	animation: em-fade 160ms ease-out;
-}
-
-[data-theme="dark"] dialog.em-dialog::backdrop {
-	background: rgb(9 17 29 / 0.65);
 }
 
 dialog.em-dialog.em-size-sm {

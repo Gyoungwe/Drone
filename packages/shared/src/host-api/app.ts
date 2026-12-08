@@ -1,12 +1,7 @@
 import { Type } from "typebox";
 import type { HostFileAction } from "../file-actions";
-import type { PreviewKind } from "../file-types";
 import type { BioEnvBootstrapRequest, BioEnvBootstrapResult, HostEnvironment } from "../host-env";
-import {
-	BUILTIN_RESEARCH_SKILL_SOURCE_IDS,
-	type BuiltinResearchSkillSource,
-	type ResearchSkillUpdateState,
-} from "../research-skill-update";
+import type { BuiltinResearchSkillSource, ResearchSkillUpdateState } from "../research-skill-update";
 import type { AppInfo, SavedTabs, UiState } from "../session";
 import type {
 	SkillRepositoryAddInput,
@@ -16,6 +11,21 @@ import type {
 	SkillUrlPreview,
 } from "../skill-repository";
 import type { UpdateState } from "../update";
+import {
+	AppInfoSchema,
+	type FigureAnnotation,
+	FigureAnnotationSchema,
+	type ImportedAttachment,
+	ImportedAttachmentSchema,
+	type KnowledgeVaultConfig,
+	KnowledgeVaultConfigSchema,
+	NullableString,
+	OptionalResearchSkillSourceArgs,
+	type ResourcePreviewResult,
+	ResourcePreviewResultSchema,
+	SavedTabsSchema,
+	UiStateSchema,
+} from "./app-schemas";
 import { defineDomain } from "./define";
 import {
 	SkillRepositoryAddInputSchema,
@@ -26,107 +36,12 @@ import {
 	SkillUrlPreviewSchema,
 } from "./skill-repository-schemas";
 
-export interface ResourcePreviewResult {
-	encoding?: string;
-	compression?: "gzip";
-	path: string;
-	name: string;
-	mimeType: string;
-	size: number;
-	kind: "text" | "image" | "pdf" | "binary";
-	/** 注册表给出的细分预览类型（P1）；旧调用方可忽略 */
-	previewKind?: PreviewKind;
-	text?: string;
-	data?: string;
-	truncated?: boolean;
-}
-
-/** 图上的一处标注：坐标为相对图像/页面宽高的比例（0–1） */
-export interface FigureAnnotation {
-	id: string;
-	x: number;
-	y: number;
-	text: string;
-	createdAt: string;
-}
-
-/** A user-dropped file copied into the app-owned session attachment store. */
-export interface ImportedAttachment {
-	path: string;
-	name: string;
-	bytes: number;
-}
-
-/** pi-knowledge 与 pi-research 引导配置（写入 ~/.pi/agent/settings.json） */
-export interface KnowledgeVaultConfig {
-	vault: string | null;
-	enabled: boolean;
-	contactEmail?: string | null;
-	suggestedEmail?: string | null;
-	profile?: "hybrid" | "project" | "literature";
-	reviewMode?: "automatic" | "strict";
-}
-
-const AppInfoSchema = Type.Object(
-	{
-		name: Type.String(),
-		version: Type.String(),
-		electron: Type.String(),
-		chrome: Type.String(),
-		node: Type.String(),
-		platform: Type.String(),
-		arch: Type.String(),
-		repoUrl: Type.String(),
-	},
-	{ additionalProperties: false },
-);
-
-// The diagnostics payload is already defined as a shared, redacted snapshot.
-const SavedTabsSchema = Type.Unsafe<SavedTabs>({ type: "object" });
-const UiStateSchema = Type.Unsafe<UiState>({ type: "object" });
-const ResourcePreviewResultSchema = Type.Unsafe<ResourcePreviewResult>({ type: "object" });
-const FigureAnnotationSchema = Type.Unsafe<FigureAnnotation>(
-	Type.Object(
-		{
-			id: Type.String({ minLength: 1, maxLength: 64 }),
-			x: Type.Number({ minimum: 0, maximum: 1 }),
-			y: Type.Number({ minimum: 0, maximum: 1 }),
-			text: Type.String({ maxLength: 2000 }),
-			createdAt: Type.String({ maxLength: 64 }),
-		},
-		{ additionalProperties: false },
-	),
-);
-const ImportedAttachmentSchema = Type.Object(
-	{ path: Type.String(), name: Type.String(), bytes: Type.Integer({ minimum: 0 }) },
-	{ additionalProperties: false },
-);
-const NullableString = Type.Union([Type.String(), Type.Null()]);
-const KnowledgeVaultConfigSchema = Type.Object(
-	{
-		vault: NullableString,
-		enabled: Type.Boolean(),
-		contactEmail: Type.Optional(NullableString),
-		suggestedEmail: Type.Optional(NullableString),
-		profile: Type.Optional(
-			Type.Union([Type.Literal("hybrid"), Type.Literal("project"), Type.Literal("literature")]),
-		),
-		reviewMode: Type.Optional(Type.Union([Type.Literal("automatic"), Type.Literal("strict")])),
-	},
-	{ additionalProperties: false },
-);
-
-const OptionalResearchSkillSourceArgs = Type.Union([
-	Type.Tuple([]),
-	Type.Tuple([
-		Type.Union([
-			Type.Unsafe<BuiltinResearchSkillSource>(
-				Type.Union(BUILTIN_RESEARCH_SKILL_SOURCE_IDS.map((id) => Type.Literal(id))),
-			),
-			Type.Undefined(),
-		]),
-	]),
-]);
+export type {
+	FigureAnnotation,
+	ImportedAttachment,
+	KnowledgeVaultConfig,
+	ResourcePreviewResult,
+} from "./app-schemas";
 
 export const AppContract = defineDomain("app", {
 	methods: {

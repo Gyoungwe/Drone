@@ -23,7 +23,7 @@ export interface LayaDownloadDeps {
 }
 
 /** 校验 206 响应的 Content-Range 与已下载偏移及预期总长一致，防止跨镜像拼出脏文件或截断漏回退。 */
-export function assertValidContentRange(
+function assertValidContentRange(
 	header: string | null | undefined,
 	existing: number,
 	expectedBytes: number,

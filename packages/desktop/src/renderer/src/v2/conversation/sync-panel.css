@@ -155,7 +155,7 @@
 	margin-left: auto;
 	padding: 0 var(--space-2);
 	border: 1px solid var(--color-border);
-	border-radius: 999px;
+	border-radius: var(--radius-md);
 	background: transparent;
 	font-size: 11px;
 	font-weight: 500;
@@ -513,22 +513,27 @@ button.v2-tile-row:hover {
 .v2-chain-verdict {
 	flex: none;
 	margin-left: auto;
-	font-size: 10.5px;
-	padding: 0 6px;
-	border-radius: 999px;
-	border: 1px solid var(--color-border);
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	font-size: 11px;
 	color: var(--color-ink-dim);
 }
+.v2-chain-verdict::before {
+	content: "";
+	inline-size: 6px;
+	block-size: 6px;
+	border-radius: 999px;
+	background: currentColor;
+	flex-shrink: 0;
+}
 .v2-chain-verdict.is-pass {
-	border-color: var(--color-ok);
 	color: var(--color-ok);
 }
 .v2-chain-verdict.is-issue {
-	border-color: var(--color-warn);
 	color: var(--color-warn);
 }
 .v2-chain-verdict.is-blocked {
-	border-color: var(--color-err);
 	color: var(--color-err);
 }
 .v2-chain-foot {
@@ -572,20 +577,6 @@ button.v2-tile-row:hover {
 	overflow-wrap: anywhere;
 	word-break: break-word;
 }
-.v2-chain-handoff-btn {
-	flex: none;
-	padding: 0;
-	border: 0;
-	background: transparent;
-	font-size: 11px;
-	line-height: 16px;
-	color: var(--color-accent);
-	cursor: pointer;
-}
-.v2-chain-handoff-btn:hover {
-	text-decoration: underline;
-}
-
 /* T825: 右栏目录操作、Bot 聚合行与联动交互抽屉 */
 .v2-fold-action {
 	padding: 2px 7px;
@@ -657,7 +648,7 @@ button.v2-tile-row:hover {
 	gap: 5px;
 	padding: 4px 10px;
 	border: 1px solid var(--color-border);
-	border-radius: 999px;
+	border-radius: var(--radius-md);
 	background: transparent;
 	font-size: 12px;
 	color: var(--color-ink-dim);
@@ -674,10 +665,6 @@ button.v2-tile-row:hover {
 	border-color: var(--color-ink);
 	background: var(--color-ink);
 	color: var(--color-on-ink);
-}
-.v2-chain-tab-count {
-	font: 500 11px / 1 var(--v2-font-mono, ui-monospace, monospace);
-	opacity: 0.8;
 }
 .v2-chain-brief-card {
 	display: flex;

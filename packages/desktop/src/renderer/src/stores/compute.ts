@@ -10,6 +10,36 @@ import { getPi } from "../api";
 
 const EMPTY_HOSTS: ComputeHost[] = [];
 const EMPTY_JOBS: ComputeJob[] = [];
+const MAX_LOG_JOBS = 16;
+const MAX_LOG_BYTES = 1_048_576;
+
+const logOrder = new Set<string>();
+
+function putJobLog(
+	logsByJob: Record<string, ComputeLogChunk>,
+	jobId: string,
+	chunk: ComputeLogChunk,
+): Record<string, ComputeLogChunk> {
+	for (const key of logOrder) {
+		if (!(key in logsByJob)) logOrder.delete(key);
+	}
+	for (const key of Object.keys(logsByJob)) {
+		if (!logOrder.has(key)) logOrder.add(key);
+	}
+	logOrder.delete(jobId);
+	logOrder.add(jobId);
+	const next: Record<string, ComputeLogChunk> = {
+		...logsByJob,
+		[jobId]: chunk.text.length > MAX_LOG_BYTES ? { ...chunk, text: chunk.text.slice(-MAX_LOG_BYTES) } : chunk,
+	};
+	while (logOrder.size > MAX_LOG_JOBS) {
+		const oldest = logOrder.values().next().value;
+		if (oldest === undefined) break;
+		logOrder.delete(oldest);
+		delete next[oldest];
+	}
+	return next;
+}
 
 export interface ComputeState {
 	hosts: ComputeHost[];
@@ -29,7 +59,10 @@ export interface ComputeState {
 	loadLogs(id: string, cursor?: string): Promise<ComputeLogChunk>;
 }
 
-let unsubscribers: Array<() => void> = [];
+const subscriptionState: { refCount: number; unsubscribers: Array<() => void> } = {
+	refCount: 0,
+	unsubscribers: [],
+};
 
 export const useComputeStore = create<ComputeState>((set, get) => ({
 	hosts: EMPTY_HOSTS,
@@ -41,41 +74,58 @@ export const useComputeStore = create<ComputeState>((set, get) => ({
 	initialized: false,
 
 	init: () => {
-		if (get().initialized) return () => {};
-		const pi = getPi();
-		unsubscribers = [
-			pi.onHealthChanged((health) =>
-				set((state) => ({
-					health,
-					hosts: state.hosts.map((host) => {
-						const update = health.hosts.find((item) => item.id === host.id);
-						return update ? { ...host, health: { ...host.health, ...update } } : host;
-					}),
-				})),
-			),
-			pi.onJobUpdated((job) =>
-				set((state) => ({
-					jobs: state.jobs.some((item) => item.id === job.id)
-						? state.jobs.map((item) => (item.id === job.id ? job : item))
-						: [job, ...state.jobs].slice(0, 100),
-				})),
-			),
-			pi.onLogChunk((chunk) =>
-				set((state) => {
-					const previous = state.logsByJob[chunk.jobId];
-					const text =
-						previous && previous.cursor !== chunk.cursor ? `${previous.text}${chunk.text}` : chunk.text;
-					return {
-						logsByJob: { ...state.logsByJob, [chunk.jobId]: { ...chunk, text: text.slice(-1_048_576) } },
-					};
-				}),
-			),
-		];
-		set({ initialized: true });
+		if (subscriptionState.refCount === 0) {
+			const pi = getPi();
+			const next: Array<() => void> = [];
+			try {
+				next.push(
+					pi.onHealthChanged((health) =>
+						set((state) => ({
+							health,
+							hosts: state.hosts.map((host) => {
+								const update = health.hosts.find((item) => item.id === host.id);
+								return update ? { ...host, health: { ...host.health, ...update } } : host;
+							}),
+						})),
+					),
+				);
+				next.push(
+					pi.onJobUpdated((job) =>
+						set((state) => ({
+							jobs: state.jobs.some((item) => item.id === job.id)
+								? state.jobs.map((item) => (item.id === job.id ? job : item))
+								: [job, ...state.jobs].slice(0, 100),
+						})),
+					),
+				);
+				next.push(
+					pi.onLogChunk((chunk) =>
+						set((state) => {
+							const previous = state.logsByJob[chunk.jobId];
+							const text =
+								previous && previous.cursor !== chunk.cursor ? `${previous.text}${chunk.text}` : chunk.text;
+							return { logsByJob: putJobLog(state.logsByJob, chunk.jobId, { ...chunk, text }) };
+						}),
+					),
+				);
+			} catch (error) {
+				for (const unsubscribe of next) unsubscribe();
+				throw error;
+			}
+			subscriptionState.unsubscribers = next;
+			set({ initialized: true });
+		}
+		subscriptionState.refCount += 1;
+		let released = false;
 		return () => {
-			for (const unsubscribe of unsubscribers) unsubscribe();
-			unsubscribers = [];
-			set({ initialized: false });
+			if (released) return;
+			released = true;
+			subscriptionState.refCount = Math.max(0, subscriptionState.refCount - 1);
+			if (subscriptionState.refCount === 0) {
+				for (const unsubscribe of subscriptionState.unsubscribers) unsubscribe();
+				subscriptionState.unsubscribers = [];
+				set({ initialized: false });
+			}
 		};
 	},
 
@@ -121,7 +171,7 @@ export const useComputeStore = create<ComputeState>((set, get) => ({
 	},
 	loadLogs: async (id, cursor) => {
 		const chunk = await getPi().getLogs(id, cursor);
-		set((state) => ({ logsByJob: { ...state.logsByJob, [id]: chunk } }));
+		set((state) => ({ logsByJob: putJobLog(state.logsByJob, id, chunk) }));
 		return chunk;
 	},
 }));

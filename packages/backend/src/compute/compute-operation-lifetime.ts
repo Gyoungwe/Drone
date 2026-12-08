@@ -1,6 +1,6 @@
-import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { createHash } from "node:crypto";
+import { lstat, mkdir, readFile } from "node:fs/promises";
+import { isAbsolute, relative, resolve } from "node:path";
 import {
 	type ArtifactManifest,
 	isJobState,
@@ -8,6 +8,7 @@ import {
 	type RunnerClient,
 	validateArtifactManifest,
 } from "@drone/compute";
+import { atomicWriteFile } from "../atomic-write";
 import type { ComputeStatusResult } from "../services/compute";
 
 export class ComputeTransportError extends Error {
@@ -51,7 +52,7 @@ export function resolveInside(root: string, child: string): string {
 	return resolvedChild;
 }
 
-export async function cancelWithRetry(client: RunnerClient, remoteId: string): Promise<unknown> {
+async function cancelWithRetry(client: RunnerClient, remoteId: string): Promise<unknown> {
 	// Right after start the runner may not see the worker process yet (slow on Windows) and
 	// answers a retryable "cancel-unknown"; honour that flag with a few short retries.
 	for (let attempt = 0; ; attempt++) {
@@ -180,22 +181,17 @@ async function writeCollectedArtifacts(
 
 async function publishArtifact(root: string, path: string, bytes: Uint8Array, signal: AbortSignal) {
 	const target = resolveInside(root, path);
-	await mkdir(dirname(target), { recursive: true });
-	const temporary = `${target}.drone-partial-${randomUUID()}`;
-	const file = await open(temporary, "wx", 0o600);
-	try {
-		await file.writeFile(bytes).finally(() => file.close());
-		const existing = await lstat(target).catch((error: NodeJS.ErrnoException) => {
-			if (error.code !== "ENOENT") throw error;
-		});
-		if (existing?.isSymbolicLink())
-			throw new ComputeTransportError("unsafe-artifact", `Destination is a symlink: ${path}`);
-		throwIfAborted(signal);
-		await rename(temporary, target);
-	} catch (error) {
-		await unlink(temporary);
-		throw error;
-	}
+	await atomicWriteFile(target, bytes, {
+		mode: 0o600,
+		beforeCommit: async () => {
+			const existing = await lstat(target).catch((error: NodeJS.ErrnoException) => {
+				if (error.code !== "ENOENT") throw error;
+			});
+			if (existing?.isSymbolicLink())
+				throw new ComputeTransportError("unsafe-artifact", `Destination is a symlink: ${path}`);
+			throwIfAborted(signal);
+		},
+	});
 }
 
 /** Validate manifest structure via @drone/compute and verify collected regular files on disk. */

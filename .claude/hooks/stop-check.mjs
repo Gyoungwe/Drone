@@ -5,13 +5,30 @@
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { emitDecision, readStdinPayload, resolveWorktreeContext } from "./modern-web-guidance-support.mjs";
+import {
+	canonicalizeNearest,
+	emitDecision,
+	readStdinPayload,
+	resolveWorktreeContext,
+	tryResolveGitContext,
+} from "./modern-web-guidance-support.mjs";
 
 const REPO_FALLBACK = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+
+function isSameOrAncestor(parentDir, childDir) {
+	let parentNorm = canonicalizeNearest(parentDir);
+	let childNorm = canonicalizeNearest(childDir);
+	if (process.platform === "win32") {
+		parentNorm = parentNorm.toLowerCase();
+		childNorm = childNorm.toLowerCase();
+	}
+	const rel = relative(parentNorm, childNorm);
+	return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
+}
 
 const { values } = parseArgs({
 	strict: false,
@@ -30,7 +47,15 @@ if (
 	process.exit(0);
 }
 
-const { root, headSha } = resolveWorktreeContext(payload.cwd, REPO_FALLBACK);
+const rawCwd = typeof payload.cwd === "string" ? payload.cwd.trim() : "";
+const claudeProjectDir = (process.env.CLAUDE_PROJECT_DIR ?? "").trim();
+const allowFallback =
+	!rawCwd ||
+	isSameOrAncestor(rawCwd, REPO_FALLBACK) ||
+	(claudeProjectDir.length > 0 && isSameOrAncestor(rawCwd, claudeProjectDir));
+const { root, headSha } = allowFallback
+	? resolveWorktreeContext(rawCwd, REPO_FALLBACK)
+	: (tryResolveGitContext(rawCwd) ?? { root: canonicalizeNearest(rawCwd), headSha: "unknown" });
 if (
 	headSha === "unknown" ||
 	!existsSync(resolve(root, "scripts/check-bloat.mjs")) ||

@@ -8,7 +8,7 @@ import type { InterruptedToolCall } from "./interrupted-tools";
  * Explicit allow-list: resuming an answer must never replay an import, shell command or Vault write.
  * 名单来自工具清单（挂钩 1）：只有在 registerTool 时声明 `drone.recoverySafe: true` 的工具才会被重放。
  */
-export function recoveryReadTools(
+function recoveryReadTools(
 	session: Partial<Pick<AgentSession, "getAllTools" | "getToolDefinition">>,
 	names: readonly string[],
 ): Set<string> {

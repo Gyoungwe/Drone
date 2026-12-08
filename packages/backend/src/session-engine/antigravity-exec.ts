@@ -102,7 +102,7 @@ export function sanitizeUpdateError(error: unknown): string {
 	return summary.length > MAX_ERROR_LEN ? `${summary.slice(0, MAX_ERROR_LEN)}…` : summary;
 }
 
-export function isExecutableFile(filePath: string): boolean {
+function isExecutableFile(filePath: string): boolean {
 	if (!filePath || filePath.includes("\0") || !isAbsolute(filePath)) return false;
 	try {
 		accessSync(filePath, constants.X_OK);

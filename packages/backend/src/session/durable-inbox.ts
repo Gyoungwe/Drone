@@ -11,7 +11,7 @@ import { sessionSidecarDir } from "./intent-journal";
  * 用户消息写到会话旁的 `<session>.inbox.json`（原子替换），在 queue_update 快照里消失即视为已投递。
  * 重开会话时把仍在队列里的消息恢复出来。
  */
-export const INBOX_VERSION = 1 as const;
+const INBOX_VERSION = 1 as const;
 /** 未显式给 requestId 时，同一文本在该窗口内重复提交视为重发（双击、IPC 重试）。 */
 export const IMPLICIT_DEDUP_WINDOW_MS = 10_000;
 const DELIVERED_KEEP = 200;
@@ -33,7 +33,7 @@ export function inboxPath(sessionFile: string): string {
 	return join(sessionSidecarDir(dirname(sessionFile)), `${basename(sessionFile)}.inbox.json`);
 }
 
-export function implicitRequestId(text: string): string {
+function implicitRequestId(text: string): string {
 	return `implicit:${createHash("sha256").update(text).digest("hex").slice(0, 24)}`;
 }
 

@@ -96,7 +96,6 @@ export interface SessionHost {
 	readonly settings: SettingsService;
 	readonly models: ModelSettingsService;
 	readonly modelPrefs: ModelSettingsService;
-	readonly modelSettings: ModelSettingsService;
 	packages: PackageService;
 	subagents: SubagentService;
 

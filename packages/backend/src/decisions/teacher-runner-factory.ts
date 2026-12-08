@@ -8,7 +8,7 @@ import type { ModelRuntime } from "../session-engine/sdk";
 import { disableThinkingOptions, type ThinkingModelLike } from "../settings/provider-probe-error";
 import { TEACHER_MAX_TOKENS, type TeacherModelRunner } from "./teacher-judge";
 
-export const DEFAULT_TEACHER_TIMEOUT_MS = 10_000;
+const DEFAULT_TEACHER_TIMEOUT_MS = 10_000;
 
 export interface TeacherRunnerFactoryDeps {
 	/** Returns the active session's main model if a session is currently open. */

@@ -56,8 +56,3 @@ export class PackageAdmin extends PackageService {
 		});
 	}
 }
-
-export {
-	isNpmSpawnEnoent,
-	NPM_NOT_FOUND_SENTINEL,
-} from "../services/packages";

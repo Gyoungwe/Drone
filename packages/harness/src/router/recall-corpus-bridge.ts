@@ -41,7 +41,7 @@ export interface DecisionCorpusEvent {
 	readonly candidateSlots?: Readonly<Record<string, string>>;
 }
 
-export function emitDecisionCorpus(pi: ExtensionAPI, event: DecisionCorpusEvent): void {
+function emitDecisionCorpus(pi: ExtensionAPI, event: DecisionCorpusEvent): void {
 	try {
 		pi.events.emit(DECISION_CORPUS_CHANNEL, event);
 	} catch {
@@ -49,7 +49,7 @@ export function emitDecisionCorpus(pi: ExtensionAPI, event: DecisionCorpusEvent)
 	}
 }
 
-export function toCompactBoolVerdicts(
+function toCompactBoolVerdicts(
 	verdicts: Readonly<Record<string, { value: boolean; confidence: number }>>,
 	fallbackValues?: Readonly<Record<string, boolean>>,
 ): {
@@ -175,7 +175,7 @@ const BEFORE_REF_BOUNDARY_RE = /[a-z0-9_./\\-]/;
 const AFTER_REF_IDENT_RE = /[a-z0-9_/-]/;
 
 /** Boundary-aware reference match so short paths/ids (e.g. `qc.md` or `des`) never match `rna-qc.md` / `deseq2.md`. */
-export function containsExactReference(haystackLower: string, rawNeedle: string): boolean {
+function containsExactReference(haystackLower: string, rawNeedle: string): boolean {
 	const needle = rawNeedle.trim().toLowerCase();
 	if (needle.length < 3) return false;
 	let from = 0;

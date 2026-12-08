@@ -13,7 +13,6 @@ export const enPanel: typeof zhPanel = {
 			untrusted: "{agent} is a project-level definition of an untrusted project and cannot be dispatched",
 		},
 		dispatchFailed: "Dispatch rejected: {error}",
-		citeHeader: "Result from subagent {agent} ({time}):",
 	},
 	compute: {
 		v2: enComputeV2,

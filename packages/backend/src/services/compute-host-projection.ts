@@ -24,7 +24,7 @@ export function isoTime(value: unknown, fallback = new Date().toISOString()): st
 	return fallback;
 }
 
-export function profileKind(profile: HostProfile): ComputeHost["kind"] {
+function profileKind(profile: HostProfile): ComputeHost["kind"] {
 	return profile.alias === "local" || profile.host === "local" ? "local" : "ssh";
 }
 
@@ -60,7 +60,7 @@ export function normalizePersistedHost(value: unknown): ComputeHost | undefined 
 	return value as ComputeHost;
 }
 
-export function capabilityNames(capability: HostCapability): ComputeHost["capabilities"] {
+function capabilityNames(capability: HostCapability): ComputeHost["capabilities"] {
 	const result: ComputeHost["capabilities"] = [
 		{
 			name: "runner",
@@ -77,7 +77,7 @@ export function capabilityNames(capability: HostCapability): ComputeHost["capabi
 	return result;
 }
 
-export function capabilityResources(capability: HostCapability): ComputeHost["resources"] {
+function capabilityResources(capability: HostCapability): ComputeHost["resources"] {
 	const resources: NonNullable<ComputeHost["resources"]> = {};
 	const cores = positiveInt(capability.cpuCount);
 	const mem = nonNegInt(capability.memoryBytes);

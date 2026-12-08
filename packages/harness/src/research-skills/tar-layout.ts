@@ -80,10 +80,6 @@ export function parsePaxRecords(payload: Buffer): { path: string | null; hasLink
 	return { path, hasLinkPath };
 }
 
-export function parsePaxPath(payload: Buffer): string | null {
-	return parsePaxRecords(payload).path;
-}
-
 export function headerRawPath(header: Buffer, paxPath: string | null, gnuPath: string | null): string {
 	if (paxPath) return paxPath;
 	if (gnuPath) return gnuPath;

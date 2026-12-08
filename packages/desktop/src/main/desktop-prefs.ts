@@ -6,7 +6,7 @@ import {
 	normalizeDesktopPrefs,
 } from "@drone/shared";
 
-export interface TrayHandle {
+interface TrayHandle {
 	destroy(): void;
 }
 
