@@ -241,4 +241,41 @@ describe("buildJevAwarenessBlock selectedModel pass-through", () => {
 		});
 		expect(aliasBlock).toContain("模型：jev-1.14.0");
 	});
+
+	it("renders local Laya ONNX copy and probes without API key when engine is laya-local and installed", async () => {
+		const localSettings: DecisionModelSettings = {
+			...ENABLED_SETTINGS,
+			engine: "laya-local",
+			apiKeySet: false,
+			localLaya: {
+				installed: true,
+				runtimeReady: true,
+				platformSupported: true,
+				modelId: "drone-laya-zh-en-v1",
+				modelSource: "builtin-hf",
+				modelDir: "/tmp/models/drone-laya-zh-en-v1",
+				diskBytes: 340_000_000,
+				state: "ready-idle",
+			},
+		};
+		const { model, testConnection } = makeDecisionModel(localSettings, {
+			ok: true,
+			enabled: true,
+			latencyMs: 145,
+			model: "drone-laya-zh-en-v1",
+		});
+		const fake = makeFakePi();
+		attachJevHostAwareness(fake.pi, model);
+		const sections: Record<string, string> = {};
+		await fake.handlers.get("before_agent_start")?.({
+			messageType: "user",
+			prompt: "测试一下jev本地状态",
+			systemPromptOptions: { sections },
+		});
+		expect(testConnection).toHaveBeenCalledTimes(1);
+		const block = sections[JEV_AWARENESS_SECTION] ?? "";
+		expect(block).toContain("本地 Laya ONNX（离线免费）");
+		expect(block).toContain("本地模型：已就绪");
+		expect(block).toContain("本地 Laya ONNX 热身模型：drone-laya-zh-en-v1");
+	});
 });

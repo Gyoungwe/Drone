@@ -316,7 +316,11 @@ export function buildSessionExtensionDeps(
 		getSubagentModel: (agentName) => host.models.getSubagentModel(agentName),
 		getSubagentThinking: (agentName) => host.models.getSubagentThinking(agentName),
 		getSummaryModel: () => host.models.getSummaryModel(),
-		harnessModelSettings: () => readHarnessModelSettings(getAgentDir, () => host.models.getSummaryModel()),
+		harnessModelSettings: () =>
+			readHarnessModelSettings(getAgentDir, () => host.models.getSummaryModel(), {
+				localLaya: host.options.localLaya,
+				syncLocalLayaProvider: (endpoint) => host.sessionEngine.syncLocalLayaProvider(endpoint),
+			}),
 		traces: host.traces,
 		contextInjections: host.contextInjections,
 		onEvent: (sessionId, event) => host.emitEvent(sessionId, event),
