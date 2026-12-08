@@ -11,6 +11,7 @@ import { resolveWorktreeContext, resolveWorktreeForToolPath } from "./modern-web
 const HOOKS_DIR = dirname(fileURLToPath(import.meta.url));
 const MWG_HOOK = join(HOOKS_DIR, "modern-web-guidance-hook.mjs");
 const ANTI_HOOK = join(HOOKS_DIR, "anti-reinvent-hook.mjs");
+const STOP_HOOK = join(HOOKS_DIR, "stop-check.mjs");
 
 function makeGitRepo(t, prefix) {
 	const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -151,4 +152,79 @@ test("PreToolUse blocks cross-worktree relative ../ UI path and symlinked unsave
 	const symOut = JSON.parse(symRes.stdout);
 	assert.equal(symOut.decision, "deny");
 	assert.match(symOut.reason, /packages\/desktop\/src\/renderer\/src\/v2\/UnsavedSym\.tsx/);
+});
+
+function makeFailingStopRepo(t) {
+	const parentDir = makePlainDir(t, "drone-stop-parent-");
+	const repoDir = join(parentDir, "repo");
+	mkdirSync(join(repoDir, "scripts"), { recursive: true });
+	execFileSync("git", ["init", "-q"], { cwd: repoDir });
+	execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repoDir });
+	execFileSync("git", ["config", "user.name", "Test"], { cwd: repoDir });
+	writeFileSync(
+		join(repoDir, "scripts/check-bloat.mjs"),
+		'console.error("simulated bloat gate failure"); process.exit(1);\n',
+		"utf8",
+	);
+	writeFileSync(join(repoDir, "scripts/check-structure.mjs"), "process.exit(0);\n", "utf8");
+	execFileSync("git", ["add", "scripts"], { cwd: repoDir });
+	execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: repoDir });
+	return { parentDir, repoDir: realpathSync(repoDir) };
+}
+
+test("stop-check allows unrelated non-git cwd even when CLAUDE_PROJECT_DIR points to a failing repo", (t) => {
+	const { repoDir } = makeFailingStopRepo(t);
+	const unrelatedDir = makePlainDir(t, "drone-stop-unrelated-");
+	const env = { ...process.env, CLAUDE_PROJECT_DIR: repoDir };
+
+	const agyRes = spawnSync(process.execPath, [STOP_HOOK, "--engine", "agy"], {
+		cwd: unrelatedDir,
+		input: JSON.stringify({
+			cwd: unrelatedDir,
+			hookEventName: "Stop",
+			terminationReason: "NO_TOOL_CALL",
+		}),
+		encoding: "utf8",
+		env,
+	});
+	assert.equal(agyRes.status, 0);
+	assert.deepEqual(JSON.parse(agyRes.stdout), { decision: "" });
+
+	const claudeRes = spawnSync(process.execPath, [STOP_HOOK, "--engine", "claude"], {
+		cwd: unrelatedDir,
+		input: JSON.stringify({ cwd: unrelatedDir, stop_hook_active: false }),
+		encoding: "utf8",
+		env,
+	});
+	assert.equal(claudeRes.status, 0);
+});
+
+test("stop-check still falls back to CLAUDE_PROJECT_DIR when cwd is omitted or is an ancestor of the repo", (t) => {
+	const { parentDir, repoDir } = makeFailingStopRepo(t);
+	const env = { ...process.env, CLAUDE_PROJECT_DIR: repoDir };
+
+	for (const payload of [
+		{ hookEventName: "Stop", terminationReason: "NO_TOOL_CALL" },
+		{ cwd: parentDir, hookEventName: "Stop", terminationReason: "NO_TOOL_CALL" },
+	]) {
+		const agyRes = spawnSync(process.execPath, [STOP_HOOK, "--engine", "agy"], {
+			cwd: parentDir,
+			input: JSON.stringify(payload),
+			encoding: "utf8",
+			env,
+		});
+		assert.equal(agyRes.status, 0);
+		const out = JSON.parse(agyRes.stdout);
+		assert.equal(out.decision, "continue");
+		assert.match(out.reason, /simulated bloat gate failure/);
+	}
+
+	const claudeRes = spawnSync(process.execPath, [STOP_HOOK, "--engine", "claude"], {
+		cwd: parentDir,
+		input: JSON.stringify({ cwd: parentDir, stop_hook_active: false }),
+		encoding: "utf8",
+		env,
+	});
+	assert.equal(claudeRes.status, 2);
+	assert.match(claudeRes.stderr, /simulated bloat gate failure/);
 });

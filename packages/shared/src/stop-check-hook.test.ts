@@ -38,11 +38,12 @@ function initGitRepo(): string {
 	return repoDir;
 }
 
-function runStopHook(engine: "agy" | "claude", cwd: string, stdin: unknown) {
+function runStopHook(engine: "agy" | "claude", cwd: string, stdin: unknown, extraEnv?: NodeJS.ProcessEnv) {
 	return spawnSync(process.execPath, [STOP_HOOK, "--engine", engine], {
 		cwd,
 		encoding: "utf8",
 		input: JSON.stringify(stdin),
+		env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
 	});
 }
 
@@ -70,6 +71,25 @@ describe("stop-check dual-engine hook", () => {
 			const claudeRes = runStopHook("claude", cwd, { cwd, stop_hook_active: false });
 			expect(claudeRes.status).toBe(0);
 		}
+
+		// Even with CLAUDE_PROJECT_DIR pointing to the Drone repo, an explicit unrelated non-git cwd must allow immediately.
+		const envWithProjectDir = { CLAUDE_PROJECT_DIR: REPO_ROOT };
+		const agyWithEnv = runStopHook(
+			"agy",
+			nonGitDir,
+			{ cwd: nonGitDir, hookEventName: "Stop", terminationReason: "NO_TOOL_CALL" },
+			envWithProjectDir,
+		);
+		expect(agyWithEnv.status).toBe(0);
+		expect(JSON.parse(agyWithEnv.stdout)).toEqual({ decision: "" });
+
+		const claudeWithEnv = runStopHook(
+			"claude",
+			nonGitDir,
+			{ cwd: nonGitDir, stop_hook_active: false },
+			envWithProjectDir,
+		);
+		expect(claudeWithEnv.status).toBe(0);
 	});
 
 	it("still blocks bloat gate failures inside a Drone repo on both engines", () => {
