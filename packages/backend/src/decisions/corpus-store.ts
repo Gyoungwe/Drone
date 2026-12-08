@@ -193,13 +193,17 @@ export function parseCorpusJsonl(raw: string): CorpusEntryV1[] {
 	return entries;
 }
 
-async function readQuestionEntries(filePath: string): Promise<CorpusEntryV1[]> {
+async function readQuestionRaw(filePath: string): Promise<string> {
 	try {
-		return parseCorpusJsonl(await readFile(filePath, "utf8"));
+		return await readFile(filePath, "utf8");
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return [];
+		if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return "";
 		throw error;
 	}
+}
+
+async function readQuestionEntries(filePath: string): Promise<CorpusEntryV1[]> {
+	return parseCorpusJsonl(await readQuestionRaw(filePath));
 }
 
 async function writeQuestionEntries(
@@ -272,22 +276,31 @@ async function appendEntryToFile(
 	file: string,
 	entry: CorpusEntryV1,
 	maxLines: number,
-	lineCounts: Map<DecisionQuestionId, number>,
+	lineCounts: Map<string, number>,
 ): Promise<CorpusEntryV1> {
 	const clean = sanitizeEntry(entry);
-	const cached = lineCounts.get(clean.question);
-	const current = cached ?? (await readQuestionEntries(file)).length;
+	const cached = lineCounts.get(file);
+	let existing: CorpusEntryV1[] | undefined;
+	let needsLeadingNewline = false;
+	let current = cached;
+	if (current === undefined) {
+		const raw = await readQuestionRaw(file);
+		existing = parseCorpusJsonl(raw);
+		current = existing.length;
+		needsLeadingNewline = raw.length > 0 && !raw.endsWith("\n");
+	}
 	if (current + 1 <= maxLines) {
 		await ensureSecureDir(dirname(file));
-		await appendFile(file, `${JSON.stringify(clean)}\n`, { encoding: "utf8", mode: FILE_MODE });
-		if (current === 0) await chmod(file, FILE_MODE);
-		lineCounts.set(clean.question, current + 1);
+		const line = `${needsLeadingNewline ? "\n" : ""}${JSON.stringify(clean)}\n`;
+		await appendFile(file, line, { encoding: "utf8", mode: FILE_MODE });
+		if (cached === undefined) await chmod(file, FILE_MODE);
+		lineCounts.set(file, current + 1);
 		return clean;
 	}
-	const existing = await readQuestionEntries(file);
-	existing.push(clean);
-	await writeQuestionEntries(file, existing, maxLines);
-	lineCounts.set(clean.question, Math.min(existing.length, maxLines));
+	const all = existing ?? (await readQuestionEntries(file));
+	all.push(clean);
+	await writeQuestionEntries(file, all, maxLines);
+	lineCounts.set(file, Math.min(all.length, maxLines));
 	return clean;
 }
 
@@ -296,7 +309,7 @@ async function patchEntryInFile(
 	traceId: string,
 	patch: { teacher?: CorpusTeacherJudgment; outcome?: CorpusOutcome },
 	maxLines: number,
-	lineCounts: Map<DecisionQuestionId, number>,
+	lineCounts: Map<string, number>,
 ): Promise<boolean> {
 	const existing = await readQuestionEntries(file);
 	const idx = existing.findIndex((item) => item.traceId === traceId);
@@ -312,7 +325,7 @@ async function patchEntryInFile(
 		outcome: mergedOutcome,
 	};
 	await writeQuestionEntries(file, existing, maxLines);
-	lineCounts.set(target.question, Math.min(existing.length, maxLines));
+	lineCounts.set(file, Math.min(existing.length, maxLines));
 	return true;
 }
 
@@ -344,7 +357,7 @@ export function createDecisionCorpusStore(
 	const filePathFor = (question: DecisionQuestionId) =>
 		join(corpusDir(), `${assertQuestionId(question)}.jsonl`);
 	const lock = createStoreLocker();
-	const lineCounts = new Map<DecisionQuestionId, number>();
+	const lineCounts = new Map<string, number>();
 	return {
 		corpusDir,
 		filePathFor,

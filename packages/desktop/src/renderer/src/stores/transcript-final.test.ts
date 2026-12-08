@@ -1,5 +1,6 @@
 import { emptyTranscript, reduceEvent, type SessionEvent } from "@drone/shared";
 import { describe, expect, it } from "vitest";
+import { useTranscriptStore } from "./transcript";
 
 const ev = (type: string, extra: Record<string, unknown> = {}) => ({ type, ...extra }) as SessionEvent;
 const message = (text: string) => ({
@@ -66,4 +67,15 @@ it("task status command is visible without a model turn and does not replace an 
 		ev("message_end", { message: { ...message, display: false, content: "PRIVATE_CONTEXT" } }),
 	);
 	expect(hidden).toBe(state);
+});
+
+it("markAgentActive activates a freshly reset session without leaking an entry on false", () => {
+	const store = useTranscriptStore.getState();
+	store.resetSession("s-fresh");
+	expect(useTranscriptStore.getState().bySession["s-fresh"]).toBeUndefined();
+	store.markAgentActive("s-fresh", true);
+	expect(useTranscriptStore.getState().bySession["s-fresh"]?.agentActive).toBe(true);
+	store.markAgentActive("s-missing", false);
+	expect(useTranscriptStore.getState().bySession["s-missing"]).toBeUndefined();
+	store.resetSession("s-fresh");
 });

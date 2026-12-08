@@ -13,21 +13,30 @@ const EMPTY_JOBS: ComputeJob[] = [];
 const MAX_LOG_JOBS = 16;
 const MAX_LOG_BYTES = 1_048_576;
 
+const logOrder = new Set<string>();
+
 function putJobLog(
 	logsByJob: Record<string, ComputeLogChunk>,
 	jobId: string,
 	chunk: ComputeLogChunk,
 ): Record<string, ComputeLogChunk> {
-	const next: Record<string, ComputeLogChunk> = {};
-	for (const [key, value] of Object.entries(logsByJob)) {
-		if (key !== jobId) next[key] = value;
+	for (const key of logOrder) {
+		if (!(key in logsByJob)) logOrder.delete(key);
 	}
-	next[jobId] =
-		chunk.text.length > MAX_LOG_BYTES ? { ...chunk, text: chunk.text.slice(-MAX_LOG_BYTES) } : chunk;
-	const keys = Object.keys(next);
-	while (keys.length > MAX_LOG_JOBS) {
-		const oldest = keys.shift();
-		if (oldest) delete next[oldest];
+	for (const key of Object.keys(logsByJob)) {
+		if (!logOrder.has(key)) logOrder.add(key);
+	}
+	logOrder.delete(jobId);
+	logOrder.add(jobId);
+	const next: Record<string, ComputeLogChunk> = {
+		...logsByJob,
+		[jobId]: chunk.text.length > MAX_LOG_BYTES ? { ...chunk, text: chunk.text.slice(-MAX_LOG_BYTES) } : chunk,
+	};
+	while (logOrder.size > MAX_LOG_JOBS) {
+		const oldest = logOrder.values().next().value;
+		if (oldest === undefined) break;
+		logOrder.delete(oldest);
+		delete next[oldest];
 	}
 	return next;
 }
@@ -65,37 +74,48 @@ export const useComputeStore = create<ComputeState>((set, get) => ({
 	initialized: false,
 
 	init: () => {
-		subscriptionState.refCount += 1;
-		if (subscriptionState.refCount === 1) {
+		if (subscriptionState.refCount === 0) {
 			const pi = getPi();
-			subscriptionState.unsubscribers = [
-				pi.onHealthChanged((health) =>
-					set((state) => ({
-						health,
-						hosts: state.hosts.map((host) => {
-							const update = health.hosts.find((item) => item.id === host.id);
-							return update ? { ...host, health: { ...host.health, ...update } } : host;
+			const next: Array<() => void> = [];
+			try {
+				next.push(
+					pi.onHealthChanged((health) =>
+						set((state) => ({
+							health,
+							hosts: state.hosts.map((host) => {
+								const update = health.hosts.find((item) => item.id === host.id);
+								return update ? { ...host, health: { ...host.health, ...update } } : host;
+							}),
+						})),
+					),
+				);
+				next.push(
+					pi.onJobUpdated((job) =>
+						set((state) => ({
+							jobs: state.jobs.some((item) => item.id === job.id)
+								? state.jobs.map((item) => (item.id === job.id ? job : item))
+								: [job, ...state.jobs].slice(0, 100),
+						})),
+					),
+				);
+				next.push(
+					pi.onLogChunk((chunk) =>
+						set((state) => {
+							const previous = state.logsByJob[chunk.jobId];
+							const text =
+								previous && previous.cursor !== chunk.cursor ? `${previous.text}${chunk.text}` : chunk.text;
+							return { logsByJob: putJobLog(state.logsByJob, chunk.jobId, { ...chunk, text }) };
 						}),
-					})),
-				),
-				pi.onJobUpdated((job) =>
-					set((state) => ({
-						jobs: state.jobs.some((item) => item.id === job.id)
-							? state.jobs.map((item) => (item.id === job.id ? job : item))
-							: [job, ...state.jobs].slice(0, 100),
-					})),
-				),
-				pi.onLogChunk((chunk) =>
-					set((state) => {
-						const previous = state.logsByJob[chunk.jobId];
-						const text =
-							previous && previous.cursor !== chunk.cursor ? `${previous.text}${chunk.text}` : chunk.text;
-						return { logsByJob: putJobLog(state.logsByJob, chunk.jobId, { ...chunk, text }) };
-					}),
-				),
-			];
+					),
+				);
+			} catch (error) {
+				for (const unsubscribe of next) unsubscribe();
+				throw error;
+			}
+			subscriptionState.unsubscribers = next;
 			set({ initialized: true });
 		}
+		subscriptionState.refCount += 1;
 		let released = false;
 		return () => {
 			if (released) return;

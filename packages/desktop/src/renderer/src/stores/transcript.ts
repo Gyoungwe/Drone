@@ -185,15 +185,16 @@ export const useTranscriptStore = create<TranscriptStore>((set, get) => ({
 	markAgentActive: (sessionId, active) => {
 		set((state) => {
 			const current = state.bySession[sessionId];
-			if (!current) return state;
+			if (!current && !active) return state;
+			const base = current ?? { ...emptyTranscript(), pendingPermissions: [] };
 			return {
 				bySession: {
 					...state.bySession,
 					// 乐观开工同时清未读；失败回滚 false 不算"完成"，不动未读标记
 					[sessionId]: {
-						...current,
+						...base,
 						agentActive: active,
-						unseenCompletion: active ? false : current.unseenCompletion,
+						unseenCompletion: active ? false : base.unseenCompletion,
 					},
 				},
 			};

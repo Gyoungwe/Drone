@@ -1,6 +1,6 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseCalibrationFile, runCalibration } from "../src/decisions/calibration";
 import { CORPUS_DIR_NAME, createDecisionCorpusStore, parseCorpusJsonl } from "../src/decisions/corpus-store";
@@ -126,6 +126,33 @@ describe("T860: corpus rolling max lines", () => {
 			"t-6",
 			"t-7",
 		]);
+	});
+
+	it("preserves new entry after a truncated trailing line without newline and tightens pre-existing mode to 0600", async () => {
+		const agentDir = makeAgentDir();
+		const store = createDecisionCorpusStore(() => agentDir, 10);
+		const filePath = store.filePathFor("recall-gate.v1");
+		const existingEntry = {
+			v: 1 as const,
+			traceId: "t-existing",
+			t: new Date().toISOString(),
+			question: "recall-gate.v1" as const,
+			input: { request: "req-existing", projectTags: "", hasVault: true },
+			jev: { model: "jev-1.14.0", source: "model" as const, verdicts: { needVault: [true, 0.9] as const } },
+			teacher: null,
+			outcome: null,
+		};
+		mkdirSync(dirname(filePath), { recursive: true });
+		// Seed a valid line followed by a truncated corrupt trailing line with NO trailing newline and loose 0644 mode.
+		writeFileSync(filePath, `${JSON.stringify(existingEntry)}\n{"v":1,"traceId":"truncated`, { mode: 0o644 });
+		if (process.platform !== "win32") chmodSync(filePath, 0o644);
+
+		await store.append({ ...existingEntry, traceId: "t-after-corrupt" });
+		const entries = await store.readQuestion("recall-gate.v1");
+		expect(entries.map((e) => e.traceId)).toEqual(["t-existing", "t-after-corrupt"]);
+		if (process.platform !== "win32") {
+			expect(statSync(filePath).mode & 0o777).toBe(0o600);
+		}
 	});
 });
 
